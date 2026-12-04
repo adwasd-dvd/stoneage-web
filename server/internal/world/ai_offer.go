@@ -22,11 +22,37 @@ type AIBulkPolicy struct {
 }
 
 type AIPassPolicy struct {
-	Gold      int    `json:"gold,omitempty"`
-	ItemID    int    `json:"itemId,omitempty"`
-	ItemCount int    `json:"itemCount,omitempty"`
-	Event     int    `json:"event"`
-	To        [3]int `json:"to"`
+	Gold      int          `json:"gold,omitempty"`
+	ItemID    int          `json:"itemId,omitempty"`
+	ItemCount int          `json:"itemCount,omitempty"`
+	Items     []AIPassItem `json:"items,omitempty"`
+	Event     int          `json:"event"`
+	To        [3]int       `json:"to"`
+}
+
+type AIPassItem struct {
+	ItemID int `json:"itemId"`
+	Count  int `json:"count"`
+}
+
+func (g *AIPassPolicy) itemPayments() []AIPassItem {
+	if g.ItemCount > 0 {
+		return append([]AIPassItem{{ItemID: g.ItemID, Count: g.ItemCount}}, g.Items...)
+	}
+	return g.Items
+}
+
+func (g *AIPassPolicy) itemPayment(id int) AIPassItem {
+	items := g.itemPayments()
+	if id == 0 && len(items) == 1 {
+		return items[0]
+	}
+	for _, item := range items {
+		if item.ItemID == id {
+			return item
+		}
+	}
+	return AIPassItem{}
 }
 
 func (d *AIDialogue) SetOfferPolicy(policy AIOfferPolicy) error {
@@ -35,9 +61,20 @@ func (d *AIDialogue) SetOfferPolicy(policy AIOfferPolicy) error {
 	}
 	if g := policy.Pass; g != nil {
 		if g.Event < 1 || g.Event >= maxEventFlag || g.To[0] <= 0 || g.To[1] < 0 || g.To[2] < 0 ||
-			g.Gold < 0 || g.Gold > 100000000 || g.ItemID < 0 || g.ItemCount < 0 || g.ItemCount > 20 ||
-			(g.ItemID == 0) != (g.ItemCount == 0) || (g.Gold == 0 && g.ItemID == 0) {
+			g.Gold < 0 || g.Gold > 100000000 || g.ItemID < 0 || g.ItemCount < 0 ||
+			(g.ItemID == 0) != (g.ItemCount == 0) || (g.Gold == 0 && g.ItemID == 0 && len(g.Items) == 0) {
 			return errors.New("pass policy: specify a quest event, destination and at least one valid payment method")
+		}
+		items := g.itemPayments()
+		if len(items) > 8 {
+			return errors.New("pass policy: specify no more than eight item alternatives")
+		}
+		seen := map[int]bool{}
+		for _, item := range items {
+			if item.ItemID <= 0 || item.Count < 1 || item.Count > 20 || seen[item.ItemID] {
+				return errors.New("pass policy: each item alternative needs a unique positive item ID and a count of 1–20")
+			}
+			seen[item.ItemID] = true
 		}
 	}
 	d.offers = policy
@@ -56,6 +93,7 @@ type aiOffer struct {
 	decision     aiDecision
 	price        int
 	fame         int
+	barter       AIPassItem
 	expires      time.Time
 	fromDialogue bool
 }
@@ -91,14 +129,16 @@ func (w *World) aiTradeContext(p, n *entity) string {
 		if g.Gold > 0 {
 			fmt.Fprintf(&facts, "当前可提议 passGold，通行定价为 %d 石币。\n", g.Gold)
 		}
-		if item := w.game.Items[g.ItemID]; g.ItemCount > 0 && item != nil {
-			fmt.Fprintf(&facts, "当前可提议 passItem，用 %d 个%s换取通行。\n", g.ItemCount, item.Name)
+		for _, payment := range g.itemPayments() {
+			if item := w.game.Items[payment.ItemID]; item != nil {
+				fmt.Fprintf(&facts, "当前可提议 passItem，用 %d 个%s（itemId=%d）换取通行。\n", payment.Count, item.Name, payment.ItemID)
+			}
 		}
 	}
 	if facts.Len() == 0 {
 		return ""
 	}
-	return facts.String() + "输出一个 JSON 对象：reply 为角色台词；action 为空、bulk、passGold 或 passItem。bulk 还需要 itemId、quantity、discount 三个整数。其他动作不需要金额或道具参数。只有玩家明确提出交易时才给动作。本轮的报价须经服务器确认才能交付或放行。"
+	return facts.String() + "输出一个 JSON 对象：reply 为角色台词；action 为空、bulk、passGold 或 passItem。bulk 需要 itemId、quantity、discount 三个整数。passItem 需要填写玩家选中的 itemId，数量按上面的通行定价。passGold 不需要金额。只有玩家明确提出交易时才给动作；对方还没选定物品时，先请对方选择。本轮的报价须经服务器确认才能交付或放行。"
 }
 
 func (w *World) canAIPass(p, n *entity, g *AIPassPolicy) bool {
@@ -160,10 +200,13 @@ func (w *World) quoteAIOffer(p, n *entity, d aiDecision) (*aiOffer, string) {
 			break
 		}
 		if d.Action == "passGold" && g.Gold > 0 {
+			offer.price = g.Gold
 			return offer, fmt.Sprintf("支付 %d 石币，免战通行并完成当前任务步骤？", g.Gold)
 		}
-		if item := w.game.Items[g.ItemID]; d.Action == "passItem" && g.ItemCount > 0 && item != nil {
-			return offer, fmt.Sprintf("交付 %d 个%s，免战通行并完成当前任务步骤？", g.ItemCount, item.Name)
+		payment := g.itemPayment(d.ItemID)
+		if item := w.game.Items[payment.ItemID]; d.Action == "passItem" && payment.Count > 0 && item != nil {
+			offer.barter = payment
+			return offer, fmt.Sprintf("交付 %d 个%s，免战通行并完成当前任务步骤？", payment.Count, item.Name)
 		}
 	}
 	return nil, ""
@@ -188,7 +231,7 @@ func (w *World) settleAIOffer(p, n *entity, offer *aiOffer) {
 		}
 	case "passGold", "passItem":
 		g := w.aiPassPolicy(n)
-		if g != nil && w.canAIPass(p, n, g) && w.payAIPass(p, n, g, d.Action) {
+		if g != nil && w.canAIPass(p, n, g) && w.payAIPass(p, n, g, offer) {
 			w.warpTo(p, g.To[0], g.To[1], g.To[2])
 			response = "已完成交易，守卫允许你免战通行。"
 		}
@@ -211,9 +254,9 @@ func (w *World) showAIOfferResult(p, n *entity, offer *aiOffer, text string, col
 	}
 }
 
-func (w *World) payAIPass(p, n *entity, g *AIPassPolicy, action string) bool {
-	if action == "passGold" {
-		if g.Gold <= 0 || p.char.Gold < g.Gold {
+func (w *World) payAIPass(p, n *entity, g *AIPassPolicy, offer *aiOffer) bool {
+	if offer.decision.Action == "passGold" {
+		if g.Gold <= 0 || g.Gold != offer.price || p.char.Gold < g.Gold {
 			return false
 		}
 		p.char.Gold -= g.Gold
@@ -222,14 +265,15 @@ func (w *World) payAIPass(p, n *entity, g *AIPassPolicy, action string) bool {
 		w.itemsChanged(p)
 		return true
 	}
-	def := w.game.Items[g.ItemID]
-	if g.ItemCount <= 0 || def == nil || w.countItem(p, g.ItemID) < g.ItemCount {
+	payment := offer.barter
+	def := w.game.Items[payment.ItemID]
+	if payment.Count <= 0 || payment != g.itemPayment(payment.ItemID) || def == nil || w.countItem(p, payment.ItemID) < payment.Count {
 		return false
 	}
 	// The inventory notification persists the task flags together with the payment.
 	w.completeAIPass(p, n, g)
-	w.recordAINPCReceipt(p, n, fmt.Sprintf("已交付 %d 个%s，免战通行并完成当时的任务步骤。", g.ItemCount, def.Name))
-	return w.takeItems(p, []itemNeed{{ID: g.ItemID, N: g.ItemCount}}, false)
+	w.recordAINPCReceipt(p, n, fmt.Sprintf("已交付 %d 个%s，免战通行并完成当时的任务步骤。", payment.Count, def.Name))
+	return w.takeItems(p, []itemNeed{{ID: payment.ItemID, N: payment.Count}}, false)
 }
 
 func (w *World) completeAIPass(p, n *entity, g *AIPassPolicy) {

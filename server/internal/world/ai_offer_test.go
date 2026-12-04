@@ -218,3 +218,55 @@ func TestAIGuardPayment(t *testing.T) {
 		})
 	}
 }
+
+func TestAIGuardBarterAlternativesBindSelectedItemAndCount(t *testing.T) {
+	w, db, game := setup(t)
+	n := findNPC(t, w, "NPCEnemy", "sb_dbt.arg")
+	c, cl := besideNPC(t, w, db, "aiguardbarter", n)
+	id := int(c.ID)
+	h := data.Hometowns[0]
+	const event = 299
+	policy := &AIPassPolicy{Event: event, To: [3]int{h.Floor, h.X, h.Y}, Items: []AIPassItem{{2, 1}, {4, 2}}}
+	model := recordedOfferModel{fixedOfferModel(`{"reply":"用莱伊卡可以。","action":"passItem","itemId":4,"quantity":19}`), make(chan string, 2)}
+	d := NewAIDialogue(model, n.floor, n.name, "守卫愿意收不同物品，但每次只收其中一种。")
+	if err := d.SetOfferPolicy(AIOfferPolicy{Pass: policy}); err != nil {
+		t.Fatal(err)
+	}
+	w.Do(func() {
+		w.UseAIDialogue(context.Background(), d)
+		p := w.players[id]
+		p.setEventNow(event)
+		w.addItem(p.inv, w.newItem(game.Items[2]))
+		for range 2 {
+			w.addItem(p.inv, w.newItem(game.Items[4]))
+		}
+		for _, invalidID := range []int{0, 6} {
+			if quote, _ := w.quoteAIOffer(p, n, aiDecision{Action: "passItem", ItemID: invalidID}); quote != nil {
+				t.Errorf("an ambiguous or unknown choice got a quote: %d", invalidID)
+			}
+		}
+	})
+	quote := openTestAIQuote(t, w, cl, id, n, "我可以用莱伊卡斧头交换通行吗？")
+	if !strings.Contains(quote.Text, "交付 2 个"+game.Items[4].Name) {
+		t.Fatalf("confirmation did not show the configured item and count: %s", quote.Text)
+	}
+	w.Do(func() { policy.Items[1].Count = 1 })
+	w.NpcWindowReply(id, n.id, quote.Seq, BtnYes, "")
+	w.Do(func() {
+		p := w.players[id]
+		if p.eventDone(event) || w.countItem(p, 4) != 2 {
+			t.Error("old quote accepted changed terms")
+		}
+	})
+	retry := openTestAIQuote(t, w, cl, id, n, "那现在用一把莱伊卡斧头呢？")
+	if !strings.Contains(retry.Text, "交付 1 个"+game.Items[4].Name) {
+		t.Fatalf("new confirmation did not reflect the current price: %s", retry.Text)
+	}
+	w.NpcWindowReply(id, n.id, retry.Seq, BtnYes, "")
+	w.Do(func() {
+		p := w.players[id]
+		if !p.eventDone(event) || w.countItem(p, 2) != 1 || w.countItem(p, 4) != 1 || p.floor != h.Floor {
+			t.Error("the negotiated barter did not consume only the chosen item once")
+		}
+	})
+}
