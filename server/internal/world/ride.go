@@ -105,14 +105,18 @@ func (w *World) PetRide(charID, slot int) {
 			}
 			return
 		}
-		e.pets.Ride = slot
-		if e.pets.Battle == slot {
-			e.pets.Battle = -1
-		}
-		e.pets.Standby &^= 1 << slot // lssproto_SPET：骑着的宠物不待命
-		w.updateSprite(e)
-		w.petsChanged(e)
+		w.setMountedPet(e, slot)
 	})
+}
+
+func (w *World) setMountedPet(e *entity, slot int) {
+	e.pets.Ride = slot
+	if e.pets.Battle == slot {
+		e.pets.Battle = -1
+	}
+	e.pets.Standby &^= 1 << slot // lssproto_SPET：骑着的宠物不待命
+	w.updateSprite(e)
+	w.petsChanged(e)
 }
 
 // rideInfo 是宠物窗口详情里的骑乘说明（额外新功能）："no" 这种宠物不能骑；"ok" 现在就能骑；

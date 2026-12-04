@@ -147,6 +147,80 @@ func TestAIActorCompanionLifecycle(t *testing.T) {
 	t.Fatal("missing persisted profile state after battle")
 }
 
+func TestLegacyAIResidentRidesAndItsOtherPetAttacks(t *testing.T) {
+	w, db, game := setup(t)
+	ctx := context.Background()
+	const id = aiActorIDBase + 500008
+	const key = "ai-player:v1:1:reef"
+	var legacy string
+	w.Do(func() {
+		bag := w.StarterPetBag(1, id)
+		raw, err := json.Marshal(aiActorSave{Character: store.Character{
+			ID: id, Level: 3, Sprite: data.PlayerSprites[aiCompanionProfiles*4], HP: -1, MP: 100,
+			Hometown: 1, Pets: bag, Vital: 9, Str: 8, Tgh: 10, Dex: 10,
+		}})
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		legacy = string(raw)
+	})
+	if err := db.PutKV(ctx, key, legacy); err != nil {
+		t.Fatal(err)
+	}
+	w.Do(func() {
+		if err := w.LoadAIActors(ctx, 1, DefaultAIResidents); err != nil {
+			t.Error(err)
+			return
+		}
+		for _, resident := range w.aiActors.profiles {
+			if resident.key == "ai-player:v1:1:samugir-maple" {
+				w.startAIResident(resident)
+				if a := resident.entity; a == nil || a.pets.Battle < 0 || a.pets.Ride < 0 || a.pets.Battle == a.pets.Ride {
+					t.Error("Samugir demonstration resident did not get separate battle and riding pets")
+				}
+			}
+		}
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		w.startAIResident(p)
+		e := p.entity
+		if e == nil || e.pets.Battle != 0 || e.pets.Ride <= 0 || e.char.Charm != data.InitialCharm {
+			t.Error("legacy profile did not set up a battle pet and a separate valid mount")
+			return
+		}
+		if e.pets.Pets[0].EnemyID != 1 || !p.petCareInitialized || w.petLoyalty(e, e.pets.Pets[0]) < 80 {
+			t.Error("pet care upgrade did not train the original pet")
+			return
+		}
+		bd := game.Battle
+		enemy := bd.Enemies[1]
+		foe := battle.NewEnemy(battle.EnemySpec{Enemy: enemy, Temp: bd.Temps[enemy.TempNo], Level: 1}, battle.EnemySlot(0), bd.Skills, w.rnd)
+		foe.HP, foe.MaxHP, foe.Def = 1000, 1000, 0
+		w.startBattleWith(e, []*battle.Fighter{foe}, nil, func(string, []*entity) {})
+		ft := e.fight
+		if ft == nil || ft.b.F[ft.slot].Ride == nil || ft.b.F[ft.slot+5] == nil || ft.pet != e.pets.Battle {
+			t.Error("battle did not include both the mount and the active pet")
+			return
+		}
+		w.aiBattleCommands(e)
+		events := ft.b.Resolve(map[int]battle.Command{ft.slot: {Kind: battle.Guard}, ft.slot + 5: *ft.petCmd})
+		for _, event := range events {
+			if event.Actor == ft.slot+5 && event.Kind == battle.Attack && event.Target == foe.Slot {
+				return
+			}
+		}
+		t.Errorf("the active pet did not perform its own attack: %+v", events)
+	})
+	if !w.Flush(time.Second) {
+		t.Fatal("pet care changes did not reach the save queue")
+	}
+	raw, err := db.GetKV(ctx, key)
+	var saved aiActorSave
+	if err != nil || json.Unmarshal([]byte(raw), &saved) != nil || !saved.PetCareInitialized || saved.Charm != data.InitialCharm {
+		t.Errorf("pet care migration was not saved with the existing profile: %v", err)
+	}
+}
+
 func TestAICompanionMatchesMedicalGapAndSupportsParty(t *testing.T) {
 	w, db, _ := setup(t)
 	h := data.Hometowns[0]

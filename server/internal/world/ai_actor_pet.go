@@ -1,5 +1,7 @@
 package world
 
+import "sa/server/internal/data"
+
 // Simulated players can display their active battle pet while walking. The
 // visible entity is not a dropped pet; its owner retains the pet in the bag.
 func (e *entity) isAIActorPet() bool {
@@ -79,5 +81,88 @@ func (w *World) stepAIActorPet(e *entity) {
 			return
 		}
 		w.moveFollowingPet(e, o)
+	}
+}
+
+// Restore the normal new-character charm that early AI profiles omitted.
+// The roster starts with trained pets; afterwards loyalty changes through
+// the ordinary battle, feeding and level-up rules.
+func (w *World) initializeAIActorPetCare(profile *aiActorProfile, bag *petBag, withMount bool) {
+	profile.char.Charm = min(100, profile.char.Charm+data.InitialCharm)
+	e := &entity{char: profile.char, inv: parseInventory(profile.char.Items), pets: bag}
+	chooseAIActorBattlePet(bag)
+	if i := bag.Battle; i >= 0 {
+		if p := bag.Pets[i]; w.petLoyalty(e, p) < 85 {
+			p.addVariableAI((85 - w.petLoyalty(e, p)) * 100)
+		}
+	}
+	if withMount && bag.Battle >= 0 && w.game.Ride != nil && w.game.Battle != nil {
+		var chosen *Pet
+		for i, p := range bag.Pets {
+			if i != bag.Battle && p != nil && !p.Away && p.Trans == 0 && w.mountSprite(e, p.Sprite) != 0 {
+				chosen = p
+				break
+			}
+		}
+		if chosen == nil {
+			if slot, enemyID := bag.free(), w.aiActorMountEnemy(e); slot >= 0 && enemyID > 0 {
+				chosen = parsePets(w.StarterPetBag(enemyID, profile.char.ID)).Pets[0]
+				bag.Pets[slot] = chosen
+			}
+		}
+		if chosen != nil {
+			chosen.addVariableAI((100 - w.petLoyalty(e, chosen)) * 100)
+		}
+	}
+	profile.petCareInitialized = true
+}
+
+func (w *World) aiActorMountEnemy(e *entity) int {
+	compatible := make(map[int]bool)
+	for _, sprite := range w.game.Ride.CommonPets {
+		if w.mountSprite(e, sprite) != 0 {
+			compatible[sprite] = true
+		}
+	}
+	best := 0
+	for id, enemy := range w.game.Battle.Enemies {
+		temp := w.game.Battle.Temps[enemy.TempNo]
+		if id > 0 && (best == 0 || id < best) && enemy.LvMin <= 1 && enemy.LvMax >= 1 && temp != nil && compatible[temp.Image] {
+			best = id
+		}
+	}
+	return best
+}
+
+func (w *World) maintainAIActorMount(e *entity) {
+	if w.game.Ride == nil || e.busy() {
+		return
+	}
+	chooseAIActorBattlePet(e.pets)
+	canRide := func(p *Pet) bool {
+		return p != nil && !p.Away && p.HP*10 >= w.petMaxHP(p)*3 && e.char.Pig <= 0 && w.rideInfo(e, p) == "ok"
+	}
+	dismounted := false
+	if slot := e.pets.Ride; slot >= 0 {
+		if e.pets.Battle >= 0 && canRide(e.pets.Pets[slot]) {
+			return
+		}
+		w.dismount(e)
+		dismounted = true
+		chooseAIActorBattlePet(e.pets)
+	}
+	best := -1
+	if e.pets.Battle >= 0 {
+		for i, pet := range e.pets.Pets {
+			if i != e.pets.Battle && canRide(pet) &&
+				(best < 0 || pet.Dex > e.pets.Pets[best].Dex) {
+				best = i
+			}
+		}
+	}
+	if best >= 0 {
+		w.setMountedPet(e, best)
+	} else if dismounted {
+		w.petsChanged(e)
 	}
 }

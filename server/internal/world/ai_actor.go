@@ -24,6 +24,7 @@ type aiActorProfile struct {
 	char               store.Character
 	entity             *entity
 	petFollower        *entity
+	petCareInitialized bool
 	owner              *entity
 	nextStep           time.Time
 	goal, tactic       string
@@ -43,13 +44,14 @@ type aiActorRoster struct {
 
 type aiActorSave struct {
 	store.Character
-	Goal          string `json:"aiGoal,omitempty"`
-	Returning     bool   `json:"aiReturning,omitempty"`
-	TrainingSteps int    `json:"aiTrainingSteps,omitempty"`
-	Resupplied    bool   `json:"aiResupplied,omitempty"`
-	Defeats       int    `json:"aiDefeats,omitempty"`
-	ClinicVisited bool   `json:"aiClinicVisited,omitempty"`
-	AlternateSpot bool   `json:"aiAlternateSpot,omitempty"`
+	Goal               string `json:"aiGoal,omitempty"`
+	Returning          bool   `json:"aiReturning,omitempty"`
+	TrainingSteps      int    `json:"aiTrainingSteps,omitempty"`
+	Resupplied         bool   `json:"aiResupplied,omitempty"`
+	Defeats            int    `json:"aiDefeats,omitempty"`
+	ClinicVisited      bool   `json:"aiClinicVisited,omitempty"`
+	AlternateSpot      bool   `json:"aiAlternateSpot,omitempty"`
+	PetCareInitialized bool   `json:"aiPetCareInitialized,omitempty"`
 }
 
 var aiActorTemplates = []struct {
@@ -148,6 +150,7 @@ func (w *World) LoadAIActors(ctx context.Context, line, residents int) error {
 				return fmt.Errorf("read AI profile %s: %w", template.key, err)
 			}
 			p.char, p.goal = state.Character, state.Goal
+			p.petCareInitialized = state.PetCareInitialized
 			if p.resident != nil {
 				p.resident.returning, p.resident.trainingSteps = state.Returning, state.TrainingSteps
 				p.resident.resupplied = state.Resupplied
@@ -188,6 +191,10 @@ func (w *World) LoadAIActors(ctx context.Context, line, residents int) error {
 				bag = parsePets(w.StarterPetBag(template.pet, p.char.ID))
 			}
 		}
+		if !p.petCareInitialized {
+			withMount := template.key == "reef" || template.key == "samugir-maple" || template.key == "flint"
+			w.initializeAIActorPetCare(p, bag, withMount)
+		}
 		chooseAIActorBattlePet(bag)
 		p.char.Pets = bag.String()
 		roster.profiles = append(roster.profiles, p)
@@ -202,7 +209,7 @@ func (w *World) saveAIActor(e *entity) {
 	c.Floor, c.X, c.Y, c.Dir = e.floor, e.x, e.y, e.dir
 	c.Items, c.Pets = e.inv.String(), e.pets.String()
 	p.char = c
-	state := aiActorSave{Character: c, Goal: p.goal}
+	state := aiActorSave{Character: c, Goal: p.goal, PetCareInitialized: p.petCareInitialized}
 	if p.resident != nil {
 		state.Returning, state.TrainingSteps = p.resident.returning, p.resident.trainingSteps
 		state.Resupplied = p.resident.resupplied
@@ -265,6 +272,7 @@ func (w *World) placeAIActor(p *aiActorProfile, floor, x, y int) *entity {
 	w.setLuck(e)
 	w.loginAttach(e)
 	w.placeOnFloor(e, floor, x, y, e.dir)
+	w.maintainAIActorMount(e)
 	w.saveAIActor(e)
 	return e
 }
@@ -433,6 +441,7 @@ func (w *World) tickAIActors() {
 		}
 		if p.resident != nil && p.owner == nil && !e.busy() && e.party == nil && !now.Before(p.nextStep) {
 			p.nextStep = now.Add(1600 * time.Millisecond)
+			w.maintainAIActorMount(e)
 			w.stepAIResident(e)
 		}
 	}
