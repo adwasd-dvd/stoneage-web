@@ -64,8 +64,15 @@ func (l *gamePipeListener) dial(ctx context.Context, _, _ string) (net.Conn, err
 type trailDialogueFixture struct{}
 
 const testTrailQuestion = "我能用补给换通行吗？"
+const testAidQuestion = "我刚来，能送我点补给吗？"
 
 func (trailDialogueFixture) Reply(_ context.Context, instructions, input string) (string, error) {
+	if strings.Contains(input, `"question":"`+testAidQuestion+`"`) {
+		if !strings.Contains(instructions, "运气") || !strings.Contains(instructions, "giftAid 的 itemId=1510") {
+			return "", errors.New("model did not receive the player's gameplay status and current aid options")
+		}
+		return `{"reply":"这瓶给你路上备用。","action":"giftAid","itemId":1510}`, nil
+	}
 	if !strings.Contains(input, testTrailQuestion) || !strings.Contains(instructions, "itemId=1500") || !strings.Contains(instructions, "itemId=1510") {
 		return "", errors.New("model did not receive the player's question and current barter option")
 	}
@@ -142,6 +149,27 @@ func TestAIOverGameWebSocket(t *testing.T) {
 	}
 	reply := func(c *client, win map[string]any, button int, input string) {
 		c.send(&proto.NpcWindowReply{ID: npcID, Seq: num(win, "seq"), Button: button, Data: input})
+	}
+
+	first.send(&proto.Talk{ID: npcID})
+	reply(first, awaitWindow(first, "select"), 0, "2")
+	reply(first, awaitWindow(first, "wideinput"), world.BtnOK, testAidQuestion)
+	aid := awaitWindow(first, "widemessage")
+	if text, _ := aid["text"].(string); num(aid, "buttons") != world.BtnYesNo || !strings.Contains(text, "这瓶给你路上备用") || !strings.Contains(text, "免费领取 1 件气力回复药") {
+		t.Fatalf("expected a native aid confirmation with the character's reply, got %v", aid)
+	}
+	reply(first, aid, world.BtnYes, "")
+	first.expect("Inventory", func(m map[string]any) bool {
+		items, _ := m["items"].([]any)
+		for _, item := range items {
+			if num(item.(map[string]any), "id") == 1510 {
+				return true
+			}
+		}
+		return false
+	})
+	if result := awaitWindow(first, "widemessage"); !strings.Contains(result["text"].(string), "已免费领取") {
+		t.Fatalf("expected aid fulfillment, got %v", result)
 	}
 
 	first.send(&proto.Talk{ID: npcID})

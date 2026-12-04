@@ -111,6 +111,9 @@ func ordinaryAIShop(n *entity) bool {
 func (w *World) aiTradeContext(p, n *entity) string {
 	policy := w.aiProfile(n).offers
 	var facts strings.Builder
+	if w.isAITrailGuard(n) {
+		facts.WriteString(w.trailAidContext(p, n))
+	}
 	if b := policy.Bulk; b != nil && ordinaryAIShop(n) {
 		var stock []aiShopFact
 		for _, g := range w.shopGoods(n.npc.Arg) {
@@ -136,7 +139,7 @@ func (w *World) aiTradeContext(p, n *entity) string {
 	if facts.Len() == 0 {
 		return ""
 	}
-	return facts.String() + "输出一个 JSON 对象：reply 为角色台词；action 为空、bulk、passGold 或 passItem。bulk 需要 itemId、quantity、discount 三个整数。passItem 需要填写玩家选中的 itemId，数量按上面的通行定价。passGold 不需要金额。只有玩家明确提出交易时才给动作；对方还没选定物品时，先请对方选择。本轮的报价须经服务器确认才能交付或放行。"
+	return facts.String() + "输出一个 JSON 对象：reply 为角色台词；action 为空，或选择上面明确可用的一项能力。bulk 需要 itemId、quantity、discount 三个整数。passItem 需要填写玩家选中的 itemId，数量按上面的通行定价。passGold 不需要金额。只有玩家明确提出交易时才给交易动作；对方还没选定支付物品时，先请对方选择。玩家求助时，可以结合真实状况给建议；如果有上面可用的免费补给，按需要自行选择一件，用 giftAid 和 itemId 提议赠送，并在台词里说出理由。每个角色只领一次免费新人补给。本轮的报价或赠送须经服务器确认。"
 }
 
 func (w *World) canAIPass(p, n *entity, g *AIPassPolicy) bool {
@@ -183,6 +186,10 @@ func (w *World) quoteAIOffer(p, n *entity, d aiDecision) (*aiOffer, string) {
 	}
 	offer := &aiOffer{decision: d, expires: w.now().Add(45 * time.Second)}
 	switch d.Action {
+	case "giftAid":
+		if item := w.trailAidItem(p, n, d.ItemID); item != nil {
+			return offer, fmt.Sprintf("免费领取 1 件%s？", item.Name)
+		}
 	case "bulk":
 		if w.aiProfile(n) == nil {
 			break
@@ -219,6 +226,13 @@ func (w *World) presentAIOffer(p, n *entity, offer *aiOffer, confirmation string
 func (w *World) settleAIOffer(p, n *entity, offer *aiOffer) {
 	var response string
 	switch d := offer.decision; d.Action {
+	case "giftAid":
+		if item := w.trailAidItem(p, n, d.ItemID); item != nil && w.addItem(p.inv, w.newItem(item)) >= 0 {
+			p.char.AITrailAidClaimed = true
+			response = fmt.Sprintf("已免费领取 1 件%s。", item.Name)
+			w.recordAINPCReceipt(p, n, response)
+			w.itemsChanged(p)
+		}
 	case "bulk":
 		g, price, ok := w.aiBulkGood(p, n, d)
 		if ok && price == offer.price && g.fame == offer.fame && w.shopBuyUnits(p, n, g, d.Quantity, price, true) {

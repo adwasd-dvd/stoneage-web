@@ -332,6 +332,10 @@ func (w *World) startAIDialogue(p, target *entity, question string, modal bool) 
 					offer, confirmation = w.quoteAIOffer(p, n, decision)
 				}
 				if offer != nil {
+					if decision.Action == "giftAid" {
+						words := []rune(reply)
+						confirmation = string(words[:min(len(words), MaxChatRunes/2)]) + "\n\n" + confirmation
+					}
 					reply = confirmation
 				} else {
 					reply = "现在无法按这个条件成交。你可以继续商量。"
