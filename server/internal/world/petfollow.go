@@ -63,6 +63,9 @@ func (w *World) dropPetFollow(e *entity, slot int) bool {
 
 // petFollowStep 是主人走了一步之后（char_walk.c）：宠物朝"主人的位置往宠物那边退一格"走一步。
 func (w *World) petFollowStep(e *entity) {
+	if e.aiActor != nil {
+		w.stepAIActorPet(e)
+	}
 	o := e.follow
 	if o == nil {
 		return
@@ -74,25 +77,35 @@ func (w *World) petFollowStep(e *entity) {
 	if o.floor != e.floor {
 		return
 	}
+	if w.moveFollowingPet(e, o) {
+		if o.ground.steps++; o.ground.steps > petFollowMaxSteps {
+			o.ground.steps = 0
+			w.pickupFollowPet(e, o)
+		}
+	}
+}
+
+func (w *World) moveFollowingPet(e, o *entity) bool {
 	ex, ey := e.x-sign(e.x-o.x), e.y-sign(e.y-o.y)
 	dx, dy := sign(ex-o.x), sign(ey-o.y)
 	if dx == 0 && dy == 0 {
-		return
+		return false
 	}
 	nx, ny := o.x+dx, o.y+dy
 	if !w.game.Tiles.Walkable(w.game.Floors[o.floor], nx, ny) {
-		return
+		return false
 	}
 	o.x, o.y, o.dir = nx, ny, moveDir(dx, dy)
 	w.broadcastMove(o)
-	if o.ground.steps++; o.ground.steps > petFollowMaxSteps {
-		o.ground.steps = 0
-		w.pickupFollowPet(e, o)
-	}
+	return true
 }
 
 // petFollowWarp 是 CHAR_warpToSpecificPoint 里的 Robin petFollow：主人传送时跟着的宠物传到同一格。
 func (w *World) petFollowWarp(e *entity) {
+	if e.aiActor != nil {
+		w.removeAIActorPet(e)
+		w.syncAIActorPet(e)
+	}
 	o := e.follow
 	if o == nil {
 		return

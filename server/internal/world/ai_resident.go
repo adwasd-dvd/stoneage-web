@@ -339,7 +339,7 @@ func (w *World) searchAIResidentPath(e *entity, startX, startY int, goal aiWaypo
 	seen := search.seen
 	seen[[2]int{startX, startY}] = true
 	for _, o := range w.floors[e.floor] {
-		if o != e && !o.hidden() {
+		if o != e && !o.hidden() && !o.isAIActorPet() {
 			seen[[2]int{o.x, o.y}] = true
 		}
 	}

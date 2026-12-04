@@ -64,6 +64,26 @@ func TestAIActorCompanionLifecycle(t *testing.T) {
 	if p == nil || p.char.Level != 5 {
 		t.Fatalf("expected matching level-five profile, got %v", p)
 	}
+	var followerID int
+	w.Do(func() {
+		o := p.petFollower
+		if o == nil || chebyshev(p.entity, o) > 1 || o.ground != nil || p.entity.pets.Pets[0] == nil {
+			t.Error("companion did not display its active pet on the map")
+			return
+		}
+		followerID = o.id
+	})
+	seenPet := false
+	for _, msg := range player.take() {
+		if appear, ok := msg.(*proto.ObjAppear); ok {
+			for _, obj := range appear.Objs {
+				seenPet = seenPet || obj.ID == followerID && obj.Kind == "pet"
+			}
+		}
+	}
+	if !seenPet {
+		t.Fatal("the nearby client did not receive the pet sprite")
+	}
 
 	w.Move(id, h.X, h.Y, step)
 	w.Do(func() {
@@ -78,6 +98,9 @@ func TestAIActorCompanionLifecycle(t *testing.T) {
 		foe.Def = 0
 		p.entity.char.Exp = bd.NextLevelExp(5) - 1
 		w.startBattleWith(w.players[id], []*battle.Fighter{foe}, nil, func(string, []*entity) {})
+		if p.petFollower != nil || p.entity.fight.pet < 0 || w.floors[p.entity.floor][followerID] != nil {
+			t.Error("the displayed pet did not move from the map into the battle")
+		}
 	})
 	w.BattleCommand(id, "guard", -1, -1)
 	w.Do(func() {
@@ -99,10 +122,13 @@ func TestAIActorCompanionLifecycle(t *testing.T) {
 		if p.entity.fight != nil || p.entity.char.Level <= 5 {
 			t.Errorf("combat did not finish with native XP and leveling; level=%d", p.entity.char.Level)
 		}
+		if p.petFollower == nil {
+			t.Error("the pet did not return to the map after the fight")
+		}
 	})
 	w.Chat(id, "near", "/companion dismiss", 0, 1)
 	w.Do(func() {
-		if p.entity != nil || p.owner != nil || w.players[id].party != nil {
+		if p.entity != nil || p.petFollower != nil || p.owner != nil || w.players[id].party != nil {
 			t.Error("companion was not removed from party and map")
 		}
 	})

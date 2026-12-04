@@ -452,6 +452,7 @@ func (w *World) leave(e *entity) {
 		e.aiPending = nil
 	}
 	w.abandonBattle(e)
+	w.removeAIActorPet(e)
 	w.cancelTrade(e)
 	w.vendorClear(e)
 	w.dropItemsAtLogout(e)

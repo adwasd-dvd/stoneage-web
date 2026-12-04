@@ -23,6 +23,7 @@ type aiActorProfile struct {
 	medic              bool
 	char               store.Character
 	entity             *entity
+	petFollower        *entity
 	owner              *entity
 	nextStep           time.Time
 	goal, tactic       string
@@ -157,13 +158,6 @@ func (w *World) LoadAIActors(ctx context.Context, line, residents int) error {
 			p.char = store.Character{Level: template.level, Sprite: data.PlayerSprites[(i*4)%len(data.PlayerSprites)], HP: -1, MP: -1,
 				Vital: 5 + template.level, Str: 5 + template.level, Tgh: 5 + template.level/2,
 				Dex: 5 + template.level/2, Earth: 5, Water: 5, Elder: -1, Gold: 100}
-			if bd := w.game.Battle; bd != nil {
-				if enemy := bd.Enemies[template.pet]; enemy != nil && bd.Temps[enemy.TempNo] != nil {
-					bag := parsePets(w.StarterPetBag(template.pet, int64(id)))
-					bag.Battle = 0
-					p.char.Pets = bag.String()
-				}
-			}
 			// Use an ordinary starter weapon where it exists in this data set.
 			inv := &inventory{}
 			if def := w.game.Items[0]; def != nil && def.Type <= data.ItemBow {
@@ -188,6 +182,14 @@ func (w *World) LoadAIActors(ctx context.Context, line, residents int) error {
 			p.resident.circuit = &samugirCircuit
 		}
 		p.char.ID, p.char.Name = int64(id), template.name
+		bag := parsePets(p.char.Pets)
+		if bd := w.game.Battle; bag.freeCount() == PetSlots && bd != nil {
+			if enemy := bd.Enemies[template.pet]; enemy != nil && bd.Temps[enemy.TempNo] != nil {
+				bag = parsePets(w.StarterPetBag(template.pet, p.char.ID))
+			}
+		}
+		chooseAIActorBattlePet(bag)
+		p.char.Pets = bag.String()
 		roster.profiles = append(roster.profiles, p)
 	}
 	w.aiActors = roster
@@ -276,7 +278,7 @@ func (w *World) aiWalkable(floor, x, y int) bool {
 		return false
 	}
 	for _, o := range w.floors[floor] {
-		if o.x == x && o.y == y && !o.hidden() {
+		if o.x == x && o.y == y && !o.hidden() && !o.isAIActorPet() {
 			return false
 		}
 	}

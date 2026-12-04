@@ -175,6 +175,10 @@ func (w *World) startBattleWith(e *entity, enemies []*battle.Fighter, npc *entit
 func (w *World) joinRoom(room *battleRoom, m *entity, slot int) {
 	w.cancelTrade(m)
 	m.clearAction()
+	if m.aiActor != nil {
+		chooseAIActorBattlePet(m.pets)
+		w.removeAIActorPet(m)
+	}
 	b := room.b
 	p := w.playerFighter(m, slot)
 	b.Add(p)
@@ -667,6 +671,9 @@ func (w *World) endMember(e *entity, win int) string {
 	}
 	w.sendStatus(e)
 	w.broadcastMark(e) // CHAR_sendBattleEffect(OFF)
+	if !p.Flown {
+		w.syncAIActorPet(e)
+	}
 	if p.Escaped {
 		w.leaveParty(e, false) // 逃走：CHAR_DischargePartyNoMsg（队长逃走就解散）
 	}
