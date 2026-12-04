@@ -16,7 +16,32 @@ func (w *World) shopAIActor(e *entity) bool {
 	if len(shops) == 0 {
 		return false
 	}
-	return w.upgradeAIWeapon(e, shops) || w.sellAILoot(e, shops)
+	return w.restockAIMedicine(e, shops) || w.upgradeAIWeapon(e, shops) || w.sellAILoot(e, shops)
+}
+
+func (w *World) restockAIMedicine(e *entity, shops []*entity) bool {
+	if !e.aiActor.medic || w.recoveryItemSlot(e.inv) >= 0 {
+		return false
+	}
+	var seller *entity
+	var best shopGood
+	for _, shop := range shops {
+		for _, good := range w.shopGoods(shop.npc.Arg) {
+			if !isBattleRecovery(good.def) || good.def.DropAtLogout || good.price <= 0 || good.fame > 0 ||
+				good.price > e.char.Gold || (e.char.Trans == 0 && e.char.Level < good.def.Level) {
+				continue
+			}
+			if seller == nil || good.price < best.price || (good.price == best.price && shop.id < seller.id) {
+				seller, best = shop, good
+			}
+		}
+	}
+	if seller == nil || !w.shopBuyUnits(e, seller, best, 1, best.price, true) {
+		return false
+	}
+	w.face(e, seller)
+	w.itemsChanged(e)
+	return true
 }
 
 // upgradeAIWeapon takes a shopping turn when the actor is beside a shop with an affordable upgrade.

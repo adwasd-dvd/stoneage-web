@@ -323,6 +323,80 @@ func TestAIActorSellsBattleLootAtNativeShop(t *testing.T) {
 	t.Fatal("proceeds of the sale were not persisted")
 }
 
+func TestAIMedicUsesAndReplenishesNativeBattleMedicine(t *testing.T) {
+	w, db, game := setup(t)
+	shop := findNPC(t, w, "ItemShop", "ss_1005_14_14")
+	c, _ := besideNPC(t, w, db, "watchmedic", shop)
+	w.Do(func() {
+		if err := w.LoadAIActors(context.Background(), 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.aiActors.nextTick = time.Now().Add(time.Hour)
+		leader := w.players[int(c.ID)]
+		profile := w.aiActors.profiles[2]
+		actor := w.spawnAIActor(profile, leader, 1)
+		if actor == nil {
+			t.Error("could not place the medic near the pharmacy")
+			return
+		}
+		w.placeOnFloor(actor, shop.floor, shop.x, shop.y+1, 0)
+		for slot := w.recoveryItemSlot(actor.inv); slot >= 0; slot = w.recoveryItemSlot(actor.inv) {
+			actor.inv[slot] = nil
+		}
+		const healingSupply = 1500
+		initial := actor.char.Gold
+		w.roamAIActor(actor, leader)
+		slot := w.recoveryItemSlot(actor.inv)
+		if slot < 0 || actor.inv[slot].ID != healingSupply || actor.char.Gold != initial-game.Items[healingSupply].Cost {
+			t.Error("empty medic did not buy the ordinary pharmacy supply at list price")
+			return
+		}
+		gold := actor.char.Gold
+		w.roamAIActor(actor, leader)
+		if actor.char.Gold != gold || w.countItem(actor, healingSupply) != 1 {
+			t.Error("medic bought more supplies while still carrying medicine")
+		}
+		w.placeOnFloor(actor, shop.floor, shop.x, shop.y+1, 0)
+		w.attachCompanion(leader, profile)
+		arena := battle.New(w.rnd)
+		arena.Add(&battle.Fighter{Slot: 0, HP: 30, MaxHP: 100, Player: true})
+		arena.Add(&battle.Fighter{Slot: 1, HP: 100, MaxHP: 100, Player: true})
+		arena.Add(&battle.Fighter{Slot: 10, HP: 50, MaxHP: 50})
+		room := &battleRoom{b: arena}
+		leader.fight = &fight{room: room, b: arena, slot: 0, pet: -1}
+		actor.fight = &fight{room: room, b: arena, slot: 1, pet: -1}
+		w.aiBattleCommands(actor)
+		if actor.fight.cmd == nil || actor.fight.cmd.Kind != battle.UseItem {
+			t.Error("medic did not attempt to recover the leader's HP")
+			leader.fight, actor.fight = nil, nil
+			return
+		}
+		turn := arena.Resolve(map[int]battle.Command{
+			0:  {Kind: battle.Guard},
+			1:  *actor.fight.cmd,
+			10: {Kind: battle.Guard},
+		})
+		w.afterMemberTurn(actor, turn)
+		leader.fight, actor.fight = nil, nil
+		if arena.F[0].HP <= 30 || w.recoveryItemSlot(actor.inv) >= 0 {
+			t.Error("native battle did not heal the leader and consume the bought medicine")
+			return
+		}
+		w.companionCommand(leader, true)
+		actor = w.spawnAIActor(profile, leader, 1)
+		if actor == nil {
+			t.Error("dismissed medic could not resume autonomous play")
+			return
+		}
+		w.placeOnFloor(actor, shop.floor, shop.x, shop.y+1, 0)
+		w.roamAIActor(actor, leader)
+		if actor.char.Gold != gold-game.Items[healingSupply].Cost || w.countItem(actor, healingSupply) != 1 {
+			t.Error("the medic did not replenish the medicine consumed in combat")
+		}
+	})
+}
+
 func TestAIActorsAppearNearPlayersOnSeparateMaps(t *testing.T) {
 	w, db, _ := setup(t)
 	var clients [2]*fakeClient

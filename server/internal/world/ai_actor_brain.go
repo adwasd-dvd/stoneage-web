@@ -188,7 +188,7 @@ func (w *World) modelAIActorTell(player, actor *entity, message string, color in
 }
 
 func isBattleRecovery(d *data.ItemDef) bool {
-	return d != nil && d.UseFunc == "ITEM_useRecovery" && d.Field != 2 && strings.ContainsAny(d.Argument, "体全")
+	return d != nil && d.UseFunc == "ITEM_useRecovery" && d.Field != 2 && strings.Contains(d.Argument, "体")
 }
 
 func (w *World) recoveryItemSlot(inv *inventory) int {

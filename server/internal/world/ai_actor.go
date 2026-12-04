@@ -21,6 +21,7 @@ const (
 
 type aiActorProfile struct {
 	key, role          string
+	medic              bool
 	char               store.Character
 	entity             *entity
 	owner              *entity
@@ -69,7 +70,7 @@ func (w *World) LoadAIActors(ctx context.Context, line int) error {
 	for i, template := range aiActorTemplates {
 		id := aiActorIDBase + line*len(aiActorTemplates) + i
 		key := fmt.Sprintf("ai-player:v1:%d:%s", line, template.key)
-		p := &aiActorProfile{key: key, role: template.role}
+		p := &aiActorProfile{key: key, role: template.role, medic: template.medic}
 		saved, err := w.db.GetKV(ctx, key)
 		if err != nil {
 			return err
