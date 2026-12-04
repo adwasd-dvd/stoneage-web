@@ -109,6 +109,20 @@ func (d *AIDialogue) visibleFacts(w *World, p, n *entity) (string, []string) {
 	if floor := w.game.Floors[n.floor]; floor != nil {
 		fmt.Fprintf(&b, "交谈地点：%s。\n", floor.Name)
 	}
+	period := [...]string{"夜间", "早晨", "白昼", "傍晚"}[lsSection(w.saHour())]
+	fmt.Fprintf(&b, "收到提问时是游戏里的%s，旅人等级 %d。\n", period, p.char.Level)
+	if size := w.partySize(p); size > 0 {
+		fmt.Fprintf(&b, "旅人和队友共 %d 人。\n", size)
+	} else {
+		b.WriteString("旅人当前独行。\n")
+	}
+	if p.pets != nil {
+		if slot := p.pets.Battle; slot >= 0 && slot < len(p.pets.Pets) && p.pets.Pets[slot] != nil {
+			b.WriteString("旅人已经设置了出战宠物。\n")
+		} else {
+			b.WriteString("旅人当前没有设置出战宠物。\n")
+		}
+	}
 	b.WriteString(d.facts)
 	for _, fact := range d.lore {
 		if (fact.Phase == "completed" && p.eventDone(fact.Event)) ||
@@ -120,6 +134,26 @@ func (d *AIDialogue) visibleFacts(w *World, p, n *entity) (string, []string) {
 		}
 	}
 	return b.String(), visible
+}
+
+// aiGuardStatus describes this guard's own native challenge without revealing hidden requirements.
+func (w *World) aiGuardStatus(p, n *entity) string {
+	if n.npc.Function != "NPCEnemy" {
+		return ""
+	}
+	arg := n.npc.Arg
+	switch {
+	case !w.npcEnemyValid(n):
+		return "这名守卫的挑战当前不可用。"
+	case !w.npcEnemyCheck(p, arg):
+		return "这名旅人当前没有满足本关的挑战条件。你不知道未列出的具体条件。"
+	case npcArgNum(arg, "onebattle") == 1 && w.npcEnemyBusy(n):
+		return "你正在应战，请这名旅人稍等。"
+	case npcEnemyType(arg) == 0:
+		return "旅人满足本关条件，走到你面前的阻拦处可触发原生挑战。"
+	default:
+		return "旅人满足本关条件，站在相邻一格，面向你并选择原有选项可开启挑战。"
+	}
 }
 
 func (d *AIDialogue) memoryKey(line string, charID int64) string {

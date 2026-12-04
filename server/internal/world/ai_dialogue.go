@@ -215,6 +215,10 @@ func (w *World) startAIDialogue(p, target *entity, question string, modal bool) 
 	turns := slices.Clone(p.aiTurns[key])
 	receipts := matchingAINPCReceipts(p.char.AINPCReceipts, key)
 	facts, visible := d.visibleFacts(w, p, target)
+	guardStatus := w.aiGuardStatus(p, target)
+	if guardStatus != "" {
+		facts += "\n" + guardStatus
+	}
 	trailState := p.char.TrailPermit
 	onTrail := w.isAITrailGuard(target)
 	if onTrail {
@@ -268,6 +272,10 @@ func (w *World) startAIDialogue(p, target *entity, question string, modal bool) 
 			}
 			if _, current := d.visibleFacts(w, p, n); !slices.Equal(current, visible) {
 				w.sysMsg(p, "情况变了，请重新问一次。", colorYellow)
+				return
+			}
+			if w.aiGuardStatus(p, n) != guardStatus {
+				w.sysMsg(p, "关口的情况变了，请重新问一次。", colorYellow)
 				return
 			}
 			if onTrail && p.char.TrailPermit != trailState {

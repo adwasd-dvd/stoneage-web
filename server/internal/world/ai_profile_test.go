@@ -45,6 +45,7 @@ func TestAINPCProfileLoreAndMemoryIsolation(t *testing.T) {
 	w.Do(func() {
 		w.UseAIDialogue(context.Background(), profiles...)
 		w.floors[h.Floor][ea.id], w.floors[h.Floor][eb.id] = ea, eb
+		w.now = func() time.Time { return time.Unix(saEra+500*saDay/1024+1, 0) }
 	})
 	c := newChar(t, db, "loretest", h.Floor, h.X, h.Y)
 	cl := &fakeClient{}
@@ -80,12 +81,18 @@ func TestAINPCProfileLoreAndMemoryIsolation(t *testing.T) {
 	}
 
 	initial := ask(ea, "第一次见面")
-	if strings.Contains(initial.instructions, stage.Text) || !strings.Contains(initial.instructions, "东边向导") {
+	if strings.Contains(initial.instructions, stage.Text) || !strings.Contains(initial.instructions, "东边向导") ||
+		!strings.Contains(initial.instructions, "游戏里的夜间，旅人等级 1") ||
+		!strings.Contains(initial.instructions, "没有设置出战宠物") {
 		t.Fatalf("unexpected initial context: %s", initial.instructions)
 	}
-	w.Do(func() { w.players[id].setEventNow(event) })
+	w.Do(func() {
+		w.players[id].setEventNow(event)
+		w.now = func() time.Time { return time.Unix(saEra+800*saDay/1024+1, 0) }
+	})
 	active := ask(ea, "进行任务时的私人问题")
-	if !strings.Contains(active.instructions, stage.Text) || !strings.Contains(active.input, "第一次见面") {
+	if !strings.Contains(active.instructions, stage.Text) || !strings.Contains(active.input, "第一次见面") ||
+		!strings.Contains(active.instructions, "游戏里的早晨") {
 		t.Fatal("active hint or prior dialogue unavailable")
 	}
 	other := ask(eb, "另一位向导")
@@ -99,4 +106,27 @@ func TestAINPCProfileLoreAndMemoryIsolation(t *testing.T) {
 		!strings.Contains(revoked.input, "第一次见面") {
 		t.Fatal("history exposed a hint after its quest stage ended")
 	}
+}
+
+func TestAIGuardObservesNativeChallengeConditions(t *testing.T) {
+	w, db, _ := setup(t)
+	guard := findNPC(t, w, "NPCEnemy", "sb_dbt.arg")
+	c, _ := besideNPC(t, w, db, "aiguardfacts", guard)
+	w.Do(func() {
+		p := w.players[int(c.ID)]
+		if status := w.aiGuardStatus(p, guard); !strings.Contains(status, "相邻一格") {
+			t.Errorf("the Ruri guard did not describe its actual entry point: %s", status)
+		}
+		guardWithQuest := *guard
+		npc := *guard.npc
+		npc.Arg += "\nB_evnow:39\n"
+		guardWithQuest.npc = &npc
+		if status := w.aiGuardStatus(p, &guardWithQuest); !strings.Contains(status, "没有满足") || strings.Contains(status, "39") {
+			t.Errorf("condition should be visible without exposing hidden quest requirements: %s", status)
+		}
+		p.setEventNow(39)
+		if status := w.aiGuardStatus(p, &guardWithQuest); !strings.Contains(status, "相邻一格") {
+			t.Errorf("the challenge did not become available after fulfilling the native condition: %s", status)
+		}
+	})
 }
