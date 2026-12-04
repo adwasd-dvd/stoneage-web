@@ -420,8 +420,14 @@ func TestBattleFlow(t *testing.T) {
 		if e.fight != nil {
 			t.Error("战斗结束后应清掉战斗状态")
 		}
-		if end.Result == "win" && e.char.Exp != end.Exp {
-			t.Errorf("经验应为 %d，实际 %d", end.Exp, e.char.Exp)
+		if end.Result == "win" {
+			wantExp := c.Exp + end.Exp
+			for level := c.Level; level < c.Level+end.LevelUp; level++ {
+				wantExp -= g.Battle.NextLevelExp(level)
+			}
+			if wantLevel := c.Level + end.LevelUp; e.char.Level != wantLevel || e.char.Exp != wantExp {
+				t.Errorf("应为 %d 级、经验 %d，实际 %d 级、经验 %d", wantLevel, wantExp, e.char.Level, e.char.Exp)
+			}
 		}
 	})
 }
