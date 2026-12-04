@@ -2,6 +2,7 @@ package world
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -12,14 +13,14 @@ import (
 )
 
 func TestAITrailFromNativeMenuToPersistedPass(t *testing.T) {
-	for _, action := range []string{"item", "gold", "combat", "companion", "model"} {
+	for _, action := range []string{"item", "alternate", "legacy", "gold", "combat", "companion", "model"} {
 		t.Run(action, func(t *testing.T) {
 			w, db, _ := setup(t)
 			h := data.Hometowns[0]
 			var installErr error
 			w.Do(func() {
 				if action == "model" {
-					model := fixedOfferModel(`{"reply":"带上一件补给就行。","action":"passItem"}`)
+					model := fixedOfferModel(fmt.Sprintf(`{"reply":"带上一件补给就行。","action":"passItem","itemId":%d}`, trailHealingSupply))
 					w.UseAIDialogue(context.Background(), NewAIDialogue(model, h.Floor, "unused", ""))
 				}
 				installErr = w.InstallAITrail()
@@ -61,6 +62,25 @@ func TestAITrailFromNativeMenuToPersistedPass(t *testing.T) {
 					t.Error("acceptance did not grant exactly one supply")
 				}
 			})
+			barterChoice := "1"
+			var extraItem int
+			switch action {
+			case "alternate":
+				barterChoice, extraItem = "2", trailEnergySupply
+			case "legacy":
+				barterChoice, extraItem = "3", 2456
+			}
+			if extraItem > 0 {
+				w.Do(func() { w.addItem(w.players[id].inv, w.newItem(w.game.Items[extraItem])) })
+			}
+			selectBarter := func() {
+				t.Helper()
+				choices, ok := findWindow(cl.take(), "select")
+				if !ok || choices.Seq != trailBarterSeq {
+					t.Fatal("missing the native list of item alternatives")
+				}
+				w.NpcWindowReply(id, n.id, choices.Seq, 0, barterChoice)
+			}
 			switch action {
 			case "combat", "companion":
 				if action == "companion" {
@@ -118,6 +138,9 @@ func TestAITrailFromNativeMenuToPersistedPass(t *testing.T) {
 						choice = "2"
 					}
 					menu(choice)
+					if choice == "3" {
+						selectBarter()
+					}
 					pay, ok = findWindow(cl.take(), "widemessage")
 					if !ok || pay.Buttons != BtnYesNo {
 						t.Fatal("missing native payment confirmation")
@@ -133,6 +156,9 @@ func TestAITrailFromNativeMenuToPersistedPass(t *testing.T) {
 						t.Fatal("native payment decline did not return to the trial menu")
 					}
 					w.NpcWindowReply(id, n.id, trial.Seq, 0, choice)
+					if choice == "3" {
+						selectBarter()
+					}
 					pay, ok = findWindow(cl.take(), "widemessage")
 					if !ok || pay.Buttons != BtnYesNo {
 						t.Fatal("native payment could not be retried")
@@ -152,7 +178,8 @@ func TestAITrailFromNativeMenuToPersistedPass(t *testing.T) {
 				p := w.players[id]
 				if [3]int{p.floor, p.x, p.y} != trail.policy.To ||
 					p.char.TrailPermit != trailComplete || p.char.Gold != wantGold ||
-					w.countItem(p, trail.policy.ItemID) != wantItems || p.char.EndEvents != c.EndEvents {
+					w.countItem(p, trail.policy.ItemID) != wantItems || (extraItem > 0 && w.countItem(p, extraItem) != 0) ||
+					p.char.EndEvents != c.EndEvents {
 					t.Errorf("unexpected trail completion: %+v", p.char)
 				}
 			})

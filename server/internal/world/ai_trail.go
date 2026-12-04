@@ -13,6 +13,7 @@ const (
 	trailMenuSeq      = 91101
 	trailAcceptSeq    = 91102
 	trailChallengeSeq = 91103
+	trailBarterSeq    = 91104
 	trailActive       = 1
 	trailComplete     = 2
 )
@@ -22,7 +23,11 @@ type aiTrail struct {
 	policy AIPassPolicy
 }
 
-const trailName = "巡路员阿砾"
+const (
+	trailName          = "巡路员阿砾"
+	trailHealingSupply = 1500 // 萨姆吉尔商店的耐久力回复药
+	trailEnergySupply  = 1510 // 萨姆吉尔商店的气力回复药
+)
 
 // InstallAITrail adds the development scenario before World.Run.
 func (w *World) InstallAITrail() error {
@@ -68,7 +73,16 @@ func (w *World) InstallAITrail() error {
 	if guard == nil {
 		return errors.New("trail trial has no available guard placement")
 	}
-	w.aiTrail = &aiTrail{guard: guard, policy: AIPassPolicy{Gold: 10, ItemID: supply.ID, ItemCount: 1, To: dest}}
+	policy := AIPassPolicy{Gold: 10, ItemID: supply.ID, ItemCount: 1, To: dest}
+	if medicine := w.game.Items[trailHealingSupply]; medicine != nil && medicine.ID != supply.ID {
+		policy.ItemID = medicine.ID
+		// Characters who accepted before the supply change still have a usable payment.
+		policy.Items = append(policy.Items, AIPassItem{ItemID: supply.ID, Count: 1})
+	}
+	if medicine := w.game.Items[trailEnergySupply]; medicine != nil && medicine.ID != policy.ItemID && medicine.ID != supply.ID {
+		policy.Items = append([]AIPassItem{{ItemID: medicine.ID, Count: 1}}, policy.Items...)
+	}
+	w.aiTrail = &aiTrail{guard: guard, policy: policy}
 	w.addToFloor(guard)
 	if len(w.aiDialogues) > 0 {
 		base := w.aiDialogues[0]
@@ -98,8 +112,7 @@ func (w *World) trailMenu(p, guard *entity) {
 	lines := "2\n巡路试行\n\n"
 	switch p.char.TrailPermit {
 	case trailActive:
-		name := w.game.Items[w.aiTrail.policy.ItemID].Name
-		lines += fmt.Sprintf("挑战练习对手\n支付 %d 石币免战\n交出 %d 个%s免战", w.aiTrail.policy.Gold, w.aiTrail.policy.ItemCount, name)
+		lines += fmt.Sprintf("挑战练习对手\n支付 %d 石币免战\n用物品换通行", w.aiTrail.policy.Gold)
 	case trailComplete:
 		lines += "再次前往村里"
 	default:
@@ -113,7 +126,7 @@ func (w *World) trailMenu(p, guard *entity) {
 
 func (w *World) trailWindowReply(p, guard *entity, win *npcWindow, button int, choice string) bool {
 	switch win.seq {
-	case trailMenuSeq, trailAcceptSeq, trailChallengeSeq:
+	case trailMenuSeq, trailAcceptSeq, trailChallengeSeq, trailBarterSeq:
 	default:
 		return false
 	}
@@ -142,6 +155,17 @@ func (w *World) trailWindowReply(p, guard *entity, win *npcWindow, button int, c
 		if button == BtnYes && p.char.TrailPermit == trailActive && trailCanFight(p) {
 			w.startTrailChallenge(p, guard)
 		}
+	case trailBarterSeq:
+		if button == BtnCancel {
+			w.trailMenu(p, guard)
+			return true
+		}
+		index := data.Atoi(choice) - 1
+		if button == 0 && p.party == nil && index >= 0 && index < len(win.ids) {
+			if offer, text := w.quoteAIOffer(p, guard, aiDecision{Action: "passItem", ItemID: win.ids[index]}); offer != nil {
+				w.presentAIOffer(p, guard, offer, text)
+			}
+		}
 	}
 	return true
 }
@@ -166,15 +190,27 @@ func (w *World) chooseTrailOption(p, guard *entity, choice string) {
 		w.warpTrail(p)
 	case choice == "1" && p.char.TrailPermit == trailActive:
 		w.sendWindow(p, guard, "message", BtnYesNo, trailChallengeSeq, "接受练习对手的挑战？")
-	case (choice == "2" || choice == "3") && p.char.TrailPermit == trailActive:
-		action := "passGold"
-		if choice == "3" {
-			action = "passItem"
-		}
-		if offer, text := w.quoteAIOffer(p, guard, aiDecision{Action: action}); offer != nil {
+	case choice == "2" && p.char.TrailPermit == trailActive:
+		if offer, text := w.quoteAIOffer(p, guard, aiDecision{Action: "passGold"}); offer != nil {
 			w.presentAIOffer(p, guard, offer, text)
 		}
+	case choice == "3" && p.char.TrailPermit == trailActive:
+		w.trailBarterMenu(p, guard)
 	}
+}
+
+func (w *World) trailBarterMenu(p, guard *entity) {
+	var lines strings.Builder
+	lines.WriteString("2\n你想用什么换取通行？\n\n")
+	var ids []int
+	for _, payment := range w.aiTrail.policy.itemPayments() {
+		if item := w.game.Items[payment.ItemID]; item != nil {
+			fmt.Fprintf(&lines, "交出 %d 个%s\n", payment.Count, item.Name)
+			ids = append(ids, payment.ItemID)
+		}
+	}
+	w.sendWindow(p, guard, "select", BtnCancel, trailBarterSeq, strings.TrimSuffix(lines.String(), "\n"))
+	p.window.ids = ids
 }
 
 func trailCanFight(p *entity) bool {

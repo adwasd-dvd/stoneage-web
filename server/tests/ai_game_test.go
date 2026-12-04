@@ -66,10 +66,10 @@ type trailDialogueFixture struct{}
 const testTrailQuestion = "我能用补给换通行吗？"
 
 func (trailDialogueFixture) Reply(_ context.Context, instructions, input string) (string, error) {
-	if !strings.Contains(input, testTrailQuestion) || !strings.Contains(instructions, "当前可提议 passItem") {
+	if !strings.Contains(input, testTrailQuestion) || !strings.Contains(instructions, "itemId=1500") || !strings.Contains(instructions, "itemId=1510") {
 		return "", errors.New("model did not receive the player's question and current barter option")
 	}
-	return `{"reply":"可以用补给换取通行。","action":"passItem"}`, nil
+	return `{"reply":"可以用补给换取通行。","action":"passItem","itemId":1500}`, nil
 }
 
 func TestAIOverGameWebSocket(t *testing.T) {
