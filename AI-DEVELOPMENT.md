@@ -46,6 +46,8 @@ bash run-ai-dev.sh --no-build
 
 第一条会打印 OpenAI 授权链接。用同一台电脑的浏览器打开并确认权限，再查看终端结果。服务端用官方授权端点交换凭证，核对回调状态、签名、客户端、身份和订阅权限。Linux 默认把凭证保存在 `~/.config/stoneage-ai/chatgpt-session.json`，权限为 `0600`。访问令牌临近过期时自动刷新。授权或刷新失败后可重新运行登录命令。可在 ChatGPT 的设置中断开此应用并查看用量。 [授权流程](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) · [续期](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions)
 
+`--ai-models` 按账号的模型目录列出可选模型 ID。`--ai-probe` 会区分订阅不可用、达到用量限制和模型不受支持。刷新凭证确认失效时，请重新执行 `--ai-login`，它会沿用原注册。临时服务故障会保留现有授权。 [模型目录](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference) · [错误处理](https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery)
+
 开发版默认关闭模型。配置模型后，服务只允许监听本机回环地址，供服主自用测试。进入游戏并站在配置的角色两格之内，点击 NPC 选择「自由交谈」即可在原生窗口输入，「原有选项」进入 NPC 原来的交互。聊天栏也接受 `/npc` 打开菜单，或用 `/npc 你想说的话` 直接发送。
 
 只配置模型和令牌时，服务端加载[内置角色档案](server/cmd/saserver/ai_profiles.json)。四个出生村的村长家向导、萨姆吉尔武器店店员，以及琉璃洞窟十四楼的守护者可以自由交谈。店员可以谈批购。洞窟守护者会根据第 39 号事件是否进行或完成提供不同提示，该情节仍使用原有挑战规则。

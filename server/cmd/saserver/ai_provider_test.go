@@ -14,6 +14,47 @@ type providerTransport func(*http.Request) (*http.Response, error)
 
 func (p providerTransport) RoundTrip(r *http.Request) (*http.Response, error) { return p(r) }
 
+func TestChatGPTPlanProbeReportsUsefulFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, want string
+		status           int
+	}{
+		{"completed", "data: {\"type\":\"response.output_text.delta\",\"delta\":\"你好\"}\n\ndata: {\"type\":\"response.completed\"}\n\n", "你好", http.StatusOK},
+		{"usage limit", `{"error":{"code":"subscription_sharing_usage_limit_exceeded","message":"private response text"}}`, "https://chatgpt.com/settings/usage", http.StatusTooManyRequests},
+		{"unsupported model", `{"error":{"code":"subscription_sharing_unsupported_capability","param":"model"}}`, "--ai-models", http.StatusBadRequest},
+		{"direct admission", `{"detail":"private response text"}`, "请检查服主账号", http.StatusUnauthorized},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := &chatGPTDialogue{model: "catalog-model", token: func(context.Context) (string, error) { return "test-plan", nil }}
+			provider.client = &http.Client{Transport: providerTransport(func(r *http.Request) (*http.Response, error) {
+				var body struct {
+					Model         string
+					Store, Stream bool
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Fatal(err)
+				}
+				if r.URL.String() != "https://api.openai.com/v1/responses" || r.Header.Get("Authorization") != "Bearer test-plan" ||
+					body.Model != provider.model || body.Store || !body.Stream {
+					t.Fatal("unexpected ChatGPT plan request")
+				}
+				return &http.Response{StatusCode: tc.status, Header: http.Header{"X-Request-Id": {"test-request"}}, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+			})}
+			reply, err := provider.Reply(context.Background(), "NPC", "你好")
+			if tc.status == http.StatusOK {
+				if err != nil || reply != tc.want {
+					t.Fatalf("Reply() = %q, %v", reply, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "test-request") ||
+				strings.Contains(err.Error(), "private response text") || strings.Contains(err.Error(), "test-plan") {
+				t.Fatalf("unexpected ChatGPT failure diagnostic: %v", err)
+			}
+		})
+	}
+}
+
 func TestAIProviderHTTPContracts(t *testing.T) {
 	for _, tc := range []struct {
 		name, response, endpoint string

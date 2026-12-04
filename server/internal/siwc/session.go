@@ -24,6 +24,9 @@ const (
 	planScope = "chatgpt.tokens.use.direct"
 )
 
+var errSessionUnavailable = errors.New("ChatGPT plan session unavailable; run --ai-login")
+var errRefreshRejected = errors.New("ChatGPT refresh token expired or was rejected; run --ai-login")
+
 type Session struct {
 	Path   string
 	client *http.Client
@@ -58,11 +61,14 @@ type tokenResponse struct {
 
 func (s *Session) AccessToken(ctx context.Context) (string, error) {
 	c, err := s.load()
+	if errors.Is(err, os.ErrNotExist) {
+		return "", errSessionUnavailable
+	}
 	if err != nil {
 		return "", err
 	}
 	if !c.authorized() {
-		return "", errors.New("ChatGPT plan session unavailable; run --ai-login")
+		return "", errSessionUnavailable
 	}
 	if time.Until(c.Expires) > time.Minute {
 		return c.AccessToken, nil
@@ -78,7 +84,7 @@ func (s *Session) AccessToken(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if !c.authorized() {
-		return "", errors.New("ChatGPT plan session unavailable; run --ai-login")
+		return "", errSessionUnavailable
 	}
 	if time.Until(c.Expires) > time.Minute {
 		return c.AccessToken, nil
@@ -87,6 +93,13 @@ func (s *Session) AccessToken(ctx context.Context) (string, error) {
 		"grant_type": {"refresh_token"}, "client_id": {c.ClientID},
 		"refresh_token": {c.RefreshToken}, "resource": {resource},
 	})
+	if errors.Is(err, errRefreshRejected) {
+		c.AccessToken, c.RefreshToken, c.IDToken = "", "", ""
+		c.Scope, c.Expires = "", time.Time{}
+		if saveErr := s.save(c); saveErr != nil {
+			return "", errors.Join(err, fmt.Errorf("clear expired ChatGPT credentials: %w", saveErr))
+		}
+	}
 	if err != nil {
 		return "", err
 	}
@@ -137,8 +150,14 @@ func (s *Session) exchange(ctx context.Context, form url.Values) (tokenResponse,
 			Error string `json:"error"`
 		}
 		_ = json.NewDecoder(io.LimitReader(res.Body, 64*1024)).Decode(&failure)
-		if failure.Error == "invalid_grant" {
-			return tokenResponse{}, errors.New("ChatGPT authorization expired or was rejected; run --ai-login")
+		switch failure.Error {
+		case "invalid_grant", "invalid_refresh_token", "token_expired", "refresh_token_expired", "refresh_token_invalidated", "refresh_token_reused":
+			if form.Get("grant_type") == "refresh_token" {
+				return tokenResponse{}, errRefreshRejected
+			}
+			return tokenResponse{}, errors.New("ChatGPT authorization expired or was rejected; run --ai-login again")
+		case "invalid_client":
+			return tokenResponse{}, errors.New("OpenAI rejected this ChatGPT client registration (invalid_client)")
 		}
 		return tokenResponse{}, fmt.Errorf("OpenAI token service returned HTTP %d", res.StatusCode)
 	}

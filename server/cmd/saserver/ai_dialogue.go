@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -157,7 +158,7 @@ func (c *chatGPTDialogue) Reply(ctx context.Context, instructions, question stri
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("Responses API HTTP %d", res.StatusCode)
+		return "", chatGPTResponseError(res)
 	}
 	scanner := bufio.NewScanner(res.Body)
 	scanner.Buffer(make([]byte, 4096), 1024*1024)
@@ -190,4 +191,39 @@ func (c *chatGPTDialogue) Reply(ctx context.Context, instructions, question stri
 		return "", err
 	}
 	return "", errors.New("Responses stream finished without a completion event")
+}
+
+func chatGPTResponseError(res *http.Response) error {
+	var body struct {
+		Error struct{ Code, Param string }
+	}
+	_ = json.NewDecoder(io.LimitReader(res.Body, 32*1024)).Decode(&body)
+	var diagnostic strings.Builder
+	fmt.Fprintf(&diagnostic, "ChatGPT Responses API HTTP %d", res.StatusCode)
+	if code := body.Error.Code; code != "" && len(code) <= 96 {
+		fmt.Fprintf(&diagnostic, " (%q)", code)
+	}
+	if id := res.Header.Get("x-request-id"); id != "" && len(id) <= 128 {
+		fmt.Fprintf(&diagnostic, " request %q", id)
+	}
+	switch body.Error.Code {
+	case "subscription_sharing_user_not_eligible":
+		diagnostic.WriteString("。当前 ChatGPT 账号或工作区无法使用订阅推理")
+	case "subscription_sharing_usage_limit_exceeded":
+		diagnostic.WriteString("。订阅用量达到限制，请查看 https://chatgpt.com/settings/usage")
+	case "subscription_sharing_usage_unavailable", "subscription_sharing_user_unavailable":
+		diagnostic.WriteString("。订阅服务暂时不可用，请稍后重试")
+	case "subscription_sharing_unsupported_capability":
+		if param := body.Error.Param; param != "" && len(param) <= 96 {
+			fmt.Fprintf(&diagnostic, "。当前订阅不支持参数 %q", param)
+		}
+		if body.Error.Param == "model" {
+			diagnostic.WriteString("，请通过 --ai-models 重新选择模型")
+		}
+	default:
+		if res.StatusCode == http.StatusUnauthorized {
+			diagnostic.WriteString("。请检查服主账号的 ChatGPT 授权")
+		}
+	}
+	return errors.New(diagnostic.String())
 }

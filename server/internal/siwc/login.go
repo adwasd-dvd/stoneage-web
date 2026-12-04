@@ -223,16 +223,34 @@ func (s *Session) Models(ctx context.Context) ([]string, error) {
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("model list returned HTTP %d", res.StatusCode)
 	}
-	var list struct{ Data []struct{ ID string } }
+	var list struct {
+		Models []struct {
+			Slug       string
+			Visibility string
+		} `json:"models"`
+		Data []struct{ ID string } `json:"data"`
+	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, 512*1024)).Decode(&list); err != nil {
 		return nil, errors.New("invalid model list")
 	}
 	var ids []string
-	for _, model := range list.Data {
-		if id := strings.TrimSpace(model.ID); id != "" {
-			ids = append(ids, id)
+	if list.Models != nil {
+		for _, model := range list.Models {
+			if slug := strings.TrimSpace(model.Slug); model.Visibility == "list" && slug != "" && !slices.Contains(ids, slug) {
+				ids = append(ids, slug)
+			}
 		}
+	} else {
+		for _, model := range list.Data {
+			if id := strings.TrimSpace(model.ID); id != "" {
+				ids = append(ids, id)
+			}
+		}
+		slices.Sort(ids)
+		ids = slices.Compact(ids)
 	}
-	slices.Sort(ids)
-	return slices.Compact(ids), nil
+	if len(ids) == 0 {
+		return nil, errors.New("no visible models for this ChatGPT registration")
+	}
+	return ids, nil
 }

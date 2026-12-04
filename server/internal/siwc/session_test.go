@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -97,6 +98,77 @@ func TestRefreshSerializesRotation(t *testing.T) {
 	saved, err := s1.load()
 	if err != nil || calls.Load() != 1 || saved.RefreshToken != "new-refresh" || saved.Scope != loginScopes {
 		t.Fatalf("refresh rotation was not persisted once: calls=%d error=%v", calls.Load(), err)
+	}
+}
+
+func TestChatGPTPlanModelCatalog(t *testing.T) {
+	s := New(filepath.Join(t.TempDir(), "session.json"))
+	c := credential{HostID: "host", ClientID: "oaiapp_catalog", Subject: "test", AccessToken: "plan-access", RefreshToken: "plan-refresh",
+		Scope: loginScopes, Expires: time.Now().Add(time.Hour)}
+	if err := s.save(c); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		body string
+		want []string
+	}{
+		{`{"models":[{"slug":"gpt-z","visibility":"list"},{"slug":"hidden","visibility":"hide"},{"slug":"gpt-a","visibility":"list"},{"slug":"gpt-z","visibility":"list"}]}`, []string{"gpt-z", "gpt-a"}},
+		{`{"data":[{"id":"raw-z"},{"id":"raw-a"}]}`, []string{"raw-a", "raw-z"}},
+		{`{"models":[{"slug":"hidden","visibility":"hide"}],"data":[{"id":"raw-a"}]}`, nil},
+	} {
+		s.client.Transport = transportFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.String() != resource+"/models" || r.Header.Get("Authorization") != "Bearer plan-access" {
+				return nil, fmt.Errorf("model discovery did not use the ChatGPT owner session")
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+		})
+		got, err := s.Models(context.Background())
+		if !slices.Equal(got, tc.want) || (err != nil) != (tc.want == nil) {
+			t.Fatalf("Models() = %v, %v, want %v", got, err, tc.want)
+		}
+	}
+}
+
+func TestChatGPTRefreshClearsOnlyRejectedCredentials(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		status     int
+		rejected   bool
+	}{
+		{"revoked", `{"error":"refresh_token_invalidated"}`, http.StatusBadRequest, true},
+		{"temporary", `{"error":"temporarily_unavailable"}`, http.StatusServiceUnavailable, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := New(filepath.Join(t.TempDir(), "session.json"))
+			c := credential{HostID: "host", ClientID: "oaiapp_existing", Subject: "test", IDToken: "old-id", AccessToken: "old-access",
+				RefreshToken: "old-refresh", Scope: loginScopes, Expires: time.Now().Add(-time.Minute)}
+			if err := s.save(c); err != nil {
+				t.Fatal(err)
+			}
+			var requests int
+			s.client.Transport = transportFunc(func(*http.Request) (*http.Response, error) {
+				requests++
+				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+			})
+			if got, err := s.AccessToken(context.Background()); err == nil || got != "" {
+				t.Fatal("failed refresh returned a usable token")
+			}
+			saved, err := s.load()
+			if err != nil || saved.ClientID != c.ClientID || saved.HostID != c.HostID || saved.Subject != c.Subject {
+				t.Fatalf("refresh failure lost the registration: %v", err)
+			}
+			if tc.rejected {
+				if saved.AccessToken != "" || saved.RefreshToken != "" || saved.IDToken != "" || saved.authorized() {
+					t.Fatal("revoked tokens remained in the saved registration")
+				}
+				_, _ = s.AccessToken(context.Background())
+				if requests != 1 {
+					t.Fatal("retried a refresh with revoked credentials")
+				}
+			} else if saved.AccessToken != c.AccessToken || saved.RefreshToken != c.RefreshToken || !saved.authorized() {
+				t.Fatal("temporary failure cleared reusable credentials")
+			}
+		})
 	}
 }
 
