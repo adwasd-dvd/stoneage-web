@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strconv"
 	"time"
 )
 
@@ -24,12 +25,24 @@ func runAICommand(command string) error {
 
 	switch command {
 	case "--ai-login":
+		var callbackPort int
+		if value := os.Getenv("STONEAGE_AI_CALLBACK_PORT"); value != "" {
+			var err error
+			callbackPort, err = strconv.Atoi(value)
+			if err != nil || callbackPort < 0 || callbackPort > 65535 {
+				return errors.New("STONEAGE_AI_CALLBACK_PORT must be an integer between 0 and 65535")
+			}
+		}
 		session, err := aiSession()
 		if err != nil {
 			return err
 		}
-		if err := session.Login(ctx, func(link string) {
-			fmt.Println("在同一台电脑的浏览器里打开「使用 ChatGPT 继续」链接。")
+		if err := session.Login(ctx, callbackPort, func(link string) {
+			if callbackPort == 0 {
+				fmt.Println("在同一台电脑的浏览器里打开「使用 ChatGPT 继续」链接。")
+			} else {
+				fmt.Printf("在能访问 127.0.0.1:%d 授权回调的浏览器里打开链接。\n", callbackPort)
+			}
 			fmt.Println(link)
 		}); err != nil {
 			return err

@@ -15,6 +15,17 @@ type providerTransport func(*http.Request) (*http.Response, error)
 
 func (p providerTransport) RoundTrip(r *http.Request) (*http.Response, error) { return p(r) }
 
+func TestAILoginRejectsInvalidCallbackPorts(t *testing.T) {
+	for _, value := range []string{"65536", "-1", "0.0.0.0:14550"} {
+		t.Run(value, func(t *testing.T) {
+			t.Setenv("STONEAGE_AI_CALLBACK_PORT", value)
+			if err := runAICommand("--ai-login"); err == nil || !strings.Contains(err.Error(), "STONEAGE_AI_CALLBACK_PORT") {
+				t.Fatalf("invalid callback port was not reported: %v", err)
+			}
+		})
+	}
+}
+
 func TestChatGPTPlanProbeReportsUsefulFailures(t *testing.T) {
 	for _, tc := range []struct {
 		name, body, want string

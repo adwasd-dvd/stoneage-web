@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -100,7 +101,10 @@ func newHostID() (string, error) {
 	return fmt.Sprintf("urn:uuid:%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:]), nil
 }
 
-func (s *Session) Login(ctx context.Context, present func(string)) error {
+func (s *Session) Login(ctx context.Context, callbackPort int, present func(string)) error {
+	if callbackPort < 0 || callbackPort > 65535 {
+		return errors.New("ChatGPT authorization callback port must be between 0 and 65535")
+	}
 	if err := os.MkdirAll(filepath.Dir(s.Path), 0700); err != nil {
 		return err
 	}
@@ -133,7 +137,7 @@ func (s *Session) Login(ctx context.Context, present func(string)) error {
 		return err
 	}
 
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	listener, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(callbackPort)))
 	if err != nil {
 		return fmt.Errorf("could not listen for the local authorization callback: %w", err)
 	}
