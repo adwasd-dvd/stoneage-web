@@ -23,7 +23,7 @@ func TestAIPlayerNativeTrade(t *testing.T) {
 	var itemSlot, aiID, price int
 	var initErr error
 	w.Do(func() {
-		initErr = w.LoadAIActors(context.Background(), 1)
+		initErr = w.LoadAIActors(context.Background(), 1, 2)
 		if initErr != nil {
 			return
 		}

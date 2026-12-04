@@ -85,7 +85,7 @@ func TestAITrailFromNativeMenuToPersistedPass(t *testing.T) {
 			case "combat", "companion":
 				if action == "companion" {
 					w.Do(func() {
-						if err := w.LoadAIActors(context.Background(), 1); err != nil {
+						if err := w.LoadAIActors(context.Background(), 1, 2); err != nil {
 							t.Error(err)
 							return
 						}

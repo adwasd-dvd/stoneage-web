@@ -49,7 +49,7 @@ func TestAIActorModelGoalAndOwnerTactics(t *testing.T) {
 	defer cancel()
 	w.Do(func() {
 		w.UseAIDialogue(ctx)
-		initErr = w.LoadAIActors(ctx, 1)
+		initErr = w.LoadAIActors(ctx, 1, 2)
 		if initErr != nil {
 			return
 		}

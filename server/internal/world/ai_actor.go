@@ -33,10 +33,11 @@ type aiActorProfile struct {
 }
 
 type aiActorRoster struct {
-	profiles []*aiActorProfile
-	nextTick time.Time
-	brain    *AIActorBrain
-	training map[int][]data.EncountArea
+	profiles    []*aiActorProfile
+	nextTick    time.Time
+	brain       *AIActorBrain
+	training    map[int][]data.EncountArea
+	routeSearch aiRouteSearch
 }
 
 type aiActorSave struct {
@@ -61,14 +62,35 @@ var aiActorTemplates = []struct {
 	{"flint", "火石·AI", "前锋", 24, 4, false},
 	{"reef", "礁芽·AI", "渔村练级者", 1, 1, false},
 	{"tide", "汐禾·AI", "渔村行旅医护", 3, 2, true},
+	{"shell", "拾贝·AI", "渔村拾贝人", 2, 3, false},
+	{"seabreeze", "海风·AI", "渔村练级者", 4, 4, false},
+	{"float", "浮子·AI", "渔村行旅医护", 3, 1, true},
+	{"shoal", "浅滩·AI", "渔村练级者", 1, 2, false},
+	{"sail", "纸帆·AI", "渔村见习航手", 2, 1, false},
+	{"sandbar", "沙洲·AI", "渔村练级者", 5, 4, false},
+	{"rope", "小索·AI", "渔村练级者", 2, 2, false},
+	{"reed", "苇青·AI", "渔村行旅医护", 3, 3, true},
+	{"cloud", "潮云·AI", "渔村练级者", 3, 4, false},
+	{"moon", "湾月·AI", "渔村练级者", 2, 1, false},
+	{"farshore", "远岸·AI", "渔村练级者", 4, 2, false},
+	{"light", "岸灯·AI", "渔村行旅医护", 4, 3, true},
+	{"brine", "盐花·AI", "渔村练级者", 1, 1, false},
+	{"anchor", "铁锚·AI", "渔村练级者", 5, 4, false},
 }
 
-const aiCompanionProfiles = 4 // Keep the original four profiles' IDs stable.
+const (
+	aiCompanionProfiles = 4 // Keep the original four profiles' IDs stable.
+	DefaultAIResidents  = 6
+	MaxAIResidents      = 16
+)
 
 // LoadAIActors prepares a durable, line-specific roster before World.Run.
-func (w *World) LoadAIActors(ctx context.Context, line int) error {
+func (w *World) LoadAIActors(ctx context.Context, line, residents int) error {
 	if line < 1 || line > 100000 {
 		return fmt.Errorf("invalid AI roster line %d", line)
+	}
+	if residents < 0 || residents > MaxAIResidents {
+		return fmt.Errorf("AI residents must be between 0 and %d", MaxAIResidents)
 	}
 	roster := &aiActorRoster{training: make(map[int][]data.EncountArea)}
 	if bd := w.game.Battle; bd != nil {
@@ -78,14 +100,27 @@ func (w *World) LoadAIActors(ctx context.Context, line int) error {
 			}
 		}
 	}
-	for i, template := range aiActorTemplates {
+	var medicine *data.ItemDef
+	for _, def := range w.game.Items {
+		if def.Cost > 0 && !def.DropAtLogout && !strings.HasPrefix(def.Name, "*") && isBattleRecovery(def) &&
+			(medicine == nil || def.Cost < medicine.Cost || (def.Cost == medicine.Cost && def.ID < medicine.ID)) {
+			medicine = def
+		}
+	}
+	for i, template := range aiActorTemplates[:aiCompanionProfiles+residents] {
 		id := aiActorIDBase + line*aiCompanionProfiles + i
 		key := fmt.Sprintf("ai-player:v1:%d:%s", line, template.key)
 		p := &aiActorProfile{key: key, role: template.role, medic: template.medic}
 		if i >= aiCompanionProfiles {
 			index := i - aiCompanionProfiles
 			id = aiActorIDBase + 500000 + line*8 + index
+			if index >= 8 {
+				id = aiActorIDBase + 1500000 + (line-1)*8 + (index - 8)
+			}
 			p.resident = newAIResident(index)
+			if index >= 2 {
+				p.nextStep = w.now().Add(time.Duration(index) * 2400 * time.Millisecond)
+			}
 		}
 		saved, err := w.db.GetKV(ctx, key)
 		if err != nil {
@@ -104,7 +139,7 @@ func (w *World) LoadAIActors(ctx context.Context, line int) error {
 				p.resident.clinicVisited, p.resident.alternateSpot = state.ClinicVisited, state.AlternateSpot
 			}
 		} else {
-			p.char = store.Character{Level: template.level, Sprite: data.PlayerSprites[i*4], HP: -1, MP: -1,
+			p.char = store.Character{Level: template.level, Sprite: data.PlayerSprites[(i*4)%len(data.PlayerSprites)], HP: -1, MP: -1,
 				Vital: 5 + template.level, Str: 5 + template.level, Tgh: 5 + template.level/2,
 				Dex: 5 + template.level/2, Earth: 5, Water: 5, Elder: -1, Gold: 100}
 			if bd := w.game.Battle; bd != nil {
@@ -119,19 +154,9 @@ func (w *World) LoadAIActors(ctx context.Context, line int) error {
 			if def := w.game.Items[0]; def != nil && def.Type <= data.ItemBow {
 				inv[data.SlotArm] = w.newItem(def)
 			}
-			if template.medic {
-				var supply *data.ItemDef
-				for _, def := range w.game.Items {
-					if def.Cost > 0 && !def.DropAtLogout && !strings.HasPrefix(def.Name, "*") &&
-						isBattleRecovery(def) && (supply == nil || def.Cost < supply.Cost ||
-						def.Cost == supply.Cost && def.ID < supply.ID) {
-						supply = def
-					}
-				}
-				if supply != nil {
-					for range 3 {
-						w.addItem(inv, w.newItem(supply))
-					}
+			if template.medic && medicine != nil {
+				for range 3 {
+					w.addItem(inv, w.newItem(medicine))
 				}
 			}
 			p.char.Items = inv.String()

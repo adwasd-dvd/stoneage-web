@@ -30,9 +30,10 @@ func AIActorTellPrompt(leader bool) string {
 }
 
 type AIActorBrain struct {
-	model     DialogueModel
-	decisions chan struct{}
-	chats     chan struct{}
+	model         DialogueModel
+	decisions     chan struct{}
+	chats         chan struct{}
+	planningCalls [6]time.Time // Access is serialized by decisions across all lines.
 }
 
 // NewActorBrain shares the configured model while giving background planning a
@@ -131,12 +132,20 @@ func (w *World) planAIActor(e *entity, reason string) bool {
 	default:
 		return false
 	}
-	if !p.takeModelCall(w.now()) {
+	now := w.now()
+	if oldest := brain.planningCalls[0]; !oldest.IsZero() && now.Before(oldest.Add(aiModelWindow)) {
+		p.nextPlan = oldest.Add(aiModelWindow)
 		<-brain.decisions
 		return false
 	}
+	if !p.takeModelCall(now) {
+		<-brain.decisions
+		return false
+	}
+	copy(brain.planningCalls[:], brain.planningCalls[1:])
+	brain.planningCalls[len(brain.planningCalls)-1] = now
 	p.planning = true
-	p.nextPlan = w.now().Add(aiPlanInterval)
+	p.nextPlan = now.Add(aiPlanInterval)
 	floor, input := e.floor, w.actorObservation(e)
 	input.Reason = reason
 	go func() {

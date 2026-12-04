@@ -1156,7 +1156,7 @@ func (w *World) placeOnFloor(e *entity, floor, x, y, dir int) {
 // removeFromFloor 从当前楼层移除，并让看得到它的玩家删掉它。
 func (w *World) removeFromFloor(e *entity) {
 	for _, o := range w.floors[e.floor] {
-		if o != e && o.client != nil && o.visible[e.id] {
+		if o != e && o.client != nil && o.aiActor == nil && o.visible[e.id] {
 			delete(o.visible, e.id)
 			o.client.Send(&proto.ObjDisappear{IDs: []int{e.id}})
 		}
@@ -1170,6 +1170,9 @@ func near(a, b *entity) bool {
 
 // refreshView 重新计算 e 能看到的实体，发出增减。
 func (w *World) refreshView(e *entity) {
+	if e.aiActor != nil {
+		return // Simulated players use server entities directly and have no screen to refresh.
+	}
 	appear := []proto.ObjInfo{}
 	gone := []int{}
 	for _, o := range w.floors[e.floor] {
@@ -1202,7 +1205,7 @@ func (w *World) refreshView(e *entity) {
 // announce 让附近的其他玩家看到 e（新出现）。
 func (w *World) announce(e *entity) {
 	for _, o := range w.floors[e.floor] {
-		if o != e && o.client != nil && near(o, e) && !o.visible[e.id] {
+		if o != e && o.client != nil && o.aiActor == nil && near(o, e) && !o.visible[e.id] {
 			o.visible[e.id] = true
 			o.client.Send(&proto.ObjAppear{Objs: []proto.ObjInfo{e.info()}})
 		}
@@ -1215,7 +1218,7 @@ func (w *World) broadcastMove(e *entity) {
 		w.refreshView(e)
 	}
 	for _, o := range w.floors[e.floor] {
-		if o == e || o.client == nil {
+		if o == e || o.client == nil || o.aiActor != nil {
 			continue
 		}
 		in := near(o, e)

@@ -104,7 +104,7 @@ func TestAIOverGameWebSocket(t *testing.T) {
 	if err := w.InstallAITrail(); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.LoadAIActors(ctx, 1); err != nil {
+	if err := w.LoadAIActors(ctx, 1, 2); err != nil {
 		t.Fatal(err)
 	}
 	go w.Run(ctx)

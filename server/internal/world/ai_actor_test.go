@@ -23,7 +23,7 @@ func TestAIActorCompanionLifecycle(t *testing.T) {
 	id := int(c.ID)
 	var loadErr error
 	w.Do(func() {
-		loadErr = w.LoadAIActors(context.Background(), 1)
+		loadErr = w.LoadAIActors(context.Background(), 1, 2)
 		if loadErr == nil {
 			w.tickAIActors()
 			w.aiActors.nextTick = time.Now().Add(time.Hour)
@@ -128,7 +128,7 @@ func TestAICompanionMatchesMedicalGapAndSupportsParty(t *testing.T) {
 	c.Level = 11
 	w.Enter(c, &fakeClient{})
 	w.Do(func() {
-		if err := w.LoadAIActors(context.Background(), 1); err != nil {
+		if err := w.LoadAIActors(context.Background(), 1, 2); err != nil {
 			t.Error(err)
 			return
 		}
@@ -174,7 +174,7 @@ func TestAICompanionAcceptsNativePartyRequest(t *testing.T) {
 	id := int(c.ID)
 	var actor *entity
 	w.Do(func() {
-		if err := w.LoadAIActors(context.Background(), 1); err != nil {
+		if err := w.LoadAIActors(context.Background(), 1, 2); err != nil {
 			t.Error(err)
 			return
 		}
@@ -217,7 +217,7 @@ func TestAIActorBuysAndKeepsWeaponFromNativeShop(t *testing.T) {
 	var profile *aiActorProfile
 	var purchased, remaining int
 	w.Do(func() {
-		if err := w.LoadAIActors(context.Background(), 1); err != nil {
+		if err := w.LoadAIActors(context.Background(), 1, 2); err != nil {
 			t.Error(err)
 			return
 		}
@@ -273,7 +273,7 @@ func TestAIActorSellsBattleLootAtNativeShop(t *testing.T) {
 	var profile *aiActorProfile
 	var wantGold int
 	w.Do(func() {
-		if err := w.LoadAIActors(context.Background(), 1); err != nil {
+		if err := w.LoadAIActors(context.Background(), 1, 2); err != nil {
 			t.Error(err)
 			return
 		}
@@ -333,7 +333,7 @@ func TestAIMedicUsesAndReplenishesNativeBattleMedicine(t *testing.T) {
 	shop := findNPC(t, w, "ItemShop", "ss_1005_14_14")
 	c, _ := besideNPC(t, w, db, "watchmedic", shop)
 	w.Do(func() {
-		if err := w.LoadAIActors(context.Background(), 1); err != nil {
+		if err := w.LoadAIActors(context.Background(), 1, 2); err != nil {
 			t.Error(err)
 			return
 		}
@@ -412,7 +412,7 @@ func TestAIResidentsAppearOnlyToPlayersOnTheirMap(t *testing.T) {
 		clients[i].take()
 	}
 	w.Do(func() {
-		if err := w.LoadAIActors(context.Background(), 1); err != nil {
+		if err := w.LoadAIActors(context.Background(), 1, 2); err != nil {
 			t.Error(err)
 			return
 		}
@@ -476,7 +476,7 @@ func TestAIActorTrainsThroughNativeEncountersWithoutModel(t *testing.T) {
 		battleData.Areas = []data.EncountArea{hunting}
 		fixture.Battle = &battleData
 		w.game = &fixture
-		if err := w.LoadAIActors(context.Background(), 1); err != nil {
+		if err := w.LoadAIActors(context.Background(), 1, 2); err != nil {
 			t.Error(err)
 			return
 		}

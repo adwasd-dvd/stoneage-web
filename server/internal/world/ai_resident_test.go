@@ -2,6 +2,7 @@ package world
 
 import (
 	"context"
+	"strconv"
 	"testing"
 	"time"
 
@@ -10,47 +11,56 @@ import (
 )
 
 func TestAIResidentsWalkFishingVillageCircuitWithoutPlayers(t *testing.T) {
+	for _, count := range []int{2, MaxAIResidents} {
+		t.Run(strconv.Itoa(count), func(t *testing.T) {
+			checkAIResidentCircuit(t, count)
+		})
+	}
+}
+
+func checkAIResidentCircuit(t *testing.T, count int) {
+	t.Helper()
 	w, _, game := setup(t)
 	w.Do(func() {
-		if err := w.LoadAIActors(context.Background(), 1); err != nil {
+		now := w.now()
+		w.now = func() time.Time { return now }
+		if err := w.LoadAIActors(context.Background(), 1, count); err != nil {
 			t.Error(err)
 			return
 		}
-		now := w.now()
-		w.now = func() time.Time { return now }
 		w.Rules.EncounterRate = 0 // Movement test; native encounters are exercised separately.
-		w.tickAIActors()
 		type trace struct {
 			actor                *entity
 			visitedShop, trained bool
 			returned             bool
 		}
-		var traces []trace
-		for _, profile := range w.aiActors.profiles {
-			if profile.resident == nil {
-				if profile.entity != nil {
-					t.Error("a reserve companion spawned without being requested")
-				}
-				continue
-			}
-			if profile.entity == nil || profile.entity.floor != fishingElderHouse {
-				t.Error("resident did not start in the fishing village elder's house")
-				return
-			}
-			traces = append(traces, trace{actor: profile.entity})
-		}
-		if len(traces) != 2 {
-			t.Errorf("expected two residents, got %d", len(traces))
-			return
-		}
-		for range 450 {
+		traces := make(map[int]*trace)
+		for range 500 {
 			now = now.Add(2 * time.Second)
 			w.tickAIActors()
-			for i := range traces {
-				tr := &traces[i]
-				e := tr.actor
-				p := e.aiActor
-				if p.entity != e || w.players[e.id] != e {
+			for _, p := range w.aiActors.profiles {
+				e := p.entity
+				if p.resident == nil {
+					if e != nil {
+						t.Error("a reserve companion spawned without being requested")
+						return
+					}
+					continue
+				}
+				id := int(p.char.ID)
+				tr := traces[id]
+				if tr == nil && e != nil {
+					if e.floor != fishingElderHouse {
+						t.Error("resident did not start in the fishing village elder's house")
+						return
+					}
+					tr = &trace{actor: e}
+					traces[id] = tr
+				}
+				if tr == nil {
+					continue
+				}
+				if tr.actor != e || w.players[e.id] != e {
 					t.Error("resident disappeared without players nearby")
 					return
 				}
@@ -61,11 +71,14 @@ func TestAIResidentsWalkFishingVillageCircuitWithoutPlayers(t *testing.T) {
 				}
 				tr.returned = tr.returned || (tr.trained && e.floor == fishingElderHouse)
 			}
-			if traces[0].returned && traces[1].returned && traces[0].visitedShop && traces[1].visitedShop {
-				return
-			}
+		}
+		if len(traces) != count {
+			t.Errorf("seen %d of %d residents", len(traces), count)
 		}
 		for _, tr := range traces {
+			if tr.visitedShop && tr.trained && tr.returned {
+				continue
+			}
 			e := tr.actor
 			t.Errorf("%s did not finish circuit (shop %t, training %t, returned %t): floor=%d position=(%d,%d), destination=%+v",
 				e.name, tr.visitedShop, tr.trained, tr.returned, e.floor, e.x, e.y, e.aiActor.resident.destination)
@@ -76,7 +89,7 @@ func TestAIResidentsWalkFishingVillageCircuitWithoutPlayers(t *testing.T) {
 func TestAIResidentUsesNativeClinicOnReturn(t *testing.T) {
 	w, _, _ := setup(t)
 	w.Do(func() {
-		if err := w.LoadAIActors(context.Background(), 1); err != nil {
+		if err := w.LoadAIActors(context.Background(), 1, 2); err != nil {
 			t.Error(err)
 			return
 		}

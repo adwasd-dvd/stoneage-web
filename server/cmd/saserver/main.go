@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -37,6 +38,16 @@ func main() {
 	}
 	level := new(slog.LevelVar)
 	log := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
+	enableAIPlayers := os.Getenv("STONEAGE_AI_PLAYERS") == "1"
+	residentCount := world.DefaultAIResidents
+	if value := strings.TrimSpace(os.Getenv("STONEAGE_AI_RESIDENTS")); enableAIPlayers && value != "" {
+		var err error
+		residentCount, err = strconv.Atoi(value)
+		if err != nil || residentCount < 0 || residentCount > world.MaxAIResidents {
+			log.Error("STONEAGE_AI_RESIDENTS 必须是有效的常驻冒险者人数", "min", 0, "max", world.MaxAIResidents)
+			os.Exit(1)
+		}
+	}
 	cfg, cfgPath, err := loadConfig()
 	if err != nil {
 		log.Error("读取设定失败", "file", cfgPath, "err", err)
@@ -127,12 +138,13 @@ func main() {
 					os.Exit(1)
 				}
 			}
-			if os.Getenv("STONEAGE_AI_PLAYERS") == "1" {
-				if err := w.LoadAIActors(ctx, id); err != nil {
+			if enableAIPlayers {
+				if err := w.LoadAIActors(ctx, id, residentCount); err != nil {
 					log.Error("AI 玩家存档加载失败", "line", id, "err", err)
 					os.Exit(1)
 				}
 				w.UseAIActorBrain(actorBrain)
+				log.Info("AI 玩家已加载", "line", id, "residents", residentCount)
 			}
 
 			if families == nil {
