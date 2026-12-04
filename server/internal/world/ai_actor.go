@@ -173,6 +173,7 @@ func (w *World) spawnAIActor(p *aiActorProfile, near *entity, maxRadius int) *en
 	}
 	p.entity, w.players[id] = e, e
 	w.setLuck(e)
+	w.loginAttach(e)
 	w.placeOnFloor(e, near.floor, x, y, e.dir)
 	w.saveAIActor(e)
 	return e
@@ -394,6 +395,9 @@ func (w *World) roamAIActor(e, observer *entity) {
 	}
 	if e.aiActor.goal == "rest" {
 		e.aiActor.goal = "explore"
+	}
+	if w.upgradeAIWeapon(e) {
+		return
 	}
 	if e.aiActor.goal == "train" {
 		if dir, ok := w.actorTrainingStep(e, observer); ok {

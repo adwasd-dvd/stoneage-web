@@ -159,3 +159,95 @@ func TestAICompanionMatchesMedicalGapAndSupportsParty(t *testing.T) {
 		}
 	})
 }
+
+func TestAIActorBuysAndKeepsWeaponFromNativeShop(t *testing.T) {
+	w, db, _ := setup(t)
+	shop := findNPC(t, w, "ItemShop", "ss_1001_17_13")
+	c, _ := besideNPC(t, w, db, "aiwatchshop", shop)
+	var profile *aiActorProfile
+	var purchased, remaining int
+	w.Do(func() {
+		if err := w.LoadAIActors(context.Background(), 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.aiActors.nextTick = time.Now().Add(time.Hour)
+		profile = w.aiActors.profiles[0]
+		profile.char.Level, profile.char.Gold = 24, 10000
+		profile.char.Str, profile.char.Dex = 50, 50
+		leader := w.players[int(c.ID)]
+		a := w.spawnAIActor(profile, leader, 2)
+		if a == nil || a.inv[data.SlotArm] == nil {
+			t.Error("could not place an AI player with the starting weapon")
+			return
+		}
+		w.placeOnFloor(a, shop.floor, shop.x, shop.y+1, 0)
+		old := a.inv[data.SlotArm]
+		w.roamAIActor(a, leader)
+		weapon := a.inv[data.SlotArm]
+		purchased, remaining = weapon.ID, a.char.Gold
+		if weapon == old || weapon.Mods[data.ModAtk] <= old.Mods[data.ModAtk] || a.inv[data.EquipSlots] != old {
+			t.Error("AI did not equip an improvement and keep the old weapon")
+		}
+		for _, good := range w.shopGoods(shop.npc.Arg) {
+			if good.def.ID == purchased && remaining == 10000-good.price {
+				return
+			}
+		}
+		t.Error("AI weapon was not purchased at the shop's listed price")
+	})
+	if t.Failed() {
+		return
+	}
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); {
+		raw, err := db.GetKV(context.Background(), profile.key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var state aiActorSave
+		if json.Unmarshal([]byte(raw), &state) == nil && state.Gold == remaining {
+			inv := parseInventory(state.Items)
+			if weapon := inv[data.SlotArm]; weapon != nil && weapon.ID == purchased && inv[data.EquipSlots] != nil {
+				return
+			}
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("purchased weapon and gold did not persist in the profile")
+}
+
+func TestAIActorsAppearNearPlayersOnSeparateMaps(t *testing.T) {
+	w, db, _ := setup(t)
+	var clients [2]*fakeClient
+	for i, h := range data.Hometowns[:2] {
+		c := newChar(t, db, "aipresence"+string(rune('a'+i)), h.Floor, h.X, h.Y)
+		clients[i] = &fakeClient{}
+		w.Enter(c, clients[i])
+		clients[i].take()
+	}
+	w.Do(func() {
+		if err := w.LoadAIActors(context.Background(), 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.tickAIActors()
+		w.aiActors.nextTick = time.Time{}
+		w.tickAIActors()
+		w.aiActors.nextTick = time.Now().Add(time.Hour)
+	})
+	var seen [2]int
+	for i, cl := range clients {
+		for _, msg := range cl.take() {
+			if appear, ok := msg.(*proto.ObjAppear); ok {
+				for _, obj := range appear.Objs {
+					if obj.ID >= aiActorIDBase {
+						seen[i] = obj.ID
+					}
+				}
+			}
+		}
+	}
+	if seen[0] == 0 || seen[1] == 0 || seen[0] == seen[1] {
+		t.Fatalf("expected distinct simulated players near both clients, got %v", seen)
+	}
+}
