@@ -897,6 +897,10 @@ func (w *World) Chat(charID int, channel, text string, color, area int) {
 			w.companionCommand(e, text == "/companion dismiss")
 			return
 		}
+		if text == "/companion trade" {
+			w.requestCompanionTrade(e)
+			return
+		}
 		if text == "/npc" || strings.HasPrefix(text, "/npc ") {
 			w.aiChat(e, strings.TrimSpace(strings.TrimPrefix(text, "/npc")))
 			return

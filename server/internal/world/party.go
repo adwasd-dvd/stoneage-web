@@ -285,6 +285,12 @@ func (w *World) leaveParty(e *entity, msg bool) {
 	if p == nil {
 		return
 	}
+	if e.trade != nil {
+		_, other := e.trade.side(e)
+		if other.e.party == p {
+			w.cancelTrade(e)
+		}
+	}
 	if p.leader() == e {
 		for i, m := range p.slots {
 			if m == nil {

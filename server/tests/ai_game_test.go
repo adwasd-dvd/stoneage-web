@@ -170,13 +170,49 @@ func TestAIOverGameWebSocket(t *testing.T) {
 	}
 
 	second.send(&proto.Talk{ID: npcID})
-	if menu := awaitWindow(second, "select"); !strings.Contains(menu["text"].(string), "接下巡路委托") {
+	menu := awaitWindow(second, "select")
+	if !strings.Contains(menu["text"].(string), "接下巡路委托") {
 		t.Fatalf("another player inherited the first player's permit: %v", menu)
 	}
+	reply(second, menu, 0, "1")
+	reply(second, awaitWindow(second, "message"), world.BtnYes, "")
+	const healingSupply = 1500
+	var supplySlot int
+	second.expect("Inventory", func(m map[string]any) bool {
+		items, _ := m["items"].([]any)
+		for _, item := range items {
+			if o := item.(map[string]any); num(o, "id") == healingSupply {
+				supplySlot = num(o, "slot")
+				return true
+			}
+		}
+		return false
+	})
+	awaitWindow(second, "select")
 	second.send(&proto.Chat{Channel: "near", Text: "/companion"})
 	member := second.expect("PartyMember", func(m map[string]any) bool { return num(m, "slot") == 1 && m["used"] == true })
 	if !strings.HasSuffix(member["name"].(string), "·AI") || num(member, "level") <= 0 {
 		t.Fatalf("expected an AI profile in the native party, got %v", member)
+	}
+	second.send(&proto.Chat{Channel: "near", Text: "/companion trade"})
+	if trade := second.expect("TradeOpen"); num(trade, "id") != num(member, "id") {
+		t.Fatalf("the party leader opened trade with the wrong actor: %v", trade)
+	}
+	second.send(&proto.Trade{Cmd: "item", Slot: supplySlot})
+	price := max(1, game.Items[healingSupply].Cost/3)
+	if quote := second.expect("TradeGold"); num(quote, "amount") != price {
+		t.Fatalf("companion did not offer the correct trade price: %v", quote)
+	}
+	second.send(&proto.Trade{Cmd: "lock"})
+	second.expect("TradeState", func(m map[string]any) bool { return m["state"] == "locked" })
+	second.send(&proto.Trade{Cmd: "ok"})
+	second.expect("TradeClose")
+	update := second.expect("Inventory")
+	if num(update, "gold") != price {
+		t.Fatalf("trade proceeds were not credited: %v", update)
+	}
+	if items, _ := update["items"].([]any); len(items) != 0 {
+		t.Fatalf("sold supplies remained in the player's bag: %v", items)
 	}
 	for _, c := range []*client{first, second} {
 		c.send(&proto.Logout{})

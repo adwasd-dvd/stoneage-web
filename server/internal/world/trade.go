@@ -148,7 +148,7 @@ func (w *World) tradeRequest(e *entity) {
 			continue
 		}
 		found = true
-		if !o.busy() && o.party == nil && o.fs&fsTrade != 0 {
+		if !o.busy() && o.party == nil && o.fs&fsTrade != 0 && (o.aiActor == nil || aiTradePartners(e, o)) {
 			cands = append(cands, o)
 		}
 	}
@@ -162,17 +162,20 @@ func (w *World) tradeRequest(e *entity) {
 	case len(cands) > 1:
 		w.sysMsg(e, "前方不只一位玩家喔！", colorYellow)
 	default:
-		o := cands[0]
-		w.sysMsg(e, fmt.Sprintf("请稍候，连络%s中···", o.name), colorYellow)
-		t := &trade{sides: [2]*tradeSide{{e: e}, {e: o}}}
-		e.trade, o.trade = t, t
-		e.client.Send(&proto.TradeOpen{ID: o.id, Name: o.name})
-		o.client.Send(&proto.TradeOpen{ID: e.id, Name: e.name})
-		w.broadcastMark(e) // 交易中的记号（CHAR_sendTradeEffect）
-		w.broadcastMark(o)
-		if o.aiActor != nil {
-			w.startAITrade(t, e, o)
-		}
+		w.openTrade(e, cands[0])
+	}
+}
+
+func (w *World) openTrade(e, o *entity) {
+	w.sysMsg(e, fmt.Sprintf("请稍候，连络%s中···", o.name), colorYellow)
+	t := &trade{sides: [2]*tradeSide{{e: e}, {e: o}}}
+	e.trade, o.trade = t, t
+	e.client.Send(&proto.TradeOpen{ID: o.id, Name: o.name})
+	o.client.Send(&proto.TradeOpen{ID: e.id, Name: e.name})
+	w.broadcastMark(e) // 交易中的记号（CHAR_sendTradeEffect）
+	w.broadcastMark(o)
+	if o.aiActor != nil {
+		w.startAITrade(t, e, o)
 	}
 }
 

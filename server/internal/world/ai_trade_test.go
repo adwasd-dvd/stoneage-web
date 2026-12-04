@@ -112,4 +112,30 @@ func TestAIPlayerNativeTrade(t *testing.T) {
 	}
 	confirm()
 	assertBalances(initialGold+payout-price, 1, 100-payout+price, 0)
+
+	guestChar := newChar(t, db, "aitradeguest", h.Floor, h.X, h.Y)
+	guest := &fakeClient{}
+	w.Enter(guestChar, guest)
+	w.Do(func() {
+		p, n := w.players[id], w.players[aiID]
+		w.attachCompanion(p, profile)
+		w.face(w.players[int(guestChar.ID)], n)
+	})
+	guest.take()
+	w.Trade(int(guestChar.ID), "request", 0, 0)
+	if msg, ok := find[*proto.TradeOpen](guest.take()); ok {
+		t.Fatalf("a visitor opened trade with another player's companion: %v", msg)
+	}
+	w.Chat(id, "near", "/companion trade", 0, 1)
+	if msg, ok := find[*proto.TradeOpen](cl.take()); !ok || msg.ID != aiID {
+		t.Fatalf("the leader could not open trade with their companion: %v", msg)
+	}
+	w.Trade(id, "item", itemSlot, 0)
+	w.Trade(id, "lock", 0, 0)
+	w.PartyKick(id, 1)
+	if _, ok := find[*proto.TradeClose](cl.take()); !ok {
+		t.Fatal("removing the companion did not close the open trade")
+	}
+	w.Trade(id, "ok", 0, 0)
+	assertBalances(initialGold+payout-price, 1, 100-payout+price, 0)
 }

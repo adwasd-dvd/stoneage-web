@@ -13,6 +13,26 @@ import (
 
 const aiTradeLifetime = 60 * time.Second
 
+func aiTradePartners(player, actor *entity) bool {
+	if p := actor.aiActor; p.owner != nil {
+		return p.owner == player && player.isLeader() && actor.party == player.party
+	}
+	return player.party == nil && actor.party == nil
+}
+
+func (w *World) requestCompanionTrade(player *entity) {
+	if player.isLeader() && !player.busy() {
+		for _, actor := range player.party.slots[1:] {
+			if actor != nil && actor.aiActor != nil && actor.aiActor.owner == player &&
+				!actor.busy() && !actor.hidden() && chebyshev(player, actor) <= 1 {
+				w.openTrade(player, actor)
+				return
+			}
+		}
+	}
+	w.sysMsg(player, "请在空闲时靠近自己的陪玩再发起交易。", colorYellow)
+}
+
 func (w *World) aiTradeItem(e *entity, slot int) *data.ItemDef {
 	if slot < data.EquipSlots || slot >= data.ItemSlots || e.inv[slot] == nil {
 		return nil
@@ -91,7 +111,7 @@ func (w *World) updateAITrade(t *trade, player, actor *tradeSide) {
 }
 
 func (w *World) aiTradeValid(t *trade, player, actor *tradeSide) bool {
-	if chebyshev(player.e, actor.e) > 1 || !tradeIntact(player) || !tradeIntact(actor) ||
+	if chebyshev(player.e, actor.e) > 1 || !aiTradePartners(player.e, actor.e) || !tradeIntact(player) || !tradeIntact(actor) ||
 		len(player.pets) != 0 || len(actor.pets) != 0 {
 		return false
 	}
