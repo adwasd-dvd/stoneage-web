@@ -58,6 +58,7 @@ type Character struct {
 	// 任务旗标（原版 CHAR_ENDEVENT..10 / CHAR_NOWEVENT..10 的位元）：做完的、进行中的事件编号，以逗号分开
 	EndEvents, NowEvents string
 	TrailPermit          int
+	AINPCReceipts        string
 	// 宠物（世界层序列化的 JSON：宠物栏 5 格与出战的宠物，原版 CHAR_MAXPETHAVE / CHAR_DEFAULTPET）
 	Pets string
 	// 魔法熟练度与抗魔（世界层序列化的 JSON：地水火风各自的熟练度、抗魔、两种经验，原版 CHAR_EARTH_EXP.. 等）
@@ -198,6 +199,7 @@ var migrations = []string{
 	`ALTER TABLE accounts ADD COLUMN secret BLOB NOT NULL DEFAULT X''`,
 	`ALTER TABLE characters ADD COLUMN trans_eq INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE characters ADD COLUMN ai_trail_permit INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE characters ADD COLUMN ai_npc_receipts TEXT NOT NULL DEFAULT ''`,
 }
 
 // OpenSQLite 打开（必要时创建）数据库文件。
@@ -322,12 +324,12 @@ func (s *sqliteStore) Authenticate(ctx context.Context, name, password string) (
 }
 
 const charCols = `id, account_id, name, sprite, level, hometown, floor, x, y, dir,
-	face, vital, str, tgh, dex, earth, water, fire, wind, charm, logins, exp, dp, trans, hp, mp, points, gold, items, elder, savepoints, fame, pool, endevent, nowevent, pets, magic, addexp, pig, addressbook, family, luck, luck_time, trans_eq, ai_trail_permit`
+	face, vital, str, tgh, dex, earth, water, fire, wind, charm, logins, exp, dp, trans, hp, mp, points, gold, items, elder, savepoints, fame, pool, endevent, nowevent, pets, magic, addexp, pig, addressbook, family, luck, luck_time, trans_eq, ai_trail_permit, ai_npc_receipts`
 
 func scanChar(row interface{ Scan(...any) error }) (Character, error) {
 	var c Character
 	err := row.Scan(&c.ID, &c.AccountID, &c.Name, &c.Sprite, &c.Level, &c.Hometown, &c.Floor, &c.X, &c.Y, &c.Dir,
-		&c.Face, &c.Vital, &c.Str, &c.Tgh, &c.Dex, &c.Earth, &c.Water, &c.Fire, &c.Wind, &c.Charm, &c.Logins, &c.Exp, &c.DP, &c.Trans, &c.HP, &c.MP, &c.Points, &c.Gold, &c.Items, &c.Elder, &c.SavePoints, &c.Fame, &c.Pool, &c.EndEvents, &c.NowEvents, &c.Pets, &c.Magic, &c.AddExp, &c.Pig, &c.AddressBook, &c.Family, &c.Luck, &c.LuckTime, &c.TransEq, &c.TrailPermit)
+		&c.Face, &c.Vital, &c.Str, &c.Tgh, &c.Dex, &c.Earth, &c.Water, &c.Fire, &c.Wind, &c.Charm, &c.Logins, &c.Exp, &c.DP, &c.Trans, &c.HP, &c.MP, &c.Points, &c.Gold, &c.Items, &c.Elder, &c.SavePoints, &c.Fame, &c.Pool, &c.EndEvents, &c.NowEvents, &c.Pets, &c.Magic, &c.AddExp, &c.Pig, &c.AddressBook, &c.Family, &c.Luck, &c.LuckTime, &c.TransEq, &c.TrailPermit, &c.AINPCReceipts)
 	return c, err
 }
 
@@ -450,10 +452,10 @@ func (s *sqliteStore) SaveExpPets(ctx context.Context, charID int64, exp int, pe
 func (s *sqliteStore) SaveProgress(ctx context.Context, c Character) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE characters SET level=?, exp=?, dp=?, charm=?, hp=?, mp=?, points=?,
 		vital=?, str=?, tgh=?, dex=?, earth=?, water=?, fire=?, wind=?, trans=?, gold=?, items=?, elder=?, savepoints=?, fame=?, pool=?, endevent=?, nowevent=?, pets=?, magic=?, addexp=?, pig=?, addressbook=?, family=?,
-		luck=?, luck_time=?, trans_eq=?, ai_trail_permit=? WHERE id = ?`,
+		luck=?, luck_time=?, trans_eq=?, ai_trail_permit=?, ai_npc_receipts=? WHERE id = ?`,
 		c.Level, c.Exp, c.DP, c.Charm, c.HP, c.MP, c.Points, c.Vital, c.Str, c.Tgh, c.Dex, c.Earth, c.Water, c.Fire, c.Wind, c.Trans,
 		c.Gold, c.Items, c.Elder, c.SavePoints, c.Fame, c.Pool, c.EndEvents, c.NowEvents, c.Pets, c.Magic, c.AddExp, c.Pig, c.AddressBook, c.Family,
-		c.Luck, c.LuckTime, c.TransEq, c.TrailPermit, c.ID)
+		c.Luck, c.LuckTime, c.TransEq, c.TrailPermit, c.AINPCReceipts, c.ID)
 
 	return err
 }

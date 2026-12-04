@@ -347,7 +347,11 @@ func (w *World) shopBuy(p, n *entity, sel string) bool {
 		return false
 	}
 	g := goods[idx-1]
-	return w.shopBuyUnits(p, n, g, count, g.price, false)
+	if !w.shopBuyUnits(p, n, g, count, g.price, false) {
+		return false
+	}
+	w.itemsChanged(p)
+	return true
 }
 
 func (w *World) shopBuyUnits(p, n *entity, g shopGood, count, unitPrice int, exact bool) bool {
@@ -376,7 +380,6 @@ func (w *World) shopBuyUnits(p, n *entity, g shopGood, count, unitPrice int, exa
 		p.char.Fame -= fame
 		w.sysMsg(p, fmt.Sprintf("成功扣除声望:%dＦ", fame/100), colorYellow)
 	}
-	w.itemsChanged(p)
 	return true
 }
 

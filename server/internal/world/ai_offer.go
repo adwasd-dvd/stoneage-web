@@ -97,7 +97,7 @@ func (w *World) aiTradeContext(p, n *entity) string {
 	if facts.Len() == 0 {
 		return ""
 	}
-	return facts.String() + "输出一个 JSON 对象：reply 为角色台词；action 为空、bulk、passGold 或 passItem。bulk 还需要 itemId、quantity、discount 三个整数。其他动作不需要金额或道具参数。只有玩家明确提出交易时才给动作。所有报价经服务器确认，请勿说已经交付或放行。"
+	return facts.String() + "输出一个 JSON 对象：reply 为角色台词；action 为空、bulk、passGold 或 passItem。bulk 还需要 itemId、quantity、discount 三个整数。其他动作不需要金额或道具参数。只有玩家明确提出交易时才给动作。本轮的报价须经服务器确认才能交付或放行。"
 }
 
 func (w *World) canAIPass(p, n *entity, g *AIPassPolicy) bool {
@@ -182,6 +182,8 @@ func (w *World) settleAIOffer(p, n *entity, offer *aiOffer) {
 		g, price, ok := w.aiBulkGood(p, n, d)
 		if ok && price == offer.price && g.fame == offer.fame && w.shopBuyUnits(p, n, g, d.Quantity, price, true) {
 			response = fmt.Sprintf("已支付 %d 石币，购得 %d 个%s。", price*d.Quantity, d.Quantity, g.def.Name)
+			w.recordAINPCReceipt(p, n, response)
+			w.itemsChanged(p)
 		}
 	case "passGold", "passItem":
 		g := w.aiPassPolicy(n)
@@ -204,14 +206,17 @@ func (w *World) payAIPass(p, n *entity, g *AIPassPolicy, action string) bool {
 		}
 		p.char.Gold -= g.Gold
 		w.completeAIPass(p, n, g)
+		w.recordAINPCReceipt(p, n, fmt.Sprintf("已支付 %d 石币，免战通行并完成当时的任务步骤。", g.Gold))
 		w.itemsChanged(p)
 		return true
 	}
-	if g.ItemCount <= 0 || w.game.Items[g.ItemID] == nil || w.countItem(p, g.ItemID) < g.ItemCount {
+	def := w.game.Items[g.ItemID]
+	if g.ItemCount <= 0 || def == nil || w.countItem(p, g.ItemID) < g.ItemCount {
 		return false
 	}
 	// The inventory notification persists the task flags together with the payment.
 	w.completeAIPass(p, n, g)
+	w.recordAINPCReceipt(p, n, fmt.Sprintf("已交付 %d 个%s，免战通行并完成当时的任务步骤。", g.ItemCount, def.Name))
 	return w.takeItems(p, []itemNeed{{ID: g.ItemID, N: g.ItemCount}}, false)
 }
 

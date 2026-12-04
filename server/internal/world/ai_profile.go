@@ -126,5 +126,9 @@ func (d *AIDialogue) memoryKey(line string, charID int64) string {
 	if d.profileID == "" {
 		return fmt.Sprintf("ai-dialogue:%q:%d:%q:%d", line, d.floor, d.name, charID)
 	}
-	return fmt.Sprintf("ai-dialogue:v2:%q:%q:%d", line, d.profileID, charID)
+	return aiProfileMemoryKey(line, d.profileID, charID)
+}
+
+func aiProfileMemoryKey(line, profileID string, charID int64) string {
+	return fmt.Sprintf("ai-dialogue:v2:%q:%q:%d", line, profileID, charID)
 }

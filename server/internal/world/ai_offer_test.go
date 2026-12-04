@@ -2,6 +2,7 @@ package world
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -9,12 +10,23 @@ import (
 
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
+	"sa/server/internal/store"
 )
 
 type fixedOfferModel string
 
 func (m fixedOfferModel) Reply(context.Context, string, string) (string, error) {
 	return string(m), nil
+}
+
+type recordedOfferModel struct {
+	fixedOfferModel
+	requests chan string
+}
+
+func (m recordedOfferModel) Reply(ctx context.Context, instructions, input string) (string, error) {
+	m.requests <- input
+	return m.fixedOfferModel.Reply(ctx, instructions, input)
 }
 
 func openTestAIQuote(t *testing.T, w *World, cl *fakeClient, id int, n *entity, question string) *proto.NpcWindow {
@@ -49,7 +61,8 @@ func TestAIBulkCheckout(t *testing.T) {
 	n := findNPC(t, w, "ItemShop", "ss_1001_17_13")
 	c, cl := besideNPC(t, w, db, "aibulk", n)
 	id := int(c.ID)
-	d := NewAIDialogue(fixedOfferModel(`{"reply":"可以批购。","action":"bulk","itemId":0,"quantity":3,"discount":10}`), n.floor, n.name, "普通商店。")
+	model := recordedOfferModel{fixedOfferModel(`{"reply":"可以批购。","action":"bulk","itemId":0,"quantity":3,"discount":10}`), make(chan string, 3)}
+	d := NewAIDialogue(model, n.floor, n.name, "普通商店。")
 	if err := d.SetOfferPolicy(AIOfferPolicy{Bulk: &AIBulkPolicy{Minimum: 3, MaxDiscount: 15}}); err != nil {
 		t.Fatal(err)
 	}
@@ -87,6 +100,51 @@ func TestAIBulkCheckout(t *testing.T) {
 			t.Errorf("purchase went through after balance changed")
 		}
 	})
+	var saved store.Character
+	var receipts []string
+	key := d.memoryKey(w.Name, c.ID)
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); {
+		var err error
+		saved, err = db.GetCharacter(context.Background(), c.AccountID, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		receipts = matchingAINPCReceipts(saved.AINPCReceipts, key)
+		if len(receipts) > 0 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if len(receipts) != 1 || saved.Gold != 10000-total || !strings.Contains(receipts[0], fmt.Sprint(total)) {
+		t.Fatalf("expected one saved receipt alongside the payment: %v, gold=%d", receipts, saved.Gold)
+	}
+	if len(matchingAINPCReceipts(saved.AINPCReceipts, d.memoryKey("other line", c.ID))) != 0 ||
+		len(matchingAINPCReceipts(saved.AINPCReceipts, d.memoryKey(w.Name, c.ID+1))) != 0 ||
+		len(matchingAINPCReceipts(saved.AINPCReceipts, aiProfileMemoryKey(w.Name, "other-npc", c.ID))) != 0 {
+		t.Fatal("receipt leaked outside its line, NPC or player")
+	}
+	w.Leave(id, cl)
+	w.Enter(saved, cl)
+	w.Do(func() {
+		p := w.players[id]
+		w.placeOnFloor(p, n.floor, n.x+1, n.y, 2)
+		// Exercise recall after the rolling dialogue window no longer contains the quote.
+		p.aiTurns = map[string][]aiTurn{key: {
+			{Question: "早上好"}, {Question: "天气怎么样"}, {Question: "最近忙吗"}, {Question: "村里有谁"},
+		}}
+	})
+	openTestAIQuote(t, w, cl, id, n, "还记得上次买了什么吗？")
+	<-model.requests
+	<-model.requests
+	var recall struct {
+		Receipts []string `json:"settledAgreements"`
+		Recent   []aiTurn `json:"recent"`
+	}
+	if err := json.Unmarshal([]byte(<-model.requests), &recall); err != nil ||
+		len(recall.Receipts) != 1 || recall.Receipts[0] != receipts[0] ||
+		len(recall.Recent) != aiMaxTurns || recall.Recent[0].Question != "早上好" {
+		t.Fatalf("expected saved receipt in model input after login: %#v %v", recall, err)
+	}
 }
 
 func TestAIGuardPayment(t *testing.T) {
@@ -119,7 +177,7 @@ func TestAIGuardPayment(t *testing.T) {
 			win := openTestAIQuote(t, w, cl, id, n, "可以交换免战通行吗？")
 			w.NpcWindowReply(id, n.id, win.Seq, BtnNo, "")
 			w.Do(func() {
-				if p := w.players[id]; p.eventDone(event) || p.char.Gold != 100 || w.countItem(p, itemID) != 1 {
+				if p := w.players[id]; p.eventDone(event) || p.char.Gold != 100 || w.countItem(p, itemID) != 1 || p.char.AINPCReceipts != "" {
 					t.Error("declining changed payment or flags")
 				}
 			})
@@ -137,6 +195,10 @@ func TestAIGuardPayment(t *testing.T) {
 				if p.char.Gold != wantGold || w.countItem(p, itemID) != wantItems ||
 					p.eventNow(event) || !p.eventDone(event) || [3]int{p.floor, p.x, p.y} != dest || p.fight != nil {
 					t.Errorf("incorrect pass result: gold=%d items=%d done=%v pos=%d/%d/%d", p.char.Gold, w.countItem(p, itemID), p.eventDone(event), p.floor, p.x, p.y)
+				}
+				if receipts := matchingAINPCReceipts(p.char.AINPCReceipts, d.memoryKey(w.Name, c.ID)); len(receipts) != 1 ||
+					!strings.Contains(receipts[0], "免战通行") {
+					t.Errorf("expected one receipt for completed pass, got %v", receipts)
 				}
 			})
 		})
