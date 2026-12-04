@@ -4,7 +4,9 @@
 
 ## 启动开发服
 
-在装有 Go 1.27.1 的终端执行 `bash run-ai-dev.sh`。脚本以 8801 端口启动开发服，沿用同目录工作区内已安装的发布版网页和资源。也可以设置 `STONEAGE_RELEASE_DIR` 指向另一个完整的 v0.2.3 发布目录。只启动已编译的开发服时使用 `bash run-ai-dev.sh --no-build`。
+完整检出 `ai-game` 后，准备 Go 1.27.1 和 Node.js 22.13+，在仓库根目录执行 `bash run-ai-dev.sh`。脚本会构建客户端与服务端，浏览器打开 `http://127.0.0.1:8801/` 即可试玩。
+
+同级的 `original/saserver-v0.2.3-linux-amd64` 存在时，脚本优先使用其中的网页和资源。也可以用 `STONEAGE_RELEASE_DIR` 指向完整的 v0.2.3 发布目录，或设置为 `.` 使用当前检出。只启动已编译的开发服时使用 `bash run-ai-dev.sh --no-build`。开发服的配置和存档位于 `.local/`。
 
 ### 在出生村试玩巡路试行
 

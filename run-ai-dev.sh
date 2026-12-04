@@ -2,11 +2,35 @@
 set -euo pipefail
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
-release="${STONEAGE_RELEASE_DIR:-../original/saserver-v0.2.3-linux-amd64}"
-test -f "$release/assets/manifest.json"
-test -f "$release/client/index.html"
-test -d "$release/gamedata"
+release="${STONEAGE_RELEASE_DIR:-}"
+if [[ -z "$release" ]]; then
+    if [[ -f ../original/saserver-v0.2.3-linux-amd64/assets/manifest.json ]]; then
+        release=../original/saserver-v0.2.3-linux-amd64
+    else
+        release=.
+    fi
+fi
+if [[ ! -f "$release/assets/manifest.json" || ! -f "$release/client/index.html" || ! -d "$release/gamedata" ]]; then
+    printf '找不到完整的游戏资源：%s。请使用包含 assets、client 与 gamedata 的完整检出，或设置 STONEAGE_RELEASE_DIR。\n' "$release" >&2
+    exit 1
+fi
 release=$(cd -- "$release" && pwd -P)
+
+build_server=1
+if [[ "${1:-}" == --no-build ]]; then
+    build_server=0
+    shift
+    if [[ ! -x .local/saserver-ai ]]; then
+        printf '需要先运行 bash run-ai-dev.sh 编译开发服。\n' >&2
+        exit 1
+    fi
+elif [[ "$release" == "$(pwd -P)" && -f client/build.mjs ]]; then
+    node client/build.mjs
+fi
+if [[ ! -f "$release/client/dist/main.js" ]]; then
+    printf '客户端尚未构建：%s/client/dist/main.js\n' "$release" >&2
+    exit 1
+fi
 
 mkdir -p .local
 cp config.yaml .local/config.yaml
@@ -27,9 +51,7 @@ groups:
     lines: [测试线]
 YAML
 fi
-if [[ "${1:-}" == --no-build ]]; then
-    shift
-else
+if [[ "$build_server" == 1 ]]; then
     (cd server && "${GO_BIN:-go}" build -trimpath -o ../.local/saserver-ai ./cmd/saserver)
 fi
 cd .local

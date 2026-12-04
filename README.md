@@ -30,6 +30,8 @@
 
 ## 快速开始
 
+在 `ai-game` 分支试玩 AI NPC、AI 玩家和陪玩，请参阅 [AI 开发服启动说明](AI-DEVELOPMENT.md)。
+
 ### 方式一：直接用构建好的发布包
 
 到 [Releases](https://github.com/OpenGameSys/stoneage-web/releases) 下载两个文件：
