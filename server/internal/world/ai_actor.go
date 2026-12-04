@@ -402,7 +402,7 @@ func (w *World) roamAIActor(e, observer *entity) {
 	if w.shopAIActor(e) {
 		return
 	}
-	if e.aiActor.goal == "train" {
+	if w.Rules.EncounterRate > 0 && (e.aiActor.goal == "train" || e.aiActor.goal == "" || w.aiActors.brain == nil) {
 		if dir, ok := w.actorTrainingStep(e, observer); ok {
 			w.movePlayer(e, e.x, e.y, dir)
 			return

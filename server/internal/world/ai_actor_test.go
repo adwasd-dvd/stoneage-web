@@ -358,3 +358,75 @@ func TestAIActorsAppearNearPlayersOnSeparateMaps(t *testing.T) {
 		t.Fatalf("expected distinct simulated players near both clients, got %v", seen)
 	}
 }
+
+func TestAIActorTrainsThroughNativeEncountersWithoutModel(t *testing.T) {
+	w, db, game := setup(t)
+	const floor = 100
+	area := game.Battle.AreaAt(floor, 650, 450)
+	if area == nil {
+		t.Fatal("the release's starter hunting area is missing")
+	}
+	var outside, inside [2]int
+	var found bool
+	w.Do(func() {
+		for y := area.Y1; y <= area.Y2 && !found; y++ {
+			for x := area.X1; x <= area.X2 && !found; x++ {
+				if !w.aiWalkable(floor, x, y) {
+					continue
+				}
+				for _, step := range MOVE {
+					nx, ny := x+step[0], y+step[1]
+					if game.Battle.AreaAt(floor, nx, ny) == area && w.aiWalkable(floor, nx, ny) {
+						outside, inside, found = [2]int{x, y}, [2]int{nx, ny}, true
+						break
+					}
+				}
+			}
+		}
+	})
+	if !found {
+		t.Fatal("no walkable entry into the starter hunting area")
+	}
+	c := newChar(t, db, "aitrainwatch", floor, outside[0], outside[1])
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		// Narrow the real encounter data to one walkable tile so the training route is deterministic.
+		fixture, battleData, hunting := *game, *game.Battle, *area
+		hunting.X1, hunting.X2 = inside[0], inside[0]
+		hunting.Y1, hunting.Y2 = inside[1], inside[1]
+		battleData.Areas = []data.EncountArea{hunting}
+		fixture.Battle = &battleData
+		w.game = &fixture
+		if err := w.LoadAIActors(context.Background(), 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.aiActors.nextTick = time.Now().Add(time.Hour)
+		w.Rules.EncounterRate = EncounterDivisor
+		profile := w.aiActors.profiles[0]
+		profile.char.Str, profile.char.Dex, profile.char.Tgh = 80, 40, 60
+		observer := w.players[int(c.ID)]
+		actor := w.spawnAIActor(profile, observer, 1)
+		if actor == nil {
+			t.Error("AI did not appear near the observer")
+			return
+		}
+		w.placeOnFloor(actor, floor, outside[0], outside[1], 0)
+		level, exp := actor.char.Level, actor.char.Exp
+		w.roamAIActor(actor, observer)
+		if actor.fight == nil || [2]int{actor.x, actor.y} != inside {
+			t.Error("default AI did not walk into a native encounter")
+			return
+		}
+		for range 40 {
+			if actor.fight == nil {
+				break
+			}
+			w.aiBattleCommands(actor)
+			w.tryResolve(actor.fight.room)
+		}
+		if actor.fight != nil || (actor.char.Level <= level && actor.char.Exp <= exp) {
+			t.Error("autonomous native fight did not finish and award progression")
+		}
+	})
+}

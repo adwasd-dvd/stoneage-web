@@ -79,7 +79,7 @@ func (w *World) actorObservation(e *entity) actorObservation {
 		o.Map = floor.Name
 	}
 	for _, area := range w.aiActors.training[e.floor] {
-		if e.x+8 >= area.X1 && e.x-8 <= area.X2 && e.y+8 >= area.Y1 && e.y-8 <= area.Y2 {
+		if w.Rules.EncounterRate > 0 && area.ProbMax > 0 && e.x+8 >= area.X1 && e.x-8 <= area.X2 && e.y+8 >= area.Y1 && e.y-8 <= area.Y2 {
 			o.Training = true
 			break
 		}
@@ -237,7 +237,7 @@ func (w *World) actorTrainingStep(e, observer *entity) (int, bool) {
 		c := queue[i]
 		if c.first >= 0 {
 			for _, a := range areas {
-				if c.x >= a.X1 && c.x <= a.X2 && c.y >= a.Y1 && c.y <= a.Y2 {
+				if a.ProbMax > 0 && c.x >= a.X1 && c.x <= a.X2 && c.y >= a.Y1 && c.y <= a.Y2 {
 					return c.first, true
 				}
 			}
