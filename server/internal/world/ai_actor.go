@@ -399,7 +399,7 @@ func (w *World) roamAIActor(e, observer *entity) {
 	if e.aiActor.goal == "rest" {
 		e.aiActor.goal = "explore"
 	}
-	if w.upgradeAIWeapon(e) {
+	if w.shopAIActor(e) {
 		return
 	}
 	if e.aiActor.goal == "train" {

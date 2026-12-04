@@ -261,6 +261,68 @@ func TestAIActorBuysAndKeepsWeaponFromNativeShop(t *testing.T) {
 	t.Fatal("purchased weapon and gold did not persist in the profile")
 }
 
+func TestAIActorSellsBattleLootAtNativeShop(t *testing.T) {
+	w, db, game := setup(t)
+	shop := findNPC(t, w, "ItemShop", "ss_1001_17_13")
+	c, _ := besideNPC(t, w, db, "aiwatchloot", shop)
+	var profile *aiActorProfile
+	var wantGold int
+	w.Do(func() {
+		if err := w.LoadAIActors(context.Background(), 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.aiActors.nextTick = time.Now().Add(time.Hour)
+		profile = w.aiActors.profiles[2]
+		profile.char.Gold = 0
+		observer := w.players[int(c.ID)]
+		actor := w.spawnAIActor(profile, observer, 2)
+		if actor == nil {
+			t.Error("could not place an AI player beside the shop")
+			return
+		}
+		w.placeOnFloor(actor, shop.floor, shop.x, shop.y+1, 0)
+		const lootID = 0
+		var accepted bool
+		wantGold, accepted = w.sellPrice(shop.npc.Arg, game.Items[lootID])
+		if !accepted || wantGold <= 0 {
+			t.Error("the test shop does not buy the enemy's drop")
+			return
+		}
+		arena := battle.New(w.rnd)
+		arena.Add(&battle.Fighter{Slot: battle.EnemySlot(0), Drops: []int{lootID}})
+		if got := w.giveDrops(actor, arena); len(got) != 1 {
+			t.Errorf("expected the native drop in the actor's bag, got %v", got)
+			return
+		}
+		medicine := w.recoveryItemSlot(actor.inv)
+		if medicine < 0 {
+			t.Error("the medic profile did not have its starting medicine")
+			return
+		}
+		kit := actor.inv[medicine]
+		w.roamAIActor(actor, observer)
+		if actor.char.Gold != wantGold || w.countItem(actor, lootID) != 0 || actor.inv[medicine] != kit || actor.inv[data.SlotArm] == nil {
+			t.Error("selling loot should pay the native price and keep the weapon and medicines")
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); {
+		raw, err := db.GetKV(context.Background(), profile.key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var state aiActorSave
+		if json.Unmarshal([]byte(raw), &state) == nil && state.Gold == wantGold {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("proceeds of the sale were not persisted")
+}
+
 func TestAIActorsAppearNearPlayersOnSeparateMaps(t *testing.T) {
 	w, db, _ := setup(t)
 	var clients [2]*fakeClient
