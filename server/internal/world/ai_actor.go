@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,6 +28,7 @@ type aiActorProfile struct {
 	goal, tactic       string
 	nextPlan, nextChat time.Time
 	planning, chatting bool
+	modelCalls         [3]time.Time
 	resident           *aiResident
 }
 
@@ -43,6 +45,9 @@ type aiActorSave struct {
 	Returning     bool   `json:"aiReturning,omitempty"`
 	TrainingSteps int    `json:"aiTrainingSteps,omitempty"`
 	Resupplied    bool   `json:"aiResupplied,omitempty"`
+	Defeats       int    `json:"aiDefeats,omitempty"`
+	ClinicVisited bool   `json:"aiClinicVisited,omitempty"`
+	AlternateSpot bool   `json:"aiAlternateSpot,omitempty"`
 }
 
 var aiActorTemplates = []struct {
@@ -95,6 +100,8 @@ func (w *World) LoadAIActors(ctx context.Context, line int) error {
 			if p.resident != nil {
 				p.resident.returning, p.resident.trainingSteps = state.Returning, state.TrainingSteps
 				p.resident.resupplied = state.Resupplied
+				p.resident.defeats = state.Defeats
+				p.resident.clinicVisited, p.resident.alternateSpot = state.ClinicVisited, state.AlternateSpot
 			}
 		} else {
 			p.char = store.Character{Level: template.level, Sprite: data.PlayerSprites[i*4], HP: -1, MP: -1,
@@ -151,6 +158,8 @@ func (w *World) saveAIActor(e *entity) {
 	if p.resident != nil {
 		state.Returning, state.TrainingSteps = p.resident.returning, p.resident.trainingSteps
 		state.Resupplied = p.resident.resupplied
+		state.Defeats = p.resident.defeats
+		state.ClinicVisited, state.AlternateSpot = p.resident.clinicVisited, p.resident.alternateSpot
 	}
 	w.enqueue(p.key, func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -429,9 +438,13 @@ func (w *World) aiBattleCommands(e *entity) {
 	ft := e.fight
 	player := ft.b.F[ft.slot]
 	target := -1
+	enemies := 0
 	for _, f := range ft.b.F {
-		if f.Alive() && f.Slot/battle.SideOffset != ft.slot/battle.SideOffset && (target < 0 || f.HP < ft.b.F[target].HP) {
-			target = f.Slot
+		if f.Alive() && f.Slot/battle.SideOffset != ft.slot/battle.SideOffset {
+			enemies++
+			if target < 0 || f.HP < ft.b.F[target].HP {
+				target = f.Slot
+			}
 		}
 	}
 	p := e.aiActor
@@ -456,6 +469,17 @@ func (w *World) aiBattleCommands(e *entity) {
 		if p.owner != nil {
 			if recovery := w.companionHealingCommand(e); recovery != nil {
 				command = *recovery
+			}
+		} else if p.resident != nil {
+			if recovery := w.residentBattleRecovery(e, player); recovery != nil {
+				command = *recovery
+			} else if p.resident.returning && player.HP*10 < player.MaxHP*3 && !e.fight.room.pvp &&
+				!slices.Contains(w.Rules.NoEscapeFloors, e.floor) {
+				command = battle.Command{Kind: battle.Escape, Target: -1}
+			} else if target >= 0 && !p.resident.returning {
+				if magic := w.residentBattleMagic(e, player, target, enemies); magic != nil {
+					command = *magic
+				}
 			}
 		}
 		ft.cmd = &command

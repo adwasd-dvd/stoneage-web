@@ -1,17 +1,27 @@
 package world
 
-import "time"
+import (
+	"sa/server/internal/data"
+	"time"
+)
 
 const (
 	fishingElderHouse = 2006
 	fishingVillage    = 2000
 	fishingOutskirts  = 100
+	fishingClinic     = 2005
 )
 
 type aiResident struct {
 	doorOffset, trainingSteps int
 	returning                 bool
+	defeats                   int
+	criticalSince             time.Time
+	lastProgress              time.Time
+	review                    string
 	resupplied                bool
+	clinicVisited             bool
+	alternateSpot             bool
 	path                      []int
 	pathFloor, pathX, pathY   int
 	destination               aiWaypoint
@@ -47,19 +57,20 @@ var fishingCounter = aiWaypoint{x: 67, y: 62, radius: 1}
 
 func (w *World) stepAIResident(e *entity) {
 	p, r := e.aiActor, e.aiActor.resident
-	if w.tendAIActor(e) {
+	if w.prepareAIResident(e) {
 		return
 	}
 	var goal aiWaypoint
 	side := r.doorOffset
 	switch e.floor {
 	case fishingElderHouse:
-		if r.returning {
+		if r.returning && (r.clinicVisited || !w.residentNeedsClinic(e)) {
 			goal = fishingHome
 			if goal.reached(e.x, e.y) {
 				r.returning, r.trainingSteps = false, 0
-				r.resupplied = false
-				spendResidentPoints(e, side)
+				r.resupplied, r.clinicVisited = false, false
+				r.defeats, r.criticalSince = 0, time.Time{}
+				w.distributeResidentPoints(e, e.char.Points, e.char.Level)
 				p.goal, p.nextStep = "rest", w.now().Add(12*time.Second)
 				w.saveAIActor(e)
 				return
@@ -71,6 +82,9 @@ func (w *World) stepAIResident(e *entity) {
 		goal = aiWaypoint{x: 108, y: 81 + side, exitFloor: fishingOutskirts}
 		if r.returning {
 			goal = aiWaypoint{x: 56 + side, y: 48, exitFloor: fishingElderHouse}
+			if w.residentNeedsClinic(e) && !r.clinicVisited {
+				goal = aiWaypoint{x: 73, y: 92, exitFloor: fishingClinic}
+			}
 		} else if !r.resupplied {
 			goal = fishingCounter
 			if goal.reached(e.x, e.y) {
@@ -80,11 +94,25 @@ func (w *World) stepAIResident(e *entity) {
 				return
 			}
 		}
+	case fishingClinic:
+		goal = aiWaypoint{x: 0, y: 15, exitFloor: fishingVillage}
+		if !r.clinicVisited {
+			goal = aiWaypoint{x: 11, y: 8, radius: 2}
+			if goal.reached(e.x, e.y) {
+				w.residentClinic(e)
+				r.clinicVisited = true
+				w.saveAIActor(e)
+				return
+			}
+		}
 	case fishingOutskirts:
 		if r.returning {
 			goal = aiWaypoint{x: 113, y: 662 + side, exitFloor: fishingVillage}
 		} else {
 			goal = aiWaypoint{x: 118 + 4*side, y: 663 + 3*side, radius: 2}
+			if r.alternateSpot {
+				goal.x += 3
+			}
 			if goal.reached(e.x, e.y) || r.trainingSteps > 0 {
 				r.trainingSteps++
 				if r.trainingSteps >= 48+side*8 {
@@ -93,15 +121,6 @@ func (w *World) stepAIResident(e *entity) {
 					return
 				}
 				p.goal = "train"
-				// An injured resident can take a model-suggested break when a player is around.
-				if hp, _ := w.maxHPMP(e); e.char.HP > 0 && e.char.HP*4 < hp*3 {
-					for _, other := range w.floors[e.floor] {
-						if other.kind == "player" && other.aiActor == nil && near(e, other) {
-							w.planAIActor(e)
-							break
-						}
-					}
-				}
 				w.residentTrain(e, goal)
 				return
 			}
@@ -115,18 +134,96 @@ func (w *World) stepAIResident(e *entity) {
 	w.walkAIResident(e, goal)
 }
 
-func spendResidentPoints(e *entity, side int) {
-	points := e.char.Points
-	secondary := points / 3
-	if side == 0 {
-		e.char.Str += secondary
-	} else {
-		e.char.Vital += secondary
+// Retain the server's configured number of points while allocating each
+// level separately so a multi-level win respects the level breakpoints.
+func (w *World) distributeResidentPoints(e *entity, points, level int) {
+	c := &e.char
+	for i := range min(points, c.Points) {
+		switch {
+		case level <= 30 && i%3 == 2, level <= 60 && level > 30 && i%3 == 1, level > 60 && i%3 != 0:
+			c.Tgh++
+		case level > 30 && level <= 60 && i%3 == 2:
+			c.Str++
+		default:
+			c.Dex++
+		}
+		c.Points--
 	}
-	points -= secondary
-	e.char.Tgh += points / 2
-	e.char.Dex += points - points/2
-	e.char.Points = 0
+}
+
+func (w *World) prepareAIResident(e *entity) bool {
+	r := e.aiActor.resident
+	now := w.now()
+	if r.review != "" && w.planAIActor(e, r.review) {
+		r.review = ""
+	}
+	hp, mp := w.maxHPMP(e)
+	hurt, depleted := e.char.HP >= 0 && e.char.HP*2 < hp, e.char.MP*5 < mp*2
+	if e.floor == fishingOutskirts {
+		critical := (e.char.HP >= 0 && e.char.HP*10 < hp*3) || e.char.MP*10 < mp*3
+		if !critical {
+			r.criticalSince = time.Time{}
+		} else if r.criticalSince.IsZero() {
+			r.criticalSince = now
+		}
+		if r.defeats >= 2 || (!r.criticalSince.IsZero() && now.Sub(r.criticalSince) >= 2*time.Minute) || residentFullBag(e) {
+			r.returning = true
+		}
+		if r.trainingSteps > 0 {
+			if r.lastProgress.IsZero() {
+				r.lastProgress = now
+			} else if now.Sub(r.lastProgress) >= 20*time.Minute {
+				r.review = "在练级区很久没有经验进展"
+				r.lastProgress = now
+				r.returning = true
+			}
+		}
+	}
+	if hurt || depleted {
+		if slot := w.residentRecoverySlot(e, hurt, false); slot >= 0 {
+			w.useRecoveryField(e, e, slot, w.itemDef(e.inv[slot]), nil)
+			return true
+		}
+		if depleted && hurt {
+			if slot := w.residentRecoverySlot(e, false, false); slot >= 0 {
+				w.useRecoveryField(e, e, slot, w.itemDef(e.inv[slot]), nil)
+				return true
+			}
+		}
+	}
+	return w.shopAIActor(e)
+}
+
+func (w *World) residentNeedsClinic(e *entity) bool {
+	hp, mp := w.maxHPMP(e)
+	return (e.char.HP >= 0 && e.char.HP < hp) || e.char.MP < mp || w.petsHurt(e)
+}
+
+func (w *World) residentClinic(e *entity) {
+	for _, n := range w.floors[e.floor] {
+		if n.npc == nil || n.npc.Function != "WindowHealer" || !nearDialogueNPC(e, n) || chebyshev(e, n) > healerRange(n) {
+			continue
+		}
+		if w.residentNeedsClinic(e) {
+			hp, mp := w.maxHPMP(e)
+			cost := healerCost(e, n, e.char.HP >= 0 && e.char.HP < hp, e.char.MP < mp)
+			if e.char.Gold >= cost {
+				w.face(e, n)
+				w.healerReply(e, n, healAll, BtnYes, "")
+				e.window = nil
+			}
+		}
+		return
+	}
+}
+
+func residentFullBag(e *entity) bool {
+	for i := data.EquipSlots; i < data.ItemSlots; i++ {
+		if e.inv[i] == nil {
+			return false
+		}
+	}
+	return true
 }
 
 func (goal aiWaypoint) reached(x, y int) bool {

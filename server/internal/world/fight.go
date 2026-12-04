@@ -637,6 +637,21 @@ func (w *World) endMember(e *entity, win int) string {
 		c.Charm = max(0, min(100, c.Charm+battle.CHFixPlayerDead/div))
 	}
 	w.settlePet(e, ft)
+	if e.aiActor != nil && e.aiActor.resident != nil && e.aiActor.owner == nil && !pvp {
+		r := e.aiActor.resident
+		if res.Exp > 0 {
+			r.lastProgress = w.now()
+		}
+		if res.Result == "win" && p.HP > 0 {
+			r.defeats = 0
+		} else if res.Result == "lose" || p.HP <= 0 {
+			r.defeats++
+			if r.defeats == 2 {
+				r.returning = true
+				r.review = "连续战败两场，已按规则回村"
+			}
+		}
+	}
 	c.Magic = magicString(e.magic)
 	if p.Pig > 0 && c.Pig != p.Pig { // 战斗中变成乌力（PETSKILL_BecomePig）：出来还是乌力，变身取消
 		c.Pig, e.metamo = p.Pig, nil
@@ -725,8 +740,11 @@ func (w *World) gainExp(e *entity, exp int) int {
 		c.DP += (c.Level + 1) * 10
 		c.Level++
 		ups++
+		c.Points += w.Rules.LevelUpPoints
+		if e.aiActor != nil && e.aiActor.resident != nil {
+			w.distributeResidentPoints(e, w.Rules.LevelUpPoints, c.Level)
+		}
 	}
-	c.Points += ups * w.Rules.LevelUpPoints
 	c.Charm = min(100, c.Charm+ups*CharmPerLevel)
 	if fame > 0 {
 		w.earnFame(e, fame)

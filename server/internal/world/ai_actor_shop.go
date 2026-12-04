@@ -96,7 +96,7 @@ func (w *World) sellAILoot(e *entity, shops []*entity) bool {
 	var slot, bestPrice int
 	for i := data.EquipSlots; i < data.ItemSlots; i++ {
 		def := w.aiTradeItem(e, i)
-		if def == nil || def.Type == data.ItemWares || isBattleRecovery(def) {
+		if def == nil || def.Type == data.ItemWares || isBattleRecovery(def) || (e.aiActor.resident != nil && def.UseFunc == "ITEM_useRecovery") {
 			continue
 		}
 		for _, shop := range shops {

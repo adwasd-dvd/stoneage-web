@@ -58,7 +58,7 @@ func TestAIActorModelGoalAndOwnerTactics(t *testing.T) {
 		profile = w.aiActors.profiles[0]
 		actor := w.spawnAIActor(profile, w.players[int(ownerChar.ID)], 1)
 		if actor != nil {
-			w.planAIActor(actor)
+			w.planAIActor(actor, "练级异常")
 		}
 	})
 	if initErr != nil || profile == nil {

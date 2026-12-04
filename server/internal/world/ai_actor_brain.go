@@ -14,14 +14,15 @@ import (
 const (
 	aiPlanInterval = 90 * time.Second
 	aiTalkInterval = 3 * time.Second
+	aiModelWindow  = 10 * time.Minute
 )
 
 // AIActorPlanPrompt is shared by live planning and model comparisons.
-const AIActorPlanPrompt = "你正在石器风格的村庄与野外扮演一名冒险者。按观察选择接下来一段时间的目标。返回一个 JSON 对象，goal 只能是 explore（探路）、train（找附近的遇敌区域练级）或 rest（原地休整）。耐久低于四分之一时先休整；状态良好且附近有遇敌区时可以练级。选择暂时可执行的目标。"
+const AIActorPlanPrompt = "你是石器村庄的冒险者。按服务器观察选择下一步，输出 JSON 对象，goal 只能是 explore（下次试相邻练级格）、train（沿用练级点）或 rest（休整，常驻角色走回村）。耐久低于四分之一时先休整；刚连败或久无进展时先遵守正在执行的回村安排。只在当前已经开放的活动范围内做决定。"
 
 // AIActorTellPrompt describes the tactics available to the current speaker.
 func AIActorTellPrompt(leader bool) string {
-	prompt := "用简短中文扮演眼前这位冒险者。只说观察到的情况。输出 JSON 对象，reply 是台词。"
+	prompt := "用简短口语中文扮演眼前这位冒险者，像在游戏里发一两句聊天。只说观察到的情况。输出 JSON 对象，reply 是台词。"
 	if !leader {
 		return prompt + "说话的人没有指挥权限，tactic 留空。"
 	}
@@ -56,6 +57,15 @@ type actorObservation struct {
 	Map         string `json:"map"`
 	Level       int    `json:"level"`
 	Health      int    `json:"healthPercent"`
+	Energy      int    `json:"energyPercent"`
+	Position    [2]int `json:"position"`
+	Stats       [4]int `json:"vitalStrengthToughnessSpeed"`
+	Element     [4]int `json:"earthWaterFireWind"`
+	Points      int    `json:"unspentPoints"`
+	Mount       string `json:"mount,omitempty"`
+	Defeats     int    `json:"consecutiveDefeats,omitempty"`
+	Returning   bool   `json:"returningToVillage,omitempty"`
+	Reason      string `json:"event,omitempty"`
 	Gold        int    `json:"gold"`
 	Pet         string `json:"pet,omitempty"`
 	Goal        string `json:"goal,omitempty"`
@@ -68,13 +78,21 @@ type actorObservation struct {
 
 func (w *World) actorObservation(e *entity) actorObservation {
 	p := e.aiActor
-	hp, _ := w.maxHPMP(e)
+	hp, mp := w.maxHPMP(e)
 	health := 100
 	if e.char.HP >= 0 && hp > 0 {
 		health = min(100, e.char.HP*100/hp)
 	}
 	o := actorObservation{Name: e.name, Role: p.role, Level: e.char.Level, Health: health, Gold: e.char.Gold,
 		Goal: p.goal, Tactic: p.tactic, Companion: p.owner != nil}
+	o.Energy = max(0, min(100, e.char.MP*100/max(mp, 1)))
+	o.Position = [2]int{e.x, e.y}
+	o.Stats = [4]int{e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex}
+	o.Element = [4]int{e.char.Earth, e.char.Water, e.char.Fire, e.char.Wind}
+	o.Points = e.char.Points
+	if r := p.resident; r != nil {
+		o.Defeats, o.Returning = r.defeats, r.returning
+	}
 	if floor := w.game.Floors[e.floor]; floor != nil {
 		o.Map = floor.Name
 	}
@@ -87,23 +105,40 @@ func (w *World) actorObservation(e *entity) actorObservation {
 	if i := e.pets.Battle; i >= 0 && e.pets.Pets[i] != nil {
 		o.Pet = fmt.Sprintf("%s（%d 级）", e.pets.Pets[i].Name, e.pets.Pets[i].Level)
 	}
+	if i := e.pets.Ride; i >= 0 && e.pets.Pets[i] != nil {
+		o.Mount = fmt.Sprintf("%s（%d 级）", e.pets.Pets[i].Name, e.pets.Pets[i].Level)
+	}
 	o.CanHealAlly = w.recoveryItemSlot(e.inv) >= 0
 	return o
 }
 
-func (w *World) planAIActor(e *entity) {
+func (p *aiActorProfile) takeModelCall(now time.Time) bool {
+	if now.Sub(p.modelCalls[0]) < aiModelWindow && !p.modelCalls[0].IsZero() {
+		return false
+	}
+	copy(p.modelCalls[:], p.modelCalls[1:])
+	p.modelCalls[len(p.modelCalls)-1] = now
+	return true
+}
+
+func (w *World) planAIActor(e *entity, reason string) bool {
 	p, brain := e.aiActor, w.aiActors.brain
 	if brain == nil || p.planning || w.now().Before(p.nextPlan) {
-		return
+		return false
 	}
 	select {
 	case brain.decisions <- struct{}{}:
 	default:
-		return
+		return false
+	}
+	if !p.takeModelCall(w.now()) {
+		<-brain.decisions
+		return false
 	}
 	p.planning = true
 	p.nextPlan = w.now().Add(aiPlanInterval)
 	floor, input := e.floor, w.actorObservation(e)
+	input.Reason = reason
 	go func() {
 		defer func() { <-brain.decisions }()
 		d := w.askAIActor(brain, AIActorPlanPrompt, input)
@@ -120,20 +155,29 @@ func (w *World) planAIActor(e *entity) {
 			}
 			switch d.Goal {
 			case "explore", "train", "rest":
+				if r := p.resident; r != nil {
+					switch d.Goal {
+					case "rest":
+						r.returning = true
+					case "explore", "train":
+						r.alternateSpot = d.Goal == "explore"
+					}
+				}
 				p.goal = d.Goal
 				w.saveAIActor(e)
 			}
 		})
 	}()
+	return true
 }
 
 func (w *World) askAIActor(brain *AIActorBrain, instructions string, input actorObservation) actorDecision {
-	ctx, cancel := context.WithTimeout(w.aiContext, 12*time.Second)
+	ctx, cancel := context.WithTimeout(w.aiContext, 10*time.Second)
 	defer cancel()
 	raw, _ := json.Marshal(input)
 	result, err := brain.model.Reply(ctx, instructions, string(raw))
 	var d actorDecision
-	if err != nil || DecodeAIObject(result, &d) != nil {
+	if err != nil || ctx.Err() != nil || DecodeAIObject(result, &d) != nil {
 		return actorDecision{}
 	}
 	return d
@@ -148,6 +192,10 @@ func (w *World) modelAIActorTell(player, actor *entity, message string, color in
 	select {
 	case brain.chats <- struct{}{}:
 	default:
+		return false
+	}
+	if !p.takeModelCall(w.now()) {
+		<-brain.chats
 		return false
 	}
 	p.chatting = true
@@ -189,6 +237,75 @@ func (w *World) modelAIActorTell(player, actor *entity, message string, color in
 
 func isBattleRecovery(d *data.ItemDef) bool {
 	return d != nil && d.UseFunc == "ITEM_useRecovery" && d.Field != 2 && strings.Contains(d.Argument, "体")
+}
+
+func isEnergyRecovery(d *data.ItemDef) bool {
+	return d != nil && d.UseFunc == "ITEM_useRecovery" && strings.Contains(d.Argument, "气")
+}
+
+func (w *World) residentRecoverySlot(e *entity, health, combat bool) int {
+	best, bestPriority := -1, -1
+	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+		d := w.itemDef(e.inv[slot])
+		if d == nil || d.UseFunc != "ITEM_useRecovery" || (combat && d.Field == 2) || (!combat && d.Field == 1) {
+			continue
+		}
+		body := strings.Contains(d.Argument, "体")
+		full := !combat && strings.Contains(d.Argument, "全")
+		if (health && !body && !full) || (!health && ((combat && body) || (!isEnergyRecovery(d) && !full))) {
+			continue
+		}
+		priority := 1
+		if !health && !full && (d.Type == data.ItemDish || strings.Contains(d.Name, "肉")) {
+			priority = 2
+		}
+		if priority > bestPriority {
+			best, bestPriority = slot, priority
+		}
+	}
+	return best
+}
+
+func (w *World) residentBattleRecovery(e *entity, player *battle.Fighter) *battle.Command {
+	slot := -1
+	if player.HP*2 < player.MaxHP {
+		slot = w.residentRecoverySlot(e, true, true)
+	}
+	if slot < 0 && player.MP*5 < player.MaxMP*2 {
+		slot = w.residentRecoverySlot(e, false, true)
+	}
+	if slot < 0 {
+		return nil
+	}
+	d := w.itemDef(e.inv[slot])
+	return &battle.Command{Kind: battle.UseItem, Target: player.Slot, ItemSlot: slot, ItemFunc: d.UseFunc, ItemArg: d.Argument, ItemName: d.Name}
+}
+
+func (w *World) residentBattleMagic(e *entity, player *battle.Fighter, target, enemies int) *battle.Command {
+	if e.char.Earth == 0 || player.MP*5 <= player.MaxMP*3 {
+		return nil
+	}
+	var attack *battle.Command
+	for slot := range data.EquipSlots {
+		m, cost := w.equipMagic(e, slot)
+		if m == nil || m.Field == 2 || player.MP < cost {
+			continue
+		}
+		if m.Func == "MAGIC_FieldAttChange" && e.fight.b.Turn <= 1 && enemies >= 2 && strings.HasPrefix(strings.TrimSpace(m.Option), "地") {
+			return &battle.Command{Kind: battle.Magic, Target: player.Slot, Magic: m, MP: cost}
+		}
+		if m.Func != "MAGIC_AttMagic" || enemies < 3 || m.Idx < 0 || attack != nil {
+			continue
+		}
+		idx := m.Idx * 2
+		if player.Slot < battle.SideOffset {
+			idx++
+		}
+		if table := e.fight.b.AttMagics; idx < len(table) && table[idx].AttackType >= 3 {
+			attack = &battle.Command{Kind: battle.Magic, Target: target, Magic: m, MP: cost}
+		}
+	}
+	return attack
 }
 
 func (w *World) recoveryItemSlot(inv *inventory) int {
