@@ -100,3 +100,94 @@ func findWindow(messages []proto.Message, kind string) (*proto.NpcWindow, bool) 
 	}
 	return nil, false
 }
+
+type pendingDialogueCall struct {
+	ctx   context.Context
+	reply chan string
+}
+
+type pendingDialogueModel chan pendingDialogueCall
+
+func (m pendingDialogueModel) Reply(ctx context.Context, _, _ string) (string, error) {
+	call := pendingDialogueCall{ctx: ctx, reply: make(chan string, 1)}
+	m <- call
+	// Simulate an upstream response arriving even though the player cancelled.
+	return <-call.reply, nil
+}
+
+func TestAIDialogueCancelKeepsLateReplyOutOfNewConversation(t *testing.T) {
+	w, db, _ := setup(t)
+	h := data.Hometowns[0]
+	n := &entity{id: 7900001, name: "路边向导", kind: "npc", floor: h.Floor, x: h.X, y: h.Y,
+		npc: &data.NPC{Name: "路边向导", Function: "TownPeople"}}
+	model := make(pendingDialogueModel, 2)
+	d := NewAIDialogue(model, n.floor, n.name, "你熟悉村里的路。")
+	w.Do(func() {
+		w.UseAIDialogue(context.Background(), d)
+		w.floors[h.Floor][n.id] = n
+	})
+	c := newChar(t, db, "aidialoguecancel", h.Floor, h.X, h.Y)
+	cl := &fakeClient{}
+	id := int(c.ID)
+	w.Enter(c, cl)
+	begin := func(question string) (*proto.NpcWindow, pendingDialogueCall) {
+		t.Helper()
+		cl.take()
+		w.Talk(id, n.id)
+		menu, ok := findWindow(cl.take(), "select")
+		if !ok {
+			t.Fatal("NPC menu did not open")
+		}
+		w.NpcWindowReply(id, n.id, menu.Seq, 0, "2")
+		input, ok := findWindow(cl.take(), "wideinput")
+		if !ok {
+			t.Fatal("NPC dialogue input did not open")
+		}
+		w.NpcWindowReply(id, n.id, input.Seq, BtnOK, question)
+		waiting, ok := findWindow(cl.take(), "select")
+		if !ok || waiting.Buttons != BtnCancel || !strings.Contains(waiting.Text, "正在考虑") {
+			t.Fatalf("expected a cancellable thinking window, got %#v", waiting)
+		}
+		select {
+		case call := <-model:
+			t.Cleanup(func() { close(call.reply) })
+			return waiting, call
+		case <-time.After(time.Second):
+			t.Fatal("model did not begin")
+			return nil, pendingDialogueCall{}
+		}
+	}
+	oldWindow, old := begin("取消前的问题")
+	w.NpcWindowReply(id, n.id, oldWindow.Seq, BtnCancel, "")
+	select {
+	case <-old.ctx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("cancel did not reach the model request")
+	}
+	newWindow, fresh := begin("重新问的问题")
+	if newWindow.Seq == oldWindow.Seq {
+		t.Fatal("thinking windows reused a sequence")
+	}
+	w.NpcWindowReply(id, n.id, oldWindow.Seq, BtnCancel, "")
+	old.reply <- "迟到的回答。"
+	for deadline := time.Now().Add(time.Second); len(d.slots) > 1 && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	w.Do(func() {
+		p := w.players[id]
+		if p.window == nil || p.window.seq != newWindow.Seq || p.aiPending == nil || len(p.aiTurns) != 0 || fresh.ctx.Err() != nil {
+			t.Error("late response or outdated cancellation changed the newer conversation")
+		}
+	})
+	fresh.reply <- "新的回答。"
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); {
+		if response, ok := findWindow(cl.take(), "widemessage"); ok {
+			if !strings.Contains(response.Text, "新的回答") {
+				t.Fatalf("unexpected reply: %s", response.Text)
+			}
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("the newer conversation never received its answer")
+}

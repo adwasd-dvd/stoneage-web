@@ -50,7 +50,7 @@ var MOVE = [8][2]int{{-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}, {1, 0}, {1, 1
 
 type entity struct {
 	aiActor          *aiActorProfile
-	aiPending        bool // 只在世界协程中读写
+	aiPending        *aiDialogueRequest // 只在世界协程中读写
 	aiTurns          map[string][]aiTurn
 	id               int
 	kind             string // "player" / "npc"
@@ -122,7 +122,7 @@ type World struct {
 	aiActors    *aiActorRoster
 	aiContext   context.Context
 	aiDialogues []*AIDialogue
-	aiOfferSeq  int
+	aiWindowSeq int
 	aiTrail     *aiTrail
 	Name        string // 线路名（大区 + 线路，星球频道的 [星球X] 用）
 	game        *data.Game
@@ -445,6 +445,10 @@ func (w *World) Leave(charID int, cl Client) {
 }
 
 func (w *World) leave(e *entity) {
+	if e.aiPending != nil {
+		e.aiPending.cancel()
+		e.aiPending = nil
+	}
 	w.abandonBattle(e)
 	w.cancelTrade(e)
 	w.vendorClear(e)

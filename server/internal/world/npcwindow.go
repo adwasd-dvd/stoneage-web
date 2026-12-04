@@ -36,6 +36,7 @@ const (
 // （原版 CHAR_WORKSHOPRELEVANTTRD / CHAR_WORKSHOPRELEVANT）。
 type npcWindow struct {
 	aiOffer     *aiOffer
+	aiRequest   *aiDialogueRequest
 	npc, seq    int
 	kind        string
 	buttons     int
