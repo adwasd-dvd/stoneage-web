@@ -122,6 +122,21 @@ func TestAITrailFromNativeMenuToPersistedPass(t *testing.T) {
 					if !ok || pay.Buttons != BtnYesNo {
 						t.Fatal("missing native payment confirmation")
 					}
+					w.NpcWindowReply(id, n.id, pay.Seq, BtnNo, "")
+					result, ok := findWindow(cl.take(), "widemessage")
+					if !ok || result.Seq != aiTrailReturnSeq {
+						t.Fatal("native decline did not offer a return to the trial menu")
+					}
+					w.NpcWindowReply(id, n.id, result.Seq, BtnOK, "")
+					trial, ok := findWindow(cl.take(), "select")
+					if !ok || trial.Seq != trailMenuSeq {
+						t.Fatal("native payment decline did not return to the trial menu")
+					}
+					w.NpcWindowReply(id, n.id, trial.Seq, 0, choice)
+					pay, ok = findWindow(cl.take(), "widemessage")
+					if !ok || pay.Buttons != BtnYesNo {
+						t.Fatal("native payment could not be retried")
+					}
 				}
 				w.NpcWindowReply(id, n.id, pay.Seq, BtnYes, "")
 				w.NpcWindowReply(id, n.id, pay.Seq, BtnYes, "")

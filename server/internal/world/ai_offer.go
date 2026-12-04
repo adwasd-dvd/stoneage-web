@@ -53,10 +53,11 @@ type aiDecision struct {
 }
 
 type aiOffer struct {
-	decision aiDecision
-	price    int
-	fame     int
-	expires  time.Time
+	decision     aiDecision
+	price        int
+	fame         int
+	expires      time.Time
+	fromDialogue bool
 }
 
 type aiShopFact struct {
@@ -193,10 +194,21 @@ func (w *World) settleAIOffer(p, n *entity, offer *aiOffer) {
 		}
 	}
 	if response == "" {
-		w.sysMsg(p, "这次交易未成立。请检查余额、背包或任务条件后重试。", colorRed)
+		w.showAIOfferResult(p, n, offer, "这次交易未成立。请检查余额、背包或任务条件后重试。", colorRed)
 		return
 	}
-	w.sysMsg(p, response, colorYellow)
+	w.showAIOfferResult(p, n, offer, response, colorYellow)
+}
+
+func (w *World) showAIOfferResult(p, n *entity, offer *aiOffer, text string, color int) {
+	switch {
+	case offer.fromDialogue && w.aiNPC(p, n):
+		w.showAIReply(p, n, text)
+	case w.isAITrailGuard(n) && nearDialogueNPC(p, n):
+		w.sendWindow(p, n, "widemessage", BtnOK|BtnCancel, aiTrailReturnSeq, n.name+"\n\n"+text+"\n\n按确定返回巡路菜单")
+	default:
+		w.sysMsg(p, text, color)
+	}
 }
 
 func (w *World) payAIPass(p, n *entity, g *AIPassPolicy, action string) bool {

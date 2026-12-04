@@ -95,6 +95,9 @@ func TestAIBulkCheckout(t *testing.T) {
 	w.NpcWindowReply(id, n.id, win.Seq, BtnYes, "")
 	w.Do(func() { w.players[id].char.Gold = total - 1 })
 	w.NpcWindowReply(id, n.id, next.Seq, BtnYes, "")
+	if result, ok := findWindow(cl.take(), "widemessage"); !ok || !strings.Contains(result.Text, "交易未成立") || result.Seq != aiAgainSeq {
+		t.Fatalf("expected a reply allowing further negotiation after losing funds: %#v", result)
+	}
 	w.Do(func() {
 		if p := w.players[id]; p.char.Gold != total-1 || w.countItem(p, 0) != 3 {
 			t.Errorf("purchase went through after balance changed")
@@ -133,7 +136,7 @@ func TestAIBulkCheckout(t *testing.T) {
 			{Question: "早上好"}, {Question: "天气怎么样"}, {Question: "最近忙吗"}, {Question: "村里有谁"},
 		}}
 	})
-	openTestAIQuote(t, w, cl, id, n, "还记得上次买了什么吗？")
+	expiring := openTestAIQuote(t, w, cl, id, n, "还记得上次买了什么吗？")
 	<-model.requests
 	<-model.requests
 	var recall struct {
@@ -145,6 +148,17 @@ func TestAIBulkCheckout(t *testing.T) {
 		len(recall.Recent) != aiMaxTurns || recall.Recent[0].Question != "早上好" {
 		t.Fatalf("expected saved receipt in model input after login: %#v %v", recall, err)
 	}
+	w.Do(func() { w.players[id].window.aiOffer.expires = w.now() })
+	w.NpcWindowReply(id, n.id, expiring.Seq, BtnYes, "")
+	if result, ok := findWindow(cl.take(), "widemessage"); !ok || !strings.Contains(result.Text, "报价已过期") || result.Seq != aiAgainSeq {
+		t.Fatalf("expected a reply allowing renegotiation after expiry: %#v", result)
+	}
+	w.Do(func() {
+		p := w.players[id]
+		if p.char.Gold != saved.Gold || w.countItem(p, 0) != 3 {
+			t.Error("an expired confirmation changed the payment or inventory")
+		}
+	})
 }
 
 func TestAIGuardPayment(t *testing.T) {

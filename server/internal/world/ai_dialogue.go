@@ -16,6 +16,7 @@ const (
 	aiMenuSeq = 91001 + iota
 	aiPromptSeq
 	aiAgainSeq
+	aiTrailReturnSeq
 	aiMaxTurns = 4
 )
 
@@ -120,13 +121,22 @@ func (w *World) openAIMenu(p, n *entity) {
 
 func (w *World) aiWindowReply(p, n *entity, win *npcWindow, button int, input string) bool {
 	if win.aiOffer != nil {
-		if button == BtnYes && nearDialogueNPC(p, n) && (w.aiProfile(n) != nil || w.isAITrailGuard(n)) && !p.busy() && p.fight == nil &&
+		if nearDialogueNPC(p, n) && (w.aiProfile(n) != nil || w.isAITrailGuard(n)) && !p.busy() && p.fight == nil &&
 			p.watch == nil && !w.now().Before(p.muteUntil) {
-			if w.now().Before(win.aiOffer.expires) {
+			switch {
+			case button == BtnNo:
+				w.showAIOfferResult(p, n, win.aiOffer, "已取消这次报价。", colorYellow)
+			case button == BtnYes && w.now().Before(win.aiOffer.expires):
 				w.settleAIOffer(p, n, win.aiOffer)
-			} else {
-				w.sysMsg(p, "报价已过期，请重新商量。", colorRed)
+			case button == BtnYes:
+				w.showAIOfferResult(p, n, win.aiOffer, "报价已过期，请重新商量。", colorRed)
 			}
+		}
+		return true
+	}
+	if win.seq == aiTrailReturnSeq {
+		if button == BtnOK && w.isAITrailGuard(n) && nearDialogueNPC(p, n) && !p.busy() {
+			w.trailMenu(p, n)
 		}
 		return true
 	}
@@ -306,14 +316,19 @@ func (w *World) startAIDialogue(p, target *entity, question string, modal bool) 
 				})
 			}
 			if offer != nil {
+				offer.fromDialogue = true
 				w.presentAIOffer(p, n, offer, confirmation)
 			} else if modal {
-				w.sendWindow(p, n, "widemessage", BtnOK|BtnCancel, aiAgainSeq, n.name+"\n\n"+reply+"\n\n按确定继续交谈")
+				w.showAIReply(p, n, reply)
 			} else {
 				w.npcSay(p, n, reply)
 			}
 		})
 	}()
+}
+
+func (w *World) showAIReply(p, n *entity, reply string) {
+	w.sendWindow(p, n, "widemessage", BtnOK|BtnCancel, aiAgainSeq, n.name+"\n\n"+reply+"\n\n按确定继续交谈")
 }
 
 func nearDialogueNPC(p, n *entity) bool {

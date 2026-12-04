@@ -153,7 +153,18 @@ func TestAIOverGameWebSocket(t *testing.T) {
 	if num(quote, "buttons") != world.BtnYesNo || !strings.Contains(quote["text"].(string), "免战通行") {
 		t.Fatalf("expected a native offer confirmation, got %v", quote)
 	}
-	reply(first, quote, world.BtnYes, "")
+	reply(first, quote, world.BtnNo, "")
+	declined := awaitWindow(first, "widemessage")
+	if !strings.Contains(declined["text"].(string), "已取消") {
+		t.Fatalf("expected to stay in the conversation after declining, got %v", declined)
+	}
+	reply(first, declined, world.BtnOK, "")
+	reply(first, awaitWindow(first, "wideinput"), world.BtnOK, testTrailQuestion)
+	retry := awaitWindow(first, "widemessage")
+	if num(retry, "seq") == num(quote, "seq") || num(retry, "buttons") != world.BtnYesNo {
+		t.Fatalf("expected a fresh confirmation after renegotiating, got %v", retry)
+	}
+	reply(first, retry, world.BtnYes, "")
 	if next := first.expect("EnterFloor"); num(next, "floor") == data.Hometowns[0].Floor {
 		t.Fatalf("the trade did not lead into the village: %v", next)
 	}
