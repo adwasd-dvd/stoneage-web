@@ -160,6 +160,51 @@ func TestAICompanionMatchesMedicalGapAndSupportsParty(t *testing.T) {
 	})
 }
 
+func TestAICompanionAcceptsNativePartyRequest(t *testing.T) {
+	w, db, _ := setup(t)
+	h := data.Hometowns[0]
+	c := newChar(t, db, "nativeinvite", h.Floor, h.X, h.Y)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	id := int(c.ID)
+	var actor *entity
+	w.Do(func() {
+		if err := w.LoadAIActors(context.Background(), 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.aiActors.nextTick = time.Now().Add(time.Hour)
+		leader := w.players[id]
+		actor = w.spawnAIActor(w.aiActors.profiles[2], leader, 1)
+		if actor != nil {
+			w.face(leader, actor)
+		}
+	})
+	if actor == nil {
+		t.Fatal("could not place the selected companion")
+	}
+	cl.take()
+	w.PartyRequest(id, 1)
+	messages := cl.take()
+	if result, ok := find[*proto.PartyResult](messages); !ok || !result.OK {
+		t.Fatalf("native party request did not succeed: %#v", result)
+	}
+	var joined bool
+	for _, msg := range messages {
+		if member, ok := msg.(*proto.PartyMember); ok && member.Slot == 1 && member.ID == actor.id {
+			joined = true
+		}
+	}
+	if !joined {
+		t.Fatal("the selected AI profile did not appear in the native party")
+	}
+	w.Do(func() {
+		if actor.party == nil || actor.party.leader() != w.players[id] || actor.aiActor.owner != w.players[id] {
+			t.Error("the recruiter did not become the AI companion's leader and owner")
+		}
+	})
+}
+
 func TestAIActorBuysAndKeepsWeaponFromNativeShop(t *testing.T) {
 	w, db, _ := setup(t)
 	shop := findNPC(t, w, "ItemShop", "ss_1001_17_13")

@@ -27,7 +27,7 @@ const (
 	fsParty     = 1 << 0
 	fsDuel      = 1 << 1
 	fsPartyChat = 1 << 2
-	fsTell      = 1 << 5 // CHAR_ISTELL：密语频道（PC_ETCFLAG_CHAT_TELL）
+	fsTell      = 1 << 5  // CHAR_ISTELL：密语频道（PC_ETCFLAG_CHAT_TELL）
 	fsAllServ   = 1 << 11 // 星球频道（PC_ETCFLAG_ALL_SERV，客户端 ETC.ALL_SERV）：关掉就收不到
 	fsCard      = 1 << 3
 	fsTrade     = 1 << 4
@@ -98,6 +98,17 @@ func (w *World) PartyRequest(charID, request int) {
 
 // partyCandidate：o 是面前那一格的玩家时，回传可以加入的队长（CHAR_JoinParty 的检查）。
 func (w *World) partyCandidate(e, o *entity) *entity {
+	if o.aiActor != nil && o.party == nil {
+		if o.aiActor.owner != nil || e.busy() || o.busy() || o.hidden() || noPartyFloor(e.floor) || chebyshev(e, o) > 1 {
+			return nil
+		}
+		for _, profile := range w.aiActors.profiles {
+			if profile.owner == e {
+				return nil
+			}
+		}
+		return o
+	}
 	leader := o
 	if o.party != nil {
 		leader = o.party.leader()
@@ -151,7 +162,7 @@ func (w *World) joinParty(e *entity) {
 		}
 		e.client.Send(&proto.PartyResult{Request: 1, OK: false})
 	case 1:
-		w.joinPartyMain(e, cands[0])
+		w.joinPartyCandidate(e, cands[0])
 		e.client.Send(&proto.PartyResult{Request: 1, OK: true})
 	default:
 		var sb strings.Builder
@@ -180,7 +191,7 @@ func (w *World) partySelectReply(e *entity, win *npcWindow, button int, arg stri
 	ok := false
 	if n := data.Atoi(arg) - 1; button == 0 && n >= 0 && n < len(win.ids) && e.party == nil {
 		if o := w.players[win.ids[n]]; o != nil && w.partyCandidate(e, o) == o {
-			w.joinPartyMain(e, o)
+			w.joinPartyCandidate(e, o)
 			ok = true
 		}
 	}
@@ -188,6 +199,14 @@ func (w *World) partySelectReply(e *entity, win *npcWindow, button int, arg stri
 		w.sysMsg(e, "无法加入团队。", colorYellow)
 	}
 	e.client.Send(&proto.PartyResult{Request: 1, OK: ok})
+}
+
+func (w *World) joinPartyCandidate(player, candidate *entity) {
+	if candidate.aiActor != nil {
+		w.attachCompanion(player, candidate.aiActor)
+		return
+	}
+	w.joinPartyMain(player, candidate)
 }
 
 // joinPartyMain 是 CHAR_JoinParty_Main：没有队伍的人变成队长；新队员拿到每个位置的资料，其他人拿到新队员那一格。

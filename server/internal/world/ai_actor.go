@@ -264,10 +264,13 @@ func (w *World) companionCommand(player *entity, dismiss bool) {
 		w.sysMsg(player, "附近没有可以集合的空位。", colorYellow)
 		return
 	}
-	w.joinPartyMain(best.entity, player)
-	best.owner = player
-	best.tactic = "balanced"
-	w.sysMsg(player, fmt.Sprintf("%s（%s，等级 %d）加入了你的队伍。", best.entity.name, best.role, best.entity.char.Level), colorYellow)
+	w.attachCompanion(player, best)
+}
+
+func (w *World) attachCompanion(player *entity, p *aiActorProfile) {
+	w.joinPartyMain(p.entity, player)
+	p.owner, p.tactic = player, "balanced"
+	w.sysMsg(player, fmt.Sprintf("%s（%s，等级 %d）加入了你的队伍。", p.entity.name, p.role, p.entity.char.Level), colorYellow)
 }
 
 func (w *World) aiActorTell(player, actor *entity, text string, color int) {
