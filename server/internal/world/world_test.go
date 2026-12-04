@@ -50,7 +50,10 @@ var gameOnce struct {
 
 func setup(t *testing.T) (*World, store.Store, *data.Game) {
 	t.Helper()
-	const dir = "../../../gamedata"
+	dir := os.Getenv("STONEAGE_TEST_DATA")
+	if dir == "" {
+		dir = "../../../gamedata"
+	}
 	if _, err := os.Stat(dir); err != nil {
 		t.Skip("没有原版数据")
 	}

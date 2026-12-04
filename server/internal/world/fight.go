@@ -450,6 +450,11 @@ func (w *World) BattlePetCommand(charID, skill, target int) {
 // tryResolve：这场战斗里每个玩家还在场上的人与宠物都下了指令就结算（BATTLE_ActionSelectCheck）。
 func (w *World) tryResolve(room *battleRoom) {
 	for _, m := range room.members {
+		if m.aiActor != nil && m.aiActor.owner != nil && m.aiActor.tactic == "focus" {
+			w.aiBattleCommands(m)
+		}
+	}
+	for _, m := range room.members {
 		ft := m.fight
 		if ft.b.F[ft.slot].Alive() && ft.cmd == nil {
 			return
@@ -848,6 +853,10 @@ func (w *World) charDetail(e *entity, s workStats) []string {
 
 // saveProgress 在后台保存等级与各项数值。
 func (w *World) saveProgress(e *entity) {
+	if e.aiActor != nil {
+		w.saveAIActor(e)
+		return
+	}
 	c := e.char
 	w.enqueue("prog:"+strconv.FormatInt(c.ID, 10), func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

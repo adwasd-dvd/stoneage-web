@@ -1,0 +1,130 @@
+package world
+
+import (
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"strings"
+
+	"sa/server/internal/data"
+)
+
+type AINPCProfile struct {
+	ID     string        `json:"id"`
+	Floor  int           `json:"floor"`
+	Name   string        `json:"name"`
+	At     *[2]int       `json:"at,omitempty"`
+	Role   string        `json:"role"`
+	Facts  []string      `json:"facts"`
+	Lore   []AILoreFact  `json:"lore,omitempty"`
+	Offers AIOfferPolicy `json:"offers,omitempty"`
+}
+
+type AILoreFact struct {
+	Text   string `json:"text"`
+	Event  int    `json:"event"`
+	Phase  string `json:"phase"`
+	Source string `json:"source,omitempty"`
+}
+
+// NewAICatalog binds the authored profiles to known NPC placements. All actors
+// share the same inference limit even when several NPCs or worlds are active.
+func NewAICatalog(model DialogueModel, game *data.Game, profiles []AINPCProfile) ([]*AIDialogue, error) {
+	if model == nil || len(profiles) == 0 || len(profiles) > 128 {
+		return nil, errors.New("AI profiles: expected a model and 1–128 profiles")
+	}
+	slots := make(chan struct{}, 2)
+	used := map[string]bool{}
+	bound := map[*data.NPC]bool{}
+	result := make([]*AIDialogue, 0, len(profiles))
+	for _, p := range profiles {
+		p.ID, p.Name, p.Role = strings.TrimSpace(p.ID), strings.TrimSpace(p.Name), strings.TrimSpace(p.Role)
+		if len(p.ID) == 0 || len(p.ID) > 80 || used[p.ID] || p.Name == "" || p.Role == "" ||
+			len(p.Role) > 300 || len(p.Facts) == 0 || len(p.Lore) > 32 {
+			return nil, fmt.Errorf("invalid or duplicate AI profile %q", p.ID)
+		}
+		used[p.ID] = true
+		var npc *data.NPC
+		for i := range game.NPCs[p.Floor] {
+			n := &game.NPCs[p.Floor][i]
+			if n.Name != p.Name || n.Function == "" || (p.At != nil && *p.At != [2]int{n.X, n.Y}) {
+				continue
+			}
+			if npc != nil {
+				return nil, fmt.Errorf("AI profile %q matches more than one NPC; specify its original placement", p.ID)
+			}
+			npc = n
+		}
+		if npc == nil || bound[npc] {
+			return nil, fmt.Errorf("AI profile %q must match one previously unassigned NPC", p.ID)
+		}
+		bound[npc] = true
+		facts := strings.TrimSpace(strings.Join(p.Facts, "\n"))
+		if facts == "" || len(facts) > 5500 {
+			return nil, fmt.Errorf("AI profile %q needs 1–5500 bytes of role facts", p.ID)
+		}
+		contextBytes := len(facts)
+		for _, f := range p.Lore {
+			contextBytes += len(f.Text)
+			if len(strings.TrimSpace(f.Text)) == 0 || contextBytes > 12000 || f.Event < 0 ||
+				f.Event >= maxEventFlag || (f.Phase != "active" && f.Phase != "completed") {
+				return nil, fmt.Errorf("AI profile %q has invalid quest lore", p.ID)
+			}
+		}
+		if p.Offers.Bulk != nil && !ordinaryAIShop(&entity{npc: npc}) {
+			return nil, fmt.Errorf("AI profile %q enables bulk purchasing for a special or non-shop NPC", p.ID)
+		}
+		if p.Offers.Pass != nil && npc.Function != "NPCEnemy" {
+			return nil, fmt.Errorf("AI profile %q enables passage for a non-guard NPC", p.ID)
+		}
+		d := NewAIDialogue(model, p.Floor, p.Name, facts)
+		d.profileID, d.placement, d.role, d.lore, d.slots = p.ID, npc, p.Role, p.Lore, slots
+		if err := d.SetOfferPolicy(p.Offers); err != nil {
+			return nil, fmt.Errorf("AI profile %q: %w", p.ID, err)
+		}
+		result = append(result, d)
+	}
+	return result, nil
+}
+
+func (w *World) aiProfile(n *entity) *AIDialogue {
+	if n == nil || n.npc == nil {
+		return nil
+	}
+	for _, d := range w.aiDialogues {
+		if d != nil && n.name == d.name && n.floor == d.floor &&
+			(d.placement == nil || n.npc == d.placement) {
+			return d
+		}
+	}
+	return nil
+}
+
+func (d *AIDialogue) visibleFacts(w *World, p, n *entity) (string, []string) {
+	var b strings.Builder
+	var visible []string
+	if d.role != "" {
+		fmt.Fprintf(&b, "身份：%s。\n", d.role)
+	}
+	if floor := w.game.Floors[n.floor]; floor != nil {
+		fmt.Fprintf(&b, "交谈地点：%s。\n", floor.Name)
+	}
+	b.WriteString(d.facts)
+	for _, fact := range d.lore {
+		if (fact.Phase == "completed" && p.eventDone(fact.Event)) ||
+			(fact.Phase == "active" && p.eventNow(fact.Event) && !p.eventDone(fact.Event)) {
+			b.WriteString("\n")
+			b.WriteString(fact.Text)
+			key := sha256.Sum256([]byte(fmt.Sprintf("%d:%s:%s", fact.Event, fact.Phase, fact.Text)))
+			visible = append(visible, fmt.Sprintf("%x", key))
+		}
+	}
+	return b.String(), visible
+}
+
+func (d *AIDialogue) memoryKey(line string, charID int64) string {
+	if d.profileID == "" {
+		return fmt.Sprintf("ai-dialogue:%q:%d:%q:%d", line, d.floor, d.name, charID)
+	}
+	return fmt.Sprintf("ai-dialogue:v2:%q:%q:%d", line, d.profileID, charID)
+}

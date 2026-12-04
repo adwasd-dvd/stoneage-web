@@ -3,6 +3,7 @@ package world
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
@@ -34,7 +35,9 @@ type tradeSide struct {
 
 // trade 是一场交易。
 type trade struct {
-	sides [2]*tradeSide
+	sides      [2]*tradeSide
+	aiSaleSlot int
+	aiDeadline time.Time
 }
 
 // side 回传 e 的那一边与对方。
@@ -91,9 +94,16 @@ func (w *World) Trade(charID int, cmd string, slot, amount int) {
 			}
 			if !w.tradePut(me, other, cmd, slot, amount) {
 				w.tradeCancel(e)
+				return
+			}
+			if other.e.aiActor != nil {
+				w.updateAITrade(t, me, other)
 			}
 		case "lock":
 			if !me.confirm {
+				if other.e.aiActor != nil && !w.lockAITrade(t, me, other) {
+					return
+				}
 				me.confirm = true
 				other.e.client.Send(&proto.TradeState{State: "locked"})
 			}
@@ -102,6 +112,14 @@ func (w *World) Trade(charID int, cmd string, slot, amount int) {
 				return
 			}
 			me.ok = true
+			if other.e.aiActor != nil {
+				if !w.now().Before(t.aiDeadline) {
+					w.expireAITrade(e)
+					return
+				}
+				w.tradeFinish(t, w.tradeSwap(t))
+				return
+			}
 			if !other.ok {
 				return
 			}
@@ -152,6 +170,9 @@ func (w *World) tradeRequest(e *entity) {
 		o.client.Send(&proto.TradeOpen{ID: e.id, Name: e.name})
 		w.broadcastMark(e) // 交易中的记号（CHAR_sendTradeEffect）
 		w.broadcastMark(o)
+		if o.aiActor != nil {
+			w.startAITrade(t, e, o)
+		}
 	}
 }
 
@@ -312,6 +333,9 @@ func (w *World) tradeSwap(t *trade) bool {
 		short(b, a, "石币超过上限。")
 	}
 	if a.gold > a.e.char.Gold || b.gold > b.e.char.Gold || !ok {
+		return false
+	}
+	if b.e.aiActor != nil && !w.persistAITrade(a, b, invA, invB) {
 		return false
 	}
 	*a.e.inv, *b.e.inv = *invA, *invB

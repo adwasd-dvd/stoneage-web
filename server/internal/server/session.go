@@ -56,6 +56,8 @@ type Server struct {
 	MaxChars int
 	// GMs 是 config.yaml 的 gms（小写）：这些账号名保留给管理员，还没注册的不让别人注册走
 	GMs map[string]bool
+	// StarterPets 按出生村顺序保存 enemy1.txt 编号；0 表示不发。
+	StarterPets [4]int
 
 	mu     sync.Mutex
 	online map[int64]*session // 角色 ID → 当前在线的会话（跨线路唯一）
@@ -655,10 +657,18 @@ func (s *session) createChar(ctx context.Context, m *proto.CharCreate) {
 		return
 	}
 	h := data.Hometowns[m.Hometown]
-	c, err := st.CreateCharacter(ctx, store.Character{AccountID: s.account.ID, Name: name, Sprite: m.Sprite, Level: 1,
+	c := store.Character{AccountID: s.account.ID, Name: name, Sprite: m.Sprite, Level: 1,
 		Hometown: m.Hometown, Floor: h.Floor, X: h.X, Y: h.Y, Face: m.Face,
 		Vital: m.Vital, Str: m.Str, Tgh: m.Tgh, Dex: m.Dex, Earth: m.Earth, Water: m.Water, Fire: m.Fire, Wind: m.Wind,
-		Charm: data.InitialCharm})
+		Charm: data.InitialCharm}
+	var err error
+	if id := s.srv.StarterPets[m.Hometown]; id != 0 {
+		c, err = st.CreateCharacterWithPets(ctx, c, func(owner int64) string {
+			return s.line.World.StarterPetBag(id, owner)
+		})
+	} else {
+		c, err = st.CreateCharacter(ctx, c)
+	}
 	if errors.Is(err, store.ErrExists) {
 		reply("名字已被使用")
 		return

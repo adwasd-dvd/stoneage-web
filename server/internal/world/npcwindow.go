@@ -35,6 +35,7 @@ const (
 // npcWindow 记下玩家当前打开的 NPC 窗口，回传时核对。cost、event 是传送员记的价钱（-1 免费）与 TALKEVENT 段号
 // （原版 CHAR_WORKSHOPRELEVANTTRD / CHAR_WORKSHOPRELEVANT）。
 type npcWindow struct {
+	aiOffer     *aiOffer
 	npc, seq    int
 	kind        string
 	buttons     int
@@ -66,6 +67,12 @@ func (w *World) NpcWindowReply(charID, npcID, seq, button int, data string) {
 			return
 		}
 		n := w.floors[p.floor][npcID]
+		if w.trailWindowReply(p, n, win, button, data) {
+			return
+		}
+		if w.aiWindowReply(p, n, win, button, data) {
+			return
+		}
 		if n == nil || n.npc == nil || max(abs(n.x-p.x), abs(n.y-p.y)) > 1+4 {
 			return
 		}

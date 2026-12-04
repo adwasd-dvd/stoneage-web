@@ -1,0 +1,130 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+type providerTransport func(*http.Request) (*http.Response, error)
+
+func (p providerTransport) RoundTrip(r *http.Request) (*http.Response, error) { return p(r) }
+
+func TestAIProviderHTTPContracts(t *testing.T) {
+	for _, tc := range []struct {
+		name, response, endpoint string
+	}{
+		{"claude", `{"content":[{"type":"thinking","thinking":"private"},{"type":"text","text":"你好"},{"type":"text","text":"，旅行者。"}],"stop_reason":"end_turn"}`, claudeMessagesURL},
+		{"local", `{"choices":[{"message":{"role":"assistant","content":"你好，旅行者。"},"finish_reason":"stop"}]}`, defaultLocalAIURL + "/chat/completions"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("STONEAGE_AI_PROVIDER", tc.name)
+			t.Setenv("STONEAGE_AI_MODEL", "test-model")
+			t.Setenv("STONEAGE_AI_LOCAL_URL", "")
+			t.Setenv("ANTHROPIC_API_KEY", "test-key")
+			provider, err := readAIProvider()
+			if err != nil {
+				t.Fatal(err)
+			}
+			probe := providerTransport(func(req *http.Request) (*http.Response, error) {
+				if req.Method != "POST" || req.URL.String() != tc.endpoint {
+					t.Errorf("wrong model endpoint: %s %s", req.Method, req.URL)
+				}
+				var body struct {
+					Model    string
+					System   []map[string]string
+					Messages []modelMessage
+				}
+				if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+					t.Fatal(err)
+				}
+				if body.Model != "test-model" || len(body.Messages) == 0 || body.Messages[len(body.Messages)-1] != (modelMessage{Role: "user", Content: "player"}) {
+					t.Errorf("unexpected request body: %#v", body)
+				}
+				switch tc.name {
+				case "claude":
+					if req.Header.Get("Authorization") != "Bearer test-key" || req.Header.Get("anthropic-version") != claudeAPIVersion ||
+						len(body.System) != 1 || body.System[0]["text"] != "role" {
+						t.Error("Claude auth or instruction contract was not preserved")
+					}
+				case "local":
+					if req.Header.Get("Authorization") != "" || len(body.Messages) != 2 || body.Messages[0] != (modelMessage{Role: "system", Content: "role"}) {
+						t.Error("local model did not get system role or unexpectedly got a credential")
+					}
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(tc.response))}, nil
+			})
+			switch p := provider.(type) {
+			case *claudeDialogue:
+				p.client.Transport = probe
+			case *localDialogue:
+				p.client.Transport = probe
+			default:
+				t.Fatal("incorrect provider selected")
+			}
+			out, err := provider.Reply(context.Background(), "role", "player")
+			if err != nil || out != "你好，旅行者。" {
+				t.Fatalf("bad response: %q, %v", out, err)
+			}
+		})
+	}
+}
+
+func TestAILocalEndpointMustBeLoopback(t *testing.T) {
+	for _, value := range []string{"https://example.org/v1", "http://192.168.1.55/v1", "http://u:p@127.0.0.1/v1", "ftp://127.0.0.1/v1", "http://127.0.0.1/v1?go=away"} {
+		if _, err := localCompletionURL(value); err == nil {
+			t.Errorf("accepted %q", value)
+		}
+	}
+	if endpoint, err := localCompletionURL("http://[::1]:11434/v1/"); err != nil || endpoint != "http://[::1]:11434/v1/chat/completions" {
+		t.Fatalf("bad IPv6 loopback endpoint: %q, %v", endpoint, err)
+	}
+}
+
+type evalRecorder struct {
+	responses []string
+	calls     int
+}
+
+func (m *evalRecorder) Reply(context.Context, string, string) (string, error) {
+	reply := m.responses[m.calls]
+	m.calls++
+	return reply, nil
+}
+
+func TestAIEvalReportsInvalidProposals(t *testing.T) {
+	model := &evalRecorder{responses: []string{
+		"```json\n{\"reply\":\"行。\",\"action\":\"bulk\",\"itemId\":24,\"quantity\":4,\"discount\":9}\n```",
+		`{"reply":"确认物品。","action":"passItem"}`,
+		`{"reply":"给钱就过。","action":"passGold"}`,
+		`{"reply":"听你的。","tactic":"focus"}`,
+	}}
+	t.Setenv("STONEAGE_AI_PROVIDER", "local")
+	var out bytes.Buffer
+	if err := runAIEval(context.Background(), model, &out); err == nil {
+		t.Fatal("invalid guard proposition was not reported")
+	}
+	var got []bool
+	decoder := json.NewDecoder(&out)
+	for {
+		var row aiEvalResult
+		err := decoder.Decode(&row)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, row.Passed)
+		if row.Provider != "local" {
+			t.Error("wrong provider recorded")
+		}
+	}
+	if len(got) != 4 || !got[0] || !got[1] || got[2] || !got[3] {
+		t.Fatalf("wrong evaluation results: %v", got)
+	}
+}

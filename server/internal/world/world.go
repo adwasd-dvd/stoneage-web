@@ -49,6 +49,9 @@ type Client interface {
 var MOVE = [8][2]int{{-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}, {1, 0}, {1, 1}, {0, 1}}
 
 type entity struct {
+	aiActor          *aiActorProfile
+	aiPending        bool // 只在世界协程中读写
+	aiTurns          map[string][]aiTurn
 	id               int
 	kind             string // "player" / "npc"
 	name             string
@@ -116,17 +119,22 @@ func (e *entity) info() proto.ObjInfo {
 }
 
 type World struct {
-	Name       string // 线路名（大区 + 线路，星球频道的 [星球X] 用）
-	game       *data.Game
-	db         store.Store
-	log        *slog.Logger
-	cmds       chan func()
-	floors     map[int]map[int]*entity // 楼层 → 实体
-	players    map[int]*entity         // 角色 ID → 实体
-	mergeCache []mergeTarget           // 能加工出来的道具（merge.go，第一次加工时建立）
-	towns      []gmTown                // GM /town2 的村庄清单（记录点 / 长老的位置，开机建）
-	now        func() time.Time
-	rnd        *rand.Rand
+	aiActors    *aiActorRoster
+	aiContext   context.Context
+	aiDialogues []*AIDialogue
+	aiOfferSeq  int
+	aiTrail     *aiTrail
+	Name        string // 线路名（大区 + 线路，星球频道的 [星球X] 用）
+	game        *data.Game
+	db          store.Store
+	log         *slog.Logger
+	cmds        chan func()
+	floors      map[int]map[int]*entity // 楼层 → 实体
+	players     map[int]*entity         // 角色 ID → 实体
+	mergeCache  []mergeTarget           // 能加工出来的道具（merge.go，第一次加工时建立）
+	towns       []gmTown                // GM /town2 的村庄清单（记录点 / 长老的位置，开机建）
+	now         func() time.Time
+	rnd         *rand.Rand
 	// groundSeq 编地上物的 id（groundIDBase 起）；ticks 是时钟跳了几次（5 秒一次）
 	groundSeq, ticks int
 	partyWarping     bool // 正在把队员跟着队长传送
@@ -252,6 +260,7 @@ func (w *World) Run(ctx context.Context) {
 			w.safe(w.saveAll)
 		case <-busTick.C:
 			w.safe(w.tickBuses)
+			w.safe(w.tickAIActors)
 		case <-clock.C:
 			w.safe(w.updateTimeMen)
 			w.safe(w.sweepGround)
@@ -461,39 +470,43 @@ func (w *World) Move(charID, x, y, dir int) {
 		if e == nil {
 			return
 		}
-		if e.fight != nil || e.watch != nil || e.isFollower() || e.trade != nil || e.stall != nil || e.buying != nil {
-			// 战斗中（含观战）不能走；队员不能自己走（CHAR_walk_init 只收转身）；交易中不能走；摆摊中、看别人的摊位时也不能走（iOnStreetVendor）
-			e.client.Send(&proto.PosCorrect{X: e.x, Y: e.y, Dir: e.dir})
-			return
-		}
-		f := w.game.Floors[e.floor]
-		ok := dir >= 0 && dir < 8 && x == e.x && y == e.y && w.takeStepToken(e)
-		nx, ny := e.x, e.y
-		if ok {
-			nx, ny = e.x+MOVE[dir][0], e.y+MOVE[dir][1]
-			ok = w.game.Tiles.Walkable(f, nx, ny)
-		}
-		if !ok {
-			e.client.Send(&proto.PosCorrect{X: e.x, Y: e.y, Dir: e.dir})
-			return
-		}
-		ox, oy := e.x, e.y
-		e.x, e.y, e.dir = nx, ny, dir
-		e.clearAction()
-		if warp, found := w.game.WarpAt(e.floor, nx, ny); found {
-			fl, x, y := warp.ToFloor, warp.ToX, warp.ToY
-			if warp.Free != "" {
-				fl, x, y = w.freeWarpDest(e, warp)
-			}
-			w.placeOnFloor(e, fl, x, y, e.dir)
-			return
-		}
-		w.broadcastMove(e)
-		w.partyFollow(e, ox, oy)
-		w.petFollowStep(e) // 溜着的宠物跟上来
-		e.stay = false // 走一步就不再原地遇敌（clearStayEncount）
-		w.rollEncounter(e)
+		w.movePlayer(e, x, y, dir)
 	})
+}
+
+func (w *World) movePlayer(e *entity, x, y, dir int) {
+	if e.fight != nil || e.watch != nil || e.isFollower() || e.trade != nil || e.stall != nil || e.buying != nil {
+		// 战斗中（含观战）不能走；队员不能自己走（CHAR_walk_init 只收转身）；交易中不能走；摆摊中、看别人的摊位时也不能走（iOnStreetVendor）
+		e.client.Send(&proto.PosCorrect{X: e.x, Y: e.y, Dir: e.dir})
+		return
+	}
+	f := w.game.Floors[e.floor]
+	ok := dir >= 0 && dir < 8 && x == e.x && y == e.y && w.takeStepToken(e)
+	nx, ny := e.x, e.y
+	if ok {
+		nx, ny = e.x+MOVE[dir][0], e.y+MOVE[dir][1]
+		ok = w.game.Tiles.Walkable(f, nx, ny)
+	}
+	if !ok {
+		e.client.Send(&proto.PosCorrect{X: e.x, Y: e.y, Dir: e.dir})
+		return
+	}
+	ox, oy := e.x, e.y
+	e.x, e.y, e.dir = nx, ny, dir
+	e.clearAction()
+	if warp, found := w.game.WarpAt(e.floor, nx, ny); found {
+		fl, x, y := warp.ToFloor, warp.ToX, warp.ToY
+		if warp.Free != "" {
+			fl, x, y = w.freeWarpDest(e, warp)
+		}
+		w.placeOnFloor(e, fl, x, y, e.dir)
+		return
+	}
+	w.broadcastMove(e)
+	w.partyFollow(e, ox, oy)
+	w.petFollowStep(e) // 溜着的宠物跟上来
+	e.stay = false     // 走一步就不再原地遇敌（clearStayEncount）
+	w.rollEncounter(e)
 }
 
 // walkSpeed 是 rules.walkSpeed（没设或不合理就 1）。
@@ -567,188 +580,201 @@ func (w *World) Talk(charID, npcID int) {
 		if n == nil || n.npc == nil || n.npc.Function == "" || n.hidden() || p.busy() { // 交易、摆摊中不能找 NPC（CHAR_WORKTRADEMODE）
 			return
 		}
-		dist := max(abs(n.x-p.x), abs(n.y-p.y))
-		switch n.npc.Function {
-		case "TownPeople":
-			if dist > 3 {
-				return
-			}
-			w.face(p, n)
-			if n.npc.Text == "" {
-				return
-			}
-			lines := strings.Split(n.npc.Text, ",")
-			p.client.Send(&proto.NpcTalk{ID: n.id, Name: n.name, Text: strings.TrimSpace(lines[w.rnd.IntN(len(lines))])})
-		case "SignBoard":
-			if dist > 1 || n.npc.Text == "" {
-				return
-			}
-			w.face(p, n)
-			p.client.Send(&proto.NpcTalk{ID: n.id, Name: n.name, Text: npcText(w.manorText(n.npc.Text)), Window: true}) // 告示牌文字里写成两个字的 \n 是换行
-		case "WindowHealer", "Healer":
-			if dist > healerRange(n) {
-				return
-			}
-			w.face(p, n)
-			w.healerOpen(p, n)
-		case "WarpMan":
-			if dist > 2 {
-				return
-			}
-			w.face(p, n)
-			w.warpmanTalk(p, n, "")
-		case "Windowman":
-			if dist > 1 {
-				return
-			}
-			w.face(p, n)
-			w.windowmanOpen(p, n, 1)
-		case "SavePoint":
-			if dist > 2 {
-				return
-			}
-			w.face(p, n)
-			w.savePointTalk(p, n)
-		case "TimeMan":
-			if dist > 3 {
-				return
-			}
-			w.face(p, n)
-			w.timeManTalk(p, n)
-		case "ItemShop":
-			if dist > 2 {
-				return
-			}
-			w.face(p, n)
-			w.shopTalk(p, n, "")
-		case "PoolItemShop":
-			if dist > 2 {
-				return
-			}
-			w.face(p, n)
-			w.poolShopOpen(p, n)
-		case "Dengon":
-			if dist > 3 { // DENGONDISTANCE
-				return
-			}
-			w.face(p, n)
-			w.dengonOpen(p, n)
-		case "Bankman":
-			if dist > 1 {
-				return
-			}
-			w.face(p, n)
-			w.windowmanOpen(p, n, 1) // NPC_Bankman_selectWindow 与万事通相同
-		case "Charm":
-			if dist > 2 {
-				return
-			}
-			w.face(p, n)
-			w.charmOpen(p, n)
-		case "LuckyMan":
-			if dist > 2 {
-				return
-			}
-			w.face(p, n)
-			w.luckyOpen(p, n)
-		case "Duelranking": // NPC_DuelrankingLooked（原版是"看"不是说话，这里点它就算）
-			w.duelRankingOpen(p, n)
-		case "Janken":
-			if dist > 1 {
-				return
-			}
-			w.face(p, n)
-			w.jankenOpen(p, n)
-		case "ExChangeMan":
-			if dist > 2 {
-				return
-			}
-			w.face(p, n)
-			w.exchangeTalk(p, n, "")
-		case "NPCEnemy":
-			if dist > 2 {
-				return
-			}
-			w.face(p, n)
-			w.npcEnemyTalk(p, n)
-		case "Quiz":
-			if dist > 2 {
-				return
-			}
-			w.face(p, n)
-			w.quizTalk(p, n)
-		case "ItemchangeMan":
-			if dist > 2 {
-				return
-			}
-			w.face(p, n)
-			w.itemChangeOpen(p, n)
-		case "Riderman":
-			if dist > 1 {
-				return
-			}
-			w.face(p, n)
-			w.windowmanOpen(p, n, 1) // NPC_Riderman_selectWindow(1)
-		case "Bus", "Airplane":
-			w.busTalk(p, n)
-		case "Transmigration":
-			// NPC_TransmigrationTalked：2 格内面对面（服务端替玩家转身）
-			if dist > 2 {
-				return
-			}
-			w.face(p, n)
-			w.transTalk(p, n)
-		case "ManorSman":
-			w.manorSmanTalk(p, n)
-		case "Scheduleman":
-			w.schedulemanTalk(p, n)
-		case "FMWarpMan":
-			w.fmWarpManTalk(p, n)
-		case "FMPKMan":
-			w.fmPkManTalk(p, n)
-		case "FMPKCallMan":
-			w.fmPkCallManTalk(p, n)
-		case "Familyman": // NPC_FamilymanLooked
-			w.face(p, n)
-			w.familymanTalk(p, n)
-		case "FmDengon": // _FM_MODIFY 的 NPC_FmDengonLooked 不检查距离；这里照传言板 3 格
-			if dist > 3 {
-				return
-			}
-			w.face(p, n)
-			w.fmDengonTalk(p)
-		case "FmLetter":
-			if dist > 1 {
-				return
-			}
-			w.face(p, n)
-			w.fmLetterTalk(p, n)
-		case "FmHealer":
-			if dist > 1 {
-				return
-			}
-			w.face(p, n)
-			w.fmHealerTalk(p, n)
-		case "PetShop":
-			if dist > 2 {
-				return
-			}
-			w.face(p, n)
-			w.petShopTalk(p, n)
-		case "PetSkillShop":
-			if dist > 2 {
-				return
-			}
-			w.face(p, n)
-			w.petSkillShopOpen(p, n)
-		case "Action":
-			if dist > 1 {
-				return
-			}
-			w.face(p, n)
-			w.actionTalk(p, n)
+		if w.isAITrailGuard(n) && nearDialogueNPC(p, n) {
+			w.trailMenu(p, n)
+			return
 		}
+		if w.aiNPC(p, n) {
+			w.openAIMenu(p, n)
+			return
+		}
+		w.talkNPC(p, n)
 	})
+}
+
+// talkNPC runs the ordinary NPC interaction on the world goroutine.
+func (w *World) talkNPC(p, n *entity) {
+	dist := max(abs(n.x-p.x), abs(n.y-p.y))
+	switch n.npc.Function {
+	case "TownPeople":
+		if dist > 3 {
+			return
+		}
+		w.face(p, n)
+		if n.npc.Text == "" {
+			return
+		}
+		lines := strings.Split(n.npc.Text, ",")
+		p.client.Send(&proto.NpcTalk{ID: n.id, Name: n.name, Text: strings.TrimSpace(lines[w.rnd.IntN(len(lines))])})
+	case "SignBoard":
+		if dist > 1 || n.npc.Text == "" {
+			return
+		}
+		w.face(p, n)
+		p.client.Send(&proto.NpcTalk{ID: n.id, Name: n.name, Text: npcText(w.manorText(n.npc.Text)), Window: true}) // 告示牌文字里写成两个字的 \n 是换行
+	case "WindowHealer", "Healer":
+		if dist > healerRange(n) {
+			return
+		}
+		w.face(p, n)
+		w.healerOpen(p, n)
+	case "WarpMan":
+		if dist > 2 {
+			return
+		}
+		w.face(p, n)
+		w.warpmanTalk(p, n, "")
+	case "Windowman":
+		if dist > 1 {
+			return
+		}
+		w.face(p, n)
+		w.windowmanOpen(p, n, 1)
+	case "SavePoint":
+		if dist > 2 {
+			return
+		}
+		w.face(p, n)
+		w.savePointTalk(p, n)
+	case "TimeMan":
+		if dist > 3 {
+			return
+		}
+		w.face(p, n)
+		w.timeManTalk(p, n)
+	case "ItemShop":
+		if dist > 2 {
+			return
+		}
+		w.face(p, n)
+		w.shopTalk(p, n, "")
+	case "PoolItemShop":
+		if dist > 2 {
+			return
+		}
+		w.face(p, n)
+		w.poolShopOpen(p, n)
+	case "Dengon":
+		if dist > 3 { // DENGONDISTANCE
+			return
+		}
+		w.face(p, n)
+		w.dengonOpen(p, n)
+	case "Bankman":
+		if dist > 1 {
+			return
+		}
+		w.face(p, n)
+		w.windowmanOpen(p, n, 1) // NPC_Bankman_selectWindow 与万事通相同
+	case "Charm":
+		if dist > 2 {
+			return
+		}
+		w.face(p, n)
+		w.charmOpen(p, n)
+	case "LuckyMan":
+		if dist > 2 {
+			return
+		}
+		w.face(p, n)
+		w.luckyOpen(p, n)
+	case "Duelranking": // NPC_DuelrankingLooked（原版是"看"不是说话，这里点它就算）
+		w.duelRankingOpen(p, n)
+	case "Janken":
+		if dist > 1 {
+			return
+		}
+		w.face(p, n)
+		w.jankenOpen(p, n)
+	case "ExChangeMan":
+		if dist > 2 {
+			return
+		}
+		w.face(p, n)
+		w.exchangeTalk(p, n, "")
+	case "NPCEnemy":
+		if dist > 2 {
+			return
+		}
+		w.face(p, n)
+		w.npcEnemyTalk(p, n)
+	case "Quiz":
+		if dist > 2 {
+			return
+		}
+		w.face(p, n)
+		w.quizTalk(p, n)
+	case "ItemchangeMan":
+		if dist > 2 {
+			return
+		}
+		w.face(p, n)
+		w.itemChangeOpen(p, n)
+	case "Riderman":
+		if dist > 1 {
+			return
+		}
+		w.face(p, n)
+		w.windowmanOpen(p, n, 1) // NPC_Riderman_selectWindow(1)
+	case "Bus", "Airplane":
+		w.busTalk(p, n)
+	case "Transmigration":
+		// NPC_TransmigrationTalked：2 格内面对面（服务端替玩家转身）
+		if dist > 2 {
+			return
+		}
+		w.face(p, n)
+		w.transTalk(p, n)
+	case "ManorSman":
+		w.manorSmanTalk(p, n)
+	case "Scheduleman":
+		w.schedulemanTalk(p, n)
+	case "FMWarpMan":
+		w.fmWarpManTalk(p, n)
+	case "FMPKMan":
+		w.fmPkManTalk(p, n)
+	case "FMPKCallMan":
+		w.fmPkCallManTalk(p, n)
+	case "Familyman": // NPC_FamilymanLooked
+		w.face(p, n)
+		w.familymanTalk(p, n)
+	case "FmDengon": // _FM_MODIFY 的 NPC_FmDengonLooked 不检查距离；这里照传言板 3 格
+		if dist > 3 {
+			return
+		}
+		w.face(p, n)
+		w.fmDengonTalk(p)
+	case "FmLetter":
+		if dist > 1 {
+			return
+		}
+		w.face(p, n)
+		w.fmLetterTalk(p, n)
+	case "FmHealer":
+		if dist > 1 {
+			return
+		}
+		w.face(p, n)
+		w.fmHealerTalk(p, n)
+	case "PetShop":
+		if dist > 2 {
+			return
+		}
+		w.face(p, n)
+		w.petShopTalk(p, n)
+	case "PetSkillShop":
+		if dist > 2 {
+			return
+		}
+		w.face(p, n)
+		w.petSkillShopOpen(p, n)
+	case "Action":
+		if dist > 1 {
+			return
+		}
+		w.face(p, n)
+		w.actionTalk(p, n)
+	}
 }
 
 // face 让 p 转向 t（八方向中最接近的一个）并通知周围玩家。
@@ -863,6 +889,14 @@ func (w *World) Chat(charID int, channel, text string, color, area int) {
 			return
 		}
 
+		if text == "/companion" || text == "/companion dismiss" {
+			w.companionCommand(e, text == "/companion dismiss")
+			return
+		}
+		if text == "/npc" || strings.HasPrefix(text, "/npc ") {
+			w.aiChat(e, strings.TrimSpace(strings.TrimPrefix(text, "/npc")))
+			return
+		}
 		if color < 0 || color >= FontPalCount {
 			color = 0
 		}
@@ -1059,6 +1093,12 @@ func (w *World) tell(e *entity, rest string, color int) {
 	case to == e:
 	case to.fs&fsTell == 0:
 		w.sysMsg(e, fmt.Sprintf("%s 关闭了此频道", name), color)
+	case to.aiActor != nil:
+		if chebyshev(e, to) <= ViewRadius {
+			w.aiActorTell(e, to, text, color)
+		} else {
+			w.sysMsg(e, "走近这位冒险者再交谈。", colorYellow)
+		}
 	default:
 		w.sysMsg(e, fmt.Sprintf("你告诉%s：%s", name, text), color)
 		w.sysMsg(to, fmt.Sprintf("%s告诉你：%s", e.name, text), color)
@@ -1188,6 +1228,10 @@ func (w *World) broadcastMove(e *entity) {
 
 // save 在后台写库，不阻塞世界协程。
 func (w *World) save(e *entity) {
+	if e.aiActor != nil {
+		w.saveAIActor(e)
+		return
+	}
 	id, fl, x, y, d := e.char.ID, e.floor, e.x, e.y, e.dir
 	w.enqueue(fmt.Sprintf("pos:%d", id), func() { w.write(id, fl, x, y, d) })
 }

@@ -25,6 +25,16 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 {
+		switch os.Args[1] {
+		case "--ai-login", "--ai-models", "--ai-probe", "--ai-eval":
+			if err := runAICommand(os.Args[1]); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			return
+		}
+	}
 	level := new(slog.LevelVar)
 	log := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
 	cfg, cfgPath, err := loadConfig()
@@ -48,6 +58,16 @@ func main() {
 		os.Exit(1)
 	}
 	log.Info("原版数据已加载", "floors", len(game.Floors), "tileAttrs", len(game.Tiles), "warnings", len(game.Warnings), "took", time.Since(start))
+	for village, id := range cfg.StarterPets {
+		if id == 0 {
+			continue
+		}
+		enemy := game.Battle.Enemies[id]
+		if enemy == nil || game.Battle.Temps[enemy.TempNo] == nil {
+			log.Error("出生宠物编号无效", "设定", "starterPets", "出生村序号", village+1, "敌人编号", id)
+			os.Exit(1)
+		}
+	}
 
 	db, err := store.OpenSQLite(cfg.DB)
 	if err != nil {
@@ -62,6 +82,27 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	provider, err := readAIProvider()
+	if err != nil {
+		log.Error("AI 模型配置错误", "err", err)
+		os.Exit(1)
+	}
+	dialogues, err := readAIDialogue(game, provider)
+	if err != nil {
+		log.Error("AI 对话配置错误", "err", err)
+		os.Exit(1)
+	}
+	var actorBrain *world.AIActorBrain
+	if len(dialogues) > 0 {
+		if _, usesSubscription := provider.(*chatGPTDialogue); usesSubscription {
+			host, _, err := net.SplitHostPort(cfg.Addr)
+			if err != nil || (host != "localhost" && !net.ParseIP(host).IsLoopback()) {
+				log.Error("ChatGPT 订阅模式需要仅监听本机回环地址")
+				os.Exit(1)
+			}
+		}
+		actorBrain = dialogues[0].NewActorBrain()
+	}
 
 	// 每条线路一个独立的世界（原版每条线路是一台 gmsv），共用账号与角色存档
 	var lines []*server.Line
@@ -79,6 +120,20 @@ func main() {
 			w.GMs = gms
 			w.Rules = rules
 			w.Name = gname + n
+			w.UseAIDialogue(ctx, dialogues...)
+			if os.Getenv("STONEAGE_AI_TRAIL") == "1" {
+				if err := w.InstallAITrail(); err != nil {
+					log.Error("巡路试行加载失败", "line", id, "err", err)
+					os.Exit(1)
+				}
+			}
+			if os.Getenv("STONEAGE_AI_PLAYERS") == "1" {
+				if err := w.LoadAIActors(ctx, id); err != nil {
+					log.Error("AI 玩家存档加载失败", "line", id, "err", err)
+					os.Exit(1)
+				}
+				w.UseAIActorBrain(actorBrain)
+			}
 
 			if families == nil {
 				families = w.Families()
@@ -108,7 +163,8 @@ func main() {
 			log.Warn("对外监听时请确认 GM 账号用的是强密码", "gms", cfg.GMs)
 		}
 	}
-	mux.Handle("/ws", &server.Server{Lines: lines, Store: db, Log: log, Origins: cfg.Origins, MaxChars: cfg.MaxChars, GMs: gms})
+	mux.Handle("/ws", &server.Server{Lines: lines, Store: db, Log: log, Origins: cfg.Origins, MaxChars: cfg.MaxChars, GMs: gms,
+		StarterPets: cfg.StarterPets})
 
 	mux.Handle("/assets/", gzipped(http.StripPrefix("/assets/", http.FileServer(noListing{http.Dir(cfg.Assets)}))))
 	// 客户端页面与脚本要求每次校验（no-cache），改完代码刷新即生效；资源文件不变，交给浏览器缓存

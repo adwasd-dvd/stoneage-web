@@ -18,7 +18,7 @@ import (
 
 // 文件里的相对路径都以 config.yaml 所在的目录为准。
 type Config struct {
-	Warnings []string `yaml:"-"` // 读设定时发现的问题（写错层级、不认得的项目），开机时记进日志
+	Warnings []string    `yaml:"-"`       // 读设定时发现的问题（写错层级、不认得的项目），开机时记进日志
 	Addr     string      `yaml:"addr"`    // 监听地址
 	Data     string      `yaml:"data"`    // 原版 gmsv 数据（含 map/ 与 npc/）
 	DB       string      `yaml:"db"`      // SQLite 数据库文件
@@ -32,6 +32,8 @@ type Config struct {
 	Log      string      `yaml:"log"`      // 日志等级：debug / info / warn / error
 	MaxChars int         `yaml:"maxChars"` // 每个账号的角色位（原版 2）
 	Rules    RulesConfig `yaml:"rules"`    // 游戏规则（world.Rules）
+
+	StarterPets [4]int `yaml:"starterPets"` // 四个出生村的 1 级宠物，0 不发
 }
 
 // RulesConfig 是 config.yaml 的 rules，对应 world.Rules（时间都以秒为单位）。没写的项目用原版的值。
@@ -110,7 +112,7 @@ type LineGroup struct {
 func defaultConfig() Config {
 	return Config{Addr: "127.0.0.1:8800", Data: "gamedata", DB: "bin/saserver.db", Assets: "assets", Client: "client",
 		Groups: []LineGroup{{Name: "石器时代", Lines: []string{"一线", "二线", "三线"}}},
-		Log:    "info", MaxChars: 2, Rules: rulesConfig(world.DefaultRules())}
+		Log:    "info", MaxChars: 2, Rules: rulesConfig(world.DefaultRules()), StarterPets: [4]int{1, 2, 3, 4}}
 }
 
 // findConfig 先找当前目录的 config.yaml，再找执行档上一层（bin/ 的上一层就是 h5/）。

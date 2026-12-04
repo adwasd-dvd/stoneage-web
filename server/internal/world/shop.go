@@ -346,15 +346,22 @@ func (w *World) shopBuy(p, n *entity, sel string) bool {
 	if idx < 1 || idx > len(goods) || count <= 0 {
 		return false
 	}
+	g := goods[idx-1]
+	return w.shopBuyUnits(p, n, g, count, g.price, false)
+}
+
+func (w *World) shopBuyUnits(p, n *entity, g shopGood, count, unitPrice int, exact bool) bool {
 	free := 0
 	for i := data.EquipSlots; i < data.ItemSlots; i++ {
 		if p.inv[i] == nil {
 			free++
 		}
 	}
+	if exact && free < count {
+		return false
+	}
 	count = min(count, free)
-	g := goods[idx-1]
-	total, fame := g.price*count, max(0, g.fame)*count
+	total, fame := unitPrice*count, max(0, g.fame)*count
 	if count == 0 || p.char.Gold < total || p.char.Fame < fame {
 		return false
 	}

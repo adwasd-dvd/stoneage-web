@@ -2,6 +2,7 @@ package world
 
 import (
 	"encoding/json"
+	"math/rand/v2"
 	"strings"
 
 	"sa/server/internal/battle"
@@ -109,6 +110,17 @@ func parsePets(s string) *petBag {
 func (b *petBag) String() string {
 	out, _ := json.Marshal(b)
 	return string(out)
+}
+
+// StarterPetBag 生成建角时的宠物栏。敌人编号在服务端启动时校验。
+func (w *World) StarterPetBag(enemyID int, owner int64) string {
+	d := w.game.Battle
+	enemy := d.Enemies[enemyID]
+	spec := battle.EnemySpec{Enemy: enemy, Temp: d.Temps[enemy.TempNo], Level: 1}
+	rnd := rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))
+	bag := parsePets("")
+	bag.Pets[0] = petFromFighter(battle.NewEnemy(spec, battle.EnemySlot(0), d.Skills, rnd), owner)
+	return bag.String()
 }
 
 // free 是第一个空格（CHAR_getCharPetElement），满了回 -1。
