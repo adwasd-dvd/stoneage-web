@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"sa/server/internal/data"
@@ -21,10 +22,12 @@ type AINPCProfile struct {
 }
 
 type AILoreFact struct {
-	Text   string `json:"text"`
-	Event  int    `json:"event"`
-	Phase  string `json:"phase"`
-	Source string `json:"source,omitempty"`
+	Text          string `json:"text"`
+	Event         int    `json:"event"`
+	Phase         string `json:"phase"`
+	Source        string `json:"source,omitempty"`
+	RequiresItems []int  `json:"requiresItems,omitempty"`
+	MissingItems  []int  `json:"missingItems,omitempty"`
 }
 
 // NewAICatalog binds the authored profiles to known NPC placements. All actors
@@ -67,7 +70,8 @@ func NewAICatalog(model DialogueModel, game *data.Game, profiles []AINPCProfile)
 		for _, f := range p.Lore {
 			contextBytes += len(f.Text)
 			if len(strings.TrimSpace(f.Text)) == 0 || contextBytes > 12000 || f.Event < 0 ||
-				f.Event >= maxEventFlag || (f.Phase != "active" && f.Phase != "completed") {
+				f.Event >= maxEventFlag || (f.Phase != "active" && f.Phase != "completed") ||
+				!validLoreItems(game, f) {
 				return nil, fmt.Errorf("AI profile %q has invalid quest lore", p.ID)
 			}
 		}
@@ -85,6 +89,23 @@ func NewAICatalog(model DialogueModel, game *data.Game, profiles []AINPCProfile)
 		result = append(result, d)
 	}
 	return result, nil
+}
+
+func validLoreItems(game *data.Game, fact AILoreFact) bool {
+	if len(fact.RequiresItems)+len(fact.MissingItems) > 8 {
+		return false
+	}
+	for _, id := range fact.RequiresItems {
+		if game.Items[id] == nil || slices.Contains(fact.MissingItems, id) {
+			return false
+		}
+	}
+	for _, id := range fact.MissingItems {
+		if game.Items[id] == nil {
+			return false
+		}
+	}
+	return true
 }
 
 func (w *World) aiProfile(n *entity) *AIDialogue {
@@ -125,13 +146,18 @@ func (d *AIDialogue) visibleFacts(w *World, p, n *entity) (string, []string) {
 	}
 	b.WriteString(d.facts)
 	for _, fact := range d.lore {
-		if (fact.Phase == "completed" && p.eventDone(fact.Event)) ||
-			(fact.Phase == "active" && p.eventNow(fact.Event) && !p.eventDone(fact.Event)) {
-			b.WriteString("\n")
-			b.WriteString(fact.Text)
-			key := sha256.Sum256([]byte(fmt.Sprintf("%d:%s:%s", fact.Event, fact.Phase, fact.Text)))
-			visible = append(visible, fmt.Sprintf("%x", key))
+		completed := p.eventDone(fact.Event)
+		if fact.Phase == "completed" && !completed || fact.Phase == "active" && (completed || !p.eventNow(fact.Event)) {
+			continue
 		}
+		if slices.ContainsFunc(fact.RequiresItems, func(id int) bool { return w.countItem(p, id) == 0 }) ||
+			slices.ContainsFunc(fact.MissingItems, func(id int) bool { return w.countItem(p, id) > 0 }) {
+			continue
+		}
+		b.WriteString("\n")
+		b.WriteString(fact.Text)
+		key := sha256.Sum256([]byte(fmt.Sprintf("%d:%s:%s", fact.Event, fact.Phase, fact.Text)))
+		visible = append(visible, fmt.Sprintf("%x", key))
 	}
 	return b.String(), visible
 }

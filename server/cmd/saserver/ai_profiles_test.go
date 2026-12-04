@@ -27,7 +27,7 @@ func TestEmbeddedAIProfilesMatchReleaseData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(profiles) != 6 {
-		t.Errorf("expected six playable NPC profiles, got %d", len(profiles))
+	if len(profiles) != 10 {
+		t.Errorf("expected ten playable NPC profiles, got %d", len(profiles))
 	}
 }
