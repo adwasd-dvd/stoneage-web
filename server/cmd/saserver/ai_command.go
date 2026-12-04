@@ -16,8 +16,11 @@ func runAICommand(command string) error {
 	if command == "--ai-login" {
 		timeout = 10 * time.Minute
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+	if command != "--ai-eval" {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
 
 	switch command {
 	case "--ai-login":

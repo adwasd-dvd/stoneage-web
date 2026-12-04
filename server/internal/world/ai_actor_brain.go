@@ -16,6 +16,18 @@ const (
 	aiTalkInterval = 3 * time.Second
 )
 
+// AIActorPlanPrompt is shared by live planning and model comparisons.
+const AIActorPlanPrompt = "你正在石器风格的村庄与野外扮演一名冒险者。按观察选择接下来一段时间的目标。返回一个 JSON 对象，goal 只能是 explore（探路）、train（找附近的遇敌区域练级）或 rest（原地休整）。耐久低于四分之一时先休整；状态良好且附近有遇敌区时可以练级。选择暂时可执行的目标。"
+
+// AIActorTellPrompt describes the tactics available to the current speaker.
+func AIActorTellPrompt(leader bool) string {
+	prompt := "用简短中文扮演眼前这位冒险者。只说观察到的情况。输出 JSON 对象，reply 是台词。"
+	if !leader {
+		return prompt + "说话的人没有指挥权限，tactic 留空。"
+	}
+	return prompt + "这是你的队长。只有收到明确的战术要求才设置 tactic，允许 focus（跟随队长当前攻击的目标）、defend（自己和宠物防御）、support（有回复道具时优先照顾受伤队长）或 balanced（自由配合）。没道具时不要答应已经治疗。"
+}
+
 type AIActorBrain struct {
 	model     DialogueModel
 	decisions chan struct{}
@@ -94,7 +106,7 @@ func (w *World) planAIActor(e *entity) {
 	floor, input := e.floor, w.actorObservation(e)
 	go func() {
 		defer func() { <-brain.decisions }()
-		d := w.askAIActor(brain, "你正在石器风格的村庄与野外扮演一名冒险者。按观察选择接下来一段时间的目标。返回一个 JSON 对象，goal 只能是 explore（探路）、train（找附近的遇敌区域练级）或 rest（原地休整）。选择暂时可执行的目标。", input)
+		d := w.askAIActor(brain, AIActorPlanPrompt, input)
 		if w.aiContext.Err() != nil {
 			return
 		}
@@ -143,10 +155,7 @@ func (w *World) modelAIActorTell(player, actor *entity, message string, color in
 	owner := p.owner
 	input := w.actorObservation(actor)
 	input.Message = message
-	prompt := "用简短中文扮演眼前这位冒险者。只说观察到的情况。输出 JSON 对象，reply 是台词。"
-	if owner == player {
-		prompt += "这是你的队长。只有收到明确的战术要求才设置 tactic，允许 focus（跟随队长当前攻击的目标）、defend（自己和宠物防御）、support（有回复道具时优先照顾受伤队长）或 balanced（自由配合）。没道具时不要答应已经治疗。"
-	}
+	prompt := AIActorTellPrompt(owner == player)
 	go func() {
 		defer func() { <-brain.chats }()
 		d := w.askAIActor(brain, prompt, input)

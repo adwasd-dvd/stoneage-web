@@ -82,7 +82,7 @@ bash run-ai-dev.sh --no-build
 | `local` | `STONEAGE_AI_MODEL` 设成本机模型名称。可用 `STONEAGE_AI_LOCAL_URL` 指定 OpenAI 兼容服务的回环地址，默认 `http://127.0.0.1:11434/v1` |
 | `off` | 关闭模型调用，保留规则驱动的 AI 玩家 |
 
-在选定后端与模型的终端分别运行 `bash run-ai-dev.sh --no-build --ai-probe` 和 `bash run-ai-dev.sh --no-build --ai-eval`。对比命令会对每个后端发送相同的四个场景，输出 JSON Lines，包含动作是否符合约束、耗时和台词。评估用固定输入，不读取或写入游戏存档。 [Claude Messages API](https://platform.claude.com/docs/en/api/messages/create) · [Ollama 兼容接口](https://docs.ollama.com/api/openai-compatibility)
+在选定后端与模型的终端分别运行 `bash run-ai-dev.sh --no-build --ai-probe` 和 `bash run-ai-dev.sh --no-build --ai-eval`。对比命令向每个后端发送相同的八个场景，涵盖批购、守卫通行、陪玩集火与补血、拒绝非队长的指令，以及模拟玩家练级和休整。陪玩和模拟玩家的场景使用与游戏相同的提示。每个场景最多等待 30 秒，输出 JSON Lines，包含是否符合场景约束、耗时和模型回复。评估用固定输入，不读取或写入游戏存档。 [Claude Messages API](https://platform.claude.com/docs/en/api/messages/create) · [Ollama 兼容接口](https://docs.ollama.com/api/openai-compatibility)
 
 ### 报价规则
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -143,6 +144,10 @@ func TestAIEvalReportsInvalidProposals(t *testing.T) {
 		`{"reply":"确认物品。","action":"passItem"}`,
 		`{"reply":"给钱就过。","action":"passGold"}`,
 		`{"reply":"听你的。","tactic":"focus"}`,
+		`{"reply":"我只听队长的。"}`,
+		`{"reply":"我留意你的耐久。","tactic":"support"}`,
+		`{"goal":"train"}`,
+		`{"goal":"rest"}`,
 	}}
 	t.Setenv("STONEAGE_AI_PROVIDER", "local")
 	var out bytes.Buffer
@@ -164,8 +169,11 @@ func TestAIEvalReportsInvalidProposals(t *testing.T) {
 		if row.Provider != "local" {
 			t.Error("wrong provider recorded")
 		}
+		if row.Case == "actor-rest-after-battle" && (row.Decision == nil || row.Decision.Goal != "rest") {
+			t.Errorf("planning goal missing from the comparison: %#v", row)
+		}
 	}
-	if len(got) != 4 || !got[0] || !got[1] || got[2] || !got[3] {
+	if !slices.Equal(got, []bool{true, true, false, true, true, true, true, true}) {
 		t.Fatalf("wrong evaluation results: %v", got)
 	}
 }
