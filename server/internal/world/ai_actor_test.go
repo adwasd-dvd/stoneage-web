@@ -115,3 +115,47 @@ func TestAIActorCompanionLifecycle(t *testing.T) {
 	}
 	t.Fatal("missing persisted profile state after battle")
 }
+
+func TestAICompanionMatchesMedicalGapAndSupportsParty(t *testing.T) {
+	w, db, _ := setup(t)
+	h := data.Hometowns[0]
+	c := newChar(t, db, "aipartymedic", h.Floor, h.X, h.Y)
+	c.Level = 11
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		if err := w.LoadAIActors(context.Background(), 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.aiActors.nextTick = time.Now().Add(time.Hour)
+		guard, medic := w.aiActors.profiles[1], w.aiActors.profiles[2]
+		guard.char.Level = c.Level
+		leader := w.players[int(c.ID)]
+		w.companionCommand(leader, false)
+		actor := medic.entity
+		if actor == nil || medic.owner != leader || actor.party != leader.party {
+			t.Error("party without medicine did not get the nearby-level medic")
+			return
+		}
+		arena := battle.New(w.rnd)
+		arena.Add(&battle.Fighter{Slot: 0, HP: 30, MaxHP: 100})
+		arena.Add(&battle.Fighter{Slot: 1, HP: 100, MaxHP: 100})
+		arena.Add(&battle.Fighter{Slot: 10, HP: 50, MaxHP: 50})
+		room := &battleRoom{b: arena}
+		leader.fight = &fight{room: room, b: arena, slot: 0, pet: -1}
+		actor.fight = &fight{room: room, b: arena, slot: 1, pet: -1}
+		w.aiBattleCommands(actor)
+		cmd := actor.fight.cmd
+		leader.fight, actor.fight = nil, nil
+		if cmd == nil || cmd.Kind != battle.UseItem || cmd.Target != 0 || actor.inv[cmd.ItemSlot] == nil {
+			t.Errorf("expected native recovery command for the injured leader, got %#v", cmd)
+			return
+		}
+		w.addItem(leader.inv, w.newItem(w.itemDef(actor.inv[cmd.ItemSlot])))
+		w.companionCommand(leader, true)
+		w.companionCommand(leader, false)
+		if guard.owner != leader {
+			t.Error("party with medicine did not get the equal-level companion")
+		}
+	})
+}

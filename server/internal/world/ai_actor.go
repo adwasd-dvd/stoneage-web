@@ -45,11 +45,12 @@ type aiActorSave struct {
 var aiActorTemplates = []struct {
 	key, name, role string
 	level, pet      int
+	medic           bool
 }{
-	{"sprout", "石芽·AI", "新手向导", 1, 1},
-	{"fern", "青蕨·AI", "护卫", 5, 2},
-	{"shore", "听潮·AI", "斥候", 12, 3},
-	{"flint", "火石·AI", "前锋", 24, 4},
+	{"sprout", "石芽·AI", "新手向导", 1, 1, false},
+	{"fern", "青蕨·AI", "护卫", 5, 2, false},
+	{"shore", "听潮·AI", "随队医护", 12, 3, true},
+	{"flint", "火石·AI", "前锋", 24, 4, false},
 }
 
 // LoadAIActors prepares a durable, line-specific roster before World.Run.
@@ -91,11 +92,26 @@ func (w *World) LoadAIActors(ctx context.Context, line int) error {
 				}
 			}
 			// Use an ordinary starter weapon where it exists in this data set.
+			inv := &inventory{}
 			if def := w.game.Items[0]; def != nil && def.Type <= data.ItemBow {
-				inv := &inventory{}
 				inv[data.SlotArm] = w.newItem(def)
-				p.char.Items = inv.String()
 			}
+			if template.medic {
+				var supply *data.ItemDef
+				for _, def := range w.game.Items {
+					if def.Cost > 0 && !def.DropAtLogout && !strings.HasPrefix(def.Name, "*") &&
+						isBattleRecovery(def) && (supply == nil || def.Cost < supply.Cost ||
+						def.Cost == supply.Cost && def.ID < supply.ID) {
+						supply = def
+					}
+				}
+				if supply != nil {
+					for range 3 {
+						w.addItem(inv, w.newItem(supply))
+					}
+				}
+			}
+			p.char.Items = inv.String()
 		}
 		p.char.ID, p.char.Name = int64(id), template.name
 		roster.profiles = append(roster.profiles, p)
@@ -211,13 +227,32 @@ func (w *World) companionCommand(player *entity, dismiss bool) {
 		w.sysMsg(player, "目前无法加入陪玩，请在可组队的区域留出一个空位。", colorRed)
 		return
 	}
+	needsMedic := w.recoveryItemSlot(player.inv) < 0
+	if player.party != nil {
+		for _, member := range player.party.slots {
+			if member != nil && w.recoveryItemSlot(member.inv) >= 0 {
+				needsMedic = false
+				break
+			}
+		}
+	}
 	var best *aiActorProfile
+	bestScore := 0
 	for _, p := range w.aiActors.profiles {
 		if p.owner != nil || (p.entity != nil && (p.entity.busy() || p.entity.party != nil || chebyshev(p.entity, player) > 1)) {
 			continue
 		}
-		if best == nil || abs(p.char.Level-player.char.Level) < abs(best.char.Level-player.char.Level) {
-			best = p
+		level, items := p.char.Level, parseInventory(p.char.Items)
+		if p.entity != nil {
+			level, items = p.entity.char.Level, p.entity.inv
+		}
+		score := abs(level - player.char.Level)
+		// Prefer medical supplies when the party is missing them and levels are close.
+		if needsMedic && w.recoveryItemSlot(items) < 0 {
+			score += 2
+		}
+		if best == nil || score < bestScore {
+			best, bestScore = p, score
 		}
 	}
 	if best == nil {
@@ -405,8 +440,8 @@ func (w *World) aiBattleCommands(e *entity) {
 		if defend || target < 0 || (player.HP*4 < player.MaxHP && p.role == "护卫") {
 			command = battle.Command{Kind: battle.Guard, Target: -1}
 		}
-		if p.owner != nil && p.tactic == "support" && p.owner.fight != nil && p.owner.fight.room == ft.room {
-			if recovery := w.actorHealingCommand(e, p.owner); recovery != nil {
+		if p.owner != nil {
+			if recovery := w.companionHealingCommand(e); recovery != nil {
 				command = *recovery
 			}
 		}

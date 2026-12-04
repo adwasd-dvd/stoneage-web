@@ -75,9 +75,7 @@ func (w *World) actorObservation(e *entity) actorObservation {
 	if i := e.pets.Battle; i >= 0 && e.pets.Pets[i] != nil {
 		o.Pet = fmt.Sprintf("%s（%d 级）", e.pets.Pets[i].Name, e.pets.Pets[i].Level)
 	}
-	if p.owner != nil && e.fight != nil && p.owner.fight != nil && e.fight.room == p.owner.fight.room {
-		o.CanHealAlly = w.actorHealingCommand(e, p.owner) != nil
-	}
+	o.CanHealAlly = w.recoveryItemSlot(e.inv) >= 0
 	return o
 }
 
@@ -180,19 +178,42 @@ func (w *World) modelAIActorTell(player, actor *entity, message string, color in
 	return true
 }
 
-func (w *World) actorHealingCommand(e, ally *entity) *battle.Command {
-	a := ally.fight.b.F[ally.fight.slot]
-	if !a.Alive() || a.HP*2 >= a.MaxHP {
-		return nil
-	}
+func isBattleRecovery(d *data.ItemDef) bool {
+	return d != nil && d.UseFunc == "ITEM_useRecovery" && d.Field != 2 && strings.Contains(d.Argument, "体")
+}
+
+func (w *World) recoveryItemSlot(inv *inventory) int {
 	for i := data.EquipSlots; i < data.ItemSlots; i++ {
-		if d := w.itemDef(e.inv[i]); d != nil && d.UseFunc == "ITEM_useRecovery" && d.Field != 2 &&
-			strings.Contains(d.Argument, "体") && itemTargetValid(d, ally.fight.slot, e.fight.slot) {
-			return &battle.Command{Kind: battle.UseItem, Target: ally.fight.slot, ItemSlot: i,
-				ItemFunc: d.UseFunc, ItemArg: d.Argument, ItemName: d.Name}
+		if isBattleRecovery(w.itemDef(inv[i])) {
+			return i
 		}
 	}
-	return nil
+	return -1
+}
+
+func (w *World) companionHealingCommand(e *entity) *battle.Command {
+	p := e.aiActor
+	slot := w.recoveryItemSlot(e.inv)
+	if slot < 0 || (p.tactic != "balanced" && p.tactic != "support") || e.party == nil {
+		return nil
+	}
+	var target *battle.Fighter
+	for _, member := range e.party.slots {
+		if member == nil || member.fight == nil || member.fight.room != e.fight.room ||
+			(p.tactic == "support" && member != p.owner) {
+			continue
+		}
+		f := e.fight.b.F[member.fight.slot]
+		if f.Alive() && f.HP*2 < f.MaxHP && (target == nil || f.HP*target.MaxHP < target.HP*f.MaxHP) {
+			target = f
+		}
+	}
+	def := w.itemDef(e.inv[slot])
+	if target == nil || !itemTargetValid(def, target.Slot, e.fight.slot) {
+		return nil
+	}
+	return &battle.Command{Kind: battle.UseItem, Target: target.Slot, ItemSlot: slot,
+		ItemFunc: def.UseFunc, ItemArg: def.Argument, ItemName: def.Name}
 }
 
 func (w *World) actorTrainingStep(e, observer *entity) (int, bool) {
