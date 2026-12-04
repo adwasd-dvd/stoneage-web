@@ -225,7 +225,7 @@ func (w *World) companionHealingCommand(e *entity) *battle.Command {
 		ItemFunc: def.UseFunc, ItemArg: def.Argument, ItemName: def.Name}
 }
 
-func (w *World) actorTrainingStep(e, observer *entity) (int, bool) {
+func (w *World) actorTrainingStep(e *entity) (int, bool) {
 	areas := w.aiActors.training[e.floor]
 	if len(areas) == 0 {
 		return 0, false
@@ -248,7 +248,7 @@ func (w *World) actorTrainingStep(e, observer *entity) (int, bool) {
 		for d, offset := range MOVE {
 			x, y := c.x+offset[0], c.y+offset[1]
 			point := [2]int{x, y}
-			if visited[point] || max(abs(x-observer.x), abs(y-observer.y)) > 8 || !w.aiWalkable(e.floor, x, y) {
+			if visited[point] || !w.aiWalkable(e.floor, x, y) {
 				continue
 			}
 			visited[point] = true

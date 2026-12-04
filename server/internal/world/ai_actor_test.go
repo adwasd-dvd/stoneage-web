@@ -32,9 +32,14 @@ func TestAIActorCompanionLifecycle(t *testing.T) {
 	if loadErr != nil {
 		t.Fatal(loadErr)
 	}
-	visible, ok := find[*proto.ObjAppear](player.take())
-	if !ok || len(visible.Objs) == 0 || visible.Objs[0].ID < aiActorIDBase {
-		t.Fatalf("nearby AI player did not appear: %#v", visible)
+	for _, msg := range player.take() {
+		if appear, ok := msg.(*proto.ObjAppear); ok {
+			for _, obj := range appear.Objs {
+				if obj.ID >= aiActorIDBase {
+					t.Fatalf("an autonomous actor spawned beside the player: %#v", obj)
+				}
+			}
+		}
 	}
 
 	w.Chat(id, "near", "/companion", 0, 1)
@@ -228,7 +233,7 @@ func TestAIActorBuysAndKeepsWeaponFromNativeShop(t *testing.T) {
 		}
 		w.placeOnFloor(a, shop.floor, shop.x, shop.y+1, 0)
 		old := a.inv[data.SlotArm]
-		w.roamAIActor(a, leader)
+		w.roamAIActor(a)
 		weapon := a.inv[data.SlotArm]
 		purchased, remaining = weapon.ID, a.char.Gold
 		if weapon == old || weapon.Mods[data.ModAtk] <= old.Mods[data.ModAtk] || a.inv[data.EquipSlots] != old {
@@ -301,7 +306,7 @@ func TestAIActorSellsBattleLootAtNativeShop(t *testing.T) {
 			return
 		}
 		kit := actor.inv[medicine]
-		w.roamAIActor(actor, observer)
+		w.roamAIActor(actor)
 		if actor.char.Gold != wantGold || w.countItem(actor, lootID) != 0 || actor.inv[medicine] != kit || actor.inv[data.SlotArm] == nil {
 			t.Error("selling loot should pay the native price and keep the weapon and medicines")
 		}
@@ -346,14 +351,14 @@ func TestAIMedicUsesAndReplenishesNativeBattleMedicine(t *testing.T) {
 		}
 		const healingSupply = 1500
 		initial := actor.char.Gold
-		w.roamAIActor(actor, leader)
+		w.roamAIActor(actor)
 		slot := w.recoveryItemSlot(actor.inv)
 		if slot < 0 || actor.inv[slot].ID != healingSupply || actor.char.Gold != initial-game.Items[healingSupply].Cost {
 			t.Error("empty medic did not buy the ordinary pharmacy supply at list price")
 			return
 		}
 		gold := actor.char.Gold
-		w.roamAIActor(actor, leader)
+		w.roamAIActor(actor)
 		if actor.char.Gold != gold || w.countItem(actor, healingSupply) != 1 {
 			t.Error("medic bought more supplies while still carrying medicine")
 		}
@@ -390,14 +395,14 @@ func TestAIMedicUsesAndReplenishesNativeBattleMedicine(t *testing.T) {
 			return
 		}
 		w.placeOnFloor(actor, shop.floor, shop.x, shop.y+1, 0)
-		w.roamAIActor(actor, leader)
+		w.roamAIActor(actor)
 		if actor.char.Gold != gold-game.Items[healingSupply].Cost || w.countItem(actor, healingSupply) != 1 {
 			t.Error("the medic did not replenish the medicine consumed in combat")
 		}
 	})
 }
 
-func TestAIActorsAppearNearPlayersOnSeparateMaps(t *testing.T) {
+func TestAIResidentsAppearOnlyToPlayersOnTheirMap(t *testing.T) {
 	w, db, _ := setup(t)
 	var clients [2]*fakeClient
 	for i, h := range data.Hometowns[:2] {
@@ -416,20 +421,20 @@ func TestAIActorsAppearNearPlayersOnSeparateMaps(t *testing.T) {
 		w.tickAIActors()
 		w.aiActors.nextTick = time.Now().Add(time.Hour)
 	})
-	var seen [2]int
+	seen := [2]map[int]bool{{}, {}}
 	for i, cl := range clients {
 		for _, msg := range cl.take() {
 			if appear, ok := msg.(*proto.ObjAppear); ok {
 				for _, obj := range appear.Objs {
 					if obj.ID >= aiActorIDBase {
-						seen[i] = obj.ID
+						seen[i][obj.ID] = true
 					}
 				}
 			}
 		}
 	}
-	if seen[0] == 0 || seen[1] == 0 || seen[0] == seen[1] {
-		t.Fatalf("expected distinct simulated players near both clients, got %v", seen)
+	if len(seen[0]) != 0 || len(seen[1]) != 2 {
+		t.Fatalf("only the fishing village client should see the two residents, got %v", seen)
 	}
 }
 
@@ -487,7 +492,7 @@ func TestAIActorTrainsThroughNativeEncountersWithoutModel(t *testing.T) {
 		}
 		w.placeOnFloor(actor, floor, outside[0], outside[1], 0)
 		level, exp := actor.char.Level, actor.char.Exp
-		w.roamAIActor(actor, observer)
+		w.roamAIActor(actor)
 		if actor.fight == nil || [2]int{actor.x, actor.y} != inside {
 			t.Error("default AI did not walk into a native encounter")
 			return

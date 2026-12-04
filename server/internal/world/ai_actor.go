@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -15,7 +14,6 @@ import (
 
 const (
 	aiActorIDBase = 500000000
-	aiRoamLimit   = 2
 	aiTickGap     = 800 * time.Millisecond
 )
 
@@ -29,6 +27,7 @@ type aiActorProfile struct {
 	goal, tactic       string
 	nextPlan, nextChat time.Time
 	planning, chatting bool
+	resident           *aiResident
 }
 
 type aiActorRoster struct {
@@ -40,7 +39,10 @@ type aiActorRoster struct {
 
 type aiActorSave struct {
 	store.Character
-	Goal string `json:"aiGoal,omitempty"`
+	Goal          string `json:"aiGoal,omitempty"`
+	Returning     bool   `json:"aiReturning,omitempty"`
+	TrainingSteps int    `json:"aiTrainingSteps,omitempty"`
+	Resupplied    bool   `json:"aiResupplied,omitempty"`
 }
 
 var aiActorTemplates = []struct {
@@ -52,7 +54,11 @@ var aiActorTemplates = []struct {
 	{"fern", "青蕨·AI", "护卫", 5, 2, false},
 	{"shore", "听潮·AI", "随队医护", 12, 3, true},
 	{"flint", "火石·AI", "前锋", 24, 4, false},
+	{"reef", "礁芽·AI", "渔村练级者", 1, 1, false},
+	{"tide", "汐禾·AI", "渔村行旅医护", 3, 2, true},
 }
+
+const aiCompanionProfiles = 4 // Keep the original four profiles' IDs stable.
 
 // LoadAIActors prepares a durable, line-specific roster before World.Run.
 func (w *World) LoadAIActors(ctx context.Context, line int) error {
@@ -68,9 +74,14 @@ func (w *World) LoadAIActors(ctx context.Context, line int) error {
 		}
 	}
 	for i, template := range aiActorTemplates {
-		id := aiActorIDBase + line*len(aiActorTemplates) + i
+		id := aiActorIDBase + line*aiCompanionProfiles + i
 		key := fmt.Sprintf("ai-player:v1:%d:%s", line, template.key)
 		p := &aiActorProfile{key: key, role: template.role, medic: template.medic}
+		if i >= aiCompanionProfiles {
+			index := i - aiCompanionProfiles
+			id = aiActorIDBase + 500000 + line*8 + index
+			p.resident = newAIResident(index)
+		}
 		saved, err := w.db.GetKV(ctx, key)
 		if err != nil {
 			return err
@@ -81,6 +92,10 @@ func (w *World) LoadAIActors(ctx context.Context, line int) error {
 				return fmt.Errorf("read AI profile %s: %w", template.key, err)
 			}
 			p.char, p.goal = state.Character, state.Goal
+			if p.resident != nil {
+				p.resident.returning, p.resident.trainingSteps = state.Returning, state.TrainingSteps
+				p.resident.resupplied = state.Resupplied
+			}
 		} else {
 			p.char = store.Character{Level: template.level, Sprite: data.PlayerSprites[i*4], HP: -1, MP: -1,
 				Vital: 5 + template.level, Str: 5 + template.level, Tgh: 5 + template.level/2,
@@ -113,6 +128,11 @@ func (w *World) LoadAIActors(ctx context.Context, line int) error {
 				}
 			}
 			p.char.Items = inv.String()
+			if p.resident != nil {
+				p.char.Hometown = 1
+				p.char.Earth, p.char.Water = 10, 0
+				p.char.Tgh, p.char.Dex = 10+template.level, 10+template.level
+			}
 		}
 		p.char.ID, p.char.Name = int64(id), template.name
 		roster.profiles = append(roster.profiles, p)
@@ -128,6 +148,10 @@ func (w *World) saveAIActor(e *entity) {
 	c.Items, c.Pets = e.inv.String(), e.pets.String()
 	p.char = c
 	state := aiActorSave{Character: c, Goal: p.goal}
+	if p.resident != nil {
+		state.Returning, state.TrainingSteps = p.resident.returning, p.resident.trainingSteps
+		state.Resupplied = p.resident.resupplied
+	}
 	w.enqueue(p.key, func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -162,9 +186,17 @@ func (w *World) spawnAIActor(p *aiActorProfile, near *entity, maxRadius int) *en
 	if !found {
 		return nil
 	}
+	return w.placeAIActor(p, near.floor, x, y)
+}
+
+func (w *World) placeAIActor(p *aiActorProfile, floor, x, y int) *entity {
+	id := int(p.char.ID)
+	if p.entity != nil || w.players[id] != nil {
+		return nil
+	}
 	c := p.char
 	e := &entity{aiActor: p, id: id, kind: "player", name: c.Name, sprite: c.Sprite,
-		floor: near.floor, x: x, y: y, client: nopClient{}, char: c, visible: map[int]bool{},
+		floor: floor, x: x, y: y, dir: c.Dir, client: nopClient{}, char: c, visible: map[int]bool{},
 		inv: parseInventory(c.Items), pets: parsePets(c.Pets), magic: parseMagic(c.Magic),
 		addExp: parseAddExp(c.AddExp), book: parseAddressBook(""), fs: fsTell | fsTrade,
 		stepTokens: StepBurst}
@@ -175,7 +207,7 @@ func (w *World) spawnAIActor(p *aiActorProfile, near *entity, maxRadius int) *en
 	p.entity, w.players[id] = e, e
 	w.setLuck(e)
 	w.loginAttach(e)
-	w.placeOnFloor(e, near.floor, x, y, e.dir)
+	w.placeOnFloor(e, floor, x, y, e.dir)
 	w.saveAIActor(e)
 	return e
 }
@@ -204,6 +236,19 @@ func (w *World) removeAIActor(p *aiActorProfile) {
 	p.tactic, p.planning, p.chatting = "", false, false
 }
 
+func (w *World) releaseCompanion(p *aiActorProfile) {
+	if p.resident == nil {
+		w.removeAIActor(p)
+		return
+	}
+	if p.entity.party != nil {
+		w.leaveParty(p.entity, true)
+	}
+	p.owner, p.tactic = nil, ""
+	p.resident.path = nil
+	w.saveAIActor(p.entity)
+}
+
 func (w *World) companionCommand(player *entity, dismiss bool) {
 	if w.aiActors == nil || player.aiActor != nil {
 		w.sysMsg(player, "陪玩功能尚未开启。", colorRed)
@@ -212,7 +257,7 @@ func (w *World) companionCommand(player *entity, dismiss bool) {
 	for _, p := range w.aiActors.profiles {
 		if p.owner == player {
 			if dismiss && !player.busy() && !p.entity.busy() {
-				w.removeAIActor(p)
+				w.releaseCompanion(p)
 				w.sysMsg(player, "已解散陪玩。", colorYellow)
 			} else {
 				w.sysMsg(player, p.entity.name+" 正在陪你冒险。", colorYellow)
@@ -241,7 +286,8 @@ func (w *World) companionCommand(player *entity, dismiss bool) {
 	var best *aiActorProfile
 	bestScore := 0
 	for _, p := range w.aiActors.profiles {
-		if p.owner != nil || (p.entity != nil && (p.entity.busy() || p.entity.party != nil || chebyshev(p.entity, player) > 1)) {
+		if p.owner != nil || (p.resident != nil && p.entity == nil) ||
+			(p.entity != nil && (p.entity.busy() || p.entity.party != nil || chebyshev(p.entity, player) > 1)) {
 			continue
 		}
 		level, items := p.char.Level, parseInventory(p.char.Items)
@@ -307,52 +353,30 @@ func (w *World) tickAIActors() {
 	}
 	now := w.now()
 	roster.nextTick = now.Add(aiTickGap)
-	var humans []int
-	for id, e := range w.players {
-		if e.aiActor == nil {
-			humans = append(humans, id)
-		}
-	}
-	slices.Sort(humans)
 	rooms := map[*battleRoom]bool{}
-	roamers := 0
 	for _, p := range roster.profiles {
 		e := p.entity
 		if e == nil {
+			if p.resident != nil && !now.Before(p.nextStep) {
+				w.startAIResident(p)
+			}
 			continue
 		}
 		if e.trade != nil && !now.Before(e.trade.aiDeadline) {
 			w.expireAITrade(e)
 		}
-		if p.owner != nil && (w.players[p.owner.id] != p.owner || e.party == nil || e.party != p.owner.party) {
-			if !e.busy() {
-				w.removeAIActor(p)
-				continue
-			}
+		if p.owner != nil && (w.players[p.owner.id] != p.owner || e.party == nil || e.party != p.owner.party) && !e.busy() {
+			w.releaseCompanion(p)
+			continue
 		}
 		if e.fight != nil {
 			w.aiBattleCommands(e)
 			rooms[e.fight.room] = true
-		}
-		if p.owner != nil {
 			continue
 		}
-		var observer *entity
-		for _, id := range humans {
-			h := w.players[id]
-			if chebyshev(e, h) <= ViewRadius && (observer == nil || chebyshev(e, h) < chebyshev(e, observer)) {
-				observer = h
-			}
-		}
-		if observer == nil && !e.busy() && e.party == nil {
-			w.removeAIActor(p)
-			continue
-		}
-		roamers++
-		if observer != nil && !e.busy() && e.party == nil && !now.Before(p.nextStep) {
-			w.planAIActor(e)
-			w.roamAIActor(e, observer)
-			p.nextStep = now.Add(2 * time.Second)
+		if p.resident != nil && p.owner == nil && !e.busy() && e.party == nil && !now.Before(p.nextStep) {
+			p.nextStep = now.Add(1600 * time.Millisecond)
+			w.stepAIResident(e)
 		}
 	}
 	for room := range rooms {
@@ -360,32 +384,9 @@ func (w *World) tickAIActors() {
 			w.tryResolve(room)
 		}
 	}
-	if roamers >= aiRoamLimit {
-		return
-	}
-	for _, id := range humans {
-		h := w.players[id]
-		if h.busy() || w.hasNearbyAI(h) {
-			continue
-		}
-		for _, p := range roster.profiles {
-			if p.entity == nil && w.spawnAIActor(p, h, 4) != nil {
-				return
-			}
-		}
-	}
 }
 
-func (w *World) hasNearbyAI(h *entity) bool {
-	for _, p := range w.aiActors.profiles {
-		if p.entity != nil && chebyshev(h, p.entity) <= ViewRadius {
-			return true
-		}
-	}
-	return false
-}
-
-func (w *World) roamAIActor(e, observer *entity) {
+func (w *World) tendAIActor(e *entity) bool {
 	maxHP, maxMP := w.maxHPMP(e)
 	if e.char.HP >= 0 && (e.char.HP*4 < maxHP || (e.aiActor.goal == "rest" && e.char.HP < maxHP)) {
 		// Spend this action resting after injuries instead of entering another encounter.
@@ -395,16 +396,20 @@ func (w *World) roamAIActor(e, observer *entity) {
 			pet.HP = max(1, pet.HP)
 		}
 		w.saveAIActor(e)
-		return
+		return true
 	}
 	if e.aiActor.goal == "rest" {
 		e.aiActor.goal = "explore"
 	}
-	if w.shopAIActor(e) {
+	return w.shopAIActor(e)
+}
+
+func (w *World) roamAIActor(e *entity) {
+	if w.tendAIActor(e) {
 		return
 	}
 	if w.Rules.EncounterRate > 0 && (e.aiActor.goal == "train" || e.aiActor.goal == "" || w.aiActors.brain == nil) {
-		if dir, ok := w.actorTrainingStep(e, observer); ok {
+		if dir, ok := w.actorTrainingStep(e); ok {
 			w.movePlayer(e, e.x, e.y, dir)
 			return
 		}
@@ -413,7 +418,7 @@ func (w *World) roamAIActor(e, observer *entity) {
 	for i := range MOVE {
 		dir := (start + i) % len(MOVE)
 		x, y := e.x+MOVE[dir][0], e.y+MOVE[dir][1]
-		if max(abs(x-observer.x), abs(y-observer.y)) <= 8 && w.aiWalkable(e.floor, x, y) {
+		if w.aiWalkable(e.floor, x, y) {
 			w.movePlayer(e, e.x, e.y, dir)
 			return
 		}

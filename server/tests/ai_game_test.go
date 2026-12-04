@@ -121,7 +121,7 @@ func TestAIOverGameWebSocket(t *testing.T) {
 	first.login("trailguide", "石路旅客", 1)
 	second.login("trailbuddy", "结伴旅客", 1)
 
-	var npcID, actorID int
+	var npcID int
 	seen := func(m map[string]any) bool {
 		for _, obj := range m["objs"].([]any) {
 			o := obj.(map[string]any)
@@ -129,21 +129,11 @@ func TestAIOverGameWebSocket(t *testing.T) {
 			if name == "巡路员阿砾" {
 				npcID = num(o, "id")
 			}
-			if strings.HasSuffix(name, "·AI") && o["kind"] == "player" {
-				actorID = num(o, "id")
-			}
 		}
-		return npcID != 0 && actorID != 0
+		return npcID != 0
 	}
 	first.expect("ObjAppear", seen)
-	second.expect("ObjAppear", func(m map[string]any) bool {
-		for _, obj := range m["objs"].([]any) {
-			if num(obj.(map[string]any), "id") == actorID {
-				return true
-			}
-		}
-		return false
-	})
+	second.expect("ObjAppear", seen)
 	awaitWindow := func(c *client, kind string) map[string]any {
 		return c.expect("NpcWindow", func(m map[string]any) bool { return m["kind"] == kind && num(m, "id") == npcID })
 	}
