@@ -52,6 +52,8 @@ type entity struct {
 	aiActor          *aiActorProfile
 	aiPending        *aiDialogueRequest // 只在世界协程中读写
 	aiTurns          map[string][]aiTurn
+	aiResidentSeen   time.Time // Last nearby resident, used to distribute encounters across players.
+	aiResidentPass   time.Time // A resident has already chosen a pass near this player.
 	id               int
 	kind             string // "player" / "npc"
 	name             string

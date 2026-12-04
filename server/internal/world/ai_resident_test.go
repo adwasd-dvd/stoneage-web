@@ -50,7 +50,7 @@ func checkAIResidentCircuit(t *testing.T, count int) {
 				id := int(p.char.ID)
 				tr := traces[id]
 				if tr == nil && e != nil {
-					if e.floor != fishingElderHouse {
+					if e.floor != p.resident.circuit.homeFloor {
 						t.Error("resident did not start in the fishing village elder's house")
 						return
 					}
@@ -64,12 +64,12 @@ func checkAIResidentCircuit(t *testing.T, count int) {
 					t.Error("resident disappeared without players nearby")
 					return
 				}
-				tr.visitedShop = tr.visitedShop || (e.floor == fishingVillage && fishingCounter.reached(e.x, e.y))
+				tr.visitedShop = tr.visitedShop || (e.floor == p.resident.circuit.villageFloor && p.resident.circuit.counter.reached(e.x, e.y))
 				if e.floor == fishingOutskirts && p.goal == "train" {
 					area := game.Battle.AreaAt(e.floor, e.x, e.y)
 					tr.trained = tr.trained || (area != nil && area.ProbMax > 0)
 				}
-				tr.returned = tr.returned || (tr.trained && e.floor == fishingElderHouse)
+				tr.returned = tr.returned || (tr.trained && e.floor == p.resident.circuit.homeFloor)
 			}
 		}
 		if len(traces) != count {
@@ -164,6 +164,50 @@ func TestAIResidentSpendsPointsAndSelectsRecovery(t *testing.T) {
 		f.MP = 40
 		if cmd := w.residentBattleRecovery(e, f); cmd != nil {
 			t.Errorf("expected to save medicine above the thresholds, got %+v", cmd)
+		}
+	})
+}
+
+func TestAIResidentsSpreadPassesAcrossPlayers(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		const floorID, side = 9999, 64
+		floor := &data.Floor{ID: floorID, W: side, H: side, Tiles: make([]uint16, side*side), Objs: make([]uint16, side*side)}
+		tile := game.Floors[fishingVillage]
+		for i, id := range tile.Tiles {
+			if tile.Objs[i] == 0 && game.Tiles.Walkable(tile, i%tile.W, i/tile.W) {
+				for j := range floor.Tiles {
+					floor.Tiles[j] = id
+				}
+				break
+			}
+		}
+		fixture := *game
+		fixture.Floors = map[int]*data.Floor{floorID: floor}
+		w.game = &fixture
+		w.floors[floorID] = make(map[int]*entity)
+		now := w.now()
+		oldest := &entity{id: 1, floor: floorID, x: 14, y: 45, kind: "player"}
+		closer := &entity{id: 2, floor: floorID, x: 14, y: 16, kind: "player", aiResidentSeen: now.Add(-time.Minute)}
+		w.players[oldest.id], w.players[closer.id] = oldest, closer
+		w.floors[floorID][oldest.id], w.floors[floorID][closer.id] = oldest, closer
+		w.aiActors = &aiActorRoster{}
+		for i, want := range []*entity{oldest, closer} {
+			p := &aiActorProfile{resident: newAIResident(i)}
+			actor := &entity{id: 10 + i, floor: floorID, x: 10, y: 30, aiActor: p}
+			p.resident.path = []int{5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5}
+			w.considerResidentPass(actor)
+			if !want.aiResidentPass.After(now) || (i == 0 && closer.aiResidentPass.After(now)) {
+				t.Errorf("pass %d did not prioritize the waiting player %d", i, want.id)
+			}
+			x, y, seen := actor.x, actor.y, false
+			for _, dir := range p.resident.path {
+				x, y = x+MOVE[dir][0], y+MOVE[dir][1]
+				seen = seen || max(abs(x-want.x), abs(y-want.y)) <= residentScreenRadius
+			}
+			if !seen || x != 22 || y != 30 || len(p.resident.path) > 16 {
+				t.Errorf("pass %d did not enter view and rejoin the same route: path %v", i, p.resident.path)
+			}
 		}
 	})
 }

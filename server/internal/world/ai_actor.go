@@ -76,11 +76,13 @@ var aiActorTemplates = []struct {
 	{"light", "岸灯·AI", "渔村行旅医护", 4, 3, true},
 	{"brine", "盐花·AI", "渔村练级者", 1, 1, false},
 	{"anchor", "铁锚·AI", "渔村练级者", 5, 4, false},
+	{"samugir-maple", "枫梢·AI", "萨姆吉尔练级者", 2, 1, false},
+	{"samugir-wood", "青木·AI", "萨姆吉尔行旅医护", 4, 2, true},
 }
 
 const (
 	aiCompanionProfiles = 4 // Keep the original four profiles' IDs stable.
-	DefaultAIResidents  = 6
+	DefaultAIResidents  = 8
 	MaxAIResidents      = 16
 )
 
@@ -107,19 +109,32 @@ func (w *World) LoadAIActors(ctx context.Context, line, residents int) error {
 			medicine = def
 		}
 	}
-	for i, template := range aiActorTemplates[:aiCompanionProfiles+residents] {
+	for slot := range aiCompanionProfiles + residents {
+		i := slot
+		// Place two new Samugir residents early in the selectable roster while
+		// keeping the previous template indices and saved character IDs stable.
+		switch {
+		case slot == aiCompanionProfiles+6 || slot == aiCompanionProfiles+7:
+			i += 10
+		case slot >= aiCompanionProfiles+8:
+			i -= 2
+		}
+		template := aiActorTemplates[i]
 		id := aiActorIDBase + line*aiCompanionProfiles + i
 		key := fmt.Sprintf("ai-player:v1:%d:%s", line, template.key)
 		p := &aiActorProfile{key: key, role: template.role, medic: template.medic}
 		if i >= aiCompanionProfiles {
 			index := i - aiCompanionProfiles
 			id = aiActorIDBase + 500000 + line*8 + index
-			if index >= 8 {
+			if index >= 16 {
+				id = aiActorIDBase + 2400000 + (line-1)*2 + (index - 16)
+			} else if index >= 8 {
 				id = aiActorIDBase + 1500000 + (line-1)*8 + (index - 8)
 			}
-			p.resident = newAIResident(index)
-			if index >= 2 {
-				p.nextStep = w.now().Add(time.Duration(index) * 2400 * time.Millisecond)
+			order := slot - aiCompanionProfiles
+			p.resident = newAIResident(order)
+			if order >= 2 {
+				p.nextStep = w.now().Add(time.Duration(order) * 2400 * time.Millisecond)
 			}
 		}
 		saved, err := w.db.GetKV(ctx, key)
@@ -162,9 +177,15 @@ func (w *World) LoadAIActors(ctx context.Context, line, residents int) error {
 			p.char.Items = inv.String()
 			if p.resident != nil {
 				p.char.Hometown = 1
+				if i >= aiCompanionProfiles+16 {
+					p.char.Hometown = 0
+				}
 				p.char.Earth, p.char.Water = 10, 0
 				p.char.Tgh, p.char.Dex = 10+template.level, 10+template.level
 			}
+		}
+		if p.resident != nil && p.char.Hometown == 0 {
+			p.resident.circuit = &samugirCircuit
 		}
 		p.char.ID, p.char.Name = int64(id), template.name
 		roster.profiles = append(roster.profiles, p)

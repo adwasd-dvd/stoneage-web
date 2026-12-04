@@ -1,8 +1,9 @@
 package world
 
 import (
-	"sa/server/internal/data"
 	"time"
+
+	"sa/server/internal/data"
 )
 
 const (
@@ -15,6 +16,8 @@ const (
 type aiResident struct {
 	doorOffset, trainingSteps int
 	index                     int
+	circuit                   *aiResidentCircuit
+	nextPassCheck             time.Time
 	returning                 bool
 	defeats                   int
 	criticalSince             time.Time
@@ -33,7 +36,7 @@ type aiWaypoint struct {
 	exitFloor    int
 }
 
-type aiRouteNode struct{ x, y, prev, dir int }
+type aiRouteNode struct{ x, y, prev, dir, depth int }
 
 // The world processes path searches serially, so resident routes can reuse one search buffer.
 type aiRouteSearch struct {
@@ -41,8 +44,40 @@ type aiRouteSearch struct {
 	seen  map[[2]int]bool
 }
 
+type aiResidentCircuit struct {
+	homeFloor, villageFloor, clinicFloor                                                   int
+	home, counter, nurse                                                                   aiWaypoint
+	leaveHome, leaveVillage, returnVillage, returnHome, enterClinic, leaveClinic, training [2]aiWaypoint
+}
+
+var fishingCircuit = aiResidentCircuit{
+	homeFloor: fishingElderHouse, villageFloor: fishingVillage, clinicFloor: fishingClinic,
+	home: aiWaypoint{x: 20, y: 16, radius: 2}, counter: aiWaypoint{x: 67, y: 62, radius: 1},
+	nurse:         aiWaypoint{x: 11, y: 8, radius: 2},
+	leaveHome:     [2]aiWaypoint{{x: 20, y: 21, exitFloor: fishingVillage}, {x: 21, y: 21, exitFloor: fishingVillage}},
+	leaveVillage:  [2]aiWaypoint{{x: 108, y: 81, exitFloor: fishingOutskirts}, {x: 108, y: 82, exitFloor: fishingOutskirts}},
+	returnVillage: [2]aiWaypoint{{x: 113, y: 662, exitFloor: fishingVillage}, {x: 113, y: 663, exitFloor: fishingVillage}},
+	returnHome:    [2]aiWaypoint{{x: 56, y: 48, exitFloor: fishingElderHouse}, {x: 57, y: 48, exitFloor: fishingElderHouse}},
+	enterClinic:   [2]aiWaypoint{{x: 73, y: 92, exitFloor: fishingClinic}, {x: 73, y: 92, exitFloor: fishingClinic}},
+	leaveClinic:   [2]aiWaypoint{{x: 0, y: 15, exitFloor: fishingVillage}, {x: 0, y: 15, exitFloor: fishingVillage}},
+	training:      [2]aiWaypoint{{x: 118, y: 663, radius: 2}, {x: 122, y: 666, radius: 2}},
+}
+
+var samugirCircuit = aiResidentCircuit{
+	homeFloor: 1006, villageFloor: 1000, clinicFloor: 1005,
+	home: aiWaypoint{x: 15, y: 22, radius: 2}, counter: aiWaypoint{x: 64, y: 112, radius: 1},
+	nurse:         aiWaypoint{x: 17, y: 13, radius: 2},
+	leaveHome:     [2]aiWaypoint{{x: 10, y: 20, exitFloor: 1000}, {x: 10, y: 21, exitFloor: 1000}},
+	leaveVillage:  [2]aiWaypoint{{x: 49, y: 117, exitFloor: fishingOutskirts}, {x: 49, y: 118, exitFloor: fishingOutskirts}},
+	returnVillage: [2]aiWaypoint{{x: 638, y: 492, exitFloor: 1000}, {x: 638, y: 493, exitFloor: 1000}},
+	returnHome:    [2]aiWaypoint{{x: 98, y: 44, exitFloor: 1006}, {x: 98, y: 45, exitFloor: 1006}},
+	enterClinic:   [2]aiWaypoint{{x: 80, y: 66, exitFloor: 1005}, {x: 81, y: 66, exitFloor: 1005}},
+	leaveClinic:   [2]aiWaypoint{{x: 15, y: 21, exitFloor: 1000}, {x: 16, y: 21, exitFloor: 1000}},
+	training:      [2]aiWaypoint{{x: 633, y: 492, radius: 2}, {x: 633, y: 496, radius: 2}},
+}
+
 func newAIResident(index int) *aiResident {
-	return &aiResident{index: index, doorOffset: index % 2}
+	return &aiResident{index: index, doorOffset: index % 2, circuit: &fishingCircuit}
 }
 
 func (w *World) startAIResident(p *aiActorProfile) {
@@ -57,12 +92,10 @@ func (w *World) startAIResident(p *aiActorProfile) {
 			return
 		}
 	}
-	home := fishingHome
-	w.spawnAIActor(p, &entity{floor: fishingElderHouse, x: home.x + 2*p.resident.doorOffset, y: home.y}, 2+p.resident.index/4)
+	circuit := p.resident.circuit
+	home := circuit.home
+	w.spawnAIActor(p, &entity{floor: circuit.homeFloor, x: home.x + 2*p.resident.doorOffset, y: home.y}, 2+p.resident.index/4)
 }
-
-var fishingHome = aiWaypoint{x: 20, y: 16, radius: 2}
-var fishingCounter = aiWaypoint{x: 67, y: 62, radius: 1}
 
 func (w *World) stepAIResident(e *entity) {
 	p, r := e.aiActor, e.aiActor.resident
@@ -70,11 +103,11 @@ func (w *World) stepAIResident(e *entity) {
 		return
 	}
 	var goal aiWaypoint
-	side := r.doorOffset
+	side, circuit := r.doorOffset, r.circuit
 	switch e.floor {
-	case fishingElderHouse:
+	case circuit.homeFloor:
 		if r.returning && (r.clinicVisited || !w.residentNeedsClinic(e)) {
-			goal = fishingHome
+			goal = circuit.home
 			if goal.reached(e.x, e.y) {
 				r.returning, r.trainingSteps = false, 0
 				r.resupplied, r.clinicVisited = false, false
@@ -85,17 +118,17 @@ func (w *World) stepAIResident(e *entity) {
 				return
 			}
 		} else {
-			goal = aiWaypoint{x: 20 + side, y: 21, exitFloor: fishingVillage}
+			goal = circuit.leaveHome[side]
 		}
-	case fishingVillage:
-		goal = aiWaypoint{x: 108, y: 81 + side, exitFloor: fishingOutskirts}
+	case circuit.villageFloor:
+		goal = circuit.leaveVillage[side]
 		if r.returning {
-			goal = aiWaypoint{x: 56 + side, y: 48, exitFloor: fishingElderHouse}
+			goal = circuit.returnHome[side]
 			if w.residentNeedsClinic(e) && !r.clinicVisited {
-				goal = aiWaypoint{x: 73, y: 92, exitFloor: fishingClinic}
+				goal = circuit.enterClinic[side]
 			}
 		} else if !r.resupplied {
-			goal = fishingCounter
+			goal = circuit.counter
 			if goal.reached(e.x, e.y) {
 				r.resupplied = true
 				p.nextStep = w.now().Add(6 * time.Second)
@@ -103,10 +136,10 @@ func (w *World) stepAIResident(e *entity) {
 				return
 			}
 		}
-	case fishingClinic:
-		goal = aiWaypoint{x: 0, y: 15, exitFloor: fishingVillage}
+	case circuit.clinicFloor:
+		goal = circuit.leaveClinic[side]
 		if !r.clinicVisited {
-			goal = aiWaypoint{x: 11, y: 8, radius: 2}
+			goal = circuit.nurse
 			if goal.reached(e.x, e.y) {
 				w.residentClinic(e)
 				r.clinicVisited = true
@@ -116,11 +149,11 @@ func (w *World) stepAIResident(e *entity) {
 		}
 	case fishingOutskirts:
 		if r.returning {
-			goal = aiWaypoint{x: 113, y: 662 + side, exitFloor: fishingVillage}
+			goal = circuit.returnVillage[side]
 		} else {
-			goal = aiWaypoint{x: 118 + 4*side, y: 663 + 3*side, radius: 2}
+			goal = circuit.training[side]
 			if r.alternateSpot {
-				goal.x += 3
+				goal.y += 3
 			}
 			if goal.reached(e.x, e.y) || r.trainingSteps > 0 {
 				r.trainingSteps++
@@ -268,6 +301,9 @@ func (w *World) walkAIResident(e *entity, goal aiWaypoint) {
 		e.aiActor.nextStep = w.now().Add(5 * time.Second)
 		return
 	}
+	if !r.returning && (e.floor == r.circuit.villageFloor || e.floor == fishingOutskirts) {
+		w.considerResidentPass(e)
+	}
 	dir := r.path[0]
 	x, y := e.x+MOVE[dir][0], e.y+MOVE[dir][1]
 	wp, warp := w.game.WarpAt(e.floor, x, y)
@@ -286,18 +322,22 @@ func (w *World) walkAIResident(e *entity, goal aiWaypoint) {
 
 // Plan through ordinary walkable tiles and allow only the expected public exit at the destination.
 func (w *World) aiResidentPath(e *entity, goal aiWaypoint) []int {
+	return w.searchAIResidentPath(e, e.x, e.y, goal, 0)
+}
+
+func (w *World) searchAIResidentPath(e *entity, startX, startY int, goal aiWaypoint, maxSteps int) []int {
 	f := w.game.Floors[e.floor]
 	if f == nil {
 		return nil
 	}
 	search := &w.aiActors.routeSearch
-	search.queue = append(search.queue[:0], aiRouteNode{x: e.x, y: e.y, prev: -1})
+	search.queue = append(search.queue[:0], aiRouteNode{x: startX, y: startY, prev: -1})
 	if search.seen == nil {
 		search.seen = make(map[[2]int]bool)
 	}
 	clear(search.seen)
 	seen := search.seen
-	seen[[2]int{e.x, e.y}] = true
+	seen[[2]int{startX, startY}] = true
 	for _, o := range w.floors[e.floor] {
 		if o != e && !o.hidden() {
 			seen[[2]int{o.x, o.y}] = true
@@ -305,9 +345,9 @@ func (w *World) aiResidentPath(e *entity, goal aiWaypoint) []int {
 	}
 	const maxVisited = 22000
 	// A blocked tile near the shore should never make a short route search the island.
-	local := e.floor == fishingOutskirts && max(abs(e.x-goal.x), abs(e.y-goal.y)) <= 24
-	xMin, xMax := min(e.x, goal.x)-8, max(e.x, goal.x)+8
-	yMin, yMax := min(e.y, goal.y)-8, max(e.y, goal.y)+8
+	local := e.floor == fishingOutskirts && max(abs(startX-goal.x), abs(startY-goal.y)) <= 24
+	xMin, xMax := min(startX, goal.x)-8, max(startX, goal.x)+8
+	yMin, yMax := min(startY, goal.y)-8, max(startY, goal.y)+8
 	for i := 0; i < len(search.queue) && i < maxVisited; i++ {
 		at := search.queue[i]
 		if goal.reached(at.x, at.y) {
@@ -319,6 +359,9 @@ func (w *World) aiResidentPath(e *entity, goal aiWaypoint) []int {
 				path[left], path[right] = path[right], path[left]
 			}
 			return path
+		}
+		if maxSteps > 0 && at.depth == maxSteps {
+			continue
 		}
 		for dir, offset := range MOVE {
 			x, y := at.x+offset[0], at.y+offset[1]
@@ -332,7 +375,7 @@ func (w *World) aiResidentPath(e *entity, goal aiWaypoint) []int {
 				continue
 			}
 			seen[point] = true
-			search.queue = append(search.queue, aiRouteNode{x: x, y: y, prev: i, dir: dir})
+			search.queue = append(search.queue, aiRouteNode{x: x, y: y, prev: i, dir: dir, depth: at.depth + 1})
 		}
 	}
 	return nil
