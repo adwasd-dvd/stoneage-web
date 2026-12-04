@@ -53,6 +53,8 @@ bash run-ai-dev.sh --no-build
 
 `--ai-models` 按账号的模型目录列出可选模型 ID。`--ai-probe` 会区分订阅不可用、达到用量限制和模型不受支持。刷新凭证确认失效时，请重新执行 `--ai-login`，它会沿用原注册。临时服务故障会保留现有授权。 [模型目录](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference) · [错误处理](https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery)
 
+可把选好的模型 ID 单独保存到 `.local/ai-model`。启动脚本会将它用作本机默认值。显式设置 `STONEAGE_AI_MODEL` 可覆盖它，设为空字符串可临时关闭模型。
+
 如果 Mini PC 没有桌面浏览器，从你正在用的电脑开一个 SSH 会话，同时转发授权回调和游戏端口。将下面的主机名换成 Mini PC 可用的 SSH 地址。
 
 ```bash

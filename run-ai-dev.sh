@@ -55,6 +55,9 @@ if [[ "$build_server" == 1 ]]; then
     (cd server && "${GO_BIN:-go}" build -trimpath -o ../.local/saserver-ai ./cmd/saserver)
 fi
 cd .local
+if [[ ! -v STONEAGE_AI_MODEL && -f ai-model ]]; then
+    export STONEAGE_AI_MODEL="$(<ai-model)"
+fi
 export STONEAGE_AI_PLAYERS="${STONEAGE_AI_PLAYERS:-1}"
 export STONEAGE_AI_TRAIL="${STONEAGE_AI_TRAIL:-1}"
 exec ./saserver-ai "$@"
