@@ -68,10 +68,11 @@ const testAidQuestion = "我刚来，能送我点补给吗？"
 
 func (trailDialogueFixture) Reply(_ context.Context, instructions, input string) (string, error) {
 	if strings.Contains(input, `"question":"`+testAidQuestion+`"`) {
-		if !strings.Contains(instructions, "运气") || !strings.Contains(instructions, "giftAid 的 itemId=1510") {
+		if !strings.Contains(instructions, "运气") || !strings.Contains(instructions, "giftAid 的 itemId=1510") ||
+			!strings.Contains(instructions, "免费新人补给和巡路委托独立") {
 			return "", errors.New("model did not receive the player's gameplay status and current aid options")
 		}
-		return `{"reply":"这瓶给你路上备用。","action":"giftAid","itemId":1510}`, nil
+		return `{"reply":"这瓶给你路上备用。","action":"giftAid","itemId":"1510"}`, nil
 	}
 	if !strings.Contains(input, testTrailQuestion) || !strings.Contains(instructions, "itemId=1500") || !strings.Contains(instructions, "itemId=1510") {
 		return "", errors.New("model did not receive the player's question and current barter option")
