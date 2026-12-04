@@ -70,7 +70,14 @@ func startServerWith(t *testing.T, configure func(*server.Server)) string {
 
 func dial(t *testing.T, url string) *client {
 	t.Helper()
-	conn, _, err := websocket.Dial(context.Background(), url, nil)
+	return dialWithOptions(t, url, nil)
+}
+
+func dialWithOptions(t *testing.T, url string, options *websocket.DialOptions) *client {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, url, options)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,174 @@
+package tests
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/coder/websocket"
+
+	"sa/server/internal/data"
+	"sa/server/internal/proto"
+	"sa/server/internal/server"
+	"sa/server/internal/store"
+	"sa/server/internal/world"
+)
+
+// Test connections keep the real HTTP upgrade and WebSocket frame handling in memory.
+type gamePipeListener struct {
+	connections chan net.Conn
+	closed      chan struct{}
+	once        sync.Once
+}
+
+func (l *gamePipeListener) Accept() (net.Conn, error) {
+	select {
+	case conn := <-l.connections:
+		return conn, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *gamePipeListener) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return nil
+}
+
+func (*gamePipeListener) Addr() net.Addr { return &net.TCPAddr{} }
+
+func (l *gamePipeListener) dial(ctx context.Context, _, _ string) (net.Conn, error) {
+	client, server := net.Pipe()
+	var err error
+	select {
+	case l.connections <- server:
+		return client, nil
+	case <-l.closed:
+		err = net.ErrClosed
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+	client.Close()
+	server.Close()
+	return nil, err
+}
+
+type trailDialogueFixture struct{}
+
+const testTrailQuestion = "我能用补给换通行吗？"
+
+func (trailDialogueFixture) Reply(_ context.Context, instructions, input string) (string, error) {
+	if !strings.Contains(input, testTrailQuestion) || !strings.Contains(instructions, "当前可提议 passItem") {
+		return "", errors.New("model did not receive the player's question and current barter option")
+	}
+	return `{"reply":"可以用补给换取通行。","action":"passItem"}`, nil
+}
+
+func TestAIOverGameWebSocket(t *testing.T) {
+	dir := os.Getenv("STONEAGE_TEST_DATA")
+	if dir == "" {
+		dir = "../../gamedata"
+		if _, err := os.Stat(dir); os.IsNotExist(err) {
+			t.Skip("没有原版数据")
+		}
+	}
+	game, err := data.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "ai-world.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	w := world.New(game, db, log, 1)
+	w.UseAIDialogue(ctx, world.NewAIDialogue(trailDialogueFixture{}, 0, "", ""))
+	if err := w.InstallAITrail(); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.LoadAIActors(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	go w.Run(ctx)
+	handler := &server.Server{Lines: []*server.Line{{ID: 1, Name: "测试线", Group: "测试区", World: w}}, Store: db, Log: log}
+	listener := &gamePipeListener{connections: make(chan net.Conn), closed: make(chan struct{})}
+	httpServer := &http.Server{Handler: handler}
+	go httpServer.Serve(listener)
+	t.Cleanup(func() { httpServer.Close() })
+	options := &websocket.DialOptions{HTTPClient: &http.Client{Transport: &http.Transport{DialContext: listener.dial}}}
+	first := dialWithOptions(t, "ws://game.test/ws", options)
+	t.Cleanup(func() { first.conn.CloseNow() })
+	second := dialWithOptions(t, "ws://game.test/ws", options)
+	t.Cleanup(func() { second.conn.CloseNow() })
+	first.login("trailguide", "石路旅客", 1)
+	second.login("trailbuddy", "结伴旅客", 1)
+
+	var npcID, actorID int
+	seen := func(m map[string]any) bool {
+		for _, obj := range m["objs"].([]any) {
+			o := obj.(map[string]any)
+			name, _ := o["name"].(string)
+			if name == "巡路员阿砾" {
+				npcID = num(o, "id")
+			}
+			if strings.HasSuffix(name, "·AI") && o["kind"] == "player" {
+				actorID = num(o, "id")
+			}
+		}
+		return npcID != 0 && actorID != 0
+	}
+	first.expect("ObjAppear", seen)
+	second.expect("ObjAppear", func(m map[string]any) bool {
+		for _, obj := range m["objs"].([]any) {
+			if num(obj.(map[string]any), "id") == actorID {
+				return true
+			}
+		}
+		return false
+	})
+	awaitWindow := func(c *client, kind string) map[string]any {
+		return c.expect("NpcWindow", func(m map[string]any) bool { return m["kind"] == kind && num(m, "id") == npcID })
+	}
+	reply := func(c *client, win map[string]any, button int, input string) {
+		c.send(&proto.NpcWindowReply{ID: npcID, Seq: num(win, "seq"), Button: button, Data: input})
+	}
+
+	first.send(&proto.Talk{ID: npcID})
+	reply(first, awaitWindow(first, "select"), 0, "1")
+	reply(first, awaitWindow(first, "message"), world.BtnYes, "")
+	reply(first, awaitWindow(first, "select"), 0, "4")
+	reply(first, awaitWindow(first, "wideinput"), world.BtnOK, testTrailQuestion)
+	quote := awaitWindow(first, "widemessage")
+	if num(quote, "buttons") != world.BtnYesNo || !strings.Contains(quote["text"].(string), "免战通行") {
+		t.Fatalf("expected a native offer confirmation, got %v", quote)
+	}
+	reply(first, quote, world.BtnYes, "")
+	if next := first.expect("EnterFloor"); num(next, "floor") == data.Hometowns[0].Floor {
+		t.Fatalf("the trade did not lead into the village: %v", next)
+	}
+
+	second.send(&proto.Talk{ID: npcID})
+	if menu := awaitWindow(second, "select"); !strings.Contains(menu["text"].(string), "接下巡路委托") {
+		t.Fatalf("another player inherited the first player's permit: %v", menu)
+	}
+	second.send(&proto.Chat{Channel: "near", Text: "/companion"})
+	member := second.expect("PartyMember", func(m map[string]any) bool { return num(m, "slot") == 1 && m["used"] == true })
+	if !strings.HasSuffix(member["name"].(string), "·AI") || num(member, "level") <= 0 {
+		t.Fatalf("expected an AI profile in the native party, got %v", member)
+	}
+	for _, c := range []*client{first, second} {
+		c.send(&proto.Logout{})
+		c.expect("CharListResult")
+	}
+}
