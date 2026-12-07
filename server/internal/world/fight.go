@@ -573,7 +573,7 @@ func (w *World) BattlePetCommand(charID, skill, target int) {
 			return
 		}
 		c := battle.Command{Kind: battle.None}
-		if skill >= 0 && skill < len(pf.Skills) {
+		if skill >= 0 && skill < len(pf.Skills) && pf.ForgottenSkillMask()&(1<<skill) == 0 {
 			if s := pf.Skills[skill]; s != nil && (s.Field == 0 || s.Field == 1) {
 				c = battle.Command{Kind: battle.Attack, Target: target, Skill: s}
 			}
@@ -659,9 +659,12 @@ func (w *World) resolveTurn(room *battleRoom) {
 	}
 	for _, m := range room.members {
 		if !m.fight.rescuePending {
-			if f := room.b.F[m.fight.slot]; f != nil && m.char.Profession > 0 && m.char.ProfessionSkills != "" {
+			slot := m.fight.slot
+			if f := room.b.F[slot]; f != nil && (m.fight.pet >= 0 ||
+				m.char.Profession > 0 && m.char.ProfessionSkills != "") {
 				personal := *msg
-				personal.Self = &proto.BattleSelfState{Mp: f.MP, ProfessionCharging: f.ProfessionCharging()}
+				personal.Self = &proto.BattleSelfState{Mp: f.MP, ProfessionCharging: f.ProfessionCharging(),
+					PetForgotten: int(room.b.F[slot+5].ForgottenSkillMask())}
 				m.client.Send(&personal)
 			} else {
 				m.client.Send(msg)

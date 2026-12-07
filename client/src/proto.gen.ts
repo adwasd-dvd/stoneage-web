@@ -11,7 +11,7 @@ export interface InvItem { slot: number; id: number; name: string; image: number
 export interface BattleEvent { actor: number; kind: string; target: number; result: string; damage: number; hp: number; dead: boolean; ok: boolean; skill: string; status: number; guardian: number; combo: boolean; actorHp: number; mpDamage: number; guarded: boolean; petDamage: number; rideHp: number; fall: boolean; effect: number; actorMp: number; shoot: number; fly: number; name: string; sprite: number; level: number; maxHp: number; att: string; stat: number; statVal: number; }
 export interface ProfessionFieldSkill { slot: number; name: string; mp: number; }
 export interface ProfessionBattleSkill { slot: number; name: string; mp: number; selfTarget?: boolean; targetMode?: number; }
-export interface BattleSelfState { mp: number; professionCharging?: boolean; }
+export interface BattleSelfState { mp: number; professionCharging?: boolean; petForgotten?: number; }
 export interface ShopItem { name: string; level: number; price: number; image: number; info: string; sealed: boolean; slot: number; pile: number; fame: number; }
 export interface PetSkill { slot: number; id: number; name: string; memo: string; field: number; target: number; func: string; option: string; }
 export interface PetInfo { slot: number; name: string; freeName: string; sprite: number; level: number; exp: number; nextExp: number; hp: number; maxHp: number; atk: number; def: number; agi: number; loyalty: number; attrs: number[]; trans: number; maxSkill: number; skills: PetSkill[]; state: string; canRename: boolean; rideable: boolean; items: InvItem[]; guard: boolean; ext: PetExt; rideInfo: string; }

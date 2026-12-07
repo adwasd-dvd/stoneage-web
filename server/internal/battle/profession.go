@@ -95,7 +95,7 @@ func ProfessionUse(skill data.ProfessionSkill, proficiency int) (ProfessionSkill
 		use.Self = true
 	case 56, 58:
 		use.TargetMode = data.MagicTargetOther
-	case 57:
+	case 57, 62:
 		use.TargetMode = ProfessionTargetBattlePet
 	case 66:
 		use.Self = true
@@ -275,6 +275,12 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 	if skill.ID == 57 {
 		if target.Pet {
 			b.useProfessionEnragePet(f, target, c, ev)
+		}
+		return
+	}
+	if skill.ID == 62 {
+		if target.Pet {
+			b.useProfessionOblivion(f, target, c, ev)
 		}
 		return
 	}
