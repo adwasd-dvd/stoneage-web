@@ -304,7 +304,7 @@ func (w *World) partyMember(p *party, slot int) *proto.PartyMember {
 		return &proto.PartyMember{Slot: slot, Used: true, ID: m.id, Level: 1, MaxHp: 1, HP: 1, Mp: 0, Name: m.name}
 	}
 	st := w.statusOf(m)
-	return &proto.PartyMember{Slot: slot, Used: true, ID: m.id, Level: st.Level, MaxHp: st.MaxHp, HP: st.HP, Mp: st.Mp, Name: m.name}
+	return &proto.PartyMember{Slot: slot, Used: true, ID: m.id, Level: st.Level, MaxHp: st.MaxHp, HP: st.HP, Mp: st.Mp, MaxMp: st.MaxMp, Name: m.name, BattlePet: w.assistPetVitals(m, m.pets.Battle), Mount: w.assistPetVitals(m, m.pets.Ride)}
 }
 
 // partyUpdate 是 CHAR_PartyUpdate：e 的等级、HP、MP 变了，告诉其他队员。
