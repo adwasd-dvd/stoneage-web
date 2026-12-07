@@ -370,8 +370,11 @@ func (w *World) tickAddExp(e *entity) {
 // noWarpFloors 是 ITEM_WarpForAny 里不能用传送道具的楼层。
 var noWarpFloors = map[int]bool{117: true, 8513: true, 17003: true, 17005: true}
 
-// warpForAny 是 ITEM_WarpForAny：传送前收走 2609、2704 号道具（ITEM_WarpDelErrorItem）。
+// warpForAny follows ITEM_WarpForAny. The team's leader must use a group feather.
 func (w *World) warpForAny(e *entity, floor, x, y int, carryParty bool) bool {
+	if e.fight != nil || e.watch != nil {
+		return false
+	}
 	if noWarpFloors[e.floor] {
 		w.sysMsg(e, "此处无法使用。", colorYellow)
 		return false
@@ -380,16 +383,45 @@ func (w *World) warpForAny(e *entity, floor, x, y int, carryParty bool) bool {
 	if f == nil || !f.In(x, y) {
 		return false
 	}
-	if !carryParty && e.party != nil {
-		w.leaveParty(e, true)
+	if e.isFollower() {
+		w.sysMsg(e, "队员无法使用。", colorYellow)
+		return false
 	}
-	for i, it := range e.inv {
-		if it != nil && (it.ID == 2609 || it.ID == 2704) {
-			e.inv[i] = nil
+	if e.party != nil && !carryParty {
+		w.sysMsg(e, "只能单人使用。", colorYellow)
+		return false
+	}
+
+	members := []*entity{e}
+	if e.party != nil {
+		for _, member := range e.party.slots[1:] {
+			if member != nil && member.fight == nil {
+				members = append(members, member)
+			}
 		}
 	}
-	w.placeOnFloor(e, floor, x, y, e.dir)
-	w.save(e)
+	// The item has its own party warp so each member keeps their facing,
+	// receives the inventory update and persists both the position and items.
+	wasWarping := w.partyWarping
+	w.partyWarping = true
+	defer func() { w.partyWarping = wasWarping }()
+	for _, member := range members {
+		if e.party != nil {
+			w.sysMsg(member, "全体瞬间飞行……", colorWhite)
+		}
+		removed := false
+		for slot, item := range member.inv {
+			if item != nil && (item.ID == 2609 || item.ID == 2704) {
+				member.inv[slot] = nil
+				removed = true
+			}
+		}
+		w.placeOnFloor(member, floor, x, y, member.dir)
+		if removed {
+			w.itemsChanged(member)
+		}
+		w.save(member)
+	}
 	return true
 }
 
@@ -398,11 +430,7 @@ func (w *World) useWarp(e *entity, slot int, def *data.ItemDef) {
 	if len(p) < 4 {
 		return
 	}
-	group := p[0] == "1"
-	if group && e.isFollower() {
-		w.sysMsg(e, "请由队长使用群飞道具。", colorYellow)
-		return
-	}
+	group := data.Atoi(p[0]) != 0
 	if w.warpForAny(e, data.Atoi(p[1]), data.Atoi(p[2]), data.Atoi(p[3]), group) {
 		w.useUp(e, slot)
 		w.itemsChanged(e)
@@ -438,7 +466,7 @@ func (w *World) useWarpForNum(e *entity, slot int, def *data.ItemDef) {
 		w.sysMsg(e, fmt.Sprintf("飞行纪录点(%s,%d,%d)", name, e.x, e.y), colorYellow)
 	}
 	w.itemsChanged(e)
-	w.warpForAny(e, floor, x, y, true)
+	w.warpForAny(e, floor, x, y, data.Atoi(flg) != 0)
 }
 
 // ---------------- 体质 ----------------

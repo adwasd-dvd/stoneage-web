@@ -34,6 +34,14 @@ func TestVillageFeathersUseSingleAndPartyDestinations(t *testing.T) {
 	w.ItemUse(leaderID, data.EquipSlots, 0)
 	w.Do(func() {
 		p, m := w.players[leaderID], w.players[followerID]
+		if p.floor != 2000 || p.inv[data.EquipSlots] == nil || p.party == nil || p.party != m.party {
+			t.Error("a single feather should require leaving the party first")
+		}
+		w.leaveParty(p, true)
+	})
+	w.ItemUse(leaderID, data.EquipSlots, 0)
+	w.Do(func() {
+		p, m := w.players[leaderID], w.players[followerID]
 		if p.floor != 1000 || m.floor != 2000 || p.party != nil || m.party != nil || p.inv[data.EquipSlots] != nil {
 			t.Error("single feather should transport only its user")
 		}
