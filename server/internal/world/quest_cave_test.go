@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
@@ -901,4 +902,88 @@ func TestQuestSkyIsland(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestDarkCaveUpperAssistRoute(t *testing.T) {
+	w, db, _ := setup(t)
+	start := qpos{32011, 56, 36}
+	c := newChar(t, db, "dark-cave-upper", start.f, start.x, start.y)
+	c.Level = 80
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	id := int(c.ID)
+	exChar(w, id, func(e *entity) {
+		w.Rules.EncounterRate = 0
+		for _, event := range transNeedEvents {
+			e.setEventDone(event)
+		}
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: "quest:dark-cave-upper", Action: "start"})
+	w.Do(func() {
+		now, clock := w.now(), w.now
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		e := w.players[id]
+		for range 1000 {
+			if e.fight != nil || e.assistTask == nil || e.assistTask.state != "running" {
+				break
+			}
+			now = now.Add(time.Second)
+			w.tickPlayerAssistTasks()
+		}
+		if e.floor != 32020 || e.fight == nil {
+			reason := ""
+			if e.assistTask != nil {
+				reason = e.assistTask.detail
+			}
+			t.Errorf("expected native boss battle, got %d (%d,%d), %s", e.floor, e.x, e.y, reason)
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	cl.take()
+	qWantFloor(t, npcEnemyWin(t, w, id, cl), qpos{32021, 29, 57}, "原生首领奖励落点")
+	w.Do(func() {
+		if task := w.players[id].assistTask; task != nil {
+			clock := w.now
+			defer func() { w.now = clock }()
+			w.now = func() time.Time { return task.retryAt.Add(time.Second) }
+		}
+		w.tickPlayerAssistTasks()
+		if w.players[id].assistTask != nil {
+			t.Error("the successful landing should finish the activity")
+		}
+	})
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		profile := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(profile, start.f, start.x, start.y)
+		e.char.Level, e.char.HP = 80, -1
+		for _, event := range transNeedEvents {
+			e.setEventDone(event)
+		}
+		if !w.startResidentActivityScript(e, &residentDarkCaveUpperScript, "dark-cave-upper") {
+			t.Error("resident did not start the cave activity")
+			return
+		}
+		now, clock := w.now(), w.now
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		for range 1000 {
+			if e.fight != nil || profile.resident.script == nil {
+				break
+			}
+			now = now.Add(time.Second)
+			w.stepResidentScript(e)
+		}
+		if e.floor != 32020 || e.fight == nil {
+			t.Errorf("resident did not challenge the boss at %d (%d,%d), goal %q", e.floor, e.x, e.y, profile.goal)
+		}
+	})
+
 }

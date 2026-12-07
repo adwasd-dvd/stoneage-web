@@ -1,5 +1,137 @@
 [
   {
+    "ID": "dark-cave-upper",
+    "Title": "漆黑洞窟深处",
+    "Source": "本服原生洞窟传送和首领",
+    "Level": 80,
+    "CompletionFloor": 32021,
+    "Solo": true,
+    "RunMinutes": 30,
+    "Stage": [
+      {
+        "Phase": "accept",
+        "Title": "通过漆黑洞窟守门人",
+        "Require": {
+          "Floor": 32016,
+          "NotReachable": [
+            31,
+            37
+          ]
+        },
+        "Target": {
+          "Floor": 32016,
+          "At": [
+            31,
+            39
+          ],
+          "To": 32016,
+          "Action": "gate"
+        }
+      },
+      {
+        "Phase": "accept",
+        "Title": "继续通过洞窟并挑战帖拉所伊朵",
+        "Target": {
+          "Floor": 32020,
+          "At": [
+            20,
+            9
+          ],
+          "To": 32021,
+          "Action": "battle",
+          "NPC": "300/sb_skt.arg"
+        },
+        "Require": {
+          "MinFloor": 32011,
+          "MaxFloor": 32020
+        }
+      }
+    ],
+    "Travel": [
+      {
+        "Floor": 32011,
+        "At": [
+          29,
+          16
+        ],
+        "To": 32012,
+        "Action": "walk"
+      },
+      {
+        "Floor": 32012,
+        "At": [
+          33,
+          9
+        ],
+        "To": 32013,
+        "Action": "walk"
+      },
+      {
+        "Floor": 32013,
+        "At": [
+          40,
+          23
+        ],
+        "To": 32014,
+        "Action": "walk"
+      },
+      {
+        "Floor": 32014,
+        "At": [
+          31,
+          35
+        ],
+        "To": 32015,
+        "Action": "walk"
+      },
+      {
+        "Floor": 32015,
+        "At": [
+          54,
+          42
+        ],
+        "To": 32016,
+        "Action": "walk"
+      },
+      {
+        "Floor": 32016,
+        "At": [
+          31,
+          35
+        ],
+        "To": 32017,
+        "Action": "walk"
+      },
+      {
+        "Floor": 32017,
+        "At": [
+          43,
+          13
+        ],
+        "To": 32018,
+        "Action": "walk"
+      },
+      {
+        "Floor": 32018,
+        "At": [
+          53,
+          49
+        ],
+        "To": 32019,
+        "Action": "walk"
+      },
+      {
+        "Floor": 32019,
+        "At": [
+          52,
+          22
+        ],
+        "To": 32020,
+        "Action": "walk"
+      }
+    ]
+  },
+  {
     "ID": "dark-cave-entry",
     "Title": "漆黑洞窟入洞",
     "Source": "原生 300 号地图的两道漆黑洞窟守卫",
