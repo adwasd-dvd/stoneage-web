@@ -119,6 +119,8 @@ func (w *World) travelAIResident(e *entity) bool {
 	if e.busy() || (e.party != nil && !residentOwnTeam(e)) || w.game.Battle == nil {
 		return false
 	}
+	_, originalTeam := residentSupportTrainingMembers(e)
+	followTeamRoute := originalTeam && r.supportRoute != ""
 	dungeon := residentDungeonAt(e.floor)
 	abu := &residentDungeons[1]
 	recruiting := (r.intent.Goal == "pet" || r.trainingRoute == abu || dungeon == abu) && w.residentCanRecruitBackup(e)
@@ -235,7 +237,7 @@ func (w *World) travelAIResident(e *entity) bool {
 		}
 	}
 	if e.floor == fishingVillage && r.circuit.villageFloor == fishingVillage && r.resupplied && r.intent.Goal == "train" &&
-		r.nativeRouteID == "" && r.script == nil && practice.target == 0 && !recruiting &&
+		r.nativeRouteID == "" && r.script == nil && practice.target == 0 && !recruiting && !followTeamRoute &&
 		!w.now().Before(r.nextTravel) && !w.now().Before(r.retryTrainingRoute) && w.takeResidentNativeTrainingTransport(e) {
 		return true
 	}
@@ -322,11 +324,11 @@ func (w *World) travelAIResident(e *entity) bool {
 	if route == nil {
 		return e.floor == fishingOutskirts && (w.trainResidentNearby(e) || w.seekResidentTraining(e))
 	}
-	if e.floor == fishingVillage && r.resupplied && !w.now().Before(r.nextTravel) && !toGiiru &&
+	if e.floor == fishingVillage && r.resupplied && !w.now().Before(r.nextTravel) && !toGiiru && !followTeamRoute &&
 		!recruiting && practice.target == 0 && r.script == nil && w.takeResidentTrainingTransport(e, route) {
 		return true
 	}
-	if e.floor == r.circuit.villageFloor && r.resupplied && !w.now().Before(r.nextTravel) && w.useResidentFeather(e, route) {
+	if e.floor == r.circuit.villageFloor && r.resupplied && !followTeamRoute && !w.now().Before(r.nextTravel) && w.useResidentFeather(e, route) {
 		return true
 	}
 	if e.floor != fishingOutskirts {
