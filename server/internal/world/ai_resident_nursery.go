@@ -58,18 +58,6 @@ func (w *World) residentWantsOrdinaryBaby(e *entity, temp int) bool {
 	return owned == 0 || owned == 1 && e.char.Level >= 25 && e.pets.freeCount() >= 3
 }
 
-// Verified wild Lv.1 areas. Residents consider a trip when near a known
-// nursery; the public encounter system still chooses what actually appears.
-var residentBabySpots = [...]struct {
-	floor, x, y, temp, minLevel int
-}{
-	{200, 432, 630, 191, 18}, {200, 352, 693, 192, 18},
-	{300, 511, 93, 92, 30}, {300, 445, 112, 94, 30},
-	{31301, 33, 43, 787, 48}, {817, 324, 28, 1095, 63},
-	{21007, 56, 47, 89, 65}, {30008, 81, 19, 80, 65}, {11210, 45, 36, 768, 75},
-	{60054, 48, 16, 812, 120},
-}
-
 func (w *World) residentBabyHuntOffer(e *entity, freeSlots int) (aiWaypoint, string) {
 	r, now := e.aiActor.resident, w.now()
 	if r.returning || r.script != nil || e.party != nil || e.pets.freeCount() < freeSlots ||
@@ -83,13 +71,14 @@ func (w *World) residentBabyHuntOffer(e *entity, freeSlots int) (aiWaypoint, str
 	if goal, name := w.residentWildMountOffer(e); name != "" {
 		return goal, name
 	}
-	for _, spot := range residentBabySpots {
+	for _, spot := range babyHuntSpots {
 		if e.floor != spot.floor || e.char.Level < spot.minLevel || max(abs(e.x-spot.x), abs(e.y-spot.y)) > 64 {
 			continue
 		}
 		template := w.game.Battle.Temps[spot.temp]
 		area := w.game.Battle.AreaAt(e.floor, spot.x, spot.y)
 		if template == nil || area == nil ||
+			spot.area != 0 && spot.area != area.Index ||
 			!(w.residentWantsBaby(e, spot.temp, template.Image) || w.residentWantsOrdinaryBaby(e, spot.temp)) ||
 			!w.residentCaptureAreaReady(e, *area) || !w.residentAreaOffersBaby(e, *area, spot.temp) {
 			continue
@@ -295,7 +284,10 @@ func (w *World) residentBabyTarget(e *entity, player *battle.Fighter) int {
 	r, ft := e.aiActor.resident, e.fight
 	if !w.aiActors.adaptiveTraining || r.returning || ft.room.pvp ||
 		ft.room.npc != nil || ft.room.onEnd != nil || len(ft.room.members) != 1 ||
-		player.HP*2 < player.MaxHP || e.pets.freeCount() < residentCaptureMinimumSlots(r) || ft.babyCaptureAttempts >= 4 {
+		player.HP*2 < player.MaxHP || e.pets.freeCount() < residentCaptureMinimumSlots(r) {
+		return -1
+	}
+	if ft.babyCaptureAttempts >= 4 && (r.script == nil || r.script.entryID != residentCaptureScript.ID) {
 		return -1
 	}
 	if run := r.script; run != nil {
@@ -611,8 +603,16 @@ func (w *World) stepResidentCommittedAbuPractice(e *entity) bool {
 	if r.abuPracticeTarget == 0 {
 		return false
 	}
-	if !w.now().Before(r.abuPracticeRouteUntil) || r.abuPracticePet != w.petAt(e, e.pets.Battle) ||
-		w.residentCashShortfall(e) >= residentCashMaterialShortfall {
+	pet := w.petAt(e, e.pets.Battle)
+	active := pet != nil && pet == r.abuPracticePet && w.now().Before(r.abuPracticeRouteUntil) &&
+		w.residentCashShortfall(e) < residentCashMaterialShortfall
+	if active && pet.Level >= r.abuPracticeTarget && e.floor == 10006 && r.abuPracticeRoute == "" {
+		if plan := w.residentAbuPetPractice(e); plan.recovery {
+			w.commitResidentAbuPractice(e, plan)
+			return w.travelAIResident(e)
+		}
+	}
+	if !active || pet.Level >= r.abuPracticeTarget {
 		r.abuPracticeRoute, r.abuPracticeRouteUntil, r.abuPracticeTarget = "", time.Time{}, 0
 		r.abuPracticePet = nil
 		if r.intent.Goal == "pet" {
@@ -620,7 +620,7 @@ func (w *World) stepResidentCommittedAbuPractice(e *entity) bool {
 		}
 		return false
 	}
-	if r.returning || r.defeats > 0 || w.residentAbuPetPractice(e).nextRoute == nil {
+	if r.returning || r.defeats > 0 || w.residentAbuPetPractice(e).target == 0 {
 		return false
 	}
 	return w.travelAIResident(e)
@@ -630,26 +630,56 @@ type residentAbuPractice struct {
 	floor, area, target int
 	anchor              aiWaypoint
 	forSeaLoyalty       bool
+	recovery            bool
 	nextRoute           *activities.NativeRoute
 }
 
-func (w *World) residentAbuPetPractice(e *entity) residentAbuPractice {
+func (w *World) commitResidentAbuPractice(e *entity, plan residentAbuPractice) {
 	r := e.aiActor.resident
-	if e.char.Level < 43 || e.party != nil || r.returning || r.script != nil ||
-		r.nativeRouteID != "" || residentHasFreight(e) || r.defeats > 0 ||
-		!w.Rules.ShareExp || w.Rules.EncounterRate <= 0 || w.game.Battle == nil || w.now().Before(r.retryTrainingRoute) {
-		return residentAbuPractice{}
+	r.abuPracticeTarget, r.abuPracticePet = plan.target, w.petAt(e, e.pets.Battle)
+	r.abuPracticeRouteUntil = w.now().Add(35 * time.Minute)
+	if plan.nextRoute != nil {
+		r.abuPracticeRoute = plan.nextRoute.ID
+	} else {
+		r.abuPracticeRoute = ""
+		w.recordAIProfile(e.aiActor, "养宠准备", fmt.Sprintf("在阿布六楼补练%s一级，再按实际战力比较下一路线", r.abuPracticePet.displayName()))
+	}
+}
+
+func (w *World) residentAbuPetPractice(e *entity) residentAbuPractice {
+	return w.residentAbuPetPracticePlan(e, false)
+}
+
+func (w *World) residentAbuPetPracticePlan(e *entity, recoverHere bool) residentAbuPractice {
+	plan, _ := w.inspectResidentAbuPetPractice(e, recoverHere)
+	return plan
+}
+
+func (w *World) inspectResidentAbuPetPractice(e *entity, recoverHere bool) (residentAbuPractice, string) {
+	r := e.aiActor.resident
+	switch {
+	case e.char.Level < 43:
+		return residentAbuPractice{}, "人物未达阿布补练门槛（43 级）"
+	case e.party != nil || r.returning || r.script != nil || r.nativeRouteID != "" || residentHasFreight(e) || r.defeats > 0:
+		return residentAbuPractice{}, "正在组队、返程、执行其他行程或战败恢复，先完成当前行动"
+	case !w.Rules.ShareExp || w.Rules.EncounterRate <= 0 || w.game.Battle == nil:
+		return residentAbuPractice{}, "当前线路未启用补练所需的遇敌和共享经验"
+	case w.now().Before(r.retryTrainingRoute):
+		return residentAbuPractice{}, "此前路线失败，尚未到复查时间"
 	}
 	investing := w.residentTrainingSupportNeed(e) != nil ||
 		r.practicePet != nil && r.practicePet == w.petAt(e, e.pets.Battle)
-	if e.char.Level > 60 && !investing {
-		return residentAbuPractice{}
+	recovering := recoverHere || r.training.gateLayover || r.abuPracticeTarget > 0 && r.abuPracticeRoute == ""
+	if e.char.Level > 60 && !investing && !recovering {
+		return residentAbuPractice{}, "人物已超过常规补练等级，当前也没有补练需求"
 	}
 	c, abu := r.circuit, &residentDungeons[1]
 	if (e.floor != fishingOutskirts && e.floor != c.villageFloor && e.floor != c.homeFloor && residentDungeonAt(e.floor) != abu) ||
-		len(abu.waypoints(c)) == 0 || r.trainingRoute != nil && r.trainingRoute != abu ||
-		!w.residentBattlePetAvailable(e, e.pets.Battle) {
-		return residentAbuPractice{}
+		len(abu.waypoints(c)) == 0 || r.trainingRoute != nil && r.trainingRoute != abu {
+		return residentAbuPractice{}, "当前地图或行程没有已验证的阿布入口"
+	}
+	if !w.residentBattlePetAvailable(e, e.pets.Battle) {
+		return residentAbuPractice{}, "目前没有可出战的主宠"
 	}
 	pet := w.petAt(e, e.pets.Battle)
 	plan := residentAbuPractice{floor: 10006, area: 78, target: (3*e.char.Level + 3) / 4, anchor: residentAbuSixthHunt}
@@ -665,32 +695,50 @@ func (w *World) residentAbuPetPractice(e *entity) residentAbuPractice {
 			plan.target, plan.nextRoute = target, route
 		}
 	}
+	if recovering && plan.floor == 10006 && plan.nextRoute == nil && !plan.forSeaLoyalty {
+		plan.recovery = true
+		plan.target = pet.Level + 1
+	}
+	loyalty := residentSeaMinPetLoyalty
+	if plan.recovery || plan.forSeaLoyalty {
+		loyalty = residentSafeBattleLoyalty
+	}
 	hp, _ := w.maxHPMP(e)
-	if pet.Level < 16 || pet.Level >= plan.target || petMaxLevel(pet) < plan.target ||
-		residentDungeonAt(e.floor) == abu && e.floor > plan.floor ||
-		pet.HP*4 < 3*w.petMaxHP(pet) || !plan.forSeaLoyalty && w.petLoyalty(e, pet) < 50 ||
-		e.char.HP >= 0 && e.char.HP*4 < 3*hp ||
-		w.residentRecentTrainingDanger(e, r.training.known[plan.area]) ||
-		w.residentRecentTrainingDanger(e, r.training.known[-abu.floor]) {
-		return residentAbuPractice{}
+	switch {
+	case pet.Level < 16:
+		return residentAbuPractice{}, "主战宠未达阿布补练门槛（16 级）"
+	case pet.Level >= plan.target || petMaxLevel(pet) < plan.target:
+		return residentAbuPractice{}, "主战宠已达到补练目标或无法再升到目标等级"
+	case residentDungeonAt(e.floor) == abu && e.floor > plan.floor:
+		return residentAbuPractice{}, "当前已在目标练级层下方"
+	case pet.HP*4 < 3*w.petMaxHP(pet):
+		return residentAbuPractice{}, "主战宠体力不足四分之三，先治疗"
+	case w.petLoyalty(e, pet) < loyalty:
+		return residentAbuPractice{}, "主战宠忠诚不足，无法稳定出战补练"
+	case e.char.HP >= 0 && e.char.HP*4 < 3*hp:
+		return residentAbuPractice{}, "人物体力不足四分之三，先治疗"
+	case w.residentRecentTrainingDanger(e, r.training.known[plan.area]) ||
+		w.residentRecentTrainingDanger(e, r.training.known[-abu.floor]):
+		return residentAbuPractice{}, "阿布有当前配置尚未克服的危险战报"
 	}
 	probe := *e
-	if e.floor == c.villageFloor || e.floor == c.homeFloor {
+	if e.floor == c.villageFloor || e.floor == c.homeFloor || plan.recovery && e.floor == 10006 {
 		door := c.returnVillage[r.doorOffset]
 		probe.floor, probe.x, probe.y = fishingOutskirts, door.x, door.y
 	}
-	if !investing && plan.nextRoute == nil {
+	if (!investing || plan.recovery) && plan.nextRoute == nil {
 		if _, ready := w.residentNativeTrainingDestination(&probe); ready ||
 			w.residentWalkingTrainingRoute(&probe, false, false) != nil {
-			return residentAbuPractice{}
+			return residentAbuPractice{}, "已有可达的常规练级路线"
 		}
 	}
 	area := w.game.Battle.AreaAt(plan.floor, plan.anchor.x, plan.anchor.y)
 	probe.char.Level = pet.Level
-	if area == nil || area.Index != plan.area || !w.residentTrainingAreaFits(&probe, area) {
-		return residentAbuPractice{}
+	if area == nil || area.Index != plan.area || !w.residentTrainingAreaFits(&probe, area) &&
+		(!plan.recovery || !w.residentTrainingAreaFitsWithExperience(&probe, area, 19, 10, 2)) {
+		return residentAbuPractice{}, "目标层的原生遇敌区未通过战宠安全与经验检查"
 	}
-	return plan
+	return plan, ""
 }
 
 func (w *World) residentPetPracticeRoute(e *entity, pet *Pet) (int, *activities.NativeRoute) {

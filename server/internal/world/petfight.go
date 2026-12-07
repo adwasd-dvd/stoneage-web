@@ -80,6 +80,7 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 			if w.addPet(e, p) < 0 {
 				continue
 			}
+			w.recordPlayerAssistCapture(e, t)
 			w.recordResidentPetAcquisition(e, p, "捕获", fmt.Sprintf("战斗中捕获 %s · Lv.%d", p.displayName(), p.Level))
 			if e.aiActor != nil && e.aiActor.resident != nil {
 				if run := e.aiActor.resident.script; run != nil && run.entryID == residentCaptureScript.ID &&

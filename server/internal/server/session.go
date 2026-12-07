@@ -516,6 +516,10 @@ func (s *session) handleWorld(m proto.Message) {
 		w.GmCommand(id, m.Text)
 	case *proto.ReturnHome:
 		w.ReturnHome(id)
+	case *proto.AssistCatalogReq:
+		w.AssistCatalog(id)
+	case *proto.AssistTaskControl:
+		w.AssistTaskControl(id, *m)
 	case *proto.AssistConfig:
 		w.ConfigureAssist(id, *m)
 	case *proto.BattleCommand:

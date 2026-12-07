@@ -285,10 +285,26 @@ func (w *World) sendBattleStart(m *entity, field, surprise, mode int) {
 	msg := &proto.BattleStart{Field: field, MySlot: m.fight.slot, TurnTime: int(w.Rules.TurnTime / time.Millisecond), Surprise: surprise, Pvp: m.fight.room.pvp,
 		Event: m.fight.room.npc != nil, // eventEnemyFlag：NPC 开的任务或道场战斗。
 		Speed: w.battleSpeedPct(), BattleMode: mode}
+	msg.Wild = !msg.Pvp && !msg.Event && m.fight.room.practiceArea != nil
+	if msg.Wild {
+		msg.AssistEscape, msg.AssistTraining = w.playerAssistWildPolicy(m, m.fight.room.practiceArea)
+		if task := m.assistTask; task != nil && task.state == "running" && task.capture != nil &&
+			task.capture.spot.matchesBattle(m.fight) {
+			msg.AssistCapture = task.capture.name
+		}
+	}
 	msg.ProfessionSkills = w.professionBattleOptions(m)
 	for _, f := range b.F {
 		if f != nil && !f.Escaped {
-			msg.Fighters = append(msg.Fighters, w.fighterInfo(m.fight.room, f))
+			info := w.fighterInfo(m.fight.room, f)
+			if f.Enemy() {
+				player := b.F[m.fight.slot]
+				info.CaptureDenied = f.Seed == nil || !f.Seed.Capture || player.Level+5 < f.Level || !w.canCapture(m, f)
+				if msg.AssistCapture != "" && f.Seed != nil && f.Seed.TempNo != m.assistTask.capture.spot.temp {
+					info.CaptureDenied = true
+				}
+			}
+			msg.Fighters = append(msg.Fighters, info)
 		}
 	}
 	m.client.Send(msg)
@@ -298,7 +314,7 @@ func (w *World) sendBattleStart(m *entity, field, surprise, mode int) {
 func (w *World) fighterInfo(room *battleRoom, f *battle.Fighter) proto.BattleFighter {
 	bf := proto.BattleFighter{Slot: f.Slot, Name: f.Name, Sprite: f.Sprite,
 		Level: f.Level, HP: f.HP, MaxHp: f.MaxHP, Mp: f.MP, MaxMp: f.MaxMP,
-		Boundary: f.ProfessionBoundary(), Pet: f.Pet}
+		Boundary: f.ProfessionBoundary(), Pet: f.Pet, Ranged: !f.NormalMelee()}
 	if r := f.Ride; r != nil {
 		// 落马后换回拿武器的形象（BATTLE_changeRideImage）
 		bf.RideName, bf.RideLevel, bf.RideHp, bf.RideMaxHp = r.Name, r.Level, r.HP, r.MaxHP
@@ -837,7 +853,19 @@ func (w *World) endMember(e *entity, win int) string {
 	case win == ft.slot/battle.SideOffset:
 		res.Result = "win"
 	}
+	if res.Result == "lose" || res.Result == "escape" && ft.room.npc != nil {
+		w.pausePlayerAssistTask(e, "任务战斗未完成，请整备后继续")
+	}
+	w.recordPlayerAssistTrainingBattle(e, ft, res.Result)
+	if task := e.assistTask; task != nil && task.capture != nil && task.capture.caught {
+		w.finishPlayerAssistTask(e, "done", "通过原生捕获收下 Lv.1 "+task.capture.name)
+	}
 	pvp := ft.room.pvp
+	if !pvp && ft.room.npc == nil && !ft.b.DuelPointBattle && e.aiActor != nil && e.aiActor.resident != nil {
+		if run := e.aiActor.resident.script; run != nil && res.Result != "lose" {
+			run.battlesCompleted++
+		}
+	}
 	c := &e.char
 	goldBefore := c.Gold
 	if win >= 0 && !pvp && !ft.b.DuelPointBattle && p.Alive() && w.Rules.BattleGold > 0 {

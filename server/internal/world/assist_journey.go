@@ -1,0 +1,294 @@
+package world
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"slices"
+
+	"sa/server/internal/proto"
+)
+
+func (w *World) assistFloorName(floor int) string {
+	if f := w.game.Floors[floor]; f != nil && f.Name != "" {
+		return f.Name
+	}
+	return fmt.Sprintf("地图 %d", floor)
+}
+
+func learnedJourneyKey(line int) string {
+	return fmt.Sprintf("assist-learned-journeys:v1:%d", line)
+}
+
+// LoadAssistJourneys restores the public catalogue before the world starts.
+func (w *World) LoadAssistJourneys(line int) {
+	w.learnedJourneys = w.readAssistRouteBook(learnedJourneyKey(line), "journey-")
+	for id, route := range w.learnedJourneys {
+		if route.Practice != nil {
+			if route.Activity != nil || route.Guard || route.MobileContact != nil || len(route.Workflow) != 0 || len(route.Approach) != 0 ||
+				route.Observations <= 0 || route.Source != route.Practice.source() ||
+				!w.validLearnedPracticeTrace(*route.Practice, route.Trace) || id != route.stableID() {
+				delete(w.learnedJourneys, id)
+			}
+			continue
+		}
+		if len(route.Workflow) != 0 {
+			if route.Activity != nil || route.Guard || route.MobileContact != nil || len(route.Trace) != 0 || !w.validLearnedWorkflow(route.Workflow) || id != route.stableID() ||
+				route.Observations <= 0 || route.Source != workflowSource(route.Workflow) {
+				delete(w.learnedJourneys, id)
+				continue
+			}
+			if !w.validStoredWorkflowApproach(route) {
+				first := route.Workflow[0]
+				plan, _ := first.Action.reviewedAction(first.GuardArrival != nil)
+				start := first.start()
+				route.Approach = nil
+				route.Title = w.learnedWorkflowTitle(workflowPlanTitle(plan, first, nil), start)
+				w.learnedJourneys[id] = route
+			}
+			continue
+		}
+		action := route.Activity
+		if len(route.Approach) != 0 || (route.Guard || route.MobileContact != nil) && action == nil || !w.validAssistJourney(route.Trace) || id != route.stableID() ||
+			action != nil && (route.Source != learnedActionSource(*action, route.Guard) || route.Observations <= 0 ||
+				!w.validLearnedAssistActivity(route.Trace, *action, route.Guard, route.MobileContact)) {
+			delete(w.learnedJourneys, id)
+		}
+	}
+}
+
+func assistJourneyID(trace []assistRouteMove) string {
+	key := sha256.Sum256([]byte(fmt.Sprintf("%v:%v", trace[0].From, trace[len(trace)-1].To)))
+	return fmt.Sprintf("journey-%x", key[:8])
+}
+
+func (route learnedAssistRoute) stableID() string {
+	if route.Practice != nil {
+		key := sha256.Sum256([]byte(fmt.Sprintf("practice:%v:%v", route.Trace[0].From, *route.Practice)))
+		return fmt.Sprintf("journey-%x", key[:8])
+	}
+	if len(route.Workflow) != 0 {
+		actions := make([]learnedAssistActivity, 0, len(route.Workflow))
+		var guards, gates []string
+		for i, leg := range route.Workflow {
+			actions = append(actions, leg.Action)
+			if leg.GuardArrival != nil {
+				guards = append(guards, fmt.Sprintf("%d:%v", i, *leg.GuardArrival))
+			}
+			if leg.GateArrival != nil {
+				gates = append(gates, fmt.Sprintf("%d:%v", i, *leg.GateArrival))
+			}
+		}
+		identity := fmt.Sprintf("workflow:%v:%v", route.Workflow[0].start(), actions)
+		if len(guards) > 0 {
+			identity += fmt.Sprintf(":guards:%v", guards)
+		}
+		if len(gates) > 0 {
+			identity += fmt.Sprintf(":gates:%v", gates)
+		}
+		key := sha256.Sum256([]byte(identity))
+		return fmt.Sprintf("journey-%x", key[:8])
+	}
+	if route.Activity == nil {
+		return assistJourneyID(route.Trace)
+	}
+	start := route.Trace[0].From
+	if route.Guard {
+		key := sha256.Sum256([]byte(fmt.Sprintf("guard:%v:%v", start, *route.Activity)))
+		return fmt.Sprintf("journey-%x", key[:8])
+	}
+	key := sha256.Sum256([]byte(fmt.Sprintf("%v:%v", start, *route.Activity)))
+	return fmt.Sprintf("journey-%x", key[:8])
+}
+
+func (w *World) validAssistJourney(trace []assistRouteMove) bool {
+	return w.validAssistTrace(trace, 4, assistTraceLimit)
+}
+
+func (w *World) validAssistTrace(trace []assistRouteMove, minimum, maximum int) bool {
+	if len(trace) < minimum || len(trace) > maximum {
+		return false
+	}
+	prev := trace[0].From
+	seen := map[assistRoutePoint]bool{prev: true}
+	for _, move := range trace {
+		if _, valid := w.assistMoveDirection(move); !valid || move.From != prev || seen[move.To] {
+			return false
+		}
+		seen[move.To] = true
+		prev = move.To
+	}
+	return true
+}
+
+// The catalogue uses whole, continuous runs. Its saved trace is independent of
+// the resident fragment cache, whose entries may be replaced or evicted.
+func (w *World) publishAssistJourney(e *entity, source string, trace []assistRouteMove) bool {
+	return w.publishAssistJourneyWithAction(e, source, trace, nil, false, nil)
+}
+
+func (w *World) publishAssistJourneyWithAction(e *entity, source string, trace []assistRouteMove, action *learnedAssistActivity,
+	guard bool, observedNPC *assistRoutePoint) bool {
+	if !w.validAssistJourney(trace) || action != nil && !w.validLearnedAssistActivity(trace, *action, guard, observedNPC) {
+		return false
+	}
+	start, end := trace[0].From, trace[len(trace)-1].To
+	title := fmt.Sprintf("%s (%d,%d) → %s (%d,%d)", w.assistFloorName(start.Floor), start.X, start.Y,
+		w.assistFloorName(end.Floor), end.X, end.Y)
+	if action != nil {
+		title = action.Task + fmt.Sprintf(" · (%d,%d) 出发", start.X, start.Y)
+	}
+	w.storeAssistJourney(e, learnedAssistRoute{Source: source, Title: title, Trace: slices.Clone(trace), Activity: action, Guard: guard,
+		MobileContact: observedNPC})
+	return true
+}
+
+func (w *World) storeAssistJourney(e *entity, candidate learnedAssistRoute) {
+	id := candidate.stableID()
+	if w.learnedJourneys == nil {
+		w.learnedJourneys = make(map[string]learnedAssistRoute)
+	}
+	route, existing := w.learnedJourneys[id]
+	if !existing && len(w.learnedJourneys) >= learnedAssistRouteLimit {
+		var oldest learnedAssistRoute
+		for _, candidate := range w.learnedJourneys {
+			if oldest.ID == "" || candidate.LastObserved < oldest.LastObserved ||
+				candidate.LastObserved == oldest.LastObserved && candidate.ID < oldest.ID {
+				oldest = candidate
+			}
+		}
+		delete(w.learnedJourneys, oldest.ID)
+	}
+	extended := len(candidate.Approach) > len(route.Approach)
+	shorter := len(candidate.Approach) == len(route.Approach) && candidate.walkSteps() < route.walkSteps()
+	if !existing || extended || shorter {
+		if existing {
+			if extended {
+				w.recordAIProfile(e.aiActor, "共用路线", "新增可重放的任务入口 · "+candidate.Title)
+			} else {
+				w.recordAIProfile(e.aiActor, "共用路线", fmt.Sprintf("路线从 %d 步缩短到 %d 步 · %s", route.walkSteps(), candidate.walkSteps(), candidate.Title))
+			}
+		} else if candidate.Practice != nil {
+			w.recordAIProfile(e.aiActor, "共用路线", "原生练宠达标后记录路线 · "+candidate.Title)
+		} else {
+			w.recordAIProfile(e.aiActor, "共用路线", "发布已走通的路线 · "+candidate.Title)
+		}
+		candidate.ID, candidate.Observations = id, route.Observations
+		route = candidate
+	}
+	route.Observations++
+	route.LastObserved = w.now().Unix()
+	w.learnedJourneys[id] = route
+	w.saveAssistRouteBook(learnedJourneyKey(w.aiActors.line), w.learnedJourneys)
+}
+
+func (route learnedAssistRoute) playerPosition(e *entity) int {
+	return assistTracePosition(e, route.Trace)
+}
+
+func assistTracePosition(e *entity, trace []assistRouteMove) int {
+	at := assistRoutePoint{e.floor, e.x, e.y}
+	if at == trace[len(trace)-1].To {
+		return len(trace)
+	}
+	return slices.IndexFunc(trace, func(move assistRouteMove) bool { return move.From == at })
+}
+
+func (w *World) playerJourneyEntry(e *entity, route learnedAssistRoute) proto.AssistScript {
+	if len(route.Workflow) != 0 {
+		return w.playerLearnedWorkflowEntry(e, route)
+	}
+	trace := route.Trace
+	first, last := trace[0].From, trace[len(trace)-1].To
+	entry := proto.AssistScript{
+		ID: route.ID, Title: route.Title, Category: "居民路线", Native: true,
+		Purpose: "沿居民已走通的路线前往终点，可从沿途原坐标继续",
+		Steps:   []string{fmt.Sprintf("从 %s (%d,%d) 出发", w.assistFloorName(first.Floor), first.X, first.Y)},
+	}
+	if e.party != nil {
+		entry.Reason = "请单独行动"
+	} else if route.MobileContact != nil && e.floor != route.MobileContact.Floor {
+		entry.Reason = "请先到任务 NPC 所在地图"
+	} else if at := route.playerPosition(e); at < 0 && route.MobileContact == nil {
+		entry.Reason = "请先到起点或走到路线上的位置"
+	} else if at == len(trace) && route.Activity == nil {
+		entry.Reason = "角色已到达终点"
+	}
+	for _, move := range trace {
+		if _, portal := w.game.WarpAt(move.Through.Floor, move.Through.X, move.Through.Y); portal {
+			entry.Steps = append(entry.Steps, fmt.Sprintf("经过 (%d,%d) 的入口抵达 %s (%d,%d)",
+				move.Through.X, move.Through.Y, w.assistFloorName(move.To.Floor), move.To.X, move.To.Y))
+		}
+	}
+	if action := route.Activity; action != nil {
+		entry.Category = "居民任务路线"
+		entry.Purpose = "沿居民走过的路线，完成这个原生任务步骤后停止"
+		if route.MobileContact != nil {
+			entry.Purpose = "按原生任务进度寻找 NPC 当前所在位置，完成此步骤后停止"
+		}
+		entry.Steps = append(entry.Steps, action.Task)
+		if entry.Reason == "" {
+			_, _, entry.Reason = w.playerLearnedActivityStep(e, *action, route.Guard)
+		}
+	} else {
+		entry.Steps = append(entry.Steps, fmt.Sprintf("到达 %s (%d,%d) 后停止", w.assistFloorName(last.Floor), last.X, last.Y))
+	}
+	return entry
+}
+
+func (w *World) stepPlayerJourney(e *entity, task *playerAssistTask) {
+	route := task.journey
+	if len(route.Workflow) != 0 {
+		w.stepPlayerLearnedWorkflow(e, task)
+		return
+	}
+	at := route.playerPosition(e)
+	if e.party != nil || at < 0 && route.MobileContact == nil {
+		w.pausePlayerAssistTask(e, "请单独回到路线上的位置后继续")
+		return
+	}
+	if action := route.Activity; action != nil {
+		plan, step, reason := w.playerLearnedActivityStep(e, *action, route.Guard)
+		if reason != "" {
+			w.pausePlayerAssistTask(e, reason)
+			return
+		}
+		if route.MobileContact != nil && w.stepPlayerLearnedMobile(e, task, plan, step, *route.MobileContact, at >= 0, false) {
+			return
+		}
+		if at == len(route.Trace) {
+			if route.Guard {
+				w.startPlayerLearnedGuard(e, task, plan, step, nil)
+			} else if w.answerPlayerLearnedActivity(e, task, plan, step) {
+				w.finishPlayerAssistTask(e, "done", "原生任务步骤已完成")
+			}
+			return
+		}
+	}
+	if at == len(route.Trace) {
+		w.finishPlayerAssistTask(e, "done", "已到达居民路线终点")
+		return
+	}
+	w.stepPlayerLearnedMove(e, task, route.Trace[at], fmt.Sprintf("前往终点 · %d / %d 步", at, len(route.Trace)))
+}
+
+func (w *World) stepPlayerLearnedMove(e *entity, task *playerAssistTask, move assistRouteMove, detail string) {
+	dir, valid := w.assistMoveDirection(move)
+	if !valid {
+		w.pausePlayerAssistTask(e, "原生地图或入口已变更，请等待路线重新验证")
+		return
+	}
+	_, portal := w.game.WarpAt(move.Through.Floor, move.Through.X, move.Through.Y)
+	if !portal && !w.aiWalkable(e.floor, move.Through.X, move.Through.Y) {
+		w.pausePlayerAssistTask(e, "前方暂时走不过去，障碍移开后可继续")
+		return
+	}
+	task.sendStatus(e, "running", detail, false)
+	w.movePlayer(e, e.x, e.y, dir)
+	landed := assistRoutePoint{e.floor, e.x, e.y}
+	if !portal && landed == move.To {
+		e.client.Send(&proto.ObjMove{ID: e.id, X: e.x, Y: e.y, Dir: e.dir})
+	}
+	if landed != move.From && landed != move.To {
+		w.pausePlayerAssistTask(e, "实际落点与居民路线不一致，已暂停")
+	}
+}

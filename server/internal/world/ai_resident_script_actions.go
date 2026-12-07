@@ -382,6 +382,10 @@ func scriptItemMatches(def *data.ItemDef, name, wanted string) bool {
 }
 
 func (w *World) residentScriptTripReady(e *entity, script *activities.Script) bool {
+	if d, ok := w.importedAssistRoutes[script.ID]; ok && d.craft != nil && d.craft.remote != nil {
+		quote, reason := w.playerCraftQuote(e, d)
+		return reason == "" && quote <= w.residentDiscretionaryGold(e)
+	}
 	for _, id := range script.RequiredItems {
 		if !w.hasItem(e, id) {
 			return false
@@ -412,6 +416,10 @@ func (w *World) residentScriptFeatherQuote(e *entity, destination int) (*data.It
 }
 
 func (w *World) residentFeatherOffer(e *entity, floor int, wanted string, budget int) residentSupplyPurchase {
+	return w.featherOffer(e, floor, wanted, budget, nil)
+}
+
+func (w *World) featherOffer(e *entity, floor int, wanted string, budget int, accepts func(shopGood) bool) residentSupplyPurchase {
 	var best residentSupplyPurchase
 	for _, n := range w.floors[floor] {
 		if n.npc == nil || !ordinaryAIShop(n) || n.hidden() {
@@ -419,7 +427,7 @@ func (w *World) residentFeatherOffer(e *entity, floor int, wanted string, budget
 		}
 		for _, good := range w.npcShopGoods(n) {
 			if good.price < 0 || good.price > budget || good.fame > e.char.Fame ||
-				!scriptItemMatches(good.def, good.def.Name, wanted) {
+				!scriptItemMatches(good.def, good.def.Name, wanted) || accepts != nil && !accepts(good) {
 				continue
 			}
 			if best.shop == nil || good.price < best.good.price ||
@@ -604,6 +612,54 @@ func (w *World) residentScriptPickup(e *entity, name string) bool {
 	return false
 }
 
+func (w *World) residentScriptBattleWait(e *entity, run *residentScriptRun, op string, args []string) bool {
+	count := 0
+	if op == "encounter" {
+		count = scriptNumber(scriptArg(args, 0))
+		if len(args) != 1 || count < 1 || count > 100 {
+			w.finishResidentScript(e, "遇敌次数须在 1 到 100 之间", false)
+			return true
+		}
+	} else if len(args) != 0 {
+		w.finishResidentScript(e, "等待战斗不接受参数", false)
+		return true
+	}
+	now := w.now()
+	if run.waitPC != run.pc {
+		timeout := 90 * time.Second
+		if count > 0 {
+			timeout = 5 * time.Minute
+		}
+		run.waitPC, run.waitUntil = run.pc, now.Add(timeout)
+		run.encounterStart = run.battlesCompleted
+	}
+	if count > 0 && run.battlesCompleted-run.encounterStart >= count {
+		run.advance()
+		return false
+	}
+	if count == 0 && run.battlesCompleted > run.battleWaitCursor {
+		run.battleWaitCursor = run.battlesCompleted
+		run.advance()
+		return false
+	}
+	if !now.Before(run.waitUntil) {
+		w.retryResidentScript(e, "等待战斗结果超时", "")
+		return true
+	}
+	run.stagnant = 0
+	if count > 0 {
+		if w.game.Battle == nil || w.game.Battle.AreaAt(e.floor, e.x, e.y) == nil || w.encounterBlocked(e) {
+			w.finishResidentScript(e, "当前位置不能走动遇敌", false)
+			return true
+		}
+		if run.patrolFloor != e.floor {
+			run.patrolFloor, run.patrolPoint = e.floor, activities.Point{e.x, e.y}
+		}
+		w.residentScriptPatrol(e, run)
+	}
+	return true
+}
+
 func (w *World) residentScriptPatrol(e *entity, run *residentScriptRun) {
 	if w.game.Battle == nil || e.floor != run.patrolFloor || e.fight != nil || w.encounterBlocked(e) {
 		return
@@ -644,7 +700,12 @@ func (w *World) residentScriptPatrol(e *entity, run *residentScriptRun) {
 				return
 			}
 		}
+		if w.Rules.EncounterRate > 0 {
+			w.assistStationary(e, &run.assistNext)
+			return
+		}
 	}
+	run.assistNext = time.Time{}
 	radius := 3
 	if run.protect {
 		radius = 1

@@ -15,6 +15,9 @@ const (
 )
 
 type aiResident struct {
+	stall                                        residentStall
+	assistTravel                                 residentAssistTravel
+	assistWorkflow                               residentAssistWorkflow
 	doorOffset, trainingSteps                    int
 	index                                        int
 	circuit                                      *aiResidentCircuit

@@ -45,6 +45,7 @@ type aiActorProfile struct {
 }
 
 type aiActorRoster struct {
+	stallModelDecisions, stallProposals                   uint64
 	profiles                                              []*aiActorProfile
 	nextTick                                              time.Time
 	nextBattleTick                                        time.Time

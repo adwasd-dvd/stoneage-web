@@ -38,6 +38,7 @@ type AIActorBrain struct {
 	decisions     chan struct{}
 	chats         chan struct{}
 	planningCalls [6]time.Time // Access is serialized by decisions across all lines.
+	stallReviews  map[residentStallKey]time.Time
 	guide         []residentGuideExcerpt
 }
 
@@ -57,6 +58,11 @@ type actorDecision struct {
 	Reply     string `json:"reply"`
 	Reason    string `json:"reason"`
 	Diagnosis string `json:"diagnosis"`
+	Proposal  *struct {
+		Kind       string `json:"kind"`
+		Change     string `json:"change"`
+		Acceptance string `json:"acceptance"`
+	} `json:"proposal"`
 }
 
 type actorObservation struct {
@@ -97,6 +103,7 @@ type actorObservation struct {
 	BagKeyItems   []string               `json:"keyItems,omitempty"`
 	BagSlots      int                    `json:"bagSlots"`
 	BagFree       int                    `json:"bagFree"`
+	Stall         *residentStallFacts    `json:"stall,omitempty"`
 	Equipment     []string               `json:"equipment,omitempty"`
 	Guide         []residentGuideExcerpt `json:"publicGuideExcerpts,omitempty"`
 	ActiveScript  *residentScriptBrief   `json:"activeScript,omitempty"`
@@ -155,6 +162,10 @@ func (p *aiActorProfile) takeModelCall(now time.Time) bool {
 }
 
 func (w *World) planAIActor(e *entity, reason string) bool {
+	return w.planAIActorWithStall(e, reason, residentStall{})
+}
+
+func (w *World) planAIActorWithStall(e *entity, reason string, stall residentStall) bool {
 	p, brain := e.aiActor, w.aiActors.brain
 	if brain == nil || p.planning || w.now().Before(p.nextPlan) {
 		return false
@@ -165,6 +176,11 @@ func (w *World) planAIActor(e *entity, reason string) bool {
 		return false
 	}
 	now := w.now()
+	if stall.count > 0 && now.Before(brain.stallReviews[stall.key]) {
+		p.resident.stall.nextReview = brain.stallReviews[stall.key]
+		<-brain.decisions
+		return false
+	}
 	if oldest := brain.planningCalls[0]; !oldest.IsZero() && now.Before(oldest.Add(aiModelWindow)) {
 		p.nextPlan = oldest.Add(aiModelWindow)
 		<-brain.decisions
@@ -176,6 +192,18 @@ func (w *World) planAIActor(e *entity, reason string) bool {
 	}
 	copy(brain.planningCalls[:], brain.planningCalls[1:])
 	brain.planningCalls[len(brain.planningCalls)-1] = now
+	if stall.count > 0 {
+		if brain.stallReviews == nil {
+			brain.stallReviews = make(map[residentStallKey]time.Time)
+		}
+		for key, until := range brain.stallReviews {
+			if !now.Before(until) {
+				delete(brain.stallReviews, key)
+			}
+		}
+		brain.stallReviews[stall.key] = now.Add(residentStallReviewGap)
+		w.aiActors.stallModelDecisions++
+	}
 	p.planning = true
 	p.nextPlan = now.Add(aiPlanInterval)
 	floor, input := e.floor, w.actorObservation(e)
@@ -213,6 +241,10 @@ func (w *World) planAIActor(e *entity, reason string) bool {
 		instructions += "\n这次是脚本卡关。根据 event、角色状态和公开资料，提出一个最可能缺少的条件，或一个可验证的原生替代步骤与成功条件，放入 diagnosis。区分角色准备不足和脚本指令有错。资料不足就写明。goal 选择在排查时居民可以继续做的事。"
 		instructions += "\nevent 中的地图和坐标记录的是卡关当时。map 和 position 是居民此刻的位置，居民可能已经离开现场。分析故障以 event 的位置为准。"
 	}
+	if stall.count > 0 {
+		input.Stall = w.residentStallFacts(e, stall)
+		instructions += "\n这是脱困诊断。stall.attempts 是引擎的实际查找结果，同一查找结果已经合并。地图编号相同也可能分为不连通的区域。先区分查找范围、实际不可达、等级收益、宠物战力和任务资格。以当前服原生结果优先于参考攻略；禁止把未知入口当作已核实路线，携带任务物品或货物时须保留并核查原生撤离。给出已有 options 中可立即尝试的 goal，没有合适行动则留空。用 diagnosis 引用已经尝试过的方向及结果。需要新逻辑、脚本或工单时，另给 proposal 对象，kind 只用 rule、script 或 issue，change 写明可复现的最小改动，acceptance 写明怎样验证。"
+	}
 	go func() {
 		defer func() { <-brain.decisions }()
 		d := w.askAIActor(brain, instructions, input)
@@ -228,6 +260,12 @@ func (w *World) planAIActor(e *entity, reason string) bool {
 				if diagnosis := []rune(strings.Join(strings.Fields(d.Diagnosis), " ")); len(diagnosis) > 0 {
 					w.recordAIProfile(p, "任务排查", reason+" · "+string(diagnosis[:min(160, len(diagnosis))]))
 					w.saveAIActor(e)
+				}
+			}
+			if stall.count > 0 {
+				w.recordResidentStallReview(p, reason, d)
+				if !stall.ongoing(e, w.now()) || p.resident.stall.key != stall.key {
+					return
 				}
 			}
 			if p.owner != nil || e.floor != floor || e.busy() {
