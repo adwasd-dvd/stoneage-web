@@ -207,6 +207,8 @@ type ResidentWorldStatus struct {
 	RuleDecisions     uint64              `json:"rule_decisions"`
 	ModelDecisions    uint64              `json:"model_decisions"`
 	AcceptedModels    uint64              `json:"accepted_model_decisions"`
+	StallModelCalls   uint64              `json:"stall_model_calls"`
+	StallProposals    uint64              `json:"stall_proposals"`
 	Residents         []ResidentStatus    `json:"residents"`
 	HumanPlayers      []HumanPlayerStatus `json:"human_players,omitempty"`
 }
@@ -265,7 +267,8 @@ func (w *World) ResidentStatus(hostLimit int) (status ResidentWorldStatus) {
 			Mode: mode, Actions: p.actions, Moves: p.moves, BattleRounds: p.battleRounds,
 			RosterSize: total, AdmissionLimit: p.admissionLimit, PausedResidents: paused,
 			RuleDecisions: w.aiActors.ruleDecisions, ModelDecisions: w.aiActors.modelDecisions,
-			AcceptedModels: w.aiActors.acceptedModelDecisions,
+			AcceptedModels: w.aiActors.acceptedModelDecisions, StallModelCalls: w.aiActors.stallModelDecisions,
+			StallProposals: w.aiActors.stallProposals,
 		}
 		wall := time.Now()
 		if elapsed := wall.Sub(p.sampleAt).Seconds(); p.sampleMode == mode && elapsed > 0 {
