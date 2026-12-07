@@ -1,0 +1,164 @@
+package world
+
+import (
+	"testing"
+	"time"
+)
+
+func TestResidentSupportAssemblyUsesTwoHelpersAndNativeRoute(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 3); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		roster := w.aiActors.profiles[aiCompanionProfiles:]
+		leader := roster[0]
+		r := leader.resident
+		exit := r.circuit.leaveVillage[r.doorOffset]
+		e := w.placeAIActor(leader, r.circuit.villageFloor, exit.x-2, exit.y)
+		next := [2]*entity{}
+		for i := range next {
+			for dx := -4; dx <= 1; dx++ {
+				x, y := e.x+dx+i, e.y-2-i
+				if w.aiWalkable(e.floor, x, y) && len(w.searchAIResidentPath(e, e.x, e.y, aiWaypoint{x: x, y: y, radius: 1}, 12)) > 0 {
+					next[i] = w.placeAIActor(roster[i+1], e.floor, x, y)
+					break
+				}
+			}
+			if next[i] == nil {
+				t.Error("no second or third resident could walk to the village rendezvous")
+				return
+			}
+		}
+		now := w.now()
+		w.now = func() time.Time { return now }
+		for _, p := range []*entity{e, next[0], next[1]} {
+			p.char.Level, p.char.HP, p.char.Gold, p.char.Charm = 53, -1, 2000, 100
+			p.char.Vital, p.char.Str, p.char.Tgh, p.char.Dex = 100, 150, 120, 100
+			p.setEventDone(4)
+			p.noenemy = 1
+			p.aiActor.resident.intent = residentIntent{}
+			pet := w.petAt(p, p.pets.Battle)
+			pet.Level, pet.VariableAI = 45, 10000
+			pet.HP = w.petMaxHP(pet)
+			p.pets.Ride = -1
+		}
+		previous := w.residentTrainingLoadout(e)
+		r.training.known = map[int]residentTrainingSample{996: {UnsafeLoadout: &previous, UnsafeUntil: now.Add(time.Hour)}}
+		for _, peer := range next {
+			if w.residentTrainingSupportAttack(peer, previous) >= previous.requiredSupport() {
+				t.Error("the fixture must require help from both residents")
+				return
+			}
+		}
+		// This character is seeking a land route to Namida; a recent
+		// personal sea failure is still in effect even with company.
+		r.training.known[-31401] = residentTrainingSample{UnsafeUntil: now.Add(time.Hour), UnsafeLevel: e.char.Level, UnsafeParty: 5}
+		landing, ok := game.WarpAt(e.floor, exit.x, exit.y)
+		if !ok {
+			t.Error("no original fishing village exit")
+			return
+		}
+		probe := *e
+		probe.floor, probe.x, probe.y = landing.ToFloor, landing.ToX, landing.ToY
+		planID, viable := w.residentSupportAssemblyRoute(&probe, next)
+		if !viable || planID != "jaruga-namida-training" || !w.startResidentSupportAssembly(e, &probe) {
+			t.Error("combined support did not qualify for the original training route")
+			return
+		}
+		for range 40 {
+			if r.supportAssembly == nil {
+				break
+			}
+			now = now.Add(time.Second)
+			w.stepResidentSupportAssembly(e)
+		}
+		if r.supportAssembly != nil || r.supportRoute != planID || !residentOwnTeam(e) || next[0].party != e.party || next[1].party != e.party ||
+			!w.residentTrainingHasSupport(e, previous) {
+			t.Error("residents never formed the native party after walking into range")
+			return
+		}
+		if r.helpPoints != 0 {
+			t.Error("forming a party alone must not award help points")
+		}
+		for range 100 {
+			if e.floor == fishingOutskirts {
+				break
+			}
+			now = now.Add(time.Second)
+			w.walkAIResident(e, exit)
+		}
+		found := false
+		for range 1800 {
+			area := game.Battle.AreaAt(e.floor, e.x, e.y)
+			if area != nil && area.Index == 996 {
+				found = true
+				break
+			}
+			now = now.Add(time.Second)
+			if r.returning || !w.travelAIResident(e) {
+				break
+			}
+		}
+		if !found || !residentOwnTeam(e) || next[0].party != e.party || next[1].party != e.party {
+			t.Errorf("real party failed to reunite and reach the Namida encounter: floor=%d position=(%d,%d) goal=%q",
+				e.floor, e.x, e.y, leader.goal)
+			return
+		}
+		for _, member := range []*entity{e, next[0], next[1]} {
+			if member.floor != e.floor || !w.hasItem(member, 2422) || member.char.Gold != 1800 {
+				t.Errorf("each member must buy their own pass and use the original gate: floor=%d gold=%d pass=%t",
+					member.floor, member.char.Gold, w.hasItem(member, 2422))
+				return
+			}
+		}
+		beforeLevel, beforeXP := e.char.Level, e.char.Exp
+		e.noenemy = 0
+		for range 300 {
+			now = now.Add(2 * time.Second)
+			if e.fight != nil {
+				for _, member := range e.fight.room.members {
+					w.aiBattleCommands(member)
+				}
+				w.tryResolve(e.fight.room)
+			} else if e.char.Level > beforeLevel || e.char.Exp > beforeXP {
+				return
+			} else {
+				w.travelAIResident(e)
+			}
+		}
+		t.Errorf("the regrouped residents did not earn native fight experience: floor=%d goal=%q XP=%d→%d",
+			e.floor, leader.goal, beforeXP, e.char.Exp)
+	})
+	if w.Panics() != 0 {
+		t.Error("support assembly caused a world panic")
+	}
+}
+
+func TestNativeRouteSupplyBuyerSupportsHumanPartyLeader(t *testing.T) {
+	w, db, _ := setup(t)
+	leader := newChar(t, db, "human-leader", 1000, 47, 82)
+	follower := newChar(t, db, "human-follower", 1000, 48, 82)
+	w.Enter(leader, &fakeClient{})
+	w.Enter(follower, &fakeClient{})
+	id := int(leader.ID)
+	const pass = 2422
+	w.Do(func() {
+		e := w.players[id]
+		w.joinPartyMain(w.players[int(follower.ID)], e)
+		if buyer := w.residentNativeSupplyBuyer(e, pass); buyer != e {
+			t.Error("the human leader should buy their own pass")
+		}
+	})
+	giveItem(w, id, pass)
+	w.Do(func() {
+		if buyer := w.residentNativeSupplyBuyer(w.players[id], pass); buyer != nil {
+			t.Error("the human leader's party must not be charged for a second pass")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("checking route supplies for a human party panicked")
+	}
+}

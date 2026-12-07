@@ -414,6 +414,9 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 			if w.stepResidentBuyTrainingReturn(e, &probe) {
 				return true
 			}
+			if w.startResidentSupportAssembly(e, &probe) {
+				return true
+			}
 		}
 		t.gateRecheck = now.Add(45 * time.Second)
 	}
