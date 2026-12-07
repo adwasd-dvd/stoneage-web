@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -108,12 +109,8 @@ func TestAngelMissionEarthCompletionAndReward(t *testing.T) {
 	handInAngelTrophy(t, w, heroID, carf, hc)
 	visit(kuga)
 	confirmAngelDialogue(t, w, heroID, kuga, hc, seqExReqMain)
-	w.Do(func() {
-		h := w.players[heroID]
-		for i, item := range []int{12907, 12640, 12742, 12748, 12822} {
-			h.inv[data.EquipSlots+2+i] = &Item{ID: item}
-		}
-	})
+	cookAngelEarthDishes(t, w, heroID, hc)
+	visit(kuga)
 	handInAngelTrophy(t, w, heroID, kuga, hc)
 	visit(carf)
 	confirmAngelDialogue(t, w, heroID, carf, hc, seqExReqMain)
@@ -122,10 +119,8 @@ func TestAngelMissionEarthCompletionAndReward(t *testing.T) {
 		if !h.eventDone(224) || !h.eventDone(225) || !h.eventNow(226) {
 			t.Error("Kuga and Carf did not advance the original prerequisite events")
 		}
-		for i := range 5 {
-			h.inv[data.EquipSlots+2+i] = &Item{ID: 2890}
-		}
 	})
+	teethBeforeBoss := collectAngelEarthTeeth(t, w, heroID, hc)
 	visit(guard)
 	w.Talk(heroID, guard.id)
 	if win, _ := find[*proto.NpcWindow](hc.take()); win != nil {
@@ -136,12 +131,18 @@ func TestAngelMissionEarthCompletionAndReward(t *testing.T) {
 	}
 	visit(boss)
 	talkYes(t, w, heroID, hc, boss)
-	npcEnemyWin(t, w, heroID, hc)
+	end, _ := find[*proto.BattleEnd](npcEnemyWin(t, w, heroID, hc))
+	teethAfterBoss := teethBeforeBoss - 5
+	for _, loot := range end.Items {
+		if loot == game.Items[2890].Name {
+			teethAfterBoss++
+		}
+	}
 	w.Do(func() {
 		h := w.players[heroID]
-		if h.floor != 159 || w.countItem(h, 2894) != 1 || w.countItem(h, 2890) != 0 {
-			t.Errorf("boss victory did not exchange teeth for a trophy: floor=%d trophies=%d teeth=%d",
-				h.floor, w.countItem(h, 2894), w.countItem(h, 2890))
+		if h.floor != 159 || w.countItem(h, 2894) != 1 || w.countItem(h, 2890) != teethAfterBoss {
+			t.Errorf("boss victory did not exchange five teeth for a trophy: floor=%d trophies=%d teeth=%d (want %d)",
+				h.floor, w.countItem(h, 2894), w.countItem(h, 2890), teethAfterBoss)
 		}
 		w.placeOnFloor(h, carf.floor, carf.x+1, carf.y, 2)
 		w.face(h, carf)
@@ -219,6 +220,178 @@ func TestAngelMissionEarthCompletionAndReward(t *testing.T) {
 	if count, err := db.AngelHeroCompletions(t.Context(), hero.ID); err != nil || count != 1 {
 		t.Fatalf("clearing an assignment removed its prior completion: %d, %v", count, err)
 	}
+}
+
+func cookAngelEarthDishes(t *testing.T, w *World, heroID int, client *fakeClient) {
+	t.Helper()
+	pet := givePet(t, w, heroID, petEnemy(t, w.game, 1), 1)
+	type product struct {
+		shop        *entity
+		line, price int
+	}
+	stock := map[int]product{}
+	const budget = 20000
+	w.Do(func() {
+		h := w.players[heroID]
+		h.pets.Pets[pet].Skills[0] = 201
+		h.char.Gold = budget
+		for _, floor := range []int{2009, 5542} {
+			for _, n := range w.floors[floor] {
+				if n.npc == nil || n.npc.Function != "ItemShop" || n.hidden() {
+					continue
+				}
+				for i, good := range w.npcShopGoods(n) {
+					previous, found := stock[good.def.ID]
+					if !found || previous.shop.floor == floor && previous.shop.id > n.id {
+						stock[good.def.ID] = product{n, i + 1, good.price}
+					}
+				}
+			}
+		}
+	})
+	recipes := []struct {
+		result int
+		items  []int
+	}{
+		{12907, []int{12145, 12213, 12217, 12089}},
+		{12640, []int{12143, 12207, 12087, 12179}},
+		{12742, []int{12143, 12051, 2345, 12195, 12063}},
+		{12748, []int{12128, 12108, 12188, 12176, 12180}},
+		{12822, []int{12143, 12119, 12183, 12158}},
+	}
+	retain := map[int]bool{heroTokenID: true, 2414: true}
+	for _, recipe := range recipes {
+		retain[recipe.result] = true
+	}
+	for _, recipe := range recipes {
+		for _, ingredient := range recipe.items {
+			if def := w.game.Items[ingredient]; def == nil || !def.CanMergeFrom {
+				t.Fatalf("ingredient %d is unavailable for native cooking", ingredient)
+			}
+			if _, sold := stock[ingredient]; !sold {
+				t.Fatalf("ingredient %d is missing from the original markets", ingredient)
+			}
+		}
+		cooked := false
+		for attempt := 1; attempt <= 128 && !cooked; attempt++ {
+			for _, ingredient := range recipe.items {
+				g := stock[ingredient]
+				before := 0
+				w.Do(func() {
+					h := w.players[heroID]
+					before = h.char.Gold
+					w.placeOnFloor(h, g.shop.floor, g.shop.x+1, g.shop.y, 2)
+				})
+				client.take()
+				w.Talk(heroID, g.shop.id)
+				if menu, _ := find[*proto.ShopWindow](client.take()); menu == nil || menu.Seq != seqShopStart {
+					t.Fatalf("shop %s did not open its regular menu: %+v", g.shop.name, menu)
+				}
+				w.NpcWindowReply(heroID, g.shop.id, seqShopStart, BtnOK, "1")
+				if list, _ := find[*proto.ShopWindow](client.take()); list == nil || list.Seq != seqShopBuy || len(list.Items) < g.line {
+					t.Fatalf("shop %s did not display ingredient %d at line %d", g.shop.name, ingredient, g.line)
+				}
+				w.NpcWindowReply(heroID, g.shop.id, seqShopBuy, BtnOK, strconv.Itoa(g.line)+"|1")
+				w.Do(func() {
+					h := w.players[heroID]
+					if w.countItem(h, ingredient) != 1 || h.char.Gold != before-g.price {
+						t.Errorf("shop %s did not sell one ingredient %d for %d", g.shop.name, ingredient, g.price)
+					}
+				})
+			}
+			var slots []string
+			w.Do(func() {
+				h := w.players[heroID]
+				for s := data.EquipSlots; s < len(h.inv); s++ {
+					if item := h.inv[s]; item != nil && slices.Contains(recipe.items, item.ID) {
+						slots = append(slots, strconv.Itoa(s))
+					}
+				}
+				h.lastMerge = 0
+			})
+			if len(slots) != len(recipe.items) {
+				t.Fatalf("recipe %d bought %d of %d ingredients", recipe.result, len(slots), len(recipe.items))
+			}
+			w.PetSkillUse(heroID, pet, 0, strings.Join(slots, "|"))
+			client.take()
+			w.Do(func() {
+				h := w.players[heroID]
+				for slot := data.EquipSlots; slot < len(h.inv); slot++ {
+					if item := h.inv[slot]; item != nil && !retain[item.ID] {
+						h.inv[slot] = nil
+					}
+				}
+				cooked = w.countItem(h, recipe.result) > 0
+			})
+			if cooked {
+				t.Logf("cooked %s in %d attempts", w.game.Items[recipe.result].Name, attempt)
+			}
+		}
+		if !cooked {
+			t.Fatalf("native cooking never produced %d from %v", recipe.result, recipe.items)
+		}
+	}
+	w.Do(func() {
+		t.Logf("spent %d stones on cooking ingredients", budget-w.players[heroID].char.Gold)
+	})
+}
+
+func collectAngelEarthTeeth(t *testing.T, w *World, heroID int, client *fakeClient) int {
+	t.Helper()
+	const floorID, fangID = 150, 2890
+	var area *data.EncountArea
+	w.Do(func() {
+		floor := w.game.Floors[floorID]
+		for y := 0; y < floor.H && area == nil; y++ {
+			for x := 0; x < floor.W; x++ {
+				if a := w.game.Battle.AreaAt(floorID, x, y); a != nil &&
+					a.Index == 1082 && w.game.Tiles.Walkable(floor, x, y) {
+					area = a
+					w.placeOnFloor(w.players[heroID], floorID, x, y, 2)
+					break
+				}
+			}
+		}
+	})
+	if area == nil {
+		t.Fatal("no walkable cell in the original earth fang encounter")
+	}
+	client.take()
+	for round := 1; round <= 1000; round++ {
+		count := 0
+		w.Do(func() {
+			h := w.players[heroID]
+			// Keep the fixture alive through surprise attacks. The enemy
+			// selection, generated loot and victory payout use the live tables.
+			h.char.Vital, h.char.Tgh, h.char.HP = 10000, 10000, -1
+			w.startBattle(h, area)
+			if h.fight == nil {
+				t.Error("could not enter the native earth fang encounter")
+				return
+			}
+			for _, f := range h.fight.b.F {
+				if f != nil && f.Enemy() {
+					f.HP = 0
+				}
+			}
+			w.resolveTurn(h.fight.room)
+			count = w.countItem(h, fangID)
+			for slot := data.EquipSlots; slot < len(h.inv); slot++ {
+				if item := h.inv[slot]; item != nil && item.ID != heroTokenID && item.ID != 2414 && item.ID != fangID {
+					h.inv[slot] = nil
+				}
+			}
+		})
+		if end, _ := find[*proto.BattleEnd](client.take()); end == nil || end.Result != "win" {
+			t.Fatalf("earth fang encounter did not settle: %+v", end)
+		}
+		if count >= 5 {
+			t.Logf("collected %d earth fangs in %d native encounters", count, round)
+			return count
+		}
+	}
+	t.Fatal("did not acquire five earth fangs through native battle drops")
+	return 0
 }
 
 func handInAngelTrophy(t *testing.T, w *World, heroID int, npc *entity, client *fakeClient) {
