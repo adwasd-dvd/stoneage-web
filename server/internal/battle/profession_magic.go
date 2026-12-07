@@ -228,6 +228,65 @@ func (b *Battle) applyProfessionMagicDamage(f, t *Fighter, damage int, e *Event)
 	e.Damage, e.HP, e.Status, e.RideHP, e.ActorHP = damage, t.HP, t.Status(), t.rideHP(), f.HP
 }
 
+func (b *Battle) useProfessionCallNature(f *Fighter, c Command, ev *[]Event) {
+	if c.Target != 20+f.Side() {
+		return
+	}
+	targets := b.magicTargets(c.Target, false)
+	shares := len(targets)
+	for _, slot := range targets {
+		if b.F[slot].riding() {
+			shares++
+		}
+	}
+	if shares == 0 {
+		return
+	}
+
+	// BATTLE_COM_S_CALL_NATURE uses whole proficiency to set the pool and
+	// counts a mounted fighter twice, whether either half is already full.
+	pool := 500
+	for _, tier := range [...]struct{ minimum, pool int }{
+		{100, 5000}, {96, 4500}, {91, 4000}, {86, 3500}, {81, 3000},
+		{61, 2500}, {41, 2000}, {21, 1000},
+	} {
+		if c.ProfessionRank >= tier.minimum {
+			pool = tier.pool
+			break
+		}
+	}
+	perTarget := pool / shares
+	effect := sprHeal3
+	if perTarget <= 100 {
+		effect = sprHeal1
+	} else if perTarget <= 300 {
+		effect = sprHeal2
+	}
+	ready := c.ProfessionSkill.ReadySprite
+	if c.Target == 20 {
+		ready = 101772
+	}
+	animation := fmt.Sprintf("0|0|0|0|0|%d", ready)
+	for _, slot := range targets {
+		target := b.F[slot]
+		healed := max(0, min(perTarget, target.MaxHP-target.HP))
+		target.HP += healed
+		mountHealed := 0
+		if target.riding() {
+			mountHealed = max(0, min(perTarget, target.Ride.MaxHP-target.Ride.HP))
+			target.Ride.HP += mountHealed
+		}
+		if !b.NoRisk && target.Pet && !target.recovered {
+			target.recovered = true
+			target.AIDelta += aiFixPetRecovery
+		}
+		*ev = append(*ev, Event{Actor: f.Slot, Kind: Magic, Result: MagicHeal, Target: slot,
+			Guardian: -1, Skill: c.ProfessionSkill.Name, Effect: effect, Att: animation,
+			HP: target.HP, Damage: healed, PetDamage: mountHealed, RideHP: target.rideHP(),
+			Status: target.Status(), ActorMP: f.MP})
+	}
+}
+
 func (b *Battle) restoreProfessionBlood(f *Fighter, hp, mp int, ev *[]Event) {
 	hp, mp = max(0, min(hp, f.MaxHP-f.HP)), max(0, min(mp, f.MaxMP-f.MP))
 	if hp == 0 && mp == 0 || !f.Alive() {

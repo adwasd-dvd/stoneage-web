@@ -37,7 +37,7 @@ export class BattleScreen {
 		`    this.selecting = false; this.capturing = false; this.itemMenu = false; this.magicMenu = false; this.magicItem = null; this.petChange = false;`, `    this.selecting = false; this.capturing = false; this.itemMenu = false; this.magicMenu = false; this.magicItem = null; this.petChange = false;
     this.professionPage = null; this.professionPick = null;`,
 		`      switch (m.magicTarget) {
-        case M_MYSELF: return s === me;`, `      if (this.professionPick && side(s) === mine) return false;
+        case M_MYSELF: return s === me;`, `      if (this.professionPick && m.magicTarget !== M_ALLMYSIDE && side(s) === mine) return false;
       switch (m.magicTarget) {
         case M_MYSELF: return s === me;`,
 		`      if (a.status > 0 && !a.dead) this.animAt(STATUS_SPR[a.status], a.x, a.y - 64, now);`,

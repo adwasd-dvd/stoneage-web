@@ -6,6 +6,62 @@ import (
 	"sa/server/internal/data"
 )
 
+func TestProfessionCallNatureUsesWholeProficiency(t *testing.T) {
+	skill := data.ProfessionSkill{ID: 67, Name: "号召自然", Use: 1, MP: 14, ReadySprite: 101773}
+	for _, tc := range []struct{ percent, hp int }{
+		{10, 500}, {20, 500}, {21, 1000}, {40, 1000}, {41, 2000}, {60, 2000},
+		{61, 2500}, {80, 2500}, {81, 3000}, {85, 3000}, {86, 3500}, {90, 3500},
+		{91, 4000}, {95, 4000}, {96, 4500}, {99, 4500}, {100, 5000},
+	} {
+		use, ok := ProfessionUse(skill, tc.percent*100)
+		if !ok || use.MP != 50 || use.Rank != tc.percent || use.TargetMode != data.MagicTargetAllMySide {
+			t.Fatalf("wrong native skill parameters for %d: %+v", tc.percent, use)
+		}
+		b := New(rnd(1))
+		caster := &Fighter{Slot: 10, Player: true, HP: 1, MaxHP: 6000}
+		b.Add(caster)
+		var events []Event
+		b.useProfessionSkill(caster, Command{Kind: Profession, Target: 21, ProfessionRank: use.Rank, ProfessionSkill: &skill}, &events)
+		if len(events) != 1 || events[0].Damage != tc.hp || events[0].Att != "0|0|0|0|0|101773" || caster.HP != tc.hp+1 {
+			t.Fatalf("wrong heal at %d%%: %+v", tc.percent, events)
+		}
+	}
+}
+
+func TestProfessionCallNatureSplitsRiderAndPetShares(t *testing.T) {
+	skill := &data.ProfessionSkill{ID: 67, Name: "号召自然"}
+	b := New(rnd(1))
+	caster := &Fighter{Slot: 0, Player: true, HP: 450, MaxHP: 500, MP: 20, Ride: &Mount{HP: 20, MaxHP: 500}}
+	pet := &Fighter{Slot: 5, Pet: true, HP: 32, MaxHP: 500}
+	dead := &Fighter{Slot: 1, Player: true, MaxHP: 500}
+	hidden := &Fighter{Slot: 2, Pet: true, hidden: true, HP: 10, MaxHP: 500}
+	enemy := &Fighter{Slot: 10, HP: 5, MaxHP: 500}
+	for _, f := range []*Fighter{caster, pet, dead, hidden, enemy} {
+		b.Add(f)
+	}
+	var events []Event
+	cmd := Command{Kind: Profession, Target: 21, ProfessionRank: 10, ProfessionSkill: skill}
+	b.useProfessionSkill(caster, cmd, &events)
+	if len(events) != 0 || enemy.HP != 5 {
+		t.Fatal("outside party was healed")
+	}
+	cmd.Target = 20
+	b.NoRisk = true
+	b.useProfessionSkill(caster, cmd, &events)
+	if len(events) != 2 || events[0].Damage != 50 || events[0].PetDamage != 166 || events[0].RideHP != 186 ||
+		events[0].ActorMP != 20 || events[0].Effect != sprHeal2 || events[0].Att != "0|0|0|0|0|101772" ||
+		events[1].Target != 5 || events[1].Damage != 166 || pet.HP != 198 ||
+		pet.AIDelta != 0 || dead.HP != 0 || hidden.HP != 10 || enemy.HP != 5 {
+		t.Fatalf("wrong party shares or targets: %+v", events)
+	}
+	b.NoRisk = false
+	b.useProfessionSkill(caster, cmd, &events)
+	b.useProfessionSkill(caster, cmd, &events)
+	if pet.AIDelta != aiFixPetRecovery {
+		t.Fatalf("pet recovery affinity must be granted once: %d", pet.AIDelta)
+	}
+}
+
 func TestProfessionAttackMagicNativeCosts(t *testing.T) {
 	for _, tc := range []struct{ id, raw, rank, mp int }{
 		{1, 100, 1, 10}, {1, 2100, 3, 15}, {1, 4100, 5, 20}, {1, 6100, 7, 30}, {1, 9100, 10, 35},

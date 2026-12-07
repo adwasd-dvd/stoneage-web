@@ -93,6 +93,8 @@ func ProfessionUse(skill data.ProfessionSkill, proficiency int) (ProfessionSkill
 		use.MP = [...]int{0, 5, 5, 5, 5, 5, 10, 10, 10, 15, 20}[magicRank]
 		// Nature's ward uses the original whole proficiency for its effect.
 		use.Rank = min(100, proficiency/100)
+	case 67:
+		use.MP, use.Rank, use.TargetMode = 50, min(100, proficiency/100), data.MagicTargetAllMySide
 	case 21, 47:
 		use.Self = true
 		use.Rank = ProfessionMagicRank(proficiency)
@@ -119,6 +121,8 @@ func ProfessionUse(skill data.ProfessionSkill, proficiency int) (ProfessionSkill
 
 func (b *Battle) ValidProfessionTarget(f *Fighter, target int, use ProfessionSkillUse) bool {
 	switch use.TargetMode {
+	case data.MagicTargetAllMySide:
+		return target == 20+f.Side() && len(b.magicTargets(target, false)) != 0
 	case data.MagicTargetAllOtherSide:
 		return target == 20+1-f.Side() && len(b.magicTargets(target, false)) != 0
 	case data.MagicTargetOneRow:
@@ -154,6 +158,10 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 		return
 	}
 	skill := c.ProfessionSkill
+	if skill.ID == 67 {
+		b.useProfessionCallNature(f, c, ev)
+		return
+	}
 	if skill.ID == 3 || skill.ID == 13 {
 		if skill.ID == 13 && (c.Target < 0 || c.Target >= Slots || c.Target/SideOffset == f.Side()) ||
 			skill.ID == 3 && c.Target != 21-f.Side() {
