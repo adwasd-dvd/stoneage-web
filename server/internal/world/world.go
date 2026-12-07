@@ -688,6 +688,10 @@ func (w *World) talkNPC(p, n *entity) {
 		w.face(p, n)
 		p.client.Send(&proto.NpcTalk{ID: n.id, Name: n.name, Text: npcText(w.manorText(n.npc.Text)), Window: true}) // 告示牌文字里写成两个字的 \n 是换行
 	case "Healer":
+		if dist > 2 {
+			return
+		}
+		w.face(p, n)
 		w.ordinaryHealerTalk(p, n)
 	case "WindowHealer":
 		if dist > healerRange(n) {
@@ -1096,6 +1100,10 @@ func (w *World) chatLocked(charID int, channel, text string, color, area int) {
 					w.warpmanTalk(e, o, text)
 				case o.npc.Function == "ItemShop":
 					w.shopTalk(e, o, text)
+				case o.npc.Function == "Healer" && !e.busy() && !o.hidden():
+					w.ordinaryHealerTalk(e, o)
+				case o.npc.Function == "WindowHealer" && !e.busy() && !o.hidden():
+					w.windowHealerTalk(e, o)
 				case o.npc.Function == "ExChangeMan" && strings.Contains(o.npc.Arg, "KeyWord"):
 					w.exchangeTalk(e, o, text)
 				case o.npc.Function == "Mic":

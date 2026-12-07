@@ -123,7 +123,14 @@ func (w *World) npcWindowReply(charID, npcID, seq, button int, data string) {
 	if w.aiWindowReply(p, n, win, button, data) {
 		return
 	}
-	if n == nil || n.npc == nil || max(abs(n.x-p.x), abs(n.y-p.y)) > 1+4 {
+	if n == nil || n.npc == nil {
+		return
+	}
+	reach := 1
+	if n.npc.Function == "WindowHealer" {
+		reach = healerRange(n)
+	}
+	if chebyshev(p, n) > reach+4 {
 		return
 	}
 	switch n.npc.Function {
@@ -232,7 +239,6 @@ func (w *World) ordinaryHealerTalk(p, n *entity) {
 	if chebyshev(p, n) > 2 {
 		return
 	}
-	w.face(p, n)
 	var text string
 	arg, _, _ := strings.Cut(n.npc.Arg, "|")
 	switch data.Atoi(arg) {
@@ -256,6 +262,23 @@ func (w *World) ordinaryHealerTalk(p, n *entity) {
 		w.saveProgress(patient)
 		if text != "" {
 			w.npcSay(patient, n, text)
+		}
+	}
+}
+
+// NPC_WindowHealerTalked gives each party member a personal menu if the leader speaks.
+// Looking at the nurse uses healerOpen directly.
+func (w *World) windowHealerTalk(p, n *entity) {
+	if chebyshev(p, n) > healerRange(n) {
+		return
+	}
+	if !p.isLeader() {
+		w.healerOpen(p, n)
+		return
+	}
+	for _, member := range p.party.slots {
+		if member != nil {
+			w.healerOpen(member, n)
 		}
 	}
 }
@@ -299,6 +322,9 @@ func (w *World) healerReply(p, n *entity, seq, button int, data string) {
 	switch seq {
 	case healStart:
 		if button == BtnCancel {
+			if p.isFollower() {
+				w.doAction(p, actHappy, true)
+			}
 			return
 		}
 		// 自己不必回复但宠物受伤时（NPC_PetHealerCheck）：先帮宠物回复
