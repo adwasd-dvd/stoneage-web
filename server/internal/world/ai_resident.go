@@ -797,7 +797,8 @@ func (w *World) prepareAIResident(e *entity) bool {
 	traveling := !r.returning && (r.nativeRouteID != "" || r.trainingRoute != nil &&
 		(e.floor == fishingOutskirts || residentDungeonAt(e.floor) == r.trainingRoute))
 	inField := e.floor == fishingOutskirts || e.floor == 300 || residentDungeonAt(e.floor) != nil
-	preparing := w.aiActors.adaptiveTraining && (inField || traveling || r.script != nil && r.script.activityID != "" ||
+	angelHunt := e.aiActor.angelJourney && e.eventNow(earthHunt)
+	preparing := w.aiActors.adaptiveTraining && (inField || traveling || angelHunt || r.script != nil && r.script.activityID != "" ||
 		e.floor == r.circuit.villageFloor || e.floor == r.circuit.homeFloor)
 	recoverHP := hurt || preparing && e.char.HP >= 0 && e.char.HP*5 < hp*4
 	if w.aiActors.adaptiveTraining && w.residentFieldSpirit(e, hp, preparing) {

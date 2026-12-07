@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/battle"
+	"sa/server/internal/data"
 	"sa/server/internal/store"
 )
 
@@ -229,5 +231,77 @@ func TestResidentAngelMissionLearnsCookingInFishingVillage(t *testing.T) {
 	})
 	if w.Panics() != 0 {
 		t.Fatal("isolated local teaching caught a world panic")
+	}
+}
+
+func TestResidentAngelMissionStocksNativeEarthHuntEquipment(t *testing.T) {
+	w, _ := residentAngelRegionalWorld(t, true)
+	w.Do(func() {
+		now, clock := w.now(), w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.char.Level, p.char.Trans, p.char.Vital, p.char.Gold = 140, 5, 80, 250000
+		e := w.placeAIActor(p, earthInn, 20, 10)
+		e.inv = &inventory{}
+		hp, _ := w.maxHPMP(e)
+		for range 1200 {
+			now = now.Add(time.Second)
+			if !w.prepareResidentEarthHunt(e) {
+				break
+			}
+		}
+		reserve := 0
+		for _, item := range e.inv[data.EquipSlots:] {
+			if item != nil {
+				reserve += residentEarthHuntMedicine(w.itemDef(item)) * item.count()
+			}
+		}
+		if e.floor != earthClinic || e.char.Gold >= 250000 || e.inv[data.SlotArm] == nil || e.inv[data.SlotBody] == nil ||
+			reserve < min(1600, 2*hp) {
+			t.Errorf("did not equip and buy supplies from the native counters: floor=%d gold=%d equipped=%t/%t medicine=%d goal=%s",
+				e.floor, e.char.Gold, e.inv[data.SlotArm] != nil, e.inv[data.SlotBody] != nil, reserve, p.goal)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("isolated expedition preparation caught a world panic")
+	}
+}
+
+func TestResidentAngelMissionRequestsNativeRescueForFangHunt(t *testing.T) {
+	w, _ := residentAngelRegionalWorld(t, true)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 2); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.char.Level, p.char.HP = 140, 1
+		e := w.placeAIActor(p, earthIsland, 24, 20)
+		peer := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles+1], earthIsland, 24, 19)
+		peer.char.Level, peer.char.HP = 140, -1
+		bd := w.game.Battle
+		var enemies []*battle.Fighter
+		for i, id := range []int{1932, 1932, 2516} {
+			enemy := bd.Enemies[id]
+			spec := battle.EnemySpec{Enemy: enemy, Temp: bd.Temps[enemy.TempNo], Level: enemy.LvMax}
+			enemies = append(enemies, battle.NewEnemy(spec, battle.EnemySlot(i), bd.Skills, w.rnd))
+		}
+		w.startBattleEncounter(e, enemies, nil, nil, bd.AreaAt(earthIsland, e.x, e.y))
+		p.angelCombat = angelFangHunt
+		w.aiBattleCommands(e)
+		if !e.fight.room.help || !w.answerResidentHelpCall(peer) || peer.fight == nil ||
+			e.fight.room != peer.fight.room {
+			t.Error("a dangerous native fang encounter should let another resident answer the rescue")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("native expedition rescue caught a world panic")
 	}
 }

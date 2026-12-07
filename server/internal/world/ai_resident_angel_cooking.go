@@ -132,37 +132,65 @@ func (w *World) buyResidentEarthLunch(e *entity) bool {
 	return false
 }
 
-func (w *World) buyResidentEarthIngredient(e *entity, itemID int) bool {
-	def := w.game.Items[itemID]
-	if def == nil || !def.CanMergeFrom {
+// Stock the dishes still owed while already at one of the markets. The
+// markets share some ingredients, but buying by recipe caused extra flights.
+func (w *World) stockResidentEarthIngredients(e *entity) bool {
+	if (e.floor != 2009 && e.floor != 5542) || w.freeBagSlots(e) <= 5 {
 		return false
 	}
-	title := "采购料理材料 " + def.Name
+	stock := w.residentEarthIngredientStock(e, e.floor)
+	need := make(map[int]int)
+	for _, recipe := range earthRecipes {
+		if w.hasItem(e, recipe.result) {
+			continue
+		}
+		for _, id := range recipe.ingredients {
+			need[id]++
+			if offer, sold := stock[id]; sold && w.countItem(e, id) < need[id] &&
+				w.buyResidentAngelItem(e, offer.shop, offer.good, "采购料理材料 "+offer.good.def.Name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (w *World) residentEarthIngredientStock(e *entity, floor int) map[int]residentSupplyPurchase {
 	budget := w.residentDiscretionaryGold(e)
+	stock := make(map[int]residentSupplyPurchase)
+	for _, shop := range w.floors[floor] {
+		if shop.npc == nil || shop.hidden() || !ordinaryAIShop(shop) {
+			continue
+		}
+		for _, good := range w.npcShopGoods(shop) {
+			if !good.def.CanMergeFrom || good.fame > e.char.Fame || good.price < 0 || good.price > budget {
+				continue
+			}
+			best := stock[good.def.ID]
+			if best.shop == nil || good.price < best.good.price || good.price == best.good.price && shop.id < best.shop.id {
+				stock[good.def.ID] = residentSupplyPurchase{shop, good, 1}
+			}
+		}
+	}
+	return stock
+}
+
+func (w *World) buyResidentEarthIngredient(e *entity, itemID int) bool {
 	floors := []int{2009, 5542}
-	if e.floor == 5542 || e.floor == 5540 {
+	if e.floor == 5542 || e.floor == angelPolaris {
 		slices.Reverse(floors)
 	}
 	for _, floor := range floors {
-		var best residentSupplyPurchase
-		for _, shop := range w.floors[floor] {
-			if shop.npc == nil || shop.hidden() || !ordinaryAIShop(shop) {
-				continue
-			}
-			for _, good := range w.npcShopGoods(shop) {
-				if good.def.ID == itemID && good.fame <= e.char.Fame && good.price >= 0 && good.price <= budget &&
-					(best.shop == nil || good.price < best.good.price || good.price == best.good.price && shop.id < best.shop.id) {
-					best = residentSupplyPurchase{shop, good, 1}
-				}
-			}
+		offer, sold := w.residentEarthIngredientStock(e, floor)[itemID]
+		if !sold {
+			continue
 		}
-		if best.shop != nil {
-			if e.floor == floor {
-				return w.buyResidentAngelItem(e, best.shop, best.good, title)
-			}
-			if w.travelResidentEarthMission(e, floor, title) {
-				return true
-			}
+		title := "采购料理材料 " + offer.good.def.Name
+		if e.floor == floor {
+			return w.buyResidentAngelItem(e, offer.shop, offer.good, title)
+		}
+		if w.travelResidentEarthMission(e, floor, title) {
+			return true
 		}
 	}
 	return false

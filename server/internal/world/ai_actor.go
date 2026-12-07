@@ -947,6 +947,11 @@ func (w *World) aiBattleCommands(e *entity) {
 			}
 		}
 	}
+	if adaptivePvE && p.angelCombat == angelFangHunt && ft.b.Turn == 0 && !ft.room.help &&
+		incoming*3 >= player.HP*2 && !canFinish && !w.residentEscapesWildEncounter(e, ft) &&
+		w.setBattleHelp(e, true) {
+		w.recordAIProfile(p, "战斗求援", "地龙蜥与古斯特的攻势太强，已开启原生求援")
+	}
 	defend := p.owner != nil && p.tactic == "defend"
 	var plannedPetHeal *battle.Command
 	if adaptivePvE && !canFinish && !petMayFall && player.HP*2 >= player.MaxHP && incoming*2 < player.HP {

@@ -127,7 +127,7 @@ func (w *World) stepResidentEarthMission(e *entity) bool {
 			if w.saveResidentEarthRecord(e) {
 				return true
 			}
-			return w.prepareResidentEarthDish(e, recipe)
+			return w.stockResidentEarthIngredients(e) || w.prepareResidentEarthDish(e, recipe)
 		}
 		return visit(earthKuga, "向古瓜交付五道料理", "submit", earthMeal)
 	case !e.eventNow(earthHunt):
@@ -141,7 +141,7 @@ func (w *World) stepResidentEarthMission(e *entity) bool {
 		e.aiActor.goal = "精灵召唤 · 需要不可思议的贝壳"
 		return false
 	case w.countItem(e, earthFang) < 5:
-		return w.huntResidentEarthFangs(e)
+		return w.prepareResidentEarthHunt(e) || w.huntResidentEarthFangs(e)
 	case e.floor != earthBossFloor:
 		return w.visitResidentAngelNPC(e, residentAngelVisit{
 			title: "请古斯特放行", action: "gate", floor: earthIsland, file: "file:add80/sa75/angel/earth_10_6.arg",
@@ -299,12 +299,12 @@ func (w *World) travelResidentEarthMission(e *entity, target int, title string) 
 		switch target {
 		case earthInn:
 			next = 7111
-		case earthKitchen, earthWarriors, earthClinic:
+		case earthKitchen, earthWarriors, earthClinic, earthGearShop:
 			next = 7105
 		default:
 			next = 708
 		}
-	case earthClinic:
+	case earthClinic, earthGearShop:
 		next = 7105
 	case 7111, earthInn:
 		next = 7100
@@ -315,7 +315,7 @@ func (w *World) travelResidentEarthMission(e *entity, target int, title string) 
 		switch target {
 		case earthIsland, earthBossFloor:
 			next = earthIsland
-		case earthKitchen, earthWarriors, earthInn, earthClinic:
+		case earthKitchen, earthWarriors, earthInn, earthClinic, earthGearShop:
 			next = 7100
 		default:
 			next = 707

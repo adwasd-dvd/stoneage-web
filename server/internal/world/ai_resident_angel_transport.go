@@ -3,6 +3,8 @@ package world
 import (
 	"fmt"
 	"slices"
+
+	"sa/server/internal/data"
 )
 
 const (
@@ -13,12 +15,13 @@ const (
 	angelEdenTown       = 7000
 	earthInn            = 7119
 	earthClinic         = 7120
+	earthGearShop       = 7117
 )
 
 func residentAngelEdenFloor(floor int) bool {
 	switch floor {
 	case angelEdenTown, earthEdenInnShop, 700, 701, 707, 708, 60001, 60002, 60003, 60004,
-		7100, 7105, 7111, earthInn, earthClinic, earthWarriors, earthKitchen, earthIsland, earthBossFloor, 159:
+		7100, 7105, 7111, earthInn, earthClinic, earthGearShop, earthWarriors, earthKitchen, earthIsland, earthBossFloor, 159:
 		return true
 	}
 	return false
@@ -261,4 +264,82 @@ func (w *World) stepResidentAngelClinic(e *entity) bool {
 	}
 	p.angelCombat = angelOrdinaryCombat
 	return false
+}
+
+// Prepare in the city before heading back out across the long field route.
+func (w *World) prepareResidentEarthHunt(e *entity) bool {
+	switch e.floor {
+	case 7100, 7105, 7111, earthInn, earthClinic, earthGearShop, earthWarriors:
+	default:
+		return false
+	}
+	if e.inv[data.SlotArm] == nil || e.inv[data.SlotBody] == nil {
+		var shops []*entity
+		for _, n := range w.floors[earthGearShop] {
+			shops = append(shops, n)
+		}
+		if offer := w.residentEquipmentPurchase(e, shops); offer.shop != nil && fillsResidentBasicGear(e, offer.good.def) {
+			const title = "在塔耳塔补齐武器和防具"
+			e.aiActor.goal = "精灵召唤 · " + title
+			switch {
+			case e.floor != earthGearShop:
+				if w.travelResidentEarthMission(e, earthGearShop, title) {
+					return true
+				}
+			case !residentCounter(offer.shop).reached(e.x, e.y):
+				if w.walkResidentAngel(e, residentCounter(offer.shop)) {
+					return true
+				}
+			default:
+				if w.upgradeResidentEquipment(e, []*entity{offer.shop}) {
+					return true
+				}
+			}
+		}
+	}
+	if w.freeBagSlots(e) < 4 {
+		return false
+	}
+	hp, _ := w.maxHPMP(e)
+	reserve := 0
+	for _, it := range e.inv[data.EquipSlots:] {
+		if heal := residentEarthHuntMedicine(w.itemDef(it)); heal > 0 {
+			reserve += heal * it.count()
+		}
+	}
+	if reserve >= min(1600, 2*hp) {
+		return false
+	}
+	budget := w.residentDiscretionaryGold(e)
+	var best residentSupplyPurchase
+	for _, n := range w.floors[earthClinic] {
+		if n.npc == nil || n.hidden() || !ordinaryAIShop(n) ||
+			!slices.Contains(n.npc.Args, "file:add80/genout/ss_7120_13_4") {
+			continue
+		}
+		for _, good := range w.npcShopGoods(n) {
+			heal := residentEarthHuntMedicine(good.def)
+			if heal == 0 || good.price <= 0 || good.price > budget || good.fame > e.char.Fame ||
+				best.shop != nil && heal <= residentEarthHuntMedicine(best.good.def) {
+				continue
+			}
+			best = residentSupplyPurchase{n, good, 1}
+		}
+	}
+	if best.shop == nil {
+		return false
+	}
+	const title = "在塔耳塔备好出征药品"
+	if e.floor != earthClinic {
+		return w.travelResidentEarthMission(e, earthClinic, title)
+	}
+	return w.buyResidentAngelItem(e, best.shop, best.good, title)
+}
+
+func residentEarthHuntMedicine(def *data.ItemDef) int {
+	if def == nil || def.UseFunc != "ITEM_useRecovery" || def.Field == 1 || def.Field == 2 ||
+		isEarthQuestDish(def.ID) {
+		return 0
+	}
+	return argNum(def.Argument, "体", 0)
 }
