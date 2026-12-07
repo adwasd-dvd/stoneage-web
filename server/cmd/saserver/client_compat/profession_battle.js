@@ -26,9 +26,13 @@ export function professionMenu(battle, ui, FONT) {
     ui.text(x + 178, top, `${cost} 气`, color);
     if (ui.hovered(`profession-pick-${slot}`) && mp < cost) ui.bottomLine = "气力不足。";
     if (clicked && cost <= mp) {
-      battle.offButtons();
-      battle.professionPick = skill;
-      battle.selecting = true;
+      if (skill.selfTarget) {
+        submitProfession(battle, skill, battle.me);
+      } else {
+        battle.offButtons();
+        battle.professionPick = skill;
+        battle.selecting = true;
+      }
       return true;
     }
   }
@@ -41,6 +45,15 @@ export function professionMenu(battle, ui, FONT) {
     battle.professionPage++;
   }
   return true;
+}
+
+export function submitProfession(battle, skill, target) {
+  if (battle.sent) return;
+  battle.sent = true;
+  battle.offButtons();
+  battle.lastButton = "profession";
+  battle.host.send("profession", target, skill.slot ?? 0);
+  battle.afterPlayer("profession");
 }
 
 export function syncProfessionBattleMP(battle, message) {

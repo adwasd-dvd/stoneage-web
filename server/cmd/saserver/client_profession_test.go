@@ -21,7 +21,7 @@ func TestClientProfessionBattleSeams(t *testing.T) {
 	battle := httptest.NewRecorder()
 	handler.ServeHTTP(battle, httptest.NewRequest(http.MethodGet, "/dist/battle.js", nil))
 	dependency := regexp.MustCompile(`profession_battle\.js\?v=([A-Za-z0-9]+)`).FindString(battle.Body.String())
-	if battle.Code != 200 || dependency == "" || !strings.Contains(battle.Body.String(), `this.host.send("profession", a.f.slot, slot)`) ||
+	if battle.Code != 200 || dependency == "" || !strings.Contains(battle.Body.String(), `submitProfession(this, this.professionPick, a.f.slot)`) ||
 		!strings.Contains(battle.Body.String(), "syncProfessionBattleMP(this, m)") {
 		t.Fatal("the shipped battle client did not receive the skill menu and command changes")
 	}
@@ -71,6 +71,16 @@ assert.equal(f.mp, 0);
 battle.professionSkills = [];
 hit = "battle-profession";
 assert.equal(professionMenu(battle, ui, {}), false);
+const sent = [];
+battle.offButtons();
+battle.host = {send: (...args) => sent.push(args)};
+battle.afterPlayer = (kind) => sent.push(kind);
+battle.professionSkills = [{slot: 4, name: "能量聚集", mp: 10, selfTarget: true}];
+f.mp = 20;
+professionMenu(battle, ui, {});
+hit = "profession-pick-4";
+professionMenu(battle, ui, {});
+assert.deepEqual(sent, [["profession", 0, 4], "profession"]);
 `
 		if output, err := exec.Command(node, "--input-type=module", "-e", exercise, profession).CombinedOutput(); err != nil {
 			t.Fatalf("profession menu behavior failed: %v\n%s", err, output)

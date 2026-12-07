@@ -80,3 +80,41 @@ func TestProfessionBattleCommandSpendsMPAndGrows(t *testing.T) {
 		t.Fatalf("spent-to-zero MP must be sent to the casting character: %+v", turn)
 	}
 }
+
+func TestProfessionSelfBattleCommand(t *testing.T) {
+	w, db, _ := setup(t)
+	c, cl := petOwner(t, w, db, "transpose student", 80, 60)
+	id := int(c.ID)
+	target := &battle.Fighter{Slot: 10, HP: 5000, MaxHP: 5000, Tactics: "gu:1"}
+	w.Do(func() {
+		game := *w.game
+		game.ProfessionSkills = map[int]data.ProfessionSkill{21: {
+			ID: 21, Class: professionWizard, Use: 1, MP: 10, Name: "移形换位",
+		}}
+		w.game = &game
+		p := w.players[id]
+		p.char.Profession, p.char.ProfessionLevel, p.char.MP = professionWizard, 2, 60
+		p.char.ProfessionSkills = `[{"ID":21,"Proficiency":9100}]`
+		w.startBattleWith(p, []*battle.Fighter{target}, nil, nil)
+	})
+	start, ok := find[*proto.BattleStart](cl.take())
+	if !ok || len(start.ProfessionSkills) != 1 || !start.ProfessionSkills[0].SelfTarget || start.ProfessionSkills[0].Mp != 50 {
+		t.Fatalf("expected self-target skill with proficiency-adjusted MP price: %+v", start)
+	}
+	w.BattleCommand(id, string(battle.Profession), target.Slot, 0)
+	wrong, ok := find[*proto.BattleTurn](cl.take())
+	if !ok || wrong.Self == nil || wrong.Self.Mp != 60 {
+		t.Fatalf("enemy target should not spend MP: %+v", wrong)
+	}
+	w.BattleCommand(id, string(battle.Profession), start.MySlot, 0)
+	right, ok := find[*proto.BattleTurn](cl.take())
+	if !ok || right.Self == nil || right.Self.Mp != 10 {
+		t.Fatalf("self cast must spend the advertised MP: %+v", right)
+	}
+	for _, event := range right.Events {
+		if event.Stat == 37 && event.StatVal == 70 && event.Actor == start.MySlot {
+			return
+		}
+	}
+	t.Fatalf("self cast must publish its dodge bonus: %+v", right.Events)
+}

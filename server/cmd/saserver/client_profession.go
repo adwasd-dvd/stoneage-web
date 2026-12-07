@@ -7,7 +7,7 @@ var clientProfessionBattle []byte
 
 func patchProfessionBattle(battle []byte) []byte {
 	updated := replaceClientScript(battle,
-		`export class BattleScreen {`, `import { professionMenu, syncProfessionBattleMP } from "./profession_battle.js";
+		`export class BattleScreen {`, `import { professionMenu, submitProfession, syncProfessionBattleMP } from "./profession_battle.js";
 
 export class BattleScreen {
   professionSkills = [];
@@ -32,10 +32,7 @@ export class BattleScreen {
 		`      if ((this.capturing ? a.f.slot < 10 : a.f.slot === this.me) || a.dead`, `      if (this.professionPick && Math.floor(a.f.slot / 10) === Math.floor(this.me / 10)) continue;
       if ((this.capturing ? a.f.slot < 10 : a.f.slot === this.me) || a.dead`,
 		`        const kind = this.capturing ? "capture" : "attack";`, `        if (this.professionPick) {
-          const slot = this.professionPick.slot ?? 0;
-          this.sent = true; this.offButtons(); this.lastButton = "profession";
-          this.host.send("profession", a.f.slot, slot);
-          this.afterPlayer("profession");
+          submitProfession(this, this.professionPick, a.f.slot);
           return;
         }
         const kind = this.capturing ? "capture" : "attack";`)

@@ -59,3 +59,68 @@ func TestProfessionWeakAttack(t *testing.T) {
 		}
 	}
 }
+
+func TestProfessionSelfBuffsUseDefenseAndIndependentDurations(t *testing.T) {
+	b := New(rnd(7))
+	f := player(0)
+	f.Atk, f.Def, f.Quick = 80, 100, 60
+	b.Add(f)
+	b.Add(&Fighter{Slot: 10, HP: 1000, MaxHP: 1000, Tactics: "gu:1"})
+	enrage := &data.ProfessionSkill{ID: 35, MP: 20, Use: 1, Name: "激化攻击"}
+	collect := &data.ProfessionSkill{ID: 36, MP: 10, Use: 1, Name: "能量聚集"}
+
+	ev := b.Resolve(map[int]Command{0: {Kind: Profession, Target: 0, ProfessionSkill: enrage, ProfessionRank: 0}})
+	if len(ev) < 3 || ev[0].Skill != "激化攻击" || ev[1].StatVal != -10 || ev[2].StatVal != 20 {
+		t.Fatalf("enrage announcements: %+v", ev)
+	}
+	if f.professionModifiers[professionAttackMod].turns != 3 || f.Atk != 80 {
+		t.Fatal("the original three-turn buff starts in the next stats refresh")
+	}
+	ev = b.Resolve(map[int]Command{0: {Kind: Profession, Target: 0, ProfessionSkill: collect, ProfessionRank: 0}})
+	if f.Atk != 100 || f.Def != 90 {
+		t.Fatalf("activation uses baseline defense, got atk=%d def=%d", f.Atk, f.Def)
+	}
+	if len(ev) < 3 || ev[1].Stat != 40 || ev[1].StatVal != -10 || ev[2].Stat != 39 || ev[2].StatVal != 20 {
+		t.Fatalf("collect animations did not carry the reference popup values: %+v", ev)
+	}
+
+	b.Resolve(map[int]Command{0: {Kind: Guard}})
+	if f.Atk != 100 || f.Def != 120 || f.Quick != 70 {
+		t.Fatalf("collect replaces defense, inherits remaining attack, and follows source agility math: %d/%d/%d", f.Atk, f.Def, f.Quick)
+	}
+	b.Resolve(map[int]Command{0: {Kind: Guard}})
+	b.Resolve(map[int]Command{0: {Kind: Guard}})
+	if f.Atk != 80 || f.Def != 120 || f.Quick != 70 {
+		t.Fatalf("attack should expire before the newer effects: %d/%d/%d", f.Atk, f.Def, f.Quick)
+	}
+	b.Resolve(map[int]Command{0: {Kind: Guard}})
+	if f.Atk != 80 || f.Def != 100 || f.Quick != 60 {
+		t.Fatalf("all work stats should return to baseline: %d/%d/%d", f.Atk, f.Def, f.Quick)
+	}
+}
+
+func TestProfessionTransposeCostAndExistingDodge(t *testing.T) {
+	skill := &data.ProfessionSkill{ID: 21, MP: 10, Use: 1, Name: "移形换位"}
+	for proficiency, want := range map[int]int{1000: 10, 3100: 20, 6100: 30, 8100: 40, 9100: 50} {
+		got, ok := ProfessionUse(*skill, proficiency)
+		if !ok || !got.Self || got.MP != want {
+			t.Fatalf("transpose at %d: %+v, want %d MP", proficiency, got, want)
+		}
+	}
+	b := New(rnd(11))
+	f := player(0)
+	b.Add(f)
+	var ev []Event
+	f.skillDuck, f.duckP = 2, 42
+	cmd := Command{Kind: Profession, Target: 0, ProfessionSkill: skill, ProfessionRank: 10}
+	b.useProfessionSkill(f, cmd, &ev)
+	if len(ev) != 1 || ev[0].Result != MagicFail || f.skillDuck != 2 || f.duckP != 42 {
+		t.Fatalf("active dodge should be preserved: %+v", ev)
+	}
+	f.skillDuck = 0
+	ev = nil
+	b.useProfessionSkill(f, cmd, &ev)
+	if len(ev) != 2 || ev[1].Stat != 37 || ev[1].StatVal != 70 || f.skillDuck != 6 || !f.professionDuck {
+		t.Fatalf("max-rank transpose should publish its 70-percent dodge and 5 effective turns: %+v", ev)
+	}
+}

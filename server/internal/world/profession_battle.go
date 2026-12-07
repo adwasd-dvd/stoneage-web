@@ -12,8 +12,8 @@ import (
 func (w *World) professionBattleOptions(e *entity) []proto.ProfessionBattleSkill {
 	var options []proto.ProfessionBattleSkill
 	for slot, record := range professionSkillsForBattle(e) {
-		if skill, ok := w.activeProfessionSkill(e, record); ok {
-			options = append(options, proto.ProfessionBattleSkill{Slot: slot, Name: skill.Name, Mp: skill.MP})
+		if skill, use, ok := w.activeProfessionSkill(e, record); ok {
+			options = append(options, proto.ProfessionBattleSkill{Slot: slot, Name: skill.Name, Mp: use.MP, SelfTarget: use.Self})
 		}
 	}
 	return options
@@ -28,13 +28,13 @@ func professionSkillsForBattle(e *entity) []learnedProfessionSkill {
 	return learned[:min(len(learned), maxProfessionSkills)]
 }
 
-func (w *World) activeProfessionSkill(e *entity, record learnedProfessionSkill) (data.ProfessionSkill, bool) {
+func (w *World) activeProfessionSkill(e *entity, record learnedProfessionSkill) (data.ProfessionSkill, battle.ProfessionSkillUse, bool) {
 	skill, ok := w.game.ProfessionSkills[record.ID]
-	if !ok || skill.Class != e.char.Profession || skill.Use == 0 || record.Proficiency < 100 {
-		return skill, false
+	if !ok || skill.Class != e.char.Profession {
+		return skill, battle.ProfessionSkillUse{}, false
 	}
-	// Only the effects that are implemented by the battle engine appear in the menu.
-	return skill, (skill.ID == 23 || skill.ID == 51) && skill.MP > 0
+	use, ok := battle.ProfessionUse(skill, record.Proficiency)
+	return skill, use, ok
 }
 
 func (w *World) prepareProfessionCommand(e *entity, slot, target int) battle.Command {
@@ -46,21 +46,24 @@ func (w *World) prepareProfessionCommand(e *entity, slot, target int) battle.Com
 		return wait
 	}
 	record := &learned[slot]
-	skill, ok := w.activeProfessionSkill(e, *record)
+	skill, use, ok := w.activeProfessionSkill(e, *record)
 	if !ok {
 		return wait
 	}
 	f := ft.b.F[ft.slot]
-	if target < 0 || target >= battle.Slots || !ft.b.F[target].Alive() || ft.b.F[target].Side() == f.Side() {
+	if target < 0 || target >= battle.Slots || !ft.b.F[target].Alive() {
 		return wait
 	}
-	if f.MP < skill.MP {
+	if use.Self && target != f.Slot || !use.Self && ft.b.F[target].Side() == f.Side() {
+		return wait
+	}
+	if f.MP < use.MP {
 		w.sysMsg(e, "气力不足，无法使用职业技能。", colorYellow)
 		return wait
 	}
 	cmd := battle.Command{Kind: battle.Profession, Target: target,
-		ProfessionSkill: &skill, ProfessionRank: battle.ProfessionAttackRank(record.Proficiency)}
-	f.MP -= skill.MP
+		ProfessionSkill: &skill, ProfessionRank: use.Rank}
+	f.MP -= use.MP
 	c.MP = f.MP
 	w.growProfessionSkill(e, learned, slot, skill)
 	w.saveProgress(e)

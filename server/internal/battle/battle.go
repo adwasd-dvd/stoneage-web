@@ -159,11 +159,13 @@ type Fighter struct {
 	fox, foxSave            int       // 媚惑术：变成小狐狸的回合（0 没有）、原来的形象
 	imprecate               [3][2]int // 咒 / 恩 / 祝：每回合的量、剩下的次数（item.go）
 	// skill2.go 的持续效果
-	dizzy            int    // 晕眩（憾甲一击，CHAR_WORKDIZZY）：剩下的行动次数，> 0 不能行动
-	skillDuck, duckP int    // 闪避术（MYSKILLDUCK / DUCKPOWER）：剩下的回合、自动闪避的机率
-	dexTurns, dexP   int    // 束缚 / 风之吹息（MYSKILLDEX）：剩下的回合、敏捷加减（耐力的 %）
-	vary             int    // 暗月变身：变身中剩下的行动次数
-	varySave         [4]int // 变身前的 FixAtk / FixDef / FixQuick / Sprite
+	dizzy               int // 晕眩（憾甲一击，CHAR_WORKDIZZY）：剩下的行动次数，> 0 不能行动
+	skillDuck, duckP    int // 闪避术（MYSKILLDUCK / DUCKPOWER）：剩下的回合、自动闪避的机率
+	dexTurns, dexP      int // 束缚 / 风之吹息（MYSKILLDEX）：剩下的回合、敏捷加减（耐力的 %）
+	professionModifiers [3]professionModifier
+	professionDuck      bool
+	vary                int    // 暗月变身：变身中剩下的行动次数
+	varySave            [4]int // 变身前的 FixAtk / FixDef / FixQuick / Sprite
 }
 
 func (f *Fighter) Side() int { return f.Slot / SideOffset }
@@ -470,6 +472,7 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 		}
 		// 每回合把工作值恢复成基本值（技能的加减只在当回合有效）；酒醉时速度减半
 		f.Atk, f.Def, f.Quick = f.FixAtk, f.FixDef, f.FixQuick
+		f.applyProfessionModifiers()
 		if f.status[StWeaken] > 0 { // 虚弱：攻防速 ×0.8（Other_DefcharWorkInt）
 			f.Atk, f.Def, f.Quick = f.Atk*8/10, f.Def*8/10, f.Quick*8/10
 		}
@@ -590,7 +593,12 @@ func (b *Battle) statusSeq(f *Fighter, c Command, ev *[]Event) (Command, bool) {
 	// BATTLE_StatusSeq 最后：闪避术、技能加减的回合数
 	if f.skillDuck > 0 {
 		f.skillDuck--
+		if f.skillDuck == 0 && f.professionDuck {
+			f.professionDuck = false
+			f.showProfessionModifier(37, -f.duckP, ev)
+		}
 	}
+	f.tickProfessionModifiers(ev)
 	if f.dexTurns > 0 {
 		if f.dexTurns--; f.dexTurns == 0 {
 			f.dexP = 0

@@ -151,9 +151,10 @@ type BattleEvent struct {
 }
 
 type ProfessionBattleSkill struct {
-	Slot int    `json:"slot,omitempty"`
-	Name string `json:"name,omitempty"`
-	Mp   int    `json:"mp,omitempty"`
+	Slot       int    `json:"slot,omitempty"`
+	Name       string `json:"name,omitempty"`
+	Mp         int    `json:"mp,omitempty"`
+	SelfTarget bool   `json:"selfTarget,omitempty"`
 }
 
 type BattleSelfState struct {
