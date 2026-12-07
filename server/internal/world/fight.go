@@ -380,6 +380,9 @@ func (w *World) armTurnTimer(room *battleRoom, events int) {
 	}
 	turn := room.turn
 	d := w.Rules.TurnTime + time.Duration(events)*1500*time.Millisecond + 5*time.Second
+	if room.professionChargeOnly() {
+		d = min(d, time.Duration(events)*1500*time.Millisecond+time.Second)
+	}
 	room.timer = time.AfterFunc(d, func() {
 		w.Do(func() {
 			if room.turn != turn || len(room.members) == 0 {
@@ -395,6 +398,27 @@ func (w *World) armTurnTimer(room *battleRoom, events int) {
 	})
 }
 
+func (r *battleRoom) professionChargeOnly() bool {
+	charging := false
+	for _, m := range r.members {
+		ft := m.fight
+		if ft.rescuePending {
+			continue
+		}
+		f := r.b.F[ft.slot]
+		if f.Alive() {
+			if !f.ProfessionCharging() {
+				return false
+			}
+			charging = true
+		}
+		if ft.pet >= 0 && r.b.F[ft.slot+5].Alive() {
+			return false
+		}
+	}
+	return charging
+}
+
 // BattleTimeLimit 是 BATTLE_TIME_LIMIT：一场战斗开打 60 分钟后，还没下指令的玩家被请出战斗。
 const BattleTimeLimit = 60 * time.Minute
 
@@ -404,6 +428,9 @@ func (w *World) battleTimeout(room *battleRoom) {
 	for _, m := range append([]*entity(nil), room.members...) {
 		ft := m.fight
 		if ft == nil || ft.rescuePending || ft.cmd != nil {
+			continue
+		}
+		if ft.b.F[ft.slot].ProfessionCharging() {
 			continue
 		}
 		w.sysMsg(m, "时间到，结束战斗。", colorYellow)
@@ -444,6 +471,12 @@ func (w *World) BattleCommand(charID int, kind string, target, item int) {
 			return
 		}
 		if e == nil || e.fight == nil || e.fight.rescuePending || e.fight.cmd != nil || !e.fight.b.F[e.fight.slot].Alive() {
+			return
+		}
+		if e.fight.b.F[e.fight.slot].ProfessionCharging() {
+			if kind == string(battle.None) {
+				w.tryResolve(e.fight.room)
+			}
 			return
 		}
 		c := battle.Command{Kind: battle.Kind(kind), Target: target}
@@ -546,7 +579,7 @@ func (w *World) tryResolve(room *battleRoom) {
 		if ft.rescuePending {
 			continue
 		}
-		if ft.b.F[ft.slot].Alive() && ft.cmd == nil {
+		if f := ft.b.F[ft.slot]; f.Alive() && !f.ProfessionCharging() && ft.cmd == nil {
 			return
 		}
 		if pf := ft.b.F[ft.slot+5]; ft.pet >= 0 && pf.Alive() && ft.petCmd == nil {
@@ -612,7 +645,7 @@ func (w *World) resolveTurn(room *battleRoom) {
 		if !m.fight.rescuePending {
 			if f := room.b.F[m.fight.slot]; f != nil && m.char.Profession > 0 && m.char.ProfessionSkills != "" {
 				personal := *msg
-				personal.Self = &proto.BattleSelfState{Mp: f.MP}
+				personal.Self = &proto.BattleSelfState{Mp: f.MP, ProfessionCharging: f.ProfessionCharging()}
 				m.client.Send(&personal)
 			} else {
 				m.client.Send(msg)

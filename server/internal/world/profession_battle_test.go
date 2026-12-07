@@ -341,3 +341,55 @@ func TestProfessionWizardBloodRequiresSelfAndUpdatesMP(t *testing.T) {
 		t.Fatalf("zero-MP cast should restore MP to the wizard: %+v", turn)
 	}
 }
+
+func TestProfessionWizardChargeDoesNotRequireAnotherCast(t *testing.T) {
+	for _, withPet := range []bool{false, true} {
+		w, db, _ := setup(t)
+		c, cl := petOwner(t, w, db, "wizard charge", 80, 60)
+		w.Do(func() {
+			game := *w.game
+			game.ProfessionSkills = map[int]data.ProfessionSkill{
+				13: {ID: 13, Class: professionWizard, Use: 1, Name: "火龙枪"},
+			}
+			w.game = &game
+			e := w.players[int(c.ID)]
+			e.char.Profession, e.char.MP = professionWizard, 100
+			e.char.ProfessionSkills = `[{"ID":13,"Proficiency":10000}]`
+			if withPet {
+				e.pets.Pets[0] = &Pet{Level: 1, HP: 50, Vital: 800}
+				e.pets.Battle = 0
+			}
+			w.startBattleWith(e, []*battle.Fighter{{Slot: 10, HP: 2000, MaxHP: 2000, Tactics: "gu:1"}}, nil, nil)
+		})
+		cl.take()
+		w.BattleCommand(int(c.ID), "profession", 10, 0)
+		if withPet {
+			w.BattlePetCommand(int(c.ID), -1, -1)
+		}
+		turn, ok := find[*proto.BattleTurn](cl.take())
+		if !ok || turn.Self == nil || !turn.Self.ProfessionCharging || turn.Self.Mp != 20 {
+			t.Fatalf("expected the first of two turns to charge once: %+v", turn)
+		}
+		w.Do(func() {
+			e := w.players[int(c.ID)]
+			if e.fight.room.professionChargeOnly() == withPet {
+				t.Error("only a room with no other input required should auto advance")
+			}
+		})
+		w.BattleCommand(int(c.ID), "guard", -1, 0)
+		if _, ok := find[*proto.BattleTurn](cl.take()); ok {
+			t.Fatal("an unrelated command advanced a charging player")
+		}
+		w.BattleCommand(int(c.ID), "none", -1, 0)
+		if withPet {
+			if _, ok := find[*proto.BattleTurn](cl.take()); ok {
+				t.Fatal("the wizard must still wait for the pet")
+			}
+			w.BattlePetCommand(int(c.ID), -1, -1)
+		}
+		turn, ok = find[*proto.BattleTurn](cl.take())
+		if !ok || turn.Self == nil || turn.Self.ProfessionCharging || turn.Self.Mp != 20 {
+			t.Fatalf("release should not spend a second 80 MP: %+v", turn)
+		}
+	}
+}

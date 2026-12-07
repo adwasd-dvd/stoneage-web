@@ -53,6 +53,7 @@ const (
 	StWater      // 职业暴风雨附加的水附体
 	StIceArrow   // 冰箭术降敏
 	StBloodWorms // 嗜血蛊持续扣血
+	StFear       // 世界末日的攻防敏减益
 	stCount
 )
 
@@ -169,20 +170,22 @@ type Fighter struct {
 	fox, foxSave            int       // 媚惑术：变成小狐狸的回合（0 没有）、原来的形象
 	imprecate               [3][2]int // 咒 / 恩 / 祝：每回合的量、剩下的次数（item.go）
 	// skill2.go 的持续效果
-	dizzy                int // 晕眩（憾甲一击，CHAR_WORKDIZZY）：剩下的行动次数，> 0 不能行动
-	skillDuck, duckP     int // 闪避术（MYSKILLDUCK / DUCKPOWER）：剩下的回合、自动闪避的机率
-	dexTurns, dexP       int // 束缚 / 风之吹息（MYSKILLDEX）：剩下的回合、敏捷加减（耐力的 %）
-	professionModifiers  [3]professionModifier
-	professionDuck       bool
-	professionHit        int // current-turn adjustment to WORKHITRIGHT
-	professionAimTurns   int
-	professionAimAmount  int
-	professionTrapTurns  int
-	professionTrapDamage int
-	professionIceLoss    int
-	professionWormCaster *Fighter
-	vary                 int    // 暗月变身：变身中剩下的行动次数
-	varySave             [4]int // 变身前的 FixAtk / FixDef / FixQuick / Sprite
+	dizzy                 int // 晕眩（憾甲一击，CHAR_WORKDIZZY）：剩下的行动次数，> 0 不能行动
+	skillDuck, duckP      int // 闪避术（MYSKILLDUCK / DUCKPOWER）：剩下的回合、自动闪避的机率
+	dexTurns, dexP        int // 束缚 / 风之吹息（MYSKILLDEX）：剩下的回合、敏捷加减（耐力的 %）
+	professionModifiers   [3]professionModifier
+	professionDuck        bool
+	professionHit         int // current-turn adjustment to WORKHITRIGHT
+	professionAimTurns    int
+	professionAimAmount   int
+	professionTrapTurns   int
+	professionTrapDamage  int
+	professionIceLoss     int
+	professionWormCaster  *Fighter
+	professionCharge      Command
+	professionChargeTurns int
+	vary                  int    // 暗月变身：变身中剩下的行动次数
+	varySave              [4]int // 变身前的 FixAtk / FixDef / FixQuick / Sprite
 }
 
 func (f *Fighter) Side() int { return f.Slot / SideOffset }
@@ -385,6 +388,7 @@ type Battle struct {
 	OnHit                func(a, d *Fighter, dmg int)
 	OnTooth              func(a, d *Fighter)
 	OnProfessionPractice func(*Fighter, ProfessionPractice)
+	professionChargers   map[*Fighter]struct{}
 	// Recalled 是换宠物时收回的宠物（petSwap），世界层在回合结束后结算
 	Recalled []*Fighter
 }
@@ -493,6 +497,9 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 		}
 		// 每回合把工作值恢复成基本值（技能的加减只在当回合有效）；酒醉时速度减半
 		f.Atk, f.Def, f.Quick = f.FixAtk, f.FixDef, f.FixQuick
+		if f.status[StFear] > 0 {
+			f.Atk, f.Def, f.Quick = f.Atk*9/10, f.Def*9/10, f.Quick*8/10
+		}
 		f.professionHit = 0
 		if f.professionAimTurns > 0 {
 			// ITEM_equipEffect also applies this working value to the skill timer.
@@ -509,6 +516,8 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 		var c Command
 		switch {
 		case b.Turn == 1 && f.Side() == b.Surprised:
+			c = Command{Kind: None}
+		case f.ProfessionCharging():
 			c = Command{Kind: None}
 		case f.charge >= 0 || f.hidden:
 			c = Command{Kind: Attack, Target: -1} // 蓄力中 / 地底：不重新选指令（BATTLE_IsCharge）
@@ -562,8 +571,12 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 		} else {
 			a := order[i]
 			actor = a.f
-			if c, ok := b.prepareTurnAction(a, all[a.slot], &ev); ok {
-				f := a.f
+			c, ok := b.prepareTurnAction(a, all[a.slot], &ev)
+			f := a.f
+			if f.ProfessionCharging() && f.Alive() {
+				b.advanceProfessionCharge(f, &ev)
+				b.afterAct(f, &ev)
+			} else if ok {
 				b.act(f, c, &ev)
 				b.afterAct(f, &ev)
 			}
@@ -589,6 +602,12 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 }
 
 func (b *Battle) reviveKnockedOutPlayers(cmds map[int]Command, ev *[]Event) {
+	for f := range b.professionChargers {
+		if !f.Alive() || b.F[f.Slot] != f {
+			f.professionCharge, f.professionChargeTurns = Command{}, 0
+			delete(b.professionChargers, f)
+		}
+	}
 	if b.OnKnockout == nil {
 		return
 	}
@@ -963,7 +982,7 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	if dmg < 1 && o.gbreak != 1 {
 		dmg = b.randi(0, 1)
 	}
-	if d.Parry > 0 && d.canAvoidPhysicalHit() && b.randi(1, 1000) <= min(d.Parry, 700) {
+	if d.Parry > 0 && !d.ProfessionCharging() && d.canAvoidPhysicalHit() && b.randi(1, 1000) <= min(d.Parry, 700) {
 		dmg, e.Result, cont = dmg/10, Parried, true
 		if d.Player && b.OnProfessionPractice != nil {
 			b.OnProfessionPractice(d, PracticeProfessionParry)

@@ -66,6 +66,7 @@ export function submitProfession(battle, skill, target) {
 }
 
 export function syncProfessionBattleMP(battle, message) {
+  battle.professionCharging = message.self?.professionCharging ?? false;
   if (!message.self) return;
   battle.queue.push(battle.waitStep(1, () => {
     const self = battle.fighters.get(battle.me);

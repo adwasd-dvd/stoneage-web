@@ -12,8 +12,10 @@ func patchProfessionBattle(battle []byte) []byte {
 export class BattleScreen {
   professionSkills = [];
   professionPage = null;
-  professionPick = null;`,
+  professionPick = null;
+  professionCharging = false;`,
 		`    this.me = m.mySlot;`, `    this.me = m.mySlot;
+    this.professionCharging = false;
     this.professionSkills = m.watch ? [] : (m.professionSkills ?? []);`,
 		`      i = j;
     }
@@ -25,6 +27,13 @@ export class BattleScreen {
 		`const on = !(this.selecting && !this.capturing && !this.magicItem);`, `const on = !(this.selecting && !this.capturing && !this.magicItem && !this.professionPick);`,
 		`    if (this.magicItem) this.magicTarget(this.magicItem);`, `    if (professionMenu(this, ui, FONT)) return;
     if (this.magicItem) this.magicTarget(this.magicItem);`,
+		`    if (this.sent) return;
+    // 面板从右边滑入`, `    if (this.sent) return;
+    if (this.professionCharging) {
+      this.submit("none", -1);
+      return;
+    }
+    // 面板从右边滑入`,
 		`    this.selecting = false; this.capturing = false; this.itemMenu = false; this.magicMenu = false; this.magicItem = null; this.petChange = false;`, `    this.selecting = false; this.capturing = false; this.itemMenu = false; this.magicMenu = false; this.magicItem = null; this.petChange = false;
     this.professionPage = null; this.professionPick = null;`,
 		`      switch (m.magicTarget) {
@@ -32,8 +41,8 @@ export class BattleScreen {
       switch (m.magicTarget) {
         case M_MYSELF: return s === me;`,
 		`      if (a.status > 0 && !a.dead) this.animAt(STATUS_SPR[a.status], a.x, a.y - 64, now);`,
-		`      if (a.status >= 11 && a.status <= 13 && !a.dead) {
-        const name = ["水附体", "冰箭降敏", "嗜血蛊"][a.status - 11];
+		`      if (a.status >= 11 && a.status <= 14 && !a.dead) {
+        const name = ["水附体", "冰箭降敏", "嗜血蛊", "恐惧"][a.status - 11];
         this.host.ui.texts.push({ x: a.x, y: a.y - 64, text: name, color: FONT.AQUA, align: "center" });
       } else if (a.status > 0 && !a.dead) this.animAt(STATUS_SPR[a.status], a.x, a.y - 64, now);`,
 		`          if (e.petDamage > 0) this.popup(a, now, { text: String(e.petDamage), color: FONT.PURPLE, dy: 25 });

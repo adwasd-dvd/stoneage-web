@@ -251,3 +251,80 @@ func TestProfessionBloodConvertsHealthAtZeroMP(t *testing.T) {
 		t.Fatalf("at one HP blood conversion should have no effect: %+v", ev)
 	}
 }
+
+func TestProfessionChargedSpellsUseNativeReleaseTurns(t *testing.T) {
+	for _, tc := range []struct{ id, target, release int }{{13, 10, 2}, {3, 21, 3}} {
+		b := New(rnd(12))
+		f := player(0)
+		b.Add(f)
+		for i := 10; i < 14; i++ {
+			b.Add(&Fighter{Slot: i, HP: 2000, MaxHP: 2000, Atk: 100, Def: 100, Quick: 100, Tactics: "gu:1"})
+		}
+		spell := &data.ProfessionSkill{ID: tc.id, Name: "charged spell"}
+		ev := b.Resolve(map[int]Command{0: {Kind: Profession, Target: tc.target, ProfessionRank: 10, ProfessionSkill: spell}})
+		if len(ev) == 0 || !f.ProfessionCharging() {
+			t.Fatalf("skill %d is missing the initial charge", tc.id)
+		}
+		if tc.id == 13 {
+			b.F[10].HP = 0
+		}
+		for round := 2; round <= tc.release; round++ {
+			ev = b.Resolve(map[int]Command{0: {Kind: Escape}})
+			var own []Event
+			for _, e := range ev {
+				if e.Actor == f.Slot {
+					own = append(own, e)
+				}
+			}
+			if round < tc.release {
+				if len(own) != 1 || own[0].Kind != Charge || !f.ProfessionCharging() {
+					t.Fatalf("skill %d released too soon in round %d: %+v", tc.id, round, own)
+				}
+				continue
+			}
+			if len(own) == 0 || own[0].Kind != Magic || f.ProfessionCharging() || f.Escaped {
+				t.Fatalf("skill %d failed to release in round %d: %+v", tc.id, round, own)
+			}
+			if tc.id == 13 && (len(own) != 1 || own[0].Target <= 10) {
+				t.Fatalf("fire spear should retarget the fallen foe: %+v", own)
+			}
+			if tc.id == 3 {
+				if len(own) != 4 {
+					t.Fatalf("max-rank doom should target the whole opposing side: %+v", own)
+				}
+				scared := false
+				for _, e := range own {
+					if e.Result == MagicDamage {
+						scared = true
+						if e.Status != StFear || e.Damage < 539 || e.Damage > 561 {
+							t.Fatalf("max-rank doom did not deal expected damage or cause fear: %+v", e)
+						}
+					}
+				}
+				if !scared {
+					t.Fatal("test should exercise a successful doom hit")
+				}
+			}
+		}
+	}
+}
+
+func TestProfessionChargeCancelsWhenCasterIsKnockedOut(t *testing.T) {
+	b := New(rnd(18))
+	f := player(0)
+	b.Add(f)
+	b.Add(player(1))
+	b.Add(&Fighter{Slot: 10, HP: 2000, MaxHP: 2000, Tactics: "gu:1"})
+	b.Resolve(map[int]Command{0: {Kind: Profession, Target: 21, ProfessionRank: 10, ProfessionSkill: &data.ProfessionSkill{ID: 3}}})
+	f.HP = 0
+	b.OnKnockout = func(who *Fighter) (int, string) { return 40, "替身娃娃" }
+	ev := b.Resolve(nil)
+	if !f.Alive() || f.ProfessionCharging() || len(b.professionChargers) != 0 {
+		t.Fatalf("revival resumed a cancelled charge: %+v", ev)
+	}
+	for _, e := range b.Resolve(nil) {
+		if e.Actor == f.Slot && (e.Kind == Charge || e.Kind == Magic) {
+			t.Fatalf("stale magic after recovering from a knockout: %+v", e)
+		}
+	}
+}

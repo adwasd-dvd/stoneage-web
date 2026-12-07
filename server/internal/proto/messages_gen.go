@@ -159,7 +159,8 @@ type ProfessionBattleSkill struct {
 }
 
 type BattleSelfState struct {
-	Mp int `json:"mp,omitempty"`
+	Mp                 int  `json:"mp,omitempty"`
+	ProfessionCharging bool `json:"professionCharging,omitempty"`
 }
 
 type ShopItem struct {

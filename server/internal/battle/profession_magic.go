@@ -18,13 +18,17 @@ func (b *Battle) useProfessionAttackMagic(f, t *Fighter, c Command, ev *[]Event)
 
 func (b *Battle) useProfessionAreaMagic(f *Fighter, c Command, mode int, ev *[]Event) {
 	targets := b.magicTargets(c.Target, false)
-	if mode == data.MagicTargetAllOtherSide && c.ProfessionRank < len(targets) {
+	limit := c.ProfessionRank
+	if c.ProfessionSkill.ID == 3 {
+		limit = [...]int{0, 2, 2, 4, 4, 6, 6, 8, 10, 10, 10}[limit]
+	}
+	if mode == data.MagicTargetAllOtherSide && limit < len(targets) {
 		// Draw without replacement. Both sides include their lead battle slot.
-		for i := range c.ProfessionRank {
+		for i := range limit {
 			j := b.randi(i, len(targets)-1)
 			targets[i], targets[j] = targets[j], targets[i]
 		}
-		targets = targets[:c.ProfessionRank]
+		targets = targets[:limit]
 	}
 	if len(targets) > 0 {
 		b.castProfessionAttackMagic(f, targets, c, ev)
@@ -51,6 +55,12 @@ func (b *Battle) castProfessionAttackMagic(f *Fighter, targets []int, c Command,
 			effect, chance = 101686, 25
 		} else if rank >= 5 {
 			effect = 101687
+		}
+	case 3:
+		element = -1
+		power = [...]int{0, 200, 200, 250, 250, 300, 300, 350, 400, 450, 550}[rank]
+		if firstSide == 0 {
+			effect, xCol = 101639, 9
 		}
 	case 7:
 		element, training = ProfessionIce, PracticeProfessionIce
@@ -83,6 +93,12 @@ func (b *Battle) castProfessionAttackMagic(f *Fighter, targets []int, c Command,
 		if firstSide == 0 {
 			effect, xCol = 101649, 9
 		}
+	case 13:
+		element, training = ProfessionFire, PracticeProfessionFire
+		power = [...]int{0, 100, 100, 100, 200, 200, 300, 350, 400, 450, 800}[rank]
+		if firstSide == 0 {
+			effect, xCol = 101642, 9
+		}
 	}
 	practice := 0
 	if element >= 0 {
@@ -104,6 +120,13 @@ func (b *Battle) castProfessionAttackMagic(f *Fighter, targets []int, c Command,
 		damagePractice = f.ProfessionMagicPractice[ProfessionThunder]
 	}
 	damage := power * (100 + damagePractice) / 100
+	if skill.ID == 3 {
+		damage = 0
+		for _, proficiency := range f.ProfessionMagicPractice {
+			damage += power * (100 + proficiency) / 100
+		}
+		damage /= 3
+	}
 	animation := fmt.Sprintf("0|0|%d|%d|%d|%d", field(skill.Options, 2), field(skill.Options, xCol),
 		field(skill.Options, xCol+1), skill.ReadySprite)
 	recoverHP, recoverMP := 0, 0
@@ -117,8 +140,9 @@ func (b *Battle) castProfessionAttackMagic(f *Fighter, targets []int, c Command,
 			avoid = float64(t.Luck * 3)
 		}
 		areaCanMiss := skill.ID == 7 || skill.ID == 8
+		chargedCanMiss := skill.ID == 3 || skill.ID == 13
 		if t.hidden || b.randi(1, 100) <= int(avoid-float64(practice)*0.2) ||
-			areaCanMiss && b.randi(1, 100) >= 75 {
+			areaCanMiss && b.randi(1, 100) >= 75 || chargedCanMiss && b.randi(1, 100) >= 90 {
 			e.Result = Dodge
 		} else {
 			hit := damage
@@ -152,6 +176,10 @@ func (b *Battle) castProfessionAttackMagic(f *Fighter, targets []int, c Command,
 				}
 			}
 			b.applyProfessionMagicDamage(f, t, hit, &e)
+			if skill.ID == 3 && rank == 10 && t.Alive() {
+				t.status[StFear] = 4
+				e.Status = t.Status()
+			}
 		}
 		*ev = append(*ev, e)
 	}

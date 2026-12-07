@@ -33,6 +33,10 @@ func ProfessionUse(skill data.ProfessionSkill, proficiency int) (ProfessionSkill
 	case 1:
 		use.Rank = ProfessionMagicRank(proficiency)
 		use.MP = [...]int{0, 10, 10, 15, 15, 20, 20, 30, 30, 30, 35}[use.Rank]
+	case 3:
+		use.Rank = ProfessionMagicRank(proficiency)
+		use.MP = [...]int{0, 50, 50, 50, 50, 100, 100, 100, 100, 150, 150}[use.Rank]
+		use.TargetMode = data.MagicTargetAllOtherSide
 	case 6:
 		use.Rank = ProfessionMagicRank(proficiency)
 		use.MP = [...]int{0, 10, 10, 20, 20, 25, 25, 25, 30, 30, 30}[use.Rank]
@@ -56,6 +60,9 @@ func ProfessionUse(skill data.ProfessionSkill, proficiency int) (ProfessionSkill
 	case 12:
 		use.Rank = ProfessionMagicRank(proficiency)
 		use.MP = [...]int{0, 10, 10, 10, 15, 15, 15, 15, 20, 20, 20}[use.Rank]
+	case 13:
+		use.Rank = ProfessionMagicRank(proficiency)
+		use.MP = [...]int{0, 30, 30, 40, 40, 60, 60, 70, 70, 80, 80}[use.Rank]
 	case 22, 23, 24, 38, 40, 51:
 	case 35, 36, 37:
 		use.Self = true
@@ -120,6 +127,22 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 		return
 	}
 	skill := c.ProfessionSkill
+	if skill.ID == 3 || skill.ID == 13 {
+		if skill.ID == 13 && (c.Target < 0 || c.Target >= Slots || c.Target/SideOffset == f.Side()) ||
+			skill.ID == 3 && c.Target != 21-f.Side() {
+			return
+		}
+		f.professionCharge, f.professionChargeTurns = c, 1
+		if skill.ID == 3 {
+			f.professionChargeTurns = 2
+		}
+		if b.professionChargers == nil {
+			b.professionChargers = make(map[*Fighter]struct{})
+		}
+		b.professionChargers[f] = struct{}{}
+		f.showProfessionCharge(ev)
+		return
+	}
 	if skill.ID >= 7 && skill.ID <= 9 {
 		mode := data.MagicTargetAllOtherSide
 		if skill.ID == 9 {
@@ -232,6 +255,37 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 		e, _ := b.attackOnce(f, target, attackOpts{name: skill.Name}, false)
 		e.ActorMP = f.MP
 		*ev = append(*ev, e)
+	}
+}
+
+func (f *Fighter) ProfessionCharging() bool {
+	return f.Alive() && f.professionChargeTurns > 0
+}
+
+func (f *Fighter) showProfessionCharge(ev *[]Event) {
+	*ev = append(*ev, Event{Actor: f.Slot, Target: -1, Guardian: -1, Kind: Charge,
+		HP: f.HP, Status: f.Status(), Skill: f.professionCharge.ProfessionSkill.Name, ActorMP: f.MP})
+}
+
+func (b *Battle) advanceProfessionCharge(f *Fighter, ev *[]Event) {
+	f.professionChargeTurns--
+	if f.professionChargeTurns > 0 {
+		f.showProfessionCharge(ev)
+		return
+	}
+	c := f.professionCharge
+	f.professionCharge = Command{}
+	delete(b.professionChargers, f)
+	if c.ProfessionSkill.ID == 3 {
+		b.useProfessionAreaMagic(f, c, data.MagicTargetAllOtherSide, ev)
+		return
+	}
+	target := b.F[c.Target]
+	if !target.Alive() {
+		target = b.pickTarget(f, c.Target)
+	}
+	if target.Alive() && target.Side() != f.Side() {
+		b.useProfessionAttackMagic(f, target, c, ev)
 	}
 }
 
