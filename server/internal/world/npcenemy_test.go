@@ -216,6 +216,145 @@ func TestNpcEnemyDoujyou(t *testing.T) {
 	}
 }
 
+func TestDojoDoesNotChargeDeathPenalties(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		dojo, flown bool
+	}{
+		{"dojo knockout", true, false},
+		{"dojo knockback", true, true},
+		{"ordinary PvE knockout", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, db, g := setup(t)
+			n := findNPC(t, w, "NPCEnemy", "samdou001.arg")
+			c, client := besideNPC(t, w, db, "dojo loss", n)
+			id := int(c.ID)
+			species := petEnemy(t, g, 1)
+			slot := givePet(t, w, id, species, 1)
+			w.Do(func() {
+				e := w.players[id]
+				e.char.Level, e.char.Charm = 20, 70
+				e.pets.Pets[slot].VariableAI = 3000
+			})
+			w.PetState(id, slot, "battle")
+			client.take()
+			if tc.dojo {
+				w.Talk(id, n.id)
+			} else {
+				w.Do(func() {
+					e := w.players[id]
+					w.startBattleWith(e, []*battle.Fighter{enemyFighter(w, species, 1, 15)}, nil, nil)
+				})
+			}
+			client.take()
+			w.Do(func() {
+				e := w.players[id]
+				ft := e.fight
+				if ft == nil || ft.b.NoRisk != tc.dojo {
+					t.Error("战斗模式错误")
+					return
+				}
+				f, pet := ft.b.F[ft.slot], ft.b.F[ft.slot+5]
+				f.HP, pet.HP = 0, 0
+				if tc.flown {
+					f.Flown = true
+					w.afterMemberTurn(e, []battle.Event{
+						{Target: pet.Slot, Fly: 1},
+						{Target: f.Slot, Fly: 1},
+					})
+				}
+				w.endBattle(ft.room, 1)
+				charm, loyalty := 70, 3000
+				if !tc.dojo {
+					charm += battle.CHFixPlayerDead
+					loyalty += battle.AIFixPlayerDead + battle.AIFixPetDead
+				}
+				if e.char.Charm != charm || e.pets.Pets[slot].VariableAI != loyalty || e.pets.Pets[slot].HP != 1 {
+					t.Errorf("结算不符：魅力 %d、忠诚变化 %d、宠物 HP %d", e.char.Charm, e.pets.Pets[slot].VariableAI, e.pets.Pets[slot].HP)
+				}
+				if tc.flown {
+					h := w.elderPos(e)
+					if e.floor != h.Floor || e.x != h.X || e.y != h.Y || e.pets.Battle != -1 {
+						t.Error("无风险击飞仍应回记录点并收回被击飞战宠")
+					}
+				}
+			})
+			end, _ := find[*proto.BattleEnd](client.take())
+			if end == nil || end.Result != "lose" {
+				t.Fatalf("人物倒下时仍应正常判负：%+v", end)
+			}
+		})
+	}
+}
+
+func TestDojoPetEarnsExperienceWithoutKillLoyalty(t *testing.T) {
+	for _, share := range []bool{false, true} {
+		name := "individual"
+		if share {
+			name = "shared"
+		}
+		t.Run(name, func(t *testing.T) {
+			w, db, g := setup(t)
+			n := findNPC(t, w, "NPCEnemy", "samdou001.arg")
+			c, client := besideNPC(t, w, db, "dojo win", n)
+			id := int(c.ID)
+			slot := givePet(t, w, id, petEnemy(t, g, 1), 1)
+			w.Do(func() {
+				w.Rules.ShareExp = share
+				e := w.players[id]
+				e.pets.Pets[slot].Skills[0] = 1 // 原版普通攻击。
+				e.pets.Pets[slot].VariableAI = 3000
+			})
+			w.PetState(id, slot, "battle")
+			w.Talk(id, n.id)
+			client.take()
+			target := -1
+			w.Do(func() {
+				e := w.players[id]
+				ft := e.fight
+				if ft == nil || !ft.b.NoRisk {
+					t.Error("没有进入实际道场战")
+					return
+				}
+				pf := ft.b.F[ft.slot+5]
+				pf.FixAtk, pf.FixQuick = 500, 500
+				pf.Loyalty = 100
+				for i, f := range ft.b.F {
+					if f == nil || !f.Enemy() {
+						continue
+					}
+					if target < 0 {
+						target = i
+						f.HP, f.Exp = 1, 1
+						f.FixAtk, f.FixQuick = 1, 1
+					} else {
+						f.HP = 0
+					}
+				}
+			})
+			if target < 0 {
+				t.Fatal("没有原版道场对手")
+			}
+			var end *proto.BattleEnd
+			for turn := 0; turn < 10 && end == nil; turn++ {
+				w.BattleCommand(id, "guard", -1, -1)
+				w.BattlePetCommand(id, 0, target)
+				end, _ = find[*proto.BattleEnd](client.take())
+			}
+			if end == nil || end.Result != "win" || len(end.Pets) != 1 || end.Pets[0].Exp < 1 {
+				t.Fatalf("胜利仍应给战宠原生经验：%+v", end)
+			}
+			w.Do(func() {
+				pet := w.players[id].pets.Pets[slot]
+				if pet.Level != 1 || pet.VariableAI != 3000 {
+					t.Errorf("道场击倒不应额外提高忠诚：等级 %d，忠诚变化 %d", pet.Level, pet.VariableAI)
+				}
+			})
+		})
+	}
+}
+
 // 萨登（NEWNPCENEMY、B_evnow:112、onebattle:1）：没有进行中的任务 112 说 deniedmsg；
 // 有的话开打，别人这时来说 alreadymsg；打赢后按 OVER 各段的 FREE 选 WARP（等级不够 90 → 第二段 117,180,99）。
 func TestNpcEnemyNewEvent(t *testing.T) {

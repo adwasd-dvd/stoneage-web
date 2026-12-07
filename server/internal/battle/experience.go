@@ -22,7 +22,7 @@ func (b *Battle) shareDefeatedEnemyExp(combined []*Fighter) {
 				continue
 			}
 			addSharedExperience(recipient, enemy)
-			if recipient.Pet {
+			if recipient.Pet && !b.NoRisk {
 				if enemy.Level > recipient.Level {
 					recipient.AIDelta += AIFixPetGoldWin
 				} else {

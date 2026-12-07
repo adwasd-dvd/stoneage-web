@@ -117,7 +117,7 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 				pf.Escaped = true
 			}
 			e.pets.Battle = -1
-			if !ft.room.pvp && ft.pet >= 0 && e.pets.Pets[ft.pet] != nil {
+			if !ft.room.pvp && !ft.b.NoRisk && ft.pet >= 0 && e.pets.Pets[ft.pet] != nil {
 				e.pets.Pets[ft.pet].addVariableAI(battle.AIFixPetUltimate / deadDiv(e))
 			}
 			pets = true
@@ -127,7 +127,7 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 			if pf := ft.b.F[ft.slot+5]; pf != nil {
 				pf.Escaped = true
 			}
-			if !ft.room.pvp {
+			if !ft.room.pvp && !ft.b.NoRisk {
 				e.char.Charm = max(0, min(100, e.char.Charm+battle.CHFixPlayerUltimate/deadDiv(e)))
 				if ft.pet >= 0 && e.pets.Pets[ft.pet] != nil {
 					e.pets.Pets[ft.pet].addVariableAI(battle.AIFixPlayerUltimate / deadDiv(e))
@@ -169,7 +169,7 @@ func (w *World) settlePet(e *entity, ft *fight) {
 		div = 2
 	}
 	// BATTLE_AddExp：每打倒一只，敌人等级比宠物高时 +AI_FIX_PETGOLDWIN，否则 +AI_FIX_PETWIN
-	if !ft.b.ShareExp && !ft.b.DuelPointBattle {
+	if !ft.b.ShareExp && !ft.b.DuelPointBattle && !ft.b.NoRisk {
 		for _, f := range petKills(ft) {
 			if f.Level > pf.Level {
 				pf.AIDelta += battle.AIFixPetGoldWin
@@ -179,11 +179,11 @@ func (w *World) settlePet(e *entity, ft *fight) {
 		}
 	}
 	p.addVariableAI(pf.AIDelta)
-	if pf.HP <= 0 && !pf.Escaped && !ft.room.pvp { // 倒下的惩罚只有 P_vs_E
+	if pf.HP <= 0 && !pf.Escaped && !ft.room.pvp && !ft.b.NoRisk {
 		p.addVariableAI(battle.AIFixPetDead / div)
 		w.petDeathLoss(e, p)
 	}
-	if ft.b.F[ft.slot].HP <= 0 && !ft.room.pvp && !ft.b.F[ft.slot].Flown {
+	if ft.b.F[ft.slot].HP <= 0 && !ft.room.pvp && !ft.b.NoRisk && !ft.b.F[ft.slot].Flown {
 		p.addVariableAI(battle.AIFixPlayerDead / div)
 	}
 	p.HP = max(1, pf.HP)
@@ -204,7 +204,7 @@ func (w *World) settleRecalled(e *entity, ft *fight, pf *battle.Fighter) {
 	p := e.pets.Pets[ft.pet]
 	ft.recalledPetExp[ft.pet] += pf.SharedExp
 	p.addVariableAI(pf.AIDelta)
-	if pf.HP <= 0 && !pf.Escaped {
+	if pf.HP <= 0 && !pf.Escaped && !ft.b.NoRisk {
 		div := 1
 		if e.char.Level <= 10 {
 			div = 2

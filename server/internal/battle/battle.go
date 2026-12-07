@@ -338,6 +338,7 @@ type Battle struct {
 	// EndWithoutPlayers follows BATTLE_CountAlive in PvE: a pet cannot keep a defeated side in battle.
 	EndWithoutPlayers bool
 	ShareExp          bool
+	NoRisk            bool // Original dojo mode suppresses death penalties and pet kill loyalty.
 	DuelPointBattle   bool // PvE with ENEMY_DUELPOINT, using DP in place of experience
 	waitingRescuers   [Slots]*Fighter
 	// OnKnockout runs equipped revival before the action's victory check. It returns restored HP and the item name.

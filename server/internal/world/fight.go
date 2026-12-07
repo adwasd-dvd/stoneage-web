@@ -140,6 +140,7 @@ func (w *World) startBattleEncounter(e *entity, enemies []*battle.Fighter, npc *
 	b := battle.New(w.rnd)
 	b.EndWithoutPlayers = true
 	b.ShareExp = w.Rules.ShareExp
+	b.NoRisk = npc != nil && npc.npc != nil && npc.npc.Function == "NPCEnemy" && npcArgNum(npc.npc.Arg, "gym") > 0
 	b.GuardScale, b.NoEnemyGuard = w.Rules.EnemyGuardRate, w.Rules.EnemyGuardRate <= 0
 	w.battleSeq++
 	room := &battleRoom{b: b, started: w.now(), npc: npc, onEnd: onEnd, no: w.battleSeq, practiceArea: area}
@@ -743,7 +744,7 @@ func (w *World) endMember(e *entity, win int) string {
 		w.sendInventory(e)
 	}
 	w.settleRide(e, ft)
-	if p.HP <= 0 && !pvp && !p.Flown { // 被击飞的走 UltimateExtra 那一套（afterTurn），不再算普通倒下
+	if p.HP <= 0 && !pvp && !ft.b.NoRisk && !p.Flown { // 被击飞的走 UltimateExtra 那一套（afterTurn），不再算普通倒下
 		// BATTLE_NormalDeadExtra（只有 P_vs_E）：玩家倒下魅力 CH_FIX_PLAYERDEAD（10 级以下减半）
 		div := 1
 		if c.Level <= 10 {
