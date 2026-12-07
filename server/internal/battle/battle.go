@@ -164,6 +164,9 @@ type Fighter struct {
 	dexTurns, dexP      int // 束缚 / 风之吹息（MYSKILLDEX）：剩下的回合、敏捷加减（耐力的 %）
 	professionModifiers [3]professionModifier
 	professionDuck      bool
+	professionHit       int // current-turn adjustment to WORKHITRIGHT
+	professionAimTurns  int
+	professionAimAmount int
 	vary                int    // 暗月变身：变身中剩下的行动次数
 	varySave            [4]int // 变身前的 FixAtk / FixDef / FixQuick / Sprite
 }
@@ -281,6 +284,7 @@ const (
 	Dodge    Result = "dodge"
 	Miss     Result = "miss"
 	AllGuard Result = "guard" // 防御把伤害全挡掉
+	Feint    Result = "feint" // 双重攻击的第一下虚招
 	// 守 / 光 / 镜的精灵：攻击无效、伤害变成回复、伤害反射给攻击者（Damage 是被反射的伤害，ActorHP 是攻击者剩下的 HP）
 	Vanished  Result = "vanish"
 	Absorbed  Result = "absorb"
@@ -472,6 +476,7 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 		}
 		// 每回合把工作值恢复成基本值（技能的加减只在当回合有效）；酒醉时速度减半
 		f.Atk, f.Def, f.Quick = f.FixAtk, f.FixDef, f.FixQuick
+		f.professionHit = 0
 		f.applyProfessionModifiers()
 		if f.status[StWeaken] > 0 { // 虚弱：攻防速 ×0.8（Other_DefcharWorkInt）
 			f.Atk, f.Def, f.Quick = f.Atk*8/10, f.Def*8/10, f.Quick*8/10
@@ -1201,6 +1206,13 @@ func (b *Battle) duck(a, d *Fighter, mod int) bool {
 	per = math.Min(per*100, duckMaxRate*100)
 	if per <= 0 {
 		per = 1
+	}
+	if a.Player && a.professionHit != 0 {
+		// GMSV applies the hit adjustment after the dodge cap. The C RAND
+		// calculation also accepts reversed endpoints for a negative modifier.
+		hit := float64(a.professionHit)
+		lo, hi := hit*0.8, hit*1.2
+		per = max(0, per-lo-float64(int((hi-lo+1)*b.Rnd.Float64())))
 	}
 	return float64(b.Rnd.IntN(10000)+1) <= per
 }

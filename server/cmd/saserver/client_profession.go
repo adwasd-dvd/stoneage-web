@@ -35,7 +35,21 @@ export class BattleScreen {
           submitProfession(this, this.professionPick, a.f.slot);
           return;
         }
-        const kind = this.capturing ? "capture" : "attack";`)
+        const kind = this.capturing ? "capture" : "attack";`,
+		`      case "absorb":
+        // 光之精灵`, `      case "feint":
+        break;
+      case "absorb":
+        // 光之精灵`,
+		`        const name = ["回避", "攻", "防", "敏"][e.stat - 37] ?? "";`,
+		`        if (e.stat === 1) {
+          steps.push(this.waitStep(350, (now) => {
+            t.hp = e.hp;
+            this.popup(t, now, { text: String(Math.abs(e.statVal)), color: FONT.RED });
+          }));
+          break;
+        }
+        const name = ["回避", "攻", "防", "敏"][e.stat - 37] ?? "";`)
 	if updated == nil {
 		return battle
 	}

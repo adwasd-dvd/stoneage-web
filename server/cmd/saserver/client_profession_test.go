@@ -22,7 +22,8 @@ func TestClientProfessionBattleSeams(t *testing.T) {
 	handler.ServeHTTP(battle, httptest.NewRequest(http.MethodGet, "/dist/battle.js", nil))
 	dependency := regexp.MustCompile(`profession_battle\.js\?v=([A-Za-z0-9]+)`).FindString(battle.Body.String())
 	if battle.Code != 200 || dependency == "" || !strings.Contains(battle.Body.String(), `submitProfession(this, this.professionPick, a.f.slot)`) ||
-		!strings.Contains(battle.Body.String(), "syncProfessionBattleMP(this, m)") {
+		!strings.Contains(battle.Body.String(), "syncProfessionBattleMP(this, m)") ||
+		!strings.Contains(battle.Body.String(), `case "feint":`) || !strings.Contains(battle.Body.String(), "if (e.stat === 1)") {
 		t.Fatal("the shipped battle client did not receive the skill menu and command changes")
 	}
 	module := httptest.NewRecorder()

@@ -18,8 +18,8 @@ func ProfessionUse(skill data.ProfessionSkill, proficiency int) (ProfessionSkill
 	}
 	use := ProfessionSkillUse{MP: skill.MP, Rank: ProfessionAttackRank(proficiency)}
 	switch skill.ID {
-	case 22, 23, 38, 51:
-	case 35, 36:
+	case 22, 23, 24, 38, 40, 51:
+	case 35, 36, 37:
 		use.Self = true
 	case 21:
 		use.Self = true
@@ -61,7 +61,7 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 		return
 	}
 	skill := c.ProfessionSkill
-	if skill.ID == 21 || skill.ID == 35 || skill.ID == 36 {
+	if skill.ID == 21 || skill.ID == 35 || skill.ID == 36 || skill.ID == 37 {
 		if target == f {
 			b.useProfessionAssist(f, c, ev)
 		}
@@ -93,6 +93,14 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 		if e.Combo {
 			b.attackSeq(f, c.Target, attackOpts{}, ev)
 		}
+	case 24: // PROFESSION_CHAIN_ATK_2
+		target.Absorb = max(0, target.Absorb-1)
+		target.Vanish = max(0, target.Vanish-1)
+		*ev = append(*ev, Event{Actor: f.Slot, Kind: Attack, Target: target.Slot, Guardian: -1,
+			Result: Feint, Combo: true, Skill: skill.Name, HP: target.HP, RideHP: target.rideHP(),
+			Status: target.Status(), ActorHP: f.HP, ActorMP: f.MP})
+		f.Atk = f.FixAtk * (100 + c.ProfessionRank*2) / 100
+		b.attackSeq(f, c.Target, attackOpts{}, ev)
 	case 38: // PROFESSION_SHIELD_ATTACK
 		if c.ProfessionRank != 10 {
 			f.Atk /= 2
@@ -107,6 +115,20 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 				target.dizzy = max(1, magicNum(skill.Options, "回%", 1))
 			}
 		}
+	case 40: // PROFESSION_DEAD_ATTACK
+		if f.HP <= 10 {
+			*ev = append(*ev, Event{Actor: f.Slot, Kind: Magic, Target: f.Slot, Guardian: -1,
+				Result: MagicFail, Skill: skill.Name, HP: f.HP, Status: f.Status(), ActorMP: f.MP})
+			return
+		}
+		before := f.HP
+		f.HP = before * (10 + 2*c.ProfessionRank) / 100
+		f.professionAimTurns, f.professionAimAmount = 1, 80+2*c.ProfessionRank
+		f.professionHit += f.professionAimAmount
+		f.showProfessionModifier(1, f.HP-before, ev)
+		e, _ := b.attackOnce(f, target, attackOpts{name: skill.Name}, false)
+		e.ActorMP = f.MP
+		*ev = append(*ev, e)
 	case 51: // PROFESSION_ATTACK_WEAK
 		if target.Pet || target.Enemy() {
 			f.Atk = f.Atk * (110 + c.ProfessionRank*2) / 100
@@ -141,6 +163,11 @@ func (b *Battle) useProfessionAssist(f *Fighter, c Command, ev *[]Event) {
 		return
 	}
 	*ev = append(*ev, e)
+	if skill.ID == 37 {
+		// GMSV sets the removal amount and timer, but leaves WORKHITRIGHT alone here.
+		f.professionAimTurns, f.professionAimAmount = 2, 100
+		return
+	}
 	if skill.ID == 21 {
 		avoid := [...]int{0, 10, 10, 25, 25, 30, 45, 45, 50, 60, 70}[rank]
 		turns := 3
@@ -189,6 +216,12 @@ func (f *Fighter) applyProfessionModifiers() {
 }
 
 func (f *Fighter) tickProfessionModifiers(ev *[]Event) {
+	if f.professionAimTurns > 0 {
+		f.professionAimTurns--
+		if f.professionAimTurns == 0 {
+			f.professionHit -= f.professionAimAmount
+		}
+	}
 	for i, mod := range f.professionModifiers {
 		if mod.turns > 0 {
 			f.professionModifiers[i].turns--

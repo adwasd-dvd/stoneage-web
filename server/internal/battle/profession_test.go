@@ -6,6 +6,69 @@ import (
 	"sa/server/internal/data"
 )
 
+func TestProfessionDoubleAttackUsesFeintBeforeStrike(t *testing.T) {
+	for _, tc := range []struct {
+		absorb, vanish, reflect int
+		want                    Result
+	}{
+		{1, 1, 0, Normal},
+		{1, 1, 1, Reflected},
+		{2, 1, 0, Absorbed},
+		{1, 2, 0, Vanished},
+	} {
+		b := New(rnd(12))
+		f := player(0)
+		f.Atk = 200
+		target := &Fighter{Slot: 10, HP: 1000, MaxHP: 1000, Absorb: tc.absorb, Vanish: tc.vanish, Reflect: tc.reflect}
+		b.Add(f)
+		b.Add(target)
+		target.dizzy = 1
+		var ev []Event
+		b.useProfessionSkill(f, Command{Kind: Profession, Target: 10, ProfessionRank: 10,
+			ProfessionSkill: &data.ProfessionSkill{ID: 24, Name: "双重攻击"}}, &ev)
+		if len(ev) != 2 || ev[0].Result != Feint || !ev[0].Combo || ev[0].Damage != 0 ||
+			ev[0].HP != 1000 || ev[1].Result != tc.want || f.Atk != 240 {
+			t.Fatalf("invalid feint/strike for barriers %+v: attack=%d events=%+v", tc, f.Atk, ev)
+		}
+	}
+}
+
+func TestProfessionFocusAndDesperateAttack(t *testing.T) {
+	b := New(rnd(7))
+	f := player(0)
+	f.HP, f.MaxHP = 200, 200
+	b.Add(f)
+	target := &Fighter{Slot: 10, HP: 1000, MaxHP: 1000}
+	b.Add(target)
+	focus := &data.ProfessionSkill{ID: 37, Name: "专注战斗"}
+	desperate := &data.ProfessionSkill{ID: 40, Name: "濒死攻击"}
+	var ev []Event
+	b.useProfessionSkill(f, Command{Kind: Profession, Target: 0, ProfessionSkill: focus}, &ev)
+	if f.professionHit != 0 || f.professionAimTurns != 2 || len(ev) != 1 || ev[0].Result != MagicHit {
+		t.Fatalf("focus did not preserve the original timer-only cast: %+v", ev)
+	}
+	f.tickProfessionModifiers(&ev)
+	if f.professionHit != 0 {
+		t.Fatal("focus expired one action too early")
+	}
+	f.tickProfessionModifiers(&ev)
+	if f.professionHit != -100 {
+		t.Fatal("focus must apply the original removal adjustment")
+	}
+	f.professionHit = 0 // the next round's base rebuild
+	ev = nil
+	b.useProfessionSkill(f, Command{Kind: Profession, Target: 10, ProfessionRank: 10, ProfessionSkill: desperate}, &ev)
+	if len(ev) != 2 || ev[0].Stat != 1 || ev[0].StatVal != -140 || ev[1].ActorHP != 60 ||
+		f.HP != 60 || f.professionHit != 100 || f.professionAimTurns != 1 {
+		t.Fatalf("desperate strike failed to pay HP and increase hit: hp=%d hit=%d events=%+v", f.HP, f.professionHit, ev)
+	}
+	f.HP, ev = 10, nil
+	b.useProfessionSkill(f, Command{Kind: Profession, Target: 10, ProfessionRank: 10, ProfessionSkill: desperate}, &ev)
+	if len(ev) != 1 || ev[0].Result != MagicFail || f.HP != 10 {
+		t.Fatalf("desperate strike at 10 HP should fail: %+v", ev)
+	}
+}
+
 func TestProfessionBurstUsesCurrentAttack(t *testing.T) {
 	for seed := uint64(1); seed <= 25; seed++ {
 		b, control := New(rnd(seed)), New(rnd(seed))
