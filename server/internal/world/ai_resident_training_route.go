@@ -252,15 +252,27 @@ func (w *World) residentTrainingFallbackLanding(e *entity, stop trainingTranspor
 func (w *World) stepResidentGateTransport(e *entity, npc *entity) bool {
 	r := e.aiActor.resident
 	t := &r.training
-	stop, ok := w.residentTrainingFallbackLanding(e, t.gateTransport)
+	var stop trainingTransportStop
+	var ok bool
+	if t.abuTrial != nil {
+		stop, ok = w.residentAbuTrialLanding(e, t.gateTransport)
+	} else {
+		stop, ok = w.residentTrainingFallbackLanding(e, t.gateTransport)
+	}
 	if npc == nil || !w.residentTrainingTransportReady(e) || !ok || !w.stepResidentTrainingTransport(e, npc, stop) {
 		t.gateTransport = trainingTransportStop{}
+		t.abuTrial = nil
 		return false
 	}
 	if e.floor == stop.floor {
 		t.gateTransport = trainingTransportStop{}
 		t.gateLayover = false
-		t.replacementFloor, t.replacement = e.floor, aiWaypoint{x: stop.x, y: stop.y}
+		if t.abuTrial != nil {
+			t.abuTrial.anchor = aiWaypoint{x: stop.x, y: stop.y}
+			w.recordAIProfile(e.aiActor, "阿布六楼短试练", "常规路线已复查，开始最多三场原生遇敌")
+		} else {
+			t.replacementFloor, t.replacement = e.floor, aiWaypoint{x: stop.x, y: stop.y}
+		}
 		r.stall = residentStall{}
 	}
 	return true
@@ -622,6 +634,7 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 		e.floor != fishingOutskirts && e.floor != c.villageFloor {
 		t.gateLayover = false
 		t.gateTransport = trainingTransportStop{}
+		t.abuTrial = nil
 		return false
 	}
 	door := c.returnVillage[r.doorOffset]
@@ -640,6 +653,8 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 	warp, ok := w.game.WarpAt(fishingOutskirts, door.x, door.y)
 	if !ok || warp.ToFloor != e.floor {
 		t.gateLayover = false
+		t.gateTransport = trainingTransportStop{}
+		t.abuTrial = nil
 		return false
 	}
 	if t.gateTransport.floor != 0 && w.stepResidentGateTransport(e, w.fishingTrainingTransport()) {
@@ -715,6 +730,9 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 	}
 	if w.residentSocialStep(e) {
 		r.stall = residentStall{}
+		return true
+	}
+	if checkedAvailable && w.startResidentAbuTrial(e) {
 		return true
 	}
 	if len(checks) > 0 && w.Rules.EncounterRate > 0 {
