@@ -556,15 +556,26 @@ func (w *World) expireResidentTrainingTeam(e *entity, now time.Time) {
 	if !r.returning && now.Before(r.residentTeamUntil) {
 		return
 	}
-	if !r.returning && now.Before(r.residentTeamTravelUntil) && now.Sub(r.lastMoved) <= 30*time.Second &&
+	if !r.returning && now.Sub(r.lastMoved) <= 30*time.Second &&
 		(r.trainingRoute != nil || r.nativeRouteID != "") {
-		r.residentTeamUntil = now.Add(5 * time.Minute)
-		if r.residentTeamTravelUntil.Before(r.residentTeamUntil) {
-			r.residentTeamUntil = r.residentTeamTravelUntil
+		_, originalTeam := residentSupportTrainingMembers(e)
+		advanced := originalTeam && r.supportRoute != "" && r.supportRoute == r.nativeRouteID &&
+			r.nativeRouteStep > r.supportTravelStep
+		if advanced {
+			r.supportTravelStep = r.nativeRouteStep
+			if !now.Before(r.residentTeamTravelUntil) {
+				r.residentTeamTravelUntil = now.Add(5 * time.Minute)
+			}
 		}
-		w.recordAIProfile(e.aiActor, "队伍续期", "仍在原生练级路线赶路，一起走到下一个路标")
-		w.saveAIActor(e)
-		return
+		if now.Before(r.residentTeamTravelUntil) {
+			r.residentTeamUntil = now.Add(5 * time.Minute)
+			if r.residentTeamTravelUntil.Before(r.residentTeamUntil) {
+				r.residentTeamUntil = r.residentTeamTravelUntil
+			}
+			w.recordAIProfile(e.aiActor, "队伍续期", "仍在原生练级路线赶路，一起走到下一个路标")
+			w.saveAIActor(e)
+			return
+		}
 	}
 	w.leaveParty(e, true)
 	r.supportPeers, r.supportRoute = [2]*entity{}, ""

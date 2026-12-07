@@ -203,6 +203,7 @@ func (w *World) stepResidentSupportAssembly(e *entity) bool {
 	if assembly.joined == len(assembly.peers) {
 		r.supportAssembly = nil
 		r.supportPeers, r.supportRoute = assembly.peers, routeID
+		r.supportTravelStep = samugirNamidaApproachIndex - 1
 		r.supportPracticeArea = nil
 		r.training.gateLayover = false
 		w.recordAIProfile(e.aiActor, "组队", "两名队友已到齐，按合计战力前往练级")

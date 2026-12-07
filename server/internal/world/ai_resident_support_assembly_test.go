@@ -9,6 +9,53 @@ import (
 	"sa/server/internal/data"
 )
 
+func TestResidentTrainingTeamExtendsLongTripOnlyAfterRouteProgress(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 3); err != nil {
+			t.Error(err)
+			return
+		}
+		roster := w.aiActors.profiles[aiCompanionProfiles:]
+		leader := w.placeAIActor(roster[0], 200, 209, 949)
+		first := w.placeAIActor(roster[1], 200, 209, 948)
+		second := w.placeAIActor(roster[2], 200, 208, 948)
+		w.attachCompanion(leader, first.aiActor)
+		w.attachCompanion(leader, second.aiActor)
+
+		r := leader.aiActor.resident
+		r.supportPeers = [2]*entity{first, second}
+		r.supportRoute, r.nativeRouteID = "jaruga-namida-training", "jaruga-namida-training"
+		now := w.now()
+		r.residentTeamUntil = now
+		originalLimit := now.Add(5 * time.Minute)
+		r.residentTeamTravelUntil = originalLimit
+		r.nativeRouteStep, r.lastMoved = 20, now
+		w.expireResidentTrainingTeam(leader, now)
+		if r.supportTravelStep != 20 || !r.residentTeamUntil.Equal(originalLimit) {
+			t.Error("the regular renewal should remember the current route step")
+			return
+		}
+
+		r.nativeRouteStep, r.lastMoved = 25, originalLimit
+		w.expireResidentTrainingTeam(leader, originalLimit)
+		extendedLimit := originalLimit.Add(5 * time.Minute)
+		if _, ok := residentSupportTrainingMembers(leader); !ok || !r.residentTeamUntil.Equal(extendedLimit) {
+			t.Error("an advancing original team should get time to finish the long route")
+			return
+		}
+
+		r.nativeRouteStep, r.lastMoved = 24, extendedLimit
+		w.expireResidentTrainingTeam(leader, extendedLimit)
+		if leader.party != nil || first.party != nil || second.party != nil {
+			t.Error("movement on an earlier route step should not renew the party again")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("the team renewal test panicked")
+	}
+}
+
 func TestResidentTrainingTeamRecoversAnInjuredHelperAfterDannaGate(t *testing.T) {
 	w, _, game := trainingCampaignTestWorld(t)
 	w.Do(func() {
