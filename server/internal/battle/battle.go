@@ -51,6 +51,8 @@ const (
 	StBarrier    // 魔障（WORKBARRIER）：不能行动、不能守护
 	StNocast     // 沉默（WORKNOCAST）：不能吟唱咒术
 	StWater      // 职业暴风雨附加的水附体
+	StIceArrow   // 冰箭术降敏
+	StBloodWorms // 嗜血蛊持续扣血
 	stCount
 )
 
@@ -177,6 +179,8 @@ type Fighter struct {
 	professionAimAmount  int
 	professionTrapTurns  int
 	professionTrapDamage int
+	professionIceLoss    int
+	professionWormCaster *Fighter
 	vary                 int    // 暗月变身：变身中剩下的行动次数
 	varySave             [4]int // 变身前的 FixAtk / FixDef / FixQuick / Sprite
 }
@@ -643,6 +647,14 @@ func (b *Battle) statusSeq(f *Fighter, c Command, ev *[]Event) (Command, bool) {
 			continue
 		}
 		switch i {
+		case StIceArrow:
+			f.Quick -= f.FixQuick - f.FixQuick*(100-f.professionIceLoss)/100
+			f.showProfessionModifier(40, -f.professionIceLoss, ev)
+		case StBloodWorms:
+			b.tickProfessionWorms(f, ev)
+			if !f.Alive() {
+				return c, false
+			}
 		case StPoison, StDeepPoison:
 			// Compute_Down：(四项基本状态和 / 100 − 20) / 4，至少 1，最多扣到剩 1；骑着宠物时骑宠按自己的状态另外扣（也扣不死）
 			down := poisonDown(f.Base, f.HP)

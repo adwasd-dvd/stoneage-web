@@ -163,3 +163,91 @@ func TestProfessionStormWaterAndThunderInteraction(t *testing.T) {
 		t.Fatalf("missing outcomes for storm and thunder: wet %d amplified %d", wet, amplified)
 	}
 }
+
+func TestProfessionIceArrowSlowsForNativeDuration(t *testing.T) {
+	for seed := uint64(1); seed <= 60; seed++ {
+		b := New(rnd(seed))
+		f := player(0)
+		d := &Fighter{Slot: 10, HP: 1000, MaxHP: 1000, Quick: 160, Tactics: "gu:1"}
+		b.Add(f)
+		b.Add(d)
+		cmd := Command{Kind: Profession, Target: 10, ProfessionRank: 10,
+			ProfessionSkill: &data.ProfessionSkill{ID: 12, Name: "冰箭术", AttackSprite: 101648}}
+		var ev []Event
+		b.useProfessionSkill(f, cmd, &ev)
+		if len(ev) != 1 || ev[0].Damage < 245 || ev[0].Damage > 255 {
+			t.Fatalf("ice arrow should hit within the rank-ten range: %+v", ev)
+		}
+		if d.status[StIceArrow] == 0 {
+			continue
+		}
+		if ev[0].Status != StIceArrow || d.status[StIceArrow] != 4 || d.Quick != 160 {
+			t.Fatalf("ice arrow should apply the slow just before following actions: %+v", ev)
+		}
+		for range 3 {
+			b.Resolve(nil)
+			if d.Quick != 120 || !d.canMove() {
+				t.Fatalf("ice arrow should reduce agility by one quarter without blocking actions: %d", d.Quick)
+			}
+		}
+		b.Resolve(nil)
+		if d.Quick != 160 || d.Status() != StNone {
+			t.Fatal("ice arrow did not expire")
+		}
+		return
+	}
+	t.Fatal("no tested seed triggered the ice arrow status")
+}
+
+func TestProfessionBloodWormsTransfersImmediateAndPeriodicHealth(t *testing.T) {
+	b := New(rnd(1))
+	f := player(0)
+	f.HP, f.MaxHP = 100, 300
+	d := &Fighter{Slot: 10, HP: 500, MaxHP: 500, Ride: &Mount{HP: 500, MaxHP: 500}}
+	b.Add(f)
+	b.Add(d)
+	var ev []Event
+	b.useProfessionSkill(f, Command{Kind: Profession, Target: 10, ProfessionRank: 10,
+		ProfessionSkill: &data.ProfessionSkill{ID: 10, Name: "嗜血蛊"}}, &ev)
+	if len(ev) != 2 || ev[0].Status != StBloodWorms || ev[1].Kind != Regen ||
+		ev[1].Damage != (ev[0].Damage+ev[0].PetDamage)/5 || d.status[StBloodWorms] != 6 {
+		t.Fatalf("expected immediate blood transfer and five ticks: %+v", ev)
+	}
+	for range 4 {
+		ev = nil
+		if _, ok := b.statusSeq(d, Command{Kind: Guard}, &ev); !ok ||
+			len(ev) != 2 || ev[0].Damage != 20 || ev[0].PetDamage != 20 || ev[1].Damage != 2 {
+			t.Fatalf("periodic rank bug should still split 40 damage and heal 2: %+v", ev)
+		}
+	}
+	d.HP, d.Ride.HP = 20, 20
+	ev = nil
+	if _, ok := b.statusSeq(d, Command{Kind: Guard}, &ev); ok || len(ev) != 2 ||
+		!ev[0].Dead || !ev[0].Fall || d.KilledBy != f.Slot || ev[1].Damage != 2 {
+		t.Fatalf("lethal blood worms must stop the action and record the kill: %+v", ev)
+	}
+}
+
+func TestProfessionBloodConvertsHealthAtZeroMP(t *testing.T) {
+	cmd := Command{Kind: Profession, Target: 0, ProfessionRank: 10,
+		ProfessionSkill: &data.ProfessionSkill{ID: 11, Use: 1, Name: "嗜血成性"}}
+	use, ok := ProfessionUse(*cmd.ProfessionSkill, 10000)
+	if !ok || !use.Self || use.MP != 0 {
+		t.Fatalf("blood conversion must be available at zero MP: %+v", use)
+	}
+	b := New(rnd(7))
+	f := player(0)
+	f.HP, f.MaxHP, f.MP, f.MaxMP, f.Luck = 200, 200, 0, 40, 0
+	b.Add(f)
+	var ev []Event
+	b.useProfessionSkill(f, cmd, &ev)
+	if len(ev) != 2 || ev[0].Damage < 117 || ev[0].Damage > 122 || ev[0].ActorHP != f.HP ||
+		f.MP != 40 || ev[1].Kind != Regen || ev[1].MPDamage != 40 {
+		t.Fatalf("expected life cost and capped MP restoration: %+v, HP %d MP %d", ev, f.HP, f.MP)
+	}
+	f.HP, f.MP, ev = 1, 0, nil
+	b.useProfessionSkill(f, cmd, &ev)
+	if len(ev) != 1 || ev[0].Damage != 0 || f.HP != 1 || f.MP != 0 {
+		t.Fatalf("at one HP blood conversion should have no effect: %+v", ev)
+	}
+}

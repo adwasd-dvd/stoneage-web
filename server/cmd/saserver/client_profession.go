@@ -32,9 +32,20 @@ export class BattleScreen {
       switch (m.magicTarget) {
         case M_MYSELF: return s === me;`,
 		`      if (a.status > 0 && !a.dead) this.animAt(STATUS_SPR[a.status], a.x, a.y - 64, now);`,
-		`      if (a.status === 11 && !a.dead) {
-        this.host.ui.texts.push({ x: a.x, y: a.y - 64, text: "水附体", color: FONT.AQUA, align: "center" });
+		`      if (a.status >= 11 && a.status <= 13 && !a.dead) {
+        const name = ["水附体", "冰箭降敏", "嗜血蛊"][a.status - 11];
+        this.host.ui.texts.push({ x: a.x, y: a.y - 64, text: name, color: FONT.AQUA, align: "center" });
       } else if (a.status > 0 && !a.dead) this.animAt(STATUS_SPR[a.status], a.x, a.y - 64, now);`,
+		`          if (e.petDamage > 0) this.popup(a, now, { text: String(e.petDamage), color: FONT.PURPLE, dy: 25 });
+          a.play(ANIM.DAMAGE, now);`,
+		`          if (e.petDamage > 0) this.popup(a, now, { text: String(e.petDamage), color: FONT.PURPLE, dy: 25 });
+          if (e.fall) a.f.sprite = a.f.fallSprite;
+          if (e.dead) {
+            a.dead = true; a.status = 0;
+            this.die(a, now);
+          } else {
+            a.play(ANIM.DAMAGE, now);
+          }`,
 		`      case "absorb":
         // 光之精灵`, `      case "feint":
         break;

@@ -311,3 +311,33 @@ func TestProfessionWizardAreaRejectsWrongGroupBeforeCharging(t *testing.T) {
 		t.Fatalf("H5 did not receive enemy-side and enemy-row options: %+v", start)
 	}
 }
+
+func TestProfessionWizardBloodRequiresSelfAndUpdatesMP(t *testing.T) {
+	w, db, _ := setup(t)
+	c, cl := petOwner(t, w, db, "wizard blood", 80, 60)
+	w.Do(func() {
+		game := *w.game
+		game.ProfessionSkills = map[int]data.ProfessionSkill{
+			11: {ID: 11, Class: professionWizard, Use: 1, Name: "嗜血成性"},
+		}
+		w.game = &game
+		e := w.players[int(c.ID)]
+		e.char.Profession, e.char.MP = professionWizard, 0
+		e.char.ProfessionSkills = `[{"ID":11,"Proficiency":10000}]`
+		w.startBattleWith(e, []*battle.Fighter{{Slot: 10, HP: 1000, MaxHP: 1000, Tactics: "gu:1"}}, nil, nil)
+		f := e.fight.b.F[e.fight.slot]
+		f.HP, f.MaxHP, f.Luck = 100, 100, 0
+		if cmd := w.prepareProfessionCommand(e, 0, 10); cmd.Kind != battle.None {
+			t.Errorf("blood conversion should reject targeting an enemy: %+v", cmd)
+		}
+	})
+	start, ok := find[*proto.BattleStart](cl.take())
+	if !ok || len(start.ProfessionSkills) != 1 || !start.ProfessionSkills[0].SelfTarget || start.ProfessionSkills[0].Mp != 0 {
+		t.Fatalf("missing free self-cast option: %+v", start)
+	}
+	w.BattleCommand(int(c.ID), "profession", start.MySlot, 0)
+	turn, ok := find[*proto.BattleTurn](cl.take())
+	if !ok || turn.Self == nil || turn.Self.Mp < 34 || turn.Self.Mp > 36 {
+		t.Fatalf("zero-MP cast should restore MP to the wizard: %+v", turn)
+	}
+}

@@ -63,15 +63,38 @@ func (b *Battle) castProfessionAttackMagic(f *Fighter, targets []int, c Command,
 	case 9:
 		element, training = ProfessionFire, PracticeProfessionFire
 		power = [...]int{0, 160, 160, 180, 180, 220, 220, 260, 280, 320, 360}[rank]
+	case 10:
+		element, power = -1, rank*10+20
+		if firstSide == 0 {
+			effect, xCol = 101623, 9
+		}
+	case 11:
+		element, power, xCol = -1, 0, 9
+		if f.HP > 1 {
+			power = f.HP * (rank*5 + 10) / 100
+		}
+		effect = [...]int{0, 101692, 101692, 101691, 101691, 101691, 101691, 101690, 101690, 101690, 101689}[rank]
+	case 12:
+		element, training = ProfessionIce, PracticeProfessionIce
+		power = rank*10 + 130
+		if rank == 10 {
+			power = 250
+		}
+		if firstSide == 0 {
+			effect, xCol = 101649, 9
+		}
 	}
-	if f.Player && b.OnProfessionPractice != nil {
-		b.OnProfessionPractice(f, training)
+	practice := 0
+	if element >= 0 {
+		practice = f.ProfessionMagicPractice[element]
+		if f.Player && b.OnProfessionPractice != nil {
+			b.OnProfessionPractice(f, training)
+		}
 	}
 	if b.randi(1, 100) <= chance {
 		power = power * 3 / 2
 	}
 	power = power * b.randi(98, 102) / 100
-	practice := f.ProfessionMagicPractice[element]
 	damagePractice := practice
 	// The reference uses different element orders for dodge and damage.
 	switch element {
@@ -83,6 +106,7 @@ func (b *Battle) castProfessionAttackMagic(f *Fighter, targets []int, c Command,
 	damage := power * (100 + damagePractice) / 100
 	animation := fmt.Sprintf("0|0|%d|%d|%d|%d", field(skill.Options, 2), field(skill.Options, xCol),
 		field(skill.Options, xCol+1), skill.ReadySprite)
+	recoverHP, recoverMP := 0, 0
 	for i, slot := range targets {
 		t := b.F[slot]
 		e := Event{Actor: f.Slot, Kind: Magic, Target: t.Slot, Guardian: -1,
@@ -104,10 +128,34 @@ func (b *Battle) castProfessionAttackMagic(f *Fighter, targets []int, c Command,
 			if skill.ID == 7 && b.randi(1, 100) < 30 && t.Status() == StNone && t.dizzy == 0 {
 				t.status[StWater] = [...]int{0, 1, 1, 1, 2, 3, 3, 4, 4, 5, 5}[rank]
 			}
+			switch skill.ID {
+			case 10:
+				if t.Status() == StNone && t.dizzy == 0 {
+					t.status[StBloodWorms] = [...]int{0, 3, 3, 3, 3, 4, 4, 4, 5, 5, 6}[rank]
+					t.professionWormCaster = f
+				}
+				rate := (rank/4)*5 + 5
+				if rank == 10 {
+					rate = 20
+				}
+				recoverHP += hit * rate / 100
+			case 11:
+				rate := [...]int{0, 40, 40, 45, 45, 50, 50, 55, 55, 55, 60}[rank]
+				recoverMP += hit * rate / 100
+			case 12:
+				if t.Status() == StNone && t.dizzy == 0 {
+					chance := [...]int{0, 10, 15, 15, 15, 20, 20, 20, 25, 25, 25}[rank]
+					if b.randi(0, 100) <= chance {
+						t.professionIceLoss = [...]int{0, 10, 10, 10, 10, 20, 20, 20, 25, 25, 25}[rank]
+						t.status[StIceArrow] = [...]int{0, 2, 2, 2, 2, 2, 3, 3, 3, 3, 4}[rank]
+					}
+				}
+			}
 			b.applyProfessionMagicDamage(f, t, hit, &e)
 		}
 		*ev = append(*ev, e)
 	}
+	b.restoreProfessionBlood(f, recoverHP, recoverMP, ev)
 }
 
 func (b *Battle) applyProfessionMagicDamage(f, t *Fighter, damage int, e *Event) {
@@ -129,5 +177,41 @@ func (b *Battle) applyProfessionMagicDamage(f, t *Fighter, damage int, e *Event)
 		e.Dead = true
 		t.KilledBy, t.KilledRide = f.Slot, f.riding()
 	}
-	e.Damage, e.HP, e.Status, e.RideHP = damage, t.HP, t.Status(), t.rideHP()
+	e.Damage, e.HP, e.Status, e.RideHP, e.ActorHP = damage, t.HP, t.Status(), t.rideHP(), f.HP
+}
+
+func (b *Battle) restoreProfessionBlood(f *Fighter, hp, mp int, ev *[]Event) {
+	hp, mp = max(0, min(hp, f.MaxHP-f.HP)), max(0, min(mp, f.MaxMP-f.MP))
+	if hp == 0 && mp == 0 || !f.Alive() {
+		return
+	}
+	f.HP += hp
+	f.MP += mp
+	*ev = append(*ev, Event{Actor: f.Slot, Kind: Regen, Target: -1, Guardian: -1,
+		Damage: hp, MPDamage: mp, HP: f.HP, Status: f.Status(), ActorMP: f.MP})
+}
+
+func (b *Battle) tickProfessionWorms(f *Fighter, ev *[]Event) {
+	// The reference stores a 1–10 magic rank, then converts it a second time
+	// when ticking. The second conversion always yields rank one.
+	damage, petDamage := 40, 0
+	fall := false
+	if f.riding() {
+		damage, petDamage = 20, 20
+		f.Ride.HP = max(0, f.Ride.HP-petDamage)
+		fall = f.Ride.HP == 0
+		f.Ride.Fell = fall
+	}
+	f.HP = max(0, f.HP-damage)
+	caster := f.professionWormCaster
+	validCaster := caster.Alive() && b.F[caster.Slot] == caster
+	if f.HP == 0 && validCaster {
+		f.KilledBy, f.KilledRide = caster.Slot, caster.riding()
+	}
+	*ev = append(*ev, Event{Actor: f.Slot, Kind: Poison, Target: -1, Guardian: -1,
+		Skill: "嗜血蛊", Damage: damage, PetDamage: petDamage, HP: f.HP, Status: f.Status(),
+		RideHP: f.rideHP(), Fall: fall, Dead: f.HP == 0})
+	if validCaster {
+		b.restoreProfessionBlood(caster, 2, 0, ev)
+	}
 }

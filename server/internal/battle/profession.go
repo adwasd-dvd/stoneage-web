@@ -48,6 +48,14 @@ func ProfessionUse(skill data.ProfessionSkill, proficiency int) (ProfessionSkill
 		use.Rank = ProfessionMagicRank(proficiency)
 		use.MP = [...]int{0, 30, 30, 35, 35, 40, 40, 45, 45, 50, 50}[use.Rank]
 		use.TargetMode = data.MagicTargetOneRow
+	case 10:
+		use.Rank = ProfessionMagicRank(proficiency)
+		use.MP = [...]int{0, 5, 5, 5, 5, 10, 10, 10, 10, 10, 15}[use.Rank]
+	case 11:
+		use.Rank, use.MP, use.Self = ProfessionMagicRank(proficiency), 0, true
+	case 12:
+		use.Rank = ProfessionMagicRank(proficiency)
+		use.MP = [...]int{0, 10, 10, 10, 15, 15, 15, 15, 20, 20, 20}[use.Rank]
 	case 22, 23, 24, 38, 40, 51:
 	case 35, 36, 37:
 		use.Self = true
@@ -72,7 +80,7 @@ func ProfessionUse(skill data.ProfessionSkill, proficiency int) (ProfessionSkill
 	default:
 		return ProfessionSkillUse{}, false
 	}
-	return use, use.MP > 0
+	return use, use.MP > 0 || skill.ID == 11
 }
 
 func (b *Battle) ValidProfessionTarget(f *Fighter, target int, use ProfessionSkillUse) bool {
@@ -126,7 +134,13 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 		return
 	}
 	target := b.F[c.Target]
-	if skill.ID == 1 || skill.ID == 6 {
+	if skill.ID == 11 {
+		if target == f {
+			b.useProfessionAttackMagic(f, target, c, ev)
+		}
+		return
+	}
+	if skill.ID == 1 || skill.ID == 6 || skill.ID == 10 || skill.ID == 12 {
 		if !target.Alive() {
 			target = b.pickTarget(f, c.Target)
 		}
