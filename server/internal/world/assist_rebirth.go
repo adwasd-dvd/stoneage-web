@@ -60,6 +60,9 @@ func (w *World) characterRebirthReadiness(e *entity) (*entity, string) {
 	// The native boss victory lands south of the final gate. Its dialogue
 	// moves the character to the other side on the same floor.
 	if e.y > 51 {
+		if e.party != nil {
+			return nil, "精灵王房间守门人要求先离开队伍"
+		}
 		for _, npc := range w.floors[e.floor] {
 			if npc.x == 31 && npc.y == 51 && npc.npc != nil && npc.npc.Function == "WarpMan" && !npc.hidden() {
 				return npc, ""
@@ -188,7 +191,7 @@ func (w *World) playerAssistRebirthEntry(e *entity) proto.AssistScript {
 	}
 	entry := proto.AssistScript{ID: residentRebirthScript.ID, Title: residentRebirthScript.Title, Category: "转生", Native: true, Reason: reason,
 		Purpose: "核对四大洞和本次转生资格，与精灵王完成原生转生，返回出生村",
-		Steps:   []string{"核对四大洞、守护兽和剩余属性点", "通过漆黑洞窟与两场首领战", "走到精灵王身边完成原生转生对话", "回到出生村"}}
+		Steps:   []string{"核对四大洞、守护兽和剩余属性点", "通过漆黑洞窟，两场首领战可组队，守门人处需单独通行", "走到精灵王身边完成原生转生对话", "回到出生村"}}
 	if e.floor == fishingVillage {
 		entry.Ticket = "前往福尔德村的精灵羽毛（消耗 1 张）"
 	}
