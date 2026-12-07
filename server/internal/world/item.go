@@ -61,6 +61,9 @@ func (inv *inventory) String() string {
 // newItem 是 ITEM_makeItem：各项能力在最小、最大值之间随机。
 func (w *World) newItem(def *data.ItemDef) *Item {
 	it := &Item{ID: def.ID, Pile: 1, Dur: durStart(def)}
+	if def.CanPile {
+		it.Pile = max(1, def.InitialPile)
+	}
 	for i, r := range def.Mods {
 		it.Mods[i] = r[0]
 		if r[1] > r[0] {
@@ -70,17 +73,8 @@ func (w *World) newItem(def *data.ItemDef) *Item {
 	return it
 }
 
-// addItem 放进第一个空格（同种可堆叠的先叠上去），返回格位，满了回 -1（CHAR_addItemSpecificItemIndex）。
+// addItem adds a new inventory entry in the first free slot.
 func (w *World) addItem(inv *inventory, it *Item) int {
-	def := w.game.Items[it.ID]
-	if def != nil && def.MaxPile > 1 {
-		for i := data.EquipSlots; i < data.ItemSlots; i++ {
-			if x := inv[i]; x != nil && x.ID == it.ID && x.count()+it.count() <= def.MaxPile {
-				x.Pile = x.count() + it.count()
-				return i
-			}
-		}
-	}
 	for i := data.EquipSlots; i < data.ItemSlots; i++ {
 		if inv[i] == nil {
 			inv[i] = it
@@ -91,8 +85,8 @@ func (w *World) addItem(inv *inventory, it *Item) int {
 }
 
 type equipmentCombatBonuses struct {
-	hit, parry int
-	magic      battle.EquippedMagic
+	hit, parry, attachPile int
+	magic                  battle.EquippedMagic
 }
 
 // equipMods 是 ITEM_equipEffect：所有装备的能力加总。参数里写了"攻""防""敏""体""气""运""魅""回"的，那一项是百分比。
@@ -117,6 +111,7 @@ func (w *World) equipMods(items []*Item, base [5]int, profession int, pet bool) 
 		if pet || slot != data.SlotShield || def.Type == data.ItemWShield {
 			combat.hit += def.HitBonus
 			combat.parry += def.Parry
+			combat.attachPile += def.AttachPile
 		}
 		if !pet {
 			combat.addMagic(it, def)
@@ -432,6 +427,25 @@ func (w *World) unequipProfession(e *entity) {
 	e.char.Items = e.inv.String()
 }
 
+// inventoryPileLimit is CHAR_getMyMaxPilenum. The equipment bonus is summed
+// before the retained common profession skill is applied.
+func (w *World) inventoryPileLimit(e *entity) int {
+	trans := e.char.Trans
+	limit := 3 + trans + 2*(trans/5) + w.stats(e).AttachPile
+	for _, skill := range learnedProfessionSkills(e) {
+		if skill.ID == 65 {
+			switch e.char.Profession {
+			case professionFighter, professionWizard:
+				limit += 2
+			case professionHunter:
+				limit += 6
+			}
+			break
+		}
+	}
+	return max(0, limit)
+}
+
 // ItemMove 移动道具：道具栏之间交换或叠加；拖到装备位就是装备，从装备位拖回道具栏就是卸下。
 // to 为 -1 时自动处理：道具栏里的装备品装上去，装备位上的卸到第一个空格。
 func (w *World) ItemMove(charID, from, to int) {
@@ -484,9 +498,10 @@ func (w *World) ItemMove(charID, from, to int) {
 		}
 		// 同种可堆叠的道具叠在一起
 		if other != nil && other.ID == it.ID && from >= data.EquipSlots && to >= data.EquipSlots {
-			if def := w.game.Items[it.ID]; def != nil && def.MaxPile > 1 {
-				n := min(def.MaxPile-other.count(), it.count())
-				if n > 0 {
+			if def := w.game.Items[it.ID]; def != nil && def.CanPile {
+				limit := w.inventoryPileLimit(e)
+				if it.count() < limit && other.count() < limit {
+					n := min(limit-other.count(), it.count())
 					other.Pile = other.count() + n
 					it.Pile = it.count() - n
 					if it.Pile <= 0 {

@@ -307,7 +307,7 @@ func (w *World) battleField(e *entity) int {
 type workStats struct {
 	Atk, Def, Quick, MaxHP, MaxMP, Charm, Luck, Avoid, Critical int
 	Attr                                                        [4]int
-	HitBonus, Parry                                             int
+	HitBonus, Parry, AttachPile                                 int
 	EquippedMagic                                               battle.EquippedMagic
 }
 
@@ -338,6 +338,7 @@ func (w *World) stats(e *entity) workStats {
 	s.Charm = max(0, min(100, s.Charm+mods[data.ModCharm]))
 	s.Avoid, s.Critical = mods[data.ModAvoid], mods[data.ModCritical]
 	s.HitBonus, s.Parry, s.EquippedMagic = combat.hit, combat.parry, combat.magic
+	s.AttachPile = combat.attachPile
 	for i := range s.Attr {
 		s.Attr[i] = max(0, min(100, s.Attr[i]+attr[i]))
 	}

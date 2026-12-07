@@ -74,9 +74,11 @@ type ItemDef struct {
 	Field         int // 0 都能用、1 只在战斗、2 只在地图（ITEM_FIELDTYPE）
 	Target        int // 0 自己、1 其他人、2 我方全体、3 对方全体、4 全体（ITEM_TARGETTYPE）
 	Level         int
-	MaxPile       int // 堆叠上限（upinums）
-	Durability    int // damcrushe / maxdmce
-	AttackMin     int // 攻击次数
+	InitialPile   int  // 新建实例的数量（upinums）
+	CanPile       bool // 可堆叠（campile）
+	AttachPile    int  // 穿戴时增加人物堆叠上限（iapi）
+	Durability    int  // damcrushe / maxdmce
+	AttackMin     int  // 攻击次数
 	AttackMax     int
 	Mods          [ModCount][2]int // 各项加减的最小、最大值
 	HitBonus      int              // ITEM_HITRIGHT：固定额外命中
@@ -135,7 +137,7 @@ func loadItemTable(path string) (map[int]*ItemDef, error) {
 		}
 		d := &ItemDef{Name: c[0], SecretName: c[1], Memo: c[2], Argument: c[3], UseFunc: c[10], AttachFunc: strings.TrimSpace(c[11]), DetachFunc: strings.TrimSpace(c[12]), DieRelifeFunc: strings.TrimSpace(c[15]),
 			ID: v(17), Image: v(18), Cost: v(19), Type: v(20), Field: v(21), Target: v(22), Level: v(23),
-			MaxPile: v(25), Durability: v(32), AttackMin: v(36), AttackMax: v(37),
+			InitialPile: v(25), CanPile: v(26) == 1, AttachPile: v(61), Durability: v(32), AttackMin: v(36), AttackMax: v(37),
 			Attrib: v(54), AttribValue: v(55), MagicID: num(c[55], -1), MagicMP: v(58), Parry: v(59), HitBonus: v(62),
 			VanishDrop: v(90) == 1, Uses: v(24), DurInit: v(31),
 			DropAtLogout: v(89) == 1, CanPetMail: v(92) == 1,
