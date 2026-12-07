@@ -297,12 +297,17 @@ func replayHeroKamei(t *testing.T, resident bool) {
 					w.abandonBattle(e)
 					continue
 				}
-				for _, enemy := range fight.b.F[battle.SideOffset:] {
-					if enemy.Alive() {
-						fight.cmd = &battle.Command{Kind: battle.Attack, Target: enemy.Slot}
-						fight.petCmd = &battle.Command{Kind: battle.Guard}
-						w.tryResolve(fight.room)
-						break
+				if resident {
+					w.aiBattleCommands(e)
+					w.tryResolve(fight.room)
+				} else {
+					for _, enemy := range fight.b.F[battle.SideOffset:] {
+						if enemy.Alive() {
+							fight.cmd = &battle.Command{Kind: battle.Attack, Target: enemy.Slot}
+							fight.petCmd = &battle.Command{Kind: battle.Guard}
+							w.tryResolve(fight.room)
+							break
+						}
 					}
 				}
 				if area != nil && e.fight == nil {
