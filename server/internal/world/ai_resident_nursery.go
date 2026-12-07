@@ -695,6 +695,9 @@ func (w *World) inspectResidentAbuPetPractice(e *entity, recoverHere bool) (resi
 			plan.target, plan.nextRoute = target, route
 		}
 	}
+	if plan.nextRoute != nil && plan.floor == 10006 && (r.training.gateLayover || r.abuPracticePet == pet && r.abuPracticeTarget > pet.Level && w.now().Before(r.abuPracticeRouteUntil)) {
+		plan.recovery = true
+	}
 	if recovering && plan.floor == 10006 && plan.nextRoute == nil && !plan.forSeaLoyalty {
 		plan.recovery = true
 		plan.target = pet.Level + 1
