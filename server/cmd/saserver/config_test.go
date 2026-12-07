@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -63,5 +65,32 @@ func TestTransportStepConfiguration(t *testing.T) {
 	cfg.Rules.AirplaneStep = 99
 	if _, err := cfg.Rules.world(); err == nil {
 		t.Fatal("expected invalid airplane step to be rejected")
+	}
+}
+
+func TestProfessionDataConfiguration(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	write := func(file, contents string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, file), []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("config.yaml", "professionData: reference\n")
+	cfg, _, err := loadConfig()
+	if err != nil || cfg.ProfessionData != filepath.Join(root, "reference") || len(cfg.Warnings) != 0 {
+		t.Fatalf("relative profession path was not loaded: %q, %v, %v", cfg.ProfessionData, cfg.Warnings, err)
+	}
+	override := filepath.Join(root, "override")
+	write("config.local.yaml", "professionData: "+override+"\n")
+	cfg, _, err = loadConfig()
+	if err != nil || cfg.ProfessionData != override {
+		t.Fatalf("local configuration did not override profession data: %q, %v", cfg.ProfessionData, err)
+	}
+	write("config.local.yaml", "professionData: \"\"\n")
+	cfg, _, err = loadConfig()
+	if err != nil || cfg.ProfessionData != "" {
+		t.Fatalf("local configuration could not disable the reference pack: %q, %v", cfg.ProfessionData, err)
 	}
 }

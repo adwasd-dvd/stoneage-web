@@ -85,10 +85,12 @@ func (g *Game) RestoreProfessionTeachers(dir string) (int, error) {
 		return 0, err
 	}
 	var added []NPC
+	teachers := 0
 	for _, n := range parseCreate(GBK(raw), source) {
 		if n.Type != "ProfessionShop" {
 			continue
 		}
+		teachers++
 		f := g.Floors[n.Floor]
 		if f == nil || n.X < 0 || n.Y < 0 || n.X >= f.W || n.Y >= f.H {
 			return 0, fmt.Errorf("职业教官 %s 位于无效位置：%d (%d,%d)", n.Name, n.Floor, n.X, n.Y)
@@ -114,6 +116,9 @@ func (g *Game) RestoreProfessionTeachers(dir string) (int, error) {
 			}
 		}
 		added = append(added, n)
+	}
+	if teachers == 0 {
+		return 0, fmt.Errorf("%s 没有职业教官", source)
 	}
 	g.ProfessionSkills = catalog
 	for _, n := range added {
