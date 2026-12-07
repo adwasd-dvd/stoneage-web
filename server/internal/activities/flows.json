@@ -1,5 +1,47 @@
 [
   {
+    "ID": "dark-cave-maze",
+    "Title": "漆黑洞窟迷宫",
+    "Source": "对照 ASSA 漆黑洞窟路线与本服实际传送点",
+    "Level": 80,
+    "CompletionFloor": 32011,
+    "Solo": true,
+    "RunMinutes": 45,
+    "Stage": [
+      {
+        "Phase": "accept",
+        "Title": "经洞窟迷宫挑战漆黑的守护兽",
+        "Require": {"MinFloor": 32001, "MaxFloor": 32010},
+        "Target": {"Floor": 32010, "At": [54, 30], "To": 32011, "Action": "battle", "NPC": "300/sb_skr.arg"}
+      }
+    ],
+    "Travel": [
+      {"Floor": 32001, "At": [38, 12], "To": 32002, "Action": "walk", "FromSide": 1, "ToSide": 2},
+      {"Floor": 32002, "At": [8, 46], "To": 32001, "Action": "walk", "FromSide": 2, "ToSide": 3},
+      {"Floor": 32001, "At": [7, 53], "To": 32002, "Action": "walk", "FromSide": 3, "ToSide": 4},
+      {"Floor": 32002, "At": [53, 34], "To": 32003, "Action": "walk", "FromSide": 4, "ToSide": 5},
+      {"Floor": 32003, "At": [34, 54], "To": 32004, "Action": "walk", "FromSide": 5, "ToSide": 6},
+      {"Floor": 32004, "At": [44, 50], "To": 32003, "Action": "walk", "FromSide": 6, "ToSide": 7},
+      {"Floor": 32003, "At": [41, 13], "To": 32004, "Action": "walk", "FromSide": 7, "ToSide": 8},
+      {"Floor": 32004, "At": [55, 47], "To": 32003, "Action": "walk", "FromSide": 8, "ToSide": 9},
+      {"Floor": 32003, "At": [35, 43], "To": 32004, "Action": "walk", "FromSide": 9, "ToSide": 10},
+      {"Floor": 32004, "At": [27, 34], "To": 32003, "Action": "walk", "FromSide": 10, "ToSide": 11},
+      {"Floor": 32003, "At": [11, 27], "To": 32004, "Action": "walk", "FromSide": 11, "ToSide": 12},
+      {"Floor": 32004, "At": [18, 21], "To": 32003, "Action": "walk", "FromSide": 12, "ToSide": 13},
+      {"Floor": 32003, "At": [37, 5], "To": 32004, "Action": "walk", "FromSide": 13, "ToSide": 14},
+      {"Floor": 32004, "At": [47, 15], "To": 32003, "Action": "walk", "FromSide": 14, "ToSide": 15},
+      {"Floor": 32003, "At": [8, 47], "To": 32004, "Action": "walk", "FromSide": 15, "ToSide": 16},
+      {"Floor": 32004, "At": [21, 46], "To": 32003, "Action": "walk", "FromSide": 16, "ToSide": 17},
+      {"Floor": 32003, "At": [15, 12], "To": 32004, "Action": "walk", "FromSide": 17, "ToSide": 18},
+      {"Floor": 32004, "At": [28, 4], "To": 32005, "Action": "walk", "FromSide": 18, "ToSide": 19},
+      {"Floor": 32005, "At": [37, 23], "To": 32006, "Action": "walk", "FromSide": 19, "ToSide": 20},
+      {"Floor": 32006, "At": [13, 56], "To": 32007, "Action": "walk", "FromSide": 20, "ToSide": 21},
+      {"Floor": 32007, "At": [55, 55], "To": 32008, "Action": "walk", "FromSide": 21, "ToSide": 22},
+      {"Floor": 32008, "At": [55, 15], "To": 32009, "Action": "walk", "FromSide": 22, "ToSide": 23},
+      {"Floor": 32009, "At": [22, 5], "To": 32010, "Action": "walk", "FromSide": 23, "ToSide": 24}
+    ]
+  },
+  {
     "ID": "dark-cave-upper",
     "Title": "漆黑洞窟深处",
     "Source": "本服原生洞窟传送和首领",
