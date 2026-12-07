@@ -69,6 +69,8 @@ func TestTrainingCampaignAdvancesFromFishingRecordPoint(t *testing.T) {
 	}
 	w.AssistTaskControl(id, proto.AssistTaskControl{ID: trainingCampaignID, Action: "start"})
 	w.Do(func() {
+		// Start the route replay from a fixed seed after the world enters the task.
+		w.rnd = rand.New(rand.NewPCG(1, 1))
 		e := w.players[id]
 		now, clock := w.now(), w.now
 		w.now = func() time.Time { return now }
