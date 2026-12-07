@@ -516,6 +516,8 @@ func (s *session) handleWorld(m proto.Message) {
 		w.GmCommand(id, m.Text)
 	case *proto.ReturnHome:
 		w.ReturnHome(id)
+	case *proto.AssistConfig:
+		w.ConfigureAssist(id, *m)
 	case *proto.BattleCommand:
 		w.BattleCommand(id, m.Kind, m.Target, m.Item)
 	case *proto.BattlePetCommand:

@@ -111,13 +111,14 @@ type entity struct {
 	magic       *battle.MagicSkill // 魔法熟练度与抗魔（characters.magic）
 	noenemy     int                // 驱魔（ITEM_useNoenemy）：剩下的分钟数，> 0 不遇敌（原版记在连线上，不存档）
 	eqRand      int                // 月亮首饰 / 星星之守护的 eqrandenemy（noenemy.go），不存档
-	stay        bool               // 原地遇敌（ITEM_useEncounter / UseDeathCounter），走动或传送就取消
-	water       int                // 水中呼吸剩下的分钟数（鱼鳃草，CHAR_WORKSTATUSWATER，不存档）
-	lastMerge   int64              // 上次加工 / 料理的时间（CHAR_WORKLASTMERGETIME，unix 秒）
-	ground      *ground            // 地上的道具 / 石币 / 宠物才有（ground.go）
-	addExp      addExp             // 智慧之果（itemuse.go）
-	metamo      *metamoState       // 变身中（itemuse.go）
-	level       int                // 地上的宠物的等级（滑鼠停着时显示）
+	assist      fieldAssist
+	stay        bool         // 原地遇敌（ITEM_useEncounter / UseDeathCounter），走动或传送就取消
+	water       int          // 水中呼吸剩下的分钟数（鱼鳃草，CHAR_WORKSTATUSWATER，不存档）
+	lastMerge   int64        // 上次加工 / 料理的时间（CHAR_WORKLASTMERGETIME，unix 秒）
+	ground      *ground      // 地上的道具 / 石币 / 宠物才有（ground.go）
+	addExp      addExp       // 智慧之果（itemuse.go）
+	metamo      *metamoState // 变身中（itemuse.go）
+	level       int          // 地上的宠物的等级（滑鼠停着时显示）
 
 	equipmentSuit   equipmentSuit // suit work values are refreshed by equipment callbacks
 	toxicated       bool          // GMSV connection state, cleared on relogin
@@ -595,6 +596,7 @@ func (w *World) movePlayer(e *entity, x, y, dir int) {
 	w.partyFollow(e, ox, oy)
 	w.petFollowStep(e) // 溜着的宠物跟上来
 	e.stay = false     // 走一步就不再原地遇敌（clearStayEncount）
+	e.assist.stopStationary()
 	w.rollEncounter(e)
 }
 
@@ -1278,6 +1280,7 @@ func (w *World) markTileArrival(e *entity) {
 func (w *World) placeOnFloor(e *entity, floor, x, y, dir int) {
 	w.stopWatch(e, true) // 被传送走就不看了
 	e.stay = false
+	e.assist.stopStationary()
 	e.clearAction()
 	w.cancelTrade(e)
 	w.vendorClear(e)

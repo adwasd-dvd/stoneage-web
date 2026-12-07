@@ -2,11 +2,36 @@ package world
 
 import (
 	"fmt"
+	"math"
 	"time"
 
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
 )
+
+func (w *World) healingSpirit(e *entity, missing, mp int, combat, other, economical bool) (slot, cost int, magic *data.Magic) {
+	best := -1
+	if !economical {
+		best = math.MinInt
+	}
+	slot = -1
+	for i := range data.EquipSlots {
+		m, price := w.equipMagic(e, i)
+		if !recoverySpirit(m) || price > mp || combat && m.Field == 2 || !combat && m.Field == 1 ||
+			other && m.Func != "MAGIC_OtherRecovery" {
+			continue
+		}
+		heal := argNum(" "+m.Option, " ", 0)
+		if heal <= 0 {
+			continue
+		}
+		score := min(heal, missing)*4 - 3*price
+		if score > best {
+			slot, cost, magic, best = i, price, m, score
+		}
+	}
+	return
+}
 
 func recoverySpirit(m *data.Magic) bool {
 	return m != nil && (m.Func == "MAGIC_Recovery" || m.Func == "MAGIC_OtherRecovery")
@@ -30,24 +55,7 @@ func (w *World) itemSpiritValue(def *data.ItemDef, item *Item) int {
 // Pick the least wasteful affordable heal from equipped spirits. Field and
 // battle actions have separate native availability and target rules.
 func (w *World) residentHealingSpirit(e *entity, missing, mp int, combat, other bool) (slot, cost int, magic *data.Magic) {
-	best := -1
-	slot = -1
-	for i := range data.EquipSlots {
-		m, price := w.equipMagic(e, i)
-		if !recoverySpirit(m) || price > mp || combat && m.Field == 2 || !combat && m.Field == 1 ||
-			other && m.Func != "MAGIC_OtherRecovery" {
-			continue
-		}
-		heal := argNum(" "+m.Option, " ", 0)
-		if heal <= 0 {
-			continue
-		}
-		score := min(heal, missing)*4 - 3*price
-		if score > best {
-			slot, cost, magic, best = i, price, m, score
-		}
-	}
-	return
+	return w.healingSpirit(e, missing, mp, combat, other, true)
 }
 
 func (w *World) residentFieldSpirit(e *entity, hp int, traveling bool) bool {

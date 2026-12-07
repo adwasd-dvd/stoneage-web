@@ -134,6 +134,9 @@ func (w *World) rollEncounter(e *entity) {
 		if !w.randEnemyPass(e) { // 月亮首饰 / 星星之守护：这次不遇敌，遇敌值不变
 			return
 		}
+		if w.assistReducesWild(e) && w.rnd.IntN(4) == 0 {
+			return
+		}
 		e.cep = a.ProbMin
 		w.startBattle(e, a)
 	} else if e.cep < a.ProbMax {
