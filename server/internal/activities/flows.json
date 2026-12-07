@@ -228,8 +228,7 @@
           ],
           "Action": "exchange",
           "NPC": "poru/team03"
-        },
-        "FreeBag": 2
+        }
       }
     ],
     "Travel": [
@@ -1259,8 +1258,7 @@
           ],
           "Action": "exchange",
           "NPC": "sainasu/event/nevent01_2"
-        },
-        "FreeBag": 1
+        }
       }
     ],
     "Travel": [
