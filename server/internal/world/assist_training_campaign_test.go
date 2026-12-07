@@ -593,6 +593,13 @@ func TestTrainingCampaignChecksMountedPetHealth(t *testing.T) {
 }
 
 func TestResidentChoosesTrainingAndContinuesAfterSettlement(t *testing.T) {
+	for _, intent := range []string{"train", "forage"} {
+		t.Run(intent, func(t *testing.T) { testResidentEarnsActivityXP(t, intent) })
+	}
+}
+
+func testResidentEarnsActivityXP(t *testing.T, intent string) {
+	t.Helper()
 	w, _, _ := trainingCampaignTestWorld(t)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -602,8 +609,10 @@ func TestResidentChoosesTrainingAndContinuesAfterSettlement(t *testing.T) {
 		w.EnableAIResidentExpeditions()
 		p := w.aiActors.profiles[aiCompanionProfiles]
 		e := w.placeAIActor(p, fishingOutskirts, 118, 663)
-		e.char.Gold = 4 * w.residentCashReserve(e)
-		e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 100, 100, 100, 100
+		if intent == "train" {
+			e.char.Gold = 4 * w.residentCashReserve(e)
+			e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 100, 100, 100, 100
+		}
 		e.char.HP = -1
 		p.resident.circuit = &fishingCircuit
 		p.resident.disposition = residentDisposition{}
@@ -611,17 +620,19 @@ func TestResidentChoosesTrainingAndContinuesAfterSettlement(t *testing.T) {
 		w.now = func() time.Time { return now }
 		defer func() { w.now = clock }()
 		level, xp := e.char.Level, e.char.Exp
-		choseTraining, earnedXP := false, false
+		settlements := 0
 		for range 1200 {
 			now = now.Add(time.Second)
 			if e.fight != nil {
 				w.aiBattleCommands(e)
 				w.tryResolve(e.fight.room)
-				if choseTraining && e.fight == nil && (e.char.Level > level || e.char.Exp > xp) {
-					if earnedXP {
-						return
+				if e.fight == nil {
+					if p.resident.intent.Goal == intent && (e.char.Level > level || e.char.Exp > xp) {
+						settlements++
+						if settlements == 2 {
+							return
+						}
 					}
-					earnedXP = true
 					level, xp = e.char.Level, e.char.Exp
 				}
 				continue
@@ -629,8 +640,7 @@ func TestResidentChoosesTrainingAndContinuesAfterSettlement(t *testing.T) {
 			e.stepTokens = 2
 			p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
 			w.stepAIResident(e)
-			choseTraining = choseTraining || p.resident.intent.Goal == "train"
 		}
-		t.Errorf("training chosen=%v first XP=%v last intent=%q goal=%q floor=%d", choseTraining, earnedXP, p.resident.intent.Goal, p.goal, e.floor)
+		t.Errorf("wanted=%q positive settlements=%d last intent=%q goal=%q floor=%d", intent, settlements, p.resident.intent.Goal, p.goal, e.floor)
 	})
 }
