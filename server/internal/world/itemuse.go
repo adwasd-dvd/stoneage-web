@@ -93,6 +93,9 @@ func (w *World) ItemUse(charID, slot, target int) {
 		default:
 			return
 		}
+		if action := def.UseAction; action != nil && *action >= 0 && *action < actCount && pet == nil {
+			w.doAction(who, *action, true)
+		}
 		switch def.UseFunc {
 		case "ITEM_useRecovery":
 			w.useRecoveryField(e, who, slot, def, pet)

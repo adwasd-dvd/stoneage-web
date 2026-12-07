@@ -131,7 +131,7 @@ func (e *entity) info() proto.ObjInfo {
 	}
 	return proto.ObjInfo{ID: e.id, Kind: e.kind, Name: e.name, Sprite: e.sprite, X: e.x, Y: e.y, Dir: e.dir, Level: level, Mind: e.mind,
 		Leader: m.Leader, Battle: m.Battle, Help: m.Help, Action: e.act - 1, Family: e.fm.Name, Trade: m.Trade, Vendor: m.Vendor,
-		Transport: e.bus != nil}
+		Transport: e.bus != nil, BlocksWalk: e.ground != nil && e.ground.blocksWalk}
 }
 
 type World struct {
@@ -159,6 +159,9 @@ type World struct {
 	partyWarping     bool // 正在把队员跟着队长传送
 	battleSeq        int  // 战斗的编号（地图上的战斗记号 CG_VS_MARK 按它轮换）
 	tileArrivalSeq   uint64
+
+	blockingGround map[[3]int]int // floor, x, y → number of blocking items
+
 	// GMs 是 config.yaml 的 gms：这些账号（登录用的账号名，不分大小写）上线的角色是 GM，
 	// 有 GM 指令选单、能用 GM 指令（gm.go）；别的玩家收不到选单，送来的指令也不执行
 	GMs map[string]bool
@@ -558,6 +561,10 @@ func (w *World) movePlayer(e *entity, x, y, dir int) {
 	if ok {
 		nx, ny = e.x+MOVE[dir][0], e.y+MOVE[dir][1]
 		ok = w.game.Tiles.Walkable(f, nx, ny)
+		if ok && w.blockedByGround(e.floor, nx, ny) {
+			e.dir = dir
+			ok = false
+		}
 	}
 	if !ok {
 		e.client.Send(&proto.PosCorrect{X: e.x, Y: e.y, Dir: e.dir})

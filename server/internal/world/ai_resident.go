@@ -1036,7 +1036,7 @@ func (w *World) residentWalkable(e *entity, x, y int) bool {
 		return w.aiWalkable(e.floor, x, y)
 	}
 	floor := w.game.Floors[e.floor]
-	if floor == nil || !w.game.Tiles.Walkable(floor, x, y) {
+	if floor == nil || !w.game.Tiles.Walkable(floor, x, y) || w.blockedByGround(e.floor, x, y) {
 		return false
 	}
 	if _, warp := w.game.WarpAt(e.floor, x, y); warp {
@@ -1092,7 +1092,8 @@ func (w *World) walkAIResident(e *entity, goal aiWaypoint) {
 	dir := r.path[0]
 	x, y := e.x+MOVE[dir][0], e.y+MOVE[dir][1]
 	wp, warp := w.game.WarpAt(e.floor, x, y)
-	if (!warp && !w.residentWalkable(e, x, y)) || (warp && (!goal.reached(x, y) || wp.ToFloor != goal.exitFloor || wp.Free != "")) {
+	if w.blockedByGround(e.floor, x, y) || (!warp && !w.residentWalkable(e, x, y)) ||
+		(warp && (!goal.reached(x, y) || wp.ToFloor != goal.exitFloor || wp.Free != "")) {
 		r.path = nil
 		return
 	}
@@ -1151,7 +1152,10 @@ func (w *World) searchAIResidentPath(e *entity, startX, startY int, goal aiWaypo
 	sharedResidentPath := e.aiActor != nil && e.aiActor.resident != nil &&
 		(w.aiActors.adaptiveTraining || residentShopInterior(e))
 	for _, o := range w.floors[e.floor] {
-		if o != e && f.In(o.x, o.y) && o.kind != "item" && o.kind != "gold" && !o.hidden() && !o.isAIActorPet() &&
+		if o.kind == "item" && (o.ground == nil || !o.ground.blocksWalk) {
+			continue
+		}
+		if o != e && f.In(o.x, o.y) && o.kind != "gold" && !o.hidden() && !o.isAIActorPet() &&
 			!(sharedResidentPath && o.aiActor != nil && o.aiActor.resident != nil) {
 			seen[o.y*f.W+o.x] = mark
 		}

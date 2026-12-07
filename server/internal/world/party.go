@@ -418,10 +418,13 @@ func (w *World) partyFollow(e *entity, ox, oy int) {
 			continue
 		}
 		dx, dy := sign(ex-sx), sign(ey-sy)
-		d := moveDir(dx, dy)
-		m.x, m.y, m.dir = sx+dx, sy+dy, d
-		m.clearAction()
+		m.dir = moveDir(dx, dy)
 		ex, ey = sx, sy
+		if w.blockedByGround(m.floor, sx+dx, sy+dy) {
+			continue
+		}
+		m.x, m.y = sx+dx, sy+dy
+		m.clearAction()
 		w.broadcastMove(m)
 		m.client.Send(&proto.ObjMove{ID: m.id, X: m.x, Y: m.y, Dir: m.dir}) // 队员自己的画面跟着走
 		w.petFollowStep(m)

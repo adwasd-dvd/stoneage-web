@@ -89,8 +89,10 @@ type ItemDef struct {
 	MagicMP       int       // 用这个咒术要的 MP（magicusemp）
 	Resist        [6][2]int // 毒、麻、眠、石、醉、乱抗性
 	VanishDrop    bool
-	Uses          int // damagebreak：有次数的道具（ITEM_useWarpForNum）能用几次
-	DurInit       int // damagecrushe：产生时的耐久（Durability 是最大耐久 maxdamagecrushe）
+	BlocksWalk    bool // ITEM_ISOVERED explicitly set to false
+	UseAction     *int // ITEM_USEACTION; nil means there is no map action
+	Uses          int  // damagebreak：有次数的道具（ITEM_useWarpForNum）能用几次
+	DurInit       int  // damagecrushe：产生时的耐久（Durability 是最大耐久 maxdamagecrushe）
 	// 装备条件（_ITEMSET4_TXT 的 nestr / nedex / netra / neprof）：腕力、敏捷（原版内部值，点数 × 100）、转生次数、职业（_CHAR_PROFESSION）
 	NeedStr, NeedDex, NeedTrans, NeedProfession int
 	// 不能寄放（npc_poolitemshop.c：登出消失、丢弃消失、不能宠物邮寄的都不收）
@@ -167,6 +169,10 @@ func loadItemTable(path string) (map[int]*ItemDef, error) {
 			d.Resist[i] = pair(74 + tailOffset + i*2)
 		}
 		d.Mods[ModCritical] = pair(86 + tailOffset)
+		if action := v(88 + tailOffset); c[87+tailOffset] != "" && action >= 0 {
+			d.UseAction = &action
+		}
+		d.BlocksWalk = c[90+tailOffset] != "" && !tailFlag(91)
 		d.TypeCode, d.InlayCode = c[4], c[5]
 		d.CanMergeFrom, d.CanMergeTo = tailFlag(93), tailFlag(94)
 		for i := 0; i < 5; i++ {

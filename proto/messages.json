@@ -6,7 +6,7 @@
       ["attrs", "int[]"], ["logins", "int"], ["hometown", "int"]],
     "LineInfo": [["id", "int"], ["name", "string"], ["online", "int"]],
     "ServerGroup": [["name", "string"], ["lines", "LineInfo[]"]],
-    "ObjInfo": [["transport", "bool"], ["id", "int"], ["kind", "string"], ["name", "string"], ["sprite", "int"], ["x", "int"], ["y", "int"], ["dir", "int"], ["level", "int"],
+    "ObjInfo": [["transport", "bool"], ["blocksWalk", "bool"], ["id", "int"], ["kind", "string"], ["name", "string"], ["sprite", "int"], ["x", "int"], ["y", "int"], ["dir", "int"], ["level", "int"],
       ["leader", "bool"], ["battle", "int"], ["help", "bool"], ["action", "int"], ["family", "string"], ["trade", "bool"], ["vendor", "string"], ["mind", "int"]],
     "NpcPos": [["name", "string"], ["x", "int"], ["y", "int"]],
     "VendorEntry": [["index", "int"], ["kind", "int"], ["slot", "int"], ["price", "int"], ["name", "string"], ["pile", "int"], ["image", "int"], ["level", "int"], ["sprite", "int"]],
