@@ -121,10 +121,11 @@ func (w *World) residentNeedsTrainingPetClinic(e *entity) bool {
 	if w.residentPetTreatmentOpensTraining(e) {
 		return true
 	}
-	if !nearHome && !abu {
-		return false
-	}
-	if nearHome && active != nil && active.HP*5 < 2*w.petMaxHP(active) {
+	// A productive field session can pause before a trained pet falls
+	// if the ordinary return preserves the resident's belongings.
+	fieldReturn := !abu && r.training.assigned && r.training.floor == e.floor && r.training.spotXP > 0 &&
+		!noWarpFloors[e.floor] && !w.hasItemWhere(e, func(item *data.ItemDef) bool { return item.DropAtLogout })
+	if (nearHome || fieldReturn) && active != nil && active.HP*5 < 2*w.petMaxHP(active) {
 		for slot, spare := range e.pets.Pets {
 			if slot != e.pets.Battle && w.residentBattlePetAvailable(e, slot) &&
 				spare.HP*4 >= 3*w.petMaxHP(spare) && spare.Level >= active.Level &&
@@ -134,6 +135,9 @@ func (w *World) residentNeedsTrainingPetClinic(e *entity) bool {
 		}
 		_, found := w.residentHPTreatmentCost(e)
 		return found
+	}
+	if !nearHome && !abu {
+		return false
 	}
 	upgradeThreshold := 0
 	if abu && active != nil && w.residentTrainingSupportNeed(e) != nil {
