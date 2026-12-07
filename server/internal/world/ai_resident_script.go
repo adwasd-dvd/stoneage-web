@@ -234,17 +234,15 @@ func (w *World) stepResidentScript(e *entity) bool {
 		w.finishResidentScript(e, "战斗倒下，先撤回补给", false)
 		return false
 	}
-	if r.returning || e.party != nil {
-		if r.script != nil {
-			w.finishResidentScript(e, "先处理补给或队伍活动", false)
-		}
+	run := r.script
+	if run == nil {
 		return false
 	}
-	if r.script == nil {
+	if r.returning || !residentCanRunActivityWithParty(e, run.activityID) {
+		w.finishResidentScript(e, "先处理补给或队伍活动", false)
 		return false
 	}
 
-	run := r.script
 	if run.entryID == residentCaptureScript.ID && run.casualtyCost > 0 {
 		w.rememberResidentScriptOutcome(e, false)
 		w.finishResidentScript(e, "试抓时出现战斗损失，重新评估路线和战宠 · "+w.residentScriptOutcomeText(w.observeResidentScriptOutcome(e)), false)

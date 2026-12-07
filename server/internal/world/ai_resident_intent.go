@@ -245,9 +245,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	}
 	bestQuest := residentChoice{goal: "quest"}
 	bestQuestID := ""
-	if e.party == nil && !now.Before(r.nextPetQuest) {
+	if !now.Before(r.nextPetQuest) {
 		for _, plan := range residentActivities {
-			if e.eventDone(plan.Event) {
+			if !residentCanRunActivityWithParty(e, plan.ID) || e.eventDone(plan.Event) {
 				continue
 			}
 			if program := w.aiActors.activityScripts[plan.ID]; program != nil {

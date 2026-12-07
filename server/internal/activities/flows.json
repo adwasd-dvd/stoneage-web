@@ -1551,7 +1551,6 @@
     "Title": "英雄岛前传 · 寻找失踪的孙女",
     "Source": "poru/boy02、wpm_5509_35_35、boss.arg、boy04；ASSA 红暴任务",
     "Event": 63,
-    "Solo": true,
     "RunMinutes": 120,
     "EscapeWild": true,
     "Reward": {
@@ -1601,7 +1600,7 @@
       {"Floor": 5508, "At": [51, 52], "To": 5507, "Action": "walk"},
       {"Floor": 5508, "At": [54, 4], "To": 5509, "Action": "walk"},
       {"Floor": 5509, "At": [22, 39], "To": 5508, "Action": "walk"},
-      {"Floor": 5509, "At": [37, 35], "To": 5510, "Action": "gate"},
+      {"Floor": 5509, "At": [37, 35], "To": 5510, "Action": "gate", "Solo": true},
       {"Floor": 5510, "At": [53, 17], "To": 5511, "Action": "battle", "NPC": "poru/boss.arg"},
       {"Floor": 5511, "At": [26, 18], "To": 500, "Action": "walk"}
     ]
