@@ -1,6 +1,7 @@
 package world
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -195,6 +196,74 @@ func TestItemWarp(t *testing.T) {
 			t.Errorf("道具应改写成新的地点、次数减一：%+v", it)
 		}
 	})
+}
+
+func TestItemWarpUsesNativePartyRules(t *testing.T) {
+	w, db, game := setup(t)
+	captain, leaderClient := petOwner(t, w, db, "warp-captain", 50, 60)
+	member, memberClient := petOwner(t, w, db, "warp-member", 50, 60)
+	leaderID, memberID := int(captain.ID), int(member.ID)
+	single := itemByFunc(t, game, "ITEM_useWarp", "0 2000 ")
+	group := itemByFunc(t, game, "ITEM_useWarp", "1 2000 ")
+	recording := itemByFunc(t, game, "ITEM_useWarpForNum", " ")
+	leaderSingle := bagSlot(w, leaderID, single)
+	memberGroup := bagSlot(w, memberID, group)
+	leaderGroup := bagSlot(w, leaderID, group)
+	leaderRecording := bagSlot(w, leaderID, recording)
+	const source, destination = 100, 2000
+	point := strings.Fields(group.Argument)
+	x, y := data.Atoi(point[2]), data.Atoi(point[3])
+	w.Do(func() {
+		leader, follower := w.players[leaderID], w.players[memberID]
+		w.placeOnFloor(leader, source, 600, 450, 1)
+		w.placeOnFloor(follower, source, 601, 450, 3)
+		w.joinPartyMain(follower, leader)
+		leader.inv[data.EquipSlots+10] = &Item{ID: 2609}
+		follower.inv[data.EquipSlots+10] = &Item{ID: 2704}
+		follower.inv[data.EquipSlots+11] = &Item{ID: 2517} // Wisdom crystal survives item warps.
+		leader.inv[leaderRecording].Arg = fmt.Sprintf("0 %d %d %d", destination, x, y)
+		leader.inv[leaderRecording].Uses = 2
+	})
+	leaderClient.take()
+	memberClient.take()
+	w.ItemUse(leaderID, leaderSingle, 0)
+	w.ItemUse(memberID, memberGroup, 0)
+	w.ItemUse(leaderID, leaderRecording, 0)
+	if !strings.Contains(fmtMsgs(leaderClient.take()), "只能单人使用。") ||
+		!strings.Contains(fmtMsgs(memberClient.take()), "队员无法使用。") {
+		t.Error("each party role should receive the original rejection")
+	}
+	w.Do(func() {
+		leader, follower := w.players[leaderID], w.players[memberID]
+		if leader.floor != source || follower.floor != source || !leader.isLeader() || !follower.isFollower() ||
+			leader.inv[leaderSingle] == nil || follower.inv[memberGroup] == nil {
+			t.Error("a rejected single-use feather must retain the party, location and item")
+		}
+		if item := leader.inv[leaderRecording]; item == nil || item.Arg != "0 100 600 450" || item.Uses != 1 {
+			t.Errorf("the recording item must spend a use and record the source before the original party rejection: %+v", item)
+		}
+	})
+
+	w.ItemUse(leaderID, leaderGroup, 0)
+	w.Do(func() {
+		leader, follower := w.players[leaderID], w.players[memberID]
+		if leader.party == nil || leader.party != follower.party || leader.inv[leaderGroup] != nil ||
+			!w.hasItem(follower, 2517) || w.hasItem(leader, 2609) || w.hasItem(follower, 2704) {
+			t.Error("the group warp should consume the leader's feather and remove only the native disallowed items")
+		}
+	})
+	flushSaves(w)
+	for index, actor := range []struct{ account, char int64 }{{captain.AccountID, captain.ID}, {member.AccountID, member.ID}} {
+		got, err := db.GetCharacter(t.Context(), actor.account, actor.char)
+		if err != nil || got.Floor != destination || got.X != x || got.Y != y || got.Dir != 1+2*index {
+			t.Errorf("member %d did not persist the arrival and original direction: %d (%d,%d) dir=%d err=%v",
+				index, got.Floor, got.X, got.Y, got.Dir, err)
+		}
+		items := parseInventory(got.Items)
+		if items[data.EquipSlots+10] != nil || index == 1 && (items[data.EquipSlots+11] == nil || items[data.EquipSlots+11].ID != 2517) {
+			t.Errorf("member %d did not persist the native inventory changes", index)
+		}
+	}
 }
 
 // 变身镜（ITEM_metamo）：变成自己的宠物，时间到了变回来；骑着时不能变。

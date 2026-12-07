@@ -41,7 +41,7 @@ func ParseFloor(b []byte) (*Floor, error) {
 	if i := bytes.IndexByte(show, 0); i >= 0 {
 		show = show[:i]
 	}
-	name, pal, _ := strings.Cut(GBK(show), "|")
+	name, pal, _ := strings.Cut(floorDisplayHeader(show), "|")
 	f.Name = name
 	f.Palette = -1
 	if p, err := strconv.Atoi(strings.TrimSpace(pal)); err == nil {
@@ -60,6 +60,30 @@ func ParseFloor(b []byte) (*Floor, error) {
 		f.Objs[i] = binary.BigEndian.Uint16(b[44+n*2+i*2:])
 	}
 	return f, nil
+}
+
+// The original map bundle has a few display headers with mixed GBK and Big5
+// bytes. Match the complete legacy header so clean and customized maps keep
+// their own names and palette settings.
+func floorDisplayHeader(show []byte) string {
+	switch string(show) {
+	case "\xc1\xc4\xcc\xec\xab\xc7|0":
+		return "聊天室|0"
+	case "\xd0\xa1\xb7\xbf\xbc\xe4\xa2\xb0|0":
+		return "小房间１|0"
+	case "\xac\xbc\xc1\xd4\xb3\xa1|0":
+		return "狩猎场|0"
+	case "\xd0\xc2\xca\xd6\xa7\xf8":
+		return "新手村"
+	case "\xb8\xa3\xb6\xfb\xb5\xc2\xb4\xe5\xa7\xf8":
+		return "福尔德村"
+	case "\xd3\xce\xc0\xd6\xb3\xa1\xd6\xae\xc4\xa7\xb7\xa8\xc5\xc6\xb3\xa1\xa6\x61|0":
+		return "游乐场之魔法牌场地|0"
+	case "\xd3\xaa\xb5\xd8\xd5\xbd\xce\xf1\xab\xc7|0":
+		return "营地战务室|0"
+	default:
+		return GBK(show)
+	}
 }
 
 // LoadFloors 递归读取 dir 下所有 LS2MAP 文件（MAP_readMapDir）。同一楼层号出现多次时，按路径排序后靠后的覆盖靠前的。

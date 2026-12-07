@@ -61,6 +61,15 @@ var npcFunctions = map[string]string{"npcgen_man": "TownPeople", "npcgen_signboa
 	"npcgen_dengon": "Dengon", "bankman": "Bankman", "npcgen_charm": "Charm", "luckyman": "LuckyMan", "npcgen_janken": "Janken",
 	"bus": "Bus", "airplane": "Airplane", "npc_transmigration": "Transmigration"}
 
+// These placements and arguments ship with the add80 data, but their
+// NPCEnemy templates were omitted. The original pack declares each of them.
+var missingBattleTemplates = map[string]bool{
+	"angelfire": true,
+	"ev88_02":   true, "ev88_05": true, "ev88_07": true,
+	"event81_3f": true, "event83_18": true,
+	"saveking2pk": true, "sin": true,
+}
+
 // Implemented 是已经做了对话的 functionset（名字照原版 npc/*.c 的 NPC_<名字>Talked）。
 var Implemented = map[string]bool{"TownPeople": true, "SignBoard": true, "WindowHealer": true, "Healer": true, "WarpMan": true,
 	"Windowman": true, "SavePoint": true, "TimeMan": true, "ItemShop": true, "PoolItemShop": true, "Dengon": true, "Bankman": true,
@@ -169,8 +178,14 @@ func LoadNPCs(dir string) ([]NPC, error) {
 		rel, _ := filepath.Rel(dir, p)
 		for _, n := range parseCreate(GBK(b), filepath.ToSlash(rel)) {
 			fn, ok := npcFunctions[n.Type]
-			if !ok && Implemented[templates[n.Type]] { // 其余模板按 .template 的 functionset（NPCEnemy 的 sb_* 有六十几种）
-				fn, ok = templates[n.Type], true
+			if !ok { // 其余模板按 .template 的 functionset（NPCEnemy 的 sb_* 有六十几种）
+				template, exists := templates[n.Type]
+				if !exists && missingBattleTemplates[n.Type] {
+					template = "NPCEnemy"
+				}
+				if Implemented[template] {
+					fn, ok = template, true
+				}
 			}
 			if ok {
 				n.Function, n.Text, n.Arg = fn, resolveArg(dir, n.Args), argString(dir, n.Args)

@@ -30,6 +30,24 @@ func TestBattleGoldConfiguration(t *testing.T) {
 	}
 }
 
+func TestEquipmentExperienceConfiguration(t *testing.T) {
+	cfg := defaultConfig()
+	if cfg.Rules.EquipmentExpRate != 0 {
+		t.Fatal("equipment experience should default to the original zero configuration")
+	}
+	if err := yaml.Unmarshal([]byte("rules:\n  equipmentExpRate: 3\n"), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	rules, err := cfg.Rules.world()
+	if err != nil || rules.EquipmentExpRate != 3 {
+		t.Fatalf("experience multiplier not mapped: %d, %v", rules.EquipmentExpRate, err)
+	}
+	cfg.Rules.EquipmentExpRate = -1
+	if _, err := cfg.Rules.world(); err == nil {
+		t.Fatal("negative equipment experience multiplier accepted")
+	}
+}
+
 // config.local.yaml 只写 rules 的一两项时，其余的项目要保留原来的值。
 func TestRulesPartialOverride(t *testing.T) {
 	cfg := defaultConfig()
@@ -92,5 +110,19 @@ func TestProfessionDataConfiguration(t *testing.T) {
 	cfg, _, err = loadConfig()
 	if err != nil || cfg.ProfessionData != "" {
 		t.Fatalf("local configuration could not disable the reference pack: %q, %v", cfg.ProfessionData, err)
+	}
+}
+
+func TestWatchOnlyConfiguration(t *testing.T) {
+	cfg := defaultConfig()
+	if cfg.Rules.WatchOnly || len(cfg.Rules.WatchOnlyFloors) != 0 {
+		t.Fatal("watch-only overrides should default to off")
+	}
+	if err := yaml.Unmarshal([]byte("rules:\n  watchOnly: true\n  watchOnlyFloors: [124, 125]\n  noHelpFloors: [201]\n"), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	r, err := cfg.Rules.world()
+	if err != nil || !r.WatchOnly || len(r.WatchOnlyFloors) != 2 || r.WatchOnlyFloors[0] != 124 || r.WatchOnlyFloors[1] != 125 || len(r.NoHelpFloors) != 1 || r.NoHelpFloors[0] != 201 {
+		t.Fatalf("watch-only configuration not applied: %+v, %v", r, err)
 	}
 }

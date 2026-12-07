@@ -141,9 +141,16 @@ func (w *World) rollEncounter(e *entity) {
 	}
 }
 
+func (w *World) encounterCharacter(e *entity) battle.EncounterCharacter {
+	return battle.EncounterCharacter{
+		HasItem:  func(id int) bool { return w.hasItem(e, id) },
+		EventNow: e.eventNow, EventDone: e.eventDone,
+	}
+}
+
 // startBattle 按遇敌区域生成敌人并开打（BATTLE_CreateVsEnemy）。
 func (w *World) startBattle(e *entity, a *data.EncountArea) {
-	specs := battle.PickEnemies(w.game.Battle, a, w.rnd, func(id int) bool { return w.hasItem(e, id) })
+	specs := battle.PickEnemies(w.game.Battle, a, w.rnd, w.encounterCharacter(e))
 	if len(specs) == 0 {
 		return
 	}
@@ -473,6 +480,8 @@ func (w *World) BattleCommand(charID int, kind string, target, item int) {
 		if e != nil && e.watch != nil { // 观战者只有"离开"
 			if kind == "leave" {
 				w.stopWatch(e, true)
+				w.leaveParty(e, false)
+				w.sysMsg(e, "战斗中止。", colorYellow)
 			}
 			return
 		}
@@ -817,14 +826,14 @@ func (w *World) endMember(e *entity, win int) string {
 		// 战斗结束时还活着的才拿得到经验（三份怎么算见 battleExp）
 		charExp, petExp, rideExp := w.battleExp(e, ft)
 		if p.HP > 0 {
-			res.Exp = charExp
+			res.Exp = w.battleExperience(e, charExp, c.Level, MaxLevel, expCharacter)
 			res.LevelUp = w.gainExp(e, res.Exp)
 			if res.Exp > 0 && e.aiActor != nil && e.aiActor.resident != nil {
 				r := e.aiActor.resident
 				r.lastXPAt, r.lastBattleXP = w.now(), res.Exp
 			}
 			if res.Result == "win" {
-				res.Items = w.giveDrops(e, ft.b)
+				res.Items = w.giveDrops(e, p.Loot)
 			}
 		}
 		if ft.b.ShareExp {
@@ -981,12 +990,7 @@ func (w *World) endMember(e *entity, win int) string {
 	return res.Result
 }
 
-// battleExp 是这场的三份经验：人物、出战宠物、骑宠（都乘上了经验倍率 rules.expRate）。
-//
-// 原版 BATTLE_AddExp（rules.shareExp: false）：各拿自己打倒的敌人，按各自与敌人的等级差折算（KillExp）；
-// 人物与宠物再乘智慧之果（宠物用主人的），骑宠是骑着时打倒的、按骑宠的等级折算后 × 0.6。
-//
-// EXPSHARE takes the per-fighter awards already recorded by the battle engine.
+// battleExp returns the raw encounter awards before the owner's equipment or timed bonus.
 func (w *World) battleExp(e *entity, ft *fight) (char, pet, ride int) {
 	f := ft.b.F[ft.slot]
 	var rp *Pet
@@ -1001,7 +1005,7 @@ func (w *World) battleExp(e *entity, ft *fight) (char, pet, ride int) {
 		if rp != nil {
 			ride = f.Ride.SharedExp
 		}
-		return e.addExp.boost(w.Rules.scaleExp(char)), pet, ride
+		return char, pet, ride
 	}
 	for _, x := range ft.b.F {
 		if x != nil && x.Enemy() && x.HP <= 0 && x.KilledBy == ft.slot {
@@ -1011,7 +1015,7 @@ func (w *World) battleExp(e *entity, ft *fight) (char, pet, ride int) {
 			}
 		}
 	}
-	return e.addExp.boost(w.Rules.scaleExp(char)), e.addExp.boost(w.Rules.scaleExp(w.petKillExp(ft))), w.Rules.scaleExp(ride)
+	return char, w.petKillExp(ft), ride
 }
 
 // gainExp 加经验并检查升级，返回升了几级（CHAR_LevelUpCheck）：
@@ -1021,7 +1025,7 @@ func (w *World) battleExp(e *entity, ft *fight) (char, pet, ride int) {
 // 扣完还有剩的话送 所需经验/20000 的声望（原版的 if( Myexp > 0 ) CHAR_earnFame）。回传升了几级。
 func (w *World) gainExp(e *entity, exp int) int {
 	c := &e.char
-	c.Exp += exp
+	c.Exp = min(c.Exp+exp, maxPendingExperience)
 	ups, fame := 0, 0
 	for c.Level < MaxLevel {
 		next := w.game.Battle.NextLevelExp(c.Level)
@@ -1071,22 +1075,8 @@ func (w *World) StatUp(charID, stat int) {
 	})
 }
 
-// giveDrops 是战利品分配（battle.c）：打倒的敌人身上的道具，每人最多拿 3 件，满 3 件后新道具一半机率随机换掉一件；
-// 道具栏满了就拿不到。回传拿到的道具名。
-func (w *World) giveDrops(e *entity, b *battle.Battle) []string {
-	var got []int
-	for _, f := range b.F {
-		if f == nil || f.Player || f.HP > 0 {
-			continue
-		}
-		for _, id := range f.Drops {
-			if len(got) < 3 {
-				got = append(got, id)
-			} else if w.rnd.IntN(2) == 1 {
-				got[w.rnd.IntN(3)] = id
-			}
-		}
-	}
+// giveDrops puts the player's assigned battle loot into their inventory.
+func (w *World) giveDrops(e *entity, got []int) []string {
 	names := []string{}
 	changed := false
 	for _, id := range got {
@@ -1097,7 +1087,7 @@ func (w *World) giveDrops(e *entity, b *battle.Battle) []string {
 		if def == nil {
 			continue
 		}
-		if w.addItem(e.inv, w.newItem(def)) < 0 {
+		if w.freeBagSlots(e) == 0 || w.addItem(e.inv, w.newItem(def)) < 0 {
 			w.itemMsg(e, "道具栏已满，"+def.Name+"没能拿到。")
 			continue
 		}

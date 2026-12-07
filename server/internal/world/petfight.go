@@ -270,11 +270,15 @@ func (w *World) petResult(e *entity, ft *fight, exp int) []proto.PetResult {
 	return []proto.PetResult{w.battlePetResult(e, ft.pet, exp)}
 }
 
-func (w *World) battlePetResult(e *entity, slot, exp int) proto.PetResult {
+func (w *World) battlePetResult(e *entity, slot, raw int) proto.PetResult {
 	p := e.pets.Pets[slot]
+	recipient := expBattlePet
+	if slot == e.pets.Ride {
+		recipient = expMount
+	}
+	exp := w.battlePetExperience(e, p, raw, recipient)
 	from := p.Level
 	ups := w.petGainExp(e, p, exp)
-	w.petFeed(e, p, from)
 	w.recordResidentBabyGrowth(e, p, from)
 	return proto.PetResult{Slot: slot, Name: p.displayName(), Exp: exp, LevelUp: ups, Level: p.Level}
 }
@@ -294,7 +298,7 @@ func (w *World) sharedBattlePetResults(e *entity, ft *fight, active, mount int) 
 	results := make([]proto.PetResult, 0, 2)
 	for slot, exp := range raw {
 		if pet := e.pets.Pets[slot]; exp > 0 && pet != nil && pet.HP > 0 {
-			results = append(results, w.battlePetResult(e, slot, e.addExp.boost(w.Rules.scaleExp(exp))))
+			results = append(results, w.battlePetResult(e, slot, exp))
 		}
 	}
 	return results

@@ -451,7 +451,7 @@ func (w *World) residentSocialPeer(e *entity) *entity {
 	for _, other := range w.floors[e.floor] {
 		if other == e || other.aiActor == nil || other.aiActor.resident == nil || other.aiActor.resident.returning ||
 			other.busy() || other.party != nil || other.fs&fsTell == 0 || other.hidden() ||
-			other.aiActor.resident.script != nil || residentHasFreight(other) ||
+			other.aiActor.resident.script != nil || other.aiActor.resident.supportGate != nil || residentHasFreight(other) ||
 			chebyshev(e, other) > ViewRadius {
 			continue
 		}
@@ -565,6 +565,7 @@ func (w *World) expireResidentTrainingTeam(e *entity, now time.Time) {
 		return
 	}
 	w.leaveParty(e, true)
+	r.supportPeers, r.supportRoute = [2]*entity{}, ""
 	r.residentTeamUntil, r.residentTeamTravelUntil = time.Time{}, time.Time{}
 	w.recordAIProfile(e.aiActor, "散队", "练级队约定时间到或需要补给，先各自行动")
 	w.saveAIActor(e)

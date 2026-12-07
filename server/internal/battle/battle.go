@@ -110,8 +110,9 @@ type Fighter struct {
 	// KilledRide 表示打倒的人那时骑着宠物（骑宠分到 6 成经验）
 	KilledBy       int
 	KilledRide     bool
-	SharedExp      int  // raw EXPSHARE accumulated at the time of each enemy defeat
-	expCounted     bool // a defeated enemy has already yielded its shared reward
+	SharedExp      int   // raw EXPSHARE accumulated at the time of each enemy defeat
+	Loot           []int // up to three drops assigned to this player during combat
+	rewardsCounted bool  // a defeated enemy has already yielded its rewards
 	DuelPoints     int
 	DuelDelta      int
 	dpDeathCounted bool
