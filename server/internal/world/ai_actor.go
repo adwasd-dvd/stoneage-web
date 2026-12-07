@@ -568,14 +568,14 @@ func (w *World) placeAIActor(p *aiActorProfile, floor, x, y int) *entity {
 
 func (w *World) aiWalkable(floor, x, y int) bool {
 	f := w.game.Floors[floor]
-	if f == nil || !w.game.Tiles.Walkable(f, x, y) {
+	if f == nil || !w.game.Tiles.Walkable(f, x, y) || w.blockedByGround(floor, x, y) {
 		return false
 	}
 	if _, warp := w.game.WarpAt(floor, x, y); warp {
 		return false
 	}
 	for _, o := range w.floors[floor] {
-		if o.x == x && o.y == y && !o.hidden() && !o.isAIActorPet() {
+		if o.x == x && o.y == y && o.kind != "item" && o.kind != "gold" && !o.hidden() && !o.isAIActorPet() {
 			return false
 		}
 	}

@@ -36,23 +36,24 @@ type ServerGroup struct {
 }
 
 type ObjInfo struct {
-	Transport bool   `json:"transport,omitempty"`
-	ID        int    `json:"id,omitempty"`
-	Kind      string `json:"kind,omitempty"`
-	Name      string `json:"name,omitempty"`
-	Sprite    int    `json:"sprite,omitempty"`
-	X         int    `json:"x,omitempty"`
-	Y         int    `json:"y,omitempty"`
-	Dir       int    `json:"dir,omitempty"`
-	Level     int    `json:"level,omitempty"`
-	Leader    bool   `json:"leader,omitempty"`
-	Battle    int    `json:"battle,omitempty"`
-	Help      bool   `json:"help,omitempty"`
-	Action    int    `json:"action,omitempty"`
-	Family    string `json:"family,omitempty"`
-	Trade     bool   `json:"trade,omitempty"`
-	Vendor    string `json:"vendor,omitempty"`
-	Mind      int    `json:"mind,omitempty"`
+	Transport  bool   `json:"transport,omitempty"`
+	BlocksWalk bool   `json:"blocksWalk,omitempty"`
+	ID         int    `json:"id,omitempty"`
+	Kind       string `json:"kind,omitempty"`
+	Name       string `json:"name,omitempty"`
+	Sprite     int    `json:"sprite,omitempty"`
+	X          int    `json:"x,omitempty"`
+	Y          int    `json:"y,omitempty"`
+	Dir        int    `json:"dir,omitempty"`
+	Level      int    `json:"level,omitempty"`
+	Leader     bool   `json:"leader,omitempty"`
+	Battle     int    `json:"battle,omitempty"`
+	Help       bool   `json:"help,omitempty"`
+	Action     int    `json:"action,omitempty"`
+	Family     string `json:"family,omitempty"`
+	Trade      bool   `json:"trade,omitempty"`
+	Vendor     string `json:"vendor,omitempty"`
+	Mind       int    `json:"mind,omitempty"`
 }
 
 type NpcPos struct {
