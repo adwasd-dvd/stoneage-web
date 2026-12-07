@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"sa/server/internal/data"
+	"sa/server/internal/proto"
 )
 
 const (
@@ -95,6 +96,7 @@ func (w *World) reviewResidentStall(e *entity, now time.Time) {
 }
 
 type residentStallFacts struct {
+	AssistChecks         []proto.AssistScript   `json:"assistChecks,omitempty"`
 	TrialForecast        string                 `json:"trialForecast,omitempty"`
 	MapID                int                    `json:"mapId"`
 	Attempts             []residentStallAttempt `json:"attempts"`
@@ -109,6 +111,24 @@ func (w *World) residentStallFacts(e *entity, stall residentStall) *residentStal
 	if e.eventNow(31) {
 		if plan, ok := playerAssistPlan(playerQuestPrefix + "five-brothers"); ok {
 			facts.TrialForecast = w.residentQuestTrialBlock(e, plan)
+		}
+	}
+
+	if campaign, ok := w.playerTrainingDestination(trainingCampaignID); ok {
+		entry := w.playerTrainingEntry(e, campaign)
+		facts.AssistChecks = append(facts.AssistChecks, proto.AssistScript{
+			ID: entry.ID, Title: entry.Title, Purpose: entry.Purpose, Reason: entry.Reason, Ticket: entry.Ticket,
+		})
+	}
+	for _, plan := range residentActivities {
+		if !e.eventNow(plan.Event) || w.nativeActivityComplete(e, plan) {
+			continue
+		}
+		entry := proto.AssistScript{ID: playerQuestPrefix + plan.ID, Title: plan.Title}
+		w.describeAssistQuestStep(e, plan, &entry)
+		facts.AssistChecks = append(facts.AssistChecks, entry)
+		if len(facts.AssistChecks) >= 3 {
+			break
 		}
 	}
 

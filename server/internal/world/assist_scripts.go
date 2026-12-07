@@ -47,23 +47,7 @@ func (w *World) AssistCatalog(charID int) {
 					entry.Steps = append(entry.Steps, stage.Title)
 				}
 			}
-			step, ok := w.playerActivityStep(e, plan)
-			if ok && step.Target.Action == "feather" {
-				entry.Ticket = "前往" + w.assistFloorName(step.Target.To) + "的精灵羽毛（消耗 1 张）"
-			} else if ok && (step.Target.Action == caveDepartureFeather ||
-				plan.RepeatTripAfter > 0 && playerCaveCanDepart(e, plan)) {
-				entry.Ticket = "前往" + w.assistFloorName(plan.StartFeather) + "的精灵羽毛"
-			}
-			switch {
-			case w.nativeActivityComplete(e, plan):
-				entry.Reason = "这个角色已经完成任务"
-			case !ok:
-				entry.Reason = playerAssistUnavailable(e, plan)
-			case step.Blocked != "":
-				entry.Reason = step.Blocked
-			default:
-				entry.Purpose = step.Task
-			}
+			w.describeAssistQuestStep(e, plan, &entry)
 			entries = append(entries, entry)
 		}
 		for _, script := range w.assistPrograms {
@@ -104,6 +88,26 @@ func (w *World) AssistCatalog(charID int) {
 		})
 		e.client.Send(&proto.AssistCatalog{Scripts: entries})
 	})
+}
+
+func (w *World) describeAssistQuestStep(e *entity, plan activities.Plan, entry *proto.AssistScript) {
+	step, ok := w.playerActivityStep(e, plan)
+	if ok && step.Target.Action == "feather" {
+		entry.Ticket = "前往" + w.assistFloorName(step.Target.To) + "的精灵羽毛（消耗 1 张）"
+	} else if ok && (step.Target.Action == caveDepartureFeather ||
+		plan.RepeatTripAfter > 0 && playerCaveCanDepart(e, plan)) {
+		entry.Ticket = "前往" + w.assistFloorName(plan.StartFeather) + "的精灵羽毛"
+	}
+	switch {
+	case w.nativeActivityComplete(e, plan):
+		entry.Reason = "这个角色已经完成任务"
+	case !ok:
+		entry.Reason = playerAssistUnavailable(e, plan)
+	case step.Blocked != "":
+		entry.Reason = step.Blocked
+	default:
+		entry.Purpose = step.Task
+	}
 }
 
 func (w *World) playerScriptSteps(e *entity, script *activities.Script) ([]string, string) {
