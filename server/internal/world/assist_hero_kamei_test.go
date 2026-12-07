@@ -201,12 +201,34 @@ func TestHeroWindStoneRecruitmentStartsKameiTraining(t *testing.T) {
 }
 
 func TestPlayerTrainsRecruitedKameiAndReceivesWindStone(t *testing.T) {
+	replayHeroKamei(t, false)
+}
+
+func TestResidentTrainsRecruitedKameiAndReceivesWindStone(t *testing.T) {
+	replayHeroKamei(t, true)
+}
+
+func replayHeroKamei(t *testing.T, resident bool) {
+	t.Helper()
 	w, db, game := setup(t)
-	c := newChar(t, db, "hero-kamei-replay", 5535, 5, 7)
-	w.Enter(c, &fakeClient{})
-	id := int(c.ID)
+	var e *entity
+	var id int
+	if !resident {
+		c := newChar(t, db, "hero-kamei-replay", 5535, 5, 7)
+		w.Enter(c, &fakeClient{})
+		id = int(c.ID)
+	}
 	w.Do(func() {
-		e := w.players[id]
+		if resident {
+			if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+				t.Error(err)
+				return
+			}
+			w.EnableAIResidentExpeditions()
+			e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 5535, 5, 7)
+		} else {
+			e = w.players[id]
+		}
 		w.Rules.ShareExp = true
 		w.rnd = rand.New(rand.NewPCG(61, 13))
 		e.char.Level, e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 80, 160, 240, 240, 240
@@ -230,20 +252,32 @@ func TestPlayerTrainsRecruitedKameiAndReceivesWindStone(t *testing.T) {
 			}
 		}
 	})
-	w.AssistTaskControl(id, proto.AssistTaskControl{
-		ID: "quest:hero-wind-stone", Action: "start", ConfirmItems: []int{2432, 2569, 2572}, ConfirmPet: true, ConfirmTicket: true,
-	})
+	if t.Failed() {
+		return
+	}
+	if !resident {
+		w.AssistTaskControl(id, proto.AssistTaskControl{
+			ID: "quest:hero-wind-stone", Action: "start", ConfirmItems: []int{2432, 2569, 2572}, ConfirmPet: true, ConfirmTicket: true,
+		})
+	}
 	w.Do(func() {
 		clock, now := w.now, w.now()
 		defer func() { w.now = clock }()
 		w.now = func() time.Time { return now }
-		e := w.players[id]
+		if resident && !w.startResidentActivityScript(e, &residentHeroWindStoneScript, heroWindStonePlan) {
+			t.Error("resident did not start the Kamei activity")
+			return
+		}
 		var kamei *Pet
 		battles := map[int]int{}
 		var detail string
 		for range 60000 {
 			now = now.Add(time.Second)
-			if e.assistTask == nil || e.assistTask.state != "running" {
+			if resident {
+				if e.aiActor.resident.script == nil {
+					break
+				}
+			} else if e.assistTask == nil || e.assistTask.state != "running" {
 				if e.assistTask != nil {
 					detail = e.assistTask.detail
 				}
@@ -277,9 +311,16 @@ func TestPlayerTrainsRecruitedKameiAndReceivesWindStone(t *testing.T) {
 				continue
 			}
 			e.stepTokens = StepBurst
-			w.tickPlayerAssistTasks()
-			if e.assistTask != nil {
-				detail = e.assistTask.detail
+			if resident {
+				if !now.Before(e.aiActor.nextStep) {
+					w.stepResidentScript(e)
+				}
+				detail = e.aiActor.goal
+			} else {
+				w.tickPlayerAssistTasks()
+				if e.assistTask != nil {
+					detail = e.assistTask.detail
+				}
 			}
 		}
 		if kamei == nil || kamei.Level != 33 || !e.eventDone(57) || !w.hasItem(e, 18559) || battles[65] == 0 || battles[72] == 0 || battles[337] == 0 {
