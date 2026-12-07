@@ -86,6 +86,9 @@ type Fighter struct {
 	Pet    bool // 玩家带出场的宠物（CHAR_TYPEPET），站在主人位置 +5；Player 与 Pet 都不是的就是敌人
 	CharID int  // 玩家的角色 ID
 	Charm  int  // 玩家的魅力（CHAR_WORKFIXCHARM，捕获机率用）
+
+	HitBonus int // 装备额外命中（WORKHITRIGHT）
+
 	// Loyalty 是宠物的忠诚度 0..100（CHAR_WORKFIXAI），决定会不会听指令（BATTLE_PetLoyalCheck）
 	Loyalty int
 	// AIDelta 累计这场战斗里宠物忠诚度变动值（CHAR_PetAddVariableAi 的点数，×100 为 1 点），战斗结束时由世界层加到宠物上
@@ -480,6 +483,10 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 		// 每回合把工作值恢复成基本值（技能的加减只在当回合有效）；酒醉时速度减半
 		f.Atk, f.Def, f.Quick = f.FixAtk, f.FixDef, f.FixQuick
 		f.professionHit = 0
+		if f.professionAimTurns > 0 {
+			// ITEM_equipEffect also applies this working value to the skill timer.
+			f.professionAimTurns += f.FixDef * f.HitBonus / 100
+		}
 		f.applyProfessionModifiers()
 		if f.status[StWeaken] > 0 { // 虚弱：攻防速 ×0.8（Other_DefcharWorkInt）
 			f.Atk, f.Def, f.Quick = f.Atk*8/10, f.Def*8/10, f.Quick*8/10
@@ -1215,10 +1222,10 @@ func (b *Battle) duck(a, d *Fighter, mod int) bool {
 	if per <= 0 {
 		per = 1
 	}
-	if a.Player && a.professionHit != 0 {
+	if hitBonus := a.HitBonus + a.professionHit; a.Player && hitBonus != 0 {
 		// GMSV applies the hit adjustment after the dodge cap. The C RAND
 		// calculation also accepts reversed endpoints for a negative modifier.
-		hit := float64(a.professionHit)
+		hit := float64(hitBonus)
 		lo, hi := hit*0.8, hit*1.2
 		per = max(0, per-lo-float64(int((hi-lo+1)*b.Rnd.Float64())))
 	}

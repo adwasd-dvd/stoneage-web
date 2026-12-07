@@ -158,6 +158,33 @@ func TestProfessionFocusAndDesperateAttack(t *testing.T) {
 	}
 }
 
+func TestProfessionEquipmentHitReducesDodgeAndExtendsNativeTimer(t *testing.T) {
+	var dodges [3]int
+	for seed := uint64(1); seed <= 400; seed++ {
+		for i, bonus := range [][2]int{{0, 0}, {5000, 0}, {5000, 2000}} {
+			b := New(rnd(seed))
+			a := &Fighter{Player: true, Quick: 10, HitBonus: bonus[0], professionHit: bonus[1]}
+			d := &Fighter{Quick: 10000}
+			if b.duck(a, d, 0) {
+				dodges[i]++
+			}
+		}
+	}
+	if !(dodges[0] > dodges[1] && dodges[1] > dodges[2]) {
+		t.Fatalf("expected each hit adjustment to reduce dodges: %v", dodges)
+	}
+	b := New(rnd(1))
+	f := player(0)
+	f.Def, f.HitBonus, f.professionAimTurns, f.professionAimAmount = 100, 40, 2, 100
+	b.Add(f)
+	b.Add(&Fighter{Slot: 10, HP: 1000, MaxHP: 1000, Player: true})
+	b.Resolve(map[int]Command{0: {Kind: Guard}})
+	if f.professionAimTurns != 41 || f.professionHit != 0 {
+		t.Fatalf("the original rebuild adds defence times gear hit / 100 before the countdown: turns=%d, hit=%d",
+			f.professionAimTurns, f.professionHit)
+	}
+}
+
 func TestProfessionBurstUsesCurrentAttack(t *testing.T) {
 	for seed := uint64(1); seed <= 25; seed++ {
 		b, control := New(rnd(seed)), New(rnd(seed))

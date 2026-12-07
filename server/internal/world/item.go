@@ -91,9 +91,9 @@ func (w *World) addItem(inv *inventory, it *Item) int {
 
 // equipMods 是 ITEM_equipEffect：所有装备的能力加总。参数里写了"攻""防""敏""体""气""运""魅""回"的，那一项是百分比。
 // items 是装备着的那几格（角色的装备位或宠物身上的道具），base 是不含装备时的攻、防、敏、HP、MP（用于百分比）。
-func (w *World) equipMods(items []*Item, base [5]int, profession int) (mods [data.ModCount]int, attrib [4]int) {
+func (w *World) equipMods(items []*Item, base [5]int, profession int) (mods [data.ModCount]int, attrib [4]int, hitBonus int) {
 	keys := []string{"攻", "防", "敏", "体", "气", "运", "魅", "回"}
-	for _, it := range items {
+	for slot, it := range items {
 		if it == nil {
 			continue
 		}
@@ -107,6 +107,9 @@ func (w *World) equipMods(items []*Item, base [5]int, profession int) (mods [dat
 				v = base[i] * v / 100
 			}
 			mods[i] += v
+		}
+		if slot != data.SlotShield || def.Type == data.ItemWShield {
+			hitBonus += def.HitBonus
 		}
 		if def.Attrib >= 1 && def.Attrib <= 4 {
 			attrib[def.Attrib-1] += def.AttribValue

@@ -114,6 +114,39 @@ func TestProfessionShieldRequiresWarShield(t *testing.T) {
 	})
 }
 
+func TestProfessionEquipmentHitFromExistingInventory(t *testing.T) {
+	w, db, _ := setup(t)
+	c, _ := petOwner(t, w, db, "hit bonus", 80, 60)
+	w.Do(func() {
+		game := *w.game
+		game.Items = map[int]*data.ItemDef{
+			1: {ID: 1, Type: data.ItemSpear, HitBonus: 5000},
+			2: {ID: 2, Type: data.ItemWShield, HitBonus: 40},
+			3: {ID: 3, Type: data.ItemRing, HitBonus: 900, NeedProfession: professionWizard},
+			4: {ID: 4, Type: data.ItemShield, HitBonus: 900},
+		}
+		w.game = &game
+		p := w.players[int(c.ID)]
+		p.char.Profession = professionFighter
+		p.inv = parseInventory("")
+		p.inv[data.SlotArm], p.inv[data.SlotShield], p.inv[data.SlotDeco1] = &Item{ID: 1}, &Item{ID: 2}, &Item{ID: 3}
+		p.inv = parseInventory(p.inv.String())
+		if got := w.playerFighter(p, 0).HitBonus; got != 5040 {
+			t.Errorf("existing equipped inventory supplied hit bonus %d, want 5040", got)
+		}
+		p.inv[data.SlotShield] = &Item{ID: 4}
+		if got := w.playerFighter(p, 0).HitBonus; got != 5000 {
+			t.Errorf("a non-war shield contributed to hit bonus: %d", got)
+		}
+		w.startBattleWith(p, []*battle.Fighter{{Slot: 10, HP: 1000, MaxHP: 1000}}, nil, nil)
+		p.inv[data.SlotArm], p.fight.itemsDirty = nil, true
+		w.afterMemberTurn(p, nil)
+		if got := p.fight.b.F[p.fight.slot].HitBonus; got != 0 {
+			t.Errorf("broken weapon kept a hit bonus for the next round: %d", got)
+		}
+	})
+}
+
 func TestProfessionSelfBattleCommand(t *testing.T) {
 	w, db, _ := setup(t)
 	c, cl := petOwner(t, w, db, "transpose student", 80, 60)
