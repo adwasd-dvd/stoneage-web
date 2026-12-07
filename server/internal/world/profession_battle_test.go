@@ -749,6 +749,58 @@ func TestProfessionToxinBattleCommandWithReferenceCatalog(t *testing.T) {
 	}
 }
 
+func TestProfessionChaosBattleCommandWithReferenceCatalog(t *testing.T) {
+	pack := os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
+	if pack == "" {
+		t.Skip("set the reference data directory")
+	}
+	skills, err := data.LoadProfessionSkills(filepath.Join(pack, "profession.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, db, _ := setup(t)
+	c, cl := petOwner(t, w, db, "chaos student", 80, 70)
+	id := int(c.ID)
+	target := &battle.Fighter{Slot: 10, HP: 5000, MaxHP: 5000, Tactics: "gu:1"}
+	w.Do(func() {
+		game := *w.game
+		game.ProfessionSkills = skills
+		w.game = &game
+		e := w.players[id]
+		e.char.Profession, e.char.MP = professionFighter, 30
+		e.char.ProfessionSkills = `[{"ID":42,"Proficiency":10000}]`
+		w.startBattleWith(e, []*battle.Fighter{target}, nil, func(string, []*entity) {})
+		e.fight.b.Rnd = rand.New(rand.NewPCG(1, 9))
+		f := e.fight.b.F[e.fight.slot]
+		f.FixAtk, f.FixQuick = 500, 100
+	})
+	start, ok := find[*proto.BattleStart](cl.take())
+	if !ok || len(start.ProfessionSkills) != 1 || start.ProfessionSkills[0].Mp != 28 ||
+		start.ProfessionSkills[0].Name != skills[42].Name {
+		t.Fatalf("the original chaos skill should be selectable for 28 MP: %+v", start)
+	}
+	w.BattleCommand(id, "profession", target.Slot, 0)
+	turn, ok := find[*proto.BattleTurn](cl.take())
+	if !ok || turn.Self == nil || turn.Self.Mp != 2 {
+		t.Fatalf("missing chaos attack or MP settlement: %+v", turn)
+	}
+	var strikes []proto.BattleEvent
+	for _, event := range turn.Events {
+		if event.Skill == skills[42].Name {
+			strikes = append(strikes, event)
+		}
+	}
+	if len(strikes) != 5 || strikes[0].Target != target.Slot || strikes[0].ActorMp != 2 ||
+		strikes[0].Effect != 101684 || strikes[0].Kind != "attack" || strikes[4].Combo {
+		t.Fatalf("missing the five native strikes or animation: %+v", strikes)
+	}
+	flushSaves(w)
+	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil || saved.MP != 2 {
+		t.Fatalf("the battle cost did not persist: MP %d, error %v", saved.MP, err)
+	}
+}
+
 func TestProfessionControlBattleCommandsWithReferenceCatalog(t *testing.T) {
 	pack := os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
 	if pack == "" {
