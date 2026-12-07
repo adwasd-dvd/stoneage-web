@@ -140,3 +140,61 @@ func testJiajiaFreight(t *testing.T, w *World, interrupted bool) {
 		t.Errorf("expected two native settlements at each village, got %v", totals)
 	}
 }
+
+func TestJiajiaFreightKeepsPaidCargoAndReleasesEmptyBatch(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.aiActors.residentRescue = true
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		r := p.resident
+		r.circuit = &fishingCircuit
+		e := w.placeAIActor(p, fishingElderHouse, 20, 16)
+		e.char.Hometown, e.char.Elder, e.char.Level, e.char.HP = 1, -1, 35, -1
+		e.char.Gold = 20000
+		e.inv = &inventory{}
+		e.inv[data.EquipSlots] = &Item{ID: jiajiaShuttleAway.cargo}
+		receipt := residentFreightAccount{
+			Cargo: jiajiaShuttleAway.cargo, Units: 1, Deposit: 15, Started: w.now().UnixNano(),
+			LongRoute: true, LongRouteUnits: 36, ShuttleLegs: 3,
+		}
+		r.freightAccount = receipt
+		r.intent.Goal = "freight"
+		now := w.now()
+		w.now = func() time.Time { return now }
+		for i := 0; i < 60 && e.floor == fishingElderHouse; i++ {
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			if !w.residentDeliveryStep(e) {
+				t.Error("returning to the fishing record point should resume the native exit path")
+				return
+			}
+		}
+		if e.floor != fishingVillage || r.freightAccount != receipt {
+			t.Errorf("walking back into the village must keep the paid cargo, floor %d, account %+v", e.floor, r.freightAccount)
+			return
+		}
+		if w.residentDeliveryStep(e) {
+			t.Error("the shipment should wait for a usable feather")
+		}
+		if source, _, _ := w.residentWorkRoute(e, true); source != nil ||
+			r.freightAccount != receipt || w.countItem(e, jiajiaShuttleAway.cargo) != 1 ||
+			w.countItem(e, samugirFreight.cargo) != 0 || e.char.Gold != 20000 {
+			t.Errorf("a blocked cross-island shipment must keep its original cargo and receipt: %+v", r.freightAccount)
+		}
+		e.inv[data.EquipSlots] = nil
+		if w.residentDeliveryStep(e) || r.freightAccount.LongRoute || r.freightAccount.ShuttleLegs != 0 ||
+			r.freightAccount.Cargo != 0 || e.char.Gold != 20000 {
+			t.Errorf("an empty batch with no valid feather should release its freight slot: %+v", r.freightAccount)
+		}
+		r.freightAccount = residentFreightAccount{LongRoute: true, LongRouteUnits: 36, ShuttleLegs: 2}
+		e.char.Hometown = 0
+		w.placeOnFloor(e, samugirCircuit.villageFloor, 12, 12, 0)
+		if w.residentDeliveryStep(e) || r.freightAccount.LongRoute {
+			t.Error("an empty batch without a route to either counter should release its freight slot")
+		}
+	})
+}

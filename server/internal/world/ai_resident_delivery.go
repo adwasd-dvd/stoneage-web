@@ -70,8 +70,8 @@ func (w *World) residentFreightHasCapacity(candidate *entity) bool {
 }
 
 func (w *World) residentDeliveryStep(e *entity) bool {
-	if e.aiActor.resident.freightAccount.LongRoute && w.stepResidentJiajiaFreight(e) {
-		return true
+	if e.aiActor.resident.freightAccount.LongRoute {
+		return w.stepResidentJiajiaFreight(e)
 	}
 	for _, stop := range []*residentFreightStop{&fishingFreight, &samugirFreight} {
 		if slot := residentCargoSlot(e, stop); slot >= 0 {
@@ -118,6 +118,9 @@ func (w *World) residentWorkOffer(e *entity, compare bool) (source, target *resi
 
 func (w *World) residentWorkRoute(e *entity, compare bool) (source, target *residentFreightStop, backhaul bool) {
 	r := e.aiActor.resident
+	if r.freightAccount.LongRoute {
+		return nil, nil, false
+	}
 	source, target = &fishingFreight, &samugirFreight
 	if r.circuit.villageFloor == samugirCircuit.villageFloor {
 		source, target = target, source
@@ -507,27 +510,50 @@ func (w *World) buyResidentFreightFeather(e *entity, home, abroad *residentFreig
 	return false
 }
 
-func (w *World) useResidentFreightFeather(e *entity, source, target *residentFreightStop) bool {
+func (w *World) residentFreightFlightOffer(e *entity, source, target *residentFreightStop) (slot, cost int, startFlight bool) {
 	account := &e.aiActor.resident.freightAccount
-	slot := w.residentFreightFeatherSlot(e, target)
+	slot = w.residentFreightFeatherSlot(e, target)
 	cost, priced := w.residentFreightFeatherCost(e, target)
-	startFlight := account.ShuttleLegs > 0 && account.StartFlight && slot < 0
+	startFlight = account.ShuttleLegs > 0 && account.StartFlight && slot < 0
 	if startFlight {
 		id := residentFreightFeatherID(target, true)
 		slot = residentFreightFeatherItemSlot(e, id)
 		good, ok := w.residentFreightFeatherGood(source.circuit.villageFloor, id)
 		cost, priced = good.price, ok
 	}
-	if slot < 0 || !priced || e.party != nil || e.busy() {
+	if slot < 0 || !priced {
+		return -1, 0, false
+	}
+	def := w.itemDef(e.inv[slot])
+	if def == nil || def.UseFunc != "ITEM_useWarp" {
+		return -1, 0, false
+	}
+	args := strings.Fields(def.Argument)
+	destination := target.circuit.villageFloor
+	floor := w.game.Floors[destination]
+	if len(args) < 4 || data.Atoi(args[1]) != destination || floor == nil ||
+		!floor.In(data.Atoi(args[2]), data.Atoi(args[3])) {
+		return -1, 0, false
+	}
+	return slot, cost, startFlight
+}
+
+func (w *World) useResidentFreightFeather(e *entity, source, target *residentFreightStop) bool {
+	if e.party != nil || e.busy() {
 		return false
 	}
+	slot, cost, startFlight := w.residentFreightFlightOffer(e, source, target)
+	if slot < 0 {
+		return false
+	}
+	account := &e.aiActor.resident.freightAccount
 	_, _, margin := w.residentFreightQuote(w.freightClerk(source), target)
 	def := w.itemDef(e.inv[slot])
 	road := residentFreightRoadSeconds(e.aiActor.resident)
 	if account.LongRoute {
 		road = 0
 	}
-	if def == nil || !startFlight && !residentFreightFlightPays(w.countItem(e, target.cargo)*margin, cost, road) {
+	if !startFlight && !residentFreightFlightPays(w.countItem(e, target.cargo)*margin, cost, road) {
 		return false
 	}
 	previous := *account

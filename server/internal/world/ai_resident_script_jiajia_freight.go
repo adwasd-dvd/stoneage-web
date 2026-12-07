@@ -78,30 +78,55 @@ func (w *World) residentJiajiaFreightOpportunity(e *entity, state residentDecisi
 
 // Committed trips remain executable after a script interruption or server restart.
 func (w *World) stepResidentJiajiaFreight(e *entity) bool {
-	account := &e.aiActor.resident.freightAccount
+	r := e.aiActor.resident
+	account := &r.freightAccount
 	if !account.LongRoute || e.party != nil || e.busy() {
 		return false
 	}
 	home, away := &jiajiaShuttleHome, &jiajiaShuttleAway
+	switch e.floor {
+	case home.floor, home.circuit.villageFloor, away.floor, away.circuit.villageFloor:
+	case fishingElderHouse:
+		e.aiActor.goal = "取道族长家继续加加货运"
+		w.walkAIResident(e, fishingCircuit.leaveHome[r.doorOffset])
+		return true
+	default:
+		if w.jiajiaFreightCanReturnToFishing(e) && w.returnHome(e) {
+			w.recordResidentTravel(e, "回渔村记录点续办已承诺的加加货运")
+			return true
+		}
+		if !residentHasFreight(e) {
+			w.pauseEmptyJiajiaFreight(e, "当前位置接不上货运路线，保留已有羽毛")
+		}
+		return false
+	}
 	for _, leg := range [][2]*residentFreightStop{{home, away}, {away, home}} {
 		if slot := residentCargoSlot(e, leg[1]); slot >= 0 {
 			return w.residentFreightBetween(e, leg[0], leg[1], slot, false)
 		}
 	}
-	if account.ShuttleLegs == 0 {
-		return false
-	}
 	if e.floor == away.floor || e.floor == away.circuit.villageFloor {
 		home, away = away, home
 	}
-	if e.floor == home.floor {
-		_, count := w.residentFreightOffer(e, w.freightClerk(home), away)
-		if count == 0 {
-			e.aiActor.goal = "加加货运等待补足周转"
-			return false
-		}
+	clerk := w.freightClerk(home)
+	_, count := w.residentFreightOffer(e, clerk, away)
+	_, _, margin := w.residentFreightQuote(clerk, away)
+	feather, cost, startup := w.residentFreightFlightOffer(e, home, away)
+	if account.ShuttleLegs == 0 || count == 0 || feather < 0 || !startup && count*margin <= cost {
+		w.pauseEmptyJiajiaFreight(e, "下一趟缺少可用羽毛、周转金或载货空间，保留已有羽毛")
+		return false
 	}
 	return w.residentFreightBetween(e, home, away, -1, false)
+}
+
+func (w *World) pauseEmptyJiajiaFreight(e *entity, reason string) {
+	r := e.aiActor.resident
+	w.settleResidentFreightAccount(e)
+	r.freightAccount = residentFreightAccount{}
+	r.nextFreight = w.now().Add(10 * time.Minute)
+	e.aiActor.goal = "加加货运暂缓，重新安排下一趟"
+	w.recordAIProfile(e.aiActor, "货运暂缓", reason)
+	w.saveAIActor(e)
 }
 
 func (w *World) stepResidentJiajiaFreightScript(e *entity, run *residentScriptRun) bool {
