@@ -1072,7 +1072,11 @@ func (w *World) aiBattleCommands(e *entity) {
 			protectPet = receivingCare && (petMayFall || pet.HP*5 < pet.MaxHP*2) ||
 				!canFinish && petMayFall && !canRemoveThreat
 		}
-		if target < 0 || target == backup || defend || protectPet || ft.cmd != nil && (ft.cmd.Kind == battle.Capture || ft.cmd.Kind == battle.PetSwap || ft.cmd.Kind == battle.Escape) {
+		// Quest trainees need to survive to earn XP. Keep them guarding and
+		// let the normal healing-skill check below decide when to intervene.
+		trainee := p.resident != nil && p.resident.script != nil &&
+			p.resident.script.practice.selected != nil && w.petAt(e, ft.pet) == p.resident.script.practice.selected
+		if target < 0 || target == backup || defend || protectPet || trainee || ft.cmd != nil && (ft.cmd.Kind == battle.Capture || ft.cmd.Kind == battle.PetSwap || ft.cmd.Kind == battle.Escape) {
 			command = battle.Command{Kind: battle.Guard, Target: -1}
 		}
 		if adaptivePvE && ft.cmd != nil && (ft.cmd.Kind == battle.Attack || ft.cmd.Kind == battle.Guard ||
