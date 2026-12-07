@@ -1,0 +1,157 @@
+package world
+
+import (
+	"os"
+	"slices"
+	"strings"
+)
+
+const residentGuideExcerptRunes = 300
+
+type residentGuideExcerpt struct {
+	Title  string `json:"section"`
+	Text   string `json:"excerpt"`
+	legacy bool
+}
+
+// LoadResidentGuide adds a public reference before the shared brain starts.
+func (b *AIActorBrain) LoadResidentGuide(path string, legacy bool) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	excerpts := indexResidentGuide(string(raw))
+	for i := range excerpts {
+		excerpts[i].legacy = legacy
+	}
+	b.guide = append(b.guide, excerpts...)
+	return nil
+}
+
+func indexResidentGuide(doc string) []residentGuideExcerpt {
+	var excerpts []residentGuideExcerpt
+	var paragraph []string
+	title, excludedDepth := "", 0
+	excluded := func(s string) bool {
+		return strings.Contains(s, "封包") || strings.Contains(s, "外挂") || strings.Contains(s, "GM指令")
+	}
+	flush := func() {
+		if len(paragraph) == 0 {
+			return
+		}
+		text := []rune(strings.Join(paragraph, "\n"))
+		for len(text) > 0 {
+			end := min(len(text), residentGuideExcerptRunes)
+			excerpts = append(excerpts, residentGuideExcerpt{Title: title, Text: string(text[:end])})
+			if end == len(text) {
+				break
+			}
+			text = text[end-32:]
+		}
+		paragraph = paragraph[:0]
+	}
+	for line := range strings.SplitSeq(doc, "\n") {
+		line = strings.TrimSpace(line)
+		label := strings.TrimLeft(line, "#")
+		if depth := len(line) - len(label); depth > 0 && strings.HasPrefix(label, " ") {
+			flush()
+			title = strings.TrimSpace(label)
+			if excludedDepth != 0 && depth <= excludedDepth {
+				excludedDepth = 0
+			}
+			if excludedDepth == 0 && excluded(title) {
+				excludedDepth = depth
+			}
+			continue
+		}
+		if line == "" || line == "---" || excluded(line) {
+			flush()
+			continue
+		}
+		if excludedDepth == 0 && title != "" {
+			paragraph = append(paragraph, line)
+		}
+	}
+	flush()
+	return excerpts
+}
+
+func (b *AIActorBrain) residentGuideFor(o actorObservation) []residentGuideExcerpt {
+	if len(b.guide) == 0 {
+		return nil
+	}
+	current := o.Goal + " " + o.Reason
+	if o.ActiveScript != nil {
+		current += " " + o.ActiveScript.Title
+	}
+	for _, nearby := range o.NearbyScripts {
+		current += " " + nearby.Title
+	}
+	if o.Career != nil {
+		current += " " + o.Career.Name + " " + o.Career.Next
+	}
+	terms := []string{
+		"练级", "柯奥山", "龟洞", "阿布", "海洞", "海主人", "五兄弟", "成人礼", "成年礼", "转生",
+		"骑乘", "骑宠", "忠诚", "雷龙", "老虎", "金虎", "马雷菲亚", "玛蕾菲雅", "圣石",
+		"送货", "快递", "卖肉", "补给", "回复", "料理", "合成", "精灵", "装备", "交易", "荣誉", "家族",
+		"宠物转生", "抓宠", "声望", "交通", "跑环", "哥亚山", "海贼", "马祖",
+	}
+	type term struct {
+		text   string
+		weight int
+	}
+	query := make([]term, 0, len(terms))
+	for _, word := range terms {
+		switch {
+		case strings.Contains(o.Message, word):
+			query = append(query, term{word, 10})
+		case o.Message == "" && strings.Contains(current, word):
+			query = append(query, term{word, 4})
+		case o.Message == "" && strings.Contains(o.Map, word):
+			query = append(query, term{word, 2})
+		}
+	}
+	type match struct {
+		excerpt residentGuideExcerpt
+		score   int
+	}
+	var matches []match
+	sections := make(map[string]int)
+	for _, excerpt := range b.guide {
+		score := 0
+		if excerpt.legacy {
+			title := excerpt.Title
+			if i := strings.LastIndex(title, "（"); i >= 0 {
+				title = title[:i]
+			}
+			if len([]rune(title)) >= 3 && strings.Contains(o.Message+" "+current, title) {
+				score += 50
+			}
+		}
+		for _, q := range query {
+			if strings.Contains(excerpt.Title, q.text) {
+				score += 2 * q.weight
+			}
+			if strings.Contains(excerpt.Text, q.text) {
+				score += q.weight
+			}
+		}
+		if score == 0 {
+			continue
+		}
+		if i, ok := sections[excerpt.Title]; ok {
+			if score > matches[i].score {
+				matches[i] = match{excerpt, score}
+			}
+		} else {
+			sections[excerpt.Title] = len(matches)
+			matches = append(matches, match{excerpt, score})
+		}
+	}
+	slices.SortStableFunc(matches, func(a, b match) int { return b.score - a.score })
+	var top []residentGuideExcerpt
+	for _, result := range matches[:min(3, len(matches))] {
+		top = append(top, result.excerpt)
+	}
+	return top
+}

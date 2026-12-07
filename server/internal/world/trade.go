@@ -38,6 +38,8 @@ type trade struct {
 	sides      [2]*tradeSide
 	aiSaleSlot int
 	aiDeadline time.Time
+	aiPet      *residentPetOffer
+	aiGear     bool
 }
 
 // side 回传 e 的那一边与对方。
@@ -167,8 +169,12 @@ func (w *World) tradeRequest(e *entity) {
 }
 
 func (w *World) openTrade(e, o *entity) {
+	w.openTradeWithOffer(e, o, nil)
+}
+
+func (w *World) openTradeWithOffer(e, o *entity, offer *residentPetOffer) {
 	w.sysMsg(e, fmt.Sprintf("请稍候，连络%s中···", o.name), colorYellow)
-	t := &trade{sides: [2]*tradeSide{{e: e}, {e: o}}}
+	t := &trade{sides: [2]*tradeSide{{e: e}, {e: o}}, aiPet: offer}
 	e.trade, o.trade = t, t
 	e.client.Send(&proto.TradeOpen{ID: o.id, Name: o.name})
 	o.client.Send(&proto.TradeOpen{ID: e.id, Name: e.name})
@@ -338,13 +344,27 @@ func (w *World) tradeSwap(t *trade) bool {
 	if a.gold > a.e.char.Gold || b.gold > b.e.char.Gold || !ok {
 		return false
 	}
-	if b.e.aiActor != nil && !w.persistAITrade(a, b, invA, invB) {
-		return false
+	bagA, bagB := *a.e.pets, *b.e.pets
+	petsA, petsB := takeTradePets(&bagA, a.pets), takeTradePets(&bagB, b.pets)
+	giveTradePets(&bagA, a.e.char.ID, petsB)
+	giveTradePets(&bagB, b.e.char.ID, petsA)
+	if b.e.aiActor != nil {
+		if a.e.aiActor != nil {
+			switch {
+			case t.aiGear && w.persistResidentGearTrade(a, b, invA, invB):
+			case t.aiPet != nil && w.persistResidentPetTrade(t, a, b, invA, invB, &bagA, &bagB):
+			default:
+				return false
+			}
+		} else if !w.persistAITrade(a, b, invA, invB, &bagA, &bagB) {
+			return false
+		}
 	}
-	*a.e.inv, *b.e.inv = *invA, *invB
-	petsA, petsB := w.tradeTakePets(a), w.tradeTakePets(b)
-	w.tradeGivePets(a.e, petsB)
-	w.tradeGivePets(b.e, petsA)
+	*a.e.inv, *b.e.inv, *a.e.pets, *b.e.pets = *invA, *invB, bagA, bagB
+	if a.gold != b.gold {
+		a.e.noteResidentGold("与" + b.e.name + "交易")
+		b.e.noteResidentGold("与" + a.e.name + "交易")
+	}
 	a.e.char.Gold += b.gold - a.gold
 	b.e.char.Gold += a.gold - b.gold
 	return true
@@ -352,9 +372,12 @@ func (w *World) tradeSwap(t *trade) bool {
 
 // tradeTakePets 从宠物栏拿走放上去的宠物，出战 / 待命的位置跟着清掉。
 func (w *World) tradeTakePets(s *tradeSide) []*Pet {
-	bag := s.e.pets
+	return takeTradePets(s.e.pets, s.pets)
+}
+
+func takeTradePets(bag *petBag, slots []int) []*Pet {
 	var out []*Pet
-	for _, i := range s.pets {
+	for _, i := range slots {
 		if p := bag.Pets[i]; p != nil {
 			out = append(out, p)
 			bag.Pets[i] = nil
@@ -372,9 +395,18 @@ func (w *World) tradeTakePets(s *tradeSide) []*Pet {
 
 // tradeGivePets 放进空格，主人改成新主人（CHAR_OWNERCDKEY，所以新主人能改名）。
 func (w *World) tradeGivePets(e *entity, pets []*Pet) {
+	giveTradePets(e.pets, e.char.ID, pets)
+}
+
+func giveTradePets(bag *petBag, owner int64, pets []*Pet) {
 	for _, p := range pets {
-		p.Owner = e.char.ID
-		w.addPet(e, p)
+		slot := bag.free()
+		if slot < 0 {
+			return
+		}
+		copy := *p
+		copy.Owner = owner
+		bag.Pets[slot] = &copy
 	}
 }
 
@@ -391,9 +423,11 @@ func (w *World) tradeFinish(t *trade, ok bool) {
 		}
 		e.client.Send(&proto.TradeClose{})
 		w.broadcastMark(e)
+		// itemsChanged queues a character snapshot. Include the traded pets
+		// in that snapshot so it cannot overwrite a committed mixed trade.
+		e.char.Pets = e.pets.String()
 		w.itemsChanged(e)
-		w.petsChanged(e)
-		w.saveProgress(e)
+		w.sendPets(e)
 	}
 }
 

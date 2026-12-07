@@ -33,7 +33,7 @@ type ground struct {
 	item    *Item
 	gold    int
 	pet     *Pet
-	owner   int64 // 丢的人（宠物只有他能捡）
+	owner   int64 // 丢的人
 	putTime time.Time
 	follow  bool // 溜宠：跟着主人走、不会因为放太久消失（CHAR_PETFOLLOW_NOW，petfollow.go）
 	steps   int  // 溜宠跟着走了几步（CHAR_WORKPETFOLLOWCOUNT）
@@ -322,6 +322,7 @@ func (w *World) pickOne(e *entity, o *entity) bool {
 			w.sysMsg(e, "无法再拾获Stone了。", colorWhite)
 			return true
 		}
+		e.noteResidentGold("捡起地上的石币")
 		e.char.Gold += n
 		if g.gold -= n; g.gold <= 0 {
 			w.removeGround(o)
@@ -351,10 +352,15 @@ func (w *World) pickOne(e *entity, o *entity) bool {
 			w.sysMsg(e, "宠物数已满。", colorWhite)
 		case p.Level-e.char.Level > 20 && e.char.Trans <= 0:
 			w.sysMsg(e, "无法照顾该宠物。", colorWhite)
-		case g.owner != e.char.ID: // PETUP=0：主人的帐号与角色名都要相同
+		case !w.canAdoptGroundPet(e, g):
 			w.sysMsg(e, "无法拾获该宠物。", colorWhite)
 		default:
-			e.pets.Pets[slot] = p
+			if g.owner != e.char.ID {
+				giveTradePets(e.pets, e.char.ID, []*Pet{p})
+				w.recordResidentPetAcquisition(e, e.pets.Pets[slot], "拾获宠物", fmt.Sprintf("领养地上的%s · Lv.%d", p.displayName(), p.Level))
+			} else {
+				e.pets.Pets[slot] = p
+			}
 			w.removeGround(o)
 			w.sysMsg(e, "拾获 "+p.displayName(), colorWhite)
 			w.petsChanged(e)
@@ -363,6 +369,19 @@ func (w *World) pickOne(e *entity, o *entity) bool {
 		return false
 	}
 	return true
+}
+
+// The original owner can retrieve a dropped pet immediately. The optional
+// sharing rule only applies to ordinary drops, after a brief recovery window.
+func (w *World) canAdoptGroundPet(e *entity, g *ground) bool {
+	if g.owner == e.char.ID {
+		return true
+	}
+	p := g.pet
+	age := w.now().Sub(g.putTime)
+	return w.Rules.SharedGroundPets && p != nil && !g.follow && age >= 5*time.Second && age < w.Rules.GroundPet &&
+		!p.Away && !p.Guard && !p.EventPet && p.MailItem == nil &&
+		!strings.HasPrefix(p.Name, "*") && !strings.HasPrefix(p.FreeName, "*")
 }
 
 func (w *World) removeGround(o *entity) {

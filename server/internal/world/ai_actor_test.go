@@ -23,7 +23,7 @@ func TestAIActorCompanionLifecycle(t *testing.T) {
 	id := int(c.ID)
 	var loadErr error
 	w.Do(func() {
-		loadErr = w.LoadAIActors(context.Background(), 1)
+		loadErr = w.LoadAIActors(context.Background(), 1, 2)
 		if loadErr == nil {
 			w.tickAIActors()
 			w.aiActors.nextTick = time.Now().Add(time.Hour)
@@ -32,9 +32,14 @@ func TestAIActorCompanionLifecycle(t *testing.T) {
 	if loadErr != nil {
 		t.Fatal(loadErr)
 	}
-	visible, ok := find[*proto.ObjAppear](player.take())
-	if !ok || len(visible.Objs) == 0 || visible.Objs[0].ID < aiActorIDBase {
-		t.Fatalf("nearby AI player did not appear: %#v", visible)
+	for _, msg := range player.take() {
+		if appear, ok := msg.(*proto.ObjAppear); ok {
+			for _, obj := range appear.Objs {
+				if obj.ID >= aiActorIDBase {
+					t.Fatalf("an autonomous actor spawned beside the player: %#v", obj)
+				}
+			}
+		}
 	}
 
 	w.Chat(id, "near", "/companion", 0, 1)
@@ -59,6 +64,26 @@ func TestAIActorCompanionLifecycle(t *testing.T) {
 	if p == nil || p.char.Level != 5 {
 		t.Fatalf("expected matching level-five profile, got %v", p)
 	}
+	var followerID int
+	w.Do(func() {
+		o := p.petFollower
+		if o == nil || chebyshev(p.entity, o) > 1 || o.ground != nil || p.entity.pets.Pets[0] == nil {
+			t.Error("companion did not display its active pet on the map")
+			return
+		}
+		followerID = o.id
+	})
+	seenPet := false
+	for _, msg := range player.take() {
+		if appear, ok := msg.(*proto.ObjAppear); ok {
+			for _, obj := range appear.Objs {
+				seenPet = seenPet || obj.ID == followerID && obj.Kind == "pet"
+			}
+		}
+	}
+	if !seenPet {
+		t.Fatal("the nearby client did not receive the pet sprite")
+	}
 
 	w.Move(id, h.X, h.Y, step)
 	w.Do(func() {
@@ -73,6 +98,9 @@ func TestAIActorCompanionLifecycle(t *testing.T) {
 		foe.Def = 0
 		p.entity.char.Exp = bd.NextLevelExp(5) - 1
 		w.startBattleWith(w.players[id], []*battle.Fighter{foe}, nil, func(string, []*entity) {})
+		if p.petFollower != nil || p.entity.fight.pet < 0 || w.floors[p.entity.floor][followerID] != nil {
+			t.Error("the displayed pet did not move from the map into the battle")
+		}
 	})
 	w.BattleCommand(id, "guard", -1, -1)
 	w.Do(func() {
@@ -94,10 +122,13 @@ func TestAIActorCompanionLifecycle(t *testing.T) {
 		if p.entity.fight != nil || p.entity.char.Level <= 5 {
 			t.Errorf("combat did not finish with native XP and leveling; level=%d", p.entity.char.Level)
 		}
+		if p.petFollower == nil {
+			t.Error("the pet did not return to the map after the fight")
+		}
 	})
 	w.Chat(id, "near", "/companion dismiss", 0, 1)
 	w.Do(func() {
-		if p.entity != nil || p.owner != nil || w.players[id].party != nil {
+		if p.entity != nil || p.petFollower != nil || p.owner != nil || w.players[id].party != nil {
 			t.Error("companion was not removed from party and map")
 		}
 	})
@@ -116,6 +147,80 @@ func TestAIActorCompanionLifecycle(t *testing.T) {
 	t.Fatal("missing persisted profile state after battle")
 }
 
+func TestLegacyAIResidentRidesAndItsOtherPetAttacks(t *testing.T) {
+	w, db, game := setup(t)
+	ctx := context.Background()
+	const id = aiActorIDBase + 500008
+	const key = "ai-player:v1:1:reef"
+	var legacy string
+	w.Do(func() {
+		bag := w.StarterPetBag(1, id)
+		raw, err := json.Marshal(aiActorSave{Character: store.Character{
+			ID: id, Level: 3, Sprite: data.PlayerSprites[aiCompanionProfiles*4], HP: -1, MP: 100,
+			Hometown: 1, Pets: bag, Vital: 9, Str: 8, Tgh: 10, Dex: 10,
+		}})
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		legacy = string(raw)
+	})
+	if err := db.PutKV(ctx, key, legacy); err != nil {
+		t.Fatal(err)
+	}
+	w.Do(func() {
+		if err := w.LoadAIActors(ctx, 1, DefaultAIResidents); err != nil {
+			t.Error(err)
+			return
+		}
+		for _, resident := range w.aiActors.profiles {
+			if resident.key == "ai-player:v1:1:samugir-maple" {
+				w.startAIResident(resident)
+				if a := resident.entity; a == nil || a.pets.Battle < 0 || a.pets.Ride < 0 || a.pets.Battle == a.pets.Ride {
+					t.Error("Samugir demonstration resident did not get separate battle and riding pets")
+				}
+			}
+		}
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		w.startAIResident(p)
+		e := p.entity
+		if e == nil || e.pets.Battle != 0 || e.pets.Ride <= 0 || e.char.Charm != data.InitialCharm {
+			t.Error("legacy profile did not set up a battle pet and a separate valid mount")
+			return
+		}
+		if e.pets.Pets[0].EnemyID != 1 || !p.petCareInitialized || w.petLoyalty(e, e.pets.Pets[0]) < 80 {
+			t.Error("pet care upgrade did not train the original pet")
+			return
+		}
+		bd := game.Battle
+		enemy := bd.Enemies[1]
+		foe := battle.NewEnemy(battle.EnemySpec{Enemy: enemy, Temp: bd.Temps[enemy.TempNo], Level: 1}, battle.EnemySlot(0), bd.Skills, w.rnd)
+		foe.HP, foe.MaxHP, foe.Def = 1000, 1000, 0
+		w.startBattleWith(e, []*battle.Fighter{foe}, nil, func(string, []*entity) {})
+		ft := e.fight
+		if ft == nil || ft.b.F[ft.slot].Ride == nil || ft.b.F[ft.slot+5] == nil || ft.pet != e.pets.Battle {
+			t.Error("battle did not include both the mount and the active pet")
+			return
+		}
+		w.aiBattleCommands(e)
+		events := ft.b.Resolve(map[int]battle.Command{ft.slot: {Kind: battle.Guard}, ft.slot + 5: *ft.petCmd})
+		for _, event := range events {
+			if event.Actor == ft.slot+5 && event.Kind == battle.Attack && event.Target == foe.Slot {
+				return
+			}
+		}
+		t.Errorf("the active pet did not perform its own attack: %+v", events)
+	})
+	if !w.Flush(time.Second) {
+		t.Fatal("pet care changes did not reach the save queue")
+	}
+	raw, err := db.GetKV(ctx, key)
+	var saved aiActorSave
+	if err != nil || json.Unmarshal([]byte(raw), &saved) != nil || !saved.PetCareInitialized || saved.Charm != data.InitialCharm {
+		t.Errorf("pet care migration was not saved with the existing profile: %v", err)
+	}
+}
+
 func TestAICompanionMatchesMedicalGapAndSupportsParty(t *testing.T) {
 	w, db, _ := setup(t)
 	h := data.Hometowns[0]
@@ -123,7 +228,7 @@ func TestAICompanionMatchesMedicalGapAndSupportsParty(t *testing.T) {
 	c.Level = 11
 	w.Enter(c, &fakeClient{})
 	w.Do(func() {
-		if err := w.LoadAIActors(context.Background(), 1); err != nil {
+		if err := w.LoadAIActors(context.Background(), 1, 2); err != nil {
 			t.Error(err)
 			return
 		}
@@ -169,7 +274,7 @@ func TestAICompanionAcceptsNativePartyRequest(t *testing.T) {
 	id := int(c.ID)
 	var actor *entity
 	w.Do(func() {
-		if err := w.LoadAIActors(context.Background(), 1); err != nil {
+		if err := w.LoadAIActors(context.Background(), 1, 2); err != nil {
 			t.Error(err)
 			return
 		}
@@ -212,7 +317,7 @@ func TestAIActorBuysAndKeepsWeaponFromNativeShop(t *testing.T) {
 	var profile *aiActorProfile
 	var purchased, remaining int
 	w.Do(func() {
-		if err := w.LoadAIActors(context.Background(), 1); err != nil {
+		if err := w.LoadAIActors(context.Background(), 1, 2); err != nil {
 			t.Error(err)
 			return
 		}
@@ -228,7 +333,7 @@ func TestAIActorBuysAndKeepsWeaponFromNativeShop(t *testing.T) {
 		}
 		w.placeOnFloor(a, shop.floor, shop.x, shop.y+1, 0)
 		old := a.inv[data.SlotArm]
-		w.roamAIActor(a, leader)
+		w.roamAIActor(a)
 		weapon := a.inv[data.SlotArm]
 		purchased, remaining = weapon.ID, a.char.Gold
 		if weapon == old || weapon.Mods[data.ModAtk] <= old.Mods[data.ModAtk] || a.inv[data.EquipSlots] != old {
@@ -268,7 +373,7 @@ func TestAIActorSellsBattleLootAtNativeShop(t *testing.T) {
 	var profile *aiActorProfile
 	var wantGold int
 	w.Do(func() {
-		if err := w.LoadAIActors(context.Background(), 1); err != nil {
+		if err := w.LoadAIActors(context.Background(), 1, 2); err != nil {
 			t.Error(err)
 			return
 		}
@@ -301,7 +406,7 @@ func TestAIActorSellsBattleLootAtNativeShop(t *testing.T) {
 			return
 		}
 		kit := actor.inv[medicine]
-		w.roamAIActor(actor, observer)
+		w.roamAIActor(actor)
 		if actor.char.Gold != wantGold || w.countItem(actor, lootID) != 0 || actor.inv[medicine] != kit || actor.inv[data.SlotArm] == nil {
 			t.Error("selling loot should pay the native price and keep the weapon and medicines")
 		}
@@ -328,7 +433,7 @@ func TestAIMedicUsesAndReplenishesNativeBattleMedicine(t *testing.T) {
 	shop := findNPC(t, w, "ItemShop", "ss_1005_14_14")
 	c, _ := besideNPC(t, w, db, "watchmedic", shop)
 	w.Do(func() {
-		if err := w.LoadAIActors(context.Background(), 1); err != nil {
+		if err := w.LoadAIActors(context.Background(), 1, 2); err != nil {
 			t.Error(err)
 			return
 		}
@@ -346,14 +451,14 @@ func TestAIMedicUsesAndReplenishesNativeBattleMedicine(t *testing.T) {
 		}
 		const healingSupply = 1500
 		initial := actor.char.Gold
-		w.roamAIActor(actor, leader)
+		w.roamAIActor(actor)
 		slot := w.recoveryItemSlot(actor.inv)
 		if slot < 0 || actor.inv[slot].ID != healingSupply || actor.char.Gold != initial-game.Items[healingSupply].Cost {
 			t.Error("empty medic did not buy the ordinary pharmacy supply at list price")
 			return
 		}
 		gold := actor.char.Gold
-		w.roamAIActor(actor, leader)
+		w.roamAIActor(actor)
 		if actor.char.Gold != gold || w.countItem(actor, healingSupply) != 1 {
 			t.Error("medic bought more supplies while still carrying medicine")
 		}
@@ -390,14 +495,14 @@ func TestAIMedicUsesAndReplenishesNativeBattleMedicine(t *testing.T) {
 			return
 		}
 		w.placeOnFloor(actor, shop.floor, shop.x, shop.y+1, 0)
-		w.roamAIActor(actor, leader)
+		w.roamAIActor(actor)
 		if actor.char.Gold != gold-game.Items[healingSupply].Cost || w.countItem(actor, healingSupply) != 1 {
 			t.Error("the medic did not replenish the medicine consumed in combat")
 		}
 	})
 }
 
-func TestAIActorsAppearNearPlayersOnSeparateMaps(t *testing.T) {
+func TestAIResidentsAppearOnlyToPlayersOnTheirMap(t *testing.T) {
 	w, db, _ := setup(t)
 	var clients [2]*fakeClient
 	for i, h := range data.Hometowns[:2] {
@@ -407,7 +512,7 @@ func TestAIActorsAppearNearPlayersOnSeparateMaps(t *testing.T) {
 		clients[i].take()
 	}
 	w.Do(func() {
-		if err := w.LoadAIActors(context.Background(), 1); err != nil {
+		if err := w.LoadAIActors(context.Background(), 1, 2); err != nil {
 			t.Error(err)
 			return
 		}
@@ -416,20 +521,20 @@ func TestAIActorsAppearNearPlayersOnSeparateMaps(t *testing.T) {
 		w.tickAIActors()
 		w.aiActors.nextTick = time.Now().Add(time.Hour)
 	})
-	var seen [2]int
+	seen := [2]map[int]bool{{}, {}}
 	for i, cl := range clients {
 		for _, msg := range cl.take() {
 			if appear, ok := msg.(*proto.ObjAppear); ok {
 				for _, obj := range appear.Objs {
 					if obj.ID >= aiActorIDBase {
-						seen[i] = obj.ID
+						seen[i][obj.ID] = true
 					}
 				}
 			}
 		}
 	}
-	if seen[0] == 0 || seen[1] == 0 || seen[0] == seen[1] {
-		t.Fatalf("expected distinct simulated players near both clients, got %v", seen)
+	if len(seen[0]) != 0 || len(seen[1]) != 2 {
+		t.Fatalf("only the fishing village client should see the two residents, got %v", seen)
 	}
 }
 
@@ -471,7 +576,7 @@ func TestAIActorTrainsThroughNativeEncountersWithoutModel(t *testing.T) {
 		battleData.Areas = []data.EncountArea{hunting}
 		fixture.Battle = &battleData
 		w.game = &fixture
-		if err := w.LoadAIActors(context.Background(), 1); err != nil {
+		if err := w.LoadAIActors(context.Background(), 1, 2); err != nil {
 			t.Error(err)
 			return
 		}
@@ -487,7 +592,7 @@ func TestAIActorTrainsThroughNativeEncountersWithoutModel(t *testing.T) {
 		}
 		w.placeOnFloor(actor, floor, outside[0], outside[1], 0)
 		level, exp := actor.char.Level, actor.char.Exp
-		w.roamAIActor(actor, observer)
+		w.roamAIActor(actor)
 		if actor.fight == nil || [2]int{actor.x, actor.y} != inside {
 			t.Error("default AI did not walk into a native encounter")
 			return

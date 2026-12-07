@@ -170,45 +170,51 @@ func (w *World) transOpen(p, n *entity) {
 
 // transCheck 是 NPC_TransmigrationCheck：回传现在的转生次数（条件都达成），已经 6 转回 6，条件不足回 -1。
 func (w *World) transCheck(p *entity) int {
+	status, detail := w.transRequirements(p)
+	if detail != "" {
+		w.sysMsg(p, detail, colorWhite)
+	}
+	return status
+}
+
+func (w *World) transRequirements(p *entity) (int, string) {
 	num := p.char.Trans
 	if num >= transMax {
-		return transMax
+		return transMax, ""
 	}
 	if p.char.Level < transMinLevel {
-		return -1
+		return -1, ""
 	}
 	for _, ev := range transNeedEvents {
 		if !p.eventDone(ev) {
-			return -1
+			return -1, ""
 		}
 	}
 	switch {
 	case num < 4:
 		if transFindPet(p, func(pet *Pet) bool { return pet.TempNo == transGuardians[num] }) < 0 {
-			return -1
+			return -1, ""
 		}
 	case num == 4:
 		for _, t := range transGuardians {
 			if transFindPet(p, func(pet *Pet) bool { return pet.TempNo == t }) < 0 {
-				return -1
+				return -1, ""
 			}
 		}
 	default: // 第 6 转
 		if transFindPet(p, transSixPetOK) < 0 {
-			w.sysMsg(p, "你没有带2转的宠物哦!", colorWhite)
-			return -1
+			return -1, "你没有带2转的宠物哦!"
 		}
 		for _, ev := range transSixEvents {
 			if !p.eventDone(ev) {
-				return -1
+				return -1, ""
 			}
 		}
 		if w.countItem(p, transShard) < 15 {
-			w.sysMsg(p, "你没有带15个魔界之门的碎片哦!", colorWhite)
-			return -1
+			return -1, "你没有带15个魔界之门的碎片哦!"
 		}
 	}
-	return num
+	return num, ""
 }
 
 func transSixPetOK(pet *Pet) bool {
@@ -302,6 +308,7 @@ func (w *World) transYesMsg(p, n *entity, tensei, k int) {
 func (w *World) transmigrate(p *entity, arg string, village int) bool {
 	c := &p.char
 	next := c.Trans + 1
+	levelBefore := c.Level
 	present := 0
 	if list := strings.Split(transVillageArg(arg, village, "Present"), "."); next-1 < len(list) {
 		present = data.Atoi(list[next-1])
@@ -327,6 +334,9 @@ func (w *World) transmigrate(p *entity, arg string, village int) bool {
 	w.itemsChanged(p)
 	w.flushQuests(p)
 	w.sendStatus(p)
+	if p.aiActor != nil && w.awardResidentMilestone(p, fmt.Sprintf("character-rebirth:%d", next), 35) {
+		w.recordAIProfile(p.aiActor, "转生", fmt.Sprintf("Lv.%d 完成人物第 %d 转 · +35 行为分", levelBefore, next))
+	}
 	w.saveProgress(p)
 	return true
 }
@@ -370,6 +380,7 @@ func (w *World) transReset(p *entity) {
 		w.metamo(p, nil, 0)
 	}
 	c.HP = -1
+	w.broadcastPlayerLevel(p)
 }
 
 // transStatus 是 NPC_TransmigrationStatus + NPC_TransCalculation：
@@ -563,7 +574,27 @@ func (w *World) petTransmigrate(p *entity, slot int, seg string) string {
 			w.giveUpPet(p, i)
 		}
 	}
+	beforeGrowth := 0
+	if p.aiActor != nil && p.aiActor.resident != nil {
+		beforeGrowth = visiblePetGrowthValue(w.petExt(pet).Grow)
+	}
 	w.petReborn(p, pet, temp, work)
+	if p.aiActor != nil && p.aiActor.resident != nil {
+		after := visiblePetGrowthValue(w.petExt(pet).Grow)
+		text := fmt.Sprintf("%s完成第 %d 转，预计成长综合值 %d → %d，重新从 1 级开始",
+			pet.displayName(), pet.Trans, beforeGrowth, after)
+		points := 0
+		switch {
+		case after*100 > beforeGrowth*102:
+			points = 12
+		case after*100 < beforeGrowth*98:
+			points = -6
+		}
+		if points != 0 && w.awardResidentMilestone(p, fmt.Sprintf("pet-rebirth:%d:%d", pet.TempNo, pet.Trans), points) {
+			text += fmt.Sprintf(" · 培养 %+d 分", points)
+		}
+		w.recordAIProfile(p.aiActor, "宠物转生", text)
+	}
 	w.sysMsg(p, pet.displayName()+" 接受了精灵王的祝福！", colorWhite)
 	for i := data.EquipSlots; i < data.ItemSlots; i++ {
 		if it := p.inv[i]; it != nil {

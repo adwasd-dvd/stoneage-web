@@ -1,0 +1,482 @@
+package world
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/data"
+)
+
+const residentForageMinHP = 55
+const residentScriptStartRadius = 12
+
+// Automatic trials need self-contained instructions. Keep scripts with
+// unresolved client menu positions available for explicit playtesting.
+func residentScriptTrialReady(p *activities.Script) bool {
+	if p.Unavailable != "" {
+		return false
+	}
+	for _, instruction := range p.Code {
+		switch scriptArg(instruction, 0) {
+		case "review", "input":
+			return false
+		case "buy":
+			if _, err := strconv.Atoi(scriptArg(instruction, 1)); err == nil {
+				return false
+			}
+		case "set":
+			if scriptArg(instruction, 1) == "锁定骑宠" {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (w *World) residentScriptReady(e *entity, program *activities.Script) bool {
+	r, now := e.aiActor.resident, w.now()
+	if program == &residentRebirthScript && w.residentRebirthNPC(e) == nil {
+		return false
+	}
+	if residentDepositSpecies(program) != "" && e.pets.freeCount() > 1 {
+		return false
+	}
+	outcome := r.scriptExperience[program.ID]
+	if now.Before(outcome.Until) && !outcome.Useful {
+		return false
+	}
+	if r.script != nil || r.returning || e.party != nil || e.char.Level < max(10, program.AutoMinLevel) ||
+		now.Before(r.nextScriptTrial) || w.aiActors.activeScriptTrials >= 6 ||
+		program.Unavailable != "" || program.ID == r.lastScript && now.Before(r.lastScriptUntil) ||
+		w.residentScriptOnHold(program.ID, e.floor) || !w.residentScriptTripReady(e, program) {
+		return false
+	}
+	hp, mp := w.maxHPMP(e)
+	if program != &residentRebirthScript && (e.char.HP >= 0 && e.char.HP*4 < hp*3 || e.char.MP*2 < mp || w.freeBagSlots(e) < 2) {
+		return false
+	}
+	return true
+}
+
+func (w *World) residentScriptStart(e *entity, program *activities.Script) (aiWaypoint, bool) {
+	best, distance := aiWaypoint{}, -1
+	if !w.residentScriptReady(e, program) {
+		return best, false
+	}
+	for _, entry := range w.aiActors.scriptStarts[e.floor] {
+		if entry.program != program || !entry.trial {
+			continue
+		}
+		at := aiWaypoint{x: entry.anchor[0], y: entry.anchor[1], radius: residentScriptStartRadius}
+		if d := w.residentScriptStartDistance(e, at); d >= 0 && (distance < 0 || d < distance) {
+			best, distance = at, d
+		}
+	}
+	return best, distance >= 0
+}
+
+func (w *World) residentScriptStartDistance(e *entity, at aiWaypoint) int {
+	if distance := max(abs(e.x-at.x), abs(e.y-at.y)); distance <= at.radius {
+		return distance
+	} else if distance > 44 {
+		return -1
+	}
+	path := w.searchAIResidentPath(e, e.x, e.y, at, 50)
+	if len(path) == 0 {
+		return -1
+	}
+	return at.radius + len(path)
+}
+
+func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*activities.Script, float64) {
+	var best *activities.Script
+	var score float64
+	var distances map[activities.Point]int
+	for _, entry := range w.aiActors.scriptStarts[e.floor] {
+		if !entry.trial || max(abs(entry.anchor[0]-e.x), abs(entry.anchor[1]-e.y)) > 44 ||
+			!w.residentScriptReady(e, entry.program) {
+			continue
+		}
+		p := entry.program
+		value := 0.0
+		transport := residentScriptIsTransport(p)
+		if transport {
+			value, _, _ = w.residentTransportOpportunity(e, p, state)
+		}
+		switch {
+		case p == &residentRebirthScript:
+			value = 4.5
+			if e.char.Level >= residentRebirthTarget(e) {
+				value = 8
+			}
+		case transport:
+			// Transport has already been scored against its objective.
+		case residentDepositSpecies(p) != "":
+			value = 1.4 - float64(petPoolCost(e))/float64(max(1, state.Spendable))
+			if e.aiActor.resident.disposition.Style == "养宠" {
+				value += .4
+			}
+		case p.Category == "任务" || p.Category == "声望":
+			value = 1.5
+		case p.Category == "练级":
+			if sample := e.aiActor.resident.training.latest; sample != nil && !sample.Baseline && sample.PerMinute < 1 {
+				value = 1.7
+			}
+		case p.Category == "抓宠":
+			if e.pets.freeCount() > 1 && (state.PetLevel < state.Level-5 || e.aiActor.resident.disposition.Style == "养宠") {
+				value = 1.6
+			}
+		case p.Category == "料理":
+			if state.Recovery < 4 {
+				value = 1.5
+			}
+		case p.Category == "合成":
+			if estimate, _, checked := w.residentKnownScriptCraft(e, p, state); checked {
+				value = estimate
+			} else if state.Gear < 4 && state.Spendable >= state.Reserve {
+				value = 1.5
+			}
+		case p.Category == "宠物转生":
+			if state.PetLevel >= 80 && e.eventDone(4) && e.eventDone(69) && e.eventDone(70) &&
+				strings.Contains(residentMarefiaPlan(e), "79 级 MM") {
+				value = 1.7
+			}
+		case p.Category == "日常" || p.Category == "跑环":
+			value = 1.15
+		default:
+			value = .65
+		}
+		if value == 0 {
+			continue
+		}
+		distance, measured := distances[entry.anchor]
+		if !measured {
+			distance = w.residentScriptStartDistance(e, aiWaypoint{x: entry.anchor[0], y: entry.anchor[1], radius: residentScriptStartRadius})
+			if distances == nil {
+				distances = make(map[activities.Point]int)
+			}
+			distances[entry.anchor] = distance
+		}
+		if distance < 0 {
+			continue
+		}
+		style := e.aiActor.resident.disposition.Style
+		if outcome := e.aiActor.resident.scriptExperience[p.ID]; outcome.Useful && w.now().Before(outcome.Until) {
+			value += w.residentObservedScriptAdjustment(e, state, outcome)
+		}
+		if style == "做任务" && p.Category == "任务" && !transport || style == "养宠" && p.Category == "抓宠" ||
+			style == "冲级" && p.Category == "练级" {
+			value += .6
+		}
+		value -= float64(min(distance, residentScriptStartRadius))/20 +
+			float64(max(0, distance-residentScriptStartRadius))/40 + .04*float64(max(0, p.RunMinutes-5))
+		if value > score || value == score && best != nil && p.ID < best.ID {
+			best, score = p, value
+		}
+	}
+	return best, score
+}
+
+func (w *World) residentMarketValue(e *entity, state residentDecisionState) (float64, string) {
+	r := e.aiActor.resident
+	if e.party != nil {
+		return 0, ""
+	}
+	offer, door := w.residentBestTownSale(e)
+	if offer.shop == nil {
+		if w.canResidentOpenVendor(e) && len(w.residentVendorStock(e)) > 0 {
+			return 1.7, "在村里用原生摊位出售多余宠物或装备"
+		}
+		return 0, ""
+	}
+	shortfall := w.residentCashShortfall(e)
+	sale := offer.cashValue(shortfall)
+	if w.residentDeferTrainingSale(e, sale) {
+		return 0, ""
+	}
+	// Batch small sales into the next visit when there is room for more
+	// drops and enough cash to keep training.
+	c := r.circuit
+	if e.floor != c.villageFloor && e.floor != c.homeFloor && e.floor != c.clinicFloor &&
+		!residentShopInterior(e) && state.FreeBag >= 5 && state.Spendable >= state.Reserve && sale < 2*state.Reserve {
+		return 0, ""
+	}
+	value := .7 + min(3, float64(sale)/float64(max(100, state.Reserve)))
+	if state.FreeBag < 5 {
+		value += 2
+	}
+	if shortfall > 0 {
+		value += 3 * min(1., float64(sale)/float64(shortfall))
+	}
+	reason := fmt.Sprintf("去%s出售闲置货物，这趟预计可收 %d 石币", offer.shop.name, sale)
+	if state.ReviewShortfall >= residentCashMaterialShortfall && !state.ProbationDue.IsZero() {
+		if eta, ok := w.residentTownSaleETA(e, offer.shop, door); ok && eta <= state.ProbationDue.Sub(w.now()) {
+			coverage := float64(min(sale, state.ReviewShortfall)) / float64(state.ReviewShortfall)
+			value += (2.5 - min(2, eta.Seconds()/120)) * coverage
+			reason += fmt.Sprintf("，预计 %.1f 分钟可回款，复审前可补 %d/%d 石币",
+				eta.Minutes(), min(sale, state.ReviewShortfall), state.ReviewShortfall)
+		}
+	}
+	if offer.shop.floor == c.marketFloor {
+		if points := w.residentSupplyRecoveryPoints(e, shortfall, offer.total, true); points > 0 {
+			value += .5 * float64(points)
+			reason += fmt.Sprintf("，预计补齐储备并获 %d 行为分", points)
+		}
+	}
+	return value, reason
+}
+
+func (w *World) residentDeferTrainingSale(e *entity, sale int) bool {
+	r := e.aiActor.resident
+	if sale <= 0 || w.residentCashShortfall(e) > 0 || w.freeBagSlots(e) < 5 || w.game.Battle == nil {
+		return false
+	}
+	threshold := 2 * w.residentCashReserve(e)
+	abu := &residentDungeons[1]
+	if sale < threshold && r.intent.Goal == "pet" &&
+		(r.trainingRoute == abu || residentDungeonAt(e.floor) == abu) &&
+		w.residentAbuPetPractice(e).target > 0 {
+		// The walk and stairs are part of the investment, even before
+		// the active pet reaches the encounter where it earns XP.
+		return true
+	}
+	area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
+	if area == nil || !w.residentTrainingSpotAllowed(e, area) {
+		return false
+	}
+	// Give a training session time to establish itself. Keep a recent
+	// productive measurement if an unrelated action interrupted its window.
+	trial, now := &r.training, w.now()
+	sample := trial.known[area.Index]
+	training := trial.assigned && trial.floor == e.floor && trial.area == area.Index &&
+		!trial.start.IsZero() && (trial.exp > 1 || now.Sub(trial.start) < 90*time.Second)
+	known := sample.Floor == e.floor && sample.Spot != nil && sample.Spot.XPPerMinute > 0 && sample.Score > 0 &&
+		sample.Team == (e.party != nil) && abs(sample.Level-e.char.Level) < 3 && now.Before(sample.Until)
+	if !training && !known {
+		return false
+	}
+	for _, spot := range residentTrainingDestinations {
+		if spot.script != nil && spot.floor == e.floor && spot.script.Destination.Encounter == area.Index {
+			threshold = max(threshold, spot.script.TravelBudget)
+		}
+	}
+	return sale < threshold
+}
+
+func (w *World) residentTownSaleETA(e *entity, shop *entity, entrance aiWaypoint) (time.Duration, bool) {
+	r := e.aiActor.resident
+	goal, handling := residentCounter(shop), 20*time.Second
+	switch {
+	case e.floor == shop.floor:
+	case e.floor == r.circuit.villageFloor:
+		goal, handling = entrance, 45*time.Second
+	case e.floor == fishingOutskirts:
+		// The gate leg is checked directly. Leave a margin for crossing
+		// the village and reaching the buyer on the other side.
+		goal, handling = r.circuit.returnVillage[r.doorOffset], 3*time.Minute
+	default:
+		return 0, false
+	}
+	if goal.reached(e.x, e.y) {
+		return handling, true
+	}
+	steps := len(w.searchAIResidentPath(e, e.x, e.y, goal, 85))
+	if steps == 0 {
+		return 0, false
+	}
+	return handling + time.Duration(steps)*residentStepGap, true
+}
+
+func (s residentDecisionState) livelihoodAdjustment(goal string, readyToTrain bool) float64 {
+	// Liquidity is distinct from score. Spending the clinic reserve cannot
+	// be made acceptable by a high lifetime balance.
+	shortfall := 1 - float64(s.Spendable)/float64(max(1, s.Reserve))
+	shortfall = max(0, shortfall)
+	switch goal {
+	case "market", "freight":
+		if readyToTrain {
+			return 0
+		}
+		return 4 * shortfall
+	case "forage":
+		if s.Gold < s.Reserve+s.Debt {
+			return 4.8
+		}
+		return 1.6 * shortfall
+	case "explore":
+		if readyToTrain {
+			return 0
+		}
+		return -2.5 * shortfall
+	case "craft", "script":
+		return -2.5 * shortfall
+	case "help":
+		if s.Recovery < 4 {
+			return -2 * shortfall
+		}
+	}
+	return 0
+}
+
+func (w *World) residentForageAvailable(e *entity, hp int) bool {
+	r := e.aiActor.resident
+	if w.game.Battle == nil || w.Rules.EncounterRate <= 0 || r.returning || e.party != nil ||
+		w.freeBagSlots(e) < 2 || hp < residentForageMinHP || r.defeats > 0 || residentHasFreight(e) {
+		return false
+	}
+	c := r.circuit
+	if e.floor != c.villageFloor && e.floor != c.homeFloor && e.floor != fishingOutskirts {
+		return false
+	}
+	_, ok := w.residentForageSpot(e)
+	return ok
+}
+
+func (w *World) residentForageSpot(e *entity) (aiWaypoint, bool) {
+	r := e.aiActor.resident
+	training := r.circuit.training
+	// Expeditions replace their exploration anchor as they progress. An
+	// emergency food run still starts by the resident's own village gate.
+	switch r.circuit.villageFloor {
+	case fishingVillage:
+		training = fishingCircuit.training
+	case samugirCircuit.villageFloor:
+		training = samugirCircuit.training
+	}
+	floor := w.game.Floors[fishingOutskirts]
+	if floor == nil {
+		return aiWaypoint{}, false
+	}
+	if r.circuit.villageFloor == samugirCircuit.villageFloor &&
+		e.char.Level >= 24 && w.residentCashShortfall(e) >= residentCashMaterialShortfall {
+		// All groups here drop ordinary meat, unlike the village gate
+		// where a common group has no saleable meat at all.
+		spot := aiWaypoint{x: 581, y: 538}
+		area := w.residentForageArea(e, spot.x, spot.y)
+		if area != nil && area.Index == 65 && w.game.Tiles.Walkable(floor, spot.x, spot.y) {
+			if e.floor != fishingOutskirts || spot.reached(e.x, e.y) ||
+				max(abs(e.x-spot.x), abs(e.y-spot.y)) <= 72 &&
+					(r.destination == spot && r.pathFloor == e.floor && len(r.path) > 0 ||
+						len(w.searchAIResidentPath(e, e.x, e.y, spot, 84)) > 0) {
+				return spot, true
+			}
+		}
+	}
+	for _, side := range []int{r.doorOffset, 1 - r.doorOffset} {
+		spot := training[side]
+		spot.radius = 0
+		if e.floor == fishingOutskirts {
+			distance := max(abs(e.x-spot.x), abs(e.y-spot.y))
+			if distance > 38 && (distance > 64 || w.residentCashShortfall(e) <= 0 ||
+				len(w.searchAIResidentPath(e, e.x, e.y, spot, 80)) == 0) {
+				continue
+			}
+		}
+		// Evaluate the terrain like the resident movement planner. Other
+		// residents do not invalidate the route every time they cross it.
+		_, warp := w.game.WarpAt(fishingOutskirts, spot.x, spot.y)
+		if !warp && w.game.Tiles.Walkable(floor, spot.x, spot.y) &&
+			(e.floor != fishingOutskirts || w.residentWalkable(e, spot.x, spot.y)) &&
+			w.residentForageArea(e, spot.x, spot.y) != nil {
+			return spot, true
+		}
+	}
+	return aiWaypoint{}, false
+}
+
+func (w *World) residentForageArea(e *entity, x, y int) *data.EncountArea {
+	return w.residentForageAreaWithin(e, x, y, min(12, e.char.Level+3))
+}
+
+func (w *World) residentForageAreaWithin(e *entity, x, y, maxLevel int) *data.EncountArea {
+	bd := w.game.Battle
+	area := bd.AreaAt(fishingOutskirts, x, y)
+	if area == nil || area.ProbMax <= 0 || w.residentRecentTrainingDanger(e, e.aiActor.resident.training.known[area.Index]) {
+		return nil
+	}
+	weak, total, meat := 0, 0, false
+	for i, id := range area.Groups {
+		group := bd.Groups[id]
+		if group == nil || area.GroupProbs[i] <= 0 ||
+			group.AppearItem > 0 && !w.hasItem(e, group.AppearItem) ||
+			group.HideItem > 0 && w.hasItem(e, group.HideItem) {
+			continue
+		}
+		for j, enemyID := range group.Enemies {
+			enemy, weight := bd.Enemies[enemyID], group.Probs[j]
+			if enemy == nil || weight <= 0 {
+				continue
+			}
+			total += weight
+			if enemy.LvMax <= maxLevel {
+				weak += weight
+			}
+			for k, itemID := range enemy.Items {
+				if enemy.ItemProbs[k] > 0 && residentMeat(w.game.Items[itemID]) {
+					meat = true
+				}
+			}
+		}
+	}
+	if total > 0 && weak == total && meat {
+		return area
+	}
+	return nil
+}
+
+func (w *World) forageResidentMeat(e *entity) bool {
+	hp, _ := w.maxHPMP(e)
+	if !w.residentForageAvailable(e, decisionHP(e.char.HP, hp)) {
+		return false
+	}
+	spot, _ := w.residentForageSpot(e)
+	return w.walkResidentForage(e, spot)
+}
+
+func (w *World) stepResidentEmergencyForage(e *entity) bool {
+	r := e.aiActor.resident
+	c := r.circuit
+	if !w.aiActors.adaptiveTraining || w.game.Battle == nil || w.Rules.EncounterRate <= 0 ||
+		e.char.Level < 30 || e.char.HP < 60 || r.defeats >= 2 || e.party != nil ||
+		r.script != nil || residentHasFreight(e) || !w.strandedResident(e) || w.freeBagSlots(e) < 2 {
+		return false
+	}
+	if e.floor != c.villageFloor && e.floor != c.homeFloor && e.floor != c.clinicFloor && e.floor != fishingOutskirts {
+		return false
+	}
+	spot, ok := w.residentForageSpot(e)
+	if !ok || w.residentForageAreaWithin(e, spot.x, spot.y, 6) == nil {
+		return false
+	}
+	if r.returning || e.aiActor.goal != "打猎攒口粮和补给钱" {
+		w.recordAIProfile(e.aiActor, "生计应对", "暂时付不起治疗费用，先在村口打低级怪找口粮")
+	}
+	r.returning = false
+	r.nativeRouteID, r.trainingRoute = "", nil
+	return w.walkResidentForage(e, spot)
+}
+
+func (w *World) walkResidentForage(e *entity, spot aiWaypoint) bool {
+	r := e.aiActor.resident
+	w.pauseResidentTraining(e)
+	e.aiActor.goal = "打猎攒口粮和补给钱"
+	switch e.floor {
+	case r.circuit.homeFloor:
+		w.walkAIResident(e, r.circuit.leaveHome[r.doorOffset])
+	case r.circuit.villageFloor:
+		w.walkAIResident(e, r.circuit.leaveVillage[r.doorOffset])
+	case r.circuit.clinicFloor:
+		w.walkAIResident(e, r.circuit.leaveClinic[r.doorOffset])
+	default:
+		area := w.residentForageArea(e, spot.x, spot.y)
+		if w.game.Battle.AreaAt(e.floor, e.x, e.y) == area {
+			w.walkResidentPracticeArea(e, spot, area.Index)
+		} else {
+			w.walkAIResident(e, spot)
+		}
+	}
+	return true
+}

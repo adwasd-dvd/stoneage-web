@@ -2,6 +2,7 @@ package world
 
 import (
 	"strings"
+	"time"
 
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
@@ -26,21 +27,31 @@ func noHelpFloor(floor int) bool {
 func (w *World) BattleHelp(charID int, on bool) {
 	w.Do(func() {
 		e := w.players[charID]
-		if e == nil || e.fight == nil || e.fight.room.pvp || noHelpFloor(e.floor) {
-			return
-		}
-		room := e.fight.room
-		room.help = on
-		msg := e.name + " 在求救！"
-		if !on {
-			msg = e.name + " 决定拒绝帮助。"
-		}
-		for _, m := range room.members {
-			m.client.Send(&proto.HelpFlag{On: on})
-			w.sysMsg(m, msg, colorYellow)
-			w.broadcastMark(m)
-		}
+		w.setBattleHelp(e, on)
 	})
+}
+
+func (w *World) setBattleHelp(e *entity, on bool) bool {
+	if e == nil || e.fight == nil || e.fight.room.pvp || noHelpFloor(e.floor) {
+		return false
+	}
+	room := e.fight.room
+	room.help = on
+	if on {
+		e.aiHelpCallUntil = w.now().Add(20 * time.Second)
+	} else {
+		e.aiHelpCallUntil = time.Time{}
+	}
+	msg := e.name + " 在求救！"
+	if !on {
+		msg = e.name + " 决定拒绝帮助。"
+	}
+	for _, m := range room.members {
+		m.client.Send(&proto.HelpFlag{On: on})
+		w.sysMsg(m, msg, colorYellow)
+		w.broadcastMark(m)
+	}
+	return true
 }
 
 // JoinBattle 是 lssproto_JB_recv → BATTLE_RescueTry。

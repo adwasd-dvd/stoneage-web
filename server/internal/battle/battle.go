@@ -168,6 +168,9 @@ type Fighter struct {
 
 func (f *Fighter) Side() int { return f.Slot / SideOffset }
 
+// NormalInitiative is the pre-roll speed used for a regular attack.
+func (f *Fighter) NormalInitiative() int { return int(f.rideQuick()) + 20 }
+
 // Enemy：敌人（CHAR_TYPEENEMY），既不是玩家也不是宠物。
 func (f *Fighter) Enemy() bool { return !f.Player && !f.Pet }
 
@@ -1253,9 +1256,43 @@ func (b *Battle) damage(a, d *Fighter) int {
 		k0 := b.rand(0, attack/8) - attack/16
 		dmg = int((attack-defense)*2.0 + k0)
 	}
+	return b.scalePhysicalDamage(a, d, dmg)
+}
+
+func (b *Battle) scalePhysicalDamage(a, d *Fighter, dmg int) int {
 	dmg = attrAdjust(a.attrs(), d.attrs(), dmg)
 	dmg = int(float64(dmg) * b.fieldPower(a.attrs()) / b.fieldPower(d.attrs()))
 	return dmg * DamageCalcRate / 100
+}
+
+// EstimateNormalHit uses the midpoint of the native physical damage roll.
+// It is a planning estimate before dodge, critical hits and this turn's guard.
+func (b *Battle) EstimateNormalHit(a, d *Fighter) int {
+	if !a.Alive() || !d.Alive() || !a.canMove() {
+		return 0
+	}
+	atk, def := a.rideAtk(), d.rideDef()*.70
+	if a.Enemy() {
+		atk = atk*1.045 + .02
+	}
+	if d.Enemy() {
+		def = def*1.045 + .02
+	}
+	if d.magStatus == magSuperWall {
+		def *= 1 + float64(d.magN+10)/100
+	}
+	if d.status[StStone] > 0 {
+		def *= 2
+	}
+	dmg := 1
+	switch {
+	case def > atk:
+	case atk < def*8.0/7.0:
+		dmg = int(atk / 32)
+	default:
+		dmg = int((atk - def) * 2)
+	}
+	return max(1, b.scalePhysicalDamage(a, d, dmg))
 }
 
 // fieldPower 是 BATTLE_FieldAttAdjust：有战场属性时，那一种属性越高越有利（0.5 + 属性 × 强度 / 10000 × 0.5），没有时 0.5。

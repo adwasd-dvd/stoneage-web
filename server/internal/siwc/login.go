@@ -219,6 +219,7 @@ func (s *Session) Models(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/json")
 	res, err := s.client.Do(req)
 	if err != nil {
 		return nil, errors.New("could not list ChatGPT plan models")
@@ -234,8 +235,25 @@ func (s *Session) Models(ctx context.Context) ([]string, error) {
 		} `json:"models"`
 		Data []struct{ ID string } `json:"data"`
 	}
-	if err := json.NewDecoder(io.LimitReader(res.Body, 512*1024)).Decode(&list); err != nil {
-		return nil, errors.New("invalid model list")
+	const maxCatalogBytes = 8 << 20
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxCatalogBytes+1))
+	if err != nil {
+		return nil, errors.New("could not read ChatGPT model list")
+	}
+	if len(body) > maxCatalogBytes {
+		return nil, errors.New("ChatGPT model list exceeds 8 MiB")
+	}
+	if err := json.Unmarshal(body, &list); err != nil {
+		var syntax *json.SyntaxError
+		var fieldType *json.UnmarshalTypeError
+		switch {
+		case errors.As(err, &syntax):
+			return nil, fmt.Errorf("invalid model list JSON (%d bytes, error near byte %d)", len(body), syntax.Offset)
+		case errors.As(err, &fieldType):
+			return nil, fmt.Errorf("unexpected model list structure (JSON %s, expected %s, near byte %d)", fieldType.Value, fieldType.Type, fieldType.Offset)
+		default:
+			return nil, errors.New("invalid model list")
+		}
 	}
 	var ids []string
 	if list.Models != nil {

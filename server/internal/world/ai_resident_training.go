@@ -1,0 +1,676 @@
+package world
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"sa/server/internal/battle"
+	"sa/server/internal/data"
+	"sa/server/internal/proto"
+)
+
+const (
+	residentTrainingWindow     = 3 * time.Minute
+	residentLowYieldLimit      = 10 * time.Minute
+	residentLowYieldScoreCost  = 6
+	residentPetLossWindow      = 45 * time.Minute
+	residentTrainingWithdrawal = "战力不足，已及时撤退"
+	residentTrainingPetLoss    = "反复出现战宠或骑宠倒下"
+)
+
+type residentTrainingSample struct {
+	Level         int                      `json:"level"`
+	Score         float64                  `json:"score"`
+	Until         time.Time                `json:"until"`
+	Avoid         bool                     `json:"avoid,omitempty"`
+	Team          bool                     `json:"team,omitempty"`
+	MaxHP         int                      `json:"maxHP,omitempty"`
+	Floor         int                      `json:"floor,omitempty"`
+	Shared        bool                     `json:"shared,omitempty"`
+	Spot          *residentPracticeSpot    `json:"spot,omitempty"`
+	UnsafeUntil   time.Time                `json:"unsafeUntil,omitzero"`
+	UnsafeLevel   int                      `json:"unsafeLevel,omitempty"`
+	UnsafeParty   int                      `json:"unsafeParty,omitempty"`
+	UnsafeLoadout *residentTrainingLoadout `json:"unsafeLoadout,omitempty"`
+	UnsafePetLoss bool                     `json:"unsafePetLoss,omitempty"`
+	PetDownAt     time.Time                `json:"petDownAt,omitzero"`
+	MeasuredAt    time.Time                `json:"measuredAt,omitzero"`
+	Minutes       float64                  `json:"minutes,omitempty"`
+	AbuSolo       *residentAbuSoloProof    `json:"abuSolo,omitempty"`
+}
+
+type residentAbuSoloProof struct {
+	Level int
+	At    time.Time
+}
+
+func (s residentTrainingSample) abuSoloProof() *residentAbuSoloProof {
+	if s.Floor == 10006 && s.Spot != nil && s.Spot.PartySize == 1 && s.Score > 0 && !s.Avoid &&
+		!s.MeasuredAt.IsZero() && s.Spot.XPPerMinute*max(1, s.Minutes) >= 250 {
+		return &residentAbuSoloProof{Level: s.Level, At: s.MeasuredAt}
+	}
+	return s.AbuSolo
+}
+
+type residentPracticeSpot struct {
+	X, Y, PartySize int
+	Monsters        []string
+	Fast            bool
+	XPPerMinute     float64
+}
+
+func residentIsNewcomer(e *entity) bool {
+	return e.char.Trans == 0 && e.char.Level < 8
+}
+
+func (w *World) residentLocalTrainingEstimate(e *entity) (float64, bool) {
+	now := w.now()
+	var best residentTrainingSample
+	for _, sample := range e.aiActor.resident.training.known {
+		if sample.Floor != e.floor || sample.Team != (e.party != nil) || sample.Spot == nil ||
+			sample.Avoid || abs(sample.Level-e.char.Level) >= 3 ||
+			!now.Before(sample.Until) || w.residentRecentTrainingDanger(e, sample) ||
+			max(abs(e.x-sample.Spot.X), abs(e.y-sample.Spot.Y)) > 85 {
+			continue
+		}
+		if sample.MeasuredAt.After(best.MeasuredAt) ||
+			sample.MeasuredAt.Equal(best.MeasuredAt) && sample.Score > best.Score {
+			best = sample
+		}
+	}
+	if best.Spot == nil {
+		return 2, false
+	}
+	return min(6, max(-5, best.Score)), best.Score > 0 && best.Spot.XPPerMinute > 0
+}
+
+type residentTrainingScore struct {
+	Baseline     bool    `json:"baseline,omitempty"`
+	Stage        string  `json:"stage,omitempty"`
+	Experience   float64 `json:"xp"`
+	Wins         int     `json:"wins,omitempty"`
+	Levels       int     `json:"levels"`
+	Deaths       int     `json:"deaths"`
+	Defeats      int     `json:"defeats"`
+	Escapes      int     `json:"escapes"`
+	PetLevels    int     `json:"petLevels"`
+	PetDowns     int     `json:"petDowns"`
+	LowYieldCost int     `json:"lowYieldCost,omitempty"`
+	CasualtyCost int     `json:"casualtyCost,omitempty"`
+	SupplyValue  int     `json:"supplyValue,omitempty"`
+	SupplyCost   float64 `json:"supplyCost,omitempty"`
+	Elapsed      float64 `json:"minutes"`
+	Dry          bool    `json:"dry"`
+	PerMinute    float64 `json:"perMinute"`
+}
+
+func (s residentTrainingScore) settle(elapsed time.Duration) residentTrainingScore {
+	s.Elapsed = elapsed.Minutes()
+	s.Dry = elapsed >= residentTrainingWindow && s.Experience == 0
+	// Wins can boost the training score in proportion to actual progress
+	// toward the next level. Repeated minimum-XP wins earn almost nothing.
+	winBonus := min(float64(min(4, s.Wins)), max(0, s.Experience))
+	s.PerMinute = (s.progressPoints() + winBonus - float64(s.cost()+s.LowYieldCost) - s.SupplyCost) / max(1, s.Elapsed)
+	return s
+}
+
+func (s residentTrainingScore) progressPoints() float64 {
+	_, petLevelBonus, _ := residentTrainingWeights(s.Stage)
+	return .28*s.Experience + float64(8*s.Levels+min(3, s.PetLevels)*petLevelBonus)
+}
+
+// A combat outside a grinding window still advances the career. Keep its
+// payout separate from measured route efficiency and the window's win bonus.
+func (w *World) creditResidentUnmeasuredBattle(e *entity, res *proto.BattleEnd, levelBefore int) {
+	if res.Result != "win" {
+		return
+	}
+	score := residentTrainingScore{Stage: playerResidentCareer(e).Name}
+	if res.Exp > 1 || res.LevelUp > 0 {
+		score.battle(res.Exp, w.game.Battle.NextLevelExp(levelBefore), res.LevelUp, res.Result, false)
+	}
+	for _, pet := range res.Pets {
+		// Very young pets can grow quickly from easy fights. Reserve this
+		// credit for pets already relevant to the resident's current build.
+		if pet.Level >= min(30, max(8, e.char.Level/2)) {
+			score.PetLevels += pet.LevelUp
+		}
+	}
+	points := score.progressPoints()
+	if points <= 0 {
+		return
+	}
+	e.aiActor.resident.training.points += points
+	if score.Levels > 0 || score.PetLevels > 0 {
+		w.recordAIProfile(e.aiActor, "战斗成长", fmt.Sprintf("人物升 %d 级，宠物升 %d 级，获得 %d 经验 · +%.1f 行为分",
+			score.Levels, score.PetLevels, res.Exp, points))
+	}
+}
+
+func residentTrainingWeights(stage string) (death, petLevel, petDown int) {
+	switch stage {
+	case "站稳新手期":
+		return 9, 3, 1
+	case "培养主力与装备":
+		return 7, 3, 2
+	case "打磨转生底子", "准备转生", "六转后的冒险":
+		return 10, 2, 2
+	default:
+		return 7, 2, 1
+	}
+}
+
+func (s residentTrainingScore) cost() int {
+	if s.CasualtyCost != 0 {
+		return s.CasualtyCost
+	}
+	death, _, pet := residentTrainingWeights(s.Stage)
+	return death*s.Deaths + 2*s.Defeats + pet*s.PetDowns
+}
+
+func (w *World) chargeResidentBattleLoss(e *entity, outcome residentTrainingScore) {
+	r := e.aiActor.resident
+	outcome.Stage = playerResidentCareer(e).Name
+	cost := outcome.cost()
+	if cost == 0 {
+		return
+	}
+	r.training.points -= float64(cost)
+	if r.script != nil {
+		r.script.deaths += outcome.Deaths
+		r.script.casualtyCost += cost
+	}
+	if !r.training.start.IsZero() {
+		r.training.outcome.CasualtyCost += cost
+	}
+	w.recordAIProfile(e.aiActor, "战斗扣分", fmt.Sprintf("人物倒下 %d，战败 %d，宠物倒下 %d · -%d 分",
+		outcome.Deaths, outcome.Defeats, outcome.PetDowns, cost))
+}
+
+// A spent consumable has replacement value even if it was picked up for
+// free. Charge only the actual encounter area or its field recovery.
+func (w *World) recordResidentTrainingSupply(e *entity, item *data.ItemDef, count int, area *data.EncountArea) {
+	if e.aiActor == nil || e.aiActor.resident == nil || item == nil || item.Cost <= 0 ||
+		item.UseFunc != "ITEM_useRecovery" || count <= 0 ||
+		!strings.ContainsAny(item.Argument, "体气全") {
+		return
+	}
+	trial := &e.aiActor.resident.training
+	if !trial.start.IsZero() && area != nil && trial.area == area.Index && trial.floor == area.Floor {
+		trial.outcome.SupplyValue += item.Cost * count
+	}
+}
+
+func (s *residentTrainingScore) battle(exp, needed, levels int, result string, died bool) {
+	if needed > 0 {
+		s.Experience += 100 * float64(exp) / float64(needed)
+	}
+	s.Levels += levels
+	switch {
+	case died:
+		s.Deaths++
+	case result == "lose":
+		s.Defeats++
+	case result == "escape":
+		s.Escapes++
+	case result == "win" && exp > 0:
+		s.Wins++
+	}
+}
+
+type residentTrainingTrial struct {
+	area             int
+	floor            int
+	anchor           aiWaypoint
+	start            time.Time
+	exp, losses      int
+	switches         int
+	rate             float64
+	measured         bool
+	assigned         bool
+	known            map[int]residentTrainingSample
+	outcome          residentTrainingScore
+	latest           *residentTrainingScore
+	points           float64
+	spot             *residentPracticeSpot
+	spotXP           int
+	mixed            bool
+	latestShare      *residentTrainingSample
+	lowYield         time.Duration
+	lowArea          int
+	lowPending       time.Duration
+	lowPendingXP     int
+	oneXPArea        int
+	oneXPWins        int
+	nextAdvice       time.Time
+	replacementFloor int
+	replacement      aiWaypoint
+	lastAdvice       string
+	noPracticeFloor  int
+	noPracticeAt     aiWaypoint
+	noPracticeUntil  time.Time
+	gateLayover      bool
+	gateRecheck      time.Time
+	gateRest         aiWaypoint
+}
+
+func (trial *residentTrainingTrial) begin(now time.Time) {
+	trial.start, trial.exp, trial.losses = now, 0, 0
+	trial.outcome = residentTrainingScore{}
+	trial.spot, trial.spotXP, trial.mixed = nil, 0, false
+}
+
+func (w *World) observeResidentPracticeBattle(e *entity, area int, enemies []*battle.Fighter) {
+	if e.aiActor == nil || e.aiActor.resident == nil || e.fight == nil {
+		return
+	}
+	r := e.aiActor.resident
+	if run := r.script; run != nil && run.entryID == residentCaptureScript.ID {
+		target := w.game.Battle.AreaAt(run.entryFloor, run.huntAnchor.x, run.huntAnchor.y)
+		if e.floor != run.entryFloor || target == nil || target.Index != area {
+			run.huntTravelBattles++
+		} else {
+			run.huntBattles++
+			for _, foe := range enemies {
+				if foe.Level == 1 && foe.Seed != nil && foe.Seed.Capture && foe.Name == run.catchNames {
+					run.huntSightings++
+					break
+				}
+			}
+		}
+	}
+	trial := &r.training
+	if trial.start.IsZero() || trial.area != area {
+		return
+	}
+	size := len(e.fight.room.members)
+	fast := w.residentIdleSpeed(w.now()) > 1
+	if trial.spot == nil {
+		trial.spot = &residentPracticeSpot{X: e.x, Y: e.y, PartySize: size, Fast: fast}
+	}
+	if trial.spot.PartySize != size || trial.spot.Fast != fast {
+		trial.mixed = true
+	}
+	for _, enemy := range enemies {
+		if len(trial.spot.Monsters) >= 3 {
+			break
+		}
+		if enemy.Name != "" && !slices.Contains(trial.spot.Monsters, enemy.Name) {
+			trial.spot.Monsters = append(trial.spot.Monsters, enemy.Name)
+		}
+	}
+}
+
+func (w *World) residentPracticeMessage(sample residentTrainingSample) string {
+	f, spot := w.game.Floors[sample.Floor], sample.Spot
+	if f == nil || spot == nil || len(spot.Monsters) == 0 {
+		return ""
+	}
+	mode := "单刷"
+	if spot.PartySize > 1 {
+		mode = fmt.Sprintf("%d 人组队", spot.PartySize)
+	}
+	pace := "正常速度"
+	if spot.Fast {
+		pace = "空服加速"
+	}
+	return fmt.Sprintf("%s (%d,%d) 遇到%s。Lv.%d %s，约 %.0f 经验/分（%s）",
+		f.Name, spot.X, spot.Y, strings.Join(spot.Monsters, "、"), sample.Level, mode, spot.XPPerMinute, pace)
+}
+
+// Training samples include walking, waiting for encounters and battle time.
+func (w *World) residentTrainingGoal(e *entity, fallback aiWaypoint) aiWaypoint {
+	r := e.aiActor.resident
+	trial := &r.training
+	now := w.now()
+	if trial.start.IsZero() {
+		if trial.assigned {
+			trial.begin(now)
+			return trial.anchor
+		}
+		area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
+		if area == nil || area.ProbMax <= 0 {
+			return fallback
+		}
+		trial.anchor, trial.area, trial.floor = fallback, area.Index, e.floor
+		trial.assigned = true
+		trial.begin(now)
+		if at := w.game.Battle.AreaAt(e.floor, fallback.x, fallback.y); at == nil || at.Index != area.Index {
+			trial.anchor = aiWaypoint{x: e.x, y: e.y, radius: 1}
+		}
+		if record, known := trial.known[area.Index]; known && record.Avoid && now.Before(record.Until) {
+			w.chooseResidentTrainingSpot(e, trial)
+		}
+		return trial.anchor
+	}
+	elapsed := now.Sub(trial.start)
+	if elapsed < residentTrainingWindow && trial.losses < 2 &&
+		(trial.lowArea != trial.area || trial.lowYield+elapsed < residentLowYieldLimit) {
+		return trial.anchor
+	}
+	w.settleResidentTraining(e, trial)
+	if trial.latest.LowYieldCost > 0 {
+		trial.assigned = false
+		trial.start = time.Time{}
+		w.saveAIActor(e)
+		return trial.anchor
+	}
+	w.chooseResidentTrainingSpot(e, trial)
+	trial.begin(now)
+	w.saveAIActor(e)
+	return trial.anchor
+}
+
+func (w *World) settleResidentTraining(e *entity, trial *residentTrainingTrial) {
+	now := w.now()
+	elapsed := now.Sub(trial.start)
+	trial.rate = float64(trial.exp) / max(1, elapsed.Minutes())
+	trial.measured = true
+	trial.outcome.Stage = playerResidentCareer(e).Name
+	if elapsed > 0 && e.char.Level < MaxLevel {
+		if trial.lowArea != trial.area {
+			trial.lowArea, trial.lowYield, trial.lowPending, trial.lowPendingXP = trial.area, 0, 0, 0
+		}
+		trial.lowPending += elapsed
+		trial.lowPendingXP += trial.exp
+		if trial.lowPending >= time.Minute {
+			floor := float64(max(1, min(1500, w.game.Battle.NextLevelExp(e.char.Level)/2000)))
+			measured := float64(trial.lowPendingXP) / trial.lowPending.Minutes()
+			if measured < floor {
+				trial.lowYield += trial.lowPending
+				if trial.lowYield >= residentLowYieldLimit {
+					trial.outcome.LowYieldCost = residentLowYieldScoreCost
+					trial.lowYield = 0
+					r := e.aiActor.resident
+					r.intent, r.nextIntent = residentIntent{}, time.Time{}
+					w.recordAIProfile(e.aiActor, "练级效率", fmt.Sprintf("同一练级区累计十分钟低效，实测 %.0f 经验/分、门槛 %.0f，扣 %d 分并换点",
+						measured, floor, residentLowYieldScoreCost))
+				}
+			} else {
+				trial.lowYield = 0
+			}
+			trial.lowPending, trial.lowPendingXP = 0, 0
+		}
+	}
+	if spent := trial.outcome.SupplyValue; spent > 0 {
+		unit := max(200, 4*w.residentCashReserve(e))
+		// Scale like other resident economy decisions, and bound a single
+		// expensive medicine so survival still beats preserving it.
+		trial.outcome.SupplyCost = min(4, float64(spent)/float64(unit))
+		if trial.outcome.SupplyCost >= 1 {
+			w.recordAIProfile(e.aiActor, "练级开销", fmt.Sprintf("本段实际消耗的补品按基础价估值 %d 石币 · 练级净收益扣 %.1f 分",
+				spent, trial.outcome.SupplyCost))
+		}
+	}
+	score := trial.outcome.settle(elapsed)
+	trial.points += score.PerMinute*max(1, score.Elapsed) + float64(score.CasualtyCost)
+	trial.latest = &score
+	if trial.known == nil {
+		trial.known = make(map[int]residentTrainingSample)
+	}
+	hp, _ := w.maxHPMP(e)
+	sample := residentTrainingSample{
+		Level: e.char.Level, Score: score.PerMinute, Until: now.Add(12 * time.Minute), Avoid: trial.losses >= 2 || score.LowYieldCost > 0,
+		Team: e.party != nil, MaxHP: hp, Floor: trial.floor, MeasuredAt: now, Minutes: elapsed.Minutes(),
+	}
+	if sample.Floor == 0 {
+		sample.Floor = e.floor
+	}
+	if (trial.floor == 0 || trial.floor == e.floor) && trial.spot != nil && !trial.mixed &&
+		trial.spotXP > 0 && len(trial.spot.Monsters) > 0 {
+		if area := w.game.Battle.AreaAt(e.floor, trial.spot.X, trial.spot.Y); area != nil && area.Index == trial.area {
+			trial.spot.XPPerMinute = float64(trial.spotXP) / max(1, elapsed.Minutes())
+			sample.Spot = trial.spot
+			sample.Team = trial.spot.PartySize > 1
+		}
+	}
+	previous := trial.known[trial.area]
+	if elapsed < time.Minute && !sample.Avoid && now.Before(previous.Until) &&
+		(previous.Spot != nil || previous.Minutes >= 2 || previous.Avoid) {
+		// A partial sample still contributes to the score, but it should
+		// not displace an established route result after a short detour.
+		return
+	}
+	sample.UnsafeUntil, sample.UnsafeLevel, sample.UnsafeParty = previous.UnsafeUntil, previous.UnsafeLevel, previous.UnsafeParty
+	sample.UnsafeLoadout = previous.UnsafeLoadout
+	sample.UnsafePetLoss = previous.UnsafePetLoss
+	sample.PetDownAt = previous.PetDownAt
+	if sample.Floor == 10006 && !sample.Avoid {
+		sample.AbuSolo = sample.abuSoloProof()
+		if sample.AbuSolo == nil {
+			sample.AbuSolo = previous.abuSoloProof()
+		}
+	}
+	sample.Shared = sample.Spot != nil && elapsed >= time.Minute && !score.Dry && !sample.Avoid && sample.Score > 0 &&
+		e.aiActor.resident.disposition.Sociability >= 2
+	trial.known[trial.area] = sample
+	if sample.Shared {
+		trial.latestShare = &sample
+		w.shareResidentPractice(e, trial.area, sample)
+	}
+}
+
+// A confirmed loss follows the encounter area even if return-to-town
+// interrupts a short training window before it can supply a useful sample.
+func (w *World) markResidentTrainingDanger(e *entity, area *data.EncountArea, partySize int, loadout *residentTrainingLoadout) {
+	w.markResidentTrainingRisk(e, area, partySize, loadout, "战败")
+}
+
+func (w *World) observeResidentTrainingPetLoss(e *entity, area *data.EncountArea, loadout *residentTrainingLoadout) {
+	if area == nil || loadout == nil {
+		return
+	}
+	trial := &e.aiActor.resident.training
+	if trial.known == nil {
+		trial.known = make(map[int]residentTrainingSample)
+	}
+	sample, now := trial.known[area.Index], w.now()
+	repeated := !sample.PetDownAt.IsZero() && !now.Before(sample.PetDownAt) && now.Sub(sample.PetDownAt) <= residentPetLossWindow
+	sample.PetDownAt = now
+	if repeated {
+		sample.PetDownAt = time.Time{}
+	}
+	trial.known[area.Index] = sample
+	if repeated {
+		w.markResidentTrainingRisk(e, area, 1, loadout, residentTrainingPetLoss)
+	}
+}
+
+func (w *World) markResidentTrainingRisk(e *entity, area *data.EncountArea, partySize int, loadout *residentTrainingLoadout, reason string) {
+	r := e.aiActor.resident
+	if area == nil {
+		return
+	}
+	w.rememberResidentFordeFailure(e)
+	if r.training.known == nil {
+		r.training.known = make(map[int]residentTrainingSample)
+	}
+	retryAfter := 25 * time.Minute
+	if loadout != nil {
+		retryAfter = 0
+	}
+	sample := r.training.known[area.Index]
+	sample.UnsafeUntil = w.now().Add(retryAfter)
+	sample.UnsafeLevel, sample.UnsafeParty = e.char.Level, partySize
+	sample.UnsafeLoadout = loadout
+	sample.UnsafePetLoss = reason == residentTrainingPetLoss
+	r.training.known[area.Index] = sample
+	if route := residentNativeRouteByID(r.nativeRouteID); route != nil && route.Destination.Encounter != area.Index {
+		// A loss en route is evidence against paying for the same journey,
+		// even when none of the destination monsters were reached.
+		failed := r.training.known[route.Destination.Encounter]
+		failed.UnsafeUntil, failed.UnsafeLevel, failed.UnsafeParty = sample.UnsafeUntil, sample.UnsafeLevel, sample.UnsafeParty
+		failed.UnsafeLoadout = loadout
+		failed.UnsafePetLoss = sample.UnsafePetLoss
+		r.training.known[route.Destination.Encounter] = failed
+		w.recordAIProfile(e.aiActor, "路线恢复", route.Title+"途中"+reason+"，同等战力暂缓重走这条路线")
+	}
+	if route := residentDungeonAt(area.Floor); route != nil && route.floor == area.Floor {
+		// The first wild fight can happen at an entrance before a
+		// training window opens. Avoid returning by the same entrance.
+		r.training.known[-route.floor] = residentTrainingSample{UnsafeUntil: sample.UnsafeUntil, UnsafeLevel: sample.UnsafeLevel,
+			UnsafeParty: sample.UnsafeParty, UnsafeLoadout: loadout, UnsafePetLoss: sample.UnsafePetLoss}
+	}
+	r.training.assigned = false
+	r.training.replacementFloor = 0
+	r.nativeRouteID, r.trainingRoute = "", nil
+	r.returning = true
+	floorName := fmt.Sprint(area.Floor)
+	if floor := w.game.Floors[area.Floor]; floor != nil {
+		floorName = floor.Name
+	}
+	if loadout != nil {
+		hp, _ := w.maxHPMP(e)
+		if reason == residentTrainingWithdrawal && e.floor == area.Floor && (e.char.HP < 0 || e.char.HP*5 >= hp*3) {
+			if alternative, ok := w.residentNearbyTrainingAnchor(e); ok {
+				r.returning = false
+				r.training.replacement, r.training.replacementFloor = alternative, e.floor
+			}
+		}
+		w.recordAIProfile(e.aiActor, "危险练级点", floorName+reason+"。先换练级点或改善装备、战宠和队伍，再考虑回来")
+		return
+	}
+	w.recordAIProfile(e.aiActor, "危险练级点", fmt.Sprintf("%s%s，先撤回补给，同等战力下 %.0f 分钟内改去别处", floorName, reason, retryAfter.Minutes()))
+}
+
+// A repeatable 1-XP win is a signal from the native experience formula,
+// even if the static encounter estimate had recommended this spot.
+func (w *World) observeResidentOneXP(e *entity, area *data.EncountArea, xp int, result string) {
+	t := &e.aiActor.resident.training
+	if t.start.IsZero() || area == nil || area.Index != t.area || e.char.Level >= MaxLevel || result != "win" {
+		return
+	}
+	if t.oneXPArea != area.Index || xp != 1 {
+		t.oneXPArea, t.oneXPWins = area.Index, 0
+	}
+	if xp != 1 {
+		return
+	}
+	t.oneXPWins++
+	if t.oneXPWins < 3 {
+		return
+	}
+	w.pauseResidentTraining(e)
+	sample := t.known[area.Index]
+	sample.Avoid, sample.Team, sample.Level = true, e.party != nil, e.char.Level
+	sample.Until = w.now().Add(12 * time.Minute)
+	t.known[area.Index] = sample
+	t.assigned, t.replacementFloor, t.oneXPWins = false, 0, 0
+	t.nextAdvice = time.Time{}
+	w.recordAIProfile(e.aiActor, "换练级点", "连续三场胜利只拿到 1 经验，换到仍有收益的练级区")
+}
+
+func (w *World) chooseResidentTrainingSpot(e *entity, trial *residentTrainingTrial) {
+	anchor, area, found := w.betterResidentTrainingSpot(e, trial)
+	if found {
+		trial.switches++
+		name := w.game.Floors[e.floor].Name
+		for _, clue := range residentPracticeSpots {
+			if clue.x == anchor.x && clue.y == anchor.y {
+				name = clue.name
+				break
+			}
+		}
+		w.recordAIProfile(e.aiActor, "换练级点", fmt.Sprintf("原地实测 %.1f 经验/分、%+.1f 评分/分，试试%s (%d,%d)",
+			trial.rate, trial.latest.PerMinute, name, anchor.x, anchor.y))
+		trial.area, trial.anchor = area, anchor
+	}
+}
+
+func (w *World) pauseResidentTraining(e *entity) {
+	trial := &e.aiActor.resident.training
+	if trial.start.IsZero() {
+		return
+	}
+	if trial.losses > 0 || trial.exp > 0 || trial.outcome.Escapes > 0 || trial.outcome.PetLevels > 0 || trial.outcome.PetDowns > 0 || trial.outcome.SupplyValue > 0 || w.now().Sub(trial.start) >= residentTrainingWindow {
+		w.settleResidentTraining(e, trial)
+	}
+	if trial.losses >= 2 || trial.outcome.LowYieldCost > 0 {
+		trial.assigned = false
+	}
+	trial.start = time.Time{}
+}
+
+// Practice spots are places players can recommend, not a ranking derived from
+// encounter tables. Paths and encounter legality are checked by the world.
+var residentPracticeSpots = []struct {
+	name        string
+	x, y, level int
+}{
+	{"渔村村口", 118, 663, 1},
+	{"渔村东北草地", 156, 628, 5},
+	{"萨伊那斯商道", 365, 440, 12},
+	{"萨村村口", 633, 492, 1},
+	{"萨村西南草地", 581, 540, 7},
+}
+
+func (w *World) betterResidentTrainingSpot(e *entity, trial *residentTrainingTrial) (aiWaypoint, int, bool) {
+	best, bestArea := aiWaypoint{}, 0
+	found := false
+	now := w.now()
+	bestGain := 0.35 + 0.15*max(0, trial.latest.PerMinute)
+	if e.aiActor.resident.alternateSpot {
+		bestGain *= 0.7
+	}
+	var goals []aiWaypoint
+	if e.floor == fishingOutskirts {
+		for _, clue := range residentPracticeSpots {
+			if e.char.Level >= clue.level {
+				goals = append(goals, aiWaypoint{x: clue.x, y: clue.y})
+			}
+		}
+	}
+	current := w.residentPracticeConditions(e)
+	for key, reports := range w.aiActors.practiceReports {
+		if key[0] != e.floor || key[1] == trial.area {
+			continue
+		}
+		for _, report := range reports {
+			sample, spot := report.Sample, report.Sample.Spot
+			if report.Author != e.aiActor.key && spot != nil && now.Before(sample.Until) && comparableResidentPractice(current, sample) {
+				goals = append(goals, aiWaypoint{x: spot.X, y: spot.Y})
+			}
+		}
+	}
+	slices.SortFunc(goals, func(a, b aiWaypoint) int {
+		if a.x != b.x {
+			return a.x - b.x
+		}
+		return a.y - b.y
+	})
+	for _, goal := range slices.Compact(goals) {
+		if max(abs(e.x-goal.x), abs(e.y-goal.y)) > 85 {
+			continue
+		}
+		area := w.game.Battle.AreaAt(e.floor, goal.x, goal.y)
+		if area == nil || area.Index == trial.area || !w.residentTrainingSpotAllowed(e, area) {
+			continue
+		}
+		// An untried recommendation gets a small exploration allowance;
+		// actual past results take precedence when available.
+		estimate := 0.55 + 0.7*trial.latest.Experience/max(1, trial.latest.Elapsed)
+		if trial.latest.Dry {
+			estimate += 1.5 // A dry spot is worth replacing even at a neutral score.
+		}
+		if record, seen := trial.known[area.Index]; seen && now.Before(record.Until) && abs(record.Level-e.char.Level) < 3 {
+			if record.Avoid {
+				continue
+			}
+			estimate = record.Score
+		} else if shared, ok := w.residentPracticeAdvice(e, area.Index); ok {
+			// Different builds may perform differently. Keep an exploration prior.
+			estimate = (estimate + shared) / 2
+		}
+		if !w.aiWalkable(e.floor, goal.x, goal.y) {
+			continue
+		}
+		path := w.searchAIResidentPath(e, e.x, e.y, goal, 85)
+		gain := estimate - trial.latest.PerMinute - float64(len(path))*0.018
+		if len(path) != 0 && gain > bestGain {
+			best, bestArea, bestGain, found = goal, area.Index, gain, true
+		}
+	}
+	return best, bestArea, found
+}

@@ -1,0 +1,535 @@
+package world
+
+import (
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"sa/server/internal/battle"
+	"sa/server/internal/data"
+)
+
+const residentMeatReserve = 4
+
+// Keep two treatments' worth of cash on hand for the next hunting trip.
+func (w *World) residentCashReserve(e *entity) int {
+	cost, _ := w.residentHPTreatmentCost(e)
+	return max(60, 2*cost)
+}
+
+func (w *World) residentDiscretionaryGold(e *entity) int {
+	return max(0, e.char.Gold-w.residentCashReserve(e)-e.aiActor.resident.credit.Principal)
+}
+
+// Keep a working supply and sell what the market accepts before dropping
+// excess ordinary drops. Quest rewards and special items are protected.
+func (w *World) clearResidentFishingOverflow(e *entity) bool {
+	if w.freeBagSlots(e) >= 8 || w.residentMeatOffer(e, e.aiActor.resident.circuit.marketFloor, false).shop != nil {
+		return false
+	}
+	return w.discardResidentOverflow(e, false)
+}
+
+func (w *World) discardResidentOverflow(e *entity, onlyVanishing bool) bool {
+	if slot := w.residentOverflowSlot(e, onlyVanishing); slot >= 0 {
+		name := w.itemName(e.inv[slot])
+		w.dropItem(e, slot)
+		if e.inv[slot] == nil {
+			e.aiActor.goal = "整理背包"
+			w.recordAIProfile(e.aiActor, "整理背包", "清理多余的"+name+"，为练级留出道具栏")
+			w.saveAIActor(e)
+			return true
+		}
+	}
+	return false
+}
+
+func residentSupplyReserve(def *data.ItemDef) int {
+	if def == nil || def.DropAtLogout || strings.HasPrefix(def.Name, "*") {
+		return 0
+	}
+	switch def.ID {
+	case 1568, 1572:
+		return 4 // Common gathering materials and field supplies.
+	case 2572, 2573, 2574:
+		if def.VanishDrop && !poolable(def) {
+			return 2
+		}
+	}
+	if def.UseFunc == "ITEM_useStatusRecovery" && !def.VanishDrop && def.Cost > 0 {
+		return 4
+	}
+	if trainingMaterialBuyback(def) > 0 {
+		return 2
+	}
+	return 0
+}
+
+func (w *World) residentOverflowSlot(e *entity, onlyVanishing bool) int {
+	seen := map[int]int{}
+	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+		item := e.inv[slot]
+		def := w.itemDef(item)
+		if item == nil || def == nil || item.QuestReward || item.Merged || onlyVanishing && !def.VanishDrop {
+			continue
+		}
+		if reserve := residentSupplyReserve(def); reserve > 0 {
+			if seen[def.ID] >= reserve && item.count() == 1 {
+				return slot
+			}
+			seen[def.ID] += item.count()
+		}
+	}
+	return -1
+}
+
+// Ordinary meat is both a field ration and a commodity. Quest food, bound
+// drops and medicines with another purpose stay out of the sale pool.
+func residentMeat(def *data.ItemDef) bool {
+	return def != nil && def.Type == data.ItemDish && def.UseFunc == "ITEM_useRecovery" &&
+		strings.Contains(def.Name, "肉") && strings.HasPrefix(strings.TrimSpace(def.Argument), "体") &&
+		argNum(def.Argument, "体", 0) > 0 && def.Field != 1 && def.Cost > 0 &&
+		!def.DropAtLogout && !def.VanishDrop && !strings.HasPrefix(def.Name, "*")
+}
+
+// Shop windows accept facing the NPC two tiles away, including across a counter.
+func residentCounter(n *entity) aiWaypoint {
+	return aiWaypoint{x: n.x, y: n.y, radius: 2, counter: true}
+}
+
+type residentShopOffer struct {
+	shop       *entity
+	slot       int
+	count      int
+	total      int
+	batchTotal int
+}
+
+func (o residentShopOffer) cashValue(shortfall int) int {
+	if shortfall > 0 {
+		return max(o.total, o.batchTotal)
+	}
+	return o.total
+}
+
+func (w *World) residentBestTownSale(e *entity) (residentShopOffer, aiWaypoint) {
+	r := e.aiActor.resident
+	c, side := r.circuit, r.doorOffset
+	best, door := w.residentMeatOffer(e, c.marketFloor, false), c.enterMarket[side]
+	shortfall := w.residentCashShortfall(e)
+	for _, entry := range []aiWaypoint{c.enterGearShop, c.enterAccessoryShop} {
+		if offer := w.residentGearOffer(e, entry.exitFloor, false); offer.total > best.cashValue(shortfall) {
+			best, door = offer, entry
+		}
+	}
+	slot := w.residentSalePetSlot(e)
+	if shop := w.residentPetBuyer(e, c.petShopFloor, slot, false); shop != nil {
+		if price := w.petSellCost(e, shop, e.pets.Pets[slot]); price > best.cashValue(shortfall) {
+			best, door = residentShopOffer{shop: shop, slot: slot, count: 1, total: price}, c.enterPetShop[side]
+		}
+	}
+	return best, door
+}
+
+func (w *World) residentClinicBeforeMarket(e *entity) bool {
+	r := e.aiActor.resident
+	if !w.aiActors.adaptiveTraining || !r.returning || r.clinicVisited || e.char.HP < 0 {
+		return false
+	}
+	hp, _ := w.maxHPMP(e)
+	if e.char.HP*2 >= hp {
+		return false
+	}
+	cost, found := w.residentHPTreatmentCost(e)
+	return found && e.char.Gold >= cost
+}
+
+func (w *World) stepResidentTreatmentSale(e *entity) bool {
+	r := e.aiActor.resident
+	c, side := r.circuit, r.doorOffset
+	alreadyGoing := r.fundingTreatment
+	r.fundingTreatment = false
+	if !w.aiActors.adaptiveTraining || e.busy() || e.party != nil || e.bus != nil || r.script != nil ||
+		residentHasFreight(e) || !w.strandedResident(e) {
+		return false
+	}
+	// Use a buyer on the home circuit rather than wait at the clinic when
+	// the resident can already pay by selling ordinary items it owns.
+	if e.floor != c.homeFloor && e.floor != c.clinicFloor && e.floor != c.villageFloor &&
+		e.floor != fishingOutskirts && !residentShopInterior(e) {
+		return false
+	}
+	cost, _ := w.residentHPTreatmentCost(e)
+	offer, door := w.residentBestTownSale(e)
+	if offer.shop == nil || e.char.Gold+max(offer.total, offer.batchTotal) < cost {
+		return false
+	}
+	if !alreadyGoing {
+		w.recordAIProfile(e.aiActor, "生计应对", fmt.Sprintf("治疗还差 %d 石币，先卖闲置物品凑诊费", cost-e.char.Gold))
+	}
+	r.fundingTreatment, r.returning, r.clinicVisited = true, true, false
+	e.aiActor.goal = "出售闲置物品凑诊费"
+	switch e.floor {
+	case c.homeFloor:
+		w.walkAIResident(e, c.leaveHome[side])
+	case c.clinicFloor:
+		w.walkAIResident(e, c.leaveClinic[side])
+	case c.villageFloor:
+		w.walkAIResident(e, door)
+	case fishingOutskirts:
+		if !w.travelAIResident(e) {
+			w.walkAIResident(e, c.returnVillage[side])
+		}
+	default:
+		if offer.shop.floor == e.floor {
+			w.walkAIResident(e, residentCounter(offer.shop))
+		} else {
+			// Let the regular shop exit return us to the village.
+			return false
+		}
+	}
+	return true
+}
+
+func (w *World) residentMeatOffer(e *entity, floor int, nearby bool) residentShopOffer {
+	stock, supply := 0, map[int]int{}
+	shortfall := w.residentCashShortfall(e)
+	meatReserve := w.residentMarketRationReserve(e, shortfall)
+	life := e.aiActor.resident.livelihood
+	emergencyDannaSale := floor == dannaMarketFloor && life != nil && life.CashWarning &&
+		shortfall >= residentCashMaterialShortfall
+	canSellSupplies := w.aiActors.adaptiveTraining && (w.freeBagSlots(e) < 8 ||
+		e.char.Gold < w.residentCashReserve(e)+e.aiActor.resident.credit.Principal)
+	treatmentShortfall := 0
+	if canSellSupplies && w.strandedResident(e) {
+		cost, _ := w.residentHPTreatmentCost(e)
+		treatmentShortfall = cost - e.char.Gold
+	}
+	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+		item := e.inv[slot]
+		if item == nil || item.QuestReward || item.Merged {
+			continue
+		}
+		def := w.itemDef(item)
+		if residentMeat(def) {
+			stock += item.count()
+		} else if def != nil && !def.VanishDrop && w.aiActors.adaptiveTraining &&
+			(trainingMaterialBuyback(def) > 0 || canSellSupplies && residentSupplyReserve(def) > 0) {
+			supply[def.ID] += item.count()
+		}
+	}
+	var best residentShopOffer
+	if stock <= meatReserve && len(supply) == 0 {
+		return best
+	}
+	for _, n := range w.floors[floor] {
+		if n.npc == nil || n.hidden() || (!ordinaryAIShop(n) &&
+			!((n.floor == chikakaMeatFloor && n.npc.Source == "genout/shop_m2.create" ||
+				n.floor == dannaMarketFloor && n.npc.Source == "genout/shop_m3.create") && n.npc.Function == "ItemShop")) ||
+			(nearby && !residentCounter(n).reached(e.x, e.y)) {
+			continue
+		}
+		prices := map[int]int{}
+		soldSupply := map[int]int{}
+		soldMeat := 0
+		var offer residentShopOffer
+		for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+			item := e.inv[slot]
+			def := w.itemDef(item)
+			if item == nil || item.QuestReward || item.Merged || def == nil {
+				continue
+			}
+			reserve := residentSupplyReserve(def)
+			excess := supply[def.ID] - reserve
+			meat := residentMeat(def)
+			if meat {
+				excess = stock - meatReserve
+			}
+			emergency := excess <= 0 && treatmentShortfall > 0 && trainingMaterialBuyback(def) > 0
+			sellOneCure := emergencyDannaSale && excess == 0 && reserve >= 4 &&
+				def.UseFunc == "ITEM_useStatusRecovery"
+			if excess <= 0 && !emergency && !sellOneCure {
+				continue
+			}
+			price, known := prices[def.ID]
+			if !known {
+				var accepted bool
+				price, accepted = w.npcSellPrice(n, def)
+				if !accepted {
+					price = 0
+				}
+				prices[def.ID] = price
+			}
+			if price <= 0 {
+				continue
+			}
+			if emergency {
+				excess = min(supply[def.ID]-1, (treatmentShortfall+price-1)/price)
+			}
+			if sellOneCure && price >= shortfall {
+				excess = 1
+			}
+			count := min(item.count(), excess, (maxGold(e.char.Trans)-1-e.char.Gold)/price)
+			if meat && meatReserve < residentMeatReserve {
+				count = min(count, max(stock-residentMeatReserve, (shortfall+price-1)/price))
+			}
+			if count <= 0 {
+				continue
+			}
+			total := count * price
+			if total > offer.total {
+				offer.shop, offer.slot, offer.count, offer.total = n, slot, count, total
+			}
+			already := soldSupply[def.ID]
+			if meat {
+				already = soldMeat
+			}
+			batchCount := min(count, max(0, excess-already), (maxGold(e.char.Trans)-1-e.char.Gold-offer.batchTotal)/price)
+			if meat {
+				if meatReserve < residentMeatReserve {
+					needed := max(0, shortfall-offer.batchTotal)
+					batchCount = min(batchCount, max(stock-residentMeatReserve-soldMeat, (needed+price-1)/price))
+				}
+				soldMeat += batchCount
+			} else {
+				soldSupply[def.ID] += batchCount
+			}
+			offer.batchTotal += batchCount * price
+		}
+		if offer.total > best.total || offer.total > 0 && offer.total == best.total && n.id < best.shop.id {
+			best = offer
+		}
+	}
+	return best
+}
+
+func (w *World) residentMarketRationReserve(e *entity, shortfall int) int {
+	r := e.aiActor.resident
+	if r.livelihood == nil || !r.livelihood.CashWarning || r.livelihood.CashWatch == nil ||
+		shortfall < residentCashMaterialShortfall || e.char.Level < 15 {
+		return residentMeatReserve
+	}
+	hp, _ := w.maxHPMP(e)
+	if decisionHP(e.char.HP, hp) < 85 {
+		return residentMeatReserve
+	}
+	for _, slot := range []int{e.pets.Battle, e.pets.Ride} {
+		if pet := w.petAt(e, slot); pet != nil && pet.HP*4 < w.petMaxHP(pet)*3 {
+			return residentMeatReserve
+		}
+	}
+	if slot, cost, _ := w.residentHealingSpirit(e, max(20, hp/4), e.char.MP, false, true); slot >= 0 && e.char.MP >= 3*cost {
+		return 1
+	}
+	return 2
+}
+
+func (w *World) sellResidentMeat(e *entity) bool {
+	offer := w.residentMeatOffer(e, e.floor, true)
+	if offer.shop == nil {
+		return false
+	}
+	name := w.itemName(e.inv[offer.slot])
+	gold := e.char.Gold
+	shortfall := w.residentCashShortfall(e)
+	w.face(e, offer.shop)
+	if !w.shopSell(e, offer.shop, strconv.Itoa(offer.slot)+"|"+strconv.Itoa(offer.count)) {
+		return false
+	}
+	sale := fmt.Sprintf("向%s卖出%s ×%d，收入%d石币。", offer.shop.name, name, offer.count, e.char.Gold-gold)
+	points := w.residentSupplyRecoveryPoints(e, shortfall, e.char.Gold-gold, false)
+	if points > 0 {
+		sale += fmt.Sprintf("已补齐诊费和还款储备 · 行为分 +%d", points)
+	}
+	w.recordAIProfile(e.aiActor, "出售", sale)
+	w.sysMsg(e, "经济："+sale, colorWhite)
+	if points > 0 {
+		w.saveAIActor(e)
+	}
+	return true
+}
+
+// Reward clearing a material deficit through the native sale once per
+// rolling hour. Ordinary turnover and repeated small sales earn no points.
+func (w *World) residentSupplyRecoveryPoints(e *entity, shortfallBefore, proceeds int, preview bool) int {
+	if !w.aiActors.adaptiveTraining || e.aiActor.owner != nil || shortfallBefore < residentCashMaterialShortfall ||
+		proceeds < shortfallBefore {
+		return 0
+	}
+	r, now := e.aiActor.resident, w.now()
+	for _, event := range r.contributions {
+		if event.Kind == "物资周转" && now.Sub(event.At) < time.Hour {
+			return 0
+		}
+	}
+	points := 1
+	if shortfallBefore >= w.residentCashReserve(e)/2 {
+		points = 2
+	}
+	state := aiActorSave{Contributions: r.contributions}
+	if preview {
+		state.Contributions = slices.Clone(state.Contributions)
+	}
+	points = state.settleContribution("物资周转", strconv.FormatInt(now.UnixNano(), 10), points, now)
+	if !preview {
+		r.contributions = state.Contributions
+		r.tradeMerit.Points += points
+	}
+	return points
+}
+
+// A resident only sells a low-level duplicate it owns and keeps its
+// starter, the stronger copy and every assigned or special pet.
+func (w *World) residentSalePetSlot(e *entity) int {
+	for i := 1; i < len(e.pets.Pets); i++ {
+		p := e.pets.Pets[i]
+		if p == nil || p.Owner != e.char.ID || p.FreeName != "" || p.Level > 5 || p.GetLevel > 5 ||
+			p.Rare != 0 || p.LimitLevel != 0 || p.Trans != 0 || p.EventPet || p.Guard || p.Away ||
+			p.MailItem != nil || len(p.Items) != 0 || strings.HasPrefix(p.Name, "*") ||
+			i == e.pets.Battle || i == e.pets.Ride || e.pets.Standby&(1<<i) != 0 {
+			continue
+		}
+		if p.GetLevel == 1 && p.Born != nil && w.aiActors.adaptiveTraining {
+			continue
+		}
+		if slices.Contains(transGuardians[:], p.TempNo) || slices.Contains(transElderPets, p.TempNo) ||
+			p.TempNo == transPetRebel || p.TempNo == transPetRebl2 || p.TempNo == transSixPet {
+			continue
+		}
+		for j, keep := range e.pets.Pets {
+			if j != i && keep != nil && !keep.Away && keep.TempNo == p.TempNo &&
+				(keep.Level > p.Level || (keep.Level == p.Level && j < i)) {
+				if w.aiActors.adaptiveTraining && w.residentPetFit(e, p) > w.residentPetFit(e, keep) {
+					continue
+				}
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func (w *World) residentPetBuyer(e *entity, floor, slot int, nearby bool) *entity {
+	if slot < 0 {
+		return nil
+	}
+	var best *entity
+	bestPrice := 0
+	for _, n := range w.floors[floor] {
+		if n.npc == nil || n.hidden() || n.npc.Function != "PetShop" ||
+			(nearby && !residentCounter(n).reached(e.x, e.y)) {
+			continue
+		}
+		price := w.petSellCost(e, n, e.pets.Pets[slot])
+		if price <= 0 || price > maxGold(e.char.Trans)-e.char.Gold {
+			continue
+		}
+		if best == nil || price > bestPrice || (price == bestPrice && n.id < best.id) {
+			best, bestPrice = n, price
+		}
+	}
+	return best
+}
+
+func (w *World) sellResidentPet(e *entity) bool {
+	slot := w.residentSalePetSlot(e)
+	buyer := w.residentPetBuyer(e, e.floor, slot, true)
+	if buyer == nil {
+		return false
+	}
+	name, gold := e.pets.Pets[slot].displayName(), e.char.Gold
+	w.face(e, buyer)
+	w.petSell(e, buyer, slot)
+	if e.pets.Pets[slot] != nil || e.char.Gold <= gold {
+		return false
+	}
+	sale := fmt.Sprintf("向%s卖出备用宠物%s，收入%d石币。", buyer.name, name, e.char.Gold-gold)
+	w.recordAIProfile(e.aiActor, "出售", sale)
+	w.sysMsg(e, "经济："+sale, colorWhite)
+	return true
+}
+
+func (w *World) residentCaptureCommand(e *entity, player *battle.Fighter) *battle.Command {
+	ft, r := e.fight, e.aiActor.resident
+	replacing := w.aiActors.adaptiveTraining && r.script == nil && w.residentNeedsReplacementPet(e)
+	if ft.room.pvp || ft.room.npc != nil || ft.room.onEnd != nil || len(ft.room.members) != 1 ||
+		(e.floor != fishingOutskirts && !w.aiActors.adaptiveTraining) || r.returning ||
+		player.HP*2 < player.MaxHP || e.pets.freeCount() == 0 ||
+		!replacing && e.pets.freeCount() < residentCaptureMinimumSlots(r) {
+		return nil
+	}
+	target := -1
+	for i, enemy := range ft.b.F {
+		if !enemy.Alive() || !enemy.Enemy() {
+			continue
+		}
+		// The native capture command retargets when the chosen enemy dies.
+		// Wait until only one enemy remains to keep the choice intentional.
+		if target >= 0 {
+			return nil
+		}
+		target = i
+	}
+	if target < 0 {
+		return nil
+	}
+	enemy := ft.b.F[target]
+	if enemy.Seed == nil || !w.canCapture(e, enemy) || battle.CaptureRate(player, enemy) <= 0 {
+		return nil
+	}
+	if replacing && e.pets.freeCount() == 1 && w.now().Before(r.nextBackupStorage) &&
+		(enemy.Level < max(15, e.char.Level/2) || enemy.Level > e.char.Level) {
+		return nil
+	}
+	if w.residentBabyTarget(e, player) == target {
+		if run := r.script; run != nil && run.catchHP > 0 && enemy.HP > run.catchHP {
+			return nil
+		}
+		ft.babyCaptureAttempts++
+		return &battle.Command{Kind: battle.Capture, Target: target}
+	}
+	if replacing && e.char.Charm >= residentBackupCaptureMinCharm && enemy.Level >= max(15, e.char.Level/2) &&
+		enemy.Level <= e.char.Level && ft.backupCaptureAttempts < 3 &&
+		battle.CaptureRate(player, enemy) >= 25 && !w.now().Before(r.nextCapture) {
+		ft.backupCaptureAttempts++
+		r.nextCapture = w.now().Add(30 * time.Second)
+		return &battle.Command{Kind: battle.Capture, Target: target}
+	}
+	if w.now().Before(r.nextCapture) || ft.pet < 0 {
+		return nil
+	}
+	if w.aiActors.adaptiveTraining && enemy.Level > 1 &&
+		(residentHumanDragon(enemy.Seed.TempNo) || w.game.Ride != nil && w.mountSprite(e, enemy.Sprite) != 0) {
+		return nil
+	}
+	if run := r.script; run != nil && run.catch && run.catchNames != "" && run.catchNames != "0" {
+		if !slices.Contains(strings.Split(run.catchNames, "|"), enemy.Name) ||
+			run.catchLevel > 0 && enemy.Level != run.catchLevel || run.catchHP > 0 && enemy.HP > run.catchHP {
+			return nil
+		}
+		r.nextCapture = w.now().Add(15 * time.Second)
+		return &battle.Command{Kind: battle.Capture, Target: target}
+	}
+	useful := false
+	if w.aiActors.adaptiveTraining {
+		// Before a capture, residents know the displayed name and level,
+		// not the individual pet's rolled stats or exact catch probability.
+		useful = enemy.Level <= e.char.Level+2 && enemy.Level >= e.pets.Pets[ft.pet].Level-2
+		for _, owned := range e.pets.Pets {
+			if owned != nil && owned.Name == enemy.Name && owned.Level >= enemy.Level {
+				useful = false
+				break
+			}
+		}
+	} else if enemy.Seed.LimitLevel != 0 || len(captureNeeds[enemy.Seed.TempNo]) != 0 ||
+		battle.CaptureRate(player, enemy) < 25 {
+		return nil
+	}
+	if !useful && (enemy.Level > 5 || e.char.Gold >= 300) {
+		return nil
+	}
+	r.nextCapture = w.now().Add(8 * time.Minute)
+	return &battle.Command{Kind: battle.Capture, Target: target}
+}

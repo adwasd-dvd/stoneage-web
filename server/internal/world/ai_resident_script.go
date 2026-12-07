@@ -1,0 +1,620 @@
+package world
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"maps"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"sa/server/internal/activities"
+)
+
+const residentScriptRetries = 5
+
+type residentScriptFrame struct {
+	script *activities.Script
+	pc     int
+}
+
+type residentScriptEntry struct {
+	program *activities.Script
+	anchor  activities.Point
+	trial   bool
+}
+
+type residentScriptBrief struct {
+	Title       string   `json:"title"`
+	Purpose     string   `json:"purpose"`
+	LegacyNotes []string `json:"legacyNotes,omitempty"`
+	Line        int      `json:"line,omitempty"`
+	Step        string   `json:"step,omitempty"`
+	RetryCount  int      `json:"retryCount,omitempty"`
+	WaitSeconds int      `json:"waitSeconds,omitempty"`
+}
+
+func scriptBrief(program *activities.Script, line int) residentScriptBrief {
+	return residentScriptBrief{Title: program.Title, Purpose: program.Purpose, LegacyNotes: program.LegacyNotes, Line: line}
+}
+
+func (r *residentScriptRun) status(now time.Time) residentScriptBrief {
+	brief := scriptBrief(r.script, r.script.Line(r.pc))
+	if r.pc >= 0 && r.pc < len(r.script.Code) {
+		line := r.script.Code[r.pc]
+		if len(line) > 0 {
+			switch line[0] {
+			case "walkpos", "chmap":
+				brief.Step = "走向 (" + scriptArg(line, 1) + "," + scriptArg(line, 2) + ")"
+			case "waitdlg":
+				brief.Step = "等待 NPC 窗口"
+			case "waitmap":
+				brief.Step = "等待进入地图 " + scriptArg(line, 1)
+			case "delay":
+				brief.Step = "按脚本短暂停留"
+			default:
+				brief.Step = "执行 " + line[0]
+			}
+		}
+	}
+	deadline := time.Time{}
+	if now.Before(r.retry) {
+		brief.Step, brief.RetryCount = "重试前等待 · "+r.retryReason, r.retries
+		deadline = r.retry
+	} else if r.waitPC == r.pc {
+		deadline = r.waitUntil
+	}
+	if deadline.After(now) {
+		brief.WaitSeconds = int((deadline.Sub(now) + time.Second - 1) / time.Second)
+	}
+	return brief
+}
+
+func (w *World) residentScriptContext(e *entity) (*residentScriptBrief, []residentScriptBrief) {
+	if run := e.aiActor.resident.script; run != nil {
+		brief := scriptBrief(run.script, run.script.Line(run.pc))
+		return &brief, nil
+	}
+	if brief := residentNativeRouteStatus(e.aiActor.resident); brief != nil {
+		return brief, nil
+	}
+	var choices []residentScriptBrief
+	for _, entry := range w.aiActors.scriptStarts[e.floor] {
+		if max(abs(entry.anchor[0]-e.x), abs(entry.anchor[1]-e.y)) > 12 {
+			continue
+		}
+		choices = append(choices, scriptBrief(entry.program, 0))
+		if len(choices) == 3 {
+			break
+		}
+	}
+	return nil, choices
+}
+
+type residentScriptExperience struct {
+	Until                     time.Time
+	Useful                    bool
+	Seconds, Gold, XP, Levels int
+	InputValue, SpentPets     int
+	StoredPets                int
+	Deaths, CasualtyCost      int
+	Rebirths                  int
+	SpentMainPet              bool
+	ItemIDs                   []int
+	Pets                      []string
+	QuestChanged              bool
+}
+
+type residentScriptRun struct {
+	residentScriptFrame
+	entryID                    string
+	travelQuest                string
+	activityID                 string
+	activityGrace              bool
+	entryFloor                 int
+	observedFloor              int
+	expectedBattleArrival      int
+	earnedXP, earnedLevels     int
+	deaths, casualtyCost       int
+	storedPets                 int
+	entryGold                  int
+	freightResult              *int
+	huntAnchor                 aiWaypoint
+	huntCaught                 bool
+	huntBattles, huntSightings int
+	huntTravelBattles          int
+	huntAttempts               int
+	entryRebirth               int
+	entryEvents, entryActive   string
+	entryAt                    time.Time
+	entryItems                 map[int]int
+	entryPetNames              map[string]int
+	entryBattlePet, entryMount *Pet
+	stack                      []residentScriptFrame
+	vars                       map[string]string
+	expires, waitUntil, retry  time.Time
+	waitPC                     int
+	acted                      bool
+	returnedHome               bool
+	retries, stagnant          int
+	retryReason                string
+	retryFrame                 residentScriptFrame
+	lastNPC                    residentNPCResult
+	rejectedNPCReply           residentScriptFrame
+	lastFloor                  int
+	lastPoint                  activities.Point
+	backtrack                  bool
+	patrolFloor                int
+	patrolPoint                activities.Point
+	protect, walk, fast        bool
+	mountChosen, battleChosen  bool
+	catch                      bool
+	escapeEncounters           bool
+	catchNames                 string
+	catchLevel, catchHP        int
+}
+
+func (w *World) LoadAIResidentScripts(path string) (int, error) {
+	programs, err := activities.LoadScripts(path)
+	if err != nil {
+		return 0, err
+	}
+	imported := len(programs)
+	programs = append(programs, &residentRebirthScript, &residentForageScript, &residentFreightScript, &residentCaptureScript)
+	w.aiActors.scripts = make(map[string]*activities.Script, len(programs))
+	w.aiActors.activityScripts = make(map[string]*activities.Script)
+	w.aiActors.scriptStarts = make(map[int][]residentScriptEntry)
+	w.aiActors.scriptReviews = make(map[residentScriptFrame]time.Time)
+	for _, p := range programs {
+		trial := residentScriptTrialReady(p)
+		w.aiActors.scripts[p.ID] = p
+		if trial && len(p.Code) == 1 && len(p.Code[0]) == 2 && p.Code[0][0] == "activity" {
+			w.aiActors.activityScripts[p.Code[0][1]] = p
+		}
+		for _, alias := range p.Aliases {
+			w.aiActors.scripts[alias] = p
+		}
+		for _, entry := range p.Entries {
+			if floor := w.game.Floors[entry.Floor]; floor != nil && floor.In(entry.Anchor[0], entry.Anchor[1]) {
+				w.aiActors.scriptStarts[entry.Floor] = append(w.aiActors.scriptStarts[entry.Floor], residentScriptEntry{program: p, anchor: entry.Anchor, trial: trial})
+			}
+		}
+	}
+	if raw, err := os.ReadFile(path); err == nil {
+		version := sha256.Sum256(raw)
+		key := fmt.Sprintf("resident-script-evidence:v1:%d:%x", w.aiActors.line, version[:12])
+		if w.game.FishingMarket != nil {
+			key += ":fishing-area"
+		}
+		if err := w.readResidentScriptEvidence(key); err != nil {
+			w.log.Warn("读取居民脚本经验失败", "error", err)
+		}
+	}
+	return imported, nil
+}
+
+func (w *World) stepResidentScript(e *entity) bool {
+	p, r, now := e.aiActor, e.aiActor.resident, w.now()
+	if run := r.script; run != nil && run.entryID == residentCaptureScript.ID && run.huntCaught {
+		w.finishResidentScript(e, "通过原生捕获收下 Lv.1 "+run.catchNames, true)
+		return true
+	}
+	if r.script != nil && r.script.deaths > 0 {
+		r.returning = true
+		w.finishResidentScript(e, "战斗倒下，先撤回补给", false)
+		return false
+	}
+	if r.returning || e.party != nil {
+		if r.script != nil {
+			w.finishResidentScript(e, "先处理补给或队伍活动", false)
+		}
+		return false
+	}
+	if r.script == nil {
+		return false
+	}
+
+	run := r.script
+	if run.entryID == residentCaptureScript.ID && run.casualtyCost > 0 {
+		w.rememberResidentScriptOutcome(e, false)
+		w.finishResidentScript(e, "试抓时出现战斗损失，重新评估路线和战宠 · "+w.residentScriptOutcomeText(w.observeResidentScriptOutcome(e)), false)
+		return false
+	}
+	if run.observedFloor != e.floor && run.expectedBattleArrival != e.floor && !run.expectsArrival(e) {
+		w.finishResidentScript(e, fmt.Sprintf("角色从地图 %d 转移到 %d，暂停原路线", run.observedFloor, e.floor), false)
+		return false
+	}
+	run.expectedBattleArrival = 0
+	startFloor := e.floor
+	defer func() {
+		if e.floor != startFloor {
+			run.lastNPC = residentNPCResult{}
+		}
+		run.observedFloor = e.floor
+	}()
+	if !now.Before(run.expires) {
+		if w.resolveResidentActivityDeadline(e, run) {
+			return r.script != nil
+		}
+		outcome := w.observeResidentScriptOutcome(e)
+		useful := outcome.QuestChanged
+		if run.activityID == "" {
+			useful = useful || len(outcome.Pets) > 0 || len(outcome.ItemIDs) > 0 ||
+				outcome.StoredPets > 0 || outcome.Levels > 0 || outcome.XP > 0 || outcome.Gold > 0
+		}
+		if run.entryID == residentForageScript.ID {
+			useful = outcome.Gold > 0
+		}
+		if run.entryID == residentFreightScript.ID {
+			useful = run.freightResult != nil && *run.freightResult > 0
+		}
+		if run.entryID == residentCaptureScript.ID {
+			useful = run.huntCaught
+		}
+		w.rememberResidentScriptOutcome(e, useful)
+		w.finishResidentScript(e, "本次脚本时段结束 · "+w.residentScriptOutcomeText(outcome), false)
+		return false
+	}
+	p.goal = fmt.Sprintf("%s · 脚本第 %d 行", run.script.Title, run.script.Line(run.pc))
+	if now.Before(run.retry) {
+		p.goal += " · " + run.retryReason
+		return true
+	}
+	if run.backtrack {
+		run.backtrack = false
+		if e.floor == run.lastFloor {
+			goal := aiWaypoint{x: run.lastPoint[0], y: run.lastPoint[1]}
+			if !goal.reached(e.x, e.y) && len(w.searchAIResidentPath(e, e.x, e.y, goal, 8)) != 0 {
+				w.walkAIResident(e, goal)
+				run.backtrack = !goal.reached(e.x, e.y)
+				return true
+			}
+		}
+	}
+	for range 16 {
+		if run.pc < 0 {
+			w.retryResidentScript(e, "跳转越出脚本范围", "")
+			return r.script != nil
+		}
+		if run.pc >= len(run.script.Code) {
+			if run.leaveFrame() {
+				continue
+			}
+			w.finishResidentScript(e, "脚本已走到末尾", true)
+			return false
+		}
+		line := run.script.Code[run.pc]
+		if len(line) == 0 {
+			run.pc++
+			continue
+		}
+		run.stagnant++
+		if run.stagnant > 640 {
+			w.retryResidentScript(e, "分支循环没有原生动作或等待", "")
+			return r.script != nil
+		}
+		if w.executeResidentScriptLine(e, run, line[0], line[1:]) {
+			return r.script != nil
+		}
+	}
+	return true
+}
+
+func (w *World) startResidentScript(e *entity, p *activities.Script) {
+	r := e.aiActor.resident
+	minutes := p.RunMinutes
+	if minutes <= 0 {
+		minutes = 5
+	}
+	duration := time.Duration(min(minutes, 20)) * time.Minute
+	if p == &residentFreightScript && r.freightRoadSeconds > 0 {
+		duration = max(duration, min(40*time.Minute, time.Duration(r.freightRoadSeconds)*time.Second+5*time.Minute))
+	}
+	r.script = &residentScriptRun{residentScriptFrame: residentScriptFrame{script: p}, vars: make(map[string]string),
+		entryID: p.ID, entryFloor: e.floor, observedFloor: e.floor, waitPC: -1,
+		entryGold: e.char.Gold, entryRebirth: e.char.Trans,
+		entryEvents: e.char.EndEvents, entryActive: e.char.NowEvents, entryAt: w.now(),
+		entryItems: residentScriptItemCounts(e), entryPetNames: residentScriptPetCounts(e),
+		entryBattlePet: w.petAt(e, e.pets.Battle), entryMount: w.petAt(e, e.pets.Ride),
+		expires: w.now().Add(duration)}
+	if len(p.Code) == 1 && len(p.Code[0]) == 2 && p.Code[0][0] == "activity" {
+		r.script.activityID = p.Code[0][1]
+	}
+	r.lastScript = p.ID
+	w.aiActors.activeScriptTrials++
+	text := p.Title
+	if p.Purpose != "" {
+		text += " · " + p.Purpose
+	}
+	w.recordAIProfile(e.aiActor, "脚本开始", text)
+}
+
+func (r *residentScriptRun) expectsArrival(e *entity) bool {
+	if r.pc < 0 || r.pc >= len(r.script.Code) {
+		return false
+	}
+	for _, line := range r.script.Code[r.pc:min(r.pc+10, len(r.script.Code))] {
+		if len(line) == 0 || line[0] == "delay" {
+			continue
+		}
+		args := r.args(e, line[1:])
+		switch line[0] {
+		case "waitmap":
+			return scriptArg(args, 0) == strconv.Itoa(e.floor)
+		case "wait":
+			return scriptArg(args, 0) == "地图" && scriptArg(args, 1) == strconv.Itoa(e.floor)
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+func (w *World) assignResidentScript(e *entity, name string) string {
+	if e.aiActor == nil || e.aiActor.resident == nil {
+		return "只能给在线居民安排脚本。"
+	}
+	p, r := e.aiActor, e.aiActor.resident
+	if !w.aiActors.adaptiveTraining || p.owner != nil || r.returning || e.busy() || e.party != nil {
+		return "居民正忙，等他行动结束后再安排脚本。"
+	}
+	if r.script != nil || w.aiActors.activeScriptTrials >= 6 {
+		return "居民已有脚本，或同时试跑的名额已满。"
+	}
+	program := w.aiActors.scripts[name]
+	if program == nil {
+		for id, candidate := range w.aiActors.scripts {
+			if id != candidate.ID || candidate.Title != name {
+				continue
+			}
+			if program != nil {
+				return "有同名脚本，请用脚本编号。"
+			}
+			program = candidate
+		}
+	}
+	if program == nil {
+		return "找不到已导入的脚本。"
+	}
+	if program.Unavailable != "" {
+		return program.Unavailable
+	}
+	if program == &residentRebirthScript && w.residentRebirthNPC(e) == nil {
+		return "居民须到精灵王附近并满足人物转生条件。"
+	}
+	if program == &residentForageScript && !w.residentForageScriptReady(e) {
+		return "居民需要处于现金观察，有明显补给金缺口，且能到达安全采猎点。"
+	}
+	if program == &residentFreightScript && !w.residentFreightScriptReady(e) {
+		return "居民须在揽货点附近，有可盈利的报价、保证金和空背包格，并留足补给金。"
+	}
+	if program == &residentCaptureScript {
+		if w.startResidentCaptureScript(e) {
+			return "已安排附近的原生捕宠：" + e.aiActor.resident.script.catchNames
+		}
+		return "居民须有附近已核实的捕宠点、所需道具、合适状态和宠物栏空位。"
+	}
+	if len(program.Entries) > 0 {
+		for _, entry := range program.Entries {
+			if e.floor == entry.Floor {
+				if !w.residentScriptTripReady(e, program) {
+					for _, id := range program.RequiredItems {
+						if def := w.game.Items[id]; def != nil && !w.hasItem(e, id) {
+							return "居民需要先准备「" + def.Name + "」。"
+						}
+					}
+					if residentDepositSpecies(program) != "" {
+						return "没有可寄放的同名闲置宠物，或仓库、预算不足。"
+					}
+					if program.StartItem != "" {
+						return "居民需要先准备「" + program.StartItem + "」。"
+					}
+					return "居民还没有目的地的羽毛，或留足补给后买不起。"
+				}
+				w.startResidentScript(e, program)
+				return "已安排居民试跑：" + program.Title
+			}
+		}
+		return "居民尚未到达脚本所需地图。"
+	}
+	w.startResidentScript(e, program)
+	return "已安排在当前位置试跑：" + program.Title
+}
+
+func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
+	r := e.aiActor.resident
+	run := r.script
+	kind := "脚本暂停"
+	if complete {
+		kind = "脚本结束"
+		outcome := w.observeResidentScriptOutcome(e)
+		travel := residentScriptIsTransport(run.script)
+		useful := outcome.XP > 0 || outcome.Levels > 0 || outcome.Rebirths > 0 || outcome.Gold > 0 || len(outcome.Pets) > 0 ||
+			len(outcome.ItemIDs) > 0 || outcome.StoredPets > 0 || outcome.QuestChanged || travel && e.floor != run.entryFloor
+		if run.entryID == residentForageScript.ID {
+			useful = outcome.Gold > 0
+		}
+		if run.entryID == residentFreightScript.ID {
+			useful = run.freightResult != nil && *run.freightResult > 0
+		}
+		if run.entryID == residentCaptureScript.ID {
+			useful = run.huntCaught
+		}
+		w.rememberResidentScriptOutcome(e, useful)
+		reason += " · " + w.residentScriptOutcomeText(outcome)
+		if !useful {
+			reason += " · 未见原生进展，暂缓重复试跑"
+		}
+	} else if run.deaths > 0 {
+		outcome := w.observeResidentScriptOutcome(e)
+		w.rememberResidentScriptOutcome(e, false)
+		reason += " · " + w.residentScriptOutcomeText(outcome) + " · 25 分钟后再评估"
+	}
+	if run.entryID == residentCaptureScript.ID {
+		reason += fmt.Sprintf(" · 赶路遇敌 %d 场、目标区遇敌 %d 场、出现目标 %d 场、执行捕捉 %d 次",
+			run.huntTravelBattles, run.huntBattles, run.huntSightings, run.huntAttempts)
+	}
+	w.recordAIProfile(e.aiActor, kind, run.script.Title+" · "+reason)
+	r.script = nil
+	e.aiActor.goal = ""
+	r.nextScriptTrial = w.now().Add(4 * time.Minute)
+	r.lastScriptUntil = w.now().Add(20 * time.Minute)
+	if run.entryID == residentCaptureScript.ID {
+		r.nextBabyHunt = w.now().Add(7 * time.Minute)
+	}
+	w.aiActors.activeScriptTrials--
+	if complete && run.travelQuest != "" && e.floor == run.script.StartFeather {
+		for _, plan := range residentActivities {
+			if plan.ID != run.travelQuest {
+				continue
+			}
+			if step, ok := w.residentActivityStep(e, plan); ok && step.Blocked == "" {
+				state := w.residentDecisionState(e)
+				value := w.residentQuestOpportunity(e, plan, step, state)
+				ranking := &[13]residentBid{{Goal: "quest", Quest: plan.ID, Reason: value.reason, Rate: value.value}}
+				w.setResidentIntentRanking(e, "quest", "已抵达，继续"+plan.Title, ranking, &state)
+			}
+			break
+		}
+	}
+	w.saveAIActor(e)
+}
+
+func (w *World) retryResidentScript(e *entity, reason, branch string) {
+	r, now := e.aiActor.resident, w.now()
+	run := r.script
+	if run.retryFrame != run.residentScriptFrame {
+		run.retryFrame, run.retries = run.residentScriptFrame, 0
+	}
+	run.retries++
+	run.retryReason = reason
+	run.waitPC, run.stagnant = -1, 0
+	if run.retries < residentScriptRetries {
+		if branch != "" && run.jump(branch) {
+			run.retry = now.Add(time.Second)
+			return
+		}
+		run.backtrack = true
+		run.retry = now.Add(time.Duration(run.retries) * time.Second)
+		return
+	}
+	var instruction string
+	if run.pc >= 0 && run.pc < len(run.script.Code) {
+		line := run.script.Code[run.pc]
+		instruction = strings.Join(line[:min(4, len(line))], " ")
+	}
+	label := fmt.Sprintf("任务排查｜%s [%s] 第 %d 行 [%s]｜地图 %d (%d,%d)｜连续五次：%s",
+		run.script.Title, run.script.ID, run.script.Line(run.pc), instruction, e.floor, e.x, e.y, reason)
+	w.recordAIProfile(e.aiActor, "脚本卡关", label)
+	w.shareResidentScriptFailure(e, run, reason)
+	w.rememberResidentScriptOutcome(e, false)
+	if !now.Before(w.aiActors.scriptReviews[run.retryFrame]) {
+		w.aiActors.scriptReviews[run.retryFrame] = now.Add(20 * time.Minute)
+		r.review = label
+	}
+	w.finishResidentScript(e, reason, false)
+	// Leave a repeatedly blocked route through the same record-point action
+	// used by the game's logout menu. It retains the native safety checks.
+	if w.game.FishingMarket != nil {
+		w.resetResidentAtRecordPoint(e, "脚本重试用尽，已按原生规则返回记录点")
+	}
+}
+
+func (w *World) rememberResidentScriptOutcome(e *entity, useful bool) {
+	r, now := e.aiActor.resident, w.now()
+	id := r.script.entryID
+	if id == "" {
+		return
+	}
+	if r.scriptExperience == nil {
+		r.scriptExperience = make(map[string]residentScriptExperience)
+	}
+	maps.DeleteFunc(r.scriptExperience, func(_ string, outcome residentScriptExperience) bool {
+		return !now.Before(outcome.Until)
+	})
+	if _, known := r.scriptExperience[id]; !known && len(r.scriptExperience) >= 24 {
+		return
+	}
+	duration := time.Hour
+	if useful {
+		duration = 4 * time.Hour
+	}
+	outcome := w.observeResidentScriptOutcome(e)
+	if outcome.Deaths > 0 {
+		duration, useful = 25*time.Minute, false
+	}
+	outcome.Until, outcome.Useful = now.Add(duration), useful
+	r.scriptExperience[id] = outcome
+}
+
+func (r *residentScriptRun) jump(target string) bool {
+	to, ok := r.script.Jump(r.pc, target)
+	if ok {
+		r.pc, r.waitPC = to, -1
+	}
+	return ok
+}
+
+func (r *residentScriptRun) leaveFrame() bool {
+	if len(r.stack) == 0 {
+		return false
+	}
+	last := len(r.stack) - 1
+	r.residentScriptFrame = r.stack[last]
+	r.stack = r.stack[:last]
+	r.waitPC = -1
+	return true
+}
+
+func (r *residentScriptRun) call(script *activities.Script, pc int) bool {
+	if len(r.stack) >= 16 {
+		return false
+	}
+	r.stack = append(r.stack, residentScriptFrame{script: r.script, pc: r.pc + 1})
+	r.script, r.pc, r.waitPC = script, pc, -1
+	return true
+}
+
+func (r *residentScriptRun) advance() {
+	if r.retryFrame == r.residentScriptFrame {
+		r.retryFrame, r.retries = residentScriptFrame{}, 0
+	}
+	r.pc++
+	r.waitPC = -1
+}
+
+func scriptArg(args []string, i int) string {
+	if i >= len(args) {
+		return ""
+	}
+	return args[i]
+}
+
+func scriptNumber(value string) int {
+	number, _ := strconv.Atoi(value)
+	return number
+}
+
+func (r *residentScriptRun) args(e *entity, args []string) []string {
+	var result []string
+	var builtins map[string]string
+	for i, arg := range args {
+		if !strings.HasPrefix(arg, "@") {
+			continue
+		}
+		if result == nil {
+			result = append([]string(nil), args...)
+			builtins = map[string]string{"@[人物名称]": e.name, "@[人物等级]": strconv.Itoa(e.char.Level), "@[人物血量]": strconv.Itoa(e.char.HP),
+				"@[人物气力]": strconv.Itoa(e.char.MP), "@[地图编号]": strconv.Itoa(e.floor), "@[人物石币]": strconv.Itoa(e.char.Gold)}
+			maps.Copy(builtins, r.vars)
+		}
+		if value, ok := builtins[strings.ToLower(arg)]; ok {
+			result[i] = value
+		}
+	}
+	if result != nil {
+		return result
+	}
+	return args
+}

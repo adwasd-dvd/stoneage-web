@@ -19,18 +19,14 @@ func TestGzipStatic(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "page.webp"), []byte("RIFFxxxxWEBP"), 0o644)
 	os.MkdirAll(filepath.Join(dir, "sub"), 0o755)
 	h := gzipped(http.FileServer(noListing{http.Dir(dir)}))
-	srv := httptest.NewServer(h)
-	defer srv.Close()
 	get := func(p, enc string) *http.Response {
-		req, _ := http.NewRequest("GET", srv.URL+p, nil)
+		req := httptest.NewRequest(http.MethodGet, p, nil)
 		if enc != "" {
 			req.Header.Set("Accept-Encoding", enc)
 		}
-		res, err := http.DefaultTransport.RoundTrip(req) // 不让 Go 自己解压
-		if err != nil {
-			t.Fatal(err)
-		}
-		return res
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Result()
 	}
 	res := get("/tiles.json", "gzip")
 	raw, _ := io.ReadAll(res.Body)

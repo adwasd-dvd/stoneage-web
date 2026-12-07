@@ -15,6 +15,7 @@ package world
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"slices"
 	"sort"
@@ -65,22 +66,22 @@ func (m *fmMember) formal() bool { return m.Duty != fmDutyApply }
 
 // family 是 AC 的 struct FAMILY。声望都是内部值（×100），显示时 ÷100。
 type family struct {
-	ID         int                     `json:"id"` // fmindex 1..1000
-	Name       string                  `json:"name"`
-	LeaderFace int                     `json:"face"`
-	PetName    string                  `json:"pet"`
-	PetAttr    string                  `json:"petattr"` // "图号 攻 防 敏"
-	Accept     bool                    `json:"accept"`
-	Setup      bool                    `json:"setup"`
-	Rule       string                  `json:"rule"`
-	Sprite     int                     `json:"sprite"` // 守护精灵：0 光明、1 黑暗
-	Adv        int                     `json:"adv"`    // 冒险（FM_FIX_FMADV）
-	Feed       int                     `json:"feed"`   // 饲育（FM_FIX_FMFEED）
-	PK         int                     `json:"pk"`     // 家族战（没有做，永远 0）
-	Gold       int                     `json:"gold"`   // 家族共同帐户 fmgold
-	Memos      []string                `json:"memos,omitempty"`
-	Created    int64                   `json:"created"`
-	Members    [fmMaxMember]*fmMember  `json:"members"`
+	ID         int                    `json:"id"` // fmindex 1..1000
+	Name       string                 `json:"name"`
+	LeaderFace int                    `json:"face"`
+	PetName    string                 `json:"pet"`
+	PetAttr    string                 `json:"petattr"` // "图号 攻 防 敏"
+	Accept     bool                   `json:"accept"`
+	Setup      bool                   `json:"setup"`
+	Rule       string                 `json:"rule"`
+	Sprite     int                    `json:"sprite"` // 守护精灵：0 光明、1 黑暗
+	Adv        int                    `json:"adv"`    // 冒险（FM_FIX_FMADV）
+	Feed       int                    `json:"feed"`   // 饲育（FM_FIX_FMFEED）
+	PK         int                    `json:"pk"`     // 家族战（没有做，永远 0）
+	Gold       int                    `json:"gold"`   // 家族共同帐户 fmgold
+	Memos      []string               `json:"memos,omitempty"`
+	Created    int64                  `json:"created"`
+	Members    [fmMaxMember]*fmMember `json:"members"`
 }
 
 func (f *family) leader() *fmMember { return f.Members[0] }
@@ -163,14 +164,14 @@ type Families struct {
 	list    map[int]*family
 	byChar  map[int64]*family
 	manors  [len(manorTable)]manorState
-	fmsMemo []string           // 家族之间留言板
-	online  map[int64]*World   // 在线的角色 → 所在的线路
-	worlds  []*World           // 共用这份家族资料的所有线路（星球频道等跨线路广播用）
-	change  map[int64]int64    // 族长让位：被问的人 → 族长（CHAR_WORKLEADERCHANGE）
+	fmsMemo []string         // 家族之间留言板
+	online  map[int64]*World // 在线的角色 → 所在的线路
+	worlds  []*World         // 共用这份家族资料的所有线路（星球频道等跨线路广播用）
+	change  map[int64]int64  // 族长让位：被问的人 → 族长（CHAR_WORKLEADERCHANGE）
 	saves   chan func()
-	ranking []*family          // 综合声望排行（按 total 由高到低），famRank 时重排
-	wars    map[int]*fmWar     // 家族对战的排程（fmwar.go），kv "fmwars"
-	warHome map[int]*World     // 哪条线路在管这场（不存档）
+	ranking []*family      // 综合声望排行（按 total 由高到低），famRank 时重排
+	wars    map[int]*fmWar // 家族对战的排程（fmwar.go），kv "fmwars"
+	warHome map[int]*World // 哪条线路在管这场（不存档）
 }
 
 type manorState struct {
@@ -560,6 +561,16 @@ func (w *World) famFame(e *entity, adv, feed int) {
 	if m.formal() { // 申请中的只更新个人声望（FM_FIX_FAME）
 		fm.Adv += adv
 		fm.Feed += feed
+		if e.aiActor != nil && (adv > 0 || feed > 0) {
+			source := "冒险"
+			if feed > 0 {
+				source = "饲育"
+			}
+			key := fmt.Sprintf("family:%d:%d:%s", fm.ID, fm.Created, source)
+			if w.awardResidentMilestone(e, key, 8) {
+				w.recordAIProfile(e.aiActor, "家族", fmt.Sprintf("首次为%s贡献%s声望 · +8 分", fm.Name, source))
+			}
+		}
 	}
 	w.fam.save(fm)
 }
@@ -630,5 +641,3 @@ func fmField(f []string, i int) string {
 	}
 	return ""
 }
-
-

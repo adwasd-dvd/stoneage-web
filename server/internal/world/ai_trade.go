@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -12,6 +13,46 @@ import (
 )
 
 const aiTradeLifetime = 60 * time.Second
+
+type residentTradeMerit struct {
+	Points int                             `json:"points"`
+	Recent map[string]residentTradeReceipt `json:"recent,omitempty"`
+}
+
+type residentTradeReceipt struct {
+	Last      int64 `json:"last,omitempty"`
+	Direction bool  `json:"direction,omitempty"`
+	Reversals int   `json:"reversals,omitempty"`
+}
+
+func (m *residentTradeMerit) settled(receipt string, direction bool, now time.Time) int {
+	if m.Recent == nil {
+		m.Recent = make(map[string]residentTradeReceipt)
+	}
+	for key, entry := range m.Recent {
+		if now.Unix()-entry.Last >= 300 {
+			delete(m.Recent, key)
+		}
+	}
+	entry, seen := m.Recent[receipt]
+	if !seen && len(m.Recent) >= 48 {
+		return 0
+	}
+	delta := 2
+	if seen {
+		delta = 0
+		if entry.Direction != direction {
+			entry.Reversals++
+			if entry.Reversals >= 2 {
+				delta = -4
+			}
+		}
+	}
+	m.Points += delta
+	entry.Direction, entry.Last = direction, now.Unix()
+	m.Recent[receipt] = entry
+	return delta
+}
 
 func aiTradePartners(player, actor *entity) bool {
 	if p := actor.aiActor; p.owner != nil {
@@ -47,9 +88,23 @@ func (w *World) aiTradeItem(e *entity, slot int) *data.ItemDef {
 func (w *World) startAITrade(t *trade, player, actor *entity) {
 	t.aiSaleSlot = -1
 	t.aiDeadline = w.now().Add(aiTradeLifetime)
+	if offer := t.aiPet; offer != nil {
+		seller, buyer := t.side(actor)
+		if !w.tradePut(seller, buyer, "pet", offer.slot, 0) {
+			w.rejectAITrade(player, "这只宠物目前不能给你。")
+			return
+		}
+		w.tellResidentPetOffer(player, seller, offer)
+		return
+	}
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		d := w.aiTradeItem(actor, slot)
 		if d == nil || (player.char.Trans <= 0 && player.char.Level < d.Level) {
+			continue
+		}
+		if actor.aiActor.resident != nil && w.aiActors.adaptiveTraining &&
+			(data.EquipSlot(d.Type) >= 0 && w.residentSpareGear(actor, slot) == nil || d.ID == 2414 ||
+				residentMeat(d) || d.ID == 11881 || d.ID == 11841 || residentTravelFeather(d)) {
 			continue
 		}
 		t.aiSaleSlot = slot
@@ -82,6 +137,12 @@ func (w *World) updateAITrade(t *trade, player, actor *tradeSide) {
 		w.expireAITrade(player.e)
 		return
 	}
+	if t.aiPet != nil {
+		if len(player.pets) > 0 {
+			w.rejectAITrade(player.e, "这只宠物接受石币和有用道具，当前报价没有以宠换宠。")
+		}
+		return
+	}
 	if len(player.pets) != 0 || (player.gold > 0 && len(player.items) > 0) {
 		w.rejectAITrade(player.e, "这次只换普通道具，一次只能买或卖。")
 		return
@@ -111,8 +172,14 @@ func (w *World) updateAITrade(t *trade, player, actor *tradeSide) {
 }
 
 func (w *World) aiTradeValid(t *trade, player, actor *tradeSide) bool {
-	if chebyshev(player.e, actor.e) > 1 || !aiTradePartners(player.e, actor.e) || !tradeIntact(player) || !tradeIntact(actor) ||
-		len(player.pets) != 0 || len(actor.pets) != 0 {
+	if player.e.floor != actor.e.floor || chebyshev(player.e, actor.e) > 1 || !aiTradePartners(player.e, actor.e) ||
+		!tradeIntact(player) || !tradeIntact(actor) {
+		return false
+	}
+	if t.aiPet != nil {
+		return w.residentPetTradeValid(t, player, actor)
+	}
+	if len(player.pets) != 0 || len(actor.pets) != 0 {
 		return false
 	}
 	if player.gold > 0 {
@@ -132,6 +199,16 @@ func (w *World) lockAITrade(t *trade, player, actor *tradeSide) bool {
 		return false
 	}
 	if !w.aiTradeValid(t, player, actor) {
+		if offer := t.aiPet; offer != nil {
+			value, ok := w.residentPetPaymentValue(player, actor)
+			if ok {
+				w.sysMsg(player.e, fmt.Sprintf("这桌折算 %d 石币，宠物报价 %d 石币。请调整后再锁定。", value, offer.price), colorYellow)
+			} else {
+				w.sysMsg(player.e, "这桌有居民用不到的道具或数量超出报价范围，请重新发起交易调整。", colorYellow)
+				w.tradeCancel(player.e)
+			}
+			return false
+		}
 		w.rejectAITrade(player.e, "这笔交换的条件不完整。")
 		return false
 	}
@@ -156,7 +233,7 @@ func (w *World) expireAITrade(e *entity) {
 	w.rejectAITrade(e, "交易已超时，重新发起即可。")
 }
 
-func (w *World) persistAITrade(player, actor *tradeSide, playerInv, actorInv *inventory) bool {
+func (w *World) persistAITrade(player, actor *tradeSide, playerInv, actorInv *inventory, playerPets, actorPets *petBag) bool {
 	p := player.e
 	t := p.trade
 	if !w.aiTradeValid(t, player, actor) {
@@ -168,9 +245,70 @@ func (w *World) persistAITrade(player, actor *tradeSide, playerInv, actorInv *in
 	pc.Gold, pc.Items = pc.Gold+actor.gold-player.gold, playerInv.String()
 	ac.Gold, ac.Items = ac.Gold+player.gold-actor.gold, actorInv.String()
 	ac.Floor, ac.X, ac.Y, ac.Dir = actor.e.floor, actor.e.x, actor.e.y, actor.e.dir
-	ac.Pets = actor.e.pets.String()
+	pc.Pets, ac.Pets = playerPets.String(), actorPets.String()
 	profile := actor.e.aiActor.key
-	raw, err := json.Marshal(aiActorSave{Character: ac, Goal: actor.e.aiActor.goal})
+	state := w.aiActorSnapshot(actor.e, ac)
+	tradePoints := 0
+	useful := ""
+	beforePoints := 0
+	if state.TradeMerit != nil {
+		beforePoints = state.TradeMerit.Points
+	}
+	receipt := ""
+	if offer := t.aiPet; offer != nil {
+		useful = fmt.Sprintf(" · 出售试养宠物「%s」Lv.%d", offer.pet.displayName(), offer.pet.Level)
+		if state.TradeMerit != nil && w.aiActors.adaptiveTraining {
+			receipt = fmt.Sprintf("pet:%d/%v", offer.pet.TempNo, offer.pet.Born)
+			tradePoints = state.TradeMerit.settled(receipt, true, w.now())
+		}
+	} else if state.TradeMerit != nil && w.aiActors.adaptiveTraining {
+		goods := player
+		selling := player.gold > 0
+		if selling {
+			goods = actor
+		}
+		lines := make([]string, 0, len(goods.items))
+		for _, offer := range goods.items {
+			lines = append(lines, fmt.Sprintf("%d:%d", goods.e.inv[offer[0]].ID, offer[1]))
+		}
+		sort.Strings(lines)
+		receipt = fmt.Sprintf("%d/%s", p.char.ID, strings.Join(lines, ","))
+		tradePoints = state.TradeMerit.settled(receipt, selling, w.now())
+		if tradePoints > 0 {
+			for _, offer := range goods.items {
+				it := goods.e.inv[offer[0]]
+				def := w.itemDef(it)
+				if selling {
+					if w.residentSpareGear(actor.e, offer[0]) != nil {
+						useful = " · 出售闲置装备「" + def.Name + "」"
+					}
+				} else if slot := residentGearSlot(actor.e, def, w.residentItemValue); slot >= 0 &&
+					w.residentItemValue(it)-w.residentItemValue(actor.e.inv[slot]) >= 5 && w.canEquip(actor.e, it, slot) == nil {
+					useful = " · 换到可立即使用的升级「" + def.Name + "」"
+				}
+				if useful != "" {
+					state.TradeMerit.Points += 2
+					tradePoints += 2
+					break
+				}
+			}
+		}
+	}
+	if state.TradeMerit != nil && tradePoints != 0 {
+		if tradePoints > 0 && useful == "" {
+			tradePoints = 0
+		}
+		tradePoints = state.settleContribution("经济", receipt, tradePoints, w.now())
+		state.TradeMerit.Points = beforePoints + tradePoints
+	}
+	if w.RecordAIHistory {
+		state.History = appendAIMilestone(state.History, aiActorMilestone{At: w.now().Unix(), Kind: "交易",
+			Peer: p.name, Points: tradePoints,
+			Text: fmt.Sprintf("与 %s 成交 · 付出 %d 种道具和 %d 石币，收到 %d 种道具和 %d 石币%s",
+				p.name, len(actor.items), actor.gold, len(player.items), player.gold, useful)})
+	}
+	state.settleBehaviorScore(w.now())
+	raw, err := json.Marshal(state)
 	if err != nil {
 		return false
 	}
@@ -178,11 +316,17 @@ func (w *World) persistAITrade(player, actor *tradeSide, playerInv, actorInv *in
 	w.saves <- func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		finished <- w.db.CommitAITrade(ctx, pc.ID, pc.Gold, pc.Items, profile, string(raw))
+		finished <- w.db.CommitAITrade(ctx, pc.ID, pc.Gold, pc.Items, pc.Pets, profile, string(raw))
 	}
 	if err := <-finished; err != nil {
 		w.log.Warn("保存 AI 交易失败", "profile", profile, "error", err)
 		return false
+	}
+	actor.e.aiActor.history = state.History
+	if state.TradeMerit != nil {
+		actor.e.aiActor.resident.tradeMerit = *state.TradeMerit
+		actor.e.aiActor.resident.contributions = state.Contributions
+		actor.e.aiActor.resident.behaviorScore = state.BehaviorScore
 	}
 	return true
 }

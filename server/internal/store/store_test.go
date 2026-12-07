@@ -7,6 +7,32 @@ import (
 	"testing"
 )
 
+func TestAIProfileHistoryOutlivesRollingSnapshot(t *testing.T) {
+	ctx := t.Context()
+	s, err := OpenSQLite(filepath.Join(t.TempDir(), "resident.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	const key = "ai-player:v1:1:reef"
+	first := `{"aiHistory":[{"seq":1,"kind":"创建"},{"seq":2,"at":123,"kind":"补给"}]}`
+	second := `{"aiHistory":[{"seq":2,"at":123,"kind":"补给"},{"seq":3,"at":123,"kind":"补给"}]}`
+	for _, snapshot := range []string{first, second, second} {
+		if err := s.PutAIProfile(ctx, key, snapshot); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count, earliest, latest int
+	err = s.(*sqliteStore).db.QueryRowContext(ctx, "SELECT COUNT(*), MIN(seq), MAX(seq) FROM ai_resident_history WHERE profile=?", key).
+		Scan(&count, &earliest, &latest)
+	if err != nil || count != 3 || earliest != 1 || latest != 3 {
+		t.Fatalf("expected three archived events despite coalescing and retry: count=%d, seq=%d–%d, err=%v", count, earliest, latest, err)
+	}
+	if raw, err := s.GetKV(ctx, key); err != nil || raw != second {
+		t.Fatalf("expected the latest rolling snapshot, got %q, %v", raw, err)
+	}
+}
+
 func TestStore(t *testing.T) {
 	ctx := context.Background()
 	s, err := OpenSQLite(filepath.Join(t.TempDir(), "t.db"))

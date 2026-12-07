@@ -105,19 +105,27 @@ func (w *World) PetRide(charID, slot int) {
 			}
 			return
 		}
-		e.pets.Ride = slot
-		if e.pets.Battle == slot {
-			e.pets.Battle = -1
-		}
-		e.pets.Standby &^= 1 << slot // lssproto_SPET：骑着的宠物不待命
-		w.updateSprite(e)
-		w.petsChanged(e)
+		w.setMountedPet(e, slot)
 	})
+}
+
+func (w *World) setMountedPet(e *entity, slot int) {
+	e.pets.Ride = slot
+	if e.pets.Battle == slot {
+		e.pets.Battle = -1
+	}
+	e.pets.Standby &^= 1 << slot // lssproto_SPET：骑着的宠物不待命
+	w.updateSprite(e)
+	w.petsChanged(e)
 }
 
 // rideInfo 是宠物窗口详情里的骑乘说明（额外新功能）："no" 这种宠物不能骑；"ok" 现在就能骑；
 // 否则 "need:" 加上还差的条件（照 PetRide / FAMILY_RidePet 的检查顺序）。
 func (w *World) rideInfo(e *entity, p *Pet) string {
+	return w.rideRequirements(e, p, true)
+}
+
+func (w *World) rideRequirements(e *entity, p *Pet, checkLoyalty bool) string {
 	if !w.game.Ride.Rideable(p.Sprite) {
 		return "no"
 	}
@@ -125,7 +133,7 @@ func (w *World) rideInfo(e *entity, p *Pet) string {
 	if lr := learnRide(e); lr < p.Level {
 		need = append(need, fmt.Sprintf("骑乘课程（现在只能骑 %d 级以下）", lr))
 	}
-	if ai := w.petLoyalty(e, p); ai < 100 {
+	if ai := w.petLoyalty(e, p); checkLoyalty && ai < 100 {
 		need = append(need, fmt.Sprintf("忠诚度 100（现在 %d）", ai))
 	}
 	if e.char.Level+RideLevel < p.Level {
@@ -178,7 +186,12 @@ func (w *World) learnRideItem(e *entity, slot int, def *data.ItemDef) {
 		}
 		return
 	}
-	e.pets.Licence[n/32] |= 1 << (n % 32)
+	mask := uint32(1) << (n % 32)
+	newLicence := e.pets.Licence[n/32]&mask == 0
+	e.pets.Licence[n/32] |= mask
+	if newLicence && e.aiActor != nil && w.awardResidentMilestone(e, fmt.Sprintf("ride-licence:%d", n), 8) {
+		w.recordAIProfile(e.aiActor, "骑乘", fmt.Sprintf("使用证书解锁 %s 骑乘资格 · +8 分", name))
+	}
 	if name != "" { // 原版只有参数写了宠物名时才说、才收走道具
 		w.sysMsg(e, fmt.Sprintf("学习了新的骑宠 (%s)。", name), colorYellow)
 		e.inv[slot] = nil

@@ -11,6 +11,47 @@ import (
 	"sa/server/internal/proto"
 )
 
+func TestVillageFeathersUseSingleAndPartyDestinations(t *testing.T) {
+	w, db, _ := setup(t)
+	a := newChar(t, db, "feather-leader", 2000, 65, 58)
+	b := newChar(t, db, "feather-follower", 2000, 65, 58)
+	w.Enter(a, &fakeClient{})
+	w.Enter(b, &fakeClient{})
+	leaderID, followerID := int(a.ID), int(b.ID)
+	w.Do(func() {
+		p, m := w.players[leaderID], w.players[followerID]
+		p.inv[data.EquipSlots] = &Item{ID: 13061}
+		m.inv[data.EquipSlots] = &Item{ID: 13043}
+		w.joinPartyMain(m, p)
+	})
+	w.ItemUse(followerID, data.EquipSlots, 0)
+	w.Do(func() {
+		p, m := w.players[leaderID], w.players[followerID]
+		if m.floor != 2000 || m.inv[data.EquipSlots] == nil || m.party == nil || m.party != p.party {
+			t.Error("follower should keep the group feather and stay with the party")
+		}
+	})
+	w.ItemUse(leaderID, data.EquipSlots, 0)
+	w.Do(func() {
+		p, m := w.players[leaderID], w.players[followerID]
+		if p.floor != 1000 || m.floor != 2000 || p.party != nil || m.party != nil || p.inv[data.EquipSlots] != nil {
+			t.Error("single feather should transport only its user")
+		}
+		w.placeOnFloor(m, p.floor, p.x, p.y, p.dir)
+		p.inv[data.EquipSlots] = &Item{ID: 13043}
+		m.inv[data.EquipSlots+1] = &Item{ID: 2402}
+		w.joinPartyMain(m, p)
+	})
+	w.ItemUse(leaderID, data.EquipSlots, 0)
+	w.Do(func() {
+		p, m := w.players[leaderID], w.players[followerID]
+		if p.floor != 3000 || m.floor != 3000 || p.party == nil || p.party != m.party ||
+			p.inv[data.EquipSlots] != nil || m.inv[data.EquipSlots+1] == nil {
+			t.Error("group feather should transport the party and keep its cargo")
+		}
+	})
+}
+
 // 道具店（ss_1001_17_13：buy_rate 1.0、sell_rate 0.2、LimitItemType:OFFENCE）：
 // 选单 → 买的清单 → 买 2 个（扣钱、进道具栏）→ 卖掉一个（得原价两成）；钱不够买不了；店里不收的道具卖不掉。
 func TestItemShop(t *testing.T) {

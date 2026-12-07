@@ -23,19 +23,20 @@ var PlayerSprites = func() []int {
 
 // Game 汇总 M1 需要的原版数据。
 type Game struct {
-	Floors   map[int]*Floor
-	Tiles    TileSet
-	Warps    map[int]map[[2]int]Warp // 楼层 → (x,y) → 传送点
-	NPCs     map[int][]NPC           // 楼层 → 可显示的 NPC
-	Battle   *BattleData             // 遇敌、敌人、经验表、战斗背景
-	Items    map[int]*ItemDef        // itemset6.txt
-	Atoms    map[string]bool         // 素材的名字（itematom.txt，ITEM_initItemAtom；不在表里的成分合成时略过）
-	Elders   map[int]Hometown        // 长老编号 → 记录点位置（elders[] 与记录点 NPC 的 Born）
-	Quiz     []Question              // 猜谜题库（question.txt）
-	Quests   []JobDaily              // 任务日志的行（jobdaily.txt，CHAR_JobDaily）
-	Ride     *Ride                   // 骑宠形象对照（ride/familyridefunction.lua）
-	PetTalk  map[int]string          // 跟宠物说话（npc/pettalk，_PET_TALK）：宠物模板编号 → 对话内容
-	Warnings []string
+	Floors        map[int]*Floor
+	Tiles         TileSet
+	Warps         map[int]map[[2]int]Warp // 楼层 → (x,y) → 传送点
+	NPCs          map[int][]NPC           // 楼层 → 可显示的 NPC
+	Battle        *BattleData             // 遇敌、敌人、经验表、战斗背景
+	Items         map[int]*ItemDef        // itemset6.txt
+	Atoms         map[string]bool         // 素材的名字（itematom.txt，ITEM_initItemAtom；不在表里的成分合成时略过）
+	Elders        map[int]Hometown        // 长老编号 → 记录点位置（elders[] 与记录点 NPC 的 Born）
+	Quiz          []Question              // 猜谜题库（question.txt）
+	Quests        []JobDaily              // 任务日志的行（jobdaily.txt，CHAR_JobDaily）
+	Ride          *Ride                   // 骑宠形象对照（ride/familyridefunction.lua）
+	PetTalk       map[int]string          // 跟宠物说话（npc/pettalk，_PET_TALK）：宠物模板编号 → 对话内容
+	Warnings      []string
+	FishingMarket *FishingMarket
 }
 
 // Load 读取 gmsv 的 data 目录。
@@ -81,7 +82,7 @@ func Load(dataDir string) (*Game, error) {
 	}
 	for _, n := range npcs {
 		// M1 只做静态显示：有形象、不是传送点、所在楼层存在
-		if n.Sprite > 0 && n.Type != "npcgen_warp" && g.Floors[n.Floor] != nil {
+		if showMapNPC(n) && g.Floors[n.Floor] != nil {
 			g.NPCs[n.Floor] = append(g.NPCs[n.Floor], n)
 		}
 	}

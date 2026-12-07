@@ -24,8 +24,9 @@ type Item struct {
 	Dur   int `json:"dur,omitempty"`
 	Crush int `json:"crush,omitempty"`
 	// Merged 是加工 / 料理做出来的（ITEM_MERGEFLG，魔术笔只能改这种）；Name 是改过的名字（ITEM_SECRETNAME）
-	Merged bool   `json:"merged,omitempty"`
-	Name   string `json:"name,omitempty"`
+	Merged      bool   `json:"merged,omitempty"`
+	Name        string `json:"name,omitempty"`
+	QuestReward bool   `json:"questReward,omitempty"`
 	// 镶过宝石的精工装备（PETSKILL_ITEM_inslay）：已镶的代码（ITEM_INLAYCODE）、改写的说明（ITEM_EFFECTSTRING）、
 	// 宝石带来的咒术（ITEM_MAGICID / MAGICUSEMP：编号、MP）
 	Inlay string  `json:"inlay,omitempty"`

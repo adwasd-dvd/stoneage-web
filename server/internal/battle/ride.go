@@ -86,6 +86,15 @@ func (f *Fighter) rideQuick() float64 {
 	return float64(f.Quick)*0.2 + float64(f.Ride.Quick)*0.8
 }
 
+// EffectivePhysicalStats is the attack/defence/initiative input before a turn's
+// random roll, elemental matchup and other situational combat effects.
+func (f *Fighter) EffectivePhysicalStats() Stats {
+	return Stats{Atk: int(f.rideAtk()), Def: int(f.rideDef()), Quick: int(f.rideQuick())}
+}
+
+// NormalMelee reports whether the current weapon can strike at close range.
+func (f *Fighter) NormalMelee() bool { return !f.throwing() }
+
 // RiderDamageShare returns the proportional share taken by the player when
 // mounted, before the native one-point adjustment and any fall.
 func (f *Fighter) RiderDamageShare() (int, int) {

@@ -123,6 +123,9 @@ func (w *World) shopTalk(p, n *entity, talk string) {
 func (w *World) shopOpen(p, n *entity) {
 	arg := n.npc.Arg
 	limit, event := strings.Contains(arg, "LIMITSHOP"), strings.Contains(arg, "EVENT")
+	if w.game.FishingMarket != nil && n.floor == fishingVillage && n.npc.Source == "scipt_plus/test2nd/test2nd.create" {
+		event = false // The two village merchants use the regular buy/sell menu.
+	}
 	sellOnly, hasSellOnly := data.ArgField(arg, "sellonly_msg")
 	switch {
 	case event:
@@ -157,13 +160,61 @@ func (w *World) sendShop(p, n *entity, m *proto.ShopWindow) {
 	if m.Items == nil {
 		m.Items = []proto.ShopItem{}
 	}
-	p.window = &npcWindow{npc: n.id, seq: m.Seq, kind: "shop"}
+	prompt := m.Msg
+	if m.Main != "" {
+		prompt = m.Main
+	}
+	p.window = &npcWindow{npc: n.id, seq: m.Seq, kind: "shop", text: m.Title + "\n" + prompt}
 	p.client.Send(m)
 }
 
 // shopGoods 是 NPC_GetItemList：ItemList 以 "," 分开，可写 "起-迄"；不存在的道具略过，最多 32 项。
 // 价钱 = 原价（或 ChangeItemCost 的对应项）× buy_rate；有 CostFame 的店每项另要声望（原版内部值，显示时 ÷100）。
-func (w *World) shopGoods(arg string) []shopGood {
+func (w *World) shopGoods(arg string) []shopGood { return w.shopCatalog(arg, nil) }
+
+func (w *World) villageMarket(npc *entity) *data.FishingMarket {
+	if data.IsFishingArea(npc.floor) {
+		return w.game.FishingMarket
+	}
+	return nil
+}
+
+func (w *World) npcShopGoods(npc *entity) []shopGood {
+	village := npc.npc.Floor
+	if village == 1000 || village == 2000 || village == 3000 || village == 4000 {
+		switch npc.npc.Source {
+		case "genout/shop_nuke1.create":
+			return w.villageFeatherGoods(village)
+		case "scipt_plus/test2nd/test2nd.create":
+			if village == 2000 && npc.npc.Name == "羽毛店商人" {
+				return w.villageFeatherGoods(village)
+			}
+		}
+	}
+	return w.shopCatalog(npc.npc.Arg, w.villageMarket(npc))
+}
+
+func (w *World) villageFeatherGoods(village int) []shopGood {
+	home := village/1000 - 1
+	goods := make([]shopGood, 0, 18)
+	add := func(id, price int) {
+		if def := w.game.Items[id]; def != nil {
+			goods = append(goods, shopGood{def: def, price: price, fame: -1})
+		}
+	}
+	add(13061+home, 2000)
+	for id := 13041; id <= 13053; id++ {
+		if id != 13041+home {
+			add(id, 7500)
+		}
+	}
+	for id := 13088; id <= 13092; id++ {
+		add(id, 8000)
+	}
+	return goods
+}
+
+func (w *World) shopCatalog(arg string, market *data.FishingMarket) []shopGood {
 	rate := 1.0
 	if r, ok := data.ArgField(arg, "buy_rate"); ok {
 		rate = atof(r)
@@ -194,7 +245,7 @@ func (w *World) shopGoods(arg string) []shopGood {
 			if len(out) == maxShopItems {
 				return out
 			}
-			price := def.Cost
+			price := market.BasePrice(id, def.Cost)
 			if hasCost {
 				price = curCost
 			}
@@ -220,7 +271,7 @@ func (w *World) shopBuyList(p, n *entity) {
 	f := func(k string) string { v, _ := data.ArgField(arg, k); return npcText(v) }
 	m := &proto.ShopWindow{Seq: seqShopBuy, Mode: "buy", Title: n.name, Msg: f("main_msg"), Main: f("buy_main"),
 		What: f("what_msg"), Level: f("level_msg"), Realy: f("realy_msg"), Full: f("itemfull_msg")}
-	for _, g := range w.shopGoods(arg) {
+	for _, g := range w.npcShopGoods(n) {
 		fame := -1
 		if g.fame >= 0 {
 			fame = g.fame / 100
@@ -267,6 +318,76 @@ func (w *World) sellPrice(arg string, def *data.ItemDef) (price int, ok bool) {
 	return -1, ok
 }
 
+func (w *World) npcSellPrice(npc *entity, def *data.ItemDef) (int, bool) {
+	regional := *def
+	if market := w.villageMarket(npc); market != nil {
+		regional.Cost = market.BasePrice(def.ID, def.Cost)
+	}
+	price, accepted := w.sellPrice(npc.npc.Arg, &regional)
+	if accepted && price >= 0 {
+		price = max(price, villageMeatBuyback(npc, def))
+	}
+	if quote := trainingMaterialBuyback(def); quote > 0 && isVillageMeatCounter(npc) {
+		if !accepted {
+			return quote, true
+		}
+		return max(price, quote), true
+	}
+	return price, accepted
+}
+
+func isVillageMeatCounter(npc *entity) bool {
+	switch npc.floor {
+	case 1004, 2004, 3004, 4004:
+		return npc.npc.Function == "ItemShop" &&
+			(npc.npc.Source == "genout/shop_m.create" || npc.npc.Source == "genout/shop_m2.create")
+	default:
+		return false
+	}
+}
+
+// The four hunting-goods counters use fixed buyback quotes. Their retail
+// stock and item definitions retain their existing prices.
+func villageMeatBuyback(npc *entity, def *data.ItemDef) int {
+	if !isVillageMeatCounter(npc) || !residentMeat(def) {
+		return 0
+	}
+	switch def.ID {
+	case 1734: // 龟之盾的肉
+		return 45
+	case 2138: // 布洛多斯的肉
+		return 150
+	}
+	rates := [...]int{35, 55, 90, 115, 150, 195}
+	index := def.ID - 1234
+	if index < 0 || index >= len(rates) {
+		return 0
+	}
+	return rates[index]
+}
+
+// Verified drops from Abu, the ordinary Hero Island areas and Kutai.
+// The quote gives crafting materials a resale floor.
+func trainingMaterialBuyback(def *data.ItemDef) int {
+	if def == nil || def.DropAtLogout || def.VanishDrop || def.UseFunc != "" ||
+		(def.Type != data.ItemDish && def.Type != data.ItemOther) {
+		return 0
+	}
+	switch def.ID {
+	case 1572: // 麻黄芽
+		return 25
+	case 1583: // 双星藻
+		return 75
+	case 21679: // 一级暴龙尖牙
+		return 100
+	case 21680: // 二级暴龙尖牙
+		return 200
+	case 21684, 21720: // 六级暴龙尖牙、雷龙骨头
+		return 800
+	}
+	return 0
+}
+
 // shopSellList 是 NPC_ItemShop_SellMain：身上（道具栏）的道具，店里不收的标成灰色。
 func (w *World) shopSellList(p, n *entity) {
 	arg := n.npc.Arg
@@ -286,7 +407,7 @@ func (w *World) shopSellList(p, n *entity) {
 		if def == nil {
 			continue
 		}
-		price, ok := w.sellPrice(arg, def)
+		price, ok := w.npcSellPrice(n, def)
 		m.Items = append(m.Items, proto.ShopItem{Name: def.Name, Level: def.Level, Price: price, Image: def.Image,
 			Info: def.Memo, Sealed: !ok || price < 0, Slot: i, Pile: it.count(), Fame: -1})
 	}
@@ -342,7 +463,7 @@ func (w *World) shopReply(p, n *entity, seq, button int, sel string) {
 func (w *World) shopBuy(p, n *entity, sel string) bool {
 	a, b, _ := strings.Cut(sel, "|")
 	idx, count := data.Atoi(a), data.Atoi(b)
-	goods := w.shopGoods(n.npc.Arg)
+	goods := w.npcShopGoods(n)
 	if idx < 1 || idx > len(goods) || count <= 0 {
 		return false
 	}
@@ -374,7 +495,10 @@ func (w *World) shopBuyUnits(p, n *entity, g shopGood, count, unitPrice int, exa
 			break
 		}
 	}
-	p.char.Gold -= total
+	if total != 0 {
+		p.noteResidentGold(fmt.Sprintf("向%s购买%s ×%d", n.name, g.def.Name, count))
+		p.char.Gold -= total
+	}
 	w.manorTax(n, total) // addNpcFamilyTax：庄园的家族另外得到 10%
 	if fame > 0 {
 		p.char.Fame -= fame
@@ -398,7 +522,7 @@ func (w *World) shopSell(p, n *entity, sel string) bool {
 	if def == nil || count > it.count() {
 		return false
 	}
-	price, ok := w.sellPrice(n.npc.Arg, def)
+	price, ok := w.npcSellPrice(n, def)
 	if !ok || price < 0 || price*count+p.char.Gold >= maxGold(p.char.Trans) {
 		return false
 	}
@@ -407,7 +531,11 @@ func (w *World) shopSell(p, n *entity, sel string) bool {
 	} else {
 		p.inv[slot] = nil
 	}
-	p.char.Gold += price * count
+	if price > 0 {
+		p.noteResidentGold(fmt.Sprintf("向%s出售%s ×%d", n.name, def.Name, count))
+		p.char.Gold += price * count
+	}
+	w.recordResidentCargoSale(p, def.ID, price*count)
 	w.itemsChanged(p)
 	return true
 }

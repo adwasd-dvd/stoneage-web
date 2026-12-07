@@ -140,12 +140,16 @@ func (w *World) joinParty(e *entity) {
 	}
 	fx, fy := e.x+MOVE[e.dir][0], e.y+MOVE[e.dir][1]
 	var cands []*entity
+	var standingVehicle *entity
 	found := false
 	for _, o := range w.floors[e.floor] {
 		if o.bus != nil && o.x == fx && o.y == fy { // 面前是巴士 / 飞机：按"组队"钮也算上车（原版要对它说话；两种都行）
 			w.busBoard(e, o)
 			e.client.Send(&proto.PartyResult{Request: 1, OK: e.party != nil})
 			return
+		}
+		if o.bus != nil && o.x == e.x && o.y == e.y {
+			standingVehicle = o
 		}
 		if o == e || o.kind != "player" || o.x != fx || o.y != fy {
 			continue
@@ -157,6 +161,11 @@ func (w *World) joinParty(e *entity) {
 	}
 	switch len(cands) {
 	case 0:
+		if standingVehicle != nil {
+			w.busBoard(e, standingVehicle)
+			e.client.Send(&proto.PartyResult{Request: 1, OK: e.party != nil})
+			return
+		}
 		if found {
 			w.sysMsg(e, "无法加入团队。", colorYellow)
 		}
@@ -301,6 +310,7 @@ func (w *World) leaveParty(e *entity, msg bool) {
 				w.sysMsg(m, "团队已解散！", colorYellow)
 			}
 			m.client.Send(&proto.PartyResult{Request: 0, OK: true})
+			w.transportDisembark(m, e)
 		}
 		w.broadcastMark(e)
 		return
@@ -327,11 +337,12 @@ func (w *World) leaveParty(e *entity, msg bool) {
 		m.client.Send(&proto.PartyMember{Slot: slot})
 		alone = alone && m == p.leader()
 	}
+	leader := p.leader()
 	if alone { // 只剩队长：队伍没了
-		l := p.leader()
-		p.slots[0], l.party = nil, nil
-		w.broadcastMark(l)
+		p.slots[0], leader.party = nil, nil
+		w.broadcastMark(leader)
 	}
+	w.transportDisembark(e, leader)
 }
 
 // PartyKick 是 lssproto_KTEAM_recv：队长把 slot 的队员踢出去。

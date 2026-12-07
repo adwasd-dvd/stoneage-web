@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/md5"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"math"
 	"slices"
@@ -81,6 +82,7 @@ var gmMenu = []proto.GmItem{
 		Hint: "冒险声望、补满假族人、占有庄园（0 起，-1 放掉）、共同帐户"},
 	{Group: "管理", Cmd: "/who", Name: "在线玩家", Hint: "列出这条线路上的玩家与所在楼层"},
 	{Group: "管理", Cmd: "/look", Name: "查看玩家", Args: []string{"角色"}, Kinds: []string{"player"}, Hint: "等级、位置、HP、石币、声望、DP、宠物"},
+	{Group: "管理", Cmd: "/residentname", Name: "给居民改名", Args: []string{"居民", "新名字"}, Kinds: []string{"player", ""}, Hint: "1–8 个字母、数字或汉字，自动保留 ·AI 标识"},
 	{Group: "管理", Cmd: "/mute", Name: "禁言", Args: []string{"角色", "分钟"}, Kinds: []string{"player", ""}, Defaults: []string{"", "10"}, Hint: "这段时间不能说话；0 分钟是解除（不存档，下线就没了）"},
 	{Group: "管理", Cmd: "/announce", Name: "公告", Args: []string{"内容"}, Kinds: []string{""}, Hint: "发给这条线路上所有的人"},
 	{Group: "管理", Cmd: "/kick", Name: "踢下线", Args: []string{"角色"}, Kinds: []string{"player"}},
@@ -223,6 +225,14 @@ func (w *World) gmCommand(e *entity, text string) bool {
 	c := &e.char
 	changed := func() { w.sendStatus(e); w.saveProgress(e) }
 	switch f[0] {
+	case "/resident-script":
+		if len(f) < 3 {
+			reply("用法：/resident-script 居民名 脚本编号或完整名称")
+			break
+		}
+		if target := player(1); target != nil {
+			reply("%s", w.assignResidentScript(target, strings.Join(f[2:], " ")))
+		}
 	case "/warp":
 		fl, x, y := num(1, 0, math.MaxInt32), num(2, 0, math.MaxInt32), num(3, 0, math.MaxInt32)
 		if bad {
@@ -380,9 +390,13 @@ func (w *World) gmCommand(e *entity, text string) bool {
 		if bad {
 			return usage()
 		}
+		oldLevel := c.Level
 		c.Level = n
 		c.Exp = 0 // 经验按级累计，改成这一级的起点
 		changed()
+		if n != oldLevel {
+			w.broadcastPlayerLevel(e)
+		}
 		reply("等级设为 %d", n)
 	case "/exp":
 		n := num(1, 1, math.MaxInt32)
@@ -908,6 +922,20 @@ func (w *World) gmCommand(e *entity, text string) bool {
 		}
 		reply("%s：Lv%d %d转，楼层 %d (%d,%d)%s，HP %d/%d，石币 %d，声望 %d，DP %d，宠物 %s", t.name, tc.Level, tc.Trans, t.floor, t.x, t.y, state,
 			hp, maxHP, tc.Gold, tc.Fame/100, tc.DP, strings.Join(pets, " "))
+	case "/residentname":
+		if len(f) != 3 {
+			return usage()
+		}
+		target := player(1)
+		if target == nil {
+			return true
+		}
+		old := target.name
+		if err := w.renameResident(e, target, f[2]); err != nil {
+			reply("%s", err)
+		} else {
+			reply("%s 已改名为 %s", old, target.name)
+		}
 	case "/mute": // /mute 名字 分钟（0 解除）
 		t := player(1)
 		m := num(2, 0, 10080)
@@ -931,6 +959,55 @@ func (w *World) gmCommand(e *entity, text string) bool {
 		return false
 	}
 	return true
+}
+
+func (w *World) renameResident(gm, target *entity, name string) error {
+	p := target.aiActor
+	if p == nil || p.resident == nil {
+		return fmt.Errorf("请选择模拟居民")
+	}
+	if target.busy() || target.party != nil {
+		return fmt.Errorf("请等居民结束战斗、交易或组队后再改名")
+	}
+	if n := utf8.RuneCountInString(name); n < 1 || n > 8 ||
+		strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		return fmt.Errorf("名字须为 1–8 个汉字、字母或数字")
+	}
+	name += "·AI"
+	if target.name == name {
+		return nil
+	}
+	for _, other := range w.aiActors.profiles {
+		if other != p && strings.EqualFold(other.char.Name, name) {
+			return fmt.Errorf("已有居民使用这个名字")
+		}
+	}
+	char := target.char
+	char.Name, char.Floor, char.X, char.Y, char.Dir = name, target.floor, target.x, target.y, target.dir
+	char.Items, char.Pets = target.inv.String(), target.pets.String()
+	state := w.aiActorSnapshot(target, char)
+	if w.RecordAIHistory {
+		state.History = appendAIMilestone(state.History, aiActorMilestone{
+			At: w.now().Unix(), Kind: "改名", Text: target.name + " → " + name, Peer: gm.name,
+		})
+	}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	w.saves <- func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		done <- w.db.PutAIProfile(ctx, p.key, string(raw))
+	}
+	if err := <-done; err != nil {
+		w.log.Warn("保存居民改名失败", "profile", p.key, "error", err)
+		return fmt.Errorf("改名存档失败，请稍后重试")
+	}
+	target.name, target.char, p.char, p.history = name, char, char, state.History
+	w.broadcastPlayerLevel(target)
+	return nil
 }
 
 // gmFamily 是 /fm：给自己的家族做测试资料。

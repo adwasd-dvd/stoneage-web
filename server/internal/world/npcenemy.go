@@ -1,6 +1,7 @@
 package world
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -321,6 +322,10 @@ func (w *World) npcEnemyBattleIn(p, n *entity) bool {
 			w.npcEnemyDying(p, n, members)
 		}
 	})
+	if p.aiActor != nil && p.aiActor.resident != nil && p.aiActor.owner == nil &&
+		slices.Contains(n.npc.Args, residentBrudeNPC) && w.setBattleHelp(p, true) {
+		w.recordAIProfile(p.aiActor, "战斗求援", "开启布鲁德试炼的原生求救，附近玩家可以参战")
+	}
 	w.npcEnemySay(p, n, "startmsg")
 	if s, ok := data.ArgField(arg, "steal"); ok && data.Atoi(s) == 0 {
 		w.npcEnemySteal(p, arg)

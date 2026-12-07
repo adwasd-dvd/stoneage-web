@@ -1,0 +1,679 @@
+package world
+
+import (
+	"context"
+	"log/slog"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/battle"
+	"sa/server/internal/data"
+	"sa/server/internal/store"
+)
+
+func TestNativeBukeScriptDepositsOnlyAnIdlePet(t *testing.T) {
+	base, pack, catalog := os.Getenv("STONEAGE_TEST_DATA"), os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if base == "" || pack == "" || catalog == "" {
+		t.Skip("set original data, fishing area data and native catalog")
+	}
+	game, err := data.Load(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := game.ApplyFishingArea(pack); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "resident.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	w := New(game, db, slog.Default(), 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); w.Run(ctx) }()
+	defer func() { cancel(); <-done }()
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		if _, err := w.LoadAIResidentScripts(catalog); err != nil {
+			t.Error(err)
+			return
+		}
+		script := w.aiActors.scripts["assa-442d4c71223a"]
+		if script == nil || !residentScriptTrialReady(script) {
+			t.Error("expected a translated native storage program")
+			return
+		}
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 2000, 75, 56)
+		e.char.Level, e.char.Gold = 30, 2000
+		if w.residentScriptTripReady(e, script) {
+			t.Error("a resident without a Buke should not walk to the store")
+		}
+		battlePet := e.pets.Pets[e.pets.Battle]
+		enemy := game.Battle.Enemies[95]
+		if enemy == nil || game.Battle.Temps[enemy.TempNo].Name != "布克布克" {
+			t.Error("missing native Buke enemy definition")
+			return
+		}
+		buke := w.petFromEnemy(enemy)
+		buke.Owner = e.char.ID
+		slot := e.pets.free()
+		e.pets.Pets[slot] = buke
+		e.pets.Standby |= 1 << slot
+		if w.residentScriptTripReady(e, script) {
+			t.Error("a Buke marked standby should be kept on hand")
+		}
+		e.pets.Standby &^= 1 << slot
+		startGold := e.char.Gold
+		e.char.Gold = w.residentCashReserve(e)
+		if w.residentScriptTripReady(e, script) {
+			t.Error("storage would spend the treatment reserve")
+		}
+		e.char.Gold = startGold
+		if !w.residentScriptTripReady(e, script) {
+			t.Error("eligible pet and affordable native fee should permit storage")
+		}
+		now := w.now()
+		w.now = func() time.Time { return now }
+		w.RecordAIHistory = true
+		w.startResidentScript(e, script)
+		for i := 0; i < 100 && p.resident.script != nil; i++ {
+			now = now.Add(time.Second)
+			w.stepResidentScript(e)
+		}
+		o := p.resident.scriptExperience[script.ID]
+		if e.floor != 2003 || e.pets.Pets[slot] != nil || len(e.pets.Pool) != 1 || e.pets.Pool[0] != buke ||
+			w.petAt(e, e.pets.Battle) != battlePet || e.char.Gold != startGold-petPoolCost(e) ||
+			!o.Useful || o.StoredPets != 1 || o.SpentPets != 0 || len(o.Pets) != 0 {
+			t.Errorf("floor=%d position=(%d,%d) carried=%v stored=%d gold=%d outcome=%+v goal=%q",
+				e.floor, e.x, e.y, e.pets.Pets[slot] != nil, len(e.pets.Pool), e.char.Gold, o, p.goal)
+			t.Log(p.history)
+		}
+	})
+}
+
+func TestNativeWhiteStoneScriptUsesOnePreparedPetMerge(t *testing.T) {
+	catalog := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if catalog == "" {
+		t.Skip("set STONEAGE_SCRIPT_TEST_DATA to the native catalog")
+	}
+	w, _, g := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		if _, err := w.LoadAIResidentScripts(catalog); err != nil {
+			t.Error(err)
+			return
+		}
+		script := w.aiActors.scripts["assa-9d2a4c311d06"]
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 1009, 25, 24)
+		pet := e.pets.Pets[0]
+		pet.TempNo, pet.Skills[0] = 112, residentCraftSkill
+		now := w.now()
+		w.now = func() time.Time { return now }
+		materials := []*data.ItemDef{g.Items[11826], g.Items[11836], g.Items[11846]}
+		for _, material := range materials {
+			w.addItem(e.inv, w.newItem(material))
+		}
+		w.startResidentScript(e, script)
+		run := p.resident.script
+		for i := range script.Code {
+			if script.Line(i) == 101 {
+				run.pc = i
+				break
+			}
+		}
+		chosen, returned := uint64(0), uint64(0)
+		for seed := uint64(1); seed <= 200; seed++ {
+			w.rnd = rand.New(rand.NewPCG(seed, seed+9901))
+			id := w.mergeItem(&entity{}, materials, pet)
+			if chosen == 0 && id == 2111 {
+				chosen = seed
+			}
+			if returned == 0 && (id == 11826 || id == 11836 || id == 11846) {
+				returned = seed
+			}
+			if chosen != 0 && returned != 0 {
+				break
+			}
+		}
+		if chosen == 0 {
+			t.Error("native recipe probe did not produce a white stone shoe")
+			return
+		}
+		w.rnd = rand.New(rand.NewPCG(chosen, chosen+9901))
+		w.stepResidentScript(e)
+		w.stepResidentScript(e)
+		if w.countItem(e, 2111) != 1 || p.resident.script != nil {
+			t.Error("white stone script should produce a native shoe and finish after one attempt")
+		}
+		for _, material := range materials {
+			if w.countItem(e, material.ID) != 0 {
+				t.Errorf("material %d was not consumed by the native merge", material.ID)
+			}
+		}
+		if returned == 0 {
+			t.Error("could not reproduce a native merge returning a material")
+			return
+		}
+		for _, material := range materials {
+			w.addItem(e.inv, w.newItem(material))
+		}
+		now = now.Add(2 * time.Second)
+		w.rnd = rand.New(rand.NewPCG(returned, returned+9901))
+		if reason := w.residentScriptCraft(e, true, []string{"2111", "112|34", "11826", "11836", "11846"}); reason != "" {
+			t.Errorf("native merge failure should still settle the materials: %s", reason)
+			return
+		}
+		sample := p.resident.craftExperience[residentCraftKey(2111, pet.TempNo)]
+		if sample.Attempts != 2 || sample.Successes != 1 || sample.PricedAttempts != 2 ||
+			sample.SaleValue != w.residentBuybackQuote(e, g.Items[2111]) || sample.RecoveredValue <= 0 ||
+			w.countItem(e, 2111) != 1 {
+			t.Errorf("returned material should offset loss without counting as a second shoe: %+v", sample)
+		}
+	})
+}
+
+func TestResidentScriptChecksOriginalCoordinateBranch(t *testing.T) {
+	w := &World{}
+	e := &entity{x: 25, y: 17}
+	run := &residentScriptRun{}
+	for _, test := range []struct {
+		args         []string
+		match, valid bool
+	}{
+		{[]string{"座标", "!=", "25", "17", "-4"}, false, true},
+		{[]string{"坐标", "!=", "25", "18", "-4"}, true, true},
+		{[]string{"座标", "=", "25", "17", "-4"}, true, true},
+		{[]string{"坐标", "<", "25", "17", "-4"}, false, false},
+	} {
+		match, target, valid := w.residentScriptCondition(e, run, "check", test.args)
+		if match != test.match || valid != test.valid || (valid && target != "-4") {
+			t.Errorf("coordinate branch %v: got %v, %q, %v", test.args, match, target, valid)
+		}
+	}
+}
+
+func TestUploadedWhiteStoneScriptBuysFromNativeCounter(t *testing.T) {
+	catalog := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if catalog == "" {
+		t.Skip("set STONEAGE_SCRIPT_TEST_DATA to the compiled script catalog")
+	}
+	w, _, _ := setup(t)
+	w.Do(func() {
+		now := w.now()
+		w.now = func() time.Time { return now }
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		if _, err := w.LoadAIResidentScripts(catalog); err != nil {
+			t.Error(err)
+			return
+		}
+		script := w.aiActors.scripts["assa-9d2a4c311d06"]
+		if script == nil {
+			t.Error("white stone shoe script missing")
+			return
+		}
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 1009, 25, 17)
+		e.char.Gold = 100000
+		w.startResidentScript(e, script)
+		for i := range script.Code {
+			if script.Line(i) == 52 {
+				p.resident.script.pc = i
+				break
+			}
+		}
+		for range 15 {
+			if p.resident.script == nil || w.countItem(e, 11826) != 0 {
+				break
+			}
+			w.stepResidentScript(e)
+			now = now.Add(time.Second)
+		}
+		if w.countItem(e, 11826) != 1 || e.char.Gold >= 100000 {
+			t.Error("script should buy one beast bone at the real two-tile counter and pay its native quote")
+		}
+	})
+}
+
+func TestNativeScriptCatalogCompilesAndReportsUnmappedStep(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "scripts.json")
+	if err := os.WriteFile(path, []byte(`{
+		"version":2,"programs":[{
+			"id":"review-test","title":"原生脚本测试","aliases":["old-reference"],
+			"source_lines":[10,11,12,13,14,15],
+			"steps":[["combat.escape_wild","1"],["flow.jump","+2"],["flow.exit"],[],
+				["review.required","moveitem","待核对背包格"],["flow.finish"]]
+		}]
+	}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w, _, _ := setup(t)
+	w.Do(func() {
+		w.RecordAIHistory = true
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		if count, err := w.LoadAIResidentScripts(path); err != nil || count != 1 {
+			t.Errorf("load native library: got %d, %v", count, err)
+			return
+		}
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingVillage, 67, 61)
+		w.startResidentScript(e, w.aiActors.scripts["old-reference"])
+		w.stepResidentScript(e)
+		if p.resident.script != nil || p.resident.review != "" {
+			t.Error("known unmapped instructions must pause without model retries")
+		}
+		for _, entry := range p.history {
+			if entry.Kind == "脚本待修" && strings.Contains(entry.Text, "第 14 行") &&
+				strings.Contains(entry.Text, "moveitem") {
+				return
+			}
+		}
+		t.Error("missing native review record with original line and operation")
+	})
+}
+
+func TestResidentScriptRetriesFiveTimesWithoutReplayingNativeActions(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		now := w.now()
+		w.now = func() time.Time { return now }
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.aiActors.scriptReviews = make(map[residentScriptFrame]time.Time)
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingVillage, 67, 61)
+		program := &activities.Script{ID: "test-retry", Title: "失败重试", Code: [][]string{
+			{"walkpos", "67", "61"},
+			{"walkpos", "999", "999"},
+		}}
+		w.startResidentScript(e, program)
+		for attempt := 1; attempt <= 5; attempt++ {
+			active := w.stepResidentScript(e)
+			if attempt < 5 && (!active || p.resident.script.pc != 1 || p.resident.script.retries != attempt || p.resident.review != "") {
+				t.Errorf("attempt %d changed the failed line or escalated early", attempt)
+				return
+			}
+			if attempt < 5 {
+				status := p.resident.script.status(now)
+				if status.RetryCount != attempt || status.WaitSeconds == 0 || !strings.Contains(status.Step, "目标坐标") {
+					t.Errorf("missing live retry details: %+v", status)
+				}
+			}
+			now = now.Add(5 * time.Second)
+		}
+		if p.resident.script != nil || w.aiActors.activeScriptTrials != 0 || !strings.Contains(p.resident.review, "第 2 行") {
+			t.Errorf("fifth failure did not release the run and report the actual line: %q", p.resident.review)
+		}
+		if strings.Contains(p.goal, "脚本第") {
+			t.Error("paused script remained the current activity")
+		}
+	})
+}
+
+func TestResidentScriptDoesNotAdvanceAfterNativeQuestRefusal(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.char.Level = 30
+		e := w.placeAIActor(p, adultRiteHall, 188, 12)
+		e.setEventNow(4)
+		e.inv = &inventory{}
+		for i := data.EquipSlots; i < data.ItemSlots; i++ {
+			e.inv[i] = w.newItem(w.game.Items[1236])
+		}
+		now := w.now()
+		w.now = func() time.Time { return now }
+		program := &activities.Script{ID: "test-native-refusal", Title: "领取仪玉", Code: [][]string{
+			{"talk", "188", "13"},
+			{"button", "是"},
+			{"button", "OK"},
+			{"log", "1"},
+		}}
+		w.startResidentScript(e, program)
+		for i := 0; i < 3 && p.resident.script != nil && p.resident.script.retryReason == ""; i++ {
+			w.stepResidentScript(e)
+		}
+		run := p.resident.script
+		if run == nil || run.pc != 2 || !strings.Contains(run.retryReason, "道具栏空位") ||
+			!strings.Contains(run.retryReason, "：「") || w.exBagEntries(e, 2417) != 0 || !e.eventNow(4) {
+			t.Errorf("native refusal was not respected: run=%+v items=%d", run, w.exBagEntries(e, 2417))
+			return
+		}
+		now = now.Add(4 * time.Second)
+		w.stepResidentScript(e)
+		if run.pc != 2 || run.retries != 2 || !strings.Contains(run.retryReason, "道具栏空位") || e.floor != adultRiteHall {
+			t.Errorf("script advanced past the refused exchange: line=%d retries=%d reason=%q floor=%d", run.pc, run.retries, run.retryReason, e.floor)
+		}
+	})
+}
+
+func TestResidentUploadedScriptsReachNativeDestinations(t *testing.T) {
+	catalog := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if catalog == "" {
+		t.Skip("set STONEAGE_SCRIPT_TEST_DATA to the generated uploaded script program catalog")
+	}
+	for title, destination := range map[string]int{
+		"地城旅馆-135地雷洞": 60049, "地城旅馆-地城传送师": 7112, "达那-五兄弟": 31701,
+		"渔村-卡坦": 1400, "渔村-加加（交通 1）": 3000, "渔村-卡鲁它那": 4000, "渔村-乌鲁力（交通 1）": 3300,
+		"渔村-塔姆塔姆": 3100, "加加村到进南海": 31501,
+		"南岛关卡到奇努伊": 6000, "北海出口到霍特尔村": 1300,
+		"渔村-金暴洞练级": 60054,
+	} {
+		t.Run(title, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				now := w.now()
+				w.now = func() time.Time { return now }
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Error(err)
+					return
+				}
+				if _, err := w.LoadAIResidentScripts(catalog); err != nil {
+					t.Error(err)
+					return
+				}
+				if title == "加加村到进南海" || title == "渔村-金暴洞练级" {
+					w.EnableAIResidentExpeditions()
+				}
+				var program *activities.Script
+				for _, p := range w.aiActors.scripts {
+					if p.Title == title {
+						program = p
+						break
+					}
+				}
+				if program == nil {
+					t.Error("uploaded trail not available")
+					return
+				}
+				p := w.aiActors.profiles[aiCompanionProfiles]
+				e := w.placeAIActor(p, program.Floor, program.Anchor[0], program.Anchor[1])
+				featherTrip := program.StartFeather != 0
+				if title == "渔村-金暴洞练级" {
+					if w.residentScriptTripReady(e, program) {
+						t.Error("the gold-cave route should require an actual ticket")
+					}
+					e.inv[data.EquipSlots] = w.newItem(w.game.Items[20148])
+					if !w.residentScriptTripReady(e, program) {
+						t.Error("the gold-cave route should accept a native Gold Flight ticket")
+					}
+				}
+				if featherTrip {
+					e.char.Gold = 5000
+					if w.residentScriptTripReady(e, program) {
+						t.Error("resident cannot buy a 7500 feather with 5000")
+					}
+					e.char.Gold = 30_000
+					if !w.residentScriptTripReady(e, program) {
+						t.Error("resident should find native feather after setting a sufficient budget")
+					}
+				}
+				w.Rules.EncounterRate = 0
+				if _, nearby := w.residentScriptContext(e); len(nearby) == 0 || nearby[0].Purpose == "" {
+					t.Error("nearby script choices should include their purpose")
+				}
+				w.startResidentScript(e, program)
+				if brief, _ := w.residentScriptContext(e); brief == nil || brief.Purpose == "" || brief.Title != title || brief.Line != 1 {
+					t.Errorf("resident context is missing the active script description: %+v", brief)
+				}
+				programCounter := 0
+				for i := 0; i < 1600 && p.resident.script != nil; i++ {
+					now = now.Add(200 * time.Millisecond)
+					p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
+					e.stepTokens = 2
+					programCounter = p.resident.script.pc + 1
+					w.stepResidentScript(e)
+				}
+				if p.resident.script != nil || e.floor != destination || p.resident.review != "" {
+					t.Errorf("uploaded trail failed at line %d, map %d (%d,%d): %s", programCounter, e.floor, e.x, e.y, p.resident.review)
+				}
+				if featherTrip && e.char.Gold != 22_500 {
+					t.Errorf("feather trip paid %d, want exactly one native feather at 7500", 30_000-e.char.Gold)
+				}
+				if title == "渔村-金暴洞练级" && (e.x != 56 || e.y != 49 || e.inv[data.EquipSlots] != nil ||
+					residentDungeonAt(e.floor) == nil || w.game.Battle.AreaAt(e.floor, e.x, e.y) == nil) {
+					t.Errorf("the original practice point or native ticket use was not preserved: %d (%d,%d)", e.floor, e.x, e.y)
+				}
+				if title == "渔村-金暴洞练级" {
+					w.placeOnFloor(e, 7000, 106, 49, 0)
+					if !w.residentScriptTripReady(e, program) {
+						t.Error("the route should continue from Eden without another ticket")
+					}
+					w.startResidentScript(e, program)
+					e.stepTokens = 2
+					p.nextStep, p.pacedStep = now, now
+					w.stepResidentScript(e)
+					if run := p.resident.script; run == nil || run.pc < 4 || run.retries != 0 {
+						t.Error("the Eden entry did not skip the ticket step")
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestResidentGoldCaptureUsesNativeRouteAndProtectsScriptTarget(t *testing.T) {
+	catalog := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if catalog == "" {
+		t.Skip("requires the generated script catalog")
+	}
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		if _, err := w.LoadAIResidentScripts(catalog); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		program := w.aiActors.scripts["assa-e52e9359865f"]
+		if program == nil {
+			t.Error("missing the adapted capture script")
+			return
+		}
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.char.Level, p.char.Charm, p.char.Dex = 120, 100, 100
+		e := w.placeAIActor(p, program.Floor, program.Anchor[0], program.Anchor[1])
+		e.inv[data.EquipSlots] = w.newItem(game.Items[20148])
+		if w.residentScriptTripReady(e, program) {
+			t.Error("the native capture ring must be present before starting a trip")
+		}
+		e.inv[data.EquipSlots+1] = w.newItem(game.Items[20259])
+		if !w.residentScriptTripReady(e, program) {
+			t.Error("the capture ring and native Gold Flight ticket should qualify the trip")
+		}
+		now := w.now()
+		w.now = func() time.Time { return now }
+		w.Rules.EncounterRate = 0
+		w.startResidentScript(e, program)
+		for range 1800 {
+			now = now.Add(200 * time.Millisecond)
+			p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
+			e.stepTokens = 2
+			w.stepResidentScript(e)
+			if p.resident.script == nil || p.resident.script.catch && p.resident.script.walk {
+				break
+			}
+		}
+		area := game.Battle.AreaAt(e.floor, e.x, e.y)
+		if run := p.resident.script; run == nil || !run.catch || area == nil || area.Index != 877 ||
+			e.inv[data.EquipSlots] != nil {
+			t.Errorf("the capture script must reach the original rare spawn zone using the real ticket: floor %d, position (%d,%d), review %q", e.floor, e.x, e.y, p.resident.review)
+			return
+		}
+		baby := enemyFighter(w, game.Battle.Enemies[1645], 1, battle.EnemySlot(0))
+		other := enemyFighter(w, game.Battle.Enemies[1953], 140, battle.EnemySlot(1))
+		w.startBattleWith(e, []*battle.Fighter{baby, other}, nil, nil)
+		ft := e.fight
+		if ft == nil {
+			t.Error("could not start a native battle with the two original enemy definitions")
+			return
+		}
+		w.aiBattleCommands(e)
+		if ft.cmd == nil || ft.cmd.Kind != battle.Attack || ft.cmd.Target != other.Slot {
+			t.Errorf("the script must protect the baby while the adult is present, got %+v (baby %d HP, native rate %.1f)",
+				ft.cmd, baby.HP, battle.CaptureRate(ft.b.F[ft.slot], baby))
+		}
+		baby.HP = min(baby.HP, 40)
+		other.HP, ft.cmd, ft.petCmd = 0, nil, nil
+		w.aiBattleCommands(e)
+		if ft.cmd == nil || ft.cmd.Kind != battle.Capture || ft.cmd.Target != baby.Slot {
+			t.Errorf("expected the native capture command, got %+v", ft.cmd)
+			return
+		}
+		for range 4 {
+			now = now.Add(30 * time.Second)
+			w.tryResolve(ft.room)
+			if e.fight != ft {
+				break
+			}
+			w.aiBattleCommands(e)
+		}
+		if w.hasItem(e, 20259) || residentScriptPetCounts(e)["斑尼迪克"] != 1 {
+			t.Error("the real capture should add the pet and consume the required ring")
+		}
+	})
+}
+
+func TestResidentLegacyRecordPointCanExitIntoVillage(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.aiActors.scriptReviews = make(map[residentScriptFrame]time.Time)
+		now := w.now()
+		w.now = func() time.Time { return now }
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingVillage, 63, 58)
+		program := &activities.Script{ID: "legacy-record-point-route", Title: "旧版回村路线", Code: [][]string{
+			{"set", "自动KNPC", "1"},
+			{"check", "人物", "地图", "=", "2000", "+2"},
+			{"unknown"},
+			{"label", "village"},
+			{"walkpos", "63", "58"},
+		}}
+		w.startResidentScript(e, program)
+		p.nextStep, p.pacedStep = now, now
+		if !w.stepResidentScript(e) && p.resident.review != "" {
+			t.Error("legacy map check or NPC battle setting failed")
+			return
+		}
+		if p.resident.script != nil {
+			t.Error("legacy map check did not branch to the end")
+			return
+		}
+		w.startResidentScript(e, &activities.Script{ID: "return-from-house", Code: [][]string{{"walkpos", "63", "58"}}})
+		r := p.resident
+		r.script.returnedHome = true
+		w.placeOnFloor(e, r.circuit.homeFloor, r.circuit.home.x, r.circuit.home.y, 0)
+		r.script.observedFloor = e.floor
+		for range 200 {
+			if r.script == nil {
+				break
+			}
+			now = now.Add(time.Second)
+			p.nextStep, p.pacedStep = now, now
+			e.stepTokens = 2
+			w.stepResidentScript(e)
+		}
+		if r.script != nil || e.floor != fishingVillage || e.x != 63 || e.y != 58 || r.review != "" {
+			t.Errorf("expected the village approach through its native door, got %d (%d,%d), review %q", e.floor, e.x, e.y, r.review)
+		}
+	})
+}
+
+func TestResidentScriptStopsWhenDisplacedOffItsRoute(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 31401, 12, 2)
+		program := &activities.Script{ID: "sea-route", Title: "海洞行走", Code: [][]string{{"walkpos", "9", "4"}}}
+		w.startResidentScript(e, program)
+		w.placeOnFloor(e, fishingElderHouse, 20, 16, 0)
+		if w.stepResidentScript(e) || p.resident.script != nil || p.resident.review != "" || w.aiActors.activeScriptTrials != 0 {
+			t.Error("script continued interpreting sea-cave coordinates after the resident landed at the record point")
+		}
+	})
+}
+
+func TestResidentScriptProtectedPatrolReturnsToAnchor(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		w.Rules.EncounterRate = 0
+		e := w.placeAIActor(p, fishingOutskirts, 119, 660)
+		run := &residentScriptRun{}
+		w.residentScriptSetting(e, run, []string{"原地保护", "1"})
+		w.residentScriptSetting(e, run, []string{"快速遇敌", "1"})
+		w.residentScriptPatrol(e, run)
+		moved := e.x != 119 || e.y != 660
+		if !moved || e.stay || max(abs(e.x-119), abs(e.y-660)) > 1 {
+			t.Errorf("protected patrol without a native item should take one local step, got (%d,%d), stay=%v", e.x, e.y, e.stay)
+			return
+		}
+		w.residentScriptPatrol(e, run)
+		if e.x != 119 || e.y != 660 {
+			t.Errorf("protected patrol did not return to its anchor: (%d,%d)", e.x, e.y)
+		}
+	})
+}
+
+func TestResidentTrainingScriptLeavesWeakEncounters(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 10006, 25, 50)
+		e.char.Level = 65
+		program := &activities.Script{ID: "training", Title: "练级", Category: "练级"}
+		w.aiActors.scripts = map[string]*activities.Script{program.ID: program}
+		w.startResidentScript(e, program)
+		run := p.resident.script
+		run.patrolFloor, run.patrolPoint, run.fast = e.floor, activities.Point{e.x, e.y}, true
+		e.stay = true
+		w.residentScriptPatrol(e, run)
+		if p.resident.script != nil || e.stay {
+			t.Error("training script kept a resident grinding unsuitable enemies")
+		}
+	})
+}

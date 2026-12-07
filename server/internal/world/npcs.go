@@ -20,6 +20,7 @@ const (
 
 // npcSay 是 CHAR_talkToCli(talker, npc, ...)：NPC 对玩家说一句（聊天栏 + 头顶气泡）。
 func (w *World) npcSay(p, n *entity, text string) {
+	p.rememberResidentNPC(n, text)
 	p.client.Send(&proto.NpcTalk{ID: n.id, Name: n.name, Text: text})
 }
 
@@ -132,6 +133,7 @@ func (w *World) warpPartyOK(p, n *entity, arg string) bool {
 	if p.party == nil {
 		return true
 	}
+	p.refuseResidentNPC("此传送要求先离开队伍")
 	msg, ok := data.ArgField(arg, "PartyMsg")
 	if !ok || msg == "" {
 		msg = "\n\n　　　　无法加入团队。　　\n\n　　　 请解散团队 。　"
@@ -192,6 +194,7 @@ func (w *World) warpmanOpen(p, n *entity) {
 			}
 		} else if strings.Contains(price, "-") {
 			// 只有说明、不能付钱通过（原版发 OK 窗口后结束）
+			p.refuseResidentNPC("当前不满足通行要求")
 			w.sendWindow(p, n, "message", BtnOK, seqWarpMan, fill(pay, 0))
 			return
 		} else if !strings.Contains(pay, "%4d") {
@@ -209,6 +212,7 @@ func (w *World) warpmanOpen(p, n *entity) {
 		}
 		cost = money
 	} else if msg, ok := data.ArgField(arg, "NomalMsg"); ok {
+		p.refuseResidentNPC("当前不满足通行要求")
 		w.sendWindow(p, n, "message", BtnOK, seqWarpMan, npcText(msg))
 		return
 	} else {
@@ -248,6 +252,7 @@ func (w *World) newWarpmanOpen(p, n *entity, talk string) {
 	if len(blocks) == 0 || !strings.Contains(blocks[0], "NOFREE") {
 		return
 	}
+	p.refuseResidentNPC("当前不满足通行要求")
 	if msg, ok := data.ArgField(blocks[0], "NomalMsg"); ok {
 		w.npcSay(p, n, msg)
 	}
@@ -290,9 +295,11 @@ func (w *World) warpmanReply(p, n *entity, win *npcWindow, button int) {
 	// 钱不够要在交出道具之前就挡下（原版先 DelItem 再检查金钱，钱不够时道具已经被收走）。
 	if win.cost < 0 {
 		if free, _ := data.ArgField(arg, "FREE"); !w.passCheck(p, free) && !strings.Contains(free, "ALLFREE") {
+			p.refuseResidentNPC("确认通行时未满足门票或任务要求")
 			return
 		}
 	} else if p.char.Gold < win.cost {
+		p.refuseResidentNPC("石币不足，无法通行")
 		msg, ok := data.ArgField(arg, "MoneyMsg")
 		if !ok || msg == "" {
 			msg = "\n\n　　　　似乎金钱不足唷。　　\n\n　请存好钱後，再过来。"
@@ -300,11 +307,24 @@ func (w *World) warpmanReply(p, n *entity, win *npcWindow, button int) {
 		w.sendWindow(p, n, "message", BtnOK, seqWarpManErr, npcText(msg))
 		return
 	}
+	var residentToll string
+	if win.cost > 0 && p.aiActor != nil && p.aiActor.resident != nil {
+		residentToll = residentTrainingTollKey(n)
+		if residentToll != "" && w.now().Before(p.aiActor.resident.nativeRouteFees[residentToll]) {
+			p.refuseResidentNPC("近期已付过这段通行费，先在附近练级或补给")
+			return
+		}
+	}
 	if !w.runEventAction(p, arg) {
+		p.refuseResidentNPC("无法支付通行所需的石币或道具，或背包空间不足")
 		return
 	}
 	if win.cost > 0 {
+		p.noteResidentGold("支付" + n.name + "的通行费")
 		p.char.Gold -= win.cost // CHAR_DelGold
+		if residentToll != "" {
+			w.rememberResidentRouteFee(p, residentToll)
+		}
 		w.sendInventory(p)
 		w.saveProgress(p)
 	}

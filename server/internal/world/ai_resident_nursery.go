@@ -1,0 +1,748 @@
+package world
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/battle"
+	"sa/server/internal/data"
+)
+
+func residentHumanDragon(temp int) bool {
+	return temp >= 90 && temp <= 94
+}
+
+func (w *World) residentWantsBaby(e *entity, temp, sprite int) bool {
+	dragon := residentHumanDragon(temp)
+	if !dragon && (w.game.Ride == nil || w.mountSprite(e, sprite) == 0) {
+		return false
+	}
+	if !dragon && e.pets.Ride >= 0 {
+		return false
+	}
+	owned := 0
+	for _, pet := range e.pets.Pets {
+		if pet == nil {
+			continue
+		}
+		if dragon && residentHumanDragon(pet.TempNo) && pet.GetLevel == 1 ||
+			!dragon && w.mountSprite(e, pet.Sprite) != 0 && pet.GetLevel == 1 {
+			if !measuredResidentGrowth(pet) {
+				return false
+			}
+			owned++
+		}
+	}
+	return owned == 0 || owned == 1 && e.pets.freeCount() >= 3
+}
+
+func (w *World) residentWantsOrdinaryBaby(e *entity, temp int) bool {
+	if residentHumanDragon(temp) || e.char.Level < 12 {
+		return false
+	}
+	owned := 0
+	for _, pet := range e.pets.Pets {
+		if pet == nil {
+			continue
+		}
+		if pet.Born != nil && pet.GetLevel == 1 && pet.Level < 6 && !pet.EventPet {
+			return false
+		}
+		if pet.TempNo == temp {
+			owned++
+		}
+	}
+	return owned == 0 || owned == 1 && e.char.Level >= 25 && e.pets.freeCount() >= 3
+}
+
+// Verified wild Lv.1 areas. Residents consider a trip when near a known
+// nursery; the public encounter system still chooses what actually appears.
+var residentBabySpots = [...]struct {
+	floor, x, y, temp, minLevel int
+}{
+	{200, 432, 630, 191, 18}, {200, 352, 693, 192, 18},
+	{300, 511, 93, 92, 30}, {300, 445, 112, 94, 30},
+	{31301, 33, 43, 787, 48}, {817, 324, 28, 1095, 63},
+	{21007, 56, 47, 89, 65}, {30008, 81, 19, 80, 65}, {11210, 45, 36, 768, 75},
+	{60054, 48, 16, 812, 120},
+}
+
+func (w *World) residentBabyHuntOffer(e *entity, freeSlots int) (aiWaypoint, string) {
+	r, now := e.aiActor.resident, w.now()
+	if r.returning || r.script != nil || e.party != nil || e.pets.freeCount() < freeSlots ||
+		e.char.Charm < 30 || now.Before(r.nextBabyHunt) || w.Rules.EncounterRate <= 0 || w.game.Battle == nil {
+		return aiWaypoint{}, ""
+	}
+	hp, _ := w.maxHPMP(e)
+	if e.char.HP >= 0 && e.char.HP*4 < hp*3 {
+		return aiWaypoint{}, ""
+	}
+	if goal, name := w.residentWildMountOffer(e); name != "" {
+		return goal, name
+	}
+	for _, spot := range residentBabySpots {
+		if e.floor != spot.floor || e.char.Level < spot.minLevel || max(abs(e.x-spot.x), abs(e.y-spot.y)) > 64 {
+			continue
+		}
+		template := w.game.Battle.Temps[spot.temp]
+		area := w.game.Battle.AreaAt(e.floor, spot.x, spot.y)
+		if template == nil || area == nil ||
+			!(w.residentWantsBaby(e, spot.temp, template.Image) || w.residentWantsOrdinaryBaby(e, spot.temp)) ||
+			!w.residentCaptureAreaReady(e, *area) || !w.residentAreaOffersBaby(e, *area, spot.temp) {
+			continue
+		}
+		goal := aiWaypoint{x: spot.x, y: spot.y, radius: 2}
+		if goal.reached(e.x, e.y) || len(w.searchAIResidentPath(e, e.x, e.y, goal, 80)) != 0 {
+			return goal, template.Name
+		}
+	}
+	return aiWaypoint{}, ""
+}
+
+// Find local level-one mounts in the actual encounter table. Use the same
+// appearance mapping, capture requirements and mob group gates as the game.
+type residentMountHunt struct {
+	floor, temp int
+	at          aiWaypoint
+	nextCheck   time.Time
+}
+
+func (w *World) residentWildMountOffer(e *entity) (aiWaypoint, string) {
+	if w.game.Ride == nil || e.pets.Ride >= 0 || e.char.Level < 18 {
+		return aiWaypoint{}, ""
+	}
+	bd := w.game.Battle
+	cache, now := &e.aiActor.resident.mountHunt, w.now()
+	if cache.floor == e.floor && now.Before(cache.nextCheck) {
+		area := bd.AreaAt(e.floor, cache.at.x, cache.at.y)
+		if template := bd.Temps[cache.temp]; template != nil && area != nil &&
+			w.residentWantsBaby(e, template.TempNo, template.Image) && w.residentCaptureAreaReady(e, *area) {
+			return cache.at, template.Name
+		}
+		if cache.temp == 0 {
+			return aiWaypoint{}, ""
+		}
+	}
+	*cache = residentMountHunt{floor: e.floor, nextCheck: now.Add(12 * time.Second)}
+	closest, target := aiWaypoint{}, (*data.EnemyTemp)(nil)
+	distance := 65
+	for _, area := range w.aiActors.training[e.floor] {
+		x, y := clamp(e.x, area.X1, area.X2), clamp(e.y, area.Y1, area.Y2)
+		if max(abs(x-e.x), abs(y-e.y)) >= distance {
+			continue
+		}
+		if !w.residentCaptureAreaReady(e, area) {
+			continue
+		}
+		template := w.residentMountInArea(e, bd, area)
+		if template == nil {
+			continue
+		}
+		for dx := -3; dx <= 3; dx++ {
+			for dy := -3; dy <= 3; dy++ {
+				at := aiWaypoint{x: x + dx, y: y + dy}
+				d := max(abs(e.x-at.x), abs(e.y-at.y))
+				covered := bd.AreaAt(e.floor, at.x, at.y)
+				if d >= distance || covered == nil || covered.Index != area.Index ||
+					d != 0 && !w.aiWalkable(e.floor, at.x, at.y) {
+					continue
+				}
+				closest, target, distance = at, template, d
+			}
+		}
+	}
+	if target != nil && (distance == 0 || len(w.searchAIResidentPath(e, e.x, e.y, closest, 85)) > 0) {
+		cache.at, cache.temp = closest, target.TempNo
+		return closest, target.Name
+	}
+	return aiWaypoint{}, ""
+}
+
+// Verify player-facing guide coordinates against the actual overlapping
+// encounter area, including enemies' capture flags and group requirements.
+func (w *World) residentAreaOffersBaby(e *entity, area data.EncountArea, temp int) bool {
+	if area.ProbMax <= 0 {
+		return false
+	}
+	bd := w.game.Battle
+	for i, id := range area.Groups {
+		group := bd.Groups[id]
+		if group == nil || area.GroupProbs[i] <= 0 ||
+			group.AppearItem > 0 && !w.hasItem(e, group.AppearItem) || group.HideItem > 0 && w.hasItem(e, group.HideItem) {
+			continue
+		}
+		for j, id := range group.Enemies {
+			enemy := bd.Enemies[id]
+			if enemy == nil || group.Probs[j] <= 0 || enemy.TempNo != temp || enemy.LvMin != 1 || enemy.PetFlag == 0 {
+				continue
+			}
+			ready := true
+			for _, item := range captureNeeds[temp] {
+				ready = ready && w.hasItem(e, item)
+			}
+			if ready {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (w *World) residentCaptureAreaReady(e *entity, area data.EncountArea) bool {
+	r := e.aiActor.resident
+	if w.residentRecentTrainingDanger(e, r.training.known[area.Index]) {
+		return false
+	}
+	pet := w.petAt(e, e.pets.Battle)
+	gap := 5
+	if pet != nil && pet.Level*4 >= e.char.Level*3 &&
+		pet.HP*4 >= 3*w.petMaxHP(pet) && w.petLoyalty(e, pet) >= 55 {
+		gap = 12
+	}
+	bd := w.game.Battle
+	total, high := 0, 0
+	for i, id := range area.Groups {
+		group := bd.Groups[id]
+		if group == nil || area.GroupProbs[i] <= 0 ||
+			group.AppearItem > 0 && !w.hasItem(e, group.AppearItem) || group.HideItem > 0 && w.hasItem(e, group.HideItem) {
+			continue
+		}
+		for j, id := range group.Enemies {
+			enemy := bd.Enemies[id]
+			if enemy == nil || group.Probs[j] <= 0 {
+				continue
+			}
+			weight := area.GroupProbs[i] * group.Probs[j]
+			total += weight
+			if (enemy.LvMin+enemy.LvMax)/2 > e.char.Level+gap {
+				high += weight
+			}
+		}
+	}
+	return total > 0 && high*3 < total
+}
+
+func (w *World) residentMountInArea(e *entity, bd *data.BattleData, area data.EncountArea) *data.EnemyTemp {
+	for i, id := range area.Groups {
+		group := bd.Groups[id]
+		if group == nil || area.GroupProbs[i] == 0 ||
+			group.AppearItem > 0 && !w.hasItem(e, group.AppearItem) || group.HideItem > 0 && w.hasItem(e, group.HideItem) {
+			continue
+		}
+		for j, enemyID := range group.Enemies {
+			enemy := bd.Enemies[enemyID]
+			if enemy == nil || group.Probs[j] == 0 || enemy.LvMin != 1 || enemy.PetFlag == 0 {
+				continue
+			}
+			template := bd.Temps[enemy.TempNo]
+			if template == nil || !w.game.Ride.Rideable(template.Image) ||
+				!w.residentWantsBaby(e, template.TempNo, template.Image) {
+				continue
+			}
+			hasRequiredItems := true
+			for _, id := range captureNeeds[enemy.TempNo] {
+				hasRequiredItems = hasRequiredItems && w.hasItem(e, id)
+			}
+			if hasRequiredItems {
+				return template
+			}
+		}
+	}
+	return nil
+}
+
+func (w *World) stepResidentBabyHunt(e *entity) bool {
+	goal, name := w.residentBabyHuntOffer(e, 2)
+	if name == "" {
+		return false
+	}
+	r, now := e.aiActor.resident, w.now()
+	label := "找 Lv.1 " + name + "宝宝"
+	if e.aiActor.goal != label || r.babyHuntStarted.IsZero() {
+		if !w.residentCaptureTripReady(e, goal) {
+			r.nextBabyHunt = now.Add(45 * time.Second)
+			return false
+		}
+		r.babyHuntStarted = now
+		w.recordAIProfile(e.aiActor, "抓宠计划", label)
+		w.pauseResidentTraining(e)
+	}
+	if now.Sub(r.babyHuntStarted) >= 90*time.Second {
+		r.nextBabyHunt = now.Add(7 * time.Minute)
+		r.babyHuntStarted = time.Time{}
+		return false
+	}
+	e.aiActor.goal = label
+	if goal.reached(e.x, e.y) || w.game.Battle.AreaAt(e.floor, e.x, e.y) == w.game.Battle.AreaAt(e.floor, goal.x, goal.y) {
+		w.residentTrain(e, goal)
+	} else {
+		w.walkAIResident(e, goal)
+		if !e.aiActor.nextStep.Equal(e.aiActor.pacedStep) {
+			r.nextBabyHunt = now.Add(5 * time.Minute)
+		}
+	}
+	return true
+}
+
+func (w *World) residentBabyTarget(e *entity, player *battle.Fighter) int {
+	r, ft := e.aiActor.resident, e.fight
+	if !w.aiActors.adaptiveTraining || r.returning || ft.room.pvp ||
+		ft.room.npc != nil || ft.room.onEnd != nil || len(ft.room.members) != 1 ||
+		player.HP*2 < player.MaxHP || e.pets.freeCount() < residentCaptureMinimumSlots(r) || ft.babyCaptureAttempts >= 4 {
+		return -1
+	}
+	if run := r.script; run != nil {
+		if !run.catch || run.catchLevel != 1 || run.catchNames == "" {
+			return -1
+		}
+		if run.entryID == residentCaptureScript.ID &&
+			(run.huntCaught || ft.room.practiceArea == nil ||
+				ft.room.practiceArea != w.game.Battle.AreaAt(run.entryFloor, run.huntAnchor.x, run.huntAnchor.y)) {
+			return -1
+		}
+		for _, foe := range ft.b.F {
+			if foe.Alive() && foe.Enemy() && foe.Level == 1 && foe.Seed != nil && foe.Seed.Capture &&
+				slices.Contains(strings.Split(run.catchNames, "|"), foe.Name) &&
+				w.canCapture(e, foe) {
+				return foe.Slot
+			}
+		}
+		return -1
+	}
+	if r.practicePet != nil {
+		return -1
+	}
+	for _, target := range ft.b.F {
+		if target.Alive() && target.Enemy() && target.Level == 1 && target.Seed != nil && target.Seed.Capture &&
+			w.canCapture(e, target) && (w.residentWantsBaby(e, target.Seed.TempNo, target.Sprite) ||
+			w.residentWantsOrdinaryBaby(e, target.Seed.TempNo)) && battle.CaptureRate(player, target) > 0 {
+			return target.Slot
+		}
+	}
+	return -1
+}
+
+func (w *World) residentBabyTrialCommand(e *entity, player *battle.Fighter) *battle.Command {
+	ft, r := e.fight, e.aiActor.resident
+	if !w.aiActors.adaptiveTraining || r.returning || r.script != nil || ft.b.Turn != 0 ||
+		ft.room.pvp || ft.room.npc != nil || ft.room.onEnd != nil || len(ft.room.members) != 1 ||
+		!w.Rules.ShareExp || player.Level < 15 || player.HP*4 < player.MaxHP*3 {
+		return nil
+	}
+	for _, enemy := range ft.b.F {
+		if enemy.Alive() && enemy.Enemy() && enemy.Level > 5 {
+			return nil
+		}
+	}
+	slot := w.residentBabyForPractice(e)
+	if slot < 0 || slot == ft.pet {
+		return nil
+	}
+	ft.swapTo = slot
+	return &battle.Command{Kind: battle.PetSwap, Target: -1, Swap: w.petFighter(e, slot, ft.slot+5)}
+}
+
+func (w *World) residentBabyForPractice(e *entity) int {
+	starter, investment := -1, -1
+	bestGrowth := 0
+	for slot, pet := range e.pets.Pets {
+		active := pet != nil && pet == e.aiActor.resident.practicePet && e.floor == fishingOutskirts
+		// Start with a healthy baby. Keep an ongoing supervised session
+		// through ordinary chip damage, with recovery between fights.
+		minHP := 75
+		if active {
+			minHP = 50
+		}
+		if pet == nil || pet.Level >= 16 || slot == e.pets.Ride || pet.Away || pet.EventPet || pet.Guard ||
+			e.pets.Standby&(1<<slot) != 0 || !w.residentRaisedFromLevelOne(pet) ||
+			pet.HP*100 < w.petMaxHP(pet)*minHP || w.petLoyalty(e, pet) < 50 {
+			continue
+		}
+		target := w.residentPetPracticeTarget(e, pet)
+		if pet.Level >= target || slot == e.pets.Battle && !active && target == 6 {
+			continue
+		}
+		if active {
+			return slot
+		}
+		if target == 6 {
+			if starter < 0 {
+				starter = slot
+			}
+			continue
+		}
+		if growth := w.petExt(pet).Real; len(growth) == 4 {
+			if value := visiblePetGrowthValue(growth); investment < 0 || value > bestGrowth {
+				investment, bestGrowth = slot, value
+			}
+		}
+	}
+	if investment >= 0 {
+		return investment
+	}
+	return starter
+}
+
+func (w *World) residentPetPracticeTarget(e *entity, pet *Pet) int {
+	if e.char.Level < 43 || pet.Level < 6 || petMaxLevel(pet) < 16 || !measuredResidentGrowth(pet) {
+		return 6
+	}
+	if w.game.Ride != nil && e.pets.Ride < 0 && w.mountSprite(e, pet.Sprite) != 0 && pet.Trans == 0 {
+		return 16
+	}
+	growth := w.petExt(pet)
+	if len(growth.Real) != 4 || len(growth.Grow) != 4 {
+		return 6
+	}
+	reference := visiblePetGrowthValue(growth.Grow)
+	active := w.petAt(e, e.pets.Battle)
+	if pet == e.aiActor.resident.practicePet {
+		active = e.aiActor.resident.previousBattlePet
+	}
+	if active != nil && active != pet {
+		current := w.petExt(active)
+		if measuredResidentGrowth(active) && len(current.Real) == 4 {
+			reference = max(reference, visiblePetGrowthValue(current.Real))
+		} else if len(current.Grow) == 4 {
+			reference = max(reference, visiblePetGrowthValue(current.Grow))
+		}
+	}
+	if visiblePetGrowthValue(growth.Real)*100 >= reference*105 {
+		return 16
+	}
+	return 6
+}
+
+func (w *World) residentRaisedFromLevelOne(pet *Pet) bool {
+	if pet.Born == nil || pet.Trans != 0 {
+		return false
+	}
+	if pet.GetLevel == 1 {
+		return true
+	}
+	// Catching sets GetLevel, while native NPC awards leave it at zero.
+	if pet.GetLevel != 0 || w.game.Battle == nil {
+		return false
+	}
+	source := w.game.Battle.Enemies[pet.EnemyID]
+	return source != nil && source.LvMin == 1 && source.LvMax == 1
+}
+
+const residentPetTrailLevel = 8
+
+var residentPetTrailAnchor = aiWaypoint{x: 365, y: 440}
+
+var residentPetMarinusTrail = []aiWaypoint{
+	{x: 156, y: 628}, {x: 188, y: 596}, {x: 220, y: 564}, {x: 252, y: 532},
+	{x: 284, y: 510}, {x: 318, y: 530}, {x: 352, y: 497}, {x: 386, y: 470}, residentPetTrailAnchor,
+}
+
+var residentPetSamugirTrail = []aiWaypoint{
+	{x: 581, y: 540}, {x: 633, y: 492}, {x: 599, y: 461}, {x: 565, y: 427}, {x: 531, y: 393},
+	{x: 497, y: 364}, {x: 463, y: 398}, {x: 429, y: 430}, {x: 395, y: 461}, residentPetTrailAnchor,
+}
+
+func (r *aiResident) petPracticeTrail() []aiWaypoint {
+	if r.circuit.villageFloor == samugirCircuit.villageFloor {
+		return residentPetSamugirTrail
+	}
+	return residentPetMarinusTrail
+}
+
+func (w *World) residentPetPracticeAnchor(e *entity, petLevel int) (aiWaypoint, *data.EncountArea) {
+	circuit := e.aiActor.resident.circuit
+	anchor := circuit.training[e.aiActor.resident.doorOffset]
+	maxEnemyLevel := 5
+	if petLevel >= 6 {
+		maxEnemyLevel = petLevel + 2
+		anchor = aiWaypoint{x: 156, y: 628}
+		if circuit.villageFloor == samugirCircuit.villageFloor {
+			anchor = aiWaypoint{x: 581, y: 540}
+		}
+	}
+	if petLevel >= residentPetTrailLevel {
+		anchor = residentPetTrailAnchor
+	}
+	bd := w.game.Battle
+	area := bd.AreaAt(fishingOutskirts, anchor.x, anchor.y)
+	if area == nil || area.ProbMax <= 0 || !w.game.Tiles.Walkable(w.game.Floors[fishingOutskirts], anchor.x, anchor.y) ||
+		w.residentRecentTrainingDanger(e, e.aiActor.resident.training.known[area.Index]) {
+		return aiWaypoint{}, nil
+	}
+	// Check the active group as well as the map, including event item gates.
+	for i, id := range area.Groups {
+		group := bd.Groups[id]
+		if group == nil || area.GroupProbs[i] <= 0 ||
+			group.AppearItem > 0 && !w.hasItem(e, group.AppearItem) || group.HideItem > 0 && w.hasItem(e, group.HideItem) {
+			continue
+		}
+		for j, id := range group.Enemies {
+			if enemy := bd.Enemies[id]; enemy != nil && group.Probs[j] > 0 && enemy.LvMax > maxEnemyLevel {
+				return aiWaypoint{}, nil
+			}
+		}
+	}
+	if petLevel >= 6 {
+		probe := *e
+		probe.char.Level = petLevel
+		if !w.residentTrainingAreaFitsWithin(&probe, area, 16, 20) {
+			return aiWaypoint{}, nil
+		}
+	}
+	return anchor, area
+}
+
+func (w *World) residentPetPracticeOffer(e *entity) int {
+	r := e.aiActor.resident
+	circuit := r.circuit
+	if (e.floor != fishingOutskirts && e.floor != circuit.villageFloor && e.floor != circuit.homeFloor) ||
+		e.char.Level < 15 || r.returning || r.script != nil || e.party != nil ||
+		r.nativeRouteID != "" || r.trainingRoute != nil || residentHasFreight(e) ||
+		!w.Rules.ShareExp || w.Rules.EncounterRate <= 0 || w.game.Battle == nil {
+		return -1
+	}
+	slot := w.residentBabyForPractice(e)
+	if slot < 0 {
+		return -1
+	}
+	hp, _ := w.maxHPMP(e)
+	if e.char.HP >= 0 && e.char.HP*4 < hp*3 {
+		return -1
+	}
+	level := e.pets.Pets[slot].Level
+	anchor, area := w.residentPetPracticeAnchor(e, level)
+	radius := 18
+	if level >= 6 {
+		radius = 120
+	}
+	if area == nil {
+		return -1
+	}
+	if e.floor == fishingOutskirts && max(abs(e.x-anchor.x), abs(e.y-anchor.y)) > radius {
+		if level < residentPetTrailLevel || !slices.ContainsFunc(r.petPracticeTrail(), func(step aiWaypoint) bool {
+			return max(abs(e.x-step.x), abs(e.y-step.y)) <= 65
+		}) {
+			return -1
+		}
+	}
+	return slot
+}
+
+func (w *World) stepResidentPetPractice(e *entity) bool {
+	slot := w.residentPetPracticeOffer(e)
+	if slot < 0 {
+		return false
+	}
+	r := e.aiActor.resident
+	pet := e.pets.Pets[slot]
+	target := w.residentPetPracticeTarget(e, pet)
+	label := "村外带练" + pet.displayName()
+	if target > 6 {
+		label = fmt.Sprintf("培养%s到 Lv.%d，准备去阿布继续练", pet.displayName(), target)
+	}
+	if e.aiActor.goal != label {
+		w.pauseResidentTraining(e)
+	}
+	e.aiActor.goal = label
+	circuit, side := r.circuit, r.doorOffset
+	switch e.floor {
+	case circuit.homeFloor:
+		w.walkAIResident(e, circuit.leaveHome[side])
+	case circuit.villageFloor:
+		w.walkAIResident(e, circuit.leaveVillage[side])
+	default:
+		anchor, area := w.residentPetPracticeAnchor(e, pet.Level)
+		if here := w.game.Battle.AreaAt(e.floor, e.x, e.y); here == nil || here.Index != area.Index {
+			if pet.Level >= residentPetTrailLevel {
+				trail := r.petPracticeTrail()
+				index := slices.Index(trail, r.destination)
+				if index < 0 || max(abs(e.x-trail[index].x), abs(e.y-trail[index].y)) > 90 {
+					index = nearestResidentWaypoint(trail, e.x, e.y)
+				}
+				if index+1 < len(trail) && trail[index].reached(e.x, e.y) {
+					index++
+				}
+				anchor = trail[index]
+			} else {
+				anchor.radius = 0
+			}
+			w.walkAIResident(e, anchor)
+			return true
+		}
+		if r.practicePet != pet {
+			if e.pets.Battle != slot {
+				r.previousBattlePet = w.petAt(e, e.pets.Battle)
+			}
+			r.practicePet, e.pets.Battle = pet, slot
+			w.petsChanged(e)
+		}
+		w.walkResidentPracticeArea(e, anchor, area.Index)
+	}
+	return true
+}
+
+func (w *World) recordResidentBabyGrowth(e *entity, p *Pet, before int) {
+	if e.aiActor == nil || e.aiActor.resident == nil || p.EventPet || !w.residentRaisedFromLevelOne(p) || before >= 6 || p.Level < 6 {
+		return
+	}
+	growth := w.petExt(p).Real
+	if len(growth) == 4 {
+		text := fmt.Sprintf("%s从 Lv.1养到 Lv.%d，实际每级攻 %.2f、防 %.2f、敏 %.2f、耐久 %.2f",
+			p.displayName(), p.Level, float64(growth[0])/100, float64(growth[1])/100,
+			float64(growth[2])/100, float64(growth[3])/100)
+		if w.awardResidentMilestone(e, fmt.Sprintf("raised-pet:%d", p.TempNo), 4) {
+			text += " · 首次培养 +4 分"
+		}
+		w.recordAIProfile(e.aiActor, "宠物成长", text)
+	}
+}
+
+const residentAbuPetPracticeGoal = "在阿布洞窟补练主战宠"
+
+func (w *World) stepResidentCommittedAbuPractice(e *entity) bool {
+	r := e.aiActor.resident
+	if r.abuPracticeTarget == 0 {
+		return false
+	}
+	if !w.now().Before(r.abuPracticeRouteUntil) || r.abuPracticePet != w.petAt(e, e.pets.Battle) ||
+		w.residentCashShortfall(e) >= residentCashMaterialShortfall {
+		r.abuPracticeRoute, r.abuPracticeRouteUntil, r.abuPracticeTarget = "", time.Time{}, 0
+		r.abuPracticePet = nil
+		if r.intent.Goal == "pet" {
+			r.intent, r.nextIntent = residentIntent{}, time.Time{}
+		}
+		return false
+	}
+	if r.returning || r.defeats > 0 || w.residentAbuPetPractice(e).nextRoute == nil {
+		return false
+	}
+	return w.travelAIResident(e)
+}
+
+type residentAbuPractice struct {
+	floor, area, target int
+	anchor              aiWaypoint
+	forSeaLoyalty       bool
+	nextRoute           *activities.NativeRoute
+}
+
+func (w *World) residentAbuPetPractice(e *entity) residentAbuPractice {
+	r := e.aiActor.resident
+	if e.char.Level < 43 || e.party != nil || r.returning || r.script != nil ||
+		r.nativeRouteID != "" || residentHasFreight(e) || r.defeats > 0 ||
+		!w.Rules.ShareExp || w.Rules.EncounterRate <= 0 || w.game.Battle == nil || w.now().Before(r.retryTrainingRoute) {
+		return residentAbuPractice{}
+	}
+	investing := w.residentTrainingSupportNeed(e) != nil ||
+		r.practicePet != nil && r.practicePet == w.petAt(e, e.pets.Battle)
+	if e.char.Level > 60 && !investing {
+		return residentAbuPractice{}
+	}
+	c, abu := r.circuit, &residentDungeons[1]
+	if (e.floor != fishingOutskirts && e.floor != c.villageFloor && e.floor != c.homeFloor && residentDungeonAt(e.floor) != abu) ||
+		len(abu.waypoints(c)) == 0 || r.trainingRoute != nil && r.trainingRoute != abu ||
+		!w.residentBattlePetAvailable(e, e.pets.Battle) {
+		return residentAbuPractice{}
+	}
+	pet := w.petAt(e, e.pets.Battle)
+	plan := residentAbuPractice{floor: 10006, area: 78, target: (3*e.char.Level + 3) / 4, anchor: residentAbuSixthHunt}
+	if pet.Level < 25 {
+		plan = residentAbuPractice{floor: abu.floor, area: 72, target: 25, anchor: abu.hunt}
+	}
+	if r.abuPracticePet == pet && r.abuPracticeTarget > pet.Level && w.now().Before(r.abuPracticeRouteUntil) {
+		plan.target, plan.nextRoute = r.abuPracticeTarget, residentNativeRouteByID(r.abuPracticeRoute)
+	} else if target := w.residentSeaLoyaltyPracticeTarget(e, pet); target > 0 {
+		plan.target, plan.forSeaLoyalty = target, true
+	} else if pet.Level >= 30 && e.char.Level >= 48 {
+		if target, route := w.residentPetPracticeRoute(e, pet); route != nil {
+			plan.target, plan.nextRoute = target, route
+		}
+	}
+	hp, _ := w.maxHPMP(e)
+	if pet.Level < 16 || pet.Level >= plan.target || petMaxLevel(pet) < plan.target ||
+		residentDungeonAt(e.floor) == abu && e.floor > plan.floor ||
+		pet.HP*4 < 3*w.petMaxHP(pet) || !plan.forSeaLoyalty && w.petLoyalty(e, pet) < 50 ||
+		e.char.HP >= 0 && e.char.HP*4 < 3*hp ||
+		w.residentRecentTrainingDanger(e, r.training.known[plan.area]) ||
+		w.residentRecentTrainingDanger(e, r.training.known[-abu.floor]) {
+		return residentAbuPractice{}
+	}
+	probe := *e
+	if e.floor == c.villageFloor || e.floor == c.homeFloor {
+		door := c.returnVillage[r.doorOffset]
+		probe.floor, probe.x, probe.y = fishingOutskirts, door.x, door.y
+	}
+	if !investing && plan.nextRoute == nil {
+		if _, ready := w.residentNativeTrainingDestination(&probe); ready ||
+			w.residentWalkingTrainingRoute(&probe, false, false) != nil {
+			return residentAbuPractice{}
+		}
+	}
+	area := w.game.Battle.AreaAt(plan.floor, plan.anchor.x, plan.anchor.y)
+	probe.char.Level = pet.Level
+	if area == nil || area.Index != plan.area || !w.residentTrainingAreaFits(&probe, area) {
+		return residentAbuPractice{}
+	}
+	return plan
+}
+
+func (w *World) residentPetPracticeRoute(e *entity, pet *Pet) (int, *activities.NativeRoute) {
+	r := e.aiActor.resident
+	door := r.circuit.returnVillage[r.doorOffset]
+	probe := *e
+	probe.floor, probe.x, probe.y = fishingOutskirts, door.x, door.y
+	if destination, ready := w.residentNativeTrainingDestination(&probe); ready && destination.floor != 10006 {
+		return 0, nil
+	}
+	if route := w.residentWalkingTrainingRoute(&probe, false, false); route != nil && route.floor == 31401 {
+		return 0, nil
+	}
+	bag, trained := *e.pets, *pet
+	bag.Pets[bag.Battle] = &trained
+	probe.pets = &bag
+	for trained.Level < min(pet.Level+2, petMaxLevel(pet)) {
+		trained.Level++
+		trained.addVariableAI(battle.AIFixPetLevelUp)
+		if destination, ready := w.residentNativeTrainingDestination(&probe); ready && residentRouteNeedsPet(destination.script) {
+			return trained.Level, destination.script
+		}
+	}
+	return 0, nil
+}
+
+func (w *World) residentSeaLoyaltyPracticeTarget(e *entity, pet *Pet) int {
+	loyalty := w.petLoyalty(e, pet)
+	if pet.Level < 30 || loyalty < residentSafeBattleLoyalty ||
+		loyalty >= residentSeaMinPetLoyalty || w.residentSeaPetSlot(e) >= 0 {
+		return 0
+	}
+	sea := &residentDungeons[2]
+	area := w.game.Battle.AreaAt(sea.floor, sea.hunt.x, sea.hunt.y)
+	if area == nil || (!w.residentTrainingAreaFits(e, area) &&
+		(e.char.Level < 52 || !w.residentTrainingAreaFitsWithin(e, area, 16, 30))) {
+		return 0
+	}
+	known := e.aiActor.resident.training.known
+	if w.residentRecentTrainingDanger(e, known[-sea.floor]) || w.residentRecentTrainingDanger(e, known[area.Index]) {
+		return 0
+	}
+	abu := w.game.Battle.AreaAt(10006, residentAbuSixthHunt.x, residentAbuSixthHunt.y)
+	character := *e
+	probe := *pet
+	for probe.Level < min(pet.Level+4, petMaxLevel(pet)) {
+		// The pet must still earn useful XP through the whole stint.
+		character.char.Level = probe.Level
+		if !w.residentTrainingAreaFits(&character, abu) {
+			break
+		}
+		probe.Level++
+		probe.addVariableAI(battle.AIFixPetLevelUp)
+		if w.petLoyalty(e, &probe) >= residentSeaMinPetLoyalty {
+			return probe.Level
+		}
+	}
+	return 0
+}

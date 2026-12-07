@@ -1,0 +1,584 @@
+package world
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/data"
+	"sa/server/internal/proto"
+)
+
+type residentIntent struct {
+	Goal    string                 `json:"goal"`
+	Reason  string                 `json:"reason"`
+	Until   time.Time              `json:"until"`
+	Ranking *[13]residentBid       `json:"ranking,omitempty"`
+	State   *residentDecisionState `json:"state,omitempty"`
+}
+
+type residentBid struct {
+	Goal    string                `json:"goal,omitempty"`
+	Reason  string                `json:"reason,omitempty"`
+	Rate    float64               `json:"rate"`
+	Quest   string                `json:"quest,omitempty"`
+	Script  string                `json:"script,omitempty"`
+	Base    *float64              `json:"base,omitempty"`
+	Factors []residentScoreFactor `json:"factors,omitempty"`
+}
+
+const residentGuide = `公开攻略：渔村村外开荒，12级左右可试柯奥山，20级后可试阿布洞窟，海洞先找队友并确认通行。低耐久先吃肉，有货可回村出售，也能使用返回记录点；看清羽毛落点再用。抓到的宠先比较能力和成长，有任务可以领宠，有加工技能和材料才做装备。先自用，闲置品可出售，交换优先缺的补给和装备。成年礼、五兄弟、MM和转生各有路线，任一条都可作为阶段目标。评分：练级看经验/分钟，有经验的胜场和升级加分，死亡和倒宠扣分，安全撤退只计耗时。帮助队友、完成任务、培养主力和有用的交易加分。转生时可选择快转或留点，六转140级才一起核算时间和基础点。`
+
+func (w *World) residentOptions(e *entity) []string {
+	r := e.aiActor.resident
+	options := []string{"train", "explore"}
+	hp, mp := w.maxHPMP(e)
+	if r.returning || r.defeats > 0 || (e.char.HP >= 0 && e.char.HP*5 < hp*3) ||
+		(e.char.MP*5 < mp*3 && w.residentHasHealingSpirit(e)) || residentFullBag(e) ||
+		(!r.livelihoodDue().IsZero() && e.char.HP >= 0 && e.char.HP*5 < hp*4 && e.char.Gold >= w.residentCashReserve(e)) {
+		options = append(options, "rest")
+	}
+	if !r.returning && !noPartyFloor(e.floor) && e.party == nil && e.char.Level >= 6 {
+		options = append(options, "team")
+	}
+	if !r.returning && (e.floor == 20401 || e.floor == 4000 && e.eventNow(6) ||
+		e.floor == 200 && (max(abs(e.x-98), abs(e.y-425)) <= 32 || e.eventNow(6) && max(abs(e.x-300), abs(e.y-640)) <= 32)) &&
+		!e.eventDone(6) && e.pets.free() >= 0 {
+		options = append(options, "quest")
+	}
+	if _, _, ready := residentCraftMaterials(e); ready && !r.returning && !w.now().Before(r.nextCraft) &&
+		(w.residentCrafter(e) != nil || e.floor == r.circuit.villageFloor || e.floor == r.circuit.petShopFloor) {
+		options = append(options, "craft")
+	}
+	if !r.returning && (w.residentMeatOffer(e, r.circuit.marketFloor, false).shop != nil ||
+		w.residentGearOffer(e, r.circuit.gearShopFloor, false).shop != nil ||
+		w.residentGearOffer(e, r.circuit.accessoryShopFloor, false).shop != nil || w.residentSalePetSlot(e) >= 0) {
+		options = append(options, "market")
+	}
+	return options
+}
+
+func (w *World) setResidentIntent(e *entity, goal, reason string) bool {
+	return w.setResidentIntentRanking(e, goal, reason, nil, nil)
+}
+
+func (w *World) setResidentIntentRanking(e *entity, goal, reason string, ranking *[13]residentBid, state *residentDecisionState) bool {
+	r := e.aiActor.resident
+	if r == nil || ranking == nil && !slices.Contains(w.residentOptions(e), goal) || r.returning && goal != "rest" {
+		return false
+	}
+	text := []rune(strings.Join(strings.Fields(reason), " "))
+	reason = string(text[:min(len(text), 100)])
+	if goal == "rest" || goal == "market" && ranking == nil && (e.floor == fishingOutskirts || residentDungeonAt(e.floor) != nil) {
+		r.returning = true
+	}
+	r.alternateSpot = goal == "explore"
+	changed := r.intent.Goal != goal || r.intent.Ranking != nil && ranking != nil &&
+		r.intent.Ranking[0].Script != ranking[0].Script
+	duration := 4 * time.Minute
+	if ranking != nil {
+		duration = 30 * time.Second
+	}
+	r.intent = residentIntent{Goal: goal, Reason: reason, Until: w.now().Add(duration), Ranking: ranking, State: state}
+	if changed {
+		w.recordAIProfile(e.aiActor, "打算", fmt.Sprintf("%s · %s", residentIntentName(goal), reason))
+	}
+	w.saveAIActor(e)
+	return true
+}
+
+func residentIntentName(goal string) string {
+	switch goal {
+	case "train":
+		return "沿用实测练级点"
+	case "explore":
+		return "试新的练级路线"
+	case "rest":
+		return "回村补给"
+	case "team":
+		return "找队友一起练级"
+	case "quest":
+		return "推进任务"
+	case "craft":
+		return "准备合成装备"
+	case "market":
+		return "出售闲置货物"
+	case "freight":
+		return "运货赚钱"
+	case "forage":
+		return "村外打猎补给"
+	case "help":
+		return "帮助附近玩家"
+	case "pet":
+		return "培养或捕捉宠物"
+	case "script":
+		return "试跑流程脚本"
+	case "build":
+		return "分配能力点"
+	}
+	return goal
+}
+
+func (w *World) chooseResidentIntent(e *entity) {
+	r := e.aiActor.resident
+	now := w.now()
+	if (!r.intent.Until.IsZero() && now.Before(r.intent.Until)) || now.Before(r.nextIntent) || r.returning {
+		return
+	}
+	r.nextIntent = now.Add(30 * time.Second)
+	state := w.residentDecisionState(e)
+	ranking := w.rankResidentActions(e, state)
+	if w.setResidentIntentRanking(e, ranking[0].Goal, ranking[0].Reason, ranking, &state) {
+		w.aiActors.ruleDecisions++
+	}
+	if r.review == "" && (r.defeats >= 2 || r.training.latest != nil && r.training.latest.Dry) {
+		w.planAIActor(e, "练级实测没有进展，参考攻略决定下一段行动。")
+	}
+}
+
+func (w *World) acceptResidentScoredAdvice(e *entity, goal, reason string) bool {
+	if goal == "" {
+		return false
+	}
+	r := e.aiActor.resident
+	if r.intent.Ranking == nil {
+		return w.setResidentIntent(e, goal, reason)
+	}
+	if goal == "rest" && slices.Contains(w.residentOptions(e), goal) {
+		return w.setResidentIntent(e, goal, reason)
+	}
+	for _, candidate := range r.intent.Ranking {
+		if candidate.Goal == goal && candidate.Rate >= r.intent.Ranking[0].Rate-0.5 {
+			ranking := *r.intent.Ranking
+			for i := range ranking {
+				if ranking[i].Goal == goal {
+					copy(ranking[1:i+1], ranking[:i])
+					ranking[0] = candidate
+					break
+				}
+			}
+			return w.setResidentIntentRanking(e, goal, reason, &ranking, r.intent.State)
+		}
+	}
+	return false
+}
+
+// Value is expected net points per minute. Setup costs (walking, supplies,
+// and the risk of having to retry) reduce the expected return.
+func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13]residentBid {
+	r, now := e.aiActor.resident, w.now()
+	options := w.residentOptions(e)
+	trainingRate, observedTraining := w.residentLocalTrainingEstimate(e)
+	var scriptID string
+	trainReason := "在安全的遇敌区试练，按这次的真实经验调整"
+	if observedTraining {
+		trainReason = "沿用附近近期实测的练级净收益"
+	}
+	exploreReason := "预留赶路时间，寻找更有效的练级点"
+	noPractice := now.Before(r.training.noPracticeUntil) && e.floor == r.training.noPracticeFloor &&
+		max(abs(e.x-r.training.noPracticeAt.x), abs(e.y-r.training.noPracticeAt.y)) < 12
+	if noPractice {
+		trainingRate, observedTraining = 0, false
+		trainReason = "已查看附近地形和遇敌区，暂时没有能到达的适级练级点"
+	} else if w.Rules.EncounterRate <= 0 || w.game.Battle != nil &&
+		!slices.ContainsFunc(w.aiActors.training[e.floor], func(area data.EncountArea) bool {
+			return area.ProbMax > 0 && len(area.Groups) > 0
+		}) {
+		trainingRate, observedTraining = 0, false
+		trainReason = "当前地图没有遇敌区"
+	}
+	exploreRate := max(1.2, trainingRate-1)
+	if note := r.deferredHunt; note != nil && note.Floor == e.floor && now.Before(note.Until) {
+		trainReason += "，增强战力后再考虑捕获 Lv.1 " + note.Name
+	}
+	routeAvailable := false
+	if w.game.Battle != nil {
+		if route, ok := w.residentNativeTrainingDestination(e); ok {
+			routeAvailable = true
+			exploreReason = "备好补给后走「" + route.name + "」练级脚本"
+			if residentRouteNeedsPet(route.script) {
+				if slot := w.residentRoutePetSlot(e, route.script); slot >= 0 && slot != e.pets.Battle {
+					exploreReason = "换上" + e.pets.Pets[slot].displayName() + "，再走「" + route.name + "」练级脚本"
+				}
+			}
+		} else if e.floor == fishingOutskirts && !now.Before(r.retryTrainingRoute) &&
+			!residentHasFreight(e) && w.Rules.EncounterRate > 0 {
+			if route := w.residentWalkingTrainingRoute(e, false, false); route != nil {
+				routeAvailable = true
+				exploreReason = "沿已知入口去「" + route.name + "」寻找适级怪物"
+			}
+		}
+		if !routeAvailable && noPractice {
+			exploreRate = .5
+			exploreReason = "附近已找过，重新探路需要额外时间"
+		}
+	}
+	readyToTrain := (observedTraining || routeAvailable) && state.canResumeTraining()
+	if routeAvailable && readyToTrain {
+		exploreRate = max(2.4, exploreRate)
+	}
+	choices := []residentChoice{
+		{"train", trainReason, trainingRate},
+		{"explore", exploreReason, exploreRate},
+	}
+	bestQuest := residentChoice{goal: "quest"}
+	bestQuestID := ""
+	if e.party == nil && !now.Before(r.nextPetQuest) {
+		for _, plan := range residentActivities {
+			if e.eventDone(plan.Event) {
+				continue
+			}
+			if program := w.aiActors.activityScripts[plan.ID]; program != nil {
+				if outcome := r.scriptExperience[program.ID]; !outcome.Useful && now.Before(outcome.Until) {
+					continue
+				}
+			}
+			var bid residentChoice
+			if step, ok := w.residentActivityStep(e, plan); ok && step.Blocked == "" {
+				bid = w.residentQuestOpportunity(e, plan, step, state)
+			} else if quote, ok := w.residentQuestTravelQuote(e, plan); ok {
+				bid = w.residentQuestOpportunity(e, plan, activities.Step{Phase: "accept", Target: activities.Route{
+					At: activities.Point{e.x, e.y},
+				}}, state)
+				bid.value -= .2 + min(.6, .6*float64(quote.cost)/float64(max(1, state.Spendable)))
+				bid.reason = fmt.Sprintf("%s · 采购及前往任务入口还需 %d 石币", plan.Title, quote.cost)
+			}
+			if bid.value > bestQuest.value {
+				bestQuestID, bestQuest = plan.ID, bid
+			}
+		}
+	}
+	if bestQuest.value > 0 {
+		choices = append(choices, bestQuest)
+	}
+	needsSupport := w.residentTrainingSupportNeed(e) != nil
+	if slices.Contains(options, "team") && !now.Before(r.nextSocial) && (!noPractice || routeAvailable || needsSupport) &&
+		(e.floor == fishingOutskirts || residentDungeonAt(e.floor) != nil || e.floor == 300 && needsSupport) {
+		if peer := w.residentSocialPeer(e); peer != nil {
+			self, selfPet := w.residentMeleeSpeeds(e)
+			ally, allyPet := w.residentMeleeSpeeds(peer)
+			match := residentPairAffinity(self, selfPet, ally, allyPet)
+			reason := "预计组队分摊风险并提高刷怪效率"
+			teamRate := max(1.1, trainingRate*.8)
+			if needsSupport {
+				reason = "请战力足够的队友带练，再评估原先打不动的路线"
+				teamRate = max(teamRate, 2.5)
+			}
+			if match >= 55 {
+				reason += "，附近队友出手速度相近，容易集中打同一只怪"
+			}
+			choices = append(choices, residentChoice{"team", reason, teamRate +
+				.18*float64(r.familiarity(peer.aiActor.key)) + float64(match)/200})
+		}
+	}
+	if peer, _, _, points := w.residentAidOffer(e); points > 0 {
+		choices = append(choices, residentChoice{"help", "预计实际恢复队友耐久，扣除一份补给和赶路成本",
+			float64(points-1) / (1 + float64(chebyshev(e, peer))*.2)})
+	}
+	if slices.Contains(options, "craft") {
+		value, reason := w.residentCraftOpportunity(e, w.residentCrafter(e), state, residentClothingRecipe, []int{11881, 11841})
+		if value > 0 {
+			choices = append(choices, residentChoice{"craft", reason, value})
+		}
+	}
+	if value, reason := w.residentMarketValue(e, state); value > 0 {
+		choices = append(choices, residentChoice{"market", reason, value})
+	}
+	if w.aiActors.residentRescue {
+		if value, reason := w.residentFreightOpportunity(e, state); value > 0 {
+			choices = append(choices, residentChoice{"freight", reason, value})
+		}
+	}
+	if !readyToTrain && state.Spendable < state.Reserve && w.residentForageAvailable(e, state.HP) {
+		choices = append(choices, residentChoice{"forage", "用村口低风险的原生遇敌攒肉，留作口粮，多余的回村卖钱", 2.4})
+	}
+	if program, value := w.residentScriptOffer(e, state); program != nil {
+		scriptID = program.ID
+		reason := fmt.Sprintf("「%s」 · %s", program.Title, program.Purpose)
+		if residentScriptIsTransport(program) {
+			_, note, _ := w.residentTransportOpportunity(e, program, state)
+			reason += " · " + note
+		}
+		if outcome := r.scriptExperience[program.ID]; outcome.Seconds > 0 && now.Before(outcome.Until) {
+			reason += " · 上次" + w.residentScriptOutcomeText(outcome)
+		} else if _, note, checked := w.residentKnownScriptCraft(e, program, state); checked {
+			reason += " · " + note
+		}
+		choices = append(choices, residentChoice{"script", reason, value})
+	}
+	if slices.Contains(options, "rest") && !w.residentNeedsCheapRecovery(e) {
+		if state.HP < 35 || r.defeats >= 2 {
+			choices = append(choices, residentChoice{"rest", "耐久过低或连续战败，先处理补给", 7})
+		} else if !state.ProbationDue.IsZero() && state.HP < 80 && state.Gold >= state.Reserve {
+			choices = append(choices, residentChoice{"rest", "生计观察中，先花现有预算恢复耐久", 6.5})
+		}
+	}
+	deposit := w.residentBackupStorageSlot(e)
+	practice := w.residentPetPracticeOffer(e)
+	abuPractice := w.residentAbuPetPractice(e)
+	captureScriptReady := abuPractice.target == 0 && deposit < 0 && w.residentCaptureScriptReady(e)
+	huntSlots := 2
+	if captureScriptReady {
+		huntSlots = 1
+	}
+	_, hunt := w.residentBabyHuntOffer(e, huntSlots)
+	if hunt != "" || practice >= 0 || abuPractice.target > 0 || w.residentCanRecruitBackup(e) || deposit >= 0 {
+		rate := 1.3
+		reason := "估算主力战宠成长和捕获机会"
+		if r.disposition.Style == "养宠" {
+			rate = 2.6
+		}
+		if practice >= 0 {
+			pet := e.pets.Pets[practice]
+			reason = "回出生村外的安全怪区试养" + pet.displayName() + "，实测成长后再决定是否出战"
+			rate = max(rate, 1.8)
+			if target := w.residentPetPracticeTarget(e, pet); target > 6 {
+				reason = fmt.Sprintf("继续培养%s到 Lv.%d，接上阿布补练", pet.displayName(), target)
+				rate = max(rate, 3.5)
+			}
+		}
+		if _, mount := w.residentWildMountOffer(e); hunt != "" && mount == hunt {
+			reason = "附近有和角色相配的 1 级骑宠，可以抓来培养"
+			rate += 1.6
+		}
+		if w.residentCanRecruitBackup(e) {
+			reason = "主战宠不可靠，去阿布洞窟找能立即出战的替补"
+			if !w.residentNeedsReplacementPet(e) {
+				reason = "目前战宠打不动，去阿布洞窟比较并捕捉更强战宠"
+			}
+			rate = max(rate, 3.8)
+		}
+		if deposit >= 0 {
+			reason = fmt.Sprintf("宠物栏已满，花 %d 石币寄放闲置的%s，腾出位置找战宠替补",
+				petPoolCost(e), e.pets.Pets[deposit].displayName())
+			rate = max(rate, 4)
+		}
+		if abuPractice.target > 0 {
+			reason = fmt.Sprintf("去%s补练%s，先追到 Lv.%d 再评估下一练级点",
+				w.game.Floors[abuPractice.floor].Name, state.Pet, abuPractice.target)
+			if abuPractice.forSeaLoyalty {
+				reason = fmt.Sprintf("去阿布洞窟把%s练到 Lv.%d（还需 %d 级），预计忠诚达到海洞要求",
+					state.Pet, abuPractice.target, max(1, abuPractice.target-state.PetLevel))
+			}
+			rate = max(rate, 3.2)
+			if route := abuPractice.nextRoute; route != nil {
+				reason = fmt.Sprintf("去阿布洞窟把%s练到 Lv.%d，预计可接「%s」",
+					state.Pet, abuPractice.target, route.Title)
+				rate = max(rate, 4.2)
+			}
+		}
+		if needsSupport && state.HP >= 75 && state.ReviewShortfall <= 0 &&
+			(hunt != "" || practice >= 0 || abuPractice.target > 0) {
+			if hunt != "" && practice < 0 && abuPractice.target == 0 {
+				reason = "去核实过的点找" + hunt + "，先培养和比较成长，再决定是否替换战宠或乘骑"
+			}
+			reason = "为打不动的练级路线投资战力 · " + reason
+			rate = max(rate, 4.8)
+		}
+		choices = append(choices, residentChoice{"pet", reason, rate})
+	}
+	if state.Unspent >= 6 {
+		buildRate := 3 + min(3.5, float64(state.Unspent)/4)
+		if needsSupport {
+			buildRate += 1
+		}
+		choices = append(choices, residentChoice{"build", fmt.Sprintf("按游玩风格分配剩下的 %d 点，提升后续战斗表现", state.Unspent),
+			buildRate})
+	}
+	ranking := new([13]residentBid)
+	for i, choice := range choices {
+		bid := residentBid{Goal: choice.goal, Reason: choice.reason, Rate: choice.value, Base: &choice.value}
+		if choice.goal == "quest" {
+			bid.Quest = bestQuestID
+			if program := w.aiActors.activityScripts[bestQuestID]; program != nil {
+				bid.Script = program.ID
+			}
+		}
+		if choice.goal == "script" {
+			bid.Script = scriptID
+		}
+		if choice.goal == "forage" && w.residentForageScriptReady(e) {
+			bid.Script = residentForageScript.ID
+		}
+		if choice.goal == "freight" && w.residentFreightScriptReady(e) {
+			bid.Script = residentFreightScript.ID
+		}
+		if choice.goal == "pet" && hunt != "" && captureScriptReady {
+			bid.Script = residentCaptureScript.ID
+			bid.Reason += "，附近可寻找 Lv.1 " + hunt
+		}
+		bid.Factors = state.factors(bid.Goal, bid.Quest)
+		if delta := state.livelihoodAdjustment(bid.Goal, readyToTrain); delta != 0 {
+			bid.Factors = append(bid.Factors, residentScoreFactor{"生计与补给预算", delta})
+		}
+		if delta := state.recoveryAdjustment(bid.Goal, observedTraining, now); delta != 0 {
+			label := "生计观察 · 优先稳定收益"
+			if state.ReviewShortfall > 0 && (bid.Goal == "market" || bid.Goal == "forage" || bid.Goal == "freight" || bid.Goal == "craft") {
+				label = fmt.Sprintf("生计观察 · 补给和还款缺 %d 石币", state.ReviewShortfall)
+				if state.CriticalReviewsLeft == 1 {
+					label += " · 最后一次恢复机会"
+				}
+			}
+			bid.Factors = append(bid.Factors, residentScoreFactor{label, delta})
+		}
+		if preference := r.disposition.scoreAdjustment(choice.goal); preference != 0 {
+			bid.Factors = append(bid.Factors, residentScoreFactor{"性格偏好", preference})
+		}
+		for _, factor := range bid.Factors {
+			bid.Rate += factor.Delta
+		}
+		ranking[i] = bid
+	}
+	slices.SortStableFunc(ranking[:len(choices)], func(a, b residentBid) int { return cmp.Compare(b.Rate, a.Rate) })
+	return ranking
+}
+
+func (w *World) residentSocialPeer(e *entity) *entity {
+	var peer *entity
+	best := 0
+	speed, petSpeed := w.residentMeleeSpeeds(e)
+	need := w.residentTrainingSupportNeed(e)
+	for _, other := range w.floors[e.floor] {
+		if other == e || other.aiActor == nil || other.aiActor.resident == nil || other.aiActor.resident.returning ||
+			other.busy() || other.party != nil || other.fs&fsTell == 0 || other.hidden() ||
+			other.aiActor.resident.script != nil || residentHasFreight(other) ||
+			chebyshev(e, other) > ViewRadius {
+			continue
+		}
+		if need == nil && abs(e.char.Level-other.char.Level) > 8 ||
+			need != nil && w.residentTrainingSupportAttack(other, *need) < need.requiredSupport() {
+			continue
+		}
+		ally, allyPet := w.residentMeleeSpeeds(other)
+		score := e.aiActor.resident.familiarity(other.aiActor.key) - chebyshev(e, other) +
+			residentPairAffinity(speed, petSpeed, ally, allyPet)/20
+		if peer == nil || score > best || score == best && other.id < peer.id {
+			peer, best = other, score
+		}
+	}
+	return peer
+}
+
+func (w *World) residentTrainingSupportNeed(e *entity) *residentTrainingLoadout {
+	var latest residentTrainingSample
+	for _, sample := range e.aiActor.resident.training.known {
+		if sample.UnsafeLoadout != nil && sample.UnsafeUntil.After(latest.UnsafeUntil) &&
+			w.residentRecentTrainingDanger(e, sample) {
+			latest = sample
+		}
+	}
+	return latest.UnsafeLoadout
+}
+
+func (w *World) recordResidentMessage(sender, receiver *entity, channel, message string) {
+	if !w.RecordAIHistory || sender.aiActor == nil {
+		return
+	}
+	peer := ""
+	if receiver != nil {
+		peer = receiver.name
+	}
+	p := sender.aiActor
+	p.history = appendAIMilestone(p.history, aiActorMilestone{At: w.now().Unix(), Kind: channel, Peer: peer, Text: message})
+	w.saveAIActor(sender)
+}
+
+func (w *World) residentSocialStep(e *entity) bool {
+	r, now := e.aiActor.resident, w.now()
+	if r.returning || r.script != nil || residentHasFreight(e) || e.party != nil || noPartyFloor(e.floor) ||
+		r.intent.Goal != "team" || now.After(r.intent.Until) || now.Before(r.nextSocial) {
+		return false
+	}
+	peer := w.residentSocialPeer(e)
+	if peer != nil && chebyshev(e, peer) > 1 {
+		goal := aiWaypoint{x: peer.x, y: peer.y, radius: 1}
+		if len(w.searchAIResidentPath(e, e.x, e.y, goal, ViewRadius+4)) > 0 {
+			w.walkAIResident(e, goal)
+			return true
+		}
+		peer = nil
+	}
+	r.nextSocial = now.Add(8 * time.Minute)
+	if !now.Before(w.aiActors.nextPublicResidentChat) && !now.Before(e.muteUntil) {
+		w.aiActors.nextPublicResidentChat = now.Add(75 * time.Second)
+		message := "附近有人一起练级吗？"
+		if sample := r.training.latestShare; sample != nil && sample.Floor == e.floor && now.Before(sample.Until) {
+			if detail := w.residentPracticeMessage(*sample); detail != "" {
+				message = detail + "。附近有人一起练级吗？"
+			}
+		}
+		channel := "near"
+		if peer == nil && e.char.Level >= w.Rules.WorldLevel && e.char.Trans >= w.Rules.WorldTrans &&
+			e.char.Fame >= 2*w.Rules.WorldFame && now.Sub(e.worldSentAt) > worldChatGap {
+			channel = "world"
+		}
+		w.chatLocked(e.id, channel, message, 0, 4)
+		w.recordResidentMessage(e, nil, "公开喊话", message)
+	}
+	if peer == nil || w.now().Before(peer.aiActor.resident.nextSocial) {
+		return false
+	}
+	// The request and the reply are separate. Each resident checks their own
+	// state before they form an ordinary party and set out together.
+	w.residentTell(e, peer, "要一起打几场吗？包里有补给的话就出发。")
+	hp, _ := w.maxHPMP(peer)
+	partner := peer.aiActor.resident
+	if (peer.char.HP >= 0 && peer.char.HP*5 < hp*3) || partner.intent.Goal == "quest" ||
+		partner.intent.Goal == "market" || partner.intent.Goal == "forage" ||
+		(partner.intent.Goal == "train" && partner.disposition.Sociability < 2 && partner.familiarity(e.aiActor.key) == 0) {
+		w.residentTell(peer, e, "我还得准备一下，晚点再一起。")
+		return false
+	}
+	w.residentTell(peer, e, "行，我跟上，打几场看看。")
+	peer.aiActor.resident.nextSocial = now.Add(8 * time.Minute)
+	w.attachCompanion(e, peer.aiActor)
+	r.residentTeamUntil = now.Add(5 * time.Minute)
+	r.residentTeamTravelUntil = now.Add(30 * time.Minute)
+	w.improveResidentBattlePet(e)
+	w.improveResidentBattlePet(peer)
+	return true
+}
+
+func (w *World) expireResidentTrainingTeam(e *entity, now time.Time) {
+	r := e.aiActor.resident
+	if !r.returning && now.Before(r.residentTeamUntil) {
+		return
+	}
+	if !r.returning && now.Before(r.residentTeamTravelUntil) && now.Sub(r.lastMoved) <= 30*time.Second &&
+		(r.trainingRoute != nil || r.nativeRouteID != "") {
+		r.residentTeamUntil = now.Add(5 * time.Minute)
+		if r.residentTeamTravelUntil.Before(r.residentTeamUntil) {
+			r.residentTeamUntil = r.residentTeamTravelUntil
+		}
+		w.recordAIProfile(e.aiActor, "队伍续期", "仍在原生练级路线赶路，一起走到下一个路标")
+		w.saveAIActor(e)
+		return
+	}
+	w.leaveParty(e, true)
+	r.residentTeamUntil, r.residentTeamTravelUntil = time.Time{}, time.Time{}
+	w.recordAIProfile(e.aiActor, "散队", "练级队约定时间到或需要补给，先各自行动")
+	w.saveAIActor(e)
+}
+
+func (w *World) residentTell(sender, receiver *entity, message string) {
+	if receiver.fs&fsTell == 0 {
+		return
+	}
+	receiver.client.Send(&proto.ChatMsg{Channel: "tell", FromID: sender.id, From: sender.name, Text: message, Color: colorWhite})
+	w.recordResidentMessage(sender, receiver, "私信", message)
+}
+
+func residentOwnTeam(e *entity) bool {
+	if !e.isLeader() || e.aiActor.resident.residentTeamUntil.IsZero() {
+		return false
+	}
+	for _, member := range e.party.slots[1:] {
+		if member != nil && (member.aiActor == nil || member.aiActor.owner != e) {
+			return false
+		}
+	}
+	return true
+}

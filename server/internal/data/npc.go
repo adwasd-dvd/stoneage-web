@@ -41,6 +41,18 @@ type NPC struct {
 	Family  int             // .create 的 family=（CHAR_FMINDEX）：庄园的 NPC 是第几个村（1..4）
 }
 
+func showMapNPC(n NPC) bool {
+	if n.Sprite <= 0 || n.Type == "npcgen_warp" {
+		return false
+	}
+	if n.Function == "SignBoard" && (n.Floor == 1000 || n.Floor == 2000 || n.Floor == 3000 || n.Floor == 4000) {
+		if name, ok := strings.CutPrefix(n.Name, "竞技场前"); ok {
+			return !strings.HasPrefix(strings.TrimPrefix(name, "的"), "看板")
+		}
+	}
+	return true
+}
+
 // npcFunctions 是 npc/genout/npcgen.template（与 windowman 的 .template）中模板名到 functionset 的对应（只列出已实现对话的几种）。
 var npcFunctions = map[string]string{"npcgen_man": "TownPeople", "npcgen_signboard": "SignBoard",
 	"npcgen_winhealer": "WindowHealer", "npcgen_healer": "Healer", "npcgen_warpman": "WarpMan",

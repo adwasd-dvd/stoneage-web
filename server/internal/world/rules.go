@@ -5,17 +5,18 @@ import "time"
 // Rules 是 config.yaml 的 rules 里可以调的游戏规则（cmd/saserver 在开机时设定，之后只读）。
 // 预设值（DefaultRules）除了 ShareExp 都照原版。
 type Rules struct {
-	ExpRate       float64       // 战斗经验的倍率
-	ShareExp      bool          // EXPSHARE：击倒时按队伍中各存活可行动角色的等级分别计经验
-	BattleGold    int           // BATTLEGOLD：普通 PvE 结算时每位存活角色取得的石币
-	DropRate      float64       // 战利品机率的倍率（原版是敌人资料里的千分比）
-	EncounterRate float64       // 遇敌机率的倍率（0 不会遇敌）
-	TurnTime      time.Duration // 每回合选指令的时间（原版 30 秒）
-	LevelUpPoints int           // 人物每升一级的加点（原版 3）
-	GroundItem    time.Duration // 丢在地上的道具多久消失（原版 20 秒）
-	GroundPet     time.Duration // 丢在地上的宠物（原版 30 秒）
-	GroundGold    time.Duration // 丢在地上的石币（原版 30 分钟）
-	FamilyFee     int           // 成立家族的手续费
+	ExpRate          float64       // 战斗经验的倍率
+	ShareExp         bool          // EXPSHARE：击倒时按队伍中各存活可行动角色的等级分别计经验
+	BattleGold       int           // BATTLEGOLD：普通 PvE 结算时每位存活角色取得的石币
+	DropRate         float64       // 战利品机率的倍率（原版是敌人资料里的千分比）
+	EncounterRate    float64       // 遇敌机率的倍率（0 不会遇敌）
+	TurnTime         time.Duration // 每回合选指令的时间（原版 30 秒）
+	LevelUpPoints    int           // 人物每升一级的加点（原版 3）
+	GroundItem       time.Duration // 丢在地上的道具多久消失（原版 20 秒）
+	GroundPet        time.Duration // 丢在地上的宠物（原版 30 秒）
+	SharedGroundPets bool          // 普通宠物丢弃后允许其他角色领养
+	GroundGold       time.Duration // 丢在地上的石币（原版 30 分钟）
+	FamilyFee        int           // 成立家族的手续费
 	// NoEscapeFloors 是 setup.cf 的 NOTESCAPE（_NOT_ESCAPE）：在这些楼层按逃跑会被"定身法"改成防御
 	NoEscapeFloors []int
 	// 世界频道（_THE_WORLD_SEND，setup.cf THEWORLDTRANS / THEWORLDLEVEL / THEWORLDSNED）：要几转、几级，

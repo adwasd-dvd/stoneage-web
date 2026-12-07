@@ -104,9 +104,19 @@ type Ingredient struct {
 	Value int
 }
 
+// Packs can reuse item IDs for different goods. Keep the live definition
+// authoritative when importing a price or other reference data by ID.
+func sameCatalogItem(a, b *ItemDef) bool {
+	return a != nil && b != nil && a.Name == b.Name && a.Image == b.Image && a.Type == b.Type
+}
+
 // LoadItems 读取 gamedata/item/itemset6.txt。
 func LoadItems(dataDir string) (map[int]*ItemDef, error) {
-	lines, err := readLines(filepath.Join(dataDir, "item", "itemset6.txt"))
+	return loadItemTable(filepath.Join(dataDir, "item", "itemset6.txt"))
+}
+
+func loadItemTable(path string) (map[int]*ItemDef, error) {
+	lines, err := readLines(path)
 	if err != nil {
 		return nil, err
 	}

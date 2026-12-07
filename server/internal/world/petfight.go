@@ -43,6 +43,13 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 	ft := e.fight
 	pets, items := false, false
 	for _, x := range ev {
+		if x.Kind == battle.Capture && x.Actor == ft.slot && x.Target >= 0 && x.Target < len(ft.b.F) &&
+			e.aiActor != nil && e.aiActor.resident != nil {
+			run, target := e.aiActor.resident.script, ft.b.F[x.Target]
+			if run != nil && run.entryID == residentCaptureScript.ID && target != nil && target.Level == 1 && target.Name == run.catchNames {
+				run.huntAttempts++
+			}
+		}
 		switch {
 		case x.Kind == battle.PetIn && x.Actor == ft.slot:
 			for i, pf := range ft.b.Recalled { // 收回的宠物（组队时别人的也在这里，按位置认自己的）
@@ -66,6 +73,16 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 			}
 			if w.addPet(e, p) < 0 {
 				continue
+			}
+			w.recordResidentPetAcquisition(e, p, "捕获", fmt.Sprintf("战斗中捕获 %s · Lv.%d", p.displayName(), p.Level))
+			if e.aiActor != nil && e.aiActor.resident != nil {
+				if run := e.aiActor.resident.script; run != nil && run.entryID == residentCaptureScript.ID &&
+					p.GetLevel == 1 && t.Name == run.catchNames {
+					run.huntCaught = true
+				}
+			}
+			if e.aiActor != nil && ft.backupCaptureAttempts > 0 {
+				w.recordAIProfile(e.aiActor, "养宠准备", fmt.Sprintf("抓到战宠替补%s Lv.%d · 当前忠诚 %d", p.displayName(), p.Level, w.petLoyalty(e, p)))
 			}
 			pets = true
 			for _, id := range captureNeeds[t.Seed.TempNo] {
@@ -258,6 +275,7 @@ func (w *World) battlePetResult(e *entity, slot, exp int) proto.PetResult {
 	from := p.Level
 	ups := w.petGainExp(e, p, exp)
 	w.petFeed(e, p, from)
+	w.recordResidentBabyGrowth(e, p, from)
 	return proto.PetResult{Slot: slot, Name: p.displayName(), Exp: exp, LevelUp: ups, Level: p.Level}
 }
 

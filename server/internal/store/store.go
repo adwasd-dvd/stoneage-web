@@ -59,6 +59,7 @@ type Character struct {
 	EndEvents, NowEvents string
 	TrailPermit          int
 	AINPCReceipts        string
+	AITrailAidClaimed    bool
 	// 宠物（世界层序列化的 JSON：宠物栏 5 格与出战的宠物，原版 CHAR_MAXPETHAVE / CHAR_DEFAULTPET）
 	Pets string
 	// 魔法熟练度与抗魔（世界层序列化的 JSON：地水火风各自的熟练度、抗魔、两种经验，原版 CHAR_EARTH_EXP.. 等）
@@ -116,7 +117,9 @@ type Store interface {
 	AllCharacters(ctx context.Context) ([]Character, error)
 	SaveExpPets(ctx context.Context, charID int64, exp int, pets string) error
 	PutKV(ctx context.Context, key, value string) error
-	CommitAITrade(ctx context.Context, charID int64, gold int, items, profileKey, profile string) error
+	PutAIProfile(ctx context.Context, key, value string) error
+	CommitAITrade(ctx context.Context, charID int64, gold int, items, pets, profileKey, profile string) error
+	CommitResidentExchange(ctx context.Context, firstKey, first, secondKey, second string) error
 	PutMail(ctx context.Context, to int64, body string) error
 	TakeMails(ctx context.Context, to int64) ([]string, error)
 	Close() error
@@ -194,12 +197,17 @@ var migrations = []string{
 	`ALTER TABLE characters ADD COLUMN family TEXT NOT NULL DEFAULT ''`,
 	`CREATE TABLE IF NOT EXISTS families (id INTEGER PRIMARY KEY, data TEXT NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+	`CREATE TABLE IF NOT EXISTS ai_resident_history (
+		profile TEXT NOT NULL, seq INTEGER NOT NULL, event TEXT NOT NULL,
+		PRIMARY KEY (profile, seq)
+	) WITHOUT ROWID`,
 	`ALTER TABLE characters ADD COLUMN luck INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE characters ADD COLUMN luck_time INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE accounts ADD COLUMN secret BLOB NOT NULL DEFAULT X''`,
 	`ALTER TABLE characters ADD COLUMN trans_eq INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE characters ADD COLUMN ai_trail_permit INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE characters ADD COLUMN ai_npc_receipts TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE characters ADD COLUMN ai_trail_aid_claimed INTEGER NOT NULL DEFAULT 0`,
 }
 
 // OpenSQLite 打开（必要时创建）数据库文件。
@@ -324,12 +332,12 @@ func (s *sqliteStore) Authenticate(ctx context.Context, name, password string) (
 }
 
 const charCols = `id, account_id, name, sprite, level, hometown, floor, x, y, dir,
-	face, vital, str, tgh, dex, earth, water, fire, wind, charm, logins, exp, dp, trans, hp, mp, points, gold, items, elder, savepoints, fame, pool, endevent, nowevent, pets, magic, addexp, pig, addressbook, family, luck, luck_time, trans_eq, ai_trail_permit, ai_npc_receipts`
+	face, vital, str, tgh, dex, earth, water, fire, wind, charm, logins, exp, dp, trans, hp, mp, points, gold, items, elder, savepoints, fame, pool, endevent, nowevent, pets, magic, addexp, pig, addressbook, family, luck, luck_time, trans_eq, ai_trail_permit, ai_npc_receipts, ai_trail_aid_claimed`
 
 func scanChar(row interface{ Scan(...any) error }) (Character, error) {
 	var c Character
 	err := row.Scan(&c.ID, &c.AccountID, &c.Name, &c.Sprite, &c.Level, &c.Hometown, &c.Floor, &c.X, &c.Y, &c.Dir,
-		&c.Face, &c.Vital, &c.Str, &c.Tgh, &c.Dex, &c.Earth, &c.Water, &c.Fire, &c.Wind, &c.Charm, &c.Logins, &c.Exp, &c.DP, &c.Trans, &c.HP, &c.MP, &c.Points, &c.Gold, &c.Items, &c.Elder, &c.SavePoints, &c.Fame, &c.Pool, &c.EndEvents, &c.NowEvents, &c.Pets, &c.Magic, &c.AddExp, &c.Pig, &c.AddressBook, &c.Family, &c.Luck, &c.LuckTime, &c.TransEq, &c.TrailPermit, &c.AINPCReceipts)
+		&c.Face, &c.Vital, &c.Str, &c.Tgh, &c.Dex, &c.Earth, &c.Water, &c.Fire, &c.Wind, &c.Charm, &c.Logins, &c.Exp, &c.DP, &c.Trans, &c.HP, &c.MP, &c.Points, &c.Gold, &c.Items, &c.Elder, &c.SavePoints, &c.Fame, &c.Pool, &c.EndEvents, &c.NowEvents, &c.Pets, &c.Magic, &c.AddExp, &c.Pig, &c.AddressBook, &c.Family, &c.Luck, &c.LuckTime, &c.TransEq, &c.TrailPermit, &c.AINPCReceipts, &c.AITrailAidClaimed)
 	return c, err
 }
 
@@ -452,22 +460,61 @@ func (s *sqliteStore) SaveExpPets(ctx context.Context, charID int64, exp int, pe
 func (s *sqliteStore) SaveProgress(ctx context.Context, c Character) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE characters SET level=?, exp=?, dp=?, charm=?, hp=?, mp=?, points=?,
 		vital=?, str=?, tgh=?, dex=?, earth=?, water=?, fire=?, wind=?, trans=?, gold=?, items=?, elder=?, savepoints=?, fame=?, pool=?, endevent=?, nowevent=?, pets=?, magic=?, addexp=?, pig=?, addressbook=?, family=?,
-		luck=?, luck_time=?, trans_eq=?, ai_trail_permit=?, ai_npc_receipts=? WHERE id = ?`,
+		luck=?, luck_time=?, trans_eq=?, ai_trail_permit=?, ai_npc_receipts=?, ai_trail_aid_claimed=? WHERE id = ?`,
 		c.Level, c.Exp, c.DP, c.Charm, c.HP, c.MP, c.Points, c.Vital, c.Str, c.Tgh, c.Dex, c.Earth, c.Water, c.Fire, c.Wind, c.Trans,
 		c.Gold, c.Items, c.Elder, c.SavePoints, c.Fame, c.Pool, c.EndEvents, c.NowEvents, c.Pets, c.Magic, c.AddExp, c.Pig, c.AddressBook, c.Family,
-		c.Luck, c.LuckTime, c.TransEq, c.TrailPermit, c.AINPCReceipts, c.ID)
+		c.Luck, c.LuckTime, c.TransEq, c.TrailPermit, c.AINPCReceipts, c.AITrailAidClaimed, c.ID)
 
 	return err
 }
 
-// CommitAITrade saves the human inventory and the simulated profile together.
-func (s *sqliteStore) CommitAITrade(ctx context.Context, charID int64, gold int, items, profileKey, profile string) error {
+// putAIProfile commits the rolling snapshot and archives new events together.
+func putAIProfile(ctx context.Context, tx *sql.Tx, key, value string) error {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO kv (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO ai_resident_history (profile, seq, event)
+		SELECT ?1, json_extract(value, '$.seq'), value
+		FROM json_each(CASE WHEN json_valid(?2) THEN ?2 ELSE '{}' END, '$.aiHistory')
+		WHERE json_extract(value, '$.seq') > COALESCE((SELECT MAX(seq) FROM ai_resident_history WHERE profile=?1), 0)`, key, value)
+	return err
+}
+
+func (s *sqliteStore) PutAIProfile(ctx context.Context, key, value string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	result, err := tx.ExecContext(ctx, `UPDATE characters SET gold=?, items=? WHERE id=? AND deleted=0`, gold, items, charID)
+	if err := putAIProfile(ctx, tx, key, value); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *sqliteStore) CommitResidentExchange(ctx context.Context, firstKey, first, secondKey, second string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := putAIProfile(ctx, tx, firstKey, first); err != nil {
+		return err
+	}
+	if err := putAIProfile(ctx, tx, secondKey, second); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// CommitAITrade saves the human inventory and the simulated profile together.
+func (s *sqliteStore) CommitAITrade(ctx context.Context, charID int64, gold int, items, pets, profileKey, profile string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `UPDATE characters SET gold=?, items=?, pets=? WHERE id=? AND deleted=0`, gold, items, pets, charID)
 	if err != nil {
 		return err
 	}
@@ -478,7 +525,7 @@ func (s *sqliteStore) CommitAITrade(ctx context.Context, charID int64, gold int,
 	if count != 1 {
 		return sql.ErrNoRows
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO kv (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, profileKey, profile); err != nil {
+	if err := putAIProfile(ctx, tx, profileKey, profile); err != nil {
 		return err
 	}
 	return tx.Commit()

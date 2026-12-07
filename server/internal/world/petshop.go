@@ -333,6 +333,9 @@ func (w *World) petSell(e *entity, n *entity, i int) string {
 	}
 	cost := w.petSellCost(e, n, pet)
 	w.removePet(e, i)
+	if cost > 0 {
+		e.noteResidentGold("向" + n.name + "出售宠物" + pet.displayName())
+	}
 	e.char.Gold = min(maxGold(e.char.Trans), e.char.Gold+cost) // CHAR_AddGold
 	w.petsChanged(e)
 	w.sendInventory(e)
@@ -356,6 +359,7 @@ func (w *World) petPool(e *entity, n *entity, i int) string {
 	}
 	w.removePet(e, i)
 	e.pets.Pool = append(e.pets.Pool, pet)
+	e.noteResidentGold("向" + n.name + "寄放宠物" + pet.displayName())
 	e.char.Gold -= petPoolCost(e)
 	w.petsChanged(e)
 	w.sendInventory(e)

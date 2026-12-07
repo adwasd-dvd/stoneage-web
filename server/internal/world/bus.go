@@ -176,7 +176,25 @@ func (w *World) busPassengers(n *entity) []*entity {
 	return out
 }
 
-// busTalk 是 NPC_BusTalked：乘客再说话就提早出发；不是乘客的要上车。
+// transportDisembark returns passengers stranded off walkable terrain to their record point.
+func (w *World) transportDisembark(p, vehicle *entity) {
+	if p == vehicle || vehicle.bus == nil || p.floor != vehicle.floor {
+		return
+	}
+	if f := w.game.Floors[p.floor]; f != nil && w.game.Tiles.Walkable(f, p.x, p.y) {
+		for _, step := range MOVE {
+			if w.game.Tiles.Walkable(f, p.x+step[0], p.y+step[1]) {
+				return
+			}
+		}
+	}
+	h := w.validRecordPoint(p.char)
+	w.placeOnFloor(p, h.Floor, h.X, h.Y, p.dir)
+	w.save(p)
+	w.sysMsg(p, "这里无法步行，已送你返回记录点。", colorYellow)
+}
+
+// busTalk 处理点击交通 NPC 的对话；相邻玩家可以直接上车。
 func (w *World) busTalk(p, n *entity) {
 	if n.bus == nil || chebyshev(p, n) > 1 {
 		return
@@ -213,7 +231,7 @@ func busDepartureCommand(text string) bool {
 // busBoard 是 NPC_BusCheckJoinParty + CHAR_JoinParty_Main。
 func (w *World) busBoard(p, n *entity) {
 	b := n.bus
-	if !inFront(p, n, 1) {
+	if p.busy() || chebyshev(p, n) > 1 {
 		return
 	}
 	if b.mode != 0 {
@@ -265,6 +283,32 @@ func (b *bus) secondsToDeparture(now time.Time) int {
 		next = next.Add((until + busWaitPoll - 1) / busWaitPoll * busWaitPoll)
 	}
 	return max(0, int((next.Sub(now)+time.Second-1)/time.Second))
+}
+
+// busStationTalk distinguishes the station guide from the vehicle and describes its stop.
+func (w *World) busStationTalk(p, guide *entity) {
+	var stops []string
+	for _, vehicle := range w.buses {
+		b := vehicle.bus
+		r := b.routes[b.cur]
+		for _, i := range []int{0, len(r.points) - 1} {
+			point := r.points[i]
+			if point[0] != guide.floor || max(abs(point[1]-guide.x), abs(point[2]-guide.y)) > 10 {
+				continue
+			}
+			status := "尚未停靠"
+			if b.mode == 0 && vehicle.floor == point[0] && vehicle.x == point[1] && vehicle.y == point[2] {
+				status = fmt.Sprintf("正在候客，约 %d 秒后出发", b.secondsToDeparture(w.now()))
+			}
+			stops = append(stops, fmt.Sprintf("%s (%d,%d) %s", r.name, point[1], point[2], status))
+			break
+		}
+	}
+	if len(stops) == 0 {
+		return
+	}
+	w.sysMsg(p, strings.Join(stops, "；"), colorYellow)
+	w.sysMsg(p, "请点击停靠的交通 NPC 上车，或面对它按组队。上车后可喊「出发」或 go 提前发车。", colorYellow)
 }
 
 func (w *World) busStart(n *entity) {

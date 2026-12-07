@@ -1,0 +1,156 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/hex"
+	"io/fs"
+	"net/http"
+	"regexp"
+	"time"
+)
+
+//go:embed client_compat/field.js
+var clientFieldFix []byte
+
+var clientModuleURL = regexp.MustCompile(`(main\.js|field\.js|fieldpanel\.js|field-upstream\.js|battle\.js|aismart\.js)(\?v=[A-Za-z0-9]+)?(["'])`)
+
+// Keep the shipped client assets intact and serve the field compatibility changes from the server.
+func clientFieldCompatibility(files http.Handler, client fs.FS) http.Handler {
+	main := patchClientScript(client, "dist/main.js",
+		`  const secs = serverTimeAt.server + (now - serverTimeAt.local) / 1000 - SA_ERA;
+  return Math.floor(((secs % SA_DAY) + SA_DAY) % SA_DAY * 1024 / SA_DAY);`, `  return Math.floor(saProgress(now));
+}
+function saProgress(now) {
+  const secs = serverTimeAt.server + (now - serverTimeAt.local) / 1000 - SA_ERA;
+  return ((secs % SA_DAY) + SA_DAY) % SA_DAY * 1024 / SA_DAY;`,
+		`ui, floor: () => field?.floor ?? -1,`, `ui, floor: () => field?.floor ?? -1,
+    dayClock: () => {
+      const hour = saProgress(performance.now());
+      const whole = Math.floor(hour);
+      const phase = timeZone(whole);
+      const next = [whole <= 200 ? 201 : 1225, 301, 701, 931][phase];
+      const seconds = Math.ceil((next - hour) * SA_DAY / 1024);
+      return { phase, seconds };
+    },`,
+		`front: () => {
+      const s = field?.self;`, `front: (includeTransport = false) => {
+      const s = field?.self;`,
+		`if (a.kind === "player" && a.x === fx && a.y === fy) return { battle: a.battle > 0 };`,
+		`if ((a.kind === "player" || includeTransport && a.transport) && a.x === fx && a.y === fy) return { battle: a.battle > 0 };
+      if (includeTransport && [...field.actors.values()].some(a => a.transport && a.x === s.x && a.y === s.y)) return { battle: false };`,
+		`    else if (hov && hov.kind === "player") ui.bottomLine`, `    else if (hov?.transport) ui.bottomLine = hov.name + " · 停站时可点击上车，乘客喊 go 可发车。";
+    else if (hov && hov.kind === "player") ui.bottomLine`)
+	panel := patchClientScript(client, "dist/fieldpanel.js",
+		`    ui.image(CG.LEFT, 148 + 17, 27);
+    rects.push([0, 0, 328, 54]);`, `    const leftPanelWidth = 204, endCapWidth = 12;
+    const leftPanelIndex = ui.quads.length;
+    ui.image(CG.LEFT, 148 + 17, 27);
+    const leftPanel = ui.quads[leftPanelIndex];
+    if (leftPanel && leftPanel.w > leftPanelWidth) {
+      const bodyWidth = leftPanelWidth - endCapWidth;
+      ui.quads.push({ ...leftPanel, x: leftPanel.x + bodyWidth, u: leftPanel.u + leftPanel.w - endCapWidth, w: endCapWidth });
+      leftPanel.w = bodyWidth;
+    }
+    rects.push([0, 0, leftPanelWidth, 54]);`,
+		`const f = h.front(); if (f && !f.battle`, `const f = h.front(true); if (f && !f.battle`,
+		`    ui.image(CG.RIGHT_BACK, RX + 68, 32);`, `    const clock = h.dayClock?.();
+    if (clock) {
+      const labels = ["白昼", "日落", "夜晚", "日出"];
+      const colors = [FONT.YELLOW, "#ffbb86", FONT.BLUE2, "#ffdb9c"];
+      const label = labels[clock.phase];
+      const time = String(Math.floor(clock.seconds / 60)).padStart(2, "0") + ":" + String(clock.seconds % 60).padStart(2, "0");
+      ui.box(RX + 81, 5, RX + 131, 37, "#162539", true);
+      ui.text(RX + 94, 7, label, colors[clock.phase], undefined, 12);
+      ui.text(RX + 91, 22, time, FONT.WHITE, undefined, 12);
+      if (ui.hitBox(RX + 81, 5, RX + 131, 37, "fp-day-phase", false)) {
+        ui.bottomLine = label + " · 距" + labels[(clock.phase + 1) % labels.length] + "还有 " + time;
+      }
+    } else {
+      ui.image(CG.RIGHT_BACK, RX + 68, 32);
+    }`)
+	battle := patchClientScript(client, "dist/battle.js",
+		`    this.menuAt = 0; this.selecting = false; this.turns++;`,
+		`    this.menuAt = 0; this.petMenuAt = 0; this.selecting = false; this.turns++;`,
+		`      // 自己倒下：没有人的指令，宠物也不下指令（BattleMenuProc 送 "W|FF|FF"）
+      this.sent = true;
+      if (!this.petSent) this.sendPet(-1, -1);`,
+		`      // 人物倒下只跳过人物指令，仍然等待存活战宠的指令。
+      this.sent = true;
+      if (!this.petSent) {
+        if (this.quick || this.host.auto()) this.autoCommand();
+        else this.openPetMenu(now, this.myPet());
+      }`,
+		`    this.petMenuAt = this.vnow;
+    const s = pet.info.skills.find((x) => x.slot === this.petSkill);`,
+		`    this.openPetMenu(this.vnow, pet);
+  }
+
+  openPetMenu(now, pet) {
+    this.petMenuAt = now;
+    const s = pet.info.skills.find((x) => x.slot === this.petSkill);`)
+	smart := patchClientScript(client, "dist/aismart.js",
+		`  if (!meF || meF.hp <= 0) { out.kind = "skip"; return out; }`,
+		`  if (!meF) { out.kind = "skip"; return out; }
+  const onlyPet = meF.hp <= 0;
+  if (onlyPet) out.kind = "skip";`,
+		`  if (enemies.length === 0) { out.kind = "attack"; return out; }`,
+		`  if (enemies.length === 0) {
+    if (!onlyPet) out.kind = "attack";
+    return out;
+  }`,
+		`  let done = false;`, `  let done = onlyPet;`,
+		`const captureTarget = s.capture && c.capturePlace ?`, `const captureTarget = !onlyPet && s.capture && c.capturePlace ?`)
+	index, _ := fs.ReadFile(client, "index.html")
+	h := sha256.New()
+	for _, body := range [][]byte{index, main, panel, clientFieldFix, battle, smart} {
+		h.Write(body)
+	}
+	version := hex.EncodeToString(h.Sum(nil)[:8])
+	stamp := func(body []byte) []byte {
+		return clientModuleURL.ReplaceAll(body, []byte("${1}?v="+version+"${3}"))
+	}
+	scripts := map[string][]byte{
+		"/dist/field.js":      stamp(clientFieldFix),
+		"/dist/main.js":       stamp(main),
+		"/dist/fieldpanel.js": stamp(panel),
+		"/dist/battle.js":     stamp(battle),
+		"/dist/aismart.js":    stamp(smart),
+	}
+	index = stamp(index)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if (r.URL.Path == "/" || r.URL.Path == "/index.html") && len(index) != 0 {
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(index))
+			return
+		}
+		if script := scripts[r.URL.Path]; script != nil {
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			http.ServeContent(w, r, r.URL.Path, time.Time{}, bytes.NewReader(script))
+			return
+		}
+		if r.URL.Path == "/dist/field-upstream.js" {
+			r = r.Clone(r.Context())
+			r.URL.Path, r.URL.RawPath = "/dist/field.js", ""
+		}
+		files.ServeHTTP(w, r)
+	})
+}
+
+func patchClientScript(client fs.FS, name string, changes ...string) []byte {
+	src, err := fs.ReadFile(client, name)
+	if err != nil {
+		return nil
+	}
+	for i := 0; i < len(changes); i += 2 {
+		old := []byte(changes[i])
+		if bytes.Count(src, old) != 1 {
+			return nil // Serve the original if the shipped client no longer matches these changes.
+		}
+		src = bytes.Replace(src, old, []byte(changes[i+1]), 1)
+	}
+	return src
+}

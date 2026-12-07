@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -87,6 +88,24 @@ type aiDecision struct {
 	Discount int    `json:"discount,omitempty"`
 }
 
+func decodeAIOffer(reply string) (aiDecision, error) {
+	var parsed struct {
+		aiDecision
+		ItemID json.Number `json:"itemId"`
+	}
+	if err := DecodeAIObject(reply, &parsed); err != nil {
+		return aiDecision{}, err
+	}
+	if parsed.ItemID != "" {
+		id, err := strconv.Atoi(parsed.ItemID.String())
+		if err != nil {
+			return aiDecision{}, errors.New("AI offer item ID is not an integer")
+		}
+		parsed.aiDecision.ItemID = id
+	}
+	return parsed.aiDecision, nil
+}
+
 type aiOffer struct {
 	decision     aiDecision
 	price        int
@@ -111,9 +130,12 @@ func ordinaryAIShop(n *entity) bool {
 func (w *World) aiTradeContext(p, n *entity) string {
 	policy := w.aiProfile(n).offers
 	var facts strings.Builder
+	if w.isAITrailGuard(n) {
+		facts.WriteString(w.trailAidContext(p, n))
+	}
 	if b := policy.Bulk; b != nil && ordinaryAIShop(n) {
 		var stock []aiShopFact
-		for _, g := range w.shopGoods(n.npc.Arg) {
+		for _, g := range w.npcShopGoods(n) {
 			if g.price > 0 && g.fame <= 0 && (p.char.Trans > 0 || p.char.Level >= g.def.Level) {
 				stock = append(stock, aiShopFact{g.def.ID, g.def.Name, g.price})
 			}
@@ -136,7 +158,9 @@ func (w *World) aiTradeContext(p, n *entity) string {
 	if facts.Len() == 0 {
 		return ""
 	}
-	return facts.String() + "输出一个 JSON 对象：reply 为角色台词；action 为空、bulk、passGold 或 passItem。bulk 需要 itemId、quantity、discount 三个整数。passItem 需要填写玩家选中的 itemId，数量按上面的通行定价。passGold 不需要金额。只有玩家明确提出交易时才给动作；对方还没选定物品时，先请对方选择。本轮的报价须经服务器确认才能交付或放行。"
+	return facts.String() + "只输出一个 JSON 对象。reply 是一句角色台词，action 留空或选择上面明确可用的一项能力。\n" +
+		"求助或索要免费补给时，只有在上面列出了可送道具才提议 giftAid。这件事独立于巡路任务，不收钱、不要求登记。选择上面的一件药，把编号写为整数 itemId，台词说出赠送理由。如果只是泛问补给，你可以自行选择适合的一种。\n" +
+		"购买和通行属于交易。bulk 需要 itemId、quantity、discount 三个整数；passItem 的 itemId 是玩家选中的支付物品，数量按定价；passGold 不需要金额。玩家明确提出交易才报价，未选定支付物品时先请他选择。所有赠送或结算都要等待服务器确认。"
 }
 
 func (w *World) canAIPass(p, n *entity, g *AIPassPolicy) bool {
@@ -168,7 +192,7 @@ func (w *World) aiBulkGood(p, n *entity, d aiDecision) (shopGood, int, bool) {
 		d.Discount < 1 || d.Discount > b.MaxDiscount {
 		return shopGood{}, 0, false
 	}
-	for _, g := range w.shopGoods(n.npc.Arg) {
+	for _, g := range w.npcShopGoods(n) {
 		if g.def.ID == d.ItemID && g.price > 1 && g.price <= 100000000 && g.fame <= 0 &&
 			(p.char.Trans > 0 || p.char.Level >= g.def.Level) {
 			return g, max(1, int(int64(g.price)*int64(100-d.Discount)/100)), true
@@ -183,6 +207,10 @@ func (w *World) quoteAIOffer(p, n *entity, d aiDecision) (*aiOffer, string) {
 	}
 	offer := &aiOffer{decision: d, expires: w.now().Add(45 * time.Second)}
 	switch d.Action {
+	case "giftAid":
+		if item := w.trailAidItem(p, n, d.ItemID); item != nil {
+			return offer, fmt.Sprintf("免费领取 1 件%s？", item.Name)
+		}
 	case "bulk":
 		if w.aiProfile(n) == nil {
 			break
@@ -219,6 +247,20 @@ func (w *World) presentAIOffer(p, n *entity, offer *aiOffer, confirmation string
 func (w *World) settleAIOffer(p, n *entity, offer *aiOffer) {
 	var response string
 	switch d := offer.decision; d.Action {
+	case "giftAid":
+		item := w.trailAidItem(p, n, d.ItemID)
+		if item == nil {
+			w.showAIOfferResult(p, n, offer, trailAidUnavailable(p), colorYellow)
+			return
+		}
+		if w.addItem(p.inv, w.newItem(item)) < 0 {
+			w.showAIOfferResult(p, n, offer, "背包装满了。先空出一个道具格，再来领补给。", colorYellow)
+			return
+		}
+		p.char.AITrailAidClaimed = true
+		response = fmt.Sprintf("已免费领取 1 件%s。", item.Name)
+		w.recordAINPCReceipt(p, n, response)
+		w.itemsChanged(p)
 	case "bulk":
 		g, price, ok := w.aiBulkGood(p, n, d)
 		if ok && price == offer.price && g.fame == offer.fame && w.shopBuyUnits(p, n, g, d.Quantity, price, true) {

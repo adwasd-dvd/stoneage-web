@@ -133,6 +133,7 @@ func (w *World) exGetPet(p *entity, spec string, mode int) bool {
 	pet := w.petFromEnemy(en)
 	pet.EventPet = mode == 0
 	w.addPet(p, pet)
+	w.recordResidentPetAcquisition(p, pet, "NPC 领宠", "领取 "+pet.Name)
 	w.sysMsg(p, "拿到"+pet.Name+"。", colorWhite)
 	w.petsChanged(p)
 	return true

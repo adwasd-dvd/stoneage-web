@@ -1,0 +1,372 @@
+package world
+
+import (
+	"context"
+	"time"
+)
+
+const (
+	residentStepGap      = 1600 * time.Millisecond
+	residentIdleDelay    = 30 * time.Second
+	residentPulse        = aiTickGap / ResidentMaxIdleSpeed
+	residentBatchBudget  = 2 * time.Millisecond
+	residentMaxBatch     = 16
+	ResidentMaxIdleSpeed = 128
+)
+
+type residentPacing struct {
+	resumeAt         time.Time
+	hostLimit        int
+	ticks            uint64
+	acceleratedTicks uint64
+	actions          uint64
+	moves            uint64
+	battleRounds     uint64
+	sampleAt         time.Time
+	sampleActions    uint64
+	sampleMoves      uint64
+	sampleRounds     uint64
+	sampleMode       string
+	nextBatch        time.Time
+	admissionLimit   int
+	headroomSamples  int
+}
+
+// EnableResidentPacing is configured after loading residents and before Run.
+func (w *World) EnableResidentPacing() {
+	w.residentPace = &residentPacing{resumeAt: w.now().Add(residentIdleDelay), hostLimit: 1}
+	w.aiActors.residentRescue = true
+}
+
+func (w *World) humanPlayers() int {
+	count := 0
+	for _, e := range w.players {
+		if e.aiActor == nil {
+			count++
+		}
+	}
+	return count
+}
+
+func (w *World) residentIdleSpeed(now time.Time) int {
+	p := w.residentPace
+	if p == nil || now.Before(p.resumeAt) || w.humanPlayers() != 0 {
+		return 1
+	}
+	return p.hostLimit
+}
+
+func (w *World) sharedResidentPace() bool {
+	return w.residentPace != nil && w.humanPlayers() != 0
+}
+
+func (w *World) residentBattleInterval(shared bool) time.Duration {
+	if shared {
+		return time.Duration(float64(aiTickGap) * 100 / float64(max(1, w.battleSpeedPct())))
+	}
+	return aiTickGap
+}
+
+// Empty batches advance resident scheduling slots. Native world timers and
+// explicit resident waits keep their real deadlines.
+func (w *World) runResidentBatch(ctx context.Context) {
+	p, now := w.residentPace, w.now()
+	limit := w.residentIdleSpeed(now)
+	if limit <= 1 || now.Before(p.nextBatch) {
+		return
+	}
+	if limit < 32 {
+		p.nextBatch = now.Add(aiTickGap / time.Duration(limit))
+	}
+	deadline := time.Now().Add(residentBatchBudget)
+	for slot := 0; slot < min(residentMaxBatch, max(1, limit/8)); slot++ {
+		if ctx.Err() != nil || len(w.cmds) != 0 || len(w.wake) != 0 ||
+			len(w.saves) >= cap(w.saves)/4 || time.Now().After(deadline) {
+			return
+		}
+		w.stepAIActors(w.now(), true, true, false)
+	}
+}
+
+// Enter and the AI tick run on the same world goroutine. Restore the slower
+// schedule before the joining player receives a view of this world.
+func (w *World) residentHumanArrived() {
+	p := w.residentPace
+	if p == nil || w.humanPlayers() != 1 {
+		return
+	}
+	now := w.now()
+	w.aiActors.nextBattleTick = now.Add(w.residentBattleInterval(true))
+	w.aiActors.nextTick = now.Add(min(baseWalkStep, w.residentBattleInterval(true)))
+	for _, actor := range w.aiActors.profiles {
+		if actor.resident != nil && (actor.nextStep.Equal(actor.pacedStep) || actor.nextStep.Before(now.Add(baseWalkStep))) {
+			actor.nextStep = now.Add(baseWalkStep)
+			actor.pacedStep = actor.nextStep
+		}
+	}
+	p.resumeAt = now.Add(residentIdleDelay)
+}
+
+func (w *World) adjustResidentAdmission() (total, paused int) {
+	p := w.residentPace
+	var candidates, resting []*aiActorProfile
+	for _, actor := range w.aiActors.profiles {
+		if actor.resident == nil {
+			continue
+		}
+		total++
+		if actor.suspended {
+			resting = append(resting, actor)
+		} else if w.residentCanPause(actor) {
+			candidates = append(candidates, actor)
+		}
+	}
+	target := total
+	switch {
+	case p.hostLimit <= 1:
+		target = min(total, 16)
+	case p.hostLimit <= 4:
+		target = min(total, 32)
+	case p.hostLimit <= 16:
+		target = min(total, 48)
+	}
+	if p.admissionLimit == 0 || target < p.admissionLimit {
+		p.admissionLimit, p.headroomSamples = target, 0
+	} else if target > p.admissionLimit {
+		p.headroomSamples++
+		if p.headroomSamples >= 5 {
+			p.admissionLimit = min(target, p.admissionLimit+4)
+			p.headroomSamples = 0
+		}
+	} else {
+		p.headroomSamples = 0
+	}
+	paused = len(resting)
+	active := total - paused
+	switch {
+	case active > p.admissionLimit:
+		w.rnd.Shuffle(len(candidates), func(i, j int) { candidates[i], candidates[j] = candidates[j], candidates[i] })
+		for _, actor := range candidates[:min(len(candidates), active-p.admissionLimit)] {
+			actor.suspended = true
+			w.removeAIActor(actor)
+			paused++
+		}
+	case active < p.admissionLimit:
+		now := w.now()
+		for i, actor := range resting[:min(len(resting), p.admissionLimit-active)] {
+			actor.suspended = false
+			actor.nextStep = now.Add(time.Duration(i) * time.Second)
+			paused--
+		}
+	}
+	return total, paused
+}
+
+func (w *World) residentCanPause(actor *aiActorProfile) bool {
+	e := actor.entity
+	if e == nil {
+		return true
+	}
+	if actor.owner != nil || actor.planning || actor.chatting || e.busy() || e.party != nil || e.bus != nil {
+		return false
+	}
+	for _, item := range e.inv {
+		if def := w.itemDef(item); def != nil && def.DropAtLogout {
+			return false
+		}
+	}
+	for _, other := range w.floors[e.floor] {
+		if other.kind == "player" && other.aiActor == nil && chebyshev(e, other) <= ViewRadius {
+			return false
+		}
+	}
+	return true
+}
+
+type ResidentWorldStatus struct {
+	Name              string              `json:"name"`
+	Humans            int                 `json:"humans"`
+	Speed             float64             `json:"speed"`
+	WalkSpeed         float64             `json:"walk_speed"`
+	ResidentWalkSpeed float64             `json:"resident_walk_speed"`
+	BattleSpeed       float64             `json:"battle_speed"`
+	HostLimit         int                 `json:"host_limit"`
+	ResumeAt          int64               `json:"resume_at"`
+	Ticks             uint64              `json:"ticks"`
+	AcceleratedTicks  uint64              `json:"accelerated_ticks"`
+	Mode              string              `json:"mode"`
+	Actions           uint64              `json:"actions"`
+	Moves             uint64              `json:"moves"`
+	BattleRounds      uint64              `json:"battle_rounds"`
+	ActionsPerSecond  float64             `json:"actions_per_second"`
+	MovesPerSecond    float64             `json:"moves_per_second"`
+	RoundsPerSecond   float64             `json:"rounds_per_second"`
+	RosterSize        int                 `json:"roster_size"`
+	AdmissionLimit    int                 `json:"admission_limit"`
+	PausedResidents   int                 `json:"paused_residents"`
+	RuleDecisions     uint64              `json:"rule_decisions"`
+	ModelDecisions    uint64              `json:"model_decisions"`
+	AcceptedModels    uint64              `json:"accepted_model_decisions"`
+	Residents         []ResidentStatus    `json:"residents"`
+	HumanPlayers      []HumanPlayerStatus `json:"human_players,omitempty"`
+}
+
+// The dashboard uses character names and public game status for online humans.
+type HumanPlayerStatus struct {
+	Name, Map, Activity string
+	Level, Trans        int
+}
+
+// The dashboard combines this live view with the residents' saved histories.
+type ResidentStatus struct {
+	Profile, Name, Map, Activity, Goal, Decision, Mount, BattlePet string
+	PlayStyle                                                      string
+	Personality                                                    residentPersonality
+	Contacts, EconomyPoints                                        int
+	Level, Trans, Exp, Gold, Floor, X, Y, HP, MaxHP, MP, MaxMP     int
+	CashReserve, Debt, Spendable                                   int
+	LastMovedAt, LastBattleXPAt                                    int64                    `json:",omitempty"`
+	LastBattleXP, WaitSeconds                                      int                      `json:",omitempty"`
+	ActiveScript                                                   *residentScriptBrief     `json:",omitempty"`
+	Livelihood                                                     *residentLivelihood      `json:",omitempty"`
+	PetOffer                                                       *residentPetMarketStatus `json:",omitempty"`
+}
+
+type residentPetMarketStatus struct {
+	Name  string `json:"name"`
+	Level int    `json:"level"`
+	Price int    `json:"price"`
+}
+
+func (w *World) ResidentStatus(hostLimit int) (status ResidentWorldStatus) {
+	w.Do(func() {
+		p := w.residentPace
+		if p == nil {
+			return
+		}
+		p.hostLimit = min(ResidentMaxIdleSpeed, max(1, hostLimit))
+		total, paused := w.adjustResidentAdmission()
+		now := w.now()
+		humans := w.humanPlayers()
+		mode := "idle-limited"
+		switch {
+		case humans != 0:
+			mode = "shared"
+		case now.Before(p.resumeAt):
+			mode = "idle-grace"
+		case p.hostLimit > 1:
+			mode = "idle-batch"
+		}
+		status = ResidentWorldStatus{
+			Name: w.Name, Humans: humans, Speed: 1,
+			WalkSpeed: w.walkSpeed(), ResidentWalkSpeed: 1, BattleSpeed: float64(w.battleSpeedPct()) / 100,
+			HostLimit: p.hostLimit, ResumeAt: p.resumeAt.Unix(), Ticks: p.ticks,
+			AcceleratedTicks: p.acceleratedTicks, Residents: []ResidentStatus{},
+			Mode: mode, Actions: p.actions, Moves: p.moves, BattleRounds: p.battleRounds,
+			RosterSize: total, AdmissionLimit: p.admissionLimit, PausedResidents: paused,
+			RuleDecisions: w.aiActors.ruleDecisions, ModelDecisions: w.aiActors.modelDecisions,
+			AcceptedModels: w.aiActors.acceptedModelDecisions,
+		}
+		wall := time.Now()
+		if elapsed := wall.Sub(p.sampleAt).Seconds(); p.sampleMode == mode && elapsed > 0 {
+			status.ActionsPerSecond = float64(p.actions-p.sampleActions) / elapsed
+			status.MovesPerSecond = float64(p.moves-p.sampleMoves) / elapsed
+			status.RoundsPerSecond = float64(p.battleRounds-p.sampleRounds) / elapsed
+		}
+		p.sampleAt, p.sampleMode = wall, mode
+		p.sampleActions, p.sampleMoves, p.sampleRounds = p.actions, p.moves, p.battleRounds
+		for _, e := range w.players {
+			if e.aiActor != nil {
+				continue
+			}
+			player := HumanPlayerStatus{Name: e.name, Level: e.char.Level, Trans: e.char.Trans, Activity: "在线"}
+			if floor := w.game.Floors[e.floor]; floor != nil {
+				player.Map = floor.Name
+			}
+			if e.fight != nil {
+				player.Activity = "战斗"
+			}
+			status.HumanPlayers = append(status.HumanPlayers, player)
+		}
+		for _, actor := range w.aiActors.profiles {
+			e := actor.entity
+			if actor.resident == nil || e == nil {
+				continue
+			}
+			s := ResidentStatus{
+				Profile: actor.key, Name: e.name, Level: e.char.Level, Trans: e.char.Trans, Exp: e.char.Exp,
+				Gold: e.char.Gold, Floor: e.floor, X: e.x, Y: e.y, Activity: actor.goal,
+				Goal: actor.goal, Decision: actor.resident.intent.Reason,
+				CashReserve: w.residentCashReserve(e), Debt: actor.resident.credit.Principal,
+				PlayStyle: actor.resident.disposition.Style, Personality: actor.resident.disposition.Personality, Contacts: len(actor.resident.contacts),
+				EconomyPoints: actor.resident.tradeMerit.Points,
+			}
+			s.Spendable = max(0, s.Gold-s.CashReserve-s.Debt)
+			if life := actor.resident.livelihood; life != nil {
+				copy := *life
+				s.Livelihood = &copy
+			}
+			if run := actor.resident.script; run != nil {
+				brief := run.status(now)
+				s.ActiveScript = &brief
+				s.Activity = "跑脚本"
+			} else if brief := residentNativeRouteStatus(actor.resident); brief != nil {
+				s.ActiveScript = brief
+				s.Activity = "跑原生路线"
+			} else if s.Activity == "" {
+				s.Activity = "准备下一步"
+			}
+			if offer := w.residentPetMarketOffer(e); offer != nil {
+				s.PetOffer = &residentPetMarketStatus{Name: offer.pet.displayName(), Level: offer.pet.Level, Price: offer.price}
+			}
+			if r := actor.resident; !r.lastMoved.IsZero() {
+				s.LastMovedAt = r.lastMoved.Unix()
+			}
+			if r := actor.resident; !r.lastXPAt.IsZero() {
+				s.LastBattleXPAt, s.LastBattleXP = r.lastXPAt.Unix(), r.lastBattleXP
+			}
+			if goal := actor.resident.intent.Goal; goal != "" && now.Before(actor.resident.intent.Until) {
+				s.Goal = residentIntentName(goal)
+			} else {
+				s.Decision = ""
+			}
+			switch {
+			case actor.resident.returning:
+				s.Goal, s.Decision = "回村补给", ""
+			case s.ActiveScript != nil:
+				s.Goal, s.Decision = s.ActiveScript.Title, s.ActiveScript.Purpose
+			case residentHasFreight(e):
+				s.Goal, s.Decision = "交付手头货物", "按已接货物的目的地完成运送"
+			}
+			if f := w.game.Floors[e.floor]; f != nil {
+				s.Map = f.Name
+			}
+			switch {
+			case e.fight != nil:
+				s.Activity = "战斗"
+			case e.trade != nil:
+				s.Activity = "交易"
+			case actor.resident.returning:
+				s.Activity = "回村补给"
+			case actor.goal == "rest" && !now.Before(actor.nextStep):
+				s.Activity = "准备出发"
+			case actor.goal == "rest":
+				s.Activity = "短暂休整"
+				s.WaitSeconds = int((actor.nextStep.Sub(now) + time.Second - 1) / time.Second)
+			}
+			s.MaxHP, s.MaxMP = w.maxHPMP(e)
+			s.HP, s.MP = e.char.HP, e.char.MP
+			if s.HP < 0 {
+				s.HP = s.MaxHP
+			}
+			if w.rideSprite(e) != 0 {
+				s.Mount = e.pets.Pets[e.pets.Ride].displayName()
+			}
+			if slot := e.pets.Battle; slot >= 0 && e.pets.Pets[slot] != nil {
+				s.BattlePet = e.pets.Pets[slot].displayName()
+			}
+			status.Residents = append(status.Residents, s)
+		}
+	})
+	return status
+}

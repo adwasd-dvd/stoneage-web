@@ -1,0 +1,1201 @@
+package world
+
+import (
+	"fmt"
+	"time"
+
+	"sa/server/internal/data"
+)
+
+const (
+	fishingElderHouse = 2006
+	fishingVillage    = 2000
+	fishingOutskirts  = 100
+	fishingClinic     = 2005
+)
+
+type aiResident struct {
+	doorOffset, trainingSteps                    int
+	index                                        int
+	circuit                                      *aiResidentCircuit
+	nextPassCheck, nextCapture                   time.Time
+	nextSpiritNote, nextBabyHunt                 time.Time
+	nextCaptureOpportunity                       time.Time
+	deferredHunt                                 *residentDeferredHunt
+	nextPetCare                                  time.Time
+	nextMountReview                              time.Time
+	abuPracticeRoute                             string
+	abuPracticeRouteUntil                        time.Time
+	abuPracticeTarget                            int
+	abuPracticePet                               *Pet
+	nextCharmCare                                time.Time
+	nextBackupStorage                            time.Time
+	practicePet, previousBattlePet               *Pet
+	mountHunt                                    residentMountHunt
+	nextPetMarket                                time.Time
+	nextGearSupply, nextEnergySupply             time.Time
+	nextGearExchange                             time.Time
+	nextCraftCredit                              time.Time
+	nextFreightCredit                            time.Time
+	babyHuntStarted                              time.Time
+	nextRouteCheck                               time.Time
+	nextCraft, nextPetQuest                      time.Time
+	brudeHelpTarget                              int
+	brudeHelpUntil, brudeWaitUntil               time.Time
+	craftExperience                              map[string]residentCraftExperience
+	nextClinicLoan                               time.Time
+	nextRepaymentMeeting                         time.Time
+	repaymentMeeting                             *residentRepaymentMeeting
+	nextTravel, retryTrainingRoute               time.Time
+	trainingRouteStep                            int
+	trainingRoute                                *residentDungeonRoute
+	trainingWaypoints                            []aiWaypoint
+	fishingRetreatWaypoints                      []aiWaypoint
+	namidaRetreatStep                            int
+	nativeRouteID                                string
+	nativeRouteCaptureStop                       bool
+	nativeRouteStep, nativeRouteFailures         int
+	nativeRouteRetry                             time.Time
+	nativeRouteFees                              map[string]time.Time
+	fordeShortcutLoadout                         *residentTrainingLoadout
+	intent                                       residentIntent
+	disposition                                  residentDisposition
+	contacts                                     map[string]residentContact
+	contributions                                []residentContribution
+	nextIntent                                   time.Time
+	nextPracticeShare                            time.Time
+	nextSocial                                   time.Time
+	residentTeamUntil                            time.Time
+	residentTeamTravelUntil                      time.Time
+	returning                                    bool
+	defeats                                      int
+	criticalSince                                time.Time
+	lastProgress                                 time.Time
+	review                                       string
+	resupplied                                   bool
+	clinicVisited                                bool
+	fundingTreatment                             bool
+	alternateSpot                                bool
+	path                                         []int
+	pathFloor, pathX, pathY                      int
+	destination                                  aiWaypoint
+	blockedWalk                                  int
+	routeIndex                                   int
+	routeStarted, routeReturning, routeComplete  bool
+	behaviorScore                                *residentBehaviorScore
+	livelihood                                   *residentLivelihood
+	nextLifeReview                               time.Time
+	nextCashReturn                               time.Time
+	training                                     residentTrainingTrial
+	helpPoints                                   int
+	milestones                                   map[string]int
+	tradeMerit                                   residentTradeMerit
+	credit                                       residentCredit
+	deliveryStep                                 int
+	freightWalkHome                              bool
+	freightAccount                               residentFreightAccount
+	freightRoadSeconds                           int
+	nextFreight                                  time.Time
+	progress                                     residentCareerProgress
+	nextBattleReward                             time.Time
+	nextHelpCheck, nextHelpGive, nextHelpReceive time.Time
+	nextLootCheck, nextPublicReply               time.Time
+	nextPetResourceCheck                         time.Time
+	nextVendorOpen, nextVendorBuy, vendorUntil   time.Time
+	helpApproachUntil                            time.Time
+	activityFloor, activityWaypoint              int
+	activityRouteAt                              [2]int
+	activityTask                                 string
+	nextActivityReview                           time.Time
+	script                                       *residentScriptRun
+	scriptExperience                             map[string]residentScriptExperience
+	nextScriptTrial                              time.Time
+	lastScript                                   string
+	lastScriptUntil                              time.Time
+	activityDetour                               residentActivityDetour
+	lastMoved, lastXPAt                          time.Time
+	lastBattleXP                                 int
+}
+
+type aiWaypoint struct {
+	x, y, radius int
+	exitFloor    int
+	counter      bool
+}
+
+type aiRouteNode struct{ x, y, prev, dir, depth int }
+
+// The world processes path searches serially, so resident routes can reuse one search buffer.
+type aiRouteSearch struct {
+	queue      []aiRouteNode
+	seen       []uint32
+	generation uint32
+	terrain    map[*data.Floor][]uint8
+}
+
+const (
+	residentTileUnknown uint8 = iota
+	residentTileBlocked
+	residentTileOpen
+	residentTileWarp
+)
+
+type aiResidentCircuit struct {
+	homeFloor, villageFloor, clinicFloor                                                   int
+	expedition                                                                             []aiWaypoint
+	marketFloor, petShopFloor                                                              int
+	gearShopFloor, accessoryShopFloor                                                      int
+	enterGearShop, leaveGearShop, enterAccessoryShop, leaveAccessoryShop                   aiWaypoint
+	enterMarket, leaveMarket, enterPetShop, leavePetShop                                   [2]aiWaypoint
+	home, counter, nurse                                                                   aiWaypoint
+	leaveHome, leaveVillage, returnVillage, returnHome, enterClinic, leaveClinic, training [2]aiWaypoint
+}
+
+var fishingCircuit = aiResidentCircuit{
+	homeFloor: fishingElderHouse, villageFloor: fishingVillage, clinicFloor: fishingClinic,
+	marketFloor: 2004, petShopFloor: 2003,
+	gearShopFloor: 2001, enterGearShop: aiWaypoint{x: 92, y: 89, exitFloor: 2001},
+	leaveGearShop:      aiWaypoint{x: 10, y: 15, exitFloor: 2000},
+	accessoryShopFloor: 2002, enterAccessoryShop: aiWaypoint{x: 73, y: 73, exitFloor: 2002},
+	leaveAccessoryShop: aiWaypoint{x: 15, y: 21, exitFloor: 2000},
+	enterMarket:        [2]aiWaypoint{{x: 92, y: 77, exitFloor: 2004}, {x: 93, y: 77, exitFloor: 2004}},
+	leaveMarket:        [2]aiWaypoint{{x: 15, y: 21, exitFloor: 2000}, {x: 16, y: 21, exitFloor: 2000}},
+	enterPetShop:       [2]aiWaypoint{{x: 75, y: 57, exitFloor: 2003}, {x: 75, y: 58, exitFloor: 2003}},
+	leavePetShop:       [2]aiWaypoint{{x: 10, y: 15, exitFloor: 2000}, {x: 10, y: 16, exitFloor: 2000}},
+	home:               aiWaypoint{x: 20, y: 16, radius: 2}, counter: aiWaypoint{x: 67, y: 62, radius: 1},
+	nurse:         aiWaypoint{x: 11, y: 8, radius: 2},
+	leaveHome:     [2]aiWaypoint{{x: 20, y: 21, exitFloor: fishingVillage}, {x: 21, y: 21, exitFloor: fishingVillage}},
+	leaveVillage:  [2]aiWaypoint{{x: 108, y: 81, exitFloor: fishingOutskirts}, {x: 108, y: 82, exitFloor: fishingOutskirts}},
+	returnVillage: [2]aiWaypoint{{x: 113, y: 662, exitFloor: fishingVillage}, {x: 113, y: 663, exitFloor: fishingVillage}},
+	returnHome:    [2]aiWaypoint{{x: 56, y: 48, exitFloor: fishingElderHouse}, {x: 57, y: 48, exitFloor: fishingElderHouse}},
+	enterClinic:   [2]aiWaypoint{{x: 73, y: 92, exitFloor: fishingClinic}, {x: 73, y: 92, exitFloor: fishingClinic}},
+	leaveClinic:   [2]aiWaypoint{{x: 0, y: 15, exitFloor: fishingVillage}, {x: 0, y: 15, exitFloor: fishingVillage}},
+	training:      [2]aiWaypoint{{x: 118, y: 663, radius: 2}, {x: 122, y: 666, radius: 2}},
+}
+
+var samugirCircuit = aiResidentCircuit{
+	homeFloor: 1006, villageFloor: 1000, clinicFloor: 1005,
+	marketFloor: 1004, petShopFloor: 1003,
+	gearShopFloor: 1001, enterGearShop: aiWaypoint{x: 63, y: 99, exitFloor: 1001},
+	leaveGearShop:      aiWaypoint{x: 10, y: 15, exitFloor: 1000},
+	accessoryShopFloor: 1002, enterAccessoryShop: aiWaypoint{x: 67, y: 108, exitFloor: 1002},
+	leaveAccessoryShop: aiWaypoint{x: 10, y: 15, exitFloor: 1000},
+	enterMarket:        [2]aiWaypoint{{x: 54, y: 81, exitFloor: 1004}, {x: 53, y: 81, exitFloor: 1004}},
+	leaveMarket:        [2]aiWaypoint{{x: 16, y: 21, exitFloor: 1000}, {x: 15, y: 21, exitFloor: 1000}},
+	enterPetShop:       [2]aiWaypoint{{x: 69, y: 72, exitFloor: 1003}, {x: 68, y: 72, exitFloor: 1003}},
+	leavePetShop:       [2]aiWaypoint{{x: 16, y: 21, exitFloor: 1000}, {x: 15, y: 21, exitFloor: 1000}},
+	home:               aiWaypoint{x: 15, y: 22, radius: 2}, counter: aiWaypoint{x: 64, y: 112, radius: 1},
+	nurse:         aiWaypoint{x: 17, y: 13, radius: 2},
+	leaveHome:     [2]aiWaypoint{{x: 10, y: 20, exitFloor: 1000}, {x: 10, y: 21, exitFloor: 1000}},
+	leaveVillage:  [2]aiWaypoint{{x: 49, y: 117, exitFloor: fishingOutskirts}, {x: 49, y: 118, exitFloor: fishingOutskirts}},
+	returnVillage: [2]aiWaypoint{{x: 638, y: 492, exitFloor: 1000}, {x: 638, y: 493, exitFloor: 1000}},
+	returnHome:    [2]aiWaypoint{{x: 98, y: 44, exitFloor: 1006}, {x: 98, y: 45, exitFloor: 1006}},
+	enterClinic:   [2]aiWaypoint{{x: 80, y: 66, exitFloor: 1005}, {x: 81, y: 66, exitFloor: 1005}},
+	leaveClinic:   [2]aiWaypoint{{x: 15, y: 21, exitFloor: 1000}, {x: 16, y: 21, exitFloor: 1000}},
+	training:      [2]aiWaypoint{{x: 633, y: 492, radius: 2}, {x: 633, y: 496, radius: 2}},
+}
+
+func (w *World) fishingResidentCircuit() *aiResidentCircuit {
+	if w.game.FishingMarket == nil {
+		return &fishingCircuit
+	}
+	c := fishingCircuit
+	c.enterClinic = [2]aiWaypoint{{x: 66, y: 82, exitFloor: fishingClinic}, {x: 66, y: 82, exitFloor: fishingClinic}}
+	c.leaveClinic = [2]aiWaypoint{{x: 10, y: 15, exitFloor: fishingVillage}, {x: 10, y: 16, exitFloor: fishingVillage}}
+	return &c
+}
+
+func newAIResident(index int) *aiResident {
+	return &aiResident{index: index, doorOffset: index % 2, circuit: &fishingCircuit}
+}
+
+func (w *World) startAIResident(p *aiActorProfile) {
+	p.nextStep = w.now().Add(4 * time.Second)
+	if data.IsFishingArea(p.char.Floor) && w.game.FishingMarket != nil &&
+		!w.game.Tiles.Walkable(w.game.Floors[p.char.Floor], p.char.X, p.char.Y) {
+		h := w.validRecordPoint(p.char)
+		p.char.Floor, p.char.X, p.char.Y = h.Floor, h.X, h.Y
+	}
+	if p.char.Floor != 0 {
+		if f := w.game.Floors[p.char.Floor]; w.game.Tiles.Walkable(f, p.char.X, p.char.Y) {
+			if w.aiWalkable(p.char.Floor, p.char.X, p.char.Y) {
+				w.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+				return
+			}
+			w.spawnAIActor(p, &entity{floor: p.char.Floor, x: p.char.X, y: p.char.Y}, 3)
+			return
+		}
+	}
+	circuit := p.resident.circuit
+	home := circuit.home
+	w.spawnAIActor(p, &entity{floor: circuit.homeFloor, x: home.x + 2*p.resident.doorOffset, y: home.y}, 2+p.resident.index/4)
+}
+
+func (w *World) stepAIResident(e *entity) {
+	p, r := e.aiActor, e.aiActor.resident
+	if w.aiActors.adaptiveTraining && w.reviewResidentLivelihood(e) {
+		return
+	}
+	if w.aiActors.adaptiveTraining && !r.training.start.IsZero() {
+		defer func() {
+			if p.goal != "train" {
+				w.pauseResidentTraining(e)
+			}
+		}()
+	}
+	if w.prepareAIResident(e) {
+		return
+	}
+	if w.aiActors.adaptiveTraining && w.stepResidentBrudeRendezvous(e) {
+		return
+	}
+	if w.aiActors.adaptiveTraining && w.stepResidentCharmRecovery(e) {
+		return
+	}
+	if w.aiActors.residentRescue && (w.stepResidentRepayment(e) || w.repayResidentFreightCredit(e)) {
+		return
+	}
+	if r.script != nil && r.script.entryID == residentFreightScript.ID {
+		w.stepResidentScript(e)
+		return
+	}
+	if w.aiActors.residentRescue && w.residentDeliveryStep(e) {
+		return
+	}
+	if w.aiActors.adaptiveTraining && r.freightWalkHome && w.stepResidentFreightWalkHome(e) {
+		return
+	}
+	if w.aiActors.residentRescue && r.credit.FreightStake > 0 && w.residentWorkStep(e) {
+		return
+	}
+	if w.aiActors.adaptiveTraining && w.stepResidentCommittedAbuPractice(e) {
+		return
+	}
+	if w.aiActors.adaptiveTraining && r.script == nil && !e.eventDone(4) {
+		if e.floor == adultRiteHall && e.char.Level >= 30 && !r.returning && e.party == nil && w.now().Before(r.nextPetQuest) {
+			// The entrance NPC just moved us inside. Wait for dialogue
+			// instead of falling through to an unrelated training recall.
+			p.nextStep = r.nextPetQuest
+			return
+		}
+		if (e.floor == adultRiteHall || e.char.Level >= 60) && w.pursueResidentActivity(e, "adult-rite") {
+			return
+		}
+	}
+	if w.aiActors.adaptiveTraining && (e.floor == r.circuit.homeFloor || e.floor == r.circuit.villageFloor) &&
+		w.clearResidentFishingOverflow(e) {
+		return
+	}
+	if w.aiActors.adaptiveTraining && (w.stepResidentUsefulItems(e) || w.collectResidentLoot(e) || w.shopResidentVendors(e)) {
+		return
+	}
+	if w.aiActors.adaptiveTraining && w.stepResidentSupplies(e) {
+		return
+	}
+	if w.aiActors.residentRescue && (w.residentCreditStep(e) || w.stepResidentEmergencyForage(e)) {
+		return
+	}
+	if w.aiActors.residentRescue && w.stepResidentCashReturn(e) {
+		return
+	}
+	if w.aiActors.adaptiveTraining {
+		if r.script != nil && w.stepResidentScript(e) {
+			return
+		}
+		if w.answerResidentHelpCall(e) || w.answerResidentTeamCall(e) {
+			return
+		}
+		if w.tryResidentCaptureOpportunity(e) {
+			return
+		}
+		if (r.nativeRouteID != "" || r.trainingRoute != nil) &&
+			(r.returning || e.char.Gold >= w.residentCashReserve(e)+r.credit.Principal) && w.travelAIResident(e) {
+			return
+		}
+		w.chooseResidentIntent(e)
+		if w.stepResidentSelectedSkill(e) {
+			return
+		}
+		if e.floor == fishingOutskirts && w.stepResidentGateLayover(e) {
+			return
+		}
+	}
+	if w.aiActors.residentRescue && (r.returning || !w.aiActors.adaptiveTraining) {
+		if w.residentWorkStep(e) {
+			return
+		}
+	}
+	if w.aiActors.adaptiveTraining && w.travelAIResident(e) {
+		return
+	}
+	if w.aiActors.adaptiveTraining && e.floor != fishingOutskirts && w.stepResidentGateLayover(e) {
+		return
+	}
+	var goal aiWaypoint
+	side, circuit := r.doorOffset, r.circuit
+	switch e.floor {
+	case circuit.homeFloor:
+		if r.returning && (r.clinicVisited || !w.residentNeedsClinic(e)) {
+			goal = circuit.home
+			if goal.reached(e.x, e.y) {
+				r.returning, r.trainingSteps = false, 0
+				r.resupplied, r.clinicVisited = false, false
+				r.defeats, r.criticalSince = 0, time.Time{}
+				w.distributeResidentPoints(e, e.char.Points, e.char.Level)
+				p.goal, p.nextStep = "rest", w.now().Add(w.residentRestDelay(r.index))
+				w.saveAIActor(e)
+				return
+			}
+		} else {
+			goal = circuit.leaveHome[side]
+		}
+	case circuit.villageFloor:
+		goal = circuit.leaveVillage[side]
+		if w.residentClinicBeforeMarket(e) {
+			p.goal = "rest"
+			w.walkAIResident(e, circuit.enterClinic[side])
+			return
+		}
+		if (!w.aiActors.adaptiveTraining || r.returning) && w.walkResidentTownMarket(e, 0) {
+			return
+		}
+		if trainer, _ := w.residentCraftTrainer(e, circuit.petShopFloor); trainer != nil {
+			p.goal = "pet_shop"
+			w.walkAIResident(e, circuit.enterPetShop[side])
+			return
+		}
+		if r.returning {
+			goal = circuit.returnHome[side]
+			if w.residentNeedsClinic(e) && !r.clinicVisited {
+				goal = circuit.enterClinic[side]
+			}
+		} else if !r.resupplied {
+			if w.aiActors.adaptiveTraining {
+				r.resupplied = true
+			} else {
+				goal = circuit.counter
+				if goal.reached(e.x, e.y) {
+					r.resupplied = true
+					p.nextStep = w.now().Add(6 * time.Second)
+					w.saveAIActor(e)
+					return
+				}
+			}
+		}
+	case circuit.marketFloor:
+		goal = circuit.leaveMarket[side]
+		if shop := w.residentMeatOffer(e, e.floor, false).shop; shop != nil && !w.residentClinicBeforeMarket(e) {
+			p.goal = "market"
+			w.walkAIResident(e, residentCounter(shop))
+			return
+		}
+	case circuit.gearShopFloor, circuit.accessoryShopFloor:
+		goal = circuit.leaveGearShop
+		if e.floor == circuit.accessoryShopFloor {
+			goal = circuit.leaveAccessoryShop
+		}
+		if shop := w.residentGearOffer(e, e.floor, false).shop; shop != nil && !w.residentClinicBeforeMarket(e) {
+			p.goal = "gear_shop"
+			w.walkAIResident(e, residentCounter(shop))
+			return
+		}
+	case circuit.petShopFloor:
+		goal = circuit.leavePetShop[side]
+		if w.residentClinicBeforeMarket(e) {
+			p.goal = "rest"
+			w.walkAIResident(e, goal)
+			return
+		}
+		if buyer := w.residentPetBuyer(e, e.floor, w.residentSalePetSlot(e), false); buyer != nil {
+			p.goal = "pet_shop"
+			w.walkAIResident(e, residentCounter(buyer))
+			return
+		}
+		if trainer, purchase := w.residentCraftTrainer(e, e.floor); trainer != nil {
+			counter := residentCounter(trainer)
+			if counter.reached(e.x, e.y) {
+				w.trainResidentCrafter(e, trainer, purchase)
+			} else {
+				w.walkAIResident(e, counter)
+			}
+			return
+		}
+	case circuit.clinicFloor:
+		goal = circuit.leaveClinic[side]
+		if !r.clinicVisited {
+			goal = circuit.nurse
+			if goal.reached(e.x, e.y) {
+				w.residentClinic(e)
+				r.clinicVisited = true
+				w.saveAIActor(e)
+				return
+			}
+		}
+	case fishingOutskirts:
+		adaptive := w.aiActors.adaptiveTraining && w.game.Battle != nil && w.Rules.EncounterRate > 0
+		if w.aiActors.expeditions && circuit.villageFloor == fishingVillage &&
+			e.char.Level >= 8 && (circuit == &fishingCircuit || (e.char.Level >= 12 && len(circuit.expedition) == 0)) &&
+			!r.nextRouteCheck.After(w.now()) {
+			r.nextRouteCheck = w.now().Add(15 * time.Second)
+			if !w.advanceResidentExpedition(e) {
+				w.advanceResidentFishingRoute(e)
+			}
+			if r.circuit != circuit && adaptive {
+				r.training.start = time.Time{}
+				r.training.assigned = false
+			}
+			circuit = r.circuit
+		}
+		if r.returning && adaptive {
+			w.pauseResidentTraining(e)
+		}
+		if waypoint, moving := residentExpeditionWaypoint(e); moving {
+			p.goal = "explore"
+			w.walkAIResident(e, waypoint)
+			return
+		}
+		if r.returning {
+			goal = circuit.returnVillage[side]
+		} else {
+			goal = circuit.training[side]
+			if r.alternateSpot && !adaptive {
+				goal.y += 3
+			}
+			if goal.reached(e.x, e.y) || r.trainingSteps > 0 {
+				r.trainingSteps++
+				if !adaptive && r.trainingSteps >= 48+side*8+(r.index/2)*3 {
+					r.returning = true
+					w.saveAIActor(e)
+					return
+				}
+				if adaptive {
+					w.grindAIResident(e, goal)
+					return
+				}
+				p.goal = "train"
+				w.residentTrain(e, goal)
+				return
+			}
+		}
+	default:
+		// A player may leave a former companion on another map. Resume local activity there.
+		if w.aiActors.adaptiveTraining && !r.returning && w.trainResidentNearby(e) {
+			return
+		}
+		if w.aiActors.adaptiveTraining && !r.returning && w.Rules.EncounterRate > 0 && w.game.Battle != nil && e.party == nil &&
+			e.bus == nil && !noWarpFloors[e.floor] && w.elderPos(e).Floor != e.floor {
+			w.seekResidentTraining(e)
+			return
+		}
+		w.roamAIActor(e)
+		return
+	}
+	p.goal = "explore"
+	w.walkAIResident(e, goal)
+}
+
+func (w *World) walkResidentTownMarket(e *entity, minimumProceeds int) bool {
+	p, r := e.aiActor, e.aiActor.resident
+	circuit := r.circuit
+	if e.floor != circuit.villageFloor || w.residentClinicBeforeMarket(e) {
+		return false
+	}
+	offer, door := w.residentBestTownSale(e)
+	if offer.shop == nil || offer.cashValue(minimumProceeds) < minimumProceeds {
+		return false
+	}
+	switch door.exitFloor {
+	case circuit.marketFloor:
+		p.goal = "market"
+	case circuit.petShopFloor:
+		p.goal = "pet_shop"
+	default:
+		p.goal = "gear_shop"
+	}
+	w.walkAIResident(e, door)
+	return true
+}
+
+func (w *World) stepResidentSelectedSkill(e *entity) bool {
+	r := e.aiActor.resident
+	if r.returning || r.script != nil || !w.now().Before(r.intent.Until) {
+		return false
+	}
+	if w.runResidentScoredAction(e, residentSelectedBid(r.intent)) {
+		return true
+	}
+	if r.intent.Goal == "train" || r.intent.Goal == "explore" || r.intent.Ranking == nil {
+		return false
+	}
+	for _, candidate := range r.intent.Ranking {
+		if candidate.Goal == "train" || candidate.Goal == "explore" {
+			break
+		}
+		if candidate.Goal != "" && candidate.Goal != r.intent.Goal && w.runResidentScoredAction(e, candidate) {
+			return true
+		}
+	}
+	return false
+}
+
+func residentSelectedBid(intent residentIntent) residentBid {
+	if intent.Ranking != nil {
+		for _, bid := range intent.Ranking {
+			if bid.Goal == intent.Goal {
+				return bid
+			}
+		}
+	}
+	return residentBid{Goal: intent.Goal}
+}
+
+func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
+	switch bid.Goal {
+	case "team":
+		if bid.Goal == e.aiActor.resident.intent.Goal {
+			return w.residentSocialStep(e)
+		}
+	case "craft":
+		return w.craftResidentEquipment(e)
+	case "quest":
+		if program := w.aiActors.activityScripts[bid.Quest]; program != nil &&
+			w.aiActors.activeScriptTrials < 6 && w.startResidentActivityScript(e, program, bid.Quest) {
+			return true
+		}
+		return w.pursueResidentActivity(e, bid.Quest)
+	case "help":
+		return w.helpNearbyResident(e)
+	case "market":
+		shortfall := w.residentCashShortfall(e)
+		if shortfall > 0 && w.walkResidentTownMarket(e, shortfall) {
+			return true
+		}
+		if sale, _ := w.residentBestTownSale(e); w.residentDeferTrainingSale(e, sale.cashValue(shortfall)) {
+			return false
+		}
+		if w.openResidentVendor(e) || w.stepResidentPetMarket(e) || w.stepResidentGearExchange(e) || w.walkResidentTownMarket(e, 0) {
+			return true
+		}
+		c := e.aiActor.resident.circuit
+		if e.floor != c.villageFloor && e.floor != c.homeFloor && e.floor != c.clinicFloor &&
+			!residentShopInterior(e) && !residentHasFreight(e) && !noWarpFloors[e.floor] {
+			if sale, _ := w.residentBestTownSale(e); sale.shop == nil {
+				return false
+			}
+			e.aiActor.resident.returning = true
+			return w.travelAIResident(e)
+		}
+	case "freight":
+		if bid.Script == residentFreightScript.ID && w.residentFreightScriptReady(e) {
+			w.startResidentScript(e, &residentFreightScript)
+			w.stepResidentScript(e)
+			return true
+		}
+		return w.stepResidentFreightWork(e, true)
+	case "forage":
+		if bid.Script == residentForageScript.ID && w.residentForageScriptReady(e) {
+			w.startResidentScript(e, &residentForageScript)
+			return w.stepResidentScript(e)
+		}
+		return w.forageResidentMeat(e)
+	case "script":
+		if program := w.aiActors.scripts[bid.Script]; program != nil {
+			start, reachable := w.residentScriptStart(e, program)
+			if !reachable {
+				return false
+			}
+			objective := ""
+			if residentScriptIsTransport(program) {
+				_, _, objective = w.residentTransportOpportunity(e, program, w.residentDecisionState(e))
+				if objective == "" {
+					return false
+				}
+			}
+			if !start.reached(e.x, e.y) {
+				e.aiActor.goal = "走去脚本入口 · " + program.Title
+				w.walkAIResident(e, start)
+				return true
+			}
+			w.startResidentScript(e, program)
+			e.aiActor.resident.script.travelQuest = objective
+			return w.stepResidentScript(e)
+		}
+	case "pet":
+		if (w.residentAbuPetPractice(e).target > 0 || w.residentCanRecruitBackup(e)) && w.travelAIResident(e) {
+			return true
+		}
+		if bid.Script == residentCaptureScript.ID && w.startResidentCaptureScript(e) {
+			w.stepResidentScript(e)
+			return true
+		}
+		return w.stepResidentBackupStorage(e) || w.stepResidentBabyHunt(e) || w.stepResidentPetPractice(e)
+	case "build":
+		if e.char.Points >= 6 {
+			before := e.char.Points
+			w.distributeResidentPoints(e, before, e.char.Level)
+			e.aiActor.goal = "分配能力点"
+			w.recordAIProfile(e.aiActor, "加点", fmt.Sprintf("按游玩风格分配了 %d 点", before-e.char.Points))
+			w.saveAIActor(e)
+			return true
+		}
+	}
+	return false
+}
+
+func (w *World) residentRestDelay(index int) time.Duration {
+	if w.residentIdleSpeed(w.now()) > 1 {
+		return time.Duration(500+(index%8)*250) * time.Millisecond
+	}
+	return time.Duration(3+index%8) * time.Second
+}
+
+// Advance to a verified encounter area using native movement.
+func (w *World) advanceResidentFishingRoute(e *entity) bool {
+	r := e.aiActor.resident
+	if e.char.Level < 8 || e.floor != fishingOutskirts || r.returning || r.circuit != &fishingCircuit || e.busy() {
+		return false
+	}
+	goal := aiWaypoint{x: 156, y: 628, radius: 1}
+	area := w.game.Battle.AreaAt(e.floor, goal.x, goal.y)
+	if area == nil || area.Index != 64 || !w.aiWalkable(e.floor, goal.x, goal.y) {
+		return false
+	}
+	if !goal.reached(e.x, e.y) && len(w.searchAIResidentPath(e, e.x, e.y, goal, 100)) == 0 {
+		return false
+	}
+	circuit := fishingCircuit
+	circuit.training = [2]aiWaypoint{goal, goal}
+	r.circuit = &circuit
+	r.trainingSteps = 0
+	r.path = nil
+	return true
+}
+
+var fishingExpedition = []aiWaypoint{
+	{x: 156, y: 628, radius: 1}, {x: 188, y: 596, radius: 1}, {x: 220, y: 564, radius: 1},
+	{x: 252, y: 532, radius: 1}, {x: 284, y: 500, radius: 1}, {x: 316, y: 472, radius: 1},
+	{x: 348, y: 444, radius: 1}, {x: 365, y: 440, radius: 0},
+}
+
+func (w *World) advanceResidentExpedition(e *entity) bool {
+	r := e.aiActor.resident
+	if r.circuit.villageFloor != fishingVillage || e.char.Level < 12 || e.floor != fishingOutskirts ||
+		len(r.circuit.expedition) > 0 || e.busy() {
+		return false
+	}
+	stop := fishingExpedition[len(fishingExpedition)-1]
+	area := w.game.Battle.AreaAt(fishingOutskirts, stop.x, stop.y)
+	if area == nil || area.Index != 37 {
+		return false
+	}
+	near := false
+	for _, point := range fishingExpedition {
+		if max(abs(e.x-point.x), abs(e.y-point.y)) <= 42 {
+			near = true
+			break
+		}
+	}
+	if !near {
+		return false
+	}
+	circuit := *r.circuit
+	circuit.expedition = fishingExpedition
+	circuit.training = [2]aiWaypoint{stop, stop}
+	r.circuit = &circuit
+	r.trainingSteps = 0
+	r.path = nil
+	r.routeStarted = false
+	return true
+}
+
+// An expedition follows validated short path segments in either direction.
+func residentExpeditionWaypoint(e *entity) (aiWaypoint, bool) {
+	r := e.aiActor.resident
+	trail := r.circuit.expedition
+	if len(trail) == 0 {
+		return aiWaypoint{}, false
+	}
+	if !r.routeStarted || r.routeReturning != r.returning {
+		r.routeIndex = 0
+		best := max(abs(e.x-trail[0].x), abs(e.y-trail[0].y))
+		for index, at := range trail[1:] {
+			distance := max(abs(e.x-at.x), abs(e.y-at.y))
+			if distance < best {
+				best, r.routeIndex = distance, index+1
+			}
+		}
+		r.routeStarted, r.routeReturning, r.routeComplete = true, r.returning, false
+	}
+	if r.routeComplete {
+		return aiWaypoint{}, false
+	}
+	at := trail[r.routeIndex]
+	if at.reached(e.x, e.y) {
+		if r.returning {
+			if r.routeIndex == 0 {
+				r.routeComplete = true
+				return aiWaypoint{}, false
+			}
+			r.routeIndex--
+		} else {
+			if r.routeIndex == len(trail)-1 {
+				r.routeComplete = true
+				return aiWaypoint{}, false
+			}
+			r.routeIndex++
+		}
+	}
+	return trail[r.routeIndex], true
+}
+
+// Retain the server's configured number of points while allocating each
+// level separately so a multi-level win respects the level breakpoints.
+func (w *World) distributeResidentPoints(e *entity, points, level int) {
+	c := &e.char
+	style := ""
+	if e.aiActor != nil && e.aiActor.resident != nil {
+		style = e.aiActor.resident.disposition.Style
+	}
+	for i := range min(points, c.Points) {
+		switch {
+		case style == "养宠" && level <= 30 && i%3 == 1:
+			c.Vital++
+		case style == "冲级" && level <= 30 && i%3 == 1:
+			c.Str++
+		case level <= 30 && i%3 == 2, level <= 60 && level > 30 && i%3 == 1, level > 60 && i%3 != 0:
+			c.Tgh++
+		case level > 30 && level <= 60 && i%3 == 2:
+			c.Str++
+		default:
+			c.Dex++
+		}
+		c.Points--
+	}
+}
+
+func (w *World) prepareAIResident(e *entity) bool {
+	r := e.aiActor.resident
+	now := w.now()
+	if r.review != "" && w.planAIActor(e, r.review) {
+		r.review = ""
+	}
+	hp, mp := w.maxHPMP(e)
+	hurt, depleted := e.char.HP >= 0 && e.char.HP*2 < hp, e.char.MP*5 < mp*2
+	traveling := !r.returning && (r.nativeRouteID != "" || r.trainingRoute != nil &&
+		(e.floor == fishingOutskirts || residentDungeonAt(e.floor) == r.trainingRoute))
+	inField := e.floor == fishingOutskirts || e.floor == 300 || residentDungeonAt(e.floor) != nil
+	preparing := w.aiActors.adaptiveTraining && (inField || traveling || r.script != nil && r.script.activityID != "" ||
+		e.floor == r.circuit.villageFloor || e.floor == r.circuit.homeFloor)
+	recoverHP := hurt || preparing && e.char.HP >= 0 && e.char.HP*5 < hp*4
+	if w.aiActors.adaptiveTraining && w.residentFieldSpirit(e, hp, preparing) {
+		return true
+	}
+	if recoverHP || depleted {
+		if slot := w.residentRecoverySlot(e, recoverHP, false); slot >= 0 {
+			def := w.itemDef(e.inv[slot])
+			before := e.char.HP
+			w.useRecoveryField(e, e, slot, def, nil)
+			if recoverHP && residentMeat(def) {
+				after := e.char.HP
+				if after < 0 {
+					after = hp
+				}
+				if after > before {
+					w.sysMsg(e, fmt.Sprintf("经济：吃%s，恢复%d点耐久。", def.Name, after-before), colorWhite)
+				}
+			}
+			return true
+		}
+		if depleted && recoverHP {
+			if slot := w.residentRecoverySlot(e, false, false); slot >= 0 {
+				w.useRecoveryField(e, e, slot, w.itemDef(e.inv[slot]), nil)
+				return true
+			}
+		}
+	}
+	if preparing && !recoverHP && w.recoverResidentFieldPet(e) {
+		return true
+	}
+	if inField {
+		// Make room for the next route's supplies before deciding to turn
+		// back with a bag full of unsellable duplicates from encounters.
+		if w.aiActors.adaptiveTraining && !r.returning && r.script == nil && !residentHasFreight(e) &&
+			w.freeBagSlots(e) < 3 && w.discardResidentOverflow(e, true) {
+			return true
+		}
+		// Ordinary attacks still work at zero MP. Keep HP, defeats and a full bag as independent reasons to retreat.
+		critical := e.char.HP >= 0 && e.char.HP*10 < hp*3
+		if !critical {
+			r.criticalSince = time.Time{}
+		} else if r.criticalSince.IsZero() {
+			r.criticalSince = now
+		}
+		canUnload := residentFullBag(e) && !residentHasFreight(e) && (!w.aiActors.adaptiveTraining ||
+			w.residentOverflowSlot(e, false) >= 0 || w.residentMeatOffer(e, r.circuit.marketFloor, false).shop != nil ||
+			w.residentGearOffer(e, r.circuit.gearShopFloor, false).shop != nil ||
+			w.residentGearOffer(e, r.circuit.accessoryShopFloor, false).shop != nil)
+		withoutRecovery := false
+		if w.aiActors.adaptiveTraining && hurt {
+			cost, clinic := w.residentHPTreatmentCost(e)
+			withoutRecovery = clinic && e.char.Gold >= cost || critical && residentDungeonAt(e.floor) != nil
+		}
+		if !r.returning {
+			reason := ""
+			switch {
+			case r.defeats >= 2:
+				reason = "连续战败，回村休整"
+			case withoutRecovery:
+				reason = "耐久不足一半且野外无法继续补血，回村治疗"
+			case !r.criticalSince.IsZero() && now.Sub(r.criticalSince) >= 2*time.Minute:
+				reason = "耐久连续两分钟低于三成，回村治疗"
+			case canUnload:
+				reason = "背包已满，有货可出售，回村卸货"
+			}
+			if reason != "" {
+				r.returning = true
+				w.recordAIProfile(e.aiActor, "补给", reason)
+			}
+		}
+		if r.trainingSteps > 0 && !w.aiActors.adaptiveTraining {
+			if r.lastProgress.IsZero() {
+				r.lastProgress = now
+			} else if now.Sub(r.lastProgress) >= 20*time.Minute {
+				r.review = "在练级区很久没有经验进展"
+				r.lastProgress = now
+				r.returning = true
+			}
+		}
+	}
+	if w.aiActors.adaptiveTraining && (w.packResidentQuestEquipment(e) || w.useResidentBlessing(e) || w.equipResidentLoot(e)) {
+		return true
+	}
+	if w.aiActors.adaptiveTraining && w.residentNeedsTrainingPetClinic(e) {
+		w.rememberResidentFordeFailure(e)
+		r.returning, r.clinicVisited = true, false
+		w.recordAIProfile(e.aiActor, "补给", "回医院免费治疗主力战宠，再恢复练级")
+		w.saveAIActor(e)
+	}
+
+	if w.aiActors.adaptiveTraining && w.stepResidentPetCare(e) {
+		return true
+	}
+	if w.aiActors.adaptiveTraining && recoverHP &&
+		(e.floor == r.circuit.villageFloor || e.floor == r.circuit.homeFloor) {
+		if cost, found := w.residentHPTreatmentCost(e); found && e.char.Gold >= cost {
+			r.returning, r.clinicVisited = true, false
+		}
+	}
+	if residentShopInterior(e) && w.residentClinicBeforeMarket(e) {
+		return false
+	}
+	if (e.floor == r.circuit.marketFloor && w.sellResidentMeat(e)) ||
+		((e.floor == r.circuit.gearShopFloor || e.floor == r.circuit.accessoryShopFloor) && w.sellResidentGear(e)) {
+		return true
+	}
+	if e.floor == r.circuit.petShopFloor && w.sellResidentPet(e) {
+		return true
+	}
+	return w.shopAIActor(e)
+}
+
+func (w *World) residentNeedsClinic(e *entity) bool {
+	hp, mp := w.maxHPMP(e)
+	return (e.char.HP >= 0 && e.char.HP < hp) || e.char.MP < mp || w.petsHurt(e)
+}
+
+func (w *World) residentClinic(e *entity) {
+	for _, n := range w.floors[e.floor] {
+		if n.npc == nil || n.npc.Function != "WindowHealer" || !nearDialogueNPC(e, n) || chebyshev(e, n) > healerRange(n) {
+			continue
+		}
+		if w.residentNeedsClinic(e) {
+			hp, mp := w.maxHPMP(e)
+			oldHP, oldGold := e.char.HP, e.char.Gold
+			healHealth, healEnergy := e.char.HP >= 0 && e.char.HP < hp, e.char.MP < mp
+			if w.aiActors.adaptiveTraining {
+				healEnergy = healEnergy && e.char.MP*5 < mp*2 && w.residentHasHealingSpirit(e) &&
+					w.residentDiscretionaryGold(e) >= 2*healerCost(e, n, false, true)
+			}
+			if (healHealth || healEnergy) && e.char.Gold >= healerCost(e, n, healHealth, healEnergy) {
+				choice := healAll
+				switch {
+				case !healEnergy:
+					choice = healHP
+				case !healHealth:
+					choice = healMP
+				}
+				w.face(e, n)
+				w.healerReply(e, n, choice, BtnYes, "")
+				e.window = nil
+			} else if w.aiActors.adaptiveTraining && e.char.HP >= 0 && e.char.HP < hp &&
+				e.char.Gold >= healerCost(e, n, true, false) {
+				w.face(e, n)
+				w.healerReply(e, n, healHP, BtnYes, "")
+				e.window = nil
+			}
+			if w.aiActors.adaptiveTraining && w.petsHurt(e) {
+				w.face(e, n)
+				w.healerReply(e, n, healStart, 0, "6")
+				e.window = nil
+				w.recordAIProfile(e.aiActor, "补给", "在医院使用免费宠物回复")
+				w.saveAIActor(e)
+			}
+			if oldHP >= 0 && oldHP < hp && (e.char.HP < 0 || e.char.HP > oldHP) {
+				if credit := &e.aiActor.resident.credit; oldGold > e.char.Gold && credit.Principal > 0 && !credit.Relay && credit.Purpose == "" {
+					credit.Used = true
+				}
+				w.recordAIProfile(e.aiActor, "治疗", fmt.Sprintf("在%s治疗耐久，实付 %d 石币", n.name, oldGold-e.char.Gold))
+				w.saveAIActor(e)
+			}
+		}
+		return
+	}
+}
+
+func residentFullBag(e *entity) bool {
+	for i := data.EquipSlots; i < data.ItemSlots; i++ {
+		if e.inv[i] == nil {
+			return false
+		}
+	}
+	return true
+}
+
+func (goal aiWaypoint) reached(x, y int) bool {
+	dx, dy := abs(goal.x-x), abs(goal.y-y)
+	distance := max(dx, dy)
+	return distance <= goal.radius && (!goal.counter || distance <= 1 || dx == 0 || dy == 0 || dx == dy)
+}
+
+func (w *World) residentTrain(e *entity, anchor aiWaypoint) {
+	if w.game.Battle == nil {
+		return
+	}
+	trial := &e.aiActor.resident.training
+	area := -1
+	if !trial.start.IsZero() {
+		area = trial.area
+	}
+	w.walkResidentPracticeArea(e, anchor, area)
+}
+
+func (w *World) walkResidentPracticeArea(e *entity, anchor aiWaypoint, area int) {
+	if w.walkResidentEncounterArea(e, anchor, area) {
+		return
+	}
+	// A shore or fence can split an encounter rectangle. The monsters on
+	// the resident's side are the same, so use the reachable part.
+	if here := w.game.Battle.AreaAt(e.floor, e.x, e.y); here != nil && here.Index == area &&
+		len(w.aiResidentPath(e, anchor)) == 0 &&
+		w.walkResidentEncounterArea(e, aiWaypoint{x: e.x, y: e.y}, area) {
+		return
+	}
+	w.walkAIResident(e, anchor)
+}
+
+func (w *World) walkResidentEncounterArea(e *entity, anchor aiWaypoint, area int) bool {
+	start := w.rnd.IntN(len(MOVE))
+	for i := range MOVE {
+		dir := (start + i) % len(MOVE)
+		x, y := e.x+MOVE[dir][0], e.y+MOVE[dir][1]
+		a := w.game.Battle.AreaAt(e.floor, x, y)
+		if max(abs(x-anchor.x), abs(y-anchor.y)) <= 5 && a != nil && a.ProbMax > 0 &&
+			(area < 0 || a.Index == area) && w.residentWalkable(e, x, y) {
+			w.movePlayer(e, e.x, e.y, dir)
+			return true
+		}
+	}
+	return false
+}
+
+func residentShopInterior(e *entity) bool {
+	circuit := e.aiActor.resident.circuit
+	return e.floor == circuit.marketFloor || e.floor == circuit.petShopFloor || e.floor == circuit.gearShopFloor || e.floor == circuit.accessoryShopFloor
+}
+
+func (w *World) residentWalkable(e *entity, x, y int) bool {
+	if !w.aiActors.adaptiveTraining && !residentShopInterior(e) {
+		return w.aiWalkable(e.floor, x, y)
+	}
+	floor := w.game.Floors[e.floor]
+	if floor == nil || !w.game.Tiles.Walkable(floor, x, y) {
+		return false
+	}
+	if _, warp := w.game.WarpAt(e.floor, x, y); warp {
+		return false
+	}
+	for _, other := range w.floors[e.floor] {
+		if other.x == x && other.y == y && other.kind != "item" && other.kind != "gold" && !other.hidden() && !other.isAIActorPet() &&
+			(other.aiActor == nil || other.aiActor.resident == nil) {
+			return false
+		}
+	}
+	return true
+}
+
+func (w *World) walkAIResident(e *entity, goal aiWaypoint) {
+	r := e.aiActor.resident
+	// Public shop doors can place arrivals on the very tile that returns them.
+	// Walking off and back on lets the normal movement code activate it.
+	if goal.exitFloor != 0 && goal.reached(e.x, e.y) {
+		if warp, ok := w.game.WarpAt(e.floor, e.x, e.y); ok && warp.ToFloor == goal.exitFloor && warp.Free == "" {
+			for dir, move := range MOVE {
+				if w.residentWalkable(e, e.x+move[0], e.y+move[1]) {
+					r.path = nil
+					w.movePlayer(e, e.x, e.y, dir)
+					return
+				}
+			}
+		}
+	}
+	if goal != r.destination || e.floor != r.pathFloor || e.x != r.pathX || e.y != r.pathY {
+		r.destination, r.path = goal, nil
+		r.blockedWalk = 0
+	}
+	if len(r.path) == 0 {
+		r.path = w.aiResidentPath(e, goal)
+	}
+	if len(r.path) == 0 {
+		e.aiActor.nextStep = w.now().Add(5 * time.Second)
+		if w.game.FishingMarket != nil && data.IsFishingArea(e.floor) && r.script == nil && !goal.reached(e.x, e.y) {
+			r.pathFloor, r.pathX, r.pathY = e.floor, e.x, e.y
+			r.blockedWalk++
+			if r.blockedWalk >= 4 {
+				r.blockedWalk = 0
+				w.resetResidentAtRecordPoint(e, "连续找不到通路，已按原生规则返回记录点")
+			}
+		}
+		return
+	}
+	r.blockedWalk = 0
+	if !r.returning && (e.floor == r.circuit.villageFloor || e.floor == fishingOutskirts) {
+		w.considerResidentPass(e)
+	}
+	dir := r.path[0]
+	x, y := e.x+MOVE[dir][0], e.y+MOVE[dir][1]
+	wp, warp := w.game.WarpAt(e.floor, x, y)
+	if (!warp && !w.residentWalkable(e, x, y)) || (warp && (!goal.reached(x, y) || wp.ToFloor != goal.exitFloor || wp.Free != "")) {
+		r.path = nil
+		return
+	}
+	floor := e.floor
+	w.movePlayer(e, e.x, e.y, dir)
+	r.path = r.path[1:]
+	r.pathFloor, r.pathX, r.pathY = floor, x, y
+	if e.floor != floor {
+		w.saveAIActor(e)
+	}
+}
+
+func (w *World) resetResidentAtRecordPoint(e *entity, reason string) {
+	h := w.elderPos(e)
+	f := w.game.Floors[h.Floor]
+	if f == nil || e.floor == h.Floor && e.x == h.X && e.y == h.Y ||
+		!w.game.Tiles.Walkable(f, h.X, h.Y) || !w.returnHome(e) {
+		return
+	}
+	r := e.aiActor.resident
+	r.path, r.destination, r.blockedWalk = nil, aiWaypoint{}, 0
+	w.recordAIProfile(e.aiActor, "路线恢复", reason)
+	w.saveAIActor(e)
+}
+
+// Plan through ordinary walkable tiles and allow only the expected public exit at the destination.
+func (w *World) aiResidentPath(e *entity, goal aiWaypoint) []int {
+	return w.searchAIResidentPath(e, e.x, e.y, goal, 0)
+}
+
+func (w *World) searchAIResidentPath(e *entity, startX, startY int, goal aiWaypoint, maxSteps int) []int {
+	f := w.game.Floors[e.floor]
+	if f == nil || !f.In(startX, startY) {
+		return nil
+	}
+	search := &w.aiActors.routeSearch
+	search.queue = append(search.queue[:0], aiRouteNode{x: startX, y: startY, prev: -1})
+	if len(search.seen) < f.W*f.H {
+		search.seen = make([]uint32, f.W*f.H)
+	}
+	search.generation++
+	if search.generation == 0 {
+		clear(search.seen)
+		search.generation = 1
+	}
+	seen, mark := search.seen, search.generation
+	seen[startY*f.W+startX] = mark
+	if search.terrain == nil {
+		search.terrain = make(map[*data.Floor][]uint8)
+	}
+	terrain := search.terrain[f]
+	if terrain == nil {
+		terrain = make([]uint8, f.W*f.H)
+		search.terrain[f] = terrain
+	}
+	sharedResidentPath := e.aiActor != nil && e.aiActor.resident != nil &&
+		(w.aiActors.adaptiveTraining || residentShopInterior(e))
+	for _, o := range w.floors[e.floor] {
+		if o != e && f.In(o.x, o.y) && o.kind != "item" && o.kind != "gold" && !o.hidden() && !o.isAIActorPet() &&
+			!(sharedResidentPath && o.aiActor != nil && o.aiActor.resident != nil) {
+			seen[o.y*f.W+o.x] = mark
+		}
+	}
+	const maxVisited = 22000
+	// A blocked tile near the shore should never make a short route search the island.
+	local := e.floor == fishingOutskirts && max(abs(startX-goal.x), abs(startY-goal.y)) <= 24
+	xMin, xMax := min(startX, goal.x)-8, max(startX, goal.x)+8
+	yMin, yMax := min(startY, goal.y)-8, max(startY, goal.y)+8
+	for i := 0; i < len(search.queue) && i < maxVisited; i++ {
+		at := search.queue[i]
+		if goal.reached(at.x, at.y) {
+			var path []int
+			for n := at; n.prev >= 0; n = search.queue[n.prev] {
+				path = append(path, n.dir)
+			}
+			for left, right := 0, len(path)-1; left < right; left, right = left+1, right-1 {
+				path[left], path[right] = path[right], path[left]
+			}
+			return path
+		}
+		if maxSteps > 0 && at.depth == maxSteps {
+			continue
+		}
+		for dir, offset := range MOVE {
+			x, y := at.x+offset[0], at.y+offset[1]
+			if !f.In(x, y) || (local && (x < xMin || x > xMax || y < yMin || y > yMax)) {
+				continue
+			}
+			point := y*f.W + x
+			if seen[point] == mark {
+				continue
+			}
+			if terrain[point] == residentTileUnknown {
+				terrain[point] = residentTileBlocked
+				if w.game.Tiles.Walkable(f, x, y) {
+					terrain[point] = residentTileOpen
+					if _, warp := w.game.WarpAt(e.floor, x, y); warp {
+						terrain[point] = residentTileWarp
+					}
+				}
+			}
+			wantsExit := goal.exitFloor != 0 && goal.reached(x, y)
+			switch terrain[point] {
+			case residentTileOpen:
+				if wantsExit {
+					continue
+				}
+			case residentTileWarp:
+				if !wantsExit {
+					continue
+				}
+				wp, _ := w.game.WarpAt(e.floor, x, y)
+				if wp.Free != "" || wp.ToFloor != goal.exitFloor {
+					continue
+				}
+			default:
+				continue
+			}
+			seen[point] = mark
+			search.queue = append(search.queue, aiRouteNode{x: x, y: y, prev: i, dir: dir, depth: at.depth + 1})
+		}
+	}
+	return nil
+}

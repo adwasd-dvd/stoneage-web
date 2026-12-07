@@ -226,7 +226,7 @@ func (w *World) startAIDialogue(p, target *entity, question string, modal bool) 
 		return
 	}
 	parent := w.aiContext
-	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 25*time.Second)
 	request := &aiDialogueRequest{cancel: cancel}
 	p.aiPending = request
 	if modal {
@@ -279,8 +279,8 @@ func (w *World) startAIDialogue(p, target *entity, question string, modal bool) 
 		}
 		decision := aiDecision{Reply: reply}
 		if err == nil && trade != "" {
-			decision = aiDecision{}
-			if DecodeAIObject(reply, &decision) != nil {
+			decision, err = decodeAIOffer(reply)
+			if err != nil {
 				err = errors.New("invalid AI trade response")
 			}
 		}
@@ -322,7 +322,11 @@ func (w *World) startAIDialogue(p, target *entity, question string, modal bool) 
 					err = errors.New("empty dialogue")
 				}
 				w.log.Warn("AI 对话失败", "error", err)
-				showFailure("这次没能继续交谈。你可以重试，或回到原来的选项。")
+				if errors.Is(err, context.DeadlineExceeded) {
+					showFailure("这次等得太久了。你可以再问一次。")
+				} else {
+					showFailure("这次没能继续交谈。你可以重试，或回到原来的选项。")
+				}
 				return
 			}
 			var offer *aiOffer
@@ -332,7 +336,13 @@ func (w *World) startAIDialogue(p, target *entity, question string, modal bool) 
 					offer, confirmation = w.quoteAIOffer(p, n, decision)
 				}
 				if offer != nil {
+					if decision.Action == "giftAid" {
+						words := []rune(reply)
+						confirmation = string(words[:min(len(words), MaxChatRunes/2)]) + "\n\n" + confirmation
+					}
 					reply = confirmation
+				} else if onTrail && decision.Action == "giftAid" {
+					reply = trailAidUnavailable(p)
 				} else {
 					reply = "现在无法按这个条件成交。你可以继续商量。"
 				}

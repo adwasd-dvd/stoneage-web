@@ -176,7 +176,7 @@ func (w *World) chooseTrailOption(p, guard *entity, choice string) {
 		chatChoice = "4"
 	}
 	if choice == chatChoice && w.aiProfile(guard) != nil && !w.now().Before(p.muteUntil) {
-		w.sendWindow(p, guard, "wideinput", BtnOK|BtnCancel, aiPromptSeq, trailName+"\n想怎么走这条路线？")
+		w.sendWindow(p, guard, "wideinput", BtnOK|BtnCancel, aiPromptSeq, trailName+"\n有什么我能帮上忙的？")
 		return
 	}
 	if p.party != nil && !(choice == "1" && p.char.TrailPermit == trailActive && trailCanFight(p)) {
@@ -259,6 +259,51 @@ func (w *World) trailFacts(p *entity) string {
 	case trailComplete:
 		return "玩家已经完成巡路试行，可以通过原有选项再次进入村里，无需付款。"
 	default:
-		return fmt.Sprintf("玩家还未接受巡路试行；请引导他们从原生菜单登记。登记时会获得一件%s。", w.game.Items[w.aiTrail.policy.ItemID].Name)
+		return fmt.Sprintf("玩家还未登记巡路试行。要参加巡路或商量通行时，才提醒从原生菜单登记；登记会另发一件%s。申请免费新人补给和巡路委托独立。", w.game.Items[w.aiTrail.policy.ItemID].Name)
 	}
+}
+
+func (w *World) trailAidItem(p, n *entity, id int) *data.ItemDef {
+	if !w.isAITrailGuard(n) || p.char.AITrailAidClaimed || p.char.Level > 5 || p.char.Trans != 0 {
+		return nil
+	}
+	switch id {
+	case trailHealingSupply, trailEnergySupply:
+		return w.game.Items[id]
+	default:
+		return nil
+	}
+}
+
+func trailAidUnavailable(p *entity) string {
+	switch {
+	case p.char.AITrailAidClaimed:
+		return "我已经给过你一份免费新人补给。这份补给每个角色只能领一次。"
+	case p.char.Level > 5 || p.char.Trans != 0:
+		return "这份免费补给留给 5 级以内、还没转生的新人。我可以继续帮你指路。"
+	default:
+		return "我手头能送的是耐久力回复药或气力回复药。你需要哪一种？"
+	}
+}
+
+func (w *World) trailAidContext(p, n *entity) string {
+	c := p.char
+	maxHP, maxMP := w.maxHPMP(p)
+	hp := c.HP
+	if hp < 0 || hp > maxHP {
+		hp = maxHP
+	}
+	var facts strings.Builder
+	fmt.Fprintf(&facts, "\n玩家游戏状态：等级 %d，体力 %d，腕力 %d，耐力 %d，速度 %d，运气 %d（1 到 5，0 为未知），耐久 %d/%d，气力 %d/%d，石币 %d，地水火风属性 %d/%d/%d/%d。\n",
+		c.Level, c.Vital, c.Str, c.Tgh, c.Dex, c.Luck, hp, maxHP, min(c.MP, maxMP), maxMP, c.Gold, c.Earth, c.Water, c.Fire, c.Wind)
+	if c.AITrailAidClaimed || c.Level > 5 || c.Trans != 0 {
+		facts.WriteString(trailAidUnavailable(p) + " 告诉玩家原因，并继续提供建议。\n")
+		return facts.String()
+	}
+	for _, id := range []int{trailHealingSupply, trailEnergySupply} {
+		if item := w.trailAidItem(p, n, id); item != nil {
+			fmt.Fprintf(&facts, "可免费送一件%s（giftAid 的 itemId=%d，玩家现有 %d 件）。\n", item.Name, id, w.countItem(p, id))
+		}
+	}
+	return facts.String()
 }

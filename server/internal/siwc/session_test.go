@@ -115,6 +115,7 @@ func TestChatGPTPlanModelCatalog(t *testing.T) {
 		{`{"models":[{"slug":"gpt-z","visibility":"list"},{"slug":"hidden","visibility":"hide"},{"slug":"gpt-a","visibility":"list"},{"slug":"gpt-z","visibility":"list"}]}`, []string{"gpt-z", "gpt-a"}},
 		{`{"data":[{"id":"raw-z"},{"id":"raw-a"}]}`, []string{"raw-a", "raw-z"}},
 		{`{"models":[{"slug":"hidden","visibility":"hide"}],"data":[{"id":"raw-a"}]}`, nil},
+		{`{"models":[{"slug":"gpt-large-catalog","visibility":"list","instructions":"` + strings.Repeat("x", 600*1024) + `"}]}`, []string{"gpt-large-catalog"}},
 	} {
 		s.client.Transport = transportFunc(func(r *http.Request) (*http.Response, error) {
 			if r.URL.String() != resource+"/models" || r.Header.Get("Authorization") != "Bearer plan-access" {
