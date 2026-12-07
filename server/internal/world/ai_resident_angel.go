@@ -12,7 +12,7 @@ func isAngelResident(e *entity) bool {
 	return e.aiActor != nil && e.aiActor.resident != nil
 }
 
-func (w *World) resumeResidentAngelHandoff(e *entity) {
+func (w *World) resumeResidentAngelMission(e *entity) {
 	if !isAngelResident(e) || len(w.game.AngelMissions) == 0 {
 		return
 	}
@@ -23,6 +23,9 @@ func (w *World) resumeResidentAngelHandoff(e *entity) {
 		w.log.Warn("读取居民精灵召唤任务失败", "err", err)
 		return
 	}
+	e.aiActor.angelJourney = m.State == store.AngelMissionHeroComplete ||
+		m.State == store.AngelMissionActive && m.Mission == earthAngelMission && m.Hero() == e.angelMissionActor() &&
+			residentHeroTokenSlot(e, m.ID) >= 0
 	if m.Angel() == e.angelMissionActor() {
 		e.aiActor.angelHandoff = m.State == store.AngelMissionOffered ||
 			m.State == store.AngelMissionActive && residentHeroTokenSlot(e, m.ID) >= 0
@@ -141,6 +144,7 @@ func (w *World) handOffResidentAngelToken(angel, hero *entity, m store.AngelMiss
 	}
 	w.recordAIProfile(angel.aiActor, "精灵召唤", "把勇者信物交给了"+hero.name+"。")
 	w.recordAIProfile(hero.aiActor, "精灵召唤", "从"+angel.name+"收到专属勇者信物。")
+	hero.aiActor.angelJourney = m.Mission == earthAngelMission
 	w.itemsChanged(angel)
 	w.itemsChanged(hero)
 	return true

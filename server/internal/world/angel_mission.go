@@ -518,6 +518,12 @@ func (w *World) exAngelExchange(p, n *entity, b string) (handled, ok bool) {
 		return true, false
 	}
 	p.inv, p.char.Items = next.inv, next.inv.String()
+	if completes && isAngelResident(p) {
+		p.aiActor.angelJourney = true
+		if angel := w.players[int(m.AngelID)]; angel != nil && isAngelResident(angel) && angel.angelMissionActor() == m.Angel() {
+			angel.aiActor.angelJourney = true
+		}
+	}
 	w.sendInventory(p)
 	return true, true
 }

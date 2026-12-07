@@ -1,0 +1,354 @@
+package world
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"maps"
+	"math/rand/v2"
+	"os"
+	"slices"
+	"testing"
+	"time"
+
+	"sa/server/internal/data"
+	"sa/server/internal/store"
+)
+
+func TestResidentAngelMissionEarthKitchenAndWarriorDialogue(t *testing.T) {
+	w, db := residentEarthTestWorld(t)
+	w.Do(func() {
+		clock := w.now
+		now := w.started
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		if err := w.LoadAIActors(t.Context(), 1, 2); err != nil {
+			t.Error(err)
+			return
+		}
+		p, q := w.aiActors.profiles[aiCompanionProfiles], w.aiActors.profiles[aiCompanionProfiles+1]
+		p.char.Level, p.char.EndEvents = 30, "4"
+		q.char.Level, q.char.EndEvents = 100, "4,81,102"
+		a := w.placeAIActor(p, earthWarriors, 31, 29)
+		h := w.placeAIActor(q, earthWarriors, 31, 28)
+		m, err := w.offerAngelMission(a, h, earthAngelMission)
+		if err != nil || !w.stepResidentAngelHandoff(a) {
+			t.Errorf("residents could not start the original mission: %+v, %v", m, err)
+			return
+		}
+		now = now.Add(2 * time.Second)
+		if !w.stepResidentAngelHandoff(a) || !w.passCheck(h, "HERO_I_NOW=1") {
+			t.Error("hero did not receive the bound token")
+			return
+		}
+		visitedKitchen := false
+		for range 220 {
+			now = now.Add(2 * time.Second)
+			w.stepResidentAngelJourney(h)
+			visitedKitchen = visitedKitchen || h.floor == earthKitchen
+			if h.eventDone(earthReport) && h.eventNow(earthMeal) {
+				break
+			}
+		}
+		if !visitedKitchen || !h.eventDone(earthReport) || !h.eventNow(earthMeal) {
+			t.Errorf("resident did not walk the original entry and follow Kuga and Carf: floor=%d pos=%d,%d goal=%s now=%s done=%s",
+				h.floor, h.x, h.y, q.goal, h.char.NowEvents, h.char.EndEvents)
+			return
+		}
+		if !w.Flush(time.Second) {
+			t.Error("resident quest state failed to flush")
+			return
+		}
+		if m, err := db.FindAngelMission(t.Context(), h.angelMissionActor()); err != nil || m.State != store.AngelMissionActive {
+			t.Errorf("preparatory dialogue must keep the assignment active: %+v, %v", m, err)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("isolated earth quest replay logged a panic")
+	}
+}
+
+func residentEarthTestWorld(t *testing.T) (*World, store.Store) {
+	t.Helper()
+	pack := os.Getenv("STONEAGE_MISSION_PACK")
+	if pack == "" {
+		t.Skip("set the reference mission pack and original game data")
+	}
+	_, db, base := setup(t)
+	game := *base
+	game.NPCs = maps.Clone(base.NPCs)
+	game.NPCs[angelRewardFloor] = append([]data.NPC(nil), game.NPCs[angelRewardFloor]...)
+	if err := game.ApplyAngelMissionData(pack); err != nil {
+		t.Fatal(err)
+	}
+	w := New(&game, db, slog.New(slog.NewTextHandler(io.Discard, nil)), 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	go w.Run(ctx)
+	t.Cleanup(cancel)
+	return w, db
+}
+
+func TestResidentAngelMissionBuysAndCooksNativeDish(t *testing.T) {
+	w, _ := residentEarthTestWorld(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		profile := w.aiActors.profiles[aiCompanionProfiles]
+		profile.char.Gold = 100000
+		e := w.placeAIActor(profile, 1003, 17, 13)
+		slot := e.pets.Battle
+		if slot < 0 {
+			t.Error("resident fixture has no starter pet")
+			return
+		}
+		pet := e.pets.Pets[slot]
+		if pet.Slot < 2 {
+			t.Error("resident fixture must have room to learn cooking")
+			return
+		}
+		startGold := e.char.Gold
+		if !w.teachResidentEarthCooking(e) || e.char.Gold >= startGold || !slices.Contains(pet.Skills[:], earthCookingSkill) {
+			t.Errorf("resident did not buy the native cooking skill: skills=%v balance=%d", pet.Skills, e.char.Gold)
+			return
+		}
+
+		shopFor := func(item int) *entity {
+			for _, floor := range []int{2009, 5542} {
+				for _, n := range w.floors[floor] {
+					if n.npc == nil || !ordinaryAIShop(n) || n.hidden() {
+						continue
+					}
+					for _, good := range w.npcShopGoods(n) {
+						if good.def.ID == item {
+							return n
+						}
+					}
+				}
+			}
+			return nil
+		}
+		for _, recipe := range earthRecipes {
+			for _, id := range recipe.ingredients {
+				if shopFor(id) == nil {
+					t.Errorf("native markets do not sell recipe ingredient %d", id)
+					return
+				}
+			}
+		}
+
+		for i := range earthRecipes {
+			recipe := &earthRecipes[i]
+			if w.countItem(e, recipe.result) > 0 {
+				continue
+			}
+			if chosen := w.residentEarthRecipe(e); chosen != recipe {
+				t.Errorf("did not select the next missing dish %d", recipe.result)
+				return
+			}
+			for range 128 {
+				for _, id := range recipe.ingredients {
+					if w.countItem(e, id) != 0 {
+						continue
+					}
+					shop := shopFor(id)
+					// Start this substep at the market counter to isolate the
+					// shopper and recipe from inter-island transport.
+					w.placeOnFloor(e, shop.floor, shop.x+1, shop.y, e.dir)
+					before := e.char.Gold
+					if !w.prepareResidentEarthDish(e, recipe) || w.countItem(e, id) != 1 || e.char.Gold >= before {
+						t.Errorf("resident did not pay for recipe ingredient %d at native market %d", id, shop.floor)
+						return
+					}
+				}
+				e.lastMerge = 0
+				if !w.prepareResidentEarthDish(e, recipe) {
+					t.Error("prepared pet did not attempt the original recipe")
+					return
+				}
+				if w.countItem(e, recipe.result) == 1 {
+					break
+				}
+				for slot, item := range e.inv[data.EquipSlots:] {
+					if item != nil && item.Merged && !isEarthQuestDish(item.ID) {
+						e.inv[data.EquipSlots+slot] = nil
+					}
+				}
+			}
+			if w.countItem(e, recipe.result) != 1 {
+				t.Errorf("native kitchen did not produce recipe %d in 128 attempts", recipe.result)
+				return
+			}
+		}
+		if recipe := w.residentEarthRecipe(e); recipe != nil {
+			t.Errorf("offered more cooking after preparing all five dishes: %+v", recipe)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("isolated resident cooking replay logged a panic")
+	}
+}
+
+func TestResidentAngelMissionEarthNativeGateBossAndRewards(t *testing.T) {
+	w, db := residentEarthTestWorld(t)
+	gate := findNPC(t, w, "WarpMan", "file:add80/sa75/angel/earth_10_6.arg")
+	carf := findNPC(t, w, "ExChangeMan", "file:add80/eden2/fight/fight-carf")
+	reward := findNPC(t, w, "ExChangeMan", "file:sa75/angel/angelitem")
+	king := transNPC(t, w)
+	elderTemplate := petEnemy(t, w.game, 2)
+	w.Do(func() {
+		now, clock := w.started, w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		w.Rules.EncounterRate = 0
+		w.rnd = rand.New(rand.NewPCG(31, 17))
+		if err := w.LoadAIActors(t.Context(), 1, 2); err != nil {
+			t.Error(err)
+			return
+		}
+		p, q := w.aiActors.profiles[aiCompanionProfiles], w.aiActors.profiles[aiCompanionProfiles+1]
+		p.char.Level, p.char.EndEvents = 30, "4"
+		q.char.Level, q.char.EndEvents = 100, "4,81,102"
+		a := w.placeAIActor(p, gate.floor, gate.x+1, gate.y)
+		h := w.placeAIActor(q, gate.floor, gate.x+1, gate.y+1)
+		m, err := w.offerAngelMission(a, h, earthAngelMission)
+		if err != nil || !w.stepResidentAngelHandoff(a) {
+			t.Errorf("could not accept original assignment: %+v, %v", m, err)
+			return
+		}
+		now = now.Add(2 * time.Second)
+		if !w.stepResidentAngelHandoff(a) {
+			t.Error("could not hand off the native token")
+			return
+		}
+		// Start at the original island stage with the earlier dialogues
+		// and shell accounted for by the fixture. The fangs are earned below.
+		h.setEventDone(earthReport)
+		h.setEventDone(earthMeal)
+		h.setEventNow(earthHunt)
+		w.addItem(h.inv, w.newItem(w.game.Items[earthAccessShell]))
+		w.itemsChanged(h)
+		w.Rules.EncounterRate = 3
+		// The original fixture also raises survivability to account for
+		// surprise attacks before simulated victory.
+		h.char.Vital, h.char.Tgh, h.char.HP = 10000, 10000, -1
+		encounters := 0
+		for range 12000 {
+			if w.countItem(h, earthFang) >= 5 {
+				break
+			}
+			now = now.Add(2 * time.Second)
+			w.stepResidentAngelJourney(h)
+			if h.fight == nil {
+				continue
+			}
+			room := h.fight.room
+			if room.npc != nil {
+				t.Error("fang farming called an NPC fight instead of the original encounter table")
+				return
+			}
+			encounters++
+			for _, f := range room.b.F {
+				if f != nil && !f.Player {
+					f.HP = 0
+				}
+			}
+			w.resolveTurn(room)
+			for slot, item := range h.inv[data.EquipSlots:] {
+				if item != nil && item.ID != earthFang && item.ID != earthAccessShell && item.ID != heroTokenID {
+					h.inv[data.EquipSlots+slot] = nil
+				}
+			}
+		}
+		teeth := w.countItem(h, earthFang)
+		if teeth < 5 || encounters == 0 {
+			t.Errorf("walking did not collect five native fangs: encounters=%d teeth=%d floor=%d x=%d y=%d",
+				encounters, teeth, h.floor, h.x, h.y)
+			return
+		}
+		w.Rules.EncounterRate = 0
+		// Begin the boss check fully prepared. The isolated fangs check
+		// can accumulate surprise damage over hundreds of encounters.
+		h.char.HP = -1
+		for _, pet := range h.pets.Pets {
+			if pet != nil {
+				pet.HP = w.petMaxHP(pet)
+			}
+		}
+		for range 100 {
+			now = now.Add(2 * time.Second)
+			w.stepResidentAngelJourney(h)
+			if h.fight != nil {
+				break
+			}
+		}
+		if h.floor != earthBossFloor || h.fight == nil || h.fight.room.npc == nil {
+			t.Errorf("resident failed to pass Gust or start the real boss: floor=%d goal=%s", h.floor, q.goal)
+			return
+		}
+
+		// Force the fixture victory exactly as the original human NPC replay
+		// does, then let the actual encounter callback issue its trophy.
+		room := h.fight.room
+		for _, f := range room.b.F {
+			if f != nil && !f.Player {
+				f.HP = 0
+			}
+		}
+		w.resolveTurn(room)
+		if h.fight != nil || h.floor != 159 || w.countItem(h, earthTrophy) != 1 || w.countItem(h, earthFang) >= teeth {
+			t.Errorf("normal boss callback did not settle: floor=%d fang=%d trophy=%d", h.floor, w.countItem(h, earthFang), w.countItem(h, earthTrophy))
+			return
+		}
+
+		// Verify settlement and the reward NPC separately from travel.
+		w.placeOnFloor(h, carf.floor, carf.x+1, carf.y, h.dir)
+		now = now.Add(2 * time.Second)
+		if !w.stepResidentAngelJourney(h) || !h.eventDone(earthHunt) || w.countItem(h, earthTrophy) != 0 {
+			t.Error("Carf did not accept the resident's trophy")
+			return
+		}
+		count, err := db.AngelHeroCompletions(t.Context(), h.angelMissionActor())
+		if err != nil || count != 1 {
+			t.Errorf("Carf did not persist the resident's completion: %d, %v", count, err)
+			return
+		}
+		for _, e := range []*entity{h, a} {
+			w.placeOnFloor(e, reward.floor, reward.x+1, reward.y, e.dir)
+			now = now.Add(2 * time.Second)
+			if !w.stepResidentAngelJourney(e) {
+				t.Errorf("resident %s did not claim the assigned reward", e.name)
+			}
+		}
+		saved, err := db.FindAngelMission(t.Context(), h.angelMissionActor())
+		if err != nil || !saved.HeroClaimed || !saved.AngelClaimed {
+			t.Errorf("both claims should be persisted: %+v, %v", saved, err)
+		}
+
+		h.char.Level, h.char.Trans = 140, 5
+		for _, bank := range [][]int{transNeedEvents, transSixEvents} {
+			for _, flag := range bank {
+				h.setEventDone(flag)
+			}
+		}
+		elder := w.petFromEnemy(elderTemplate)
+		elder.Level, elder.Owner, elder.Trans = 100, h.char.ID, 2
+		w.addPet(h, elder)
+		for range 15 {
+			w.addItem(h.inv, w.newItem(w.game.Items[transShard]))
+		}
+		w.placeOnFloor(h, king.floor, king.x+1, king.y, h.dir)
+		if npc := w.residentRebirthNPC(h); npc != king {
+			t.Error("resident hero completion did not satisfy the native sixth-rebirth check")
+			return
+		}
+		if done, why := w.stepResidentRebirth(h, king); !done || h.char.Trans != 6 || h.char.Level != 1 || w.countItem(h, transShard) != 0 {
+			t.Errorf("native sixth rebirth did not settle after the resident's mission: done=%t reason=%q trans=%d level=%d",
+				done, why, h.char.Trans, h.char.Level)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("isolated resident boss replay logged a panic")
+	}
+}

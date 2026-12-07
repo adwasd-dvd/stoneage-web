@@ -243,7 +243,7 @@ func (w *World) stepAIResident(e *entity) {
 			}
 		}()
 	}
-	if w.prepareAIResident(e) || w.stepResidentAngelHandoff(e) {
+	if w.prepareAIResident(e) || w.stepResidentAngelHandoff(e) || w.stepResidentAngelJourney(e) {
 		return
 	}
 	if w.aiActors.adaptiveTraining && w.stepResidentBrudeRendezvous(e) {

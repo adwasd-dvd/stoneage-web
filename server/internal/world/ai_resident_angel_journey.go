@@ -1,0 +1,452 @@
+package world
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/data"
+	"sa/server/internal/store"
+)
+
+const (
+	earthAngelMission = 1
+	earthReport       = 224
+	earthMeal         = 225
+	earthHunt         = 226
+	earthFang         = 2890
+	earthTrophy       = 2894
+	earthAccessShell  = 2414
+	earthIsland       = 150
+	earthBossFloor    = 158
+	earthKitchen      = 7130
+	earthWarriors     = 7129
+	angelRewardFloor  = 1000
+)
+
+type residentAngelVisit struct {
+	title, action, file, phase string
+	floor, event               int
+}
+
+var (
+	earthKuga = residentAngelVisit{file: "file:add80/eden2/fight/fight-kuga", floor: earthKitchen, action: "exchange"}
+	earthCarf = residentAngelVisit{file: "file:add80/eden2/fight/fight-carf", floor: earthWarriors, action: "exchange"}
+)
+
+func (w *World) stepResidentAngelJourney(e *entity) bool {
+	p := e.aiActor
+	now := w.now()
+	if !p.angelJourney || now.Before(p.nextAngelHandoff) || p.resident.returning ||
+		p.resident.script != nil || e.busy() || e.party != nil || e.window != nil || residentHasFreight(e) {
+		return false
+	}
+	p.nextAngelHandoff = now.Add(2 * time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	m, err := w.db.FindAngelMission(ctx, e.angelMissionActor())
+	if err != nil {
+		w.log.Warn("读取居民勇者任务失败", "err", err)
+		return false
+	}
+	switch {
+	case m.State == store.AngelMissionHeroComplete:
+		claimed := m.HeroClaimed
+		if m.Angel() == e.angelMissionActor() {
+			claimed = m.AngelClaimed
+		}
+		if claimed {
+			p.angelJourney = false
+			return false
+		}
+		if w.visitResidentAngelNPC(e, residentAngelVisit{
+			title: "回渔村领取精灵召唤奖励", action: "reward", floor: angelRewardFloor, file: "file:sa75/angel/angelitem",
+		}) {
+			return true
+		}
+	case m.State == store.AngelMissionActive && m.Mission == earthAngelMission &&
+		m.Hero() == e.angelMissionActor() && residentHeroTokenSlot(e, m.ID) >= 0:
+		if w.stepResidentEarthMission(e) {
+			return true
+		}
+	default:
+		p.angelJourney = false
+		return false
+	}
+	// When the route, funds or supplies are unavailable, let regular behavior
+	// proceed until the next attempt rather than pinning the resident in place.
+	p.nextAngelHandoff = now.Add(20 * time.Second)
+	return false
+}
+
+func (w *World) stepResidentEarthMission(e *entity) bool {
+	visit := func(target residentAngelVisit, title, phase string, event int) bool {
+		target.title, target.phase, target.event = title, phase, event
+		return w.visitResidentAngelNPC(e, target)
+	}
+	switch {
+	case !e.eventDone(earthReport):
+		if e.eventNow(earthReport) {
+			return visit(earthCarf, "向卡尔夫转达古瓜的发现", "submit", earthReport)
+		}
+		return visit(earthKuga, "向古瓜打听地城的异状", "accept", earthReport)
+	case !e.eventDone(earthMeal):
+		if !e.eventNow(earthMeal) {
+			return visit(earthKuga, "接古瓜的料理委托", "accept", earthMeal)
+		}
+		if recipe := w.residentEarthRecipe(e); recipe != nil {
+			return w.prepareResidentEarthDish(e, recipe)
+		}
+		return visit(earthKuga, "向古瓜交付五道料理", "submit", earthMeal)
+	case !e.eventNow(earthHunt):
+		return visit(earthCarf, "向卡尔夫询问怪兽栖息地", "accept", earthHunt)
+	case w.countItem(e, earthTrophy) > 0:
+		return visit(earthCarf, "向卡尔夫交付地系头目战利品", "submit", earthHunt)
+	case !w.hasItem(e, earthAccessShell):
+		if !e.eventDone(6) && w.pursueResidentActivity(e, "goaya") {
+			return true
+		}
+		e.aiActor.goal = "精灵召唤 · 需要不可思议的贝壳"
+		return false
+	case w.countItem(e, earthFang) < 5:
+		return w.huntResidentEarthFangs(e)
+	case e.floor != earthBossFloor:
+		return w.visitResidentAngelNPC(e, residentAngelVisit{
+			title: "请古斯特放行", action: "gate", floor: earthIsland, file: "file:add80/sa75/angel/earth_10_6.arg",
+		})
+	default:
+		return w.visitResidentAngelNPC(e, residentAngelVisit{
+			title: "挑战地龙蜥头目", action: "battle", floor: earthBossFloor, file: "file:add80/sa75/angel/earth.arg",
+		})
+	}
+}
+
+func (w *World) visitResidentAngelNPC(e *entity, visit residentAngelVisit) bool {
+	if e.floor != visit.floor {
+		return w.travelResidentEarthMission(e, visit.floor, visit.title)
+	}
+	var n *entity
+	for _, candidate := range w.floors[e.floor] {
+		if candidate.npc != nil && !candidate.hidden() && slices.Contains(candidate.npc.Args, visit.file) {
+			if n == nil || candidate.id < n.id {
+				n = candidate
+			}
+		}
+	}
+	if n == nil {
+		return false
+	}
+	e.aiActor.goal = "精灵召唤 · " + visit.title
+	if chebyshev(e, n) > 1 {
+		return w.walkResidentAngel(e, aiWaypoint{x: n.x, y: n.y, radius: 1})
+	}
+	if visit.action == "battle" {
+		hp, _ := w.maxHPMP(e)
+		if decisionHP(e.char.HP, hp) < 80 {
+			e.aiActor.resident.returning = true
+			return false
+		}
+		if pet := w.petAt(e, e.pets.Battle); pet == nil || pet.HP*4 < w.petMaxHP(pet)*3 {
+			e.aiActor.resident.returning = true
+			return false
+		}
+	}
+
+	defer func() { e.window = nil }()
+	step := activities.Step{Phase: visit.phase, DialogueEvent: visit.event, Target: activities.Route{Action: visit.action}}
+	tokensBefore := 0
+	if visit.action == "reward" {
+		tokensBefore = w.countItem(e, angelTokenID) + w.countItem(e, heroTokenID)
+	}
+	w.talkNPC(e, n)
+	for range 12 {
+		win := e.window
+		if win == nil || win.npc != n.id {
+			break
+		}
+		button := activityReply(step, visit.event, win)
+		if visit.action == "reward" || visit.action == "gate" && win.seq == seqNewWarpMan && win.cost < 0 {
+			button = win.buttons & BtnYes
+		}
+		if button == 0 {
+			break
+		}
+		w.npcWindowReply(e.id, n.id, win.seq, button, "")
+		if visit.action != "exchange" {
+			break
+		}
+	}
+	advanced := visit.event > 0 && (visit.phase == "accept" && e.eventNow(visit.event) || visit.phase == "submit" && e.eventDone(visit.event))
+	claimed := visit.action == "reward" && w.countItem(e, angelTokenID)+w.countItem(e, heroTokenID) < tokensBefore
+	if advanced || claimed {
+		w.recordAIProfile(e.aiActor, "精灵召唤", visit.title)
+		w.saveAIActor(e)
+	}
+	return e.fight != nil || e.floor != visit.floor || advanced || claimed
+}
+
+func (w *World) walkResidentAngel(e *entity, goal aiWaypoint) bool {
+	x, y, floor := e.x, e.y, e.floor
+	w.walkAIResident(e, goal)
+	return x != e.x || y != e.y || floor != e.floor
+}
+
+func (w *World) travelResidentEarthMission(e *entity, target int, title string) bool {
+	// These pairs are direct public doors, including the market and skill shops.
+	if goal, ok := w.residentAngelWalkExit(e, target); ok {
+		e.aiActor.goal = "精灵召唤 · " + title
+		return w.walkResidentAngel(e, goal)
+	}
+	inEden := target == earthKitchen || target == earthWarriors || target == earthIsland || target == earthBossFloor
+	var next int
+	switch e.floor {
+	case earthKitchen:
+		next = earthWarriors
+	case earthWarriors:
+		if target == earthKitchen {
+			return w.enterResidentEarthKitchen(e, title)
+		}
+		next = 7105
+	case 7105:
+		next = 7100
+		if target == earthKitchen || target == earthWarriors {
+			next = earthWarriors
+		}
+	case 7100:
+		next = 708
+		if target == earthKitchen || target == earthWarriors {
+			next = 7105
+		}
+	case 708:
+		switch target {
+		case earthIsland, earthBossFloor:
+			next = earthIsland
+		case earthKitchen, earthWarriors:
+			next = 7100
+		default:
+			next = 707
+		}
+	case 701:
+		if inEden {
+			next = 708
+		}
+	case 707:
+		if inEden {
+			next = 708
+		} else {
+			next = 60002
+		}
+	case 60002:
+		if inEden {
+			next = 707
+		} else {
+			next = 60001
+		}
+	case 60001:
+		if inEden {
+			next = 60002
+		} else {
+			next = 700
+		}
+	case 60003:
+		if inEden {
+			next = 60004
+		} else {
+			next = 700
+		}
+	case 60004:
+		if inEden {
+			next = 701
+		} else {
+			next = 60003
+		}
+	case 700:
+		if inEden {
+			next = 60003
+		} else {
+			next = 7000
+		}
+	case 7000:
+		if inEden {
+			next = 700
+		} else {
+			next = 7002
+		}
+	case 7002:
+		if !inEden {
+			next = 2000
+		}
+	case earthIsland, earthBossFloor, 159:
+		next = 708
+	case 1003, 1006:
+		next = 1000
+	case 2003, 2009:
+		next = 2000
+	case 5542:
+		next = 5540
+	case 2000:
+		if target == 2009 || target == 2003 {
+			next = target
+		}
+	case 5540:
+		if target == 5542 {
+			next = 5542
+		}
+	}
+	if next != 0 {
+		if goal, ok := w.residentAngelWalkExit(e, next); ok {
+			e.aiActor.goal = "精灵召唤 · " + title
+			return w.walkResidentAngel(e, goal)
+		}
+	}
+	destination := target
+	switch target {
+	case earthWarriors, earthKitchen, earthIsland, earthBossFloor:
+		// The gold-flight ticket uses the same field-warp backend as
+		// feathers. It arrives at the Eden town, before the walking route.
+		destination = 7000
+	case 1003:
+		destination = 1000
+	case 2003, 2009:
+		destination = 2000
+	case 5542:
+		destination = 5540
+	}
+	return w.travelResidentAngelFeather(e, destination, title)
+}
+
+// Prefer a reachable native door. Test ties by tile number so replay choices
+// are stable across map iteration order.
+func (w *World) residentAngelWalkExit(e *entity, next int) (aiWaypoint, bool) {
+	r := e.aiActor.resident
+	if goal := r.destination; goal.exitFloor == next && e.floor == r.pathFloor && len(r.path) > 0 {
+		return goal, true
+	}
+	var goals []aiWaypoint
+	for _, warp := range w.game.Warps[e.floor] {
+		if warp.Free == "" && warp.ToFloor == next {
+			goals = append(goals, aiWaypoint{x: warp.X, y: warp.Y, exitFloor: next})
+		}
+	}
+	slices.SortFunc(goals, func(a, b aiWaypoint) int {
+		distance := cmp.Compare(max(abs(e.x-a.x), abs(e.y-a.y)), max(abs(e.x-b.x), abs(e.y-b.y)))
+		if distance != 0 {
+			return distance
+		}
+		if a.x != b.x {
+			return cmp.Compare(a.x, b.x)
+		}
+		return cmp.Compare(a.y, b.y)
+	})
+	for _, goal := range goals {
+		if goal.reached(e.x, e.y) || len(w.aiResidentPath(e, goal)) > 0 {
+			return goal, true
+		}
+	}
+	return aiWaypoint{}, false
+}
+
+func (w *World) enterResidentEarthKitchen(e *entity, title string) bool {
+	// These steps use the original FREEMORE map event. Choose only the two
+	// kitchen entrances, then let normal movement evaluate the conditions.
+	for _, x := range []int{32, 33} {
+		const y = 29
+		warp, ok := w.game.WarpAt(earthWarriors, x, y)
+		if !ok || !strings.HasPrefix(warp.Source, "add80/eden2/fight.create") ||
+			!strings.Contains(warp.Free, "TO:7130,10,3") {
+			continue
+		}
+		e.aiActor.goal = "精灵召唤 · " + title
+		for dir, offset := range MOVE {
+			if e.x+offset[0] == x && e.y+offset[1] == y {
+				w.movePlayer(e, e.x, e.y, dir)
+				return e.floor == earthKitchen
+			}
+		}
+		if e.x != x || e.y != y {
+			return w.walkResidentAngel(e, aiWaypoint{x: x, y: y, radius: 1})
+		}
+	}
+	return false
+}
+
+func (w *World) travelResidentAngelFeather(e *entity, target int, title string) bool {
+	if e.floor == target || w.game.Floors[target] == nil {
+		return false
+	}
+	if target == 7000 {
+		for i, item := range e.inv[data.EquipSlots:] {
+			if item == nil || item.ID != 20148 && item.ID != 20593 {
+				continue
+			}
+			if def := w.itemDef(item); def != nil && def.UseFunc == "ITEM_useWarp" {
+				e.aiActor.goal = "精灵召唤 · " + title
+				w.useWarp(e, data.EquipSlots+i, def)
+				return e.floor == target
+			}
+		}
+	}
+	wanted := fmt.Sprintf("feather:%d", target)
+	if _, item := w.residentScriptNamedItem(e, wanted); item != nil {
+		e.aiActor.goal = "精灵召唤 · " + title
+		return w.residentScriptUseItem(e, []string{wanted}) && e.floor == target
+	}
+	if offer := w.residentFeatherOffer(e, e.floor, wanted, w.residentDiscretionaryGold(e)); offer.shop != nil {
+		return w.buyResidentAngelItem(e, offer.shop, offer.good, title)
+	}
+	record := w.elderPos(e)
+	if record.Floor == target {
+		e.aiActor.goal = "精灵召唤 · " + title
+		return w.returnHome(e)
+	}
+	return false
+}
+
+func (w *World) buyResidentAngelItem(e, shop *entity, good shopGood, title string) bool {
+	e.aiActor.goal = "精灵召唤 · " + title
+	goal := residentCounter(shop)
+	if !goal.reached(e.x, e.y) {
+		return w.walkResidentAngel(e, goal)
+	}
+	w.face(e, shop)
+	if !w.shopBuyUnits(e, shop, good, 1, good.price, true) {
+		return false
+	}
+	w.itemsChanged(e)
+	return true
+}
+
+func (w *World) huntResidentEarthFangs(e *entity) bool {
+	if e.floor != earthIsland {
+		return w.travelResidentEarthMission(e, earthIsland, "前往地系怪兽的岛屿")
+	}
+	if w.game.Battle == nil || w.freeBagSlots(e) == 0 {
+		return false
+	}
+	e.aiActor.goal = "精灵召唤 · 走动遇敌收集地龙蜥的牙"
+	for dir, step := range MOVE {
+		x, y := e.x+step[0], e.y+step[1]
+		if area := w.game.Battle.AreaAt(e.floor, x, y); area != nil && area.Index == 1082 && w.residentWalkable(e, x, y) {
+			w.movePlayer(e, e.x, e.y, dir)
+			return e.x == x && e.y == y
+		}
+	}
+	for _, area := range w.game.Battle.Areas {
+		if area.Floor != earthIsland || area.Index != 1082 {
+			continue
+		}
+		x, y := (area.X1+area.X2)/2, (area.Y1+area.Y2)/2
+		for _, offset := range MOVE {
+			goal := aiWaypoint{x: x + offset[0], y: y + offset[1]}
+			if here := w.game.Battle.AreaAt(e.floor, goal.x, goal.y); here != nil && here.Index == 1082 &&
+				len(w.aiResidentPath(e, goal)) > 0 {
+				return w.walkResidentAngel(e, goal)
+			}
+		}
+	}
+	return false
+}
