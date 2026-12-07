@@ -130,7 +130,24 @@ func loadItemTable(path string) (map[int]*ItemDef, error) {
 		if len(c) < 94 {
 			continue
 		}
+		// Compact rows omit the ten _VERSION_GF fields after neguard.
+		// A batch of compact rows retains ten empty fields and a zero
+		// at the very end. Its useaction is still in column 78.
+		paddedCompact := len(c) == 105 && c[77] == "-1" && c[87] != "-1" &&
+			c[104] == "0" && strings.Join(c[94:104], "") == ""
+		tailOffset := 0
+		if len(c) < 104 || paddedCompact {
+			tailOffset = -10
+		}
 		v := func(col int) int { return num(c[col-1], 0) } // 栏位从 1 起，和 getStringFromIndexWithDelim 一致
+		tailFlag := func(col int) bool {
+			switch strings.ToLower(c[col+tailOffset-1]) {
+			case "1", "true", "on":
+				return true
+			default:
+				return false
+			}
+		}
 		pair := func(col int) [2]int {
 			a, b := v(col), v(col+1)
 			return [2]int{min(a, b), max(a, b)}
@@ -139,28 +156,23 @@ func loadItemTable(path string) (map[int]*ItemDef, error) {
 			ID: v(17), Image: v(18), Cost: v(19), Type: v(20), Field: v(21), Target: v(22), Level: v(23),
 			InitialPile: v(25), CanPile: v(26) == 1, AttachPile: v(61), Durability: v(32), AttackMin: v(36), AttackMax: v(37),
 			Attrib: v(54), AttribValue: v(55), MagicID: num(c[55], -1), MagicMP: v(58), Parry: v(59), HitBonus: v(62),
-			VanishDrop: v(90) == 1, Uses: v(24), DurInit: v(31),
-			DropAtLogout: v(89) == 1, CanPetMail: v(92) == 1,
+			VanishDrop: tailFlag(90), Uses: v(24), DurInit: v(31),
+			DropAtLogout: tailFlag(89), CanPetMail: tailFlag(92),
 			NeedStr: v(27), NeedDex: v(28), NeedTrans: v(29), NeedProfession: v(30)}
 
 		for i := 0; i < 8; i++ { // 攻 防 敏 体 气 运 魅 回避：38..53
 			d.Mods[i] = pair(38 + i*2)
 		}
-		// Compact itemset6 rows omit the ten _VERSION_GF fields after
-		// neguard. Both layouts occur in the shipped item table.
-		resistColumn := 74
-		if len(c) < 104 {
-			resistColumn = 64
-		}
 		for i := range d.Resist {
-			d.Resist[i] = pair(resistColumn + i*2)
+			d.Resist[i] = pair(74 + tailOffset + i*2)
 		}
-		d.Mods[ModCritical] = pair(86)
+		d.Mods[ModCritical] = pair(86 + tailOffset)
 		d.TypeCode, d.InlayCode = c[4], c[5]
-		d.CanMergeFrom, d.CanMergeTo = v(93) == 1, v(94) == 1
-		for i := 0; i < 5 && 95+i*2 < len(c); i++ { // 成分：95..104，名字与数值交替
-			if name := strings.TrimSpace(c[94+i*2]); name != "" {
-				d.Ings = append(d.Ings, Ingredient{name, v(96 + i*2)})
+		d.CanMergeFrom, d.CanMergeTo = tailFlag(93), tailFlag(94)
+		for i := 0; i < 5; i++ {
+			nameColumn := 95 + tailOffset + i*2
+			if name := strings.TrimSpace(c[nameColumn-1]); name != "" {
+				d.Ings = append(d.Ings, Ingredient{name, v(nameColumn + 1)})
 			}
 		}
 		if d.AttackMin == 0 {
