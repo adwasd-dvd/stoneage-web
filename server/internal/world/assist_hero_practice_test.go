@@ -38,6 +38,9 @@ func replayHeroDio(t *testing.T, resident bool, book string) string {
 	w.Do(func() {
 		e = w.players[id]
 		w.Rules.ShareExp = true
+		// Keep random training loot from taking the bag space required for
+		// the later permit exchanges. A zero multiplier uses the native rate.
+		w.Rules.DropRate = 0.000001
 		if book != "" {
 			w.LoadAssistJourneys(1)
 		}
