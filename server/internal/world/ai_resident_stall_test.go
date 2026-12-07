@@ -14,7 +14,7 @@ type residentStallModel chan loreRequest
 
 func (m residentStallModel) Reply(_ context.Context, instructions, input string) (string, error) {
 	m <- loreRequest{instructions, input}
-	return `{"goal":"explore","diagnosis":"入口与落点在两个区域","proposal":{"kind":"issue","change":"记录已核实的村内公共道路绕行条件","acceptance":"穿过原生出口且保留晶石"}}`, nil
+	return `{"goal":"explore","diagnosis":"入口与落点在两个区域","proposal":{"kind":"knowledge","scope":"携带晶石","evidence":"附近已核实出口不可达","change":"记录已核实的村内公共道路绕行条件","acceptance":"穿过原生出口且保留晶石"}}`, nil
 }
 
 func TestResidentStallReviewsRealAttemptsAndStoresProposal(t *testing.T) {
@@ -88,7 +88,7 @@ func TestResidentStallReviewsRealAttemptsAndStoresProposal(t *testing.T) {
 		var diagnosed, proposed bool
 		for _, event := range actor.aiActor.history {
 			diagnosed = diagnosed || event.Kind == "脱困排查"
-			proposed = proposed || event.Kind == "脱困改进建议" && strings.Contains(event.Text, "issue") && strings.Contains(event.Text, "穿过原生出口且保留晶石")
+			proposed = proposed || event.Kind == "脱困改进建议" && strings.Contains(event.Text, "knowledge") && strings.Contains(event.Text, "携带晶石") && strings.Contains(event.Text, "附近已核实出口不可达") && strings.Contains(event.Text, "穿过原生出口且保留晶石")
 		}
 		if !diagnosed || !proposed {
 			t.Fatalf("missing model diagnosis and proposal: %v", actor.aiActor.history)

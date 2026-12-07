@@ -161,12 +161,26 @@ func (w *World) recordResidentStallReview(p *aiActorProfile, reason string, deci
 		w.recordAIProfile(p, "脱困排查", reason+" · "+diagnosis)
 	}
 	if proposal := decision.Proposal; proposal != nil {
-		switch proposal.Kind {
-		case "rule", "script", "issue":
-			change, acceptance := compact(proposal.Change, 160), compact(proposal.Acceptance, 100)
-			if change != "" && acceptance != "" {
+		change, acceptance := compact(proposal.Change, 160), compact(proposal.Acceptance, 100)
+		if change != "" && acceptance != "" {
+			detail := proposal.Kind + " · " + change + " · 验证：" + acceptance
+			switch proposal.Kind {
+			case "knowledge", "skill":
+				scope, evidence := compact(proposal.Scope, 100), compact(proposal.Evidence, 120)
+				if scope == "" || evidence == "" {
+					detail = ""
+				} else {
+					detail += " · 适用：" + scope + " · 依据：" + evidence
+				}
+			case "rule", "script", "issue":
+			default:
+				detail = ""
+			}
+			if detail != "" && !slices.ContainsFunc(p.history, func(event aiActorMilestone) bool {
+				return event.Kind == "脱困改进建议" && strings.HasSuffix(event.Text, " · "+detail)
+			}) {
 				w.aiActors.stallProposals++
-				w.recordAIProfile(p, "脱困改进建议", reason+" · "+proposal.Kind+" · "+change+" · 验证："+acceptance)
+				w.recordAIProfile(p, "脱困改进建议", reason+" · "+detail)
 				diagnosis = change
 			}
 		}
