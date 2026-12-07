@@ -999,7 +999,7 @@ func testDarkCaveBossAssistRoute(t *testing.T, activity string, program *activit
 
 func TestPlayerRebirthChainsDarkCaveActivities(t *testing.T) {
 	w, db, game := setup(t)
-	c := newChar(t, db, "rebirth-cave-chain", 300, 157, 209)
+	c := newChar(t, db, "rebirth-cave-chain", fishingVillage, 54, 92)
 	c.Level, c.Points = 80, 0
 	cl := &fakeClient{}
 	w.Enter(c, cl)
@@ -1007,6 +1007,13 @@ func TestPlayerRebirthChainsDarkCaveActivities(t *testing.T) {
 	var confirmation string
 	exChar(w, id, func(e *entity) {
 		w.Rules.EncounterRate = 0
+		e.setEventDone(4)
+		feather := game.Items[13065]
+		if !playerFeatherFits(e, feather, 5000) {
+			t.Error("missing native Forde feather")
+			return
+		}
+		w.addItem(e.inv, w.newItem(feather))
 		for _, event := range transNeedEvents {
 			e.setEventDone(event)
 		}
@@ -1020,7 +1027,7 @@ func TestPlayerRebirthChainsDarkCaveActivities(t *testing.T) {
 	if t.Failed() {
 		return
 	}
-	w.AssistTaskControl(id, proto.AssistTaskControl{ID: residentRebirthScript.ID, Action: "start", ConfirmRebirth: confirmation})
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: residentRebirthScript.ID, Action: "start", ConfirmRebirth: confirmation, ConfirmTicket: true})
 	clock, now := w.now, w.now()
 	for _, bossFloor := range []int{32010, 32020} {
 		w.Do(func() {
@@ -1035,7 +1042,11 @@ func TestPlayerRebirthChainsDarkCaveActivities(t *testing.T) {
 				w.tickPlayerAssistTasks()
 			}
 			if e.floor != bossFloor || e.fight == nil || e.assistTask == nil || e.assistTask.rebirth == nil {
-				t.Errorf("same rebirth task failed to reach boss %d: floor=%d position=(%d,%d)", bossFloor, e.floor, e.x, e.y)
+				reason := ""
+				if e.assistTask != nil {
+					reason = e.assistTask.detail
+				}
+				t.Errorf("same rebirth task failed to reach boss %d: floor=%d position=(%d,%d): %s", bossFloor, e.floor, e.x, e.y, reason)
 			}
 		})
 		if t.Failed() {

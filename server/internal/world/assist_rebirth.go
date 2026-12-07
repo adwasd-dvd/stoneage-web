@@ -95,6 +95,58 @@ func characterRebirthPets(e *entity) []*Pet {
 	return pets
 }
 
+// The overland training route crosses the same mountain passages used
+// to reach the west side of Giiru. Pick the last exit reachable on this
+// side of the floor, since several floors recur on the route.
+func (w *World) playerRebirthTravel(e *entity) (activities.Step, bool) {
+	step := activities.Step{Task: "前往吉鲁岛西侧"}
+	if e.floor == fishingVillage {
+		step.Target = activities.Route{Floor: e.floor, To: 5000, Action: "feather"}
+		if _, item := w.playerHeldFeather(e, 5000); item == nil {
+			step.Blocked = "请先准备前往福尔德村的精灵羽毛"
+		}
+		return step, true
+	}
+	if e.floor == 5000 {
+		step.Target = activities.Route{Floor: e.floor, At: activities.Point{57, 23}, To: 300, Action: "walk"}
+		return step, true
+	}
+	route := residentNativeRouteByID("giiru-forde-training")
+	if route == nil || !route.IncludesFloor(e.floor) {
+		return step, false
+	}
+	for i := len(route.Steps) - 1; i >= 0; i-- {
+		leg := route.Steps[i]
+		if leg.Floor != e.floor || leg.Action != activities.RouteWarp && leg.Action != activities.RouteGate {
+			continue
+		}
+		goal := nativeRouteWaypoint(leg)
+		var checkpoints []activities.Point
+		if !goal.reached(e.x, e.y) && len(w.aiResidentPath(e, goal)) == 0 {
+			for j := i - 1; j >= 0 && route.Steps[j].Floor == e.floor && route.Steps[j].Action == activities.RouteWalk; j-- {
+				checkpoints = append(checkpoints, route.Steps[j].At)
+			}
+			slices.Reverse(checkpoints)
+			if !slices.ContainsFunc(checkpoints, func(at activities.Point) bool {
+				next := aiWaypoint{x: at[0], y: at[1], radius: 2}
+				return next.reached(e.x, e.y) || len(w.aiResidentPath(e, next)) > 0
+			}) {
+				continue
+			}
+		}
+		action := "walk"
+		if leg.Action == activities.RouteGate {
+			action = "gate"
+			if !e.eventDone(route.RequiredEvent) {
+				step.Blocked = "前往吉鲁岛西侧需要先完成成人礼"
+			}
+		}
+		step.Target = activities.Route{Floor: leg.Floor, At: leg.At, To: leg.To, Action: action, Checkpoints: checkpoints}
+		return step, true
+	}
+	return step, false
+}
+
 // Select the next shared activity from the actual map after a restart,
 // a boss reward, or a manual move.
 func (w *World) playerRebirthApproach(e *entity) (activities.Plan, activities.Step, string) {
@@ -106,15 +158,20 @@ func (w *World) playerRebirthApproach(e *entity) (activities.Plan, activities.St
 		id = "dark-cave-maze"
 	case e.floor >= 32011 && e.floor <= 32020:
 		id = "dark-cave-upper"
-	default:
-		return activities.Plan{}, activities.Step{}, "请先到吉鲁岛西侧的漆黑洞窟入口附近"
 	}
-	plan, _ := playerAssistPlan(playerQuestPrefix + id)
-	step, ok := w.playerActivityStep(e, plan)
-	if !ok {
-		return plan, step, "当前位置无法接上漆黑洞窟路线"
+	if id != "" {
+		plan, _ := playerAssistPlan(playerQuestPrefix + id)
+		if step, ok := w.playerActivityStep(e, plan); ok {
+			return plan, step, step.Blocked
+		}
 	}
-	return plan, step, step.Blocked
+	if step, ok := w.playerRebirthTravel(e); ok {
+		if e.party != nil {
+			step.Blocked = "请单独行动后继续人物转生"
+		}
+		return activities.Plan{ID: "rebirth-travel"}, step, step.Blocked
+	}
+	return activities.Plan{}, activities.Step{}, "当前位置无法接上漆黑洞窟路线，请先到渔村或吉鲁岛西侧"
 }
 
 func (w *World) playerAssistRebirthEntry(e *entity) proto.AssistScript {
@@ -132,6 +189,9 @@ func (w *World) playerAssistRebirthEntry(e *entity) proto.AssistScript {
 	entry := proto.AssistScript{ID: residentRebirthScript.ID, Title: residentRebirthScript.Title, Category: "转生", Native: true, Reason: reason,
 		Purpose: "核对四大洞和本次转生资格，与精灵王完成原生转生，返回出生村",
 		Steps:   []string{"核对四大洞、守护兽和剩余属性点", "通过漆黑洞窟与两场首领战", "走到精灵王身边完成原生转生对话", "回到出生村"}}
+	if e.floor == fishingVillage {
+		entry.Ticket = "前往福尔德村的精灵羽毛（消耗 1 张）"
+	}
 	if reason == "" {
 		var names []string
 		for _, slot := range transPetSlots(e, e.char.Trans) {
@@ -172,6 +232,9 @@ func (w *World) stepPlayerAssistRebirth(e *entity, task *playerAssistTask) {
 			task.hasRoute, task.path = false, nil
 		}
 		w.stepPlayerNativeActivity(e, task, step)
+		if step.Target.Action == "feather" && e.floor == step.Target.To {
+			task.confirmTravelTicket = false
+		}
 		return
 	}
 	npc, reason := w.characterRebirthReadiness(e)
