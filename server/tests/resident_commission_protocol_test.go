@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +17,20 @@ import (
 	"sa/server/internal/proto"
 	"sa/server/internal/store"
 )
+
+func commissionWireEndpoint(t *testing.T) string {
+	t.Helper()
+	addr := os.Getenv("STONEAGE_COMMISSION_TEST_ADDR")
+	if addr == "" {
+		addr = "127.0.0.1:19271"
+	}
+	host, port, err := net.SplitHostPort(addr)
+	n, portErr := strconv.Atoi(port)
+	if err != nil || portErr != nil || host != "127.0.0.1" || n <= 0 || n > 65535 || n == 8801 {
+		t.Fatalf("commission protocol fixture must use an isolated loopback address")
+	}
+	return "ws://" + addr + "/ws"
+}
 
 // This probe creates a player only in the issue-specific local isolation directory.
 func TestCommissionNearbyQuoteWire(t *testing.T) {
@@ -60,7 +76,7 @@ func TestCommissionNearbyQuoteWire(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := dial(t, "ws://127.0.0.1:19271/ws")
+	c := dial(t, commissionWireEndpoint(t))
 	defer c.conn.CloseNow()
 	c.conn.SetReadLimit(1 << 21)
 	c.send(&proto.Login{Account: name, Password: pw})
@@ -164,7 +180,7 @@ func TestCommissionReadyPickupWire(t *testing.T) {
 	if name == "" {
 		t.Fatal("missing resident")
 	}
-	c := dial(t, "ws://127.0.0.1:19271/ws")
+	c := dial(t, commissionWireEndpoint(t))
 	defer c.conn.CloseNow()
 	c.conn.SetReadLimit(1 << 21)
 	c.send(&proto.Login{Account: account, Password: pw})
@@ -254,7 +270,7 @@ func TestCommissionBarterWire(t *testing.T) {
 		t.Fatal(err)
 	}
 	login := func() *client {
-		c := dial(t, "ws://127.0.0.1:19271/ws")
+		c := dial(t, commissionWireEndpoint(t))
 		t.Cleanup(func() { c.conn.CloseNow() })
 		c.conn.SetReadLimit(1 << 21)
 		c.send(&proto.Login{Account: account, Password: pw})
