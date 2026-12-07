@@ -4,12 +4,126 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"sa/server/internal/battle"
 	"sa/server/internal/proto"
 )
+
+func TestHeroRescuePartyCanContinueAfterSoloGate(t *testing.T) {
+	for _, scriptID := range []string{"quest:hero-island-rescue", "quest:hero-water-stone"} {
+		t.Run(scriptID, func(t *testing.T) {
+			w, db, game := setup(t)
+			c := newChar(t, db, "hero-party-leader", 5509, 36, 35)
+			member := newChar(t, db, "hero-party-member", 5509, 36, 35)
+			w.Enter(c, &fakeClient{})
+			w.Enter(member, &fakeClient{})
+			id := int(c.ID)
+			exChar(w, id, func(e *entity) {
+				w.Rules.EncounterRate = 0
+				e.char.Level = 80
+				e.setEventNow(63)
+				w.addItem(e.inv, w.newItem(game.Items[2414]))
+				w.joinPartyMain(w.players[int(member.ID)], e)
+			})
+			w.AssistTaskControl(id, proto.AssistTaskControl{
+				ID: scriptID, Action: "start", ConfirmPet: true, ConfirmItems: []int{2471, 2474},
+			})
+			clock, now := w.now, w.now()
+			advance := func(e *entity, stopFloor int) {
+				defer func() { w.now = clock }()
+				w.now = func() time.Time { return now }
+				for range 750 {
+					if e.floor == stopFloor || e.fight != nil || e.assistTask == nil || e.assistTask.state != "running" {
+						break
+					}
+					now = now.Add(time.Second)
+					w.tickPlayerAssistTasks()
+				}
+			}
+			exChar(w, id, func(e *entity) {
+				advance(e, 5510)
+				if e.floor != 5509 || e.assistTask == nil || e.assistTask.state != "paused" ||
+					!strings.Contains(e.assistTask.detail, "守门人要求先离开队伍") {
+					t.Errorf("expected a solo-gate pause, got floor %d task %+v", e.floor, e.assistTask)
+					return
+				}
+				w.leaveParty(e, false)
+			})
+			if t.Failed() {
+				return
+			}
+			w.AssistTaskControl(id, proto.AssistTaskControl{ID: scriptID, Action: "resume"})
+			exChar(w, id, func(e *entity) {
+				advance(e, 5510)
+				if e.floor != 5510 || e.assistTask == nil || e.assistTask.state != "running" {
+					t.Errorf("the same script did not cross the native gate after disbanding, floor %d task %+v", e.floor, e.assistTask)
+					return
+				}
+				// The follower has already entered through their own solo gate.
+				follower := w.players[int(member.ID)]
+				w.placeOnFloor(follower, e.floor, e.x, e.y, e.dir)
+				w.joinPartyMain(follower, e)
+				advance(e, 5511)
+				if e.fight == nil || follower.fight == nil || e.fight.room != follower.fight.room ||
+					e.fight.room.npc == nil || !slices.Contains(e.fight.room.npc.npc.Args, "file:poru/boss.arg") {
+					t.Errorf("the script did not admit both group members to the native guardian, floor %d task %+v", e.floor, e.assistTask)
+				}
+			})
+		})
+	}
+}
+
+func TestResidentHeroRescueCanLeadOwnPartyPastSoloGate(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 2); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.Rules.EncounterRate = 0
+		leader := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 5509, 36, 35)
+		follower := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles+1], 5509, 36, 35)
+		leader.char.Level = 80
+		leader.setEventNow(63)
+		w.addItem(leader.inv, w.newItem(game.Items[2414]))
+		follower.aiActor.owner = leader
+		leader.aiActor.resident.residentTeamUntil = w.now().Add(15 * time.Minute)
+		w.joinPartyMain(follower, leader)
+
+		if w.startResidentActivityScript(leader, &residentHeroIslandRescueScript, heroIslandRescuePlan) {
+			t.Error("a resident party must still pass the native solo gate separately")
+			return
+		}
+		// Both residents have separately entered the summit and regrouped.
+		w.placeOnFloor(leader, 5510, 52, 17, 0)
+		if w.startResidentActivityScript(follower, &residentHeroIslandRescueScript, heroIslandRescuePlan) {
+			t.Error("a follower must not start a competing script")
+			return
+		}
+		if !w.startResidentActivityScript(leader, &residentHeroIslandRescueScript, heroIslandRescuePlan) {
+			t.Error("the resident leader failed to start the native rescue at the summit")
+			return
+		}
+		now, clock := w.now(), w.now
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		for range 150 {
+			if leader.fight != nil || leader.aiActor.resident.script == nil {
+				break
+			}
+			now = now.Add(time.Second)
+			w.stepResidentScript(leader)
+		}
+		if leader.fight == nil || follower.fight == nil || leader.fight.room != follower.fight.room ||
+			leader.fight.room.npc == nil || !slices.Contains(leader.fight.room.npc.npc.Args, "file:poru/boss.arg") {
+			t.Error("the resident script did not start the native fight with its own party")
+		}
+	})
+}
 
 func TestHeroIslandRescueUsesNativeMountainAndGuard(t *testing.T) {
 	for _, scenario := range []struct {

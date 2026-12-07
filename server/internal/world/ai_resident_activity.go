@@ -12,6 +12,7 @@ import (
 
 const adultRiteHall = 10204
 const adultRiteBagSlots = 15
+const heroIslandRescuePlan = "hero-island-rescue"
 
 var residentHekiseiScript = activities.Script{
 	ID: "native-hekisei-cave", Title: "碧青洞窟", Category: "任务",
@@ -46,7 +47,7 @@ var residentHeroShellScript = activities.Script{
 var residentHeroIslandRescueScript = activities.Script{
 	ID: "native-hero-island-rescue", Title: "英雄岛前传 · 寻找失踪的孙女", Category: "任务",
 	Purpose: "走波拉山原生路线，击败龙王守卫并交付委托",
-	Code:    [][]string{{"activity", "hero-island-rescue"}},
+	Code:    [][]string{{"activity", heroIslandRescuePlan}},
 }
 
 var residentHeroIslandEntryScript = activities.Script{
@@ -97,8 +98,13 @@ var residentActivities = func() []activities.Plan {
 	return plans
 }()
 
+func residentCanRunActivityWithParty(e *entity, id string) bool {
+	return e.party == nil ||
+		id == heroIslandRescuePlan && (e.floor == 5510 || e.floor == 5511) && residentOwnTeam(e)
+}
+
 func (w *World) startResidentActivityScript(e *entity, program *activities.Script, id string) bool {
-	if w.residentActivityCoolingAfterDeath(e, program) {
+	if !residentCanRunActivityWithParty(e, id) || w.residentActivityCoolingAfterDeath(e, program) {
 		return false
 	}
 	for _, plan := range residentActivities {
@@ -171,11 +177,11 @@ func (w *World) leaveResidentAdultRite(e *entity) bool {
 
 func (w *World) pursueResidentActivity(e *entity, id string) bool {
 	r := e.aiActor.resident
-	if r.returning || e.busy() || e.party != nil || w.now().Before(r.nextPetQuest) {
+	if r.returning || e.busy() || w.now().Before(r.nextPetQuest) {
 		return false
 	}
 	for _, p := range residentActivities {
-		if id != "" && p.ID != id {
+		if id != "" && p.ID != id || !residentCanRunActivityWithParty(e, p.ID) {
 			continue
 		}
 		if w.residentActivityCoolingAfterDeath(e, w.aiActors.activityScripts[p.ID]) {
