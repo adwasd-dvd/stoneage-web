@@ -10,7 +10,7 @@ import (
 
 func TestPlayerAssistRebirthUsesNativeRequirementsAndConfirmation(t *testing.T) {
 	w, db, game := setup(t)
-	c := newChar(t, db, "assist-character-rebirth", spiritKingFloor, 31, 28)
+	c := newChar(t, db, "assist-character-rebirth", spiritKingFloor, 29, 57)
 	client := &fakeClient{}
 	w.Enter(c, client)
 	id := int(c.ID)

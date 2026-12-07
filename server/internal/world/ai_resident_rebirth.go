@@ -8,7 +8,7 @@ var residentRebirthScript = activities.Script{
 	ID: "native-character-rebirth", Title: "精灵王人物转生",
 	Purpose:  "核对转生条件、分配剩余点数，与精灵王走完原生对话。",
 	Category: "任务", AutoMinLevel: transMinLevel, Code: [][]string{{"rebirth"}},
-	Entries: []activities.ScriptEntry{{Floor: spiritKingFloor, Anchor: activities.Point{31, 28}}},
+	Entries: []activities.ScriptEntry{{Floor: spiritKingFloor, Anchor: activities.Point{31, 28}}, {Floor: spiritKingFloor, Anchor: activities.Point{29, 57}}},
 }
 
 func (w *World) residentRebirthNPC(e *entity) *entity {
@@ -27,6 +27,12 @@ func (w *World) stepResidentRebirth(e, n *entity) (bool, string) {
 			return false, "找不到通往精灵王的原生道路"
 		}
 		w.walkAIResident(e, goal)
+		return false, ""
+	}
+	if n.npc.Function == "WarpMan" {
+		if !w.passRebirthGate(e, n) {
+			return false, "守门人未放行"
+		}
 		return false, ""
 	}
 	w.distributeResidentPoints(e, e.char.Points, e.char.Level)
