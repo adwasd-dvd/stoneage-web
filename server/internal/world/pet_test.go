@@ -463,3 +463,23 @@ func TestPetDeathLoss(t *testing.T) {
 		t.Fatal("应提示成长减少")
 	}
 }
+
+func TestPartyReceivesBattlePetChanges(t *testing.T) {
+	w, db, g := setup(t)
+	owner, _ := petOwner(t, w, db, "pet-roster-owner", 30, 100)
+	peer, client := petOwner(t, w, db, "pet-roster-peer", 30, 100)
+	id := int(owner.ID)
+	slot := givePet(t, w, id, petEnemy(t, g, 1), 12)
+	w.Do(func() { w.joinPartyMain(w.players[int(peer.ID)], w.players[id]) })
+	client.take()
+	w.PetState(id, slot, "battle")
+	msg, ok := find[*proto.PartyMember](client.take())
+	if !ok || msg.ID != id || msg.BattlePet == nil || msg.BattlePet.Level != 12 || msg.BattlePet.HP <= 0 || msg.BattlePet.MaxHp < msg.BattlePet.HP {
+		t.Fatalf("teammate did not receive the selected pet's vitals: %+v", msg)
+	}
+	w.PetState(id, slot, "rest")
+	msg, ok = find[*proto.PartyMember](client.take())
+	if !ok || msg.ID != id || msg.BattlePet != nil {
+		t.Fatalf("teammate retained the resting pet: %+v", msg)
+	}
+}
