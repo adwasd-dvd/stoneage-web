@@ -123,6 +123,9 @@ func (w *World) travelAIResident(e *entity) bool {
 				!residentShopInterior(e) && e.bus == nil {
 				if !w.now().Before(r.nextTravel) {
 					r.nextTravel = w.now().Add(30 * time.Second)
+					if w.returnResidentWithQuestFeather(e) {
+						return true
+					}
 					before := e.floor
 					w.resetResidentAtRecordPoint(e, "离开陌生地图，按原生规则回记录点补给")
 					if e.floor != before {
@@ -478,7 +481,7 @@ func (w *World) residentNativeTrainingDestination(e *entity) (residentTrainingDe
 		}
 		seaApproach := script.Approach == "giiru-sea" && (e.floor == fishingOutskirts || e.floor == 31401)
 		if seaApproach && (!w.residentReadyForSea(e) || w.residentDiscretionaryGold(e) < script.TravelBudget ||
-			w.hasItemWhere(e, func(item *data.ItemDef) bool { return item.DropAtLogout || item.Type == data.ItemWares })) ||
+			!w.residentSeaReturnReady(e)) ||
 			r.nativeRouteID == "" && w.freeBagSlots(e) < script.MinFreeBag {
 			continue
 		}
@@ -1229,6 +1232,9 @@ func nearestResidentWaypoint(waypoints []aiWaypoint, x, y int) int {
 }
 
 func (w *World) useResidentFeather(e *entity, route *residentDungeonRoute) bool {
+	if route == nil && w.returnResidentWithQuestFeather(e) {
+		return true
+	}
 	r := e.aiActor.resident
 	if noWarpFloors[e.floor] ||
 		w.hasItemWhere(e, func(d *data.ItemDef) bool {
