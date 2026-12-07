@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
@@ -91,6 +92,7 @@ func (w *World) addItem(inv *inventory, it *Item) int {
 
 type equipmentCombatBonuses struct {
 	hit, parry int
+	magic      battle.EquippedMagic
 }
 
 // equipMods 是 ITEM_equipEffect：所有装备的能力加总。参数里写了"攻""防""敏""体""气""运""魅""回"的，那一项是百分比。
@@ -116,12 +118,61 @@ func (w *World) equipMods(items []*Item, base [5]int, profession int, pet bool) 
 			combat.hit += def.HitBonus
 			combat.parry += def.Parry
 		}
+		if !pet {
+			combat.addMagic(it, def)
+		}
 		if def.Attrib >= 1 && def.Attrib <= 4 {
 			attrib[def.Attrib-1] += def.AttribValue
 		}
 	}
 	combat.parry = min(1000, max(0, combat.parry))
 	return
+}
+
+func (combat *equipmentCombatBonuses) addMagic(it *Item, def *data.ItemDef) {
+	if def.AttachFunc != "ITEM_MagicEquitWear" && def.AttachFunc != "ITEM_P_MagicEquitWear" && def.AttachFunc != "ITEM_MagicResist" {
+		return
+	}
+	arg := def.Argument
+	if it.Arg != "" {
+		arg = it.Arg
+	}
+	amount := func(key string) int {
+		raw, _ := data.ArgField(arg, key)
+		value := data.Atoi(raw)
+		if value < -100 || value > 100 {
+			return 0
+		}
+		return value
+	}
+	switch def.AttachFunc {
+	case "ITEM_MagicEquitWear":
+		for i, key := range [...]string{"EA", "WA", "FI", "WI"} {
+			combat.magic.SpiritResist[i] += amount(key)
+		}
+		combat.magic.Dodge += amount("QU")
+	case "ITEM_P_MagicEquitWear":
+		for i, key := range [...]string{"FR", "TR", "IR"} {
+			combat.magic.ProfessionSuit[i] += amount(key)
+		}
+	case "ITEM_MagicResist":
+		arg = strings.TrimSpace(arg)
+		for _, entry := range []struct {
+			element int
+			names   []string
+		}{
+			{battle.ProfessionFire, []string{"抗火", "火抗"}},
+			{battle.ProfessionThunder, []string{"抗雷", "雷抗", "抗电", "电抗"}},
+			{battle.ProfessionIce, []string{"抗冰", "冰抗"}},
+		} {
+			for _, name := range entry.names {
+				if value, ok := strings.CutPrefix(arg, name); ok {
+					combat.magic.ProfessionResist[entry.element] = data.Atoi(strings.TrimLeft(value, " :："))
+					return
+				}
+			}
+		}
+	}
 }
 
 // equipSprite 是 CHAR_getNewImagenumberFromEquip（char_data.c CHAR_eqimagetbl）：每个形象的每种颜色有 5 张连续的图，

@@ -308,6 +308,7 @@ type workStats struct {
 	Atk, Def, Quick, MaxHP, MaxMP, Charm, Luck, Avoid, Critical int
 	Attr                                                        [4]int
 	HitBonus, Parry                                             int
+	EquippedMagic                                               battle.EquippedMagic
 }
 
 func (w *World) stats(e *entity) workStats {
@@ -333,7 +334,7 @@ func (w *World) stats(e *entity) workStats {
 	s.Luck = max(1, min(5, s.Luck+mods[data.ModLuck]))
 	s.Charm = max(0, min(100, s.Charm+mods[data.ModCharm]))
 	s.Avoid, s.Critical = mods[data.ModAvoid], mods[data.ModCritical]
-	s.HitBonus, s.Parry = combat.hit, combat.parry
+	s.HitBonus, s.Parry, s.EquippedMagic = combat.hit, combat.parry, combat.magic
 	for i := range s.Attr {
 		s.Attr[i] = max(0, min(100, s.Attr[i]+attr[i]))
 	}
@@ -356,7 +357,8 @@ func (w *World) playerFighter(e *entity, slot int) *battle.Fighter {
 	f := &battle.Fighter{Slot: slot, Name: c.Name, Sprite: e.sprite, Level: c.Level, HP: hp, MaxHP: s.MaxHP,
 		MP: min(c.MP, s.MaxMP), MaxMP: s.MaxMP, Atk: s.Atk, Def: s.Def, Quick: s.Quick, Charm: s.Charm,
 		Base: [4]float64{float64(c.Vital * 100), float64(c.Str * 100), float64(c.Tgh * 100), float64(c.Dex * 100)},
-		Attr: s.Attr, Luck: s.Luck, HitBonus: s.HitBonus, Parry: s.Parry, Player: true, CharID: int(c.ID), Weapon: -1, DuelPoints: c.DP}
+		Attr: s.Attr, Luck: s.Luck, HitBonus: s.HitBonus, Parry: s.Parry, EquippedMagic: s.EquippedMagic,
+		Player: true, CharID: int(c.ID), Weapon: -1, DuelPoints: c.DP}
 	if wp := w.weapon(e); wp != nil {
 		f.Weapon, f.AttackMin, f.AttackMax = wp.Type, wp.AttackMin, wp.AttackMax
 	}
@@ -712,7 +714,7 @@ func (w *World) afterMemberTurn(e *entity, ev []battle.Event) {
 	if ft.itemsDirty {
 		ft.itemsDirty = false
 		f, stats := ft.b.F[ft.slot], w.stats(e)
-		f.HitBonus, f.Parry = stats.HitBonus, stats.Parry
+		f.HitBonus, f.Parry, f.EquippedMagic = stats.HitBonus, stats.Parry, stats.EquippedMagic
 		if f.ProfessionWeaponBonus > 0 && w.weapon(e) == nil {
 			f.FixAtk, f.ProfessionWeaponBonus = stats.Atk, 0
 		}

@@ -393,3 +393,40 @@ func TestProfessionWizardChargeDoesNotRequireAnotherCast(t *testing.T) {
 		}
 	}
 }
+
+func TestProfessionMagicEquipmentFromLiveData(t *testing.T) {
+	w, db, _ := setup(t)
+	c, _ := petOwner(t, w, db, "wizard gear", 80, 60)
+	w.Do(func() {
+		p := w.players[int(c.ID)]
+		for _, tc := range []struct{ id, element int }{
+			{2917, battle.ProfessionFire},
+			{2907, battle.ProfessionThunder},
+			{2912, battle.ProfessionIce},
+			{2922, battle.ProfessionThunder},
+		} {
+			if w.game.Items[tc.id] == nil {
+				t.Errorf("live armor %d is missing", tc.id)
+				continue
+			}
+			p.inv[data.SlotBody] = &Item{ID: tc.id}
+			var want [3]int
+			want[tc.element] = 10
+			if got := w.playerFighter(p, 0).EquippedMagic.ProfessionResist; got != want {
+				t.Errorf("live armor %d has resistance %v, want %v", tc.id, got, want)
+			}
+		}
+		p.inv[data.SlotBody] = &Item{ID: 20184}
+		p.inv = parseInventory(p.inv.String())
+		w.startBattleWith(p, []*battle.Fighter{{Slot: 10, HP: 1000, MaxHP: 1000}}, nil, nil)
+		f := p.fight.b.F[p.fight.slot]
+		if f.EquippedMagic.Dodge != 40 || f.EquippedMagic.SpiritResist != ([4]int{40, 40, 40, 40}) {
+			t.Errorf("old inventory should gain the live armor effects: %+v", f.EquippedMagic)
+		}
+		p.inv[data.SlotBody], p.fight.itemsDirty = nil, true
+		w.afterMemberTurn(p, nil)
+		if f.EquippedMagic != (battle.EquippedMagic{}) {
+			t.Errorf("removed armor left working magic bonuses: %+v", f.EquippedMagic)
+		}
+	})
+}

@@ -96,6 +96,7 @@ type Fighter struct {
 	ProfessionDodge         int    // 职业回避对最终闪避率的百分比修正
 	ProfessionWeaponBonus   int    // 已匹配的职业武器专精
 	ProfessionMagicPractice [3]int // fire, thunder, ice
+	EquippedMagic           EquippedMagic
 
 	// Loyalty 是宠物的忠诚度 0..100（CHAR_WORKFIXAI），决定会不会听指令（BATTLE_PetLoyalCheck）
 	Loyalty int

@@ -328,3 +328,77 @@ func TestProfessionChargeCancelsWhenCasterIsKnockedOut(t *testing.T) {
 		}
 	}
 }
+
+func TestProfessionMagicEquipmentLayers(t *testing.T) {
+	caster, target := player(0), player(10)
+	caster.ProfessionMagicPractice = [3]int{20, 0, 25}
+	target.EquippedMagic.ProfessionResist = [3]int{10, 20, 25}
+	target.EquippedMagic.ProfessionSuit = [3]int{20, 10, 0}
+	target.magStatus, target.magN = magFire, 50
+	if damage := professionMagicDamage(caster, target, ProfessionFire, 200, false); damage != 84 {
+		t.Fatalf("fire equipment and spirit resistance should combine in two factors: %d", damage)
+	}
+	if damage := professionMagicDamage(caster, target, ProfessionThunder, 200, false); damage != 162 {
+		t.Fatalf("thunder should use the reference's ice resistance and thunder suit slots: %d", damage)
+	}
+	caster.ProfessionMagicPractice = [3]int{}
+	target.EquippedMagic.ProfessionSuit = [3]int{}
+	target.EquippedMagic.ProfessionResist[ProfessionIce] = 30
+	target.magN = 20
+	if damage := professionMagicDamage(caster, target, -1, 100, true); damage != 64 {
+		t.Fatalf("doom should average the reference's three equipment-modified components: %d", damage)
+	}
+	if damage := professionMagicDamage(caster, target, -1, 100, false); damage != 100 {
+		t.Fatalf("elemental armor should leave neutral profession magic alone: %d", damage)
+	}
+}
+
+func TestProfessionAndSpiritMagicEquipmentDodge(t *testing.T) {
+	var spiritDodges, professionDodges [2]int
+	for i, qu := range []int{0, 60} {
+		for seed := uint64(1); seed <= 300; seed++ {
+			b := New(rnd(seed))
+			f, d := player(0), player(10)
+			d.Luck = 0
+			d.EquippedMagic.Dodge = qu
+			if b.magicDodge(d, 2) {
+				spiritDodges[i]++
+			}
+			b.Add(f)
+			b.Add(d)
+			var ev []Event
+			b.useProfessionSkill(f, Command{Kind: Profession, Target: 10, ProfessionRank: 1,
+				ProfessionSkill: &data.ProfessionSkill{ID: 1}}, &ev)
+			if ev[0].Result == Dodge {
+				professionDodges[i]++
+			}
+		}
+	}
+	if spiritDodges[0] != 0 || professionDodges[0] != 0 || professionDodges[1] == 0 || spiritDodges[1] <= professionDodges[1] {
+		t.Fatalf("QU should protect against both systems at different rates: spirit %v, profession %v",
+			spiritDodges, professionDodges)
+	}
+}
+
+func TestSpiritMagicUsesEquipmentElementalResistance(t *testing.T) {
+	hit := func(resistance [4]int) int {
+		b := New(rnd(9))
+		f, d := player(0), player(10)
+		d.Luck, d.HP, d.MaxHP = 0, 1000, 1000
+		d.EquippedMagic.SpiritResist = resistance
+		f.Mag = &MagicSkill{Lv: [4]int{100, 100, 100, 100}}
+		b.Add(f)
+		b.Add(d)
+		b.AttMagics = make([]data.AttMagic, 2)
+		b.AttMagics[1].Field[1][2] = true
+		var ev []Event
+		b.attackMagic(f, Command{Target: d.Slot, Magic: &data.Magic{Name: "火系精灵", Option: "火|100|1"}}, &ev)
+		if len(ev) != 1 || ev[0].Result != MagicDamage {
+			t.Fatalf("expected a single spirit spell impact: %+v", ev)
+		}
+		return ev[0].Damage
+	}
+	if baseline, wrong, fire := hit([4]int{}), hit([4]int{0, 40}), hit([4]int{0, 0, 40}); wrong != baseline || fire >= baseline {
+		t.Fatalf("expected only the matching spirit element to reduce damage: base %d, water %d, fire %d", baseline, wrong, fire)
+	}
+}

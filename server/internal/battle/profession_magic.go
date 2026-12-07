@@ -111,22 +111,6 @@ func (b *Battle) castProfessionAttackMagic(f *Fighter, targets []int, c Command,
 		power = power * 3 / 2
 	}
 	power = power * b.randi(98, 102) / 100
-	damagePractice := practice
-	// The reference uses different element orders for dodge and damage.
-	switch element {
-	case ProfessionThunder:
-		damagePractice = f.ProfessionMagicPractice[ProfessionIce]
-	case ProfessionIce:
-		damagePractice = f.ProfessionMagicPractice[ProfessionThunder]
-	}
-	damage := power * (100 + damagePractice) / 100
-	if skill.ID == 3 {
-		damage = 0
-		for _, proficiency := range f.ProfessionMagicPractice {
-			damage += power * (100 + proficiency) / 100
-		}
-		damage /= 3
-	}
 	animation := fmt.Sprintf("0|0|%d|%d|%d|%d", field(skill.Options, 2), field(skill.Options, xCol),
 		field(skill.Options, xCol+1), skill.ReadySprite)
 	recoverHP, recoverMP := 0, 0
@@ -137,7 +121,7 @@ func (b *Battle) castProfessionAttackMagic(f *Fighter, targets []int, c Command,
 			HP: t.HP, Status: t.Status(), RideHP: t.rideHP(), Att: animation, Combo: i+1 < len(targets)}
 		avoid := min(20.0, float64(t.Level)*0.15)
 		if t.Player {
-			avoid = float64(t.Luck * 3)
+			avoid = float64(t.Luck)*3 + float64(t.EquippedMagic.Dodge)*0.4
 		}
 		areaCanMiss := skill.ID == 7 || skill.ID == 8
 		chargedCanMiss := skill.ID == 3 || skill.ID == 13
@@ -145,7 +129,7 @@ func (b *Battle) castProfessionAttackMagic(f *Fighter, targets []int, c Command,
 			areaCanMiss && b.randi(1, 100) >= 75 || chargedCanMiss && b.randi(1, 100) >= 90 {
 			e.Result = Dodge
 		} else {
-			hit := damage
+			hit := professionMagicDamage(f, t, element, power, skill.ID == 3)
 			if element == ProfessionThunder && t.status[StWater] > 0 && b.randi(1, 100) < 75 {
 				hit *= 3
 			}
@@ -184,6 +168,33 @@ func (b *Battle) castProfessionAttackMagic(f *Fighter, targets []int, c Command,
 		*ev = append(*ev, e)
 	}
 	b.restoreProfessionBlood(f, recoverHP, recoverMP, ev)
+}
+
+func professionMagicDamage(f, t *Fighter, element, power int, doom bool) int {
+	if element < 0 && !doom {
+		return power
+	}
+	// The reference swaps ice and thunder between the raw spell number and
+	// the resistance/attack proficiency used by the damage formula.
+	opposite := [...]int{ProfessionFire, ProfessionIce, ProfessionThunder}
+	spiritKind := [...]int{magFire, magThunder, magIce}
+	spirit := 0
+	component := func(damageElement, suitElement int) int {
+		if t.magStatus == spiritKind[damageElement] {
+			spirit = t.magN
+		}
+		resist := t.EquippedMagic.ProfessionResist[damageElement] + t.EquippedMagic.ProfessionSuit[suitElement]
+		practice := f.ProfessionMagicPractice[damageElement]
+		return int(float64(power) * float64(100+practice) * float64(100-resist) * float64(100-spirit) / 1000000)
+	}
+	if doom {
+		// GMSV retains the last spirit modifier while evaluating all three elements.
+		total := component(ProfessionFire, ProfessionFire)
+		total += component(ProfessionThunder, ProfessionIce)
+		total += component(ProfessionIce, ProfessionThunder)
+		return max(0, total/3)
+	}
+	return max(0, component(opposite[element], element))
 }
 
 func (b *Battle) applyProfessionMagicDamage(f, t *Fighter, damage int, e *Event) {
