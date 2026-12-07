@@ -128,6 +128,9 @@ type Store interface {
 	FindAngelMission(ctx context.Context, characterID int64) (AngelMission, error)
 	AcceptAngelMission(ctx context.Context, id, angelID, now, deadline int64, items string) error
 	DeclineAngelMission(ctx context.Context, id, angelID int64) error
+	CompleteAngelMission(ctx context.Context, id, heroID, now int64, items string, events AngelMissionEvents) error
+	ClaimAngelMissionReward(ctx context.Context, id, characterID, now int64, items string) error
+	AngelHeroCompletions(ctx context.Context, heroID int64) (int, error)
 	Close() error
 }
 
@@ -231,6 +234,12 @@ var migrations = []string{
 	)`,
 	`CREATE INDEX IF NOT EXISTS angel_missions_angel ON angel_missions(angel_id)`,
 	`CREATE INDEX IF NOT EXISTS angel_missions_hero ON angel_missions(hero_id)`,
+	`ALTER TABLE angel_missions ADD COLUMN angel_claimed INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE angel_missions ADD COLUMN hero_claimed INTEGER NOT NULL DEFAULT 0`,
+	`CREATE TABLE IF NOT EXISTS angel_hero_counts(
+		hero_id INTEGER PRIMARY KEY REFERENCES characters(id) ON DELETE CASCADE,
+		completions INTEGER NOT NULL
+	)`,
 }
 
 // OpenSQLite 打开（必要时创建）数据库文件。

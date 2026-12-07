@@ -18,12 +18,13 @@ const (
 )
 
 type AngelMission struct {
-	ID       int64
-	AngelID  int64
-	HeroID   int64
-	Mission  int
-	State    AngelMissionState
-	Deadline int64
+	ID                        int64
+	AngelID                   int64
+	HeroID                    int64
+	Mission                   int
+	State                     AngelMissionState
+	Deadline                  int64
+	AngelClaimed, HeroClaimed bool
 }
 
 var ErrAngelMissionUnavailable = errors.New("angel mission unavailable")
@@ -70,8 +71,8 @@ func (s *sqliteStore) OfferAngelMission(ctx context.Context, m AngelMission, eve
 func (s *sqliteStore) FindAngelMission(ctx context.Context, characterID int64) (AngelMission, error) {
 	var m AngelMission
 	err := s.db.QueryRowContext(ctx,
-		"SELECT id,angel_id,hero_id,mission,state,deadline FROM angel_missions WHERE angel_id=? OR hero_id=?",
-		characterID, characterID).Scan(&m.ID, &m.AngelID, &m.HeroID, &m.Mission, &m.State, &m.Deadline)
+		"SELECT id,angel_id,hero_id,mission,state,deadline,angel_claimed,hero_claimed FROM angel_missions WHERE angel_id=? OR hero_id=?",
+		characterID, characterID).Scan(&m.ID, &m.AngelID, &m.HeroID, &m.Mission, &m.State, &m.Deadline, &m.AngelClaimed, &m.HeroClaimed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return AngelMission{}, nil
 	}
@@ -113,4 +114,68 @@ func (s *sqliteStore) AcceptAngelMission(ctx context.Context, id, angelID, now, 
 func (s *sqliteStore) DeclineAngelMission(ctx context.Context, id, angelID int64) error {
 	_, err := s.db.ExecContext(ctx, "DELETE FROM angel_missions WHERE id=? AND angel_id=? AND state=?", id, angelID, AngelMissionOffered)
 	return err
+}
+
+func (s *sqliteStore) CompleteAngelMission(ctx context.Context, id, heroID, now int64, items string, events AngelMissionEvents) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, "UPDATE angel_missions SET state=? WHERE id=? AND hero_id=? AND state=? AND deadline>?",
+		AngelMissionHeroComplete, id, heroID, AngelMissionActive, now)
+	if err := angelMissionChanged(res, err); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE characters SET items=?,endevent=?,nowevent=? WHERE id=?",
+		items, events.Done, events.Now, heroID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO angel_hero_counts(hero_id,completions) VALUES(?,1) "+
+		"ON CONFLICT(hero_id) DO UPDATE SET completions=completions+1", heroID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *sqliteStore) ClaimAngelMissionReward(ctx context.Context, id, characterID, now int64, items string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, "UPDATE angel_missions "+
+		"SET angel_claimed=CASE WHEN angel_id=? THEN 1 ELSE angel_claimed END, "+
+		"hero_claimed=CASE WHEN hero_id=? THEN 1 ELSE hero_claimed END "+
+		"WHERE id=? AND state=? AND deadline>? AND "+
+		"((angel_id=? AND angel_claimed=0) OR (hero_id=? AND hero_claimed=0))",
+		characterID, characterID, id, AngelMissionHeroComplete, now, characterID, characterID)
+	if err := angelMissionChanged(res, err); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE characters SET items=? WHERE id=?", items, characterID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *sqliteStore) AngelHeroCompletions(ctx context.Context, heroID int64) (int, error) {
+	var count int
+	err := s.db.QueryRowContext(ctx, "SELECT completions FROM angel_hero_counts WHERE hero_id=?", heroID).Scan(&count)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return count, err
+}
+
+func angelMissionChanged(res sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n != 1 {
+		return ErrAngelMissionUnavailable
+	}
+	return nil
 }

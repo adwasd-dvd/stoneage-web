@@ -1,6 +1,7 @@
 package world
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -289,4 +290,172 @@ func (w *World) useAngelMissionToken(e *entity, it *Item) {
 	}
 	w.sysMsg(e, fmt.Sprintf("传送至 %s 身边。", target.name), colorYellow)
 	w.warpTo(e, target.floor, target.x, target.y)
+}
+
+// tickAngelSummons implements AngelReadyProc. The optional setup.cf setting
+// is used as seconds at startup and divided by online count for later intervals.
+func (w *World) tickAngelSummons() {
+	if len(w.game.AngelMissions) == 0 {
+		return
+	}
+	period := w.Rules.AngelPlayerTime
+	if w.angelNext.IsZero() {
+		initial := period
+		if initial == 0 {
+			initial = 60
+		}
+		w.angelNext = w.started.Add(time.Duration(initial) * time.Second)
+	}
+	now := w.now()
+	if now.Before(w.angelNext) {
+		return
+	}
+	online := w.humanPlayers()
+	if online <= max(0, w.Rules.AngelPlayerMin) {
+		return
+	}
+	if period == 0 {
+		period = 5000
+	}
+	w.angelReady = true
+	w.angelNext = now.Add(time.Duration(min(period/online, 100)) * time.Minute)
+}
+
+// selectAngel follows the random eligibility checks on spending the last
+// attribute point. The mission is chosen only after selecting a hero.
+func (w *World) selectAngel(angel *entity) {
+	if !w.angelReady || angel.aiActor != nil || angel.char.Level < 30 || !angel.eventDone(4) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	available := func(p *entity) bool {
+		m, err := w.db.FindAngelMission(ctx, p.char.ID)
+		return err == nil && m.ID == 0
+	}
+	if !available(angel) || w.rnd.IntN(3) == 0 {
+		return
+	}
+	var heroes []*entity
+	for _, p := range w.players {
+		if p != angel && p.aiActor == nil && p.char.Level >= 80 && p.eventDone(4) {
+			heroes = append(heroes, p)
+		}
+	}
+	if len(heroes) == 0 {
+		return
+	}
+	slices.SortFunc(heroes, func(a, b *entity) int { return cmp.Compare(a.id, b.id) })
+	start := w.rnd.IntN(len(heroes))
+	var hero *entity
+	for i := range heroes {
+		p := heroes[(start+i)%len(heroes)]
+		if available(p) && w.rnd.IntN(3) != 0 {
+			hero = p
+			break
+		}
+	}
+	if hero == nil {
+		return
+	}
+	var missions []int
+	for id, m := range w.game.AngelMissions {
+		if hero.char.Level >= m.MinLevel &&
+			!slices.ContainsFunc(m.Required, func(flag int) bool { return !hero.eventDone(flag) }) &&
+			!slices.ContainsFunc(m.Forbidden, hero.eventDone) {
+			missions = append(missions, id)
+		}
+	}
+	if len(missions) == 0 {
+		return
+	}
+	slices.Sort(missions)
+	if _, err := w.offerAngelMission(angel, hero, missions[w.rnd.IntN(len(missions))]); err == nil {
+		w.angelReady = false
+	}
+}
+
+func (w *World) angelHeroCountCheck(p *entity, want, flg int, exchange bool) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	count, err := w.db.AngelHeroCompletions(ctx, p.char.ID)
+	if err != nil {
+		return false
+	}
+	if exchange {
+		return exCmp(want, count, flg)
+	}
+	return compare(want, count, flg)
+}
+
+func (w *World) exAngelExchange(p, n *entity, b string) (handled, ok bool) {
+	missionID, completes := data.ArgField(b, "MISSIONOVER")
+	deletes, _ := data.ArgField(b, "DelItem")
+	rewards, hasReward := data.ArgField(b, "GetRandItem")
+	// The original reward NPC uses a MESSAGE with an assigned token and
+	// its corresponding random reward list, without an explicit MISSIONCLEAN.
+	reward := hasReward && (deletes == "2884" || deletes == "2885") &&
+		slices.Contains(n.npc.Args, "file:sa75/angel/angelitem")
+	if !completes && !reward {
+		return false, false
+	}
+	if !w.Flush(time.Second) {
+		return true, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	m, err := w.db.FindAngelMission(ctx, p.char.ID)
+	if err != nil || m.ID == 0 || m.Deadline <= w.now().Unix() {
+		return true, false
+	}
+
+	next := *p
+	next.client = nopClient{}
+	next.inv = cloneInventory(p.inv)
+	if completes {
+		if m.Mission != data.Atoi(missionID) || m.HeroID != p.char.ID || m.State != store.AngelMissionActive {
+			return true, false
+		}
+		w.exDelItem(&next, deletes, false)
+		if flags, ok := data.ArgField(b, "EndSetFlg"); ok {
+			event, _ := data.ArgField(b, "EventNo")
+			if eventNo := data.Atoi(event); eventNo != -1 {
+				next.clearEventNow(eventNo)
+			}
+			for _, flag := range strings.Split(flags, ",") {
+				next.setEventDone(data.Atoi(flag))
+			}
+		}
+		exCleanFlags(&next, b)
+		err = w.db.CompleteAngelMission(ctx, m.ID, p.char.ID, w.now().Unix(), next.inv.String(),
+			store.AngelMissionEvents{Done: next.char.EndEvents, Now: next.char.NowEvents})
+	} else {
+		item, claimed := heroTokenID, m.HeroClaimed
+		if m.AngelID == p.char.ID {
+			item, claimed = angelTokenID, m.AngelClaimed
+		}
+		if claimed || item != data.Atoi(deletes) || m.State != store.AngelMissionHeroComplete {
+			return true, false
+		}
+		taken := false
+		for i, token := range next.inv[data.EquipSlots:] {
+			if token != nil && token.ID == item && token.AngelMissionID == m.ID {
+				next.inv[data.EquipSlots+i] = nil
+				taken = true
+				break
+			}
+		}
+		if !taken || !w.exRandItem(&next, rewards) {
+			return true, false
+		}
+		err = w.db.ClaimAngelMissionReward(ctx, m.ID, p.char.ID, w.now().Unix(), next.inv.String())
+	}
+	if err != nil {
+		w.log.Warn("精灵召唤结算未保存", "err", err)
+		w.sysMsg(p, "精灵召唤暂时无法结算。", colorYellow)
+		return true, false
+	}
+	p.inv, p.char.Items = next.inv, next.inv.String()
+	w.sendInventory(p)
+	return true, true
 }

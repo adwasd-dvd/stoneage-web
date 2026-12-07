@@ -12,6 +12,62 @@ import (
 	"sa/server/internal/store"
 )
 
+func TestAngelMissionAutomaticInvitation(t *testing.T) {
+	w, db, game := setup(t)
+	home := data.Hometowns[0]
+	angel := newChar(t, db, "angel-auto", home.Floor, home.X, home.Y)
+	hero := newChar(t, db, "hero-auto", home.Floor, home.X, home.Y)
+	client := &fakeClient{}
+	w.Enter(angel, client)
+	w.Enter(hero, &fakeClient{})
+
+	w.Do(func() {
+		localGame := *game
+		localGame.AngelMissions = map[int]data.AngelMission{
+			1: {ID: 1, MinLevel: 100, Required: []int{4, 81}},
+			2: {ID: 2, MinLevel: 100, Required: []int{4, 82}},
+		}
+		w.game = &localGame
+		w.Rules.AngelPlayerMin = 1
+		w.Rules.AngelPlayerTime = 0
+		a, h := w.players[int(angel.ID)], w.players[int(hero.ID)]
+		a.char.Level, a.char.Points, a.char.EndEvents = 30, 2, "4"
+		h.char.Level, h.char.EndEvents = 100, "4,81"
+		now := w.now
+		defer func() { w.now = now }()
+		w.now = func() time.Time { return w.started.Add(59 * time.Second) }
+		w.tickAngelSummons()
+		if w.angelReady {
+			t.Error("summons opened before the original startup delay")
+		}
+		w.now = func() time.Time { return w.started.Add(time.Minute) }
+		w.tickAngelSummons()
+		if !w.angelReady || w.angelNext.Sub(w.now()) != 100*time.Minute {
+			t.Error("summons did not open with the original capped interval")
+		}
+	})
+	w.StatUp(int(angel.ID), 0)
+	m, err := db.FindAngelMission(t.Context(), angel.ID)
+	if err != nil || m.ID != 0 {
+		t.Fatalf("spending a point with more remaining triggered a summons: %+v, %v", m, err)
+	}
+	for range 32 {
+		w.StatUp(int(angel.ID), 0)
+		m, err = db.FindAngelMission(t.Context(), angel.ID)
+		if err != nil || m.ID != 0 {
+			break
+		}
+		w.Do(func() { w.players[int(angel.ID)].char.Points = 1 })
+	}
+	if err != nil || m.State != store.AngelMissionOffered || m.HeroID != hero.ID || m.Mission != 1 {
+		t.Fatalf("expected the eligible hero and original mission: %+v, %v", m, err)
+	}
+	window, _ := find[*proto.NpcWindow](client.take())
+	if window == nil || window.Seq != angelAskSeq {
+		t.Fatalf("automatic summons did not open the invitation window: %+v", window)
+	}
+}
+
 func TestAngelMissionConditionsUseAssignedRoleAndBoundToken(t *testing.T) {
 	pack := os.Getenv("STONEAGE_MISSION_PACK")
 	if pack == "" {

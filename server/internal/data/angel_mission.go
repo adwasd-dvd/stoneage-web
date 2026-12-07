@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -70,4 +72,45 @@ func LoadAngelMissions(path string) (map[int]AngelMission, error) {
 		missions[id] = mission
 	}
 	return missions, scanner.Err()
+}
+
+// ApplyAngelMissionData uses the reference task list and restores the original
+// reward exchange NPC when it is absent from the shipped data.
+func (g *Game) ApplyAngelMissionData(dir string) error {
+	missions := g.AngelMissions
+	if missions == nil {
+		var err error
+		missions, err = LoadAngelMissions(filepath.Join(dir, "mission.txt"))
+		if err != nil {
+			return err
+		}
+	}
+	const placement = "sa75/angel/angel.create"
+	const rewardArg = "file:sa75/angel/angelitem"
+	npcDir := filepath.Join(dir, "npc")
+	b, err := os.ReadFile(filepath.Join(npcDir, filepath.FromSlash(placement)))
+	if err != nil {
+		return err
+	}
+	for _, n := range parseCreate(GBK(b), placement) {
+		if n.Type != "changeevent" || !slices.Contains(n.Args, rewardArg) {
+			continue
+		}
+		f := g.Floors[n.Floor]
+		if f == nil || !f.In(n.X, n.Y) || n.Sprite <= 0 {
+			return fmt.Errorf("精灵召唤领奖 NPC 坐标或图号无效")
+		}
+		n.Function, n.Arg = "ExChangeMan", argString(npcDir, n.Args)
+		if n.Arg == "" {
+			return fmt.Errorf("精灵召唤领奖 NPC 参数缺失")
+		}
+		if !slices.ContainsFunc(g.NPCs[n.Floor], func(placed NPC) bool {
+			return placed.X == n.X && placed.Y == n.Y && placed.Name == n.Name
+		}) {
+			g.NPCs[n.Floor] = append(g.NPCs[n.Floor], n)
+		}
+		g.AngelMissions = missions
+		return nil
+	}
+	return fmt.Errorf("参考包缺少精灵召唤领奖 NPC")
 }
