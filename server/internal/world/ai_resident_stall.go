@@ -98,6 +98,7 @@ func (w *World) reviewResidentStall(e *entity, now time.Time) {
 
 type residentStallFacts struct {
 	AssistChecks         []proto.AssistScript   `json:"assistChecks,omitempty"`
+	AssistAction         string                 `json:"assistAction,omitempty"`
 	TrialForecast        string                 `json:"trialForecast,omitempty"`
 	MapID                int                    `json:"mapId"`
 	Attempts             []residentStallAttempt `json:"attempts"`
@@ -131,6 +132,39 @@ func (w *World) residentLearnedAssistCheck(e *entity, planID string) (proto.Assi
 	return proto.AssistScript{ID: best.ID, Title: best.Title, Purpose: best.Activity.Task, Native: true}, true
 }
 
+func (w *World) residentStallAssistJourney(e *entity, id string) (learnedAssistRoute, bool) {
+	r := e.aiActor.resident
+	if e.aiActor.owner != nil || e.assistTask != nil || e.window != nil || e.bus != nil || e.busy() ||
+		e.party != nil || r.returning || r.script != nil || r.supportAssembly != nil || r.supportGate != nil ||
+		residentHasFreight(e) {
+		return learnedAssistRoute{}, false
+	}
+	route, ok := w.learnedJourneys[id]
+	if !ok || route.Activity == nil || route.Guard || route.MobileContact != nil ||
+		route.Practice != nil || len(route.Workflow) != 0 || len(route.Trace) == 0 ||
+		route.playerPosition(e) < 0 {
+		return learnedAssistRoute{}, false
+	}
+	plan, _, reason := w.playerLearnedActivityStep(e, *route.Activity, route.Guard)
+	return route, reason == "" && !playerAssistNeedsPetConfirmation(e, plan) && len(playerAssistSpendItems(e, plan)) == 0
+}
+
+func (w *World) startResidentStallAssist(e *entity, offered, chosen string) bool {
+	if chosen == "" || chosen != offered {
+		return false
+	}
+	route, ok := w.residentStallAssistJourney(e, chosen)
+	if !ok {
+		return false
+	}
+	w.pauseResidentTraining(e)
+	task := &playerAssistTask{journey: &route, residentUntil: w.now().Add(2 * time.Minute)}
+	e.assistTask = task
+	e.aiActor.goal = "按助手路线继续 · " + route.Title
+	task.sendStatus(e, "running", "沿已核实的路线执行一个原生任务步骤", true)
+	return true
+}
+
 func (w *World) residentStallFacts(e *entity, stall residentStall) *residentStallFacts {
 	facts := &residentStallFacts{MapID: e.floor, Attempts: stall.attempts[:stall.count]}
 	if e.eventNow(31) {
@@ -155,6 +189,11 @@ func (w *World) residentStallFacts(e *entity, stall residentStall) *residentStal
 		if len(facts.AssistChecks) < 3 {
 			if learned, ok := w.residentLearnedAssistCheck(e, plan.ID); ok {
 				facts.AssistChecks = append(facts.AssistChecks, learned)
+				if facts.AssistAction == "" {
+					if _, executable := w.residentStallAssistJourney(e, learned.ID); executable {
+						facts.AssistAction = learned.ID
+					}
+				}
 			}
 		}
 		if len(facts.AssistChecks) >= 3 {

@@ -1,6 +1,9 @@
 package world
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -8,6 +11,20 @@ import (
 
 	"sa/server/internal/proto"
 )
+
+type learnedHandInModel chan loreRequest
+
+func (m learnedHandInModel) Reply(_ context.Context, instructions, input string) (string, error) {
+	m <- loreRequest{instructions, input}
+	var observation actorObservation
+	if err := json.Unmarshal([]byte(input), &observation); err != nil {
+		return "", err
+	}
+	if observation.Stall == nil {
+		return "{}", nil
+	}
+	return fmt.Sprintf(`{"assistId":%q}`, observation.Stall.AssistAction), nil
+}
 
 func TestResidentLearnsNativeAdultRiteHandoff(t *testing.T) {
 	w, db, game := setup(t)
@@ -86,6 +103,8 @@ func TestResidentLearnsNativeAdultRiteHandoff(t *testing.T) {
 		}
 	})
 	start := route.Trace[0].From
+	var second *entity
+	model := make(learnedHandInModel, 1)
 	w.Do(func() {
 		profile := w.aiActors.profiles[aiCompanionProfiles+1]
 		e := w.placeAIActor(profile, start.Floor, start.X, start.Y)
@@ -93,6 +112,7 @@ func TestResidentLearnsNativeAdultRiteHandoff(t *testing.T) {
 			t.Error("could not place the second resident")
 			return
 		}
+		second = e
 		e.char.Level = 30
 		e.inv = &inventory{}
 		e.setEventNow(4)
@@ -105,26 +125,67 @@ func TestResidentLearnsNativeAdultRiteHandoff(t *testing.T) {
 		if hasRoute() {
 			t.Error("recommended an exchange without the needed beads")
 		}
+		if w.startResidentStallAssist(e, route.ID, route.ID) {
+			t.Error("an offered action still requires the native beads at execution time")
+		}
 		for range 15 {
 			w.addItem(e.inv, w.newItem(game.Items[2417]))
 		}
 		if !hasRoute() {
 			t.Error("did not find the applicable learned hand-in route")
 		}
+		if w.startResidentStallAssist(e, "other-task", route.ID) {
+			t.Error("accepted a route the model was not offered")
+		}
+		w.UseAIDialogue(t.Context())
+		w.UseAIActorBrain(NewAIDialogue(model, 300, "", "").NewActorBrain())
+		w.RecordAIHistory = true
+		w.noteResidentStall(e, "成人礼交付前停滞", residentStallAttempt{"查看主线阶段", "成人礼尚未完成"})
+		for i := 1; i < residentStallAttempts; i++ {
+			w.noteResidentStall(e, "成人礼交付前停滞",
+				residentStallAttempt{fmt.Sprintf("检查备选路径%d", i), "没有相应任务进度"})
+		}
+		w.reviewResidentStall(e, w.now())
+	})
+	if t.Failed() {
+		return
+	}
+	select {
+	case request := <-model:
+		var input actorObservation
+		if err := json.Unmarshal([]byte(request.input), &input); err != nil || input.Stall == nil || input.Stall.AssistAction != route.ID {
+			t.Fatal("the model was not offered the native learned route")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("model did not receive the stalled resident")
+	}
+	waitActorCondition(t, w, func() bool { return !second.aiActor.planning })
+	w.Do(func() {
+		e := second
+		if e.assistTask == nil || e.assistTask.journey == nil || e.assistTask.journey.ID != route.ID ||
+			w.aiActors.stallModelDecisions != 1 || w.aiActors.acceptedModelDecisions != 1 {
+			t.Error("resident did not start the offered assistant route after diagnosis")
+			return
+		}
 		for range assistTraceLimit + 2 {
-			if e.eventDone(4) {
+			if e.assistTask == nil {
 				break
 			}
 			e.stepTokens = 2
-			w.pursueResidentActivity(e, "adult-rite")
+			w.tickPlayerAssistTasks()
 		}
-		if !e.eventDone(4) || w.exBagEntries(e, 2417) != 0 || w.exBagEntries(e, 2418) != 1 {
+		if e.assistTask != nil || !e.eventDone(4) || w.exBagEntries(e, 2417) != 0 || w.exBagEntries(e, 2418) != 1 {
 			t.Error("second resident did not finish the native hand-in")
 		}
-		if hasRoute() {
+		if _, ok := w.residentLearnedAssistCheck(e, "adult-rite"); ok {
 			t.Error("learned route was still suggested after hand-in")
 		}
-		w.removeAIActor(profile)
+		if !slices.ContainsFunc(e.aiActor.history, func(event aiActorMilestone) bool {
+			return event.Kind == "脱困助手结果" && strings.Contains(event.Text, "原生任务步骤已完成")
+		}) {
+			t.Error("the finished assistant action did not record its native result")
+		}
+		w.removeAIActor(e.aiActor)
 	})
 
 	c := newChar(t, db, "learned-adult-handoff", start.Floor, start.X, start.Y)

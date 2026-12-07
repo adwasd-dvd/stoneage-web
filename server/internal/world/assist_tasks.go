@@ -30,6 +30,7 @@ type playerAssistTask struct {
 	pathFloor, pathX, pathY int
 	retryAt                 time.Time
 	nextEncounter           time.Time
+	residentUntil           time.Time
 	answering               bool
 	confirmCaveFeather      bool
 	confirmTravelTicket     bool
@@ -206,6 +207,13 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 
 func (w *World) pausePlayerAssistTask(e *entity, reason string) {
 	if task := e.assistTask; task != nil && task.state == "running" {
+		if !task.residentUntil.IsZero() {
+			if task.answering {
+				e.window = nil
+			}
+			w.finishPlayerAssistTask(e, "stopped", reason)
+			return
+		}
 		task.path = nil
 		task.sendStatus(e, "paused", reason, false)
 	}
@@ -216,12 +224,23 @@ func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
 		task.practice.restore(w, e)
 		task.sendStatus(e, state, reason, true)
 		e.assistTask = nil
+		if !task.residentUntil.IsZero() {
+			if state == "done" {
+				e.aiActor.resident.stall = residentStall{}
+			}
+			w.recordAIProfile(e.aiActor, "脱困助手结果", task.journey.Title+" · "+reason)
+			w.saveAIActor(e)
+		}
 	}
 }
 
 func (w *World) tickPlayerAssistTasks() {
 	for _, e := range w.players {
 		if task := e.assistTask; task != nil && task.state == "running" && !w.now().Before(task.retryAt) {
+			if !task.residentUntil.IsZero() && !w.now().Before(task.residentUntil) {
+				w.finishPlayerAssistTask(e, "stopped", "超过两分钟仍未完成原生任务步骤")
+				continue
+			}
 			w.stepPlayerAssistTask(e, task)
 		}
 	}
@@ -522,7 +541,11 @@ func (w *World) answerPlayerAssistNPC(e *entity, task *playerAssistTask, step ac
 }
 
 func countIntValue(values []int, value int) int {
- count := 0
- for _, got := range values { if got == value { count++ } }
- return count
+	count := 0
+	for _, got := range values {
+		if got == value {
+			count++
+		}
+	}
+	return count
 }

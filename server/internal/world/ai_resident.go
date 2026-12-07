@@ -241,6 +241,9 @@ func (w *World) startAIResident(p *aiActorProfile) {
 
 func (w *World) stepAIResident(e *entity) {
 	p, r := e.aiActor, e.aiActor.resident
+	if e.assistTask != nil {
+		return
+	}
 	if w.stepCommissionMeeting(e) {
 		return
 	}
