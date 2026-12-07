@@ -65,3 +65,17 @@ func TestTransportStepConfiguration(t *testing.T) {
 		t.Fatal("expected invalid airplane step to be rejected")
 	}
 }
+
+func TestWatchOnlyConfiguration(t *testing.T) {
+	cfg := defaultConfig()
+	if cfg.Rules.WatchOnly || len(cfg.Rules.WatchOnlyFloors) != 0 {
+		t.Fatal("watch-only overrides should default to off")
+	}
+	if err := yaml.Unmarshal([]byte("rules:\n  watchOnly: true\n  watchOnlyFloors: [124, 125]\n  noHelpFloors: [201]\n"), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	r, err := cfg.Rules.world()
+	if err != nil || !r.WatchOnly || len(r.WatchOnlyFloors) != 2 || r.WatchOnlyFloors[0] != 124 || r.WatchOnlyFloors[1] != 125 || len(r.NoHelpFloors) != 1 || r.NoHelpFloors[0] != 201 {
+		t.Fatalf("watch-only configuration not applied: %+v, %v", r, err)
+	}
+}

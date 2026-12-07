@@ -18,7 +18,10 @@ type Rules struct {
 	GroundGold       time.Duration // 丢在地上的石币（原版 30 分钟）
 	FamilyFee        int           // 成立家族的手续费
 	// NoEscapeFloors 是 setup.cf 的 NOTESCAPE（_NOT_ESCAPE）：在这些楼层按逃跑会被"定身法"改成防御
-	NoEscapeFloors []int
+	NoEscapeFloors  []int
+	WatchOnly       bool  // GMSV WATCHFLOOR
+	WatchOnlyFloors []int // GMSV WATCHFLOOR1–5
+	NoHelpFloors    []int // GMSV nohelpmap
 	// 世界频道（_THE_WORLD_SEND，setup.cf THEWORLDTRANS / THEWORLDLEVEL / THEWORLDSNED）：要几转、几级，
 	// 每句扣多少声望（原版内部值，100 = 显示的 1 点）；两句之间至少隔 5 秒
 	WorldTrans, WorldLevel, WorldFame int

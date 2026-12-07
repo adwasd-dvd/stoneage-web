@@ -1,6 +1,8 @@
 package world
 
 import (
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -16,11 +18,24 @@ import (
 //
 // 加不进去（没开求救、决斗、只能观战的楼层、自己在队伍里）就改成观战（watch.go watchTry）。
 
-const battleSelectSeq = 21 // CHAR_WINDOWTYPE_SELECTBATTLE
+const battleSelectSeq = 21     // CHAR_WINDOWTYPE_SELECTBATTLE
+const battleSelectionLimit = 7 // GMSV CONNECT_WINDOWBUFSIZE
+
+func (w *World) watchOnlyFloor(floor int) bool {
+	switch floor {
+	case 1007, 2007, 3007, 4007, 130, 20000:
+		return true
+	}
+	return w.Rules.WatchOnly || floor > 0 && slices.Contains(w.Rules.WatchOnlyFloors, floor)
+}
+
+func rescueTarget(e *entity) bool {
+	return e != nil && e.fight != nil && !e.fight.room.pvp && e.fight.room.help
+}
 
 // noHelpFloor 是不能求救的楼层（_LOCKHELP_OK、_NO_HELP_MAP）。
-func noHelpFloor(floor int) bool {
-	return floor >= 8200 && floor <= 8213 || floor >= 30017 && floor <= 30021 || floor == 20000 || floor >= 33001 && floor <= 33101
+func (w *World) noHelpFloor(floor int) bool {
+	return floor >= 8200 && floor <= 8213 || floor >= 30017 && floor <= 30021 || floor == 20000 || floor >= 33001 && floor <= 33101 || slices.Contains(w.Rules.NoHelpFloors, floor)
 }
 
 // BattleHelp 是 lssproto_HL_recv。
@@ -32,7 +47,7 @@ func (w *World) BattleHelp(charID int, on bool) {
 }
 
 func (w *World) setBattleHelp(e *entity, on bool) bool {
-	if e == nil || e.fight == nil || e.fight.room.pvp || noHelpFloor(e.floor) {
+	if e == nil || e.fight == nil || e.fight.room.pvp || w.noHelpFloor(e.floor) {
 		return false
 	}
 	room := e.fight.room
@@ -61,25 +76,18 @@ func (w *World) JoinBattle(charID int) {
 		if e == nil || e.trade != nil {
 			return
 		}
-		if e.fight != nil {
+		if e.fight != nil || e.watch != nil {
 			w.sysMsg(e, " 重复加入战斗! ", colorRed)
 			return
 		}
-		if e.watch != nil {
+		if e.party != nil || w.watchOnlyFloor(e.floor) {
+			w.watchTry(e)
 			return
-		}
-		watchOnly := e.party != nil // 组队时参战改成观战（BATTLE_WatchPartyNewEntry）
-		switch e.floor {
-		case 1007, 2007, 3007, 4007, 130, 20000: // 只能观战的地方
-			watchOnly = true
 		}
 		fx, fy := e.x+MOVE[e.dir][0], e.y+MOVE[e.dir][1]
 		var cands []*entity
 		for _, o := range w.floors[e.floor] {
-			if o.kind != "player" || o == e || o.x != fx || o.y != fy || o.fight == nil {
-				continue
-			}
-			if !watchOnly && o.fight.room.help && !o.fight.room.pvp && !containsEntity(cands, o) {
+			if o.kind == "player" && o != e && o.x == fx && o.y == fy && rescueTarget(o) {
 				cands = append(cands, o)
 			}
 		}
@@ -87,8 +95,13 @@ func (w *World) JoinBattle(charID int) {
 		case 0:
 			w.watchTry(e) // 加不进去：改成观战
 		case 1:
-			w.rescueEntry(e, cands[0])
+			if !w.rescueEntry(e, cands[0]) {
+				w.watchTry(e)
+			}
 		default:
+			// Keep the rescue selector active when there is more than one candidate.
+			sort.Slice(cands, func(i, j int) bool { return cands[i].tileArrival < cands[j].tileArrival })
+			cands = cands[:min(len(cands), battleSelectionLimit)]
 			var sb strings.Builder
 			sb.WriteString("1\n加入谁的战斗呢？\n")
 			ids := make([]int, len(cands))
@@ -105,16 +118,16 @@ func (w *World) JoinBattle(charID int) {
 // joinBattleReply 是 CHAR_JoinBattle_WindowResult：再检查一次（没组队、对方开着求救、在身边）。
 func (w *World) joinBattleReply(e *entity, win *npcWindow, button int, arg string) {
 	n := data.Atoi(arg) - 1
-	if button != 0 || n < 0 || n >= len(win.ids) || e.party != nil || e.fight != nil {
+	if button != 0 || n < 0 || n >= len(win.ids) || e.party != nil || e.fight != nil || e.watch != nil || w.watchOnlyFloor(e.floor) {
 		return
 	}
-	if o := w.players[win.ids[n]]; o != nil && o.fight != nil && o.fight.room.help && chebyshev(e, o) <= 1 {
+	if o := w.players[win.ids[n]]; rescueTarget(o) && chebyshev(e, o) <= 1 {
 		w.rescueEntry(e, o)
 	}
 }
 
 // rescueEntry 是 BATTLE_RescueEntry：站进对方那一边的第一个空位。
-func (w *World) rescueEntry(e, target *entity) {
+func (w *World) rescueEntry(e, target *entity) bool {
 	room := target.fight.room
 	slot := -1
 	for i := 0; i < partyMax; i++ {
@@ -125,11 +138,12 @@ func (w *World) rescueEntry(e, target *entity) {
 	}
 	if slot < 0 || len(room.members) == 0 {
 		w.sysMsg(e, "无法参战。", colorYellow)
-		return
+		return false
 	}
 	w.joinRoom(room, e, slot)
 	e.fight.rescuePending = true
 	w.broadcastMark(e)
+	return true
 }
 
 // rescueDepartures matches BATTLE_OnlyRescue: when only newly arrived rescuers
