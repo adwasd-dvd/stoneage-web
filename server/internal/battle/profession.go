@@ -35,7 +35,7 @@ func (b *Battle) applyProfessionStatusRecovery(f *Fighter, ev *[]Event) {
 	}
 	if f.status[StParalysis] <= 0 && f.status[StSleep] <= 0 &&
 		f.status[StStone] <= 0 && f.dizzy <= 0 && f.status[StIceArrow] <= 0 &&
-		f.status[StEntwine] <= 0 && f.status[StDragnet] <= 0 {
+		f.status[StEntwine] <= 0 && f.status[StDragnet] <= 0 && f.status[StEncloseShock] <= 0 {
 		return
 	}
 	heal := min(f.MaxHP-f.HP, f.MaxHP*min(10, f.ProfessionRecoveryRank)*2/100)
@@ -91,6 +91,10 @@ func ProfessionUse(skill data.ProfessionSkill, proficiency int) (ProfessionSkill
 	case 14:
 		use.Rank = ProfessionMagicRank(proficiency)
 		use.MP = [...]int{0, 20, 20, 25, 25, 30, 30, 35, 35, 40, 40}[use.Rank]
+	case 15, 16, 17:
+		rank := ProfessionMagicRank(proficiency)
+		use.MP = [...]int{0, 20, 20, 20, 30, 30, 30, 40, 40, 40, 50}[rank]
+		use.TargetMode = data.MagicTargetOther
 	case 22, 23, 24, 38, 39, 40, 42, 46, 48, 50, 51, 54, 55:
 	case 41:
 		use.TargetMode = data.MagicTargetOneRow
@@ -178,6 +182,10 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 		return
 	}
 	skill := c.ProfessionSkill
+	if skill.ID >= 15 && skill.ID <= 17 {
+		b.useProfessionEnclose(f, c, ev)
+		return
+	}
 	if skill.ID == 56 {
 		b.useProfessionDocile(f, c, ev)
 		return

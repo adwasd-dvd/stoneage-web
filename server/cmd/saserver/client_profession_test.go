@@ -64,7 +64,8 @@ func testClientProfessionBattleSeams(t *testing.T, dir string) {
 		!strings.Contains(battle.Body.String(), `case "trap": {`) || !strings.Contains(battle.Body.String(), "a.rideHp = e.rideHp;") ||
 		!strings.Contains(battle.Body.String(), `case "parry":`) || !strings.Contains(battle.Body.String(), "this.animOnce(readyEffect, a.x - 8, a.y - 51, now)") ||
 		!strings.Contains(battle.Body.String(), `"挑拨"`) ||
-		!strings.Contains(battle.Body.String(), `["水附体", "冰箭降敏", "嗜血蛊", "恐惧"]`) ||
+		!strings.Contains(battle.Body.String(), `19: "灼烧", 20: "霜冻", 21: "电击", 22: "火附体", 23: "冰附体", 24: "雷附体"`) ||
+		!strings.Contains(battle.Body.String(), `11: "水附体", 12: "冰箭降敏", 13: "嗜血蛊", 14: "恐惧"`) ||
 		!strings.Contains(battle.Body.String(), `if (this.professionCharging) {`) ||
 		!strings.Contains(battle.Body.String(), `!this.petSkillForgotten(s.slot)`) ||
 		!strings.Contains(battle.Body.String(), `pet.info.skills.filter((skill) => !this.petSkillForgotten(skill.slot))`) ||

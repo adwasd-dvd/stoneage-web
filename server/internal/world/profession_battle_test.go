@@ -1303,3 +1303,50 @@ func TestProfessionIceMirrorBattleCommandWithReferenceCatalog(t *testing.T) {
 		t.Fatalf("wrong damage, animation or MP settlement for Ice Mirror: %+v", turn)
 	}
 }
+
+func TestProfessionEncloseBattleCommandsWithReferenceCatalog(t *testing.T) {
+	pack := os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
+	if pack == "" {
+		t.Skip("set the reference data directory")
+	}
+	skills, err := data.LoadProfessionSkills(filepath.Join(pack, "profession.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, db, _ := setup(t)
+	for _, tc := range []struct{ id, status, practice int }{
+		{15, battle.StFireEnclose, 18}, {16, battle.StThunderEnclose, 20}, {17, battle.StIceEnclose, 19},
+	} {
+		skill := skills[tc.id]
+		t.Run(skill.Name, func(t *testing.T) {
+			c, cl := petOwner(t, w, db, fmt.Sprintf("enclose-%d", tc.id), 80, 70)
+			id := int(c.ID)
+			foe := &battle.Fighter{Slot: 10, HP: 5000, MaxHP: 5000, Tactics: "gu:1"}
+			w.Do(func() {
+				game := *w.game
+				game.ProfessionSkills = skills
+				w.game = &game
+				e := w.players[id]
+				e.char.Profession, e.char.MP = professionWizard, 60
+				e.char.ProfessionSkills = fmt.Sprintf(`[{"ID":%d,"Proficiency":10000},{"ID":%d,"Proficiency":101}]`, tc.id, tc.practice)
+				e.pets.Battle = -1
+				w.startBattleWith(e, []*battle.Fighter{foe}, nil, func(string, []*entity) {})
+				e.fight.b.Rnd = rand.New(rand.NewPCG(1, 9))
+				e.fight.b.F[e.fight.slot].FixQuick = 500
+			})
+			start, ok := find[*proto.BattleStart](cl.take())
+			if !ok || len(start.ProfessionSkills) != 1 || start.ProfessionSkills[0].Mp != 50 ||
+				start.ProfessionSkills[0].TargetMode != data.MagicTargetOther {
+				t.Fatalf("missing original enclose battle menu option: %+v", start)
+			}
+			w.BattleCommand(id, "profession", start.MySlot, 0)
+			turn, ok := find[*proto.BattleTurn](cl.take())
+			if !ok || turn.Self == nil || turn.Self.Mp != 10 || !slices.ContainsFunc(turn.Events, func(e proto.BattleEvent) bool {
+				return e.Skill == skill.Name && e.Target == start.MySlot && e.Effect == skill.AttackSprite &&
+					e.Status == tc.status && e.ActorMp == 10
+			}) {
+				t.Fatalf("wrong self-cast status, animation or MP: %+v", turn)
+			}
+		})
+	}
+}

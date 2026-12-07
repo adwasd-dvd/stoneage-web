@@ -58,6 +58,12 @@ const (
 	StDragnet    // 天罗地网
 	StOblivion   // 遗忘
 	StInstigate  // 挑拨
+	StEncloseBurn
+	StEncloseFrost
+	StEncloseShock
+	StFireEnclose
+	StIceEnclose
+	StThunderEnclose
 	stCount
 )
 
@@ -186,6 +192,8 @@ type Fighter struct {
 	professionModifiers   [3]professionModifier
 	professionDuck        bool
 	professionChaos       bool
+	encloseRank           int
+	encloseQuickRestore   int
 	scapegoatDefRestore   int // FIXTOUGH is recomputed at the next round
 	professionHit         int // current-turn adjustment to WORKHITRIGHT
 	professionAimTurns    int
@@ -242,7 +250,7 @@ func (f *Fighter) Status() int {
 
 func (f *Fighter) canMove() bool {
 	return f.status[StParalysis] <= 0 && f.status[StStone] <= 0 && f.status[StSleep] <= 0 &&
-		f.status[StBarrier] <= 0 && f.status[StDragnet] <= 0 && f.dizzy <= 0
+		f.status[StBarrier] <= 0 && f.status[StDragnet] <= 0 && f.status[StEncloseShock] <= 0 && f.dizzy <= 0
 }
 
 // attrs 是计算属性相克用的四属性：属性反转时地↔火、水↔风对调。
@@ -516,6 +524,8 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 			f.FixDef += f.instigateRestore[1]
 			f.FixQuick += f.instigateRestore[2]
 			f.instigateRestore = [3]int{}
+			f.FixQuick += f.encloseQuickRestore
+			f.encloseQuickRestore = 0
 		}
 		if !f.Alive() {
 			continue
@@ -565,10 +575,15 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 	for i, c := range all {
 		w := b.F[i].rideQuick() + 20
 		penaltyMin, penaltyMax := 0.0, w*0.1
-		if c.Kind == Profession && c.ProfessionSkill != nil && c.ProfessionSkill.ID == 14 {
-			// BATTLE_DexCalc uses the caster's own quickness for Ice Mirror.
-			w = float64(b.F[i].Quick + 20)
-			penaltyMin, penaltyMax = w*0.2, w*0.5
+		if c.Kind == Profession && c.ProfessionSkill != nil {
+			switch c.ProfessionSkill.ID {
+			case 14:
+				w = float64(b.F[i].Quick + 20)
+				penaltyMin, penaltyMax = w*0.2, w*0.5
+			case 15, 16, 17:
+				w = float64(b.F[i].Quick + 20)
+				penaltyMin, penaltyMax = w*0.3, w*0.5
+			}
 		}
 		dex := w - b.rand(penaltyMin, penaltyMax)
 		if c.Kind == UseItem {
@@ -712,6 +727,13 @@ func (b *Battle) statusSeq(f *Fighter, c Command, ev *[]Event) (Command, bool) {
 		case StIceArrow:
 			f.Quick -= f.FixQuick - f.FixQuick*(100-f.professionIceLoss)/100
 			f.showProfessionModifier(40, -f.professionIceLoss, ev)
+		case StEncloseBurn:
+			b.tickEncloseBurn(f, ev)
+			if !f.Alive() {
+				return c, false
+			}
+		case StEncloseFrost:
+			f.tickEncloseFrost(ev)
 		case StBloodWorms:
 			b.tickProfessionWorms(f, ev)
 			if !f.Alive() {
@@ -747,6 +769,9 @@ func (b *Battle) statusSeq(f *Fighter, c Command, ev *[]Event) (Command, bool) {
 		f.charge = -1
 	}
 	if stunned || f.entwineRound == b.Turn+1 {
+		if stunStatus == StEncloseShock {
+			stunStatus = f.Status()
+		}
 		*ev = append(*ev, Event{Actor: f.Slot, Kind: Stun, Target: -1, HP: f.HP, Status: stunStatus, Guardian: -1})
 		return c, false
 	}
@@ -770,11 +795,11 @@ func (b *Battle) act(f *Fighter, c Command, ev *[]Event) {
 	case f.charge == 0:
 		f.charge = -1
 		f.Atk = f.FixAtk + int(float64(f.FixAtk)*float64(f.chargeP)*0.01)
-		b.attackSeq(f, c.Target, attackOpts{name: "突击"}, ev)
+		b.attackSeq(f, c.Target, attackOpts{name: "突击", encloseHit: true}, ev)
 		return
 	case f.hidden:
 		f.hidden = false
-		b.attackSeq(f, f.earthT, attackOpts{name: f.earthN, dmgMod: 1 + 0.01*float64(f.earthP)}, ev)
+		b.attackSeq(f, f.earthT, attackOpts{name: f.earthN, dmgMod: 1 + 0.01*float64(f.earthP), encloseHit: true}, ev)
 		return
 	}
 	switch c.Kind {
@@ -857,6 +882,7 @@ type attackOpts struct {
 	cavalryPetPercent int // Seat attack's share for a live defending mount.
 
 	professionEnragePet bool
+	encloseHit          bool
 }
 
 // icon 是攻击者头上要画的技能图示（Event.Icon）。
@@ -1173,6 +1199,9 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	}
 	if dmg > 0 && o.status > 0 && d.HP > 0 && b.statusCheck(a, d, o.status) {
 		d.status[o.status] = o.turns + 1
+	}
+	if o.encloseHit && dmg > 0 && a.Player && d.Alive() {
+		b.applyEncloseHit(a, d)
 	}
 	if dmg > 0 && o.drain > 0 {
 		a.HP = min(a.MaxHP, a.HP+dmg*o.drain/100)

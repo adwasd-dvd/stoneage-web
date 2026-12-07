@@ -45,6 +45,7 @@ func TestProfessionTeachersUseReferenceCatalog(t *testing.T) {
 	advanced := findNPC(t, w, "welfare", "file:sa70/warsk2")
 	hunterAdvanced := findNPC(t, w, "welfare", "file:sa70/hunsk2")
 	wizardAdvanced := findNPC(t, w, "welfare", "file:sa70/wizsk2")
+	wizard := findNPC(t, w, "welfare", "file:sa70/wizsk")
 	hunter := findNPC(t, w, "welfare", "file:sa70/hunsk3")
 	// findNPC matches substrings, so resolve the starter teacher by its training hall.
 	if start.floor != 8216 {
@@ -52,6 +53,16 @@ func TestProfessionTeachersUseReferenceCatalog(t *testing.T) {
 			for _, n := range w.floors[8216] {
 				if n.npc != nil && n.npc.Function == "welfare" {
 					start = n
+					break
+				}
+			}
+		})
+	}
+	if wizard.floor != 8218 {
+		w.Do(func() {
+			for _, n := range w.floors[8218] {
+				if n.npc != nil && n.npc.Function == "welfare" {
+					wizard = n
 					break
 				}
 			}
@@ -76,9 +87,17 @@ func TestProfessionTeachersUseReferenceCatalog(t *testing.T) {
 		}
 		return win
 	}
-	buy := func(n *entity, row, want, reply string) {
+	buy := func(n *entity, row, want, reply string, nextPage ...bool) {
 		t.Helper()
 		win := open(n)
+		if len(nextPage) != 0 && nextPage[0] {
+			w.NpcWindowReply(id, n.id, win.Seq, BtnNext, "")
+			page, ok := find[*proto.NpcWindow](cl.take())
+			if !ok || page.Buttons&BtnPrev == 0 {
+				t.Fatal("missing next page of the original instructor")
+			}
+			win = page
+		}
 		w.NpcWindowReply(id, n.id, win.Seq, 0, row)
 		confirm, ok := find[*proto.NpcWindow](cl.take())
 		if !ok || !strings.Contains(confirm.Text, want) {
@@ -137,6 +156,22 @@ func TestProfessionTeachersUseReferenceCatalog(t *testing.T) {
 		len(list) != 2 || list[1] != (learnedProfessionSkill{ID: 14, Proficiency: 1000}) ||
 		saved.Gold != 49000 || saved.ProfessionPoints != 0 {
 		t.Fatalf("wrong Ice Mirror purchase: skills=%q gold=%d points=%d error=%v", saved.ProfessionSkills, saved.Gold, saved.ProfessionPoints, err)
+	}
+	place(wizard)
+	w.Do(func() { w.players[id].char.ProfessionPoints = 3 })
+	buy(wizard, "6", game.ProfessionSkills[15].Name, "您学习了")
+	buy(wizard, "7", game.ProfessionSkills[16].Name, "您学习了")
+	buy(wizard, "1", game.ProfessionSkills[17].Name, "您学习了", true)
+	flushSaves(w)
+	saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil || json.Unmarshal([]byte(saved.ProfessionSkills), &list) != nil ||
+		len(list) != 5 || saved.Gold != 46000 || saved.ProfessionPoints != 0 {
+		t.Fatalf("wrong enclose purchase: skills=%q gold=%d points=%d error=%v", saved.ProfessionSkills, saved.Gold, saved.ProfessionPoints, err)
+	}
+	for i, got := range list[2:] {
+		if got != (learnedProfessionSkill{ID: 15 + i, Proficiency: 1000}) {
+			t.Errorf("wrong enclose skill at %d: %+v", i, got)
+		}
 	}
 	place(hunter)
 	win := open(hunter)

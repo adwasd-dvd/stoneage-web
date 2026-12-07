@@ -169,22 +169,21 @@ func patchProfessionBattleStatus(battle []byte) []byte {
         this.host.ui.texts.push({ x: a.x, y: a.y - 46, text: ELEM[a.f.boundary] + "结界", color: FONT.AQUA, align: "center" });
       }
 `
+	const statusName = `({11: "水附体", 12: "冰箭降敏", 13: "嗜血蛊", 14: "恐惧", 17: "遗忘", 18: "挑拨",
+          19: "灼烧", 20: "霜冻", 21: "电击", 22: "火附体", 23: "冰附体", 24: "雷附体"})[a.status]`
 	const modern = `        const control = CONTROL_STATUS[a.status];`
 	if bytes.Contains(battle, []byte(modern)) {
 		return replaceClientScript(battle,
 			`      // 异常状态动画（katino）
       if (!a.dead) {`, boundary+`      // 异常状态动画（katino）
       if (!a.dead) {`,
-			modern, `        const control = a.status === 18 ? "挑拨" : a.status === 17 ? "遗忘" : (a.status >= 11 && a.status <= 14
-          ? ["水附体", "冰箭降敏", "嗜血蛊", "恐惧"][a.status - 11] : null) ?? CONTROL_STATUS[a.status];`)
+			modern, `        const control = `+statusName+` ?? CONTROL_STATUS[a.status];`)
 	}
 	return replaceClientScript(battle,
 		`      if (a.status > 0 && !a.dead) this.animAt(STATUS_SPR[a.status], a.x, a.y - 64, now);`,
-		boundary+`      if ((a.status === 17 || a.status === 18) && !a.dead) {
-        this.host.ui.texts.push({ x: a.x, y: a.y - 64, text: a.status === 17 ? "遗忘" : "挑拨", color: FONT.AQUA, align: "center" });
-      } else if (a.status >= 11 && a.status <= 14 && !a.dead) {
-        const name = ["水附体", "冰箭降敏", "嗜血蛊", "恐惧"][a.status - 11];
-        this.host.ui.texts.push({ x: a.x, y: a.y - 64, text: name, color: FONT.AQUA, align: "center" });
+		boundary+`      const professionStatus = `+statusName+`;
+      if (professionStatus && !a.dead) {
+        this.host.ui.texts.push({ x: a.x, y: a.y - 64, text: professionStatus, color: FONT.AQUA, align: "center" });
       } else if (a.status > 0 && !a.dead) this.animAt(STATUS_SPR[a.status], a.x, a.y - 64, now);`)
 }
 
