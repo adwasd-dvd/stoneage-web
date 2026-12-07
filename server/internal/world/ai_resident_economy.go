@@ -385,7 +385,7 @@ func (w *World) residentSupplyRecoveryPoints(e *entity, shortfallBefore, proceed
 func (w *World) residentSalePetSlot(e *entity) int {
 	for i := 1; i < len(e.pets.Pets); i++ {
 		p := e.pets.Pets[i]
-		if p == nil || p.Owner != e.char.ID || p.FreeName != "" || p.Level > 5 || p.GetLevel > 5 ||
+		if p == nil || p.CommissionID != 0 || p.Owner != e.char.ID || p.FreeName != "" || p.Level > 5 || p.GetLevel > 5 ||
 			p.Rare != 0 || p.LimitLevel != 0 || p.Trans != 0 || p.EventPet || p.Guard || p.Away ||
 			p.MailItem != nil || len(p.Items) != 0 || strings.HasPrefix(p.Name, "*") ||
 			i == e.pets.Battle || i == e.pets.Ride || e.pets.Standby&(1<<i) != 0 {
@@ -451,6 +451,25 @@ func (w *World) sellResidentPet(e *entity) bool {
 	return true
 }
 
+// Reserve one matching wild opponent while the resident clears the other enemies.
+func (w *World) residentCommissionCaptureTarget(e *entity, player *battle.Fighter) int {
+	order, ft := e.aiActor.commission, e.fight
+	if order.ID == 0 || order.Kind != "capture" || order.State != "accepted" ||
+		e.aiActor.resident.returning || e.pets.hasCommissionPet(order.ID) ||
+		e.pets.freeCount() < residentCaptureMinimumSlots(e.aiActor.resident) ||
+		ft.room.pvp || ft.room.npc != nil || ft.room.onEnd != nil || len(ft.room.members) != 1 ||
+		player.HP*2 < player.MaxHP || ft.babyCaptureAttempts >= 4 {
+		return -1
+	}
+	for _, foe := range ft.b.F {
+		if foe.Alive() && foe.Enemy() && foe.Seed != nil && foe.Seed.TempNo == order.Target &&
+			w.canCapture(e, foe) && battle.CaptureRate(player, foe) > 0 {
+			return foe.Slot
+		}
+	}
+	return -1
+}
+
 func (w *World) residentCaptureCommand(e *entity, player *battle.Fighter) *battle.Command {
 	ft, r := e.fight, e.aiActor.resident
 	replacing := w.aiActors.adaptiveTraining && r.script == nil && w.residentNeedsReplacementPet(e)
@@ -478,6 +497,10 @@ func (w *World) residentCaptureCommand(e *entity, player *battle.Fighter) *battl
 	enemy := ft.b.F[target]
 	if enemy.Seed == nil || !w.canCapture(e, enemy) || battle.CaptureRate(player, enemy) <= 0 {
 		return nil
+	}
+	if w.residentCommissionCaptureTarget(e, player) == target {
+		ft.babyCaptureAttempts++
+		return &battle.Command{Kind: battle.Capture, Target: target}
 	}
 	if replacing && e.pets.freeCount() == 1 && w.now().Before(r.nextBackupStorage) &&
 		(enemy.Level < max(15, e.char.Level/2) || enemy.Level > e.char.Level) {

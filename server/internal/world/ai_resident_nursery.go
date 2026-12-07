@@ -164,6 +164,10 @@ func (w *World) residentWildMountOffer(e *entity) (aiWaypoint, string) {
 // Verify player-facing guide coordinates against the actual overlapping
 // encounter area, including enemies' capture flags and group requirements.
 func (w *World) residentAreaOffersBaby(e *entity, area data.EncountArea, temp int) bool {
+	return w.residentAreaOffersCapture(e, area, temp, true)
+}
+
+func (w *World) residentAreaOffersCapture(e *entity, area data.EncountArea, temp int, babyOnly bool) bool {
 	if area.ProbMax <= 0 {
 		return false
 	}
@@ -176,7 +180,7 @@ func (w *World) residentAreaOffersBaby(e *entity, area data.EncountArea, temp in
 		}
 		for j, id := range group.Enemies {
 			enemy := bd.Enemies[id]
-			if enemy == nil || group.Probs[j] <= 0 || enemy.TempNo != temp || enemy.LvMin != 1 || enemy.PetFlag == 0 {
+			if enemy == nil || group.Probs[j] <= 0 || enemy.TempNo != temp || babyOnly && enemy.LvMin != 1 || enemy.PetFlag == 0 {
 				continue
 			}
 			ready := true

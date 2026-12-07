@@ -688,7 +688,7 @@ func (w *World) residentRoutePetReady(e *entity, route *activities.NativeRoute, 
 }
 
 func (w *World) residentRoutePetQualified(e *entity, route *activities.NativeRoute, pet *Pet) bool {
-	return pet.Level*100 >= e.char.Level*max(75, route.MinPetLevelPercent) &&
+	return pet.CommissionID == 0 && pet.Level*100 >= e.char.Level*max(75, route.MinPetLevelPercent) &&
 		w.petLoyalty(e, pet) >= max(residentSafeBattleLoyalty, route.MinPetLoyalty)
 }
 
