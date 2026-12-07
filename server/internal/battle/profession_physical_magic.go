@@ -27,8 +27,27 @@ func (b *Battle) useProfessionThroughAttack(f *Fighter, c Command, ev *[]Event) 
 		targets = []int{max(slot, paired), min(slot, paired)}
 	}
 
-	skill := *c.ProfessionSkill
-	effect, animation := professionThroughAnimation(skill, slot)
+	effect, animation := professionThroughAnimation(*c.ProfessionSkill, slot)
+	b.castProfessionPhysicalMagic(f, c, targets, effect, animation, ev)
+}
+
+func (b *Battle) useProfessionConvolute(f *Fighter, c Command, ev *[]Event) {
+	if !b.ValidProfessionTarget(f, c.Target, ProfessionSkillUse{TargetMode: data.MagicTargetOneRow}) {
+		return
+	}
+	targets := b.magicTargets(c.Target, false)
+	// BATTLE_MultiList can select the other row of the same side. The
+	// animation follows the resolved row, including when only one slot lives.
+	row := [...]int{26, 25, 23, 24}[targets[0]/(SideOffset/2)]
+	skill := c.ProfessionSkill
+	column := [...]int{13, 15, 9, 11}[row-23]
+	animation := fmt.Sprintf("3|0|%d|%d|%d|%d", field(skill.Options, 2),
+		field(skill.Options, column), field(skill.Options, column+1), skill.ReadySprite)
+	b.castProfessionPhysicalMagic(f, c, targets, 101656, animation, ev)
+}
+
+func (b *Battle) castProfessionPhysicalMagic(f *Fighter, c Command, targets []int, effect int, animation string, ev *[]Event) {
+	skill, rank := c.ProfessionSkill, c.ProfessionRank
 	hitBonus := f.professionHit
 	for i, target := range targets {
 		t := b.F[target]
@@ -39,7 +58,11 @@ func (b *Battle) useProfessionThroughAttack(f *Fighter, c Command, ev *[]Event) 
 			// The native magic dispatcher invokes the physical formula after its
 			// own avoidance roll. Guard suppresses physical dodge, but this
 			// damage is applied directly to each fighter and its mount.
-			if c.ProfessionRank < 10 {
+			if skill.ID == 41 {
+				// CONVOLUTE reduces the working attack before each physical
+				// roll, even on a physical dodge. Resolve rebuilds it next turn.
+				f.Atk = f.Atk * (50 + rank) / 100
+			} else if rank < 10 {
 				f.professionHit -= 50
 			}
 			damage := 0
@@ -49,8 +72,11 @@ func (b *Battle) useProfessionThroughAttack(f *Fighter, c Command, ev *[]Event) 
 			case !b.duck(f, t, 0):
 				damage = b.damage(f, t)
 			}
+			if skill.ID == 39 {
+				damage = damage * (70 - 20*i + 2*rank) / 100
+			}
 			e.Result = MagicDamage
-			b.applyProfessionMagicDamage(f, t, max(0, damage)*(70-20*i+2*c.ProfessionRank)/100, &e)
+			b.applyProfessionMagicDamage(f, t, max(0, damage), &e)
 		}
 		*ev = append(*ev, e)
 	}

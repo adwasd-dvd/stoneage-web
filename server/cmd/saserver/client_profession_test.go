@@ -16,6 +16,42 @@ func TestClientProfessionBattleSeams(t *testing.T) {
 	if dir == "" {
 		t.Skip("set the shipped client directory")
 	}
+	testClientProfessionBattleSeams(t, dir)
+}
+
+func TestClientProfessionNewBuildSeams(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node is needed for the client build")
+	}
+	if err := exec.Command(node, "-e", `if (!require("node:module").stripTypeScriptTypes) process.exit(1)`).Run(); err != nil {
+		t.Skip("Node does not support the client build")
+	}
+	source := filepath.Join("..", "..", "..", "client")
+	if _, err := os.Stat(filepath.Join(source, "build.mjs")); os.IsNotExist(err) {
+		t.Skip("client source is not in this checkout")
+	}
+	dir := t.TempDir()
+	if err := os.CopyFS(filepath.Join(dir, "src"), os.DirFS(filepath.Join(source, "src"))); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"build.mjs", "index.html"} {
+		body, err := os.ReadFile(filepath.Join(source, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), body, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if output, err := exec.Command(node, filepath.Join(dir, "build.mjs")).CombinedOutput(); err != nil {
+		t.Fatalf("new client build failed: %v\n%s", err, output)
+	}
+	testClientProfessionBattleSeams(t, dir)
+}
+
+func testClientProfessionBattleSeams(t *testing.T, dir string) {
+	t.Helper()
 	files := os.DirFS(dir)
 	handler := clientFieldCompatibility(http.FileServerFS(files), files)
 	battle := httptest.NewRecorder()
@@ -26,7 +62,7 @@ func TestClientProfessionBattleSeams(t *testing.T) {
 		!strings.Contains(battle.Body.String(), "syncProfessionBattleMP(this, m)") ||
 		!strings.Contains(battle.Body.String(), `case "feint":`) || !strings.Contains(battle.Body.String(), "if (e.stat === 1)") ||
 		!strings.Contains(battle.Body.String(), `case "trap": {`) || !strings.Contains(battle.Body.String(), "a.rideHp = e.rideHp;") ||
-		!strings.Contains(battle.Body.String(), `case "parry":`) || !strings.Contains(battle.Body.String(), "this.animOnce(readyEffect, a.x, a.y, now)") ||
+		!strings.Contains(battle.Body.String(), `case "parry":`) || !strings.Contains(battle.Body.String(), "this.animOnce(readyEffect, a.x - 8, a.y - 51, now)") ||
 		!strings.Contains(battle.Body.String(), `["水附体", "冰箭降敏", "嗜血蛊", "恐惧"]`) ||
 		!strings.Contains(battle.Body.String(), `if (this.professionCharging) {`) ||
 		!strings.Contains(battle.Body.String(), "if (e.fall) a.f.sprite = a.f.fallSprite;") {
@@ -104,7 +140,8 @@ assert.deepEqual(sent, [["profession", 0, 4], "profession"]);
 battle.sent = false;
 battle.me = 10;
 battle.fighters.set(10, f);
-battle.professionSkills = [{slot: 6, name: "火星球", mp: 10, targetMode: 10}];
+f.mp = 28;
+battle.professionSkills = [{slot: 6, name: "回旋攻击", mp: 28, targetMode: 10}];
 hit = "battle-profession";
 professionMenu(battle, ui, {});
 hit = "profession-pick-6";
