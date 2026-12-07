@@ -175,13 +175,13 @@ func patchProfessionBattleStatus(battle []byte) []byte {
 			`      // 异常状态动画（katino）
       if (!a.dead) {`, boundary+`      // 异常状态动画（katino）
       if (!a.dead) {`,
-			modern, `        const control = a.status === 17 ? "遗忘" : (a.status >= 11 && a.status <= 14
+			modern, `        const control = a.status === 18 ? "挑拨" : a.status === 17 ? "遗忘" : (a.status >= 11 && a.status <= 14
           ? ["水附体", "冰箭降敏", "嗜血蛊", "恐惧"][a.status - 11] : null) ?? CONTROL_STATUS[a.status];`)
 	}
 	return replaceClientScript(battle,
 		`      if (a.status > 0 && !a.dead) this.animAt(STATUS_SPR[a.status], a.x, a.y - 64, now);`,
-		boundary+`      if (a.status === 17 && !a.dead) {
-        this.host.ui.texts.push({ x: a.x, y: a.y - 64, text: "遗忘", color: FONT.AQUA, align: "center" });
+		boundary+`      if ((a.status === 17 || a.status === 18) && !a.dead) {
+        this.host.ui.texts.push({ x: a.x, y: a.y - 64, text: a.status === 17 ? "遗忘" : "挑拨", color: FONT.AQUA, align: "center" });
       } else if (a.status >= 11 && a.status <= 14 && !a.dead) {
         const name = ["水附体", "冰箭降敏", "嗜血蛊", "恐惧"][a.status - 11];
         this.host.ui.texts.push({ x: a.x, y: a.y - 64, text: name, color: FONT.AQUA, align: "center" });

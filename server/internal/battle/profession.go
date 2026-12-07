@@ -93,7 +93,7 @@ func ProfessionUse(skill data.ProfessionSkill, proficiency int) (ProfessionSkill
 		use.TargetMode = data.MagicTargetOneRow
 	case 34, 35, 36, 37, 59, 60, 61:
 		use.Self = true
-	case 56, 58:
+	case 52, 56, 58:
 		use.TargetMode = data.MagicTargetOther
 	case 57, 62:
 		use.TargetMode = ProfessionTargetBattlePet
@@ -222,6 +222,9 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 		b.useProfessionConvolute(f, c, ev)
 		return
 	}
+	if skill.ID == 52 && c.Target >= Slots {
+		c.Target = 0
+	}
 	if c.Target < 0 || c.Target >= Slots {
 		return
 	}
@@ -282,6 +285,10 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 		if target.Pet {
 			b.useProfessionOblivion(f, target, c, ev)
 		}
+		return
+	}
+	if skill.ID == 52 {
+		b.useProfessionInstigate(f, target, c, ev)
 		return
 	}
 	if target.Side() == f.Side() {

@@ -57,6 +57,7 @@ const (
 	StEntwine    // 树根缠绕
 	StDragnet    // 天罗地网
 	StOblivion   // 遗忘
+	StInstigate  // 挑拨
 	stCount
 )
 
@@ -197,6 +198,8 @@ type Fighter struct {
 	professionWard        professionWard
 	professionCharge      Command
 	professionChargeTurns int
+	instigateLoss         int
+	instigateRestore      [3]int
 	vary                  int    // 暗月变身：变身中剩下的行动次数
 	varySave              [4]int // 变身前的 FixAtk / FixDef / FixQuick / Sprite
 }
@@ -509,6 +512,10 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 		if f != nil {
 			f.FixDef += f.scapegoatDefRestore
 			f.scapegoatDefRestore = 0
+			f.FixAtk += f.instigateRestore[0]
+			f.FixDef += f.instigateRestore[1]
+			f.FixQuick += f.instigateRestore[2]
+			f.instigateRestore = [3]int{}
 		}
 		if !f.Alive() {
 			continue
@@ -719,18 +726,13 @@ func (b *Battle) statusSeq(f *Fighter, c Command, ev *[]Event) (Command, bool) {
 			}
 		case StConfusion:
 			if !stunned && b.randi(1, 100) <= 80 {
-				side, pos := b.randi(0, 1), b.randi(0, 9)
-				c = Command{Kind: Attack, Target: -1}
-				for k := 0; k < SideOffset; k++ {
-					if pos++; pos >= SideOffset {
-						pos = 0
-					}
-					t := side*SideOffset + pos
-					if t != f.Slot && b.F[t].Alive() && !b.F[t].hidden {
-						c.Target = t
-						break
-					}
-				}
+				c = b.disorientedAttack(f, b.randi(0, 1))
+			}
+		case StInstigate:
+			if !stunned && b.randi(1, 100) <= 80 {
+				c = b.disorientedAttack(f, f.Side())
+				f.guard, f.charge, f.com = false, -1, Attack
+				f.applyInstigateLoss()
 			}
 		}
 	}
@@ -965,7 +967,7 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 		if g, ok := b.guardian[d.Slot]; ok {
 			gf := b.F[g]
 			if g != d.Slot && gf.Alive() && !gf.hidden && gf.canMove() &&
-				gf.status[StConfusion] <= 0 && !gf.ProfessionCharging() && gf != a {
+				gf.status[StConfusion] <= 0 && gf.status[StInstigate] <= 0 && !gf.ProfessionCharging() && gf != a {
 				d = gf
 				e.Guardian = g
 			}
