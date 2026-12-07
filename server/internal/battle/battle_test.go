@@ -182,7 +182,7 @@ func TestPickEnemiesFromRealData(t *testing.T) {
 		if a.ZOrder <= 0 {
 			continue
 		}
-		specs := PickEnemies(bd, a, r, nil)
+		specs := PickEnemies(bd, a, r, EncounterCharacter{})
 		if len(specs) == 0 {
 			continue
 		}
@@ -222,7 +222,7 @@ func TestPickEnemiesFromRealData(t *testing.T) {
 			t.Fatalf("未找到區域 %d", areaIdx)
 		}
 		for sample := 0; sample < 100; sample++ {
-			specs := PickEnemies(bd, targetArea, r, nil)
+			specs := PickEnemies(bd, targetArea, r, EncounterCharacter{})
 			for _, s := range specs {
 				if s.Enemy.LvMax > 10 {
 					t.Fatalf("薩村外圍區域 %d 出現高等怪（ID: %d, LvMax: %d > 10）",
@@ -303,13 +303,55 @@ func TestPickEnemiesByItem(t *testing.T) {
 		return &data.EncountArea{EnemyMax: 5, Groups: []int{g}, GroupProbs: []int{100}}
 	}
 	carry := func(id int) func(int) bool { return func(x int) bool { return x == id } }
-	if len(PickEnemies(bd, area(711), r, nil)) != 0 || len(PickEnemies(bd, area(711), r, carry(1))) != 0 {
+	if len(PickEnemies(bd, area(711), r, EncounterCharacter{})) != 0 || len(PickEnemies(bd, area(711), r, EncounterCharacter{HasItem: carry(1)})) != 0 {
 		t.Error("没带结晶石不应遇到宝珠")
 	}
-	if len(PickEnemies(bd, area(711), r, carry(2764))) == 0 {
+	if len(PickEnemies(bd, area(711), r, EncounterCharacter{HasItem: carry(2764)})) == 0 {
 		t.Error("带着结晶石应遇到宝珠")
 	}
-	if len(PickEnemies(bd, area(605), r, nil)) == 0 || len(PickEnemies(bd, area(605), r, carry(2698))) != 0 {
+	if len(PickEnemies(bd, area(605), r, EncounterCharacter{})) == 0 || len(PickEnemies(bd, area(605), r, EncounterCharacter{HasItem: carry(2698)})) != 0 {
 		t.Error("逃走鲁尼帖斯应在带着日记时不出现、没带时出现")
+	}
+}
+
+func TestPickEnemiesByNativeEventFlags(t *testing.T) {
+	bd := &data.BattleData{
+		Groups: map[int]*data.Group{
+			1: {Enemies: []int{10, -1, 11}, Probs: []int{5, 10, 0}, AppearItem: 77, HideItem: -1},
+			2: {Enemies: []int{-1, 21, 22}, Probs: []int{0, 0, 100}, AppearItem: 78, HideItem: -1},
+		},
+		Enemies: map[int]*data.Enemy{},
+		Temps:   map[int]*data.EnemyTemp{1: {}},
+	}
+	for _, id := range []int{10, 11, 21, 22} {
+		bd.Enemies[id] = &data.Enemy{ID: id, TempNo: 1, LvMin: 1, LvMax: 1, CreateMax: 1}
+	}
+	area := &data.EncountArea{
+		EnemyMax: 1, Groups: []int{1}, GroupProbs: []int{1},
+		EventNow: 88, EventDone: 89, EventGroup: 2,
+	}
+	rnd := rand.New(rand.NewPCG(109, 11))
+	who := EncounterCharacter{
+		EventNow:  func(id int) bool { return false },
+		EventDone: func(id int) bool { return id == 89 },
+		HasItem:   func(id int) bool { return id == 77 },
+	}
+	check := func(want int) {
+		t.Helper()
+		for range 16 {
+			got := PickEnemies(bd, area, rnd, who)
+			if len(got) != 1 || got[0].Enemy.ID != want {
+				t.Fatalf("expected native enemy %d but got %+v", want, got)
+			}
+		}
+	}
+	check(10) // A declared current flag takes precedence over the completed flag.
+	who.EventNow = func(id int) bool { return id == 88 }
+	check(21) // Replacement IDs use the selected original group's positional weights.
+	area.EventNow = -1
+	check(21)
+	who.HasItem = nil
+	if got := PickEnemies(bd, area, rnd, who); len(got) != 0 {
+		t.Fatalf("overriding enemy IDs must retain the original group's item gate: %+v", got)
 	}
 }

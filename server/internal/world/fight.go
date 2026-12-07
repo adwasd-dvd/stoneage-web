@@ -141,9 +141,16 @@ func (w *World) rollEncounter(e *entity) {
 	}
 }
 
+func (w *World) encounterCharacter(e *entity) battle.EncounterCharacter {
+	return battle.EncounterCharacter{
+		HasItem:  func(id int) bool { return w.hasItem(e, id) },
+		EventNow: e.eventNow, EventDone: e.eventDone,
+	}
+}
+
 // startBattle 按遇敌区域生成敌人并开打（BATTLE_CreateVsEnemy）。
 func (w *World) startBattle(e *entity, a *data.EncountArea) {
-	specs := battle.PickEnemies(w.game.Battle, a, w.rnd, func(id int) bool { return w.hasItem(e, id) })
+	specs := battle.PickEnemies(w.game.Battle, a, w.rnd, w.encounterCharacter(e))
 	if len(specs) == 0 {
 		return
 	}
