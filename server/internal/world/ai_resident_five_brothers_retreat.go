@@ -217,13 +217,21 @@ func (w *World) walkFiveBrothersExit(e *entity, goal aiWaypoint) bool {
 }
 
 func (w *World) walkPublicResidentExit(e *entity, goal aiWaypoint, reason string) bool {
+	return w.walkPublicResidentExitWithin(e, goal, reason, 0)
+}
+
+func (w *World) walkPublicResidentExitWithin(e *entity, goal aiWaypoint, reason string, maxSteps int) bool {
 	warp, ok := w.game.WarpAt(e.floor, goal.x, goal.y)
 	if !ok || warp.ToFloor != goal.exitFloor || warp.Free != "" {
 		return false
 	}
 	r := e.aiActor.resident
-	if !goal.reached(e.x, e.y) && (r.destination != goal || r.pathFloor != e.floor || r.pathX != e.x || r.pathY != e.y || len(r.path) == 0) {
-		path := w.aiResidentPath(e, goal)
+	if !goal.reached(e.x, e.y) && (r.destination != goal || r.pathFloor != e.floor || r.pathX != e.x ||
+		r.pathY != e.y || len(r.path) == 0 || maxSteps > 0 && len(r.path) > maxSteps) {
+		path := w.learnedAssistPath(e, goal)
+		if len(path) == 0 || maxSteps > 0 && len(path) > maxSteps {
+			path = w.searchAIResidentPath(e, e.x, e.y, goal, maxSteps)
+		}
 		if len(path) == 0 {
 			return false
 		}
