@@ -337,7 +337,7 @@ func (w *World) pickOne(e *entity, o *entity) bool {
 		p := g.pet
 		if g.follow { // 溜着的宠物：等级差、主人照常检查，栏位满了由 CHAR_pickupFollowPet 说
 			switch {
-			case p.Level-e.char.Level > 20 && e.char.Trans <= 0:
+			case !w.canCareForPet(e, p):
 				w.sysMsg(e, "无法照顾该宠物。", colorWhite)
 			case g.owner != e.char.ID:
 				w.sysMsg(e, "无法拾获该宠物。", colorWhite)
@@ -350,7 +350,7 @@ func (w *World) pickOne(e *entity, o *entity) bool {
 		switch {
 		case slot < 0:
 			w.sysMsg(e, "宠物数已满。", colorWhite)
-		case p.Level-e.char.Level > 20 && e.char.Trans <= 0:
+		case !w.canCareForPet(e, p):
 			w.sysMsg(e, "无法照顾该宠物。", colorWhite)
 		case !w.canAdoptGroundPet(e, g):
 			w.sysMsg(e, "无法拾获该宠物。", colorWhite)
