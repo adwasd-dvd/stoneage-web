@@ -292,6 +292,35 @@ func TestResidentLeavesTearSeaAndSellsWithWisdomCrystal(t *testing.T) {
 	})
 }
 
+func TestResidentJoinsNamidaReturnRoadOutsideMarketArea(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 200, 180, 977)
+		clear(e.inv[:])
+		crystal := w.newItem(game.Items[2517])
+		e.inv[data.EquipSlots] = crystal
+		p.resident.returning = true
+		if w.stepResidentTearSeaRetreat(e) {
+			t.Error("a resident without the native pass should not start this return road")
+			return
+		}
+		e.inv[data.EquipSlots+1] = w.newItem(game.Items[2422])
+		if w.returnHome(e) || !w.travelAIResident(e) || p.resident.namidaRetreatStep == 0 ||
+			e.floor != 200 || e.inv[data.EquipSlots] != crystal || !w.hasItem(e, 2422) {
+			t.Error("the native pass should let the resident join the return road on foot with the crystal")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("the retreat test panicked")
+	}
+}
+
 func TestResidentLeavesTearSeaForKoaoWithoutGoodsToSell(t *testing.T) {
 	w, _, game := setup(t)
 	w.Do(func() {
@@ -1555,6 +1584,7 @@ func TestResidentWisdomCrystalClinicRoundTrip(t *testing.T) {
 		e := w.placeAIActor(p, 200, 517, 766)
 		e.char.Level, e.char.HP, e.char.Gold, e.noenemy = 30, 1, 2000, 1
 		p.resident.returning = true
+		p.resident.namidaRetreatStep = 11
 		e.setEventNow(31)
 		crystal := w.newItem(game.Items[2517])
 		e.inv[data.EquipSlots] = crystal
@@ -1573,7 +1603,8 @@ func TestResidentWisdomCrystalClinicRoundTrip(t *testing.T) {
 				break
 			}
 		}
-		if !visited || e.floor != 200 || p.resident.returning || e.char.HP == 1 || e.char.Gold >= 2000 ||
+		if !visited || e.floor != 200 || p.resident.returning || p.resident.namidaRetreatStep != 0 ||
+			e.char.HP == 1 || e.char.Gold >= 2000 ||
 			e.inv[data.EquipSlots] != crystal || !e.eventNow(31) || w.freeBagSlots(e) != 0 {
 			t.Errorf("clinic round trip: visited=%t floor=%d hp=%d gold=%d", visited, e.floor, e.char.HP, e.char.Gold)
 		}
