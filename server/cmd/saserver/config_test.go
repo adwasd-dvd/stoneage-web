@@ -7,6 +7,27 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func TestBattleGoldConfiguration(t *testing.T) {
+	for _, tc := range []struct {
+		yaml string
+		want int
+	}{
+		{"", 0},
+		{"rules:\n  battleGold: -10\n", 0},
+		{"rules:\n  battleGold: 42\n", 42},
+		{"rules:\n  battleGold: 101\n", 100},
+	} {
+		cfg := defaultConfig()
+		if err := yaml.Unmarshal([]byte(tc.yaml), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		r, err := cfg.Rules.world()
+		if err != nil || r.BattleGold != tc.want {
+			t.Errorf("rules %q: battleGold = %d, want %d, err = %v", tc.yaml, r.BattleGold, tc.want, err)
+		}
+	}
+}
+
 // config.local.yaml 只写 rules 的一两项时，其余的项目要保留原来的值。
 func TestRulesPartialOverride(t *testing.T) {
 	cfg := defaultConfig()

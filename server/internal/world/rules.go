@@ -7,6 +7,7 @@ import "time"
 type Rules struct {
 	ExpRate       float64       // 战斗经验的倍率
 	ShareExp      bool          // EXPSHARE：击倒时按队伍中各存活可行动角色的等级分别计经验
+	BattleGold    int           // BATTLEGOLD：普通 PvE 结算时每位存活角色取得的石币
 	DropRate      float64       // 战利品机率的倍率（原版是敌人资料里的千分比）
 	EncounterRate float64       // 遇敌机率的倍率（0 不会遇敌）
 	TurnTime      time.Duration // 每回合选指令的时间（原版 30 秒）

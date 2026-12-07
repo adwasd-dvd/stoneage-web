@@ -46,6 +46,7 @@ type battleRoom struct {
 	field int                                    // 战斗背景（加入的人用同一张）
 	// pvp 是玩家对玩家（BATTLE_TYPE_P_vs_P，duel.go）；charaLost：已经有玩家倒下（BATTLE_FLG_CHARALOST，之后逃跑就要扣 DP）
 	pvp, charaLost bool
+	dpBattle       bool      // 原版 ENEMY_DUELPOINT > 0 的战斗不会发放 BATTLEGOLD
 	watchers       []*entity // 观战的人（watch.go）：收 BattleStart / BattleTurn / BattleJoin / BattleEnd，不在场上
 }
 
@@ -137,6 +138,11 @@ func (w *World) startBattleWith(e *entity, enemies []*battle.Fighter, npc *entit
 	}
 	for _, f := range enemies {
 		b.Add(f)
+		if f.Seed != nil {
+			if enemy := w.game.Battle.Enemies[f.Seed.EnemyID]; enemy != nil && enemy.DuelPoint > 0 {
+				room.dpBattle = true
+			}
+		}
 	}
 	b.CanCapture = func(a, d *battle.Fighter) bool { m := room.member(a.Slot); return m != nil && w.canCapture(m, d) }
 	b.NoAbduct = npc != nil || onEnd != nil         // BATTLE_Abduct：有 WinFunc 的战斗带不走人
@@ -641,6 +647,10 @@ func (w *World) endMember(e *entity, win int) string {
 	}
 	pvp := ft.room.pvp
 	c := &e.char
+	goldBefore := c.Gold
+	if win >= 0 && !pvp && !ft.room.dpBattle && p.Alive() && w.Rules.BattleGold > 0 {
+		c.Gold = min(maxGold(c.Trans), c.Gold+w.Rules.BattleGold)
+	}
 	c.HP, c.MP = p.HP, p.MP
 	c.Items = e.inv.String() // 战斗中的耐久磨损
 	if p.HP <= 0 {
@@ -665,6 +675,9 @@ func (w *World) endMember(e *entity, win int) string {
 				res.Pets = append(res.Pets, w.rideResult(e, ft, rideExp)...)
 			}
 		}
+	}
+	if c.Gold != goldBefore && len(res.Items) == 0 {
+		w.sendInventory(e)
 	}
 	w.settleRide(e, ft)
 	if p.HP <= 0 && !pvp && !p.Flown { // 被击飞的走 UltimateExtra 那一套（afterTurn），不再算普通倒下

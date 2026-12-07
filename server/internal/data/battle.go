@@ -49,6 +49,7 @@ type Enemy struct {
 	CreateMin    int
 	TacticsMode  int
 	Exp          int // -1 表示按等级查表（ENEMY_getExp）
+	DuelPoint    int // 正数使原版战斗走 BATTLE_GetDuelPoint
 	Style        int
 	PetFlag      int
 	Items        [10]int // 掉落道具（ENEMY_ITEM1..10）
@@ -184,7 +185,7 @@ func LoadBattle(dataDir string) (*BattleData, error) {
 		}
 		v := func(i int) int { return num(c[3+i], 0) }
 		e := &Enemy{Name: c[0], Tactics: c[1], ID: v(0), TempNo: v(1), LvMin: v(2), LvMax: v(3),
-			CreateMax: v(4), CreateMin: v(5), TacticsMode: v(6), Exp: v(7), Style: v(9), PetFlag: v(10)}
+			CreateMax: v(4), CreateMin: v(5), TacticsMode: v(6), Exp: v(7), DuelPoint: v(8), Style: v(9), PetFlag: v(10)}
 		for i := 0; i < 10 && 3+21+i < len(c); i++ {
 			e.Items[i] = num(c[3+11+i], 0)
 			e.ItemProbs[i] = num(c[3+21+i], 0)
