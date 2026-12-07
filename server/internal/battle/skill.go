@@ -81,6 +81,9 @@ func (b *Battle) setup(f *Fighter, c Command) Command {
 		return c
 	}
 	c = b.transformLimit(f, c) // 小狐狸 / 乌力的限制（item2.go）
+	if c.Skill != nil && f.Pet && f.ForgottenSkillMask() != 0 && f.forgottenSkill(c.Skill) {
+		c, f.com = Command{Kind: None}, None
+	}
 	s := c.Skill
 	if s != nil {
 		if c2, ok := b.setup2(f, c); ok {

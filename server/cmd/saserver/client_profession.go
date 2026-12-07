@@ -16,7 +16,9 @@ export class BattleScreen {
   professionSkills = [];
   professionPage = null;
   professionPick = null;
-  professionCharging = false;`,
+  professionCharging = false;
+  forgottenPetSkills = 0;
+  petSkillForgotten(slot) { return slot >= 0 && !!(this.forgottenPetSkills & (1 << slot)); }`,
 		`    this.me = m.mySlot;`, `    this.me = m.mySlot;
     this.professionCharging = false;
     this.professionSkills = m.watch ? [] : (m.professionSkills ?? []);`,
@@ -46,6 +48,12 @@ export class BattleScreen {
         case M_MYSELF: return s === me;`,
 		`          rideName: "", rideLevel: 0, rideHp: 0, rideMaxHp: 0, fallSprite: 0 };`,
 		`          rideName: "", rideLevel: 0, rideHp: 0, rideMaxHp: 0, fallSprite: 0, pet: true };`,
+		`atk: pet.info.atk, skills: pet.info.skills } : null,`,
+		`atk: pet.info.atk, skills: pet.info.skills.filter((skill) => !this.petSkillForgotten(skill.slot)) } : null,`,
+		`const s = pet.info.skills.find((x) => x.slot === this.petSkill);`,
+		`const s = pet.info.skills.find((x) => x.slot === this.petSkill && !this.petSkillForgotten(x.slot));`,
+		`const usable = s.field !== FIELD_MAP;`,
+		`const usable = s.field !== FIELD_MAP && !this.petSkillForgotten(s.slot);`,
 		`      case "stat": {`, `      case "profession_boundary":
         steps.push(this.waitStep(1, () => { a.f.boundary = e.statVal ?? 0; }));
         break;
@@ -167,12 +175,14 @@ func patchProfessionBattleStatus(battle []byte) []byte {
 			`      // 异常状态动画（katino）
       if (!a.dead) {`, boundary+`      // 异常状态动画（katino）
       if (!a.dead) {`,
-			modern, `        const control = (a.status >= 11 && a.status <= 14
+			modern, `        const control = a.status === 17 ? "遗忘" : (a.status >= 11 && a.status <= 14
           ? ["水附体", "冰箭降敏", "嗜血蛊", "恐惧"][a.status - 11] : null) ?? CONTROL_STATUS[a.status];`)
 	}
 	return replaceClientScript(battle,
 		`      if (a.status > 0 && !a.dead) this.animAt(STATUS_SPR[a.status], a.x, a.y - 64, now);`,
-		boundary+`      if (a.status >= 11 && a.status <= 14 && !a.dead) {
+		boundary+`      if (a.status === 17 && !a.dead) {
+        this.host.ui.texts.push({ x: a.x, y: a.y - 64, text: "遗忘", color: FONT.AQUA, align: "center" });
+      } else if (a.status >= 11 && a.status <= 14 && !a.dead) {
         const name = ["水附体", "冰箭降敏", "嗜血蛊", "恐惧"][a.status - 11];
         this.host.ui.texts.push({ x: a.x, y: a.y - 64, text: name, color: FONT.AQUA, align: "center" });
       } else if (a.status > 0 && !a.dead) this.animAt(STATUS_SPR[a.status], a.x, a.y - 64, now);`)

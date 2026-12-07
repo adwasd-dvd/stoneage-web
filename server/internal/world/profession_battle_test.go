@@ -750,6 +750,95 @@ func TestProfessionToxinBattleCommandWithReferenceCatalog(t *testing.T) {
 	}
 }
 
+func TestProfessionOblivionUpdatesPetOwnerAndRejectsForgottenCommand(t *testing.T) {
+	pack := os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
+	if pack == "" {
+		t.Skip("set the reference data directory")
+	}
+	skills, err := data.LoadProfessionSkills(filepath.Join(pack, "profession.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, db, game := setup(t)
+	caster, casterClient := petOwner(t, w, db, "oblivion caster", 80, 70)
+	owner, petClient := petOwner(t, w, db, "oblivion owner", 80, 70)
+	casterID, ownerID := int(caster.ID), int(owner.ID)
+	petSlot := givePet(t, w, ownerID, petEnemy(t, game, 1), 50)
+	w.Do(func() {
+		game := *w.game
+		game.ProfessionSkills = skills
+		w.game = &game
+		a, b := w.players[casterID], w.players[ownerID]
+		a.char.Profession, a.char.MP = professionHunter, 30
+		a.char.ProfessionSkills = `[{"ID":62,"Proficiency":10000}]`
+		a.pets.Battle, b.pets.Battle = -1, petSlot
+		if !w.startDuel(a, b) {
+			t.Error("could not start a duel with the reference skill")
+			return
+		}
+		duel := a.fight.b
+		duel.Rnd = rand.New(rand.NewPCG(1, 9))
+		duel.F[a.fight.slot].FixQuick = 500
+		pet := duel.F[b.fight.slot+5]
+		pet.Skills = [7]*data.Skill{{ID: 1}, {ID: 2}, {ID: 3}, {ID: 4}, {ID: 5}, {ID: 6}, {ID: 7}}
+	})
+	start, ok := find[*proto.BattleStart](casterClient.take())
+	if !ok || len(start.ProfessionSkills) != 1 || start.ProfessionSkills[0].Mp != 21 ||
+		start.ProfessionSkills[0].TargetMode != battle.ProfessionTargetBattlePet {
+		t.Fatalf("wrong reference targeting or MP: %+v", start)
+	}
+	petClient.take()
+	w.BattleCommand(casterID, "profession", 15, 0)
+	w.BattleCommand(ownerID, "guard", -1, 0)
+	w.BattlePetCommand(ownerID, -1, -1)
+	ownerTurn, ok := find[*proto.BattleTurn](petClient.take())
+	if !ok || ownerTurn.Self == nil || ownerTurn.Self.PetForgotten == 0 || ownerTurn.Self.PetForgotten&1 != 0 {
+		t.Fatalf("pet owner without a profession did not receive the live restriction: %+v", ownerTurn)
+	}
+	casterTurn, ok := find[*proto.BattleTurn](casterClient.take())
+	if !ok || casterTurn.Self == nil || casterTurn.Self.Mp != 9 {
+		t.Fatalf("wrong reference MP settlement: %+v", casterTurn)
+	}
+	slot := 1
+	for ownerTurn.Self.PetForgotten&(1<<slot) == 0 {
+		slot++
+	}
+	w.BattlePetCommand(ownerID, slot, 0)
+	w.Do(func() {
+		f := w.players[ownerID].fight
+		if f.petCmd == nil || f.petCmd.Kind != battle.None {
+			t.Error("forgotten command was accepted")
+		}
+		pet := f.b.F[f.slot+5]
+		pet.Loyalty, pet.HP = 100, max(1, pet.MaxHP/4)
+		pet.Skills[slot] = &data.Skill{ID: slot + 1, Func: "PETSKILL_SetMagicPet",
+			Target: data.MagicTargetAllMySide, Option: "0|500|HP"}
+		if cmd := w.residentPetHealingCommand(f, pet); cmd != nil {
+			t.Error("resident selected a forgotten healing skill")
+		}
+	})
+	for range 5 {
+		w.BattleCommand(casterID, "guard", -1, 0)
+		w.BattleCommand(ownerID, "guard", -1, 0)
+		w.BattlePetCommand(ownerID, -1, -1)
+	}
+	packets := petClient.take()
+	slices.Reverse(packets)
+	if turn, ok := find[*proto.BattleTurn](packets); !ok || turn.Self == nil || turn.Self.PetForgotten != 0 {
+		t.Fatalf("client did not receive the cleared skill mask: %+v", turn)
+	}
+	w.Do(func() {
+		b := w.players[ownerID]
+		pet := b.fight.b.F[b.fight.slot+5]
+		if pet.ForgottenSkillMask() != 0 {
+			t.Error("the skill locks did not expire")
+		}
+		if cmd := w.residentPetHealingCommand(b.fight, pet); cmd == nil || cmd.Skill != pet.Skills[slot] {
+			t.Error("resident did not recover access to the healing skill")
+		}
+	})
+}
+
 func TestProfessionHunterAliasesWithReferenceCatalog(t *testing.T) {
 	pack := os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
 	if pack == "" {

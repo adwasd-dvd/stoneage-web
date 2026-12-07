@@ -65,6 +65,8 @@ func testClientProfessionBattleSeams(t *testing.T, dir string) {
 		!strings.Contains(battle.Body.String(), `case "parry":`) || !strings.Contains(battle.Body.String(), "this.animOnce(readyEffect, a.x - 8, a.y - 51, now)") ||
 		!strings.Contains(battle.Body.String(), `["水附体", "冰箭降敏", "嗜血蛊", "恐惧"]`) ||
 		!strings.Contains(battle.Body.String(), `if (this.professionCharging) {`) ||
+		!strings.Contains(battle.Body.String(), `!this.petSkillForgotten(s.slot)`) ||
+		!strings.Contains(battle.Body.String(), `pet.info.skills.filter((skill) => !this.petSkillForgotten(skill.slot))`) ||
 		!strings.Contains(battle.Body.String(), `if (this.professionPick?.targetMode === 12) return this.fighters.get(s)?.f.pet === true;`) ||
 		!strings.Contains(battle.Body.String(), `rideMaxHp: 0, fallSprite: 0, pet: true`) ||
 		!strings.Contains(battle.Body.String(), `if (t !== previousTarget) steps.push(this.walkStep(a, () => front(t)));`) ||
@@ -121,13 +123,15 @@ assert.equal(professionMenu(battle, ui, {}), true);
 assert.equal(battle.professionPick.name, "连环攻击");
 assert.equal(battle.selecting, true);
 assert.equal(battle.professionPage, null);
-syncProfessionBattleMP(battle, {self: {professionCharging: true}});
+syncProfessionBattleMP(battle, {self: {professionCharging: true, petForgotten: 6}});
 assert.equal(battle.professionCharging, true);
+assert.equal(battle.forgottenPetSkills, 6);
 assert.equal(f.mp, 7);
 battle.queue.shift()();
 assert.equal(f.mp, 0);
 syncProfessionBattleMP(battle, {});
 assert.equal(battle.professionCharging, false);
+assert.equal(battle.forgottenPetSkills, 0);
 battle.professionSkills = [];
 hit = "battle-profession";
 assert.equal(professionMenu(battle, ui, {}), false);

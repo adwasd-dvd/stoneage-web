@@ -25,7 +25,7 @@
       ["name", "string"], ["sprite", "int"], ["level", "int"], ["maxHp", "int"], ["att", "string"], ["stat", "int"], ["statVal", "int"]],
     "ProfessionFieldSkill": [["slot", "int"], ["name", "string"], ["mp", "int"]],
     "ProfessionBattleSkill": [["slot", "int"], ["name", "string"], ["mp", "int"], ["selfTarget", "bool?"], ["targetMode", "int?"]],
-    "BattleSelfState": [["mp", "int"], ["professionCharging", "bool?"]],
+    "BattleSelfState": [["mp", "int"], ["professionCharging", "bool?"], ["petForgotten", "int?"]],
     "ShopItem": [["name", "string"], ["level", "int"], ["price", "int"], ["image", "int"], ["info", "string"],
       ["sealed", "bool"], ["slot", "int"], ["pile", "int"], ["fame", "int"]],
     "PetSkill": [["slot", "int"], ["id", "int"], ["name", "string"], ["memo", "string"], ["field", "int"], ["target", "int"], ["func", "string"], ["option", "string"]],

@@ -56,6 +56,7 @@ const (
 	StFear       // 世界末日的攻防敏减益
 	StEntwine    // 树根缠绕
 	StDragnet    // 天罗地网
+	StOblivion   // 遗忘
 	stCount
 )
 
@@ -191,6 +192,7 @@ type Fighter struct {
 	professionTrapTurns   int
 	professionTrapDamage  int
 	professionIceLoss     int
+	forgottenSkills       uint8
 	professionWormCaster  *Fighter
 	professionWard        professionWard
 	professionCharge      Command
