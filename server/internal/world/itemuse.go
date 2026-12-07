@@ -151,6 +151,9 @@ func (w *World) useRecoveryField(e, who *entity, slot int, def *data.ItemDef, pe
 		}
 		return
 	}
+	if w.usePetSealItem(e, pet, slot, arg) {
+		return
+	}
 	if strings.Contains(arg, "GETEXP") {
 		w.usePetExperienceStone(e, pet, slot, arg)
 		return
