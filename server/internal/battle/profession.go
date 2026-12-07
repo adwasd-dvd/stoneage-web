@@ -7,8 +7,9 @@ import (
 )
 
 type ProfessionSkillUse struct {
-	MP, Rank int
-	Self     bool
+	MP, Rank   int
+	Self       bool
+	TargetMode int
 }
 
 type ProfessionPractice uint8
@@ -19,6 +20,7 @@ const (
 	PracticeProfessionParry
 	PracticeProfessionFire
 	PracticeProfessionThunder
+	PracticeProfessionIce
 )
 
 // ProfessionUse reports the targeting and MP rules for skill effects implemented here.
@@ -34,6 +36,18 @@ func ProfessionUse(skill data.ProfessionSkill, proficiency int) (ProfessionSkill
 	case 6:
 		use.Rank = ProfessionMagicRank(proficiency)
 		use.MP = [...]int{0, 10, 10, 20, 20, 25, 25, 25, 30, 30, 30}[use.Rank]
+	case 7:
+		use.Rank = ProfessionMagicRank(proficiency)
+		use.MP = [...]int{0, 30, 30, 35, 35, 40, 40, 45, 45, 50, 50}[use.Rank]
+		use.TargetMode = data.MagicTargetAllOtherSide
+	case 8:
+		use.Rank = ProfessionMagicRank(proficiency)
+		use.MP = [...]int{0, 30, 30, 40, 40, 50, 50, 60, 70, 80, 100}[use.Rank]
+		use.TargetMode = data.MagicTargetAllOtherSide
+	case 9:
+		use.Rank = ProfessionMagicRank(proficiency)
+		use.MP = [...]int{0, 30, 30, 35, 35, 40, 40, 45, 45, 50, 50}[use.Rank]
+		use.TargetMode = data.MagicTargetOneRow
 	case 22, 23, 24, 38, 40, 51:
 	case 35, 36, 37:
 		use.Self = true
@@ -61,6 +75,24 @@ func ProfessionUse(skill data.ProfessionSkill, proficiency int) (ProfessionSkill
 	return use, use.MP > 0
 }
 
+func (b *Battle) ValidProfessionTarget(f *Fighter, target int, use ProfessionSkillUse) bool {
+	switch use.TargetMode {
+	case data.MagicTargetAllOtherSide:
+		return target == 20+1-f.Side() && len(b.magicTargets(target, false)) != 0
+	case data.MagicTargetOneRow:
+		firstRow := 23 + f.Side()*2
+		return (target == firstRow || target == firstRow+1) && len(b.magicTargets(target, false)) != 0
+	default:
+		if target < 0 || target >= Slots || !b.F[target].Alive() {
+			return false
+		}
+		if use.Self {
+			return target == f.Slot
+		}
+		return b.F[target].Side() != f.Side()
+	}
+}
+
 func ProfessionMagicRank(proficiency int) int {
 	return min(10, max(1, (proficiency/100-1)/10+1))
 }
@@ -76,11 +108,24 @@ func ProfessionAttackRank(proficiency int) int {
 }
 
 func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
-	if c.ProfessionSkill == nil || c.Target < 0 || c.Target >= Slots {
+	if c.ProfessionSkill == nil {
+		return
+	}
+	skill := c.ProfessionSkill
+	if skill.ID >= 7 && skill.ID <= 9 {
+		mode := data.MagicTargetAllOtherSide
+		if skill.ID == 9 {
+			mode = data.MagicTargetOneRow
+		}
+		if b.ValidProfessionTarget(f, c.Target, ProfessionSkillUse{TargetMode: mode}) {
+			b.useProfessionAreaMagic(f, c, mode, ev)
+		}
+		return
+	}
+	if c.Target < 0 || c.Target >= Slots {
 		return
 	}
 	target := b.F[c.Target]
-	skill := c.ProfessionSkill
 	if skill.ID == 1 || skill.ID == 6 {
 		if !target.Alive() {
 			target = b.pickTarget(f, c.Target)

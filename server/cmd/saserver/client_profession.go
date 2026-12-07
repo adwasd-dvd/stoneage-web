@@ -7,7 +7,7 @@ var clientProfessionBattle []byte
 
 func patchProfessionBattle(battle []byte) []byte {
 	updated := replaceClientScript(battle,
-		`export class BattleScreen {`, `import { professionMenu, submitProfession, syncProfessionBattleMP } from "./profession_battle.js";
+		`export class BattleScreen {`, `import { professionMenu, syncProfessionBattleMP } from "./profession_battle.js";
 
 export class BattleScreen {
   professionSkills = [];
@@ -27,15 +27,14 @@ export class BattleScreen {
     if (this.magicItem) this.magicTarget(this.magicItem);`,
 		`    this.selecting = false; this.capturing = false; this.itemMenu = false; this.magicMenu = false; this.magicItem = null; this.petChange = false;`, `    this.selecting = false; this.capturing = false; this.itemMenu = false; this.magicMenu = false; this.magicItem = null; this.petChange = false;
     this.professionPage = null; this.professionPick = null;`,
-		`    if (ui.mouse.rightClicked) { this.selecting = false; return; }`, `    if (ui.mouse.rightClicked) { this.offButtons(); return; }`,
-		`const boomerang = !this.capturing && this.host.inventory()`, `const boomerang = !this.professionPick && !this.capturing && this.host.inventory()`,
-		`      if ((this.capturing ? a.f.slot < 10 : a.f.slot === this.me) || a.dead`, `      if (this.professionPick && Math.floor(a.f.slot / 10) === Math.floor(this.me / 10)) continue;
-      if ((this.capturing ? a.f.slot < 10 : a.f.slot === this.me) || a.dead`,
-		`        const kind = this.capturing ? "capture" : "attack";`, `        if (this.professionPick) {
-          submitProfession(this, this.professionPick, a.f.slot);
-          return;
-        }
-        const kind = this.capturing ? "capture" : "attack";`,
+		`      switch (m.magicTarget) {
+        case M_MYSELF: return s === me;`, `      if (this.professionPick && side(s) === mine) return false;
+      switch (m.magicTarget) {
+        case M_MYSELF: return s === me;`,
+		`      if (a.status > 0 && !a.dead) this.animAt(STATUS_SPR[a.status], a.x, a.y - 64, now);`,
+		`      if (a.status === 11 && !a.dead) {
+        this.host.ui.texts.push({ x: a.x, y: a.y - 64, text: "水附体", color: FONT.AQUA, align: "center" });
+      } else if (a.status > 0 && !a.dead) this.animAt(STATUS_SPR[a.status], a.x, a.y - 64, now);`,
 		`      case "absorb":
         // 光之精灵`, `      case "feint":
         break;

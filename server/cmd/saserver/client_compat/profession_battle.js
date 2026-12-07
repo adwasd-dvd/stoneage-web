@@ -6,6 +6,14 @@ export function professionMenu(battle, ui, FONT) {
     battle.offButtons();
     if (!open) battle.professionPage = 0;
   }
+  if (battle.professionPick !== null) {
+    const skill = battle.professionPick;
+    battle.chooseTarget(skill.targetMode ?? 9, false, (target) => submitProfession(battle, skill, target), () => {
+      battle.offButtons();
+      battle.professionPage = skill.page;
+    });
+    return true;
+  }
   if (battle.professionPage === null) return false;
   if (ui.mouse.rightClicked) {
     battle.offButtons();
@@ -29,8 +37,9 @@ export function professionMenu(battle, ui, FONT) {
       if (skill.selfTarget) {
         submitProfession(battle, skill, battle.me);
       } else {
+        const page = battle.professionPage;
         battle.offButtons();
-        battle.professionPick = skill;
+        battle.professionPick = { ...skill, page };
         battle.selecting = true;
       }
       return true;

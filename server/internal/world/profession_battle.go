@@ -69,6 +69,7 @@ func (w *World) practiceProfessionPassive(e *entity, practice battle.ProfessionP
 			practice == battle.PracticeProfessionParry && skill.Function == "PROFESSION_DEFLECT" ||
 			practice == battle.PracticeProfessionFire && skill.Function == "PROFESSION_FIRE_PRACTICE" ||
 			practice == battle.PracticeProfessionThunder && skill.Function == "PROFESSION_THUNDER_PRACTICE" ||
+			practice == battle.PracticeProfessionIce && skill.Function == "PROFESSION_ICE_PRACTICE" ||
 			practice == battle.PracticeProfessionWeapon && skill.Function == "PROFESSION_WEAPON_FOCUS" && strings.Contains(skill.Options, weapon)
 		if match {
 			w.growProfessionSkill(e, learned, slot, skill)
@@ -105,7 +106,7 @@ func (w *World) professionBattleOptions(e *entity) []proto.ProfessionBattleSkill
 	var options []proto.ProfessionBattleSkill
 	for slot, record := range professionSkillsForBattle(e) {
 		if skill, use, ok := w.activeProfessionSkill(e, record); ok {
-			options = append(options, proto.ProfessionBattleSkill{Slot: slot, Name: skill.Name, Mp: use.MP, SelfTarget: use.Self})
+			options = append(options, proto.ProfessionBattleSkill{Slot: slot, Name: skill.Name, Mp: use.MP, SelfTarget: use.Self, TargetMode: use.TargetMode})
 		}
 	}
 	return options
@@ -143,10 +144,7 @@ func (w *World) prepareProfessionCommand(e *entity, slot, target int) battle.Com
 		return wait
 	}
 	f := ft.b.F[ft.slot]
-	if target < 0 || target >= battle.Slots || !ft.b.F[target].Alive() {
-		return wait
-	}
-	if use.Self && target != f.Slot || !use.Self && ft.b.F[target].Side() == f.Side() {
+	if !ft.b.ValidProfessionTarget(f, target, use) {
 		return wait
 	}
 	if f.MP < use.MP {

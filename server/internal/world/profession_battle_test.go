@@ -277,3 +277,37 @@ func TestProfessionWizardAttackCommandUsesNativeMP(t *testing.T) {
 	}
 	t.Fatalf("no fire strike on the selected enemy: %+v", turn.Events)
 }
+
+func TestProfessionWizardAreaRejectsWrongGroupBeforeCharging(t *testing.T) {
+	w, db, _ := setup(t)
+	c, cl := petOwner(t, w, db, "wizard area", 80, 60)
+	w.Do(func() {
+		game := *w.game
+		game.ProfessionSkills = map[int]data.ProfessionSkill{
+			8: {ID: 8, Class: professionWizard, Use: 1, Name: "电流术"},
+			9: {ID: 9, Class: professionWizard, Use: 1, Name: "火星球"},
+		}
+		w.game = &game
+		e := w.players[int(c.ID)]
+		e.char.Profession, e.char.MP = professionWizard, 150
+		e.char.ProfessionSkills = `[{"ID":8,"Proficiency":10000},{"ID":9,"Proficiency":10000}]`
+		w.startBattleWith(e, []*battle.Fighter{{Slot: 10, HP: 1000, MaxHP: 1000}}, nil, nil)
+		f := e.fight.b.F[e.fight.slot]
+		for _, wrong := range [][2]int{{0, 20}, {0, 22}, {0, 23}, {0, 10}, {1, 21}, {1, 25}, {1, 10}} {
+			if cmd := w.prepareProfessionCommand(e, wrong[0], wrong[1]); cmd.Kind != battle.None || f.MP != 150 {
+				t.Errorf("invalid group %v was accepted or consumed MP: %+v, MP %d", wrong, cmd, f.MP)
+			}
+		}
+		if cmd := w.prepareProfessionCommand(e, 0, 21); cmd.Kind != battle.Profession || cmd.Target != 21 || f.MP != 50 {
+			t.Errorf("enemy-side command did not consume 100 MP: %+v, MP %d", cmd, f.MP)
+		}
+		if cmd := w.prepareProfessionCommand(e, 1, 23); cmd.Kind != battle.Profession || cmd.Target != 23 || f.MP != 0 {
+			t.Errorf("enemy-row command did not consume 50 MP: %+v, MP %d", cmd, f.MP)
+		}
+	})
+	start, ok := find[*proto.BattleStart](cl.take())
+	if !ok || len(start.ProfessionSkills) != 2 || start.ProfessionSkills[0].TargetMode != data.MagicTargetAllOtherSide ||
+		start.ProfessionSkills[1].TargetMode != data.MagicTargetOneRow {
+		t.Fatalf("H5 did not receive enemy-side and enemy-row options: %+v", start)
+	}
+}

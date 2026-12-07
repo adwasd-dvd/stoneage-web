@@ -84,3 +84,82 @@ func TestProfessionThunderRetargetsAndSplitsMountedDamage(t *testing.T) {
 		t.Fatalf("an underground enemy should dodge the spell: %+v", events)
 	}
 }
+
+func TestProfessionAreaMagicTargetsAndNativeCosts(t *testing.T) {
+	for _, tc := range []struct {
+		id, mp, mode int
+	}{{7, 50, data.MagicTargetAllOtherSide}, {8, 100, data.MagicTargetAllOtherSide}, {9, 50, data.MagicTargetOneRow}} {
+		use, ok := ProfessionUse(data.ProfessionSkill{ID: tc.id, Use: 1}, 10000)
+		if !ok || use.MP != tc.mp || use.TargetMode != tc.mode {
+			t.Errorf("area skill %d has wrong cost or target mode: %+v", tc.id, use)
+		}
+	}
+	b := New(rnd(5))
+	caster := player(10)
+	b.Add(caster)
+	for _, slot := range []int{0, 1, 2, 3, 6, 7, 11} {
+		b.Add(&Fighter{Slot: slot, HP: 10000, MaxHP: 10000})
+	}
+	row := ProfessionSkillUse{TargetMode: data.MagicTargetOneRow}
+	area := ProfessionSkillUse{TargetMode: data.MagicTargetAllOtherSide}
+	if !b.ValidProfessionTarget(caster, 26, row) || b.ValidProfessionTarget(caster, 23, row) ||
+		!b.ValidProfessionTarget(caster, 20, area) || b.ValidProfessionTarget(caster, 21, area) ||
+		b.ValidProfessionTarget(caster, 22, area) || b.ValidProfessionTarget(caster, 0, area) {
+		t.Fatal("the caster on side 1 must target only the opposing row or opposing side")
+	}
+	c := Command{Kind: Profession, Target: 26, ProfessionRank: 10, ProfessionSkill: &data.ProfessionSkill{ID: 9}}
+	var ev []Event
+	b.useProfessionSkill(caster, c, &ev)
+	if len(ev) != 4 || ev[0].Target != 0 || ev[3].Target != 3 || ev[3].Combo || !ev[0].Combo || b.F[6].HP != 10000 {
+		t.Fatalf("fireball should strike only the selected row in one animation: %+v", ev)
+	}
+	for i := range 4 {
+		b.F[i].HP = 0
+	}
+	ev = nil
+	b.useProfessionSkill(caster, c, &ev)
+	if len(ev) != 2 || ev[0].Target != 6 || ev[1].Target != 7 {
+		t.Fatalf("empty row should retarget to the other opposing row: %+v", ev)
+	}
+	b.F[0].HP, b.F[1].HP, b.F[2].HP = 10000, 10000, 10000
+	c.Target, c.ProfessionRank, c.ProfessionSkill.ID, ev = 20, 3, 8, nil
+	b.useProfessionSkill(caster, c, &ev)
+	if len(ev) != 3 || ev[0].Target == ev[1].Target || ev[0].Target == ev[2].Target || ev[1].Target == ev[2].Target {
+		t.Fatalf("rank-three current should select three distinct opponents: %+v", ev)
+	}
+}
+
+func TestProfessionStormWaterAndThunderInteraction(t *testing.T) {
+	wet, amplified := 0, 0
+	for seed := uint64(1); seed <= 96; seed++ {
+		b := New(rnd(seed))
+		a := player(0)
+		b.Add(a)
+		d := &Fighter{Slot: 10, HP: 10000, MaxHP: 10000}
+		b.Add(d)
+		storm := Command{Kind: Profession, Target: 21, ProfessionRank: 10, ProfessionSkill: &data.ProfessionSkill{ID: 7}}
+		thunder := Command{Kind: Profession, Target: 10, ProfessionRank: 10, ProfessionSkill: &data.ProfessionSkill{ID: 6}}
+		var ev []Event
+		b.useProfessionSkill(a, storm, &ev)
+		if d.status[StWater] > 0 {
+			wet++
+			if d.status[StWater] != 5 || ev[0].Status != StWater || ev[0].Result == Dodge {
+				t.Fatalf("bad storm status event: %+v", ev)
+			}
+			ev = nil
+			b.useProfessionSkill(a, thunder, &ev)
+			if len(ev) == 1 && ev[0].Damage >= 882 && ev[0].Damage <= 918 {
+				amplified++
+			}
+			for range 5 {
+				b.statusSeq(d, Command{}, &ev)
+			}
+			if d.status[StWater] != 0 {
+				t.Fatal("water status did not expire after five actions")
+			}
+		}
+	}
+	if wet == 0 || amplified == 0 || amplified >= wet {
+		t.Fatalf("missing outcomes for storm and thunder: wet %d amplified %d", wet, amplified)
+	}
+}

@@ -155,6 +155,7 @@ type ProfessionBattleSkill struct {
 	Name       string `json:"name,omitempty"`
 	Mp         int    `json:"mp,omitempty"`
 	SelfTarget bool   `json:"selfTarget,omitempty"`
+	TargetMode int    `json:"targetMode,omitempty"`
 }
 
 type BattleSelfState struct {

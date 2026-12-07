@@ -23,7 +23,7 @@
       ["guardian", "int"], ["combo", "bool"], ["actorHp", "int"], ["mpDamage", "int"], ["guarded", "bool"],
       ["petDamage", "int"], ["rideHp", "int"], ["fall", "bool"], ["effect", "int"], ["actorMp", "int"], ["shoot", "int"], ["fly", "int"],
       ["name", "string"], ["sprite", "int"], ["level", "int"], ["maxHp", "int"], ["att", "string"], ["stat", "int"], ["statVal", "int"]],
-    "ProfessionBattleSkill": [["slot", "int"], ["name", "string"], ["mp", "int"], ["selfTarget", "bool?"]],
+    "ProfessionBattleSkill": [["slot", "int"], ["name", "string"], ["mp", "int"], ["selfTarget", "bool?"], ["targetMode", "int?"]],
     "BattleSelfState": [["mp", "int"]],
     "ShopItem": [["name", "string"], ["level", "int"], ["price", "int"], ["image", "int"], ["info", "string"],
       ["sealed", "bool"], ["slot", "int"], ["pile", "int"], ["fame", "int"]],

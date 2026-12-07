@@ -50,6 +50,7 @@ const (
 	StDeepPoison // 剧毒（WORKDEEPPOISON）：像中毒一样扣血，回合数到了就阵亡
 	StBarrier    // 魔障（WORKBARRIER）：不能行动、不能守护
 	StNocast     // 沉默（WORKNOCAST）：不能吟唱咒术
+	StWater      // 职业暴风雨附加的水附体
 	stCount
 )
 

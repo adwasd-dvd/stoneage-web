@@ -21,7 +21,7 @@ func TestClientProfessionBattleSeams(t *testing.T) {
 	battle := httptest.NewRecorder()
 	handler.ServeHTTP(battle, httptest.NewRequest(http.MethodGet, "/dist/battle.js", nil))
 	dependency := regexp.MustCompile(`profession_battle\.js\?v=([A-Za-z0-9]+)`).FindString(battle.Body.String())
-	if battle.Code != 200 || dependency == "" || !strings.Contains(battle.Body.String(), `submitProfession(this, this.professionPick, a.f.slot)`) ||
+	if battle.Code != 200 || dependency == "" || !strings.Contains(battle.Body.String(), `if (this.professionPick && side(s) === mine) return false;`) ||
 		!strings.Contains(battle.Body.String(), "syncProfessionBattleMP(this, m)") ||
 		!strings.Contains(battle.Body.String(), `case "feint":`) || !strings.Contains(battle.Body.String(), "if (e.stat === 1)") ||
 		!strings.Contains(battle.Body.String(), `case "trap": {`) || !strings.Contains(battle.Body.String(), "a.rideHp = e.rideHp;") ||
@@ -84,6 +84,22 @@ professionMenu(battle, ui, {});
 hit = "profession-pick-4";
 professionMenu(battle, ui, {});
 assert.deepEqual(sent, [["profession", 0, 4], "profession"]);
+battle.sent = false;
+battle.me = 10;
+battle.fighters.set(10, f);
+battle.professionSkills = [{slot: 6, name: "火星球", mp: 10, targetMode: 10}];
+hit = "battle-profession";
+professionMenu(battle, ui, {});
+hit = "profession-pick-6";
+professionMenu(battle, ui, {});
+battle.chooseTarget = (mode, dead, onPick) => {
+  assert.equal(mode, 10);
+  assert.equal(dead, false);
+  onPick(26);
+};
+hit = "";
+assert.equal(professionMenu(battle, ui, {}), true);
+assert.deepEqual(sent.slice(2), [["profession", 26, 6], "profession"]);
 `
 		if output, err := exec.Command(node, "--input-type=module", "-e", exercise, profession).CombinedOutput(); err != nil {
 			t.Fatalf("profession menu behavior failed: %v\n%s", err, output)
