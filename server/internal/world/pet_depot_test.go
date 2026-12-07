@@ -1,7 +1,9 @@
 package world
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -121,4 +123,55 @@ func TestNativeAccountPetDepot(t *testing.T) {
 	if raw, err := db.GetPetDepot(ctx, depositor.AccountID); err != nil || raw != "[]" {
 		t.Fatal("withdrawn pet is still present in the depot")
 	}
+}
+
+func TestNativeAccountPetDepotFullAndPaged(t *testing.T) {
+	w, db, _ := setup(t)
+	n := findNPC(t, w, "PetShop", "ps_1003_12_13")
+	c, client := besideNPC(t, w, db, "仓库分页", n)
+	charID := int(c.ID)
+
+	pets := make([]Pet, petDepotSlots)
+	for i := range pets {
+		pets[i] = Pet{Level: 1, Name: fmt.Sprintf("仓库宠物%02d", i+1)}
+	}
+	raw, err := json.Marshal(pets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CommitPetDepot(t.Context(), c, "", string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	window := func(seq int, label string) *proto.NpcWindow {
+		t.Helper()
+		win, _ := find[*proto.NpcWindow](client.take())
+		if win == nil || win.Seq != seq || !strings.Contains(win.Text, label) {
+			t.Fatalf("expected window %d with %q, got %+v", seq, label, win)
+		}
+		return win
+	}
+	w.Talk(charID, n.id)
+	window(seqPetShopStart, "使用宠物仓库")
+	w.NpcWindowReply(charID, n.id, seqPetShopStart, 0, "4")
+	window(seqPetDepotMenu, "公共仓库")
+	w.NpcWindowReply(charID, n.id, seqPetDepotMenu, 0, "1")
+	window(seqPetShopEnd, "宠物仓库已满")
+	w.NpcWindowReply(charID, n.id, seqPetShopEnd, BtnOK, "")
+	window(seqPetShopStart, "使用宠物仓库")
+	w.NpcWindowReply(charID, n.id, seqPetShopStart, 0, "4")
+	window(seqPetDepotMenu, "公共仓库")
+	w.NpcWindowReply(charID, n.id, seqPetDepotMenu, 0, "2")
+	win := window(seqPetDepotGet, "仓库宠物01")
+	if win.Buttons != BtnCancel|BtnNext || strings.Contains(win.Text, "仓库宠物06") {
+		t.Fatal("the first page must show five rows and allow next only")
+	}
+	for i := poolPerPage; i < petDepotSlots; i += poolPerPage {
+		w.NpcWindowReply(charID, n.id, seqPetDepotGet, BtnNext, "")
+		win = window(seqPetDepotGet, fmt.Sprintf("仓库宠物%02d", i+1))
+	}
+	if win.Buttons != BtnCancel|BtnPrev || !strings.Contains(win.Text, "仓库宠物30") {
+		t.Fatal("the last page must include slot 30 and allow previous only")
+	}
+	w.NpcWindowReply(charID, n.id, seqPetDepotGet, 0, "5")
+	window(seqPetDepotAskGet, "仓库宠物30")
 }
