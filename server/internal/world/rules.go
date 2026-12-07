@@ -5,6 +5,7 @@ import "time"
 // Rules 是 config.yaml 的 rules 里可以调的游戏规则（cmd/saserver 在开机时设定，之后只读）。
 // 预设值（DefaultRules）除了 ShareExp 都照原版。
 type Rules struct {
+	EquipmentExpRate int           // GMSV battleexp multiplier for EXPUP equipment awards
 	ExpRate          float64       // 战斗经验的倍率
 	ShareExp         bool          // EXPSHARE：击倒时按队伍中各存活可行动角色的等级分别计经验
 	BattleGold       int           // BATTLEGOLD：普通 PvE 结算时每位存活角色取得的石币

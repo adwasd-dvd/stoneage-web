@@ -759,7 +759,7 @@ func (w *World) endMember(e *entity, win int) string {
 		// 战斗结束时还活着的才拿得到经验（三份怎么算见 battleExp）
 		charExp, petExp, rideExp := w.battleExp(e, ft)
 		if p.HP > 0 {
-			res.Exp = charExp
+			res.Exp = w.battleExperience(e, charExp, c.Level, MaxLevel, expCharacter)
 			res.LevelUp = w.gainExp(e, res.Exp)
 			if res.Exp > 0 && e.aiActor != nil && e.aiActor.resident != nil {
 				r := e.aiActor.resident
@@ -923,12 +923,7 @@ func (w *World) endMember(e *entity, win int) string {
 	return res.Result
 }
 
-// battleExp 是这场的三份经验：人物、出战宠物、骑宠（都乘上了经验倍率 rules.expRate）。
-//
-// 原版 BATTLE_AddExp（rules.shareExp: false）：各拿自己打倒的敌人，按各自与敌人的等级差折算（KillExp）；
-// 人物与宠物再乘智慧之果（宠物用主人的），骑宠是骑着时打倒的、按骑宠的等级折算后 × 0.6。
-//
-// EXPSHARE takes the per-fighter awards already recorded by the battle engine.
+// battleExp returns the raw encounter awards before the owner's equipment or timed bonus.
 func (w *World) battleExp(e *entity, ft *fight) (char, pet, ride int) {
 	f := ft.b.F[ft.slot]
 	var rp *Pet
@@ -943,7 +938,7 @@ func (w *World) battleExp(e *entity, ft *fight) (char, pet, ride int) {
 		if rp != nil {
 			ride = f.Ride.SharedExp
 		}
-		return e.addExp.boost(w.Rules.scaleExp(char)), pet, ride
+		return char, pet, ride
 	}
 	for _, x := range ft.b.F {
 		if x != nil && x.Enemy() && x.HP <= 0 && x.KilledBy == ft.slot {
@@ -953,7 +948,7 @@ func (w *World) battleExp(e *entity, ft *fight) (char, pet, ride int) {
 			}
 		}
 	}
-	return e.addExp.boost(w.Rules.scaleExp(char)), e.addExp.boost(w.Rules.scaleExp(w.petKillExp(ft))), w.Rules.scaleExp(ride)
+	return char, w.petKillExp(ft), ride
 }
 
 // gainExp 加经验并检查升级，返回升了几级（CHAR_LevelUpCheck）：
@@ -963,7 +958,7 @@ func (w *World) battleExp(e *entity, ft *fight) (char, pet, ride int) {
 // 扣完还有剩的话送 所需经验/20000 的声望（原版的 if( Myexp > 0 ) CHAR_earnFame）。回传升了几级。
 func (w *World) gainExp(e *entity, exp int) int {
 	c := &e.char
-	c.Exp += exp
+	c.Exp = min(c.Exp+exp, maxPendingExperience)
 	ups, fame := 0, 0
 	for c.Level < MaxLevel {
 		next := w.game.Battle.NextLevelExp(c.Level)
