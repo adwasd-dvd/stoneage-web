@@ -167,13 +167,6 @@ func TestAngelMissionEarthCompletionAndReward(t *testing.T) {
 			w.placeOnFloor(p, reward.floor, reward.x+1, reward.y, 2)
 			w.face(p, reward)
 		}
-		clock := w.now
-		defer func() { w.now = clock }()
-		w.now = func() time.Time { return time.Unix(m.Deadline, 0) }
-		_, expired, _, _, ok := w.exSelect(h, reward, 0)
-		if !ok || !strings.Contains(expired, "HERO_OUT=1") {
-			t.Error("the original reward NPC must select the expired dialogue at the deadline")
-		}
 	})
 	for _, claim := range []struct {
 		id, token int
@@ -206,6 +199,16 @@ func TestAngelMissionEarthCompletionAndReward(t *testing.T) {
 	if err != nil || !m.AngelClaimed || !m.HeroClaimed {
 		t.Fatalf("both claims must be persisted: %+v, %v", m, err)
 	}
+	w.Do(func() {
+		clock := w.now
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return time.Unix(m.Deadline+1, 0) }
+		w.tickAngelMissionSweep()
+		_, expired, _, _, ok := w.exSelect(w.players[heroID], reward, 0)
+		if !ok || !strings.Contains(expired, "HERO_OUT=1") {
+			t.Error("the original reward NPC must select the expired dialogue after the account server sweep")
+		}
+	})
 	w.Do(func() { w.players[heroID].gm = true })
 	hc.take()
 	w.GmCommand(heroID, "/angelinfo hero-earth")
@@ -603,7 +606,8 @@ func TestAngelMissionConditionsUseAssignedRoleAndBoundToken(t *testing.T) {
 			t.Error("original condition checks bag slots only")
 		}
 		b.inv[slot], b.inv[0] = b.inv[0], nil
-		w.now = func() time.Time { return time.Unix(2000, 0) }
+		w.now = func() time.Time { return time.Unix(2001, 0) }
+		w.tickAngelMissionSweep()
 		if w.passCheck(b, "HERO_I_NOW=2") || !w.passCheck(b, "HERO_I_OUT=2") {
 			t.Error("deadline did not switch NPC checks to the expired branch")
 		}

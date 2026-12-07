@@ -40,7 +40,7 @@ func (w *World) angelMissionCondition(e *entity, name string, mission int) bool 
 		w.log.Warn("读取天使召唤归属失败", "err", err)
 		return false
 	}
-	if m.Mission != mission || m.StateAt(w.now().Unix()) != state {
+	if m.Mission != mission || m.State != state {
 		return false
 	}
 	owner, item := m.AngelID, angelTokenID
@@ -114,7 +114,7 @@ func (w *World) offerAngelMission(angel, hero *entity, missionID int) (store.Ang
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	m, err := w.db.OfferAngelMission(ctx, store.AngelMission{
-		AngelID: angel.char.ID, HeroID: hero.char.ID, Mission: missionID,
+		AngelID: angel.char.ID, HeroID: hero.char.ID, Mission: missionID, Deadline: w.now().Add(time.Hour).Unix(),
 	}, events)
 	if err != nil {
 		return store.AngelMission{}, err
@@ -250,7 +250,7 @@ func (w *World) useAngelMissionToken(e *entity, it *Item) {
 	angelToken := it.ID == angelTokenID
 	if asAngel == angelToken {
 		now := w.now().Unix()
-		state := m.StateAt(now)
+		state := m.State
 		if state == store.AngelMissionExpired {
 			w.sysMsg(e, "很可惜，使者和勇者并没有在时限内完成使命。", colorYellow)
 			return
@@ -324,6 +324,24 @@ func (w *World) tickAngelSummons() {
 	}
 	w.angelReady = true
 	w.angelNext = now.Add(time.Duration(min(period/online, 100)) * time.Minute)
+}
+
+func (w *World) tickAngelMissionSweep() {
+	if len(w.game.AngelMissions) == 0 {
+		return
+	}
+	now := w.now()
+	if now.Before(w.angelSweepAt) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := w.db.SweepAngelMissions(ctx, now.Unix()); err != nil {
+		w.log.Warn("精灵召唤超时检查失败", "err", err)
+		w.angelSweepAt = now.Add(time.Minute)
+		return
+	}
+	w.angelSweepAt = now.Add(store.AngelMissionSweepSeconds * time.Second)
 }
 
 // selectAngel follows the random eligibility checks on spending the last
@@ -410,7 +428,7 @@ func (w *World) exAngelExchange(p, n *entity, b string) (handled, ok bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	m, err := w.db.FindAngelMission(ctx, p.char.ID)
-	if err != nil || m.ID == 0 || m.Deadline <= w.now().Unix() {
+	if err != nil || m.ID == 0 {
 		return true, false
 	}
 
@@ -432,7 +450,8 @@ func (w *World) exAngelExchange(p, n *entity, b string) (handled, ok bool) {
 			}
 		}
 		exCleanFlags(&next, b)
-		err = w.db.CompleteAngelMission(ctx, m.ID, p.char.ID, w.now().Unix(), next.inv.String(),
+		limit := int64(w.game.AngelMissions[m.Mission].Limit / time.Second)
+		err = w.db.CompleteAngelMission(ctx, m.ID, p.char.ID, w.now().Unix(), limit, next.inv.String(),
 			store.AngelMissionEvents{Done: next.char.EndEvents, Now: next.char.NowEvents})
 	} else {
 		item, claimed := heroTokenID, m.HeroClaimed
@@ -453,7 +472,7 @@ func (w *World) exAngelExchange(p, n *entity, b string) (handled, ok bool) {
 		if !taken || !w.exRandItem(&next, rewards) {
 			return true, false
 		}
-		err = w.db.ClaimAngelMissionReward(ctx, m.ID, p.char.ID, w.now().Unix(), next.inv.String())
+		err = w.db.ClaimAngelMissionReward(ctx, m.ID, p.char.ID, next.inv.String())
 	}
 	if err != nil {
 		w.log.Warn("精灵召唤结算未保存", "err", err)

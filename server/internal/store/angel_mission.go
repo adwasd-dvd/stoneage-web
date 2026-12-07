@@ -27,14 +27,6 @@ type AngelMission struct {
 	AngelClaimed, HeroClaimed bool
 }
 
-func (m AngelMission) StateAt(now int64) AngelMissionState {
-	if (m.State == AngelMissionActive || m.State == AngelMissionHeroComplete) &&
-		m.Deadline > 0 && m.Deadline <= now {
-		return AngelMissionExpired
-	}
-	return m.State
-}
-
 type AngelMissionEntry struct {
 	AngelMission
 	AngelAccount, AngelName string
@@ -42,6 +34,8 @@ type AngelMissionEntry struct {
 }
 
 var ErrAngelMissionUnavailable = errors.New("angel mission unavailable")
+
+const AngelMissionSweepSeconds = 5 * 60
 
 type AngelMissionEvents struct {
 	Done string
@@ -121,6 +115,36 @@ func (s *sqliteStore) ClearAngelMission(ctx context.Context, id int64) error {
 	return angelMissionChanged(res, err)
 }
 
+// SweepAngelMissions mirrors the account server's checkMissionTimelimit.
+// Every world line can request a sweep. The database runs it once per interval.
+func (s *sqliteStore) SweepAngelMissions(ctx context.Context, now int64) error {
+	s.angelSweepMu.Lock()
+	defer s.angelSweepMu.Unlock()
+	if now < s.lastAngelSweep+AngelMissionSweepSeconds {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM angel_missions
+		WHERE state IN (?,?) AND deadline>0 AND deadline<?`, AngelMissionOffered, AngelMissionExpired, now); err != nil {
+		return err
+	}
+	const retention = 24 * 60 * 60
+	if _, err := tx.ExecContext(ctx, `UPDATE angel_missions SET state=?, deadline=?
+		WHERE state IN (?,?) AND deadline>0 AND deadline<?`,
+		AngelMissionExpired, now+retention, AngelMissionActive, AngelMissionHeroComplete, now); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.lastAngelSweep = now
+	return nil
+}
+
 // AcceptAngelMission activates the exact offer and writes both bound tokens
 // in the angel's inventory atomically. The caller serializes this with the
 // character's earlier saves.
@@ -131,8 +155,8 @@ func (s *sqliteStore) AcceptAngelMission(ctx context.Context, id, angelID, now, 
 	}
 	defer tx.Rollback()
 	res, err := tx.ExecContext(ctx,
-		"UPDATE angel_missions SET state=?,deadline=? WHERE id=? AND angel_id=? AND state=? AND (deadline=0 OR deadline>?)",
-		AngelMissionActive, deadline, id, angelID, AngelMissionOffered, now)
+		"UPDATE angel_missions SET state=?,deadline=?,limit_seconds=? WHERE id=? AND angel_id=? AND state=?",
+		AngelMissionActive, deadline, deadline-now, id, angelID, AngelMissionOffered)
 	if err != nil {
 		return err
 	}
@@ -158,14 +182,16 @@ func (s *sqliteStore) DeclineAngelMission(ctx context.Context, id, angelID int64
 	return err
 }
 
-func (s *sqliteStore) CompleteAngelMission(ctx context.Context, id, heroID, now int64, items string, events AngelMissionEvents) error {
+func (s *sqliteStore) CompleteAngelMission(ctx context.Context, id, heroID, now, fallbackLimit int64, items string, events AngelMissionEvents) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, "UPDATE angel_missions SET state=? WHERE id=? AND hero_id=? AND state=? AND deadline>?",
-		AngelMissionHeroComplete, id, heroID, AngelMissionActive, now)
+	res, err := tx.ExecContext(ctx, `UPDATE angel_missions
+		SET state=?,deadline=?+CASE WHEN limit_seconds>0 THEN limit_seconds ELSE ? END
+		WHERE id=? AND hero_id=? AND state=?`,
+		AngelMissionHeroComplete, now, fallbackLimit, id, heroID, AngelMissionActive)
 	if err := angelMissionChanged(res, err); err != nil {
 		return err
 	}
@@ -180,7 +206,7 @@ func (s *sqliteStore) CompleteAngelMission(ctx context.Context, id, heroID, now 
 	return tx.Commit()
 }
 
-func (s *sqliteStore) ClaimAngelMissionReward(ctx context.Context, id, characterID, now int64, items string) error {
+func (s *sqliteStore) ClaimAngelMissionReward(ctx context.Context, id, characterID int64, items string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -189,9 +215,9 @@ func (s *sqliteStore) ClaimAngelMissionReward(ctx context.Context, id, character
 	res, err := tx.ExecContext(ctx, "UPDATE angel_missions "+
 		"SET angel_claimed=CASE WHEN angel_id=? THEN 1 ELSE angel_claimed END, "+
 		"hero_claimed=CASE WHEN hero_id=? THEN 1 ELSE hero_claimed END "+
-		"WHERE id=? AND state=? AND deadline>? AND "+
+		"WHERE id=? AND state=? AND "+
 		"((angel_id=? AND angel_claimed=0) OR (hero_id=? AND hero_claimed=0))",
-		characterID, characterID, id, AngelMissionHeroComplete, now, characterID, characterID)
+		characterID, characterID, id, AngelMissionHeroComplete, characterID, characterID)
 	if err := angelMissionChanged(res, err); err != nil {
 		return err
 	}

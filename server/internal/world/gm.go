@@ -239,7 +239,7 @@ func (w *World) gmCommand(e *entity, text string) bool {
 		}
 		for _, m := range entries {
 			reply("%d 使者 %s:%s 勇者 %s:%s 任务 %d 状态 %d 截止时间 %d",
-				m.ID, m.AngelAccount, m.AngelName, m.HeroAccount, m.HeroName, m.Mission, m.StateAt(w.now().Unix()), m.Deadline)
+				m.ID, m.AngelAccount, m.AngelName, m.HeroAccount, m.HeroName, m.Mission, m.State, m.Deadline)
 		}
 		reply("共 %d 条精灵召唤记录。", len(entries))
 		return true

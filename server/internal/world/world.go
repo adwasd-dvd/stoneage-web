@@ -143,6 +143,7 @@ type World struct {
 	aiTrail      *aiTrail
 	angelReady   bool
 	angelNext    time.Time
+	angelSweepAt time.Time
 	Name         string // 线路名（大区 + 线路，星球频道的 [星球X] 用）
 	game         *data.Game
 	db           store.Store
@@ -312,6 +313,7 @@ func (w *World) Run(ctx context.Context) {
 			w.safe(w.tickPlayers)
 			w.safe(w.tickWars)
 			w.safe(w.tickAngelSummons)
+			w.safe(w.tickAngelMissionSweep)
 		}
 	}
 }
