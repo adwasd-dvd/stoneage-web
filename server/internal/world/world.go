@@ -687,7 +687,9 @@ func (w *World) talkNPC(p, n *entity) {
 		}
 		w.face(p, n)
 		p.client.Send(&proto.NpcTalk{ID: n.id, Name: n.name, Text: npcText(w.manorText(n.npc.Text)), Window: true}) // 告示牌文字里写成两个字的 \n 是换行
-	case "WindowHealer", "Healer":
+	case "Healer":
+		w.ordinaryHealerTalk(p, n)
+	case "WindowHealer":
 		if dist > healerRange(n) {
 			return
 		}

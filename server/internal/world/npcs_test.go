@@ -343,6 +343,79 @@ func TestNpcDialogSweep(t *testing.T) {
 	t.Logf("%d 个 NPC，打开 %d 次窗口", len(npcs), windows)
 }
 
+func TestArenaNurseRestoresCallerOrWholeParty(t *testing.T) {
+	w, db, g := setup(t)
+	var n *entity
+	w.Do(func() {
+		for _, npc := range w.floors[130] {
+			if npc.npc != nil && npc.npc.Function == "Healer" && npc.x == 31 && npc.y == 3 {
+				n = npc
+				return
+			}
+		}
+	})
+	if n == nil {
+		t.Fatal("missing original arena nurse at (31,3)")
+	}
+	leader, leaderClient := besideNPC(t, w, db, "arena patient leader", n)
+	member, memberClient := besideNPC(t, w, db, "arena patient member", n)
+	leaderID, memberID := int(leader.ID), int(member.ID)
+	enemy := petEnemy(t, g, 1)
+	leaderPet := givePet(t, w, leaderID, enemy, 10)
+	memberPet := givePet(t, w, memberID, enemy, 10)
+	w.Do(func() {
+		l, m := w.players[leaderID], w.players[memberID]
+		w.placeOnFloor(l, n.floor, n.x+3, n.y, 2)
+		w.placeOnFloor(m, n.floor, n.x+2, n.y, 2)
+		l.char.HP, l.char.MP, l.char.Gold = 1, 0, 40
+		m.char.HP, m.char.MP, m.char.Gold = 1, 0, 90
+		l.pets.Pets[leaderPet].HP = 0
+		m.pets.Pets[memberPet].HP = 0
+		w.joinPartyMain(m, l)
+	})
+
+	w.Talk(leaderID, n.id)
+	w.Do(func() {
+		if w.players[leaderID].char.HP != 1 || w.players[memberID].char.HP != 1 {
+			t.Error("nurse healed someone when called from three tiles away")
+		}
+	})
+	w.Talk(memberID, n.id)
+	w.Do(func() {
+		l, m := w.players[leaderID], w.players[memberID]
+		_, maxMP := w.maxHPMP(m)
+		pet := m.pets.Pets[memberPet]
+		if l.char.HP != 1 || l.pets.Pets[leaderPet].HP != 0 ||
+			m.char.HP != -1 || m.char.MP != maxMP || pet.HP != w.petMaxHP(pet) {
+			t.Error("party member should restore only themselves and their pet")
+		}
+		m.char.HP, m.char.MP, pet.HP = 1, 0, 0
+		w.placeOnFloor(l, n.floor, n.x+1, n.y, 2)
+	})
+	leaderClient.take()
+	memberClient.take()
+	w.Talk(leaderID, n.id)
+	w.Do(func() {
+		for _, p := range []struct{ id, slot, gold int }{
+			{leaderID, leaderPet, 40}, {memberID, memberPet, 90},
+		} {
+			e := w.players[p.id]
+			_, maxMP := w.maxHPMP(e)
+			pet := e.pets.Pets[p.slot]
+			if e.char.HP != -1 || e.char.MP != maxMP || e.char.Gold != p.gold || pet.HP != w.petMaxHP(pet) {
+				t.Errorf("nurse did not restore party member %d without payment", p.id)
+			}
+		}
+	})
+	for _, client := range []*fakeClient{leaderClient, memberClient} {
+		msgs := client.take()
+		line, _ := find[*proto.NpcTalk](msgs)
+		if _, menu := find[*proto.NpcWindow](msgs); menu || line == nil || !strings.Contains(line.Text, "下次的比赛") {
+			t.Error("arena nurse should send her recovery line directly")
+		}
+	}
+}
+
 // 隔着柜台的护士（参数第 4 段 range 2）：站在两格外面向她也能说话；range 1 的护士要相邻。
 func TestNurseAcrossCounter(t *testing.T) {
 	w, db, _ := setup(t)

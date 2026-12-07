@@ -127,7 +127,7 @@ func (w *World) npcWindowReply(charID, npcID, seq, button int, data string) {
 		return
 	}
 	switch n.npc.Function {
-	case "WindowHealer", "Healer":
+	case "WindowHealer":
 		w.healerReply(p, n, seq, button, data)
 	case "WarpMan":
 		w.warpmanReply(p, n, win, button)
@@ -198,11 +198,7 @@ const (
 )
 
 // healerRange 是 NPC_WindowHealerInit 的 CHAR_WORK_RANGE：参数第 4 段（没写或 0 时为 1）。
-// 原版的普通护士（npc_healer.c NPC_HealerTalked）固定 2 格。隔着柜台的护士参数多半写 2。
 func healerRange(n *entity) int {
-	if n.npc.Function == "Healer" {
-		return 2
-	}
 	if len(n.npc.Args) >= 4 {
 		if r := data.Atoi(n.npc.Args[3]); r > 0 {
 			return r
@@ -212,11 +208,8 @@ func healerRange(n *entity) int {
 }
 
 // healerRates 是 NPC_WindowHealerInit：参数第 1 段是开始收费的等级，第 2、3 段是耐久力、气力每级的价钱（atof，0 时为 0.5 / 2.0；
-// 原版存成 ×1000 的整数）。普通护士（Healer）不收钱。
+// 原版存成 ×1000 的整数）。
 func healerRates(n *entity) (level int, hp, mp float64) {
-	if n.npc.Function != "WindowHealer" {
-		return 1 << 30, 0, 0
-	}
 	a := n.npc.Args
 	rate := func(i int, def float64) float64 {
 		if i >= len(a) {
@@ -232,6 +225,39 @@ func healerRates(n *entity) (level int, hp, mp float64) {
 		level = data.Atoi(a[0])
 	}
 	return level, rate(1, 0.5), rate(2, 2.0)
+}
+
+// NPC_HealerTalked heals the caller immediately, or the whole party if called by its leader.
+func (w *World) ordinaryHealerTalk(p, n *entity) {
+	if chebyshev(p, n) > 2 {
+		return
+	}
+	w.face(p, n)
+	var text string
+	arg, _, _ := strings.Cut(n.npc.Arg, "|")
+	switch data.Atoi(arg) {
+	case 1:
+		text = "已经全部回复。请在下次的比赛中加油唷！"
+	case 2:
+		text = "由於你很诚实，让我帮你回复吧！"
+	}
+	patients := []*entity{p}
+	if p.isLeader() {
+		patients = p.party.slots[:]
+	}
+	for _, patient := range patients {
+		if patient == nil {
+			continue
+		}
+		_, mp := w.maxHPMP(patient)
+		patient.char.HP, patient.char.MP = -1, mp
+		w.healPets(patient)
+		w.sendStatus(patient)
+		w.saveProgress(patient)
+		if text != "" {
+			w.npcSay(patient, n, text)
+		}
+	}
 }
 
 // healerCost 是 NPC_WindowCostCheck / NPC_WindowCostCheckMp：等级 × 每级的价钱，最少 1；等级不到收费等级时免费（回传 0）。
