@@ -47,6 +47,9 @@ func (p *Pet) setItem(i int, it *Item) {
 // petDerive 是宠物的工作值（CHAR_complianceParameter）：基本状态换算后加上身上道具的能力；attr 是道具加的属性。
 func (w *World) petDerive(p *Pet) (battle.Stats, [4]int) {
 	d := p.derive()
+	for i, resist := range p.Resist {
+		d.Resist[i] = max(-100, min(100, resist))
+	}
 	if p.Items == nil {
 		return d, [4]int{}
 	}
@@ -57,6 +60,9 @@ func (w *World) petDerive(p *Pet) (battle.Stats, [4]int) {
 
 	d.HP = max(1, d.HP+mods[data.ModHP])
 	d.Parry = combat.parry
+	for i, resist := range combat.resist {
+		d.Resist[i] = max(-100, min(100, p.Resist[i]+resist))
+	}
 	return d, attr
 }
 

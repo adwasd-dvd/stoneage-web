@@ -270,9 +270,7 @@ func (w *World) petFighter(e *entity, idx, slot int) *battle.Fighter {
 	}
 	f.Mag = p.Mag
 	f.TempNo = p.TempNo // 鞭炮按宠物模板认
-	for i := range p.Resist {
-		f.Resist[i+1] = p.Resist[i]
-	}
+	copy(f.Resist[battle.StPoison:battle.StConfusion+1], d.Resist[:])
 	for i, id := range p.Skills {
 		if id >= 0 && i < petSkillMax {
 			f.Skills[i] = w.game.Battle.Skills[id]
