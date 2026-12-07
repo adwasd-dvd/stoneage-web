@@ -160,17 +160,36 @@ func (w *World) busPassengers(n *entity) []*entity {
 
 // busTalk 是 NPC_BusTalked：乘客再说话就提早出发；不是乘客的要上车。
 func (w *World) busTalk(p, n *entity) {
-	b := n.bus
-	if b == nil {
+	if n.bus == nil || chebyshev(p, n) > 1 {
 		return
 	}
 	if p.party != nil && p.party.leader() == n {
-		if b.mode == 0 {
-			w.busStart(n)
-		}
 		return
 	}
+	if p.x != n.x || p.y != n.y {
+		w.face(p, n)
+	}
 	w.busBoard(p, n)
+}
+
+// busChat lets any passenger start their own vehicle from local or party chat.
+func (w *World) busChat(p *entity, text string) bool {
+	if p.party == nil || !busDepartureCommand(text) {
+		return false
+	}
+	n := p.party.leader()
+	if n.bus == nil || n.floor != p.floor {
+		return false
+	}
+	if n.bus.mode == 0 && !p.busy() {
+		w.busStart(n)
+	}
+	return true
+}
+
+func busDepartureCommand(text string) bool {
+	return strings.Contains(text, "出发") || strings.Contains(text, "Go") ||
+		strings.Contains(text, "go") || strings.EqualFold(strings.TrimSpace(text), "go")
 }
 
 // busBoard 是 NPC_BusCheckJoinParty + CHAR_JoinParty_Main。

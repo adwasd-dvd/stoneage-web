@@ -972,6 +972,7 @@ func (w *World) Chat(charID int, channel, text string, color, area int) {
 					m.client.Send(msg)
 				}
 			}
+			w.busChat(e, text)
 		default:
 			msg.Channel = "near"
 			hear := chatHears(e, text, area)
@@ -979,6 +980,9 @@ func (w *World) Chat(charID int, channel, text string, color, area int) {
 				if o.client != nil && (o == e || (o.visible[e.id] && hear(o))) {
 					o.client.Send(msg)
 				}
+			}
+			if w.busChat(e, text) {
+				return
 			}
 			w.talkAction(e, text)
 			if e.party != nil { // CHAR_Talk：队员不管多远都听得到

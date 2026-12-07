@@ -51,6 +51,9 @@ func (b *Battle) settleDuelPointDefeats(actor *Fighter, combo []*Fighter) {
 		var opponents [SideOffset]*Fighter
 		sideBase := (1 - defeated.Side()) * SideOffset
 		for i, f := range b.F[sideBase : sideBase+SideOffset] {
+			if f == nil {
+				f = b.waitingRescuers[sideBase+i] // BATTLE_AddDpAlive includes pending rescuers.
+			}
 			if f.Alive() && f.Player {
 				opponents[i] = f
 			}

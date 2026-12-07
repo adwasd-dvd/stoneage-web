@@ -335,8 +335,8 @@ type Battle struct {
 	// EndWithoutPlayers follows BATTLE_CountAlive in PvE: a pet cannot keep a defeated side in battle.
 	EndWithoutPlayers bool
 	ShareExp          bool
-	DuelPointBattle   bool    // PvE with ENEMY_DUELPOINT, using DP in place of experience
-	rescueAlive       [2]bool // BATTLE_CountAlive includes newly joined rescuers while they await the next round.
+	DuelPointBattle   bool // PvE with ENEMY_DUELPOINT, using DP in place of experience
+	waitingRescuers   [Slots]*Fighter
 	// OnKnockout runs equipped revival before the action's victory check. It returns restored HP and the item name.
 	OnKnockout func(*Fighter) (int, string)
 	// CanCapture 是捕获前世界层的检查（BATTLE_CaptureItemCheck 的必要道具、宠物栏有空位），nil 为都可以
@@ -429,8 +429,11 @@ func (b *Battle) Surprise(luck int) int {
 
 // Over 返回战斗是否结束及胜方（0 己方、1 敌方；双方都没人时视作己方没赢，返回 1）。
 func (b *Battle) Over() (bool, int) {
-	alive := b.rescueAlive
-	for _, f := range b.F {
+	var alive [2]bool
+	for slot, f := range b.F {
+		if f == nil {
+			f = b.waitingRescuers[slot]
+		}
 		if f.Alive() && (!b.EndWithoutPlayers || !f.Pet) {
 			alive[f.Side()] = true
 		}
@@ -446,13 +449,9 @@ func (b *Battle) Over() (bool, int) {
 
 // Resolve 执行一回合。刚参战的救援战位计入存活，这一轮暂不行动，也不可被选为目标。
 func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Event {
-	var waiting [Slots]*Fighter
 	for _, slot := range waitingRescueSlots {
 		if f := b.F[slot]; f != nil {
-			waiting[slot], b.F[slot] = f, nil
-			if f.Player && f.Alive() {
-				b.rescueAlive[f.Side()] = true
-			}
+			b.waitingRescuers[slot], b.F[slot] = f, nil
 		}
 	}
 	b.Turn++
@@ -546,9 +545,10 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 		}
 	}
 	for _, slot := range waitingRescueSlots {
-		b.F[slot] = waiting[slot]
+		if f := b.waitingRescuers[slot]; f != nil {
+			b.F[slot], b.waitingRescuers[slot] = f, nil
+		}
 	}
-	b.rescueAlive = [2]bool{}
 	return ev
 }
 
