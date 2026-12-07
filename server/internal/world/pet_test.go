@@ -2,6 +2,7 @@ package world
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -56,6 +57,55 @@ func givePet(t *testing.T, w *World, charID int, e *data.Enemy, level int) int {
 		t.Fatal("宠物栏满了")
 	}
 	return slot
+}
+
+func TestPlayerPetWaterHealingBattleCommand(t *testing.T) {
+	w, db, g := setup(t)
+	enemy := petEnemy(t, g, 1)
+	for _, skillID := range []int{602, 699, 712} {
+		skill := g.Battle.Skills[skillID]
+		if skill == nil || skill.Func != "PETSKILL_SetMagicPet" {
+			t.Fatalf("missing native 水灵滋润 skill %d", skillID)
+		}
+		t.Run(skill.Name, func(t *testing.T) {
+			c, client := petOwner(t, w, db, "water"+strconv.Itoa(skillID), 30, 100)
+			id := int(c.ID)
+			battlePet := givePet(t, w, id, enemy, 1)
+			const healingSlot = 2
+			w.Do(func() {
+				e := w.players[id]
+				pet := w.petAt(e, battlePet)
+				pet.Skills[healingSlot], pet.VariableAI = skillID, 10000
+				e.pets.Battle = battlePet
+				target := enemyFighter(w, enemy, 1, battle.EnemySlot(0))
+				target.Tactics = "gu:1"
+				w.startBattleWith(e, []*battle.Fighter{target}, nil, nil)
+				ft := e.fight
+				ft.b.F[ft.slot].HP = 15
+				ft.b.F[ft.slot+5].HP = 1
+			})
+			start, ok := find[*proto.BattleStart](client.take())
+			if !ok {
+				t.Fatal("native battle did not start")
+			}
+			w.BattleCommand(id, "guard", -1, -1)
+			w.BattlePetCommand(id, healingSlot, start.MySlot+5)
+			turn, ok := find[*proto.BattleTurn](client.take())
+			if !ok {
+				t.Fatal("native battle did not resolve")
+			}
+			healed := map[int]bool{}
+			for _, event := range turn.Events {
+				if event.Actor == start.MySlot+5 && event.Skill == skill.Name && event.Result == string(battle.MagicHeal) {
+					healed[event.Target] = event.Damage > 0
+				}
+			}
+			if !healed[start.MySlot] || !healed[start.MySlot+5] {
+				t.Fatalf("skill %d did not heal the player and pet: %+v", skillID, turn.Events)
+			}
+			w.Leave(id, client)
+		})
+	}
 }
 
 func TestCapture(t *testing.T) {
