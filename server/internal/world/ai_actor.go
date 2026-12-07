@@ -947,7 +947,7 @@ func (w *World) aiBattleCommands(e *entity) {
 		}
 	}
 	p := e.aiActor
-	baby, backup := -1, -1
+	baby, backup, protected := -1, -1, -1
 	incoming, canFinish, petReliable := 0, false, false
 	withdrawFromTraining := false
 	adaptivePvE := p.owner == nil && p.resident != nil && w.aiActors.adaptiveTraining && !ft.room.pvp
@@ -963,7 +963,7 @@ func (w *World) aiBattleCommands(e *entity) {
 				baby = w.residentBabyTarget(e, player)
 			}
 		}
-		protected := max(baby, backup)
+		protected = max(baby, backup)
 		if protected >= 0 && target == protected && enemies > 1 {
 			target = -1
 			for _, f := range ft.b.F {
@@ -979,11 +979,13 @@ func (w *World) aiBattleCommands(e *entity) {
 			if candidate >= 0 {
 				target = candidate
 			}
-			if protected < 0 {
-				if focus := w.residentPartyAttackTarget(e, player); focus >= 0 {
-					target = focus
-				}
-			}
+		}
+	}
+	sharedAttack := false
+	if !ft.room.pvp && protected < 0 {
+		if focus := ft.b.AutoAttackTarget(player.Side()); focus >= 0 {
+			target = focus
+			sharedAttack = len(ft.room.members) > 1 || ft.b.F[ft.slot+5].Alive()
 		}
 	}
 	if p.owner != nil && p.tactic == "focus" && p.owner.fight != nil && p.owner.fight.room == ft.room {
@@ -1051,7 +1053,8 @@ func (w *World) aiBattleCommands(e *entity) {
 				} else if baby < 0 {
 					if trial := w.residentBabyTrialCommand(e, player); trial != nil {
 						command = *trial
-					} else if magic := w.residentBattleMagic(e, player, target, enemies); magic != nil {
+					} else if magic := w.residentBattleMagic(e, player, target, enemies); magic != nil &&
+						(!sharedAttack || magic.Magic.Func != "MAGIC_AttMagic") {
 						command = *magic
 					}
 				}

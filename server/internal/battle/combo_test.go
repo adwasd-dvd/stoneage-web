@@ -7,6 +7,27 @@ import (
 	"sa/server/internal/data"
 )
 
+func TestAutoAttackTargetPrefersLivingVisibleFrontRow(t *testing.T) {
+	b := New(rand.New(rand.NewPCG(1, 2)))
+	back := &Fighter{Slot: 10, HP: 1, MaxHP: 100}
+	front := &Fighter{Slot: 15, HP: 25, MaxHP: 100}
+	hidden := &Fighter{Slot: 16, HP: 2, MaxHP: 60, hidden: true}
+	for _, f := range []*Fighter{back, front, hidden} {
+		b.Add(f)
+	}
+	if got := b.AutoAttackTarget(0); got != front.Slot {
+		t.Fatalf("front row target = %d, want %d", got, front.Slot)
+	}
+	front.HP = 0
+	if got := b.AutoAttackTarget(0); got != back.Slot {
+		t.Fatalf("after knockout target = %d, want %d", got, back.Slot)
+	}
+	back.HP = 0
+	if got := b.AutoAttackTarget(0); got != -1 {
+		t.Fatalf("an unseen foe was selected: %d", got)
+	}
+}
+
 func TestCombinedKnockoutAwardsOnlyActualParticipantsBonus(t *testing.T) {
 	for seed := uint64(1); seed <= 32; seed++ {
 		b := New(rand.New(rand.NewPCG(seed, 42)))

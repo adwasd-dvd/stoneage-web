@@ -465,6 +465,34 @@ func (b *Battle) targetable(side int) []int {
 	return out
 }
 
+// AutoAttackTarget mirrors the H5 order over the existing battle snapshot.
+func (b *Battle) AutoAttackTarget(side int) int {
+	best := -1
+	for _, slot := range b.targetable(1 - side) {
+		if best < 0 || autoAttackBefore(b.F[slot], b.F[best]) {
+			best = slot
+		}
+	}
+	return best
+}
+
+func autoAttackBefore(a, b *Fighter) bool {
+	aFront := a.Slot%SideOffset >= SideOffset/2
+	bFront := b.Slot%SideOffset >= SideOffset/2
+	switch {
+	case aFront != bFront:
+		return aFront
+	case a.HP != b.HP:
+		return a.HP < b.HP
+	case a.MaxHP != b.MaxHP:
+		return a.MaxHP < b.MaxHP
+	case a.Level != b.Level:
+		return a.Level < b.Level
+	default:
+		return a.Slot < b.Slot
+	}
+}
+
 // Surprise 是 BATTLE_SurpriseCheck：按己方第一个人的运气，1 己方偷袭成功（敌人第一回合不动），2 被敌人偷袭。
 func (b *Battle) Surprise(luck int) int {
 	a, c := 0, 7

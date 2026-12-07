@@ -445,32 +445,3 @@ func residentPetCanAttackToRemoveThreat(ft *fight, player, pet *battle.Fighter, 
 
 // Share a committed normal-attack target with the allied fighter closest
 // in initiative. This also lets residents follow a human teammate's target.
-func (w *World) residentPartyAttackTarget(e *entity, player *battle.Fighter) int {
-	ft := e.fight
-	target, nearest := -1, int(^uint(0)>>1)
-	for _, member := range ft.room.members {
-		ally := member.fight
-		if member == e || ally == nil || ally.slot/battle.SideOffset != player.Side() {
-			continue
-		}
-		for _, choice := range []struct {
-			command *battle.Command
-			slot    int
-		}{{ally.cmd, ally.slot}, {ally.petCmd, ally.slot + 5}} {
-			cmd, fighter := choice.command, ft.b.F[choice.slot]
-			if !fighter.Alive() || cmd == nil || cmd.Kind != battle.Attack || cmd.Skill != nil ||
-				cmd.Target < 0 || cmd.Target >= len(ft.b.F) {
-				continue
-			}
-			foe := ft.b.F[cmd.Target]
-			if !foe.Alive() || foe.Side() == player.Side() {
-				continue
-			}
-			difference := abs(player.NormalInitiative() - fighter.NormalInitiative())
-			if difference < nearest || difference == nearest && cmd.Target < target {
-				target, nearest = cmd.Target, difference
-			}
-		}
-	}
-	return target
-}
