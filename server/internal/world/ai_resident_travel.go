@@ -140,7 +140,8 @@ func (w *World) travelAIResident(e *entity) bool {
 			c := r.circuit
 			if e.floor != c.villageFloor && e.floor != c.homeFloor && e.floor != c.clinicFloor &&
 				!residentShopInterior(e) && e.bus == nil {
-				if !w.now().Before(r.nextTravel) {
+				checkedReturn := !w.now().Before(r.nextTravel)
+				if checkedReturn {
 					r.nextTravel = w.now().Add(30 * time.Second)
 					if w.returnResidentWithQuestFeather(e) {
 						return true
@@ -168,6 +169,9 @@ func (w *World) travelAIResident(e *entity) bool {
 						residentStallAttempt{"返回记录点", "检查到原生规则禁止携带这些任务物品或货物返回"},
 						residentStallAttempt{"沿已核实的原生道路撤离", "检查了当地货运、柯奥、五兄弟和泪之海出口，没有可用的下一段"},
 						residentStallAttempt{"到达那出售补给物资", "当前地图、货品或现金条件不满足这条退路"})
+					if checkedReturn && w.aiActors.adaptiveTraining {
+						r.stall.exhausted = true
+					}
 					e.aiActor.goal = "随身物品限制回记录点，等待安全撤离"
 					e.aiActor.nextStep = r.nextTravel
 					return true

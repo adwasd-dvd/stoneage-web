@@ -643,6 +643,7 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 		return true
 	}
 	var checks []residentStallAttempt
+	checkedAvailable := false
 	if !now.Before(t.gateRecheck) {
 		exit := c.leaveVillage[r.doorOffset]
 		if landing, ok := w.game.WarpAt(e.floor, exit.x, exit.y); ok && landing.ToFloor == fishingOutskirts {
@@ -669,7 +670,12 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 			if w.stepResidentBuyTrainingReturn(e, &probe) || w.startResidentSupportAssembly(e, &probe) {
 				return true
 			}
-			if npc := w.fishingTrainingTransport(); e.floor == fishingVillage && npc != nil &&
+			walkingReady := !now.Before(r.retryTrainingRoute)
+			teamReady := !now.Before(r.nextSocial)
+			npc := w.fishingTrainingTransport()
+			transportApplies := e.floor == fishingVillage && npc != nil
+			checkedAvailable = walkingReady && teamReady && !transportApplies
+			if transportApplies &&
 				r.stall.ongoing(e, now) && now.Sub(r.stall.firstAttempt) >= residentStallConfirm &&
 				!now.Before(r.retryTrainingRoute) && !now.Before(r.nextTravel) {
 				if stop, ok := w.residentTrainingTransportFallback(e); ok && w.residentTrainingTransportReady(e) {
@@ -678,13 +684,16 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 						return true
 					}
 				}
+				checkedAvailable = teamReady
 				checks = append(checks, residentStallAttempt{
 					"询问渔村练级传送员", "没有可用落点或无法安全往返",
 				})
 			}
-			checks = append(checks, residentStallAttempt{
-				"从主村步行前往练级洞窟", "没有符合当前状态的步行练级路线",
-			})
+			if walkingReady {
+				checks = append(checks, residentStallAttempt{
+					"从主村步行前往练级洞窟", "没有符合当前状态的步行练级路线",
+				})
+			}
 		}
 		t.gateRecheck = now.Add(45 * time.Second)
 		practice, reason := w.inspectResidentAbuPetPractice(e, false)
@@ -694,6 +703,7 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 			return w.travelAIResident(e)
 		}
 		if reason == "" {
+			checkedAvailable = false
 			reason = "有常规补练方案，等待安排该行程"
 		}
 		checks = append(checks, residentStallAttempt{
@@ -706,6 +716,9 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 	}
 	if len(checks) > 0 && w.Rules.EncounterRate > 0 {
 		w.noteResidentStall(e, "在村内多次复查仍无安全练级路线", checks...)
+		if w.aiActors.adaptiveTraining {
+			r.stall.exhausted = checkedAvailable
+		}
 	}
 	const waiting = "在村内准备，等待合适的练级路线"
 	if t.gateRest == (aiWaypoint{}) {
