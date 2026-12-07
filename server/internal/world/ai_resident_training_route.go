@@ -11,6 +11,8 @@ import (
 	"sa/server/internal/data"
 )
 
+const residentTrainingGateReturnSteps = 85
+
 // Compare the usual encounters at this spot using the game's level-difference
 // experience calculation. One rare strong spawn is not a training route.
 func (w *World) residentTrainingAreaFits(e *entity, area *data.EncountArea) bool {
@@ -564,9 +566,11 @@ func (w *World) seekResidentTraining(e *entity) bool {
 		}
 		door := r.circuit.returnVillage[r.doorOffset]
 		if e.floor == fishingOutskirts && e.char.Level >= 20 && e.party == nil &&
-			!r.returning && !residentHasFreight(e) && max(abs(e.x-door.x), abs(e.y-door.y)) <= 7 {
+			!canTravel && !r.returning && !residentHasFreight(e) &&
+			max(abs(e.x-door.x), abs(e.y-door.y)) <= residentTrainingGateReturnSteps {
 			t.gateLayover = true
 			if w.stepResidentGateLayover(e) {
+				r.stall = residentStall{}
 				return true
 			}
 		}
@@ -622,8 +626,7 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 	}
 	door := c.returnVillage[r.doorOffset]
 	if e.floor == fishingOutskirts {
-		if max(abs(e.x-door.x), abs(e.y-door.y)) > 7 ||
-			!w.walkPublicResidentExit(e, door, "没有安全练级路线，先离开出入口") {
+		if !w.walkPublicResidentExitWithin(e, door, "没有安全练级路线，先步行回村准备", residentTrainingGateReturnSteps) {
 			t.gateLayover = false
 			return false
 		}
