@@ -534,6 +534,54 @@ func TestResidentPicksSaleOverGrindingWhenItNeedsGold(t *testing.T) {
 	})
 }
 
+func TestFixedCampaignResidentSkipsOptionalSaleButKeepsNecessarySale(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.key = "ai-player:v1:1:reef"
+		e := w.placeAIActor(p, fishingVillage, 91, 90)
+		e.char.Level, e.char.Gold, e.char.HP = 59, 300000, -1
+		e.inv = &inventory{}
+		for i := range 6 {
+			e.inv[data.EquipSlots+i] = w.newItem(game.Items[1612])
+		}
+		if offer, _ := w.residentBestTownSale(e); offer.shop == nil {
+			t.Fatal("fixture needs an ordinary native sale offer")
+		}
+		state := w.residentDecisionState(e)
+		if w.residentCampaignNeedsSale(e, state) {
+			t.Fatal("a funded campaign resident with open bag slots should defer optional sales")
+		}
+		ranking := w.rankResidentActions(e, state)
+		for _, bid := range ranking {
+			if bid.Goal == "market" {
+				t.Fatalf("optional sale should not replace campaign exploration: %+v", bid)
+			}
+		}
+		if ranking[0].Goal != "explore" {
+			t.Fatalf("the resident should continue searching for a viable training route: %+v", ranking[0])
+		}
+		p.key = "ai-player:v1:1:shell"
+		if w.residentCampaignNeedsSale(e, state) {
+			t.Fatal("the second fixed campaign resident should also defer optional sales")
+		}
+		e.char.Gold = 0
+		p.key = "ai-player:v1:1:reef"
+		if !w.residentCampaignNeedsSale(e, w.residentDecisionState(e)) {
+			t.Fatal("a cash shortfall must keep native sales available during the campaign")
+		}
+		p.key = "ai-player:v1:1:shore"
+		if !w.residentCampaignNeedsSale(e, w.residentDecisionState(e)) {
+			t.Fatal("non-campaign residents must retain their ordinary market choice")
+		}
+	})
+}
+
 func TestResidentSellsOneReservedMaterialForUnaffordableCare(t *testing.T) {
 	w, _, game := setup(t)
 	w.Do(func() {
