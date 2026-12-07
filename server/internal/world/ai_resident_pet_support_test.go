@@ -1,12 +1,63 @@
 package world
 
 import (
+	"math/rand/v2"
 	"testing"
 	"time"
 
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
 )
+
+func TestResidentPetHealingAccountsForQueuedTeamSkill(t *testing.T) {
+	w, _, game := setup(t)
+	skill := game.Battle.Skills[712]
+	if residentPetHealing(skill) != 600 {
+		t.Fatalf("missing native group heal: %+v", skill)
+	}
+	for _, tc := range []struct {
+		name       string
+		loyalty    int
+		mountMaxHP int
+		wantBackup bool
+	}{
+		{name: "healing already sufficient", loyalty: 100, mountMaxHP: 300},
+		{name: "mount still at risk", loyalty: 100, mountMaxHP: 1600, wantBackup: true},
+		{name: "first pet may disobey", loyalty: 79, mountMaxHP: 300, wantBackup: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := battle.New(rand.New(rand.NewPCG(17, 3)))
+			room := &battleRoom{b: b}
+			first := &fight{room: room, b: b, slot: 0, pet: 0}
+			second := &fight{room: room, b: b, slot: 1, pet: 0}
+			room.members = []*entity{{fight: first}, {fight: second}}
+			b.Add(&battle.Fighter{Slot: 0, HP: 100, MaxHP: 450, Def: 500, Player: true,
+				Ride: &battle.Mount{HP: 50, MaxHP: tc.mountMaxHP}})
+			b.Add(&battle.Fighter{Slot: 1, HP: 150, MaxHP: 450, Def: 500, Player: true})
+			b.Add(&battle.Fighter{Slot: 5, HP: 800, MaxHP: 800, Def: 500, Pet: true, Loyalty: tc.loyalty})
+			b.Add(&battle.Fighter{Slot: 6, HP: 800, MaxHP: 800, Def: 500, Pet: true, Loyalty: 100})
+			b.F[5].Skills[0], b.F[6].Skills[0] = skill, skill
+			enemy := battle.EnemySlot(0)
+			b.Add(&battle.Fighter{Slot: enemy, HP: 1800, MaxHP: 1800, Atk: 1, Tactics: "gu:1"})
+
+			first.petCmd = w.residentPetHealingCommand(first, b.F[5])
+			if first.petCmd == nil {
+				t.Fatal("the first pet should offer to heal its wounded team")
+			}
+			backup := w.residentPetHealingCommand(second, b.F[6])
+			if (backup != nil) != tc.wantBackup {
+				t.Fatalf("unexpected second pet action: %+v", backup)
+			}
+			if !tc.wantBackup {
+				b.Resolve(map[int]battle.Command{5: *first.petCmd, 6: {Kind: battle.Attack, Target: enemy}})
+				if b.F[0].HP != 450 || b.F[0].Ride.HP != tc.mountMaxHP || b.F[1].HP != 450 {
+					t.Fatalf("native healing left avoidable damage: character %d, mount %d, ally %d",
+						b.F[0].HP, b.F[0].Ride.HP, b.F[1].HP)
+				}
+			}
+		})
+	}
+}
 
 func TestResidentAdoptsDroppedPetAndPreservesFollowingPet(t *testing.T) {
 	w, _, _ := setup(t)
