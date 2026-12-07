@@ -484,11 +484,7 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 		all[i] = b.setup(f, c)
 	}
 	// 行动顺序：(速度 + 20) − RAND(0, 10%)，大的先动
-	type ord struct {
-		slot, dex int
-		f         *Fighter // 下指令的人（换宠物后同一个位置换了人，新来的这回合不行动）
-	}
-	var order []ord
+	var order []turnAction
 	for i, c := range all {
 		w := b.F[i].rideQuick() + 20
 		dex := w - b.rand(0, w*0.1)
@@ -503,7 +499,7 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 				dex = w * 1.2
 			}
 		}
-		order = append(order, ord{i, int(dex), b.F[i]})
+		order = append(order, turnAction{i, int(dex), b.F[i]})
 	}
 	sort.Slice(order, func(i, j int) bool {
 		if order[i].dex != order[j].dex {
@@ -513,27 +509,27 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 	})
 
 	var ev []Event
-	b.shareDefeatedEnemyExp()
-	for _, o := range order {
-		f := b.F[o.slot]
-		if f != o.f || !f.Alive() {
-			continue
-		}
+	b.shareDefeatedEnemyExp(nil)
+	combos := b.planCombos(order, all)
+	for i := 0; i < len(order); {
 		if done, _ := b.Over(); done {
 			break
 		}
-		c, ok := b.statusSeq(f, all[o.slot], &ev)
-		if ok && f.Alive() {
-			if f.Pet && !(b.Turn == 1 && b.Surprised == 1-f.Side()) { // 偷袭成功的那一方第一回合不判定（BSIDE_FLG_SURPRISE）
-				c, ok = b.loyalCheck(f, c, &ev)
-			}
-			if ok {
+		var combined []*Fighter
+		if end := combos[i]; end > i {
+			combined = b.executeCombo(order[i:end], all, &ev)
+			i = end
+		} else {
+			a := order[i]
+			if c, ok := b.prepareTurnAction(a, all[a.slot], &ev); ok {
+				f := a.f
 				b.act(f, c, &ev)
 				b.afterAct(f, &ev)
 			}
+			i++
 		}
 		b.reviveKnockedOutPlayers(all, &ev)
-		b.shareDefeatedEnemyExp()
+		b.shareDefeatedEnemyExp(combined)
 	}
 	b.tickMagicStatus()
 	// 战场属性的回合数：到了就回到无属性（"BV|15|0|"）
@@ -740,6 +736,7 @@ type attackOpts struct {
 	explode    bool    // 爆裂攻击（PvP）
 	tooth      bool    // E啮齿术（客户端画 SPR_tooth）
 	roar       bool    // 狂狮怒吼（客户端画 CG_ICON_ROAR）
+	combined   *comboImpact
 }
 
 // icon 是攻击者头上要画的技能图示（Event.Icon）。
@@ -847,11 +844,11 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	if d.Pet && d.Slot-5 == a.Slot {
 		d.AIDelta += aiFixSekkan // 主人打自己的宠物
 	}
-	if b.duck(a, d, o.duckMod) {
+	if o.combined == nil && b.duck(a, d, o.duckMod) {
 		e.Result, e.HP, e.Status, e.ActorHP = Dodge, d.HP, d.Status(), a.HP
 		return e, cont
 	}
-	if !isCounter {
+	if !isCounter && o.combined == nil {
 		if g, ok := b.guardian[d.Slot]; ok {
 			gf := b.F[g]
 			if g != d.Slot && gf.Alive() && gf.canMove() && gf.status[StConfusion] <= 0 && gf != a {
@@ -949,6 +946,12 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	if o.mercy && dmg >= d.HP {
 		dmg = max(0, d.HP-1) // BATTLE_DamageSub 的 SHOWMERCY
 	}
+	if o.combined != nil {
+		dmg = max(1, dmg)
+		if e.Result == Miss || e.Result == AllGuard {
+			e.Result = Normal
+		}
+	}
 	if dmg > 0 && d.status[StSleep] > 0 {
 		d.status[StSleep] = 0 // BATTLE_DamageWakeUp：挨打就醒
 	}
@@ -977,6 +980,11 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	}
 	if dmg > 0 && b.OnHit != nil {
 		b.OnHit(a, d, dmg)
+	}
+	if o.combined != nil {
+		o.combined.add(d, dmg, &e)
+		e.HP, e.Status, e.ActorHP, e.RideHP = d.HP, d.Status(), a.HP, d.rideHP()
+		return e, false
 	}
 	explode := o.explode && dmg > 0 && d.Side() != a.Side()
 	if explode {
