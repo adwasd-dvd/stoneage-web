@@ -10,7 +10,7 @@
 //   偷袭        SurprisalDisp：" 遭敌偷袭 " / "出其不意的攻击"
 //   自动战斗    系统菜单的"自动战斗"（原版 AI_SELECT）：照"战斗设定"补血、复活、补气、攻击或逃跑（ai.ts）
 // 每回合服务端给出按速度排好的行动列表（BattleTurn），这里按顺序播放：
-// 攻击者走到目标面前 → 攻击动画 → 在动画的命中帧（事件 10000..10099）让目标受伤 / 闪避 → 走回原位；连击时中途不走回去。
+// 攻击者走到目标面前 → 攻击动画 → 在动画的命中帧（事件 10000..10199）让目标受伤 / 闪避 → 走回原位；连击时中途不走回去。
 
 import { ANIM, findAction, type AnimAction, type Assets } from "./assets.ts";
 import { sfx, setSfx } from "./audio.ts";
@@ -61,7 +61,7 @@ function slotPos(slot: number): [number, number] {
   return [x + dx * i, y + dy * i];
 }
 
-const HIT_EVENT = (e: number) => e >= 10000 && e < 10100;
+const HIT_EVENT = (e: number) => e >= 10000 && e < 10200;
 
 /**
  * play_damage（oft.cpp 1097）：挨打的声音按攻击动画的命中帧记号（武器种类）：10000 空手 250、10001 爪 254、10002 斧 / 10003 棍 251、
@@ -115,7 +115,9 @@ class Fighter {
   stars = false;         // 倒地后头上绕着星星（set_piyo_loop）
   reversed = false;      // 属性反转中（BR，头上 SPR_zokusei）
   private action = ANIM.STAND; private loop = true; private actAt = 0;
-  private onHit: (() => void) | null = null; private hitDone = false;
+  private repeatHits = false;
+  private hitCount = 0;
+  private onHit: ((part: number, total: number) => void) | null = null; private hitDone = false;
   private lastFrame = -1;
   private lastAct: AnimAction | null = null; // lastFrame 是哪个动作的
   hitMarker = 10000; // 这次攻击动画的命中帧记号（ATR_HIT，挨打的声音按它选）
@@ -142,7 +144,8 @@ class Fighter {
 
   homeDir() { return this.f.slot < 10 ? 3 : 7; } // 己方朝左上，敌方朝右下
 
-  play(action: number, now: number, loop = false, onHit: (() => void) | null = null) {
+  play(action: number, now: number, loop = false, onHit: ((part: number, total: number) => void) | null = null, repeatHits = false) {
+    this.repeatHits = repeatHits; this.hitCount = 0;
     this.action = action; this.loop = loop; this.actAt = now; this.onHit = onHit; this.hitDone = false; this.lastFrame = -1;
   }
 
@@ -154,7 +157,7 @@ class Fighter {
     if (this.f.sprite > 0 && this.f.sprite < 100000) {
       // 不是动画编号而是地图图号（矿石、药草、火山口等）：照原版 pattern.cpp 画那张静态图（realGetNo / realGetPos，
       // 位移在图像资料里，ui.image 会套上）；没有动作可播，命中帧直接触发
-      if (this.onHit && !this.hitDone) { this.hitDone = true; this.onHit(); }
+      if (this.onHit && !this.hitDone) { this.hitDone = true; this.onHit(1, 1); }
       const idx = assets.tile(this.f.sprite);
       return idx === undefined ? null : [idx, 0, 0];
     }
@@ -165,13 +168,21 @@ class Fighter {
     const ms = Math.max(1, act.ticks) * FRAME / (this.walkFast && this.action === ANIM.WALK ? 2 : 1)
       / (this.action === ANIM.STAND || this.action === ANIM.DEAD ? 1 : battleSpeed());
     let i = Math.max(0, Math.floor((now - this.actAt) / ms)); // 动作可能在本帧稍后才开始（actAt 略大于 now）
+    if (this.onHit && !this.hitDone) {
+      const total = this.repeatHits ? act.frames.filter(frame => HIT_EVENT(frame[3])).length : 1;
+      for (let k = this.lastFrame + 1; k <= Math.min(i, act.frames.length - 1); k++) {
+        if (!HIT_EVENT(act.frames[k][3])) continue;
+        this.hitMarker = act.frames[k][3];
+        this.hitDone = ++this.hitCount >= total;
+        this.onHit(this.hitCount, total);
+        if (this.hitDone) break;
+      }
+    }
     if (i >= act.frames.length) {
-      if (this.onHit && !this.hitDone) { this.hitDone = true; this.onHit(); } // 没有命中帧的动作在结束时触发
+      if (this.onHit && !this.hitDone) { this.hitDone = true; this.onHit(1, 1); } // 没有命中帧的动作在结束时触发
       if (this.loop) i %= act.frames.length;
       else if (this.dead || this.action === ANIM.DEAD) i = act.frames.length - 1;
       else { this.play(ANIM.STAND, now, true); act = findAction(def, this.dir, ANIM.STAND)!; i = 0; }
-    } else if (this.onHit && !this.hitDone) {
-      for (let k = 0; k <= i; k++) if (HIT_EVENT(act.frames[k][3])) { this.hitMarker = act.frames[k][3]; this.hitDone = true; this.onHit(); break; }
     }
     // 帧事件 1..9999 是音效（pattern.cpp），这一帧刚变成当前帧时放；画面帧率比动画慢时会跳过几帧，跳过的帧上的音效也补放
     // （刚开始播或同一个动作里往前走才补；循环回头只放当前这帧）
@@ -819,16 +830,32 @@ export class BattleScreen {
       }
       // case 2：播攻击动作，命中帧结算并定住 hit stop（普通 8 帧、会心 32），动作播完后等 20 帧（STIMER）再走回去；连击直接接下一下
       let hit = false, at = 0, ended = 0;
-      const strike = (now: number) => {
+      const target = g ?? t;
+      let initialHp = 0, shownDamage = 0;
+      const strike = (now: number, part = 1, total = 1) => {
         if (hit) return;
-        hit = true; this.applyHit(e, g ?? t, a, now);
+        if (part === 1) initialHp = target.hp;
+        const cumulative = Math.round(e.damage * part / total);
+        const amount = cumulative - shownDamage;
+        shownDamage = cumulative;
+        if (part < total) {
+          const crit = e.result === "critical";
+          sfx(damageSe(a.hitMarker), target.x);
+          this.hitMark(target, now, e.guarded, crit);
+          this.popup(target, now, { text: String(amount), color: crit ? FONT.YELLOW : FONT.RED });
+          target.play(e.guarded ? ANIM.GUARD : ANIM.DAMAGE, now);
+          target.hp = Math.round(initialHp + (e.hp - initialHp) * part / total);
+          return;
+        }
+        hit = true;
+        this.applyHit(e, target, a, now, damageSe(a.hitMarker), amount);
         if (e.damage > 0 || e.result === "vanish" || e.result === "absorb") a.freeze(now, (e.result === "critical" ? 32 : 8) * FRAME);
       };
       steps.push((now) => {
         if (at === 0) {
           at = now;
           a.dir = dirToward(t.x - a.x, t.y - a.y);
-          a.play(ANIM.ATTACK, now, false, () => strike(this.vnow)); // 命中帧的时刻（不是这一步开始的时刻），否则挨打的动作一开始就已经播完
+          a.play(ANIM.ATTACK, now, false, (part, total) => strike(this.vnow, part, total), e.result === "normal" || e.result === "critical"); // 命中帧的时刻（不是这一步开始的时刻），否则挨打的动作一开始就已经播完
         }
         if (!hit && now - at > 2500) strike(now); // 动画数据没到时也不能卡住
         if (!hit) return false;
@@ -978,7 +1005,7 @@ export class BattleScreen {
    * 结算一下的演出。hitSe 是挨打的声音：近战照攻击动画的命中帧记号（play_damage）；远程武器由飞行物自己放
    * （oft.cpp bow 12、axe_shadow / stone_shadow / boomerang 252），所以呼叫的地方另外给。
    */
-  private applyHit(e: BattleEvent, t: Fighter, a: Fighter, now: number, hitSe = damageSe(a.hitMarker)) {
+  private applyHit(e: BattleEvent, t: Fighter, a: Fighter, now: number, hitSe = damageSe(a.hitMarker), shownDamage = e.damage) {
     const redirected = e.result === "reflect" || e.result === "trap";
     switch (e.result) {
       case "dodge": {
@@ -1032,7 +1059,7 @@ export class BattleScreen {
         const crit = e.result === "critical";
         sfx(hitSe, t.x);
         this.hitMark(t, now, e.guarded, crit);
-        this.popup(t, now, { text: String(e.damage), color: crit ? FONT.YELLOW : FONT.RED });
+        this.popup(t, now, { text: String(shownDamage), color: crit ? FONT.YELLOW : FONT.RED });
         if (e.mpDamage > 0) this.popup(t, now, { text: String(e.mpDamage), color: FONT.YELLOW, dy: 14 });
         t.play(e.guarded ? ANIM.GUARD : ANIM.DAMAGE, now);
         // hit stop：原地抖 8 帧（会心 32），然后被击退 52.5 像素（会心 81）、停 16 帧再走回原位（oft.cpp case 10..14）
