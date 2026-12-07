@@ -19,6 +19,16 @@ var clientModuleURL = regexp.MustCompile(`(main\.js|field\.js|fieldpanel\.js|fie
 // Keep the shipped client assets intact and serve the field compatibility changes from the server.
 func clientFieldCompatibility(files http.Handler, client fs.FS) http.Handler {
 	main := patchClientScript(client, "dist/main.js",
+		`  enterGame(id) {
+    if (!app.net) return;
+    field = new Field(assets, app.net);`, `  enterGame(id) {
+    if (!app.net) return;
+    clearParty();
+    field = new Field(assets, app.net);`,
+		`function partyActive()          { return party.some((p) => p !== null); }`, `function partyActive() {
+  const self = field?.self?.id;
+  return self !== undefined && party.some((p) => p?.id === self) && party.some((p) => p && p.id !== self);
+}`,
 		`battleBgm(m.pvp || m.event, field.floor, fieldBgm)`,
 		`battleBgm(m.battleMode === 1 ? false : m.battleMode === 2 || m.battleMode === 6 || m.pvp || m.event, field.floor, fieldBgm)`,
 		`  const secs = serverTimeAt.server + (now - serverTimeAt.local) / 1000 - SA_ERA;
