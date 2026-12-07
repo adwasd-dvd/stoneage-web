@@ -2408,6 +2408,17 @@
         "FreePets": 1
       },
       {
+        "Title": "从矿坑柜台购买超特级采石权利书",
+        "Require": {
+          "ActiveEvents": [64, 55],
+          "MissingItems": [2474, 2477],
+          "ItemCountItem": 2471,
+          "ItemCountBelow": 5
+        },
+        "FreeBag": 1,
+        "Target": {"Floor": 100, "At": [412, 337], "Action": "buy", "NPC": "genout/ss_100_412_337", "Item": 2477}
+      },
+      {
         "Title": "在柯尔克矿坑收集 5 份超特级矿石",
         "Require": {
           "Active": 64,
@@ -2418,6 +2429,7 @@
           "ItemCountItem": 2471,
           "ItemCountBelow": 5
         },
+        "FreeBag": 1,
         "Target": {
           "Floor": 10603,
           "At": [
@@ -2430,7 +2442,8 @@
       },
       {
         "Title": "在矿坑鉴定家处兑换采石鉴定书",
-        "DialogueType": "accept",
+        "DialogueType": "exchange",
+        "DialogueEvent": -1,
         "Require": {
           "Active": 64,
           "ActiveEvents": [
@@ -2447,7 +2460,9 @@
             36
           ],
           "Action": "exchange",
-          "NPC": "sainasu/event/nevent03_3"
+          "NPC": "sainasu/event/nevent03_3",
+          "Counter": true,
+          "Checkpoints": [[27, 10], [34, 17], [38, 29]]
         },
         "FreeBag": 1
       },
@@ -3472,11 +3487,11 @@
       {
         "Floor": 100,
         "At": [
-          411,
+          412,
           339
         ],
         "To": 10601,
-        "Action": "walk"
+        "Action": "gate"
       },
       {
         "Floor": 10601,

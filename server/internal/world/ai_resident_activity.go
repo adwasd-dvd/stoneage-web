@@ -627,12 +627,32 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 		}
 		return true
 	}
+	if route.Action == "buy" {
+		offer := w.activityShopOffer(route)
+		if offer.shop == nil || offer.good.price > w.residentDiscretionaryGold(e) {
+			w.residentActivityBlocked(e, step, "找不到权利书柜台或可支配石币不足")
+			return false
+		}
+		goal := residentCounter(offer.shop)
+		if !goal.reached(e.x, e.y) {
+			w.walkAIResident(e, goal)
+			return true
+		}
+		if !w.buyActivityShopItem(e, offer) {
+			w.residentActivityBlocked(e, step, "柜台无法出售任务物品")
+			return false
+		}
+		return true
+	}
 	n := w.residentActivityNPC(route)
 	if n == nil {
 		w.residentActivityBlocked(e, step, "当前地图未找到配置中的 NPC")
 		return false
 	}
 	goal := aiWaypoint{x: n.x, y: n.y, radius: 1}
+	if route.Counter {
+		goal = residentCounter(n)
+	}
 	learnedStep, canLearnStep := learnedActivityForStep(plan, step)
 	canLearnStep = canLearnStep && e.party == nil && w.learnableActivityNPC(plan, n)
 	var observedNPC *assistRoutePoint

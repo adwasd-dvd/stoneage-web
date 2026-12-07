@@ -542,8 +542,8 @@ func TestPlayerAssistRunsNativeTitanDocumentAndRuuRecruitment(t *testing.T) {
 				w.exBagEntries(e, 18551), w.exBagEntries(e, 18552), w.exBagEntries(e, 18553))
 			return
 		}
-		if next, ok := w.nativeActivityStep(e, plan); !ok || next.Task != "在柯尔克矿坑收集 5 份超特级矿石" || next.Target.To != 500 {
-			failure = fmt.Sprintf("the shared activity did not continue into native ore gathering: %+v, available=%v", next, ok)
+		if next, ok := w.nativeActivityStep(e, plan); !ok || next.Task != "从矿坑柜台购买超特级采石权利书" || next.Target.To != 500 {
+			failure = fmt.Sprintf("the shared activity did not continue to the mining rights shop: %+v, available=%v", next, ok)
 			return
 		}
 	})

@@ -40,7 +40,7 @@ func (w *World) AssistCatalog(charID int) {
 				}
 			}
 			if plan.ID == heroWaterStonePlan {
-				entry.GoldBudget = w.heroPracticeCharmQuote(e)
+				entry.GoldBudget = w.heroWaterStoneGoldQuote(e, plan)
 			}
 			entry.Steps = playerAssistPlanDisplaySteps(plan)
 			w.describeAssistQuestStep(e, plan, &entry)
