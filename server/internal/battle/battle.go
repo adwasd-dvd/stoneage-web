@@ -183,6 +183,7 @@ type Fighter struct {
 	professionTrapDamage  int
 	professionIceLoss     int
 	professionWormCaster  *Fighter
+	professionWard        professionWard
 	professionCharge      Command
 	professionChargeTurns int
 	vary                  int    // 暗月变身：变身中剩下的行动次数
@@ -645,6 +646,10 @@ func (b *Battle) statusSeq(f *Fighter, c Command, ev *[]Event) (Command, bool) {
 		}
 	}
 	f.tickProfessionModifiers(ev)
+	// Weakness and barrier freeze the reference ward countdown.
+	if f.professionWard.turns > 0 && f.status[StWeaken] == 0 && f.status[StBarrier] == 0 {
+		f.professionWard.turns--
+	}
 	if f.dexTurns > 0 {
 		if f.dexTurns--; f.dexTurns == 0 {
 			f.dexP = 0
@@ -1200,7 +1205,7 @@ func (b *Battle) statusCheck(a, d *Fighter, st int) bool { return b.statusChance
 // statusChance 是 BATTLE_StatusAttackCheck(攻, 守, 状态, PerOffset, Range, Bai)：
 // 物理攻击附带的是 (30, 40, 2)，咒术、道具与沉默 / 魔障 / 虚弱等技能是 (成, 30, 1.0)。
 func (b *Battle) statusChance(a, d *Fighter, st int, offset, rng int, bai float64) bool {
-	if d.Status() != StNone {
+	if d.Status() != StNone || d.professionWard.turns > 0 {
 		return false
 	}
 	var per float64

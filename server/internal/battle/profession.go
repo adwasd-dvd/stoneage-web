@@ -64,8 +64,14 @@ func ProfessionUse(skill data.ProfessionSkill, proficiency int) (ProfessionSkill
 		use.Rank = ProfessionMagicRank(proficiency)
 		use.MP = [...]int{0, 30, 30, 40, 40, 60, 60, 70, 70, 80, 80}[use.Rank]
 	case 22, 23, 24, 38, 40, 51:
-	case 35, 36, 37:
+	case 35, 36, 37, 59, 60, 61:
 		use.Self = true
+	case 66:
+		use.Self = true
+		magicRank := ProfessionMagicRank(proficiency)
+		use.MP = [...]int{0, 5, 5, 5, 5, 5, 10, 10, 10, 15, 20}[magicRank]
+		// Nature's ward uses the original whole proficiency for its effect.
+		use.Rank = min(100, proficiency/100)
 	case 21, 47:
 		use.Self = true
 		use.Rank = ProfessionMagicRank(proficiency)
@@ -175,6 +181,12 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 	if !target.Alive() || target.hidden {
 		return
 	}
+	if professionWardSkill(skill.ID) {
+		if target == f {
+			b.useProfessionWard(f, c, ev)
+		}
+		return
+	}
 	if skill.ID == 21 || skill.ID == 35 || skill.ID == 36 || skill.ID == 37 || skill.ID == 47 {
 		if target == f {
 			b.useProfessionAssist(f, c, ev)
@@ -226,7 +238,7 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 		if (e.Result == Normal || e.Result == Critical) && skill.AttackSprite != 0 && strings.Contains(skill.Options, "晕") {
 			roll := b.randi(1, 100)
 			chance := magicNum(skill.Options, "成%", -1) + c.ProfessionRank*4
-			if roll < chance && target.Alive() && target.Status() == StNone && target.dizzy == 0 {
+			if roll < chance && target.Alive() && !target.hasBattleStatus() {
 				target.dizzy = max(1, magicNum(skill.Options, "回%", 1))
 			}
 		}

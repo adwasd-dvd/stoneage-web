@@ -3,6 +3,8 @@ package world
 import (
 	"encoding/json"
 	"math/rand/v2"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"sa/server/internal/battle"
@@ -429,4 +431,62 @@ func TestProfessionMagicEquipmentFromLiveData(t *testing.T) {
 			t.Errorf("removed armor left working magic bonuses: %+v", f.EquippedMagic)
 		}
 	})
+}
+
+func TestProfessionWardBattleCommandWithReferenceCatalog(t *testing.T) {
+	pack := os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
+	if pack == "" {
+		t.Skip("set the reference data directory")
+	}
+	skills, err := data.LoadProfessionSkills(filepath.Join(pack, "profession.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, db, _ := setup(t)
+	c, cl := petOwner(t, w, db, "ward student", 80, 70)
+	id, self := int(c.ID), -1
+	w.Do(func() {
+		game := *w.game
+		game.ProfessionSkills = skills
+		w.game = &game
+		e := w.players[id]
+		e.char.Profession, e.char.MP = professionHunter, 50
+		e.char.ProfessionSkills = `[{"ID":59,"Proficiency":10000},{"ID":60,"Proficiency":10000},{"ID":61,"Proficiency":10000},{"ID":66,"Proficiency":10000}]`
+		w.startBattleWith(e, []*battle.Fighter{{Slot: 10, HP: 2000, MaxHP: 2000, Tactics: "gu:1"}}, nil, nil)
+		self = e.fight.slot
+		if cmd := w.prepareProfessionCommand(e, 0, 10); cmd.Kind != battle.None || e.char.MP != 50 {
+			t.Error("invalid enemy target spent MP")
+		}
+	})
+	start, ok := find[*proto.BattleStart](cl.take())
+	if !ok || len(start.ProfessionSkills) != 4 {
+		t.Fatalf("expected all four learned wards: %+v", start)
+	}
+	for i, option := range start.ProfessionSkills {
+		cost := 14
+		if i == 3 {
+			cost = 20
+		}
+		if option.Mp != cost || !option.SelfTarget || option.Name != skills[[]int{59, 60, 61, 66}[i]].Name {
+			t.Fatalf("unexpected ward option: %+v", option)
+		}
+	}
+	for i, tc := range []struct{ slot, id, mp int }{{0, 59, 36}, {3, 66, 16}} {
+		w.BattleCommand(id, "profession", self, tc.slot)
+		turn, ok := find[*proto.BattleTurn](cl.take())
+		if !ok || turn.Self == nil || turn.Self.Mp != tc.mp {
+			t.Fatalf("cast %d did not consume original MP: %+v", i, turn)
+		}
+		result := battle.MagicHit
+		if i == 1 {
+			result = battle.MagicFail
+		}
+		found := false
+		for _, event := range turn.Events {
+			found = found || event.Skill == skills[tc.id].Name && event.Target == self && event.Result == string(result)
+		}
+		if !found {
+			t.Fatalf("cast %d should report %v: %+v", i, result, turn.Events)
+		}
+	}
 }
