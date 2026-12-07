@@ -446,13 +446,16 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 func (w *World) residentSocialPeer(e *entity) *entity {
 	var peer *entity
 	best := 0
+	now := w.now()
 	speed, petSpeed := w.residentMeleeSpeeds(e)
 	need := w.residentTrainingSupportNeed(e)
 	for _, other := range w.floors[e.floor] {
-		if other == e || other.aiActor == nil || other.aiActor.resident == nil || other.aiActor.resident.returning ||
-			other.busy() || other.party != nil || other.fs&fsTell == 0 || other.hidden() ||
-			other.aiActor.resident.script != nil || other.aiActor.resident.supportGate != nil || residentHasFreight(other) ||
-			chebyshev(e, other) > ViewRadius {
+		if chebyshev(e, other) > ViewRadius || !residentSupportPeerAvailable(e, other) ||
+			now.Before(other.aiActor.resident.nextSocial) {
+			continue
+		}
+		hp, _ := w.maxHPMP(other)
+		if other.char.HP >= 0 && other.char.HP*5 < hp*3 {
 			continue
 		}
 		if need == nil && abs(e.char.Level-other.char.Level) > 8 ||
@@ -496,8 +499,13 @@ func (w *World) recordResidentMessage(sender, receiver *entity, channel, message
 func (w *World) residentSocialStep(e *entity) bool {
 	r, now := e.aiActor.resident, w.now()
 	if r.returning || r.script != nil || residentHasFreight(e) || e.party != nil || noPartyFloor(e.floor) ||
-		r.intent.Goal != "team" || now.After(r.intent.Until) || now.Before(r.nextSocial) {
+		now.Before(r.nextSocial) {
 		return false
+	}
+	if r.intent.Goal != "team" || now.After(r.intent.Until) {
+		if !r.training.gateLayover || w.residentTrainingSupportNeed(e) == nil {
+			return false
+		}
 	}
 	peer := w.residentSocialPeer(e)
 	if peer != nil && chebyshev(e, peer) > 1 {
@@ -508,7 +516,6 @@ func (w *World) residentSocialStep(e *entity) bool {
 		}
 		peer = nil
 	}
-	r.nextSocial = now.Add(8 * time.Minute)
 	if !now.Before(w.aiActors.nextPublicResidentChat) && !now.Before(e.muteUntil) {
 		w.aiActors.nextPublicResidentChat = now.Add(75 * time.Second)
 		message := "附近有人一起练级吗？"
@@ -525,27 +532,22 @@ func (w *World) residentSocialStep(e *entity) bool {
 		w.chatLocked(e.id, channel, message, 0, 4)
 		w.recordResidentMessage(e, nil, "公开喊话", message)
 	}
-	if peer == nil || w.now().Before(peer.aiActor.resident.nextSocial) {
+	if peer == nil {
+		r.nextSocial = now.Add(45 * time.Second)
 		return false
 	}
-	// The request and the reply are separate. Each resident checks their own
-	// state before they form an ordinary party and set out together.
+	r.nextSocial = now.Add(8 * time.Minute)
 	w.residentTell(e, peer, "要一起打几场吗？包里有补给的话就出发。")
-	hp, _ := w.maxHPMP(peer)
-	partner := peer.aiActor.resident
-	if (peer.char.HP >= 0 && peer.char.HP*5 < hp*3) || partner.intent.Goal == "quest" ||
-		partner.intent.Goal == "market" || partner.intent.Goal == "forage" ||
-		(partner.intent.Goal == "train" && partner.disposition.Sociability < 2 && partner.familiarity(e.aiActor.key) == 0) {
-		w.residentTell(peer, e, "我还得准备一下，晚点再一起。")
-		return false
-	}
 	w.residentTell(peer, e, "行，我跟上，打几场看看。")
 	peer.aiActor.resident.nextSocial = now.Add(8 * time.Minute)
 	w.attachCompanion(e, peer.aiActor)
+	e.fs |= fsParty
 	r.residentTeamUntil = now.Add(5 * time.Minute)
 	r.residentTeamTravelUntil = now.Add(30 * time.Minute)
 	w.improveResidentBattlePet(e)
 	w.improveResidentBattlePet(peer)
+	w.saveAIActor(e)
+	w.saveAIActor(peer)
 	return true
 }
 
