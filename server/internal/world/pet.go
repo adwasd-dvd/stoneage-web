@@ -353,6 +353,7 @@ func (w *World) sendPets(e *entity) {
 func (w *World) petsChanged(e *entity) {
 	e.char.Pets = e.pets.String()
 	w.sendPets(e)
+	w.partyUpdate(e)
 	w.saveProgress(e)
 }
 
