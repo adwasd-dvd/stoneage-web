@@ -135,6 +135,7 @@ func (w *World) stepResidentCrystalClinic(e *entity) bool {
 		})
 		for _, exit := range exits {
 			if max(abs(e.x-exit.x), abs(e.y-exit.y)) <= 100 && w.walkPublicResidentExit(e, exit, retreat) {
+				r.namidaRetreatStep = 0
 				return true
 			}
 		}
