@@ -1,12 +1,18 @@
 package world
 
 import (
+	"os"
 	"testing"
 	"time"
 )
 
 func TestResidentSupportAssemblyUsesTwoHelpersAndNativeRoute(t *testing.T) {
-	w, _, game := setup(t)
+	loadWorld := setup
+	checkTransport := os.Getenv("STONEAGE_TEST_DATA") != "" && os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA") != ""
+	if checkTransport {
+		loadWorld = trainingCampaignTestWorld
+	}
+	w, _, game := loadWorld(t)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 3); err != nil {
 			t.Error(err)
@@ -83,6 +89,27 @@ func TestResidentSupportAssemblyUsesTwoHelpersAndNativeRoute(t *testing.T) {
 		}
 		if r.helpPoints != 0 {
 			t.Error("forming a party alone must not award help points")
+		}
+		if checkTransport {
+			// The local training transporter would normally offer this stocked
+			// team an alternative. They have already agreed to the land route.
+			npc := w.fishingTrainingTransport()
+			if npc == nil {
+				t.Error("missing the fishing village training transporter")
+				return
+			}
+			seaFailure := r.training.known[-31401]
+			delete(r.training.known, -31401)
+			originalX, originalY := npc.x, npc.y
+			npc.x, npc.y = e.x, e.y
+			r.resupplied, r.intent.Goal = true, "train"
+			w.travelAIResident(e)
+			npc.x, npc.y = originalX, originalY
+			r.training.known[-31401] = seaFailure
+			if e.floor != fishingVillage || r.nativeRouteID != "" || r.supportRoute != planID || !residentOwnTeam(e) {
+				t.Error("the village transporter replaced the team's agreed land route")
+				return
+			}
 		}
 		for range 100 {
 			if e.floor == fishingOutskirts {
