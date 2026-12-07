@@ -796,7 +796,7 @@ func (w *World) talkNPC(p, n *entity) {
 			return
 		}
 		w.face(p, n)
-		w.windowmanOpen(p, n, 1) // NPC_Riderman_selectWindow(1)
+		w.ridermanTalk(p, n)
 	case "Bus", "Airplane":
 		w.busTalk(p, n)
 	case "Transmigration":
@@ -1112,6 +1112,8 @@ func (w *World) chatLocked(charID int, channel, text string, color, area int) {
 					w.petSkillShopOpen(e, o)
 				case o.npc.Function == "NPC_FreePetSkill" && !o.hidden():
 					w.freePetSkillShopOpen(e, o)
+				case o.npc.Function == "Riderman" && !o.hidden():
+					w.ridermanTalk(e, o)
 				case o.npc.Function == "ExChangeMan" && strings.Contains(o.npc.Arg, "KeyWord"):
 					w.exchangeTalk(e, o, text)
 				case o.npc.Function == "Mic":

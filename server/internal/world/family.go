@@ -428,7 +428,7 @@ func checkLeaderQ(e *entity) int {
 
 // famSync 按家族资料更新 e 的快照，发 F 状态，家族名变了就告诉看得到的人（CHAR_sendCToArroundCharacter）。
 func (w *World) famSync(e *entity) {
-	old := e.fm.Name
+	old := e.fm
 	v := famView{Duty: fmDutyNone, Channel: -1, Manor: -1}
 	if fm, _, m := w.fmOf(e); fm != nil {
 		v = famView{Index: fm.ID, Name: fm.Name, Duty: m.Duty, Sprite: fm.Sprite, Manor: w.fam.manorOf(fm), Channel: max(e.fm.Channel, 0)}
@@ -440,7 +440,7 @@ func (w *World) famSync(e *entity) {
 		}
 	}
 	// 加入或离开家族时开关家族频道（客户端在 F 状态的职位是 −1 时关掉 PC_ETCFLAG_CHAT_FM，有家族时上线就开着）
-	if had, has := old != "", v.Index > 0; had != has {
+	if had, has := old.Name != "", v.Index > 0; had != has {
 		if has {
 			e.fs |= fsFM
 		} else {
@@ -450,7 +450,8 @@ func (w *World) famSync(e *entity) {
 	}
 	e.fm = v
 	e.client.Send(&proto.FamilyStatus{Index: v.Index, Name: v.Name, Duty: v.Duty, Channel: v.Channel, Sprite: v.Sprite})
-	if v.Name != old {
+	w.refreshManorRide(e, old)
+	if v.Name != old.Name {
 		for _, o := range w.floors[e.floor] {
 			if o.client != nil && o != e && o.visible[e.id] {
 				o.client.Send(&proto.ObjFamily{ID: e.id, Family: v.Name})

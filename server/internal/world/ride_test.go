@@ -160,7 +160,18 @@ func TestRiderman(t *testing.T) {
 	c, cl := besideNPC(t, w, db, "student", n)
 	id := int(c.ID)
 	w.Do(func() { w.players[id].char.Gold = 30000 })
-	w.Talk(id, n.id)
+	w.Do(func() {
+		p := w.players[id]
+		w.face(p, n)
+		p.dir = (p.dir + 4) % 8
+	})
+	cl.take()
+	w.Chat(id, "near", "请教骑乘", 0, 1)
+	if win, _ := find[*proto.NpcWindow](cl.take()); win != nil {
+		t.Fatal("背对训练师说话不应触发窗口")
+	}
+	w.Do(func() { w.face(w.players[id], n) })
+	w.Chat(id, "near", "请教骑乘", 0, 1)
 	win, _ := find[*proto.NpcWindow](cl.take())
 	if win == nil || !strings.Contains(win.Text, "骑乘训练师") {
 		t.Fatalf("应打开训练师选单：%+v", win)
@@ -183,4 +194,24 @@ func TestRiderman(t *testing.T) {
 			t.Errorf("骑乘等级 %d、石币 %d", learnRide(e), e.char.Gold)
 		}
 	})
+	w.Talk(id, n.id)
+	start, _ := find[*proto.NpcWindow](cl.take())
+	if start == nil {
+		t.Fatal("再次报名时应能和训练师对话")
+	}
+	w.NpcWindowReply(id, n.id, start.Seq, 0, "4")
+	menu, _ := find[*proto.NpcWindow](cl.take())
+	if menu == nil || !strings.Contains(menu.Text, "特级班") {
+		t.Fatal("再次报名时应打开课程菜单")
+	}
+	w.NpcWindowReply(id, n.id, menu.Seq, 0, "4")
+	confirm, _ := find[*proto.NpcWindow](cl.take())
+	if confirm == nil {
+		t.Fatal("未找到特级班确认")
+	}
+	w.NpcWindowReply(id, n.id, confirm.Seq, BtnYes, "")
+	result, _ := find[*proto.NpcWindow](cl.take())
+	if result == nil || !strings.Contains(result.Text, "已经学会特级班") {
+		t.Fatalf("已学完特级班应提示无需重复缴费：%+v", result)
+	}
 }

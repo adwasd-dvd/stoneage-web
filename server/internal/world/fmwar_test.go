@@ -218,7 +218,7 @@ func TestBusRide(t *testing.T) {
 	}
 }
 
-// 庄园骑宠（Pointpetlist）：不看家族，用那个庄园的骑乘书（证书位元 8 / 9）学会就能骑蓝暴 / 红暴，形象按人物编号查 PointRideNoList。
+// 庄园骑宠采用原版庄园和家族阵营，也兼容已学的同意书。
 func TestManorRide(t *testing.T) {
 	w, db, g := setup(t)
 	if g.Ride.ManorIndex(100372) != 0 || g.Ride.ManorIndex(100373) != 1 || g.Ride.ManorIndex(100329) != -1 {
@@ -239,8 +239,16 @@ func TestManorRide(t *testing.T) {
 			t.Errorf("没用骑乘书应说要骑乘书：%s", w.rideInfo(e, p))
 		}
 		e.fm = famView{Index: 7, Duty: fmDutyMember, Floor: 1041, Sprite: 0}
-		if s := w.mountSprite(e, 100372); s != 0 {
-			t.Errorf("占有庄园的家族也不算，要骑乘书：%d", s)
+		if blue, red := w.mountSprite(e, 100372), w.mountSprite(e, 100373); blue != 101008 || red != 0 {
+			t.Errorf("光明庄园只允许对应的蓝暴：%d / %d", blue, red)
+		}
+		e.fm.Sprite = 1
+		if blue, red := w.mountSprite(e, 100372), w.mountSprite(e, 100373); blue != 0 || red != 101009 {
+			t.Errorf("黑暗庄园只允许对应的红暴：%d / %d", blue, red)
+		}
+		e.fm.Duty = fmDutyApply
+		if s := w.mountSprite(e, 100373); s != 0 {
+			t.Errorf("申请中成员不能骑庄园宠：%d", s)
 		}
 		e.fm = famView{}
 		e.pets.Licence[0] |= 1 << 9 // 巴朵兰恩骑乘书：只学了红暴
@@ -255,4 +263,54 @@ func TestManorRide(t *testing.T) {
 			t.Errorf("用了左迪洛斯骑乘书、没有家族也能骑蓝暴：%d %s", s, w.rideInfo(e, p))
 		}
 	})
+}
+
+func TestManorRideTracksFamilyChanges(t *testing.T) {
+	w, db, g := setup(t)
+	id, client := foundFamily(t, w, db, g, "乘骑家族", "庄园骑手")
+	trainer := findNPC(t, w, "Riderman", "riderman.conf")
+	var slot int
+	w.Do(func() {
+		defer w.famLock()()
+		e := w.players[id]
+		fm, _, _ := w.fmOf(e)
+		fm.Sprite = 0
+		w.claimManor(fm, 0)
+		w.famSync(e)
+		slot = w.addPet(e, &Pet{Sprite: 100372, Name: "左迪洛斯", Level: 1})
+		w.placeOnFloor(e, trainer.floor, trainer.x+1, trainer.y, 2)
+	})
+	list := func() string {
+		client.take()
+		w.Talk(id, trainer.id)
+		menu, _ := find[*proto.NpcWindow](client.take())
+		if menu == nil {
+			t.Fatal("骑乘训练师未开启")
+		}
+		w.NpcWindowReply(id, trainer.id, menu.Seq, 0, "3")
+		answer, _ := find[*proto.NpcWindow](client.take())
+		if answer == nil {
+			t.Fatal("训练师没有发送可骑乘宠物清单")
+		}
+		return answer.Text
+	}
+	if got := list(); !strings.Contains(got, "左迪洛斯") || strings.Contains(got, "巴朵兰恩") {
+		t.Fatalf("光明庄园的训练师清单应包含蓝暴但不包含红暴：%s", got)
+	}
+	w.PetRide(id, slot)
+	w.Do(func() {
+		defer w.famLock()()
+		e := w.players[id]
+		if e.pets.Ride != slot || e.sprite != 101008 {
+			t.Error("拥有光明庄园时应能通过正常按钮骑乘")
+		}
+		w.fam.manors[0] = manorState{}
+		w.famSync(e)
+		if e.pets.Ride != -1 || e.sprite != w.weaponSprite(e) {
+			t.Error("失去庄园资格后人物应下马并恢复原形象")
+		}
+	})
+	if got := list(); strings.Contains(got, "左迪洛斯") {
+		t.Fatalf("失去庄园后的训练师清单仍显示蓝暴：%s", got)
+	}
 }
