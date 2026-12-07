@@ -67,13 +67,15 @@ type RulesConfig struct {
 	EnemyGuard       float64 `yaml:"enemyGuardRate"` // 敌人选防御的机会倍率（0..1；1 原版，0 不防御）
 	AngelPlayerTime  int     `yaml:"angelPlayerTime"`
 	AngelPlayerMin   int     `yaml:"angelPlayerMin"`
+	CancelAngelTrans int     `yaml:"cancelAngelTrans"`
 }
 
 func rulesConfig(r world.Rules) RulesConfig {
 	return RulesConfig{ExpRate: r.ExpRate, ShareExp: r.ShareExp, BattleGold: r.BattleGold, DropRate: r.DropRate, EncounterRate: r.EncounterRate,
 		TurnTime: int(r.TurnTime / time.Second), LevelUpPoints: r.LevelUpPoints, GroundItem: int(r.GroundItem / time.Second),
 		GroundPet: int(r.GroundPet / time.Second), SharedGroundPets: r.SharedGroundPets, GroundGold: int(r.GroundGold / time.Second), FamilyFee: r.FamilyFee,
-		NoEscape: r.NoEscapeFloors, WorldTrans: r.WorldTrans, WorldLevel: r.WorldLevel, WorldFame: r.WorldFame, AllServTrans: r.AllServTrans, AllServLevel: r.AllServLevel, AllServFame: r.AllServFame, BusStep: int(r.BusStep / time.Millisecond), AirplaneStep: int(r.AirplaneStep / time.Millisecond), VendorTax: r.VendorTax, WalkSpeed: r.WalkSpeed, BattleSpeed: r.BattleSpeed, PetDeathLoss: r.PetDeathLoss, EnemyGuard: r.EnemyGuardRate, AngelPlayerTime: r.AngelPlayerTime, AngelPlayerMin: r.AngelPlayerMin}
+		NoEscape: r.NoEscapeFloors, WorldTrans: r.WorldTrans, WorldLevel: r.WorldLevel, WorldFame: r.WorldFame, AllServTrans: r.AllServTrans, AllServLevel: r.AllServLevel, AllServFame: r.AllServFame, BusStep: int(r.BusStep / time.Millisecond), AirplaneStep: int(r.AirplaneStep / time.Millisecond), VendorTax: r.VendorTax, WalkSpeed: r.WalkSpeed, BattleSpeed: r.BattleSpeed, PetDeathLoss: r.PetDeathLoss, EnemyGuard: r.EnemyGuardRate,
+		AngelPlayerTime: r.AngelPlayerTime, AngelPlayerMin: r.AngelPlayerMin, CancelAngelTrans: r.CancelAngelTrans}
 }
 
 // world 检查数值的范围，换成 world.Rules。
@@ -110,7 +112,8 @@ func (c RulesConfig) world() (world.Rules, error) {
 	return world.Rules{ExpRate: c.ExpRate, ShareExp: c.ShareExp, BattleGold: max(0, min(100, c.BattleGold)), DropRate: c.DropRate, EncounterRate: c.EncounterRate,
 		TurnTime: sec(c.TurnTime), LevelUpPoints: c.LevelUpPoints, GroundItem: sec(c.GroundItem), GroundPet: sec(c.GroundPet), SharedGroundPets: c.SharedGroundPets,
 		GroundGold: sec(c.GroundGold), FamilyFee: c.FamilyFee,
-		NoEscapeFloors: c.NoEscape, WorldTrans: c.WorldTrans, WorldLevel: c.WorldLevel, WorldFame: c.WorldFame, AllServTrans: c.AllServTrans, AllServLevel: c.AllServLevel, AllServFame: c.AllServFame, BusStep: time.Duration(c.BusStep) * time.Millisecond, AirplaneStep: time.Duration(c.AirplaneStep) * time.Millisecond, VendorTax: c.VendorTax, WalkSpeed: c.WalkSpeed, BattleSpeed: c.BattleSpeed, PetDeathLoss: c.PetDeathLoss, EnemyGuardRate: c.EnemyGuard, AngelPlayerTime: c.AngelPlayerTime, AngelPlayerMin: c.AngelPlayerMin}, nil
+		NoEscapeFloors: c.NoEscape, WorldTrans: c.WorldTrans, WorldLevel: c.WorldLevel, WorldFame: c.WorldFame, AllServTrans: c.AllServTrans, AllServLevel: c.AllServLevel, AllServFame: c.AllServFame, BusStep: time.Duration(c.BusStep) * time.Millisecond, AirplaneStep: time.Duration(c.AirplaneStep) * time.Millisecond, VendorTax: c.VendorTax, WalkSpeed: c.WalkSpeed, BattleSpeed: c.BattleSpeed, PetDeathLoss: c.PetDeathLoss, EnemyGuardRate: c.EnemyGuard,
+		AngelPlayerTime: c.AngelPlayerTime, AngelPlayerMin: c.AngelPlayerMin, CancelAngelTrans: c.CancelAngelTrans}, nil
 
 }
 

@@ -65,3 +65,18 @@ func TestTransportStepConfiguration(t *testing.T) {
 		t.Fatal("expected invalid airplane step to be rejected")
 	}
 }
+
+func TestCancelAngelTransConfiguration(t *testing.T) {
+	cfg := defaultConfig()
+	r, err := cfg.Rules.world()
+	if err != nil || r.CancelAngelTrans != 0 {
+		t.Fatalf("default requires the hero mission: %d, %v", r.CancelAngelTrans, err)
+	}
+	if err := yaml.Unmarshal([]byte("rules:\n  cancelAngelTrans: 1\n"), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	r, err = cfg.Rules.world()
+	if err != nil || r.CancelAngelTrans != 1 {
+		t.Fatalf("CANCELANGLETRANS override was not carried into the world: %d, %v", r.CancelAngelTrans, err)
+	}
+}

@@ -13,6 +13,7 @@ import (
 //	人物转生  80 级以上、做完事件 39 / 40 / 42 / 46，按这次是第几转带着指定的宠物（NPC_TransmigrationCheck）：
 //	          1..4 转各要一只守护兽（模板 693 地 / 694 水 / 695 火 / 696 风，按顺序），5 转四只都要，
 //	          6 转要一只转生过 2 次的长老宠（乌力乌力 2 / 凯比 112 / 克克尔 102 / 威伯 34）、事件 63 / 136 / 175 / 176 与 15 个魔界之门的碎片（20613）。
+//	          启用 _ANGEL_SUMMON 时，六转还需以勇者身份完成一次精灵召唤（CANCELANGLETRANS >= 1 可免）。
 //	          对话：startmsg → mainmsg（确定 / 取消）→ 转生 → yesmsg1 → yesmsg2 → 传回出生村（NPC_Transmigration_selectWindow 0..5）。
 //	宠物转生  身上带着自己的 79 级玛蕾菲雅（模板 718，二转用 401）时找精灵王是宠物转生（NPC_PetTransMan_selectWindow）：
 //	          80 级以上、事件 4 / 69 / 70，选一只 80 级以上、转生不到 2 次的宠物，按玛蕾菲雅与它的成长算新的成长、变回 1 级（GetNewPet）。
@@ -203,7 +204,7 @@ func (w *World) transRequirements(p *entity) (int, string) {
 		}
 	default: // 第 6 转
 		if transFindPet(p, transSixPetOK) < 0 {
-			return -1, "你没有带2转的宠物哦!"
+			return -1, "你没有带2转的出生宠哦!"
 		}
 		for _, ev := range transSixEvents {
 			if !p.eventDone(ev) {
@@ -212,6 +213,16 @@ func (w *World) transRequirements(p *entity) (int, string) {
 		}
 		if w.countItem(p, transShard) < 15 {
 			return -1, "你没有带15个魔界之门的碎片哦!"
+		}
+		if w.Rules.CancelAngelTrans < 1 {
+			count, err := w.angelHeroCompletions(p)
+			if err != nil {
+				w.log.Warn("读取六转的勇者任务记录失败", "err", err)
+				return -1, "暂时无法确认你的精灵召唤任务记录。"
+			}
+			if count < 1 {
+				return -1, "你没有执行过精灵召唤的任务!"
+			}
 		}
 	}
 	return num, ""
