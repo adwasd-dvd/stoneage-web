@@ -241,15 +241,19 @@ export class Field {
     net.on("ObjAppear", (m) => {
       for (const o of m.objs) {
         this.actors.set(o.id, new Actor(o));
-        if (o.blocksWalk) this.blockingGround.set(o.id, o.y * this.width + o.x);
-        else this.blockingGround.delete(o.id);
+        if (o.blocksWalk) {
+          this.blockingGround.set(o.id, o.y * this.width + o.x);
+          this.pathGoal = "";
+        } else if (this.blockingGround.delete(o.id)) {
+          this.pathGoal = "";
+        }
         album.seen(o.sprite); // 相簿的"看到"（CheckNewPet）
       }
     });
     net.on("ObjDisappear", (m) => {
       for (const id of m.ids) {
         this.actors.delete(id);
-        this.blockingGround.delete(id);
+        if (this.blockingGround.delete(id)) this.pathGoal = "";
       }
     });
     net.on("ObjMove", (m) => {
