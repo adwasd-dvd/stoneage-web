@@ -1572,6 +1572,60 @@ func TestResidentTakesNativeReefRouteFromSamugir(t *testing.T) {
 	})
 }
 
+func TestResidentQuestRetreatUsesLocalSeaClinic(t *testing.T) {
+	for _, route := range []struct {
+		name                               string
+		floor, x, y, village, clinic, item int
+	}{
+		{"Forde", 300, 328, 376, 5000, 5005, 2517},
+		{"Chinui", 40, 10, 1, 6000, 6005, 2507},
+	} {
+		t.Run(route.name, func(t *testing.T) {
+			w, _, game := setup(t)
+			w.Do(func() {
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Error(err)
+					return
+				}
+				w.EnableAIResidentExpeditions()
+				p := w.aiActors.profiles[aiCompanionProfiles]
+				e := w.placeAIActor(p, route.floor, route.x, route.y)
+				e.char.Level, e.char.HP, e.char.Gold, e.noenemy = 52, 20, 2000, 1
+				p.resident.returning = true
+				e.setEventNow(31)
+				clear(e.inv[:])
+				questItem := w.newItem(game.Items[route.item])
+				e.inv[data.EquipSlots] = questItem
+				if w.returnHome(e) {
+					t.Error("fixture must be blocked from using the record point")
+					return
+				}
+				now := w.now()
+				w.now = func() time.Time { return now }
+				visited := false
+				for range 450 {
+					now = now.Add(time.Second)
+					e.stepTokens = 2
+					p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
+					w.stepAIResident(e)
+					visited = visited || e.floor == route.clinic
+					if visited && !p.resident.returning {
+						break
+					}
+				}
+				if !visited || e.floor != route.village || p.resident.returning ||
+					e.char.HP == 20 || e.char.Gold >= 2000 ||
+					e.inv[data.EquipSlots] != questItem || !e.eventNow(31) {
+					t.Errorf("retreat did not finish through the local clinic: floor=%d hp=%d paid=%d goal=%q", e.floor, e.char.HP, 2000-e.char.Gold, p.goal)
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("the clinic replay panicked")
+			}
+		})
+	}
+}
+
 func TestResidentWisdomCrystalClinicRoundTrip(t *testing.T) {
 	w, _, game := setup(t)
 	w.Do(func() {
