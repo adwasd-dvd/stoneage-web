@@ -5,6 +5,8 @@ import "fmt"
 const (
 	heroDioEnemy            = 1481
 	heroWaterStonePlan      = "hero-water-stone"
+	heroKameiPolePlan       = "hero-kamei-pole"
+	heroWindStonePlan       = "hero-wind-stone"
 	obedientPracticeLoyalty = 80
 )
 
@@ -67,18 +69,22 @@ func activeActivityPracticePetLevel(e *entity, enemy int) int {
 }
 
 func hasSingleDioToHandIn(e *entity) bool {
-	condition := parseExPet("PET=30-719")
-	var dio *Pet
+	return hasSingleHeroPetToHandIn(e, "PET=30-719", heroDioEnemy)
+}
+
+func hasSingleHeroPetToHandIn(e *entity, requirement string, enemy int) bool {
+	condition := parseExPet(requirement)
+	found := false
 	for _, pet := range e.pets.Pets {
 		if !condition.match(pet, "", false) {
 			continue
 		}
-		if dio != nil || pet.EnemyID != heroDioEnemy || pet.Away || pet.Guard {
+		if found || pet.EnemyID != enemy || pet.Away || pet.Guard {
 			return false
 		}
-		dio = pet
+		found = true
 	}
-	return dio != nil
+	return found
 }
 
 func (w *World) prepareActivityPracticePet(e *entity, enemy int, selection *activityPracticeSelection) (bool, string) {

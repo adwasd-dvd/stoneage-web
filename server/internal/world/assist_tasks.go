@@ -47,6 +47,21 @@ func sameIntSet(got, want []int) bool {
 	return true
 }
 
+func playerAssistReclaimingWindStone(e *entity, plan activities.Plan) bool {
+	return plan.ID == heroWindStonePlan && e.eventDone(57)
+}
+
+func playerAssistNeedsPetConfirmation(e *entity, plan activities.Plan) bool {
+	return plan.Reward.SpendPet > 0 && !playerAssistReclaimingWindStone(e, plan)
+}
+
+func playerAssistSpendItems(e *entity, plan activities.Plan) []int {
+	if playerAssistReclaimingWindStone(e, plan) {
+		return nil
+	}
+	return plan.Reward.SpendItems
+}
+
 func playerAssistPlan(id string) (activities.Plan, bool) {
 	name, ok := strings.CutPrefix(id, playerQuestPrefix)
 	if !ok {
@@ -152,11 +167,11 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 					return
 				}
 			}
-			if quest && plan.Reward.SpendPet > 0 && !command.ConfirmPet {
+			if quest && playerAssistNeedsPetConfirmation(e, plan) && !command.ConfirmPet {
 				task.sendStatus(e, "stopped", "请先确认任务会交付指定宠物", true)
 				return
 			}
-			if quest && len(plan.Reward.SpendItems) > 0 && !sameIntSet(command.ConfirmItems, plan.Reward.SpendItems) {
+			if spendItems := playerAssistSpendItems(e, plan); quest && len(spendItems) > 0 && !sameIntSet(command.ConfirmItems, spendItems) {
 				task.sendStatus(e, "stopped", "请先确认任务会消耗列出的关键材料", true)
 				return
 			}

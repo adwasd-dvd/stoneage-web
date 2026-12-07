@@ -4,12 +4,27 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/proto"
 )
 
+func heroPoleMaker(t *testing.T, w *World) *entity {
+	t.Helper()
+	var maker *entity
+	w.Do(func() {
+		maker = w.residentActivityNPC(activities.Route{
+			Floor: 2000, At: activities.Point{77, 109}, Action: "exchange", NPC: "sainasu/event/nevent01_2",
+		})
+	})
+	if maker == nil {
+		t.Fatal("missing the native fishing village pole maker")
+	}
+	return maker
+}
+
 func TestPlayerAssistHeroPoleWaitsForDaylight(t *testing.T) {
 	w, db, game := setup(t)
-	n := findNPC(t, w, "ExChangeMan", "sainasu/event/nevent01_2")
+	n := heroPoleMaker(t, w)
 	c, client := besideNPC(t, w, db, "hero-pole", n)
 	id := int(c.ID)
 	var now time.Time
@@ -27,7 +42,7 @@ func TestPlayerAssistHeroPoleWaitsForDaylight(t *testing.T) {
 		e := w.players[id]
 		w.tickPlayerAssistTasks()
 		if e.assistTask == nil || e.assistTask.state != "running" || !w.hasItem(e, 2569) || !w.hasItem(e, 2572) || w.hasItem(e, 2432) {
-			t.Error("night-time should preserve the materials and leave the task waiting")
+			t.Errorf("night-time should preserve materials: floor=%d task=%+v %s", e.floor, e.assistTask, fmtMsgs(client.take()))
 		}
 		now = time.Unix(saEra+saDay*800/1024, 0)
 		w.tickPlayerAssistTasks()
@@ -41,7 +56,7 @@ func TestPlayerAssistHeroPoleWaitsForDaylight(t *testing.T) {
 
 func TestResidentAssistHeroPoleUsesNativeRecipe(t *testing.T) {
 	w, _, game := setup(t)
-	n := findNPC(t, w, "ExChangeMan", "sainasu/event/nevent01_2")
+	n := heroPoleMaker(t, w)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
@@ -63,7 +78,9 @@ func TestResidentAssistHeroPoleUsesNativeRecipe(t *testing.T) {
 		}
 		now = time.Unix(saEra+saDay*800/1024, 0)
 		if !w.startResidentActivityScript(e, &residentHeroKameiPoleScript, "hero-kamei-pole") {
-			t.Error("a prepared resident should start the native recipe during daytime")
+			plan, _ := playerAssistPlan("quest:hero-kamei-pole")
+			step, ok := w.residentActivityStep(e, plan)
+			t.Errorf("resident could not start recipe at %d: step=%+v available=%v", e.floor, step, ok)
 			return
 		}
 		for range 10 {

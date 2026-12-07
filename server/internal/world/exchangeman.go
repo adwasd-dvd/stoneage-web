@@ -340,6 +340,13 @@ func (w *World) exMsgDisp(p, n *entity, num int, st exState) {
 				p.clearEventNow(67)
 				p.setEventNow(56)
 			}
+			// Mary gives Kamei for event 68. Both the trainer and the
+			// captain use NOWEV=57 for the subsequent training and hand-in.
+			if evNo == 57 && p.eventNow(68) && p.eventDone(68) &&
+				slices.Contains(n.npc.Args, "file:poru/mary05") {
+				p.clearEventNow(68)
+				p.setEventNow(57)
+			}
 			if v, ok := data.ArgField(b, "Charm"); ok && p.char.Charm < 100 && evNo > 0 {
 				p.char.Charm = min(100, p.char.Charm+data.Atoi(v))
 				w.sendStatus(p)

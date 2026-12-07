@@ -30,8 +30,8 @@ func (w *World) AssistCatalog(charID int) {
 		}
 		for _, plan := range residentActivities {
 			entry := proto.AssistScript{ID: playerQuestPrefix + plan.ID, Title: plan.Title, Category: "任务",
-				Purpose: "按角色实际进度执行原生任务", Native: true, ConfirmPet: plan.Reward.SpendPet > 0}
-			entry.MaterialIDs = slices.Clone(plan.Reward.SpendItems)
+				Purpose: "按角色实际进度执行原生任务", Native: true, ConfirmPet: playerAssistNeedsPetConfirmation(e, plan)}
+			entry.MaterialIDs = playerAssistSpendItems(e, plan)
 			for _, itemID := range entry.MaterialIDs {
 				if item := w.game.Items[itemID]; item != nil {
 					entry.Materials = append(entry.Materials, item.Name)
@@ -42,11 +42,7 @@ func (w *World) AssistCatalog(charID int) {
 			if plan.ID == heroWaterStonePlan {
 				entry.GoldBudget = w.heroPracticeCharmQuote(e)
 			}
-			for _, stage := range plan.Stage {
-				if stage.Title != "" && !slices.Contains(entry.Steps, stage.Title) {
-					entry.Steps = append(entry.Steps, stage.Title)
-				}
-			}
+			entry.Steps = playerAssistPlanDisplaySteps(plan)
 			w.describeAssistQuestStep(e, plan, &entry)
 			entries = append(entries, entry)
 		}
@@ -108,6 +104,38 @@ func (w *World) describeAssistQuestStep(e *entity, plan activities.Plan, entry *
 	default:
 		entry.Purpose = step.Task
 	}
+}
+
+func playerAssistPlanDisplaySteps(plan activities.Plan) []string {
+	return playerAssistPlanDisplayStepsNested(plan, map[string]bool{})
+}
+
+func playerAssistPlanDisplayStepsNested(plan activities.Plan, ancestors map[string]bool) []string {
+	if ancestors[plan.ID] {
+		return nil
+	}
+	ancestors[plan.ID] = true
+	defer delete(ancestors, plan.ID)
+	var steps []string
+	for _, stage := range plan.Stage {
+		if stage.Title != "" && !slices.Contains(steps, stage.Title) {
+			steps = append(steps, stage.Title)
+		}
+		if stage.Subplan == "" {
+			continue
+		}
+		child, ok := playerAssistPlan(playerQuestPrefix + stage.Subplan)
+		if !ok {
+			continue
+		}
+		for _, childStep := range playerAssistPlanDisplayStepsNested(child, ancestors) {
+			childStep = "  ↳ " + childStep
+			if !slices.Contains(steps, childStep) {
+				steps = append(steps, childStep)
+			}
+		}
+	}
+	return steps
 }
 
 func (w *World) playerScriptSteps(e *entity, script *activities.Script) ([]string, string) {
