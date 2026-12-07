@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
@@ -195,6 +196,10 @@ func (w *World) useRecoveryField(e, who *entity, slot int, def *data.ItemDef, pe
 	}
 	if aiOn {
 		ai = roll("忠") * 100
+	}
+	if pet == nil && who.toxicated {
+		w.sysMsg(who, battle.ToxicationRecoveryMessage, colorYellow)
+		return
 	}
 	name := who.char.Name
 	var dHP, dMP, dCharm, dAI int
@@ -609,6 +614,7 @@ func (w *World) tickPlayers() {
 		}
 		if w.ticks%2 == 0 {
 			w.tickPig(e, false)
+			w.tickToxication(e)
 		}
 		if w.ticks%12 == 0 {
 			w.tickPig(e, true)

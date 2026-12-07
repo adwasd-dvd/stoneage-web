@@ -74,6 +74,7 @@ var gmMenu = []proto.GmItem{
 	{Group: "宠物", Cmd: "/learnride", Name: "骑乘等级", Args: []string{"可骑等级"}, Kinds: []string{"opt:40|80|120|200"}, Defaults: []string{"200"}, Hint: "骑乘训练师的课程：能骑几级以下的宠物"},
 	{Group: "战斗", Cmd: "/encount", Name: "立即遇敌", Args: []string{"敌人", "等级"}, Kinds: []string{"enemy", ""}, Defaults: []string{"", ""},
 		Hint: "不填敌人就按这里的遇敌区域开打；填了敌人编号就跟它单挑（哪里都行，等级不填用它的最低等级）"},
+	{Group: "战斗", Cmd: "/setTox", Name: "事件中毒", Args: []string{"开关"}, Kinds: []string{"opt:TRUE|FALSE"}},
 	{Group: "战斗", Cmd: "/noenc", Name: "不遇敌", Hint: "切换：走路不会遇敌"},
 	{Group: "其他", Cmd: "/war", Name: "家族对战", Args: []string{"对战场", "设成"}, Kinds: []string{"", "opt:prepare|fight|end|clear|show"}, Defaults: []string{"1", "show"},
 		Hint: "对战场 1..4 庄园、11..15 家族 PK 场：prepare 现在可进场、fight 马上开打、end 立刻判胜负、clear 清掉排程"},
@@ -335,6 +336,12 @@ func (w *World) gmCommand(e *entity, text string) bool {
 			p.client.Send(cm)
 		}
 		reply("公告已发给 %d 人", len(w.players))
+	case "/setTox":
+		active := strings.Contains(strings.Join(f[1:], " "), "TRUE")
+		if active {
+			w.sysMsg(e, "中毒", colorYellow)
+		}
+		w.setToxication(e, active)
 	case "/setpw", "/setsecret": // 替在线玩家改账号的密码 / 安全码：明文在这里算成 MD5（客户端平时就是这么送的）
 		t := player(1)
 		if bad || len(f) < 3 {

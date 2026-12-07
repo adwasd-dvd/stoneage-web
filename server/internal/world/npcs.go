@@ -421,6 +421,7 @@ func (w *World) runEventAction(p *entity, arg string) bool {
 		w.sysMsg(p, "得到"+pet.Name+"。", colorYellow)
 	}
 	flagsChanged := w.runEventFlags(p, arg)
+	w.applyToxicationAction(p, arg)
 	if changeClass {
 		if class == professionNone {
 			w.leaveProfession(p)

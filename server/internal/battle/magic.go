@@ -223,6 +223,9 @@ func (b *Battle) magicRecovery(f *Fighter, c Command, ev *[]Event) {
 	}
 	for _, i := range list {
 		t := b.F[i]
+		if b.toxicationBlocksHealing(t) {
+			continue
+		}
 		heal, petHeal := t.heal(int(b.rand(float64(p)*0.9, float64(p)*1.1))) // 骑着时连骑宠一起回复（按缺的比例分）
 		if t.Pet && !t.recovered {
 			t.recovered = true
