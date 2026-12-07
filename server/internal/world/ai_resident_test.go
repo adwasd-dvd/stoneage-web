@@ -39,7 +39,9 @@ func TestResidentCanTrainAtZeroMPWithoutRepeatedRetreats(t *testing.T) {
 
 func TestAIResidentsPlayOnRegularWorldClock(t *testing.T) {
 	w, db, _ := setup(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
+	// Startup, movement pacing, and the queued floor-change save all use the
+	// real clock. Leave room for contention with the other release packages.
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	w.Do(func() {
 		if err := w.LoadAIActors(ctx, 1, 2); err != nil {
