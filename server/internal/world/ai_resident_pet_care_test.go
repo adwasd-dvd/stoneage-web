@@ -86,6 +86,25 @@ func TestResidentReturnsForInjuredPetDuringProductiveFieldPractice(t *testing.T)
 		if w.residentNeedsTrainingPetClinic(e) {
 			t.Error("the field clinic branch should not attempt a recall blocked by a task item")
 		}
+		e.inv[data.EquipSlots] = nil
+		now := w.now()
+		w.now = func() time.Time { return now }
+		w.aiActors.nextTick = now.Add(time.Hour)
+		w.Rules.EncounterRate = 0
+		initialHP := pet.HP
+		visitedClinic := false
+		for range 220 {
+			now = now.Add(2 * time.Second)
+			e.stepTokens = 2
+			w.stepAIResident(e)
+			visitedClinic = visitedClinic || e.floor == profile.resident.circuit.clinicFloor
+			if visitedClinic && pet.HP > initialHP {
+				break
+			}
+		}
+		if !visitedClinic || pet.HP <= initialHP {
+			t.Errorf("normal resident loop did not reach the native clinic and heal the original pet: floor=%d goal=%q hp=%d", e.floor, profile.goal, pet.HP)
+		}
 	})
 }
 
