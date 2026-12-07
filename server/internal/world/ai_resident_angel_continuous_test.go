@@ -63,10 +63,12 @@ func TestResidentAngelMissionContinuousEarthPreparation(t *testing.T) {
 		}
 
 		var result store.AngelMission
+		boughtLunch := false
 		for i := range 14400 {
 			now = now.Add(time.Second)
 			w.tickBuses()
 			w.stepAIActors(now, true, false, true)
+			boughtLunch = boughtLunch || h.floor == earthEdenInnShop && w.hasItem(h, earthLunchSet)
 			if i%60 != 0 {
 				continue
 			}
@@ -77,7 +79,7 @@ func TestResidentAngelMissionContinuousEarthPreparation(t *testing.T) {
 				return
 			}
 			if result.Mission == earthAngelMission && result.State == store.AngelMissionActive &&
-				h.eventDone(earthReport) && h.eventNow(earthMeal) && w.hasItem(h, earthRecipes[0].result) &&
+				h.eventDone(earthReport) && h.eventDone(earthMeal) && h.eventNow(earthHunt) && boughtLunch &&
 				w.elderPos(h).Floor == earthInn && h.char.Gold < 250000 {
 				return
 			}
@@ -88,8 +90,8 @@ func TestResidentAngelMissionContinuousEarthPreparation(t *testing.T) {
 				skills = append(skills, pet.Skills)
 			}
 		}
-		t.Errorf("continuous preparation stalled: state=%d map=%d(%d,%d) goal=%q flags=%q/%q gold=%d record=%d skills=%v",
-			result.State, h.floor, h.x, h.y, hProfile.goal, h.char.NowEvents, h.char.EndEvents, h.char.Gold, h.char.Elder, skills)
+		t.Errorf("continuous preparation stalled: state=%d map=%d(%d,%d) goal=%q flags=%q/%q gold=%d record=%d purchased lunch=%t skills=%v",
+			result.State, h.floor, h.x, h.y, hProfile.goal, h.char.NowEvents, h.char.EndEvents, h.char.Gold, h.char.Elder, boughtLunch, skills)
 
 	})
 	if w.Panics() != 0 {

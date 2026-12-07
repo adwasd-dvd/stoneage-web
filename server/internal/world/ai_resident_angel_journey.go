@@ -24,6 +24,8 @@ const (
 	earthIsland       = 150
 	earthBossFloor    = 158
 	earthKitchen      = 7130
+	earthEdenInnShop  = 7012
+	earthLunchSet     = 12742
 	earthWarriors     = 7129
 	angelRewardFloor  = 1000
 )
@@ -104,6 +106,10 @@ func (w *World) stepResidentEarthMission(e *entity) bool {
 		target.title, target.phase, target.event = title, phase, event
 		return w.visitResidentAngelNPC(e, target)
 	}
+	if (e.floor == angelEdenTown || e.floor == earthEdenInnShop) && !e.eventDone(earthMeal) &&
+		!w.hasItem(e, earthLunchSet) && w.buyResidentEarthLunch(e) {
+		return true
+	}
 	switch {
 	case !e.eventDone(earthReport):
 		if e.eventNow(earthReport) {
@@ -113,6 +119,9 @@ func (w *World) stepResidentEarthMission(e *entity) bool {
 	case !e.eventDone(earthMeal):
 		if !e.eventNow(earthMeal) {
 			return visit(earthKuga, "接古瓜的料理委托", "accept", earthMeal)
+		}
+		if !w.hasItem(e, earthLunchSet) && w.buyResidentEarthLunch(e) {
+			return true
 		}
 		if recipe := w.residentEarthRecipe(e); recipe != nil {
 			if w.saveResidentEarthRecord(e) {
@@ -263,7 +272,7 @@ func (w *World) travelResidentEarthMission(e *entity, target int, title string) 
 		}
 	}
 	record := w.elderPos(e).Floor
-	if record != e.floor && (record == target || inEden && residentAngelEdenFloor(record) && !residentAngelEdenFloor(e.floor)) &&
+	if record != e.floor && (record == target || inEden && target != earthEdenInnShop && residentAngelEdenFloor(record) && !residentAngelEdenFloor(e.floor)) &&
 		w.returnHome(e) {
 		e.aiActor.goal = "精灵召唤 · " + title
 		return true
@@ -271,6 +280,7 @@ func (w *World) travelResidentEarthMission(e *entity, target int, title string) 
 	if w.travelResidentAngelAir(e, inEden, toPolaris, title) {
 		return true
 	}
+	eastbound := inEden && target != earthEdenInnShop
 	var next int
 	switch e.floor {
 	case earthKitchen:
@@ -315,43 +325,45 @@ func (w *World) travelResidentEarthMission(e *entity, target int, title string) 
 			next = 708
 		}
 	case 707:
-		if inEden {
+		if eastbound {
 			next = 708
 		} else {
 			next = 60002
 		}
 	case 60002:
-		if inEden {
+		if eastbound {
 			next = 707
 		} else {
 			next = 60001
 		}
 	case 60001:
-		if inEden {
+		if eastbound {
 			next = 60002
 		} else {
 			next = 700
 		}
 	case 60003:
-		if inEden {
+		if eastbound {
 			next = 60004
 		} else {
 			next = 700
 		}
 	case 60004:
-		if inEden {
+		if eastbound {
 			next = 701
 		} else {
 			next = 60003
 		}
 	case 700:
-		if inEden {
+		if eastbound {
 			next = 60003
 		} else {
 			next = 7000
 		}
+	case earthEdenInnShop:
+		next = angelEdenTown
 	case angelEdenTown:
-		if inEden {
+		if eastbound {
 			next = 700
 		}
 	case earthIsland, earthBossFloor, 159:
@@ -394,7 +406,7 @@ func (w *World) travelResidentEarthMission(e *entity, target int, title string) 
 	}
 	destination := target
 	switch target {
-	case earthWarriors, earthKitchen, earthIsland, earthBossFloor, earthInn:
+	case earthWarriors, earthKitchen, earthIsland, earthBossFloor, earthInn, earthEdenInnShop:
 		// The gold-flight ticket uses the same field-warp backend as
 		// feathers. It arrives at the Eden town, before the walking route.
 		switch e.floor {

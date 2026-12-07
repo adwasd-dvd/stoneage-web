@@ -372,7 +372,8 @@ func (w *World) residentRecoverySlotFor(e *entity, health, combat bool, missing 
 		if d == nil || d.UseFunc != "ITEM_useRecovery" || (combat && d.Field == 2) || (!combat && d.Field == 1) {
 			continue
 		}
-		if e.aiActor != nil && e.aiActor.angelJourney && e.eventNow(earthMeal) && isEarthQuestDish(d.ID) {
+		if e.aiActor != nil && e.aiActor.angelJourney && isEarthQuestDish(d.ID) &&
+			(e.eventNow(earthMeal) || d.ID == earthLunchSet && !e.eventDone(earthMeal)) {
 			continue
 		}
 		body := strings.Contains(d.Argument, "体")

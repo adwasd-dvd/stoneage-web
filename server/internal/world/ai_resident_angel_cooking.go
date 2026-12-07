@@ -3,6 +3,7 @@ package world
 import (
 	"fmt"
 	"slices"
+	"strconv"
 
 	"sa/server/internal/data"
 )
@@ -17,7 +18,7 @@ type earthRecipe struct {
 var earthRecipes = []earthRecipe{
 	{12907, []int{12145, 12213, 12217, 12089}},
 	{12640, []int{12143, 12207, 12087, 12179}},
-	{12742, []int{12143, 12051, 2345, 12195, 12063}},
+	{earthLunchSet, []int{12143, 12051, 2345, 12195, 12063}},
 	{12748, []int{12128, 12108, 12188, 12176, 12180}},
 	{12822, []int{12143, 12119, 12183, 12158}},
 }
@@ -41,7 +42,7 @@ func (w *World) prepareResidentEarthDish(e *entity, recipe *earthRecipe) bool {
 		return false
 	}
 	if w.freeBagSlots(e) == 0 {
-		return w.sellResidentMeat(e) || w.discardResidentOverflow(e, false)
+		return w.sellResidentMeat(e) || w.discardResidentOverflow(e, false) || w.clearResidentEarthCookingOverflow(e)
 	}
 	var cook *Pet
 	for _, pet := range e.pets.Pets {
@@ -70,6 +71,65 @@ func (w *World) prepareResidentEarthDish(e *entity, recipe *earthRecipe) bool {
 	e.aiActor.goal = "精灵召唤 · 料理 " + dish.Name
 	w.petMerge(e, cook, slots)
 	return true
+}
+
+// A failed recipe can leave another ordinary meal. Keep the first
+// serving and its useful effects, and make room for the next attempt.
+func (w *World) clearResidentEarthCookingOverflow(e *entity) bool {
+	seen := make(map[int]bool)
+	for i, it := range e.inv[data.EquipSlots:] {
+		def := w.itemDef(it)
+		if it == nil || !it.Merged || it.QuestReward || def == nil || def.Type != data.ItemDish ||
+			isEarthQuestDish(it.ID) || slices.ContainsFunc(earthRecipes, func(recipe earthRecipe) bool {
+			return slices.Contains(recipe.ingredients, it.ID)
+		}) {
+			continue
+		}
+		if !seen[it.ID] && it.count() == 1 {
+			seen[it.ID] = true
+			continue
+		}
+		slot := i + data.EquipSlots
+		for _, n := range w.floors[e.floor] {
+			if n.npc != nil && !n.hidden() && ordinaryAIShop(n) && residentCounter(n).reached(e.x, e.y) {
+				w.face(e, n)
+				if w.shopSell(e, n, strconv.Itoa(slot)) {
+					return true
+				}
+			}
+		}
+		before := it.count()
+		w.dropItem(e, slot)
+		if e.inv[slot] == nil || it.count() < before {
+			return true
+		}
+	}
+	return false
+}
+
+// The original Eden inn sells this dish ready-made. Buy it on arrival
+// before taking the return feather to the mainland ingredient markets.
+func (w *World) buyResidentEarthLunch(e *entity) bool {
+	if w.freeBagSlots(e) == 0 {
+		return false
+	}
+	budget := w.residentDiscretionaryGold(e)
+	for _, n := range w.floors[earthEdenInnShop] {
+		if n.npc == nil || n.hidden() || !ordinaryAIShop(n) || !slices.Contains(n.npc.Args, "file:add80/genout/ss_7012_8_4") {
+			continue
+		}
+		for _, good := range w.npcShopGoods(n) {
+			if good.def.ID != earthLunchSet || good.fame > e.char.Fame || good.price < 0 || good.price > budget {
+				continue
+			}
+			const title = "购买伊甸旅馆的豪华游乐套餐"
+			if e.floor == n.floor {
+				return w.buyResidentAngelItem(e, n, good, title)
+			}
+			return w.travelResidentEarthMission(e, n.floor, title)
+		}
+	}
+	return false
 }
 
 func (w *World) buyResidentEarthIngredient(e *entity, itemID int) bool {

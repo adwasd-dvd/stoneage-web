@@ -17,7 +17,7 @@ const (
 
 func residentAngelEdenFloor(floor int) bool {
 	switch floor {
-	case angelEdenTown, 700, 701, 707, 708, 60001, 60002, 60003, 60004,
+	case angelEdenTown, earthEdenInnShop, 700, 701, 707, 708, 60001, 60002, 60003, 60004,
 		7100, 7105, 7111, earthInn, earthClinic, earthWarriors, earthKitchen, earthIsland, earthBossFloor, 159:
 		return true
 	}
