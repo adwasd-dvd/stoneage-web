@@ -220,8 +220,10 @@ func (w *World) travelAIResident(e *entity) bool {
 			exit = aiWaypoint{x: 10, y: 15, exitFloor: 5000}
 		case 5000:
 			exit = aiWaypoint{x: 57, y: 23, exitFloor: 300}
-		case 5105:
-			exit = aiWaypoint{x: 0, y: 22, exitFloor: 5100}
+		case dannaClinicFloor:
+			if w.walkResidentDannaClinicExit(e) {
+				return true
+			}
 		case 5100:
 			exit = aiWaypoint{x: 50, y: 38, exitFloor: 300}
 		}
