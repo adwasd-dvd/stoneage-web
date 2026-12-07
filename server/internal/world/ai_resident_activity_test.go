@@ -366,6 +366,76 @@ func TestResidentFiveBrothersActivityWalksWholeRoute(t *testing.T) {
 	})
 }
 
+func TestResidentResumesFiveBrothersFromVillageWithCrystal(t *testing.T) {
+	catalog := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if catalog == "" {
+		t.Skip("requires the native script catalog")
+	}
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		if _, err := w.LoadAIResidentScripts(catalog); err != nil {
+			t.Fatal(err)
+		}
+		w.Rules.EncounterRate = 0
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingVillage, 91, 90)
+		e.char.Level, e.char.HP, e.char.Str, e.char.Tgh, e.char.Vital = 48, -1, 200, 200, 200
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.VariableAI = 39, 10000
+		pet.HP = w.petMaxHP(pet)
+		e.char.Gold = 15000
+		index := slices.IndexFunc(residentActivities, func(plan activities.Plan) bool { return plan.ID == "five-brothers" })
+		if index < 0 {
+			t.Fatal("missing Five Brothers plan")
+		}
+		plan := residentActivities[index]
+		if fare, ok := w.residentQuestTravelQuote(e, plan); !ok || fare.cost != 7500 {
+			t.Fatalf("expected the ordinary route to quote 7500 stones: %+v", fare)
+		}
+		e.setEventDone(28)
+		e.setEventNow(31)
+		if _, ok := w.residentQuestTravelQuote(e, plan); ok {
+			t.Fatal("an in-progress trial without its crystal should not buy a new flight")
+		}
+		crystal := w.newItem(game.Items[2517])
+		e.inv[data.EquipSlots] = crystal
+		e.inv[data.EquipSlots+1] = &Item{ID: 2609}
+		if _, ok := w.residentQuestTravelQuote(e, plan); ok {
+			t.Fatal("quest travel must not remove another quest item")
+		}
+		e.inv[data.EquipSlots+1] = nil
+		if fare, ok := w.residentQuestTravelQuote(e, plan); !ok || fare.cost != 7500 {
+			t.Fatalf("the active trial with its crystal should quote the same native fare: %+v", fare)
+		}
+		now := w.now()
+		w.now = func() time.Time { return now }
+		freeBefore := e.pets.freeCount()
+		for range 2800 {
+			if e.eventDone(31) {
+				break
+			}
+			now = now.Add(800 * time.Millisecond)
+			if e.fight != nil {
+				room := e.fight.room
+				w.aiBattleCommands(e)
+				w.tryResolve(room)
+				continue
+			}
+			p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
+			e.stepTokens = 2
+			w.runResidentScoredAction(e, residentBid{Goal: "quest", Quest: plan.ID})
+		}
+		if !e.eventDone(31) || e.char.Gold != 7500 || w.hasItem(e, 2517) || e.pets.freeCount() != freeBefore-1 {
+			t.Fatalf("expected native travel, guardian and exchange: floor=%d gold=%d goal=%s",
+				e.floor, e.char.Gold, p.goal)
+		}
+	})
+}
+
 func TestResidentFiveBrothersPaysForNativeDeparture(t *testing.T) {
 	catalog := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if catalog == "" {
