@@ -736,10 +736,9 @@ func (w *World) attachCompanion(player *entity, p *aiActorProfile) {
 func (w *World) aiActorTell(player, actor *entity, text string, color int) {
 	w.sysMsg(player, fmt.Sprintf("你告诉%s：%s", actor.name, text), color)
 	if actor.aiActor.resident != nil && w.aiActors.adaptiveTraining &&
-		(strings.Contains(text, "一起练级") || strings.Contains(text, "邀请你组队")) && player.party == nil &&
-		w.partyCandidate(player, actor) == actor && actor.party == nil && !actor.aiActor.resident.returning {
+		residentTrainingInvitation(text) && chebyshev(player, actor) <= 1 && w.canRecruitResident(player, actor) {
 		w.residentTell(actor, player, "行，组上一起走。")
-		w.attachCompanion(player, actor.aiActor)
+		w.recruitResident(player, actor)
 		return
 	}
 	if !w.modelAIActorTell(player, actor, text, color) {

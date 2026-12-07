@@ -71,28 +71,39 @@ func TestResidentAnswersNearbyTrainingCall(t *testing.T) {
 	c := newChar(t, db, "trainingcaller", fishingElderHouse, 21, 16)
 	w.Enter(c, &fakeClient{})
 	id := int(c.ID)
-	var helper *entity
+	var helpers [3]*entity
 	w.Do(func() {
-		if err := w.LoadAIActors(t.Context(), 1, 2); err != nil {
+		if err := w.LoadAIActors(t.Context(), 1, len(helpers)); err != nil {
 			t.Error(err)
 			return
 		}
 		w.EnableAIResidentExpeditions()
 		w.aiActors.nextTick = w.now().Add(time.Hour)
 		w.players[id].fs |= fsParty
-		helper = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], fishingElderHouse, 20, 16)
+		for i, at := range [3][2]int{{20, 16}, {21, 15}, {22, 16}} {
+			helpers[i] = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles+i], fishingElderHouse, at[0], at[1])
+		}
 	})
-	if helper == nil {
-		t.Fatal("could not place the resident near the caller")
-	}
 	w.Chat(id, "near", "求组一起练级", 0, 3)
 	w.Do(func() {
 		caller := w.players[id]
-		if !w.answerResidentTeamCall(helper) || caller.party == nil || helper.party != caller.party {
-			t.Error("the public training request should form a native party")
+		for _, helper := range helpers[:2] {
+			if helper == nil || !w.answerResidentTeamCall(helper) || caller.party == nil || helper.party != caller.party {
+				t.Error("one public request should recruit multiple nearby residents into the same native party")
+				return
+			}
+			if helper.aiActor.resident.helpPoints != 0 {
+				t.Error("forming a party alone should not earn contribution points")
+			}
 		}
-		if helper.aiActor.resident.helpPoints != 0 {
-			t.Error("forming a party alone should not earn contribution points")
+		third := helpers[2]
+		if third == nil {
+			t.Error("could not place third resident")
+			return
+		}
+		w.aiActorTell(caller, third, "邀请你组队练级", 0)
+		if third.party != caller.party || caller.party.leader() != caller {
+			t.Error("a direct invitation should add to the player's existing party")
 		}
 	})
 }
