@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -130,4 +131,32 @@ func TestResidentHeroWaterStoneGathersCertificateAndDeliversRuu(t *testing.T) {
 	if w.Panics() != 0 {
 		t.Fatalf("resident Ruu route triggered %d world panics", w.Panics())
 	}
+}
+
+func TestHeroWaterStoneTitanHandoffProtectsSpareCertificates(t *testing.T) {
+	w, db, game := setup(t)
+	c := newChar(t, db, "titan-spare-certificate", 5532, 31, 14)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		e.setEventNow(55)
+		e.setEventNow(64)
+		e.setEventDone(63)
+		ruu := w.petFromEnemy(game.Battle.Enemies[1483])
+		ruu.Level = 30
+		w.addPet(e, ruu)
+		w.addItem(e.inv, w.newItem(game.Items[2474]))
+		plan, ok := playerAssistPlan("quest:hero-water-stone")
+		if !ok {
+			t.Error("missing the water-stone activity")
+			return
+		}
+		if step, ok := w.nativeActivityStep(e, plan); !ok || step.Blocked != "" || step.Target.NPC != "poru/team01" {
+			t.Errorf("one certificate should be eligible for Titan hand-in: %+v", step)
+		}
+		w.addItem(e.inv, w.newItem(game.Items[2474]))
+		if step, ok := w.nativeActivityStep(e, plan); !ok || !strings.Contains(step.Blocked, "只携带一份采石鉴定书") {
+			t.Errorf("the script must protect a spare certificate from the native all-items hand-in: %+v", step)
+		}
+	})
 }

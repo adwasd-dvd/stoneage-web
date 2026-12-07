@@ -120,6 +120,11 @@ func TestHeroWaterStoneRequiresNativeItemAndRuuForTitanHandoff(t *testing.T) {
 		HasPet:        func(template, level int) bool { return template == 720 && level == 30 },
 	}
 	step, ok := plan.Next(state)
+	if !ok || step.Task != stage.Title || step.Blocked == "" {
+		t.Fatalf("the three native rewards require two open slots before giving up the certificate: %+v, ok=%v", step, ok)
+	}
+	state.FreeBag = 2
+	step, ok = plan.Next(state)
 	if !ok || step.Task != stage.Title || step.Blocked != "" {
 		t.Fatalf("the original event, certificate and trained Ruu should enable handoff: %+v, ok=%v", step, ok)
 	}

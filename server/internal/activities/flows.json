@@ -1922,7 +1922,7 @@
           "Action": "exchange",
           "NPC": "poru/team01"
         },
-        "FreeBag": 1
+        "FreeBag": 2
       },
       {
         "Phase": "submit",

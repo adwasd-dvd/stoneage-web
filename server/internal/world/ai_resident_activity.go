@@ -340,8 +340,13 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		step.Blocked = "请只携带一只符合交付条件的 30 级任务迪欧"
 	}
 	if ok && step.Blocked == "" && plan.ID == heroWaterStonePlan && step.Target.NPC == "poru/team01" &&
-		step.DialogueEvent == 55 && !hasSingleHeroPetToHandIn(e, "PET=30-720", 1483) {
-		step.Blocked = "请只携带一只符合交付条件的 30 级任务鲁乌"
+		step.DialogueEvent == 55 {
+		switch {
+		case !hasSingleHeroPetToHandIn(e, "PET=30-720", 1483):
+			step.Blocked = "请只携带一只符合交付条件的 30 级任务鲁乌"
+		case w.countItem(e, 2474) != 1:
+			step.Blocked = "泰坦会收走所有同类鉴定书，请只携带一份采石鉴定书"
+		}
 	}
 	if ok && step.Blocked == "" && plan.ID == heroKameiPolePlan &&
 		step.Target.NPC == "sainasu/event/nevent01_2" && w.freeBagSlots(e) == 0 &&
