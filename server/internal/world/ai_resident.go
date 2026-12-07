@@ -590,7 +590,7 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		if shortfall > 0 && w.walkResidentTownMarket(e, shortfall) {
 			return true
 		}
-		if sale, _ := w.residentBestTownSale(e); w.residentDeferTrainingSale(e, sale.cashValue(shortfall)) {
+		if sale, _ := w.residentBestTownSale(e); w.residentDeferTrainingSale(e, max(sale.total, sale.batchTotal)) {
 			return false
 		}
 		if w.openResidentVendor(e) || w.stepResidentPetMarket(e) || w.stepResidentGearExchange(e) || w.walkResidentTownMarket(e, 0) {
