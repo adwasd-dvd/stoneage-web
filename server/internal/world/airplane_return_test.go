@@ -36,7 +36,7 @@ func TestOneWayAirplanesReturnWithoutPassengers(t *testing.T) {
 				if sound, _ := find[*proto.Sound](cl.take()); sound == nil || sound.Se != 77 {
 					t.Errorf("departure sound: %+v", sound)
 				}
-				for range len(path) {
+				for range len(path) + len(b.routes[b.cur].points) {
 					w.busLoop(n)
 				}
 				if b.mode != 3 || n.floor != path[len(path)-1][0] || p.floor != n.floor {
@@ -46,7 +46,7 @@ func TestOneWayAirplanesReturnWithoutPassengers(t *testing.T) {
 				if sound, _ := find[*proto.Sound](cl.take()); sound == nil || sound.Se != 77 {
 					t.Errorf("arrival sound: %+v", sound)
 				}
-				clock = clock.Add(busArrived - time.Millisecond)
+				clock = b.at.Truncate(time.Second).Add(busArrived + time.Second - time.Millisecond)
 				w.busLoop(n)
 				if p.party == nil || b.mode != 3 {
 					t.Error("normal disembarkation must wait for the arrival animation")
@@ -63,14 +63,14 @@ func TestOneWayAirplanesReturnWithoutPassengers(t *testing.T) {
 					t.Error("the return flight does not accept passengers")
 				}
 				overOcean := false
-				for range len(path) {
+				for range len(path) + len(b.routes[b.cur].points) {
 					w.busLoop(n)
 					overOcean = overOcean || n.floor == 999
 				}
 				if !overOcean || n.floor != path[0][0] || b.mode != 3 || [3]int{p.floor, p.x, p.y} != terminal {
 					t.Error("the empty airplane must fly back along its route while the passenger stays at the destination")
 				}
-				clock = clock.Add(busArrived)
+				clock = b.at.Truncate(time.Second).Add(busArrived + time.Second)
 				w.busLoop(n)
 				if b.mode != 0 || b.reverse || b.step != 0 || [3]int{n.floor, n.x, n.y} != path[0] {
 					t.Error("the airplane must wait for passengers again at its origin")

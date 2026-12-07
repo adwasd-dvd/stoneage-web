@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,8 +17,8 @@ import (
 //	      msg_gettingon / msg_notparty / msg_overparty / msg_denieditem / msglevel / msg_stone / msg_start / msg_end（没写用预设的话）。
 //	上车  面向停着的巴士说话（NPC_BusCheckJoinParty）：开走了不能上（msg_gettingon）、组队中不能上、满员（队伍 5 格，司机占 1 格）、
 //	      带着禁带道具或货物、等级不够、钱不够都不行；付了车资就加入巴士的队伍（CHAR_JoinParty_Main：巴士是队长，乘客跟着它走）。
-//	运行  NPC_BusLoop：mode 0 在站上等 waittime（乘客再对它说话可以提早出发）→ mode 1 每 NPC_BUS_LOOPTIME 走一步
-//	      → 走完全部点 mode 3，3 秒后解散队伍（乘客下车）、
+//	运行  mode 0 每 5 秒检查是否等过 waittime（乘客喊 go 可以提早出发）→ mode 1 按车辆类型逐步行驶
+//	      → 走完全部点 mode 3，按原版整数秒检查到站时间后解散队伍（乘客下车）、
 //	      随机挑一条路线并掉头（roundtrip）。飞机 oneway 在目的地清客后空载沿线折返，回起点才候客。
 //	巴士的队伍沿用 party.go：巴士实体带一个什么都不送的 nopClient，队员跟随（partyFollow）、换楼层一起传（placeOnFloor）都照旧。
 //	发车与到站播放音效。路线名写在上车讯息里。
@@ -26,9 +27,11 @@ import (
 //	      （busRoute.path，x、y 各自每步靠近 1 格），行驶时只按下标走、回程倒着走，不再临时算；两站不在同一层（飞机）就在那一步传送。
 
 const (
-	busLoopTime = 300 * time.Millisecond // 预设的每步间隔（rules.busStep 可调；原版 NPC_BUS_LOOPTIME 200 ms）：客户端按收到的节奏连续走，乘客跟得上
-	busWaitTime = 180 * time.Second      // NPC_BUS_WAITTIME_DEFAULT
-	busArrived  = 3 * time.Second        // mode 3 停 3 秒
+	busLoopTime      = 200 * time.Millisecond // NPC_BUS_LOOPTIME
+	airplaneLoopTime = 100 * time.Millisecond // NPC_AIR_LOOPTIME
+	busWaitPoll      = 5 * time.Second        // NPC_*_WAITINGMODE_WAITTIME
+	busWaitTime      = 180 * time.Second      // NPC_*_WAITTIME_DEFAULT
+	busArrived       = 3 * time.Second        // mode 3
 )
 
 var busDefaultMsg = map[string]string{
@@ -45,26 +48,30 @@ var busDefaultMsg = map[string]string{
 }
 
 type busRoute struct {
-	name   string
-	points [][3]int // 楼层, x, y（参数写的站点）
-	path   [][3]int // 开机算好的逐格路径：从 points[0] 到最后一点，相邻两格不是相邻（换楼层 / 找不到路）就传送
+	name      string
+	points    [][3]int     // 楼层, x, y（参数写的站点）
+	path      [][3]int     // 开机算好的逐格路径，包含跨楼层传送
+	waypoints map[int]bool // 中途配置点在 path 中的下标
 }
 
 type bus struct {
-	routes   []busRoute
-	cur      int  // 现在走的路线
-	step     int  // 现在站在 path 的第几格
-	reverse  bool // 回程（NPC_WORK_ROUNDTRIP）
-	mode     int  // 0 停站 1 行驶 3 到站
-	se       bool // seflg：发车、到站时对附近的人放音效
-	sound    int  // 巴士 60，飞机默认 77（WAVE 可覆盖）
-	at       time.Time
-	wait     time.Duration
-	oneway   bool
-	airplane bool
-	deny     []int
-	level    int
-	stone    int
+	routes         []busRoute
+	cur            int  // 现在走的路线
+	step           int  // 现在站在 path 的第几格
+	reverse        bool // 回程（NPC_WORK_ROUNDTRIP）
+	mode           int  // 0 停站 1 行驶 3 到站
+	se             bool // seflg：发车、到站时对附近的人放音效
+	sound          int  // 巴士 60，飞机默认 77（WAVE 可覆盖）
+	at             time.Time
+	lastLoop       time.Time
+	nextLoop       time.Time
+	targetSelected bool
+	wait           time.Duration
+	oneway         bool
+	airplane       bool
+	deny           []int
+	level          int
+	stone          int
 }
 
 // nopClient 给会走动的 NPC 当队长用：party.go 会对队长送讯息，NPC 没有连线，全部丢掉。
@@ -107,11 +114,13 @@ func (w *World) newBus(n *entity) *bus {
 		if len(r.points) < 2 {
 			return nil
 		}
-		r.path = w.busPath(r.points)
+		r.buildPath()
 		b.routes = append(b.routes, r)
 	}
-	if v := npcArgNum(arg, "waittime"); v > 0 {
-		b.wait = time.Duration(v) * time.Second
+	if value, ok := data.ArgField(arg, "waittime"); ok {
+		if seconds, err := strconv.Atoi(strings.TrimSpace(value)); err == nil && seconds >= 0 {
+			b.wait = time.Duration(seconds) * time.Second
+		}
 	}
 	b.stone = max(0, npcArgNum(arg, "needstone"))
 	b.level = max(0, npcArgNum(arg, "needlevel"))
@@ -131,6 +140,7 @@ func (w *World) newBus(n *entity) *bus {
 		b.step = len(b.routes[b.cur].path) - 1
 	}
 	b.at = w.now()
+	b.lastLoop, b.nextLoop = b.at, b.at.Add(busWaitPoll)
 	// 停在路线的起点上（.create 的出生点通常就是它）
 	p0 := b.routes[b.cur].points[0]
 	if b.reverse {
@@ -245,21 +255,65 @@ func (w *World) busBoard(p, n *entity) {
 	if name := b.routes[b.cur].name; name != "" {
 		w.sysMsg(p, "上车了："+name, colorYellow)
 	}
+	w.sysMsg(p, fmt.Sprintf("将在 %d 秒后出发。乘客可在附近或队伍频道喊「出发」或 go 提前发车。", b.secondsToDeparture(w.now())), colorYellow)
+}
+
+func (b *bus) secondsToDeparture(now time.Time) int {
+	first := b.at.Truncate(time.Second).Add(b.wait + time.Second)
+	next := b.nextLoop
+	if until := first.Sub(next); until > 0 {
+		next = next.Add((until + busWaitPoll - 1) / busWaitPoll * busWaitPoll)
+	}
+	return max(0, int((next.Sub(now)+time.Second-1)/time.Second))
 }
 
 func (w *World) busStart(n *entity) {
 	b := n.bus
 	b.mode, b.at = 1, w.now()
+	b.nextLoop = b.lastLoop.Add(w.busInterval(b))
 	w.busSE(n)
 	for _, m := range w.busPassengers(n) {
 		w.busSay(n, m, "msg_start")
 	}
 }
 
-// tickBuses 每 rules.busStep 一次（NPC_BusLoop）。
-func (w *World) tickBuses() {
+func (w *World) busInterval(b *bus) time.Duration {
+	if b.mode == 0 {
+		return busWaitPoll
+	}
+	if b.airplane {
+		if w.Rules.AirplaneStep > 0 {
+			return w.Rules.AirplaneStep
+		}
+		return airplaneLoopTime
+	}
+	if w.Rules.BusStep > 0 {
+		return w.Rules.BusStep
+	}
+	return busLoopTime
+}
+
+func (w *World) nextBusLoop() time.Time {
+	var next time.Time
 	for _, n := range w.buses {
+		at := n.bus.nextLoop
+		if next.IsZero() || at.Before(next) {
+			next = at
+		}
+	}
+	return next
+}
+
+func (w *World) tickBuses() {
+	now := w.now()
+	for _, n := range w.buses {
+		b := n.bus
+		if now.Before(b.nextLoop) {
+			continue
+		}
+		b.lastLoop, b.nextLoop = now, now.Add(w.busInterval(b))
 		w.busLoop(n)
+		b.nextLoop = now.Add(w.busInterval(b))
 	}
 }
 
@@ -268,19 +322,20 @@ func (w *World) busLoop(n *entity) {
 	now := w.now()
 	switch b.mode {
 	case 0:
-		if now.Sub(b.at) >= b.wait {
+		if now.Unix() > b.at.Unix()+int64(b.wait/time.Second) {
 			w.busStart(n)
 		}
 	case 1:
 		w.busWalk(n)
 	case 3:
-		if now.Sub(b.at) < busArrived {
+		if now.Unix() <= b.at.Unix()+int64(busArrived/time.Second) {
 			return
 		}
 		w.leaveParty(n, false) // 乘客下车（CHAR_DischargeParty）
 		b.cur = w.rnd.IntN(len(b.routes))
 		b.reverse = !b.reverse
 		b.step = 0
+		b.targetSelected = false
 		if b.reverse {
 			b.step = len(b.routes[b.cur].path) - 1
 		}
@@ -295,7 +350,8 @@ func (w *World) busLoop(n *entity) {
 // 下一格不在同一层或不相邻（飞机换楼层、开机时没找到路）就传送过去（NPC_BusSetPoint 的 CHAR_warpToSpecificPoint）。
 func (w *World) busWalk(n *entity) {
 	b := n.bus
-	path := b.routes[b.cur].path
+	route := b.routes[b.cur]
+	path := route.path
 	next := b.step + 1
 	if b.reverse {
 		next = b.step - 1
@@ -310,6 +366,13 @@ func (w *World) busWalk(n *entity) {
 		return
 	}
 	t := path[next]
+	// SetPoint takes one loop to select a same-floor waypoint. For an airplane
+	// crossing floors it warps the full party during that same loop.
+	if route.waypoints[b.step] && t[0] == n.floor && t != path[b.step] && !b.targetSelected {
+		b.targetSelected = true
+		return
+	}
+	b.targetSelected = false
 	b.step = next
 	if t[0] != n.floor || abs(t[1]-n.x) > 1 || abs(t[2]-n.y) > 1 {
 		w.npcWarp(n, t[0], t[1], t[2])
@@ -324,23 +387,26 @@ func (w *World) busWalk(n *entity) {
 	w.partyFollow(n, ox, oy)
 }
 
-// busPath 把路线的站点串成逐格路径：同一层的相邻两站之间直线走（x、y 各自每步靠近 1 格，原版 getDirFromTwoPoint 的走法，
+// buildPath 把路线的站点串成逐格路径：同一层的相邻两站之间直线走（x、y 各自每步靠近 1 格，原版 getDirFromTwoPoint 的走法，
 // 不查通行：原版 MAP_walkAble 对巴士一律 TRUE）；换楼层就只接上目标点（行驶时传送）。
-func (w *World) busPath(points [][3]int) [][3]int {
-	path := [][3]int{points[0]}
-	for i := 1; i < len(points); i++ {
-		a, t := points[i-1], points[i]
-		if a[0] != t[0] {
-			path = append(path, t)
-			continue
+func (r *busRoute) buildPath() {
+	r.path = [][3]int{r.points[0]}
+	r.waypoints = make(map[int]bool)
+	for i := 1; i < len(r.points); i++ {
+		a, t := r.points[i-1], r.points[i]
+		if a[0] != t[0] || a == t {
+			r.path = append(r.path, t)
+		} else {
+			x, y := a[1], a[2]
+			for x != t[1] || y != t[2] {
+				x, y = x+sign(t[1]-x), y+sign(t[2]-y)
+				r.path = append(r.path, [3]int{a[0], x, y})
+			}
 		}
-		x, y := a[1], a[2]
-		for x != t[1] || y != t[2] {
-			x, y = x+sign(t[1]-x), y+sign(t[2]-y)
-			path = append(path, [3]int{a[0], x, y})
+		if i < len(r.points)-1 {
+			r.waypoints[len(r.path)-1] = true
 		}
 	}
-	return path
 }
 
 // npcWarp 把会走动的 NPC（与它的队伍）传到别的楼层。
@@ -352,7 +418,7 @@ func (w *World) npcWarp(n *entity, floor, x, y int) {
 	w.placeOnFloor(n, floor, x, y, n.dir)
 }
 
-// busSE 是 CHAR_sendSEoArroundCharacter：seflg 的巴士 / 飞机发车、到站时，视野内没在战斗的玩家都听到音效 60（lssproto_SE）。
+// busSE 是 CHAR_sendSEoArroundCharacter：发车、到站时向附近未在战斗的玩家发送线路音效。
 func (w *World) busSE(n *entity) {
 	if !n.bus.se {
 		return

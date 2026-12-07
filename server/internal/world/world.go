@@ -231,13 +231,25 @@ func (w *World) Run(ctx context.Context) {
 	defer save.Stop()
 	clock := time.NewTicker(timeManInterval)
 	defer clock.Stop()
-	busStep := w.Rules.BusStep
-	if busStep <= 0 {
-		busStep = busLoopTime
+	actorTick := time.NewTicker(300 * time.Millisecond)
+	defer actorTick.Stop()
+	var transportTimer *time.Timer
+	var transportTick <-chan time.Time
+	var scheduledTransport time.Time
+	if len(w.buses) > 0 {
+		transportTimer = time.NewTimer(time.Hour)
+		transportTimer.Stop()
+		defer transportTimer.Stop()
+		transportTick = transportTimer.C
 	}
-	busTick := time.NewTicker(busStep)
-	defer busTick.Stop()
 	for {
+		if transportTimer != nil {
+			next := w.nextBusLoop()
+			if !next.Equal(scheduledTransport) {
+				transportTimer.Reset(next.Sub(w.now()))
+				scheduledTransport = next
+			}
+		}
 		select {
 		case <-ctx.Done():
 			for _, e := range w.players {
@@ -258,8 +270,10 @@ func (w *World) Run(ctx context.Context) {
 			w.drain()
 		case <-save.C:
 			w.safe(w.saveAll)
-		case <-busTick.C:
+		case <-transportTick:
+			scheduledTransport = time.Time{}
 			w.safe(w.tickBuses)
+		case <-actorTick.C:
 			w.safe(w.tickAIActors)
 		case <-clock.C:
 			w.safe(w.updateTimeMen)

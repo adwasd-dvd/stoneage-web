@@ -46,3 +46,22 @@ func TestRulesPartialOverride(t *testing.T) {
 		t.Error("turnTime 1 秒应该不行")
 	}
 }
+
+func TestTransportStepConfiguration(t *testing.T) {
+	cfg := defaultConfig()
+	r, err := cfg.Rules.world()
+	if err != nil || r.BusStep != 200*time.Millisecond || r.AirplaneStep != 100*time.Millisecond {
+		t.Fatalf("default transport steps: %s, %s, %v", r.BusStep, r.AirplaneStep, err)
+	}
+	if err := yaml.Unmarshal([]byte("rules:\n  busStep: 275\n  airplaneStep: 135\n"), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	r, err = cfg.Rules.world()
+	if err != nil || r.BusStep != 275*time.Millisecond || r.AirplaneStep != 135*time.Millisecond {
+		t.Fatalf("overridden transport steps: %s, %s, %v", r.BusStep, r.AirplaneStep, err)
+	}
+	cfg.Rules.AirplaneStep = 99
+	if _, err := cfg.Rules.world(); err == nil {
+		t.Fatal("expected invalid airplane step to be rejected")
+	}
+}
