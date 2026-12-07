@@ -47,6 +47,7 @@ type npcWindow struct {
 	ids         []int // 选人的窗口（选队伍、选要加入的战斗）列出的玩家
 	depotState  string
 	depotPet    *Pet
+	depotBag    string
 }
 
 func (w *World) sendWindow(p, n *entity, kind string, buttons, seq int, text string) {
@@ -149,7 +150,7 @@ func (w *World) npcWindowReply(charID, npcID, seq, button int, data string) {
 		w.shopReply(p, n, seq, button, data)
 	case "PoolItemShop":
 		if !p.busy() {
-			w.poolShopReply(p, n, seq, data)
+			w.poolShopReply(p, n, win, data)
 		}
 	case "Dengon":
 		w.dengonReply(p, n, win, button, data)
