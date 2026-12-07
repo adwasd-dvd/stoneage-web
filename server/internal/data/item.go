@@ -146,8 +146,14 @@ func loadItemTable(path string) (map[int]*ItemDef, error) {
 		for i := 0; i < 8; i++ { // 攻 防 敏 体 气 运 魅 回避：38..53
 			d.Mods[i] = pair(38 + i*2)
 		}
-		for i := 0; i < 6; i++ { // 毒 麻 眠 石 醉 乱：74..85
-			d.Resist[i] = pair(74 + i*2)
+		// Compact itemset6 rows omit the ten _VERSION_GF fields after
+		// neguard. Both layouts occur in the shipped item table.
+		resistColumn := 74
+		if len(c) < 104 {
+			resistColumn = 64
+		}
+		for i := range d.Resist {
+			d.Resist[i] = pair(resistColumn + i*2)
 		}
 		d.Mods[ModCritical] = pair(86)
 		d.TypeCode, d.InlayCode = c[4], c[5]

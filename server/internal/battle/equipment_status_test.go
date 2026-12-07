@@ -44,6 +44,39 @@ func TestEquipmentStatusProtection(t *testing.T) {
 	}
 }
 
+func TestSignedEquipmentStatusResistance(t *testing.T) {
+	for _, tc := range []struct {
+		status    int
+		resist    int
+		threshold int
+	}{
+		{StPoison, 12, 37},
+		{StPoison, -12, 61},
+		{StParalysis, 12, 8},
+		{StParalysis, -12, 32},
+		{StParalysis, 30, 0},
+		{StSleep, -100, 80},
+		{StStone, 30, 19},
+		{StDrunk, 0, 49},
+		{StConfusion, 5, 44},
+	} {
+		for seed := uint64(1); seed <= 100; seed++ {
+			b := New(rnd(seed))
+			b.PvP = true
+			a, d := player(0), player(10)
+			a.Luck, a.Level, d.Level = 3, 80, 15
+			// 16.0% Vital gives a 6.4 point penalty. The reference truncates
+			// 53 + 3 - 6.4 to 49 before comparing the integer roll.
+			d.Base = [4]float64{16, 28, 28, 28}
+			d.Resist[tc.status] = tc.resist
+			roll := New(rnd(seed)).randi(1, 100)
+			if got := b.statusChance(a, d, tc.status, 53, 30, 1); got != (roll < tc.threshold) {
+				t.Fatalf("status %d resistance %d roll %d: got %v, threshold %d", tc.status, tc.resist, roll, got, tc.threshold)
+			}
+		}
+	}
+}
+
 func TestEquipmentDismountProtection(t *testing.T) {
 	for _, tc := range []struct {
 		name string

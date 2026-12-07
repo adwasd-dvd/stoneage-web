@@ -322,6 +322,7 @@ type workStats struct {
 	Attr                                                        [4]int
 	HitBonus, Parry, AttachPile                                 int
 	EquippedMagic                                               battle.EquippedMagic
+	Resist                                                      [6]int
 }
 
 func (w *World) stats(e *entity) workStats {
@@ -356,6 +357,9 @@ func (w *World) stats(e *entity) workStats {
 	s.Avoid, s.Critical = mods[data.ModAvoid], mods[data.ModCritical]
 	s.HitBonus, s.Parry, s.EquippedMagic = combat.hit, combat.parry, combat.magic
 	s.AttachPile = combat.attachPile
+	for i, resist := range combat.resist {
+		s.Resist[i] = max(-100, min(100, resist))
+	}
 	for i := range s.Attr {
 		s.Attr[i] = max(0, min(100, s.Attr[i]+attr[i]))
 	}
@@ -380,6 +384,7 @@ func (w *World) playerFighter(e *entity, slot int) *battle.Fighter {
 		Base: [4]float64{float64(c.Vital * 100), float64(c.Str * 100), float64(rawToughness(&c)), float64(c.Dex * 100)},
 		Attr: s.Attr, Luck: s.Luck, HitBonus: s.HitBonus, Parry: s.Parry, EquippedMagic: s.EquippedMagic,
 		Player: true, CharID: int(c.ID), Weapon: -1, DuelPoints: c.DP}
+	copy(f.Resist[battle.StPoison:battle.StConfusion+1], s.Resist[:])
 	if wp := w.weapon(e); wp != nil {
 		f.Weapon, f.AttackMin, f.AttackMax = wp.Type, wp.AttackMin, wp.AttackMax
 	}
@@ -741,6 +746,7 @@ func (w *World) afterMemberTurn(e *entity, ev []battle.Event) {
 		ft.itemsDirty = false
 		f, stats := ft.b.F[ft.slot], w.stats(e)
 		f.HitBonus, f.Parry, f.EquippedMagic = stats.HitBonus, stats.Parry, stats.EquippedMagic
+		copy(f.Resist[battle.StPoison:battle.StConfusion+1], stats.Resist[:])
 		if f.ProfessionWeaponBonus > 0 && w.weapon(e) == nil {
 			f.FixAtk, f.ProfessionWeaponBonus = stats.Atk, 0
 		}
@@ -753,6 +759,7 @@ func (w *World) afterMemberTurn(e *entity, ev []battle.Event) {
 			if f, p := ft.b.F[ft.slot+5], e.pets.Pets[ft.pet]; f != nil && p != nil {
 				stats, _ := w.petDerive(p)
 				f.Parry = stats.Parry
+				copy(f.Resist[battle.StPoison:battle.StConfusion+1], stats.Resist[:])
 			}
 		}
 		e.char.Pets = e.pets.String()

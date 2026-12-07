@@ -1299,14 +1299,14 @@ func (b *Battle) statusChance(a, d *Fighter, st int, offset, rng int, bai float6
 		}
 		lv := 0.0
 		if !b.PvP {
-			lv = float64(a.Level-d.Level) * bai
+			lv = float64(int(float64(a.Level-d.Level) * bai))
 			lv = math.Max(-float64(rng), math.Min(float64(rng), lv))
 		}
 		luck := 0
 		if a.Player {
 			luck = a.Luck
 		}
-		per = float64(offset) + lv + float64(luck) - float64(max(0, d.Resist[st])) - vit
+		per = float64(offset) + lv + float64(luck) - float64(d.Resist[st]) - vit
 		switch st {
 		case StWeaken:
 			per -= float64(d.EquippedMagic.Weakness)
@@ -1317,7 +1317,7 @@ func (b *Battle) statusChance(a, d *Fighter, st int, offset, rng int, bai float6
 		}
 		per = math.Min(80, per)
 	}
-	return float64(b.randi(1, 100)) < per
+	return b.randi(1, 100) < int(per)
 }
 
 // duck 是 BATTLE_DuckCheck：防御中、不能动时不会闪避；敌人打玩家时攻方敏捷 × 0.6，玩家打敌人时守方敏捷 × 0.6。

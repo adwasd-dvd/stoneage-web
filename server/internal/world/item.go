@@ -15,7 +15,9 @@ import (
 type Item struct {
 	ID   int                `json:"id"`
 	Mods [data.ModCount]int `json:"m"`
-	Pile int                `json:"n,omitempty"` // 堆叠数（0 视为 1）
+	// Resist stores the item's rolled poison, paralysis, sleep, stone, drunk and confusion modifiers.
+	Resist *[6]int `json:"resist,omitempty"`
+	Pile   int     `json:"n,omitempty"` // 堆叠数（0 视为 1）
 	// 有次数的飞行道具（ITEM_useWarpForNum）改写过的参数与剩下的次数（ITEM_ARGUMENT / ITEM_DAMAGEBREAK）；空的用道具定义的
 	Arg  string `json:"arg,omitempty"`
 	Uses int    `json:"uses,omitempty"`
@@ -70,7 +72,30 @@ func (w *World) newItem(def *data.ItemDef) *Item {
 			it.Mods[i] += w.rnd.IntN(r[1] - r[0] + 1)
 		}
 	}
+	if def.Resist != [6][2]int{} {
+		var resist [6]int
+		for i, bounds := range def.Resist {
+			resist[i] = bounds[0]
+			if bounds[1] > bounds[0] {
+				resist[i] += w.rnd.IntN(bounds[1] - bounds[0] + 1)
+			}
+		}
+		it.Resist = &resist
+	}
 	return it
+}
+
+// itemStatusResist uses the midpoint of the table range for old items that
+// predate saved resistance rolls. Fixed values are recovered exactly.
+func itemStatusResist(it *Item, def *data.ItemDef) [6]int {
+	if it.Resist != nil {
+		return *it.Resist
+	}
+	var resist [6]int
+	for i, bounds := range def.Resist {
+		resist[i] = (bounds[0] + bounds[1]) / 2
+	}
+	return resist
 }
 
 // addItem adds a new inventory entry in the first free slot.
@@ -114,6 +139,7 @@ func (w *World) playerEquipSlot(e *entity, def *data.ItemDef) int {
 type equipmentCombatBonuses struct {
 	hit, parry, attachPile int
 	magic                  battle.EquippedMagic
+	resist                 [6]int
 }
 
 // equipMods 是 ITEM_equipEffect：所有装备的能力加总。参数里写了"攻""防""敏""体""气""运""魅""回"的，那一项是百分比。
@@ -149,6 +175,12 @@ func (w *World) equipMods(items []*Item, base [5]int, profession int, pet bool, 
 			combat.hit += def.HitBonus
 			combat.parry += def.Parry
 			combat.attachPile += def.AttachPile
+		}
+		for i, value := range itemStatusResist(it, def) {
+			if offhand {
+				value = value * offhandScale / 100
+			}
+			combat.resist[i] += value
 		}
 		if !pet {
 			combat.addMagic(it, def)
