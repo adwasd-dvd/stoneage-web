@@ -88,6 +88,7 @@ type Route struct {
 	Checkpoints            []Point
 	ExactCheckpoints       bool
 	Mobile, Counter        bool
+	Solo                   bool
 	ApproachGuard          string
 	GuardPass              *Point
 }
@@ -188,6 +189,8 @@ func (p Plan) Next(s State) (Step, bool) {
 			step.Blocked = WaitForDaylightReason
 		case p.Solo && s.InParty:
 			step.Blocked = "需要单独行动才能继续"
+		case route.Solo && s.InParty:
+			step.Blocked = "此处守门人要求先离开队伍"
 		case s.FreePets < petSlots:
 			step.Blocked = fmt.Sprintf("需要 %d 格宠物栏空位，当前 %d 格", petSlots, s.FreePets)
 		case s.FreeBag < stage.FreeBag:

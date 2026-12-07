@@ -1275,7 +1275,6 @@
     "Source": "对照 ASSA 漆黑洞窟路线与本服实际传送点",
     "Level": 80,
     "CompletionFloor": 32011,
-    "Solo": true,
     "RunMinutes": 45,
     "Stage": [
       {
@@ -1317,7 +1316,6 @@
     "Source": "本服原生洞窟传送和首领",
     "Level": 80,
     "CompletionFloor": 32021,
-    "Solo": true,
     "RunMinutes": 30,
     "Stage": [
       {
@@ -1337,7 +1335,8 @@
             39
           ],
           "To": 32016,
-          "Action": "gate"
+          "Action": "gate",
+          "Solo": true
         }
       },
       {
