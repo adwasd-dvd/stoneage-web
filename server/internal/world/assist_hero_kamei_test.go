@@ -200,7 +200,7 @@ func TestHeroWindStoneRecruitmentStartsKameiTraining(t *testing.T) {
 	})
 }
 
-func TestPlayerTrainsRecruitedKameiThroughSea(t *testing.T) {
+func TestPlayerTrainsRecruitedKameiAndReceivesWindStone(t *testing.T) {
 	w, db, game := setup(t)
 	c := newChar(t, db, "hero-kamei-replay", 5535, 5, 7)
 	w.Enter(c, &fakeClient{})
@@ -243,9 +243,6 @@ func TestPlayerTrainsRecruitedKameiThroughSea(t *testing.T) {
 		var detail string
 		for range 60000 {
 			now = now.Add(time.Second)
-			if kamei != nil && kamei.Level >= 33 {
-				break
-			}
 			if e.assistTask == nil || e.assistTask.state != "running" {
 				if e.assistTask != nil {
 					detail = e.assistTask.detail
@@ -285,7 +282,7 @@ func TestPlayerTrainsRecruitedKameiThroughSea(t *testing.T) {
 				detail = e.assistTask.detail
 			}
 		}
-		if kamei == nil || kamei.Level != 33 || !e.eventNow(57) || battles[65] == 0 || battles[72] == 0 || battles[337] == 0 {
+		if kamei == nil || kamei.Level != 33 || !e.eventDone(57) || !w.hasItem(e, 18559) || battles[65] == 0 || battles[72] == 0 || battles[337] == 0 {
 			level := 0
 			if kamei != nil {
 				level = kamei.Level
@@ -296,5 +293,10 @@ func TestPlayerTrainsRecruitedKameiThroughSea(t *testing.T) {
 			}
 			t.Errorf("Kamei replay stopped at %d (%d,%d), level %d, pet HP %d, food %d, %v, %q", e.floor, e.x, e.y, level, health, w.countItem(e, 12531), battles, detail)
 		}
+		if e.assistTask != nil || w.hasItem(e, 2432) || w.hasItem(e, 2569) || w.hasItem(e, 2572) ||
+			slices.Contains(e.pets.Pets[:], kamei) || !w.hasItem(e, 2414) {
+			t.Errorf("hand-in state: active=%v rod=%v wood=%v line=%v Kamei=%v shell=%v", e.assistTask != nil, w.hasItem(e, 2432), w.hasItem(e, 2569), w.hasItem(e, 2572), slices.Contains(e.pets.Pets[:], kamei), w.hasItem(e, 2414))
+		}
+
 	})
 }
