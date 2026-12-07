@@ -11,6 +11,13 @@ type ProfessionSkillUse struct {
 	Self     bool
 }
 
+type ProfessionPractice uint8
+
+const (
+	PracticeProfessionDodge ProfessionPractice = iota
+	PracticeProfessionWeapon
+)
+
 // ProfessionUse reports the targeting and MP rules for skill effects implemented here.
 func ProfessionUse(skill data.ProfessionSkill, proficiency int) (ProfessionSkillUse, bool) {
 	if skill.Use == 0 || proficiency < 100 {

@@ -248,6 +248,11 @@ func (w *World) joinRoom(room *battleRoom, m *entity, slot int) {
 		w.removeAIActorPet(m)
 	}
 	b := room.b
+	if b.OnProfessionPractice == nil {
+		b.OnProfessionPractice = func(f *battle.Fighter, practice battle.ProfessionPractice) {
+			w.practiceProfessionPassive(room.member(f.Slot), practice)
+		}
+	}
 	p := w.playerFighter(m, slot)
 	b.Add(p)
 	pet := -1
@@ -355,6 +360,7 @@ func (w *World) playerFighter(e *entity, slot int) *battle.Fighter {
 	if wp := w.weapon(e); wp != nil {
 		f.Weapon, f.AttackMin, f.AttackMax = wp.Type, wp.AttackMin, wp.AttackMax
 	}
+	w.applyProfessionPassives(e, f)
 	f.Ride = w.mount(e)
 	f.Pig, f.BaseSprite = e.char.Pig, w.weaponSprite(e) // 乌力化（item2.go）、变回自己用的形象
 	if f.Pig > 0 {
@@ -672,7 +678,11 @@ func (w *World) afterMemberTurn(e *entity, ev []battle.Event) {
 	w.afterTurn(e, ev)
 	if ft.itemsDirty {
 		ft.itemsDirty = false
-		ft.b.F[ft.slot].HitBonus = w.stats(e).HitBonus
+		f, stats := ft.b.F[ft.slot], w.stats(e)
+		f.HitBonus = stats.HitBonus
+		if f.ProfessionWeaponBonus > 0 && w.weapon(e) == nil {
+			f.FixAtk, f.ProfessionWeaponBonus = stats.Atk, 0
+		}
 		e.char.Items = e.inv.String()
 		w.sendInventory(e)
 	}

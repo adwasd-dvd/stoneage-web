@@ -87,7 +87,9 @@ type Fighter struct {
 	CharID int  // 玩家的角色 ID
 	Charm  int  // 玩家的魅力（CHAR_WORKFIXCHARM，捕获机率用）
 
-	HitBonus int // 装备额外命中（WORKHITRIGHT）
+	HitBonus              int // 装备额外命中（WORKHITRIGHT）
+	ProfessionDodge       int // 职业回避对最终闪避率的百分比修正
+	ProfessionWeaponBonus int // 已匹配的职业武器专精
 
 	// Loyalty 是宠物的忠诚度 0..100（CHAR_WORKFIXAI），决定会不会听指令（BATTLE_PetLoyalCheck）
 	Loyalty int
@@ -372,8 +374,9 @@ type Battle struct {
 	// NoAbduct：NPC 开的战斗，旅程伙伴带不走人（skill2.go abduct）
 	NoAbduct bool
 	// OnHit 是每一下有伤害的攻击（BATTLE_ItemCrushSeq：装备磨损由世界层做）；OnTooth 是 E啮齿术打中玩家（BATTLE_S_ToothCrushe）
-	OnHit   func(a, d *Fighter, dmg int)
-	OnTooth func(a, d *Fighter)
+	OnHit                func(a, d *Fighter, dmg int)
+	OnTooth              func(a, d *Fighter)
+	OnProfessionPractice func(*Fighter, ProfessionPractice)
 	// Recalled 是换宠物时收回的宠物（petSwap），世界层在回合结束后结算
 	Recalled []*Fighter
 }
@@ -915,6 +918,9 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 		}
 		e.Result = Critical
 		cont = false
+		if a.Player && b.OnProfessionPractice != nil {
+			b.OnProfessionPractice(a, PracticeProfessionWeapon)
+		}
 	} else {
 		dmg = b.damage(a, d)
 		e.Result = Normal
@@ -1178,7 +1184,7 @@ func (b *Battle) statusChance(a, d *Fighter, st int, offset, rng int, bai float6
 // duck 是 BATTLE_DuckCheck：防御中、不能动时不会闪避；敌人打玩家时攻方敏捷 × 0.6，玩家打敌人时守方敏捷 × 0.6。
 // mod 是攻方技能的加成（一击必杀等降低命中），攻方酒醉时再加 20..30。
 func (b *Battle) duck(a, d *Fighter, mod int) bool {
-	if d.guard || !d.canMove() {
+	if d.guard || !d.canMove() || d.Vanish > 0 || d.Absorb > 0 || d.Reflect > 0 || d.professionTrapTurns > 0 {
 		return false
 	}
 	// 闪避术（BATTLE_CheckMySkillDuck）：rand()%100 <= 机率 就闪开
@@ -1229,7 +1235,14 @@ func (b *Battle) duck(a, d *Fighter, mod int) bool {
 		lo, hi := hit*0.8, hit*1.2
 		per = max(0, per-lo-float64(int((hi-lo+1)*b.Rnd.Float64())))
 	}
-	return float64(b.Rnd.IntN(10000)+1) <= per
+	if d.ProfessionDodge > 0 {
+		per = float64(int(per) * (100 + d.ProfessionDodge) / 100)
+	}
+	dodged := float64(b.Rnd.IntN(10000)+1) <= per
+	if dodged && d.Player && b.OnProfessionPractice != nil {
+		b.OnProfessionPractice(d, PracticeProfessionDodge)
+	}
+	return dodged
 }
 
 // criticalPer 是 BATTLE_CriticalCheckPlayer 的机率（万分比）。没有装备，At_Soubi 为 0。

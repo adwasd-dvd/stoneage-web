@@ -147,6 +147,57 @@ func TestProfessionEquipmentHitFromExistingInventory(t *testing.T) {
 	})
 }
 
+func TestProfessionPassiveBonusesAndGrowth(t *testing.T) {
+	w, db, _ := setup(t)
+	c, _ := petOwner(t, w, db, "passive student", 80, 60)
+	other, _ := petOwner(t, w, db, "passive duel partner", 80, 60)
+	w.Do(func() {
+		game := *w.game
+		game.Items = map[int]*data.ItemDef{1: {ID: 1, Type: data.ItemSpear}, 2: {ID: 2, Type: data.ItemClub}}
+		game.ProfessionSkills = map[int]data.ProfessionSkill{
+			25: {ID: 25, Class: professionFighter, Use: 1, Function: "PROFESSION_AVOID"},
+			26: {ID: 26, Class: professionFighter, Use: 1, Function: "PROFESSION_WEAPON_FOCUS", Options: "枪"},
+			28: {ID: 28, Class: professionFighter, Use: 1, Function: "PROFESSION_WEAPON_FOCUS", Options: "棍"},
+		}
+		w.game = &game
+		e := w.players[int(c.ID)]
+		e.char.Profession, e.char.ProfessionLevel = professionFighter, 9
+		e.char.ProfessionSkills = `[{"ID":25,"Proficiency":6999},{"ID":26,"Proficiency":6999},{"ID":28,"Proficiency":6999}]`
+		e.inv[data.SlotArm] = &Item{ID: 1}
+		f := w.playerFighter(e, 0)
+		if f.ProfessionDodge != 3 || f.ProfessionWeaponBonus != 13 || f.Atk != w.stats(e).Atk*113/100 {
+			t.Errorf("incorrect native bonuses for rank six: %+v", f)
+		}
+		if options := w.professionBattleOptions(e); len(options) != 0 {
+			t.Errorf("passives were offered as battle commands: %+v", options)
+		}
+		if !w.startDuel(e, w.players[int(other.ID)]) || e.fight.b.OnProfessionPractice == nil {
+			t.Error("duel is missing the passive growth callback")
+			return
+		}
+		for _, practice := range []battle.ProfessionPractice{battle.PracticeProfessionDodge, battle.PracticeProfessionWeapon} {
+			for seed := uint64(1); ; seed++ {
+				rng := rand.New(rand.NewPCG(seed, 9))
+				if rng.IntN(10001) > 6999 {
+					w.rnd = rand.New(rand.NewPCG(seed, 9))
+					break
+				}
+			}
+			e.fight.b.OnProfessionPractice(e.fight.b.F[e.fight.slot], practice)
+		}
+		if f := w.playerFighter(e, 0); f.ProfessionWeaponBonus != 13 {
+			t.Errorf("weapon focus changed incorrectly after growth: %d", f.ProfessionWeaponBonus)
+		}
+	})
+	flushSaves(w)
+	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	var learned []learnedProfessionSkill
+	if err != nil || json.Unmarshal([]byte(saved.ProfessionSkills), &learned) != nil || len(learned) != 3 ||
+		learned[0].Proficiency != 7000 || learned[1].Proficiency != 7000 || learned[2].Proficiency != 6999 {
+		t.Fatalf("passive events must persist dodge and equipped spear only: learned=%+v err=%v", learned, err)
+	}
+}
+
 func TestProfessionSelfBattleCommand(t *testing.T) {
 	w, db, _ := setup(t)
 	c, cl := petOwner(t, w, db, "transpose student", 80, 60)

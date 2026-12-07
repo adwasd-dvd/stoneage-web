@@ -3,11 +3,87 @@ package world
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
+
+func (w *World) applyProfessionPassives(e *entity, f *battle.Fighter) {
+	weapon := professionWeaponOption(f.Weapon)
+	for _, record := range professionSkillsForBattle(e) {
+		skill, ok := w.game.ProfessionSkills[record.ID]
+		if !ok || skill.Class != e.char.Profession {
+			continue
+		}
+		rank := battle.ProfessionAttackRank(record.Proficiency)
+		switch skill.Function {
+		case "PROFESSION_AVOID":
+			f.ProfessionDodge = rank * 2
+			if rank > 5 {
+				f.ProfessionDodge = (rank - 5) * 3
+			}
+		case "PROFESSION_WEAPON_FOCUS":
+			if weapon != "无" && strings.Contains(skill.Options, weapon) {
+				f.ProfessionWeaponBonus = rank * 2
+				if rank > 5 {
+					f.ProfessionWeaponBonus = 10 + (rank-5)*3
+				}
+			}
+		}
+	}
+	f.Atk = f.Atk * (100 + f.ProfessionWeaponBonus) / 100
+}
+
+func (w *World) practiceProfessionPassive(e *entity, practice battle.ProfessionPractice) {
+	if e == nil {
+		return
+	}
+	learned := professionSkillsForBattle(e)
+	weapon := "无"
+	if practice == battle.PracticeProfessionWeapon {
+		if held := w.weapon(e); held != nil {
+			weapon = professionWeaponOption(held.Type)
+		}
+	}
+	for slot, record := range learned {
+		skill, ok := w.game.ProfessionSkills[record.ID]
+		if !ok || skill.Class != e.char.Profession {
+			continue
+		}
+		match := practice == battle.PracticeProfessionDodge && skill.Function == "PROFESSION_AVOID" ||
+			practice == battle.PracticeProfessionWeapon && skill.Function == "PROFESSION_WEAPON_FOCUS" && strings.Contains(skill.Options, weapon)
+		if match {
+			w.growProfessionSkill(e, learned, slot, skill)
+			if learned[slot].Proficiency != record.Proficiency {
+				w.saveProgress(e)
+			}
+			return
+		}
+	}
+}
+
+func professionWeaponOption(weapon int) string {
+	switch weapon {
+	case data.ItemAxe:
+		return "斧"
+	case data.ItemClub:
+		return "棍"
+	case data.ItemSpear:
+		return "枪"
+	case data.ItemBow:
+		return "弓"
+	case data.ItemBoomerang:
+		return "镖"
+	case data.ItemBoundThrow:
+		return "投"
+	case data.ItemBreakThrow:
+		return "石"
+	default:
+		return "无"
+	}
+}
 
 func (w *World) professionBattleOptions(e *entity) []proto.ProfessionBattleSkill {
 	var options []proto.ProfessionBattleSkill

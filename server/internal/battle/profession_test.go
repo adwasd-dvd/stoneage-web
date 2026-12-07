@@ -6,6 +6,64 @@ import (
 	"sa/server/internal/data"
 )
 
+func TestProfessionPassivePhysicalPractice(t *testing.T) {
+	b := New(rnd(11))
+	a, d := player(0), player(10)
+	a.Quick, d.Quick = 10, 10000
+	var counts [2]int
+	practices := 0
+	b.OnProfessionPractice = func(f *Fighter, practice ProfessionPractice) {
+		if f != d || practice != PracticeProfessionDodge {
+			t.Fatalf("wrong subject or practice for dodge: %+v, %v", f, practice)
+		}
+		practices++
+	}
+	for i, bonus := range []int{0, 15} {
+		d.ProfessionDodge = bonus
+		b.Rnd = rnd(11)
+		for range 200 {
+			if b.duck(a, d, 0) {
+				counts[i]++
+			}
+		}
+	}
+	if counts[1] <= counts[0] || practices != counts[0]+counts[1] {
+		t.Fatalf("dodge bonus and practice did not match: counts %v, practice %d", counts, practices)
+	}
+	d.skillDuck, d.duckP = 1, 100
+	if !b.duck(a, d, 0) || practices != counts[0]+counts[1] {
+		t.Fatal("a dodge from the active skill should not train passive dodge")
+	}
+	d.Vanish = 1
+	if b.duck(a, d, 0) {
+		t.Fatal("an active barrier must take precedence over dodge")
+	}
+
+	b = New(rnd(12))
+	a, d = player(0), player(10)
+	a.Atk, a.Luck = 500, 5
+	d.guard = true
+	d.HP, d.MaxHP = 1000000, 1000000
+	b.Add(a)
+	b.Add(d)
+	critical, practices := 0, 0
+	b.OnProfessionPractice = func(f *Fighter, practice ProfessionPractice) {
+		if f != a || practice != PracticeProfessionWeapon {
+			t.Fatalf("wrong subject or practice for critical: %+v, %v", f, practice)
+		}
+		practices++
+	}
+	for range 250 {
+		e, _ := b.attackOnce(a, d, attackOpts{}, false)
+		if e.Result == Critical {
+			critical++
+		}
+	}
+	if critical == 0 || practices != critical {
+		t.Fatalf("weapon practice must follow criticals only: critical %d, practice %d", critical, practices)
+	}
+}
+
 func TestProfessionTrapReflectsFixedDamage(t *testing.T) {
 	b := New(rnd(6))
 	a := player(0)
