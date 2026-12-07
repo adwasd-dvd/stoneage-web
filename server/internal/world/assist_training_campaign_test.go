@@ -591,3 +591,46 @@ func TestTrainingCampaignChecksMountedPetHealth(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentChoosesTrainingAndContinuesAfterSettlement(t *testing.T) {
+	w, _, _ := trainingCampaignTestWorld(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingOutskirts, 118, 663)
+		e.char.Gold = 4 * w.residentCashReserve(e)
+		e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 100, 100, 100, 100
+		e.char.HP = -1
+		p.resident.circuit = &fishingCircuit
+		p.resident.disposition = residentDisposition{}
+		now, clock := w.now(), w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		level, xp := e.char.Level, e.char.Exp
+		choseTraining, earnedXP := false, false
+		for range 1200 {
+			now = now.Add(time.Second)
+			if e.fight != nil {
+				w.aiBattleCommands(e)
+				w.tryResolve(e.fight.room)
+				if choseTraining && e.fight == nil && (e.char.Level > level || e.char.Exp > xp) {
+					if earnedXP {
+						return
+					}
+					earnedXP = true
+					level, xp = e.char.Level, e.char.Exp
+				}
+				continue
+			}
+			e.stepTokens = 2
+			p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
+			w.stepAIResident(e)
+			choseTraining = choseTraining || p.resident.intent.Goal == "train"
+		}
+		t.Errorf("training chosen=%v first XP=%v last intent=%q goal=%q floor=%d", choseTraining, earnedXP, p.resident.intent.Goal, p.goal, e.floor)
+	})
+}
