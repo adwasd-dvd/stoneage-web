@@ -18,9 +18,9 @@ import (
 //	      带着禁带道具或货物、等级不够、钱不够都不行；付了车资就加入巴士的队伍（CHAR_JoinParty_Main：巴士是队长，乘客跟着它走）。
 //	运行  NPC_BusLoop：mode 0 在站上等 waittime（乘客再对它说话可以提早出发）→ mode 1 每 NPC_BUS_LOOPTIME 走一步
 //	      → 走完全部点 mode 3，3 秒后解散队伍（乘客下车）、
-//	      随机挑一条路线、掉头（roundtrip）回到 mode 0。飞机 oneway 时到站后直接传回起点。
+//	      随机挑一条路线并掉头（roundtrip）。飞机 oneway 在目的地清客后空载沿线折返，回起点才候客。
 //	巴士的队伍沿用 party.go：巴士实体带一个什么都不送的 nopClient，队员跟随（partyFollow）、换楼层一起传（placeOnFloor）都照旧。
-//	原版的 SE 60（喇叭）与路线名当作称号显示（CHAR_OWNTITLE）这里没有：路线名写在上车的讯息里。
+//	发车与到站播放音效。路线名写在上车讯息里。
 //	路线  原版 MAP_walkAble 对 CHAR_TYPEBUS（巴士、飞机与它们的乘客）一律回 TRUE：不看通行，每步朝目标点直走（NPC_Util_getDirFromTwoPoint）。
 //	      以前这里照一般 NPC 查通行、被挡就往旁边滑，在桥头会来回打转卡死。现在开机时把每条路线相邻两站之间连成直线的逐格路径
 //	      （busRoute.path，x、y 各自每步靠近 1 格），行驶时只按下标走、回程倒着走，不再临时算；两站不在同一层（飞机）就在那一步传送。
@@ -56,7 +56,8 @@ type bus struct {
 	step     int  // 现在站在 path 的第几格
 	reverse  bool // 回程（NPC_WORK_ROUNDTRIP）
 	mode     int  // 0 停站 1 行驶 3 到站
-	se       bool // seflg：发车、到站时对附近的人放音效 60（CHAR_sendSEoArroundCharacter）
+	se       bool // seflg：发车、到站时对附近的人放音效
+	sound    int  // 巴士 60，飞机默认 77（WAVE 可覆盖）
 	at       time.Time
 	wait     time.Duration
 	oneway   bool
@@ -80,6 +81,13 @@ func (w *World) newBus(n *entity) *bus {
 		return nil
 	}
 	b := &bus{airplane: n.npc.Function == "Airplane", wait: busWaitTime}
+	b.sound = 60
+	if b.airplane {
+		b.sound = 77
+		if value, ok := data.ArgField(arg, "WAVE"); ok {
+			b.sound = data.Atoi(value)
+		}
+	}
 	for i := 1; i <= num; i++ {
 		s, ok := data.ArgField(arg, fmt.Sprintf("routeto%d", i))
 		if !ok {
@@ -108,7 +116,7 @@ func (w *World) newBus(n *entity) *bus {
 	b.stone = max(0, npcArgNum(arg, "needstone"))
 	b.level = max(0, npcArgNum(arg, "needlevel"))
 	b.oneway = npcArgNum(arg, "oneway") == 1
-	b.se = npcArgNum(arg, "seflg") == 1
+	b.se = npcArgNum(arg, "seflg") != 0
 	if s, ok := data.ArgField(arg, "denieditem"); ok {
 		for _, x := range strings.Split(s, ",") {
 			if id := data.Atoi(x); id > 0 {
@@ -270,20 +278,16 @@ func (w *World) busLoop(n *entity) {
 			return
 		}
 		w.leaveParty(n, false) // 乘客下车（CHAR_DischargeParty）
-		if b.oneway {          // 单程：传回起点再等
-			p0 := b.routes[b.cur].points[0]
-			w.npcWarp(n, p0[0], p0[1], p0[2])
-			b.cur = w.rnd.IntN(len(b.routes))
-			b.step = 0
-		} else {
-			b.cur = w.rnd.IntN(len(b.routes))
-			b.reverse = !b.reverse
-			b.step = 0
-			if b.reverse {
-				b.step = len(b.routes[b.cur].path) - 1
-			}
+		b.cur = w.rnd.IntN(len(b.routes))
+		b.reverse = !b.reverse
+		b.step = 0
+		if b.reverse {
+			b.step = len(b.routes[b.cur].path) - 1
 		}
 		b.mode, b.at = 0, now
+		if b.airplane && b.oneway && b.reverse {
+			b.mode = 1 // NPC_AirLoop skips the destination's waiting stop on a one-way route.
+		}
 	}
 }
 
@@ -353,7 +357,7 @@ func (w *World) busSE(n *entity) {
 	if !n.bus.se {
 		return
 	}
-	msg := &proto.Sound{X: n.x, Y: n.y, Se: 60}
+	msg := &proto.Sound{X: n.x, Y: n.y, Se: n.bus.sound}
 	for _, o := range w.floors[n.floor] {
 		if o.client != nil && o.fight == nil && abs(o.x-n.x) <= ViewRadius && abs(o.y-n.y) <= ViewRadius {
 			o.client.Send(msg)
