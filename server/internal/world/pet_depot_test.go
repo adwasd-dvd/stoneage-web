@@ -1,0 +1,124 @@
+package world
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"sa/server/internal/data"
+	"sa/server/internal/proto"
+	"sa/server/internal/store"
+)
+
+func TestNativeAccountPetDepot(t *testing.T) {
+	w, db, g := setup(t)
+	n := findNPC(t, w, "PetShop", "ps_1003_12_13")
+	depositor, dc := besideNPC(t, w, db, "仓库存入者", n)
+	other, oc := besideNPC(t, w, db, "其他账号", n)
+	ctx := t.Context()
+	borrower, err := db.CreateCharacter(ctx, store.Character{AccountID: depositor.AccountID, Name: "仓库领取者",
+		Floor: depositor.Floor, X: depositor.X, Y: depositor.Y, Sprite: depositor.Sprite, Level: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bc := &fakeClient{}
+	w.Enter(borrower, bc)
+	w.Do(func() { w.placeOnFloor(w.players[int(borrower.ID)], n.floor, n.x+1, n.y, 2) })
+	bc.take()
+	did, bid := int(depositor.ID), int(borrower.ID)
+
+	expect := func(cl *fakeClient, seq int, phrase string) {
+		t.Helper()
+		win, _ := find[*proto.NpcWindow](cl.take())
+		if win == nil || win.Seq != seq || !strings.Contains(win.Text, phrase) {
+			t.Fatalf("expected window %d containing %q, received %+v", seq, phrase, win)
+		}
+	}
+	reply := func(id, seq, btn int, sel string) { w.NpcWindowReply(id, n.id, seq, btn, sel) }
+	open := func(id int, cl *fakeClient) {
+		t.Helper()
+		w.Talk(id, n.id)
+		expect(cl, seqPetShopStart, "使用宠物仓库")
+		reply(id, seqPetShopStart, 0, "4")
+		expect(cl, seqPetDepotMenu, "公共仓库")
+	}
+
+	slot := givePet(t, w, did, petEnemy(t, g, 1), 41)
+	w.Do(func() {
+		e := w.players[did]
+		e.char.Level, e.char.Gold = 20, 1000
+		e.pets.Pets[slot].FreeName = "共享宠物"
+		e.pets.Battle = slot
+		e.pets.Pool = []*Pet{{Name: "个人寄放"}}
+	})
+	open(did, dc)
+	reply(did, seqPetDepotMenu, 0, "1")
+	expect(dc, seqPetDepotAdd, "")
+	reply(did, seqPetDepotAdd, 0, "1")
+	expect(dc, seqPetDepotAskAdd, "130 stone")
+	reply(did, seqPetDepotAskAdd, BtnYes, "")
+	expect(dc, seqPetShopEnd, "希望你再度光临")
+	w.Leave(did, dc)
+	if !w.Flush(3 * time.Second) {
+		t.Fatal("save queue did not drain")
+	}
+	saved, err := db.GetCharacter(ctx, depositor.AccountID, depositor.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bag := parsePets(saved.Pets)
+	if saved.Gold != 870 || bag.Pets[slot] != nil || bag.Battle != -1 ||
+		len(bag.Pool) != 1 || bag.Pool[0].Name != "个人寄放" {
+		t.Fatal("deposit did not persist its fee and pet changes alongside the untouched personal pool")
+	}
+
+	raw, err := db.GetPetDepot(ctx, depositor.AccountID)
+	if err != nil || !strings.Contains(raw, "共享宠物") {
+		t.Fatalf("account vault did not persist the pet: %v", err)
+	}
+	// A stale account transaction must roll back both the account and the character write.
+	bad := saved
+	bad.Gold, bad.Pets = 1, ""
+	if err := db.CommitPetDepot(ctx, bad, "", "[]"); !errors.Is(err, store.ErrExists) {
+		t.Fatalf("stale write should fail, got %v", err)
+	}
+	if check, err := db.GetCharacter(ctx, saved.AccountID, saved.ID); err != nil ||
+		check.Gold != saved.Gold || check.Pets != saved.Pets {
+		t.Fatalf("stale write touched the character: %v", err)
+	}
+	if foreign, err := db.GetPetDepot(ctx, other.AccountID); err != nil || foreign != "" {
+		t.Fatal("another account must not see the deposit")
+	}
+	open(int(other.ID), oc)
+	reply(int(other.ID), seqPetDepotMenu, 0, "2")
+	expect(oc, seqPetDepotGet, "请选择")
+
+	withdraw := func() {
+		t.Helper()
+		open(bid, bc)
+		reply(bid, seqPetDepotMenu, 0, "2")
+		expect(bc, seqPetDepotGet, "共享宠物")
+		reply(bid, seqPetDepotGet, 0, "1")
+		expect(bc, seqPetDepotAskGet, "共享宠物")
+		reply(bid, seqPetDepotAskGet, BtnYes, "")
+	}
+	withdraw()
+	expect(bc, seqPetShopEnd, "无法照顾")
+	giveItem(w, bid, 20130)
+	w.ItemMove(bid, data.EquipSlots, data.SlotDeco1)
+	withdraw()
+	expect(bc, seqPetShopEnd, "希望你再度光临")
+
+	saved, err = db.GetCharacter(ctx, borrower.AccountID, borrower.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pet := parsePets(saved.Pets).Pets[0]
+	if saved.Gold != borrower.Gold || pet == nil || pet.Level != 41 || pet.FreeName != "共享宠物" {
+		t.Fatal("the other character must receive the same pet without a withdrawal fee")
+	}
+	if raw, err := db.GetPetDepot(ctx, depositor.AccountID); err != nil || raw != "[]" {
+		t.Fatal("withdrawn pet is still present in the depot")
+	}
+}

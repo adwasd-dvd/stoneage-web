@@ -8,7 +8,7 @@ import (
 	"sa/server/internal/data"
 )
 
-// 宠物店（npc_petshop.c）：卖掉宠物、寄放宠物、领回寄放的宠物。没有 _NPC_DEPOTPET（宠物仓库）。
+// 宠物店（npc_petshop.c）：卖掉宠物、寄放、领回和账号共用的宠物仓库。
 // 选宠物用 petselect 窗口（WINDOW_MESSAGETYPE_PETSELECT：客户端列出自己的宠物），回传第几只（从 1 起）。
 
 // 窗口编号（CHAR_WINDOWTYPE_WINDOWPETSHOP_*）
@@ -77,7 +77,11 @@ func (w *World) petShopWindow(p, n *entity, num, sel, rel int) {
 	case 0: // 选单
 		text := "4\n　　　　　　☆宠物商店☆" + petShopMsg(n, "main_msg")
 		if pool {
-			text += "\n            《 寄放宠物 》\n            《 领取宠物 》\n　　　　　　《 卖掉宠物 》\n              《 离开 》"
+			text += "\n            《 寄放宠物 》\n            《 领取宠物 》\n　　　　　　《 卖掉宠物 》"
+			if p.char.AccountID > 0 && p.aiActor == nil {
+				text += "\n　　　　　　《 使用宠物仓库 》"
+			}
+			text += "\n              《 离开 》"
 		} else {
 			text += "\n\n　　　　　 《 卖掉宠物 》\n\n             《 离开 》"
 		}
@@ -173,6 +177,8 @@ func (w *World) petShopReply(p, n *entity, win *npcWindow, button int, text stri
 	switch win.seq {
 	case seqPetShopStart:
 		switch {
+		case sel == 4 && pool && button == 0 && p.char.AccountID > 0 && p.aiActor == nil:
+			w.openPetDepot(p, n)
 		case sel == 3 && pool || sel == 2 && !pool: // 卖掉宠物
 			w.petShopWindow(p, n, 1, -1, 0)
 		case sel == 1 && pool: // 寄放宠物
@@ -245,6 +251,10 @@ func (w *World) petShopReply(p, n *entity, win *npcWindow, button int, text stri
 	case seqPetShopEnd:
 		if button == BtnOK {
 			w.petShopWindow(p, n, 0, -1, 0)
+		}
+	case seqPetDepotMenu, seqPetDepotAdd, seqPetDepotGet, seqPetDepotAskAdd, seqPetDepotAskGet:
+		if pool && p.char.AccountID > 0 && p.aiActor == nil {
+			w.petDepotReply(p, n, win, button, sel)
 		}
 	}
 }

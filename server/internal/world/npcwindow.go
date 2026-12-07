@@ -45,6 +45,8 @@ type npcWindow struct {
 	questEvent  int   // Event number associated with a native exchange offer.
 	slot, pet   int   // 道具开的窗口（npc 为 0）：道具栏格位、宠物栏格位
 	ids         []int // 选人的窗口（选队伍、选要加入的战斗）列出的玩家
+	depotState  string
+	depotPet    *Pet
 }
 
 func (w *World) sendWindow(p, n *entity, kind string, buttons, seq int, text string) {
