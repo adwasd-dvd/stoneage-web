@@ -13,6 +13,7 @@ func TestResidentSupportAssemblyUsesTwoHelpersAndNativeRoute(t *testing.T) {
 			return
 		}
 		w.EnableAIResidentExpeditions()
+		w.RecordAIHistory = true
 		roster := w.aiActors.profiles[aiCompanionProfiles:]
 		leader := roster[0]
 		r := leader.resident
@@ -114,6 +115,7 @@ func TestResidentSupportAssemblyUsesTwoHelpersAndNativeRoute(t *testing.T) {
 				return
 			}
 		}
+		r.residentTeamUntil = now.Add(7 * time.Second)
 		beforeLevel, beforeXP := e.char.Level, e.char.Exp
 		e.noenemy = 0
 		for range 300 {
@@ -124,6 +126,15 @@ func TestResidentSupportAssemblyUsesTwoHelpersAndNativeRoute(t *testing.T) {
 				}
 				w.tryResolve(e.fight.room)
 			} else if e.char.Level > beforeLevel || e.char.Exp > beforeXP {
+				count := 0
+				for _, event := range leader.history {
+					if event.Kind == "组队练级结算" {
+						count++
+					}
+				}
+				if count != 1 || r.residentTeamUntil.Before(now) || !residentOwnTeam(e) {
+					t.Errorf("expected original team with renewed practice time and one payout, receipts=%d", count)
+				}
 				return
 			} else {
 				w.travelAIResident(e)

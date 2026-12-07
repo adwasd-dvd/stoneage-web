@@ -1,6 +1,7 @@
 package world
 
 import (
+	"fmt"
 	"slices"
 	"time"
 
@@ -197,9 +198,21 @@ func (w *World) stepResidentSupportAssembly(e *entity) bool {
 	if assembly.joined == len(assembly.peers) {
 		r.supportAssembly = nil
 		r.supportPeers, r.supportRoute = assembly.peers, routeID
+		r.supportPracticeArea = nil
 		r.training.gateLayover = false
 		w.recordAIProfile(e.aiActor, "组队", "两名队友已到齐，按合计战力前往练级")
 		w.saveAIActor(e)
 	}
 	return true
+}
+
+func (w *World) recordResidentSupportPractice(e *entity, room *battleRoom, xp int) {
+	r := e.aiActor.resident
+	if !w.RecordAIHistory || xp <= 0 || r.supportPracticeArea == nil || room.practiceArea != r.supportPracticeArea ||
+		len(room.members) != 3 || room.members[0] != e ||
+		!slices.Contains(room.members, r.supportPeers[0]) || !slices.Contains(room.members, r.supportPeers[1]) {
+		return
+	}
+	r.supportPracticeArea = nil
+	w.recordAIProfile(e.aiActor, "组队练级结算", fmt.Sprintf("原班三人队在目标遇敌区获胜，队长获得 %d 点经验", xp))
 }

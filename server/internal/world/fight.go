@@ -856,6 +856,9 @@ func (w *World) endMember(e *entity, win int) string {
 			if res.Exp > 0 && e.aiActor != nil && e.aiActor.resident != nil {
 				r := e.aiActor.resident
 				r.lastXPAt, r.lastBattleXP = w.now(), res.Exp
+				if res.Result == "win" {
+					w.recordResidentSupportPractice(e, ft.room, res.Exp)
+				}
 			}
 			if res.Result == "win" {
 				res.Items = w.giveDrops(e, p.Loot)

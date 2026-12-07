@@ -566,6 +566,7 @@ func (w *World) expireResidentTrainingTeam(e *entity, now time.Time) {
 	}
 	w.leaveParty(e, true)
 	r.supportPeers, r.supportRoute = [2]*entity{}, ""
+	r.supportPracticeArea = nil
 	r.residentTeamUntil, r.residentTeamTravelUntil = time.Time{}, time.Time{}
 	w.recordAIProfile(e.aiActor, "散队", "练级队约定时间到或需要补给，先各自行动")
 	w.saveAIActor(e)
