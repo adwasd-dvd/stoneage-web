@@ -270,6 +270,9 @@ func (w *World) stepAIResident(e *entity) {
 	if w.prepareAIResident(e) {
 		return
 	}
+	if w.aiActors.adaptiveTraining && w.stepResidentAbuTrial(e) {
+		return
+	}
 	if w.stepCommissionHunt(e) {
 		return
 	}

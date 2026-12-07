@@ -977,6 +977,17 @@ func (w *World) endMember(e *entity, win int) string {
 		}
 		if w.aiActors.adaptiveTraining {
 			w.observeResidentOneXP(e, ft.room.practiceArea, res.Exp, res.Result)
+			if trial, area := r.training.abuTrial, ft.room.practiceArea; trial != nil && r.training.gateTransport.floor == 0 && area != nil &&
+				!pvp && ft.room.npc == nil && area.Floor == residentAbuTrialFloor && area.Index == residentAbuTrialArea {
+				trial.battles++
+				trial.experience += res.Exp
+				trial.unsafe = trial.unsafe || dead || res.Result != "win" || loss.PetDowns > 0
+				for _, pet := range res.Pets {
+					if pet.Slot == ft.pet {
+						trial.petExperience += pet.Exp
+					}
+				}
+			}
 		}
 		if area := ft.room.practiceArea; e.aiActor.goal == residentAbuPetPracticeGoal && area != nil &&
 			(area.Index == 72 || area.Index == 78) {
