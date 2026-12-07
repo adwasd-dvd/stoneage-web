@@ -60,9 +60,9 @@ type Stage struct {
 
 type Requirement struct {
 	Active, Finished, NotActive, NotFinished, MissingItem int
-	NotFinishedEvents []int
+	NotFinishedEvents                                     []int
 	ActiveEvents                                          []int
-	Items                                                 []int
+	Items, MissingItems                                   []int
 	TimeSections                                          []int
 	Floor, MinFloor, MaxFloor, MinY, MaxY                 int
 	MinX, MaxX                                            int
@@ -71,7 +71,7 @@ type Requirement struct {
 	NotReachable                                          *Point
 	NPCPosition                                           *[3]int
 	NPCFile                                               string
-	ItemCountItem, ItemCountMin, ItemCountBelow int
+	ItemCountItem, ItemCountMin, ItemCountBelow           int
 	Item, PetTemplate, PetLevel                           int
 	PetEnemy, PetAtLeast, PetBelow                        int
 	PetClinic                                             bool
@@ -83,11 +83,11 @@ type Route struct {
 	FromSide, ToSide       int
 	At                     Point
 	Action, NPC, Keyword   string
-	Encounter              int
+	Encounter, Item        int
 	PracticePet            int
 	Checkpoints            []Point
 	ExactCheckpoints       bool
-	Mobile                 bool
+	Mobile, Counter        bool
 	ApproachGuard          string
 	GuardPass              *Point
 }
@@ -100,7 +100,7 @@ type State struct {
 	Started, Complete                                bool
 	InParty                                          bool
 	EventActive, EventFinished, HasItem              func(int) bool
-	CountItem func(int) int
+	CountItem                                        func(int) int
 	HasPet                                           func(template, level int) bool
 	LevelOfPet                                       func(enemy int) int
 	NeedsPetClinic                                   func(enemy int) bool
@@ -254,6 +254,7 @@ func (r Requirement) matches(s State) bool {
 		(r.NotFinished == 0 || s.EventFinished != nil && !s.EventFinished(r.NotFinished)) &&
 		!slices.ContainsFunc(r.NotFinishedEvents, func(event int) bool { return s.EventFinished == nil || s.EventFinished(event) }) &&
 		(r.MissingItem == 0 || s.HasItem != nil && !s.HasItem(r.MissingItem)) &&
+		!slices.ContainsFunc(r.MissingItems, func(item int) bool { return s.HasItem == nil || s.HasItem(item) }) &&
 		!slices.ContainsFunc(r.Items, func(item int) bool { return s.HasItem == nil || !s.HasItem(item) }) &&
 		(r.Item == 0 || s.HasItem != nil && s.HasItem(r.Item)) &&
 		(r.ItemCountItem == 0 || s.CountItem != nil && r.matchesItemCount(s.CountItem(r.ItemCountItem))) &&

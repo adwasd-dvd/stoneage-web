@@ -180,7 +180,7 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 				return
 			}
 			if quest && plan.ID == heroWaterStonePlan && command.ConfirmGold {
-				task.goldRemaining = max(0, min(command.GoldLimit, w.heroPracticeCharmQuote(e), e.char.Gold))
+				task.goldRemaining = max(0, min(command.GoldLimit, w.heroWaterStoneGoldQuote(e, plan), e.char.Gold))
 			}
 			if e.busy() || e.isFollower() || e.window != nil {
 				task.sendStatus(e, "stopped", "请结束当前交互并回到可自由活动的地图", true)
@@ -391,6 +391,22 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 			return
 		}
 		w.assistStationary(e, &task.nextEncounter)
+	case "buy":
+		offer := w.activityShopOffer(route)
+		if offer.shop == nil || offer.good.price > task.goldRemaining {
+			w.pausePlayerAssistTask(e, "请确认已授权的石币预算与权利书柜台报价")
+			return
+		}
+		goal := residentCounter(offer.shop)
+		if !goal.reached(e.x, e.y) {
+			w.walkPlayerAssistRoute(e, task, route, goal)
+			return
+		}
+		if !w.buyActivityShopItem(e, offer) {
+			w.pausePlayerAssistTask(e, "柜台无法出售任务物品，请检查道具栏、石币和声望")
+			return
+		}
+		task.goldRemaining -= offer.good.price
 	case "exchange", "gate", "battle", "heal-pets", "charm-pet":
 		npc := w.residentActivityNPC(route)
 		if npc == nil {
@@ -398,6 +414,9 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 			return
 		}
 		goal := aiWaypoint{x: npc.x, y: npc.y, radius: 1}
+		if route.Counter {
+			goal = residentCounter(npc)
+		}
 		if route.Action == "heal-pets" {
 			goal.radius, goal.counter = healerRange(npc), true
 		} else if route.Action == "charm-pet" {

@@ -219,13 +219,20 @@ func TestHeroWaterStoneResumesNativeTitanDocumentsAndRuuStages(t *testing.T) {
 	active[66], finished[66], active[55] = false, true, true
 	petLevels[1483] = 1
 	step, ok := plan.Next(state)
-	if !ok || step.Task != "在柯尔克矿坑收集 5 份超特级矿石" || step.Target.To != 500 {
+	if !ok || step.Task != "从矿坑柜台购买超特级采石权利书" || step.Target.To != 500 {
 		t.Fatalf("the shared journey should route from the island back to the mainland for ore, got %+v, ok=%v", step, ok)
 	}
 	state.Floor = 500
 	step, ok = plan.Next(state)
-	if !ok || step.Task != "在柯尔克矿坑收集 5 份超特级矿石" || step.Target.To != 1000 {
+	if !ok || step.Task != "从矿坑柜台购买超特级采石权利书" || step.Target.To != 1000 {
 		t.Fatalf("the shared journey should continue from Samugil toward the mine, got %+v, ok=%v", step, ok)
+	}
+	state.Floor = 100
+	want("从矿坑柜台购买超特级采石权利书", 100, "genout/ss_100_412_337")
+	items[2477] = true
+	step, ok = plan.Next(state)
+	if !ok || step.Target.Action != "gate" || step.Target.To != 10601 {
+		t.Fatalf("expected the native mine gate after purchasing the right, got %+v", step)
 	}
 	state.Floor = 10603
 	step, ok = plan.Next(state)
@@ -239,7 +246,7 @@ func TestHeroWaterStoneResumesNativeTitanDocumentsAndRuuStages(t *testing.T) {
 	}
 	state.Floor = 10605
 	step, ok = plan.Next(state)
-	if !ok || step.Target.NPC != "sainasu/event/nevent03_3" || step.DialogueType != "accept" {
+	if !ok || step.Target.NPC != "sainasu/event/nevent03_3" || step.DialogueType != "exchange" || step.DialogueEvent != -1 || !step.Target.Counter {
 		t.Fatalf("the certificate exchange should use the original appraiser NPC, got %+v, ok=%v", step, ok)
 	}
 	items[2474], itemCounts[2471] = true, 0
