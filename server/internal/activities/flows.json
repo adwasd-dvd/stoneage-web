@@ -9,7 +9,7 @@
     "Quantity": 1,
     "Stage": [
       {"Phase":"submit","Title":"将 30 级迪欧和采伐许可证交给米兰达",
-       "Require":{"Active":64,"Item":18554,"PetTemplate":719,"PetLevel":30},
+       "Require":{"ActiveEvents":[64,56],"Item":2478,"PetTemplate":719,"PetLevel":30},
        "Target":{"Floor":5537,"At":[4,5],"Action":"exchange","NPC":"poru/team02"}},
       {"Phase":"accept","Title":"找米兰达接下训练迪欧的委托","DialogueEvent":67,
        "Require":{"Active":64,"Finished":55,"NotActive":67,"NotFinished":67,"Item":18554},
