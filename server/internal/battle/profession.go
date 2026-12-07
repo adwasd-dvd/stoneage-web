@@ -84,7 +84,7 @@ func ProfessionUse(skill data.ProfessionSkill, proficiency int) (ProfessionSkill
 	case 13:
 		use.Rank = ProfessionMagicRank(proficiency)
 		use.MP = [...]int{0, 30, 30, 40, 40, 60, 60, 70, 70, 80, 80}[use.Rank]
-	case 22, 23, 24, 38, 40, 51:
+	case 22, 23, 24, 38, 40, 51, 54:
 	case 35, 36, 37, 59, 60, 61:
 		use.Self = true
 	case 56:
@@ -311,6 +311,10 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 		e, _ := b.attackOnce(f, target, attackOpts{name: skill.Name}, false)
 		e.ActorMP = f.MP
 		*ev = append(*ev, e)
+	case 54: // PROFESSION_CAVALRY
+		e, _ := b.attackOnce(f, target, attackOpts{name: skill.Name, cavalryPetPercent: 60 + 2*c.ProfessionRank}, false)
+		e.ActorMP = f.MP
+		*ev = append(*ev, e)
 	}
 }
 
@@ -454,14 +458,8 @@ func springProfessionTrap(attacker, defender *Fighter, ev *Event) {
 	full := defender.professionTrapDamage
 	damage := full
 	if attacker.riding() {
-		mountDefense := attacker.Ride.Def
-		guard := attacker.Def + mountDefense
-		if guard == 0 {
-			// The reference divides by zero when the two working defences cancel.
-			mountDefense, guard = attacker.RiderDamageShare()
-		}
-		damage = full*mountDefense/guard + 1
-		pet := full - damage + 1
+		var pet int
+		damage, pet = attacker.professionDefenceSplit(full)
 		attacker.Ride.HP = max(0, min(attacker.Ride.MaxHP, attacker.Ride.HP-pet))
 		ev.PetDamage = max(0, pet)
 		ev.Fall = attacker.Ride.HP == 0

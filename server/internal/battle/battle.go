@@ -814,20 +814,21 @@ type attackOpts struct {
 	drain    int // 吸血：伤害的百分比回到自己身上
 	mpDamage int // MP 攻击：目标 MP 的百分比
 	// skill2.go 的技能
-	noCounter  bool    // 不会引起反击（只有普通攻击那一组 case 有反击，BATTLE_S_AttackDamage 等没有）
-	criMod     float64 // 会心机率倍率（浴血狂袭 ×1.3），0 视为 1
-	mercy      bool    // 手下留情：打不死对方（剩 1）
-	tear       int     // 撕裂伤口：再加上对方缺的 HP 的 %
-	modifyElem int     // 强化攻击：对方有这个属性时伤害 +20%（地水火风 1..4，0 为没有）
-	mdfyElem   int     // 属性转换：攻方属性当作只有这一种 100（1..4，0 为没有）
-	fallRide   bool    // 落马术
-	randomNext bool    // 狂乱暴走：第二下起打对方随机的人
-	lightTake  string  // 穿透术 / 破镜重圆：对方的光镜守正好是这一种时，自己也得到一次
-	noBarrier  bool    // 火线猎杀：不看光镜守（BATTLE_DamageSub_FIREKILL）
-	explode    bool    // 爆裂攻击（PvP）
-	tooth      bool    // E啮齿术（客户端画 SPR_tooth）
-	roar       bool    // 狂狮怒吼（客户端画 CG_ICON_ROAR）
-	combined   *comboImpact
+	noCounter         bool    // 不会引起反击（只有普通攻击那一组 case 有反击，BATTLE_S_AttackDamage 等没有）
+	criMod            float64 // 会心机率倍率（浴血狂袭 ×1.3），0 视为 1
+	mercy             bool    // 手下留情：打不死对方（剩 1）
+	tear              int     // 撕裂伤口：再加上对方缺的 HP 的 %
+	modifyElem        int     // 强化攻击：对方有这个属性时伤害 +20%（地水火风 1..4，0 为没有）
+	mdfyElem          int     // 属性转换：攻方属性当作只有这一种 100（1..4，0 为没有）
+	fallRide          bool    // 落马术
+	randomNext        bool    // 狂乱暴走：第二下起打对方随机的人
+	lightTake         string  // 穿透术 / 破镜重圆：对方的光镜守正好是这一种时，自己也得到一次
+	noBarrier         bool    // 火线猎杀：不看光镜守（BATTLE_DamageSub_FIREKILL）
+	explode           bool    // 爆裂攻击（PvP）
+	tooth             bool    // E啮齿术（客户端画 SPR_tooth）
+	roar              bool    // 狂狮怒吼（客户端画 CG_ICON_ROAR）
+	combined          *comboImpact
+	cavalryPetPercent int // Seat attack's share for a live defending mount.
 }
 
 // icon 是攻击者头上要画的技能图示（Event.Icon）。
@@ -1051,6 +1052,9 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 		if e.Result == Miss || e.Result == AllGuard {
 			e.Result = Normal
 		}
+	}
+	if o.cavalryPetPercent != 0 {
+		return b.finishProfessionCavalry(a, d, dmg, o.cavalryPetPercent, e), false
 	}
 	trapsHit := !o.noBarrier && d.Vanish == 0 && d.Absorb == 0 && d.Reflect == 0 &&
 		d.professionTrapTurns > 0 && !a.throwing()
