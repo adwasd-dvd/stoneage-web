@@ -87,6 +87,8 @@ func ProfessionUse(skill data.ProfessionSkill, proficiency int) (ProfessionSkill
 	case 22, 23, 24, 38, 40, 51:
 	case 35, 36, 37, 59, 60, 61:
 		use.Self = true
+	case 56:
+		use.TargetMode = data.MagicTargetOther
 	case 66:
 		use.Self = true
 		magicRank := ProfessionMagicRank(proficiency)
@@ -163,6 +165,10 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 		return
 	}
 	skill := c.ProfessionSkill
+	if skill.ID == 56 {
+		b.useProfessionDocile(f, c, ev)
+		return
+	}
 	if skill.ID == 67 {
 		b.useProfessionCallNature(f, c, ev)
 		return

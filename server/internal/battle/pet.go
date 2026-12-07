@@ -35,7 +35,7 @@ const (
 
 // CaptureRate 是 BATTLE_CaptureCheck 的捕获机率（%）：
 // (10 − HP²/最大HP + 自己等级/2 − 对方等级/2 + 自己敏捷/15 − 对方敏捷/15 + 捕获难度 + 运气) × 魅力 / 50，
-// 对方睡着时 +15，最多 99。不是可捕获的敌人、或对方比自己高 5 级以上时为 0（不能捕获）。
+// 再加道具或职业增益，对方睡着时 +15，最多 99。捕获资格先于所有加成检查。
 func CaptureRate(a, d *Fighter) float64 {
 	if !d.Enemy() || d.Seed == nil || !d.Seed.Capture || a.Level+5 < d.Level {
 		return 0
@@ -44,11 +44,16 @@ func CaptureRate(a, d *Fighter) float64 {
 	hp := float64(d.HP)
 	per := (10 - hp*hp/maxHP) + (float64(a.Level)/2 - float64(d.Level)/2) +
 		(float64(a.FixQuick)/15 - float64(d.FixQuick)/15) + float64(d.Seed.Get+a.Luck)
-	per = per * float64(a.Charm) / 50
+	per = per*float64(a.Charm)/50 + float64(a.CaptureUp)
 	if d.status[StSleep] > 0 {
 		per += 15
 	}
 	return math.Min(per, 99)
+}
+
+// addCaptureBonus 是 BATTLE_MultiCaptureUp 对一名存活玩家的增益。
+func (b *Battle) addCaptureBonus(target *Fighter, power int) {
+	target.CaptureUp += int(b.rand(float64(power)*0.9, float64(power)*1.1))
 }
 
 // capture 是 BATTLE_Capture：目标不在就改抓对方随机一个（BATTLE_TargetAdjust）；
@@ -62,9 +67,6 @@ func (b *Battle) capture(f *Fighter, target int, ev *[]Event) {
 	ok := b.CanCapture == nil || b.CanCapture(f, t)
 	if ok {
 		per := CaptureRate(f, t)
-		if per > 0 {
-			per = math.Min(99, per+float64(f.CaptureUp)) // WORKMODCAPTURE（捕获之果等）
-		}
 		ok = per > 0 && b.rand(1, 100) < per
 	}
 	f.CaptureUp = 0 // 捕捉一次后归零（battle_event.c）

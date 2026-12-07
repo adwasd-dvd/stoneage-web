@@ -595,6 +595,71 @@ func TestProfessionBoundaryBattleCommand(t *testing.T) {
 	}
 }
 
+func TestProfessionDocileBattleCommandRespectsCaptureItem(t *testing.T) {
+	pack := os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
+	if pack == "" {
+		t.Skip("set the reference data directory")
+	}
+	skills, err := data.LoadProfessionSkills(filepath.Join(pack, "profession.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, db, game := setup(t)
+	nativeEnemy := game.Battle.Enemies[1912]
+	if nativeEnemy == nil || nativeEnemy.TempNo != 962 || nativeEnemy.PetFlag != 1 {
+		t.Fatal("native receipt-gated 讦谯龙 is missing")
+	}
+	c, cl := petOwner(t, w, db, "docile student", 80, 100)
+	id := int(c.ID)
+	w.Do(func() {
+		catalog := *game
+		catalog.ProfessionSkills = skills
+		w.game = &catalog
+		e := w.players[id]
+		e.char.Profession, e.char.MP = professionHunter, 20
+		e.char.ProfessionSkills = `[{"ID":56,"Proficiency":10000}]`
+		enemy := enemyFighter(w, nativeEnemy, nativeEnemy.LvMin, 10)
+		enemy.HP, enemy.Tactics = 1, "gu:1"
+		w.startBattleWith(e, []*battle.Fighter{enemy}, nil, func(string, []*entity) {})
+	})
+	start, ok := find[*proto.BattleStart](cl.take())
+	if !ok || len(start.ProfessionSkills) != 1 {
+		t.Fatalf("expected the learned capture buff: %+v", start)
+	}
+	option := start.ProfessionSkills[0]
+	if option.Name != skills[56].Name || option.Mp != 10 ||
+		option.TargetMode != data.MagicTargetOther || option.SelfTarget {
+		t.Fatalf("incorrect docile menu: %+v", option)
+	}
+	w.BattleCommand(id, "profession", start.MySlot, option.Slot)
+	turn, ok := find[*proto.BattleTurn](cl.take())
+	if !ok || turn.Self == nil || turn.Self.Mp != 10 || !slices.ContainsFunc(turn.Events, func(event proto.BattleEvent) bool {
+		return event.Skill == option.Name && event.Target == start.MySlot && event.Result == string(battle.MagicHit)
+	}) {
+		t.Fatalf("client did not receive the skill and MP change: %+v", turn)
+	}
+	w.Do(func() {
+		e := w.players[id]
+		fighter, enemy := e.fight.b.F[e.fight.slot], e.fight.b.F[10]
+		if fighter.CaptureUp < 27 || battle.CaptureRate(fighter, enemy) <= 0 || w.canCapture(e, enemy) {
+			t.Error("the active bonus must improve the chance without granting item eligibility")
+		}
+	})
+	w.BattleCommand(id, "capture", 10, -1)
+	turn, ok = find[*proto.BattleTurn](cl.take())
+	if !ok || !slices.ContainsFunc(turn.Events, func(event proto.BattleEvent) bool {
+		return event.Kind == "capture" && !event.OK
+	}) {
+		t.Fatalf("a capture attempt without the receipt should fail: %+v", turn)
+	}
+	w.Do(func() {
+		e := w.players[id]
+		if e.fight == nil || e.fight.b.F[e.fight.slot].CaptureUp != 0 || e.pets.free() != 0 {
+			t.Error("the refused attempt must spend the boost and leave the pet in battle")
+		}
+	})
+}
+
 func TestEquipmentStatusProtectionFromLiveData(t *testing.T) {
 	w, db, _ := setup(t)
 	c, _ := petOwner(t, w, db, "protected hunter", 80, 60)
