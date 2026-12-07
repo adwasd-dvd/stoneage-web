@@ -18,6 +18,9 @@ func TestResidentLearnsNativeAdultRiteHandoff(t *testing.T) {
 			return
 		}
 		w.EnableAIResidentExpeditions()
+		// Both residents are placed and stepped explicitly by this test.
+		w.aiActors.nextTick = w.now().Add(time.Hour)
+
 		w.Rules.EncounterRate = 0
 		profile := w.aiActors.profiles[aiCompanionProfiles]
 		e := w.placeAIActor(profile, 100, 509, 592)
@@ -87,7 +90,8 @@ func TestResidentLearnsNativeAdultRiteHandoff(t *testing.T) {
 		profile := w.aiActors.profiles[aiCompanionProfiles+1]
 		e := w.placeAIActor(profile, start.Floor, start.X, start.Y)
 		if e == nil {
-			t.Fatal("could not place the second resident")
+			t.Error("could not place the second resident")
+			return
 		}
 		e.char.Level = 30
 		e.inv = &inventory{}
