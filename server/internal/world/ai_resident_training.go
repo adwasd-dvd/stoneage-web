@@ -253,6 +253,8 @@ type residentTrainingTrial struct {
 	noPracticeUntil  time.Time
 	gateLayover      bool
 	gateTransport    trainingTransportStop
+	abuTrial         *residentAbuTrial
+	nextAbuTrial     time.Time
 	gateRecheck      time.Time
 	gateRest         aiWaypoint
 }
