@@ -374,7 +374,7 @@ func collectAngelEarthTeeth(t *testing.T, w *World, heroID int, client *fakeClie
 			}
 			for _, f := range h.fight.b.F {
 				if f != nil && f.Enemy() {
-					f.HP = 0
+					f.HP, f.KilledBy = 0, h.fight.slot
 				}
 			}
 			w.resolveTurn(h.fight.room)

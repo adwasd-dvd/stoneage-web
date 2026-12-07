@@ -251,7 +251,7 @@ func TestResidentAngelMissionEarthNativeGateBossAndRewards(t *testing.T) {
 			encounters++
 			for _, f := range room.b.F {
 				if f != nil && !f.Player {
-					f.HP = 0
+					f.HP, f.KilledBy = 0, h.fight.slot
 				}
 			}
 			w.resolveTurn(room)
@@ -293,7 +293,7 @@ func TestResidentAngelMissionEarthNativeGateBossAndRewards(t *testing.T) {
 		room := h.fight.room
 		for _, f := range room.b.F {
 			if f != nil && !f.Player {
-				f.HP = 0
+				f.HP, f.KilledBy = 0, h.fight.slot
 			}
 		}
 		w.resolveTurn(room)
