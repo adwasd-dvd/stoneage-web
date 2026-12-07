@@ -12,6 +12,8 @@ import (
 //go:embed flows.json
 var compiled []byte
 
+const WaitForDaylightReason = "原生制作只在白天开放，请等到白天后继续"
+
 type Point [2]int
 
 type Plan struct {
@@ -60,6 +62,7 @@ type Requirement struct {
 	Active, Finished, NotActive, NotFinished, MissingItem int
 	ActiveEvents                                          []int
 	Items                                                 []int
+	TimeSections                                          []int
 	Floor, MinFloor, MaxFloor, MinY, MaxY                 int
 	MinX, MaxX                                            int
 	MinLevel                                              int
@@ -91,6 +94,7 @@ type State struct {
 	Floor, Level, Hometown, FreeBag, FreePets, Items int
 	SavePoints                                       int64
 	At                                               Point
+	TimeSection                                      int
 	Started, Complete                                bool
 	InParty                                          bool
 	EventActive, EventFinished, HasItem              func(int) bool
@@ -177,6 +181,8 @@ func (p Plan) Next(s State) (Step, bool) {
 			CleanEvent: stage.CleanEvent, RecordFrom: stage.RecordFrom, Target: route}
 		petSlots := max(p.PetSlots, stage.FreePets)
 		switch {
+		case len(stage.Require.TimeSections) > 0 && !slices.Contains(stage.Require.TimeSections, s.TimeSection):
+			step.Blocked = WaitForDaylightReason
 		case p.Solo && s.InParty:
 			step.Blocked = "需要单独行动才能继续"
 		case s.FreePets < petSlots:
