@@ -51,6 +51,31 @@ type battleRoom struct {
 	watchers       []*entity // 观战的人（watch.go）：收 BattleStart / BattleTurn / BattleJoin / BattleEnd，不在场上
 }
 
+// The EN packet sends a presentation mode, which can differ from the room's combat type.
+const (
+	battleModePvE  = 1
+	battleModePvP  = 2
+	battleModeDP   = 5
+	battleModeBoss = 6
+)
+
+func (r *battleRoom) baseMode() int {
+	if r.pvp {
+		return battleModePvP
+	}
+	return battleModePvE
+}
+
+func (r *battleRoom) encounterMode(slot int) int {
+	if r.b.DuelPointBattle && slot == 0 {
+		return battleModeDP
+	}
+	if r.npc != nil && !r.b.NoRisk {
+		return battleModeBoss
+	}
+	return r.baseMode()
+}
+
 // member 是站在 slot（或它的宠物位置 slot+5）的玩家。
 func (r *battleRoom) member(slot int) *entity {
 	for _, m := range r.members {
@@ -199,7 +224,7 @@ func (w *World) startBattleEncounter(e *entity, enemies []*battle.Fighter, npc *
 	field := w.battleField(e)
 	room.field = field
 	for _, m := range room.members {
-		w.sendBattleStart(m, field, surprise)
+		w.sendBattleStart(m, field, surprise, room.encounterMode(m.fight.slot))
 		w.broadcastMark(m) // CHAR_sendBattleEffect(ON)
 	}
 	if surprise == 2 {
@@ -235,11 +260,11 @@ func (w *World) joinRoom(room *battleRoom, m *entity, slot int) {
 }
 
 // sendBattleStart 送 m 这场战斗的全部人（BATTLE_CharSendOne 的 B| 字串开头）。
-func (w *World) sendBattleStart(m *entity, field, surprise int) {
+func (w *World) sendBattleStart(m *entity, field, surprise, mode int) {
 	b := m.fight.b
 	msg := &proto.BattleStart{Field: field, MySlot: m.fight.slot, TurnTime: int(w.Rules.TurnTime / time.Millisecond), Surprise: surprise, Pvp: m.fight.room.pvp,
-		Event: m.fight.room.npc != nil, // eventEnemyFlag：NPC 开的战斗（客户端放头目的战斗音乐）
-		Speed: w.battleSpeedPct()}
+		Event: m.fight.room.npc != nil, // eventEnemyFlag：NPC 开的任务或道场战斗。
+		Speed: w.battleSpeedPct(), BattleMode: mode}
 	for _, f := range b.F {
 		if f != nil && !f.Escaped {
 			msg.Fighters = append(msg.Fighters, w.fighterInfo(m.fight.room, f))

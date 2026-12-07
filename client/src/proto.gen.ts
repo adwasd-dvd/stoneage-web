@@ -133,7 +133,7 @@ export interface S2CNpcWindow { t: "NpcWindow"; id: number; kind: string; button
 export interface S2CShopWindow { t: "ShopWindow"; id: number; seq: number; mode: string; title: string; msg: string; main: string; what: string; level: string; realy: string; full: string; stone: string; sellOnly: boolean; maxGold: number; fame: number; rest: number; items: ShopItem[]; }
 export interface S2CChatMsg { t: "ChatMsg"; channel: string; fromId: number; from: string; text: string; color: number; }
 export interface S2CPong { t: "Pong"; seq: number; serverTime: number; }
-export interface S2CBattleStart { t: "BattleStart"; field: number; mySlot: number; turnTime: number; surprise: number; fighters: BattleFighter[]; pvp: boolean; event: boolean; watch: boolean; speed: number; }
+export interface S2CBattleStart { t: "BattleStart"; field: number; mySlot: number; turnTime: number; surprise: number; fighters: BattleFighter[]; pvp: boolean; event: boolean; watch: boolean; speed: number; battleMode: number; }
 export interface S2CBattleTurn { t: "BattleTurn"; turn: number; events: BattleEvent[]; }
 export interface S2CBattleEnd { t: "BattleEnd"; result: string; exp: number; levelUp: number; level: number; items: string[]; pets: PetResult[]; }
 export interface S2CPets { t: "Pets"; battle: number; ride: number; pets: PetInfo[]; }
@@ -217,7 +217,7 @@ const SCHEMA: Record<string, [string, string][]> = {
   ShopWindow: [["id","i"],["seq","i"],["mode","s"],["title","s"],["msg","s"],["main","s"],["what","s"],["level","s"],["realy","s"],["full","s"],["stone","s"],["sellOnly","b"],["maxGold","i"],["fame","i"],["rest","i"],["items","A:ShopItem"]],
   ChatMsg: [["channel","s"],["fromId","i"],["from","s"],["text","s"],["color","i"]],
   Pong: [["seq","i"],["serverTime","i"]],
-  BattleStart: [["field","i"],["mySlot","i"],["turnTime","i"],["surprise","i"],["fighters","A:BattleFighter"],["pvp","b"],["event","b"],["watch","b"],["speed","i"]],
+  BattleStart: [["field","i"],["mySlot","i"],["turnTime","i"],["surprise","i"],["fighters","A:BattleFighter"],["pvp","b"],["event","b"],["watch","b"],["speed","i"],["battleMode","i"]],
   BattleTurn: [["turn","i"],["events","A:BattleEvent"]],
   BattleEnd: [["result","s"],["exp","i"],["levelUp","i"],["level","i"],["items","a"],["pets","A:PetResult"]],
   Pets: [["battle","i"],["ride","i"],["pets","A:PetInfo"]],

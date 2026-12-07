@@ -153,7 +153,7 @@ func (w *World) startDuel(c0, c1 *entity) bool {
 	}
 	room.field = w.battleField(c0) // 挑战的人脚下的背景
 	for _, m := range room.members {
-		w.sendBattleStart(m, room.field, 0)
+		w.sendBattleStart(m, room.field, 0, room.baseMode())
 		w.broadcastMark(m)
 	}
 	w.armTurnTimer(room, 0)

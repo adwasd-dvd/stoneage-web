@@ -27,8 +27,7 @@ import (
 // 没做的部分：NEWTIME/Time_Msg（NPC_NPCEnemyWatch 的时间，数据没用到）、
 // sktype（BATTLE_EnemyRandowSetSkill，数据没用到）、_NPC_REPLACEMENT 的 REPLACEMENT（Check_EnemyWarpMe，数据没用到）、
 // 道场弟子 NPC 本身的随机外形（NPC_NPCEnemyInit 的 gymbody：NPC 照 .create 的图号；战斗中第一个敌人用 NPC 的图号与名字，
-// 其余的人形敌人照 ENEMY_createEnemy 随机外形、属性、武器与技能，见 gymRandomize）、
-// 战斗类型 BATTLE_TYPE_BOSS_BATTLE（客户端放 BOSS 音乐用，协议里还没有）。
+// 其余的人形敌人照 ENEMY_createEnemy 随机外形、属性、武器与技能，见 gymRandomize）。
 
 const (
 	seqNpcEnemyStart  = 281             // CHAR_WINDOWTYPE_NPCENEMY_START

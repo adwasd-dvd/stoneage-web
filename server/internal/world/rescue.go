@@ -174,7 +174,7 @@ func (w *World) activateBattleRescues(room *battleRoom) {
 	}
 	join := &proto.BattleJoin{}
 	for _, m := range arrived {
-		w.sendBattleStart(m, room.field, 0)
+		w.sendBattleStart(m, room.field, 0, room.baseMode())
 		m.client.Send(&proto.HelpFlag{On: room.help})
 		for _, slot := range []int{m.fight.slot, m.fight.slot + 5} {
 			if f := room.b.F[slot]; f != nil {

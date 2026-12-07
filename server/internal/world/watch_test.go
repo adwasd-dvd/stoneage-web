@@ -33,7 +33,7 @@ func TestWatchBattle(t *testing.T) {
 	clb.take()
 	w.JoinBattle(ib)
 	bs, ok := find[*proto.BattleStart](clb.take())
-	if !ok || !bs.Watch || bs.MySlot != -1 || len(bs.Fighters) < 2 {
+	if !ok || !bs.Watch || bs.MySlot != -1 || bs.BattleMode != battleModePvE || len(bs.Fighters) < 2 {
 		t.Fatalf("没开求救应改成观战：%+v", bs)
 	}
 	w.Move(ib, 49, 82, 6)

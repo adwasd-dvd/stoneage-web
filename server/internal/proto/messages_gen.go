@@ -1101,15 +1101,16 @@ type Pong struct {
 func (*Pong) MsgType() string { return "Pong" }
 
 type BattleStart struct {
-	Field    int             `json:"field,omitempty"`
-	MySlot   int             `json:"mySlot,omitempty"`
-	TurnTime int             `json:"turnTime,omitempty"`
-	Surprise int             `json:"surprise,omitempty"`
-	Fighters []BattleFighter `json:"fighters,omitempty"`
-	Pvp      bool            `json:"pvp,omitempty"`
-	Event    bool            `json:"event,omitempty"`
-	Watch    bool            `json:"watch,omitempty"`
-	Speed    int             `json:"speed,omitempty"`
+	Field      int             `json:"field,omitempty"`
+	MySlot     int             `json:"mySlot,omitempty"`
+	TurnTime   int             `json:"turnTime,omitempty"`
+	Surprise   int             `json:"surprise,omitempty"`
+	Fighters   []BattleFighter `json:"fighters,omitempty"`
+	Pvp        bool            `json:"pvp,omitempty"`
+	Event      bool            `json:"event,omitempty"`
+	Watch      bool            `json:"watch,omitempty"`
+	Speed      int             `json:"speed,omitempty"`
+	BattleMode int             `json:"battleMode,omitempty"`
 }
 
 func (*BattleStart) MsgType() string { return "BattleStart" }
