@@ -467,14 +467,15 @@ func EnemyExp(e *Enemy, t *EnemyTemp, level int) int {
 // 名字、说明、函数名、参数、条件、种类码，之后是编号、使用场合、目标、USETYPE、价格、ILLEGAL。
 // _PETSKILL2_TXT 开着时 configfile.c 只登记 petskillfile2 这个键，setup.cf 里的 petskillfile1 不认，所以读的是 petskill2.txt。
 type Skill struct {
-	ID      int
-	Name    string
-	Func    string // 如 PETSKILL_ContinuationAttack
-	Option  string // 如 "2"、"毒 turn 3  攻%-30"
-	Comment string // 说明（宠物窗口与宠物技能店显示）
-	Field   int    // PETSKILL_FIELD：0 都能用、1 只在战斗、2 只在地图
-	Target  int    // PETSKILL_TARGET：0 自己、1 别人（含自己）、2 我方全体、3 对方全体、4 全部、5 无、6 别人（不含自己）、7 自己与宠物以外
-	Price   int    // PETSKILL_COST：宠物技能店的价格
+	ID       int
+	Name     string
+	Func     string // 如 PETSKILL_ContinuationAttack
+	Option   string // 如 "2"、"毒 turn 3  攻%-30"
+	Comment  string // 说明（宠物窗口与宠物技能店显示）
+	Field    int    // PETSKILL_FIELD：0 都能用、1 只在战斗、2 只在地图
+	Target   int    // PETSKILL_TARGET：0 自己、1 别人（含自己）、2 我方全体、3 对方全体、4 全部、5 无、6 别人（不含自己）、7 自己与宠物以外
+	Price    int    // PETSKILL_COST：宠物技能店的价格
+	Unlisted bool   // PETSKILL_ILLEGAL：不列入宠物技能店的出售名单
 }
 
 func loadSkills(path string) (map[int]*Skill, error) {
@@ -492,6 +493,8 @@ func loadSkills(path string) (map[int]*Skill, error) {
 		if len(c) >= 11 {
 			s.Field, s.Target, s.Price = num(c[7], 0), num(c[8], 0), num(c[10], 0)
 		}
+		// _CFREE_petskill marks the E-prefixed entries as illegal for shops.
+		s.Unlisted = strings.HasPrefix(l, "E") || len(c) > 11 && num(c[11], 0) == 1
 		if s.ID >= 0 {
 			out[s.ID] = s
 		}

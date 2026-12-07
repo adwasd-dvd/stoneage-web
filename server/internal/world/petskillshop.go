@@ -20,7 +20,7 @@ func (w *World) petSkillShopList(n *entity) []*data.Skill {
 	list, _ := data.ArgField(n.npc.Arg, "pet_skill")
 	var out []*data.Skill
 	for _, id := range strings.Split(list, ",") {
-		if s := w.game.Battle.Skills[data.Atoi(id)]; strings.TrimSpace(id) != "" && s != nil {
+		if s := w.game.Battle.Skills[data.Atoi(id)]; strings.TrimSpace(id) != "" && s != nil && !s.Unlisted {
 			out = append(out, s)
 		}
 	}
@@ -61,12 +61,12 @@ func (w *World) petSkillShopWindow(p, n *entity) {
 // petSkillShopReply 是 NPC_PetSkillShopWindowTalked：换掉宠物的第 slot 格技能，收技能价格 × skill_rate。
 // 离 NPC 超过 2 格、战斗中、钱不够都不处理；买完重新显示窗口。
 func (w *World) petSkillShopReply(p, n *entity, text string) {
-	if max(abs(p.x-n.x), abs(p.y-n.y)) > 2 || p.fight != nil {
+	if chebyshev(p, n) > 2 || p.fight != nil {
 		return
 	}
 	f := strings.Split(text, "|")
-	for len(f) < 4 {
-		f = append(f, "")
+	if len(f) < 3 {
+		return
 	}
 	skill, petNo, slot := data.Atoi(f[0]), data.Atoi(f[1]), data.Atoi(f[2])-1
 	list := w.petSkillShopList(n)
@@ -76,7 +76,7 @@ func (w *World) petSkillShopReply(p, n *entity, text string) {
 	}
 	s := list[skill-1]
 	cost := int(float64(s.Price) * petSkillRate(n))
-	if p.char.Gold < cost {
+	if cost < 0 || p.char.Gold < cost {
 		return
 	}
 	pet.Skills[slot] = s.ID // CHAR_setPetSkill
