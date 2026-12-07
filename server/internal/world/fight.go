@@ -581,7 +581,7 @@ func (w *World) BattleCommand(charID int, kind string, target, item int) {
 		case battle.Magic:
 			// lssproto_B 的 "J|装备位|目标"：装备着的道具上的咒术（MAGIC_GetArrayNo），目标要合咒术的种类（MAGIC_isTargetValid）
 			m, mp := w.equipMagic(e, item)
-			if m == nil || m.Field == 2 || !magicTargetValid(m, target) {
+			if m == nil || m.Field == 2 || !magicTargetValid(m, target, e.fight.slot) {
 				c = battle.Command{Kind: battle.None}
 				break
 			}

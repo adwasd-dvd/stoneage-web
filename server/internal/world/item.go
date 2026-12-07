@@ -357,6 +357,9 @@ func invItem(slot int, it *Item, def *data.ItemDef) proto.InvItem {
 		Level: def.Level, Pile: it.count(), Type: def.Type, Field: def.Field, Target: def.Target,
 		Usable: def.UseFunc != "" && (def.Type == data.ItemOther || def.Type == data.ItemDish), Equip: data.EquipSlot(def.Type),
 		Params: itemParams(def, it, 100), Damage: itemDamage(def, it), Merged: it.Merged, Alch: "杂", Jigsaw: jigsawArg(it, def)}
+	if def.UseFunc == "ITEM_useRecovery" && def.Field != 2 {
+		x.BattleRecovery, x.BattleRecoveryAmount = battle.ItemRecovery(def.Argument)
+	}
 	if it.Name != "" {
 		x.Name = it.Name
 	}

@@ -65,6 +65,18 @@ func itemMagic(c Command, fn, opt string) Command {
 	return Command{Kind: Magic, Magic: m, Target: c.Target, FromItem: true}
 }
 
+// ItemRecovery describes the effect usable in battle, without rolling its amount.
+func ItemRecovery(arg string) (kind string, amount int) {
+	switch {
+	case strings.Contains(arg, "体"):
+		return "hp", itemArgNum(arg, "体", 0, 0)
+	case strings.Contains(arg, "气"):
+		return "mp", itemArgNum(arg, "气", 0, 0)
+	default:
+		return "", 0
+	}
+}
+
 func (b *Battle) useItem(f *Fighter, c Command, ev *[]Event) {
 	none := func() {
 		*ev = append(*ev, Event{Actor: f.Slot, Kind: UseItem, Target: -1, Guardian: -1, Skill: c.ItemName, HP: f.HP, Status: f.Status()})
@@ -72,13 +84,8 @@ func (b *Battle) useItem(f *Fighter, c Command, ev *[]Event) {
 	arg := c.ItemArg
 	switch c.ItemFunc {
 	case "ITEM_useRecovery":
-		kind, p := "", 0
-		switch {
-		case strings.Contains(arg, "体"):
-			kind, p = "hp", itemArgNum(arg, "体", 0, 0)
-		case strings.Contains(arg, "气"):
-			kind, p = "mp", itemArgNum(arg, "气", 0, 0)
-		default:
+		kind, p := ItemRecovery(arg)
+		if kind == "" {
 			none() // 忠 / 魅 / 全 在战斗中没有作用，也不会用掉
 			return
 		}
