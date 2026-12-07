@@ -1548,6 +1548,66 @@
     ]
   },
   {
+    "ID": "hero-island-rescue",
+    "Title": "英雄岛前传 · 寻找失踪的孙女",
+    "Source": "poru/boy02、wpm_5509_35_35、boss.arg、boy04；ASSA 红暴任务",
+    "Event": 63,
+    "Solo": true,
+    "RunMinutes": 120,
+    "EscapeWild": true,
+    "Reward": {
+      "Minutes": 25,
+      "Pets": ["龙王奖励宠物"],
+      "Unlock": "可向玛丽娜丝接下四颗圣石的委托"
+    },
+    "Stage": [
+      {
+        "Phase": "accept",
+        "Title": "向走失孙女的老爷爷接下委托",
+        "DialogueEvent": 63,
+        "Target": {"Floor": 5500, "At": [12, 18], "Action": "exchange", "NPC": "poru/boy02"}
+      },
+      {
+        "Phase": "submit",
+        "Title": "登上波拉山并向龙王交还委托",
+        "DialogueEvent": 63,
+        "FreePets": 1,
+        "Target": {"Floor": 5511, "At": [17, 12], "Action": "exchange", "NPC": "poru/boy04"}
+      }
+    ],
+    "Travel": [
+      {
+        "Floor": 500, "At": [355, 341], "To": 5500, "Action": "walk",
+        "Checkpoints": [[276, 351], [307, 352], [335, 341]]
+      },
+      {"Floor": 5500, "At": [0, 19], "To": 500, "Action": "walk"},
+      {
+        "Floor": 500, "At": [599, 469], "To": 5501, "Action": "walk",
+        "Checkpoints": [[335, 341], [307, 352], [295, 367], [337, 398], [384, 416], [431, 453], [467, 502], [516, 503], [543, 488], [577, 468]]
+      },
+      {"Floor": 5501, "At": [0, 56], "To": 500, "Action": "walk"},
+      {"Floor": 5501, "At": [56, 5], "To": 5502, "Action": "walk"},
+      {"Floor": 5502, "At": [30, 53], "To": 5501, "Action": "walk"},
+      {"Floor": 5502, "At": [54, 42], "To": 5503, "Action": "walk"},
+      {"Floor": 5503, "At": [16, 84], "To": 5502, "Action": "walk"},
+      {"Floor": 5503, "At": [27, 15], "To": 5504, "Action": "walk"},
+      {"Floor": 5504, "At": [14, 191], "To": 5503, "Action": "walk"},
+      {"Floor": 5504, "At": [11, 6], "To": 5505, "Action": "walk"},
+      {"Floor": 5505, "At": [44, 89], "To": 5504, "Action": "walk"},
+      {"Floor": 5505, "At": [16, 19], "To": 5506, "Action": "walk"},
+      {"Floor": 5506, "At": [13, 54], "To": 5505, "Action": "walk"},
+      {"Floor": 5506, "At": [6, 4], "To": 5507, "Action": "walk"},
+      {"Floor": 5507, "At": [18, 60], "To": 5506, "Action": "walk"},
+      {"Floor": 5507, "At": [17, 9], "To": 5508, "Action": "walk"},
+      {"Floor": 5508, "At": [51, 52], "To": 5507, "Action": "walk"},
+      {"Floor": 5508, "At": [54, 4], "To": 5509, "Action": "walk"},
+      {"Floor": 5509, "At": [22, 39], "To": 5508, "Action": "walk"},
+      {"Floor": 5509, "At": [37, 35], "To": 5510, "Action": "gate"},
+      {"Floor": 5510, "At": [53, 17], "To": 5511, "Action": "battle", "NPC": "poru/boss.arg"},
+      {"Floor": 5511, "At": [26, 18], "To": 500, "Action": "walk"}
+    ]
+  },
+  {
     "ID": "hero-shell",
     "Title": "不可思议的贝壳",
     "Source": "original/npc/sainasu/event/event02.create；原版 NPC SP 分支",

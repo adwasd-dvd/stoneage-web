@@ -43,6 +43,12 @@ var residentHeroShellScript = activities.Script{
 	Code:    [][]string{{"activity", "hero-shell"}},
 }
 
+var residentHeroIslandRescueScript = activities.Script{
+	ID: "native-hero-island-rescue", Title: "英雄岛前传 · 寻找失踪的孙女", Category: "任务",
+	Purpose: "走波拉山原生路线，击败龙王守卫并交付委托",
+	Code:    [][]string{{"activity", "hero-island-rescue"}},
+}
+
 var residentHeroIslandEntryScript = activities.Script{
 	ID: "native-hero-island-entry", Title: "英雄岛入岛", Category: "任务",
 	Purpose: "携带不可思议的贝壳，按原生条件从萨村免费进入英雄岛",
