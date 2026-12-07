@@ -53,7 +53,8 @@ func residentCargoSlot(e *entity, stop *residentFreightStop) int {
 }
 
 func residentHasFreight(e *entity) bool {
-	return residentCargoSlot(e, &fishingFreight) >= 0 || residentCargoSlot(e, &samugirFreight) >= 0
+	return residentCargoSlot(e, &fishingFreight) >= 0 || residentCargoSlot(e, &samugirFreight) >= 0 ||
+		residentCargoSlot(e, &jiajiaShuttleHome) >= 0 || residentCargoSlot(e, &jiajiaShuttleAway) >= 0
 }
 
 func (w *World) residentFreightHasCapacity(candidate *entity) bool {
@@ -61,7 +62,7 @@ func (w *World) residentFreightHasCapacity(candidate *entity) bool {
 	for _, p := range w.aiActors.profiles {
 		if e := p.entity; e != nil && e != candidate && p.resident != nil &&
 			(residentHasFreight(e) || p.resident.freightAccount.ShuttleLegs > 0 ||
-				p.resident.script != nil && p.resident.script.entryID == residentFreightScript.ID) {
+				p.resident.script != nil && residentFreightProgram(p.resident.script.entryID)) {
 			carriers++
 		}
 	}
@@ -69,6 +70,9 @@ func (w *World) residentFreightHasCapacity(candidate *entity) bool {
 }
 
 func (w *World) residentDeliveryStep(e *entity) bool {
+	if e.aiActor.resident.freightAccount.LongRoute && w.stepResidentJiajiaFreight(e) {
+		return true
+	}
 	for _, stop := range []*residentFreightStop{&fishingFreight, &samugirFreight} {
 		if slot := residentCargoSlot(e, stop); slot >= 0 {
 			return w.residentFreight(e, stop, slot)
@@ -169,6 +173,10 @@ func (w *World) residentFreight(e *entity, target *residentFreightStop, slot int
 	if target == source {
 		source = &fishingFreight
 	}
+	return w.residentFreightBetween(e, source, target, slot, true)
+}
+
+func (w *World) residentFreightBetween(e *entity, source, target *residentFreightStop, slot int, overland bool) bool {
 	canLoad := false
 	if slot < 0 && e.char.Gold > w.residentCashReserve(e) && !residentFullBag(e) {
 		if clerk := w.freightClerk(source); clerk != nil {
@@ -178,6 +186,9 @@ func (w *World) residentFreight(e *entity, target *residentFreightStop, slot int
 	}
 	if slot < 0 {
 		if e.floor == source.circuit.villageFloor {
+			if !canLoad && !overland {
+				return false
+			}
 			goal := source.circuit.leaveVillage[0]
 			if canLoad {
 				goal = source.in
@@ -198,11 +209,17 @@ func (w *World) residentFreight(e *entity, target *residentFreightStop, slot int
 		if w.useResidentFreightFeather(e, source, target) {
 			return true
 		}
+		if !overland {
+			return false
+		}
 		w.walkAIResident(e, source.circuit.leaveVillage[0])
 		return true
 	}
 	switch e.floor {
 	case fishingOutskirts:
+		if !overland {
+			return false
+		}
 		if slot < 0 && canLoad {
 			source := samugirCircuit.returnVillage[0]
 			if target == &samugirFreight {
@@ -340,7 +357,10 @@ func (w *World) residentFreightTrade(e *entity, stop, destination *residentFreig
 				if account.ShuttleLegs > 0 {
 					account.ShuttleLegs--
 				}
-				if stop.circuit.villageFloor != r.circuit.villageFloor {
+				if account.LongRoute && account.ShuttleLegs == 0 && stop == &jiajiaShuttleHome {
+					account.LongRoute, account.LongRouteUnits = false, 0
+					r.nextFreight = now.Add(10 * time.Minute)
+				} else if !account.LongRoute && stop.circuit.villageFloor != r.circuit.villageFloor {
 					account.ReturnClerk = stop.floor
 				} else if account.ShuttleLegs == 0 {
 					r.nextFreight = now.Add(10 * time.Minute)
@@ -363,7 +383,8 @@ func (w *World) residentFreightTrade(e *entity, stop, destination *residentFreig
 		account := &e.aiActor.resident.freightAccount
 		*account = residentFreightAccount{
 			Cargo: good.def.ID, Units: count, Deposit: before - e.char.Gold, Started: w.now().UnixNano(),
-			ShuttleLegs: account.ShuttleLegs, StartFlight: account.StartFlight,
+			ShuttleLegs: account.ShuttleLegs, StartFlight: account.StartFlight, LongRoute: account.LongRoute,
+			LongRouteUnits: account.LongRouteUnits,
 		}
 		text := fmt.Sprintf("往%s运送%d件行李，实付保证金%d石币，保留诊费周转金%d", w.game.Floors[destination.circuit.villageFloor].Name, count, before-e.char.Gold, w.residentCashReserve(e))
 		w.recordAIProfile(e.aiActor, "揽货", text)
@@ -385,7 +406,11 @@ func (w *World) residentFreightOffer(e *entity, clerk *entity, destination *resi
 	if stake := e.aiActor.resident.credit.FreightStake; stake > 0 {
 		budget = min(stake, max(0, e.char.Gold-w.residentCashReserve(e)))
 	}
-	return i, min(w.freeBagSlots(e), budget/good.price, room/margin)
+	slots := w.freeBagSlots(e)
+	if account := e.aiActor.resident.freightAccount; account.LongRoute && account.LongRouteUnits > 0 {
+		slots = min(slots, account.LongRouteUnits)
+	}
+	return i, min(slots, budget/good.price, room/margin)
 }
 
 func (w *World) residentFreightQuote(clerk *entity, destination *residentFreightStop) (int, shopGood, int) {
@@ -498,7 +523,11 @@ func (w *World) useResidentFreightFeather(e *entity, source, target *residentFre
 	}
 	_, _, margin := w.residentFreightQuote(w.freightClerk(source), target)
 	def := w.itemDef(e.inv[slot])
-	if def == nil || !startFlight && !residentFreightFlightPays(w.countItem(e, target.cargo)*margin, cost, residentFreightRoadSeconds(e.aiActor.resident)) {
+	road := residentFreightRoadSeconds(e.aiActor.resident)
+	if account.LongRoute {
+		road = 0
+	}
+	if def == nil || !startFlight && !residentFreightFlightPays(w.countItem(e, target.cargo)*margin, cost, road) {
 		return false
 	}
 	previous := *account

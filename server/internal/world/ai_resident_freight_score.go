@@ -17,9 +17,11 @@ type residentFreightAccount struct {
 	Travel  int   `json:"travel,omitempty"`
 	Started int64 `json:"started,omitempty"`
 	// The destination clerk can offer a paid return load after outbound delivery.
-	ReturnClerk int  `json:"returnClerk,omitempty"`
-	ShuttleLegs int  `json:"shuttleLegs,omitempty"`
-	StartFlight bool `json:"startFlight,omitempty"`
+	ReturnClerk    int  `json:"returnClerk,omitempty"`
+	ShuttleLegs    int  `json:"shuttleLegs,omitempty"`
+	StartFlight    bool `json:"startFlight,omitempty"`
+	LongRoute      bool `json:"jiajiaRoute,omitempty"`
+	LongRouteUnits int  `json:"jiajiaUnits,omitempty"`
 }
 
 func (w *World) recordResidentCargoSale(e *entity, item, revenue int) {
@@ -54,11 +56,16 @@ func (w *World) settleResidentFreightAccount(e *entity) {
 		return
 	}
 	r.freightAccount = residentFreightAccount{
-		ReturnClerk: account.ReturnClerk, ShuttleLegs: account.ShuttleLegs, StartFlight: account.StartFlight,
+		ReturnClerk: account.ReturnClerk, ShuttleLegs: account.ShuttleLegs, StartFlight: account.StartFlight, LongRoute: account.LongRoute,
+		LongRouteUnits: account.LongRouteUnits,
 	}
 	net := account.Revenue - account.Deposit - account.Travel
-	if run := r.script; run != nil && run.entryID == residentFreightScript.ID {
-		run.freightResult = &net
+	if run := r.script; run != nil && residentFreightProgram(run.entryID) {
+		result := net
+		if run.entryID == residentJiajiaFreightScript.ID && run.freightResult != nil {
+			result += *run.freightResult
+		}
+		run.freightResult = &result
 	}
 	points := residentFreightPoints(net, w.residentCashReserve(e))
 	now := w.now()
@@ -106,6 +113,10 @@ func (w *World) residentFreightOpportunity(e *entity, state residentDecisionStat
 			units = fmt.Sprintf("连飞 %d 趟，每趟 %d 件", plan.legs, plan.units)
 		}
 	}
+	return w.residentFreightQuoteValue(e, state, profit, seconds, units, backhaul)
+}
+
+func (w *World) residentFreightQuoteValue(e *entity, state residentDecisionState, profit, seconds int, units string, backhaul bool) (float64, string) {
 	minutes := float64(seconds) / 60
 	goldPerMinute := float64(profit) / minutes
 	used, total := 0, 0
@@ -141,5 +152,5 @@ func residentFreightRoadSeconds(r *aiResident) int {
 }
 
 func residentFreightFlightPays(margin, fee, roadSeconds int) bool {
-	return margin > fee && (margin-fee)*roadSeconds > margin*residentFreightFlightSeconds
+	return margin > fee && (roadSeconds == 0 || (margin-fee)*roadSeconds > margin*residentFreightFlightSeconds)
 }

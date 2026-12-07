@@ -13,13 +13,17 @@ type residentFreightShuttle struct {
 }
 
 func planResidentFreightShuttle(budget, slots, headroom, foreignFeather, roadSeconds int, outbound, inbound residentFreightShuttleLeg) residentFreightShuttle {
-	if slots <= 2 || foreignFeather <= 0 || roadSeconds <= residentFreightFlightSeconds ||
+	if slots <= 2 || foreignFeather <= 0 || (roadSeconds != 0 && roadSeconds <= residentFreightFlightSeconds) ||
 		outbound.deposit <= 0 || inbound.deposit <= 0 || outbound.margin <= 0 || inbound.margin <= 0 ||
 		outbound.localFeather <= 0 || inbound.localFeather <= 0 {
 		return residentFreightShuttle{}
 	}
 	units := slots - 2
-	initialCash := foreignFeather + outbound.localFeather + inbound.localFeather + units*outbound.deposit
+	feathers := foreignFeather + outbound.localFeather + inbound.localFeather
+	if roadSeconds == 0 {
+		units = min(units, max(0, budget-feathers)/outbound.deposit)
+	}
+	initialCash := feathers + units*outbound.deposit
 	if budget < initialCash {
 		return residentFreightShuttle{}
 	}
@@ -34,13 +38,28 @@ func planResidentFreightShuttle(budget, slots, headroom, foreignFeather, roadSec
 	hybridNet := (slots-1)*(outbound.margin+inbound.margin) - outbound.localFeather
 	firstPairNet := outGross + inGross - foreignFeather - outbound.localFeather
 	pairNet := outGross + inGross - inbound.localFeather - outbound.localFeather
+	if roadSeconds == 0 {
+		if firstPairNet <= 0 {
+			return residentFreightShuttle{}
+		}
+		legs, net := 2, firstPairNet
+		// A new crew also ties up cash in the two feathers it keeps. Plan
+		// enough trips to recover that float before declaring income.
+		if foreignFeather > inbound.localFeather && net <= outbound.localFeather+inbound.localFeather {
+			legs, net = 4, net+pairNet
+		}
+		if net <= headroom {
+			return residentFreightShuttle{legs: legs, units: units, net: net}
+		}
+		return residentFreightShuttle{}
+	}
 	// Start only when the resident can plan a complete, faster work session
 	// that ends back home. A shorter interruption still uses normal costing.
 	for legs, net := 2, firstPairNet; legs <= 16; legs, net = legs+2, net+pairNet {
 		seconds := legs * residentFreightFlightSeconds
-		if net > 0 && net*2*roadSeconds > walkNet*seconds &&
-			net*(roadSeconds+residentFreightFlightSeconds) > hybridNet*seconds &&
-			net <= headroom {
+		preferFlight := net*2*roadSeconds > walkNet*seconds &&
+			net*(roadSeconds+residentFreightFlightSeconds) > hybridNet*seconds
+		if net > 0 && preferFlight && net <= headroom {
 			return residentFreightShuttle{legs: legs, units: units, net: net}
 		}
 	}
@@ -98,9 +117,13 @@ func (w *World) residentFreightShuttlePlan(e *entity, home, away *residentFreigh
 	}
 	_, outgoing, outMargin := w.residentFreightQuote(w.freightClerk(home), away)
 	_, incoming, inMargin := w.residentFreightQuote(w.freightClerk(away), home)
+	road := residentFreightRoadSeconds(r)
+	if home == &jiajiaShuttleHome && away == &jiajiaShuttleAway {
+		road = 0 // This route crosses islands and uses both villages' feather stores.
+	}
 	plan := planResidentFreightShuttle(
 		budget, slots, maxGold(e.char.Trans)-1-e.char.Gold,
-		firstCost, residentFreightRoadSeconds(r),
+		firstCost, road,
 		residentFreightShuttleLeg{outgoing.price, outMargin, homeCost},
 		residentFreightShuttleLeg{incoming.price, inMargin, awayFeather.price},
 	)
@@ -141,6 +164,10 @@ func (w *World) startResidentFreightShuttle(e *entity, home, away *residentFreig
 	account := &e.aiActor.resident.freightAccount
 	account.ShuttleLegs = plan.legs
 	account.StartFlight = foreign.def != nil
+	if home == &jiajiaShuttleHome && away == &jiajiaShuttleAway {
+		account.LongRoute = true
+		account.LongRouteUnits = plan.units
+	}
 	w.recordAIProfile(e.aiActor, "货运计划", fmt.Sprintf("预备两村羽毛，计划 %d 趟、每趟 %d 件，预计净收益 %+d 石币", plan.legs, plan.units, plan.net))
 	w.itemsChanged(e)
 	return true
@@ -154,7 +181,9 @@ func (w *World) restockResidentShuttleFeather(e *entity, stop *residentFreightSt
 	shop := w.residentFreightFeatherShop(stop.circuit.villageFloor)
 	good, ok := w.residentFreightFeatherGood(stop.circuit.villageFloor, residentFreightFeatherID(stop, false))
 	if shop == nil || !ok || w.freeBagSlots(e) == 0 || w.residentDiscretionaryGold(e) < good.price {
-		r.freightAccount.ShuttleLegs = 1
+		if !r.freightAccount.LongRoute {
+			r.freightAccount.ShuttleLegs = 1
+		}
 		return false
 	}
 	e.aiActor.goal = "补当地羽毛后交货"
@@ -163,7 +192,9 @@ func (w *World) restockResidentShuttleFeather(e *entity, stop *residentFreightSt
 		return true
 	}
 	if !reachable || !w.shopBuyUnits(e, shop, good, 1, good.price, true) {
-		r.freightAccount.ShuttleLegs = 1
+		if !r.freightAccount.LongRoute {
+			r.freightAccount.ShuttleLegs = 1
+		}
 		return false
 	}
 	w.recordResidentTravel(e, fmt.Sprintf("补货运回程羽毛，实付 %d 石币", good.price))

@@ -10,7 +10,7 @@ import (
 const residentFreightPickupWindow = 4 * time.Minute
 
 var residentFreightScript = activities.Script{
-	ID: "native-village-freight", Title: "村际长毛象货运",
+	ID: "native-village-freight", Title: "渔村—萨村双向货运",
 	Purpose:  "留足补给金，向长毛象快递缴保证金揽货，沿原生路线交货，按实际收款结算。",
 	Category: "生计", RunMinutes: 20, Code: [][]string{{"settle_freight"}},
 }

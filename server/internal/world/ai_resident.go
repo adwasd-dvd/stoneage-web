@@ -255,7 +255,7 @@ func (w *World) stepAIResident(e *entity) {
 	if w.aiActors.residentRescue && (w.stepResidentRepayment(e) || w.repayResidentFreightCredit(e)) {
 		return
 	}
-	if r.script != nil && r.script.entryID == residentFreightScript.ID {
+	if r.script != nil && residentFreightProgram(r.script.entryID) {
 		w.stepResidentScript(e)
 		return
 	}
@@ -586,7 +586,14 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			return w.travelAIResident(e)
 		}
 	case "freight":
-		if bid.Script == residentFreightScript.ID && w.residentFreightScriptReady(e) {
+		if bid.Script == residentJiajiaFreightScript.ID {
+			if plan, _ := w.residentJiajiaFreightReady(e); plan.legs > 0 {
+				w.startResidentScript(e, &residentJiajiaFreightScript)
+				w.stepResidentScript(e)
+				return true
+			}
+		}
+		if residentFreightProgram(bid.Script) && w.residentFreightScriptReady(e) {
 			w.startResidentScript(e, &residentFreightScript)
 			w.stepResidentScript(e)
 			return true

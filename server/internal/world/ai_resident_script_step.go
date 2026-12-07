@@ -32,6 +32,8 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 		return w.stepResidentForageScript(e, run, op)
 	case "settle_freight":
 		return w.stepResidentFreightScript(e, run)
+	case "settle_jiajia_freight":
+		return w.stepResidentJiajiaFreightScript(e, run)
 	case "hunt_baby":
 		return w.stepResidentCaptureScript(e, run)
 	case "rebirth":

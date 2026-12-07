@@ -287,8 +287,15 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	if value, reason := w.residentMarketValue(e, state); value > 0 {
 		choices = append(choices, residentChoice{"market", reason, value})
 	}
+	freightScriptID := ""
 	if w.aiActors.residentRescue {
-		if value, reason := w.residentFreightOpportunity(e, state); value > 0 {
+		value, reason := w.residentFreightOpportunity(e, state)
+		if farValue, farReason := w.residentJiajiaFreightOpportunity(e, state); farValue > value {
+			value, reason, freightScriptID = farValue, farReason, residentJiajiaFreightScript.ID
+		} else if value > 0 && w.residentFreightScriptReady(e) {
+			freightScriptID = residentFreightScript.ID
+		}
+		if value > 0 {
 			choices = append(choices, residentChoice{"freight", reason, value})
 		}
 	}
@@ -403,8 +410,8 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		if choice.goal == "forage" && w.residentForageScriptReady(e) {
 			bid.Script = residentForageScript.ID
 		}
-		if choice.goal == "freight" && w.residentFreightScriptReady(e) {
-			bid.Script = residentFreightScript.ID
+		if choice.goal == "freight" {
+			bid.Script = freightScriptID
 		}
 		if choice.goal == "pet" && hunt != "" && captureScriptReady {
 			bid.Script = residentCaptureScript.ID

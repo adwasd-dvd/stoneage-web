@@ -161,7 +161,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 		return 0, err
 	}
 	imported := len(programs)
-	programs = append(programs, &residentRebirthScript, &residentForageScript, &residentFreightScript, &residentCaptureScript)
+	programs = append(programs, &residentRebirthScript, &residentForageScript, &residentFreightScript, &residentJiajiaFreightScript, &residentCaptureScript)
 	w.aiActors.scripts = make(map[string]*activities.Script, len(programs))
 	w.aiActors.activityScripts = make(map[string]*activities.Script)
 	w.aiActors.scriptStarts = make(map[int][]residentScriptEntry)
@@ -246,7 +246,7 @@ func (w *World) stepResidentScript(e *entity) bool {
 		if run.entryID == residentForageScript.ID {
 			useful = outcome.Gold > 0
 		}
-		if run.entryID == residentFreightScript.ID {
+		if residentFreightProgram(run.entryID) {
 			useful = run.freightResult != nil && *run.freightResult > 0
 		}
 		if run.entryID == residentCaptureScript.ID {
@@ -310,6 +310,11 @@ func (w *World) startResidentScript(e *entity, p *activities.Script) {
 	duration := time.Duration(min(minutes, 20)) * time.Minute
 	if p == &residentFreightScript && r.freightRoadSeconds > 0 {
 		duration = max(duration, min(40*time.Minute, time.Duration(r.freightRoadSeconds)*time.Second+5*time.Minute))
+	}
+	if p == &residentJiajiaFreightScript {
+		if plan, travel := w.residentJiajiaFreightReady(e); plan.legs > 0 {
+			duration = max(duration, time.Duration(travel+plan.legs*residentFreightFlightSeconds+5*60)*time.Second)
+		}
 	}
 	r.script = &residentScriptRun{residentScriptFrame: residentScriptFrame{script: p}, vars: make(map[string]string),
 		entryID: p.ID, entryFloor: e.floor, observedFloor: e.floor, waitPC: -1,
@@ -389,6 +394,11 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 	if program == &residentFreightScript && !w.residentFreightScriptReady(e) {
 		return "居民须在揽货点附近，有可盈利的报价、保证金和空背包格，并留足补给金。"
 	}
+	if program == &residentJiajiaFreightScript {
+		if plan, _ := w.residentJiajiaFreightReady(e); plan.legs == 0 {
+			return "居民须能到渔村并留足补给金、两村羽毛和包裹保证金。首次满包至少需净可支配 12145 石币。"
+		}
+	}
 	if program == &residentCaptureScript {
 		if w.startResidentCaptureScript(e) {
 			return "已安排附近的原生捕宠：" + e.aiActor.resident.script.catchNames
@@ -435,7 +445,7 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 		if run.entryID == residentForageScript.ID {
 			useful = outcome.Gold > 0
 		}
-		if run.entryID == residentFreightScript.ID {
+		if residentFreightProgram(run.entryID) {
 			useful = run.freightResult != nil && *run.freightResult > 0
 		}
 		if run.entryID == residentCaptureScript.ID {
