@@ -228,6 +228,24 @@ func (b *Battle) applyProfessionMagicDamage(f, t *Fighter, damage int, e *Event)
 	e.Damage, e.HP, e.Status, e.RideHP, e.ActorHP = damage, t.HP, t.Status(), t.rideHP(), f.HP
 }
 
+func (b *Battle) useProfessionDocile(f *Fighter, c Command, ev *[]Event) {
+	target := c.Target
+	if target >= Slots {
+		target = 0 // PROFESSION_docile normalizes non-single targets.
+	}
+	skill := c.ProfessionSkill
+	for _, slot := range b.magicTargets(target, false) {
+		t := b.F[slot]
+		if t.Player {
+			b.addCaptureBonus(t, 10+c.ProfessionRank*2)
+		}
+		*ev = append(*ev, Event{Actor: f.Slot, Kind: Magic, Result: MagicHit, Target: slot,
+			Guardian: -1, Skill: skill.Name, Effect: skill.AttackSprite,
+			Att: fmt.Sprintf("0|0|0|0|0|%d", skill.ReadySprite), HP: t.HP, Status: t.Status(),
+			RideHP: t.rideHP(), ActorMP: f.MP})
+	}
+}
+
 func (b *Battle) useProfessionCallNature(f *Fighter, c Command, ev *[]Event) {
 	if c.Target != 20+f.Side() {
 		return

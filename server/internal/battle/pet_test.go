@@ -122,3 +122,58 @@ func TestCaptureRate(t *testing.T) {
 		t.Error("不能捕获的敌人机率为 0")
 	}
 }
+
+func TestProfessionDocileStacksAndCanOffsetNegativeCaptureRate(t *testing.T) {
+	b := New(rnd(3))
+	caster, catcher, enemy := player(0), player(1), foe(10)
+	for _, f := range []*Fighter{caster, catcher, enemy} {
+		b.Add(f)
+	}
+	catcher.Level, catcher.CharID, catcher.Charm, catcher.Luck, catcher.FixQuick = 20, 1, 50, 0, 0
+	enemy.Level, enemy.HP, enemy.MaxHP, enemy.FixQuick = 20, 25, 25, 0
+	enemy.Seed = &PetSeed{Capture: true, Get: 10}
+	initial := CaptureRate(catcher, enemy)
+	if initial != -5 {
+		t.Fatalf("fixture should require a capture bonus, got %.2f", initial)
+	}
+
+	skill := &data.ProfessionSkill{ID: 56, Name: "驯服宠物", Use: 1, MP: 10, ReadySprite: 29221, AttackSprite: 101625}
+	use, active := ProfessionUse(*skill, 10000)
+	if !active || use.MP != 10 || use.TargetMode != data.MagicTargetOther || use.Rank != 10 {
+		t.Fatalf("incorrect native activation: %+v", use)
+	}
+	var ev []Event
+	b.useProfessionSkill(caster, Command{Kind: Profession, Target: catcher.Slot, ProfessionRank: use.Rank, ProfessionSkill: skill}, &ev)
+	if catcher.CaptureUp < 27 || catcher.CaptureUp > 33 || caster.CaptureUp != 0 ||
+		CaptureRate(catcher, enemy) != initial+float64(catcher.CaptureUp) || len(ev) != 1 ||
+		ev[0].Target != catcher.Slot || ev[0].Effect != 101625 {
+		t.Fatalf("wrong capture bonus %d, rate %.2f or effect %+v", catcher.CaptureUp, CaptureRate(catcher, enemy), ev)
+	}
+	earlier := catcher.CaptureUp
+	b.useItem(catcher, Command{Kind: UseItem, ItemFunc: "ITEM_useCaptureUp", ItemArg: "50", Target: catcher.Slot}, &ev)
+	if added := catcher.CaptureUp - earlier; added < 45 || added > 55 {
+		t.Fatalf("capture fruit did not stack with the profession: %d", added)
+	}
+	b.useProfessionSkill(caster, Command{Kind: Profession, Target: enemy.Slot, ProfessionRank: use.Rank, ProfessionSkill: skill}, &ev)
+	if enemy.CaptureUp != 0 {
+		t.Fatal("the skill must not grant capture ability to enemies")
+	}
+
+	enemy.Level = catcher.Level + 6
+	if CaptureRate(catcher, enemy) != 0 {
+		t.Fatal("capture bonus incorrectly bypassed the level requirement")
+	}
+	b.capture(catcher, enemy.Slot, &ev)
+	if ev[len(ev)-1].OK || catcher.CaptureUp != 0 {
+		t.Fatal("ineligible attempt succeeded or retained its bonus")
+	}
+
+	enemy.Level, catcher.CaptureUp = catcher.Level, 200
+	if CaptureRate(catcher, enemy) != 99 {
+		t.Fatal("valid capture should be capped even with stacked bonuses")
+	}
+	enemy.Seed.Capture = false
+	if CaptureRate(catcher, enemy) != 0 {
+		t.Fatal("non-capturable enemy received a chance from the bonus")
+	}
+}
