@@ -118,6 +118,9 @@ type entity struct {
 	addExp      addExp             // 智慧之果（itemuse.go）
 	metamo      *metamoState       // 变身中（itemuse.go）
 	level       int                // 地上的宠物的等级（滑鼠停着时显示）
+
+	toxicated       bool // GMSV connection state, cleared on relogin
+	toxicationTicks int
 }
 
 // hidden：按时间出现的人不在的时候（图号 9999）看不到。

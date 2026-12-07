@@ -120,6 +120,12 @@ func (w *World) magicUseField(e *entity, slot, target int) {
 		return
 	}
 	c.MP -= mp
+	if e.toxicated {
+		w.sysMsg(e, battle.ToxicationRecoveryMessage, colorYellow)
+		w.sendStatus(e)
+		w.saveProgress(e)
+		return
+	}
 	if maxHP, _ := w.maxHPMP(e); c.HP < 0 {
 		c.HP = maxHP // -1 是满血
 	}

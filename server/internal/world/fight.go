@@ -389,7 +389,7 @@ func (w *World) playerFighter(e *entity, slot int) *battle.Fighter {
 		Base: [4]float64{float64(c.Vital * 100), float64(c.Str * 100), float64(rawToughness(&c)), float64(c.Dex * 100)},
 		Attr: s.Attr, Luck: s.Luck, HitBonus: s.HitBonus, Parry: s.Parry, EquippedMagic: s.EquippedMagic,
 		PhysicalEquipment: s.PhysicalEquipment, Suit: s.Suit,
-		Player: true, CharID: int(c.ID), Weapon: -1, DuelPoints: c.DP, PickAllPets: w.pickAllPets(e)}
+		Player: true, Toxicated: e.toxicated, CharID: int(c.ID), Weapon: -1, DuelPoints: c.DP, PickAllPets: w.pickAllPets(e)}
 	copy(f.Resist[battle.StPoison:battle.StConfusion+1], s.Resist[:])
 	if wp := w.weapon(e); wp != nil {
 		f.Weapon, f.AttackMin, f.AttackMax = wp.Type, wp.AttackMin, wp.AttackMax

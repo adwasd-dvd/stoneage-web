@@ -173,6 +173,9 @@ func (b *Battle) itemRecovery(f *Fighter, c Command, kind string, p int, ev *[]E
 		up := int(b.rand(float64(p)*0.9, float64(p)*1.1))
 		e := b.itemEvent(f, t, c, MagicHeal, effect)
 		if kind == "hp" {
+			if b.toxicationBlocksHealing(t) {
+				continue
+			}
 			if p == -1 {
 				up = t.MaxHP
 			}
@@ -223,6 +226,9 @@ func (b *Battle) imprecate(f *Fighter, c Command, ev *[]Event) {
 		if (kind != 1 && !t.Player) || t.imprecate[kind][1] > 0 {
 			continue
 		}
+		if kind == 1 && b.toxicationBlocksHealing(t) {
+			continue
+		}
 		t.imprecate[kind] = [2]int{power, n}
 		if t.Pet && !t.recovered {
 			t.recovered = true
@@ -249,6 +255,9 @@ func (b *Battle) tickImprecate(f *Fighter, ev *[]Event) {
 			mp += p
 		}
 		f.imprecate[k][1]--
+	}
+	if f.Toxicated {
+		hp = 0
 	}
 	if hp == 0 && mp == 0 {
 		return

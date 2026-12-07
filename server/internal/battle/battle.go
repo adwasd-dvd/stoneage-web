@@ -101,7 +101,8 @@ type Fighter struct {
 	CharID int  // 玩家的角色 ID
 	Charm  int  // 玩家的魅力（CHAR_WORKFIXCHARM，捕获机率用）
 
-	Suit EquipmentSuit
+	Toxicated bool // NPC event status, separate from battle poison
+	Suit      EquipmentSuit
 	PhysicalEquipment
 	HitBonus                int    // 装备额外命中（WORKHITRIGHT）
 	Parry                   int    // 装备物理格挡（WORKARRANGEPOWER）
