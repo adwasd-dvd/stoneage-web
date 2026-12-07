@@ -293,9 +293,7 @@ func (w *World) rideResult(e *entity, ft *fight, exp int) []proto.PetResult {
 		return nil
 	}
 	exp = w.battlePetExperience(e, p, exp, expMount)
-	from := p.Level
 	ups := w.petGainExp(e, p, exp)
-	w.petFeed(e, p, from)
 	return []proto.PetResult{{Slot: slot, Name: p.displayName(), Exp: exp, LevelUp: ups, Level: p.Level}}
 }
 
