@@ -595,6 +595,49 @@ func TestProfessionBoundaryBattleCommand(t *testing.T) {
 	}
 }
 
+func TestProfessionControlBattleCommandsWithReferenceCatalog(t *testing.T) {
+	pack := os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
+	if pack == "" {
+		t.Skip("set the reference data directory")
+	}
+	skills, err := data.LoadProfessionSkills(filepath.Join(pack, "profession.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, db, _ := setup(t)
+	c, cl := petOwner(t, w, db, "control student", 80, 70)
+	id := int(c.ID)
+	target := &battle.Fighter{Slot: 10, HP: 5000, MaxHP: 5000, Tactics: "gu:1"}
+	w.Do(func() {
+		game := *w.game
+		game.ProfessionSkills = skills
+		w.game = &game
+		e := w.players[id]
+		e.char.Profession, e.char.MP = professionHunter, 30
+		e.char.ProfessionSkills = `[{"ID":46,"Proficiency":10000},{"ID":48,"Proficiency":10000}]`
+		w.startBattleWith(e, []*battle.Fighter{target}, nil, func(string, []*entity) {})
+		if cmd := w.prepareProfessionCommand(e, 0, e.fight.slot); cmd.Kind != battle.None {
+			t.Error("control must reject same-side targets")
+		}
+	})
+	start, ok := find[*proto.BattleStart](cl.take())
+	if !ok || len(start.ProfessionSkills) != 2 || start.ProfessionSkills[0].Mp != 13 ||
+		start.ProfessionSkills[1].Mp != 11 {
+		t.Fatalf("expected actual skills and prices in the battle menu: %+v", start)
+	}
+	for _, tc := range []struct{ slot, skill, mp int }{{0, 46, 17}, {1, 48, 6}} {
+		w.BattleCommand(id, "profession", target.Slot, tc.slot)
+		turn, ok := find[*proto.BattleTurn](cl.take())
+		if !ok || turn.Self == nil || turn.Self.Mp != tc.mp ||
+			!slices.ContainsFunc(turn.Events, func(e proto.BattleEvent) bool {
+				return e.Skill == skills[tc.skill].Name && e.Target == target.Slot &&
+					e.Effect == skills[tc.skill].AttackSprite && e.ActorMp == tc.mp
+			}) {
+			t.Fatalf("missing original effect or MP settlement: %+v", turn)
+		}
+	}
+}
+
 func TestProfessionCavalryBattleCommandWithReferenceCatalog(t *testing.T) {
 	pack := os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
 	if pack == "" {

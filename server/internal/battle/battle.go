@@ -54,6 +54,8 @@ const (
 	StIceArrow   // 冰箭术降敏
 	StBloodWorms // 嗜血蛊持续扣血
 	StFear       // 世界末日的攻防敏减益
+	StEntwine    // 树根缠绕
+	StDragnet    // 天罗地网
 	stCount
 )
 
@@ -152,8 +154,9 @@ type Fighter struct {
 	Flown    bool
 	ultimate int
 
-	FixAtk, FixDef, FixQuick int // 不含临时加成的工作值（WORKFIXSTR / FIXTOUGH / FIXDEX）
-	fixed                    bool
+	FixAtk, FixDef, FixQuick       int // 不含临时加成的工作值（WORKFIXSTR / FIXTOUGH / FIXDEX）
+	entwineRound, entwineBaseQuick int
+	fixed                          bool
 
 	escapes int  // 逃跑失败次数（原版 Entry.escape）
 	guard   bool // 本回合防御中
@@ -231,7 +234,8 @@ func (f *Fighter) Status() int {
 }
 
 func (f *Fighter) canMove() bool {
-	return f.status[StParalysis] <= 0 && f.status[StStone] <= 0 && f.status[StSleep] <= 0 && f.status[StBarrier] <= 0 && f.dizzy <= 0
+	return f.status[StParalysis] <= 0 && f.status[StStone] <= 0 && f.status[StSleep] <= 0 &&
+		f.status[StBarrier] <= 0 && f.status[StDragnet] <= 0 && f.dizzy <= 0
 }
 
 // attrs 是计算属性相克用的四属性：属性反转时地↔火、水↔风对调。
@@ -501,6 +505,9 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 		if !f.Alive() {
 			continue
 		}
+		if f.entwineRound != 0 {
+			f.FixQuick, f.entwineRound = f.entwineBaseQuick, 0
+		}
 		// 每回合把工作值恢复成基本值（技能的加减只在当回合有效）；酒醉时速度减半
 		f.Atk, f.Def, f.Quick = f.FixAtk, f.FixDef, f.FixQuick
 		if f.status[StFear] > 0 {
@@ -721,6 +728,8 @@ func (b *Battle) statusSeq(f *Fighter, c Command, ev *[]Event) (Command, bool) {
 	b.applyProfessionStatusRecovery(f, ev)
 	if stunned {
 		f.charge = -1
+	}
+	if stunned || f.entwineRound == b.Turn+1 {
 		*ev = append(*ev, Event{Actor: f.Slot, Kind: Stun, Target: -1, HP: f.HP, Status: stunStatus, Guardian: -1})
 		return c, false
 	}
