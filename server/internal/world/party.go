@@ -82,7 +82,14 @@ func (w *World) SetFlags(charID, flags int) {
 func (w *World) PartyRequest(charID, request int) {
 	w.Do(func() {
 		e := w.players[charID]
-		if e == nil || e.fight != nil || e.watch != nil || e.trade != nil {
+		if e == nil {
+			return
+		}
+		if request == 0 && e.party == nil {
+			e.client.Send(&proto.PartyResult{Request: 0, OK: true})
+			return
+		}
+		if e.fight != nil || e.watch != nil || e.trade != nil {
 			return
 		}
 		if request == 0 {
@@ -172,7 +179,7 @@ func (w *World) joinParty(e *entity) {
 		e.client.Send(&proto.PartyResult{Request: 1, OK: false})
 	case 1:
 		w.joinPartyCandidate(e, cands[0])
-		e.client.Send(&proto.PartyResult{Request: 1, OK: true})
+		e.client.Send(&proto.PartyResult{Request: 1, OK: e.party != nil})
 	default:
 		var sb strings.Builder
 		sb.WriteString("1\n和谁组成团队呢？\n")
@@ -201,7 +208,7 @@ func (w *World) partySelectReply(e *entity, win *npcWindow, button int, arg stri
 	if n := data.Atoi(arg) - 1; button == 0 && n >= 0 && n < len(win.ids) && e.party == nil {
 		if o := w.players[win.ids[n]]; o != nil && w.partyCandidate(e, o) == o {
 			w.joinPartyCandidate(e, o)
-			ok = true
+			ok = e.party != nil
 		}
 	}
 	if !ok {
@@ -340,6 +347,7 @@ func (w *World) leaveParty(e *entity, msg bool) {
 	leader := p.leader()
 	if alone { // 只剩队长：队伍没了
 		p.slots[0], leader.party = nil, nil
+		leader.client.Send(&proto.PartyResult{Request: 0, OK: true})
 		w.broadcastMark(leader)
 	}
 	w.collectTransportTickets(e, leader)
