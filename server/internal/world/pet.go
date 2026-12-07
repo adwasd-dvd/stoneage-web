@@ -206,7 +206,7 @@ func petMaxLevel(p *Pet) int {
 // 31 级起每升一级主人得到 上一级所需经验/20000 的声望，正式族人另外加到家族的饲育（CHAR_PetLevelUp 的 CoolFish 饲育家族声望，FM_FIX_FMFEED）。
 func (w *World) petGainExp(e *entity, p *Pet, exp int) int {
 	p.Exp = min(p.Exp+exp, maxPendingExperience)
-	ups, feed := 0, 0
+	ups := 0
 	for p.Level < petMaxLevel(p) {
 		next := w.game.Battle.NextLevelExp(p.Level)
 		if next < 0 || p.Exp < next {
@@ -217,13 +217,16 @@ func (w *World) petGainExp(e *entity, p *Pet, exp int) int {
 		w.petLevelUp(p)
 		p.addVariableAI(battle.AIFixPetLevelUp)
 		ups++
-		if p.Level > 30 {
-			feed += max(0, w.game.Battle.NextLevelExp(p.Level-2)) / 20000 // exp2 = CHAR_GetLevelExp(level - 1)
-		}
 	}
-	if feed > 0 && e != nil {
-		w.earnFame(e, feed)
-		w.famFame(e, 0, feed)
+
+	// GMSV runs CHAR_LevelUpCheck first, then calls CHAR_PetLevelUp
+	// once per gained level with the final level already set.
+	if e != nil && ups > 0 && p.Level > 30 {
+		prev := w.game.Battle.NextLevelExp(p.Level - 2)
+		if feed := ups * (prev / 20000); feed > 0 && w.game.Battle.NextLevelExp(p.Level-1) > prev {
+			w.earnFame(e, feed)
+			w.famFame(e, 0, feed)
+		}
 	}
 	return ups
 }

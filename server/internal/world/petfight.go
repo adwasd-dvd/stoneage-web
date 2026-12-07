@@ -279,7 +279,6 @@ func (w *World) battlePetResult(e *entity, slot, raw int) proto.PetResult {
 	exp := w.battlePetExperience(e, p, raw, recipient)
 	from := p.Level
 	ups := w.petGainExp(e, p, exp)
-	w.petFeed(e, p, from)
 	w.recordResidentBabyGrowth(e, p, from)
 	return proto.PetResult{Slot: slot, Name: p.displayName(), Exp: exp, LevelUp: ups, Level: p.Level}
 }
