@@ -438,6 +438,8 @@ func (w *World) BattleCommand(charID int, kind string, target, item int) {
 		if e != nil && e.watch != nil { // 观战者只有"离开"
 			if kind == "leave" {
 				w.stopWatch(e, true)
+				w.leaveParty(e, false)
+				w.sysMsg(e, "战斗中止。", colorYellow)
 			}
 			return
 		}

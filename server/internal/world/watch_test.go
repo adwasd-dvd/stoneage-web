@@ -68,3 +68,156 @@ func TestWatchBattle(t *testing.T) {
 		}
 	})
 }
+
+func TestWatchThroughAnotherSpectator(t *testing.T) {
+	w, db, g := setup(t)
+	fighter := newChar(t, db, "fighter", 1000, 47, 82)
+	first := newChar(t, db, "first", 1000, 48, 82)
+	second := newChar(t, db, "second", 1000, 49, 82)
+	client := &fakeClient{}
+	w.Enter(fighter, &fakeClient{})
+	w.Enter(first, &fakeClient{})
+	w.Enter(second, client)
+	w.Do(func() {
+		w.players[int(first.ID)].dir = moveDir(-1, 0)
+		w.players[int(second.ID)].dir = moveDir(-1, 0)
+		en := enemyFighter(w, petEnemy(t, g, 1), 1, battle.EnemySlot(0))
+		en.HP, en.MaxHP, en.Atk = 100000, 100000, 1
+		actor := w.players[int(fighter.ID)]
+		w.startBattleWith(actor, []*battle.Fighter{en}, nil, nil)
+		actor.fight.b.F[0].HP, actor.fight.b.F[0].MaxHP = 100000, 100000
+	})
+	w.JoinBattle(int(first.ID))
+	client.take()
+	w.JoinBattle(int(second.ID))
+	if start, ok := find[*proto.BattleStart](client.take()); !ok || !start.Watch || len(start.Fighters) < 2 {
+		t.Fatalf("second spectator did not get the original battle: %+v", start)
+	}
+	w.BattleCommand(int(first.ID), "leave", -1, -1)
+	w.BattleCommand(int(fighter.ID), "attack", battle.EnemySlot(0), -1)
+	if _, ok := find[*proto.BattleTurn](client.take()); !ok {
+		t.Fatal("second spectator must still receive turns after the first leaves")
+	}
+	w.Do(func() { w.endBattle(w.players[int(fighter.ID)].fight.room, 0) })
+	if end, ok := find[*proto.BattleEnd](client.take()); !ok || end.Result != "watch" {
+		t.Fatalf("second spectator did not leave when the battle ended: %+v", end)
+	}
+}
+
+func TestWatchPartyExit(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		leave int
+	}{
+		{"leader leaves", 0},
+		{"follower leaves", 1},
+		{"battle ends", -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, db, g := setup(t)
+			fighter := newChar(t, db, "fighter", 1000, 47, 82)
+			w.Enter(fighter, &fakeClient{})
+			clients := []*fakeClient{{}, {}, {}}
+			ids := make([]int, len(clients))
+			for i, name := range []string{"leader", "follower", "other"} {
+				char := newChar(t, db, name, 1000, 48+i, 82)
+				w.Enter(char, clients[i])
+				ids[i] = int(char.ID)
+			}
+			var room *battleRoom
+			w.Do(func() {
+				lead := w.players[ids[0]]
+				lead.dir = moveDir(-1, 0)
+				for _, id := range ids[1:] {
+					w.joinPartyMain(w.players[id], lead)
+				}
+				actor := w.players[int(fighter.ID)]
+				en := enemyFighter(w, petEnemy(t, g, 1), 1, battle.EnemySlot(0))
+				w.startBattleWith(actor, []*battle.Fighter{en}, nil, nil)
+				room = actor.fight.room
+			})
+			for _, c := range clients {
+				c.take()
+			}
+			w.JoinBattle(ids[0])
+			for _, c := range clients {
+				if start, ok := find[*proto.BattleStart](c.take()); !ok || !start.Watch {
+					t.Fatalf("party member did not start watching: %+v", start)
+				}
+			}
+			if tc.leave < 0 {
+				w.Do(func() { w.endBattle(room, 0) })
+			} else {
+				w.BattleCommand(ids[tc.leave], "leave", -1, -1)
+				msgs := clients[tc.leave].take()
+				if end, ok := find[*proto.BattleEnd](msgs); !ok || end.Result != "watch" {
+					t.Fatalf("voluntary exit did not end watch: %+v", end)
+				}
+				if chat, ok := find[*proto.ChatMsg](msgs); !ok || chat.Text != "战斗中止。" {
+					t.Fatalf("missing voluntary exit notification: %+v", chat)
+				}
+			}
+			w.Do(func() {
+				for i, id := range ids {
+					e := w.players[id]
+					wantParty := tc.leave != 0 && tc.leave != i
+					wantWatch := tc.leave >= 0 && tc.leave != i
+					if (e.party != nil) != wantParty || (e.watch != nil) != wantWatch {
+						t.Errorf("member %d: party=%v, watching=%v, want %v and %v", i, e.party != nil, e.watch != nil, wantParty, wantWatch)
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestWatchSelectionChecksFacingTileAndCapsChoices(t *testing.T) {
+	w, db, g := setup(t)
+	watcher := newChar(t, db, "watcher", 1000, 48, 82)
+	client := &fakeClient{}
+	w.Enter(watcher, client)
+	id := int(watcher.ID)
+	w.Do(func() { w.players[id].dir = moveDir(-1, 0) })
+	client.take()
+	w.JoinBattle(id)
+	if chat, ok := find[*proto.ChatMsg](client.take()); !ok || chat.Text != "那里没有任何人。" {
+		t.Fatalf("empty tile response = %+v", chat)
+	}
+
+	first := newChar(t, db, "idle", 1000, 47, 82)
+	w.Enter(first, &fakeClient{})
+	client.take()
+	w.JoinBattle(id)
+	if chat, ok := find[*proto.ChatMsg](client.take()); ok {
+		t.Fatalf("idle player should not produce a no-target message: %+v", chat)
+	}
+
+	ids := []int{int(first.ID)}
+	for _, name := range []string{"two", "three", "four", "five", "six", "seven", "eight"} {
+		char := newChar(t, db, name, 1000, 47, 82)
+		w.Enter(char, &fakeClient{})
+		ids = append(ids, int(char.ID))
+	}
+	w.Do(func() {
+		for _, id := range ids {
+			en := enemyFighter(w, petEnemy(t, g, 1), 1, battle.EnemySlot(0))
+			w.startBattleWith(w.players[id], []*battle.Fighter{en}, nil, nil)
+		}
+	})
+	client.take()
+	w.JoinBattle(id)
+	if win, ok := find[*proto.NpcWindow](client.take()); !ok || win.Seq != watchSelectSeq {
+		t.Fatalf("watch selection did not open: %+v", win)
+	}
+	w.Do(func() {
+		e := w.players[id]
+		if len(e.window.ids) != 7 {
+			t.Errorf("watch options = %v, want seven", e.window.ids)
+			return
+		}
+		w.watchSelectReply(e, e.window, 0, "7")
+		if e.watch != w.players[ids[6]].fight.room {
+			t.Error("seventh selection did not start the displayed battle")
+		}
+	})
+}
