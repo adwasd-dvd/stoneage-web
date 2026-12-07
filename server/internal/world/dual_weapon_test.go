@@ -43,8 +43,8 @@ func TestDualWeaponEquipmentAndCriticalPractice(t *testing.T) {
 		t.Fatal("inventory update missing after equipping the first weapon")
 	}
 	for _, item := range inv.Items {
-		if item.ID == 2 && item.Equip != data.SlotShield {
-			t.Fatalf("inventory pointed the second weapon at slot %d", item.Equip)
+		if item.ID == 2 && (item.Equip != data.SlotShield || item.Params != "攻+9 敏-2 必杀+2 水+1") {
+			t.Fatalf("inventory reported incorrect offhand slot or scaled stats: %+v", item)
 		}
 	}
 	var base workStats

@@ -284,6 +284,9 @@ func (w *World) sendInventory(e *entity) {
 		} else if offhandWeapon(i, def) {
 			x.Equip = i
 		}
+		if offhandWeapon(x.Equip, def) {
+			x.Params = itemParams(def, it, dualWeaponScale(e))
+		}
 		// 装备着的道具带的咒术（CHAR_makeStatusString 的 "J"：精灵窗口列出的内容）
 		if m, mp := w.equipMagic(e, i); m != nil {
 			x.Magic, x.MagicMemo, x.MagicMp, x.MagicField, x.MagicTarget, x.MagicDead, x.MagicFunc, x.MagicOption = m.Name, m.Comment, mp, m.Field, m.Target, m.Dead, m.Func, m.Option
@@ -301,7 +304,7 @@ func invItem(slot int, it *Item, def *data.ItemDef) proto.InvItem {
 	x := proto.InvItem{Slot: slot, ID: it.ID, Name: def.Name, Image: def.Image, Memo: def.Memo,
 		Level: def.Level, Pile: it.count(), Type: def.Type, Field: def.Field, Target: def.Target,
 		Usable: def.UseFunc != "" && (def.Type == data.ItemOther || def.Type == data.ItemDish), Equip: data.EquipSlot(def.Type),
-		Params: itemParams(def, it), Damage: itemDamage(def, it), Merged: it.Merged, Alch: "杂", Jigsaw: jigsawArg(it, def)}
+		Params: itemParams(def, it, 100), Damage: itemDamage(def, it), Merged: it.Merged, Alch: "杂", Jigsaw: jigsawArg(it, def)}
 	if it.Name != "" {
 		x.Name = it.Name
 	}
@@ -326,21 +329,22 @@ func invItem(slot int, it *Item, def *data.ItemDef) proto.InvItem {
 // itemParams 是 ITEM_makeItemStatusString 里（原版注释掉的）paramshow：这件道具实际的能力值。
 // 道具产生时各项在 [最小, 最大] 之间随机，说明文字（effectstring）写的是固定值，这里列出真正的数值；
 // 参数写了"攻""防"等字的那一项是百分比（ITEM_equipEffect），加上 %。没有任何加减的道具回传空字串。
-func itemParams(def *data.ItemDef, it *Item) string {
+func itemParams(def *data.ItemDef, it *Item, scale int) string {
 	names := [data.ModCount]string{"攻", "防", "敏", "体", "气", "运", "魅", "回避", "必杀"}
 	keys := []string{"攻", "防", "敏", "体", "气", "运", "魅", "回"}
 	var parts []string
 	for i, v := range it.Mods {
+		v = v * scale / 100
 		if v == 0 {
 			continue
 		}
 		s := fmt.Sprintf("%s%+d", names[i], v)
-		if i < len(keys) && strings.Contains(def.Argument, keys[i]) {
+		if scale == 100 && i < len(keys) && strings.Contains(def.Argument, keys[i]) {
 			s += "%"
 		}
 		parts = append(parts, s)
 	}
-	if def.Attrib >= 1 && def.Attrib <= 4 && def.AttribValue != 0 {
+	if scale > 0 && def.Attrib >= 1 && def.Attrib <= 4 && def.AttribValue != 0 {
 		parts = append(parts, fmt.Sprintf("%s%+d", []string{"地", "水", "火", "风"}[def.Attrib-1], def.AttribValue/10))
 	}
 	return strings.Join(parts, " ")
