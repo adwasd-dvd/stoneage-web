@@ -606,6 +606,10 @@ func (w *World) travelResidentNativeRoute(e *entity, d residentTrainingDestinati
 		if area := w.game.Battle.AreaAt(e.floor, e.x, e.y); area != nil && area.Index == script.Destination.Encounter {
 			if r.nativeRouteID == script.ID {
 				w.recordAIProfile(e.aiActor, "路线完成", script.Title+" · 已到达原生遇敌区")
+				if _, ok := residentSupportTrainingMembers(e); ok && r.supportRoute == script.ID {
+					r.supportPracticeArea = area
+					r.residentTeamUntil = w.now().Add(5 * time.Minute)
+				}
 				r.nativeRouteID, r.nativeRouteStep = "", 0
 				r.supportRoute = ""
 				r.fordeShortcutLoadout = nil

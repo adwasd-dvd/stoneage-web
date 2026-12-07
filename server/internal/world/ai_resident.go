@@ -68,6 +68,7 @@ type aiResident struct {
 	supportAssembly                              *residentSupportAssembly
 	supportPeers                                 [2]*entity
 	supportRoute                                 string
+	supportPracticeArea                          *data.EncountArea
 	supportGate                                  *residentSupportGate
 	residentTeamUntil                            time.Time
 	residentTeamTravelUntil                      time.Time
