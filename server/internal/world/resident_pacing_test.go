@@ -221,3 +221,26 @@ func TestResidentTrainingWaitReportsChecksAndDeadline(t *testing.T) {
 		t.Fatal("experience progress should clear the displayed stall")
 	}
 }
+
+func TestPriorityResidentsKeepAdmissionUnderHostLimit(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		for range 19 {
+			w.aiActors.profiles = append(w.aiActors.profiles, &aiActorProfile{resident: &aiResident{}})
+		}
+		selected := &aiActorProfile{key: "selected", resident: &aiResident{}}
+		w.aiActors.profiles = append(w.aiActors.profiles, selected)
+		w.EnableResidentPacing(selected.key)
+
+		total, paused := w.adjustResidentAdmission()
+		if total != 20 || total-paused != 16 || selected.suspended {
+			t.Errorf("priority admission: total=%d paused=%d selected suspended=%v", total, paused, selected.suspended)
+		}
+
+		selected.suspended = true
+		_, paused = w.adjustResidentAdmission()
+		if total-paused != 16 || selected.suspended {
+			t.Errorf("priority readmission: paused=%d selected suspended=%v", paused, selected.suspended)
+		}
+	})
+}

@@ -257,7 +257,7 @@ func main() {
 					}
 				}
 				if unifiedWorld {
-					w.EnableResidentPacing()
+					w.EnableResidentPacing(strings.Split(os.Getenv("STONEAGE_AI_PRIORITY_RESIDENTS"), ",")...)
 				}
 				log.Info("AI 玩家已加载", "line", id, "residents", residentCount)
 			}
