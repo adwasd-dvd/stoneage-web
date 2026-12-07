@@ -107,6 +107,30 @@ type residentStallFacts struct {
 	TrainingRetrySeconds int                    `json:"trainingRetrySeconds,omitempty"`
 }
 
+func (w *World) residentLearnedAssistCheck(e *entity, planID string) (proto.AssistScript, bool) {
+	var best learnedAssistRoute
+	if e.party != nil {
+		return proto.AssistScript{}, false
+	}
+	for _, route := range w.learnedJourneys {
+		if route.Activity == nil || route.Activity.Plan != planID || len(route.Trace) == 0 ||
+			route.MobileContact != nil || route.playerPosition(e) < 0 {
+			continue
+		}
+		if best.ID != "" && (route.Observations < best.Observations ||
+			route.Observations == best.Observations && route.ID >= best.ID) {
+			continue
+		}
+		if _, _, reason := w.playerLearnedActivityStep(e, *route.Activity, route.Guard); reason == "" {
+			best = route
+		}
+	}
+	if best.ID == "" {
+		return proto.AssistScript{}, false
+	}
+	return proto.AssistScript{ID: best.ID, Title: best.Title, Purpose: best.Activity.Task, Native: true}, true
+}
+
 func (w *World) residentStallFacts(e *entity, stall residentStall) *residentStallFacts {
 	facts := &residentStallFacts{MapID: e.floor, Attempts: stall.attempts[:stall.count]}
 	if e.eventNow(31) {
@@ -128,6 +152,11 @@ func (w *World) residentStallFacts(e *entity, stall residentStall) *residentStal
 		entry := proto.AssistScript{ID: playerQuestPrefix + plan.ID, Title: plan.Title}
 		w.describeAssistQuestStep(e, plan, &entry)
 		facts.AssistChecks = append(facts.AssistChecks, entry)
+		if len(facts.AssistChecks) < 3 {
+			if learned, ok := w.residentLearnedAssistCheck(e, plan.ID); ok {
+				facts.AssistChecks = append(facts.AssistChecks, learned)
+			}
+		}
 		if len(facts.AssistChecks) >= 3 {
 			break
 		}
