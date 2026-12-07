@@ -75,19 +75,17 @@ func (w *World) JoinBattle(charID int) {
 		}
 		fx, fy := e.x+MOVE[e.dir][0], e.y+MOVE[e.dir][1]
 		var cands []*entity
-		found := false
 		for _, o := range w.floors[e.floor] {
 			if o.kind != "player" || o == e || o.x != fx || o.y != fy || o.fight == nil {
 				continue
 			}
-			found = true
 			if !watchOnly && o.fight.room.help && !o.fight.room.pvp && !containsEntity(cands, o) {
 				cands = append(cands, o)
 			}
 		}
 		switch len(cands) {
 		case 0:
-			w.watchTry(e, found) // 加不进去：改成观战
+			w.watchTry(e) // 加不进去：改成观战
 		case 1:
 			w.rescueEntry(e, cands[0])
 		default:
