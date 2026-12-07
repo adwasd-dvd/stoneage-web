@@ -217,6 +217,7 @@ func NewEnemy(s EnemySpec, slot int, skills map[int]*data.Skill, rnd *rand.Rand)
 
 // Stats 是由基本状态换算出的工作值。
 type Stats struct {
+	PhysicalEquipment
 	HP, Atk, Def, Quick, Parry int
 	Resist                     [6]int
 }

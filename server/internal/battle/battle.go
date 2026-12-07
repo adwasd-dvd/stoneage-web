@@ -101,6 +101,7 @@ type Fighter struct {
 	CharID int  // 玩家的角色 ID
 	Charm  int  // 玩家的魅力（CHAR_WORKFIXCHARM，捕获机率用）
 
+	PhysicalEquipment
 	HitBonus                int    // 装备额外命中（WORKHITRIGHT）
 	Parry                   int    // 装备物理格挡（WORKARRANGEPOWER）
 	ProfessionDodge         int    // 职业回避对最终闪避率的百分比修正
@@ -1451,6 +1452,7 @@ func (b *Battle) damage(a, d *Fighter) int {
 	if d.status[StStone] > 0 {
 		defense *= 2
 	}
+	defense = a.PhysicalEquipment.adjustDefense(defense)
 	var dmg int
 	switch {
 	case defense <= attack && attack < defense*8.0/7.0:
@@ -1461,10 +1463,15 @@ func (b *Battle) damage(a, d *Fighter) int {
 		k0 := b.rand(0, attack/8) - attack/16
 		dmg = int((attack-defense)*2.0 + k0)
 	}
-	return b.scalePhysicalDamage(a, d, dmg)
+	extra := 0
+	if a.OtherDamage != 0 || d.OtherDefense != 0 {
+		extra = int(rollPhysicalEquipment(a.OtherDamage, b.Rnd.Float64()) -
+			rollPhysicalEquipment(d.OtherDefense, b.Rnd.Float64()))
+	}
+	return b.scalePhysicalDamage(a, d, dmg, extra)
 }
 
-func (b *Battle) scalePhysicalDamage(a, d *Fighter, dmg int) int {
+func (b *Battle) scalePhysicalDamage(a, d *Fighter, dmg, extra int) int {
 	dmg = attrAdjust(a.attrs(), d.attrs(), dmg)
 	dmg = int(float64(dmg) * b.fieldPower(a.attrs()) / b.fieldPower(d.attrs()))
 	if element := d.ProfessionBoundary(); element != 0 {
@@ -1472,7 +1479,7 @@ func (b *Battle) scalePhysicalDamage(a, d *Fighter, dmg int) int {
 		// attacker's original working attribute, not its ward's strength.
 		dmg = dmg * (200 - max(0, a.Attr[element-1])) / 200
 	}
-	return dmg * DamageCalcRate / 100
+	return max(0, dmg+extra) * DamageCalcRate / 100
 }
 
 // EstimateNormalHit uses the midpoint of the native physical damage roll.
@@ -1494,6 +1501,7 @@ func (b *Battle) EstimateNormalHit(a, d *Fighter) int {
 	if d.status[StStone] > 0 {
 		def *= 2
 	}
+	def = a.PhysicalEquipment.adjustDefense(def)
 	dmg := 1
 	switch {
 	case def > atk:
@@ -1502,7 +1510,27 @@ func (b *Battle) EstimateNormalHit(a, d *Fighter) int {
 	default:
 		dmg = int((atk - def) * 2)
 	}
-	return max(1, b.scalePhysicalDamage(a, d, dmg))
+	extra := int(rollPhysicalEquipment(a.OtherDamage, 0.5) - rollPhysicalEquipment(d.OtherDefense, 0.5))
+	return max(1, b.scalePhysicalDamage(a, d, dmg, extra))
+}
+
+// PhysicalEquipment holds the combatant's work values from ITEM_equipEffect.
+type PhysicalEquipment struct {
+	OtherDamage, OtherDefense, NeglectGuard int
+}
+
+func (e PhysicalEquipment) adjustDefense(defense float64) float64 {
+	if e.NeglectGuard <= 1 {
+		return defense
+	}
+	return defense * float64(1-float32(e.NeglectGuard)/100)
+}
+
+// The C RAND macro keeps its fractional lower endpoint and accepts reversed
+// bounds for negative modifiers. The caller truncates only after subtraction.
+func rollPhysicalEquipment(value int, roll float64) float64 {
+	lo := float64(value) * 0.3
+	return lo + float64(int((float64(value)-lo+1)*roll))
 }
 
 // fieldPower 是 BATTLE_FieldAttAdjust：有战场属性时，那一种属性越高越有利（0.5 + 属性 × 强度 / 10000 × 0.5），没有时 0.5。

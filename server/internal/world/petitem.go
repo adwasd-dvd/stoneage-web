@@ -60,6 +60,7 @@ func (w *World) petDerive(p *Pet) (battle.Stats, [4]int) {
 
 	d.HP = max(1, d.HP+mods[data.ModHP])
 	d.Parry = combat.parry
+	d.PhysicalEquipment = combat.physical
 	for i, resist := range combat.resist {
 		d.Resist[i] = max(-100, min(100, p.Resist[i]+resist))
 	}
