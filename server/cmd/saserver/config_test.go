@@ -28,6 +28,24 @@ func TestBattleGoldConfiguration(t *testing.T) {
 	}
 }
 
+func TestEquipmentExperienceConfiguration(t *testing.T) {
+	cfg := defaultConfig()
+	if cfg.Rules.EquipmentExpRate != 0 {
+		t.Fatal("equipment experience should default to the original zero configuration")
+	}
+	if err := yaml.Unmarshal([]byte("rules:\n  equipmentExpRate: 3\n"), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	rules, err := cfg.Rules.world()
+	if err != nil || rules.EquipmentExpRate != 3 {
+		t.Fatalf("experience multiplier not mapped: %d, %v", rules.EquipmentExpRate, err)
+	}
+	cfg.Rules.EquipmentExpRate = -1
+	if _, err := cfg.Rules.world(); err == nil {
+		t.Fatal("negative equipment experience multiplier accepted")
+	}
+}
+
 // config.local.yaml 只写 rules 的一两项时，其余的项目要保留原来的值。
 func TestRulesPartialOverride(t *testing.T) {
 	cfg := defaultConfig()

@@ -23,6 +23,7 @@ maxChars: 2               # 每个账号的角色位（原版 2，最多 8）
 
 # 游戏规则（没写的项目用原版的值；时间以秒为单位）
 rules:
+  equipmentExpRate: 0   # 原版 battleexp，EXPUP 装备经验加成所用倍率
   expRate: 1              # 战斗经验倍率
   shareExp: true          # 经验共享：击倒时按存活且能行动的参战角色各自等级计算
   watchOnly: false        # WATCHFLOOR：所有地图的参战按钮只进入观战

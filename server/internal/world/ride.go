@@ -287,15 +287,16 @@ func (w *World) rideResult(e *entity, ft *fight, exp int) []proto.PetResult {
 	if f.Ride == nil || f.Ride.Fell || e.pets.Ride < 0 {
 		return nil
 	}
-	p := e.pets.Pets[e.pets.Ride]
+	slot := e.pets.Ride
+	p := e.pets.Pets[slot]
 	if p == nil {
 		return nil
 	}
+	exp = w.battleExperience(e, exp, p.Level, petMaxLevel(p), expMount)
 	from := p.Level
-
 	ups := w.petGainExp(e, p, exp)
 	w.petFeed(e, p, from)
-	return []proto.PetResult{{Slot: e.pets.Ride, Name: p.displayName(), Exp: exp, LevelUp: ups, Level: p.Level}}
+	return []proto.PetResult{{Slot: slot, Name: p.displayName(), Exp: exp, LevelUp: ups, Level: p.Level}}
 }
 
 // settleRide 把骑宠这场的 HP 写回（倒下的回到 1，BATTLE_Exit）；落马了就下来（WORKPETFALL → RIDEPET -1）。
