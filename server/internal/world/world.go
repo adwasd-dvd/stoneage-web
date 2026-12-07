@@ -516,12 +516,18 @@ func saDayOf(t int64) int64 {
 
 // Leave 让角色下线并存档。只有当前在线的正是这个连接时才生效：
 // 被顶号的旧连接断开时，不能把新连接的角色也带下线。
-func (w *World) Leave(charID int, cl Client) {
+// The returned channel closes after the logout writes have run in order.
+func (w *World) Leave(charID int, cl Client) <-chan struct{} {
+	saved := make(chan struct{})
 	w.Do(func() {
 		if e := w.players[charID]; e != nil && e.client == cl {
 			w.leave(e)
+			w.saves <- func() { close(saved) }
+		} else {
+			close(saved)
 		}
 	})
+	return saved
 }
 
 func (w *World) leave(e *entity) {
