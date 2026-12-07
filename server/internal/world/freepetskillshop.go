@@ -1,6 +1,7 @@
 package world
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -21,7 +22,7 @@ func (w *World) freePetSkillShopOpen(p, n *entity) {
 		return
 	}
 	if !w.freePetSkillShopPass(p, n) {
-		w.sysMsg(p, freePetSkillShopRefusal(n), colorYellow)
+		w.sysMsg(p, "你想让宠物学特殊技能？可你的条件还不够喔！", colorYellow)
 		return
 	}
 	if msg, ok := data.ArgField(n.npc.Arg, "start_msg"); ok && msg != "" {
@@ -32,13 +33,6 @@ func (w *World) freePetSkillShopOpen(p, n *entity) {
 func (w *World) freePetSkillShopPass(p, n *entity) bool {
 	cond, ok := data.ArgField(n.npc.Arg, "FREE")
 	return !ok || w.passCheck(p, cond)
-}
-
-func freePetSkillShopRefusal(n *entity) string {
-	if msg, _ := data.ArgField(n.npc.Arg, "err_msg"); msg != "" {
-		return npcText(msg)
-	}
-	return "条件不足。"
 }
 
 func (w *World) freePetSkillShopReply(p, n *entity, win *npcWindow, button int, text string) {
@@ -62,10 +56,13 @@ func (w *World) buyFreePetSkill(p, n *entity, text string) bool {
 	skill, pet, slot, cost := w.petSkillPurchase(p, n, text)
 	if skill == nil {
 		w.sendInventory(p)
+		w.sendPetSkillShopWindow(p, n, seqFreePetSkillTeach)
 		return false
 	}
-	if !w.canLearnSpecialPetSkill(pet, n, skill) {
-		w.sysMsg(p, freePetSkillShopRefusal(n), colorYellow)
+	if reason := w.specialPetTrainingRefusal(pet, n, skill); reason != "" {
+		w.sendInventory(p)
+		w.sysMsg(p, reason, colorYellow)
+		w.sysMsg(p, "条件不足!!", colorYellow)
 		w.sendPetSkillShopWindow(p, n, seqFreePetSkillTeach)
 		return false
 	}
@@ -83,41 +80,47 @@ func (w *World) buyFreePetSkill(p, n *entity, text string) bool {
 }
 
 func (w *World) canLearnSpecialPetSkill(pet *Pet, n *entity, skill *data.Skill) bool {
+	return w.specialPetTrainingRefusal(pet, n, skill) == ""
+}
+
+func (w *World) specialPetTrainingRefusal(pet *Pet, n *entity, skill *data.Skill) string {
 	if pet == nil || pet.Away {
-		return false
+		return "这只宠物目前无法学习技能。"
 	}
 	if skill.TrainingCode == "" {
-		return true
+		return ""
 	}
-	if !strings.Contains(w.game.PetTrainingCode(n.floor, pet.TempNo), skill.TrainingCode) {
-		return false
+	codes := w.game.PetTrainingCode(n.floor, pet.TempNo)
+	if codes == "" {
+		return fmt.Sprintf("%s不能学特殊技能!!", pet.Name)
+	}
+	if !strings.Contains(codes, skill.TrainingCode) {
+		return fmt.Sprintf("%s不能学%s!!", pet.Name, skill.Name)
 	}
 	conditions, ok := strings.CutPrefix(skill.TrainingCondition, "FREE:")
 	if !ok {
-		return true
+		return ""
 	}
 	for _, raw := range strings.Split(conditions, "|") {
 		cond := strings.TrimSpace(raw)
+		met := true
 		switch {
 		case strings.HasPrefix(cond, "LV>"):
-			if pet.Level <= data.Atoi(cond[3:]) {
-				return false
-			}
+			met = pet.Level > data.Atoi(cond[3:])
 		case strings.HasPrefix(cond, "LV<"):
-			if pet.Level >= data.Atoi(cond[3:]) {
-				return false
-			}
+			met = pet.Level < data.Atoi(cond[3:])
 		case strings.HasPrefix(cond, "SK!="):
 			// GMSV rejects this form whether the skill is found or absent.
-			return false
+			met = false
 		case strings.HasPrefix(cond, "SK="):
 			id := data.Atoi(cond[3:])
-			if w.game.Battle.Skills[id] == nil || !slices.Contains(pet.Skills[:], id) {
-				return false
-			}
+			met = w.game.Battle.Skills[id] != nil && slices.Contains(pet.Skills[:], id)
+		}
+		if !met {
+			return fmt.Sprintf("%s现在还不能学%s!", pet.Name, skill.Name)
 		}
 	}
-	return true
+	return ""
 }
 
 func (w *World) specialTrainingWarp(p, n *entity) bool {

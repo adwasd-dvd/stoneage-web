@@ -51,7 +51,7 @@ func TestFishingAreaSpecialPetTraining(t *testing.T) {
 	w.Do(func() { w.players[id].char.Gold = initialGold })
 	client.take()
 
-	w.Talk(id, n.id)
+	w.Chat(id, "near", "想学特殊技能", 0, 1)
 	intro, _ := find[*proto.NpcWindow](client.take())
 	if intro == nil || intro.Seq != seqFreePetSkillStart || intro.Buttons != BtnNext {
 		t.Fatalf("wrong training introduction: %+v", intro)
@@ -74,6 +74,15 @@ func TestFishingAreaSpecialPetTraining(t *testing.T) {
 	}
 	purchase := fmt.Sprintf("%d|%d|2|1", row, slot+1)
 	w.NpcWindowReply(id, n.id, window.Seq, 0, purchase)
+	refused := false
+	for _, msg := range client.take() {
+		if chat, ok := msg.(*proto.ChatMsg); ok && chat.Text == "条件不足!!" {
+			refused = true
+		}
+	}
+	if !refused {
+		t.Fatal("an incompatible pet should get the original training refusal")
+	}
 	w.Do(func() {
 		p := w.players[id]
 		pet := p.pets.Pets[slot]

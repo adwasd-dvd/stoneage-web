@@ -137,18 +137,35 @@ func TestPetSkillShop(t *testing.T) {
 	n := findNPC(t, w, "PetSkillShop", "psks_1003_18_13")
 	ene := petEnemy(t, g, 1)
 	c, cl := besideNPC(t, w, db, "trainer", n)
+	peer, _ := besideNPC(t, w, db, "trainer colleague", n)
 	id := int(c.ID)
 	slot := givePet(t, w, id, ene, 3)
-	w.Do(func() { w.players[id].char.Gold = 5000 })
+	w.Do(func() {
+		p := w.players[id]
+		p.char.Gold = 1499
+		w.joinPartyMain(w.players[int(peer.ID)], p)
+	})
 	cl.take()
 
-	w.Talk(id, n.id)
+	w.Chat(id, "party", "学技能", 0, 1)
+	if win, _ := find[*proto.NpcWindow](cl.take()); win != nil {
+		t.Fatal("队伍频道不应触发宠物技能店")
+	}
+	w.Chat(id, "near", "学技能", 0, 1)
 	win, ok := find[*proto.NpcWindow](cl.take())
 	if !ok || win.Kind != "petskillshop" || !strings.HasPrefix(win.Text, "1|") || !strings.Contains(win.Text, "|攻击|1000|") {
 		t.Fatalf("应打开宠物技能店：%+v", win)
 	}
 	// pet_skill:0,1,2,3,…：第 4 个是破除防御（1500），教到第 2 格
 	w.NpcWindowReply(id, n.id, win.Seq, 0, "4|1|2|0")
+	short := cl.take()
+	balance, _ := find[*proto.Inventory](short)
+	retry, _ := find[*proto.NpcWindow](short)
+	if balance == nil || balance.Gold != 1499 || retry == nil || retry.Seq != win.Seq {
+		t.Fatalf("余额不足应保持余额并恢复技能清单：%+v / %+v", balance, retry)
+	}
+	w.Do(func() { w.players[id].char.Gold = 5000 })
+	w.NpcWindowReply(id, n.id, retry.Seq, 0, "4|1|2|0")
 	msgs := cl.take()
 	p, ok := find[*proto.Pets](msgs)
 	if !ok || len(p.Pets) != 1 {

@@ -1108,6 +1108,10 @@ func (w *World) chatLocked(charID int, channel, text string, color, area int) {
 					w.poolShopOpen(e, o)
 				case o.npc.Function == "PetShop" && !e.busy() && !o.hidden():
 					w.petShopTalk(e, o)
+				case o.npc.Function == "PetSkillShop" && !e.busy() && !o.hidden():
+					w.petSkillShopOpen(e, o)
+				case o.npc.Function == "NPC_FreePetSkill" && !o.hidden():
+					w.freePetSkillShopOpen(e, o)
 				case o.npc.Function == "ExChangeMan" && strings.Contains(o.npc.Arg, "KeyWord"):
 					w.exchangeTalk(e, o, text)
 				case o.npc.Function == "Mic":

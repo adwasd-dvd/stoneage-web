@@ -70,13 +70,15 @@ func (w *World) sendPetSkillShopWindow(p, n *entity, seq int) {
 }
 
 // petSkillShopReply 是 NPC_PetSkillShopWindowTalked：换掉宠物的第 slot 格技能，收技能价格 × skill_rate。
-// 离 NPC 超过 2 格、战斗中、钱不够都不处理；买完重新显示窗口。
+// 近距离交易，操作后同步实际余额与当前技能清单。
 func (w *World) petSkillShopReply(p, n *entity, text string) {
-	if chebyshev(p, n) > 2 || p.fight != nil {
+	if chebyshev(p, n) > 2 || p.busy() {
 		return
 	}
 	s, pet, slot, cost := w.petSkillPurchase(p, n, text)
 	if s == nil {
+		w.sendInventory(p)
+		w.petSkillShopWindow(p, n)
 		return
 	}
 	w.teachPetSkill(p, pet, slot, s, cost)
@@ -91,7 +93,7 @@ func (w *World) petSkillPurchase(p, n *entity, text string) (*data.Skill, *Pet, 
 	skill, petNo, slot := data.Atoi(f[0]), data.Atoi(f[1]), data.Atoi(f[2])-1
 	list := w.petSkillShopList(n)
 	pet := w.petAt(p, petNo-1)
-	if skill < 1 || skill > len(list) || pet == nil || slot < 0 || slot >= petSkillMax {
+	if skill < 1 || skill > len(list) || pet == nil || pet.Away || slot < 0 || slot >= petSkillMax {
 		return nil, nil, 0, 0
 	}
 	s := list[skill-1]
