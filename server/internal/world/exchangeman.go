@@ -344,6 +344,10 @@ func (w *World) exMsgDisp(p, n *entity, num int, st exState) {
 				p.char.Charm = min(100, p.char.Charm+data.Atoi(v))
 				w.sendStatus(p)
 			}
+			if class, ok := data.ArgField(b, "PROFESSION"); ok && strings.TrimSpace(class) == "0" {
+				w.leaveProfession(p)
+				w.itemsChanged(p)
+			}
 			w.saveProgress(p)
 		}
 		w.exWarpNpc(n, b)
@@ -584,6 +588,8 @@ func (w *World) exFreeIf(p *entity, name string, n, flg int) bool {
 		return exCmp(n, lsSection(w.saHour()), flg)
 	case "TRANS": // _NPC_EXCHANGEMANTRANS
 		return exCmp(n, c.Trans, flg)
+	case "CLASS":
+		return exCmp(n, c.Profession, flg)
 	}
 	if strings.Contains(name, "reITEM") { // _ADD_reITEM：道具栏的空格数
 		return exCmp(n, w.freeBagSlots(p), flg)

@@ -492,7 +492,7 @@ func (w *World) metamo(e *entity, pet *Pet, secs int) bool {
 		w.sysMsg(e, "无法变身，骑乘中不能变身！", colorYellow)
 		return false
 	}
-	if wp := w.weapon(e.inv); wp != nil && (wp.Type == data.ItemBow || wp.Type == data.ItemBoundThrow ||
+	if wp := w.weapon(e); wp != nil && (wp.Type == data.ItemBow || wp.Type == data.ItemBoundThrow ||
 		wp.Type == data.ItemBreakThrow || wp.Type == data.ItemBoomerang) {
 		w.sysMsg(e, "使用远距离武器无法变身！", colorYellow)
 		return false

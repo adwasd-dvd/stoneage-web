@@ -47,7 +47,7 @@ func (w *World) residentDecisionState(e *entity) residentDecisionState {
 		CombatAttack: combat.Atk, CombatDefense: combat.Def, CombatSpeed: combat.Quick,
 		FreeBag: w.freeBagSlots(e), Gold: e.char.Gold, Spendable: w.residentDiscretionaryGold(e),
 		Reserve: w.residentCashReserve(e), Debt: r.credit.Principal,
-		Weapon: w.weapon(e.inv) != nil, HealingSpirit: w.residentHasHealingSpirit(e),
+		Weapon: w.weapon(e) != nil, HealingSpirit: w.residentHasHealingSpirit(e),
 	}
 	if fighter.Ride != nil && fighter.Ride.HP > 0 {
 		s.Mounted = true

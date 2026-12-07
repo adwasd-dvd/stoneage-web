@@ -764,19 +764,20 @@ func (w *World) distributeResidentPoints(e *entity, points, level int) {
 		style = e.aiActor.resident.disposition.Style
 	}
 	for i := range min(points, c.Points) {
+		stat := 3
 		switch {
 		case style == "养宠" && level <= 30 && i%3 == 1:
-			c.Vital++
+			stat = 0
 		case style == "冲级" && level <= 30 && i%3 == 1:
-			c.Str++
+			stat = 1
 		case level <= 30 && i%3 == 2, level <= 60 && level > 30 && i%3 == 1, level > 60 && i%3 != 0:
-			c.Tgh++
+			stat = 2
 		case level > 30 && level <= 60 && i%3 == 2:
-			c.Str++
-		default:
-			c.Dex++
+			stat = 1
 		}
-		c.Points--
+		if !spendStatPoint(e, stat) {
+			spendStatPoint(e, 0)
+		}
 	}
 }
 

@@ -10,7 +10,7 @@ import (
 // changing the character or consuming the battle RNG.
 func (w *World) residentBattleBuild(e *entity, stats workStats) battle.Fighter {
 	f := battle.Fighter{Atk: stats.Atk, Def: stats.Def, Quick: stats.Quick, Weapon: -1}
-	if weapon := w.weapon(e.inv); weapon != nil {
+	if weapon := w.weapon(e); weapon != nil {
 		f.Weapon = weapon.Type
 	}
 	if e.char.Pig <= 0 {

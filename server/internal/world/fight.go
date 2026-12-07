@@ -306,12 +306,16 @@ type workStats struct {
 func (w *World) stats(e *entity) workStats {
 	c := e.char
 	d := battle.Derive(float64(c.Vital*100), float64(c.Str*100), float64(c.Tgh*100), float64(c.Dex*100))
-	s := workStats{Atk: d.Atk, Def: d.Def, Quick: d.Quick, MaxHP: d.HP, MaxMP: 100, Charm: c.Charm, Luck: max(1, e.char.Luck),
+	baseMP := 100
+	if c.Profession == professionWizard {
+		baseMP = 150
+	}
+	s := workStats{Atk: d.Atk, Def: d.Def, Quick: d.Quick, MaxHP: d.HP, MaxMP: baseMP, Charm: c.Charm, Luck: max(1, e.char.Luck),
 		Attr: [4]int{c.Earth * 10, c.Water * 10, c.Fire * 10, c.Wind * 10}}
 	if e.inv == nil {
 		return s
 	}
-	mods, attr := w.equipMods(e.inv[:data.EquipSlots], [5]int{d.Atk, d.Def, d.Quick, d.HP, 100})
+	mods, attr := w.equipMods(e.inv[:data.EquipSlots], [5]int{d.Atk, d.Def, d.Quick, d.HP, baseMP}, c.Profession)
 	// ITEM_equipEffect：攻击力最少 0，防御力与敏捷最少 -100（会是负数，状态窗口照样显示负数）
 	s.Atk = max(0, s.Atk+mods[data.ModAtk])
 	s.Def = max(minDefQuick, s.Def+mods[data.ModDef])
@@ -345,7 +349,7 @@ func (w *World) playerFighter(e *entity, slot int) *battle.Fighter {
 		MP: min(c.MP, s.MaxMP), MaxMP: s.MaxMP, Atk: s.Atk, Def: s.Def, Quick: s.Quick, Charm: s.Charm,
 		Base: [4]float64{float64(c.Vital * 100), float64(c.Str * 100), float64(c.Tgh * 100), float64(c.Dex * 100)},
 		Attr: s.Attr, Luck: s.Luck, Player: true, CharID: int(c.ID), Weapon: -1, DuelPoints: c.DP}
-	if wp := w.weapon(e.inv); wp != nil {
+	if wp := w.weapon(e); wp != nil {
 		f.Weapon, f.AttackMin, f.AttackMax = wp.Type, wp.AttackMin, wp.AttackMax
 	}
 	f.Ride = w.mount(e)
@@ -991,12 +995,9 @@ func (w *World) StatUp(charID, stat int) {
 		if e == nil || e.fight != nil || e.char.Points <= 0 || stat < 0 || stat > 3 {
 			return
 		}
-		c := &e.char
-		full := c.HP < 0
-		*[]*int{&c.Vital, &c.Str, &c.Tgh, &c.Dex}[stat]++
-		c.Points--
-		if full {
-			c.HP = -1
+		if !spendStatPoint(e, stat) {
+			w.sysMsg(e, "这个能力已达职业上限。", colorYellow)
+			return
 		}
 		w.sendStatus(e)
 		w.saveProgress(e)
@@ -1083,6 +1084,9 @@ func (w *World) charDetail(e *entity, s workStats) []string {
 		fmt.Sprintf("魅力 %d　运气 %d　转生 %d", s.Charm, s.Luck, c.Trans),
 		fmt.Sprintf("属性 地%d 水%d 火%d 风%d", s.Attr[0], s.Attr[1], s.Attr[2], s.Attr[3]),
 		fmt.Sprintf("声望 %d　DP %d", c.Fame/100, c.DP),
+	}
+	if c.Profession > professionNone && c.Profession < len(professionNames) {
+		out = append(out, fmt.Sprintf("职业 %s Lv.%d　职业技能点 %d", professionNames[c.Profession], c.ProfessionLevel, c.ProfessionPoints))
 	}
 	next := -1
 	if w.game.Battle != nil {

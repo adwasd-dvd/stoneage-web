@@ -119,6 +119,42 @@ func (w *World) giveUpPet(p *entity, i int) {
 	w.sysMsg(p, "交出"+pet.Name+"。", colorWhite)
 }
 
+// eventPetReturns selects the pets an NPC can collect with DelPet. Unlike
+// ExChangeMan, the WarpMan condition matches ordinary and quest pets alike.
+func eventPetReturns(p *entity, spec string) ([]int, bool) {
+	if p.fight != nil {
+		return nil, false
+	}
+	var slots []int
+	var selected [PetSlots]bool
+	for _, term := range strings.Split(spec, ",") {
+		pc := parseExPet(term)
+		if pc.temp <= 0 || pc.count <= 0 {
+			return nil, false
+		}
+		if strings.Contains(term, "!=") {
+			pc.flg = exNe
+		}
+		exact := strings.Contains(term, "*")
+		count := 0
+		for slot, pet := range p.pets.Pets {
+			if selected[slot] || pet == nil || pet.Away || pet.TempNo != pc.temp || !exCmp(pc.level, pet.Level, pc.flg) {
+				continue
+			}
+			slots = append(slots, slot)
+			selected[slot] = true
+			count++
+			if exact && count == pc.count {
+				break
+			}
+		}
+		if exact && count < pc.count {
+			return nil, false
+		}
+	}
+	return slots, true
+}
+
 // exGetPet 是 NPC_EventAddPet：宠物栏满了回 false（原版显示 PetFullMsg）；参数是敌人编号，有 "," 时随机一种；
 // 接下委托（mode 0）给的是任务宠物（CHAR_ENDEVENT = 1），交换（mode 1）给的是一般宠物。
 func (w *World) exGetPet(p *entity, spec string, mode int) bool {

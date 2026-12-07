@@ -2,10 +2,42 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"testing"
 )
+
+func TestProfessionMigration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(schema); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`
+		INSERT INTO accounts(id, name, pass_hash, pass_salt, created_at) VALUES(1, 'old', X'', X'', 0);
+		INSERT INTO characters(id, account_id, name, sprite, hometown, floor, x, y, created_at)
+			VALUES(1, 1, 'old player', 100000, 0, 1000, 1, 2, 0);
+	`)
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := OpenSQLite(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	c, err := s.GetCharacter(t.Context(), 1, 1)
+	if err != nil || c.Name != "old player" || c.Profession != 0 || c.ProfessionLevel != 0 ||
+		c.ProfessionPoints != 0 || c.ProfessionResist != [3]int{} {
+		t.Fatalf("legacy character did not migrate as unclassed: %+v, %v", c, err)
+	}
+}
 
 func TestAIProfileHistoryOutlivesRollingSnapshot(t *testing.T) {
 	ctx := t.Context()

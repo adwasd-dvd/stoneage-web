@@ -91,14 +91,14 @@ func (w *World) addItem(inv *inventory, it *Item) int {
 
 // equipMods 是 ITEM_equipEffect：所有装备的能力加总。参数里写了"攻""防""敏""体""气""运""魅""回"的，那一项是百分比。
 // items 是装备着的那几格（角色的装备位或宠物身上的道具），base 是不含装备时的攻、防、敏、HP、MP（用于百分比）。
-func (w *World) equipMods(items []*Item, base [5]int) (mods [data.ModCount]int, attrib [4]int) {
+func (w *World) equipMods(items []*Item, base [5]int, profession int) (mods [data.ModCount]int, attrib [4]int) {
 	keys := []string{"攻", "防", "敏", "体", "气", "运", "魅", "回"}
 	for _, it := range items {
 		if it == nil {
 			continue
 		}
 		def := w.game.Items[it.ID]
-		if def == nil || def.NeedProfession > 0 { // 职业不合的装备没有效果（CHAR_complianceParameter 前先拿下，见 unequipProfession）
+		if def == nil || def.NeedProfession > 0 && def.NeedProfession != profession {
 			continue
 		}
 		for i := range mods {
@@ -145,7 +145,7 @@ func (w *World) weaponSprite(e *entity) int {
 		return base
 	}
 	cat := data.ItemFist
-	if wp := w.weapon(e.inv); wp != nil {
+	if wp := w.weapon(e); wp != nil {
 		cat = wp.Type
 	}
 	if cat < 0 || cat > data.ItemBow {
@@ -155,9 +155,9 @@ func (w *World) weaponSprite(e *entity) int {
 }
 
 // weapon 回传装备的武器（没有时 nil）。
-func (w *World) weapon(inv *inventory) *data.ItemDef {
-	if it := inv[data.SlotArm]; it != nil {
-		return w.game.Items[it.ID]
+func (w *World) weapon(e *entity) *data.ItemDef {
+	if d := w.itemDef(e.inv[data.SlotArm]); d != nil && (d.NeedProfession <= 0 || d.NeedProfession == e.char.Profession) {
+		return d
 	}
 	return nil
 }
@@ -329,8 +329,8 @@ func (w *World) canEquip(e *entity, it *Item, slot int) error {
 	if e.char.Trans == 0 && def.Level > e.char.Level {
 		return fmt.Errorf("等级不够，无法装备")
 	}
-	// CHAR_EquipItem（_ITEMSET4_TXT）：腕力、敏捷、转生次数不够，或要职业的道具（没有职业系统，人物都是无职业）都不能装备
-	if def.NeedProfession != 0 {
+	// CHAR_EquipItem（_ITEMSET4_TXT）：装备需要的职业、腕力、敏捷和转生次数。
+	if def.NeedProfession != 0 && def.NeedProfession != e.char.Profession {
 		return fmt.Errorf("职业不符，无法装备")
 	}
 	if e.char.Str*100 < def.NeedStr || e.char.Dex*100 < def.NeedDex || e.char.Trans < def.NeedTrans {
@@ -346,7 +346,7 @@ func (w *World) canEquip(e *entity, it *Item, slot int) error {
 // unequipProfession 是 _CHAR_PROFESSION 上线时的修正（char.c）：与人物职业不合的装备拿下放进道具栏（道具栏满了就留在身上，但没有效果）。
 func (w *World) unequipProfession(e *entity) {
 	for i := 0; i < data.EquipSlots; i++ {
-		if d := w.itemDef(e.inv[i]); d != nil && d.NeedProfession > 0 {
+		if d := w.itemDef(e.inv[i]); d != nil && d.NeedProfession > 0 && d.NeedProfession != e.char.Profession {
 			it := e.inv[i]
 			e.inv[i] = nil
 			if w.addItem(e.inv, it) < 0 {

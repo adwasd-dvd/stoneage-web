@@ -339,6 +339,19 @@ func (w *World) warpmanReply(p, n *entity, win *npcWindow, button int) {
 // 原版一项一项做，后面的失败时前面的已经做了（例如钱扣了、道具不够）；这里先全部检查，都可以才一起做。
 func (w *World) runEventAction(p *entity, arg string) bool {
 	c := &p.char
+	class := professionNone
+	classSpec, changeClass := data.ArgField(arg, "PROFESSION")
+	if changeClass {
+		var err error
+		class, err = strconv.Atoi(strings.TrimSpace(classSpec))
+		if err != nil {
+			return false
+		}
+		if reason := professionChangeError(p, class); reason != "" {
+			w.sysMsg(p, reason, colorYellow)
+			return false
+		}
+	}
 	delGold, hasDel := data.ArgField(arg, "DelGold")
 	if hasDel && c.Gold < data.Atoi(delGold) {
 		w.sysMsg(p, "你身上的钱不够喔！", colorYellow)
@@ -361,6 +374,15 @@ func (w *World) runEventAction(p *entity, arg string) bool {
 			return false
 		}
 	}
+	var returnedPets []int
+	if spec, ok := data.ArgField(arg, "DelPet"); ok {
+		var valid bool
+		returnedPets, valid = eventPetReturns(p, spec)
+		if !valid {
+			w.sysMsg(p, "没有符合交付条件的宠物。", colorYellow)
+			return false
+		}
+	}
 	var pets []*data.Enemy
 	if spec, ok := data.ArgField(arg, "AddPet"); ok {
 		for _, s := range strings.Split(spec, ",") {
@@ -368,7 +390,7 @@ func (w *World) runEventAction(p *entity, arg string) bool {
 				pets = append(pets, en)
 			}
 		}
-		if len(pets) > p.pets.freeCount() {
+		if len(pets) > p.pets.freeCount()+len(returnedPets) {
 			w.sysMsg(p, "宠物栏已满。", colorYellow)
 			return false
 		}
@@ -388,6 +410,9 @@ func (w *World) runEventAction(p *entity, arg string) bool {
 		w.addItem(p.inv, w.newItem(def))
 		w.sysMsg(p, "拿到"+def.Name+"。", colorYellow)
 	}
+	for _, slot := range returnedPets {
+		w.giveUpPet(p, slot)
+	}
 	for _, en := range pets {
 		pet := w.petFromEnemy(en)
 		pet.VariableAI = 10000 // NPC_ActionAddPet 的初始忠诚修正
@@ -396,12 +421,23 @@ func (w *World) runEventAction(p *entity, arg string) bool {
 		w.sysMsg(p, "得到"+pet.Name+"。", colorYellow)
 	}
 	flagsChanged := w.runEventFlags(p, arg)
-	if len(pets) > 0 {
+	if changeClass {
+		if class == professionNone {
+			w.leaveProfession(p)
+		} else {
+			w.joinProfession(p, class)
+			if _, ok := data.ArgField(arg, "OK_MSG"); !ok {
+				w.sysMsg(p, "欢迎加入！", colorYellow)
+			}
+		}
+	}
+	petsChanged := len(pets)+len(returnedPets) > 0
+	if petsChanged {
 		w.petsChanged(p)
 	}
-	if hasAdd || hasDel || hasDelItem || len(adds) > 0 {
+	if hasAdd || hasDel || hasDelItem || len(adds) > 0 || changeClass {
 		w.itemsChanged(p) // 金钱、道具、存档
-	} else if flagsChanged && len(pets) == 0 {
+	} else if flagsChanged && !petsChanged {
 		w.saveProgress(p)
 	}
 	return true
@@ -491,15 +527,7 @@ func (w *World) warpNPCByArg(n *entity, arg string) {
 		return
 	}
 	pt := w.randomWarpPoint(spec)
-	floor, x, y := pt[0], pt[1], pt[2]
-	f := w.game.Floors[floor]
-	if f == nil || x < 0 || y < 0 || x >= f.W || y >= f.H {
-		return
-	}
-	w.removeFromFloor(n)
-	n.floor, n.x, n.y = floor, x, y
-	w.addToFloor(n)
-	w.announce(n)
+	w.exMoveNpc(n, pt[0], pt[1], pt[2])
 }
 
 func (w *World) randomWarpPoint(spec string) [3]int {
