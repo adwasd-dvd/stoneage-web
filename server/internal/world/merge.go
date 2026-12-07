@@ -468,18 +468,28 @@ func (w *World) petFixItem(e *entity, slots []int) int {
 // petInslay 是 PETSKILL_Inslay：选一件精工装备（TYPECODE 含 INSLAY）与几颗宝石（有 TYPECODE 的），一颗一颗镶上去，
 // 镶好的宝石用掉；中途镶不下就停（之前镶上的照算）。
 func (w *World) petInslay(e *entity, s *data.Skill, slots []int) int {
+	const maxInlaySelection = 15
 	base := -1
 	var picked []int
-	for _, x := range slots {
-		if x < 0 || e.inv[x] == nil || w.game.Items[e.inv[x].ID] == nil {
+	for _, x := range slots[:min(len(slots), maxInlaySelection)] {
+		if x < 0 {
 			continue
+		}
+		item := e.inv[x]
+		def := w.itemDef(item)
+		if def == nil {
+			continue
+		}
+		if def.CanPile && item.count() > 1 {
+			w.sysMsg(e, "请拆分叠加物品后再进行精工。", colorYellow)
+			return 0
 		}
 		for _, y := range picked {
 			if y == x {
 				return 0
 			}
 		}
-		tc := w.game.Items[e.inv[x].ID].TypeCode
+		tc := def.TypeCode
 		if tc == "" || tc == "NULL" {
 			w.sysMsg(e, "这样物品不适合精工。", colorYellow)
 			return 0
@@ -507,7 +517,7 @@ func (w *World) petInslay(e *entity, s *data.Skill, slots []int) int {
 			ret = 0
 			break
 		}
-		e.inv[x] = nil // CHAR_DelItem
+		w.useUp(e, x) // CHAR_DelItem
 	}
 	w.itemsChanged(e)
 	return ret
