@@ -40,10 +40,7 @@ func (w *World) angelMissionCondition(e *entity, name string, mission int) bool 
 		w.log.Warn("读取天使召唤归属失败", "err", err)
 		return false
 	}
-	if m.State == store.AngelMissionActive && m.Deadline <= w.now().Unix() {
-		m.State = store.AngelMissionExpired
-	}
-	if m.Mission != mission || m.State != state {
+	if m.Mission != mission || m.StateAt(w.now().Unix()) != state {
 		return false
 	}
 	owner, item := m.AngelID, angelTokenID
@@ -64,7 +61,7 @@ func (w *World) angelMissionCondition(e *entity, name string, mission int) bool 
 	return false
 }
 
-const angelAskSeq = 227
+const angelAskSeq = 520 // CHAR_WINDOWTYPE_ANGEL_ASK
 
 const angelInvitation = "目前魔族肆虐，精灵们需要你的帮忙，前往寻找勇者来消灭这些魔族，你是否愿意帮忙？"
 
@@ -170,6 +167,9 @@ func (w *World) answerAngelOffer(p *entity, id int64, button int) {
 		if err := w.db.DeclineAngelMission(ctx, m.ID, p.char.ID); err != nil {
 			w.log.Warn("谢绝精灵召唤失败", "err", err)
 			w.showAngelOffer(p, m)
+		} else {
+			p.client.Send(&proto.NpcWindow{Seq: -1, Buttons: BtnOK, Kind: "message",
+				Text: "真是遗憾。\n少了你的帮助，看来魔族会继续危害大陆的人民了。"})
 		}
 		return
 	}
@@ -211,7 +211,10 @@ func (w *World) answerAngelOffer(p *entity, id int64, button int) {
 	}
 	p.inv, p.char.Items = &next, next.String()
 	w.sendInventory(p)
-	w.sysMsg(p, "得到使者和勇者的信物，请将勇者的信物转交给勇者。", colorYellow)
+	w.sysMsg(p, "得到使者的信物。", colorYellow)
+	w.sysMsg(p, "得到勇者的信物。", colorYellow)
+	p.client.Send(&proto.NpcWindow{Seq: -1, Buttons: BtnYes, Kind: "message",
+		Text: "非常感谢你答应帮忙，那我就将信物交给你了，请将勇者的信物转交给勇者。"})
 }
 
 // assignedAngelToken verifies that the token belongs to the user's current
@@ -246,15 +249,17 @@ func (w *World) useAngelMissionToken(e *entity, it *Item) {
 	asAngel := e.char.ID == m.AngelID
 	angelToken := it.ID == angelTokenID
 	if asAngel == angelToken {
-		if m.State == store.AngelMissionExpired || m.Deadline != 0 && m.Deadline <= w.now().Unix() {
+		now := w.now().Unix()
+		state := m.StateAt(now)
+		if state == store.AngelMissionExpired {
 			w.sysMsg(e, "很可惜，使者和勇者并没有在时限内完成使命。", colorYellow)
 			return
 		}
-		remaining := max(int64(0), m.Deadline-w.now().Unix())
+		remaining := max(int64(0), m.Deadline-now)
 		hours, minutes := remaining/3600, remaining%3600/60
-		if m.State == store.AngelMissionHeroComplete {
+		if state == store.AngelMissionHeroComplete {
 			w.sysMsg(e, fmt.Sprintf("使命已经完成了，可以去领奖了，还剩 %d 小时 %d 分。", hours, minutes), colorYellow)
-		} else if mission, ok := w.game.AngelMissions[m.Mission]; m.State == store.AngelMissionActive && ok {
+		} else if mission, ok := w.game.AngelMissions[m.Mission]; state == store.AngelMissionActive && ok {
 			if asAngel {
 				w.sysMsg(e, fmt.Sprintf("请把勇者的信物交给勇者。%s，还剩 %d 小时 %d 分。", mission.Detail, hours, minutes), colorYellow)
 			} else {

@@ -27,6 +27,20 @@ type AngelMission struct {
 	AngelClaimed, HeroClaimed bool
 }
 
+func (m AngelMission) StateAt(now int64) AngelMissionState {
+	if (m.State == AngelMissionActive || m.State == AngelMissionHeroComplete) &&
+		m.Deadline > 0 && m.Deadline <= now {
+		return AngelMissionExpired
+	}
+	return m.State
+}
+
+type AngelMissionEntry struct {
+	AngelMission
+	AngelAccount, AngelName string
+	HeroAccount, HeroName   string
+}
+
 var ErrAngelMissionUnavailable = errors.New("angel mission unavailable")
 
 type AngelMissionEvents struct {
@@ -77,6 +91,34 @@ func (s *sqliteStore) FindAngelMission(ctx context.Context, characterID int64) (
 		return AngelMission{}, nil
 	}
 	return m, err
+}
+
+func (s *sqliteStore) ListAngelMissions(ctx context.Context, account string) ([]AngelMissionEntry, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT m.id,m.angel_id,m.hero_id,m.mission,m.state,m.deadline,
+		m.angel_claimed,m.hero_claimed,aa.name,a.name,ha.name,h.name
+		FROM angel_missions m
+		JOIN characters a ON a.id=m.angel_id JOIN accounts aa ON aa.id=a.account_id
+		JOIN characters h ON h.id=m.hero_id JOIN accounts ha ON ha.id=h.account_id
+		WHERE ?='all' OR aa.name=? OR ha.name=? ORDER BY m.id`, account, account, account)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var entries []AngelMissionEntry
+	for rows.Next() {
+		var e AngelMissionEntry
+		if err := rows.Scan(&e.ID, &e.AngelID, &e.HeroID, &e.Mission, &e.State, &e.Deadline,
+			&e.AngelClaimed, &e.HeroClaimed, &e.AngelAccount, &e.AngelName, &e.HeroAccount, &e.HeroName); err != nil {
+			return nil, err
+		}
+		entries = append(entries, e)
+	}
+	return entries, rows.Err()
+}
+
+func (s *sqliteStore) ClearAngelMission(ctx context.Context, id int64) error {
+	res, err := s.db.ExecContext(ctx, "DELETE FROM angel_missions WHERE id=?", id)
+	return angelMissionChanged(res, err)
 }
 
 // AcceptAngelMission activates the exact offer and writes both bound tokens

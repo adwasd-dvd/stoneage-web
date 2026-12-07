@@ -126,6 +126,8 @@ type Store interface {
 	TakeMails(ctx context.Context, to int64) ([]string, error)
 	OfferAngelMission(ctx context.Context, mission AngelMission, events [2]AngelMissionEvents) (AngelMission, error)
 	FindAngelMission(ctx context.Context, characterID int64) (AngelMission, error)
+	ListAngelMissions(ctx context.Context, account string) ([]AngelMissionEntry, error)
+	ClearAngelMission(ctx context.Context, id int64) error
 	AcceptAngelMission(ctx context.Context, id, angelID, now, deadline int64, items string) error
 	DeclineAngelMission(ctx context.Context, id, angelID int64) error
 	CompleteAngelMission(ctx context.Context, id, heroID, now int64, items string, events AngelMissionEvents) error
