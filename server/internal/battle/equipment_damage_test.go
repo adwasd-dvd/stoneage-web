@@ -35,3 +35,23 @@ func TestEquipmentDamageNativeOrder(t *testing.T) {
 		t.Fatalf("reversed RAND interval = %v, want -6", got)
 	}
 }
+
+func TestEquipmentDamageAppliesPerMountedComboHit(t *testing.T) {
+	b := New(rnd(41))
+	a := &Fighter{Slot: 0, Player: true, HP: 100, Atk: 120, Level: 20,
+		Ride:              &Mount{HP: 100, MaxHP: 100, Atk: 30},
+		PhysicalEquipment: PhysicalEquipment{OtherDamage: 100}}
+	pet := &Fighter{Slot: 5, Pet: true, HP: 100, Atk: 120, Level: 20, Loyalty: 100}
+	d := &Fighter{Slot: 10, Player: true, HP: 1000, MaxHP: 1000, Def: 200, Level: 20}
+	for _, f := range []*Fighter{a, pet, d} {
+		b.Add(f)
+	}
+	group := []turnAction{{slot: a.Slot, f: a}, {slot: pet.Slot, f: pet}}
+	commands := map[int]Command{a.Slot: {Kind: Attack, Target: d.Slot}, pet.Slot: {Kind: Attack, Target: d.Slot}}
+	var events []Event
+	b.executeCombo(group, commands, &events)
+	if len(events) != 2 || events[0].Damage < 21 || events[1].Damage != 1 ||
+		d.HP != 1000-events[0].Damage-events[1].Damage {
+		t.Fatalf("mounted player's bonus should affect only its own combo hit: %+v, target HP %d", events, d.HP)
+	}
+}
