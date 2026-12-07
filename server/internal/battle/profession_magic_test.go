@@ -458,3 +458,84 @@ func TestSpiritMagicUsesEquipmentElementalResistance(t *testing.T) {
 		t.Fatalf("expected only the matching spirit element to reduce damage: base %d, water %d, fire %d", baseline, wrong, fire)
 	}
 }
+
+func TestProfessionIceMirrorUsesDefenderAndOriginalCosts(t *testing.T) {
+	for _, tc := range []struct{ raw, rank, mp int }{
+		{100, 1, 20}, {2100, 3, 25}, {4100, 5, 30}, {6100, 7, 35}, {8100, 9, 40}, {10000, 10, 40},
+	} {
+		use, ok := ProfessionUse(data.ProfessionSkill{ID: 14, Use: 1, MP: 10}, tc.raw)
+		if !ok || use.Self || use.Rank != tc.rank || use.MP != tc.mp {
+			t.Errorf("wrong Ice Mirror cost or rank for %+v: %+v", tc, use)
+		}
+	}
+	target := &Fighter{Player: true, Def: 400, Base: [4]float64{0, 0, 10099}}
+	if got := professionIceMirrorPower(target, 1); got != 175 {
+		t.Errorf("rank one power = %d, want 175", got)
+	}
+	target.Def = 1500
+	if got := professionIceMirrorPower(target, 10); got != 1440 {
+		t.Errorf("player power = %d, want 1440", got)
+	}
+	target.Player, target.Pet = false, true
+	if got := professionIceMirrorPower(target, 10); got != 1440 {
+		t.Errorf("battle pet power = %d, want 1440", got)
+	}
+	target.Pet = false
+	if got := professionIceMirrorPower(target, 10); got != 800 {
+		t.Errorf("enemy power = %d, want capped 800", got)
+	}
+	target.Player, target.Def = true, 100
+	target.Ride = &Mount{HP: 400, Def: 500}
+	if got := professionIceMirrorPower(target, 10); got != 468 {
+		t.Errorf("mounted defender power = %d, want 468", got)
+	}
+}
+
+func TestProfessionIceMirrorRetargetsAndUsesElementalResistance(t *testing.T) {
+	skill := &data.ProfessionSkill{ID: 14, Name: "冰镜术", ReadySprite: 101697, AttackSprite: 101652,
+		Options: "冰|0|1|0|0|0|0|0|0|50|0|-50"}
+	for _, tc := range []struct {
+		casterSlot, targetSlot, retiredSlot, wantDamage int
+		animation                                       string
+	}{
+		{0, 12, 10, 315, "0|0|0|0|-50|101697"},
+		{10, 2, 0, 315, "0|0|0|0|50|101697"},
+	} {
+		b := New(rnd(3))
+		caster := &Fighter{Slot: tc.casterSlot, Player: true, HP: 1000, MP: 15}
+		target := &Fighter{Slot: tc.targetSlot, HP: 1000, Def: 600, Base: [4]float64{0, 0, 10000}}
+		target.EquippedMagic.ProfessionSuit[ProfessionIce] = 50
+		b.Add(caster)
+		b.Add(target)
+		b.Add(&Fighter{Slot: tc.retiredSlot, HP: 0})
+		var practice int
+		b.OnProfessionPractice = func(f *Fighter, skill ProfessionPractice) {
+			if f == caster && skill == PracticeProfessionIce {
+				practice++
+			}
+		}
+		var events []Event
+		b.useProfessionSkill(caster, Command{Kind: Profession, Target: tc.retiredSlot, ProfessionSkill: skill, ProfessionRank: 10}, &events)
+		if len(events) != 1 || events[0].Target != target.Slot || events[0].Effect != 101652 ||
+			events[0].Damage != tc.wantDamage || events[0].ActorMP != 15 || events[0].Att != tc.animation || practice != 1 {
+			t.Fatalf("unexpected Ice Mirror event: %+v, practice %d", events, practice)
+		}
+	}
+}
+
+func TestProfessionIceMirrorInitiativeUsesCasterQuickness(t *testing.T) {
+	b := New(rnd(4))
+	caster := &Fighter{Slot: 0, Player: true, HP: 1000, Quick: 120,
+		Ride: &Mount{HP: 1000, Quick: 1000}}
+	target := &Fighter{Slot: 10, Player: true, HP: 1000, Quick: 106}
+	b.Add(caster)
+	b.Add(target)
+	skill := &data.ProfessionSkill{ID: 14}
+	events := b.Resolve(map[int]Command{
+		caster.Slot: {Kind: Profession, Target: target.Slot, ProfessionSkill: skill, ProfessionRank: 10},
+		target.Slot: {Kind: Guard},
+	})
+	if len(events) != 2 || events[0].Actor != target.Slot || events[0].Kind != Guard || events[1].Kind != Magic {
+		t.Fatalf("Ice Mirror should use the original 20–50%% initiative penalty before the mount's speed: %+v", events)
+	}
+}

@@ -99,6 +99,12 @@ func (b *Battle) castProfessionAttackMagic(f *Fighter, targets []int, c Command,
 		if firstSide == 0 {
 			effect, xCol = 101642, 9
 		}
+	case 14:
+		element, training = ProfessionIce, PracticeProfessionIce
+		xCol = 11
+		if firstSide == 0 {
+			xCol = 9
+		}
 	}
 	if element >= 0 && f.Player && b.OnProfessionPractice != nil {
 		b.OnProfessionPractice(f, training)
@@ -122,7 +128,11 @@ func (b *Battle) castProfessionAttackMagic(f *Fighter, targets []int, c Command,
 			areaCanMiss && b.randi(1, 100) >= 75 || chargedCanMiss && b.randi(1, 100) >= 90 {
 			e.Result = Dodge
 		} else {
-			hit := professionMagicDamage(f, t, element, power, skill.ID == 3)
+			hitPower := power
+			if skill.ID == 14 {
+				hitPower = professionIceMirrorPower(t, rank)
+			}
+			hit := professionMagicDamage(f, t, element, hitPower, skill.ID == 3)
 			if element == ProfessionThunder && t.status[StWater] > 0 && b.randi(1, 100) < 75 {
 				hit *= 3
 			}
@@ -204,6 +214,20 @@ func professionMagicDamage(f, t *Fighter, element, power int, doom bool) int {
 		return max(0, total/3)
 	}
 	return max(0, component(professionDamageElement[element], element))
+}
+
+func professionIceMirrorPower(t *Fighter, rank int) int {
+	defense := float32(t.rideDef())
+	baseDefense := float32(int(t.Base[2]) / 100)
+	rate := float32(rank*5 + 5)
+	if rank >= 10 {
+		rate = 60
+	}
+	power := 120 + int(defense*rate/100+(defense-baseDefense)*rate/200)
+	if t.Enemy() {
+		return min(800, power)
+	}
+	return power
 }
 
 func (b *Battle) applyProfessionMagicDamage(f, t *Fighter, damage int, e *Event) {
