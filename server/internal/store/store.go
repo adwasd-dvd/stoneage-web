@@ -126,15 +126,16 @@ type Store interface {
 	PutMail(ctx context.Context, to int64, body string) error
 	TakeMails(ctx context.Context, to int64) ([]string, error)
 	OfferAngelMission(ctx context.Context, mission AngelMission, events [2]AngelMissionEvents) (AngelMission, error)
-	FindAngelMission(ctx context.Context, characterID int64) (AngelMission, error)
+	FindAngelMission(ctx context.Context, actor AngelMissionActor) (AngelMission, error)
 	ListAngelMissions(ctx context.Context, account string) ([]AngelMissionEntry, error)
 	ClearAngelMission(ctx context.Context, id int64) error
 	SweepAngelMissions(ctx context.Context, now int64) error
-	AcceptAngelMission(ctx context.Context, id, angelID, now, deadline int64, items string) error
-	DeclineAngelMission(ctx context.Context, id, angelID int64) error
-	CompleteAngelMission(ctx context.Context, id, heroID, now, fallbackLimit int64, items string, events AngelMissionEvents) error
-	ClaimAngelMissionReward(ctx context.Context, id, characterID int64, items string) error
-	AngelHeroCompletions(ctx context.Context, heroID int64) (int, error)
+	AcceptAngelMission(ctx context.Context, id int64, actor AngelMissionActor, now, deadline int64, items string) error
+	DeclineAngelMission(ctx context.Context, id int64, actor AngelMissionActor) error
+	CompleteAngelMission(ctx context.Context, id int64, actor AngelMissionActor, now, fallbackLimit int64, items string, events AngelMissionEvents) error
+	ClaimAngelMissionReward(ctx context.Context, id int64, actor AngelMissionActor, items string) error
+	CommitAngelMissionHandoff(ctx context.Context, m AngelMission, angelItems, heroItems string) error
+	AngelHeroCompletions(ctx context.Context, actor AngelMissionActor) (int, error)
 	Close() error
 }
 
@@ -250,6 +251,12 @@ var migrations = []string{
 		hero_id INTEGER PRIMARY KEY REFERENCES characters(id) ON DELETE CASCADE,
 		completions INTEGER NOT NULL
 	)`,
+	`CREATE TABLE IF NOT EXISTS angel_resident_hero_counts(
+		profile TEXT NOT NULL,
+		actor_id INTEGER NOT NULL,
+		completions INTEGER NOT NULL,
+		PRIMARY KEY(profile,actor_id)
+	) WITHOUT ROWID`,
 }
 
 // OpenSQLite 打开（必要时创建）数据库文件。
@@ -268,6 +275,10 @@ func OpenSQLite(path string) (Store, error) {
 			db.Close()
 			return nil, fmt.Errorf("升级表结构：%w", err)
 		}
+	}
+	if err := upgradeAngelMissionActors(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("升级精灵召唤角色标识：%w", err)
 	}
 	return &sqliteStore{db: db}, nil
 }

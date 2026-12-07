@@ -39,6 +39,8 @@ type aiActorProfile struct {
 	suspended          bool
 	modelCalls         [3]time.Time
 	resident           *aiResident
+	angelHandoff       bool
+	nextAngelHandoff   time.Time
 	history            []aiActorMilestone
 }
 
@@ -562,6 +564,7 @@ func (w *World) placeAIActor(p *aiActorProfile, floor, x, y int) *entity {
 	w.loginAttach(e)
 	w.placeOnFloor(e, floor, x, y, e.dir)
 	w.maintainAIActorMount(e)
+	w.resumeResidentAngelHandoff(e)
 	w.saveAIActor(e)
 	return e
 }

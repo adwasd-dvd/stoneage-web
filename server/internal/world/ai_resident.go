@@ -243,7 +243,7 @@ func (w *World) stepAIResident(e *entity) {
 			}
 		}()
 	}
-	if w.prepareAIResident(e) {
+	if w.prepareAIResident(e) || w.stepResidentAngelHandoff(e) {
 		return
 	}
 	if w.aiActors.adaptiveTraining && w.stepResidentBrudeRendezvous(e) {
@@ -759,6 +759,7 @@ func residentExpeditionWaypoint(e *entity) (aiWaypoint, bool) {
 // level separately so a multi-level win respects the level breakpoints.
 func (w *World) distributeResidentPoints(e *entity, points, level int) {
 	c := &e.char
+	before := c.Points
 	style := ""
 	if e.aiActor != nil && e.aiActor.resident != nil {
 		style = e.aiActor.resident.disposition.Style
@@ -778,6 +779,9 @@ func (w *World) distributeResidentPoints(e *entity, points, level int) {
 		if !spendStatPoint(e, stat) {
 			spendStatPoint(e, 0)
 		}
+	}
+	if before > 0 && c.Points == 0 && isAngelResident(e) {
+		w.selectAngel(e)
 	}
 }
 

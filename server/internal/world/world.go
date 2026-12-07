@@ -135,6 +135,9 @@ func (e *entity) info() proto.ObjInfo {
 type World struct {
 	RecordAIHistory bool // Record milestones for the running game server.
 
+	residentAngelReady bool
+	residentAngelNext  time.Time
+
 	aiActors     *aiActorRoster
 	residentPace *residentPacing
 	aiContext    context.Context

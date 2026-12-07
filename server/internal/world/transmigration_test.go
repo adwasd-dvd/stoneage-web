@@ -207,7 +207,7 @@ func TestTransmigrationSixthRequiresHeroCompletion(t *testing.T) {
 	}
 	now := time.Now()
 	const limit = 48 * time.Hour
-	if err := db.AcceptAngelMission(t.Context(), m.ID, angel.ID, now.Unix(), now.Add(limit).Unix(), "[]"); err != nil {
+	if err := db.AcceptAngelMission(t.Context(), m.ID, store.AngelMissionActor{ID: angel.ID}, now.Unix(), now.Add(limit).Unix(), "[]"); err != nil {
 		t.Fatal(err)
 	}
 	w.Do(func() {
@@ -226,10 +226,10 @@ func TestTransmigrationSixthRequiresHeroCompletion(t *testing.T) {
 	})
 	client.take()
 	handInAngelTrophy(t, w, heroID, carf, client)
-	if count, err := db.AngelHeroCompletions(t.Context(), hero.ID); err != nil || count != 1 {
+	if count, err := db.AngelHeroCompletions(t.Context(), store.AngelMissionActor{ID: hero.ID}); err != nil || count != 1 {
 		t.Fatalf("native mission turn-in did not grant hero credit: %d, %v", count, err)
 	}
-	if count, err := db.AngelHeroCompletions(t.Context(), angel.ID); err != nil || count != 0 {
+	if count, err := db.AngelHeroCompletions(t.Context(), store.AngelMissionActor{ID: angel.ID}); err != nil || count != 0 {
 		t.Fatalf("the angel gained credit for acting as the hero: %d, %v", count, err)
 	}
 	if err := db.ClearAngelMission(t.Context(), m.ID); err != nil {
