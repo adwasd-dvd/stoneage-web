@@ -85,6 +85,7 @@ type ItemDef struct {
 	Parry         int              // ITEM_MODIFYARRANGE：固定格挡值（千分比）
 	OtherDamage   int              // ITEM_OTHERDAMAGE
 	OtherDefense  int              // ITEM_OTHERDEFC
+	SuitCode      int              // ITEM_SUITCODE
 	NeglectGuard  int              // ITEM_NEGLECTGUARD
 	Attrib        int              // 1..4 地水火风
 	AttribValue   int
@@ -160,7 +161,7 @@ func loadItemTable(path string) (map[int]*ItemDef, error) {
 		d := &ItemDef{Name: c[0], SecretName: c[1], Memo: c[2], Argument: c[3], UseFunc: c[10], AttachFunc: strings.TrimSpace(c[11]), DetachFunc: strings.TrimSpace(c[12]), DieRelifeFunc: strings.TrimSpace(c[15]),
 			ID: v(17), Image: v(18), Cost: v(19), Type: v(20), Field: v(21), Target: v(22), Level: v(23),
 			InitialPile: v(25), CanPile: v(26) == 1, AttachPile: v(61), Durability: v(32), AttackMin: v(36), AttackMax: v(37),
-			OtherDamage: v(33), OtherDefense: v(34), NeglectGuard: v(63),
+			OtherDamage: v(33), OtherDefense: v(34), SuitCode: v(35), NeglectGuard: v(63),
 			Attrib: v(54), AttribValue: v(55), MagicID: num(c[55], -1), MagicMP: v(58), Parry: v(59), HitBonus: v(62),
 			VanishDrop: tailFlag(90), Uses: v(24), DurInit: v(31),
 			DropAtLogout: tailFlag(89), CanPetMail: tailFlag(92),

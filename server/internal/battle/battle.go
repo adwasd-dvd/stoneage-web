@@ -101,6 +101,7 @@ type Fighter struct {
 	CharID int  // 玩家的角色 ID
 	Charm  int  // 玩家的魅力（CHAR_WORKFIXCHARM，捕获机率用）
 
+	Suit EquipmentSuit
 	PhysicalEquipment
 	HitBonus                int    // 装备额外命中（WORKHITRIGHT）
 	Parry                   int    // 装备物理格挡（WORKARRANGEPOWER）
@@ -685,7 +686,6 @@ func (b *Battle) reviveKnockedOutPlayers(cmds map[int]Command, ev *[]Event) {
 // statusSeq 是行动前的状态处理（battle.c）：不能动的改为无行动；各状态回合数 −1，到 0 解除；
 // 中毒扣血（不会扣死）；混乱时 80% 改成随机攻击任意一方的一个人。返回 false 表示这次不行动。
 func (b *Battle) statusSeq(f *Fighter, c Command, ev *[]Event) (Command, bool) {
-	b.tickImprecate(f, ev)
 	stunned := !f.canMove()
 	stunStatus := f.Status()
 	if f.dizzy > 0 {
@@ -766,6 +766,7 @@ func (b *Battle) statusSeq(f *Fighter, c Command, ev *[]Event) (Command, bool) {
 			}
 		}
 	}
+	b.tickImprecate(f, ev)
 	b.applyProfessionStatusRecovery(f, ev)
 	if stunned {
 		f.charge = -1
@@ -992,7 +993,7 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	if d.Pet && d.Slot-5 == a.Slot {
 		d.AIDelta += aiFixSekkan // 主人打自己的宠物
 	}
-	if o.combined == nil && b.duck(a, d, o.duckMod) {
+	if o.combined == nil && (b.duck(a, d, o.duckMod) || d.Suit.Dodge > 0 && b.Rnd.IntN(100) < d.Suit.Dodge) {
 		e.Result, e.HP, e.Status, e.ActorHP = Dodge, d.HP, d.Status(), a.HP
 		return e, cont
 	}
@@ -1199,8 +1200,12 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 			d.KilledBy, d.KilledRide = a.Slot, a.riding()
 		}
 	}
-	if dmg > 0 && o.status > 0 && d.HP > 0 && b.statusCheck(a, d, o.status) {
-		d.status[o.status] = o.turns + 1
+	status, turns, statusOffset := o.status, o.turns, 30
+	if status == StNone && a.Suit.Poison > 0 {
+		status, turns, statusOffset = StPoison, 3, a.Suit.Poison
+	}
+	if dmg > 0 && status > StNone && d.HP > 0 && b.statusChance(a, d, status, statusOffset, 40, 2) {
+		d.status[status] = turns + 1
 	}
 	if o.encloseHit && dmg > 0 && a.Player && d.Alive() {
 		b.applyEncloseHit(a, d)
@@ -1267,7 +1272,7 @@ func (b *Battle) counterCheck(a, d *Fighter) bool {
 		if tbl == 0 {
 			return false // 投掷类武器不会反击，也不会被反击
 		}
-		per = per*float64(tbl)*0.1 + float64(a.Luck)
+		per = per*float64(tbl)*0.1 + float64(a.Luck+a.Suit.Counter)
 		if per*100 <= 0 {
 			return false
 		}
@@ -1308,10 +1313,10 @@ func (b *Battle) statusChance(a, d *Fighter, st int, offset, rng int, bai float6
 		if a.Player {
 			luck = a.Luck
 		}
-		per = float64(offset) + lv + float64(luck) - float64(d.Resist[st]) - vit
+		per = float64(offset) + lv + float64(luck) - float64(d.Resist[st]+d.Suit.StatusResist) - vit
 		switch st {
 		case StWeaken:
-			per -= float64(d.EquippedMagic.Weakness)
+			per -= float64(d.EquippedMagic.Weakness + d.Suit.WeakenResist)
 		case StBarrier:
 			per -= float64(d.EquippedMagic.Barrier)
 		case StNocast:
@@ -1472,8 +1477,9 @@ func (b *Battle) damage(a, d *Fighter) int {
 }
 
 func (b *Battle) scalePhysicalDamage(a, d *Fighter, dmg, extra int) int {
-	dmg = attrAdjust(a.attrs(), d.attrs(), dmg)
-	dmg = int(float64(dmg) * b.fieldPower(a.attrs()) / b.fieldPower(d.attrs()))
+	attackAttr, defenseAttr := a.physicalAttrs(), d.physicalAttrs()
+	dmg = attrAdjust(attackAttr, defenseAttr, dmg)
+	dmg = int(float64(dmg) * b.fieldPower(attackAttr) / b.fieldPower(defenseAttr))
 	if element := d.ProfessionBoundary(); element != 0 {
 		// The reference checks that the ward is present, then reads the
 		// attacker's original working attribute, not its ward's strength.

@@ -67,6 +67,8 @@ func (w *World) randEnemyPass(e *entity) bool {
 // itemAttach / itemDetach 是道具的 attachfunc / detachfunc（CHAR_EquipItem / CHAR_UnequipItem，上线时 CHAR_login 也对装着的执行 attach）。
 func (w *World) itemAttach(e *entity, def *data.ItemDef) {
 	switch def.AttachFunc {
+	case "ITEM_suitEquip":
+		e.water = w.stats(e).SuitWater
 	case "ITEM_equipNoenemy":
 		if noenHere(itemArg(def, "noen"), e.floor) {
 			w.sysMsg(e, "一道奇异的光芒隐藏了你的行踪。", colorWhite)
@@ -83,6 +85,8 @@ func (w *World) itemAttach(e *entity, def *data.ItemDef) {
 
 func (w *World) itemDetach(e *entity, def *data.ItemDef) {
 	switch def.DetachFunc {
+	case "ITEM_ResuitEquip":
+		e.water = w.stats(e).SuitWater
 	case "ITEM_remNoenemy":
 		if noenHere(itemArg(def, "noen"), e.floor) {
 			w.sysMsg(e, "环绕着你的光芒消失了。", colorWhite)
