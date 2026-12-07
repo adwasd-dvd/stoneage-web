@@ -595,6 +595,60 @@ func TestProfessionBoundaryBattleCommand(t *testing.T) {
 	}
 }
 
+func TestProfessionThroughBattleCommandWithReferenceCatalog(t *testing.T) {
+	pack := os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
+	if pack == "" {
+		t.Skip("set the reference data directory")
+	}
+	skills, err := data.LoadProfessionSkills(filepath.Join(pack, "profession.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, db, _ := setup(t)
+	c, cl := petOwner(t, w, db, "through student", 80, 70)
+	id := int(c.ID)
+	back := &battle.Fighter{Slot: 10, HP: 5000, MaxHP: 5000, Tactics: "gu:1"}
+	front := &battle.Fighter{Slot: 15, HP: 5000, MaxHP: 5000, Tactics: "gu:1"}
+	w.Do(func() {
+		game := *w.game
+		game.ProfessionSkills = skills
+		w.game = &game
+		e := w.players[id]
+		e.char.Profession, e.char.MP = professionFighter, 30
+		e.char.ProfessionSkills = `[{"ID":39,"Proficiency":10000}]`
+		w.startBattleWith(e, []*battle.Fighter{back, front}, nil, func(string, []*entity) {})
+		e.fight.b.Rnd = rand.New(rand.NewPCG(1, 9))
+		f := e.fight.b.F[e.fight.slot]
+		f.FixAtk, f.FixQuick = 500, 100
+	})
+	start, ok := find[*proto.BattleStart](cl.take())
+	if !ok || len(start.ProfessionSkills) != 1 || start.ProfessionSkills[0].Mp != 21 ||
+		start.ProfessionSkills[0].Name != skills[39].Name {
+		t.Fatalf("the original through attack should be selectable for 21 MP: %+v", start)
+	}
+	w.BattleCommand(id, "profession", back.Slot, 0)
+	turn, ok := find[*proto.BattleTurn](cl.take())
+	if !ok || turn.Self == nil || turn.Self.Mp != 9 {
+		t.Fatalf("missing 21 MP charge: %+v", turn)
+	}
+	var strikes []proto.BattleEvent
+	for _, event := range turn.Events {
+		if event.Skill == skills[39].Name {
+			strikes = append(strikes, event)
+		}
+	}
+	if len(strikes) != 2 || strikes[0].Target != front.Slot || strikes[1].Target != back.Slot ||
+		strikes[0].Kind != "magic" || strikes[1].Kind != "magic" || strikes[0].Damage <= strikes[1].Damage ||
+		strikes[1].Damage <= 0 || strikes[0].Effect != 101674 || strikes[0].ActorMp != 9 {
+		t.Fatalf("missing original two-target command settlement: %+v", strikes)
+	}
+	flushSaves(w)
+	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil || saved.MP != 9 {
+		t.Fatalf("the battle cost did not persist: MP %d, error %v", saved.MP, err)
+	}
+}
+
 func TestProfessionToxinBattleCommandWithReferenceCatalog(t *testing.T) {
 	pack := os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
 	if pack == "" {
