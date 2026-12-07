@@ -178,7 +178,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 	}
 	programs = append(programs, &residentRebirthScript, &residentForageScript, &residentFreightScript, &residentJiajiaFreightScript,
 		&residentCaptureScript, &residentHekiseiScript, &residentForestryPermitScript, &residentHeroShellScript,
-		&residentHeroIslandEntryScript, &residentHeroWaterStoneScript, &residentDarkCaveEntryScript,
+		&residentHeroIslandEntryScript, &residentHeroWaterStoneScript, &residentHeroKameiPoleScript, &residentDarkCaveEntryScript,
 		&residentDarkCaveMazeScript, &residentDarkCaveUpperScript)
 	w.assistPrograms = programs
 	w.aiActors.scripts = make(map[string]*activities.Script, len(programs))

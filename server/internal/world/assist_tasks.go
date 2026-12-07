@@ -275,6 +275,12 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 
 func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step activities.Step) {
 	if step.Blocked != "" {
+		if step.Blocked == activities.WaitForDaylightReason {
+			task.retryAt = w.now().Add(10 * time.Second)
+			task.sendStatus(e, "running", step.Task+" · "+step.Blocked, false)
+			return
+		}
+
 		w.pausePlayerAssistTask(e, step.Blocked)
 		return
 	}

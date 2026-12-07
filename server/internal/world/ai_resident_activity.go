@@ -61,6 +61,12 @@ var residentDarkCaveUpperScript = activities.Script{
 	Code:    [][]string{{"activity", "dark-cave-upper"}},
 }
 
+var residentHeroKameiPoleScript = activities.Script{
+	ID: "native-hero-kamei-pole", Title: "制作仙人钓竿", Category: "任务",
+	Purpose: "白天向渔村钓竿专家交付曼模竿和超级姆依",
+	Code:    [][]string{{"activity", "hero-kamei-pole"}},
+}
+
 func (w *World) reserveAdultRiteBag(e *entity) bool {
 	if e.aiActor == nil || e.aiActor.resident == nil || e.char.Level < 30 || e.eventDone(4) ||
 		w.exBagEntries(e, 2417) >= adultRiteBagSlots || w.freeBagSlots(e) > adultRiteBagSlots {
@@ -224,7 +230,8 @@ func (w *World) nativeActivityStep(e *entity, plan activities.Plan) (activities.
 
 func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, allowSubplan bool) (activities.Step, bool) {
 	state := activities.State{
-		Floor: e.floor, Level: e.char.Level, Hometown: e.char.Hometown, SavePoints: e.char.SavePoints, InParty: e.party != nil,
+		TimeSection: lsSection(w.saHour()),
+		Floor:       e.floor, Level: e.char.Level, Hometown: e.char.Hometown, SavePoints: e.char.SavePoints, InParty: e.party != nil,
 		At:      activities.Point{e.x, e.y},
 		FreeBag: w.freeBagSlots(e), FreePets: e.pets.freeCount(), Items: w.exBagEntries(e, plan.Item),
 		Started: e.eventNow(plan.Event), Complete: w.nativeActivityComplete(e, plan),

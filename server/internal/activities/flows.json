@@ -1,5 +1,52 @@
 [
   {
+    "ID": "hero-kamei-pole",
+    "Title": "制作仙人钓竿",
+    "Source": "本服原始 NPC sainasu/event/nevent01_2；ASSA 00.仙人钓竿、12拿岚之圣石",
+    "CompletionItem": 2432,
+    "Reward": {
+      "SpendItems": [
+        2569,
+        2572
+      ]
+    },
+    "Stage": [
+      {
+        "Title": "白天向钓竿专家提交曼模竿和超级姆依，制作仙人钓竿",
+        "DialogueType": "accept",
+        "Require": {
+          "MissingItem": 2432,
+          "Items": [
+            2569,
+            2572
+          ],
+          "TimeSections": [
+            1,
+            2,
+            3
+          ]
+        },
+        "Target": {
+          "Floor": 2000,
+          "At": [
+            77,
+            109
+          ],
+          "Action": "exchange",
+          "NPC": "sainasu/event/nevent01_2"
+        },
+        "FreeBag": 1
+      }
+    ],
+    "Travel": [
+      {
+        "Floor": 1000,
+        "To": 2000,
+        "Action": "feather"
+      }
+    ]
+  },
+  {
     "ID": "dark-cave-maze",
     "Title": "漆黑洞窟迷宫",
     "Source": "对照 ASSA 漆黑洞窟路线与本服实际传送点",
