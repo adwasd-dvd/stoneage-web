@@ -129,7 +129,11 @@ func (w *World) teachResidentEarthCooking(e *entity) bool {
 	}
 	const title = "给宠物学习料理"
 	budget := w.residentDiscretionaryGold(e)
-	floors := []int{e.floor, 1003, 2003}
+	floors := []int{2003, 1003}
+	if e.floor == angelRewardFloor || e.floor == 1003 {
+		slices.Reverse(floors)
+	}
+	floors = append([]int{e.floor}, floors...)
 	for _, floor := range floors {
 		var shop *entity
 		var line, price int
@@ -155,8 +159,8 @@ func (w *World) teachResidentEarthCooking(e *entity) bool {
 			continue
 		}
 		e.aiActor.goal = "精灵召唤 · " + title
-		if chebyshev(e, shop) > 1 {
-			return w.walkResidentAngel(e, aiWaypoint{x: shop.x, y: shop.y, radius: 1})
+		if counter := residentCounter(shop); !counter.reached(e.x, e.y) {
+			return w.walkResidentAngel(e, counter)
 		}
 		w.talkNPC(e, shop)
 		defer func() { e.window = nil }()

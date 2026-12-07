@@ -2,6 +2,7 @@ package world
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -9,9 +10,12 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"sa/server/internal/store"
 )
 
-func TestResidentAngelMissionUsesNativeEdenFlightsBothWays(t *testing.T) {
+func residentAngelRegionalWorld(t *testing.T, missions bool) (*World, store.Store) {
+	t.Helper()
 	pack := os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
 	if pack == "" {
 		t.Skip("set the original fishing-area data pack")
@@ -28,10 +32,21 @@ func TestResidentAngelMissionUsesNativeEdenFlightsBothWays(t *testing.T) {
 	if err := game.ApplyFishingArea(pack); err != nil {
 		t.Fatal(err)
 	}
+	if missions {
+		game.NPCs[angelRewardFloor] = slices.Clone(game.NPCs[angelRewardFloor])
+		if err := game.ApplyAngelMissionData(pack); err != nil {
+			t.Fatal(err)
+		}
+	}
 	w := New(&game, db, slog.New(slog.NewTextHandler(io.Discard, nil)), 1)
 	ctx, cancel := context.WithCancel(t.Context())
 	go w.Run(ctx)
 	t.Cleanup(cancel)
+	return w, db
+}
+
+func TestResidentAngelMissionUsesNativeEdenFlightsBothWays(t *testing.T) {
+	w, _ := residentAngelRegionalWorld(t, false)
 	w.Do(func() {
 		now, clock := w.now(), w.now
 		w.now = func() time.Time { return now }
@@ -129,5 +144,90 @@ func TestResidentAngelMissionUsesNativeEdenFlightsBothWays(t *testing.T) {
 	})
 	if w.Panics() != 0 {
 		t.Fatal("isolated airport replay caught a world panic")
+	}
+}
+
+func TestResidentAngelMissionRecoversAtRegionalClinic(t *testing.T) {
+	w, _ := residentAngelRegionalWorld(t, true)
+	w.Do(func() {
+		now, clock := w.now(), w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.char.HP, p.char.Gold, p.char.Elder = 1, 10000, 36
+		e := w.placeAIActor(p, earthInn, 20, 10)
+		p.angelJourney, p.resident.returning = true, true
+		for range 600 {
+			now = now.Add(time.Second)
+			w.stepResidentAngelClinic(e)
+			if !p.resident.returning {
+				break
+			}
+		}
+		if p.resident.returning || e.floor != earthClinic || e.char.HP == 1 {
+			var doors []string
+			for _, warp := range w.game.Warps[e.floor] {
+				if warp.ToFloor == earthClinic {
+					goal := aiWaypoint{x: warp.X, y: warp.Y, exitFloor: earthClinic}
+					doors = append(doors, fmt.Sprintf("%d,%d walkable=%t path=%d", warp.X, warp.Y,
+						w.game.Tiles.Walkable(w.game.Floors[e.floor], warp.X, warp.Y), len(w.aiResidentPath(e, goal))))
+				}
+			}
+			var npcs, tiles []string
+			for _, n := range w.floors[e.floor] {
+				if n.npc != nil {
+					goal := aiWaypoint{x: n.x, y: n.y, radius: 1}
+					npcs = append(npcs, fmt.Sprintf("%s/%s@%d,%d path%d", n.name, n.npc.Function, n.x, n.y, len(w.aiResidentPath(e, goal))))
+				}
+			}
+			for _, step := range MOVE {
+				x, y := e.x+step[0], e.y+step[1]
+				_, hasWarp := w.game.WarpAt(e.floor, x, y)
+				tiles = append(tiles, fmt.Sprintf("%d,%d walking=%t exit=%t", x, y,
+					w.game.Tiles.Walkable(w.game.Floors[e.floor], x, y), hasWarp))
+			}
+			t.Errorf("resident did not heal and resume: floor=%d pos=%d,%d HP=%d goal=%s clinic exits=%v npcs=%v tiles=%v",
+				e.floor, e.x, e.y, e.char.HP, p.goal, doors, npcs, tiles)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("isolated regional treatment caught a world panic")
+	}
+}
+
+func TestResidentAngelMissionLearnsCookingInFishingVillage(t *testing.T) {
+	w, _ := residentAngelRegionalWorld(t, true)
+	w.Do(func() {
+		now, clock := w.now(), w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.char.Gold = 100000
+		e := w.placeAIActor(p, fishingVillage, 65, 58)
+		for range 350 {
+			now = now.Add(time.Second)
+			w.teachResidentEarthCooking(e)
+			for _, pet := range e.pets.Pets {
+				if pet != nil && slices.Contains(pet.Skills[:], earthCookingSkill) {
+					if e.floor != 2003 || e.char.Gold >= 100000 {
+						t.Errorf("expected the local pet shop to teach cooking and charge its fare")
+					}
+					return
+				}
+			}
+		}
+		t.Errorf("resident did not reach the local teacher: floor=%d pos=%d,%d goal=%q", e.floor, e.x, e.y, p.goal)
+	})
+	if w.Panics() != 0 {
+		t.Fatal("isolated local teaching caught a world panic")
 	}
 }

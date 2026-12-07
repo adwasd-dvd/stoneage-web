@@ -187,7 +187,17 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 		return false
 	}
 	r := e.aiActor.resident
-	if r.freightWalkHome || r.returning && w.residentFiveBrothersRetreat(e) {
+	if e.aiActor.angelCombat == angelTransit || r.freightWalkHome || r.returning && w.residentFiveBrothersRetreat(e) {
+		return true
+	}
+	if e.aiActor.angelCombat == angelFangHunt {
+		for _, enemy := range room.b.F {
+			// 魔兽帖尼布 is the source named by the quest. Ghost-only
+			// encounters consume supplies without advancing this objective.
+			if enemy != nil && enemy.Enemy() && enemy.Seed != nil && enemy.Seed.EnemyID == 2516 {
+				return false
+			}
+		}
 		return true
 	}
 	if r.script != nil {

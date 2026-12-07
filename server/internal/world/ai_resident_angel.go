@@ -24,8 +24,7 @@ func (w *World) resumeResidentAngelMission(e *entity) {
 		return
 	}
 	e.aiActor.angelJourney = m.State == store.AngelMissionHeroComplete ||
-		m.State == store.AngelMissionActive && m.Mission == earthAngelMission && m.Hero() == e.angelMissionActor() &&
-			residentHeroTokenSlot(e, m.ID) >= 0
+		m.State == store.AngelMissionActive && m.Mission == earthAngelMission && m.Hero() == e.angelMissionActor()
 	if m.Angel() == e.angelMissionActor() {
 		e.aiActor.angelHandoff = m.State == store.AngelMissionOffered ||
 			m.State == store.AngelMissionActive && residentHeroTokenSlot(e, m.ID) >= 0

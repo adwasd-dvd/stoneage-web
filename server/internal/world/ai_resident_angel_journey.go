@@ -28,6 +28,14 @@ const (
 	angelRewardFloor  = 1000
 )
 
+type residentAngelCombat uint8
+
+const (
+	angelOrdinaryCombat residentAngelCombat = iota
+	angelTransit
+	angelFangHunt
+)
+
 type residentAngelVisit struct {
 	title, action, file, phase string
 	floor, event               int
@@ -53,6 +61,7 @@ func (w *World) stepResidentAngelJourney(e *entity) bool {
 		w.log.Warn("读取居民勇者任务失败", "err", err)
 		return false
 	}
+	p.angelCombat = angelTransit
 	var acted bool
 	switch {
 	case m.State == store.AngelMissionHeroComplete:
@@ -61,17 +70,18 @@ func (w *World) stepResidentAngelJourney(e *entity) bool {
 			claimed = m.AngelClaimed
 		}
 		if claimed {
-			p.angelJourney = false
+			p.angelJourney, p.angelCombat = false, angelOrdinaryCombat
 			return false
 		}
 		acted = w.visitResidentAngelNPC(e, residentAngelVisit{
-			title: "回渔村领取精灵召唤奖励", action: "reward", floor: angelRewardFloor, file: "file:sa75/angel/angelitem",
+			title: "前往萨姆吉尔领取精灵召唤奖励", action: "reward", floor: angelRewardFloor, file: "file:sa75/angel/angelitem",
 		})
-	case m.State == store.AngelMissionActive && m.Mission == earthAngelMission &&
-		m.Hero() == e.angelMissionActor() && residentHeroTokenSlot(e, m.ID) >= 0:
-		acted = w.stepResidentEarthMission(e)
+	case m.State == store.AngelMissionActive && m.Mission == earthAngelMission && m.Hero() == e.angelMissionActor():
+		if residentHeroTokenSlot(e, m.ID) >= 0 {
+			acted = w.stepResidentEarthMission(e)
+		}
 	default:
-		p.angelJourney = false
+		p.angelJourney, p.angelCombat = false, angelOrdinaryCombat
 		return false
 	}
 	if acted {
@@ -85,6 +95,7 @@ func (w *World) stepResidentAngelJourney(e *entity) bool {
 	// When the route, funds or supplies are unavailable, let regular behavior
 	// proceed until the next attempt rather than pinning the resident in place.
 	p.nextAngelHandoff = now.Add(20 * time.Second)
+	p.angelCombat = angelOrdinaryCombat
 	return false
 }
 
@@ -104,6 +115,9 @@ func (w *World) stepResidentEarthMission(e *entity) bool {
 			return visit(earthKuga, "接古瓜的料理委托", "accept", earthMeal)
 		}
 		if recipe := w.residentEarthRecipe(e); recipe != nil {
+			if w.saveResidentEarthRecord(e) {
+				return true
+			}
 			return w.prepareResidentEarthDish(e, recipe)
 		}
 		return visit(earthKuga, "向古瓜交付五道料理", "submit", earthMeal)
@@ -234,8 +248,20 @@ func (w *World) travelResidentEarthMission(e *entity, target int, title string) 
 		e.aiActor.goal = "精灵召唤 · " + title
 		return w.walkResidentAngel(e, goal)
 	}
-	inEden := target == earthKitchen || target == earthWarriors || target == earthIsland || target == earthBossFloor
+	inEden := residentAngelEdenFloor(target)
 	toPolaris := target == angelPolaris || target == 5542
+	if !inEden && residentAngelEdenFloor(e.floor) {
+		destination := 0
+		switch target {
+		case fishingVillage, 2003, 2009:
+			destination = fishingVillage
+		case angelRewardFloor, 1003:
+			destination = angelRewardFloor
+		}
+		if destination != 0 && w.useResidentAngelFeather(e, destination, title) {
+			return true
+		}
+	}
 	record := w.elderPos(e).Floor
 	if record != e.floor && (record == target || inEden && residentAngelEdenFloor(record) && !residentAngelEdenFloor(e.floor)) &&
 		w.returnHome(e) {
@@ -260,15 +286,26 @@ func (w *World) travelResidentEarthMission(e *entity, target int, title string) 
 			next = earthWarriors
 		}
 	case 7100:
-		next = 708
-		if target == earthKitchen || target == earthWarriors {
+		switch target {
+		case earthInn:
+			next = 7111
+		case earthKitchen, earthWarriors, earthClinic:
 			next = 7105
+		default:
+			next = 708
+		}
+	case earthClinic:
+		next = 7105
+	case 7111, earthInn:
+		next = 7100
+		if e.floor == earthInn {
+			next = 7111
 		}
 	case 708:
 		switch target {
 		case earthIsland, earthBossFloor:
 			next = earthIsland
-		case earthKitchen, earthWarriors:
+		case earthKitchen, earthWarriors, earthInn, earthClinic:
 			next = 7100
 		default:
 			next = 707
@@ -357,7 +394,7 @@ func (w *World) travelResidentEarthMission(e *entity, target int, title string) 
 	}
 	destination := target
 	switch target {
-	case earthWarriors, earthKitchen, earthIsland, earthBossFloor:
+	case earthWarriors, earthKitchen, earthIsland, earthBossFloor, earthInn:
 		// The gold-flight ticket uses the same field-warp backend as
 		// feathers. It arrives at the Eden town, before the walking route.
 		switch e.floor {
@@ -462,8 +499,7 @@ func (w *World) travelResidentAngelFeather(e *entity, target int, title string) 
 	}
 	wanted := fmt.Sprintf("feather:%d", target)
 	if _, item := w.residentScriptNamedItem(e, wanted); item != nil {
-		e.aiActor.goal = "精灵召唤 · " + title
-		return w.residentScriptUseItem(e, []string{wanted}) && e.floor == target
+		return w.useResidentAngelFeather(e, target, title)
 	}
 	if offer := w.residentFeatherOffer(e, e.floor, wanted, w.residentDiscretionaryGold(e)); offer.shop != nil {
 		return w.buyResidentAngelItem(e, offer.shop, offer.good, title)
@@ -474,6 +510,16 @@ func (w *World) travelResidentAngelFeather(e *entity, target int, title string) 
 		return w.returnHome(e)
 	}
 	return false
+}
+
+func (w *World) useResidentAngelFeather(e *entity, target int, title string) bool {
+	wanted := fmt.Sprintf("feather:%d", target)
+	if e.floor == target || residentHasFreight(e) || !w.residentScriptUseItem(e, []string{wanted}) || e.floor != target {
+		return false
+	}
+	e.aiActor.goal = "精灵召唤 · " + title
+	w.recordResidentTravel(e, e.aiActor.goal)
+	return true
 }
 
 func (w *World) buyResidentAngelItem(e, shop *entity, good shopGood, title string) bool {
@@ -494,6 +540,7 @@ func (w *World) huntResidentEarthFangs(e *entity) bool {
 	if e.floor != earthIsland {
 		return w.travelResidentEarthMission(e, earthIsland, "前往地系怪兽的岛屿")
 	}
+	e.aiActor.angelCombat = angelFangHunt
 	if w.game.Battle == nil || w.freeBagSlots(e) == 0 {
 		return false
 	}

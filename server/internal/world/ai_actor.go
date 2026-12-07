@@ -41,6 +41,7 @@ type aiActorProfile struct {
 	resident           *aiResident
 	angelHandoff       bool
 	angelJourney       bool
+	angelCombat        residentAngelCombat
 	nextAngelHandoff   time.Time
 	history            []aiActorMilestone
 }

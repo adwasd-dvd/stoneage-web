@@ -233,6 +233,7 @@ func (w *World) startAIResident(p *aiActorProfile) {
 
 func (w *World) stepAIResident(e *entity) {
 	p, r := e.aiActor, e.aiActor.resident
+	p.angelCombat = angelOrdinaryCombat
 	if w.aiActors.adaptiveTraining && w.reviewResidentLivelihood(e) {
 		return
 	}
@@ -243,7 +244,7 @@ func (w *World) stepAIResident(e *entity) {
 			}
 		}()
 	}
-	if w.prepareAIResident(e) || w.stepResidentAngelHandoff(e) || w.stepResidentAngelJourney(e) {
+	if w.prepareAIResident(e) || w.stepResidentAngelClinic(e) || w.stepResidentAngelHandoff(e) || w.stepResidentAngelJourney(e) {
 		return
 	}
 	if w.aiActors.adaptiveTraining && w.stepResidentBrudeRendezvous(e) {

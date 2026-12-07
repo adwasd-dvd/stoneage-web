@@ -11,12 +11,14 @@ const (
 	angelPolaris        = 5540
 	angelEdenAirport    = 5579
 	angelEdenTown       = 7000
+	earthInn            = 7119
+	earthClinic         = 7120
 )
 
 func residentAngelEdenFloor(floor int) bool {
 	switch floor {
 	case angelEdenTown, 700, 701, 707, 708, 60001, 60002, 60003, 60004,
-		7100, 7105, earthWarriors, earthKitchen, earthIsland, earthBossFloor, 159:
+		7100, 7105, 7111, earthInn, earthClinic, earthWarriors, earthKitchen, earthIsland, earthBossFloor, 159:
 		return true
 	}
 	return false
@@ -35,7 +37,19 @@ func (w *World) travelResidentAngelAir(e *entity, inEden, toPolaris bool, title 
 			if inEden {
 				legs = append(legs, [2]int{angelEdenAirport, angelEdenTown})
 			}
-			return w.canAffordResidentAngelFlights(e, legs...) && w.boardResidentAngelFlight(e, angelChinuiAirport)
+			if !w.canAffordResidentAngelFlights(e, legs...) {
+				return false
+			}
+			if inEden && e.aiActor.angelJourney && !e.eventDone(earthMeal) {
+				want := fmt.Sprintf("feather:%d", fishingVillage)
+				if _, item := w.residentScriptNamedItem(e, want); item == nil {
+					offer := w.residentFeatherOffer(e, e.floor, want, w.residentDiscretionaryGold(e))
+					if offer.shop != nil && w.buyResidentAngelItem(e, offer.shop, offer.good, "准备往返地城的渔村羽毛") {
+						return true
+					}
+				}
+			}
+			return w.boardResidentAngelFlight(e, angelChinuiAirport)
 		}
 	case angelChinuiAirport:
 		end := fishingVillage
@@ -161,4 +175,90 @@ func (w *World) boardResidentAngelFlight(e *entity, destination int) bool {
 	w.busChat(e, "go")
 	w.saveAIActor(e)
 	return true
+}
+
+// Record at the original inn only when the resident already carries its
+// admission item or has unlocked this record point on a previous visit.
+func (w *World) saveResidentEarthRecord(e *entity) bool {
+	if !residentAngelEdenFloor(e.floor) || residentAngelEdenFloor(w.elderPos(e).Floor) {
+		return false
+	}
+	for _, keeper := range w.floors[earthInn] {
+		if keeper.npc == nil || keeper.npc.Function != "SavePoint" || keeper.hidden() {
+			continue
+		}
+		id, ok := savePointArg(keeper)
+		if !ok || w.game.Elders[id].Floor != earthInn {
+			continue
+		}
+		if !savePointFlag(e, id) {
+			if _, ok := w.savePointItems(e, keeper.npc.Arg); !ok {
+				continue
+			}
+		}
+		const title = "到地城旅馆登记记录点"
+		if e.floor != earthInn {
+			return w.travelResidentEarthMission(e, earthInn, title)
+		}
+		e.aiActor.goal = "精灵召唤 · " + title
+		if chebyshev(e, keeper) > 1 {
+			return w.walkResidentAngel(e, aiWaypoint{x: keeper.x, y: keeper.y, radius: 1})
+		}
+		w.talkNPC(e, keeper)
+		defer func() { e.window = nil }()
+		if win := e.window; win != nil && win.npc == keeper.id && win.seq == seqSavePoint && win.buttons&BtnYes != 0 {
+			w.npcWindowReply(e.id, keeper.id, win.seq, BtnYes, "")
+		}
+		if e.char.Elder == id {
+			w.recordAIProfile(e.aiActor, "赶路", "已按地城旅馆原生规则登记记录点")
+			w.saveAIActor(e)
+			return true
+		}
+		return false
+	}
+	return false
+}
+
+func (w *World) stepResidentAngelClinic(e *entity) bool {
+	p, r := e.aiActor, e.aiActor.resident
+	if !p.angelJourney || !r.returning || !residentAngelEdenFloor(e.floor) || e.party != nil ||
+		e.busy() || r.script != nil || e.window != nil {
+		return false
+	}
+	p.angelCombat = angelTransit
+	const title = "去塔耳塔医者处补给"
+	if e.floor != earthClinic {
+		acted := w.travelResidentEarthMission(e, earthClinic, title)
+		if !acted {
+			p.angelCombat = angelOrdinaryCombat
+		}
+		return acted
+	}
+	for _, n := range w.floors[earthClinic] {
+		if n.npc == nil || n.npc.Function != "WindowHealer" || n.hidden() {
+			continue
+		}
+		p.goal = "精灵召唤 · " + title
+		rangeLimit := min(2, healerRange(n))
+		if chebyshev(e, n) > rangeLimit {
+			acted := w.walkResidentAngel(e, aiWaypoint{x: n.x, y: n.y, radius: rangeLimit})
+			if !acted {
+				p.angelCombat = angelOrdinaryCombat
+			}
+			return acted
+		}
+		w.residentClinic(e)
+		hp, _ := w.maxHPMP(e)
+		pet := w.petAt(e, e.pets.Battle)
+		if decisionHP(e.char.HP, hp) < 80 || pet != nil && pet.HP*4 < w.petMaxHP(pet)*3 {
+			break
+		}
+		r.returning, r.defeats = false, 0
+		p.nextAngelHandoff = w.now()
+		w.recordAIProfile(p, "补给", "在塔耳塔治疗后继续精灵召唤")
+		w.saveAIActor(e)
+		return true
+	}
+	p.angelCombat = angelOrdinaryCombat
+	return false
 }
