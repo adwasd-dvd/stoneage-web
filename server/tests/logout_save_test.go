@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,11 +23,12 @@ import (
 )
 
 func TestImmediateReentryWaitsForRebirthSave(t *testing.T) {
-	t.Run("same connection", func(t *testing.T) { checkRebirthReentry(t, false) })
-	t.Run("new connection", func(t *testing.T) { checkRebirthReentry(t, true) })
+	t.Run("same connection", func(t *testing.T) { checkRebirthReentry(t, false, false) })
+	t.Run("new connection", func(t *testing.T) { checkRebirthReentry(t, true, false) })
+	t.Run("pending save", func(t *testing.T) { checkRebirthReentry(t, false, true) })
 }
 
-func checkRebirthReentry(t *testing.T, reconnect bool) {
+func checkRebirthReentry(t *testing.T, reconnect, pending bool) {
 	t.Helper()
 	base := os.Getenv("STONEAGE_TEST_DATA")
 	if base == "" {
@@ -130,10 +132,20 @@ goThrough:
 		defer reentry.conn.CloseNow()
 		selectLine(reentry)
 	}
-	timer := time.AfterFunc(600*time.Millisecond, func() { close(gated.release) })
-	defer timer.Stop()
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(gated.release) }) }
+	defer release()
+	if !pending {
+		timer := time.AfterFunc(600*time.Millisecond, release)
+		defer timer.Stop()
+	}
 	c.send(&proto.Logout{})
-	if !reconnect {
+	if pending {
+		expectPendingSave(t, c)
+		c.send(&proto.CharEnter{ID: int(ch.ID)})
+		expectPendingSave(t, c)
+		release()
+	} else if !reconnect {
 		c.expect("CharListResult")
 	}
 	reentry.send(&proto.CharEnter{ID: int(ch.ID)})
@@ -160,7 +172,27 @@ goThrough:
 			t.Fatal("guardian still present after approved hand-in")
 		}
 	}
+}
 
+func expectPendingSave(t *testing.T, c *client) {
+	t.Helper()
+	deadline := time.After(8 * time.Second)
+	for {
+		select {
+		case m, open := <-c.in:
+			if !open || m["t"] == "Status" || m["t"] == "CharListResult" {
+				t.Fatalf("expected save_pending while write was held, got %v", m["t"])
+			}
+			if m["t"] == "Error" {
+				if m["code"] != "save_pending" {
+					t.Fatalf("unexpected error code %v", m["code"])
+				}
+				return
+			}
+		case <-deadline:
+			t.Fatal("no save_pending response")
+		}
+	}
 }
 
 type delayedRebirthStore struct {
@@ -170,11 +202,9 @@ type delayedRebirthStore struct {
 
 func (d *delayedRebirthStore) SaveProgress(ctx context.Context, c store.Character) error {
 	if c.Trans > 0 {
-		select {
-		case <-d.release:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+		// Hold the worker independently of its I/O deadline.
+		<-d.release
+		ctx = context.WithoutCancel(ctx)
 	}
 	return d.Store.SaveProgress(ctx, c)
 }
