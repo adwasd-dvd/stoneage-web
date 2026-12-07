@@ -629,6 +629,7 @@ export class BattleScreen {
    */
   private magicSteps(a: Fighter, group: BattleEvent[], userEffect = JUJUTU.EFFECT_USER): Step[] {
     const first = group[0];
+    const att = first.att ? first.att.split("|").map(Number) : null;
     const steps: Step[] = [];
     steps.push(this.waitStep(700, (now) => {
       this.showSkill(first.skill, now);
@@ -638,7 +639,9 @@ export class BattleScreen {
       a.play(ANIM.STAND, now, true);
       a.mp = first.actorMp;
 
-      this.animOnce(userEffect, a.x, a.y, now);
+      const readyEffect = att?.[5];
+      if (readyEffect) this.animOnce(readyEffect, a.x - 8, a.y - 51, now);
+      else this.animOnce(userEffect, a.x, a.y, now);
       if (first.target < 0 && first.result === "fail") this.popup(a, now, { icon: CG.ICON_FAIL });
     }));
     const hits = group.filter((e) => e.target >= 0 && this.fighters.has(e.target));
@@ -647,7 +650,6 @@ export class BattleScreen {
     steps.push(this.waitStep(1, (now) => {
       // 攻击魔法照 attmagic.bin 放动画（BuildAttackMagicData / RunTimeMagic）：显示方式 1 是画面上的固定位置（640 座标）；
       // 整排同时 / 全体同时是所有目标的中心 + (x, y) 放一次；其余每个目标的位置 + (x, y)，轮流的按时间差依次放
-      const att = first.att ? first.att.split("|").map(Number) : null;
       if (att && first.effect) {
         const [type, slice, show, sx, sy] = att;
         if (show === 1 || type === 2 || type === 4) {
