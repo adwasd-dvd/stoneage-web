@@ -810,6 +810,8 @@ func (w *World) talkNPC(p, n *entity) {
 		}
 		w.face(p, n)
 		w.itemChangeOpen(p, n)
+	case "TrainingTransport":
+		w.trainingTransportOpen(p, n)
 	case "Riderman":
 		if dist > 1 {
 			return
@@ -1136,6 +1138,8 @@ func (w *World) chatLocked(charID int, channel, text string, color, area int) {
 					w.petSkillShopOpen(e, o)
 				case o.npc.Function == "NPC_FreePetSkill" && !o.hidden():
 					w.freePetSkillShopOpen(e, o)
+				case o.npc.Function == "TrainingTransport" && strings.TrimSpace(text) == "送我练级":
+					w.trainingTransportOpen(e, o)
 				case o.npc.Function == "welfare" && !o.hidden():
 					w.professionShopOpen(e, o, 0)
 				case o.npc.Function == "Riderman" && !o.hidden():

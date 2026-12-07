@@ -81,6 +81,11 @@ func (g *Game) ApplyFishingArea(dir string) error {
 			warnings = append(warnings, fmt.Sprintf("忽略渔村楼层 %d 的越界 NPC %s", n.Floor, n.Name))
 			continue
 		}
+		if n.Floor == 2000 && n.X == 71 && n.Y == 64 && n.Name == "羽毛店商人" &&
+			n.Source == "scipt_plus/test2nd/test2nd.create" {
+			n.Name, n.Sprite, n.Function = "练级传送员", 16067, "TrainingTransport"
+			n.Type, n.Args, n.Arg, n.Text = "training_transport", nil, "", ""
+		}
 		walling[n.Floor] = append(walling[n.Floor], n)
 	}
 	for _, w := range append(warps, NPCWarps(npcs)...) {

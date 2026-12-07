@@ -166,8 +166,8 @@ func TestFishingAreaUsesPackClinicShopsAndRecordPoint(t *testing.T) {
 				t.Errorf("clicking and saying the original keyword give different goods for %s", n.name)
 			}
 		}
-		if found != 2 {
-			t.Errorf("tested %d special fishing shops, want 2", found)
+		if found != 1 {
+			t.Errorf("tested %d special fishing shops, want 1", found)
 		}
 		for _, floor := range []int{1000, 2000, 3000, 4000} {
 			var shops int
@@ -197,13 +197,111 @@ func TestFishingAreaUsesPackClinicShopsAndRecordPoint(t *testing.T) {
 					dests[good.def.Argument] = true
 				}
 			}
-			want := 1
-			if floor == 2000 {
-				want = 2
+			if shops != 1 {
+				t.Errorf("floor %d has %d feather shops, want 1", floor, shops)
 			}
-			if shops != want {
-				t.Errorf("floor %d has %d feather shops, want %d", floor, shops, want)
+		}
+		var transport *entity
+		for _, npc := range w.floors[2000] {
+			if npc.npc != nil && npc.npc.Function == "TrainingTransport" {
+				transport = npc
+				break
 			}
+		}
+		if transport == nil || transport.x != 71 || transport.y != 64 || transport.name != "练级传送员" || transport.npc.Sprite != 16067 {
+			t.Error("training transport did not replace the duplicate merchant")
+			return
+		}
+		blocked := w.trainingTransportBlock(p, trainingTransportStops[4])
+		if !strings.Contains(blocked, "达到 25 级后即可前往") || strings.ContainsRune(blocked, '\uFFFD') {
+			t.Errorf("training transport level prompt is invalid: %q", blocked)
+		}
+		for _, stop := range trainingTransportStops {
+			if _, ok := w.trainingTransportLanding(stop); !ok {
+				t.Errorf("training stop %s does not land in its active encounter area", stop.name)
+			}
+		}
+		w.placeOnFloor(p, 2000, 70, 64, 0)
+		p.char.Level = 34 // Reproduce the reported boundary: six unlocked destinations must not hide later pages.
+		client.take()
+		w.talkNPC(p, transport)
+		choices, ok := find[*proto.NpcWindow](client.take())
+		if !ok || choices.Seq != trainingTransportMenu || !strings.Contains(choices.Text, "阿布洞窟一楼") ||
+			!strings.Contains(choices.Text, "奇努伊海底通路（34 级起）") || choices.Buttons&BtnNext == 0 {
+			t.Errorf("level-34 menu did not expose the next page after its first six destinations: %+v", choices)
+			return
+		}
+		w.npcWindowReply(p.id, transport.id, choices.Seq, BtnNext, "")
+		next, ok := find[*proto.NpcWindow](client.take())
+		if !ok || !strings.Contains(next.Text, "福尔德南岸（38 级起）【未解锁】") || next.Buttons&BtnPrev == 0 {
+			t.Errorf("training transport did not show its next page: %+v", next)
+			return
+		}
+		w.npcWindowReply(p.id, transport.id, next.Seq, 0, "1")
+		if p.window != nil || p.floor != 2000 {
+			t.Error("training transport accepted a destination above the visitor's level")
+			return
+		}
+		w.talkNPC(p, transport)
+		choices, ok = find[*proto.NpcWindow](client.take())
+		if !ok {
+			t.Fatal("training transport did not reopen after a locked destination")
+		}
+		w.npcWindowReply(p.id, transport.id, choices.Seq, BtnNext, "")
+		next, ok = find[*proto.NpcWindow](client.take())
+		if !ok {
+			t.Fatal("training transport did not reopen its second page")
+		}
+		w.npcWindowReply(p.id, transport.id, next.Seq, BtnPrev, "")
+		choices, ok = find[*proto.NpcWindow](client.take())
+		if !ok || !strings.Contains(choices.Text, "选择练级地点（1/3）") {
+			t.Errorf("training transport did not return to first page: %+v", choices)
+			return
+		}
+		w.npcWindowReply(p.id, transport.id, choices.Seq, 0, "7")
+		if p.window != nil || p.floor != 2000 {
+			t.Error("training transport accepted a selection outside the visible page")
+		}
+		w.talkNPC(p, transport)
+		client.take()
+		w.npcWindowReply(p.id, transport.id, choices.Seq, 0, "4")
+		confirm, ok := find[*proto.NpcWindow](client.take())
+		if !ok || confirm.Seq != trainingTransportConfirm || !strings.Contains(confirm.Text, "阿布洞窟一楼") {
+			t.Errorf("training menu did not confirm the selected stop: %+v", confirm)
+			return
+		}
+		w.placeOnFloor(p, 2000, 67, 63, 0)
+		w.npcWindowReply(p.id, transport.id, confirm.Seq, BtnYes, "")
+		if p.floor != 2000 {
+			t.Error("training transport accepted a confirmation after the visitor walked away")
+		}
+		w.placeOnFloor(p, 2000, 70, 64, 0)
+		w.talkNPC(p, transport)
+		w.npcWindowReply(p.id, transport.id, choices.Seq, 0, "4")
+		client.take()
+		w.npcWindowReply(p.id, transport.id, confirm.Seq, BtnYes, "")
+		landed, ok := find[*proto.EnterFloor](client.take())
+		if !ok || landed.Floor != 10001 || landed.X != 34 || landed.Y != 17 || p.char.Gold != 437 {
+			t.Errorf("training transport did not land at the selected encounter for free: %+v", landed)
+		}
+		w.placeOnFloor(p, 2000, 70, 64, 0)
+		client.take()
+		w.talkNPC(p, transport)
+		choices, ok = find[*proto.NpcWindow](client.take())
+		if !ok {
+			t.Error("training transport did not reopen its location menu")
+			return
+		}
+		w.npcWindowReply(p.id, transport.id, choices.Seq, 0, "4")
+		confirm, ok = find[*proto.NpcWindow](client.take())
+		if !ok || !strings.Contains(confirm.Text, "阿布洞窟一楼") || strings.ContainsRune(confirm.Text, '\uFFFD') {
+			t.Errorf("training transport confirmation text is invalid: %+v", confirm)
+			return
+		}
+		w.npcWindowReply(p.id, transport.id, confirm.Seq, BtnNo, "")
+		client.take()
+		if p.floor != 2000 || p.char.Gold != 437 {
+			t.Error("declining the transport changed the visitor's location or currency")
 		}
 		rates := map[int]int{
 			1234: 35, 1235: 55, 1236: 90, 1237: 115, 1238: 150, 1239: 195,
