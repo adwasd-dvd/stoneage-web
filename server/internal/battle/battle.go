@@ -327,6 +327,10 @@ type Battle struct {
 	NoEnemyGuard bool
 	// PvP 是玩家对玩家（BATTLE_TYPE_P_vs_P）：逃跑一定成功、复活不能用在玩家身上、可以回复对方与对自己人附加状态、爆裂攻击生效
 	PvP bool
+	// EndWithoutPlayers follows BATTLE_CountAlive in PvE: a pet cannot keep a defeated side in battle.
+	EndWithoutPlayers bool
+	// OnKnockout runs equipped revival before the action's victory check. It returns restored HP and the item name.
+	OnKnockout func(*Fighter) (int, string)
 	// CanCapture 是捕获前世界层的检查（BATTLE_CaptureItemCheck 的必要道具、宠物栏有空位），nil 为都可以
 	CanCapture func(a, d *Fighter) bool
 	// Surprised 是被偷袭的一方（第一回合不能行动），-1 为无（BATTLE_SurpriseCheck）
@@ -417,14 +421,17 @@ func (b *Battle) Surprise(luck int) int {
 
 // Over 返回战斗是否结束及胜方（0 己方、1 敌方；双方都没人时视作己方没赢，返回 1）。
 func (b *Battle) Over() (bool, int) {
-	if len(b.alive(1)) == 0 {
-		if len(b.alive(0)) > 0 {
-			return true, 0
+	var alive [2]bool
+	for _, f := range b.F {
+		if f.Alive() && (!b.EndWithoutPlayers || !f.Pet) {
+			alive[f.Side()] = true
 		}
+	}
+	if !alive[0] {
 		return true, 1
 	}
-	if len(b.alive(0)) == 0 {
-		return true, 1
+	if !alive[1] {
+		return true, 0
 	}
 	return false, -1
 }
@@ -502,16 +509,16 @@ func (b *Battle) Resolve(cmds map[int]Command) []Event {
 			break
 		}
 		c, ok := b.statusSeq(f, all[o.slot], &ev)
-		if !ok || !f.Alive() {
-			continue
-		}
-		if f.Pet && !(b.Turn == 1 && b.Surprised == 1-f.Side()) { // 偷袭成功的那一方第一回合不判定（BSIDE_FLG_SURPRISE）
-			if c, ok = b.loyalCheck(f, c, &ev); !ok {
-				continue
+		if ok && f.Alive() {
+			if f.Pet && !(b.Turn == 1 && b.Surprised == 1-f.Side()) { // 偷袭成功的那一方第一回合不判定（BSIDE_FLG_SURPRISE）
+				c, ok = b.loyalCheck(f, c, &ev)
+			}
+			if ok {
+				b.act(f, c, &ev)
+				b.afterAct(f, &ev)
 			}
 		}
-		b.act(f, c, &ev)
-		b.afterAct(f, &ev)
+		b.reviveKnockedOutPlayers(all, &ev)
 	}
 	b.tickMagicStatus()
 	// 战场属性的回合数：到了就回到无属性（"BV|15|0|"）
@@ -522,6 +529,25 @@ func (b *Battle) Resolve(cmds map[int]Command) []Event {
 		}
 	}
 	return ev
+}
+
+func (b *Battle) reviveKnockedOutPlayers(cmds map[int]Command, ev *[]Event) {
+	if b.OnKnockout == nil {
+		return
+	}
+	for _, f := range b.F {
+		if f == nil || !f.Player || f.HP > 0 || f.Escaped || f.Flown {
+			continue
+		}
+		hp, name := b.OnKnockout(f)
+		if hp > 0 {
+			f.HP, f.KilledBy = min(f.MaxHP, hp), -1
+			cmds[f.Slot] = Command{Kind: None}
+			*ev = append(*ev, Event{Actor: f.Slot, Target: f.Slot, Kind: Magic, Result: MagicRevive,
+				HP: f.HP, Damage: f.HP, Skill: name, Effect: sprRevive3, Status: f.Status(),
+				ActorHP: f.HP, RideHP: f.rideHP(), Guardian: -1})
+		}
+	}
 }
 
 // statusSeq 是行动前的状态处理（battle.c）：不能动的改为无行动；各状态回合数 −1，到 0 解除；

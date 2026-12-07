@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
@@ -273,6 +274,81 @@ func TestNpcEnemyLose(t *testing.T) {
 	}
 	if _, ok := find[*proto.EnterFloor](msgs); ok {
 		t.Error("打输不传送")
+	}
+}
+
+func TestPvEKnockoutWithLivingPet(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		team     bool
+		allyDown bool
+	}{
+		{name: "solo"},
+		{name: "living teammate", team: true},
+		{name: "all teammates down", team: true, allyDown: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, db, _ := setup(t)
+			h := data.Hometowns[0]
+			c := newChar(t, db, "fighter", h.Floor, h.X, h.Y)
+			cl := &fakeClient{}
+			w.Enter(c, cl)
+			var allyID int
+			if tc.team {
+				ally := newChar(t, db, "teammate", h.Floor, h.X, h.Y)
+				allyID = int(ally.ID)
+				w.Enter(ally, &fakeClient{})
+			}
+
+			var down, petAlive, allyAlive, stillFighting bool
+			var outcome string
+			w.Do(func() {
+				e := w.players[int(c.ID)]
+				e.pets.Battle = 0
+				e.pets.Pets[0] = &Pet{Name: "战宠", HP: 20, Level: 1, Vital: 500, VariableAI: 10000}
+				if tc.team {
+					ally := w.players[allyID]
+					ally.char.HP = -1
+					team := &party{slots: [partyMax]*entity{e, ally}}
+					e.party, ally.party = team, team
+				}
+				enemy := &battle.Fighter{Slot: battle.EnemySlot(0), Level: 1, HP: 100, MaxHP: 100,
+					Tactics: "gu:1"}
+				w.startBattleWith(e, []*battle.Fighter{enemy}, nil, func(result string, _ []*entity) {
+					outcome = result
+				})
+				ft := e.fight
+				ft.room.b.NoEnemyGuard = false
+				ft.room.b.GuardScale = 1
+				ft.b.F[ft.slot].HP = 0
+				if tc.allyDown {
+					ft.b.F[1].HP = 0
+				}
+				w.resolveTurn(ft.room)
+				p := ft.b.F[ft.slot]
+				down = p.HP == 0 && !p.Flown
+				petAlive = ft.b.F[ft.slot+5].Alive()
+				allyAlive = ft.b.F[1].Alive()
+				stillFighting = e.fight != nil
+			})
+
+			if !down || !petAlive || allyAlive != (tc.team && !tc.allyDown) {
+				t.Fatalf("unexpected fighter state: knocked out = %t, pet alive = %t, teammate alive = %t", down, petAlive, allyAlive)
+			}
+			msgs := cl.take()
+			turn, _ := find[*proto.BattleTurn](msgs)
+			if turn == nil || turn.Turn != 1 {
+				t.Fatalf("expected the resolved first turn, got %+v", turn)
+			}
+			end, _ := find[*proto.BattleEnd](msgs)
+			if allyAlive {
+				if !stillFighting || end != nil || outcome != "" {
+					t.Fatalf("a living teammate should keep the battle open: end = %+v, callback = %q", end, outcome)
+				}
+			} else if stillFighting || end == nil || end.Result != "lose" || outcome != "lose" {
+				t.Fatalf("knocking out every player should end the battle as a loss: end = %+v, callback = %q", end, outcome)
+			}
+		})
 	}
 }
 

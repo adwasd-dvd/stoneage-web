@@ -59,33 +59,34 @@ const (
 
 // ItemDef 是 itemset6.txt 的一行。
 type ItemDef struct {
-	ID          int
-	Name        string
-	SecretName  string
-	Memo        string // effectstring：道具说明
-	Argument    string // 道具参数，如回复道具的 "体20"
-	UseFunc     string // usefunc，如 ITEM_useRecovery
-	AttachFunc  string // attachfunc：装上时（含上线时装着的，CHAR_login）执行，如太阳神的首饰的 ITEM_equipNoenemy
-	DetachFunc  string // detachfunc：拿下时执行
-	Image       int
-	Cost        int
-	Type        int
-	Field       int // 0 都能用、1 只在战斗、2 只在地图（ITEM_FIELDTYPE）
-	Target      int // 0 自己、1 其他人、2 我方全体、3 对方全体、4 全体（ITEM_TARGETTYPE）
-	Level       int
-	MaxPile     int // 堆叠上限（upinums）
-	Durability  int // damcrushe / maxdmce
-	AttackMin   int // 攻击次数
-	AttackMax   int
-	Mods        [ModCount][2]int // 各项加减的最小、最大值
-	Attrib      int              // 1..4 地水火风
-	AttribValue int
-	MagicID     int       // 装备着就能用的咒术（magic.txt 编号，-1 没有）
-	MagicMP     int       // 用这个咒术要的 MP（magicusemp）
-	Resist      [6][2]int // 毒、麻、眠、石、醉、乱抗性
-	VanishDrop  bool
-	Uses        int // damagebreak：有次数的道具（ITEM_useWarpForNum）能用几次
-	DurInit     int // damagecrushe：产生时的耐久（Durability 是最大耐久 maxdamagecrushe）
+	DieRelifeFunc string // itemset6 column 16, e.g. ITEM_DIErelife
+	ID            int
+	Name          string
+	SecretName    string
+	Memo          string // effectstring：道具说明
+	Argument      string // 道具参数，如回复道具的 "体20"
+	UseFunc       string // usefunc，如 ITEM_useRecovery
+	AttachFunc    string // attachfunc：装上时（含上线时装着的，CHAR_login）执行，如太阳神的首饰的 ITEM_equipNoenemy
+	DetachFunc    string // detachfunc：拿下时执行
+	Image         int
+	Cost          int
+	Type          int
+	Field         int // 0 都能用、1 只在战斗、2 只在地图（ITEM_FIELDTYPE）
+	Target        int // 0 自己、1 其他人、2 我方全体、3 对方全体、4 全体（ITEM_TARGETTYPE）
+	Level         int
+	MaxPile       int // 堆叠上限（upinums）
+	Durability    int // damcrushe / maxdmce
+	AttackMin     int // 攻击次数
+	AttackMax     int
+	Mods          [ModCount][2]int // 各项加减的最小、最大值
+	Attrib        int              // 1..4 地水火风
+	AttribValue   int
+	MagicID       int       // 装备着就能用的咒术（magic.txt 编号，-1 没有）
+	MagicMP       int       // 用这个咒术要的 MP（magicusemp）
+	Resist        [6][2]int // 毒、麻、眠、石、醉、乱抗性
+	VanishDrop    bool
+	Uses          int // damagebreak：有次数的道具（ITEM_useWarpForNum）能用几次
+	DurInit       int // damagecrushe：产生时的耐久（Durability 是最大耐久 maxdamagecrushe）
 	// 装备条件（_ITEMSET4_TXT 的 nestr / nedex / netra / neprof）：腕力、敏捷（原版内部值，点数 × 100）、转生次数、职业（_CHAR_PROFESSION）
 	NeedStr, NeedDex, NeedTrans, NeedProfession int
 	// 不能寄放（npc_poolitemshop.c：登出消失、丢弃消失、不能宠物邮寄的都不收）
@@ -120,7 +121,7 @@ func LoadItems(dataDir string) (map[int]*ItemDef, error) {
 			a, b := v(col), v(col+1)
 			return [2]int{min(a, b), max(a, b)}
 		}
-		d := &ItemDef{Name: c[0], SecretName: c[1], Memo: c[2], Argument: c[3], UseFunc: c[10], AttachFunc: strings.TrimSpace(c[11]), DetachFunc: strings.TrimSpace(c[12]),
+		d := &ItemDef{Name: c[0], SecretName: c[1], Memo: c[2], Argument: c[3], UseFunc: c[10], AttachFunc: strings.TrimSpace(c[11]), DetachFunc: strings.TrimSpace(c[12]), DieRelifeFunc: strings.TrimSpace(c[15]),
 			ID: v(17), Image: v(18), Cost: v(19), Type: v(20), Field: v(21), Target: v(22), Level: v(23),
 			MaxPile: v(25), Durability: v(32), AttackMin: v(36), AttackMax: v(37),
 			Attrib: v(54), AttribValue: v(55), MagicID: num(c[55], -1), MagicMP: v(58), VanishDrop: v(90) == 1, Uses: v(24), DurInit: v(31),
