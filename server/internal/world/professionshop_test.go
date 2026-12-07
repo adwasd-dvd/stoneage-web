@@ -43,6 +43,7 @@ func TestProfessionTeachersUseReferenceCatalog(t *testing.T) {
 
 	start := findNPC(t, w, "welfare", "file:sa70/warsk")
 	advanced := findNPC(t, w, "welfare", "file:sa70/warsk2")
+	hunterAdvanced := findNPC(t, w, "welfare", "file:sa70/hunsk2")
 	hunter := findNPC(t, w, "welfare", "file:sa70/hunsk3")
 	// findNPC matches substrings, so resolve the starter teacher by its training hall.
 	if start.floor != 8216 {
@@ -74,10 +75,10 @@ func TestProfessionTeachersUseReferenceCatalog(t *testing.T) {
 		}
 		return win
 	}
-	buy := func(n *entity, want, reply string) {
+	buy := func(n *entity, row, want, reply string) {
 		t.Helper()
 		win := open(n)
-		w.NpcWindowReply(id, n.id, win.Seq, 0, "1")
+		w.NpcWindowReply(id, n.id, win.Seq, 0, row)
 		confirm, ok := find[*proto.NpcWindow](cl.take())
 		if !ok || !strings.Contains(confirm.Text, want) {
 			t.Fatalf("expected a confirmation for %s: %+v", want, confirm)
@@ -88,12 +89,12 @@ func TestProfessionTeachersUseReferenceCatalog(t *testing.T) {
 			t.Fatalf("expected %s, got %+v", reply, say)
 		}
 	}
-	buy(start, "暴击", "尚未就职")
+	buy(start, "1", "暴击", "尚未就职")
 	w.Do(func() { w.players[id].char.Profession = professionWizard })
-	buy(start, "暴击", "不能学")
+	buy(start, "1", "暴击", "不能学")
 	w.Do(func() { w.players[id].char.Profession = professionFighter })
-	buy(start, "暴击", "您学习了")
-	buy(start, "暴击", "已经学习")
+	buy(start, "1", "暴击", "您学习了")
+	buy(start, "1", "暴击", "已经学习")
 	flushSaves(w)
 	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
 	var list []learnedProfessionSkill
@@ -103,11 +104,25 @@ func TestProfessionTeachersUseReferenceCatalog(t *testing.T) {
 		t.Fatalf("unexpected purchase state: skills=%q gold=%d points=%d error=%v", saved.ProfessionSkills, saved.Gold, saved.ProfessionPoints, err)
 	}
 	place(advanced)
-	buy(advanced, "双重攻击", "尚未学会连环攻击")
+	buy(advanced, "1", "双重攻击", "尚未学会连环攻击")
 	w.Do(func() {
 		w.players[id].char.ProfessionSkills = `[{"ID":22,"Proficiency":1000},{"ID":23,"Proficiency":7000}]`
 	})
-	buy(advanced, "双重攻击", "转生")
+	buy(advanced, "1", "双重攻击", "转生")
+	place(hunterAdvanced)
+	w.Do(func() {
+		p := w.players[id]
+		p.char.Profession, p.char.Trans = professionHunter, 1
+		p.char.ProfessionSkills = `[{"ID":56,"Proficiency":7000}]`
+	})
+	buy(hunterAdvanced, "2", game.ProfessionSkills[52].Name, "您学习了")
+	flushSaves(w)
+	saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil || json.Unmarshal([]byte(saved.ProfessionSkills), &list) != nil ||
+		len(list) != 2 || list[1] != (learnedProfessionSkill{ID: 52, Proficiency: 1000}) ||
+		saved.Gold != 149000 || saved.ProfessionPoints != 1 {
+		t.Fatalf("wrong instigation purchase: skills=%q gold=%d points=%d error=%v", saved.ProfessionSkills, saved.Gold, saved.ProfessionPoints, err)
+	}
 	place(hunter)
 	win := open(hunter)
 	if win.Buttons&BtnNext == 0 {
