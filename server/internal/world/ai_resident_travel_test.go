@@ -1382,3 +1382,40 @@ func TestResidentTakesNativeReefRouteFromSamugir(t *testing.T) {
 		t.Errorf("expected native Samugir route to the reef: map=%d (%d,%d) gold=%d goal=%q", e.floor, e.x, e.y, e.char.Gold, p.goal)
 	})
 }
+
+func TestResidentWisdomCrystalClinicRoundTrip(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 200, 517, 766)
+		e.char.Level, e.char.HP, e.char.Gold, e.noenemy = 30, 1, 2000, 1
+		p.resident.returning = true
+		e.setEventNow(31)
+		crystal := w.newItem(game.Items[2517])
+		e.inv[data.EquipSlots] = crystal
+		for slot := data.EquipSlots + 1; slot < data.ItemSlots; slot++ {
+			e.inv[slot] = w.newItem(game.Items[1249])
+		}
+		now := w.now()
+		w.now = func() time.Time { return now }
+		visited := false
+		for range 400 {
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			w.stepResidentCrystalClinic(e)
+			visited = visited || e.floor == wuliClinicFloor
+			if visited && e.floor == 200 {
+				break
+			}
+		}
+		if !visited || e.floor != 200 || p.resident.returning || e.char.HP == 1 || e.char.Gold >= 2000 ||
+			e.inv[data.EquipSlots] != crystal || !e.eventNow(31) || w.freeBagSlots(e) != 0 {
+			t.Errorf("clinic round trip: visited=%t floor=%d hp=%d gold=%d", visited, e.floor, e.char.HP, e.char.Gold)
+		}
+	})
+}

@@ -187,7 +187,7 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 		return false
 	}
 	r := e.aiActor.resident
-	if r.freightWalkHome || r.returning && w.residentFiveBrothersRetreat(e) {
+	if r.freightWalkHome || r.returning && (w.residentFiveBrothersRetreat(e) || r.destination.exitFloor == wuliVillageFloor) {
 		return true
 	}
 	if r.script != nil {

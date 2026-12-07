@@ -10,6 +10,94 @@ import (
 
 const dannaMarketFloor = 5101
 
+const (
+	wuliVillageFloor = 3300
+	wuliClinicFloor  = 3305
+)
+
+func (w *World) stepResidentCrystalClinic(e *entity) bool {
+	if !e.eventNow(31) || !w.hasItem(e, 2517) || e.party != nil || residentHasFreight(e) {
+		return false
+	}
+	r := e.aiActor.resident
+	const retreat = "保留智慧的结晶，沿原生道路去乌鲁力医院"
+	switch e.floor {
+	case 200:
+		if r.clinicVisited {
+			return false
+		}
+		hp, _ := w.maxHPMP(e)
+		needsHP := e.char.HP >= 0 && e.char.HP < hp
+		petsHurt, canTreat := w.petsHurt(e), false
+		for _, nurse := range w.floors[wuliClinicFloor] {
+			if nurse.npc != nil && nurse.npc.Function == "WindowHealer" && !nurse.hidden() &&
+				(petsHurt || needsHP && e.char.Gold >= healerCost(e, nurse, true, false)) {
+				canTreat = true
+				break
+			}
+		}
+		if !canTreat {
+			return false
+		}
+		exits := []aiWaypoint{
+			{x: 518, y: 766, exitFloor: wuliVillageFloor},
+			{x: 518, y: 767, exitFloor: wuliVillageFloor},
+			{x: 548, y: 745, exitFloor: wuliVillageFloor},
+			{x: 548, y: 746, exitFloor: wuliVillageFloor},
+		}
+		slices.SortStableFunc(exits, func(a, b aiWaypoint) int {
+			return max(abs(e.x-a.x), abs(e.y-a.y)) - max(abs(e.x-b.x), abs(e.y-b.y))
+		})
+		for _, exit := range exits {
+			if max(abs(e.x-exit.x), abs(e.y-exit.y)) <= 100 && w.walkPublicResidentExit(e, exit, retreat) {
+				return true
+			}
+		}
+	case wuliVillageFloor:
+		if !r.clinicVisited {
+			return w.walkPublicResidentExit(e, aiWaypoint{x: 59, y: 45, exitFloor: wuliClinicFloor}, retreat)
+		}
+		for _, exit := range [...]aiWaypoint{
+			{x: 73, y: 45, exitFloor: 200}, {x: 73, y: 46, exitFloor: 200},
+			{x: 43, y: 66, exitFloor: 200}, {x: 43, y: 67, exitFloor: 200},
+		} {
+			if !w.walkPublicResidentExit(e, exit, "补给后离开乌鲁力村并重新评估") {
+				continue
+			}
+			if e.floor == 200 {
+				r.returning, r.clinicVisited, r.resupplied = false, false, false
+				hp, _ := w.maxHPMP(e)
+				if e.char.HP*2 >= hp || e.char.HP < 0 {
+					r.defeats, r.criticalSince = 0, time.Time{}
+				}
+				w.saveAIActor(e)
+			}
+			return true
+		}
+	case wuliClinicFloor:
+		if !r.clinicVisited {
+			for _, nurse := range w.floors[e.floor] {
+				if nurse.npc == nil || nurse.npc.Function != "WindowHealer" || nurse.hidden() {
+					continue
+				}
+				goal := residentCounter(nurse)
+				e.aiActor.goal = retreat
+				if !goal.reached(e.x, e.y) {
+					w.walkAIResident(e, goal)
+					return true
+				}
+				w.residentClinic(e)
+				r.clinicVisited = true
+				return true
+			}
+			return false
+		}
+		return w.walkPublicResidentExit(e, aiWaypoint{x: 11, y: 16, exitFloor: wuliVillageFloor}, "离开乌鲁力医院") ||
+			w.walkPublicResidentExit(e, aiWaypoint{x: 11, y: 15, exitFloor: wuliVillageFloor}, "离开乌鲁力医院")
+	}
+	return false
+}
+
 func (w *World) stepResidentDannaSupplySale(e *entity) bool {
 	r := e.aiActor.resident
 	const goal = "去达那的原生商店出售闲置物资"
