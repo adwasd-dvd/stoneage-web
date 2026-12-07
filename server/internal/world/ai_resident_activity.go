@@ -31,6 +31,12 @@ var residentHeroWaterStoneScript = activities.Script{
 	Code:    [][]string{{"activity", "hero-water-stone"}},
 }
 
+var residentHeroWindStoneScript = activities.Script{
+	ID: "native-hero-wind-stone", Title: "岚之圣石与加美训练", Category: "任务",
+	Purpose: "领取加美、分段练到 33 级，按需拼接仙人钓竿微脚本并交付原生圣石任务",
+	Code:    [][]string{{"activity", "hero-wind-stone"}},
+}
+
 var residentHeroShellScript = activities.Script{
 	ID: "native-hero-shell", Title: "不可思议的贝壳", Category: "任务",
 	Purpose: "根据角色已登记的原生记录点完成贝壳与花的交换委托",
@@ -271,6 +277,9 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 	if allowSubplan {
 		state.RunSubplan = func(id string) (activities.Step, bool) {
 			if child, ok := playerAssistPlan(playerQuestPrefix + id); ok {
+				if plan.ID == heroWindStonePlan {
+					child.Travel = slices.Concat(child.Travel, plan.Travel)
+				}
 				return w.nativeActivityStepWithSubplan(e, child, false)
 			}
 			return activities.Step{}, false
@@ -323,6 +332,15 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		!hasSingleDioToHandIn(e) {
 		step.Blocked = "请只携带一只符合交付条件的 30 级任务迪欧"
 	}
+	if ok && step.Blocked == "" && plan.ID == heroWindStonePlan {
+		switch {
+		case step.DialogueEvent == 57 && step.DialogueType == "exchange" && !hasSingleHeroPetToHandIn(e, "PET=33-721", 1482):
+			step.Blocked = "请只携带一只符合交付条件的 33 级任务加美"
+		case step.PlanID == plan.ID && step.Target.NPC == "sainasu/event/nevent01_2":
+			step.Blocked = "请先准备曼模竿和超级姆依，并确认能到达渔村钓竿专家"
+		}
+	}
+
 	if ok && step.Blocked == "" && step.Target.Floor == e.floor && step.Target.ApproachGuard != "" &&
 		(len(step.Target.Checkpoints) == 0 || max(abs(e.x-step.Target.At[0]), abs(e.y-step.Target.At[1])) <= 24) {
 		if npc := w.residentActivityNPC(step.Target); npc != nil {

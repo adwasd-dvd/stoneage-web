@@ -1107,3 +1107,47 @@ func checkResidentGenouCave(t *testing.T, catalog string, resume bool) {
 		}
 	})
 }
+
+func TestResidentHeroWindStoneAcceptsAndRecruitsKamei(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 5535, 5, 7)
+		e.char.Level = 80
+		w.addItem(e.inv, w.newItem(game.Items[2414]))
+		e.setEventNow(64)
+		e.setEventDone(55)
+		w.addItem(e.inv, w.newItem(game.Items[18555]))
+		slot := e.pets.free()
+		if slot < 0 {
+			t.Error("missing free slot for the quest pet")
+			return
+		}
+		now, clock := w.now(), w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		w.Rules.EncounterRate = 1
+		for range 1600 {
+			now = now.Add(3 * time.Second)
+			p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
+			e.stepTokens = 2
+			if w.atActivityPractice(e, 65) {
+				w.Rules.EncounterRate = 1
+			} else {
+				w.Rules.EncounterRate = 0.000001
+			}
+			w.pursueResidentActivity(e, "hero-wind-stone")
+			if e.fight != nil {
+				break
+			}
+		}
+		pet := e.pets.Pets[slot]
+		if pet == nil || pet.EnemyID != 1482 || !e.eventDone(68) || !e.eventNow(57) || !w.atActivityPractice(e, 65) || e.fight == nil {
+			t.Errorf("resident stalled at %d (%d,%d), events %q/%q, goal %q", e.floor, e.x, e.y, e.char.NowEvents, e.char.EndEvents, p.goal)
+		}
+	})
+}
