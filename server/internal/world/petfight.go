@@ -276,7 +276,7 @@ func (w *World) battlePetResult(e *entity, slot, raw int) proto.PetResult {
 	if slot == e.pets.Ride {
 		recipient = expMount
 	}
-	exp := w.battleExperience(e, raw, p.Level, petMaxLevel(p), recipient)
+	exp := w.battlePetExperience(e, p, raw, recipient)
 	from := p.Level
 	ups := w.petGainExp(e, p, exp)
 	w.petFeed(e, p, from)
