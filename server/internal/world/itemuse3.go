@@ -164,6 +164,9 @@ func (w *World) useWaterBreath(e *entity, slot int, def *data.ItemDef) {
 // tickWater 是 CHAR_CheckWaterStatus（每分钟）：水中呼吸减一（每 10 分钟提醒）；在水中的地图上没有水中呼吸时扣 3.3% HP，
 // 快死时回到 1 并被送上岸。
 func (w *World) tickWater(e *entity) {
+	if e.water == -1 {
+		return
+	}
 	if e.water > 0 {
 		if e.water--; e.water != 0 && e.water%10 == 0 {
 			w.sysMsg(e, fmt.Sprintf("水中呼吸时间剩余%d分。", e.water), colorYellow)

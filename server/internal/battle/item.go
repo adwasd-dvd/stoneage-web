@@ -232,14 +232,13 @@ func (b *Battle) imprecate(f *Fighter, c Command, ev *[]Event) {
 	}
 }
 
-// tickImprecate 是 BATTLE_StatusSeq 里咒 / 恩 / 祝的部分：每次行动前扣 MP、回 HP、回 MP，次数减一。
+// tickImprecate 是 BATTLE_StatusSeq 里的套装与咒 / 恩 / 祝结算。
 func (b *Battle) tickImprecate(f *Fighter, ev *[]Event) {
-	hp, mp, any := 0, 0, false
+	hp, mp := f.Suit.RoundHP, f.Suit.RoundMP
 	for k := range f.imprecate {
 		if f.imprecate[k][1] <= 0 {
 			continue
 		}
-		any = true
 		p := f.imprecate[k][0]
 		switch k {
 		case 0:
@@ -251,14 +250,18 @@ func (b *Battle) tickImprecate(f *Fighter, ev *[]Event) {
 		}
 		f.imprecate[k][1]--
 	}
-	if !any {
+	if hp == 0 && mp == 0 {
 		return
 	}
 	oldHP, oldMP := f.HP, f.MP
-	f.HP = max(1, min(f.MaxHP, f.HP+hp))
-	f.MP = max(0, min(f.MaxMP, f.MP+mp))
-	if f.riding() && hp != 0 {
-		f.Ride.HP = max(1, min(f.Ride.MaxHP, f.Ride.HP+hp))
+	if hp != 0 {
+		f.HP = max(1, min(f.MaxHP, f.HP+hp))
+		if f.riding() {
+			f.Ride.HP = max(1, min(f.Ride.MaxHP, f.Ride.HP+hp))
+		}
+	}
+	if mp != 0 {
+		f.MP = max(0, min(f.MaxMP, f.MP+mp))
 	}
 	*ev = append(*ev, Event{Actor: f.Slot, Kind: Regen, Target: -1, Guardian: -1, Damage: f.HP - oldHP, MPDamage: f.MP - oldMP,
 		HP: f.HP, Status: f.Status(), ActorMP: f.MP, RideHP: f.rideHP()})

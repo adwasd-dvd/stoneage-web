@@ -112,7 +112,11 @@ func (b *Battle) castProfessionAttackMagic(f *Fighter, targets []int, c Command,
 	if b.randi(1, 100) <= chance {
 		power = power * 3 / 2
 	}
-	power = power * b.randi(98, 102) / 100
+	power = int(float64(power) + float64(power)*(float64(f.Suit.MagicPower)/100))
+	if f.Suit.MagicPowerChance != 0 && b.Rnd.IntN(100) < 30 {
+		power = int(float64(power) + float64(power)*(float64(f.Suit.MagicPowerChance)/100))
+	}
+	power = max(0, power) * b.randi(98, 102) / 100
 	animation := fmt.Sprintf("0|0|%d|%d|%d|%d", field(skill.Options, 2), field(skill.Options, xCol),
 		field(skill.Options, xCol+1), skill.ReadySprite)
 	recoverHP, recoverMP := 0, 0
@@ -131,6 +135,10 @@ func (b *Battle) castProfessionAttackMagic(f *Fighter, targets []int, c Command,
 			hitPower := power
 			if skill.ID == 14 {
 				hitPower = professionIceMirrorPower(t, rank)
+			}
+			if t.Suit.MagicReduction > 0 {
+				hitPower = int(float64(hitPower) - float64(hitPower)*(float64(t.Suit.MagicReduction)/100))
+				power = hitPower
 			}
 			hit := professionMagicDamage(f, t, element, hitPower, skill.ID == 3)
 			if element == ProfessionThunder && t.status[StWater] > 0 && b.randi(1, 100) < 75 {
