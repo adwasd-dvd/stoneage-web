@@ -118,8 +118,7 @@ func (w *World) noteResidentHelpCall(e *entity, message string) {
 		return
 	}
 	if e.fight == nil {
-		if strings.Contains(message, "求组") || strings.Contains(message, "一起练级") ||
-			strings.Contains(message, "求带练") || strings.Contains(message, "组队吗") {
+		if residentTrainingInvitation(message) {
 			e.aiTeamCallUntil = w.now().Add(25 * time.Second)
 		}
 		return
@@ -132,19 +131,36 @@ func (w *World) noteResidentHelpCall(e *entity, message string) {
 	}
 }
 
-func (w *World) answerResidentTeamCall(e *entity) bool {
-	if e.aiActor.resident.returning || e.party != nil || noPartyFloor(e.floor) {
+func residentTrainingInvitation(message string) bool {
+	return strings.Contains(message, "求组") || strings.Contains(message, "一起练级") ||
+		strings.Contains(message, "求带练") || strings.Contains(message, "组队吗") ||
+		strings.Contains(message, "邀请你组队") || strings.Contains(message, "组队练级")
+}
+
+func (w *World) canRecruitResident(leader, e *entity) bool {
+	r := e.aiActor.resident
+	if r == nil || leader.kind != "player" || leader.floor != e.floor || leader.busy() ||
+		leader.hidden() || leader.isFollower() || leader.fs&fsParty == 0 ||
+		(leader.party != nil && leader.party.free() < 0) || noPartyFloor(e.floor) ||
+		e.party != nil || e.busy() || e.hidden() || e.aiActor.owner != nil ||
+		r.returning || r.script != nil || residentHasFreight(e) {
 		return false
 	}
 	hp, _ := w.maxHPMP(e)
-	if e.char.HP >= 0 && e.char.HP*2 < hp {
-		return false
-	}
+	return e.char.HP < 0 || e.char.HP*2 >= hp
+}
+
+func (w *World) recruitResident(leader, resident *entity) {
+	w.attachCompanion(leader, resident.aiActor)
+	w.recordAIProfile(resident.aiActor, "组队", "响应玩家邀请，加入练级队")
+	w.saveAIActor(resident)
+}
+
+func (w *World) answerResidentTeamCall(e *entity) bool {
 	var peer *entity
 	for _, candidate := range w.floors[e.floor] {
-		if candidate.aiActor != nil || candidate.busy() || candidate.hidden() || candidate.isFollower() ||
-			candidate.fs&fsParty == 0 || !w.now().Before(candidate.aiTeamCallUntil) ||
-			(candidate.party != nil && candidate.party.free() < 0) || chebyshev(e, candidate) > 4 {
+		if candidate.aiActor != nil || !w.now().Before(candidate.aiTeamCallUntil) ||
+			chebyshev(e, candidate) > 4 || !w.canRecruitResident(candidate, e) {
 			continue
 		}
 		if peer == nil || chebyshev(e, candidate) < chebyshev(e, peer) ||
@@ -155,15 +171,11 @@ func (w *World) answerResidentTeamCall(e *entity) bool {
 	if peer == nil {
 		return false
 	}
-	for _, profile := range w.aiActors.profiles {
-		if profile.owner == peer {
-			peer.aiTeamCallUntil = time.Time{}
-			return false
-		}
-	}
 	if chebyshev(e, peer) <= 1 {
-		w.attachCompanion(peer, e.aiActor)
-		peer.aiTeamCallUntil = time.Time{}
+		w.recruitResident(peer, e)
+		if peer.party != nil && peer.party.free() < 0 {
+			peer.aiTeamCallUntil = time.Time{}
+		}
 		return true
 	}
 	goal := aiWaypoint{x: peer.x, y: peer.y, radius: 1}
