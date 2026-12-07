@@ -59,12 +59,23 @@ func TestPetShopPool(t *testing.T) {
 	ene := petEnemy(t, g, 1)
 	c, cl := besideNPC(t, w, db, "pooler", n)
 	id := int(c.ID)
-	givePet(t, w, id, ene, 3)
-	w.Do(func() { w.players[id].char.Gold = 1000 })
+	slot := givePet(t, w, id, ene, 3)
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Gold, e.char.Trans = 1000, 1
+		e.pets.Pets[slot].FreeName = "后页宠物"
+		for range 5 {
+			pet := petFromFighter(enemyFighter(w, ene, 2, 15), e.char.ID)
+			e.pets.Pool = append(e.pets.Pool, pet)
+		}
+	})
 	cl.take()
 
-	w.Talk(id, n.id)
+	w.Chat(id, "near", "我要寄放宠物", 0, 1)
 	win, _ := find[*proto.NpcWindow](cl.take())
+	if win == nil || win.Seq != seqPetShopStart {
+		t.Fatal("应能在附近开口向真实宠物店寄放")
+	}
 	w.NpcWindowReply(id, n.id, win.Seq, 0, "1") // 寄放宠物
 	win, _ = find[*proto.NpcWindow](cl.take())
 	if win == nil || win.Kind != "petselect" {
@@ -75,6 +86,8 @@ func TestPetShopPool(t *testing.T) {
 	if win == nil || !strings.Contains(win.Text, "寄放价格            54 stone") {
 		t.Fatalf("1 级角色寄放价格 54：%+v", win)
 	}
+	w.Do(func() { w.placeOnFloor(w.players[id], n.floor, n.x+6, n.y, 2) })
+	cl.take()
 	w.NpcWindowReply(id, n.id, win.Seq, BtnYes, "")
 	msgs := cl.take()
 	if p, _ := find[*proto.Pets](msgs); p == nil || len(p.Pets) != 0 {
@@ -82,7 +95,7 @@ func TestPetShopPool(t *testing.T) {
 	}
 	w.Do(func() {
 		e := w.players[id]
-		if len(e.pets.Pool) != 1 || e.char.Gold != 1000-54 {
+		if len(e.pets.Pool) != 6 || e.char.Gold != 1000-54 {
 			t.Errorf("寄放栏 %d 只、石币 %d", len(e.pets.Pool), e.char.Gold)
 		}
 	})
@@ -92,8 +105,13 @@ func TestPetShopPool(t *testing.T) {
 	win, _ = find[*proto.NpcWindow](cl.take())
 	w.NpcWindowReply(id, n.id, win.Seq, 0, "2")
 	win, _ = find[*proto.NpcWindow](cl.take())
-	if win == nil || win.Kind != "select" || !strings.Contains(win.Text, "LV.  3") {
-		t.Fatalf("应列出寄放的宠物：%+v", win)
+	if win == nil || win.Kind != "select" || !strings.Contains(win.Text, "LV.  2") || win.Buttons != BtnNext|BtnCancel {
+		t.Fatalf("应先列出前 5 只宠物：%+v", win)
+	}
+	w.NpcWindowReply(id, n.id, win.Seq, BtnNext, "")
+	win, _ = find[*proto.NpcWindow](cl.take())
+	if win == nil || !strings.Contains(win.Text, "后页宠物") || win.Buttons != BtnPrev|BtnCancel {
+		t.Fatalf("应列出下一页和返回按钮：%+v", win)
 	}
 	w.NpcWindowReply(id, n.id, win.Seq, 0, "1")
 	win, _ = find[*proto.NpcWindow](cl.take())
@@ -104,6 +122,13 @@ func TestPetShopPool(t *testing.T) {
 	if p, _ := find[*proto.Pets](cl.take()); p == nil || len(p.Pets) != 1 {
 		t.Fatalf("应领回宠物：%+v", p)
 	}
+	w.Do(func() {
+		e := w.players[id]
+		pet := e.pets.Pets[slot]
+		if len(e.pets.Pool) != 5 || e.char.Gold != 1000-54 || pet == nil || pet.FreeName != "后页宠物" {
+			t.Error("应免费领回第二页选中的那只宠物")
+		}
+	})
 }
 
 // 宠物技能店（psks_1003_18_13）：列出技能与价格；买了换掉宠物那一格的技能并扣钱。

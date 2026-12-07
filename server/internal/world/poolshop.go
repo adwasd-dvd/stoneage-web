@@ -70,6 +70,11 @@ func poolable(def *data.ItemDef) bool {
 	return def != nil && !def.DropAtLogout && !def.VanishDrop && def.CanPetMail
 }
 
+// CHAR_getCharPoolItemIndexElement unlocks four slots per reincarnation.
+func itemPoolLimit(p *entity) int {
+	return min(maxPoolItems, 10+4*max(0, p.char.Trans))
+}
+
 func (w *World) freeBagSlots(p *entity) int {
 	n := 0
 	for i := data.EquipSlots; i < data.ItemSlots; i++ {
@@ -87,7 +92,7 @@ func (w *World) poolList(p, n *entity, draw bool) {
 	m := &proto.ShopWindow{Seq: seqPoolPool, Mode: "pool", Title: n.name, Msg: poolMsg(arg, "main_msg", "欢迎"),
 		Main: poolMsg(arg, "pool_main", "要寄放什麽呢"), Full: poolMsg(arg, "poolfull_msg", "超过的无法处理喔"),
 		Realy: poolMsg(arg, "realy_msg", "真的要那个吗"), Stone: poolMsg(arg, "stone_msg", "钱不够喔!"),
-		Rest: maxPoolItems - len(pool)}
+		Rest: max(0, itemPoolLimit(p)-len(pool))}
 	if draw {
 		m.Seq, m.Mode, m.Main = seqPoolDraw, "draw", poolMsg(arg, "draw_main", "要领养什麽呢")
 		m.Full, m.Rest = poolMsg(arg, "itemfull_msg", "项目有很多"), w.freeBagSlots(p)
@@ -124,7 +129,7 @@ func (w *World) poolShopReply(p, n *entity, seq int, sel string) {
 	case seqPoolStart:
 		switch data.Atoi(sel) {
 		case 1:
-			if len(pool) < maxPoolItems {
+			if len(pool) < itemPoolLimit(p) {
 				w.poolList(p, n, false)
 			} else {
 				w.sendWindow(p, n, "message", BtnOK, seqPoolFull, "\n\n    超过的无法处理喔")
@@ -158,7 +163,7 @@ func (w *World) poolShopReply(p, n *entity, seq int, sel string) {
 // poolItem 是 NPC_PoolItemShop_PoolItem：把道具栏 slot 的道具放进寄放，收 cost 石币。
 // 原版不检查身上的钱（客户端挡），这里钱不够就不收。
 func (w *World) poolItem(p, n *entity, slot int, pool []*Item) string {
-	if len(pool) >= maxPoolItems {
+	if len(pool) >= itemPoolLimit(p) {
 		return poolMsg(n.npc.Arg, "poolfull_msg", "超过的无法处理喔")
 	}
 	if slot < data.EquipSlots || slot >= data.ItemSlots || p.inv[slot] == nil ||

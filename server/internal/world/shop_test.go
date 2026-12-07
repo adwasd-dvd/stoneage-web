@@ -307,7 +307,7 @@ func TestPoolItemShop(t *testing.T) {
 		return cl.take()
 	}
 	pool, ok := find[*proto.ShopWindow](menu("1", true))
-	if !ok || pool.Mode != "pool" || pool.Rest != 30 || len(pool.Items) != 1 || pool.Items[0].Price != 50 {
+	if !ok || pool.Mode != "pool" || pool.Rest != 10 || len(pool.Items) != 1 || pool.Items[0].Price != 50 {
 		t.Fatalf("寄放清单应列出身上的道具、每件 50：%+v", pool)
 	}
 	it := pool.Items[0]
@@ -322,7 +322,7 @@ func TestPoolItemShop(t *testing.T) {
 	refusal, _ := find[*proto.ChatMsg](msgs)
 	retry, _ := find[*proto.ShopWindow](msgs)
 	if refusal == nil || !strings.Contains(refusal.Text, "钱不够") || retry == nil ||
-		retry.Seq != pool.Seq || retry.Rest != 30 || len(retry.Items) != 1 {
+		retry.Seq != pool.Seq || retry.Rest != 10 || len(retry.Items) != 1 {
 		t.Fatalf("余额不足应保留同一个寄放清单：%+v / %+v", refusal, retry)
 	}
 	w.Do(func() {
@@ -342,7 +342,7 @@ func TestPoolItemShop(t *testing.T) {
 	if bag != 0 || gold != 50 || len(parsePool(saved)) != 1 {
 		t.Fatalf("寄放后道具栏应少一件、扣 50：道具 %d 金钱 %d 寄放 %s %+v", bag, gold, saved, msgs)
 	}
-	if again, ok := find[*proto.ShopWindow](msgs); !ok || again.Rest != 29 || len(again.Items) != 0 {
+	if again, ok := find[*proto.ShopWindow](msgs); !ok || again.Rest != 9 || len(again.Items) != 0 {
 		t.Fatalf("应重发寄放清单：%+v", again)
 	}
 	w.Do(func() { w.placeOnFloor(w.players[id], n.floor, n.x+1, n.y, 2) })
@@ -363,5 +363,50 @@ func TestPoolItemShop(t *testing.T) {
 	}
 	if s, _ := db.GetCharacter(context.Background(), c.AccountID, c.ID); s.Gold != 50 || s.Pool != "" {
 		t.Fatalf("应存档：%+v", s)
+	}
+}
+
+func TestItemPoolCapacityPreservesOldDeposits(t *testing.T) {
+	w, db, g := setup(t)
+	n := findNPC(t, w, "PoolItemShop", "pis_1009_14_13")
+	c, client := besideNPC(t, w, db, "legacy warehouse", n)
+	id := int(c.ID)
+	w.Do(func() {
+		p := w.players[id]
+		items := make([]*Item, 11)
+		for i := range items {
+			items[i] = w.newItem(g.Items[0])
+		}
+		items[10].Name = "旧档寄存道具"
+		p.char.Pool = poolString(items)
+	})
+	choose := func(option string) []proto.Message {
+		w.Talk(id, n.id)
+		client.take()
+		w.NpcWindowReply(id, n.id, seqPoolStart, 0, option)
+		return client.take()
+	}
+	full, _ := find[*proto.NpcWindow](choose("1"))
+	if full == nil || full.Seq != seqPoolFull {
+		t.Fatal("a zero-rebirth warehouse with existing deposits beyond ten must refuse new deposits")
+	}
+	draw, _ := find[*proto.ShopWindow](choose("2"))
+	if draw == nil || len(draw.Items) != 11 || draw.Items[10].Name != "旧档寄存道具" {
+		t.Fatal("old deposits beyond the new limit must remain visible")
+	}
+	w.NpcWindowReply(id, n.id, draw.Seq, 0, itoa(draw.Items[10].Slot))
+	w.Do(func() {
+		p := w.players[id]
+		if item := p.inv[data.EquipSlots]; item == nil || item.Name != "旧档寄存道具" || len(parsePool(p.char.Pool)) != 10 {
+			t.Error("withdrawing an old deposit should preserve the actual item")
+		}
+	})
+	client.take()
+	for _, tc := range []struct{ trans, free int }{{1, 4}, {4, 16}, {5, 20}, {6, 20}} {
+		w.Do(func() { w.players[id].char.Trans = tc.trans })
+		list, _ := find[*proto.ShopWindow](choose("1"))
+		if list == nil || list.Rest != tc.free {
+			t.Errorf("rebirth %d: expected %d available slots, got %+v", tc.trans, tc.free, list)
+		}
 	}
 }
