@@ -136,3 +136,29 @@ func TestResidentSupportAssemblyUsesTwoHelpersAndNativeRoute(t *testing.T) {
 		t.Error("support assembly caused a world panic")
 	}
 }
+
+func TestNativeRouteSupplyBuyerSupportsHumanPartyLeader(t *testing.T) {
+	w, db, _ := setup(t)
+	leader := newChar(t, db, "human-leader", 1000, 47, 82)
+	follower := newChar(t, db, "human-follower", 1000, 48, 82)
+	w.Enter(leader, &fakeClient{})
+	w.Enter(follower, &fakeClient{})
+	id := int(leader.ID)
+	const pass = 2422
+	w.Do(func() {
+		e := w.players[id]
+		w.joinPartyMain(w.players[int(follower.ID)], e)
+		if buyer := w.residentNativeSupplyBuyer(e, pass); buyer != e {
+			t.Error("the human leader should buy their own pass")
+		}
+	})
+	giveItem(w, id, pass)
+	w.Do(func() {
+		if buyer := w.residentNativeSupplyBuyer(w.players[id], pass); buyer != nil {
+			t.Error("the human leader's party must not be charged for a second pass")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("checking route supplies for a human party panicked")
+	}
+}

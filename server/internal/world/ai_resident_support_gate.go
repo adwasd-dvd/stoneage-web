@@ -19,6 +19,9 @@ type residentSupportGate struct {
 // Only the resident-led party formed for this training trip shares the route.
 // Ordinary parties and any party a human joins retain their existing behavior.
 func residentSupportTrainingMembers(leader *entity) ([3]*entity, bool) {
+	if leader.aiActor == nil || leader.aiActor.resident == nil {
+		return [3]*entity{}, false
+	}
 	r := leader.aiActor.resident
 	members := [3]*entity{leader, r.supportPeers[0], r.supportPeers[1]}
 	if !residentOwnTeam(leader) || members[1] == nil || members[2] == nil {
