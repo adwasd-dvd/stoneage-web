@@ -85,7 +85,7 @@ func ProfessionUse(skill data.ProfessionSkill, proficiency int) (ProfessionSkill
 	case 13:
 		use.Rank = ProfessionMagicRank(proficiency)
 		use.MP = [...]int{0, 30, 30, 40, 40, 60, 60, 70, 70, 80, 80}[use.Rank]
-	case 22, 23, 24, 38, 40, 46, 48, 51, 54:
+	case 22, 23, 24, 38, 40, 46, 48, 50, 51, 54:
 	case 35, 36, 37, 59, 60, 61:
 		use.Self = true
 	case 56:
@@ -220,6 +220,12 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 		}
 		if target.Alive() && target.Side() != f.Side() {
 			b.useProfessionAttackMagic(f, target, c, ev)
+		}
+		return
+	}
+	if skill.ID == 50 {
+		if target != nil && target.Side() != f.Side() && !target.hidden {
+			b.useProfessionToxinWeapon(f, c, ev)
 		}
 		return
 	}

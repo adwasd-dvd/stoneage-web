@@ -919,7 +919,11 @@ export class BattleScreen {
    * 经过每个人时结算，再飞回手上；接住时做挥手动作 16 帧。
    */
   private boomerangSteps(a: Fighter, group: BattleEvent[]): Step[] {
-    const hits = group.flatMap((e) => { const t = this.fighters.get(e.target); return t ? [{ e, t }] : []; });
+    const hits = group.flatMap((e) => {
+      const guardian = e.guardian >= 0 ? this.fighters.get(e.guardian) : undefined;
+      const t = guardian ?? this.fighters.get(e.target);
+      return t ? [{ e, t }] : [];
+    });
     if (hits.length === 0) return [];
     const steps: Step[] = [];
     let launched = false, at = 0;
