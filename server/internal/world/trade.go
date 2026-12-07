@@ -254,7 +254,7 @@ func (w *World) tradePut(me, other *tradeSide, kind string, slot, amount int) bo
 				return false
 			}
 		}
-		if o := other.e; p.Level > o.char.Level+20 && o.char.Trans == 0 {
+		if !w.canCareForPet(other.e, p) {
 			w.sysMsg(e, "对方无法照顾该宠物。", colorYellow)
 			return false
 		}

@@ -355,7 +355,8 @@ func (w *World) playerFighter(e *entity, slot int) *battle.Fighter {
 	f := &battle.Fighter{Slot: slot, Name: c.Name, Sprite: e.sprite, Level: c.Level, HP: hp, MaxHP: s.MaxHP,
 		MP: min(c.MP, s.MaxMP), MaxMP: s.MaxMP, Atk: s.Atk, Def: s.Def, Quick: s.Quick, Charm: s.Charm,
 		Base: [4]float64{float64(c.Vital * 100), float64(c.Str * 100), float64(c.Tgh * 100), float64(c.Dex * 100)},
-		Attr: s.Attr, Luck: s.Luck, Player: true, CharID: int(c.ID), Weapon: -1, DuelPoints: c.DP}
+		Attr: s.Attr, Luck: s.Luck, Player: true, CharID: int(c.ID), Weapon: -1, DuelPoints: c.DP,
+		PickAllPets: w.pickAllPets(e)}
 	if wp := w.weapon(e); wp != nil {
 		f.Weapon, f.AttackMin, f.AttackMax = wp.Type, wp.AttackMin, wp.AttackMax
 	}

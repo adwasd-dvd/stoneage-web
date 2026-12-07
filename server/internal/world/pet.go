@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"sa/server/internal/battle"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -179,6 +180,24 @@ func petFromFighter(f *battle.Fighter, owner int64) *Pet {
 // petLoyalty 是 CHAR_complianceParameter 的宠物忠诚度（CHAR_WORKFIXAI）：
 // (主人等级 × 主人魅力 × 1.1) / (宠物等级 × MODAI) × 100，最多 100；再加 VARIABLEAI / 100；
 // 主人转生过时再加 (最高等级 − 主人等级) / 2；结果在 0..100。
+// pickAllPets is the ITEM_WearEquip effect. Both native rings use the same
+// attach callback. Only character equipment slots grant the ability.
+func (w *World) pickAllPets(e *entity) bool {
+	if e.inv == nil {
+		return false
+	}
+	for _, item := range e.inv[:data.EquipSlots] {
+		if def := w.itemDef(item); def != nil && def.AttachFunc == "ITEM_WearEquip" {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *World) canCareForPet(e *entity, p *Pet) bool {
+	return e.char.Trans > 0 || p.Level <= e.char.Level+20 || w.pickAllPets(e)
+}
+
 func (w *World) petLoyalty(e *entity, p *Pet) int {
 	modai := p.ModAI
 	if modai <= 0 {

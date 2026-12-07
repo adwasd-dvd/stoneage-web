@@ -153,7 +153,8 @@ type Fighter struct {
 	earthT  int    // 地球一周：钻地时选的目标（原版 CHAR_WORKBATTLECOM2，下回合 BATTLE_TargetAdjust 打它，倒了才另选）
 	earthN  string // 地球一周：技能名（钻出来那一下照样显示）
 	// CaptureUp 是捕获机率的加成（ITEM_useCaptureUp，WORKMODCAPTURE），捕捉一次后归零
-	CaptureUp int
+	CaptureUp   int
+	PickAllPets bool // CHAR_PickAllPet (驯兽戒指), 只免除捕获的等级差
 	// TempNo 是宠物的模板编号（CHAR_PETID，鞭炮用；敌人的在 Seed 里）；Pig 是乌力化剩下的秒数（玩家，世界层带进带出）；
 	// BaseSprite 是没变身时的形象（变回自己用）
 	TempNo, Pig, BaseSprite int

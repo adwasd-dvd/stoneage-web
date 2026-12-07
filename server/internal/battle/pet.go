@@ -35,9 +35,9 @@ const (
 
 // CaptureRate 是 BATTLE_CaptureCheck 的捕获机率（%）：
 // (10 − HP²/最大HP + 自己等级/2 − 对方等级/2 + 自己敏捷/15 − 对方敏捷/15 + 捕获难度 + 运气) × 魅力 / 50，
-// 对方睡着时 +15，最多 99。不是可捕获的敌人、或对方比自己高 5 级以上时为 0（不能捕获）。
+// 对方睡着时 +15，最多 99。只可捕获标记允许的敌人。没有驯兽戒指时还需等级差不超过 5。
 func CaptureRate(a, d *Fighter) float64 {
-	if !d.Enemy() || d.Seed == nil || !d.Seed.Capture || a.Level+5 < d.Level {
+	if !d.Enemy() || d.Seed == nil || !d.Seed.Capture || !a.PickAllPets && a.Level+5 < d.Level {
 		return 0
 	}
 	maxHP := float64(max(1, d.MaxHP))

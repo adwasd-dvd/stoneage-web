@@ -364,6 +364,10 @@ func (w *World) vendorBuy(b *entity, want []int) {
 				v.sold = true
 				continue
 			}
+			if !w.canCareForPet(b, p) {
+				w.sysMsg(b, "你无法照顾该宠物。", colorRed)
+				continue
+			}
 			if b.pets.free() < 0 {
 				w.sysMsg(b, "宠物栏满了。", colorRed)
 				break

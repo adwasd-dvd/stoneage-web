@@ -270,7 +270,7 @@ func (w *World) stepResidentPetMarket(seller *entity) bool {
 func (w *World) residentPetWorthBuying(e *entity, offer *residentPetOffer) bool {
 	r := e.aiActor.resident
 	if r == nil || r.returning || r.script != nil || e.aiActor.owner != nil || e.pets.freeCount() < 2 ||
-		w.residentDiscretionaryGold(e) < offer.price || e.char.Trans == 0 && offer.pet.Level > e.char.Level+20 {
+		w.residentDiscretionaryGold(e) < offer.price || !w.canCareForPet(e, offer.pet) {
 		return false
 	}
 	best := 0
