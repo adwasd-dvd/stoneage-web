@@ -34,6 +34,7 @@ type residentStall struct {
 	x, y, level, xp int
 	attempts        [residentStallAttempts]residentStallAttempt
 	count           int
+	exhausted       bool
 	firstAttempt    time.Time
 	lastAttempt     time.Time
 	nextReview      time.Time
@@ -41,7 +42,7 @@ type residentStall struct {
 
 func (s residentStall) ongoing(e *entity, now time.Time) bool {
 	return !s.lastAttempt.IsZero() && s.key.Floor == e.floor && s.level == e.char.Level && s.xp == e.char.Exp &&
-		max(abs(e.x-s.x), abs(e.y-s.y)) < 8 && now.Sub(s.lastAttempt) <= 2*time.Minute
+		now.Sub(s.lastAttempt) <= 2*time.Minute
 }
 
 func (w *World) noteResidentStall(e *entity, kind string, attempts ...residentStallAttempt) {
@@ -80,7 +81,7 @@ func (w *World) reviewResidentStall(e *entity, now time.Time) {
 		return attempt.Direction != s.attempts[0].Direction
 	})
 	if !differentDirections || s.count < residentStallAttempts &&
-		(s.lastAttempt.Sub(s.firstAttempt) < residentStallConfirm || now.Sub(s.lastAttempt) > 45*time.Second) {
+		(!s.exhausted || s.lastAttempt.Sub(s.firstAttempt) < residentStallConfirm || now.Sub(s.lastAttempt) > 45*time.Second) {
 		return
 	}
 	reason := fmt.Sprintf("脱困复查 %d 条不同结果 · %s · 地图 %d (%d,%d)", s.count, s.key.Kind, s.key.Floor, s.x, s.y)
