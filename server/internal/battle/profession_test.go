@@ -6,6 +6,65 @@ import (
 	"sa/server/internal/data"
 )
 
+func TestProfessionStatusRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name                    string
+		status, turns, rank, hp int
+		dizzy, pet, proc        bool
+		wantHP                  int
+	}{
+		{name: "paralysis", status: StParalysis, turns: 2, rank: 5, hp: 100, proc: true, wantHP: 150},
+		{name: "sleep", status: StSleep, turns: 2, rank: 11, hp: 100, proc: true, wantHP: 200},
+		{name: "petrification capped at max hp", status: StStone, turns: 3, rank: 9, hp: 480, proc: true, wantHP: 500},
+		{name: "dizziness", turns: 2, dizzy: true, rank: 1, hp: 100, proc: true, wantHP: 110},
+		{name: "ice arrow", status: StIceArrow, turns: 2, rank: 2, hp: 200, proc: true, wantHP: 220},
+		{name: "full hp still trains", status: StSleep, turns: 2, rank: 1, hp: 500, proc: true, wantHP: 500},
+		{name: "expired sleep", status: StSleep, turns: 1, rank: 10, hp: 100, wantHP: 100},
+		{name: "expired dizziness", turns: 1, dizzy: true, rank: 5, hp: 100, wantHP: 100},
+		{name: "silence alone", status: StNocast, turns: 2, rank: 5, hp: 200, wantHP: 200},
+		{name: "no skill", status: StStone, turns: 2, hp: 100, wantHP: 100},
+		{name: "pet", status: StStone, turns: 2, rank: 5, hp: 100, pet: true, wantHP: 100},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := New(rnd(1))
+			f := player(0)
+			f.Player, f.Pet = !tc.pet, tc.pet
+			f.HP, f.MaxHP, f.ProfessionRecoveryRank = tc.hp, 500, tc.rank
+			f.MP = 27
+			f.Ride = &Mount{HP: 30, MaxHP: 100}
+			if tc.dizzy {
+				f.dizzy = tc.turns
+			} else {
+				f.status[tc.status] = tc.turns
+			}
+			practice := 0
+			b.OnProfessionPractice = func(who *Fighter, kind ProfessionPractice) {
+				if who != f || kind != PracticeProfessionStatusRecovery {
+					t.Fatalf("unexpected practice: %+v %d", who, kind)
+				}
+				practice++
+			}
+			var events []Event
+			_, acted := b.statusSeq(f, Command{Kind: Attack}, &events)
+			var regen int
+			for _, event := range events {
+				if event.Kind == Regen {
+					regen++
+					if event.HP != tc.wantHP || event.Damage != tc.wantHP-tc.hp || event.RideHP != 30 || event.ActorMP != 27 {
+						t.Fatalf("incorrect recovery event: %+v", event)
+					}
+				}
+			}
+			if f.HP != tc.wantHP || f.Ride.HP != 30 || (regen == 1) != tc.proc || regen != practice {
+				t.Fatalf("hp %d mount %d recovery events %d practice %d", f.HP, f.Ride.HP, regen, practice)
+			}
+			if tc.proc && (tc.dizzy || tc.status == StSleep || tc.status == StStone || tc.status == StParalysis) && acted {
+				t.Fatal("recovery must not let the player act through a disabling status")
+			}
+		})
+	}
+}
+
 func TestProfessionEquipmentParryUsesNativeCapAndDamage(t *testing.T) {
 	strike := func(seed uint64, parry int, configure func(*Fighter)) (Event, int) {
 		b := New(rnd(seed))

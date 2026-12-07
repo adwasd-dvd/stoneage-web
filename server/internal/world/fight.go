@@ -250,7 +250,7 @@ func (w *World) joinRoom(room *battleRoom, m *entity, slot int) {
 	b := room.b
 	if b.OnProfessionPractice == nil {
 		b.OnProfessionPractice = func(f *battle.Fighter, practice battle.ProfessionPractice) {
-			w.practiceProfessionPassive(room.member(f.Slot), practice)
+			w.practiceProfessionPassive(room.member(f.Slot), f, practice)
 		}
 	}
 	p := w.playerFighter(m, slot)
