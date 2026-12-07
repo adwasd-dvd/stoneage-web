@@ -4,6 +4,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"sa/server/internal/battle"
 )
 
 func TestResidentSupportAssemblyUsesTwoHelpersAndNativeRoute(t *testing.T) {
@@ -127,19 +129,47 @@ func testResidentSupportAssemblyNativeRoute(t *testing.T, outdoors bool) {
 			now = now.Add(time.Second)
 			w.walkAIResident(e, exit)
 		}
-		found := false
+		found, foughtOnApproach := false, false
 		for range 1800 {
 			area := game.Battle.AreaAt(e.floor, e.x, e.y)
 			if area != nil && area.Index == 996 {
 				found = true
 				break
 			}
+			if !foughtOnApproach && e.floor == fishingOutskirts && r.nativeRouteID == planID && area != nil {
+				w.startBattle(e, area)
+				if e.fight != nil {
+					if len(e.fight.room.members) != 3 {
+						t.Error("the three original residents did not enter the approach encounter")
+						return
+					}
+					for turn := 0; turn < 20 && e.fight != nil; turn++ {
+						now = now.Add(3 * time.Second)
+						room := e.fight.room
+						for _, member := range room.members {
+							if member.fight != nil {
+								w.aiBattleCommands(member)
+							}
+						}
+						if turn == 0 && e.fight.cmd != nil && e.fight.cmd.Kind == battle.Escape {
+							t.Error("the route's default escape would dissolve a healthy resident team")
+							return
+						}
+						w.tryResolve(room)
+					}
+					if e.fight != nil || !residentOwnTeam(e) || next[0].party != e.party || next[1].party != e.party {
+						t.Error("the original team did not finish the approach encounter together")
+						return
+					}
+					foughtOnApproach = true
+				}
+			}
 			now = now.Add(time.Second)
 			if r.returning || !w.travelAIResident(e) {
 				break
 			}
 		}
-		if !found || !residentOwnTeam(e) || next[0].party != e.party || next[1].party != e.party {
+		if !foughtOnApproach || !found || !residentOwnTeam(e) || next[0].party != e.party || next[1].party != e.party {
 			t.Errorf("real party failed to reunite and reach the Namida encounter: floor=%d position=(%d,%d) goal=%q",
 				e.floor, e.x, e.y, leader.goal)
 			return

@@ -211,6 +211,12 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 	if r.returning || route == nil || route.WildBattles != activities.RouteEscapeWild {
 		return false
 	}
+	// A successful native escape breaks up the party. Let a committed
+	// resident team assess the encounter rather than automatically fleeing.
+	if members, ok := residentSupportTrainingMembers(e); ok && r.supportRoute == route.ID &&
+		len(room.members) == len(members) && slices.Contains(room.members, members[1]) && slices.Contains(room.members, members[2]) {
+		return false
+	}
 	return e.floor != route.Destination.Floor || room.practiceArea == nil ||
 		room.practiceArea.Index != route.Destination.Encounter
 }
