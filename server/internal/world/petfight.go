@@ -71,6 +71,12 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 			if ai := battle.DefaultMaxAI - w.petLoyalty(e, p); ai < 0 {
 				p.addVariableAI(ai * 100)
 			}
+			if e.aiActor != nil {
+				order := e.aiActor.commission
+				if order.Kind == "capture" && order.State == "accepted" && order.Target == p.TempNo && !e.pets.hasCommissionPet(order.ID) {
+					p.CommissionID = order.ID
+				}
+			}
 			if w.addPet(e, p) < 0 {
 				continue
 			}

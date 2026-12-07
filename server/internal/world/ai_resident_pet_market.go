@@ -10,9 +10,10 @@ import (
 )
 
 type residentPetOffer struct {
-	slot  int
-	pet   *Pet
-	price int
+	commissionID int64
+	slot         int
+	pet          *Pet
+	price        int
 }
 
 func measuredResidentGrowth(p *Pet) bool {
@@ -75,7 +76,7 @@ func (w *World) residentPetRoleUsable(e *entity, p *Pet) int {
 
 func (w *World) residentPetSaleProtected(e *entity, slot int) bool {
 	p := e.pets.Pets[slot]
-	return p == nil || slot == 0 || slot == e.pets.Battle || slot == e.pets.Ride ||
+	return p == nil || p.CommissionID != 0 || slot == 0 || slot == e.pets.Battle || slot == e.pets.Ride ||
 		e.pets.Standby&(1<<slot) != 0 || p.Owner != e.char.ID || p.HP <= 0 || p.Away || p.Guard ||
 		p.EventPet || p.MailItem != nil || len(p.Items) != 0 || p.FreeName != "" ||
 		strings.HasPrefix(p.Name, "*") || p.LimitLevel > 0 || p.TempNo == transPetRebel || p.TempNo == transPetRebl2 ||
@@ -133,8 +134,16 @@ func (w *World) residentPetSurplus(e *entity, slot int) bool {
 }
 
 func (w *World) residentPetMarketOffer(e *entity) *residentPetOffer {
+	return w.selectResidentPetOffer(e, false)
+}
+
+func (w *World) selectResidentPetOffer(e *entity, commission bool) *residentPetOffer {
 	for slot, p := range e.pets.Pets {
 		if !w.residentPetSurplus(e, slot) {
+			continue
+		}
+		// The first commission reward has a verified release template and client animation.
+		if commission && (p.TempNo != 1 || p.Sprite != 100250) {
 			continue
 		}
 		// Price includes documented growth, training already done, and the
@@ -200,6 +209,17 @@ func (w *World) residentPetPaymentValue(buyer, seller *tradeSide) (int, bool) {
 
 func (w *World) residentPetTradeValid(t *trade, buyer, seller *tradeSide) bool {
 	o := t.aiPet
+	if o != nil && o.commissionID != 0 {
+		c := seller.e.aiActor.commission
+		payment := len(buyer.items) == 0 && buyer.gold == c.Gold && c.Kind == "capture"
+		if c.Kind == "request" && buyer.gold == 0 && len(buyer.items) == 1 && buyer.items[0][1] == 1 {
+			def := w.aiTradeItem(buyer.e, buyer.items[0][0])
+			payment = def != nil && def.ID == c.Target
+		}
+		return payment && c.ID == o.commissionID && c.State == "ready" && c.Player == buyer.e.char.ID &&
+			len(seller.pets) == 1 && seller.pets[0] == o.slot && seller.e.pets.Pets[o.slot] == o.pet && o.pet.CommissionID == c.ID &&
+			len(buyer.pets) == 0 && len(seller.items) == 0 && seller.gold == 0
+	}
 	if o == nil || len(seller.pets) != 1 || seller.pets[0] != o.slot || len(seller.items) != 0 || seller.gold != 0 ||
 		seller.e.pets.Pets[o.slot] != o.pet || !w.residentPetSurplus(seller.e, o.slot) || !tradeIntact(seller) {
 		return false
@@ -212,6 +232,14 @@ func (w *World) residentPetTradeValid(t *trade, buyer, seller *tradeSide) bool {
 }
 
 func (w *World) tellResidentPetOffer(player *entity, actor *tradeSide, o *residentPetOffer) {
+	if o.commissionID != 0 {
+		if c := actor.e.aiActor.commission; c.Kind == "request" && w.game.Items[c.Target] != nil {
+			w.sysMsg(player, "请放入一件"+w.game.Items[c.Target].Name+"，即可换取约好的宠物。", colorYellow)
+			return
+		}
+		w.sysMsg(player, fmt.Sprintf("这就是约好的%s，交货价%d石币。", o.pet.displayName(), o.price), colorYellow)
+		return
+	}
 	w.sysMsg(player, fmt.Sprintf("%s：这只%s Lv.%d已试养，报价 %d 石币。合适的升级装备、常用回复品或合成材料可按半价抵扣，最多六件。",
 		actor.e.name, o.pet.displayName(), o.pet.Level, o.price), colorYellow)
 }
@@ -238,6 +266,12 @@ func (w *World) stepResidentPetMarket(seller *entity) bool {
 				w.aiActors.nextPublicResidentChat = now.Add(75 * time.Second)
 				text := fmt.Sprintf("试养过的%s Lv.%d，%d 石币或换补给。靠近我可用 /pettrade %s 看宠。",
 					o.pet.displayName(), o.pet.Level, o.price, seller.name)
+				if seller.aiActor.commission.ID == 0 && other.residentConversation.until.Before(now) {
+					if q := w.residentRequestTerms(seller); q != nil {
+						text = fmt.Sprintf("%s，能帮我找一件%s吗？我愿意拿%s（%d级）交换。答应的话，靠近我说「接下委托」。", other.name, w.game.Items[q.item].Name, q.offer.pet.displayName(), q.offer.pet.Level)
+						other.residentConversation = nearbyResidentConversation{actor: seller, until: now.Add(90 * time.Second), request: q}
+					}
+				}
 				w.chatLocked(seller.id, "near", text, 0, 4)
 				w.recordResidentMessage(seller, nil, "公开喊话", text)
 			}

@@ -237,6 +237,9 @@ func (w *World) startAIResident(p *aiActorProfile) {
 
 func (w *World) stepAIResident(e *entity) {
 	p, r := e.aiActor, e.aiActor.resident
+	if w.stepCommissionMeeting(e) {
+		return
+	}
 	if r.supportGate != nil && w.stepResidentSupportGate(e) {
 		return
 	}
@@ -251,6 +254,9 @@ func (w *World) stepAIResident(e *entity) {
 		}()
 	}
 	if w.prepareAIResident(e) {
+		return
+	}
+	if w.stepCommissionHunt(e) {
 		return
 	}
 	if w.aiActors.adaptiveTraining && r.supportAssembly != nil && w.stepResidentSupportAssembly(e) {

@@ -21,6 +21,8 @@ const (
 )
 
 type aiActorProfile struct {
+	meeting            *commissionMeeting
+	commission         store.Commission
 	key, role          string
 	medic              bool
 	starterPet         int
@@ -408,6 +410,24 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 		if restorePetHealth {
 			w.restoreResidentPetHealth(p.char, bag)
 		}
+		if p.resident != nil {
+			active, err := w.db.ActiveCommission(ctx, p.key)
+			if err != nil {
+				return fmt.Errorf("load resident commission: %w", err)
+			}
+			p.commission = active
+			// A cancellation can commit before the next resident profile snapshot.
+			for _, pet := range bag.Pets {
+				if pet != nil && pet.CommissionID != active.ID {
+					pet.CommissionID = 0
+				}
+			}
+			for _, pet := range bag.Pool {
+				if pet != nil && pet.CommissionID != active.ID {
+					pet.CommissionID = 0
+				}
+			}
+		}
 		chooseAIActorBattlePet(bag, p.resident != nil)
 		p.char.Pets = bag.String()
 		roster.profiles = append(roster.profiles, p)
@@ -442,6 +462,17 @@ func (w *World) saveAIActor(e *entity) {
 		// queued if the resident's display history rolls over before disk catches up.
 		queueKey = fmt.Sprintf("%s:history:%d", p.key, state.History[len(state.History)-1].Seq)
 	}
+	order := p.commission
+	captured := (order.Kind == "capture" || order.Kind == "request") && order.State == "accepted" && e.pets.hasCommissionPet(order.ID)
+	var notice string
+	if captured && e.book != nil && e.book.find(order.Player) >= 0 {
+		msg := fmt.Sprintf("约好的乌力已经抓到了，交货价是%d石币。", order.Gold)
+		if order.Kind == "request" {
+			msg = "约好的宠物已经留给你了，带上我们说好的东西来换。"
+		}
+		body, _ := json.Marshal(mailBody{From: e.char.ID, Name: e.name, Date: w.mailDate(), Text: msg + "回信「约见」就能约地点。"})
+		notice = string(body)
+	}
 	w.enqueue(queueKey, func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -455,6 +486,24 @@ func (w *World) saveAIActor(e *entity) {
 		}
 		if err != nil {
 			w.log.Warn("保存 AI 玩家失败", "profile", p.key, "error", err)
+			return
+		}
+		if captured {
+			changed, err := w.db.ReadyCommission(ctx, order.ID, notice)
+			if err != nil {
+				w.log.Warn("保存捕宠委托通知失败", "order", order.ID, "error", err)
+				return
+			}
+			if changed {
+				go w.Do(func() {
+					if p.commission.ID == order.ID && p.commission.State == "accepted" {
+						p.commission.State = "ready"
+					}
+					if online := w.players[int(order.Player)]; online != nil && notice != "" {
+						w.deliverStoredMails(online)
+					}
+				})
+			}
 		}
 	})
 }
@@ -551,8 +600,11 @@ func (w *World) placeAIActor(p *aiActorProfile, floor, x, y int) *entity {
 	e := &entity{aiActor: p, id: id, kind: "player", name: c.Name, sprite: c.Sprite,
 		floor: floor, x: x, y: y, dir: c.Dir, client: nopClient{}, char: c, visible: map[int]bool{},
 		inv: parseInventory(c.Items), pets: parsePets(c.Pets), magic: parseMagic(c.Magic),
-		addExp: parseAddExp(c.AddExp), book: parseAddressBook(""), fs: fsTell | fsTrade,
+		addExp: parseAddExp(c.AddExp), book: parseAddressBook(c.AddressBook), fs: fsTell | fsTrade,
 		stepTokens: StepBurst}
+	if p.resident != nil {
+		e.fs |= fsCard
+	}
 	e.sprite = w.equipSprite(e)
 	if e.char.MP < 0 {
 		_, e.char.MP = w.maxHPMP(e)
@@ -902,8 +954,11 @@ func (w *World) aiBattleCommands(e *entity) {
 	deferOptionalCapture := petMayFall && (p.resident.script == nil || p.resident.script.entryID == residentCaptureScript.ID)
 	if p.owner == nil && p.resident != nil {
 		if !deferOptionalCapture {
-			backup = w.residentBackupCaptureTarget(e, player)
-			if backup < 0 {
+			baby = w.residentCommissionCaptureTarget(e, player)
+			if baby < 0 {
+				backup = w.residentBackupCaptureTarget(e, player)
+			}
+			if baby < 0 && backup < 0 {
 				baby = w.residentBabyTarget(e, player)
 			}
 		}

@@ -85,6 +85,7 @@ type Character struct {
 }
 
 type Store interface {
+	CommissionStore
 	// 账号：password / secret 都是客户端算好的 MD5（32 位十六进制），服务端照存、照比对；secret 是注册时填的安全码，重设密码用
 	CreateAccount(ctx context.Context, name, password, secret string) (Account, error)
 	Authenticate(ctx context.Context, name, password string) (Account, error)
@@ -128,6 +129,7 @@ type Store interface {
 	PutKV(ctx context.Context, key, value string) error
 	PutAIProfile(ctx context.Context, key, value string) error
 	CommitAITrade(ctx context.Context, charID int64, gold int, items, pets, profileKey, profile string) error
+	CommitCommissionTrade(ctx context.Context, orderID, charID int64, gold int, items, pets, profileKey, profile string) error
 	CommitResidentExchange(ctx context.Context, firstKey, first, secondKey, second string) error
 	PutMail(ctx context.Context, to int64, body string) error
 	TakeMails(ctx context.Context, to int64) ([]string, error)
@@ -226,6 +228,14 @@ var migrations = []string{
 	`ALTER TABLE characters ADD COLUMN profession_skills TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE characters ADD COLUMN profession_base_mp INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE characters ADD COLUMN tough_remainder INTEGER NOT NULL DEFAULT 0`,
+	`CREATE TABLE IF NOT EXISTS resident_commissions (
+		id INTEGER PRIMARY KEY, player INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+		resident TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('capture','request')),
+		target INTEGER NOT NULL CHECK(target > 0), gold INTEGER NOT NULL CHECK(gold >= 0),
+		state TEXT NOT NULL DEFAULT 'accepted' CHECK(state IN ('accepted','ready','completed','cancelled'))
+	)`,
+	`CREATE UNIQUE INDEX IF NOT EXISTS resident_commission_active ON resident_commissions(resident)
+		WHERE state IN ('accepted','ready')`,
 }
 
 // OpenSQLite 打开（必要时创建）数据库文件。
@@ -533,11 +543,29 @@ func (s *sqliteStore) CommitResidentExchange(ctx context.Context, firstKey, firs
 
 // CommitAITrade saves the human inventory and the simulated profile together.
 func (s *sqliteStore) CommitAITrade(ctx context.Context, charID int64, gold int, items, pets, profileKey, profile string) error {
+	return s.commitTrade(ctx, 0, charID, gold, items, pets, profileKey, profile)
+}
+
+func (s *sqliteStore) CommitCommissionTrade(ctx context.Context, orderID, charID int64, gold int, items, pets, profileKey, profile string) error {
+	if orderID <= 0 {
+		return errors.New("missing commission ID")
+	}
+	return s.commitTrade(ctx, orderID, charID, gold, items, pets, profileKey, profile)
+}
+
+func (s *sqliteStore) commitTrade(ctx context.Context, orderID, charID int64, gold int, items, pets, profileKey, profile string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if orderID != 0 {
+		var settled int64
+		if err := tx.QueryRowContext(ctx, "UPDATE resident_commissions SET state='completed' WHERE id=? AND player=? AND resident=? AND state='ready' RETURNING id", orderID, charID, profileKey).Scan(&settled); err != nil {
+			return err
+		}
+	}
+
 	result, err := tx.ExecContext(ctx, `UPDATE characters SET gold=?, items=?, pets=? WHERE id=? AND deleted=0`, gold, items, pets, charID)
 	if err != nil {
 		return err
