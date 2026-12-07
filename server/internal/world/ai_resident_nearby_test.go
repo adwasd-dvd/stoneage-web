@@ -74,6 +74,9 @@ func TestResidentCollectsPlayerDroppedItemsAndGold(t *testing.T) {
 			return
 		}
 		w.EnableAIResidentExpeditions()
+		// Drive the resident explicitly below so a background tick cannot
+		// consume the drop or start the loot polling cooldown first.
+		w.aiActors.nextTick = w.now().Add(time.Hour)
 		e := w.players[int(player.ID)]
 		resident = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], e.floor, e.x, e.y)
 		for _, def := range game.Items {
