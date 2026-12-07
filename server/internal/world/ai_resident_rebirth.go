@@ -11,6 +11,10 @@ var residentRebirthScript = activities.Script{
 	Entries: []activities.ScriptEntry{{Floor: spiritKingFloor, Anchor: activities.Point{31, 28}}, {Floor: spiritKingFloor, Anchor: activities.Point{29, 57}}},
 }
 
+func residentRebirthCavePlan(id string) bool {
+	return id == "dark-cave-entry" || id == "dark-cave-maze" || id == "dark-cave-upper"
+}
+
 func (w *World) residentRebirthNPC(e *entity) *entity {
 	if e.floor != spiritKingFloor {
 		return nil
