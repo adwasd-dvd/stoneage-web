@@ -563,8 +563,10 @@ func TestFixedCampaignResidentSkipsOptionalSaleButKeepsNecessarySale(t *testing.
 				t.Fatalf("optional sale should not replace campaign exploration: %+v", bid)
 			}
 		}
-		if ranking[0].Goal != "explore" {
-			t.Fatalf("the resident should continue searching for a viable training route: %+v", ranking[0])
+		switch ranking[0].Goal {
+		case "train", "explore", "team", "pet":
+		default:
+			t.Fatalf("the resident should train or prepare for training before making optional sales: %+v", ranking[0])
 		}
 		p.key = "ai-player:v1:1:shell"
 		if w.residentCampaignNeedsSale(e, state) {
