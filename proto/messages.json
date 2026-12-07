@@ -12,7 +12,7 @@
     "VendorEntry": [["index", "int"], ["kind", "int"], ["slot", "int"], ["price", "int"], ["name", "string"], ["pile", "int"], ["image", "int"], ["level", "int"], ["sprite", "int"]],
     "BattleFighter": [["slot", "int"], ["name", "string"], ["sprite", "int"], ["level", "int"],
       ["hp", "int"], ["maxHp", "int"], ["mp", "int"], ["maxMp", "int"],
-      ["rideName", "string"], ["rideLevel", "int"], ["rideHp", "int"], ["rideMaxHp", "int"], ["fallSprite", "int"], ["boundary", "int"]],
+      ["rideName", "string"], ["rideLevel", "int"], ["rideHp", "int"], ["rideMaxHp", "int"], ["fallSprite", "int"], ["boundary", "int"], ["pet", "bool?"]],
     "InvItem": [["slot", "int"], ["id", "int"], ["name", "string"], ["image", "int"], ["memo", "string"], ["level", "int"],
       ["pile", "int"], ["type", "int"], ["field", "int"], ["target", "int"], ["usable", "bool"], ["equip", "int"],
       ["params", "string"], ["damage", "string"],

@@ -6,6 +6,9 @@ import (
 	"sa/server/internal/data"
 )
 
+// ProfessionTargetBattlePet occupies a target mode beyond the native spirit modes.
+const ProfessionTargetBattlePet = data.MagicTargetAllRows + 1
+
 type ProfessionSkillUse struct {
 	MP, Rank   int
 	Self       bool
@@ -92,6 +95,8 @@ func ProfessionUse(skill data.ProfessionSkill, proficiency int) (ProfessionSkill
 		use.Self = true
 	case 56:
 		use.TargetMode = data.MagicTargetOther
+	case 57:
+		use.TargetMode = ProfessionTargetBattlePet
 	case 66:
 		use.Self = true
 		magicRank := ProfessionMagicRank(proficiency)
@@ -129,6 +134,8 @@ func ProfessionUse(skill data.ProfessionSkill, proficiency int) (ProfessionSkill
 
 func (b *Battle) ValidProfessionTarget(f *Fighter, target int, use ProfessionSkillUse) bool {
 	switch use.TargetMode {
+	case ProfessionTargetBattlePet:
+		return target >= 0 && target < Slots && b.F[target].Alive() && b.F[target].Pet && !b.F[target].hidden
 	case data.MagicTargetAllMySide:
 		return target == 20+f.Side() && len(b.magicTargets(target, false)) != 0
 	case data.MagicTargetOther:
@@ -257,6 +264,12 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 	if skill.ID == 21 || skill.ID == 35 || skill.ID == 36 || skill.ID == 37 || skill.ID == 47 {
 		if target == f {
 			b.useProfessionAssist(f, c, ev)
+		}
+		return
+	}
+	if skill.ID == 57 {
+		if target.Pet {
+			b.useProfessionEnragePet(f, target, c, ev)
 		}
 		return
 	}

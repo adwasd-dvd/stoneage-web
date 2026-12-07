@@ -749,6 +749,48 @@ func TestProfessionToxinBattleCommandWithReferenceCatalog(t *testing.T) {
 	}
 }
 
+func TestProfessionEnragePetBattleCommandWithReferenceCatalog(t *testing.T) {
+	pack := os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
+	if pack == "" {
+		t.Skip("set the reference data directory")
+	}
+	skills, err := data.LoadProfessionSkills(filepath.Join(pack, "profession.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, db, _ := setup(t)
+	c, cl := petOwner(t, w, db, "enrage pet student", 80, 70)
+	id := int(c.ID)
+	pet := &battle.Fighter{Slot: 15, HP: 5000, MaxHP: 5000, Pet: true, Level: 1}
+	enemy := &battle.Fighter{Slot: 10, HP: 5000, MaxHP: 5000, Tactics: "gu:1"}
+	w.Do(func() {
+		game := *w.game
+		game.ProfessionSkills = skills
+		w.game = &game
+		e := w.players[id]
+		e.char.Profession, e.char.MP = professionHunter, 20
+		e.char.ProfessionSkills = `[{"ID":57,"Proficiency":10000}]`
+		w.startBattleWith(e, []*battle.Fighter{enemy, pet}, nil, func(string, []*entity) {})
+		if cmd := w.prepareProfessionCommand(e, 0, enemy.Slot); cmd.Kind != battle.None || e.char.MP != 20 {
+			t.Error("the server charged for an invalid non-pet target")
+		}
+	})
+	start, ok := find[*proto.BattleStart](cl.take())
+	if !ok || len(start.ProfessionSkills) != 1 || start.ProfessionSkills[0].TargetMode != battle.ProfessionTargetBattlePet ||
+		start.ProfessionSkills[0].Mp != 13 || !slices.ContainsFunc(start.Fighters, func(f proto.BattleFighter) bool {
+		return f.Slot == pet.Slot && f.Pet
+	}) {
+		t.Fatalf("missing the native skill or live battle pet target: %+v", start)
+	}
+	w.BattleCommand(id, "profession", pet.Slot, 0)
+	turn, ok := find[*proto.BattleTurn](cl.take())
+	if !ok || turn.Self == nil || turn.Self.Mp != 7 || !slices.ContainsFunc(turn.Events, func(event proto.BattleEvent) bool {
+		return event.Kind == "stat" && event.Target == pet.Slot && event.Stat == 38 && event.StatVal == 30
+	}) {
+		t.Fatalf("missing the original pet buff or MP settlement: %+v", turn)
+	}
+}
+
 func TestProfessionScapegoatBattleCommandWithReferenceCatalog(t *testing.T) {
 	pack := os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
 	if pack == "" {
