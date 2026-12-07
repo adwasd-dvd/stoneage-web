@@ -17,7 +17,9 @@ type Item struct {
 	Mods [data.ModCount]int `json:"m"`
 	// Resist stores the item's rolled poison, paralysis, sleep, stone, drunk and confusion modifiers.
 	Resist *[6]int `json:"resist,omitempty"`
-	Pile   int     `json:"n,omitempty"` // 堆叠数（0 视为 1）
+	// InlaidDamage records the fixed damage and protection totals after socketing.
+	InlaidDamage *[2]int `json:"inlaidDamage,omitempty"`
+	Pile         int     `json:"n,omitempty"` // 堆叠数（0 视为 1）
 	// 有次数的飞行道具（ITEM_useWarpForNum）改写过的参数与剩下的次数（ITEM_ARGUMENT / ITEM_DAMAGEBREAK）；空的用道具定义的
 	Arg  string `json:"arg,omitempty"`
 	Uses int    `json:"uses,omitempty"`
@@ -98,6 +100,13 @@ func itemStatusResist(it *Item, def *data.ItemDef) [6]int {
 	return resist
 }
 
+func itemPhysicalDamage(it *Item, def *data.ItemDef) [2]int {
+	if it.InlaidDamage != nil {
+		return *it.InlaidDamage
+	}
+	return [2]int{def.OtherDamage, def.OtherDefense}
+}
+
 // addItem adds a new inventory entry in the first free slot.
 func (w *World) addItem(inv *inventory, it *Item) int {
 	for i := data.EquipSlots; i < data.ItemSlots; i++ {
@@ -140,6 +149,7 @@ type equipmentCombatBonuses struct {
 	hit, parry, attachPile int
 	magic                  battle.EquippedMagic
 	resist                 [6]int
+	physical               battle.PhysicalEquipment
 }
 
 // equipMods 是 ITEM_equipEffect：所有装备的能力加总。参数里写了"攻""防""敏""体""气""运""魅""回"的，那一项是百分比。
@@ -176,6 +186,14 @@ func (w *World) equipMods(items []*Item, base [5]int, profession int, pet bool, 
 			combat.parry += def.Parry
 			combat.attachPile += def.AttachPile
 		}
+		scale := 100
+		if offhand {
+			scale = offhandScale
+		}
+		physical := itemPhysicalDamage(it, def)
+		combat.physical.OtherDamage += physical[0] * scale / 100
+		combat.physical.OtherDefense += physical[1] * scale / 100
+		combat.physical.NeglectGuard += def.NeglectGuard * scale / 100
 		for i, value := range itemStatusResist(it, def) {
 			if offhand {
 				value = value * offhandScale / 100
@@ -190,6 +208,8 @@ func (w *World) equipMods(items []*Item, base [5]int, profession int, pet bool, 
 		}
 	}
 	combat.parry = min(1000, max(0, combat.parry))
+	combat.physical.OtherDamage = max(-100, min(100, combat.physical.OtherDamage))
+	combat.physical.OtherDefense = max(-100, min(100, combat.physical.OtherDefense))
 	return
 }
 

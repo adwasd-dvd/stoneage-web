@@ -514,8 +514,7 @@ func (w *World) petInslay(e *entity, s *data.Skill, slots []int) int {
 }
 
 // inslay 是 PETSKILL_ITEM_inslay：宝石的代码放进第一个空位（"NULL"），攻防敏 HP MP 运加上宝石的，宝石带的咒术换上去，
-// 说明改成"攻+n 防+n 敏+n HP+n MP+n 伤+n 吸+n 咒术名"。宝石的功能与参数原版也照抄过去，这份数据的宝石都没有，略过；
-// 伤 / 吸（ITEM_OTHERDAMAGE / OTHERDEFC）这里的道具没有，一律是 0。
+// 说明改成"攻+n 防+n 敏+n HP+n MP+n 伤+n 吸+n 咒术名"。
 func (w *World) inslay(e *entity, base, gem, most int) bool {
 	bit, git := e.inv[base], e.inv[gem]
 	bdef, gdef := w.game.Items[bit.ID], w.game.Items[git.ID]
@@ -548,6 +547,12 @@ func (w *World) inslay(e *entity, base, gem, most int) bool {
 	for _, k := range []int{data.ModAtk, data.ModDef, data.ModQuick, data.ModHP, data.ModMP, data.ModLuck} {
 		bit.Mods[k] += git.Mods[k]
 	}
+	physical, gemPhysical := itemPhysicalDamage(bit, bdef), itemPhysicalDamage(git, gdef)
+	if gemPhysical != [2]int{} {
+		physical[0] += gemPhysical[0]
+		physical[1] += gemPhysical[1]
+		bit.InlaidDamage = &physical
+	}
 	if gdef.MagicID > 0 {
 		bit.Magic = &[2]int{gdef.MagicID, gdef.MagicMP}
 	}
@@ -565,7 +570,7 @@ func (w *World) inslay(e *entity, base, gem, most int) bool {
 		}
 		return strconv.Itoa(v)
 	}
-	bit.Memo = fmt.Sprintf("攻%s 防%s 敏%s HP%s MP%s 伤+0 吸+0 %s", sign(bit.Mods[data.ModAtk]), sign(bit.Mods[data.ModDef]),
-		sign(bit.Mods[data.ModQuick]), sign(bit.Mods[data.ModHP]), sign(bit.Mods[data.ModMP]), magic)
+	bit.Memo = fmt.Sprintf("攻%s 防%s 敏%s HP%s MP%s 伤%s 吸%s %s", sign(bit.Mods[data.ModAtk]), sign(bit.Mods[data.ModDef]),
+		sign(bit.Mods[data.ModQuick]), sign(bit.Mods[data.ModHP]), sign(bit.Mods[data.ModMP]), sign(physical[0]), sign(physical[1]), magic)
 	return true
 }

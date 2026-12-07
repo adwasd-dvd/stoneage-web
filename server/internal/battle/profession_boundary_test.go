@@ -31,14 +31,14 @@ func TestProfessionBoundaryReplacesElementAndScalesPhysicalDamage(t *testing.T) 
 	}
 	enemy.Attr = [4]int{40, 10, 50, 0}
 	ally.Attr = enemy.Attr
-	base := b.scalePhysicalDamage(enemy, ally, 1000)
+	base := b.scalePhysicalDamage(enemy, ally, 1000, 0)
 	var ev []Event
 	for i, element := range []int{1, 2, 3, 4} {
 		skill := &data.ProfessionSkill{ID: 67 + element}
 		ev = nil
 		b.useProfessionSkill(caster, Command{Kind: Profession, Target: 20, ProfessionRank: 51, ProfessionSkill: skill}, &ev)
 		ratio := []int{160, 190, 150, 200}[i]
-		got := b.scalePhysicalDamage(enemy, ally, 1000)
+		got := b.scalePhysicalDamage(enemy, ally, 1000, 0)
 		if caster.ProfessionBoundary() != element || ally.ProfessionBoundary() != element ||
 			enemy.ProfessionBoundary() != 0 || dead.ProfessionBoundary() != 0 ||
 			got != base*ratio/200 || len(ev) != 4 || !ev[0].Combo || ev[1].Combo ||

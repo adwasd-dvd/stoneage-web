@@ -318,6 +318,7 @@ func (w *World) battleField(e *entity) int {
 
 // workStats 是角色的工作值（CHAR_complianceParameter）：基本状态换算（点数是原版内部值 /100）再加上装备（ITEM_equipEffect）。
 type workStats struct {
+	battle.PhysicalEquipment
 	Atk, Def, Quick, MaxHP, MaxMP, Charm, Luck, Avoid, Critical int
 	Attr                                                        [4]int
 	HitBonus, Parry, AttachPile                                 int
@@ -356,6 +357,7 @@ func (w *World) stats(e *entity) workStats {
 	s.Charm = max(0, min(100, s.Charm+mods[data.ModCharm]))
 	s.Avoid, s.Critical = mods[data.ModAvoid], mods[data.ModCritical]
 	s.HitBonus, s.Parry, s.EquippedMagic = combat.hit, combat.parry, combat.magic
+	s.PhysicalEquipment = combat.physical
 	s.AttachPile = combat.attachPile
 	for i, resist := range combat.resist {
 		s.Resist[i] = max(-100, min(100, resist))
@@ -383,7 +385,8 @@ func (w *World) playerFighter(e *entity, slot int) *battle.Fighter {
 		MP: min(c.MP, s.MaxMP), MaxMP: s.MaxMP, Atk: s.Atk, Def: s.Def, Quick: s.Quick, Charm: s.Charm,
 		Base: [4]float64{float64(c.Vital * 100), float64(c.Str * 100), float64(rawToughness(&c)), float64(c.Dex * 100)},
 		Attr: s.Attr, Luck: s.Luck, HitBonus: s.HitBonus, Parry: s.Parry, EquippedMagic: s.EquippedMagic,
-		Player: true, CharID: int(c.ID), Weapon: -1, DuelPoints: c.DP, PickAllPets: w.pickAllPets(e)}
+		PhysicalEquipment: s.PhysicalEquipment,
+		Player:            true, CharID: int(c.ID), Weapon: -1, DuelPoints: c.DP, PickAllPets: w.pickAllPets(e)}
 	copy(f.Resist[battle.StPoison:battle.StConfusion+1], s.Resist[:])
 	if wp := w.weapon(e); wp != nil {
 		f.Weapon, f.AttackMin, f.AttackMax = wp.Type, wp.AttackMin, wp.AttackMax
