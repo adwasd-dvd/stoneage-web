@@ -843,6 +843,11 @@ func (w *World) talkNPC(p, n *entity) {
 		}
 		w.face(p, n)
 		w.petSkillShopOpen(p, n)
+	case "NPC_FreePetSkill":
+		if dist <= 2 {
+			w.face(p, n)
+			w.freePetSkillShopOpen(p, n)
+		}
 	case "Action":
 		if dist > 1 {
 			return

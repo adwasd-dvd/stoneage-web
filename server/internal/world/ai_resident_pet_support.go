@@ -76,10 +76,11 @@ func (w *World) residentManualFitsPet(def *data.ItemDef, pet *Pet) bool {
 	return false
 }
 
-func (w *World) residentHealingStudent(e *entity, power int, manual *data.ItemDef) (petSlot, skillSlot int) {
+func (w *World) residentHealingStudent(e *entity, power int, manual *data.ItemDef, eligible func(*Pet) bool) (petSlot, skillSlot int) {
 	petSlot, skillSlot, best := -1, -1, 0
 	for i, pet := range e.pets.Pets {
 		if !w.residentBattlePetAvailable(e, i) || manual != nil && !w.residentManualFitsPet(manual, pet) ||
+			eligible != nil && !eligible(pet) ||
 			w.petLoyalty(e, pet) < 50 || w.residentPetHealPower(pet) >= power {
 			continue
 		}
@@ -129,7 +130,7 @@ func (w *World) stepResidentUsefulItems(e *entity) bool {
 			return true
 		}
 		if power := w.residentPetHealingManual(def); power > 0 {
-			bestSlot, bestSkill := w.residentHealingStudent(e, power, def)
+			bestSlot, bestSkill := w.residentHealingStudent(e, power, def, nil)
 			if bestSlot >= 0 {
 				win := &npcWindow{npc: 0, seq: itemWindowSkillCanned, kind: "petskillslot", slot: slot, pet: bestSlot}
 				w.itemWindowReply(e, win, 0, strconv.Itoa(bestSkill))
@@ -156,7 +157,11 @@ func (w *World) stepResidentHealingTrainer(e *entity) bool {
 	var selected *data.Skill
 	var student, empty, choice, price int
 	for _, npc := range w.floors[e.floor] {
-		if npc.npc == nil || npc.npc.Function != "PetSkillShop" || npc.hidden() {
+		if npc.npc == nil || npc.hidden() {
+			continue
+		}
+		special := npc.npc.Function == "NPC_FreePetSkill"
+		if npc.npc.Function != "PetSkillShop" && (!special || !w.freePetSkillShopPass(e, npc)) {
 			continue
 		}
 		for i, skill := range w.petSkillShopList(npc) {
@@ -165,7 +170,9 @@ func (w *World) stepResidentHealingTrainer(e *entity) bool {
 			if power <= 0 || cost < 0 || cost > budget {
 				continue
 			}
-			slot, field := w.residentHealingStudent(e, power, nil)
+			slot, field := w.residentHealingStudent(e, power, nil, func(pet *Pet) bool {
+				return !special || w.canLearnSpecialPetSkill(pet, npc, skill)
+			})
 			if slot < 0 || trainer != nil && (cost > price || cost == price && npc.id >= trainer.id) {
 				continue
 			}
@@ -187,8 +194,14 @@ func (w *World) stepResidentHealingTrainer(e *entity) bool {
 	}
 	w.face(e, trainer)
 	e.noteResidentGold("学习宠物治疗技能")
-	w.petSkillShopReply(e, trainer, fmt.Sprintf("%d|%d|%d|%d", choice, student+1, empty+1, price))
+	purchase := fmt.Sprintf("%d|%d|%d", choice, student+1, empty+1)
+	if trainer.npc.Function == "NPC_FreePetSkill" {
+		w.buyFreePetSkill(e, trainer, purchase)
+	} else {
+		w.petSkillShopReply(e, trainer, purchase)
+	}
 	e.window = nil
+	e.residentGoldReason = ""
 	pet := e.pets.Pets[student]
 	if pet.Skills[empty] != selected.ID {
 		return false

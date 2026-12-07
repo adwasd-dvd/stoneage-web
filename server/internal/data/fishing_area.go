@@ -11,7 +11,8 @@ var fishingAreaFloors = []int{2000, 2001, 2002, 2003, 2004, 2005, 2006, 2007, 20
 func IsFishingArea(floor int) bool { return slices.Contains(fishingAreaFloors, floor) }
 
 type FishingMarket struct {
-	Prices map[int]int // Pack item ID to base price.
+	Prices   map[int]int // Pack item ID to base price.
+	Training *PetTraining
 }
 
 // Use the matching village maps, NPCs, shops and both ends of boundary warps.
@@ -38,6 +39,12 @@ func (g *Game) ApplyFishingArea(dir string) error {
 		return err
 	}
 	market := &FishingMarket{Prices: make(map[int]int)}
+	if g.Battle != nil {
+		market.Training, err = loadRegionalPetTraining(dir, g.Battle.Skills)
+		if err != nil {
+			return fmt.Errorf("读取渔村宠物特殊训练：%w", err)
+		}
+	}
 	for id, def := range items {
 		if sameCatalogItem(g.Items[id], def) {
 			market.Prices[id] = def.Cost

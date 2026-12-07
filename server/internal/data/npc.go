@@ -65,7 +65,7 @@ var npcFunctions = map[string]string{"npcgen_man": "TownPeople", "npcgen_signboa
 var Implemented = map[string]bool{"TownPeople": true, "SignBoard": true, "WindowHealer": true, "Healer": true, "WarpMan": true,
 	"Windowman": true, "SavePoint": true, "TimeMan": true, "ItemShop": true, "PoolItemShop": true, "Dengon": true, "Bankman": true,
 	"Charm": true, "LuckyMan": true, "Janken": true, "ExChangeMan": true, "NPCEnemy": true, "Quiz": true,
-	"ItemchangeMan": true, "Mic": true, "Action": true, "PetShop": true, "PetSkillShop": true, "Riderman": true, "Duelranking": true,
+	"ItemchangeMan": true, "Mic": true, "Action": true, "PetShop": true, "PetSkillShop": true, "NPC_FreePetSkill": true, "Riderman": true, "Duelranking": true,
 	"Familyman": true, "FmDengon": true, "FmLetter": true, "FmHealer": true,
 	"Bus": true, "Airplane": true, "ManorSman": true, "Scheduleman": true, "FMWarpMan": true, "FMPKMan": true, "FMPKCallMan": true,
 	"Transmigration": true}

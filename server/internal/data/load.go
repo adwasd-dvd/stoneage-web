@@ -35,6 +35,7 @@ type Game struct {
 	Quests        []JobDaily              // 任务日志的行（jobdaily.txt，CHAR_JobDaily）
 	Ride          *Ride                   // 骑宠形象对照（ride/familyridefunction.lua）
 	PetTalk       map[int]string          // 跟宠物说话（npc/pettalk，_PET_TALK）：宠物模板编号 → 对话内容
+	PetSkillCodes map[int]string          // skillcode.txt：宠物模板编号 → 特训资格
 	Warnings      []string
 	FishingMarket *FishingMarket
 }
@@ -71,6 +72,9 @@ func Load(dataDir string) (*Game, error) {
 	g.Quests = loadJobDailyFile(dataDir)
 	g.Ride = LoadRide(dataDir)
 	g.PetTalk = LoadPetTalk(filepath.Join(dataDir, "npc"))
+	if g.PetSkillCodes, err = loadPetSkillCodes(filepath.Join(dataDir, "skillcode.txt")); err != nil {
+		return nil, fmt.Errorf("读取宠物特训资格：%w", err)
+	}
 	for _, w := range append(warps, NPCWarps(npcs)...) {
 		if g.Floors[w.Floor] == nil || g.Floors[w.ToFloor] == nil {
 			continue // 原版里有指向不存在楼层的传送点
