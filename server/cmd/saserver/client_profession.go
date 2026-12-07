@@ -118,3 +118,27 @@ export class BattleScreen {
 	}
 	return updated
 }
+
+func patchProfessionField(main, menus []byte) ([]byte, []byte) {
+	withCommand := replaceClientScript(main,
+		`    statUp: (stat) => app.net?.send({ t: "StatUp", stat }),`,
+		`    professionFieldUse: (slot) => app.net?.send({ t: "ProfessionFieldUse", slot }),
+    statUp: (stat) => app.net?.send({ t: "StatUp", stat }),`)
+	withMenu := replaceClientScript(menus,
+		`export class Menus {`, `import { professionFieldWindow } from "./profession_battle.js";
+
+export class Menus {`,
+		`    if (this.statusPage === 1) { this.statusPartyWindow(); return; }`,
+		`    if (this.statusPage === 2) { professionFieldWindow(this, FONT); return; }
+    if (this.statusPage === 1) { this.statusPartyWindow(); return; }`,
+		`    const num = (v        , w        ) => String(v).padStart(w, " "); // 原版 sprintf "%8d" 等（宋体半角等宽）`,
+		`    if (st.professionFieldSkills?.length && ui.text(wx + 116, wy + 8, "职业技能", FONT.AQUA, "st-profession")) {
+      this.statusPage = 2;
+      this.host.uiSe(202);
+    }
+    const num = (v        , w        ) => String(v).padStart(w, " "); // 原版 sprintf "%8d" 等（宋体半角等宽）`)
+	if len(withCommand) == 0 || len(withMenu) == 0 {
+		return main, menus
+	}
+	return withCommand, withMenu
+}

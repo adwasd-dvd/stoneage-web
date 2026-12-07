@@ -50,6 +50,7 @@ func (w *World) leaveProfession(p *entity) {
 	c.Profession, c.ProfessionLevel, c.ProfessionPoints = 0, 0, 0
 	c.ProfessionResist = [3]int{}
 	c.ProfessionSkills = ""
+	p.professionEncounter = professionEncounterEffect{}
 	for event := 145; event <= 147; event++ {
 		p.clearEvent(event)
 	}

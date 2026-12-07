@@ -73,3 +73,26 @@ export function syncProfessionBattleMP(battle, message) {
     if (self) self.mp = message.self.mp ?? 0;
   }));
 }
+
+export function professionFieldWindow(menu, FONT) {
+  const { ui, host } = menu;
+  const status = host.status;
+  const skills = status?.professionFieldSkills ?? [];
+  const height = 48 * Math.ceil((skills.length * 28 + 64) / 48);
+  ui.window(4, 4, 5, height / 48, "st-profession-window");
+  menu.rects.push([4, 4, 324, 4 + height]);
+  ui.text(20, 20, "职业技能", FONT.YELLOW);
+  if (ui.text(220, 20, "返回状态", FONT.AQUA, "st-profession-back")) {
+    menu.statusPage = 0;
+    host.uiSe(203);
+    return;
+  }
+  for (const [i, skill] of skills.entries()) {
+    const haveMP = (status.mp ?? 0) >= skill.mp;
+    const id = `st-profession-use-${skill.slot}`;
+    if (ui.text(20, 54 + i * 28, `${skill.name}　${skill.mp} 气力`, haveMP ? FONT.AQUA : FONT.WHITE, id) && haveMP) {
+      host.professionFieldUse(skill.slot);
+    }
+    if (ui.hovered(id) && !haveMP) ui.bottomLine = "气力不足";
+  }
+}

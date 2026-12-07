@@ -130,7 +130,7 @@ func (w *World) rollEncounter(e *entity) {
 		return
 	}
 	e.cep = max(a.ProbMin, min(a.ProbMax, e.cep))
-	if float64(w.rnd.IntN(EncounterDivisor)) < float64(e.cep)*w.Rules.EncounterRate { // 遇敌率倍率（rules.encounterRate）
+	if float64(w.rnd.IntN(EncounterDivisor)) < float64(w.professionEncounterValue(e, e.cep))*w.Rules.EncounterRate { // 遇敌率倍率（rules.encounterRate）
 		if !w.randEnemyPass(e) { // 月亮首饰 / 星星之守护：这次不遇敌，遇敌值不变
 			return
 		}
@@ -1124,7 +1124,7 @@ func (w *World) statusOf(e *entity) *proto.Status {
 		HP: hp, MaxHp: s.MaxHP, Mp: min(c.MP, s.MaxMP), MaxMp: s.MaxMP, Atk: s.Atk, Def: s.Def, Agi: s.Quick,
 		Charm: s.Charm, DP: c.DP, Vital: c.Vital, Str: c.Str, Tgh: c.Tgh, Dex: c.Dex,
 		Attrs: s.Attr[:], Hometown: c.Hometown, Trans: c.Trans,
-		Points: c.Points, Detail: w.charDetail(e, s)}
+		Points: c.Points, Detail: w.charDetail(e, s), ProfessionFieldSkills: w.professionFieldOptions(e)}
 }
 
 // charDetail 是状态窗口旁边的详细资料（额外新功能，像宠物的扩展资料）：每行一段文字，客户端照着画。

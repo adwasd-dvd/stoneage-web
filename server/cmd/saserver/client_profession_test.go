@@ -31,6 +31,16 @@ func TestClientProfessionBattleSeams(t *testing.T) {
 		!strings.Contains(battle.Body.String(), "if (e.fall) a.f.sprite = a.f.fallSprite;") {
 		t.Fatal("the shipped battle client did not receive the skill menu and command changes")
 	}
+	for path, marker := range map[string]string{
+		"/dist/main.js":  `t: "ProfessionFieldUse"`,
+		"/dist/menus.js": `professionFieldWindow(this, FONT)`,
+	} {
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, path, nil))
+		if resp.Code != 200 || !strings.Contains(resp.Body.String(), marker) {
+			t.Fatalf("the shipped field client did not receive %s", marker)
+		}
+	}
 	module := httptest.NewRecorder()
 	handler.ServeHTTP(module, httptest.NewRequest(http.MethodGet, "/dist/"+dependency, nil))
 	if module.Code != 200 || !strings.Contains(module.Body.String(), "export function professionMenu") {
@@ -51,7 +61,7 @@ func TestClientProfessionBattleSeams(t *testing.T) {
 		const exercise = `
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
-const {professionMenu, syncProfessionBattleMP} = await import(pathToFileURL(process.argv[1]));
+const {professionFieldWindow, professionMenu, syncProfessionBattleMP} = await import(pathToFileURL(process.argv[1]));
 const f = {mp: 6};
 const battle = {
   me: 0, fighters: new Map([[0, f]]), queue: [], waitStep: (_, fn) => fn,
@@ -106,6 +116,25 @@ battle.chooseTarget = (mode, dead, onPick) => {
 hit = "";
 assert.equal(professionMenu(battle, ui, {}), true);
 assert.deepEqual(sent.slice(2), [["profession", 26, 6], "profession"]);
+const fieldCommands = [];
+const menu = {
+  ui, rects: [], statusPage: 2,
+  host: {
+    status: {mp: 12, professionFieldSkills: [{slot: 3, name: "追寻敌踪", mp: 13}]},
+    professionFieldUse(slot) { fieldCommands.push(slot); },
+    uiSe() {},
+  },
+};
+hit = "st-profession-use-3";
+professionFieldWindow(menu, {});
+assert.deepEqual(fieldCommands, []);
+menu.host.status.mp = 13;
+professionFieldWindow(menu, {});
+assert.deepEqual(fieldCommands, [3]);
+hit = "st-profession-back";
+professionFieldWindow(menu, {});
+assert.equal(menu.statusPage, 0);
+
 `
 		if output, err := exec.Command(node, "--input-type=module", "-e", exercise, profession).CombinedOutput(); err != nil {
 			t.Fatalf("profession menu behavior failed: %v\n%s", err, output)

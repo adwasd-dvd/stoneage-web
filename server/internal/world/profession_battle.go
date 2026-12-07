@@ -12,7 +12,7 @@ import (
 
 func (w *World) applyProfessionPassives(e *entity, f *battle.Fighter) {
 	weapon := professionWeaponOption(f.Weapon)
-	for _, record := range professionSkillsForBattle(e) {
+	for _, record := range learnedProfessionSkills(e) {
 		skill, ok := w.game.ProfessionSkills[record.ID]
 		if !ok || skill.Class != e.char.Profession {
 			continue
@@ -53,7 +53,7 @@ func (w *World) practiceProfessionPassive(e *entity, practice battle.ProfessionP
 	if e == nil {
 		return
 	}
-	learned := professionSkillsForBattle(e)
+	learned := learnedProfessionSkills(e)
 	weapon := "无"
 	if practice == battle.PracticeProfessionWeapon {
 		if held := w.weapon(e); held != nil {
@@ -104,7 +104,7 @@ func professionWeaponOption(weapon int) string {
 
 func (w *World) professionBattleOptions(e *entity) []proto.ProfessionBattleSkill {
 	var options []proto.ProfessionBattleSkill
-	for slot, record := range professionSkillsForBattle(e) {
+	for slot, record := range learnedProfessionSkills(e) {
 		if skill, use, ok := w.activeProfessionSkill(e, record); ok {
 			options = append(options, proto.ProfessionBattleSkill{Slot: slot, Name: skill.Name, Mp: use.MP, SelfTarget: use.Self, TargetMode: use.TargetMode})
 		}
@@ -112,7 +112,7 @@ func (w *World) professionBattleOptions(e *entity) []proto.ProfessionBattleSkill
 	return options
 }
 
-func professionSkillsForBattle(e *entity) []learnedProfessionSkill {
+func learnedProfessionSkills(e *entity) []learnedProfessionSkill {
 	var learned []learnedProfessionSkill
 	if e.char.Profession <= 0 || e.char.ProfessionSkills == "" ||
 		json.Unmarshal([]byte(e.char.ProfessionSkills), &learned) != nil {
@@ -134,7 +134,7 @@ func (w *World) prepareProfessionCommand(e *entity, slot, target int) battle.Com
 	wait := battle.Command{Kind: battle.None}
 	ft := e.fight
 	c := &e.char
-	learned := professionSkillsForBattle(e)
+	learned := learnedProfessionSkills(e)
 	if slot < 0 || slot >= len(learned) {
 		return wait
 	}
