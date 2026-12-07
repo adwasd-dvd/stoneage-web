@@ -446,7 +446,24 @@ func TestCommissionResidentRequestFromShopNeed(t *testing.T) {
 		return
 	}
 	flushSaves(w)
-	w.MailSend(id, 0, "约见")
+	var readyMail *proto.MailRecv
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline) && readyMail == nil; {
+		w.Do(func() {
+			if mail, ok := find[*proto.MailRecv](client.take()); ok && strings.Contains(mail.Text, "约好的宠物已经留给你了") {
+				readyMail = mail
+			}
+		})
+		if readyMail == nil {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if readyMail == nil {
+		t.Fatal("missing readiness notice for the reserved pet")
+	}
+	w.MailSend(id, readyMail.Index, "约见")
+	if reply, ok := find[*proto.MailRecv](client.take()); !ok || !strings.Contains(reply.Text, "十分钟") {
+		t.Fatal("resident did not confirm an appointment after the readiness notice")
+	}
 	w.Do(func() { w.stepCommissionMeeting(actor) })
 	if _, ok := find[*proto.TradeOpen](client.take()); !ok {
 		t.Fatal("no trade after appointment")
