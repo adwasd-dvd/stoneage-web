@@ -28,11 +28,20 @@ type AngelMission struct {
 
 var ErrAngelMissionUnavailable = errors.New("angel mission unavailable")
 
-// OfferAngelMission reserves both members across all game lines. The insert
-// and membership test are a single statement so concurrent offers cannot
-// reserve the same character in different roles.
-func (s *sqliteStore) OfferAngelMission(ctx context.Context, m AngelMission) (AngelMission, error) {
-	err := s.db.QueryRowContext(ctx,
+type AngelMissionEvents struct {
+	Done string
+	Now  string
+}
+
+// OfferAngelMission reserves both members and clears the original event bank
+// reserved for angel missions. The database is shared by all game lines.
+func (s *sqliteStore) OfferAngelMission(ctx context.Context, m AngelMission, events [2]AngelMissionEvents) (AngelMission, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return AngelMission{}, err
+	}
+	defer tx.Rollback()
+	err = tx.QueryRowContext(ctx,
 		"INSERT INTO angel_missions(angel_id,hero_id,mission,state,deadline) "+
 			"SELECT ?,?,?,?,? WHERE (SELECT count(*) FROM angel_missions) < 200 "+
 			"AND NOT EXISTS (SELECT 1 FROM angel_missions WHERE angel_id IN (?,?) OR hero_id IN (?,?)) "+
@@ -40,10 +49,22 @@ func (s *sqliteStore) OfferAngelMission(ctx context.Context, m AngelMission) (An
 		m.AngelID, m.HeroID, m.Mission, AngelMissionOffered, m.Deadline,
 		m.AngelID, m.HeroID, m.AngelID, m.HeroID).Scan(&m.ID)
 	if errors.Is(err, sql.ErrNoRows) {
-		err = ErrAngelMissionUnavailable
+		return AngelMission{}, ErrAngelMissionUnavailable
+	}
+	if err != nil {
+		return AngelMission{}, err
+	}
+	for i, id := range []int64{m.AngelID, m.HeroID} {
+		if _, err := tx.ExecContext(ctx, "UPDATE characters SET endevent=?,nowevent=? WHERE id=?",
+			events[i].Done, events[i].Now, id); err != nil {
+			return AngelMission{}, err
+		}
 	}
 	m.State = AngelMissionOffered
-	return m, err
+	if err := tx.Commit(); err != nil {
+		return AngelMission{}, err
+	}
+	return m, nil
 }
 
 func (s *sqliteStore) FindAngelMission(ctx context.Context, characterID int64) (AngelMission, error) {
@@ -67,7 +88,7 @@ func (s *sqliteStore) AcceptAngelMission(ctx context.Context, id, angelID, now, 
 	}
 	defer tx.Rollback()
 	res, err := tx.ExecContext(ctx,
-		"UPDATE angel_missions SET state=?,deadline=? WHERE id=? AND angel_id=? AND state=? AND deadline>?",
+		"UPDATE angel_missions SET state=?,deadline=? WHERE id=? AND angel_id=? AND state=? AND (deadline=0 OR deadline>?)",
 		AngelMissionActive, deadline, id, angelID, AngelMissionOffered, now)
 	if err != nil {
 		return err

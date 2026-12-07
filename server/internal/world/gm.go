@@ -225,6 +225,18 @@ func (w *World) gmCommand(e *entity, text string) bool {
 	c := &e.char
 	changed := func() { w.sendStatus(e); w.saveProgress(e) }
 	switch f[0] {
+	case "/angelcreate":
+		if len(f) != 4 {
+			reply("用法：/angelcreate 使者账号 勇者账号 任务编号")
+			return true
+		}
+		mission := num(3, 1, data.AngelMissionLimit-1)
+		if bad {
+			reply("任务编号不正确。")
+			return true
+		}
+		w.gmOfferAngelMission(e, f[1], f[2], mission)
+		return true
 	case "/resident-script":
 		if len(f) < 3 {
 			reply("用法：/resident-script 居民名 脚本编号或完整名称")

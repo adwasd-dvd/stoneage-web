@@ -2,10 +2,13 @@ package world
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"strings"
 	"time"
 
 	"sa/server/internal/data"
+	"sa/server/internal/proto"
 	"sa/server/internal/store"
 )
 
@@ -57,4 +60,151 @@ func (w *World) angelMissionCondition(e *entity, name string, mission int) bool 
 		}
 	}
 	return false
+}
+
+const angelAskSeq = 227
+
+const angelInvitation = "目前魔族肆虐，精灵们需要你的帮忙，前往寻找勇者来消灭这些魔族，你是否愿意帮忙？"
+
+func (w *World) gmOfferAngelMission(gm *entity, angelAccount, heroAccount string, missionID int) {
+	if _, ok := w.game.AngelMissions[missionID]; !ok {
+		gmReply(gm, "找不到这项精灵召唤任务。")
+		return
+	}
+	var angel, hero *entity
+	for _, p := range w.players {
+		if p.aiActor != nil {
+			continue
+		}
+		if strings.EqualFold(p.account, angelAccount) {
+			angel = p
+		}
+		if strings.EqualFold(p.account, heroAccount) {
+			hero = p
+		}
+	}
+	if angel == nil || hero == nil || angel == hero {
+		gmReply(gm, "使者和勇者须是这条线路上两个不同的在线角色。")
+		return
+	}
+	if _, err := w.offerAngelMission(angel, hero, missionID); err != nil {
+		if errors.Is(err, store.ErrAngelMissionUnavailable) {
+			gmReply(gm, "使者或勇者已经有任务，或任务表已满。")
+		} else {
+			w.log.Warn("创建使者任务失败", "err", err)
+			gmReply(gm, "暂时无法派发精灵召唤任务。")
+		}
+		return
+	}
+	gmReply(gm, "已向使者发出邀请。")
+}
+
+func (w *World) offerAngelMission(angel, hero *entity, missionID int) (store.AngelMission, error) {
+	if !w.Flush(time.Second) {
+		return store.AngelMission{}, errors.New("待写入的角色存档尚未完成")
+	}
+	var events [2]store.AngelMissionEvents
+	keep := func(s string) string {
+		return flagsString(slices.DeleteFunc(parseFlags(s), func(flag int) bool {
+			return flag >= 224 && flag <= 255
+		}))
+	}
+	for i, p := range []*entity{angel, hero} {
+		events[i] = store.AngelMissionEvents{Done: keep(p.char.EndEvents), Now: keep(p.char.NowEvents)}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	m, err := w.db.OfferAngelMission(ctx, store.AngelMission{
+		AngelID: angel.char.ID, HeroID: hero.char.ID, Mission: missionID,
+	}, events)
+	if err != nil {
+		return store.AngelMission{}, err
+	}
+	for i, p := range []*entity{angel, hero} {
+		p.char.EndEvents, p.char.NowEvents = events[i].Done, events[i].Now
+		p.questDirty = true
+	}
+	w.showAngelOffer(angel, m)
+	w.sysMsg(angel, "精灵正在召唤你。", colorYellow)
+	return m, nil
+}
+
+func (w *World) showAngelOffer(p *entity, m store.AngelMission) {
+	if p.window != nil || p.busy() {
+		return
+	}
+	p.window = &npcWindow{seq: angelAskSeq, buttons: BtnYesNo, kind: "message", text: angelInvitation, angelOfferID: m.ID}
+	p.client.Send(&proto.NpcWindow{Seq: angelAskSeq, Buttons: BtnYesNo, Kind: "message", Text: angelInvitation})
+}
+
+func (w *World) resumeAngelOffer(p *entity) {
+	if len(w.game.AngelMissions) == 0 || p.aiActor != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	m, err := w.db.FindAngelMission(ctx, p.char.ID)
+	if err != nil {
+		w.log.Warn("检查待接取的精灵召唤任务失败", "err", err)
+		return
+	}
+	if m.AngelID == p.char.ID && m.State == store.AngelMissionOffered {
+		w.showAngelOffer(p, m)
+	}
+}
+
+func (w *World) answerAngelOffer(p *entity, id int64, button int) {
+	if button != BtnYes && button != BtnNo {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	m, err := w.db.FindAngelMission(ctx, p.char.ID)
+	if err != nil || m.ID != id || m.AngelID != p.char.ID || m.State != store.AngelMissionOffered {
+		w.sysMsg(p, "很抱歉，这项精灵召唤已失效。", colorYellow)
+		return
+	}
+	if button == BtnNo {
+		if err := w.db.DeclineAngelMission(ctx, m.ID, p.char.ID); err != nil {
+			w.log.Warn("谢绝精灵召唤失败", "err", err)
+			w.showAngelOffer(p, m)
+		}
+		return
+	}
+	mission, ok := w.game.AngelMissions[m.Mission]
+	angelDef, heroDef := w.game.Items[angelTokenID], w.game.Items[heroTokenID]
+	if !ok || angelDef == nil || heroDef == nil {
+		w.sysMsg(p, "任务或信物资料不完整。", colorYellow)
+		return
+	}
+	next := *p.inv
+	defs := []*data.ItemDef{angelDef, heroDef}
+	placed := 0
+	for slot := data.EquipSlots; slot < len(next) && placed < len(defs); slot++ {
+		if next[slot] == nil {
+			token := w.newItem(defs[placed])
+			token.AngelMissionID = m.ID
+			next[slot] = token
+			placed++
+		}
+	}
+	if placed != len(defs) {
+		w.sysMsg(p, "空间栏位不足。至少要有两个空道具栏位。", colorYellow)
+		w.showAngelOffer(p, m)
+		return
+	}
+	if !w.Flush(time.Second) {
+		w.sysMsg(p, "角色存档忙，请再试一次。", colorYellow)
+		w.showAngelOffer(p, m)
+		return
+	}
+	now := w.now()
+	if err := w.db.AcceptAngelMission(ctx, m.ID, p.char.ID, now.Unix(), now.Add(mission.Limit).Unix(), next.String()); err != nil {
+		w.sysMsg(p, "暂时无法接受精灵召唤。", colorYellow)
+		w.showAngelOffer(p, m)
+		return
+	}
+	p.inv, p.char.Items = &next, next.String()
+	w.sendInventory(p)
+	w.sysMsg(p, "得到使者和勇者的信物，请将勇者的信物转交给勇者。", colorYellow)
 }

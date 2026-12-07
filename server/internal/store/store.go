@@ -124,7 +124,7 @@ type Store interface {
 	CommitResidentExchange(ctx context.Context, firstKey, first, secondKey, second string) error
 	PutMail(ctx context.Context, to int64, body string) error
 	TakeMails(ctx context.Context, to int64) ([]string, error)
-	OfferAngelMission(ctx context.Context, mission AngelMission) (AngelMission, error)
+	OfferAngelMission(ctx context.Context, mission AngelMission, events [2]AngelMissionEvents) (AngelMission, error)
 	FindAngelMission(ctx context.Context, characterID int64) (AngelMission, error)
 	AcceptAngelMission(ctx context.Context, id, angelID, now, deadline int64, items string) error
 	DeclineAngelMission(ctx context.Context, id, angelID int64) error

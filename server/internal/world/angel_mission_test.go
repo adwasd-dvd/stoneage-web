@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"sa/server/internal/data"
+	"sa/server/internal/proto"
 	"sa/server/internal/store"
 )
 
@@ -29,7 +30,7 @@ func TestAngelMissionConditionsUseAssignedRoleAndBoundToken(t *testing.T) {
 	}
 	offer, err := db.OfferAngelMission(t.Context(), store.AngelMission{
 		AngelID: angel.ID, HeroID: hero.ID, Mission: 2, Deadline: 1200,
-	})
+	}, [2]store.AngelMissionEvents{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,6 +66,114 @@ func TestAngelMissionConditionsUseAssignedRoleAndBoundToken(t *testing.T) {
 		w.now = func() time.Time { return time.Unix(2000, 0) }
 		if w.passCheck(b, "HERO_I_NOW=2") || !w.passCheck(b, "HERO_I_OUT=2") {
 			t.Error("deadline did not switch NPC checks to the expired branch")
+		}
+	})
+}
+
+func TestAngelMissionInvitationAndTokenIssue(t *testing.T) {
+	pack := os.Getenv("STONEAGE_MISSION_PACK")
+	if pack == "" {
+		t.Skip("set the reference mission pack and original game data")
+	}
+	missions, err := data.LoadAngelMissions(filepath.Join(pack, "mission.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, db, game := setup(t)
+	h := data.Hometowns[0]
+	angel := newChar(t, db, "angel-invite", h.Floor, h.X, h.Y)
+	hero := newChar(t, db, "hero-invite", h.Floor, h.X, h.Y)
+	gm := newChar(t, db, "gm-invite", h.Floor, h.X, h.Y)
+	angelClient, heroClient, gmClient := &fakeClient{}, &fakeClient{}, &fakeClient{}
+	w.Enter(angel, angelClient)
+	w.Enter(hero, heroClient)
+	w.Enter(gm, gmClient)
+	id := int(angel.ID)
+	w.Do(func() {
+		localGame := *game
+		localGame.AngelMissions = missions
+		w.game = &localGame
+		a, h, g := w.players[id], w.players[int(hero.ID)], w.players[int(gm.ID)]
+		a.account, h.account, g.gm = "angel-account", "hero-account", true
+		a.char.EndEvents, h.char.EndEvents = "4,224", "81,255"
+		a.char.NowEvents, h.char.NowEvents = "15,226", "88,229"
+		for slot := data.EquipSlots; slot < len(a.inv)-1; slot++ {
+			a.inv[slot] = &Item{ID: 2414}
+		}
+	})
+	gmClient.take()
+	angelClient.take()
+	w.GmCommand(int(gm.ID), "/angelcreate angel-account hero-account 2")
+	prompt, _ := find[*proto.NpcWindow](angelClient.take())
+	if prompt == nil || prompt.Seq != angelAskSeq || prompt.Buttons != BtnYesNo {
+		t.Fatalf("expected the angel to get the original offer: %+v", prompt)
+	}
+	m, err := db.FindAngelMission(t.Context(), hero.ID)
+	if err != nil || m.State != store.AngelMissionOffered || m.Mission != 2 {
+		t.Fatalf("hero should share the pending assignment: %+v, %v", m, err)
+	}
+	a, err := db.GetCharacter(t.Context(), angel.AccountID, angel.ID)
+	if err != nil || a.EndEvents != "4" || a.NowEvents != "15" {
+		t.Fatalf("offering should clear the angel's reserved bank only: %+v, %v", a, err)
+	}
+	hc, err := db.GetCharacter(t.Context(), hero.AccountID, hero.ID)
+	if err != nil || hc.EndEvents != "81" || hc.NowEvents != "88" {
+		t.Fatalf("offering should clear the hero's reserved bank only: %+v, %v", hc, err)
+	}
+	w.NpcWindowReply(id, 0, angelAskSeq, BtnYes, "")
+	prompt, _ = find[*proto.NpcWindow](angelClient.take())
+	if prompt == nil || prompt.Seq != angelAskSeq {
+		t.Fatal("one free slot should keep the offer open")
+	}
+	m, err = db.FindAngelMission(t.Context(), hero.ID)
+	if err != nil || m.State != store.AngelMissionOffered {
+		t.Fatalf("inventory refusal should preserve pending state: %+v, %v", m, err)
+	}
+	w.Do(func() {
+		p := w.players[id]
+		p.inv[len(p.inv)-2] = nil
+	})
+	w.NpcWindowReply(id, 0, angelAskSeq, BtnYes, "")
+	after, err := db.FindAngelMission(t.Context(), hero.ID)
+	if err != nil || after.State != store.AngelMissionActive || after.ID != m.ID {
+		t.Fatalf("acceptance did not activate the original offer: %+v, %v", after, err)
+	}
+	a, err = db.GetCharacter(t.Context(), angel.AccountID, angel.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bag := parseInventory(a.Items)
+	if first, second := bag[len(bag)-2], bag[len(bag)-1]; first == nil || second == nil ||
+		first.ID != angelTokenID || second.ID != heroTokenID || first.AngelMissionID != m.ID || second.AngelMissionID != m.ID {
+		t.Fatalf("offer did not persist exactly two bound tokens: %+v, %+v", first, second)
+	}
+	w.NpcWindowReply(id, 0, angelAskSeq, BtnYes, "")
+	heroState, err := db.GetCharacter(t.Context(), hero.AccountID, hero.ID)
+	if err != nil || heroState.Items != hc.Items {
+		t.Fatalf("original behavior leaves both tokens with the angel until handoff: %q, %v", heroState.Items, err)
+	}
+	w.Do(func() {
+		if !w.passCheck(w.players[id], "ANGEL_I_NOW=2") || w.passCheck(w.players[int(hero.ID)], "HERO_I_NOW=2") {
+			t.Error("original condition should recognize the angel, and await the hero token handoff")
+		}
+	})
+	heroID := int(hero.ID)
+	w.Do(func() {
+		a, b := w.players[id], w.players[heroID]
+		a.dir = 5
+		b.x, b.y = a.x+1, a.y
+		b.fs |= fsTrade
+	})
+	w.Trade(id, "request", 0, 0)
+	w.Trade(id, "item", len(bag)-1, 1)
+	w.Trade(id, "lock", 0, 0)
+	w.Trade(heroID, "lock", 0, 0)
+	w.Trade(id, "ok", 0, 0)
+	w.Trade(heroID, "ok", 0, 0)
+	w.Do(func() {
+		a, b := w.players[id], w.players[heroID]
+		if !w.passCheck(b, "HERO_I_NOW=2") || !w.passCheck(a, "ANGEL_I_NOW=2") {
+			t.Error("native handoff did not deliver the bound hero token")
 		}
 	})
 }

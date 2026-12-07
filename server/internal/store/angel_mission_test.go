@@ -25,11 +25,11 @@ func TestAngelMissionOfferAndAtomicAcceptance(t *testing.T) {
 		}
 	}
 	angel, hero, other := players[0], players[1], players[2]
-	offer, err := db.OfferAngelMission(ctx, AngelMission{AngelID: angel.ID, HeroID: hero.ID, Mission: 2, Deadline: 600})
+	offer, err := db.OfferAngelMission(ctx, AngelMission{AngelID: angel.ID, HeroID: hero.ID, Mission: 2, Deadline: 600}, [2]AngelMissionEvents{})
 	if err != nil || offer.ID == 0 || offer.State != AngelMissionOffered {
 		t.Fatalf("offer %+v, %v", offer, err)
 	}
-	if _, err := db.OfferAngelMission(ctx, AngelMission{AngelID: hero.ID, HeroID: other.ID, Mission: 3, Deadline: 700}); !errors.Is(err, ErrAngelMissionUnavailable) {
+	if _, err := db.OfferAngelMission(ctx, AngelMission{AngelID: hero.ID, HeroID: other.ID, Mission: 3, Deadline: 700}, [2]AngelMissionEvents{}); !errors.Is(err, ErrAngelMissionUnavailable) {
 		t.Fatalf("overlapping mission was not rejected: %v", err)
 	}
 	checkInventory := func(want string) {
