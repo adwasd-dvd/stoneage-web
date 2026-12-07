@@ -69,7 +69,8 @@ type bus struct {
 	wait           time.Duration
 	oneway         bool
 	airplane       bool
-	deny           []int
+	deny, allow    []int
+	pickup         bool
 	level          int
 	stone          int
 }
@@ -126,13 +127,8 @@ func (w *World) newBus(n *entity) *bus {
 	b.level = max(0, npcArgNum(arg, "needlevel"))
 	b.oneway = npcArgNum(arg, "oneway") == 1
 	b.se = npcArgNum(arg, "seflg") != 0
-	if s, ok := data.ArgField(arg, "denieditem"); ok {
-		for _, x := range strings.Split(s, ",") {
-			if id := data.Atoi(x); id > 0 {
-				b.deny = append(b.deny, id)
-			}
-		}
-	}
+	b.deny, b.allow = busItemIDs(arg, "denieditem"), busItemIDs(arg, "allowitem")
+	_, b.pickup = data.ArgField(arg, "pickupitem")
 	b.cur = w.rnd.IntN(len(b.routes))
 	b.step = 0 // 停在路线的起点上
 	if npcArgNum(arg, "reverse") == 1 {
@@ -148,6 +144,17 @@ func (w *World) newBus(n *entity) *bus {
 	}
 	n.floor, n.x, n.y = p0[0], p0[1], p0[2]
 	return b
+}
+
+func busItemIDs(arg, key string) []int {
+	s, _ := data.ArgField(arg, key)
+	var ids []int
+	for _, part := range strings.Split(s, ",") {
+		if id := data.Atoi(part); id > 0 {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 func (w *World) busMsg(n *entity, key string) string {
@@ -247,7 +254,7 @@ func (w *World) busBoard(p, n *entity) {
 		return
 	}
 	for _, id := range b.deny {
-		if w.hasItemWhere(p, func(d *data.ItemDef) bool { return d.ID == id }) {
+		if w.hasItem(p, id) {
 			w.busSay(n, p, "msg_denieditem")
 			return
 		}
@@ -256,24 +263,59 @@ func (w *World) busBoard(p, n *entity) {
 		w.sysMsg(p, "无法携带货物上车。", colorYellow)
 		return
 	}
+	for _, id := range b.allow {
+		if !w.hasItem(p, id) {
+			w.busSay(n, p, "msg_allowitem")
+			return
+		}
+	}
 	if b.level > 0 && p.char.Level < b.level {
 		w.busSay(n, p, "msglevel")
 		return
 	}
+	if b.stone > 0 && p.char.Gold < b.stone {
+		w.busSay(n, p, "msg_stone")
+		return
+	}
+	w.joinPartyMain(p, n)
 	if b.stone > 0 {
-		if p.char.Gold < b.stone {
-			w.busSay(n, p, "msg_stone")
-			return
-		}
+		p.noteResidentGold("乘坐" + n.name)
 		p.char.Gold -= b.stone
 		w.sendStatus(p)
 		w.sysMsg(p, fmt.Sprintf("支付了%d Stone！", b.stone), colorYellow)
+		w.saveProgress(p)
 	}
-	w.joinPartyMain(p, n)
 	if name := b.routes[b.cur].name; name != "" {
 		w.sysMsg(p, "上车了："+name, colorYellow)
 	}
 	w.sysMsg(p, fmt.Sprintf("将在 %d 秒后出发。乘客可在附近或队伍频道喊「出发」或 go 提前发车。", b.secondsToDeparture(w.now())), colorYellow)
+}
+
+// GMSV checks pickupitem when a member leaves the vehicle party. The vehicle's
+// end-of-route disband takes a different branch and does not collect tickets.
+func (w *World) collectTransportTickets(p, vehicle *entity) {
+	b := vehicle.bus
+	if b == nil || !b.pickup {
+		return
+	}
+	changed := false
+	for _, id := range b.allow {
+		slot := -1
+		for i, item := range p.inv {
+			if item != nil && item.ID == id {
+				slot = i
+				break
+			}
+		}
+		if slot < 0 {
+			break
+		}
+		w.useUp(p, slot)
+		changed = true
+	}
+	if changed {
+		w.itemsChanged(p)
+	}
 }
 
 func (b *bus) secondsToDeparture(now time.Time) int {
