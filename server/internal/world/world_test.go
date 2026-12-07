@@ -574,9 +574,12 @@ func TestBattleDrops(t *testing.T) {
 		b := battle.New(w.rnd)
 		b.Add(w.playerFighter(w.players[int(c.ID)], 0))
 		for i := 0; i < 3; i++ {
-			b.Add(&battle.Fighter{Slot: battle.EnemySlot(i), HP: 0, MaxHP: 10, Drops: []int{1234, 1234}, Weapon: -1})
+			enemy := &battle.Fighter{Slot: battle.EnemySlot(i), HP: 0, MaxHP: 10, Drops: []int{1234, 1234}, Weapon: -1}
+			b.Add(enemy)
+			enemy.KilledBy = 0
 		}
-		names = w.giveDrops(w.players[int(c.ID)], b)
+		b.Resolve(nil)
+		names = w.giveDrops(w.players[int(c.ID)], b.F[0].Loot)
 	})
 	if len(names) != 3 || names[0] != "小块肉" {
 		t.Fatalf("应拿到 3 件战利品：%v", names)
