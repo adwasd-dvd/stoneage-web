@@ -47,6 +47,17 @@ export class Field extends UpstreamField {
     return true;
   }
 
+  update(now) {
+    if (!this.followSteps.length || this.follower) return super.update(now);
+    // A native task can send the same server-owned movement used by party followers.
+    this.follower = true;
+    try {
+      return super.update(now);
+    } finally {
+      this.follower = false;
+    }
+  }
+
   requestView() {
     super.requestView();
     if (!this.self || this.floor < 0) return;
