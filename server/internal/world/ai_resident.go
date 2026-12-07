@@ -219,6 +219,9 @@ func newAIResident(index int) *aiResident {
 
 func (w *World) startAIResident(p *aiActorProfile) {
 	p.nextStep = w.now().Add(4 * time.Second)
+	if w.resumeDannaClinicResident(p) {
+		return
+	}
 	if data.IsFishingArea(p.char.Floor) && w.game.FishingMarket != nil &&
 		!w.game.Tiles.Walkable(w.game.Floors[p.char.Floor], p.char.X, p.char.Y) {
 		h := w.validRecordPoint(p.char)
@@ -242,6 +245,9 @@ func (w *World) startAIResident(p *aiActorProfile) {
 func (w *World) stepAIResident(e *entity) {
 	p, r := e.aiActor, e.aiActor.resident
 	if e.assistTask != nil {
+		return
+	}
+	if r.clinicVisited && w.walkResidentDannaClinicExit(e) {
 		return
 	}
 	if w.stepCommissionMeeting(e) {
@@ -1142,6 +1148,10 @@ func (w *World) aiResidentPath(e *entity, goal aiWaypoint) []int {
 }
 
 func (w *World) searchAIResidentPath(e *entity, startX, startY int, goal aiWaypoint, maxSteps int) []int {
+	return w.findAIResidentPath(e, startX, startY, goal, maxSteps, true)
+}
+
+func (w *World) findAIResidentPath(e *entity, startX, startY int, goal aiWaypoint, maxSteps int, avoidOccupants bool) []int {
 	f := w.game.Floors[e.floor]
 	if f == nil || !f.In(startX, startY) {
 		return nil
@@ -1171,13 +1181,15 @@ func (w *World) searchAIResidentPath(e *entity, startX, startY int, goal aiWaypo
 	}
 	sharedResidentPath := w.aiActors != nil && e.aiActor != nil && e.aiActor.resident != nil &&
 		(w.aiActors.adaptiveTraining || residentShopInterior(e))
-	for _, o := range w.floors[e.floor] {
-		if o.kind == "item" && (o.ground == nil || !o.ground.blocksWalk) {
-			continue
-		}
-		if o != e && f.In(o.x, o.y) && o.kind != "gold" && !o.hidden() && !o.isAIActorPet() &&
-			!(sharedResidentPath && o.aiActor != nil && o.aiActor.resident != nil) {
-			seen[o.y*f.W+o.x] = mark
+	if avoidOccupants {
+		for _, o := range w.floors[e.floor] {
+			if o.kind == "item" && (o.ground == nil || !o.ground.blocksWalk) {
+				continue
+			}
+			if o != e && f.In(o.x, o.y) && o.kind != "gold" && !o.hidden() && !o.isAIActorPet() &&
+				!(sharedResidentPath && o.aiActor != nil && o.aiActor.resident != nil) {
+				seen[o.y*f.W+o.x] = mark
+			}
 		}
 	}
 	const maxVisited = 22000

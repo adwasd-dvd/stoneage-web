@@ -144,6 +144,71 @@ func TestResidentRetreatsFromBrudeToDannaWithWisdomCrystal(t *testing.T) {
 	})
 }
 
+func TestResidentResumesFromNativeDannaHospitalLanding(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 3); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		now := w.now()
+		w.now = func() time.Time { return now }
+		w.aiActors.nextTick = now.Add(time.Hour)
+		landing, ok := game.WarpAt(5100, 43, 31)
+		if !ok || landing.ToFloor != 5105 {
+			t.Error("missing the native hospital landing")
+			return
+		}
+		prepare := func(p *aiActorProfile, y int) {
+			c := &entity{char: p.char}
+			c.setEventDone(28)
+			c.setEventNow(31)
+			inv := parseInventory(p.char.Items)
+			inv[data.EquipSlots] = w.newItem(game.Items[2517])
+			p.char = c.char
+			p.char.Floor, p.char.X, p.char.Y = landing.ToFloor, 24, y
+			p.char.Gold, p.char.HP, p.char.Items = 4700, -1, inv.String()
+		}
+		connected := w.aiActors.profiles[aiCompanionProfiles]
+		prepare(connected, 12)
+		w.startAIResident(connected)
+		if e := connected.entity; e == nil || e.x != 24 || e.y != 12 {
+			t.Error("a connected hospital save should resume at its saved tile")
+			return
+		}
+		trapped := w.aiActors.profiles[aiCompanionProfiles+1]
+		prepare(trapped, 10)
+		w.startAIResident(trapped)
+		e := trapped.entity
+		if e == nil || e.floor != landing.ToFloor || e.x != landing.ToX || e.y != landing.ToY {
+			t.Error("a disconnected hospital save should resume at the hospital's native landing")
+			return
+		}
+		trapped.resident.intent = residentIntent{Goal: "market", Until: now.Add(time.Minute)}
+		for range 20 {
+			if e.floor != landing.ToFloor {
+				break
+			}
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			w.stepAIResident(e)
+		}
+		if e.floor != 5100 || e.char.Gold != 4700 || !w.hasItem(e, 2517) || !e.eventNow(31) || e.eventDone(31) {
+			t.Errorf("expected a native exit with the same task, crystal and money: floor=%d gold=%d", e.floor, e.char.Gold)
+		}
+		occupied := w.aiActors.profiles[aiCompanionProfiles+2]
+		prepare(occupied, 12)
+		w.startAIResident(occupied)
+		if e := occupied.entity; e == nil || e.floor != landing.ToFloor || e.x != landing.ToX || e.y != landing.ToY {
+			t.Error("an occupied connected tile should fall back to the native landing, not the disconnected room")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Error("resuming a hospital save panicked")
+	}
+}
+
 func TestResidentLeavesTearSeaAndSellsWithWisdomCrystal(t *testing.T) {
 	w, _, game := setup(t)
 	w.Do(func() {
