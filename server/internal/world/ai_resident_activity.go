@@ -49,6 +49,12 @@ var residentDarkCaveEntryScript = activities.Script{
 	Code:    [][]string{{"activity", "dark-cave-entry"}},
 }
 
+var residentDarkCaveUpperScript = activities.Script{
+	ID: "native-dark-cave-upper", Title: "漆黑洞窟深处", Category: "任务",
+	Purpose: "从漆黑守护兽之后继续前进，挑战帖拉所伊朵",
+	Code:    [][]string{{"activity", "dark-cave-upper"}},
+}
+
 func (w *World) reserveAdultRiteBag(e *entity) bool {
 	if e.aiActor == nil || e.aiActor.resident == nil || e.char.Level < 30 || e.eventDone(4) ||
 		w.exBagEntries(e, 2417) >= adultRiteBagSlots || w.freeBagSlots(e) > adultRiteBagSlots {

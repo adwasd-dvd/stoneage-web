@@ -60,7 +60,7 @@ type Requirement struct {
 	Active, Finished, NotActive, NotFinished, MissingItem int
 	ActiveEvents                                          []int
 	Items                                                 []int
-	Floor, MinY, MaxY                                     int
+	Floor, MinFloor, MaxFloor, MinY, MaxY                 int
 	MinX, MaxX                                            int
 	MinLevel                                              int
 	SavePointsAny                                         []int
@@ -228,6 +228,8 @@ func (r Requirement) needsPetPractice(petLevel func(int) int) bool {
 
 func (r Requirement) matches(s State) bool {
 	return (r.Floor == 0 || s.Floor == r.Floor) &&
+		(r.MinFloor == 0 || s.Floor >= r.MinFloor) &&
+		(r.MaxFloor == 0 || s.Floor <= r.MaxFloor) &&
 		!slices.ContainsFunc(r.ActiveEvents, func(event int) bool { return s.EventActive == nil || !s.EventActive(event) }) &&
 		(r.MinLevel == 0 || s.Level >= r.MinLevel) &&
 		(len(r.SavePointsAny) == 0 || r.hasAnySavePoint(s)) &&
