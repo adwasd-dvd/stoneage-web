@@ -820,6 +820,8 @@ func (w *World) residentTrainingAnchor(e *entity, d residentTrainingDestination)
 	return anchor, blocked == ""
 }
 
+const residentTrainingDangerReason = "当前配置在这个遇敌区有近期危险战报"
+
 func (w *World) inspectResidentTrainingAnchor(e *entity, d residentTrainingDestination) (aiWaypoint, string) {
 	// A map pack can put a wall, warp, NPC or resident on a guide coordinate.
 	// A nearby ordinary tile in the same encounter area is equivalent.
@@ -830,7 +832,7 @@ func (w *World) inspectResidentTrainingAnchor(e *entity, d residentTrainingDesti
 	if !w.residentTrainingSpotAllowed(e, area) {
 		sample := e.aiActor.resident.training.known[area.Index]
 		if w.residentRecentTrainingDanger(e, sample) {
-			return aiWaypoint{}, "当前配置在这个遇敌区有近期危险战报"
+			return aiWaypoint{}, residentTrainingDangerReason
 		}
 		if sample.Avoid && sample.Team == (e.party != nil) && abs(sample.Level-e.char.Level) < 3 && w.now().Before(sample.Until) {
 			return aiWaypoint{}, "近期实测收益不足，暂缓重试这个遇敌区"

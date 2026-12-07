@@ -40,6 +40,35 @@ func residentSupportTrainingMembers(leader *entity) ([3]*entity, bool) {
 	return members, true
 }
 
+func (w *World) recoverResidentTrainingTeam(leader *entity) bool {
+	members, ok := residentSupportTrainingMembers(leader)
+	if !ok {
+		return false
+	}
+	for _, member := range members[1:] {
+		hp, _ := w.maxHPMP(member)
+		before := member.char.HP
+		if member.busy() || before <= 0 || before*4 >= hp*3 {
+			continue
+		}
+		if !w.residentFieldSpirit(member, hp, true) {
+			slot := w.residentRecoverySlot(member, true, false)
+			if slot < 0 {
+				continue
+			}
+			w.useRecoveryField(member, member, slot, w.itemDef(member.inv[slot]), nil)
+		}
+		if member.char.HP == before {
+			continue
+		}
+		leader.aiActor.goal = "队员就地补给后重新核对练级路线"
+		w.recordAIProfile(leader.aiActor, "队伍补给", leader.aiActor.goal)
+		w.saveAIActor(member)
+		return true
+	}
+	return false
+}
+
 func (w *World) residentNativeSupplyBuyer(leader *entity, item int) *entity {
 	if members, ok := residentSupportTrainingMembers(leader); ok {
 		for _, member := range members {
