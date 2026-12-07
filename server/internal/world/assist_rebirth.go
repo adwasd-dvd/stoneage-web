@@ -14,12 +14,12 @@ type playerAssistRebirth struct {
 	pets []*Pet
 }
 
-func (w *World) characterRebirthReadiness(e *entity) (*entity, string) {
+func (w *World) characterRebirthQualification(e *entity) string {
 	if e.char.Trans >= transMax {
-		return nil, "已达到原生转生上限"
+		return "已达到原生转生上限"
 	}
 	if e.char.Level < transMinLevel {
-		return nil, fmt.Sprintf("人物转生需要达到 %d 级", transMinLevel)
+		return fmt.Sprintf("人物转生需要达到 %d 级", transMinLevel)
 	}
 	var missing []string
 	names := map[int]string{39: "琉璃洞窟", 40: "深红洞窟", 42: "玄黄洞窟", 46: "碧青洞窟"}
@@ -29,23 +29,30 @@ func (w *World) characterRebirthReadiness(e *entity) (*entity, string) {
 		}
 	}
 	if len(missing) > 0 {
-		return nil, "请先完成：" + strings.Join(missing, "、")
+		return "请先完成：" + strings.Join(missing, "、")
 	}
 	if transVillage(e) < 0 {
-		return nil, "请先取得原生村庄记录点"
+		return "请先取得原生村庄记录点"
 	}
 	if status, detail := w.transRequirements(e); status != e.char.Trans {
 		if detail == "" {
 			detail = "请准备本次所需的守护兽和原生转生资格"
 		}
-		return nil, detail
+		return detail
 	}
 	for _, pet := range e.pets.Pets {
 		// The native conversation can branch to pet rebirth or remove an
 		// over-levelled Marefia. Only start the character conversation.
 		if pet != nil && pet.Level >= 79 && (pet.TempNo == transPetRebel || pet.TempNo == transPetRebl2) {
-			return nil, "请先将 79 级或以上的玛蕾菲雅寄放，再进行人物转生"
+			return "请先将 79 级或以上的玛蕾菲雅寄放，再进行人物转生"
 		}
+	}
+	return ""
+}
+
+func (w *World) characterRebirthReadiness(e *entity) (*entity, string) {
+	if reason := w.characterRebirthQualification(e); reason != "" {
+		return nil, reason
 	}
 	if e.floor != spiritKingFloor {
 		return nil, "请先进入精灵王所在房间"
@@ -88,14 +95,43 @@ func characterRebirthPets(e *entity) []*Pet {
 	return pets
 }
 
+// Select the next shared activity from the actual map after a restart,
+// a boss reward, or a manual move.
+func (w *World) playerRebirthApproach(e *entity) (activities.Plan, activities.Step, string) {
+	var id string
+	switch {
+	case e.floor == 300:
+		id = "dark-cave-entry"
+	case e.floor >= 32001 && e.floor <= 32010:
+		id = "dark-cave-maze"
+	case e.floor >= 32011 && e.floor <= 32020:
+		id = "dark-cave-upper"
+	default:
+		return activities.Plan{}, activities.Step{}, "请先到吉鲁岛西侧的漆黑洞窟入口附近"
+	}
+	plan, _ := playerAssistPlan(playerQuestPrefix + id)
+	step, ok := w.playerActivityStep(e, plan)
+	if !ok {
+		return plan, step, "当前位置无法接上漆黑洞窟路线"
+	}
+	return plan, step, step.Blocked
+}
+
 func (w *World) playerAssistRebirthEntry(e *entity) proto.AssistScript {
-	_, reason := w.characterRebirthReadiness(e)
+	reason := w.characterRebirthQualification(e)
+	if reason == "" {
+		if e.floor == spiritKingFloor {
+			_, reason = w.characterRebirthReadiness(e)
+		} else {
+			_, _, reason = w.playerRebirthApproach(e)
+		}
+	}
 	if reason == "" && e.char.Points > 0 {
 		reason = "请先分配剩余的属性点"
 	}
 	entry := proto.AssistScript{ID: residentRebirthScript.ID, Title: residentRebirthScript.Title, Category: "转生", Native: true, Reason: reason,
 		Purpose: "核对四大洞和本次转生资格，与精灵王完成原生转生，返回出生村",
-		Steps:   []string{"核对四大洞、守护兽和剩余属性点", "走到精灵王身边完成原生转生对话", "回到出生村"}}
+		Steps:   []string{"核对四大洞、守护兽和剩余属性点", "通过漆黑洞窟与两场首领战", "走到精灵王身边完成原生转生对话", "回到出生村"}}
 	if reason == "" {
 		var names []string
 		for _, slot := range transPetSlots(e, e.char.Trans) {
@@ -117,13 +153,30 @@ func (w *World) stepPlayerAssistRebirth(e *entity, task *playerAssistTask) {
 		w.finishPlayerAssistTask(e, "stopped", "本次转生的等级或交付宠物已变更，请重新确认")
 		return
 	}
-	npc, reason := w.characterRebirthReadiness(e)
-	if reason != "" {
+	if reason := w.characterRebirthQualification(e); reason != "" {
 		w.pausePlayerAssistTask(e, reason)
 		return
 	}
 	if e.char.Points > 0 {
 		w.pausePlayerAssistTask(e, "请先分配剩余的属性点")
+		return
+	}
+	if e.floor != spiritKingFloor {
+		plan, step, reason := w.playerRebirthApproach(e)
+		if reason != "" {
+			w.pausePlayerAssistTask(e, reason)
+			return
+		}
+		if task.plan.ID != plan.ID {
+			task.plan = plan
+			task.hasRoute, task.path = false, nil
+		}
+		w.stepPlayerNativeActivity(e, task, step)
+		return
+	}
+	npc, reason := w.characterRebirthReadiness(e)
+	if reason != "" {
+		w.pausePlayerAssistTask(e, reason)
 		return
 	}
 	goal := aiWaypoint{x: npc.x, y: npc.y, radius: 1}

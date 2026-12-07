@@ -996,3 +996,67 @@ func testDarkCaveBossAssistRoute(t *testing.T, activity string, program *activit
 	})
 
 }
+
+func TestPlayerRebirthChainsDarkCaveActivities(t *testing.T) {
+	w, db, game := setup(t)
+	c := newChar(t, db, "rebirth-cave-chain", 300, 157, 209)
+	c.Level, c.Points = 80, 0
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	id := int(c.ID)
+	var confirmation string
+	exChar(w, id, func(e *entity) {
+		w.Rules.EncounterRate = 0
+		for _, event := range transNeedEvents {
+			e.setEventDone(event)
+		}
+		w.addPet(e, w.petFromEnemy(game.Battle.Enemies[1373]))
+		entry := w.playerAssistRebirthEntry(e)
+		if entry.Reason != "" || entry.Rebirth == "" {
+			t.Errorf("qualified player cannot start: %+v", entry)
+		}
+		confirmation = entry.Rebirth
+	})
+	if t.Failed() {
+		return
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: residentRebirthScript.ID, Action: "start", ConfirmRebirth: confirmation})
+	clock, now := w.now, w.now()
+	for _, bossFloor := range []int{32010, 32020} {
+		w.Do(func() {
+			w.now = func() time.Time { return now }
+			defer func() { w.now = clock }()
+			e := w.players[id]
+			for range 3600 {
+				if e.fight != nil || e.assistTask == nil || e.assistTask.state != "running" {
+					break
+				}
+				now = now.Add(time.Second)
+				w.tickPlayerAssistTasks()
+			}
+			if e.floor != bossFloor || e.fight == nil || e.assistTask == nil || e.assistTask.rebirth == nil {
+				t.Errorf("same rebirth task failed to reach boss %d: floor=%d position=(%d,%d)", bossFloor, e.floor, e.x, e.y)
+			}
+		})
+		if t.Failed() {
+			return
+		}
+		cl.take()
+		npcEnemyWin(t, w, id, cl)
+	}
+	w.Do(func() {
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		e := w.players[id]
+		for range 100 {
+			if e.assistTask == nil || e.assistTask.state != "running" {
+				break
+			}
+			now = now.Add(time.Second)
+			w.tickPlayerAssistTasks()
+		}
+		if e.assistTask != nil || e.char.Trans != 1 || e.char.Level != 1 || e.floor == spiritKingFloor {
+			t.Errorf("expected rebirth and village arrival, got floor=%d trans=%d level=%d", e.floor, e.char.Trans, e.char.Level)
+		}
+	})
+}
