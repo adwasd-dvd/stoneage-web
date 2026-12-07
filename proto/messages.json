@@ -1,6 +1,8 @@
 {
   "comment": "唯一的协议定义。字段类型：int、string、bool、T、T[]，类型名后加 ? 表示可省略。修改后在 h5/server 下运行 go run ./tools/protogen 重新生成。",
   "types": {
+    "AssistPetVitals": [["name", "string"], ["level", "int"], ["hp", "int"], ["maxHp", "int"]],
+    "AssistScript": [["id", "string"], ["title", "string"], ["category", "string"], ["purpose", "string"], ["reason", "string"], ["steps", "string[]"], ["native", "bool"], ["confirmPet", "bool"], ["materialIDs", "int[]"], ["materials", "string[]"], ["goldBudget", "int"], ["ticket", "string"], ["craft", "string"], ["rebirth", "string"]],
     "CharSummary": [["id", "int"], ["name", "string"], ["sprite", "int"], ["face", "int"], ["level", "int"],
       ["hp", "int"], ["atk", "int"], ["def", "int"], ["agi", "int"], ["charm", "int"], ["dp", "int"],
       ["attrs", "int[]"], ["logins", "int"], ["hometown", "int"]],
@@ -12,12 +14,12 @@
     "VendorEntry": [["index", "int"], ["kind", "int"], ["slot", "int"], ["price", "int"], ["name", "string"], ["pile", "int"], ["image", "int"], ["level", "int"], ["sprite", "int"]],
     "BattleFighter": [["slot", "int"], ["name", "string"], ["sprite", "int"], ["level", "int"],
       ["hp", "int"], ["maxHp", "int"], ["mp", "int"], ["maxMp", "int"],
-      ["rideName", "string"], ["rideLevel", "int"], ["rideHp", "int"], ["rideMaxHp", "int"], ["fallSprite", "int"], ["boundary", "int"], ["pet", "bool?"]],
+      ["rideName", "string"], ["rideLevel", "int"], ["rideHp", "int"], ["rideMaxHp", "int"], ["fallSprite", "int"], ["boundary", "int"], ["pet", "bool?"], ["captureDenied", "bool"], ["ranged", "bool"]],
     "InvItem": [["slot", "int"], ["id", "int"], ["name", "string"], ["image", "int"], ["memo", "string"], ["level", "int"],
       ["pile", "int"], ["type", "int"], ["field", "int"], ["target", "int"], ["usable", "bool"], ["equip", "int"],
       ["params", "string"], ["damage", "string"],
       ["magic", "string"], ["magicMemo", "string"], ["magicMp", "int"], ["magicField", "int"], ["magicTarget", "int"], ["magicDead", "bool"], ["magicFunc", "string"], ["magicOption", "string"],
-      ["flags", "int"], ["alch", "string"], ["merged", "bool"], ["jigsaw", "string"]],
+      ["flags", "int"], ["alch", "string"], ["merged", "bool"], ["jigsaw", "string"], ["battleRecovery", "string"], ["battleRecoveryAmount", "int"]],
     "BattleEvent": [["actor", "int"], ["kind", "string"], ["target", "int"], ["result", "string"],
       ["damage", "int"], ["hp", "int"], ["dead", "bool"], ["ok", "bool"], ["skill", "string"], ["status", "int"],
       ["guardian", "int"], ["combo", "bool"], ["actorHp", "int"], ["mpDamage", "int"], ["guarded", "bool"],
@@ -43,6 +45,9 @@
     "PetResult": [["slot", "int"], ["name", "string"], ["exp", "int"], ["levelUp", "int"], ["level", "int"]]
   },
   "c2s": {
+    "AssistConfig": [["regularEncounters", "bool"], ["hunt", "string"], ["healHP", "int"], ["petHP", "int"], ["keepMP", "int"], ["medicine", "bool"], ["spirits", "bool"]],
+    "AssistCatalogReq": [],
+    "AssistTaskControl": [["id", "string"], ["action", "string"], ["confirmPet", "bool"], ["confirmGold", "bool"], ["confirmTicket", "bool"], ["goldLimit", "int"], ["confirmCraft", "bool"], ["confirmRebirth", "string"], ["confirmItems", "int[]"]],
     "SetFlags": [["flags", "int"]],
     "CardExchange": [],
     "CardDelete": [["index", "int"]],
@@ -103,6 +108,9 @@
     "Logout": []
   },
   "s2c": {
+    "AssistCatalog": [["scripts", "AssistScript[]"]],
+    "AssistTaskStatus": [["id", "string"], ["title", "string"], ["state", "string"], ["detail", "string"]],
+    "AssistHuntState": [["reason", "string"]],
     "Flags": [["flags", "int"]],
     "GmMenu": [["items", "GmItem[]"]],
     "GmList": [["kind", "string"], ["entries", "GmEntry[]"]],
@@ -127,7 +135,7 @@
     "TradeState": [["state", "string"]],
     "TradeClose": [],
     "PartyResult": [["request", "int"], ["ok", "bool"]],
-    "PartyMember": [["slot", "int"], ["used", "bool"], ["id", "int"], ["level", "int"], ["maxHp", "int"], ["hp", "int"], ["mp", "int"], ["name", "string"]],
+    "PartyMember": [["slot", "int"], ["used", "bool"], ["id", "int"], ["level", "int"], ["maxHp", "int"], ["hp", "int"], ["mp", "int"], ["name", "string"], ["maxMp", "int?"], ["battlePet", "AssistPetVitals?"], ["mount", "AssistPetVitals?"]],
     "ObjMark": [["id", "int"], ["leader", "bool"], ["battle", "int"], ["help", "bool"], ["trade", "bool"], ["vendor", "string"]],
     "VendorSetup": [["entries", "VendorEntry[]"]],
     "VendorList": [["seller", "string"], ["title", "string"], ["entries", "VendorEntry[]"]],
@@ -167,7 +175,7 @@
       ["maxGold", "int"], ["fame", "int"], ["rest", "int"], ["items", "ShopItem[]"]],
     "ChatMsg": [["channel", "string"], ["fromId", "int"], ["from", "string"], ["text", "string"], ["color", "int"]],
     "Pong": [["seq", "int"], ["serverTime", "int"]],
-    "BattleStart": [["field", "int"], ["mySlot", "int"], ["turnTime", "int"], ["surprise", "int"], ["fighters", "BattleFighter[]"], ["pvp", "bool"], ["event", "bool"], ["watch", "bool"], ["speed", "int"], ["battleMode", "int"], ["professionSkills", "ProfessionBattleSkill[]?"]],
+    "BattleStart": [["field", "int"], ["mySlot", "int"], ["turnTime", "int"], ["surprise", "int"], ["fighters", "BattleFighter[]"], ["pvp", "bool"], ["event", "bool"], ["watch", "bool"], ["speed", "int"], ["battleMode", "int"], ["professionSkills", "ProfessionBattleSkill[]?"], ["wild", "bool"], ["assistEscape", "bool"], ["assistTraining", "bool"], ["assistCapture", "string"]],
     "BattleTurn": [["turn", "int"], ["events", "BattleEvent[]"], ["self", "BattleSelfState?"]],
     "BattleEnd": [["result", "string"], ["exp", "int"], ["levelUp", "int"], ["level", "int"], ["items", "string[]"],
       ["pets", "PetResult[]"]],
