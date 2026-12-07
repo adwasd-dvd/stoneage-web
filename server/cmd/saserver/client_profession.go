@@ -81,6 +81,20 @@ export class BattleScreen {
           break;
         }
         const name = ["回避", "攻", "防", "敏"][e.stat - 37] ?? "";`,
+		`        this.skillIcon(a, first.icon, now);
+        if (first.kind === "counter")`, `        this.skillIcon(a, first.icon, now);
+        if (first.effect) this.animOnce(first.effect, a.x, a.y - 48, now);
+        if (first.kind === "counter")`,
+		`    for (const e of group) {
+      const t = this.fighters.get(e.target);
+      if (!t) continue;
+      const g = e.guardian`, `    let previousTarget = t0;
+    for (const e of group) {
+      const t = this.fighters.get(e.target);
+      if (!t) continue;
+      if (t !== previousTarget) steps.push(this.walkStep(a, () => front(t)));
+      previousTarget = t;
+      const g = e.guardian`,
 		`      this.animOnce(userEffect, a.x, a.y, now);`,
 		`      const readyEffect = Number(first.att?.split("|")[5]);
       if (readyEffect) this.animOnce(readyEffect, a.x - 8, a.y - 51, now);

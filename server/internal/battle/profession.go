@@ -85,7 +85,7 @@ func ProfessionUse(skill data.ProfessionSkill, proficiency int) (ProfessionSkill
 	case 13:
 		use.Rank = ProfessionMagicRank(proficiency)
 		use.MP = [...]int{0, 30, 30, 40, 40, 60, 60, 70, 70, 80, 80}[use.Rank]
-	case 22, 23, 24, 38, 39, 40, 46, 48, 50, 51, 54:
+	case 22, 23, 24, 38, 39, 40, 42, 46, 48, 50, 51, 54:
 	case 41:
 		use.TargetMode = data.MagicTargetOneRow
 	case 35, 36, 37, 59, 60, 61:
@@ -258,6 +258,8 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 		return
 	}
 	switch skill.ID {
+	case 42:
+		b.useProfessionChaos(f, target, c, ev)
 	case 46, 48:
 		b.useProfessionControl(f, target, c, ev)
 	case 22: // PROFESSION_BRUST

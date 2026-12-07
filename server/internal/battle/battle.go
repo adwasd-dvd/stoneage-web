@@ -183,6 +183,7 @@ type Fighter struct {
 	dexTurns, dexP        int // 束缚 / 风之吹息（MYSKILLDEX）：剩下的回合、敏捷加减（耐力的 %）
 	professionModifiers   [3]professionModifier
 	professionDuck        bool
+	professionChaos       bool
 	professionHit         int // current-turn adjustment to WORKHITRIGHT
 	professionAimTurns    int
 	professionAimAmount   int
@@ -513,7 +514,7 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 		if f.status[StFear] > 0 {
 			f.Atk, f.Def, f.Quick = f.Atk*9/10, f.Def*9/10, f.Quick*8/10
 		}
-		f.professionHit = 0
+		f.professionHit, f.professionChaos = 0, false
 		if f.professionAimTurns > 0 {
 			// ITEM_equipEffect also applies this working value to the skill timer.
 			f.professionAimTurns += f.FixDef * f.HitBonus / 100
@@ -543,6 +544,7 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 			c = b.enemyAI(f)
 		}
 		all[i] = b.setup(f, c)
+		f.professionChaos = c.Kind == Profession && c.ProfessionSkill != nil && c.ProfessionSkill.ID == 42
 	}
 	// 行动顺序：(速度 + 20) − RAND(0, 10%)，大的先动
 	var order []turnAction
@@ -1318,6 +1320,9 @@ func (b *Battle) duck(a, d *Fighter, mod int) bool {
 	}
 	if d.ProfessionDodge > 0 {
 		per = float64(int(per) * (100 + d.ProfessionDodge) / 100)
+	}
+	if a.professionChaos {
+		per *= 1.4
 	}
 	dodged := float64(b.Rnd.IntN(10000)+1) <= per
 	if dodged && d.Player && b.OnProfessionPractice != nil {
