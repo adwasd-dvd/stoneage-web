@@ -71,7 +71,7 @@ func TestResidentAnswersNearbyTrainingCall(t *testing.T) {
 	c := newChar(t, db, "trainingcaller", fishingElderHouse, 21, 16)
 	w.Enter(c, &fakeClient{})
 	id := int(c.ID)
-	var helpers [3]*entity
+	var helpers [4]*entity
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, len(helpers)); err != nil {
 			t.Error(err)
@@ -80,7 +80,7 @@ func TestResidentAnswersNearbyTrainingCall(t *testing.T) {
 		w.EnableAIResidentExpeditions()
 		w.aiActors.nextTick = w.now().Add(time.Hour)
 		w.players[id].fs |= fsParty
-		for i, at := range [3][2]int{{20, 16}, {21, 15}, {22, 16}} {
+		for i, at := range [4][2]int{{20, 16}, {21, 15}, {22, 16}, {21, 17}} {
 			helpers[i] = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles+i], fishingElderHouse, at[0], at[1])
 		}
 	})
@@ -96,14 +96,24 @@ func TestResidentAnswersNearbyTrainingCall(t *testing.T) {
 				t.Error("forming a party alone should not earn contribution points")
 			}
 		}
-		third := helpers[2]
-		if third == nil {
-			t.Error("could not place third resident")
-			return
+		// A direct invitation still respects a resident's retreat.
+		if helpers[3] != nil {
+			helpers[3].aiActor.resident.returning = true
 		}
-		w.aiActorTell(caller, third, "邀请你组队练级", 0)
-		if third.party != caller.party || caller.party.leader() != caller {
+	})
+	third, retreating := helpers[2], helpers[3]
+	if third == nil || retreating == nil {
+		t.Fatal("could not place both residents for direct invitations")
+	}
+	w.Chat(id, "near", "/tell "+third.name+" 邀请你组队练级", 0, 1)
+	w.Chat(id, "near", "/tell "+retreating.name+" 邀请你组队练级", 0, 1)
+	w.Do(func() {
+		caller := w.players[id]
+		if third.party != caller.party || caller.party == nil || caller.party.leader() != caller {
 			t.Error("a direct invitation should add to the player's existing party")
+		}
+		if retreating.party != nil {
+			t.Error("a resident retreating for supplies should decline the invitation")
 		}
 	})
 }
