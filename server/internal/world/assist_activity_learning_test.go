@@ -13,7 +13,7 @@ func TestResidentLearnsNativeAdultRiteHandoff(t *testing.T) {
 	w, db, game := setup(t)
 	var route, workflow learnedAssistRoute
 	w.Do(func() {
-		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+		if err := w.LoadAIActors(t.Context(), 1, 2); err != nil {
 			t.Error(err)
 			return
 		}
@@ -83,6 +83,46 @@ func TestResidentLearnsNativeAdultRiteHandoff(t *testing.T) {
 		}
 	})
 	start := route.Trace[0].From
+	w.Do(func() {
+		profile := w.aiActors.profiles[aiCompanionProfiles+1]
+		e := w.placeAIActor(profile, start.Floor, start.X, start.Y)
+		if e == nil {
+			t.Fatal("could not place the second resident")
+		}
+		e.char.Level = 30
+		e.inv = &inventory{}
+		e.setEventNow(4)
+		hasRoute := func() bool {
+			facts := w.residentStallFacts(e, residentStall{})
+			return slices.ContainsFunc(facts.AssistChecks, func(check proto.AssistScript) bool {
+				return check.ID == route.ID && check.Native && check.Reason == ""
+			})
+		}
+		if hasRoute() {
+			t.Error("recommended an exchange without the needed beads")
+		}
+		for range 15 {
+			w.addItem(e.inv, w.newItem(game.Items[2417]))
+		}
+		if !hasRoute() {
+			t.Error("did not find the applicable learned hand-in route")
+		}
+		for range assistTraceLimit + 2 {
+			if e.eventDone(4) {
+				break
+			}
+			e.stepTokens = 2
+			w.pursueResidentActivity(e, "adult-rite")
+		}
+		if !e.eventDone(4) || w.exBagEntries(e, 2417) != 0 || w.exBagEntries(e, 2418) != 1 {
+			t.Error("second resident did not finish the native hand-in")
+		}
+		if hasRoute() {
+			t.Error("learned route was still suggested after hand-in")
+		}
+		w.removeAIActor(profile)
+	})
+
 	c := newChar(t, db, "learned-adult-handoff", start.Floor, start.X, start.Y)
 	client := &fakeClient{}
 	w.Enter(c, client)
