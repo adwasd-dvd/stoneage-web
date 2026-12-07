@@ -35,10 +35,13 @@ func TestProfessionBattleCommandSpendsMPAndGrows(t *testing.T) {
 			}
 		}
 	})
-	cl.take()
+	start, ok := find[*proto.BattleStart](cl.take())
+	if !ok || len(start.ProfessionSkills) != 1 || start.ProfessionSkills[0] != (proto.ProfessionBattleSkill{Slot: 0, Name: "连环攻击", Mp: 7}) {
+		t.Fatalf("expected the player's learned skill as a battle option: %+v", start)
+	}
 	w.BattleCommand(id, string(battle.Profession), target.Slot, 0)
 	turn, ok := find[*proto.BattleTurn](cl.take())
-	if !ok {
+	if !ok || turn.Self == nil || turn.Self.Mp != 43 {
 		t.Fatal("accepted command did not resolve a turn")
 	}
 	found := false
@@ -68,5 +71,12 @@ func TestProfessionBattleCommandSpendsMPAndGrows(t *testing.T) {
 		if w.prepareProfessionCommand(p, 0, target.Slot).Kind != battle.None || f.MP != 6 {
 			t.Error("unaffordable command spent MP")
 		}
+		f.MP = 7
 	})
+	cl.take()
+	w.BattleCommand(id, string(battle.Profession), target.Slot, 0)
+	turn, ok = find[*proto.BattleTurn](cl.take())
+	if !ok || turn.Self == nil || turn.Self.Mp != 0 {
+		t.Fatalf("spent-to-zero MP must be sent to the casting character: %+v", turn)
+	}
 }

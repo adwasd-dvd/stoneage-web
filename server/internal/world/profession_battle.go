@@ -6,33 +6,55 @@ import (
 
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
+	"sa/server/internal/proto"
 )
+
+func (w *World) professionBattleOptions(e *entity) []proto.ProfessionBattleSkill {
+	var options []proto.ProfessionBattleSkill
+	for slot, record := range professionSkillsForBattle(e) {
+		if skill, ok := w.activeProfessionSkill(e, record); ok {
+			options = append(options, proto.ProfessionBattleSkill{Slot: slot, Name: skill.Name, Mp: skill.MP})
+		}
+	}
+	return options
+}
+
+func professionSkillsForBattle(e *entity) []learnedProfessionSkill {
+	var learned []learnedProfessionSkill
+	if e.char.Profession <= 0 || e.char.ProfessionSkills == "" ||
+		json.Unmarshal([]byte(e.char.ProfessionSkills), &learned) != nil {
+		return nil
+	}
+	return learned[:min(len(learned), maxProfessionSkills)]
+}
+
+func (w *World) activeProfessionSkill(e *entity, record learnedProfessionSkill) (data.ProfessionSkill, bool) {
+	skill, ok := w.game.ProfessionSkills[record.ID]
+	if !ok || skill.Class != e.char.Profession || skill.Use == 0 || record.Proficiency < 100 {
+		return skill, false
+	}
+	// Only the effects that are implemented by the battle engine appear in the menu.
+	return skill, (skill.ID == 23 || skill.ID == 51) && skill.MP > 0
+}
 
 func (w *World) prepareProfessionCommand(e *entity, slot, target int) battle.Command {
 	wait := battle.Command{Kind: battle.None}
 	ft := e.fight
 	c := &e.char
-	var learned []learnedProfessionSkill
-	if c.Profession <= 0 || json.Unmarshal([]byte(c.ProfessionSkills), &learned) != nil ||
-		slot < 0 || slot >= min(len(learned), maxProfessionSkills) {
+	learned := professionSkillsForBattle(e)
+	if slot < 0 || slot >= len(learned) {
 		return wait
 	}
 	record := &learned[slot]
-	skill, ok := w.game.ProfessionSkills[record.ID]
-	if !ok || skill.Class != c.Profession || skill.Use == 0 || record.Proficiency < 100 {
-		return wait
-	}
-	switch skill.ID {
-	case 23, 51:
-		// These physical skills use the table's flat MP cost.
-	default:
+	skill, ok := w.activeProfessionSkill(e, *record)
+	if !ok {
 		return wait
 	}
 	f := ft.b.F[ft.slot]
 	if target < 0 || target >= battle.Slots || !ft.b.F[target].Alive() || ft.b.F[target].Side() == f.Side() {
 		return wait
 	}
-	if skill.MP <= 0 || f.MP < skill.MP {
+	if f.MP < skill.MP {
 		w.sysMsg(e, "气力不足，无法使用职业技能。", colorYellow)
 		return wait
 	}

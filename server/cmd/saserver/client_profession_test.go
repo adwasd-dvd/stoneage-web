@@ -1,0 +1,79 @@
+package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func TestClientProfessionBattleSeams(t *testing.T) {
+	dir := os.Getenv("STONEAGE_TEST_CLIENT")
+	if dir == "" {
+		t.Skip("set the shipped client directory")
+	}
+	files := os.DirFS(dir)
+	handler := clientFieldCompatibility(http.FileServerFS(files), files)
+	battle := httptest.NewRecorder()
+	handler.ServeHTTP(battle, httptest.NewRequest(http.MethodGet, "/dist/battle.js", nil))
+	dependency := regexp.MustCompile(`profession_battle\.js\?v=([A-Za-z0-9]+)`).FindString(battle.Body.String())
+	if battle.Code != 200 || dependency == "" || !strings.Contains(battle.Body.String(), `this.host.send("profession", a.f.slot, slot)`) ||
+		!strings.Contains(battle.Body.String(), "syncProfessionBattleMP(this, m)") {
+		t.Fatal("the shipped battle client did not receive the skill menu and command changes")
+	}
+	module := httptest.NewRecorder()
+	handler.ServeHTTP(module, httptest.NewRequest(http.MethodGet, "/dist/"+dependency, nil))
+	if module.Code != 200 || !strings.Contains(module.Body.String(), "export function professionMenu") {
+		t.Fatal("missing versioned profession module")
+	}
+	if node, err := exec.LookPath("node"); err == nil {
+		js := filepath.Join(t.TempDir(), "battle.mjs")
+		if err := os.WriteFile(js, battle.Body.Bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if output, err := exec.Command(node, "--check", js).CombinedOutput(); err != nil {
+			t.Fatalf("patched battle script has a syntax error: %v\n%s", err, output)
+		}
+		profession := filepath.Join(filepath.Dir(js), "profession.mjs")
+		if err := os.WriteFile(profession, module.Body.Bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+		const exercise = `
+import assert from "node:assert/strict";
+import { pathToFileURL } from "node:url";
+const {professionMenu, syncProfessionBattleMP} = await import(pathToFileURL(process.argv[1]));
+const f = {mp: 6};
+const battle = {
+  me: 0, fighters: new Map([[0, f]]), queue: [], waitStep: (_, fn) => fn,
+  professionSkills: [{name: "连环攻击", mp: 7}], professionPage: null, professionPick: null,
+  offButtons() { this.professionPage = null; this.professionPick = null; this.selecting = false; }
+};
+let hit = "battle-profession";
+const ui = {mouse: {}, text: (_, __, ___, ____, id) => id === hit, window() {}, hovered: () => false};
+assert.equal(professionMenu(battle, ui, {}), true);
+assert.equal(battle.professionPage, 0);
+hit = "profession-pick-0";
+professionMenu(battle, ui, {});
+assert.equal(battle.professionPick, null);
+f.mp = 7;
+assert.equal(professionMenu(battle, ui, {}), true);
+assert.equal(battle.professionPick.name, "连环攻击");
+assert.equal(battle.selecting, true);
+assert.equal(battle.professionPage, null);
+syncProfessionBattleMP(battle, {self: {}});
+assert.equal(f.mp, 7);
+battle.queue.shift()();
+assert.equal(f.mp, 0);
+battle.professionSkills = [];
+hit = "battle-profession";
+assert.equal(professionMenu(battle, ui, {}), false);
+`
+		if output, err := exec.Command(node, "--input-type=module", "-e", exercise, profession).CombinedOutput(); err != nil {
+			t.Fatalf("profession menu behavior failed: %v\n%s", err, output)
+		}
+	}
+}

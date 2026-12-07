@@ -1,0 +1,52 @@
+// Occupies the same right-hand rail as the existing battle menus.
+export function professionMenu(battle, ui, FONT) {
+  if (battle.professionSkills.length === 0) return false;
+  const open = battle.professionPage !== null || battle.professionPick !== null;
+  if (ui.text(684, 109, "职业技能", open ? "#ffdb83" : FONT.AQUA, "battle-profession")) {
+    battle.offButtons();
+    if (!open) battle.professionPage = 0;
+  }
+  if (battle.professionPage === null) return false;
+  if (ui.mouse.rightClicked) {
+    battle.offButtons();
+    return true;
+  }
+  const x = 529, y = 132, perPage = 7;
+  const rows = battle.professionSkills.slice(battle.professionPage * perPage, (battle.professionPage + 1) * perPage);
+  const mp = battle.fighters.get(battle.me)?.mp ?? 0;
+  const height = Math.ceil((rows.length * 26 + 82) / 48);
+  ui.window(x, y, 4, height, "battle-profession-list");
+  ui.text(x + 23, y + 19, "职业技能", "#ffdb83");
+  ui.text(x + 170, y + 19, `气力 ${mp}`, FONT.WHITE);
+  for (const [index, skill] of rows.entries()) {
+    const slot = skill.slot ?? 0, cost = skill.mp ?? 0;
+    const top = y + 49 + 26 * index;
+    const color = cost <= mp ? FONT.WHITE : FONT.RED;
+    const clicked = ui.text(x + 23, top, skill.name, color, `profession-pick-${slot}`);
+    ui.text(x + 178, top, `${cost} 气`, color);
+    if (ui.hovered(`profession-pick-${slot}`) && mp < cost) ui.bottomLine = "气力不足。";
+    if (clicked && cost <= mp) {
+      battle.offButtons();
+      battle.professionPick = skill;
+      battle.selecting = true;
+      return true;
+    }
+  }
+  const footer = y + 50 + 26 * rows.length;
+  if (battle.professionPage > 0 && ui.text(x + 23, footer, "上一页", FONT.YELLOW, "profession-prev")) {
+    battle.professionPage--;
+  }
+  if ((battle.professionPage + 1) * perPage < battle.professionSkills.length &&
+      ui.text(x + 113, footer, "下一页", FONT.YELLOW, "profession-next")) {
+    battle.professionPage++;
+  }
+  return true;
+}
+
+export function syncProfessionBattleMP(battle, message) {
+  if (!message.self) return;
+  battle.queue.push(battle.waitStep(1, () => {
+    const self = battle.fighters.get(battle.me);
+    if (self) self.mp = message.self.mp ?? 0;
+  }));
+}

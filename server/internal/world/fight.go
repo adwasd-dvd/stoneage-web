@@ -265,6 +265,7 @@ func (w *World) sendBattleStart(m *entity, field, surprise, mode int) {
 	msg := &proto.BattleStart{Field: field, MySlot: m.fight.slot, TurnTime: int(w.Rules.TurnTime / time.Millisecond), Surprise: surprise, Pvp: m.fight.room.pvp,
 		Event: m.fight.room.npc != nil, // eventEnemyFlag：NPC 开的任务或道场战斗。
 		Speed: w.battleSpeedPct(), BattleMode: mode}
+	msg.ProfessionSkills = w.professionBattleOptions(m)
 	for _, f := range b.F {
 		if f != nil && !f.Escaped {
 			msg.Fighters = append(msg.Fighters, w.fighterInfo(m.fight.room, f))
@@ -590,7 +591,7 @@ func (w *World) resolveTurn(room *battleRoom) {
 			Result: string(x.Result), Damage: x.Damage, HP: x.HP, Dead: x.Dead, OK: x.OK, Skill: x.Skill,
 			Status: x.Status, Guardian: x.Guardian, Combo: x.Combo, ActorHp: x.ActorHP, MpDamage: x.MPDamage, Guarded: x.Guarded,
 			PetDamage: x.PetDamage, RideHp: x.RideHP, Fall: x.Fall, Effect: x.Effect, ActorMp: x.ActorMP, Shoot: x.Shoot, Fly: x.Fly,
-			Name: x.Name, Sprite: x.Sprite, Level: x.Level, MaxHp: x.MaxHP, Att: x.Att})
+			Name: x.Name, Sprite: x.Sprite, Level: x.Level, MaxHp: x.MaxHP, Att: x.Att, Stat: x.Stat, StatVal: x.StatVal})
 	}
 	for _, m := range departures {
 		for _, slot := range []int{m.fight.slot, m.fight.slot + 5} {
@@ -601,7 +602,13 @@ func (w *World) resolveTurn(room *battleRoom) {
 	}
 	for _, m := range room.members {
 		if !m.fight.rescuePending {
-			m.client.Send(msg)
+			if f := room.b.F[m.fight.slot]; f != nil && m.char.Profession > 0 && m.char.ProfessionSkills != "" {
+				personal := *msg
+				personal.Self = &proto.BattleSelfState{Mp: f.MP}
+				m.client.Send(&personal)
+			} else {
+				m.client.Send(msg)
+			}
 		}
 	}
 	w.sendWatchers(room, msg)

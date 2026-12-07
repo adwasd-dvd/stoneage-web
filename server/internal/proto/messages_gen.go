@@ -146,6 +146,18 @@ type BattleEvent struct {
 	Level     int    `json:"level,omitempty"`
 	MaxHp     int    `json:"maxHp,omitempty"`
 	Att       string `json:"att,omitempty"`
+	Stat      int    `json:"stat,omitempty"`
+	StatVal   int    `json:"statVal,omitempty"`
+}
+
+type ProfessionBattleSkill struct {
+	Slot int    `json:"slot,omitempty"`
+	Name string `json:"name,omitempty"`
+	Mp   int    `json:"mp,omitempty"`
+}
+
+type BattleSelfState struct {
+	Mp int `json:"mp,omitempty"`
 }
 
 type ShopItem struct {
@@ -1101,23 +1113,25 @@ type Pong struct {
 func (*Pong) MsgType() string { return "Pong" }
 
 type BattleStart struct {
-	Field      int             `json:"field,omitempty"`
-	MySlot     int             `json:"mySlot,omitempty"`
-	TurnTime   int             `json:"turnTime,omitempty"`
-	Surprise   int             `json:"surprise,omitempty"`
-	Fighters   []BattleFighter `json:"fighters,omitempty"`
-	Pvp        bool            `json:"pvp,omitempty"`
-	Event      bool            `json:"event,omitempty"`
-	Watch      bool            `json:"watch,omitempty"`
-	Speed      int             `json:"speed,omitempty"`
-	BattleMode int             `json:"battleMode,omitempty"`
+	Field            int                     `json:"field,omitempty"`
+	MySlot           int                     `json:"mySlot,omitempty"`
+	TurnTime         int                     `json:"turnTime,omitempty"`
+	Surprise         int                     `json:"surprise,omitempty"`
+	Fighters         []BattleFighter         `json:"fighters,omitempty"`
+	Pvp              bool                    `json:"pvp,omitempty"`
+	Event            bool                    `json:"event,omitempty"`
+	Watch            bool                    `json:"watch,omitempty"`
+	Speed            int                     `json:"speed,omitempty"`
+	BattleMode       int                     `json:"battleMode,omitempty"`
+	ProfessionSkills []ProfessionBattleSkill `json:"professionSkills,omitempty"`
 }
 
 func (*BattleStart) MsgType() string { return "BattleStart" }
 
 type BattleTurn struct {
-	Turn   int           `json:"turn,omitempty"`
-	Events []BattleEvent `json:"events,omitempty"`
+	Turn   int              `json:"turn,omitempty"`
+	Events []BattleEvent    `json:"events,omitempty"`
+	Self   *BattleSelfState `json:"self,omitempty"`
 }
 
 func (*BattleTurn) MsgType() string { return "BattleTurn" }
