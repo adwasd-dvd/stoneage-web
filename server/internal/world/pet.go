@@ -86,9 +86,10 @@ type petBag struct {
 	Pool    []*Pet         `json:"pool,omitempty"` // 寄放在宠物店的宠物（CHAR_POOLPET，petshop.go）
 	// 骑宠（ride.go）：骑着的那一格（CHAR_RIDEPET，-1 没有）、能骑的宠物等级上限（CHAR_LEARNRIDE，0 当作预设）、
 	// 骑宠证书（CHAR_LOWRIDEPETS / 1 / 2 的位元）
-	Ride      int       `json:"ride"`
-	LearnRide int       `json:"learnride,omitempty"`
-	Licence   [3]uint32 `json:"licence"`
+	Ride            int       `json:"ride"`
+	RideInlaySprite int       `json:"rideinlaysprite,omitempty"` // 原版骑上后保留的精工骑宠形象。
+	LearnRide       int       `json:"learnride,omitempty"`
+	Licence         [3]uint32 `json:"licence"`
 }
 
 func parsePets(s string) *petBag {
@@ -307,7 +308,7 @@ func (w *World) petInfo(e *entity, i int) proto.PetInfo {
 		Ext: w.petExt(p), RideInfo: w.rideInfo(e, p),
 
 		// 骑乘钮：这个角色骑得上这只宠物才出现（原客户端按自己的人物与骑宠对照表决定；四色老虎要同色、证书骑宠要学过）
-		Rideable: w.mountSprite(e, p.Sprite) != 0}
+		Rideable: e.pets.Ride == i || w.mountSprite(e, p.Sprite) != 0}
 	for k, id := range p.Skills {
 		if s := w.game.Battle.Skills[id]; id >= 0 && s != nil {
 			info.Skills = append(info.Skills, proto.PetSkill{Slot: k, ID: id, Name: s.Name, Memo: s.Comment, Field: s.Field, Target: s.Target, Func: s.Func, Option: s.Option})

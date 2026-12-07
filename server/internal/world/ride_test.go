@@ -3,6 +3,7 @@ package world
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
@@ -12,6 +13,87 @@ import (
 // petByTemp 找模板编号为 tempNo 的可捕获敌人。
 func petByTemp(t *testing.T, g *data.Game, tempNo int) *data.Enemy {
 	return petEnemy(t, g, tempNo)
+}
+
+func TestInlayEquipmentRideKeepsOriginalSprite(t *testing.T) {
+	w, db, g := setup(t)
+	const petSprite, mountSprite = 100348, 104112
+	for _, row := range []struct {
+		pet, mount int
+		code       string
+	}{
+		{100307, 104100, "Cb"}, {petSprite, mountSprite, "Ca"}, {100360, 104137, "Cc"},
+		{104124, 104125, "Cd"}, {100904, 100444, "Ce"}, {100370, 100425, "Cf"}, {100369, 100424, "Cg"},
+	} {
+		if code, image := g.Ride.EquipmentRide(100000, row.pet); code != row.code || image != row.mount {
+			t.Fatalf("原版精工骑乘表不符，宠物 %d：%q %d", row.pet, code, image)
+		}
+	}
+	gear := g.Items[1780]
+	if gear == nil || gear.TypeCode != "INSLAY" || data.EquipSlot(gear.Type) != data.SlotArm {
+		t.Fatal("需要本服实际精工武器")
+	}
+	c, client := petOwner(t, w, db, "inlay rider", 120, 100)
+	id := int(c.ID)
+	slot := givePet(t, w, id, petByTemp(t, g, 242), 1)
+	const bagSlot = data.EquipSlots
+	w.Do(func() {
+		e := w.players[id]
+		e.inv[bagSlot] = w.newItem(gear)
+		e.inv[bagSlot].Inlay = "Ca"
+		if w.mountSprite(e, petSprite) != 0 || !strings.Contains(w.rideInfo(e, e.pets.Pets[slot]), "精工装备") {
+			t.Error("背包内的精工武器不提供资格，宠物详情应说明条件")
+		}
+	})
+	w.ItemMove(id, bagSlot, data.SlotArm)
+	client.take()
+	w.Do(func() {
+		e := w.players[id]
+		e.inv[data.SlotArm].Inlay = "NULL|NULL|NULL|NULL|NULL|Ca"
+		if w.mountSprite(e, petSprite) != 0 {
+			t.Error("原版不会读取第六个镶嵌位")
+		}
+		e.inv[data.SlotArm].Inlay = "NULL|NULL|NULL|NULL|Ca"
+		w.itemsChanged(e)
+	})
+	pets, _ := find[*proto.Pets](client.take())
+	if pets == nil || len(pets.Pets) != 1 || !pets.Pets[0].Rideable {
+		t.Fatalf("装备符合条件时应刷新宠物骑乘按钮：%+v", pets)
+	}
+	w.PetRide(id, slot)
+	msgs := client.take()
+	sprite, _ := find[*proto.ObjSprite](msgs)
+	if sprite == nil || sprite.Sprite != mountSprite {
+		t.Fatalf("应使用原版骑乘图号：%+v", sprite)
+	}
+	w.ItemMove(id, data.SlotArm, bagSlot)
+	w.Do(func() {
+		e := w.players[id]
+		if e.pets.Ride != slot || e.sprite != mountSprite || w.mount(e) == nil {
+			t.Error("原版骑上后卸下武器仍保持当前骑乘和形象")
+		}
+	})
+	w.Leave(id, client)
+	if !w.Flush(2 * time.Second) {
+		t.Fatal("未能保存骑宠状态")
+	}
+	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reconnected := &fakeClient{}
+	w.Enter(saved, reconnected)
+	self, _ := find[*proto.Self](reconnected.take())
+	if self == nil || self.Sprite != mountSprite {
+		t.Fatalf("重登后应恢复原骑乘图号：%+v", self)
+	}
+	w.PetRide(id, -1)
+	w.PetRide(id, slot)
+	w.Do(func() {
+		if e := w.players[id]; e.pets.Ride >= 0 || e.pets.RideInlaySprite != 0 {
+			t.Error("主动下马后，未佩戴有资格的装备不能重新上马")
+		}
+	})
 }
 
 // 格鲁西斯（红虎 100329）：形象 100000 的人物不必证书就能骑，骑乘形象 101004（CommonRideNoList[0][0]）。

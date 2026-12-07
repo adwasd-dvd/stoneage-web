@@ -270,6 +270,16 @@ func (w *World) itemsChanged(e *entity) {
 	w.checkMetamo(e) // 脱下衣服就变回来
 	w.updateSprite(e)
 	w.sendInventory(e)
+	if e.pets != nil && w.game.Ride != nil {
+		for _, pet := range e.pets.Pets {
+			if pet != nil {
+				if _, sprite := w.game.Ride.EquipmentRide(e.char.Sprite, pet.Sprite); sprite > 0 {
+					w.sendPets(e)
+					break
+				}
+			}
+		}
+	}
 	w.sendStatus(e)
 	w.saveProgress(e)
 }

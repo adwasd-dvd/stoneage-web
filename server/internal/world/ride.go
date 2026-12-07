@@ -1,6 +1,7 @@
 package world
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 
@@ -35,16 +36,48 @@ func (w *World) rideSprite(e *entity) int {
 	if p == nil {
 		return 0
 	}
-	return w.mountSprite(e, p.Sprite)
+	if sprite := w.mountSprite(e, p.Sprite); sprite != 0 {
+		return sprite
+	}
+	// GMSV leaves the current riding image in place if equipment changes after mounting.
+	_, sprite := w.game.Ride.EquipmentRide(e.char.Sprite, p.Sprite)
+	if sprite == e.pets.RideInlaySprite {
+		return sprite
+	}
+	return 0
 }
 
-// mountSprite resolves the certificate, common and manor branches of FamilyRideFunction.
+// mountSprite resolves FamilyRideFunction in Lua table order.
 func (w *World) mountSprite(e *entity, petSprite int) int {
 	if s := w.game.Ride.Sprite(e.char.Sprite, w.weaponSprite(e), petSprite, e.pets.Licence[0]); s != 0 {
 		return s
 	}
 	if i := w.game.Ride.ManorIndex(petSprite); i >= 0 && w.canRideManorPet(e, i) {
 		return w.game.Ride.ManorSprite(e.char.Sprite, i)
+	}
+	return w.inlayMountSprite(e, petSprite)
+}
+
+func (w *World) inlayMountSprite(e *entity, petSprite int) int {
+	code, sprite := w.game.Ride.EquipmentRide(e.char.Sprite, petSprite)
+	if sprite == 0 || e.inv == nil {
+		return 0
+	}
+	for _, item := range e.inv[:data.SlotBelt+1] {
+		def := w.itemDef(item)
+		if def == nil {
+			continue
+		}
+		kind, _, _ := strings.Cut(def.TypeCode, " ")
+		if kind != "INSLAY" {
+			continue
+		}
+		slots := strings.SplitN(cmp.Or(item.Inlay, def.InlayCode), "|", 6)
+		for _, inlay := range slots[:min(len(slots), 5)] {
+			if inlay == code {
+				return sprite
+			}
+		}
 	}
 	return 0
 }
@@ -130,6 +163,8 @@ func (w *World) PetRide(charID, slot int) {
 		if w.mountSprite(e, p.Sprite) == 0 {
 			if w.game.Ride.ManorIndex(p.Sprite) >= 0 {
 				w.sysMsg(e, "需要加入符合条件的庄园家族，或学习这只宠物的骑乘书。", colorYellow)
+			} else if _, sprite := w.game.Ride.EquipmentRide(e.char.Sprite, p.Sprite); sprite > 0 {
+				w.sysMsg(e, "需要穿戴镶有对应宝石的精工装备。", colorYellow)
 			}
 			return
 		}
@@ -139,6 +174,7 @@ func (w *World) PetRide(charID, slot int) {
 
 func (w *World) setMountedPet(e *entity, slot int) {
 	e.pets.Ride = slot
+	e.pets.RideInlaySprite = w.inlayMountSprite(e, e.pets.Pets[slot].Sprite)
 	if e.pets.Battle == slot {
 		e.pets.Battle = -1
 	}
@@ -177,6 +213,8 @@ func (w *World) rideRequirements(e *entity, p *Pet, checkLoyalty bool) string {
 			} else {
 				need = append(need, "你的人物形象骑不了这只")
 			}
+		} else if _, sprite := w.game.Ride.EquipmentRide(e.char.Sprite, p.Sprite); sprite > 0 {
+			need = append(need, "穿戴镶有对应宝石的精工装备")
 		} else if i := w.game.Ride.LicenceIndex(p.Sprite); i >= 0 && e.pets.Licence[0]&(1<<i) == 0 {
 			need = append(need, "先用这种宠物的骑乘书学会")
 		} else {
@@ -192,6 +230,7 @@ func (w *World) rideRequirements(e *entity, p *Pet, checkLoyalty bool) string {
 // dismount：下来（RIDEPET = -1，形象换回拿武器的样子）。
 func (w *World) dismount(e *entity) {
 	e.pets.Ride = -1
+	e.pets.RideInlaySprite = 0
 	w.updateSprite(e)
 }
 

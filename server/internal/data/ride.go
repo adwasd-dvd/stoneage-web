@@ -15,7 +15,7 @@ import (
 //   CommonPetList1            雷龙等：{骑乘形象, 人物原形象, 宠物原形象} 完全对上才行
 //   Pointpetlist + PointRideNoList  庄园骑宠：{宠物原形象, {族长家的楼层…}, 守护精灵}，家族占有庄园（族长家在那几层）、
 //                                  守护精灵颜色对上（蓝暴 0 光明、红暴 1 黑暗）、不是申请中的人才能骑，形象按人物编号查 PointRideNoList
-// EquipagePetlist（镶嵌道具）还没有对应的系统，不读。
+//   EquipagePetlist + EquipageRideNoList  佩戴已镶入指定代码的精工装备才能骑。
 
 // Ride 是骑宠资料。
 type Ride struct {
@@ -31,6 +31,13 @@ type Ride struct {
 	ManorFloors  [][]int  // Pointpetlist 的楼层（族长家）
 	ManorKind    []int    // Pointpetlist 的守护精灵（0 光明 1 黑暗）
 	ManorRideNo  [][]int  // PointRideNoList[人物编号-1][i]
+	equipment    map[int]equipmentRide
+	equipRideNo  [][]int
+}
+
+type equipmentRide struct {
+	code   string
+	column int
 }
 
 // luaTables 读出 "名字 = {...}" 形式的数字表（嵌套的表、字串略过不管，只收数字）。
@@ -132,7 +139,8 @@ func LoadRide(dataDir string) *Ride {
 	}
 	r := &Ride{RidePets: luaInts(t["ridepet"]), PetNames: names, PetList: luaInts(t["petlist"]), NewRideNo: luaRows(t["NewRideNoList"]),
 		PlayerColor: luaRows(t["PlayerColor"]), CommonPets: luaInts(t["CommonPetList"]), CommonRideNo: luaRows(t["CommonRideNoList"]),
-		Common1: luaRows(t["CommonPetList1"]), ManorRideNo: luaRows(t["PointRideNoList"])}
+		Common1: luaRows(t["CommonPetList1"]), ManorRideNo: luaRows(t["PointRideNoList"]),
+		equipment: make(map[int]equipmentRide), equipRideNo: luaRows(t["EquipageRideNoList"])}
 	for _, x := range t["Pointpetlist"] { // {宠物, {楼层…}, 守护精灵}
 		row, ok := x.([]any)
 		if !ok || len(row) < 3 {
@@ -147,7 +155,27 @@ func LoadRide(dataDir string) *Ride {
 			r.ManorKind = append(r.ManorKind, kind)
 		}
 	}
+	for i, x := range t["EquipagePetlist"] {
+		row, ok := x.([]any)
+		if !ok || len(row) < 2 {
+			continue
+		}
+		pet, _ := row[0].(int)
+		code, _ := row[1].(string)
+		if pet > 0 && code != "" {
+			r.equipment[pet] = equipmentRide{code: code, column: i}
+		}
+	}
 	return r
+}
+
+func (r *Ride) EquipmentRide(base, pet int) (string, int) {
+	rule, ok := r.equipment[pet]
+	id := playerNo(base) - 1
+	if !ok || id < 0 || id >= len(r.equipRideNo) || rule.column >= len(r.equipRideNo[id]) {
+		return rule.code, 0
+	}
+	return rule.code, max(0, r.equipRideNo[id][rule.column])
 }
 
 // ManorIndex：这种宠物是不是庄园骑宠（Pointpetlist），是的话回传下标，不是回 -1。
@@ -193,7 +221,7 @@ func (r *Ride) Rideable(petSprite int) bool {
 			return true
 		}
 	}
-	return r.ManorIndex(petSprite) >= 0
+	return r.ManorIndex(petSprite) >= 0 || r.equipment[petSprite].code != ""
 }
 
 // LicenceIndex：这种宠物（原形象）是不是要骑乘书的证书骑宠（FamilyRideFunction 的 petlist），是的话回传证书位元的下标，不是回 -1。
