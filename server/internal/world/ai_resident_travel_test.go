@@ -1053,6 +1053,61 @@ func TestResidentLeavesCrowdedGateUntilAnActualTrainingRouteOpens(t *testing.T) 
 	})
 }
 
+func TestResidentWalksBackToFishingVillageWhenTrainingOptionsFail(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		now := w.now()
+		w.now = func() time.Time { return now }
+		w.aiActors.nextTick = now.Add(time.Hour)
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingOutskirts, 183, 601)
+		e.char.Level, e.char.HP, e.char.Gold, e.noenemy = 58, -1, 2000, 1
+		r := p.resident
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.LimitLevel = 25, 25
+		loadout := w.residentTrainingLoadout(e)
+		r.training.known = make(map[int]residentTrainingSample)
+		for _, areas := range w.aiActors.training {
+			for _, area := range areas {
+				r.training.known[area.Index] = residentTrainingSample{UnsafeLoadout: &loadout, UnsafeUntil: now.Add(time.Hour)}
+			}
+		}
+		door := r.circuit.returnVillage[r.doorOffset]
+		path := w.searchAIResidentPath(e, e.x, e.y, door, 85)
+		if len(path) <= 7 || len(path) > 85 {
+			t.Errorf("expected a native return path in the middle distance, got %d steps", len(path))
+			return
+		}
+		r.destination, r.path, r.pathFloor, r.pathX, r.pathY = door, path, e.floor, e.x, e.y
+		if w.walkPublicResidentExitWithin(e, door, "只尝试短路径", len(path)-1) {
+			t.Error("the exit walker accepted a cached path beyond its search limit")
+			return
+		}
+		r.path = nil
+		w.seekResidentTraining(e)
+		for range len(path) + 5 {
+			if e.floor == fishingVillage || !r.training.gateLayover {
+				break
+			}
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			w.stepResidentGateLayover(e)
+		}
+		if e.floor != fishingVillage || !r.training.gateLayover ||
+			r.training.gateRecheck.Before(now.Add(45*time.Second)) {
+			t.Errorf("expected native arrival and the existing village recheck: floor=%d goal=%s", e.floor, p.goal)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Error("native retreat panicked")
+	}
+}
+
 func TestResidentCanReachSeaRouteWithLowMP(t *testing.T) {
 	w, _, _ := setup(t)
 	w.Do(func() {
