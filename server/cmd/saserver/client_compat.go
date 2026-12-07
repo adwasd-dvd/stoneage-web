@@ -14,7 +14,7 @@ import (
 //go:embed client_compat/field.js
 var clientFieldFix []byte
 
-var clientModuleURL = regexp.MustCompile(`(main\.js|menus\.js|field\.js|fieldpanel\.js|field-upstream\.js|profession_battle\.js|battle\.js|aismart\.js)(\?v=[A-Za-z0-9]+)?(["'])`)
+var clientModuleURL = regexp.MustCompile(`(main\.js|menus\.js|field\.js|fieldpanel\.js|field-upstream\.js|profession_battle\.js|battle\.js|aismart\.js|assist\.js|assist\.css|battle_recovery\.js)(\?v=[A-Za-z0-9]+)?(["'])`)
 
 // Keep the shipped client assets intact and serve the field compatibility changes from the server.
 func clientFieldCompatibility(files http.Handler, client fs.FS) http.Handler {
@@ -121,12 +121,31 @@ function saProgress(now) {
   }`,
 		`  let done = false;`, `  let done = onlyPet;`,
 		`const captureTarget = s.capture && c.capturePlace ?`, `const captureTarget = !onlyPet && s.capture && c.capturePlace ?`)
-	menus, _ := fs.ReadFile(client, "dist/menus.js")
+	main, battle, smart = patchFieldAssist(main, battle, smart)
+	menus := patchClientScript(client, "dist/menus.js",
+		`"    战斗设定  ", "sys-ai")) { this.systemOpen = false; this.ai.show(this.host.status?.name ?? ""); }`,
+		`"    辅助设置  ", "sys-ai")) { this.systemOpen = false; this.host.assistSettings(); }`,
+		`export function saveSettings() {`, `if (settings.quickBattle && settings.autoBattle) setBattleMode("quick");
+export function getBattleMode() {
+  return settings.quickBattle ? "quick" : settings.autoBattle ? "auto" : "manual";
+}
+export function setBattleMode(mode) {
+  settings.autoBattle = mode === "auto";
+  settings.quickBattle = mode === "quick";
+  saveSettings();
+}
+export function saveSettings() {`,
+		`settings.autoBattle = !settings.autoBattle;`, `setBattleMode(getBattleMode() === "auto" ? "manual" : "auto");`,
+		`settings.quickBattle = !settings.quickBattle;`, `setBattleMode(getBattleMode() === "quick" ? "manual" : "quick");`)
 	main, menus = patchProfessionField(main, menus)
 	battle = patchProfessionBattle(battle)
 	index, _ := fs.ReadFile(client, "index.html")
+	if bytes.Contains(main, []byte("import { FieldAssist }")) {
+		index = bytes.Replace(index, []byte("</head>"),
+			[]byte("<link rel=\"stylesheet\" href=\"dist/assist.css\">\n</head>"), 1)
+	}
 	h := sha256.New()
-	for _, body := range [][]byte{index, main, panel, menus, clientFieldFix, battle, smart, clientProfessionBattle} {
+	for _, body := range [][]byte{index, main, panel, menus, clientFieldFix, battle, smart, clientAssistJS, clientAssistCSS, clientBattleRecovery, clientProfessionBattle} {
 		h.Write(body)
 	}
 	version := hex.EncodeToString(h.Sum(nil)[:8])
@@ -140,6 +159,8 @@ function saProgress(now) {
 		"/dist/fieldpanel.js":        stamp(panel),
 		"/dist/battle.js":            stamp(battle),
 		"/dist/aismart.js":           stamp(smart),
+		"/dist/assist.js":            clientAssistJS,
+		"/dist/battle_recovery.js":   clientBattleRecovery,
 		"/dist/profession_battle.js": clientProfessionBattle,
 	}
 	index = stamp(index)
@@ -154,6 +175,12 @@ function saProgress(now) {
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 			http.ServeContent(w, r, r.URL.Path, time.Time{}, bytes.NewReader(script))
+			return
+		}
+		if r.URL.Path == "/dist/assist.css" {
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Content-Type", "text/css; charset=utf-8")
+			http.ServeContent(w, r, r.URL.Path, time.Time{}, bytes.NewReader(clientAssistCSS))
 			return
 		}
 		if r.URL.Path == "/dist/field-upstream.js" {

@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -61,7 +63,7 @@ func TestClientCompatibilityPatchesShippedTransportAndDayPhase(t *testing.T) {
 		"/dist/fieldpanel.js": {"h.party(!inParty)", `"白昼", "日落", "夜晚", "日出"`, "RX + 81, 5, RX + 131, 37", "leftPanelWidth = 204"},
 		"/dist/field.js":      {"actor.transport = !!obj.transport", "field-upstream.js?v=" + version},
 		"/dist/battle.js":     {"else this.openPetMenu(now, this.myPet())", "this.menuAt = 0; this.petMenuAt = 0", "aismart.js?v=" + version},
-		"/dist/aismart.js":    {"const onlyPet = meF.hp <= 0", "let done = onlyPet", "const captureTarget = !onlyPet"},
+		"/dist/aismart.js":    {"const onlyPet = meF.hp <= 0", "let done = onlyPet", "const capture = !onlyPet", "const legacyCapture = !onlyPet"},
 	} {
 		res := httptest.NewRecorder()
 		handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, path+"?v="+version, nil))
@@ -73,5 +75,37 @@ func TestClientCompatibilityPatchesShippedTransportAndDayPhase(t *testing.T) {
 				t.Errorf("GET %s: missing %q", path, snippet)
 			}
 		}
+	}
+}
+func TestClientAssistControllerAndBattlePolicy(t *testing.T) {
+	dir := os.Getenv("STONEAGE_TEST_CLIENT")
+	if dir == "" {
+		t.Skip("set the shipped client directory")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node.js not available")
+	}
+	files := os.DirFS(dir)
+	handler := clientFieldCompatibility(http.FileServerFS(files), files)
+	temporary := t.TempDir()
+	for _, name := range []string{"assist", "aismart", "main", "battle", "battle_recovery"} {
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/dist/"+name+".js", nil))
+		if res.Code != http.StatusOK {
+			t.Fatalf("GET %s.js: status %d", name, res.Code)
+		}
+		path := filepath.Join(temporary, name+".js")
+		if err := os.WriteFile(path, res.Body.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if output, err := exec.Command(node, "--check", path).CombinedOutput(); err != nil {
+			t.Fatalf("syntax %s.js: %v\n%s", name, err, output)
+		}
+	}
+	cmd := exec.Command(node, "--test", "client_compat/assist.test.mjs")
+	cmd.Env = append(os.Environ(), "STONEAGE_ASSIST_MODULES="+temporary)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("client assist: %v\n%s", err, output)
 	}
 }
