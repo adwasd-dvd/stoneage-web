@@ -12,9 +12,10 @@ import (
 
 // Item 是一件道具的实例。能力值在产生时从道具定义的 [最小, 最大] 里随机取（ITEM_getRandomValue）。
 type Item struct {
-	ID   int                `json:"id"`
-	Mods [data.ModCount]int `json:"m"`
-	Pile int                `json:"n,omitempty"` // 堆叠数（0 视为 1）
+	AngelMissionID int64              `json:"angelMissionId,omitempty"`
+	ID             int                `json:"id"`
+	Mods           [data.ModCount]int `json:"m"`
+	Pile           int                `json:"n,omitempty"` // 堆叠数（0 视为 1）
 	// 有次数的飞行道具（ITEM_useWarpForNum）改写过的参数与剩下的次数（ITEM_ARGUMENT / ITEM_DAMAGEBREAK）；空的用道具定义的
 	Arg  string `json:"arg,omitempty"`
 	Uses int    `json:"uses,omitempty"`

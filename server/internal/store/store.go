@@ -124,6 +124,10 @@ type Store interface {
 	CommitResidentExchange(ctx context.Context, firstKey, first, secondKey, second string) error
 	PutMail(ctx context.Context, to int64, body string) error
 	TakeMails(ctx context.Context, to int64) ([]string, error)
+	OfferAngelMission(ctx context.Context, mission AngelMission) (AngelMission, error)
+	FindAngelMission(ctx context.Context, characterID int64) (AngelMission, error)
+	AcceptAngelMission(ctx context.Context, id, angelID, now, deadline int64, items string) error
+	DeclineAngelMission(ctx context.Context, id, angelID int64) error
 	Close() error
 }
 
@@ -216,6 +220,17 @@ var migrations = []string{
 	`ALTER TABLE characters ADD COLUMN profession_fire_resist INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE characters ADD COLUMN profession_ice_resist INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE characters ADD COLUMN profession_thunder_resist INTEGER NOT NULL DEFAULT 0`,
+	`CREATE TABLE IF NOT EXISTS angel_missions(
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		angel_id INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+		hero_id INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+		mission INTEGER NOT NULL CHECK(mission > 0 AND mission < 100),
+		state INTEGER NOT NULL CHECK(state BETWEEN 1 AND 4),
+		deadline INTEGER NOT NULL,
+		CHECK(angel_id <> hero_id)
+	)`,
+	`CREATE INDEX IF NOT EXISTS angel_missions_angel ON angel_missions(angel_id)`,
+	`CREATE INDEX IF NOT EXISTS angel_missions_hero ON angel_missions(hero_id)`,
 }
 
 // OpenSQLite 打开（必要时创建）数据库文件。
