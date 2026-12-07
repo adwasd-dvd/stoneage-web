@@ -1832,7 +1832,7 @@
     "Event": 56,
     "Item": 2478,
     "Quantity": 1,
-    "RunMinutes": 300,
+    "RunMinutes": 600,
     "EscapeWild": true,
     "RecordFloors": [
       1000,
