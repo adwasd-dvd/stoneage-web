@@ -84,6 +84,9 @@ func TestFishingAreaUsesPackClinicShopsAndRecordPoint(t *testing.T) {
 	visitor.Level, visitor.Gold = 21, 500
 	client := &fakeClient{}
 	w.Enter(visitor, client)
+	companion := newChar(t, db, "fishing-party-test", 2000, 70, 64)
+	peerClient := &fakeClient{}
+	w.Enter(companion, peerClient)
 	w.Do(func() {
 		p := w.players[int(visitor.ID)]
 		var seller *entity
@@ -303,6 +306,33 @@ func TestFishingAreaUsesPackClinicShopsAndRecordPoint(t *testing.T) {
 		if p.floor != 2000 || p.char.Gold != 437 {
 			t.Error("declining the transport changed the visitor's location or currency")
 		}
+		member := w.players[int(companion.ID)]
+		w.placeOnFloor(member, 2000, 70, 64, 0)
+		member.char.Level = 15
+		w.joinPartyMain(member, p)
+		visitAbu := func() {
+			w.talkNPC(p, transport)
+			w.npcWindowReply(p.id, transport.id, trainingTransportMenu, 0, "4")
+			w.npcWindowReply(p.id, transport.id, trainingTransportConfirm, BtnYes, "")
+		}
+		visitAbu()
+		if p.floor != 2000 || member.floor != 2000 {
+			t.Errorf("level gate moved party: leader floor %d, member floor %d", p.floor, member.floor)
+		}
+		member.char.Level = 16
+		client.take()
+		peerClient.take()
+		visitAbu()
+		for _, recipient := range []*fakeClient{client, peerClient} {
+			landing, ok := find[*proto.EnterFloor](recipient.take())
+			if !ok || landing.Floor != 10001 || landing.X != 34 || landing.Y != 17 {
+				t.Errorf("party client missed the Abu encounter landing: %+v", landing)
+			}
+		}
+		if p.party == nil || member.party != p.party {
+			t.Error("transport separated the eligible party")
+		}
+		w.leaveParty(member, true)
 		rates := map[int]int{
 			1234: 35, 1235: 55, 1236: 90, 1237: 115, 1238: 150, 1239: 195,
 			1734: 45, 2138: 150, 1572: 25, 1583: 75, 21679: 100, 21680: 200,
