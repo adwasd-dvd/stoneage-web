@@ -8,12 +8,84 @@ import (
 	"sa/server/internal/data"
 )
 
-const dannaMarketFloor = 5101
+const (
+	dannaVillageFloor = 5100
+	dannaMarketFloor  = 5101
+	dannaClinicFloor  = 5105
+)
 
 const (
 	wuliVillageFloor = 3300
 	wuliClinicFloor  = 3305
 )
+
+// Old resident saves may be in the isolated area behind the clinic counter.
+// Recover at the real arrival tile on the same floor, without performing a
+// recall or a treatment. Temporary occupants do not affect connectivity.
+func (w *World) resumeDannaClinicResident(p *aiActorProfile) bool {
+	c := p.char
+	if c.Floor != dannaClinicFloor {
+		return false
+	}
+	const entranceX, entranceY = 43, 31
+	landing, ok := w.game.WarpAt(dannaVillageFloor, entranceX, entranceY)
+	if !ok || landing.Free != "" || landing.ToFloor != dannaClinicFloor {
+		return false
+	}
+	back, ok := w.game.WarpAt(landing.ToFloor, landing.ToX, landing.ToY)
+	floor := w.game.Floors[dannaClinicFloor]
+	if !ok || back.Free != "" || back.ToFloor != dannaVillageFloor ||
+		back.ToX != entranceX || back.ToY != entranceY || floor == nil ||
+		!w.game.Tiles.Walkable(floor, landing.ToX, landing.ToY) {
+		return false
+	}
+	probe := &entity{floor: c.Floor, x: c.X, y: c.Y, aiActor: p}
+	connected := false
+	for point, exit := range w.game.Warps[c.Floor] {
+		if exit.Free != "" || exit.ToFloor != dannaVillageFloor ||
+			!w.game.Tiles.Walkable(floor, point[0], point[1]) {
+			continue
+		}
+		door := aiWaypoint{x: point[0], y: point[1], exitFloor: dannaVillageFloor}
+		if door.reached(c.X, c.Y) || len(w.findAIResidentPath(probe, c.X, c.Y, door, 0, false)) != 0 {
+			connected = true
+			break
+		}
+	}
+	if connected && w.aiWalkable(c.Floor, c.X, c.Y) {
+		return false
+	}
+	e := w.placeAIActor(p, c.Floor, landing.ToX, landing.ToY)
+	if e == nil {
+		return false
+	}
+	if !p.resident.returning {
+		p.resident.clinicVisited = true
+	}
+	if !connected {
+		w.recordAIProfile(p, "存档位置恢复", "保存位置和公共出口不连通，重新载入在达那医院的原生入口")
+	}
+	w.saveAIActor(e)
+	return true
+}
+
+func (w *World) walkResidentDannaClinicExit(e *entity) bool {
+	if e.floor != dannaClinicFloor {
+		return false
+	}
+	for _, y := range [...]int{22, 23} {
+		exit := aiWaypoint{x: 0, y: y, exitFloor: dannaVillageFloor}
+		if !w.walkPublicResidentExit(e, exit, "结束补给，沿原生出口离开达那医院") {
+			continue
+		}
+		if e.floor == dannaVillageFloor {
+			e.aiActor.resident.clinicVisited = false
+			w.saveAIActor(e)
+		}
+		return true
+	}
+	return false
+}
 
 func (w *World) stepResidentCrystalClinic(e *entity) bool {
 	if !e.eventNow(31) || !w.hasItem(e, 2517) || e.party != nil || residentHasFreight(e) {
@@ -155,7 +227,10 @@ func (w *World) walkResidentFiveBrothersRetreat(e *entity) bool {
 		return false
 	}
 	r := e.aiActor.resident
-	if e.floor == 5105 {
+	if e.floor == dannaClinicFloor {
+		if r.clinicVisited {
+			return w.walkResidentDannaClinicExit(e)
+		}
 		for _, nurse := range w.floors[e.floor] {
 			if nurse.npc == nil || nurse.npc.Function != "WindowHealer" || nurse.hidden() {
 				continue
@@ -167,7 +242,7 @@ func (w *World) walkResidentFiveBrothersRetreat(e *entity) bool {
 				return true
 			}
 			w.residentClinic(e)
-			r.returning, r.clinicVisited, r.resupplied = false, false, false
+			r.returning, r.clinicVisited, r.resupplied = false, true, false
 			r.defeats, r.criticalSince = 0, time.Time{}
 			w.saveAIActor(e)
 			return true
