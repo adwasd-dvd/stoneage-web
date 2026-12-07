@@ -88,7 +88,7 @@ func ProfessionUse(skill data.ProfessionSkill, proficiency int) (ProfessionSkill
 	case 22, 23, 24, 38, 39, 40, 42, 46, 48, 50, 51, 54:
 	case 41:
 		use.TargetMode = data.MagicTargetOneRow
-	case 35, 36, 37, 59, 60, 61:
+	case 34, 35, 36, 37, 59, 60, 61:
 		use.Self = true
 	case 56:
 		use.TargetMode = data.MagicTargetOther
@@ -245,6 +245,12 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 	if professionWardSkill(skill.ID) {
 		if target == f {
 			b.useProfessionWard(f, c, ev)
+		}
+		return
+	}
+	if skill.ID == 34 {
+		if target == f {
+			b.useProfessionScapegoat(f, c.ProfessionRank, ev)
 		}
 		return
 	}

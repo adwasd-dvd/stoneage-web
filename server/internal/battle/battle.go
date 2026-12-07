@@ -184,6 +184,7 @@ type Fighter struct {
 	professionModifiers   [3]professionModifier
 	professionDuck        bool
 	professionChaos       bool
+	scapegoatDefRestore   int // FIXTOUGH is recomputed at the next round
 	professionHit         int // current-turn adjustment to WORKHITRIGHT
 	professionAimTurns    int
 	professionAimAmount   int
@@ -503,6 +504,10 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 	b.guardian = map[int]int{}
 	all := map[int]Command{}
 	for i, f := range b.F {
+		if f != nil {
+			f.FixDef += f.scapegoatDefRestore
+			f.scapegoatDefRestore = 0
+		}
 		if !f.Alive() {
 			continue
 		}
@@ -951,10 +956,11 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 		e.Result, e.HP, e.Status, e.ActorHP = Dodge, d.HP, d.Status(), a.HP
 		return e, cont
 	}
-	if !isCounter && o.combined == nil {
+	if !isCounter && o.combined == nil && !a.throwing() {
 		if g, ok := b.guardian[d.Slot]; ok {
 			gf := b.F[g]
-			if g != d.Slot && gf.Alive() && gf.canMove() && gf.status[StConfusion] <= 0 && gf != a {
+			if g != d.Slot && gf.Alive() && !gf.hidden && gf.canMove() &&
+				gf.status[StConfusion] <= 0 && !gf.ProfessionCharging() && gf != a {
 				d = gf
 				e.Guardian = g
 			}

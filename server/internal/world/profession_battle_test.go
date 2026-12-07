@@ -749,6 +749,49 @@ func TestProfessionToxinBattleCommandWithReferenceCatalog(t *testing.T) {
 	}
 }
 
+func TestProfessionScapegoatBattleCommandWithReferenceCatalog(t *testing.T) {
+	pack := os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
+	if pack == "" {
+		t.Skip("set the reference data directory")
+	}
+	skills, err := data.LoadProfessionSkills(filepath.Join(pack, "profession.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, db, _ := setup(t)
+	c, cl := petOwner(t, w, db, "scapegoat student", 80, 70)
+	id := int(c.ID)
+	var ownSlot int
+	w.Do(func() {
+		game := *w.game
+		game.ProfessionSkills = skills
+		w.game = &game
+		e := w.players[id]
+		e.char.Profession, e.char.MP = professionFighter, 10
+		e.char.ProfessionSkills = `[{"ID":34,"Proficiency":10000}]`
+		target := &battle.Fighter{Slot: 10, HP: 5000, MaxHP: 5000, Tactics: "gu:1"}
+		w.startBattleWith(e, []*battle.Fighter{target}, nil, func(string, []*entity) {})
+		ownSlot = e.fight.slot
+	})
+	start, ok := find[*proto.BattleStart](cl.take())
+	if !ok || len(start.ProfessionSkills) != 1 || !start.ProfessionSkills[0].SelfTarget ||
+		start.ProfessionSkills[0].Mp != 5 || start.ProfessionSkills[0].Name != skills[34].Name {
+		t.Fatalf("the original skill should be selectable on self for 5 MP: %+v", start)
+	}
+	w.BattleCommand(id, "profession", ownSlot, 0)
+	turn, ok := find[*proto.BattleTurn](cl.take())
+	if !ok || turn.Self == nil || turn.Self.Mp != 5 || !slices.ContainsFunc(turn.Events, func(event proto.BattleEvent) bool {
+		return event.Kind == "stat" && event.Target == ownSlot && event.Stat == 39 && event.StatVal == -10
+	}) {
+		t.Fatalf("missing the original defense warning or MP cost: %+v", turn)
+	}
+	flushSaves(w)
+	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil || saved.MP != 5 {
+		t.Fatalf("the battle cost did not persist: MP %d, error %v", saved.MP, err)
+	}
+}
+
 func TestProfessionChaosBattleCommandWithReferenceCatalog(t *testing.T) {
 	pack := os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
 	if pack == "" {
