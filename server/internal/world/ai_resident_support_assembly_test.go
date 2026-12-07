@@ -173,3 +173,58 @@ func TestNativeRouteSupplyBuyerSupportsHumanPartyLeader(t *testing.T) {
 		t.Fatal("checking route supplies for a human party panicked")
 	}
 }
+
+func TestResidentPartyGateFare(t *testing.T) {
+	for _, tc := range []struct {
+		name, npc         string
+		destination, fare int
+		short             bool
+	}{
+		{"paid", "wpm_40_12_18", 31501, 300, false},
+		{"short on reserve", "wpm_40_12_18", 31501, 300, true},
+		{"free", "wpm_800_34_23", 811, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, _ := setup(t)
+			gate := findNPC(t, w, "WarpMan", tc.npc)
+			w.Do(func() {
+				if err := w.LoadAIActors(t.Context(), 1, 3); err != nil {
+					t.Error(err)
+					return
+				}
+				var members [3]*entity
+				var balances [3]int
+				for i := range members {
+					p := w.aiActors.profiles[aiCompanionProfiles+i]
+					m := w.placeAIActor(p, gate.floor, gate.x, gate.y+1)
+					members[i] = m
+					m.char.Level = 1
+					m.char.Gold = w.residentCashReserve(m) + tc.fare
+					if tc.short && i == 2 {
+						m.char.Gold--
+					}
+					balances[i] = m.char.Gold
+					if i > 0 {
+						w.attachCompanion(members[0], p)
+					}
+				}
+				leader := members[0]
+				leader.aiActor.resident.residentTeamUntil = w.now().Add(time.Minute)
+				leader.aiActor.resident.supportPeers = [2]*entity{members[1], members[2]}
+				w.useResidentNativeRouteGate(leader, gate, tc.destination, "test")
+				for i := 0; i < 3 && leader.aiActor.resident.supportGate != nil; i++ {
+					w.stepResidentSupportGate(leader)
+				}
+				for i, m := range members {
+					floor, gold := tc.destination, balances[i]-tc.fare
+					if tc.short {
+						floor, gold = gate.floor, balances[i]
+					}
+					if m.floor != floor || m.char.Gold != gold || leader.party == nil || m.party != leader.party {
+						t.Errorf("member %d floor %d want %d, gold %d want %d, together %v", i, m.floor, floor, m.char.Gold, gold, leader.party != nil && m.party == leader.party)
+					}
+				}
+			})
+		})
+	}
+}

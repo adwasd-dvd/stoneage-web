@@ -56,13 +56,22 @@ func (w *World) residentNativeSupplyBuyer(leader *entity, item int) *entity {
 }
 
 func (w *World) startResidentSupportGate(e, gate *entity, members [3]*entity, destination int, title string) bool {
-	free, ok := data.ArgField(gate.npc.Arg, "FREE")
-	if !ok || noPartyFloor(destination) {
+	if noPartyFloor(destination) {
 		return w.failResidentNativeRoute(e, title, "尚未找到全员可单独通行并重新集合的方案")
 	}
+	arg := gate.npc.Arg
+	free, _ := data.ArgField(arg, "FREE")
+	pay, offersPayment := data.ArgField(arg, "PayMsg")
 	for _, member := range members {
-		if member.busy() || chebyshev(member, gate) > ViewRadius || !w.passCheck(member, free) && !strings.Contains(free, "ALLFREE") {
-			return w.failResidentNativeRoute(e, title, "队员未到齐，或有人未满足守卫的原生通行条件")
+		if member.busy() || chebyshev(member, gate) > ViewRadius {
+			return w.failResidentNativeRoute(e, title, "队员未到齐，先在守卫附近集合")
+		}
+		if w.passCheck(member, free) || strings.Contains(free, "ALLFREE") {
+			continue
+		}
+		_, price, payable := warpmanPayQuote(member, arg, pay)
+		if !offersPayment || !payable || price < 0 || price > w.residentDiscretionaryGold(member) {
+			return w.failResidentNativeRoute(e, title, "有队员未满足原生通行条件或付费后不足以补给")
 		}
 	}
 	trip := &residentSupportGate{members: members, gate: gate, destination: destination, title: title, until: w.now().Add(90 * time.Second)}
