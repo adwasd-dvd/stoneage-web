@@ -53,6 +53,7 @@ func (w *World) stepResidentAngelJourney(e *entity) bool {
 		w.log.Warn("读取居民勇者任务失败", "err", err)
 		return false
 	}
+	var acted bool
 	switch {
 	case m.State == store.AngelMissionHeroComplete:
 		claimed := m.HeroClaimed
@@ -63,19 +64,23 @@ func (w *World) stepResidentAngelJourney(e *entity) bool {
 			p.angelJourney = false
 			return false
 		}
-		if w.visitResidentAngelNPC(e, residentAngelVisit{
+		acted = w.visitResidentAngelNPC(e, residentAngelVisit{
 			title: "回渔村领取精灵召唤奖励", action: "reward", floor: angelRewardFloor, file: "file:sa75/angel/angelitem",
-		}) {
-			return true
-		}
+		})
 	case m.State == store.AngelMissionActive && m.Mission == earthAngelMission &&
 		m.Hero() == e.angelMissionActor() && residentHeroTokenSlot(e, m.ID) >= 0:
-		if w.stepResidentEarthMission(e) {
-			return true
-		}
+		acted = w.stepResidentEarthMission(e)
 	default:
 		p.angelJourney = false
 		return false
+	}
+	if acted {
+		// Keep the active route between native actions, including when the
+		// idle-world scheduler can otherwise run the next behavior early.
+		if p.nextStep.Before(p.nextAngelHandoff) {
+			p.nextStep = p.nextAngelHandoff
+		}
+		return true
 	}
 	// When the route, funds or supplies are unavailable, let regular behavior
 	// proceed until the next attempt rather than pinning the resident in place.
@@ -190,9 +195,37 @@ func (w *World) visitResidentAngelNPC(e *entity, visit residentAngelVisit) bool 
 }
 
 func (w *World) walkResidentAngel(e *entity, goal aiWaypoint) bool {
+	if !w.planResidentAngelWalk(e, goal) {
+		return false
+	}
 	x, y, floor := e.x, e.y, e.floor
 	w.walkAIResident(e, goal)
 	return x != e.x || y != e.y || floor != e.floor
+}
+
+func (w *World) planResidentAngelWalk(e *entity, goal aiWaypoint) bool {
+	if goal.reached(e.x, e.y) {
+		return true
+	}
+	r := e.aiActor.resident
+	if r.destination == goal && r.pathFloor == e.floor && r.pathX == e.x && r.pathY == e.y && len(r.path) > 0 {
+		return true
+	}
+	// Named outdoor quest legs may cross most of a map. Reuse the planned
+	// path for regular movement and leave the routine training budget alone.
+	budget := 22000
+	if e.floor == angelPolaris {
+		f := w.game.Floors[e.floor]
+		budget = f.W * f.H
+	} else if residentAngelEdenFloor(e.floor) {
+		budget = 160000
+	}
+	path := w.searchAIResidentPathBounded(e, e.x, e.y, goal, 0, budget)
+	if len(path) == 0 {
+		return false
+	}
+	r.destination, r.path, r.pathFloor, r.pathX, r.pathY = goal, path, e.floor, e.x, e.y
+	return true
 }
 
 func (w *World) travelResidentEarthMission(e *entity, target int, title string) bool {
@@ -202,6 +235,16 @@ func (w *World) travelResidentEarthMission(e *entity, target int, title string) 
 		return w.walkResidentAngel(e, goal)
 	}
 	inEden := target == earthKitchen || target == earthWarriors || target == earthIsland || target == earthBossFloor
+	toPolaris := target == angelPolaris || target == 5542
+	record := w.elderPos(e).Floor
+	if record != e.floor && (record == target || inEden && residentAngelEdenFloor(record) && !residentAngelEdenFloor(e.floor)) &&
+		w.returnHome(e) {
+		e.aiActor.goal = "精灵召唤 · " + title
+		return true
+	}
+	if w.travelResidentAngelAir(e, inEden, toPolaris, title) {
+		return true
+	}
 	var next int
 	switch e.floor {
 	case earthKitchen:
@@ -270,15 +313,9 @@ func (w *World) travelResidentEarthMission(e *entity, target int, title string) 
 		} else {
 			next = 7000
 		}
-	case 7000:
+	case angelEdenTown:
 		if inEden {
 			next = 700
-		} else {
-			next = 7002
-		}
-	case 7002:
-		if !inEden {
-			next = 2000
 		}
 	case earthIsland, earthBossFloor, 159:
 		next = 708
@@ -286,15 +323,30 @@ func (w *World) travelResidentEarthMission(e *entity, target int, title string) 
 		next = 1000
 	case 2003, 2009:
 		next = 2000
-	case 5542:
-		next = 5540
-	case 2000:
+	case 5542, angelMirandaAirport, 5577, 5578:
+		next = angelPolaris
+	case angelEdenAirport:
+		if !inEden {
+			next = 5578
+		}
+	case 100:
+		next = fishingVillage
+		if target == angelRewardFloor || target == 1003 {
+			next = angelRewardFloor
+		}
+	case angelRewardFloor:
+		if inEden || toPolaris || target == 2009 || target == 2003 {
+			next = 100
+		}
+	case fishingVillage:
 		if target == 2009 || target == 2003 {
 			next = target
+		} else if target == angelRewardFloor || target == 1003 {
+			next = 100
 		}
-	case 5540:
-		if target == 5542 {
-			next = 5542
+	case angelPolaris:
+		if !inEden && !toPolaris {
+			next = angelMirandaAirport
 		}
 	}
 	if next != 0 {
@@ -308,13 +360,24 @@ func (w *World) travelResidentEarthMission(e *entity, target int, title string) 
 	case earthWarriors, earthKitchen, earthIsland, earthBossFloor:
 		// The gold-flight ticket uses the same field-warp backend as
 		// feathers. It arrives at the Eden town, before the walking route.
-		destination = 7000
+		switch e.floor {
+		case fishingVillage, angelChinuiAirport, angelMirandaAirport, angelPolaris, angelEdenAirport, 5577, 5578:
+			return false
+		}
+		if w.travelResidentAngelFeather(e, angelEdenTown, title) {
+			return true
+		}
+		destination = fishingVillage
 	case 1003:
 		destination = 1000
 	case 2003, 2009:
 		destination = 2000
 	case 5542:
-		destination = 5540
+		if e.floor == angelPolaris || e.floor == angelMirandaAirport || e.floor == angelChinuiAirport ||
+			e.floor == fishingVillage || e.floor == angelEdenTown {
+			return false
+		}
+		destination = fishingVillage
 	}
 	return w.travelResidentAngelFeather(e, destination, title)
 }
@@ -328,9 +391,16 @@ func (w *World) residentAngelWalkExit(e *entity, next int) (aiWaypoint, bool) {
 	}
 	var goals []aiWaypoint
 	for _, warp := range w.game.Warps[e.floor] {
-		if warp.Free == "" && warp.ToFloor == next {
-			goals = append(goals, aiWaypoint{x: warp.X, y: warp.Y, exitFloor: next})
+		if warp.Free != "" || warp.ToFloor != next {
+			continue
 		}
+		if e.floor == angelEdenTown && next == 700 &&
+			(warp.X != 9 || warp.Y < 119 || warp.Y > 122) {
+			// Use the west exit into the sector with the bone arch and
+			// desert passage. Other town gates land across the terrain.
+			continue
+		}
+		goals = append(goals, aiWaypoint{x: warp.X, y: warp.Y, exitFloor: next})
 	}
 	slices.SortFunc(goals, func(a, b aiWaypoint) int {
 		distance := cmp.Compare(max(abs(e.x-a.x), abs(e.y-a.y)), max(abs(e.x-b.x), abs(e.y-b.y)))
@@ -343,7 +413,7 @@ func (w *World) residentAngelWalkExit(e *entity, next int) (aiWaypoint, bool) {
 		return cmp.Compare(a.y, b.y)
 	})
 	for _, goal := range goals {
-		if goal.reached(e.x, e.y) || len(w.aiResidentPath(e, goal)) > 0 {
+		if w.planResidentAngelWalk(e, goal) {
 			return goal, true
 		}
 	}

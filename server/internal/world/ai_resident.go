@@ -1118,6 +1118,10 @@ func (w *World) aiResidentPath(e *entity, goal aiWaypoint) []int {
 }
 
 func (w *World) searchAIResidentPath(e *entity, startX, startY int, goal aiWaypoint, maxSteps int) []int {
+	return w.searchAIResidentPathBounded(e, startX, startY, goal, maxSteps, 22000)
+}
+
+func (w *World) searchAIResidentPathBounded(e *entity, startX, startY int, goal aiWaypoint, maxSteps, maxVisited int) []int {
 	f := w.game.Floors[e.floor]
 	if f == nil || !f.In(startX, startY) {
 		return nil
@@ -1150,7 +1154,6 @@ func (w *World) searchAIResidentPath(e *entity, startX, startY int, goal aiWaypo
 			seen[o.y*f.W+o.x] = mark
 		}
 	}
-	const maxVisited = 22000
 	// A blocked tile near the shore should never make a short route search the island.
 	local := e.floor == fishingOutskirts && max(abs(startX-goal.x), abs(startY-goal.y)) <= 24
 	xMin, xMax := min(startX, goal.x)-8, max(startX, goal.x)+8
