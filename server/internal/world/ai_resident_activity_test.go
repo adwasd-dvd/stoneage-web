@@ -904,6 +904,11 @@ func checkResidentShinkuCave(t *testing.T, catalog string, spawn activities.Poin
 		e := w.placeAIActor(p, 5106, 26, 16)
 		w.RecordAIHistory = true
 		e.char.Level, e.char.Str, e.char.Tgh, e.char.Vital, e.char.Dex = 70, 250, 250, 250, 80
+		if relocate {
+			// Reaching the relocated Phoenix can require two native
+			// corridor battles. Give this route fixture room for both.
+			e.char.Str, e.char.Tgh, e.char.Vital, e.char.Dex = 800, 500, 1500, 400
+		}
 		e.char.HP, e.char.MP, e.char.Gold = -1, 100, 5000
 		if pet := w.petAt(e, e.pets.Battle); pet != nil {
 			pet.Level, pet.VariableAI = 65, 10000
