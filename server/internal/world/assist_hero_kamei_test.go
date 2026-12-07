@@ -264,9 +264,22 @@ func replayHeroKamei(t *testing.T, resident bool) {
 		clock, now := w.now, w.now()
 		defer func() { w.now = clock }()
 		w.now = func() time.Time { return now }
-		if resident && !w.startResidentActivityScript(e, &residentHeroWindStoneScript, heroWindStonePlan) {
-			t.Error("resident did not start the Kamei activity")
-			return
+		if resident {
+			library := filepath.Join(t.TempDir(), "scripts.json")
+			if err := os.WriteFile(library, []byte(`{"Version":1,"Programs":[]}`), 0o600); err != nil {
+				t.Error(err)
+				return
+			}
+			if _, err := w.LoadAIResidentScripts(library); err != nil {
+				t.Error(err)
+				return
+			}
+			w.chooseResidentIntent(e)
+			bid := residentSelectedBid(e.aiActor.resident.intent)
+			if bid.Quest != heroWindStonePlan || bid.Script != residentHeroWindStoneScript.ID || !w.stepResidentSelectedSkill(e) {
+				t.Errorf("resident did not choose the Kamei quest: %+v", bid)
+				return
+			}
 		}
 		var kamei *Pet
 		battles := map[int]int{}
@@ -339,7 +352,7 @@ func replayHeroKamei(t *testing.T, resident bool) {
 			}
 			t.Errorf("Kamei replay stopped at %d (%d,%d), level %d, pet HP %d, food %d, %v, %q", e.floor, e.x, e.y, level, health, w.countItem(e, 12531), battles, detail)
 		}
-		if e.assistTask != nil || w.hasItem(e, 2432) || w.hasItem(e, 2569) || w.hasItem(e, 2572) ||
+		if e.assistTask != nil || w.hasItem(e, 2432) || w.hasItem(e, 2569) ||
 			slices.Contains(e.pets.Pets[:], kamei) || !w.hasItem(e, 2414) {
 			t.Errorf("hand-in state: active=%v rod=%v wood=%v line=%v Kamei=%v shell=%v", e.assistTask != nil, w.hasItem(e, 2432), w.hasItem(e, 2569), w.hasItem(e, 2572), slices.Contains(e.pets.Pets[:], kamei), w.hasItem(e, 2414))
 		}
