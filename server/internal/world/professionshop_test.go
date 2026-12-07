@@ -44,6 +44,7 @@ func TestProfessionTeachersUseReferenceCatalog(t *testing.T) {
 	start := findNPC(t, w, "welfare", "file:sa70/warsk")
 	advanced := findNPC(t, w, "welfare", "file:sa70/warsk2")
 	hunterAdvanced := findNPC(t, w, "welfare", "file:sa70/hunsk2")
+	wizardAdvanced := findNPC(t, w, "welfare", "file:sa70/wizsk2")
 	hunter := findNPC(t, w, "welfare", "file:sa70/hunsk3")
 	// findNPC matches substrings, so resolve the starter teacher by its training hall.
 	if start.floor != 8216 {
@@ -122,6 +123,20 @@ func TestProfessionTeachersUseReferenceCatalog(t *testing.T) {
 		len(list) != 2 || list[1] != (learnedProfessionSkill{ID: 52, Proficiency: 1000}) ||
 		saved.Gold != 149000 || saved.ProfessionPoints != 1 {
 		t.Fatalf("wrong instigation purchase: skills=%q gold=%d points=%d error=%v", saved.ProfessionSkills, saved.Gold, saved.ProfessionPoints, err)
+	}
+	place(wizardAdvanced)
+	w.Do(func() {
+		p := w.players[id]
+		p.char.Profession = professionWizard
+		p.char.ProfessionSkills = `[{"ID":12,"Proficiency":7000}]`
+	})
+	buy(wizardAdvanced, "3", game.ProfessionSkills[14].Name, "您学习了")
+	flushSaves(w)
+	saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil || json.Unmarshal([]byte(saved.ProfessionSkills), &list) != nil ||
+		len(list) != 2 || list[1] != (learnedProfessionSkill{ID: 14, Proficiency: 1000}) ||
+		saved.Gold != 49000 || saved.ProfessionPoints != 0 {
+		t.Fatalf("wrong Ice Mirror purchase: skills=%q gold=%d points=%d error=%v", saved.ProfessionSkills, saved.Gold, saved.ProfessionPoints, err)
 	}
 	place(hunter)
 	win := open(hunter)

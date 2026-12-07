@@ -564,7 +564,13 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 	var order []turnAction
 	for i, c := range all {
 		w := b.F[i].rideQuick() + 20
-		dex := w - b.rand(0, w*0.1)
+		penaltyMin, penaltyMax := 0.0, w*0.1
+		if c.Kind == Profession && c.ProfessionSkill != nil && c.ProfessionSkill.ID == 14 {
+			// BATTLE_DexCalc uses the caster's own quickness for Ice Mirror.
+			w = float64(b.F[i].Quick + 20)
+			penaltyMin, penaltyMax = w*0.2, w*0.5
+		}
+		dex := w - b.rand(penaltyMin, penaltyMax)
 		if c.Kind == UseItem {
 			dex += w * 0.15 // BATTLE_DexCalc：用道具比较快
 		}

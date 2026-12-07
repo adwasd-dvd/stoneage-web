@@ -1264,3 +1264,42 @@ func TestProfessionInstigateBattleCommandWithReferenceCatalog(t *testing.T) {
 		t.Fatalf("missing original monster targeting or MP settlement: %+v", turn)
 	}
 }
+
+func TestProfessionIceMirrorBattleCommandWithReferenceCatalog(t *testing.T) {
+	pack := os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
+	if pack == "" {
+		t.Skip("set the reference data directory")
+	}
+	skills, err := data.LoadProfessionSkills(filepath.Join(pack, "profession.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, db, _ := setup(t)
+	c, cl := petOwner(t, w, db, "ice mirror student", 80, 70)
+	id := int(c.ID)
+	target := &battle.Fighter{Slot: 10, HP: 5000, MaxHP: 5000, Def: 1600, Tactics: "gu:1"}
+	w.Do(func() {
+		game := *w.game
+		game.ProfessionSkills = skills
+		w.game = &game
+		e := w.players[id]
+		e.char.Profession, e.char.MP = professionWizard, 60
+		e.char.ProfessionSkills = `[{"ID":14,"Proficiency":10000}]`
+		e.pets.Battle = -1
+		w.startBattleWith(e, []*battle.Fighter{target}, nil, func(string, []*entity) {})
+		e.fight.b.Rnd = rand.New(rand.NewPCG(1, 9))
+		e.fight.b.F[e.fight.slot].FixQuick = 500
+	})
+	start, ok := find[*proto.BattleStart](cl.take())
+	if !ok || len(start.ProfessionSkills) != 1 || start.ProfessionSkills[0].Mp != 40 {
+		t.Fatalf("expected the actual skill and rank-ten cost in the battle menu: %+v", start)
+	}
+	w.BattleCommand(id, "profession", target.Slot, 0)
+	turn, ok := find[*proto.BattleTurn](cl.take())
+	if !ok || turn.Self == nil || turn.Self.Mp != 20 || !slices.ContainsFunc(turn.Events, func(e proto.BattleEvent) bool {
+		return e.Skill == skills[14].Name && e.Target == target.Slot && e.Effect == skills[14].AttackSprite &&
+			e.Damage == 800 && e.ActorMp == 20 && e.Att == "0|0|0|0|-50|101697"
+	}) {
+		t.Fatalf("wrong damage, animation or MP settlement for Ice Mirror: %+v", turn)
+	}
+}
