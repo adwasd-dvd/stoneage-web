@@ -250,6 +250,11 @@ func (w *World) travelAIResident(e *entity) bool {
 		return true
 	}
 	if !toGiiru {
+		if r.supportRoute != "" && e.floor != r.circuit.villageFloor && e.floor != r.circuit.homeFloor {
+			if _, ok := residentSupportTrainingMembers(e); ok {
+				return w.failResidentNativeRoute(e, "结伴练级", "已约好的路线条件发生变化，先回补给点重新评估")
+			}
+		}
 		r.nativeRouteID, r.nativeRouteStep = "", 0
 		r.fordeShortcutLoadout = nil
 	}
@@ -468,11 +473,15 @@ func (w *World) residentNativeTrainingDestination(e *entity) (residentTrainingDe
 	if w.now().Before(r.retryTrainingRoute) || residentHasFreight(e) {
 		return residentTrainingDestination{}, false
 	}
+	planned := ""
+	if _, ok := residentSupportTrainingMembers(e); ok {
+		planned = r.supportRoute
+	}
 	var best residentTrainingDestination
 	bestUtility := -100.0
 	for _, d := range residentTrainingDestinations {
 		script := d.script
-		if script == nil || e.char.Level < d.level || r.nativeRouteID != "" && r.nativeRouteID != script.ID ||
+		if script == nil || planned != "" && script.ID != planned || e.char.Level < d.level || r.nativeRouteID != "" && r.nativeRouteID != script.ID ||
 			script.RequiredEvent != 0 && !e.eventDone(script.RequiredEvent) ||
 			!script.IncludesFloor(e.floor) && !(e.floor == fishingOutskirts && script.Approach == "giiru-sea") {
 			continue
@@ -598,6 +607,7 @@ func (w *World) travelResidentNativeRoute(e *entity, d residentTrainingDestinati
 			if r.nativeRouteID == script.ID {
 				w.recordAIProfile(e.aiActor, "路线完成", script.Title+" · 已到达原生遇敌区")
 				r.nativeRouteID, r.nativeRouteStep = "", 0
+				r.supportRoute = ""
 				r.fordeShortcutLoadout = nil
 				w.pauseResidentTraining(e)
 				r.training.assigned, r.training.replacementFloor = false, 0

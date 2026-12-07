@@ -63,7 +63,7 @@ func (w *World) startResidentSupportAssembly(e, departure *entity) bool {
 				break
 			}
 			peers := [2]*entity{a.peer, b.peer}
-			if !w.residentSupportAssemblyRoute(departure, peers) {
+			if _, ok := w.residentSupportAssemblyRoute(departure, peers); !ok {
 				continue
 			}
 			if b.distance < a.distance {
@@ -98,7 +98,7 @@ func residentSupportPeerAvailable(leader, peer *entity) bool {
 
 // Ask the ordinary route checks whether the proposed team could train after
 // leaving the village. The copies never move or join any live entity.
-func (w *World) residentSupportAssemblyRoute(departure *entity, peers [2]*entity) bool {
+func (w *World) residentSupportAssemblyRoute(departure *entity, peers [2]*entity) (string, bool) {
 	leader, profile, resident := *departure, *departure.aiActor, *departure.aiActor.resident
 	leader.aiActor, profile.resident = &profile, &resident
 	resident.residentTeamUntil = w.now().Add(time.Minute)
@@ -120,16 +120,16 @@ func (w *World) residentSupportAssemblyRoute(departure *entity, peers [2]*entity
 			}
 			if missing > 0 && (w.freeBagSlots(member) < missing ||
 				w.residentDiscretionaryGold(member) < destination.script.TravelBudget) {
-				return false
+				return "", false
 			}
 		}
-		return true
+		return destination.script.ID, true
 	}
 	if route := w.residentWalkingTrainingRoute(&leader, false, false); route != nil {
-		return true
+		return "", true
 	}
 	_, nearby := w.residentNearbyTrainingAnchor(&leader)
-	return nearby
+	return "", nearby
 }
 
 func (w *World) stepResidentSupportAssembly(e *entity) bool {
@@ -174,6 +174,7 @@ func (w *World) stepResidentSupportAssembly(e *entity) bool {
 		w.walkAIResident(e, goal)
 		return true
 	}
+	routeID := ""
 	if partial {
 		exit := r.circuit.leaveVillage[r.doorOffset]
 		landing, ok := w.game.WarpAt(e.floor, exit.x, exit.y)
@@ -182,7 +183,8 @@ func (w *World) stepResidentSupportAssembly(e *entity) bool {
 		}
 		probe := *e
 		probe.floor, probe.x, probe.y = landing.ToFloor, landing.ToX, landing.ToY
-		if !w.residentSupportAssemblyRoute(&probe, assembly.peers) {
+		routeID, ok = w.residentSupportAssemblyRoute(&probe, assembly.peers)
+		if !ok {
 			return cancel()
 		}
 	}
@@ -194,7 +196,7 @@ func (w *World) stepResidentSupportAssembly(e *entity) bool {
 	assembly.joined++
 	if assembly.joined == len(assembly.peers) {
 		r.supportAssembly = nil
-		r.supportPeers = assembly.peers
+		r.supportPeers, r.supportRoute = assembly.peers, routeID
 		r.training.gateLayover = false
 		w.recordAIProfile(e.aiActor, "组队", "两名队友已到齐，按合计战力前往练级")
 		w.saveAIActor(e)

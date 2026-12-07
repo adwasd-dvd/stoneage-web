@@ -63,7 +63,8 @@ func TestResidentSupportAssemblyUsesTwoHelpersAndNativeRoute(t *testing.T) {
 		}
 		probe := *e
 		probe.floor, probe.x, probe.y = landing.ToFloor, landing.ToX, landing.ToY
-		if !w.residentSupportAssemblyRoute(&probe, next) || !w.startResidentSupportAssembly(e, &probe) {
+		planID, viable := w.residentSupportAssemblyRoute(&probe, next)
+		if !viable || planID != "jaruga-namida-training" || !w.startResidentSupportAssembly(e, &probe) {
 			t.Error("combined support did not qualify for the original training route")
 			return
 		}
@@ -74,7 +75,7 @@ func TestResidentSupportAssemblyUsesTwoHelpersAndNativeRoute(t *testing.T) {
 			now = now.Add(time.Second)
 			w.stepResidentSupportAssembly(e)
 		}
-		if r.supportAssembly != nil || !residentOwnTeam(e) || next[0].party != e.party || next[1].party != e.party ||
+		if r.supportAssembly != nil || r.supportRoute != planID || !residentOwnTeam(e) || next[0].party != e.party || next[1].party != e.party ||
 			!w.residentTrainingHasSupport(e, previous) {
 			t.Error("residents never formed the native party after walking into range")
 			return

@@ -67,6 +67,7 @@ type aiResident struct {
 	nextSocial                                   time.Time
 	supportAssembly                              *residentSupportAssembly
 	supportPeers                                 [2]*entity
+	supportRoute                                 string
 	supportGate                                  *residentSupportGate
 	residentTeamUntil                            time.Time
 	residentTeamTravelUntil                      time.Time

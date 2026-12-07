@@ -96,7 +96,7 @@ func (w *World) stepResidentSupportGate(e *entity) bool {
 	}
 	fail := func(reason string) bool {
 		clearTrip()
-		r.supportPeers = [2]*entity{}
+		r.supportPeers, r.supportRoute = [2]*entity{}, ""
 		if r.returning {
 			return true
 		}
