@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"sa/server/internal/data"
@@ -124,6 +125,7 @@ func (w *World) checkWarpMsg(p, n *entity, arg, talk string) int {
 		w.npcSay(p, n, msg)
 	}
 	w.warpByArg(p, arg)
+	w.warpNPCByArg(n, arg)
 	return 4
 }
 
@@ -316,7 +318,7 @@ func (w *World) warpmanReply(p, n *entity, win *npcWindow, button int) {
 		}
 	}
 	if !w.runEventAction(p, arg) {
-		p.refuseResidentNPC("无法支付通行所需的石币或道具，或背包空间不足")
+		p.refuseResidentNPC("无法完成通行所需的交付，请检查石币、道具和宠物栏")
 		return
 	}
 	if win.cost > 0 {
@@ -329,10 +331,11 @@ func (w *World) warpmanReply(p, n *entity, win *npcWindow, button int) {
 		w.saveProgress(p)
 	}
 	w.warpByArg(p, arg)
+	w.warpNPCByArg(n, arg)
 }
 
 // runEventAction 是 Action_RunDoEventAction 里有资料用到的几项，照原版顺序：AddGold（加钱，最多到金钱上限）、
-// DelGold（扣钱，不够说"你身上的钱不够喔！"）、DelItem（交出道具）、AddItem（拿到道具，逗号分开，空格不够说"物品栏空间不足！！"）。
+// DelGold、DelItem、AddItem、AddPet，再更新任务旗标。
 // 原版一项一项做，后面的失败时前面的已经做了（例如钱扣了、道具不够）；这里先全部检查，都可以才一起做。
 func (w *World) runEventAction(p *entity, arg string) bool {
 	c := &p.char
@@ -358,10 +361,19 @@ func (w *World) runEventAction(p *entity, arg string) bool {
 			return false
 		}
 	}
-	addGold, hasAdd := data.ArgField(arg, "AddGold")
-	if !hasAdd && !hasDel && !hasDelItem && len(adds) == 0 {
-		return true // 没有任何动作
+	var pets []*data.Enemy
+	if spec, ok := data.ArgField(arg, "AddPet"); ok {
+		for _, s := range strings.Split(spec, ",") {
+			if en := w.game.Battle.Enemies[data.Atoi(s)]; en != nil && w.game.Battle.Temps[en.TempNo] != nil {
+				pets = append(pets, en)
+			}
+		}
+		if len(pets) > p.pets.freeCount() {
+			w.sysMsg(p, "宠物栏已满。", colorYellow)
+			return false
+		}
 	}
+	addGold, hasAdd := data.ArgField(arg, "AddGold")
 	if hasAdd {
 		c.Gold = min(maxGold(c.Trans), c.Gold+data.Atoi(addGold))
 	}
@@ -376,8 +388,52 @@ func (w *World) runEventAction(p *entity, arg string) bool {
 		w.addItem(p.inv, w.newItem(def))
 		w.sysMsg(p, "拿到"+def.Name+"。", colorYellow)
 	}
-	w.itemsChanged(p) // 金钱、道具、存档
+	for _, en := range pets {
+		pet := w.petFromEnemy(en)
+		pet.VariableAI = 10000 // NPC_ActionAddPet 的初始忠诚修正
+		w.addPet(p, pet)
+		w.recordResidentPetAcquisition(p, pet, "NPC 领宠", "领取 "+pet.Name)
+		w.sysMsg(p, "得到"+pet.Name+"。", colorYellow)
+	}
+	flagsChanged := w.runEventFlags(p, arg)
+	if len(pets) > 0 {
+		w.petsChanged(p)
+	}
+	if hasAdd || hasDel || hasDelItem || len(adds) > 0 {
+		w.itemsChanged(p) // 金钱、道具、存档
+	} else if flagsChanged && len(pets) == 0 {
+		w.saveProgress(p)
+	}
 	return true
+}
+
+func (w *World) runEventFlags(p *entity, arg string) bool {
+	changed := false
+	for _, key := range []string{"EvEnd", "EvNow", "Event_End", "Event_Now", "EvClr"} {
+		spec, ok := data.ArgField(arg, key)
+		if !ok {
+			continue
+		}
+		// 原版这些动作读取参数开头的事件编号。
+		first, _, _ := strings.Cut(spec, ",")
+		flag, err := strconv.Atoi(strings.TrimSpace(first))
+		if err != nil || flag < 0 || flag >= maxEventFlag {
+			continue
+		}
+		switch key {
+		case "EvEnd", "Event_End":
+			if !p.eventDone(flag) {
+				w.addFMAdv(p, flag)
+			}
+			p.setEventDone(flag)
+		case "EvNow", "Event_Now":
+			p.setEventNow(flag)
+		case "EvClr":
+			p.clearEvent(flag)
+		}
+		changed = true
+	}
+	return changed
 }
 
 // freeWarpDest 是 NPC_WarpWarpCharacter 的 FREEMORE（_NEW_WARPPOINT）：参数按 "OVER" 分段，第一段 FREE 条件成立的，
@@ -421,10 +477,32 @@ func (w *World) freeWarpDest(e *entity, warp data.Warp) (int, int, int) {
 
 // warpByArg 是 NPC_WarpMsg：WARP 可以写几个以 ";" 分开的 "楼层,x,y"，随机挑一个（GetRand_WarpPoint）；0,0,0 表示不传送。
 func (w *World) warpByArg(p *entity, arg string) {
-	spec, ok := data.ArgField(arg, "WARP")
+	if spec, ok := data.ArgField(arg, "WARP"); ok {
+		if pt := w.randomWarpPoint(spec); pt != [3]int{} {
+			w.warpTo(p, pt[0], pt[1], pt[2])
+		}
+	}
+}
+
+// warpNPCByArg 是 NPC_NpcWarpMsg：成功对话后，NPC 自己移到 NPCPOINT 指定的位置。
+func (w *World) warpNPCByArg(n *entity, arg string) {
+	spec, ok := data.ArgField(arg, "NPCPOINT")
 	if !ok {
 		return
 	}
+	pt := w.randomWarpPoint(spec)
+	floor, x, y := pt[0], pt[1], pt[2]
+	f := w.game.Floors[floor]
+	if f == nil || x < 0 || y < 0 || x >= f.W || y >= f.H {
+		return
+	}
+	w.removeFromFloor(n)
+	n.floor, n.x, n.y = floor, x, y
+	w.addToFloor(n)
+	w.announce(n)
+}
+
+func (w *World) randomWarpPoint(spec string) [3]int {
 	var pts [][3]int
 	for _, s := range strings.Split(spec, ";") {
 		if len(pts) == 20 {
@@ -441,11 +519,7 @@ func (w *World) warpByArg(p *entity, arg string) {
 	if i >= len(pts) || pts[i][0] <= 0 {
 		i = 0
 	}
-	pt := pts[i]
-	if pt == [3]int{} {
-		return
-	}
-	w.warpTo(p, pt[0], pt[1], pt[2])
+	return pts[i]
 }
 
 // warpTo 是 CHAR_warpToSpecificPoint：坐标不在地图内（MAP_IsValidCoordinate）就不动。
