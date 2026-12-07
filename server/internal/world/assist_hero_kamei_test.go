@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -201,16 +202,27 @@ func TestHeroWindStoneRecruitmentStartsKameiTraining(t *testing.T) {
 }
 
 func TestPlayerTrainsRecruitedKameiAndReceivesWindStone(t *testing.T) {
-	replayHeroKamei(t, false)
+	replayHeroKamei(t, false, "")
 }
 
 func TestResidentTrainsRecruitedKameiAndReceivesWindStone(t *testing.T) {
-	replayHeroKamei(t, true)
+	book := replayHeroKamei(t, true, "")
+	if !t.Failed() {
+		t.Run("player-reuses-resident-practice", func(t *testing.T) {
+			replayHeroKamei(t, false, book)
+		})
+	}
 }
 
-func replayHeroKamei(t *testing.T, resident bool) {
+func replayHeroKamei(t *testing.T, resident bool, book string) string {
 	t.Helper()
 	w, db, game := setup(t)
+	if book != "" {
+		if err := db.PutKV(t.Context(), learnedJourneyKey(1), book); err != nil {
+			t.Fatal(err)
+		}
+		w.Do(func() { w.LoadAssistJourneys(1) })
+	}
 	var e *entity
 	var id int
 	if !resident {
@@ -225,6 +237,7 @@ func replayHeroKamei(t *testing.T, resident bool) {
 				return
 			}
 			w.EnableAIResidentExpeditions()
+			w.RecordAIHistory = true
 			e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 5535, 5, 7)
 		} else {
 			e = w.players[id]
@@ -253,7 +266,7 @@ func replayHeroKamei(t *testing.T, resident bool) {
 		}
 	})
 	if t.Failed() {
-		return
+		return ""
 	}
 	if !resident {
 		w.AssistTaskControl(id, proto.AssistTaskControl{
@@ -284,6 +297,7 @@ func replayHeroKamei(t *testing.T, resident bool) {
 		var kamei *Pet
 		battles := map[int]int{}
 		var detail string
+		reused := false
 		for range 60000 {
 			now = now.Add(time.Second)
 			if resident {
@@ -293,6 +307,7 @@ func replayHeroKamei(t *testing.T, resident bool) {
 			} else if e.assistTask == nil || e.assistTask.state != "running" {
 				if e.assistTask != nil {
 					detail = e.assistTask.detail
+					reused = reused || strings.HasPrefix(detail, "沿居民练宠路线")
 				}
 				break
 			}
@@ -338,6 +353,7 @@ func replayHeroKamei(t *testing.T, resident bool) {
 				w.tickPlayerAssistTasks()
 				if e.assistTask != nil {
 					detail = e.assistTask.detail
+					reused = reused || strings.HasPrefix(detail, "沿居民练宠路线")
 				}
 			}
 		}
@@ -357,5 +373,35 @@ func replayHeroKamei(t *testing.T, resident bool) {
 			t.Errorf("hand-in state: active=%v rod=%v wood=%v line=%v Kamei=%v shell=%v", e.assistTask != nil, w.hasItem(e, 2432), w.hasItem(e, 2569), w.hasItem(e, 2572), slices.Contains(e.pets.Pets[:], kamei), w.hasItem(e, 2414))
 		}
 
+		if resident {
+			levels := map[int]bool{}
+			for _, route := range w.learnedJourneys {
+				if route.Practice != nil && route.Practice.Plan == heroWindStonePlan {
+					levels[route.Practice.Level] = true
+				}
+			}
+			if !levels[13] || !levels[21] || !levels[33] {
+				t.Errorf("learned Kamei practice stages = %v, want 13, 21 and 33", levels)
+			}
+		} else if book != "" && !reused {
+			t.Error("the player did not reuse a persisted resident Kamei practice route")
+		}
+
 	})
+	if !resident || t.Failed() {
+		return ""
+	}
+	saved := make(chan struct{})
+	w.Do(func() { w.saves <- func() { close(saved) } })
+	select {
+	case <-saved:
+	case <-time.After(5 * time.Second):
+		t.Fatal("resident practice routes were not saved")
+	}
+	stored, err := db.GetKV(t.Context(), learnedJourneyKey(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return stored
+
 }
