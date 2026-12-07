@@ -757,7 +757,7 @@ func (w *World) endMember(e *entity, win int) string {
 				r.lastXPAt, r.lastBattleXP = w.now(), res.Exp
 			}
 			if res.Result == "win" {
-				res.Items = w.giveDrops(e, ft.b)
+				res.Items = w.giveDrops(e, p.Loot)
 			}
 		}
 		if ft.b.ShareExp {
@@ -1004,22 +1004,8 @@ func (w *World) StatUp(charID, stat int) {
 	})
 }
 
-// giveDrops 是战利品分配（battle.c）：打倒的敌人身上的道具，每人最多拿 3 件，满 3 件后新道具一半机率随机换掉一件；
-// 道具栏满了就拿不到。回传拿到的道具名。
-func (w *World) giveDrops(e *entity, b *battle.Battle) []string {
-	var got []int
-	for _, f := range b.F {
-		if f == nil || f.Player || f.HP > 0 {
-			continue
-		}
-		for _, id := range f.Drops {
-			if len(got) < 3 {
-				got = append(got, id)
-			} else if w.rnd.IntN(2) == 1 {
-				got[w.rnd.IntN(3)] = id
-			}
-		}
-	}
+// giveDrops puts the player's assigned battle loot into their inventory.
+func (w *World) giveDrops(e *entity, got []int) []string {
 	names := []string{}
 	changed := false
 	for _, id := range got {
@@ -1030,7 +1016,7 @@ func (w *World) giveDrops(e *entity, b *battle.Battle) []string {
 		if def == nil {
 			continue
 		}
-		if w.addItem(e.inv, w.newItem(def)) < 0 {
+		if w.freeBagSlots(e) == 0 || w.addItem(e.inv, w.newItem(def)) < 0 {
 			w.itemMsg(e, "道具栏已满，"+def.Name+"没能拿到。")
 			continue
 		}

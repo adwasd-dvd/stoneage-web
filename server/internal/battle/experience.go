@@ -1,17 +1,21 @@
 package battle
 
-// shareDefeatedEnemyExp mirrors BATTLE_AddProfit with EXPSHARE: the
-// award comes from the newly defeated enemy and uses each recipient's level.
-func (b *Battle) shareDefeatedEnemyExp(combined []*Fighter) {
-	if !b.ShareExp || b.PvP {
+// BATTLE_AddProfit assigns the drop to one attacker before granting
+// separately calculated experience to eligible shared-EXP recipients.
+func (b *Battle) settleEnemyRewards(combined []*Fighter) {
+	if b.PvP {
 		return
 	}
 	for _, enemy := range b.F[SideOffset:] {
-		if enemy == nil || !enemy.Enemy() || enemy.HP > 0 || enemy.Captured || enemy.expCounted ||
+		if enemy == nil || !enemy.Enemy() || enemy.HP > 0 || enemy.Captured || enemy.rewardsCounted ||
 			enemy.KilledBy < 0 || enemy.KilledBy >= SideOffset {
 			continue
 		}
-		enemy.expCounted = true
+		enemy.rewardsCounted = true
+		b.assignEnemyLoot(enemy, combined)
+		if !b.ShareExp {
+			continue
+		}
 		for _, attacker := range combined {
 			if attacker.Side() == 0 {
 				addSharedExperience(attacker, enemy)
