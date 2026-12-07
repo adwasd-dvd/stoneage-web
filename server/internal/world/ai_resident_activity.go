@@ -332,6 +332,12 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		!hasSingleDioToHandIn(e) {
 		step.Blocked = "请只携带一只符合交付条件的 30 级任务迪欧"
 	}
+	if ok && step.Blocked == "" && plan.ID == heroKameiPolePlan &&
+		step.Target.NPC == "sainasu/event/nevent01_2" && w.freeBagSlots(e) == 0 &&
+		!poleRecipeFreesSlot(e) {
+		step.Blocked = "两种钓竿材料均有堆叠，交付不会腾出空格，请先留出一个道具栏空位"
+	}
+
 	if ok && step.Blocked == "" && plan.ID == heroWindStonePlan {
 		switch {
 		case step.DialogueEvent == 57 && step.DialogueType == "exchange" && !hasSingleHeroPetToHandIn(e, "PET=33-721", 1482):

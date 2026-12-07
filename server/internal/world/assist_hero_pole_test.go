@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -34,6 +35,12 @@ func TestPlayerAssistHeroPoleWaitsForDaylight(t *testing.T) {
 		e := w.players[id]
 		w.addItem(e.inv, w.newItem(game.Items[2569]))
 		w.addItem(e.inv, w.newItem(game.Items[2572]))
+		for slot, item := range e.inv {
+			if slot >= data.EquipSlots && item == nil {
+				e.inv[slot] = w.newItem(game.Items[2414])
+			}
+		}
+
 	})
 	w.AssistTaskControl(id, proto.AssistTaskControl{
 		ID: "quest:hero-kamei-pole", Action: "start", ConfirmItems: []int{2569, 2572},

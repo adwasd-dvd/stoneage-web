@@ -1,6 +1,10 @@
 package world
 
-import "fmt"
+import (
+	"fmt"
+
+	"sa/server/internal/data"
+)
 
 const (
 	heroDioEnemy            = 1481
@@ -217,4 +221,20 @@ func (w *World) buyActivityPracticeCharm(e, stylist *entity, budget int) (int, s
 		}
 	}
 	return 0, "美容师未完成这次魅力回复"
+}
+
+// The maker takes one of each ingredient in inventory order. With a
+// full bag at least one of these first stacks must be consumed entirely.
+func poleRecipeFreesSlot(e *entity) bool {
+	for _, id := range []int{2569, 2572} {
+		for slot, item := range e.inv {
+			if item != nil && item.ID == id {
+				if slot >= data.EquipSlots && item.count() == 1 {
+					return true
+				}
+				break
+			}
+		}
+	}
+	return false
 }
