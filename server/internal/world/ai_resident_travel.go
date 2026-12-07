@@ -274,8 +274,13 @@ func (w *World) travelAIResident(e *entity) bool {
 	}
 	var giiru residentTrainingDestination
 	toGiiru := false
+	var teamRouteChecks []residentStallAttempt
 	if !recruiting && practice.target == 0 {
-		giiru, toGiiru = w.residentNativeTrainingDestination(e)
+		if followTeamRoute {
+			giiru, toGiiru = w.inspectResidentNativeTraining(e, &teamRouteChecks)
+		} else {
+			giiru, toGiiru = w.residentNativeTrainingDestination(e)
+		}
 	}
 	if recruiting && e.floor == 10006 {
 		w.pauseResidentTraining(e)
@@ -291,10 +296,15 @@ func (w *World) travelAIResident(e *entity) bool {
 		return true
 	}
 	if !toGiiru {
-		if r.supportRoute != "" && e.floor != r.circuit.villageFloor && e.floor != r.circuit.homeFloor {
-			if _, ok := residentSupportTrainingMembers(e); ok {
-				return w.failResidentNativeRoute(e, "结伴练级", "已约好的路线条件发生变化，先回补给点重新评估")
+		if followTeamRoute && e.floor != r.circuit.villageFloor && e.floor != r.circuit.homeFloor {
+			reason := "已约好的路线条件发生变化，先回补给点重新评估"
+			if len(teamRouteChecks) > 0 {
+				reason = teamRouteChecks[0].Result
+				if reason == residentTrainingDangerReason && w.recoverResidentTrainingTeam(e) {
+					return true
+				}
 			}
+			return w.failResidentNativeRoute(e, "结伴练级", reason)
 		}
 		r.nativeRouteID, r.nativeRouteStep = "", 0
 		r.fordeShortcutLoadout = nil

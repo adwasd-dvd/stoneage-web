@@ -6,7 +6,84 @@ import (
 	"time"
 
 	"sa/server/internal/battle"
+	"sa/server/internal/data"
 )
+
+func TestResidentTrainingTeamRecoversAnInjuredHelperAfterDannaGate(t *testing.T) {
+	w, _, game := trainingCampaignTestWorld(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 3); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.RecordAIHistory = true
+		now := w.now()
+		roster := w.aiActors.profiles[aiCompanionProfiles:]
+		var members [3]*entity
+		for i, profile := range roster[:len(members)] {
+			e := w.placeAIActor(profile, 31301, 21+i, 102)
+			members[i] = e
+			e.char.Level, e.char.HP, e.char.MP, e.char.Charm = 53, -1, 0, 100
+			e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 100, 150, 120, 100
+			e.pets.Ride = -1
+			pet := w.petAt(e, e.pets.Battle)
+			pet.Level, pet.VariableAI = 45, 10000
+			pet.HP = w.petMaxHP(pet)
+		}
+		leader, hurt := members[0], members[1]
+		for _, peer := range members[1:] {
+			w.attachCompanion(leader, peer.aiActor)
+		}
+		r := leader.aiActor.resident
+		r.residentTeamUntil = now.Add(5 * time.Minute)
+		r.residentTeamTravelUntil = now.Add(30 * time.Minute)
+		r.supportRoute, r.nativeRouteID, r.nativeRouteStep = "giiru-danna-training", "giiru-danna-training", 2
+		r.supportPeers = [2]*entity{hurt, members[2]}
+		previous := w.residentTrainingLoadout(leader)
+		r.training.known = map[int]residentTrainingSample{478: {UnsafeLoadout: &previous}}
+		if _, ok := w.residentNativeTrainingDestination(leader); !ok {
+			t.Error("both healthy helpers should open the original route")
+			return
+		}
+
+		var ration *data.ItemDef
+		for _, item := range game.Items {
+			if item.Field == 0 && item.UseFunc == "ITEM_useRecovery" && argNum(item.Argument, "体", 0) > 0 &&
+				(ration == nil || item.ID < ration.ID) {
+				ration = item
+			}
+		}
+		if ration == nil {
+			t.Error("no native field healing item")
+			return
+		}
+		for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+			hurt.inv[slot] = nil
+		}
+		hurt.inv[data.EquipSlots] = w.newItem(ration)
+		hp, _ := w.maxHPMP(hurt)
+		woundedHP := (3*hp - 1) / 4
+		hurt.char.HP = woundedHP
+		if _, ok := w.residentNativeTrainingDestination(leader); ok {
+			t.Error("one injured helper should leave insufficient support")
+			return
+		}
+		if !w.travelAIResident(leader) || r.returning || r.nativeRouteStep != 2 ||
+			hurt.char.HP <= woundedHP || hurt.inv[data.EquipSlots] != nil {
+			t.Error("the original team should wait while the helper uses its own native ration")
+			return
+		}
+		if _, ok := w.residentNativeTrainingDestination(leader); !ok {
+			t.Error("the healed helper should reopen the route")
+			return
+		}
+		hurt.char.HP = woundedHP
+		if !w.travelAIResident(leader) || !r.returning || r.nativeRouteID != "" {
+			t.Error("the team should seek supplies when it has no usable recovery left")
+		}
+	})
+}
 
 func TestResidentSupportAssemblyUsesTwoHelpersAndNativeRoute(t *testing.T) {
 	t.Run("village", func(t *testing.T) { testResidentSupportAssemblyNativeRoute(t, false) })
