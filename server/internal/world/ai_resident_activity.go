@@ -242,7 +242,8 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		FreeBag: w.freeBagSlots(e), FreePets: e.pets.freeCount(), Items: w.exBagEntries(e, plan.Item),
 		Started: e.eventNow(plan.Event), Complete: w.nativeActivityComplete(e, plan),
 		EventActive: e.eventNow, EventFinished: e.eventDone,
-		HasItem: func(item int) bool { return w.exBagEntries(e, item) > 0 },
+		HasItem:   func(item int) bool { return w.exBagEntries(e, item) > 0 },
+		CountItem: func(item int) int { return w.countItem(e, item) },
 		LevelOfPet: func(enemy int) int {
 			return activityPracticePetLevel(e, enemy)
 		},
@@ -331,6 +332,10 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 	if ok && step.Blocked == "" && step.Target.NPC == "poru/team02" && e.eventNow(56) &&
 		!hasSingleDioToHandIn(e) {
 		step.Blocked = "请只携带一只符合交付条件的 30 级任务迪欧"
+	}
+	if ok && step.Blocked == "" && plan.ID == heroWaterStonePlan && step.Target.NPC == "poru/team01" &&
+		step.DialogueEvent == 55 && !hasSingleHeroPetToHandIn(e, "PET=30-720", 1483) {
+		step.Blocked = "请只携带一只符合交付条件的 30 级任务鲁乌"
 	}
 	if ok && step.Blocked == "" && plan.ID == heroKameiPolePlan &&
 		step.Target.NPC == "sainasu/event/nevent01_2" && w.freeBagSlots(e) == 0 &&
@@ -805,6 +810,7 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 			helper.aiActor.resident.brudeHelpUntil = time.Time{}
 		}
 	}
+	w.continueHeroRuuTrainingAfterRecruitment(e, plan, step)
 	if e.fight != nil && route.Action == "battle" && route.To > 0 && r.script != nil {
 		r.script.expectedBattleArrival = route.To
 	}

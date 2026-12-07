@@ -56,9 +56,12 @@ func playerAssistNeedsPetConfirmation(e *entity, plan activities.Plan) bool {
 	return plan.Reward.SpendPet > 0 && !playerAssistReclaimingWindStone(e, plan)
 }
 
-func playerAssistSpendItems(e *entity, plan activities.Plan) []int {
+func (w *World) playerAssistSpendItems(e *entity, plan activities.Plan) []int {
 	if playerAssistReclaimingWindStone(e, plan) {
 		return nil
+	}
+	if plan.ID == heroWaterStonePlan && (e.eventDone(55) || e.eventNow(56) || e.eventNow(67) || w.hasItem(e, 2474)) {
+		return slices.DeleteFunc(slices.Clone(plan.Reward.SpendItems), func(item int) bool { return item == 2471 })
 	}
 	return plan.Reward.SpendItems
 }
@@ -172,7 +175,7 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 				task.sendStatus(e, "stopped", "请先确认任务会交付指定宠物", true)
 				return
 			}
-			if spendItems := playerAssistSpendItems(e, plan); quest && len(spendItems) > 0 && !sameIntSet(command.ConfirmItems, spendItems) {
+			if spendItems := w.playerAssistSpendItems(e, plan); quest && len(spendItems) > 0 && !sameIntSet(command.ConfirmItems, spendItems) {
 				task.sendStatus(e, "stopped", "请先确认任务会消耗列出的关键材料", true)
 				return
 			}
@@ -515,6 +518,7 @@ func (w *World) answerPlayerAssistNPC(e *entity, task *playerAssistTask, step ac
 			break
 		}
 	}
+	w.continueHeroRuuTrainingAfterRecruitment(e, task.plan, step)
 	next, ok := w.nativeActivityStep(e, task.plan)
 	progressed := e.fight != nil || w.nativeActivityComplete(e, task.plan) || ok && (next.Task != step.Task || !samePlayerAssistRoute(next.Target, step.Target))
 	if progressed && result.refused == "" {

@@ -31,7 +31,7 @@ func (w *World) AssistCatalog(charID int) {
 		for _, plan := range residentActivities {
 			entry := proto.AssistScript{ID: playerQuestPrefix + plan.ID, Title: plan.Title, Category: "任务",
 				Purpose: "按角色实际进度执行原生任务", Native: true, ConfirmPet: playerAssistNeedsPetConfirmation(e, plan)}
-			entry.MaterialIDs = playerAssistSpendItems(e, plan)
+			entry.MaterialIDs = w.playerAssistSpendItems(e, plan)
 			for _, itemID := range entry.MaterialIDs {
 				if item := w.game.Items[itemID]; item != nil {
 					entry.Materials = append(entry.Materials, item.Name)

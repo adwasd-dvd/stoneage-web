@@ -1823,6 +1823,7 @@
       "Minutes": 18,
       "Unlock": "涛之圣石，可进入相应的水雷练级区",
       "SpendItems": [
+        2471,
         2474
       ]
     },
@@ -1867,7 +1868,10 @@
         "Phase": "submit",
         "Title": "将 30 级迪欧和采伐许可证交给米兰达",
         "Require": {
-          "ActiveEvents": [64, 56],
+          "ActiveEvents": [
+            64,
+            56
+          ],
           "Item": 2478,
           "PetTemplate": 719,
           "PetLevel": 30
@@ -2231,6 +2235,472 @@
         },
         "RecordFrom": [
           100
+        ]
+      },
+      {
+        "Title": "向玛丽娜丝接下寻找四颗圣石的委托",
+        "DialogueType": "request",
+        "DialogueEvent": 64,
+        "Require": {
+          "Finished": 63,
+          "NotActive": 64,
+          "NotFinished": 64
+        },
+        "Target": {
+          "Floor": 5530,
+          "At": [
+            31,
+            6
+          ],
+          "Action": "exchange",
+          "NPC": "poru/mary"
+        },
+        "Phase": "accept"
+      },
+      {
+        "Title": "向泰坦队员接回收遗失公文委托",
+        "DialogueType": "request",
+        "DialogueEvent": 65,
+        "Require": {
+          "Active": 64,
+          "NotActive": 65,
+          "NotFinishedEvents": [
+            55,
+            65
+          ]
+        },
+        "Target": {
+          "Floor": 500,
+          "At": [
+            438,
+            407
+          ],
+          "Action": "exchange",
+          "NPC": "poru/titan"
+        },
+        "Phase": "accept"
+      },
+      {
+        "Title": "从萨姆吉尔队员处找回第一份公文",
+        "DialogueType": "exchange",
+        "DialogueEvent": -1,
+        "Require": {
+          "Active": 64,
+          "ActiveEvents": [
+            65
+          ],
+          "MissingItem": 18551,
+          "NotFinishedEvents": [
+            55
+          ]
+        },
+        "Target": {
+          "Floor": 500,
+          "At": [
+            306,
+            316
+          ],
+          "Action": "exchange",
+          "NPC": "poru/mary02"
+        },
+        "FreeBag": 1
+      },
+      {
+        "Title": "从萨姆吉尔队员处找回第二份公文",
+        "DialogueType": "exchange",
+        "DialogueEvent": -1,
+        "Require": {
+          "Active": 64,
+          "ActiveEvents": [
+            65
+          ],
+          "Item": 18551,
+          "MissingItem": 18552,
+          "NotFinishedEvents": [
+            55
+          ]
+        },
+        "Target": {
+          "Floor": 500,
+          "At": [
+            306,
+            316
+          ],
+          "Action": "exchange",
+          "NPC": "poru/mary02"
+        },
+        "FreeBag": 1
+      },
+      {
+        "Title": "把两份公文交还泰坦队员领取部队通行证",
+        "DialogueType": "exchange",
+        "DialogueEvent": 65,
+        "Require": {
+          "Active": 64,
+          "ActiveEvents": [
+            65
+          ],
+          "Item": 18551,
+          "MissingItem": 0,
+          "Items": [
+            18551,
+            18552
+          ],
+          "NotFinishedEvents": [
+            55
+          ]
+        },
+        "Target": {
+          "Floor": 500,
+          "At": [
+            438,
+            407
+          ],
+          "Action": "exchange",
+          "NPC": "poru/titan"
+        },
+        "FreeBag": 1
+      },
+      {
+        "Title": "向泰坦队长报告并接下训练鲁乌的任务",
+        "DialogueType": "request",
+        "DialogueEvent": 66,
+        "Require": {
+          "Active": 64,
+          "Finished": 65,
+          "NotActive": 66,
+          "NotFinished": 66,
+          "NotFinishedEvents": [
+            55
+          ]
+        },
+        "Target": {
+          "Floor": 5532,
+          "At": [
+            31,
+            13
+          ],
+          "Action": "exchange",
+          "NPC": "poru/team01"
+        }
+      },
+      {
+        "Title": "从小队长处领取鲁乌",
+        "DialogueType": "exchange",
+        "DialogueEvent": 55,
+        "Require": {
+          "Active": 66,
+          "Finished": 65,
+          "NotFinished": 66,
+          "NotFinishedEvents": [
+            55
+          ]
+        },
+        "Target": {
+          "Floor": 5532,
+          "At": [
+            28,
+            8
+          ],
+          "Action": "exchange",
+          "NPC": "poru/mary04"
+        },
+        "FreePets": 1
+      },
+      {
+        "Title": "在柯尔克矿坑收集 5 份超特级矿石",
+        "Require": {
+          "Active": 64,
+          "ActiveEvents": [
+            55
+          ],
+          "MissingItem": 2474,
+          "ItemCountItem": 2471,
+          "ItemCountBelow": 5
+        },
+        "Target": {
+          "Floor": 10603,
+          "At": [
+            41,
+            24
+          ],
+          "Action": "encounter",
+          "Encounter": 239
+        }
+      },
+      {
+        "Title": "在矿坑鉴定家处兑换采石鉴定书",
+        "DialogueType": "accept",
+        "Require": {
+          "Active": 64,
+          "ActiveEvents": [
+            55
+          ],
+          "MissingItem": 2474,
+          "ItemCountItem": 2471,
+          "ItemCountMin": 5
+        },
+        "Target": {
+          "Floor": 10605,
+          "At": [
+            42,
+            36
+          ],
+          "Action": "exchange",
+          "NPC": "sainasu/event/nevent03_3"
+        },
+        "FreeBag": 1
+      },
+      {
+        "Title": "让鲁乌在萨姆吉尔村外出战练到 4 级",
+        "Require": {
+          "PetEnemy": 1483,
+          "PetBelow": 4,
+          "Active": 64,
+          "ActiveEvents": [
+            55
+          ]
+        },
+        "Target": {
+          "Floor": 100,
+          "At": [
+            599,
+            568
+          ],
+          "Action": "encounter",
+          "Encounter": 65,
+          "PracticePet": 1483,
+          "Checkpoints": [
+            [
+              625,
+              512
+            ],
+            [
+              614,
+              534
+            ],
+            [
+              605,
+              553
+            ]
+          ]
+        },
+        "RecordFrom": [
+          500
+        ]
+      },
+      {
+        "Title": "让鲁乌随队练到 8 级",
+        "Require": {
+          "PetEnemy": 1483,
+          "PetBelow": 8,
+          "PetAtLeast": 4,
+          "Active": 64,
+          "ActiveEvents": [
+            55
+          ]
+        },
+        "Target": {
+          "Floor": 100,
+          "At": [
+            480,
+            554
+          ],
+          "Action": "encounter",
+          "Encounter": 26,
+          "PracticePet": 1483,
+          "Checkpoints": [
+            [
+              599,
+              568
+            ],
+            [
+              592,
+              573
+            ],
+            [
+              564,
+              601
+            ],
+            [
+              536,
+              606
+            ],
+            [
+              508,
+              582
+            ]
+          ],
+          "ExactCheckpoints": true
+        },
+        "RecordFrom": [
+          500
+        ]
+      },
+      {
+        "Title": "让鲁乌随队练到 16 级",
+        "Require": {
+          "PetEnemy": 1483,
+          "PetBelow": 16,
+          "PetAtLeast": 8,
+          "Active": 64,
+          "ActiveEvents": [
+            55
+          ]
+        },
+        "Target": {
+          "Floor": 100,
+          "At": [
+            504,
+            298
+          ],
+          "Action": "encounter",
+          "Encounter": 44,
+          "PracticePet": 1483,
+          "Checkpoints": [
+            [
+              599,
+              568
+            ],
+            [
+              580,
+              540
+            ],
+            [
+              552,
+              512
+            ],
+            [
+              537,
+              484
+            ],
+            [
+              509,
+              456
+            ],
+            [
+              481,
+              428
+            ],
+            [
+              453,
+              400
+            ],
+            [
+              427,
+              372
+            ],
+            [
+              434,
+              344
+            ],
+            [
+              453,
+              316
+            ],
+            [
+              476,
+              290
+            ]
+          ],
+          "ExactCheckpoints": true,
+          "ApproachGuard": "100/sb_ganzo.arg",
+          "GuardPass": [
+            476,
+            290
+          ]
+        },
+        "RecordFrom": [
+          500
+        ]
+      },
+      {
+        "Title": "继续训练鲁乌到 30 级",
+        "Require": {
+          "PetEnemy": 1483,
+          "PetBelow": 30,
+          "PetAtLeast": 16,
+          "Active": 64,
+          "ActiveEvents": [
+            55
+          ]
+        },
+        "Target": {
+          "Floor": 100,
+          "At": [
+            588,
+            362
+          ],
+          "Action": "encounter",
+          "Encounter": 54,
+          "PracticePet": 1483,
+          "Checkpoints": [
+            [
+              599,
+              568
+            ],
+            [
+              580,
+              540
+            ],
+            [
+              552,
+              512
+            ],
+            [
+              537,
+              484
+            ],
+            [
+              509,
+              456
+            ],
+            [
+              481,
+              428
+            ],
+            [
+              453,
+              400
+            ],
+            [
+              427,
+              372
+            ],
+            [
+              434,
+              344
+            ],
+            [
+              453,
+              316
+            ],
+            [
+              476,
+              290
+            ],
+            [
+              504,
+              289
+            ],
+            [
+              532,
+              317
+            ],
+            [
+              560,
+              344
+            ]
+          ],
+          "ExactCheckpoints": true,
+          "ApproachGuard": "100/sb_ganzo.arg",
+          "GuardPass": [
+            476,
+            290
+          ]
+        },
+        "RecordFrom": [
+          500
         ]
       }
     ],
@@ -2961,6 +3431,132 @@
           20
         ],
         "To": 1000,
+        "Action": "walk"
+      },
+      {
+        "Floor": 500,
+        "At": [
+          207,
+          309
+        ],
+        "To": 5530,
+        "Action": "walk"
+      },
+      {
+        "Floor": 5530,
+        "At": [
+          23,
+          59
+        ],
+        "To": 500,
+        "Action": "walk"
+      },
+      {
+        "Floor": 500,
+        "At": [
+          451,
+          391
+        ],
+        "To": 5532,
+        "Action": "walk"
+      },
+      {
+        "Floor": 5532,
+        "At": [
+          0,
+          22
+        ],
+        "To": 500,
+        "Action": "walk"
+      },
+      {
+        "Floor": 100,
+        "At": [
+          411,
+          339
+        ],
+        "To": 10601,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10601,
+        "At": [
+          45,
+          43
+        ],
+        "To": 10602,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10602,
+        "At": [
+          5,
+          4
+        ],
+        "To": 10603,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10603,
+        "At": [
+          7,
+          45
+        ],
+        "To": 10604,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10604,
+        "At": [
+          4,
+          34
+        ],
+        "To": 10605,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10605,
+        "At": [
+          11,
+          4
+        ],
+        "To": 10604,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10604,
+        "At": [
+          4,
+          3
+        ],
+        "To": 10603,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10603,
+        "At": [
+          7,
+          3
+        ],
+        "To": 10602,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10602,
+        "At": [
+          7,
+          41
+        ],
+        "To": 10601,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10601,
+        "At": [
+          27,
+          49
+        ],
+        "To": 100,
         "Action": "walk"
       }
     ],

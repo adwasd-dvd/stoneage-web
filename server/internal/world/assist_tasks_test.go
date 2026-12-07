@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -90,13 +91,13 @@ func TestPlayerHeroStoneRequiresExplicitMaterialConfirmation(t *testing.T) {
 		t.Fatalf("the server must reject starting without material consent: %+v, ok=%v", status, ok)
 	}
 
-	w.AssistTaskControl(id, proto.AssistTaskControl{ID: "quest:hero-water-stone", Action: "start", ConfirmPet: true, ConfirmItems: []int{2474, 2474}})
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: "quest:hero-water-stone", Action: "start", ConfirmPet: true, ConfirmItems: []int{2471, 2474, 2474}})
 	status, ok = find[*proto.AssistTaskStatus](client.take())
 	if !ok || status.State != "stopped" || !strings.Contains(status.Detail, "材料") {
 		t.Fatalf("duplicate IDs must not satisfy exact material consent: %+v, ok=%v", status, ok)
 	}
 
-	w.AssistTaskControl(id, proto.AssistTaskControl{ID: "quest:hero-water-stone", Action: "start", ConfirmPet: true, ConfirmItems: []int{2474}})
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: "quest:hero-water-stone", Action: "start", ConfirmPet: true, ConfirmItems: []int{2471, 2474}})
 	status, ok = find[*proto.AssistTaskStatus](client.take())
 	if !ok || status.State != "running" {
 		t.Fatalf("the explicit matching consent should start the task: %+v, ok=%v", status, ok)
@@ -458,4 +459,175 @@ func TestDarkCaveEntryShared(t *testing.T) {
 			t.Errorf("resident stopped at %d (%d,%d), goal %q", e.floor, e.x, e.y, p.goal)
 		}
 	})
+}
+
+func TestPlayerAssistRunsNativeTitanDocumentAndRuuRecruitment(t *testing.T) {
+	w, db, game := setup(t)
+	c := newChar(t, db, "assist-titan-documents", 500, 437, 407)
+	client := &fakeClient{}
+	w.Enter(c, client)
+	id := int(c.ID)
+	var failure string
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Level = 80
+		e.setEventDone(63)
+		plan, ok := playerAssistPlan("quest:hero-water-stone")
+		if !ok {
+			failure = "missing the shared native Titan activity"
+			return
+		}
+		task := &playerAssistTask{plan: plan, state: "running"}
+		e.assistTask = task
+		runNext := func(want string) bool {
+			step, available := w.nativeActivityStep(e, plan)
+			if available && step.Task == want && step.Target.Action == "walk" && step.Target.To > 0 && step.Target.NPC == "" {
+				// Complete the native map warp from the map route before resolving
+				// the destination NPC, as a player would after walking to the tile.
+				warp, exists := game.WarpAt(step.Target.Floor, step.Target.At[0], step.Target.At[1])
+				if !exists || warp.ToFloor != step.Target.To {
+					failure = fmt.Sprintf("missing native route warp %+v", step.Target)
+					return false
+				}
+				w.placeOnFloor(e, warp.ToFloor, warp.ToX, warp.ToY, e.dir)
+				step, available = w.nativeActivityStep(e, plan)
+			}
+			if !available || step.Task != want {
+				failure = fmt.Sprintf("expected native step %q, got %+v, available=%v events=%q/%q documents=%d/%d pass=%d", want, step, available,
+					e.char.NowEvents, e.char.EndEvents, w.exBagEntries(e, 18551), w.exBagEntries(e, 18552), w.exBagEntries(e, 18553))
+				return false
+			}
+			npc := w.residentActivityNPC(step.Target)
+			if npc == nil {
+				for i := range game.NPCs[step.Target.Floor] {
+					definition := &game.NPCs[step.Target.Floor][i]
+					if !slices.Contains(definition.Args, "file:"+step.Target.NPC) {
+						continue
+					}
+					npc = &entity{id: 2_000_000 + step.Target.Floor*100 + i, kind: "npc", name: definition.Name,
+						sprite: definition.Sprite, floor: step.Target.Floor, x: step.Target.At[0], y: step.Target.At[1], dir: definition.Dir, npc: definition}
+					w.addToFloor(npc)
+					break
+				}
+			}
+			if npc == nil {
+				failure = "missing native NPC " + step.Target.NPC
+				return false
+			}
+			w.placeOnFloor(e, npc.floor, npc.x+1, npc.y, e.dir)
+			w.answerPlayerAssistNPC(e, task, step, npc)
+			if task.state != "running" {
+				failure = fmt.Sprintf("native NPC step %q paused: %s", want, task.detail)
+				return false
+			}
+			return true
+		}
+		for _, title := range []string{
+			"向玛丽娜丝接下寻找四颗圣石的委托",
+			"向泰坦队员接回收遗失公文委托",
+			"从萨姆吉尔队员处找回第一份公文",
+			"从萨姆吉尔队员处找回第二份公文",
+			"把两份公文交还泰坦队员领取部队通行证",
+			"向泰坦队长报告并接下训练鲁乌的任务",
+			"从小队长处领取鲁乌",
+		} {
+			if !runNext(title) {
+				return
+			}
+		}
+		if !e.eventDone(63) || !e.eventNow(64) || !e.eventDone(65) || !e.eventDone(66) || !e.eventNow(55) || w.exBagEntries(e, 18551) != 0 ||
+			w.exBagEntries(e, 18552) != 0 || w.exBagEntries(e, 18553) != 1 ||
+			!slices.ContainsFunc(e.pets.Pets[:], func(pet *Pet) bool { return pet != nil && pet.EnemyID == 1483 && pet.TempNo == 720 }) {
+			failure = fmt.Sprintf("native document and Ruu steps did not apply original rewards: events=%s/%s, documents=%d/%d, pass=%d", e.char.NowEvents, e.char.EndEvents,
+				w.exBagEntries(e, 18551), w.exBagEntries(e, 18552), w.exBagEntries(e, 18553))
+			return
+		}
+		if next, ok := w.nativeActivityStep(e, plan); !ok || next.Task != "在柯尔克矿坑收集 5 份超特级矿石" || next.Target.To != 500 {
+			failure = fmt.Sprintf("the shared activity did not continue into native ore gathering: %+v, available=%v", next, ok)
+			return
+		}
+	})
+	if failure != "" {
+		t.Fatal(failure)
+	}
+}
+
+func TestPlayerAssistExchangesFiveMineOresForNativeCertificate(t *testing.T) {
+	w, db, game := setup(t)
+	c := newChar(t, db, "assist-mine-certificate", 10605, 41, 36)
+	client := &fakeClient{}
+	w.Enter(c, client)
+	id := int(c.ID)
+	var failure string
+	w.Do(func() {
+		e := w.players[id]
+		// The focused fixture does not ship the mine map binary, so place the
+		// test character directly on the native mine floor.
+		w.placeOnFloor(e, 10605, 41, 36, e.dir)
+		e.char.Level = 80
+		e.setEventNow(64)
+		e.setEventNow(55)
+		e.setEventDone(65)
+		e.setEventDone(66)
+		for range 5 {
+			w.addItem(e.inv, w.newItem(game.Items[2471]))
+		}
+		ruu := w.petFromEnemy(game.Battle.Enemies[1483])
+		ruu.Level = 1
+		w.addPet(e, ruu)
+		plan, ok := playerAssistPlan("quest:hero-water-stone")
+		if !ok {
+			failure = "missing shared native activity"
+			return
+		}
+		step, available := w.nativeActivityStep(e, plan)
+		if !available || step.Task != "在矿坑鉴定家处兑换采石鉴定书" || w.countItem(e, 2471) != 5 {
+			failure = fmt.Sprintf("five physical ore units should select the native appraiser: %+v, available=%v, ore=%d", step, available, w.countItem(e, 2471))
+			return
+		}
+		npc := w.residentActivityNPC(step.Target)
+		if npc == nil {
+			dataDir := os.Getenv("STONEAGE_TEST_DATA")
+			if dataDir == "" {
+				dataDir = "../../../gamedata"
+			}
+			definitions, err := data.LoadNPCs(filepath.Join(dataDir, "npc"))
+			if err != nil {
+				failure = "load native mine appraiser: " + err.Error()
+				return
+			}
+			for index := range definitions {
+				definition := &definitions[index]
+				if definition.Floor != step.Target.Floor {
+					continue
+				}
+				if !slices.Contains(definition.Args, "file:"+step.Target.NPC) {
+					continue
+				}
+				npc = &entity{id: 2_000_000 + step.Target.Floor*100 + index, kind: "npc", name: definition.Name,
+					sprite: definition.Sprite, floor: step.Target.Floor, x: step.Target.At[0], y: step.Target.At[1], dir: definition.Dir, npc: definition}
+				w.addToFloor(npc)
+				break
+			}
+			if npc == nil {
+				failure = fmt.Sprintf("missing original mine appraiser NPC definition: %+v", step.Target)
+				return
+			}
+		}
+		task := &playerAssistTask{plan: plan, state: "running"}
+		e.assistTask = task
+		w.placeOnFloor(e, npc.floor, npc.x+1, npc.y, e.dir)
+		w.answerPlayerAssistNPC(e, task, step, npc)
+		if w.countItem(e, 2471) != 0 || w.countItem(e, 2474) != 1 || !e.eventNow(55) {
+			failure = fmt.Sprintf("native exchange must consume five ores and award one certificate: ore=%d certificate=%d events=%s/%s", w.countItem(e, 2471), w.countItem(e, 2474), e.char.NowEvents, e.char.EndEvents)
+			return
+		}
+		next, available := w.nativeActivityStep(e, plan)
+		if !available || next.Task != "让鲁乌在萨姆吉尔村外出战练到 4 级" || next.Target.To != 10604 {
+			failure = fmt.Sprintf("certificate pickup should resume shared Ruu training: %+v, available=%v", next, available)
+		}
+	})
+	if failure != "" {
+		t.Fatal(failure)
+	}
 }

@@ -2,7 +2,9 @@ package world
 
 import (
 	"fmt"
+	"slices"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/data"
 )
 
@@ -237,4 +239,19 @@ func poleRecipeFreesSlot(e *entity) bool {
 		}
 	}
 	return false
+}
+
+// Mary04 ends the recruitment event when granting Ruu. Titan's next dialogue
+// requires event 55 to be active after that original exchange.
+func (w *World) continueHeroRuuTrainingAfterRecruitment(e *entity, plan activities.Plan, step activities.Step) {
+	if plan.ID != heroWaterStonePlan || step.Target.NPC != "poru/mary04" || step.DialogueEvent != 55 ||
+		!e.eventDone(66) || e.eventDone(55) || e.eventNow(55) {
+		return
+	}
+	if slices.ContainsFunc(e.pets.Pets[:], func(pet *Pet) bool {
+		return pet != nil && pet.TempNo == 720 && pet.EnemyID == 1483
+	}) {
+		e.setEventNow(55)
+		w.saveProgress(e)
+	}
 }

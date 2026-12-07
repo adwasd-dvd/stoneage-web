@@ -60,6 +60,7 @@ type Stage struct {
 
 type Requirement struct {
 	Active, Finished, NotActive, NotFinished, MissingItem int
+	NotFinishedEvents []int
 	ActiveEvents                                          []int
 	Items                                                 []int
 	TimeSections                                          []int
@@ -70,6 +71,7 @@ type Requirement struct {
 	NotReachable                                          *Point
 	NPCPosition                                           *[3]int
 	NPCFile                                               string
+	ItemCountItem, ItemCountMin, ItemCountBelow int
 	Item, PetTemplate, PetLevel                           int
 	PetEnemy, PetAtLeast, PetBelow                        int
 	PetClinic                                             bool
@@ -98,6 +100,7 @@ type State struct {
 	Started, Complete                                bool
 	InParty                                          bool
 	EventActive, EventFinished, HasItem              func(int) bool
+	CountItem func(int) int
 	HasPet                                           func(template, level int) bool
 	LevelOfPet                                       func(enemy int) int
 	NeedsPetClinic                                   func(enemy int) bool
@@ -249,13 +252,19 @@ func (r Requirement) matches(s State) bool {
 		(r.Finished == 0 || s.EventFinished != nil && s.EventFinished(r.Finished)) &&
 		(r.NotActive == 0 || s.EventActive != nil && !s.EventActive(r.NotActive)) &&
 		(r.NotFinished == 0 || s.EventFinished != nil && !s.EventFinished(r.NotFinished)) &&
+		!slices.ContainsFunc(r.NotFinishedEvents, func(event int) bool { return s.EventFinished == nil || s.EventFinished(event) }) &&
 		(r.MissingItem == 0 || s.HasItem != nil && !s.HasItem(r.MissingItem)) &&
 		!slices.ContainsFunc(r.Items, func(item int) bool { return s.HasItem == nil || !s.HasItem(item) }) &&
 		(r.Item == 0 || s.HasItem != nil && s.HasItem(r.Item)) &&
+		(r.ItemCountItem == 0 || s.CountItem != nil && r.matchesItemCount(s.CountItem(r.ItemCountItem))) &&
 		(r.PetTemplate == 0 || s.HasPet != nil && s.HasPet(r.PetTemplate, r.PetLevel)) &&
 		(r.PetEnemy == 0 || r.needsPetPractice(s.LevelOfPet)) &&
 		(!r.PetClinic || s.NeedsPetClinic != nil && s.NeedsPetClinic(r.PetEnemy)) &&
 		(!r.PetCharm || s.NeedsPetCharm != nil && s.NeedsPetCharm(r.PetEnemy))
+}
+
+func (r Requirement) matchesItemCount(count int) bool {
+	return count >= r.ItemCountMin && (r.ItemCountBelow == 0 || count < r.ItemCountBelow)
 }
 
 // SP in original NPC conditions means a registered save point, including the
