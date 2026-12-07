@@ -88,6 +88,7 @@ type BattleFighter struct {
 	RideMaxHp  int    `json:"rideMaxHp,omitempty"`
 	FallSprite int    `json:"fallSprite,omitempty"`
 	Boundary   int    `json:"boundary,omitempty"`
+	Pet        bool   `json:"pet,omitempty"`
 }
 
 type InvItem struct {

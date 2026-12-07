@@ -40,9 +40,12 @@ export class BattleScreen {
 		`    this.selecting = false; this.capturing = false; this.itemMenu = false; this.magicMenu = false; this.magicItem = null; this.petChange = false;`, `    this.selecting = false; this.capturing = false; this.itemMenu = false; this.magicMenu = false; this.magicItem = null; this.petChange = false;
     this.professionPage = null; this.professionPick = null;`,
 		`      switch (m.magicTarget) {
-        case M_MYSELF: return s === me;`, `      if (this.professionPick && m.magicTarget !== M_ALLMYSIDE && m.magicTarget !== M_OTHER && side(s) === mine) return false;
+        case M_MYSELF: return s === me;`, `      if (this.professionPick?.targetMode === 12) return this.fighters.get(s)?.f.pet === true;
+      if (this.professionPick && m.magicTarget !== M_ALLMYSIDE && m.magicTarget !== M_OTHER && side(s) === mine) return false;
       switch (m.magicTarget) {
         case M_MYSELF: return s === me;`,
+		`          rideName: "", rideLevel: 0, rideHp: 0, rideMaxHp: 0, fallSprite: 0 };`,
+		`          rideName: "", rideLevel: 0, rideHp: 0, rideMaxHp: 0, fallSprite: 0, pet: true };`,
 		`      case "stat": {`, `      case "profession_boundary":
         steps.push(this.waitStep(1, () => { a.f.boundary = e.statVal ?? 0; }));
         break;
@@ -95,6 +98,13 @@ export class BattleScreen {
       if (t !== previousTarget) steps.push(this.walkStep(a, () => front(t)));
       previousTarget = t;
       const g = e.guardian`,
+		`    const def = this.host.assets.anim(id);
+    const act = def && findAction(def, 0, ANIM.STAND);`, `    if (id > 0 && id < 100000) {
+      this.fx.push({ at: now, ms: 600, draw: (_progress, age) => { if (age >= 0) this.host.ui.image(id, x, y); } });
+      return 600;
+    }
+    const def = this.host.assets.anim(id);
+    const act = def && findAction(def, 0, ANIM.STAND);`,
 		`      this.animOnce(userEffect, a.x, a.y, now);`,
 		`      const readyEffect = Number(first.att?.split("|")[5]);
       if (readyEffect) this.animOnce(readyEffect, a.x - 8, a.y - 51, now);

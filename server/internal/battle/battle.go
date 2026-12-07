@@ -845,6 +845,8 @@ type attackOpts struct {
 	roar              bool    // 狂狮怒吼（客户端画 CG_ICON_ROAR）
 	combined          *comboImpact
 	cavalryPetPercent int // Seat attack's share for a live defending mount.
+
+	professionEnragePet bool
 }
 
 // icon 是攻击者头上要画的技能图示（Event.Icon）。
@@ -956,6 +958,7 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 		e.Result, e.HP, e.Status, e.ActorHP = Dodge, d.HP, d.Status(), a.HP
 		return e, cont
 	}
+	originalTarget := d
 	if !isCounter && o.combined == nil && !a.throwing() {
 		if g, ok := b.guardian[d.Slot]; ok {
 			gf := b.F[g]
@@ -1061,6 +1064,14 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 			dmg += int(float64(dmg) * (0.20 + float64(b.Rnd.IntN(n+5)/100)))
 		}
 	}
+	if o.professionEnragePet {
+		// BATTLE_AttackSeq may read the guardian's defenses, but the
+		// enrage handler applies the resulting damage to the selected pet.
+		d, e.Guardian = originalTarget, -1
+		if dmg >= d.HP {
+			dmg = 0
+		}
+	}
 	if o.mercy && dmg >= d.HP {
 		dmg = max(0, d.HP-1) // BATTLE_DamageSub 的 SHOWMERCY
 	}
@@ -1137,7 +1148,7 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	}
 	// 击飞（BATTLE_DamageSub 的 IsUltimate / BENT_FLG_ULTIMATE）：一下 ≥ 最大 HP × 1.2 + 20 直接击飞（2）；
 	// 否则累计这场挨的伤害（CHAR_WORKULTIMATE），到了也击飞（1）。雷尔不会被击飞（_PETSKILL_LER）。
-	if full > 0 && d.Sprite != 101813 && d.Sprite != 101814 {
+	if full > 0 && !o.professionEnragePet && d.Sprite != 101813 && d.Sprite != 101814 {
 		thr := int(float64(d.MaxHP)*1.2 + 20)
 		if full >= thr {
 			e.Fly = 2

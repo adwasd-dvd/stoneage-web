@@ -65,6 +65,8 @@ func testClientProfessionBattleSeams(t *testing.T, dir string) {
 		!strings.Contains(battle.Body.String(), `case "parry":`) || !strings.Contains(battle.Body.String(), "this.animOnce(readyEffect, a.x - 8, a.y - 51, now)") ||
 		!strings.Contains(battle.Body.String(), `["水附体", "冰箭降敏", "嗜血蛊", "恐惧"]`) ||
 		!strings.Contains(battle.Body.String(), `if (this.professionCharging) {`) ||
+		!strings.Contains(battle.Body.String(), `if (this.professionPick?.targetMode === 12) return this.fighters.get(s)?.f.pet === true;`) ||
+		!strings.Contains(battle.Body.String(), `rideMaxHp: 0, fallSprite: 0, pet: true`) ||
 		!strings.Contains(battle.Body.String(), `if (t !== previousTarget) steps.push(this.walkStep(a, () => front(t)));`) ||
 		!strings.Contains(battle.Body.String(), `if (first.effect) this.animOnce(first.effect, a.x, a.y - 48, now);`) ||
 		!strings.Contains(battle.Body.String(), "if (e.fall) a.f.sprite = a.f.fallSprite;") {
