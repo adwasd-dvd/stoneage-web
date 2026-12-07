@@ -6,6 +6,95 @@ import (
 	"sa/server/internal/data"
 )
 
+func TestProfessionTrapReflectsFixedDamage(t *testing.T) {
+	b := New(rnd(6))
+	a := player(0)
+	a.Atk, a.Def, a.HP, a.MaxHP = 200, 60, 1000, 1000
+	a.Ride = &Mount{HP: 140, MaxHP: 140, Def: 40}
+	d := &Fighter{Slot: 10, HP: 1000, MaxHP: 1000}
+	b.Add(a)
+	b.Add(d)
+	d.status[StSleep] = 3
+	skill := &data.ProfessionSkill{ID: 47, Use: 1, MP: 11, Name: "陷阱"}
+	var events []Event
+	use, ok := ProfessionUse(*skill, 10000)
+	if !ok || !use.Self || use.MP != 11 || use.Rank != 10 {
+		t.Fatalf("bad trap command: %+v, available=%v", use, ok)
+	}
+	b.useProfessionSkill(d, Command{Kind: Profession, Target: 10, ProfessionRank: use.Rank, ProfessionSkill: skill}, &events)
+	if len(events) != 1 || d.professionTrapTurns != 3 {
+		t.Fatalf("trap did not arm for three actions: %+v", events)
+	}
+	e, _ := b.attackOnce(a, d, attackOpts{}, false)
+	if e.Result != Trapped || e.Damage != 161 || e.PetDamage != 240 || !e.Fall || e.RideHP != 0 ||
+		e.ActorHP != 839 || d.HP != 1000 || d.status[StSleep] != 3 || d.professionTrapTurns != 0 ||
+		!a.Ride.Fell {
+		t.Fatalf("trap did not redirect and split its 400 damage: %+v", e)
+	}
+}
+
+func TestProfessionTrapPriorityAndRemoval(t *testing.T) {
+	b := New(rnd(9))
+	a := player(0)
+	a.Atk, a.HP, a.MaxHP = 200, 2000, 2000
+	d := &Fighter{Slot: 10, HP: 2000, MaxHP: 2000, Vanish: 1, Absorb: 1, Reflect: 1}
+	b.Add(a)
+	b.Add(d)
+	d.dizzy = 1
+	d.professionTrapTurns, d.professionTrapDamage = 1, 130
+	for _, want := range []Result{Vanished, Absorbed, Reflected} {
+		e, _ := b.attackOnce(a, d, attackOpts{}, false)
+		if e.Result != want || d.professionTrapTurns != 1 {
+			t.Fatalf("trap took priority over %s: %+v", want, e)
+		}
+	}
+	a.Weapon = data.ItemBow
+	e, _ := b.attackOnce(a, d, attackOpts{}, false)
+	if e.Result == Trapped || d.professionTrapTurns != 1 || d.HP == 2000 {
+		t.Fatalf("bow should damage the target without triggering the trap: %+v", e)
+	}
+	a.Weapon = -1
+	var ev []Event
+	b.useProfessionSkill(a, Command{Kind: Profession, Target: 10, ProfessionRank: 1,
+		ProfessionSkill: &data.ProfessionSkill{ID: 24, Name: "双重攻击"}}, &ev)
+	if len(ev) != 2 || ev[0].Result != Feint || ev[1].Result == Trapped || d.professionTrapTurns != 0 {
+		t.Fatalf("double attack failed to remove a trap: %+v", ev)
+	}
+	d.professionTrapTurns = 1
+	d.tickProfessionModifiers(&ev)
+	if d.professionTrapTurns != 0 {
+		t.Fatal("trap persisted after expiry")
+	}
+}
+
+func TestProfessionTrapInCombo(t *testing.T) {
+	for _, vanish := range []int{0, 1} {
+		b := New(rnd(9))
+		a, partner := player(0), player(1)
+		for _, f := range []*Fighter{a, partner} {
+			f.Atk, f.HP, f.MaxHP = 200, 1000, 1000
+			b.Add(f)
+		}
+		partner.Ride = &Mount{HP: 100, MaxHP: 100, Def: 20}
+		d := &Fighter{Slot: 10, HP: 1000, MaxHP: 1000, Vanish: vanish,
+			professionTrapTurns: 1, professionTrapDamage: 130}
+		b.Add(d)
+		cmds := map[int]Command{0: {Kind: Attack, Target: 10}, 1: {Kind: Attack, Target: 10}}
+		group := []turnAction{{slot: 0, f: a}, {slot: 1, f: partner}}
+		var ev []Event
+		b.executeCombo(group, cmds, &ev)
+		if len(ev) != 2 || ev[vanish].Result != Trapped || d.professionTrapTurns != 0 {
+			t.Fatalf("trap should intercept a single combo hit, initial guard=%d: %+v", vanish, ev)
+		}
+		if vanish == 0 && (d.HP >= 1000 || ev[1].Result == Trapped) {
+			t.Fatalf("remaining combo hit should still damage the defender: %+v", ev)
+		}
+		if vanish == 1 && (ev[0].Result != Vanished || ev[1].RideHP != partner.rideHP() || d.HP != 1000) {
+			t.Fatalf("final trapped hit lost its attacker state: %+v", ev)
+		}
+	}
+}
+
 func TestProfessionDoubleAttackUsesFeintBeforeStrike(t *testing.T) {
 	for _, tc := range []struct {
 		absorb, vanish, reflect int

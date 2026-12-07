@@ -41,6 +41,37 @@ export class BattleScreen {
         break;
       case "absorb":
         // 光之精灵`,
+		`      case "reflect": {`, `      case "trap": {
+        sfx(hitSe, a.x);
+        this.hitMark(a, now, false, false);
+        this.popup(a, now, { text: String(e.damage), color: FONT.RED });
+        a.hp = e.actorHp;
+        a.play(ANIM.DAMAGE, now);
+        a.shakeUntil = now + 32 * FRAME;
+        if (e.petDamage > 0) this.popup(a, now, { text: String(e.petDamage), color: FONT.RED, dy: 25 });
+        if (a.f.rideMaxHp > 0) {
+          a.rideHp = e.rideHp;
+          if (e.fall) {
+            a.f.sprite = a.f.fallSprite;
+            if (a.f.slot === this.me) this.host.chat("你的座骑受伤过重，已退出战斗。", FONT.YELLOW);
+          }
+        }
+        if (a.hp <= 0) {
+          a.dead = true;
+          a.status = 0;
+          if (e.fly) {
+            a.motion = null;
+            sfx(11, a.x);
+            const dx = a.x - t.x, dy = a.y - t.y, len = Math.hypot(dx, dy) || 1;
+            a.fly = [dx / len * 63 / FRAME, dy / len * 63 / FRAME];
+            if (a.f.slot === this.me) this.host.chat("你被击飞了！", FONT.YELLOW);
+          } else {
+            this.knockback(a, t, now, true, true);
+          }
+        }
+        return;
+      }
+      case "reflect": {`,
 		`        const name = ["回避", "攻", "防", "敏"][e.stat - 37] ?? "";`,
 		`        if (e.stat === 1) {
           steps.push(this.waitStep(350, (now) => {

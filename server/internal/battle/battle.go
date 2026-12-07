@@ -159,16 +159,18 @@ type Fighter struct {
 	fox, foxSave            int       // 媚惑术：变成小狐狸的回合（0 没有）、原来的形象
 	imprecate               [3][2]int // 咒 / 恩 / 祝：每回合的量、剩下的次数（item.go）
 	// skill2.go 的持续效果
-	dizzy               int // 晕眩（憾甲一击，CHAR_WORKDIZZY）：剩下的行动次数，> 0 不能行动
-	skillDuck, duckP    int // 闪避术（MYSKILLDUCK / DUCKPOWER）：剩下的回合、自动闪避的机率
-	dexTurns, dexP      int // 束缚 / 风之吹息（MYSKILLDEX）：剩下的回合、敏捷加减（耐力的 %）
-	professionModifiers [3]professionModifier
-	professionDuck      bool
-	professionHit       int // current-turn adjustment to WORKHITRIGHT
-	professionAimTurns  int
-	professionAimAmount int
-	vary                int    // 暗月变身：变身中剩下的行动次数
-	varySave            [4]int // 变身前的 FixAtk / FixDef / FixQuick / Sprite
+	dizzy                int // 晕眩（憾甲一击，CHAR_WORKDIZZY）：剩下的行动次数，> 0 不能行动
+	skillDuck, duckP     int // 闪避术（MYSKILLDUCK / DUCKPOWER）：剩下的回合、自动闪避的机率
+	dexTurns, dexP       int // 束缚 / 风之吹息（MYSKILLDEX）：剩下的回合、敏捷加减（耐力的 %）
+	professionModifiers  [3]professionModifier
+	professionDuck       bool
+	professionHit        int // current-turn adjustment to WORKHITRIGHT
+	professionAimTurns   int
+	professionAimAmount  int
+	professionTrapTurns  int
+	professionTrapDamage int
+	vary                 int    // 暗月变身：变身中剩下的行动次数
+	varySave             [4]int // 变身前的 FixAtk / FixDef / FixQuick / Sprite
 }
 
 func (f *Fighter) Side() int { return f.Slot / SideOffset }
@@ -289,6 +291,7 @@ const (
 	Vanished  Result = "vanish"
 	Absorbed  Result = "absorb"
 	Reflected Result = "reflect"
+	Trapped   Result = "trap"
 )
 
 // Event 是回合中按顺序发生的一个行动，客户端照此播放动画。
@@ -949,7 +952,7 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	if o.div > 1 && dmg > 0 {
 		dmg = max(1, int(float64(dmg)/o.div))
 	}
-	barrier := d.Vanish > 0 || d.Absorb > 0 || d.Reflect > 0
+	barrier := d.Vanish > 0 || d.Absorb > 0 || d.Reflect > 0 || d.professionTrapTurns > 0
 	if o.tear > 0 && d.Side() != a.Side() && !barrier {
 		// 撕裂伤口（BATTLE_S_AttackDamage）：加上对方（与骑宠）缺的 HP 的 %；对方满血时整下没有伤害
 		lost := d.MaxHP - d.HP
@@ -980,7 +983,9 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 			e.Result = Normal
 		}
 	}
-	if dmg > 0 && d.status[StSleep] > 0 {
+	trapsHit := !o.noBarrier && d.Vanish == 0 && d.Absorb == 0 && d.Reflect == 0 &&
+		d.professionTrapTurns > 0 && !a.throwing()
+	if dmg > 0 && d.status[StSleep] > 0 && !trapsHit {
 		d.status[StSleep] = 0 // BATTLE_DamageWakeUp：挨打就醒
 	}
 	if o.lightTake != "" && dmg > 0 {
@@ -1004,6 +1009,9 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 			a.HP, a.KilledBy = 0, d.Slot
 		}
 		e.Result, e.Damage, e.HP, e.Status, e.ActorHP = Reflected, dmg, d.HP, d.Status(), a.HP
+		return e, false
+	case dmg > 0 && trapsHit:
+		springProfessionTrap(a, d, &e)
 		return e, false
 	}
 	if dmg > 0 && b.OnHit != nil {

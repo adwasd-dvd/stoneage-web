@@ -21,9 +21,12 @@ func ProfessionUse(skill data.ProfessionSkill, proficiency int) (ProfessionSkill
 	case 22, 23, 24, 38, 40, 51:
 	case 35, 36, 37:
 		use.Self = true
-	case 21:
+	case 21, 47:
 		use.Self = true
 		use.Rank = min(10, max(1, (proficiency/100-1)/10+1))
+		if skill.ID == 47 {
+			break
+		}
 		switch {
 		case use.Rank >= 10:
 			use.MP = 50
@@ -61,7 +64,7 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 		return
 	}
 	skill := c.ProfessionSkill
-	if skill.ID == 21 || skill.ID == 35 || skill.ID == 36 || skill.ID == 37 {
+	if skill.ID == 21 || skill.ID == 35 || skill.ID == 36 || skill.ID == 37 || skill.ID == 47 {
 		if target == f {
 			b.useProfessionAssist(f, c, ev)
 		}
@@ -96,6 +99,7 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 	case 24: // PROFESSION_CHAIN_ATK_2
 		target.Absorb = max(0, target.Absorb-1)
 		target.Vanish = max(0, target.Vanish-1)
+		target.professionTrapTurns = 0
 		*ev = append(*ev, Event{Actor: f.Slot, Kind: Attack, Target: target.Slot, Guardian: -1,
 			Result: Feint, Combo: true, Skill: skill.Name, HP: target.HP, RideHP: target.rideHP(),
 			Status: target.Status(), ActorHP: f.HP, ActorMP: f.MP})
@@ -118,7 +122,7 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 	case 40: // PROFESSION_DEAD_ATTACK
 		if f.HP <= 10 {
 			*ev = append(*ev, Event{Actor: f.Slot, Kind: Magic, Target: f.Slot, Guardian: -1,
-				Result: MagicFail, Skill: skill.Name, HP: f.HP, Status: f.Status(), ActorMP: f.MP})
+				Result: MagicFail, Skill: skill.Name, HP: f.HP, Status: f.Status(), ActorMP: f.MP, RideHP: f.rideHP()})
 			return
 		}
 		before := f.HP
@@ -156,13 +160,23 @@ const (
 func (b *Battle) useProfessionAssist(f *Fighter, c Command, ev *[]Event) {
 	skill, rank := c.ProfessionSkill, c.ProfessionRank
 	e := Event{Actor: f.Slot, Target: f.Slot, Kind: Magic, Result: MagicHit, HP: f.HP,
-		Status: f.Status(), Guardian: -1, Skill: skill.Name, Effect: skill.AttackSprite, ActorMP: f.MP}
+		Status: f.Status(), Guardian: -1, Skill: skill.Name, Effect: skill.AttackSprite, ActorMP: f.MP, RideHP: f.rideHP()}
 	if skill.ID == 21 && f.skillDuck > 0 {
 		e.Result = MagicFail
 		*ev = append(*ev, e)
 		return
 	}
 	*ev = append(*ev, e)
+	if skill.ID == 47 {
+		turns := 1
+		if rank >= 10 {
+			turns = 3
+		} else if rank >= 5 {
+			turns = 2
+		}
+		f.professionTrapTurns, f.professionTrapDamage = turns, 100+rank*30
+		return
+	}
 	if skill.ID == 37 {
 		// GMSV sets the removal amount and timer, but leaves WORKHITRIGHT alone here.
 		f.professionAimTurns, f.professionAimAmount = 2, 100
@@ -216,6 +230,9 @@ func (f *Fighter) applyProfessionModifiers() {
 }
 
 func (f *Fighter) tickProfessionModifiers(ev *[]Event) {
+	if f.professionTrapTurns > 0 {
+		f.professionTrapTurns--
+	}
 	if f.professionAimTurns > 0 {
 		f.professionAimTurns--
 		if f.professionAimTurns == 0 {
@@ -230,4 +247,49 @@ func (f *Fighter) tickProfessionModifiers(ev *[]Event) {
 			}
 		}
 	}
+}
+
+// springProfessionTrap redirects the hit to the attacker. The outgoing damage
+// only determines whether it activates; damage and mounting use the trap owner's skill.
+func springProfessionTrap(attacker, defender *Fighter, ev *Event) {
+	defender.professionTrapTurns = 0
+	full := defender.professionTrapDamage
+	damage := full
+	if attacker.riding() {
+		mountDefense := attacker.Ride.Def
+		guard := attacker.Def + mountDefense
+		if guard == 0 {
+			// The reference divides by zero when the two working defences cancel.
+			mountDefense, guard = attacker.RiderDamageShare()
+		}
+		damage = full*mountDefense/guard + 1
+		pet := full - damage + 1
+		attacker.Ride.HP = max(0, min(attacker.Ride.MaxHP, attacker.Ride.HP-pet))
+		ev.PetDamage = max(0, pet)
+		ev.Fall = attacker.Ride.HP == 0
+		attacker.Ride.Fell = ev.Fall
+	}
+	overkill := max(0, damage-attacker.HP)
+	attacker.HP = max(0, min(attacker.MaxHP, attacker.HP-damage))
+	if attacker.status[StSleep] > 0 {
+		attacker.status[StSleep] = 0
+	}
+	if attacker.HP == 0 {
+		attacker.KilledBy, attacker.KilledRide = defender.Slot, defender.riding()
+		if attacker.Sprite != 101813 && attacker.Sprite != 101814 {
+			threshold := int(float64(attacker.MaxHP)*1.2 + 20)
+			attacker.ultimate += overkill
+			switch {
+			case full >= threshold:
+				ev.Fly = 2
+			case overkill > 0 && attacker.ultimate >= threshold:
+				ev.Fly = 1
+			}
+			if ev.Fly > 0 {
+				attacker.Flown, attacker.ultimate = true, 0
+			}
+		}
+	}
+	ev.Result, ev.Damage, ev.ActorHP = Trapped, max(0, damage), attacker.HP
+	ev.HP, ev.Status, ev.RideHP = defender.HP, defender.Status(), attacker.rideHP()
 }

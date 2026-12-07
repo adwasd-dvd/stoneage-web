@@ -94,7 +94,7 @@ func (b *Battle) executeCombo(group []turnAction, cmds map[int]Command, ev *[]Ev
 	var impact comboImpact
 	for i, f := range participants {
 		e, _ := b.attackOnce(f, defender, attackOpts{name: "合击", combined: &impact}, false)
-		if i == len(participants)-1 {
+		if i == len(participants)-1 && (e.Result != Trapped || impact.player > 0) {
 			impact.apply(f, defender, &e)
 		}
 		*ev = append(*ev, e)
