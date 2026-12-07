@@ -385,3 +385,76 @@ func TestPlayerAssistRunsNativeGoaya(t *testing.T) {
 		}
 	})
 }
+
+func TestDarkCaveEntryShared(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "dark-cave-entry", 300, 157, 209)
+	c.Level = 80
+	client := &fakeClient{}
+	w.Enter(c, client)
+	id := int(c.ID)
+	w.Do(func() {
+		e := w.players[id]
+		w.placeOnFloor(e, 300, 157, 209, 0)
+		w.Rules.EncounterRate = 0
+		for _, event := range transNeedEvents {
+			e.setEventDone(event)
+		}
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: "quest:dark-cave-entry", Action: "start"})
+	w.Do(func() {
+		now, clock := w.now(), w.now
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		e := w.players[id]
+		for range 500 {
+			if e.assistTask == nil || e.assistTask.state != "running" {
+				break
+			}
+			now = now.Add(time.Second)
+			w.tickPlayerAssistTasks()
+		}
+		if e.floor != 32001 || e.assistTask != nil {
+			t.Errorf("player stopped at %d (%d,%d), task %+v", e.floor, e.x, e.y, e.assistTask)
+		}
+	})
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		library := filepath.Join(t.TempDir(), "scripts.json")
+		if err := os.WriteFile(library, []byte(`{"Version":1,"Programs":[]}`), 0o600); err != nil {
+			t.Error(err)
+			return
+		}
+		if _, err := w.LoadAIResidentScripts(library); err != nil {
+			t.Error(err)
+			return
+		}
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 300, 157, 209)
+		e.char.Level, e.char.HP = 80, -1
+		for _, event := range transNeedEvents {
+			e.setEventDone(event)
+		}
+		program := w.aiActors.activityScripts["dark-cave-entry"]
+		if program == nil || !w.startResidentActivityScript(e, program, "dark-cave-entry") {
+			t.Error("resident could not start the shared activity")
+			return
+		}
+		now, clock := w.now(), w.now
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		for range 500 {
+			if p.resident.script == nil {
+				break
+			}
+			now = now.Add(time.Second)
+			w.stepResidentScript(e)
+		}
+		if e.floor != 32001 || p.resident.script != nil {
+			t.Errorf("resident stopped at %d (%d,%d), goal %q", e.floor, e.x, e.y, p.goal)
+		}
+	})
+}

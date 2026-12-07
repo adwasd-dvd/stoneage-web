@@ -43,6 +43,12 @@ var residentHeroIslandEntryScript = activities.Script{
 	Code:    [][]string{{"activity", "hero-island-entry"}},
 }
 
+var residentDarkCaveEntryScript = activities.Script{
+	ID: "native-dark-cave-entry", Title: "漆黑洞窟入洞", Category: "任务",
+	Purpose: "从吉鲁岛西侧通过漆黑洞窟的两道原生守卫",
+	Code:    [][]string{{"activity", "dark-cave-entry"}},
+}
+
 func (w *World) reserveAdultRiteBag(e *entity) bool {
 	if e.aiActor == nil || e.aiActor.resident == nil || e.char.Level < 30 || e.eventDone(4) ||
 		w.exBagEntries(e, 2417) >= adultRiteBagSlots || w.freeBagSlots(e) > adultRiteBagSlots {
@@ -251,6 +257,18 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		}
 	}
 	step, ok := plan.Next(state)
+	if ok && plan.ID == "dark-cave-entry" {
+		goal := aiWaypoint{x: step.Target.At[0], y: step.Target.At[1], radius: 1}
+		if !goal.reached(e.x, e.y) && len(w.aiResidentPath(e, goal)) == 0 {
+			return activities.Step{}, false
+		}
+		for _, event := range transNeedEvents {
+			if !e.eventDone(event) {
+				step.Blocked = "请先完成四大洞窟"
+				break
+			}
+		}
+	}
 	if ok && !state.Complete && plan.ID == "genou-cave" && step.Phase == "" {
 		// The same physical guards and doorway can be used on both visits.
 		step.Phase = "accept"

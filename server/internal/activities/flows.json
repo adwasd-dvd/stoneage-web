@@ -1,5 +1,28 @@
 [
   {
+    "ID": "dark-cave-entry",
+    "Title": "漆黑洞窟入洞",
+    "Source": "原生 300 号地图的两道漆黑洞窟守卫",
+    "Level": 80,
+    "CompletionFloor": 32001,
+    "Solo": true,
+    "RunMinutes": 10,
+    "Stage": [
+      {
+        "Phase": "accept",
+        "Title": "通过漆黑洞窟外门",
+        "Require": {"Floor": 300, "NotReachable": [105, 228]},
+        "Target": {"Floor": 300, "At": [103, 228], "To": 300, "Action": "gate"}
+      },
+      {
+        "Phase": "accept",
+        "Title": "进入漆黑洞窟",
+        "Require": {"Floor": 300},
+        "Target": {"Floor": 300, "At": [108, 225], "To": 32001, "Action": "gate"}
+      }
+    ]
+  },
+  {
     "ID": "hero-island-entry",
     "Title": "英雄岛入岛",
     "Source": "original/npc/poru/wpm_500_470_470；萨姆吉尔村黑乌力",
