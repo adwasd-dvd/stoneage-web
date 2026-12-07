@@ -566,6 +566,8 @@ func (s *session) handleWorld(m proto.Message) {
 		w.PetItemEquip(id, m.Pet, m.From, m.To)
 	case *proto.ItemUse:
 		w.ItemUse(id, m.Slot, m.Target)
+	case *proto.ProfessionFieldUse:
+		w.ProfessionFieldUse(id, m.Slot)
 	case *proto.MagicUse:
 		w.MagicUse(id, m.Slot, m.Target)
 	case *proto.ItemDrop:

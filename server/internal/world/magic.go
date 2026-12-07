@@ -37,7 +37,7 @@ func (w *World) equipMagic(e *entity, slot int) (*data.Magic, int) {
 	}
 	it := e.inv[slot]
 	def := w.game.Items[it.ID]
-	if def == nil || w.game.Battle == nil {
+	if def == nil || w.game.Battle == nil || offhandWeapon(slot, def) {
 		return nil, 0
 	}
 	id, mp := def.MagicID, def.MagicMP

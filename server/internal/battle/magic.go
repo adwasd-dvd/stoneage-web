@@ -29,6 +29,15 @@ type MagicSkill struct {
 	Lv, Res, AtkExp, DefExp [4]int
 }
 
+// EquippedMagic holds the separate equipment values for spirit and profession magic.
+type EquippedMagic struct {
+	SpiritResist                         [4]int
+	Dodge                                int
+	ProfessionResist                     [3]int
+	ProfessionSuit                       [3]int
+	Weakness, Barrier, Silence, Dismount int
+}
+
 // 咒术的效果动画（anim_tbl.h）
 const (
 	sprMagicUser   = 100600 // MAGIC_EFFECT_USER
@@ -561,6 +570,9 @@ func (b *Battle) attackMagic(f *Fighter, c Command, ev *[]Event) {
 		} else if t.Enemy() {
 			R = int(float64(t.Level) * 0.5)
 		}
+		if t.Player {
+			R += t.EquippedMagic.SpiritResist[elem]
+		}
 		if t.magStatus == magResist && R > 0 {
 			R += R * t.magN / 100
 		}
@@ -610,7 +622,7 @@ func (b *Battle) attackMagic(f *Fighter, c Command, ev *[]Event) {
 func (b *Battle) magicDodge(t *Fighter, elem int) bool {
 	luck := 0.0
 	if t.Player {
-		luck = float64(t.Luck) * 3
+		luck = float64(t.Luck)*3 + float64(t.EquippedMagic.Dodge)*0.9
 		if t.Mag != nil {
 			luck += float64(t.Mag.Res[elem]) * 0.15
 		}

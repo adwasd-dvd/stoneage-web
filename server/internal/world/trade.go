@@ -203,8 +203,8 @@ func (w *World) tradePut(me, other *tradeSide, kind string, slot, amount int) bo
 		}
 		n := 0
 		for i, x := range me.items {
-			if x[0] == slot { // 同一格再放一次：多放一个（不能超过那一叠）
-				if x[1] >= it.count() {
+			if x[0] == slot { // 同一格再放一次：多放一个，不能超出原叠和人物上限
+				if !def.CanPile || x[1] >= min(it.count(), w.inventoryPileLimit(e)) {
 					return false
 				}
 				me.items[i][1]++
@@ -299,6 +299,25 @@ func cloneInventory(inv *inventory) *inventory {
 	return c
 }
 
+// receiveTradePiles applies the recipient's limit on a transaction copy.
+func (w *World) receiveTradePiles(recipient *entity, inv *inventory, items []*Item) bool {
+	limit := w.inventoryPileLimit(recipient)
+	for _, it := range items {
+		if limit == 0 {
+			return false
+		}
+		for remaining := it.count(); remaining > 0; {
+			part := *it
+			part.Pile = min(remaining, limit)
+			if w.addItem(inv, &part) < 0 {
+				return false
+			}
+			remaining -= part.Pile
+		}
+	}
+	return true
+}
+
 // tradeSwap 是 TRADE_CheckTradeList + TRADE_HandleTrade：检查空间后一次换完。
 func (w *World) tradeSwap(t *trade) bool {
 	a, b := t.sides[0], t.sides[1]
@@ -307,24 +326,16 @@ func (w *World) tradeSwap(t *trade) bool {
 	}
 	invA, invB := cloneInventory(a.e.inv), cloneInventory(b.e.inv)
 	fromA, fromB := tradeTake(invA, a.items), tradeTake(invB, b.items)
-	fits := func(inv *inventory, items []*Item) bool {
-		for _, it := range items {
-			if w.addItem(inv, it) < 0 {
-				return false
-			}
-		}
-		return true
-	}
 	ok := true
 	short := func(side, other *tradeSide, what string) {
 		w.sysMsg(side.e, "交易後"+what, colorYellow)
 		w.sysMsg(other.e, "对方交易後"+what, colorYellow)
 		ok = false
 	}
-	if !fits(invA, fromB) {
+	if !w.receiveTradePiles(a.e, invA, fromB) {
 		short(a, b, "物品栏位不足。")
 	}
-	if !fits(invB, fromA) {
+	if !w.receiveTradePiles(b.e, invB, fromA) {
 		short(b, a, "物品栏位不足。")
 	}
 	freePets := func(s *tradeSide) int { return s.e.pets.freeCount() + len(s.pets) }

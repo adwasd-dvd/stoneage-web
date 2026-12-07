@@ -22,6 +22,7 @@ type Config struct {
 	Addr            string      `yaml:"addr"`            // 监听地址
 	Data            string      `yaml:"data"`            // 原版 gmsv 数据（含 map/ 与 npc/）
 	FishingAreaData string      `yaml:"fishingAreaData"` // 渔村区域数据包
+	ProfessionData  string      `yaml:"professionData"`  // 职业技能与教官参考数据包
 	DB              string      `yaml:"db"`              // SQLite 数据库文件
 	Assets          string      `yaml:"assets"`          // 导出的网页资源（tools/asset-export 生成）
 	Client          string      `yaml:"client"`          // 客户端页面（含 index.html 与 dist/）
@@ -207,7 +208,7 @@ func loadConfig() (Config, string, error) {
 		}
 	}
 	base := filepath.Dir(path)
-	for _, p := range []*string{&cfg.Data, &cfg.FishingAreaData, &cfg.DB, &cfg.Assets, &cfg.Client, &cfg.TLSCert, &cfg.TLSKey} {
+	for _, p := range []*string{&cfg.Data, &cfg.FishingAreaData, &cfg.ProfessionData, &cfg.DB, &cfg.Assets, &cfg.Client, &cfg.TLSCert, &cfg.TLSKey} {
 		if *p != "" && !filepath.IsAbs(*p) {
 			*p = filepath.Join(base, *p)
 		}

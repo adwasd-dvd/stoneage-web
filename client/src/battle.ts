@@ -34,6 +34,7 @@ const CG = {
 };
 // 异常状态动画（oft.cpp set_single_jujutsu），下标为状态编号 1 毒 2 麻 3 眠 4 石 5 醉 6 乱 7 虚 8 剧 9 障 10 默
 const STATUS_SPR = [0, 100555, 100551, 100553, 100550, 100552, 100554, 101420, 101417, 101421, 101419];
+const CONTROL_STATUS: Record<number, string> = { 15: "树根缠绕", 16: "天罗地网" };
 const ST_NOCAST = 10;
 // 咒术（battlemenu.cpp BattleButtonJujutsu）：窗口 MakeWindowDisp(520, 140, 271, 281)（_NEW_WIN_POS_，不平移），底图 CG_JUJUTU_WND
 const JUJUTU = { WND: 26068, X: 520, Y: 140, W: 271, H: 281, EFFECT_USER: 100600 };
@@ -918,7 +919,11 @@ export class BattleScreen {
    * 经过每个人时结算，再飞回手上；接住时做挥手动作 16 帧。
    */
   private boomerangSteps(a: Fighter, group: BattleEvent[]): Step[] {
-    const hits = group.flatMap((e) => { const t = this.fighters.get(e.target); return t ? [{ e, t }] : []; });
+    const hits = group.flatMap((e) => {
+      const guardian = e.guardian >= 0 ? this.fighters.get(e.guardian) : undefined;
+      const t = guardian ?? this.fighters.get(e.target);
+      return t ? [{ e, t }] : [];
+    });
     if (hits.length === 0) return [];
     const steps: Step[] = [];
     let launched = false, at = 0;
@@ -974,6 +979,7 @@ export class BattleScreen {
    * （oft.cpp bow 12、axe_shadow / stone_shadow / boomerang 252），所以呼叫的地方另外给。
    */
   private applyHit(e: BattleEvent, t: Fighter, a: Fighter, now: number, hitSe = damageSe(a.hitMarker)) {
+    const redirected = e.result === "reflect" || e.result === "trap";
     switch (e.result) {
       case "dodge": {
         // 闪避：往攻击者的反方向一闪再回来（SE 8）；攻击者正站在面前，所以就是背着他退一步
@@ -1010,15 +1016,16 @@ export class BattleScreen {
         this.popup(t, now, { text: String(e.damage), color: FONT.GREEN });
         t.shakeUntil = now + 8 * FRAME;
         break;
-      case "reflect": {
+      case "reflect":
+      case "trap": {
         // 镜之精灵（ATT_REFLEX）：SPR_mirror 盖在目标身上，攻击者自己挨这一下：红字、受伤动作、抖 32 帧，死了就倒
-        this.animOnce(FX.MIRROR, t.x, t.y - 32, now);
+        if (e.result === "reflect") this.animOnce(FX.MIRROR, t.x, t.y - 32, now);
         sfx(hitSe, a.x);
         this.hitMark(a, now, false, false);
         this.popup(a, now, { text: String(e.damage), color: FONT.RED });
         a.play(ANIM.DAMAGE, now);
         a.shakeUntil = now + 32 * FRAME;
-        if (e.actorHp <= 0) { a.dead = true; a.status = 0; a.dying = true; a.deadAt = 0; this.knockback(a, t, now, true, true); }
+        if (e.actorHp <= 0 && !e.fly) { a.dead = true; a.status = 0; a.dying = true; a.deadAt = 0; this.knockback(a, t, now, true, true); }
         break;
       }
       default: {
@@ -1034,26 +1041,29 @@ export class BattleScreen {
       }
     }
     t.hp = e.hp; t.status = e.status;
-    if (t.f.rideMaxHp > 0 && t.rideHp > 0) {
+    const damaged = redirected ? a : t;
+    if (damaged.f.rideMaxHp > 0 && damaged.rideHp > 0 && (!redirected || e.petDamage > 0 || e.fall)) {
       // BATTLE_DamageSub：骑宠分到的伤害（BH 的 p），骑宠 HP 到 0 就落马，换回人的形象
-      if (e.petDamage > 0) this.popup(t, now, { text: String(e.petDamage), color: FONT.RED, dy: 25 });
-      t.rideHp = e.rideHp;
+      if (e.petDamage > 0) this.popup(damaged, now, { text: String(e.petDamage),
+        color: e.result === "absorb" ? FONT.GREEN : FONT.RED, dy: 25 });
+      damaged.rideHp = e.rideHp;
       if (e.fall) {
-        t.rideHp = 0;
-        t.f.sprite = t.f.fallSprite;
-        if (t.f.slot === this.me) this.host.chat("你的座骑受伤过重，已退出战斗。", FONT.YELLOW);
+        damaged.rideHp = 0;
+        damaged.f.sprite = damaged.f.fallSprite;
+        if (damaged.f.slot === this.me) this.host.chat("你的座骑受伤过重，已退出战斗。", FONT.YELLOW);
       }
     }
     if (e.actorHp > a.hp) this.popup(a, now, { text: String(e.actorHp - a.hp), color: FONT.GREEN });
     a.hp = e.actorHp;
     if (e.fly) {
-      t.motion = null;
+      damaged.motion = null;
       // 击飞（oft.cpp case 55：ATT_AKO1 / AKO2）：朝攻击者的反方向以每帧 63 像素飞出画面（SE 11），飞出去就离场；服务端已把他请出战斗
-      t.dead = true; t.status = 0; t.play(ANIM.DAMAGE, now);
-      sfx(11, t.x);
-      const dx = t.x - a.x, dy = t.y - a.y, len = Math.hypot(dx, dy) || 1;
-      t.fly = [dx / len * 63 / FRAME, dy / len * 63 / FRAME];
-      if (t.f.slot === this.me) this.host.chat("你被击飞了！", FONT.YELLOW);
+      damaged.dead = true; damaged.status = 0; damaged.play(ANIM.DAMAGE, now);
+      sfx(11, damaged.x);
+      const source = redirected ? t : a;
+      const dx = damaged.x - source.x, dy = damaged.y - source.y, len = Math.hypot(dx, dy) || 1;
+      damaged.fly = [dx / len * 63 / FRAME, dy / len * 63 / FRAME];
+      if (damaged.f.slot === this.me) this.host.chat("你被击飞了！", FONT.YELLOW);
     } else if (e.dead) {
       t.dead = true; t.status = 0;
       if (!this.quick) this.slowUntil = Math.max(this.slowUntil, now + Math.max(0, t.shakeUntil - now)); // 打倒的瞬间到他抖完：慢动作
@@ -1267,7 +1277,12 @@ export class BattleScreen {
       // 头顶名字（BattleNameDisp：F11 开关，全部 20 人 "名字 LVn"，自己与自己的宠物黄字）；敌人的常显（原版要滑鼠移上去才显示）
       if (!a.dead && (a.f.slot >= 10 || this.host.names())) ui.texts.push({ x: Math.round(a.x), y: Math.round(a.y - 96), text: `${a.f.name} LV${a.f.level}`, color: a.f.slot === this.me || a.f.slot === this.me + 5 ? FONT.YELLOW : FONT.WHITE, align: "center" });
       // 异常状态动画（katino）
-      if (a.status > 0 && !a.dead) this.animAt(STATUS_SPR[a.status], a.x, a.y - 64, now);
+      if (!a.dead) {
+        const control = CONTROL_STATUS[a.status];
+        const statusSprite = STATUS_SPR[a.status];
+        if (control) ui.texts.push({ x: Math.round(a.x), y: Math.round(a.y - 64), text: control, color: FONT.YELLOW, align: "center" });
+        else if (statusSprite) this.animAt(statusSprite, a.x, a.y - 64, now);
+      }
       // 己方头顶的血条（HpMeterDisp）
       if (a.f.slot >= 10 || a.dead || a.hp <= 0) continue;
       const mx = Math.round(a.x), my = Math.round(a.y - 80);

@@ -79,9 +79,10 @@ type entity struct {
 	visible              map[int]bool // 玩家当前能看到的实体
 	stepTokens           float64
 	lastStep             time.Time
-	npc                  *data.NPC    // NPC 才有：对话行为与内容
-	follow               *entity      // 溜着的宠物（地上的 "pet" 物件，petfollow.go；CHAR_WORKPETFOLLOW）
-	evWarp               int          // 任务交换 NPC 的 NpcWarp 下一个位置的序号（CHAR_WORK_EVENTWARP，0 当 1）
+	npc                  *data.NPC // NPC 才有：对话行为与内容
+	follow               *entity   // 溜着的宠物（地上的 "pet" 物件，petfollow.go；CHAR_WORKPETFOLLOW）
+	evWarp               int       // 任务交换 NPC 的 NpcWarp 下一个位置的序号（CHAR_WORK_EVENTWARP，0 当 1）
+	professionEncounter  professionEncounterEffect
 	cep                  int          // 遇敌值（原版 CONNECT_get_CEP）
 	watch                *battleRoom  // 正在观战的那场（watch.go），不能走动
 	bus                  *bus         // 会走动的 NPC（bus.go）：巴士 / 飞机的路线与状态
@@ -404,6 +405,11 @@ func (w *World) Enter(c store.Character, cl Client) {
 		}
 		e.inv = parseInventory(c.Items)
 		w.unequipProfession(e)
+		if migrateProfessionSkills(e) {
+			_, limit := w.maxHPMP(e)
+			e.char.MP = min(e.char.MP, limit)
+			w.saveProgress(e)
+		}
 
 		e.pets = parsePets(c.Pets)
 		e.magic = parseMagic(c.Magic)
@@ -856,6 +862,11 @@ func (w *World) talkNPC(p, n *entity) {
 			w.face(p, n)
 			w.freePetSkillShopOpen(p, n)
 		}
+	case "welfare":
+		if dist <= 2 {
+			w.face(p, n)
+			w.professionShopOpen(p, n, 0)
+		}
 	case "Action":
 		if dist > 1 {
 			return
@@ -1114,6 +1125,8 @@ func (w *World) chatLocked(charID int, channel, text string, color, area int) {
 					w.petSkillShopOpen(e, o)
 				case o.npc.Function == "NPC_FreePetSkill" && !o.hidden():
 					w.freePetSkillShopOpen(e, o)
+				case o.npc.Function == "welfare" && !o.hidden():
+					w.professionShopOpen(e, o, 0)
 				case o.npc.Function == "Riderman" && !o.hidden():
 					w.ridermanTalk(e, o)
 				case o.npc.Function == "ExChangeMan" && strings.Contains(o.npc.Arg, "KeyWord"):
