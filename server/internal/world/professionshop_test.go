@@ -173,6 +173,24 @@ func TestProfessionTeachersUseReferenceCatalog(t *testing.T) {
 			t.Errorf("wrong enclose skill at %d: %+v", i, got)
 		}
 	}
+	place(advanced)
+	w.Do(func() {
+		p := w.players[id]
+		p.char.Profession, p.char.ProfessionPoints, p.char.Gold = professionFighter, 1, 101000
+		p.char.ProfessionSkills = `[{"ID":23,"Proficiency":7000},{"ID":38,"Proficiency":6999}]`
+	})
+	buy(advanced, "2", "二刀流", "70")
+	w.Do(func() {
+		w.players[id].char.ProfessionSkills = `[{"ID":23,"Proficiency":7000},{"ID":38,"Proficiency":7000}]`
+	})
+	buy(advanced, "2", "二刀流", "您学习了")
+	flushSaves(w)
+	saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil || json.Unmarshal([]byte(saved.ProfessionSkills), &list) != nil ||
+		len(list) != 3 || list[2] != (learnedProfessionSkill{ID: 43, Proficiency: 1000}) ||
+		saved.Gold != 1000 || saved.ProfessionPoints != 0 {
+		t.Fatalf("wrong dual weapon purchase: skills=%q gold=%d points=%d error=%v", saved.ProfessionSkills, saved.Gold, saved.ProfessionPoints, err)
+	}
 	place(hunter)
 	win := open(hunter)
 	if win.Buttons&BtnNext == 0 {

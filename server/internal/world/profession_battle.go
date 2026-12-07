@@ -73,6 +73,7 @@ func (w *World) practiceProfessionPassive(e *entity, f *battle.Fighter, practice
 			practice == battle.PracticeProfessionFire && skill.Function == "PROFESSION_FIRE_PRACTICE" ||
 			practice == battle.PracticeProfessionThunder && skill.Function == "PROFESSION_THUNDER_PRACTICE" ||
 			practice == battle.PracticeProfessionIce && skill.Function == "PROFESSION_ICE_PRACTICE" ||
+			practice == battle.PracticeProfessionDualWeapon && skill.Function == "PROFESSION_DUAL_WEAPON" ||
 			practice == battle.PracticeProfessionWeapon && skill.Function == "PROFESSION_WEAPON_FOCUS" && strings.Contains(skill.Options, weapon)
 		if match {
 			w.growProfessionSkill(e, learned, slot, skill)

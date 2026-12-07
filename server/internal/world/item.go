@@ -84,6 +84,33 @@ func (w *World) addItem(inv *inventory, it *Item) int {
 	return -1
 }
 
+// dualWeaponScale follows ITEM_equipEffect's physical rank calculation.
+func dualWeaponScale(e *entity) int {
+	if e.char.Profession == professionFighter {
+		for _, skill := range learnedProfessionSkills(e) {
+			if skill.ID == 43 {
+				return 20 + 3*battle.ProfessionAttackRank(skill.Proficiency)
+			}
+		}
+	}
+	return 0
+}
+
+func offhandWeapon(slot int, def *data.ItemDef) bool {
+	return slot == data.SlotShield && def != nil && data.EquipSlot(def.Type) == data.SlotArm
+}
+
+// playerEquipSlot follows ITEM_getEquipPlace for a weapon moved out of the bag.
+func (w *World) playerEquipSlot(e *entity, def *data.ItemDef) int {
+	slot := data.EquipSlot(def.Type)
+	if slot == data.SlotArm && def.Type != data.ItemBow && e.inv[data.SlotShield] == nil {
+		if held := w.itemDef(e.inv[data.SlotArm]); held != nil && held.Type != data.ItemBow && dualWeaponScale(e) > 0 {
+			return data.SlotShield
+		}
+	}
+	return slot
+}
+
 type equipmentCombatBonuses struct {
 	hit, parry, attachPile int
 	magic                  battle.EquippedMagic
@@ -91,7 +118,7 @@ type equipmentCombatBonuses struct {
 
 // equipMods 是 ITEM_equipEffect：所有装备的能力加总。参数里写了"攻""防""敏""体""气""运""魅""回"的，那一项是百分比。
 // items 是装备着的那几格（角色的装备位或宠物身上的道具），base 是不含装备时的攻、防、敏、HP、MP（用于百分比）。
-func (w *World) equipMods(items []*Item, base [5]int, profession int, pet bool) (mods [data.ModCount]int, attrib [4]int, combat equipmentCombatBonuses) {
+func (w *World) equipMods(items []*Item, base [5]int, profession int, pet bool, offhandScale int) (mods [data.ModCount]int, attrib [4]int, combat equipmentCombatBonuses) {
 	keys := []string{"攻", "防", "敏", "体", "气", "运", "魅", "回"}
 	for slot, it := range items {
 		if it == nil {
@@ -101,14 +128,24 @@ func (w *World) equipMods(items []*Item, base [5]int, profession int, pet bool) 
 		if def == nil || def.NeedProfession > 0 && def.NeedProfession != profession {
 			continue
 		}
+		offhand := !pet && offhandWeapon(slot, def)
+		if offhand && offhandScale == 0 {
+			continue
+		}
 		for i := range mods {
 			v := it.Mods[i]
-			if i < len(keys) && strings.Contains(def.Argument, keys[i]) && i < len(base) {
+			if offhand {
+				v = v * offhandScale / 100
+			} else if i < len(base) && strings.Contains(def.Argument, keys[i]) {
 				v = base[i] * v / 100
 			}
 			mods[i] += v
 		}
-		if pet || slot != data.SlotShield || def.Type == data.ItemWShield {
+		if offhand {
+			combat.hit += def.HitBonus * offhandScale / 100
+			combat.parry += def.Parry * offhandScale / 100
+			combat.attachPile += def.AttachPile * offhandScale / 100
+		} else if pet || slot != data.SlotShield || def.Type == data.ItemWShield {
 			combat.hit += def.HitBonus
 			combat.parry += def.Parry
 			combat.attachPile += def.AttachPile
@@ -241,12 +278,20 @@ func (w *World) sendInventory(e *entity) {
 		if def == nil {
 			continue
 		}
-		msg.Items = append(msg.Items, invItem(i, it, def))
+		x := invItem(i, it, def)
+		if i >= data.EquipSlots {
+			x.Equip = w.playerEquipSlot(e, def)
+		} else if offhandWeapon(i, def) {
+			x.Equip = i
+		}
+		if offhandWeapon(x.Equip, def) {
+			x.Params = itemParams(def, it, dualWeaponScale(e))
+		}
 		// 装备着的道具带的咒术（CHAR_makeStatusString 的 "J"：精灵窗口列出的内容）
 		if m, mp := w.equipMagic(e, i); m != nil {
-			x := &msg.Items[len(msg.Items)-1]
 			x.Magic, x.MagicMemo, x.MagicMp, x.MagicField, x.MagicTarget, x.MagicDead, x.MagicFunc, x.MagicOption = m.Name, m.Comment, mp, m.Field, m.Target, m.Dead, m.Func, m.Option
 		}
+		msg.Items = append(msg.Items, x)
 	}
 	e.client.Send(msg)
 	w.refreshQuests(e) // 用道具记进度的任务（JOT 的检查证明石）跟着道具栏变
@@ -259,7 +304,7 @@ func invItem(slot int, it *Item, def *data.ItemDef) proto.InvItem {
 	x := proto.InvItem{Slot: slot, ID: it.ID, Name: def.Name, Image: def.Image, Memo: def.Memo,
 		Level: def.Level, Pile: it.count(), Type: def.Type, Field: def.Field, Target: def.Target,
 		Usable: def.UseFunc != "" && (def.Type == data.ItemOther || def.Type == data.ItemDish), Equip: data.EquipSlot(def.Type),
-		Params: itemParams(def, it), Damage: itemDamage(def, it), Merged: it.Merged, Alch: "杂", Jigsaw: jigsawArg(it, def)}
+		Params: itemParams(def, it, 100), Damage: itemDamage(def, it), Merged: it.Merged, Alch: "杂", Jigsaw: jigsawArg(it, def)}
 	if it.Name != "" {
 		x.Name = it.Name
 	}
@@ -284,21 +329,22 @@ func invItem(slot int, it *Item, def *data.ItemDef) proto.InvItem {
 // itemParams 是 ITEM_makeItemStatusString 里（原版注释掉的）paramshow：这件道具实际的能力值。
 // 道具产生时各项在 [最小, 最大] 之间随机，说明文字（effectstring）写的是固定值，这里列出真正的数值；
 // 参数写了"攻""防"等字的那一项是百分比（ITEM_equipEffect），加上 %。没有任何加减的道具回传空字串。
-func itemParams(def *data.ItemDef, it *Item) string {
+func itemParams(def *data.ItemDef, it *Item, scale int) string {
 	names := [data.ModCount]string{"攻", "防", "敏", "体", "气", "运", "魅", "回避", "必杀"}
 	keys := []string{"攻", "防", "敏", "体", "气", "运", "魅", "回"}
 	var parts []string
 	for i, v := range it.Mods {
+		v = v * scale / 100
 		if v == 0 {
 			continue
 		}
 		s := fmt.Sprintf("%s%+d", names[i], v)
-		if i < len(keys) && strings.Contains(def.Argument, keys[i]) {
+		if scale == 100 && i < len(keys) && strings.Contains(def.Argument, keys[i]) {
 			s += "%"
 		}
 		parts = append(parts, s)
 	}
-	if def.Attrib >= 1 && def.Attrib <= 4 && def.AttribValue != 0 {
+	if scale > 0 && def.Attrib >= 1 && def.Attrib <= 4 && def.AttribValue != 0 {
 		parts = append(parts, fmt.Sprintf("%s%+d", []string{"地", "水", "火", "风"}[def.Attrib-1], def.AttribValue/10))
 	}
 	return strings.Join(parts, " ")
@@ -375,7 +421,7 @@ func (w *World) canEquip(e *entity, it *Item, slot int) error {
 	if def == nil {
 		return fmt.Errorf("不明的道具")
 	}
-	place := data.EquipSlot(def.Type)
+	place := w.playerEquipSlot(e, def)
 	if place < 0 {
 		return fmt.Errorf("这个道具不能装备")
 	}
@@ -405,8 +451,9 @@ func (w *World) canEquip(e *entity, it *Item, slot int) error {
 	if e.char.Str*100 < def.NeedStr || e.char.Dex*100 < def.NeedDex || e.char.Trans < def.NeedTrans {
 		return fmt.Errorf("能力不够，无法装备")
 	}
-	// _ITEM_EQUITSPACE：拿弓时不能装盾（ITEM_getEquipPlace 对弓回 -1）
-	if def.Type == data.ItemBow && e.inv[data.SlotShield] != nil && slot == data.SlotArm {
+	// The reference _TRUMP_EQUIPMENT build permits a bow in the main hand
+	// without removing an existing offhand item. Keep the legacy check for other characters.
+	if def.Type == data.ItemBow && e.inv[data.SlotShield] != nil && dualWeaponScale(e) == 0 {
 		return fmt.Errorf("装备盾牌时不能使用弓")
 	}
 	return nil
@@ -415,7 +462,9 @@ func (w *World) canEquip(e *entity, it *Item, slot int) error {
 // unequipProfession 是 _CHAR_PROFESSION 上线时的修正（char.c）：与人物职业不合的装备拿下放进道具栏（道具栏满了就留在身上，但没有效果）。
 func (w *World) unequipProfession(e *entity) {
 	for i := 0; i < data.EquipSlots; i++ {
-		if d := w.itemDef(e.inv[i]); d != nil && d.NeedProfession > 0 && d.NeedProfession != e.char.Profession {
+		d := w.itemDef(e.inv[i])
+		if d != nil && (d.NeedProfession > 0 && d.NeedProfession != e.char.Profession ||
+			offhandWeapon(i, d) && dualWeaponScale(e) == 0) {
 			it := e.inv[i]
 			e.inv[i] = nil
 			if w.addItem(e.inv, it) < 0 {
@@ -474,16 +523,24 @@ func (w *World) ItemMove(charID, from, to int) {
 				}
 			} else {
 				def := w.game.Items[it.ID]
-				if def == nil || data.EquipSlot(def.Type) < 0 {
+				if def == nil {
 					return
 				}
-				to = data.EquipSlot(def.Type)
+				to = w.playerEquipSlot(e, def)
+				if to < 0 {
+					return
+				}
 				if to == data.SlotDeco1 && inv[to] != nil && inv[data.SlotDeco2] == nil {
 					to = data.SlotDeco2
 				}
 			}
 		}
 		other := inv[to]
+		if from < data.EquipSlots && to < data.EquipSlots &&
+			(offhandWeapon(from, w.itemDef(it)) || offhandWeapon(to, w.itemDef(other))) {
+			w.itemMsg(e, "请先将武器卸下到道具栏。")
+			return
+		}
 		if to < data.EquipSlots {
 			if err := w.canEquip(e, it, to); err != nil {
 				w.itemMsg(e, err.Error())
@@ -552,7 +609,7 @@ func (w *World) recovery(arg string) (hp, mp, charm int, full bool) {
 func (w *World) ItemMoveLocked(e *entity, from int) {
 	it := e.inv[from]
 	def := w.game.Items[it.ID]
-	to := data.EquipSlot(def.Type)
+	to := w.playerEquipSlot(e, def)
 	if to == data.SlotDeco1 && e.inv[to] != nil && e.inv[data.SlotDeco2] == nil {
 		to = data.SlotDeco2
 	}

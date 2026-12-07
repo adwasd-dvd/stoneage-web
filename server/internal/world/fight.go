@@ -257,7 +257,12 @@ func (w *World) joinRoom(room *battleRoom, m *entity, slot int) {
 	b := room.b
 	if b.OnProfessionPractice == nil {
 		b.OnProfessionPractice = func(f *battle.Fighter, practice battle.ProfessionPractice) {
-			w.practiceProfessionPassive(room.member(f.Slot), f, practice)
+			e := room.member(f.Slot)
+			w.practiceProfessionPassive(e, f, practice)
+			if practice == battle.PracticeProfessionWeapon && e != nil && e.char.Profession == professionFighter &&
+				w.itemDef(e.inv[data.SlotArm]) != nil && w.itemDef(e.inv[data.SlotShield]) != nil {
+				w.practiceProfessionPassive(e, f, battle.PracticeProfessionDualWeapon)
+			}
 		}
 	}
 	p := w.playerFighter(m, slot)
@@ -334,7 +339,11 @@ func (w *World) stats(e *entity) workStats {
 	if e.inv == nil {
 		return s
 	}
-	mods, attr, combat := w.equipMods(e.inv[:data.EquipSlots], [5]int{d.Atk, d.Def, d.Quick, d.HP, baseMP}, c.Profession, false)
+	offhandScale := 0
+	if offhandWeapon(data.SlotShield, w.itemDef(e.inv[data.SlotShield])) {
+		offhandScale = dualWeaponScale(e)
+	}
+	mods, attr, combat := w.equipMods(e.inv[:data.EquipSlots], [5]int{d.Atk, d.Def, d.Quick, d.HP, baseMP}, c.Profession, false, offhandScale)
 	// ITEM_equipEffect：攻击力最少 0，防御力与敏捷最少 -100（会是负数，状态窗口照样显示负数）
 	s.Atk = max(0, s.Atk+mods[data.ModAtk])
 	s.Def = max(minDefQuick, s.Def+mods[data.ModDef])

@@ -25,6 +25,7 @@ const (
 	PracticeProfessionThunder
 	PracticeProfessionIce
 	PracticeProfessionStatusRecovery
+	PracticeProfessionDualWeapon
 )
 
 // BATTLE_ProfessionStatusSeq checks the remaining abnormal turns after
