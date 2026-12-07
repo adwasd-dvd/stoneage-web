@@ -669,6 +669,8 @@ func (w *World) ItemMoveLocked(e *entity, from int) {
 		w.itemMsg(e, err.Error())
 		return
 	}
-	e.inv[from], e.inv[to] = e.inv[to], it
+	off := e.inv[to]
+	e.inv[from], e.inv[to] = off, it
+	w.equipChanged(e, off, it)
 	w.itemsChanged(e)
 }

@@ -320,7 +320,6 @@ func (w *World) battleField(e *entity) int {
 type workStats struct {
 	battle.PhysicalEquipment
 	Suit                                                        battle.EquipmentSuit
-	SuitWater                                                   int
 	Atk, Def, Quick, MaxHP, MaxMP, Charm, Luck, Avoid, Critical int
 	Attr                                                        [4]int
 	HitBonus, Parry, AttachPile                                 int
@@ -367,7 +366,7 @@ func (w *World) stats(e *entity) workStats {
 	for i := range s.Attr {
 		s.Attr[i] = max(0, min(100, s.Attr[i]+attr[i]))
 	}
-	w.applyEquipmentSuit(e.inv, &s)
+	e.equipmentSuit.apply(&s)
 	return s
 }
 

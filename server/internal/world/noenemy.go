@@ -68,7 +68,7 @@ func (w *World) randEnemyPass(e *entity) bool {
 func (w *World) itemAttach(e *entity, def *data.ItemDef) {
 	switch def.AttachFunc {
 	case "ITEM_suitEquip":
-		e.water = w.stats(e).SuitWater
+		w.refreshEquipmentSuit(e)
 	case "ITEM_equipNoenemy":
 		if noenHere(itemArg(def, "noen"), e.floor) {
 			w.sysMsg(e, "一道奇异的光芒隐藏了你的行踪。", colorWhite)
@@ -86,7 +86,7 @@ func (w *World) itemAttach(e *entity, def *data.ItemDef) {
 func (w *World) itemDetach(e *entity, def *data.ItemDef) {
 	switch def.DetachFunc {
 	case "ITEM_ResuitEquip":
-		e.water = w.stats(e).SuitWater
+		w.refreshEquipmentSuit(e)
 	case "ITEM_remNoenemy":
 		if noenHere(itemArg(def, "noen"), e.floor) {
 			w.sysMsg(e, "环绕着你的光芒消失了。", colorWhite)
