@@ -1,8 +1,10 @@
 package world
 
 import (
+	"cmp"
 	"context"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -16,26 +18,35 @@ const (
 )
 
 type residentPacing struct {
-	resumeAt         time.Time
-	hostLimit        int
-	ticks            uint64
-	acceleratedTicks uint64
-	actions          uint64
-	moves            uint64
-	battleRounds     uint64
-	sampleAt         time.Time
-	sampleActions    uint64
-	sampleMoves      uint64
-	sampleRounds     uint64
-	sampleMode       string
-	nextBatch        time.Time
-	admissionLimit   int
-	headroomSamples  int
+	resumeAt          time.Time
+	hostLimit         int
+	ticks             uint64
+	acceleratedTicks  uint64
+	actions           uint64
+	moves             uint64
+	battleRounds      uint64
+	sampleAt          time.Time
+	sampleActions     uint64
+	sampleMoves       uint64
+	sampleRounds      uint64
+	sampleMode        string
+	nextBatch         time.Time
+	admissionLimit    int
+	admissionPriority map[string]int
+	headroomSamples   int
 }
 
 // EnableResidentPacing is configured after loading residents and before Run.
-func (w *World) EnableResidentPacing() {
+func (w *World) EnableResidentPacing(priorityKeys ...string) {
 	w.residentPace = &residentPacing{resumeAt: w.now().Add(residentIdleDelay), hostLimit: 1}
+	for _, key := range priorityKeys {
+		if key = strings.TrimSpace(key); key != "" {
+			if w.residentPace.admissionPriority == nil {
+				w.residentPace.admissionPriority = make(map[string]int)
+			}
+			w.residentPace.admissionPriority[key] = 1
+		}
+	}
 	w.aiActors.residentRescue = true
 }
 
@@ -147,6 +158,11 @@ func (w *World) adjustResidentAdmission() (total, paused int) {
 	switch {
 	case active > p.admissionLimit:
 		w.rnd.Shuffle(len(candidates), func(i, j int) { candidates[i], candidates[j] = candidates[j], candidates[i] })
+		if len(p.admissionPriority) > 0 {
+			slices.SortStableFunc(candidates, func(a, b *aiActorProfile) int {
+				return cmp.Compare(p.admissionPriority[a.key], p.admissionPriority[b.key])
+			})
+		}
 		for _, actor := range candidates[:min(len(candidates), active-p.admissionLimit)] {
 			actor.suspended = true
 			w.removeAIActor(actor)
@@ -154,6 +170,11 @@ func (w *World) adjustResidentAdmission() (total, paused int) {
 		}
 	case active < p.admissionLimit:
 		now := w.now()
+		if len(p.admissionPriority) > 0 {
+			slices.SortStableFunc(resting, func(a, b *aiActorProfile) int {
+				return cmp.Compare(p.admissionPriority[b.key], p.admissionPriority[a.key])
+			})
+		}
 		for i, actor := range resting[:min(len(resting), p.admissionLimit-active)] {
 			actor.suspended = false
 			actor.nextStep = now.Add(time.Duration(i) * time.Second)
