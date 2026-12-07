@@ -603,8 +603,8 @@ func residentEarthFangHunter(room *battleRoom) *entity {
 	return nil
 }
 
-// The hero can land the task hit while other residents clear ghosts or help
-// weaken a healthy target. Loot still belongs to the native attack result.
+// Clear the ghosts together before weakening a lone fang target. The hero
+// takes the finishing attacks, with loot still assigned by the native fight.
 func residentEarthFangTarget(ft *fight, hunter *entity) int {
 	var fang, other *battle.Fighter
 	for _, foe := range ft.b.F {
@@ -619,11 +619,11 @@ func residentEarthFangTarget(ft *fight, hunter *entity) int {
 			other = foe
 		}
 	}
-	if ft == hunter.fight && fang != nil {
-		return fang.Slot
-	}
 	if other != nil {
 		return other.Slot
+	}
+	if ft == hunter.fight && fang != nil {
+		return fang.Slot
 	}
 	if fang != nil && ft == residentEarthFangWeakener(ft.room, hunter, fang) {
 		return fang.Slot

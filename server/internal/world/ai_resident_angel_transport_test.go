@@ -341,8 +341,8 @@ func TestResidentAngelMissionRescuerLeavesFangTargetForHero(t *testing.T) {
 		w.activateBattleRescues(hero.fight.room)
 		w.aiBattleCommands(hero)
 		w.aiBattleCommands(helper)
-		if cmd := hero.fight.cmd; cmd == nil || cmd.Kind != battle.Attack || cmd.Target != fang.Slot {
-			t.Errorf("the hero should attack the fang target: %+v", cmd)
+		if cmd := hero.fight.cmd; cmd == nil || cmd.Kind != battle.Attack || cmd.Target != ghost.Slot {
+			t.Errorf("the hero should join the rescue's first attacks against the ghost: %+v", cmd)
 		}
 		if cmd := helper.fight.cmd; cmd == nil || cmd.Kind != battle.Attack || cmd.Target != ghost.Slot {
 			t.Errorf("rescue should clear the ghost instead of joining the fang attack: %+v", cmd)
@@ -354,6 +354,11 @@ func TestResidentAngelMissionRescuerLeavesFangTargetForHero(t *testing.T) {
 			t.Errorf("one eligible helper should help weaken a healthy lone fang enemy: %+v", cmd)
 		}
 		fang.HP = 1
+		hero.fight.cmd, hero.fight.petCmd = nil, nil
+		w.aiBattleCommands(hero)
+		if cmd := hero.fight.cmd; cmd == nil || cmd.Kind != battle.Attack || cmd.Target != fang.Slot {
+			t.Errorf("the hero should switch to the fang target after defeating the ghost: %+v", cmd)
+		}
 		heroFighter := hero.fight.b.F[hero.fight.slot]
 		heroFighter.HP = heroFighter.MaxHP * 2 / 3
 		w.addItem(helper.inv, w.newItem(w.game.Items[1506]))
