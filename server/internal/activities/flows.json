@@ -1548,6 +1548,66 @@
     ]
   },
   {
+    "ID": "hero-island-rescue",
+    "Title": "英雄岛前传 · 寻找失踪的孙女",
+    "Source": "poru/boy02、wpm_5509_35_35、boss.arg、boy04；ASSA 红暴任务",
+    "Event": 63,
+    "Solo": true,
+    "RunMinutes": 120,
+    "EscapeWild": true,
+    "Reward": {
+      "Minutes": 25,
+      "Pets": ["龙王奖励宠物"],
+      "Unlock": "可向玛丽娜丝接下四颗圣石的委托"
+    },
+    "Stage": [
+      {
+        "Phase": "accept",
+        "Title": "向走失孙女的老爷爷接下委托",
+        "DialogueEvent": 63,
+        "Target": {"Floor": 5500, "At": [12, 18], "Action": "exchange", "NPC": "poru/boy02"}
+      },
+      {
+        "Phase": "submit",
+        "Title": "登上波拉山并向龙王交还委托",
+        "DialogueEvent": 63,
+        "FreePets": 1,
+        "Target": {"Floor": 5511, "At": [17, 12], "Action": "exchange", "NPC": "poru/boy04"}
+      }
+    ],
+    "Travel": [
+      {
+        "Floor": 500, "At": [355, 341], "To": 5500, "Action": "walk",
+        "Checkpoints": [[276, 351], [307, 352], [335, 341]]
+      },
+      {"Floor": 5500, "At": [0, 19], "To": 500, "Action": "walk"},
+      {
+        "Floor": 500, "At": [599, 469], "To": 5501, "Action": "walk",
+        "Checkpoints": [[335, 341], [307, 352], [295, 367], [337, 398], [384, 416], [431, 453], [467, 502], [516, 503], [543, 488], [577, 468]]
+      },
+      {"Floor": 5501, "At": [0, 56], "To": 500, "Action": "walk"},
+      {"Floor": 5501, "At": [56, 5], "To": 5502, "Action": "walk"},
+      {"Floor": 5502, "At": [30, 53], "To": 5501, "Action": "walk"},
+      {"Floor": 5502, "At": [54, 42], "To": 5503, "Action": "walk"},
+      {"Floor": 5503, "At": [16, 84], "To": 5502, "Action": "walk"},
+      {"Floor": 5503, "At": [27, 15], "To": 5504, "Action": "walk"},
+      {"Floor": 5504, "At": [14, 191], "To": 5503, "Action": "walk"},
+      {"Floor": 5504, "At": [11, 6], "To": 5505, "Action": "walk"},
+      {"Floor": 5505, "At": [44, 89], "To": 5504, "Action": "walk"},
+      {"Floor": 5505, "At": [16, 19], "To": 5506, "Action": "walk"},
+      {"Floor": 5506, "At": [13, 54], "To": 5505, "Action": "walk"},
+      {"Floor": 5506, "At": [6, 4], "To": 5507, "Action": "walk"},
+      {"Floor": 5507, "At": [18, 60], "To": 5506, "Action": "walk"},
+      {"Floor": 5507, "At": [17, 9], "To": 5508, "Action": "walk"},
+      {"Floor": 5508, "At": [51, 52], "To": 5507, "Action": "walk"},
+      {"Floor": 5508, "At": [54, 4], "To": 5509, "Action": "walk"},
+      {"Floor": 5509, "At": [22, 39], "To": 5508, "Action": "walk"},
+      {"Floor": 5509, "At": [37, 35], "To": 5510, "Action": "gate"},
+      {"Floor": 5510, "At": [53, 17], "To": 5511, "Action": "battle", "NPC": "poru/boss.arg"},
+      {"Floor": 5511, "At": [26, 18], "To": 500, "Action": "walk"}
+    ]
+  },
+  {
     "ID": "hero-shell",
     "Title": "不可思议的贝壳",
     "Source": "original/npc/sainasu/event/event02.create；原版 NPC SP 分支",
@@ -1823,6 +1883,7 @@
       "Minutes": 18,
       "Unlock": "涛之圣石，可进入相应的水雷练级区",
       "SpendItems": [
+        2471,
         2474
       ]
     },
@@ -1831,7 +1892,7 @@
     "Event": 56,
     "Item": 2478,
     "Quantity": 1,
-    "RunMinutes": 300,
+    "RunMinutes": 600,
     "EscapeWild": true,
     "RecordFloors": [
       1000,
@@ -1861,13 +1922,16 @@
           "Action": "exchange",
           "NPC": "poru/team01"
         },
-        "FreeBag": 1
+        "FreeBag": 2
       },
       {
         "Phase": "submit",
         "Title": "将 30 级迪欧和采伐许可证交给米兰达",
         "Require": {
-          "ActiveEvents": [64, 56],
+          "ActiveEvents": [
+            64,
+            56
+          ],
           "Item": 2478,
           "PetTemplate": 719,
           "PetLevel": 30
@@ -2232,9 +2296,542 @@
         "RecordFrom": [
           100
         ]
+      },
+      {
+        "Phase": "accept",
+        "Title": "从波拉岛山路进入玛丽娜丝谷地",
+        "Require": {
+          "Finished": 63, "NotActive": 64, "NotFinished": 64,
+          "Floor": 500, "MinX": 199, "MinY": 319
+        },
+        "Target": {
+          "Floor": 500, "At": [199, 320], "To": 500, "Action": "walk",
+          "Checkpoints": [
+            [577, 468], [543, 488], [516, 503], [467, 502], [431, 453],
+            [384, 416], [337, 398], [295, 367], [262, 358], [229, 355], [210, 343], [202, 320]
+          ]
+        }
+      },
+      {
+        "Phase": "accept",
+        "Title": "穿过玛丽娜丝房间外的谷地入口",
+        "Require": {
+          "Finished": 63, "NotActive": 64, "NotFinished": 64,
+          "Floor": 500, "MinX": 163, "MaxX": 168, "MinY": 309, "MaxY": 313
+        },
+        "Target": {"Floor": 500, "At": [164, 310], "To": 500, "Action": "walk"}
+      },
+      {
+        "Title": "向玛丽娜丝接下寻找四颗圣石的委托",
+        "DialogueType": "request",
+        "DialogueEvent": 64,
+        "Require": {
+          "Finished": 63,
+          "NotActive": 64,
+          "NotFinished": 64
+        },
+        "Target": {
+          "Floor": 5530,
+          "At": [
+            31,
+            6
+          ],
+          "Action": "exchange",
+          "NPC": "poru/mary"
+        },
+        "Phase": "accept"
+      },
+      {
+        "Title": "向泰坦队员接回收遗失公文委托",
+        "DialogueType": "request",
+        "DialogueEvent": 65,
+        "Require": {
+          "Active": 64,
+          "NotActive": 65,
+          "NotFinishedEvents": [
+            55,
+            65
+          ]
+        },
+        "Target": {
+          "Floor": 500,
+          "At": [
+            438,
+            407
+          ],
+          "Action": "exchange",
+          "NPC": "poru/titan"
+        },
+        "Phase": "accept"
+      },
+      {
+        "Title": "从萨姆吉尔队员处找回第一份公文",
+        "DialogueType": "exchange",
+        "DialogueEvent": -1,
+        "Require": {
+          "Active": 64,
+          "ActiveEvents": [
+            65
+          ],
+          "MissingItem": 18551,
+          "NotFinishedEvents": [
+            55
+          ]
+        },
+        "Target": {
+          "Floor": 500,
+          "At": [
+            306,
+            316
+          ],
+          "Action": "exchange",
+          "NPC": "poru/mary02"
+        },
+        "FreeBag": 1
+      },
+      {
+        "Title": "从萨姆吉尔队员处找回第二份公文",
+        "DialogueType": "exchange",
+        "DialogueEvent": -1,
+        "Require": {
+          "Active": 64,
+          "ActiveEvents": [
+            65
+          ],
+          "Item": 18551,
+          "MissingItem": 18552,
+          "NotFinishedEvents": [
+            55
+          ]
+        },
+        "Target": {
+          "Floor": 500,
+          "At": [
+            306,
+            316
+          ],
+          "Action": "exchange",
+          "NPC": "poru/mary02"
+        },
+        "FreeBag": 1
+      },
+      {
+        "Title": "把两份公文交还泰坦队员领取部队通行证",
+        "DialogueType": "exchange",
+        "DialogueEvent": 65,
+        "Require": {
+          "Active": 64,
+          "ActiveEvents": [
+            65
+          ],
+          "Item": 18551,
+          "MissingItem": 0,
+          "Items": [
+            18551,
+            18552
+          ],
+          "NotFinishedEvents": [
+            55
+          ]
+        },
+        "Target": {
+          "Floor": 500,
+          "At": [
+            438,
+            407
+          ],
+          "Action": "exchange",
+          "NPC": "poru/titan"
+        },
+        "FreeBag": 1
+      },
+      {
+        "Title": "向泰坦队长报告并接下训练鲁乌的任务",
+        "DialogueType": "request",
+        "DialogueEvent": 66,
+        "Require": {
+          "Active": 64,
+          "Finished": 65,
+          "NotActive": 66,
+          "NotFinished": 66,
+          "NotFinishedEvents": [
+            55
+          ]
+        },
+        "Target": {
+          "Floor": 5532,
+          "At": [
+            31,
+            13
+          ],
+          "Action": "exchange",
+          "NPC": "poru/team01"
+        }
+      },
+      {
+        "Title": "从小队长处领取鲁乌",
+        "DialogueType": "exchange",
+        "DialogueEvent": 55,
+        "Require": {
+          "Active": 66,
+          "Finished": 65,
+          "NotFinished": 66,
+          "NotFinishedEvents": [
+            55
+          ]
+        },
+        "Target": {
+          "Floor": 5532,
+          "At": [
+            28,
+            8
+          ],
+          "Action": "exchange",
+          "NPC": "poru/mary04"
+        },
+        "FreePets": 1
+      },
+      {
+        "Title": "从矿坑柜台购买超特级采石权利书",
+        "Require": {
+          "ActiveEvents": [64, 55],
+          "MissingItems": [2474, 2477],
+          "ItemCountItem": 2471,
+          "ItemCountBelow": 5
+        },
+        "FreeBag": 1,
+        "Target": {
+          "Floor": 100, "At": [412, 337], "Action": "buy", "NPC": "genout/ss_100_412_337", "Item": 2477,
+          "Checkpoints": [
+            [625, 512], [605, 553], [599, 568], [580, 540], [552, 512], [537, 484],
+            [509, 456], [481, 428], [453, 400], [427, 372], [434, 344], [420, 325]
+          ]
+        }
+      },
+      {
+        "Title": "在柯尔克矿坑收集 5 份超特级矿石",
+        "Require": {
+          "Active": 64,
+          "ActiveEvents": [
+            55
+          ],
+          "MissingItem": 2474,
+          "ItemCountItem": 2471,
+          "ItemCountBelow": 5
+        },
+        "FreeBag": 1,
+        "Target": {
+          "Floor": 10603,
+          "At": [
+            41,
+            24
+          ],
+          "Action": "encounter",
+          "Encounter": 239
+        }
+      },
+      {
+        "Title": "在矿坑鉴定家处兑换采石鉴定书",
+        "DialogueType": "exchange",
+        "DialogueEvent": -1,
+        "Require": {
+          "Active": 64,
+          "ActiveEvents": [
+            55
+          ],
+          "MissingItem": 2474,
+          "ItemCountItem": 2471,
+          "ItemCountMin": 5
+        },
+        "Target": {
+          "Floor": 10605,
+          "At": [
+            42,
+            36
+          ],
+          "Action": "exchange",
+          "NPC": "sainasu/event/nevent03_3",
+          "Counter": true,
+          "Checkpoints": [[27, 10], [34, 17], [38, 29]]
+        },
+        "FreeBag": 1
+      },
+      {
+        "Title": "去萨姆吉尔医院免费治疗鲁乌",
+        "Require": {
+          "ActiveEvents": [64, 55], "Item": 2474, "PetEnemy": 1483, "PetBelow": 30, "PetClinic": true
+        },
+        "Target": {"Floor": 1005, "At": [17, 13], "Action": "heal-pets"},
+        "RecordFrom": [100]
+      },
+      {
+        "Title": "去萨姆吉尔美容师处提高鲁乌的忠诚",
+        "Require": {
+          "ActiveEvents": [64, 55], "Item": 2474, "PetEnemy": 1483, "PetBelow": 30, "PetCharm": true
+        },
+        "Target": {"Floor": 1005, "At": [25, 15], "Action": "charm-pet"},
+        "RecordFrom": [100, 500]
+      },
+      {
+        "Title": "让鲁乌在萨姆吉尔村外出战练到 4 级",
+        "Require": {
+          "PetEnemy": 1483,
+          "PetBelow": 4,
+          "Active": 64,
+          "ActiveEvents": [
+            55
+          ]
+        },
+        "Target": {
+          "Floor": 100,
+          "At": [
+            599,
+            568
+          ],
+          "Action": "encounter",
+          "Encounter": 65,
+          "PracticePet": 1483,
+          "Checkpoints": [
+            [
+              625,
+              512
+            ],
+            [
+              614,
+              534
+            ],
+            [
+              605,
+              553
+            ]
+          ]
+        },
+        "RecordFrom": [
+          500
+        ]
+      },
+      {
+        "Title": "让鲁乌随队练到 8 级",
+        "Require": {
+          "PetEnemy": 1483,
+          "PetBelow": 8,
+          "PetAtLeast": 4,
+          "Active": 64,
+          "ActiveEvents": [
+            55
+          ]
+        },
+        "Target": {
+          "Floor": 100,
+          "At": [
+            480,
+            554
+          ],
+          "Action": "encounter",
+          "Encounter": 26,
+          "PracticePet": 1483,
+          "Checkpoints": [
+            [
+              599,
+              568
+            ],
+            [
+              592,
+              573
+            ],
+            [
+              564,
+              601
+            ],
+            [
+              536,
+              606
+            ],
+            [
+              508,
+              582
+            ]
+          ],
+          "ExactCheckpoints": true
+        },
+        "RecordFrom": [
+          500
+        ]
+      },
+      {
+        "Title": "让鲁乌随队练到 16 级",
+        "Require": {
+          "PetEnemy": 1483,
+          "PetBelow": 16,
+          "PetAtLeast": 8,
+          "Active": 64,
+          "ActiveEvents": [
+            55
+          ]
+        },
+        "Target": {
+          "Floor": 100,
+          "At": [
+            504,
+            298
+          ],
+          "Action": "encounter",
+          "Encounter": 44,
+          "PracticePet": 1483,
+          "Checkpoints": [
+            [
+              599,
+              568
+            ],
+            [
+              580,
+              540
+            ],
+            [
+              552,
+              512
+            ],
+            [
+              537,
+              484
+            ],
+            [
+              509,
+              456
+            ],
+            [
+              481,
+              428
+            ],
+            [
+              453,
+              400
+            ],
+            [
+              427,
+              372
+            ],
+            [
+              434,
+              344
+            ],
+            [
+              453,
+              316
+            ],
+            [
+              476,
+              290
+            ]
+          ],
+          "ExactCheckpoints": true,
+          "ApproachGuard": "100/sb_ganzo.arg",
+          "GuardPass": [
+            476,
+            290
+          ]
+        },
+        "RecordFrom": [
+          500
+        ]
+      },
+      {
+        "Title": "继续训练鲁乌到 30 级",
+        "Require": {
+          "PetEnemy": 1483,
+          "PetBelow": 30,
+          "PetAtLeast": 16,
+          "Active": 64,
+          "ActiveEvents": [
+            55
+          ]
+        },
+        "Target": {
+          "Floor": 100,
+          "At": [
+            588,
+            362
+          ],
+          "Action": "encounter",
+          "Encounter": 54,
+          "PracticePet": 1483,
+          "Checkpoints": [
+            [
+              599,
+              568
+            ],
+            [
+              580,
+              540
+            ],
+            [
+              552,
+              512
+            ],
+            [
+              537,
+              484
+            ],
+            [
+              509,
+              456
+            ],
+            [
+              481,
+              428
+            ],
+            [
+              453,
+              400
+            ],
+            [
+              427,
+              372
+            ],
+            [
+              434,
+              344
+            ],
+            [
+              453,
+              316
+            ],
+            [
+              476,
+              290
+            ],
+            [
+              504,
+              289
+            ],
+            [
+              532,
+              317
+            ],
+            [
+              560,
+              344
+            ]
+          ],
+          "ExactCheckpoints": true,
+          "ApproachGuard": "100/sb_ganzo.arg",
+          "GuardPass": [
+            476,
+            290
+          ]
+        },
+        "RecordFrom": [
+          500
+        ]
+      },
+      {
+        "Title": "完成英雄岛前传，取得玛丽娜丝委托资格",
+        "Require": {"NotFinished": 63},
+        "Subplan": "hero-island-rescue"
       }
     ],
     "Travel": [
+      {"Floor": 5511, "At": [26, 18], "To": 500, "Action": "walk"},
       {
         "Floor": 500,
         "At": [
@@ -2961,6 +3558,136 @@
           20
         ],
         "To": 1000,
+        "Action": "walk"
+      },
+      {
+        "Floor": 500,
+        "At": [
+          207,
+          309
+        ],
+        "To": 5530,
+        "Action": "walk"
+      },
+      {
+        "Floor": 5530,
+        "At": [
+          23,
+          59
+        ],
+        "To": 500,
+        "Action": "walk"
+      },
+      {
+        "Floor": 500,
+        "At": [
+          450,
+          391
+        ],
+        "To": 5532,
+        "Action": "gate",
+        "Checkpoints": [
+          [288, 367], [295, 391], [314, 410], [350, 410], [389, 410],
+          [425, 410], [430, 397], [447, 391]
+        ]
+      },
+      {
+        "Floor": 5532,
+        "At": [
+          0,
+          22
+        ],
+        "To": 500,
+        "Action": "walk"
+      },
+      {
+        "Floor": 100,
+        "At": [
+          412,
+          339
+        ],
+        "To": 10601,
+        "Action": "gate"
+      },
+      {
+        "Floor": 10601,
+        "At": [
+          45,
+          43
+        ],
+        "To": 10602,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10602,
+        "At": [
+          5,
+          4
+        ],
+        "To": 10603,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10603,
+        "At": [
+          7,
+          45
+        ],
+        "To": 10604,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10604,
+        "At": [
+          4,
+          34
+        ],
+        "To": 10605,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10605,
+        "At": [
+          11,
+          4
+        ],
+        "To": 10604,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10604,
+        "At": [
+          4,
+          3
+        ],
+        "To": 10603,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10603,
+        "At": [
+          7,
+          3
+        ],
+        "To": 10602,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10602,
+        "At": [
+          7,
+          41
+        ],
+        "To": 10601,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10601,
+        "At": [
+          27,
+          49
+        ],
+        "To": 100,
         "Action": "walk"
       }
     ],

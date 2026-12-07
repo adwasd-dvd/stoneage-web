@@ -38,6 +38,9 @@ func replayHeroDio(t *testing.T, resident bool, book string) string {
 	w.Do(func() {
 		e = w.players[id]
 		w.Rules.ShareExp = true
+		// Keep random training loot from taking the bag space required for
+		// the later permit exchanges. A zero multiplier uses the native rate.
+		w.Rules.DropRate = 0.000001
 		if book != "" {
 			w.LoadAssistJourneys(1)
 		}
@@ -50,7 +53,7 @@ func replayHeroDio(t *testing.T, resident bool, book string) string {
 			w.RecordAIHistory = true
 			e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 500, 410, 621)
 		}
-		e.char.Level, e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 80, 160, 240, 240, 240
+		e.char.Level, e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 80, 500, 240, 350, 240
 		// Use a prepared hero. Luck 5 is the native maximum and avoids
 		// opening ambushes that can knock out a newly recruited pet.
 		e.char.Luck = 5

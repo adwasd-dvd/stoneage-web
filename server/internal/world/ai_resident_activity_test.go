@@ -1156,3 +1156,70 @@ func TestResidentHeroWindStoneAcceptsAndRecruitsKamei(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentHeroWaterStoneStartsAtTheNativeFourStoneRequest(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.Rules.EncounterRate = 0
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 500, 207, 309)
+		e.char.Level = 80
+		e.setEventDone(63)
+		now := w.now()
+		w.now = func() time.Time { return now }
+		step := func() {
+			now = now.Add(3 * time.Second)
+			p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
+			w.pursueResidentActivity(e, "hero-water-stone")
+		}
+		for range 500 {
+			if e.eventNow(64) {
+				break
+			}
+			step()
+		}
+		if !e.eventDone(63) || !e.eventNow(64) {
+			t.Errorf("resident did not use the shared native Mary Marina request: floor=%d (%d,%d) done=%v now=%v goal=%s",
+				e.floor, e.x, e.y, e.eventDone(63), e.eventNow(64), p.goal)
+			return
+		}
+		step()
+		if !strings.HasPrefix(p.goal, "涛之圣石 · 向泰坦队员接回收遗失公文委托") {
+			t.Errorf("after accepting Event 64, resident should continue the same Titan activity, goal=%s", p.goal)
+		}
+	})
+}
+
+func TestResidentHeroWaterStoneRecruitsRuuAtTheNativeCaptain(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 5532, 29, 8)
+		e.char.Level = 80
+		e.setEventNow(64)
+		e.setEventNow(66)
+		e.setEventDone(65)
+		plan, ok := playerAssistPlan("quest:hero-water-stone")
+		if !ok {
+			t.Error("missing the shared water stone activity")
+			return
+		}
+		step, ok := w.residentActivityStep(e, plan)
+		if !ok || step.Blocked != "" || step.Target.NPC != "poru/mary04" {
+			t.Errorf("expected to resume at the native Ruu recruitment dialogue, got %+v", step)
+			return
+		}
+		w.executeResidentActivity(e, plan, step)
+		if !e.eventDone(66) || !e.eventNow(55) || activityPracticePetLevel(e, 1483) == 0 {
+			t.Errorf("resident did not receive the native Ruu or resume training: active=%q complete=%q", e.char.NowEvents, e.char.EndEvents)
+		}
+	})
+}

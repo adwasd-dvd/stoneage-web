@@ -128,6 +128,7 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 				return true
 			}
 			if w.now().Before(e.aiActor.resident.nextPetQuest) {
+				run.stagnant = 0
 				return true
 			}
 			if w.nativeActivityComplete(e, plan) {

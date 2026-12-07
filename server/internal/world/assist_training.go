@@ -496,8 +496,15 @@ func (w *World) playerAssistWildPolicy(e *entity, area *data.EncountArea) (flee,
 		}
 		return e.party == nil && nativeRouteAvoidsWild(d.script, e.floor, area), !playerAssistTransport(d)
 	}
-	if task.plan.NeedsEncounter(e.floor, area.Index, func(item int) bool { return w.hasItem(e, item) }, func(enemy int) int { return activeActivityPracticePetLevel(e, enemy) }) {
+	if w.nativeActivityNeedsEncounter(e, task.plan, area) {
 		return false, true
 	}
 	return e.party == nil && task.plan.EscapeWild, false
+}
+
+func (w *World) nativeActivityNeedsEncounter(e *entity, plan activities.Plan, area *data.EncountArea) bool {
+	return area != nil && plan.NeedsEncounter(e.floor, area.Index,
+		func(item int) bool { return w.hasItem(e, item) },
+		func(item int) int { return w.countItem(e, item) },
+		func(enemy int) int { return activeActivityPracticePetLevel(e, enemy) })
 }

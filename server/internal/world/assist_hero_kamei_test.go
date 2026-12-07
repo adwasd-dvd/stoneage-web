@@ -118,7 +118,7 @@ func TestHeroWindStoneReissueUsesNativeReward(t *testing.T) {
 		e.setEventNow(64)
 		e.setEventDone(57)
 		plan, _ := playerAssistPlan("quest:hero-wind-stone")
-		if playerAssistNeedsPetConfirmation(e, plan) || len(playerAssistSpendItems(e, plan)) != 0 {
+		if playerAssistNeedsPetConfirmation(e, plan) || len(w.playerAssistSpendItems(e, plan)) != 0 {
 			t.Error("replacement should require no pet or item payment")
 			return
 		}

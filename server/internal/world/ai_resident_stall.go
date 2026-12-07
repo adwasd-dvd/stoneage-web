@@ -151,7 +151,7 @@ func (w *World) residentStallAssistJourney(e *entity, id string) (learnedAssistR
 		return learnedAssistRoute{}, false
 	}
 	plan, _, reason := w.playerLearnedActivityStep(e, *route.Activity, route.Guard)
-	return route, reason == "" && !playerAssistNeedsPetConfirmation(e, plan) && len(playerAssistSpendItems(e, plan)) == 0
+	return route, reason == "" && !playerAssistNeedsPetConfirmation(e, plan) && len(w.playerAssistSpendItems(e, plan)) == 0
 }
 
 func (w *World) startResidentStallAssist(e *entity, offered, chosen string) bool {
