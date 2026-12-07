@@ -218,6 +218,7 @@ func (w *World) residentPetHealingCommand(ft *fight, pet *battle.Fighter) *battl
 	if pet.Loyalty < 55 || pet.Status() == battle.StNocast {
 		return nil
 	}
+	committed := residentCommittedPetHealing(ft, pet.Side())
 	var best *data.Skill
 	bestAmount, bestValue := 0, 0
 	for slot, skill := range pet.Skills {
@@ -238,17 +239,22 @@ func (w *World) residentPetHealingCommand(ft *fight, pet *battle.Fighter) *battl
 					ft.cmd.Kind == battle.UseItem && ft.cmd.ItemFunc == "ITEM_useRecovery" && strings.Contains(ft.cmd.ItemArg, "体")) {
 				continue
 			}
-			missing := ally.MaxHP - ally.HP
+			ownMissing, mountMissing := ally.MaxHP-ally.HP, 0
+			mountHP := 0
 			if mount := ally.Ride; mount != nil && !mount.Fell && mount.HP > 0 {
-				missing += mount.MaxHP - mount.HP
-				urgent = urgent || mount.HP*5 <= mount.MaxHP*3
+				mountHP, mountMissing = mount.HP, mount.MaxHP-mount.HP
 			}
+			totalMissing := ownMissing + mountMissing
+			reserved := min(committed, totalMissing)
+			ownRecovery := reserved * ownMissing / max(1, totalMissing)
+			missing := totalMissing - reserved
 			if missing > 0 {
 				value += min(missing, amount)
 				if missing >= max(8, ally.MaxHP/6) {
 					wounded++
 				}
-				urgent = urgent || ally.HP*5 <= ally.MaxHP*3
+				urgent = urgent || (ally.HP+ownRecovery)*5 <= ally.MaxHP*3 ||
+					mountHP > 0 && (mountHP+reserved-ownRecovery)*5 <= ally.Ride.MaxHP*3
 			}
 		}
 		if (urgent || wounded >= 2 && value >= min(amount/2, pet.MaxHP/2)) &&
@@ -260,4 +266,23 @@ func (w *World) residentPetHealingCommand(ft *fight, pet *battle.Fighter) *battl
 		return nil
 	}
 	return &battle.Command{Kind: battle.Attack, Target: pet.Slot, Skill: best}
+}
+
+func residentCommittedPetHealing(ft *fight, side int) int {
+	var amount int
+	for _, member := range ft.room.members {
+		ally := member.fight
+		if ally == nil || ally == ft || ally.rescuePending || ally.petCmd == nil ||
+			ally.petCmd.Kind != battle.Attack || ally.slot/battle.SideOffset != side {
+			continue
+		}
+		caster := ft.b.F[ally.slot+5]
+		heal := residentPetHealing(ally.petCmd.Skill)
+		// From 80 loyalty the native obedience check always follows the command.
+		if heal > 0 && caster.Alive() && caster.Loyalty >= 80 &&
+			caster.Status() == battle.StNone && !residentBattlePetMayFall(ft, caster) {
+			amount += heal
+		}
+	}
+	return amount
 }
