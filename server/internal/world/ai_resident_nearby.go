@@ -9,10 +9,12 @@ import (
 )
 
 type nearbyResidentConversation struct {
-	actor    *entity
-	until    time.Time
-	question string
-	reply    string
+	actor     *entity
+	until     time.Time
+	request   *residentRequestQuote
+	quoteGold int
+	question  string
+	reply     string
 }
 
 func (w *World) answerNearbyPlayer(player *entity, text string, hear func(*entity) bool) {
@@ -23,8 +25,9 @@ func (w *World) answerNearbyPlayer(player *entity, text string, hear func(*entit
 	}
 	greeting := strings.Contains(text, "你好") || strings.Contains(text, "在吗") || strings.Contains(text, "哈喽") ||
 		strings.Contains(text, "嗨") || strings.Contains(text, "你们好") || strings.Contains(text, "嘿")
-	question := strings.ContainsAny(text, "？?") || strings.Contains(text, "求组") ||
-		strings.Contains(text, "一起练级") || strings.Contains(text, "组队") ||
+	orderInquiry := text == "约见" || text == "查询委托" || text == "取消委托" || text == "交货" || text == "领取委托"
+	question := text == "有活干吗" || orderInquiry || strings.ContainsAny(text, "？?") || strings.Contains(text, "求组") ||
+		strings.Contains(text, "一起练级") || strings.Contains(text, "组队") || strings.Contains(text, "交换名片") ||
 		strings.Contains(text, "帮我") || strings.Contains(text, "石币") || strings.Contains(text, "给你的钱") ||
 		strings.HasSuffix(text, "吗") || strings.HasSuffix(text, "么")
 	conversation := &player.residentConversation
@@ -37,7 +40,8 @@ func (w *World) answerNearbyPlayer(player *entity, text string, hear func(*entit
 		}
 		mentioned := strings.Contains(text, actor.name) || strings.Contains(text, strings.TrimSuffix(actor.name, "·AI"))
 		followup := conversation.actor == actor && now.Before(conversation.until)
-		if (!followup && now.Before(actor.aiActor.resident.nextPublicReply)) ||
+		ownsOrder := orderInquiry && actor.aiActor.commission.Player == player.char.ID
+		if (!followup && !ownsOrder && now.Before(actor.aiActor.resident.nextPublicReply)) ||
 			(!followup && !mentioned && !greeting && !question) {
 			continue
 		}
@@ -47,6 +51,9 @@ func (w *World) answerNearbyPlayer(player *entity, text string, hear func(*entit
 		}
 		if followup {
 			priority++
+		}
+		if ownsOrder {
+			priority += 4
 		}
 		if priority > bestPriority || (priority == bestPriority && (chebyshev(player, actor) < chebyshev(player, reply) ||
 			(chebyshev(player, actor) == chebyshev(player, reply) && actor.id < reply.id))) {
@@ -58,14 +65,32 @@ func (w *World) answerNearbyPlayer(player *entity, text string, hear func(*entit
 	}
 	r := reply.aiActor.resident
 	var previous [2]string
+	var request *residentRequestQuote
+	quoteGold := 0
 	if conversation.actor == reply && now.Before(conversation.until) {
+		request = conversation.request
+		quoteGold = conversation.quoteGold
 		previous = [2]string{conversation.question, conversation.reply}
 	}
-	*conversation = nearbyResidentConversation{actor: reply, until: now.Add(90 * time.Second), question: text}
+	*conversation = nearbyResidentConversation{actor: reply, until: now.Add(90 * time.Second), question: text, request: request, quoteGold: quoteGold}
 	player.nextResidentReply = now.Add(3 * time.Second)
 	r.nextPublicReply = now.Add(12 * time.Second)
+	if message := w.residentCommissionReply(player, reply, conversation, text); message != "" {
+		if conversation.quoteGold > 0 || conversation.request != nil {
+			// Give the visitor time to approach the speaker and answer the quote.
+			until := now.Add(15 * time.Second)
+			if reply.aiActor.nextStep.Before(until) {
+				reply.aiActor.nextStep = until
+			}
+			player.nextResidentReply = now.Add(400 * time.Millisecond)
+		}
+		w.replyInNearbyConversation(player, reply, message)
+		return
+	}
 	var message string
 	switch {
+	case strings.TrimSpace(text) == "交换名片" || strings.TrimSpace(text) == "咱们交换名片吧":
+		message = w.offerResidentCard(player, reply)
 	case strings.Contains(text, "组队"), strings.Contains(text, "求组"), strings.Contains(text, "一起练级"):
 		hp, _ := w.maxHPMP(reply)
 		if r.returning || reply.party != nil || noPartyFloor(reply.floor) ||
@@ -252,4 +277,21 @@ func (w *World) residentLootValue(e, object *entity) int {
 		return 10
 	}
 	return 0
+}
+
+func (w *World) offerResidentCard(player, actor *entity) string {
+	if actor.book.find(player.char.ID) >= 0 && player.book.find(actor.char.ID) >= 0 {
+		return "咱们已经交换过名片了。"
+	}
+	if player.fs&fsCard == 0 {
+		return "你的交换名片开关关着。想留名片的话，打开后再来找我。"
+	}
+	if player.floor != actor.floor || chebyshev(player, actor) > 1 {
+		return "走到我旁边，咱们交换名片。"
+	}
+	if actor.book.blank() < 0 || player.book.blank() < 0 {
+		return "名片匣满了，腾出位置再交换吧。"
+	}
+	w.addAddressBook(actor, player)
+	return "收好我的名片。"
 }

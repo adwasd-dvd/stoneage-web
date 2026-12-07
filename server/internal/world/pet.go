@@ -25,34 +25,35 @@ const (
 
 // Pet 是宠物栏里的一只宠物。Vital/Str/Tgh/Dex 是原版内部值（不像角色的点数，宠物的是成长次数 × 成长率，不一定是 100 的倍数）。
 type Pet struct {
-	TempNo     int    `json:"temp"`  // CHAR_PETID：敌人模板编号
-	EnemyID    int    `json:"enemy"` // CHAR_PETENEMYID
-	Name       string `json:"name"`
-	FreeName   string `json:"free,omitempty"` // CHAR_USERPETNAME：主人取的名字
-	Owner      int64  `json:"owner"`          // 捕获它的角色（CHAR_CDKEY；只有原主人能改名）
-	Sprite     int    `json:"sprite"`
-	Level      int    `json:"lv"`
-	Exp        int    `json:"exp"`
-	HP         int    `json:"hp"`
-	Vital      int    `json:"vit"`
-	Str        int    `json:"str"`
-	Tgh        int    `json:"tgh"`
-	Dex        int    `json:"dex"`
-	Alloc      [4]int `json:"alloc"` // CHAR_ALLOCPOINT
-	Rank       int    `json:"rank"`  // CHAR_PETRANK
-	Attr       [4]int `json:"attr"`  // 地水火风 0..100
-	Resist     [6]int `json:"resist"`
-	Skills     [7]int `json:"skills"` // 技能编号，-1 为空
-	Slot       int    `json:"slot"`   // CHAR_SLOT：可用的技能栏数
-	ModAI      int    `json:"modai"`
-	VariableAI int    `json:"vai"` // CHAR_VARIABLEAI（100 为 1 点忠诚度）
-	Rare       int    `json:"rare"`
-	Critical   int    `json:"cri"`
-	Counter    int    `json:"ctr"`
-	GetLevel   int    `json:"getlv"` // CHAR_PETGETLV：捕获时的等级
-	LimitLevel int    `json:"limit,omitempty"`
-	Trans      int    `json:"trans,omitempty"`
-	EventPet   bool   `json:"ev,omitempty"` // CHAR_ENDEVENT：任务给的宠物（任务条件里写了 EV 的才认它）
+	CommissionID int64  `json:"commissionId,omitempty"`
+	TempNo       int    `json:"temp"`  // CHAR_PETID：敌人模板编号
+	EnemyID      int    `json:"enemy"` // CHAR_PETENEMYID
+	Name         string `json:"name"`
+	FreeName     string `json:"free,omitempty"` // CHAR_USERPETNAME：主人取的名字
+	Owner        int64  `json:"owner"`          // 捕获它的角色（CHAR_CDKEY；只有原主人能改名）
+	Sprite       int    `json:"sprite"`
+	Level        int    `json:"lv"`
+	Exp          int    `json:"exp"`
+	HP           int    `json:"hp"`
+	Vital        int    `json:"vit"`
+	Str          int    `json:"str"`
+	Tgh          int    `json:"tgh"`
+	Dex          int    `json:"dex"`
+	Alloc        [4]int `json:"alloc"` // CHAR_ALLOCPOINT
+	Rank         int    `json:"rank"`  // CHAR_PETRANK
+	Attr         [4]int `json:"attr"`  // 地水火风 0..100
+	Resist       [6]int `json:"resist"`
+	Skills       [7]int `json:"skills"` // 技能编号，-1 为空
+	Slot         int    `json:"slot"`   // CHAR_SLOT：可用的技能栏数
+	ModAI        int    `json:"modai"`
+	VariableAI   int    `json:"vai"` // CHAR_VARIABLEAI（100 为 1 点忠诚度）
+	Rare         int    `json:"rare"`
+	Critical     int    `json:"cri"`
+	Counter      int    `json:"ctr"`
+	GetLevel     int    `json:"getlv"` // CHAR_PETGETLV：捕获时的等级
+	LimitLevel   int    `json:"limit,omitempty"`
+	Trans        int    `json:"trans,omitempty"`
+	EventPet     bool   `json:"ev,omitempty"` // CHAR_ENDEVENT：任务给的宠物（任务条件里写了 EV 的才认它）
 	// Mag 是魔法熟练度与抗魔（CHAR_EARTH_EXP.. 等），没打过魔法的宠物为 nil
 	Mag *battle.MagicSkill `json:"mag,omitempty"`
 	// Items 是身上的道具（_PET_ITEM，7 格，petitem.go），都没有时为 nil
