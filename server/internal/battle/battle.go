@@ -219,24 +219,25 @@ func (f *Fighter) attrs() [4]int {
 type Kind string
 
 const (
-	Attack  Kind = "attack"
-	Guard   Kind = "guard"
-	Escape  Kind = "escape"
-	None    Kind = "none" // 时间到、无法行动或待机
-	Counter Kind = "counter"
-	Charge  Kind = "charge" // 蓄力中
-	Hide    Kind = "hide"   // 地球一周：钻进地底
-	Heal    Kind = "heal"
-	Revive  Kind = "revive"
-	Poison  Kind = "poison" // 中毒扣血
-	Cure    Kind = "cure"   // 异常状态解除
-	Stun    Kind = "stun"   // 因麻痹/睡眠/石化不能行动
-	NoGuard Kind = "noguard"
-	UseItem Kind = "item"
-	Capture Kind = "capture" // 捕获（BATTLE_Capture），OK 表示成功
-	Disobey Kind = "disobey" // 宠物不听指令（BATTLE_PetLoyalCheck 的 "BX"），之后照改过的行动做
-	Leave   Kind = "leave"   // 宠物忠诚度太低逃走（BATTLE_LostEscape），回到主人身边休息
-	Magic   Kind = "magic"   // 咒术（magic.go）：一个目标一个事件，同一次施法的事件 Combo 相连
+	Attack     Kind = "attack"
+	Guard      Kind = "guard"
+	Escape     Kind = "escape"
+	None       Kind = "none" // 时间到、无法行动或待机
+	Counter    Kind = "counter"
+	Charge     Kind = "charge" // 蓄力中
+	Hide       Kind = "hide"   // 地球一周：钻进地底
+	Heal       Kind = "heal"
+	Revive     Kind = "revive"
+	Poison     Kind = "poison" // 中毒扣血
+	Cure       Kind = "cure"   // 异常状态解除
+	Stun       Kind = "stun"   // 因麻痹/睡眠/石化不能行动
+	NoGuard    Kind = "noguard"
+	UseItem    Kind = "item"
+	Capture    Kind = "capture" // 捕获（BATTLE_Capture），OK 表示成功
+	Disobey    Kind = "disobey" // 宠物不听指令（BATTLE_PetLoyalCheck 的 "BX"），之后照改过的行动做
+	Leave      Kind = "leave"   // 宠物忠诚度太低逃走（BATTLE_LostEscape），回到主人身边休息
+	Magic      Kind = "magic"   // 咒术（magic.go）：一个目标一个事件，同一次施法的事件 Combo 相连
+	Profession Kind = "profession"
 	// FieldAttr 是战场属性改变（"BV"）：Status 是新的属性 0 无 1 地 2 水 3 火 4 风；Actor -1 表示回合数到了回到无属性
 	FieldAttr Kind = "field"
 	// 换宠物（lssproto_B "S|n"，BATTLE_COM_PETIN / PETOUT）：玩家的行动。PetIn 收回 Target 位置的宠物，
@@ -249,9 +250,11 @@ const (
 )
 
 type Command struct {
-	Kind   Kind
-	Target int
-	Skill  *data.Skill // 敌人使用的技能（nil 为普通行动）
+	Kind            Kind
+	Target          int
+	Skill           *data.Skill // 敌人使用的技能（nil 为普通行动）
+	ProfessionSkill *data.ProfessionSkill
+	ProfessionRank  int
 
 	// 使用道具（item.go）：道具的 usefunc、参数、名字、在道具栏的格位，以及道具带的咒术（光镜守的种类）
 	ItemFunc, ItemArg, ItemName string
@@ -710,6 +713,8 @@ func (b *Battle) act(f *Fighter, c Command, ev *[]Event) {
 		if c.Magic != nil {
 			b.castMagic(f, c, ev)
 		}
+	case Profession:
+		b.useProfessionSkill(f, c, ev)
 	case PetSwap:
 		b.petSwap(f, c, ev)
 	case Capture:

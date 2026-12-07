@@ -447,6 +447,8 @@ func (w *World) BattleCommand(charID int, kind string, target, item int) {
 			}
 		case battle.Attack, battle.Guard, battle.None, battle.Capture:
 
+		case battle.Profession:
+			c = w.prepareProfessionCommand(e, item, target)
 		case battle.UseItem:
 			// lssproto_B 的 "I|格位|目标"：目标要合道具的种类（ITEM_isTargetValid）；地图专用的道具由客户端挡（原版服务端不查）
 			var def *data.ItemDef
@@ -563,7 +565,7 @@ func (w *World) resolveTurn(room *battleRoom) {
 				ft.contribution.rounds++
 			}
 			for _, command := range []*battle.Command{ft.cmd, ft.petCmd} {
-				if command != nil && (command.Kind == battle.Attack || command.Kind == battle.Magic || command.Kind == battle.UseItem) {
+				if command != nil && (command.Kind == battle.Attack || command.Kind == battle.Magic || command.Kind == battle.Profession || command.Kind == battle.UseItem) {
 					ft.contribution.attempts++
 				}
 			}
