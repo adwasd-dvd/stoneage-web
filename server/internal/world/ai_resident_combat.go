@@ -194,7 +194,7 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 		for _, enemy := range room.b.F {
 			// 魔兽帖尼布 is the source named by the quest. Ghost-only
 			// encounters consume supplies without advancing this objective.
-			if enemy != nil && enemy.Enemy() && enemy.Seed != nil && enemy.Seed.EnemyID == 2516 {
+			if earthFangEnemyInBattle(enemy) {
 				return false
 			}
 		}

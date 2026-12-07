@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/store"
 )
@@ -22,6 +23,8 @@ const (
 	earthTrophy       = 2894
 	earthAccessShell  = 2414
 	earthIsland       = 150
+	earthFangArea     = 1082
+	earthFangEnemy    = 2516
 	earthBossFloor    = 158
 	earthKitchen      = 7130
 	earthEdenInnShop  = 7012
@@ -559,23 +562,68 @@ func (w *World) huntResidentEarthFangs(e *entity) bool {
 	e.aiActor.goal = "精灵召唤 · 走动遇敌收集地龙蜥的牙"
 	for dir, step := range MOVE {
 		x, y := e.x+step[0], e.y+step[1]
-		if area := w.game.Battle.AreaAt(e.floor, x, y); area != nil && area.Index == 1082 && w.residentWalkable(e, x, y) {
+		if area := w.game.Battle.AreaAt(e.floor, x, y); area != nil && area.Index == earthFangArea && w.residentWalkable(e, x, y) {
 			w.movePlayer(e, e.x, e.y, dir)
 			return e.x == x && e.y == y
 		}
 	}
 	for _, area := range w.game.Battle.Areas {
-		if area.Floor != earthIsland || area.Index != 1082 {
+		if area.Floor != earthIsland || area.Index != earthFangArea {
 			continue
 		}
 		x, y := (area.X1+area.X2)/2, (area.Y1+area.Y2)/2
 		for _, offset := range MOVE {
 			goal := aiWaypoint{x: x + offset[0], y: y + offset[1]}
-			if here := w.game.Battle.AreaAt(e.floor, goal.x, goal.y); here != nil && here.Index == 1082 &&
+			if here := w.game.Battle.AreaAt(e.floor, goal.x, goal.y); here != nil && here.Index == earthFangArea &&
 				len(w.aiResidentPath(e, goal)) > 0 {
 				return w.walkResidentAngel(e, goal)
 			}
 		}
 	}
 	return false
+}
+
+func earthFangEnemyInBattle(foe *battle.Fighter) bool {
+	return foe != nil && foe.Enemy() && foe.Seed != nil && foe.Seed.EnemyID == earthFangEnemy
+}
+
+func residentEarthFangHunter(room *battleRoom) *entity {
+	if room.practiceArea == nil || room.practiceArea.Floor != earthIsland ||
+		room.practiceArea.Index != earthFangArea || len(room.members) < 2 ||
+		!slices.ContainsFunc(room.b.F[:], earthFangEnemyInBattle) {
+		return nil
+	}
+	for _, member := range room.members {
+		p, ft := member.aiActor, member.fight
+		if p != nil && p.angelJourney && p.angelCombat == angelFangHunt && member.eventNow(earthHunt) &&
+			ft != nil && !ft.rescuePending && ft.b.F[ft.slot].Alive() {
+			return member
+		}
+	}
+	return nil
+}
+
+// The hero can land the task hit while residents that came to help clear
+// other enemies or guard. Loot still belongs to the native attack result.
+func residentEarthFangTarget(ft *fight, hunter bool) int {
+	var fang, other *battle.Fighter
+	for _, foe := range ft.b.F {
+		if !foe.Alive() || !foe.Enemy() {
+			continue
+		}
+		if earthFangEnemyInBattle(foe) {
+			if fang == nil || foe.HP < fang.HP {
+				fang = foe
+			}
+		} else if other == nil || foe.HP < other.HP {
+			other = foe
+		}
+	}
+	if hunter && fang != nil {
+		return fang.Slot
+	}
+	if other != nil {
+		return other.Slot
+	}
+	return -1
 }

@@ -305,3 +305,65 @@ func TestResidentAngelMissionRequestsNativeRescueForFangHunt(t *testing.T) {
 		t.Fatal("native expedition rescue caught a world panic")
 	}
 }
+
+func TestResidentAngelMissionRescuerLeavesFangTargetForHero(t *testing.T) {
+	w, _ := residentAngelRegionalWorld(t, true)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 2); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		hp, rp := w.aiActors.profiles[aiCompanionProfiles], w.aiActors.profiles[aiCompanionProfiles+1]
+		hp.char.Level, hp.char.HP, hp.char.Vital = 140, -1, 110
+		rp.char.Level, rp.char.HP, rp.char.Vital = 140, -1, 110
+		hero := w.placeAIActor(hp, earthIsland, 24, 20)
+		helper := w.placeAIActor(rp, earthIsland, 24, 19)
+		hero.setEventNow(earthHunt)
+		hp.angelJourney, hp.angelCombat = true, angelFangHunt
+		area := w.game.Battle.AreaAt(earthIsland, hero.x, hero.y)
+		if area == nil || area.Index != earthFangArea {
+			t.Error("fixture did not find the original fang encounter")
+			return
+		}
+		bd := w.game.Battle
+		mob := func(id, slot int) *battle.Fighter {
+			enemy := bd.Enemies[id]
+			spec := battle.EnemySpec{Enemy: enemy, Temp: bd.Temps[enemy.TempNo], Level: enemy.LvMin}
+			return battle.NewEnemy(spec, slot, bd.Skills, w.rnd)
+		}
+		fang, ghost := mob(earthFangEnemy, battle.EnemySlot(0)), mob(1932, battle.EnemySlot(1))
+		w.startBattleEncounter(hero, []*battle.Fighter{fang, ghost}, nil, nil, area)
+		if !w.setBattleHelp(hero, true) || !w.answerResidentHelpCall(helper) {
+			t.Error("resident could not join the actual fight through rescue")
+			return
+		}
+		w.activateBattleRescues(hero.fight.room)
+		w.aiBattleCommands(hero)
+		w.aiBattleCommands(helper)
+		if cmd := hero.fight.cmd; cmd == nil || cmd.Kind != battle.Attack || cmd.Target != fang.Slot {
+			t.Errorf("the hero should attack the fang target: %+v", cmd)
+		}
+		if cmd := helper.fight.cmd; cmd == nil || cmd.Kind != battle.Attack || cmd.Target != ghost.Slot {
+			t.Errorf("rescue should clear the ghost instead of joining the fang attack: %+v", cmd)
+		}
+		ghost.HP = 0
+		helper.fight.cmd, helper.fight.petCmd = nil, nil
+		w.aiBattleCommands(helper)
+		if cmd := helper.fight.cmd; cmd == nil || cmd.Kind != battle.Guard {
+			t.Errorf("rescue should guard when only the hero's target remains: %+v", cmd)
+		}
+		if cmd := helper.fight.petCmd; cmd != nil && cmd.Kind != battle.Guard {
+			t.Errorf("the helper's combat pet should also avoid the reserved target: %+v", cmd)
+		}
+		hero.fight.b.F[hero.fight.slot].HP = 0
+		helper.fight.cmd, helper.fight.petCmd = nil, nil
+		w.aiBattleCommands(helper)
+		if cmd := helper.fight.cmd; cmd == nil || cmd.Kind != battle.Attack || cmd.Target != fang.Slot {
+			t.Errorf("rescue should defend itself once the hero is down: %+v", cmd)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("native fang rescue caught a world panic")
+	}
+}

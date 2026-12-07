@@ -903,10 +903,14 @@ func (w *World) aiBattleCommands(e *entity) {
 	incoming, canFinish, petReliable := 0, false, false
 	withdrawFromTraining := false
 	adaptivePvE := p.owner == nil && p.resident != nil && w.aiActors.adaptiveTraining && !ft.room.pvp
+	var fangHunter *entity
+	if adaptivePvE {
+		fangHunter = residentEarthFangHunter(ft.room)
+	}
 	petMayFall := adaptivePvE && residentBattlePetMayFall(ft, ft.b.F[ft.slot+5])
 	deferOptionalCapture := petMayFall && (p.resident.script == nil || p.resident.script.entryID == residentCaptureScript.ID)
 	if p.owner == nil && p.resident != nil {
-		if !deferOptionalCapture {
+		if !deferOptionalCapture && fangHunter == nil {
 			backup = w.residentBackupCaptureTarget(e, player)
 			if backup < 0 {
 				baby = w.residentBabyTarget(e, player)
@@ -928,7 +932,10 @@ func (w *World) aiBattleCommands(e *entity) {
 			if candidate >= 0 {
 				target = candidate
 			}
-			if protected < 0 {
+			if fangHunter != nil {
+				target = residentEarthFangTarget(ft, fangHunter == e)
+				canFinish = canFinish && target == candidate
+			} else if protected < 0 {
 				if focus := w.residentPartyAttackTarget(e, player); focus >= 0 {
 					target = focus
 				}
@@ -994,7 +1001,7 @@ func (w *World) aiBattleCommands(e *entity) {
 				command = battle.Command{Kind: battle.Guard, Target: -1}
 			} else if !w.aiActors.adaptiveTraining && p.resident.returning && w.residentShouldRetreat(e, player, 0, false) {
 				command = battle.Command{Kind: battle.Escape, Target: -1}
-			} else if target >= 0 && !p.resident.returning {
+			} else if target >= 0 && !p.resident.returning && fangHunter == nil {
 				if target == backup && enemies == 1 && battle.CaptureRate(player, ft.b.F[target]) >= 8 {
 					ft.backupCaptureAttempts++
 					command = battle.Command{Kind: battle.Capture, Target: target}
