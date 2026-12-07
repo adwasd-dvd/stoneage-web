@@ -595,6 +595,52 @@ func TestProfessionBoundaryBattleCommand(t *testing.T) {
 	}
 }
 
+func TestProfessionToxinBattleCommandWithReferenceCatalog(t *testing.T) {
+	pack := os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
+	if pack == "" {
+		t.Skip("set the reference data directory")
+	}
+	skills, err := data.LoadProfessionSkills(filepath.Join(pack, "profession.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, db, _ := setup(t)
+	c, cl := petOwner(t, w, db, "toxin student", 80, 70)
+	id := int(c.ID)
+	target := &battle.Fighter{Slot: 10, HP: 5000, MaxHP: 5000, Tactics: "gu:1"}
+	w.Do(func() {
+		game := *w.game
+		game.ProfessionSkills = skills
+		w.game = &game
+		e := w.players[id]
+		e.char.Profession, e.char.MP = professionHunter, 10
+		e.char.ProfessionSkills = `[{"ID":50,"Proficiency":10000}]`
+		w.startBattleWith(e, []*battle.Fighter{target}, nil, func(string, []*entity) {})
+		e.fight.b.Rnd = rand.New(rand.NewPCG(1, 9))
+		f := e.fight.b.F[e.fight.slot]
+		f.FixAtk, f.FixQuick = 500, 100
+	})
+	start, ok := find[*proto.BattleStart](cl.take())
+	if !ok || len(start.ProfessionSkills) != 1 || start.ProfessionSkills[0].Mp != 5 ||
+		start.ProfessionSkills[0].Name != skills[50].Name {
+		t.Fatalf("the original toxin skill should be selectable for five MP: %+v", start)
+	}
+	w.BattleCommand(id, "profession", target.Slot, 0)
+	turn, ok := find[*proto.BattleTurn](cl.take())
+	if !ok || turn.Self == nil || turn.Self.Mp != 5 ||
+		!slices.ContainsFunc(turn.Events, func(e proto.BattleEvent) bool {
+			return e.Skill == skills[50].Name && e.Kind == "attack" && e.Target == target.Slot &&
+				e.Damage > 0 && e.ActorMp == 5
+		}) {
+		t.Fatalf("missing original damage or MP settlement: %+v", turn)
+	}
+	flushSaves(w)
+	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil || saved.MP != 5 {
+		t.Fatalf("the battle cost did not persist: MP %d, error %v", saved.MP, err)
+	}
+}
+
 func TestProfessionControlBattleCommandsWithReferenceCatalog(t *testing.T) {
 	pack := os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
 	if pack == "" {
