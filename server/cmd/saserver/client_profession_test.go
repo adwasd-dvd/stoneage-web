@@ -47,7 +47,27 @@ func TestClientProfessionNewBuildSeams(t *testing.T) {
 	if output, err := exec.Command(node, filepath.Join(dir, "build.mjs")).CombinedOutput(); err != nil {
 		t.Fatalf("new client build failed: %v\n%s", err, output)
 	}
-	testClientProfessionBattleSeams(t, dir)
+	t.Run("generated", func(t *testing.T) { testClientProfessionBattleSeams(t, dir) })
+	t.Run("with assisted battle pet snapshot", func(t *testing.T) {
+		battlePath := filepath.Join(dir, "dist", "battle.js")
+		battle, err := os.ReadFile(battlePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		afterAssist := replaceClientScript(battle, `atk: pet.info.atk, skills: pet.info.skills`,
+			`atk: pet.info.atk, loyalty: pet.info.loyalty, skills: pet.info.skills`)
+		if afterAssist == nil {
+			t.Fatal("missing assisted battle pet snapshot")
+		}
+		if err := os.WriteFile(battlePath, afterAssist, 0600); err != nil {
+			t.Fatal(err)
+		}
+		testClientProfessionBattleSeams(t, dir)
+		withProfession := patchProfessionBattle(afterAssist)
+		if !strings.Contains(string(withProfession), `loyalty: pet.info.loyalty, skills: pet.info.skills.filter`) {
+			t.Fatal("profession patch removed the assisted battle loyalty field")
+		}
+	})
 }
 
 func testClientProfessionBattleSeams(t *testing.T, dir string) {
