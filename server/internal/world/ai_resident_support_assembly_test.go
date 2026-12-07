@@ -7,6 +7,11 @@ import (
 )
 
 func TestResidentSupportAssemblyUsesTwoHelpersAndNativeRoute(t *testing.T) {
+	t.Run("village", func(t *testing.T) { testResidentSupportAssemblyNativeRoute(t, false) })
+	t.Run("outdoors", func(t *testing.T) { testResidentSupportAssemblyNativeRoute(t, true) })
+}
+
+func testResidentSupportAssemblyNativeRoute(t *testing.T, outdoors bool) {
 	loadWorld := setup
 	checkTransport := os.Getenv("STONEAGE_TEST_DATA") != "" && os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA") != ""
 	if checkTransport {
@@ -24,7 +29,16 @@ func TestResidentSupportAssemblyUsesTwoHelpersAndNativeRoute(t *testing.T) {
 		leader := roster[0]
 		r := leader.resident
 		exit := r.circuit.leaveVillage[r.doorOffset]
-		e := w.placeAIActor(leader, r.circuit.villageFloor, exit.x-2, exit.y)
+		landing, ok := game.WarpAt(r.circuit.villageFloor, exit.x, exit.y)
+		if !ok || landing.ToFloor != fishingOutskirts {
+			t.Error("no original fishing village exit")
+			return
+		}
+		floor, x, y := r.circuit.villageFloor, exit.x-2, exit.y
+		if outdoors {
+			floor, x, y = landing.ToFloor, landing.ToX, landing.ToY
+		}
+		e := w.placeAIActor(leader, floor, x, y)
 		next := [2]*entity{}
 		for i := range next {
 			for dx := -4; dx <= 1; dx++ {
@@ -63,11 +77,6 @@ func TestResidentSupportAssemblyUsesTwoHelpersAndNativeRoute(t *testing.T) {
 		// This character is seeking a land route to Namida; a recent
 		// personal sea failure is still in effect even with company.
 		r.training.known[-31401] = residentTrainingSample{UnsafeUntil: now.Add(time.Hour), UnsafeLevel: e.char.Level, UnsafeParty: 5}
-		landing, ok := game.WarpAt(e.floor, exit.x, exit.y)
-		if !ok {
-			t.Error("no original fishing village exit")
-			return
-		}
 		probe := *e
 		probe.floor, probe.x, probe.y = landing.ToFloor, landing.ToX, landing.ToY
 		planID, viable := w.residentSupportAssemblyRoute(&probe, next)
@@ -90,7 +99,7 @@ func TestResidentSupportAssemblyUsesTwoHelpersAndNativeRoute(t *testing.T) {
 		if r.helpPoints != 0 {
 			t.Error("forming a party alone must not award help points")
 		}
-		if checkTransport {
+		if checkTransport && !outdoors {
 			// The local training transporter would normally offer this stocked
 			// team an alternative. They have already agreed to the land route.
 			npc := w.fishingTrainingTransport()

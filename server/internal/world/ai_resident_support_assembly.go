@@ -10,13 +10,15 @@ import (
 
 type residentSupportAssembly struct {
 	peers  [2]*entity
+	floor  int
 	joined int
 	until  time.Time
 }
 
 func (w *World) startResidentSupportAssembly(e, departure *entity) bool {
 	r, now := e.aiActor.resident, w.now()
-	if now.Before(r.nextSocial) || noPartyFloor(e.floor) {
+	if now.Before(r.nextSocial) || noPartyFloor(e.floor) ||
+		(e.floor != r.circuit.villageFloor && e.floor != fishingOutskirts) {
 		return false
 	}
 	need := w.residentTrainingSupportNeed(departure)
@@ -70,7 +72,7 @@ func (w *World) startResidentSupportAssembly(e, departure *entity) bool {
 			if b.distance < a.distance {
 				peers[0], peers[1] = peers[1], peers[0]
 			}
-			r.supportAssembly = &residentSupportAssembly{peers: peers, until: now.Add(75 * time.Second)}
+			r.supportAssembly = &residentSupportAssembly{peers: peers, floor: e.floor, until: now.Add(75 * time.Second)}
 			r.nextSocial = now.Add(8 * time.Minute)
 			return w.stepResidentSupportAssembly(e)
 		}
@@ -97,8 +99,8 @@ func residentSupportPeerAvailable(leader, peer *entity) bool {
 	return true
 }
 
-// Ask the ordinary route checks whether the proposed team could train after
-// leaving the village. The copies never move or join any live entity.
+// Ask the ordinary route checks whether the proposed team could train from
+// its departure point. The copies never move or join any live entity.
 func (w *World) residentSupportAssemblyRoute(departure *entity, peers [2]*entity) (string, bool) {
 	leader, profile, resident := *departure, *departure.aiActor, *departure.aiActor.resident
 	leader.aiActor, profile.resident = &profile, &resident
@@ -156,7 +158,7 @@ func (w *World) stepResidentSupportAssembly(e *entity) bool {
 		}
 		return false
 	}
-	if r.returning || r.script != nil || e.floor != r.circuit.villageFloor || !now.Before(assembly.until) ||
+	if r.returning || r.script != nil || e.floor != assembly.floor || !now.Before(assembly.until) ||
 		assembly.joined > 0 && !partial || assembly.joined == 0 && e.party != nil {
 		return cancel()
 	}
@@ -166,7 +168,7 @@ func (w *World) stepResidentSupportAssembly(e *entity) bool {
 		}
 	}
 	peer := assembly.peers[assembly.joined]
-	e.aiActor.goal = "在村内集合，准备三人练级"
+	e.aiActor.goal = "正在集合，准备三人练级"
 	if chebyshev(e, peer) > 1 {
 		goal := aiWaypoint{x: peer.x, y: peer.y, radius: 1}
 		if (r.destination != goal || len(r.path) == 0) && len(w.searchAIResidentPath(e, e.x, e.y, goal, ViewRadius*2)) == 0 {
@@ -177,13 +179,16 @@ func (w *World) stepResidentSupportAssembly(e *entity) bool {
 	}
 	routeID := ""
 	if partial {
-		exit := r.circuit.leaveVillage[r.doorOffset]
-		landing, ok := w.game.WarpAt(e.floor, exit.x, exit.y)
-		if !ok || landing.ToFloor != fishingOutskirts {
-			return cancel()
-		}
 		probe := *e
-		probe.floor, probe.x, probe.y = landing.ToFloor, landing.ToX, landing.ToY
+		if e.floor == r.circuit.villageFloor {
+			exit := r.circuit.leaveVillage[r.doorOffset]
+			landing, ok := w.game.WarpAt(e.floor, exit.x, exit.y)
+			if !ok || landing.ToFloor != fishingOutskirts {
+				return cancel()
+			}
+			probe.floor, probe.x, probe.y = landing.ToFloor, landing.ToX, landing.ToY
+		}
+		var ok bool
 		routeID, ok = w.residentSupportAssemblyRoute(&probe, assembly.peers)
 		if !ok {
 			return cancel()
