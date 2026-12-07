@@ -445,7 +445,7 @@ func (w *World) battleMembers(e *entity) []*entity {
 	}
 	var out []*entity
 	for _, m := range e.party.slots {
-		if m != nil && (m == e || m.fight == nil && m.floor == e.floor) {
+		if m != nil && (m == e || m.fight == nil && m.watch == nil && m.floor == e.floor) {
 			out = append(out, m)
 		}
 	}

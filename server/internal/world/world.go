@@ -62,6 +62,7 @@ type entity struct {
 	name                 string
 	sprite               int
 	floor, x, y, dir     int
+	tileArrival          uint64
 	client               Client       // 玩家才有
 	party                *party       // 组队（party.go）
 	fs                   int          // FS 开关（fsParty 等）
@@ -156,6 +157,7 @@ type World struct {
 	groundSeq, ticks int
 	partyWarping     bool // 正在把队员跟着队长传送
 	battleSeq        int  // 战斗的编号（地图上的战斗记号 CG_VS_MARK 按它轮换）
+	tileArrivalSeq   uint64
 	// GMs 是 config.yaml 的 gms：这些账号（登录用的账号名，不分大小写）上线的角色是 GM，
 	// 有 GM 指令选单、能用 GM 指令（gm.go）；别的玩家收不到选单，送来的指令也不执行
 	GMs map[string]bool
@@ -1233,6 +1235,15 @@ func (w *World) addToFloor(e *entity) {
 		w.floors[e.floor] = map[int]*entity{}
 	}
 	w.floors[e.floor][e.id] = e
+	w.markTileArrival(e)
+}
+
+// MAP_appendTailObj puts each entering player after the players already on the tile.
+func (w *World) markTileArrival(e *entity) {
+	if e.kind == "player" {
+		w.tileArrivalSeq++
+		e.tileArrival = w.tileArrivalSeq
+	}
 }
 
 // placeOnFloor 把玩家放到某楼层的某格（上线或传送），发 EnterFloor 并重建视野。
@@ -1337,6 +1348,7 @@ func (w *World) broadcastPlayerLevel(e *entity) {
 
 // broadcastMove 在 e 走了一步之后：更新它自己的视野，并通知其他玩家（移动 / 出现 / 消失）。
 func (w *World) broadcastMove(e *entity) {
+	w.markTileArrival(e)
 	if e.client != nil { // 溜着的宠物没有自己的画面
 		w.refreshView(e)
 	}

@@ -107,11 +107,13 @@ func TestWatchThroughAnotherSpectator(t *testing.T) {
 func TestWatchPartyExit(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
+		start int
 		leave int
 	}{
-		{"leader leaves", 0},
-		{"follower leaves", 1},
-		{"battle ends", -1},
+		{"leader leaves", 0, 0},
+		{"follower leaves", 0, 1},
+		{"battle ends", 0, -1},
+		{"follower starts alone", 1, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w, db, g := setup(t)
@@ -132,6 +134,10 @@ func TestWatchPartyExit(t *testing.T) {
 					w.joinPartyMain(w.players[id], lead)
 				}
 				actor := w.players[int(fighter.ID)]
+				if tc.start != 0 {
+					starter := w.players[ids[tc.start]]
+					starter.x, starter.dir = 48, moveDir(-1, 0)
+				}
 				en := enemyFighter(w, petEnemy(t, g, 1), 1, battle.EnemySlot(0))
 				w.startBattleWith(actor, []*battle.Fighter{en}, nil, nil)
 				room = actor.fight.room
@@ -139,11 +145,21 @@ func TestWatchPartyExit(t *testing.T) {
 			for _, c := range clients {
 				c.take()
 			}
-			w.JoinBattle(ids[0])
-			for _, c := range clients {
-				if start, ok := find[*proto.BattleStart](c.take()); !ok || !start.Watch {
+			w.JoinBattle(ids[tc.start])
+			for i, c := range clients {
+				wantStart := tc.start == 0 || tc.start == i
+				if start, ok := find[*proto.BattleStart](c.take()); (ok && start.Watch) != wantStart {
 					t.Fatalf("party member did not start watching: %+v", start)
 				}
+			}
+			if tc.start != 0 {
+				w.Do(func() {
+					for _, m := range w.battleMembers(w.players[ids[0]]) {
+						if m == w.players[ids[tc.start]] {
+							t.Error("a follower already watching must not be enrolled in another battle")
+						}
+					}
+				})
 			}
 			if tc.leave < 0 {
 				w.Do(func() { w.endBattle(room, 0) })
@@ -161,7 +177,7 @@ func TestWatchPartyExit(t *testing.T) {
 				for i, id := range ids {
 					e := w.players[id]
 					wantParty := tc.leave != 0 && tc.leave != i
-					wantWatch := tc.leave >= 0 && tc.leave != i
+					wantWatch := tc.leave >= 0 && tc.leave != i && (tc.start == 0 || tc.start == i)
 					if (e.party != nil) != wantParty || (e.watch != nil) != wantWatch {
 						t.Errorf("member %d: party=%v, watching=%v, want %v and %v", i, e.party != nil, e.watch != nil, wantParty, wantWatch)
 					}
@@ -199,6 +215,9 @@ func TestWatchSelectionChecksFacingTileAndCapsChoices(t *testing.T) {
 		ids = append(ids, int(char.ID))
 	}
 	w.Do(func() {
+		first := w.players[ids[0]]
+		w.placeOnFloor(first, 1000, 48, 82, first.dir)
+		w.placeOnFloor(first, 1000, 47, 82, first.dir)
 		for _, id := range ids {
 			en := enemyFighter(w, petEnemy(t, g, 1), 1, battle.EnemySlot(0))
 			w.startBattleWith(w.players[id], []*battle.Fighter{en}, nil, nil)
@@ -215,8 +234,13 @@ func TestWatchSelectionChecksFacingTileAndCapsChoices(t *testing.T) {
 			t.Errorf("watch options = %v, want seven", e.window.ids)
 			return
 		}
+		for i, id := range e.window.ids {
+			if id != ids[i+1] {
+				t.Errorf("option %d = %d, want %d in tile arrival order", i+1, id, ids[i+1])
+			}
+		}
 		w.watchSelectReply(e, e.window, 0, "7")
-		if e.watch != w.players[ids[6]].fight.room {
+		if e.watch != w.players[ids[7]].fight.room {
 			t.Error("seventh selection did not start the displayed battle")
 		}
 	})

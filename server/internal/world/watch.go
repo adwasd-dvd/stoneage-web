@@ -13,17 +13,13 @@ import (
 // 这里直接把观战者记在 battleRoom.watchers，BattleStart（watch = true、mySlot = -1）、每回合的 BattleTurn、
 // 中途加入的 BattleJoin 都照送，被看的那场打完或观战者按"离开"（BattleCommand kind "leave"）就送 BattleEnd（result "watch"）。
 // 观战中和战斗中一样不能走动、说话给 NPC、组队、交易；头上也有战斗记号。组队时由队长按，全队一起看（BATTLE_WatchPartyNewEntry）；
-// 队员按了是"无法观战。"。面前有好几场时开选单挑一场（CHAR_WINDOWTYPE_SELECTBATTLEWATCH）。
+// 队员独自按时只让自己入场。面前有好几场时开选单挑一场（CHAR_WINDOWTYPE_SELECTBATTLEWATCH）。
 
 const watchSelectSeq = 24  // H5 uses its own window IDs.
 const watchSelectLimit = 7 // GMSV CONNECT_WINDOWBUFSIZE
 
 // watchTry 是 BATTLE_WatchTry：查看面前一格的玩家。
 func (w *World) watchTry(e *entity) {
-	if e.isFollower() {
-		w.sysMsg(e, "无法观战。", colorYellow)
-		return
-	}
 	fx, fy := e.x+MOVE[e.dir][0], e.y+MOVE[e.dir][1]
 	var cands []*entity
 	found := false
@@ -44,8 +40,8 @@ func (w *World) watchTry(e *entity) {
 	case 1:
 		w.watchEntry(e, cands[0])
 	default:
-		// Keep the displayed choices stable between requests despite map iteration order.
-		sort.Slice(cands, func(i, j int) bool { return cands[i].id < cands[j].id })
+		// BATTLE_WatchTry traverses the tile in arrival order.
+		sort.Slice(cands, func(i, j int) bool { return cands[i].tileArrival < cands[j].tileArrival })
 		cands = cands[:min(len(cands), watchSelectLimit)]
 		var sb strings.Builder
 		sb.WriteString("1\n观看谁的战斗呢？\n")
