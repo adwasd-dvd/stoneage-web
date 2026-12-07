@@ -44,6 +44,15 @@ type party struct {
 
 func (p *party) leader() *entity { return p.slots[0] }
 
+func (p *party) hasFollowers() bool {
+	for _, member := range p.slots[1:] {
+		if member != nil {
+			return true
+		}
+	}
+	return false
+}
+
 // isFollower：e 在队伍里而且不是队长。
 func (e *entity) isFollower() bool { return e.party != nil && e.party.leader() != e }
 
@@ -89,7 +98,14 @@ func (w *World) PartyRequest(charID, request int) {
 			e.client.Send(&proto.PartyResult{Request: 0, OK: true})
 			return
 		}
+		if request == 1 {
+			w.sendPartyRoster(e)
+		}
 		if e.fight != nil || e.watch != nil || e.trade != nil {
+			if request == 1 {
+				w.sysMsg(e, "请在战斗、观战或交易结束后组队。", colorYellow)
+				e.client.Send(&proto.PartyResult{Request: 1, OK: false})
+			}
 			return
 		}
 		if request == 0 {
@@ -97,10 +113,28 @@ func (w *World) PartyRequest(charID, request int) {
 			return
 		}
 		if noPartyFloor(e.floor) {
+			w.sysMsg(e, "这里不能加入队伍。", colorYellow)
+			e.client.Send(&proto.PartyResult{Request: 1, OK: false})
 			return
 		}
 		w.joinParty(e)
 	})
+}
+
+// An empty leader slot clears any roster left over in the client. Send the
+// current slots afterward so a rejected join can also restore a real party.
+func (w *World) sendPartyRoster(e *entity) {
+	if e.isLeader() && !e.party.hasFollowers() {
+		w.leaveParty(e, false)
+	}
+	e.client.Send(&proto.PartyMember{Slot: 0})
+	if p := e.party; p != nil {
+		for slot, member := range p.slots {
+			if member != nil {
+				e.client.Send(w.partyMember(p, slot))
+			}
+		}
+	}
 }
 
 // partyCandidate：o 是面前那一格的玩家时，回传可以加入的队长（CHAR_JoinParty 的检查）。
@@ -174,7 +208,9 @@ func (w *World) joinParty(e *entity) {
 			return
 		}
 		if found {
-			w.sysMsg(e, "无法加入团队。", colorYellow)
+			w.sysMsg(e, "对方当前无法组队。", colorYellow)
+		} else {
+			w.sysMsg(e, "请站在想组队的对象面前，面向对方。", colorYellow)
 		}
 		e.client.Send(&proto.PartyResult{Request: 1, OK: false})
 	case 1:
@@ -333,7 +369,6 @@ func (w *World) leaveParty(e *entity, msg bool) {
 		w.sysMsg(e, "脱离团队！", colorYellow)
 	}
 	e.client.Send(&proto.PartyResult{Request: 0, OK: true})
-	alone := true
 	for _, m := range p.slots {
 		if m == nil {
 			continue
@@ -342,10 +377,9 @@ func (w *World) leaveParty(e *entity, msg bool) {
 			w.sysMsg(m, e.name+" 脱离团队！", colorYellow)
 		}
 		m.client.Send(&proto.PartyMember{Slot: slot})
-		alone = alone && m == p.leader()
 	}
 	leader := p.leader()
-	if alone { // 只剩队长：队伍没了
+	if !p.hasFollowers() { // 只剩队长：队伍没了
 		p.slots[0], leader.party = nil, nil
 		leader.client.Send(&proto.PartyResult{Request: 0, OK: true})
 		w.broadcastMark(leader)

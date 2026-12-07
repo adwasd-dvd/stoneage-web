@@ -57,8 +57,8 @@ func TestClientCompatibilityPatchesShippedTransportAndDayPhase(t *testing.T) {
 		version = revision[1]
 	}
 	for path, want := range map[string][]string{
-		"/dist/main.js":       {"includeTransport && a.transport", "dayClock: () => {", "Math.ceil((next - hour) * SA_DAY / 1024)", "field.js?v=" + version, "fieldpanel.js?v=" + version},
-		"/dist/fieldpanel.js": {"h.front(true)", `"白昼", "日落", "夜晚", "日出"`, "RX + 81, 5, RX + 131, 37", "leftPanelWidth = 204"},
+		"/dist/main.js":       {"dayClock: () => {", "Math.ceil((next - hour) * SA_DAY / 1024)", "field.js?v=" + version, "fieldpanel.js?v=" + version},
+		"/dist/fieldpanel.js": {"h.party(!inParty)", `"白昼", "日落", "夜晚", "日出"`, "RX + 81, 5, RX + 131, 37", "leftPanelWidth = 204"},
 		"/dist/field.js":      {"actor.transport = !!obj.transport", "field-upstream.js?v=" + version},
 		"/dist/battle.js":     {"else this.openPetMenu(now, this.myPet())", "this.menuAt = 0; this.petMenuAt = 0", "aismart.js?v=" + version},
 		"/dist/aismart.js":    {"const onlyPet = meF.hp <= 0", "let done = onlyPet", "const captureTarget = !onlyPet"},

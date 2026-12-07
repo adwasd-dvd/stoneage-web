@@ -25,9 +25,16 @@ func clientFieldCompatibility(files http.Handler, client fs.FS) http.Handler {
     if (!app.net) return;
     clearParty();
     field = new Field(assets, app.net);`,
+		`      party[m.slot] = m.used ? m : null;
+      if (!m.used && party.filter((p) => p).length <= 1) clearParty(); // 空位时才算剩几个人（kubun == 0）`, `      if (m.slot === 0 && !m.used) {
+        clearParty();
+        return;
+      }
+      party[m.slot] = m.used ? m : null;
+      if (!m.used && party.filter((p) => p).length <= 1) clearParty();`,
 		`function partyActive()          { return party.some((p) => p !== null); }`, `function partyActive() {
   const self = field?.self?.id;
-  return self !== undefined && party.some((p) => p?.id === self) && party.some((p) => p && p.id !== self);
+  return self !== undefined && party[0] !== null && party.some((p) => p?.id === self) && party.some((p) => p && p.id !== self);
 }`,
 		`battleBgm(m.pvp || m.event, field.floor, fieldBgm)`,
 		`battleBgm(m.battleMode === 1 ? false : m.battleMode === 2 || m.battleMode === 6 || m.pvp || m.event, field.floor, fieldBgm)`,
@@ -46,12 +53,6 @@ function saProgress(now) {
       const seconds = Math.ceil((next - hour) * SA_DAY / 1024);
       return { phase, seconds };
     },`,
-		`front: () => {
-      const s = field?.self;`, `front: (includeTransport = false) => {
-      const s = field?.self;`,
-		`if (a.kind === "player" && a.x === fx && a.y === fy) return { battle: a.battle > 0 };`,
-		`if ((a.kind === "player" || includeTransport && a.transport) && a.x === fx && a.y === fy) return { battle: a.battle > 0 };
-      if (includeTransport && [...field.actors.values()].some(a => a.transport && a.x === s.x && a.y === s.y)) return { battle: false };`,
 		`    else if (hov && hov.kind === "player") ui.bottomLine`, `    else if (hov?.transport) ui.bottomLine = hov.name + " · 停站时可点击上车，乘客喊 go 可发车。";
     else if (hov && hov.kind === "player") ui.bottomLine`)
 	panel := patchClientScript(client, "dist/fieldpanel.js",
@@ -66,7 +67,13 @@ function saProgress(now) {
       leftPanel.w = bodyWidth;
     }
     rects.push([0, 0, leftPanelWidth, 54]);`,
-		`const f = h.front(); if (f && !f.battle`, `const f = h.front(true); if (f && !f.battle`,
+		`    if (btn(CG.PARTY, 52, 28, "fp-party") && partyOk) {
+      if (h.inParty()) { if (this.canSend()) h.party(false); }
+      else { const f = h.front(); if (f && !f.battle && this.canSend()) h.party(true); }
+    }
+    tip("fp-party", partyOk ? "加入队伍。" : "不能加入队伍。");`, `    const inParty = h.inParty();
+    if (btn(CG.PARTY, 52, 28, "fp-party") && (inParty || partyOk) && this.canSend()) h.party(!inParty);
+    tip("fp-party", inParty ? "离开队伍。" : partyOk ? "面向对方，点击加入队伍。" : "这里不能加入队伍。");`,
 		`    ui.image(CG.RIGHT_BACK, RX + 68, 32);`, `    const clock = h.dayClock?.();
     if (clock) {
       const labels = ["白昼", "日落", "夜晚", "日出"];

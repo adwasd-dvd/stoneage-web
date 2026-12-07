@@ -37,3 +37,44 @@ func TestPartyClearsBothClientsWhenOnlyMemberLeaves(t *testing.T) {
 		t.Fatal("the former member could not join a fresh party")
 	}
 }
+
+func TestPartyJoinRequestRepairsRosterAndPreservesRealTeam(t *testing.T) {
+	w, db, _ := setup(t)
+	leader, leaderClient := petOwner(t, w, db, "sync leader", 10, 60)
+	member, _ := petOwner(t, w, db, "sync member", 10, 60)
+	a, b := int(leader.ID), int(member.ID)
+	w.Do(func() {
+		lead, peer := w.players[a], w.players[b]
+		lead.party = &party{slots: [partyMax]*entity{lead}}
+		peer.x, peer.y = lead.x+MOVE[lead.dir][0], lead.y+MOVE[lead.dir][1]
+	})
+	leaderClient.take()
+	w.PartyRequest(a, 1)
+	messages := leaderClient.take()
+	if roster, ok := find[*proto.PartyMember](messages); !ok || roster.Slot != 0 || roster.Used {
+		t.Fatal("join should clear the stale roster")
+	}
+	if result, ok := find[*proto.PartyResult](messages); !ok || result.Request != 0 || !result.OK {
+		t.Fatal("singleton should disband before processing join")
+	}
+	w.Do(func() {
+		if w.players[a].party == nil || w.players[a].party.leader() != w.players[b] {
+			t.Error("formerly stuck leader did not join the new team")
+		}
+	})
+	w.PartyRequest(a, 1)
+	messages = leaderClient.take()
+	var members []*proto.PartyMember
+	for _, msg := range messages {
+		if roster, ok := msg.(*proto.PartyMember); ok {
+			members = append(members, roster)
+		}
+	}
+	if len(members) != 3 || members[0].Used || !members[1].Used || members[1].ID != b ||
+		!members[2].Used || members[2].ID != a {
+		t.Fatalf("rejected join did not refresh the existing team: %+v", members)
+	}
+	if result, ok := find[*proto.PartyResult](messages); !ok || result.Request != 1 || result.OK {
+		t.Fatal("existing team should reject joining a different team")
+	}
+}
