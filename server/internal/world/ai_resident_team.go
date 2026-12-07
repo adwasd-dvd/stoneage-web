@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"sa/server/internal/battle"
+	"sa/server/internal/data"
 )
 
 type residentBattleContribution struct {
@@ -276,27 +277,87 @@ func (w *World) stepResidentBrudeRendezvous(e *entity) bool {
 	return true
 }
 
+// Account for already committed single-target recovery using the low end of
+// the native roll. A live mount shares recovery in proportion to missing HP.
+func residentBattleHealthAfterAid(room *battleRoom, target *battle.Fighter) (hp, mountHP, missing int) {
+	hp = target.HP
+	ownMissing, mountMissing := target.MaxHP-hp, 0
+	if mount := target.Ride; mount != nil && !mount.Fell && mount.HP > 0 {
+		mountHP = mount.HP
+		mountMissing = mount.MaxHP - mountHP
+	}
+	missing = ownMissing + mountMissing
+	for _, member := range room.members {
+		ft := member.fight
+		if ft == nil || ft.rescuePending || ft.cmd == nil {
+			continue
+		}
+		caster := ft.b.F[ft.slot]
+		if !caster.Alive() {
+			continue
+		}
+		switch caster.Status() {
+		case battle.StParalysis, battle.StSleep, battle.StStone, battle.StBarrier, battle.StConfusion:
+			continue
+		}
+		cmd := ft.cmd
+		to, amount := cmd.Target, 0
+		switch {
+		case cmd.Kind == battle.UseItem && cmd.ItemFunc == "ITEM_useRecovery" && strings.Contains(cmd.ItemArg, "体"):
+			amount = argNum(cmd.ItemArg, "体", 1)
+		case cmd.Kind == battle.Magic && caster.Status() != battle.StNocast && recoverySpirit(cmd.Magic):
+			amount = argNum(" "+cmd.Magic.Option, " ", 0)
+			if cmd.Magic.Target == data.MagicTargetMyself {
+				to = ft.slot
+			}
+		}
+		if to != target.Slot || amount == 0 {
+			continue
+		}
+		if cmd.Kind == battle.UseItem && amount == -1 {
+			ownMissing, mountMissing, missing = 0, 0, 0
+			break
+		}
+		heal := min(missing, max(0, amount*9/10))
+		own := heal * ownMissing / max(1, missing)
+		ownMissing -= own
+		mountMissing = max(0, mountMissing-(heal-own))
+		missing = ownMissing + mountMissing
+	}
+	if mountHP > 0 {
+		mountHP = target.Ride.MaxHP - mountMissing
+	}
+	return target.MaxHP - ownMissing, mountHP, missing
+}
+
 func (w *World) residentBattleAssist(e *entity) *battle.Command {
 	ft := e.fight
 	if w.aiActors == nil || !w.aiActors.adaptiveTraining || len(ft.room.members) < 2 {
 		return nil
 	}
-	slot := w.residentRecoverySlot(e, true, true)
+	var target *battle.Fighter
+	var targetHP, deficit int
+	for _, member := range ft.room.members {
+		other := member.fight.slot
+		ally := ft.b.F[other]
+		if member == e || member.fight.rescuePending || other/battle.SideOffset != ft.slot/battle.SideOffset ||
+			!ally.Alive() || ally.HP*2 >= ally.MaxHP {
+			continue
+		}
+		hp, _, missing := residentBattleHealthAfterAid(ft.room, ally)
+		if hp*2 < ally.MaxHP && (target == nil || hp*target.MaxHP < targetHP*ally.MaxHP) {
+			target, targetHP, deficit = ally, hp, missing
+		}
+	}
+	if target == nil {
+		return nil
+	}
+	slot := w.residentRecoverySlotFor(e, true, true, deficit)
 	if slot < 0 {
 		return nil
 	}
 	def := w.itemDef(e.inv[slot])
-	var target *battle.Fighter
-	for _, member := range ft.room.members {
-		other := member.fight.slot
-		f := ft.b.F[other]
-		if member != e && other/battle.SideOffset == ft.slot/battle.SideOffset &&
-			f.Alive() && f.HP*2 < f.MaxHP && itemTargetValid(def, other, ft.slot) &&
-			(target == nil || f.HP*target.MaxHP < target.HP*f.MaxHP) {
-			target = f
-		}
-	}
-	if target == nil {
+	if !itemTargetValid(def, target.Slot, ft.slot) {
 		return nil
 	}
 	return &battle.Command{Kind: battle.UseItem, Target: target.Slot, ItemSlot: slot,
