@@ -56,9 +56,12 @@ func playerAssistNeedsPetConfirmation(e *entity, plan activities.Plan) bool {
 	return plan.Reward.SpendPet > 0 && !playerAssistReclaimingWindStone(e, plan)
 }
 
-func playerAssistSpendItems(e *entity, plan activities.Plan) []int {
+func (w *World) playerAssistSpendItems(e *entity, plan activities.Plan) []int {
 	if playerAssistReclaimingWindStone(e, plan) {
 		return nil
+	}
+	if plan.ID == heroWaterStonePlan && (e.eventDone(55) || e.eventNow(56) || e.eventNow(67) || w.hasItem(e, 2474)) {
+		return slices.DeleteFunc(slices.Clone(plan.Reward.SpendItems), func(item int) bool { return item == 2471 })
 	}
 	return plan.Reward.SpendItems
 }
@@ -172,12 +175,12 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 				task.sendStatus(e, "stopped", "请先确认任务会交付指定宠物", true)
 				return
 			}
-			if spendItems := playerAssistSpendItems(e, plan); quest && len(spendItems) > 0 && !sameIntSet(command.ConfirmItems, spendItems) {
+			if spendItems := w.playerAssistSpendItems(e, plan); quest && len(spendItems) > 0 && !sameIntSet(command.ConfirmItems, spendItems) {
 				task.sendStatus(e, "stopped", "请先确认任务会消耗列出的关键材料", true)
 				return
 			}
 			if quest && plan.ID == heroWaterStonePlan && command.ConfirmGold {
-				task.goldRemaining = max(0, min(command.GoldLimit, w.heroPracticeCharmQuote(e), e.char.Gold))
+				task.goldRemaining = max(0, min(command.GoldLimit, w.heroWaterStoneGoldQuote(e, plan), e.char.Gold))
 			}
 			if e.busy() || e.isFollower() || e.window != nil {
 				task.sendStatus(e, "stopped", "请结束当前交互并回到可自由活动的地图", true)
@@ -388,6 +391,22 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 			return
 		}
 		w.assistStationary(e, &task.nextEncounter)
+	case "buy":
+		offer := w.activityShopOffer(route)
+		if offer.shop == nil || offer.good.price > task.goldRemaining {
+			w.pausePlayerAssistTask(e, "请确认已授权的石币预算与权利书柜台报价")
+			return
+		}
+		goal := residentCounter(offer.shop)
+		if !goal.reached(e.x, e.y) {
+			w.walkPlayerAssistRoute(e, task, route, goal)
+			return
+		}
+		if !w.buyActivityShopItem(e, offer) {
+			w.pausePlayerAssistTask(e, "柜台无法出售任务物品，请检查道具栏、石币和声望")
+			return
+		}
+		task.goldRemaining -= offer.good.price
 	case "exchange", "gate", "battle", "heal-pets", "charm-pet":
 		npc := w.residentActivityNPC(route)
 		if npc == nil {
@@ -395,6 +414,9 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 			return
 		}
 		goal := aiWaypoint{x: npc.x, y: npc.y, radius: 1}
+		if route.Counter {
+			goal = residentCounter(npc)
+		}
 		if route.Action == "heal-pets" {
 			goal.radius, goal.counter = healerRange(npc), true
 		} else if route.Action == "charm-pet" {
@@ -515,6 +537,7 @@ func (w *World) answerPlayerAssistNPC(e *entity, task *playerAssistTask, step ac
 			break
 		}
 	}
+	w.continueHeroRuuTrainingAfterRecruitment(e, task.plan, step)
 	next, ok := w.nativeActivityStep(e, task.plan)
 	progressed := e.fight != nil || w.nativeActivityComplete(e, task.plan) || ok && (next.Task != step.Task || !samePlayerAssistRoute(next.Target, step.Target))
 	if progressed && result.refused == "" {

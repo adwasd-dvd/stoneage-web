@@ -43,6 +43,12 @@ var residentHeroShellScript = activities.Script{
 	Code:    [][]string{{"activity", "hero-shell"}},
 }
 
+var residentHeroIslandRescueScript = activities.Script{
+	ID: "native-hero-island-rescue", Title: "英雄岛前传 · 寻找失踪的孙女", Category: "任务",
+	Purpose: "走波拉山原生路线，击败龙王守卫并交付委托",
+	Code:    [][]string{{"activity", "hero-island-rescue"}},
+}
+
 var residentHeroIslandEntryScript = activities.Script{
 	ID: "native-hero-island-entry", Title: "英雄岛入岛", Category: "任务",
 	Purpose: "携带不可思议的贝壳，按原生条件从萨村免费进入英雄岛",
@@ -242,7 +248,8 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		FreeBag: w.freeBagSlots(e), FreePets: e.pets.freeCount(), Items: w.exBagEntries(e, plan.Item),
 		Started: e.eventNow(plan.Event), Complete: w.nativeActivityComplete(e, plan),
 		EventActive: e.eventNow, EventFinished: e.eventDone,
-		HasItem: func(item int) bool { return w.exBagEntries(e, item) > 0 },
+		HasItem:   func(item int) bool { return w.exBagEntries(e, item) > 0 },
+		CountItem: func(item int) int { return w.countItem(e, item) },
 		LevelOfPet: func(enemy int) int {
 			return activityPracticePetLevel(e, enemy)
 		},
@@ -331,6 +338,15 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 	if ok && step.Blocked == "" && step.Target.NPC == "poru/team02" && e.eventNow(56) &&
 		!hasSingleDioToHandIn(e) {
 		step.Blocked = "请只携带一只符合交付条件的 30 级任务迪欧"
+	}
+	if ok && step.Blocked == "" && plan.ID == heroWaterStonePlan && step.Target.NPC == "poru/team01" &&
+		step.DialogueEvent == 55 {
+		switch {
+		case !hasSingleHeroPetToHandIn(e, "PET=30-720", 1483):
+			step.Blocked = "请只携带一只符合交付条件的 30 级任务鲁乌"
+		case w.countItem(e, 2474) != 1:
+			step.Blocked = "泰坦会收走所有同类鉴定书，请只携带一份采石鉴定书"
+		}
 	}
 	if ok && step.Blocked == "" && plan.ID == heroKameiPolePlan &&
 		step.Target.NPC == "sainasu/event/nevent01_2" && w.freeBagSlots(e) == 0 &&
@@ -622,12 +638,36 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 		}
 		return true
 	}
+	if route.Action == "buy" {
+		offer := w.activityShopOffer(route)
+		if offer.shop == nil || offer.good.price > w.residentDiscretionaryGold(e) {
+			w.residentActivityBlocked(e, step, "找不到权利书柜台或可支配石币不足")
+			return false
+		}
+		goal := residentCounter(offer.shop)
+		if !goal.reached(e.x, e.y) {
+			waypoint := w.residentActivityWaypoint(e, step)
+			if waypoint.x != route.At[0] || waypoint.y != route.At[1] {
+				goal = waypoint
+			}
+			w.walkAIResident(e, goal)
+			return true
+		}
+		if !w.buyActivityShopItem(e, offer) {
+			w.residentActivityBlocked(e, step, "柜台无法出售任务物品")
+			return false
+		}
+		return true
+	}
 	n := w.residentActivityNPC(route)
 	if n == nil {
 		w.residentActivityBlocked(e, step, "当前地图未找到配置中的 NPC")
 		return false
 	}
 	goal := aiWaypoint{x: n.x, y: n.y, radius: 1}
+	if route.Counter {
+		goal = residentCounter(n)
+	}
 	learnedStep, canLearnStep := learnedActivityForStep(plan, step)
 	canLearnStep = canLearnStep && e.party == nil && w.learnableActivityNPC(plan, n)
 	var observedNPC *assistRoutePoint
@@ -805,6 +845,7 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 			helper.aiActor.resident.brudeHelpUntil = time.Time{}
 		}
 	}
+	w.continueHeroRuuTrainingAfterRecruitment(e, plan, step)
 	if e.fight != nil && route.Action == "battle" && route.To > 0 && r.script != nil {
 		r.script.expectedBattleArrival = route.To
 	}

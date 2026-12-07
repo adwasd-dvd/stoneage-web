@@ -190,8 +190,16 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 	if r.freightWalkHome || r.returning && (w.residentFiveBrothersRetreat(e) || r.destination.exitFloor == wuliVillageFloor) {
 		return true
 	}
-	if r.script != nil {
-		return r.script.escapeEncounters
+	if run := r.script; run != nil {
+		if !run.escapeEncounters {
+			return false
+		}
+		for _, plan := range residentActivities {
+			if plan.ID == run.activityID {
+				return !w.nativeActivityNeedsEncounter(e, plan, room.practiceArea)
+			}
+		}
+		return true
 	}
 	if r.returning && e.party == nil && room.practiceArea != nil &&
 		w.residentRecentTrainingDanger(e, r.training.known[room.practiceArea.Index]) {
@@ -203,7 +211,7 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 		bid := residentSelectedBid(r.intent)
 		for _, plan := range residentActivities {
 			if plan.ID == bid.Quest && plan.EscapeWild && !e.eventDone(plan.Event) {
-				return true
+				return !w.nativeActivityNeedsEncounter(e, plan, room.practiceArea)
 			}
 		}
 	}
