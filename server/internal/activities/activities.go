@@ -47,6 +47,7 @@ type Stage struct {
 
 type Requirement struct {
 	Active, Finished, NotActive, NotFinished, MissingItem int
+	ActiveEvents                                          []int
 	Floor, MinY, MaxY                                     int
 	MaxX                                                  int
 	NotReachable                                          *Point
@@ -168,6 +169,7 @@ func (r Requirement) matches(s State) bool {
 		(r.MinY == 0 || s.At[1] >= r.MinY) &&
 		(r.MaxY == 0 || s.At[1] <= r.MaxY) &&
 		(r.Active == 0 || s.EventActive != nil && s.EventActive(r.Active)) &&
+		!slices.ContainsFunc(r.ActiveEvents, func(event int) bool { return s.EventActive == nil || !s.EventActive(event) }) &&
 		(r.Finished == 0 || s.EventFinished != nil && s.EventFinished(r.Finished)) &&
 		(r.NotActive == 0 || s.EventActive != nil && !s.EventActive(r.NotActive)) &&
 		(r.NotFinished == 0 || s.EventFinished != nil && !s.EventFinished(r.NotFinished)) &&
