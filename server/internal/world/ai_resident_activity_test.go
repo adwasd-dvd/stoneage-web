@@ -12,6 +12,7 @@ import (
 	"sa/server/internal/activities"
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
+	"sa/server/internal/proto"
 )
 
 func TestResidentScriptEntranceUsesNativeWarp(t *testing.T) {
@@ -486,6 +487,18 @@ func TestResidentFiveBrothersPaysForNativeDeparture(t *testing.T) {
 		if got := w.residentStallFacts(e, residentStall{}).TrialForecast; got == "" || got != w.residentQuestTrialBlock(e, trial) {
 			t.Fatal("stall review should receive the active trial's native forecast")
 		}
+		facts := w.residentStallFacts(e, residentStall{})
+		questID := playerQuestPrefix + trial.ID
+		expected := proto.AssistScript{ID: questID, Title: trial.Title}
+		w.describeAssistQuestStep(e, trial, &expected)
+		pos := slices.IndexFunc(facts.AssistChecks, func(entry proto.AssistScript) bool {
+			return entry.ID == questID
+		})
+		if pos < 0 || facts.AssistChecks[pos].Reason != expected.Reason ||
+			facts.AssistChecks[pos].Purpose != expected.Purpose || facts.AssistChecks[pos].Ticket != expected.Ticket {
+			t.Fatal("stall review should receive the same active quest check as the assistant")
+		}
+
 		e.clearEventNow(31)
 
 		if w.runResidentScoredAction(e, bid) || e.char.Gold != 15000 {

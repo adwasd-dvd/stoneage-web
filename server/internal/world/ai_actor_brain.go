@@ -243,7 +243,7 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 	}
 	if stall.count > 0 {
 		input.Stall = w.residentStallFacts(e, stall)
-		instructions += "\n这是脱困诊断。stall.attempts 是引擎的实际查找结果，同一查找结果已经合并。地图编号相同也可能分为不连通的区域。先区分查找范围、实际不可达、等级收益、宠物战力和任务资格。以当前服原生结果优先于参考攻略；禁止把未知入口当作已核实路线，携带任务物品或货物时须保留并核查原生撤离。给出已有 options 中可立即尝试的 goal，没有合适行动则留空。用 diagnosis 引用已经尝试过的方向及结果。需要新逻辑、脚本或工单时，另给 proposal 对象，kind 只用 rule、script 或 issue，change 写明可复现的最小改动，acceptance 写明怎样验证。"
+		instructions += "\n这是脱困诊断。stall.attempts 是引擎的实际查找结果，同一查找结果已经合并。stall.assistChecks 是内建助手按当前人物检出的步骤、所需道具或阻塞原因。地图编号相同也可能分为不连通的区域。先区分查找范围、实际不可达、等级收益、宠物战力和任务资格。以当前服原生结果优先于参考攻略；禁止把未知入口当作已核实路线，携带任务物品或货物时须保留并核查原生撤离。给出已有 options 中可立即尝试的 goal，没有合适行动则留空。用 diagnosis 引用已经尝试过的方向及结果。需要新逻辑、脚本或工单时，另给 proposal 对象，kind 只用 rule、script 或 issue，change 写明可复现的最小改动，acceptance 写明怎样验证。"
 	}
 	go func() {
 		defer func() { <-brain.decisions }()
