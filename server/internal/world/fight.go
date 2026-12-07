@@ -66,9 +66,10 @@ type fight struct {
 	slot int            // 玩家在战斗中的位置
 	cmd  *battle.Command
 	// pet 是出战的宠物在宠物栏的格位（-1 没带），站在 slot+5；petCmd 是它这回合的指令
-	pet    int
-	petCmd *battle.Command
-	swapTo int // 这回合要叫出的宠物格位（换宠物的指令）
+	pet           int
+	petCmd        *battle.Command
+	rescuePending bool // BATTLE_CHARMODE_RESCUE until the next round.
+	swapTo        int  // 这回合要叫出的宠物格位（换宠物的指令）
 	// itemsDirty：装备在战斗中坏掉或损坏等级变了，回合结束时重发道具栏
 	itemsDirty bool
 	petsDirty  bool // 宠物身上的道具磨损了（_TAKE_ITEMDAMAGE_FOR_PET）
@@ -196,7 +197,7 @@ func (w *World) sendBattleStart(m *entity, field, surprise int) {
 		Event: m.fight.room.npc != nil, // eventEnemyFlag：NPC 开的战斗（客户端放头目的战斗音乐）
 		Speed: w.battleSpeedPct()}
 	for _, f := range b.F {
-		if f != nil {
+		if f != nil && !f.Escaped {
 			msg.Fighters = append(msg.Fighters, w.fighterInfo(m.fight.room, f))
 		}
 	}
@@ -320,7 +321,7 @@ const BattleTimeLimit = 60 * time.Minute
 func (w *World) battleTimeout(room *battleRoom) {
 	for _, m := range append([]*entity(nil), room.members...) {
 		ft := m.fight
-		if ft == nil || ft.cmd != nil {
+		if ft == nil || ft.rescuePending || ft.cmd != nil {
 			continue
 		}
 		w.sysMsg(m, "时间到，结束战斗。", colorYellow)
@@ -360,7 +361,7 @@ func (w *World) BattleCommand(charID int, kind string, target, item int) {
 			}
 			return
 		}
-		if e == nil || e.fight == nil || e.fight.cmd != nil || !e.fight.b.F[e.fight.slot].Alive() {
+		if e == nil || e.fight == nil || e.fight.rescuePending || e.fight.cmd != nil || !e.fight.b.F[e.fight.slot].Alive() {
 			return
 		}
 		c := battle.Command{Kind: battle.Kind(kind), Target: target}
@@ -430,7 +431,7 @@ func (w *World) BattleCommand(charID int, kind string, target, item int) {
 func (w *World) BattlePetCommand(charID, skill, target int) {
 	w.Do(func() {
 		e := w.players[charID]
-		if e == nil || e.fight == nil || e.fight.petCmd != nil {
+		if e == nil || e.fight == nil || e.fight.rescuePending || e.fight.petCmd != nil {
 			return
 		}
 		ft := e.fight
@@ -452,12 +453,15 @@ func (w *World) BattlePetCommand(charID, skill, target int) {
 // tryResolve：这场战斗里每个玩家还在场上的人与宠物都下了指令就结算（BATTLE_ActionSelectCheck）。
 func (w *World) tryResolve(room *battleRoom) {
 	for _, m := range room.members {
-		if m.aiActor != nil && m.aiActor.owner != nil && m.aiActor.tactic == "focus" {
+		if !m.fight.rescuePending && m.aiActor != nil && m.aiActor.owner != nil && m.aiActor.tactic == "focus" {
 			w.aiBattleCommands(m)
 		}
 	}
 	for _, m := range room.members {
 		ft := m.fight
+		if ft.rescuePending {
+			continue
+		}
 		if ft.b.F[ft.slot].Alive() && ft.cmd == nil {
 			return
 		}
@@ -470,8 +474,13 @@ func (w *World) tryResolve(room *battleRoom) {
 
 func (w *World) resolveTurn(room *battleRoom) {
 	cmds := map[int]battle.Command{}
+	var waitingRescueSlots []int
 	for _, m := range room.members {
 		ft := m.fight
+		if ft.rescuePending {
+			waitingRescueSlots = append(waitingRescueSlots, ft.slot, ft.slot+5)
+			continue
+		}
 		if ft.cmd != nil {
 			cmds[ft.slot] = *ft.cmd
 		}
@@ -479,11 +488,12 @@ func (w *World) resolveTurn(room *battleRoom) {
 			cmds[ft.slot+5] = *ft.petCmd
 		}
 	}
-	ev := room.b.Resolve(cmds)
+	ev := room.b.Resolve(cmds, waitingRescueSlots...)
 	for _, m := range room.members {
 		w.afterMemberTurn(m, ev)
 	}
 	room.turn++
+	departures := room.rescueDepartures(waitingRescueSlots)
 	msg := &proto.BattleTurn{Turn: room.turn, Events: make([]proto.BattleEvent, 0, len(ev))}
 	for _, x := range ev {
 		msg.Events = append(msg.Events, proto.BattleEvent{Actor: x.Actor, Kind: string(x.Kind), Target: x.Target,
@@ -492,10 +502,29 @@ func (w *World) resolveTurn(room *battleRoom) {
 			PetDamage: x.PetDamage, RideHp: x.RideHP, Fall: x.Fall, Effect: x.Effect, ActorMp: x.ActorMP, Shoot: x.Shoot, Fly: x.Fly,
 			Name: x.Name, Sprite: x.Sprite, Level: x.Level, MaxHp: x.MaxHP, Att: x.Att})
 	}
+	for _, m := range departures {
+		for _, slot := range []int{m.fight.slot, m.fight.slot + 5} {
+			if f := room.b.F[slot]; f != nil && !f.Escaped {
+				msg.Events = append(msg.Events, proto.BattleEvent{Actor: slot, Kind: string(battle.Leave), Target: -1, Guardian: -1})
+			}
+		}
+	}
 	for _, m := range room.members {
-		m.client.Send(msg)
+		if !m.fight.rescuePending {
+			m.client.Send(msg)
+		}
 	}
 	w.sendWatchers(room, msg)
+	for _, m := range departures {
+		slot := m.fight.slot
+		room.removeMember(m)
+		w.endMember(m, -1)
+		room.b.F[slot].Escaped = true
+		if pet := room.b.F[slot+5]; pet != nil {
+			pet.Escaped = true
+		}
+	}
+	w.activateBattleRescues(room)
 	if room.pvp {
 		w.duelDeaths(room) // BATTLE_AddDuelPoint
 	}

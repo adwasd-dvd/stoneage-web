@@ -422,6 +422,9 @@ func (w *World) roamAIActor(e, observer *entity) {
 
 func (w *World) aiBattleCommands(e *entity) {
 	ft := e.fight
+	if ft.rescuePending {
+		return
+	}
 	player := ft.b.F[ft.slot]
 	target := -1
 	for _, f := range ft.b.F {

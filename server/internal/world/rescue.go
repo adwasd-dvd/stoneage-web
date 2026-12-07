@@ -119,19 +119,60 @@ func (w *World) rescueEntry(e, target *entity) {
 		return
 	}
 	w.joinRoom(room, e, slot)
-	w.sendBattleStart(e, room.field, 0)
-	e.client.Send(&proto.HelpFlag{On: room.help})
-	join := &proto.BattleJoin{}
-	for _, s := range []int{slot, slot + 5} {
-		if f := room.b.F[s]; f != nil {
-			join.Fighters = append(join.Fighters, w.fighterInfo(room, f))
+	e.fight.rescuePending = true
+	w.broadcastMark(e)
+}
+
+// rescueDepartures matches BATTLE_OnlyRescue: when only newly arrived rescuers
+// are alive, the downed participants leave before the next round.
+func (r *battleRoom) rescueDepartures(waiting []int) []*entity {
+	if len(waiting) == 0 {
+		return nil
+	}
+	var liveRescue bool
+	var downed []*entity
+	for _, m := range r.members {
+		ft := m.fight
+		f := r.b.F[ft.slot]
+		if ft.rescuePending {
+			liveRescue = liveRescue || f.Alive()
+		} else if f.Alive() {
+			return nil
+		} else if !f.Escaped && !f.Flown {
+			downed = append(downed, m)
 		}
 	}
+	if liveRescue {
+		return downed
+	}
+	return nil
+}
+
+func (w *World) activateBattleRescues(room *battleRoom) {
+	var arrived, current []*entity
 	for _, m := range room.members {
-		if m != e {
-			m.client.Send(join)
+		if m.fight.rescuePending {
+			m.fight.rescuePending = false
+			arrived = append(arrived, m)
+		} else {
+			current = append(current, m)
 		}
+	}
+	if len(arrived) == 0 {
+		return
+	}
+	join := &proto.BattleJoin{}
+	for _, m := range arrived {
+		w.sendBattleStart(m, room.field, 0)
+		m.client.Send(&proto.HelpFlag{On: room.help})
+		for _, slot := range []int{m.fight.slot, m.fight.slot + 5} {
+			if f := room.b.F[slot]; f != nil {
+				join.Fighters = append(join.Fighters, w.fighterInfo(room, f))
+			}
+		}
+	}
+	for _, m := range current {
+		m.client.Send(join)
 	}
 	w.sendWatchers(room, join)
-	w.broadcastMark(e)
 }
