@@ -1,13 +1,17 @@
 package world
 
 import (
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/battle"
 	"sa/server/internal/data"
+	"sa/server/internal/proto"
 )
 
 func TestHeroKameiPoleIsSharedAndUsesTheNativeDaytimeMaker(t *testing.T) {
@@ -192,6 +196,101 @@ func TestHeroWindStoneRecruitmentStartsKameiTraining(t *testing.T) {
 		step, ok = w.nativeActivityStep(e, plan)
 		if !e.eventDone(68) || e.eventNow(68) || !e.eventNow(57) || !ok || step.Blocked != "" || step.Task != "在萨伊那斯野外训练加美到 13 级" || step.Target.To != 500 {
 			t.Errorf("recruitment did not advance to Kamei training: %+v", step)
+		}
+	})
+}
+
+func TestPlayerTrainsRecruitedKameiThroughAbu(t *testing.T) {
+	w, db, game := setup(t)
+	c := newChar(t, db, "hero-kamei-replay", 5535, 5, 7)
+	w.Enter(c, &fakeClient{})
+	id := int(c.ID)
+	w.Do(func() {
+		e := w.players[id]
+		w.Rules.ShareExp = true
+		w.rnd = rand.New(rand.NewPCG(61, 13))
+		e.char.Level, e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 80, 160, 240, 240, 240
+		e.char.Luck, e.char.Charm = 5, 100
+		e.char.HP, _ = w.maxHPMP(e)
+		e.assist.medicine, e.assist.healHP, e.assist.petHP = true, 65, 65
+		e.setEventNow(64)
+		e.setEventDone(55)
+		for _, item := range []int{2414, 18555, 2569, 2572} {
+			w.addItem(e.inv, w.newItem(game.Items[item]))
+		}
+		for range 10 {
+			w.addItem(e.inv, w.newItem(game.Items[12531]))
+		}
+		for _, floor := range []int{1000, 2000} {
+			for _, item := range game.Items {
+				if playerFeatherFits(e, item, floor) {
+					w.addItem(e.inv, w.newItem(item))
+					break
+				}
+			}
+		}
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{
+		ID: "quest:hero-wind-stone", Action: "start", ConfirmItems: []int{2432, 2569, 2572}, ConfirmPet: true, ConfirmTicket: true,
+	})
+	w.Do(func() {
+		clock, now := w.now, w.now()
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		e := w.players[id]
+		var kamei *Pet
+		battles := map[int]int{}
+		var detail string
+		for range 60000 {
+			now = now.Add(time.Second)
+			if kamei != nil && kamei.Level >= 21 {
+				break
+			}
+			if e.assistTask == nil || e.assistTask.state != "running" {
+				if e.assistTask != nil {
+					detail = e.assistTask.detail
+				}
+				break
+			}
+			if kamei == nil {
+				for _, p := range e.pets.Pets {
+					if p != nil && p.EnemyID == 1482 {
+						kamei = p
+						break
+					}
+				}
+			}
+			if fight := e.fight; fight != nil {
+				area := fight.room.practiceArea
+				if fight.room.npc == nil && (area == nil || (area.Index != 65 && area.Index != 72 && area.Index != 337) || w.petAt(e, fight.pet) != kamei) {
+					w.abandonBattle(e)
+					continue
+				}
+				for _, enemy := range fight.b.F[battle.SideOffset:] {
+					if enemy.Alive() {
+						fight.cmd = &battle.Command{Kind: battle.Attack, Target: enemy.Slot}
+						fight.petCmd = &battle.Command{Kind: battle.Guard}
+						w.tryResolve(fight.room)
+						break
+					}
+				}
+				if area != nil && e.fight == nil {
+					battles[area.Index]++
+				}
+				continue
+			}
+			e.stepTokens = StepBurst
+			w.tickPlayerAssistTasks()
+			if e.assistTask != nil {
+				detail = e.assistTask.detail
+			}
+		}
+		if kamei == nil || kamei.Level != 21 || !e.eventNow(57) || battles[65] == 0 || battles[72] == 0 {
+			level := 0
+			if kamei != nil {
+				level = kamei.Level
+			}
+			t.Errorf("Kamei replay stopped at %d (%d,%d), level %d, %v, %q", e.floor, e.x, e.y, level, battles, detail)
 		}
 	})
 }
