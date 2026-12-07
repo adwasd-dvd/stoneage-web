@@ -31,7 +31,8 @@ func (b *Battle) applyProfessionStatusRecovery(f *Fighter, ev *[]Event) {
 		return
 	}
 	if f.status[StParalysis] <= 0 && f.status[StSleep] <= 0 &&
-		f.status[StStone] <= 0 && f.dizzy <= 0 && f.status[StIceArrow] <= 0 {
+		f.status[StStone] <= 0 && f.dizzy <= 0 && f.status[StIceArrow] <= 0 &&
+		f.status[StEntwine] <= 0 && f.status[StDragnet] <= 0 {
 		return
 	}
 	heal := min(f.MaxHP-f.HP, f.MaxHP*min(10, f.ProfessionRecoveryRank)*2/100)
@@ -84,7 +85,7 @@ func ProfessionUse(skill data.ProfessionSkill, proficiency int) (ProfessionSkill
 	case 13:
 		use.Rank = ProfessionMagicRank(proficiency)
 		use.MP = [...]int{0, 30, 30, 40, 40, 60, 60, 70, 70, 80, 80}[use.Rank]
-	case 22, 23, 24, 38, 40, 51, 54:
+	case 22, 23, 24, 38, 40, 46, 48, 51, 54:
 	case 35, 36, 37, 59, 60, 61:
 		use.Self = true
 	case 56:
@@ -241,6 +242,8 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 		return
 	}
 	switch skill.ID {
+	case 46, 48:
+		b.useProfessionControl(f, target, c, ev)
 	case 22: // PROFESSION_BRUST
 		// The original modifies WORKFIXSTR, while this strike uses WORKATTACKPOWER.
 		// Restore the base here because Resolve uses FixAtk to rebuild the next turn.

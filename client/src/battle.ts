@@ -34,6 +34,7 @@ const CG = {
 };
 // 异常状态动画（oft.cpp set_single_jujutsu），下标为状态编号 1 毒 2 麻 3 眠 4 石 5 醉 6 乱 7 虚 8 剧 9 障 10 默
 const STATUS_SPR = [0, 100555, 100551, 100553, 100550, 100552, 100554, 101420, 101417, 101421, 101419];
+const CONTROL_STATUS: Record<number, string> = { 15: "树根缠绕", 16: "天罗地网" };
 const ST_NOCAST = 10;
 // 咒术（battlemenu.cpp BattleButtonJujutsu）：窗口 MakeWindowDisp(520, 140, 271, 281)（_NEW_WIN_POS_，不平移），底图 CG_JUJUTU_WND
 const JUJUTU = { WND: 26068, X: 520, Y: 140, W: 271, H: 281, EFFECT_USER: 100600 };
@@ -1272,7 +1273,12 @@ export class BattleScreen {
       // 头顶名字（BattleNameDisp：F11 开关，全部 20 人 "名字 LVn"，自己与自己的宠物黄字）；敌人的常显（原版要滑鼠移上去才显示）
       if (!a.dead && (a.f.slot >= 10 || this.host.names())) ui.texts.push({ x: Math.round(a.x), y: Math.round(a.y - 96), text: `${a.f.name} LV${a.f.level}`, color: a.f.slot === this.me || a.f.slot === this.me + 5 ? FONT.YELLOW : FONT.WHITE, align: "center" });
       // 异常状态动画（katino）
-      if (a.status > 0 && !a.dead) this.animAt(STATUS_SPR[a.status], a.x, a.y - 64, now);
+      if (!a.dead) {
+        const control = CONTROL_STATUS[a.status];
+        const statusSprite = STATUS_SPR[a.status];
+        if (control) ui.texts.push({ x: Math.round(a.x), y: Math.round(a.y - 64), text: control, color: FONT.YELLOW, align: "center" });
+        else if (statusSprite) this.animAt(statusSprite, a.x, a.y - 64, now);
+      }
       // 己方头顶的血条（HpMeterDisp）
       if (a.f.slot >= 10 || a.dead || a.hp <= 0) continue;
       const mx = Math.round(a.x), my = Math.round(a.y - 80);
