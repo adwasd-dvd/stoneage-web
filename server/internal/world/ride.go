@@ -292,7 +292,7 @@ func (w *World) rideResult(e *entity, ft *fight, exp int) []proto.PetResult {
 	if p == nil {
 		return nil
 	}
-	exp = w.battleExperience(e, exp, p.Level, petMaxLevel(p), expMount)
+	exp = w.battlePetExperience(e, p, exp, expMount)
 	from := p.Level
 	ups := w.petGainExp(e, p, exp)
 	w.petFeed(e, p, from)

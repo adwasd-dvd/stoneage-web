@@ -151,6 +151,10 @@ func (w *World) useRecoveryField(e, who *entity, slot int, def *data.ItemDef, pe
 		}
 		return
 	}
+	if strings.Contains(arg, "GETEXP") {
+		w.usePetExperienceStone(e, pet, slot, arg)
+		return
+	}
 	roll := func(key string) int {
 		n := argNum(arg, key, 1)
 		lo, hi := float64(n)*0.9, float64(n)*1.1
