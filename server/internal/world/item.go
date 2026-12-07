@@ -37,6 +37,8 @@ type Item struct {
 	Inlay string  `json:"inlay,omitempty"`
 	Memo  string  `json:"memo,omitempty"`
 	Magic *[2]int `json:"magic,omitempty"`
+	// Preserve the assignment on items saved while the summon server is rolled back.
+	AngelMissionID int64 `json:"angelMissionId,omitempty"`
 
 	// GMSV omits an empty ITEM_ARGUMENT from saves, so a reload restores the template argument.
 	inlayArgumentCleared bool
