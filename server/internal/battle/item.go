@@ -108,7 +108,7 @@ func (b *Battle) useItem(f *Fighter, c Command, ev *[]Event) {
 		b.itemEvents(f, c, ev, func() {
 			for _, i := range b.magicTargets(c.Target, false) {
 				if t := b.F[i]; t.Player {
-					t.CaptureUp += int(b.rand(float64(p)*0.9, float64(p)*1.1))
+					b.addCaptureBonus(t, p)
 					*ev = append(*ev, b.itemEvent(f, t, c, MagicHit, sprStatus))
 				}
 			}

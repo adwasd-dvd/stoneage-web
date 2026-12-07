@@ -220,7 +220,10 @@ func (w *World) residentPetHealingCommand(ft *fight, pet *battle.Fighter) *battl
 	}
 	var best *data.Skill
 	bestAmount, bestValue := 0, 0
-	for _, skill := range pet.Skills {
+	for slot, skill := range pet.Skills {
+		if pet.ForgottenSkillMask()&(1<<slot) != 0 {
+			continue
+		}
 		amount := residentPetHealing(skill)
 		if amount <= 0 {
 			continue

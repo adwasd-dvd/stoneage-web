@@ -14,7 +14,7 @@ import (
 //go:embed client_compat/field.js
 var clientFieldFix []byte
 
-var clientModuleURL = regexp.MustCompile(`(main\.js|field\.js|fieldpanel\.js|field-upstream\.js|battle\.js|aismart\.js)(\?v=[A-Za-z0-9]+)?(["'])`)
+var clientModuleURL = regexp.MustCompile(`(main\.js|menus\.js|field\.js|fieldpanel\.js|field-upstream\.js|profession_battle\.js|battle\.js|aismart\.js)(\?v=[A-Za-z0-9]+)?(["'])`)
 
 // Keep the shipped client assets intact and serve the field compatibility changes from the server.
 func clientFieldCompatibility(files http.Handler, client fs.FS) http.Handler {
@@ -121,9 +121,12 @@ function saProgress(now) {
   }`,
 		`  let done = false;`, `  let done = onlyPet;`,
 		`const captureTarget = s.capture && c.capturePlace ?`, `const captureTarget = !onlyPet && s.capture && c.capturePlace ?`)
+	menus, _ := fs.ReadFile(client, "dist/menus.js")
+	main, menus = patchProfessionField(main, menus)
+	battle = patchProfessionBattle(battle)
 	index, _ := fs.ReadFile(client, "index.html")
 	h := sha256.New()
-	for _, body := range [][]byte{index, main, panel, clientFieldFix, battle, smart} {
+	for _, body := range [][]byte{index, main, panel, menus, clientFieldFix, battle, smart, clientProfessionBattle} {
 		h.Write(body)
 	}
 	version := hex.EncodeToString(h.Sum(nil)[:8])
@@ -131,11 +134,13 @@ function saProgress(now) {
 		return clientModuleURL.ReplaceAll(body, []byte("${1}?v="+version+"${3}"))
 	}
 	scripts := map[string][]byte{
-		"/dist/field.js":      stamp(clientFieldFix),
-		"/dist/main.js":       stamp(main),
-		"/dist/fieldpanel.js": stamp(panel),
-		"/dist/battle.js":     stamp(battle),
-		"/dist/aismart.js":    stamp(smart),
+		"/dist/field.js":             stamp(clientFieldFix),
+		"/dist/main.js":              stamp(main),
+		"/dist/menus.js":             stamp(menus),
+		"/dist/fieldpanel.js":        stamp(panel),
+		"/dist/battle.js":            stamp(battle),
+		"/dist/aismart.js":           stamp(smart),
+		"/dist/profession_battle.js": clientProfessionBattle,
 	}
 	index = stamp(index)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -164,6 +169,10 @@ func patchClientScript(client fs.FS, name string, changes ...string) []byte {
 	if err != nil {
 		return nil
 	}
+	return replaceClientScript(src, changes...)
+}
+
+func replaceClientScript(src []byte, changes ...string) []byte {
 	for i := 0; i < len(changes); i += 2 {
 		old := []byte(changes[i])
 		if bytes.Count(src, old) != 1 {

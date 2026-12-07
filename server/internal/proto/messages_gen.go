@@ -87,6 +87,8 @@ type BattleFighter struct {
 	RideHp     int    `json:"rideHp,omitempty"`
 	RideMaxHp  int    `json:"rideMaxHp,omitempty"`
 	FallSprite int    `json:"fallSprite,omitempty"`
+	Boundary   int    `json:"boundary,omitempty"`
+	Pet        bool   `json:"pet,omitempty"`
 }
 
 type InvItem struct {
@@ -146,6 +148,28 @@ type BattleEvent struct {
 	Level     int    `json:"level,omitempty"`
 	MaxHp     int    `json:"maxHp,omitempty"`
 	Att       string `json:"att,omitempty"`
+	Stat      int    `json:"stat,omitempty"`
+	StatVal   int    `json:"statVal,omitempty"`
+}
+
+type ProfessionFieldSkill struct {
+	Slot int    `json:"slot,omitempty"`
+	Name string `json:"name,omitempty"`
+	Mp   int    `json:"mp,omitempty"`
+}
+
+type ProfessionBattleSkill struct {
+	Slot       int    `json:"slot,omitempty"`
+	Name       string `json:"name,omitempty"`
+	Mp         int    `json:"mp,omitempty"`
+	SelfTarget bool   `json:"selfTarget,omitempty"`
+	TargetMode int    `json:"targetMode,omitempty"`
+}
+
+type BattleSelfState struct {
+	Mp                 int  `json:"mp,omitempty"`
+	ProfessionCharging bool `json:"professionCharging,omitempty"`
+	PetForgotten       int  `json:"petForgotten,omitempty"`
 }
 
 type ShopItem struct {
@@ -560,6 +584,12 @@ type ItemUse struct {
 
 func (*ItemUse) MsgType() string { return "ItemUse" }
 
+type ProfessionFieldUse struct {
+	Slot int `json:"slot,omitempty"`
+}
+
+func (*ProfessionFieldUse) MsgType() string { return "ProfessionFieldUse" }
+
 type MagicUse struct {
 	Slot   int `json:"slot,omitempty"`
 	Target int `json:"target,omitempty"`
@@ -937,29 +967,30 @@ type Self struct {
 func (*Self) MsgType() string { return "Self" }
 
 type Status struct {
-	Name     string   `json:"name,omitempty"`
-	Face     int      `json:"face,omitempty"`
-	Level    int      `json:"level,omitempty"`
-	Exp      int      `json:"exp,omitempty"`
-	NextExp  int      `json:"nextExp,omitempty"`
-	HP       int      `json:"hp,omitempty"`
-	MaxHp    int      `json:"maxHp,omitempty"`
-	Mp       int      `json:"mp,omitempty"`
-	MaxMp    int      `json:"maxMp,omitempty"`
-	Atk      int      `json:"atk,omitempty"`
-	Def      int      `json:"def,omitempty"`
-	Agi      int      `json:"agi,omitempty"`
-	Charm    int      `json:"charm,omitempty"`
-	DP       int      `json:"dp,omitempty"`
-	Vital    int      `json:"vital,omitempty"`
-	Str      int      `json:"str,omitempty"`
-	Tgh      int      `json:"tgh,omitempty"`
-	Dex      int      `json:"dex,omitempty"`
-	Attrs    []int    `json:"attrs,omitempty"`
-	Hometown int      `json:"hometown,omitempty"`
-	Trans    int      `json:"trans,omitempty"`
-	Points   int      `json:"points,omitempty"`
-	Detail   []string `json:"detail,omitempty"`
+	Name                  string                 `json:"name,omitempty"`
+	Face                  int                    `json:"face,omitempty"`
+	Level                 int                    `json:"level,omitempty"`
+	Exp                   int                    `json:"exp,omitempty"`
+	NextExp               int                    `json:"nextExp,omitempty"`
+	HP                    int                    `json:"hp,omitempty"`
+	MaxHp                 int                    `json:"maxHp,omitempty"`
+	Mp                    int                    `json:"mp,omitempty"`
+	MaxMp                 int                    `json:"maxMp,omitempty"`
+	Atk                   int                    `json:"atk,omitempty"`
+	Def                   int                    `json:"def,omitempty"`
+	Agi                   int                    `json:"agi,omitempty"`
+	Charm                 int                    `json:"charm,omitempty"`
+	DP                    int                    `json:"dp,omitempty"`
+	Vital                 int                    `json:"vital,omitempty"`
+	Str                   int                    `json:"str,omitempty"`
+	Tgh                   int                    `json:"tgh,omitempty"`
+	Dex                   int                    `json:"dex,omitempty"`
+	Attrs                 []int                  `json:"attrs,omitempty"`
+	Hometown              int                    `json:"hometown,omitempty"`
+	Trans                 int                    `json:"trans,omitempty"`
+	Points                int                    `json:"points,omitempty"`
+	Detail                []string               `json:"detail,omitempty"`
+	ProfessionFieldSkills []ProfessionFieldSkill `json:"professionFieldSkills,omitempty"`
 }
 
 func (*Status) MsgType() string { return "Status" }
@@ -1101,23 +1132,25 @@ type Pong struct {
 func (*Pong) MsgType() string { return "Pong" }
 
 type BattleStart struct {
-	Field      int             `json:"field,omitempty"`
-	MySlot     int             `json:"mySlot,omitempty"`
-	TurnTime   int             `json:"turnTime,omitempty"`
-	Surprise   int             `json:"surprise,omitempty"`
-	Fighters   []BattleFighter `json:"fighters,omitempty"`
-	Pvp        bool            `json:"pvp,omitempty"`
-	Event      bool            `json:"event,omitempty"`
-	Watch      bool            `json:"watch,omitempty"`
-	Speed      int             `json:"speed,omitempty"`
-	BattleMode int             `json:"battleMode,omitempty"`
+	Field            int                     `json:"field,omitempty"`
+	MySlot           int                     `json:"mySlot,omitempty"`
+	TurnTime         int                     `json:"turnTime,omitempty"`
+	Surprise         int                     `json:"surprise,omitempty"`
+	Fighters         []BattleFighter         `json:"fighters,omitempty"`
+	Pvp              bool                    `json:"pvp,omitempty"`
+	Event            bool                    `json:"event,omitempty"`
+	Watch            bool                    `json:"watch,omitempty"`
+	Speed            int                     `json:"speed,omitempty"`
+	BattleMode       int                     `json:"battleMode,omitempty"`
+	ProfessionSkills []ProfessionBattleSkill `json:"professionSkills,omitempty"`
 }
 
 func (*BattleStart) MsgType() string { return "BattleStart" }
 
 type BattleTurn struct {
-	Turn   int           `json:"turn,omitempty"`
-	Events []BattleEvent `json:"events,omitempty"`
+	Turn   int              `json:"turn,omitempty"`
+	Events []BattleEvent    `json:"events,omitempty"`
+	Self   *BattleSelfState `json:"self,omitempty"`
 }
 
 func (*BattleTurn) MsgType() string { return "BattleTurn" }
@@ -1247,6 +1280,8 @@ func DecodeClient(data []byte) (Message, error) {
 		m = &PetSkillUse{}
 	case "ItemUse":
 		m = &ItemUse{}
+	case "ProfessionFieldUse":
+		m = &ProfessionFieldUse{}
 	case "MagicUse":
 		m = &MagicUse{}
 	case "ItemDrop":

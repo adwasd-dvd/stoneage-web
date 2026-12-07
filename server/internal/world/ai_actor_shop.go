@@ -181,7 +181,7 @@ func (w *World) residentEquipmentPurchase(e *entity, shops []*entity) residentSu
 			def := good.def
 			to := residentGearSlot(e, def, w.residentItemValue)
 			if to < 0 || good.price <= 0 || good.price > budget || good.fame > 0 || def.DropAtLogout ||
-				def.MaxPile > 1 || w.canEquip(e, &Item{ID: def.ID}, to) != nil ||
+				def.CanPile || w.canEquip(e, &Item{ID: def.ID}, to) != nil ||
 				w.residentKeepsRecoverySpirit(e, to, def, nil) {
 				continue
 			}
@@ -300,7 +300,7 @@ func (w *World) upgradeAIWeapon(e *entity, shops []*entity) bool {
 		for _, good := range w.npcShopGoods(n) {
 			attack := good.def.Mods[data.ModAtk][0]
 			if attack <= currentAttack || good.price <= 0 || good.price > budget || good.fame > 0 ||
-				good.def.MaxPile > 1 || w.canEquip(e, &Item{ID: good.def.ID}, data.SlotArm) != nil {
+				good.def.CanPile || w.canEquip(e, &Item{ID: good.def.ID}, data.SlotArm) != nil {
 				continue
 			}
 			if bestShop == nil || attack > bestAttack || (attack == bestAttack &&

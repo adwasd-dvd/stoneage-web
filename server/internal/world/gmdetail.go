@@ -66,8 +66,8 @@ func (w *World) GmDetailReq(charID int, kind string, id int) {
 				dur = fmt.Sprintf("耐久 %d", d.Durability/1000)
 			}
 			pile := ""
-			if d.MaxPile > 1 {
-				pile = fmt.Sprintf("　可堆叠 %d", d.MaxPile)
+			if d.CanPile {
+				pile = "　可堆叠"
 			}
 			add("%s%s", dur, pile)
 			if d.UseFunc != "" {

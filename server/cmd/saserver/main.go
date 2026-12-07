@@ -145,6 +145,14 @@ func main() {
 			log.Info("原生捕捉点已核对", "restored", restored)
 		}
 	}
+	if cfg.ProfessionData != "" {
+		added, err := game.RestoreProfessionTeachers(cfg.ProfessionData)
+		if err != nil {
+			log.Error("职业参考数据加载失败", "err", err)
+			os.Exit(1)
+		}
+		log.Info("职业参考数据已加载", "newTeachers", added, "skills", len(game.ProfessionSkills))
+	}
 	log.Info("练级经济掉落配置", "调整条目", game.ApplyTrainingEconomy())
 	log.Info("原版数据已加载", "floors", len(game.Floors), "tileAttrs", len(game.Tiles), "warnings", len(game.Warnings), "took", time.Since(start))
 	for village, id := range cfg.StarterPets {
