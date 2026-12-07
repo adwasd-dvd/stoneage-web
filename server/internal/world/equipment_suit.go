@@ -1,10 +1,26 @@
 package world
 
-import "sa/server/internal/data"
+import (
+	"sa/server/internal/battle"
+	"sa/server/internal/data"
+)
+
+type equipmentSuit struct {
+	battle                                battle.EquipmentSuit
+	water, maxHP                          int
+	attackPercent                         int
+	attack, defense, quick                int
+	attackRatio, defenseRatio, quickRatio int
+}
+
+func (w *World) refreshEquipmentSuit(e *entity) {
+	e.equipmentSuit = w.readEquipmentSuit(e.inv)
+	e.water = e.equipmentSuit.water
+}
 
 // ITEM_CheckSuitEquip selects the first suit in equipment slot order that
 // appears at least three times. Later pieces overwrite values from earlier ones.
-func (w *World) applyEquipmentSuit(inv *inventory, stats *workStats) {
+func (w *World) readEquipmentSuit(inv *inventory) equipmentSuit {
 	var codes [data.EquipSlots]int
 	for slot, item := range inv[:data.EquipSlots] {
 		if def := w.itemDef(item); def != nil {
@@ -28,23 +44,22 @@ func (w *World) applyEquipmentSuit(inv *inventory, stats *workStats) {
 		}
 	}
 	if selected == 0 {
-		return
+		return equipmentSuit{}
 	}
 
-	var vit, attackPercent, attack, defense, quick int
-	var attackRatio, defenseRatio, quickRatio int
-	suit := &stats.Suit
+	var values equipmentSuit
+	suit := &values.battle
 	keys := [...]struct {
 		name string
 		dest *int
 	}{
-		{"VIT", &vit}, {"FSTR", &attackPercent}, {"MSTR", &attack}, {"MTGH", &defense}, {"MDEX", &quick},
-		{"SUITSTRP", &attackRatio}, {"SUITTGH_P", &defenseRatio}, {"SUITDEXP", &quickRatio},
+		{"VIT", &values.maxHP}, {"FSTR", &values.attackPercent}, {"MSTR", &values.attack}, {"MTGH", &values.defense}, {"MDEX", &values.quick},
+		{"SUITSTRP", &values.attackRatio}, {"SUITTGH_P", &values.defenseRatio}, {"SUITDEXP", &values.quickRatio},
 		{"HP", &suit.RoundHP}, {"MP", &suit.RoundMP},
 		{"RESIST", &suit.StatusResist}, {"COUNTER", &suit.Counter}, {"M_POW", &suit.MagicPower},
 		{"EARTH", &suit.Attr[0]}, {"WRITER", &suit.Attr[1]}, {"FIRE", &suit.Attr[2]}, {"WIND", &suit.Attr[3]},
 		{"WDUCKPOWER", &suit.Dodge}, {"RENOCASE", &suit.WeakenResist},
-		{"WAST", &stats.SuitWater}, {"SUITPOISON", &suit.Poison},
+		{"WAST", &values.water}, {"SUITPOISON", &suit.Poison},
 		{"M2_POW", &suit.MagicPowerChance}, {"UN_POW_M", &suit.MagicReduction},
 	}
 	for slot, code := range codes {
@@ -63,14 +78,19 @@ func (w *World) applyEquipmentSuit(inv *inventory, stats *workStats) {
 		}
 	}
 
+	return values
+}
+
+func (s equipmentSuit) apply(stats *workStats) {
+	stats.Suit = s.battle
 	// Other_DefcharWorkInt applies the integer FSTR adjustment before the
 	// flat attack increase. The three percentage bonuses require a positive
 	// base and truncate the full result after adding the flat increase.
-	stats.Atk += stats.Atk * attackPercent / 100
-	stats.Atk = suitStat(stats.Atk, attack, attackRatio)
-	stats.Def = suitStat(stats.Def, defense, defenseRatio)
-	stats.Quick = suitStat(stats.Quick, quick, quickRatio)
-	stats.MaxHP += vit
+	stats.Atk += stats.Atk * s.attackPercent / 100
+	stats.Atk = suitStat(stats.Atk, s.attack, s.attackRatio)
+	stats.Def = suitStat(stats.Def, s.defense, s.defenseRatio)
+	stats.Quick = suitStat(stats.Quick, s.quick, s.quickRatio)
+	stats.MaxHP += s.maxHP
 }
 
 func suitStat(base, flat, percent int) int {

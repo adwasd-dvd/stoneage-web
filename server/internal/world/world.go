@@ -119,7 +119,8 @@ type entity struct {
 	metamo      *metamoState       // 变身中（itemuse.go）
 	level       int                // 地上的宠物的等级（滑鼠停着时显示）
 
-	toxicated       bool // GMSV connection state, cleared on relogin
+	equipmentSuit   equipmentSuit // suit work values are refreshed by equipment callbacks
+	toxicated       bool          // GMSV connection state, cleared on relogin
 	toxicationTicks int
 }
 
@@ -427,9 +428,9 @@ func (w *World) Enter(c store.Character, cl Client) {
 		cl.Send(&proto.Self{ID: e.id, Name: e.name, Sprite: e.sprite})
 		w.famLogin(e) // ACFMCharLogin：F 状态、家族频道
 		cl.Send(&proto.Flags{Flags: e.fs})
+		w.loginAttach(e) // CHAR_login：装着的道具执行 attachfunc（太阳神 / 月亮首饰）
 		cl.Send(w.statusOf(e))
 		w.sendInventory(e)
-		w.loginAttach(e) // CHAR_login：装着的道具执行 attachfunc（太阳神 / 月亮首饰）
 		w.sendPets(e)
 		w.sendQuests(e)
 		w.placeOnFloor(e, c.Floor, c.X, c.Y, c.Dir)
