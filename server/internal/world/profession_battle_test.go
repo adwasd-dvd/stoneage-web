@@ -1224,3 +1224,43 @@ func TestEquipmentStatusProtectionFromLiveData(t *testing.T) {
 		}
 	})
 }
+
+func TestProfessionInstigateBattleCommandWithReferenceCatalog(t *testing.T) {
+	pack := os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
+	if pack == "" {
+		t.Skip("set the reference data directory")
+	}
+	skills, err := data.LoadProfessionSkills(filepath.Join(pack, "profession.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, db, _ := setup(t)
+	c, cl := petOwner(t, w, db, "instigate student", 80, 70)
+	id := int(c.ID)
+	target := &battle.Fighter{Slot: 10, HP: 5000, MaxHP: 5000, Tactics: "gu:1"}
+	w.Do(func() {
+		game := *w.game
+		game.ProfessionSkills = skills
+		w.game = &game
+		e := w.players[id]
+		e.char.Profession, e.char.MP = professionHunter, 30
+		e.char.ProfessionSkills = `[{"ID":52,"Proficiency":10000}]`
+		e.pets.Battle = -1
+		w.startBattleWith(e, []*battle.Fighter{target}, nil, func(string, []*entity) {})
+		e.fight.b.Rnd = rand.New(rand.NewPCG(1, 9))
+		e.fight.b.F[e.fight.slot].FixQuick = 500
+	})
+	start, ok := find[*proto.BattleStart](cl.take())
+	if !ok || len(start.ProfessionSkills) != 1 || start.ProfessionSkills[0].Mp != 17 ||
+		start.ProfessionSkills[0].TargetMode != data.MagicTargetOther {
+		t.Fatalf("missing the original skill and cost in the battle menu: %+v", start)
+	}
+	w.BattleCommand(id, "profession", target.Slot, 0)
+	turn, ok := find[*proto.BattleTurn](cl.take())
+	if !ok || turn.Self == nil || turn.Self.Mp != 13 || !slices.ContainsFunc(turn.Events, func(e proto.BattleEvent) bool {
+		return e.Skill == skills[52].Name && e.Target == target.Slot && e.Status == battle.StInstigate &&
+			e.Effect == skills[52].AttackSprite && e.ActorMp == 13
+	}) {
+		t.Fatalf("missing original monster targeting or MP settlement: %+v", turn)
+	}
+}
