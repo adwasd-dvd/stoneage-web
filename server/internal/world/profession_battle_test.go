@@ -81,6 +81,39 @@ func TestProfessionBattleCommandSpendsMPAndGrows(t *testing.T) {
 	}
 }
 
+func TestProfessionShieldRequiresWarShield(t *testing.T) {
+	w, db, _ := setup(t)
+	c, _ := petOwner(t, w, db, "shield student", 80, 60)
+	w.Do(func() {
+		game := *w.game
+		game.ProfessionSkills = map[int]data.ProfessionSkill{38: {
+			ID: 38, Class: professionFighter, Use: 1, MP: 5, Name: "盾击",
+		}}
+		game.Items = map[int]*data.ItemDef{
+			1: {Type: data.ItemShield},
+			2: {Type: data.ItemWShield},
+		}
+		w.game = &game
+		p := w.players[int(c.ID)]
+		p.char.Profession, p.char.ProfessionLevel, p.char.MP = professionFighter, 1, 60
+		p.char.ProfessionSkills = `[{"ID":38,"Proficiency":10000}]`
+		target := &battle.Fighter{Slot: 10, HP: 1000, MaxHP: 1000}
+		w.startBattleWith(p, []*battle.Fighter{target}, nil, nil)
+		ordinary, warShield := &Item{ID: 1}, &Item{ID: 2}
+		f := p.fight.b.F[p.fight.slot]
+		for i, shield := range []*Item{nil, ordinary, warShield} {
+			p.inv[data.SlotShield] = shield
+			want := battle.None
+			if shield == warShield {
+				want = battle.Profession
+			}
+			if cmd := w.prepareProfessionCommand(p, 0, target.Slot); cmd.Kind != want || f.MP != 55-i*5 {
+				t.Errorf("shield %d: got command %s, MP %d", i, cmd.Kind, f.MP)
+			}
+		}
+	})
+}
+
 func TestProfessionSelfBattleCommand(t *testing.T) {
 	w, db, _ := setup(t)
 	c, cl := petOwner(t, w, db, "transpose student", 80, 60)

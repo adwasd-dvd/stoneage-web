@@ -1,6 +1,10 @@
 package battle
 
-import "sa/server/internal/data"
+import (
+	"strings"
+
+	"sa/server/internal/data"
+)
 
 type ProfessionSkillUse struct {
 	MP, Rank int
@@ -14,7 +18,7 @@ func ProfessionUse(skill data.ProfessionSkill, proficiency int) (ProfessionSkill
 	}
 	use := ProfessionSkillUse{MP: skill.MP, Rank: ProfessionAttackRank(proficiency)}
 	switch skill.ID {
-	case 23, 51:
+	case 22, 23, 38, 51:
 	case 35, 36:
 		use.Self = true
 	case 21:
@@ -67,6 +71,15 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 		return
 	}
 	switch skill.ID {
+	case 22: // PROFESSION_BRUST
+		// The original modifies WORKFIXSTR, while this strike uses WORKATTACKPOWER.
+		// Restore the base here because Resolve uses FixAtk to rebuild the next turn.
+		base := f.FixAtk
+		f.FixAtk = base * (100 + c.ProfessionRank*3) / 100
+		e, _ := b.attackOnce(f, target, attackOpts{name: skill.Name}, false)
+		f.FixAtk = base
+		e.ActorMP = f.MP
+		*ev = append(*ev, e)
 	case 23: // PROFESSION_CHAIN_ATK
 		rank := c.ProfessionRank
 		if rank%10 != 0 {
@@ -79,6 +92,20 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 		*ev = append(*ev, e)
 		if e.Combo {
 			b.attackSeq(f, c.Target, attackOpts{}, ev)
+		}
+	case 38: // PROFESSION_SHIELD_ATTACK
+		if c.ProfessionRank != 10 {
+			f.Atk /= 2
+		}
+		e, _ := b.attackOnce(f, target, attackOpts{name: skill.Name}, false)
+		e.ActorMP = f.MP
+		*ev = append(*ev, e)
+		if (e.Result == Normal || e.Result == Critical) && skill.AttackSprite != 0 && strings.Contains(skill.Options, "晕") {
+			roll := b.randi(1, 100)
+			chance := magicNum(skill.Options, "成%", -1) + c.ProfessionRank*4
+			if roll < chance && target.Alive() && target.Status() == StNone && target.dizzy == 0 {
+				target.dizzy = max(1, magicNum(skill.Options, "回%", 1))
+			}
 		}
 	case 51: // PROFESSION_ATTACK_WEAK
 		if target.Pet || target.Enemy() {

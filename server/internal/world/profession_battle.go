@@ -67,6 +67,13 @@ func (w *World) prepareProfessionCommand(e *entity, slot, target int) battle.Com
 	c.MP = f.MP
 	w.growProfessionSkill(e, learned, slot, skill)
 	w.saveProgress(e)
+	if skill.ID == 38 {
+		shield := w.itemDef(e.inv[data.SlotShield])
+		if shield == nil || shield.Type != data.ItemWShield {
+			w.sysMsg(e, "未装备盾牌，无法使用此技能", colorYellow)
+			return wait
+		}
+	}
 	return cmd
 }
 

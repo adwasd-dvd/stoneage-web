@@ -6,6 +6,72 @@ import (
 	"sa/server/internal/data"
 )
 
+func TestProfessionBurstUsesCurrentAttack(t *testing.T) {
+	for seed := uint64(1); seed <= 25; seed++ {
+		b, control := New(rnd(seed)), New(rnd(seed))
+		f, plain := player(0), player(0)
+		target := Fighter{Slot: 10, HP: 1000, MaxHP: 1000, Tactics: "gu:1"}
+		copy := target
+		b.Add(f)
+		b.Add(&target)
+		control.Add(plain)
+		control.Add(&copy)
+		want, _ := control.attackOnce(plain, &copy, attackOpts{}, false)
+		var ev []Event
+		b.useProfessionSkill(f, Command{Kind: Profession, Target: 10, ProfessionRank: 10,
+			ProfessionSkill: &data.ProfessionSkill{ID: 22, Name: "暴击"}}, &ev)
+		if len(ev) != 1 || ev[0].Skill != "暴击" || ev[0].Damage != want.Damage || ev[0].Result != want.Result ||
+			f.FixAtk != plain.FixAtk || f.Atk != plain.Atk {
+			t.Fatalf("burst changed the current hit or persistent attack: got %+v want %+v", ev, want)
+		}
+	}
+}
+
+func TestProfessionShieldAttack(t *testing.T) {
+	skill := &data.ProfessionSkill{ID: 38, Name: "盾击", Options: "晕|成%30|效%2|回%2", AttackSprite: 101631}
+	for _, rank := range []int{0, 10} {
+		stuns, hits := 0, 0
+		for seed := uint64(1); seed <= 80; seed++ {
+			b := New(rnd(seed))
+			f := player(0)
+			f.Atk = 100
+			target := &Fighter{Slot: 10, HP: 1000, MaxHP: 1000}
+			b.Add(f)
+			b.Add(target)
+			var ev []Event
+			b.useProfessionSkill(f, Command{Kind: Profession, Target: 10, ProfessionRank: rank, ProfessionSkill: skill}, &ev)
+			wantAtk := 50
+			if rank == 10 {
+				wantAtk = 100
+			}
+			if f.Atk != wantAtk || len(ev) != 1 || ev[0].Skill != "盾击" {
+				t.Fatalf("rank %d produced attack %d and events %+v", rank, f.Atk, ev)
+			}
+			hit := ev[0].Result == Normal || ev[0].Result == Critical
+			if hit {
+				hits++
+			}
+			if target.dizzy > 0 {
+				stuns++
+				if !hit || target.dizzy != 2 {
+					t.Fatalf("stun without a hit or incorrect duration: %+v, turns %d", ev, target.dizzy)
+				}
+				for range 2 {
+					if _, ok := b.statusSeq(target, Command{Kind: Guard}, &ev); ok {
+						t.Fatal("stunned target could act")
+					}
+				}
+				if _, ok := b.statusSeq(target, Command{Kind: Guard}, &ev); !ok {
+					t.Fatal("stun failed to expire")
+				}
+			}
+		}
+		if stuns == 0 || stuns >= hits {
+			t.Fatalf("rank %d: want both hit outcomes, got %d stuns in %d hits", rank, stuns, hits)
+		}
+	}
+}
+
 func TestProfessionChainAttack(t *testing.T) {
 	for raw, want := range map[int]int{1000: 0, 1099: 0, 1100: 1, 9000: 8, 9900: 9, 10000: 10} {
 		if got := ProfessionAttackRank(raw); got != want {
