@@ -3,6 +3,8 @@ package world
 import (
 	"slices"
 	"time"
+
+	"sa/server/internal/activities"
 )
 
 type residentSupportAssembly struct {
@@ -82,7 +84,7 @@ func residentSupportPeerAvailable(leader, peer *entity) bool {
 		return false
 	}
 	r := peer.aiActor.resident
-	if r.returning || r.script != nil || r.supportAssembly != nil {
+	if r.returning || r.script != nil || r.supportAssembly != nil || r.supportGate != nil {
 		return false
 	}
 	switch r.intent.Goal {
@@ -108,7 +110,19 @@ func (w *World) residentSupportAssemblyRoute(departure *entity, peers [2]*entity
 		member.party, member.floor, member.x, member.y = team, leader.floor, leader.x, leader.y
 		team.slots[i+1] = &member
 	}
-	if _, ok := w.residentNativeTrainingDestination(&leader); ok {
+	if destination, ok := w.residentNativeTrainingDestination(&leader); ok {
+		for _, member := range team.slots[:3] {
+			missing := 0
+			for _, step := range destination.script.Steps {
+				if step.Action == activities.RouteBuy && !w.hasItem(member, step.Item) {
+					missing++
+				}
+			}
+			if missing > 0 && (w.freeBagSlots(member) < missing ||
+				w.residentDiscretionaryGold(member) < destination.script.TravelBudget) {
+				return false
+			}
+		}
 		return true
 	}
 	if route := w.residentWalkingTrainingRoute(&leader, false, false); route != nil {
@@ -180,6 +194,7 @@ func (w *World) stepResidentSupportAssembly(e *entity) bool {
 	assembly.joined++
 	if assembly.joined == len(assembly.peers) {
 		r.supportAssembly = nil
+		r.supportPeers = assembly.peers
 		r.training.gateLayover = false
 		w.recordAIProfile(e.aiActor, "组队", "两名队友已到齐，按合计战力前往练级")
 		w.saveAIActor(e)

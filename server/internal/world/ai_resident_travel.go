@@ -95,6 +95,9 @@ func residentDungeonAt(floor int) *residentDungeonRoute {
 
 func (w *World) travelAIResident(e *entity) bool {
 	r := e.aiActor.resident
+	if r.supportGate != nil {
+		return w.stepResidentSupportGate(e)
+	}
 	if e.floor != fishingOutskirts || !r.returning {
 		r.fishingRetreatWaypoints = nil
 	}
@@ -712,7 +715,8 @@ func (w *World) equipResidentRoutePet(e *entity, route *activities.NativeRoute) 
 
 func (w *World) buyResidentNativeRouteItem(e *entity, title string, step activities.NativeRouteStep) bool {
 	r := e.aiActor.resident
-	if w.hasItem(e, step.Item) {
+	buyer := w.residentNativeSupplyBuyer(e, step.Item)
+	if buyer == nil {
 		r.nativeRouteStep++
 		r.nativeRouteFailures, r.nativeRouteRetry = 0, time.Time{}
 		return true
@@ -722,10 +726,13 @@ func (w *World) buyResidentNativeRouteItem(e *entity, title string, step activit
 			continue
 		}
 		for _, good := range w.npcShopGoods(shop) {
-			if good.def.ID != step.Item || good.price > w.residentDiscretionaryGold(e) || good.fame > e.char.Fame {
+			if good.def.ID != step.Item || good.price > w.residentDiscretionaryGold(buyer) || good.fame > buyer.char.Fame {
 				continue
 			}
 			goal := residentCounter(shop)
+			if buyer != e && chebyshev(buyer, shop) > 3 {
+				goal.radius = 1 // Pull the party line into the shop's interaction range.
+			}
 			if !goal.reached(e.x, e.y) {
 				if (r.destination != goal || len(r.path) == 0 || r.pathFloor != e.floor || r.pathX != e.x || r.pathY != e.y) &&
 					len(w.aiResidentPath(e, goal)) == 0 {
@@ -734,12 +741,17 @@ func (w *World) buyResidentNativeRouteItem(e *entity, title string, step activit
 				w.walkAIResident(e, goal)
 				return true
 			}
-			w.face(e, shop)
-			if w.shopBuyUnits(e, shop, good, 1, good.price, true) {
-				r.nativeRouteStep++
+			if chebyshev(buyer, shop) > 3 {
+				return w.retryResidentNativeRoute(e, title, "等需要通行证的队友走到柜台")
+			}
+			w.face(buyer, shop)
+			if w.shopBuyUnits(buyer, shop, good, 1, good.price, true) {
+				if w.residentNativeSupplyBuyer(e, step.Item) == nil {
+					r.nativeRouteStep++
+				}
 				r.nativeRouteFailures, r.nativeRouteRetry = 0, time.Time{}
-				w.recordAIProfile(e.aiActor, "路线补给", fmt.Sprintf("向%s买%s，实付 %d 石币", shop.name, good.def.Name, good.price))
-				w.saveAIActor(e)
+				w.recordAIProfile(buyer.aiActor, "路线补给", fmt.Sprintf("向%s买%s，实付 %d 石币", shop.name, good.def.Name, good.price))
+				w.itemsChanged(buyer)
 				return true
 			}
 		}
@@ -807,6 +819,9 @@ func (w *World) rememberResidentRouteFee(e *entity, key string) {
 }
 
 func (w *World) useResidentNativeRouteGate(e, gate *entity, destination int, title string) bool {
+	if members, ok := residentSupportTrainingMembers(e); ok {
+		return w.startResidentSupportGate(e, gate, members, destination, title)
+	}
 	if e.party != nil {
 		w.leaveParty(e, false) // travelAIResident only accepts the resident's own team.
 	}
@@ -943,7 +958,7 @@ func (w *World) residentNativeRouteStep(e *entity, d residentTrainingDestination
 
 func (w *World) residentNativeSupplyStep(e *entity, steps []activities.NativeRouteStep) (activities.NativeRouteStep, int, bool) {
 	for index, buy := range steps {
-		if buy.Action != activities.RouteBuy || w.hasItem(e, buy.Item) {
+		if buy.Action != activities.RouteBuy || w.residentNativeSupplyBuyer(e, buy.Item) == nil {
 			continue
 		}
 		if e.floor == buy.Floor {

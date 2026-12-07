@@ -101,10 +101,35 @@ func TestResidentSupportAssemblyUsesTwoHelpersAndNativeRoute(t *testing.T) {
 				break
 			}
 		}
-		if !found || next[0].floor != e.floor || next[1].floor != e.floor || !w.hasItem(e, 2422) {
-			t.Errorf("real party failed to reach the Namida encounter with a pass: floor=%d position=(%d,%d) goal=%q",
+		if !found || !residentOwnTeam(e) || next[0].party != e.party || next[1].party != e.party {
+			t.Errorf("real party failed to reunite and reach the Namida encounter: floor=%d position=(%d,%d) goal=%q",
 				e.floor, e.x, e.y, leader.goal)
+			return
 		}
+		for _, member := range []*entity{e, next[0], next[1]} {
+			if member.floor != e.floor || !w.hasItem(member, 2422) || member.char.Gold != 1800 {
+				t.Errorf("each member must buy their own pass and use the original gate: floor=%d gold=%d pass=%t",
+					member.floor, member.char.Gold, w.hasItem(member, 2422))
+				return
+			}
+		}
+		beforeLevel, beforeXP := e.char.Level, e.char.Exp
+		e.noenemy = 0
+		for range 300 {
+			now = now.Add(2 * time.Second)
+			if e.fight != nil {
+				for _, member := range e.fight.room.members {
+					w.aiBattleCommands(member)
+				}
+				w.tryResolve(e.fight.room)
+			} else if e.char.Level > beforeLevel || e.char.Exp > beforeXP {
+				return
+			} else {
+				w.travelAIResident(e)
+			}
+		}
+		t.Errorf("the regrouped residents did not earn native fight experience: floor=%d goal=%q XP=%d→%d",
+			e.floor, leader.goal, beforeXP, e.char.Exp)
 	})
 	if w.Panics() != 0 {
 		t.Error("support assembly caused a world panic")

@@ -66,6 +66,8 @@ type aiResident struct {
 	nextPracticeShare                            time.Time
 	nextSocial                                   time.Time
 	supportAssembly                              *residentSupportAssembly
+	supportPeers                                 [2]*entity
+	supportGate                                  *residentSupportGate
 	residentTeamUntil                            time.Time
 	residentTeamTravelUntil                      time.Time
 	returning                                    bool
@@ -234,6 +236,9 @@ func (w *World) startAIResident(p *aiActorProfile) {
 
 func (w *World) stepAIResident(e *entity) {
 	p, r := e.aiActor, e.aiActor.resident
+	if r.supportGate != nil && w.stepResidentSupportGate(e) {
+		return
+	}
 	if w.aiActors.adaptiveTraining && w.reviewResidentLivelihood(e) {
 		return
 	}
