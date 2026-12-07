@@ -2,6 +2,7 @@ package world
 
 import (
 	"context"
+	"slices"
 	"time"
 )
 
@@ -226,12 +227,44 @@ type ResidentStatus struct {
 	Personality                                                    residentPersonality
 	Contacts, EconomyPoints                                        int
 	Level, Trans, Exp, Gold, Floor, X, Y, HP, MaxHP, MP, MaxMP     int
+	WaitingForTraining                                             bool                        `json:",omitempty"`
+	TrainingWait                                                   *residentTrainingWaitStatus `json:",omitempty"`
 	CashReserve, Debt, Spendable                                   int
 	LastMovedAt, LastBattleXPAt                                    int64                    `json:",omitempty"`
 	LastBattleXP, WaitSeconds                                      int                      `json:",omitempty"`
 	ActiveScript                                                   *residentScriptBrief     `json:",omitempty"`
 	Livelihood                                                     *residentLivelihood      `json:",omitempty"`
 	PetOffer                                                       *residentPetMarketStatus `json:",omitempty"`
+}
+
+type residentTrainingWaitStatus struct {
+	Reason    string                 `json:"reason"`
+	Checks    []residentStallAttempt `json:"checks,omitempty"`
+	RecheckAt int64                  `json:"recheckAt,omitempty"`
+}
+
+func trainingWaitStatus(e *entity, now time.Time) *residentTrainingWaitStatus {
+	r := e.aiActor.resident
+	ongoing := r.stall.ongoing(e, now)
+	if !r.training.gateLayover && !ongoing {
+		return nil
+	}
+	status := &residentTrainingWaitStatus{}
+	if ongoing {
+		status.Reason = r.stall.key.Kind
+		status.Checks = slices.Clone(r.stall.attempts[:r.stall.count])
+	}
+	if r.training.gateLayover {
+		if status.Reason == "" {
+			status.Reason = "回村后从实际出口复查练级路线"
+		}
+		if r.training.gateRecheck.After(now) {
+			status.RecheckAt = r.training.gateRecheck.Unix()
+		}
+	} else if r.training.nextAdvice.After(now) && r.stall.key.Kind == residentTrainingRouteStall {
+		status.RecheckAt = r.training.nextAdvice.Unix()
+	}
+	return status
 }
 
 type residentPetMarketStatus struct {
@@ -321,6 +354,10 @@ func (w *World) ResidentStatus(hostLimit int) (status ResidentWorldStatus) {
 			}
 			if offer := w.residentPetMarketOffer(e); offer != nil {
 				s.PetOffer = &residentPetMarketStatus{Name: offer.pet.displayName(), Level: offer.pet.Level, Price: offer.price}
+			}
+			if !e.busy() {
+				s.TrainingWait = trainingWaitStatus(e, now)
+				s.WaitingForTraining = actor.resident.training.gateLayover
 			}
 			if r := actor.resident; !r.lastMoved.IsZero() {
 				s.LastMovedAt = r.lastMoved.Unix()

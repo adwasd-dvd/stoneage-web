@@ -195,3 +195,29 @@ func TestResidentPacingSharesWorldWithJoiningHumans(t *testing.T) {
 		t.Fatalf("empty-world speed ignored CPU limit: %+v", status)
 	}
 }
+
+func TestResidentTrainingWaitReportsChecksAndDeadline(t *testing.T) {
+	now := time.Unix(200, 0)
+	resident := &aiResident{}
+	actor := &entity{aiActor: &aiActorProfile{resident: resident}}
+	if trainingWaitStatus(actor, now) != nil {
+		t.Fatal("resident is not waiting")
+	}
+	resident.training.gateLayover = true
+	resident.training.gateRecheck = now.Add(45 * time.Second)
+	resident.stall.lastAttempt = now
+	resident.stall.key.Kind = "没有安全可达的训练路线"
+	resident.stall.attempts[0] = residentStallAttempt{"查看练级入口", "当前战宠条件不足"}
+	resident.stall.count = 1
+	wait := trainingWaitStatus(actor, now)
+	if wait == nil || wait.Reason != resident.stall.key.Kind ||
+		wait.RecheckAt != resident.training.gateRecheck.Unix() ||
+		len(wait.Checks) != 1 || wait.Checks[0] != resident.stall.attempts[0] {
+		t.Fatalf("unexpected training wait: %+v", wait)
+	}
+	resident.training.gateLayover = false
+	actor.char.Exp++
+	if trainingWaitStatus(actor, now) != nil {
+		t.Fatal("experience progress should clear the displayed stall")
+	}
+}
