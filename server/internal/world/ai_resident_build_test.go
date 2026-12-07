@@ -153,7 +153,7 @@ func TestResidentChoosesAndExecutesCharacterRebirthScript(t *testing.T) {
 		t.Skip("requires the native script catalog")
 	}
 	w, _, game := setup(t)
-	n := transNPC(t, w)
+
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 3); err != nil {
 			t.Error(err)
@@ -165,7 +165,7 @@ func TestResidentChoosesAndExecutesCharacterRebirthScript(t *testing.T) {
 			return
 		}
 		p := w.aiActors.profiles[aiCompanionProfiles+2]
-		e := w.spawnAIActor(p, n, 1)
+		e := w.placeAIActor(p, spiritKingFloor, 29, 57)
 		if e == nil {
 			t.Error("missing native arrival near the spirit king")
 			return
@@ -190,12 +190,17 @@ func TestResidentChoosesAndExecutesCharacterRebirthScript(t *testing.T) {
 			t.Errorf("eligible resident should select the executable rebirth script: %+v", bid)
 			return
 		}
-		for range 10 {
+		now, clock := w.now(), w.now
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		for range 160 {
+			now = now.Add(time.Second)
 			if p.resident.script == nil {
 				break
 			}
 			w.stepResidentScript(e)
 		}
+		t.Logf("ended on floor %d at (%d,%d), busy=%v", e.floor, e.x, e.y, e.busy())
 		outcome := p.resident.scriptExperience[residentRebirthScript.ID]
 		if e.char.Level != 1 || e.char.Trans != 1 || e.floor == spiritKingFloor || !outcome.Useful || outcome.Rebirths != 1 ||
 			p.resident.milestones["character-rebirth:1"] != 35 ||

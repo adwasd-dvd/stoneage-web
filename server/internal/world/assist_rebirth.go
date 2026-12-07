@@ -50,12 +50,32 @@ func (w *World) characterRebirthReadiness(e *entity) (*entity, string) {
 	if e.floor != spiritKingFloor {
 		return nil, "请先进入精灵王所在房间"
 	}
+	// The native boss victory lands south of the final gate. Its dialogue
+	// moves the character to the other side on the same floor.
+	if e.y > 51 {
+		for _, npc := range w.floors[e.floor] {
+			if npc.x == 31 && npc.y == 51 && npc.npc != nil && npc.npc.Function == "WarpMan" && !npc.hidden() {
+				return npc, ""
+			}
+		}
+		return nil, "找不到精灵王房间的原生守门人"
+	}
 	for _, npc := range w.floors[e.floor] {
 		if npc.npc != nil && npc.npc.Function == "Transmigration" && !npc.hidden() {
 			return npc, ""
 		}
 	}
 	return nil, "找不到本服原生精灵王"
+}
+
+func (w *World) passRebirthGate(e, gate *entity) bool {
+	w.talkNPC(e, gate)
+	win := e.window
+	if win == nil || win.npc != gate.id || win.seq != seqWarpMan || win.buttons&BtnYes == 0 || win.cost != -1 {
+		return false
+	}
+	w.npcWindowReply(e.id, gate.id, win.seq, BtnYes, "")
+	return e.floor == spiritKingFloor && e.x == 32 && e.y == 47
 }
 
 func characterRebirthPets(e *entity) []*Pet {
@@ -108,12 +128,18 @@ func (w *World) stepPlayerAssistRebirth(e *entity, task *playerAssistTask) {
 	}
 	goal := aiWaypoint{x: npc.x, y: npc.y, radius: 1}
 	if !goal.reached(e.x, e.y) {
-		task.sendStatus(e, "running", "前往精灵王身边", false)
+		task.sendStatus(e, "running", "前往"+npc.name+"身边", false)
 		w.walkPlayerAssistRoute(e, task, activities.Route{Floor: e.floor, At: activities.Point{npc.x, npc.y}, Action: "rebirth"}, goal)
 		return
 	}
 	task.answering = true
 	defer func() { task.answering = false }()
+	if npc.npc.Function == "WarpMan" {
+		if !w.passRebirthGate(e, npc) {
+			w.pausePlayerAssistTask(e, "守门人未放行，请核对组队状态和通行条件")
+		}
+		return
+	}
 	if !w.runCharacterRebirthDialogue(e, npc) {
 		w.finishPlayerAssistTask(e, "stopped", "精灵王未完成本次人物转生，请重新核对资格")
 		return
