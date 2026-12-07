@@ -200,12 +200,18 @@ func TestPetInslayRejectsStackedMaterial(t *testing.T) {
 		t.Fatalf("stacked request returned %+v, want a failed skill result", result)
 	}
 
+	dir := -1
 	w.Do(func() {
-		inv := w.players[id].inv
-		spare := *inv[slot+2]
-		inv[slot+2].Pile, spare.Pile = 1, 1
-		inv[slot+3] = &spare
+		e := w.players[id]
+		if x, y, ok := w.dropTile(e, false, "item", "gold"); ok {
+			dir = moveDir(x-e.x, y-e.y)
+		}
 	})
+	if dir < 0 {
+		t.Fatal("fixture has nowhere to drop one ruby")
+	}
+	w.ItemDrop(id, slot+2)
+	w.PickUp(id, dir)
 	w.PetSkillUse(id, ps, 0, "9|10|11")
 	flushSaves(w)
 	character, err := w.db.GetCharacter(t.Context(), accountID, int64(id))
