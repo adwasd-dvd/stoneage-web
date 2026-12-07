@@ -497,6 +497,53 @@ func TestProfessionWardBattleCommandWithReferenceCatalog(t *testing.T) {
 	}
 }
 
+func TestProfessionCallNatureBattleCommand(t *testing.T) {
+	pack := os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
+	if pack == "" {
+		t.Skip("set the reference data directory")
+	}
+	skills, err := data.LoadProfessionSkills(filepath.Join(pack, "profession.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, db, _ := setup(t)
+	c, cl := petOwner(t, w, db, "nature student", 80, 70)
+	id := int(c.ID)
+	w.Do(func() {
+		game := *w.game
+		game.ProfessionSkills = skills
+		w.game = &game
+		e := w.players[id]
+		e.char.Profession, e.char.MP, e.char.HP = professionHunter, 50, 1
+		e.char.ProfessionSkills = `[{"ID":67,"Proficiency":5000}]`
+		w.startBattleWith(e, []*battle.Fighter{{Slot: 10, HP: 30, MaxHP: 500, Tactics: "gu:1"}}, nil, func(string, []*entity) {})
+		if cmd := w.prepareProfessionCommand(e, 0, 21); cmd.Kind != battle.None || e.char.MP != 50 {
+			t.Error("wrong group should be rejected before spending MP")
+		}
+	})
+	start, ok := find[*proto.BattleStart](cl.take())
+	if !ok || len(start.ProfessionSkills) != 1 {
+		t.Fatalf("expected the learned ally heal in the menu: %+v", start)
+	}
+	option := start.ProfessionSkills[0]
+	if option.Name != skills[67].Name || option.Mp != 50 || option.SelfTarget ||
+		option.TargetMode != data.MagicTargetAllMySide {
+		t.Fatalf("wrong ally-target choice: %+v", option)
+	}
+	w.BattleCommand(id, "profession", 20, option.Slot)
+	turn, ok := find[*proto.BattleTurn](cl.take())
+	if !ok || turn.Self == nil || turn.Self.Mp != 0 {
+		t.Fatalf("cast did not spend the advertised MP: %+v", turn)
+	}
+	for _, event := range turn.Events {
+		if event.Skill == option.Name && event.Target == start.MySlot &&
+			event.Result == string(battle.MagicHeal) && event.Damage > 0 {
+			return
+		}
+	}
+	t.Fatalf("client received no heal result: %+v", turn.Events)
+}
+
 func TestEquipmentStatusProtectionFromLiveData(t *testing.T) {
 	w, db, _ := setup(t)
 	c, _ := petOwner(t, w, db, "protected hunter", 80, 60)
