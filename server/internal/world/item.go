@@ -157,6 +157,20 @@ func (combat *equipmentCombatBonuses) addMagic(it *Item, def *data.ItemDef) {
 		}
 	case "ITEM_MagicResist":
 		arg = strings.TrimSpace(arg)
+		for _, protection := range [...]struct {
+			name  string
+			bonus *int
+		}{
+			{"虚弱", &combat.magic.Weakness},
+			{"魔障", &combat.magic.Barrier},
+			{"沉默", &combat.magic.Silence},
+			{"落马", &combat.magic.Dismount},
+		} {
+			if value, ok := strings.CutPrefix(arg, protection.name); ok {
+				*protection.bonus = data.Atoi(strings.TrimLeft(value, " :："))
+				return
+			}
+		}
 		for _, entry := range []struct {
 			element int
 			names   []string

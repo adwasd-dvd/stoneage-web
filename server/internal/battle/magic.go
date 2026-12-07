@@ -31,10 +31,11 @@ type MagicSkill struct {
 
 // EquippedMagic holds the separate equipment values for spirit and profession magic.
 type EquippedMagic struct {
-	SpiritResist     [4]int
-	Dodge            int
-	ProfessionResist [3]int
-	ProfessionSuit   [3]int
+	SpiritResist                         [4]int
+	Dodge                                int
+	ProfessionResist                     [3]int
+	ProfessionSuit                       [3]int
+	Weakness, Barrier, Silence, Dismount int
 }
 
 // 咒术的效果动画（anim_tbl.h）

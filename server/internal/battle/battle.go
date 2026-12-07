@@ -1084,11 +1084,11 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	}
 	explode := o.explode && dmg > 0 && d.Side() != a.Side()
 	if explode {
-		// BATTLE_S_Explode（PvP）：打中就扣对方一半的 HP、自己剩 1，骑着的一定落马
+		// BATTLE_S_Explode（PvP）：打中就扣对方一半的 HP、自己剩 1，落马检定点数固定为 100
 		dmg = max(1, d.HP/2)
 		a.HP = 1
 		e.ActorHP = a.HP
-		if d.riding() {
+		if d.riding() && 100 > 50+d.EquippedMagic.Dismount {
 			d.Ride.Fell, e.Fall = true, true
 		}
 	}
@@ -1097,7 +1097,7 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 		e.PetDamage, e.Fall = d.rideSplit(&dmg)
 	}
 	// 落马术（BATTLE_S_FallGround）：打中、没有光镜守、不是自己人时 RAND(0,100) > 50 就落马
-	if o.fallRide && dmg > 0 && d.Side() != a.Side() && d.riding() && b.randi(0, 100) > 50 {
+	if o.fallRide && dmg > 0 && d.Side() != a.Side() && d.riding() && b.randi(0, 100) > 50+d.EquippedMagic.Dismount {
 		d.Ride.Fell, e.Fall = true, true
 	}
 	d.HP -= dmg
@@ -1217,13 +1217,25 @@ func (b *Battle) statusChance(a, d *Fighter, st int, offset, rng int, bai float6
 		if sum > 0 {
 			vit = d.Base[0] / sum / 0.25 * 10
 		}
-		lv := float64(a.Level-d.Level) * bai
-		lv = math.Max(-float64(rng), math.Min(float64(rng), lv))
+		lv := 0.0
+		if !b.PvP {
+			lv = float64(a.Level-d.Level) * bai
+			lv = math.Max(-float64(rng), math.Min(float64(rng), lv))
+		}
 		luck := 0
 		if a.Player {
 			luck = a.Luck
 		}
-		per = math.Min(80, float64(offset)+lv+float64(luck)-float64(max(0, d.Resist[st]))-vit)
+		per = float64(offset) + lv + float64(luck) - float64(max(0, d.Resist[st])) - vit
+		switch st {
+		case StWeaken:
+			per -= float64(d.EquippedMagic.Weakness)
+		case StBarrier:
+			per -= float64(d.EquippedMagic.Barrier)
+		case StNocast:
+			per -= float64(d.EquippedMagic.Silence)
+		}
+		per = math.Min(80, per)
 	}
 	return float64(b.randi(1, 100)) < per
 }

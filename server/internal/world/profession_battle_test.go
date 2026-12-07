@@ -490,3 +490,31 @@ func TestProfessionWardBattleCommandWithReferenceCatalog(t *testing.T) {
 		}
 	}
 }
+
+func TestEquipmentStatusProtectionFromLiveData(t *testing.T) {
+	w, db, _ := setup(t)
+	c, _ := petOwner(t, w, db, "protected hunter", 80, 60)
+	w.Do(func() {
+		p := w.players[int(c.ID)]
+		for _, tc := range []struct {
+			id   int
+			want battle.EquippedMagic
+		}{
+			{2898, battle.EquippedMagic{Weakness: 30}},
+			{2899, battle.EquippedMagic{Barrier: 30}},
+			{2900, battle.EquippedMagic{Silence: 30}},
+			{2901, battle.EquippedMagic{Dismount: 30}},
+			{20643, battle.EquippedMagic{Silence: 15}},
+		} {
+			p.inv[data.SlotDeco1] = &Item{ID: tc.id}
+			p.inv = parseInventory(p.inv.String())
+			if got := w.playerFighter(p, 0).EquippedMagic; got != tc.want {
+				t.Errorf("item %d protection = %+v, want %+v", tc.id, got, tc.want)
+			}
+			p.inv[data.SlotDeco1] = nil
+			if got := w.playerFighter(p, 0).EquippedMagic; got != (battle.EquippedMagic{}) {
+				t.Errorf("removed item %d retained protection %+v", tc.id, got)
+			}
+		}
+	})
+}
