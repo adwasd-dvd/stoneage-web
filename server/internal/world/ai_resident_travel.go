@@ -51,16 +51,15 @@ func (route *residentDungeonRoute) waypoints(circuit *aiResidentCircuit) []aiWay
 }
 
 var residentAbuStairs = [...]struct {
-	level int
-	down  aiWaypoint
-	up    aiWaypoint
+	down aiWaypoint
+	up   aiWaypoint
 }{
-	{23, aiWaypoint{x: 25, y: 42, exitFloor: 10002}, aiWaypoint{x: 40, y: 3, exitFloor: fishingOutskirts}},
-	{24, aiWaypoint{x: 8, y: 18, exitFloor: 10003}, aiWaypoint{x: 16, y: 41, exitFloor: 10001}},
-	{25, aiWaypoint{x: 36, y: 3, exitFloor: 10004}, aiWaypoint{x: 26, y: 25, exitFloor: 10002}},
-	{27, aiWaypoint{x: 24, y: 33, exitFloor: 10005}, aiWaypoint{x: 26, y: 25, exitFloor: 10003}},
-	{28, aiWaypoint{x: 19, y: 26, exitFloor: 10006}, aiWaypoint{x: 47, y: 23, exitFloor: 10004}},
-	{0, aiWaypoint{}, aiWaypoint{x: 17, y: 3, exitFloor: 10005}},
+	{aiWaypoint{x: 25, y: 42, exitFloor: 10002}, aiWaypoint{x: 40, y: 3, exitFloor: fishingOutskirts}},
+	{aiWaypoint{x: 8, y: 18, exitFloor: 10003}, aiWaypoint{x: 16, y: 41, exitFloor: 10001}},
+	{aiWaypoint{x: 36, y: 3, exitFloor: 10004}, aiWaypoint{x: 26, y: 25, exitFloor: 10002}},
+	{aiWaypoint{x: 24, y: 33, exitFloor: 10005}, aiWaypoint{x: 26, y: 25, exitFloor: 10003}},
+	{aiWaypoint{x: 19, y: 26, exitFloor: 10006}, aiWaypoint{x: 47, y: 23, exitFloor: 10004}},
+	{aiWaypoint{}, aiWaypoint{x: 17, y: 3, exitFloor: 10005}},
 }
 
 var residentAbuSixthHunt = aiWaypoint{x: 25, y: 50}
@@ -78,9 +77,25 @@ var residentGoldCave = residentDungeonRoute{
 	exit: aiWaypoint{x: 42, y: 48, exitFloor: 60056},
 }
 
+// Kutai's late-game hunting floors are reached through the shared fishing
+// village transporter. Retreat one native stair at a time before leaving.
+var residentKutaiTrainingDungeons = [...]residentDungeonRoute{
+	{name: "库塔伊洞窟一楼雷龙区", floor: 60049, level: 120,
+		hunt: aiWaypoint{x: 35, y: 36, radius: 2}, exit: aiWaypoint{x: 62, y: 8, exitFloor: 708}},
+	{name: "库塔伊洞窟二楼雷龙区", floor: 60050, level: 126,
+		hunt: aiWaypoint{x: 35, y: 36, radius: 2}, exit: aiWaypoint{x: 9, y: 25, exitFloor: 60049}},
+	{name: "库塔伊洞窟三楼雷龙区", floor: 60051, level: 131,
+		hunt: aiWaypoint{x: 35, y: 36, radius: 2}, exit: aiWaypoint{x: 49, y: 68, exitFloor: 60050}},
+}
+
 func residentDungeonAt(floor int) *residentDungeonRoute {
 	if floor == residentGoldCave.floor {
 		return &residentGoldCave
+	}
+	for i := range residentKutaiTrainingDungeons {
+		if residentKutaiTrainingDungeons[i].floor == floor {
+			return &residentKutaiTrainingDungeons[i]
+		}
 	}
 	if floor >= 10001 && floor < 10001+len(residentAbuStairs) {
 		return &residentDungeons[1]
@@ -119,6 +134,7 @@ func (w *World) travelAIResident(e *entity) bool {
 	}
 	if r.returning {
 		r.nativeRouteID, r.nativeRouteStep, r.trainingRoute = "", 0, nil
+		r.assistTravel = residentAssistTravel{}
 		r.fordeShortcutLoadout = nil
 		if e.floor != fishingOutskirts && dungeon == nil {
 			c := r.circuit
@@ -148,6 +164,10 @@ func (w *World) travelAIResident(e *entity) bool {
 					return true
 				}
 				if w.hasItemWhere(e, func(d *data.ItemDef) bool { return d.Type == data.ItemWares || d.DropAtLogout }) {
+					w.noteResidentStall(e, "原生返回受物品限制，未找到步行出口",
+						residentStallAttempt{"返回记录点", "检查到原生规则禁止携带这些任务物品或货物返回"},
+						residentStallAttempt{"沿已核实的原生道路撤离", "检查了当地货运、柯奥、五兄弟和泪之海出口，没有可用的下一段"},
+						residentStallAttempt{"到达那出售补给物资", "当前地图、货品或现金条件不满足这条退路"})
 					e.aiActor.goal = "随身物品限制回记录点，等待安全撤离"
 					e.aiActor.nextStep = r.nextTravel
 					return true
@@ -187,23 +207,33 @@ func (w *World) travelAIResident(e *entity) bool {
 		}
 		return false
 	}
-	if (e.floor == 5105 || e.floor == 5100) && w.residentFiveBrothersRetreat(e) {
-		exit := aiWaypoint{x: 38, y: 53, exitFloor: 300}
-		if e.floor == 5105 {
+	if w.residentFiveBrothersRetreat(e) {
+		var exit aiWaypoint
+		switch e.floor {
+		case 5005:
+			exit = aiWaypoint{x: 10, y: 15, exitFloor: 5000}
+		case 5000:
+			exit = aiWaypoint{x: 57, y: 23, exitFloor: 300}
+		case 5105:
 			exit = aiWaypoint{x: 0, y: 22, exitFloor: 5100}
+		case 5100:
+			exit = aiWaypoint{x: 50, y: 38, exitFloor: 300}
 		}
-		if w.walkFiveBrothersExit(e, exit) {
+		if exit.exitFloor != 0 && w.walkFiveBrothersExit(e, exit) {
 			return true
 		}
 	}
 	var practice residentAbuPractice
 	if r.intent.Goal == "pet" || r.abuPracticeTarget > 0 {
 		practice = w.residentAbuPetPractice(e)
-		if practice.nextRoute != nil && r.abuPracticeTarget == 0 {
-			r.abuPracticeRoute, r.abuPracticeTarget = practice.nextRoute.ID, practice.target
-			r.abuPracticePet = w.petAt(e, e.pets.Battle)
-			r.abuPracticeRouteUntil = w.now().Add(35 * time.Minute)
+		if (practice.nextRoute != nil || practice.recovery) && r.abuPracticeTarget == 0 {
+			w.commitResidentAbuPractice(e, practice)
 		}
+	}
+	if e.floor == fishingVillage && r.circuit.villageFloor == fishingVillage && r.resupplied && r.intent.Goal == "train" &&
+		r.nativeRouteID == "" && r.script == nil && practice.target == 0 && !recruiting &&
+		!w.now().Before(r.nextTravel) && !w.now().Before(r.retryTrainingRoute) && w.takeResidentNativeTrainingTransport(e) {
+		return true
 	}
 	if !recruiting && practice.target == 0 && w.takeResidentFordeFeather(e) {
 		return true
@@ -263,31 +293,10 @@ func (w *World) travelAIResident(e *entity) bool {
 	}
 	if dungeon != nil {
 		r.trainingRoute = nil
-		hunt := dungeon.hunt
-		if dungeon.floor == 10001 {
-			if e.floor == practice.floor {
-				w.pauseResidentTraining(e)
-				r.training.assigned = false
-				e.aiActor.goal = residentAbuPetPracticeGoal
-				w.walkResidentPracticeArea(e, practice.anchor, practice.area)
-				return true
-			}
-			stairs := residentAbuStairs[e.floor-10001]
-			if stairs.down.exitFloor != 0 && e.char.Level >= stairs.level {
-				w.pauseResidentTraining(e)
-				r.training.assigned = false
-				e.aiActor.goal = "explore"
-				w.walkAIResident(e, stairs.down)
-				if e.floor == 10006 {
-					w.recordResidentTravel(e, "沿原生楼梯到阿布洞窟地下 6 楼练级")
-				}
-				return true
-			}
-			if e.floor != dungeon.floor {
-				hunt = aiWaypoint{x: e.x, y: e.y, radius: 1}
-			}
+		if dungeon == abu {
+			return w.stepResidentAbuTraining(e, practice, recruiting)
 		}
-		return w.grindAIResident(e, hunt)
+		return w.grindAIResident(e, dungeon.hunt)
 	}
 	if (r.circuit.villageFloor != fishingVillage && r.circuit.villageFloor != samugirCircuit.villageFloor) ||
 		w.Rules.EncounterRate <= 0 {
@@ -299,6 +308,9 @@ func (w *World) travelAIResident(e *entity) bool {
 	if r.training.replacementFloor == e.floor && !toGiiru && practice.floor == 0 {
 		return w.grindAIResident(e, r.training.replacement)
 	}
+	if r.training.assigned && r.training.floor == e.floor && !toGiiru && practice.floor == 0 && w.trainingCampaignAtStop(e) {
+		return w.grindAIResident(e, r.training.anchor)
+	}
 	route := w.residentWalkingTrainingRoute(e, toGiiru, recruiting)
 	if practice.floor != 0 {
 		route = abu
@@ -306,10 +318,32 @@ func (w *World) travelAIResident(e *entity) bool {
 	if route == nil {
 		return e.floor == fishingOutskirts && (w.trainResidentNearby(e) || w.seekResidentTraining(e))
 	}
+	if e.floor == fishingVillage && r.resupplied && !w.now().Before(r.nextTravel) && !toGiiru &&
+		!recruiting && practice.target == 0 && r.script == nil && w.takeResidentTrainingTransport(e, route) {
+		return true
+	}
 	if e.floor == r.circuit.villageFloor && r.resupplied && !w.now().Before(r.nextTravel) && w.useResidentFeather(e, route) {
 		return true
 	}
 	if e.floor != fishingOutskirts {
+		if route == abu && (recruiting || practice.floor != 0) && len(abu.waypoints(r.circuit)) > 0 {
+			var exit aiWaypoint
+			switch e.floor {
+			case r.circuit.homeFloor:
+				exit = r.circuit.leaveHome[r.doorOffset]
+			case r.circuit.villageFloor:
+				exit = r.circuit.leaveVillage[r.doorOffset]
+			}
+			if exit.exitFloor != 0 {
+				r.training.gateLayover = false
+				e.aiActor.goal = "前往阿布洞窟补练战宠"
+				if recruiting {
+					e.aiActor.goal = "前往阿布洞窟寻找战宠"
+				}
+				w.walkAIResident(e, exit)
+				return true
+			}
+		}
 		return false
 	}
 	if route.floor == 31401 && !w.prepareResidentSeaTeam(e) {
@@ -347,6 +381,7 @@ func (w *World) travelAIResident(e *entity) bool {
 			}
 		}
 		r.trainingRoute, r.trainingRouteStep = route, nearestResidentWaypoint(waypoints, e.x, e.y)
+		r.assistTravel = residentAssistTravel{}
 		r.trainingWaypoints = waypoints
 		name := route.name
 		if toGiiru {
@@ -385,6 +420,7 @@ func (w *World) travelAIResident(e *entity) bool {
 			}
 			if len(path) == 0 {
 				r.trainingRoute, r.path = nil, nil
+				r.assistTravel = residentAssistTravel{}
 				r.retryTrainingRoute = w.now().Add(8 * time.Minute)
 				w.recordAIProfile(e.aiActor, "路线恢复", fmt.Sprintf("从地图 %d (%d,%d) 通往%s的 (%d,%d) 不通，先找附近可练级的地方",
 					e.floor, e.x, e.y, route.name, goal.x, goal.y))
@@ -402,8 +438,10 @@ func (w *World) travelAIResident(e *entity) bool {
 	w.pauseResidentTraining(e)
 	r.training.assigned = false
 	e.aiActor.goal = "explore"
-	w.walkAIResident(e, goal)
+	source := fmt.Sprintf("training-dungeon-%d", route.floor)
+	w.walkResidentAssistTravel(e, goal, source, assistTraceLimit)
 	if e.floor == route.floor {
+		w.finishResidentAssistTravel(e, source)
 		w.recordResidentTravel(e, "走原生入口进入"+route.name+"练级")
 	}
 	return true
@@ -472,8 +510,22 @@ func (w *World) walkResidentKoaoRetreat(e *entity) bool {
 }
 
 func (w *World) residentNativeTrainingDestination(e *entity) (residentTrainingDestination, bool) {
+	return w.inspectResidentNativeTraining(e, nil)
+}
+
+func (w *World) inspectResidentNativeTraining(e *entity, checks *[]residentStallAttempt) (residentTrainingDestination, bool) {
 	r := e.aiActor.resident
-	if w.now().Before(r.retryTrainingRoute) || residentHasFreight(e) {
+	reject := func(route, result string) {
+		if checks != nil {
+			*checks = append(*checks, residentStallAttempt{route, result})
+		}
+	}
+	switch {
+	case w.now().Before(r.retryTrainingRoute):
+		reject("评估原生跨图路线", "原生路线的失败冷却尚未结束")
+		return residentTrainingDestination{}, false
+	case residentHasFreight(e):
+		reject("评估原生跨图路线", "携带未交付的货物，暂不开始跨图练级")
 		return residentTrainingDestination{}, false
 	}
 	planned := ""
@@ -484,53 +536,90 @@ func (w *World) residentNativeTrainingDestination(e *entity) (residentTrainingDe
 	bestUtility := -100.0
 	for _, d := range residentTrainingDestinations {
 		script := d.script
-		if script == nil || planned != "" && script.ID != planned || e.char.Level < d.level || r.nativeRouteID != "" && r.nativeRouteID != script.ID ||
-			script.RequiredEvent != 0 && !e.eventDone(script.RequiredEvent) ||
-			!script.IncludesFloor(e.floor) && !(e.floor == fishingOutskirts && script.Approach == "giiru-sea") {
+		if script == nil || planned != "" && script.ID != planned || !script.IncludesFloor(e.floor) && !(e.floor == fishingOutskirts && script.Approach == "giiru-sea") {
+			continue
+		}
+		switch {
+		case e.char.Level < d.level:
+			reject(script.Title, "人物等级低于路线门槛")
+			continue
+		case r.nativeRouteID != "" && r.nativeRouteID != script.ID:
+			reject(script.Title, "正在执行另一条原生路线")
+			continue
+		case script.RequiredEvent != 0 && !e.eventDone(script.RequiredEvent):
+			reject(script.Title, "尚未完成原生前置任务")
+			continue
+		}
+		if d.floor == 10006 && residentDungeonAt(e.floor) == &residentDungeons[1] {
+			// Inside Abu the normal training policy evaluates every floor and
+			// can stop at a suitable encounter before the scripted sixth floor.
+			reject(script.Title, "已在阿布洞内，由楼层练级策略检查上下楼")
 			continue
 		}
 		if script.ID == "jaruga-namida-shallows-training" && r.nativeRouteID == "" &&
 			e.floor == fishingOutskirts && w.residentDungeonTrainingFits(e, &residentDungeons[1]) {
 			// Do not buy a new passage when the nearer free route is still productive.
+			reject(script.Title, "附近免费练级路线仍可用，先保留通行费")
 			continue
 		}
 		seaApproach := script.Approach == "giiru-sea" && (e.floor == fishingOutskirts || e.floor == 31401)
-		if seaApproach && (!w.residentReadyForSea(e) || w.residentDiscretionaryGold(e) < script.TravelBudget ||
-			!w.residentSeaReturnReady(e)) ||
-			r.nativeRouteID == "" && w.freeBagSlots(e) < script.MinFreeBag {
+		switch {
+		case seaApproach && !w.residentReadyForSea(e):
+			reject(script.Title, "当前人物或出战宠未通过海路安全检查")
+			continue
+		case seaApproach && w.residentDiscretionaryGold(e) < script.TravelBudget:
+			reject(script.Title, "扣除补给和待还欠款后，石币不足以支付海路费用")
+			continue
+		case seaApproach && !w.residentSeaReturnReady(e):
+			reject(script.Title, "携带限制安全返程的任务物品或货物，暂不开始海路")
+			continue
+		case r.nativeRouteID == "" && w.freeBagSlots(e) < script.MinFreeBag:
+			reject(script.Title, "达不到路线要求的背包空位")
 			continue
 		}
 		if !seaApproach && e.floor == fishingOutskirts {
 			hp, _ := w.maxHPMP(e)
 			if e.char.HP >= 0 && e.char.HP*5 < hp*4 {
+				reject(script.Title, "人物耐久不足，远行前先补给")
 				continue
 			}
 			if w.residentDiscretionaryGold(e) < script.TravelBudget && slices.ContainsFunc(script.Steps, func(step activities.NativeRouteStep) bool {
 				return step.Action == activities.RouteBuy && !w.hasItem(e, step.Item)
 			}) {
+				reject(script.Title, "需要购买通行物品，扣除备用金后石币不足")
 				continue
 			}
 		}
 		if residentRouteNeedsPet(script) && r.nativeRouteID == "" && e.floor != d.floor {
 			sample := r.training.known[script.Destination.Encounter]
 			hp, _ := w.maxHPMP(e)
-			if e.char.HP >= 0 && e.char.HP*5 < hp*4 ||
-				w.residentRoutePetSlot(e, script) < 0 ||
-				sample.UnsafeLoadout == nil && !sample.UnsafeUntil.IsZero() && e.char.Level < sample.UnsafeLevel+3 && w.now().Before(sample.UnsafeUntil.Add(65*time.Minute)) {
+			switch {
+			case e.char.HP >= 0 && e.char.HP*5 < hp*4:
+				reject(script.Title, "人物耐久不足，先补给再出发")
+				continue
+			case w.residentRoutePetSlot(e, script) < 0:
+				reject(script.Title, "没有满足这条原生路线条件的战宠")
+				continue
+			case sample.UnsafeLoadout == nil && !sample.UnsafeUntil.IsZero() && e.char.Level < sample.UnsafeLevel+3 &&
+				w.now().Before(sample.UnsafeUntil.Add(65*time.Minute)):
+				reject(script.Title, "近期失败后，人物等级变化还不足以重试")
 				continue
 			}
 		}
 		if w.residentDiscretionaryGold(e) < script.TravelBudget {
 			if _, _, needsSupply := w.residentNativeSupplyStep(e, script.Steps); needsSupply {
+				reject(script.Title, "可支配石币不足以在路上补买必需物品")
 				continue
 			}
 		}
-		anchor, ok := w.residentTrainingAnchor(e, d)
-		if !ok {
+		anchor, blocked := w.inspectResidentTrainingAnchor(e, d)
+		if blocked != "" {
+			reject(script.Title, blocked)
 			continue
 		}
 		utility, ok := w.residentNativeRouteUtility(e, d)
 		if !ok {
+			reject(script.Title, "实测收益或当前费用冷却不支持这段路")
 			continue
 		}
 		if r.abuPracticeTarget == 0 && r.abuPracticeRoute == script.ID && w.now().Before(r.abuPracticeRouteUntil) {
@@ -545,11 +634,15 @@ func (w *World) residentNativeTrainingDestination(e *entity) (residentTrainingDe
 			area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
 			if area == nil || area.Index != script.Destination.Encounter {
 				if _, _, reachable := w.residentNativeRouteStep(e, d); !reachable {
+					reject(script.Title, "当前地图区域接不上这条路线的下一段原生入口")
 					continue
 				}
 			}
 		}
 		best, bestUtility = d, utility
+	}
+	if best.script == nil && checks != nil && len(*checks) == 0 {
+		reject("评估原生跨图路线", "没有从当前地图起步的已知路线")
 	}
 	return best, best.script != nil
 }
@@ -608,6 +701,7 @@ func (w *World) travelResidentNativeRoute(e *entity, d residentTrainingDestinati
 	if e.floor == d.floor {
 		if area := w.game.Battle.AreaAt(e.floor, e.x, e.y); area != nil && area.Index == script.Destination.Encounter {
 			if r.nativeRouteID == script.ID {
+				w.finishResidentAssistTravel(e, script.ID)
 				w.recordAIProfile(e.aiActor, "路线完成", script.Title+" · 已到达原生遇敌区")
 				if _, ok := residentSupportTrainingMembers(e); ok && r.supportRoute == script.ID {
 					r.supportPracticeArea = area
@@ -664,7 +758,7 @@ func (w *World) travelResidentNativeRoute(e *entity, d residentTrainingDestinati
 	w.pauseResidentTraining(e)
 	r.training.assigned = false
 	floor, x, y := e.floor, e.x, e.y
-	w.walkAIResident(e, goal)
+	w.walkResidentAssistTravel(e, goal, script.ID, assistTraceLimit)
 	if e.floor != floor || e.x != x || e.y != y {
 		r.nativeRouteFailures, r.nativeRouteRetry = 0, time.Time{}
 	}
@@ -921,21 +1015,29 @@ func (w *World) residentNativeRouteStep(e *entity, d residentTrainingDestination
 			return step, index, true
 		}
 	}
+	index := -1
+	if r.nativeRouteID == script.ID {
+		index = r.nativeRouteStep
+	}
+	return w.nativeTrainingRouteStep(e, d, index)
+}
+
+func (w *World) nativeTrainingRouteStep(e *entity, d residentTrainingDestination, index int) (activities.NativeRouteStep, int, bool) {
+	script := d.script
 	steps := script.Steps
 	if supply, index, ok := w.residentNativeSupplyStep(e, steps); ok {
 		return supply, index, true
 	}
 	final := activities.NativeRouteStep{Floor: d.floor, At: activities.Point{d.anchor.x, d.anchor.y}, Action: activities.RouteWalk}
-	index := r.nativeRouteStep
 	if e.floor == tearSeaFloor && d.floor == e.floor &&
-		(r.nativeRouteID == script.ID && index == len(steps) ||
+		(index == len(steps) ||
 			max(abs(e.x-d.anchor.x), abs(e.y-d.anchor.y)) <= 48 &&
 				(final.At == (activities.Point{e.x, e.y}) || len(w.searchAIResidentPath(e, e.x, e.y, nativeRouteWaypoint(final), 60)) > 0)) {
 		// The incoming same-floor gate may already be behind this character.
 		// An ordinary path to the destination proves that no gate is needed.
 		return final, len(steps), true
 	}
-	if r.nativeRouteID == script.ID && index >= 0 {
+	if index >= 0 {
 		for index < len(steps) && steps[index].Floor == e.floor {
 			step := steps[index]
 			if step.Action != activities.RouteWalk || !nativeRouteWaypoint(step).reached(e.x, e.y) {
@@ -1012,6 +1114,7 @@ func (w *World) failResidentNativeRoute(e *entity, title, reason string) bool {
 		title, r.nativeRouteID, r.nativeRouteStep+1, e.floor, e.x, e.y, reason)
 	r.retryTrainingRoute = w.now().Add(8 * time.Minute)
 	r.returning = true
+	r.assistTravel = residentAssistTravel{}
 	r.nativeRouteID, r.nativeRouteStep = "", 0
 	e.aiActor.goal = title + " · " + reason
 	w.recordAIProfile(e.aiActor, "路线卡关", label)
@@ -1024,6 +1127,7 @@ func (w *World) startResidentNativeRoute(e *entity, script *activities.NativeRou
 	r.fordeShortcutLoadout = nil
 	r.nativeRouteCaptureStop = false
 	r.nativeRouteID, r.nativeRouteStep = script.ID, index
+	r.assistTravel = residentAssistTravel{}
 	r.nativeRouteFailures, r.nativeRouteRetry = 0, time.Time{}
 	if r.abuPracticeRoute == script.ID {
 		r.abuPracticeRoute, r.abuPracticeRouteUntil = "", time.Time{}
@@ -1123,11 +1227,84 @@ func (w *World) residentDungeonTrainingFits(e *entity, route *residentDungeonRou
 	} else if w.residentRecentTrainingDanger(e, e.aiActor.resident.training.known[-route.floor]) {
 		return false
 	}
-	floor, anchor := route.floor, route.hunt
-	if floor == 10001 && e.char.Level >= residentAbuStairs[4].level {
-		floor, anchor = 10006, residentAbuSixthHunt
+	if route == &residentDungeons[1] {
+		for i := range residentAbuStairs {
+			if w.residentAbuFloorFits(e, route.floor+i) {
+				return true
+			}
+		}
+		return false
 	}
-	return w.residentTrainingSpotAllowed(e, w.game.Battle.AreaAt(floor, anchor.x, anchor.y))
+	return w.residentTrainingSpotAllowed(e, w.game.Battle.AreaAt(route.floor, route.hunt.x, route.hunt.y))
+}
+
+func (w *World) residentAbuFloorFits(e *entity, floor int) bool {
+	return slices.ContainsFunc(w.aiActors.training[floor], func(area data.EncountArea) bool {
+		return w.residentTrainingSpotAllowed(e, &area)
+	})
+}
+
+func (w *World) stepResidentAbuTraining(e *entity, practice residentAbuPractice, recruiting bool) bool {
+	if w.Rules.EncounterRate <= 0 || e.isFollower() {
+		return false
+	}
+	t := &e.aiActor.resident.training
+	const firstFloor = 10001
+	lastFloor := firstFloor + len(residentAbuStairs) - 1
+	target := practice.floor
+	if recruiting {
+		target = lastFloor
+	}
+	if target == 0 {
+		bd := w.game.Battle
+		if t.replacementFloor == e.floor && w.residentTrainingSpotAllowed(e, bd.AreaAt(e.floor, t.replacement.x, t.replacement.y)) {
+			return w.grindAIResident(e, t.replacement)
+		}
+		if w.residentTrainingSpotAllowed(e, bd.AreaAt(e.floor, e.x, e.y)) {
+			return w.grindAIResident(e, aiWaypoint{x: e.x, y: e.y})
+		}
+		if anchor, ok := w.residentNearbyTrainingAnchor(e); ok {
+			t.replacement, t.replacementFloor = anchor, e.floor
+			return w.grindAIResident(e, anchor)
+		}
+		for distance := 1; distance < len(residentAbuStairs); distance++ {
+			up, down := e.floor-distance, e.floor+distance
+			if down <= lastFloor && w.residentAbuFloorFits(e, down) {
+				target = down
+				break
+			}
+			if up >= firstFloor && w.residentAbuFloorFits(e, up) {
+				target = up
+				break
+			}
+		}
+	}
+	if target == 0 && e.floor == lastFloor && w.residentCashShortfall(e) < residentCashMaterialShortfall {
+		if plan := w.residentAbuPetPracticePlan(e, true); plan.recovery {
+			w.commitResidentAbuPractice(e, plan)
+			practice, target = plan, plan.floor
+		}
+	}
+	if e.floor == practice.floor {
+		w.pauseResidentTraining(e)
+		t.assigned = false
+		e.aiActor.goal = residentAbuPetPracticeGoal
+		w.walkResidentPracticeArea(e, practice.anchor, practice.area)
+		return true
+	}
+	if target == 0 || target == e.floor {
+		return w.seekResidentTraining(e)
+	}
+	stairs := residentAbuStairs[e.floor-firstFloor]
+	exit := stairs.down
+	if target < e.floor {
+		exit = stairs.up
+	}
+	w.pauseResidentTraining(e)
+	t.assigned, t.replacementFloor = false, 0
+	e.aiActor.goal = fmt.Sprintf("前往阿布洞窟地下 %d 楼", target-firstFloor+1)
+	w.walkAIResident(e, exit)
+	return true
 }
 
 func (w *World) tryResidentSeaBridge(e *entity) bool {

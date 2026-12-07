@@ -680,8 +680,10 @@ func TestResidentHeroWaterStoneUsesNativeGateAndHandIn(t *testing.T) {
 			return
 		}
 		pet.Level = 29
-		if step() {
-			t.Error("resident tried the hand-in with an underleveled Dio")
+		step()
+		if e.eventDone(56) || !e.eventNow(56) || e.pets.Pets[slot] != pet ||
+			w.exBagEntries(e, 2478) != 1 || w.exBagEntries(e, 18557) != 0 {
+			t.Error("underleveled Dio or permit consumed, or stone granted before level 30")
 			return
 		}
 		pet.Level = 30

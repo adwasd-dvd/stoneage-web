@@ -1,0 +1,174 @@
+package world
+
+import (
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/proto"
+)
+
+func (w *World) AssistCatalog(charID int) {
+	w.Do(func() {
+		e := w.players[charID]
+		if e == nil {
+			return
+		}
+		entries := []proto.AssistScript{w.playerAssistRebirthEntry(e)}
+		entries = append(entries, w.playerCaveCampaignEntry(e))
+		for _, journey := range w.learnedJourneys {
+			if journey.Practice == nil {
+				entries = append(entries, w.playerJourneyEntry(e, journey))
+			}
+		}
+		for _, spot := range babyHuntSpots {
+			if available, name, ok := w.playerCaptureDestination(spot.assistID()); ok {
+				entries = append(entries, w.playerCaptureEntry(e, available, name))
+			}
+		}
+		for _, plan := range residentActivities {
+			entry := proto.AssistScript{ID: playerQuestPrefix + plan.ID, Title: plan.Title, Category: "任务",
+				Purpose: "按角色实际进度执行原生任务", Native: true, ConfirmPet: plan.Reward.SpendPet > 0}
+			entry.MaterialIDs = slices.Clone(plan.Reward.SpendItems)
+			for _, itemID := range entry.MaterialIDs {
+				if item := w.game.Items[itemID]; item != nil {
+					entry.Materials = append(entry.Materials, item.Name)
+				} else {
+					entry.Materials = append(entry.Materials, fmt.Sprintf("道具 %d", itemID))
+				}
+			}
+			if plan.ID == heroWaterStonePlan {
+				entry.GoldBudget = w.heroPracticeCharmQuote(e)
+			}
+			for _, stage := range plan.Stage {
+				if stage.Title != "" && !slices.Contains(entry.Steps, stage.Title) {
+					entry.Steps = append(entry.Steps, stage.Title)
+				}
+			}
+			step, ok := w.playerActivityStep(e, plan)
+			if ok && step.Target.Action == "feather" {
+				entry.Ticket = "前往" + w.assistFloorName(step.Target.To) + "的精灵羽毛（消耗 1 张）"
+			} else if ok && (step.Target.Action == caveDepartureFeather ||
+				plan.RepeatTripAfter > 0 && playerCaveCanDepart(e, plan)) {
+				entry.Ticket = "前往" + w.assistFloorName(plan.StartFeather) + "的精灵羽毛"
+			}
+			switch {
+			case w.nativeActivityComplete(e, plan):
+				entry.Reason = "这个角色已经完成任务"
+			case !ok:
+				entry.Reason = playerAssistUnavailable(e, plan)
+			case step.Blocked != "":
+				entry.Reason = step.Blocked
+			default:
+				entry.Purpose = step.Task
+			}
+			entries = append(entries, entry)
+		}
+		for _, script := range w.assistPrograms {
+			ref := script.ID
+			if ref == residentRebirthScript.ID {
+				continue
+			}
+			if route, ok := w.importedAssistRoutes[ref]; ok {
+				entries = append(entries, w.playerTrainingEntry(e, route))
+				continue
+			}
+			if len(script.Code) == 1 && len(script.Code[0]) == 2 && script.Code[0][0] == "activity" {
+				if _, ok := playerAssistPlan(playerQuestPrefix + script.Code[0][1]); ok {
+					continue
+				}
+			}
+			entry := proto.AssistScript{ID: ref, Title: script.Title, Category: script.Category, Purpose: script.Purpose}
+			entry.Steps, entry.Reason = w.playerScriptSteps(e, script)
+			entries = append(entries, entry)
+		}
+		for _, destination := range residentTrainingDestinations {
+			entries = append(entries, w.playerTrainingEntry(e, destination))
+		}
+		if campaign, ok := w.playerTrainingDestination(trainingCampaignID); ok {
+			entries = append(entries, w.playerTrainingEntry(e, campaign))
+		}
+		slices.SortFunc(entries, func(a, b proto.AssistScript) int {
+			if (a.Reason == "") != (b.Reason == "") {
+				if a.Reason == "" {
+					return -1
+				}
+				return 1
+			}
+			if a.Category != b.Category {
+				return strings.Compare(a.Category, b.Category)
+			}
+			return strings.Compare(a.Title, b.Title)
+		})
+		e.client.Send(&proto.AssistCatalog{Scripts: entries})
+	})
+}
+
+func (w *World) playerScriptSteps(e *entity, script *activities.Script) ([]string, string) {
+	if script.Unavailable != "" {
+		return nil, script.Unavailable
+	}
+	if script.StartFeather != 0 || script.StartItem != "" {
+		return nil, "该脚本的启程道具流程暂只供居民使用"
+	}
+	if e.char.Level < script.AutoMinLevel {
+		return nil, fmt.Sprintf("需要达到 %d 级", script.AutoMinLevel)
+	}
+	for _, id := range script.RequiredItems {
+		if !w.hasItem(e, id) {
+			if item := w.game.Items[id]; item != nil {
+				return nil, "缺少道具：" + item.Name
+			}
+			return nil, "缺少脚本要求的道具"
+		}
+	}
+	hasEntry := len(script.Entries) == 0 && (script.Floor <= 0 || script.Floor == e.floor)
+	for _, entry := range script.Entries {
+		hasEntry = hasEntry || entry.Floor == e.floor
+	}
+	if !hasEntry {
+		return nil, "请先到脚本的起始地图"
+	}
+	var steps []string
+	for _, command := range script.Code {
+		if len(command) == 0 || command[0] == "label" {
+			continue
+		}
+		if !publicAssistCommand(command) {
+			return nil, "此脚本包含尚未开放给真人的任务或交互指令"
+		}
+		steps = append(steps, strings.Join(command, " "))
+	}
+	if len(steps) == 0 || len(steps) > 50 {
+		return nil, "该脚本尚未开放给真人"
+	}
+	return steps, ""
+}
+
+func publicAssistCommand(command []string) bool {
+	var count, max int
+	switch command[0] {
+	case "walkpos", "chmap", "waitpos":
+		count, max = 2, 4095
+	case "waitmap":
+		count, max = 1, 65535
+	case "encounter":
+		count, max = 1, 100
+	case "waitbattle", "end":
+		return len(command) == 1
+	default:
+		return false
+	}
+	if len(command) != count+1 {
+		return false
+	}
+	for _, arg := range command[1:] {
+		n, err := strconv.Atoi(arg)
+		if err != nil || n < 0 || n > max || command[0] == "encounter" && n == 0 {
+			return false
+		}
+	}
+	return true
+}

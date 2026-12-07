@@ -12,25 +12,11 @@ var residentRebirthScript = activities.Script{
 }
 
 func (w *World) residentRebirthNPC(e *entity) *entity {
-	if e.floor != spiritKingFloor || e.char.Trans >= transMax || transVillage(e) < 0 {
+	if e.floor != spiritKingFloor {
 		return nil
 	}
-	if status, _ := w.transRequirements(e); status != e.char.Trans {
-		return nil
-	}
-	for _, pet := range e.pets.Pets {
-		// Native dialogue switches to pet rebirth at 79 and can remove
-		// an over-levelled Marefia. Keep those choices separate.
-		if pet != nil && pet.Level >= 79 && (pet.TempNo == transPetRebel || pet.TempNo == transPetRebl2) {
-			return nil
-		}
-	}
-	for _, n := range w.floors[e.floor] {
-		if n.npc != nil && n.npc.Function == "Transmigration" && !n.hidden() {
-			return n
-		}
-	}
-	return nil
+	npc, _ := w.characterRebirthReadiness(e)
+	return npc
 }
 
 func (w *World) stepResidentRebirth(e, n *entity) (bool, string) {
@@ -44,6 +30,13 @@ func (w *World) stepResidentRebirth(e, n *entity) (bool, string) {
 		return false, ""
 	}
 	w.distributeResidentPoints(e, e.char.Points, e.char.Level)
+	if !w.runCharacterRebirthDialogue(e, n) {
+		return false, "精灵王没有确认人物转生"
+	}
+	return true, ""
+}
+
+func (w *World) runCharacterRebirthDialogue(e, n *entity) bool {
 	before := e.char.Trans
 	e.window = nil
 	w.talkNPC(e, n)
@@ -67,8 +60,5 @@ func (w *World) stepResidentRebirth(e, n *entity) (bool, string) {
 		w.npcWindowReply(e.id, n.id, win.seq, button, "")
 	}
 	e.window = nil
-	if e.char.Trans != before+1 {
-		return false, "精灵王没有确认人物转生"
-	}
-	return true, ""
+	return e.char.Trans == before+1
 }

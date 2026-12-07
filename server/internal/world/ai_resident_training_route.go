@@ -18,6 +18,10 @@ func (w *World) residentTrainingAreaFits(e *entity, area *data.EncountArea) bool
 }
 
 func (w *World) residentTrainingAreaFitsWithin(e *entity, area *data.EncountArea, maxGap, minPercent int) bool {
+	return w.residentTrainingAreaFitsWithExperience(e, area, maxGap, minPercent, 1)
+}
+
+func (w *World) residentTrainingAreaFitsWithExperience(e *entity, area *data.EncountArea, maxGap, minPercent, minEarned int) bool {
 	if area == nil || area.ProbMax <= 0 {
 		return false
 	}
@@ -56,7 +60,7 @@ func (w *World) residentTrainingAreaFitsWithin(e *entity, area *data.EncountArea
 			// KillExp floors the award at one. A one-XP opponent
 			// must not pass the percentage test simply by hitting that floor.
 			earned := battle.KillExp(raw, e.char.Level, level)
-			if raw >= minRaw && level <= maxEnemyLevel && e.char.Level <= level+maxGap &&
+			if raw >= minRaw && earned >= minEarned && level <= maxEnemyLevel && e.char.Level <= level+maxGap &&
 				earned*100 >= raw*minPercent {
 				good += weight
 			}
@@ -76,6 +80,192 @@ type residentTrainingDestination struct {
 	level, floor int
 	anchor       aiWaypoint
 	script       *activities.NativeRoute
+	craft        *assistCraftRecipe
+	campaign     bool
+}
+
+func (w *World) takeResidentTrainingTransport(e *entity, route *residentDungeonRoute) bool {
+	npc := w.fishingTrainingTransport()
+	if npc == nil || e.isFollower() || route.floor == 31401 && !w.residentReadyForSea(e) {
+		return false
+	}
+	for _, stop := range trainingTransportStops {
+		if stop.floor != route.floor || stop.x != route.hunt.x || stop.y != route.hunt.y {
+			continue
+		}
+		stop, available := w.trainingTransportLanding(stop)
+		if !available || w.trainingTransportTeamBlock(e, stop) != "" || !w.residentTrainingSpotAllowed(e, w.trainingTransportArea(stop)) {
+			continue
+		}
+		return w.stepResidentTrainingTransport(e, npc, stop)
+	}
+	return false
+}
+
+func (w *World) stepResidentTrainingTransport(e, npc *entity, stop trainingTransportStop) bool {
+	if trainingTransportNearby(e, npc) {
+		if !w.takeTrainingTransport(e, npc, stop) {
+			return false
+		}
+		e.aiActor.goal = "搭乘练级传送前往" + stop.name
+		w.recordResidentTravel(e, e.aiActor.goal)
+		return true
+	}
+	goal := aiWaypoint{x: npc.x, y: npc.y, radius: 2}
+	if len(w.searchAIResidentPath(e, e.x, e.y, goal, 60)) == 0 {
+		return false
+	}
+	e.aiActor.goal = "前往渔村练级传送员"
+	w.walkAIResident(e, goal)
+	return true
+}
+
+func (w *World) takeResidentNativeTrainingTransport(e *entity) bool {
+	npc := w.fishingTrainingTransport()
+	if npc == nil || !w.residentTrainingTransportReady(e) {
+		return false
+	}
+	var best *activities.NativeRoute
+	var destination trainingTransportStop
+	var direct bool
+	bestUtility := -100.0
+	for _, candidate := range residentTrainingDestinations {
+		route := candidate.script
+		if route == nil {
+			if !residentKutaiTrainingFloor(candidate.floor) || candidate.level > e.char.Level {
+				continue
+			}
+			area := w.game.Battle.AreaAt(candidate.floor, candidate.anchor.x, candidate.anchor.y)
+			if !w.residentTrainingAreaFits(e, area) || !w.residentTrainingSpotAllowed(e, area) {
+				continue
+			}
+			utility := 1 + float64(candidate.level)/60
+			sample := e.aiActor.resident.training.known[area.Index]
+			if w.now().Before(sample.Until) && abs(sample.Level-e.char.Level) < 3 && sample.Team == (e.party != nil) {
+				utility = min(6, max(-5, sample.Score))
+			}
+			if utility <= bestUtility {
+				continue
+			}
+			for _, stop := range trainingTransportStops {
+				if stop.floor != candidate.floor || stop.encounter != area.Index {
+					continue
+				}
+				landing, available := w.trainingTransportLanding(stop)
+				if available && w.trainingTransportTeamBlock(e, landing) == "" &&
+					w.residentTrainingSpotAllowed(e, w.trainingTransportArea(landing)) {
+					best, destination, direct, bestUtility = nil, landing, true, utility
+					break
+				}
+			}
+			continue
+		}
+		if route.Approach == "" && route.Destination.Floor != 10006 || route.Level > e.char.Level ||
+			route.RequiredEvent != 0 && !e.eventDone(route.RequiredEvent) ||
+			w.freeBagSlots(e) < route.MinFreeBag || residentRouteNeedsPet(route) && w.residentRoutePetSlot(e, route) < 0 {
+			continue
+		}
+		utility, ok := w.residentNativeRouteUtility(e, candidate)
+		if !ok || utility <= bestUtility {
+			continue
+		}
+		for _, stop := range trainingTransportStops {
+			if stop.floor != candidate.floor || stop.encounter != route.Destination.Encounter {
+				continue
+			}
+			landing, available := w.trainingTransportLanding(stop)
+			if available && w.trainingTransportTeamBlock(e, landing) == "" &&
+				w.residentTrainingSpotAllowed(e, w.trainingTransportArea(landing)) {
+				best, destination, direct, bestUtility = route, landing, false, utility
+				break
+			}
+		}
+	}
+	if (!direct && best == nil) || !w.stepResidentTrainingTransport(e, npc, destination) {
+		return false
+	}
+	if e.floor == destination.floor {
+		r := e.aiActor.resident
+		r.training.gateLayover = false
+		r.stall = residentStall{}
+		if best != nil {
+			if residentRouteNeedsPet(best) {
+				w.equipResidentRoutePet(e, best)
+			}
+			w.startResidentNativeRoute(e, best, -1)
+			w.saveAIActor(e)
+		}
+	}
+	return true
+}
+
+func (w *World) residentTrainingTransportReady(e *entity) bool {
+	hp, _ := w.maxHPMP(e)
+	return (e.char.HP < 0 || e.char.HP*5 >= hp*4) && !residentHasFreight(e) &&
+		!w.hasItemWhere(e, func(item *data.ItemDef) bool { return item.DropAtLogout || item.Type == data.ItemWares })
+}
+
+func (w *World) residentTrainingTransportFallback(e *entity) (trainingTransportStop, bool) {
+	r := e.aiActor.resident
+	home := w.elderPos(e)
+	if home.Floor != r.circuit.homeFloor && home.Floor != r.circuit.villageFloor {
+		return trainingTransportStop{}, false
+	}
+	for i := len(trainingTransportStops) - 1; i >= 0; i-- {
+		if landing, ok := w.residentTrainingFallbackLanding(e, trainingTransportStops[i]); ok {
+			return landing, true
+		}
+	}
+	return trainingTransportStop{}, false
+}
+
+func (w *World) residentTrainingFallbackLanding(e *entity, stop trainingTransportStop) (trainingTransportStop, bool) {
+	if stop.level > e.char.Level || noWarpFloors[stop.floor] || stop.floor == 31401 && !w.residentReadyForSea(e) {
+		return trainingTransportStop{}, false
+	}
+	for _, destination := range residentTrainingDestinations {
+		route := destination.script
+		if route == nil || route.Destination.Floor != stop.floor || route.Destination.Encounter != stop.encounter {
+			continue
+		}
+		if e.char.Level < route.Level || route.RequiredEvent != 0 && !e.eventDone(route.RequiredEvent) ||
+			w.freeBagSlots(e) < route.MinFreeBag ||
+			residentRouteNeedsPet(route) && !w.residentRoutePetReady(e, route, e.pets.Battle) {
+			return trainingTransportStop{}, false
+		}
+		break
+	}
+	if route := residentDungeonAt(stop.floor); route != nil &&
+		w.residentRecentTrainingDanger(e, e.aiActor.resident.training.known[-route.floor]) {
+		return trainingTransportStop{}, false
+	}
+	landing, available := w.trainingTransportLanding(stop)
+	if !available || w.trainingTransportTeamBlock(e, landing) != "" {
+		return trainingTransportStop{}, false
+	}
+	area := w.trainingTransportArea(landing)
+	return landing, w.residentTrainingAreaFits(e, area) && w.residentTrainingSpotAllowed(e, area)
+}
+
+func (w *World) stepResidentGateTransport(e *entity, npc *entity) bool {
+	r := e.aiActor.resident
+	t := &r.training
+	stop, ok := w.residentTrainingFallbackLanding(e, t.gateTransport)
+	if npc == nil || !w.residentTrainingTransportReady(e) || !ok || !w.stepResidentTrainingTransport(e, npc, stop) {
+		t.gateTransport = trainingTransportStop{}
+		return false
+	}
+	if e.floor == stop.floor {
+		t.gateTransport = trainingTransportStop{}
+		t.gateLayover = false
+		t.replacementFloor, t.replacement = e.floor, aiWaypoint{x: stop.x, y: stop.y}
+		r.stall = residentStall{}
+	}
+	return true
+}
+
+func residentKutaiTrainingFloor(floor int) bool {
+	return floor == 60049 || floor == 60050 || floor == 60051
 }
 
 var residentTrainingDestinations = func() []residentTrainingDestination {
@@ -86,6 +276,8 @@ var residentTrainingDestinations = func() []residentTrainingDestination {
 		{name: "波拉岛普通区", level: 80, floor: 500, anchor: aiWaypoint{x: 400, y: 400, radius: 2}},
 		{name: "波拉岛涛石水雷区", level: 109, floor: 500, anchor: aiWaypoint{x: 218, y: 320, radius: 2}},
 		{name: "库塔伊洞窟一楼", level: 120, floor: 60049, anchor: aiWaypoint{x: 35, y: 36, radius: 2}},
+		{name: "库塔伊洞窟二楼雷龙区", level: 126, floor: 60050, anchor: aiWaypoint{x: 35, y: 36, radius: 2}},
+		{name: "库塔伊洞窟三楼雷龙区", level: 131, floor: 60051, anchor: aiWaypoint{x: 35, y: 36, radius: 2}},
 	}
 	routes, err := activities.NativeRoutes()
 	if err != nil {
@@ -266,7 +458,8 @@ func (w *World) seekResidentTraining(e *entity) bool {
 	}
 	t.nextAdvice = now.Add(20 * time.Second)
 	var suggested, nearby residentTrainingDestination
-	preferred, canTravel := w.residentNativeTrainingDestination(e)
+	var routeChecks []residentStallAttempt
+	preferred, canTravel := w.inspectResidentNativeTraining(e, &routeChecks)
 	for _, d := range residentTrainingDestinations {
 		d.anchor.radius = 0
 		if e.char.Level < d.level || d.floor == 31401 && e.floor != 31401 && !w.residentReadyForSea(e) ||
@@ -312,6 +505,16 @@ func (w *World) seekResidentTraining(e *entity) bool {
 			}
 		}
 	}
+	// Check farther along the same map once per stalled episode. This keeps
+	// the native encounter and safety checks while trying a different path.
+	var wider residentStallAttempt
+	if nearby.floor == 0 && !canTravel && !r.returning && !r.stall.ongoing(e, now) {
+		if anchor, ok := w.residentNearbyTrainingAnchorWithin(e, 140); ok {
+			nearby = residentTrainingDestination{name: w.game.Floors[e.floor].Name + "较远的适级遇敌区", floor: e.floor, anchor: anchor}
+		} else {
+			wider = residentStallAttempt{"扩大同图搜索", "140 步内仍找不到可达且符合战力与经验要求的遇敌点"}
+		}
+	}
 	if nearby.floor == 0 {
 		t.noPracticeFloor, t.noPracticeAt = e.floor, aiWaypoint{x: e.x, y: e.y}
 		t.noPracticeUntil = now.Add(2 * time.Minute)
@@ -320,6 +523,12 @@ func (w *World) seekResidentTraining(e *entity) bool {
 		}
 	} else {
 		t.noPracticeUntil = time.Time{}
+		r.stall = residentStall{}
+	}
+	if nearby.floor == 0 && !canTravel && e.floor == fishingOutskirts && !r.returning &&
+		e.party == nil && !residentHasFreight(e) && w.startResidentSupportAssembly(e, e) {
+		r.stall = residentStall{}
+		return true
 	}
 	if nearby.floor != 0 {
 		t.replacement, t.replacementFloor = nearby.anchor, nearby.floor
@@ -338,6 +547,21 @@ func (w *World) seekResidentTraining(e *entity) bool {
 	} else {
 		t.lastAdvice = "附近暂无适级练级点"
 		e.aiActor.goal = t.lastAdvice
+		sea := &residentDungeons[2]
+		if e.party == nil && !canTravel && e.floor == sea.floor &&
+			w.walkPublicResidentExit(e, sea.exit, "海洞没有合适的练级点，沿原生出口撤离") {
+			r.returning = true
+			r.stall = residentStall{}
+			w.recordAIProfile(e.aiActor, "换练级点", "奇努伊海洞没有适级路线，步行撤回萨伊那斯重新安排")
+			w.saveAIActor(e)
+			return true
+		}
+		if e.party == nil && residentDungeonAt(e.floor) == &residentDungeons[1] {
+			// Neither the character nor its pet has a viable practice route.
+			// A quest item may prevent recall, but the stairs remain usable.
+			r.returning = true
+			w.recordAIProfile(e.aiActor, "补给", "阿布没有合适的经验，沿原生出口重新选路线")
+		}
 		door := r.circuit.returnVillage[r.doorOffset]
 		if e.floor == fishingOutskirts && e.char.Level >= 20 && e.party == nil &&
 			!r.returning && !residentHasFreight(e) && max(abs(e.x-door.x), abs(e.y-door.y)) <= 7 {
@@ -348,6 +572,13 @@ func (w *World) seekResidentTraining(e *entity) bool {
 		}
 	}
 	if nearby.floor == 0 && !r.returning {
+		if !canTravel {
+			w.noteResidentStall(e, residentTrainingRouteStall,
+				append([]residentStallAttempt{
+					{"就近找练级点", "以 85 步为上限，未找到同时通过可达、经验和安全检查的点"},
+					wider,
+				}, routeChecks...)...)
+		}
 		e.aiActor.nextStep = t.nextAdvice
 		if e.party != nil && residentOwnTeam(e) {
 			w.leaveParty(e, true)
@@ -357,6 +588,12 @@ func (w *World) seekResidentTraining(e *entity) bool {
 			return true
 		}
 		if e.floor == fishingOutskirts {
+			if !canTravel && w.walkResidentFishingRetreat(e) {
+				r.returning = true
+				r.stall = residentStall{}
+				w.saveAIActor(e)
+				return true
+			}
 			door := r.circuit.returnVillage[r.doorOffset]
 			if max(abs(e.x-door.x), abs(e.y-door.y)) > 85 && !now.Before(r.nextTravel) {
 				r.nextTravel = now.Add(12 * time.Minute)
@@ -380,6 +617,7 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 		r.nativeRouteID != "" || residentHasFreight(e) ||
 		e.floor != fishingOutskirts && e.floor != c.villageFloor {
 		t.gateLayover = false
+		t.gateTransport = trainingTransportStop{}
 		return false
 	}
 	door := c.returnVillage[r.doorOffset]
@@ -401,24 +639,73 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 		t.gateLayover = false
 		return false
 	}
+	if t.gateTransport.floor != 0 && w.stepResidentGateTransport(e, w.fishingTrainingTransport()) {
+		return true
+	}
+	var checks []residentStallAttempt
 	if !now.Before(t.gateRecheck) {
 		exit := c.leaveVillage[r.doorOffset]
 		if landing, ok := w.game.WarpAt(e.floor, exit.x, exit.y); ok && landing.ToFloor == fishingOutskirts {
 			probe := *e
 			probe.floor, probe.x, probe.y = landing.ToFloor, landing.ToX, landing.ToY
-			_, native := w.residentNativeTrainingDestination(&probe)
-			if native || w.residentWalkingTrainingRoute(&probe, false, false) != nil {
+			_, native := w.inspectResidentNativeTraining(&probe, &checks)
+			if native || !now.Before(r.retryTrainingRoute) && w.residentWalkingTrainingRoute(&probe, false, false) != nil {
 				t.gateLayover = false
+				r.stall = residentStall{}
 				return false
 			}
-			if w.stepResidentBuyTrainingReturn(e, &probe) {
+			if w.Rules.EncounterRate > 0 && w.game.Battle != nil {
+				if anchor, ok := w.residentNearbyTrainingAnchor(&probe); ok {
+					t.replacement, t.replacementFloor = anchor, probe.floor
+					t.noPracticeUntil = time.Time{}
+					t.gateLayover = false
+					r.stall = residentStall{}
+					return false
+				}
+				checks = append(checks, residentStallAttempt{
+					"从村外落点找练级区", "已核实村口落点，附近没有可达且符合安全与经验条件的遇敌区",
+				})
+			}
+			if w.stepResidentBuyTrainingReturn(e, &probe) || w.startResidentSupportAssembly(e, &probe) {
 				return true
 			}
-			if w.startResidentSupportAssembly(e, &probe) {
-				return true
+			if npc := w.fishingTrainingTransport(); e.floor == fishingVillage && npc != nil &&
+				r.stall.ongoing(e, now) && now.Sub(r.stall.firstAttempt) >= residentStallConfirm &&
+				!now.Before(r.retryTrainingRoute) && !now.Before(r.nextTravel) {
+				if stop, ok := w.residentTrainingTransportFallback(e); ok && w.residentTrainingTransportReady(e) {
+					t.gateTransport = stop
+					if w.stepResidentGateTransport(e, npc) {
+						return true
+					}
+				}
+				checks = append(checks, residentStallAttempt{
+					"询问渔村练级传送员", "没有可用落点或无法安全往返",
+				})
 			}
+			checks = append(checks, residentStallAttempt{
+				"从主村步行前往练级洞窟", "没有符合当前状态的步行练级路线",
+			})
 		}
 		t.gateRecheck = now.Add(45 * time.Second)
+		practice, reason := w.inspectResidentAbuPetPractice(e, false)
+		if practice.recovery {
+			w.commitResidentAbuPractice(e, practice)
+			r.stall = residentStall{}
+			return w.travelAIResident(e)
+		}
+		if reason == "" {
+			reason = "有常规补练方案，等待安排该行程"
+		}
+		checks = append(checks, residentStallAttempt{
+			"准备安全补练战宠", reason,
+		})
+	}
+	if w.residentSocialStep(e) {
+		r.stall = residentStall{}
+		return true
+	}
+	if len(checks) > 0 && w.Rules.EncounterRate > 0 {
+		w.noteResidentStall(e, "在村内多次复查仍无安全练级路线", checks...)
 	}
 	const waiting = "在村内准备，等待合适的练级路线"
 	if t.gateRest == (aiWaypoint{}) {
@@ -445,8 +732,12 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 // Check the actual destination tile, including overlapping areas and native
 // walkability. An intermediate step can still be outside the desired area.
 func (w *World) residentNearbyTrainingAnchor(e *entity) (aiWaypoint, bool) {
+	return w.residentNearbyTrainingAnchorWithin(e, 85)
+}
+
+func (w *World) residentNearbyTrainingAnchorWithin(e *entity, maxSteps int) (aiWaypoint, bool) {
 	bd := w.game.Battle
-	best, distance := aiWaypoint{}, 86
+	best, distance := aiWaypoint{}, maxSteps+1
 	for _, area := range w.aiActors.training[e.floor] {
 		x, y := clamp(e.x, area.X1, area.X2), clamp(e.y, area.Y1, area.Y2)
 		if max(abs(e.x-x), abs(e.y-y)) >= distance || !w.residentTrainingSpotAllowed(e, &area) {
@@ -463,13 +754,13 @@ func (w *World) residentNearbyTrainingAnchor(e *entity) (aiWaypoint, bool) {
 				if actual == nil || actual.Index != area.Index {
 					continue
 				}
-				if d == 0 || len(w.searchAIResidentPath(e, e.x, e.y, at, 85)) > 0 {
+				if d == 0 || len(w.searchAIResidentPath(e, e.x, e.y, at, maxSteps)) > 0 {
 					best, distance = at, d
 				}
 			}
 		}
 	}
-	return best, distance < 86
+	return best, distance <= maxSteps
 }
 
 func (w *World) returnResidentForTraining(e *entity) {
@@ -483,6 +774,22 @@ func (w *World) returnResidentForTraining(e *entity) {
 	if w.useResidentFeather(e, nil) {
 		return
 	}
+	switch e.floor {
+	case 300:
+		if e.y < 168 && w.residentFiveBrothersRetreat(e) && w.walkPublicResidentExit(e,
+			aiWaypoint{x: 498, y: 167, exitFloor: 5100}, "穿过达那村，从另一道门继续找练级点") {
+			return
+		}
+	case 10201, 10202, 10203, 1100, 1105:
+		if w.hasItemWhere(e, func(def *data.ItemDef) bool { return def.DropAtLogout }) {
+			wasReturning := r.returning
+			r.returning = true
+			if w.walkResidentKoaoRetreat(e) || w.stepResidentTearSeaRetreat(e) {
+				return
+			}
+			r.returning = wasReturning
+		}
+	}
 	home := w.elderPos(e)
 	if e.floor != home.Floor {
 		if w.startResidentFreightWalkHome(e) {
@@ -493,20 +800,35 @@ func (w *World) returnResidentForTraining(e *entity) {
 }
 
 func (w *World) residentTrainingAnchor(e *entity, d residentTrainingDestination) (aiWaypoint, bool) {
+	anchor, blocked := w.inspectResidentTrainingAnchor(e, d)
+	return anchor, blocked == ""
+}
+
+func (w *World) inspectResidentTrainingAnchor(e *entity, d residentTrainingDestination) (aiWaypoint, string) {
 	// A map pack can put a wall, warp, NPC or resident on a guide coordinate.
 	// A nearby ordinary tile in the same encounter area is equivalent.
 	area := w.game.Battle.AreaAt(d.floor, d.anchor.x, d.anchor.y)
-	if !w.residentTrainingSpotAllowed(e, area) || d.script != nil && area.Index != d.script.Destination.Encounter {
-		return aiWaypoint{}, false
+	if area == nil || d.script != nil && area.Index != d.script.Destination.Encounter {
+		return aiWaypoint{}, "路线落点和本服原生遇敌区不对应"
+	}
+	if !w.residentTrainingSpotAllowed(e, area) {
+		sample := e.aiActor.resident.training.known[area.Index]
+		if w.residentRecentTrainingDanger(e, sample) {
+			return aiWaypoint{}, "当前配置在这个遇敌区有近期危险战报"
+		}
+		if sample.Avoid && sample.Team == (e.party != nil) && abs(sample.Level-e.char.Level) < 3 && w.now().Before(sample.Until) {
+			return aiWaypoint{}, "近期实测收益不足，暂缓重试这个遇敌区"
+		}
+		return aiWaypoint{}, "原生遇敌区未通过当前配置的风险与经验预估"
 	}
 	if e.floor == d.floor && e.x == d.anchor.x && e.y == d.anchor.y || w.aiWalkable(d.floor, d.anchor.x, d.anchor.y) {
-		return d.anchor, true
+		return d.anchor, ""
 	}
 	for _, move := range MOVE {
 		at := aiWaypoint{x: d.anchor.x + move[0], y: d.anchor.y + move[1]}
 		if w.game.Battle.AreaAt(d.floor, at.x, at.y) == area && w.aiWalkable(d.floor, at.x, at.y) {
-			return at, true
+			return at, ""
 		}
 	}
-	return aiWaypoint{}, false
+	return aiWaypoint{}, "原生遇敌区内的落点和相邻地块都不能作为行走目标"
 }

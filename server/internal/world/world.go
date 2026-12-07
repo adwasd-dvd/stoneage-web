@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
@@ -112,6 +113,7 @@ type entity struct {
 	noenemy     int                // 驱魔（ITEM_useNoenemy）：剩下的分钟数，> 0 不遇敌（原版记在连线上，不存档）
 	eqRand      int                // 月亮首饰 / 星星之守护的 eqrandenemy（noenemy.go），不存档
 	assist      fieldAssist
+	assistTask  *playerAssistTask
 	stay        bool         // 原地遇敌（ITEM_useEncounter / UseDeathCounter），走动或传送就取消
 	water       int          // 水中呼吸剩下的分钟数（鱼鳃草，CHAR_WORKSTATUSWATER，不存档）
 	lastMerge   int64        // 上次加工 / 料理的时间（CHAR_WORKLASTMERGETIME，unix 秒）
@@ -140,7 +142,12 @@ func (e *entity) info() proto.ObjInfo {
 }
 
 type World struct {
-	RecordAIHistory bool // Record milestones for the running game server.
+	playerRoutes         aiRouteSearch
+	learnedRoutes        map[string]learnedAssistRoute
+	learnedJourneys      map[string]learnedAssistRoute
+	importedAssistRoutes map[string]residentTrainingDestination
+	assistPrograms       []*activities.Script
+	RecordAIHistory      bool // Record milestones for the running game server.
 
 	aiActors     *aiActorRoster
 	residentPace *residentPacing
@@ -309,6 +316,7 @@ func (w *World) Run(ctx context.Context) {
 			w.safe(w.tickBuses)
 		case <-actorTick.C:
 			w.safe(w.tickAIActors)
+			w.safe(w.tickPlayerAssistTasks)
 		case <-residentTicks:
 			if w.sharedResidentPace() {
 				w.safe(w.tickAIActors)
@@ -550,6 +558,7 @@ func (w *World) Move(charID, x, y, dir int) {
 		if e == nil {
 			return
 		}
+		w.pausePlayerAssistTask(e, "已由玩家接管移动")
 		w.movePlayer(e, x, y, dir)
 	})
 }
@@ -585,13 +594,16 @@ func (w *World) movePlayer(e *entity, x, y, dir int) {
 	}
 	e.clearAction()
 	if warp, found := w.game.WarpAt(e.floor, nx, ny); found {
+		from := assistRoutePoint{e.floor, ox, oy}
 		fl, x, y := warp.ToFloor, warp.ToX, warp.ToY
 		if warp.Free != "" {
 			fl, x, y = w.freeWarpDest(e, warp)
 		}
 		w.placeOnFloor(e, fl, x, y, e.dir)
+		w.observeResidentAssistMove(e, from, assistRoutePoint{from.Floor, nx, ny}, warp.Free == "")
 		return
 	}
+	w.observeResidentAssistMove(e, assistRoutePoint{e.floor, ox, oy}, assistRoutePoint{e.floor, nx, ny}, true)
 	w.broadcastMove(e)
 	w.partyFollow(e, ox, oy)
 	w.petFollowStep(e) // 溜着的宠物跟上来

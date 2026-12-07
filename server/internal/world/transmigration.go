@@ -341,8 +341,7 @@ func (w *World) transmigrate(p *entity, arg string, village int) bool {
 	return true
 }
 
-// transDelPets 是 NPC_TransmigrationDelPet（trans 是转生前的次数）。
-func (w *World) transDelPets(p *entity, trans int) bool {
+func transPetSlots(p *entity, trans int) []int {
 	var slots []int
 	switch {
 	case trans < 4:
@@ -354,6 +353,12 @@ func (w *World) transDelPets(p *entity, trans int) bool {
 	default:
 		slots = append(slots, transFindPet(p, transSixPetOK))
 	}
+	return slots
+}
+
+// transDelPets 是 NPC_TransmigrationDelPet（trans 是转生前的次数）。
+func (w *World) transDelPets(p *entity, trans int) bool {
+	slots := transPetSlots(p, trans)
 	for _, s := range slots {
 		if s < 0 {
 			return false

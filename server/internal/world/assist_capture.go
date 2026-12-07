@@ -1,0 +1,193 @@
+package world
+
+import (
+	"fmt"
+	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/battle"
+	"sa/server/internal/proto"
+)
+
+const playerCaptureSearchTime = time.Hour
+
+type babyHuntSpot struct {
+	floor, x, y, temp, minLevel int
+	area                        int
+}
+
+// Public entries have a verified encounter area and a native village exit.
+// Residents also consider the remaining spots when already nearby.
+var babyHuntSpots = [...]babyHuntSpot{
+	{floor: 200, x: 432, y: 630, temp: 191, minLevel: 18, area: 150},
+	{floor: 200, x: 352, y: 693, temp: 192, minLevel: 18, area: 147},
+	{floor: 300, x: 242, y: 364, temp: 193, minLevel: 30, area: 308},
+	{floor: 300, x: 511, y: 93, temp: 92, minLevel: 30, area: 314},
+	{floor: 300, x: 445, y: 112, temp: 94, minLevel: 30, area: 315},
+	{floor: 31301, x: 33, y: 43, temp: 787, minLevel: 48},
+	{floor: 817, x: 324, y: 28, temp: 1095, minLevel: 63},
+	{floor: 21007, x: 56, y: 47, temp: 89, minLevel: 65},
+	{floor: 30008, x: 81, y: 19, temp: 80, minLevel: 65},
+	{floor: 11210, x: 45, y: 36, temp: 768, minLevel: 75},
+	{floor: 60054, x: 48, y: 16, temp: 812, minLevel: 120},
+}
+
+type playerAssistCapture struct {
+	spot      babyHuntSpot
+	name      string
+	startedAt time.Time
+	caught    bool
+}
+
+func (spot babyHuntSpot) assistID() string {
+	return fmt.Sprintf("capture:%d", spot.temp)
+}
+
+func (spot babyHuntSpot) villageExit() activities.Route {
+	switch spot.floor {
+	case 200:
+		return activities.Route{Floor: 3300, At: [2]int{43, 67}, To: 200, Action: "walk"}
+	case 300:
+		if spot.temp == 193 {
+			return activities.Route{Floor: 5000, At: [2]int{28, 34}, To: 300, Action: "walk"}
+		}
+		return activities.Route{Floor: 5100, At: [2]int{50, 38}, To: 300, Action: "walk"}
+	default:
+		return activities.Route{}
+	}
+}
+
+func (spot babyHuntSpot) huntRoute() activities.Route {
+	route := activities.Route{Floor: spot.floor, At: [2]int{spot.x, spot.y}, Encounter: spot.area}
+	if spot.floor == 200 {
+		// The south road crosses the foothills before it rejoins the northbound path.
+		route.Checkpoints = []activities.Point{{497, 766}, {449, 763}, {405, 761}, {368, 760}, {364, 745},
+			{373, 728}, {388, 700}, {421, 698}, {445, 691}, {456, 669}, {466, 644}, {459, 627}}
+		if spot.temp == 192 {
+			route.Checkpoints = append(route.Checkpoints, activities.Point{440, 635}, activities.Point{434, 661},
+				activities.Point{406, 683}, activities.Point{362, 685})
+		}
+		route.ExactCheckpoints = true
+	} else if spot.temp == 193 {
+		// Follow the verified ASSA route from the Fordel village exit to area 308.
+		route.Checkpoints = []activities.Point{{232, 428}, {232, 426}, {232, 424}, {232, 422}, {232, 420}, {232, 418},
+			{233, 417}, {234, 416}, {235, 415}, {235, 413}, {235, 411}, {236, 410}, {236, 409}, {236, 408},
+			{237, 408}, {237, 406}, {237, 404}, {237, 402}, {237, 400}, {239, 399}, {241, 398}, {243, 396},
+			{245, 394}, {245, 392}, {245, 390}, {245, 388}, {244, 387}, {243, 386}, {242, 385}, {241, 384},
+			{240, 383}, {239, 382}, {238, 381}, {236, 380}, {234, 379}, {234, 377}, {234, 375}, {234, 373},
+			{234, 371}, {234, 369}, {234, 367}, {235, 366}, {236, 365}, {237, 364}, {238, 363}, {240, 363},
+			{242, 363}, {242, 364}}
+		route.ExactCheckpoints = true
+	}
+	return route
+}
+
+func (w *World) playerCaptureDestination(id string) (babyHuntSpot, string, bool) {
+	if w.game.Battle != nil {
+		for _, spot := range babyHuntSpots {
+			if spot.area != 0 && spot.assistID() == id {
+				if template := w.game.Battle.Temps[spot.temp]; template != nil {
+					return spot, template.Name, true
+				}
+			}
+		}
+	}
+	return babyHuntSpot{}, "", false
+}
+
+func (w *World) playerCaptureEntry(e *entity, spot babyHuntSpot, name string) proto.AssistScript {
+	village := w.game.Floors[spot.villageExit().Floor]
+	outdoors := w.game.Floors[spot.floor]
+	entry := proto.AssistScript{ID: spot.assistID(), Title: "捕捉 Lv.1 " + name, Category: "抓宠", Native: true,
+		Purpose: "捕获指定的 1 级野宠并在入栏后停止", Reason: w.playerCaptureBlock(e, spot)}
+	if village != nil && outdoors != nil {
+		entry.Steps = []string{"从" + village.Name + "出发，或从" + outdoors.Name + "野外继续",
+			"捕获率取决于幼宠血量与人物魅力。准备会「手下留情」且忠诚度至少 80 的战宠可安全削弱目标",
+			fmt.Sprintf("走到原生遇敌区 (%d,%d)，保护 Lv.1 %s", spot.x, spot.y, name),
+			"按原生规则捕捉，目标入栏后停止。本轮最多寻找一小时，可随时暂停"}
+	}
+	return entry
+}
+
+func (w *World) playerCaptureBlock(e *entity, spot babyHuntSpot) string {
+	if e.party != nil {
+		return "抓宠脚本需要单独行动"
+	}
+	if e.pets.freeCount() == 0 {
+		return "请留出一个宠物栏空位"
+	}
+	if e.char.Level < spot.minLevel {
+		return fmt.Sprintf("达到 %d 级后可启用此抓宠路线", spot.minLevel)
+	}
+	exit := spot.villageExit()
+	if e.floor != spot.floor && e.floor != exit.Floor {
+		if village, outdoors := w.game.Floors[exit.Floor], w.game.Floors[spot.floor]; village != nil && outdoors != nil {
+			return "请先到" + village.Name + "或" + outdoors.Name + "野外"
+		}
+		return "请先到抓宠的野外地图"
+	}
+	if e.floor == exit.Floor {
+		if warp, ok := w.game.WarpAt(exit.Floor, exit.At[0], exit.At[1]); !ok || warp.ToFloor != exit.To {
+			return "本服村口入口不可用"
+		}
+	}
+	route := spot.huntRoute()
+	if !w.activityEncounterEnabled(e, route) {
+		return "本线路无法在指定区域遇敌，请核对驱魔状态"
+	}
+	area := w.game.Battle.AreaAt(spot.floor, spot.x, spot.y)
+	if !w.residentAreaOffersBaby(e, *area, spot.temp) {
+		return "当前条件下原生怪群不会出现该幼宠"
+	}
+	return ""
+}
+
+func (w *World) stepPlayerAssistCapture(e *entity, task *playerAssistTask) {
+	run := task.capture
+	if reason := w.playerCaptureBlock(e, run.spot); reason != "" {
+		w.pausePlayerAssistTask(e, reason)
+		return
+	}
+	if hp, _ := w.maxHPMP(e); e.char.HP >= 0 && e.char.HP*2 < hp {
+		if !w.tickAssistRecovery(e) {
+			w.pausePlayerAssistTask(e, "体力不足，请恢复后继续抓宠")
+		}
+		return
+	}
+	spot := run.spot
+	if e.floor != spot.floor {
+		exit := spot.villageExit()
+		task.sendStatus(e, "running", "沿村口原生出口前往抓宠地图", false)
+		w.walkPlayerAssistRoute(e, task, exit, aiWaypoint{x: exit.At[0], y: exit.At[1], exitFloor: exit.To})
+		return
+	}
+	goal := aiWaypoint{x: spot.x, y: spot.y}
+	if !goal.reached(e.x, e.y) {
+		task.sendStatus(e, "running", "前往 Lv.1 "+run.name+" 的遇敌点", false)
+		w.walkPlayerAssistRoute(e, task, spot.huntRoute(), goal)
+		return
+	}
+	if run.startedAt.IsZero() {
+		run.startedAt = w.now()
+	}
+	if w.now().Sub(run.startedAt) >= playerCaptureSearchTime {
+		w.pausePlayerAssistTask(e, "本轮仍未捕获目标，可以整备后继续")
+		return
+	}
+	task.sendStatus(e, "running", "原地寻找 Lv.1 "+run.name, false)
+	w.assistStationary(e, &task.nextEncounter)
+}
+
+func (spot babyHuntSpot) matchesBattle(ft *fight) bool {
+	area := ft.room.practiceArea
+	return !ft.room.pvp && ft.room.npc == nil && len(ft.room.members) == 1 &&
+		area != nil && area.Floor == spot.floor && area.Index == spot.area
+}
+
+func (w *World) recordPlayerAssistCapture(e *entity, target *battle.Fighter) {
+	if task := e.assistTask; task != nil && task.capture != nil &&
+		task.capture.spot.matchesBattle(e.fight) && target.Level == 1 &&
+		target.Seed != nil && target.Seed.TempNo == task.capture.spot.temp {
+		task.capture.caught = true
+	}
+}

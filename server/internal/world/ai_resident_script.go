@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -125,12 +126,16 @@ type residentScriptRun struct {
 	huntBattles, huntSightings int
 	huntTravelBattles          int
 	huntAttempts               int
+	battlesCompleted           int
+	battleWaitCursor           int
+	encounterStart             int
 	entryRebirth               int
 	entryEvents, entryActive   string
 	entryAt                    time.Time
 	entryItems                 map[int]int
 	entryPetNames              map[string]int
 	entryBattlePet, entryMount *Pet
+	practice                   activityPracticeSelection
 	stack                      []residentScriptFrame
 	vars                       map[string]string
 	expires, waitUntil, retry  time.Time
@@ -147,6 +152,11 @@ type residentScriptRun struct {
 	backtrack                  bool
 	patrolFloor                int
 	patrolPoint                activities.Point
+	assistNext                 time.Time
+	assistTrace                []assistRouteMove
+	assistEntry                assistRoutePoint
+	assistJourneyInterrupted   bool
+	craftTask                  *playerAssistTask
 	protect, walk, fast        bool
 	mountChosen, battleChosen  bool
 	catch                      bool
@@ -161,12 +171,29 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 		return 0, err
 	}
 	imported := len(programs)
-	programs = append(programs, &residentRebirthScript, &residentForageScript, &residentFreightScript, &residentJiajiaFreightScript, &residentCaptureScript)
+	w.assistPrograms = programs
+	w.loadImportedAssistRoutes(programs)
+	if w.aiActors == nil {
+		return imported, nil
+	}
+	programs = append(programs, &residentRebirthScript, &residentForageScript, &residentFreightScript, &residentJiajiaFreightScript,
+		&residentCaptureScript, &residentHekiseiScript, &residentForestryPermitScript, &residentHeroShellScript,
+		&residentHeroIslandEntryScript, &residentHeroWaterStoneScript)
+	w.assistPrograms = programs
 	w.aiActors.scripts = make(map[string]*activities.Script, len(programs))
 	w.aiActors.activityScripts = make(map[string]*activities.Script)
 	w.aiActors.scriptStarts = make(map[int][]residentScriptEntry)
 	w.aiActors.scriptReviews = make(map[residentScriptFrame]time.Time)
 	for _, p := range programs {
+		if d, ok := w.importedAssistRoutes[p.ID]; ok && d.craft != nil && d.craft.remote != nil {
+			approved := *p
+			approved.Code = [][]string{{"craft_route"}}
+			approved.RunMinutes = 15
+			approved.Entries = append(slices.Clone(p.Entries),
+				activities.ScriptEntry{Floor: d.floor, Anchor: d.script.Destination.At},
+				activities.ScriptEntry{Floor: d.craft.remote.floor, Anchor: d.craft.remote.counter})
+			p = &approved
+		}
 		trial := residentScriptTrialReady(p)
 		w.aiActors.scripts[p.ID] = p
 		if trial && len(p.Code) == 1 && len(p.Code[0]) == 2 && p.Code[0][0] == "activity" {
@@ -191,6 +218,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 			w.log.Warn("读取居民脚本经验失败", "error", err)
 		}
 	}
+	w.loadLearnedAssistRoutes()
 	return imported, nil
 }
 
@@ -253,6 +281,9 @@ func (w *World) stepResidentScript(e *entity) bool {
 			useful = run.huntCaught
 		}
 		w.rememberResidentScriptOutcome(e, useful)
+		if useful {
+			w.publishResidentAssistRoute(e, run, false)
+		}
 		w.finishResidentScript(e, "本次脚本时段结束 · "+w.residentScriptOutcomeText(outcome), false)
 		return false
 	}
@@ -318,7 +349,8 @@ func (w *World) startResidentScript(e *entity, p *activities.Script) {
 	}
 	r.script = &residentScriptRun{residentScriptFrame: residentScriptFrame{script: p}, vars: make(map[string]string),
 		entryID: p.ID, entryFloor: e.floor, observedFloor: e.floor, waitPC: -1,
-		entryGold: e.char.Gold, entryRebirth: e.char.Trans,
+		assistEntry: assistRoutePoint{e.floor, e.x, e.y},
+		entryGold:   e.char.Gold, entryRebirth: e.char.Trans,
 		entryEvents: e.char.EndEvents, entryActive: e.char.NowEvents, entryAt: w.now(),
 		entryItems: residentScriptItemCounts(e), entryPetNames: residentScriptPetCounts(e),
 		entryBattlePet: w.petAt(e, e.pets.Battle), entryMount: w.petAt(e, e.pets.Ride),
@@ -384,6 +416,12 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 	}
 	if program.Unavailable != "" {
 		return program.Unavailable
+	}
+	if route, learned := w.learnedRoutes[program.ID]; learned {
+		start := route.Trace[0].From
+		if e.floor != start.Floor || max(abs(e.x-start.X), abs(e.y-start.Y)) > 8 {
+			return "居民尚未到达已验证路线的起点附近。"
+		}
 	}
 	if program == &residentRebirthScript && w.residentRebirthNPC(e) == nil {
 		return "居民须到精灵王附近并满足人物转生条件。"
@@ -453,7 +491,9 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 		}
 		w.rememberResidentScriptOutcome(e, useful)
 		reason += " · " + w.residentScriptOutcomeText(outcome)
-		if !useful {
+		if useful {
+			w.publishResidentAssistRoute(e, run, true)
+		} else {
 			reason += " · 未见原生进展，暂缓重复试跑"
 		}
 	} else if run.deaths > 0 {
@@ -466,6 +506,7 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 			run.huntTravelBattles, run.huntBattles, run.huntSightings, run.huntAttempts)
 	}
 	w.recordAIProfile(e.aiActor, kind, run.script.Title+" · "+reason)
+	run.practice.restore(w, e)
 	r.script = nil
 	e.aiActor.goal = ""
 	r.nextScriptTrial = w.now().Add(4 * time.Minute)

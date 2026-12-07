@@ -249,7 +249,6 @@ func main() {
 				}
 				w.UseAIActorBrain(actorBrain)
 				w.EnableAIResidentExpeditions()
-				loadResidentScripts(w, log)
 				if path := os.Getenv("STONEAGE_AI_RESIDENT_SCRIPT_CATALOG"); path != "" {
 					if entrances, err := w.LoadResidentScriptTravel(path); err != nil {
 						log.Warn("旧脚本的路线入口加载失败", "err", err)
@@ -262,6 +261,9 @@ func main() {
 				}
 				log.Info("AI 玩家已加载", "line", id, "residents", residentCount)
 			}
+
+			loadResidentScripts(w, log)
+			w.LoadAssistJourneys(id)
 
 			if families == nil {
 				families = w.Families()
