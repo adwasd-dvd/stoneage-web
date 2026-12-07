@@ -65,7 +65,8 @@ func TestTrainingCampaignPublicProtocol(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ch, err := db.CreateCharacter(t.Context(), store.Character{AccountID: a.ID, Name: name, Sprite: 100000, Floor: 2000, X: x, Y: y, Dir: dir, Level: 21, Hometown: 1, Vital: 40, Str: 40, Tgh: 20, Dex: 20, Earth: 10, Gold: 321})
+	// This strengthened isolation fixture measures settlement and save continuity.
+	ch, err := db.CreateCharacter(t.Context(), store.Character{AccountID: a.ID, Name: name, Sprite: 100000, Floor: 2000, X: x, Y: y, Dir: dir, Level: 21, Hometown: 1, Vital: 120, Str: 220, Tgh: 150, Dex: 120, Earth: 10, Gold: 321})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,6 +106,38 @@ func TestTrainingCampaignPublicProtocol(t *testing.T) {
 	c.expect("AssistTaskStatus", func(m map[string]any) bool { return m["state"] == "paused" })
 	c.send(&proto.AssistTaskControl{ID: id, Action: "resume"})
 	c.expect("AssistTaskStatus", func(m map[string]any) bool { return m["state"] == "running" })
+	start := waitForTrainingEncounter(t, c)
+	c.send(&proto.AssistTaskControl{ID: id, Action: "stop"})
+	c.expect("AssistTaskStatus", func(m map[string]any) bool { return m["state"] == "stopped" })
+	xp := winTrainingEncounter(t, c, start)
+	c.send(&proto.Logout{})
+	c.expect("CharListResult")
+	stored, err := db.GetCharacter(t.Context(), a.ID, ch.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Level == ch.Level && stored.Exp != ch.Exp+xp || stored.Level < ch.Level {
+		t.Fatalf("settlement %d XP, stored level %d XP %d", xp, stored.Level, stored.Exp)
+	}
+	fresh := dial(t, url)
+	defer fresh.conn.CloseNow()
+	fresh.send(&proto.Login{Account: name, Password: pw})
+	if fresh.expect("AuthResult")["ok"] != true {
+		t.Fatal("second login failed")
+	}
+	fresh.expect("ServerList")
+	fresh.send(&proto.SelectLine{ID: 1})
+	fresh.expect("LineSelected")
+	fresh.send(&proto.CharEnter{ID: int(ch.ID)})
+	status := fresh.expect("Status")
+	if num(status, "exp") != stored.Exp || num(status, "level") != stored.Level {
+		t.Fatal("re-login status differs from saved progression")
+	}
+	t.Logf("native win +%d XP; persisted and reloaded level %d XP %d", xp, stored.Level, stored.Exp)
+}
+
+func waitForTrainingEncounter(t *testing.T, c *client) map[string]any {
+	t.Helper()
 	timeout := time.After(25 * time.Second)
 	for {
 		select {
@@ -116,13 +149,58 @@ func TestTrainingCampaignPublicProtocol(t *testing.T) {
 				if m["assistTraining"] != true || m["wild"] != true {
 					t.Fatal("native training flags absent")
 				}
-				c.send(&proto.AssistTaskControl{ID: id, Action: "stop"})
-				c.expect("AssistTaskStatus", func(m map[string]any) bool { return m["state"] == "stopped" })
-				t.Log("public catalog, native transfer, pause, resume, wild battle flags and stop verified")
-				return
+				return m
 			}
 		case <-timeout:
 			t.Fatal("no wild encounter after resuming")
+		}
+	}
+}
+
+func winTrainingEncounter(t *testing.T, c *client, m map[string]any) int {
+	t.Helper()
+	foes := make(map[int]bool)
+	for _, raw := range m["fighters"].([]any) {
+		f := raw.(map[string]any)
+		if slot := num(f, "slot"); slot >= 10 && num(f, "hp") > 0 {
+			foes[slot] = true
+		}
+	}
+	battleDeadline := time.After(90 * time.Second)
+	attack := func() {
+		for slot := 10; slot < 20; slot++ {
+			if foes[slot] {
+				c.send(&proto.BattleCommand{Kind: "attack", Target: slot})
+				return
+			}
+		}
+	}
+	attack()
+	for {
+		select {
+		case frame, open := <-c.in:
+			if !open {
+				t.Fatal("disconnected before battle settlement")
+			}
+			switch frame["t"] {
+			case "BattleTurn":
+				events, _ := frame["events"].([]any)
+				for _, raw := range events {
+					event := raw.(map[string]any)
+					if event["dead"] == true {
+						delete(foes, num(event, "target"))
+					}
+				}
+				attack()
+			case "BattleEnd":
+				xp := num(frame, "exp")
+				if frame["result"] != "win" || xp <= 0 {
+					t.Fatalf("battle result %v, XP %d", frame["result"], xp)
+				}
+				return xp
+			}
+		case <-battleDeadline:
+			t.Fatal("battle did not settle")
 		}
 	}
 }
