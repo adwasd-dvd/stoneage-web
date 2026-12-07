@@ -48,9 +48,14 @@ func TestResidentStallReviewsRealAttemptsAndStoresProposal(t *testing.T) {
 			w.noteResidentStall(peer, failure, local, native)
 			w.reviewResidentStall(actor, now)
 		}
-		if w.aiActors.modelDecisions != 0 || actor.aiActor.resident.stall.count != 1 {
-			t.Fatal("repeating one direction must not trigger diagnosis")
+		for i := range residentStallAttempts {
+			w.noteResidentStall(actor, failure, residentStallAttempt{local.Direction, fmt.Sprintf("同一区域本次未通过条件%d", i)})
 		}
+		if w.aiActors.modelDecisions != 0 || actor.aiActor.resident.stall.count != 1 {
+			t.Error("repeating one direction with different results must still count as one attempt")
+			return
+		}
+		w.noteResidentStall(actor, failure, local)
 		actor.x += 9
 		w.noteResidentStall(actor, failure, native)
 		if actor.aiActor.resident.stall.count != 2 {
@@ -65,6 +70,9 @@ func TestResidentStallReviewsRealAttemptsAndStoresProposal(t *testing.T) {
 		}
 		w.noteResidentStall(actor, failure, residentStallAttempt{"最后候选区域", "入口不可达"})
 		peer.aiActor.resident.stall.exhausted = true
+		if !w.residentStallFacts(peer, peer.aiActor.resident.stall).OptionsExhausted {
+			t.Error("the model facts must preserve an exhaustive native check")
+		}
 		w.reviewResidentStall(actor, now)
 		w.reviewResidentStall(actor, now)
 		if w.aiActors.modelDecisions != 1 {
@@ -75,7 +83,8 @@ func TestResidentStallReviewsRealAttemptsAndStoresProposal(t *testing.T) {
 	case request := <-model:
 		if !strings.Contains(request.input, local.Result) || !strings.Contains(request.input, native.Result) ||
 			!strings.Contains(request.input, "assistChecks") || !strings.Contains(request.input, "five-brothers") ||
-			!strings.Contains(request.input, "recallBlockers") || !strings.Contains(request.instructions, "acceptance") {
+			!strings.Contains(request.input, "recallBlockers") || !strings.Contains(request.input, `"optionsExhausted":false`) ||
+			!strings.Contains(request.instructions, "acceptance") {
 			t.Fatal("missing observed failure and proposal criteria")
 		}
 	case <-time.After(2 * time.Second):
