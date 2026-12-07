@@ -26,6 +26,8 @@
     "ifpet": "pet.branch",
     "waitpet": "pet.wait",
     "iffight": "combat.branch",
+    "encounter": "combat.encounter_rounds",
+    "waitbattle": "combat.wait_end",
     "set": "policy.set",
     "chname": "context.bind_name",
     "label": "flow.mark",
