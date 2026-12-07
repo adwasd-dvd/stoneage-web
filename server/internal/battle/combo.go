@@ -82,7 +82,7 @@ func (b *Battle) executeCombo(group []turnAction, cmds map[int]Command, ev *[]Ev
 			b.act(f, commands[i], ev)
 			b.afterAct(f, ev)
 			b.reviveKnockedOutPlayers(cmds, ev)
-			b.shareDefeatedEnemyExp(nil)
+			b.settleActionRewards(f, nil)
 		}
 		return nil
 	}

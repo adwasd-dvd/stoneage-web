@@ -46,7 +46,6 @@ type battleRoom struct {
 	field int                                    // 战斗背景（加入的人用同一张）
 	// pvp 是玩家对玩家（BATTLE_TYPE_P_vs_P，duel.go）；charaLost：已经有玩家倒下（BATTLE_FLG_CHARALOST，之后逃跑就要扣 DP）
 	pvp, charaLost bool
-	dpBattle       bool      // 原版 ENEMY_DUELPOINT > 0 的战斗不会发放 BATTLEGOLD
 	watchers       []*entity // 观战的人（watch.go）：收 BattleStart / BattleTurn / BattleJoin / BattleEnd，不在场上
 }
 
@@ -138,11 +137,7 @@ func (w *World) startBattleWith(e *entity, enemies []*battle.Fighter, npc *entit
 	}
 	for _, f := range enemies {
 		b.Add(f)
-		if f.Seed != nil {
-			if enemy := w.game.Battle.Enemies[f.Seed.EnemyID]; enemy != nil && enemy.DuelPoint > 0 {
-				room.dpBattle = true
-			}
-		}
+		b.DuelPointBattle = b.DuelPointBattle || f.DuelPoints > 0
 	}
 	b.CanCapture = func(a, d *battle.Fighter) bool { m := room.member(a.Slot); return m != nil && w.canCapture(m, d) }
 	b.NoAbduct = npc != nil || onEnd != nil         // BATTLE_Abduct：有 WinFunc 的战斗带不走人
@@ -283,7 +278,7 @@ func (w *World) playerFighter(e *entity, slot int) *battle.Fighter {
 	f := &battle.Fighter{Slot: slot, Name: c.Name, Sprite: e.sprite, Level: c.Level, HP: hp, MaxHP: s.MaxHP,
 		MP: min(c.MP, s.MaxMP), MaxMP: s.MaxMP, Atk: s.Atk, Def: s.Def, Quick: s.Quick, Charm: s.Charm,
 		Base: [4]float64{float64(c.Vital * 100), float64(c.Str * 100), float64(c.Tgh * 100), float64(c.Dex * 100)},
-		Attr: s.Attr, Luck: s.Luck, Player: true, CharID: int(c.ID), Weapon: -1}
+		Attr: s.Attr, Luck: s.Luck, Player: true, CharID: int(c.ID), Weapon: -1, DuelPoints: c.DP}
 	if wp := w.weapon(e.inv); wp != nil {
 		f.Weapon, f.AttackMin, f.AttackMax = wp.Type, wp.AttackMin, wp.AttackMax
 	}
@@ -648,7 +643,7 @@ func (w *World) endMember(e *entity, win int) string {
 	pvp := ft.room.pvp
 	c := &e.char
 	goldBefore := c.Gold
-	if win >= 0 && !pvp && !ft.room.dpBattle && p.Alive() && w.Rules.BattleGold > 0 {
+	if win >= 0 && !pvp && !ft.b.DuelPointBattle && p.Alive() && w.Rules.BattleGold > 0 {
 		c.Gold = min(maxGold(c.Trans), c.Gold+w.Rules.BattleGold)
 	}
 	c.HP, c.MP = p.HP, p.MP
@@ -657,7 +652,7 @@ func (w *World) endMember(e *entity, win int) string {
 		c.HP = 1 // 原版：战斗结束时倒下的角色复活为 HP 1
 	}
 	res.Pets = []proto.PetResult{}
-	if !pvp && (res.Result == "win" || win >= 0 && ft.b.ShareExp) { // BATTLE_Finish settles accumulated PvE experience.
+	if !pvp && !ft.b.DuelPointBattle && (res.Result == "win" || win >= 0 && ft.b.ShareExp) { // BATTLE_Finish settles accumulated PvE experience.
 		// 战斗结束时还活着的才拿得到经验（三份怎么算见 battleExp）
 		charExp, petExp, rideExp := w.battleExp(e, ft)
 		if p.HP > 0 {
@@ -696,6 +691,9 @@ func (w *World) endMember(e *entity, win int) string {
 	}
 	res.Level = c.Level
 	e.client.Send(res)
+	if ft.b.DuelPointBattle && !p.Escaped && (win >= 0 || p.Flown) {
+		w.sendDuelPoints(e, p.DuelDelta)
+	}
 	if pvp {
 		w.duelResult(e, ft)
 		if p.HP <= 0 || p.Escaped {

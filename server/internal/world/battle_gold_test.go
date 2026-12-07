@@ -1,7 +1,6 @@
 package world
 
 import (
-	"maps"
 	"testing"
 
 	"sa/server/internal/battle"
@@ -44,12 +43,7 @@ func TestBattleGoldSettlement(t *testing.T) {
 				e.pets.Pets[0] = &Pet{Name: "战宠", HP: 20, Level: 1, Vital: 500, VariableAI: 10000}
 				foe := &battle.Fighter{Slot: battle.EnemySlot(0), Level: 1, HP: 10, MaxHP: 10}
 				if tc.duelPoints {
-					game, bd := *w.game, *w.game.Battle
-					bd.Enemies = maps.Clone(bd.Enemies)
-					const enemyID = -2
-					bd.Enemies[enemyID] = &data.Enemy{ID: enemyID, DuelPoint: 1}
-					game.Battle, w.game = &bd, &game
-					foe.Seed = &battle.PetSeed{EnemyID: enemyID}
+					foe.DuelPoints = 1
 				}
 				w.startBattleWith(e, []*battle.Fighter{foe}, nil, func(string, []*entity) {})
 				room := e.fight.room

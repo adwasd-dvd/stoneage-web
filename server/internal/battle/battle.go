@@ -95,10 +95,13 @@ type Fighter struct {
 	Captured bool
 	// KilledBy 是打倒这个人的位置（-1 为还没倒下），经验给打倒它的人（BATTLE_AddExp 的 pBidList）；
 	// KilledRide 表示打倒的人那时骑着宠物（骑宠分到 6 成经验）
-	KilledBy   int
-	KilledRide bool
-	SharedExp  int  // raw EXPSHARE accumulated at the time of each enemy defeat
-	expCounted bool // a defeated enemy has already yielded its shared reward
+	KilledBy       int
+	KilledRide     bool
+	SharedExp      int  // raw EXPSHARE accumulated at the time of each enemy defeat
+	expCounted     bool // a defeated enemy has already yielded its shared reward
+	DuelPoints     int
+	DuelDelta      int
+	dpDeathCounted bool
 	// Ride 是玩家骑着的宠物（BATTLE_getRidePet）：不占位置，攻防速并进骑乘者，挨打时两边分摊伤害（ride.go）
 	Ride *Mount
 	// Mag 是魔法熟练度与抗魔（玩家与宠物，指向世界层的资料，战斗中直接改；敌人为 nil，按等级算）
@@ -332,6 +335,7 @@ type Battle struct {
 	// EndWithoutPlayers follows BATTLE_CountAlive in PvE: a pet cannot keep a defeated side in battle.
 	EndWithoutPlayers bool
 	ShareExp          bool
+	DuelPointBattle   bool    // PvE with ENEMY_DUELPOINT, using DP in place of experience
 	rescueAlive       [2]bool // BATTLE_CountAlive includes newly joined rescuers while they await the next round.
 	// OnKnockout runs equipped revival before the action's victory check. It returns restored HP and the item name.
 	OnKnockout func(*Fighter) (int, string)
@@ -509,18 +513,20 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 	})
 
 	var ev []Event
-	b.shareDefeatedEnemyExp(nil)
+	b.settleActionRewards(nil, nil)
 	combos := b.planCombos(order, all)
 	for i := 0; i < len(order); {
 		if done, _ := b.Over(); done {
 			break
 		}
 		var combined []*Fighter
+		var actor *Fighter
 		if end := combos[i]; end > i {
 			combined = b.executeCombo(order[i:end], all, &ev)
 			i = end
 		} else {
 			a := order[i]
+			actor = a.f
 			if c, ok := b.prepareTurnAction(a, all[a.slot], &ev); ok {
 				f := a.f
 				b.act(f, c, &ev)
@@ -529,7 +535,7 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 			i++
 		}
 		b.reviveKnockedOutPlayers(all, &ev)
-		b.shareDefeatedEnemyExp(combined)
+		b.settleActionRewards(actor, combined)
 	}
 	b.tickMagicStatus()
 	// 战场属性的回合数：到了就回到无属性（"BV|15|0|"）

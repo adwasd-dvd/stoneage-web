@@ -152,7 +152,7 @@ func (w *World) settlePet(e *entity, ft *fight) {
 		div = 2
 	}
 	// BATTLE_AddExp：每打倒一只，敌人等级比宠物高时 +AI_FIX_PETGOLDWIN，否则 +AI_FIX_PETWIN
-	if !ft.b.ShareExp {
+	if !ft.b.ShareExp && !ft.b.DuelPointBattle {
 		for _, f := range petKills(ft) {
 			if f.Level > pf.Level {
 				pf.AIDelta += battle.AIFixPetGoldWin
