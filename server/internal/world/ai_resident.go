@@ -804,6 +804,7 @@ func (w *World) distributeResidentPoints(e *entity, points, level int) {
 func (w *World) prepareAIResident(e *entity) bool {
 	r := e.aiActor.resident
 	now := w.now()
+	w.reviewResidentStall(e, now)
 	if r.review != "" && w.planAIActor(e, r.review) {
 		r.review = ""
 	}
@@ -1131,6 +1132,9 @@ func (w *World) resetResidentAtRecordPoint(e *entity, reason string) {
 
 // Plan through ordinary walkable tiles and allow only the expected public exit at the destination.
 func (w *World) aiResidentPath(e *entity, goal aiWaypoint) []int {
+	if path := w.learnedAssistPath(e, goal); len(path) != 0 {
+		return path
+	}
 	return w.searchAIResidentPath(e, e.x, e.y, goal, 0)
 }
 
@@ -1139,7 +1143,10 @@ func (w *World) searchAIResidentPath(e *entity, startX, startY int, goal aiWaypo
 	if f == nil || !f.In(startX, startY) {
 		return nil
 	}
-	search := &w.aiActors.routeSearch
+	search := &w.playerRoutes
+	if e.aiActor != nil && w.aiActors != nil {
+		search = &w.aiActors.routeSearch
+	}
 	search.queue = append(search.queue[:0], aiRouteNode{x: startX, y: startY, prev: -1})
 	if len(search.seen) < f.W*f.H {
 		search.seen = make([]uint32, f.W*f.H)
@@ -1159,7 +1166,7 @@ func (w *World) searchAIResidentPath(e *entity, startX, startY int, goal aiWaypo
 		terrain = make([]uint8, f.W*f.H)
 		search.terrain[f] = terrain
 	}
-	sharedResidentPath := e.aiActor != nil && e.aiActor.resident != nil &&
+	sharedResidentPath := w.aiActors != nil && e.aiActor != nil && e.aiActor.resident != nil &&
 		(w.aiActors.adaptiveTraining || residentShopInterior(e))
 	for _, o := range w.floors[e.floor] {
 		if o.kind == "item" && (o.ground == nil || !o.ground.blocksWalk) {
