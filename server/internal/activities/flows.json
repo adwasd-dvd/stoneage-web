@@ -2298,6 +2298,30 @@
         ]
       },
       {
+        "Phase": "accept",
+        "Title": "从波拉岛山路进入玛丽娜丝谷地",
+        "Require": {
+          "Finished": 63, "NotActive": 64, "NotFinished": 64,
+          "Floor": 500, "MinX": 199, "MinY": 319
+        },
+        "Target": {
+          "Floor": 500, "At": [199, 320], "To": 500, "Action": "walk",
+          "Checkpoints": [
+            [577, 468], [543, 488], [516, 503], [467, 502], [431, 453],
+            [384, 416], [337, 398], [295, 367], [262, 358], [229, 355], [210, 343], [202, 320]
+          ]
+        }
+      },
+      {
+        "Phase": "accept",
+        "Title": "穿过玛丽娜丝房间外的谷地入口",
+        "Require": {
+          "Finished": 63, "NotActive": 64, "NotFinished": 64,
+          "Floor": 500, "MinX": 163, "MaxX": 168, "MinY": 309, "MaxY": 313
+        },
+        "Target": {"Floor": 500, "At": [164, 310], "To": 500, "Action": "walk"}
+      },
+      {
         "Title": "向玛丽娜丝接下寻找四颗圣石的委托",
         "DialogueType": "request",
         "DialogueEvent": 64,
@@ -2762,9 +2786,15 @@
         "RecordFrom": [
           500
         ]
+      },
+      {
+        "Title": "完成英雄岛前传，取得玛丽娜丝委托资格",
+        "Require": {"NotFinished": 63},
+        "Subplan": "hero-island-rescue"
       }
     ],
     "Travel": [
+      {"Floor": 5511, "At": [26, 18], "To": 500, "Action": "walk"},
       {
         "Floor": 500,
         "At": [

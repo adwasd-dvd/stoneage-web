@@ -12,10 +12,22 @@ import (
 )
 
 func TestHeroIslandRescueUsesNativeMountainAndGuard(t *testing.T) {
-	for _, name := range []string{"player", "resident"} {
-		t.Run(name, func(t *testing.T) {
+	for _, scenario := range []struct {
+		name               string
+		resident, composed bool
+	}{
+		{name: "player"},
+		{name: "resident", resident: true},
+		{name: "player-continues-to-water-stone", composed: true},
+		{name: "resident-continues-to-water-stone", resident: true, composed: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
 			w, db, game := setup(t)
-			plan, ok := playerAssistPlan("quest:hero-island-rescue")
+			scriptID := "quest:hero-island-rescue"
+			if scenario.composed {
+				scriptID = "quest:hero-water-stone"
+			}
+			plan, ok := playerAssistPlan(scriptID)
 			if !ok {
 				t.Fatal("missing the shared rescue activity")
 			}
@@ -31,14 +43,14 @@ func TestHeroIslandRescueUsesNativeMountainAndGuard(t *testing.T) {
 			var e *entity
 			var client *fakeClient
 			const startX, startY = 274, 369
-			if name == "player" {
+			if !scenario.resident {
 				c := newChar(t, db, "hero-island-rescue", 500, startX, startY)
 				client = &fakeClient{}
 				w.Enter(c, client)
 				w.Do(func() { e = w.players[int(c.ID)] })
 			}
 			w.Do(func() {
-				if name == "resident" {
+				if scenario.resident {
 					if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 						t.Error(err)
 						return
@@ -67,18 +79,23 @@ func TestHeroIslandRescueUsesNativeMountainAndGuard(t *testing.T) {
 				w.AssistCatalog(e.id)
 				catalog, ok := find[*proto.AssistCatalog](client.take())
 				if !ok || !slices.ContainsFunc(catalog.Scripts, func(entry proto.AssistScript) bool {
-					return entry.ID == "quest:hero-island-rescue" && entry.Native && entry.Reason == ""
+					return entry.ID == scriptID && entry.Native && entry.Reason == ""
 				}) {
 					t.Fatal("the prepared player's catalogue did not offer the rescue")
 				}
-				w.AssistTaskControl(e.id, proto.AssistTaskControl{ID: "quest:hero-island-rescue", Action: "start"})
+				command := proto.AssistTaskControl{ID: scriptID, Action: "start"}
+				if scenario.composed {
+					command.ConfirmPet = true
+					command.ConfirmItems = []int{2471, 2474}
+				}
+				w.AssistTaskControl(e.id, command)
 			}
 
 			w.Do(func() {
 				now, clock := w.now(), w.now
 				w.now = func() time.Time { return now }
 				defer func() { w.now = clock }()
-				if name == "resident" {
+				if scenario.resident {
 					program := w.aiActors.activityScripts[plan.ID]
 					if program == nil || !w.startResidentActivityScript(e, program, plan.ID) {
 						t.Error("resident could not start the registered rescue")
@@ -91,7 +108,7 @@ func TestHeroIslandRescueUsesNativeMountainAndGuard(t *testing.T) {
 					if len(path) == 0 || path[len(path)-1] != e.floor {
 						path = append(path, e.floor)
 					}
-					if e.eventDone(63) {
+					if (!scenario.composed && e.eventDone(63)) || (scenario.composed && e.eventNow(64)) {
 						break
 					}
 					now = now.Add(time.Second)
@@ -104,7 +121,7 @@ func TestHeroIslandRescueUsesNativeMountainAndGuard(t *testing.T) {
 							t.Error("the guardian must be defeated before entering the dragon throne room")
 							return
 						}
-						if name == "resident" {
+						if scenario.resident {
 							w.aiBattleCommands(e)
 						} else {
 							for _, enemy := range fight.b.F[battle.SideOffset:] {
@@ -118,7 +135,7 @@ func TestHeroIslandRescueUsesNativeMountainAndGuard(t *testing.T) {
 						guardWon = guardWon || e.floor == 5511
 						continue
 					}
-					if name == "resident" {
+					if scenario.resident {
 						if e.aiActor.resident.script == nil {
 							break
 						}
@@ -133,7 +150,10 @@ func TestHeroIslandRescueUsesNativeMountainAndGuard(t *testing.T) {
 					}
 				}
 				want := []int{500, 5500, 500, 5501, 5502, 5503, 5504, 5505, 5506, 5507, 5508, 5509, 5510, 5511}
-				if !guardWon || !slices.Equal(path, want) || !e.eventDone(63) || e.eventNow(63) ||
+				if scenario.composed {
+					want = append(want, 500, 5530)
+				}
+				if !guardWon || !slices.Equal(path, want) || (scenario.composed && !e.eventNow(64)) || !e.eventDone(63) || e.eventNow(63) ||
 					!w.hasItem(e, 2414) || !slices.ContainsFunc(e.pets.Pets[:], func(pet *Pet) bool {
 					return pet != nil && pet.EnemyID == 352
 				}) {
