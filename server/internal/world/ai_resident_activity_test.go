@@ -479,6 +479,15 @@ func TestResidentFiveBrothersPaysForNativeDeparture(t *testing.T) {
 		if block := w.residentQuestTrialBlock(e, trial); block == "" {
 			t.Error("the actual guardian should be too strong for the resident's weaker build")
 		}
+		if got := w.residentStallFacts(e, residentStall{}).TrialForecast; got != "" {
+			t.Fatal("an unrelated stall received a guardian forecast")
+		}
+		e.setEventNow(31)
+		if got := w.residentStallFacts(e, residentStall{}).TrialForecast; got == "" || got != w.residentQuestTrialBlock(e, trial) {
+			t.Fatal("stall review should receive the active trial's native forecast")
+		}
+		e.clearEventNow(31)
+
 		if w.runResidentScoredAction(e, bid) || e.char.Gold != 15000 {
 			t.Error("an affordable feather should not be purchased for an unready trial")
 		}

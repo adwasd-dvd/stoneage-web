@@ -10,9 +10,9 @@ import (
 )
 
 const (
-	residentStallAttempts  = 25
-	residentStallConfirm   = 2 * time.Minute
-	residentStallReviewGap = 30 * time.Minute
+	residentStallAttempts      = 25
+	residentStallConfirm       = 2 * time.Minute
+	residentStallReviewGap     = 30 * time.Minute
 	residentTrainingRouteStall = "找不到可达且适级的练级区"
 )
 
@@ -95,6 +95,7 @@ func (w *World) reviewResidentStall(e *entity, now time.Time) {
 }
 
 type residentStallFacts struct {
+	TrialForecast        string                 `json:"trialForecast,omitempty"`
 	MapID                int                    `json:"mapId"`
 	Attempts             []residentStallAttempt `json:"attempts"`
 	RecallBlockers       []string               `json:"recallBlockers,omitempty"`
@@ -105,6 +106,12 @@ type residentStallFacts struct {
 
 func (w *World) residentStallFacts(e *entity, stall residentStall) *residentStallFacts {
 	facts := &residentStallFacts{MapID: e.floor, Attempts: stall.attempts[:stall.count]}
+	if e.eventNow(31) {
+		if plan, ok := playerAssistPlan(playerQuestPrefix + "five-brothers"); ok {
+			facts.TrialForecast = w.residentQuestTrialBlock(e, plan)
+		}
+	}
+
 	if remaining := e.aiActor.resident.retryTrainingRoute.Sub(w.now()); remaining > 0 {
 		facts.TrainingRetrySeconds = int((remaining + time.Second - 1) / time.Second)
 	}
