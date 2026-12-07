@@ -65,6 +65,7 @@ type aiResident struct {
 	nextIntent                                   time.Time
 	nextPracticeShare                            time.Time
 	nextSocial                                   time.Time
+	supportAssembly                              *residentSupportAssembly
 	residentTeamUntil                            time.Time
 	residentTeamTravelUntil                      time.Time
 	returning                                    bool
@@ -244,6 +245,9 @@ func (w *World) stepAIResident(e *entity) {
 		}()
 	}
 	if w.prepareAIResident(e) {
+		return
+	}
+	if w.aiActors.adaptiveTraining && r.supportAssembly != nil && w.stepResidentSupportAssembly(e) {
 		return
 	}
 	if w.aiActors.adaptiveTraining && w.stepResidentBrudeRendezvous(e) {
