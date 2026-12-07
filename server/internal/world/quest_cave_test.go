@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
@@ -905,9 +906,17 @@ func TestQuestSkyIsland(t *testing.T) {
 }
 
 func TestDarkCaveUpperAssistRoute(t *testing.T) {
+	testDarkCaveBossAssistRoute(t, "dark-cave-upper", &residentDarkCaveUpperScript, qpos{32011, 56, 36}, 32020, qpos{32021, 29, 57})
+}
+
+func TestDarkCaveMazeAssistRoute(t *testing.T) {
+	testDarkCaveBossAssistRoute(t, "dark-cave-maze", &residentDarkCaveMazeScript, qpos{32001, 29, 3}, 32010, qpos{32011, 56, 36})
+}
+
+func testDarkCaveBossAssistRoute(t *testing.T, activity string, program *activities.Script, start qpos, bossFloor int, landing qpos) {
 	w, db, _ := setup(t)
-	start := qpos{32011, 56, 36}
-	c := newChar(t, db, "dark-cave-upper", start.f, start.x, start.y)
+	t.Helper()
+	c := newChar(t, db, activity, start.f, start.x, start.y)
 	c.Level = 80
 	cl := &fakeClient{}
 	w.Enter(c, cl)
@@ -918,20 +927,20 @@ func TestDarkCaveUpperAssistRoute(t *testing.T) {
 			e.setEventDone(event)
 		}
 	})
-	w.AssistTaskControl(id, proto.AssistTaskControl{ID: "quest:dark-cave-upper", Action: "start"})
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: "quest:" + activity, Action: "start"})
 	w.Do(func() {
 		now, clock := w.now(), w.now
 		defer func() { w.now = clock }()
 		w.now = func() time.Time { return now }
 		e := w.players[id]
-		for range 1000 {
+		for range 3600 {
 			if e.fight != nil || e.assistTask == nil || e.assistTask.state != "running" {
 				break
 			}
 			now = now.Add(time.Second)
 			w.tickPlayerAssistTasks()
 		}
-		if e.floor != 32020 || e.fight == nil {
+		if e.floor != bossFloor || e.fight == nil {
 			reason := ""
 			if e.assistTask != nil {
 				reason = e.assistTask.detail
@@ -943,7 +952,7 @@ func TestDarkCaveUpperAssistRoute(t *testing.T) {
 		return
 	}
 	cl.take()
-	qWantFloor(t, npcEnemyWin(t, w, id, cl), qpos{32021, 29, 57}, "原生首领奖励落点")
+	qWantFloor(t, npcEnemyWin(t, w, id, cl), landing, "原生首领奖励落点")
 	w.Do(func() {
 		if task := w.players[id].assistTask; task != nil {
 			clock := w.now
@@ -967,21 +976,21 @@ func TestDarkCaveUpperAssistRoute(t *testing.T) {
 		for _, event := range transNeedEvents {
 			e.setEventDone(event)
 		}
-		if !w.startResidentActivityScript(e, &residentDarkCaveUpperScript, "dark-cave-upper") {
+		if !w.startResidentActivityScript(e, program, activity) {
 			t.Error("resident did not start the cave activity")
 			return
 		}
 		now, clock := w.now(), w.now
 		defer func() { w.now = clock }()
 		w.now = func() time.Time { return now }
-		for range 1000 {
+		for range 3600 {
 			if e.fight != nil || profile.resident.script == nil {
 				break
 			}
 			now = now.Add(time.Second)
 			w.stepResidentScript(e)
 		}
-		if e.floor != 32020 || e.fight == nil {
+		if e.floor != bossFloor || e.fight == nil {
 			t.Errorf("resident did not challenge the boss at %d (%d,%d), goal %q", e.floor, e.x, e.y, profile.goal)
 		}
 	})

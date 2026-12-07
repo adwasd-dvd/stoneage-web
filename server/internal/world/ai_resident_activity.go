@@ -49,6 +49,12 @@ var residentDarkCaveEntryScript = activities.Script{
 	Code:    [][]string{{"activity", "dark-cave-entry"}},
 }
 
+var residentDarkCaveMazeScript = activities.Script{
+	ID: "native-dark-cave-maze", Title: "漆黑洞窟迷宫", Category: "任务",
+	Purpose: "沿原生传送点穿越漆黑洞窟迷宫，挑战漆黑的守护兽",
+	Code:    [][]string{{"activity", "dark-cave-maze"}},
+}
+
 var residentDarkCaveUpperScript = activities.Script{
 	ID: "native-dark-cave-upper", Title: "漆黑洞窟深处", Category: "任务",
 	Purpose: "从漆黑守护兽之后继续前进，挑战帖拉所伊朵",
