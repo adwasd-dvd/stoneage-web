@@ -130,7 +130,8 @@ func (w *World) npcWindowReply(charID, npcID, seq, button int, data string) {
 	if n.npc.Function == "WindowHealer" {
 		reach = healerRange(n)
 	}
-	if chebyshev(p, n) > reach+4 {
+	// GMSV permits replies to an open item storage window after walking away.
+	if n.npc.Function != "PoolItemShop" && chebyshev(p, n) > reach+4 {
 		return
 	}
 	switch n.npc.Function {
@@ -145,7 +146,9 @@ func (w *World) npcWindowReply(charID, npcID, seq, button int, data string) {
 	case "ItemShop":
 		w.shopReply(p, n, seq, button, data)
 	case "PoolItemShop":
-		w.poolShopReply(p, n, seq, data)
+		if !p.busy() {
+			w.poolShopReply(p, n, seq, data)
+		}
 	case "Dengon":
 		w.dengonReply(p, n, win, button, data)
 	case "Bankman":

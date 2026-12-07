@@ -1104,6 +1104,8 @@ func (w *World) chatLocked(charID int, channel, text string, color, area int) {
 					w.ordinaryHealerTalk(e, o)
 				case o.npc.Function == "WindowHealer" && !e.busy() && !o.hidden():
 					w.windowHealerTalk(e, o)
+				case o.npc.Function == "PoolItemShop" && !e.busy() && !o.hidden():
+					w.poolShopOpen(e, o)
 				case o.npc.Function == "ExChangeMan" && strings.Contains(o.npc.Arg, "KeyWord"):
 					w.exchangeTalk(e, o, text)
 				case o.npc.Function == "Mic":

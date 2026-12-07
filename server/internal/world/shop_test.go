@@ -286,9 +286,19 @@ func TestPoolItemShop(t *testing.T) {
 	c, cl := besideNPC(t, w, db, "keeper", n)
 	id := int(c.ID)
 	giveItem(w, id, 0)
-	w.Do(func() { w.players[id].char.Gold = 100 })
-	menu := func(choice string) []proto.Message {
-		w.Talk(id, n.id)
+	const name, memo = "仓库测试装备", "镶嵌后效果"
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Gold = 49
+		item := e.inv[data.EquipSlots]
+		item.Name, item.Memo = name, memo
+	})
+	menu := func(choice string, speak bool) []proto.Message {
+		if speak {
+			w.Chat(id, "near", "请帮我保管道具", 0, 1)
+		} else {
+			w.Talk(id, n.id)
+		}
 		win, ok := find[*proto.NpcWindow](cl.take())
 		if !ok || win.Kind != "select" || !strings.Contains(win.Text, "寄放道具") {
 			t.Fatalf("应显示寄放选单：%+v", win)
@@ -296,16 +306,36 @@ func TestPoolItemShop(t *testing.T) {
 		w.NpcWindowReply(id, n.id, win.Seq, 0, choice)
 		return cl.take()
 	}
-	pool, ok := find[*proto.ShopWindow](menu("1"))
+	pool, ok := find[*proto.ShopWindow](menu("1", true))
 	if !ok || pool.Mode != "pool" || pool.Rest != 30 || len(pool.Items) != 1 || pool.Items[0].Price != 50 {
 		t.Fatalf("寄放清单应列出身上的道具、每件 50：%+v", pool)
 	}
 	it := pool.Items[0]
+	if it.Name != name || it.Info != memo {
+		t.Fatalf("寄放清单应显示道具实例：%+v", it)
+	}
 	if it.Sealed != !poolable(g.Items[0]) {
 		t.Fatalf("能不能寄放应照道具的旗标：%+v", it)
 	}
 	w.NpcWindowReply(id, n.id, pool.Seq, 0, itoa(it.Slot))
 	msgs := cl.take()
+	refusal, _ := find[*proto.ChatMsg](msgs)
+	retry, _ := find[*proto.ShopWindow](msgs)
+	if refusal == nil || !strings.Contains(refusal.Text, "钱不够") || retry == nil ||
+		retry.Seq != pool.Seq || retry.Rest != 30 || len(retry.Items) != 1 {
+		t.Fatalf("余额不足应保留同一个寄放清单：%+v / %+v", refusal, retry)
+	}
+	w.Do(func() {
+		e := w.players[id]
+		if e.char.Gold != 49 || e.char.Pool != "" {
+			t.Error("余额不足时不得改变余额或仓库")
+		}
+		e.char.Gold = 100
+		w.placeOnFloor(e, n.floor, n.x+6, n.y, 2)
+	})
+	cl.take()
+	w.NpcWindowReply(id, n.id, retry.Seq, 0, itoa(it.Slot))
+	msgs = cl.take()
 	var bag, gold int
 	var saved string
 	w.Do(func() { e := w.players[id]; bag, gold, saved = w.countItem(e, 0), e.char.Gold, e.char.Pool })
@@ -315,8 +345,10 @@ func TestPoolItemShop(t *testing.T) {
 	if again, ok := find[*proto.ShopWindow](msgs); !ok || again.Rest != 29 || len(again.Items) != 0 {
 		t.Fatalf("应重发寄放清单：%+v", again)
 	}
-	draw, ok := find[*proto.ShopWindow](menu("2"))
-	if !ok || draw.Mode != "draw" || len(draw.Items) != 1 || draw.Items[0].Name != g.Items[0].Name {
+	w.Do(func() { w.placeOnFloor(w.players[id], n.floor, n.x+1, n.y, 2) })
+	cl.take()
+	draw, ok := find[*proto.ShopWindow](menu("2", false))
+	if !ok || draw.Mode != "draw" || len(draw.Items) != 1 || draw.Items[0].Name != name || draw.Items[0].Info != memo {
 		t.Fatalf("取回清单应列出寄放的道具：%+v", draw)
 	}
 	w.NpcWindowReply(id, n.id, draw.Seq, 0, "1")
@@ -326,7 +358,9 @@ func TestPoolItemShop(t *testing.T) {
 		t.Fatalf("取回后应回到道具栏：道具 %d 寄放 %q", bag, saved)
 	}
 	// 存档
-	time.Sleep(50 * time.Millisecond)
+	if !w.Flush(2 * time.Second) {
+		t.Fatal("寄取后存档超时")
+	}
 	if s, _ := db.GetCharacter(context.Background(), c.AccountID, c.ID); s.Gold != 50 || s.Pool != "" {
 		t.Fatalf("应存档：%+v", s)
 	}
