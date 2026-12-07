@@ -154,6 +154,12 @@ func (w *World) useRecoveryField(e, who *entity, slot int, def *data.ItemDef, pe
 	if w.usePetSealItem(e, pet, slot, arg) {
 		return
 	}
+	if strings.Contains(arg, "PROPERTY") {
+		if pet == nil {
+			w.useAttributeDrink(e, who, slot, arg)
+		}
+		return
+	}
 	if strings.Contains(arg, "GETEXP") {
 		w.usePetExperienceStone(e, pet, slot, arg)
 		return
@@ -240,6 +246,35 @@ func (w *World) useRecoveryField(e, who *entity, slot int, def *data.ItemDef, pe
 	if pet != nil {
 		w.petsChanged(e)
 	}
+	if who != e {
+		w.sendStatus(who)
+		w.saveProgress(who)
+	}
+}
+
+// The field version of ITEM_PROPERTY rotates one point from a pure element
+// and spends the item even when the user's elements are already mixed.
+func (w *World) useAttributeDrink(e, who *entity, slot int, arg string) {
+	c := &who.char
+	elements := [...]*int{&c.Earth, &c.Water, &c.Fire, &c.Wind}
+	for _, direction := range [...]struct {
+		flag   string
+		offset int
+	}{{"+", 1}, {"-", 3}} {
+		if !strings.Contains(arg, direction.flag) {
+			continue
+		}
+		for i, points := range elements {
+			if *points == 10 {
+				*points--
+				*elements[(i+direction.offset)%len(elements)]++
+				break
+			}
+		}
+	}
+
+	w.useUp(e, slot)
+	w.itemsChanged(e)
 	if who != e {
 		w.sendStatus(who)
 		w.saveProgress(who)
