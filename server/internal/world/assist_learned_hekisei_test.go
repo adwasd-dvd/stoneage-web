@@ -151,7 +151,22 @@ func TestResidentLearnsCompleteNativeHekisei(t *testing.T) {
 	if t.Failed() {
 		return
 	}
-	w.AssistTaskControl(id, proto.AssistTaskControl{ID: learned.ID, Action: "start", ConfirmTicket: true})
+	w.AssistCatalog(id)
+	catalog, ok := find[*proto.AssistCatalog](client.take())
+	if !ok {
+		t.Fatal("player did not receive the script catalog")
+	}
+	selectedID := ""
+	for _, entry := range catalog.Scripts {
+		if entry.ID == learned.ID && entry.Native && entry.Reason == "" && len(entry.Steps) > 0 {
+			selectedID = entry.ID
+			break
+		}
+	}
+	if selectedID == "" {
+		t.Fatal("the learned Hekisei workflow is missing or unavailable in the player catalog")
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: selectedID, Action: "start", ConfirmTicket: true})
 	w.Do(func() {
 		e := w.players[id]
 		now, clock := w.now(), w.now
