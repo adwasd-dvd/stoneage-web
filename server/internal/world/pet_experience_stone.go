@@ -29,7 +29,7 @@ func (w *World) usePetExperienceStone(e *entity, p *Pet, slot int, arg string) {
 		switch {
 		case p.Level < data.Atoi(fields[2]):
 			w.sysMsg(e, "这石头....(无法判别，无法增加经验)", colorWhite)
-		case p.Level >= petMaxLevel(p):
+		case p.Level >= MaxLevel:
 			w.sysMsg(e, "不能使用", colorWhite)
 		default:
 			exp := data.Atoi(fields[3])

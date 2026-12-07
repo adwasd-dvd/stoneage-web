@@ -22,7 +22,7 @@ func TestPetExperienceStoneUsesNativeDataAndPersists(t *testing.T) {
 	id := int(c.ID)
 	spirit := giveStoneExperiencePet(t, w, g, id, 20)
 	ordinary := givePet(t, w, id, petEnemy(t, g, 1), 20)
-	for _, item := range []int{lowStone, level30Stone, lowStone, lowStone} {
+	for _, item := range []int{lowStone, level30Stone, lowStone, lowStone, lowStone} {
 		giveItem(w, id, item)
 	}
 	bag := data.EquipSlots
@@ -45,9 +45,19 @@ func TestPetExperienceStoneUsesNativeDataAndPersists(t *testing.T) {
 		if e.inv[bag] != nil || p.Level != 21 || p.Exp != 999 {
 			t.Errorf("valid use: level=%d exp=%d item=%v", p.Level, p.Exp, e.inv[bag])
 		}
-		p.Level = petMaxLevel(p)
+		p.LimitLevel = p.Level
 	})
 	w.ItemUse(id, bag+3, spirit+1)
+	w.Do(func() {
+		e := w.players[id]
+		p := e.pets.Pets[spirit]
+		if e.inv[bag+3] != nil || p.Level != 21 || p.Exp != 1999 {
+			t.Errorf("personal level cap: level=%d exp=%d item=%v", p.Level, p.Exp, e.inv[bag+3])
+		}
+		p.Level = MaxLevel
+		p.LimitLevel = MaxLevel
+	})
+	w.ItemUse(id, bag+4, spirit+1)
 	if !w.Flush(3 * time.Second) {
 		t.Fatal("failed to flush stone use")
 	}
@@ -56,7 +66,7 @@ func TestPetExperienceStoneUsesNativeDataAndPersists(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := parsePets(saved.Pets).Pets[spirit]
-	if p == nil || p.Exp != 999 || p.Level != petMaxLevel(p) || parseInventory(saved.Items)[bag+3] != nil {
+	if p == nil || p.Exp != 1999 || p.Level != MaxLevel || parseInventory(saved.Items)[bag+4] != nil {
 		t.Fatalf("maxed pet should consume stone without gaining experience, saved pet=%+v", p)
 	}
 }
