@@ -176,11 +176,7 @@ func (w *World) answerResidentTeamCall(e *entity) bool {
 }
 
 func (w *World) answerResidentHelpCall(e *entity) bool {
-	if e.aiActor.resident.returning || noHelpFloor(e.floor) || e.party != nil {
-		return false
-	}
-	switch e.floor {
-	case 1007, 2007, 3007, 4007, 130:
+	if e.aiActor.resident.returning || w.noHelpFloor(e.floor) || w.watchOnlyFloor(e.floor) || e.party != nil {
 		return false
 	}
 	hp, _ := w.maxHPMP(e)
@@ -215,13 +211,12 @@ func (w *World) answerResidentHelpCall(e *entity) bool {
 }
 
 func (w *World) joinResidentRescue(e, peer *entity) bool {
-	if peer.fight == nil || !peer.fight.room.help || peer.fight.room.pvp || e.busy() ||
-		e.party != nil || noHelpFloor(e.floor) || chebyshev(e, peer) > 1 {
+	if !rescueTarget(peer) || e.busy() ||
+		e.party != nil || w.noHelpFloor(e.floor) || w.watchOnlyFloor(e.floor) || chebyshev(e, peer) > 1 {
 		return false
 	}
 	w.face(e, peer)
-	w.rescueEntry(e, peer)
-	if e.fight == nil {
+	if !w.rescueEntry(e, peer) {
 		return false
 	}
 	e.aiActor.goal = "help"

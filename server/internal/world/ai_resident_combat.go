@@ -102,7 +102,7 @@ func (w *World) residentTrialPetDamage(e *entity, slot int, guardian *battle.Fig
 // Only count residents who can join immediately. The caller must be able
 // to take a hit even if the guardian focuses on the original challenger.
 func (w *World) residentBrudeHelpers(e, npc *entity, radius int) []*entity {
-	if noHelpFloor(e.floor) || e.floor != npc.floor || e.party != nil {
+	if w.noHelpFloor(e.floor) || w.watchOnlyFloor(e.floor) || e.floor != npc.floor || e.party != nil {
 		return nil
 	}
 	guardian, arena := w.residentBrudeTarget(npc)

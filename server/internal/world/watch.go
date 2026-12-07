@@ -15,8 +15,7 @@ import (
 // 观战中和战斗中一样不能走动、说话给 NPC、组队、交易；头上也有战斗记号。组队时由队长按，全队一起看（BATTLE_WatchPartyNewEntry）；
 // 队员独自按时只让自己入场。面前有好几场时开选单挑一场（CHAR_WINDOWTYPE_SELECTBATTLEWATCH）。
 
-const watchSelectSeq = 24  // H5 uses its own window IDs.
-const watchSelectLimit = 7 // GMSV CONNECT_WINDOWBUFSIZE
+const watchSelectSeq = 24 // H5 uses its own window IDs.
 
 // watchTry 是 BATTLE_WatchTry：查看面前一格的玩家。
 func (w *World) watchTry(e *entity) {
@@ -42,7 +41,7 @@ func (w *World) watchTry(e *entity) {
 	default:
 		// BATTLE_WatchTry traverses the tile in arrival order.
 		sort.Slice(cands, func(i, j int) bool { return cands[i].tileArrival < cands[j].tileArrival })
-		cands = cands[:min(len(cands), watchSelectLimit)]
+		cands = cands[:min(len(cands), battleSelectionLimit)]
 		var sb strings.Builder
 		sb.WriteString("1\n观看谁的战斗呢？\n")
 		ids := make([]int, len(cands))

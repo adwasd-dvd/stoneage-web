@@ -533,7 +533,7 @@ func TestResidentBrudeTrialUsesItsCapableReserveAtBattleEntry(t *testing.T) {
 			t.Error("the native guarded battle should start with the selected reserve")
 			return
 		}
-		if !noPartyFloor(e.floor) || noHelpFloor(e.floor) || !e.fight.room.help {
+		if !noPartyFloor(e.floor) || w.noHelpFloor(e.floor) || !e.fight.room.help {
 			t.Error("the native Brude battle should accept rescue without a party")
 			return
 		}
