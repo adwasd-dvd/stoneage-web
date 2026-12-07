@@ -53,23 +53,45 @@ func TestAngelMissionEarthCompletionAndReward(t *testing.T) {
 	hero, hc := besideNPC(t, w, db, "hero-earth", kuga)
 	angel, ac := besideNPC(t, w, db, "angel-earth", reward)
 	heroID, angelID := int(hero.ID), int(angel.ID)
-	m, err := db.OfferAngelMission(t.Context(), store.AngelMission{
-		AngelID: angel.ID, HeroID: hero.ID, Mission: 1,
-	}, [2]store.AngelMissionEvents{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now().Unix()
-	if err := db.AcceptAngelMission(t.Context(), m.ID, angel.ID, now, now+3600, "[]"); err != nil {
-		t.Fatal(err)
-	}
+	var m store.AngelMission
+	var err error
 	w.Do(func() {
 		h, a := w.players[heroID], w.players[angelID]
 		h.char.Level = 100
 		h.char.EndEvents = "4,81,102"
-		h.inv[data.EquipSlots] = &Item{ID: heroTokenID, AngelMissionID: m.ID}
+		m, err = w.offerAngelMission(a, h, 1)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.NpcWindowReply(angelID, 0, angelAskSeq, BtnYes, "")
+	tokenSlot := -1
+	w.Do(func() {
+		h, a := w.players[heroID], w.players[angelID]
+		w.placeOnFloor(a, h.floor, h.x-1, h.y, 5)
+		h.fs |= fsTrade
+		for slot, item := range a.inv {
+			if item != nil && item.ID == heroTokenID && item.AngelMissionID == m.ID {
+				tokenSlot = slot
+				break
+			}
+		}
+	})
+	if tokenSlot < 0 {
+		t.Fatal("accepting the assignment did not issue a hero token")
+	}
+	w.Trade(angelID, "request", 0, 0)
+	w.Trade(angelID, "item", tokenSlot, 1)
+	w.Trade(angelID, "lock", 0, 0)
+	w.Trade(heroID, "lock", 0, 0)
+	w.Trade(angelID, "ok", 0, 0)
+	w.Trade(heroID, "ok", 0, 0)
+	w.Do(func() {
+		h := w.players[heroID]
+		if !w.passCheck(h, "HERO_I_NOW=1") {
+			t.Error("the original trade did not hand off the assigned hero token")
+		}
 		h.inv[data.EquipSlots+1] = &Item{ID: 2414}
-		a.inv[data.EquipSlots] = &Item{ID: angelTokenID, AngelMissionID: m.ID}
 		w.face(h, kuga)
 	})
 	visit := func(n *entity) {
