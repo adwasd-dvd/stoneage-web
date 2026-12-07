@@ -88,12 +88,12 @@ func ProfessionUse(skill data.ProfessionSkill, proficiency int) (ProfessionSkill
 	case 13:
 		use.Rank = ProfessionMagicRank(proficiency)
 		use.MP = [...]int{0, 30, 30, 40, 40, 60, 60, 70, 70, 80, 80}[use.Rank]
-	case 22, 23, 24, 38, 39, 40, 42, 46, 48, 50, 51, 54:
+	case 22, 23, 24, 38, 39, 40, 42, 46, 48, 50, 51, 54, 55:
 	case 41:
 		use.TargetMode = data.MagicTargetOneRow
 	case 34, 35, 36, 37, 59, 60, 61:
 		use.Self = true
-	case 56:
+	case 56, 58:
 		use.TargetMode = data.MagicTargetOther
 	case 57:
 		use.TargetMode = ProfessionTargetBattlePet
@@ -181,6 +181,11 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 	}
 	if skill.ID == 67 {
 		b.useProfessionCallNature(f, c, ev)
+		return
+	}
+	if skill.ID == 58 {
+		// The catalog's selected slot does not change whom ENRAGE buffs.
+		b.useProfessionAssist(f, c, ev)
 		return
 	}
 	if skill.ID >= 68 && skill.ID <= 72 {
@@ -290,18 +295,27 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 		f.FixAtk = base
 		e.ActorMP = f.MP
 		*ev = append(*ev, e)
-	case 23: // PROFESSION_CHAIN_ATK
+	case 23, 55: // PROFESSION_CHAIN_ATK
 		rank := c.ProfessionRank
 		if rank%10 != 0 {
 			rank++
 		}
+		opts := attackOpts{name: skill.Name}
+		divisor := 0.0
+		if f.Weapon == data.ItemFist {
+			divisor = float64(b.playerHits(f))
+		}
 		followUp := b.randi(1, 100) <= rank*5+15
-		e, _ := b.attackOnce(f, target, attackOpts{name: skill.Name}, false)
-		e.ActorMP = f.MP
+		e, _ := b.attackOnce(f, target, opts, false)
+		e.ActorMP, e.Shoot, e.Effect = f.MP, 0, skill.ReadySprite
 		e.Combo = followUp && f.Alive() && target.Alive()
 		*ev = append(*ev, e)
 		if e.Combo {
-			b.attackSeq(f, c.Target, attackOpts{}, ev)
+			// The B+ stream calls BATTLE_Attack once on the selected slot.
+			opts.div = divisor
+			follow, _ := b.attackOnce(f, target, opts, false)
+			follow.ActorMP, follow.Shoot = f.MP, 0
+			*ev = append(*ev, follow)
 		}
 	case 24: // PROFESSION_CHAIN_ATK_2
 		target.Absorb = max(0, target.Absorb-1)

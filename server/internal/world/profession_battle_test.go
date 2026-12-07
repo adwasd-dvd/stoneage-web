@@ -2,6 +2,7 @@ package world
 
 import (
 	"encoding/json"
+	"fmt"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -746,6 +747,70 @@ func TestProfessionToxinBattleCommandWithReferenceCatalog(t *testing.T) {
 	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
 	if err != nil || saved.MP != 5 {
 		t.Fatalf("the battle cost did not persist: MP %d, error %v", saved.MP, err)
+	}
+}
+
+func TestProfessionHunterAliasesWithReferenceCatalog(t *testing.T) {
+	pack := os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
+	if pack == "" {
+		t.Skip("set the reference data directory")
+	}
+	skills, err := data.LoadProfessionSkills(filepath.Join(pack, "profession.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		id   int
+		mp   int
+		mode int
+	}{
+		{"crafting catalog entry", 55, 25, 0},
+		{"self-supply catalog entry", 58, 20, data.MagicTargetOther},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, db, _ := setup(t)
+			c, cl := petOwner(t, w, db, "hunter aliases", 80, 70)
+			id := int(c.ID)
+			target := &battle.Fighter{Slot: 10, HP: 5000, MaxHP: 5000, Tactics: "gu:1"}
+			var ownSlot int
+			w.Do(func() {
+				game := *w.game
+				game.ProfessionSkills = skills
+				w.game = &game
+				e := w.players[id]
+				e.char.Profession, e.char.MP = professionHunter, 30
+				e.char.ProfessionSkills = fmt.Sprintf(`[{"ID":%d,"Proficiency":10000}]`, tc.id)
+				w.startBattleWith(e, []*battle.Fighter{target}, nil, func(string, []*entity) {})
+				ownSlot = e.fight.slot
+			})
+			start, ok := find[*proto.BattleStart](cl.take())
+			if !ok || len(start.ProfessionSkills) != 1 || start.ProfessionSkills[0].Mp != tc.mp ||
+				start.ProfessionSkills[0].Name != skills[tc.id].Name || start.ProfessionSkills[0].TargetMode != tc.mode {
+				t.Fatalf("the battle menu disagrees with the reference skill: %+v", start)
+			}
+			w.BattleCommand(id, "profession", target.Slot, 0)
+			turn, ok := find[*proto.BattleTurn](cl.take())
+			if !ok || turn.Self == nil || turn.Self.Mp != 30-tc.mp {
+				t.Fatalf("wrong original MP cost: %+v", turn)
+			}
+			if tc.id == 55 && !slices.ContainsFunc(turn.Events, func(e proto.BattleEvent) bool {
+				return e.Kind == "attack" && e.Target == target.Slot && e.Skill == skills[55].Name
+			}) {
+				t.Fatalf("original crafting entry should use a physical strike: %+v", turn.Events)
+			}
+			if tc.id == 58 {
+				changes := map[int]int{}
+				for _, e := range turn.Events {
+					if e.Kind == "stat" && e.Target == ownSlot {
+						changes[e.Stat] = e.StatVal
+					}
+				}
+				if changes[38] != 40 || changes[39] != -30 {
+					t.Fatalf("original self-supply entry should apply ENRAGE to the caster: %+v", turn.Events)
+				}
+			}
+		})
 	}
 }
 
