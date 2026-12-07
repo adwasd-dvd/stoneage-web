@@ -242,3 +242,38 @@ func TestProfessionSelfBattleCommand(t *testing.T) {
 	}
 	t.Fatalf("self cast must publish its dodge bonus: %+v", right.Events)
 }
+
+func TestProfessionWizardAttackCommandUsesNativeMP(t *testing.T) {
+	w, db, _ := setup(t)
+	c, cl := petOwner(t, w, db, "wizard attack", 80, 60)
+	w.Do(func() {
+		game := *w.game
+		game.ProfessionSkills = map[int]data.ProfessionSkill{
+			1:  {ID: 1, Class: professionWizard, Use: 1, MP: 10, Name: "火山泉", ReadySprite: 101697},
+			18: {ID: 18, Class: professionWizard, Function: "PROFESSION_FIRE_PRACTICE"},
+		}
+		w.game = &game
+		e := w.players[int(c.ID)]
+		e.char.Profession, e.char.ProfessionLevel, e.char.MP = professionWizard, 3, 35
+		e.char.ProfessionSkills = `[{"ID":1,"Proficiency":9100},{"ID":18,"Proficiency":6100}]`
+		w.startBattleWith(e, []*battle.Fighter{{Slot: 10, HP: 1000, MaxHP: 1000, Tactics: "gu:1"}}, nil, nil)
+		if got := e.fight.b.F[e.fight.slot].ProfessionMagicPractice[battle.ProfessionFire]; got != 16 {
+			t.Errorf("fire proficiency at rank seven = %d, want 16", got)
+		}
+	})
+	start, ok := find[*proto.BattleStart](cl.take())
+	if !ok || len(start.ProfessionSkills) != 1 || start.ProfessionSkills[0].Mp != 35 {
+		t.Fatalf("expected the rank-ten hostile spell option: %+v", start)
+	}
+	w.BattleCommand(int(c.ID), "profession", 10, 0)
+	turn, ok := find[*proto.BattleTurn](cl.take())
+	if !ok || turn.Self == nil || turn.Self.Mp != 0 {
+		t.Fatalf("rank-ten spell did not spend all 35 MP: %+v", turn)
+	}
+	for _, e := range turn.Events {
+		if e.Skill == "火山泉" && e.Target == 10 && e.Kind == "magic" && e.Damage > 0 {
+			return
+		}
+	}
+	t.Fatalf("no fire strike on the selected enemy: %+v", turn.Events)
+}

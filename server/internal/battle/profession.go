@@ -17,6 +17,8 @@ const (
 	PracticeProfessionDodge ProfessionPractice = iota
 	PracticeProfessionWeapon
 	PracticeProfessionParry
+	PracticeProfessionFire
+	PracticeProfessionThunder
 )
 
 // ProfessionUse reports the targeting and MP rules for skill effects implemented here.
@@ -26,12 +28,18 @@ func ProfessionUse(skill data.ProfessionSkill, proficiency int) (ProfessionSkill
 	}
 	use := ProfessionSkillUse{MP: skill.MP, Rank: ProfessionAttackRank(proficiency)}
 	switch skill.ID {
+	case 1:
+		use.Rank = ProfessionMagicRank(proficiency)
+		use.MP = [...]int{0, 10, 10, 15, 15, 20, 20, 30, 30, 30, 35}[use.Rank]
+	case 6:
+		use.Rank = ProfessionMagicRank(proficiency)
+		use.MP = [...]int{0, 10, 10, 20, 20, 25, 25, 25, 30, 30, 30}[use.Rank]
 	case 22, 23, 24, 38, 40, 51:
 	case 35, 36, 37:
 		use.Self = true
 	case 21, 47:
 		use.Self = true
-		use.Rank = min(10, max(1, (proficiency/100-1)/10+1))
+		use.Rank = ProfessionMagicRank(proficiency)
 		if skill.ID == 47 {
 			break
 		}
@@ -53,6 +61,10 @@ func ProfessionUse(skill data.ProfessionSkill, proficiency int) (ProfessionSkill
 	return use, use.MP > 0
 }
 
+func ProfessionMagicRank(proficiency int) int {
+	return min(10, max(1, (proficiency/100-1)/10+1))
+}
+
 // ProfessionAttackRank is the physical-skill table from PROFESSION_CHANGE_SKILL_LEVEL_A.
 // Proficiency is kept in hundredths and the original comparisons use whole percentages.
 func ProfessionAttackRank(proficiency int) int {
@@ -68,10 +80,19 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 		return
 	}
 	target := b.F[c.Target]
+	skill := c.ProfessionSkill
+	if skill.ID == 1 || skill.ID == 6 {
+		if !target.Alive() {
+			target = b.pickTarget(f, c.Target)
+		}
+		if target.Alive() && target.Side() != f.Side() {
+			b.useProfessionAttackMagic(f, target, c, ev)
+		}
+		return
+	}
 	if !target.Alive() || target.hidden {
 		return
 	}
-	skill := c.ProfessionSkill
 	if skill.ID == 21 || skill.ID == 35 || skill.ID == 36 || skill.ID == 37 || skill.ID == 47 {
 		if target == f {
 			b.useProfessionAssist(f, c, ev)

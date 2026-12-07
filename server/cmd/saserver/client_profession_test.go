@@ -25,7 +25,7 @@ func TestClientProfessionBattleSeams(t *testing.T) {
 		!strings.Contains(battle.Body.String(), "syncProfessionBattleMP(this, m)") ||
 		!strings.Contains(battle.Body.String(), `case "feint":`) || !strings.Contains(battle.Body.String(), "if (e.stat === 1)") ||
 		!strings.Contains(battle.Body.String(), `case "trap": {`) || !strings.Contains(battle.Body.String(), "a.rideHp = e.rideHp;") ||
-		!strings.Contains(battle.Body.String(), `case "parry":`) {
+		!strings.Contains(battle.Body.String(), `case "parry":`) || !strings.Contains(battle.Body.String(), "this.animOnce(readyEffect, a.x, a.y, now)") {
 		t.Fatal("the shipped battle client did not receive the skill menu and command changes")
 	}
 	module := httptest.NewRecorder()

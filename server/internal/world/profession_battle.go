@@ -31,6 +31,19 @@ func (w *World) applyProfessionPassives(e *entity, f *battle.Fighter) {
 					f.ProfessionWeaponBonus = 10 + (rank-5)*3
 				}
 			}
+		case "PROFESSION_FIRE_PRACTICE", "PROFESSION_THUNDER_PRACTICE", "PROFESSION_ICE_PRACTICE":
+			rank := battle.ProfessionMagicRank(record.Proficiency)
+			power := rank * 2
+			if rank > 5 {
+				power = 10 + (rank-5)*3
+			}
+			element := battle.ProfessionFire
+			if skill.Function == "PROFESSION_THUNDER_PRACTICE" {
+				element = battle.ProfessionThunder
+			} else if skill.Function == "PROFESSION_ICE_PRACTICE" {
+				element = battle.ProfessionIce
+			}
+			f.ProfessionMagicPractice[element] = power
 		}
 	}
 	f.Atk = f.Atk * (100 + f.ProfessionWeaponBonus) / 100
@@ -54,6 +67,8 @@ func (w *World) practiceProfessionPassive(e *entity, practice battle.ProfessionP
 		}
 		match := practice == battle.PracticeProfessionDodge && skill.Function == "PROFESSION_AVOID" ||
 			practice == battle.PracticeProfessionParry && skill.Function == "PROFESSION_DEFLECT" ||
+			practice == battle.PracticeProfessionFire && skill.Function == "PROFESSION_FIRE_PRACTICE" ||
+			practice == battle.PracticeProfessionThunder && skill.Function == "PROFESSION_THUNDER_PRACTICE" ||
 			practice == battle.PracticeProfessionWeapon && skill.Function == "PROFESSION_WEAPON_FOCUS" && strings.Contains(skill.Options, weapon)
 		if match {
 			w.growProfessionSkill(e, learned, slot, skill)

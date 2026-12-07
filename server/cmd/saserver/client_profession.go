@@ -90,7 +90,10 @@ export class BattleScreen {
           }));
           break;
         }
-        const name = ["回避", "攻", "防", "敏"][e.stat - 37] ?? "";`)
+        const name = ["回避", "攻", "防", "敏"][e.stat - 37] ?? "";`,
+		`      this.animOnce(userEffect, a.x, a.y, now);`,
+		`      const readyEffect = Number(first.att?.split("|")[5]) || userEffect;
+      this.animOnce(readyEffect, a.x, a.y, now);`)
 	if updated == nil {
 		return battle
 	}

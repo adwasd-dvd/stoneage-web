@@ -87,10 +87,11 @@ type Fighter struct {
 	CharID int  // 玩家的角色 ID
 	Charm  int  // 玩家的魅力（CHAR_WORKFIXCHARM，捕获机率用）
 
-	HitBonus              int // 装备额外命中（WORKHITRIGHT）
-	Parry                 int // 装备物理格挡（WORKARRANGEPOWER）
-	ProfessionDodge       int // 职业回避对最终闪避率的百分比修正
-	ProfessionWeaponBonus int // 已匹配的职业武器专精
+	HitBonus                int    // 装备额外命中（WORKHITRIGHT）
+	Parry                   int    // 装备物理格挡（WORKARRANGEPOWER）
+	ProfessionDodge         int    // 职业回避对最终闪避率的百分比修正
+	ProfessionWeaponBonus   int    // 已匹配的职业武器专精
+	ProfessionMagicPractice [3]int // fire, thunder, ice
 
 	// Loyalty 是宠物的忠诚度 0..100（CHAR_WORKFIXAI），决定会不会听指令（BATTLE_PetLoyalCheck）
 	Loyalty int
