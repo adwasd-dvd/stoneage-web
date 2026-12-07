@@ -172,6 +172,8 @@ func (w *World) npcWindowReply(charID, npcID, seq, button int, data string) {
 		w.quizReply(p, n, win, button, data)
 	case "ItemchangeMan":
 		w.itemChangeReply(p, n, win, button, data)
+	case "TrainingTransport":
+		w.trainingTransportReply(p, n, win, button, data)
 	case "Riderman":
 		w.ridermanReply(p, n, seq, button, data)
 	case "Familyman":
