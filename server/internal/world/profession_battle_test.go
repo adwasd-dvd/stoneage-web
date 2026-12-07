@@ -121,9 +121,10 @@ func TestProfessionEquipmentHitFromExistingInventory(t *testing.T) {
 		game := *w.game
 		game.Items = map[int]*data.ItemDef{
 			1: {ID: 1, Type: data.ItemSpear, HitBonus: 5000},
-			2: {ID: 2, Type: data.ItemWShield, HitBonus: 40},
+			2: {ID: 2, Type: data.ItemWShield, HitBonus: 40, Parry: 500},
 			3: {ID: 3, Type: data.ItemRing, HitBonus: 900, NeedProfession: professionWizard},
-			4: {ID: 4, Type: data.ItemShield, HitBonus: 900},
+			4: {ID: 4, Type: data.ItemShield, HitBonus: 900, Parry: 800},
+			5: {ID: 5, Type: data.ItemPetHead + data.PetItemSlots - 1, Parry: 100},
 		}
 		w.game = &game
 		p := w.players[int(c.ID)]
@@ -131,12 +132,17 @@ func TestProfessionEquipmentHitFromExistingInventory(t *testing.T) {
 		p.inv = parseInventory("")
 		p.inv[data.SlotArm], p.inv[data.SlotShield], p.inv[data.SlotDeco1] = &Item{ID: 1}, &Item{ID: 2}, &Item{ID: 3}
 		p.inv = parseInventory(p.inv.String())
-		if got := w.playerFighter(p, 0).HitBonus; got != 5040 {
-			t.Errorf("existing equipped inventory supplied hit bonus %d, want 5040", got)
+		if f := w.playerFighter(p, 0); f.HitBonus != 5040 || f.Parry != 500 {
+			t.Errorf("existing equipped inventory supplied hit bonus %d and parry %d", f.HitBonus, f.Parry)
 		}
 		p.inv[data.SlotShield] = &Item{ID: 4}
-		if got := w.playerFighter(p, 0).HitBonus; got != 5000 {
-			t.Errorf("a non-war shield contributed to hit bonus: %d", got)
+		if f := w.playerFighter(p, 0); f.HitBonus != 5000 || f.Parry != 0 {
+			t.Errorf("a non-war shield contributed to an equipment bonus: hit %d, parry %d", f.HitBonus, f.Parry)
+		}
+		p.pets.Pets[0] = &Pet{Level: 1, HP: 50, Vital: 800, Items: make([]*Item, data.PetItemSlots)}
+		p.pets.Pets[0].Items[data.PetItemSlots-1] = &Item{ID: 5}
+		if f := w.petFighter(p, 0, 5); f.Parry != 100 {
+			t.Errorf("pet equipment is wrongly subject to the player's shield slot rule: %d", f.Parry)
 		}
 		w.startBattleWith(p, []*battle.Fighter{{Slot: 10, HP: 1000, MaxHP: 1000}}, nil, nil)
 		p.inv[data.SlotArm], p.fight.itemsDirty = nil, true
@@ -158,14 +164,15 @@ func TestProfessionPassiveBonusesAndGrowth(t *testing.T) {
 			25: {ID: 25, Class: professionFighter, Use: 1, Function: "PROFESSION_AVOID"},
 			26: {ID: 26, Class: professionFighter, Use: 1, Function: "PROFESSION_WEAPON_FOCUS", Options: "枪"},
 			28: {ID: 28, Class: professionFighter, Use: 1, Function: "PROFESSION_WEAPON_FOCUS", Options: "棍"},
+			53: {ID: 53, Class: professionFighter, Use: 1, Function: "PROFESSION_DEFLECT"},
 		}
 		w.game = &game
 		e := w.players[int(c.ID)]
 		e.char.Profession, e.char.ProfessionLevel = professionFighter, 9
-		e.char.ProfessionSkills = `[{"ID":25,"Proficiency":6999},{"ID":26,"Proficiency":6999},{"ID":28,"Proficiency":6999}]`
+		e.char.ProfessionSkills = `[{"ID":25,"Proficiency":6999},{"ID":26,"Proficiency":6999},{"ID":28,"Proficiency":6999},{"ID":53,"Proficiency":6999}]`
 		e.inv[data.SlotArm] = &Item{ID: 1}
 		f := w.playerFighter(e, 0)
-		if f.ProfessionDodge != 3 || f.ProfessionWeaponBonus != 13 || f.Atk != w.stats(e).Atk*113/100 {
+		if f.ProfessionDodge != 3 || f.ProfessionWeaponBonus != 13 || f.Atk != w.stats(e).Atk*113/100 || f.Parry != 0 {
 			t.Errorf("incorrect native bonuses for rank six: %+v", f)
 		}
 		if options := w.professionBattleOptions(e); len(options) != 0 {
@@ -175,7 +182,7 @@ func TestProfessionPassiveBonusesAndGrowth(t *testing.T) {
 			t.Error("duel is missing the passive growth callback")
 			return
 		}
-		for _, practice := range []battle.ProfessionPractice{battle.PracticeProfessionDodge, battle.PracticeProfessionWeapon} {
+		for _, practice := range []battle.ProfessionPractice{battle.PracticeProfessionDodge, battle.PracticeProfessionWeapon, battle.PracticeProfessionParry} {
 			for seed := uint64(1); ; seed++ {
 				rng := rand.New(rand.NewPCG(seed, 9))
 				if rng.IntN(10001) > 6999 {
@@ -192,9 +199,9 @@ func TestProfessionPassiveBonusesAndGrowth(t *testing.T) {
 	flushSaves(w)
 	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
 	var learned []learnedProfessionSkill
-	if err != nil || json.Unmarshal([]byte(saved.ProfessionSkills), &learned) != nil || len(learned) != 3 ||
-		learned[0].Proficiency != 7000 || learned[1].Proficiency != 7000 || learned[2].Proficiency != 6999 {
-		t.Fatalf("passive events must persist dodge and equipped spear only: learned=%+v err=%v", learned, err)
+	if err != nil || json.Unmarshal([]byte(saved.ProfessionSkills), &learned) != nil || len(learned) != 4 ||
+		learned[0].Proficiency != 7000 || learned[1].Proficiency != 7000 || learned[2].Proficiency != 6999 || learned[3].Proficiency != 7000 {
+		t.Fatalf("passive events must persist dodge, equipped spear and parry only: learned=%+v err=%v", learned, err)
 	}
 }
 

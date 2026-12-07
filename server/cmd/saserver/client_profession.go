@@ -41,6 +41,16 @@ export class BattleScreen {
         break;
       case "absorb":
         // 光之精灵`,
+		`      case "vanish":
+        // 守之精灵`, `      case "parry":
+        sfx(hitSe, t.x);
+        this.hitMark(t, now, true, false);
+        this.popup(t, now, { text: String(e.damage), color: FONT.RED });
+        t.play(ANIM.GUARD, now);
+        t.shakeUntil = now + 8 * FRAME;
+        break;
+      case "vanish":
+        // 守之精灵`,
 		`      case "reflect": {`, `      case "trap": {
         sfx(hitSe, a.x);
         this.hitMark(a, now, false, false);

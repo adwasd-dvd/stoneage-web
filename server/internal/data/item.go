@@ -80,6 +80,7 @@ type ItemDef struct {
 	AttackMax     int
 	Mods          [ModCount][2]int // 各项加减的最小、最大值
 	HitBonus      int              // ITEM_HITRIGHT：固定额外命中
+	Parry         int              // ITEM_MODIFYARRANGE：固定格挡值（千分比）
 	Attrib        int              // 1..4 地水火风
 	AttribValue   int
 	MagicID       int       // 装备着就能用的咒术（magic.txt 编号，-1 没有）
@@ -135,7 +136,7 @@ func loadItemTable(path string) (map[int]*ItemDef, error) {
 		d := &ItemDef{Name: c[0], SecretName: c[1], Memo: c[2], Argument: c[3], UseFunc: c[10], AttachFunc: strings.TrimSpace(c[11]), DetachFunc: strings.TrimSpace(c[12]), DieRelifeFunc: strings.TrimSpace(c[15]),
 			ID: v(17), Image: v(18), Cost: v(19), Type: v(20), Field: v(21), Target: v(22), Level: v(23),
 			MaxPile: v(25), Durability: v(32), AttackMin: v(36), AttackMax: v(37),
-			Attrib: v(54), AttribValue: v(55), MagicID: num(c[55], -1), MagicMP: v(58), HitBonus: v(62),
+			Attrib: v(54), AttribValue: v(55), MagicID: num(c[55], -1), MagicMP: v(58), Parry: v(59), HitBonus: v(62),
 			VanishDrop: v(90) == 1, Uses: v(24), DurInit: v(31),
 			DropAtLogout: v(89) == 1, CanPetMail: v(92) == 1,
 			NeedStr: v(27), NeedDex: v(28), NeedTrans: v(29), NeedProfession: v(30)}

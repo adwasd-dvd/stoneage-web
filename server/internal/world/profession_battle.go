@@ -53,6 +53,7 @@ func (w *World) practiceProfessionPassive(e *entity, practice battle.ProfessionP
 			continue
 		}
 		match := practice == battle.PracticeProfessionDodge && skill.Function == "PROFESSION_AVOID" ||
+			practice == battle.PracticeProfessionParry && skill.Function == "PROFESSION_DEFLECT" ||
 			practice == battle.PracticeProfessionWeapon && skill.Function == "PROFESSION_WEAPON_FOCUS" && strings.Contains(skill.Options, weapon)
 		if match {
 			w.growProfessionSkill(e, learned, slot, skill)

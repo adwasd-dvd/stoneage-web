@@ -6,6 +6,65 @@ import (
 	"sa/server/internal/data"
 )
 
+func TestProfessionEquipmentParryUsesNativeCapAndDamage(t *testing.T) {
+	strike := func(seed uint64, parry int, configure func(*Fighter)) (Event, int) {
+		b := New(rnd(seed))
+		a, d := player(0), player(10)
+		a.Atk, d.Parry, d.HP, d.MaxHP = 300, parry, 1000, 1000
+		if configure != nil {
+			configure(d)
+		}
+		b.Add(a)
+		b.Add(d)
+		practice := 0
+		b.OnProfessionPractice = func(f *Fighter, kind ProfessionPractice) {
+			if kind == PracticeProfessionParry {
+				if f != d {
+					t.Fatal("a successful parry should teach the defender")
+				}
+				practice++
+			}
+		}
+		e, _ := b.attackOnce(a, d, attackOpts{}, false)
+		return e, practice
+	}
+	parried, missed := 0, 0
+	for seed := uint64(1); seed <= 80; seed++ {
+		high, practice := strike(seed, 1000, nil)
+		cap, _ := strike(seed, 700, nil)
+		if high != cap {
+			t.Fatalf("gear over the 700‰ cap changed the result: %+v versus %+v", high, cap)
+		}
+		if high.Result == Parried {
+			normal, _ := strike(seed, 0, nil)
+			if normal.Damage/10 != high.Damage || practice != 1 {
+				t.Fatalf("block must leave one tenth of damage and train once: normal %+v, blocked %+v", normal, high)
+			}
+			parried++
+		} else {
+			if practice != 0 {
+				t.Fatal("an ordinary hit or dodge trained parry")
+			}
+			missed++
+		}
+	}
+	if parried == 0 || missed == 0 {
+		t.Fatal("sample did not exercise both successful and unsuccessful parries")
+	}
+	for _, configure := range []func(*Fighter){
+		func(f *Fighter) { f.guard = true },
+		func(f *Fighter) { f.dizzy = 1 },
+		func(f *Fighter) { f.Vanish = 1 },
+		func(f *Fighter) { f.professionTrapTurns = 1 },
+	} {
+		for seed := uint64(1); seed <= 8; seed++ {
+			if ev, practice := strike(seed, 1000, configure); ev.Result == Parried || practice != 0 {
+				t.Fatalf("defender should not parry under an exclusive state: %+v", ev)
+			}
+		}
+	}
+}
+
 func TestProfessionPassivePhysicalPractice(t *testing.T) {
 	b := New(rnd(11))
 	a, d := player(0), player(10)

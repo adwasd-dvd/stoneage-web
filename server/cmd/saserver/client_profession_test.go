@@ -24,7 +24,8 @@ func TestClientProfessionBattleSeams(t *testing.T) {
 	if battle.Code != 200 || dependency == "" || !strings.Contains(battle.Body.String(), `submitProfession(this, this.professionPick, a.f.slot)`) ||
 		!strings.Contains(battle.Body.String(), "syncProfessionBattleMP(this, m)") ||
 		!strings.Contains(battle.Body.String(), `case "feint":`) || !strings.Contains(battle.Body.String(), "if (e.stat === 1)") ||
-		!strings.Contains(battle.Body.String(), `case "trap": {`) || !strings.Contains(battle.Body.String(), "a.rideHp = e.rideHp;") {
+		!strings.Contains(battle.Body.String(), `case "trap": {`) || !strings.Contains(battle.Body.String(), "a.rideHp = e.rideHp;") ||
+		!strings.Contains(battle.Body.String(), `case "parry":`) {
 		t.Fatal("the shipped battle client did not receive the skill menu and command changes")
 	}
 	module := httptest.NewRecorder()

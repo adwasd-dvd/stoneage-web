@@ -194,7 +194,7 @@ func NewEnemy(s EnemySpec, slot int, skills map[int]*data.Skill, rnd *rand.Rand)
 }
 
 // Stats 是由基本状态换算出的工作值。
-type Stats struct{ HP, Atk, Def, Quick int }
+type Stats struct{ HP, Atk, Def, Quick, Parry int }
 
 // Derive 是 CHAR_initcharWorkInt：参数是原版内部单位（基本状态点数 × 100）。
 //

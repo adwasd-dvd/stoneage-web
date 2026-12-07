@@ -307,7 +307,7 @@ func (w *World) battleField(e *entity) int {
 type workStats struct {
 	Atk, Def, Quick, MaxHP, MaxMP, Charm, Luck, Avoid, Critical int
 	Attr                                                        [4]int
-	HitBonus                                                    int
+	HitBonus, Parry                                             int
 }
 
 func (w *World) stats(e *entity) workStats {
@@ -322,7 +322,7 @@ func (w *World) stats(e *entity) workStats {
 	if e.inv == nil {
 		return s
 	}
-	mods, attr, hitBonus := w.equipMods(e.inv[:data.EquipSlots], [5]int{d.Atk, d.Def, d.Quick, d.HP, baseMP}, c.Profession)
+	mods, attr, combat := w.equipMods(e.inv[:data.EquipSlots], [5]int{d.Atk, d.Def, d.Quick, d.HP, baseMP}, c.Profession, false)
 	// ITEM_equipEffect：攻击力最少 0，防御力与敏捷最少 -100（会是负数，状态窗口照样显示负数）
 	s.Atk = max(0, s.Atk+mods[data.ModAtk])
 	s.Def = max(minDefQuick, s.Def+mods[data.ModDef])
@@ -333,7 +333,7 @@ func (w *World) stats(e *entity) workStats {
 	s.Luck = max(1, min(5, s.Luck+mods[data.ModLuck]))
 	s.Charm = max(0, min(100, s.Charm+mods[data.ModCharm]))
 	s.Avoid, s.Critical = mods[data.ModAvoid], mods[data.ModCritical]
-	s.HitBonus = hitBonus
+	s.HitBonus, s.Parry = combat.hit, combat.parry
 	for i := range s.Attr {
 		s.Attr[i] = max(0, min(100, s.Attr[i]+attr[i]))
 	}
@@ -356,7 +356,7 @@ func (w *World) playerFighter(e *entity, slot int) *battle.Fighter {
 	f := &battle.Fighter{Slot: slot, Name: c.Name, Sprite: e.sprite, Level: c.Level, HP: hp, MaxHP: s.MaxHP,
 		MP: min(c.MP, s.MaxMP), MaxMP: s.MaxMP, Atk: s.Atk, Def: s.Def, Quick: s.Quick, Charm: s.Charm,
 		Base: [4]float64{float64(c.Vital * 100), float64(c.Str * 100), float64(c.Tgh * 100), float64(c.Dex * 100)},
-		Attr: s.Attr, Luck: s.Luck, HitBonus: s.HitBonus, Player: true, CharID: int(c.ID), Weapon: -1, DuelPoints: c.DP}
+		Attr: s.Attr, Luck: s.Luck, HitBonus: s.HitBonus, Parry: s.Parry, Player: true, CharID: int(c.ID), Weapon: -1, DuelPoints: c.DP}
 	if wp := w.weapon(e); wp != nil {
 		f.Weapon, f.AttackMin, f.AttackMax = wp.Type, wp.AttackMin, wp.AttackMax
 	}
@@ -679,7 +679,7 @@ func (w *World) afterMemberTurn(e *entity, ev []battle.Event) {
 	if ft.itemsDirty {
 		ft.itemsDirty = false
 		f, stats := ft.b.F[ft.slot], w.stats(e)
-		f.HitBonus = stats.HitBonus
+		f.HitBonus, f.Parry = stats.HitBonus, stats.Parry
 		if f.ProfessionWeaponBonus > 0 && w.weapon(e) == nil {
 			f.FixAtk, f.ProfessionWeaponBonus = stats.Atk, 0
 		}
@@ -688,6 +688,12 @@ func (w *World) afterMemberTurn(e *entity, ev []battle.Event) {
 	}
 	if ft.petsDirty {
 		ft.petsDirty = false
+		if ft.pet >= 0 {
+			if f, p := ft.b.F[ft.slot+5], e.pets.Pets[ft.pet]; f != nil && p != nil {
+				stats, _ := w.petDerive(p)
+				f.Parry = stats.Parry
+			}
+		}
 		e.char.Pets = e.pets.String()
 		w.sendPets(e)
 	}

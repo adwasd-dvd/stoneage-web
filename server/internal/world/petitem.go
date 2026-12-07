@@ -50,12 +50,13 @@ func (w *World) petDerive(p *Pet) (battle.Stats, [4]int) {
 	if p.Items == nil {
 		return d, [4]int{}
 	}
-	mods, attr, _ := w.equipMods(p.Items, [5]int{d.Atk, d.Def, d.Quick, d.HP, 100}, professionNone)
+	mods, attr, combat := w.equipMods(p.Items, [5]int{d.Atk, d.Def, d.Quick, d.HP, 100}, professionNone, true)
 	d.Atk = max(0, d.Atk+mods[data.ModAtk]) // 同人物（ITEM_equipEffect）：防御力与敏捷最少 -100
 	d.Def = max(minDefQuick, d.Def+mods[data.ModDef])
 	d.Quick = max(minDefQuick, d.Quick+mods[data.ModQuick])
 
 	d.HP = max(1, d.HP+mods[data.ModHP])
+	d.Parry = combat.parry
 	return d, attr
 }
 

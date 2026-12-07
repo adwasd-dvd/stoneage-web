@@ -88,6 +88,7 @@ type Fighter struct {
 	Charm  int  // 玩家的魅力（CHAR_WORKFIXCHARM，捕获机率用）
 
 	HitBonus              int // 装备额外命中（WORKHITRIGHT）
+	Parry                 int // 装备物理格挡（WORKARRANGEPOWER）
 	ProfessionDodge       int // 职业回避对最终闪避率的百分比修正
 	ProfessionWeaponBonus int // 已匹配的职业武器专精
 
@@ -292,6 +293,7 @@ const (
 	Miss     Result = "miss"
 	AllGuard Result = "guard" // 防御把伤害全挡掉
 	Feint    Result = "feint" // 双重攻击的第一下虚招
+	Parried  Result = "parry"
 	// 守 / 光 / 镜的精灵：攻击无效、伤害变成回复、伤害反射给攻击者（Damage 是被反射的伤害，ActorHP 是攻击者剩下的 HP）
 	Vanished  Result = "vanish"
 	Absorbed  Result = "absorb"
@@ -947,6 +949,12 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	if dmg < 1 && o.gbreak != 1 {
 		dmg = b.randi(0, 1)
 	}
+	if d.Parry > 0 && d.canAvoidPhysicalHit() && b.randi(1, 1000) <= min(d.Parry, 700) {
+		dmg, e.Result, cont = dmg/10, Parried, true
+		if d.Player && b.OnProfessionPractice != nil {
+			b.OnProfessionPractice(d, PracticeProfessionParry)
+		}
+	}
 	if dmg == 0 {
 		e.Result = Miss
 		switch {
@@ -965,7 +973,7 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	if o.div > 1 && dmg > 0 {
 		dmg = max(1, int(float64(dmg)/o.div))
 	}
-	barrier := d.Vanish > 0 || d.Absorb > 0 || d.Reflect > 0 || d.professionTrapTurns > 0
+	barrier := d.hasDamageReaction()
 	if o.tear > 0 && d.Side() != a.Side() && !barrier {
 		// 撕裂伤口（BATTLE_S_AttackDamage）：加上对方（与骑宠）缺的 HP 的 %；对方满血时整下没有伤害
 		lost := d.MaxHP - d.HP
@@ -1184,7 +1192,7 @@ func (b *Battle) statusChance(a, d *Fighter, st int, offset, rng int, bai float6
 // duck 是 BATTLE_DuckCheck：防御中、不能动时不会闪避；敌人打玩家时攻方敏捷 × 0.6，玩家打敌人时守方敏捷 × 0.6。
 // mod 是攻方技能的加成（一击必杀等降低命中），攻方酒醉时再加 20..30。
 func (b *Battle) duck(a, d *Fighter, mod int) bool {
-	if d.guard || !d.canMove() || d.Vanish > 0 || d.Absorb > 0 || d.Reflect > 0 || d.professionTrapTurns > 0 {
+	if !d.canAvoidPhysicalHit() {
 		return false
 	}
 	// 闪避术（BATTLE_CheckMySkillDuck）：rand()%100 <= 机率 就闪开
@@ -1243,6 +1251,14 @@ func (b *Battle) duck(a, d *Fighter, mod int) bool {
 		b.OnProfessionPractice(d, PracticeProfessionDodge)
 	}
 	return dodged
+}
+
+func (f *Fighter) canAvoidPhysicalHit() bool {
+	return !f.guard && f.canMove() && !f.hasDamageReaction()
+}
+
+func (f *Fighter) hasDamageReaction() bool {
+	return f.Vanish > 0 || f.Absorb > 0 || f.Reflect > 0 || f.professionTrapTurns > 0
 }
 
 // criticalPer 是 BATTLE_CriticalCheckPlayer 的机率（万分比）。没有装备，At_Soubi 为 0。

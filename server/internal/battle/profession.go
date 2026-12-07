@@ -16,6 +16,7 @@ type ProfessionPractice uint8
 const (
 	PracticeProfessionDodge ProfessionPractice = iota
 	PracticeProfessionWeapon
+	PracticeProfessionParry
 )
 
 // ProfessionUse reports the targeting and MP rules for skill effects implemented here.
