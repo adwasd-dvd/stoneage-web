@@ -119,6 +119,13 @@ func (w *World) equipMods(items []*Item, base [5]int) (mods [data.ModCount]int, 
 // 依次是空手（拳套）、斧、棍、枪、弓；显示的形象 = 基本形象 + 武器种类（0..4），其他武器（回力镖、投掷类）用基本形象。
 // equipSprite 是现在的形象：骑着宠物时是骑乘形象（ride.go），否则是拿着武器的形象。
 func (w *World) equipSprite(e *entity) int {
+	if s := e.passengerSprite(); s > 0 {
+		// An explicit ride command can still set a mount while aboard, as in GMSV.
+		if ride := w.rideSprite(e); ride > 0 {
+			return ride
+		}
+		return s
+	}
 	if e.char.Pig > 0 {
 		return pigSprite // 乌力化中（_CHAR_complianceParameter 保留乌力的形象）
 	}

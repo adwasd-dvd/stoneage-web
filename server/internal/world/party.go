@@ -343,6 +343,7 @@ func (w *World) leaveParty(e *entity, msg bool) {
 		w.broadcastMark(leader)
 	}
 	w.collectTransportTickets(e, leader)
+	w.dismountTransportPassenger(e, leader)
 	w.transportDisembark(e, leader)
 }
 

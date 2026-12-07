@@ -183,9 +183,42 @@ func (w *World) busPassengers(n *entity) []*entity {
 	return out
 }
 
+func (n *entity) changesPassengerAppearance() bool {
+	return n != nil && n.bus != nil && n.sprite > 0 && n.sprite != 100355 && n.sprite != 100461
+}
+
+// The transport party determines the temporary appearance. The character's
+// saved base appearance stays available when the passenger leaves.
+func (e *entity) passengerSprite() int {
+	if !e.isFollower() {
+		return 0
+	}
+	vehicle := e.party.leader()
+	if !vehicle.changesPassengerAppearance() {
+		return 0
+	}
+	if vehicle.sprite == 100348 { // _SHIP_MATEMO
+		return 102062 + min(11, max(0, (e.char.Sprite-100000)/20))
+	}
+	return vehicle.sprite
+}
+
+func (w *World) dismountTransportPassenger(p, vehicle *entity) {
+	if vehicle.changesPassengerAppearance() && p.pets != nil && p.pets.Ride >= 0 {
+		w.dismount(p)
+		w.petsChanged(p)
+	}
+}
+
 // transportDisembark returns passengers stranded off walkable terrain to their record point.
 func (w *World) transportDisembark(p, vehicle *entity) {
-	if p == vehicle || vehicle.bus == nil || p.floor != vehicle.floor {
+	if p == vehicle || vehicle.bus == nil {
+		return
+	}
+	if vehicle.changesPassengerAppearance() {
+		w.updateSprite(p)
+	}
+	if p.floor != vehicle.floor {
 		return
 	}
 	if f := w.game.Floors[p.floor]; f != nil && w.game.Tiles.Walkable(f, p.x, p.y) {
@@ -278,6 +311,10 @@ func (w *World) busBoard(p, n *entity) {
 		return
 	}
 	w.joinPartyMain(p, n)
+	if n.changesPassengerAppearance() {
+		w.dismountTransportPassenger(p, n)
+		w.updateSprite(p)
+	}
 	if b.stone > 0 {
 		p.noteResidentGold("乘坐" + n.name)
 		p.char.Gold -= b.stone
