@@ -95,6 +95,9 @@ func ProfessionUse(skill data.ProfessionSkill, proficiency int) (ProfessionSkill
 		use.Rank = min(100, proficiency/100)
 	case 67:
 		use.MP, use.Rank, use.TargetMode = 50, min(100, proficiency/100), data.MagicTargetAllMySide
+	case 68, 69, 70, 71, 72:
+		use.MP, use.TargetMode = professionBoundaryCost(skill.ID, ProfessionMagicRank(proficiency))
+		use.Rank = min(100, proficiency/100)
 	case 21, 47:
 		use.Self = true
 		use.Rank = ProfessionMagicRank(proficiency)
@@ -123,6 +126,8 @@ func (b *Battle) ValidProfessionTarget(f *Fighter, target int, use ProfessionSki
 	switch use.TargetMode {
 	case data.MagicTargetAllMySide:
 		return target == 20+f.Side() && len(b.magicTargets(target, false)) != 0
+	case data.MagicTargetOther:
+		return target == 20 || target == 21 || target >= 0 && target < Slots && b.F[target].Alive() && !b.F[target].hidden
 	case data.MagicTargetAllOtherSide:
 		return target == 20+1-f.Side() && len(b.magicTargets(target, false)) != 0
 	case data.MagicTargetOneRow:
@@ -160,6 +165,10 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 	skill := c.ProfessionSkill
 	if skill.ID == 67 {
 		b.useProfessionCallNature(f, c, ev)
+		return
+	}
+	if skill.ID >= 68 && skill.ID <= 72 {
+		b.useProfessionBoundary(f, c, ev)
 		return
 	}
 	if skill.ID == 3 || skill.ID == 13 {

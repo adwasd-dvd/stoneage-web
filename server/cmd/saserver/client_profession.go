@@ -37,11 +37,18 @@ export class BattleScreen {
 		`    this.selecting = false; this.capturing = false; this.itemMenu = false; this.magicMenu = false; this.magicItem = null; this.petChange = false;`, `    this.selecting = false; this.capturing = false; this.itemMenu = false; this.magicMenu = false; this.magicItem = null; this.petChange = false;
     this.professionPage = null; this.professionPick = null;`,
 		`      switch (m.magicTarget) {
-        case M_MYSELF: return s === me;`, `      if (this.professionPick && m.magicTarget !== M_ALLMYSIDE && side(s) === mine) return false;
+        case M_MYSELF: return s === me;`, `      if (this.professionPick && m.magicTarget !== M_ALLMYSIDE && m.magicTarget !== M_OTHER && side(s) === mine) return false;
       switch (m.magicTarget) {
         case M_MYSELF: return s === me;`,
+		`      case "stat": {`, `      case "profession_boundary":
+        steps.push(this.waitStep(1, () => { a.f.boundary = e.statVal ?? 0; }));
+        break;
+      case "stat": {`,
 		`      if (a.status > 0 && !a.dead) this.animAt(STATUS_SPR[a.status], a.x, a.y - 64, now);`,
-		`      if (a.status >= 11 && a.status <= 14 && !a.dead) {
+		`      if (a.f.boundary > 0 && a.f.boundary < ELEM.length && !a.dead) {
+        this.host.ui.texts.push({ x: a.x, y: a.y - 46, text: ELEM[a.f.boundary] + "结界", color: FONT.AQUA, align: "center" });
+      }
+      if (a.status >= 11 && a.status <= 14 && !a.dead) {
         const name = ["水附体", "冰箭降敏", "嗜血蛊", "恐惧"][a.status - 11];
         this.host.ui.texts.push({ x: a.x, y: a.y - 64, text: name, color: FONT.AQUA, align: "center" });
       } else if (a.status > 0 && !a.dead) this.animAt(STATUS_SPR[a.status], a.x, a.y - 64, now);`,

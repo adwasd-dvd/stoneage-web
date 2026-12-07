@@ -21,7 +21,8 @@ func TestClientProfessionBattleSeams(t *testing.T) {
 	battle := httptest.NewRecorder()
 	handler.ServeHTTP(battle, httptest.NewRequest(http.MethodGet, "/dist/battle.js", nil))
 	dependency := regexp.MustCompile(`profession_battle\.js\?v=([A-Za-z0-9]+)`).FindString(battle.Body.String())
-	if battle.Code != 200 || dependency == "" || !strings.Contains(battle.Body.String(), `if (this.professionPick && m.magicTarget !== M_ALLMYSIDE && side(s) === mine) return false;`) ||
+	if battle.Code != 200 || dependency == "" || !strings.Contains(battle.Body.String(), `if (this.professionPick && m.magicTarget !== M_ALLMYSIDE && m.magicTarget !== M_OTHER && side(s) === mine) return false;`) ||
+		!strings.Contains(battle.Body.String(), `case "profession_boundary":`) || !strings.Contains(battle.Body.String(), `ELEM[a.f.boundary] + "结界"`) ||
 		!strings.Contains(battle.Body.String(), "syncProfessionBattleMP(this, m)") ||
 		!strings.Contains(battle.Body.String(), `case "feint":`) || !strings.Contains(battle.Body.String(), "if (e.stat === 1)") ||
 		!strings.Contains(battle.Body.String(), `case "trap": {`) || !strings.Contains(battle.Body.String(), "a.rideHp = e.rideHp;") ||

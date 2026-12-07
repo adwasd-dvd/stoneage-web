@@ -97,6 +97,8 @@ type Fighter struct {
 	ProfessionRecoveryRank  int    // 状态回复的魔法技能阶，0 表示未学习
 	ProfessionWeaponBonus   int    // 已匹配的职业武器专精
 	ProfessionMagicPractice [3]int // fire, thunder, ice
+	professionBoundary      int    // 地、水、火、风 = 1–4
+	professionBoundaryTurns int
 	EquippedMagic           EquippedMagic
 
 	// Loyalty 是宠物的忠诚度 0..100（CHAR_WORKFIXAI），决定会不会听指令（BATTLE_PetLoyalCheck）
@@ -575,6 +577,7 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 		} else {
 			a := order[i]
 			actor = a.f
+			tickBoundary := b.F[a.slot] == actor && actor.Alive()
 			c, ok := b.prepareTurnAction(a, all[a.slot], &ev)
 			f := a.f
 			if f.ProfessionCharging() && f.Alive() {
@@ -583,6 +586,9 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 			} else if ok {
 				b.act(f, c, &ev)
 				b.afterAct(f, &ev)
+			}
+			if tickBoundary {
+				f.tickProfessionBoundary(&ev)
 			}
 			i++
 		}
@@ -1386,6 +1392,11 @@ func (b *Battle) damage(a, d *Fighter) int {
 func (b *Battle) scalePhysicalDamage(a, d *Fighter, dmg int) int {
 	dmg = attrAdjust(a.attrs(), d.attrs(), dmg)
 	dmg = int(float64(dmg) * b.fieldPower(a.attrs()) / b.fieldPower(d.attrs()))
+	if element := d.ProfessionBoundary(); element != 0 {
+		// The reference checks that the ward is present, then reads the
+		// attacker's original working attribute, not its ward's strength.
+		dmg = dmg * (200 - max(0, a.Attr[element-1])) / 200
+	}
 	return dmg * DamageCalcRate / 100
 }
 
