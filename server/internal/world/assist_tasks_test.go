@@ -638,8 +638,14 @@ func TestPlayerAssistExchangesFiveMineOresForNativeCertificate(t *testing.T) {
 			return
 		}
 		next, available := w.nativeActivityStep(e, plan)
+		if !available || next.Task != "去萨姆吉尔美容师处提高鲁乌的忠诚" || next.Target.To != 10604 {
+			failure = fmt.Sprintf("certificate pickup should resume with Ruu's missing care: %+v, available=%v", next, available)
+			return
+		}
+		e.char.Charm = 100
+		next, available = w.nativeActivityStep(e, plan)
 		if !available || next.Task != "让鲁乌在萨姆吉尔村外出战练到 4 级" || next.Target.To != 10604 {
-			failure = fmt.Sprintf("certificate pickup should resume shared Ruu training: %+v, available=%v", next, available)
+			failure = fmt.Sprintf("ready Ruu should resume shared training: %+v, available=%v", next, available)
 		}
 	})
 	if failure != "" {

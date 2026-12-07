@@ -33,15 +33,25 @@ func TestResidentHeroWaterStoneGathersCertificateAndDeliversRuu(t *testing.T) {
 		w.rnd = rand.New(rand.NewPCG(61, 13))
 		w.Rules.ShareExp = true
 		w.Rules.EncounterRate = 0
-		w.Rules.DropRate = 25
+		w.Rules.DropRate = 100
 		p := w.aiActors.profiles[aiCompanionProfiles]
 		e := w.placeAIActor(p, 5532, 29, 8)
 		e.char.Level, e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 100, 600, 950, 500, 400
 		e.char.Gold, e.char.Charm, e.char.Luck = 10_000, 60, 5
 		e.char.HP, _ = w.maxHPMP(e)
 		e.pets.Battle = -1
+		for _, id := range []int{20465, 1826, 1827} {
+			def := game.Items[id]
+			item := w.newItem(def)
+			slot := w.playerEquipSlot(e, def)
+			if err := w.canEquip(e, item, slot); err != nil {
+				t.Errorf("prepared resident could not equip item %d: %v", id, err)
+				return
+			}
+			e.inv[slot] = item
+		}
 		e.assist.medicine, e.assist.healHP, e.assist.petHP = true, 65, 65
-		for range 8 {
+		for range 14 {
 			w.addItem(e.inv, w.newItem(game.Items[12531]))
 		}
 		e.setEventNow(64)
