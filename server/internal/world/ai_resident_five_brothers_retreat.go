@@ -87,6 +87,19 @@ func (w *World) walkResidentDannaClinicExit(e *entity) bool {
 	return false
 }
 
+func (w *World) dannaClinicCanTreat(e *entity) bool {
+	for _, nurse := range w.floors[dannaClinicFloor] {
+		if nurse.npc == nil || nurse.npc.Function != "WindowHealer" || nurse.hidden() {
+			continue
+		}
+		health, energy := w.residentClinicTreatment(e, nurse)
+		if health || energy || w.aiActors.adaptiveTraining && w.petsHurt(e) {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *World) stepResidentCrystalClinic(e *entity) bool {
 	if !e.eventNow(31) || !w.hasItem(e, 2517) || e.party != nil || residentHasFreight(e) {
 		return false
@@ -228,7 +241,8 @@ func (w *World) walkResidentFiveBrothersRetreat(e *entity) bool {
 	}
 	r := e.aiActor.resident
 	if e.floor == dannaClinicFloor {
-		if r.clinicVisited {
+		if r.clinicVisited || !w.dannaClinicCanTreat(e) {
+			r.returning = false
 			return w.walkResidentDannaClinicExit(e)
 		}
 		for _, nurse := range w.floors[e.floor] {
@@ -251,12 +265,20 @@ func (w *World) walkResidentFiveBrothersRetreat(e *entity) bool {
 	}
 
 	switch e.floor {
-	case 300, 5100:
-		exit := aiWaypoint{x: 498, y: 167, exitFloor: 5100}
-		if e.floor == 5100 {
-			exit = aiWaypoint{x: 43, y: 31, exitFloor: 5105}
+	case 300:
+		return w.walkFiveBrothersExit(e, aiWaypoint{x: 498, y: 167, exitFloor: dannaVillageFloor})
+	case dannaVillageFloor:
+		if w.dannaClinicCanTreat(e) {
+			return w.walkFiveBrothersExit(e, aiWaypoint{x: 43, y: 31, exitFloor: dannaClinicFloor})
 		}
-		return w.walkFiveBrothersExit(e, exit)
+		if !w.walkPublicResidentExit(e, aiWaypoint{x: 50, y: 38, exitFloor: 300}, "没有需要的医院补给，从达那村继续出发") {
+			return false
+		}
+		if e.floor == 300 {
+			r.returning, r.clinicVisited = false, false
+			w.saveAIActor(e)
+		}
+		return true
 	case 31701:
 		return w.walkFiveBrothersExit(e, aiWaypoint{x: 29, y: 49, exitFloor: 300}) ||
 			w.walkFiveBrothersExit(e, aiWaypoint{x: 28, y: 49, exitFloor: 300})

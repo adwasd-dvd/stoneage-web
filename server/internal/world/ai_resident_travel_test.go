@@ -209,6 +209,45 @@ func TestResidentResumesFromNativeDannaHospitalLanding(t *testing.T) {
 	}
 }
 
+func TestResidentWithoutTreatableInjuriesContinuesFromDannaVillage(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		now := w.now()
+		w.now = func() time.Time { return now }
+		w.aiActors.nextTick = now.Add(time.Hour)
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, dannaVillageFloor, 43, 31)
+		e.char.Level, e.char.HP, e.char.Gold, e.noenemy = 55, -1, 47000, 1
+		e.setEventDone(28)
+		e.setEventNow(31)
+		e.inv[data.EquipSlots] = w.newItem(game.Items[2517])
+		_, mp := w.maxHPMP(e)
+		e.char.MP = mp * 85 / 100
+		for _, pet := range e.pets.Pets {
+			if pet != nil {
+				pet.HP = w.petMaxHP(pet)
+			}
+		}
+		p.resident.returning = true
+		for range 50 {
+			if e.floor != dannaVillageFloor {
+				break
+			}
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			w.travelAIResident(e)
+		}
+		if e.floor != 300 || p.resident.returning || e.char.Gold != 47000 || !w.hasItem(e, 2517) || !e.eventNow(31) {
+			t.Errorf("expected return to the native field without an unnecessary hospital visit: floor=%d, goal=%s", e.floor, p.goal)
+		}
+	})
+}
+
 func TestResidentLeavesTearSeaAndSellsWithWisdomCrystal(t *testing.T) {
 	w, _, game := setup(t)
 	w.Do(func() {
