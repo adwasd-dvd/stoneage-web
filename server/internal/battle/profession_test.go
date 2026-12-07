@@ -433,30 +433,61 @@ func TestProfessionChainAttack(t *testing.T) {
 			t.Fatalf("physical skill rank at %d: got %d want %d", raw, got, want)
 		}
 	}
-	success, single := 0, 0
-	for seed := uint64(1); seed <= 40; seed++ {
-		b := New(rnd(seed))
-		f := player(0)
-		target := &Fighter{Slot: 10, HP: 1000, MaxHP: 1000, Tactics: "gu:1"}
-		b.Add(f)
-		b.Add(target)
-		var ev []Event
-		b.useProfessionSkill(f, Command{Kind: Profession, Target: target.Slot, ProfessionRank: 1,
-			ProfessionSkill: &data.ProfessionSkill{ID: 23, Name: "连环攻击"}}, &ev)
-		if len(ev) < 1 || ev[0].Skill != "连环攻击" || ev[0].Target != target.Slot {
-			t.Fatalf("missing first strike: %+v", ev)
-		}
-		if ev[0].Combo {
-			success++
-			if len(ev) < 2 || ev[1].Target != target.Slot || ev[1].Kind != Attack {
-				t.Fatalf("missing the second strike: %+v", ev)
+	for _, skill := range []data.ProfessionSkill{
+		{ID: 23, Name: "连环攻击"},
+		{ID: 55, Name: "加工"},
+	} {
+		success, single := 0, 0
+		for seed := uint64(1); seed <= 40; seed++ {
+			b := New(rnd(seed))
+			f := player(0)
+			target := &Fighter{Slot: 10, HP: 1000, MaxHP: 1000, com: Attack, ctrMod: 100, Atk: 10}
+			b.Add(f)
+			b.Add(target)
+			var ev []Event
+			b.useProfessionSkill(f, Command{Kind: Profession, Target: target.Slot, ProfessionRank: 1,
+				ProfessionSkill: &skill}, &ev)
+			if len(ev) < 1 || ev[0].Skill != skill.Name || ev[0].Target != target.Slot {
+				t.Fatalf("missing first strike: %+v", ev)
 			}
-		} else {
-			single++
+			if ev[0].Combo {
+				success++
+				if len(ev) != 2 || ev[1].Target != target.Slot || ev[1].Kind != Attack || ev[1].Combo {
+					t.Fatalf("want one additional strike on the same target only: %+v", ev)
+				}
+			} else {
+				single++
+			}
+		}
+		if success == 0 || single == 0 {
+			t.Fatalf("skill %s: should see ordinary and chained outcomes, single=%d chained=%d", skill.Name, single, success)
 		}
 	}
-	if success == 0 || single == 0 {
-		t.Fatalf("should see ordinary and chained outcomes, single=%d chained=%d", single, success)
+}
+
+func TestProfessionSelfSupplyUsesEnrageDurationsOnTheCaster(t *testing.T) {
+	for _, tc := range []struct{ rank, turns int }{{0, 3}, {5, 4}, {10, 5}} {
+		b := New(rnd(14))
+		caster := player(0)
+		target := player(10)
+		b.Add(caster)
+		b.Add(target)
+		skill := data.ProfessionSkill{ID: 58, Name: "自给自足"}
+		var events []Event
+		b.useProfessionSkill(caster, Command{Target: target.Slot, ProfessionSkill: &skill, ProfessionRank: tc.rank}, &events)
+		attack, defense := 20+2*tc.rank, -10-2*tc.rank
+		if caster.professionModifiers[professionAttackMod] != (professionModifier{attack, tc.turns}) ||
+			caster.professionModifiers[professionDefenseMod] != (professionModifier{defense, tc.turns}) ||
+			target.professionModifiers != ([3]professionModifier{}) {
+			t.Fatalf("rank %d: ENRAGE did not affect only the caster", tc.rank)
+		}
+		events = nil
+		for range tc.turns {
+			caster.tickProfessionModifiers(&events)
+		}
+		if len(events) != 2 || events[0].StatVal != -attack || events[1].StatVal != -defense {
+			t.Fatalf("rank %d: wrong expiry: %+v", tc.rank, events)
+		}
 	}
 }
 
