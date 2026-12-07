@@ -425,6 +425,7 @@ func (w *World) gmCommand(e *entity, text string) bool {
 			return usage()
 		}
 		c.Vital, c.Str, c.Tgh, c.Dex = v[0], v[1], v[2], v[3]
+		c.ToughRemainder = 0
 		c.HP = -1
 		changed()
 		s := w.stats(e)

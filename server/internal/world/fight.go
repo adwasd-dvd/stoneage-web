@@ -313,10 +313,13 @@ type workStats struct {
 
 func (w *World) stats(e *entity) workStats {
 	c := e.char
-	d := battle.Derive(float64(c.Vital*100), float64(c.Str*100), float64(c.Tgh*100), float64(c.Dex*100))
+	d := battle.Derive(float64(c.Vital*100), float64(c.Str*100), float64(rawToughness(&c)), float64(c.Dex*100))
 	baseMP := 100
 	if c.Profession == professionWizard {
 		baseMP = 150
+	}
+	if c.ProfessionBaseMP > 0 {
+		baseMP = c.ProfessionBaseMP
 	}
 	s := workStats{Atk: d.Atk, Def: d.Def, Quick: d.Quick, MaxHP: d.HP, MaxMP: baseMP, Charm: c.Charm, Luck: max(1, e.char.Luck),
 		Attr: [4]int{c.Earth * 10, c.Water * 10, c.Fire * 10, c.Wind * 10}}
@@ -356,7 +359,7 @@ func (w *World) playerFighter(e *entity, slot int) *battle.Fighter {
 	}
 	f := &battle.Fighter{Slot: slot, Name: c.Name, Sprite: e.sprite, Level: c.Level, HP: hp, MaxHP: s.MaxHP,
 		MP: min(c.MP, s.MaxMP), MaxMP: s.MaxMP, Atk: s.Atk, Def: s.Def, Quick: s.Quick, Charm: s.Charm,
-		Base: [4]float64{float64(c.Vital * 100), float64(c.Str * 100), float64(c.Tgh * 100), float64(c.Dex * 100)},
+		Base: [4]float64{float64(c.Vital * 100), float64(c.Str * 100), float64(rawToughness(&c)), float64(c.Dex * 100)},
 		Attr: s.Attr, Luck: s.Luck, HitBonus: s.HitBonus, Parry: s.Parry, EquippedMagic: s.EquippedMagic,
 		Player: true, CharID: int(c.ID), Weapon: -1, DuelPoints: c.DP}
 	if wp := w.weapon(e); wp != nil {
@@ -1131,7 +1134,7 @@ func (w *World) statusOf(e *entity) *proto.Status {
 // 本身 = 只按体腕耐敏换算（battle.Derive），装备 = 装备加减（equipMods），会心 / 回避是装备给的加成（原版 CHAR_WORKFIXCRITICAL 等）。
 func (w *World) charDetail(e *entity, s workStats) []string {
 	c := e.char
-	d := battle.Derive(float64(c.Vital*100), float64(c.Str*100), float64(c.Tgh*100), float64(c.Dex*100))
+	d := battle.Derive(float64(c.Vital*100), float64(c.Str*100), float64(rawToughness(&c)), float64(c.Dex*100))
 	sign := func(v int) string {
 		if v >= 0 {
 			return fmt.Sprintf("+%d", v)

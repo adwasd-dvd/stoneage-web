@@ -47,6 +47,8 @@ type Character struct {
 	Profession, ProfessionLevel, ProfessionPoints int
 	ProfessionResist                              [3]int
 	ProfessionSkills                              string // JSON learning order and raw proficiency.
+	ProfessionBaseMP                              int    // Zero uses the class default.
+	ToughRemainder                                int    // Hundredths omitted by the status window.
 	// 当前 HP（-1 表示满）、MP、未分配的升级点数（原版 CHAR_SKILLUPPOINT）
 	HP, MP, Points int
 	// 金钱与道具（道具是世界层序列化的 JSON：9 个装备位 + 45 格道具栏）
@@ -218,6 +220,8 @@ var migrations = []string{
 	`ALTER TABLE characters ADD COLUMN profession_ice_resist INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE characters ADD COLUMN profession_thunder_resist INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE characters ADD COLUMN profession_skills TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE characters ADD COLUMN profession_base_mp INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE characters ADD COLUMN tough_remainder INTEGER NOT NULL DEFAULT 0`,
 }
 
 // OpenSQLite 打开（必要时创建）数据库文件。
@@ -343,13 +347,13 @@ func (s *sqliteStore) Authenticate(ctx context.Context, name, password string) (
 
 const charCols = `id, account_id, name, sprite, level, hometown, floor, x, y, dir,
 	face, vital, str, tgh, dex, earth, water, fire, wind, charm, logins, exp, dp, trans, hp, mp, points, gold, items, elder, savepoints, fame, pool, endevent, nowevent, pets, magic, addexp, pig, addressbook, family, luck, luck_time, trans_eq, ai_trail_permit, ai_npc_receipts, ai_trail_aid_claimed,
-	profession, profession_level, profession_points, profession_fire_resist, profession_ice_resist, profession_thunder_resist, profession_skills`
+	profession, profession_level, profession_points, profession_fire_resist, profession_ice_resist, profession_thunder_resist, profession_skills, profession_base_mp, tough_remainder`
 
 func scanChar(row interface{ Scan(...any) error }) (Character, error) {
 	var c Character
 	err := row.Scan(&c.ID, &c.AccountID, &c.Name, &c.Sprite, &c.Level, &c.Hometown, &c.Floor, &c.X, &c.Y, &c.Dir,
 		&c.Face, &c.Vital, &c.Str, &c.Tgh, &c.Dex, &c.Earth, &c.Water, &c.Fire, &c.Wind, &c.Charm, &c.Logins, &c.Exp, &c.DP, &c.Trans, &c.HP, &c.MP, &c.Points, &c.Gold, &c.Items, &c.Elder, &c.SavePoints, &c.Fame, &c.Pool, &c.EndEvents, &c.NowEvents, &c.Pets, &c.Magic, &c.AddExp, &c.Pig, &c.AddressBook, &c.Family, &c.Luck, &c.LuckTime, &c.TransEq, &c.TrailPermit, &c.AINPCReceipts, &c.AITrailAidClaimed,
-		&c.Profession, &c.ProfessionLevel, &c.ProfessionPoints, &c.ProfessionResist[0], &c.ProfessionResist[1], &c.ProfessionResist[2], &c.ProfessionSkills)
+		&c.Profession, &c.ProfessionLevel, &c.ProfessionPoints, &c.ProfessionResist[0], &c.ProfessionResist[1], &c.ProfessionResist[2], &c.ProfessionSkills, &c.ProfessionBaseMP, &c.ToughRemainder)
 	return c, err
 }
 
@@ -405,10 +409,10 @@ func insertCharacter(ctx context.Context, c Character, exec func(context.Context
 	c.Elder = c.Hometown // CHAR_getInitElderPosition：新角色的记录点是出生村落的长老
 	res, err := exec(ctx, `INSERT INTO characters(account_id, name, sprite, level, hometown, floor, x, y, dir, created_at,
 		face, vital, str, tgh, dex, earth, water, fire, wind, charm, logins, exp, dp, trans, hp, mp, points, gold, items, elder, savepoints, fame, pool, endevent, nowevent, pets, magic, addexp, pig, addressbook, family, luck, luck_time, trans_eq,
-		profession, profession_level, profession_points, profession_fire_resist, profession_ice_resist, profession_thunder_resist, profession_skills)
-		VALUES(?,?,?,?,?,?,?,?,?,?, ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, ?,?,?,?,?,?,?)`, c.AccountID, c.Name, c.Sprite, c.Level, c.Hometown, c.Floor, c.X, c.Y, c.Dir, time.Now().Unix(),
+		profession, profession_level, profession_points, profession_fire_resist, profession_ice_resist, profession_thunder_resist, profession_skills, profession_base_mp, tough_remainder)
+		VALUES(?,?,?,?,?,?,?,?,?,?, ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, ?,?,?,?,?,?,?,?,?)`, c.AccountID, c.Name, c.Sprite, c.Level, c.Hometown, c.Floor, c.X, c.Y, c.Dir, time.Now().Unix(),
 		c.Face, c.Vital, c.Str, c.Tgh, c.Dex, c.Earth, c.Water, c.Fire, c.Wind, c.Charm, c.Logins, c.Exp, c.DP, c.Trans, c.HP, c.MP, c.Points, c.Gold, c.Items, c.Elder, c.SavePoints, c.Fame, c.Pool, c.EndEvents, c.NowEvents, c.Pets, c.Magic, c.AddExp, c.Pig, c.AddressBook, c.Family, c.Luck, c.LuckTime, c.TransEq,
-		c.Profession, c.ProfessionLevel, c.ProfessionPoints, c.ProfessionResist[0], c.ProfessionResist[1], c.ProfessionResist[2], c.ProfessionSkills)
+		c.Profession, c.ProfessionLevel, c.ProfessionPoints, c.ProfessionResist[0], c.ProfessionResist[1], c.ProfessionResist[2], c.ProfessionSkills, c.ProfessionBaseMP, c.ToughRemainder)
 	if err != nil {
 		if isUnique(err) {
 			return Character{}, ErrExists
@@ -475,11 +479,11 @@ func (s *sqliteStore) SaveProgress(ctx context.Context, c Character) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE characters SET level=?, exp=?, dp=?, charm=?, hp=?, mp=?, points=?,
 		vital=?, str=?, tgh=?, dex=?, earth=?, water=?, fire=?, wind=?, trans=?, gold=?, items=?, elder=?, savepoints=?, fame=?, pool=?, endevent=?, nowevent=?, pets=?, magic=?, addexp=?, pig=?, addressbook=?, family=?,
 		luck=?, luck_time=?, trans_eq=?, ai_trail_permit=?, ai_npc_receipts=?, ai_trail_aid_claimed=?,
-		profession=?, profession_level=?, profession_points=?, profession_fire_resist=?, profession_ice_resist=?, profession_thunder_resist=?, profession_skills=? WHERE id = ?`,
+		profession=?, profession_level=?, profession_points=?, profession_fire_resist=?, profession_ice_resist=?, profession_thunder_resist=?, profession_skills=?, profession_base_mp=?, tough_remainder=? WHERE id = ?`,
 		c.Level, c.Exp, c.DP, c.Charm, c.HP, c.MP, c.Points, c.Vital, c.Str, c.Tgh, c.Dex, c.Earth, c.Water, c.Fire, c.Wind, c.Trans,
 		c.Gold, c.Items, c.Elder, c.SavePoints, c.Fame, c.Pool, c.EndEvents, c.NowEvents, c.Pets, c.Magic, c.AddExp, c.Pig, c.AddressBook, c.Family,
 		c.Luck, c.LuckTime, c.TransEq, c.TrailPermit, c.AINPCReceipts, c.AITrailAidClaimed,
-		c.Profession, c.ProfessionLevel, c.ProfessionPoints, c.ProfessionResist[0], c.ProfessionResist[1], c.ProfessionResist[2], c.ProfessionSkills, c.ID)
+		c.Profession, c.ProfessionLevel, c.ProfessionPoints, c.ProfessionResist[0], c.ProfessionResist[1], c.ProfessionResist[2], c.ProfessionSkills, c.ProfessionBaseMP, c.ToughRemainder, c.ID)
 
 	return err
 }

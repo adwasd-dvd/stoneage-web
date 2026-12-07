@@ -403,6 +403,11 @@ func (w *World) Enter(c store.Character, cl Client) {
 		}
 		e.inv = parseInventory(c.Items)
 		w.unequipProfession(e)
+		if migrateProfessionSkills(e) {
+			_, limit := w.maxHPMP(e)
+			e.char.MP = min(e.char.MP, limit)
+			w.saveProgress(e)
+		}
 
 		e.pets = parsePets(c.Pets)
 		e.magic = parseMagic(c.Magic)
