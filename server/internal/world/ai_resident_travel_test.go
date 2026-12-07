@@ -1029,7 +1029,8 @@ func TestResidentLeavesCrowdedGateUntilAnActualTrainingRouteOpens(t *testing.T) 
 		e := w.placeAIActor(p, fishingOutskirts, 114, 662)
 		e.char.Level, e.char.HP, e.char.Gold, e.char.Charm, e.noenemy = 52, -1, 120, 100, 1
 		pet := w.petAt(e, e.pets.Battle)
-		pet.Level = 25
+		// A capped pet cannot use Abu practice while waiting for the sea route.
+		pet.Level, pet.LimitLevel = 25, 25
 		now := w.now()
 		w.now = func() time.Time { return now }
 		w.seekResidentTraining(e)
@@ -1043,7 +1044,7 @@ func TestResidentLeavesCrowdedGateUntilAnActualTrainingRouteOpens(t *testing.T) 
 		if e.floor != fishingVillage || !trial.gateLayover || max(abs(e.x-door.x), abs(e.y-door.y)) < 8 {
 			t.Errorf("resident should wait inside away from the gate: map %d (%d,%d), %q", e.floor, e.x, e.y, p.goal)
 		}
-		pet.Level, pet.VariableAI = 40, 10000
+		pet.Level, pet.VariableAI, pet.LimitLevel = 40, 10000, 0
 		pet.HP = w.petMaxHP(pet)
 		now = now.Add(time.Minute)
 		if w.stepResidentGateLayover(e) || trial.gateLayover {
