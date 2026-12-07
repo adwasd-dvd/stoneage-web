@@ -59,11 +59,18 @@ func (w *World) noteResidentStall(e *entity, kind string, attempts ...residentSt
 		}
 	}
 	for _, attempt := range attempts {
-		if attempt.Result == "" || s.count == len(s.attempts) || slices.Contains(s.attempts[:s.count], attempt) {
+		if attempt.Direction == "" || attempt.Result == "" {
 			continue
 		}
-		s.attempts[s.count] = attempt
-		s.count++
+		i := slices.IndexFunc(s.attempts[:s.count], func(previous residentStallAttempt) bool {
+			return previous.Direction == attempt.Direction
+		})
+		if i >= 0 {
+			s.attempts[i] = attempt
+		} else if s.count < len(s.attempts) {
+			s.attempts[s.count] = attempt
+			s.count++
+		}
 	}
 	s.lastAttempt = now
 }
@@ -77,10 +84,7 @@ func (w *World) reviewResidentStall(e *entity, now time.Time) {
 	if e.busy() || now.Before(s.nextReview) || s.count < 2 {
 		return
 	}
-	differentDirections := slices.ContainsFunc(s.attempts[1:s.count], func(attempt residentStallAttempt) bool {
-		return attempt.Direction != s.attempts[0].Direction
-	})
-	if !differentDirections || s.count < residentStallAttempts &&
+	if s.count < residentStallAttempts &&
 		(!s.exhausted || s.lastAttempt.Sub(s.firstAttempt) < residentStallConfirm || now.Sub(s.lastAttempt) > 45*time.Second) {
 		return
 	}
@@ -102,6 +106,7 @@ type residentStallFacts struct {
 	TrialForecast        string                 `json:"trialForecast,omitempty"`
 	MapID                int                    `json:"mapId"`
 	Attempts             []residentStallAttempt `json:"attempts"`
+	OptionsExhausted     bool                   `json:"optionsExhausted"`
 	RecallBlockers       []string               `json:"recallBlockers,omitempty"`
 	BattlePetLoyalty     *int                   `json:"battlePetLoyalty,omitempty"`
 	BattlePetHP          *int                   `json:"battlePetHealthPercent,omitempty"`
@@ -166,7 +171,7 @@ func (w *World) startResidentStallAssist(e *entity, offered, chosen string) bool
 }
 
 func (w *World) residentStallFacts(e *entity, stall residentStall) *residentStallFacts {
-	facts := &residentStallFacts{MapID: e.floor, Attempts: stall.attempts[:stall.count]}
+	facts := &residentStallFacts{MapID: e.floor, Attempts: stall.attempts[:stall.count], OptionsExhausted: stall.exhausted}
 	if e.eventNow(31) {
 		if plan, ok := playerAssistPlan(playerQuestPrefix + "five-brothers"); ok {
 			facts.TrialForecast = w.residentQuestTrialBlock(e, plan)

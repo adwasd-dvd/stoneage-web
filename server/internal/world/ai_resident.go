@@ -608,6 +608,12 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		c := e.aiActor.resident.circuit
 		if e.floor != c.villageFloor && e.floor != c.homeFloor && e.floor != c.clinicFloor &&
 			!residentShopInterior(e) && !residentHasFreight(e) && !noWarpFloors[e.floor] {
+			if shortfall <= 0 && (e.floor == 300 || e.floor == dannaVillageFloor || e.floor == dannaClinicFloor) &&
+				w.residentFiveBrothersRetreat(e) {
+				// An optional sale at the home market cannot justify using
+				// the protected quest's local retreat as a trip home.
+				return false
+			}
 			if sale, _ := w.residentBestTownSale(e); sale.shop == nil {
 				return false
 			}
@@ -941,20 +947,29 @@ func (w *World) residentNeedsClinic(e *entity) bool {
 	return (e.char.HP >= 0 && e.char.HP < hp) || e.char.MP < mp || w.petsHurt(e)
 }
 
+func (w *World) residentClinicTreatment(e, nurse *entity) (health, energy bool) {
+	hp, mp := w.maxHPMP(e)
+	health, energy = e.char.HP >= 0 && e.char.HP < hp, e.char.MP < mp
+	if w.aiActors.adaptiveTraining {
+		energy = energy && e.char.MP*5 < mp*2 && w.residentHasHealingSpirit(e) &&
+			w.residentDiscretionaryGold(e) >= 2*healerCost(e, nurse, false, true)
+	}
+	if (health || energy) && e.char.Gold >= healerCost(e, nurse, health, energy) {
+		return health, energy
+	}
+	return w.aiActors.adaptiveTraining && health && e.char.Gold >= healerCost(e, nurse, true, false), false
+}
+
 func (w *World) residentClinic(e *entity) {
 	for _, n := range w.floors[e.floor] {
 		if n.npc == nil || n.npc.Function != "WindowHealer" || !nearDialogueNPC(e, n) || chebyshev(e, n) > healerRange(n) {
 			continue
 		}
 		if w.residentNeedsClinic(e) {
-			hp, mp := w.maxHPMP(e)
+			hp, _ := w.maxHPMP(e)
 			oldHP, oldGold := e.char.HP, e.char.Gold
-			healHealth, healEnergy := e.char.HP >= 0 && e.char.HP < hp, e.char.MP < mp
-			if w.aiActors.adaptiveTraining {
-				healEnergy = healEnergy && e.char.MP*5 < mp*2 && w.residentHasHealingSpirit(e) &&
-					w.residentDiscretionaryGold(e) >= 2*healerCost(e, n, false, true)
-			}
-			if (healHealth || healEnergy) && e.char.Gold >= healerCost(e, n, healHealth, healEnergy) {
+			healHealth, healEnergy := w.residentClinicTreatment(e, n)
+			if healHealth || healEnergy {
 				choice := healAll
 				switch {
 				case !healEnergy:
@@ -964,11 +979,6 @@ func (w *World) residentClinic(e *entity) {
 				}
 				w.face(e, n)
 				w.healerReply(e, n, choice, BtnYes, "")
-				e.window = nil
-			} else if w.aiActors.adaptiveTraining && e.char.HP >= 0 && e.char.HP < hp &&
-				e.char.Gold >= healerCost(e, n, true, false) {
-				w.face(e, n)
-				w.healerReply(e, n, healHP, BtnYes, "")
 				e.window = nil
 			}
 			if w.aiActors.adaptiveTraining && w.petsHurt(e) {
