@@ -1,6 +1,9 @@
 package main
 
-import _ "embed"
+import (
+	"bytes"
+	_ "embed"
+)
 
 //go:embed client_compat/profession_battle.js
 var clientProfessionBattle []byte
@@ -44,14 +47,6 @@ export class BattleScreen {
         steps.push(this.waitStep(1, () => { a.f.boundary = e.statVal ?? 0; }));
         break;
       case "stat": {`,
-		`      if (a.status > 0 && !a.dead) this.animAt(STATUS_SPR[a.status], a.x, a.y - 64, now);`,
-		`      if (a.f.boundary > 0 && a.f.boundary < ELEM.length && !a.dead) {
-        this.host.ui.texts.push({ x: a.x, y: a.y - 46, text: ELEM[a.f.boundary] + "结界", color: FONT.AQUA, align: "center" });
-      }
-      if (a.status >= 11 && a.status <= 14 && !a.dead) {
-        const name = ["水附体", "冰箭降敏", "嗜血蛊", "恐惧"][a.status - 11];
-        this.host.ui.texts.push({ x: a.x, y: a.y - 64, text: name, color: FONT.AQUA, align: "center" });
-      } else if (a.status > 0 && !a.dead) this.animAt(STATUS_SPR[a.status], a.x, a.y - 64, now);`,
 		`          if (e.petDamage > 0) this.popup(a, now, { text: String(e.petDamage), color: FONT.PURPLE, dy: 25 });
           a.play(ANIM.DAMAGE, now);`,
 		`          if (e.petDamage > 0) this.popup(a, now, { text: String(e.petDamage), color: FONT.PURPLE, dy: 25 });
@@ -77,7 +72,29 @@ export class BattleScreen {
         break;
       case "vanish":
         // 守之精灵`,
-		`      case "reflect": {`, `      case "trap": {
+		`        const name = ["回避", "攻", "防", "敏"][e.stat - 37] ?? "";`,
+		`        if (e.stat === 1) {
+          steps.push(this.waitStep(350, (now) => {
+            t.hp = e.hp;
+            this.popup(t, now, { text: String(Math.abs(e.statVal)), color: FONT.RED });
+          }));
+          break;
+        }
+        const name = ["回避", "攻", "防", "敏"][e.stat - 37] ?? "";`,
+		`      this.animOnce(userEffect, a.x, a.y, now);`,
+		`      const readyEffect = Number(first.att?.split("|")[5]);
+      if (readyEffect) this.animOnce(readyEffect, a.x - 8, a.y - 51, now);
+      else this.animOnce(userEffect, a.x, a.y, now);`)
+	if updated == nil {
+		return battle
+	}
+	updated = patchProfessionBattleStatus(updated)
+	if updated == nil {
+		return battle
+	}
+	if !bytes.Contains(updated, []byte(`      case "trap": {`)) {
+		updated = replaceClientScript(updated,
+			`      case "reflect": {`, `      case "trap": {
         sfx(hitSe, a.x);
         this.hitMark(a, now, false, false);
         this.popup(a, now, { text: String(e.damage), color: FONT.RED });
@@ -107,23 +124,34 @@ export class BattleScreen {
         }
         return;
       }
-      case "reflect": {`,
-		`        const name = ["回避", "攻", "防", "敏"][e.stat - 37] ?? "";`,
-		`        if (e.stat === 1) {
-          steps.push(this.waitStep(350, (now) => {
-            t.hp = e.hp;
-            this.popup(t, now, { text: String(Math.abs(e.statVal)), color: FONT.RED });
-          }));
-          break;
-        }
-        const name = ["回避", "攻", "防", "敏"][e.stat - 37] ?? "";`,
-		`      this.animOnce(userEffect, a.x, a.y, now);`,
-		`      const readyEffect = Number(first.att?.split("|")[5]) || userEffect;
-      this.animOnce(readyEffect, a.x, a.y, now);`)
-	if updated == nil {
-		return battle
+      case "reflect": {`)
+		if updated == nil {
+			return battle
+		}
 	}
 	return updated
+}
+
+func patchProfessionBattleStatus(battle []byte) []byte {
+	const boundary = `      if (a.f.boundary > 0 && a.f.boundary < ELEM.length && !a.dead) {
+        this.host.ui.texts.push({ x: a.x, y: a.y - 46, text: ELEM[a.f.boundary] + "结界", color: FONT.AQUA, align: "center" });
+      }
+`
+	const modern = `        const control = CONTROL_STATUS[a.status];`
+	if bytes.Contains(battle, []byte(modern)) {
+		return replaceClientScript(battle,
+			`      // 异常状态动画（katino）
+      if (!a.dead) {`, boundary+`      // 异常状态动画（katino）
+      if (!a.dead) {`,
+			modern, `        const control = (a.status >= 11 && a.status <= 14
+          ? ["水附体", "冰箭降敏", "嗜血蛊", "恐惧"][a.status - 11] : null) ?? CONTROL_STATUS[a.status];`)
+	}
+	return replaceClientScript(battle,
+		`      if (a.status > 0 && !a.dead) this.animAt(STATUS_SPR[a.status], a.x, a.y - 64, now);`,
+		boundary+`      if (a.status >= 11 && a.status <= 14 && !a.dead) {
+        const name = ["水附体", "冰箭降敏", "嗜血蛊", "恐惧"][a.status - 11];
+        this.host.ui.texts.push({ x: a.x, y: a.y - 64, text: name, color: FONT.AQUA, align: "center" });
+      } else if (a.status > 0 && !a.dead) this.animAt(STATUS_SPR[a.status], a.x, a.y - 64, now);`)
 }
 
 func patchProfessionField(main, menus []byte) ([]byte, []byte) {

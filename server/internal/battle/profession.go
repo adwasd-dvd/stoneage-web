@@ -86,6 +86,8 @@ func ProfessionUse(skill data.ProfessionSkill, proficiency int) (ProfessionSkill
 		use.Rank = ProfessionMagicRank(proficiency)
 		use.MP = [...]int{0, 30, 30, 40, 40, 60, 60, 70, 70, 80, 80}[use.Rank]
 	case 22, 23, 24, 38, 39, 40, 46, 48, 50, 51, 54:
+	case 41:
+		use.TargetMode = data.MagicTargetOneRow
 	case 35, 36, 37, 59, 60, 61:
 		use.Self = true
 	case 56:
@@ -202,6 +204,10 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 		if b.ValidProfessionTarget(f, c.Target, ProfessionSkillUse{TargetMode: mode}) {
 			b.useProfessionAreaMagic(f, c, mode, ev)
 		}
+		return
+	}
+	if skill.ID == 41 {
+		b.useProfessionConvolute(f, c, ev)
 		return
 	}
 	if c.Target < 0 || c.Target >= Slots {
