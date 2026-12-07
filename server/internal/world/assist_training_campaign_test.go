@@ -48,8 +48,8 @@ func TestTrainingCampaignAdvancesFromFishingRecordPoint(t *testing.T) {
 	record := data.Hometowns[1]
 	c := newChar(t, db, "campaign-player", record.Floor, record.X, record.Y)
 	c.Hometown, c.Elder, c.Level = 1, -1, 1
-	// A well-equipped fixture makes it possible to replay the full schedule quickly.
-	c.Vital, c.Str, c.Tgh, c.Dex = 500, 500, 500, 500
+	// Isolate routing and XP thresholds from high-level encounter difficulty.
+	c.Vital, c.Str, c.Tgh, c.Dex = 5000, 5000, 5000, 5000
 	client := &fakeClient{}
 	w.Enter(c, client)
 	id := int(c.ID)
@@ -642,5 +642,43 @@ func testResidentEarnsActivityXP(t *testing.T, intent string) {
 			w.stepAIResident(e)
 		}
 		t.Errorf("wanted=%q positive settlements=%d last intent=%q goal=%q floor=%d", intent, settlements, p.resident.intent.Goal, p.goal, e.floor)
+	})
+}
+
+func TestTrainingCampaignPausesAfterNativeDefeat(t *testing.T) {
+	w, db, game := trainingCampaignTestWorld(t)
+	c := newChar(t, db, "campaign-defeat", 60051, 1, 1)
+	c.Level, c.Hometown, c.Elder = 133, 1, -1
+	client := &fakeClient{}
+	w.Enter(c, client)
+	id := int(c.ID)
+	w.Do(func() {
+		e := w.players[id]
+		stop := w.trainingCampaignStop(e)
+		w.placeOnFloor(e, stop.floor, stop.x, stop.y, e.dir)
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: trainingCampaignID, Action: "start"})
+	w.Do(func() {
+		e := w.players[id]
+		area := game.Battle.AreaAt(e.floor, e.x, e.y)
+		if area == nil || area.Index != 880 || e.assistTask == nil {
+			t.Error("missing final training area or campaign")
+			return
+		}
+		w.startBattle(e, area)
+		if e.fight == nil {
+			t.Error("native training encounter did not start")
+			return
+		}
+		e.fight.b.F[e.fight.slot].HP = 0
+		w.endBattle(e.fight.room, 1)
+		w.tickPlayerAssistTasks()
+		if e.assistTask == nil || e.assistTask.state != "paused" || e.assistTask.training.wins != 0 || e.fight != nil {
+			t.Error("defeated campaign should remain paused with no wins")
+		}
+		result, ok := find[*proto.BattleEnd](client.take())
+		if !ok || result.Result != "lose" || result.Exp != 0 {
+			t.Errorf("unexpected defeat settlement: %+v", result)
+		}
 	})
 }
