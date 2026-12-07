@@ -124,4 +124,7 @@ func TestResidentAngelMissionInvitesAndTransfersBoundToken(t *testing.T) {
 			}
 		}
 	})
+	if panics := w.Panics(); panics != 0 {
+		t.Fatalf("isolated world caught %d panics", panics)
+	}
 }
