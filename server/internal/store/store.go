@@ -117,6 +117,8 @@ type Store interface {
 	GetKV(ctx context.Context, key string) (string, error)
 	GetPetDepot(ctx context.Context, accountID int64) (string, error)
 	CommitPetDepot(ctx context.Context, c Character, before, after string) error
+	GetItemDepot(ctx context.Context, accountID int64) (string, error)
+	CommitItemDepot(ctx context.Context, c Character, before, after string) error
 	// AllCharacters 列出所有没删除的角色（开机时换算旧存档用）；SaveExpPets 只写回经验与宠物栏
 	AllCharacters(ctx context.Context) ([]Character, error)
 	SaveExpPets(ctx context.Context, charID int64, exp int, pets string) error
