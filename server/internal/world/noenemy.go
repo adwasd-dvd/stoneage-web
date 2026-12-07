@@ -53,6 +53,13 @@ func (w *World) eqNoenemy(e *entity) int {
 
 // encounterBlocked 是 CHAR_walk 的 noen：驱魔中、或装着太阳神的首饰而这一层在它的楼层表里，就不遇敌（遇敌值也不加）。
 func (w *World) encounterBlocked(e *entity) bool {
+	if e.inv != nil {
+		for _, it := range e.inv[:data.EquipSlots] {
+			if it != nil && it.ID == angelTokenID && it.AngelMissionID != 0 {
+				return true
+			}
+		}
+	}
 	if noEnemyFloor(e.floor) {
 		return false
 	}

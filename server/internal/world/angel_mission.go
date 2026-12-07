@@ -3,6 +3,7 @@ package world
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -184,6 +185,9 @@ func (w *World) answerAngelOffer(p *entity, id int64, button int) {
 		if next[slot] == nil {
 			token := w.newItem(defs[placed])
 			token.AngelMissionID = m.ID
+			if token.ID == angelTokenID {
+				token.Memo = fmt.Sprintf("精灵使者 %s 的信物，装备后不遇敌。", p.name)
+			}
 			next[slot] = token
 			placed++
 		}
@@ -207,4 +211,82 @@ func (w *World) answerAngelOffer(p *entity, id int64, button int) {
 	p.inv, p.char.Items = &next, next.String()
 	w.sendInventory(p)
 	w.sysMsg(p, "得到使者和勇者的信物，请将勇者的信物转交给勇者。", colorYellow)
+}
+
+// assignedAngelToken verifies that the token belongs to the user's current
+// assignment. Either participant may use either token, with different effects.
+func (w *World) assignedAngelToken(e *entity, it *Item) (store.AngelMission, bool) {
+	if it.AngelMissionID == 0 || e.aiActor != nil {
+		return store.AngelMission{}, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	m, err := w.db.FindAngelMission(ctx, e.char.ID)
+	return m, err == nil && m.ID == it.AngelMissionID
+}
+
+// These are the native named restrictions in checkUnlawWarpFloor. The optional
+// TIME_TICKET and server-configured restricted lists are separate extensions.
+func angelTokenWarpBlocked(floor int) bool {
+	switch floor {
+	case 887, 117, 1042, 2032, 3032, 4032, 5032, 6032, 7032, 8032, 9032,
+		8015, 8027, 8028, 8029, 154, 155, 156, 157, 8513, 8519, 8520:
+		return true
+	}
+	return false
+}
+
+func (w *World) useAngelMissionToken(e *entity, it *Item) {
+	m, ok := w.assignedAngelToken(e, it)
+	if !ok {
+		w.sysMsg(e, "这并不是属于你的信物。", colorYellow)
+		return
+	}
+	asAngel := e.char.ID == m.AngelID
+	angelToken := it.ID == angelTokenID
+	if asAngel == angelToken {
+		if m.State == store.AngelMissionExpired || m.Deadline != 0 && m.Deadline <= w.now().Unix() {
+			w.sysMsg(e, "很可惜，使者和勇者并没有在时限内完成使命。", colorYellow)
+			return
+		}
+		remaining := max(int64(0), m.Deadline-w.now().Unix())
+		hours, minutes := remaining/3600, remaining%3600/60
+		if m.State == store.AngelMissionHeroComplete {
+			w.sysMsg(e, fmt.Sprintf("使命已经完成了，可以去领奖了，还剩 %d 小时 %d 分。", hours, minutes), colorYellow)
+		} else if mission, ok := w.game.AngelMissions[m.Mission]; m.State == store.AngelMissionActive && ok {
+			if asAngel {
+				w.sysMsg(e, fmt.Sprintf("请把勇者的信物交给勇者。%s，还剩 %d 小时 %d 分。", mission.Detail, hours, minutes), colorYellow)
+			} else {
+				w.sysMsg(e, fmt.Sprintf("你的使命是 %s，还剩 %d 小时 %d 分。", mission.Detail, hours, minutes), colorYellow)
+			}
+		}
+		return
+	}
+	if asAngel && e.party != nil {
+		w.sysMsg(e, "组队中无法传送。", colorYellow)
+		return
+	}
+	if angelTokenWarpBlocked(e.floor) {
+		w.sysMsg(e, "你所在的地方无法传送。", colorYellow)
+		return
+	}
+	if asAngel && w.hasItemWhere(e, func(def *data.ItemDef) bool { return def.DropAtLogout }) {
+		w.sysMsg(e, "携带登出后消失的道具时无法使用。", colorYellow)
+		return
+	}
+	targetID := m.AngelID
+	if asAngel {
+		targetID = m.HeroID
+	}
+	target := w.players[int(targetID)]
+	if target == nil || target.floor <= 0 {
+		w.sysMsg(e, "对方目前不在线上或不在本线路。", colorYellow)
+		return
+	}
+	if angelTokenWarpBlocked(target.floor) {
+		w.sysMsg(e, "对象所在的地方无法传送过去。", colorYellow)
+		return
+	}
+	w.sysMsg(e, fmt.Sprintf("传送至 %s 身边。", target.name), colorYellow)
+	w.warpTo(e, target.floor, target.x, target.y)
 }

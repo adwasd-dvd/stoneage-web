@@ -64,6 +64,12 @@ func (w *World) ItemUse(charID, slot, target int) {
 		if def == nil {
 			return
 		}
+		if def.UseFunc == "ITEM_AngelToken" || def.UseFunc == "ITEM_HeroToken" {
+			if target == 0 {
+				w.useAngelMissionToken(e, e.inv[slot])
+			}
+			return
+		}
 		if def.UseFunc == "ITEM_useLearnRideCode" {
 			w.learnRideItem(e, slot, def)
 			return

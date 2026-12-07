@@ -3,6 +3,7 @@ package world
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -157,6 +158,36 @@ func TestAngelMissionInvitationAndTokenIssue(t *testing.T) {
 			t.Error("original condition should recognize the angel, and await the hero token handoff")
 		}
 	})
+	angelClient.take()
+	w.ItemUse(id, len(bag)-2, 0)
+	briefing, _ := find[*proto.ChatMsg](angelClient.take())
+	if briefing == nil || !strings.Contains(briefing.Text, missions[2].Detail) {
+		t.Fatalf("expected the angel's own token to present the assigned mission: %+v", briefing)
+	}
+	w.Do(func() {
+		angelEntity, heroEntity := w.players[id], w.players[int(hero.ID)]
+		heroEntity.x, heroEntity.y = angelEntity.x+1, angelEntity.y
+	})
+	w.ItemUse(id, len(bag)-1, 0)
+	w.Do(func() {
+		angelEntity, heroEntity := w.players[id], w.players[int(hero.ID)]
+		if angelEntity.x != heroEntity.x || angelEntity.y != heroEntity.y {
+			t.Error("using the counterpart's token should warp near the bound hero")
+		}
+		token := angelEntity.inv[len(bag)-2]
+		if w.canEquip(heroEntity, token, data.SlotDeco1) == nil {
+			t.Error("another player must not equip the angel's token")
+		}
+	})
+	w.ItemMove(id, len(bag)-2, data.SlotDeco1)
+	w.Do(func() {
+		p := w.players[id]
+		if p.inv[data.SlotDeco1] == nil || p.inv[data.SlotDeco1].ID != angelTokenID || !w.encounterBlocked(p) {
+			t.Error("equipping the angel token must block encounters")
+		}
+	})
+	w.ItemMove(id, data.SlotDeco1, len(bag)-2)
+
 	heroID := int(hero.ID)
 	w.Do(func() {
 		a, b := w.players[id], w.players[heroID]

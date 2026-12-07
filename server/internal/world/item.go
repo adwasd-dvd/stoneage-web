@@ -307,6 +307,12 @@ func (w *World) canEquip(e *entity, it *Item, slot int) error {
 	if def == nil {
 		return fmt.Errorf("不明的道具")
 	}
+	if it.ID == angelTokenID {
+		m, ok := w.assignedAngelToken(e, it)
+		if !ok || m.AngelID != e.char.ID {
+			return fmt.Errorf("这并不是属于你的信物，无法装备")
+		}
+	}
 	place := data.EquipSlot(def.Type)
 	if place < 0 {
 		return fmt.Errorf("这个道具不能装备")
