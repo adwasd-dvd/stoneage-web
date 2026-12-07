@@ -97,6 +97,8 @@ type Fighter struct {
 	// KilledRide 表示打倒的人那时骑着宠物（骑宠分到 6 成经验）
 	KilledBy   int
 	KilledRide bool
+	SharedExp  int  // raw EXPSHARE accumulated at the time of each enemy defeat
+	expCounted bool // a defeated enemy has already yielded its shared reward
 	// Ride 是玩家骑着的宠物（BATTLE_getRidePet）：不占位置，攻防速并进骑乘者，挨打时两边分摊伤害（ride.go）
 	Ride *Mount
 	// Mag 是魔法熟练度与抗魔（玩家与宠物，指向世界层的资料，战斗中直接改；敌人为 nil，按等级算）
@@ -329,6 +331,7 @@ type Battle struct {
 	PvP bool
 	// EndWithoutPlayers follows BATTLE_CountAlive in PvE: a pet cannot keep a defeated side in battle.
 	EndWithoutPlayers bool
+	ShareExp          bool
 	rescueAlive       [2]bool // BATTLE_CountAlive includes newly joined rescuers while they await the next round.
 	// OnKnockout runs equipped revival before the action's victory check. It returns restored HP and the item name.
 	OnKnockout func(*Fighter) (int, string)
@@ -510,6 +513,7 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 	})
 
 	var ev []Event
+	b.shareDefeatedEnemyExp()
 	for _, o := range order {
 		f := b.F[o.slot]
 		if f != o.f || !f.Alive() {
@@ -529,6 +533,7 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 			}
 		}
 		b.reviveKnockedOutPlayers(all, &ev)
+		b.shareDefeatedEnemyExp()
 	}
 	b.tickMagicStatus()
 	// 战场属性的回合数：到了就回到无属性（"BV|15|0|"）

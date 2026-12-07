@@ -167,12 +167,14 @@ func petBattle(t *testing.T, share bool) {
 	if p, ok := find[*proto.Pets](lastOf(cl.take())); !ok || p.Battle != slot || p.Pets[0].State != "battle" {
 		t.Fatalf("应改为出战：%+v", p)
 	}
-	before := 0
+	before, rawExp := 0, 0
 	w.Do(func() {
 		p := w.players[id].pets.Pets[slot]
 		p.VariableAI = 100 * 100 // 忠诚度满，一定听话
 		before = p.Exp
-		w.startBattleWith(w.players[id], []*battle.Fighter{enemyFighter(w, ene, 1, battle.EnemySlot(0))}, nil, nil)
+		enemy := enemyFighter(w, ene, 1, battle.EnemySlot(0))
+		rawExp = enemy.Exp
+		w.startBattleWith(w.players[id], []*battle.Fighter{enemy}, nil, nil)
 	})
 	st, ok := find[*proto.BattleStart](cl.take())
 	if !ok {
@@ -215,9 +217,8 @@ func petBattle(t *testing.T, share bool) {
 		t.Fatalf("宠物应打赢：%+v", end)
 	}
 	if share {
-		// 经验共享：人与宠物拿一样多（按两者里较低的等级 20 折算）
-		if len(end.Pets) != 1 || end.Pets[0].Exp <= 0 || end.Exp != end.Pets[0].Exp {
-			t.Errorf("人与宠物应拿一样多的经验：%+v", end)
+		if len(end.Pets) != 1 || end.Pets[0].Exp != battle.KillExp(rawExp, 20, 1) || end.Exp != battle.KillExp(rawExp, 30, 1) {
+			t.Errorf("人与宠物应按各自等级取得经验：%+v", end)
 		}
 	} else if end.Exp != 0 || len(end.Pets) != 1 || end.Pets[0].Exp <= 0 {
 		// 原版：敌人是宠物打倒的，经验给宠物，人没有

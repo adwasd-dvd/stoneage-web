@@ -66,10 +66,11 @@ type fight struct {
 	slot int            // 玩家在战斗中的位置
 	cmd  *battle.Command
 	// pet 是出战的宠物在宠物栏的格位（-1 没带），站在 slot+5；petCmd 是它这回合的指令
-	pet           int
-	petCmd        *battle.Command
-	rescuePending bool // BATTLE_CHARMODE_RESCUE until the next round.
-	swapTo        int  // 这回合要叫出的宠物格位（换宠物的指令）
+	pet            int
+	petCmd         *battle.Command
+	recalledPetExp [PetSlots]int
+	rescuePending  bool // BATTLE_CHARMODE_RESCUE until the next round.
+	swapTo         int  // 这回合要叫出的宠物格位（换宠物的指令）
 	// itemsDirty：装备在战斗中坏掉或损坏等级变了，回合结束时重发道具栏
 	itemsDirty bool
 	petsDirty  bool // 宠物身上的道具磨损了（_TAKE_ITEMDAMAGE_FOR_PET）
@@ -126,6 +127,7 @@ func (w *World) startBattle(e *entity, a *data.EncountArea) {
 func (w *World) startBattleWith(e *entity, enemies []*battle.Fighter, npc *entity, onEnd func(result string, members []*entity)) {
 	b := battle.New(w.rnd)
 	b.EndWithoutPlayers = true
+	b.ShareExp = w.Rules.ShareExp
 	b.GuardScale, b.NoEnemyGuard = w.Rules.EnemyGuardRate, w.Rules.EnemyGuardRate <= 0
 	w.battleSeq++
 	room := &battleRoom{b: b, started: w.now(), npc: npc, onEnd: onEnd, no: w.battleSeq}
@@ -645,17 +647,23 @@ func (w *World) endMember(e *entity, win int) string {
 		c.HP = 1 // 原版：战斗结束时倒下的角色复活为 HP 1
 	}
 	res.Pets = []proto.PetResult{}
-	if res.Result == "win" && !pvp { // PvP 没有经验、石币与道具（dpbattle：改算 DP）
+	if !pvp && (res.Result == "win" || win >= 0 && ft.b.ShareExp) { // BATTLE_Finish settles accumulated PvE experience.
 		// 战斗结束时还活着的才拿得到经验（三份怎么算见 battleExp）
 		charExp, petExp, rideExp := w.battleExp(e, ft)
 		if p.HP > 0 {
 			res.Exp = charExp
 			res.LevelUp = w.gainExp(e, res.Exp)
-			res.Items = w.giveDrops(e, ft.b)
+			if res.Result == "win" {
+				res.Items = w.giveDrops(e, ft.b)
+			}
 		}
-		res.Pets = w.petResult(e, ft, petExp)
-		if p.HP > 0 {
-			res.Pets = append(res.Pets, w.rideResult(e, ft, rideExp)...)
+		if ft.b.ShareExp {
+			res.Pets = w.sharedBattlePetResults(e, ft, petExp, rideExp)
+		} else {
+			res.Pets = w.petResult(e, ft, petExp)
+			if p.HP > 0 {
+				res.Pets = append(res.Pets, w.rideResult(e, ft, rideExp)...)
+			}
 		}
 	}
 	w.settleRide(e, ft)
@@ -686,7 +694,7 @@ func (w *World) endMember(e *entity, win int) string {
 	if p.Escaped {
 		w.leaveParty(e, false) // 逃走：CHAR_DischargePartyNoMsg（队长逃走就解散）
 	}
-	if ft.pet >= 0 || p.Ride != nil {
+	if ft.pet >= 0 || p.Ride != nil || len(res.Pets) > 0 {
 		e.char.Pets = e.pets.String()
 		w.sendPets(e)
 	}
@@ -699,30 +707,22 @@ func (w *World) endMember(e *entity, win int) string {
 // 原版 BATTLE_AddExp（rules.shareExp: false）：各拿自己打倒的敌人，按各自与敌人的等级差折算（KillExp）；
 // 人物与宠物再乘智慧之果（宠物用主人的），骑宠是骑着时打倒的、按骑宠的等级折算后 × 0.6。
 //
-// 经验共享（额外新功能，预设）：人物、出战宠物（含中途收回的那只打倒的）、骑宠打倒的敌人全部加起来，
-// 按战斗结束时还在场的三者里最低的等级折算、乘智慧之果，三者都拿这么多（不是平分）。
+// EXPSHARE takes the per-fighter awards already recorded by the battle engine.
 func (w *World) battleExp(e *entity, ft *fight) (char, pet, ride int) {
 	f := ft.b.F[ft.slot]
 	var rp *Pet
 	if f.Ride != nil && !f.Ride.Fell && e.pets.Ride >= 0 {
 		rp = e.pets.Pets[e.pets.Ride]
 	}
-	if w.Rules.ShareExp {
-		level := e.char.Level
+	if ft.b.ShareExp {
+		char = f.SharedExp
 		if pf := ft.b.F[ft.slot+5]; ft.pet >= 0 && pf != nil && pf.Alive() {
-			level = min(level, pf.Level)
+			pet = pf.SharedExp
 		}
 		if rp != nil {
-			level = min(level, rp.Level)
+			ride = f.Ride.SharedExp
 		}
-		total := 0
-		for _, x := range ft.b.F {
-			if x != nil && x.Enemy() && x.HP <= 0 && (x.KilledBy == ft.slot || x.KilledBy == ft.slot+5) {
-				total += battle.KillExp(x.Exp, level, x.Level)
-			}
-		}
-		n := e.addExp.boost(w.Rules.scaleExp(total))
-		return n, n, n
+		return e.addExp.boost(w.Rules.scaleExp(char)), pet, ride
 	}
 	for _, x := range ft.b.F {
 		if x != nil && x.Enemy() && x.HP <= 0 && x.KilledBy == ft.slot {

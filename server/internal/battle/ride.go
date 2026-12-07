@@ -13,6 +13,7 @@ import "sa/server/internal/data"
 type Mount struct {
 	Name            string
 	Level           int
+	SharedExp       int // raw mount experience awarded while mounted
 	HP, MaxHP       int
 	Atk, Def, Quick int
 	Fell            bool       // 这场战斗里落马了

@@ -152,11 +152,13 @@ func (w *World) settlePet(e *entity, ft *fight) {
 		div = 2
 	}
 	// BATTLE_AddExp：每打倒一只，敌人等级比宠物高时 +AI_FIX_PETGOLDWIN，否则 +AI_FIX_PETWIN
-	for _, f := range petKills(ft) {
-		if f.Level > pf.Level {
-			pf.AIDelta += battle.AIFixPetGoldWin
-		} else {
-			pf.AIDelta += battle.AIFixPetWin
+	if !ft.b.ShareExp {
+		for _, f := range petKills(ft) {
+			if f.Level > pf.Level {
+				pf.AIDelta += battle.AIFixPetGoldWin
+			} else {
+				pf.AIDelta += battle.AIFixPetWin
+			}
 		}
 	}
 	p.addVariableAI(pf.AIDelta)
@@ -172,14 +174,10 @@ func (w *World) settlePet(e *entity, ft *fight) {
 
 // settleRecalled 是收回宠物时的 BATTLE_Exit：HP 写回（倒下的回到 1）、累计的忠诚度变动与倒下的惩罚；
 // 打倒敌人的经验与忠诚度要到战斗结束时还在场才拿得到（BATTLE_AddExp），收回的宠物打倒的敌人不再算给这个位置；
-// 经验共享时改算在主人名下（经验还是大家一起拿，忠诚度不给新叫出来的那只）。
 func (w *World) settleRecalled(e *entity, ft *fight, pf *battle.Fighter) {
 	for _, f := range ft.b.F {
-		if f != nil && f.Enemy() && f.KilledBy == pf.Slot {
+		if !ft.b.ShareExp && f != nil && f.Enemy() && f.KilledBy == pf.Slot {
 			f.KilledBy = -1
-			if w.Rules.ShareExp {
-				f.KilledBy = ft.slot
-			}
 		}
 	}
 
@@ -187,6 +185,7 @@ func (w *World) settleRecalled(e *entity, ft *fight, pf *battle.Fighter) {
 		return
 	}
 	p := e.pets.Pets[ft.pet]
+	ft.recalledPetExp[ft.pet] += pf.SharedExp
 	p.addVariableAI(pf.AIDelta)
 	if pf.HP <= 0 && !pf.Escaped {
 		div := 1
@@ -251,11 +250,36 @@ func (w *World) petResult(e *entity, ft *fight, exp int) []proto.PetResult {
 	if ft.pet < 0 || pf == nil || !pf.Alive() || e.pets.Pets[ft.pet] == nil {
 		return []proto.PetResult{}
 	}
-	p := e.pets.Pets[ft.pet]
+	return []proto.PetResult{w.battlePetResult(e, ft.pet, exp)}
+}
+
+func (w *World) battlePetResult(e *entity, slot, exp int) proto.PetResult {
+	p := e.pets.Pets[slot]
 	from := p.Level
 	ups := w.petGainExp(e, p, exp)
 	w.petFeed(e, p, from)
-	return []proto.PetResult{{Slot: ft.pet, Name: p.displayName(), Exp: exp, LevelUp: ups, Level: p.Level}}
+	return proto.PetResult{Slot: slot, Name: p.displayName(), Exp: exp, LevelUp: ups, Level: p.Level}
+}
+
+func (w *World) sharedBattlePetResults(e *entity, ft *fight, active, mount int) []proto.PetResult {
+	raw := ft.recalledPetExp
+	if slot := ft.pet; slot >= 0 {
+		if ft.b.F[ft.slot+5].Alive() {
+			raw[slot] += active
+		} else if f := ft.b.F[ft.slot+5]; f != nil && f.HP <= 0 {
+			raw[slot] = 0
+		}
+	}
+	if slot := e.pets.Ride; slot >= 0 {
+		raw[slot] += mount
+	}
+	results := make([]proto.PetResult, 0, 2)
+	for slot, exp := range raw {
+		if pet := e.pets.Pets[slot]; exp > 0 && pet != nil && pet.HP > 0 {
+			results = append(results, w.battlePetResult(e, slot, e.addExp.boost(w.Rules.scaleExp(exp))))
+		}
+	}
+	return results
 }
 
 // stolen 是偷窃得手（BATTLE_Steal）：偷钱扣 RAND(8,12)%，偷道具是随机一件没装备的道具（直接消失，偷的人拿不到）；
