@@ -166,15 +166,17 @@ func TestProfessionPassiveBonusesAndGrowth(t *testing.T) {
 			25: {ID: 25, Class: professionFighter, Use: 1, Function: "PROFESSION_AVOID"},
 			26: {ID: 26, Class: professionFighter, Use: 1, Function: "PROFESSION_WEAPON_FOCUS", Options: "枪"},
 			28: {ID: 28, Class: professionFighter, Use: 1, Function: "PROFESSION_WEAPON_FOCUS", Options: "棍"},
+			33: {ID: 33, Class: professionFighter, Use: 1, Function: "PROFESSION_REBACK"},
 			53: {ID: 53, Class: professionFighter, Use: 1, Function: "PROFESSION_DEFLECT"},
 		}
 		w.game = &game
 		e := w.players[int(c.ID)]
 		e.char.Profession, e.char.ProfessionLevel = professionFighter, 9
-		e.char.ProfessionSkills = `[{"ID":25,"Proficiency":6999},{"ID":26,"Proficiency":6999},{"ID":28,"Proficiency":6999},{"ID":53,"Proficiency":6999}]`
+		e.char.ProfessionSkills = `[{"ID":25,"Proficiency":6999},{"ID":26,"Proficiency":6999},{"ID":28,"Proficiency":6999},{"ID":53,"Proficiency":6999},{"ID":33,"Proficiency":7099}]`
 		e.inv[data.SlotArm] = &Item{ID: 1}
 		f := w.playerFighter(e, 0)
-		if f.ProfessionDodge != 3 || f.ProfessionWeaponBonus != 13 || f.Atk != w.stats(e).Atk*113/100 || f.Parry != 0 {
+		if f.ProfessionDodge != 3 || f.ProfessionWeaponBonus != 13 || f.Atk != w.stats(e).Atk*113/100 || f.Parry != 0 ||
+			f.ProfessionRecoveryRank != 7 {
 			t.Errorf("incorrect native bonuses for rank six: %+v", f)
 		}
 		if options := w.professionBattleOptions(e); len(options) != 0 {
@@ -184,15 +186,18 @@ func TestProfessionPassiveBonusesAndGrowth(t *testing.T) {
 			t.Error("duel is missing the passive growth callback")
 			return
 		}
-		for _, practice := range []battle.ProfessionPractice{battle.PracticeProfessionDodge, battle.PracticeProfessionWeapon, battle.PracticeProfessionParry} {
+		for _, practice := range []battle.ProfessionPractice{battle.PracticeProfessionDodge, battle.PracticeProfessionWeapon, battle.PracticeProfessionParry, battle.PracticeProfessionStatusRecovery} {
 			for seed := uint64(1); ; seed++ {
 				rng := rand.New(rand.NewPCG(seed, 9))
-				if rng.IntN(10001) > 6999 {
+				if rng.IntN(10001) > 7099 {
 					w.rnd = rand.New(rand.NewPCG(seed, 9))
 					break
 				}
 			}
 			e.fight.b.OnProfessionPractice(e.fight.b.F[e.fight.slot], practice)
+		}
+		if got := e.fight.b.F[e.fight.slot].ProfessionRecoveryRank; got != 8 {
+			t.Errorf("the new recovery rank must apply mid-battle: %d", got)
 		}
 		if f := w.playerFighter(e, 0); f.ProfessionWeaponBonus != 13 {
 			t.Errorf("weapon focus changed incorrectly after growth: %d", f.ProfessionWeaponBonus)
@@ -201,9 +206,10 @@ func TestProfessionPassiveBonusesAndGrowth(t *testing.T) {
 	flushSaves(w)
 	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
 	var learned []learnedProfessionSkill
-	if err != nil || json.Unmarshal([]byte(saved.ProfessionSkills), &learned) != nil || len(learned) != 4 ||
-		learned[0].Proficiency != 7000 || learned[1].Proficiency != 7000 || learned[2].Proficiency != 6999 || learned[3].Proficiency != 7000 {
-		t.Fatalf("passive events must persist dodge, equipped spear and parry only: learned=%+v err=%v", learned, err)
+	if err != nil || json.Unmarshal([]byte(saved.ProfessionSkills), &learned) != nil || len(learned) != 5 ||
+		learned[0].Proficiency != 7000 || learned[1].Proficiency != 7000 || learned[2].Proficiency != 6999 ||
+		learned[3].Proficiency != 7000 || learned[4].Proficiency != 7100 {
+		t.Fatalf("passive events must persist matching practice only: learned=%+v err=%v", learned, err)
 	}
 }
 

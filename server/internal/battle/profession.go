@@ -21,7 +21,28 @@ const (
 	PracticeProfessionFire
 	PracticeProfessionThunder
 	PracticeProfessionIce
+	PracticeProfessionStatusRecovery
 )
+
+// BATTLE_ProfessionStatusSeq checks the remaining abnormal turns after
+// BATTLE_StatusSeq. Recovery affects the rider only and does not clear the status.
+func (b *Battle) applyProfessionStatusRecovery(f *Fighter, ev *[]Event) {
+	if !f.Player || !f.Alive() || f.ProfessionRecoveryRank <= 0 {
+		return
+	}
+	if f.status[StParalysis] <= 0 && f.status[StSleep] <= 0 &&
+		f.status[StStone] <= 0 && f.dizzy <= 0 && f.status[StIceArrow] <= 0 {
+		return
+	}
+	heal := min(f.MaxHP-f.HP, f.MaxHP*min(10, f.ProfessionRecoveryRank)*2/100)
+	heal = max(0, heal)
+	f.HP += heal
+	*ev = append(*ev, Event{Actor: f.Slot, Kind: Regen, Target: -1, Guardian: -1,
+		HP: f.HP, Damage: heal, ActorMP: f.MP, Status: f.Status(), RideHP: f.rideHP()})
+	if b.OnProfessionPractice != nil {
+		b.OnProfessionPractice(f, PracticeProfessionStatusRecovery)
+	}
+}
 
 // ProfessionUse reports the targeting and MP rules for skill effects implemented here.
 func ProfessionUse(skill data.ProfessionSkill, proficiency int) (ProfessionSkillUse, bool) {

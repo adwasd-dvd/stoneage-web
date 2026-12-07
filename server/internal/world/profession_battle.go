@@ -24,6 +24,8 @@ func (w *World) applyProfessionPassives(e *entity, f *battle.Fighter) {
 			if rank > 5 {
 				f.ProfessionDodge = (rank - 5) * 3
 			}
+		case "PROFESSION_REBACK":
+			f.ProfessionRecoveryRank = battle.ProfessionMagicRank(record.Proficiency)
 		case "PROFESSION_WEAPON_FOCUS":
 			if weapon != "无" && strings.Contains(skill.Options, weapon) {
 				f.ProfessionWeaponBonus = rank * 2
@@ -49,7 +51,7 @@ func (w *World) applyProfessionPassives(e *entity, f *battle.Fighter) {
 	f.Atk = f.Atk * (100 + f.ProfessionWeaponBonus) / 100
 }
 
-func (w *World) practiceProfessionPassive(e *entity, practice battle.ProfessionPractice) {
+func (w *World) practiceProfessionPassive(e *entity, f *battle.Fighter, practice battle.ProfessionPractice) {
 	if e == nil {
 		return
 	}
@@ -67,6 +69,7 @@ func (w *World) practiceProfessionPassive(e *entity, practice battle.ProfessionP
 		}
 		match := practice == battle.PracticeProfessionDodge && skill.Function == "PROFESSION_AVOID" ||
 			practice == battle.PracticeProfessionParry && skill.Function == "PROFESSION_DEFLECT" ||
+			practice == battle.PracticeProfessionStatusRecovery && skill.Function == "PROFESSION_REBACK" ||
 			practice == battle.PracticeProfessionFire && skill.Function == "PROFESSION_FIRE_PRACTICE" ||
 			practice == battle.PracticeProfessionThunder && skill.Function == "PROFESSION_THUNDER_PRACTICE" ||
 			practice == battle.PracticeProfessionIce && skill.Function == "PROFESSION_ICE_PRACTICE" ||
@@ -74,6 +77,9 @@ func (w *World) practiceProfessionPassive(e *entity, practice battle.ProfessionP
 		if match {
 			w.growProfessionSkill(e, learned, slot, skill)
 			if learned[slot].Proficiency != record.Proficiency {
+				if practice == battle.PracticeProfessionStatusRecovery {
+					f.ProfessionRecoveryRank = battle.ProfessionMagicRank(learned[slot].Proficiency)
+				}
 				w.saveProgress(e)
 			}
 			return

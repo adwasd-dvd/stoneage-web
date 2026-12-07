@@ -94,6 +94,7 @@ type Fighter struct {
 	HitBonus                int    // 装备额外命中（WORKHITRIGHT）
 	Parry                   int    // 装备物理格挡（WORKARRANGEPOWER）
 	ProfessionDodge         int    // 职业回避对最终闪避率的百分比修正
+	ProfessionRecoveryRank  int    // 状态回复的魔法技能阶，0 表示未学习
 	ProfessionWeaponBonus   int    // 已匹配的职业武器专精
 	ProfessionMagicPractice [3]int // fire, thunder, ice
 	EquippedMagic           EquippedMagic
@@ -710,6 +711,7 @@ func (b *Battle) statusSeq(f *Fighter, c Command, ev *[]Event) (Command, bool) {
 			}
 		}
 	}
+	b.applyProfessionStatusRecovery(f, ev)
 	if stunned {
 		f.charge = -1
 		*ev = append(*ev, Event{Actor: f.Slot, Kind: Stun, Target: -1, HP: f.HP, Status: stunStatus, Guardian: -1})
