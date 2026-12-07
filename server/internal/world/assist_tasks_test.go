@@ -463,7 +463,8 @@ func TestDarkCaveEntryShared(t *testing.T) {
 
 func TestPlayerAssistRunsNativeTitanDocumentAndRuuRecruitment(t *testing.T) {
 	w, db, game := setup(t)
-	c := newChar(t, db, "assist-titan-documents", 500, 437, 407)
+	// The separate shared-route replay covers the two same-floor valley warps.
+	c := newChar(t, db, "assist-titan-documents", 500, 208, 309)
 	client := &fakeClient{}
 	w.Enter(c, client)
 	id := int(c.ID)
@@ -490,6 +491,20 @@ func TestPlayerAssistRunsNativeTitanDocumentAndRuuRecruitment(t *testing.T) {
 					return false
 				}
 				w.placeOnFloor(e, warp.ToFloor, warp.ToX, warp.ToY, e.dir)
+				step, available = w.nativeActivityStep(e, plan)
+			}
+			if available && step.Task == want && step.Target.Action == "gate" {
+				guard := w.residentActivityNPC(step.Target)
+				if guard == nil {
+					failure = "missing the native Titan gate"
+					return false
+				}
+				w.placeOnFloor(e, guard.floor, guard.x-1, guard.y, e.dir)
+				w.answerPlayerAssistNPC(e, task, step, guard)
+				if e.floor != 5532 || !w.hasItem(e, 18553) {
+					failure = "the native Titan gate did not accept and preserve the dispatch pass"
+					return false
+				}
 				step, available = w.nativeActivityStep(e, plan)
 			}
 			if !available || step.Task != want {

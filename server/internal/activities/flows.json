@@ -2500,7 +2500,13 @@
           "ItemCountBelow": 5
         },
         "FreeBag": 1,
-        "Target": {"Floor": 100, "At": [412, 337], "Action": "buy", "NPC": "genout/ss_100_412_337", "Item": 2477}
+        "Target": {
+          "Floor": 100, "At": [412, 337], "Action": "buy", "NPC": "genout/ss_100_412_337", "Item": 2477,
+          "Checkpoints": [
+            [625, 512], [605, 553], [599, 568], [580, 540], [552, 512], [537, 484],
+            [509, 456], [481, 428], [453, 400], [427, 372], [434, 344], [420, 325]
+          ]
+        }
       },
       {
         "Title": "在柯尔克矿坑收集 5 份超特级矿石",
@@ -2549,6 +2555,22 @@
           "Checkpoints": [[27, 10], [34, 17], [38, 29]]
         },
         "FreeBag": 1
+      },
+      {
+        "Title": "去萨姆吉尔医院免费治疗鲁乌",
+        "Require": {
+          "ActiveEvents": [64, 55], "Item": 2474, "PetEnemy": 1483, "PetBelow": 30, "PetClinic": true
+        },
+        "Target": {"Floor": 1005, "At": [17, 13], "Action": "heal-pets"},
+        "RecordFrom": [100]
+      },
+      {
+        "Title": "去萨姆吉尔美容师处提高鲁乌的忠诚",
+        "Require": {
+          "ActiveEvents": [64, 55], "Item": 2474, "PetEnemy": 1483, "PetBelow": 30, "PetCharm": true
+        },
+        "Target": {"Floor": 1005, "At": [25, 15], "Action": "charm-pet"},
+        "RecordFrom": [100, 500]
       },
       {
         "Title": "让鲁乌在萨姆吉尔村外出战练到 4 级",
@@ -3559,11 +3581,15 @@
       {
         "Floor": 500,
         "At": [
-          451,
+          450,
           391
         ],
         "To": 5532,
-        "Action": "walk"
+        "Action": "gate",
+        "Checkpoints": [
+          [288, 367], [295, 391], [314, 410], [350, 410], [389, 410],
+          [425, 410], [430, 397], [447, 391]
+        ]
       },
       {
         "Floor": 5532,

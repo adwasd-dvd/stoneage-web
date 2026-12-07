@@ -217,13 +217,16 @@ func (p Plan) EntryReady(finished func(int) bool) bool {
 		(len(p.EntryAnyEvents) == 0 || slices.ContainsFunc(p.EntryAnyEvents, finished))
 }
 
-func (p Plan) NeedsEncounter(floor, area int, hasItem func(int) bool, petLevel func(int) int) bool {
+func (p Plan) NeedsEncounter(floor, area int, hasItem func(int) bool, countItem, petLevel func(int) int) bool {
 	return slices.ContainsFunc(p.Stage, func(stage Stage) bool {
 		if stage.Target.Action != "encounter" || stage.Target.Floor != floor || stage.Target.Encounter != area {
 			return false
 		}
-		return stage.Require.MissingItem > 0 && !hasItem(stage.Require.MissingItem) ||
-			stage.Require.needsPetPractice(petLevel)
+		requirement := stage.Require
+		if requirement.ItemCountItem > 0 && (countItem == nil || !requirement.matchesItemCount(countItem(requirement.ItemCountItem))) {
+			return false
+		}
+		return requirement.MissingItem > 0 && !hasItem(requirement.MissingItem) || requirement.needsPetPractice(petLevel)
 	})
 }
 

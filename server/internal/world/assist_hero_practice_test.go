@@ -53,7 +53,7 @@ func replayHeroDio(t *testing.T, resident bool, book string) string {
 			w.RecordAIHistory = true
 			e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 500, 410, 621)
 		}
-		e.char.Level, e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 80, 160, 240, 240, 240
+		e.char.Level, e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 80, 500, 240, 350, 240
 		// Use a prepared hero. Luck 5 is the native maximum and avoids
 		// opening ambushes that can knock out a newly recruited pet.
 		e.char.Luck = 5

@@ -156,20 +156,28 @@ func (w *World) healActivityPets(e, nurse *entity) {
 	w.healerReply(e, nurse, healStart, 0, "6")
 }
 
-// Quote enough native charm treatments for the current Dio to keep obeying
-// at level 30. Before recruitment, use the original pet template.
+// Quote the native charm treatments for both recruits. Charm belongs to
+// the character, so raising it for one pet also helps the other.
 func (w *World) heroPracticeCharmQuote(e *entity) int {
 	if e.eventDone(56) || w.game.Battle == nil {
 		return 0
 	}
+	dio := w.questPetCharmQuote(e, heroDioEnemy)
+	if e.eventDone(55) || e.eventNow(67) || e.eventNow(56) {
+		return dio
+	}
+	return max(dio, w.questPetCharmQuote(e, 1483))
+}
+
+func (w *World) questPetCharmQuote(e *entity, enemyID int) int {
 	var future Pet
-	if _, pet := activityPracticePet(e, heroDioEnemy); pet != nil {
+	if _, pet := activityPracticePet(e, enemyID); pet != nil {
 		if pet.Level >= 30 {
 			return 0
 		}
 		future = *pet
 	} else {
-		enemy := w.game.Battle.Enemies[heroDioEnemy]
+		enemy := w.game.Battle.Enemies[enemyID]
 		if enemy == nil || w.game.Battle.Temps[enemy.TempNo] == nil {
 			return 0
 		}

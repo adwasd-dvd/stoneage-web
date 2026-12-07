@@ -1,0 +1,133 @@
+package world
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"sa/server/internal/data"
+)
+
+func TestResidentHeroWaterStoneGathersCertificateAndDeliversRuu(t *testing.T) {
+	w, _, game := setup(t)
+	catalog := filepath.Join(t.TempDir(), "scripts.json")
+	if err := os.WriteFile(catalog, []byte(`{"version":1,"programs":[]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.RecordAIHistory = true
+		if _, err := w.LoadAIResidentScripts(catalog); err != nil {
+			t.Error(err)
+			return
+		}
+		w.rnd = rand.New(rand.NewPCG(61, 13))
+		w.Rules.ShareExp = true
+		w.Rules.EncounterRate = 0
+		w.Rules.DropRate = 25
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 5532, 29, 8)
+		e.char.Level, e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 100, 600, 950, 500, 400
+		e.char.Gold, e.char.Charm, e.char.Luck = 10_000, 60, 5
+		e.char.HP, _ = w.maxHPMP(e)
+		e.pets.Battle = -1
+		e.assist.medicine, e.assist.healHP, e.assist.petHP = true, 65, 65
+		for range 8 {
+			w.addItem(e.inv, w.newItem(game.Items[12531]))
+		}
+		e.setEventNow(64)
+		e.setEventNow(66)
+		e.setEventDone(63)
+		e.setEventDone(65)
+		w.addItem(e.inv, w.newItem(game.Items[2414]))
+		w.addItem(e.inv, w.newItem(game.Items[18553]))
+		plan, ok := playerAssistPlan("quest:hero-water-stone")
+		program := w.aiActors.activityScripts[plan.ID]
+		if !ok || program == nil || !w.startResidentActivityScript(e, program, plan.ID) {
+			t.Error("resident could not start from the original Ruu recruitment")
+			return
+		}
+		now, clock := w.now(), w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		var ruu *Pet
+		var trace []string
+		var miningWins, petWins int
+		var reachedCertificate bool
+		for tick := range 35_000 {
+			now = now.Add(time.Second)
+			reachedCertificate = reachedCertificate || w.hasItem(e, 2474)
+			if ruu == nil {
+				_, ruu = activityPracticePet(e, 1483)
+				if ruu != nil && ruu.Level != 1 {
+					t.Errorf("native recruitment must begin with level-one Ruu, got %d", ruu.Level)
+					return
+				}
+			}
+			if e.eventDone(55) || e.aiActor.resident.script == nil {
+				break
+			}
+			if tick%700 == 0 {
+				trace = append(trace, fmt.Sprintf("%d:%d(%d,%d) %s", tick, e.floor, e.x, e.y, p.goal))
+			}
+			mining := e.floor == 10603 && !reachedCertificate && w.countItem(e, 2471) < 5
+			w.Rules.EncounterRate = 0
+			if mining || e.floor == 100 && reachedCertificate {
+				w.Rules.EncounterRate = 3
+			}
+			if reachedCertificate {
+				w.Rules.DropRate = 0.000001
+			}
+			if fight := e.fight; fight != nil {
+				area := fight.room.practiceArea
+				w.aiBattleCommands(e)
+				w.tryResolve(fight.room)
+				if e.fight == nil && area != nil {
+					if area.Index == 239 {
+						miningWins++
+						// Exclude unrelated drops from this accelerated resource replay.
+						for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+							if item := e.inv[slot]; item != nil && !slices.Contains([]int{2414, 2471, 2477, 12531, 18553}, item.ID) {
+								e.inv[slot] = nil
+							}
+						}
+					} else if ruu != nil && w.petAt(e, fight.pet) == ruu {
+						petWins++
+					}
+				}
+				continue
+			}
+			if !now.Before(p.nextStep) {
+				w.stepResidentScript(e)
+			}
+		}
+		if ruu == nil || ruu.Level != 30 || !e.eventDone(55) || !e.eventDone(66) || !w.hasItem(e, 18554) ||
+			w.hasItem(e, 2474) || !w.hasItem(e, 18553) || !reachedCertificate || miningWins == 0 || petWins == 0 ||
+			slices.Contains(e.pets.Pets[:], ruu) {
+			level := 0
+			if ruu != nil {
+				level = ruu.Level
+			}
+			t.Logf("resident route trace: %v", trace[max(0, len(trace)-12):])
+			for i := len(p.history) - 1; i >= 0; i-- {
+				if p.history[i].Kind == "脚本暂停" || p.history[i].Kind == "任务卡关" {
+					t.Log(p.history[i].Text)
+					break
+				}
+			}
+			t.Errorf("Ruu route incomplete at %d (%d,%d): Ruu Lv.%d, battles=%d/%d, certificate ever held=%t, events=%s/%s, status=%s",
+				e.floor, e.x, e.y, level, miningWins, petWins, reachedCertificate, e.char.NowEvents, e.char.EndEvents, p.goal)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatalf("resident Ruu route triggered %d world panics", w.Panics())
+	}
+}
