@@ -415,13 +415,14 @@ func (w *World) residentBattleRecovery(e *entity, player *battle.Fighter) *battl
 		}
 	}
 	target, slot := player, -1
-	missing := player.MaxHP - player.HP
+	hp, missing := player.HP, player.MaxHP-player.HP
 	rideUrgent := false
-	if adaptive && player.Ride != nil && !player.Ride.Fell && player.Ride.HP > 0 {
-		rideUrgent = player.Ride.HP*5 < player.Ride.MaxHP*2
-		missing += player.Ride.MaxHP - player.Ride.HP
+	if adaptive {
+		var mountHP int
+		hp, mountHP, missing = residentBattleHealthAfterAid(e.fight.room, player)
+		rideUrgent = mountHP > 0 && mountHP*5 < player.Ride.MaxHP*2
 	}
-	if player.HP*2 < player.MaxHP || rideUrgent {
+	if hp*2 < player.MaxHP || rideUrgent {
 		slot = w.residentRecoverySlotFor(e, true, true, missing)
 	}
 	if adaptive && slot < 0 && player.HP*5 >= player.MaxHP*3 {
