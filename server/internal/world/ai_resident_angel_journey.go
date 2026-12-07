@@ -603,9 +603,9 @@ func residentEarthFangHunter(room *battleRoom) *entity {
 	return nil
 }
 
-// The hero can land the task hit while residents that came to help clear
-// other enemies or guard. Loot still belongs to the native attack result.
-func residentEarthFangTarget(ft *fight, hunter bool) int {
+// The hero can land the task hit while other residents clear ghosts or help
+// weaken a healthy target. Loot still belongs to the native attack result.
+func residentEarthFangTarget(ft *fight, hunter *entity) int {
 	var fang, other *battle.Fighter
 	for _, foe := range ft.b.F {
 		if !foe.Alive() || !foe.Enemy() {
@@ -619,11 +619,36 @@ func residentEarthFangTarget(ft *fight, hunter bool) int {
 			other = foe
 		}
 	}
-	if hunter && fang != nil {
+	if ft == hunter.fight && fang != nil {
 		return fang.Slot
 	}
 	if other != nil {
 		return other.Slot
 	}
+	if fang != nil && ft == residentEarthFangWeakener(ft.room, hunter, fang) {
+		return fang.Slot
+	}
 	return -1
+}
+
+// Allow one helper to attack early. Leave a margin for the game's damage
+// rolls and combos before restricting the target to the hero and their pet.
+func residentEarthFangWeakener(room *battleRoom, hunter *entity, foe *battle.Fighter) *fight {
+	arena := room.b
+	power := func(ft *fight) int {
+		return arena.EstimateNormalHit(arena.F[ft.slot], foe) +
+			arena.EstimateNormalHit(arena.F[ft.slot+5], foe)
+	}
+	heroPower := power(hunter.fight)
+	for _, member := range room.members {
+		ft, p := member.fight, member.aiActor
+		if member == hunter || ft == nil || ft.rescuePending || p == nil || p.owner != nil || p.resident == nil {
+			continue
+		}
+		player := arena.F[ft.slot]
+		if player.Alive() && player.HP*4 >= player.MaxHP*3 && 3*(heroPower+power(ft)) < foe.HP {
+			return ft
+		}
+	}
+	return nil
 }

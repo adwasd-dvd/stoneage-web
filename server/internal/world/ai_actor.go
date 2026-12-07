@@ -933,7 +933,7 @@ func (w *World) aiBattleCommands(e *entity) {
 				target = candidate
 			}
 			if fangHunter != nil {
-				target = residentEarthFangTarget(ft, fangHunter == e)
+				target = residentEarthFangTarget(ft, fangHunter)
 				canFinish = canFinish && target == candidate
 			} else if protected < 0 {
 				if focus := w.residentPartyAttackTarget(e, player); focus >= 0 {
@@ -994,7 +994,7 @@ func (w *World) aiBattleCommands(e *entity) {
 				command = *recovery
 			} else if w.aiActors.adaptiveTraining && w.residentShouldRetreat(e, player, incoming, canFinish) {
 				command = battle.Command{Kind: battle.Escape, Target: -1}
-			} else if aid := w.residentBattleAssist(e); aid != nil {
+			} else if aid := w.residentBattleAssist(e, fangHunter); aid != nil {
 				command = *aid
 			} else if w.aiActors.adaptiveTraining && !p.resident.returning && !canFinish &&
 				player.HP*3 < player.MaxHP && petReliable && incoming >= player.HP/2 {

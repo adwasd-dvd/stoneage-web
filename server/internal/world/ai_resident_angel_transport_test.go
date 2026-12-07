@@ -350,6 +350,21 @@ func TestResidentAngelMissionRescuerLeavesFangTargetForHero(t *testing.T) {
 		ghost.HP = 0
 		helper.fight.cmd, helper.fight.petCmd = nil, nil
 		w.aiBattleCommands(helper)
+		if cmd := helper.fight.cmd; cmd == nil || cmd.Kind != battle.Attack || cmd.Target != fang.Slot {
+			t.Errorf("one eligible helper should help weaken a healthy lone fang enemy: %+v", cmd)
+		}
+		fang.HP = 1
+		heroFighter := hero.fight.b.F[hero.fight.slot]
+		heroFighter.HP = heroFighter.MaxHP * 2 / 3
+		w.addItem(helper.inv, w.newItem(w.game.Items[1506]))
+		helper.fight.cmd, helper.fight.petCmd = nil, nil
+		w.aiBattleCommands(helper)
+		if cmd := helper.fight.cmd; cmd == nil || cmd.Kind != battle.UseItem || cmd.Target != heroFighter.Slot {
+			t.Errorf("rescue should cover the hero's injury before it reaches half health: %+v", cmd)
+		}
+		heroFighter.HP = heroFighter.MaxHP
+		helper.fight.cmd, helper.fight.petCmd = nil, nil
+		w.aiBattleCommands(helper)
 		if cmd := helper.fight.cmd; cmd == nil || cmd.Kind != battle.Guard {
 			t.Errorf("rescue should guard when only the hero's target remains: %+v", cmd)
 		}
