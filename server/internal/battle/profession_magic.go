@@ -267,7 +267,7 @@ func (b *Battle) useProfessionCallNature(f *Fighter, c Command, ev *[]Event) {
 		ready = 101772
 	}
 	animation := fmt.Sprintf("0|0|0|0|0|%d", ready)
-	for _, slot := range targets {
+	for i, slot := range targets {
 		target := b.F[slot]
 		healed := max(0, min(perTarget, target.MaxHP-target.HP))
 		target.HP += healed
@@ -283,7 +283,7 @@ func (b *Battle) useProfessionCallNature(f *Fighter, c Command, ev *[]Event) {
 		*ev = append(*ev, Event{Actor: f.Slot, Kind: Magic, Result: MagicHeal, Target: slot,
 			Guardian: -1, Skill: c.ProfessionSkill.Name, Effect: effect, Att: animation,
 			HP: target.HP, Damage: healed, PetDamage: mountHealed, RideHP: target.rideHP(),
-			Status: target.Status(), ActorMP: f.MP})
+			Status: target.Status(), ActorMP: f.MP, Combo: i+1 < len(targets)})
 	}
 }
 

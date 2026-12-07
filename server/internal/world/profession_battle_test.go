@@ -5,6 +5,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"sa/server/internal/battle"
@@ -542,6 +543,56 @@ func TestProfessionCallNatureBattleCommand(t *testing.T) {
 		}
 	}
 	t.Fatalf("client received no heal result: %+v", turn.Events)
+}
+
+func TestProfessionBoundaryBattleCommand(t *testing.T) {
+	pack := os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
+	if pack == "" {
+		t.Skip("set the reference data directory")
+	}
+	skills, err := data.LoadProfessionSkills(filepath.Join(pack, "profession.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, db, _ := setup(t)
+	c, cl := petOwner(t, w, db, "boundary student", 80, 70)
+	id := int(c.ID)
+	w.Do(func() {
+		game := *w.game
+		game.ProfessionSkills = skills
+		w.game = &game
+		e := w.players[id]
+		e.char.Profession, e.char.MP = professionHunter, 50
+		e.char.ProfessionSkills = `[{"ID":68,"Proficiency":8000},{"ID":72,"Proficiency":10000}]`
+		w.startBattleWith(e, []*battle.Fighter{{Slot: 10, HP: 500, MaxHP: 500, Tactics: "gu:1"}}, nil, func(string, []*entity) {})
+		if cmd := w.prepareProfessionCommand(e, 0, 21); cmd.Kind != battle.None || e.char.MP != 50 {
+			t.Error("wrong group should be rejected before spending MP")
+		}
+	})
+	start, ok := find[*proto.BattleStart](cl.take())
+	if !ok || len(start.ProfessionSkills) != 2 ||
+		start.ProfessionSkills[0].TargetMode != data.MagicTargetAllMySide || start.ProfessionSkills[0].Mp != 15 ||
+		start.ProfessionSkills[1].TargetMode != data.MagicTargetOther || start.ProfessionSkills[1].Mp != 20 {
+		t.Fatalf("incorrect boundary options: %+v", start)
+	}
+	for _, tc := range []struct{ target, skill, mp, element int }{{20, 0, 35, 1}, {10, 1, 15, 0}} {
+		w.BattleCommand(id, "profession", tc.target, tc.skill)
+		turn, found := find[*proto.BattleTurn](cl.take())
+		if !found || turn.Self == nil || turn.Self.Mp != tc.mp {
+			t.Fatalf("wrong MP after casting: %+v", turn)
+		}
+		if !slices.ContainsFunc(turn.Events, func(e proto.BattleEvent) bool {
+			return e.Kind == "profession_boundary" && e.Target == start.MySlot && e.StatVal == tc.element
+		}) {
+			t.Fatalf("client missed boundary %d: %+v", tc.element, turn.Events)
+		}
+		w.Do(func() {
+			e := w.players[id]
+			if snap := w.fighterInfo(e.fight.room, e.fight.b.F[e.fight.slot]); snap.Boundary != tc.element {
+				t.Errorf("late battle snapshot has wrong boundary %d, want %d", snap.Boundary, tc.element)
+			}
+		})
+	}
 }
 
 func TestEquipmentStatusProtectionFromLiveData(t *testing.T) {

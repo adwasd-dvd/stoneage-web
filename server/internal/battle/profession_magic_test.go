@@ -50,7 +50,7 @@ func TestProfessionCallNatureSplitsRiderAndPetShares(t *testing.T) {
 	b.useProfessionSkill(caster, cmd, &events)
 	if len(events) != 2 || events[0].Damage != 50 || events[0].PetDamage != 166 || events[0].RideHP != 186 ||
 		events[0].ActorMP != 20 || events[0].Effect != sprHeal2 || events[0].Att != "0|0|0|0|0|101772" ||
-		events[1].Target != 5 || events[1].Damage != 166 || pet.HP != 198 ||
+		!events[0].Combo || events[1].Combo || events[1].Target != 5 || events[1].Damage != 166 || pet.HP != 198 ||
 		pet.AIDelta != 0 || dead.HP != 0 || hidden.HP != 10 || enemy.HP != 5 {
 		t.Fatalf("wrong party shares or targets: %+v", events)
 	}
