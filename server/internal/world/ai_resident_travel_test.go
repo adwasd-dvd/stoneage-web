@@ -292,6 +292,35 @@ func TestResidentLeavesTearSeaAndSellsWithWisdomCrystal(t *testing.T) {
 	})
 }
 
+func TestResidentJoinsNamidaReturnRoadOutsideMarketArea(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 200, 180, 977)
+		clear(e.inv[:])
+		crystal := w.newItem(game.Items[2517])
+		e.inv[data.EquipSlots] = crystal
+		p.resident.returning = true
+		if w.stepResidentTearSeaRetreat(e) {
+			t.Error("a resident without the native pass should not start this return road")
+			return
+		}
+		e.inv[data.EquipSlots+1] = w.newItem(game.Items[2422])
+		if w.returnHome(e) || !w.travelAIResident(e) || p.resident.namidaRetreatStep == 0 ||
+			e.floor != 200 || e.inv[data.EquipSlots] != crystal || !w.hasItem(e, 2422) {
+			t.Error("the native pass should let the resident join the return road on foot with the crystal")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("the retreat test panicked")
+	}
+}
+
 func TestResidentLeavesTearSeaForKoaoWithoutGoodsToSell(t *testing.T) {
 	w, _, game := setup(t)
 	w.Do(func() {
@@ -1543,6 +1572,60 @@ func TestResidentTakesNativeReefRouteFromSamugir(t *testing.T) {
 	})
 }
 
+func TestResidentQuestRetreatUsesLocalSeaClinic(t *testing.T) {
+	for _, route := range []struct {
+		name                               string
+		floor, x, y, village, clinic, item int
+	}{
+		{"Forde", 300, 328, 376, 5000, 5005, 2517},
+		{"Chinui", 40, 10, 1, 6000, 6005, 2507},
+	} {
+		t.Run(route.name, func(t *testing.T) {
+			w, _, game := setup(t)
+			w.Do(func() {
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Error(err)
+					return
+				}
+				w.EnableAIResidentExpeditions()
+				p := w.aiActors.profiles[aiCompanionProfiles]
+				e := w.placeAIActor(p, route.floor, route.x, route.y)
+				e.char.Level, e.char.HP, e.char.Gold, e.noenemy = 52, 20, 2000, 1
+				p.resident.returning = true
+				e.setEventNow(31)
+				clear(e.inv[:])
+				questItem := w.newItem(game.Items[route.item])
+				e.inv[data.EquipSlots] = questItem
+				if w.returnHome(e) {
+					t.Error("fixture must be blocked from using the record point")
+					return
+				}
+				now := w.now()
+				w.now = func() time.Time { return now }
+				visited := false
+				for range 450 {
+					now = now.Add(time.Second)
+					e.stepTokens = 2
+					p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
+					w.stepAIResident(e)
+					visited = visited || e.floor == route.clinic
+					if visited && !p.resident.returning {
+						break
+					}
+				}
+				if !visited || e.floor != route.village || p.resident.returning ||
+					e.char.HP == 20 || e.char.Gold >= 2000 ||
+					e.inv[data.EquipSlots] != questItem || !e.eventNow(31) {
+					t.Errorf("retreat did not finish through the local clinic: floor=%d hp=%d paid=%d goal=%q", e.floor, e.char.HP, 2000-e.char.Gold, p.goal)
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("the clinic replay panicked")
+			}
+		})
+	}
+}
+
 func TestResidentWisdomCrystalClinicRoundTrip(t *testing.T) {
 	w, _, game := setup(t)
 	w.Do(func() {
@@ -1555,6 +1638,7 @@ func TestResidentWisdomCrystalClinicRoundTrip(t *testing.T) {
 		e := w.placeAIActor(p, 200, 517, 766)
 		e.char.Level, e.char.HP, e.char.Gold, e.noenemy = 30, 1, 2000, 1
 		p.resident.returning = true
+		p.resident.namidaRetreatStep = 11
 		e.setEventNow(31)
 		crystal := w.newItem(game.Items[2517])
 		e.inv[data.EquipSlots] = crystal
@@ -1573,7 +1657,8 @@ func TestResidentWisdomCrystalClinicRoundTrip(t *testing.T) {
 				break
 			}
 		}
-		if !visited || e.floor != 200 || p.resident.returning || e.char.HP == 1 || e.char.Gold >= 2000 ||
+		if !visited || e.floor != 200 || p.resident.returning || p.resident.namidaRetreatStep != 0 ||
+			e.char.HP == 1 || e.char.Gold >= 2000 ||
 			e.inv[data.EquipSlots] != crystal || !e.eventNow(31) || w.freeBagSlots(e) != 0 {
 			t.Errorf("clinic round trip: visited=%t floor=%d hp=%d gold=%d", visited, e.floor, e.char.HP, e.char.Gold)
 		}

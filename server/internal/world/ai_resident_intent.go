@@ -122,6 +122,25 @@ func residentIntentName(goal string) string {
 	return goal
 }
 
+// The two fixed residents have an explicit player-led leveling campaign.
+// Optional sales must not replace training exploration while their basic
+// funds and inventory capacity are healthy.
+func residentCampaignProfile(e *entity) bool {
+	if e == nil || e.aiActor == nil || e.aiActor.resident == nil {
+		return false
+	}
+	profile := e.aiActor.key == "ai-player:v1:1:reef" || e.aiActor.key == "ai-player:v1:1:shell"
+	return profile && !(e.char.Trans >= 5 && e.char.Level >= 140)
+}
+
+func (w *World) residentCampaignNeedsSale(e *entity, state residentDecisionState) bool {
+	if !residentCampaignProfile(e) {
+		return true
+	}
+	return w.residentCashShortfall(e) > 0 || state.ReviewShortfall > 0 || state.FreeBag < 5 ||
+		state.Spendable < state.Reserve
+}
+
 func (w *World) chooseResidentIntent(e *entity) {
 	r := e.aiActor.resident
 	now := w.now()
@@ -284,7 +303,7 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			choices = append(choices, residentChoice{"craft", reason, value})
 		}
 	}
-	if value, reason := w.residentMarketValue(e, state); value > 0 {
+	if value, reason := w.residentMarketValue(e, state); value > 0 && w.residentCampaignNeedsSale(e, state) {
 		choices = append(choices, residentChoice{"market", reason, value})
 	}
 	freightScriptID := ""

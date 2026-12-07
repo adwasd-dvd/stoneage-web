@@ -157,7 +157,7 @@ func (w *World) travelAIResident(e *entity) bool {
 				if w.startResidentFreightWalkHome(e) || w.walkResidentKoaoRetreat(e) {
 					return true
 				}
-				if w.stepResidentDannaSupplySale(e) || w.walkResidentFiveBrothersRetreat(e) {
+				if w.stepResidentSeaQuestClinic(e) || w.stepResidentDannaSupplySale(e) || w.walkResidentFiveBrothersRetreat(e) {
 					return true
 				}
 				if w.stepResidentCrystalClinic(e) {

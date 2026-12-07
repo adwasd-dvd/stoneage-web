@@ -43,7 +43,8 @@ func (w *World) stepResidentTearSeaRetreat(e *entity) bool {
 			return w.walkResidentNamidaRetreat(e)
 		}
 		if e.floor == 200 && max(abs(e.x-102), abs(e.y-1022)) > 65 {
-			return false
+			// The shop catchment does not bound the return road.
+			return w.residentCanWalkNamidaReturn(e) && w.walkResidentNamidaRetreat(e)
 		}
 		best := w.residentMeatOffer(e, chikakaMeatFloor, false)
 		gear := w.residentGearOffer(e, chikakaShopFloor, false)
@@ -65,8 +66,7 @@ func (w *World) stepResidentTearSeaRetreat(e *entity) bool {
 				return walking
 			}
 		} else if best.shop == nil || !shortCash {
-			if e.party == nil && w.hasItemWhere(e, func(d *data.ItemDef) bool { return d.DropAtLogout }) &&
-				w.residentNamidaReturnGate(e) != nil {
+			if w.residentCanWalkNamidaReturn(e) {
 				if e.floor == chikakaFloor {
 					return w.walkPublicResidentExit(e, aiWaypoint{x: 60, y: 40, exitFloor: 200}, "离开奇喀喀，沿原生道路去柯奥")
 				}
@@ -138,6 +138,11 @@ var residentNamidaRetreatRoad = func() []aiWaypoint {
 	}
 	return append(road, aiWaypoint{x: 174, y: 402, exitFloor: 10203})
 }()
+
+func (w *World) residentCanWalkNamidaReturn(e *entity) bool {
+	return e.party == nil && w.hasItemWhere(e, func(d *data.ItemDef) bool { return d.DropAtLogout }) &&
+		w.residentNamidaReturnGate(e) != nil
+}
 
 func (w *World) residentNamidaReturnGate(e *entity) *entity {
 	gate := w.residentActivityNPC(activities.Route{Floor: 10202, At: activities.Point{22, 32}, To: 10202, Action: "gate"})
