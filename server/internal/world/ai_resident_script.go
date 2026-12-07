@@ -490,6 +490,10 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 		if run.entryID == residentCaptureScript.ID {
 			useful = run.huntCaught
 		}
+		if len(run.script.Code) == 1 && scriptArg(run.script.Code[0], 0) == "activity" &&
+			residentRebirthCavePlan(scriptArg(run.script.Code[0], 1)) && e.floor != run.entryFloor {
+			useful = true
+		}
 		w.rememberResidentScriptOutcome(e, useful)
 		reason += " · " + w.residentScriptOutcomeText(outcome)
 		if useful {

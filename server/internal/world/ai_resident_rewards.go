@@ -86,6 +86,9 @@ func (w *World) residentRewardGearValue(e *entity, def *data.ItemDef, state resi
 func (w *World) residentQuestOpportunity(e *entity, plan activities.Plan, step activities.Step, state residentDecisionState) residentChoice {
 	reward := plan.Reward
 	value := 4.0
+	if residentRebirthCavePlan(plan.ID) {
+		value = 24
+	}
 	var reasons []string
 	if _, earned := e.aiActor.resident.milestones[fmt.Sprintf("quest:%d", plan.Event)]; !earned {
 		for _, quest := range w.game.Quests {

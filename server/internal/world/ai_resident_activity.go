@@ -194,6 +194,12 @@ func (w *World) residentActivityCoolingAfterDeath(e *entity, program *activities
 
 func (w *World) residentActivityStep(e *entity, plan activities.Plan) (activities.Step, bool) {
 	step, ok := w.nativeActivityStep(e, plan)
+	if ok && step.Blocked == "" && residentRebirthCavePlan(plan.ID) {
+		step.Blocked = w.characterRebirthQualification(e)
+		if step.Blocked == "" && plan.ID == "dark-cave-entry" && e.char.Level < residentRebirthTarget(e) {
+			step.Blocked = "尚未达到居民计划转生的等级"
+		}
+	}
 	if e.aiActor != nil && e.aiActor.resident != nil &&
 		ok && step.Blocked == "" && plan.ID == "five-brothers" && (e.floor == 300 || e.floor == 5000) {
 		// Compare the resident's readiness before it spends time on the dungeon approach.

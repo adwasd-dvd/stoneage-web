@@ -914,7 +914,7 @@ func TestDarkCaveMazeAssistRoute(t *testing.T) {
 }
 
 func testDarkCaveBossAssistRoute(t *testing.T, activity string, program *activities.Script, start qpos, bossFloor int, landing qpos) {
-	w, db, _ := setup(t)
+	w, db, game := setup(t)
 	t.Helper()
 	c := newChar(t, db, activity, start.f, start.x, start.y)
 	c.Level = 80
@@ -976,8 +976,12 @@ func testDarkCaveBossAssistRoute(t *testing.T, activity string, program *activit
 		for _, event := range transNeedEvents {
 			e.setEventDone(event)
 		}
-		if !w.startResidentActivityScript(e, program, activity) {
-			t.Error("resident did not start the cave activity")
+		w.addPet(e, w.petFromEnemy(game.Battle.Enemies[1373]))
+		w.aiActors.activityScripts = map[string]*activities.Script{activity: program}
+		w.chooseResidentIntent(e)
+		bid := residentSelectedBid(profile.resident.intent)
+		if bid.Quest != activity || !w.stepResidentSelectedSkill(e) {
+			t.Errorf("resident did not choose the cave activity: %+v", bid)
 			return
 		}
 		now, clock := w.now(), w.now

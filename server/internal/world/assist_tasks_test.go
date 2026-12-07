@@ -387,7 +387,7 @@ func TestPlayerAssistRunsNativeGoaya(t *testing.T) {
 }
 
 func TestDarkCaveEntryShared(t *testing.T) {
-	w, db, _ := setup(t)
+	w, db, game := setup(t)
 	c := newChar(t, db, "dark-cave-entry", 300, 157, 209)
 	c.Level = 80
 	client := &fakeClient{}
@@ -438,6 +438,7 @@ func TestDarkCaveEntryShared(t *testing.T) {
 		for _, event := range transNeedEvents {
 			e.setEventDone(event)
 		}
+		w.addPet(e, w.petFromEnemy(game.Battle.Enemies[1373]))
 		program := w.aiActors.activityScripts["dark-cave-entry"]
 		if program == nil || !w.startResidentActivityScript(e, program, "dark-cave-entry") {
 			t.Error("resident could not start the shared activity")
