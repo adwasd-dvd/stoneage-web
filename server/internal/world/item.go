@@ -32,6 +32,8 @@ type Item struct {
 	Inlay string  `json:"inlay,omitempty"`
 	Memo  string  `json:"memo,omitempty"`
 	Magic *[2]int `json:"magic,omitempty"`
+	// Preserve the assignment on items saved while the summon server is rolled back.
+	AngelMissionID int64 `json:"angelMissionId,omitempty"`
 }
 
 func (it *Item) count() int { return max(1, it.Pile) }
