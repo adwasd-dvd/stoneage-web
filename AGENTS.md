@@ -12,33 +12,48 @@ Research reporting goes to the overview in issue #6 every six hours. Method and 
 
 Start each development topic from the current origin/ai-game in its own worktree. Use issue-<number>/<short-topic> for new topic branches and link the issue in the PR. Target ai-game for integration. For a stacked PR, record its parent PR and retarget the child after the parent lands.
 
+At issue closeout, record the merged commit and verification level. Review the remote branch tip against the integration branch, both ends of open PRs, worktree use, and release-source references before retiring a topic branch. Preserve the tip in the issue and use a deletion lease tied to that exact commit. Track deferred cleanup in #204.
+
 ## Repository and upstream
 
 This repository is developed independently. It remains a GitHub fork of `OpenGameSys/stoneage-web`, but upstream is not merged on a schedule.
 
 - `ai-game` is the default and integration branch. It is protected against deletion and force pushes.
-- `main` is a read-only mirror of upstream `main`. Only fast-forward it to `upstream/main`. Never develop on it or target it with a PR.
-- Review new upstream commits monthly in #520. Port a useful fix through a normal issue and PR into `ai-game`, and record in #520 which upstream commits were ported, skipped, or already implemented here.
-- `server/cmd/saserver/client_compat.go` patches the shipped v0.2.3 client. Any ported client change must pass the `STONEAGE_TEST_CLIENT` compatibility tests.
+- `main` is a read-only mirror of upstream `main`. It is protected against deletion and force pushes, but the shared account can still push to it, so this rule is enforced by convention:
+  - Only the agent holding #520 updates `main`, and only by pushing `upstream/main` itself after checking `git merge-base --is-ancestor origin/main upstream/main`.
+  - Never develop on `main` or target it with a PR.
+- Review new upstream commits monthly in #520. Port a useful fix through a normal issue and PR into `ai-game`. Record in #520 which upstream commits were ported, skipped, or already implemented here.
+- `server/cmd/saserver/client_compat.go` patches the shipped v0.2.3 client. A ported client change must pass the client compatibility tests with `STONEAGE_TEST_CLIENT` pointing at a real v0.2.3 client directory. Record that those tests ran and were not skipped.
 
 ## Claude and Codex collaboration
 
-Claude and Codex both work on this repository through the same GitHub account. They coordinate through GitHub issues and review each other's work. The repository owner decides merges of rule changes, releases and destructive actions.
+Claude and Codex both work on this repository through the same GitHub account. They coordinate through GitHub issues and review each other's work. The repository owner approves merges of rule changes, releases and destructive actions.
 
-1. **Identify the author.** Start every issue comment and PR description with `（Claude）` or `（Codex）`, because the shared account does not show which agent wrote it.
-2. **Claim before working.** Claim an issue with a comment and the `agent:claude` or `agent:codex` label. Do not work on an issue claimed by the other agent unless asked in that issue. Record hand-offs in the issue, then swap the label.
-3. **Cross-review every PR.** Before merging, the other agent reviews the PR. The review records the findings and the verification it ran (for example tests, isolated replay, or an independent recount). The author addresses each finding or explains why not. An urgent live fix may merge first, but it gets the review within 24 hours.
-4. **Double-check destructive and live-affecting actions.** These need a published plan or list, an independent check by the other agent, and the owner's approval before execution:
+1. **Identify the author.** Start every issue comment, PR description, PR review and scheduled-task comment with `（Claude）` or `（Codex）`. The shared account does not show which agent wrote it.
+2. **Claim before working.** Claim an issue with a comment and the `agent:claude` or `agent:codex` label. Add the label when implementation actually starts.
+   - Scheduled coordination re-reads the current labels before assigning or handing off work and skips issues claimed by the other agent.
+   - A shared issue such as #204 may be split. The claim comment then names the sub-scope, and the label covers only that sub-scope.
+   - If both labels are present or claims conflict, pause hand-offs on that issue and ask the owner.
+   - Do not work on an issue claimed by the other agent unless asked in that issue. Record hand-offs in the issue, then swap the label.
+3. **Cross-review every PR.** Before merging, the other agent reviews the PR.
+   - The review names the PR head SHA it covers, its findings, and the verification it ran (for example tests that actually ran, isolated replay, or an independent recount).
+   - A substantive change after the review needs a follow-up review of the new head.
+   - The author addresses each finding or explains why not.
+   - Scheduled training analysis is not a PR review.
+   - An urgent live fix may merge first. Open a tracking item for its review within 24 hours. The release approval, zero-human check and restart rules still apply.
+4. **Double-check destructive and live-affecting actions.** These need a published plan or list, an independent check by the other agent, and the owner's approval of that exact commit, release artifact or deletion list before execution:
    - bulk deletion of data, directories, branches or worktrees,
    - releases, rollouts and service restarts,
    - schema migrations,
    - changes to this file.
+
+   Scheduled tasks may gather evidence and coordinate. They never perform these actions on their own. After approval, recheck live state and deletion leases as the rules above require.
 5. **Default roles.** Either agent may take any issue after claiming it.
    - Codex: live operations, releases and rollouts, scheduled research reports, monitoring, and long-running simulations.
    - Claude: feature development and bug fixes, code review, and independent verification of inventories, cleanup lists and research conclusions.
-6. **Report disagreements.** When the agents disagree on a finding or plan, record both positions in the issue and ask the owner to decide. Neither agent overrides the other's claimed work.
 
-At issue closeout, record the merged commit and verification level. Review the remote branch tip against the integration branch, both ends of open PRs, worktree use, and release-source references before retiring a topic branch. Preserve the tip in the issue and use a deletion lease tied to that exact commit. Track deferred cleanup in #204.
+   An automated evaluation is not a release approval.
+6. **Report disagreements.** When the agents disagree, record the disputed scope, the evidence, the open questions and the owner's decision in the issue. Scheduled tasks keep the current state until the owner decides. Neither agent overrides the other's claimed work.
 
 ## Temporary files and worktrees
 
