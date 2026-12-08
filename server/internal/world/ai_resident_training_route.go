@@ -836,7 +836,7 @@ func (w *World) residentWiderTrainingAnchor(e *entity, maxSteps int) (aiWaypoint
 		if max(abs(e.x-x), abs(e.y-y)) > maxSteps || area.ProbMax <= 0 || !w.residentTrainingSpotAllowed(e, &area) {
 			continue
 		}
-		if residentCampaignProfile(e) && e.char.Level < 70 && !w.residentTrainingAreaFitsStandard(e, &area) &&
+		if w.fixedResidentLeveling(e) && !w.residentTrainingAreaFitsStandard(e, &area) &&
 			w.residentTrainingAreaFitsWithin(e, &area, 20, 1) {
 			reserve = append(reserve, area)
 		} else {
