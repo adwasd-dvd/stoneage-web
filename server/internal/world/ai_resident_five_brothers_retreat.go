@@ -103,6 +103,22 @@ func (w *World) residentClinicCanTreatOnFloor(e *entity, floor int) bool {
 
 var fordeClinicEntrance = aiWaypoint{x: 48, y: 47, exitFloor: 5005}
 
+// Finish recovery already underway. In the village, a badly injured resident
+// or battle pet can use the local clinic before attempting a longer return.
+func (w *World) residentPrioritizesFordeClinic(e *entity) bool {
+	if e.floor == fordeClinicEntrance.exitFloor {
+		return true
+	}
+	if e.floor != 5000 {
+		return false
+	}
+	r := e.aiActor.resident
+	hp, _ := w.maxHPMP(e)
+	active := w.petAt(e, e.pets.Battle)
+	return (r.destination == fordeClinicEntrance && len(r.path) != 0) || decisionHP(e.char.HP, hp) < 80 ||
+		active != nil && active.HP*5 < 2*w.petMaxHP(active)
+}
+
 func (w *World) canReachFordeQuestClinic(e *entity) bool {
 	door := fordeClinicEntrance
 	warp, ok := w.game.WarpAt(e.floor, door.x, door.y)
