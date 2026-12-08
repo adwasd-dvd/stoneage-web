@@ -368,6 +368,12 @@ func TestResidentFiveBrothersActivityWalksWholeRoute(t *testing.T) {
 }
 
 func TestResidentResumesFiveBrothersFromVillageWithCrystal(t *testing.T) {
+	t.Run("fishing", func(t *testing.T) { testResidentResumesFiveBrothersWithCrystal(t, fishingVillage, 91, 90) })
+	t.Run("jiajia", func(t *testing.T) { testResidentResumesFiveBrothersWithCrystal(t, 3000, 94, 97) })
+}
+
+func testResidentResumesFiveBrothersWithCrystal(t *testing.T, floor, x, y int) {
+	t.Helper()
 	catalog := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if catalog == "" {
 		t.Skip("requires the native script catalog")
@@ -383,7 +389,7 @@ func TestResidentResumesFiveBrothersFromVillageWithCrystal(t *testing.T) {
 		}
 		w.Rules.EncounterRate = 0
 		p := w.aiActors.profiles[aiCompanionProfiles]
-		e := w.placeAIActor(p, fishingVillage, 91, 90)
+		e := w.placeAIActor(p, floor, x, y)
 		e.char.Level, e.char.HP, e.char.Str, e.char.Tgh, e.char.Vital = 48, -1, 200, 200, 200
 		pet := w.petAt(e, e.pets.Battle)
 		pet.Level, pet.VariableAI = 39, 10000
@@ -394,8 +400,8 @@ func TestResidentResumesFiveBrothersFromVillageWithCrystal(t *testing.T) {
 			t.Fatal("missing Five Brothers plan")
 		}
 		plan := residentActivities[index]
-		if fare, ok := w.residentQuestTravelQuote(e, plan); !ok || fare.cost != 7500 {
-			t.Fatalf("expected the ordinary route to quote 7500 stones: %+v", fare)
+		if _, ok := w.residentQuestTravelQuote(e, plan); ok != (floor == p.resident.circuit.villageFloor) {
+			t.Fatal("starting the quest must still use its normal departure village")
 		}
 		e.setEventDone(28)
 		e.setEventNow(31)
@@ -409,8 +415,9 @@ func TestResidentResumesFiveBrothersFromVillageWithCrystal(t *testing.T) {
 			t.Fatal("quest travel must not remove another quest item")
 		}
 		e.inv[data.EquipSlots+1] = nil
-		if fare, ok := w.residentQuestTravelQuote(e, plan); !ok || fare.cost != 7500 {
-			t.Fatalf("the active trial with its crystal should quote the same native fare: %+v", fare)
+		fare, ok := w.residentQuestTravelQuote(e, plan)
+		if !ok || fare.cost != 7500 || fare.offer.shop == nil || fare.offer.shop.floor != floor {
+			t.Fatalf("the active trial should quote a native feather bought locally: amount=%d admitted=%t", fare.cost, ok)
 		}
 		now := w.now()
 		w.now = func() time.Time { return now }
