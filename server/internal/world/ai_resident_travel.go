@@ -181,9 +181,9 @@ func (w *World) travelAIResident(e *entity) bool {
 				}
 				if w.hasItemWhere(e, func(d *data.ItemDef) bool { return d.Type == data.ItemWares || d.DropAtLogout }) {
 					w.noteResidentStall(e, "原生返回受物品限制，未找到步行出口",
-						residentStallAttempt{"返回记录点", "检查到原生规则禁止携带这些任务物品或货物返回"},
-						residentStallAttempt{"沿已核实的原生道路撤离", "检查了当地货运、柯奥、五兄弟和泪之海出口，没有可用的下一段"},
-						residentStallAttempt{"到达那出售补给物资", "当前地图、货品或现金条件不满足这条退路"})
+						residentStallAttempt{Direction: "返回记录点", Result: "检查到原生规则禁止携带这些任务物品或货物返回"},
+						residentStallAttempt{Direction: "沿已核实的原生道路撤离", Result: "检查了当地货运、柯奥、五兄弟和泪之海出口，没有可用的下一段"},
+						residentStallAttempt{Direction: "到达那出售补给物资", Result: "当前地图、货品或现金条件不满足这条退路"})
 					if checkedReturn && w.aiActors.adaptiveTraining {
 						r.stall.exhausted = true
 					}
@@ -551,9 +551,9 @@ func (w *World) residentNativeTrainingDestination(e *entity) (residentTrainingDe
 
 func (w *World) inspectResidentNativeTraining(e *entity, checks *[]residentStallAttempt) (residentTrainingDestination, bool) {
 	r := e.aiActor.resident
-	reject := func(route, result string) {
+	reject := func(route, result string, detail ...string) {
 		if checks != nil {
-			*checks = append(*checks, residentStallAttempt{route, result})
+			*checks = append(*checks, residentStallAttempt{Direction: route, Result: result, Detail: strings.Join(detail, "；")})
 		}
 	}
 	switch {
@@ -601,7 +601,7 @@ func (w *World) inspectResidentNativeTraining(e *entity, checks *[]residentStall
 		seaApproach := script.Approach == "giiru-sea" && (e.floor == fishingOutskirts || e.floor == 31401)
 		switch {
 		case seaApproach && !w.residentReadyForSea(e):
-			reject(script.Title, "当前人物或出战宠未通过海路安全检查")
+			reject(script.Title, "当前人物或出战宠未通过海路安全检查", w.residentSeaGateShortfall(e))
 			continue
 		case seaApproach && w.residentDiscretionaryGold(e) < script.TravelBudget:
 			reject(script.Title, "扣除补给和待还欠款后，石币不足以支付海路费用")
@@ -634,7 +634,8 @@ func (w *World) inspectResidentNativeTraining(e *entity, checks *[]residentStall
 				reject(script.Title, "人物耐久不足，先补给再出发")
 				continue
 			case w.residentRoutePetSlot(e, script) < 0:
-				reject(script.Title, "没有满足这条原生路线条件的战宠")
+				reject(script.Title, "没有满足这条原生路线条件的战宠", w.residentPetGateShortfall(e, 0,
+					max(75, script.MinPetLevelPercent), max(residentSafeBattleLoyalty, script.MinPetLoyalty)))
 				continue
 			case sample.UnsafeLoadout == nil && !sample.UnsafeUntil.IsZero() && e.char.Level < sample.UnsafeLevel+3 &&
 				w.now().Before(sample.UnsafeUntil.Add(65*time.Minute)):
@@ -845,6 +846,85 @@ func (w *World) residentRoutePetSlot(e *entity, route *activities.NativeRoute) i
 		}
 	}
 	return bestSlot
+}
+
+// residentPetGateShortfall explains why no pet passes a pet gate. It reports
+// the candidate that misses the fewest conditions, so the waiting status shows
+// whether level, loyalty, health or availability blocks the trip. The gate
+// itself stays in residentRoutePetReady and residentSeaPetReady.
+func (w *World) residentPetGateShortfall(e *entity, minLevel, minPercent, minLoyalty int) string {
+	needLevel := max(minLevel, (e.char.Level*minPercent+99)/100)
+	best, bestMisses, bestLevel, total := "", 0, -1, 0
+	for slot, pet := range e.pets.Pets {
+		if pet == nil {
+			continue
+		}
+		total++
+		var misses []string
+		switch {
+		case pet.CommissionID != 0:
+			misses = append(misses, "委托中")
+		case slot == e.pets.Ride:
+			misses = append(misses, "正作骑宠")
+		case pet.Away:
+			misses = append(misses, "外出")
+		case pet.Guard:
+			misses = append(misses, "家族守护兽")
+		case e.pets.Standby&(1<<slot) != 0:
+			misses = append(misses, "未设为可出战")
+		case pet.EventPet && !residentHumanDragon(pet.TempNo), residentKeepsMarefia(pet):
+			misses = append(misses, "保留宠")
+		}
+		if pet.Level < needLevel {
+			misses = append(misses, fmt.Sprintf("等级 %d 需≥%d", pet.Level, needLevel))
+		}
+		if loyalty := w.petLoyalty(e, pet); loyalty < minLoyalty {
+			misses = append(misses, fmt.Sprintf("忠诚 %d 需≥%d", loyalty, minLoyalty))
+		}
+		if maxHP := w.petMaxHP(pet); pet.HP*4 < maxHP*3 {
+			misses = append(misses, fmt.Sprintf("HP %d%% 需≥75%%", 100*max(0, pet.HP)/max(1, maxHP)))
+		}
+		if best == "" || len(misses) < bestMisses || len(misses) == bestMisses && pet.Level > bestLevel {
+			best = fmt.Sprintf("%s Lv.%d：%s", pet.displayName(), pet.Level, strings.Join(misses, "，"))
+			bestMisses, bestLevel = len(misses), pet.Level
+		}
+	}
+	if total == 0 {
+		return "没有宠物"
+	}
+	return fmt.Sprintf("%d 只宠物均不合格；最接近的是%s", total, best)
+}
+
+// residentSeaGateShortfall explains a failed residentReadyForSea check.
+func (w *World) residentSeaGateShortfall(e *entity) string {
+	describe := func(member *entity) string {
+		hp, _ := w.maxHPMP(member)
+		if member.char.HP >= 0 && member.char.HP*5 < hp*4 {
+			return fmt.Sprintf("人物 HP %d%% 需≥80%%", 100*max(0, member.char.HP)/max(1, hp))
+		}
+		if w.residentSeaPetSlot(member) < 0 {
+			for slot := range member.pets.Pets {
+				if w.residentBattlePetAvailable(member, slot) && w.residentSeaPetReady(member, w.petAt(member, slot)) {
+					return "合格战宠有近期海路危险战报"
+				}
+			}
+			return w.residentPetGateShortfall(member, 30, 0, residentSeaMinPetLoyalty)
+		}
+		return ""
+	}
+	if detail := describe(e); detail != "" {
+		return detail
+	}
+	if residentOwnTeam(e) {
+		for _, member := range e.party.slots[1:] {
+			if member != nil {
+				if detail := describe(member); detail != "" {
+					return "队员" + member.char.Name + "：" + detail
+				}
+			}
+		}
+	}
+	return ""
 }
 
 func (w *World) equipResidentRoutePet(e *entity, route *activities.NativeRoute) bool {
