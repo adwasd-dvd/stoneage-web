@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>石器时代 · 训练监控</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="bar">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">石</span><span>石器时代 <small>训练监控</small></span></div>
+    <nav aria-label="面板">
+      <button type="button" data-page="simulation">居民档案</button>
+      <button type="button" data-page="game" aria-current="page">在线游戏服</button>
+      <button type="button" data-page="interactions">互动</button>
+      <button type="button" data-page="tests">测试结果</button>
+      <button type="button" data-page="development">开发与决策</button>
+    </nav>
+    <div class="connection" id="connection" role="status">连接中</div>
+  </header>
+  <main>
+    <div class="page-head">
+      <div>
+        <h1 id="title">在线游戏服</h1>
+        <p id="subtitle">与真人同服的居民和实时行动</p>
+      </div>
+      <div class="controls">
+        <div class="controls" id="campaign-picker" hidden>
+          <label for="campaign">档案来源</label>
+          <select id="campaign"></select>
+          <button type="button" class="outline" id="actor-density" aria-pressed="false">一屏总览</button>
+        </div>
+        <button type="button" class="outline" id="refresh">刷新</button>
+      </div>
+    </div>
+    <div id="streams" class="streams" aria-label="执行队列"></div>
+    <section id="simulation" hidden aria-label="居民档案">
+      <div id="resident-archive-stats">
+        <p id="training-status" class="section-status"></p>
+        <div class="metrics training-metrics" id="training-metrics"></div>
+        <details class="panel metric-details">
+          <summary id="training-details-title">训练统计与模型评估</summary>
+          <p id="training-details-caption" class="detail-caption"></p>
+          <div class="metrics" id="training-details"></div>
+        </details>
+        <div class="top-grid">
+          <section class="panel">
+            <div class="panel-head">
+              <div><h2 id="chart-title">居民趋势</h2><p id="chart-caption"></p></div>
+              <div class="toggle" aria-label="趋势指标">
+                <button data-metric="combat" aria-pressed="true">战斗</button>
+                <button data-metric="level" aria-pressed="false">等级</button>
+              </div>
+            </div>
+            <div class="chart-wrap">
+              <canvas id="trend" role="img" aria-label="训练趋势折线图"></canvas>
+              <div id="tooltip" class="tooltip" hidden></div>
+            </div>
+            <div id="legend" class="legend"></div>
+          </section>
+          <section class="panel route">
+            <div class="panel-head"><div><h2>一转路线</h2><p>按当前开发服规则</p></div><span class="badge gold" id="level-cap"></span></div>
+            <ol id="milestones"></ol>
+            <div id="references" class="references"></div>
+          </section>
+        </div>
+      </div>
+      <section class="panel actors" id="resident-cards">
+        <div class="panel-head">
+          <div><h2>居民卡片</h2><p id="actor-caption"></p></div>
+          <div id="filters" class="toggle" aria-label="筛选活动"></div>
+        </div>
+        <div class="actors-grid" id="actors"></div>
+        <section id="actor-detail" class="actor-detail" aria-label="角色详情" hidden></section>
+      </section>
+    </section>
+    <section id="game" aria-label="在线游戏服">
+      <div class="metrics live-metrics" id="live-metrics" aria-label="8801 实时概览"></div>
+      <details class="panel metric-details">
+        <summary>服务器性能与统计口径</summary>
+        <div class="metrics live-metrics" id="live-details"></div>
+      </details>
+      <div class="panel">
+        <div class="panel-head"><div><h2>8801 游戏服角色</h2><p id="game-score-status" role="status" hidden></p></div></div>
+        <div class="table-scroll"><table>
+          <thead id="game-sort-headers"><tr>
+            <th scope="col"><button type="button">角色<span aria-hidden="true"></span></button></th>
+            <th scope="col"><button type="button" data-descending>等级<span aria-hidden="true"></span></button></th>
+            <th scope="col"><button type="button" data-descending>转生<span aria-hidden="true"></span></button></th>
+            <th scope="col"><button type="button" data-descending title="最近一段练级每分钟实际获得的游戏经验">练级经验/分钟<span aria-hidden="true"></span></button></th>
+            <th scope="col"><button type="button" data-descending title="已经结算的练级、互助、交易及里程碑分合计">总行为分<span aria-hidden="true"></span></button></th>
+            <th scope="col"><button type="button" data-descending title="过去 5 分钟总行为分的净变化除以 5">行为分/分钟<span aria-hidden="true"></span></button></th>
+            <th scope="col"><button type="button" data-descending title="最近一次令总行为分变化的结算">最近变动<span aria-hidden="true"></span></button></th>
+            <th scope="col"><button type="button" data-descending>石币<span aria-hidden="true"></span></button></th>
+            <th scope="col"><button type="button">位置<span aria-hidden="true"></span></button></th>
+            <th scope="col"><button type="button">行动与目标<span aria-hidden="true"></span></button></th>
+            <th scope="col"><button type="button" data-descending>耐久／气力<span aria-hidden="true"></span></button></th>
+            <th scope="col"><button type="button">出战宠<span aria-hidden="true"></span></button></th>
+            <th scope="col"><button type="button">骑乘<span aria-hidden="true"></span></button></th>
+          </tr></thead>
+          <tbody id="game-save-rows"></tbody>
+        </table></div>
+      </div>
+      <section id="game-history-panel" class="panel actors" aria-labelledby="game-history-title">
+        <div class="panel-head">
+          <h2 id="game-history-title" tabindex="-1">角色履历</h2>
+          <div class="interaction-filters">
+            <label for="game-profile" class="controls">角色 <select id="game-profile"></select></label>
+            <a id="game-history-export" class="outline" hidden>下载履历 JSON</a>
+          </div>
+        </div>
+        <div id="game-history-profile" class="history-profile"></div>
+        <details id="game-character-details" class="history-details">
+          <summary>角色资料</summary>
+          <div id="game-character-data" class="profile-grid"></div>
+        </details>
+        <div id="game-history-wallet"></div>
+        <div id="game-history"></div>
+        <details id="game-history-stats" class="history-details" hidden>
+          <summary>角色评分与长线数据</summary>
+          <div class="profile-grid" id="game-history-stats-content"></div>
+        </details>
+      </section>
+    </section>
+    <section id="interactions" hidden aria-label="游戏互动">
+      <div class="panel">
+        <div class="panel-head">
+          <div><h2>互动日志</h2><p id="interaction-caption"></p></div>
+          <div class="interaction-filters">
+            <label>记录来自 <select id="interaction-source" aria-describedby="interaction-caption"><option value="game">8801 游戏服</option><option value="residents">离线训练存档</option><option value="tests">功能测试记录</option></select></label>
+            <label>类型 <select id="interaction-kind"><option>全部</option><option>聊天</option><option>公开喊话</option><option>私信</option><option>交易</option><option>组队</option><option>互助</option><option>练级分享</option><option>练级复测</option><option>NPC</option><option>名片</option><option>邮件</option><option>仓库</option><option>经济</option></select></label>
+            <label>参与者 <input id="interaction-query" type="search" placeholder="角色或 NPC 名字"></label>
+          </div>
+        </div>
+        <div id="interaction-list" class="list"></div>
+      </div>
+    </section>
+    <section id="tests" hidden aria-label="测试结果">
+      <div class="panel"><div class="panel-head"><div><h2>近期功能验证</h2><p>在独立存档里检查任务、交易和客户端流程，按完成时间列出结果。</p></div></div><div id="test-runs" class="list"></div></div>
+    </section>
+    <section id="development" hidden aria-label="开发与执行决策">
+      <div class="top-grid">
+        <div class="panel"><div class="panel-head"><div><h2>执行决策</h2><p>原因、行动和已知卡点</p></div></div><div id="decisions" class="list"></div></div>
+        <div class="panel"><div class="panel-head"><div><h2>开发变更</h2><p>本机分支的提交记录</p></div></div><div id="commits" class="list"></div></div>
+      </div>
+      <div class="panel actors"><div class="panel-head"><div><h2>Codex 训练报告</h2></div></div><div id="codex-report" class="list"></div></div>
+      <div class="panel actors"><div class="panel-head"><div><h2>离线决策样本</h2><p>查看模型或脚本在测试中看到了什么、选了什么。</p></div></div><div id="agent-decisions" class="list"></div></div>
+    </section>
+    <footer id="updated"></footer>
+  </main>
+  <template id="metric-template"><article class="metric"><div class="metric-label"></div><strong></strong><div class="metric-note"></div></article></template>
+</body>
+</html>
