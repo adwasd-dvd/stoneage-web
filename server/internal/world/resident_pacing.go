@@ -267,7 +267,7 @@ type residentTrainingWaitStatus struct {
 func trainingWaitStatus(e *entity, now time.Time) *residentTrainingWaitStatus {
 	r := e.aiActor.resident
 	ongoing := r.stall.ongoing(e, now)
-	if !r.training.gateLayover && !ongoing {
+	if residentTrainingRecoveryActive(e, now) || !r.training.gateLayover && !ongoing {
 		return nil
 	}
 	status := &residentTrainingWaitStatus{}
@@ -378,7 +378,7 @@ func (w *World) ResidentStatus(hostLimit int) (status ResidentWorldStatus) {
 			}
 			if !e.busy() {
 				s.TrainingWait = trainingWaitStatus(e, now)
-				s.WaitingForTraining = actor.resident.training.gateLayover
+				s.WaitingForTraining = s.TrainingWait != nil && actor.resident.training.gateLayover
 			}
 			if r := actor.resident; !r.lastMoved.IsZero() {
 				s.LastMovedAt = r.lastMoved.Unix()

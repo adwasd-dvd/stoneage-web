@@ -71,6 +71,19 @@ func TestResidentStallReviewsRealAttemptsAndStoresProposal(t *testing.T) {
 			t.Fatal("24 checks without an exhaustive sweep must keep the diagnosis local")
 		}
 		w.noteResidentStall(actor, failure, residentStallAttempt{"最后候选区域", "入口不可达"})
+		training := &actor.aiActor.resident.training
+		training.fordePractice = &residentFordePractice{
+			door: aiWaypoint{exitFloor: actor.floor}, until: now.Add(time.Minute),
+		}
+		w.reviewResidentStall(actor, now)
+		if actor.aiActor.planning || w.aiActors.modelDecisions != 0 ||
+			actor.aiActor.resident.stall.count != residentStallAttempts || trainingWaitStatus(actor, now) != nil {
+			t.Fatal("the native recovery should hide stale waiting status and defer diagnosis without losing evidence")
+		}
+		training.fordePractice.until = now
+		if trainingWaitStatus(actor, now) == nil {
+			t.Fatal("an expired recovery must expose the same remaining stall")
+		}
 		peer.aiActor.resident.stall.exhausted = true
 		if !w.residentStallFacts(peer, peer.aiActor.resident.stall).OptionsExhausted {
 			t.Error("the model facts must preserve an exhaustive native check")
@@ -116,6 +129,46 @@ func TestResidentStallReviewsRealAttemptsAndStoresProposal(t *testing.T) {
 		if w.aiActors.modelDecisions != 1 ||
 			!peer.aiActor.resident.stall.nextReview.Equal(now.Add(residentStallReviewGap)) {
 			t.Fatal("the same cause in the same area must share the existing review")
+		}
+	})
+}
+
+func TestResidentKeepsNativeRecoveryWhenStallReplyArrivesLate(t *testing.T) {
+	w, _, _ := setup(t)
+	model := make(pendingDialogueModel, 1)
+	var actor *entity
+	w.Do(func() {
+		ctx := t.Context()
+		w.UseAIDialogue(ctx)
+		if err := w.LoadAIActors(ctx, 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		w.UseAIActorBrain(NewAIDialogue(model, 300, "", "").NewActorBrain())
+		w.aiActors.nextTick = w.now().Add(time.Hour)
+		actor = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 300, 498, 165)
+		for i := range residentStallAttempts {
+			w.noteResidentStall(actor, residentTrainingRouteStall,
+				residentStallAttempt{fmt.Sprintf("检查方向 %d", i), "无原生出口"})
+		}
+		w.reviewResidentStall(actor, w.now())
+	})
+	select {
+	case call := <-model:
+		w.Do(func() {
+			actor.aiActor.resident.supportAssembly = &residentSupportAssembly{
+				floor: actor.floor, until: w.now().Add(time.Minute),
+			}
+		})
+		call.reply <- `{"goal":"rest","diagnosis":"尝试回村补给"}`
+	case <-time.After(2 * time.Second):
+		t.Fatal("the stall diagnosis was not requested")
+	}
+	waitActorCondition(t, w, func() bool { return !actor.aiActor.planning })
+	w.Do(func() {
+		r := actor.aiActor.resident
+		if r.returning || r.intent.Goal == "rest" || w.aiActors.acceptedModelDecisions != 0 {
+			t.Fatal("a reply about an old stall should not override the native recovery already underway")
 		}
 	})
 }

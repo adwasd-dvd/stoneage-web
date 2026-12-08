@@ -76,13 +76,42 @@ func (w *World) noteResidentStall(e *entity, kind string, attempts ...residentSt
 	s.lastAttempt = now
 }
 
+// An accepted native action owns its bounded recovery window. Keep the
+// previous failure evidence, but resume diagnosis only if it still applies
+// after the action finishes or expires.
+func residentTrainingRecoveryActive(e *entity, now time.Time) bool {
+	r := e.aiActor.resident
+	if task := e.assistTask; task != nil && now.Before(task.residentUntil) {
+		return true
+	}
+	if assembly := r.supportAssembly; assembly != nil && assembly.floor == e.floor && now.Before(assembly.until) {
+		return true
+	}
+	if gate := r.supportGate; gate != nil && now.Before(gate.until) {
+		return true
+	}
+	t := &r.training
+	if trip := t.fordePractice; trip != nil && (e.floor == 5000 || e.floor == trip.door.exitFloor) &&
+		(trip.walkingBack || now.Before(trip.until)) {
+		return true
+	}
+	if trial := t.abuTrial; trial != nil {
+		if trial.onWayHome {
+			return e.floor == fishingOutskirts || residentDungeonAt(e.floor) == &residentDungeons[1]
+		}
+		return now.Before(trial.until) && (e.floor == residentAbuTrialFloor ||
+			e.floor == fishingVillage && t.gateTransport.floor != 0)
+	}
+	return false
+}
+
 func (w *World) reviewResidentStall(e *entity, now time.Time) bool {
 	s := &e.aiActor.resident.stall
 	if !s.ongoing(e, now) {
 		*s = residentStall{}
 		return false
 	}
-	if e.busy() || now.Before(s.nextReview) || s.count < 2 {
+	if e.busy() || residentTrainingRecoveryActive(e, now) || now.Before(s.nextReview) || s.count < 2 {
 		return false
 	}
 	if s.count < residentStallAttempts &&
