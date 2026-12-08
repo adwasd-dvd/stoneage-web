@@ -1226,29 +1226,66 @@ func (w *World) ReturnHome(charID int) {
 	})
 }
 
-func (w *World) returnHome(e *entity) bool {
+type returnHomeBlock string
+
+const (
+	returnHomeAllowed       returnHomeBlock = ""
+	returnHomeSkylandParty  returnHomeBlock = "skyland_party"
+	returnHomeBattle        returnHomeBlock = "battle_or_watch"
+	returnHomeCargo         returnHomeBlock = "cargo"
+	returnHomeFollowing     returnHomeBlock = "following"
+	returnHomeProtectedItem returnHomeBlock = "protected_item"
+)
+
+func (b returnHomeBlock) message() string {
+	switch b {
+	case returnHomeSkylandParty:
+		return "团队中无法回天空之岛！"
+	case returnHomeBattle:
+		return "战斗中无法回纪录点！"
+	case returnHomeCargo:
+		return "携带货物无法使用。"
+	case returnHomeFollowing:
+		return "团队中无法回纪录点！"
+	case returnHomeProtectedItem:
+		return "携带的物品使你无法回纪录点！"
+	default:
+		return ""
+	}
+}
+
+// checkReturnHome reads the destination and first native blocker without moving or notifying the actor.
+func (w *World) checkReturnHome(e *entity) (data.Hometown, returnHomeBlock) {
 	// lssproto_CharLogout_recv（flg 1 回记录点，_CHAR_NEWLOGOUT）的检查，照原版的顺序
 	h := w.elderPos(e)
-	msg := ""
 	switch {
 	case e.party != nil && h.Floor == 30691: // _NO_TEAMWARP_SKYLAND
-		msg = "团队中无法回天空之岛！"
+		return h, returnHomeSkylandParty
 	case e.fight != nil || e.watch != nil:
-		msg = "战斗中无法回纪录点！"
+		return h, returnHomeBattle
 	case w.hasItemWhere(e, func(d *data.ItemDef) bool { return d.Type == data.ItemWares }): // _ITEM_CHECKWARES
-		msg = "携带货物无法使用。"
+		return h, returnHomeCargo
 	case e.isFollower(): // 队员不能回记录点，队长回就全队一起
-		msg = "团队中无法回纪录点！"
+		return h, returnHomeFollowing
 	case w.hasItemWhere(e, func(d *data.ItemDef) bool { return d.DropAtLogout }): // _ITEM_CHECKDROPATLOGOUT
-		msg = "携带的物品使你无法回纪录点！"
+		return h, returnHomeProtectedItem
 	}
-	if msg != "" {
-		w.sysMsg(e, msg, colorYellow)
-		return false
+	return h, returnHomeAllowed
+}
+
+func (w *World) returnHome(e *entity) bool {
+	return w.tryReturnHome(e) == returnHomeAllowed
+}
+
+func (w *World) tryReturnHome(e *entity) returnHomeBlock {
+	h, block := w.checkReturnHome(e)
+	if block != returnHomeAllowed {
+		w.sysMsg(e, block.message(), colorYellow)
+		return block
 	}
 	w.placeOnFloor(e, h.Floor, h.X, h.Y, e.dir)
 	w.save(e)
-	return true
+	return returnHomeAllowed
 }
 
 // tell 是 OneByOneTkChannel（_CHANNEL_MODIFY）："/tell 名字 内容" 只说给这条线路上叫那个名字的人；对方关了密语频道回"X 关闭了此频道"，
