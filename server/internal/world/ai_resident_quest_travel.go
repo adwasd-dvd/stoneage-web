@@ -20,8 +20,10 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 	r := e.aiActor.resident
 	step, stepOK := w.residentActivityStep(e, plan)
 	featherRoute := stepOK && step.Target.Action == "feather"
-	if plan.StartFeather <= 0 && !featherRoute || e.floor != r.circuit.villageFloor || e.char.Level < plan.Level ||
-		e.eventNow(plan.Event) && !w.canResumeFiveBrothersByFeather(e, plan) && !featherRoute ||
+	resuming := w.canResumeFiveBrothersByFeather(e, plan)
+	atDeparture := e.floor == r.circuit.villageFloor || resuming && w.playerAtCaveDeparture(e)
+	if plan.StartFeather <= 0 && !featherRoute || !atDeparture || e.char.Level < plan.Level ||
+		e.eventNow(plan.Event) && !resuming && !featherRoute ||
 		w.nativeActivityComplete(e, plan) || w.questFeatherWouldDiscardItems(e) || r.returning || e.party != nil || e.bus != nil ||
 		residentHasFreight(e) || !r.livelihoodDue().IsZero() || !e.eventNow(plan.Event) && !plan.EntryReady(e.eventDone) {
 		return residentQuestFare{}, false
