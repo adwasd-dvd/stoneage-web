@@ -4,6 +4,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -34,6 +35,7 @@ func TestPlayerAssistCaptureInsideNativeMap(t *testing.T) {
 		{"capture:89", "培罗多", 7025, 143, 134},
 		{"capture:80", "克雷多", 7025, 143, 134},
 		{"capture:768", "戈登尔顿", 7025, 143, 134},
+		{"capture:812", "斑尼迪克", 60054, 45, 26},
 	}, false)
 }
 
@@ -62,6 +64,7 @@ func testPlayerAssistCaptureStarts(t *testing.T, starts []assistCaptureStart, vi
 			id := int(c.ID)
 			mercy := (*data.Skill)(nil)
 			petSlot := -1
+			var materials []int
 			if !village {
 				petSlot = givePet(t, w, id, petEnemy(t, game, 1), 100)
 				for _, skill := range game.Battle.Skills {
@@ -92,6 +95,13 @@ func testPlayerAssistCaptureStarts(t *testing.T, starts []assistCaptureStart, vi
 					if !ok || w.playerCaptureBlock(&outside, spot) == "" {
 						t.Error("a route inside a native map must require being on that map")
 					}
+					materials = captureNeeds[spot.temp]
+					if len(materials) != 0 && !strings.Contains(w.playerCaptureBlock(e, spot), "缺少原生捕捉道具") {
+						t.Error("capture with native material requirements must reject an empty bag")
+					}
+					for _, item := range materials {
+						w.addItem(e.inv, w.newItem(game.Items[item]))
+					}
 				}
 			})
 			w.AssistCatalog(id)
@@ -114,7 +124,24 @@ func testPlayerAssistCaptureStarts(t *testing.T, starts []assistCaptureStart, vi
 				})
 				t.Fatal("the native capture should be available at the verified departure")
 			}
-			w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "start"})
+			if !sameIntSet(listed.MaterialIDs, materials) || len(listed.Materials) != len(materials) {
+				t.Fatal("the script catalog did not disclose the required capture materials")
+			}
+			if len(materials) > 0 {
+				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "start"})
+				w.Do(func() {
+					e := w.players[id]
+					if e.assistTask != nil {
+						t.Error("the assistant started a consuming capture without confirmation")
+					}
+					for _, item := range materials {
+						if w.countItem(e, item) != 1 {
+							t.Error("the unconfirmed request affected the native capture item")
+						}
+					}
+				})
+			}
+			w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "start", ConfirmItems: materials})
 			w.Do(func() {
 				e := w.players[id]
 				now, clock := w.now(), w.now
@@ -157,6 +184,11 @@ func testPlayerAssistCaptureStarts(t *testing.T, starts []assistCaptureStart, vi
 				if e.fight == nil || e.fight.room.practiceArea != area || !sent || start.AssistCapture != tc.name {
 					t.Error("the stationary hunt must start a native capture battle for the requested pet")
 					return
+				}
+				for _, item := range materials {
+					if w.countItem(e, item) != 1 {
+						t.Error("a capture item was consumed at fight start")
+					}
 				}
 				captureAttempts, weakenAttempts := 0, 0
 				for range 80 {
@@ -205,6 +237,11 @@ func testPlayerAssistCaptureStarts(t *testing.T, starts []assistCaptureStart, vi
 				if e.assistTask != nil || e.fight != nil || !caught {
 					t.Errorf("expected native capture and completion: captures=%d weakening=%d stored=%t",
 						captureAttempts, weakenAttempts, caught)
+				}
+				for _, item := range materials {
+					if w.countItem(e, item) != 0 {
+						t.Error("native capture did not consume its required material")
+					}
 				}
 				status, sent := find[*proto.AssistTaskStatus](client.take())
 				if !sent || status.State != "done" || status.ID != tc.id {
