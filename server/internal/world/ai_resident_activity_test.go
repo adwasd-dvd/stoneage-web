@@ -1238,3 +1238,31 @@ func TestResidentHeroWaterStoneRecruitsRuuAtTheNativeCaptain(t *testing.T) {
 		}
 	})
 }
+
+func TestFixedShinkuMakesRoomForPhoenixFeather(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableFixedResidentLevelingCampaign()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.key = "ai-player:v1:1:reef"
+		e := w.placeAIActor(p, 20307, 37, 87)
+		e.setEventNow(40)
+		e.setEventDone(4)
+		e.char.Level = 103
+		for _, meat := range []int{1235, 1238} {
+			for i := data.EquipSlots; i < data.ItemSlots; i++ {
+				e.inv[i] = w.newItem(game.Items[meat])
+				e.inv[i].QuestReward = true
+			}
+			e.inv[data.ItemSlots-1].QuestReward = false
+			w.pursueResidentActivity(e, "shinku-cave")
+			if w.freeBagSlots(e) != 1 || e.inv[data.ItemSlots-1] != nil {
+				t.Errorf("meat %d: expected one free slot from the unprotected item", meat)
+			}
+		}
+	})
+}
