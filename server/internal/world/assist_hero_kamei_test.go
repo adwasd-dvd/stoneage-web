@@ -201,6 +201,78 @@ func TestHeroWindStoneRecruitmentStartsKameiTraining(t *testing.T) {
 	})
 }
 
+func TestPlayerResumesKameiPracticeAfterRestoringHealth(t *testing.T) {
+	w, db, game := setup(t)
+	const floor, x, y = 31401, 48, 31
+	c := newChar(t, db, "wind-kamei-recovery", floor, x, y)
+	w.Enter(c, &fakeClient{})
+	id := int(c.ID)
+	var pet *Pet
+	var petSlot int
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Level, e.char.Charm = 80, 100
+		e.char.HP, _ = w.maxHPMP(e)
+		e.setEventNow(64)
+		e.setEventNow(57)
+		e.setEventDone(55)
+		e.setEventDone(68)
+		pet = w.petFromEnemy(game.Battle.Enemies[1482])
+		pet.Level, pet.HP = 32, 1
+		petSlot = w.addPet(e, pet)
+	})
+	if petSlot < 0 {
+		t.Fatal("no space for the Kamei fixture")
+	}
+	start := proto.AssistTaskControl{
+		ID: "quest:hero-wind-stone", Action: "start", ConfirmPet: true,
+		ConfirmItems: []int{2432, 2569, 2572}, ConfirmTicket: true,
+	}
+	w.AssistTaskControl(id, start)
+	var medicineSlot int
+	w.Do(func() {
+		w.tickPlayerAssistTasks()
+		e := w.players[id]
+		task := e.assistTask
+		if task == nil || task.state != "paused" || !strings.Contains(task.detail, "体力不足") ||
+			e.fight != nil || e.floor != floor || e.x != x || e.y != y ||
+			!e.eventNow(57) || !slices.Contains(e.pets.Pets[:], pet) {
+			t.Error("missing safe pause at the current practice point with the quest and pet intact")
+			return
+		}
+		medicineSlot = w.addItem(e.inv, w.newItem(game.Items[12531]))
+		if medicineSlot < 0 {
+			t.Error("no space for the supplied recovery item")
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	w.ItemUse(id, medicineSlot, petSlot+1)
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: start.ID, Action: "resume"})
+	w.Do(func() {
+		e := w.players[id]
+		if pet.HP*2 < w.petMaxHP(pet) || e.inv[medicineSlot] != nil {
+			t.Error("the native recovery item did not heal the pet and leave the bag")
+			return
+		}
+		clock, now := w.now, w.now()
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		for range 180 {
+			if e.fight != nil || e.assistTask == nil || e.assistTask.state != "running" {
+				break
+			}
+			now = now.Add(time.Second)
+			w.tickPlayerAssistTasks()
+		}
+		if e.fight == nil || e.fight.room.practiceArea == nil || e.fight.room.practiceArea.Index != 337 ||
+			w.petAt(e, e.fight.pet) != pet {
+			t.Error("the resumed assistant did not enter the native sea encounter with the same Kamei")
+		}
+	})
+}
+
 func TestPlayerTrainsRecruitedKameiAndReceivesWindStone(t *testing.T) {
 	replayHeroKamei(t, false, "")
 }
@@ -297,7 +369,7 @@ func replayHeroKamei(t *testing.T, resident bool, book string) string {
 		var kamei *Pet
 		battles := map[int]int{}
 		var detail string
-		reused := false
+		reused, seaSupplied := false, false
 		for range 60000 {
 			now = now.Add(time.Second)
 			if resident {
@@ -315,6 +387,16 @@ func replayHeroKamei(t *testing.T, resident bool, book string) string {
 				for _, p := range e.pets.Pets {
 					if p != nil && p.EnemyID == 1482 {
 						kamei = p
+						break
+					}
+				}
+			}
+			if !seaSupplied && e.floor == 31401 {
+				// The replay has separate supplies for the longer sea stage.
+				// Actual healing still consumes these items through native rules.
+				seaSupplied = true
+				for range 8 {
+					if w.addItem(e.inv, w.newItem(game.Items[12531])) < 0 {
 						break
 					}
 				}
