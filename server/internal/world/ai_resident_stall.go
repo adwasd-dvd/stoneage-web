@@ -169,6 +169,7 @@ func (w *World) tryResidentLearnedStallStep(e *entity) bool {
 type residentStallFacts struct {
 	Skills               []residentPlanningSkill `json:"skills,omitempty"`
 	TrainingChecks       *residentTrainingChecks `json:"trainingChecks,omitempty"`
+	BattleRisk           *residentBattleRisk     `json:"battleRisk,omitempty"`
 	AssistChecks         []proto.AssistScript    `json:"assistChecks,omitempty"`
 	AssistAction         string                  `json:"assistAction,omitempty"`
 	TrialForecast        string                  `json:"trialForecast,omitempty"`
@@ -293,6 +294,9 @@ func (w *World) residentStallFacts(e *entity, stall residentStall) *residentStal
 	facts.Skills = skills
 	if training {
 		facts.TrainingChecks = w.residentReadTrainingChecks(e)
+	}
+	if training || len(facts.RecallBlockers) > 0 || len(facts.AssistChecks) > 0 && e.aiActor.resident.intent.Goal == "quest" {
+		facts.BattleRisk = w.residentReadBattleRisk(e)
 	}
 	return facts
 }
