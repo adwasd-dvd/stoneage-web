@@ -188,7 +188,7 @@ func (w *World) residentCaptureFightReady(e *entity, area *data.EncountArea, pla
 	combat := battle.New(rng)
 	tested, risky := 0, 0
 	for range 8 {
-		specs := battle.PickEnemies(w.game.Battle, area, rng, func(id int) bool { return w.hasItem(e, id) })
+		specs := battle.PickEnemies(w.game.Battle, area, rng, w.encounterCharacter(e))
 		if len(specs) == 0 {
 			continue
 		}

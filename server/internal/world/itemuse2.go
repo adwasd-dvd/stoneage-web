@@ -58,7 +58,7 @@ func (w *World) useItem2(e *entity, slot int, def *data.ItemDef, pet *Pet) {
 	case "ITEM_randEnemyEquipOne":
 		w.useRandEnemyOne(e, slot, def)
 	case "ITEM_useEncounter":
-		e.stay = true
+		w.startStayEncounter(e)
 		w.sysMsg(e, "你感受到周边突然充满杀气！", colorYellow)
 		w.useUp(e, slot)
 		w.itemsChanged(e)
@@ -170,7 +170,7 @@ func (w *World) deathCounter(e *entity, slot int, def *data.ItemDef) {
 			w.sysMsg(e, "没有发生任何事情！", colorYellow)
 			return
 		}
-		e.stay = true
+		w.startStayEncounter(e)
 		w.sysMsg(e, "你身边笼罩阴暗气息！", colorYellow)
 		return
 	}
@@ -179,7 +179,7 @@ func (w *World) deathCounter(e *entity, slot int, def *data.ItemDef) {
 		return
 	}
 	spend("道具 " + def.Name + "消失了。")
-	e.stay = true
+	w.startStayEncounter(e)
 	w.sysMsg(e, "你感受到周边突然充满杀气！", colorYellow)
 }
 

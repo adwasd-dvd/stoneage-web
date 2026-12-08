@@ -30,7 +30,7 @@ type residentBid struct {
 	Factors []residentScoreFactor `json:"factors,omitempty"`
 }
 
-const residentGuide = `公开攻略：渔村村外开荒，12级左右可试柯奥山，20级后可试阿布洞窟，海洞先找队友并确认通行。低耐久先吃肉，有货可回村出售，也能使用返回记录点；看清羽毛落点再用。抓到的宠先比较能力和成长，有任务可以领宠，有加工技能和材料才做装备。先自用，闲置品可出售，交换优先缺的补给和装备。成年礼、五兄弟、MM和转生各有路线，任一条都可作为阶段目标。评分：练级看经验/分钟，有经验的胜场和升级加分，死亡和倒宠扣分，安全撤退只计耗时。帮助队友、完成任务、培养主力和有用的交易加分。转生时可选择快转或留点，六转140级才一起核算时间和基础点。`
+const residentGuide = `公开攻略：渔村村外开荒，12级左右可试柯奥山，20级后可试阿布洞窟，海洞先找队友并确认通行。低耐久先吃肉，野外迷路或需要回村补给时，先用免费的「返回记录点」回已记录的村庄。携带货物或限制回城的任务物品、战斗中、作为队员时可能无法返回；保留物品，确认羽毛可用且落点合适，或沿已知道路步行回村。有货可回村出售。抓到的宠先比较能力和成长，有任务可以领宠，有加工技能和材料才做装备。先自用，闲置品可出售，交换优先缺的补给和装备。成年礼、五兄弟、MM和转生各有路线，任一条都可作为阶段目标。评分：练级看经验/分钟，有经验的胜场和升级加分，死亡和倒宠扣分，安全撤退只计耗时。帮助队友、完成任务、培养主力和有用的交易加分。转生时可选择快转或留点，六转140级才一起核算时间和基础点。`
 
 func (w *World) residentOptions(e *entity) []string {
 	r := e.aiActor.resident
@@ -122,6 +122,50 @@ func residentIntentName(goal string) string {
 	return goal
 }
 
+// The two fixed residents have an explicit player-led leveling campaign.
+// Optional sales must not replace training exploration while their basic
+// funds and inventory capacity are healthy.
+func residentCampaignProfile(e *entity) bool {
+	if e == nil || e.aiActor == nil || e.aiActor.resident == nil {
+		return false
+	}
+	profile := e.aiActor.key == "ai-player:v1:1:reef" || e.aiActor.key == "ai-player:v1:1:shell"
+	return profile && !(e.char.Trans >= 5 && e.char.Level >= 140)
+}
+
+func (w *World) residentCampaignNeedsSale(e *entity, state residentDecisionState) bool {
+	if !residentCampaignProfile(e) {
+		return true
+	}
+	return w.residentCashShortfall(e) > 0 || state.ReviewShortfall > 0 || state.FreeBag < 5 ||
+		state.Spendable < state.Reserve
+}
+
+func (w *World) fixedResidentLeveling(e *entity) bool {
+	return w.aiActors != nil && w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && e.char.Level < 70
+}
+
+func (w *World) residentCampaignGoalAllowed(e *entity, state residentDecisionState, goal, scriptID string, needsSupport bool) bool {
+	if !w.fixedResidentLeveling(e) {
+		return true
+	}
+	switch goal {
+	case "train", "explore", "team", "rest", "build":
+		return true
+	case "pet", "craft":
+		return needsSupport
+	case "market":
+		return w.residentCampaignNeedsSale(e, state)
+	case "forage", "freight":
+		return state.Spendable < state.Reserve && state.ReviewShortfall > 0
+	case "script":
+		program := w.aiActors.scripts[scriptID]
+		return program != nil && (program.Category == "练级" || needsSupport && program.Category == "抓宠")
+	default:
+		return false
+	}
+}
+
 func (w *World) chooseResidentIntent(e *entity) {
 	r := e.aiActor.resident
 	now := w.now()
@@ -133,9 +177,6 @@ func (w *World) chooseResidentIntent(e *entity) {
 	ranking := w.rankResidentActions(e, state)
 	if w.setResidentIntentRanking(e, ranking[0].Goal, ranking[0].Reason, ranking, &state) {
 		w.aiActors.ruleDecisions++
-	}
-	if r.review == "" && (r.defeats >= 2 || r.training.latest != nil && r.training.latest.Dry) {
-		w.planAIActor(e, "练级实测没有进展，参考攻略决定下一段行动。")
 	}
 }
 
@@ -226,9 +267,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	}
 	bestQuest := residentChoice{goal: "quest"}
 	bestQuestID := ""
-	if e.party == nil && !now.Before(r.nextPetQuest) {
+	if !now.Before(r.nextPetQuest) {
 		for _, plan := range residentActivities {
-			if e.eventDone(plan.Event) {
+			if !residentCanRunActivityWithParty(e, plan.ID) || e.eventDone(plan.Event) {
 				continue
 			}
 			if program := w.aiActors.activityScripts[plan.ID]; program != nil {
@@ -255,8 +296,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		choices = append(choices, bestQuest)
 	}
 	needsSupport := w.residentTrainingSupportNeed(e) != nil
+	fordeSupport := e.floor == 5000 && needsSupport && !routeAvailable
 	if slices.Contains(options, "team") && !now.Before(r.nextSocial) && (!noPractice || routeAvailable || needsSupport) &&
-		(e.floor == fishingOutskirts || residentDungeonAt(e.floor) != nil || e.floor == 300 && needsSupport) {
+		(e.floor == fishingOutskirts || residentDungeonAt(e.floor) != nil || e.floor == 300 && needsSupport || fordeSupport) {
 		if peer := w.residentSocialPeer(e); peer != nil {
 			self, selfPet := w.residentMeleeSpeeds(e)
 			ally, allyPet := w.residentMeleeSpeeds(peer)
@@ -284,7 +326,7 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			choices = append(choices, residentChoice{"craft", reason, value})
 		}
 	}
-	if value, reason := w.residentMarketValue(e, state); value > 0 {
+	if value, reason := w.residentMarketValue(e, state); value > 0 && w.residentCampaignNeedsSale(e, state) {
 		choices = append(choices, residentChoice{"market", reason, value})
 	}
 	freightScriptID := ""
@@ -440,27 +482,57 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		ranking[i] = bid
 	}
 	slices.SortStableFunc(ranking[:len(choices)], func(a, b residentBid) int { return cmp.Compare(b.Rate, a.Rate) })
+	if w.fixedResidentLeveling(e) {
+		needsSupport := w.residentTrainingSupportNeed(e) != nil
+		count := 0
+		for _, bid := range ranking[:len(choices)] {
+			if !w.residentCampaignGoalAllowed(e, state, bid.Goal, bid.Script, needsSupport) {
+				continue
+			}
+			ranking[count] = bid
+			count++
+		}
+		clear(ranking[count:])
+	}
 	return ranking
 }
 
 func (w *World) residentSocialPeer(e *entity) *entity {
 	var peer *entity
 	best := 0
+	now := w.now()
 	speed, petSpeed := w.residentMeleeSpeeds(e)
 	need := w.residentTrainingSupportNeed(e)
+	fordeSupport := e.floor == 5000 && need != nil
+	radius := ViewRadius
+	if fordeSupport {
+		radius += 4
+	}
 	for _, other := range w.floors[e.floor] {
-		if other == e || other.aiActor == nil || other.aiActor.resident == nil || other.aiActor.resident.returning ||
-			other.busy() || other.party != nil || other.fs&fsTell == 0 || other.hidden() ||
-			other.aiActor.resident.script != nil || residentHasFreight(other) ||
-			chebyshev(e, other) > ViewRadius {
+		distance := chebyshev(e, other)
+		if distance > radius || !residentSupportPeerAvailable(e, other) ||
+			now.Before(other.aiActor.resident.nextSocial) {
+			continue
+		}
+		hp, _ := w.maxHPMP(other)
+		if other.char.HP >= 0 && other.char.HP*5 < hp*3 {
 			continue
 		}
 		if need == nil && abs(e.char.Level-other.char.Level) > 8 ||
 			need != nil && w.residentTrainingSupportAttack(other, *need) < need.requiredSupport() {
 			continue
 		}
+		if fordeSupport {
+			goal := aiWaypoint{x: other.x, y: other.y, radius: 1}
+			if distance > 1 && len(w.searchAIResidentPath(e, e.x, e.y, goal, radius)) == 0 {
+				continue
+			}
+			if w.previewResidentFordePairPractice(e, other) == nil {
+				continue
+			}
+		}
 		ally, allyPet := w.residentMeleeSpeeds(other)
-		score := e.aiActor.resident.familiarity(other.aiActor.key) - chebyshev(e, other) +
+		score := e.aiActor.resident.familiarity(other.aiActor.key) - distance +
 			residentPairAffinity(speed, petSpeed, ally, allyPet)/20
 		if peer == nil || score > best || score == best && other.id < peer.id {
 			peer, best = other, score
@@ -496,10 +568,23 @@ func (w *World) recordResidentMessage(sender, receiver *entity, channel, message
 func (w *World) residentSocialStep(e *entity) bool {
 	r, now := e.aiActor.resident, w.now()
 	if r.returning || r.script != nil || residentHasFreight(e) || e.party != nil || noPartyFloor(e.floor) ||
-		r.intent.Goal != "team" || now.After(r.intent.Until) || now.Before(r.nextSocial) {
+		now.Before(r.nextSocial) {
 		return false
 	}
-	peer := w.residentSocialPeer(e)
+	needsSupport := w.residentTrainingSupportNeed(e) != nil
+	fordeSupport := e.floor == 5000 && needsSupport
+	if (r.intent.Goal != "team" || now.After(r.intent.Until)) && !(needsSupport && (r.training.gateLayover || fordeSupport)) {
+		return false
+	}
+	var peer *entity
+	if rally := r.fordeGather; rally != nil && rally.leader == e {
+		peer = rally.peer
+	} else {
+		peer = w.residentSocialPeer(e)
+	}
+	if peer == nil && fordeSupport {
+		return false
+	}
 	if peer != nil && chebyshev(e, peer) > 1 {
 		goal := aiWaypoint{x: peer.x, y: peer.y, radius: 1}
 		if len(w.searchAIResidentPath(e, e.x, e.y, goal, ViewRadius+4)) > 0 {
@@ -508,7 +593,6 @@ func (w *World) residentSocialStep(e *entity) bool {
 		}
 		peer = nil
 	}
-	r.nextSocial = now.Add(8 * time.Minute)
 	if !now.Before(w.aiActors.nextPublicResidentChat) && !now.Before(e.muteUntil) {
 		w.aiActors.nextPublicResidentChat = now.Add(75 * time.Second)
 		message := "附近有人一起练级吗？"
@@ -525,27 +609,34 @@ func (w *World) residentSocialStep(e *entity) bool {
 		w.chatLocked(e.id, channel, message, 0, 4)
 		w.recordResidentMessage(e, nil, "公开喊话", message)
 	}
-	if peer == nil || w.now().Before(peer.aiActor.resident.nextSocial) {
+	if peer == nil {
+		r.nextSocial = now.Add(45 * time.Second)
 		return false
 	}
-	// The request and the reply are separate. Each resident checks their own
-	// state before they form an ordinary party and set out together.
+	var fordePractice *residentFordePractice
+	if fordeSupport {
+		fordePractice = w.previewResidentFordePairPractice(e, peer)
+		if fordePractice == nil {
+			return false
+		}
+	}
+	r.nextSocial = now.Add(8 * time.Minute)
 	w.residentTell(e, peer, "要一起打几场吗？包里有补给的话就出发。")
-	hp, _ := w.maxHPMP(peer)
-	partner := peer.aiActor.resident
-	if (peer.char.HP >= 0 && peer.char.HP*5 < hp*3) || partner.intent.Goal == "quest" ||
-		partner.intent.Goal == "market" || partner.intent.Goal == "forage" ||
-		(partner.intent.Goal == "train" && partner.disposition.Sociability < 2 && partner.familiarity(e.aiActor.key) == 0) {
-		w.residentTell(peer, e, "我还得准备一下，晚点再一起。")
-		return false
-	}
 	w.residentTell(peer, e, "行，我跟上，打几场看看。")
 	peer.aiActor.resident.nextSocial = now.Add(8 * time.Minute)
 	w.attachCompanion(e, peer.aiActor)
+	e.fs |= fsParty
 	r.residentTeamUntil = now.Add(5 * time.Minute)
 	r.residentTeamTravelUntil = now.Add(30 * time.Minute)
-	w.improveResidentBattlePet(e)
-	w.improveResidentBattlePet(peer)
+	if fordePractice != nil {
+		r.supportPeers = [2]*entity{peer}
+		w.beginResidentFordePractice(e, fordePractice)
+	} else {
+		w.improveResidentBattlePet(e)
+		w.improveResidentBattlePet(peer)
+	}
+	w.saveAIActor(e)
+	w.saveAIActor(peer)
 	return true
 }
 
@@ -554,17 +645,30 @@ func (w *World) expireResidentTrainingTeam(e *entity, now time.Time) {
 	if !r.returning && now.Before(r.residentTeamUntil) {
 		return
 	}
-	if !r.returning && now.Before(r.residentTeamTravelUntil) && now.Sub(r.lastMoved) <= 30*time.Second &&
+	if !r.returning && now.Sub(r.lastMoved) <= 30*time.Second &&
 		(r.trainingRoute != nil || r.nativeRouteID != "") {
-		r.residentTeamUntil = now.Add(5 * time.Minute)
-		if r.residentTeamTravelUntil.Before(r.residentTeamUntil) {
-			r.residentTeamUntil = r.residentTeamTravelUntil
+		_, originalTeam := residentSupportTrainingMembers(e)
+		advanced := originalTeam && r.supportRoute != "" && r.supportRoute == r.nativeRouteID &&
+			r.nativeRouteStep > r.supportTravelStep
+		if advanced {
+			r.supportTravelStep = r.nativeRouteStep
+			if !now.Before(r.residentTeamTravelUntil) {
+				r.residentTeamTravelUntil = now.Add(5 * time.Minute)
+			}
 		}
-		w.recordAIProfile(e.aiActor, "队伍续期", "仍在原生练级路线赶路，一起走到下一个路标")
-		w.saveAIActor(e)
-		return
+		if now.Before(r.residentTeamTravelUntil) {
+			r.residentTeamUntil = now.Add(5 * time.Minute)
+			if r.residentTeamTravelUntil.Before(r.residentTeamUntil) {
+				r.residentTeamUntil = r.residentTeamTravelUntil
+			}
+			w.recordAIProfile(e.aiActor, "队伍续期", "仍在原生练级路线赶路，一起走到下一个路标")
+			w.saveAIActor(e)
+			return
+		}
 	}
 	w.leaveParty(e, true)
+	r.supportPeers, r.supportRoute = [2]*entity{}, ""
+	r.supportPracticeArea = nil
 	r.residentTeamUntil, r.residentTeamTravelUntil = time.Time{}, time.Time{}
 	w.recordAIProfile(e.aiActor, "散队", "练级队约定时间到或需要补给，先各自行动")
 	w.saveAIActor(e)

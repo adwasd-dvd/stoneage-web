@@ -1,0 +1,231 @@
+.sa-assist {
+  --assist-ink: #fff0cd;
+  --assist-muted: #d1bc91;
+  --assist-border: #97734d;
+  --assist-surface: #261d18;
+  --assist-action: #684524;
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+  color: var(--assist-ink);
+  pointer-events: none;
+  font: 13px/1.4 system-ui, sans-serif;
+}
+.sa-assist-stage {
+  --assist-dock-width: 310px;
+  --assist-dock-gap: 12px;
+}
+.sa-assist [hidden], .sa-assist[hidden] { display: none !important; }
+.sa-assist-bar, .sa-assist-panel {
+  pointer-events: auto;
+  border: 1px solid var(--assist-border);
+  border-radius: 5px;
+  background: var(--assist-surface);
+  box-shadow: 0 3px 12px #0008;
+}
+.sa-assist-bar {
+  position: absolute;
+  top: 0.7%;
+  right: 20%;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 4px;
+}
+.sa-assist-bar output { padding-inline: 4px; overflow-wrap: anywhere; }
+.sa-assist-bar:has(button[hidden]):not(:has(button:not(.sa-assist-launch):not([hidden]))) {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  padding: 0;
+}
+.sa-assist-bar:not(:has(button:not(.sa-assist-launch):not([hidden]))) output { display: none; }
+.sa-assist:not([data-picking]):has(.sa-assist-panel:not([hidden])) .sa-assist-bar > :not(.sa-assist-launch) { display: none; }
+.sa-assist:has(.sa-assist-panel:not([hidden])) .sa-assist-bar {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  padding: 0;
+}
+.sa-assist[data-picking] .sa-assist-bar output { display: block; background: var(--assist-surface); }
+.sa-assist .sa-assist-launch {
+  background: linear-gradient(#c6c8c1, #6b7068 48%, #414941 49%, #a0aa9d);
+  color: #88ff42;
+  padding: 0 5px;
+  min-height: clamp(15px, 3.8vw, 30px);
+  border: 1px solid #bfc3bc;
+  box-shadow: inset 0 0 0 2px #272924;
+  text-shadow: 1px 1px #252a20;
+  font-weight: bold;
+}
+.sa-assist-panel {
+  position: absolute;
+  top: calc(1% + 37px);
+  right: 1.5%;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  width: min(var(--assist-dock-width), 92vw);
+  max-height: min(465px, 68dvh, calc(50dvh + min(36dvh, 27vw) - 58px));
+  background: linear-gradient(125deg, #33261c, var(--assist-surface) 50%);
+}
+.sa-assist-heading, .sa-assist-tabs, .sa-assist-actions {
+  padding: 8px 10px;
+}
+.sa-assist-heading, .sa-assist-checks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.sa-assist-heading { justify-content: space-between; }
+.sa-assist-heading strong { font-size: 15px; }
+.sa-assist-tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(42px, 1fr)); gap: 4px; padding-top: 0; }
+.sa-assist-tabs button[aria-pressed="true"] {
+  color: #27180e;
+  background: #e1ba7d;
+  border-color: #e1ba7d;
+}
+.sa-assist-body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 2px 10px 10px;
+}
+.sa-assist-page { display: grid; gap: 9px; }
+.sa-assist-page output { color: var(--assist-muted); }
+.sa-assist-page output:empty { display: none; }
+.sa-assist label, .sa-assist fieldset { display: grid; gap: 4px; min-width: 0; }
+.sa-assist fieldset { border: 1px solid var(--assist-border); margin: 0; padding: 5px 8px 8px; }
+.sa-assist label.sa-assist-check { display: flex; align-items: center; }
+.sa-assist :is(button, input, select, textarea) {
+  box-sizing: border-box;
+  min-height: 29px;
+  border: 1px solid var(--assist-border);
+  border-radius: 3px;
+  background: #18140f;
+  color: var(--assist-ink);
+  padding: 3px 6px;
+  font: inherit;
+}
+.sa-assist button { cursor: pointer; background: var(--assist-action); }
+.sa-assist button:disabled { opacity: .55; cursor: default; }
+.sa-assist button:focus-visible, .sa-assist :is(input, select, textarea):focus-visible { outline: 2px solid #f4cd7a; }
+.sa-assist small { color: var(--assist-muted); }
+.sa-assist textarea { width: 100%; resize: vertical; font-family: ui-monospace, monospace; }
+.sa-assist-actions {
+  display: grid;
+  gap: 5px;
+  border-top: 1px solid var(--assist-border);
+}
+.sa-assist-actions [role="status"] { color: #ffce93; overflow-wrap: anywhere; }
+.sa-assist-actions output:empty, .sa-assist-actions .sa-assist-checks:not(:has(button:not([hidden]))) { display: none; }
+.sa-assist-actions button[type="submit"] { background: #83592f; }
+.sa-assist-settings {
+  pointer-events: auto;
+  width: min(440px, 92vw);
+  max-height: 82dvh;
+  padding: 10px;
+  color: var(--assist-ink);
+  background: var(--assist-surface);
+  border: 1px solid var(--assist-border);
+  border-radius: 5px;
+}
+.sa-assist-settings::backdrop { background: #0007; }
+.sa-assist-settings-body { padding: 4px 6px 8px; }
+.sa-assist-details {
+  border-bottom: 1px solid var(--assist-border);
+  padding: 4px 0 7px;
+  overflow-wrap: anywhere;
+}
+.sa-assist-details div { color: var(--assist-muted); }
+.sa-assist-combat-log {
+  position: absolute;
+  top: 12%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(84%, 480px);
+  padding: 4px 8px;
+  border: 1px solid #a38a57;
+  border-radius: 4px;
+  background: #231a11ed;
+  color: #fff0cd;
+  pointer-events: none;
+  text-align: center;
+  font: 12px/1.35 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+  z-index: 2;
+}
+.sa-assist-combat-log[hidden], .sa-assist-rosters[hidden] { display: none; }
+.sa-assist-rosters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  min-width: min(350px, 78vw);
+  margin-top: 4px;
+  text-align: left;
+}
+.sa-assist-rosters section { min-width: 0; }
+.sa-assist-rosters section:first-child { --side: #b1db95; }
+.sa-assist-rosters section:last-child { --side: #f6ae8d; }
+.sa-assist-rosters strong { color: var(--side); }
+.sa-assist-rosters ul {
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+  max-height: min(214px, 26dvh);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  pointer-events: auto;
+}
+.sa-assist-rosters li {
+  padding: 1px 4px 3px;
+  border: 1px solid transparent;
+  background: #0003;
+}
+.sa-assist-rosters li[data-acting] { border-color: #ecd184; }
+.sa-assist-rosters li[data-target] { border-color: #ff9379; background: #6d2e2280; }
+.sa-assist-rosters li[data-out]:not([data-target]) { opacity: .6; }
+.sa-assist-rosters li[data-self] > div > span:first-child { color: #ffdc88; }
+.sa-assist-rosters li > div { min-width: 0; display: flex; align-items: baseline; justify-content: space-between; gap: 4px; }
+.sa-assist-rosters li > div > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sa-assist-rosters li > small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sa-assist-roster-hp { flex: none; font-variant-numeric: tabular-nums; }
+.sa-assist-roster-bar {
+  display: block;
+  height: 2px;
+  background: linear-gradient(to right, var(--side) var(--hp), #6e666040 var(--hp));
+}
+@media (max-aspect-ratio: 3/4) {
+  .sa-assist-combat-log:has(.sa-assist-rosters:not([hidden])) {
+    top: 0;
+    transform: translate(-50%, calc(-100% - 6px));
+  }
+  .sa-assist-rosters ul {
+    max-height: clamp(44px, calc((100dvh - 75vw) / 2 - 78px), 214px);
+  }
+}
+@media (width >= calc(100dvh * 4 / 3 + 332px)) {
+  .sa-assist-stage:has(.sa-assist:not([hidden]) .sa-assist-panel:not([hidden])) {
+    left: calc((var(--assist-dock-width) + var(--assist-dock-gap)) / -2);
+  }
+  .sa-assist-panel {
+    left: calc(100% + var(--assist-dock-gap));
+    right: auto;
+    top: 0;
+    width: var(--assist-dock-width);
+    max-height: min(100dvh, 100%);
+  }
+}
+@media (width < calc(100dvh * 4 / 3 + 332px)) {
+  .sa-assist[data-picking] .sa-assist-panel { display: none; }
+}
+@media (pointer: coarse) {
+  .sa-assist { font-size: 14px; }
+  .sa-assist :is(button, input, select, textarea) { min-height: 38px; }
+}

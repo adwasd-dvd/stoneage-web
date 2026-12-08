@@ -394,9 +394,7 @@ func TestAIActorSellsBattleLootAtNativeShop(t *testing.T) {
 			t.Error("the test shop does not buy the enemy's drop")
 			return
 		}
-		arena := battle.New(w.rnd)
-		arena.Add(&battle.Fighter{Slot: battle.EnemySlot(0), Drops: []int{lootID}})
-		if got := w.giveDrops(actor, arena); len(got) != 1 {
+		if got := w.giveDrops(actor, []int{lootID}, nil); len(got) != 1 {
 			t.Errorf("expected the native drop in the actor's bag, got %v", got)
 			return
 		}
@@ -591,10 +589,11 @@ func TestAIActorTrainsThroughNativeEncountersWithoutModel(t *testing.T) {
 			return
 		}
 		w.placeOnFloor(actor, floor, outside[0], outside[1], 0)
+		actor.assist.regularEncounters = true // Exercise ordinary encounters without travel suppression.
 		level, exp := actor.char.Level, actor.char.Exp
 		w.roamAIActor(actor)
 		if actor.fight == nil || [2]int{actor.x, actor.y} != inside {
-			t.Error("default AI did not walk into a native encounter")
+			t.Errorf("native encounter: start=%v target=%v actual=(%d,%d) fight=%v prob=%d..%d hp=%d noenemy=%d", outside, inside, actor.x, actor.y, actor.fight != nil, hunting.ProbMin, hunting.ProbMax, actor.char.HP, actor.noenemy)
 			return
 		}
 		for range 40 {

@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/data"
 )
 
 const residentScriptRetries = 5
@@ -114,7 +116,7 @@ type residentScriptRun struct {
 	activityGrace              bool
 	entryFloor                 int
 	observedFloor              int
-	expectedBattleArrival      int
+	expectedActivityArrival    int
 	earnedXP, earnedLevels     int
 	deaths, casualtyCost       int
 	storedPets                 int
@@ -125,12 +127,16 @@ type residentScriptRun struct {
 	huntBattles, huntSightings int
 	huntTravelBattles          int
 	huntAttempts               int
+	battlesCompleted           int
+	battleWaitCursor           int
+	encounterStart             int
 	entryRebirth               int
 	entryEvents, entryActive   string
 	entryAt                    time.Time
 	entryItems                 map[int]int
 	entryPetNames              map[string]int
 	entryBattlePet, entryMount *Pet
+	practice                   activityPracticeSelection
 	stack                      []residentScriptFrame
 	vars                       map[string]string
 	expires, waitUntil, retry  time.Time
@@ -147,12 +153,27 @@ type residentScriptRun struct {
 	backtrack                  bool
 	patrolFloor                int
 	patrolPoint                activities.Point
+	patrolEncounter            *data.EncountArea
+	assistNext                 time.Time
+	assistTrace                []assistRouteMove
+	assistEntry                assistRoutePoint
+	assistJourneyInterrupted   bool
+	craftTask                  *playerAssistTask
 	protect, walk, fast        bool
+	stationaryWithoutItem      bool
 	mountChosen, battleChosen  bool
 	catch                      bool
 	escapeEncounters           bool
+	regularEncounters          bool
+	suppressWaterBreath        bool
+	recovery                   *fieldRecovery
 	catchNames                 string
 	catchLevel, catchHP        int
+}
+
+func (r *residentScriptRun) isPatrolEncounter(area *data.EncountArea) bool {
+	return r.patrolEncounter != nil && area != nil &&
+		r.patrolEncounter.Floor == area.Floor && r.patrolEncounter.Index == area.Index
 }
 
 func (w *World) LoadAIResidentScripts(path string) (int, error) {
@@ -161,12 +182,31 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 		return 0, err
 	}
 	imported := len(programs)
-	programs = append(programs, &residentRebirthScript, &residentForageScript, &residentFreightScript, &residentJiajiaFreightScript, &residentCaptureScript)
+	w.assistPrograms = programs
+	w.loadImportedAssistRoutes(programs)
+	if w.aiActors == nil {
+		return imported, nil
+	}
+	programs = append(programs, &residentRebirthScript, &residentForageScript, &residentFreightScript, &residentJiajiaFreightScript,
+		&residentCaptureScript, &residentHekiseiScript, &residentForestryPermitScript, &residentHeroShellScript,
+		&residentHeroIslandEntryScript, &residentHeroIslandRescueScript, &residentHeroWaterStoneScript, &residentHeroKameiPoleScript, &residentHeroWindStoneScript, &residentHeroFireStoneScript, &residentHeroFourStonesScript,
+		&residentDarkCaveEntryScript,
+		&residentDarkCaveMazeScript, &residentDarkCaveUpperScript)
+	w.assistPrograms = programs
 	w.aiActors.scripts = make(map[string]*activities.Script, len(programs))
 	w.aiActors.activityScripts = make(map[string]*activities.Script)
 	w.aiActors.scriptStarts = make(map[int][]residentScriptEntry)
 	w.aiActors.scriptReviews = make(map[residentScriptFrame]time.Time)
 	for _, p := range programs {
+		if d, ok := w.importedAssistRoutes[p.ID]; ok && d.craft != nil && d.craft.remote != nil {
+			approved := *p
+			approved.Code = [][]string{{"craft_route"}}
+			approved.RunMinutes = 15
+			approved.Entries = append(slices.Clone(p.Entries),
+				activities.ScriptEntry{Floor: d.floor, Anchor: d.script.Destination.At},
+				activities.ScriptEntry{Floor: d.craft.remote.floor, Anchor: d.craft.remote.counter})
+			p = &approved
+		}
 		trial := residentScriptTrialReady(p)
 		w.aiActors.scripts[p.ID] = p
 		if trial && len(p.Code) == 1 && len(p.Code[0]) == 2 && p.Code[0][0] == "activity" {
@@ -191,6 +231,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 			w.log.Warn("读取居民脚本经验失败", "error", err)
 		}
 	}
+	w.loadLearnedAssistRoutes()
 	return imported, nil
 }
 
@@ -205,27 +246,26 @@ func (w *World) stepResidentScript(e *entity) bool {
 		w.finishResidentScript(e, "战斗倒下，先撤回补给", false)
 		return false
 	}
-	if r.returning || e.party != nil {
-		if r.script != nil {
-			w.finishResidentScript(e, "先处理补给或队伍活动", false)
-		}
+	run := r.script
+	if run == nil {
 		return false
 	}
-	if r.script == nil {
+	if r.returning || !residentCanRunActivityWithParty(e, run.activityID) {
+		w.finishResidentScript(e, "先处理补给或队伍活动", false)
 		return false
 	}
 
-	run := r.script
 	if run.entryID == residentCaptureScript.ID && run.casualtyCost > 0 {
 		w.rememberResidentScriptOutcome(e, false)
 		w.finishResidentScript(e, "试抓时出现战斗损失，重新评估路线和战宠 · "+w.residentScriptOutcomeText(w.observeResidentScriptOutcome(e)), false)
 		return false
 	}
-	if run.observedFloor != e.floor && run.expectedBattleArrival != e.floor && !run.expectsArrival(e) {
+	if run.observedFloor != e.floor && run.expectedActivityArrival != e.floor && !run.expectsArrival(e) {
 		w.finishResidentScript(e, fmt.Sprintf("角色从地图 %d 转移到 %d，暂停原路线", run.observedFloor, e.floor), false)
 		return false
 	}
-	run.expectedBattleArrival = 0
+	run.patrolEncounter = nil
+	run.expectedActivityArrival = 0
 	startFloor := e.floor
 	defer func() {
 		if e.floor != startFloor {
@@ -253,6 +293,9 @@ func (w *World) stepResidentScript(e *entity) bool {
 			useful = run.huntCaught
 		}
 		w.rememberResidentScriptOutcome(e, useful)
+		if useful {
+			w.publishResidentAssistRoute(e, run, false)
+		}
 		w.finishResidentScript(e, "本次脚本时段结束 · "+w.residentScriptOutcomeText(outcome), false)
 		return false
 	}
@@ -318,7 +361,8 @@ func (w *World) startResidentScript(e *entity, p *activities.Script) {
 	}
 	r.script = &residentScriptRun{residentScriptFrame: residentScriptFrame{script: p}, vars: make(map[string]string),
 		entryID: p.ID, entryFloor: e.floor, observedFloor: e.floor, waitPC: -1,
-		entryGold: e.char.Gold, entryRebirth: e.char.Trans,
+		assistEntry: assistRoutePoint{e.floor, e.x, e.y},
+		entryGold:   e.char.Gold, entryRebirth: e.char.Trans,
 		entryEvents: e.char.EndEvents, entryActive: e.char.NowEvents, entryAt: w.now(),
 		entryItems: residentScriptItemCounts(e), entryPetNames: residentScriptPetCounts(e),
 		entryBattlePet: w.petAt(e, e.pets.Battle), entryMount: w.petAt(e, e.pets.Ride),
@@ -384,6 +428,12 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 	}
 	if program.Unavailable != "" {
 		return program.Unavailable
+	}
+	if route, learned := w.learnedRoutes[program.ID]; learned {
+		start := route.Trace[0].From
+		if e.floor != start.Floor || max(abs(e.x-start.X), abs(e.y-start.Y)) > 8 {
+			return "居民尚未到达已验证路线的起点附近。"
+		}
 	}
 	if program == &residentRebirthScript && w.residentRebirthNPC(e) == nil {
 		return "居民须到精灵王附近并满足人物转生条件。"
@@ -451,9 +501,15 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 		if run.entryID == residentCaptureScript.ID {
 			useful = run.huntCaught
 		}
+		if len(run.script.Code) == 1 && scriptArg(run.script.Code[0], 0) == "activity" &&
+			residentRebirthCavePlan(scriptArg(run.script.Code[0], 1)) && e.floor != run.entryFloor {
+			useful = true
+		}
 		w.rememberResidentScriptOutcome(e, useful)
 		reason += " · " + w.residentScriptOutcomeText(outcome)
-		if !useful {
+		if useful {
+			w.publishResidentAssistRoute(e, run, true)
+		} else {
 			reason += " · 未见原生进展，暂缓重复试跑"
 		}
 	} else if run.deaths > 0 {
@@ -466,6 +522,7 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 			run.huntTravelBattles, run.huntBattles, run.huntSightings, run.huntAttempts)
 	}
 	w.recordAIProfile(e.aiActor, kind, run.script.Title+" · "+reason)
+	run.practice.restore(w, e)
 	r.script = nil
 	e.aiActor.goal = ""
 	r.nextScriptTrial = w.now().Add(4 * time.Minute)
@@ -520,6 +577,9 @@ func (w *World) retryResidentScript(e *entity, reason, branch string) {
 	w.shareResidentScriptFailure(e, run, reason)
 	w.rememberResidentScriptOutcome(e, false)
 	if !now.Before(w.aiActors.scriptReviews[run.retryFrame]) {
+		if w.aiActors.scriptReviews == nil {
+			w.aiActors.scriptReviews = make(map[residentScriptFrame]time.Time)
+		}
 		w.aiActors.scriptReviews[run.retryFrame] = now.Add(20 * time.Minute)
 		r.review = label
 	}

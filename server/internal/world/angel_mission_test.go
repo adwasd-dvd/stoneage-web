@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
 	"sa/server/internal/store"
@@ -360,24 +362,33 @@ func collectAngelEarthTeeth(t *testing.T, w *World, heroID int, client *fakeClie
 		t.Fatal("no walkable cell in the original earth fang encounter")
 	}
 	client.take()
-	for round := 1; round <= 1000; round++ {
-		count := 0
+	// The fang carrier has low encounter weight and a 30/1000 drop rate.
+	const huntSamples = 4096
+	count := 0
+	for round := 1; round <= huntSamples; round++ {
 		w.Do(func() {
 			h := w.players[heroID]
-			// Keep the fixture alive through surprise attacks. The enemy
-			// selection, generated loot and victory payout use the live tables.
-			h.char.Vital, h.char.Tgh, h.char.HP = 10000, 10000, -1
+			// Give the fixture a decisive speed and health advantage. Enemy
+			// selection, attack resolution, loot and payout use the live rules.
+			h.char.Vital, h.char.Str, h.char.Tgh, h.char.Dex, h.char.HP = 10000, 10000, 1000, 10000, -1
+			// Replay the same encounter sample regardless of preceding dialogue,
+			// crafting or world ticks. Every battle still rolls its own loot.
+			w.rnd = rand.New(rand.NewPCG(uint64(round), 77))
 			w.startBattle(h, area)
 			if h.fight == nil {
 				t.Error("could not enter the native earth fang encounter")
 				return
 			}
-			for _, f := range h.fight.b.F {
-				if f != nil && f.Enemy() {
-					f.HP = 0
+			for attempts := 0; h.fight != nil && attempts < battle.Slots*3; attempts++ {
+				room := h.fight.room
+				for _, foe := range room.b.F {
+					if foe != nil && foe.Enemy() && foe.Alive() {
+						h.fight.cmd = &battle.Command{Kind: battle.Attack, Target: foe.Slot}
+						break
+					}
 				}
+				w.resolveTurn(room)
 			}
-			w.resolveTurn(h.fight.room)
 			count = w.countItem(h, fangID)
 			for slot := data.EquipSlots; slot < len(h.inv); slot++ {
 				if item := h.inv[slot]; item != nil && item.ID != heroTokenID && item.ID != 2414 && item.ID != fangID {
@@ -385,7 +396,16 @@ func collectAngelEarthTeeth(t *testing.T, w *World, heroID int, client *fakeClie
 				}
 			}
 		})
-		if end, _ := find[*proto.BattleEnd](client.take()); end == nil || end.Result != "win" {
+		messages := client.take()
+		if end, _ := find[*proto.BattleEnd](messages); end == nil || end.Result != "win" {
+			for _, message := range messages {
+				if turn, ok := message.(*proto.BattleTurn); ok {
+					for _, ev := range turn.Events {
+						t.Logf("fang hunt event %s %s %d→%d damage=%d result=%s hp=%d actorHp=%d fly=%d",
+							ev.Kind, ev.Skill, ev.Actor, ev.Target, ev.Damage, ev.Result, ev.HP, ev.ActorHp, ev.Fly)
+					}
+				}
+			}
 			t.Fatalf("earth fang encounter did not settle: %+v", end)
 		}
 		if count >= 5 {
@@ -393,7 +413,7 @@ func collectAngelEarthTeeth(t *testing.T, w *World, heroID int, client *fakeClie
 			return count
 		}
 	}
-	t.Fatal("did not acquire five earth fangs through native battle drops")
+	t.Fatalf("acquired %d of five earth fangs in %d native battles", count, huntSamples)
 	return 0
 }
 
@@ -503,6 +523,7 @@ func TestAngelMissionAutomaticInvitation(t *testing.T) {
 	home := data.Hometowns[0]
 	angel := newChar(t, db, "angel-auto", home.Floor, home.X, home.Y)
 	hero := newChar(t, db, "hero-auto", home.Floor, home.X, home.Y)
+	observer := newChar(t, db, "angel-auto-observer", home.Floor, home.X, home.Y)
 	client := &fakeClient{}
 	w.Enter(angel, client)
 	w.Enter(hero, &fakeClient{})
@@ -514,22 +535,35 @@ func TestAngelMissionAutomaticInvitation(t *testing.T) {
 			2: {ID: 2, MinLevel: 100, Required: []int{4, 82}},
 		}
 		w.game = &localGame
-		w.Rules.AngelPlayerMin = 1
-		w.Rules.AngelPlayerTime = 0
 		a, h := w.players[int(angel.ID)], w.players[int(hero.ID)]
 		a.char.Level, a.char.Points, a.char.EndEvents = 30, 2, "4"
 		h.char.Level, h.char.EndEvents = 100, "4,81"
 		now := w.now
 		defer func() { w.now = now }()
-		w.now = func() time.Time { return w.started.Add(59 * time.Second) }
+		w.now = func() time.Time { return w.started }
+		w.tickAngelSummons()
+		if w.angelReady || w.angelNext.Sub(w.started) != time.Second {
+			t.Error("configured source build must wait one second by default")
+		}
+		w.now = func() time.Time { return w.started.Add(time.Second) }
 		w.tickAngelSummons()
 		if w.angelReady {
-			t.Error("summons opened before the original startup delay")
+			t.Error("summons opened with only two players")
 		}
-		w.now = func() time.Time { return w.started.Add(time.Minute) }
+	})
+	w.Enter(observer, &fakeClient{})
+	w.Do(func() {
+		now := w.now
+		defer func() { w.now = now }()
+		w.now = func() time.Time { return w.started.Add(time.Second) }
+		w.tickAngelSummons()
+		if !w.angelReady || !w.angelNext.Equal(w.now()) {
+			t.Error("one divided by three must truncate to a zero-minute interval")
+		}
+		w.Rules.AngelPlayerTime = 360
 		w.tickAngelSummons()
 		if !w.angelReady || w.angelNext.Sub(w.now()) != 100*time.Minute {
-			t.Error("summons did not open with the original capped interval")
+			t.Error("configured interval should be limited to 100 minutes")
 		}
 	})
 	w.StatUp(int(angel.ID), 0)

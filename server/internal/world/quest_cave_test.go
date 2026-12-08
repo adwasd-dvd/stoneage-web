@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
@@ -899,6 +901,177 @@ func TestQuestSkyIsland(t *testing.T) {
 			if !p.eventDone(e) {
 				t.Errorf("最后应 ENDEV %d：%s", e, qF(p))
 			}
+		}
+	})
+}
+
+func TestDarkCaveUpperAssistRoute(t *testing.T) {
+	testDarkCaveBossAssistRoute(t, "dark-cave-upper", &residentDarkCaveUpperScript, qpos{32011, 56, 36}, 32020, qpos{32021, 29, 57})
+}
+
+func TestDarkCaveMazeAssistRoute(t *testing.T) {
+	testDarkCaveBossAssistRoute(t, "dark-cave-maze", &residentDarkCaveMazeScript, qpos{32001, 29, 3}, 32010, qpos{32011, 56, 36})
+}
+
+func testDarkCaveBossAssistRoute(t *testing.T, activity string, program *activities.Script, start qpos, bossFloor int, landing qpos) {
+	w, db, game := setup(t)
+	t.Helper()
+	c := newChar(t, db, activity, start.f, start.x, start.y)
+	c.Level = 80
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	id := int(c.ID)
+	exChar(w, id, func(e *entity) {
+		w.Rules.EncounterRate = 0
+		for _, event := range transNeedEvents {
+			e.setEventDone(event)
+		}
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: "quest:" + activity, Action: "start"})
+	w.Do(func() {
+		now, clock := w.now(), w.now
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		e := w.players[id]
+		for range 3600 {
+			if e.fight != nil || e.assistTask == nil || e.assistTask.state != "running" {
+				break
+			}
+			now = now.Add(time.Second)
+			w.tickPlayerAssistTasks()
+		}
+		if e.floor != bossFloor || e.fight == nil {
+			reason := ""
+			if e.assistTask != nil {
+				reason = e.assistTask.detail
+			}
+			t.Errorf("expected native boss battle, got %d (%d,%d), %s", e.floor, e.x, e.y, reason)
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	cl.take()
+	qWantFloor(t, npcEnemyWin(t, w, id, cl), landing, "原生首领奖励落点")
+	w.Do(func() {
+		if task := w.players[id].assistTask; task != nil {
+			clock := w.now
+			defer func() { w.now = clock }()
+			w.now = func() time.Time { return task.retryAt.Add(time.Second) }
+		}
+		w.tickPlayerAssistTasks()
+		if w.players[id].assistTask != nil {
+			t.Error("the successful landing should finish the activity")
+		}
+	})
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		profile := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(profile, start.f, start.x, start.y)
+		e.char.Level, e.char.HP = 80, -1
+		for _, event := range transNeedEvents {
+			e.setEventDone(event)
+		}
+		w.addPet(e, w.petFromEnemy(game.Battle.Enemies[1373]))
+		w.aiActors.activityScripts = map[string]*activities.Script{activity: program}
+		w.chooseResidentIntent(e)
+		bid := residentSelectedBid(profile.resident.intent)
+		if bid.Quest != activity || !w.stepResidentSelectedSkill(e) {
+			t.Errorf("resident did not choose the cave activity: %+v", bid)
+			return
+		}
+		now, clock := w.now(), w.now
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		for range 3600 {
+			if e.fight != nil || profile.resident.script == nil {
+				break
+			}
+			now = now.Add(time.Second)
+			w.stepResidentScript(e)
+		}
+		if e.floor != bossFloor || e.fight == nil {
+			t.Errorf("resident did not challenge the boss at %d (%d,%d), goal %q", e.floor, e.x, e.y, profile.goal)
+		}
+	})
+
+}
+
+func TestPlayerRebirthChainsDarkCaveActivities(t *testing.T) {
+	w, db, game := setup(t)
+	c := newChar(t, db, "rebirth-cave-chain", fishingVillage, 54, 92)
+	c.Level, c.Points = 80, 0
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	id := int(c.ID)
+	var confirmation string
+	exChar(w, id, func(e *entity) {
+		w.Rules.EncounterRate = 0
+		e.setEventDone(4)
+		feather := game.Items[13065]
+		if !playerFeatherFits(e, feather, 5000) {
+			t.Error("missing native Forde feather")
+			return
+		}
+		w.addItem(e.inv, w.newItem(feather))
+		for _, event := range transNeedEvents {
+			e.setEventDone(event)
+		}
+		w.addPet(e, w.petFromEnemy(game.Battle.Enemies[1373]))
+		entry := w.playerAssistRebirthEntry(e)
+		if entry.Reason != "" || entry.Rebirth == "" {
+			t.Errorf("qualified player cannot start: %+v", entry)
+		}
+		confirmation = entry.Rebirth
+	})
+	if t.Failed() {
+		return
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: residentRebirthScript.ID, Action: "start", ConfirmRebirth: confirmation, ConfirmTicket: true})
+	clock, now := w.now, w.now()
+	for _, bossFloor := range []int{32010, 32020} {
+		w.Do(func() {
+			w.now = func() time.Time { return now }
+			defer func() { w.now = clock }()
+			e := w.players[id]
+			for range 3600 {
+				if e.fight != nil || e.assistTask == nil || e.assistTask.state != "running" {
+					break
+				}
+				now = now.Add(time.Second)
+				w.tickPlayerAssistTasks()
+			}
+			if e.floor != bossFloor || e.fight == nil || e.assistTask == nil || e.assistTask.rebirth == nil {
+				reason := ""
+				if e.assistTask != nil {
+					reason = e.assistTask.detail
+				}
+				t.Errorf("same rebirth task failed to reach boss %d: floor=%d position=(%d,%d): %s", bossFloor, e.floor, e.x, e.y, reason)
+			}
+		})
+		if t.Failed() {
+			return
+		}
+		cl.take()
+		npcEnemyWin(t, w, id, cl)
+	}
+	w.Do(func() {
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		e := w.players[id]
+		for range 100 {
+			if e.assistTask == nil || e.assistTask.state != "running" {
+				break
+			}
+			now = now.Add(time.Second)
+			w.tickPlayerAssistTasks()
+		}
+		if e.assistTask != nil || e.char.Trans != 1 || e.char.Level != 1 || e.floor == spiritKingFloor {
+			t.Errorf("expected rebirth and village arrival, got floor=%d trans=%d level=%d", e.floor, e.char.Trans, e.char.Level)
 		}
 	})
 }

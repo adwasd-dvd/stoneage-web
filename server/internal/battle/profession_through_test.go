@@ -1,0 +1,102 @@
+package battle
+
+import (
+	"slices"
+	"testing"
+
+	"sa/server/internal/data"
+)
+
+func TestProfessionThroughAttacksBothSidesInNativeColumnOrder(t *testing.T) {
+	skill := data.ProfessionSkill{ID: 39, Name: "贯穿攻击", ReadySprite: 101660,
+		Options: "无|1|1|320|240|0|0|0|320|380|360|340|380|270|490|230|550|200|", Use: 1, MP: 21}
+	for _, tc := range []struct {
+		caster, clicked, front, back, effect int
+		animation                            string
+	}{
+		{0, 13, 18, 13, 101676, "0|0|1|50|240|101671"},
+		{0, 18, 18, 13, 101676, "0|0|1|50|240|101671"},
+		{10, 2, 7, 2, 101662, "0|0|1|490|230|101660"},
+		{10, 7, 7, 2, 101662, "0|0|1|490|230|101660"},
+	} {
+		b := New(rnd(7))
+		a := &Fighter{Slot: tc.caster, Player: true, Level: 1, HP: 500, Atk: 500, Luck: 101, MP: 29}
+		front := &Fighter{Slot: tc.front, Player: true, HP: 5000, Level: 1, guard: true, Vanish: 1}
+		back := &Fighter{Slot: tc.back, Player: true, HP: 5000, Level: 1, guard: true}
+		guardian := &Fighter{Slot: (tc.back + 1) % Slots, Player: true, HP: 5000, Level: 1}
+		for _, f := range []*Fighter{a, front, back, guardian} {
+			b.Add(f)
+		}
+		b.guardian = map[int]int{front.Slot: guardian.Slot}
+		use, ok := ProfessionUse(skill, 10000)
+		if !ok || use.MP != 21 || use.Rank != 10 || b.ValidProfessionTarget(a, a.Slot, use) {
+			t.Fatalf("wrong native selection metadata: %+v", use)
+		}
+		var events []Event
+		b.useProfessionSkill(a, Command{Kind: Profession, Target: tc.clicked, ProfessionSkill: &skill, ProfessionRank: use.Rank}, &events)
+		got := make([]int, 0, len(events))
+		for _, e := range events {
+			got = append(got, e.Target)
+			if e.Result != MagicDamage || e.Guardian != -1 || e.Effect != tc.effect ||
+				e.Att != tc.animation || e.ActorMP != 29 {
+				t.Fatalf("wrong impact for selected slot %d: %+v", tc.clicked, e)
+			}
+		}
+		if !slices.Equal(got, []int{tc.front, tc.back}) || !events[0].Combo || events[1].Combo ||
+			events[0].Damage < 600 || events[1].Damage < 460 || events[1].Damage >= events[0].Damage ||
+			front.Vanish != 1 || guardian.HP != 5000 {
+			t.Fatalf("slot %d: damage must reach both fighters directly: %+v", tc.clicked, events)
+		}
+	}
+}
+
+func TestProfessionThroughLoneTargetAndRetarget(t *testing.T) {
+	for _, selected := range []int{12, 17} {
+		for _, rank := range []int{0, 10} {
+			b := New(rnd(8))
+			a := &Fighter{Slot: 0, Level: 1, Player: true, HP: 100, Atk: 500, Luck: 101, professionHit: 25}
+			target := &Fighter{Slot: 12, Level: 1, Player: true, HP: 5000, guard: true}
+			for _, f := range []*Fighter{a, target} {
+				b.Add(f)
+			}
+			cmd := Command{Target: selected, ProfessionSkill: &data.ProfessionSkill{ID: 39}, ProfessionRank: rank}
+			var events []Event
+			b.useProfessionSkill(a, cmd, &events)
+			if len(events) != 1 || events[0].Target != 12 || events[0].Combo ||
+				events[0].Damage < 475+14*rank || events[0].Damage > 520+14*rank || a.professionHit != 25 {
+				t.Fatalf("slot %d, rank %d: incorrect first-target damage or accuracy adjustment: %+v", selected, rank, events)
+			}
+		}
+	}
+}
+
+func TestProfessionThroughIndependentMagicAndPhysicalAvoidance(t *testing.T) {
+	b := New(rnd(9))
+	a := &Fighter{Slot: 0, Level: 1, Player: true, HP: 100, Atk: 500}
+	front := &Fighter{Slot: 15, Level: 1, Player: true, HP: 120, Luck: 100}
+	back := &Fighter{Slot: 10, Level: 1, Player: true, HP: 120, skillDuck: 1, duckP: 100}
+	for _, f := range []*Fighter{a, front, back} {
+		b.Add(f)
+	}
+	var events []Event
+	cmd := Command{Target: 10, ProfessionSkill: &data.ProfessionSkill{ID: 39}}
+	b.useProfessionSkill(a, cmd, &events)
+	if len(events) != 2 || events[0].Result != Dodge || events[1].Result != MagicDamage ||
+		events[0].Damage != 0 || events[1].Damage != 0 || front.HP != 120 || back.HP != 120 {
+		t.Fatalf("incorrect independent avoidance: %+v", events)
+	}
+}
+
+func TestProfessionThroughSplitsMountedDamage(t *testing.T) {
+	b := New(rnd(4))
+	a := &Fighter{Slot: 0, Level: 1, Player: true, HP: 100, Atk: 500, Luck: 101}
+	rider := &Fighter{Slot: 15, Level: 1, Player: true, HP: 1000, guard: true, Ride: &Mount{HP: 20, MaxHP: 20}}
+	b.Add(a)
+	b.Add(rider)
+	var events []Event
+	b.useProfessionSkill(a, Command{Target: 15, ProfessionSkill: &data.ProfessionSkill{ID: 39}, ProfessionRank: 10}, &events)
+	if len(events) != 1 || events[0].Damage < 300 || events[0].PetDamage != events[0].Damage && events[0].PetDamage != events[0].Damage+1 ||
+		!events[0].Fall || rider.Ride.HP != 0 || rider.HP != 1000-events[0].Damage {
+		t.Fatalf("wrong rider and mount split: %+v", events)
+	}
+}

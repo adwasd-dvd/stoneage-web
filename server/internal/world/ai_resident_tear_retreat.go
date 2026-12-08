@@ -10,6 +10,8 @@ const (
 	chikakaFloor     = 3400
 	chikakaMeatFloor = 3404
 	chikakaShopFloor = 3409
+
+	namidaReturnAssistSource = "namida-public-return"
 )
 
 // Reverse the public gates through the north end of the Tear Sea. Each leg
@@ -43,7 +45,8 @@ func (w *World) stepResidentTearSeaRetreat(e *entity) bool {
 			return w.walkResidentNamidaRetreat(e)
 		}
 		if e.floor == 200 && max(abs(e.x-102), abs(e.y-1022)) > 65 {
-			return false
+			// The shop catchment does not bound the return road.
+			return w.residentCanWalkNamidaReturn(e) && w.walkResidentNamidaRetreat(e)
 		}
 		best := w.residentMeatOffer(e, chikakaMeatFloor, false)
 		gear := w.residentGearOffer(e, chikakaShopFloor, false)
@@ -65,8 +68,7 @@ func (w *World) stepResidentTearSeaRetreat(e *entity) bool {
 				return walking
 			}
 		} else if best.shop == nil || !shortCash {
-			if e.party == nil && w.hasItemWhere(e, func(d *data.ItemDef) bool { return d.DropAtLogout }) &&
-				w.residentNamidaReturnGate(e) != nil {
+			if w.residentCanWalkNamidaReturn(e) {
 				if e.floor == chikakaFloor {
 					return w.walkPublicResidentExit(e, aiWaypoint{x: 60, y: 40, exitFloor: 200}, "离开奇喀喀，沿原生道路去柯奥")
 				}
@@ -139,6 +141,11 @@ var residentNamidaRetreatRoad = func() []aiWaypoint {
 	return append(road, aiWaypoint{x: 174, y: 402, exitFloor: 10203})
 }()
 
+func (w *World) residentCanWalkNamidaReturn(e *entity) bool {
+	return e.party == nil && w.hasItemWhere(e, func(d *data.ItemDef) bool { return d.DropAtLogout }) &&
+		w.residentNamidaReturnGate(e) != nil
+}
+
 func (w *World) residentNamidaReturnGate(e *entity) *entity {
 	gate := w.residentActivityNPC(activities.Route{Floor: 10202, At: activities.Point{22, 32}, To: 10202, Action: "gate"})
 	if gate != nil {
@@ -163,9 +170,15 @@ func (w *World) walkResidentNamidaRetreat(e *entity) bool {
 	}
 	goal := road[r.namidaRetreatStep-1]
 	if goal.exitFloor != 0 {
-		walking := w.walkPublicResidentExit(e, goal, "进入海底洞窟返程")
+		var walking bool
+		w.trackResidentAssistTravel(e, namidaReturnAssistSource, assistTraceLimit, func() {
+			walking = w.walkPublicResidentExit(e, goal, "进入海底洞窟返程")
+		})
 		if e.floor != 200 {
 			r.namidaRetreatStep = 0
+			if e.floor == goal.exitFloor {
+				w.finishResidentAssistTravel(e, namidaReturnAssistSource)
+			}
 		}
 		return walking
 	}
@@ -174,7 +187,7 @@ func (w *World) walkResidentNamidaRetreat(e *entity) bool {
 		goal = road[r.namidaRetreatStep-1]
 	}
 	e.aiActor.goal = "沿加鲁卡原生道路返回柯奥"
-	w.walkAIResident(e, goal)
+	w.walkResidentAssistTravel(e, goal, namidaReturnAssistSource, assistTraceLimit)
 	if e.floor != 200 {
 		r.namidaRetreatStep = 0
 	}

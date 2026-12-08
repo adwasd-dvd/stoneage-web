@@ -131,6 +131,7 @@ func (w *World) startDuel(c0, c1 *entity) bool {
 	b.PvP = true
 	w.battleSeq++
 	room := &battleRoom{b: b, started: now, no: w.battleSeq, pvp: true, familyWar: w.warOpponents(c0, c1)}
+	w.installBattleDonation(room)
 	for i, m := range w.battleMembers(c0) {
 		w.joinRoom(room, m, i)
 	}

@@ -141,13 +141,19 @@ func (w *World) renameReply(e *entity, win *npcWindow, button int, text string) 
 
 // ---------------- 水中呼吸 ----------------
 
+const waterBreathHerb = 1721
+
 // waterFloors 是 MAP_getMapFloorType 的水中地图（readmap.c）。
 var waterFloors = map[int]bool{8101: true, 8015: true, 8029: true, 8028: true, 8027: true, 817: true, 8007: true, 8100: true, 151: true, 160: true, 161: true}
 
+func waterBreathMinutes(def *data.ItemDef) int {
+	v, _ := data.ArgField(def.Argument, "time")
+	return data.Atoi(strings.TrimLeft(v, ":"))
+}
+
 func (w *World) useWaterBreath(e *entity, slot int, def *data.ItemDef) {
-	v, ok := data.ArgField(def.Argument, "time")
-	minutes := data.Atoi(strings.TrimLeft(v, ":"))
-	if !ok || minutes <= 0 {
+	minutes := waterBreathMinutes(def)
+	if minutes <= 0 {
 		w.sysMsg(e, "什麽事也没发生。", colorYellow)
 		return
 	}
@@ -161,15 +167,43 @@ func (w *World) useWaterBreath(e *entity, slot int, def *data.ItemDef) {
 	w.itemsChanged(e)
 }
 
+// useWaterBreathAssist applies the same native item action for a player's
+// enabled recovery option or a resident's field routine.
+func (w *World) useWaterBreathAssist(e *entity) bool {
+	if e.water != 0 || !waterFloors[e.floor] || e.inv == nil || e.busy() || e.window != nil {
+		return false
+	}
+	if !waterBreathAssistEnabled(e) {
+		return false
+	}
+	def := w.game.Items[waterBreathHerb]
+	if def == nil || def.UseFunc != "ITEM_WaterWordStatus" || waterBreathMinutes(def) <= 0 {
+		return false
+	}
+	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+		if item := e.inv[slot]; item != nil && item.ID == waterBreathHerb {
+			if e.aiActor != nil && e.aiActor.resident != nil {
+				w.recordAIProfile(e.aiActor, "补给", "在水下使用鱼鳃草")
+			}
+			w.useWaterBreath(e, slot, def)
+			return true
+		}
+	}
+	return false
+}
+
 // tickWater 是 CHAR_CheckWaterStatus（每分钟）：水中呼吸减一（每 10 分钟提醒）；在水中的地图上没有水中呼吸时扣 3.3% HP，
 // 快死时回到 1 并被送上岸。
 func (w *World) tickWater(e *entity) {
+	if e.water == -1 {
+		return
+	}
 	if e.water > 0 {
 		if e.water--; e.water != 0 && e.water%10 == 0 {
 			w.sysMsg(e, fmt.Sprintf("水中呼吸时间剩余%d分。", e.water), colorYellow)
 		}
 	}
-	if e.fight != nil || !waterFloors[e.floor] || e.water > 0 {
+	if e.fight != nil || !waterFloors[e.floor] || e.water > 0 || w.useWaterBreathAssist(e) {
 		return
 	}
 	c := &e.char

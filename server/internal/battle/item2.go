@@ -301,7 +301,7 @@ func (b *Battle) firekill(f *Fighter, c Command, ev *[]Event) {
 	}
 	f.Atk = f.FixAtk * 8 / 10
 	first := len(*ev)
-	e, _ := b.attackOnce(f, t, attackOpts{name: c.Skill.Name, noCounter: true, noBarrier: true}, false)
+	e, _ := b.attackOnce(f, t, attackOpts{name: c.Skill.Name, noCounter: true, noBarrier: true, encloseHit: true}, false)
 	*ev = append(*ev, e)
 	a := 5 // 宠物
 	switch {

@@ -352,6 +352,10 @@ func (w *World) vendorBuy(b *entity, want []int) {
 				v.sold = true // 那一格的东西和开张时不一样（照理不会：摆着时不能动道具），这项作废
 				continue
 			}
+			if it.count() > w.inventoryPileLimit(receiver) {
+				w.sysMsg(b, "身上堆叠数上限不足。", colorRed)
+				continue
+			}
 			if w.addItem(receiver.inv, seller.inv[v.slot]) < 0 {
 				w.sysMsg(b, "道具栏满了。", colorRed)
 				break
@@ -362,6 +366,10 @@ func (w *World) vendorBuy(b *entity, want []int) {
 			p := s.pets.Pets[v.slot]
 			if p == nil || p != v.pet || s.pets.Ride == v.slot {
 				v.sold = true
+				continue
+			}
+			if !w.canCareForPet(b, p) {
+				w.sysMsg(b, "你无法照顾该宠物。", colorRed)
 				continue
 			}
 			if b.pets.free() < 0 {

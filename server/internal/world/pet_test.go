@@ -2,8 +2,11 @@ package world
 
 import (
 	"context"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
@@ -56,6 +59,758 @@ func givePet(t *testing.T, w *World, charID int, e *data.Enemy, level int) int {
 		t.Fatal("宠物栏满了")
 	}
 	return slot
+}
+
+func TestPlayerRoarWithdrawsPetAndKeepsItsOwnerInBattle(t *testing.T) {
+	w, db, game := setup(t)
+	caster, casterClient := petOwner(t, w, db, "roar caster", 60, 100)
+	target, targetClient := petOwner(t, w, db, "roar target", 60, 100)
+	casterID, targetID := int(caster.ID), int(target.ID)
+	casterPet := givePet(t, w, casterID, petEnemy(t, game, 1), 50)
+	targetPet := givePet(t, w, targetID, petByTemp(t, game, 901), 50)
+	const petHP = 31
+	w.Do(func() {
+		a, d := w.players[casterID], w.players[targetID]
+		a.pets.Battle, d.pets.Battle = casterPet, targetPet
+		a.pets.Pets[casterPet].Skills[0] = 581
+		a.pets.Pets[casterPet].VariableAI, d.pets.Pets[targetPet].VariableAI = 10000, 10000
+		if !w.startDuel(a, d) {
+			t.Error("could not start duel")
+			return
+		}
+		d.fight.b.F[d.fight.slot+5].HP = petHP
+	})
+	start, ok := find[*proto.BattleStart](targetClient.take())
+	if !ok {
+		t.Fatal("no target in the arena")
+	}
+	casterClient.take()
+	w.BattleCommand(casterID, "guard", -1, -1)
+	w.BattlePetCommand(casterID, 0, start.MySlot+5)
+	w.BattleCommand(targetID, "guard", -1, -1)
+	w.BattlePetCommand(targetID, -1, -1)
+	messages := targetClient.take()
+	turn, ok := find[*proto.BattleTurn](messages)
+	if !ok {
+		t.Fatal("no duel turn after Roar")
+	}
+	roared, fled := false, false
+	for _, event := range turn.Events {
+		roared = roared || (event.Result == "roar" && event.Target == start.MySlot+5 && event.Damage == 0)
+		fled = fled || (event.Kind == "flee" && event.Actor == start.MySlot+5 && event.HP == petHP)
+	}
+	notice, _ := find[*proto.ChatMsg](messages)
+	if !roared || !fled || notice == nil || notice.Color != colorYellow || !strings.Contains(notice.Text, "被吼声吓跑了！") {
+		t.Fatalf("missing native Roar hit, notice, or departure: %+v", turn.Events)
+	}
+	w.Do(func() {
+		e := w.players[targetID]
+		if e.fight == nil || e.fight.b.F[start.MySlot].Escaped || e.pets.Battle != -1 {
+			t.Error("Roar must clear the default battle pet without withdrawing its owner")
+		}
+	})
+	if !w.Flush(3 * time.Second) {
+		t.Fatal("could not flush the pet withdrawal")
+	}
+	saved, err := db.GetCharacter(t.Context(), target.AccountID, target.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pets := parsePets(saved.Pets)
+	if p := pets.Pets[targetPet]; pets.Battle != -1 || p == nil || p.TempNo != 901 || p.HP != petHP ||
+		saved.Exp != target.Exp {
+		t.Fatalf("withdrawal changed ownership, pet HP, or experience: %+v", pets)
+	}
+}
+
+func TestPlayerPetAntBurialBattleCommand(t *testing.T) {
+	w, db, game := setup(t)
+	caster, casterClient := petOwner(t, w, db, "ant burial caster", 60, 100)
+	target, targetClient := petOwner(t, w, db, "ant burial target", 60, 100)
+	casterID, targetID := int(caster.ID), int(target.ID)
+	casterPet := givePet(t, w, casterID, petEnemy(t, game, 1), 50)
+	targetPet := givePet(t, w, targetID, petEnemy(t, game, 1), 50)
+	spare := givePet(t, w, targetID, petEnemy(t, game, 1), 40)
+	var head, claw *data.ItemDef
+	for _, d := range game.Items {
+		if d.Durability < 1 {
+			continue
+		}
+		switch data.PetEquipSlot(d.Type) {
+		case 0:
+			if head == nil || d.ID < head.ID {
+				head = d
+			}
+		case data.PetSlotClaw:
+			if claw == nil || d.ID < claw.ID {
+				claw = d
+			}
+		}
+	}
+	if head == nil || claw == nil {
+		t.Fatal("missing original pet equipment for the durability check")
+	}
+	w.Do(func() {
+		a, d := w.players[casterID], w.players[targetID]
+		a.pets.Battle, d.pets.Battle = casterPet, targetPet
+		a.pets.Pets[casterPet].Skills[0] = 639
+		a.pets.Pets[casterPet].VariableAI, d.pets.Pets[targetPet].VariableAI = 10000, 10000
+		a.pets.Pets[casterPet].setItem(data.PetSlotClaw, &Item{ID: claw.ID, Dur: 1})
+		d.pets.Pets[targetPet].setItem(0, &Item{ID: head.ID, Dur: 1})
+		if !w.startDuel(a, d) {
+			t.Error("could not start duel")
+			return
+		}
+		d.fight.b.F[d.fight.slot+5].HP = 0
+	})
+	start, ok := find[*proto.BattleStart](targetClient.take())
+	if !ok {
+		t.Fatal("no target in the arena")
+	}
+	casterClient.take()
+	petSlot := start.MySlot + 5
+	w.BattleCommand(casterID, "guard", -1, -1)
+	w.BattlePetCommand(casterID, 0, petSlot)
+	w.BattleCommand(targetID, "guard", -1, -1)
+	turn, ok := find[*proto.BattleTurn](targetClient.take())
+	if !ok {
+		t.Fatal("no duel turn after Ant Burial")
+	}
+	var buried bool
+	for _, event := range turn.Events {
+		buried = buried || event.Result == "antBury" && event.Target == petSlot && event.Fly == 2 && event.Damage == 0
+	}
+	if !buried {
+		t.Fatalf("missing native Ant Burial event: %+v", turn.Events)
+	}
+	if !w.Flush(3 * time.Second) {
+		t.Fatal("could not flush the pet withdrawal")
+	}
+	saved, err := db.GetCharacter(t.Context(), target.AccountID, target.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pets := parsePets(saved.Pets)
+	if p := pets.Pets[targetPet]; pets.Battle != -1 || p == nil || p.HP != 1 || p.VariableAI != 10000 ||
+		saved.Exp != target.Exp || p.item(0) != nil {
+		t.Fatal("burial must clear the active slot while preserving the pet and saving its armor loss")
+	}
+	casterSave, err := db.GetCharacter(t.Context(), caster.AccountID, caster.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := parsePets(casterSave.Pets).Pets[casterPet]; p == nil || p.item(data.PetSlotClaw) != nil {
+		t.Fatal("the caster's claw did not wear out and stay removed in the save")
+	}
+	for _, slot := range []int{targetPet, spare} {
+		w.BattleCommand(casterID, "guard", -1, -1)
+		w.BattlePetCommand(casterID, -1, -1)
+		w.BattleCommand(targetID, string(battle.PetSwap), -1, slot)
+		w.Do(func() {
+			e := w.players[targetID]
+			want := -1
+			if slot == spare {
+				want = spare
+			}
+			if e.fight == nil || e.pets.Battle != want {
+				t.Errorf("incorrect active pet after requesting slot %d: got %d, want %d", slot, e.pets.Battle, want)
+			}
+		})
+	}
+
+	// A leftover mirror redirects internal wear to the caster. The generic
+	// ward reaction does not take the already downed target out of battle.
+	w.Do(func() {
+		a, d := w.players[casterID], w.players[targetID]
+		w.endBattle(a.fight.room, 0)
+		a.pets.Battle, d.pets.Battle = casterPet, targetPet
+		a.pets.Pets[casterPet].setItem(data.PetSlotClaw, &Item{ID: claw.ID, Dur: 1})
+		d.pets.Pets[targetPet].setItem(0, &Item{ID: head.ID, Dur: 1})
+		w.petsChanged(a)
+		w.petsChanged(d)
+		if !w.startDuel(a, d) {
+			t.Error("could not start ward duel")
+			return
+		}
+		p := d.fight.b.F[d.fight.slot+5]
+		p.HP, p.Reflect, p.FixDef = 0, 1, 20
+		a.fight.b.F[a.fight.slot+5].FixAtk = 180
+	})
+	if t.Failed() {
+		return
+	}
+	casterClient.take()
+	targetClient.take()
+	w.BattleCommand(casterID, "guard", -1, -1)
+	w.BattlePetCommand(casterID, 0, petSlot)
+	w.BattleCommand(targetID, "guard", -1, -1)
+	turn, ok = find[*proto.BattleTurn](targetClient.take())
+	if !ok || !slices.ContainsFunc(turn.Events, func(event proto.BattleEvent) bool {
+		return event.Target == petSlot && event.Result == string(battle.Reflected) && event.Fly == 0
+	}) {
+		t.Fatalf("ward did not report the real reflected outcome: %+v", turn)
+	}
+	w.Do(func() {
+		a, d := w.players[casterID], w.players[targetID]
+		if d.fight == nil || d.pets.Battle != targetPet || d.fight.b.F[d.fight.slot+5].Escaped {
+			t.Error("a mirror reaction took the target out of combat")
+		}
+		if a.fight == nil || a.pets.Pets[casterPet].item(data.PetSlotClaw) != nil {
+			t.Error("redirected wear did not remove the caster's claw in combat")
+			return
+		}
+		w.endBattle(a.fight.room, 0)
+	})
+	if !w.Flush(10 * time.Second) {
+		t.Fatal("could not flush redirected pet wear")
+	}
+	saved, err = db.GetCharacter(t.Context(), target.AccountID, target.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pets = parsePets(saved.Pets)
+	if p := pets.Pets[targetPet]; pets.Battle != targetPet || p == nil || p.item(0) == nil || p.item(0).Dur != 1 {
+		t.Fatal("a mirror reaction removed the target from battle or took durability from the wrong pet")
+	}
+	casterSave, err = db.GetCharacter(t.Context(), caster.AccountID, caster.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := parsePets(casterSave.Pets).Pets[casterPet]; p == nil || p.item(data.PetSlotClaw) != nil {
+		t.Fatal("redirected durability loss did not persist")
+	}
+}
+
+func TestRoarDepartureDoesNotSettleDefeatReward(t *testing.T) {
+	w, db, game := setup(t)
+	c, client := petOwner(t, w, db, "roar wild target", 60, 100)
+	id := int(c.ID)
+	casterPet := givePet(t, w, id, petEnemy(t, game, 1), 50)
+	enemy := petByTemp(t, game, 901)
+	slot := battle.EnemySlot(0)
+	w.Do(func() {
+		e := w.players[id]
+		e.pets.Battle = casterPet
+		p := e.pets.Pets[casterPet]
+		p.Skills[0], p.VariableAI = 581, 10000
+		target := enemyFighter(w, enemy, 60, slot)
+		target.Exp, target.Drops, target.Tactics = 5000, []int{0}, "gu:1"
+		w.startBattleWith(e, []*battle.Fighter{target}, nil, func(string, []*entity) {})
+	})
+	client.take()
+	w.BattleCommand(id, "guard", -1, -1)
+	w.BattlePetCommand(id, 0, slot)
+	end, ok := find[*proto.BattleEnd](client.take())
+	if !ok || end.Exp != 0 || len(end.Items) > 0 {
+		t.Fatalf("a departure must end the encounter without defeat rewards: %+v", end)
+	}
+}
+
+func TestPlayerPetSonicBattleCommand(t *testing.T) {
+	w, db, game := setup(t)
+	c, client := petOwner(t, w, db, "sonic command", 50, 100)
+	id := int(c.ID)
+	pet := givePet(t, w, id, petEnemy(t, game, 1), 50)
+	const ownerSlot, petSlot = battle.SideOffset, battle.SideOffset + 5
+	w.Do(func() {
+		e := w.players[id]
+		p := w.petAt(e, pet)
+		p.Skills[0], p.VariableAI = 618, 10000
+		e.pets.Battle = pet
+		owner := &battle.Fighter{Slot: ownerSlot, Level: 50, Tactics: "gu:1", HP: 2000, MaxHP: 2000}
+		targetPet := &battle.Fighter{Slot: petSlot, Level: 50, Tactics: "gu:1", HP: 2000, MaxHP: 2000}
+		w.startBattleWith(e, []*battle.Fighter{owner, targetPet}, nil, func(string, []*entity) {})
+	})
+	start, ok := find[*proto.BattleStart](client.take())
+	if !ok {
+		t.Fatal("battle did not start")
+	}
+	w.BattleCommand(id, "guard", -1, -1)
+	w.BattlePetCommand(id, 0, petSlot)
+	turn, ok := find[*proto.BattleTurn](client.take())
+	if !ok {
+		t.Fatal("battle did not resolve")
+	}
+	var hits []proto.BattleEvent
+	for _, hit := range turn.Events {
+		if hit.Actor == start.MySlot+5 && hit.Kind == "attack" {
+			hits = append(hits, hit)
+		}
+	}
+	if len(hits) != 2 || hits[0].Target != petSlot || hits[0].Effect != 101703 || !hits[0].Combo ||
+		hits[1].Target != ownerSlot || hits[1].Effect != 0 || hits[1].Guarded {
+		t.Fatalf("incorrect Sonic battle events: %+v", hits)
+	}
+}
+
+func TestPlayerPetRetraceBattleCommand(t *testing.T) {
+	w, db, game := setup(t)
+	c, client := petOwner(t, w, db, "retrace command", 50, 100)
+	id := int(c.ID)
+	pet := givePet(t, w, id, petEnemy(t, game, 1), 50)
+	const targetSlot = battle.SideOffset
+	w.Do(func() {
+		e := w.players[id]
+		p := w.petAt(e, pet)
+		p.Skills[0], p.VariableAI = 621, 10000
+		e.pets.Battle = pet
+		target := &battle.Fighter{Slot: targetSlot, Level: 50, Tactics: "gu:1", HP: 2000, MaxHP: 2000}
+		w.startBattleWith(e, []*battle.Fighter{target}, nil, func(string, []*entity) {})
+	})
+	start, ok := find[*proto.BattleStart](client.take())
+	if !ok {
+		t.Fatal("battle did not start")
+	}
+	w.BattleCommand(id, "guard", -1, -1)
+	w.BattlePetCommand(id, 0, targetSlot)
+	turn, ok := find[*proto.BattleTurn](client.take())
+	if !ok {
+		t.Fatal("battle did not resolve")
+	}
+	var hits []proto.BattleEvent
+	for _, hit := range turn.Events {
+		if hit.Actor == start.MySlot+5 && hit.Kind == "attack" {
+			hits = append(hits, hit)
+		}
+	}
+	if len(hits) != 1 || hits[0].Target != targetSlot || hits[0].Skill != game.Battle.Skills[621].Name ||
+		!hits[0].Guarded || hits[0].Combo {
+		t.Fatalf("guarded first hit must preserve the skill name and not trigger a retry: %+v", hits)
+	}
+}
+
+func TestPlayerPetSacrificeBattleCommand(t *testing.T) {
+	w, db, game := setup(t)
+	c, client := petOwner(t, w, db, "sacrifice command", 50, 100)
+	id := int(c.ID)
+	pet := givePet(t, w, id, petEnemy(t, game, 1), 50)
+	w.Do(func() {
+		e := w.players[id]
+		p := w.petAt(e, pet)
+		p.Skills[0], p.VariableAI = 573, 10000
+		e.pets.Battle = pet
+		foe := &battle.Fighter{Slot: battle.SideOffset, Level: 50, Tactics: "gu:1", HP: 2000, MaxHP: 2000}
+		w.startBattleWith(e, []*battle.Fighter{foe}, nil, func(string, []*entity) {})
+		ft := e.fight
+		ft.b.F[ft.slot].HP, ft.b.F[ft.slot].MaxHP = 30, 100
+		ft.b.F[ft.slot+5].HP, ft.b.F[ft.slot+5].MaxHP = 41, 70
+	})
+	start, ok := find[*proto.BattleStart](client.take())
+	if !ok {
+		t.Fatal("battle did not start")
+	}
+	w.BattleCommand(id, "guard", -1, -1)
+	w.BattlePetCommand(id, 0, start.MySlot)
+	turn, ok := find[*proto.BattleTurn](client.take())
+	if !ok {
+		t.Fatal("battle did not resolve")
+	}
+	var events []proto.BattleEvent
+	for _, event := range turn.Events {
+		if event.Actor == start.MySlot+5 && event.Kind == "magic" {
+			events = append(events, event)
+		}
+	}
+	if len(events) != 2 || events[0].Result != "hpCost" || events[0].Target != start.MySlot+5 || events[0].HP != 20 ||
+		!events[0].Combo || events[1].Result != "heal" || events[1].Target != start.MySlot || events[1].HP != 50 ||
+		events[1].Skill != game.Battle.Skills[573].Name || events[1].Effect != 100602 {
+		t.Fatalf("incorrect Sacrifice result: %+v", events)
+	}
+}
+
+func TestPlayerPetChestnutBattleCommand(t *testing.T) {
+	w, db, game := setup(t)
+	c, client := petOwner(t, w, db, "chestnut command", 50, 100)
+	id := int(c.ID)
+	pet := givePet(t, w, id, petEnemy(t, game, 1), 50)
+	const firstSlot = battle.SideOffset + 9
+	w.Do(func() {
+		e := w.players[id]
+		p := w.petAt(e, pet)
+		p.Skills[0], p.VariableAI = 647, 10000
+		e.pets.Battle = pet
+		target := &battle.Fighter{Slot: firstSlot, Level: 50, Tactics: "gu:1", HP: 1, MaxHP: 2000}
+		other := &battle.Fighter{Slot: battle.SideOffset, Level: 50, Tactics: "gu:1", HP: 2000, MaxHP: 2000}
+		w.startBattleWith(e, []*battle.Fighter{other, target}, nil, func(string, []*entity) {})
+	})
+	start, ok := find[*proto.BattleStart](client.take())
+	if !ok {
+		t.Fatal("battle did not start")
+	}
+	w.BattleCommand(id, "guard", -1, -1)
+	w.BattlePetCommand(id, 0, firstSlot)
+	turn, ok := find[*proto.BattleTurn](client.take())
+	if !ok {
+		t.Fatal("battle did not resolve")
+	}
+	var hits []proto.BattleEvent
+	for _, event := range turn.Events {
+		if event.Actor == start.MySlot+5 && event.Kind == "attack" {
+			hits = append(hits, event)
+		}
+	}
+	if len(hits) < 6 || len(hits) > 8 || hits[0].Target != firstSlot || !hits[0].Dead {
+		t.Fatalf("wrong shot count or first target: %+v", hits)
+	}
+	for i, hit := range hits {
+		if i > 0 && hit.Target != battle.SideOffset || hit.Shoot != 1 ||
+			hit.Combo != (i < len(hits)-1) || hit.Skill != game.Battle.Skills[647].Name {
+			t.Fatalf("wrong Chestnut playback at shot %d: %+v", i+1, hit)
+		}
+	}
+}
+
+func TestPlayerPetHectorBattleCommand(t *testing.T) {
+	w, db, game := setup(t)
+	c, client := petOwner(t, w, db, "hector command", 50, 100)
+	id := int(c.ID)
+	pet := givePet(t, w, id, petEnemy(t, game, 1), 50)
+	const slot = battle.SideOffset
+	w.Do(func() {
+		e := w.players[id]
+		p := w.petAt(e, pet)
+		p.Skills[0], p.VariableAI = 704, 10000
+		e.pets.Battle = pet
+		target := &battle.Fighter{Slot: slot, Level: 50, Tactics: "gu:1", HP: 2000, MaxHP: 2000, Vanish: 1}
+		w.startBattleWith(e, []*battle.Fighter{target}, nil, func(string, []*entity) {})
+	})
+	start, ok := find[*proto.BattleStart](client.take())
+	if !ok {
+		t.Fatal("battle did not start")
+	}
+	w.BattleCommand(id, "guard", -1, -1)
+	w.BattlePetCommand(id, 0, slot)
+	turn, ok := find[*proto.BattleTurn](client.take())
+	if !ok {
+		t.Fatal("battle did not resolve")
+	}
+	for _, event := range turn.Events {
+		if event.Actor == start.MySlot+5 && event.Kind == "attack" && event.Target == slot &&
+			event.Result == "vanish" && event.Skill == game.Battle.Skills[704].Name {
+			return
+		}
+	}
+	t.Fatalf("missing original 704 pet command hit: %+v", turn.Events)
+}
+
+func TestPlayerPetAcupunctureBattleCommand(t *testing.T) {
+	w, db, game := setup(t)
+	owner, ownerClient := petOwner(t, w, db, "needle owner", 60, 100)
+	attacker, attackerClient := petOwner(t, w, db, "needle attacker", 60, 100)
+	ownerID, attackerID := int(owner.ID), int(attacker.ID)
+	petIndex := givePet(t, w, ownerID, petEnemy(t, game, 1), 50)
+	const initialHP = 700
+	w.Do(func() {
+		a, d := w.players[attackerID], w.players[ownerID]
+		d.pets.Battle = petIndex
+		p := w.petAt(d, petIndex)
+		p.Skills[0], p.VariableAI = 622, 10000
+		if !w.startDuel(a, d) {
+			t.Error("could not start duel")
+			return
+		}
+		attackerF := a.fight.b.F[a.fight.slot]
+		petF := d.fight.b.F[d.fight.slot+5]
+		attackerF.HP, attackerF.MaxHP, attackerF.FixAtk = initialHP, 1000, 190
+		petF.HP, petF.MaxHP, petF.FixQuick = 1000, 1000, 1000
+	})
+	start, ok := find[*proto.BattleStart](ownerClient.take())
+	if !ok {
+		t.Fatal("no duel entered")
+	}
+	attackerClient.take()
+	petSlot := start.MySlot + 5
+	w.BattleCommand(attackerID, "attack", petSlot, -1)
+	w.BattleCommand(ownerID, "guard", -1, -1)
+	w.BattlePetCommand(ownerID, 0, petSlot)
+	turn, ok := find[*proto.BattleTurn](ownerClient.take())
+	if !ok {
+		t.Fatal("no turn after activating needle skin")
+	}
+	ready := false
+	for _, hit := range turn.Events {
+		if hit.Actor == petSlot && hit.Kind == "needleCoat" {
+			ready = true
+		}
+		if hit.Target == petSlot && hit.Recoil != nil {
+			if !ready || hit.Damage <= 0 || hit.Recoil.Damage*2 != hit.Damage ||
+				hit.HP != 1000-hit.Damage || hit.ActorHp != initialHP-hit.Recoil.Damage {
+				t.Fatalf("round's needle skin state disagrees with the native result: %+v", hit)
+			}
+			return
+		}
+	}
+	t.Fatalf("missing simultaneous defender and attacker damage: %+v", turn.Events)
+}
+
+func TestPlayerPetBattlePropertyCommand(t *testing.T) {
+	w, db, game := setup(t)
+	c, client := petOwner(t, w, db, "battle property", 50, 100)
+	id := int(c.ID)
+	petIndex := givePet(t, w, id, petEnemy(t, game, 1), 50)
+	const targetSlot = battle.SideOffset
+	w.Do(func() {
+		e := w.players[id]
+		p := w.petAt(e, petIndex)
+		p.Skills[0], p.Skills[1], p.VariableAI = 652, 1, 10000
+		e.pets.Battle = petIndex
+		foe := &battle.Fighter{Slot: targetSlot, Level: 50, Tactics: "gu:1", HP: 2000, MaxHP: 2000}
+		w.startBattleWith(e, []*battle.Fighter{foe}, nil, func(string, []*entity) {})
+	})
+	start, ok := find[*proto.BattleStart](client.take())
+	if !ok {
+		t.Fatal("battle did not start")
+	}
+	slot := start.MySlot + 5
+	w.BattleCommand(id, "guard", -1, -1)
+	w.BattlePetCommand(id, 0, slot)
+	first, ok := find[*proto.BattleTurn](client.take())
+	if !ok {
+		t.Fatal("no battle turn after casting")
+	}
+	activated := false
+	for _, event := range first.Events {
+		if event.Actor != slot {
+			continue
+		}
+		if event.Kind != "none" || event.Damage != 0 {
+			t.Fatalf("casting must wait without attacking: %+v", event)
+		}
+		activated = event.Skill == game.Battle.Skills[652].Name
+	}
+	if !activated {
+		t.Fatalf("native skill did not activate: %+v", first.Events)
+	}
+	w.BattleCommand(id, "guard", -1, -1)
+	w.BattlePetCommand(id, 1, targetSlot)
+	second, ok := find[*proto.BattleTurn](client.take())
+	if !ok {
+		t.Fatal("no battle turn after selecting a normal attack")
+	}
+	for _, event := range second.Events {
+		if event.Actor == slot && event.Kind == "attack" && event.Target == targetSlot {
+			return
+		}
+	}
+	t.Fatalf("the pet could not attack on the next turn: %+v", second.Events)
+}
+
+func TestPlayerPetDonationBattleCommand(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		duel bool
+	}{{"wild enemy", false}, {"opposing player", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, db, game := setup(t)
+			c, client := petOwner(t, w, db, "donation owner", 60, 100)
+			id := int(c.ID)
+			petIndex := givePet(t, w, id, petEnemy(t, game, 1), 50)
+			var opponentID int
+			if tc.duel {
+				opponent, _ := petOwner(t, w, db, "donation opponent", 60, 100)
+				opponentID = int(opponent.ID)
+			}
+			const target = battle.SideOffset
+			limit := maxGold(c.Trans)
+			w.Do(func() {
+				e := w.players[id]
+				e.char.Gold = limit - 3
+				e.pets.Battle = petIndex
+				p := w.petAt(e, petIndex)
+				p.Skills[0], p.VariableAI = 211, 10000
+				if tc.duel {
+					opponent := w.players[opponentID]
+					opponent.char.Gold = 10000
+					if !w.startDuel(e, opponent) {
+						t.Error("could not start duel")
+					}
+				} else {
+					enemy := &battle.Fighter{Slot: target, Level: 60, HP: 9999, MaxHP: 9999, Tactics: "gu:1"}
+					w.startBattleWith(e, []*battle.Fighter{enemy}, nil, func(string, []*entity) {})
+				}
+			})
+			if _, ok := find[*proto.BattleStart](client.take()); !ok {
+				t.Fatal("battle did not start")
+			}
+			for attempt := 0; attempt < 300; attempt++ {
+				w.BattleCommand(id, "guard", -1, -1)
+				w.BattlePetCommand(id, 0, target)
+				if tc.duel {
+					w.BattleCommand(opponentID, "guard", -1, -1)
+				}
+				turn, ok := find[*proto.BattleTurn](client.take())
+				if !ok {
+					t.Fatal("no turn after using donation")
+				}
+				gotDonation, withdrew := false, false
+				for _, ev := range turn.Events {
+					gotDonation = gotDonation || ev.Kind == "steal" && ev.Result == "donation" && ev.OK && ev.Actor == 5 && ev.Target == target
+					withdrew = withdrew || ev.Kind == "flee" && ev.Actor == 5
+				}
+				w.Do(func() {
+					wantGold, wantSlot, wantTargetGold := limit-3, petIndex, 10000
+					if gotDonation {
+						wantGold, wantSlot, wantTargetGold = limit, -1, 9997
+					}
+					e := w.players[id]
+					if e.char.Gold != wantGold || e.pets.Battle != wantSlot || e.pets.Pets[petIndex] == nil || e.char.Charm != c.Charm || withdrew != gotDonation {
+						t.Errorf("wrong result after donation: success=%t withdrew=%t gold=%d pet slot=%d charm=%d", gotDonation, withdrew, e.char.Gold, e.pets.Battle, e.char.Charm)
+					}
+					if tc.duel && w.players[opponentID].char.Gold != wantTargetGold {
+						t.Errorf("opponent wallet is %d, want %d", w.players[opponentID].char.Gold, wantTargetGold)
+					}
+				})
+				if !gotDonation {
+					continue
+				}
+				saved, err := db.AllCharacters(context.Background())
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, row := range saved {
+					if row.ID == c.ID && (row.Gold != limit || parsePets(row.Pets).Battle != -1) {
+						t.Fatalf("wallet and default pet were not committed together: gold=%d", row.Gold)
+					}
+					if tc.duel && int(row.ID) == opponentID && row.Gold != 9997 {
+						t.Fatalf("opponent wallet was not committed with the transfer: gold=%d", row.Gold)
+					}
+				}
+				return
+			}
+			t.Fatal("donation never succeeded")
+		})
+	}
+}
+
+func TestPlayerPetSarsBattleCommand(t *testing.T) {
+	w, db, game := setup(t)
+	c, client := petOwner(t, w, db, "sars owner", 60, 100)
+	id := int(c.ID)
+	petIndex := givePet(t, w, id, petEnemy(t, game, 1), 50)
+	const target = battle.SideOffset
+	w.Do(func() {
+		e := w.players[id]
+		p := w.petAt(e, petIndex)
+		e.pets.Battle = petIndex
+		p.Skills[0], p.VariableAI = 617, 10000
+		foe := &battle.Fighter{Slot: target, Level: 1, HP: 30000, MaxHP: 30000, Tactics: "gu:1"}
+		w.startBattleWith(e, []*battle.Fighter{foe}, nil, func(string, []*entity) {})
+	})
+	if _, ok := find[*proto.BattleStart](client.take()); !ok {
+		t.Fatal("battle did not start")
+	}
+	applied := false
+	for attempt := 0; attempt < 25; attempt++ {
+		w.BattleCommand(id, "guard", -1, -1)
+		skill := 0
+		if applied {
+			skill = -1
+		}
+		w.BattlePetCommand(id, skill, target)
+		turn, ok := find[*proto.BattleTurn](client.take())
+		if !ok {
+			t.Fatal("no battle turn")
+		}
+		for _, e := range turn.Events {
+			if e.Kind == "attack" && e.Actor == 5 && e.Target == target && e.Skill == game.Battle.Skills[617].Name && e.Status == battle.StSars {
+				applied = true
+			}
+			if applied && e.Kind == "poison" && e.Actor == target && e.Skill == "毒煞" && e.Status == battle.StSars {
+				if want := (e.HP + e.Damage) / 10; e.Damage != want || e.Damage == 0 {
+					t.Fatalf("wanted poison to take a tenth of current HP: %+v", e)
+				}
+				return
+			}
+		}
+	}
+	t.Fatal("normal pet command never produced a native poison tick")
+}
+
+func TestSourceUnregisteredPetSkillsStayIdle(t *testing.T) {
+	w, db, game := setup(t)
+	c, client := petOwner(t, w, db, "unregistered pet skills", 60, 100)
+	id := int(c.ID)
+	petIndex := givePet(t, w, id, petEnemy(t, game, 1), 50)
+	const target = battle.SideOffset
+	w.Do(func() {
+		e := w.players[id]
+		e.pets.Battle = petIndex
+		p := w.petAt(e, petIndex)
+		p.Skills[0], p.Skills[1], p.Skills[2], p.Skills[3], p.VariableAI = 642, 643, 650, 1, 10000
+		enemy := &battle.Fighter{Slot: target, Level: 1, HP: 30000, MaxHP: 30000, Tactics: "wa:1"}
+		enemy.Skills[0] = game.Battle.Skills[502]
+		w.startBattleWith(e, []*battle.Fighter{enemy}, nil, func(string, []*entity) {})
+	})
+	if _, ok := find[*proto.BattleStart](client.take()); !ok {
+		t.Fatal("battle did not start")
+	}
+	for i := 0; i < 4; i++ {
+		w.BattleCommand(id, "guard", -1, -1)
+		w.BattlePetCommand(id, i, target)
+		turn, ok := find[*proto.BattleTurn](client.take())
+		if !ok {
+			t.Fatal("an unsupported command must still let the turn resolve")
+		}
+		var normalAttack bool
+		for _, ev := range turn.Events {
+			if (ev.Actor == 5 && i < 3 || ev.Actor == target) && (ev.Kind != "none" || ev.Damage != 0) {
+				t.Fatalf("turn %d: unregistered skill acted: %+v", i, ev)
+			}
+			normalAttack = normalAttack || ev.Actor == 5 && ev.Kind == "attack" && ev.Target == target
+		}
+		if i == 3 && !normalAttack {
+			t.Fatalf("the following valid normal attack was lost: %+v", turn.Events)
+		}
+	}
+}
+
+func TestPlayerPetWaterHealingBattleCommand(t *testing.T) {
+	w, db, g := setup(t)
+	enemy := petEnemy(t, g, 1)
+	for _, skillID := range []int{602, 699, 712} {
+		skill := g.Battle.Skills[skillID]
+		if skill == nil || skill.Func != "PETSKILL_SetMagicPet" {
+			t.Fatalf("missing native 水灵滋润 skill %d", skillID)
+		}
+		t.Run(skill.Name, func(t *testing.T) {
+			c, client := petOwner(t, w, db, "water"+strconv.Itoa(skillID), 30, 100)
+			id := int(c.ID)
+			battlePet := givePet(t, w, id, enemy, 1)
+			const healingSlot = 2
+			w.Do(func() {
+				e := w.players[id]
+				pet := w.petAt(e, battlePet)
+				pet.Skills[healingSlot], pet.VariableAI = skillID, 10000
+				e.pets.Battle = battlePet
+				target := enemyFighter(w, enemy, 1, battle.EnemySlot(0))
+				target.Tactics = "gu:1"
+				w.startBattleWith(e, []*battle.Fighter{target}, nil, nil)
+				ft := e.fight
+				ft.b.F[ft.slot].HP = 15
+				ft.b.F[ft.slot+5].HP = 1
+			})
+			start, ok := find[*proto.BattleStart](client.take())
+			if !ok {
+				t.Fatal("native battle did not start")
+			}
+			w.BattleCommand(id, "guard", -1, -1)
+			w.BattlePetCommand(id, healingSlot, start.MySlot+5)
+			turn, ok := find[*proto.BattleTurn](client.take())
+			if !ok {
+				t.Fatal("native battle did not resolve")
+			}
+			healed := map[int]bool{}
+			for _, event := range turn.Events {
+				if event.Actor == start.MySlot+5 && event.Skill == skill.Name && event.Result == string(battle.MagicHeal) {
+					healed[event.Target] = event.Damage > 0
+				}
+			}
+			if !healed[start.MySlot] || !healed[start.MySlot+5] {
+				t.Fatalf("skill %d did not heal the player and pet: %+v", skillID, turn.Events)
+			}
+			w.Leave(id, client)
+		})
+	}
 }
 
 func TestCapture(t *testing.T) {
@@ -411,5 +1166,25 @@ func TestPetDeathLoss(t *testing.T) {
 	}
 	if !got {
 		t.Fatal("应提示成长减少")
+	}
+}
+
+func TestPartyReceivesBattlePetChanges(t *testing.T) {
+	w, db, g := setup(t)
+	owner, _ := petOwner(t, w, db, "pet-roster-owner", 30, 100)
+	peer, client := petOwner(t, w, db, "pet-roster-peer", 30, 100)
+	id := int(owner.ID)
+	slot := givePet(t, w, id, petEnemy(t, g, 1), 12)
+	w.Do(func() { w.joinPartyMain(w.players[int(peer.ID)], w.players[id]) })
+	client.take()
+	w.PetState(id, slot, "battle")
+	msg, ok := find[*proto.PartyMember](client.take())
+	if !ok || msg.ID != id || msg.BattlePet == nil || msg.BattlePet.Level != 12 || msg.BattlePet.HP <= 0 || msg.BattlePet.MaxHp < msg.BattlePet.HP {
+		t.Fatalf("teammate did not receive the selected pet's vitals: %+v", msg)
+	}
+	w.PetState(id, slot, "rest")
+	msg, ok = find[*proto.PartyMember](client.take())
+	if !ok || msg.ID != id || msg.BattlePet != nil {
+		t.Fatalf("teammate retained the resting pet: %+v", msg)
 	}
 }

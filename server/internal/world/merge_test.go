@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"sa/server/internal/data"
+	"sa/server/internal/proto"
 )
 
 // mergeSetup：一个有宠物（第 0 格技能是 skill）的角色，回传角色编号与宠物格位。
@@ -164,5 +165,63 @@ func TestPetInslay(t *testing.T) {
 	})
 	if msgs := fmtMsgs(cl.take()); !strings.Contains(msgs, "已经镶满3颗") {
 		t.Errorf("第 4 颗应镶不下：%s", msgs)
+	}
+}
+
+func TestPetInslayRejectsStackedMaterial(t *testing.T) {
+	w, g, id, ps, client := mergeSetup(t, "inslaystack", 572)
+	ruby := g.Items[20288]
+	bases := sortedItems(g, func(def *data.ItemDef) bool {
+		return def.TypeCode == "INSLAY" && def.InlayCode == ""
+	})
+	if ruby == nil || !ruby.CanPile || len(bases) == 0 {
+		t.Skip("data pack lacks stackable rubies or plain precision equipment")
+	}
+	const slot = data.EquipSlots
+	var original string
+	var accountID int64
+	w.Do(func() {
+		e := w.players[id]
+		accountID = e.char.AccountID
+		e.inv[slot] = w.newItem(bases[0])
+		e.inv[slot+1], e.inv[slot+2] = w.newItem(ruby), w.newItem(ruby)
+		e.inv[slot+1].Pile, e.inv[slot+2].Pile = 1, 2
+		original = e.inv.String()
+	})
+	client.take()
+	w.PetSkillUse(id, ps, 0, "9|10|11")
+	w.Do(func() {
+		if got := w.players[id].inv.String(); got != original {
+			t.Error("a stacked material must reject the entire request before any gem is consumed")
+		}
+	})
+	result, ok := find[*proto.PetSkillResult](client.take())
+	if !ok || result.OK {
+		t.Fatalf("stacked request returned %+v, want a failed skill result", result)
+	}
+
+	dir := -1
+	w.Do(func() {
+		e := w.players[id]
+		if x, y, ok := w.dropTile(e, false, "item", "gold"); ok {
+			dir = moveDir(x-e.x, y-e.y)
+		}
+	})
+	if dir < 0 {
+		t.Fatal("fixture has nowhere to drop one ruby")
+	}
+	w.ItemDrop(id, slot+2)
+	w.PickUp(id, dir)
+	w.PetSkillUse(id, ps, 0, "9|10|11")
+	flushSaves(w)
+	character, err := w.db.GetCharacter(t.Context(), accountID, int64(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bag := parseInventory(character.Items)
+	if bag[slot] == nil || strings.Count(bag[slot].Inlay, ruby.TypeCode) != 2 ||
+		bag[slot+1] != nil || bag[slot+2] != nil ||
+		bag[slot+3] == nil || bag[slot+3].ID != ruby.ID || bag[slot+3].count() != 1 {
+		t.Fatalf("saved equipment and rubies did not reflect two single-gem inlays: %s", character.Items)
 	}
 }

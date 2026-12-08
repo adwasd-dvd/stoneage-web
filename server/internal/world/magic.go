@@ -37,7 +37,7 @@ func (w *World) equipMagic(e *entity, slot int) (*data.Magic, int) {
 	}
 	it := e.inv[slot]
 	def := w.game.Items[it.ID]
-	if def == nil || w.game.Battle == nil {
+	if def == nil || w.game.Battle == nil || offhandWeapon(slot, def) {
 		return nil, 0
 	}
 	id, mp := def.MagicID, def.MagicMP
@@ -51,14 +51,15 @@ func (w *World) equipMagic(e *entity, slot int) (*data.Magic, int) {
 	return m, w.magicMP(e, m, mp)
 }
 
-// magicTargetValid 是 MAGIC_isTargetValid（_ATTACK_MAGIC）：0..19 单人都行；20 / 21 一边要"点哪边就是哪边"或"整排"的咒术，
+// magicTargetValid 是 MAGIC_isTargetValid（_ATTACK_MAGIC）：0..19 单人都行；20 / 21 支持整边和对应的我方全体，
 // 22 全体要 MAGIC_TARGET_ALL，23..26 一排要 MAGIC_TARGET_ONE_ROW。
-func magicTargetValid(m *data.Magic, to int) bool {
+func magicTargetValid(m *data.Magic, to, casterSlot int) bool {
 	switch {
 	case to >= 0 && to <= 19:
 		return true
 	case to == 20 || to == 21:
-		return m.Target == data.MagicTargetWholeOtherSide || m.Target == data.MagicTargetAllRows
+		return m.Target == data.MagicTargetWholeOtherSide || m.Target == data.MagicTargetAllRows ||
+			m.Target == data.MagicTargetAllMySide && to == 20+casterSlot/battle.SideOffset
 	case to == 22:
 		return m.Target == data.MagicTargetAll
 	case to >= 23 && to <= 26:
@@ -120,6 +121,12 @@ func (w *World) magicUseField(e *entity, slot, target int) {
 		return
 	}
 	c.MP -= mp
+	if e.toxicated {
+		w.sysMsg(e, battle.ToxicationRecoveryMessage, colorYellow)
+		w.sendStatus(e)
+		w.saveProgress(e)
+		return
+	}
 	if maxHP, _ := w.maxHPMP(e); c.HP < 0 {
 		c.HP = maxHP // -1 是满血
 	}

@@ -5,6 +5,7 @@ import "time"
 // Rules 是 config.yaml 的 rules 里可以调的游戏规则（cmd/saserver 在开机时设定，之后只读）。
 // 预设值（DefaultRules）除了 ShareExp 都照原版。
 type Rules struct {
+	EquipmentExpRate int           // GMSV battleexp multiplier for EXPUP equipment awards
 	ExpRate          float64       // 战斗经验的倍率
 	ShareExp         bool          // EXPSHARE：击倒时按队伍中各存活可行动角色的等级分别计经验
 	BattleGold       int           // BATTLEGOLD：普通 PvE 结算时每位存活角色取得的石币
@@ -18,7 +19,10 @@ type Rules struct {
 	GroundGold       time.Duration // 丢在地上的石币（原版 30 分钟）
 	FamilyFee        int           // 成立家族的手续费
 	// NoEscapeFloors 是 setup.cf 的 NOTESCAPE（_NOT_ESCAPE）：在这些楼层按逃跑会被"定身法"改成防御
-	NoEscapeFloors []int
+	NoEscapeFloors  []int
+	WatchOnly       bool  // GMSV WATCHFLOOR
+	WatchOnlyFloors []int // GMSV WATCHFLOOR1–5
+	NoHelpFloors    []int // GMSV nohelpmap
 	// 世界频道（_THE_WORLD_SEND，setup.cf THEWORLDTRANS / THEWORLDLEVEL / THEWORLDSNED）：要几转、几级，
 	// 每句扣多少声望（原版内部值，100 = 显示的 1 点）；两句之间至少隔 5 秒
 	WorldTrans, WorldLevel, WorldFame int
@@ -38,7 +42,7 @@ type Rules struct {
 	PetDeathLoss float64
 	// EnemyGuardRate 是敌人选"防御"的机会的倍率（额外新功能）：行动方针 gu 的权重乘上它，1 = 原版，0 = 敌人不防御；预设 0.5
 	EnemyGuardRate float64
-	// AngelPlayerTime is ANGELPLAYERTIME; zero uses the source fallback.
+	// AngelPlayerTime and AngelPlayerMin are ANGELPLAYERTIME and ANGELPLAYERMUN.
 	AngelPlayerTime int
 	AngelPlayerMin  int
 	// CancelAngelTrans is the native CANCELANGLETRANS setting. Values at least 1
@@ -51,7 +55,7 @@ func DefaultRules() Rules {
 	return Rules{ExpRate: 1, ShareExp: true, DropRate: 1, EncounterRate: 1, TurnTime: TurnTime, LevelUpPoints: LevelUpPoints,
 		GroundItem: itemDeleteTime, GroundPet: petDeleteTime, GroundGold: goldDeleteTime, FamilyFee: fmFee,
 		NoEscapeFloors: []int{12345, 142, 40001, 40002, 40003, 40004, 40005, 40006, 40007, 40008, 40009, 40010, 8252, 8253, 8254, 8256},
-		WorldTrans:     5, WorldLevel: MaxLevel, WorldFame: 1, AllServTrans: 5, AllServLevel: MaxLevel, AllServFame: 1, BusStep: busLoopTime, AirplaneStep: airplaneLoopTime, WalkSpeed: 1, BattleSpeed: 1, EnemyGuardRate: 0.5, AngelPlayerMin: 10}
+		WorldTrans:     5, WorldLevel: MaxLevel, WorldFame: 1, AllServTrans: 5, AllServLevel: MaxLevel, AllServFame: 1, BusStep: busLoopTime, AirplaneStep: airplaneLoopTime, WalkSpeed: 1, BattleSpeed: 1, EnemyGuardRate: 0.5, AngelPlayerTime: 1, AngelPlayerMin: 2}
 }
 
 // scaleExp 乘上经验倍率（至少 1，打倒了就有经验）。

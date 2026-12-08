@@ -1,0 +1,260 @@
+package main
+
+import (
+	"bytes"
+	_ "embed"
+)
+
+//go:embed client_compat/assist.js
+var clientAssistJS []byte
+
+//go:embed client_compat/assist.css
+var clientAssistCSS []byte
+
+func patchFieldAssist(main, battle, smart []byte) ([]byte, []byte, []byte) {
+	updatedMain := replaceClientScript(main,
+		`const params = new URLSearchParams(location.search);`, `import { FieldAssist } from "./assist.js";
+import { AiWindow } from "./aisetting.js";
+
+const params = new URLSearchParams(location.search);`,
+		`{ FONT_PAL, Menus, saveSettings, settings }`, `{ FONT_PAL, Menus, getBattleMode, setBattleMode, saveSettings, settings }`,
+		`{ loadAi } from "./ai.js`, `{ defaultAi, loadAi, saveAi, TARGET_LABEL } from "./ai.js`,
+		`let screen         = { frame() {} };`, `const assistChoices = new AiWindow({ inv: () => inventory.items });
+const activePetSkills = () => pets?.pets?.find((p) => p.slot === pets.battle)?.skills ?? [];
+const assist = new FieldAssist(canvas.parentElement, {
+  directions: MOVE,
+  getBattleMode, setBattleMode,
+  loadTactics: () => loadAi(selfStatus?.name ?? ""),
+  saveTactics: (tactics) => saveAi(selfStatus?.name ?? "", tactics),
+  defaultTactics: defaultAi,
+  actionChoices: (pet) => assistChoices.choices(pet, activePetSkills()).map((action) => ({
+    ...action, label: assistChoices.actionName(action, pet, activePetSkills()),
+  })),
+  actionTargets: (action, pet) => assistChoices.targetsFor(action, pet, activePetSkills())
+    .map((id) => [id, TARGET_LABEL[id] ?? id]),
+  configure: (config) => app.net?.send({ t: "AssistConfig", ...config }),
+  requestCatalog: () => app.net?.send({ t: "AssistCatalogReq" }),
+  controlTask: (command) => app.net?.send({ t: "AssistTaskControl", ...command }),
+  details: () => ({ party, status: selfStatus, pets, inventory, battle }),
+  openMap: () => {
+    if (screen instanceof FieldScreen && !screen.menus.mapOpen) screen.menus.toggleMap();
+  },
+  state: () => ({
+    field, battle, status: selfStatus, slots: pets ? (pets.pets?.length ?? 0) < 5 : null,
+    blocked: !!(modal || (screen instanceof FieldScreen &&
+      (screen.input || screen.menus.trade.open || screen.menus.vendor.open))),
+    manual: !!field && (field.wantDir >= 0 || (screen instanceof FieldScreen && screen.moveMode)),
+  }),
+  takeMovement: () => {
+    if (!(screen instanceof FieldScreen)) return;
+    screen.enc = null;
+    screen.talkTarget = null;
+    screen.moveMode = false;
+    field.target = null;
+    field.path = [];
+    field.pathGoal = "";
+  },
+});
+let screen         = { frame() {} };`,
+		`    c.on("Status", (m) => { selfStatus = m; });`, `    c.on("Status", (m) => { selfStatus = m; assist.character(m.name); });`,
+		`    c.on("PartyMember", (m) => {`, `    c.on("AssistCatalog", (m) => assist.setCatalog(m.scripts ?? []));
+    c.on("AssistTaskStatus", (m) => assist.reportTask(m));
+    c.on("AssistHuntState", (m) => { if (m.reason && assist.run && !assist.run.paused) assist.finish(m.reason); });
+    c.on("PartyMember", (m) => {`,
+		`    settingsChanged: () => {`, `    assistSettings: () => assist.openSettings(),
+    settingsChanged: () => {`,
+		`    c.on("EnterFloor", (m) => {`, `    c.on("EnterFloor", (m) => {
+      assist.floorEntered();`,
+		`    selfStatus = null;
+    battle = null;`, `    assist.character("");
+    pets = null;
+    selfStatus = null;
+    battle = null;`,
+		`    screen.leave?.(); screen = s; s.enter?.();`, `    screen.leave?.(); screen = s; s.enter?.();
+    if (!field) assist.character("");`,
+		`      const quick = settings.quickBattle && !m.watch && !m.pvp;`, `      const quick = settings.quickBattle && !m.watch && !m.pvp;
+      assist.battleStarted(m, quick);`,
+		`        auto: () => settings.autoBattle || quick,`, `        auto: () => settings.autoBattle || quick ||
+          (getBattleMode() === "quick" && !m.watch && !m.pvp) ||
+          (!!assist.run && !assist.run.paused && !m.watch && !m.pvp && !m.event) ||
+          assist.battleOptions(m).flee || assist.battleOptions(m).train || !!assist.battleOptions(m).capture,
+        assistOptions: () => assist.battleOptions(m),`,
+		`        pets: () => pets,`, `        quickAction: (turn, event, fighters, target) => assist.reportBattleAction(turn, event, fighters, target),
+        quickRoster: (fighters) => assist.reportBattleRoster(fighters),
+        showQuickReport: () => assist.policy.combatLog,
+        pets: () => pets,`,
+		`    c.on("BattleJoin", (m) => battle?.join(m));`, `    c.on("BattleJoin", (m) => {
+      battle?.join(m);
+      if (battle?.quick) assist.reportBattleRoster(battle.fighters);
+    });`,
+		`        finish: (end) => {
+          battle = null;`, `        finish: (end) => {
+          battle = null;
+          assist.reportBattleEnd(end);
+          if (end && !m.watch && !m.pvp && !m.event) assist.battleEnded(end.result);`,
+		`    c.on("BattleTurn", (m) => battle?.onTurn(m));`, `    c.on("BattleTurn", (m) => {
+      if (battle && !battle.watch && !battle.pvp && !battle.event) assist.battleTurn(m.events, battle.me);
+      battle?.onTurn(m);
+    });`,
+		`      const s = field?.self;
+      this.enc = on && s`, `      if (on && assist.run) assist.finish("已切换到原有遇敌模式");
+      const s = field?.self;
+      this.enc = on && s`,
+		`    this.encountFrame(f, now);`, `    if (!assist.run && !assist.serverTask) this.encountFrame(f, now);
+    assist.nativeHunt(!!this.enc);`,
+		`if (keyPressed.has("Escape")) { if (this.chatWnd)`, `if (keyPressed.has("Escape")) { if (assist.selectingPoint) assist.cancelPoint(); else if (this.chatWnd)`,
+		`    if (this.moveMode) {
+      if (mouse.clicked)`, `    if (assist.selectingPoint) {
+      if (mouse.clicked && grid) assist.addPoint(grid);
+    } else if (this.moveMode) {
+      if (mouse.clicked)`,
+		`if (mouse.down && onField && now - mouse.downAt >= 1000)`, `if (!assist.selectingPoint && mouse.down && onField && now - mouse.downAt >= 1000)`,
+		`    // 地上的东西：滑鼠停着`, `    assist.tick(now);
+    // 地上的东西：滑鼠停着`,
+		`  drawModal();
+  // 开关窗口`, `  drawModal();
+  assist.tickBattleLog(now);
+  assist.visible(!!field?.self && !!selfStatus && (screen instanceof FieldScreen || !!battle), !!modal);
+  // 开关窗口`)
+	const previousHit = `          applyHit(e             , t         , a         , now        , hitSe = damageSe(a.hitMarker)) {`
+	const currentHit = `          applyHit(e             , t         , a         , now        , hitSe = damageSe(a.hitMarker), shownDamage = e.damage) {`
+	hitSignature := previousHit
+	if bytes.Contains(battle, []byte(currentHit)) {
+		hitSignature = currentHit
+	}
+	updatedBattle := replaceClientScript(battle,
+		`    const ev = m.events;`, `    const ev = m.events;
+    if (this.quick) this.queue.push(() => {
+      this.quickReportTurn = m.turn || this.turns;
+      if (!ev.length) this.host.quickRoster?.(this.fighters);
+      return true;
+    });`,
+		`      this.queue.push(...this.eventSteps(ev.slice(i, j + 1)));`, `      const group = ev.slice(i, j + 1);
+      const steps = this.eventSteps(group);
+      this.queue.push(...steps);
+      // Hits and spell targets report at their native resolution points.
+      const event = group[0];
+      if (this.quick && steps.length && !["attack", "counter", "magic", "item"].includes(event.kind)) {
+        this.queue.push(() => {
+          this.host.quickAction?.(this.quickReportTurn, event, this.fighters);
+          return true;
+        });
+      } else if (this.quick && steps.length && ["magic", "item"].includes(event.kind) &&
+                 !group.some(hit => hit.target >= 0 && this.fighters.has(hit.target))) {
+        this.queue.push(() => {
+          this.host.quickAction?.(this.quickReportTurn, event, this.fighters);
+          return true;
+        });
+      }`,
+		`          applyMagic(e             , t         , a         , now        ) {`, `          applyMagic(e, t, a, now) {
+    this.applyMagicNative(e, t, a, now);
+    if (this.quick && e.result !== "damage") this.host.quickAction?.(this.quickReportTurn, e, this.fighters, t.f.slot);
+  }
+
+  applyMagicNative(e, t, a, now) {`,
+		hitSignature, `          applyHit(e, t, a, now, hitSe = damageSe(a.hitMarker), shownDamage = e.damage) {
+    this.applyHitNative(e, t, a, now, hitSe, shownDamage);
+    if (this.quick) this.host.quickAction?.(this.quickReportTurn, e, this.fighters, t.f.slot);
+  }
+
+  applyHitNative(e, t, a, now, hitSe, shownDamage) {`,
+		`    if (now - this.quickAt < 1500) return;`, `    if (now - this.quickAt < 1500 || this.host.showQuickReport?.()) return;`,
+		`    const s = this.host.aiSettings(), capturePlace`, `    const s = this.host.aiSettings(), assist = this.host.assistOptions?.(), capturePlace`,
+		`    this.aiLabel = cmd.label;`, `    this.aiLabel = [cmd.label, cmd.petLabel].filter(Boolean).join(" · ");`,
+		`        case T_ALLMYSIDE: return slot < 10;
+        case T_ALLOTHERSIDE: return slot >= 10;`, `        case T_ALLMYSIDE: return (slot < 10) === (me < 10);
+        case T_ALLOTHERSIDE: return (slot < 10) !== (me < 10);`,
+		`rideHp: a.rideHp, rideMaxHp: a.f.rideMaxHp });`, `rideHp: a.rideHp, rideMaxHp: a.f.rideMaxHp, captureDenied: !!a.f.captureDenied, ranged: !!a.f.ranged });`,
+		`atk: pet.info.atk, skills: pet.info.skills`, `atk: pet.info.atk, loyalty: pet.info.loyalty, skills: pet.info.skills`,
+		`      capturePlace, noEscape: this.pvp || this.event, mem: this.host.aiMemory(),`, `      capturePlace, noEscape: this.pvp || this.event, mem: this.host.aiMemory(),
+      captureSpace: this.petCount() < 5, heldForPetHeal: this.heldForPetHeal, pvp: this.pvp,
+      assist: this.pvp || this.event ? null : assist,`,
+		`    this.aiPet = cmd.pet;`, `    this.aiPet = cmd.pet;
+    if (cmd.heldForPetHeal) this.heldForPetHeal = true;`)
+	updatedSmart := replaceClientScript(patchBattleRecovery(smart),
+		`    out.kind = kind; out.target = target; out.item = item; out.label = label; out.key = key; done = true;
+  };`, `    out.kind = kind; out.target = target; out.item = item; out.label = label; out.key = key; done = true;
+  };
+  if (!done && c.assist?.flee && !c.noEscape) {
+    send("escape", -1, -1, "自动逃跑");
+    out.pet = [-1, -1];
+    return out;
+  }`,
+		`const captureTarget = !onlyPet && s.capture && c.capturePlace ? enemies.find((e) => e.level === 1) : undefined;`,
+		`const capture = !onlyPet && c.assist?.capture;
+  const legacyCapture = !onlyPet && !c.assist?.managed && s.capture && c.capturePlace && c.captureSpace;
+  const captureTarget = capture && capture.attempts < 8
+    ? enemies.find((e) => e.name === capture.name && e.level === capture.level && !e.captureDenied)
+    : legacyCapture ? enemies.find((e) => e.level === 1 && !e.captureDenied) : undefined;
+  // Match Go AutoAttackTarget over the existing visible enemy list.
+  const focus = !c.pvp && !capture && !legacyCapture &&
+    [...enemies].sort((a, b) => Number(b.slot % 10 >= 5) - Number(a.slot % 10 >= 5) ||
+      a.hp - b.hp || a.maxHp - b.maxHp || a.level - b.level || a.slot - b.slot)[0];
+  const petF = f(pet);
+  const mercy = captureTarget && petF?.hp > 0 && !DISABLED.has(petF.status) &&
+    (!capture?.taskID || (c.pet?.loyalty ?? 0) >= 80) &&
+    c.pet?.skills.find((skill) => skill.field !== 2 && skill.func === PET_MERCY);
+  const soften = capture && mercy && captureTarget.hp > 1 &&
+    captureTarget.hp * 100 > captureTarget.maxHp * capture.hp;`,
+		`    if (captureTarget && e.slot === captureTarget.slot) continue;`,
+		`    if (captureTarget && e.slot === captureTarget.slot || focus && e.slot !== focus.slot) continue;`,
+		`  if (!done && captureTarget) send("capture", captureTarget.slot`,
+		`  if (!done && c.assist?.caught && !c.noEscape) {
+    send("escape", -1, -1, "已抓到目标，撤退");
+    return out;
+  }
+  const other = capture?.taskID && captureTarget && enemies.find((enemy) => enemy.slot !== captureTarget.slot);
+  if (!done && other) send("attack", other.slot, -1, "先清理其他野怪");
+  else if (!done && soften) send("guard", -1, -1, "防御，等待战宠削弱目标");
+  else if (!done && captureTarget) send("capture", captureTarget.slot`,
+		`  else if (!done && s.capture && c.capturePlace && !c.noEscape) { send("escape", -1, -1, "没有 1 级的，逃跑"); return out; }`,
+		`  else if (!done && (capture || legacyCapture) && !c.noEscape) {
+    const reason = capture?.attempts >= 8 ? "本场捕捉尝试已达上限" : "没有符合条件的目标";
+    send("escape", -1, -1, capture ? reason + "，撤退" : "没有 1 级的，逃跑");
+    return out;
+  }
+
+  const playerPlan = c.first ? s.first : s.then;
+  if (!done && petHealing && !capture && !legacyCapture && !c.heldForPetHeal &&
+      (c.pet?.loyalty ?? 0) >= 80 && enemies.length === 1 &&
+      meF.hp < meF.maxHp * limit && ["auto", "attack"].includes(playerPlan.kind)) {
+    send("guard", -1, -1, "防御，等战宠补血");
+    out.heldForPetHeal = true;
+  }
+
+  if (!done && focus && aliveAllies.length > 1 && !meF.ranged && !DISABLED.has(meF.status) &&
+      ["auto", "attack"].includes(playerPlan.kind)) {
+    send("attack", focus.slot, -1, "合击目标：" + focus.name, "me:attack");
+  }`,
+		`  const petF = f(pet);
+  if (c.pet && petF && petF.hp > 0) {`, `  if (c.pet && petF && petF.hp > 0) {
+    if (petHealing) {
+      out.pet = [petHealing.skill.slot, petF.slot];
+      out.petLabel = petHealing.skill.name;
+      return out;
+    }
+    if (captureTarget) {
+      const guard = c.pet.skills.find((skill) => skill.field !== 2 && skill.id === 2);
+      const attack = other && out.kind === "attack" && c.pet.skills.find((skill) => skill.field !== 2 &&
+        (skill.func === "PETSKILL_NormalAttack" || skill.id === 1));
+      if (attack) out.pet = [attack.slot, out.target];
+      else if (mercy && (soften && out.kind === "guard" || out.kind === "capture")) out.pet = [mercy.slot, captureTarget.slot];
+      else if (guard) out.pet = [guard.slot, petF.slot];
+      return out;
+    }
+    const petPlan = c.first ? s.petFirst : s.petThen;
+    if (focus && aliveAllies.length > 1 && !petF.ranged && !DISABLED.has(petF.status) &&
+        ["auto", "attack"].includes(petPlan.kind)) {
+      const attack = c.pet.skills.find((skill) => skill.field !== 2 &&
+        (skill.func === "PETSKILL_NormalAttack" || skill.id === 1));
+      if (attack) {
+        out.pet = [attack.slot, focus.slot];
+        out.petKey = "pet:" + c.pet.name + ":" + attack.id;
+        return out;
+      }
+    }`)
+	if len(updatedMain) == 0 || len(updatedBattle) == 0 || len(updatedSmart) == 0 {
+		return main, battle, smart
+	}
+	return updatedMain, updatedBattle, updatedSmart
+}

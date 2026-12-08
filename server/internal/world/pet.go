@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"sa/server/internal/battle"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -24,34 +25,35 @@ const (
 
 // Pet 是宠物栏里的一只宠物。Vital/Str/Tgh/Dex 是原版内部值（不像角色的点数，宠物的是成长次数 × 成长率，不一定是 100 的倍数）。
 type Pet struct {
-	TempNo     int    `json:"temp"`  // CHAR_PETID：敌人模板编号
-	EnemyID    int    `json:"enemy"` // CHAR_PETENEMYID
-	Name       string `json:"name"`
-	FreeName   string `json:"free,omitempty"` // CHAR_USERPETNAME：主人取的名字
-	Owner      int64  `json:"owner"`          // 捕获它的角色（CHAR_CDKEY；只有原主人能改名）
-	Sprite     int    `json:"sprite"`
-	Level      int    `json:"lv"`
-	Exp        int    `json:"exp"`
-	HP         int    `json:"hp"`
-	Vital      int    `json:"vit"`
-	Str        int    `json:"str"`
-	Tgh        int    `json:"tgh"`
-	Dex        int    `json:"dex"`
-	Alloc      [4]int `json:"alloc"` // CHAR_ALLOCPOINT
-	Rank       int    `json:"rank"`  // CHAR_PETRANK
-	Attr       [4]int `json:"attr"`  // 地水火风 0..100
-	Resist     [6]int `json:"resist"`
-	Skills     [7]int `json:"skills"` // 技能编号，-1 为空
-	Slot       int    `json:"slot"`   // CHAR_SLOT：可用的技能栏数
-	ModAI      int    `json:"modai"`
-	VariableAI int    `json:"vai"` // CHAR_VARIABLEAI（100 为 1 点忠诚度）
-	Rare       int    `json:"rare"`
-	Critical   int    `json:"cri"`
-	Counter    int    `json:"ctr"`
-	GetLevel   int    `json:"getlv"` // CHAR_PETGETLV：捕获时的等级
-	LimitLevel int    `json:"limit,omitempty"`
-	Trans      int    `json:"trans,omitempty"`
-	EventPet   bool   `json:"ev,omitempty"` // CHAR_ENDEVENT：任务给的宠物（任务条件里写了 EV 的才认它）
+	CommissionID int64  `json:"commissionId,omitempty"`
+	TempNo       int    `json:"temp"`  // CHAR_PETID：敌人模板编号
+	EnemyID      int    `json:"enemy"` // CHAR_PETENEMYID
+	Name         string `json:"name"`
+	FreeName     string `json:"free,omitempty"` // CHAR_USERPETNAME：主人取的名字
+	Owner        int64  `json:"owner"`          // 捕获它的角色（CHAR_CDKEY；只有原主人能改名）
+	Sprite       int    `json:"sprite"`
+	Level        int    `json:"lv"`
+	Exp          int    `json:"exp"`
+	HP           int    `json:"hp"`
+	Vital        int    `json:"vit"`
+	Str          int    `json:"str"`
+	Tgh          int    `json:"tgh"`
+	Dex          int    `json:"dex"`
+	Alloc        [4]int `json:"alloc"` // CHAR_ALLOCPOINT
+	Rank         int    `json:"rank"`  // CHAR_PETRANK
+	Attr         [4]int `json:"attr"`  // 地水火风 0..100
+	Resist       [6]int `json:"resist"`
+	Skills       [7]int `json:"skills"` // 技能编号，-1 为空
+	Slot         int    `json:"slot"`   // CHAR_SLOT：可用的技能栏数
+	ModAI        int    `json:"modai"`
+	VariableAI   int    `json:"vai"` // CHAR_VARIABLEAI（100 为 1 点忠诚度）
+	Rare         int    `json:"rare"`
+	Critical     int    `json:"cri"`
+	Counter      int    `json:"ctr"`
+	GetLevel     int    `json:"getlv"` // CHAR_PETGETLV：捕获时的等级
+	LimitLevel   int    `json:"limit,omitempty"`
+	Trans        int    `json:"trans,omitempty"`
+	EventPet     bool   `json:"ev,omitempty"` // CHAR_ENDEVENT：任务给的宠物（任务条件里写了 EV 的才认它）
 	// Mag 是魔法熟练度与抗魔（CHAR_EARTH_EXP.. 等），没打过魔法的宠物为 nil
 	Mag *battle.MagicSkill `json:"mag,omitempty"`
 	// Items 是身上的道具（_PET_ITEM，7 格，petitem.go），都没有时为 nil
@@ -179,6 +181,24 @@ func petFromFighter(f *battle.Fighter, owner int64) *Pet {
 // petLoyalty 是 CHAR_complianceParameter 的宠物忠诚度（CHAR_WORKFIXAI）：
 // (主人等级 × 主人魅力 × 1.1) / (宠物等级 × MODAI) × 100，最多 100；再加 VARIABLEAI / 100；
 // 主人转生过时再加 (最高等级 − 主人等级) / 2；结果在 0..100。
+// pickAllPets is the ITEM_WearEquip effect. Both native rings use the same
+// attach callback. Only character equipment slots grant the ability.
+func (w *World) pickAllPets(e *entity) bool {
+	if e.inv == nil {
+		return false
+	}
+	for _, item := range e.inv[:data.EquipSlots] {
+		if def := w.itemDef(item); def != nil && def.AttachFunc == "ITEM_WearEquip" {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *World) canCareForPet(e *entity, p *Pet) bool {
+	return e.char.Trans > 0 || p.Level <= e.char.Level+20 || w.pickAllPets(e)
+}
+
 func (w *World) petLoyalty(e *entity, p *Pet) int {
 	modai := p.ModAI
 	if modai <= 0 {
@@ -205,8 +225,8 @@ func petMaxLevel(p *Pet) int {
 // petGainExp 加经验并升级，返回升了几级（CHAR_LevelUpCheck + CHAR_HandleExp：经验按级累计、升级扣掉；每级 CHAR_PetLevelUp 与 AI_FIX_PETLEVELUP）。
 // 31 级起每升一级主人得到 上一级所需经验/20000 的声望，正式族人另外加到家族的饲育（CHAR_PetLevelUp 的 CoolFish 饲育家族声望，FM_FIX_FMFEED）。
 func (w *World) petGainExp(e *entity, p *Pet, exp int) int {
-	p.Exp += exp
-	ups, feed := 0, 0
+	p.Exp = min(p.Exp+exp, maxPendingExperience)
+	ups := 0
 	for p.Level < petMaxLevel(p) {
 		next := w.game.Battle.NextLevelExp(p.Level)
 		if next < 0 || p.Exp < next {
@@ -217,13 +237,16 @@ func (w *World) petGainExp(e *entity, p *Pet, exp int) int {
 		w.petLevelUp(p)
 		p.addVariableAI(battle.AIFixPetLevelUp)
 		ups++
-		if p.Level > 30 {
-			feed += max(0, w.game.Battle.NextLevelExp(p.Level-2)) / 20000 // exp2 = CHAR_GetLevelExp(level - 1)
-		}
 	}
-	if feed > 0 && e != nil {
-		w.earnFame(e, feed)
-		w.famFame(e, 0, feed)
+
+	// GMSV runs CHAR_LevelUpCheck first, then calls CHAR_PetLevelUp
+	// once per gained level with the final level already set.
+	if e != nil && ups > 0 && p.Level > 30 {
+		prev := w.game.Battle.NextLevelExp(p.Level - 2)
+		if feed := ups * (prev / 20000); feed > 0 && w.game.Battle.NextLevelExp(p.Level-1) > prev {
+			w.earnFame(e, feed)
+			w.famFame(e, 0, feed)
+		}
 	}
 	return ups
 }
@@ -259,17 +282,16 @@ func (w *World) petFighter(e *entity, idx, slot int) *battle.Fighter {
 		attr[i] = max(0, min(100, p.Attr[i]+attr[i]))
 	}
 	f := &battle.Fighter{Slot: slot, Name: p.displayName(), Sprite: p.Sprite, Level: p.Level,
-		HP: max(0, min(p.HP, d.HP)), MaxHP: d.HP, Atk: d.Atk, Def: d.Def, Quick: d.Quick, Attr: attr,
-		Base: [4]float64{float64(p.Vital), float64(p.Str), float64(p.Tgh), float64(p.Dex)},
-		Pet:  true, CharID: int(e.char.ID), Loyalty: w.petLoyalty(e, p), Rare: p.Rare, Weapon: -1}
+		HP: max(0, min(p.HP, d.HP)), MaxHP: d.HP, Atk: d.Atk, Def: d.Def, Quick: d.Quick, Attr: attr, Parry: d.Parry,
+		PhysicalEquipment: d.PhysicalEquipment,
+		Base:              [4]float64{float64(p.Vital), float64(p.Str), float64(p.Tgh), float64(p.Dex)},
+		Pet:               true, PetIndex: idx, CharID: int(e.char.ID), Loyalty: w.petLoyalty(e, p), Rare: p.Rare, Weapon: -1}
 	if p.Mag == nil {
 		p.Mag = &battle.MagicSkill{}
 	}
 	f.Mag = p.Mag
 	f.TempNo = p.TempNo // 鞭炮按宠物模板认
-	for i := range p.Resist {
-		f.Resist[i+1] = p.Resist[i]
-	}
+	copy(f.Resist[battle.StPoison:battle.StConfusion+1], d.Resist[:])
 	for i, id := range p.Skills {
 		if id >= 0 && i < petSkillMax {
 			f.Skills[i] = w.game.Battle.Skills[id]
@@ -331,6 +353,7 @@ func (w *World) sendPets(e *entity) {
 func (w *World) petsChanged(e *entity) {
 	e.char.Pets = e.pets.String()
 	w.sendPets(e)
+	w.partyUpdate(e)
 	w.saveProgress(e)
 }
 

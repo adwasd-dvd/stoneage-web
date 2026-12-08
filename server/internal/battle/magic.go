@@ -29,6 +29,15 @@ type MagicSkill struct {
 	Lv, Res, AtkExp, DefExp [4]int
 }
 
+// EquippedMagic holds the separate equipment values for spirit and profession magic.
+type EquippedMagic struct {
+	SpiritResist                         [4]int
+	Dodge                                int
+	ProfessionResist                     [3]int
+	ProfessionSuit                       [3]int
+	Weakness, Barrier, Silence, Dismount int
+}
+
 // 咒术的效果动画（anim_tbl.h）
 const (
 	sprMagicUser   = 100600 // MAGIC_EFFECT_USER
@@ -53,6 +62,7 @@ const (
 	MagicHit    Result = "hit"  // 附加状态成功 / 守护类生效
 	MagicFail   Result = "fail" // 附加状态没成功
 	MagicDamage Result = "damage"
+	MagicHPCost Result = "hpCost"
 )
 
 var elemChar = []string{"地", "水", "火", "风"}
@@ -214,6 +224,9 @@ func (b *Battle) magicRecovery(f *Fighter, c Command, ev *[]Event) {
 	}
 	for _, i := range list {
 		t := b.F[i]
+		if b.toxicationBlocksHealing(t) {
+			continue
+		}
 		heal, petHeal := t.heal(int(b.rand(float64(p)*0.9, float64(p)*1.1))) // 骑着时连骑宠一起回复（按缺的比例分）
 		if t.Pet && !t.recovered {
 			t.recovered = true
@@ -249,6 +262,8 @@ func (b *Battle) magicRessurect(f *Fighter, c Command, ev *[]Event) {
 		if p > 0 {
 			hp = min(t.MaxHP, max(1, int(b.rand(float64(p)*0.9, float64(p)*1.1))))
 		}
+		hp = min(t.MaxHP, hp+t.absorbedWhileDown)
+		t.absorbedWhileDown = 0
 		t.HP, t.status, t.KilledBy = hp, [stCount]int{}, -1
 		if t.Pet {
 			t.AIDelta += aiFixPetRessurect
@@ -561,6 +576,9 @@ func (b *Battle) attackMagic(f *Fighter, c Command, ev *[]Event) {
 		} else if t.Enemy() {
 			R = int(float64(t.Level) * 0.5)
 		}
+		if t.Player {
+			R += t.EquippedMagic.SpiritResist[elem]
+		}
 		if t.magStatus == magResist && R > 0 {
 			R += R * t.magN / 100
 		}
@@ -610,7 +628,7 @@ func (b *Battle) attackMagic(f *Fighter, c Command, ev *[]Event) {
 func (b *Battle) magicDodge(t *Fighter, elem int) bool {
 	luck := 0.0
 	if t.Player {
-		luck = float64(t.Luck) * 3
+		luck = float64(t.Luck)*3 + float64(t.EquippedMagic.Dodge)*0.9
 		if t.Mag != nil {
 			luck += float64(t.Mag.Res[elem]) * 0.15
 		}

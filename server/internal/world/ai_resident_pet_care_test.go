@@ -55,6 +55,59 @@ func TestResidentHealsWoundedPetToResumeSeaTraining(t *testing.T) {
 	})
 }
 
+func TestResidentReturnsForInjuredPetDuringProductiveFieldPractice(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		profile := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(profile, 300, 264, 417)
+		if e == nil {
+			t.Fatal("could not place resident at the field camp")
+		}
+		e.char.Level, e.char.HP = 58, -1
+		pet := w.petAt(e, e.pets.Battle)
+		if pet == nil {
+			t.Fatal("expected a battle pet")
+		}
+		pet.HP = w.petMaxHP(pet) / 4
+		training := &profile.resident.training
+		training.assigned, training.floor = true, e.floor
+		if w.residentNeedsTrainingPetClinic(e) {
+			t.Error("the resident should not try the field clinic branch before actual practice")
+		}
+		training.spotXP = 100
+		if !w.residentNeedsTrainingPetClinic(e) {
+			t.Error("a wounded battle pet should be eligible for the native clinic return")
+		}
+		e.inv[data.EquipSlots] = w.newItem(game.Items[2517])
+		if w.residentNeedsTrainingPetClinic(e) {
+			t.Error("the field clinic branch should not attempt a recall blocked by a task item")
+		}
+		e.inv[data.EquipSlots] = nil
+		now := w.now()
+		w.now = func() time.Time { return now }
+		w.aiActors.nextTick = now.Add(time.Hour)
+		w.Rules.EncounterRate = 0
+		initialHP := pet.HP
+		visitedClinic := false
+		for range 220 {
+			now = now.Add(2 * time.Second)
+			e.stepTokens = 2
+			w.stepAIResident(e)
+			visitedClinic = visitedClinic || e.floor == profile.resident.circuit.clinicFloor
+			if visitedClinic && pet.HP > initialHP {
+				break
+			}
+		}
+		if !visitedClinic || pet.HP <= initialHP {
+			t.Errorf("normal resident loop did not reach the native clinic and heal the original pet: floor=%d goal=%q hp=%d", e.floor, profile.goal, pet.HP)
+		}
+	})
+}
+
 func TestResidentMakesOneNativePetSlotForAReplacement(t *testing.T) {
 	w, _, game := setup(t)
 	w.Do(func() {

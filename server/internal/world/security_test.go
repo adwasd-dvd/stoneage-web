@@ -83,7 +83,7 @@ func TestVendorSnapshot(t *testing.T) {
 	sid, bid := int(s.ID), int(b.ID)
 	itemID, otherID := 0, 0
 	for id, def := range g.Items {
-		if !def.VanishDrop && def.MaxPile <= 1 && def.Type == data.ItemOther && def.Name != "" {
+		if !def.VanishDrop && !def.CanPile && def.Type == data.ItemOther && def.Name != "" {
 			if itemID == 0 {
 				itemID = id
 			} else if otherID == 0 && id != itemID {

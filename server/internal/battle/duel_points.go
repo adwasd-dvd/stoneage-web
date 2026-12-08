@@ -4,7 +4,7 @@ func (b *Battle) settleActionRewards(actor *Fighter, combo []*Fighter) {
 	if b.DuelPointBattle {
 		b.settleDuelPointDefeats(actor, combo)
 	} else {
-		b.shareDefeatedEnemyExp(combo)
+		b.settleEnemyRewards(combo)
 	}
 }
 

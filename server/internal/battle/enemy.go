@@ -37,15 +37,21 @@ func wpick(rnd *rand.Rand, w []int) int {
 	return len(w) - 1
 }
 
+// EncounterCharacter supplies the original item and quest checks for the
+// character who triggered the encounter.
+type EncounterCharacter struct {
+	HasItem, EventNow, EventDone func(int) bool
+}
+
 // PickEnemies 是 ENEMY_getEnemy：先按权重选一支队伍，再决定出场数量（1..区域上限，且不超过队伍里各敌人上限之和），
 // 然后按权重逐只抽敌人，同种敌人不超过它的 CreateMax。队伍的 GROUP_APPEARBYITEMID / NOTAPPEARBYITEMID：
-// 遇敌的人身上（含装备）有那件道具才出现 / 就不出现；has 是 nil 时当作身上什么都没有。
-func PickEnemies(bd *data.BattleData, area *data.EncountArea, rnd *rand.Rand, has func(itemID int) bool) []EnemySpec {
+// 遇敌的人身上（含装备）有那件道具才出现 / 就不出现。
+func PickEnemies(bd *data.BattleData, area *data.EncountArea, rnd *rand.Rand, who EncounterCharacter) []EnemySpec {
 	var groups []*data.Group
 	var gw []int
 	for i, gid := range area.Groups {
 		g := bd.Groups[gid]
-		if g == nil || g.AppearItem != -1 && (has == nil || !has(g.AppearItem)) || g.HideItem != -1 && has != nil && has(g.HideItem) {
+		if g == nil || g.AppearItem != -1 && (who.HasItem == nil || !who.HasItem(g.AppearItem)) || g.HideItem != -1 && who.HasItem != nil && who.HasItem(g.HideItem) {
 			continue
 		}
 		groups = append(groups, g)
@@ -55,11 +61,23 @@ func PickEnemies(bd *data.BattleData, area *data.EncountArea, rnd *rand.Rand, ha
 		return nil
 	}
 	g := groups[wpick(rnd, gw)]
+	enemyIDs := g.Enemies
+	// _ADD_ENCOUNT keeps the randomly selected group's weights, but takes
+	// the enemy IDs from the replacement group's corresponding slots.
+	active := area.EventNow > 0 && who.EventNow != nil && who.EventNow(area.EventNow) ||
+		area.EventNow == -1 && area.EventDone > 0 && who.EventDone != nil && who.EventDone(area.EventDone)
+	if active {
+		replacement := bd.Groups[area.EventGroup]
+		if replacement == nil {
+			return nil
+		}
+		enemyIDs = replacement.Enemies
+	}
 
 	var es []*data.Enemy
 	var ew []int
 	total := 0
-	for i, id := range g.Enemies {
+	for i, id := range enemyIDs {
 		if alt, ok := randomEnemies[id]; ok {
 			id = alt[rnd.IntN(len(alt))] // ENEMY_RandomEnemyArray：占位编号换成表里随机一种
 		}
@@ -68,7 +86,11 @@ func PickEnemies(bd *data.BattleData, area *data.EncountArea, rnd *rand.Rand, ha
 			continue
 		}
 		es = append(es, e)
-		ew = append(ew, g.Probs[i])
+		weight := 0
+		if i < len(g.Probs) {
+			weight = g.Probs[i]
+		}
+		ew = append(ew, weight)
 		total += e.CreateMax
 	}
 	n := min(area.EnemyMax, total)
@@ -194,7 +216,11 @@ func NewEnemy(s EnemySpec, slot int, skills map[int]*data.Skill, rnd *rand.Rand)
 }
 
 // Stats 是由基本状态换算出的工作值。
-type Stats struct{ HP, Atk, Def, Quick int }
+type Stats struct {
+	PhysicalEquipment
+	HP, Atk, Def, Quick, Parry int
+	Resist                     [6]int
+}
 
 // Derive 是 CHAR_initcharWorkInt：参数是原版内部单位（基本状态点数 × 100）。
 //

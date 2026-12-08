@@ -30,13 +30,14 @@ const (
 
 // ground 是地上的东西。
 type ground struct {
-	item    *Item
-	gold    int
-	pet     *Pet
-	owner   int64 // 丢的人
-	putTime time.Time
-	follow  bool // 溜宠：跟着主人走、不会因为放太久消失（CHAR_PETFOLLOW_NOW，petfollow.go）
-	steps   int  // 溜宠跟着走了几步（CHAR_WORKPETFOLLOWCOUNT）
+	item       *Item
+	gold       int
+	pet        *Pet
+	owner      int64 // 丢的人
+	putTime    time.Time
+	blocksWalk bool // ITEM_ISOVERED is false
+	follow     bool // 溜宠：跟着主人走、不会因为放太久消失（CHAR_PETFOLLOW_NOW，petfollow.go）
+	steps      int  // 溜宠跟着走了几步（CHAR_WORKPETFOLLOWCOUNT）
 }
 
 func goldSprite(n int) int {
@@ -88,10 +89,21 @@ func (w *World) tileFree(floor, x, y int, kinds ...string) bool {
 	return true
 }
 
+func (w *World) blockedByGround(floor, x, y int) bool {
+	return w.blockingGround[[3]int{floor, x, y}] > 0
+}
+
 // putGround 把地上物放到 (x, y) 并让附近的人看到（CHAR_sendWatchEvent）。
 func (w *World) putGround(floor, x, y int, kind, name string, sprite int, g *ground) *entity {
 	w.groundSeq++
 	g.putTime = w.now()
+	if def := w.itemDef(g.item); def != nil && def.BlocksWalk {
+		g.blocksWalk = true
+		if w.blockingGround == nil {
+			w.blockingGround = make(map[[3]int]int)
+		}
+		w.blockingGround[[3]int{floor, x, y}]++
+	}
 	o := &entity{id: groundIDBase + w.groundSeq, kind: kind, name: name, sprite: sprite, floor: floor, x: x, y: y, ground: g}
 	if g.pet != nil {
 		o.level = g.pet.Level
@@ -337,7 +349,7 @@ func (w *World) pickOne(e *entity, o *entity) bool {
 		p := g.pet
 		if g.follow { // 溜着的宠物：等级差、主人照常检查，栏位满了由 CHAR_pickupFollowPet 说
 			switch {
-			case p.Level-e.char.Level > 20 && e.char.Trans <= 0:
+			case !w.canCareForPet(e, p):
 				w.sysMsg(e, "无法照顾该宠物。", colorWhite)
 			case g.owner != e.char.ID:
 				w.sysMsg(e, "无法拾获该宠物。", colorWhite)
@@ -350,7 +362,7 @@ func (w *World) pickOne(e *entity, o *entity) bool {
 		switch {
 		case slot < 0:
 			w.sysMsg(e, "宠物数已满。", colorWhite)
-		case p.Level-e.char.Level > 20 && e.char.Trans <= 0:
+		case !w.canCareForPet(e, p):
 			w.sysMsg(e, "无法照顾该宠物。", colorWhite)
 		case !w.canAdoptGroundPet(e, g):
 			w.sysMsg(e, "无法拾获该宠物。", colorWhite)
@@ -385,6 +397,14 @@ func (w *World) canAdoptGroundPet(e *entity, g *ground) bool {
 }
 
 func (w *World) removeGround(o *entity) {
+	if o.ground.blocksWalk {
+		key := [3]int{o.floor, o.x, o.y}
+		if w.blockingGround[key] > 1 {
+			w.blockingGround[key]--
+		} else {
+			delete(w.blockingGround, key)
+		}
+	}
 	w.removeFromFloor(o)
 }
 

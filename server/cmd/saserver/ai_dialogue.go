@@ -169,8 +169,11 @@ func (c *chatGPTDialogue) Reply(ctx context.Context, instructions, question stri
 			continue
 		}
 		var event struct {
-			Type  string `json:"type"`
-			Delta string `json:"delta"`
+			Type     string `json:"type"`
+			Delta    string `json:"delta"`
+			Response struct {
+				Usage json.RawMessage `json:"usage"`
+			} `json:"response"`
 		}
 		if err := json.Unmarshal([]byte(strings.TrimSpace(strings.TrimPrefix(line, "data:"))), &event); err != nil {
 			return "", errors.New("invalid Responses stream event")
@@ -182,8 +185,10 @@ func (c *chatGPTDialogue) Reply(ctx context.Context, instructions, question stri
 			}
 			reply.WriteString(event.Delta)
 		case "response.completed":
+			reportProviderTokenUsage(ctx, event.Response.Usage)
 			return reply.String(), nil
 		case "response.failed", "response.incomplete", "error":
+			reportProviderTokenUsage(ctx, event.Response.Usage)
 			return "", fmt.Errorf("Responses API event %s", event.Type)
 		}
 	}

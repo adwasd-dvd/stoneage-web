@@ -220,6 +220,7 @@ export class Field {
 
   self: Actor | null = null;
   actors = new Map<number, Actor>();
+  private blockingGround = new Map<number, number>();
   wantDir = -1;
   target: [number, number] | null = null;
   hideOthers = false; // 系统菜单「人物屏蔽」：不画其他玩家
@@ -237,8 +238,24 @@ export class Field {
     net.on("MapData", (m) => this.mapData(m));
     net.on("NpcList", (m) => { this.npcLists.set(m.floor, m.npcs); this.npcPending.delete(m.floor); });
     net.on("PosCorrect", (m) => { this.corrections++; this.self?.warpTo(m.x, m.y, m.dir); this.target = null; this.waitingWarp = false; });
-    net.on("ObjAppear", (m) => { for (const o of m.objs) { this.actors.set(o.id, new Actor(o)); album.seen(o.sprite); } }); // 相簿的"看到"（CheckNewPet）
-    net.on("ObjDisappear", (m) => { for (const id of m.ids) this.actors.delete(id); });
+    net.on("ObjAppear", (m) => {
+      for (const o of m.objs) {
+        this.actors.set(o.id, new Actor(o));
+        if (o.blocksWalk) {
+          this.blockingGround.set(o.id, o.y * this.width + o.x);
+          this.pathGoal = "";
+        } else if (this.blockingGround.delete(o.id)) {
+          this.pathGoal = "";
+        }
+        album.seen(o.sprite); // 相簿的"看到"（CheckNewPet）
+      }
+    });
+    net.on("ObjDisappear", (m) => {
+      for (const id of m.ids) {
+        this.actors.delete(id);
+        if (this.blockingGround.delete(id)) this.pathGoal = "";
+      }
+    });
     net.on("ObjMove", (m) => {
       if (m.id === this.self?.id) this.followSteps.push([m.x, m.y, m.dir, performance.now()]); // 队员跟着队长走（服务端替我们走）
       else this.actors.get(m.id)?.serverStep(m.x, m.y, m.dir, performance.now());
@@ -291,6 +308,7 @@ export class Field {
     }
     this.pending.clear();
     this.actors.clear();
+    this.blockingGround.clear();
     this.target = null;
     this.waitingWarp = false;
     this.self?.warpTo(m.x, m.y, m.dir);
@@ -500,7 +518,12 @@ export class Field {
   /** 由服务端算好的通行标记（MapData.walk），与服务端判定完全一致 */
   canEnter(x: number, y: number): boolean {
     if (x < 0 || y < 0 || x >= this.width || y >= this.height) return false;
-    return this.walk[y * this.width + x] >= 2;
+    const tile = y * this.width + x;
+    if (this.walk[tile] < 2) return false;
+    for (const blocked of this.blockingGround.values()) {
+      if (blocked === tile) return false;
+    }
+    return true;
   }
 
   /** 可以走、而且不是传送点（自动遇敌来回走的格子） */

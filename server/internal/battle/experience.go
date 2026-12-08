@@ -1,17 +1,30 @@
 package battle
 
-// shareDefeatedEnemyExp mirrors BATTLE_AddProfit with EXPSHARE: the
-// award comes from the newly defeated enemy and uses each recipient's level.
-func (b *Battle) shareDefeatedEnemyExp(combined []*Fighter) {
-	if !b.ShareExp || b.PvP {
+// BATTLE_AddProfit assigns the drop to one attacker before granting
+// separately calculated experience to eligible shared-EXP recipients.
+func (b *Battle) settleEnemyRewards(combined []*Fighter) {
+	if b.PvP {
 		return
 	}
 	for _, enemy := range b.F[SideOffset:] {
-		if enemy == nil || !enemy.Enemy() || enemy.HP > 0 || enemy.Captured || enemy.expCounted ||
+		if enemy == nil || !enemy.Enemy() || enemy.HP > 0 || enemy.Captured || enemy.rewardsCounted ||
 			enemy.KilledBy < 0 || enemy.KilledBy >= SideOffset {
 			continue
 		}
-		enemy.expCounted = true
+		enemy.rewardsCounted = true
+		b.assignEnemyLoot(enemy, combined)
+		if !b.ShareExp {
+			if len(combined) > 1 && combined[0].Side() == 0 {
+				enemy.experienceAwarded = true
+				for _, attacker := range combined {
+					b.awardDefeatExperience(attacker, enemy)
+				}
+			} else if attacker := b.F[enemy.KilledBy]; attacker != nil && attacker.Pet {
+				enemy.experienceAwarded = true
+				b.awardDefeatExperience(attacker, enemy)
+			}
+			continue
+		}
 		for _, attacker := range combined {
 			if attacker.Side() == 0 {
 				addSharedExperience(attacker, enemy)
@@ -21,14 +34,23 @@ func (b *Battle) shareDefeatedEnemyExp(combined []*Fighter) {
 			if !recipient.Alive() || !recipient.canMove() {
 				continue
 			}
-			addSharedExperience(recipient, enemy)
-			if recipient.Pet && !b.NoRisk {
-				if enemy.Level > recipient.Level {
-					recipient.AIDelta += AIFixPetGoldWin
-				} else {
-					recipient.AIDelta += AIFixPetWin
-				}
-			}
+			b.awardDefeatExperience(recipient, enemy)
+		}
+	}
+}
+
+// ExperienceFromLastHit identifies defeats that still need a final-strike award.
+func (f *Fighter) ExperienceFromLastHit(slot int) bool {
+	return f != nil && f.Enemy() && f.HP <= 0 && f.KilledBy == slot && !f.experienceAwarded
+}
+
+func (b *Battle) awardDefeatExperience(recipient, enemy *Fighter) {
+	addSharedExperience(recipient, enemy)
+	if recipient.Pet && !b.NoRisk {
+		if enemy.Level > recipient.Level {
+			recipient.AIDelta += AIFixPetGoldWin
+		} else {
+			recipient.AIDelta += AIFixPetWin
 		}
 	}
 }

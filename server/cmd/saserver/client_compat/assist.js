@@ -1,0 +1,1104 @@
+const labels = { train: "练级", capture: "抓宠", route: "路线" };
+const initial = {
+  mode: "train", hp: 30, name: "", level: 1, captureHp: 45,
+  destination: null,
+  route: "# walkpos X Y\n# waitmap 楼层号\nencounter 1\nwaitbattle\nend",
+};
+const defaultPolicy = { reduce: true, stationary: true, recovery: false, autoFlee: false, medicine: true, spirits: true, waterBreath: false,
+  healHP: 65, petHP: 70, keepMP: 25, combatLog: true };
+const battleModes = { manual: "手动战斗", auto: "自动战斗", quick: "快速战斗" };
+const actionLabels = {
+  attack: "攻击", counter: "反击", heal: "治疗", revive: "复活", magic: "施法", item: "使用道具",
+  capture: "捕捉", guard: "防御", poison: "中毒", regen: "持续效果", charge: "蓄力",
+  petin: "收回战宠", petout: "派出战宠", escape: "撤退", leave: "离场", flee: "离场", stun: "无法行动",
+};
+
+export function quickBattleAction(event, before, roster, actualTarget = event.target) {
+  const actor = before.get(event.actor) ?? roster.get(event.actor);
+  const selfEffect = ["poison", "regen"].includes(event.kind);
+  if (selfEffect) actualTarget = event.actor;
+  if (["guard", "charge", "stun", "escape", "leave", "flee", "disobey"].includes(event.kind)) actualTarget = undefined;
+  const target = roster.get(actualTarget) ?? before.get(actualTarget);
+  const source = actor?.name || "场上效果";
+  const label = event.skill || (event.combo ? "合击" : actionLabels[event.kind]) || "行动";
+  const effects = [];
+  const changed = (slot) => {
+    const old = before.get(slot), current = roster.get(slot);
+    if (!old || !current || old.hp === current.hp) return;
+    const delta = current.hp - old.hp;
+    effects.push(`${current.name} ${delta > 0 ? "+" : "−"}${Math.abs(delta)} HP`);
+    if (current.hp === 0) effects.push("倒下");
+  };
+  for (const slot of new Set([actualTarget, event.actor])) changed(slot);
+  if (event.kind === "poison" && event.mpDamage > 0) effects.push(`${source} −${event.mpDamage} 气力`);
+  const previousTarget = before.get(actualTarget), nextTarget = roster.get(actualTarget);
+  if (nextTarget?.rideName && previousTarget && previousTarget.rideHp !== nextTarget.rideHp) {
+    const delta = nextTarget.rideHp - previousTarget.rideHp;
+    if (delta) effects.push(`${nextTarget.rideName} ${delta > 0 ? "+" : "−"}${Math.abs(delta)} HP`);
+  }
+  if (event.kind === "capture" || event.kind === "escape") effects.push(event.ok ? "成功" : "失败");
+  else if (event.result === "dodge" || event.result === "miss") effects.push("未命中");
+  else if (event.result === "reflect") effects.push("反射");
+  else if (event.result === "fail") effects.push("失败");
+  const redirected = event.result === "reflect" || event.result === "trap";
+  const affected = redirected ? actor : target;
+  if (event.fly > 0 && affected) effects.push(`${affected.name} 被击飞`);
+  const targetLabel = target && (actualTarget !== event.actor || !selfEffect) ? ` → ${target.name}` : "";
+  return { actor: event.actor, target: selfEffect || redirected ? event.actor : target?.slot, text: [
+    `${source} · ${label}${targetLabel}`, ...effects,
+  ].join(" · ") };
+}
+const instructions = {
+  walkpos: ["walk", 2, 4095], chmap: ["exit", 2, 4095],
+  waitmap: ["floor", 1, 65535], waitpos: ["position", 2, 4095],
+  encounter: ["hunt", 1, 100], waitbattle: ["battle", 0, 0], end: ["stop", 0, 0],
+};
+const aliases = {
+  "走到": "walkpos", "等待地图": "waitmap", "遇敌": "encounter", "等待战斗": "waitbattle", "停止": "end",
+  "movement.walk_to": "walkpos", "movement.take_exit": "chmap", "movement.wait_map": "waitmap",
+  "movement.wait_position": "waitpos", "combat.encounter_rounds": "encounter", "combat.wait_end": "waitbattle", "flow.finish": "end",
+};
+
+export function parseRoute(source) {
+  const steps = [];
+  for (const [index, original] of source.split(/\r?\n/).entries()) {
+    const line = index + 1;
+    const text = original.split("#", 1)[0].trim();
+    if (!text) continue;
+    const [word, ...args] = text.split(/[\s,]+/);
+    const name = Object.hasOwn(aliases, word) ? aliases[word] : word.toLowerCase();
+    const spec = Object.hasOwn(instructions, name) && instructions[name];
+    if (!spec) throw new Error(`第 ${line} 行：未知指令「${name}」`);
+    const [op, count, max] = spec;
+    if (args.length !== count || args.some((value) => !/^\d+$/.test(value) || Number(value) > max) ||
+        op === "hunt" && Number(args[0]) === 0) {
+      throw new Error(`第 ${line} 行：「${name}」参数有误`);
+    }
+    steps.push({ op, args: args.map(Number), line, text });
+  }
+  if (!steps.length || steps.length > 50) throw new Error("请输入 1 至 50 条路线指令");
+  return steps;
+}
+
+function element(tag, text, parent, attributes = {}) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  parent.append(node);
+  return node;
+}
+
+export class FieldAssist {
+  profile = { ...initial };
+  policy = { ...defaultPolicy };
+  key = "";
+  run = null;
+  status = "待命";
+  target = null;
+  battleSequence = 0;
+  mapSequence = 0;
+  selectingPoint = false;
+
+  constructor(stage, host) {
+    this.host = host;
+    if (stage) this.mount(stage);
+  }
+
+  mount(stage) {
+    stage.classList.add("sa-assist-stage");
+    const hud = this.hud = element("section", "", stage, { class: "sa-assist", "aria-label": "辅助" });
+    hud.hidden = true;
+    // The game listens for shortcuts on window. Keep editor keystrokes in the panel.
+    hud.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && this.panel.hidden) return;
+      event.stopPropagation();
+      if (event.key === "Escape" && !this.panel.hidden) {
+        event.preventDefault();
+        this.togglePanel(false);
+        this.toggle.focus();
+      }
+    });
+    hud.addEventListener("wheel", (event) => event.stopPropagation(), { passive: true });
+    const bar = element("div", "", hud, { class: "sa-assist-bar" });
+    this.toggle = element("button", "辅助", bar, { type: "button", "aria-expanded": "false", "aria-controls": "sa-assist-panel" });
+    this.toggle.className = "sa-assist-launch";
+    this.toggle.onclick = () => this.togglePanel(this.panel.hidden);
+    this.summary = element("output", "", bar, { "aria-live": "polite" });
+    this.pauseButton = element("button", "暂停", bar, { type: "button" });
+    this.pauseButton.onclick = () => this.toggleTaskPause();
+    this.stopButton = element("button", "停止", bar, { type: "button" });
+    this.stopButton.onclick = () => {
+      if (this.serverTask) this.host.controlTask({ action: "stop" });
+      else this.finish("已手动停止");
+    };
+    const panel = this.panel = element("form", "", hud, { id: "sa-assist-panel", class: "sa-assist-panel", novalidate: "" });
+    panel.hidden = true;
+    const heading = element("div", "", panel, { class: "sa-assist-heading" });
+    element("strong", "冒险助手", heading);
+    const close = element("button", "收起", heading, { type: "button" });
+    close.onclick = () => { this.togglePanel(false); this.toggle.focus(); };
+    const nav = element("nav", "", panel, { class: "sa-assist-tabs", "aria-label": "辅助功能" });
+    const body = element("div", "", panel, { class: "sa-assist-body" });
+    this.pages = new Map();
+    for (const [id, title] of [["general", "常用"], ["map", "地图"], ["script", "脚本"], ["party", "队伍"], ["player", "人物"]]) {
+      const section = element("section", "", body, { id: `sa-assist-${id}`, class: "sa-assist-page", "aria-label": title });
+      const button = element("button", title, nav, { type: "button", "aria-controls": section.id });
+      button.onclick = () => this.selectPage(id);
+      this.pages.set(id, { section, button });
+    }
+    const general = this.pages.get("general").section;
+    const battle = element("fieldset", "", general);
+    element("legend", "战斗", battle);
+    this.battleMode = element("select", "", element("label", "战斗方式", battle));
+    for (const [mode, label] of Object.entries(battleModes)) element("option", label, this.battleMode, { value: mode });
+    this.battleMode.onchange = () => this.host.setBattleMode(this.battleMode.value);
+    element("small", "自动和快速都用智能出招。切换战斗画面从下一场生效。", battle);
+    const battleSettings = element("button", "辅助设置", battle, { type: "button" });
+    battleSettings.onclick = () => {
+      battleSettings.blur();
+      this.openSettings();
+    };
+    const checks = element("div", "", general, { class: "sa-assist-checks" });
+    this.reduce = this.policyToggle(checks, "减少野怪", "reduce");
+    this.recovery = this.policyToggle(checks, "自动恢复", "recovery");
+    this.autoFlee = this.policyToggle(checks, "自动逃跑", "autoFlee");
+    this.autoFlee.title = "遇到普通野怪时尝试逃跑。组队逃跑按原生退队规则处理。";
+    const encounter = this.encounterFields = element("fieldset", "", general);
+    element("legend", "遇敌", encounter);
+    const row = element("label", "任务", encounter);
+    this.mode = element("select", "", row);
+    for (const value of ["train", "capture"]) element("option", labels[value], this.mode, { value });
+    this.huntStyle = element("select", "", element("label", "遇敌方式", encounter));
+    element("option", "原地等怪", this.huntStyle, { value: "stationary" });
+    element("option", "附近走动", this.huntStyle, { value: "patrol" });
+    this.huntStyle.onchange = () => {
+      this.policy.stationary = this.huntStyle.value === "stationary";
+      this.savePolicy();
+    };
+    this.huntNote = element("small", "", encounter);
+    this.hp = element("input", "", element("label", "体力低于 (%) 时停止", encounter), { type: "number", min: "1", max: "100" });
+    const capture = this.captureFields = element("fieldset", "", encounter);
+    element("legend", "捕捉目标", capture);
+    this.name = element("input", "", element("label", "宠物名称", capture), { maxlength: "40", placeholder: "输入完整名称" });
+    this.level = element("input", "", element("label", "等级", capture), { type: "number", min: "1", max: "999" });
+    this.captureHp = element("input", "", element("label", "有手下留情时，削弱至 (%) 再抓", capture),
+      { type: "number", min: "1", max: "100" });
+    this.encounterPoint = element("output", "", encounter);
+    const map = this.pages.get("map").section;
+    this.mapLocation = element("output", "", map);
+    const nativeMap = element("button", "打开游戏地图", map, { type: "button" });
+    nativeMap.onclick = () => {
+      nativeMap.blur();
+      this.host.openMap();
+    };
+    this.mapPreview = element("output", "在游戏画面选一个可通行的格子。", map);
+    this.pickPoint = element("button", "在游戏画面选点", map, { type: "button" });
+    this.pickPoint.onclick = () => {
+      this.selectingPoint = true;
+      this.hud.dataset.picking = "";
+      this.mapPreview.textContent = "点击游戏画面上的目标格子。";
+      this.render();
+    };
+    const mapActions = element("div", "", map, { class: "sa-assist-checks" });
+    this.setPoint = element("button", "设为遇敌地点", mapActions, { type: "button" });
+    this.setPoint.onclick = () => {
+      this.profile.destination = this.selected;
+      this.readProfile();
+      this.selectPage("general");
+    };
+    this.clearPoint = element("button", "改为原地遇敌", mapActions, { type: "button" });
+    this.clearPoint.onclick = () => { this.profile.destination = null; this.readProfile(); };
+    this.appendPoint = element("button", "添加到脚本", mapActions, { type: "button" });
+    this.appendPoint.onclick = () => this.appendSelectedPoint();
+    const route = this.routeFields = this.pages.get("script").section;
+    this.routeText = element("input", "", route, { type: "hidden" });
+    this.catalogSelect = element("select", "", element("label", "选择现成脚本", route));
+    const filter = element("label", "也显示当前不可运行的脚本", route, { class: "sa-assist-check" });
+    this.showUnavailable = element("input", "", filter, { type: "checkbox" });
+    this.showUnavailable.onchange = () => this.setCatalog(this.catalog);
+    this.catalogDetails = element("div", "", route);
+    this.catalogSelect.onchange = () => {
+      this.catalogID = this.catalogSelect.value;
+      this.describeCatalog();
+    };
+    this.scriptProgress = element("output", "", route);
+    this.battleLog = element("section", "", stage, { class: "sa-assist-combat-log", "aria-label": "快速战况" });
+    this.battleLog.hidden = true;
+    this.battleLogTitle = element("strong", "", this.battleLog);
+    this.battleLogDetail = element("div", "", this.battleLog);
+    const rosters = this.battleRosters = element("div", "", this.battleLog, { class: "sa-assist-rosters" });
+    this.battleSides = ["我方", "敌方"].map((name) => {
+      const side = element("section", "", rosters, { "aria-label": name });
+      element("strong", name, side);
+      const list = element("ul", "", side, { tabindex: "0", "aria-label": `${name}阵容` });
+      list.addEventListener("wheel", (event) => event.stopPropagation(), { passive: true });
+      return list;
+    });
+    this.mountSettings(hud);
+    const actions = element("div", "", panel, { class: "sa-assist-actions" });
+    this.message = element("output", "", actions, { role: "status" });
+    const controls = element("div", "", actions, { class: "sa-assist-checks" });
+    this.panelStatus = element("output", "", actions);
+    this.startButton = element("button", "开始遇敌", controls, { type: "submit" });
+    this.panelPause = element("button", "暂停", controls, { type: "button" });
+    this.panelPause.onclick = this.pauseButton.onclick;
+    this.panelStop = element("button", "停止", controls, { type: "button" });
+    this.panelStop.onclick = this.stopButton.onclick;
+    panel.oninput = () => { this.message.textContent = ""; this.readProfile(); };
+    panel.onchange = () => this.readProfile();
+    panel.onsubmit = (event) => {
+      event.preventDefault();
+      this.readProfile();
+      try {
+        if (this.run || this.serverTask || !["general", "script"].includes(this.page)) return;
+        const chosen = this.catalog?.find((entry) => entry.id === this.catalogID);
+        if (this.page === "script" && chosen?.native) {
+          if (chosen.reason) throw new Error(chosen.reason);
+          const confirmRebirth = chosen.rebirth && confirm(chosen.rebirth) ? chosen.rebirth : "";
+          if (chosen.rebirth && !confirmRebirth) return;
+          const confirmPet = !!chosen.confirmPet;
+          if (confirmPet && !confirm("这个任务会向 NPC 交付指定宠物。继续运行？")) return;
+          const heroCampaign = chosen.id === "quest:hero-island-campaign";
+          const confirmItems = chosen.materialIDs ?? [];
+          const materialNames = chosen.materials?.length ? chosen.materials.join("、") : confirmItems.map((id) => `道具 ${id}`).join("、");
+          if (confirmItems.length && !confirm(`按原生任务条件，这条脚本${heroCampaign ? "可能" : "会"}消耗：${materialNames}。确认继续？`)) return;
+          const craftTravel = chosen.ticket ? `路线会使用：${chosen.ticket}。` : "";
+          const craftBudget = chosen.goldBudget > 0 ? `采购最多 ${chosen.goldBudget} 石币。` : "";
+          const confirmCraft = !!chosen.craft && confirm(`${craftTravel}${craftBudget}会消耗 ${chosen.craft} 并加工一次。继续？`);
+          if (chosen.craft && !confirmCraft) return;
+          const purchase = chosen.ticket && chosen.goldBudget > 0 && !heroCampaign;
+          const confirmGold = chosen.goldBudget > 0 && (confirmCraft || confirm(purchase
+            ? `同意最多花 ${chosen.goldBudget} 石币购买并使用一件「${chosen.ticket}」？已有可用道具时直接使用。`
+            : chosen.id === "quest:hero-water-stone"
+              ? `训练迪欧可能需要向美容师支付最多 ${chosen.goldBudget} 石币提高魅力。允许自动支付？\n取消后仍可运行，遇到需要美容的步骤会暂停。`
+              : `这条路线可能需要购买通行道具或支付通行费，合计最多 ${chosen.goldBudget} 石币。允许自动支付？\n取消后仍可运行，遇到需要付费的步骤会暂停。`));
+          const ticketPrompt = chosen.id.startsWith("quest:") || chosen.category === "居民任务"
+            ? `任务出发或续跑时可能使用背包里的「${chosen.ticket}」。允许脚本按实际进度使用？`
+            : `从这里出发会使用一件「${chosen.ticket}」。确认使用？`;
+          const confirmTicket = !!chosen.ticket && (confirmCraft || (purchase ? confirmGold : confirm(ticketPrompt)));
+          if (chosen.ticket && !confirmTicket) return;
+          this.host.takeMovement();
+          this.serverTask = { id: chosen.id, title: chosen.title, state: "running", detail: "请求启动任务" };
+          this.host.controlTask({ action: "start", id: chosen.id, confirmPet, confirmItems, confirmGold, confirmTicket, confirmCraft, confirmRebirth, goldLimit: confirmGold ? chosen.goldBudget : 0 });
+          this.render();
+          return;
+        }
+        this.start(performance.now(), this.page === "script" ? "route" : this.mode.value,
+          this.page === "script" && chosen ? chosen.steps?.join("\n") : undefined);
+      } catch (error) {
+        this.message.textContent = error.message;
+      }
+    };
+    this.setCatalog([]);
+    this.selectPage("general");
+    this.syncForm();
+    this.render();
+  }
+
+  policyToggle(parent, label, key) {
+    const row = element("label", label, parent, { class: "sa-assist-check" });
+    const input = element("input", "", row, { type: "checkbox" });
+    input.onchange = () => { this.policy[key] = input.checked; this.savePolicy(); };
+    return input;
+  }
+
+  mountSettings(parent) {
+    const dialog = this.settings = element("dialog", "", parent, { class: "sa-assist-settings", "aria-label": "辅助设置" });
+    const heading = element("div", "", dialog, { class: "sa-assist-heading" });
+    element("strong", "辅助设置", heading);
+    const close = element("button", "关闭", heading, { type: "button" });
+    close.onclick = () => dialog.close();
+    const tabs = element("nav", "", dialog, { class: "sa-assist-tabs", "aria-label": "设置分类" });
+    const body = element("div", "", dialog, { class: "sa-assist-settings-body" });
+    const pages = new Map();
+    for (const [id, label] of [["battle", "战斗"], ["player", "人物出招"], ["pet", "战宠出招"], ["recovery", "战外恢复"], ["display", "显示"]]) {
+      const button = element("button", label, tabs, { type: "button" });
+      const section = element("section", "", body, { class: "sa-assist-page", "aria-label": label });
+      pages.set(id, { button, section });
+      button.onclick = () => this.selectSettingsPage(id);
+    }
+    this.settingsPages = pages;
+    const policyFields = new Map();
+    const option = (parent, key, label, type = "checkbox") => {
+      const row = element("label", label, parent, { class: type === "checkbox" ? "sa-assist-check" : "" });
+      const input = element("input", "", row, type === "number" ? { type, min: "0", max: "95" } : { type });
+      input.onchange = () => {
+        this.policy[key] = type === "checkbox" ? input.checked : Math.max(0, Math.min(95, Math.trunc(Number(input.value) || 0)));
+        this.savePolicy();
+      };
+      policyFields.set(input, key);
+    };
+    for (const [id, fields] of [
+      ["recovery", [["spirits", "使用已装备的恢复精灵"], ["medicine", "使用背包恢复道具"], ["waterBreath", "在水下自动使用鱼鳃草"],
+        ["healHP", "人物体力低于 (%)", "number"], ["petHP", "战宠或骑宠体力低于 (%)", "number"], ["keepMP", "保留气力 (%)", "number"]]],
+      ["display", [["combatLog", "快速战斗时显示战况"]]],
+    ]) {
+      for (const args of fields) option(pages.get(id).section, ...args);
+    }
+    element("small", "在右侧「常用」开启自动恢复后使用这些规则。", pages.get("recovery").section);
+    dialog.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        dialog.close();
+      }
+    });
+    this.policyFields = policyFields;
+  }
+
+  openSettings() {
+    this.cancelPoint();
+    this.tactics = this.host.loadTactics();
+    for (const [input, key] of this.policyFields) {
+      if (input.type === "checkbox") input.checked = this.policy[key];
+      else input.value = this.policy[key];
+    }
+    this.selectSettingsPage(this.settingsPage ?? "battle");
+    if (!this.settings.open) this.settings.showModal();
+  }
+
+  selectSettingsPage(id) {
+    this.settingsPage = id;
+    for (const [key, { button, section }] of this.settingsPages) {
+      button.setAttribute("aria-pressed", String(key === id));
+      section.hidden = key !== id;
+    }
+    if (id === "battle") this.renderBattleSettings();
+    if (id === "player" || id === "pet") this.renderTactics(id === "pet");
+  }
+
+  renderBattleSettings() {
+    const page = this.settingsPages.get("battle").section;
+    page.replaceChildren();
+    const hp = element("input", "", element("label", "战斗中补血阈值 (%)", page), { type: "number", min: "0", max: "100", step: "5" });
+    hp.value = this.tactics.healAt;
+    hp.onchange = () => {
+      this.tactics.healAt = Math.max(0, Math.min(100, Math.round((Number(hp.value) || 0) / 5) * 5));
+      hp.value = this.tactics.healAt;
+      this.host.saveTactics(this.tactics);
+    };
+    for (const [key, label] of [["escape", "打不过就撤退"], ["capture", "自动捕捉 1 级野怪"], ["meat", "战斗结束自动丢肉"]]) {
+      this.tacticToggle(page, label, key);
+    }
+    const reset = element("button", "恢复战斗预设", page, { type: "button" });
+    reset.onclick = () => {
+      this.tactics = this.host.defaultTactics();
+      this.host.saveTactics(this.tactics);
+      this.renderBattleSettings();
+      page.querySelector("button").focus();
+    };
+  }
+
+  tacticToggle(page, label, key) {
+    const row = element("label", label, page, { class: "sa-assist-check" });
+    const input = element("input", "", row, { type: "checkbox" });
+    input.checked = this.tactics[key];
+    input.onchange = () => {
+      this.tactics[key] = input.checked;
+      this.host.saveTactics(this.tactics);
+    };
+  }
+
+  renderTactics(pet) {
+    const page = this.settingsPages.get(pet ? "pet" : "player").section;
+    page.replaceChildren();
+    const choices = this.host.actionChoices(pet);
+    if (pet && choices.length === 1) element("small", "设定出战宠物后可选它的技能。", page);
+    for (const [key, label] of [[pet ? "petFirst" : "first", "第一回合"], [pet ? "petThen" : "then", "后续回合"]]) {
+      const group = element("fieldset", "", page);
+      element("legend", label, group);
+      const action = element("select", "", element("label", "行动", group));
+      const target = element("select", "", element("label", "目标", group));
+      const selected = this.tactics[key];
+      const index = choices.findIndex(({ kind, name }) => kind === selected.kind && name === selected.name);
+      choices.forEach(({ label }, i) => element("option", label, action, { value: String(i) }));
+      if (index < 0) element("option", `${selected.name}（当前不可用）`, action, { value: "-1" });
+      action.value = String(index);
+      const refreshTarget = () => {
+        const current = this.tactics[key], targets = this.host.actionTargets(current, pet);
+        target.replaceChildren();
+        for (const [id, label] of targets) element("option", label, target, { value: id });
+        target.value = targets.some(([id]) => id === current.target) ? current.target : targets[0][0];
+        target.disabled = targets.length < 2;
+      };
+      refreshTarget();
+      action.onchange = () => {
+        if (Number(action.value) < 0) return;
+        const { kind, name, target } = choices[Number(action.value)];
+        this.tactics[key] = { kind, name, target };
+        refreshTarget();
+        this.host.saveTactics(this.tactics);
+      };
+      target.onchange = () => {
+        this.tactics[key].target = target.value;
+        this.host.saveTactics(this.tactics);
+      };
+    }
+    if (!pet) this.tacticToggle(page, "允许用精灵进攻", "magic");
+  }
+
+  savePolicy() {
+    if (this.key) try { localStorage.setItem(`${this.key}.policy`, JSON.stringify(this.policy)); } catch { /* optional persistence */ }
+    this.syncPolicy();
+    this.syncView();
+  }
+
+  nativeHunt(enabled) {
+    if (this.nativePatrol === enabled) return;
+    this.nativePatrol = enabled;
+    this.syncPolicy();
+  }
+
+  syncPolicy() {
+    if (!this.key) return;
+    const p = this.policy, run = this.run;
+    const routeHunt = run?.mode === "route" && run.steps[run.cursor]?.op === "hunt";
+    const hunt = run && !run.paused && (routeHunt || run.mode !== "route" && run.cursor >= run.steps.length)
+      ? p.stationary ? "stationary" : "patrol" : this.nativePatrol ? "patrol" : "";
+    const config = { regularEncounters: !p.reduce, hunt, healHP: p.recovery ? p.healHP : 0,
+      petHP: p.recovery ? p.petHP : 0, keepMP: p.recovery ? p.keepMP : 0,
+      medicine: p.recovery && p.medicine, spirits: p.recovery && p.spirits, waterBreath: p.recovery && p.waterBreath };
+    const fingerprint = JSON.stringify(config);
+    if (fingerprint === this.sentPolicy) return;
+    this.sentPolicy = fingerprint;
+    this.host.configure?.(config);
+  }
+
+  togglePanel(open) {
+    this.cancelPoint();
+    if (open) this.syncView();
+    this.panel.hidden = !open;
+    this.toggle.setAttribute("aria-expanded", String(open));
+  }
+
+  selectPage(id) {
+    this.cancelPoint();
+    this.page = id;
+    for (const [key, { section, button }] of this.pages) {
+      section.hidden = key !== id;
+      button.setAttribute("aria-pressed", String(key === id));
+    }
+    this.message.textContent = "";
+    this.render();
+    if (id === "script") this.host.requestCatalog?.();
+    if (id === "party" || id === "player") this.renderDetails();
+  }
+
+  setCatalog(entries) {
+    this.catalog = entries;
+    this.catalogSelect.replaceChildren();
+    const local = element("option", "地图选点路线", this.catalogSelect, { value: "" });
+    if (!this.catalogID) local.selected = true;
+    const groups = new Map();
+    if (!this.catalogID && !this.catalogSelected && entries.length) {
+      this.catalogID = entries.find((entry) => !entry.reason)?.id ?? "";
+      this.catalogSelected = true;
+    }
+    for (const entry of entries) {
+      if (entry.reason && !this.showUnavailable.checked) continue;
+      const category = entry.category || "其他";
+      if (!groups.has(category)) groups.set(category, element("optgroup", "", this.catalogSelect, { label: category }));
+      const option = element("option", entry.title, groups.get(category), { value: entry.id });
+      if (this.catalogID === entry.id) option.selected = true;
+    }
+    this.catalogID = this.catalogSelect.value;
+    this.describeCatalog();
+  }
+
+  describeCatalog() {
+    const chosen = this.catalog.find((entry) => entry.id === this.catalogID);
+    this.catalogDetails.textContent = chosen
+      ? [chosen.purpose, chosen.reason || (chosen.native ? "从角色当前的任务进度继续" : `${chosen.steps?.length ?? 0} 个步骤`)].filter(Boolean).join(" · ")
+      : "在地图页添加坐标，运行后到达选点并按当前路线遇敌。";
+    if (chosen?.native && chosen.steps?.length) {
+      const details = element("details", "", this.catalogDetails);
+      element("summary", "查看完整任务流程", details);
+      const phases = element("ol", "", details);
+      for (const phase of chosen.steps) element("li", phase, phases);
+    }
+    this.render();
+  }
+
+  toggleTaskPause() {
+    if (this.serverTask?.state === "paused") {
+      const { ticket } = this.serverTask;
+      const command = { action: "resume" };
+      if (ticket && confirm(`继续时允许使用「${ticket}」？取消后仍可按当前任务进度继续。`)) {
+        command.confirmTicket = true;
+      }
+      this.host.controlTask(command);
+    } else if (this.serverTask) {
+      this.host.controlTask({ action: "pause" });
+    } else if (this.run?.paused) {
+      this.resume(performance.now());
+    } else {
+      this.pause();
+    }
+  }
+
+  reportTask(message) {
+    if (message.state === "running" || message.state === "paused") {
+      this.serverTask = message;
+    } else {
+      this.serverTask = null;
+      this.show(message.title ? `${message.title} · ${message.detail}` : message.detail);
+      if (this.page === "script") this.host.requestCatalog?.();
+    }
+    this.render();
+  }
+
+  syncView() {
+    if (!this.panel || this.panel.hidden && this.hud.hidden) return;
+    this.battleMode.value = this.host.getBattleMode();
+    this.reduce.checked = this.policy.reduce;
+    this.recovery.checked = this.policy.recovery;
+    this.autoFlee.checked = this.policy.autoFlee;
+    this.huntStyle.value = this.policy.stationary ? "stationary" : "patrol";
+    const hint = this.policy.stationary ? "到遇敌区后站着等怪，无需道具。" : "在附近可走的格子之间移动引怪。";
+    if (this.huntNote.textContent !== hint) this.huntNote.textContent = hint;
+    const { field } = this.host.state();
+    if (field?.self) {
+      const location = `地图 ${field.floor} · 坐标 (${field.self.x}, ${field.self.y})`;
+      if (this.mapLocation.textContent !== location) this.mapLocation.textContent = location;
+    }
+    if (this.page === "party" || this.page === "player") this.renderDetails();
+  }
+
+  renderDetails() {
+    const { party = [], status, pets, inventory, battle } = this.host.details();
+    const fmt = (actual, max) => max > 0 ? `${actual ?? 0}/${max}` : String(actual ?? 0);
+    const petStats = (pet) => pet && `${pet.freeName || pet.name} Lv.${pet.level} · HP ${fmt(pet.hp, pet.maxHp)}`;
+    const petAt = (slot) => pets?.pets?.find((pet) => pet.slot === slot);
+    const own = status && { ...status, battlePet: petAt(pets?.battle), mount: petAt(pets?.ride) };
+    const body = this.pages.get(this.page).section;
+    let details;
+    if (this.page === "party") {
+      const members = party.filter(Boolean);
+      if (!members.length && own) members.push(own);
+      details = members.map((member, i) => {
+        let m = member.name === own?.name ? own : member;
+        if (battle?.quick) {
+          const fighter = [...battle.fighters.values()].find(({ f }) =>
+            (f.slot < 10) === (battle.me < 10) && f.slot % 10 < 5 && f.name === m.name);
+          if (fighter) {
+            const pet = battle.fighters.get(fighter.f.slot + 5);
+            m = { ...m, hp: fighter.hp, maxHp: fighter.f.maxHp, mp: fighter.mp ?? m.mp,
+              battlePet: pet && !pet.gone ? { ...pet.f, hp: pet.hp } : null,
+              mount: fighter.f.rideName ? { name: fighter.f.rideName, level: fighter.f.rideLevel,
+                hp: fighter.rideHp, maxHp: fighter.f.rideMaxHp } : null };
+          }
+        }
+        return [`${members.length > 1 && i === 0 ? "队长 · " : ""}${m.name} Lv.${m.level}`, [
+          `HP ${fmt(m.hp, m.maxHp)} · 气 ${fmt(m.mp, m.maxMp)}`,
+          m.battlePet && "战宠 · " + petStats(m.battlePet),
+          m.mount && "乘骑 · " + petStats(m.mount),
+        ]];
+      });
+    } else {
+      const active = inventory?.items?.filter((item) => item.slot < 9) ?? [];
+      const bag = inventory?.items?.filter((item) => item.slot >= 9) ?? [];
+      details = [
+        [`${own?.name ?? ""} Lv.${own?.level ?? 0}`, [`HP ${fmt(own?.hp, own?.maxHp)} · 气 ${fmt(own?.mp, own?.maxMp)}`,
+          `攻 ${own?.atk ?? 0} · 防 ${own?.def ?? 0} · 敏 ${own?.agi ?? 0}`, `石币 ${(inventory?.gold ?? 0).toLocaleString()}`]],
+        ["装备", active.map((item) => item.name)],
+        ["宠物", (pets?.pets ?? []).map(petStats)],
+        [`道具 · ${bag.length} 格`, bag.map((item) => `${item.name} ×${item.pile || 1}`)],
+      ];
+    }
+    const fingerprint = JSON.stringify(details);
+    if (body.dataset.content === fingerprint) return;
+    body.dataset.content = fingerprint;
+    body.replaceChildren();
+    for (const [name, values] of details) {
+      const group = element("section", "", body, { class: "sa-assist-details" });
+      element("strong", name, group);
+      for (const value of values.filter(Boolean)) element("div", value, group);
+    }
+  }
+
+  readProfile() {
+    this.profile = {
+      mode: this.mode.value, hp: Number(this.hp.value), name: this.name.value.trim(),
+      level: Number(this.level.value), captureHp: Number(this.captureHp.value),
+      route: this.routeText.value,
+      destination: this.profile.destination,
+    };
+    this.syncFields();
+    this.render();
+    if (this.key) try { localStorage.setItem(this.key, JSON.stringify(this.profile)); } catch { /* storage can be disabled */ }
+  }
+
+  syncFields() {
+    const capture = this.mode.value === "capture";
+    this.captureFields.hidden = !capture;
+    this.captureFields.disabled = !capture;
+  }
+
+  syncForm() {
+    if (!this.hud) return;
+    const { mode, hp, name, level, captureHp, route } = this.profile;
+    this.mode.value = mode === "capture" ? mode : "train";
+    this.hp.value = hp;
+    this.name.value = name;
+    this.level.value = level;
+    this.captureHp.value = captureHp;
+    this.routeText.value = route;
+    this.syncFields();
+    this.render();
+  }
+
+  character(name) {
+    const key = name ? `sa.assist.${name}` : "";
+    if (key === this.key) return;
+    this.finish("待命");
+    this.key = key;
+    this.serverTask = null;
+    this.catalogSelected = false;
+    this.catalogID = "";
+    this.selected = null;
+    this.profile = { ...initial };
+    this.policy = { ...defaultPolicy };
+    this.nativePatrol = false;
+    this.combat = null;
+    this.updateBattleLog();
+    this.sentPolicy = "";
+    if (key) {
+      try {
+        const saved = JSON.parse(localStorage.getItem(key));
+        if (saved && Object.hasOwn(labels, saved.mode)) Object.assign(this.profile, saved);
+        Object.assign(this.policy, JSON.parse(localStorage.getItem(`${key}.policy`)));
+      } catch { /* fall back to defaults */ }
+    }
+    this.syncPolicy();
+    this.syncForm();
+  }
+
+  visible(show, blocked) {
+    if (!this.hud) return;
+    if (!show && this.settings.open) this.settings.close();
+    this.hud.hidden = !show;
+    if (!show || blocked) this.cancelPoint();
+    if (show && !this.panel.hidden) this.syncView();
+  }
+
+  cancelPoint() {
+    if (!this.selectingPoint) return;
+    this.selectingPoint = false;
+    delete this.hud.dataset.picking;
+    this.render();
+  }
+
+  addPoint(point) {
+    const { field } = this.host.state();
+    if (!field?.plainWalkable(...point)) {
+      this.mapPreview.textContent = "请选一个可以停留的格子。";
+      return;
+    }
+    const [x, y] = point;
+    const path = field.findPath(field.self.x, field.self.y, x, y);
+    let nx = field.self.x, ny = field.self.y;
+    for (const direction of path) {
+      const [dx, dy] = this.host.directions[direction];
+      nx += dx;
+      ny += dy;
+    }
+    if (nx !== x || ny !== y) {
+      this.mapPreview.textContent = "当前已探索区域内没有到这个格子的路线。";
+      return;
+    }
+    this.selected = { floor: field.floor, x, y, steps: path.length };
+    this.cancelPoint();
+    this.setPoint.focus();
+  }
+
+  appendSelectedPoint() {
+    const { x, y } = this.selected;
+    const lines = this.routeText.value.trim().split("\n").filter(Boolean);
+    const command = `walkpos ${x} ${y}`;
+    const firstAction = lines.findIndex((line) =>
+      !/^(?:#|(?:walkpos|走到|chmap|waitpos|waitmap|等待地图)(?:[\s,]|$))/i.test(line.trim()));
+    lines.splice(firstAction < 0 ? lines.length : firstAction, 0, command);
+    this.routeText.value = lines.join("\n");
+    this.readProfile();
+    this.catalogID = "";
+    this.catalogSelect.value = "";
+    this.selectPage("script");
+    this.catalogSelect.focus();
+  }
+
+  show(status) {
+    if (this.status === status) return;
+    this.status = status;
+    this.render();
+  }
+
+  render() {
+    if (!this.hud) return;
+    const mode = this.run?.mode || (this.serverTask ? "route" : "");
+    this.summary.textContent = this.selectingPoint ? "点击游戏画面选点"
+      : this.serverTask ? `${this.serverTask.title} · ${this.serverTask.detail}`
+        : mode ? `${labels[mode]} · ${this.status}` : this.status;
+    this.pauseButton.hidden = !mode;
+    this.pauseButton.textContent = this.run?.paused || this.serverTask?.state === "paused" ? "继续" : "暂停";
+    this.stopButton.hidden = !mode;
+    this.panelStatus.textContent = this.summary.textContent;
+    this.panelPause.hidden = this.pauseButton.hidden;
+    this.panelPause.textContent = this.pauseButton.textContent;
+    this.panelStop.hidden = this.stopButton.hidden;
+    this.startButton.hidden = !!mode || !["general", "script"].includes(this.page);
+    this.startButton.disabled = this.page === "script" && !!this.catalog?.find((entry) => entry.id === this.catalogID)?.reason;
+    this.startButton.textContent = this.page === "script" ? "运行脚本" : "开始遇敌";
+    this.pickPoint.disabled = !!mode || this.selectingPoint;
+    this.setPoint.disabled = this.appendPoint.disabled = !this.selected || !!mode;
+    this.clearPoint.disabled = !this.profile.destination || !!mode;
+    this.encounterFields.disabled = !!mode;
+    this.catalogSelect.disabled = !!mode;
+    const point = this.selected;
+    if (this.selectingPoint) this.mapPreview.textContent = "点击游戏画面上的目标格子。";
+    else this.mapPreview.textContent = point ? `目标 (${point.x}, ${point.y}) · 预计 ${point.steps} 步` : "在游戏画面选一个可通行的格子。";
+    const destination = this.profile.destination;
+    this.encounterPoint.textContent = destination
+      ? `遇敌地点 · 地图 ${destination.floor} (${destination.x}, ${destination.y})` : "遇敌地点 · 原地";
+    const run = this.run;
+    const step = run?.steps[run.cursor];
+    this.scriptProgress.textContent = this.serverTask?.detail || (run?.mode === "route" && step
+      ? `步骤 ${run.cursor + 1} / ${run.steps.length} · ${step.text}` : "");
+  }
+
+  start(now, mode = this.profile.mode, route = this.profile.route) {
+    const { field, battle, blocked, slots, status } = this.host.state();
+    if (!field?.self || !status || battle || blocked || field.locked || field.follower) throw new Error("请在可自由移动的地图上开始");
+    const { hp, name, level, captureHp, destination } = this.profile;
+    if (!Object.hasOwn(labels, mode) || !Number.isInteger(hp) || hp < 1 || hp > 100) throw new Error("请输入有效的体力百分比");
+    if (mode === "capture" && (!name || !Number.isInteger(level) || level < 1 || level > 999 ||
+        !Number.isInteger(captureHp) || captureHp < 1 || captureHp > 100 || slots !== true)) {
+      throw new Error(slots === false ? "宠物栏已满" : "请填写宠物名称、等级，并确保宠物栏有空位");
+    }
+    const steps = mode === "route" ? parseRoute(route) : [];
+    if (mode !== "route" && destination) {
+      const { floor, x, y } = destination;
+      if (field.floor !== floor || !field.plainWalkable(x, y)) throw new Error("遇敌地点不在当前可通行区域，请在地图页重新选择");
+      steps.push({ op: "walk", args: [x, y], line: 1, text: `前往遇敌地点 (${x}, ${y})` });
+    }
+    this.host.takeMovement();
+    this.run = {
+      mode, hp, name, level, captureHp, steps, cursor: 0, entered: false, floor: field.floor,
+      mapSequence: this.mapSequence,
+      paused: false, caught: false, captureAttempts: 0, lastBattleWait: this.battleSequence,
+    };
+    this.clearTarget();
+    this.show("准备出发");
+    this.render();
+    this.tick(now);
+  }
+
+  pause() {
+    if (!this.run || this.run.paused) return;
+    this.clearTarget();
+    this.run.paused = true;
+    this.syncPolicy();
+    this.show("已暂停");
+  }
+
+  resume(now) {
+    if (!this.run?.paused) return;
+    this.run.paused = false;
+    this.syncPolicy();
+    this.run.deadline = now + (this.run.steps[this.run.cursor]?.op === "hunt" ? 300000 : 90000);
+    this.show("继续运行");
+    this.tick(now);
+  }
+
+  finish(reason) {
+    this.clearTarget();
+    this.run = null;
+    this.syncPolicy();
+    this.show(reason);
+    this.render();
+  }
+
+  battleOptions(message) {
+    const pve = !message.watch && !message.pvp && !message.event;
+    const run = this.run;
+    const task = this.serverTask;
+    const working = task?.state === "running";
+    const hunt = pve && message.wild && working && this.taskCapture?.taskID === task.id
+      ? this.taskCapture : null;
+    const capture = hunt && !hunt.caught ? hunt : pve && run?.mode === "capture" && !run.paused && !run.caught
+      ? { name: run.name, level: run.level, hp: run.captureHp, attempts: run.captureAttempts } : null;
+    const flee = pve && message.wild && (hunt && (hunt.caught || hunt.attempts >= 8) ||
+      working && message.assistEscape || !run && !task && this.policy.autoFlee);
+    const train = pve && message.wild && working && message.assistTraining;
+    return { capture, managed: !!(run || task), caught: pve && !!run?.caught, flee, train };
+  }
+
+  floorEntered() {
+    this.mapSequence++;
+    this.selected = null;
+    this.cancelPoint();
+    this.render();
+    if (this.page === "script" && !this.panel?.hidden) this.host.requestCatalog?.();
+  }
+
+  battleStarted(message = {}, quick) {
+    this.clearTarget();
+    this.cancelPoint();
+    this.taskCapture = message.assistCapture && this.serverTask?.state === "running" ? {
+      taskID: this.serverTask.id, name: message.assistCapture, level: 1, hp: 10, attempts: 0, caught: false,
+      targets: new Set((message.fighters ?? []).filter((fighter) => fighter.level === 1 &&
+        fighter.name === message.assistCapture && !fighter.captureDenied).map((fighter) => fighter.slot)),
+    } : null;
+    this.combat = quick ? { roster: new Map((message.fighters ?? []).map((f) => [f.slot ?? 0, f])),
+      mySlot: message.mySlot ?? 0, turn: 0, pending: [], next: 0 } : null;
+    if (this.combat) this.combat.latest = this.combat.roster;
+    this.updateBattleLog();
+    if (this.run) {
+      this.run.captureAttempts = 0;
+      if (!this.run.paused) this.show("战斗中");
+    }
+  }
+
+  battleSnapshot(fighters) {
+    return new Map([...fighters].map(([slot, fighter]) => [slot, {
+      slot, name: fighter.f.name, level: fighter.f.level, hp: fighter.hp, maxHp: fighter.f.maxHp,
+      gone: fighter.gone, rideName: fighter.f.rideName, rideHp: fighter.rideHp, rideMaxHp: fighter.f.rideMaxHp,
+    }]));
+  }
+
+  reportBattleRoster(fighters) {
+    const c = this.combat;
+    if (!c) return;
+    const roster = this.battleSnapshot(fighters);
+    c.latest = roster;
+    if (c.pending.length) c.pending.push({ roster, turn: c.pending.at(-1).turn });
+    else { c.roster = roster; this.updateBattleLog(); }
+  }
+
+  reportBattleAction(turn, event, fighters, actualTarget) {
+    const c = this.combat;
+    if (!c) return;
+    const roster = this.battleSnapshot(fighters);
+    const action = quickBattleAction(event, c.latest, roster, actualTarget);
+    c.latest = roster;
+    c.pending.push({ action, roster, turn });
+  }
+
+  reportBattleEnd(result) {
+    if (!this.combat || !this.battleLog) return;
+    if (!result) { this.combat = null; this.updateBattleLog(); return; }
+    const outcome = { win: "胜利", lose: "战败", escape: "撤退" }[result.result] ?? "结束";
+    this.combat.settlement = [outcome, result.exp && `经验 +${result.exp}`, ...(result.items ?? []).slice(0, 2)].filter(Boolean).join(" · ");
+  }
+
+  tickBattleLog(now) {
+    const c = this.combat;
+    if (!c) return;
+    if (c.expires && now >= c.expires) {
+      this.combat = null;
+      this.updateBattleLog();
+      return;
+    }
+    if (c.pending.length && now >= c.next) {
+      const snapshot = c.pending.shift();
+      c.roster = snapshot.roster;
+      c.turn = snapshot.turn || c.turn;
+      if (snapshot.action) c.action = snapshot.action;
+      c.next = now + (this.policy.combatLog ? Math.max(45, Math.min(180, 1300 / (c.pending.length + 1))) : 0);
+      this.updateBattleLog();
+    } else if (c.settlement && !c.expires && !c.pending.length && now >= c.next) {
+      c.expires = now + 5000;
+      this.updateBattleLog();
+    } else if (this.battleLog?.hidden === this.policy.combatLog) {
+      this.updateBattleLog();
+    }
+  }
+
+  updateBattleLog() {
+    if (!this.battleLog) return;
+    const c = this.combat;
+    this.battleLog.hidden = !c || !this.policy.combatLog || (c.expires ?? Infinity) <= performance.now();
+    if (this.battleLog.hidden) return;
+    this.battleLogTitle.textContent = c.expires ? "战斗结算" : c.turn ? `快速战斗 · 第 ${c.turn} 回合` : "快速战斗";
+    this.battleLogDetail.textContent = c.expires ? c.settlement : c.action?.text || "等待本回合行动";
+    this.battleRosters.hidden = !!c.expires;
+    if (!c.expires) this.renderBattleRosters(c);
+  }
+
+  renderBattleRosters(c) {
+    const lists = this.battleSides.map(() => document.createDocumentFragment());
+    for (const [slot, fighter] of [...c.roster].sort(([a], [b]) => a - b)) {
+      const side = (slot < 10) === (c.mySlot < 10) ? 0 : 1;
+      const row = element("li", "", lists[side], { "data-slot": slot });
+      if (slot === c.action?.actor) row.dataset.acting = "";
+      if (slot === c.action?.target && slot !== c.action?.actor) row.dataset.target = "";
+      if (fighter.gone || fighter.hp === 0) row.dataset.out = "";
+      const line = element("div", "", row);
+      const name = element("span", fighter.name, line);
+      name.title = fighter.name;
+      if (slot === c.mySlot) row.dataset.self = "";
+      const hp = fighter.hp ?? 0, max = fighter.maxHp ?? 0;
+      element("span", fighter.gone ? "离场" : `${hp}/${max}`, line, { class: "sa-assist-roster-hp" });
+      const bar = element("span", "", row, { class: "sa-assist-roster-bar", "aria-hidden": "true" });
+      bar.style.setProperty("--hp", `${max > 0 ? Math.min(100, hp * 100 / max) : 0}%`);
+      if (fighter.rideName && !fighter.gone) {
+        element("small", `${fighter.rideName} · ${fighter.rideHp ?? 0}/${fighter.rideMaxHp ?? 0}`, row);
+      }
+    }
+    this.battleSides.forEach((list, i) => {
+      const scrollTop = list.scrollTop;
+      list.replaceChildren(lists[i]);
+      list.scrollTop = scrollTop;
+    });
+  }
+
+  battleTurn(events, slot) {
+    if (this.taskCapture) {
+      for (const event of events) {
+        if (event.kind !== "capture" || (event.actor ?? 0) !== slot || !this.taskCapture.targets.has(event.target)) continue;
+        this.taskCapture.attempts++;
+        if (event.ok) this.taskCapture.caught = true;
+      }
+    }
+    if (this.run?.mode === "capture") {
+      for (const event of events) {
+        if (event.kind !== "capture" || (event.actor ?? 0) !== slot) continue;
+        this.run.captureAttempts++;
+        if (event.ok) {
+          this.run.caught = true;
+          this.show("已捕获，等待战斗结束");
+        }
+      }
+    }
+  }
+
+  battleEnded(result) {
+    this.taskCapture = null;
+    this.battleSequence++;
+    if (this.run?.caught) this.finish(`已捕获 ${this.run.name}`);
+    else if (this.run && result === "lose") this.finish("战斗失败");
+  }
+
+  clearTarget() {
+    const field = this.target?.field;
+    if (field && field.target === this.target.point) {
+      field.target = null;
+      field.path = [];
+      field.pathGoal = "";
+    }
+    this.target = null;
+  }
+
+  move(field, point) {
+    this.target = { field, point };
+    field.target = point;
+  }
+
+  walkForEncounter(field, run, now) {
+    this.syncPolicy();
+    if (this.policy.stationary && this.host.configure) return this.show(run.mode === "capture"
+      ? `原地寻找 ${run.name} Lv.${run.level}` : "等待原地遇敌");
+    if (!run.anchor) {
+      run.anchor = [field.self.x, field.self.y];
+      run.neighbor = null;
+    }
+    const [x, y] = run.anchor;
+    if (field.target || field.self.moving(now)) return;
+    if (this.target?.field === field && (field.self.x !== this.target.point[0] || field.self.y !== this.target.point[1])) {
+      if (run.lastBlocked && now - run.lastBlocked < 700) return;
+      if ((run.blockedSteps = (run.blockedSteps ?? 0) + 1) >= 5) return this.finish("无法继续走动遇敌");
+      run.lastBlocked = now;
+    } else {
+      run.blockedSteps = 0;
+    }
+    if (field.self.x !== x || field.self.y !== y) {
+      this.move(field, [x, y]);
+      return;
+    }
+    if (!run.neighbor || !field.plainWalkable(...run.neighbor)) {
+      run.neighbor = this.host.directions.map(([dx, dy]) => [x + dx, y + dy]).find(([nx, ny]) => field.plainWalkable(nx, ny));
+    }
+    if (!run.neighbor) return this.finish("旁边没有可走的格子");
+    this.move(field, [...run.neighbor]);
+  }
+
+  tick(now) {
+    const run = this.run;
+    if (!run) return;
+    this.syncPolicy();
+    const { field, battle, blocked, slots, status, manual } = this.host.state();
+    if (!field?.self) return this.finish("已离开地图");
+    if (manual || field.target && field.target !== this.target?.point) return this.finish("已由玩家接管");
+    if (run.mode === "capture" && run.caught && !battle) return this.finish(`已捕获 ${run.name}`);
+    if (run.mode === "capture" && slots === false && !battle) return this.finish("宠物栏已满");
+    if (run.mode !== "route" && (field.floor !== run.floor || run.mapSequence !== this.mapSequence)) {
+      return this.finish("地图已变更");
+    }
+    if (run.paused) {
+      this.clearTarget();
+      return;
+    }
+    if (battle) return this.show(run.caught ? "已捕获，等待战斗结束" : "战斗中");
+    if (status?.maxHp > 0 && status.hp * 100 < status.maxHp * run.hp) return this.finish("体力低于停止阈值");
+    if (blocked || field.locked || field.follower) {
+      this.clearTarget();
+      return this.show("等待解除移动限制");
+    }
+    if (run.mode === "route" || run.cursor < run.steps.length) return this.routeStep(run, field, now);
+    this.show(run.mode === "capture" ? `寻找 ${run.name} Lv.${run.level}` : "正在遇敌");
+    this.walkForEncounter(field, run, now);
+  }
+
+  routeStep(run, field, now) {
+    const step = run.steps[run.cursor];
+    if (!step || step.op === "stop") return this.finish("路线已完成");
+    if (!run.entered) {
+      run.entered = true;
+      run.anchor = null;
+      run.deadline = now + (step.op === "hunt" ? 300000 : 90000);
+      run.startBattle = this.battleSequence;
+      run.floor = field.floor;
+      run.mapSequence = this.mapSequence;
+      run.walkIssued = false;
+    }
+    const next = () => {
+      this.clearTarget();
+      run.cursor++;
+      run.entered = false;
+    };
+    this.show(`第 ${step.line} 行 · ${step.text}`);
+    if (now >= run.deadline) return this.finish(`第 ${step.line} 行等待超时`);
+    const changedMap = field.floor !== run.floor || run.mapSequence !== this.mapSequence;
+    if (step.op === "floor") {
+      if (field.floor === step.args[0]) next();
+    } else if (step.op === "position") {
+      if (field.self.x === step.args[0] && field.self.y === step.args[1]) next();
+    } else if (step.op === "battle") {
+      if (this.battleSequence > run.lastBattleWait) {
+        run.lastBattleWait = this.battleSequence;
+        next();
+      }
+    } else if (step.op === "hunt") {
+      if (this.battleSequence - run.startBattle >= step.args[0]) next();
+      else if (changedMap) this.finish(`第 ${step.line} 行遇敌时地图已变更`);
+      else this.walkForEncounter(field, run, now);
+    } else if (step.op === "walk" || step.op === "exit") {
+      const [x, y] = step.args;
+      const expected = run.steps[run.cursor + 1];
+      if (changedMap) {
+        if (run.walkIssued && expected?.op === "floor" && expected.args[0] === field.floor) next();
+        else this.finish(`第 ${step.line} 行进入了意外地图`);
+      } else if (field.waitingWarp) {
+        return;
+      } else if (field.self.x === x && field.self.y === y && step.op === "walk") {
+        next();
+      } else if (!field.target && !field.self.moving(now)) {
+        const walkable = field.canEnter(x, y);
+        const warp = walkable && !field.plainWalkable(x, y);
+        if (warp && expected?.op !== "floor") return this.finish(`第 ${step.line} 行传送后须确认目标地图`);
+        if (this.target?.field === field || !walkable || step.op === "exit" && !warp) return this.finish(`第 ${step.line} 行无法到达 ${x}, ${y}`);
+        run.walkIssued = true;
+        this.move(field, [x, y]);
+      }
+    }
+  }
+}

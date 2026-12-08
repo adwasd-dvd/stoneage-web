@@ -7,6 +7,7 @@ import (
 
 	"sa/server/internal/activities"
 	"sa/server/internal/data"
+	"sa/server/internal/proto"
 )
 
 func TestResidentRaisesSupplyCashInDannaWithWisdomCrystal(t *testing.T) {
@@ -103,6 +104,105 @@ func TestResidentTakesNativeReverseCaveToFordeWithWisdomCrystal(t *testing.T) {
 	})
 }
 
+func TestFixedYearBeastCampaignDropsDemoRecallItemsAtForde(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		w.EnableFixedResidentLevelingCampaign()
+		w.RecordAIHistory = true
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.key = "ai-player:v1:1:reef"
+		p.resident.circuit = &fishingCircuit
+		e := w.placeAIActor(p, 5000, 48, 47)
+		e.char.Level, e.char.HP, e.char.Gold = 60, -1, 300_000
+		e.inv = &inventory{}
+		yearBeast := w.petFromEnemy(game.Battle.Enemies[1797])
+		yearBeast.Owner, yearBeast.Level, yearBeast.GetLevel = e.char.ID, 3, 1
+		yearBeast.HP = w.petMaxHP(yearBeast)
+		e.pets.Pets[4] = yearBeast
+		e.aiActor.resident.returning = true
+		e.inv[data.EquipSlots] = w.newItem(game.Items[2507])   // 问题1的答案用纸
+		e.inv[data.EquipSlots+1] = w.newItem(game.Items[2422]) // 通行证
+		if w.returnHome(e) {
+			t.Fatal("the original record-point rule must refuse the carried answer paper")
+		}
+		gold := e.char.Gold
+		now := w.now()
+		w.now = func() time.Time { return now }
+		for range 5 {
+			w.travelAIResident(e)
+			if e.floor != 5000 {
+				break
+			}
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
+		}
+		home := w.elderPos(e)
+		if e.floor != home.Floor || e.x != home.X || e.y != home.Y ||
+			w.countItem(e, 2507) != 0 || w.countItem(e, 2422) != 0 || e.char.Gold != gold ||
+			w.residentCampaignYearBeast(e) < 0 {
+			t.Errorf("expected the two demonstrated items to be discarded and the resident to return without cost while retaining the year-beast: floor=%d (%d,%d), gold=%d, paper=%d, pass=%d",
+				e.floor, e.x, e.y, e.char.Gold, w.countItem(e, 2507), w.countItem(e, 2422))
+		}
+		kinds := map[string]int{}
+		for _, event := range p.history {
+			kinds[event.Kind]++
+		}
+		if kinds["整理背包"] < 2 || kinds["路线恢复"] == 0 {
+			t.Errorf("return should record both item drops and the successful record-point recovery: %v", kinds)
+		}
+	})
+}
+
+func TestFixedYearBeastCampaignDropsAbandonedQuestBlockerBeforeRecall(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		w.EnableFixedResidentLevelingCampaign()
+		w.RecordAIHistory = true
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.key = "ai-player:v1:1:shell"
+		p.resident.circuit = &fishingCircuit
+		e := w.placeAIActor(p, 100, 663, 232)
+		e.char.Level, e.char.HP, e.char.Gold = 53, -1, 300_000
+		e.inv = &inventory{}
+		yearBeast := w.petFromEnemy(game.Battle.Enemies[1797])
+		yearBeast.Owner, yearBeast.Level, yearBeast.GetLevel = e.char.ID, 24, 0
+		yearBeast.HP = w.petMaxHP(yearBeast)
+		e.pets.Pets[4] = yearBeast
+		e.aiActor.resident.returning = true
+		e.inv[data.EquipSlots] = w.newItem(game.Items[2517]) // abandoned-task wisdom crystal
+		if w.returnHome(e) {
+			t.Fatal("the original record-point rule must refuse the abandoned quest item")
+		}
+		gold := e.char.Gold
+		w.travelAIResident(e) // Drop the original-rule blocker.
+		w.travelAIResident(e) // Now use the native record-point return.
+		home := w.elderPos(e)
+		if e.floor != home.Floor || e.x != home.X || e.y != home.Y ||
+			w.countItem(e, 2517) != 0 || e.char.Gold != gold || w.residentCampaignYearBeast(e) < 0 {
+			t.Errorf("expected to abandon the blocked quest item and return without cost while keeping the year-beast: floor=%d (%d,%d), gold=%d, crystal=%d",
+				e.floor, e.x, e.y, e.char.Gold, w.countItem(e, 2517))
+		}
+		recordedReturn := false
+		for _, event := range p.history {
+			if event.Kind == "赶路" && strings.Contains(event.Text, "返回记录点") {
+				recordedReturn = true
+			}
+		}
+		if !recordedReturn {
+			t.Error("successful record-point recovery was not recorded")
+		}
+	})
+}
+
 func TestResidentRetreatsFromBrudeToDannaWithWisdomCrystal(t *testing.T) {
 	w, _, game := setup(t)
 	w.Do(func() {
@@ -140,6 +240,110 @@ func TestResidentRetreatsFromBrudeToDannaWithWisdomCrystal(t *testing.T) {
 			!w.hasItem(e, 2517) || !e.eventNow(31) || e.eventDone(31) {
 			t.Errorf("expected a genuine clinic visit and return to the island with the quest intact: clinic=%v floor=%d pos=(%d,%d) health=%d gold=%d action=%s",
 				reachedClinic, e.floor, e.x, e.y, e.char.HP, e.char.Gold, p.goal)
+		}
+	})
+}
+
+func TestResidentResumesFromNativeDannaHospitalLanding(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 3); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		now := w.now()
+		w.now = func() time.Time { return now }
+		w.aiActors.nextTick = now.Add(time.Hour)
+		landing, ok := game.WarpAt(5100, 43, 31)
+		if !ok || landing.ToFloor != 5105 {
+			t.Error("missing the native hospital landing")
+			return
+		}
+		prepare := func(p *aiActorProfile, y int) {
+			c := &entity{char: p.char}
+			c.setEventDone(28)
+			c.setEventNow(31)
+			inv := parseInventory(p.char.Items)
+			inv[data.EquipSlots] = w.newItem(game.Items[2517])
+			p.char = c.char
+			p.char.Floor, p.char.X, p.char.Y = landing.ToFloor, 24, y
+			p.char.Gold, p.char.HP, p.char.Items = 4700, -1, inv.String()
+		}
+		connected := w.aiActors.profiles[aiCompanionProfiles]
+		prepare(connected, 12)
+		w.startAIResident(connected)
+		if e := connected.entity; e == nil || e.x != 24 || e.y != 12 {
+			t.Error("a connected hospital save should resume at its saved tile")
+			return
+		}
+		trapped := w.aiActors.profiles[aiCompanionProfiles+1]
+		prepare(trapped, 10)
+		w.startAIResident(trapped)
+		e := trapped.entity
+		if e == nil || e.floor != landing.ToFloor || e.x != landing.ToX || e.y != landing.ToY {
+			t.Error("a disconnected hospital save should resume at the hospital's native landing")
+			return
+		}
+		trapped.resident.intent = residentIntent{Goal: "market", Until: now.Add(time.Minute)}
+		for range 20 {
+			if e.floor != landing.ToFloor {
+				break
+			}
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			w.stepAIResident(e)
+		}
+		if e.floor != 5100 || e.char.Gold != 4700 || !w.hasItem(e, 2517) || !e.eventNow(31) || e.eventDone(31) {
+			t.Errorf("expected a native exit with the same task, crystal and money: floor=%d gold=%d", e.floor, e.char.Gold)
+		}
+		occupied := w.aiActors.profiles[aiCompanionProfiles+2]
+		prepare(occupied, 12)
+		w.startAIResident(occupied)
+		if e := occupied.entity; e == nil || e.floor != landing.ToFloor || e.x != landing.ToX || e.y != landing.ToY {
+			t.Error("an occupied connected tile should fall back to the native landing, not the disconnected room")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Error("resuming a hospital save panicked")
+	}
+}
+
+func TestResidentWithoutTreatableInjuriesContinuesFromDannaVillage(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		now := w.now()
+		w.now = func() time.Time { return now }
+		w.aiActors.nextTick = now.Add(time.Hour)
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, dannaVillageFloor, 43, 31)
+		e.char.Level, e.char.HP, e.char.Gold, e.noenemy = 55, -1, 47000, 1
+		e.setEventDone(28)
+		e.setEventNow(31)
+		e.inv[data.EquipSlots] = w.newItem(game.Items[2517])
+		_, mp := w.maxHPMP(e)
+		e.char.MP = mp * 85 / 100
+		for _, pet := range e.pets.Pets {
+			if pet != nil {
+				pet.HP = w.petMaxHP(pet)
+			}
+		}
+		p.resident.returning = true
+		for range 50 {
+			if e.floor != dannaVillageFloor {
+				break
+			}
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			w.travelAIResident(e)
+		}
+		if e.floor != 300 || p.resident.returning || e.char.Gold != 47000 || !w.hasItem(e, 2517) || !e.eventNow(31) {
+			t.Errorf("expected return to the native field without an unnecessary hospital visit: floor=%d, goal=%s", e.floor, p.goal)
 		}
 	})
 }
@@ -188,8 +392,83 @@ func TestResidentLeavesTearSeaAndSellsWithWisdomCrystal(t *testing.T) {
 	})
 }
 
-func TestResidentLeavesTearSeaForKoaoWithoutGoodsToSell(t *testing.T) {
+func TestResidentJoinsNamidaReturnRoadOutsideMarketArea(t *testing.T) {
 	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 200, 180, 977)
+		clear(e.inv[:])
+		crystal := w.newItem(game.Items[2517])
+		e.inv[data.EquipSlots] = crystal
+		p.resident.returning = true
+		if w.stepResidentTearSeaRetreat(e) {
+			t.Error("a resident without the native pass should not start this return road")
+			return
+		}
+		e.inv[data.EquipSlots+1] = w.newItem(game.Items[2422])
+		if w.returnHome(e) || !w.travelAIResident(e) || p.resident.namidaRetreatStep == 0 ||
+			e.floor != 200 || e.inv[data.EquipSlots] != crystal || !w.hasItem(e, 2422) {
+			t.Error("the native pass should let the resident join the return road on foot with the crystal")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("the retreat test panicked")
+	}
+}
+
+func TestResidentCrystalRetreatFromJiajiaUsesPublicDoorAndNativePass(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		door := residentJiajiaCrystalDoor
+		e := w.placeAIActor(p, jiajiaFreightCircuit.villageFloor, door.x+1, door.y)
+		e.char.Level, e.char.HP = 55, -1
+		e.setEventDone(28)
+		e.setEventNow(31)
+		crystal := w.newItem(game.Items[2517])
+		e.inv[data.EquipSlots] = crystal
+		if w.startResidentJiajiaCrystalRetreat(e) || p.resident.returning {
+			t.Error("the resident must retain the crystal and stay in town without the native pass")
+			return
+		}
+		e.inv[data.EquipSlots+1] = w.newItem(game.Items[2422])
+		point := [2]int{door.x, door.y}
+		warp := game.Warps[e.floor][point]
+		delete(game.Warps[e.floor], point)
+		if w.startResidentJiajiaCrystalRetreat(e) || p.resident.returning {
+			t.Error("a missing public door must prevent the route from starting")
+			return
+		}
+		game.Warps[e.floor][point] = warp
+		if !w.startResidentJiajiaCrystalRetreat(e) || !p.resident.returning ||
+			!residentTrainingRecoveryActive(e, w.now()) || e.inv[data.EquipSlots] != crystal {
+			t.Error("the pass and reviewed public route should start a protected retreat")
+			return
+		}
+		live := p.resident.jiajiaCrystalRetreat
+		saved := w.aiActorSnapshot(e, e.char)
+		if !saved.Returning || saved.JiajiaRetreat == nil || *saved.JiajiaRetreat != *live || saved.JiajiaRetreat == live {
+			t.Error("the saved route should contain its own copy of the active checkpoint")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("the retreat test panicked")
+	}
+}
+
+func TestResidentLeavesTearSeaForKoaoWithoutGoodsToSell(t *testing.T) {
+	w, db, game := setup(t)
+	var learned learnedAssistRoute
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Fatal(err)
@@ -238,7 +517,58 @@ func TestResidentLeavesTearSeaForKoaoWithoutGoodsToSell(t *testing.T) {
 		if gates != 1 {
 			t.Fatalf("the cash recovery path must cross the same-floor return gate once, got %d", gates)
 		}
+		for _, route := range w.learnedJourneys {
+			if route.Source == namidaReturnAssistSource {
+				learned = route
+				break
+			}
+		}
 	})
+	if learned.ID == "" {
+		t.Fatal("the native return did not publish the public cave approach")
+	}
+	start, finish := learned.Trace[0].From, learned.Trace[len(learned.Trace)-1].To
+	if start.Floor != 200 || finish.Floor != 10203 {
+		t.Fatalf("shared walking route must stop before the guarded passage: %+v → %+v", start, finish)
+	}
+	c := newChar(t, db, "namida-route-replay", start.Floor, start.X, start.Y)
+	client := &fakeClient{}
+	w.Enter(c, client)
+	id := int(c.ID)
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: learned.ID, Action: "start"})
+	if status, ok := find[*proto.AssistTaskStatus](client.take()); !ok ||
+		status.State != "stopped" || !strings.Contains(status.Detail, "通行证") {
+		t.Fatal("the shared return entry accepted a player without native passage")
+	}
+	w.Do(func() {
+		player := w.players[id]
+		player.inv[data.EquipSlots] = w.newItem(game.Items[2422])
+		player.inv[data.EquipSlots+1] = w.newItem(game.Items[2517])
+		player.setEventNow(31)
+		player.noenemy = 1
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: learned.ID, Action: "start"})
+	w.Do(func() {
+		clock, now := w.now, w.now()
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		player := w.players[id]
+		for range len(learned.Trace) + 5 {
+			if player.assistTask == nil {
+				break
+			}
+			now = now.Add(time.Second)
+			player.stepTokens = 2
+			w.tickPlayerAssistTasks()
+		}
+		if (assistRoutePoint{player.floor, player.x, player.y}) != finish ||
+			!w.hasItem(player, 2422) || !w.hasItem(player, 2517) || !player.eventNow(31) {
+			t.Error("player did not replay the original public approach with the pass and quest preserved")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("the shared retreat replay panicked")
+	}
 }
 
 func TestResidentCashRetreatContinuesOutsideKoao(t *testing.T) {
@@ -536,6 +866,21 @@ func TestResidentUsesNativeRecallAndFeather(t *testing.T) {
 		if !w.travelAIResident(e) || e.floor != home.Floor || e.x != home.X || e.y != home.Y {
 			t.Error("resident did not return to its native record point")
 		}
+		feather := w.newItem(game.Items[13062])
+		e.inv[data.EquipSlots] = feather
+		w.placeOnFloor(e, 300, 528, 149, 0)
+		r.nextTravel = time.Time{}
+		if !w.travelAIResident(e) || e.floor != home.Floor || e.inv[data.EquipSlots] != feather {
+			t.Fatal("return from Giiru should keep the feather when native recall succeeds")
+		}
+		crystal := w.newItem(game.Items[2517])
+		e.inv[data.EquipSlots+1] = crystal
+		w.placeOnFloor(e, 300, 528, 149, 0)
+		r.nextTravel = time.Time{}
+		if !w.travelAIResident(e) || e.floor != fishingVillage || e.inv[data.EquipSlots] != nil || e.inv[data.EquipSlots+1] != crystal {
+			t.Fatal("a blocked recall should use the village feather and preserve the quest item")
+		}
+		e.inv[data.EquipSlots+1] = nil
 		w.placeOnFloor(e, fishingOutskirts, 156, 628, 0)
 		e.inv[data.EquipSlots] = w.newItem(game.Items[13042])
 		if !w.useResidentFeather(e, nil) || e.floor != fishingVillage || e.inv[data.EquipSlots] != nil {
@@ -1029,7 +1374,8 @@ func TestResidentLeavesCrowdedGateUntilAnActualTrainingRouteOpens(t *testing.T) 
 		e := w.placeAIActor(p, fishingOutskirts, 114, 662)
 		e.char.Level, e.char.HP, e.char.Gold, e.char.Charm, e.noenemy = 52, -1, 120, 100, 1
 		pet := w.petAt(e, e.pets.Battle)
-		pet.Level = 25
+		// A capped pet cannot use Abu practice while waiting for the sea route.
+		pet.Level, pet.LimitLevel = 25, 25
 		now := w.now()
 		w.now = func() time.Time { return now }
 		w.seekResidentTraining(e)
@@ -1043,13 +1389,68 @@ func TestResidentLeavesCrowdedGateUntilAnActualTrainingRouteOpens(t *testing.T) 
 		if e.floor != fishingVillage || !trial.gateLayover || max(abs(e.x-door.x), abs(e.y-door.y)) < 8 {
 			t.Errorf("resident should wait inside away from the gate: map %d (%d,%d), %q", e.floor, e.x, e.y, p.goal)
 		}
-		pet.Level, pet.VariableAI = 40, 10000
+		pet.Level, pet.VariableAI, pet.LimitLevel = 40, 10000, 0
 		pet.HP = w.petMaxHP(pet)
 		now = now.Add(time.Minute)
 		if w.stepResidentGateLayover(e) || trial.gateLayover {
 			t.Error("a newly viable route should end the layover")
 		}
 	})
+}
+
+func TestResidentWalksBackToFishingVillageWhenTrainingOptionsFail(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		now := w.now()
+		w.now = func() time.Time { return now }
+		w.aiActors.nextTick = now.Add(time.Hour)
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingOutskirts, 183, 601)
+		e.char.Level, e.char.HP, e.char.Gold, e.noenemy = 58, -1, 2000, 1
+		r := p.resident
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.LimitLevel = 25, 25
+		loadout := w.residentTrainingLoadout(e)
+		r.training.known = make(map[int]residentTrainingSample)
+		for _, areas := range w.aiActors.training {
+			for _, area := range areas {
+				r.training.known[area.Index] = residentTrainingSample{UnsafeLoadout: &loadout, UnsafeUntil: now.Add(time.Hour)}
+			}
+		}
+		door := r.circuit.returnVillage[r.doorOffset]
+		path := w.searchAIResidentPath(e, e.x, e.y, door, 85)
+		if len(path) <= 7 || len(path) > 85 {
+			t.Errorf("expected a native return path in the middle distance, got %d steps", len(path))
+			return
+		}
+		r.destination, r.path, r.pathFloor, r.pathX, r.pathY = door, path, e.floor, e.x, e.y
+		if w.walkPublicResidentExitWithin(e, door, "只尝试短路径", len(path)-1) {
+			t.Error("the exit walker accepted a cached path beyond its search limit")
+			return
+		}
+		r.path = nil
+		w.seekResidentTraining(e)
+		for range len(path) + 5 {
+			if e.floor == fishingVillage || !r.training.gateLayover {
+				break
+			}
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			w.stepResidentGateLayover(e)
+		}
+		if e.floor != fishingVillage || !r.training.gateLayover ||
+			r.training.gateRecheck.Before(now.Add(45*time.Second)) {
+			t.Errorf("expected native arrival and the existing village recheck: floor=%d goal=%s", e.floor, p.goal)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Error("native retreat panicked")
+	}
 }
 
 func TestResidentCanReachSeaRouteWithLowMP(t *testing.T) {
@@ -1380,5 +1781,150 @@ func TestResidentTakesNativeReefRouteFromSamugir(t *testing.T) {
 			}
 		}
 		t.Errorf("expected native Samugir route to the reef: map=%d (%d,%d) gold=%d goal=%q", e.floor, e.x, e.y, e.char.Gold, p.goal)
+	})
+}
+
+func TestResidentQuestRetreatUsesLocalSeaClinic(t *testing.T) {
+	for _, route := range []struct {
+		name                               string
+		floor, x, y, village, clinic, item int
+		escapeOnly                         bool
+	}{
+		{"Forde", 300, 328, 376, 5000, 5005, 2517, false},
+		{"Danna ridge", 30101, 61, 65, 5100, 5105, 2517, true},
+		{"Chinui", 40, 10, 1, 6000, 6005, 2507, false},
+	} {
+		t.Run(route.name, func(t *testing.T) {
+			w, _, game := setup(t)
+			w.Do(func() {
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Error(err)
+					return
+				}
+				w.EnableAIResidentExpeditions()
+				p := w.aiActors.profiles[aiCompanionProfiles]
+				e := w.placeAIActor(p, route.floor, route.x, route.y)
+				e.char.Level, e.char.HP, e.char.Gold, e.noenemy = 52, 20, 2000, 1
+				p.resident.returning = true
+				e.setEventNow(31)
+				clear(e.inv[:])
+				questItem := w.newItem(game.Items[route.item])
+				e.inv[data.EquipSlots] = questItem
+				if w.returnHome(e) {
+					t.Error("fixture must be blocked from using the record point")
+					return
+				}
+				now := w.now()
+				w.now = func() time.Time { return now }
+				visited := false
+				for range 1800 {
+					now = now.Add(time.Second)
+					e.stepTokens = 2
+					p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
+					w.stepAIResident(e)
+					visited = visited || e.floor == route.clinic
+					if route.escapeOnly && e.floor != route.floor && p.goal != "随身物品限制回记录点，等待安全撤离" {
+						break
+					}
+					if visited && !p.resident.returning {
+						break
+					}
+				}
+				if route.escapeOnly {
+					if e.floor == route.floor || e.inv[data.EquipSlots] != questItem || !e.eventNow(31) ||
+						p.goal == "随身物品限制回记录点，等待安全撤离" {
+						t.Errorf("quest-item retreat stalled on the Danna ridge: floor=%d (%d,%d) goal=%q", e.floor, e.x, e.y, p.goal)
+					}
+					return
+				}
+				if !visited || e.floor != route.village || p.resident.returning ||
+					e.char.HP == 20 || e.char.Gold >= 2000 ||
+					e.inv[data.EquipSlots] != questItem || !e.eventNow(31) {
+					t.Errorf("retreat did not finish through the local clinic: floor=%d (%d,%d) hp=%d paid=%d goal=%q", e.floor, e.x, e.y, e.char.HP, 2000-e.char.Gold, p.goal)
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("the clinic replay panicked")
+			}
+		})
+	}
+}
+
+func TestResidentWisdomCrystalClinicRoundTrip(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 200, 517, 766)
+		e.char.Level, e.char.HP, e.char.Gold, e.noenemy = 30, 1, 2000, 1
+		p.resident.returning = true
+		p.resident.namidaRetreatStep = 11
+		e.setEventNow(31)
+		crystal := w.newItem(game.Items[2517])
+		e.inv[data.EquipSlots] = crystal
+		for slot := data.EquipSlots + 1; slot < data.ItemSlots; slot++ {
+			e.inv[slot] = w.newItem(game.Items[1249])
+		}
+		now := w.now()
+		w.now = func() time.Time { return now }
+		visited := false
+		for range 400 {
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			w.stepResidentCrystalClinic(e)
+			visited = visited || e.floor == wuliClinicFloor
+			if visited && e.floor == 200 {
+				break
+			}
+		}
+		if !visited || e.floor != 200 || p.resident.returning || p.resident.namidaRetreatStep != 0 ||
+			e.char.HP == 1 || e.char.Gold >= 2000 ||
+			e.inv[data.EquipSlots] != crystal || !e.eventNow(31) || w.freeBagSlots(e) != 0 {
+			t.Errorf("clinic round trip: visited=%t floor=%d hp=%d gold=%d", visited, e.floor, e.char.HP, e.char.Gold)
+		}
+	})
+}
+
+func TestResidentOnlyOffersJarugaRoutesWithANativeNextStep(t *testing.T) {
+	w, _, game := trainingCampaignTestWorld(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		w.Rules.ShareExp, w.Rules.EncounterRate = true, 1
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 200, 570, 377)
+		e.char.Level, e.char.HP, e.char.Charm, e.char.Gold = 55, -1, 100, 15000
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.VariableAI = 53, 10000
+		pet.HP = w.petMaxHP(pet)
+		paper := w.newItem(game.Items[2517])
+		e.inv[data.EquipSlots] = paper
+		e.setEventNow(31)
+		var checks []residentStallAttempt
+		if route, ok := w.inspectResidentNativeTraining(e, &checks); ok {
+			t.Fatalf("the Jiajia landing should not offer an unconnected route: %q", route.name)
+		}
+		reason := false
+		for _, check := range checks {
+			reason = reason || check.Direction == "加鲁卡泪之海海底" &&
+				strings.Contains(check.Result, "接不上这条路线的下一段原生入口")
+		}
+		if !reason {
+			t.Errorf("expected the disconnected-route reason among %v", checks)
+		}
+		if p.resident.returning || !p.resident.retryTrainingRoute.IsZero() || e.inv[data.EquipSlots] != paper || !e.eventNow(31) {
+			t.Error("checking the route should preserve the crystal and avoid starting a failed trip")
+		}
+
+		w.placeOnFloor(e, 200, 480, 505, 0)
+		if route, ok := w.residentNativeTrainingDestination(e); !ok || route.script.ID != "jaruga-namida-training" {
+			t.Errorf("an established native road should continue to offer Namida, got %q", route.name)
+		}
 	})
 }

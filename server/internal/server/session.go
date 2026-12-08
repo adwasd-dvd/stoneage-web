@@ -59,9 +59,10 @@ type Server struct {
 	// StarterPets 按出生村顺序保存 enemy1.txt 编号；0 表示不发。
 	StarterPets [4]int
 
-	mu     sync.Mutex
-	online map[int64]*session // 角色 ID → 当前在线的会话（跨线路唯一）
-	limit  *authLimiter       // 登录 / 注册的限速（懒建）
+	mu          sync.Mutex
+	online      map[int64]*session // 角色 ID → 当前在线的会话（跨线路唯一）
+	logoutSaves map[int64]<-chan struct{}
+	limit       *authLimiter // 登录 / 注册的限速（懒建）
 }
 
 func (s *Server) limiter() *authLimiter {
@@ -459,9 +460,8 @@ func (s *session) handleLobby(ctx context.Context, m proto.Message) {
 			case <-old.done:
 			case <-time.After(5 * time.Second):
 				s.log.Warn("旧连线迟迟不下线", "char", m.ID)
-			}
-			if oldLine := old.line; oldLine != nil {
-				oldLine.World.Flush(5 * time.Second)
+				s.fail("in_use", "角色正在退出，请稍后重试")
+				return
 			}
 			s.srv.mu.Lock()
 			if cur := s.srv.online[int64(m.ID)]; cur != nil && cur != old {
@@ -473,13 +473,17 @@ func (s *session) handleLobby(ctx context.Context, m proto.Message) {
 			s.srv.online[int64(m.ID)] = s
 			s.srv.mu.Unlock()
 		}
+		s.srv.mu.Lock()
+		saved := s.srv.logoutSaves[int64(m.ID)]
+		s.srv.mu.Unlock()
+		if !awaitLogoutSave(ctx, saved) {
+			s.unregisterCharacter(int64(m.ID))
+			s.fail("save_pending", "角色正在保存，请稍后重试")
+			return
+		}
 		c, err := st.GetCharacter(ctx, s.account.ID, int64(m.ID))
 		if err != nil {
-			s.srv.mu.Lock()
-			if s.srv.online[int64(m.ID)] == s {
-				delete(s.srv.online, int64(m.ID))
-			}
-			s.srv.mu.Unlock()
+			s.unregisterCharacter(int64(m.ID))
 			s.fail("not_found", "角色不存在")
 			return
 		}
@@ -516,6 +520,12 @@ func (s *session) handleWorld(m proto.Message) {
 		w.GmCommand(id, m.Text)
 	case *proto.ReturnHome:
 		w.ReturnHome(id)
+	case *proto.AssistCatalogReq:
+		w.AssistCatalog(id)
+	case *proto.AssistTaskControl:
+		w.AssistTaskControl(id, *m)
+	case *proto.AssistConfig:
+		w.ConfigureAssist(id, *m)
 	case *proto.BattleCommand:
 		w.BattleCommand(id, m.Kind, m.Target, m.Item)
 	case *proto.BattlePetCommand:
@@ -556,6 +566,8 @@ func (s *session) handleWorld(m proto.Message) {
 		w.PartyKick(id, m.Slot)
 	case *proto.Vendor:
 		w.Vendor(id, m.Cmd, m.Title, m.Kinds, m.Slots, m.Prices)
+	case *proto.StopStayEncounter:
+		w.StopStayEncounter(id)
 	case *proto.BattleHelp:
 		w.BattleHelp(id, m.On)
 	case *proto.JoinBattle:
@@ -566,6 +578,8 @@ func (s *session) handleWorld(m proto.Message) {
 		w.PetItemEquip(id, m.Pet, m.From, m.To)
 	case *proto.ItemUse:
 		w.ItemUse(id, m.Slot, m.Target)
+	case *proto.ProfessionFieldUse:
+		w.ProfessionFieldUse(id, m.Slot)
 	case *proto.MagicUse:
 		w.MagicUse(id, m.Slot, m.Target)
 	case *proto.ItemDrop:
@@ -579,7 +593,10 @@ func (s *session) handleWorld(m proto.Message) {
 	case *proto.NpcWindowReply:
 		w.NpcWindowReply(id, m.ID, m.Seq, m.Button, m.Data)
 	case *proto.Logout:
-		s.leaveWorld()
+		if !awaitLogoutSave(context.Background(), s.leaveWorld()) {
+			s.fail("save_pending", "角色正在保存，请稍后重试")
+			return
+		}
 		s.sendCharList(context.Background())
 	default:
 		s.fail("in_world", "游戏中不能这样做")
@@ -587,18 +604,55 @@ func (s *session) handleWorld(m proto.Message) {
 }
 
 // leaveWorld 让当前角色下线（可重复调用）。
-func (s *session) leaveWorld() {
+func (s *session) leaveWorld() <-chan struct{} {
 	if s.char == nil {
-		return
+		return nil
 	}
-	c := s.char
+	id := s.char.ID
 	s.char = nil
-	s.line.World.Leave(int(c.ID), s)
+	saved := s.line.World.Leave(int(id), s)
 	s.srv.mu.Lock()
-	if s.srv.online[c.ID] == s {
-		delete(s.srv.online, c.ID)
+	if s.srv.logoutSaves == nil {
+		s.srv.logoutSaves = make(map[int64]<-chan struct{})
+	}
+	s.srv.logoutSaves[id] = saved
+	if s.srv.online[id] == s {
+		delete(s.srv.online, id)
 	}
 	s.srv.mu.Unlock()
+	go func() {
+		<-saved
+		s.srv.mu.Lock()
+		if s.srv.logoutSaves[id] == saved {
+			delete(s.srv.logoutSaves, id)
+		}
+		s.srv.mu.Unlock()
+	}()
+	return saved
+}
+
+func (s *session) unregisterCharacter(id int64) {
+	s.srv.mu.Lock()
+	if s.srv.online[id] == s {
+		delete(s.srv.online, id)
+	}
+	s.srv.mu.Unlock()
+}
+
+func awaitLogoutSave(ctx context.Context, saved <-chan struct{}) bool {
+	if saved == nil {
+		return true
+	}
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-saved:
+		return true
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return false
+	}
 }
 
 // validCharName：名字只能是字母（含中文）与数字。排除空白、控制字符、零宽字符（Cf）、标点，
