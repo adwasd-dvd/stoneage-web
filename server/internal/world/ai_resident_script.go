@@ -158,9 +158,12 @@ type residentScriptRun struct {
 	assistJourneyInterrupted   bool
 	craftTask                  *playerAssistTask
 	protect, walk, fast        bool
+	stationaryWithoutItem      bool
 	mountChosen, battleChosen  bool
 	catch                      bool
 	escapeEncounters           bool
+	regularEncounters          bool
+	recovery                   *fieldRecovery
 	catchNames                 string
 	catchLevel, catchHP        int
 }

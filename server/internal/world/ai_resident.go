@@ -835,33 +835,11 @@ func (w *World) prepareAIResident(e *entity) bool {
 	preparing := w.aiActors.adaptiveTraining && (inField || traveling || r.script != nil && r.script.activityID != "" ||
 		e.floor == r.circuit.villageFloor || e.floor == r.circuit.homeFloor)
 	recoverHP := hurt || preparing && e.char.HP >= 0 && e.char.HP*5 < hp*4
-	if w.aiActors.adaptiveTraining && w.residentFieldSpirit(e, hp, preparing) {
-		return true
-	}
-	if recoverHP || depleted {
-		if slot := w.residentRecoverySlot(e, recoverHP, false); slot >= 0 {
-			def := w.itemDef(e.inv[slot])
-			before := e.char.HP
-			w.useRecoveryField(e, e, slot, def, nil)
-			if recoverHP && residentMeat(def) {
-				after := e.char.HP
-				if after < 0 {
-					after = hp
-				}
-				if after > before {
-					w.sysMsg(e, fmt.Sprintf("经济：吃%s，恢复%d点耐久。", def.Name, after-before), colorWhite)
-				}
-			}
+	if run := r.script; run != nil && run.recovery != nil {
+		if w.recoverWithAssist(e, *run.recovery) {
 			return true
 		}
-		if depleted && recoverHP {
-			if slot := w.residentRecoverySlot(e, false, false); slot >= 0 {
-				w.useRecoveryField(e, e, slot, w.itemDef(e.inv[slot]), nil)
-				return true
-			}
-		}
-	}
-	if preparing && !recoverHP && w.recoverResidentFieldPet(e) {
+	} else if w.prepareResidentFieldRecovery(e, hp, recoverHP, depleted, preparing) {
 		return true
 	}
 	if inField {
@@ -944,6 +922,36 @@ func (w *World) prepareAIResident(e *entity) bool {
 		return true
 	}
 	return w.shopAIActor(e)
+}
+
+func (w *World) prepareResidentFieldRecovery(e *entity, hp int, recoverHP, depleted, preparing bool) bool {
+	if w.aiActors.adaptiveTraining && w.residentFieldSpirit(e, hp, preparing) {
+		return true
+	}
+	if recoverHP || depleted {
+		if slot := w.residentRecoverySlot(e, recoverHP, false); slot >= 0 {
+			def := w.itemDef(e.inv[slot])
+			before := e.char.HP
+			w.useRecoveryField(e, e, slot, def, nil)
+			if recoverHP && residentMeat(def) {
+				after := e.char.HP
+				if after < 0 {
+					after = hp
+				}
+				if after > before {
+					w.sysMsg(e, fmt.Sprintf("经济：吃%s，恢复%d点耐久。", def.Name, after-before), colorWhite)
+				}
+			}
+			return true
+		}
+		if depleted && recoverHP {
+			if slot := w.residentRecoverySlot(e, false, false); slot >= 0 {
+				w.useRecoveryField(e, e, slot, w.itemDef(e.inv[slot]), nil)
+				return true
+			}
+		}
+	}
+	return preparing && !recoverHP && w.recoverResidentFieldPet(e)
 }
 
 func (w *World) residentNeedsClinic(e *entity) bool {
