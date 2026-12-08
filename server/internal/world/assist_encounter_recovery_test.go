@@ -1,6 +1,8 @@
 package world
 
 import (
+	"bytes"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -102,6 +104,10 @@ func TestWildEncounterRecoveryUsesEachActorsPolicy(t *testing.T) {
 					}
 				}
 				_, hold := e.fieldRecoveryPolicy()
+				encounterMode := wildEncounterGem
+				if mode == "resident_stationary" {
+					encounterMode = wildEncounterStationary
+				}
 				if resident {
 					// Resident scheduling can heal before a wild opportunity. The first
 					// partial heal must leave the hold active until the upper goal.
@@ -121,6 +127,13 @@ func TestWildEncounterRecoveryUsesEachActorsPolicy(t *testing.T) {
 					return
 				}
 				if resident {
+					status := e.residentEncounterRecoveryStatus()
+					if status == nil || status.Source != "script" || status.PauseBelow != pause || status.ResumeAt != resume ||
+						!status.Paused || status.Reason != "no_recovery" || status.PausedAtMS != now.UnixMilli() ||
+						status.BlockedAttempts != 1 || status.NoRecoveryAttempts != 1 ||
+						status.LastBlockedMode != encounterMode || status.FirstBattleAfterResume != nil {
+						t.Errorf("resident status should distinguish the script shortage before battle, got %+v", status)
+					}
 					w.stepResidentScript(e)
 					now = now.Add(6 * time.Minute)
 					w.stepResidentScript(e)
@@ -171,9 +184,26 @@ func TestWildEncounterRecoveryUsesEachActorsPolicy(t *testing.T) {
 					t.Errorf("selected mode did not resume at its recovery goal, HP=%d state=%+v", pet.HP, hold)
 				}
 				if resident {
+					status := e.residentEncounterRecoveryStatus()
+					if status == nil || status.Paused || status.Reason != "" || status.ResumedAtMS <= status.PausedAtMS ||
+						status.BlockedAttempts < 2 || status.NoRecoveryAttempts < 2 || status.FirstBattleAfterResume == nil ||
+						status.FirstBattleAfterResume.Mode != encounterMode ||
+						status.FirstBattleAfterResume.AtMS != now.UnixMilli() ||
+						e.fight == nil || status.FirstBattleAfterResume.ID != e.fight.room.no {
+						t.Errorf("resident status should record the actual first battle after auto-resume, got %+v", status)
+						return
+					}
 					w.stepResidentScript(e)
 					if e.aiActor.resident.script != run || !now.Before(run.waitUntil) || !now.Before(run.expires) {
 						t.Error("resuming the held encounter must restore the remaining wait")
+					}
+					now = now.Add(time.Second)
+					pet.HP = 1
+					w.tickFieldRecovery(e)
+					next := e.residentEncounterRecoveryStatus()
+					if next == nil || !next.Paused || next.Reason != "busy" || next.FirstBattleAfterResume != nil ||
+						next.LastCompleted == nil || next.LastCompleted.FirstBattleAfterResume != status.FirstBattleAfterResume {
+						t.Errorf("next hold must preserve the completed cycle between status polls, got %+v", next)
 					}
 				}
 				if !resident {
@@ -183,6 +213,24 @@ func TestWildEncounterRecoveryUsesEachActorsPolicy(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestResidentEncounterRecoveryStatusOmittedWhenPolicyDisabled(t *testing.T) {
+	var actor entity
+	status := actor.residentEncounterRecoveryStatus()
+	data, err := json.Marshal(ResidentStatus{EncounterRecovery: status})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status != nil || bytes.Contains(data, []byte("EncounterRecovery")) {
+		t.Fatalf("disabled field policy should preserve the existing JSON shape: %s", data)
+	}
+
+	actor.assist.fieldRecovery.setEncounterThresholds(20, 65)
+	if configured := actor.residentEncounterRecoveryStatus(); configured == nil ||
+		configured.Source != "assist" || configured.PauseBelow != 20 || configured.ResumeAt != 65 {
+		t.Errorf("default actor policy should be reported before the first encounter, got %+v", configured)
 	}
 }
 

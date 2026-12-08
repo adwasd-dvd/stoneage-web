@@ -2,6 +2,7 @@ package world
 
 import (
 	"testing"
+	"time"
 
 	"sa/server/internal/data"
 )
@@ -62,4 +63,66 @@ func TestFordePracticeFollowerFinishesNativeReturnAfterLeaderCrosses(t *testing.
 			t.Error("the follower should be back in Forde with its original active quest and item")
 		}
 	})
+}
+
+func TestFordePracticeReturnChangesCooldownOnlyForSafeExperience(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		xp, petXP int
+		unsafe    bool
+		cooldown  time.Duration
+	}{
+		{"productive", 500, 400, false, 2 * time.Minute},
+		{"no-pet-experience", 500, 0, false, 30 * time.Minute},
+		{"unsafe", 500, 400, true, 30 * time.Minute},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w, _, game := trainingCampaignTestWorld(t)
+			w.Do(func() {
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Error(err)
+					return
+				}
+				w.EnableAIResidentExpeditions()
+				w.Rules.EncounterRate = 0
+				profile := w.aiActors.profiles[aiCompanionProfiles]
+				e := w.placeAIActor(profile, 300, 264, 417)
+				e.char.Level, e.char.HP, e.char.Charm = 60, -1, 100
+				pet := w.petAt(e, e.pets.Battle)
+				if pet == nil {
+					t.Error("requires a resident battle pet")
+					return
+				}
+				pet.HP, pet.VariableAI = w.petMaxHP(pet), 10000
+				paper := w.newItem(game.Items[2507])
+				e.inv[data.EquipSlots] = paper
+				e.setEventNow(28)
+				returnDoor, found := w.residentFordePracticeReturn(e, aiWaypoint{x: e.x, y: e.y})
+				if !found {
+					t.Error("requires the real Forde return gate")
+					return
+				}
+				now, clock := w.now(), w.now
+				w.now = func() time.Time { return now }
+				defer func() { w.now = clock }()
+				w.beginResidentFordePractice(e, &residentFordePractice{
+					door: aiWaypoint{exitFloor: 300}, returnDoor: returnDoor, walkingBack: true,
+					battles: 1, xp: tt.xp, petXP: tt.petXP, unsafe: tt.unsafe,
+				})
+				for i := 0; i < 10 && e.floor != 5000; i++ {
+					e.stepTokens = 2
+					w.stepResidentFordePractice(e)
+				}
+				if e.floor != 5000 || e.inv[data.EquipSlots] != paper || !e.eventNow(28) {
+					t.Error("return changed the native trip or the protected quest state")
+				}
+				if got := profile.resident.training.nextFordePractice.Sub(now); got != tt.cooldown {
+					t.Errorf("next practice check in %v, want %v", got, tt.cooldown)
+				}
+			})
+			if w.Panics() != 0 {
+				t.Error("native return regression panicked")
+			}
+		})
+	}
 }
