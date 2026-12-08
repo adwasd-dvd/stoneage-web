@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -54,6 +55,75 @@ func TestPlayerAssistCompletesNativeFiveBrothers(t *testing.T) {
 		{id: "five-brothers", floor: 2000, x: 91, y: 90, event: 31, reward: 2525,
 			feathers: []int{5000}, used: []int{2517}, guardFloors: []int{31706}, resumeTrial: true},
 	})
+}
+
+func TestPlayerQuestFeatherPreservesOtherQuestItems(t *testing.T) {
+	for _, tc := range []struct {
+		id          string
+		destination int
+		count       int
+		protected   int
+	}{
+		{"quest:five-brothers", 5000, 1, 2609},
+		{caveCampaignID, 1400, 2, 2704},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			w, db, game := setup(t)
+			c := newChar(t, db, "quest-feather", 2000, 91, 90)
+			client := &fakeClient{}
+			w.Enter(c, client)
+			id := int(c.ID)
+			var protectedSlot int
+			w.Do(func() {
+				e := w.players[id]
+				e.char.Level, e.char.HP = 100, -1
+				e.setEventDone(4)
+				for _, def := range game.Items {
+					if playerFeatherFits(e, def, tc.destination) {
+						for range tc.count {
+							w.addItem(e.inv, w.newItem(def))
+						}
+						break
+					}
+				}
+				protectedSlot = w.addItem(e.inv, w.newItem(game.Items[tc.protected]))
+			})
+			w.AssistCatalog(id)
+			list, ok := find[*proto.AssistCatalog](client.take())
+			if !ok || !slices.ContainsFunc(list.Scripts, func(entry proto.AssistScript) bool {
+				return entry.ID == tc.id && strings.Contains(entry.Reason, "飞行会移除其他任务物品")
+			}) {
+				t.Error("catalog did not explain that this departure would remove a quest item")
+			}
+
+			w.Do(func() { w.players[id].inv[protectedSlot] = nil })
+			w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: tc.id, ConfirmTicket: true})
+			w.Do(func() {
+				e := w.players[id]
+				if e.assistTask == nil || e.assistTask.state != "running" {
+					t.Fatal("the original task did not start with an authorized feather")
+				}
+				protectedSlot = w.addItem(e.inv, w.newItem(game.Items[tc.protected]))
+				w.tickPlayerAssistTasks()
+				if e.floor != 2000 || !w.hasItem(e, tc.protected) ||
+					w.residentQuestFeatherCount(e, fmt.Sprintf("feather:%d", tc.destination)) != tc.count ||
+					e.assistTask == nil || e.assistTask.state != "paused" ||
+					!strings.Contains(e.assistTask.detail, "飞行会移除其他任务物品") {
+					t.Fatal("automated departure did not preserve both the feather and the newly acquired quest item")
+				}
+				e.inv[protectedSlot] = nil
+			})
+			w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ID: tc.id, ConfirmTicket: true})
+			w.Do(func() {
+				w.tickPlayerAssistTasks()
+				e := w.players[id]
+				if e.floor != tc.destination ||
+					w.residentQuestFeatherCount(e, fmt.Sprintf("feather:%d", tc.destination)) != tc.count-1 {
+					t.Error("task did not resume native travel and spend exactly one feather after the conflict cleared")
+				}
+			})
+		})
+	}
 }
 
 func checkPlayerAssistQuestBattles(t *testing.T, cases []nativeAssistQuestCase) {

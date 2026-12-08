@@ -22,7 +22,7 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 	featherRoute := stepOK && step.Target.Action == "feather"
 	if plan.StartFeather <= 0 && !featherRoute || e.floor != r.circuit.villageFloor || e.char.Level < plan.Level ||
 		e.eventNow(plan.Event) && !w.canResumeFiveBrothersByFeather(e, plan) && !featherRoute ||
-		w.nativeActivityComplete(e, plan) || r.returning || e.party != nil || e.bus != nil ||
+		w.nativeActivityComplete(e, plan) || w.questFeatherWouldDiscardItems(e) || r.returning || e.party != nil || e.bus != nil ||
 		residentHasFreight(e) || !r.livelihoodDue().IsZero() || !e.eventNow(plan.Event) && !plan.EntryReady(e.eventDone) {
 		return residentQuestFare{}, false
 	}

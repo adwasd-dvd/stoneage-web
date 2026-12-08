@@ -722,6 +722,21 @@ func TestResidentUsesNativeRecallAndFeather(t *testing.T) {
 		if !w.travelAIResident(e) || e.floor != home.Floor || e.x != home.X || e.y != home.Y {
 			t.Error("resident did not return to its native record point")
 		}
+		feather := w.newItem(game.Items[13062])
+		e.inv[data.EquipSlots] = feather
+		w.placeOnFloor(e, 300, 528, 149, 0)
+		r.nextTravel = time.Time{}
+		if !w.travelAIResident(e) || e.floor != home.Floor || e.inv[data.EquipSlots] != feather {
+			t.Fatal("return from Giiru should keep the feather when native recall succeeds")
+		}
+		crystal := w.newItem(game.Items[2517])
+		e.inv[data.EquipSlots+1] = crystal
+		w.placeOnFloor(e, 300, 528, 149, 0)
+		r.nextTravel = time.Time{}
+		if !w.travelAIResident(e) || e.floor != fishingVillage || e.inv[data.EquipSlots] != nil || e.inv[data.EquipSlots+1] != crystal {
+			t.Fatal("a blocked recall should use the village feather and preserve the quest item")
+		}
+		e.inv[data.EquipSlots+1] = nil
 		w.placeOnFloor(e, fishingOutskirts, 156, 628, 0)
 		e.inv[data.EquipSlots] = w.newItem(game.Items[13042])
 		if !w.useResidentFeather(e, nil) || e.floor != fishingVillage || e.inv[data.EquipSlots] != nil {
