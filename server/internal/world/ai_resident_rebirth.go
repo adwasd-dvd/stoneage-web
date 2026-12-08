@@ -1,6 +1,9 @@
 package world
 
-import "sa/server/internal/activities"
+import (
+	"fmt"
+	"sa/server/internal/activities"
+)
 
 const spiritKingFloor = 32021
 
@@ -71,4 +74,42 @@ func (w *World) runCharacterRebirthDialogue(e, n *entity) bool {
 	}
 	e.window = nil
 	return e.char.Trans == before+1
+}
+
+// Reserve space for the first guardian during a village visit after the four caves.
+func (w *World) prepareResidentGuardianSlot(e *entity) bool {
+	r := e.aiActor.resident
+	if e.char.Trans != 0 || e.char.Level < transMinLevel || e.pets.freeCount() != 0 ||
+		r.script != nil || r.returning || e.busy() || e.party != nil || residentHasFreight(e) ||
+		(e.floor != r.circuit.villageFloor && e.floor != r.circuit.petShopFloor) {
+		return false
+	}
+	for _, event := range transNeedEvents {
+		if !e.eventDone(event) {
+			return false
+		}
+	}
+	slot := -1
+	for i, pet := range e.pets.Pets {
+		if pet.TempNo == transGuardians[0] {
+			return false
+		}
+		if pet.TempNo < 1 || pet.TempNo > 3 || pet.Trans != 0 || pet.EventPet || pet.FreeName != "" ||
+			pet.CommissionID != 0 || w.residentDepositSlot(e, pet.Name) != i {
+			continue
+		}
+		if slot < 0 || pet.Level < e.pets.Pets[slot].Level {
+			slot = i
+		}
+	}
+	if slot < 0 {
+		return false
+	}
+	name, before := e.pets.Pets[slot].displayName(), e.char.Gold
+	stored, reason := w.residentPetPoolStep(e, slot)
+	if stored {
+		w.recordAIProfile(e.aiActor, "转生准备", fmt.Sprintf("寄放%s，为地守护兽留位，实付 %d 石币", name, before-e.char.Gold))
+		w.saveAIActor(e)
+	}
+	return reason == ""
 }
