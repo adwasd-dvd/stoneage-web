@@ -133,10 +133,15 @@ func (w *World) residentBestTownSale(e *entity) (residentShopOffer, aiWaypoint) 
 	return best, door
 }
 
-// In Chinui, a local clinic exit does not lead to the distant home buyer.
+// A clinic exit along the sea corridor does not lead to the distant home buyer.
 // Defer optional sales when protected quest items rule out the available return.
-func (w *World) residentDeferChinuiMarketReturn(e *entity, shortfall int) bool {
-	if shortfall > 0 || (e.floor != 40 && e.floor != 6000 && e.floor != 6005) {
+func (w *World) residentDeferProtectedSeaMarketReturn(e *entity, shortfall int) bool {
+	switch e.floor {
+	case 40, 6000, 6005, 31301, 5000, 5005:
+	default:
+		return false
+	}
+	if shortfall > 0 {
 		return false
 	}
 	c := e.aiActor.resident.circuit
