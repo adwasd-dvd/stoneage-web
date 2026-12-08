@@ -45,12 +45,16 @@ type residentAssistTravel struct {
 }
 
 func (w *World) walkResidentAssistTravel(e *entity, goal aiWaypoint, source string, limit int) {
+	w.trackResidentAssistTravel(e, source, limit, func() { w.walkAIResident(e, goal) })
+}
+
+func (w *World) trackResidentAssistTravel(e *entity, source string, limit int, walk func()) {
 	travel := &e.aiActor.resident.assistTravel
 	if e.party != nil || travel.source != source {
 		*travel = residentAssistTravel{source: source, limit: limit}
 	}
 	travel.observing = e.party == nil
-	w.walkAIResident(e, goal)
+	walk()
 	travel.observing = false
 }
 

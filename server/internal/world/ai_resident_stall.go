@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
@@ -185,7 +186,10 @@ func (w *World) residentStallFacts(e *entity, stall residentStall) *residentStal
 		})
 	}
 	for _, plan := range residentActivities {
-		if !e.eventNow(plan.Event) || w.nativeActivityComplete(e, plan) {
+		activeStage := e.eventNow(plan.Event) || slices.ContainsFunc(plan.Stage, func(stage activities.Stage) bool {
+			return stage.DialogueEvent > 0 && e.eventNow(stage.DialogueEvent)
+		})
+		if !activeStage || w.nativeActivityComplete(e, plan) {
 			continue
 		}
 		entry := proto.AssistScript{ID: playerQuestPrefix + plan.ID, Title: plan.Title}
