@@ -201,7 +201,8 @@ func (w *World) residentBattleSpirit(e *entity, player *battle.Fighter) *battle.
 	mountUrgent := mountHP > 0 && mountHP*5 < player.Ride.MaxHP*2
 	if hp*5 >= player.MaxHP*3 && !mountUrgent {
 		pet := e.fight.b.F[e.fight.slot+5]
-		if !residentBattlePetAtRisk(e.fight, pet) || player.HP*4 < player.MaxHP*3 {
+		playerAtRisk := player.HP*4 < player.MaxHP*3 && (e.fight.room.pvp || residentConcentratedPressure(e.fight, player, -1) >= hp)
+		if playerAtRisk || !residentBattlePetAtRisk(e.fight, pet) {
 			return nil
 		}
 		target = pet
