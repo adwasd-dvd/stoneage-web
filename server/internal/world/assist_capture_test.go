@@ -173,22 +173,43 @@ func testPlayerAssistCaptureStarts(t *testing.T, starts []assistCaptureStart, vi
 					}
 				})
 			}
+			var captureTask *playerAssistTask
 			if fromFlight {
-				if listed.Ticket != game.Items[goldFlightTicket].Name {
+				ticket := game.Items[goldFlightTicket].Name
+				if listed.Ticket != ticket {
 					t.Fatal("capture catalog did not disclose the airport ticket")
 				}
-				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "start", ConfirmItems: materials})
-				w.Do(func() {
-					w.tickPlayerAssistTasks()
-					e := w.players[id]
-					if e.assistTask == nil || e.assistTask.state != "paused" || e.floor != fishingVillage ||
-						w.countItem(e, goldFlightTicket) != 2 || w.countItem(e, materials[0]) != 1 {
-						t.Error("unconfirmed flight did not pause with both tickets and the capture material intact")
+				checkUnconfirmedFlight := func() {
+					t.Helper()
+					w.Do(func() {
+						w.tickPlayerAssistTasks()
+						e := w.players[id]
+						if e.assistTask == nil || e.assistTask.state != "paused" || e.floor != fishingVillage ||
+							w.countItem(e, goldFlightTicket) != 2 || w.countItem(e, materials[0]) != 1 {
+							t.Error("unconfirmed flight did not pause with both tickets and the capture material intact")
+						}
+						if captureTask == nil {
+							captureTask = e.assistTask
+						}
+					})
+					if !slices.ContainsFunc(client.take(), func(message proto.Message) bool {
+						status, ok := message.(*proto.AssistTaskStatus)
+						return ok && status.ID == tc.id && status.State == "paused" && status.Ticket == ticket+"（消耗 1 张）"
+					}) {
+						t.Error("capture pause did not request approval for the original airport ticket")
 					}
-				})
-				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "stop"})
+				}
+				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "start", ConfirmItems: materials})
+				checkUnconfirmedFlight()
+				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "resume"})
+				checkUnconfirmedFlight()
+				if t.Failed() {
+					return
+				}
+				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "resume", ConfirmTicket: true})
+			} else {
+				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "start", ConfirmItems: materials})
 			}
-			w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "start", ConfirmItems: materials, ConfirmTicket: fromFlight})
 			w.Do(func() {
 				e := w.players[id]
 				now, clock := w.now(), w.now
@@ -224,7 +245,7 @@ func testPlayerAssistCaptureStarts(t *testing.T, starts []assistCaptureStart, vi
 					t.Errorf("failed to reach the native area from the verified departure: floor=%d x=%d y=%d task=%+v", e.floor, e.x, e.y, task)
 					return
 				}
-				if fromFlight && (task.training != nil || w.countItem(e, goldFlightTicket) != 1) {
+				if fromFlight && (task != captureTask || task.training != nil || w.countItem(e, goldFlightTicket) != 1) {
 					t.Error("the capture must leave the flight stage and use exactly one native ticket")
 				}
 				// Find a reproducible native rare spawn without replacing the enemy table.
@@ -320,6 +341,35 @@ func testPlayerAssistCaptureStarts(t *testing.T, starts []assistCaptureStart, vi
 			})
 			if w.Panics() != 0 {
 				t.Fatal("a native capture tick panicked")
+			}
+			if fromFlight && !t.Failed() {
+				select {
+				case <-w.Leave(id, client):
+				case <-time.After(5 * time.Second):
+					t.Fatal("native capture logout did not finish saving")
+				}
+				saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				pets := parsePets(saved.Pets)
+				if saved.Floor != 60054 || !slices.ContainsFunc(pets.Pets[:], func(pet *Pet) bool {
+					return pet != nil && pet.TempNo == 812 && pet.GetLevel == 1
+				}) {
+					t.Error("the captured level 1 pet did not survive logout")
+				}
+				tickets := 0
+				for _, item := range parseInventory(saved.Items) {
+					if item != nil && item.ID == goldFlightTicket {
+						tickets += item.count()
+					}
+					if item != nil && slices.Contains(materials, item.ID) {
+						t.Error("the consumed capture material reappeared on load")
+					}
+				}
+				if tickets != 1 {
+					t.Errorf("expected exactly one remaining native ticket in the save, got %d", tickets)
+				}
 			}
 		})
 	}
