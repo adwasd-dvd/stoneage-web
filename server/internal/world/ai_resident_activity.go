@@ -218,7 +218,7 @@ func (w *World) pursueResidentActivity(e *entity, id string) bool {
 			slot := w.residentSpareRiteSupply(e)
 			for i := data.EquipSlots; i < data.ItemSlots; i++ {
 				item := e.inv[i]
-				if item != nil && !item.QuestReward && !item.Merged && (item.ID == 1236 || item.ID == 1237) {
+				if item != nil && !item.QuestReward && !item.Merged && item.ID >= 1235 && item.ID <= 1238 && item.count() == 1 {
 					slot = i
 					break
 				}
