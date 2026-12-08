@@ -10,6 +10,16 @@ import (
 )
 
 func TestDodoNpcUsesNativeDuelPointSettlement(t *testing.T) {
+	t.Run("all defeated", func(t *testing.T) {
+		testDodoNpcDuelPointSettlement(t, false)
+	})
+	t.Run("one escapes", func(t *testing.T) {
+		testDodoNpcDuelPointSettlement(t, true)
+	})
+}
+
+func testDodoNpcDuelPointSettlement(t *testing.T, enemyEscapes bool) {
+	t.Helper()
 	w, db, game := setup(t)
 	if game.Floors[60067] == nil || game.Battle.Enemies[10476] == nil {
 		t.Skip("load game data including the Dodo encounter")
@@ -29,6 +39,7 @@ func TestDodoNpcUsesNativeDuelPointSettlement(t *testing.T) {
 	client.take()
 	talkYes(t, w, id, client, npc)
 	foes := 0
+	var runner *battle.Fighter
 	w.Do(func() {
 		ft := w.players[id].fight
 		if ft == nil || ft.room.npc != npc || !ft.b.DuelPointBattle {
@@ -41,6 +52,15 @@ func TestDodoNpcUsesNativeDuelPointSettlement(t *testing.T) {
 				continue
 			}
 			foes++
+			// Control tactics only in the fight. The original NPC and enemies
+			// still supply the duel mode, points and exit rewards.
+			enemy.Tactics = "gu:100"
+			if enemyEscapes && enemy.Slot == 15 {
+				runner = enemy
+				enemy.Tactics = "es:100"
+				// Make the PvE escape roll certain against the Lv.100 hero.
+				enemy.Level = 150
+			}
 			if enemy.Seed != nil && (enemy.Seed.EnemyID == 10476 || enemy.Seed.EnemyID == 10477) && enemy.DuelPoints == 1 {
 				dogs++
 			}
@@ -50,11 +70,18 @@ func TestDodoNpcUsesNativeDuelPointSettlement(t *testing.T) {
 		}
 		f := ft.b.F[ft.slot]
 		// A strong controlled fighter isolates NPC settlement from character build.
-		f.FixAtk, f.FixDef, f.FixQuick = 50000, 50000, 10000
+		f.FixAtk, f.FixDef, f.FixQuick = 50000, 150, 10000
 		f.HP, f.MaxHP = 300000, 300000
 	})
 	if t.Failed() {
 		return
+	}
+	if foes != 9 || (enemyEscapes && runner == nil) {
+		t.Fatalf("expected the original nine enemy slots, got %d (runner=%t)", foes, runner != nil)
+	}
+	wantDelta := foes
+	if enemyEscapes {
+		wantDelta--
 	}
 	var end *proto.BattleEnd
 	var result *proto.DuelResult
@@ -67,7 +94,7 @@ func TestDodoNpcUsesNativeDuelPointSettlement(t *testing.T) {
 				return
 			}
 			for _, f := range ft.b.F {
-				if f != nil && f.Enemy() && f.Alive() {
+				if f != nil && f != runner && f.Enemy() && f.Alive() {
 					target = f.Slot
 					return
 				}
@@ -86,15 +113,18 @@ func TestDodoNpcUsesNativeDuelPointSettlement(t *testing.T) {
 		}
 	}
 	if end == nil || end.Result != "win" || end.Exp != 0 || len(end.Items) != 0 ||
-		result == nil || result.Delta != foes || result.DP != 100+foes || !arriving {
+		result == nil || result.Delta != wantDelta || result.DP != 100+wantDelta || !arriving {
 		t.Fatalf("native NPC result: battle=%+v points=%+v reached next floor=%t foes=%d", end, result, arriving, foes)
+	}
+	if runner != nil && (!runner.Escaped || runner.HP <= 0) {
+		t.Fatalf("expected a live enemy to escape, escaped=%t HP=%d", runner.Escaped, runner.HP)
 	}
 	w.Leave(id, client)
 	if !w.Flush(3 * time.Second) {
 		t.Fatal("Dodo reward save did not finish")
 	}
 	stored, err := db.GetCharacter(t.Context(), hero.AccountID, hero.ID)
-	if err != nil || stored.DP != 100+foes || stored.Gold != 850 || stored.Exp != 0 || stored.Floor != 60068 {
+	if err != nil || stored.DP != 100+wantDelta || stored.Gold != 850 || stored.Exp != 0 || stored.Floor != 60068 {
 		t.Fatalf("saved NPC result: DP=%d gold=%d XP=%d floor=%d error=%v", stored.DP, stored.Gold, stored.Exp, stored.Floor, err)
 	}
 }
