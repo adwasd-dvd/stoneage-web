@@ -1310,22 +1310,24 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 		d.HP, e.Dead, cont = 0, true, false
 		d.KilledBy, d.KilledRide = a.Slot, a.riding() || attackerMounted
 	}
-	// 击飞（BATTLE_DamageSub 的 IsUltimate / BENT_FLG_ULTIMATE）：一下 ≥ 最大 HP × 1.2 + 20 直接击飞（2）；
-	// 否则只累计低于零的溢出伤害（CHAR_WORKULTIMATE）。雷尔不会被击飞（_PETSKILL_LER）。
+	// BATTLE_DamageSub calculates flight from the full hit or accumulated overkill.
+	// BATTLE_DefDieType only emits flight if the fighter actually ran out of HP.
 	if full > 0 && !o.professionEnragePet && d.Sprite != 101813 && d.Sprite != 101814 {
 		threshold := 6*d.MaxHP + 100
+		flight := 0
 		if full*5 >= threshold {
-			e.Fly = 2
+			flight = 2
 		} else if overkill > 0 {
 			d.ultimate += overkill
 			if d.ultimate*5 >= threshold {
-				e.Fly = 1
+				flight = 1
 			}
 		}
-		if e.Fly > 0 {
+		if flight > 0 {
 			d.ultimate = 0
-			d.HP, d.Flown, e.Dead, cont = 0, true, true, false
-			d.KilledBy, d.KilledRide = a.Slot, a.riding() || attackerMounted
+			if e.Dead {
+				e.Fly, d.Flown = flight, true
+			}
 		}
 	}
 	status, turns, statusOffset := o.status, o.turns, 30
