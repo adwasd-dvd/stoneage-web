@@ -82,6 +82,36 @@ func TestResidentLearnsNativeAdultRiteHandoff(t *testing.T) {
 	if t.Failed() {
 		return
 	}
+	w.Do(func() {
+		clock := w.now
+		w.now = func() time.Time { return time.Unix(workflow.LastObserved+1, 0) }
+		defer func() { w.now = clock }()
+		observer := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 100, 509, 592)
+		defer w.removeAIActor(observer.aiActor)
+		// Each slice is a different route already witnessed on the way to the
+		// native ceremony. Deliberately publish more than the catalogue holds.
+		walks := 0
+		for _, entrance := range workflow.Approach {
+			for start := 0; start+4 <= len(entrance.Trace) && walks <= learnedAssistRouteLimit; start++ {
+				trace := entrance.Trace[start : start+4]
+				if w.publishAssistJourney(observer, "routine walk", trace) {
+					walks++
+				}
+			}
+		}
+		if walks <= learnedAssistRouteLimit || len(w.learnedJourneys) != learnedAssistRouteLimit {
+			t.Errorf("did not exercise a full catalogue: %d walks, %d entries", walks, len(w.learnedJourneys))
+		}
+		if _, found := w.learnedJourneys[workflow.ID]; !found {
+			t.Error("ordinary walks evicted the complete native rite")
+		}
+		if _, found := w.learnedJourneys[route.ID]; !found {
+			t.Error("ordinary walks evicted the native bead hand-in")
+		}
+	})
+	if t.Failed() {
+		return
+	}
 	t.Logf("resident generated a coherent %d-stage adult rite with %d native entrances and %d observed moves",
 		len(workflow.Workflow), len(workflow.Approach), workflow.walkSteps())
 	saved := make(chan struct{})
