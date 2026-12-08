@@ -1266,3 +1266,47 @@ func TestFixedShinkuMakesRoomForPhoenixFeather(t *testing.T) {
 		}
 	})
 }
+
+func TestFixedResidentRuriAfterPaidArrival(t *testing.T) {
+	catalog := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if catalog == "" {
+		t.Skip("requires the native script catalog")
+	}
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.EnableFixedResidentLevelingCampaign()
+		if _, err := w.LoadAIResidentScripts(catalog); err != nil {
+			t.Error(err)
+			return
+		}
+		w.Rules.EncounterRate = 0
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.key = "ai-player:v1:1:reef"
+		e := w.placeAIActor(p, 3400, 63, 48)
+		e.char.Level, e.char.Trans, e.char.Gold = 103, 2, 99600
+		e.setEventDone(4)
+		e.setEventDone(40)
+		now := w.now()
+		w.now = func() time.Time { return now }
+		for range 600 {
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			if e.eventNow(39) {
+				break
+			}
+			if p.resident.script != nil {
+				w.stepResidentScript(e)
+			} else {
+				w.stepAIResident(e)
+			}
+		}
+		if !e.eventNow(39) || e.char.Gold != 99600 {
+			t.Errorf("Ruri acceptance after landing: floor=%d pos=(%d,%d) gold=%d goal=%s", e.floor, e.x, e.y, e.char.Gold, p.goal)
+		}
+	})
+}
