@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
@@ -121,9 +122,10 @@ func TestResidentRecruitmentHumanPriorityAndNativePartyCapacity(t *testing.T) {
 }
 
 func TestHumanRecruitmentLearnsNativeWalkOnlyAfterPracticeExperience(t *testing.T) {
-	w, db, _ := setup(t)
+	w, db, game := setup(t)
 	start := assistRoutePoint{100, 509, 592}
 	char := newChar(t, db, "带队学习", start.Floor, start.X, start.Y)
+	char.Level, char.Vital, char.Str, char.Tgh, char.Dex = 5, 500, 500, 500, 500
 	w.Enter(char, &fakeClient{})
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -136,6 +138,7 @@ func TestHumanRecruitmentLearnsNativeWalkOnlyAfterPracticeExperience(t *testing.
 		defer func() { w.now = clock }()
 		w.Rules.EncounterRate = 0
 		leader := w.players[int(char.ID)]
+		leader.char.HP = -1
 		peer := w.spawnAIActor(w.aiActors.profiles[aiCompanionProfiles], leader, 1)
 		if peer == nil {
 			t.Error("could not place a nearby resident")
@@ -143,24 +146,55 @@ func TestHumanRecruitmentLearnsNativeWalkOnlyAfterPracticeExperience(t *testing.
 		}
 		w.attachCompanion(leader, peer.aiActor)
 		peer.aiActor.resident.recruitmentLearning = true
+		peer.char.Level, peer.char.Vital, peer.char.Str, peer.char.Tgh, peer.char.Dex = 5, 500, 500, 500, 500
+		peer.char.HP = -1
 		steps := w.searchAIResidentPath(leader, leader.x, leader.y, aiWaypoint{x: 534, y: 604}, 64)
 		if len(steps) < 4 {
 			t.Error("expected a real public walking path")
 			return
 		}
-		for _, dir := range steps[:4] {
+		var area *data.EncountArea
+		for i, dir := range steps {
 			now = now.Add(time.Second)
 			leader.stepTokens = StepBurst
 			w.movePlayer(leader, leader.x, leader.y, dir)
+			if i >= 3 {
+				area = game.Battle.AreaAt(leader.floor, leader.x, leader.y)
+				if area != nil {
+					break
+				}
+			}
 		}
-		room := &battleRoom{members: []*entity{leader, peer}, practiceArea: &data.EncountArea{Floor: start.Floor}}
-		w.settleHumanRecruitmentPractice(peer, room, 0)
 		if len(w.learnedJourneys) != 0 || len(w.learnedRoutes) != 0 {
 			t.Error("an unverified walk must not be added to the shared catalogue")
 		}
-		w.settleHumanRecruitmentPractice(peer, room, 10)
-		if len(w.learnedJourneys) != 1 || len(w.learnedRoutes) != 1 {
-			t.Error("a real walk with awarded practice experience must be reusable from both entries")
+		if area == nil {
+			t.Error("walk must end inside an original encounter region")
+			return
+		}
+		w.Rules.ShareExp = true
+		before := peer.char.Exp
+		w.startWildBattle(leader, area, wildEncounterWalking)
+		if leader.fight == nil || peer.fight == nil || leader.fight.room != peer.fight.room {
+			t.Error("native encounter must include the human and recruited resident")
+			return
+		}
+		for i := 0; i < 20 && leader.fight != nil; i++ {
+			room := leader.fight.room
+			for _, foe := range room.b.F[battle.SideOffset:] {
+				if !foe.Alive() {
+					continue
+				}
+				for _, member := range room.members {
+					member.fight.cmd = &battle.Command{Kind: battle.Attack, Target: foe.Slot}
+					member.fight.petCmd = &battle.Command{Kind: battle.Attack, Target: foe.Slot}
+				}
+				w.tryResolve(room)
+				break
+			}
+		}
+		if leader.fight != nil || peer.char.Exp <= before || len(w.learnedJourneys) != 1 || len(w.learnedRoutes) != 1 {
+			t.Error("native team victory must award experience and publish a route reusable by both entries")
 		}
 	})
 }
