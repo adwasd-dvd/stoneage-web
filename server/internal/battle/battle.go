@@ -165,7 +165,7 @@ type Fighter struct {
 	AttackMin, AttackMax int
 
 	Escaped bool
-	// Flown：被击飞（BENT_FLG_ULTIMATE，battle_event.c BATTLE_DamageSub）：一下伤害 ≥ 最大 HP × 1.2 + 20，或这场累计的伤害（ultimate）到了，
+	// Flown：被击飞（BENT_FLG_ULTIMATE，battle_event.c BATTLE_DamageSub）：一下伤害 ≥ 最大 HP × 1.2 + 20，或累计溢出的伤害（ultimate）达到该值，
 	// 算倒下而且直接离开战斗（世界层 flownHome / afterTurn）；雷尔（101813 / 101814）不会被击飞
 	Flown    bool
 	ultimate int
@@ -1252,18 +1252,22 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 		d.Ride.Fell, e.Fall = true, true
 	}
 	d.HP -= dmg
+	overkill := max(0, -d.HP)
 	if d.HP <= 0 {
 		d.HP, e.Dead, cont = 0, true, false
 		d.KilledBy, d.KilledRide = a.Slot, a.riding() || attackerMounted
 	}
 	// 击飞（BATTLE_DamageSub 的 IsUltimate / BENT_FLG_ULTIMATE）：一下 ≥ 最大 HP × 1.2 + 20 直接击飞（2）；
-	// 否则累计这场挨的伤害（CHAR_WORKULTIMATE），到了也击飞（1）。雷尔不会被击飞（_PETSKILL_LER）。
+	// 否则只累计低于零的溢出伤害（CHAR_WORKULTIMATE）。雷尔不会被击飞（_PETSKILL_LER）。
 	if full > 0 && !o.professionEnragePet && d.Sprite != 101813 && d.Sprite != 101814 {
-		thr := int(float64(d.MaxHP)*1.2 + 20)
-		if full >= thr {
+		threshold := 6*d.MaxHP + 100
+		if full*5 >= threshold {
 			e.Fly = 2
-		} else if d.ultimate += dmg; d.ultimate >= thr {
-			e.Fly = 1
+		} else if overkill > 0 {
+			d.ultimate += overkill
+			if d.ultimate*5 >= threshold {
+				e.Fly = 1
+			}
 		}
 		if e.Fly > 0 {
 			d.ultimate = 0

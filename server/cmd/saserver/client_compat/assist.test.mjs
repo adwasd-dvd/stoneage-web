@@ -21,6 +21,12 @@ test("quick battle uses the resolved target and HP, including a guard and a heal
   healed.set(11, { ...hit.get(11), hp: 18 });
   assert.match(quickBattleAction({ kind: "heal", actor: 0, target: 11 }, hit, healed).text, /护卫 \+18 HP/);
   assert.equal(quickBattleAction({ kind: "guard", actor: 0, target: 0 }, healed, healed).text, "队长 · 防御");
+  const fly = quickBattleAction({ kind: "attack", actor: 0, target: 10, fly: 2 }, initial, hit, 11);
+  assert.equal(fly.target, 11);
+  assert.match(fly.text, /护卫 被击飞/);
+  const reflected = quickBattleAction({ kind: "attack", actor: 0, target: 10, result: "reflect", fly: 2 }, initial, hit);
+  assert.equal(reflected.target, 0);
+  assert.match(reflected.text, /队长 被击飞/);
 });
 
 function harness() {
