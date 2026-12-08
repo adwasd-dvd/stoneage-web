@@ -42,6 +42,10 @@ func (w *World) LoadAssistJourneys(line int) {
 			continue
 		}
 		action := route.Activity
+		if route.Source == jiajiaCavernApproachSource && !validJiajiaCavernApproach(route.Trace) {
+			delete(w.learnedJourneys, id)
+			continue
+		}
 		if len(route.Approach) != 0 || len(route.OtherApproaches) != 0 || (route.Guard || route.MobileContact != nil) && action == nil || !w.validAssistJourney(route.Trace) || id != route.stableID() ||
 			action != nil && (route.Source != learnedActionSource(*action, route.Guard) || route.Observations <= 0 ||
 				!w.validLearnedAssistActivity(route.Trace, *action, route.Guard, route.MobileContact)) {
@@ -56,6 +60,10 @@ func assistJourneyID(trace []assistRouteMove) string {
 }
 
 func (route learnedAssistRoute) stableID() string {
+	if route.Source == jiajiaCavernApproachSource {
+		key := sha256.Sum256([]byte(route.Source))
+		return fmt.Sprintf("journey-%x", key[:8])
+	}
 	if route.Practice != nil {
 		key := sha256.Sum256([]byte(fmt.Sprintf("practice:%v:%v", route.Trace[0].From, *route.Practice)))
 		return fmt.Sprintf("journey-%x", key[:8])
@@ -140,7 +148,7 @@ func (route learnedAssistRoute) retentionPriority() int {
 	switch {
 	case len(route.Workflow) != 0:
 		return 2
-	case route.Activity != nil || route.Practice != nil:
+	case route.Activity != nil || route.Practice != nil || route.Source == jiajiaCavernApproachSource:
 		return 1
 	default:
 		return 0
@@ -280,8 +288,12 @@ func (w *World) playerJourneyEntry(e *entity, route learnedAssistRoute) proto.As
 			}
 		}
 	}
-	if route.Source == namidaReturnAssistSource {
-		entry.Purpose = "沿已走通的公共道路进入海底洞窟，后续关卡仍需原生通行证"
+	if route.Source == namidaReturnAssistSource || route.Source == jiajiaCavernApproachSource {
+		if route.Source == jiajiaCavernApproachSource {
+			entry.Purpose = "从加加村沿原生村门接上海底洞窟返程线，到公共道路汇合点后停止"
+		} else {
+			entry.Purpose = "沿已走通的公共道路进入海底洞窟，后续关卡仍需原生通行证"
+		}
 		if entry.Reason == "" && w.residentNamidaReturnGate(e) == nil {
 			entry.Reason = "请先准备海底洞窟返程通行证"
 		}
