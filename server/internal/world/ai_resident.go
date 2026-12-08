@@ -297,7 +297,7 @@ func (w *World) stepAIResident(e *entity) {
 		w.stepResidentScript(e)
 		return
 	}
-	if w.aiActors.residentRescue && w.residentDeliveryStep(e) {
+	if w.aiActors.residentRescue && (w.stepResidentRebirthFare(e) || w.residentDeliveryStep(e)) {
 		return
 	}
 	if w.aiActors.adaptiveTraining && r.freightWalkHome && w.stepResidentFreightWalkHome(e) {
