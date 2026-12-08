@@ -103,9 +103,11 @@ func characterRebirthPets(e *entity) []*Pet {
 // side of the floor, since several floors recur on the route.
 func (w *World) playerRebirthTravel(e *entity) (activities.Step, bool) {
 	step := activities.Step{Task: "前往吉鲁岛西侧"}
-	if e.floor == fishingVillage {
+	if e.floor != 5000 && w.playerAtCaveDeparture(e) && !noWarpFloors[e.floor] {
 		step.Target = activities.Route{Floor: e.floor, To: 5000, Action: "feather"}
-		if _, item := w.playerHeldFeather(e, 5000); item == nil {
+		if w.questFeatherWouldDiscardItems(e) {
+			step.Blocked = "羽毛飞行会移除其他任务物品，请先手动处理后再继续人物转生"
+		} else if _, item := w.playerHeldFeather(e, 5000); item == nil {
 			step.Blocked = "请先准备前往福尔德村的精灵羽毛"
 		}
 		return step, true
@@ -179,11 +181,12 @@ func (w *World) playerRebirthApproach(e *entity) (activities.Plan, activities.St
 
 func (w *World) playerAssistRebirthEntry(e *entity) proto.AssistScript {
 	reason := w.characterRebirthQualification(e)
+	var approach activities.Step
 	if reason == "" {
 		if e.floor == spiritKingFloor {
 			_, reason = w.characterRebirthReadiness(e)
 		} else {
-			_, _, reason = w.playerRebirthApproach(e)
+			_, approach, reason = w.playerRebirthApproach(e)
 		}
 	}
 	if reason == "" && e.char.Points > 0 {
@@ -192,8 +195,8 @@ func (w *World) playerAssistRebirthEntry(e *entity) proto.AssistScript {
 	entry := proto.AssistScript{ID: residentRebirthScript.ID, Title: residentRebirthScript.Title, Category: "转生", Native: true, Reason: reason,
 		Purpose: "核对四大洞和本次转生资格，与精灵王完成原生转生，返回出生村",
 		Steps:   []string{"核对四大洞、守护兽和剩余属性点", "通过漆黑洞窟，两场首领战可组队，守门人处需单独通行", "走到精灵王身边完成原生转生对话", "回到出生村"}}
-	if e.floor == fishingVillage {
-		entry.Ticket = "前往福尔德村的精灵羽毛（消耗 1 张）"
+	if approach.Target.Action == "feather" {
+		entry.Ticket = "前往" + w.assistFloorName(approach.Target.To) + "的精灵羽毛（消耗 1 张）"
 	}
 	if reason == "" {
 		var names []string

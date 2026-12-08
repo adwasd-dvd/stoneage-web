@@ -9,9 +9,13 @@ import (
 
 const caveDepartureFeather = "cave-departure-feather"
 
+func (w *World) questFeatherWouldDiscardItems(e *entity) bool {
+	return w.hasItem(e, 2609) || w.hasItem(e, 2704)
+}
+
 func (w *World) canResumeFiveBrothersByFeather(e *entity, plan activities.Plan) bool {
 	return plan.ID == "five-brothers" && e.eventNow(31) && e.eventDone(28) && w.hasItem(e, 2517) &&
-		!w.hasItem(e, 2609) && !w.hasItem(e, 2704)
+		!w.questFeatherWouldDiscardItems(e)
 }
 
 func (w *World) playerCaveCanDepart(e *entity, plan activities.Plan) bool {
