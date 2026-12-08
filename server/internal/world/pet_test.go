@@ -503,6 +503,93 @@ func TestPlayerPetBattlePropertyCommand(t *testing.T) {
 	t.Fatalf("the pet could not attack on the next turn: %+v", second.Events)
 }
 
+func TestPlayerPetDonationBattleCommand(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		duel bool
+	}{{"wild enemy", false}, {"opposing player", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, db, game := setup(t)
+			c, client := petOwner(t, w, db, "donation owner", 60, 100)
+			id := int(c.ID)
+			petIndex := givePet(t, w, id, petEnemy(t, game, 1), 50)
+			var opponentID int
+			if tc.duel {
+				opponent, _ := petOwner(t, w, db, "donation opponent", 60, 100)
+				opponentID = int(opponent.ID)
+			}
+			const target = battle.SideOffset
+			limit := maxGold(c.Trans)
+			w.Do(func() {
+				e := w.players[id]
+				e.char.Gold = limit - 3
+				e.pets.Battle = petIndex
+				p := w.petAt(e, petIndex)
+				p.Skills[0], p.VariableAI = 211, 10000
+				if tc.duel {
+					opponent := w.players[opponentID]
+					opponent.char.Gold = 10000
+					if !w.startDuel(e, opponent) {
+						t.Error("could not start duel")
+					}
+				} else {
+					enemy := &battle.Fighter{Slot: target, Level: 60, HP: 9999, MaxHP: 9999, Tactics: "gu:1"}
+					w.startBattleWith(e, []*battle.Fighter{enemy}, nil, func(string, []*entity) {})
+				}
+			})
+			if _, ok := find[*proto.BattleStart](client.take()); !ok {
+				t.Fatal("battle did not start")
+			}
+			for attempt := 0; attempt < 300; attempt++ {
+				w.BattleCommand(id, "guard", -1, -1)
+				w.BattlePetCommand(id, 0, target)
+				if tc.duel {
+					w.BattleCommand(opponentID, "guard", -1, -1)
+				}
+				turn, ok := find[*proto.BattleTurn](client.take())
+				if !ok {
+					t.Fatal("no turn after using donation")
+				}
+				gotDonation, withdrew := false, false
+				for _, ev := range turn.Events {
+					gotDonation = gotDonation || ev.Kind == "steal" && ev.Result == "donation" && ev.OK && ev.Actor == 5 && ev.Target == target
+					withdrew = withdrew || ev.Kind == "flee" && ev.Actor == 5
+				}
+				w.Do(func() {
+					wantGold, wantSlot, wantTargetGold := limit-3, petIndex, 10000
+					if gotDonation {
+						wantGold, wantSlot, wantTargetGold = limit, -1, 9997
+					}
+					e := w.players[id]
+					if e.char.Gold != wantGold || e.pets.Battle != wantSlot || e.pets.Pets[petIndex] == nil || e.char.Charm != c.Charm || withdrew != gotDonation {
+						t.Errorf("wrong result after donation: success=%t withdrew=%t gold=%d pet slot=%d charm=%d", gotDonation, withdrew, e.char.Gold, e.pets.Battle, e.char.Charm)
+					}
+					if tc.duel && w.players[opponentID].char.Gold != wantTargetGold {
+						t.Errorf("opponent wallet is %d, want %d", w.players[opponentID].char.Gold, wantTargetGold)
+					}
+				})
+				if !gotDonation {
+					continue
+				}
+				saved, err := db.AllCharacters(context.Background())
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, row := range saved {
+					if row.ID == c.ID && (row.Gold != limit || parsePets(row.Pets).Battle != -1) {
+						t.Fatalf("wallet and default pet were not committed together: gold=%d", row.Gold)
+					}
+					if tc.duel && int(row.ID) == opponentID && row.Gold != 9997 {
+						t.Fatalf("opponent wallet was not committed with the transfer: gold=%d", row.Gold)
+					}
+				}
+				return
+			}
+			t.Fatal("donation never succeeded")
+		})
+	}
+}
+
 func TestPlayerPetWaterHealingBattleCommand(t *testing.T) {
 	w, db, g := setup(t)
 	enemy := petEnemy(t, g, 1)

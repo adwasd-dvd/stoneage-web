@@ -32,10 +32,11 @@ import (
 
 // 世界层要处理的事件
 const (
-	Flee   Kind = "flee"   // 被赶出 / 自己离开战场（怯战、旅程伙伴、偷窃）：Actor 是离开的人
-	Abduct Kind = "abduct" // 旅程伙伴：OK 表示带走了对方
-	Steal  Kind = "steal"  // 偷窃：OK 表示得手，Result 是 "gold" 或 "item"（由世界层扣）
-	Vary   Kind = "vary"   // 变身 / 变回：Sprite 是新的图
+	Flee     Kind   = "flee"   // 被赶出 / 自己离开战场（怯战、旅程伙伴、偷窃）：Actor 是离开的人
+	Abduct   Kind   = "abduct" // 旅程伙伴：OK 表示带走了对方
+	Steal    Kind   = "steal"  // 偷窃：OK 表示得手，Result 是 "gold" 或 "item"（由世界层扣）
+	Donation Result = "donation"
+	Vary     Kind   = "vary" // 变身 / 变回：Sprite 是新的图
 )
 
 // unregistered 是 petskill.txt 里写了、但 PETSKILL_functbl 没有的函数名（PETSKILL_Use 失败，什么也不做）。
@@ -180,7 +181,7 @@ func (b *Battle) setup2(f *Fighter, c Command) (Command, bool) {
 		}
 	case "PETSKILL_ShowMercy", "PETSKILL_BecomePig", "PETSKILL_BecomeFox", "PETSKILL_ToothCrushe",
 		"PETSKILL_SetMagicPet", "PETSKILL_SetDuck", "PETSKILL_Abduct", "PETSKILL_Steal", "PETSKILL_BatFly", "PETSKILL_DivideAttack",
-		"PETSKILL_Sonic", "PETSKILL_Roar", "PETSKILL_Retrace", "PETSKILL_AntInter", "PETSKILL_Acupuncture":
+		"PETSKILL_Sonic", "PETSKILL_Roar", "PETSKILL_Retrace", "PETSKILL_AntInter", "PETSKILL_Acupuncture", "PETSKILL_StealMoney":
 	default:
 		if unregistered[s.Func] {
 			return none, true
@@ -323,6 +324,9 @@ func (b *Battle) skill2(f *Fighter, c Command, ev *[]Event) bool {
 		return true
 	case "PETSKILL_Steal":
 		b.steal(f, c, ev)
+		return true
+	case "PETSKILL_StealMoney":
+		b.donation(f, c, ev)
 		return true
 	case "PETSKILL_BatFly", "PETSKILL_DivideAttack":
 		b.drainAll(f, s, ev)
@@ -832,6 +836,46 @@ func (b *Battle) steal(f *Fighter, c Command, ev *[]Event) {
 		e.Result = "gold"
 		if b.Rnd.IntN(2) == 1 {
 			e.Result = "item"
+		}
+	}
+	*ev = append(*ev, e)
+	if e.OK {
+		b.flee(f, ev)
+	}
+}
+
+// donation implements BATTLE_StealMoney. A successful pet returns to its owner.
+func (b *Battle) donation(f *Fighter, c Command, ev *[]Event) {
+	t := b.pickTarget(f, c.Target)
+	if t == nil || !f.Pet || f.Slot%SideOffset < 5 || b.DonationWallet == nil || b.OnDonation == nil {
+		*ev = append(*ev, Event{Actor: f.Slot, Kind: None, Target: -1, Guardian: -1})
+		return
+	}
+	owner := b.F[f.Slot-5]
+	if owner == nil || !owner.Player {
+		return
+	}
+	e := Event{Actor: f.Slot, Kind: Steal, Target: t.Slot, Guardian: -1, Skill: c.Skill.Name, Result: Donation, HP: f.HP, Status: f.Status()}
+	gold, limit := b.DonationWallet(owner)
+	chance := 0
+	if gold < limit {
+		switch {
+		case t.Player && t.Side() != f.Side():
+			chance = ((50+t.Level)/4 + 10) >> 1
+		case !t.Player && !t.Pet:
+			chance = 5
+		}
+	}
+	if b.randi(1, 100) < chance {
+		var amount int
+		if t.Player {
+			targetGold, _ := b.DonationWallet(t)
+			amount = int(float64(float32(targetGold)*float32(b.randi(1, 15))) * 0.01)
+		} else {
+			amount = b.randi(10, 100)
+		}
+		if amount = min(amount, limit-gold); amount > 0 {
+			e.OK = b.OnDonation(owner, t, amount)
 		}
 	}
 	*ev = append(*ev, e)
