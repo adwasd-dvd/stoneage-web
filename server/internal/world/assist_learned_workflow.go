@@ -189,7 +189,7 @@ func (w *World) currentLearnedWorkflowLeg(e *entity, plan activities.Plan, legs 
 	}
 	step, ok := w.playerActivityStep(e, plan)
 	if !ok {
-		return -1, -1, step, playerAssistUnavailable(e, plan)
+		return -1, -1, step, w.playerAssistUnavailable(e, plan)
 	}
 	if step.Blocked != "" {
 		return -1, -1, step, step.Blocked

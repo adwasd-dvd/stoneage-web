@@ -40,8 +40,19 @@ func (w *World) playerAssistQuestGoldQuote(e *entity, plan activities.Plan) int 
 	if plan.ID == heroWaterStonePlan {
 		return w.heroWaterStoneGoldQuote(e, plan)
 	}
-	if plan.ID != heroFireStonePlan || w.nativeActivityComplete(e, plan) ||
-		e.floor == 5540 || e.floor == 5541 || e.floor == 5543 {
+	if w.nativeActivityComplete(e, plan) {
+		return 0
+	}
+	switch plan.ID {
+	case heroFireStonePlan:
+		if e.floor == 5540 || e.floor == 5541 || e.floor == 5543 {
+			return 0
+		}
+	case heroFourStonesPlan:
+		if e.floor != 5540 && e.floor != 5541 && e.floor != 5543 && e.floor != 6000 {
+			return 0
+		}
+	default:
 		return 0
 	}
 	var fare int

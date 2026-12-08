@@ -1,5 +1,66 @@
 [
   {
+    "ID": "hero-four-stones",
+    "Title": "四圣石交付 · 领取金格萨贝鲁",
+    "Source": "poru/mary01；本服原生地图和加美航空；ASSA 14萨姆吉尔拿金虎",
+    "EntryEvent": 63,
+    "Event": 64,
+    "PetSlots": 1,
+    "RunMinutes": 120,
+    "EscapeWild": true,
+    "Reward": {"SpendItems": [18556, 18557, 18558, 18559], "Pets": ["金格萨贝鲁"], "Minutes": 10},
+    "Stage": [
+      {
+        "Title": "从爱丽儿据点附近返回玛丽娜丝谷地",
+        "Require": {"Active": 64, "Items": [18556, 18557, 18558, 18559], "Floor": 500,
+          "MinX": 223, "MaxX": 245, "MinY": 414, "MaxY": 442},
+        "Target": {"Floor": 500, "At": [199, 320], "To": 500, "Action": "walk",
+          "Checkpoints": [[224, 429], [234, 419], [244, 413], [254, 409], [264, 406], [274, 402],
+            [284, 397], [294, 392], [293, 382], [286, 373], [276, 370], [262, 358], [229, 355], [210, 343], [202, 320]]}
+      },
+      {
+        "Title": "从波拉岛山路进入玛丽娜丝谷地",
+        "Require": {"Active": 64, "Items": [18556, 18557, 18558, 18559], "Floor": 500, "MinX": 199, "MinY": 319},
+        "Target": {"Floor": 500, "At": [199, 320], "To": 500, "Action": "walk",
+          "Checkpoints": [[577, 468], [543, 488], [516, 503], [467, 502], [431, 453], [384, 416], [337, 398],
+            [295, 367], [262, 358], [229, 355], [210, 343], [202, 320]]}
+      },
+      {
+        "Title": "穿过玛丽娜丝房间外的谷地入口",
+        "Require": {"Active": 64, "Items": [18556, 18557, 18558, 18559], "Floor": 500, "MinX": 163, "MaxX": 168, "MinY": 309, "MaxY": 313},
+        "Target": {"Floor": 500, "At": [164, 310], "To": 500, "Action": "walk"}
+      },
+      {
+        "Phase": "submit",
+        "Title": "向萨姆吉尔交付四颗圣石并领取金格萨贝鲁",
+        "DialogueType": "exchange",
+        "DialogueEvent": 64,
+        "Require": {"Active": 64, "Items": [18556, 18557, 18558, 18559]},
+        "Target": {"Floor": 5530, "At": [28, 8], "Action": "exchange", "NPC": "poru/mary01",
+          "Checkpoints": [[23, 57], [20, 53], [20, 43], [20, 33], [17, 28], [17, 22], [21, 16], [21, 12], [27, 8]]}
+      }
+    ],
+    "Travel": [
+      {"Floor": 1006, "At": [10, 20], "To": 1000, "Action": "walk"},
+      {"Floor": 1000, "At": [71, 48], "To": 500, "Action": "gate"},
+      {"Floor": 500, "At": [207, 309], "To": 5530, "Action": "walk"},
+      {"Floor": 5532, "At": [0, 22], "To": 500, "Action": "walk"},
+      {"Floor": 5533, "At": [29, 11], "To": 500, "Action": "walk"},
+      {"Floor": 5535, "At": [6, 11], "To": 5533, "Action": "walk"},
+      {"Floor": 5536, "At": [30, 13], "To": 500, "Action": "walk"},
+      {"Floor": 5537, "At": [0, 5], "To": 5536, "Action": "walk"},
+      {"Floor": 5538, "At": [4, 14], "To": 5536, "Action": "walk"},
+      {"Floor": 5511, "At": [26, 18], "To": 500, "Action": "walk"},
+      {"Floor": 5541, "At": [0, 22], "To": 5540, "Action": "walk",
+        "Checkpoints": [[43, 7], [43, 25], [36, 32], [19, 32], [9, 22]]},
+      {"Floor": 5540, "At": [410, 623], "To": 5543, "Action": "walk",
+        "Checkpoints": [[449, 391], [442, 400], [442, 435], [442, 472], [442, 512], [442, 552], [440, 592]]},
+      {"Floor": 5543, "At": [26, 21], "To": 6000, "Action": "vehicle", "NPC": "chatroom/airplane6.arg", "Solo": true},
+      {"Floor": 6000, "At": [46, 84], "To": 2000, "Action": "vehicle", "NPC": "chatroom/airplane.arg", "Solo": true},
+      {"Floor": 2000, "At": [0, 0], "To": 1000, "Action": "feather"}
+    ]
+  },
+  {
     "ID": "hero-fire-stone",
     "Title": "炎之圣石",
     "Source": "poru/boy04、poru/mary13、poru/mary12、本服 chatroom/airplane6.arg；ASSA 13拿炎之圣石",

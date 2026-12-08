@@ -195,7 +195,7 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 				if command.ConfirmGold {
 					task.goldRemaining = max(0, min(command.GoldLimit, quote, e.char.Gold))
 				}
-				if plan.ID == heroFireStonePlan && task.goldRemaining < quote {
+				if (plan.ID == heroFireStonePlan || plan.ID == heroFourStonesPlan) && task.goldRemaining < quote {
 					task.sendStatus(e, "stopped", "请先确认并备足原生航线的石币费用", true)
 					return
 				}
@@ -214,7 +214,7 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 				if command.ConfirmTicket {
 					task.confirmTravelTicket = true
 				}
-				if task.plan.ID == heroFireStonePlan && command.ConfirmGold {
+				if (task.plan.ID == heroFireStonePlan || task.plan.ID == heroFourStonesPlan) && command.ConfirmGold {
 					task.goldRemaining = max(0, min(command.GoldLimit, w.playerAssistQuestGoldQuote(e, task.plan), e.char.Gold))
 				}
 				task.path, task.hasRoute = nil, false
@@ -331,7 +331,7 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 		var ok bool
 		step, ok = w.playerActivityStep(e, task.plan)
 		if !ok {
-			w.pausePlayerAssistTask(e, playerAssistUnavailable(e, task.plan))
+			w.pausePlayerAssistTask(e, w.playerAssistUnavailable(e, task.plan))
 			return
 		}
 	}
@@ -499,11 +499,18 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 	}
 }
 
-func playerAssistUnavailable(e *entity, plan activities.Plan) string {
+func (w *World) playerAssistUnavailable(e *entity, plan activities.Plan) string {
 	if e.char.Level < plan.Level {
 		return fmt.Sprintf("需要达到 %d 级", plan.Level)
 	}
-	if plan.ID == heroFireStonePlan && !e.eventNow(64) {
+	if plan.ID == heroFourStonesPlan && e.eventNow(64) {
+		for _, id := range plan.Reward.SpendItems {
+			if !w.hasItem(e, id) {
+				return "请先收齐岩、涛、炎、岚四颗圣石"
+			}
+		}
+	}
+	if (plan.ID == heroFireStonePlan || plan.ID == heroFourStonesPlan) && !e.eventNow(64) {
 		return "请先完成英雄岛前传，再向玛丽娜丝接下四圣石委托"
 	}
 	if !e.eventNow(plan.Event) && !plan.EntryReady(e.eventDone) {
