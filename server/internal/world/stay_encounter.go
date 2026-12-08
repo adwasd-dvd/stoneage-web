@@ -1,15 +1,8 @@
 package world
 
-import (
-	"time"
+import "time"
 
-	"sa/server/internal/data"
-)
-
-const (
-	stayEncounterInterval = 2500 * time.Millisecond
-	angelEncounterToken   = 2884 // ANGELITEM in char_base.h.
-)
+const stayEncounterInterval = 2500 * time.Millisecond
 
 func (w *World) startStayEncounter(e *entity) {
 	if !e.stay && e.aiActor == nil {
@@ -34,11 +27,6 @@ func (w *World) tickHumanStayEncounters() {
 func (w *World) tryHumanStayEncounter(e *entity) {
 	if w.game.Battle == nil || e.fight != nil || e.watch != nil || e.stall != nil || e.isFollower() {
 		return
-	}
-	for slot := 0; slot < data.EquipSlots; slot++ {
-		if it := e.inv[slot]; it != nil && it.ID == angelEncounterToken {
-			return
-		}
 	}
 	if area := w.game.Battle.AreaAt(e.floor, e.x, e.y); area != nil {
 		w.startBattle(e, area)

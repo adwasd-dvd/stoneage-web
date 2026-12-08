@@ -153,6 +153,9 @@ func (w *World) encounterCharacter(e *entity) battle.EncounterCharacter {
 
 // startBattle 按遇敌区域生成敌人并开打（BATTLE_CreateVsEnemy）。
 func (w *World) startBattle(e *entity, a *data.EncountArea) {
+	if e.hasAngelEncounterProtection() {
+		return
+	}
 	specs := battle.PickEnemies(w.game.Battle, a, w.rnd, w.encounterCharacter(e))
 	if len(specs) == 0 {
 		return

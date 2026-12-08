@@ -112,6 +112,9 @@ func (w *World) equipChanged(e *entity, off, on *Item) {
 		if def := w.game.Items[on.ID]; def != nil {
 			w.itemAttach(e, def)
 		}
+		if on.ID == angelEncounterToken && (off == nil || off.ID != angelEncounterToken) && e.hasAngelEncounterProtection() {
+			w.noticeAngelEncounterProtection(e)
+		}
 	}
 }
 
@@ -123,6 +126,9 @@ func (w *World) loginAttach(e *entity) {
 				w.itemAttach(e, def)
 			}
 		}
+	}
+	if e.hasAngelEncounterProtection() {
+		w.noticeAngelEncounterProtection(e)
 	}
 }
 
