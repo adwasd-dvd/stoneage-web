@@ -125,6 +125,11 @@ func TestResidentAbuTrialWithAnswerPaperRequiresAndUsesPublicReturn(t *testing.T
 		if !w.residentNeedsTrainingPetClinic(e) || pet.HP != oldPetHP {
 			t.Error("safe trial should justify native clinic treatment without modifying the pet")
 		}
+		check := w.residentReadTrainingChecks(e).ProtectedTrial
+		if check == nil || !check.NeedsPetClinic || check.DestinationFloor != residentAbuTrialFloor ||
+			check.MaxBattles != residentAbuTrialLimit || pet.HP != oldPetHP || r.training.abuTrial != nil {
+			t.Errorf("the planner should see the clinic prerequisite without changing the pet or trip: %+v", check)
+		}
 		pet.HP = fullPetHP
 
 		exit := residentAbuStairs[len(residentAbuStairs)-1].up
@@ -134,6 +139,9 @@ func TestResidentAbuTrialWithAnswerPaperRequiresAndUsesPublicReturn(t *testing.T
 		pet.HP = oldPetHP
 		if w.residentNeedsTrainingPetClinic(e) {
 			t.Error("clinic should not be selected for a trial with no return stair")
+		}
+		if check := w.residentReadTrainingChecks(e).ProtectedTrial; check != nil {
+			t.Errorf("a missing return stair also prevents a clinic recommendation: %+v", check)
 		}
 		pet.HP = fullPetHP
 		withoutExit := w.startResidentAbuTrial(e)
@@ -149,6 +157,9 @@ func TestResidentAbuTrialWithAnswerPaperRequiresAndUsesPublicReturn(t *testing.T
 			return
 		}
 		e.inv[data.EquipSlots+1] = nil
+		if check := w.residentReadTrainingChecks(e).ProtectedTrial; check == nil || check.NeedsPetClinic {
+			t.Errorf("a healthy pet and a verified public exit should give a ready option: %+v", check)
+		}
 		if !w.startResidentAbuTrial(e) {
 			t.Error("resident with the answer paper and verified public exit should be able to set out")
 			return

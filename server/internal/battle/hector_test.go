@@ -30,6 +30,7 @@ func TestNativeHector(t *testing.T) {
 		{name: "59 paralyzes despite a blocked blow", roll: 59, status: StParalysis},
 		{name: "60 fails the strict threshold", roll: 60},
 		{name: "poison is not replaced", roll: 59, existing: StPoison, status: StPoison},
+		{name: "a blocked hit preserves sleep", roll: 59, existing: StSleep, status: StSleep},
 		{name: "allies cannot be targeted", roll: 59, ally: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

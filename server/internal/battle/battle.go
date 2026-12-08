@@ -1179,9 +1179,6 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	}
 	trapsHit := !o.noBarrier && d.Vanish == 0 && d.Absorb == 0 && d.Reflect == 0 &&
 		d.professionTrapTurns > 0 && !a.throwing()
-	if dmg > 0 && d.status[StSleep] > 0 && !trapsHit {
-		d.status[StSleep] = 0 // BATTLE_DamageWakeUp：挨打就醒
-	}
 	if o.lightTake != "" && dmg > 0 {
 		b.lightTake(a, d, o.lightTake)
 	}
@@ -1199,6 +1196,7 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	case dmg > 0 && d.Reflect > 0 && !a.throwing():
 		d.Reflect--
 		a.HP -= dmg
+		a.status[StSleep] = 0
 		if a.HP <= 0 {
 			a.HP, a.KilledBy = 0, d.Slot
 		}
@@ -1207,6 +1205,9 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	case dmg > 0 && trapsHit:
 		springProfessionTrap(a, d, &e)
 		return e, false
+	}
+	if dmg > 0 {
+		d.status[StSleep] = 0 // BATTLE_DamageWakeUp only applies after resolving the reaction.
 	}
 	if dmg > 0 && b.OnHit != nil {
 		b.OnHit(a, d, dmg)
