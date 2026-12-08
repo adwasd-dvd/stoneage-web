@@ -792,3 +792,32 @@ func TestFixedCampaignReturnsFromForeignRouteToPracticeYearBeast(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentTrainingMeatKeepsProtectedFood(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], fishingOutskirts, 114, 662)
+		e.char.Gold = 33000
+		e.inv[data.EquipSlots] = w.newItem(game.Items[1235])
+		protected := w.newItem(game.Items[1235])
+		protected.QuestReward = true
+		e.inv[data.EquipSlots+1] = protected
+		for i := 0; i < data.EquipSlots; i++ {
+			e.inv[i] = nil
+		}
+		w.dropResidentTrainingMeat(e)
+		if e.inv[data.EquipSlots] == nil {
+			t.Error("field ration discarded without a healing spirit")
+		}
+		gear := game.Items[24138]
+		e.inv[data.EquipSlot(gear.Type)] = w.newItem(gear)
+		w.dropResidentTrainingMeat(e)
+		if e.inv[data.EquipSlots] != nil || e.inv[data.EquipSlots+1] != protected {
+			t.Error("ordinary meat should be dropped and quest reward kept")
+		}
+	})
+}
