@@ -310,10 +310,12 @@ func (w *World) stepAIResident(e *entity) {
 		return
 	}
 	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && e.char.Level >= 90 &&
-		e.char.Trans == 0 && !(e.eventDone(40) && e.eventDone(39) && e.eventDone(46)) && r.script == nil && e.party == nil &&
+		e.char.Trans == 0 && !(e.eventDone(40) && e.eventDone(39) && e.eventDone(46) && e.eventDone(42)) && r.script == nil && e.party == nil &&
 		!residentHasFreight(e) {
 		quest, event := "shinku-cave", 40
-		if e.eventDone(40) && e.eventDone(39) {
+		if e.eventDone(40) && e.eventDone(39) && e.eventDone(46) {
+			quest, event = "genou-cave", 42
+		} else if e.eventDone(40) && e.eventDone(39) {
 			quest, event = "hekisei-cave", 46
 		} else if e.eventDone(40) {
 			quest, event = "ruri-cave", 39
@@ -321,6 +323,10 @@ func (w *World) stepAIResident(e *entity) {
 		// Both cave trips land in Kikaka. Keep the chosen quest through its
 		// first native conversation instead of bidding for unrelated travel.
 		if e.floor == 3400 && quest == "hekisei-cave" && !e.eventNow(event) &&
+			!r.returning && !e.busy() && w.runResidentScoredAction(e, residentBid{Goal: "quest", Quest: quest}) {
+			return
+		}
+		if quest == "genou-cave" && (e.eventNow(41) || e.floor == 1400) &&
 			!r.returning && !e.busy() && w.runResidentScoredAction(e, residentBid{Goal: "quest", Quest: quest}) {
 			return
 		}
