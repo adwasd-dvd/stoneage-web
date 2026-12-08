@@ -53,6 +53,7 @@ func (w *World) stepResidentFordeGather(e *entity) bool {
 		e.aiActor.goal = "在福尔德村等短练队友"
 		return true
 	}
+	e.aiActor.goal = "前往福尔德短练队友身边"
 	if !w.residentSocialStep(leader) {
 		clear()
 		leaderState.nextSocial = now.Add(45 * time.Second)

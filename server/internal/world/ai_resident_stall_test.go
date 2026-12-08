@@ -149,6 +149,29 @@ func TestResidentStallReviewsRealAttemptsAndStoresProposal(t *testing.T) {
 	})
 }
 
+func TestResidentFordeGatherKeepsPendingStallEvidence(t *testing.T) {
+	now := time.Now()
+	stall := residentStall{
+		key:         residentStallKey{Kind: residentTrainingRouteStall, Floor: 5000},
+		lastAttempt: now,
+		attempts: [residentStallAttempts]residentStallAttempt{
+			{"就近找练级点", "现役战力无法通过"},
+			{"核对现有安全替代", "等待队友会合"},
+		},
+		count: 2,
+	}
+	resident := &aiResident{stall: stall, fordeGather: &residentFordeGather{until: now.Add(time.Second)}}
+	actor := &entity{floor: 5000, aiActor: &aiActorProfile{resident: resident}}
+	if trainingWaitStatus(actor, now) != nil || !residentTrainingRecoveryActive(actor, now) {
+		t.Error("an accepted rendezvous should own the pending recovery window")
+	}
+	after := now.Add(time.Second)
+	status := trainingWaitStatus(actor, after)
+	if residentTrainingRecoveryActive(actor, after) || status == nil || !slices.Equal(status.Checks, stall.attempts[:stall.count]) {
+		t.Error("failed attempts should become available again after the rendezvous deadline")
+	}
+}
+
 func TestResidentLowYieldUsesOnlyStructuredStallReview(t *testing.T) {
 	w, _, _ := setup(t)
 	model := make(residentStallModel, 4)

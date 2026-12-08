@@ -87,6 +87,9 @@ func residentTrainingRecoveryActive(e *entity, now time.Time) bool {
 	if task := e.assistTask; task != nil && now.Before(task.residentUntil) {
 		return true
 	}
+	if gather := r.fordeGather; gather != nil && e.floor == 5000 && now.Before(gather.until) {
+		return true
+	}
 	if assembly := r.supportAssembly; assembly != nil && assembly.floor == e.floor && now.Before(assembly.until) {
 		return true
 	}
