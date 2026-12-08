@@ -2,47 +2,95 @@ package world
 
 import (
 	"math/rand/v2"
+	"slices"
 	"testing"
 	"time"
 
 	"sa/server/internal/battle"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
+type assistCaptureStart struct {
+	id, name    string
+	floor, x, y int
+}
+
 func TestPlayerAssistCaptureFromVillage(t *testing.T) {
-	for _, tc := range []struct {
-		id, name    string
-		floor, x, y int
-	}{
+	testPlayerAssistCaptureStarts(t, []assistCaptureStart{
 		{"capture:191", "贝鲁卡", 3300, 43, 67},
 		{"capture:192", "贝鲁伊卡", 3300, 43, 67},
 		{"capture:193", "格鲁西斯", 5000, 28, 34},
 		{"capture:92", "扬奇洛斯", 5100, 50, 38},
 		{"capture:94", "邦奇诺", 5100, 50, 38},
-	} {
+	}, true)
+}
+
+func TestPlayerAssistCaptureInsideNativeMap(t *testing.T) {
+	testPlayerAssistCaptureStarts(t, []assistCaptureStart{
+		{"capture:1095", "罗多克雷", 817, 324, 28},
+		{"capture:89", "培罗多", 7025, 143, 134},
+		{"capture:80", "克雷多", 7025, 143, 134},
+		{"capture:768", "戈登尔顿", 7025, 143, 134},
+	}, false)
+}
+
+func testPlayerAssistCaptureStarts(t *testing.T, starts []assistCaptureStart, village bool) {
+	t.Helper()
+	for _, tc := range starts {
 		t.Run(tc.name, func(t *testing.T) {
 			w, db, game := setup(t)
-			startX, startY := -1, -1
-			for _, offset := range MOVE {
-				x, y := tc.x+offset[0], tc.y+offset[1]
-				if _, warp := game.WarpAt(tc.floor, x, y); !warp && game.Tiles.Walkable(game.Floors[tc.floor], x, y) {
-					startX, startY = x, y
-					break
+			startX, startY := tc.x, tc.y
+			if village {
+				startX = -1
+				for _, offset := range MOVE {
+					x, y := tc.x+offset[0], tc.y+offset[1]
+					if _, warp := game.WarpAt(tc.floor, x, y); !warp && game.Tiles.Walkable(game.Floors[tc.floor], x, y) {
+						startX, startY = x, y
+						break
+					}
 				}
-			}
-			if startX < 0 {
-				t.Fatal("no walkable tile next to the village exit")
+				if startX < 0 {
+					t.Fatal("no walkable tile next to the village exit")
+				}
 			}
 			c := newChar(t, db, "catalogue-capture", tc.floor, startX, startY)
 			client := &fakeClient{}
 			w.Enter(c, client)
 			id := int(c.ID)
+			mercy := (*data.Skill)(nil)
+			petSlot := -1
+			if !village {
+				petSlot = givePet(t, w, id, petEnemy(t, game, 1), 100)
+				for _, skill := range game.Battle.Skills {
+					if skill.Func == "PETSKILL_ShowMercy" {
+						mercy = skill
+						break
+					}
+				}
+				if mercy == nil {
+					t.Fatal("missing the native skill for weakening a baby without defeating it")
+				}
+			}
 			w.Do(func() {
 				e := w.players[id]
 				e.char.Level, e.char.Charm, e.char.HP = 120, 100, -1
 				e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 350, 100, 200, 100
 				// Forward only the native encounter at the verified waypoint.
 				w.Rules.EncounterRate = 0.000001
+
+				if !village {
+					e.char.Dex = 250
+					e.pets.Battle = petSlot
+					pet := w.petAt(e, petSlot)
+					pet.Skills[0], pet.VariableAI = mercy.ID, 10000
+					spot, _, ok := w.playerCaptureDestination(tc.id)
+					outside := *e
+					outside.floor = fishingVillage
+					if !ok || w.playerCaptureBlock(&outside, spot) == "" {
+						t.Error("a route inside a native map must require being on that map")
+					}
+				}
 			})
 			w.AssistCatalog(id)
 			list, ok := find[*proto.AssistCatalog](client.take())
@@ -62,7 +110,7 @@ func TestPlayerAssistCaptureFromVillage(t *testing.T) {
 					e := w.players[id]
 					t.Logf("character floor %d (%d,%d), entry %+v", e.floor, e.x, e.y, listed)
 				})
-				t.Fatal("the native capture should be available at its village")
+				t.Fatal("the native capture should be available at the verified departure")
 			}
 			w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "start"})
 			w.Do(func() {
@@ -82,7 +130,7 @@ func TestPlayerAssistCaptureFromVillage(t *testing.T) {
 				area := game.Battle.AreaAt(e.floor, e.x, e.y)
 				if task == nil || task.state != "running" || task.capture.startedAt.IsZero() ||
 					area == nil || area.Index != task.capture.spot.area {
-					t.Errorf("failed to reach the native area from the village: floor=%d x=%d y=%d task=%+v", e.floor, e.x, e.y, task)
+					t.Errorf("failed to reach the native area from the verified departure: floor=%d x=%d y=%d task=%+v", e.floor, e.x, e.y, task)
 					return
 				}
 				// Find a reproducible native rare spawn without replacing the enemy table.
@@ -108,7 +156,8 @@ func TestPlayerAssistCaptureFromVillage(t *testing.T) {
 					t.Error("the stationary hunt must start a native capture battle for the requested pet")
 					return
 				}
-				for range 25 {
+				captureAttempts, weakenAttempts := 0, 0
+				for range 80 {
 					ft := e.fight
 					if ft == nil {
 						break
@@ -124,13 +173,23 @@ func TestPlayerAssistCaptureFromVillage(t *testing.T) {
 							other = foe
 						}
 					}
+					player := ft.b.F[ft.slot]
+					if ft.pet >= 0 && ft.b.F[ft.slot+5].Alive() {
+						ft.petCmd = &battle.Command{Kind: battle.Guard, Target: -1}
+					}
 					switch {
 					case task.capture.caught:
 						ft.cmd = &battle.Command{Kind: battle.Escape}
-					case other != nil:
-						ft.cmd = &battle.Command{Kind: battle.Attack, Target: other.Slot}
-					case baby != nil:
+					case !village && baby != nil && mercy != nil && ft.petCmd != nil && baby.HP > 1 && battle.CaptureRate(player, baby) < 25:
+						ft.cmd = &battle.Command{Kind: battle.Guard, Target: -1}
+						ft.petCmd = &battle.Command{Kind: battle.Attack, Target: baby.Slot, Skill: mercy}
+						weakenAttempts++
+					case baby != nil && (!village || other == nil):
 						ft.cmd = &battle.Command{Kind: battle.Capture, Target: baby.Slot}
+						captureAttempts++
+					case other != nil:
+						// A second attack can retarget if the first kills its foe.
+						ft.cmd = &battle.Command{Kind: battle.Attack, Target: other.Slot}
 					default:
 						t.Error("the generated target disappeared")
 						return
@@ -138,10 +197,12 @@ func TestPlayerAssistCaptureFromVillage(t *testing.T) {
 					w.tryResolve(ft.room)
 					now = now.Add(time.Second)
 				}
-				pet := e.pets.Pets[0]
-				if e.assistTask != nil || e.fight != nil || pet == nil || pet.GetLevel != 1 ||
-					pet.TempNo != task.capture.spot.temp {
-					t.Errorf("expected the newly captured baby to remain in the roster and stop the hunt; pet=%+v", pet)
+				caught := slices.ContainsFunc(e.pets.Pets[:], func(p *Pet) bool {
+					return p != nil && p.GetLevel == 1 && p.TempNo == task.capture.spot.temp
+				})
+				if e.assistTask != nil || e.fight != nil || !caught {
+					t.Errorf("expected native capture and completion: captures=%d weakening=%d stored=%t",
+						captureAttempts, weakenAttempts, caught)
 				}
 				status, sent := find[*proto.AssistTaskStatus](client.take())
 				if !sent || status.State != "done" || status.ID != tc.id {
