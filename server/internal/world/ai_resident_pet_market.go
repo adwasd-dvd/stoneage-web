@@ -25,6 +25,10 @@ func (w *World) residentPetRoleValue(e *entity, p *Pet) int {
 }
 
 func (w *World) scoreResidentPetRole(e *entity, p *Pet, forBattle bool) int {
+	return w.scoreResidentPet(e, p, forBattle, true)
+}
+
+func (w *World) scoreResidentPet(e *entity, p *Pet, forBattle, includeGrowth bool) int {
 	s, _ := w.petDerive(p)
 	attack, defense, speed, hp, future := 6, 3, 4, 1, 1
 	switch {
@@ -44,7 +48,7 @@ func (w *World) scoreResidentPetRole(e *entity, p *Pet, forBattle bool) int {
 		}
 	}
 	value := attack*s.Atk + defense*s.Def + speed*s.Quick + hp*s.HP
-	if measuredResidentGrowth(p) {
+	if includeGrowth && measuredResidentGrowth(p) {
 		if growth := w.petExt(p).Real; len(growth) == 4 {
 			projection := future * (attack*growth[0] + defense*growth[1] + speed*growth[2] + hp*growth[3]) / 25
 			if forBattle {
@@ -321,20 +325,25 @@ func (w *World) residentPetPurchaseBlock(e *entity, offer *residentPetOffer) str
 	var prospects []*Pet
 	for i, pet := range e.pets.Pets {
 		if pet != nil && i != e.pets.Ride && !pet.Away && !pet.EventPet && !pet.Guard {
-			best = max(best, w.residentPetRoleValue(e, pet))
+			best = max(best, w.scoreResidentPet(e, pet, false, false))
 			prospects = append(prospects, pet)
 		}
 	}
-	value := w.residentPetRoleValue(e, offer.pet)
-	if value <= best || value*100 < best*120 {
-		if !w.residentPetInvestmentUpgrade(offer.pet, prospects) {
-			return "当前战力和同等级成长预测都未达到采购收益门槛"
+	value := w.scoreResidentPet(e, offer.pet, false, false)
+	priceLimit := 100 + 15*offer.pet.Level
+	if value > best && value*100 >= best*120 {
+		// Keep the existing premium for measured growth once the pet
+		// already qualifies by current power. Template growth carries no premium.
+		bestMeasured := 0
+		for _, pet := range prospects {
+			bestMeasured = max(bestMeasured, w.scoreResidentPet(e, pet, false, measuredResidentGrowth(pet)))
 		}
-		// A prospect only earns the base and level allowance. Reserve the
-		// battle-upgrade premium for power the resident can use today.
-		value = best
+		measured := w.scoreResidentPet(e, offer.pet, false, measuredResidentGrowth(offer.pet))
+		priceLimit += 2 * max(0, measured-bestMeasured)
+	} else if !w.residentPetInvestmentUpgrade(offer.pet, prospects) {
+		return "当前战力和同等级成长预测都未达到采购收益门槛"
 	}
-	if offer.price > 100+2*(value-best)+15*offer.pet.Level {
+	if offer.price > priceLimit {
 		return "摊价超过可用战力或培养预算的报价"
 	}
 	return ""

@@ -148,3 +148,44 @@ func hasPetOwnedBy(bag *petBag, name string, owner int64) bool {
 	}
 	return false
 }
+
+func TestResidentPurchaseDoesNotPriceUnmeasuredGrowthAsCurrentPower(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], fishingVillage, 67, 61)
+		e.char.Gold, e.char.Level = 4500, 48
+		reserve := *e.pets.Pets[0]
+		reserve.Level, reserve.GetLevel, reserve.Rank = 25, 25, 3
+		reserve.Vital, reserve.Str, reserve.Tgh, reserve.Dex = 10000, 10000, 10000, 10000
+		reserve.Born = &[4]int{10000, 10000, 10000, 10000}
+		e.pets = &petBag{Battle: 0, Ride: -1, Pets: [PetSlots]*Pet{&reserve}}
+
+		var approved, rejected int
+		for stat := 9500; stat <= 12500; stat += 10 {
+			low := reserve
+			low.Vital, low.Str, low.Tgh, low.Dex = stat, stat, stat, stat
+			low.Alloc, low.Rank = [4]int{23, 20, 20, 37}, 0
+			high := low
+			high.Alloc, high.Rank = [4]int{25, 35, 30, 10}, 5
+			gotLow := w.residentPetWorthBuying(e, &residentPetOffer{pet: &low, price: 100})
+			gotHigh := w.residentPetWorthBuying(e, &residentPetOffer{pet: &high, price: 100})
+			if gotLow != gotHigh {
+				t.Errorf("unmeasured growth changed spending for identical current stats %d", stat)
+				return
+			}
+			if gotLow {
+				approved++
+			} else {
+				rejected++
+			}
+		}
+		if approved == 0 || rejected == 0 {
+			t.Error("both sides of the current-power threshold must be exercised")
+		}
+	})
+}
