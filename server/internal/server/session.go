@@ -48,10 +48,12 @@ type Line struct {
 }
 
 type Server struct {
-	Lines   []*Line
-	Store   store.Store
-	Log     *slog.Logger
-	Origins []string // 允许的页面来源；为空时只允许同源
+	Lines []*Line
+	Store store.Store
+	Log   *slog.Logger
+	// ActionAudit records client inputs only for explicitly selected sample characters.
+	ActionAudit *ActionAuditor
+	Origins     []string // 允许的页面来源；为空时只允许同源
 	// MaxChars 是每个账号的角色位（config.yaml maxChars），0 用原版的 MaxChars
 	MaxChars int
 	// GMs 是 config.yaml 的 gms（小写）：这些账号名保留给管理员，还没注册的不让别人注册走
@@ -497,6 +499,11 @@ func (s *session) handleLobby(ctx context.Context, m proto.Message) {
 
 func (s *session) handleWorld(m proto.Message) {
 	w, id := s.line.World, int(s.char.ID)
+	if s.srv.ActionAudit != nil {
+		if err := s.srv.ActionAudit.Record(int64(id), m); err != nil && s.srv.Log != nil {
+			s.srv.Log.Warn("样板角色动作记录失败", "character_id", id, "error", err)
+		}
+	}
 	switch m := m.(type) {
 	case *proto.Move:
 		w.Move(id, m.X, m.Y, m.Dir)

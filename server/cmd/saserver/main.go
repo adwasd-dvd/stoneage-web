@@ -175,6 +175,12 @@ func main() {
 		os.Exit(1)
 	}
 	defer db.Close()
+	actionAudit, err := server.NewActionAuditor(os.Getenv("STONEAGE_ACTION_AUDIT_PATH"), os.Getenv("STONEAGE_ACTION_AUDIT_CHARACTER_IDS"))
+	if err != nil {
+		log.Error("开启样板角色动作记录失败", "err", err)
+		os.Exit(1)
+	}
+	defer actionAudit.Close()
 	if err := world.MigrateExp(context.Background(), db, game, log); err != nil {
 		log.Error("换算经验存档失败", "err", err)
 		os.Exit(1)
@@ -302,7 +308,7 @@ func main() {
 			log.Warn("对外监听时请确认 GM 账号用的是强密码", "gms", cfg.GMs)
 		}
 	}
-	mux.Handle("/ws", &server.Server{Lines: lines, Store: db, Log: log, Origins: cfg.Origins, MaxChars: cfg.MaxChars, GMs: gms,
+	mux.Handle("/ws", &server.Server{Lines: lines, Store: db, Log: log, ActionAudit: actionAudit, Origins: cfg.Origins, MaxChars: cfg.MaxChars, GMs: gms,
 		StarterPets: cfg.StarterPets})
 
 	mux.Handle("/assets/", gzipped(http.StripPrefix("/assets/", http.FileServer(noListing{http.Dir(cfg.Assets)}))))
