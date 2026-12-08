@@ -391,11 +391,11 @@ func replayHeroKamei(t *testing.T, resident bool, book string) string {
 					}
 				}
 			}
-			if !seaSupplied && e.floor == 31401 {
-				// The replay has separate supplies for the longer sea stage.
-				// Actual healing still consumes these items through native rules.
+			if !seaSupplied && e.fight == nil && w.atActivityPractice(e, 337) && w.countItem(e, 12531) == 0 {
+				// Use the sea-stage reserve after the earlier supplies run out.
+				// Keep the initial bag free for recruitment and quest items.
 				seaSupplied = true
-				for range 8 {
+				for range 12 {
 					if w.addItem(e.inv, w.newItem(game.Items[12531])) < 0 {
 						break
 					}
