@@ -7646,6 +7646,11 @@
     ],
     "Travel": [
       {
+        "Floor": 2000,
+        "To": 5000,
+        "Action": "feather"
+      },
+      {
         "Floor": 200,
         "At": [
           125,
