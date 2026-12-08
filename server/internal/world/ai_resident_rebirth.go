@@ -127,6 +127,44 @@ func (w *World) residentSeeksFirstGuardian(e *entity) bool {
 	return true
 }
 
+// Use the ordinary overland freight counter when a single paid delivery
+// covers the missing first-rebirth fare after the resident's cash reserve.
+func (w *World) stepResidentRebirthFare(e *entity) bool {
+	r := e.aiActor.resident
+	if !w.aiActors.fixedLevelingCampaign || !residentCampaignProfile(e) || e.char.Trans != 0 ||
+		r.script != nil || r.returning || e.busy() || e.party != nil || residentHasFreight(e) ||
+		w.characterRebirthQualification(e) != "" || w.residentQuestTravelPet(e) < 0 ||
+		w.questFeatherWouldDiscardItems(e) || !w.residentQuestRecordInVillage(e) {
+		return false
+	}
+	if _, item := w.playerHeldFeather(e, 5000); item != nil {
+		return false
+	}
+	fare := w.residentFeatherOffer(e, r.circuit.villageFloor, fordeFeather, maxGold(e.char.Trans))
+	if fare.shop == nil {
+		return false
+	}
+	gap := fare.good.price - w.residentDiscretionaryGold(e)
+	if gap <= 0 {
+		if e.floor == r.circuit.homeFloor {
+			w.walkAIResident(e, r.circuit.leaveHome[r.doorOffset])
+			return true
+		}
+		if e.floor == fishingFreight.floor || e.floor == samugirFreight.floor {
+			return w.returnHome(e)
+		}
+		return false
+	}
+	source, target, backhaul := w.residentWorkOffer(e, true)
+	if source == nil || backhaul {
+		return false
+	}
+	clerk := w.freightClerk(source)
+	_, count := w.residentFreightOffer(e, clerk, target)
+	_, _, margin := w.residentFreightQuote(clerk, target)
+	return count*margin >= gap && w.residentFreightBetween(e, source, target, -1, true)
+}
+
 func (w *World) approachResidentFirstRebirth(e *entity) bool {
 	r := e.aiActor.resident
 	if e.char.Trans != 0 || r.script != nil || r.returning || e.busy() || e.party != nil || residentHasFreight(e) ||
