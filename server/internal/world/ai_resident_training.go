@@ -228,43 +228,44 @@ type residentDannaTrainingPass struct {
 type residentTrainingTrial struct {
 	fordePractice     *residentFordePractice
 	nextFordePractice time.Time
-	dannaPass         *residentDannaTrainingPass
-	area              int
-	floor             int
-	anchor            aiWaypoint
-	start             time.Time
-	exp, losses       int
-	switches          int
-	rate              float64
-	measured          bool
-	assigned          bool
-	known             map[int]residentTrainingSample
-	outcome           residentTrainingScore
-	latest            *residentTrainingScore
-	points            float64
-	spot              *residentPracticeSpot
-	spotXP            int
-	mixed             bool
-	latestShare       *residentTrainingSample
-	lowYield          time.Duration
-	lowArea           int
-	lowPending        time.Duration
-	lowPendingXP      int
-	oneXPArea         int
-	oneXPWins         int
-	nextAdvice        time.Time
-	replacementFloor  int
-	replacement       aiWaypoint
-	lastAdvice        string
-	noPracticeFloor   int
-	noPracticeAt      aiWaypoint
-	noPracticeUntil   time.Time
-	gateLayover       bool
-	gateTransport     trainingTransportStop
-	abuTrial          *residentAbuTrial
-	nextAbuTrial      time.Time
-	gateRecheck       time.Time
-	gateRest          aiWaypoint
+
+	dannaPass        *residentDannaTrainingPass
+	area             int
+	floor            int
+	anchor           aiWaypoint
+	start            time.Time
+	exp, losses      int
+	switches         int
+	rate             float64
+	measured         bool
+	assigned         bool
+	known            map[int]residentTrainingSample
+	outcome          residentTrainingScore
+	latest           *residentTrainingScore
+	points           float64
+	spot             *residentPracticeSpot
+	spotXP           int
+	mixed            bool
+	latestShare      *residentTrainingSample
+	lowYield         time.Duration
+	lowArea          int
+	lowPending       time.Duration
+	lowPendingXP     int
+	oneXPArea        int
+	oneXPWins        int
+	nextAdvice       time.Time
+	replacementFloor int
+	replacement      aiWaypoint
+	lastAdvice       string
+	noPracticeFloor  int
+	noPracticeAt     aiWaypoint
+	noPracticeUntil  time.Time
+	gateLayover      bool
+	gateTransport    trainingTransportStop
+	abuTrial         *residentAbuTrial
+	nextAbuTrial     time.Time
+	gateRecheck      time.Time
+	gateRest         aiWaypoint
 }
 
 func (trial *residentTrainingTrial) begin(now time.Time) {
