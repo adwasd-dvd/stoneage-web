@@ -4,7 +4,7 @@ const initial = {
   destination: null,
   route: "# walkpos X Y\n# waitmap 楼层号\nencounter 1\nwaitbattle\nend",
 };
-const defaultPolicy = { reduce: true, stationary: true, recovery: false, autoFlee: false, medicine: true, spirits: true,
+const defaultPolicy = { reduce: true, stationary: true, recovery: false, autoFlee: false, medicine: true, spirits: true, waterBreath: false,
   healHP: 65, petHP: 70, keepMP: 25, combatLog: true };
 const battleModes = { manual: "手动战斗", auto: "自动战斗", quick: "快速战斗" };
 const actionLabels = {
@@ -329,7 +329,7 @@ export class FieldAssist {
       policyFields.set(input, key);
     };
     for (const [id, fields] of [
-      ["recovery", [["spirits", "使用已装备的恢复精灵"], ["medicine", "使用背包恢复道具"],
+      ["recovery", [["spirits", "使用已装备的恢复精灵"], ["medicine", "使用背包恢复道具"], ["waterBreath", "在水下自动使用鱼鳃草"],
         ["healHP", "人物体力低于 (%)", "number"], ["petHP", "战宠或骑宠体力低于 (%)", "number"], ["keepMP", "保留气力 (%)", "number"]]],
       ["display", [["combatLog", "快速战斗时显示战况"]]],
     ]) {
@@ -457,7 +457,7 @@ export class FieldAssist {
       ? p.stationary ? "stationary" : "patrol" : this.nativePatrol ? "patrol" : "";
     const config = { regularEncounters: !p.reduce, hunt, healHP: p.recovery ? p.healHP : 0,
       petHP: p.recovery ? p.petHP : 0, keepMP: p.recovery ? p.keepMP : 0,
-      medicine: p.recovery && p.medicine, spirits: p.recovery && p.spirits };
+      medicine: p.recovery && p.medicine, spirits: p.recovery && p.spirits, waterBreath: p.recovery && p.waterBreath };
     const fingerprint = JSON.stringify(config);
     if (fingerprint === this.sentPolicy) return;
     this.sentPolicy = fingerprint;

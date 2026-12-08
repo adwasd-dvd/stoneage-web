@@ -1,6 +1,8 @@
 package world
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -282,4 +284,136 @@ func TestPlayerRebirthDepartsOtherHometownsWithNativeFeather(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestResidentFifthRebirthHandsOverFourGuardians(t *testing.T) {
+	w, db, game := setup(t)
+	c := newChar(t, db, "fifth-rebirth", spiritKingFloor, 31, 28)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		e.char.Level, e.char.Trans, e.char.Points = 100, 4, 0
+		for _, event := range transNeedEvents {
+			e.setEventDone(event)
+		}
+		horse := w.petFromEnemy(game.Battle.Enemies[1797])
+		e.pets.Pets[0] = horse
+		for i, kind := range transGuardians {
+			if got := residentMissingRebirthGuardian(e); got != kind {
+				t.Errorf("next guardian %d, want %d", got, kind)
+				return
+			}
+			e.pets.Pets[4-i] = &Pet{TempNo: kind, Level: 50}
+		}
+		if residentMissingRebirthGuardian(e) != 0 {
+			t.Error("four guardians should qualify")
+			return
+		}
+		npc := w.residentRebirthNPC(e)
+		if npc == nil || !w.runCharacterRebirthDialogue(e, npc) {
+			t.Error("fifth rebirth dialogue failed")
+			return
+		}
+		if e.char.Trans != 5 || e.char.Level != 1 || e.pets.Pets[0] != horse || e.floor == spiritKingFloor {
+			t.Errorf("unexpected handover result: trans=%d level=%d floor=%d", e.char.Trans, e.char.Level, e.floor)
+		}
+		for _, kind := range transGuardians {
+			if transFindPet(e, func(p *Pet) bool { return p.TempNo == kind }) >= 0 {
+				t.Errorf("guardian %d was not handed over", kind)
+			}
+		}
+	})
+}
+
+func TestResidentStoresIdleBanginoForThirdGuardian(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingVillage, 60, 50)
+		e.char.Level, e.char.Trans, e.char.Gold = 103, 2, 62668
+		for _, event := range transNeedEvents {
+			e.setEventDone(event)
+		}
+		for i, kind := range []int{244, 192, 272, 903, 94} {
+			for _, enemy := range game.Battle.Enemies {
+				if enemy.TempNo == kind {
+					e.pets.Pets[i] = w.petFromEnemy(enemy)
+					break
+				}
+			}
+		}
+		e.pets.Battle, e.pets.Ride = 3, 1
+		pet := e.pets.Pets[4]
+		pet.Owner = e.char.ID
+		w.placeOnFloor(e, fishingOutskirts, 114, 662, 0)
+		e.char.Gold = 62668
+		if !w.prepareResidentGuardianSlot(e) || e.floor != w.elderPos(e).Floor || e.char.Gold != 62668 {
+			t.Errorf("failed to recall for guardian space: floor=%d gold=%d", e.floor, e.char.Gold)
+		}
+		clerk := w.residentPetStorageClerk(e)
+		w.placeOnFloor(e, clerk.floor, clerk.x+1, clerk.y, 0)
+		e.pets.Standby = 1 << 4
+		if w.prepareResidentGuardianSlot(e) {
+			t.Error("standby pet selected for storage")
+		}
+		e.pets.Standby = 0
+		if !w.prepareResidentGuardianSlot(e) || e.pets.Pets[4] != nil || poolFree(e) != 1 || e.pets.Pool[0].TempNo != 94 {
+			t.Errorf("native deposit failed, free=%d stored=%d", e.pets.freeCount(), len(e.pets.Pool))
+		}
+	})
+}
+
+func TestFixedResidentReadyForRebirthSkipsHeroDetour(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		library := filepath.Join(t.TempDir(), "scripts.json")
+		if err := os.WriteFile(library, []byte(`{"Version":1,"Programs":[]}`), 0600); err != nil {
+			t.Error(err)
+			return
+		}
+		if _, err := w.LoadAIResidentScripts(library); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableFixedResidentLevelingCampaign()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.key = "ai-player:v1:1:shell"
+		e := w.placeAIActor(p, fishingVillage, 56, 48)
+		e.char.Level = 103
+		for _, event := range transNeedEvents {
+			e.setEventDone(event)
+		}
+		e.pets.Pets[3] = &Pet{TempNo: transGuardians[0]}
+		if !w.fixedResidentReadyForRebirth(e) {
+			t.Errorf("eligible resident missed: %s", w.characterRebirthQualification(e))
+			return
+		}
+		for _, id := range []string{"hero-island-entry", "hero-water-stone"} {
+			program := w.aiActors.activityScripts[id]
+			if program == nil || !residentUnrelatedActivityScript(program) {
+				t.Errorf("unexpected activity registration for %s", id)
+				continue
+			}
+			for _, bid := range []residentBid{{Goal: "quest", Quest: id}, {Goal: "script", Script: program.ID}} {
+				if w.runResidentScoredAction(e, bid) {
+					t.Errorf("accepted obsolete bid %+v", bid)
+				}
+			}
+		}
+		if residentUnrelatedActivityScript(&residentFreightScript) || residentUnrelatedActivityScript(&residentDarkCaveEntryScript) {
+			t.Error("freight or rebirth route classified as detour")
+		}
+		e.pets.Pets[3] = nil
+		if w.fixedResidentReadyForRebirth(e) {
+			t.Error("missing guardian still marked ready")
+		}
+	})
 }

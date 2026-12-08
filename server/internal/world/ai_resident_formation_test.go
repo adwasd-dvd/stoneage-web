@@ -61,7 +61,30 @@ func TestResidentComparesNativeMountWithFightingOnFoot(t *testing.T) {
 			t.Fatal("a weak but compatible mount should stay in the bag when it worsens the build")
 		}
 		mount.Level, mount.Str, mount.Tgh, mount.Dex = 50, 15_000, 15_000, 15_000
-		mount.HP = w.petMaxHP(mount)
+		mount.HP = 1
+		if chosen := w.residentRecoveryPetSlots(e); chosen[1] != slot || chosen[0] != e.pets.Battle {
+			t.Fatalf("dismounted injured mount should be available for field treatment: %v", chosen)
+		}
+		for _, def := range game.Items {
+			m := game.Battle.Magics[def.MagicID]
+			if m != nil && m.Func == "MAGIC_OtherRecovery" && m.Field == 0 && def.MagicMP > 0 && data.EquipSlot(def.Type) >= 0 {
+				e.inv[data.EquipSlot(def.Type)] = w.newItem(def)
+				break
+			}
+		}
+		hp, _ := w.maxHPMP(e)
+		e.char.HP, e.char.MP = hp, 10000
+		for heals := 0; heals < 50 && w.residentFieldSpirit(e, hp, false); heals++ {
+			if mount.HP >= w.petMaxHP(mount)*2/3 {
+				break
+			}
+			if e.char.MP <= 0 {
+				t.Fatal("recovery ran out of MP")
+			}
+		}
+		if mount.HP <= 1 {
+			t.Fatal("field spirit did not heal the dismounted mount")
+		}
 		w.maintainAIActorMount(e)
 		if e.pets.Ride != slot || e.pets.Battle < 0 || e.pets.Battle == slot {
 			t.Fatal("the stronger mount should be ridden while retaining a separate battle pet")
@@ -69,6 +92,7 @@ func TestResidentComparesNativeMountWithFightingOnFoot(t *testing.T) {
 		if len(p.history) == 0 || p.history[len(p.history)-1].Kind != "骑乘" {
 			t.Error("the resident should record the physical changes it chose")
 		}
+		mount.HP = w.petMaxHP(mount)
 		state := w.actorObservation(e).ResidentState
 		fighter := w.residentBattleBuild(e, w.stats(e))
 		rider, total := fighter.RiderDamageShare()

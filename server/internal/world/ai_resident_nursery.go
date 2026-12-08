@@ -410,6 +410,10 @@ func (w *World) residentPetPracticeTarget(e *entity, pet *Pet) int {
 	// growth catch up without sending an unready pet to the veteran's route.
 	if pet != nil && pet.Trans == 0 && pet.TempNo >= 901 && pet.TempNo <= 904 &&
 		e.char.Level >= 15 && petMaxLevel(pet) >= 16 {
+		if w.fixedResidentLeveling(e) && pet.Level >= 20 && w.petAt(e, e.pets.Battle) == pet {
+			// The selected slot survives a reload; the in-memory practice pointer does not.
+			return min(e.char.Level, petMaxLevel(pet))
+		}
 		if pet.Level < 16 {
 			return 16
 		}
@@ -876,4 +880,86 @@ func (w *World) residentSeaLoyaltyPracticeTarget(e *entity, pet *Pet) int {
 		}
 	}
 	return 0
+}
+
+// A higher-level owner can carry a young horse through Abu VI before the
+// character's own expedition becomes a suitable place to raise it.
+func (w *World) stepCampaignYearBeastTransport(e *entity) bool {
+	r := e.aiActor.resident
+	slot := w.residentCampaignYearBeast(e)
+	if slot < 0 || r.script != nil || e.party != nil || e.busy() || residentHasFreight(e) || !w.residentBattlePetAvailable(e, slot) {
+		return false
+	}
+	pet := e.pets.Pets[slot]
+	if pet.Level < 20 || pet.Level >= e.char.Level || pet.HP*4 < w.petMaxHP(pet)*3 || w.petLoyalty(e, pet) < residentSafeBattleLoyalty {
+		return false
+	}
+	floor := 10006
+	if pet.Level >= 34 && w.residentSeaPetRouteReady(e, slot) && w.residentReadyForSea(e) {
+		floor = 31401
+	}
+	// Once both can handle the next public training area, use a stop that
+	// still awards useful experience to the owner as well as the pet.
+	if floor == 31401 && pet.Level >= 58 {
+		for _, candidate := range trainingTransportStops {
+			if candidate.level != 58 {
+				continue
+			}
+			landing, ok := w.trainingTransportLanding(candidate)
+			if ok && w.trainingTransportTeamBlock(e, landing) == "" && w.residentTrainingSpotAllowed(residentWithBattlePet(e, slot), w.trainingTransportArea(landing)) {
+				floor = landing.floor
+			}
+			break
+		}
+	}
+	for _, stop := range trainingTransportStops {
+		if stop.floor != floor {
+			continue
+		}
+		landing, ok := w.trainingTransportLanding(stop)
+		if !ok || w.trainingTransportTeamBlock(e, landing) != "" {
+			return false
+		}
+		sample := r.training.known[stop.encounter]
+		if w.residentRecentTrainingDanger(e, sample) || sample.Avoid && w.now().Before(sample.Until) {
+			return false
+		}
+		switch {
+		case e.floor == fishingOutskirts || (e.floor == 10006 || e.floor == 31401 || e.floor == 703) && e.floor != floor:
+			if !w.returnHome(e) {
+				return false
+			}
+			w.recordResidentTravel(e, "回记录点准备到"+stop.name+"带练年兽")
+		case e.floor == r.circuit.homeFloor:
+			if r.returning {
+				return false
+			}
+			w.walkAIResident(e, r.circuit.leaveHome[r.doorOffset])
+		case e.floor == fishingVillage || e.floor == floor:
+			if r.returning {
+				return false
+			}
+			if r.intent.Goal != "pet" {
+				r.intent = residentIntent{Goal: "pet", Reason: "按年兽等级前往" + stop.name, Until: w.now().Add(4 * time.Minute)}
+			}
+			if e.pets.Battle != slot {
+				r.previousBattlePet = w.petAt(e, e.pets.Battle)
+				e.pets.Battle = slot
+				w.petsChanged(e)
+			}
+			r.practicePet = pet
+			if e.floor == fishingVillage {
+				npc := w.fishingTrainingTransport()
+				return npc != nil && w.stepResidentTrainingTransport(e, npc, landing)
+			}
+			e.aiActor.goal = "在" + stop.name + "带练" + pet.displayName()
+			if !w.useResidentYearBeastExperienceBean(e) {
+				w.walkResidentPracticeArea(e, aiWaypoint{x: landing.x, y: landing.y}, stop.encounter)
+			}
+		default:
+			return false
+		}
+		return true
+	}
+	return false
 }

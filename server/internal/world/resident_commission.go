@@ -89,7 +89,11 @@ func (w *World) residentCommissionReply(player, actor *entity, conversation *nea
 			return "你的委托还在进行，交货时再付钱。"
 		}
 		changed, err := w.db.AdvanceCommission(ctx, order.ID, order.State, "cancelled")
-		if err != nil || !changed {
+		if err != nil {
+			w.log.Warn("取消居民委托存档失败", "order", order.ID, "error", err)
+			return "暂时没能取消委托，请稍后再试。"
+		}
+		if !changed {
 			return "委托状态有变，再查一下吧。"
 		}
 		actor.aiActor.commission = store.Commission{}
