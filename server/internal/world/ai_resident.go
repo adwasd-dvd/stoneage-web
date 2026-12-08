@@ -405,6 +405,26 @@ func (w *World) stepAIResident(e *entity) {
 			return
 		}
 	}
+	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && e.char.Trans == 1 &&
+		e.char.Level >= 70 && e.char.Level < 100 && e.eventDone(4) && r.script == nil &&
+		!e.busy() && e.party == nil && !residentHasFreight(e) && w.residentCashShortfall(e) <= 0 {
+		if e.floor == fishingOutskirts {
+			door := r.circuit.returnVillage[r.doorOffset]
+			if max(abs(e.x-door.x), abs(e.y-door.y)) <= 8 && w.walkPublicResidentExitWithin(e, door, "回村搭乘适级练级传送", 16) {
+				return
+			}
+		}
+		if e.floor == fishingVillage && w.residentTrainingTransportReady(e) {
+			if w.takeResidentNativeTrainingTransport(e) {
+				return
+			}
+			if npc := w.fishingTrainingTransport(); npc != nil {
+				if stop, ok := w.residentTrainingTransportFallback(e); ok && w.stepResidentTrainingTransport(e, npc, stop) {
+					return
+				}
+			}
+		}
+	}
 	if w.aiActors.adaptiveTraining && (e.floor == r.circuit.homeFloor || e.floor == r.circuit.villageFloor) &&
 		w.clearResidentFishingOverflow(e) {
 		return
