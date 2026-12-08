@@ -180,6 +180,10 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 					task.sendStatus(e, "stopped", reason, true)
 					return
 				}
+				if needs := captureNeeds[spot.temp]; len(needs) > 0 && !sameIntSet(command.ConfirmItems, needs) {
+					task.sendStatus(e, "stopped", "请先确认捕捉时会消耗的原生道具", true)
+					return
+				}
 			}
 			if rebirth {
 				task.rebirth = &playerAssistRebirth{from: e.char.Trans, pets: characterRebirthPets(e)}

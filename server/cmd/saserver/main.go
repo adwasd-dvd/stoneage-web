@@ -249,6 +249,9 @@ func main() {
 				}
 				w.UseAIActorBrain(actorBrain)
 				w.EnableAIResidentExpeditions()
+				if os.Getenv("STONEAGE_AI_FIXED_LEVELING_CAMPAIGN") == "1" {
+					w.EnableFixedResidentLevelingCampaign()
+				}
 				if path := os.Getenv("STONEAGE_AI_RESIDENT_SCRIPT_CATALOG"); path != "" {
 					if entrances, err := w.LoadResidentScriptTravel(path); err != nil {
 						log.Warn("旧脚本的路线入口加载失败", "err", err)

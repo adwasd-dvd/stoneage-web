@@ -21,8 +21,7 @@ func (w *World) residentTrainingAreaFits(e *entity, area *data.EncountArea) bool
 	}
 	// The fixed leveling campaign may trade speed for any positive character
 	// XP, but only below level 70 and only when no danger record blocks the spot.
-	return residentCampaignProfile(e) && e.char.Level < 70 &&
-		w.residentTrainingAreaFitsWithin(e, area, 20, 1)
+	return w.fixedResidentLeveling(e) && w.residentTrainingAreaFitsWithin(e, area, 20, 1)
 }
 
 func (w *World) residentTrainingAreaFitsStandard(e *entity, area *data.EncountArea) bool {
@@ -783,11 +782,15 @@ func (w *World) residentNearbyTrainingAnchor(e *entity) (aiWaypoint, bool) {
 
 func (w *World) residentNearbyTrainingAnchorWithin(e *entity, maxSteps int) (aiWaypoint, bool) {
 	bd := w.game.Battle
-	for pass := 0; pass < 2; pass++ {
+	campaign := w.fixedResidentLeveling(e)
+	passes := 1
+	if campaign {
+		passes = 2
+	}
+	for pass := range passes {
 		best, distance := aiWaypoint{}, maxSteps+1
 		for _, area := range w.aiActors.training[e.floor] {
-			standard := w.residentTrainingAreaFitsStandard(e, &area)
-			lowYieldFallback := residentCampaignProfile(e) && e.char.Level < 70 && !standard &&
+			lowYieldFallback := campaign && !w.residentTrainingAreaFitsStandard(e, &area) &&
 				w.residentTrainingAreaFitsWithin(e, &area, 20, 1)
 			if !w.residentTrainingSpotAllowed(e, &area) ||
 				(pass == 0 && lowYieldFallback) || (pass == 1 && !lowYieldFallback) {

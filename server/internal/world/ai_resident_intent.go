@@ -141,8 +141,12 @@ func (w *World) residentCampaignNeedsSale(e *entity, state residentDecisionState
 		state.Spendable < state.Reserve
 }
 
+func (w *World) fixedResidentLeveling(e *entity) bool {
+	return w.aiActors != nil && w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && e.char.Level < 70
+}
+
 func (w *World) residentCampaignGoalAllowed(e *entity, state residentDecisionState, goal, scriptID string, needsSupport bool) bool {
-	if !residentCampaignProfile(e) || e.char.Level >= 70 {
+	if !w.fixedResidentLeveling(e) {
 		return true
 	}
 	switch goal {
@@ -480,7 +484,7 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		ranking[i] = bid
 	}
 	slices.SortStableFunc(ranking[:len(choices)], func(a, b residentBid) int { return cmp.Compare(b.Rate, a.Rate) })
-	if residentCampaignProfile(e) && e.char.Level < 70 {
+	if w.fixedResidentLeveling(e) {
 		needsSupport := w.residentTrainingSupportNeed(e) != nil
 		count := 0
 		for _, bid := range ranking[:len(choices)] {
