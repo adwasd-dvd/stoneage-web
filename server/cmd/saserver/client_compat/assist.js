@@ -222,6 +222,22 @@ export class FieldAssist {
       this.describeCatalog();
     };
     this.scriptProgress = element("output", "", route);
+    const partyRecruit = element("fieldset", "", this.pages.get("party").section);
+    element("legend", "召集居民", partyRecruit);
+    const purpose = element("select", "", element("label", "目标", partyRecruit));
+    element("option", "一起练级", purpose, { value: "train" });
+    element("option", "陪做任务", purpose, { value: "quest" });
+    const count = element("select", "", element("label", "居民人数", partyRecruit));
+    for (const n of [2, 3, 4]) element("option", String(n), count, { value: n });
+    this.recruitStart = element("button", "在渔村召集", partyRecruit, { type: "button" });
+    this.recruitStart.onclick = () => this.host.recruitParty?.({ action: "start", count: Number(count.value), purpose: purpose.value });
+    this.recruitCancel = element("button", "停止召集", partyRecruit, { type: "button" });
+    this.recruitCancel.hidden = true;
+    this.recruitCancel.onclick = () => this.host.recruitParty?.({ action: "cancel" });
+    this.recruitAid = element("button", "资助补给", partyRecruit, { type: "button" });
+    this.recruitAid.hidden = true;
+    this.recruitStatus = element("output", "", partyRecruit, { role: "status" });
+    this.partyDetails = element("div", "", this.pages.get("party").section);
     this.battleLog = element("section", "", stage, { class: "sa-assist-combat-log", "aria-label": "快速战况" });
     this.battleLog.hidden = true;
     this.battleLogTitle = element("strong", "", this.battleLog);
@@ -579,7 +595,7 @@ export class FieldAssist {
     const petStats = (pet) => pet && `${pet.freeName || pet.name} Lv.${pet.level} · HP ${fmt(pet.hp, pet.maxHp)}`;
     const petAt = (slot) => pets?.pets?.find((pet) => pet.slot === slot);
     const own = status && { ...status, battlePet: petAt(pets?.battle), mount: petAt(pets?.ride) };
-    const body = this.pages.get(this.page).section;
+    const body = this.page === "party" ? this.partyDetails : this.pages.get(this.page).section;
     let details;
     if (this.page === "party") {
       const members = party.filter(Boolean);
@@ -663,6 +679,7 @@ export class FieldAssist {
     this.key = key;
     this.serverTask = null;
     this.encounterRecovery = null;
+    if (this.recruitStatus) this.reportPartyRecruitment({});
     this.catalogSelected = false;
     this.catalogID = "";
     this.selected = null;
@@ -745,6 +762,17 @@ export class FieldAssist {
   reportEncounterRecovery(state) {
     this.encounterRecovery = state.paused ? state.reason : null;
     this.render();
+  }
+
+  reportPartyRecruitment(status) {
+    if (!this.recruitStatus) return;
+    const open = status.state === "searching" || status.state === "gathering";
+    this.recruitStart.disabled = open;
+    this.recruitCancel.hidden = !open;
+    this.recruitAid.hidden = !open || !status.aidResidentId;
+    this.recruitAid.onclick = () => this.host.recruitParty?.({ action: "aid", residentId: status.aidResidentId });
+    this.recruitStatus.textContent = (status.detail ?? "") + (status.requested
+      ? ` · 已入队 ${status.joined ?? 0}/${status.requested} · 会合中 ${status.coming ?? 0}` : "");
   }
 
   render() {

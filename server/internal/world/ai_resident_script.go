@@ -111,6 +111,7 @@ type residentScriptExperience struct {
 type residentScriptRun struct {
 	residentScriptFrame
 	entryID                    string
+	recruitment                *residentRecruitment
 	travelQuest                string
 	activityID                 string
 	activityGrace              bool
@@ -252,7 +253,16 @@ func (w *World) stepResidentScript(e *entity) bool {
 	if run == nil {
 		return false
 	}
-	if r.returning || !residentCanRunActivityWithParty(e, run.activityID) {
+	if req := run.recruitment; req != nil {
+		if w.residentRecruitments[e] == req {
+			return true
+		}
+		if req.joined < req.count || !residentOwnTeam(e) || partyMax-1-residentRecruitmentSlots(e) < req.count {
+			w.finishResidentScript(e, "召集队伍未到齐，暂停原路线", false)
+			return false
+		}
+	}
+	if r.returning || run.recruitment == nil && !residentCanRunActivityWithParty(e, run.activityID) {
 		w.finishResidentScript(e, "先处理补给或队伍活动", false)
 		return false
 	}

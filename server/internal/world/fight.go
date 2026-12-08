@@ -947,6 +947,7 @@ func (w *World) endMember(e *entity, win int) string {
 			r.lastXPAt, r.lastBattleXP = w.now(), res.Exp
 			if res.Result == "win" {
 				w.recordResidentSupportPractice(e, ft.room, res.Exp)
+				w.settleHumanRecruitmentPractice(e, ft.room, res.Exp)
 			}
 		}
 		if res.Result == "win" {

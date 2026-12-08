@@ -35,11 +35,12 @@ type tradeSide struct {
 
 // trade 是一场交易。
 type trade struct {
-	sides      [2]*tradeSide
-	aiSaleSlot int
-	aiDeadline time.Time
-	aiPet      *residentPetOffer
-	aiGear     bool
+	sides            [2]*tradeSide
+	aiSaleSlot       int
+	aiDeadline       time.Time
+	aiPet            *residentPetOffer
+	aiGear           bool
+	aiRecruitmentAid bool
 }
 
 // side 回传 e 的那一边与对方。
@@ -173,8 +174,12 @@ func (w *World) openTrade(e, o *entity) {
 }
 
 func (w *World) openTradeWithOffer(e, o *entity, offer *residentPetOffer) {
+	w.openTradeSession(e, o, &trade{aiPet: offer})
+}
+
+func (w *World) openTradeSession(e, o *entity, t *trade) {
 	w.sysMsg(e, fmt.Sprintf("请稍候，连络%s中···", o.name), colorYellow)
-	t := &trade{sides: [2]*tradeSide{{e: e}, {e: o}}, aiPet: offer}
+	t.sides = [2]*tradeSide{{e: e}, {e: o}}
 	e.trade, o.trade = t, t
 	e.client.Send(&proto.TradeOpen{ID: o.id, Name: o.name})
 	o.client.Send(&proto.TradeOpen{ID: e.id, Name: e.name})
@@ -378,6 +383,9 @@ func (w *World) tradeSwap(t *trade) bool {
 	}
 	a.e.char.Gold += b.gold - a.gold
 	b.e.char.Gold += a.gold - b.gold
+	if t.aiRecruitmentAid {
+		w.settleRecruitmentAid(a.e, b.e, a.gold)
+	}
 	return true
 }
 

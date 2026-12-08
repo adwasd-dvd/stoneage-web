@@ -71,6 +71,11 @@ type aiResident struct {
 	nextSocial                                   time.Time
 	supportAssembly                              *residentSupportAssembly
 	fordeGather                                  *residentFordeGather
+	recruitmentLeader                            *entity
+	recruitmentLearning                          bool
+	recruitmentFundsUntil                        time.Time
+	recruitmentAidBudget                         int
+	recruitmentTrace                             []assistRouteMove
 	supportPeers                                 [2]*entity
 	supportRoute                                 string
 	supportTravelStep                            int
@@ -270,6 +275,12 @@ func (w *World) stepAIResident(e *entity) {
 		}()
 	}
 	if w.prepareAIResident(e) {
+		return
+	}
+	if w.residentRecruitments[e] != nil || w.stepResidentRecruitment(e) {
+		return
+	}
+	if r.script != nil && r.script.recruitment != nil && w.stepResidentScript(e) {
 		return
 	}
 	if r.jiajiaCrystalRetreat != nil && w.travelAIResident(e) {

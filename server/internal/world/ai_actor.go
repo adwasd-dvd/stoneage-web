@@ -675,6 +675,7 @@ func (w *World) releaseCompanion(p *aiActorProfile) {
 	}
 	p.owner, p.tactic = nil, ""
 	p.resident.path = nil
+	p.resident.recruitmentLearning, p.resident.recruitmentTrace = false, nil
 	w.saveAIActor(p.entity)
 }
 
@@ -744,6 +745,9 @@ func (w *World) companionCommand(player *entity, dismiss bool) {
 }
 
 func (w *World) attachCompanion(player *entity, p *aiActorProfile) {
+	if p.resident != nil {
+		p.resident.recruitmentLearning, p.resident.recruitmentTrace = false, nil
+	}
 	if p.resident != nil && p.resident.script != nil {
 		w.finishResidentScript(p.entity, "先陪队友行动，之后再尝试脚本", false)
 	}
@@ -799,6 +803,7 @@ func (w *World) tickAIActors() {
 	if roster == nil || now.Before(roster.nextTick) {
 		return
 	}
+	w.tickResidentRecruitments(now)
 	sharedPace := w.sharedResidentPace()
 	battleInterval := w.residentBattleInterval(sharedPace)
 	battleTick := !now.Before(roster.nextBattleTick)

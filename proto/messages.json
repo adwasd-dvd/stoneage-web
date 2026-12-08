@@ -50,6 +50,7 @@
   "c2s": {
     "AssistConfig": [["regularEncounters", "bool"], ["hunt", "string"], ["healHP", "int"], ["petHP", "int"], ["keepMP", "int"], ["medicine", "bool"], ["spirits", "bool"], ["waterBreath", "bool"], ["pauseEncounterHP", "int"], ["resumeEncounterHP", "int"]],
     "AssistCatalogReq": [],
+    "AssistPartyRecruit": [["action", "string"], ["count", "int"], ["purpose", "string"], ["residentId", "int"]],
     "AssistTaskControl": [["id", "string"], ["action", "string"], ["confirmPet", "bool"], ["confirmGold", "bool"], ["confirmTicket", "bool"], ["goldLimit", "int"], ["confirmCraft", "bool"], ["confirmRebirth", "string"], ["confirmItems", "int[]"]],
     "SetFlags": [["flags", "int"]],
     "CardExchange": [],
@@ -116,6 +117,7 @@
     "AssistTaskStatus": [["id", "string"], ["title", "string"], ["state", "string"], ["detail", "string"], ["ticket", "string"]],
     "AssistHuntState": [["reason", "string"]],
     "AssistEncounterRecovery": [["paused", "bool"], ["reason", "string"]],
+    "AssistPartyRecruitStatus": [["state", "string"], ["purpose", "string"], ["requested", "int"], ["coming", "int"], ["joined", "int"], ["detail", "string"], ["aidResidentId", "int"]],
     "Flags": [["flags", "int"]],
     "GmMenu": [["items", "GmItem[]"]],
     "GmList": [["kind", "string"], ["entries", "GmEntry[]"]],

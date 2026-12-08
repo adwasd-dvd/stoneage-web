@@ -88,6 +88,11 @@ func (w *World) aiTradeItem(e *entity, slot int) *data.ItemDef {
 func (w *World) startAITrade(t *trade, player, actor *entity) {
 	t.aiSaleSlot = -1
 	t.aiDeadline = w.now().Add(aiTradeLifetime)
+	if t.aiRecruitmentAid {
+		t.aiDeadline = actor.aiActor.resident.recruitmentFundsUntil
+		w.sysMsg(player, fmt.Sprintf("当前为补给支援，可自愿放入 1–%d 石币并确认。", residentRecruitmentAidMax), colorYellow)
+		return
+	}
 	if offer := t.aiPet; offer != nil {
 		seller, buyer := t.side(actor)
 		if !w.tradePut(seller, buyer, "pet", offer.slot, 0) {
@@ -137,6 +142,13 @@ func (w *World) updateAITrade(t *trade, player, actor *tradeSide) {
 		w.expireAITrade(player.e)
 		return
 	}
+	if t.aiRecruitmentAid {
+		if !w.recruitmentAidAllowed(player.e, actor.e) || len(player.items) != 0 || len(player.pets) != 0 ||
+			player.gold > residentRecruitmentAidMax {
+			w.rejectAITrade(player.e, "补给支援只接受请求有效期内的少量石币。")
+		}
+		return
+	}
 	if t.aiPet != nil {
 		if len(player.pets) > 0 {
 			w.rejectAITrade(player.e, "这只宠物接受石币和有用道具，当前报价没有以宠换宠。")
@@ -172,8 +184,15 @@ func (w *World) updateAITrade(t *trade, player, actor *tradeSide) {
 }
 
 func (w *World) aiTradeValid(t *trade, player, actor *tradeSide) bool {
-	if player.e.floor != actor.e.floor || chebyshev(player.e, actor.e) > 1 || !aiTradePartners(player.e, actor.e) ||
+	if player.e.floor != actor.e.floor || chebyshev(player.e, actor.e) > 1 ||
 		!tradeIntact(player) || !tradeIntact(actor) {
+		return false
+	}
+	if t.aiRecruitmentAid {
+		return w.recruitmentAidAllowed(player.e, actor.e) && player.gold > 0 && player.gold <= residentRecruitmentAidMax &&
+			actor.gold == 0 && len(player.items)+len(player.pets)+len(actor.items)+len(actor.pets) == 0
+	}
+	if !aiTradePartners(player.e, actor.e) {
 		return false
 	}
 	if t.aiPet != nil {
@@ -276,7 +295,7 @@ func (w *World) persistAITrade(player, actor *tradeSide, playerInv, actorInv *in
 			receipt = fmt.Sprintf("pet:%d/%v", offer.pet.TempNo, offer.pet.Born)
 			tradePoints = state.TradeMerit.settled(receipt, true, w.now())
 		}
-	} else if state.TradeMerit != nil && w.aiActors.adaptiveTraining {
+	} else if !t.aiRecruitmentAid && state.TradeMerit != nil && w.aiActors.adaptiveTraining {
 		goods := player
 		selling := player.gold > 0
 		if selling {

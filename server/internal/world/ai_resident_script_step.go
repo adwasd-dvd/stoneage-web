@@ -238,6 +238,20 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 			}
 		}
 	case "set":
+		if scriptArg(a, 0) == "召集居民" {
+			purpose := scriptArg(a, 2)
+			switch purpose {
+			case "练级":
+				purpose = "train"
+			case "陪任务":
+				purpose = "quest"
+			}
+			if reason := w.startResidentRecruitment(e, scriptNumber(scriptArg(a, 1)), purpose); reason != "" {
+				return fail(reason)
+			}
+			run.recruitment = w.residentRecruitments[e]
+			return native()
+		}
 		if w.residentScriptSetting(e, run, a) {
 			return fail("尚未映射的辅助工具设置")
 		}

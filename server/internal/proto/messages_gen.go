@@ -342,6 +342,15 @@ type AssistCatalogReq struct {
 
 func (*AssistCatalogReq) MsgType() string { return "AssistCatalogReq" }
 
+type AssistPartyRecruit struct {
+	Action     string `json:"action,omitempty"`
+	Count      int    `json:"count,omitempty"`
+	Purpose    string `json:"purpose,omitempty"`
+	ResidentID int    `json:"residentId,omitempty"`
+}
+
+func (*AssistPartyRecruit) MsgType() string { return "AssistPartyRecruit" }
+
 type AssistTaskControl struct {
 	ID             string `json:"id,omitempty"`
 	Action         string `json:"action,omitempty"`
@@ -772,6 +781,18 @@ type AssistEncounterRecovery struct {
 }
 
 func (*AssistEncounterRecovery) MsgType() string { return "AssistEncounterRecovery" }
+
+type AssistPartyRecruitStatus struct {
+	State         string `json:"state,omitempty"`
+	Purpose       string `json:"purpose,omitempty"`
+	Requested     int    `json:"requested,omitempty"`
+	Coming        int    `json:"coming,omitempty"`
+	Joined        int    `json:"joined,omitempty"`
+	Detail        string `json:"detail,omitempty"`
+	AidResidentID int    `json:"aidResidentId,omitempty"`
+}
+
+func (*AssistPartyRecruitStatus) MsgType() string { return "AssistPartyRecruitStatus" }
 
 type Flags struct {
 	Flags int `json:"flags,omitempty"`
@@ -1320,6 +1341,8 @@ func DecodeClient(data []byte) (Message, error) {
 		m = &AssistConfig{}
 	case "AssistCatalogReq":
 		m = &AssistCatalogReq{}
+	case "AssistPartyRecruit":
+		m = &AssistPartyRecruit{}
 	case "AssistTaskControl":
 		m = &AssistTaskControl{}
 	case "SetFlags":

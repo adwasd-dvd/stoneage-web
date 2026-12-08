@@ -526,6 +526,8 @@ func (s *session) handleWorld(m proto.Message) {
 		w.AssistTaskControl(id, *m)
 	case *proto.AssistConfig:
 		w.ConfigureAssist(id, *m)
+	case *proto.AssistPartyRecruit:
+		w.AssistPartyRecruit(id, *m)
 	case *proto.BattleCommand:
 		w.BattleCommand(id, m.Kind, m.Target, m.Item)
 	case *proto.BattlePetCommand:
