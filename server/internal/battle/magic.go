@@ -62,6 +62,7 @@ const (
 	MagicHit    Result = "hit"  // 附加状态成功 / 守护类生效
 	MagicFail   Result = "fail" // 附加状态没成功
 	MagicDamage Result = "damage"
+	MagicHPCost Result = "hpCost"
 )
 
 var elemChar = []string{"地", "水", "火", "风"}
