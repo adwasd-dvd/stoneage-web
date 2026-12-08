@@ -880,18 +880,22 @@ func (w *World) residentSeaLoyaltyPracticeTarget(e *entity, pet *Pet) int {
 
 // A higher-level owner can carry a young horse through Abu VI before the
 // character's own expedition becomes a suitable place to raise it.
-func (w *World) stepCampaignAbuYearBeast(e *entity) bool {
+func (w *World) stepCampaignYearBeastTransport(e *entity) bool {
 	r := e.aiActor.resident
 	slot := w.residentCampaignYearBeast(e)
 	if slot < 0 || r.script != nil || e.party != nil || e.busy() || residentHasFreight(e) || !w.residentBattlePetAvailable(e, slot) {
 		return false
 	}
 	pet := e.pets.Pets[slot]
-	if pet.Level < 20 || pet.Level >= 34 || pet.HP*4 < w.petMaxHP(pet)*3 || w.petLoyalty(e, pet) < residentSafeBattleLoyalty {
+	if pet.Level < 20 || pet.Level >= e.char.Level || pet.HP*4 < w.petMaxHP(pet)*3 || w.petLoyalty(e, pet) < residentSafeBattleLoyalty {
 		return false
 	}
+	floor := 10006
+	if pet.Level >= 34 && w.residentSeaPetRouteReady(e, slot) && w.residentReadyForSea(e) {
+		floor = 31401
+	}
 	for _, stop := range trainingTransportStops {
-		if stop.floor != 10006 {
+		if stop.floor != floor {
 			continue
 		}
 		landing, ok := w.trainingTransportLanding(stop)
@@ -902,23 +906,23 @@ func (w *World) stepCampaignAbuYearBeast(e *entity) bool {
 		if w.residentRecentTrainingDanger(e, sample) || sample.Avoid && w.now().Before(sample.Until) {
 			return false
 		}
-		switch e.floor {
-		case fishingOutskirts:
+		switch {
+		case e.floor == fishingOutskirts || (e.floor == 10006 || e.floor == 31401) && e.floor != floor:
 			if !w.returnHome(e) {
 				return false
 			}
-			w.recordResidentTravel(e, "回记录点准备到阿布六楼带练年兽")
-		case r.circuit.homeFloor:
+			w.recordResidentTravel(e, "回记录点准备到"+stop.name+"带练年兽")
+		case e.floor == r.circuit.homeFloor:
 			if r.returning {
 				return false
 			}
 			w.walkAIResident(e, r.circuit.leaveHome[r.doorOffset])
-		case fishingVillage, 10006:
+		case e.floor == fishingVillage || e.floor == floor:
 			if r.returning {
 				return false
 			}
 			if r.intent.Goal != "pet" {
-				r.intent = residentIntent{Goal: "pet", Reason: "按年兽等级到阿布六楼带练", Until: w.now().Add(4 * time.Minute)}
+				r.intent = residentIntent{Goal: "pet", Reason: "按年兽等级前往" + stop.name, Until: w.now().Add(4 * time.Minute)}
 			}
 			if e.pets.Battle != slot {
 				r.previousBattlePet = w.petAt(e, e.pets.Battle)
@@ -930,7 +934,7 @@ func (w *World) stepCampaignAbuYearBeast(e *entity) bool {
 				npc := w.fishingTrainingTransport()
 				return npc != nil && w.stepResidentTrainingTransport(e, npc, landing)
 			}
-			e.aiActor.goal = "在阿布六楼带练" + pet.displayName()
+			e.aiActor.goal = "在" + stop.name + "带练" + pet.displayName()
 			if !w.useResidentYearBeastExperienceBean(e) {
 				w.walkResidentPracticeArea(e, aiWaypoint{x: landing.x, y: landing.y}, stop.encounter)
 			}

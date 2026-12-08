@@ -310,7 +310,7 @@ func (w *World) stepAIResident(e *entity) {
 		return
 	}
 	if w.aiActors.adaptiveTraining && w.fixedResidentLeveling(e) {
-		if w.stepCampaignAbuYearBeast(e) {
+		if w.stepCampaignYearBeastTransport(e) {
 			return
 		}
 		if slot := w.residentCampaignYearBeast(e); slot >= 0 &&
