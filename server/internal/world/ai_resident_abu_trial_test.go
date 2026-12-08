@@ -119,10 +119,23 @@ func TestResidentAbuTrialWithAnswerPaperRequiresAndUsesPublicReturn(t *testing.T
 			return
 		}
 
+		fullPetHP := pet.HP
+		pet.HP = fullPetHP * 7 / 10
+		oldPetHP := pet.HP
+		if !w.residentNeedsTrainingPetClinic(e) || pet.HP != oldPetHP {
+			t.Error("safe trial should justify native clinic treatment without modifying the pet")
+		}
+		pet.HP = fullPetHP
+
 		exit := residentAbuStairs[len(residentAbuStairs)-1].up
 		key := [2]int{exit.x, exit.y}
 		original := game.Warps[residentAbuTrialFloor][key]
 		delete(game.Warps[residentAbuTrialFloor], key)
+		pet.HP = oldPetHP
+		if w.residentNeedsTrainingPetClinic(e) {
+			t.Error("clinic should not be selected for a trial with no return stair")
+		}
+		pet.HP = fullPetHP
 		withoutExit := w.startResidentAbuTrial(e)
 		game.Warps[residentAbuTrialFloor][key] = original
 		if withoutExit {

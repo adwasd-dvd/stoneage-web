@@ -255,7 +255,7 @@ func (w *World) stepResidentGateTransport(e *entity, npc *entity) bool {
 	var stop trainingTransportStop
 	var ok bool
 	if t.abuTrial != nil {
-		stop, ok = w.residentAbuTrialLanding(e, t.gateTransport)
+		stop, ok = w.residentAbuTrialLanding(e, t.gateTransport, t.abuTrial)
 	} else if w.residentTrainingTransportReady(e) {
 		stop, ok = w.residentTrainingFallbackLanding(e, t.gateTransport)
 	}
