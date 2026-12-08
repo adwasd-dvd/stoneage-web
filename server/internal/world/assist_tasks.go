@@ -403,6 +403,7 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 }
 
 func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step activities.Step) {
+	step = w.protectPlayerQuestFeather(e, step)
 	if step.Blocked != "" {
 		if step.Blocked == activities.WaitForDaylightReason {
 			task.retryAt = w.now().Add(10 * time.Second)

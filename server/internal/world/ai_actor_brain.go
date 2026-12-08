@@ -28,6 +28,20 @@ const residentRiskAndGrowthGuide = "petForecasts 提供当前培养阶段的宠�
 	"有战损的 PvE 中人物倒下会扣魅力，出战宠会损失忠诚；主人打自己的宠物、宠物倒下、人物或宠物被击飞都可能扣忠诚。宠物自行逃离可扣主人魅力。人员或宠物逃跑、倒下、击飞应分别核对战报。" +
 	"赶路优先启用减少野怪；单人纯赶路可以对无关野怪使用脚本的自动逃跑；有队伍时，先考虑逃跑会使队伍散开。在目标练级点、刷任务掉落或练宠时处理目标遭遇；风险过高则补给、撤退或改组队。原生守关、玩家对战和禁逃地图仍由原生规则处理。"
 
+const residentStallPlanPrompt = "诊断石器村庄居民的当前卡点。根据队伍、耐久、战宠、物品、预算和任务阶段，从 stall.skills 和已核实动作里找下一步。输出简短中文 JSON，goal、reason、diagnosis 均为单个字符串。reason 用一句话说明下一步和预期结果。diagnosis 在同一句中概述关键失败和复查条件。已有数值只引用影响判断的部分。"
+
+func residentStallInstructions(facts *residentStallFacts) string {
+	instructions := residentStallPlanPrompt + "\n" + residentRiskAndGrowthGuide
+	instructions += "\nstall.attempts 是各排查方向最近一次实际结果。stall.assistChecks 给出原生步骤、所需道具或阻塞原因。优先推进当前卡点，任务目录里的其他任务只在能解除此阻塞时考虑。以本服原生结果为准；同编号地图可能分成不连通区域，未知入口不能当作可执行路线。携带任务物品或货物时须保留并核查原生撤离。goal 从 options 中选当前可执行的一项。optionsExhausted 为假时，检查是否还有不同方向可以通过原生手段查证，有则指出具体检查；已有失败且条件未变时不要重试。没有可行动作时留空，写明复查所需的新证据或条件。需要修正时给 proposal，kind 可用 rule、script、issue、knowledge 或 skill，change 写最小改动，acceptance 写验证方法。knowledge 或 skill 另填 scope（适用条件）和 evidence（原生结果或已核实检查）。"
+	if facts.TrainingChecks != nil {
+		instructions += "\ntrainingChecks 给出当前训练、补练和出战检查。travelBudget 是路线预算；passesBasicBattleChecks 只说明基础出战条件；recoveryPractice 是补足原路线的准备，blocked 给出阻塞。protectedWalkingTrial 是已核实可保任务物往返的试练：needsPetClinic 为真时先治疗再复查，否则在常规练级路线不可用时优先考虑这条短试练。缺少这个结果时，不能仅凭攻略认定可以带任务物往返。阿布的洞窟可按实战选楼，1 楼怪 20–22，6 楼 28–30。共享经验时，人物、在场战宠与乘骑中的宠物按最低等级折算。比较实际经验、战损、补给与往返时间。"
+	}
+	if facts.AssistAction != "" {
+		instructions += "\n如果适合立即推进任务，可把 stall.assistAction 的原值写入 assistId，执行该原生任务一步。其他步骤只作为诊断资料。"
+	}
+	return instructions
+}
+
 // AIActorTellPrompt describes the tactics available to the current speaker.
 func AIActorTellPrompt(leader bool) string {
 	prompt := "用简短口语中文扮演眼前这位冒险者，像在游戏里发一两句聊天。只说观察到的情况。输出 JSON 对象，reply 是台词。"
@@ -244,17 +258,13 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 	}
 	instructions := AIActorPlanPrompt
 	activityReview := strings.HasPrefix(reason, "任务排查｜")
+	if stall.count > 0 {
+		input.Stall = w.residentStallFacts(e, stall)
+		instructions = residentStallInstructions(input.Stall)
+	}
 	if activityReview {
 		instructions += "\n这次是脚本卡关。根据 event、角色状态和公开资料，提出一个最可能缺少的条件，或一个可验证的原生替代步骤与成功条件，放入 diagnosis。区分角色准备不足和脚本指令有错。资料不足就写明。goal 选择在排查时居民可以继续做的事。"
 		instructions += "\nevent 中的地图和坐标记录的是卡关当时。map 和 position 是居民此刻的位置，居民可能已经离开现场。分析故障以 event 的位置为准。"
-	}
-	if stall.count > 0 {
-		input.Stall = w.residentStallFacts(e, stall)
-		instructions += "\n这是脱困诊断。stall.attempts 是各排查方向最近一次实际结果。stall.optionsExhausted 表示服务端是否已查完这一卡点的可用原生选项。stall.assistChecks 是内建助手按当前人物检出的步骤、所需道具或阻塞原因。地图编号相同也可能分为不连通的区域。先区分查找范围、实际不可达、等级收益、宠物战力和任务资格。以当前服原生结果优先于参考攻略；禁止把未知入口当作已核实路线，携带任务物品或货物时须保留并核查原生撤离。给出已有 options 中可立即尝试的 goal，没有合适行动则留空。用 diagnosis 引用已经尝试过的方向及结果。需要新逻辑、脚本或工单时，另给 proposal 对象，kind 可用 rule、script、issue、knowledge 或 skill，change 写明最小改动，acceptance 写明怎样验证。knowledge 或 skill 必须另填 scope（适用条件）和 evidence（本次原生结果或已经核实的检查）。"
-		instructions += "\n只读 skills 给本次适用的本服步骤。trainingChecks 给出此刻原生训练、补练和出战所需检查，travelBudget 是路线预算。passesBasicBattleChecks 只说明基础出战条件。recoveryPractice 表示补练以恢复路线，治疗要求看 blocked。protectedWalkingTrial 表示可保留任务物品并步行返回的原生短试练，needsPetClinic 为真时先治疗并复查。优先引用这些结果。"
-		if input.Stall.AssistAction != "" {
-			instructions += "\n如果适合立即推进任务，可把 stall.assistAction 的原值写入 assistId，执行该原生任务一步。其他步骤只作为诊断资料。"
-		}
 	}
 	go func() {
 		defer func() { <-brain.decisions }()

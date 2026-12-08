@@ -105,6 +105,16 @@ func TestResidentStallReviewsRealAttemptsAndStoresProposal(t *testing.T) {
 			!strings.Contains(request.instructions, "acceptance") {
 			t.Fatal("missing observed failure and proposal criteria")
 		}
+		if strings.Contains(request.instructions, "库塔伊洞窟") ||
+			!strings.Contains(request.instructions, "人物倒下会扣魅力") ||
+			!strings.Contains(request.instructions, "6 楼 28–30") ||
+			!strings.Contains(request.instructions, "已有失败且条件未变时不要重试") {
+			t.Fatal("stall review should retain the applicable game rules without the full training guide")
+		}
+		if len(request.instructions) >= len(AIActorPlanPrompt)/2 {
+			t.Fatalf("stall instructions use %d bytes; general plan uses %d", len(request.instructions), len(AIActorPlanPrompt))
+		}
+		t.Logf("stall instructions use %d bytes; general plan uses %d before its stall-specific instructions", len(request.instructions), len(AIActorPlanPrompt))
 	case <-time.After(2 * time.Second):
 		t.Fatal("model did not receive the diagnosis request")
 	}
