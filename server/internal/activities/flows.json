@@ -6280,6 +6280,18 @@
     },
     "Stage": [
       {
+        "Phase": "accept",
+        "Require": {"Active": 41, "Floor": 100, "MaxX": 120, "MinY": 600},
+        "Title": "从渔村外返回记录点，准备第二程羽毛",
+        "Target": {"Floor": 100, "Action": "record"}
+      },
+      {
+        "Phase": "accept",
+        "Require": {"Active": 41, "Floor": 2000},
+        "Title": "使用第二枚羽毛前往姆哈萨所在区域",
+        "Target": {"Floor": 2000, "To": 1400, "Action": "feather"}
+      },
+      {
         "Require": {
           "Floor": 11206,
           "MaxY": 37,
