@@ -20,6 +20,14 @@ func TestResidentPetForecastUsesSameTargetAndNativeLevelCap(t *testing.T) {
 		if limited.At120.Level != 110 || *limited.At120 != *limited.At140 {
 			t.Fatalf("forecast exceeded native cap: %+v", limited)
 		}
+		pet.GetLevel, pet.Trans, pet.Level, pet.LimitLevel = 46, 1, 6, 0
+		pet.Born = &[4]int{700, 300, 150, 30}
+		reborn := w.residentPetForecast(pet)
+		if reborn.Rebirth != 1 || reborn.Source != "本次成长阶段实测" ||
+			reborn.At140.Speed != (base[2]+(140-6)*100)/100 || w.petExt(pet).GetLevel != 46 {
+			t.Fatalf("rebirth should use the new Lv.1 growth baseline and retain capture provenance: %+v", reborn)
+		}
+		pet.Trans = 0
 		pet.LimitLevel, pet.Level = 0, 130
 		if forecast := w.residentPetForecast(pet); forecast.At120 != nil || forecast.At140.Level != 140 {
 			t.Fatalf("should not guess previous levels: %+v", forecast)

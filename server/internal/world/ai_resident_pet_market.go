@@ -17,7 +17,7 @@ type residentPetOffer struct {
 }
 
 func measuredResidentGrowth(p *Pet) bool {
-	return p != nil && p.Born != nil && p.Level-max(1, p.GetLevel) >= 5
+	return p != nil && p.Born != nil && p.Level-petGrowthStartLevel(p) >= 5
 }
 
 func (w *World) residentPetRoleValue(e *entity, p *Pet) int {

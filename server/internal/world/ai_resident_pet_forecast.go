@@ -12,6 +12,7 @@ type residentPetForecast struct {
 	Slot     int                        `json:"slot"`
 	Name     string                     `json:"name"`
 	Level    int                        `json:"level"`
+	Rebirth  int                        `json:"rebirth"`
 	MaxLevel int                        `json:"maxLevel"`
 	Source   string                     `json:"growthSource"`
 	At120    *residentPetProjectedStats `json:"at120,omitempty"`
@@ -20,7 +21,7 @@ type residentPetForecast struct {
 
 func (w *World) residentPetForecast(pet *Pet) residentPetForecast {
 	forecast := residentPetForecast{
-		Name: pet.displayName(), Level: pet.Level, MaxLevel: petMaxLevel(pet), Source: "本服档次与成长率",
+		Name: pet.displayName(), Level: pet.Level, Rebirth: pet.Trans, MaxLevel: petMaxLevel(pet), Source: "本服档次与成长率",
 	}
 	ext := w.petExt(pet)
 	growth := ext.Grow
