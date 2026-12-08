@@ -17,10 +17,12 @@ type reviewedAssistImport struct {
 	featherLanding     *activities.Point
 }
 
+const goldCaveAssistImportID = "assa-7d3e5e02c968"
+
 var reviewedAssistImports = []reviewedAssistImport{
 	{id: "assa-045689aa0393", level: 1, targetFloor: 1300},
 	{id: "assa-92454cde2912", level: 1, targetFloor: 6000},
-	{id: "assa-7d3e5e02c968", level: 120, targetFloor: 60054, encounter: 875, ticket: 20148, ticketFloor: 7000},
+	{id: goldCaveAssistImportID, level: 120, targetFloor: 60054, encounter: 875, ticket: 20148, ticketFloor: 7000},
 	{id: "assa-1569c67c9931", level: 1, targetFloor: 1400, featherLanding: &activities.Point{74, 104}},
 	{id: "assa-9202d16d1228", level: 1, targetFloor: 3000, featherLanding: &activities.Point{94, 97}},
 	{id: "assa-e341525a2d93", level: 1, targetFloor: 3100, featherLanding: &activities.Point{81, 70}},

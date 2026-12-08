@@ -96,6 +96,14 @@ func (w *World) playerCaptureDestination(id string) (babyHuntSpot, string, bool)
 	return babyHuntSpot{}, "", false
 }
 
+func (w *World) playerCaptureApproach(e *entity, spot babyHuntSpot) (residentTrainingDestination, bool) {
+	if spot.temp != 812 || e.floor == spot.floor {
+		return residentTrainingDestination{}, false
+	}
+	d, ok := w.importedAssistRoutes[goldCaveAssistImportID]
+	return d, ok && d.script != nil && d.floor == spot.floor && d.script.IncludesFloor(e.floor)
+}
+
 func (w *World) playerCaptureEntry(e *entity, spot babyHuntSpot, name string) proto.AssistScript {
 	village := w.game.Floors[spot.villageExit().Floor]
 	outdoors := w.game.Floors[spot.floor]
@@ -109,6 +117,12 @@ func (w *World) playerCaptureEntry(e *entity, spot babyHuntSpot, name string) pr
 		departure := "到达" + outdoors.Name + "后启动脚本"
 		if village != nil {
 			departure = "从" + village.Name + "出发，或从" + outdoors.Name + "继续"
+		}
+		if approach, ok := w.playerCaptureApproach(e, spot); ok {
+			departure = "沿已核对的原生路线进入" + outdoors.Name
+			if ticket := playerTrainingTicket(e, approach); ticket != 0 {
+				entry.Ticket = w.itemDefName(ticket)
+			}
 		}
 		entry.Steps = []string{departure,
 			"捕获率取决于幼宠血量与人物魅力。准备会「手下留情」且忠诚度至少 80 的战宠可安全削弱目标",
@@ -129,7 +143,11 @@ func (w *World) playerCaptureBlock(e *entity, spot babyHuntSpot) string {
 		return fmt.Sprintf("达到 %d 级后可启用此抓宠路线", spot.minLevel)
 	}
 	exit := spot.villageExit()
-	if e.floor != spot.floor && (exit.Floor == 0 || e.floor != exit.Floor) {
+	if approach, ok := w.playerCaptureApproach(e, spot); ok {
+		if reason := w.playerTrainingBlock(e, approach); reason != "" {
+			return reason
+		}
+	} else if e.floor != spot.floor && (exit.Floor == 0 || e.floor != exit.Floor) {
 		if outdoors := w.game.Floors[spot.floor]; outdoors != nil {
 			if village := w.game.Floors[exit.Floor]; village != nil {
 				return "请先到" + village.Name + "或" + outdoors.Name
@@ -172,6 +190,14 @@ func (w *World) stepPlayerAssistCapture(e *entity, task *playerAssistTask) {
 		return
 	}
 	spot := run.spot
+	if approach, ok := w.playerCaptureApproach(e, spot); ok {
+		if task.training == nil {
+			task.training = &playerAssistTraining{destination: approach, step: -1}
+		}
+		w.stepPlayerAssistTraining(e, task)
+		return
+	}
+	task.training = nil
 	if e.floor != spot.floor {
 		exit := spot.villageExit()
 		task.sendStatus(e, "running", "沿村口原生出口前往抓宠地图", false)
@@ -180,6 +206,20 @@ func (w *World) stepPlayerAssistCapture(e *entity, task *playerAssistTask) {
 	}
 	goal := aiWaypoint{x: spot.x, y: spot.y}
 	if !goal.reached(e.x, e.y) {
+		// The reviewed gold-cave capture entrance connects two parts of
+		// the same floor that cannot be joined by ordinary walking.
+		if spot.temp == 812 && len(w.findAIResidentPath(e, e.x, e.y, goal, 0, false)) == 0 {
+			const doorX, doorY = 56, 38
+			warp, ok := w.game.WarpAt(spot.floor, doorX, doorY)
+			if !ok || warp.Free != "" || warp.ToFloor != spot.floor || warp.ToX != 45 || warp.ToY != 27 {
+				w.pausePlayerAssistTask(e, "金暴洞原生捕捉入口已变更")
+				return
+			}
+			task.sendStatus(e, "running", "通过金暴洞内的原生捕捉入口", false)
+			w.walkPlayerAssistRoute(e, task, activities.Route{Floor: spot.floor, To: spot.floor,
+				At: activities.Point{doorX, doorY}, Action: "walk"}, aiWaypoint{x: doorX, y: doorY, exitFloor: spot.floor})
+			return
+		}
 		task.sendStatus(e, "running", "前往 Lv.1 "+run.name+" 的遇敌点", false)
 		w.walkPlayerAssistRoute(e, task, spot.huntRoute(), goal)
 		return

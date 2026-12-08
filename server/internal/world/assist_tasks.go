@@ -100,12 +100,12 @@ func (task *playerAssistTask) sendStatus(e *entity, state, detail string, force 
 		id, title = caveCampaignID, caveCampaignTitle
 	} else if task.heroCampaign {
 		id, title = heroCampaignID, heroCampaignTitle
+	} else if task.capture != nil {
+		id, title = task.capture.spot.assistID(), "捕捉 Lv.1 "+task.capture.name
 	} else if task.training != nil {
 		id, title = playerTrainingID(task.training.destination), task.training.destination.name
 	} else if task.rebirth != nil {
 		id, title = residentRebirthScript.ID, residentRebirthScript.Title
-	} else if task.capture != nil {
-		id, title = task.capture.spot.assistID(), "捕捉 Lv.1 "+task.capture.name
 	} else if task.journey != nil {
 		id, title = task.journey.ID, task.journey.Title
 	}
@@ -183,6 +183,9 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 				if needs := captureNeeds[spot.temp]; len(needs) > 0 && !sameIntSet(command.ConfirmItems, needs) {
 					task.sendStatus(e, "stopped", "请先确认捕捉时会消耗的原生道具", true)
 					return
+				}
+				if approach, ok := w.playerCaptureApproach(e, spot); ok {
+					task.training = &playerAssistTraining{destination: approach, step: -1, confirmTicket: command.ConfirmTicket}
 				}
 			}
 			if rebirth {
@@ -320,12 +323,12 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 		w.pausePlayerAssistTask(e, "请完成当前交互后继续")
 		return
 	}
-	if task.training != nil {
-		w.stepPlayerAssistTraining(e, task)
-		return
-	}
 	if task.capture != nil {
 		w.stepPlayerAssistCapture(e, task)
+		return
+	}
+	if task.training != nil {
+		w.stepPlayerAssistTraining(e, task)
 		return
 	}
 	if task.journey != nil {

@@ -2,6 +2,7 @@ package world
 
 import (
 	"math/rand/v2"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -39,11 +40,37 @@ func TestPlayerAssistCaptureInsideNativeMap(t *testing.T) {
 	}, false)
 }
 
+func TestPlayerAssistGoldCaptureFromFishingVillage(t *testing.T) {
+	testPlayerAssistCaptureStarts(t, []assistCaptureStart{
+		{"capture:812", "斑尼迪克", fishingVillage, 65, 58},
+	}, false)
+}
+
 func testPlayerAssistCaptureStarts(t *testing.T, starts []assistCaptureStart, village bool) {
 	t.Helper()
 	for _, tc := range starts {
 		t.Run(tc.name, func(t *testing.T) {
 			w, db, game := setup(t)
+			const goldFlightTicket = 20148
+			fromFlight := tc.id == "capture:812" && tc.floor == fishingVillage
+			if fromFlight {
+				catalog := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+				if catalog == "" {
+					t.Skip("requires the reviewed ASSA import library")
+				}
+				w.Do(func() {
+					if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+						t.Error(err)
+						return
+					}
+					if _, err := w.LoadAIResidentScripts(catalog); err != nil {
+						t.Error(err)
+					}
+				})
+				if t.Failed() {
+					return
+				}
+			}
 			startX, startY := tc.x, tc.y
 			if village {
 				startX = -1
@@ -86,12 +113,17 @@ func testPlayerAssistCaptureStarts(t *testing.T, starts []assistCaptureStart, vi
 
 				if !village {
 					e.char.Dex = 250
+					if fromFlight {
+						for range 2 {
+							w.addItem(e.inv, w.newItem(game.Items[goldFlightTicket]))
+						}
+					}
 					e.pets.Battle = petSlot
 					pet := w.petAt(e, petSlot)
 					pet.Skills[0], pet.VariableAI = mercy.ID, 10000
 					spot, _, ok := w.playerCaptureDestination(tc.id)
 					outside := *e
-					outside.floor = fishingVillage
+					outside.floor = fishingClinic
 					if !ok || w.playerCaptureBlock(&outside, spot) == "" {
 						t.Error("a route inside a native map must require being on that map")
 					}
@@ -141,7 +173,22 @@ func testPlayerAssistCaptureStarts(t *testing.T, starts []assistCaptureStart, vi
 					}
 				})
 			}
-			w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "start", ConfirmItems: materials})
+			if fromFlight {
+				if listed.Ticket != game.Items[goldFlightTicket].Name {
+					t.Fatal("capture catalog did not disclose the airport ticket")
+				}
+				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "start", ConfirmItems: materials})
+				w.Do(func() {
+					w.tickPlayerAssistTasks()
+					e := w.players[id]
+					if e.assistTask == nil || e.assistTask.state != "paused" || e.floor != fishingVillage ||
+						w.countItem(e, goldFlightTicket) != 2 || w.countItem(e, materials[0]) != 1 {
+						t.Error("unconfirmed flight did not pause with both tickets and the capture material intact")
+					}
+				})
+				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "stop"})
+			}
+			w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "start", ConfirmItems: materials, ConfirmTicket: fromFlight})
 			w.Do(func() {
 				e := w.players[id]
 				now, clock := w.now(), w.now
@@ -153,6 +200,21 @@ func testPlayerAssistCaptureStarts(t *testing.T, starts []assistCaptureStart, vi
 						break
 					}
 					now = now.Add(time.Second)
+					if fromFlight && e.fight != nil {
+						ft := e.fight
+						area := ft.room.practiceArea
+						flee, _ := w.playerAssistWildPolicy(e, area)
+						if area == nil || !flee || ft.room.npc != nil {
+							t.Errorf("unexpected battle while traveling to the trap: map=%d area=%v npc=%t", e.floor, area != nil, ft.room.npc != nil)
+							return
+						}
+						ft.cmd = &battle.Command{Kind: battle.Escape, Target: -1}
+						if ft.pet >= 0 && ft.b.F[ft.slot+5].Alive() {
+							ft.petCmd = &battle.Command{Kind: battle.Guard, Target: -1}
+						}
+						w.tryResolve(ft.room)
+						continue
+					}
 					w.tickPlayerAssistTasks()
 				}
 				task := e.assistTask
@@ -161,6 +223,9 @@ func testPlayerAssistCaptureStarts(t *testing.T, starts []assistCaptureStart, vi
 					area == nil || area.Index != task.capture.spot.area {
 					t.Errorf("failed to reach the native area from the verified departure: floor=%d x=%d y=%d task=%+v", e.floor, e.x, e.y, task)
 					return
+				}
+				if fromFlight && (task.training != nil || w.countItem(e, goldFlightTicket) != 1) {
+					t.Error("the capture must leave the flight stage and use exactly one native ticket")
 				}
 				// Find a reproducible native rare spawn without replacing the enemy table.
 				seedFound := false
