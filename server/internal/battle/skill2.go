@@ -159,6 +159,8 @@ func (b *Battle) setup2(f *Fighter, c Command) (Command, bool) {
 			return none, true
 		}
 		applyMods(f, s.Option)
+	case "PETSKILL_Hector":
+		applyMods(f, s.Option)
 	case "PETSKILL_Explode":
 		// 爆裂攻击：不是 PvP 时就是普通攻击（PETSKILL_Explode 改成 BATTLE_COM_ATTACK）；PvP 时命中 + 腕力 ×50%、攻击力 = 腕力 ×70%
 		if !b.PvP {
@@ -280,6 +282,9 @@ func (b *Battle) skill2(f *Fighter, c Command, ev *[]Event) bool {
 		return true
 	case "PETSKILL_AntInter":
 		b.antBury(f, c, o, ev)
+		return true
+	case "PETSKILL_Hector":
+		b.hector(f, c, o, ev)
 		return true
 	case "PETSKILL_Regret":
 		b.regret(f, c, o, ev)
@@ -509,6 +514,25 @@ func (b *Battle) regret(f *Fighter, c Command, o attackOpts, ev *[]Event) {
 			hit(owner, o)
 		}
 	}
+}
+
+func (b *Battle) hector(f *Fighter, c Command, o attackOpts, ev *[]Event) {
+	if c.Target < 0 || c.Target >= Slots || b.F[c.Target] == nil || b.F[c.Target].Side() == f.Side() {
+		*ev = append(*ev, Event{Actor: f.Slot, Kind: None, Target: -1, HP: f.HP, Status: f.Status(), Guardian: -1})
+		return
+	}
+	target, option := b.F[c.Target], c.Skill.Option
+	chance := magicNum(option, "命%", 60)
+	// The original status roll happens before the physical attack. The
+	// existing profession-status rule ignores elemental resistance.
+	if b.randi(1, 100) < chance && target.Alive() && !target.hasBattleStatus() {
+		if status := statusOf(option); status > StNone {
+			target.status[status] = magicNum(option, "turn", 3)
+		}
+	}
+	f.com = Attack
+	o.noCounter = false
+	b.attackSeq(f, c.Target, o, ev)
 }
 
 func (b *Battle) antBury(f *Fighter, c Command, o attackOpts, ev *[]Event) {
