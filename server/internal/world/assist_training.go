@@ -63,7 +63,11 @@ func (w *World) playerTrainingEntry(e *entity, d residentTrainingDestination) pr
 			entry.Steps = append(entry.Steps, nativeRouteStepLabel(step, index))
 		}
 	}
-	if playerTrainingApproach(e, d).Floor != 0 {
+	if startsFordeSouthTraining(e, d) {
+		entry.Purpose = "从福尔德村的原生南门步行到南岸，练 40–42 级怪。"
+		entry.GoldBudget = 0
+		entry.Steps = []string{"从当前村庄步行通过福尔德南门"}
+	} else if w.playerTrainingApproach(e, d).Floor != 0 {
 		entry.Steps = append([]string{"从当前村庄或野外走到原生入口"}, entry.Steps...)
 	}
 	if d.craft != nil {
@@ -125,7 +129,10 @@ func (w *World) playerTrainingBlock(e *entity, d residentTrainingDestination) st
 		return fmt.Sprintf("建议 %d 级后使用", d.level)
 	}
 	if route := d.script; route != nil {
-		if !route.IncludesFloor(e.floor) && playerTrainingApproach(e, d).Floor == 0 &&
+		if startsFordeSouthTraining(e, d) && w.playerFordeSouthApproach(e, route).Floor == 0 {
+			return "找不到可步行到达并通往南岸练级区的福尔德村门"
+		}
+		if !route.IncludesFloor(e.floor) && w.playerTrainingApproach(e, d).Floor == 0 &&
 			(d.craft == nil || d.craft.remote == nil || !d.craft.remote.includes(e.floor)) {
 			return fmt.Sprintf("请先到路线入口（地图 %d）", route.Steps[0].Floor)
 		}
@@ -135,7 +142,7 @@ func (w *World) playerTrainingBlock(e *entity, d residentTrainingDestination) st
 		if e.floor != d.floor && w.freeBagSlots(e) < route.MinFreeBag {
 			return fmt.Sprintf("出发前需要留 %d 格背包空位", route.MinFreeBag)
 		}
-	} else if e.floor != d.floor && playerTrainingApproach(e, d).Floor == 0 {
+	} else if e.floor != d.floor && w.playerTrainingApproach(e, d).Floor == 0 {
 		return fmt.Sprintf("请先到练级地图 %d", d.floor)
 	}
 	if ticket := playerTrainingTicket(e, d); ticket > 0 && !w.hasItem(e, ticket) {
@@ -161,7 +168,14 @@ func (w *World) playerTrainingBlock(e *entity, d residentTrainingDestination) st
 	return ""
 }
 
-func playerTrainingApproach(e *entity, d residentTrainingDestination) activities.Route {
+func startsFordeSouthTraining(e *entity, d residentTrainingDestination) bool {
+	return e.floor == 5000 && d.script != nil && d.script.ID == fordeSouthTrainingRoute
+}
+
+func (w *World) playerTrainingApproach(e *entity, d residentTrainingDestination) activities.Route {
+	if startsFordeSouthTraining(e, d) {
+		return w.playerFordeSouthApproach(e, d.script)
+	}
 	if d.campaign {
 		switch e.floor {
 		case fishingElderHouse:
@@ -207,6 +221,25 @@ func playerTrainingApproach(e *entity, d residentTrainingDestination) activities
 		break
 	}
 	return activities.Route{}
+}
+
+func (w *World) playerFordeSouthApproach(e *entity, route *activities.NativeRoute) activities.Route {
+	var best activities.Route
+	distance := residentTrainingGateReturnSteps + 1
+	for point, warp := range w.game.Warps[e.floor] {
+		if !fordeSouthTrainingLanding(warp, route) {
+			continue
+		}
+		goal := aiWaypoint{x: point[0], y: point[1], exitFloor: warp.ToFloor}
+		steps := len(w.searchAIResidentPath(e, e.x, e.y, goal, residentTrainingGateReturnSteps))
+		if steps == 0 && !goal.reached(e.x, e.y) || steps > distance ||
+			steps == distance && (point[0] > best.At[0] || point[0] == best.At[0] && point[1] >= best.At[1]) {
+			continue
+		}
+		best = activities.Route{Floor: e.floor, To: warp.ToFloor, At: activities.Point(point), Action: "walk"}
+		distance = steps
+	}
+	return best
 }
 
 func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
@@ -317,7 +350,7 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		return
 	}
 	t.area, t.next = 0, time.Time{}
-	if approach := playerTrainingApproach(e, d); approach.Floor != 0 {
+	if approach := w.playerTrainingApproach(e, d); approach.Floor != 0 {
 		if warp, ok := w.game.WarpAt(approach.Floor, approach.At[0], approach.At[1]); !ok || warp.Free != "" || warp.ToFloor != approach.To {
 			w.pausePlayerAssistTask(e, "通往练级点的原生入口已变更")
 			return
