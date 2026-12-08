@@ -17,3 +17,6 @@ tools/*
 .DS_Store
 Thumbs.db
 CLAUDE.md
+
+# Runtime and test caches under the server module
+/server/.local/
