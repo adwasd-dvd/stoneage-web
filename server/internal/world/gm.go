@@ -226,6 +226,54 @@ func (w *World) gmCommand(e *entity, text string) bool {
 	c := &e.char
 	changed := func() { w.sendStatus(e); w.saveProgress(e) }
 	switch f[0] {
+	case "/angelinfo":
+		if len(f) != 2 {
+			reply("用法：/angelinfo 账号或 all")
+			return true
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		entries, err := w.db.ListAngelMissions(ctx, f[1])
+		if err != nil {
+			reply("暂时无法查询精灵召唤任务。")
+			return true
+		}
+		for _, m := range entries {
+			reply("%d 使者 %s:%s 勇者 %s:%s 任务 %d 状态 %d 截止时间 %d",
+				m.ID, m.AngelAccount, m.AngelName, m.HeroAccount, m.HeroName, m.Mission, m.State, m.Deadline)
+		}
+		reply("共 %d 条精灵召唤记录。", len(entries))
+		return true
+	case "/angelclean":
+		if len(f) != 2 {
+			reply("用法：/angelclean 任务记录编号")
+			return true
+		}
+		id, err := strconv.ParseInt(f[1], 10, 64)
+		if err != nil || id <= 0 {
+			reply("任务记录编号不正确。")
+			return true
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if err := w.db.ClearAngelMission(ctx, id); err != nil {
+			reply("无法清除精灵召唤记录 %d。", id)
+		} else {
+			reply("已清除精灵召唤记录 %d。", id)
+		}
+		return true
+	case "/angelcreate":
+		if len(f) != 4 {
+			reply("用法：/angelcreate 使者账号 勇者账号 任务编号")
+			return true
+		}
+		mission := num(3, 1, data.AngelMissionLimit-1)
+		if bad {
+			reply("任务编号不正确。")
+			return true
+		}
+		w.gmOfferAngelMission(e, f[1], f[2], mission)
+		return true
 	case "/resident-script":
 		if len(f) < 3 {
 			reply("用法：/resident-script 居民名 脚本编号或完整名称")

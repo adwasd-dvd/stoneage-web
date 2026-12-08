@@ -1165,6 +1165,9 @@ func (w *World) StatUp(charID, stat int) {
 		}
 		w.sendStatus(e)
 		w.saveProgress(e)
+		if e.char.Points == 0 {
+			w.selectAngel(e)
+		}
 	})
 }
 

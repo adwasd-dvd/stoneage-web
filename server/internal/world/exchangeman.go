@@ -571,7 +571,7 @@ func exCmp(want, mine, flg int) bool {
 
 // exFreeIf 是 NPC_EventFreeIfCheck 里有对应数据的几项：LV、ITEM、ENDEV、NOWEV、SP（记录点）、TIME（SA 时段）、TRANS、reITEM（空格数）。
 // 照原版：LV、ENDEV、SP 只在 "!=" 时把结果反过来（所以 "LV!=n" 实际是"等级正好是 n"，ENDEV / SP 的 "<" ">" 与 "=" 相同），
-// NOWEV 写成 "!=" 时总是成立。IMAGE、DR、HERO_* 等没有对应的数据或构建宏没定义，不成立。
+// NOWEV 写成 "!=" 时总是成立。IMAGE、DR 等没有对应的数据或构建宏没定义，不成立。
 func (w *World) exFreeIf(p *entity, name string, n, flg int) bool {
 	c := &p.char
 	flip := func(hit bool) bool {
@@ -593,6 +593,11 @@ func (w *World) exFreeIf(p *entity, name string, n, flg int) bool {
 		return flip(savePointFlag(p, n))
 	case "TIME": // NPC_TiemCheck：getLSTime 的时段
 		return exCmp(n, lsSection(w.saHour()), flg)
+	case "ANGEL_NOW", "ANGEL_OVER", "ANGEL_OUT", "ANGEL_I_NOW", "ANGEL_I_OVER", "ANGEL_I_OUT",
+		"HERO_NOW", "HERO_OVER", "HERO_OUT", "HERO_I_NOW", "HERO_I_OVER", "HERO_I_OUT":
+		return w.angelMissionCondition(p, name, n)
+	case "HEROCNT":
+		return w.angelHeroCountCheck(p, n, flg, true)
 	case "TRANS": // _NPC_EXCHANGEMANTRANS
 		return exCmp(n, c.Trans, flg)
 	case "CLASS":
@@ -960,6 +965,9 @@ func (w *World) exAcceptDel(p, n *entity, st exState) bool {
 	if get && p.char.Gold+gain >= maxGold(p.char.Trans) { // CHAR_getMaxHaveGold
 		w.exMsgDisp(p, n, exStoneFull, st)
 		return false
+	}
+	if handled, ok := w.exAngelExchange(p, n, b); handled {
+		return ok
 	}
 	if spec, ok := data.ArgField(b, "DelPet"); ok && !w.exDelPets(p, n, b, spec, group) {
 		return false
