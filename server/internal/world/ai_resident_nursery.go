@@ -402,6 +402,13 @@ func (w *World) residentBabyForPractice(e *entity) int {
 }
 
 func (w *World) residentPetPracticeTarget(e *entity, pet *Pet) int {
+	// The four issued horse year-beasts are campaign investments. Their first
+	// safe practice stage must not be cancelled just because a veteran pet has
+	// higher measured growth or battle value at the moment they are issued.
+	if pet != nil && pet.Trans == 0 && pet.TempNo >= 901 && pet.TempNo <= 904 &&
+		e.char.Level >= 15 && petMaxLevel(pet) >= 16 && pet.Level < 16 {
+		return 16
+	}
 	if e.char.Level < 43 || pet.Level < 6 || petMaxLevel(pet) < 16 || !measuredResidentGrowth(pet) {
 		return 6
 	}
