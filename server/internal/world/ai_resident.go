@@ -310,6 +310,9 @@ func (w *World) stepAIResident(e *entity) {
 		return
 	}
 	if w.aiActors.adaptiveTraining && w.fixedResidentLeveling(e) {
+		if w.stepCampaignAbuYearBeast(e) {
+			return
+		}
 		if slot := w.residentCampaignYearBeast(e); slot >= 0 &&
 			e.floor != fishingOutskirts && e.floor != r.circuit.villageFloor && e.floor != r.circuit.homeFloor {
 			if !r.returning {

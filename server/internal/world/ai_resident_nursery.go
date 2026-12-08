@@ -877,3 +877,67 @@ func (w *World) residentSeaLoyaltyPracticeTarget(e *entity, pet *Pet) int {
 	}
 	return 0
 }
+
+// A higher-level owner can carry a young horse through Abu VI before the
+// character's own expedition becomes a suitable place to raise it.
+func (w *World) stepCampaignAbuYearBeast(e *entity) bool {
+	r := e.aiActor.resident
+	slot := w.residentCampaignYearBeast(e)
+	if slot < 0 || r.script != nil || e.party != nil || e.busy() || residentHasFreight(e) || !w.residentBattlePetAvailable(e, slot) {
+		return false
+	}
+	pet := e.pets.Pets[slot]
+	if pet.Level < 20 || pet.Level >= 34 || pet.HP*4 < w.petMaxHP(pet)*3 || w.petLoyalty(e, pet) < residentSafeBattleLoyalty {
+		return false
+	}
+	for _, stop := range trainingTransportStops {
+		if stop.floor != 10006 {
+			continue
+		}
+		landing, ok := w.trainingTransportLanding(stop)
+		if !ok || w.trainingTransportTeamBlock(e, landing) != "" {
+			return false
+		}
+		sample := r.training.known[stop.encounter]
+		if w.residentRecentTrainingDanger(e, sample) || sample.Avoid && w.now().Before(sample.Until) {
+			return false
+		}
+		switch e.floor {
+		case fishingOutskirts:
+			if !w.returnHome(e) {
+				return false
+			}
+			w.recordResidentTravel(e, "回记录点准备到阿布六楼带练年兽")
+		case r.circuit.homeFloor:
+			if r.returning {
+				return false
+			}
+			w.walkAIResident(e, r.circuit.leaveHome[r.doorOffset])
+		case fishingVillage, 10006:
+			if r.returning {
+				return false
+			}
+			if r.intent.Goal != "pet" {
+				r.intent = residentIntent{Goal: "pet", Reason: "按年兽等级到阿布六楼带练", Until: w.now().Add(4 * time.Minute)}
+			}
+			if e.pets.Battle != slot {
+				r.previousBattlePet = w.petAt(e, e.pets.Battle)
+				e.pets.Battle = slot
+				w.petsChanged(e)
+			}
+			r.practicePet = pet
+			if e.floor == fishingVillage {
+				npc := w.fishingTrainingTransport()
+				return npc != nil && w.stepResidentTrainingTransport(e, npc, landing)
+			}
+			e.aiActor.goal = "在阿布六楼带练" + pet.displayName()
+			if !w.useResidentYearBeastExperienceBean(e) {
+				w.walkResidentPracticeArea(e, aiWaypoint{x: landing.x, y: landing.y}, stop.encounter)
+			}
+		default:
+			return false
+		}
+		return true
+	}
+	return false
+}
