@@ -1,6 +1,8 @@
 package world
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -361,6 +363,57 @@ func TestResidentStoresIdleBanginoForThirdGuardian(t *testing.T) {
 		e.pets.Standby = 0
 		if !w.prepareResidentGuardianSlot(e) || e.pets.Pets[4] != nil || poolFree(e) != 1 || e.pets.Pool[0].TempNo != 94 {
 			t.Errorf("native deposit failed, free=%d stored=%d", e.pets.freeCount(), len(e.pets.Pool))
+		}
+	})
+}
+
+func TestFixedResidentReadyForRebirthSkipsHeroDetour(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		library := filepath.Join(t.TempDir(), "scripts.json")
+		if err := os.WriteFile(library, []byte(`{"Version":1,"Programs":[]}`), 0600); err != nil {
+			t.Error(err)
+			return
+		}
+		if _, err := w.LoadAIResidentScripts(library); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableFixedResidentLevelingCampaign()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.key = "ai-player:v1:1:shell"
+		e := w.placeAIActor(p, fishingVillage, 56, 48)
+		e.char.Level = 103
+		for _, event := range transNeedEvents {
+			e.setEventDone(event)
+		}
+		e.pets.Pets[3] = &Pet{TempNo: transGuardians[0]}
+		if !w.fixedResidentReadyForRebirth(e) {
+			t.Errorf("eligible resident missed: %s", w.characterRebirthQualification(e))
+			return
+		}
+		for _, id := range []string{"hero-island-entry", "hero-water-stone"} {
+			program := w.aiActors.activityScripts[id]
+			if program == nil || !residentUnrelatedActivityScript(program) {
+				t.Errorf("unexpected activity registration for %s", id)
+				continue
+			}
+			for _, bid := range []residentBid{{Goal: "quest", Quest: id}, {Goal: "script", Script: program.ID}} {
+				if w.runResidentScoredAction(e, bid) {
+					t.Errorf("accepted obsolete bid %+v", bid)
+				}
+			}
+		}
+		if residentUnrelatedActivityScript(&residentFreightScript) || residentUnrelatedActivityScript(&residentDarkCaveEntryScript) {
+			t.Error("freight or rebirth route classified as detour")
+		}
+		e.pets.Pets[3] = nil
+		if w.fixedResidentReadyForRebirth(e) {
+			t.Error("missing guardian still marked ready")
 		}
 	})
 }
