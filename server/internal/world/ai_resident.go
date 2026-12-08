@@ -305,6 +305,17 @@ func (w *World) stepAIResident(e *entity) {
 		return
 	}
 	if w.aiActors.adaptiveTraining && w.fixedResidentLeveling(e) {
+		if slot := w.residentCampaignYearBeast(e); slot >= 0 &&
+			e.floor != fishingOutskirts && e.floor != r.circuit.villageFloor && e.floor != r.circuit.homeFloor {
+			if !r.returning {
+				r.returning = true
+				w.pauseResidentTraining(e)
+				w.recordAIProfile(p, "练宠计划", "离开年兽适级练习区，先返回村庄继续培养")
+			}
+			if w.travelAIResident(e) {
+				return
+			}
+		}
 		if slot := w.residentPetPracticeOffer(e); slot >= 0 {
 			pet := e.pets.Pets[slot]
 			if pet.TempNo >= 901 && pet.TempNo <= 904 {

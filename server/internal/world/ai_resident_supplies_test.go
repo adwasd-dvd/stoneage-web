@@ -757,3 +757,27 @@ func TestResidentBridgesMeasuredPetPracticeIntoNativeAbu(t *testing.T) {
 		})
 	}
 }
+
+func TestFixedCampaignReturnsFromForeignRouteToPracticeYearBeast(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		w.EnableFixedResidentLevelingCampaign()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.key = "ai-player:v1:1:reef"
+		e := w.placeAIActor(p, 300, 528, 149)
+		e.char.Level, e.char.HP, e.char.Charm = 60, -1, 100
+		horse := w.petFromEnemy(game.Battle.Enemies[1797])
+		horse.Owner, horse.Level, horse.VariableAI = e.char.ID, 3, 10000
+		horse.HP = w.petMaxHP(horse)
+		e.pets.Pets[3] = horse
+		p.resident.nativeRouteID = "giiru-danna-training"
+		w.stepAIResident(e)
+		if !p.resident.returning || e.pets.Pets[3] != horse {
+			t.Errorf("the fixed campaign should leave the unrelated Danna route and preserve its underleveled year beast: returning=%t floor=%d", p.resident.returning, e.floor)
+		}
+	})
+}

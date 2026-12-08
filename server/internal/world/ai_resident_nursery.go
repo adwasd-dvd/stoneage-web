@@ -519,6 +519,15 @@ func (w *World) residentPetPracticeAnchor(e *entity, petLevel int) (aiWaypoint, 
 	return anchor, area
 }
 
+func (w *World) residentCampaignYearBeast(e *entity) int {
+	for slot, pet := range e.pets.Pets {
+		if pet != nil && pet.Trans == 0 && pet.TempNo >= 901 && pet.TempNo <= 904 && pet.Level < 16 {
+			return slot
+		}
+	}
+	return -1
+}
+
 func (w *World) residentPetPracticeOffer(e *entity) int {
 	r := e.aiActor.resident
 	circuit := r.circuit
