@@ -46,7 +46,7 @@ func (w *World) playerFeatherOfferAt(e *entity, floor, destination int) resident
 func (w *World) usePlayerTrainingFeather(e *entity, task *playerAssistTask, step activities.NativeRouteStep) {
 	t := task.training
 	if !t.confirmTicket {
-		w.pausePlayerAssistTask(e, "请确认使用羽毛，或手动飞到目的村庄后继续")
+		w.pausePlayerAssistForFeather(e, step.To, "请确认使用羽毛，或手动飞到目的村庄后继续")
 		return
 	}
 	if slot, item := w.playerHeldFeather(e, step.To); item != nil {
