@@ -86,6 +86,8 @@ func TestResidentStallReviewsRealAttemptsAndStoresProposal(t *testing.T) {
 		if !strings.Contains(request.input, local.Result) || !strings.Contains(request.input, native.Result) ||
 			!strings.Contains(request.input, "assistChecks") || !strings.Contains(request.input, "five-brothers") ||
 			!strings.Contains(request.input, "recallBlockers") || !strings.Contains(request.input, `"optionsExhausted":false`) ||
+			!strings.Contains(request.input, "preserve-quest-items") || !strings.Contains(request.input, "find-native-training") ||
+			!strings.Contains(request.input, "trainingChecks") ||
 			!strings.Contains(request.instructions, "acceptance") {
 			t.Fatal("missing observed failure and proposal criteria")
 		}
