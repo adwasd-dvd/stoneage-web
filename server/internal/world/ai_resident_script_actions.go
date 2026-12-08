@@ -522,6 +522,9 @@ func (w *World) residentScriptSetting(e *entity, run *residentScriptRun, args []
 			return true
 		}
 		run.recovery = &recovery
+		if recovery.pauseBelow == 0 {
+			run.encounterRecovery = encounterRecoveryState{}
+		}
 		return false
 	case "自动KNPC":
 		// NPC fights opened through native dialogue already use the normal battle policy.

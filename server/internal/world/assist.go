@@ -43,6 +43,10 @@ func (w *World) ConfigureAssist(charID int, config proto.AssistConfig) {
 			mp: max(0, min(95, config.KeepMP)), medicine: config.Medicine, spirits: config.Spirits,
 		}
 		a.fieldRecovery.setEncounterThresholds(config.PauseEncounterHP, config.ResumeEncounterHP)
+		if a.pauseBelow == 0 && a.encounterRecovery.paused {
+			a.encounterRecovery.paused = false
+			w.reportEncounterRecovery(e, &a.encounterRecovery, false)
+		}
 		if config.Hunt == a.hunt {
 			return
 		}
