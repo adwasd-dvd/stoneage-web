@@ -510,9 +510,34 @@ func TestResidentAngelMissionHuntsWithOwnParty(t *testing.T) {
 			t.Errorf("the party did not follow the original road into the island: hero floor=%d peer floor=%d goal=%q", hero.floor, member.floor, hero.aiActor.goal)
 			return
 		}
+		hero.char.Elder, hero.char.HP, hero.char.Gold = 36, 1, 25000
+		member.char.HP, member.char.Gold = 1, 25000
+		w.addItem(hero.inv, w.newItem(w.game.Items[earthFang]))
+		if !w.huntResidentEarthFangs(hero) || !hero.aiActor.resident.returning {
+			t.Error("the injured leader should stop before the next encounter")
+			return
+		}
+		w.expireResidentTrainingTeam(hero, now)
+		if hero.floor != earthInn || member.floor != earthInn || member.party == nil || member.party != hero.party {
+			t.Errorf("the native record point did not return the team together: hero floor=%d peer floor=%d", hero.floor, member.floor)
+			return
+		}
+		for range 1300 {
+			now = now.Add(2 * time.Second)
+			w.expireResidentTrainingTeam(hero, now)
+			w.stepResidentAngelClinic(hero)
+			if !hero.aiActor.resident.returning {
+				break
+			}
+		}
+		if hero.floor != earthClinic || member.floor != earthClinic || member.party == nil || member.party != hero.party ||
+			hero.char.HP == 1 || member.char.HP == 1 || hero.char.Gold >= 25000 || member.char.Gold >= 25000 || w.countItem(hero, earthFang) != 1 {
+			t.Errorf("the retained team did not get individual treatment: floors=%d/%d health=%d/%d gold=%d/%d", hero.floor, member.floor, hero.char.HP, member.char.HP, hero.char.Gold, member.char.Gold)
+			return
+		}
 		// Start the final handoff stage with five items so the assertion is
 		// independent of the intentionally low native random drop rate.
-		for range 5 {
+		for range 4 {
 			w.addItem(hero.inv, w.newItem(w.game.Items[earthFang]))
 		}
 		now = now.Add(2 * time.Second)

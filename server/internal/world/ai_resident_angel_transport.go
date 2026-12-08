@@ -3,6 +3,7 @@ package world
 import (
 	"fmt"
 	"slices"
+	"time"
 
 	"sa/server/internal/data"
 )
@@ -222,9 +223,35 @@ func (w *World) saveResidentEarthRecord(e *entity) bool {
 	return false
 }
 
+func residentEarthClinicTown(floor int) bool {
+	switch floor {
+	case earthCity, 7105, 7111, earthInn, earthClinic:
+		return true
+	}
+	return false
+}
+
+func (w *World) retainResidentEarthClinicParty(e *entity, now time.Time) bool {
+	p, r := e.aiActor, e.aiActor.resident
+	if !p.angelJourney || !r.returning || !e.eventNow(earthHunt) || !residentOwnTeam(e) {
+		return false
+	}
+	if residentEarthClinicTown(e.floor) {
+		return now.Before(r.residentTeamUntil)
+	}
+	if (e.floor == earthIsland || e.floor == earthApproach) && w.elderPos(e).Floor == earthInn && w.returnHome(e) {
+		r.residentTeamUntil = now.Add(5 * time.Minute)
+		w.recordAIProfile(p, "补给", "队伍一起返回塔耳塔的原生记录点治疗")
+		w.saveAIActor(e)
+		return true
+	}
+	return false
+}
+
 func (w *World) stepResidentAngelClinic(e *entity) bool {
 	p, r := e.aiActor, e.aiActor.resident
-	if !p.angelJourney || !r.returning || !residentAngelEdenFloor(e.floor) || e.party != nil ||
+	clinicParty := e.party != nil && e.eventNow(earthHunt) && residentOwnTeam(e) && residentEarthClinicTown(e.floor)
+	if !p.angelJourney || !r.returning || !residentAngelEdenFloor(e.floor) || e.party != nil && !clinicParty ||
 		e.busy() || r.script != nil || e.window != nil {
 		return false
 	}
@@ -254,6 +281,26 @@ func (w *World) stepResidentAngelClinic(e *entity) bool {
 		if w.residentEarthNeedsTreatment(e) {
 			break
 		}
+		if clinicParty {
+			for _, peer := range e.party.slots[1:] {
+				if peer == nil || !w.residentEarthNeedsTreatment(peer) {
+					continue
+				}
+				if peer.aiActor.resident != nil && peer.floor == e.floor {
+					if chebyshev(peer, n) > rangeLimit && w.gatherResidentClinicParty(e, n, rangeLimit) {
+						return true
+					}
+					if nearDialogueNPC(peer, n) && chebyshev(peer, n) <= healerRange(n) {
+						w.residentClinic(peer)
+					}
+				}
+				if w.residentEarthNeedsTreatment(peer) {
+					w.releaseCompanion(peer.aiActor)
+				}
+			}
+			r.residentTeamUntil = w.now().Add(5 * time.Minute)
+			r.residentTeamTravelUntil = w.now().Add(30 * time.Minute)
+		}
 		r.returning, r.defeats = false, 0
 		p.nextAngelHandoff = w.now()
 		w.recordAIProfile(p, "补给", "在塔耳塔治疗后继续精灵召唤")
@@ -261,6 +308,19 @@ func (w *World) stepResidentAngelClinic(e *entity) bool {
 		return true
 	}
 	p.angelCombat = angelOrdinaryCombat
+	return false
+}
+
+// Pull the trailing members into the healer's actual range with a normal step.
+func (w *World) gatherResidentClinicParty(leader, healer *entity, radius int) bool {
+	x, y := leader.x, leader.y
+	for dir, step := range MOVE {
+		nx, ny := x+step[0], y+step[1]
+		if max(abs(nx-healer.x), abs(ny-healer.y)) <= radius && w.residentWalkable(leader, nx, ny) {
+			w.movePlayer(leader, x, y, dir)
+			return leader.x != x || leader.y != y
+		}
+	}
 	return false
 }
 

@@ -63,7 +63,7 @@ func (w *World) stepResidentAngelJourney(e *entity) bool {
 	// Own parties can use the native route between the safe city and the
 	// cave. All other quest phases keep their existing individual control.
 	huntTeam := e.party != nil && residentOwnTeam(e) && e.eventNow(earthHunt) &&
-		(e.floor == earthCity || e.floor == earthApproach || e.floor == earthIsland)
+		(residentEarthClinicTown(e.floor) || e.floor == earthApproach || e.floor == earthIsland)
 	if e.party != nil && !huntTeam {
 		return false
 	}

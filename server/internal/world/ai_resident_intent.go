@@ -642,7 +642,7 @@ func (w *World) residentSocialStep(e *entity) bool {
 
 func (w *World) expireResidentTrainingTeam(e *entity, now time.Time) {
 	r := e.aiActor.resident
-	if !r.returning && now.Before(r.residentTeamUntil) {
+	if !r.returning && now.Before(r.residentTeamUntil) || w.retainResidentEarthClinicParty(e, now) {
 		return
 	}
 	if !r.returning && e.floor == earthApproach && e.aiActor.angelJourney && e.eventNow(earthHunt) &&
