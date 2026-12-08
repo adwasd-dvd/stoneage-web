@@ -327,7 +327,7 @@ func (w *World) stepAIResident(e *entity) {
 		if e.floor == fishingVillage && w.pursueResidentActivity(e, quest) {
 			return
 		}
-		if e.floor == fishingOutskirts && !e.eventNow(event) && !r.returning && !e.busy() {
+		if e.floor == fishingOutskirts && (!e.eventNow(event) || quest == "hekisei-cave") && !r.returning && !e.busy() {
 			door := r.circuit.returnVillage[r.doorOffset]
 			if max(abs(e.x-door.x), abs(e.y-door.y)) <= 8 &&
 				w.walkPublicResidentExitWithin(e, door, "回渔村准备转生前置任务", 16) {
