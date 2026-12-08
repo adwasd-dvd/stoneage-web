@@ -39,8 +39,11 @@ export function quickBattleAction(event, before, roster, actualTarget = event.ta
   else if (event.result === "dodge" || event.result === "miss") effects.push("未命中");
   else if (event.result === "reflect") effects.push("反射");
   else if (event.result === "fail") effects.push("失败");
+  const redirected = event.result === "reflect" || event.result === "trap";
+  const affected = redirected ? actor : target;
+  if (event.fly > 0 && affected) effects.push(`${affected.name} 被击飞`);
   const targetLabel = target && (actualTarget !== event.actor || !selfEffect) ? ` → ${target.name}` : "";
-  return { actor: event.actor, target: selfEffect || event.result === "reflect" ? event.actor : target?.slot, text: [
+  return { actor: event.actor, target: selfEffect || redirected ? event.actor : target?.slot, text: [
     `${source} · ${label}${targetLabel}`, ...effects,
   ].join(" · ") };
 }

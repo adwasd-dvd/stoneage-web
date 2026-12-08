@@ -370,6 +370,12 @@ export class BattleScreen {
 
   onEnd(m: S2CBattleEnd) { this.end = m; }
 
+  finishIfEnded(): boolean {
+    if (!this.end) return false;
+    this.host.finish(this.end);
+    return true;
+  }
+
   // ---------------- 播放 ----------------
 
   private enterStep(): Step {
@@ -1218,7 +1224,7 @@ export class BattleScreen {
     if (this.petMenuAt > 0 && !this.petSent && !this.end) this.petMenu(now);
     if (idle && this.end) {
       if (!this.endIdleAt) this.endIdleAt = now;
-      if (now - this.endIdleAt > 600) this.host.finish(this.end);
+      if (now - this.endIdleAt > 600) this.finishIfEnded();
     }
     const fade = 1 - Math.min(1, (now - this.startAt) / 400);
     if (fade > 0) ui.box(0, 0, 800, 600, `rgba(0,0,0,${fade.toFixed(2)})`, true);
@@ -1237,7 +1243,7 @@ export class BattleScreen {
       this.clock = t;
       this.fx = [];
     }
-    if (this.end) { this.host.finish(this.end); return; }
+    if (this.finishIfEnded()) return;
     if (this.menuAt === 0 && !(this.surprise === 2 && this.turns === 0)) this.openMenu(now);
     if (this.menuAt > 0 && !this.sent) this.autoCommand();
     // "快速战斗中"的提示只在打得久的时候显示（等队友下指令、服务端慢）：一般一场几百毫秒就打完，

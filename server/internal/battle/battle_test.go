@@ -233,7 +233,7 @@ func TestPickEnemiesFromRealData(t *testing.T) {
 	}
 }
 
-// 击飞（BATTLE_DamageSub 的 IsUltimate）：一下 ≥ 最大 HP × 1.2 + 20 直接击飞（2）、累计到了也击飞（1）、雷尔不会。
+// 击飞（BATTLE_DamageSub 的 IsUltimate）：一下大伤或累计超过零点的伤害达到阈值，雷尔免疫。
 func TestUltimate(t *testing.T) {
 	b := New(rnd(2))
 	a := &Fighter{Slot: 10, Level: 50, HP: 1000, MaxHP: 1000, Atk: 100000, Quick: 10}
@@ -245,14 +245,28 @@ func TestUltimate(t *testing.T) {
 	}
 	a.Atk = 150
 	d = player(0)
-	d.HP, d.MaxHP, d.Def = 100000, 1000, 0
-	fly := 0
-	for i := 0; i < 60 && fly == 0; i++ {
+	d.HP, d.MaxHP, d.Def = 1000, 1000, 0
+	total := 0
+	for i := 0; i < 60; i++ {
 		e, _ := b.attackOnce(a, d, attackOpts{}, false)
-		fly = e.Fly
+		if e.Fly != 0 || d.Flown || d.ultimate != 0 {
+			t.Fatalf("战斗中补血后，普通伤害不应累计到击飞：total=%d hit=%+v ultimate=%d", total, e, d.ultimate)
+		}
+		total += e.Damage
+		d.HP = d.MaxHP
 	}
-	if fly != 1 || !d.Flown || d.HP != 0 {
-		t.Fatalf("累计伤害到了应击飞（1）：fly=%d flown=%v hp=%d ultimate=%d", fly, d.Flown, d.HP, d.ultimate)
+	if total < 1220 {
+		t.Fatalf("没有打到可重现的旧累计阈值：total=%d", total)
+	}
+	d.HP = 1
+	e, _ = b.attackOnce(a, d, attackOpts{}, false)
+	if e.Fly != 0 || !e.Dead || d.ultimate != e.Damage-1 {
+		t.Fatalf("普通倒下只记录被打到零点以下的部分：hit=%+v ultimate=%d", e, d.ultimate)
+	}
+	d.HP, d.ultimate = 1, 1219
+	e, _ = b.attackOnce(a, d, attackOpts{}, false)
+	if e.Fly != 1 || !d.Flown || d.HP != 0 || d.ultimate != 0 {
+		t.Fatalf("累计溢出伤害达到阈值应击飞（1）：hit=%+v ultimate=%d", e, d.ultimate)
 	}
 	ler := player(0)
 	ler.Sprite, ler.HP, ler.MaxHP = 101813, 500, 500

@@ -324,6 +324,9 @@ const app: App = {
     c.on("BattleJoin", (m) => battle?.join(m));
     // 战斗：遇敌时切到战斗画面，打完回到原来的地图画面
     c.on("BattleStart", (m) => {
+      // 恶魔宝石可能在上一场的动画播完前开启下一场。
+      // 已收到服务端战斗结果时，先结束旧画面，接住新场次的指令与回合。
+      if (battle && !battle.finishIfEnded()) return;
       if (!(screen instanceof FieldScreen) || !field) return;
       const back = screen;
       field.target = null;
