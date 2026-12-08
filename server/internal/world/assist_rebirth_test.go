@@ -192,3 +192,94 @@ func TestPlayerRebirthPartyRespectsNativeGates(t *testing.T) {
 		}
 	})
 }
+
+func TestPlayerRebirthDepartsOtherHometownsWithNativeFeather(t *testing.T) {
+	for _, village := range []struct {
+		name            string
+		floor, hometown int
+	}{
+		{"F1000", 1000, 0},
+		{"F3000", 3000, 2},
+		{"F4000", 4000, 3},
+		{"Fishing", fishingVillage, 1},
+	} {
+		t.Run(village.name, func(t *testing.T) {
+			w, db, game := setup(t)
+			floor := game.Floors[village.floor]
+			x, y := -1, -1
+			for tile := range floor.Tiles {
+				if tx, ty := tile%floor.W, tile/floor.W; game.Tiles.Walkable(floor, tx, ty) {
+					x, y = tx, ty
+					break
+				}
+			}
+			if x < 0 {
+				t.Fatal("missing a walkable village tile")
+			}
+			c := newChar(t, db, "rebirth-village-departure", village.floor, x, y)
+			c.Level, c.Points, c.Hometown = 80, 0, village.hometown
+			client := &fakeClient{}
+			w.Enter(c, client)
+			id := int(c.ID)
+			exChar(w, id, func(e *entity) {
+				if e.floor != village.floor {
+					t.Errorf("character must enter the requested village, got %d", e.floor)
+				}
+				for _, event := range transNeedEvents {
+					e.setEventDone(event)
+				}
+				w.addPet(e, w.petFromEnemy(game.Battle.Enemies[1373]))
+				for _, item := range game.Items {
+					if playerFeatherFits(e, item, 5000) {
+						w.addItem(e.inv, w.newItem(item))
+						break
+					}
+				}
+				if w.residentQuestFeatherCount(e, "feather:5000") != 1 {
+					t.Error("fixture must use one original Forde feather")
+				}
+				for _, protected := range []int{2609, 2704} {
+					slot := w.addItem(e.inv, w.newItem(game.Items[protected]))
+					if slot < 0 {
+						t.Error("fixture ran out of bag space")
+						return
+					}
+					if entry := w.playerAssistRebirthEntry(e); !strings.Contains(entry.Reason, "任务物品") || entry.Rebirth != "" {
+						t.Errorf("automated feather must advise that it would remove item %d: %+v", protected, entry)
+					}
+					e.inv[slot] = nil
+				}
+			})
+			w.AssistCatalog(id)
+			catalog, _ := find[*proto.AssistCatalog](client.take())
+			var approval string
+			if catalog != nil {
+				for _, script := range catalog.Scripts {
+					if script.ID == residentRebirthScript.ID && script.Reason == "" && strings.Contains(script.Ticket, "福尔德") {
+						approval = script.Rebirth
+					}
+				}
+			}
+			if approval == "" {
+				t.Fatal("native catalog did not offer an eligible departure with a Forde feather")
+			}
+			w.AssistTaskControl(id, proto.AssistTaskControl{ID: residentRebirthScript.ID, Action: "start", ConfirmRebirth: approval})
+			exChar(w, id, func(e *entity) {
+				w.tickPlayerAssistTasks()
+				if e.floor != village.floor || e.x != x || e.y != y || e.assistTask == nil || e.assistTask.state != "paused" ||
+					w.residentQuestFeatherCount(e, "feather:5000") != 1 || e.char.Trans != 0 {
+					t.Error("unconfirmed feather must leave the character and inventory unchanged")
+				}
+			})
+			w.AssistTaskControl(id, proto.AssistTaskControl{ID: residentRebirthScript.ID, Action: "resume", ConfirmTicket: true})
+			exChar(w, id, func(e *entity) {
+				w.tickPlayerAssistTasks()
+				_, next, reason := w.playerRebirthApproach(e)
+				if e.floor != 5000 || e.assistTask == nil || e.assistTask.state != "running" ||
+					w.residentQuestFeatherCount(e, "feather:5000") != 0 || reason != "" || next.Target.To != 300 {
+					t.Errorf("confirmed feather must land at Forde and resume the overland route, floor=%d next=%+v reason=%s", e.floor, next, reason)
+				}
+			})
+		})
+	}
+}
