@@ -552,6 +552,80 @@ func TestResidentRaisesNativeBabyOutsideHomeVillage(t *testing.T) {
 	}
 }
 
+func TestResidentKeepsIssuedYearBeastOnPracticePlanAgainstVeteran(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		w.RecordAIHistory = true
+		w.rnd = rand.New(rand.NewPCG(35, 1904))
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		r := p.resident
+		r.circuit = &fishingCircuit
+		r.doorOffset = 0
+		door := r.circuit.leaveVillage[0]
+		e := w.placeAIActor(p, fishingVillage, door.x, door.y)
+		e.char.Level, e.char.HP, e.char.Charm = 52, -1, 100
+		e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 200, 200, 200, 80
+		veteran := w.petAt(e, e.pets.Battle)
+		veteran.Level, veteran.Rank = 47, 5
+		veteran.Vital, veteran.Str, veteran.Tgh, veteran.Dex = 4600, 5400, 4200, 5100
+		veteran.HP = w.petMaxHP(veteran)
+		yearBeast := w.petFromEnemy(game.Battle.Enemies[1797])
+		yearBeast.Owner, yearBeast.Level, yearBeast.GetLevel = e.char.ID, 6, 0
+		yearBeast.Vital, yearBeast.Str, yearBeast.Tgh, yearBeast.Dex = 1859, 3106, 1999, 2379
+		yearBeast.Alloc, yearBeast.Rank, yearBeast.ModAI = [4]int{28, 45, 28, 35}, 0, 350
+		yearBeast.VariableAI = 1602
+		yearBeast.Born = &[4]int{1120, 1960, 1280, 1480}
+		yearBeast.HP = w.petMaxHP(yearBeast)
+		slot := 4
+		e.pets.Pets[slot] = yearBeast
+		r.returning = true
+
+		if target := w.residentPetPracticeTarget(e, yearBeast); target != 16 {
+			t.Errorf("issued year beast should be trained to the next safe milestone despite the veteran's current strength: target %d", target)
+		}
+		if selected := w.residentBabyForPractice(e); selected != slot {
+			t.Errorf("issued year beast should be selected for supervised practice, got slot %d want %d", selected, slot)
+		}
+		w.EnableFixedResidentLevelingCampaign()
+		p.key = "ai-player:v1:1:shell"
+		e.char.Gold = 297331
+		now := w.now()
+		w.now = func() time.Time { return now }
+		w.Rules.EncounterRate = 12
+		for range 14_000 {
+			now = now.Add(800 * time.Millisecond)
+			p.pacedStep, p.nextStep = now.Add(residentStepGap), now.Add(residentStepGap)
+			e.stepTokens = 2
+			if e.fight != nil {
+				room := e.fight.room
+				w.aiBattleCommands(e)
+				w.tryResolve(room)
+			} else if yearBeast.Level >= 16 && !r.returning && w.residentAbuPetPractice(e).target > 0 {
+				break
+			} else {
+				w.stepAIResident(e)
+			}
+		}
+		if yearBeast.Level < 16 || w.battleSeq == 0 || e.pets.Battle != slot {
+			t.Errorf("year beast practice did not produce actual levels: floor %d (%d,%d), pet Lv.%d XP %d HP %d/%d, battles %d, battle slot %d, goal %q",
+				e.floor, e.x, e.y, yearBeast.Level, yearBeast.Exp, yearBeast.HP, w.petMaxHP(yearBeast), w.battleSeq, e.pets.Battle, p.goal)
+			return
+		}
+		if r.training.outcome.PetDowns > 0 {
+			t.Errorf("the safe practice route knocked the year beast down %d times", r.training.outcome.PetDowns)
+		}
+		if next := w.residentAbuPetPractice(e); next.target <= 16 {
+			t.Errorf("the trained year beast should qualify for a higher safe practice stage, got target %d", next.target)
+		}
+		t.Logf("issued wind year beast reached Lv.%d through %d native encounters with %d pet knockdowns; next Abu target=%d",
+			yearBeast.Level, w.battleSeq, r.training.outcome.PetDowns, w.residentAbuPetPractice(e).target)
+	})
+}
+
 func TestResidentBridgesMeasuredPetPracticeIntoNativeAbu(t *testing.T) {
 	for _, circuit := range []*aiResidentCircuit{&fishingCircuit, &samugirCircuit} {
 		t.Run(fmt.Sprint(circuit.villageFloor), func(t *testing.T) {

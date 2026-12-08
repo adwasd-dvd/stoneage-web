@@ -1,0 +1,94 @@
+package battle
+
+import (
+	"os"
+	"testing"
+
+	"sa/server/internal/data"
+)
+
+func TestNativeAcupuncture(t *testing.T) {
+	dir := os.Getenv("STONEAGE_TEST_DATA")
+	if dir == "" {
+		t.Skip("set original game data directory")
+	}
+	book, err := data.LoadBattle(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	skill := book.Skills[622]
+	if skill == nil || skill.Func != "PETSKILL_Acupuncture" || skill.Field != 1 || skill.Target != 0 {
+		t.Fatal("missing original Acupuncture skill and its self target")
+	}
+	b := New(rnd(17))
+	attacker := &Fighter{Slot: SideOffset, Level: 50, HP: 1200, MaxHP: 1200, Atk: 220, Def: 30, Quick: 1,
+		Weapon: data.ItemBow}
+	pet := &Fighter{Slot: 5, Pet: true, Level: 50, HP: 1800, MaxHP: 1800, Def: 40, Quick: 1}
+	b.Add(attacker)
+	b.Add(pet)
+	var events []Event
+	command := b.setup(pet, Command{Kind: Attack, Target: pet.Slot, Skill: skill})
+	if pet.acupuncture {
+		t.Fatal("needle skin must begin at the action, after command selection")
+	}
+	b.act(pet, command, &events)
+	if !pet.acupuncture || len(events) != 1 || events[0].Kind != NeedleCoat {
+		t.Fatalf("incorrect needle skin action: %+v", events)
+	}
+	hit, _ := b.attackOnce(attacker, pet, attackOpts{}, false)
+	if hit.Shoot != 1 || hit.Damage <= 0 || hit.Recoil != nil || !pet.acupuncture || attacker.HP != 1200 {
+		t.Fatalf("a bow hit must bypass needle skin: %+v", hit)
+	}
+	attacker.Weapon = -1
+	pet.Vanish = 1
+	blocked, _ := b.attackOnce(attacker, pet, attackOpts{}, false)
+	if blocked.Result != Vanished || !pet.acupuncture || blocked.Recoil != nil {
+		t.Fatalf("a protecting spirit must take priority: %+v", blocked)
+	}
+	before := pet.HP
+	pet.HP = 1
+	spared, _ := b.attackOnce(attacker, pet, attackOpts{mercy: true}, false)
+	if spared.Damage != 0 || !pet.acupuncture || spared.Recoil != nil {
+		t.Fatalf("a zero-damage hit must leave the reaction armed: %+v", spared)
+	}
+	pet.HP = before
+	hit, counter := b.attackOnce(attacker, pet, attackOpts{}, false)
+	if hit.Recoil == nil || hit.Damage%2 != 0 || counter || pet.acupuncture ||
+		hit.Recoil.Damage != hit.Damage/2 || hit.HP != before-hit.Damage || hit.ActorHP != 1200-hit.Recoil.Damage {
+		t.Fatalf("incorrect native melee recoil: %+v", hit)
+	}
+	followUp, _ := b.attackOnce(attacker, pet, attackOpts{}, false)
+	if followUp.Recoil != nil {
+		t.Fatal("a consumed needle skin still reflected the next hit")
+	}
+}
+
+func TestNativeAcupunctureCanDefeatBothCombatants(t *testing.T) {
+	b := New(rnd(17))
+	b.ShareExp = true
+	owner := &Fighter{Slot: 0, Player: true, HP: 1000, MaxHP: 1000, Level: 50}
+	pet := &Fighter{Slot: 5, Pet: true, HP: 1, MaxHP: 1000, Level: 50, Quick: 1, acupuncture: true}
+	attacker := &Fighter{Slot: SideOffset, HP: 20, MaxHP: 1000, Level: 50, Atk: 200, Quick: 1, Exp: 3000}
+	for _, f := range []*Fighter{owner, pet, attacker} {
+		b.Add(f)
+	}
+	hit, _ := b.attackOnce(attacker, pet, attackOpts{}, false)
+	b.settleActionRewards(attacker, nil)
+	if !hit.Dead || hit.Recoil == nil || !hit.Recoil.Dead || pet.KilledBy != attacker.Slot ||
+		attacker.KilledBy != pet.Slot || owner.SharedExp <= 0 {
+		t.Fatalf("incorrect simultaneous defeat or PvE experience: %+v", hit)
+	}
+}
+
+func TestNativeAcupunctureMountedRecoil(t *testing.T) {
+	source := &Fighter{Slot: 5, Pet: true}
+	f := &Fighter{Slot: SideOffset, Player: true, HP: 19, MaxHP: 100, Def: 30,
+		Ride: &Mount{HP: 8, MaxHP: 100, Def: 70}}
+	// In the reference, 52 splits into 37 and 16, then 37 rounds to 38.
+	// Both mount and rider are therefore damaged for 19 and 8 respectively.
+	recoil := f.needleRecoil(source, 52)
+	if recoil.Damage != 19 || recoil.PetDamage != 8 || recoil.RideHP != 0 || !recoil.Fall || !recoil.Dead ||
+		f.HP != 0 || f.Ride.HP != 0 || f.KilledBy != source.Slot || f.Flown {
+		t.Fatalf("wrong rider and mount result: %+v", recoil)
+	}
+}

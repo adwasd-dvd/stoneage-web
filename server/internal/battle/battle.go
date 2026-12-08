@@ -147,6 +147,7 @@ type Fighter struct {
 	Resist [stCount]int
 	// Absorb / Reflect / Vanish 是光、镜、守的精灵（MAGIC_MagicDef）剩下的次数：受到物理攻击时吸收、反射、无效
 	Absorb, Reflect, Vanish int
+	acupuncture             bool // One pending needle-skin reaction.
 	// reversed 是彩虹 / 极光的精灵（MAGIC_AttReverse，BATTLEFLG_REVERSE）：地↔火、水↔风对调
 	reversed bool
 
@@ -301,6 +302,7 @@ const (
 	// StatChange 是能力变化的提示（原版 BD|…|d1 3..6 → "攻 上升N％"）：Stat 37 回避 38 攻 39 防 40 敏，StatVal 是百分比（负数下降）
 	StatChange Kind = "stat"
 	PetOut     Kind = "petout"
+	NeedleCoat Kind = "needleCoat"
 )
 
 type Command struct {
@@ -379,6 +381,8 @@ type Event struct {
 	Icon int
 	// 能力变化（Kind StatChange）
 	Stat, StatVal int
+
+	Recoil *NeedleRecoil // Additional damage dealt to the attacker by 针刺外皮.
 	// 道具用掉了（item.go，不送给客户端）：Consume 一个、ConsumeAll 整叠
 	Consume, ConsumeAll bool `json:"-"`
 	// 攻击魔法放动画的位置（attmagic.bin）："攻击方式|时间差|显示方式|x|y"
@@ -922,7 +926,9 @@ type attackOpts struct {
 	tooth             bool    // E啮齿术（客户端画 SPR_tooth）
 	roar              bool    // 狂狮怒吼（客户端画 CG_ICON_ROAR）
 	combined          *comboImpact
-	cavalryPetPercent int // Seat attack's share for a live defending mount.
+	cavalryPetPercent int  // Seat attack's share for a live defending mount.
+	summon            bool // A projected battle-model hit has no physical attacker in GMSV.
+	summonPhysical    bool
 
 	professionEnragePet bool
 	encloseHit          bool
@@ -1179,6 +1185,7 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	}
 	trapsHit := !o.noBarrier && d.Vanish == 0 && d.Absorb == 0 && d.Reflect == 0 &&
 		d.professionTrapTurns > 0 && !a.throwing()
+	var needleHit, attackerMounted bool
 	if o.lightTake != "" && dmg > 0 {
 		b.lightTake(a, d, o.lightTake)
 	}
@@ -1205,6 +1212,13 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	case dmg > 0 && trapsHit:
 		springProfessionTrap(a, d, &e)
 		return e, false
+	case dmg > 0 && d.acupuncture && !a.throwing() && (!o.summon || o.summonPhysical):
+		needleHit, attackerMounted, cont = true, a.riding(), false
+		d.acupuncture = false
+		dmg += dmg % 2
+		if !o.summon {
+			e.Recoil = a.needleRecoil(d, dmg)
+		}
 	}
 	if dmg > 0 {
 		d.status[StSleep] = 0 // BATTLE_DamageWakeUp only applies after resolving the reaction.
@@ -1228,7 +1242,14 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 		}
 	}
 	full := dmg // 分给骑宠之前的整下伤害（击飞的判定用它）
-	if dmg > 0 && !explode {
+	if needleHit {
+		// The original tests the attacking player's mount before attempting
+		// to divide the defender's damage. Battle pets are normally unmounted.
+		if attackerMounted && d.riding() {
+			dmg, e.PetDamage = d.needleDamageSplit(dmg)
+			e.Fall = d.applyNeedleMountDamage(e.PetDamage)
+		}
+	} else if dmg > 0 && !explode {
 		e.PetDamage, e.Fall = d.rideSplit(&dmg)
 	}
 	// 落马术（BATTLE_S_FallGround）：打中、没有光镜守、不是自己人时 RAND(0,100) > 50 就落马
@@ -1238,7 +1259,7 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	d.HP -= dmg
 	if d.HP <= 0 {
 		d.HP, e.Dead, cont = 0, true, false
-		d.KilledBy, d.KilledRide = a.Slot, a.riding()
+		d.KilledBy, d.KilledRide = a.Slot, a.riding() || attackerMounted
 	}
 	// 击飞（BATTLE_DamageSub 的 IsUltimate / BENT_FLG_ULTIMATE）：一下 ≥ 最大 HP × 1.2 + 20 直接击飞（2）；
 	// 否则累计这场挨的伤害（CHAR_WORKULTIMATE），到了也击飞（1）。雷尔不会被击飞（_PETSKILL_LER）。
@@ -1252,7 +1273,7 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 		if e.Fly > 0 {
 			d.ultimate = 0
 			d.HP, d.Flown, e.Dead, cont = 0, true, true, false
-			d.KilledBy, d.KilledRide = a.Slot, a.riding()
+			d.KilledBy, d.KilledRide = a.Slot, a.riding() || attackerMounted
 		}
 	}
 	status, turns, statusOffset := o.status, o.turns, 30
@@ -1454,7 +1475,7 @@ func (f *Fighter) canAvoidPhysicalHit() bool {
 }
 
 func (f *Fighter) hasDamageReaction() bool {
-	return f.Vanish > 0 || f.Absorb > 0 || f.Reflect > 0 || f.professionTrapTurns > 0
+	return f.Vanish > 0 || f.Absorb > 0 || f.Reflect > 0 || f.professionTrapTurns > 0 || f.acupuncture
 }
 
 // criticalPer 是 BATTLE_CriticalCheckPlayer 的机率（万分比）。没有装备，At_Soubi 为 0。

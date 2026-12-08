@@ -142,6 +142,17 @@ func (w *World) publishAssistJourneyWithAction(e *entity, source string, trace [
 	return true
 }
 
+func (route learnedAssistRoute) retentionPriority() int {
+	switch {
+	case len(route.Workflow) != 0:
+		return 2
+	case route.Activity != nil || route.Practice != nil:
+		return 1
+	default:
+		return 0
+	}
+}
+
 func (w *World) storeAssistJourney(e *entity, candidate learnedAssistRoute) {
 	id := candidate.stableID()
 	if w.learnedJourneys == nil {
@@ -149,14 +160,24 @@ func (w *World) storeAssistJourney(e *entity, candidate learnedAssistRoute) {
 	}
 	route, existing := w.learnedJourneys[id]
 	if !existing && len(w.learnedJourneys) >= learnedAssistRouteLimit {
-		var oldest learnedAssistRoute
-		for _, candidate := range w.learnedJourneys {
-			if oldest.ID == "" || candidate.LastObserved < oldest.LastObserved ||
-				candidate.LastObserved == oldest.LastObserved && candidate.ID < oldest.ID {
-				oldest = candidate
+		// Routine walks are observed much more often than native quest
+		// completions. Keep the rare workflows available for replay.
+		var evict learnedAssistRoute
+		evictPriority := candidate.retentionPriority()
+		for _, saved := range w.learnedJourneys {
+			priority := saved.retentionPriority()
+			if priority > evictPriority {
+				continue
+			}
+			if evict.ID == "" || priority < evictPriority || saved.LastObserved < evict.LastObserved ||
+				saved.LastObserved == evict.LastObserved && saved.ID < evict.ID {
+				evict, evictPriority = saved, priority
 			}
 		}
-		delete(w.learnedJourneys, oldest.ID)
+		if evict.ID == "" {
+			return
+		}
+		delete(w.learnedJourneys, evict.ID)
 	}
 	extended := len(candidate.Approach) > len(route.Approach)
 	shorter := len(candidate.Approach) == len(route.Approach) && candidate.walkSteps() < route.walkSteps()

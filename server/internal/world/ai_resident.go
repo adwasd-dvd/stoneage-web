@@ -304,6 +304,19 @@ func (w *World) stepAIResident(e *entity) {
 	if w.aiActors.adaptiveTraining && w.stepResidentCommittedAbuPractice(e) {
 		return
 	}
+	if w.aiActors.adaptiveTraining && w.fixedResidentLeveling(e) {
+		if slot := w.residentPetPracticeOffer(e); slot >= 0 {
+			pet := e.pets.Pets[slot]
+			if pet.TempNo >= 901 && pet.TempNo <= 904 {
+				if r.intent.Goal != "pet" {
+					w.setResidentIntent(e, "pet", "按年兽当前等级到村外安全遇敌区培养")
+				}
+				if w.stepResidentPetPractice(e) {
+					return
+				}
+			}
+		}
+	}
 	if w.aiActors.adaptiveTraining && r.script == nil && !e.eventDone(4) {
 		if e.floor == adultRiteHall && e.char.Level >= 30 && !r.returning && e.party == nil && w.now().Before(r.nextPetQuest) {
 			// The entrance NPC just moved us inside. Wait for dialogue

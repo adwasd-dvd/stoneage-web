@@ -401,6 +401,56 @@ func TestPlayerPetHectorBattleCommand(t *testing.T) {
 	t.Fatalf("missing original 704 pet command hit: %+v", turn.Events)
 }
 
+func TestPlayerPetAcupunctureBattleCommand(t *testing.T) {
+	w, db, game := setup(t)
+	owner, ownerClient := petOwner(t, w, db, "needle owner", 60, 100)
+	attacker, attackerClient := petOwner(t, w, db, "needle attacker", 60, 100)
+	ownerID, attackerID := int(owner.ID), int(attacker.ID)
+	petIndex := givePet(t, w, ownerID, petEnemy(t, game, 1), 50)
+	const initialHP = 700
+	w.Do(func() {
+		a, d := w.players[attackerID], w.players[ownerID]
+		d.pets.Battle = petIndex
+		p := w.petAt(d, petIndex)
+		p.Skills[0], p.VariableAI = 622, 10000
+		if !w.startDuel(a, d) {
+			t.Error("could not start duel")
+			return
+		}
+		attackerF := a.fight.b.F[a.fight.slot]
+		petF := d.fight.b.F[d.fight.slot+5]
+		attackerF.HP, attackerF.MaxHP, attackerF.FixAtk = initialHP, 1000, 190
+		petF.HP, petF.MaxHP, petF.FixQuick = 1000, 1000, 1000
+	})
+	start, ok := find[*proto.BattleStart](ownerClient.take())
+	if !ok {
+		t.Fatal("no duel entered")
+	}
+	attackerClient.take()
+	petSlot := start.MySlot + 5
+	w.BattleCommand(attackerID, "attack", petSlot, -1)
+	w.BattleCommand(ownerID, "guard", -1, -1)
+	w.BattlePetCommand(ownerID, 0, petSlot)
+	turn, ok := find[*proto.BattleTurn](ownerClient.take())
+	if !ok {
+		t.Fatal("no turn after activating needle skin")
+	}
+	ready := false
+	for _, hit := range turn.Events {
+		if hit.Actor == petSlot && hit.Kind == "needleCoat" {
+			ready = true
+		}
+		if hit.Target == petSlot && hit.Recoil != nil {
+			if !ready || hit.Damage <= 0 || hit.Recoil.Damage*2 != hit.Damage ||
+				hit.HP != 1000-hit.Damage || hit.ActorHp != initialHP-hit.Recoil.Damage {
+				t.Fatalf("round's needle skin state disagrees with the native result: %+v", hit)
+			}
+			return
+		}
+	}
+	t.Fatalf("missing simultaneous defender and attacker damage: %+v", turn.Events)
+}
+
 func TestPlayerPetWaterHealingBattleCommand(t *testing.T) {
 	w, db, g := setup(t)
 	enemy := petEnemy(t, g, 1)
