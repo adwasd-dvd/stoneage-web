@@ -968,20 +968,16 @@ func checkResidentShinkuCave(t *testing.T, catalog string, spawn activities.Poin
 				if p.resident.script != nil {
 					break
 				}
-				w.chooseResidentIntent(e)
-				if !w.stepResidentSelectedSkill(e) {
-					break
+				// Exercise the resident's native procurement after selecting
+				// Shinku. Other eligible caves can legitimately rank higher.
+				if !w.runResidentScoredAction(e, residentBid{Goal: "quest", Quest: residentActivities[plan].ID}) {
+					t.Errorf("the resident did not purchase the Shinku trip: goal=%s", p.goal)
+					return
 				}
 			}
-			if e.floor != 5106 || e.char.Gold != 17000 || p.resident.script == nil {
-				t.Errorf("resident failed to buy and depart for Shinku: floor=%d gold=%d goal=%s next=%s", e.floor, e.char.Gold, p.goal, p.resident.intent.Goal)
-				if ranking := p.resident.intent.Ranking; ranking != nil {
-					for _, bid := range ranking {
-						if bid.Goal != "" {
-							t.Logf("%+v", bid)
-						}
-					}
-				}
+			if e.floor != 5106 || e.char.Gold != 17000 || p.resident.script == nil ||
+				p.resident.script.activityID != residentActivities[plan].ID {
+				t.Errorf("resident failed to buy and depart for Shinku: floor=%d gold=%d goal=%s", e.floor, e.char.Gold, p.goal)
 				return
 			}
 		} else {
