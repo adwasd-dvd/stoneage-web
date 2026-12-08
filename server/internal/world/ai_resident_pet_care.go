@@ -118,7 +118,7 @@ func (w *World) residentNeedsTrainingPetClinic(e *entity) bool {
 			return found
 		}
 	}
-	if w.residentPetTreatmentOpensTraining(e) {
+	if w.residentPetTreatmentOpensTraining(e) || w.residentAbuTrialNeedsPetTreatment(e, active) {
 		return true
 	}
 	// A productive field session can pause before a trained pet falls
@@ -157,6 +157,23 @@ func (w *World) residentNeedsTrainingPetClinic(e *entity) bool {
 		}
 	}
 	return false
+}
+
+func (w *World) residentAbuTrialNeedsPetTreatment(e *entity, active *Pet) bool {
+	r := e.aiActor.resident
+	if e.floor != fishingVillage || !r.training.gateLayover || r.supportAssembly != nil ||
+		!e.eventNow(28) || !w.hasItem(e, 2507) || !w.residentBattlePetAvailable(e, e.pets.Battle) ||
+		active.HP*4 >= 3*w.petMaxHP(active) {
+		return false
+	}
+	if _, found := w.residentHPTreatmentCost(e); !found {
+		return false
+	}
+	probe, bag, healed := *e, *e.pets, *active
+	healed.HP = w.petMaxHP(active)
+	bag.Pets[bag.Battle], probe.pets = &healed, &bag
+	_, trial := w.residentAbuTrialOffer(&probe)
+	return trial != nil
 }
 
 // Don't strand a resident between the old hunting ground and the next one
