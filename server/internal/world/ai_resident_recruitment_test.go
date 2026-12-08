@@ -27,7 +27,8 @@ func TestResidentRecruitmentHumanPriorityAndNativePartyCapacity(t *testing.T) {
 		w.now = func() time.Time { return now }
 		w.aiActors.nextTick = now.Add(time.Hour)
 		leader := w.players[id]
-		leader.fs |= fsParty
+		leader.fs |= fsParty | fsTell
+		leader.char.Gold = 1000
 		var peers []*entity
 		for i := range 7 {
 			peer := w.spawnAIActor(w.aiActors.profiles[aiCompanionProfiles+i], leader, 4)
@@ -78,6 +79,10 @@ func TestResidentRecruitmentHumanPriorityAndNativePartyCapacity(t *testing.T) {
 		}
 		for i := 3; i < 7; i++ {
 			peer := w.aiActors.profiles[aiCompanionProfiles+i].entity
+			if i == 3 {
+				peer.aiActor.medic = true
+				peer.inv = &inventory{}
+			}
 			if best := w.chooseResidentRecruitment(peer); best != leader {
 				t.Error("an eligible human invitation did not outrank the resident invitation")
 				return
@@ -96,14 +101,21 @@ func TestResidentRecruitmentHumanPriorityAndNativePartyCapacity(t *testing.T) {
 			busy.aiActor.resident.script == nil {
 			t.Error("expected full native party, a finished recruitment and unchanged unrelated script")
 		}
-		ready := false
+		ready, fundingRequests := false, 0
 		for _, msg := range client.take() {
 			if state, ok := msg.(*proto.AssistPartyRecruitStatus); ok && state.State == "ready" && state.Joined == 4 {
 				ready = true
 			}
+			if chat, ok := msg.(*proto.ChatMsg); ok && chat.Channel == "tell" &&
+				chat.Text == "我的回复药用完了，手头也没有能动用的石币。能用普通交易支援一点补给吗？" {
+				fundingRequests++
+			}
 		}
 		if !ready {
 			t.Error("player did not receive the real recruitment completion")
+		}
+		if fundingRequests != 1 || leader.char.Gold != 1000 {
+			t.Errorf("resident should ask once without deducting gold; asks=%d gold=%d", fundingRequests, leader.char.Gold)
 		}
 	})
 }
