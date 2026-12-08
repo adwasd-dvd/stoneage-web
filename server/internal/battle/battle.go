@@ -127,15 +127,15 @@ type Fighter struct {
 	Captured bool
 	// KilledBy 是最后一击的战位（-1 为还没倒下）；合击的各个参与者另外记经验。
 	// KilledRide 表示打倒的人那时骑着宠物（骑宠分到 6 成经验）
-	KilledBy        int
-	KilledRide      bool
-	SharedExp       int   // raw experience awarded during each shared or combined defeat
-	Loot            []int // up to three drops assigned to this player during combat
-	comboExperience bool  // ordinary experience for this defeat was already awarded to the combo
-	rewardsCounted  bool  // a defeated enemy has already yielded its rewards
-	DuelPoints      int
-	DuelDelta       int
-	dpDeathCounted  bool
+	KilledBy          int
+	KilledRide        bool
+	SharedExp         int   // raw experience awarded during each shared or combined defeat
+	Loot              []int // up to three drops assigned to this player during combat
+	experienceAwarded bool  // this defeat has already granted experience used by last-hit settlement
+	rewardsCounted    bool  // a defeated enemy has already yielded its rewards
+	DuelPoints        int
+	DuelDelta         int
+	dpDeathCounted    bool
 	// Ride 是玩家骑着的宠物（BATTLE_getRidePet）：不占位置，攻防速并进骑乘者，挨打时两边分摊伤害（ride.go）
 	Ride *Mount
 	// Mag 是魔法熟练度与抗魔（玩家与宠物，指向世界层的资料，战斗中直接改；敌人为 nil，按等级算）
