@@ -59,9 +59,16 @@ func TestWildEncounterRecoveryUsesEachActorsPolicy(t *testing.T) {
 				}
 
 				e.inv = &inventory{}
-				e.eqRand, e.char.HP, e.char.MP = 0, -1, 100
+				spirit := fieldAssistTestSpirit(game)
+				if spirit == nil {
+					t.Error("no legal native healing spirit")
+					return
+				}
+				heal := argNum(" "+game.Battle.Magics[spirit.MagicID].Option, " ", 0)
+				e.eqRand, e.char.HP, e.char.MP = 0, -1, 1000
 				pet := w.petFromEnemy(game.Battle.Enemies[1481])
 				pet.Level, pet.HP = 30, 1
+				pet.Vital = heal * 200
 				e.pets.Battle, e.pets.Ride = 0, -1
 				e.pets.Pets[0] = pet
 				goal := (w.petMaxHP(pet)*resume + 99) / 100
@@ -108,21 +115,29 @@ func TestWildEncounterRecoveryUsesEachActorsPolicy(t *testing.T) {
 					t.Error("encounter resumed before the recovery goal")
 					return
 				}
-				spirit := fieldAssistTestSpirit(game)
-				if spirit == nil {
-					t.Error("no legal native healing spirit")
-					return
-				}
+				pet.HP = goal - 2*heal
 				e.inv[data.EquipSlot(spirit.Type)] = w.newItem(spirit)
 				attempt()
-				if e.fight != nil || pet.HP < goal || e.char.MP != 100-spirit.MagicMP {
-					t.Errorf("expected healing of the original pet at native cost before battle, HP=%d MP=%d", pet.HP, e.char.MP)
+				if e.fight != nil || pet.HP <= goal-2*heal || pet.HP >= goal || e.char.MP != 1000-spirit.MagicMP {
+					t.Errorf("first heal should leave the original pet below the target without opening battle, HP=%d MP=%d", pet.HP, e.char.MP)
 					return
 				}
 				if !resident {
 					if status, ok := find[*proto.AssistEncounterRecovery](client.take()); !ok || !status.Paused || status.Reason != "recovering" {
 						t.Error("client did not receive the recovery update")
 					}
+				}
+				for i := 0; pet.HP < goal && i < 5; i++ {
+					hp, mp := pet.HP, e.char.MP
+					attempt()
+					if e.fight != nil || pet.HP <= hp || e.char.MP != mp-spirit.MagicMP {
+						t.Errorf("recovery must continue at native cost before opening battle, HP=%d MP=%d", pet.HP, e.char.MP)
+						return
+					}
+				}
+				if pet.HP < goal {
+					t.Error("native recovery did not reach the target")
+					return
 				}
 				e.inv[data.EquipSlot(spirit.Type)] = nil
 				pet.HP = goal
@@ -138,4 +153,56 @@ func TestWildEncounterRecoveryUsesEachActorsPolicy(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestFieldRecoveryAllowsZeroCostSpiritBelowMPReserve(t *testing.T) {
+	w, db, game := setup(t)
+	x, y := walkableAt(t, game, fishingOutskirts)
+	char := newChar(t, db, "free field spirit", fishingOutskirts, x, y)
+	w.Enter(char, &fakeClient{})
+	id := int(char.ID)
+	w.ConfigureAssist(id, proto.AssistConfig{HealHP: 80, KeepMP: 60, Spirits: true})
+	w.Do(func() {
+		e := w.players[id]
+		spirit := fieldAssistTestSpirit(game)
+		if spirit == nil {
+			t.Error("no native healing spell")
+			return
+		}
+		e.char.Vital, e.char.HP, e.char.MP = 20, 1, 0
+		item := w.newItem(spirit)
+		item.Magic = &[2]int{spirit.MagicID, 0}
+		e.inv[data.EquipSlot(spirit.Type)] = item
+		if !w.tickAssistRecovery(e) || e.char.HP <= 1 || e.char.MP != 0 {
+			t.Errorf("zero-cost equipped spirit should recover with no MP cost, HP=%d MP=%d", e.char.HP, e.char.MP)
+		}
+	})
+}
+
+func TestPlayerTrainingAutomaticallyContinuesAfterEncounterRecoveryHold(t *testing.T) {
+	w, db, _ := trainingCampaignTestWorld(t)
+	char := newChar(t, db, "training recovery", 100, 459, 490)
+	char.Hometown, char.Elder, char.Level, char.Vital = 1, -1, 8, 20
+	client := &fakeClient{}
+	w.Enter(char, client)
+	id := int(char.ID)
+	w.ConfigureAssist(id, proto.AssistConfig{PauseEncounterHP: 10, ResumeEncounterHP: 25})
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: trainingCampaignID, Action: "start"})
+	w.Do(func() {
+		e := w.players[id]
+		e.char.HP = 1
+		w.tickPlayerAssistTasks()
+		if task := e.assistTask; task == nil || task.state != "running" || e.floor != 100 ||
+			e.assist.encounterRecovery.reason != "no_recovery" {
+			t.Error("training must retain its active mode while recovery is unavailable")
+			return
+		}
+		full, _ := w.maxHPMP(e)
+		e.char.HP = (full*25 + 99) / 100
+		w.tickPlayerAssistTasks()
+		if task := e.assistTask; task == nil || task.state != "running" ||
+			e.floor != fishingElderHouse || e.assist.encounterRecovery.paused {
+			t.Error("training did not automatically continue through the record point at the configured target")
+		}
+	})
 }
