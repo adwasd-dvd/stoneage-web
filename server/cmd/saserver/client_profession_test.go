@@ -47,13 +47,24 @@ func TestClientProfessionNewBuildSeams(t *testing.T) {
 	if output, err := exec.Command(node, filepath.Join(dir, "build.mjs")).CombinedOutput(); err != nil {
 		t.Fatalf("new client build failed: %v\n%s", err, output)
 	}
+	battlePath := filepath.Join(dir, "dist", "battle.js")
+	battle, err := os.ReadFile(battlePath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Run("generated", func(t *testing.T) { testClientProfessionBattleSeams(t, dir) })
-	t.Run("with assisted battle pet snapshot", func(t *testing.T) {
-		battlePath := filepath.Join(dir, "dist", "battle.js")
-		battle, err := os.ReadFile(battlePath)
-		if err != nil {
+	t.Run("legacy PetOut marker", func(t *testing.T) {
+		legacy := replaceClientScript(battle, `rideMaxHp: 0, fallSprite: 0, pet: true };`,
+			`rideMaxHp: 0, fallSprite: 0 };`)
+		if legacy == nil {
+			t.Fatal("missing native PetOut marker")
+		}
+		if err := os.WriteFile(battlePath, legacy, 0600); err != nil {
 			t.Fatal(err)
 		}
+		testClientProfessionBattleSeams(t, dir)
+	})
+	t.Run("with assisted battle pet snapshot", func(t *testing.T) {
 		afterAssist := replaceClientScript(battle, `atk: pet.info.atk, skills: pet.info.skills`,
 			`atk: pet.info.atk, loyalty: pet.info.loyalty, skills: pet.info.skills`)
 		if afterAssist == nil {

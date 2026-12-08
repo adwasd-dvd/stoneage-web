@@ -9,6 +9,16 @@ import (
 var clientProfessionBattle []byte
 
 func patchProfessionBattle(battle []byte) []byte {
+	const oldPetOut = `          rideName: "", rideLevel: 0, rideHp: 0, rideMaxHp: 0, fallSprite: 0 };`
+	const newPetOut = `          rideName: "", rideLevel: 0, rideHp: 0, rideMaxHp: 0, fallSprite: 0, pet: true };`
+	switch {
+	case bytes.Count(battle, []byte(newPetOut)) == 1 && !bytes.Contains(battle, []byte(oldPetOut)):
+		// Current clients already mark the fighter summoned by PetOut.
+	case bytes.Count(battle, []byte(oldPetOut)) == 1 && !bytes.Contains(battle, []byte(newPetOut)):
+		battle = replaceClientScript(battle, oldPetOut, newPetOut)
+	default:
+		return nil
+	}
 	updated := replaceClientScript(battle,
 		`export class BattleScreen {`, `import { professionMenu, syncProfessionBattleMP } from "./profession_battle.js";
 
@@ -46,8 +56,6 @@ export class BattleScreen {
       if (this.professionPick && m.magicTarget !== M_ALLMYSIDE && m.magicTarget !== M_OTHER && side(s) === mine) return false;
       switch (m.magicTarget) {
         case M_MYSELF: return s === me;`,
-		`          rideName: "", rideLevel: 0, rideHp: 0, rideMaxHp: 0, fallSprite: 0 };`,
-		`          rideName: "", rideLevel: 0, rideHp: 0, rideMaxHp: 0, fallSprite: 0, pet: true };`,
 		`skills: pet.info.skills } : null,`,
 		`skills: pet.info.skills.filter((skill) => !this.petSkillForgotten(skill.slot)) } : null,`,
 		`const s = pet.info.skills.find((x) => x.slot === this.petSkill);`,
