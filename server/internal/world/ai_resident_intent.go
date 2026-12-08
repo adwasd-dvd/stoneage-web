@@ -268,7 +268,11 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	bestQuest := residentChoice{goal: "quest"}
 	bestQuestID := ""
 	if !now.Before(r.nextPetQuest) {
+		rebirthReady := w.fixedResidentReadyForRebirth(e)
 		for _, plan := range residentActivities {
+			if rebirthReady && !residentRebirthCavePlan(plan.ID) {
+				continue
+			}
 			if !residentCanRunActivityWithParty(e, plan.ID) || e.eventDone(plan.Event) {
 				continue
 			}

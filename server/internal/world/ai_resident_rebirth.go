@@ -14,6 +14,15 @@ var residentRebirthScript = activities.Script{
 	Entries: []activities.ScriptEntry{{Floor: spiritKingFloor, Anchor: activities.Point{31, 28}}, {Floor: spiritKingFloor, Anchor: activities.Point{29, 57}}},
 }
 
+func (w *World) fixedResidentReadyForRebirth(e *entity) bool {
+	return w.aiActors != nil && w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) &&
+		e.char.Trans < 5 && w.characterRebirthQualification(e) == ""
+}
+
+func residentUnrelatedActivityScript(p *activities.Script) bool {
+	return len(p.Code) == 1 && len(p.Code[0]) == 2 && p.Code[0][0] == "activity" && !residentRebirthCavePlan(p.Code[0][1])
+}
+
 func residentRebirthCavePlan(id string) bool {
 	return id == "dark-cave-entry" || id == "dark-cave-maze" || id == "dark-cave-upper"
 }

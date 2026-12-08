@@ -741,6 +741,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 	case "craft":
 		return w.craftResidentEquipment(e)
 	case "quest":
+		if w.fixedResidentReadyForRebirth(e) && !residentRebirthCavePlan(bid.Quest) {
+			return false
+		}
 		if program := w.aiActors.activityScripts[bid.Quest]; program != nil &&
 			w.aiActors.activeScriptTrials < 6 && w.startResidentActivityScript(e, program, bid.Quest) {
 			return true
@@ -796,6 +799,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		return w.forageResidentMeat(e)
 	case "script":
 		if program := w.aiActors.scripts[bid.Script]; program != nil {
+			if w.fixedResidentReadyForRebirth(e) && residentUnrelatedActivityScript(program) {
+				return false
+			}
 			start, reachable := w.residentScriptStart(e, program)
 			if !reachable {
 				return false
