@@ -318,6 +318,12 @@ func (w *World) stepAIResident(e *entity) {
 		} else if e.eventDone(40) {
 			quest, event = "ruri-cave", 39
 		}
+		// Both cave trips land in Kikaka. Keep the chosen quest through its
+		// first native conversation instead of bidding for unrelated travel.
+		if e.floor == 3400 && quest == "hekisei-cave" && !e.eventNow(event) &&
+			!r.returning && !e.busy() && w.runResidentScoredAction(e, residentBid{Goal: "quest", Quest: quest}) {
+			return
+		}
 		if e.floor == fishingVillage && w.pursueResidentActivity(e, quest) {
 			return
 		}
