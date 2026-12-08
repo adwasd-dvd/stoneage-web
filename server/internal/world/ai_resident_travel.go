@@ -148,6 +148,9 @@ func (w *World) travelAIResident(e *entity) bool {
 			r.assistTravel = residentAssistTravel{}
 		}
 		r.fordeShortcutLoadout = nil
+		if w.residentPrioritizesFordeClinic(e) && w.stepResidentSeaQuestClinic(e) {
+			return true
+		}
 		if e.floor != fishingOutskirts && dungeon == nil {
 			c := r.circuit
 			if e.floor != c.villageFloor && e.floor != c.homeFloor && e.floor != c.clinicFloor &&
