@@ -25,6 +25,10 @@ func (w *World) residentPetRoleValue(e *entity, p *Pet) int {
 }
 
 func (w *World) scoreResidentPetRole(e *entity, p *Pet, forBattle bool) int {
+	return w.scoreResidentPet(e, p, forBattle, true)
+}
+
+func (w *World) scoreResidentPet(e *entity, p *Pet, forBattle, includeGrowth bool) int {
 	s, _ := w.petDerive(p)
 	attack, defense, speed, hp, future := 6, 3, 4, 1, 1
 	switch {
@@ -44,7 +48,7 @@ func (w *World) scoreResidentPetRole(e *entity, p *Pet, forBattle bool) int {
 		}
 	}
 	value := attack*s.Atk + defense*s.Def + speed*s.Quick + hp*s.HP
-	if measuredResidentGrowth(p) {
+	if includeGrowth && measuredResidentGrowth(p) {
 		if growth := w.petExt(p).Real; len(growth) == 4 {
 			projection := future * (attack*growth[0] + defense*growth[1] + speed*growth[2] + hp*growth[3]) / 25
 			if forBattle {
@@ -302,20 +306,69 @@ func (w *World) stepResidentPetMarket(seller *entity) bool {
 }
 
 func (w *World) residentPetWorthBuying(e *entity, offer *residentPetOffer) bool {
+	return w.residentPetPurchaseBlock(e, offer) == ""
+}
+
+func (w *World) residentPetPurchaseBlock(e *entity, offer *residentPetOffer) string {
 	r := e.aiActor.resident
-	if r == nil || r.returning || r.script != nil || e.aiActor.owner != nil || e.pets.freeCount() < 2 ||
-		w.residentDiscretionaryGold(e) < offer.price || !w.canCareForPet(e, offer.pet) {
-		return false
+	switch {
+	case r == nil || r.returning || r.script != nil || e.aiActor.owner != nil:
+		return "角色正在返程、执行脚本或跟队"
+	case e.pets.freeCount() < 2:
+		return "自动买宠需要两格空位，成交后保留一格"
+	case w.residentDiscretionaryGold(e) < offer.price:
+		return "预留补给与债务后石币不足"
+	case !w.canCareForPet(e, offer.pet):
+		return "未满足原生照顾宠物条件"
 	}
 	best := 0
+	var prospects []*Pet
 	for i, pet := range e.pets.Pets {
 		if pet != nil && i != e.pets.Ride && !pet.Away && !pet.EventPet && !pet.Guard {
-			best = max(best, w.residentPetRoleValue(e, pet))
+			best = max(best, w.scoreResidentPet(e, pet, false, false))
+			prospects = append(prospects, pet)
 		}
 	}
-	value := w.residentPetRoleValue(e, offer.pet)
-	return value*100 >= best*120 && value > best &&
-		offer.price <= 100+2*(value-best)+15*offer.pet.Level
+	value := w.scoreResidentPet(e, offer.pet, false, false)
+	priceLimit := 100 + 15*offer.pet.Level
+	if value > best && value*100 >= best*120 {
+		// Keep the existing premium for measured growth once the pet
+		// already qualifies by current power. Template growth carries no premium.
+		bestMeasured := 0
+		for _, pet := range prospects {
+			bestMeasured = max(bestMeasured, w.scoreResidentPet(e, pet, false, measuredResidentGrowth(pet)))
+		}
+		measured := w.scoreResidentPet(e, offer.pet, false, measuredResidentGrowth(offer.pet))
+		priceLimit += 2 * max(0, measured-bestMeasured)
+	} else if !w.residentPetInvestmentUpgrade(offer.pet, prospects) {
+		return "当前战力和同等级成长预测都未达到采购收益门槛"
+	}
+	if offer.price > priceLimit {
+		return "摊价超过可用战力或培养预算的报价"
+	}
+	return ""
+}
+
+func (w *World) residentPetInvestmentUpgrade(pet *Pet, owned []*Pet) bool {
+	forecast := w.residentPetForecast(pet)
+	if !forecast.measured || len(owned) == 0 {
+		return false
+	}
+	for _, other := range owned {
+		current := w.residentPetForecast(other)
+		candidateAt, currentAt := forecast.At140, current.At140
+		if candidateAt == nil || currentAt == nil || candidateAt.Level != MaxLevel || currentAt.Level != MaxLevel {
+			candidateAt, currentAt = forecast.At120, current.At120
+			if candidateAt == nil || currentAt == nil || candidateAt.Level != 120 || currentAt.Level != 120 {
+				return false
+			}
+		}
+		candidateValue, currentValue := candidateAt.trainingValue(), currentAt.trainingValue()
+		if candidateValue <= currentValue || candidateValue*100 < currentValue*residentPetInvestmentPercent {
+			return false
+		}
+	}
+	return true
 }
 
 func (w *World) persistResidentPetTrade(t *trade, buyer, seller *tradeSide, buyerInv, sellerInv *inventory, buyerBag, sellerBag *petBag) bool {

@@ -101,7 +101,7 @@ func TestResidentStallReviewsRealAttemptsAndStoresProposal(t *testing.T) {
 			!strings.Contains(request.input, "assistChecks") || !strings.Contains(request.input, "five-brothers") ||
 			!strings.Contains(request.input, "recallBlockers") || !strings.Contains(request.input, `"optionsExhausted":false`) ||
 			!strings.Contains(request.input, "preserve-quest-items") || !strings.Contains(request.input, "find-native-training") ||
-			!strings.Contains(request.input, "trainingChecks") || !strings.Contains(request.input, "battleRisk") ||
+			!strings.Contains(request.input, "trainingChecks") || !strings.Contains(request.input, "petAcquisition") || !strings.Contains(request.input, "battleRisk") ||
 			!strings.Contains(request.instructions, "acceptance") {
 			t.Fatal("missing observed failure and proposal criteria")
 		}
@@ -147,6 +147,29 @@ func TestResidentStallReviewsRealAttemptsAndStoresProposal(t *testing.T) {
 			t.Fatal("the same cause in the same area must share the existing review")
 		}
 	})
+}
+
+func TestResidentFordeGatherKeepsPendingStallEvidence(t *testing.T) {
+	now := time.Now()
+	stall := residentStall{
+		key:         residentStallKey{Kind: residentTrainingRouteStall, Floor: 5000},
+		lastAttempt: now,
+		attempts: [residentStallAttempts]residentStallAttempt{
+			{"就近找练级点", "现役战力无法通过"},
+			{"核对现有安全替代", "等待队友会合"},
+		},
+		count: 2,
+	}
+	resident := &aiResident{stall: stall, fordeGather: &residentFordeGather{until: now.Add(time.Second)}}
+	actor := &entity{floor: 5000, aiActor: &aiActorProfile{resident: resident}}
+	if trainingWaitStatus(actor, now) != nil || !residentTrainingRecoveryActive(actor, now) {
+		t.Error("an accepted rendezvous should own the pending recovery window")
+	}
+	after := now.Add(time.Second)
+	status := trainingWaitStatus(actor, after)
+	if residentTrainingRecoveryActive(actor, after) || status == nil || !slices.Equal(status.Checks, stall.attempts[:stall.count]) {
+		t.Error("failed attempts should become available again after the rendezvous deadline")
+	}
 }
 
 func TestResidentLowYieldUsesOnlyStructuredStallReview(t *testing.T) {
