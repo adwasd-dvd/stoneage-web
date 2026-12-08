@@ -40,6 +40,7 @@ type Game struct {
 	ProfessionSkills map[int]ProfessionSkill
 	Warnings         []string
 	FishingMarket    *FishingMarket
+	AngelMissions    map[int]AngelMission
 }
 
 // Load 读取 gmsv 的 data 目录。
@@ -72,6 +73,9 @@ func Load(dataDir string) (*Game, error) {
 	g.Elders = loadElders(npcs)
 	g.Quiz = loadQuizFile(dataDir)
 	g.Quests = loadJobDailyFile(dataDir)
+	if g.AngelMissions, err = LoadAngelMissions(filepath.Join(dataDir, "mission.txt")); err != nil && !os.IsNotExist(err) {
+		return nil, fmt.Errorf("读取天使召唤任务：%w", err)
+	}
 	g.Ride = LoadRide(dataDir)
 	g.PetTalk = LoadPetTalk(filepath.Join(dataDir, "npc"))
 	if g.PetSkillCodes, err = loadPetSkillCodes(filepath.Join(dataDir, "skillcode.txt")); err != nil {

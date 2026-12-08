@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -134,6 +135,16 @@ type Store interface {
 	CommitBattleWallets(ctx context.Context, changes []BattleWallet) error
 	PutMail(ctx context.Context, to int64, body string) error
 	TakeMails(ctx context.Context, to int64) ([]string, error)
+	OfferAngelMission(ctx context.Context, mission AngelMission, events [2]AngelMissionEvents) (AngelMission, error)
+	FindAngelMission(ctx context.Context, characterID int64) (AngelMission, error)
+	ListAngelMissions(ctx context.Context, account string) ([]AngelMissionEntry, error)
+	ClearAngelMission(ctx context.Context, id int64) error
+	SweepAngelMissions(ctx context.Context, now int64) error
+	AcceptAngelMission(ctx context.Context, id, angelID, now, deadline int64, items string) error
+	DeclineAngelMission(ctx context.Context, id, angelID int64) error
+	CompleteAngelMission(ctx context.Context, id, heroID, now, fallbackLimit int64, items string, events AngelMissionEvents) error
+	ClaimAngelMissionReward(ctx context.Context, id, characterID int64, items string) error
+	AngelHeroCompletions(ctx context.Context, heroID int64) (int, error)
 	Close() error
 }
 
@@ -150,7 +161,11 @@ type BattleWallet struct {
 	Profile string
 }
 
-type sqliteStore struct{ db *sql.DB }
+type sqliteStore struct {
+	db             *sql.DB
+	angelSweepMu   sync.Mutex
+	lastAngelSweep int64
+}
 
 const schema = `
 CREATE TABLE IF NOT EXISTS accounts (
@@ -236,6 +251,25 @@ var migrations = []string{
 	`ALTER TABLE characters ADD COLUMN profession_fire_resist INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE characters ADD COLUMN profession_ice_resist INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE characters ADD COLUMN profession_thunder_resist INTEGER NOT NULL DEFAULT 0`,
+	`CREATE TABLE IF NOT EXISTS angel_missions(
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		angel_id INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+		hero_id INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+		mission INTEGER NOT NULL CHECK(mission > 0 AND mission < 100),
+		state INTEGER NOT NULL CHECK(state BETWEEN 1 AND 4),
+		deadline INTEGER NOT NULL,
+		CHECK(angel_id <> hero_id)
+	)`,
+	`CREATE INDEX IF NOT EXISTS angel_missions_angel ON angel_missions(angel_id)`,
+	`CREATE INDEX IF NOT EXISTS angel_missions_hero ON angel_missions(hero_id)`,
+	`ALTER TABLE angel_missions ADD COLUMN angel_claimed INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE angel_missions ADD COLUMN hero_claimed INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE angel_missions ADD COLUMN limit_seconds INTEGER NOT NULL DEFAULT 0`,
+	`UPDATE angel_missions SET deadline=unixepoch()+3600 WHERE state=1 AND deadline=0`,
+	`CREATE TABLE IF NOT EXISTS angel_hero_counts(
+		hero_id INTEGER PRIMARY KEY REFERENCES characters(id) ON DELETE CASCADE,
+		completions INTEGER NOT NULL
+	)`,
 	`ALTER TABLE characters ADD COLUMN profession_skills TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE characters ADD COLUMN profession_base_mp INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE characters ADD COLUMN tough_remainder INTEGER NOT NULL DEFAULT 0`,
@@ -266,7 +300,7 @@ func OpenSQLite(path string) (Store, error) {
 			return nil, fmt.Errorf("升级表结构：%w", err)
 		}
 	}
-	return &sqliteStore{db}, nil
+	return &sqliteStore{db: db}, nil
 }
 
 // passwordKey 是存进 pass_hash 的内容：客户端已经把密码算成 MD5（32 位十六进制，session.go 检查格式），服务端照存、照比对，

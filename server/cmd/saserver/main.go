@@ -133,6 +133,9 @@ func main() {
 			log.Error("渔村区域数据加载失败", "err", err)
 			os.Exit(1)
 		}
+		if err := game.ApplyAngelMissionData(cfg.FishingAreaData); err != nil && !os.IsNotExist(err) {
+			log.Warn("未能读取精灵召唤区域资料", "err", err)
+		}
 		log.Info("渔村区域数据已加载", "data", cfg.FishingAreaData)
 		if restored, err := game.RestoreHighLevelLoot(cfg.FishingAreaData); err != nil {
 			log.Warn("未能从参考包补回高阶掉落", "err", err)

@@ -66,7 +66,7 @@ func TestNativeDevilGemCadenceInAbuB6(t *testing.T) {
 		w.endBattle(e.fight.room, 0)
 		for slot := 0; slot < data.EquipSlots; slot++ {
 			if e.inv[slot] == nil {
-				e.inv[slot] = &Item{ID: angelEncounterToken}
+				e.inv[slot] = &Item{ID: angelTokenID}
 				break
 			}
 		}
@@ -77,7 +77,7 @@ func TestNativeDevilGemCadenceInAbuB6(t *testing.T) {
 			return
 		}
 		for slot := 0; slot < data.EquipSlots; slot++ {
-			if it := e.inv[slot]; it != nil && it.ID == angelEncounterToken {
+			if it := e.inv[slot]; it != nil && it.ID == angelTokenID {
 				e.inv[slot] = nil
 			}
 		}

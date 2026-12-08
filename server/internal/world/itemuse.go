@@ -65,6 +65,12 @@ func (w *World) ItemUse(charID, slot, target int) {
 		if def == nil {
 			return
 		}
+		if def.UseFunc == "ITEM_AngelToken" || def.UseFunc == "ITEM_HeroToken" {
+			if target == 0 {
+				w.useAngelMissionToken(e, e.inv[slot])
+			}
+			return
+		}
 		if def.UseFunc == "ITEM_useLearnRideCode" {
 			w.learnRideItem(e, slot, def)
 			return
@@ -294,6 +300,9 @@ func clamp(v, lo, hi int) int { return max(lo, min(hi, v)) }
 // itemWindowReply 处理道具开的窗口（NPC 编号 0）。目前只有技能罐头选技能栏（ITEM_usePetSkillCanned_WindowResult）。
 func (w *World) itemWindowReply(e *entity, win *npcWindow, button int, data_ string) {
 	switch win.seq {
+	case angelAskSeq:
+		w.answerAngelOffer(e, win.angelOfferID, button)
+		return
 	case partySelectSeq:
 		w.partySelectReply(e, win, button, data_)
 		return

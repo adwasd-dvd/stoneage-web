@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"sa/server/internal/data"
+	"sa/server/internal/store"
 )
 
 func TestOriginalAngelTokenProtectsEquippedPlayer(t *testing.T) {
@@ -17,11 +18,22 @@ func TestOriginalAngelTokenProtectsEquippedPlayer(t *testing.T) {
 	w.Enter(c, client)
 	w.Enter(peer, peerClient)
 	id := int(c.ID)
-	token := game.Items[angelEncounterToken]
+	token := game.Items[angelTokenID]
 	if token == nil || token.UseFunc != "ITEM_AngelToken" || data.EquipSlot(token.Type) < 0 {
 		t.Fatal("missing original angel token")
 	}
 	slot := bagSlot(w, id, token)
+	now := time.Now().Unix()
+	offer, err := db.OfferAngelMission(t.Context(), store.AngelMission{
+		AngelID: c.ID, HeroID: peer.ID, Mission: 1, Deadline: now + 3600,
+	}, [2]store.AngelMissionEvents{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AcceptAngelMission(t.Context(), offer.ID, c.ID, now, now+3600, "[]"); err != nil {
+		t.Fatal(err)
+	}
+	w.Do(func() { w.players[id].inv[slot].AngelMissionID = offer.ID })
 	const entryItem = 2535
 	giveItem(w, id, entryItem)
 	npc := *findNPC(t, w, "NPCEnemy", "sb_bac.arg")
@@ -30,7 +42,7 @@ func TestOriginalAngelTokenProtectsEquippedPlayer(t *testing.T) {
 	definition.Arg = strings.Replace(definition.Arg, "steal:1", "steal:0", 1)
 	npc.npc = &definition
 	client.take()
-	w.ItemUse(id, slot, 0)
+	w.ItemMove(id, slot, data.EquipSlot(token.Type))
 	if !chatHas(client.take(), "你受到了精灵保护") {
 		t.Error("equipping the native token should notify the wearer")
 	}
@@ -38,7 +50,7 @@ func TestOriginalAngelTokenProtectsEquippedPlayer(t *testing.T) {
 	w.Do(func() {
 		e, other := w.players[id], w.players[int(peer.ID)]
 		for i, item := range e.inv[:data.EquipSlots] {
-			if item != nil && item.ID == angelEncounterToken {
+			if item != nil && item.ID == angelTokenID {
 				gearSlot = i
 			}
 		}

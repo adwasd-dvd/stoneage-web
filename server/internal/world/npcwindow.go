@@ -35,19 +35,20 @@ const (
 // npcWindow 记下玩家当前打开的 NPC 窗口，回传时核对。cost、event 是传送员记的价钱（-1 免费）与 TALKEVENT 段号
 // （原版 CHAR_WORKSHOPRELEVANTTRD / CHAR_WORKSHOPRELEVANT）。
 type npcWindow struct {
-	aiOffer     *aiOffer
-	aiRequest   *aiDialogueRequest
-	npc, seq    int
-	kind        string
-	text        string
-	buttons     int
-	cost, event int
-	questEvent  int   // Event number associated with a native exchange offer.
-	slot, pet   int   // 道具开的窗口（npc 为 0）：道具栏格位、宠物栏格位
-	ids         []int // 选人的窗口（选队伍、选要加入的战斗）列出的玩家
-	depotState  string
-	depotPet    *Pet
-	depotBag    string
+	angelOfferID int64
+	aiOffer      *aiOffer
+	aiRequest    *aiDialogueRequest
+	npc, seq     int
+	kind         string
+	text         string
+	buttons      int
+	cost, event  int
+	questEvent   int   // Event number associated with a native exchange offer.
+	slot, pet    int   // 道具开的窗口（npc 为 0）：道具栏格位、宠物栏格位
+	ids          []int // 选人的窗口（选队伍、选要加入的战斗）列出的玩家
+	depotState   string
+	depotPet     *Pet
+	depotBag     string
 }
 
 func (w *World) sendWindow(p, n *entity, kind string, buttons, seq int, text string) {
