@@ -53,6 +53,9 @@ func (w *World) eqNoenemy(e *entity) int {
 
 // encounterBlocked 是 CHAR_walk 的 noen：驱魔中、或装着太阳神的首饰而这一层在它的楼层表里，就不遇敌（遇敌值也不加）。
 func (w *World) encounterBlocked(e *entity) bool {
+	if e.hasAngelEncounterProtection() {
+		return true
+	}
 	if noEnemyFloor(e.floor) {
 		return false
 	}
@@ -112,7 +115,7 @@ func (w *World) equipChanged(e *entity, off, on *Item) {
 		if def := w.game.Items[on.ID]; def != nil {
 			w.itemAttach(e, def)
 		}
-		if on.ID == angelEncounterToken && (off == nil || off.ID != angelEncounterToken) && e.hasAngelEncounterProtection() {
+		if on.ID == angelTokenID && (off == nil || off.ID != angelTokenID) && e.hasAngelEncounterProtection() {
 			w.noticeAngelEncounterProtection(e)
 		}
 	}

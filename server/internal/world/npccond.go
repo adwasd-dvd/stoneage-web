@@ -109,6 +109,11 @@ func (w *World) freeIf(p *entity, name string, n, flg, temp int) bool {
 		return compare(n, w.freeBagSlots(p), flg)
 	case "rePET": // NPC_ActionRePetCheck：宠物栏的空格数
 		return compare(n, p.pets.freeCount(), flg)
+	case "ANGEL_NOW", "ANGEL_OVER", "ANGEL_OUT", "ANGEL_I_NOW", "ANGEL_I_OVER", "ANGEL_I_OUT",
+		"HERO_NOW", "HERO_OVER", "HERO_OUT", "HERO_I_NOW", "HERO_I_OVER", "HERO_I_OUT":
+		return w.angelMissionCondition(p, name, n)
+	case "HEROCNT":
+		return w.angelHeroCountCheck(p, n, flg, false)
 	case "ENDEV", "EVEND": // NPC_EventCheckFlg：比较符不论，有那个旗标就成立（"!=" 由 condCheck 取反）
 		return p.eventDone(n)
 	case "NOWEV", "EVNOW":
