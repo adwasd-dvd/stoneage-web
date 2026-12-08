@@ -56,6 +56,9 @@ func TestResidentLivelihoodWarnsRecoversAndRenews(t *testing.T) {
 			t.Error("a new character must not erase an outstanding loan")
 		}
 		p.resident.credit = residentCredit{}
+		for range aiHistoryLimit {
+			w.recordAIProfile(p, "石币流水", "旧生涯测试记录")
+		}
 		now = now.Add(time.Minute)
 		if !w.reviewResidentLivelihood(e) || p.entity != nil || w.players[int(oldID)] != nil {
 			t.Error("exhausted recovery period should retire the old actor")
@@ -83,6 +86,13 @@ func TestResidentLivelihoodWarnsRecoversAndRenews(t *testing.T) {
 	if retired.ID != oldID || retired.Level != 35 || retired.EndEvents != "4,17" || current.ID != newID ||
 		current.Livelihood == nil || current.Livelihood.Generation != 2 {
 		t.Fatalf("retirement did not preserve the complete old save alongside the replacement")
+	}
+	if len(retired.History) != aiHistoryLimit || len(current.History) != aiHistoryLimit {
+		t.Fatal("expected both snapshots to preserve the capped history")
+	}
+	oldEnd, newStart := retired.History[len(retired.History)-1], current.History[len(current.History)-1]
+	if oldEnd.Kind != "居民退役" || newStart.Kind != "新生涯" || newStart.Seq != oldEnd.Seq+1 {
+		t.Fatalf("old and replacement snapshots do not have distinct history boundaries: %v %v", oldEnd, newStart)
 	}
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {

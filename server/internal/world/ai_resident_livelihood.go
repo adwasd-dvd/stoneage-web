@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"sa/server/internal/data"
@@ -401,7 +402,7 @@ func (w *World) replaceResidentCareer(e *entity, points float64) bool {
 	successor.disposition = newResidentDisposition(fmt.Sprintf("%s:career:%d", p.key, generation))
 	successor.livelihood = &residentLivelihood{Generation: generation, Started: now}
 	successor.behaviorScore = &residentBehaviorScore{}
-	history := appendAIMilestone(retired.History, aiActorMilestone{At: now.Unix(), Kind: "新生涯",
+	history := appendAIMilestone(slices.Clone(retired.History), aiActorMilestone{At: now.Unix(), Kind: "新生涯",
 		Text: fmt.Sprintf("第 %d 生涯以 Lv.1 出生，重新挣钱、养宠和练级", generation)})
 	next := aiActorSave{Character: fresh, Goal: "开始新生涯", History: history, PetCareInitialized: true,
 		Disposition: &successor.disposition, Livelihood: successor.livelihood, BehaviorScore: successor.behaviorScore}
