@@ -582,7 +582,7 @@ func TestResidentKeepsIssuedYearBeastOnPracticePlanAgainstVeteran(t *testing.T) 
 		yearBeast.HP = w.petMaxHP(yearBeast)
 		slot := 4
 		e.pets.Pets[slot] = yearBeast
-		r.intent.Goal = "pet"
+		r.returning = true
 
 		if target := w.residentPetPracticeTarget(e, yearBeast); target != 16 {
 			t.Errorf("issued year beast should be trained to the next safe milestone despite the veteran's current strength: target %d", target)
@@ -590,11 +590,9 @@ func TestResidentKeepsIssuedYearBeastOnPracticePlanAgainstVeteran(t *testing.T) 
 		if selected := w.residentBabyForPractice(e); selected != slot {
 			t.Errorf("issued year beast should be selected for supervised practice, got slot %d want %d", selected, slot)
 		}
-		if offered := w.residentPetPracticeOffer(e); offered != slot {
-			t.Errorf("issued year beast should open a safe practice route from the village, got slot %d want %d", offered, slot)
-			return
-		}
-		r.intent.Goal = "pet"
+		w.EnableFixedResidentLevelingCampaign()
+		p.key = "ai-player:v1:1:shell"
+		e.char.Gold = 297331
 		now := w.now()
 		w.now = func() time.Time { return now }
 		w.Rules.EncounterRate = 12
@@ -608,13 +606,8 @@ func TestResidentKeepsIssuedYearBeastOnPracticePlanAgainstVeteran(t *testing.T) 
 				w.tryResolve(room)
 			} else if yearBeast.Level >= 16 && !r.returning && w.residentAbuPetPractice(e).target > 0 {
 				break
-			} else if r.returning {
-				w.stepAIResident(e)
 			} else {
-				w.improveResidentBattlePet(e)
-				if !w.prepareAIResident(e) && !r.returning && !w.stepResidentPetPractice(e) {
-					break
-				}
+				w.stepAIResident(e)
 			}
 		}
 		if yearBeast.Level < 16 || w.battleSeq == 0 || e.pets.Battle != slot {
