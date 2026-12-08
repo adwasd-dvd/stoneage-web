@@ -408,6 +408,16 @@ func (w *World) stepAIResident(e *entity) {
 	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && e.char.Trans == 1 &&
 		e.char.Level >= 70 && e.char.Level < 100 && e.eventDone(4) && r.script == nil &&
 		!e.busy() && e.party == nil && !residentHasFreight(e) && w.residentCashShortfall(e) <= 0 {
+		if !r.returning && w.game.Battle != nil && w.residentTrainingTransportReady(e) {
+			anchor := r.training.replacement
+			atStop := r.training.replacementFloor == e.floor
+			if r.training.assigned && r.training.floor == e.floor {
+				anchor, atStop = r.training.anchor, true
+			}
+			if atStop && w.grindAIResident(e, anchor) {
+				return
+			}
+		}
 		if e.floor == fishingOutskirts {
 			door := r.circuit.returnVillage[r.doorOffset]
 			if max(abs(e.x-door.x), abs(e.y-door.y)) <= 8 && w.walkPublicResidentExitWithin(e, door, "回村搭乘适级练级传送", 16) {
@@ -420,6 +430,11 @@ func (w *World) stepAIResident(e *entity) {
 			}
 			if npc := w.fishingTrainingTransport(); npc != nil {
 				if stop, ok := w.residentTrainingTransportFallback(e); ok && w.stepResidentTrainingTransport(e, npc, stop) {
+					if e.floor == stop.floor {
+						r.returning = false
+						r.training.replacementFloor = stop.floor
+						r.training.replacement = aiWaypoint{x: stop.x, y: stop.y}
+					}
 					return
 				}
 			}
