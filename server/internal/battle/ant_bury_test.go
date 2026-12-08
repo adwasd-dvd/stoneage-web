@@ -49,6 +49,15 @@ func TestNativeAntBurial(t *testing.T) {
 			if tc.protection {
 				pet.Vanish = 1
 			}
+			wearCalls := 0
+			if tc.bury {
+				b.OnHit = func(a, d *Fighter, damage int) {
+					wearCalls++
+					if a != attacker || d != pet || damage != 1 {
+						t.Errorf("wrong equipment wear inputs: attacker %v, defender %v, damage %d", a.Slot, d.Slot, damage)
+					}
+				}
+			}
 			var events []Event
 			b.skillAttack(attacker, command, &events)
 			if len(events) != 1 || events[0].Target != tc.slot || events[0].Kind != Attack {
@@ -64,7 +73,7 @@ func TestNativeAntBurial(t *testing.T) {
 				return
 			}
 			if hit.Result != AntBuried || !hit.Dead || hit.Fly != 2 || hit.Damage != 0 || !pet.Escaped ||
-				pet.KilledBy != -1 || owner.Escaped || len(b.magicTargets(pet.Slot, true)) != 0 {
+				pet.KilledBy != -1 || owner.Escaped || len(b.magicTargets(pet.Slot, true)) != 0 || wearCalls != 1 {
 				t.Fatalf("incorrect burial: %+v", hit)
 			}
 			b.petSwap(owner, Command{Swap: &Fighter{Pet: true, PetIndex: 2, HP: 1}}, &events)
@@ -75,6 +84,13 @@ func TestNativeAntBurial(t *testing.T) {
 			b.petSwap(owner, Command{Swap: spare}, &events)
 			if events[len(events)-1].Kind != PetOut || b.F[pet.Slot] != spare {
 				t.Fatal("a healthy replacement should still enter the battle")
+			}
+			next := New(rnd(12))
+			next.Add(owner)
+			returning := &Fighter{Pet: true, PetIndex: 2, HP: 100}
+			next.petSwap(owner, Command{Swap: returning}, &events)
+			if events[len(events)-1].Kind != PetOut || next.F[pet.Slot] != returning {
+				t.Fatal("the original pet should be able to enter a new battle")
 			}
 		})
 	}

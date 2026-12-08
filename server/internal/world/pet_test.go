@@ -130,11 +130,32 @@ func TestPlayerPetAntBurialBattleCommand(t *testing.T) {
 	casterPet := givePet(t, w, casterID, petEnemy(t, game, 1), 50)
 	targetPet := givePet(t, w, targetID, petEnemy(t, game, 1), 50)
 	spare := givePet(t, w, targetID, petEnemy(t, game, 1), 40)
+	var head, claw *data.ItemDef
+	for _, d := range game.Items {
+		if d.Durability < 1 {
+			continue
+		}
+		switch data.PetEquipSlot(d.Type) {
+		case 0:
+			if head == nil || d.ID < head.ID {
+				head = d
+			}
+		case data.PetSlotClaw:
+			if claw == nil || d.ID < claw.ID {
+				claw = d
+			}
+		}
+	}
+	if head == nil || claw == nil {
+		t.Fatal("missing original pet equipment for the durability check")
+	}
 	w.Do(func() {
 		a, d := w.players[casterID], w.players[targetID]
 		a.pets.Battle, d.pets.Battle = casterPet, targetPet
 		a.pets.Pets[casterPet].Skills[0] = 639
 		a.pets.Pets[casterPet].VariableAI, d.pets.Pets[targetPet].VariableAI = 10000, 10000
+		a.pets.Pets[casterPet].setItem(data.PetSlotClaw, &Item{ID: claw.ID, Dur: 1})
+		d.pets.Pets[targetPet].setItem(0, &Item{ID: head.ID, Dur: 1})
 		if !w.startDuel(a, d) {
 			t.Error("could not start duel")
 			return
@@ -169,8 +190,16 @@ func TestPlayerPetAntBurialBattleCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	pets := parsePets(saved.Pets)
-	if p := pets.Pets[targetPet]; pets.Battle != -1 || p == nil || p.HP != 1 || p.VariableAI != 10000 || saved.Exp != target.Exp {
-		t.Fatal("burial must clear the active slot and preserve the pet and its earned experience")
+	if p := pets.Pets[targetPet]; pets.Battle != -1 || p == nil || p.HP != 1 || p.VariableAI != 10000 ||
+		saved.Exp != target.Exp || p.item(0) != nil {
+		t.Fatal("burial must clear the active slot while preserving the pet and saving its armor loss")
+	}
+	casterSave, err := db.GetCharacter(t.Context(), caster.AccountID, caster.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := parsePets(casterSave.Pets).Pets[casterPet]; p == nil || p.item(data.PetSlotClaw) != nil {
+		t.Fatal("the caster's claw did not wear out and stay removed in the save")
 	}
 	for _, slot := range []int{targetPet, spare} {
 		w.BattleCommand(casterID, "guard", -1, -1)
