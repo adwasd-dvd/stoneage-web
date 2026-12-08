@@ -55,6 +55,7 @@ type aiResident struct {
 	trainingWaypoints                            []aiWaypoint
 	fishingRetreatWaypoints                      []aiWaypoint
 	namidaRetreatStep                            int
+	jiajiaCrystalRetreat                         *residentJiajiaCrystalRetreat
 	nativeRouteID                                string
 	nativeRouteCaptureStop                       bool
 	nativeRouteStep, nativeRouteFailures         int
@@ -268,6 +269,9 @@ func (w *World) stepAIResident(e *entity) {
 		}()
 	}
 	if w.prepareAIResident(e) {
+		return
+	}
+	if r.jiajiaCrystalRetreat != nil && w.travelAIResident(e) {
 		return
 	}
 	if w.aiActors.adaptiveTraining && (w.stepResidentAbuTrial(e) || w.stepResidentFordePractice(e)) {

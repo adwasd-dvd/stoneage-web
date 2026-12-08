@@ -119,6 +119,9 @@ func (w *World) travelAIResident(e *entity) bool {
 	if e.busy() || (e.party != nil && !residentOwnTeam(e)) || w.game.Battle == nil {
 		return false
 	}
+	if w.stepResidentJiajiaCrystalRetreat(e) {
+		return true
+	}
 	_, originalTeam := residentSupportTrainingMembers(e)
 	followTeamRoute := originalTeam && r.supportRoute != ""
 	dungeon := residentDungeonAt(e.floor)

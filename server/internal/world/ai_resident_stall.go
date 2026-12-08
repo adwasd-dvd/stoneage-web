@@ -81,6 +81,9 @@ func (w *World) noteResidentStall(e *entity, kind string, attempts ...residentSt
 // after the action finishes or expires.
 func residentTrainingRecoveryActive(e *entity, now time.Time) bool {
 	r := e.aiActor.resident
+	if retreat := r.jiajiaCrystalRetreat; retreat != nil && now.Before(retreat.Until) {
+		return true
+	}
 	if task := e.assistTask; task != nil && now.Before(task.residentUntil) {
 		return true
 	}

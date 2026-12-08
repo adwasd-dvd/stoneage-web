@@ -190,7 +190,8 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 	if practice := r.training.fordePractice; practice != nil && room.practiceArea != nil {
 		return practice.walkingBack || e.floor != practice.door.exitFloor || room.practiceArea.Index != practice.encounter
 	}
-	if r.freightWalkHome || r.returning && (w.residentFiveBrothersRetreat(e) || r.destination.exitFloor == wuliVillageFloor) {
+	if r.freightWalkHome || r.returning && (r.jiajiaCrystalRetreat != nil ||
+		w.residentFiveBrothersRetreat(e) || r.destination.exitFloor == wuliVillageFloor) {
 		return true
 	}
 	// A protected quest-paper transfer to Forde is travel, not a training stop.

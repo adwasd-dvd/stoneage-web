@@ -322,6 +322,51 @@ func TestResidentJoinsNamidaReturnRoadOutsideMarketArea(t *testing.T) {
 	}
 }
 
+func TestResidentCrystalRetreatFromJiajiaUsesPublicDoorAndNativePass(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		door := residentJiajiaCrystalDoor
+		e := w.placeAIActor(p, jiajiaFreightCircuit.villageFloor, door.x+1, door.y)
+		e.char.Level, e.char.HP = 55, -1
+		e.setEventDone(28)
+		e.setEventNow(31)
+		crystal := w.newItem(game.Items[2517])
+		e.inv[data.EquipSlots] = crystal
+		if w.startResidentJiajiaCrystalRetreat(e) || p.resident.returning {
+			t.Error("the resident must retain the crystal and stay in town without the native pass")
+			return
+		}
+		e.inv[data.EquipSlots+1] = w.newItem(game.Items[2422])
+		point := [2]int{door.x, door.y}
+		warp := game.Warps[e.floor][point]
+		delete(game.Warps[e.floor], point)
+		if w.startResidentJiajiaCrystalRetreat(e) || p.resident.returning {
+			t.Error("a missing public door must prevent the route from starting")
+			return
+		}
+		game.Warps[e.floor][point] = warp
+		if !w.startResidentJiajiaCrystalRetreat(e) || !p.resident.returning ||
+			!residentTrainingRecoveryActive(e, w.now()) || e.inv[data.EquipSlots] != crystal {
+			t.Error("the pass and reviewed public route should start a protected retreat")
+			return
+		}
+		live := p.resident.jiajiaCrystalRetreat
+		saved := w.aiActorSnapshot(e, e.char)
+		if !saved.Returning || saved.JiajiaRetreat == nil || *saved.JiajiaRetreat != *live || saved.JiajiaRetreat == live {
+			t.Error("the saved route should contain its own copy of the active checkpoint")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("the retreat test panicked")
+	}
+}
+
 func TestResidentLeavesTearSeaForKoaoWithoutGoodsToSell(t *testing.T) {
 	w, db, game := setup(t)
 	var learned learnedAssistRoute
