@@ -70,6 +70,7 @@ type aiResident struct {
 	nextPracticeShare                            time.Time
 	nextSocial                                   time.Time
 	supportAssembly                              *residentSupportAssembly
+	fordeGather                                  *residentFordeGather
 	supportPeers                                 [2]*entity
 	supportRoute                                 string
 	supportTravelStep                            int
@@ -274,7 +275,7 @@ func (w *World) stepAIResident(e *entity) {
 	if r.jiajiaCrystalRetreat != nil && w.travelAIResident(e) {
 		return
 	}
-	if w.aiActors.adaptiveTraining && (w.stepResidentAbuTrial(e) || w.stepResidentFordePractice(e)) {
+	if w.aiActors.adaptiveTraining && (w.stepResidentAbuTrial(e) || w.stepResidentFordePractice(e) || w.stepResidentFordeGather(e)) {
 		return
 	}
 	if w.stepCommissionHunt(e) {

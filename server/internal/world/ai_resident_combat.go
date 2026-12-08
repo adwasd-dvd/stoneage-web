@@ -238,6 +238,32 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 		room.practiceArea.Index != route.Destination.Encounter
 }
 
+func (w *World) residentSupportPairNeedsWithdrawal(leader *entity, ft *fight) bool {
+	peer := residentSupportTrainingPeer(leader)
+	room := ft.room
+	if peer == nil || peer.fight == nil || peer.fight.room != room || len(room.members) != 2 ||
+		room.practiceArea == nil || room.pvp || room.npc != nil || room.onEnd != nil ||
+		slices.Contains(w.Rules.NoEscapeFloors, leader.floor) {
+		return false
+	}
+	for _, member := range room.members {
+		defender := ft.b.F[member.fight.slot]
+		if !defender.Alive() {
+			continue
+		}
+		pressure := 0
+		for _, foe := range ft.b.F {
+			if foe.Alive() && foe.Side() != defender.Side() {
+				pressure += ft.b.EstimateNormalHit(foe, defender)
+			}
+		}
+		if pressure >= defender.HP+residentMountAbsorption(defender, defender.HP) {
+			return true
+		}
+	}
+	return false
+}
+
 // Reuse the game's damage model to favour opponents that can be removed
 // quickly and are likely to hurt this character or its battle pet.
 func (w *World) residentCombatTarget(e *entity, player *battle.Fighter, protect int) (slot, incoming, fastest int, canFinish, petReliable bool) {

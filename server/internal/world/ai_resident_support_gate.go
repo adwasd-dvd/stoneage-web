@@ -40,6 +40,23 @@ func residentSupportTrainingMembers(leader *entity) ([3]*entity, bool) {
 	return members, true
 }
 
+func residentSupportTrainingPeer(leader *entity) *entity {
+	if leader.aiActor == nil || leader.aiActor.resident == nil || !residentOwnTeam(leader) {
+		return nil
+	}
+	r := leader.aiActor.resident
+	peer := r.supportPeers[0]
+	if peer == nil || r.supportPeers[1] != nil || leader.party.slots[1] != peer || peer.floor != leader.floor {
+		return nil
+	}
+	for _, extra := range leader.party.slots[2:] {
+		if extra != nil {
+			return nil
+		}
+	}
+	return peer
+}
+
 func (w *World) recoverResidentTrainingTeam(leader *entity) bool {
 	members, ok := residentSupportTrainingMembers(leader)
 	if !ok {

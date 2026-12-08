@@ -87,7 +87,8 @@ func residentSupportPeerAvailable(leader, peer *entity) bool {
 		return false
 	}
 	r := peer.aiActor.resident
-	if r.returning || r.script != nil || r.supportAssembly != nil || r.supportGate != nil {
+	if r.returning || r.script != nil || r.supportAssembly != nil || r.supportGate != nil ||
+		r.fordeGather != nil && r.fordeGather.leader != leader {
 		return false
 	}
 	switch r.intent.Goal {
