@@ -299,7 +299,7 @@ func (w *World) sendBattleStart(m *entity, field, surprise, mode int) {
 	}
 	msg.ProfessionSkills = w.professionBattleOptions(m)
 	for _, f := range b.F {
-		if f != nil && !f.Escaped {
+		if f != nil && !f.Escaped && !f.Flown {
 			info := w.fighterInfo(m.fight.room, f)
 			if f.Enemy() {
 				player := b.F[m.fight.slot]

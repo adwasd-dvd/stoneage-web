@@ -108,7 +108,7 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 			}
 		case x.Kind == battle.Attack && x.Result == battle.Roared && (x.Actor == ft.slot+5 || x.Target == ft.slot+5):
 			w.sysMsg(e, x.Name+"被吼声吓跑了！", colorYellow)
-		case x.Kind == battle.Flee && x.Actor == ft.slot+5:
+		case x.Kind == battle.Flee && x.Actor == ft.slot+5 && x.Result != battle.WithdrawnForFlight:
 			// 怯战 / 旅程伙伴 / 狂狮怒吼：宠物被赶回主人身边（BATTLE_PetDefaultExit，CHAR_DEFAULTPET = -1）
 			if x.Result == battle.Roared {
 				if p := w.petAt(e, ft.pet); p != nil {
@@ -199,7 +199,7 @@ func (w *World) settlePet(e *entity, ft *fight) {
 		}
 	}
 	p.addVariableAI(pf.AIDelta)
-	if pf.HP <= 0 && !pf.Escaped && !ft.room.pvp && !ft.b.NoRisk {
+	if pf.HP <= 0 && (!pf.Escaped || pf.OwnerFlown) && !ft.room.pvp && !ft.b.NoRisk {
 		p.addVariableAI(battle.AIFixPetDead / div)
 		w.petDeathLoss(e, p)
 	}

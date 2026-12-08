@@ -527,6 +527,10 @@ export class BattleScreen {
         break;
       }
       case "flee": {
+        if (e.result === "ownerFlown" && e.dead) {
+          steps.push(this.waitStep(1, () => { a.gone = true; }));
+          break;
+        }
         // 被赶出战场 / 自己离开（怯战、旅程伙伴、偷窃：BATTLE_Exit）：转身跑出画面
         steps.push(this.waitStep(1, () => { a.dir = (a.homeDir() + 4) & 7; }));
         const off = a.f.slot < 10 ? 400 : -400;
