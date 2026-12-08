@@ -38,7 +38,7 @@ func TestResidentGuideAddsRelevantExcerptsToModel(t *testing.T) {
 		{AIActorPlanPrompt, actorObservation{Career: &residentCareer{Name: "解五兄弟之谜"}}, "424KG"},
 		{AIActorTellPrompt(false), actorObservation{Message: "老虎可以骑乘吗？"}, "格鲁西斯"},
 	} {
-		w.askAIActor(brain, tt.prompt, tt.input)
+		w.askAIActor(w.aiContext, brain, tt.prompt, tt.input)
 		req := <-model
 		var input actorObservation
 		if err := json.Unmarshal([]byte(req.input), &input); err != nil {

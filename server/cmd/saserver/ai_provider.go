@@ -89,7 +89,8 @@ type claudeDialogue struct {
 func (p *claudeDialogue) Reply(ctx context.Context, instructions, question string) (string, error) {
 	var result struct {
 		Content []struct{ Type, Text string }
-		Stop    string `json:"stop_reason"`
+		Stop    string          `json:"stop_reason"`
+		Usage   json.RawMessage `json:"usage"`
 	}
 	err := requestModelJSON(ctx, p.client, claudeMessagesURL, "Claude", map[string]string{
 		"Authorization": "Bearer " + p.key, "anthropic-version": claudeAPIVersion,
@@ -101,6 +102,7 @@ func (p *claudeDialogue) Reply(ctx context.Context, instructions, question strin
 	if err != nil {
 		return "", err
 	}
+	reportProviderTokenUsage(ctx, result.Usage)
 	if result.Stop != "end_turn" && result.Stop != "stop_sequence" {
 		return "", errors.New("Claude returned an incomplete or non-dialogue response")
 	}
@@ -124,6 +126,7 @@ func (p *localDialogue) Reply(ctx context.Context, instructions, question string
 			Message modelMessage
 			Finish  string `json:"finish_reason"`
 		}
+		Usage json.RawMessage `json:"usage"`
 	}
 	err := requestModelJSON(ctx, p.client, p.url, "Local model", nil, map[string]any{
 		"model": p.model, "max_tokens": aiReplyTokenLimit, "stream": false,
@@ -135,10 +138,35 @@ func (p *localDialogue) Reply(ctx context.Context, instructions, question string
 	if err != nil {
 		return "", err
 	}
+	reportProviderTokenUsage(ctx, result.Usage)
 	if len(result.Choices) != 1 || result.Choices[0].Finish != "stop" {
 		return "", errors.New("local model returned an incomplete or non-dialogue response")
 	}
 	return checkedAIText(result.Choices[0].Message.Content)
+}
+
+func reportProviderTokenUsage(ctx context.Context, raw json.RawMessage) {
+	if len(raw) == 0 {
+		return
+	}
+	var usage struct {
+		Input         *uint64 `json:"input_tokens"`
+		Output        *uint64 `json:"output_tokens"`
+		Prompt        *uint64 `json:"prompt_tokens"`
+		Completion    *uint64 `json:"completion_tokens"`
+		CacheCreation uint64  `json:"cache_creation_input_tokens"`
+		CacheRead     uint64  `json:"cache_read_input_tokens"`
+	}
+	if json.Unmarshal(raw, &usage) != nil {
+		return
+	}
+	switch {
+	case usage.Input != nil && usage.Output != nil:
+		// Claude reports cached input separately. OpenAI includes it in input_tokens.
+		world.ReportDialogueTokenUsage(ctx, *usage.Input+usage.CacheCreation+usage.CacheRead, *usage.Output)
+	case usage.Prompt != nil && usage.Completion != nil:
+		world.ReportDialogueTokenUsage(ctx, *usage.Prompt, *usage.Completion)
+	}
 }
 
 func requestModelJSON(ctx context.Context, client *http.Client, endpoint, provider string, headers map[string]string, payload, result any) error {
