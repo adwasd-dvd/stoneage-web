@@ -58,6 +58,29 @@ func (w *World) residentHealingSpirit(e *entity, missing, mp int, combat, other 
 	return w.healingSpirit(e, missing, mp, combat, other, true)
 }
 
+// When a hurt mount has been dismounted, consider its recovered combat
+// value before spending supplies on it. Keep the assigned battle pet.
+func (w *World) residentRecoveryPetSlots(e *entity) [2]int {
+	slots := [2]int{e.pets.Battle, e.pets.Ride}
+	if slots[1] >= 0 || slots[0] < 0 || w.game.Ride == nil || e.char.Pig > 0 {
+		return slots
+	}
+	best := w.residentMountValue(e, nil)
+	for slot, pet := range e.pets.Pets {
+		if slot == slots[0] || !w.residentBattlePetAvailable(e, slot) || w.rideInfo(e, pet) != "ok" {
+			continue
+		}
+		recovered := *pet
+		recovered.HP = w.petMaxHP(pet)
+		if pet.HP < recovered.HP {
+			if value := w.residentMountValue(e, &recovered); value > best {
+				best, slots[1] = value, slot
+			}
+		}
+	}
+	return slots
+}
+
 func (w *World) residentFieldSpirit(e *entity, hp int, traveling bool) bool {
 	healthGap, petGap := max(20, hp/4), 3
 	if traveling {
@@ -66,7 +89,7 @@ func (w *World) residentFieldSpirit(e *entity, hp int, traveling bool) bool {
 	target, missing := 0, hp-e.char.HP
 	if e.char.HP < 0 || missing < healthGap {
 		worst := 0
-		for _, slot := range []int{e.pets.Battle, e.pets.Ride} {
+		for _, slot := range w.residentRecoveryPetSlots(e) {
 			if slot < 0 || slot >= len(e.pets.Pets) {
 				continue
 			}
@@ -104,7 +127,7 @@ func (w *World) recoverResidentFieldPet(e *entity) bool {
 	}
 	var target *Pet
 	missing, worst := 0, 0
-	for _, slot := range []int{e.pets.Battle, e.pets.Ride} {
+	for _, slot := range w.residentRecoveryPetSlots(e) {
 		pet := w.petAt(e, slot)
 		if pet == nil || pet.Away || pet.HP <= 0 {
 			continue
