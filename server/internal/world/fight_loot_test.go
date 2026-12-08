@@ -61,8 +61,13 @@ func TestBattleDropsFollowAttacksAcrossNativeRescue(t *testing.T) {
 				w.countItem(e, 2890), w.countItem(e, 1234), w.countItem(peer, 2890), w.countItem(peer, 1234))
 		}
 	})
-	if !w.Flush(time.Second) || w.Panics() != 0 {
-		t.Fatal("battle rewards could not be flushed")
+	// The world queues both character and resident saves. An individual
+	// SQLite write may use up to five seconds under contention.
+	if !w.Flush(10 * time.Second) {
+		t.Fatal("battle reward save queue did not drain")
+	}
+	if n := w.Panics(); n != 0 {
+		t.Fatalf("world panicked %d times while resolving battle rewards", n)
 	}
 	characters, err := db.ListCharacters(t.Context(), leader.AccountID)
 	if err != nil || len(characters) != 1 || characters[0].ID != leader.ID ||
