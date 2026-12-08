@@ -15,6 +15,7 @@
 import { ANIM, findAction, type AnimAction, type Assets } from "./assets.ts";
 import { sfx, setSfx } from "./audio.ts";
 import type { BattleEvent, BattleFighter, InvItem, PetInfo, S2CBattleEnd, S2CBattleJoin, S2CBattleStart, S2CBattleTurn, S2CInventory, S2CPets } from "./proto.gen.ts";
+import { fillDefaults } from "./proto.gen.ts";
 import { battleItems } from "./items.ts";
 import { album } from "./album.ts";
 import type { AiSettings } from "./ai.ts";
@@ -469,6 +470,9 @@ export class BattleScreen {
         return this.attackSteps(a, group);
       case "guard":
         steps.push(this.waitStep(400, (now) => { this.showSkill(e.skill, now); a.play(ANIM.GUARD, now); this.popup(a, now, { icon: CG.ICON_GUARD }); }));
+        break;
+      case "needleCoat":
+        steps.push(this.waitStep(400, (now) => this.showSkill(e.skill, now)));
         break;
       case "stat": {
         // BD|…|d1 3..6："攻 上升N％" 绿字在目标 y-64（oft.cpp 5527-5600 damage_num 37-40）
@@ -1108,6 +1112,12 @@ export class BattleScreen {
       if (!this.quick) this.slowUntil = Math.max(this.slowUntil, now + Math.max(0, t.shakeUntil - now)); // 打倒的瞬间到他抖完：慢动作
       // 走回原位后才倒下（VCT_NO_DIE）；没有击退动作（防御中、无效……）就直接倒
       if (t.motion) t.dying = true; else this.die(t, now);
+    }
+    if (e.recoil) {
+      const recoil = fillDefaults({ ...e.recoil }, "NeedleRecoil");
+      this.applyHit({ ...e, ...recoil, actor: t.f.slot, target: a.f.slot,
+        hp: e.actorHp, actorHp: e.hp, result: "normal", skill: "针刺外皮", guardian: -1,
+        guarded: false, mpDamage: 0, effect: 0, recoil: undefined }, a, t, now, hitSe);
     }
   }
 
