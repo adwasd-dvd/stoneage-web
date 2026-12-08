@@ -108,7 +108,7 @@ func TestResidentRecruitmentHumanPriorityAndNativePartyCapacity(t *testing.T) {
 				ready = true
 			}
 			if chat, ok := msg.(*proto.ChatMsg); ok && chat.Channel == "tell" &&
-				chat.Text == "我的回复药用完了，手头也没有能动用的石币。能用普通交易支援一点补给吗？" {
+				chat.Text == "我的回复药用完了。能在辅助的队伍页支援一点补给吗？" {
 				fundingRequests++
 			}
 		}
@@ -243,6 +243,118 @@ func TestResidentRecruitmentPreservesNativeRecallAndExpires(t *testing.T) {
 		w.tickResidentRecruitments(now)
 		if w.residentRecruitments[leader] != nil || peer.aiActor.resident.recruitmentLeader != nil || peer.party != nil {
 			t.Error("expired recruitment held the resident or forced a remote join")
+		}
+	})
+}
+
+func TestResidentRecruitmentAidUsesNativeTradeAndPersistsOnlyOnConfirmation(t *testing.T) {
+	w, db, _ := setup(t)
+	shop := findNPC(t, w, "ItemShop", "ss_2005_15_7")
+	door := fishingCircuit.enterClinic[0]
+	char := newChar(t, db, "资助验收", fishingVillage, door.x, door.y-1)
+	char.Level, char.Gold = 30, 1000
+	client := &fakeClient{}
+	w.Enter(char, client)
+	var peerID int
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.aiActors.adaptiveTraining = true
+		w.aiActors.nextTick = w.now().Add(time.Hour)
+		leader := w.players[int(char.ID)]
+		leader.fs |= fsParty
+		leader.fs &^= fsTell
+		peer := w.spawnAIActor(w.aiActors.profiles[aiCompanionProfiles], leader, 1)
+		if peer == nil {
+			t.Error("could not place a nearby resident")
+			return
+		}
+		peerID = peer.id
+		peer.char.Level, peer.char.HP, peer.char.Gold = char.Level, -1, 0
+		_, peer.char.MP = w.maxHPMP(peer)
+		peer.aiActor.medic, peer.inv = true, &inventory{}
+		if reason := w.startResidentRecruitment(leader, 2, "train"); reason != "" {
+			t.Error(reason)
+			return
+		}
+		w.stepResidentRecruitment(peer)
+	})
+	if peerID == 0 {
+		t.Fatal("recruitment aid fixture did not start")
+	}
+	hasAidStatus := false
+	for _, msg := range client.take() {
+		if status, ok := msg.(*proto.AssistPartyRecruitStatus); ok && status.AidResidentID == peerID {
+			hasAidStatus = true
+			break
+		}
+	}
+	if !hasAidStatus {
+		t.Fatal("the team panel must receive the aid prompt even with private messages disabled")
+	}
+	id := int(char.ID)
+	open := proto.AssistPartyRecruit{Action: "aid", ResidentID: peerID}
+	w.AssistPartyRecruit(id, open)
+	w.Trade(id, "gold", 0, residentRecruitmentAidMax+1)
+	w.Do(func() {
+		leader, peer := w.players[id], w.players[peerID]
+		if leader.trade != nil || peer.char.Gold != 0 || leader.char.Gold != 1000 {
+			t.Error("oversized aid should be rejected without changing either balance")
+		}
+	})
+	w.AssistPartyRecruit(id, open)
+	const gift = 50
+	w.Trade(id, "gold", 0, gift)
+	w.Trade(id, "ok", 0, 0)
+	w.Trade(id, "lock", 0, 0)
+	w.Do(func() {
+		leader, peer := w.players[id], w.players[peerID]
+		if leader.trade == nil || peer.char.Gold != 0 || leader.char.Gold != 1000 {
+			t.Error("locking the correct aid should not deduct any funds")
+		}
+	})
+	w.Trade(id, "ok", 0, 0)
+	w.AssistPartyRecruit(id, open)
+	w.Do(func() {
+		leader, peer := w.players[id], w.players[peerID]
+		if leader.trade != nil || leader.char.Gold != 1000-gift || peer.char.Gold != gift ||
+			peer.aiActor.resident.recruitmentAidBudget != gift {
+			t.Errorf("expected one completed gift, player=%d resident=%d", leader.char.Gold, peer.char.Gold)
+		}
+	})
+	saved, err := db.GetCharacter(t.Context(), char.AccountID, char.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Gold != 1000-gift {
+		t.Errorf("completed gift was not saved, gold=%d", saved.Gold)
+	}
+	w.Do(func() {
+		leader, peer := w.players[id], w.players[peerID]
+		_, offer := w.aiMedicineOffer(peer, []*entity{shop})
+		if offer.price <= 0 || offer.price > gift || w.residentDiscretionaryGold(peer) != 0 {
+			t.Error("expected an original pharmacy offer affordable with only the donated funds")
+			return
+		}
+		clock := w.now
+		now := clock()
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		w.Rules.EncounterRate = 0
+		visitedClinic := false
+		for i := 0; i < 130 && peer.party == nil; i++ {
+			now = now.Add(time.Second)
+			peer.stepTokens = StepBurst
+			w.stepResidentRecruitment(peer)
+			visitedClinic = visitedClinic || peer.floor == fishingClinic
+		}
+		if !visitedClinic || peer.floor != fishingVillage || peer.party == nil || peer.party != leader.party ||
+			peer.char.Gold != gift-offer.price || w.recoveryItemSlot(peer.inv) < 0 ||
+			peer.aiActor.resident.recruitmentAidBudget != gift-offer.price {
+			t.Errorf("expected native clinic purchase then village join: clinic=%v floor=%d gold=%d medicine=%t joined=%t",
+				visitedClinic, peer.floor, peer.char.Gold, w.recoveryItemSlot(peer.inv) >= 0, peer.party != nil)
 		}
 	})
 }

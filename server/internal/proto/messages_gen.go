@@ -343,9 +343,10 @@ type AssistCatalogReq struct {
 func (*AssistCatalogReq) MsgType() string { return "AssistCatalogReq" }
 
 type AssistPartyRecruit struct {
-	Action  string `json:"action,omitempty"`
-	Count   int    `json:"count,omitempty"`
-	Purpose string `json:"purpose,omitempty"`
+	Action     string `json:"action,omitempty"`
+	Count      int    `json:"count,omitempty"`
+	Purpose    string `json:"purpose,omitempty"`
+	ResidentID int    `json:"residentId,omitempty"`
 }
 
 func (*AssistPartyRecruit) MsgType() string { return "AssistPartyRecruit" }
@@ -782,12 +783,13 @@ type AssistEncounterRecovery struct {
 func (*AssistEncounterRecovery) MsgType() string { return "AssistEncounterRecovery" }
 
 type AssistPartyRecruitStatus struct {
-	State     string `json:"state,omitempty"`
-	Purpose   string `json:"purpose,omitempty"`
-	Requested int    `json:"requested,omitempty"`
-	Coming    int    `json:"coming,omitempty"`
-	Joined    int    `json:"joined,omitempty"`
-	Detail    string `json:"detail,omitempty"`
+	State         string `json:"state,omitempty"`
+	Purpose       string `json:"purpose,omitempty"`
+	Requested     int    `json:"requested,omitempty"`
+	Coming        int    `json:"coming,omitempty"`
+	Joined        int    `json:"joined,omitempty"`
+	Detail        string `json:"detail,omitempty"`
+	AidResidentID int    `json:"aidResidentId,omitempty"`
 }
 
 func (*AssistPartyRecruitStatus) MsgType() string { return "AssistPartyRecruitStatus" }

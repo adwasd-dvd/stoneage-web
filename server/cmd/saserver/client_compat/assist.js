@@ -234,6 +234,8 @@ export class FieldAssist {
     this.recruitCancel = element("button", "停止召集", partyRecruit, { type: "button" });
     this.recruitCancel.hidden = true;
     this.recruitCancel.onclick = () => this.host.recruitParty?.({ action: "cancel" });
+    this.recruitAid = element("button", "资助补给", partyRecruit, { type: "button" });
+    this.recruitAid.hidden = true;
     this.recruitStatus = element("output", "", partyRecruit, { role: "status" });
     this.partyDetails = element("div", "", this.pages.get("party").section);
     this.battleLog = element("section", "", stage, { class: "sa-assist-combat-log", "aria-label": "快速战况" });
@@ -767,6 +769,8 @@ export class FieldAssist {
     const open = status.state === "searching" || status.state === "gathering";
     this.recruitStart.disabled = open;
     this.recruitCancel.hidden = !open;
+    this.recruitAid.hidden = !open || !status.aidResidentId;
+    this.recruitAid.onclick = () => this.host.recruitParty?.({ action: "aid", residentId: status.aidResidentId });
     this.recruitStatus.textContent = (status.detail ?? "") + (status.requested
       ? ` · 已入队 ${status.joined ?? 0}/${status.requested} · 会合中 ${status.coming ?? 0}` : "");
   }

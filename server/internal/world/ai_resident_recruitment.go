@@ -7,7 +7,10 @@ import (
 	"sa/server/internal/proto"
 )
 
-const residentRecruitmentWindow = 3 * time.Minute
+const (
+	residentRecruitmentWindow = 3 * time.Minute
+	residentRecruitmentAidMax = 100
+)
 
 type residentRecruitment struct {
 	purpose string
@@ -34,6 +37,14 @@ func (w *World) AssistPartyRecruit(charID int, command proto.AssistPartyRecruit)
 			}
 		case "cancel":
 			w.finishResidentRecruitment(e, "cancelled", "已停止召集")
+		case "aid":
+			peer := w.players[command.ResidentID]
+			if !residentRecruiterAvailable(e) || peer == nil || peer.busy() || chebyshev(e, peer) > 1 ||
+				!w.recruitmentAidAllowed(e, peer) {
+				w.reportResidentRecruitment(e, "gathering", "请靠近正在集合并请求补给的居民")
+				return
+			}
+			w.openTradeSession(e, peer, &trade{aiRecruitmentAid: true})
 		}
 	})
 }
@@ -85,9 +96,34 @@ func residentRecruitmentSlots(e *entity) int {
 
 func (w *World) reportResidentRecruitment(e *entity, state, detail string) {
 	if req := w.residentRecruitments[e]; req != nil {
+		aidResidentID := 0
+		for peer := range req.coming {
+			if w.recruitmentAidAllowed(e, peer) && (aidResidentID == 0 || peer.id < aidResidentID) {
+				aidResidentID = peer.id
+			}
+		}
 		e.client.Send(&proto.AssistPartyRecruitStatus{State: state, Purpose: req.purpose, Requested: req.count,
-			Coming: len(req.coming), Joined: req.joined, Detail: detail})
+			Coming: len(req.coming), Joined: req.joined, Detail: detail, AidResidentID: aidResidentID})
 	}
+}
+
+func (w *World) recruitmentAidAllowed(leader, peer *entity) bool {
+	req := w.residentRecruitments[leader]
+	if leader.aiActor != nil || req == nil || !req.coming[peer] || !w.now().Before(req.until) ||
+		w.players[peer.id] != peer || peer.aiActor == nil || peer.aiActor.resident == nil ||
+		peer.aiActor.owner != nil || peer.party != nil || peer.hidden() || peer.floor != fishingVillage ||
+		!residentRecruiterPresent(leader) || w.recoveryItemSlot(peer.inv) >= 0 {
+		return false
+	}
+	r := peer.aiActor.resident
+	return r.recruitmentLeader == leader && w.now().Before(r.recruitmentFundsUntil)
+}
+
+func (w *World) settleRecruitmentAid(leader, peer *entity, amount int) {
+	r := peer.aiActor.resident
+	r.recruitmentFundsUntil = w.now()
+	r.recruitmentAidBudget = amount
+	w.reportResidentRecruitment(leader, "gathering", fmt.Sprintf("%s 已收到 %d 石币用于补给", peer.name, amount))
 }
 
 func (w *World) finishResidentRecruitment(e *entity, state, detail string) {
@@ -183,7 +219,7 @@ func (w *World) residentRecruitCanReachVillage(e *entity) bool {
 
 func (w *World) residentRecruitExitPassable(e *entity, exit aiWaypoint) bool {
 	warp, ok := w.game.WarpAt(e.floor, exit.x, exit.y)
-	return ok && warp.Free == "" && warp.ToFloor == fishingVillage &&
+	return ok && warp.Free == "" && warp.ToFloor == exit.exitFloor &&
 		(exit.reached(e.x, e.y) || len(w.searchAIResidentPath(e, e.x, e.y, exit, 96)) > 0)
 }
 
@@ -214,6 +250,7 @@ func (w *World) stepResidentRecruitment(peer *entity) bool {
 			return false
 		}
 		r.recruitmentLeader, r.recruitmentFundsUntil = leader, time.Time{}
+		r.recruitmentAidBudget = 0
 		w.residentRecruitments[leader].coming[peer] = true
 		w.reportResidentRecruitment(leader, "gathering", peer.name+" 已响应，正在准备会合")
 	}
@@ -226,6 +263,9 @@ func (w *World) stepResidentRecruitment(peer *entity) bool {
 	}
 	peer.aiActor.goal = "前往渔村会合"
 	if peer.floor != fishingVillage {
+		if peer.floor == fishingClinic && (w.shopAIActor(peer) || w.approachRecruitmentMedicineShop(peer)) {
+			return true
+		}
 		if exit, ok := recruitFishingExit(peer); ok && w.residentRecruitExitPassable(peer, exit) {
 			w.walkAIResident(peer, exit)
 			return true
@@ -282,10 +322,11 @@ func (w *World) prepareResidentRecruitment(peer, leader *entity) bool {
 		return true
 	}
 	if peer.aiActor.medic && w.recoveryItemSlot(peer.inv) < 0 &&
-		w.residentDiscretionaryGold(peer) == 0 && leader.aiActor == nil && leader.fs&fsTell != 0 && chebyshev(peer, leader) <= 3 {
+		w.residentDiscretionaryGold(peer) == 0 && leader.aiActor == nil && chebyshev(peer, leader) <= 3 {
 		if r.recruitmentFundsUntil.IsZero() {
-			r.recruitmentFundsUntil = w.now().Add(20 * time.Second)
-			w.residentTell(peer, leader, "我的回复药用完了，手头也没有能动用的石币。能用普通交易支援一点补给吗？")
+			r.recruitmentFundsUntil = w.now().Add(30 * time.Second)
+			w.residentTell(peer, leader, "我的回复药用完了。能在辅助的队伍页支援一点补给吗？")
+			w.reportResidentRecruitment(leader, "gathering", peer.name+" 请求补给支援")
 		}
 		return w.now().Before(r.recruitmentFundsUntil)
 	}
@@ -310,7 +351,21 @@ func (w *World) approachRecruitmentMedicineShop(peer *entity) bool {
 		w.walkAIResident(peer, aiWaypoint{x: shop.x, y: shop.y, radius: 1})
 		return true
 	}
-	return false
+	door := fishingCircuit.enterClinic[0]
+	if peer.floor != fishingVillage || !w.residentRecruitExitPassable(peer, door) {
+		return false
+	}
+	shops = shops[:0]
+	for _, shop := range w.floors[fishingClinic] {
+		if shop.npc != nil && !shop.hidden() && ordinaryAIShop(shop) {
+			shops = append(shops, shop)
+		}
+	}
+	if shop, _ := w.aiMedicineOffer(peer, shops); shop == nil {
+		return false
+	}
+	w.walkAIResident(peer, door)
+	return true
 }
 
 func (w *World) observeHumanRecruitmentMove(leader *entity, move assistRouteMove, fixed bool) {

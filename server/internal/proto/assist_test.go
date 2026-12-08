@@ -11,6 +11,7 @@ func TestClientAssistWireRoundTrip(t *testing.T) {
 		&AssistCatalogReq{},
 		&AssistConfig{RegularEncounters: true, HealHP: 60, PetHP: 50, KeepMP: 20, Spirits: true, PauseEncounterHP: 25, ResumeEncounterHP: 70},
 		&AssistPartyRecruit{Action: "start", Count: 4, Purpose: "quest"},
+		&AssistPartyRecruit{Action: "aid", ResidentID: 123},
 		&AssistTaskControl{ID: "test-route", Action: "start", ConfirmGold: true, GoldLimit: 200, ConfirmItems: []int{1511}},
 	} {
 		data, err := Encode(want)

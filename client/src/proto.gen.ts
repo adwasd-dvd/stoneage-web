@@ -27,7 +27,7 @@ export interface PetResult { slot: number; name: string; exp: number; levelUp: n
 
 export interface C2SAssistConfig { t: "AssistConfig"; regularEncounters: boolean; hunt: string; healHP: number; petHP: number; keepMP: number; medicine: boolean; spirits: boolean; waterBreath: boolean; pauseEncounterHP: number; resumeEncounterHP: number; }
 export interface C2SAssistCatalogReq { t: "AssistCatalogReq"; }
-export interface C2SAssistPartyRecruit { t: "AssistPartyRecruit"; action: string; count: number; purpose: string; }
+export interface C2SAssistPartyRecruit { t: "AssistPartyRecruit"; action: string; count: number; purpose: string; residentId: number; }
 export interface C2SAssistTaskControl { t: "AssistTaskControl"; id: string; action: string; confirmPet: boolean; confirmGold: boolean; confirmTicket: boolean; goldLimit: number; confirmCraft: boolean; confirmRebirth: string; confirmItems: number[]; }
 export interface C2SSetFlags { t: "SetFlags"; flags: number; }
 export interface C2SCardExchange { t: "CardExchange"; }
@@ -93,7 +93,7 @@ export interface S2CAssistCatalog { t: "AssistCatalog"; scripts: AssistScript[];
 export interface S2CAssistTaskStatus { t: "AssistTaskStatus"; id: string; title: string; state: string; detail: string; ticket: string; }
 export interface S2CAssistHuntState { t: "AssistHuntState"; reason: string; }
 export interface S2CAssistEncounterRecovery { t: "AssistEncounterRecovery"; paused: boolean; reason: string; }
-export interface S2CAssistPartyRecruitStatus { t: "AssistPartyRecruitStatus"; state: string; purpose: string; requested: number; coming: number; joined: number; detail: string; }
+export interface S2CAssistPartyRecruitStatus { t: "AssistPartyRecruitStatus"; state: string; purpose: string; requested: number; coming: number; joined: number; detail: string; aidResidentId: number; }
 export interface S2CFlags { t: "Flags"; flags: number; }
 export interface S2CGmMenu { t: "GmMenu"; items: GmItem[]; }
 export interface S2CGmList { t: "GmList"; kind: string; entries: GmEntry[]; }
@@ -189,7 +189,7 @@ const SCHEMA: Record<string, [string, string][]> = {
   AssistTaskStatus: [["id","s"],["title","s"],["state","s"],["detail","s"],["ticket","s"]],
   AssistHuntState: [["reason","s"]],
   AssistEncounterRecovery: [["paused","b"],["reason","s"]],
-  AssistPartyRecruitStatus: [["state","s"],["purpose","s"],["requested","i"],["coming","i"],["joined","i"],["detail","s"]],
+  AssistPartyRecruitStatus: [["state","s"],["purpose","s"],["requested","i"],["coming","i"],["joined","i"],["detail","s"],["aidResidentId","i"]],
   Flags: [["flags","i"]],
   GmMenu: [["items","A:GmItem"]],
   GmList: [["kind","s"],["entries","A:GmEntry"]],

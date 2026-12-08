@@ -74,6 +74,7 @@ type aiResident struct {
 	recruitmentLeader                            *entity
 	recruitmentLearning                          bool
 	recruitmentFundsUntil                        time.Time
+	recruitmentAidBudget                         int
 	recruitmentTrace                             []assistRouteMove
 	supportPeers                                 [2]*entity
 	supportRoute                                 string
