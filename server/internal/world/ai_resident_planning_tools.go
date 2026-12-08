@@ -8,8 +8,9 @@ import (
 )
 
 type residentPlanningSkill struct {
-	ID    string `json:"id"`
-	Steps string `json:"steps"`
+	ID      string `json:"id"`
+	Version int    `json:"version"`
+	Steps   string `json:"steps"`
 }
 
 const (
@@ -73,12 +74,14 @@ type residentTrainingChecks struct {
 func residentStallPlanningSkills(stall residentStall, hasProtectedItems bool) ([]residentPlanningSkill, bool) {
 	var skills []residentPlanningSkill
 	if hasProtectedItems {
-		skills = append(skills, residentPlanningSkill{"preserve-quest-items", residentProtectQuestSkill})
+		skills = append(skills, residentPlanningSkill{ID: "preserve-quest-items", Version: 1, Steps: residentProtectQuestSkill})
 	}
 	training := strings.Contains(stall.key.Kind, "练级") || strings.Contains(stall.key.Kind, "战宠")
 	if training {
-		skills = append(skills, residentPlanningSkill{"find-native-training", residentFindTrainingSkill},
-			residentPlanningSkill{"prepare-battle-pet", residentRaiseBattlePetSkill})
+		skills = append(skills,
+			residentPlanningSkill{ID: "find-native-training", Version: 1, Steps: residentFindTrainingSkill},
+			residentPlanningSkill{ID: "prepare-battle-pet", Version: 1, Steps: residentRaiseBattlePetSkill},
+		)
 	}
 	return skills, training
 }
