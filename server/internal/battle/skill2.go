@@ -561,7 +561,7 @@ func (b *Battle) hector(f *Fighter, c Command, o attackOpts, ev *[]Event) {
 func (b *Battle) antBury(f *Fighter, c Command, o attackOpts, ev *[]Event) {
 	if c.Target >= 0 && c.Target < Slots && c.Target%SideOffset >= 5 {
 		pet, owner := b.F[c.Target], b.F[c.Target-5]
-		if pet != nil && pet.Pet && pet.HP <= 0 && !pet.Escaped && owner != nil && owner.Player {
+		if pet != nil && pet.Pet && pet.HP <= 0 && pet.absorbedWhileDown == 0 && !pet.Escaped && owner != nil && owner.Player {
 			if pet.hasDamageReaction() {
 				*ev = append(*ev, b.antBuryAgainstWard(f, pet, o))
 				return
@@ -615,6 +615,12 @@ func (b *Battle) antBuryAgainstWard(attacker, pet *Fighter, opts attackOpts) Eve
 	// flight even when the old server does not actually remove that pet.
 	if hit.Guardian < 0 && recipient == pet {
 		pet.Flown, hit.Fly = flownBefore, 0
+		if hit.Result == Absorbed {
+			// Unlike resurrection, BATTLE_DamageSub writes HP without
+			// clearing CHAR_ISDIE. Carry it into an actual resurrection.
+			pet.absorbedWhileDown = pet.HP
+			pet.HP, hit.HP, hit.Damage = 0, 0, 0
+		}
 	}
 	return hit
 }

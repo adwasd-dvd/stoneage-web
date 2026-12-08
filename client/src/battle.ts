@@ -1078,7 +1078,7 @@ export class BattleScreen {
         sfx(hitSe, t.x);
         this.animOnce(FX.ABSORB, t.x, t.y - 32, now);
         this.hitMark(t, now, false, false);
-        this.popup(t, now, { text: String(e.damage), color: FONT.GREEN });
+        if (e.damage > 0) this.popup(t, now, { text: String(e.damage), color: FONT.GREEN });
         t.shakeUntil = now + 8 * FRAME;
         break;
       case "reflect":

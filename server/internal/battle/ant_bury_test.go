@@ -90,6 +90,22 @@ func TestNativeAntBurial(t *testing.T) {
 					tc.protection == "" && hit.Damage == 0 {
 					t.Fatalf("unexpected fallback: %+v", hit)
 				}
+				if tc.protection == Absorbed {
+					stored := pet.absorbedWhileDown
+					if hit.HP != 0 || hit.Damage != 0 || pet.Alive() || stored <= 0 {
+						t.Fatalf("absorption revived a downed pet: hit=%+v storedHP=%d", hit, stored)
+					}
+					b.OnHit = nil // The next attack follows ordinary equipment rules.
+					b.skillAttack(attacker, command, &events)
+					if pet.Escaped || events[len(events)-1].Result == AntBuried {
+						t.Fatal("a second Ant Burial ignored the absorbed internal HP")
+					}
+					b.magicRessurect(owner, Command{Target: pet.Slot, Magic: &data.Magic{Func: "MAGIC_Ressurect", Option: "50"}}, &events)
+					if !pet.Alive() || pet.absorbedWhileDown != 0 || pet.HP < stored+45 || pet.HP > stored+55 {
+						t.Fatalf("actual resurrection lost the absorbed HP: alive=%t HP=%d stored=%d",
+							pet.Alive(), pet.HP, stored)
+					}
+				}
 				return
 			}
 			if hit.Result != AntBuried || !hit.Dead || hit.Fly != 2 || hit.Damage != 0 || !pet.Escaped ||
