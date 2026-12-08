@@ -99,8 +99,8 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 	case "log":
 		switch scriptArg(a, 0) {
 		case "1", "回纪录点", "回记录点":
-			if !w.returnHome(e) {
-				return fail("当前不能使用原生返回记录点")
+			if block := w.tryReturnHome(e); block != returnHomeAllowed {
+				return fail(block.message())
 			}
 			run.returnedHome = true
 			return native()
@@ -250,14 +250,21 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 			return w.residentScriptKeyword(e, scriptArg(a, 0))
 		}, native, fail)
 	case "button":
-		if scriptArg(a, 0) == "任务日志" {
+		label := scriptArg(a, 0)
+		if label == "任务日志" {
 			break // Native task conditions read the real journal directly.
+		}
+		if label == "记录点" || label == "返回记录点" {
+			if block := w.tryReturnHome(e); block != returnHomeAllowed {
+				return fail(block.message())
+			}
+			return native()
 		}
 		if run.rejectedNPCReply == run.residentScriptFrame {
 			return fail(run.retryReason)
 		}
 		return w.runResidentNPCAction(e, run, "当前原生窗口没有相应按钮或选项", func() bool {
-			ok := w.residentScriptButton(e, scriptArg(a, 0))
+			ok := w.residentScriptButton(e, label)
 			if ok && e.residentNPC.refused != "" {
 				run.rejectedNPCReply = run.residentScriptFrame
 			}

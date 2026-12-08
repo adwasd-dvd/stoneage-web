@@ -278,9 +278,6 @@ func (w *World) residentScriptKeyword(e *entity, word string) bool {
 }
 
 func (w *World) residentScriptButton(e *entity, label string) bool {
-	if label == "记录点" || label == "返回记录点" {
-		return w.returnHome(e)
-	}
 	win := e.window
 	if win == nil || win.npc == 0 || win.aiOffer != nil || win.aiRequest != nil {
 		return false
