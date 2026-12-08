@@ -1058,6 +1058,7 @@ export class BattleScreen {
       default: {
         const crit = e.result === "critical";
         sfx(hitSe, t.x);
+        if (e.kind === "attack" && e.effect) this.animOnce(e.effect, t.x, t.y, now);
         this.hitMark(t, now, e.guarded, crit);
         this.popup(t, now, { text: String(shownDamage), color: crit ? FONT.YELLOW : FONT.RED });
         if (e.mpDamage > 0) this.popup(t, now, { text: String(e.mpDamage), color: FONT.YELLOW, dy: 14 });

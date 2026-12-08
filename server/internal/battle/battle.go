@@ -916,7 +916,7 @@ type attackOpts struct {
 	professionEnragePet bool
 	encloseHit          bool
 	fixedDefense        bool // Use WORKFIXTOUGH in place of the normal calculated defense.
-	regretFollowUp      bool // The hit on the owner is scaled to 80% instead of applying Guard.
+	followUpPercent     int  // Sonic and Regret scale the hit on the owner instead of applying Guard.
 }
 
 // icon 是攻击者头上要画的技能图示（Event.Icon）。
@@ -1064,7 +1064,7 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	} else {
 		e.Result = Normal
 	}
-	guarding := !o.regretFollowUp && d.guard && d.status[StConfusion] <= 0
+	guarding := o.followUpPercent == 0 && d.guard && d.status[StConfusion] <= 0
 	switch {
 	case o.gbreak == 1:
 		if !guarding {
@@ -1076,8 +1076,8 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 		} else {
 			dmg = int(float64(dmg) * 0.7)
 		}
-	case o.regretFollowUp:
-		dmg = int(float64(dmg) * 0.8)
+	case o.followUpPercent != 0:
+		dmg = dmg * o.followUpPercent / 100
 	case guarding:
 		dmg = b.guardAdjust(dmg)
 	}

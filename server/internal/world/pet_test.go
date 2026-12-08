@@ -59,6 +59,43 @@ func givePet(t *testing.T, w *World, charID int, e *data.Enemy, level int) int {
 	return slot
 }
 
+func TestPlayerPetSonicBattleCommand(t *testing.T) {
+	w, db, game := setup(t)
+	c, client := petOwner(t, w, db, "sonic command", 50, 100)
+	id := int(c.ID)
+	pet := givePet(t, w, id, petEnemy(t, game, 1), 50)
+	const ownerSlot, petSlot = battle.SideOffset, battle.SideOffset + 5
+	w.Do(func() {
+		e := w.players[id]
+		p := w.petAt(e, pet)
+		p.Skills[0], p.VariableAI = 618, 10000
+		e.pets.Battle = pet
+		owner := &battle.Fighter{Slot: ownerSlot, Level: 50, Tactics: "gu:1", HP: 2000, MaxHP: 2000}
+		targetPet := &battle.Fighter{Slot: petSlot, Level: 50, Tactics: "gu:1", HP: 2000, MaxHP: 2000}
+		w.startBattleWith(e, []*battle.Fighter{owner, targetPet}, nil, func(string, []*entity) {})
+	})
+	start, ok := find[*proto.BattleStart](client.take())
+	if !ok {
+		t.Fatal("battle did not start")
+	}
+	w.BattleCommand(id, "guard", -1, -1)
+	w.BattlePetCommand(id, 0, petSlot)
+	turn, ok := find[*proto.BattleTurn](client.take())
+	if !ok {
+		t.Fatal("battle did not resolve")
+	}
+	var hits []proto.BattleEvent
+	for _, hit := range turn.Events {
+		if hit.Actor == start.MySlot+5 && hit.Kind == "attack" {
+			hits = append(hits, hit)
+		}
+	}
+	if len(hits) != 2 || hits[0].Target != petSlot || hits[0].Effect != 101703 || !hits[0].Combo ||
+		hits[1].Target != ownerSlot || hits[1].Effect != 0 || hits[1].Guarded {
+		t.Fatalf("incorrect Sonic battle events: %+v", hits)
+	}
+}
+
 func TestPlayerPetWaterHealingBattleCommand(t *testing.T) {
 	w, db, g := setup(t)
 	enemy := petEnemy(t, g, 1)

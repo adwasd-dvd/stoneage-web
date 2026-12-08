@@ -158,7 +158,8 @@ func (b *Battle) setup2(f *Fighter, c Command) (Command, bool) {
 		f.Quick += int(f.Base[1] / 100 * 0.5) // WORKFIXDEX 只在这一回合
 		f.Atk = int(f.Base[1] / 100 * 0.7)
 	case "PETSKILL_ShowMercy", "PETSKILL_BecomePig", "PETSKILL_BecomeFox", "PETSKILL_ToothCrushe",
-		"PETSKILL_SetMagicPet", "PETSKILL_SetDuck", "PETSKILL_Abduct", "PETSKILL_Steal", "PETSKILL_BatFly", "PETSKILL_DivideAttack":
+		"PETSKILL_SetMagicPet", "PETSKILL_SetDuck", "PETSKILL_Abduct", "PETSKILL_Steal", "PETSKILL_BatFly", "PETSKILL_DivideAttack",
+		"PETSKILL_Sonic":
 	default:
 		if unregistered[s.Func] {
 			return none, true
@@ -246,6 +247,9 @@ func (b *Battle) skill2(f *Fighter, c Command, ev *[]Event) bool {
 		return true
 	case "PETSKILL_Gyrate":
 		b.gyrate(f, c, o, ev)
+		return true
+	case "PETSKILL_Sonic":
+		b.sonic(f, c.Target, o, ev)
 		return true
 	case "PETSKILL_Regret":
 		b.regret(f, c, o, ev)
@@ -398,8 +402,9 @@ func (b *Battle) regret(f *Fighter, c Command, o attackOpts, ev *[]Event) {
 	}
 	o.fixedDefense = true
 	hit := func(d *Fighter, o attackOpts) {
+		reaction := d.hasDamageReaction()
 		e, _ := b.attackOnce(f, d, o, false)
-		if x := b.F[e.Target]; e.Damage > 0 && x.Alive() && x.Status() == StNone && x.dizzy <= 0 && b.randi(1, 100) < per {
+		if x := b.F[e.Target]; !reaction && e.Damage > 0 && x.Alive() && x.Status() == StNone && x.dizzy <= 0 && b.randi(1, 100) < per {
 			x.dizzy = 2 // PROFESSION_BATTLE_StatusAttackCheck(…, 12, 20)：WORKDIZZY = 2
 			x.charge = -1
 		}
@@ -409,8 +414,39 @@ func (b *Battle) regret(f *Fighter, c Command, o attackOpts, ev *[]Event) {
 	if t.Slot%SideOffset >= 5 && f.Alive() {
 		if owner := b.F[t.Slot-5]; owner.Alive() {
 			(*ev)[len(*ev)-1].Combo = true
-			o.regretFollowUp = true
+			if !owner.hasDamageReaction() {
+				o.followUpPercent = 80
+			}
 			hit(owner, o)
+		}
+	}
+}
+
+func (b *Battle) sonic(f *Fighter, slot int, o attackOpts, ev *[]Event) {
+	target := b.pickTarget(f, slot)
+	if target == nil {
+		*ev = append(*ev, Event{Actor: f.Slot, Kind: None, Target: -1, HP: f.HP, Status: f.Status(), Guardian: -1})
+		return
+	}
+	reaction := target.hasDamageReaction()
+	hit, _ := b.attackOnce(f, target, o, false)
+	if !reaction {
+		hit.Effect = 101704
+		if target.Side() == 1 {
+			hit.Effect = 101703
+		}
+	}
+	*ev = append(*ev, hit)
+	if target.Slot%SideOffset >= 5 && f.Alive() {
+		if owner := b.F[target.Slot-5]; owner.Alive() {
+			(*ev)[len(*ev)-1].Combo = true
+			// BATTLE_S_AttackDamage removes the special mode when a
+			// pre-existing magic reaction is on the selected target.
+			if !owner.hasDamageReaction() {
+				o.followUpPercent = 50
+			}
+			followUp, _ := b.attackOnce(f, owner, o, false)
+			*ev = append(*ev, followUp)
 		}
 	}
 }
