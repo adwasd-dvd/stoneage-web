@@ -584,6 +584,37 @@ func TestFixedCampaignResidentSkipsOptionalSaleButKeepsNecessarySale(t *testing.
 	})
 }
 
+func TestFixedCampaignResidentPrioritizesLevelingUntil70(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.key = "ai-player:v1:1:reef"
+		e := w.placeAIActor(p, 200, 98, 425)
+		e.char.Level, e.char.Gold, e.char.HP = 59, 300000, -1
+		e.setEventNow(6)
+		state := w.residentDecisionState(e)
+		if !slices.Contains(w.residentOptions(e), "quest") {
+			t.Fatal("fixture must expose an optional quest before the 70-level campaign gate")
+		}
+		if w.residentCampaignGoalAllowed(e, state, "quest", "", false) {
+			t.Fatal("campaign residents below level 70 must not select optional quests")
+		}
+		for _, bid := range w.rankResidentActions(e, state) {
+			if bid.Goal != "" && !w.residentCampaignGoalAllowed(e, state, bid.Goal, bid.Script, w.residentTrainingSupportNeed(e) != nil) {
+				t.Fatalf("leveling campaign exposed a non-training goal: %+v", bid)
+			}
+		}
+		e.char.Level = 70
+		if !w.residentCampaignGoalAllowed(e, state, "quest", "", false) {
+			t.Fatal("the strict leveling gate must end at level 70")
+		}
+	})
+}
+
 func TestResidentSellsOneReservedMaterialForUnaffordableCare(t *testing.T) {
 	w, _, game := setup(t)
 	w.Do(func() {
