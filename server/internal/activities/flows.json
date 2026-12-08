@@ -89,6 +89,18 @@
       {
         "Title": "把龙王的守护交给泰坦队员换钥匙",
         "DialogueType": "exchange", "DialogueEvent": -1,
+        "Require": {"Active": 64, "Item": 18544, "Floor": 500, "MinX": 223, "MaxX": 305,
+          "MinY": 373, "MaxY": 445},
+        "Target": {"Floor": 5532, "At": [30, 32], "Action": "exchange", "NPC": "poru/mary13"},
+        "Travel": [
+          {"Floor": 500, "At": [450, 391], "To": 5532, "Action": "gate",
+            "Checkpoints": [[224, 429], [234, 419], [244, 413], [254, 409], [264, 406], [274, 402],
+              [284, 397], [294, 392], [314, 410], [350, 410], [389, 410], [425, 410], [430, 397], [447, 391]]}
+        ]
+      },
+      {
+        "Title": "把龙王的守护交给泰坦队员换钥匙",
+        "DialogueType": "exchange", "DialogueEvent": -1,
         "Require": {"Active": 64, "Item": 18544},
         "Target": {"Floor": 5532, "At": [30, 32], "Action": "exchange", "NPC": "poru/mary13"}
       },
@@ -103,6 +115,8 @@
     "Travel": [
       {"Floor": 1000, "At": [71, 48], "To": 500, "Action": "gate"},
       {"Floor": 5530, "At": [23, 59], "To": 500, "Action": "walk"},
+      {"Floor": 5535, "At": [6, 11], "To": 5533, "Action": "walk"},
+      {"Floor": 5533, "At": [29, 11], "To": 500, "Action": "walk"},
       {"Floor": 5537, "At": [0, 5], "To": 5536, "Action": "walk"},
       {"Floor": 5536, "At": [30, 13], "To": 500, "Action": "walk"},
       {"Floor": 500, "At": [450, 391], "To": 5532, "Action": "gate", "StartRadius": 45,

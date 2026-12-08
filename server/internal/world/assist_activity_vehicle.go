@@ -55,9 +55,13 @@ func (w *World) playerAssistQuestGoldQuote(e *entity, plan activities.Plan) int 
 	default:
 		return 0
 	}
+	return w.activityVehicleFare(plan, e.floor)
+}
+
+func (w *World) activityVehicleFare(plan activities.Plan, floor int) int {
 	var fare int
 	for _, route := range plan.Travel {
-		if route.Action != "vehicle" || e.floor == 6000 && route.Floor != 6000 {
+		if route.Action != "vehicle" || floor == 6000 && route.Floor != 6000 {
 			continue
 		}
 		if n, _ := w.activityVehicle(route); n != nil {

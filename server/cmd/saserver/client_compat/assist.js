@@ -258,14 +258,15 @@ export class FieldAssist {
           if (chosen.rebirth && !confirmRebirth) return;
           const confirmPet = !!chosen.confirmPet;
           if (confirmPet && !confirm("这个任务会向 NPC 交付指定宠物。继续运行？")) return;
+          const heroCampaign = chosen.id === "quest:hero-island-campaign";
           const confirmItems = chosen.materialIDs ?? [];
           const materialNames = chosen.materials?.length ? chosen.materials.join("、") : confirmItems.map((id) => `道具 ${id}`).join("、");
-          if (confirmItems.length && !confirm(`按原生任务条件，这条脚本会消耗：${materialNames}。确认继续？`)) return;
+          if (confirmItems.length && !confirm(`按原生任务条件，这条脚本${heroCampaign ? "可能" : "会"}消耗：${materialNames}。确认继续？`)) return;
           const craftTravel = chosen.ticket ? `路线会使用：${chosen.ticket}。` : "";
           const craftBudget = chosen.goldBudget > 0 ? `采购最多 ${chosen.goldBudget} 石币。` : "";
           const confirmCraft = !!chosen.craft && confirm(`${craftTravel}${craftBudget}会消耗 ${chosen.craft} 并加工一次。继续？`);
           if (chosen.craft && !confirmCraft) return;
-          const purchase = chosen.ticket && chosen.goldBudget > 0;
+          const purchase = chosen.ticket && chosen.goldBudget > 0 && !heroCampaign;
           const confirmGold = chosen.goldBudget > 0 && (confirmCraft || confirm(purchase
             ? `同意最多花 ${chosen.goldBudget} 石币购买并使用一件「${chosen.ticket}」？已有可用道具时直接使用。`
             : chosen.id === "quest:hero-water-stone"
