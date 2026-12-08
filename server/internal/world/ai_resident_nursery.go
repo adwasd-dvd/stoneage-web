@@ -321,6 +321,24 @@ func (w *World) residentBabyTarget(e *entity, player *battle.Fighter) int {
 	return -1
 }
 
+// Only a directed hunt can use the battle pet to weaken its protected baby.
+func (w *World) residentCaptureMercy(e *entity, target int) *battle.Command {
+	ft := e.fight
+	run := e.aiActor.resident.script
+	pet := ft.b.F[ft.slot+5]
+	if run == nil || !run.catch || ft.pet < 0 || ft.petCmd != nil || !pet.Alive() ||
+		pet.Loyalty < 80 || pet.Status() != battle.StNone || ft.b.F[target].HP <= 1 {
+		return nil
+	}
+	for slot, skill := range pet.Skills {
+		if skill != nil && skill.Func == "PETSKILL_ShowMercy" && skill.Field != 2 &&
+			pet.ForgottenSkillMask()&(1<<slot) == 0 {
+			return &battle.Command{Kind: battle.Attack, Target: target, Skill: skill}
+		}
+	}
+	return nil
+}
+
 func (w *World) residentBabyTrialCommand(e *entity, player *battle.Fighter) *battle.Command {
 	ft, r := e.fight, e.aiActor.resident
 	if !w.aiActors.adaptiveTraining || r.returning || r.script != nil || ft.b.Turn != 0 ||
