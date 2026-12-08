@@ -3,9 +3,11 @@ package world
 import (
 	"math/rand/v2"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
@@ -252,6 +254,68 @@ func TestPlayerAssistCaptureResumesAfterSearchWindow(t *testing.T) {
 		w.tickPlayerAssistTasks()
 		if e.assistTask == nil || e.assistTask.state != "running" || e.assistTask.capture.startedAt.IsZero() || e.fight != nil {
 			t.Fatal("resuming should start another search window at the existing encounter point")
+		}
+	})
+}
+
+func TestResidentDirectedCaptureUsesNativeMercy(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		profile := w.aiActors.profiles[aiCompanionProfiles]
+		profile.char.Level, profile.char.Charm, profile.char.Dex = 100, 100, 100
+		e := w.placeAIActor(profile, 300, 511, 93)
+		e.char.HP = -1
+		pet := w.petAt(e, e.pets.Battle)
+		if pet == nil {
+			t.Error("resident fixture did not have a battle pet")
+			return
+		}
+		for _, skill := range game.Battle.Skills {
+			if skill.Func == "PETSKILL_ShowMercy" && skill.Field != 2 {
+				pet.Skills[0], pet.VariableAI = skill.ID, 10000
+				break
+			}
+		}
+		pet.Level, pet.Vital, pet.Str, pet.Dex = 80, 18000, 26000, 20000
+		pet.HP = w.petMaxHP(pet)
+
+		baby := enemyFighter(w, game.Battle.Enemies[983], 1, battle.EnemySlot(0))
+		w.startResidentScript(e, &activities.Script{ID: "mercy-hunt", Code: [][]string{{"delay", "10000"}}})
+		run := profile.resident.script
+		run.catch, run.catchLevel, run.catchNames, run.catchHP = true, 1, baby.Name, 1
+		if w.residentScriptSetting(e, run, []string{"锁定战宠", strconv.Itoa(e.pets.Battle + 1)}) {
+			t.Error("the directed hunt could not lock its trained battle pet")
+			return
+		}
+		w.startBattleWith(e, []*battle.Fighter{baby}, nil, nil)
+		ft := e.fight
+		if ft == nil || baby.HP <= 1 {
+			t.Error("native full-health encounter needed for the capture setup")
+			return
+		}
+		expected := w.residentCaptureMercy(e, baby.Slot)
+		fighter := ft.b.F[ft.slot+5]
+		w.aiBattleCommands(e)
+		if ft.cmd == nil || ft.cmd.Kind != battle.Guard || ft.petCmd == nil ||
+			ft.petCmd.Target != baby.Slot || ft.petCmd.Skill == nil || ft.petCmd.Skill.Func != "PETSKILL_ShowMercy" {
+			t.Errorf("expected guard and native mercy: supported=%t pet=%d status=%d native skill=%+v recognized=%d kind=%v target=%d",
+				expected != nil, ft.pet, fighter.Status(), fighter.Skills[0], w.residentBabyTarget(e, ft.b.F[ft.slot]), ft.cmd.Kind, ft.cmd.Target)
+			return
+		}
+		for range 12 {
+			w.tryResolve(ft.room)
+			if e.fight != ft {
+				break
+			}
+			w.aiBattleCommands(e)
+		}
+		if !hasPetOwnedBy(e.pets, baby.Name, e.char.ID) || !baby.Captured {
+			t.Errorf("the resident did not capture the weakened native baby, remaining HP=%d", baby.HP)
 		}
 	})
 }
