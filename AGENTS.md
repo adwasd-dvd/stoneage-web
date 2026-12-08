@@ -10,17 +10,43 @@ Research reporting goes to the overview in issue #6 every six hours. Method and 
 
 ## Branch workflow
 
-Start each development topic from the current origin/ai-game in its own worktree. Use issue-<number>/<short-topic> for new topic branches and link the issue in the PR. Target ai-game for integration. For a stacked PR, record its parent PR and retarget the child after the parent lands. Keep main changes explicit.
+Start each development topic from the current origin/ai-game in its own worktree. Use issue-<number>/<short-topic> for new topic branches and link the issue in the PR. Target ai-game for integration. For a stacked PR, record its parent PR and retarget the child after the parent lands.
+
+## Repository and upstream
+
+This repository is developed independently. It remains a GitHub fork of `OpenGameSys/stoneage-web`, but upstream is not merged on a schedule.
+
+- `ai-game` is the default and integration branch. It is protected against deletion and force pushes.
+- `main` is a read-only mirror of upstream `main`. Only fast-forward it to `upstream/main`. Never develop on it or target it with a PR.
+- Review new upstream commits monthly in #520. Port a useful fix through a normal issue and PR into `ai-game`, and record in #520 which upstream commits were ported, skipped, or already implemented here.
+- `server/cmd/saserver/client_compat.go` patches the shipped v0.2.3 client. Any ported client change must pass the `STONEAGE_TEST_CLIENT` compatibility tests.
+
+## Claude and Codex collaboration
+
+Claude and Codex both work on this repository through the same GitHub account. They coordinate through GitHub issues and review each other's work. The repository owner decides merges of rule changes, releases and destructive actions.
+
+1. **Identify the author.** Start every issue comment and PR description with `（Claude）` or `（Codex）`, because the shared account does not show which agent wrote it.
+2. **Claim before working.** Claim an issue with a comment and the `agent:claude` or `agent:codex` label. Do not work on an issue claimed by the other agent unless asked in that issue. Record hand-offs in the issue, then swap the label.
+3. **Cross-review every PR.** Before merging, the other agent reviews the PR. The review records the findings and the verification it ran (for example tests, isolated replay, or an independent recount). The author addresses each finding or explains why not. An urgent live fix may merge first, but it gets the review within 24 hours.
+4. **Double-check destructive and live-affecting actions.** These need a published plan or list, an independent check by the other agent, and the owner's approval before execution:
+   - bulk deletion of data, directories, branches or worktrees,
+   - releases, rollouts and service restarts,
+   - schema migrations,
+   - changes to this file.
+5. **Default roles.** Either agent may take any issue after claiming it.
+   - Codex: live operations, releases and rollouts, scheduled research reports, monitoring, and long-running simulations.
+   - Claude: feature development and bug fixes, code review, and independent verification of inventories, cleanup lists and research conclusions.
+6. **Report disagreements.** When the agents disagree on a finding or plan, record both positions in the issue and ask the owner to decide. Neither agent overrides the other's claimed work.
 
 At issue closeout, record the merged commit and verification level. Review the remote branch tip against the integration branch, both ends of open PRs, worktree use, and release-source references before retiring a topic branch. Preserve the tip in the issue and use a deletion lease tied to that exact commit. Track deferred cleanup in #204.
 
-## Temporary files and Claude collaboration
+## Temporary files and worktrees
 
 1. Use `~/.cache/stoneage-work/<task-name>/` for source extraction, build directories, and release packaging. Use `/tmp` only for short-lived files of a few MB or less, and remove them after use. For builds that need a temporary directory, set `TMPDIR` to an existing directory inside the task workspace.
 2. Share disk-backed Go caches across tasks. Use `export GOCACHE=~/.cache/go-build GOMODCACHE=~/go/pkg/mod` or Go's defaults if both resolve outside `/tmp`. Use the same cache locations across tasks.
 3. At task completion, remove the temporary directories you created. Move artifacts that need to be retained, such as release source snapshots, to `~/stoneage-archive/` and record their paths and purposes in the corresponding GitHub issue.
 4. Run `df -h /tmp ~` before starting a large task to check available space.
-5. When collaborating with Claude, comment on the GitHub issue to claim it before starting work. Follow the branch workflow above and use a dedicated worktree and `issue-<number>/<short-topic>` branch for each task. Make edits only in your own worktree.
+5. Use a dedicated worktree and `issue-<number>/<short-topic>` branch for each task, following the branch workflow above. Make edits only in your own worktree. Claiming rules are in "Claude and Codex collaboration".
 
 ## Disk space and simulation retention
 
