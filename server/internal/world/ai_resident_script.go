@@ -115,7 +115,7 @@ type residentScriptRun struct {
 	activityGrace              bool
 	entryFloor                 int
 	observedFloor              int
-	expectedBattleArrival      int
+	expectedActivityArrival    int
 	earnedXP, earnedLevels     int
 	deaths, casualtyCost       int
 	storedPets                 int
@@ -178,7 +178,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 	}
 	programs = append(programs, &residentRebirthScript, &residentForageScript, &residentFreightScript, &residentJiajiaFreightScript,
 		&residentCaptureScript, &residentHekiseiScript, &residentForestryPermitScript, &residentHeroShellScript,
-		&residentHeroIslandEntryScript, &residentHeroIslandRescueScript, &residentHeroWaterStoneScript, &residentHeroKameiPoleScript, &residentHeroWindStoneScript, &residentDarkCaveEntryScript,
+		&residentHeroIslandEntryScript, &residentHeroIslandRescueScript, &residentHeroWaterStoneScript, &residentHeroKameiPoleScript, &residentHeroWindStoneScript, &residentHeroFireStoneScript, &residentDarkCaveEntryScript,
 		&residentDarkCaveMazeScript, &residentDarkCaveUpperScript)
 	w.assistPrograms = programs
 	w.aiActors.scripts = make(map[string]*activities.Script, len(programs))
@@ -248,11 +248,11 @@ func (w *World) stepResidentScript(e *entity) bool {
 		w.finishResidentScript(e, "试抓时出现战斗损失，重新评估路线和战宠 · "+w.residentScriptOutcomeText(w.observeResidentScriptOutcome(e)), false)
 		return false
 	}
-	if run.observedFloor != e.floor && run.expectedBattleArrival != e.floor && !run.expectsArrival(e) {
+	if run.observedFloor != e.floor && run.expectedActivityArrival != e.floor && !run.expectsArrival(e) {
 		w.finishResidentScript(e, fmt.Sprintf("角色从地图 %d 转移到 %d，暂停原路线", run.observedFloor, e.floor), false)
 		return false
 	}
-	run.expectedBattleArrival = 0
+	run.expectedActivityArrival = 0
 	startFloor := e.floor
 	defer func() {
 		if e.floor != startFloor {
