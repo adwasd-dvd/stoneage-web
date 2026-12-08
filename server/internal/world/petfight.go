@@ -287,13 +287,13 @@ func (w *World) petResult(e *entity, ft *fight, exp int) []proto.PetResult {
 	if ft.pet < 0 || pf == nil || !pf.Alive() || e.pets.Pets[ft.pet] == nil {
 		return []proto.PetResult{}
 	}
-	return []proto.PetResult{w.battlePetResult(e, ft.pet, exp)}
+	return []proto.PetResult{w.battlePetResult(e, ft, ft.pet, exp)}
 }
 
-func (w *World) battlePetResult(e *entity, slot, raw int) proto.PetResult {
+func (w *World) battlePetResult(e *entity, ft *fight, slot, raw int) proto.PetResult {
 	p := e.pets.Pets[slot]
 	recipient := expBattlePet
-	if slot == e.pets.Ride {
+	if ride := ft.b.F[ft.slot].Ride; slot == e.pets.Ride && ride != nil && !ride.Fell {
 		recipient = expMount
 	}
 	exp := w.battlePetExperience(e, p, raw, recipient)
@@ -318,7 +318,7 @@ func (w *World) sharedBattlePetResults(e *entity, ft *fight, active, mount int) 
 	results := make([]proto.PetResult, 0, 2)
 	for slot, exp := range raw {
 		if pet := e.pets.Pets[slot]; exp > 0 && pet != nil && pet.HP > 0 {
-			results = append(results, w.battlePetResult(e, slot, exp))
+			results = append(results, w.battlePetResult(e, ft, slot, exp))
 		}
 	}
 	return results

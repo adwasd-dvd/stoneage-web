@@ -1102,7 +1102,8 @@ func (w *World) endMember(e *entity, win int) string {
 func (w *World) battleExp(e *entity, ft *fight) (char, pet, ride int) {
 	f := ft.b.F[ft.slot]
 	var rp *Pet
-	if f.Ride != nil && !f.Ride.Fell && e.pets.Ride >= 0 {
+	// A living rider settles the mount's accrued experience after a fall.
+	if f.Ride != nil && e.pets.Ride >= 0 && (!f.Ride.Fell || f.HP > 0) {
 		rp = e.pets.Pets[e.pets.Ride]
 	}
 	if ft.b.ShareExp {
