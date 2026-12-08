@@ -125,13 +125,18 @@ func (w *World) residentNeedsTrainingPetClinic(e *entity) bool {
 	// if the ordinary return preserves the resident's belongings.
 	fieldReturn := !abu && r.training.assigned && r.training.floor == e.floor && r.training.spotXP > 0 &&
 		!noWarpFloors[e.floor] && !w.hasItemWhere(e, func(item *data.ItemDef) bool { return item.DropAtLogout })
-	if (nearHome || fieldReturn) && active != nil && active.HP*5 < 2*w.petMaxHP(active) {
+	needsPrimaryRecovery := active != nil && active.HP*5 < 2*w.petMaxHP(active)
+	forde := needsPrimaryRecovery && e.floor == 5000 && w.residentTrainingSupportNeed(e) != nil && w.canReachFordeQuestClinic(e)
+	if needsPrimaryRecovery && (nearHome || fieldReturn || forde) {
 		for slot, spare := range e.pets.Pets {
 			if slot != e.pets.Battle && w.residentBattlePetAvailable(e, slot) &&
 				spare.HP*4 >= 3*w.petMaxHP(spare) && spare.Level >= active.Level &&
 				w.residentBattlePetValue(e, spare) > w.residentBattlePetValue(e, active) {
 				return false
 			}
+		}
+		if forde {
+			return true
 		}
 		_, found := w.residentHPTreatmentCost(e)
 		return found
