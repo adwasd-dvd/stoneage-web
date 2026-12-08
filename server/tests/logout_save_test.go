@@ -23,12 +23,21 @@ import (
 )
 
 func TestImmediateReentryWaitsForRebirthSave(t *testing.T) {
-	t.Run("same connection", func(t *testing.T) { checkRebirthReentry(t, false, false) })
-	t.Run("new connection", func(t *testing.T) { checkRebirthReentry(t, true, false) })
-	t.Run("pending save", func(t *testing.T) { checkRebirthReentry(t, false, true) })
+	for _, tc := range []struct {
+		name      string
+		reconnect bool
+		saveDelay time.Duration
+	}{
+		{name: "same connection", saveDelay: 600 * time.Millisecond},
+		{name: "new connection", reconnect: true, saveDelay: 600 * time.Millisecond},
+		{name: "new connection waits for durable save", reconnect: true, saveDelay: 3500 * time.Millisecond},
+		{name: "pending save"},
+	} {
+		t.Run(tc.name, func(t *testing.T) { checkRebirthReentry(t, tc.reconnect, tc.saveDelay) })
+	}
 }
 
-func checkRebirthReentry(t *testing.T, reconnect, pending bool) {
+func checkRebirthReentry(t *testing.T, reconnect bool, saveDelay time.Duration) {
 	t.Helper()
 	base := os.Getenv("STONEAGE_TEST_DATA")
 	if base == "" {
@@ -135,12 +144,12 @@ goThrough:
 	var releaseOnce sync.Once
 	release := func() { releaseOnce.Do(func() { close(gated.release) }) }
 	defer release()
-	if !pending {
-		timer := time.AfterFunc(600*time.Millisecond, release)
+	if saveDelay > 0 {
+		timer := time.AfterFunc(saveDelay, release)
 		defer timer.Stop()
 	}
 	c.send(&proto.Logout{})
-	if pending {
+	if saveDelay == 0 {
 		expectPendingSave(t, c)
 		c.send(&proto.CharEnter{ID: int(ch.ID)})
 		expectPendingSave(t, c)
@@ -150,7 +159,7 @@ goThrough:
 	}
 	reentry.send(&proto.CharEnter{ID: int(ch.ID)})
 	c = reentry
-	status := c.expect("Status")
+	status := expectSavedReentry(t, c)
 	pets := c.expect("Pets")
 	floor := c.expect("EnterFloor")
 	if num(status, "trans") != 1 || num(status, "level") != 1 || num(floor, "floor") == 32021 {
@@ -170,6 +179,31 @@ goThrough:
 	for _, p := range end.Pets {
 		if p != nil && p.TempNo == start.Pets[0].TempNo {
 			t.Fatal("guardian still present after approved hand-in")
+		}
+	}
+}
+
+func expectSavedReentry(t *testing.T, c *client) map[string]any {
+	t.Helper()
+	// A takeover can wait up to five seconds for the old session and
+	// another five seconds for its logout save. Fail on a protocol error
+	// instead of discarding it while waiting for Status.
+	timeout := time.NewTimer(12 * time.Second)
+	defer timeout.Stop()
+	for {
+		select {
+		case message, open := <-c.in:
+			if !open {
+				t.Fatal("reentry disconnected before Status")
+			}
+			switch message["t"] {
+			case "Error":
+				t.Fatalf("reentry received %v: %v", message["code"], message["message"])
+			case "Status":
+				return message
+			}
+		case <-timeout.C:
+			t.Fatal("reentry did not send Status within the save and takeover budget")
 		}
 	}
 }
