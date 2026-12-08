@@ -345,6 +345,11 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		!hasSingleDioToHandIn(e) {
 		step.Blocked = "请只携带一只符合交付条件的 30 级任务迪欧"
 	}
+	if ok && plan.ID == heroWaterStonePlan && step.Target.Encounter == heroMiningEncounter {
+		if need := w.heroMiningOreNeeded(e); w.freeBagSlots(e) < need {
+			step.Blocked = fmt.Sprintf("请留出 %d 格收集剩余的超特级矿石", need)
+		}
+	}
 	if ok && step.Blocked == "" && plan.ID == heroWaterStonePlan && step.Target.NPC == "poru/team01" &&
 		step.DialogueEvent == 55 {
 		switch {

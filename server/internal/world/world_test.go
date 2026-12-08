@@ -579,7 +579,7 @@ func TestBattleDrops(t *testing.T) {
 			enemy.KilledBy = 0
 		}
 		b.Resolve(nil)
-		names = w.giveDrops(w.players[int(c.ID)], b.F[0].Loot)
+		names = w.giveDrops(w.players[int(c.ID)], b.F[0].Loot, nil)
 	})
 	if len(names) != 3 || names[0] != "小块肉" {
 		t.Fatalf("应拿到 3 件战利品：%v", names)

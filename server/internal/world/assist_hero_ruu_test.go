@@ -11,7 +11,79 @@ import (
 	"time"
 
 	"sa/server/internal/data"
+	"sa/server/internal/proto"
 )
+
+func TestHeroWaterStoneStartsAtMarinaAndReturnsBothDispatches(t *testing.T) {
+	for _, resident := range []bool{false, true} {
+		t.Run(fmt.Sprintf("resident=%t", resident), func(t *testing.T) {
+			w, db, game := setup(t)
+			const floor, x, y = 5530, 31, 7
+			var e *entity
+			if !resident {
+				c := newChar(t, db, "hero-marina-to-titan", floor, x, y)
+				w.Enter(c, &fakeClient{})
+				exChar(w, int(c.ID), func(player *entity) { e = player })
+			}
+			w.Do(func() {
+				w.Rules.EncounterRate = 0
+				if resident {
+					if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+						t.Error(err)
+						return
+					}
+					w.EnableAIResidentExpeditions()
+					e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], floor, x, y)
+				}
+				e.char.Level = 80
+				e.setEventDone(4)
+				e.setEventDone(63)
+				w.addItem(e.inv, w.newItem(game.Items[2414]))
+			})
+			if t.Failed() {
+				return
+			}
+			if !resident {
+				w.AssistTaskControl(e.id, proto.AssistTaskControl{ID: "quest:hero-water-stone", Action: "start",
+					ConfirmPet: true, ConfirmItems: []int{2471, 2474}})
+			}
+			w.Do(func() {
+				now, clock := w.now(), w.now
+				defer func() { w.now = clock }()
+				w.now = func() time.Time { return now }
+				if resident && !w.startResidentActivityScript(e, &residentHeroWaterStoneScript, heroWaterStonePlan) {
+					t.Error("the resident did not start the original four-stone request")
+					return
+				}
+				var landed, heldBoth bool
+				for range 4500 {
+					landed = landed || e.floor == 500 && e.x == 147 && e.y == 304
+					heldBoth = heldBoth || w.hasItem(e, 18551) && w.hasItem(e, 18552)
+					if e.eventNow(66) {
+						break
+					}
+					now = now.Add(time.Second)
+					if resident {
+						if e.aiActor.resident.script == nil {
+							break
+						}
+						w.stepResidentScript(e)
+					} else {
+						if e.assistTask == nil || e.assistTask.state != "running" {
+							break
+						}
+						w.tickPlayerAssistTasks()
+					}
+				}
+				if !landed || !heldBoth || !e.eventNow(64) || !e.eventDone(65) || !e.eventNow(66) ||
+					!w.hasItem(e, 18553) || w.hasItem(e, 18551) || w.hasItem(e, 18552) {
+					t.Errorf("original dispatch chain stalled on %d (%d,%d), valley landing=%t, held both=%t, events=%q/%q",
+						e.floor, e.x, e.y, landed, heldBoth, e.char.NowEvents, e.char.EndEvents)
+				}
+			})
+		})
+	}
+}
 
 func TestResidentHeroWaterStoneGathersCertificateAndDeliversRuu(t *testing.T) {
 	w, _, game := setup(t)

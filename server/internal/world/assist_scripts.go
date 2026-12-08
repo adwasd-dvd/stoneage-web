@@ -41,6 +41,7 @@ func (w *World) AssistCatalog(charID int) {
 			}
 			if plan.ID == heroWaterStonePlan {
 				entry.GoldBudget = w.heroWaterStoneGoldQuote(e, plan)
+				entry.Purpose = "按原生任务进度执行。采矿时优先留出背包空间收集任务矿石。"
 			}
 			entry.Steps = playerAssistPlanDisplaySteps(plan)
 			w.describeAssistQuestStep(e, plan, &entry)

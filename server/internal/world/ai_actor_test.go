@@ -394,7 +394,7 @@ func TestAIActorSellsBattleLootAtNativeShop(t *testing.T) {
 			t.Error("the test shop does not buy the enemy's drop")
 			return
 		}
-		if got := w.giveDrops(actor, []int{lootID}); len(got) != 1 {
+		if got := w.giveDrops(actor, []int{lootID}, nil); len(got) != 1 {
 			t.Errorf("expected the native drop in the actor's bag, got %v", got)
 			return
 		}

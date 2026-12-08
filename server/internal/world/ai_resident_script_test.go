@@ -300,7 +300,6 @@ func TestResidentScriptRetriesFiveTimesWithoutReplayingNativeActions(t *testing.
 			t.Error(err)
 			return
 		}
-		w.aiActors.scriptReviews = make(map[residentScriptFrame]time.Time)
 		p := w.aiActors.profiles[aiCompanionProfiles]
 		e := w.placeAIActor(p, fishingVillage, 67, 61)
 		program := &activities.Script{ID: "test-retry", Title: "失败重试", Code: [][]string{
