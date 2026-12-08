@@ -21,6 +21,7 @@ type playerAssistTask struct {
 	rebirth                 *playerAssistRebirth
 	practice                activityPracticeSelection
 	goldRemaining           int
+	transitVehicle          *entity
 	state, detail           string
 	route                   activities.Route
 	hasRoute                bool
@@ -62,6 +63,16 @@ func (w *World) playerAssistSpendItems(e *entity, plan activities.Plan) []int {
 	}
 	if plan.ID == heroWaterStonePlan && (e.eventDone(55) || e.eventNow(56) || e.eventNow(67) || w.hasItem(e, 2474)) {
 		return slices.DeleteFunc(slices.Clone(plan.Reward.SpendItems), func(item int) bool { return item == 2471 })
+	}
+	if plan.ID == heroFireStonePlan {
+		// The route and both native key exchanges are specific to this quest.
+		// A resumed run only needs approval for the material it still holds.
+		switch {
+		case w.hasItem(e, 18562):
+			return []int{18562}
+		case w.hasItem(e, 18561):
+			return []int{18561}
+		}
 	}
 	return plan.Reward.SpendItems
 }
@@ -179,8 +190,15 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 				task.sendStatus(e, "stopped", "请先确认任务会消耗列出的关键材料", true)
 				return
 			}
-			if quest && plan.ID == heroWaterStonePlan && command.ConfirmGold {
-				task.goldRemaining = max(0, min(command.GoldLimit, w.heroWaterStoneGoldQuote(e, plan), e.char.Gold))
+			if quest {
+				quote := w.playerAssistQuestGoldQuote(e, plan)
+				if command.ConfirmGold {
+					task.goldRemaining = max(0, min(command.GoldLimit, quote, e.char.Gold))
+				}
+				if plan.ID == heroFireStonePlan && task.goldRemaining < quote {
+					task.sendStatus(e, "stopped", "请先确认并备足原生航线的石币费用", true)
+					return
+				}
 			}
 			if e.busy() || e.isFollower() || e.window != nil {
 				task.sendStatus(e, "stopped", "请结束当前交互并回到可自由活动的地图", true)
@@ -195,6 +213,9 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 			if task != nil && task.state == "paused" {
 				if command.ConfirmTicket {
 					task.confirmTravelTicket = true
+				}
+				if task.plan.ID == heroFireStonePlan && command.ConfirmGold {
+					task.goldRemaining = max(0, min(command.GoldLimit, w.playerAssistQuestGoldQuote(e, task.plan), e.char.Gold))
 				}
 				task.path, task.hasRoute = nil, false
 				if task.capture != nil {
@@ -253,6 +274,13 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 	if e.fight != nil {
 		task.sendStatus(e, "running", "等待战斗结束", false)
 		return
+	}
+	if task.transitVehicle != nil {
+		if e.party != nil && e.party.leader() == task.transitVehicle {
+			task.sendStatus(e, "running", "乘搭原生航线，等待到站下机", false)
+			return
+		}
+		task.transitVehicle = nil
 	}
 	if !task.caveCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && w.nativeActivityComplete(e, task.plan) {
 		w.finishPlayerAssistTask(e, "done", "原生任务已完成")
@@ -391,6 +419,33 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 			return
 		}
 		w.assistStationary(e, &task.nextEncounter)
+	case "vehicle":
+		vehicle, ready := w.activityVehicle(route)
+		if vehicle == nil {
+			w.pausePlayerAssistTask(e, "找不到配置中的原生航线")
+			return
+		}
+		if vehicle.bus.stone > task.goldRemaining {
+			w.pausePlayerAssistTask(e, "请确认这段原生航线的石币费用")
+			return
+		}
+		goal := aiWaypoint{x: route.At[0], y: route.At[1], radius: 1}
+		if !goal.reached(e.x, e.y) {
+			w.walkPlayerAssistRoute(e, task, route, goal)
+			return
+		}
+		if !ready {
+			task.sendStatus(e, "running", "等待原生航班到站", false)
+			task.retryAt = w.now().Add(2 * time.Second)
+			return
+		}
+		spent, reason := w.boardActivityVehicle(e, vehicle, task.goldRemaining)
+		if reason != "" {
+			w.pausePlayerAssistTask(e, reason)
+			return
+		}
+		task.goldRemaining -= spent
+		task.transitVehicle = vehicle
 	case "buy":
 		offer := w.activityShopOffer(route)
 		if offer.shop == nil || offer.good.price > task.goldRemaining {
@@ -447,6 +502,9 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 func playerAssistUnavailable(e *entity, plan activities.Plan) string {
 	if e.char.Level < plan.Level {
 		return fmt.Sprintf("需要达到 %d 级", plan.Level)
+	}
+	if plan.ID == heroFireStonePlan && !e.eventNow(64) {
+		return "请先完成英雄岛前传，再向玛丽娜丝接下四圣石委托"
 	}
 	if !e.eventNow(plan.Event) && !plan.EntryReady(e.eventDone) {
 		if plan.ID == "hekisei-cave" {

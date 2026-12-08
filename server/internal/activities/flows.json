@@ -1,5 +1,71 @@
 [
   {
+    "ID": "hero-fire-stone",
+    "Title": "炎之圣石",
+    "Source": "poru/boy04、poru/mary13、poru/mary12、本服 chatroom/airplane6.arg；ASSA 13拿炎之圣石",
+    "EntryEvent": 63,
+    "Event": 64,
+    "CompletionItem": 18558,
+    "RunMinutes": 120,
+    "EscapeWild": true,
+    "Reward": {"Item": 18558, "SpendItems": [18544], "Unlock": "四圣石委托的炎之圣石"},
+    "Stage": [
+      {
+        "Title": "从考古家处用双份钥匙领取两颗炎之圣石",
+        "DialogueType": "exchange", "DialogueEvent": -1,
+        "Require": {"Active": 64, "Item": 18562},
+        "Target": {"Floor": 5541, "At": [44, 7], "Action": "exchange", "NPC": "poru/mary12",
+          "Checkpoints": [[9, 22], [19, 32], [36, 32], [43, 25], [43, 7]]},
+        "FreeBag": 1
+      },
+      {
+        "Title": "从考古家处用钥匙领取炎之圣石",
+        "DialogueType": "exchange", "DialogueEvent": -1,
+        "Require": {"Active": 64, "Item": 18561},
+        "Target": {"Floor": 5541, "At": [44, 7], "Action": "exchange", "NPC": "poru/mary12",
+          "Checkpoints": [[9, 22], [19, 32], [36, 32], [43, 25], [43, 7]]}
+      },
+      {
+        "Title": "把龙王的守护交给泰坦队员换钥匙",
+        "DialogueType": "exchange", "DialogueEvent": -1,
+        "Require": {"Active": 64, "Item": 18544},
+        "Target": {"Floor": 5532, "At": [30, 32], "Action": "exchange", "NPC": "poru/mary13"}
+      },
+      {
+        "Title": "向龙王领取龙王的守护",
+        "DialogueType": "message", "DialogueEvent": -1,
+        "Require": {"Active": 64, "Finished": 63},
+        "Target": {"Floor": 5511, "At": [17, 12], "Action": "exchange", "NPC": "poru/boy04"},
+        "FreeBag": 2
+      }
+    ],
+    "Travel": [
+      {"Floor": 1000, "At": [71, 48], "To": 500, "Action": "gate"},
+      {"Floor": 5530, "At": [23, 59], "To": 500, "Action": "walk"},
+      {"Floor": 5537, "At": [0, 5], "To": 5536, "Action": "walk"},
+      {"Floor": 5536, "At": [30, 13], "To": 500, "Action": "walk"},
+      {"Floor": 500, "At": [450, 391], "To": 5532, "Action": "gate", "StartRadius": 45,
+        "Checkpoints": [[274, 367], [295, 391], [314, 410], [350, 410], [389, 410], [425, 410], [430, 397], [447, 391]]},
+      {"Floor": 500, "At": [450, 391], "To": 5532, "Action": "gate",
+        "Checkpoints": [[598, 468], [577, 468], [543, 488], [516, 503], [467, 502], [431, 453], [384, 416],
+          [337, 398], [295, 367], [295, 391], [314, 410], [350, 410], [389, 410], [425, 410], [430, 397], [447, 391]]},
+      {"Floor": 5532, "At": [0, 22], "To": 500, "Action": "walk"},
+      {"Floor": 500, "At": [275, 369], "To": 1000, "Action": "gate", "StartRadius": 40,
+        "Checkpoints": [[449, 391], [430, 397], [425, 410], [389, 410], [350, 410], [314, 410], [295, 391], [288, 367]]},
+      {"Floor": 500, "At": [275, 369], "To": 1000, "Action": "gate",
+        "Checkpoints": [[598, 468], [577, 468], [543, 488], [516, 503], [467, 502], [431, 453],
+          [384, 416], [337, 398], [295, 367]]},
+      {"Floor": 1006, "At": [10, 20], "To": 1000, "Action": "walk"},
+      {"Floor": 1000, "At": [0, 0], "To": 2000, "Action": "feather"},
+      {"Floor": 2000, "At": [105, 87], "To": 6000, "Action": "vehicle", "NPC": "chatroom/airplane.arg", "Solo": true,
+        "Checkpoints": [[65, 75], [86, 87]]},
+      {"Floor": 6000, "At": [40, 78], "To": 5543, "Action": "vehicle", "NPC": "chatroom/airplane6.arg", "Solo": true},
+      {"Floor": 5543, "At": [30, 13], "To": 5540, "Action": "walk"},
+      {"Floor": 5540, "At": [451, 391], "To": 5541, "Action": "walk",
+        "Checkpoints": [[440, 592], [442, 552], [442, 512], [442, 472], [442, 435], [442, 400], [449, 391]]}
+    ]
+  },
+  {
     "ID": "hero-wind-stone",
     "Title": "岚之圣石与加美训练",
     "Source": "poru/team03、poru/mary05；ASSA 10拿加美、11练加美、12拿岚之圣石；本服原生地图 Warp",

@@ -39,8 +39,8 @@ func (w *World) AssistCatalog(charID int) {
 					entry.Materials = append(entry.Materials, fmt.Sprintf("道具 %d", itemID))
 				}
 			}
+			entry.GoldBudget = w.playerAssistQuestGoldQuote(e, plan)
 			if plan.ID == heroWaterStonePlan {
-				entry.GoldBudget = w.heroWaterStoneGoldQuote(e, plan)
 				entry.Purpose = "按原生任务进度执行。采矿时优先留出背包空间收集任务矿石。"
 			}
 			entry.Steps = playerAssistPlanDisplaySteps(plan)
@@ -89,7 +89,9 @@ func (w *World) AssistCatalog(charID int) {
 
 func (w *World) describeAssistQuestStep(e *entity, plan activities.Plan, entry *proto.AssistScript) {
 	step, ok := w.playerActivityStep(e, plan)
-	if ok && step.Target.Action == "feather" {
+	if ok && plan.ID == heroFireStonePlan && entry.GoldBudget > 0 && e.floor != 2000 && e.floor != 6000 {
+		entry.Ticket = "前往" + w.assistFloorName(2000) + "的精灵羽毛（消耗 1 张）"
+	} else if ok && step.Target.Action == "feather" {
 		entry.Ticket = "前往" + w.assistFloorName(step.Target.To) + "的精灵羽毛（消耗 1 张）"
 	} else if ok && (step.Target.Action == caveDepartureFeather ||
 		plan.RepeatTripAfter > 0 && playerCaveCanDepart(e, plan)) {

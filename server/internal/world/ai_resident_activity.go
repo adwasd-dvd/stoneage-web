@@ -13,6 +13,7 @@ import (
 const adultRiteHall = 10204
 const adultRiteBagSlots = 15
 const heroIslandRescuePlan = "hero-island-rescue"
+const heroFireStonePlan = "hero-fire-stone"
 
 var residentHekiseiScript = activities.Script{
 	ID: "native-hekisei-cave", Title: "碧青洞窟", Category: "任务",
@@ -36,6 +37,12 @@ var residentHeroWindStoneScript = activities.Script{
 	ID: "native-hero-wind-stone", Title: "岚之圣石与加美训练", Category: "任务",
 	Purpose: "领取加美、分段练到 33 级，按需拼接仙人钓竿微脚本并交付原生圣石任务",
 	Code:    [][]string{{"activity", "hero-wind-stone"}},
+}
+
+var residentHeroFireStoneScript = activities.Script{
+	ID: "native-hero-fire-stone", Title: "炎之圣石", Category: "任务",
+	Purpose: "向泰坦队员换钥匙，搭原生航线到考古家处换炎之圣石",
+	Code:    [][]string{{"activity", heroFireStonePlan}},
 }
 
 var residentHeroShellScript = activities.Script{
@@ -94,6 +101,18 @@ var residentActivities = func() []activities.Plan {
 	plans, err := activities.Plans()
 	if err != nil {
 		panic(err)
+	}
+	var fire, rescue *activities.Plan
+	for i := range plans {
+		switch plans[i].ID {
+		case heroFireStonePlan:
+			fire = &plans[i]
+		case heroIslandRescuePlan:
+			rescue = &plans[i]
+		}
+	}
+	if fire != nil && rescue != nil {
+		fire.Travel = append(fire.Travel, rescue.Travel...)
 	}
 	return plans
 }()
@@ -237,7 +256,7 @@ func (w *World) nativeActivityComplete(e *entity, plan activities.Plan) bool {
 		return e.floor == plan.CompletionFloor
 	}
 	if plan.CompletionItem > 0 {
-		return w.hasItem(e, plan.CompletionItem)
+		return w.hasItem(e, plan.CompletionItem) || plan.ID == heroFireStonePlan && e.eventDone(plan.Event)
 	}
 	return e.eventDone(plan.Event)
 }
@@ -649,6 +668,35 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 		}
 		return true
 	}
+	if route.Action == "vehicle" {
+		vehicle, ready := w.activityVehicle(route)
+		if vehicle == nil {
+			w.residentActivityBlocked(e, step, "找不到配置中的原生航线")
+			return false
+		}
+		goal := aiWaypoint{x: x, y: y, radius: 1}
+		if !goal.reached(e.x, e.y) {
+			waypoint := w.residentActivityWaypoint(e, step)
+			if waypoint.x != x || waypoint.y != y {
+				goal = waypoint
+			}
+			w.walkAIResident(e, goal)
+			return true
+		}
+		if !ready {
+			r.nextPetQuest = w.now().Add(2 * time.Second)
+			return true
+		}
+		if _, reason := w.boardActivityVehicle(e, vehicle, w.residentDiscretionaryGold(e)); reason != "" {
+			w.residentActivityBlocked(e, step, reason)
+			return false
+		}
+		if r.script != nil {
+			r.script.expectedActivityArrival = route.To
+			r.script.stagnant = 0
+		}
+		return true
+	}
 	if route.Action == "buy" {
 		offer := w.activityShopOffer(route)
 		if offer.shop == nil || offer.good.price > w.residentDiscretionaryGold(e) {
@@ -858,7 +906,7 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 	}
 	w.continueHeroRuuTrainingAfterRecruitment(e, plan, step)
 	if e.fight != nil && route.Action == "battle" && route.To > 0 && r.script != nil {
-		r.script.expectedBattleArrival = route.To
+		r.script.expectedActivityArrival = route.To
 	}
 	if canLearnGuard && result.refused == "" {
 		w.observeResidentGuardWin(e, n, plan, step, guardStep, trace)
