@@ -127,13 +127,24 @@ func (w *World) residentSeeksFirstGuardian(e *entity) bool {
 	return true
 }
 
-func (w *World) approachResidentFirstGuardian(e *entity) bool {
+func (w *World) approachResidentFirstRebirth(e *entity) bool {
 	r := e.aiActor.resident
-	if !w.residentSeeksFirstGuardian(e) || r.script != nil || r.returning || e.busy() || e.party != nil || residentHasFreight(e) ||
+	if e.char.Trans != 0 || r.script != nil || r.returning || e.busy() || e.party != nil || residentHasFreight(e) ||
 		w.residentQuestTravelPet(e) < 0 || e.char.HP == 0 {
 		return false
 	}
-	if e.floor == 32004 && w.game.Battle != nil {
+	seeking := w.residentSeeksFirstGuardian(e)
+	if !seeking && w.characterRebirthQualification(e) != "" {
+		return false
+	}
+	if !seeking && e.floor == spiritKingFloor {
+		if npc := w.residentRebirthNPC(e); npc != nil {
+			_, reason := w.stepResidentRebirth(e, npc)
+			return reason == ""
+		}
+		return false
+	}
+	if seeking && e.floor == 32004 && w.game.Battle != nil {
 		area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
 		if area != nil && w.residentAreaOffersCapture(e, *area, transGuardians[0], false) {
 			e.aiActor.goal = "寻找地守护兽"
@@ -163,8 +174,14 @@ func (w *World) approachResidentFirstGuardian(e *entity) bool {
 		return true
 	}
 	if reason != "" {
+		if !seeking && step.Target.Action == "" && w.residentQuestRecordInVillage(e) && !w.playerAtCaveDeparture(e) {
+			return w.returnHome(e)
+		}
 		return false
 	}
 	step.Plan = "前往地守护兽出没处"
+	if !seeking {
+		step.Plan = "前往精灵王房间"
+	}
 	return w.executeResidentActivity(e, plan, step)
 }

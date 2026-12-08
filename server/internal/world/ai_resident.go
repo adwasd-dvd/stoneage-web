@@ -309,7 +309,7 @@ func (w *World) stepAIResident(e *entity) {
 	if w.aiActors.adaptiveTraining && w.stepResidentCommittedAbuPractice(e) {
 		return
 	}
-	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && (w.prepareResidentGuardianSlot(e) || w.approachResidentFirstGuardian(e)) {
+	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && (w.prepareResidentGuardianSlot(e) || w.approachResidentFirstRebirth(e)) {
 		return
 	}
 	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && e.char.Level >= 90 &&
