@@ -744,6 +744,7 @@ func (w *World) residentScriptPatrol(e *entity, run *residentScriptRun) {
 		w.walkAIResident(e, aiWaypoint{x: x, y: y})
 		return
 	}
+	run.patrolEncounter = area
 	if run.stationaryWithoutItem {
 		if e.x != x || e.y != y {
 			w.walkAIResident(e, aiWaypoint{x: x, y: y})

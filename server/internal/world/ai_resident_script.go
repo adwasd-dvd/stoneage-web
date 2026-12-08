@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/data"
 )
 
 const residentScriptRetries = 5
@@ -152,6 +153,7 @@ type residentScriptRun struct {
 	backtrack                  bool
 	patrolFloor                int
 	patrolPoint                activities.Point
+	patrolEncounter            *data.EncountArea
 	assistNext                 time.Time
 	assistTrace                []assistRouteMove
 	assistEntry                assistRoutePoint
@@ -166,6 +168,11 @@ type residentScriptRun struct {
 	recovery                   *fieldRecovery
 	catchNames                 string
 	catchLevel, catchHP        int
+}
+
+func (r *residentScriptRun) isPatrolEncounter(area *data.EncountArea) bool {
+	return r.patrolEncounter != nil && area != nil &&
+		r.patrolEncounter.Floor == area.Floor && r.patrolEncounter.Index == area.Index
 }
 
 func (w *World) LoadAIResidentScripts(path string) (int, error) {
@@ -256,6 +263,7 @@ func (w *World) stepResidentScript(e *entity) bool {
 		w.finishResidentScript(e, fmt.Sprintf("角色从地图 %d 转移到 %d，暂停原路线", run.observedFloor, e.floor), false)
 		return false
 	}
+	run.patrolEncounter = nil
 	run.expectedActivityArrival = 0
 	startFloor := e.floor
 	defer func() {
