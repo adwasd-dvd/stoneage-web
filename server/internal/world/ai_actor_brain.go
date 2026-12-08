@@ -33,11 +33,11 @@ const residentStallPlanPrompt = "诊断石器村庄居民的当前卡点。根�
 func residentStallInstructions(facts *residentStallFacts) string {
 	instructions := residentStallPlanPrompt + "\n" + residentRiskAndGrowthGuide
 	instructions += "\nstall.attempts 是各排查方向最近一次实际结果。stall.assistChecks 给出原生步骤、所需道具或阻塞原因。优先推进当前卡点，任务目录里的其他任务只在能解除此阻塞时考虑。以本服原生结果为准；同编号地图可能分成不连通区域，未知入口不能当作可执行路线。携带任务物品或货物时须保留并核查原生撤离。goal 从 options 中选当前可执行的一项。optionsExhausted 为假时，检查是否还有不同方向可以通过原生手段查证，有则指出具体检查；已有失败且条件未变时不要重试。没有可行动作时留空，写明复查所需的新证据或条件。需要修正时给 proposal，kind 可用 rule、script、issue、knowledge 或 skill，change 写最小改动，acceptance 写验证方法。knowledge 或 skill 另填 scope（适用条件）和 evidence（原生结果或已核实检查）。"
-	if facts.TrainingChecks != nil {
-		instructions += "\ntrainingChecks 给出当前训练、补练和出战检查。travelBudget 是路线预算；passesBasicBattleChecks 只说明基础出战条件；recoveryPractice 是补足原路线的准备，blocked 给出阻塞。protectedWalkingTrial 是已核实可保任务物往返的试练：needsPetClinic 为真时先治疗再复查，否则在常规练级路线不可用时优先考虑这条短试练。缺少这个结果时，不能仅凭攻略认定可以带任务物往返。阿布的洞窟可按实战选楼，1 楼怪 20–22，6 楼 28–30。共享经验时，人物、在场战宠与乘骑中的宠物按最低等级折算。比较实际经验、战损、补给与往返时间。"
-	}
 	if facts.RecentTraining != nil {
 		instructions += "\nrecentTraining 是上一段实际结算，结合当前路线和状态检查是否仍适用。"
+	}
+	if facts.TrainingChecks != nil {
+		instructions += "\ntrainingChecks 给出当前训练、补练和出战检查。travelBudget 是路线预算；passesBasicBattleChecks 只说明基础出战条件；recoveryPractice 是补足原路线的准备，blocked 给出阻塞。protectedWalkingTrial 是已核实可保任务物往返的试练：needsPetClinic 为真时先治疗再复查，否则在常规练级路线不可用时优先考虑这条短试练。缺少这个结果时，不能仅凭攻略认定可以带任务物往返。阿布的洞窟可按实战选楼，1 楼怪 20–22，6 楼 28–30。共享经验时，人物、在场战宠与乘骑中的宠物按最低等级折算。比较实际经验、战损、补给与往返时间。"
 	}
 	if facts.AssistAction != "" {
 		instructions += "\n如果适合立即推进任务，可把 stall.assistAction 的原值写入 assistId，执行该原生任务一步。其他步骤只作为诊断资料。"

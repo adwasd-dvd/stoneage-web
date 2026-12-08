@@ -176,19 +176,20 @@ type residentStallTrainingResult struct {
 }
 
 type residentStallFacts struct {
-	Skills               []residentPlanningSkill      `json:"skills,omitempty"`
-	TrainingChecks       *residentTrainingChecks      `json:"trainingChecks,omitempty"`
-	RecentTraining       *residentStallTrainingResult `json:"recentTraining,omitempty"`
-	AssistChecks         []proto.AssistScript         `json:"assistChecks,omitempty"`
-	AssistAction         string                       `json:"assistAction,omitempty"`
-	TrialForecast        string                       `json:"trialForecast,omitempty"`
-	MapID                int                          `json:"mapId"`
-	Attempts             []residentStallAttempt       `json:"attempts"`
-	OptionsExhausted     bool                         `json:"optionsExhausted"`
-	RecallBlockers       []string                     `json:"recallBlockers,omitempty"`
-	BattlePetLoyalty     *int                         `json:"battlePetLoyalty,omitempty"`
-	BattlePetHP          *int                         `json:"battlePetHealthPercent,omitempty"`
-	TrainingRetrySeconds int                          `json:"trainingRetrySeconds,omitempty"`
+	Skills               []residentPlanningSkill `json:"skills,omitempty"`
+	TrainingChecks       *residentTrainingChecks `json:"trainingChecks,omitempty"`
+	AssistChecks         []proto.AssistScript    `json:"assistChecks,omitempty"`
+	AssistAction         string                  `json:"assistAction,omitempty"`
+	TrialForecast        string                  `json:"trialForecast,omitempty"`
+	MapID                int                     `json:"mapId"`
+	Attempts             []residentStallAttempt  `json:"attempts"`
+	OptionsExhausted     bool                    `json:"optionsExhausted"`
+	RecallBlockers       []string                `json:"recallBlockers,omitempty"`
+	BattlePetLoyalty     *int                    `json:"battlePetLoyalty,omitempty"`
+	BattlePetHP          *int                    `json:"battlePetHealthPercent,omitempty"`
+	TrainingRetrySeconds int                     `json:"trainingRetrySeconds,omitempty"`
+
+	RecentTraining *residentStallTrainingResult `json:"recentTraining,omitempty"`
 }
 
 func (w *World) residentLearnedAssistCheck(e *entity, planID string) (proto.AssistScript, bool) {
