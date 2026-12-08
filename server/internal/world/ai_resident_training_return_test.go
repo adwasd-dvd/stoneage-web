@@ -244,6 +244,24 @@ func TestResidentContinuesWalkingToDannaAfterTrainingWait(t *testing.T) {
 		}
 		if !visited || e.floor != 300 || profile.resident.returning || !e.eventNow(31) || !w.hasItem(e, crystal.ID) {
 			t.Errorf("expected native arrival and departure with protected quest: visited=%t floor=%d returning=%t", visited, e.floor, profile.resident.returning)
+			return
+		}
+		if profile.resident.training.dannaPass == nil {
+			t.Error("native re-entry should be recorded only after the public departure")
+			return
+		}
+		now = now.Add(5 * time.Minute)
+		e.stepTokens = 2
+		w.returnResidentForTraining(e)
+		if profile.resident.returning {
+			t.Error("no progress or build improvement should not send the resident around the same village again")
+		}
+		e.char.Exp++
+		now = now.Add(5 * time.Minute)
+		e.stepTokens = 2
+		w.returnResidentForTraining(e)
+		if !profile.resident.returning {
+			t.Error("new actual experience allows the route decision to be revisited")
 		}
 	})
 }

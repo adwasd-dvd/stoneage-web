@@ -837,10 +837,17 @@ func (w *World) returnResidentForTraining(e *entity) {
 	}
 	switch e.floor {
 	case 300:
-		if e.y < 168 && w.residentFiveBrothersRetreat(e) && w.walkPublicResidentExit(e,
-			aiWaypoint{x: 498, y: 167, exitFloor: dannaVillageFloor}, "穿过达那村，从另一道门继续找练级点") {
-			r.returning = true
-			return
+		if e.y < 168 && w.residentFiveBrothersRetreat(e) {
+			if pass := r.training.dannaPass; pass != nil && e.char.Trans == pass.rebirth &&
+				e.char.Level == pass.level && e.char.Exp == pass.exp && !w.residentTrainingLoadout(e).improvesOn(pass.loadout) {
+				w.noteResidentStall(e, residentTrainingRouteStall,
+					residentStallAttempt{"穿过达那村", "已从原生出口离村，当前角色经验与战力未提高，暂不重复同一趟穿村"})
+				return
+			}
+			if w.walkPublicResidentExit(e, aiWaypoint{x: 498, y: 167, exitFloor: dannaVillageFloor}, "穿过达那村，从另一道门继续找练级点") {
+				r.returning = true
+				return
+			}
 		}
 	case 10201, 10202, 10203, 1100, 1105:
 		if w.hasItemWhere(e, func(def *data.ItemDef) bool { return def.DropAtLogout }) {
