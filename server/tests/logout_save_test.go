@@ -159,27 +159,51 @@ goThrough:
 	}
 	reentry.send(&proto.CharEnter{ID: int(ch.ID)})
 	c = reentry
+	// The native Marinasu entry in ten.arg awards enemy 1380 and warps
+	// the player to 2006.20.16 after the final confirmation.
+	const rewardEnemy = 1380
+	wantPosition := [3]int{2006, 20, 16}
 	status := expectSavedReentry(t, c)
 	pets := c.expect("Pets")
 	floor := c.expect("EnterFloor")
-	if num(status, "trans") != 1 || num(status, "level") != 1 || num(floor, "floor") == 32021 {
-		t.Fatalf("immediate relogin received trans=%d level=%d floor=%d", num(status, "trans"), num(status, "level"), num(floor, "floor"))
+	position := [3]int{num(floor, "floor"), num(floor, "x"), num(floor, "y")}
+	if num(status, "trans") != 1 || num(status, "level") != 1 || position != wantPosition {
+		t.Fatalf("immediate relogin received trans=%d level=%d position=%v, want one rebirth, level 1 and position %v",
+			num(status, "trans"), num(status, "level"), position, wantPosition)
 	}
-	t.Logf("immediate relogin saw trans=%d level=%d floor=%d pets=%d", num(status, "trans"), num(status, "level"), num(floor, "floor"), len(pets["pets"].([]any)))
+	wirePets, _ := pets["pets"].([]any)
+	if len(wirePets) != 1 {
+		t.Fatalf("immediate relogin received %d pets, want one native reward pet", len(wirePets))
+	}
+	reward, _ := wirePets[0].(map[string]any)
+	ext, _ := reward["ext"].(map[string]any)
+	if id := num(ext, "enemyId"); id != rewardEnemy {
+		t.Fatalf("immediate relogin received pet enemy %d, want %d", id, rewardEnemy)
+	}
+
 	c.send(&proto.Logout{})
 	c.expect("CharListResult")
 	saved, err := db.GetCharacter(t.Context(), account.ID, ch.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var start, end struct{ Pets []*world.Pet }
-	if json.Unmarshal([]byte(ch.Pets), &start) != nil || json.Unmarshal([]byte(saved.Pets), &end) != nil || len(start.Pets) == 0 || start.Pets[0] == nil {
-		t.Fatal("missing guardian state")
+	savedPosition := [3]int{saved.Floor, saved.X, saved.Y}
+	if saved.Trans != 1 || saved.Level != 1 || savedPosition != wantPosition {
+		t.Fatalf("saved trans=%d level=%d position=%v, want one rebirth, level 1 and position %v",
+			saved.Trans, saved.Level, savedPosition, wantPosition)
 	}
-	for _, p := range end.Pets {
-		if p != nil && p.TempNo == start.Pets[0].TempNo {
-			t.Fatal("guardian still present after approved hand-in")
+	var end struct{ Pets []*world.Pet }
+	if err := json.Unmarshal([]byte(saved.Pets), &end); err != nil {
+		t.Fatalf("decode saved pet bag: %v", err)
+	}
+	var savedPetIDs []int
+	for _, pet := range end.Pets {
+		if pet != nil {
+			savedPetIDs = append(savedPetIDs, pet.EnemyID)
 		}
+	}
+	if len(savedPetIDs) != 1 || savedPetIDs[0] != rewardEnemy {
+		t.Fatalf("saved pet enemies %v, want only reward %d", savedPetIDs, rewardEnemy)
 	}
 }
 

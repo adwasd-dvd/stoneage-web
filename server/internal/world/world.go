@@ -620,8 +620,8 @@ func (w *World) movePlayer(e *entity, x, y, dir int) {
 	w.observeResidentAssistMove(e, assistRoutePoint{e.floor, ox, oy}, assistRoutePoint{e.floor, nx, ny}, true)
 	w.broadcastMove(e)
 	w.partyFollow(e, ox, oy)
-	w.petFollowStep(e) // 溜着的宠物跟上来
-	e.stay = false     // 走一步就不再原地遇敌（clearStayEncount）
+	w.petFollowStep(e)      // 溜着的宠物跟上来
+	w.clearStayEncounter(e) // 走一步就不再原地遇敌（clearStayEncount）
 	e.assist.stopStationary()
 	w.rollEncounter(e)
 }
@@ -981,10 +981,11 @@ func (w *World) MapReq(charID, floor, x1, y1, x2, y2 int) {
 				walk[i] = '0'
 				if f.In(x, y) {
 					md.Tiles[i], md.Objs[i] = int(f.Tiles[y*f.W+x]), int(f.Objs[y*f.W+x])
-					if _, ok := w.game.WarpAt(floor, x, y); ok {
-						walk[i] = '2'
-					} else if w.game.Tiles.Walkable(f, x, y) {
+					if w.game.Tiles.Walkable(f, x, y) {
 						walk[i] = '1'
+						if _, ok := w.game.WarpAt(floor, x, y); ok {
+							walk[i] = '2'
+						}
 					}
 				}
 				i++
@@ -1305,7 +1306,7 @@ func (w *World) markTileArrival(e *entity) {
 // placeOnFloor 把玩家放到某楼层的某格（上线或传送），发 EnterFloor 并重建视野。
 func (w *World) placeOnFloor(e *entity, floor, x, y, dir int) {
 	w.stopWatch(e, true) // 被传送走就不看了
-	e.stay = false
+	w.clearStayEncounter(e)
 	e.assist.stopStationary()
 	e.clearAction()
 	w.cancelTrade(e)
@@ -1332,6 +1333,7 @@ func (w *World) placeOnFloor(e *entity, floor, x, y, dir int) {
 	case e.isFollower() && !w.partyWarping:
 		w.leaveParty(e, true) // 队员自己被传走就离队（原版留在队伍里但跟不上）
 	}
+	w.useWaterBreathAssist(e)
 }
 
 // removeFromFloor 从当前楼层移除，并让看得到它的玩家删掉它。

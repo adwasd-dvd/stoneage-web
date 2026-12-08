@@ -4864,6 +4864,7 @@
   },
   {
     "ID": "ruri-cave",
+    "StartFeather": 3400,
     "Reward": {
       "Item": 2701,
       "Minutes": 18,
@@ -5084,6 +5085,12 @@
       }
     ],
     "Travel": [
+      {
+        "Floor": 3400,
+        "At": [61, 40],
+        "To": 200,
+        "Action": "walk"
+      },
       {
         "Floor": 200,
         "At": [
@@ -5954,6 +5961,8 @@
       }
     ],
     "Travel": [
+      {"Floor": 2000, "To": 3300, "Action": "feather"},
+      {"Floor": 2000, "To": 30502, "Action": "feather"},
       {
         "Floor": 300,
         "At": [
@@ -6272,6 +6281,18 @@
       "Unlock": "四大洞窟人物转生前置之一"
     },
     "Stage": [
+      {
+        "Phase": "accept",
+        "Require": {"Active": 41, "Floor": 100, "MaxX": 120, "MinY": 600},
+        "Title": "从渔村外返回记录点，准备第二程羽毛",
+        "Target": {"Floor": 100, "Action": "record"}
+      },
+      {
+        "Phase": "accept",
+        "Require": {"Active": 41, "Floor": 2000},
+        "Title": "使用第二枚羽毛前往姆哈萨所在区域",
+        "Target": {"Floor": 2000, "To": 1400, "Action": "feather"}
+      },
       {
         "Require": {
           "Floor": 11206,
@@ -6604,6 +6625,65 @@
         },
         "Travel": [
           {
+            "Floor": 2000,
+            "To": 1400,
+            "Action": "feather"
+          },
+          {
+            "Floor": 100,
+            "At": [
+              443,
+              127
+            ],
+            "To": 11101,
+            "Action": "gate",
+            "Keyword": "在卡坦有梦德",
+            "StartRadius": 35,
+            "Checkpoints": [
+              [
+                260,
+                204
+              ],
+              [
+                277,
+                221
+              ],
+              [
+                277,
+                265
+              ],
+              [
+                296,
+                274
+              ],
+              [
+                318,
+                252
+              ],
+              [
+                340,
+                230
+              ],
+              [
+                362,
+                208
+              ],
+              [
+                384,
+                186
+              ],
+              [
+                406,
+                164
+              ],
+              [
+                428,
+                142
+              ]
+            ],
+            "ExactCheckpoints": true
+          },
+          {
             "Floor": 100,
             "At": [
               443,
@@ -6833,6 +6913,7 @@
           "NPC": "sainasu/event/genou_1"
         },
         "Travel": [
+          {"Floor": 2000, "To": 1400, "Action": "feather"},
           {
             "Floor": 11107,
             "At": [
@@ -6842,6 +6923,7 @@
             "To": 100,
             "Action": "walk"
           },
+          {"Floor": 100, "At": [278, 325], "To": 11201, "Action": "gate", "StartRadius": 30, "Checkpoints": [[253, 178], [245, 186], [237, 194], [237, 202], [245, 210], [253, 218], [261, 226], [269, 234], [273, 242], [271, 250], [273, 258], [281, 266], [289, 274], [297, 282], [304, 289], [312, 293], [320, 301], [328, 309], [336, 317], [333, 325], [325, 333], [317, 341], [309, 349], [301, 354], [293, 350], [285, 342], [277, 334], [277, 326]], "ExactCheckpoints": true},
           {
             "Floor": 100,
             "At": [
@@ -7383,6 +7465,7 @@
         "Phase": "accept",
         "Title": "向奇喀喀村的水使者接取委托",
         "FreeBag": 2,
+        "Travel": [{"Floor": 2000, "To": 3400, "Action": "feather"}],
         "Target": {
           "Floor": 3400,
           "At": [
@@ -7535,6 +7618,9 @@
         "Title": "向圣者交出群青之水和深蓝色石头",
         "FreeBag": 1,
         "DialogueEvent": 46,
+        "Travel": [
+          {"Floor": 2000, "To": 3400, "Action": "feather"}
+        ],
         "Target": {
           "Floor": 21308,
           "At": [
@@ -7638,6 +7724,11 @@
       }
     ],
     "Travel": [
+      {
+        "Floor": 2000,
+        "To": 5000,
+        "Action": "feather"
+      },
       {
         "Floor": 200,
         "At": [

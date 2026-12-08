@@ -125,16 +125,17 @@ type Fighter struct {
 	// Seed 是敌人变成宠物时要带走的资料（敌人才有）；Captured 表示已被捕获（离场，不给经验）
 	Seed     *PetSeed
 	Captured bool
-	// KilledBy 是打倒这个人的位置（-1 为还没倒下），经验给打倒它的人（BATTLE_AddExp 的 pBidList）；
+	// KilledBy 是最后一击的战位（-1 为还没倒下）；合击的各个参与者另外记经验。
 	// KilledRide 表示打倒的人那时骑着宠物（骑宠分到 6 成经验）
-	KilledBy       int
-	KilledRide     bool
-	SharedExp      int   // raw EXPSHARE accumulated at the time of each enemy defeat
-	Loot           []int // up to three drops assigned to this player during combat
-	rewardsCounted bool  // a defeated enemy has already yielded its rewards
-	DuelPoints     int
-	DuelDelta      int
-	dpDeathCounted bool
+	KilledBy          int
+	KilledRide        bool
+	SharedExp         int   // raw experience awarded during each shared or combined defeat
+	Loot              []int // up to three drops assigned to this player during combat
+	experienceAwarded bool  // this defeat has already granted experience used by last-hit settlement
+	rewardsCounted    bool  // a defeated enemy has already yielded its rewards
+	DuelPoints        int
+	DuelDelta         int
+	dpDeathCounted    bool
 	// Ride 是玩家骑着的宠物（BATTLE_getRidePet）：不占位置，攻防速并进骑乘者，挨打时两边分摊伤害（ride.go）
 	Ride *Mount
 	// Mag 是魔法熟练度与抗魔（玩家与宠物，指向世界层的资料，战斗中直接改；敌人为 nil，按等级算）
@@ -1310,22 +1311,24 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 		d.HP, e.Dead, cont = 0, true, false
 		d.KilledBy, d.KilledRide = a.Slot, a.riding() || attackerMounted
 	}
-	// 击飞（BATTLE_DamageSub 的 IsUltimate / BENT_FLG_ULTIMATE）：一下 ≥ 最大 HP × 1.2 + 20 直接击飞（2）；
-	// 否则只累计低于零的溢出伤害（CHAR_WORKULTIMATE）。雷尔不会被击飞（_PETSKILL_LER）。
+	// BATTLE_DamageSub calculates flight from the full hit or accumulated overkill.
+	// BATTLE_DefDieType only emits flight if the fighter actually ran out of HP.
 	if full > 0 && !o.professionEnragePet && d.Sprite != 101813 && d.Sprite != 101814 {
 		threshold := 6*d.MaxHP + 100
+		flight := 0
 		if full*5 >= threshold {
-			e.Fly = 2
+			flight = 2
 		} else if overkill > 0 {
 			d.ultimate += overkill
 			if d.ultimate*5 >= threshold {
-				e.Fly = 1
+				flight = 1
 			}
 		}
-		if e.Fly > 0 {
+		if flight > 0 {
 			d.ultimate = 0
-			d.HP, d.Flown, e.Dead, cont = 0, true, true, false
-			d.KilledBy, d.KilledRide = a.Slot, a.riding() || attackerMounted
+			if e.Dead {
+				e.Fly, d.Flown = flight, true
+			}
 		}
 	}
 	status, turns, statusOffset := o.status, o.turns, 30

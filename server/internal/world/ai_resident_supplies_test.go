@@ -599,6 +599,17 @@ func testResidentIssuedYearBeastPractice(t *testing.T, withBean bool) {
 		if selected := w.residentBabyForPractice(e); selected != slot {
 			t.Errorf("issued year beast should be selected for supervised practice, got slot %d want %d", selected, slot)
 		}
+		yearBeast.Level = 16
+		if target := w.residentPetPracticeTarget(e, yearBeast); target < 25 {
+			t.Errorf("issued year beast should continue to the practical Lv.25 milestone, target=%d", target)
+		}
+		if selected := w.residentBabyForPractice(e); selected != slot {
+			t.Errorf("underleveled issued year beast should remain selected after Lv.16, got slot %d want %d", selected, slot)
+		}
+		if anchor, area := w.residentPetPracticeAnchor(e, yearBeast.Level); area == nil {
+			t.Errorf("Lv.16 year beast has no checked safe practice area at %+v", anchor)
+		}
+		yearBeast.Level = 6
 		w.EnableFixedResidentLevelingCampaign()
 		p.key = "ai-player:v1:1:shell"
 		e.char.Gold = 297331
@@ -633,13 +644,13 @@ func testResidentIssuedYearBeastPractice(t *testing.T, withBean bool) {
 				room := e.fight.room
 				w.aiBattleCommands(e)
 				w.tryResolve(room)
-			} else if yearBeast.Level >= 16 && !r.returning && w.residentAbuPetPractice(e).target > 0 {
+			} else if yearBeast.Level > 16 && !r.returning && w.residentAbuPetPractice(e).target > yearBeast.Level {
 				break
 			} else {
 				w.stepAIResident(e)
 			}
 		}
-		if yearBeast.Level < 16 || w.battleSeq == 0 || e.pets.Battle != slot {
+		if yearBeast.Level <= 16 || w.battleSeq == 0 || e.pets.Battle != slot {
 			t.Errorf("year beast practice did not produce actual levels: floor %d (%d,%d), pet Lv.%d XP %d HP %d/%d, battles %d, battle slot %d, goal %q",
 				e.floor, e.x, e.y, yearBeast.Level, yearBeast.Exp, yearBeast.HP, w.petMaxHP(yearBeast), w.battleSeq, e.pets.Battle, p.goal)
 			return
@@ -647,8 +658,8 @@ func testResidentIssuedYearBeastPractice(t *testing.T, withBean bool) {
 		if r.training.outcome.PetDowns > 0 {
 			t.Errorf("the safe practice route knocked the year beast down %d times", r.training.outcome.PetDowns)
 		}
-		if next := w.residentAbuPetPractice(e); next.target <= 16 {
-			t.Errorf("the trained year beast should qualify for a higher safe practice stage, got target %d", next.target)
+		if next := w.residentAbuPetPractice(e); next.target <= yearBeast.Level {
+			t.Errorf("the trained year beast should qualify for another safe practice stage, got level %d target %d", yearBeast.Level, next.target)
 		}
 		if withBean && (e.addExp.power != beanPower || e.addExp.secs <= 0 || e.char.AddExp != e.addExp.String() ||
 			w.countItem(e, noviceExperienceBean) != 0 || !strings.Contains(fmtMsgs(receipt.take()), "学习经验的能力提升了")) {
@@ -778,6 +789,43 @@ func TestFixedCampaignReturnsFromForeignRouteToPracticeYearBeast(t *testing.T) {
 		w.stepAIResident(e)
 		if !p.resident.returning || e.pets.Pets[3] != horse {
 			t.Errorf("the fixed campaign should leave the unrelated Danna route and preserve its underleveled year beast: returning=%t floor=%d", p.resident.returning, e.floor)
+		}
+	})
+}
+
+func TestResidentTrainingMeatKeepsProtectedFood(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], fishingOutskirts, 114, 662)
+		e.char.Gold = 33000
+		e.inv[data.EquipSlots] = w.newItem(game.Items[1235])
+		protected := w.newItem(game.Items[1235])
+		protected.QuestReward = true
+		e.inv[data.EquipSlots+1] = protected
+		for i := 0; i < data.EquipSlots; i++ {
+			e.inv[i] = nil
+		}
+		w.dropResidentTrainingMeat(e)
+		if e.inv[data.EquipSlots] == nil {
+			t.Error("field ration discarded without a healing spirit")
+		}
+		gear := game.Items[24138]
+		e.inv[data.EquipSlot(gear.Type)] = w.newItem(gear)
+		w.EnableFixedResidentLevelingCampaign()
+		e.aiActor.key = "ai-player:v1:1:reef"
+		e.char.Level = 32
+		for i := data.EquipSlots + 2; i < data.ItemSlots; i++ {
+			e.inv[i] = w.newItem(game.Items[1247])
+		}
+		enemy := &battle.Fighter{Slot: battle.EnemySlot(0), Level: 1, HP: 1, MaxHP: 1}
+		w.startBattleWith(e, []*battle.Fighter{enemy}, nil, nil)
+		w.endBattle(e.fight.room, 0)
+		if e.inv[data.EquipSlots] != nil || e.inv[data.EquipSlots+1] != protected {
+			t.Error("ordinary meat should be dropped and quest reward kept")
 		}
 	})
 }

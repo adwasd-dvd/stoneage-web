@@ -26,7 +26,9 @@ func TestNativeDevilGemCadenceInAbuB6(t *testing.T) {
 		w.now = func() time.Time { return now }
 	})
 	w.ItemUse(id, slot, 0)
-	client.take()
+	if state, ok := find[*proto.StayEncounterState](client.take()); !ok || !state.Active {
+		t.Fatalf("gem did not report the running encounter state: %+v", state)
+	}
 	w.Do(func() {
 		e := w.players[id]
 		if !e.stay || e.stayAt.Sub(now) != 2500*time.Millisecond {
@@ -53,9 +55,13 @@ func TestNativeDevilGemCadenceInAbuB6(t *testing.T) {
 			return
 		}
 		w.endBattle(first.room, 0)
-		if msg, ok := find[*proto.BattleEnd](client.take()); !ok || msg.Result != "win" || e.fight != nil {
+		messages := client.take()
+		if msg, ok := find[*proto.BattleEnd](messages); !ok || msg.Result != "win" || e.fight != nil {
 			t.Error("a battle must fully settle before another attempt")
 			return
+		}
+		if _, ok := find[*proto.StayEncounterState](messages); ok || !e.stay {
+			t.Error("settling one battle must leave the encounter option active on the field")
 		}
 		now = now.Add(stayEncounterInterval)
 		w.tickHumanStayEncounters()
@@ -119,12 +125,52 @@ func TestNativeDevilGemCadenceInAbuB6(t *testing.T) {
 		if e.stay || e.fight != nil || e.x == x && e.y == y {
 			t.Error("walking should cancel the running devil gem")
 		}
+		if state, ok := find[*proto.StayEncounterState](client.take()); !ok || state.Active {
+			t.Errorf("walking did not report the cleared encounter state: %+v", state)
+		}
 		w.startStayEncounter(e)
+		client.take()
 		w.placeOnFloor(e, floor, x, y, 0)
+		if state, ok := find[*proto.StayEncounterState](client.take()); !ok || state.Active {
+			t.Errorf("warping did not report the cleared encounter state: %+v", state)
+		}
 		now = now.Add(stayEncounterInterval)
 		w.tickHumanStayEncounters()
 		if e.stay || e.fight != nil {
 			t.Error("warping should cancel the running devil gem")
+		}
+	})
+	client.take()
+	var current *fight
+	w.Do(func() {
+		e := w.players[id]
+		w.Rules.EncounterRate = 1
+		w.startStayEncounter(e)
+		now = now.Add(stayEncounterInterval)
+		w.tickHumanStayEncounters()
+		current = e.fight
+	})
+	if start, ok := find[*proto.BattleStart](client.take()); !ok || !start.StayEncounter || current == nil {
+		t.Fatalf("gem battle did not advertise its stop option: %+v", start)
+	}
+	w.StopStayEncounter(id)
+	if state, ok := find[*proto.StayEncounterState](client.take()); !ok || state.Active {
+		t.Fatalf("stopping did not report the cleared encounter state: %+v", state)
+	}
+	w.Do(func() {
+		e := w.players[id]
+		if e.stay || !e.stayAt.IsZero() || e.fight != current {
+			t.Error("stopping must cancel only future encounters")
+			return
+		}
+		w.endBattle(current.room, 0)
+		now = now.Add(2 * stayEncounterInterval)
+		w.tickHumanStayEncounters()
+		if e.fight != nil {
+			t.Error("gem started another encounter after it was stopped")
+		}
+		if end, ok := find[*proto.BattleEnd](client.take()); !ok || end.Result != "win" {
+			t.Fatalf("the current battle did not send its normal result: %+v", end)
 		}
 	})
 }

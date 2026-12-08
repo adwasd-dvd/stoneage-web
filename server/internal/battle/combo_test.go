@@ -60,6 +60,36 @@ func TestCombinedKnockoutAwardsOnlyActualParticipantsBonus(t *testing.T) {
 	t.Fatal("none of the seeded rounds formed a combo")
 }
 
+func TestCombinedKnockoutWithoutSharingRewardsOnlyParticipants(t *testing.T) {
+	for seed := uint64(1); seed <= 32; seed++ {
+		b := New(rand.New(rand.NewPCG(seed, 42)))
+		first := &Fighter{Slot: 0, Player: true, Level: 20, HP: 100, MaxHP: 100, Atk: 125, Quick: 500,
+			Ride: &Mount{HP: 100, MaxHP: 100, Level: 30}}
+		second := &Fighter{Slot: 1, Player: true, Level: 20, HP: 100, MaxHP: 100, Quick: 100}
+		pet := &Fighter{Slot: 6, Pet: true, Level: 25, HP: 100, MaxHP: 100, Atk: 125, Quick: 300, Loyalty: 100}
+		foe := &Fighter{Slot: EnemySlot(0), Level: 20, HP: 5, MaxHP: 300, Exp: 150, Tactics: "gu:1"}
+		for _, f := range []*Fighter{first, second, pet, foe} {
+			b.Add(f)
+		}
+		events := b.Resolve(map[int]Command{
+			0: {Kind: Attack, Target: foe.Slot},
+			1: {Kind: Guard},
+			6: {Kind: Attack, Target: foe.Slot},
+		})
+		if len(events) == 0 || events[0].Skill != "合击" {
+			continue
+		}
+		b.settleActionRewards(nil, []*Fighter{first, pet}) // a repeated settlement must not add a second award
+		if foe.HP > 0 || first.SharedExp != 150 || first.Ride.SharedExp != 60 || second.SharedExp != 0 ||
+			pet.SharedExp != 150 || pet.AIDelta != AIFixPetWin {
+			t.Fatalf("player=%d mount=%d bystander=%d pet=%d pet loyalty=%d: %+v",
+				first.SharedExp, first.Ride.SharedExp, second.SharedExp, pet.SharedExp, pet.AIDelta, events)
+		}
+		return
+	}
+	t.Fatal("none of the seeded rounds formed a combo")
+}
+
 func TestSingleAttackerMultiHitIsNotGroupCombo(t *testing.T) {
 	b := New(rand.New(rand.NewPCG(2, 42)))
 	b.ShareExp = true

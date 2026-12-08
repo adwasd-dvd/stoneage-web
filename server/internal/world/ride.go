@@ -281,10 +281,11 @@ func (w *World) mount(e *entity) *battle.Mount {
 		Atk: d.Atk, Def: d.Def, Quick: d.Quick, Attr: p.Attr, Base: [4]float64{float64(p.Vital), float64(p.Str), float64(p.Tgh), float64(p.Dex)}}
 }
 
-// rideResult：战斗结束时骑宠拿经验（exp 由 battleExp 算好）、升级，回传结果窗口的一行（落马了就没有）。
+// rideResult preserves experience earned before falling. GMSV clears the ride
+// slot when the mount falls but still settles its accumulated pet experience.
 func (w *World) rideResult(e *entity, ft *fight, exp int) []proto.PetResult {
 	f := ft.b.F[ft.slot]
-	if f.Ride == nil || f.Ride.Fell || e.pets.Ride < 0 {
+	if f.Ride == nil || (f.Ride.Fell && exp <= 0) || e.pets.Ride < 0 {
 		return nil
 	}
 	slot := e.pets.Ride
@@ -292,9 +293,7 @@ func (w *World) rideResult(e *entity, ft *fight, exp int) []proto.PetResult {
 	if p == nil {
 		return nil
 	}
-	exp = w.battlePetExperience(e, p, exp, expMount)
-	ups := w.petGainExp(e, p, exp)
-	return []proto.PetResult{{Slot: slot, Name: p.displayName(), Exp: exp, LevelUp: ups, Level: p.Level}}
+	return []proto.PetResult{w.battlePetResult(e, ft, slot, exp)}
 }
 
 // settleRide 把骑宠这场的 HP 写回（倒下的回到 1，BATTLE_Exit）；落马了就下来（WORKPETFALL → RIDEPET -1）。

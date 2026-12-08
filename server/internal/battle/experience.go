@@ -14,6 +14,15 @@ func (b *Battle) settleEnemyRewards(combined []*Fighter) {
 		enemy.rewardsCounted = true
 		b.assignEnemyLoot(enemy, combined)
 		if !b.ShareExp {
+			if len(combined) > 1 && combined[0].Side() == 0 {
+				enemy.experienceAwarded = true
+				for _, attacker := range combined {
+					b.awardDefeatExperience(attacker, enemy)
+				}
+			} else if attacker := b.F[enemy.KilledBy]; attacker != nil && attacker.Pet {
+				enemy.experienceAwarded = true
+				b.awardDefeatExperience(attacker, enemy)
+			}
 			continue
 		}
 		for _, attacker := range combined {
@@ -25,14 +34,23 @@ func (b *Battle) settleEnemyRewards(combined []*Fighter) {
 			if !recipient.Alive() || !recipient.canMove() {
 				continue
 			}
-			addSharedExperience(recipient, enemy)
-			if recipient.Pet && !b.NoRisk {
-				if enemy.Level > recipient.Level {
-					recipient.AIDelta += AIFixPetGoldWin
-				} else {
-					recipient.AIDelta += AIFixPetWin
-				}
-			}
+			b.awardDefeatExperience(recipient, enemy)
+		}
+	}
+}
+
+// ExperienceFromLastHit identifies defeats that still need a final-strike award.
+func (f *Fighter) ExperienceFromLastHit(slot int) bool {
+	return f != nil && f.Enemy() && f.HP <= 0 && f.KilledBy == slot && !f.experienceAwarded
+}
+
+func (b *Battle) awardDefeatExperience(recipient, enemy *Fighter) {
+	addSharedExperience(recipient, enemy)
+	if recipient.Pet && !b.NoRisk {
+		if enemy.Level > recipient.Level {
+			recipient.AIDelta += AIFixPetGoldWin
+		} else {
+			recipient.AIDelta += AIFixPetWin
 		}
 	}
 }

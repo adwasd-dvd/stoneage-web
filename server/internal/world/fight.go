@@ -291,6 +291,7 @@ func (w *World) sendBattleStart(m *entity, field, surprise, mode int) {
 		Speed: w.battleSpeedPct(), BattleMode: mode}
 	msg.Wild = !msg.Pvp && !msg.Event && m.fight.room.practiceArea != nil
 	if msg.Wild {
+		msg.StayEncounter = m.stay && !m.isFollower()
 		msg.AssistEscape, msg.AssistTraining = w.playerAssistWildPolicy(m, m.fight.room.practiceArea)
 		if task := m.assistTask; task != nil && task.state == "running" && task.capture != nil &&
 			task.capture.spot.matchesBattle(m.fight) {
@@ -919,12 +920,7 @@ func (w *World) endMember(e *entity, win int) string {
 		if res.Result == "win" {
 			res.Items = w.giveDrops(e, p.Loot, ft.room.practiceArea)
 		}
-		if ft.b.ShareExp {
-			res.Pets = w.sharedBattlePetResults(e, ft, petExp, rideExp)
-		} else {
-			res.Pets = w.petResult(e, ft, petExp)
-			res.Pets = append(res.Pets, w.rideResult(e, ft, rideExp)...)
-		}
+		res.Pets = w.battlePetResults(e, ft, petExp, rideExp)
 	}
 	if c.Gold != goldBefore && len(res.Items) == 0 {
 		w.sendInventory(e)
@@ -1054,6 +1050,9 @@ func (w *World) endMember(e *entity, win int) string {
 		}
 		if res.Result == "win" && p.HP > 0 {
 			r.defeats = 0
+			if ft.room.npc == nil && r.script == nil && w.fixedResidentLeveling(e) && w.freeBagSlots(e) < 3 {
+				w.dropResidentTrainingMeat(e)
+			}
 		} else if res.Result == "lose" || p.HP <= 0 {
 			r.defeats++
 			if r.defeats == 2 {
@@ -1098,28 +1097,29 @@ func (w *World) endMember(e *entity, win int) string {
 func (w *World) battleExp(e *entity, ft *fight) (char, pet, ride int) {
 	f := ft.b.F[ft.slot]
 	var rp *Pet
-	if f.Ride != nil && !f.Ride.Fell && e.pets.Ride >= 0 {
+	// A living rider settles the mount's accrued experience after a fall.
+	if f.Ride != nil && e.pets.Ride >= 0 && (!f.Ride.Fell || f.HP > 0) {
 		rp = e.pets.Pets[e.pets.Ride]
 	}
+	char = f.SharedExp
+	if pf := ft.b.F[ft.slot+5]; ft.pet >= 0 && pf.Alive() {
+		pet = pf.SharedExp
+	}
+	if rp != nil {
+		ride = f.Ride.SharedExp
+	}
 	if ft.b.ShareExp {
-		char = f.SharedExp
-		if pf := ft.b.F[ft.slot+5]; ft.pet >= 0 && pf != nil && pf.Alive() {
-			pet = pf.SharedExp
-		}
-		if rp != nil {
-			ride = f.Ride.SharedExp
-		}
 		return char, pet, ride
 	}
 	for _, x := range ft.b.F {
-		if x != nil && x.Enemy() && x.HP <= 0 && x.KilledBy == ft.slot {
+		if x.ExperienceFromLastHit(ft.slot) {
 			char += battle.KillExp(x.Exp, e.char.Level, x.Level)
 			if rp != nil && x.KilledRide {
 				ride += int(float64(battle.KillExp(x.Exp, rp.Level, x.Level)) * 0.6)
 			}
 		}
 	}
-	return char, w.petKillExp(ft), ride
+	return char, pet + w.petKillExp(ft), ride
 }
 
 // gainExp 加经验并检查升级，返回升了几级（CHAR_LevelUpCheck）：
