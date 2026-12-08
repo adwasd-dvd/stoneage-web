@@ -127,8 +127,7 @@ func (w *World) residentSeeksRebirthGuardian(e *entity) bool {
 	return true
 }
 
-// Use the ordinary overland freight counter when a single paid delivery
-// covers the missing first-rebirth fare after the resident's cash reserve.
+// Earn the missing first-rebirth fare through profitable overland deliveries.
 func (w *World) stepResidentRebirthFare(e *entity) bool {
 	r := e.aiActor.resident
 	if !w.aiActors.fixedLevelingCampaign || !residentCampaignProfile(e) || e.char.Trans != 0 ||
@@ -162,7 +161,7 @@ func (w *World) stepResidentRebirthFare(e *entity) bool {
 	clerk := w.freightClerk(source)
 	_, count := w.residentFreightOffer(e, clerk, target)
 	_, _, margin := w.residentFreightQuote(clerk, target)
-	return count*margin >= gap && w.residentFreightBetween(e, source, target, -1, true)
+	return count > 0 && margin > 0 && w.residentFreightBetween(e, source, target, -1, true)
 }
 
 func (w *World) approachResidentRebirth(e *entity) bool {
