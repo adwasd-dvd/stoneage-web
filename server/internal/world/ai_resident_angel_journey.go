@@ -193,16 +193,9 @@ func (w *World) visitResidentAngelNPC(e *entity, visit residentAngelVisit) bool 
 	if chebyshev(e, n) > 1 {
 		return w.walkResidentAngel(e, aiWaypoint{x: n.x, y: n.y, radius: 1})
 	}
-	if visit.action == "battle" {
-		hp, _ := w.maxHPMP(e)
-		if decisionHP(e.char.HP, hp) < 80 {
-			e.aiActor.resident.returning = true
-			return false
-		}
-		if pet := w.petAt(e, e.pets.Battle); pet == nil || pet.HP*4 < w.petMaxHP(pet)*3 {
-			e.aiActor.resident.returning = true
-			return false
-		}
+	if visit.action == "battle" && (w.residentEarthNeedsTreatment(e) || w.petAt(e, e.pets.Battle) == nil) {
+		e.aiActor.resident.returning = true
+		return false
 	}
 
 	defer func() { e.window = nil }()
@@ -573,6 +566,13 @@ func (w *World) buyResidentAngelItem(e, shop *entity, good shopGood, title strin
 func (w *World) huntResidentEarthFangs(e *entity) bool {
 	if e.floor != earthIsland {
 		return w.travelResidentEarthMission(e, earthIsland, "前往地系怪兽的岛屿")
+	}
+	if w.residentEarthNeedsTreatment(e) {
+		// Field recovery has already had its turn. The regional clinic
+		// uses the native party departure, route and healer on later ticks.
+		e.aiActor.resident.returning = true
+		e.aiActor.goal = "精灵召唤 · 先去塔耳塔治疗再收集地龙蜥的牙"
+		return true
 	}
 	e.aiActor.angelCombat = angelFangHunt
 	if w.game.Battle == nil || w.freeBagSlots(e) == 0 {

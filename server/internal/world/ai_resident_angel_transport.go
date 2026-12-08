@@ -251,9 +251,7 @@ func (w *World) stepResidentAngelClinic(e *entity) bool {
 			return acted
 		}
 		w.residentClinic(e)
-		hp, _ := w.maxHPMP(e)
-		pet := w.petAt(e, e.pets.Battle)
-		if decisionHP(e.char.HP, hp) < 80 || pet != nil && pet.HP*4 < w.petMaxHP(pet)*3 {
+		if w.residentEarthNeedsTreatment(e) {
 			break
 		}
 		r.returning, r.defeats = false, 0
@@ -264,6 +262,12 @@ func (w *World) stepResidentAngelClinic(e *entity) bool {
 	}
 	p.angelCombat = angelOrdinaryCombat
 	return false
+}
+
+func (w *World) residentEarthNeedsTreatment(e *entity) bool {
+	hp, _ := w.maxHPMP(e)
+	pet := w.petAt(e, e.pets.Battle)
+	return decisionHP(e.char.HP, hp) < 80 || pet != nil && pet.HP*4 < w.petMaxHP(pet)*3
 }
 
 // Prepare in the city before heading back out across the long field route.

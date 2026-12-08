@@ -387,3 +387,56 @@ func TestResidentAngelMissionRescuerLeavesFangTargetForHero(t *testing.T) {
 		t.Fatal("native fang rescue caught a world panic")
 	}
 }
+
+func TestResidentEarthFangHuntReturnsToClinicBeforeNextBattle(t *testing.T) {
+	w, _ := residentAngelRegionalWorld(t, true)
+	w.Do(func() {
+		now, clock := w.now(), w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.Rules.EncounterRate = 0
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.char.Level, p.char.HP, p.char.Gold, p.char.Elder = 140, 1, 25000, 36
+		e := w.placeAIActor(p, earthIsland, 24, 20)
+		e.inv = &inventory{}
+		p.angelJourney = true
+		e.setEventNow(earthHunt)
+		pet := w.petFromEnemy(w.game.Battle.Enemies[55])
+		pet.HP = 1
+		e.pets.Battle = w.addPet(e, pet)
+		w.addItem(e.inv, w.newItem(w.game.Items[earthFang]))
+		x, y := e.x, e.y
+		if !w.huntResidentEarthFangs(e) || !p.resident.returning || e.fight != nil || e.x != x || e.y != y {
+			t.Error("a depleted hero should request local treatment before moving into another fight")
+			return
+		}
+		for range 1800 {
+			now = now.Add(2 * time.Second)
+			w.stepResidentAngelClinic(e)
+			if !p.resident.returning {
+				break
+			}
+		}
+		if p.resident.returning || e.floor != earthClinic || w.residentEarthNeedsTreatment(e) ||
+			e.char.Gold >= 25000 || w.countItem(e, earthFang) != 1 || !e.eventNow(earthHunt) {
+			t.Errorf("native treatment did not preserve and resume the hunt: floor=%d pos=%d,%d gold=%d goal=%q", e.floor, e.x, e.y, e.char.Gold, p.goal)
+			return
+		}
+		for range 1800 {
+			now = now.Add(2 * time.Second)
+			w.huntResidentEarthFangs(e)
+			if e.floor == earthIsland {
+				return
+			}
+		}
+		t.Errorf("the healed hero could not return to the native encounter area: floor=%d pos=%d,%d", e.floor, e.x, e.y)
+	})
+	if w.Panics() != 0 {
+		t.Fatal("the native clinic loop caught a world panic")
+	}
+}

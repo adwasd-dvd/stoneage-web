@@ -191,7 +191,7 @@ func TestResidentAngelMissionBuysAndCooksNativeDish(t *testing.T) {
 }
 
 func TestResidentAngelMissionEarthNativeGateBossAndRewards(t *testing.T) {
-	w, db := residentEarthTestWorld(t)
+	w, db := residentAngelRegionalWorld(t, true)
 	gate := findNPC(t, w, "WarpMan", "file:add80/sa75/angel/earth_10_6.arg")
 	carf := findNPC(t, w, "ExChangeMan", "file:add80/eden2/fight/fight-carf")
 	reward := findNPC(t, w, "ExChangeMan", "file:sa75/angel/angelitem")
@@ -207,6 +207,7 @@ func TestResidentAngelMissionEarthNativeGateBossAndRewards(t *testing.T) {
 			t.Error(err)
 			return
 		}
+		w.EnableAIResidentExpeditions()
 		p, q := w.aiActors.profiles[aiCompanionProfiles], w.aiActors.profiles[aiCompanionProfiles+1]
 		p.char.Level, p.char.EndEvents = 30, "4"
 		q.char.Level, q.char.EndEvents = 100, "4,81,102"
@@ -232,13 +233,21 @@ func TestResidentAngelMissionEarthNativeGateBossAndRewards(t *testing.T) {
 		w.Rules.EncounterRate = 3
 		// The original fixture also raises survivability to account for
 		// surprise attacks before simulated victory.
-		h.char.Vital, h.char.Tgh, h.char.HP = 10000, 10000, -1
+		h.char.Vital, h.char.Tgh, h.char.HP, h.char.Gold = 10000, 10000, -1, 250000
 		encounters := 0
 		for range 12000 {
 			if w.countItem(h, earthFang) >= 5 {
 				break
 			}
 			now = now.Add(2 * time.Second)
+			if h.aiActor.resident.returning {
+				// Exercise the native healer without adding unrelated field
+				// fights to this deterministic gate-and-reward replay.
+				w.Rules.EncounterRate = 0
+				w.stepResidentAngelClinic(h)
+				w.Rules.EncounterRate = 3
+				continue
+			}
 			w.stepResidentAngelJourney(h)
 			if h.fight == nil {
 				continue
@@ -263,18 +272,21 @@ func TestResidentAngelMissionEarthNativeGateBossAndRewards(t *testing.T) {
 		}
 		teeth := w.countItem(h, earthFang)
 		if teeth < 5 || encounters == 0 {
-			t.Errorf("walking did not collect five native fangs: encounters=%d teeth=%d floor=%d x=%d y=%d",
-				encounters, teeth, h.floor, h.x, h.y)
+			t.Errorf("walking did not collect five native fangs: encounters=%d teeth=%d floor=%d x=%d y=%d hp=%d gold=%d returning=%t goal=%q",
+				encounters, teeth, h.floor, h.x, h.y, h.char.HP, h.char.Gold, h.aiActor.resident.returning, h.aiActor.goal)
 			return
 		}
 		w.Rules.EncounterRate = 0
-		// Begin the boss check fully prepared. The isolated fangs check
-		// can accumulate surprise damage over hundreds of encounters.
+		// Begin the boss check with a prepared native battle pet, independent
+		// of the damage and loyalty losses in the accelerated fang fixture.
 		h.char.HP = -1
-		for _, pet := range h.pets.Pets {
-			if pet != nil {
-				pet.HP = w.petMaxHP(pet)
-			}
+		bossPet := w.petFromEnemy(w.game.Battle.Enemies[55])
+		bossPet.Owner = h.char.ID
+		bossPet.addVariableAI((100 - w.petLoyalty(h, bossPet)) * 100)
+		h.pets.Battle = w.addPet(h, bossPet)
+		if h.pets.Battle < 0 {
+			t.Error("fixture could not prepare a pet for the boss")
+			return
 		}
 		for range 100 {
 			now = now.Add(2 * time.Second)
@@ -284,7 +296,7 @@ func TestResidentAngelMissionEarthNativeGateBossAndRewards(t *testing.T) {
 			}
 		}
 		if h.floor != earthBossFloor || h.fight == nil || h.fight.room.npc == nil {
-			t.Errorf("resident failed to pass Gust or start the real boss: floor=%d goal=%s", h.floor, q.goal)
+			t.Errorf("resident failed to pass Gust or start the real boss: floor=%d pose=%d,%d pet=%d hp=%d returning=%t goal=%s", h.floor, h.x, h.y, h.pets.Battle, h.char.HP, h.aiActor.resident.returning, q.goal)
 			return
 		}
 
