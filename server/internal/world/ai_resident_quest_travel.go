@@ -81,6 +81,10 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 		missing++
 	}
 	bag := 2
+	if plan.ID == "hero-island-entry" {
+		// The free island gate checks the shell in place and awards no item.
+		bag = 0
+	}
 	for _, step := range plan.Stage {
 		bag = max(bag, step.FreeBag)
 	}

@@ -7,6 +7,67 @@ import (
 	"sa/server/internal/data"
 )
 
+func TestResidentHeroEntryBuysNativeFeatherWithOneFreeSlot(t *testing.T) {
+	w, _, game := trainingCampaignTestWorld(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.Rules.EncounterRate = 0
+		profile := w.aiActors.profiles[aiCompanionProfiles]
+		profile.resident.circuit = w.fishingResidentCircuit()
+		e := w.placeAIActor(profile, fishingVillage, 54, 92)
+		e.char.Level, e.char.HP, e.char.Gold = 97, -1, 30000
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.VariableAI = 95, 10000
+		pet.HP = w.petMaxHP(pet)
+		e.inv = &inventory{}
+		shell := w.newItem(game.Items[2414])
+		e.inv[data.EquipSlots] = shell
+		for i := data.EquipSlots + 1; i < data.ItemSlots-1; i++ {
+			e.inv[i] = w.newItem(game.Items[1568])
+		}
+
+		plan, found := playerAssistPlan("quest:hero-island-entry")
+		if !found {
+			t.Error("missing the native island entry plan")
+			return
+		}
+		if step, ok := w.residentActivityStep(e, plan); !ok || step.Target.To != 1000 || step.Target.Action != "feather" {
+			t.Errorf("expected the native Samugir flight, got %+v", step)
+			return
+		}
+		quote, ok := w.residentQuestTravelQuote(e, plan)
+		if !ok || quote.cost != 7500 || quote.offer.shop == nil {
+			t.Errorf("one free bag slot should admit a single native feather purchase, got cost %d, admitted %t", quote.cost, ok)
+			return
+		}
+		gold := e.char.Gold
+		now, clock := w.now(), w.now
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		w.startResidentScript(e, &residentHeroIslandEntryScript)
+		for range 1200 {
+			if profile.resident.script == nil || e.floor == 500 {
+				break
+			}
+			now = now.Add(200 * time.Millisecond)
+			profile.nextStep, profile.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
+			e.stepTokens = 2
+			w.stepResidentScript(e)
+		}
+		if e.floor != 500 || e.char.Gold != gold-quote.cost || e.inv[data.EquipSlots] != shell ||
+			w.freeBagSlots(e) != 1 || w.residentQuestFeatherCount(e, "feather:1000") != 0 {
+			t.Errorf("resident did not purchase, consume and enter through the native gate with one free slot: floor %d, cost %d, free bag %d, goal %q", e.floor, gold-e.char.Gold, w.freeBagSlots(e), profile.goal)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Error("resident island entry regression panicked")
+	}
+}
+
 func TestBlockedOptionalHeroScriptReturnsControlToCampaign(t *testing.T) {
 	w, _, game := trainingCampaignTestWorld(t)
 	w.Do(func() {
