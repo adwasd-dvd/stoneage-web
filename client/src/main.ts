@@ -343,6 +343,7 @@ const app: App = {
         ui, assets, root: ASSETS,
         send: (kind, target, item = -1) => app.net?.send({ t: "BattleCommand", kind, target, item }),
         sendHelp: (on) => app.net?.send({ t: "BattleHelp", on }),
+        stopStayEncounter: () => app.net?.send({ t: "StopStayEncounter" }),
         // 抓到宠物：放一次 BGM 0，255 帧后战斗音乐从头再播（oft.cpp 8675 / 8732）
         captured: () => { audio.playBgm(0); setTimeout(() => { if (battle) audio.playBgm(bgm); }, 255 * 1000 / 60); },
         sendPet: (skill, target) => app.net?.send({ t: "BattlePetCommand", skill, target }),

@@ -291,6 +291,7 @@ func (w *World) sendBattleStart(m *entity, field, surprise, mode int) {
 		Speed: w.battleSpeedPct(), BattleMode: mode}
 	msg.Wild = !msg.Pvp && !msg.Event && m.fight.room.practiceArea != nil
 	if msg.Wild {
+		msg.StayEncounter = m.stay && !m.isFollower()
 		msg.AssistEscape, msg.AssistTraining = w.playerAssistWildPolicy(m, m.fight.room.practiceArea)
 		if task := m.assistTask; task != nil && task.state == "running" && task.capture != nil &&
 			task.capture.spot.matchesBattle(m.fight) {

@@ -11,6 +11,16 @@ func (w *World) startStayEncounter(e *entity) {
 	e.stay = true
 }
 
+// StopStayEncounter cancels future encounters without changing the current battle.
+func (w *World) StopStayEncounter(charID int) {
+	w.Do(func() {
+		if e := w.players[charID]; e != nil {
+			e.stay = false
+			e.stayAt = time.Time{}
+		}
+	})
+}
+
 func (w *World) tickHumanStayEncounters() {
 	now := w.now()
 	for _, e := range w.players {

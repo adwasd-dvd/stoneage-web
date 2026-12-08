@@ -213,6 +213,7 @@ export interface BattleHost {
   assets: Assets;
   root: string; // 资源根目录（读 battlemap）
   sendHelp(on: boolean): void; // lssproto_HL_send
+  stopStayEncounter(): void;
   captured(): void;            // 自己抓到宠物（放抓宠的音乐）
   send(kind: string, target: number, item?: number): void;
   sendPet(skill: number, target: number): void; // 宠物的指令（lssproto_B "W|技能|目标"，-1 为什么也不做）
@@ -275,6 +276,7 @@ export class BattleScreen {
   private aiPet: [number, number] = [-1, -1];
   private end: S2CBattleEnd | null = null;
   private helpFlag = false;
+  private stayEncounter = false;
   pvp = false; // DuelFlag：决斗
   private event = false; // eventEnemyFlag：NPC 开的战斗（智能战斗不考虑逃跑）
   private aiKey = ""; private aiPetKey = ""; // 智能战斗这回合选的行动（学习用）
@@ -318,6 +320,7 @@ export class BattleScreen {
     this.quick = host.quick();
     this.me = m.mySlot;
     this.watch = !!m.watch;
+    this.stayEncounter = !!m.stayEncounter && !this.watch;
     if (this.watch) { this.sent = true; this.petSent = true; }
     this.pvp = m.pvp;
     this.event = m.event;
@@ -1237,6 +1240,7 @@ export class BattleScreen {
       ui.window(304, 252, 3, 2);
       ui.text(304 + 38, 252 + 40, this.surprise === 2 ? " 遭敌偷袭 " : "出其不意的攻击", FONT.WHITE);
     }
+    this.drawStopStayEncounter();
     if (this.menuAt > 0 && !this.end) this.menu(now);
     if (this.petMenuAt > 0 && !this.petSent && !this.end) this.petMenu(now);
     if (idle && this.end) {
@@ -1263,6 +1267,7 @@ export class BattleScreen {
     if (this.finishIfEnded()) return;
     if (this.menuAt === 0 && !(this.surprise === 2 && this.turns === 0)) this.openMenu(now);
     if (this.menuAt > 0 && !this.sent) this.autoCommand();
+    this.drawStopStayEncounter();
     // "快速战斗中"的提示只在打得久的时候显示（等队友下指令、服务端慢）：一般一场几百毫秒就打完，
     // 一出现就消失看起来像弹窗闪了一下
     if (this.quickAt === 0) this.quickAt = now;
@@ -1271,6 +1276,16 @@ export class BattleScreen {
     ui.box(400 - 90, 40, 400 + 90, 62, "rgba(0,0,0,0.6)", true);
     ui.texts.push({ x: 400, y: 44, text: label, color: FONT.YELLOW, align: "center" });
   }
+  private drawStopStayEncounter() {
+    if (!this.stayEncounter) return;
+    const ui = this.host.ui;
+    ui.box(582, 34, 682, 58, "rgba(0,0,0,0.7)", true);
+    if (ui.textButton(592, 38, "停止遇敌", FONT.YELLOW, "battle-stop-stay")) {
+      this.stayEncounter = false;
+      this.host.stopStayEncounter();
+    }
+  }
+
   private quickAt = 0; // 快速战斗开始画的时刻
   private aiSaid = new Set<string>(); // 智能战斗这一场说过的话（每回合都缺补血时不要一直刷）
 

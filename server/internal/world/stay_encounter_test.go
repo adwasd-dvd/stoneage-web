@@ -127,4 +127,34 @@ func TestNativeDevilGemCadenceInAbuB6(t *testing.T) {
 			t.Error("warping should cancel the running devil gem")
 		}
 	})
+	client.take()
+	var current *fight
+	w.Do(func() {
+		e := w.players[id]
+		w.Rules.EncounterRate = 1
+		w.startStayEncounter(e)
+		now = now.Add(stayEncounterInterval)
+		w.tickHumanStayEncounters()
+		current = e.fight
+	})
+	if start, ok := find[*proto.BattleStart](client.take()); !ok || !start.StayEncounter || current == nil {
+		t.Fatalf("gem battle did not advertise its stop option: %+v", start)
+	}
+	w.StopStayEncounter(id)
+	w.Do(func() {
+		e := w.players[id]
+		if e.stay || !e.stayAt.IsZero() || e.fight != current {
+			t.Error("stopping must cancel only future encounters")
+			return
+		}
+		w.endBattle(current.room, 0)
+		now = now.Add(2 * stayEncounterInterval)
+		w.tickHumanStayEncounters()
+		if e.fight != nil {
+			t.Error("gem started another encounter after it was stopped")
+		}
+		if end, ok := find[*proto.BattleEnd](client.take()); !ok || end.Result != "win" {
+			t.Fatalf("the current battle did not send its normal result: %+v", end)
+		}
+	})
 }
