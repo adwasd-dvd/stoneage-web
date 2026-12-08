@@ -836,7 +836,9 @@ func (w *World) distributeResidentPoints(e *entity, points, level int) {
 func (w *World) prepareAIResident(e *entity) bool {
 	r := e.aiActor.resident
 	now := w.now()
-	w.reviewResidentStall(e, now)
+	if w.reviewResidentStall(e, now) {
+		return true
+	}
 	if r.review != "" && w.planAIActor(e, r.review) {
 		r.review = ""
 	}
