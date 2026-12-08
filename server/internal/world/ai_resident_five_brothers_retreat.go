@@ -141,7 +141,23 @@ func (w *World) stepResidentSeaQuestClinic(e *entity) bool {
 			}
 		}
 	case exit.exitFloor:
-		return w.residentClinicCanTreatOnFloor(e, entrance.exitFloor) && w.walkPublicResidentExit(e, entrance, reason)
+		if w.residentClinicCanTreatOnFloor(e, entrance.exitFloor) {
+			return w.walkPublicResidentExit(e, entrance, reason)
+		}
+		// A save from before the market check may still be flagged as
+		// returning. Resume ordinary play after safe local recovery.
+		hp, _ := w.maxHPMP(e)
+		if (e.char.HP < 0 || e.char.HP >= hp) && !w.petsHurt(e) &&
+			w.residentDeferProtectedSeaMarketReturn(e, w.residentCashShortfall(e)) {
+			r.returning, r.clinicVisited, r.resupplied = false, false, false
+			if r.intent.Goal == "market" {
+				r.intent = residentIntent{}
+			}
+			e.aiActor.goal = "离开医院后重新选择行动"
+			w.saveAIActor(e)
+			return true
+		}
+		return false
 	case entrance.exitFloor:
 		if !r.clinicVisited && w.residentClinicCanTreatOnFloor(e, e.floor) {
 			for _, nurse := range w.floors[e.floor] {
@@ -168,6 +184,58 @@ func (w *World) stepResidentSeaQuestClinic(e *entity) bool {
 				w.saveAIActor(e)
 			}
 			return true
+		}
+	}
+	return false
+}
+
+// Carry the quest paper to the next village through the published sea
+// approach. The normal training policy is still responsible for finding a fight.
+func (w *World) stepResidentChinuiTrainingTransfer(e *entity) bool {
+	if e.floor != 6000 && e.floor != 40 && e.floor != 31301 {
+		return false
+	}
+	r := e.aiActor.resident
+	if e.party != nil || e.bus != nil || r.script != nil || residentHasFreight(e) ||
+		(r.intent.Goal != "train" && r.intent.Goal != "explore") ||
+		!e.eventNow(28) || !w.hasItem(e, 2507) || w.residentSeaReturnReady(e) ||
+		w.now().Before(r.retryTrainingRoute) {
+		return false
+	}
+	hp, _ := w.maxHPMP(e)
+	if decisionHP(e.char.HP, hp) < 80 || w.residentQuestTravelPet(e) < 0 ||
+		w.residentTrainingSpotAllowed(e, w.game.Battle.AreaAt(e.floor, e.x, e.y)) {
+		return false
+	}
+	route := residentNativeRouteByID("giiru-forde-south-training")
+	if route == nil || w.residentDiscretionaryGold(e) < route.TravelBudget {
+		return false
+	}
+	const reason = "离开奇努伊，去福尔德重新安排任务和练级"
+	if e.floor == 6000 {
+		return w.walkPublicResidentExitWithin(e, aiWaypoint{x: 32, y: 68, exitFloor: 40}, reason, 100)
+	}
+	for _, step := range route.Steps {
+		if step.Floor != e.floor {
+			continue
+		}
+		switch step.Action {
+		case activities.RouteWarp:
+			return w.walkPublicResidentExit(e, nativeRouteWaypoint(step), reason)
+		case activities.RouteGate:
+			gate := w.residentActivityNPC(activities.Route{Floor: step.Floor, At: step.At, To: step.To, Action: "gate"})
+			if gate == nil {
+				return false
+			}
+			goal := aiWaypoint{x: gate.x, y: gate.y, radius: 1}
+			if goal.reached(e.x, e.y) {
+				return w.useResidentNativeRouteGate(e, gate, step.To, reason)
+			}
+			if len(w.aiResidentPath(e, goal)) != 0 {
+				e.aiActor.goal = reason
+				w.walkAIResident(e, goal)
+				return true
+			}
 		}
 	}
 	return false

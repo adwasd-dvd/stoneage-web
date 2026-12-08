@@ -310,6 +310,9 @@ func (w *World) travelAIResident(e *entity) bool {
 		}
 		r.nativeRouteID, r.nativeRouteStep = "", 0
 		r.fordeShortcutLoadout = nil
+		if w.stepResidentChinuiTrainingTransfer(e) {
+			return true
+		}
 	}
 	if dungeon != nil {
 		r.trainingRoute = nil

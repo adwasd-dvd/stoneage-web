@@ -193,6 +193,9 @@ func (w *World) residentMarketValue(e *entity, state residentDecisionState) (flo
 		return 0, ""
 	}
 	shortfall := w.residentCashShortfall(e)
+	if w.residentDeferProtectedSeaMarketReturn(e, shortfall) {
+		return 0, ""
+	}
 	sale := max(offer.total, offer.batchTotal)
 	if w.residentDeferTrainingSale(e, sale) {
 		return 0, ""

@@ -190,6 +190,11 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 	if r.freightWalkHome || r.returning && (w.residentFiveBrothersRetreat(e) || r.destination.exitFloor == wuliVillageFloor) {
 		return true
 	}
+	// A protected quest-paper transfer to Forde is travel, not a training stop.
+	if e.floor == 31301 && r.destination.exitFloor == 5000 && e.party == nil &&
+		(r.intent.Goal == "train" || r.intent.Goal == "explore") && e.eventNow(28) && w.hasItem(e, 2507) {
+		return true
+	}
 	if run := r.script; run != nil {
 		if !run.escapeEncounters {
 			return false

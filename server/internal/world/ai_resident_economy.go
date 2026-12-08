@@ -133,6 +133,23 @@ func (w *World) residentBestTownSale(e *entity) (residentShopOffer, aiWaypoint) 
 	return best, door
 }
 
+// A clinic exit along the sea corridor does not lead to the distant home buyer.
+// Defer optional sales when protected quest items rule out the available return.
+func (w *World) residentDeferProtectedSeaMarketReturn(e *entity, shortfall int) bool {
+	switch e.floor {
+	case 40, 6000, 6005, 31301, 5000, 5005:
+	default:
+		return false
+	}
+	if shortfall > 0 {
+		return false
+	}
+	c := e.aiActor.resident.circuit
+	return e.floor != c.villageFloor && e.floor != c.homeFloor && e.floor != c.clinicFloor &&
+		w.hasItemWhere(e, func(def *data.ItemDef) bool { return def.DropAtLogout }) &&
+		(noWarpFloors[e.floor] || !w.residentSeaReturnReady(e))
+}
+
 func (w *World) residentClinicBeforeMarket(e *entity) bool {
 	r := e.aiActor.resident
 	if !w.aiActors.adaptiveTraining || !r.returning || r.clinicVisited || e.char.HP < 0 {
