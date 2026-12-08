@@ -49,6 +49,63 @@ func TestResidentBuildPrefersUsableGrowthAndDeduplicatesMilestones(t *testing.T)
 	}
 }
 
+func TestFixedCampaignKeepsLowLoyaltyPetsOutOfCharacterTraining(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.key = "ai-player:v1:1:reef"
+		e := w.placeAIActor(p, fishingVillage, 91, 90)
+		e.char.Level, e.char.Charm = 59, 100
+		e.aiActor.resident.intent = residentIntent{Goal: "train", Until: w.now().Add(time.Minute)}
+		trusted := w.petAt(e, e.pets.Battle)
+		if trusted == nil {
+			t.Fatal("fixture requires a current battle pet")
+		}
+		trustedSlot := e.pets.Battle
+		trusted.Level, trusted.ModAI, trusted.VariableAI = e.char.Level, 100, 10000
+		trusted.HP = w.petMaxHP(trusted)
+
+		unreliable := *trusted
+		unreliable.Str += 20000 // Far higher raw damage should not override obedience risk.
+		unreliable.VariableAI = -5300
+		unreliable.HP = w.petMaxHP(&unreliable)
+		lowLoyaltySlot := w.addPet(e, &unreliable)
+		if got := w.petLoyalty(e, &unreliable); got != 47 {
+			t.Fatalf("test pet loyalty = %d, want 47", got)
+		}
+
+		w.improveResidentBattlePet(e)
+		if e.pets.Battle != trustedSlot {
+			t.Fatal("character training must keep the loyal battle pet even when a low-loyalty reserve has much higher raw damage")
+		}
+		e.pets.Battle = lowLoyaltySlot
+		if loadout := w.residentTrainingLoadout(e); loadout.PetAttack != 0 || loadout.PetHealth != 0 {
+			t.Fatalf("training route projection counted an unreliable pet as support: %+v", loadout)
+		}
+
+		// The same pet may be deliberately trained under the pet-care goal.
+		e.pets.Battle = trustedSlot
+		e.aiActor.resident.intent.Goal = "pet"
+		w.improveResidentBattlePet(e)
+		if e.pets.Battle != lowLoyaltySlot {
+			t.Fatal("the reliability gate must not block deliberate pet training")
+		}
+
+		// The campaign rule ends at level 70.
+		e.pets.Battle = trustedSlot
+		e.aiActor.resident.intent.Goal = "train"
+		e.char.Level = 70
+		w.improveResidentBattlePet(e)
+		if e.pets.Battle != lowLoyaltySlot {
+			t.Fatal("the level-70 campaign boundary should restore normal pet selection")
+		}
+	})
+}
+
 func TestResidentQualityPlansAndEarnedItems(t *testing.T) {
 	w, _, game := setup(t)
 	w.Do(func() {
