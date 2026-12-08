@@ -530,7 +530,7 @@ func (w *World) residentSocialPeer(e *entity) *entity {
 			if distance > 1 && len(w.searchAIResidentPath(e, e.x, e.y, goal, radius)) == 0 {
 				continue
 			}
-			if route, ok := w.residentSupportAssemblyRoute(e, [2]*entity{other}); !ok || route == "" {
+			if w.previewResidentFordePairPractice(e, other) == nil {
 				continue
 			}
 		}
@@ -574,12 +574,20 @@ func (w *World) residentSocialStep(e *entity) bool {
 		now.Before(r.nextSocial) {
 		return false
 	}
-	if r.intent.Goal != "team" || now.After(r.intent.Until) {
-		if !r.training.gateLayover || w.residentTrainingSupportNeed(e) == nil {
-			return false
-		}
+	needsSupport := w.residentTrainingSupportNeed(e) != nil
+	fordeSupport := e.floor == 5000 && needsSupport
+	if (r.intent.Goal != "team" || now.After(r.intent.Until)) && !(needsSupport && (r.training.gateLayover || fordeSupport)) {
+		return false
 	}
-	peer := w.residentSocialPeer(e)
+	var peer *entity
+	if rally := r.fordeGather; rally != nil && rally.leader == e {
+		peer = rally.peer
+	} else {
+		peer = w.residentSocialPeer(e)
+	}
+	if peer == nil && fordeSupport {
+		return false
+	}
 	if peer != nil && chebyshev(e, peer) > 1 {
 		goal := aiWaypoint{x: peer.x, y: peer.y, radius: 1}
 		if len(w.searchAIResidentPath(e, e.x, e.y, goal, ViewRadius+4)) > 0 {
@@ -608,12 +616,12 @@ func (w *World) residentSocialStep(e *entity) bool {
 		r.nextSocial = now.Add(45 * time.Second)
 		return false
 	}
-	if e.floor == 5000 && w.residentTrainingSupportNeed(e) != nil {
-		route, ok := w.residentSupportAssemblyRoute(e, [2]*entity{peer})
-		if !ok || route == "" {
+	var fordePractice *residentFordePractice
+	if fordeSupport {
+		fordePractice = w.previewResidentFordePairPractice(e, peer)
+		if fordePractice == nil {
 			return false
 		}
-		r.supportPeers, r.supportRoute = [2]*entity{peer}, route
 	}
 	r.nextSocial = now.Add(8 * time.Minute)
 	w.residentTell(e, peer, "要一起打几场吗？包里有补给的话就出发。")
@@ -623,8 +631,13 @@ func (w *World) residentSocialStep(e *entity) bool {
 	e.fs |= fsParty
 	r.residentTeamUntil = now.Add(5 * time.Minute)
 	r.residentTeamTravelUntil = now.Add(30 * time.Minute)
-	w.improveResidentBattlePet(e)
-	w.improveResidentBattlePet(peer)
+	if fordePractice != nil {
+		r.supportPeers = [2]*entity{peer}
+		w.beginResidentFordePractice(e, fordePractice)
+	} else {
+		w.improveResidentBattlePet(e)
+		w.improveResidentBattlePet(peer)
+	}
 	w.saveAIActor(e)
 	w.saveAIActor(peer)
 	return true
@@ -656,11 +669,7 @@ func (w *World) expireResidentTrainingTeam(e *entity, now time.Time) {
 			return
 		}
 	}
-	paired := residentSupportTrainingPeer(e) != nil
 	w.leaveParty(e, true)
-	if paired {
-		w.endResidentFordeSupportPair(e)
-	}
 	r.supportPeers, r.supportRoute = [2]*entity{}, ""
 	r.supportPracticeArea = nil
 	r.residentTeamUntil, r.residentTeamTravelUntil = time.Time{}, time.Time{}

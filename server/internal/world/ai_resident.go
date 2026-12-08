@@ -70,8 +70,8 @@ type aiResident struct {
 	nextPracticeShare                            time.Time
 	nextSocial                                   time.Time
 	supportAssembly                              *residentSupportAssembly
+	fordeGather                                  *residentFordeGather
 	supportPeers                                 [2]*entity
-	fordeSupportReturnStep                       int
 	supportRoute                                 string
 	supportTravelStep                            int
 	supportPracticeArea                          *data.EncountArea
@@ -259,12 +259,6 @@ func (w *World) stepAIResident(e *entity) {
 	if r.supportGate != nil && w.stepResidentSupportGate(e) {
 		return
 	}
-	if e.party == nil && r.supportPeers[0] != nil && r.supportPeers[1] == nil {
-		w.endResidentFordeSupportPair(e)
-	}
-	if w.stepResidentFordeSupportReturn(e) {
-		return
-	}
 	if w.aiActors.adaptiveTraining && w.reviewResidentLivelihood(e) {
 		return
 	}
@@ -281,7 +275,7 @@ func (w *World) stepAIResident(e *entity) {
 	if r.jiajiaCrystalRetreat != nil && w.travelAIResident(e) {
 		return
 	}
-	if w.aiActors.adaptiveTraining && (w.stepResidentAbuTrial(e) || w.stepResidentFordePractice(e)) {
+	if w.aiActors.adaptiveTraining && (w.stepResidentAbuTrial(e) || w.stepResidentFordePractice(e) || w.stepResidentFordeGather(e)) {
 		return
 	}
 	if w.stepCommissionHunt(e) {

@@ -191,7 +191,7 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 		return practice.walkingBack || e.floor != practice.door.exitFloor || room.practiceArea.Index != practice.encounter
 	}
 	if r.freightWalkHome || r.returning && (r.jiajiaCrystalRetreat != nil ||
-		r.fordeSupportReturnStep != 0 || w.residentFiveBrothersRetreat(e) || r.destination.exitFloor == wuliVillageFloor) {
+		w.residentFiveBrothersRetreat(e) || r.destination.exitFloor == wuliVillageFloor) {
 		return true
 	}
 	// A protected quest-paper transfer to Forde is travel, not a training stop.
@@ -232,10 +232,6 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 	// resident team assess the encounter rather than automatically fleeing.
 	if members, ok := residentSupportTrainingMembers(e); ok && r.supportRoute == route.ID &&
 		len(room.members) == len(members) && slices.Contains(room.members, members[1]) && slices.Contains(room.members, members[2]) {
-		return false
-	}
-	if peer := residentSupportTrainingPeer(e); peer != nil && r.supportRoute == route.ID &&
-		len(room.members) == 2 && peer.fight != nil && peer.fight.room == room {
 		return false
 	}
 	return e.floor != route.Destination.Floor || room.practiceArea == nil ||
