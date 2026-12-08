@@ -72,5 +72,19 @@ func TestResidentScriptDistinguishesTransitFromDeliberateEncounters(t *testing.T
 		if run.isPatrolEncounter(area) || !w.residentEscapesWildEncounter(e, incidental) {
 			t.Error("leaving the encounter stage should restore transit escape")
 		}
+		p.resident.script = nil
+		practice := &residentFordePractice{door: aiWaypoint{exitFloor: e.floor}, encounter: area.Index}
+		p.resident.training.fordePractice = practice
+		if w.residentEscapesWildEncounter(e, incidental) {
+			t.Error("the short practice should accept wild encounters in its approved area")
+		}
+		practice.encounter++
+		if !w.residentEscapesWildEncounter(e, incidental) {
+			t.Error("the short practice should flee incidental encounters along the approach")
+		}
+		practice.encounter, practice.walkingBack = area.Index, true
+		if !w.residentEscapesWildEncounter(e, incidental) {
+			t.Error("the short practice should flee even its target encounters on the return")
+		}
 	})
 }

@@ -113,15 +113,15 @@ func (w *World) stepResidentFordePractice(e *entity) bool {
 		}
 		return stop()
 	}
-	if !step.walkingBack {
+	if !step.walkingBack && ready && !step.unsafe && step.battles < residentFordePracticeLimit {
 		area := w.game.Battle.AreaAt(e.floor, step.anchor.x, step.anchor.y)
-		if ready && !step.unsafe && step.battles < residentFordePracticeLimit && w.residentTrainingSpotAllowed(e, area) {
+		if w.residentTrainingSpotAllowed(e, area) {
 			e.aiActor.goal = "福尔德村外短练"
 			w.walkResidentPracticeArea(e, step.anchor, step.encounter)
 			return true
 		}
-		step.walkingBack = true
 	}
+	step.walkingBack = true
 	if !w.walkPublicResidentExitWithin(e, step.returnDoor, "沿原生村门返回福尔德", residentTrainingGateReturnSteps) {
 		t.fordePractice = nil
 		r.returning = true
