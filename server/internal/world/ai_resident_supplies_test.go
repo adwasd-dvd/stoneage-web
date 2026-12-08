@@ -815,7 +815,15 @@ func TestResidentTrainingMeatKeepsProtectedFood(t *testing.T) {
 		}
 		gear := game.Items[24138]
 		e.inv[data.EquipSlot(gear.Type)] = w.newItem(gear)
-		w.dropResidentTrainingMeat(e)
+		w.EnableFixedResidentLevelingCampaign()
+		e.aiActor.key = "ai-player:v1:1:reef"
+		e.char.Level = 32
+		for i := data.EquipSlots + 2; i < data.ItemSlots; i++ {
+			e.inv[i] = w.newItem(game.Items[1247])
+		}
+		enemy := &battle.Fighter{Slot: battle.EnemySlot(0), Level: 1, HP: 1, MaxHP: 1}
+		w.startBattleWith(e, []*battle.Fighter{enemy}, nil, nil)
+		w.endBattle(e.fight.room, 0)
 		if e.inv[data.EquipSlots] != nil || e.inv[data.EquipSlots+1] != protected {
 			t.Error("ordinary meat should be dropped and quest reward kept")
 		}
