@@ -31,6 +31,32 @@ func (w *World) resumeResidentAngelMission(e *entity) {
 	}
 }
 
+// A generation change cannot carry the old resident's bound assignment.
+func (w *World) residentAngelMissionPending(e *entity, now time.Time) bool {
+	p := e.aiActor
+	if !p.angelHandoff && !p.angelJourney {
+		return false
+	}
+	actor := e.angelMissionActor()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	m, err := w.db.FindAngelMission(ctx, actor)
+	if err != nil {
+		w.log.Warn("读取居民精灵召唤的生计状态失败", "err", err)
+		return true
+	}
+	if m.Deadline <= now.Unix() {
+		return false
+	}
+	switch m.State {
+	case store.AngelMissionOffered, store.AngelMissionActive:
+		return m.Angel() == actor || m.Hero() == actor
+	case store.AngelMissionHeroComplete:
+		return m.Angel() == actor && !m.AngelClaimed || m.Hero() == actor && !m.HeroClaimed
+	}
+	return false
+}
+
 func (w *World) stepResidentAngelHandoff(e *entity) bool {
 	p := e.aiActor
 	now := w.now()

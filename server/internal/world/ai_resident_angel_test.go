@@ -116,6 +116,14 @@ func TestResidentAngelMissionInvitesAndTransfersBoundToken(t *testing.T) {
 			t.Error("native trade did not hand off the bound token and preserve the angel token")
 			return
 		}
+		h.aiActor.resident.livelihood = &residentLivelihood{Generation: 1, Started: now}
+		if w.replaceResidentCareer(h, -10000) || h.aiActor.entity != h {
+			t.Error("the active assignment must protect the resident from career replacement")
+			return
+		}
+		if w.residentAngelMissionPending(h, now.Add(49*time.Hour)) {
+			t.Error("an elapsed mission deadline must no longer prevent retirement")
+		}
 		for _, p := range []*entity{a, h} {
 			raw, err := db.GetKV(t.Context(), p.aiActor.key)
 			var saved aiActorSave
