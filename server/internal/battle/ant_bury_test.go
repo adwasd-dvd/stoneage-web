@@ -1,0 +1,81 @@
+package battle
+
+import (
+	"os"
+	"testing"
+
+	"sa/server/internal/data"
+)
+
+func TestNativeAntBurial(t *testing.T) {
+	dir := os.Getenv("STONEAGE_TEST_DATA")
+	if dir == "" {
+		t.Skip("set original game data directory")
+	}
+	book, err := data.LoadBattle(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	skill := book.Skills[639]
+	if skill == nil || skill.Func != "PETSKILL_AntInter" || skill.Target != 10 {
+		t.Fatal("missing original Ant Burial skill and dead-pet target mode")
+	}
+	for _, tc := range []struct {
+		name                      string
+		slot, hp                  int
+		bury, revived, protection bool
+	}{
+		{name: "fallen owned pet", slot: 15, bury: true},
+		{name: "revived before execution", slot: 15, revived: true},
+		{name: "living owned pet", slot: 15, hp: 500},
+		{name: "living enemy player", slot: 10, hp: 800},
+		{name: "existing protection", slot: 15, protection: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := New(rnd(12))
+			attacker := &Fighter{Slot: 5, Pet: true, Level: 60, Atk: 160, Quick: 1, HP: 800, MaxHP: 800}
+			owner := &Fighter{Slot: 10, Player: true, Level: 60, Def: 40, Quick: 1, HP: 800, MaxHP: 800}
+			pet := &Fighter{Slot: 15, Pet: true, PetIndex: 2, Level: 60, Def: 40, Quick: 1, HP: tc.hp, MaxHP: 800}
+			for _, fighter := range []*Fighter{attacker, owner, pet} {
+				b.Add(fighter)
+			}
+			command := b.setup(attacker, Command{Kind: Attack, Target: tc.slot, Skill: skill})
+			if command.Skill != skill {
+				t.Fatal("skill was discarded by setup")
+			}
+			if tc.revived {
+				pet.HP = 500
+			}
+			if tc.protection {
+				pet.Vanish = 1
+			}
+			var events []Event
+			b.skillAttack(attacker, command, &events)
+			if len(events) != 1 || events[0].Target != tc.slot || events[0].Kind != Attack {
+				t.Fatalf("unexpected execution: %+v", events)
+			}
+			hit := events[0]
+			if !tc.bury {
+				if hit.Result == AntBuried || pet.Escaped || owner.buriedPets != 0 ||
+					tc.protection && (hit.Result != Vanished || pet.Vanish != 0) ||
+					!tc.protection && hit.Damage == 0 {
+					t.Fatalf("unexpected fallback: %+v", hit)
+				}
+				return
+			}
+			if hit.Result != AntBuried || !hit.Dead || hit.Fly != 2 || hit.Damage != 0 || !pet.Escaped ||
+				pet.KilledBy != -1 || owner.Escaped || len(b.magicTargets(pet.Slot, true)) != 0 {
+				t.Fatalf("incorrect burial: %+v", hit)
+			}
+			b.petSwap(owner, Command{Swap: &Fighter{Pet: true, PetIndex: 2, HP: 1}}, &events)
+			if events[len(events)-1].Kind != None || b.F[pet.Slot] != pet {
+				t.Fatal("the buried pet can be redeployed")
+			}
+			spare := &Fighter{Pet: true, PetIndex: 3, HP: 200}
+			b.petSwap(owner, Command{Swap: spare}, &events)
+			if events[len(events)-1].Kind != PetOut || b.F[pet.Slot] != spare {
+				t.Fatal("a healthy replacement should still enter the battle")
+			}
+		})
+	}
+}

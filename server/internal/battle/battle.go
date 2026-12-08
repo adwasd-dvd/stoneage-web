@@ -101,6 +101,9 @@ type Fighter struct {
 	CharID int  // 玩家的角色 ID
 	Charm  int  // 玩家的魅力（CHAR_WORKFIXCHARM，捕获机率用）
 
+	PetIndex   int    // owned pet's bag slot
+	buriedPets uint32 // owned pets barred from rejoining this battle
+
 	Toxicated bool // NPC event status, separate from battle poison
 	Suit      EquipmentSuit
 	PhysicalEquipment
@@ -333,6 +336,8 @@ const (
 	Feint    Result = "feint" // 双重攻击的第一下虚招
 	Parried  Result = "parry"
 	Roared   Result = "roar" // A successful Roar has an attack animation but no damage.
+
+	AntBuried Result = "antBury"
 	// 守 / 光 / 镜的精灵：攻击无效、伤害变成回复、伤害反射给攻击者（Damage 是被反射的伤害，ActorHP 是攻击者剩下的 HP）
 	Vanished  Result = "vanish"
 	Absorbed  Result = "absorb"

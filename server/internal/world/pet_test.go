@@ -122,6 +122,73 @@ func TestPlayerRoarWithdrawsPetAndKeepsItsOwnerInBattle(t *testing.T) {
 	}
 }
 
+func TestPlayerPetAntBurialBattleCommand(t *testing.T) {
+	w, db, game := setup(t)
+	caster, casterClient := petOwner(t, w, db, "ant burial caster", 60, 100)
+	target, targetClient := petOwner(t, w, db, "ant burial target", 60, 100)
+	casterID, targetID := int(caster.ID), int(target.ID)
+	casterPet := givePet(t, w, casterID, petEnemy(t, game, 1), 50)
+	targetPet := givePet(t, w, targetID, petEnemy(t, game, 1), 50)
+	spare := givePet(t, w, targetID, petEnemy(t, game, 1), 40)
+	w.Do(func() {
+		a, d := w.players[casterID], w.players[targetID]
+		a.pets.Battle, d.pets.Battle = casterPet, targetPet
+		a.pets.Pets[casterPet].Skills[0] = 639
+		a.pets.Pets[casterPet].VariableAI, d.pets.Pets[targetPet].VariableAI = 10000, 10000
+		if !w.startDuel(a, d) {
+			t.Error("could not start duel")
+			return
+		}
+		d.fight.b.F[d.fight.slot+5].HP = 0
+	})
+	start, ok := find[*proto.BattleStart](targetClient.take())
+	if !ok {
+		t.Fatal("no target in the arena")
+	}
+	casterClient.take()
+	petSlot := start.MySlot + 5
+	w.BattleCommand(casterID, "guard", -1, -1)
+	w.BattlePetCommand(casterID, 0, petSlot)
+	w.BattleCommand(targetID, "guard", -1, -1)
+	turn, ok := find[*proto.BattleTurn](targetClient.take())
+	if !ok {
+		t.Fatal("no duel turn after Ant Burial")
+	}
+	var buried bool
+	for _, event := range turn.Events {
+		buried = buried || event.Result == "antBury" && event.Target == petSlot && event.Fly == 2 && event.Damage == 0
+	}
+	if !buried {
+		t.Fatalf("missing native Ant Burial event: %+v", turn.Events)
+	}
+	if !w.Flush(3 * time.Second) {
+		t.Fatal("could not flush the pet withdrawal")
+	}
+	saved, err := db.GetCharacter(t.Context(), target.AccountID, target.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pets := parsePets(saved.Pets)
+	if p := pets.Pets[targetPet]; pets.Battle != -1 || p == nil || p.HP != 1 || p.VariableAI != 10000 || saved.Exp != target.Exp {
+		t.Fatal("burial must clear the active slot and preserve the pet and its earned experience")
+	}
+	for _, slot := range []int{targetPet, spare} {
+		w.BattleCommand(casterID, "guard", -1, -1)
+		w.BattlePetCommand(casterID, -1, -1)
+		w.BattleCommand(targetID, string(battle.PetSwap), -1, slot)
+		w.Do(func() {
+			e := w.players[targetID]
+			want := -1
+			if slot == spare {
+				want = spare
+			}
+			if e.fight == nil || e.pets.Battle != want {
+				t.Errorf("incorrect active pet after requesting slot %d: got %d, want %d", slot, e.pets.Battle, want)
+			}
+		})
+	}
+}
+
 func TestRoarDepartureDoesNotSettleDefeatReward(t *testing.T) {
 	w, db, game := setup(t)
 	c, client := petOwner(t, w, db, "roar wild target", 60, 100)

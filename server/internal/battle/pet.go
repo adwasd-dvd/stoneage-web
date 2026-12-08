@@ -217,7 +217,7 @@ func (b *Battle) petSwap(f *Fighter, c Command, ev *[]Event) {
 	slot := f.Slot + 5
 	base := Event{Actor: f.Slot, Target: slot, Guardian: -1, HP: f.HP, Status: f.Status()}
 	old := b.F[slot]
-	if old == nil && c.Swap == nil {
+	if old == nil && c.Swap == nil || c.Swap != nil && f.buriedPets&(1<<c.Swap.PetIndex) != 0 {
 		e := base
 		e.Kind, e.Target = None, -1
 		*ev = append(*ev, e)

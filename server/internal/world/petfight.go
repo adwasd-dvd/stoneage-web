@@ -125,6 +125,12 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 			e.pets.Battle = -1
 			e.char.Charm = max(0, min(100, e.char.Charm+battle.CHFixPetEscape))
 			pets = true
+		case x.Result == battle.AntBuried && x.Target == ft.slot+5:
+			e.pets.Battle = -1
+			if p := w.petAt(e, ft.pet); p != nil {
+				p.HP = 1
+			}
+			pets = true
 		case x.Fly > 0 && x.Target == ft.slot+5:
 			// 宠物被击飞（BATTLE_UltimateExtra）：离开战斗、收回（CHAR_DEFAULTPET = -1），P_vs_E 扣忠诚度 AI_FIX_PETULTIMATE（主人 10 级以下减半）
 			if pf := ft.b.F[ft.slot+5]; pf != nil {
