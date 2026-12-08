@@ -164,7 +164,7 @@ func (b *Battle) setup2(f *Fighter, c Command) (Command, bool) {
 		}
 	case "PETSKILL_ShowMercy", "PETSKILL_BecomePig", "PETSKILL_BecomeFox", "PETSKILL_ToothCrushe",
 		"PETSKILL_SetMagicPet", "PETSKILL_SetDuck", "PETSKILL_Abduct", "PETSKILL_Steal", "PETSKILL_BatFly", "PETSKILL_DivideAttack",
-		"PETSKILL_Sonic", "PETSKILL_Roar", "PETSKILL_Retrace":
+		"PETSKILL_Sonic", "PETSKILL_Roar", "PETSKILL_Retrace", "PETSKILL_AntInter":
 	default:
 		if unregistered[s.Func] {
 			return none, true
@@ -264,6 +264,9 @@ func (b *Battle) skill2(f *Fighter, c Command, ev *[]Event) bool {
 		return true
 	case "PETSKILL_Sacrifice":
 		b.sacrifice(f, c, ev)
+		return true
+	case "PETSKILL_AntInter":
+		b.antBury(f, c, o, ev)
 		return true
 	case "PETSKILL_Regret":
 		b.regret(f, c, o, ev)
@@ -471,6 +474,32 @@ func (b *Battle) regret(f *Fighter, c Command, o attackOpts, ev *[]Event) {
 			hit(owner, o)
 		}
 	}
+}
+
+func (b *Battle) antBury(f *Fighter, c Command, o attackOpts, ev *[]Event) {
+	if c.Target >= 0 && c.Target < Slots && c.Target%SideOffset >= 5 {
+		pet, owner := b.F[c.Target], b.F[c.Target-5]
+		if pet != nil && pet.Pet && pet.HP <= 0 && !pet.Escaped && owner != nil && owner.Player {
+			if pet.hasDamageReaction() {
+				hit, _ := b.attackOnce(f, pet, o, false)
+				*ev = append(*ev, hit)
+				return
+			}
+			pet.Escaped = true
+			owner.buriedPets |= 1 << pet.PetIndex
+			*ev = append(*ev, Event{Actor: f.Slot, Kind: Attack, Target: pet.Slot, Skill: c.Skill.Name,
+				Result: AntBuried, Dead: true, Fly: 2, Guardian: -1, ActorHP: f.HP})
+			return
+		}
+	}
+	if c.Target == f.Slot {
+		*ev = append(*ev, Event{Actor: f.Slot, Kind: None, Target: -1, HP: f.HP, Status: f.Status(), Guardian: -1})
+		return
+	}
+	// Invalid burial targets fall through to the normal attack group in GMSV.
+	f.com = Attack
+	o.noCounter = false
+	b.attackSeq(f, c.Target, o, ev)
 }
 
 func (b *Battle) sacrifice(f *Fighter, c Command, ev *[]Event) {

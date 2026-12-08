@@ -89,6 +89,7 @@ const ANGRY = 8; // loadsprbin.h ANIM_ANGRY
 
 // PETSKILL_TARGET_*（pet_skill.h）与 PETSKILL_FIELD_MAP
 const T_MYSELF = 0, T_OTHER = 1, T_ALLMYSIDE = 2, T_ALLOTHERSIDE = 3, T_ALL = 4, T_NONE = 5, T_WITHOUTME = 6, T_WITHOUTMEANDPET = 7;
+const T_DEAD_ENEMY_PET = 10;
 const FIELD_MAP = 2;
 
 /** 屏幕上的方向 → 角色方向 0..7（等距投影下，屏幕向量换回格子向量再取方向） */
@@ -561,7 +562,7 @@ export class BattleScreen {
       case "petout": {
         // BATTLE_PetOut（BS f1）：主人头上冒"Go!"（oft.cpp case 62），新的宠物从画面外跑进来
         const f: BattleFighter = { slot: e.target, name: e.name, sprite: e.sprite, level: e.level, hp: e.hp, maxHp: e.maxHp, mp: 0, maxMp: 0,
-          rideName: "", rideLevel: 0, rideHp: 0, rideMaxHp: 0, fallSprite: 0 };
+          rideName: "", rideLevel: 0, rideHp: 0, rideMaxHp: 0, fallSprite: 0, pet: true };
         const n = new Fighter(f);
         const off = f.slot < 10 ? 400 : -400;
         steps.push(this.waitStep(400, (now) => { this.popup(a, now, { icon: CG.ICON_GO }); }));
@@ -1030,6 +1031,8 @@ export class BattleScreen {
         sfx(8, t.x);
         this.popup(t, now, { icon: CG.ICON_MISS });
         break;
+      case "antBury":
+        break; // The existing fly animation handles the departure with no damage popup.
       case "guard":
         sfx(hitSe, t.x);
         this.popup(t, now, { icon: CG.ICON_GUARD, dy: 16, stay: true });
@@ -1756,11 +1759,13 @@ export class BattleScreen {
         case T_OTHER: case T_ALL: return true;
         case T_WITHOUTME: return slot !== pet;
         case T_WITHOUTMEANDPET: return slot !== pet && slot !== me;
+        case T_DEAD_ENEMY_PET: return slot >= 10;
       }
       return slot >= 10;
     };
     for (const a of this.fighters.values()) {
-      if (!ok(a.f.slot) || a.dead || a.gone || a.hidden || !a.rect) continue;
+      if (!ok(a.f.slot) || a.gone || a.hidden || !a.rect) continue;
+      if (type === T_DEAD_ENEMY_PET ? !a.f.pet || !a.dead : a.dead) continue;
       const [x, y, w, h] = a.rect, id = `pt-${a.f.slot}`;
       if (ui.hitBox(x, y, x + w, y + h, id) && a.f.slot < 10) ui.texts.push({ x: a.x, y: y - 16, text: `${a.f.name} LV${a.f.level}`, color: FONT.WHITE, align: "center" }); // 敌人头上常显名字，不重画
       if (ui.clicked(id)) { this.sendPet(this.petSkill, a.f.slot); return; }
