@@ -338,6 +338,12 @@ func (w *World) stepAIResident(e *entity) {
 			w.runResidentScoredAction(e, residentBid{Goal: "quest", Quest: quest}) {
 			return
 		}
+		if quest == "hekisei-cave" && e.eventNow(event) && !r.returning && !e.busy() &&
+			(w.hasItem(e, 2769) || w.hasItem(e, 2767) && w.hasItem(e, 2768)) &&
+			(e.floor == 3400 || e.floor == 200 || e.floor >= 21201 && e.floor <= 21315) &&
+			w.runResidentScoredAction(e, residentBid{Goal: "quest", Quest: quest}) {
+			return
+		}
 		if e.floor == fishingVillage && w.pursueResidentActivity(e, quest) {
 			return
 		}
