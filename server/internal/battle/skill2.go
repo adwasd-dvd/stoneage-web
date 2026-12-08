@@ -161,6 +161,10 @@ func (b *Battle) setup2(f *Fighter, c Command) (Command, bool) {
 		applyMods(f, s.Option)
 	case "PETSKILL_Hector":
 		applyMods(f, s.Option)
+	case "PETSKILL_BattleProperty":
+		if f.Player {
+			return none, true
+		}
 	case "PETSKILL_Explode":
 		// 爆裂攻击：不是 PvP 时就是普通攻击（PETSKILL_Explode 改成 BATTLE_COM_ATTACK）；PvP 时命中 + 腕力 ×50%、攻击力 = 腕力 ×70%
 		if !b.PvP {
@@ -285,6 +289,10 @@ func (b *Battle) skill2(f *Fighter, c Command, ev *[]Event) bool {
 		return true
 	case "PETSKILL_Hector":
 		b.hector(f, c, o, ev)
+		return true
+	case "PETSKILL_BattleProperty":
+		f.battleProperty = s.Option == "PET_PetskillPropertyEvent"
+		*ev = append(*ev, Event{Actor: f.Slot, Kind: None, Target: -1, Skill: s.Name, HP: f.HP, Status: f.Status(), Guardian: -1})
 		return true
 	case "PETSKILL_Acupuncture":
 		f.acupuncture = true
