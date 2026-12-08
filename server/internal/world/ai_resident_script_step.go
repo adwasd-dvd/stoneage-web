@@ -121,7 +121,16 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 				continue
 			}
 			floor, x, y := e.floor, e.x, e.y
+			campaignHeroEntry := id == "hero-island-entry" && w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e)
+			run.activityBlock = ""
 			if w.pursueResidentActivity(e, id) {
+				if campaignHeroEntry {
+					if run.activityBlock != "" {
+						w.handleBlockedCampaignHeroEntry(e, run)
+						return true
+					}
+					run.retries = 0
+				}
 				if e.floor != floor || e.x != x || e.y != y || e.fight != nil {
 					run.stagnant = 0
 				}

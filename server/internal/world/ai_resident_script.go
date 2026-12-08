@@ -113,6 +113,7 @@ type residentScriptRun struct {
 	entryID                    string
 	travelQuest                string
 	activityID                 string
+	activityBlock              string
 	activityGrace              bool
 	entryFloor                 int
 	observedFloor              int

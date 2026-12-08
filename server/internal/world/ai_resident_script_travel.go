@@ -84,6 +84,9 @@ func (w *World) residentScriptApproach(e *entity, target int, routes []activitie
 
 func (w *World) residentActivityBlocked(e *entity, step activities.Step, reason string) {
 	p, r := e.aiActor, e.aiActor.resident
+	if run := r.script; run != nil && run.activityID != "" {
+		run.activityBlock = reason
+	}
 	r.nextPetQuest = w.now().Add(time.Minute)
 	p.goal = step.Plan + " · " + reason
 	if w.now().Before(r.nextActivityReview) {
@@ -94,6 +97,19 @@ func (w *World) residentActivityBlocked(e *entity, step activities.Step, reason 
 		step.Plan, step.Task, e.floor, e.x, e.y, step.Target.At[0], step.Target.At[1], reason)
 	w.recordAIProfile(p, "任务卡关", label)
 	r.review = label
+}
+
+func (w *World) handleBlockedCampaignHeroEntry(e *entity, run *residentScriptRun) {
+	if run.retryFrame != run.residentScriptFrame || run.retryReason != run.activityBlock {
+		run.retryFrame, run.retryReason, run.retries = run.residentScriptFrame, run.activityBlock, 0
+	}
+	run.retries++
+	if run.retries < 3 {
+		return
+	}
+	w.rememberResidentScriptOutcome(e, false)
+	e.aiActor.resident.intent = residentIntent{}
+	w.finishResidentScript(e, "原生入岛条件持续未满足，恢复固定练级 · "+run.activityBlock, false)
 }
 
 func (w *World) tryResidentAlternateEntrance(e *entity, step activities.Step) bool {
