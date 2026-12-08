@@ -157,6 +157,11 @@ func (b *Battle) setup2(f *Fighter, c Command) (Command, bool) {
 		}
 		f.Quick += int(f.Base[1] / 100 * 0.5) // WORKFIXDEX 只在这一回合
 		f.Atk = int(f.Base[1] / 100 * 0.7)
+	case "PETSKILL_Sacrifice":
+		if f.HP <= f.MaxHP/5 {
+			b.say(f, f.Name+"自身耐久力不足 救援失败!!")
+			return none, true
+		}
 	case "PETSKILL_ShowMercy", "PETSKILL_BecomePig", "PETSKILL_BecomeFox", "PETSKILL_ToothCrushe",
 		"PETSKILL_SetMagicPet", "PETSKILL_SetDuck", "PETSKILL_Abduct", "PETSKILL_Steal", "PETSKILL_BatFly", "PETSKILL_DivideAttack",
 		"PETSKILL_Sonic", "PETSKILL_Roar", "PETSKILL_Retrace":
@@ -256,6 +261,9 @@ func (b *Battle) skill2(f *Fighter, c Command, ev *[]Event) bool {
 		return true
 	case "PETSKILL_Roar":
 		b.roar(f, c, ev)
+		return true
+	case "PETSKILL_Sacrifice":
+		b.sacrifice(f, c, ev)
 		return true
 	case "PETSKILL_Regret":
 		b.regret(f, c, o, ev)
@@ -463,6 +471,29 @@ func (b *Battle) regret(f *Fighter, c Command, o attackOpts, ev *[]Event) {
 			hit(owner, o)
 		}
 	}
+}
+
+func (b *Battle) sacrifice(f *Fighter, c Command, ev *[]Event) {
+	slot := c.Target
+	if slot < 0 || slot >= Slots || !b.F[slot].Alive() || b.F[slot].hidden {
+		slot = b.defaultAttacker(1 - f.Side())
+	}
+	if slot < 0 {
+		*ev = append(*ev, Event{Actor: f.Slot, Kind: None, Target: -1, HP: f.HP, Status: f.Status(), Guardian: -1})
+		return
+	}
+	target := b.F[slot]
+	// GMSV reports the new half-HP value for both popups, even when the
+	// caster paid one more HP or the recipient ran into their maximum HP.
+	f.HP /= 2
+	amount := f.HP
+	*ev = append(*ev, Event{Actor: f.Slot, Kind: Magic, Target: f.Slot, Skill: c.Skill.Name, Result: MagicHPCost,
+		HP: f.HP, Damage: amount, Status: f.Status(), Guardian: -1, Combo: true, Dead: f.HP == 0,
+		ActorHP: f.HP, ActorMP: f.MP, RideHP: f.rideHP()})
+	target.HP = min(target.MaxHP, target.HP+amount)
+	*ev = append(*ev, Event{Actor: f.Slot, Kind: Magic, Target: target.Slot, Skill: c.Skill.Name, Result: MagicHeal,
+		HP: target.HP, Damage: amount, Status: target.Status(), Guardian: -1, Effect: sprHeal2,
+		ActorHP: f.HP, ActorMP: f.MP, RideHP: target.rideHP()})
 }
 
 func (b *Battle) sonic(f *Fighter, slot int, o attackOpts, ev *[]Event) {

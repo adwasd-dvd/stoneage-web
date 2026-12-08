@@ -712,6 +712,10 @@ export class BattleScreen {
       case "dodge":
         this.popup(t, now, { icon: CG.ICON_MISS });
         break;
+      case "hpCost":
+        if (e.damage > 0) this.popup(t, now, { text: String(e.damage), color: FONT.RED });
+        if (e.dead) { t.dead = true; t.play(ANIM.DAMAGE, now, true); }
+        break;
       case "damage":
         // 咒术的伤害（oft.cpp master 的 set_jujutsu_hit_mark）不放 play_damage，声音只有效果动画帧上的
         this.applyHit(e, t, a, now, 0);

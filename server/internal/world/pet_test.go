@@ -220,6 +220,45 @@ func TestPlayerPetRetraceBattleCommand(t *testing.T) {
 	}
 }
 
+func TestPlayerPetSacrificeBattleCommand(t *testing.T) {
+	w, db, game := setup(t)
+	c, client := petOwner(t, w, db, "sacrifice command", 50, 100)
+	id := int(c.ID)
+	pet := givePet(t, w, id, petEnemy(t, game, 1), 50)
+	w.Do(func() {
+		e := w.players[id]
+		p := w.petAt(e, pet)
+		p.Skills[0], p.VariableAI = 573, 10000
+		e.pets.Battle = pet
+		foe := &battle.Fighter{Slot: battle.SideOffset, Level: 50, Tactics: "gu:1", HP: 2000, MaxHP: 2000}
+		w.startBattleWith(e, []*battle.Fighter{foe}, nil, func(string, []*entity) {})
+		ft := e.fight
+		ft.b.F[ft.slot].HP, ft.b.F[ft.slot].MaxHP = 30, 100
+		ft.b.F[ft.slot+5].HP, ft.b.F[ft.slot+5].MaxHP = 41, 70
+	})
+	start, ok := find[*proto.BattleStart](client.take())
+	if !ok {
+		t.Fatal("battle did not start")
+	}
+	w.BattleCommand(id, "guard", -1, -1)
+	w.BattlePetCommand(id, 0, start.MySlot)
+	turn, ok := find[*proto.BattleTurn](client.take())
+	if !ok {
+		t.Fatal("battle did not resolve")
+	}
+	var events []proto.BattleEvent
+	for _, event := range turn.Events {
+		if event.Actor == start.MySlot+5 && event.Kind == "magic" {
+			events = append(events, event)
+		}
+	}
+	if len(events) != 2 || events[0].Result != "hpCost" || events[0].Target != start.MySlot+5 || events[0].HP != 20 ||
+		!events[0].Combo || events[1].Result != "heal" || events[1].Target != start.MySlot || events[1].HP != 50 ||
+		events[1].Skill != game.Battle.Skills[573].Name || events[1].Effect != 100602 {
+		t.Fatalf("incorrect Sacrifice result: %+v", events)
+	}
+}
+
 func TestPlayerPetWaterHealingBattleCommand(t *testing.T) {
 	w, db, g := setup(t)
 	enemy := petEnemy(t, g, 1)
