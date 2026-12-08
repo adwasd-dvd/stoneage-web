@@ -915,6 +915,8 @@ type attackOpts struct {
 
 	professionEnragePet bool
 	encloseHit          bool
+	fixedDefense        bool // Use WORKFIXTOUGH in place of the normal calculated defense.
+	regretFollowUp      bool // The hit on the owner is scaled to 80% instead of applying Guard.
 }
 
 // icon 是攻击者头上要画的技能图示（Event.Icon）。
@@ -1037,7 +1039,6 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 			}
 		}
 	}
-	var dmg int
 	if o.mdfyElem > 0 {
 		// BATTLE_AttrAdjust 的 BCF_MODIFY：攻方属性只剩选的那一种（满 100）
 		save := a.Attr
@@ -1049,11 +1050,11 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	if o.criMod > 0 {
 		criPer = int(float64(criPer) * o.criMod)
 	}
-	if b.Rnd.IntN(10000)+1 < criPer {
-		if a.Weapon == data.ItemBow {
-			dmg = b.damage(a, d) // 弓的会心一击没有额外伤害
-		} else {
-			dmg = b.criDamage(a, d)
+	critical := b.Rnd.IntN(10000)+1 < criPer
+	dmg := b.damageWithDefense(a, d, o.fixedDefense)
+	if critical {
+		if a.Weapon != data.ItemBow {
+			dmg += criticalDamageBonus(a, d)
 		}
 		e.Result = Critical
 		cont = false
@@ -1061,10 +1062,9 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 			b.OnProfessionPractice(a, PracticeProfessionWeapon)
 		}
 	} else {
-		dmg = b.damage(a, d)
 		e.Result = Normal
 	}
-	guarding := d.guard && d.status[StConfusion] <= 0
+	guarding := !o.regretFollowUp && d.guard && d.status[StConfusion] <= 0
 	switch {
 	case o.gbreak == 1:
 		if !guarding {
@@ -1076,6 +1076,8 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 		} else {
 			dmg = int(float64(dmg) * 0.7)
 		}
+	case o.regretFollowUp:
+		dmg = int(float64(dmg) * 0.8)
 	case guarding:
 		dmg = b.guardAdjust(dmg)
 	}
@@ -1472,6 +1474,10 @@ func (b *Battle) criticalPer(a, d *Fighter) int {
 
 // damage 是 BATTLE_DamageCalc。石化的目标防御力 ×2。
 func (b *Battle) damage(a, d *Fighter) int {
+	return b.damageWithDefense(a, d, false)
+}
+
+func (b *Battle) damageWithDefense(a, d *Fighter, fixedDefense bool) int {
 	attack := a.rideAtk()
 	defense := d.rideDef() * 0.70    // _BATTLE_NEWPOWER
 	if d.magStatus == magSuperWall { // 铁壁（_MAGIC_SUPERWALL）：防御 +(n + rand%20)%
@@ -1485,6 +1491,9 @@ func (b *Battle) damage(a, d *Fighter) int {
 	}
 	if d.status[StStone] > 0 {
 		defense *= 2
+	}
+	if fixedDefense {
+		defense = float64(d.FixDef)
 	}
 	defense = a.PhysicalEquipment.adjustDefense(defense)
 	var dmg int
@@ -1578,11 +1587,15 @@ func (b *Battle) fieldPower(attr [4]int) float64 {
 
 // criDamage 是 BATTLE_CriDamageCalc：普通伤害 + 守方防御力 × 攻方等级 / 守方等级 × 0.5。
 func (b *Battle) criDamage(a, d *Fighter) int {
+	return b.damage(a, d) + criticalDamageBonus(a, d)
+}
+
+func criticalDamageBonus(a, d *Fighter) int {
 	lv := 1.0
 	if d.Level > 0 {
 		lv = float64(a.Level) / float64(d.Level)
 	}
-	return b.damage(a, d) + int(float64(d.Def)*lv*0.5)
+	return int(float64(d.Def) * lv * 0.5)
 }
 
 // guardAdjust 是 BATTLE_GuardAdjust：原版防御时伤害随机减为 0%..50%（25% 的机会完全挡掉）。

@@ -396,6 +396,7 @@ func (b *Battle) regret(f *Fighter, c Command, o attackOpts, ev *[]Event) {
 	if v, ok := optNum(c.Skill.Option, "命%"); ok {
 		per = v
 	}
+	o.fixedDefense = true
 	hit := func(d *Fighter, o attackOpts) {
 		e, _ := b.attackOnce(f, d, o, false)
 		if x := b.F[e.Target]; e.Damage > 0 && x.Alive() && x.Status() == StNone && x.dizzy <= 0 && b.randi(1, 100) < per {
@@ -408,7 +409,7 @@ func (b *Battle) regret(f *Fighter, c Command, o attackOpts, ev *[]Event) {
 	if t.Slot%SideOffset >= 5 && f.Alive() {
 		if owner := b.F[t.Slot-5]; owner.Alive() {
 			(*ev)[len(*ev)-1].Combo = true
-			o.dmgMod = 0.8
+			o.regretFollowUp = true
 			hit(owner, o)
 		}
 	}
