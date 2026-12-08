@@ -15,10 +15,13 @@ func (b *Battle) settleEnemyRewards(combined []*Fighter) {
 		b.assignEnemyLoot(enemy, combined)
 		if !b.ShareExp {
 			if len(combined) > 1 && combined[0].Side() == 0 {
-				enemy.comboExperience = true
+				enemy.experienceAwarded = true
 				for _, attacker := range combined {
 					b.awardDefeatExperience(attacker, enemy)
 				}
+			} else if attacker := b.F[enemy.KilledBy]; attacker != nil && attacker.Pet {
+				enemy.experienceAwarded = true
+				b.awardDefeatExperience(attacker, enemy)
 			}
 			continue
 		}
@@ -36,10 +39,9 @@ func (b *Battle) settleEnemyRewards(combined []*Fighter) {
 	}
 }
 
-// ExperienceFromLastHit identifies ordinary defeats whose experience is still
-// attributed by the final strike. A combo has already credited every participant.
+// ExperienceFromLastHit identifies defeats that still need a final-strike award.
 func (f *Fighter) ExperienceFromLastHit(slot int) bool {
-	return f != nil && f.Enemy() && f.HP <= 0 && f.KilledBy == slot && !f.comboExperience
+	return f != nil && f.Enemy() && f.HP <= 0 && f.KilledBy == slot && !f.experienceAwarded
 }
 
 func (b *Battle) awardDefeatExperience(recipient, enemy *Fighter) {

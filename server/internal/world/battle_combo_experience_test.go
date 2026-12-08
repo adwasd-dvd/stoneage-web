@@ -14,17 +14,26 @@ type comboQuarterRoll struct{}
 func (comboQuarterRoll) Uint64() uint64 { return 0x3000000000000081 }
 
 func TestNonsharedComboExperienceSettlesAndSaves(t *testing.T) {
-	t.Run("pet remains active", func(t *testing.T) { testNonsharedComboExperience(t, false) })
-	t.Run("pet is recalled", func(t *testing.T) { testNonsharedComboExperience(t, true) })
+	t.Run("pet remains active", func(t *testing.T) { testNonsharedExperience(t, true, false, false) })
+	t.Run("pet is recalled", func(t *testing.T) { testNonsharedExperience(t, true, true, false) })
 }
 
-func testNonsharedComboExperience(t *testing.T, recall bool) {
+func TestNonsharedOrdinaryPetExperienceSurvivesReplacement(t *testing.T) {
+	t.Run("replacement stays active", func(t *testing.T) { testNonsharedExperience(t, false, true, false) })
+	t.Run("original pet returns", func(t *testing.T) { testNonsharedExperience(t, false, true, true) })
+}
+
+func testNonsharedExperience(t *testing.T, combo, recall, returnOriginal bool) {
 	w, db, g := setup(t)
 	rider, riderClient := petOwner(t, w, db, "combo-rider", 25, 100)
 	ally, allyClient := petOwner(t, w, db, "combo-ally", 20, 100)
 	riderID, allyID := int(rider.ID), int(ally.ID)
 	mount := givePet(t, w, riderID, petByTemp(t, g, 193), 30)
 	active := givePet(t, w, allyID, petEnemy(t, g, 1), 25)
+	replacement := -1
+	if !combo {
+		replacement = givePet(t, w, allyID, petEnemy(t, g, 1), 25)
+	}
 	w.Do(func() {
 		w.Rules.ShareExp = false
 		w.players[riderID].pets.Pets[mount].VariableAI = 10000
@@ -35,7 +44,7 @@ func testNonsharedComboExperience(t *testing.T, recall bool) {
 	w.Do(func() {
 		a, b := w.players[riderID], w.players[allyID]
 		b.pets.Battle = active
-		b.pets.Pets[active].VariableAI = 10000
+		b.pets.Pets[active].VariableAI = 9990
 		b.pets.Pets[active].Skills[0] = 1 // Native normal attack.
 		w.joinPartyMain(b, a)
 		enemies := []*battle.Fighter{
@@ -61,7 +70,13 @@ func testNonsharedComboExperience(t *testing.T, recall bool) {
 		return
 	}
 
-	w.BattleCommand(riderID, "attack", foe, -1)
+	riderCommand := "attack"
+	wantRiderXP, wantMountXP, wantComboStrikes := 150, 60, 2
+	if !combo {
+		riderCommand = "guard"
+		wantRiderXP, wantMountXP, wantComboStrikes = 0, 0, 0
+	}
+	w.BattleCommand(riderID, riderCommand, foe, -1)
 	w.BattleCommand(allyID, "guard", -1, -1)
 	w.BattlePetCommand(allyID, 0, foe)
 	riderMessages, allyMessages := riderClient.take(), allyClient.take()
@@ -75,25 +90,41 @@ func testNonsharedComboExperience(t *testing.T, recall bool) {
 			combined++
 		}
 	}
-	if combined != 2 {
-		t.Fatalf("expected an actual two-strike combo, found %d: %+v", combined, turn.Events)
+	if combined != wantComboStrikes {
+		t.Fatalf("wanted %d combo strikes, found %d: %+v", wantComboStrikes, combined, turn.Events)
 	}
 
 	if recall {
 		w.BattleCommand(riderID, "guard", -1, -1)
-		w.BattleCommand(allyID, "pet", -1, -1)
+		w.BattleCommand(allyID, "pet", -1, replacement)
 		w.BattlePetCommand(allyID, -1, -1)
 		w.Do(func() {
 			e := w.players[allyID]
-			if e.fight == nil || e.fight.pet != -1 || e.fight.recalledPetExp[active] != 150 {
+			if e.fight == nil || e.fight.pet != replacement || e.fight.recalledPetExp[active] != 150 {
 				t.Error("expected the recall to retain the pet's accrued experience")
 			}
 		})
 		if t.Failed() {
 			return
 		}
+		if returnOriginal {
+			w.BattleCommand(riderID, "guard", -1, -1)
+			w.BattleCommand(allyID, "pet", -1, active)
+			w.BattlePetCommand(allyID, -1, -1)
+			w.Do(func() {
+				if e := w.players[allyID]; e.fight == nil || e.fight.pet != active {
+					t.Error("the original pet did not return to battle")
+				}
+			})
+			if t.Failed() {
+				return
+			}
+		}
 		w.BattleCommand(riderID, "attack", last, -1)
 		w.BattleCommand(allyID, "guard", -1, -1)
+		if replacement >= 0 {
+			w.BattlePetCommand(allyID, -1, -1)
+		}
 		riderMessages, allyMessages = riderClient.take(), allyClient.take()
 	}
 
@@ -102,13 +133,23 @@ func testNonsharedComboExperience(t *testing.T, recall bool) {
 		messages             []proto.Message
 		pet, wantXP, wantPet int
 	}{
-		{name: "rider", messages: riderMessages, pet: mount, wantXP: 150, wantPet: 60},
+		{name: "rider", messages: riderMessages, pet: mount, wantXP: wantRiderXP, wantPet: wantMountXP},
 		{name: "guarding ally", messages: allyMessages, pet: active, wantPet: 150},
 	} {
 		end, ok := find[*proto.BattleEnd](tc.messages)
-		if !ok || end.Result != "win" || end.Exp != tc.wantXP || len(end.Pets) != 1 ||
-			end.Pets[0].Slot != tc.pet || end.Pets[0].Exp != tc.wantPet {
-			t.Fatalf("%s: want character=%d pet=%d, got %+v", tc.name, tc.wantXP, tc.wantPet, end)
+		if !ok || end.Result != "win" || end.Exp != tc.wantXP {
+			t.Fatalf("%s: want character experience=%d, got %+v", tc.name, tc.wantXP, end)
+		}
+		petAward := 0
+		for _, pet := range end.Pets {
+			if pet.Slot == tc.pet {
+				petAward += pet.Exp
+			} else if pet.Exp != 0 {
+				t.Fatalf("%s: experience went to a replacement pet: %+v", tc.name, end.Pets)
+			}
+		}
+		if petAward != tc.wantPet {
+			t.Fatalf("%s: want pet experience=%d, got %+v", tc.name, tc.wantPet, end.Pets)
 		}
 	}
 	w.Leave(riderID, riderClient)
@@ -124,10 +165,15 @@ func testNonsharedComboExperience(t *testing.T, recall bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := parsePets(savedRider.Pets).Pets[mount].Exp; got != 60 || savedRider.Exp != 150 {
+	if got := parsePets(savedRider.Pets).Pets[mount].Exp; got != wantMountXP || savedRider.Exp != wantRiderXP {
 		t.Fatalf("rider save: character=%d mount=%d", savedRider.Exp, got)
 	}
-	if got := parsePets(savedAlly.Pets).Pets[active].Exp; got != 150 || savedAlly.Exp != 0 {
-		t.Fatalf("ally save: character=%d pet=%d", savedAlly.Exp, got)
+	pets := parsePets(savedAlly.Pets)
+	pet := pets.Pets[active]
+	if pet.Exp != 150 || pet.VariableAI != 9990+battle.AIFixPetWin || savedAlly.Exp != 0 {
+		t.Fatalf("ally save: character=%d pet experience=%d loyalty=%d", savedAlly.Exp, pet.Exp, pet.VariableAI)
+	}
+	if replacement >= 0 && pets.Pets[replacement].Exp != 0 {
+		t.Fatal("replacement inherited the recalled pet's experience")
 	}
 }
