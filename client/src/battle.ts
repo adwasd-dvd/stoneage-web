@@ -82,6 +82,7 @@ const battleSpeed = () => speedMul;
  *  回力镖 SPR_boomerang 100502 在这套（和 8.0 的）客户端资源里都没有，照原版代码里留的备选改用投掷斧的图。 */
 /** 光 / 镜 / 守挨打的记号（set_guard_mark）、攻击者头上的技能图示（set_damage_num 的图示型）、倒地的星星、属性反转、战场属性 */
 const FX = { MIRROR: 100650, BARRIER: 100651, ABSORB: 100652, STAR: 100501, REVERSE: 100556, FIELD: 100600, ATR_ICON: 25131 };
+const SONIC_HIT = new Set([101703, 101704]);
 const SKILL_ICON: Record<number, number> = { 1: 26514, 2: 101415, 3: 101403, 4: 101404, 5: 101402, 6: 101405, 7: 101408, 8: 101409, 9: 101407, 10: 101410, 11: 25869, 12: 101418 };
 const MISSILE = { ARROW: 25630, STONE: 25785, STONE_SHADOW: 25786, AXE: 100504, AXE_SHADOW: 100505, BOOMERANG: 100502, SPEED: 32 };
 const ANGRY = 8; // loadsprbin.h ANIM_ANGRY
@@ -1058,6 +1059,7 @@ export class BattleScreen {
       default: {
         const crit = e.result === "critical";
         sfx(hitSe, t.x);
+        if (e.kind === "attack" && SONIC_HIT.has(e.effect)) this.animOnce(e.effect, t.x, t.y, now);
         this.hitMark(t, now, e.guarded, crit);
         this.popup(t, now, { text: String(shownDamage), color: crit ? FONT.YELLOW : FONT.RED });
         if (e.mpDamage > 0) this.popup(t, now, { text: String(e.mpDamage), color: FONT.YELLOW, dy: 14 });
