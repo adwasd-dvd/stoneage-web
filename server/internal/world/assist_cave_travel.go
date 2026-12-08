@@ -84,7 +84,7 @@ func (w *World) playerActivityStep(e *entity, plan activities.Plan) (activities.
 
 func (w *World) usePlayerCaveDeparture(e *entity, task *playerAssistTask, destination int) {
 	if !task.confirmCaveFeather {
-		w.pausePlayerAssistTask(e, "请确认使用任务羽毛，或自行到达入口后继续")
+		w.pausePlayerAssistForFeather(e, destination, "请确认使用任务羽毛，或自行到达入口后继续")
 		return
 	}
 	slot, item := w.playerHeldFeather(e, destination)

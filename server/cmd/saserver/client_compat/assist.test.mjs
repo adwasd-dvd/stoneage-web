@@ -55,6 +55,35 @@ test("training pause, resume, manual movement, and low HP stop", () => {
   assert.equal(field.target, null);
 });
 
+test("a paused native task requests its feather before continuing", (t) => {
+  const { assist } = harness();
+  const commands = [];
+  const prompts = [];
+  assist.host.controlTask = (command) => commands.push(command);
+  const confirmBefore = globalThis.confirm;
+  t.after(() => {
+    if (confirmBefore === undefined) delete globalThis.confirm;
+    else globalThis.confirm = confirmBefore;
+  });
+  let approve = false;
+  globalThis.confirm = (prompt) => { prompts.push(prompt); return approve; };
+
+  assist.reportTask({ state: "paused", detail: "等待", ticket: "飞往福尔德的羽毛" });
+  assist.toggleTaskPause();
+  assert.deepEqual(commands.pop(), { action: "resume" });
+  assert.match(prompts.pop(), /福尔德/);
+
+  approve = true;
+  assist.toggleTaskPause();
+  assert.deepEqual(commands.pop(), { action: "resume", confirmTicket: true });
+  assert.match(prompts.pop(), /福尔德/);
+
+  assist.reportTask({ state: "paused", detail: "已暂停" });
+  assist.toggleTaskPause();
+  assert.deepEqual(commands.pop(), { action: "resume" });
+  assert.equal(prompts.length, 0);
+});
+
 test("a saved encounter point uses the route walker before starting the encounter loop", () => {
   const { assist, field } = harness();
   assist.profile.destination = { floor: 2, x: 7, y: 5 };

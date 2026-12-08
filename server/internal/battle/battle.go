@@ -148,6 +148,7 @@ type Fighter struct {
 	// Absorb / Reflect / Vanish 是光、镜、守的精灵（MAGIC_MagicDef）剩下的次数：受到物理攻击时吸收、反射、无效
 	Absorb, Reflect, Vanish int
 	acupuncture             bool // One pending needle-skin reaction.
+	battleProperty          bool // The pet installed PET_PetskillPropertyEvent in this battle.
 	// reversed 是彩虹 / 极光的精灵（MAGIC_AttReverse，BATTLEFLG_REVERSE）：地↔火、水↔风对调
 	reversed bool
 
@@ -442,6 +443,7 @@ func (b *Battle) Add(f *Fighter) {
 	}
 	f.charge = -1
 	f.KilledBy = -1
+	f.battleProperty = false
 	b.F[f.Slot] = f
 }
 
@@ -1068,19 +1070,12 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 			}
 		}
 	}
-	if o.mdfyElem > 0 {
-		// BATTLE_AttrAdjust 的 BCF_MODIFY：攻方属性只剩选的那一种（满 100）
-		save := a.Attr
-		a.Attr = [4]int{}
-		a.Attr[o.mdfyElem-1] = 100
-		defer func() { a.Attr = save }()
-	}
 	criPer := b.criticalPer(a, d)
 	if o.criMod > 0 {
 		criPer = int(float64(criPer) * o.criMod)
 	}
 	critical := b.Rnd.IntN(10000)+1 < criPer
-	dmg := b.damageWithDefense(a, d, o.fixedDefense)
+	dmg := b.damageWithDefense(a, d, o.fixedDefense, o.mdfyElem)
 	if critical {
 		if a.Weapon != data.ItemBow {
 			dmg += criticalDamageBonus(a, d)
@@ -1519,10 +1514,10 @@ func (b *Battle) criticalPer(a, d *Fighter) int {
 
 // damage 是 BATTLE_DamageCalc。石化的目标防御力 ×2。
 func (b *Battle) damage(a, d *Fighter) int {
-	return b.damageWithDefense(a, d, false)
+	return b.damageWithDefense(a, d, false, 0)
 }
 
-func (b *Battle) damageWithDefense(a, d *Fighter, fixedDefense bool) int {
+func (b *Battle) damageWithDefense(a, d *Fighter, fixedDefense bool, offenseElement int) int {
 	attack := a.rideAtk()
 	defense := d.rideDef() * 0.70    // _BATTLE_NEWPOWER
 	if d.magStatus == magSuperWall { // 铁壁（_MAGIC_SUPERWALL）：防御 +(n + rand%20)%
@@ -1556,12 +1551,27 @@ func (b *Battle) damageWithDefense(a, d *Fighter, fixedDefense bool) int {
 		extra = int(rollPhysicalEquipment(a.OtherDamage, b.Rnd.Float64()) -
 			rollPhysicalEquipment(d.OtherDefense, b.Rnd.Float64()))
 	}
-	return b.scalePhysicalDamage(a, d, dmg, extra)
+	return b.scalePhysicalDamage(a, d, dmg, extra, offenseElement)
 }
 
-func (b *Battle) scalePhysicalDamage(a, d *Fighter, dmg, extra int) int {
-	attackAttr, defenseAttr := a.physicalAttrs(), d.physicalAttrs()
-	dmg = attrAdjust(attackAttr, defenseAttr, dmg)
+func (b *Battle) scalePhysicalDamage(a, d *Fighter, dmg, extra, offenseElement int) int {
+	baseAttack, baseDefense := a.physicalAttrs(), d.physicalAttrs()
+	attackAttr, defenseAttr := baseAttack, baseDefense
+	if offenseElement > 0 {
+		attackAttr = [4]int{}
+		attackAttr[offenseElement-1] = 100
+	}
+	attackNone := max(0, attrRemainder(attackAttr))
+	defenseNone := max(0, attrRemainder(defenseAttr))
+	if a.battleProperty {
+		attackAttr = counterAttributes(baseDefense)
+		attackNone = attrRemainder(attackAttr)
+	}
+	if d.battleProperty {
+		defenseAttr = counterAttributes(baseAttack)
+		defenseNone = attrRemainder(defenseAttr)
+	}
+	dmg = attrAdjustN(attackAttr, attackNone, defenseAttr, defenseNone, dmg)
 	dmg = int(float64(dmg) * b.fieldPower(attackAttr) / b.fieldPower(defenseAttr))
 	if element := d.ProfessionBoundary(); element != 0 {
 		// The reference checks that the ward is present, then reads the
@@ -1600,7 +1610,7 @@ func (b *Battle) EstimateNormalHit(a, d *Fighter) int {
 		dmg = int((atk - def) * 2)
 	}
 	extra := int(rollPhysicalEquipment(a.OtherDamage, 0.5) - rollPhysicalEquipment(d.OtherDefense, 0.5))
-	return max(1, b.scalePhysicalDamage(a, d, dmg, extra))
+	return max(1, b.scalePhysicalDamage(a, d, dmg, extra, 0))
 }
 
 // PhysicalEquipment holds the combatant's work values from ITEM_equipEffect.
@@ -1663,24 +1673,25 @@ func (b *Battle) guardAdjust(dmg int) int {
 	return max(1, int(float64(dmg)*rate))
 }
 
-// attrAdjust 是 BATTLE_AttrAdjust + BATTLE_AttrCalc：地水火风与"无"属性（100 − 四属性之和）互相克制。
-// 克制关系：火克风、风克地、地克水、水克火（AJ_UP 1.5 / AJ_SAME 1.0 / AJ_DOWN 0.6）；无属性打任何属性都弱。
-// 战场属性没有实现，攻守两方的场地修正相同（0.5 / 0.5）。
-func attrAdjust(at, df [4]int, dmg int) int {
-	none := func(a [4]int) int {
-		n := 100
-		for _, v := range a {
-			n -= max(0, v)
-		}
-		return max(0, n)
+func attrRemainder(attr [4]int) int {
+	none := 100
+	for _, value := range attr {
+		none -= max(0, value)
 	}
-	return attrAdjustN(at, none(at), df, none(df), dmg)
+	return none
 }
 
-// attrAdjustN 是 BATTLE_AttrCalc：四属性与"无"属性另外给（攻击魔法的牵引属性，"无"仍是施法者原本的）。
+// The reference reads the other fighter's normal properties for each hit.
+// It rotates their properties to the elements that counter them.
+func counterAttributes(other [4]int) [4]int {
+	return [4]int{other[1], other[2], other[3], other[0]}
+}
+
+// attrAdjustN applies BATTLE_AttrCalc. The physical property callback may
+// pass a negative neutral remainder when the other side's elements exceed 100.
 func attrAdjustN(at [4]int, atNone int, df [4]int, dfNone int, dmg int) int {
 	pow := func(a [4]int, n int) (earth, water, fire, wind, none float64) {
-		return float64(max(0, a[0])), float64(max(0, a[1])), float64(max(0, a[2])), float64(max(0, a[3])), float64(max(0, n))
+		return float64(max(0, a[0])), float64(max(0, a[1])), float64(max(0, a[2])), float64(max(0, a[3])), float64(n)
 	}
 	const up, same, down = 1.5, 1.0, 0.6
 	ae, aw, af, ai, an := pow(at, atNone)

@@ -24,6 +24,7 @@ type playerAssistTask struct {
 	goldRemaining           int
 	transitVehicle          *entity
 	state, detail           string
+	ticket                  string
 	route                   activities.Route
 	hasRoute                bool
 	waypoint                int
@@ -95,6 +96,9 @@ func (task *playerAssistTask) sendStatus(e *entity, state, detail string, force 
 		return
 	}
 	task.state, task.detail = state, detail
+	if state != "paused" {
+		task.ticket = ""
+	}
 	id, title := playerQuestPrefix+task.plan.ID, task.plan.Title
 	if task.caveCampaign {
 		id, title = caveCampaignID, caveCampaignTitle
@@ -109,7 +113,7 @@ func (task *playerAssistTask) sendStatus(e *entity, state, detail string, force 
 	} else if task.journey != nil {
 		id, title = task.journey.ID, task.journey.Title
 	}
-	e.client.Send(&proto.AssistTaskStatus{ID: id, Title: title, State: state, Detail: detail})
+	e.client.Send(&proto.AssistTaskStatus{ID: id, Title: title, State: state, Detail: detail, Ticket: task.ticket})
 }
 
 func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
@@ -247,6 +251,9 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 				if command.ConfirmTicket {
 					task.confirmCaveFeather = true
 					task.confirmTravelTicket = true
+					if task.training != nil {
+						task.training.confirmTicket = true
+					}
 				}
 				if !task.heroCampaign && (task.plan.ID == heroFireStonePlan || task.plan.ID == heroFourStonesPlan) && command.ConfirmGold {
 					task.goldRemaining = max(0, min(command.GoldLimit, w.playerAssistQuestGoldQuote(e, task.plan), e.char.Gold))
@@ -261,6 +268,17 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 			w.finishPlayerAssistTask(e, "stopped", "已停止，已完成的任务步骤会保留")
 		}
 	})
+}
+
+func (w *World) pausePlayerAssistForFeather(e *entity, destination int, reason string) {
+	w.pausePlayerAssistForTicket(e, "前往"+w.assistFloorName(destination)+"的精灵羽毛（消耗 1 张）", reason)
+}
+
+func (w *World) pausePlayerAssistForTicket(e *entity, ticket, reason string) {
+	if task := e.assistTask; task != nil && task.state == "running" {
+		task.ticket = ticket
+		w.pausePlayerAssistTask(e, reason)
+	}
 }
 
 func (w *World) pausePlayerAssistTask(e *entity, reason string) {
@@ -422,7 +440,7 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 			return
 		}
 		if !task.confirmTravelTicket {
-			w.pausePlayerAssistTask(e, "前往"+w.assistFloorName(route.To)+"需要消耗 1 张精灵羽毛，请确认后继续")
+			w.pausePlayerAssistForFeather(e, route.To, "前往"+w.assistFloorName(route.To)+"需要消耗 1 张精灵羽毛，请确认后继续")
 			return
 		}
 		slot, item := w.residentScriptNamedItem(e, fmt.Sprintf("feather:%d", route.To))

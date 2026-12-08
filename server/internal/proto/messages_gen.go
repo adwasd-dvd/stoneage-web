@@ -747,6 +747,7 @@ type AssistTaskStatus struct {
 	Title  string `json:"title,omitempty"`
 	State  string `json:"state,omitempty"`
 	Detail string `json:"detail,omitempty"`
+	Ticket string `json:"ticket,omitempty"`
 }
 
 func (*AssistTaskStatus) MsgType() string { return "AssistTaskStatus" }

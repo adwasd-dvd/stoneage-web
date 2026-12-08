@@ -88,7 +88,7 @@ export type C2S = C2SAssistConfig | C2SAssistCatalogReq | C2SAssistTaskControl |
 export type C2SType = C2S["t"];
 
 export interface S2CAssistCatalog { t: "AssistCatalog"; scripts: AssistScript[]; }
-export interface S2CAssistTaskStatus { t: "AssistTaskStatus"; id: string; title: string; state: string; detail: string; }
+export interface S2CAssistTaskStatus { t: "AssistTaskStatus"; id: string; title: string; state: string; detail: string; ticket: string; }
 export interface S2CAssistHuntState { t: "AssistHuntState"; reason: string; }
 export interface S2CFlags { t: "Flags"; flags: number; }
 export interface S2CGmMenu { t: "GmMenu"; items: GmItem[]; }
@@ -181,7 +181,7 @@ const SCHEMA: Record<string, [string, string][]> = {
   AddressEntry: [["slot","i"],["used","b"],["name","s"],["level","i"],["dp","i"],["online","i"],["face","i"],["trans","i"]],
   PetResult: [["slot","i"],["name","s"],["exp","i"],["levelUp","i"],["level","i"]],
   AssistCatalog: [["scripts","A:AssistScript"]],
-  AssistTaskStatus: [["id","s"],["title","s"],["state","s"],["detail","s"]],
+  AssistTaskStatus: [["id","s"],["title","s"],["state","s"],["detail","s"],["ticket","s"]],
   AssistHuntState: [["reason","s"]],
   Flags: [["flags","i"]],
   GmMenu: [["items","A:GmItem"]],
