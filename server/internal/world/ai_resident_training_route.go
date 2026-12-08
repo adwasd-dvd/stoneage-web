@@ -835,7 +835,8 @@ func (w *World) returnResidentForTraining(e *entity) {
 	switch e.floor {
 	case 300:
 		if e.y < 168 && w.residentFiveBrothersRetreat(e) && w.walkPublicResidentExit(e,
-			aiWaypoint{x: 498, y: 167, exitFloor: 5100}, "穿过达那村，从另一道门继续找练级点") {
+			aiWaypoint{x: 498, y: 167, exitFloor: dannaVillageFloor}, "穿过达那村，从另一道门继续找练级点") {
+			r.returning = true
 			return
 		}
 	case 10201, 10202, 10203, 1100, 1105:
