@@ -352,3 +352,67 @@ func TestResidentAngelMissionEarthNativeGateBossAndRewards(t *testing.T) {
 		t.Fatal("isolated resident boss replay logged a panic")
 	}
 }
+
+func TestResidentAngelMissionHuntsWithOwnParty(t *testing.T) {
+	w, _ := residentEarthTestWorld(t)
+	w.Do(func() {
+		now, clock := w.now(), w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		w.Rules.EncounterRate = 0
+		if err := w.LoadAIActors(t.Context(), 1, 3); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		profiles := w.aiActors.profiles[aiCompanionProfiles:]
+		profiles[0].char.Level, profiles[0].char.EndEvents = 30, "4"
+		profiles[1].char.Level, profiles[1].char.EndEvents = 100, "4,81,102"
+		angel := w.placeAIActor(profiles[0], earthIsland, 24, 19)
+		hero := w.placeAIActor(profiles[1], earthIsland, 24, 20)
+		member := w.placeAIActor(profiles[2], earthIsland, 24, 21)
+		if _, err := w.offerAngelMission(angel, hero, earthAngelMission); err != nil || !w.stepResidentAngelHandoff(angel) {
+			t.Errorf("could not start the native assignment: %v", err)
+			return
+		}
+		now = now.Add(2 * time.Second)
+		if !w.stepResidentAngelHandoff(angel) {
+			t.Error("could not transfer the assigned hero token")
+			return
+		}
+		hero.setEventDone(earthReport)
+		hero.setEventDone(earthMeal)
+		hero.setEventNow(earthHunt)
+		w.addItem(hero.inv, w.newItem(w.game.Items[earthAccessShell]))
+		w.joinPartyMain(member, hero)
+		if hero.party == nil || w.stepResidentAngelJourney(hero) {
+			t.Error("a normal party must not be directed by the resident's task")
+			return
+		}
+		member.aiActor.owner = hero
+		hero.aiActor.resident.residentTeamUntil = now.Add(time.Minute)
+		w.Rules.EncounterRate = 4
+		for step := 0; step < 45 && hero.fight == nil; step++ {
+			now = now.Add(2 * time.Second)
+			w.stepResidentAngelJourney(hero)
+		}
+		if hero.fight == nil || member.fight == nil || hero.fight.room != member.fight.room ||
+			hero.fight.room.practiceArea == nil || hero.fight.room.practiceArea.Index != earthFangArea {
+			t.Error("the owned party must enter the same native fang encounter")
+			return
+		}
+		w.endBattle(hero.fight.room, 0)
+		// Start the final handoff stage with five items so the assertion is
+		// independent of the intentionally low native random drop rate.
+		for range 5 {
+			w.addItem(hero.inv, w.newItem(w.game.Items[earthFang]))
+		}
+		now = now.Add(2 * time.Second)
+		if !w.stepResidentAngelJourney(hero) || hero.party != nil || member.party != nil || w.countItem(hero, earthFang) != 5 {
+			t.Error("the managed party must release through native departure before the solo handoff")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("the party hunt caught a world panic")
+	}
+}

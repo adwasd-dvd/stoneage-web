@@ -55,7 +55,13 @@ func (w *World) stepResidentAngelJourney(e *entity) bool {
 	p := e.aiActor
 	now := w.now()
 	if !p.angelJourney || now.Before(p.nextAngelHandoff) || p.resident.returning ||
-		p.resident.script != nil || e.busy() || e.party != nil || e.window != nil || residentHasFreight(e) {
+		p.resident.script != nil || e.busy() || e.window != nil || residentHasFreight(e) {
+		return false
+	}
+	// The native hunts are compatible with a party. Keep dialogue, cooking
+	// and transit under their existing individual control.
+	huntTeam := e.party != nil && residentOwnTeam(e) && e.floor == earthIsland && e.eventNow(earthHunt)
+	if e.party != nil && !huntTeam {
 		return false
 	}
 	p.nextAngelHandoff = now.Add(2 * time.Second)
@@ -83,7 +89,19 @@ func (w *World) stepResidentAngelJourney(e *entity) bool {
 		})
 	case m.State == store.AngelMissionActive && m.Mission == earthAngelMission && m.Hero() == e.angelMissionActor():
 		if residentHeroTokenSlot(e, m.ID) >= 0 {
-			acted = w.stepResidentEarthMission(e)
+			if huntTeam {
+				// The party is managed by this resident. Release it through
+				// the standard party path before resuming the solo handoff.
+				if w.countItem(e, earthFang) >= 5 || w.hasItem(e, earthTrophy) {
+					w.leaveParty(e, true)
+					return true
+				}
+				if e.eventDone(earthReport) && e.eventDone(earthMeal) && w.hasItem(e, earthAccessShell) {
+					acted = w.huntResidentEarthFangs(e)
+				}
+			} else {
+				acted = w.stepResidentEarthMission(e)
+			}
 		}
 	default:
 		p.angelJourney, p.angelCombat = false, angelOrdinaryCombat
