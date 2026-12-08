@@ -67,10 +67,7 @@ func (w *World) readEquipmentSuit(inv *inventory) equipmentSuit {
 			continue
 		}
 		item := inv[slot]
-		arg := item.Arg
-		if arg == "" {
-			arg = w.itemDef(item).Argument
-		}
+		arg := item.argument(w.itemDef(item))
 		for _, key := range keys {
 			if raw, ok := data.ArgField(arg, key.name); ok {
 				*key.dest = data.Atoi(raw)

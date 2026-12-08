@@ -3,10 +3,71 @@ package world
 import (
 	"context"
 	"testing"
+	"time"
 
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
 )
+
+func TestNativeInlayArgumentDuringSessionAndAfterRelogin(t *testing.T) {
+	w, db, game := setup(t)
+	char, client := petOwner(t, w, db, "white tiger inlay", 120, 60)
+	id := int(char.ID)
+	pet := givePet(t, w, id, petEnemy(t, game, 1), 1)
+	const bag = data.EquipSlots
+	const axe, helmet, armour, ruby, diamond = 2119, 2122, 2123, 20288, 20247
+	if game.Items[axe].Argument != "HP:70" || game.Items[helmet].Argument != "MP:15" ||
+		game.Items[ruby].Argument != "" || game.Items[diamond].MagicID <= 0 {
+		t.Fatal("inlay fixture differs from the reference items")
+	}
+
+	w.Do(func() {
+		e := w.players[id]
+		e.pets.Pets[pet].Skills[0] = 572
+		*e.inv = inventory{}
+		for i, itemID := range []int{axe, helmet, armour, ruby, diamond} {
+			e.inv[bag+i] = w.newItem(game.Items[itemID])
+		}
+	})
+	w.ItemMove(id, bag, data.SlotArm)
+	w.ItemMove(id, bag+1, data.SlotHead)
+	w.ItemMove(id, bag+2, data.SlotBody)
+	check := func(hp, mp int, hasDiamond bool) {
+		t.Helper()
+		w.Do(func() {
+			e := w.players[id]
+			suit := w.playerFighter(e, 0).Suit
+			magic, _ := w.equipMagic(e, data.SlotArm)
+			if suit.RoundHP != hp || suit.RoundMP != mp {
+				t.Errorf("round recovery HP/MP=%d/%d, want %d/%d", suit.RoundHP, suit.RoundMP, hp, mp)
+			}
+			if hasDiamond && magic != game.Battle.Magics[game.Items[diamond].MagicID] {
+				t.Error("the diamond spirit is missing")
+			}
+		})
+	}
+	check(70, 15, false)
+	w.ItemMove(id, data.SlotArm, bag)
+	check(0, 0, false)
+	w.PetSkillUse(id, pet, 0, "9|12|13")
+	w.ItemMove(id, bag, data.SlotArm)
+	check(0, 15, true)
+
+	w.Leave(id, client)
+	if !w.Flush(3 * time.Second) {
+		t.Fatal("could not save inlaid equipment")
+	}
+	saved, err := db.GetCharacter(t.Context(), char.AccountID, char.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	it := parseInventory(saved.Items)[data.SlotArm]
+	if it == nil || it.ID != axe || it.Arg != "" || it.Magic == nil || it.Inlay == "" {
+		t.Fatalf("unexpected reloaded inlay: %+v", it)
+	}
+	w.Enter(saved, client)
+	check(70, 15, true)
+}
 
 func TestEquipmentSuitThroughPlayerInventory(t *testing.T) {
 	w, db, g := setup(t)
