@@ -242,3 +242,78 @@ func TestHeroWaterStoneTitanHandoffProtectsSpareCertificates(t *testing.T) {
 		}
 	})
 }
+
+func TestHeroRuuTrainingResumesOverNativeMineReturn(t *testing.T) {
+	for _, resident := range []bool{false, true} {
+		t.Run(fmt.Sprintf("resident=%t", resident), func(t *testing.T) {
+			w, db, game := setup(t)
+			c := newChar(t, db, "ruu-mine-return", 100, 493, 453)
+			client := &fakeClient{}
+			w.Enter(c, client)
+			id := playerQuestPrefix + heroWaterStonePlan
+			var e *entity
+			w.Do(func() {
+				w.Rules.EncounterRate = 0.000001
+				e = w.players[int(c.ID)]
+				if resident {
+					if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+						t.Error(err)
+						return
+					}
+					w.EnableAIResidentExpeditions()
+					e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 100, 493, 453)
+				}
+				e.char.Level, e.char.Charm = 120, 100
+				e.setEventDone(63)
+				e.setEventDone(65)
+				e.setEventDone(66)
+				e.setEventNow(64)
+				e.setEventNow(55)
+				for _, item := range []int{2414, 18553, 2474} {
+					w.addItem(e.inv, w.newItem(game.Items[item]))
+				}
+				pet := w.petFromEnemy(game.Battle.Enemies[1483])
+				pet.Level = 6
+				w.addPet(e, pet)
+			})
+			if t.Failed() {
+				return
+			}
+			if !resident {
+				w.AssistTaskControl(e.id, proto.AssistTaskControl{ID: id, Action: "start", ConfirmPet: true, ConfirmItems: []int{2474}})
+			}
+			w.Do(func() {
+				clock, now := w.now, w.now()
+				defer func() { w.now = clock }()
+				w.now = func() time.Time { return now }
+				if resident && !w.startResidentActivityScript(e, &residentHeroWaterStoneScript, heroWaterStonePlan) {
+					t.Error("resident did not start from the recorded Ruu checkpoint")
+					return
+				}
+				for range 1800 {
+					if w.atActivityPractice(e, 26) {
+						return
+					}
+					now = now.Add(time.Second)
+					if resident {
+						if e.aiActor.resident.script == nil {
+							break
+						}
+						if !now.Before(e.aiActor.nextStep) {
+							w.stepResidentScript(e)
+						}
+					} else {
+						if e.assistTask == nil || e.assistTask.state != "running" {
+							break
+						}
+						w.tickPlayerAssistTasks()
+					}
+				}
+				t.Errorf("Ruu did not reach the second practice area from the mine route, ended at %d (%d,%d)", e.floor, e.x, e.y)
+			})
+			if w.Panics() != 0 {
+				t.Errorf("world panics: %d", w.Panics())
+			}
+		})
+	}
+}
