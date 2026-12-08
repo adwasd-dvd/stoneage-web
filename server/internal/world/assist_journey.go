@@ -219,6 +219,12 @@ func (w *World) playerJourneyEntry(e *entity, route learnedAssistRoute) proto.As
 				move.Through.X, move.Through.Y, w.assistFloorName(move.To.Floor), move.To.X, move.To.Y))
 		}
 	}
+	if route.Source == namidaReturnAssistSource {
+		entry.Purpose = "沿已走通的公共道路进入海底洞窟，后续关卡仍需原生通行证"
+		if entry.Reason == "" && w.residentNamidaReturnGate(e) == nil {
+			entry.Reason = "请先准备海底洞窟返程通行证"
+		}
+	}
 	if action := route.Activity; action != nil {
 		entry.Category = "居民任务路线"
 		entry.Purpose = "沿居民走过的路线，完成这个原生任务步骤后停止"

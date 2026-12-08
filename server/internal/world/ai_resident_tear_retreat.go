@@ -10,6 +10,8 @@ const (
 	chikakaFloor     = 3400
 	chikakaMeatFloor = 3404
 	chikakaShopFloor = 3409
+
+	namidaReturnAssistSource = "namida-public-return"
 )
 
 // Reverse the public gates through the north end of the Tear Sea. Each leg
@@ -168,9 +170,15 @@ func (w *World) walkResidentNamidaRetreat(e *entity) bool {
 	}
 	goal := road[r.namidaRetreatStep-1]
 	if goal.exitFloor != 0 {
-		walking := w.walkPublicResidentExit(e, goal, "进入海底洞窟返程")
+		var walking bool
+		w.trackResidentAssistTravel(e, namidaReturnAssistSource, assistTraceLimit, func() {
+			walking = w.walkPublicResidentExit(e, goal, "进入海底洞窟返程")
+		})
 		if e.floor != 200 {
 			r.namidaRetreatStep = 0
+			if e.floor == goal.exitFloor {
+				w.finishResidentAssistTravel(e, namidaReturnAssistSource)
+			}
 		}
 		return walking
 	}
@@ -179,7 +187,7 @@ func (w *World) walkResidentNamidaRetreat(e *entity) bool {
 		goal = road[r.namidaRetreatStep-1]
 	}
 	e.aiActor.goal = "沿加鲁卡原生道路返回柯奥"
-	w.walkAIResident(e, goal)
+	w.walkResidentAssistTravel(e, goal, namidaReturnAssistSource, assistTraceLimit)
 	if e.floor != 200 {
 		r.namidaRetreatStep = 0
 	}

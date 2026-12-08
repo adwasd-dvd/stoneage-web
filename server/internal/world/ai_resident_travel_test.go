@@ -7,6 +7,7 @@ import (
 
 	"sa/server/internal/activities"
 	"sa/server/internal/data"
+	"sa/server/internal/proto"
 )
 
 func TestResidentRaisesSupplyCashInDannaWithWisdomCrystal(t *testing.T) {
@@ -322,7 +323,8 @@ func TestResidentJoinsNamidaReturnRoadOutsideMarketArea(t *testing.T) {
 }
 
 func TestResidentLeavesTearSeaForKoaoWithoutGoodsToSell(t *testing.T) {
-	w, _, game := setup(t)
+	w, db, game := setup(t)
+	var learned learnedAssistRoute
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Fatal(err)
@@ -371,7 +373,58 @@ func TestResidentLeavesTearSeaForKoaoWithoutGoodsToSell(t *testing.T) {
 		if gates != 1 {
 			t.Fatalf("the cash recovery path must cross the same-floor return gate once, got %d", gates)
 		}
+		for _, route := range w.learnedJourneys {
+			if route.Source == namidaReturnAssistSource {
+				learned = route
+				break
+			}
+		}
 	})
+	if learned.ID == "" {
+		t.Fatal("the native return did not publish the public cave approach")
+	}
+	start, finish := learned.Trace[0].From, learned.Trace[len(learned.Trace)-1].To
+	if start.Floor != 200 || finish.Floor != 10203 {
+		t.Fatalf("shared walking route must stop before the guarded passage: %+v → %+v", start, finish)
+	}
+	c := newChar(t, db, "namida-route-replay", start.Floor, start.X, start.Y)
+	client := &fakeClient{}
+	w.Enter(c, client)
+	id := int(c.ID)
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: learned.ID, Action: "start"})
+	if status, ok := find[*proto.AssistTaskStatus](client.take()); !ok ||
+		status.State != "stopped" || !strings.Contains(status.Detail, "通行证") {
+		t.Fatal("the shared return entry accepted a player without native passage")
+	}
+	w.Do(func() {
+		player := w.players[id]
+		player.inv[data.EquipSlots] = w.newItem(game.Items[2422])
+		player.inv[data.EquipSlots+1] = w.newItem(game.Items[2517])
+		player.setEventNow(31)
+		player.noenemy = 1
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: learned.ID, Action: "start"})
+	w.Do(func() {
+		clock, now := w.now, w.now()
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		player := w.players[id]
+		for range len(learned.Trace) + 5 {
+			if player.assistTask == nil {
+				break
+			}
+			now = now.Add(time.Second)
+			player.stepTokens = 2
+			w.tickPlayerAssistTasks()
+		}
+		if (assistRoutePoint{player.floor, player.x, player.y}) != finish ||
+			!w.hasItem(player, 2422) || !w.hasItem(player, 2517) || !player.eventNow(31) {
+			t.Error("player did not replay the original public approach with the pass and quest preserved")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("the shared retreat replay panicked")
+	}
 }
 
 func TestResidentCashRetreatContinuesOutsideKoao(t *testing.T) {
