@@ -44,7 +44,7 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 	}
 	quote, missing := residentQuestFare{}, 0
 	feathers := append(append([]int{}, plan.EntryFeathers...), plan.StartFeather)
-	if plan.StartFeather <= 0 || plan.ID == "hekisei-cave" && e.eventNow(plan.Event) && featherRoute {
+	if plan.StartFeather <= 0 || (plan.ID == "hekisei-cave" || plan.ID == "genou-cave") && e.eventNow(plan.Event) && featherRoute {
 		feathers = feathers[:0]
 	}
 	if featherRoute {
