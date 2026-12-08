@@ -198,6 +198,9 @@ func (w *World) takeResidentNativeTrainingTransport(e *entity) bool {
 	if e.floor == destination.floor {
 		r := e.aiActor.resident
 		r.training.gateLayover = false
+		r.returning = false
+		r.training.replacementFloor = destination.floor
+		r.training.replacement = aiWaypoint{x: destination.x, y: destination.y}
 		r.stall = residentStall{}
 		if best != nil {
 			if residentRouteNeedsPet(best) {
@@ -884,7 +887,7 @@ func (w *World) returnResidentForTraining(e *entity) {
 	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && e.floor >= 32001 && e.floor <= 32020 &&
 		w.residentTrainingTransportReady(e) {
 		x, y := e.x, e.y
-		if w.approachResidentFirstRebirth(e) || e.x != x || e.y != y {
+		if w.approachResidentRebirth(e) || e.x != x || e.y != y {
 			return
 		}
 	}

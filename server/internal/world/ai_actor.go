@@ -980,9 +980,9 @@ func (w *World) aiBattleCommands(e *entity) {
 			baby = w.residentCommissionCaptureTarget(e, player)
 			if baby < 0 {
 				if e.floor == 32004 && e.party == nil && !ft.room.pvp && ft.room.npc == nil && ft.room.onEnd == nil &&
-					w.residentSeeksFirstGuardian(e) && p.resident.script == nil {
+					w.residentSeeksRebirthGuardian(e) && p.resident.script == nil {
 					for i, enemy := range ft.b.F {
-						if enemy.Alive() && enemy.Enemy() && enemy.Seed != nil && enemy.Seed.TempNo == transGuardians[0] && w.canCapture(e, enemy) {
+						if enemy.Alive() && enemy.Enemy() && enemy.Seed != nil && enemy.Seed.TempNo == transGuardians[e.char.Trans] && w.canCapture(e, enemy) {
 							backup = i
 							break
 						}

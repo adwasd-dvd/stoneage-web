@@ -187,7 +187,7 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 	if room.npc != nil || room.onEnd != nil || room.pvp || slices.Contains(w.Rules.NoEscapeFloors, e.floor) {
 		return false
 	}
-	if strings.HasPrefix(e.aiActor.goal, "前往地守护兽出没处 · ") && w.residentSeeksFirstGuardian(e) ||
+	if strings.HasPrefix(e.aiActor.goal, "前往转生守护兽出没处 · ") && w.residentSeeksRebirthGuardian(e) ||
 		strings.HasPrefix(e.aiActor.goal, "前往精灵王房间 · ") && w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && w.characterRebirthQualification(e) == "" {
 		return true
 	}
