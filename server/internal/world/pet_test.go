@@ -451,6 +451,58 @@ func TestPlayerPetAcupunctureBattleCommand(t *testing.T) {
 	t.Fatalf("missing simultaneous defender and attacker damage: %+v", turn.Events)
 }
 
+func TestPlayerPetBattlePropertyCommand(t *testing.T) {
+	w, db, game := setup(t)
+	c, client := petOwner(t, w, db, "battle property", 50, 100)
+	id := int(c.ID)
+	petIndex := givePet(t, w, id, petEnemy(t, game, 1), 50)
+	const targetSlot = battle.SideOffset
+	w.Do(func() {
+		e := w.players[id]
+		p := w.petAt(e, petIndex)
+		p.Skills[0], p.Skills[1], p.VariableAI = 652, 1, 10000
+		e.pets.Battle = petIndex
+		foe := &battle.Fighter{Slot: targetSlot, Level: 50, Tactics: "gu:1", HP: 2000, MaxHP: 2000}
+		w.startBattleWith(e, []*battle.Fighter{foe}, nil, func(string, []*entity) {})
+	})
+	start, ok := find[*proto.BattleStart](client.take())
+	if !ok {
+		t.Fatal("battle did not start")
+	}
+	slot := start.MySlot + 5
+	w.BattleCommand(id, "guard", -1, -1)
+	w.BattlePetCommand(id, 0, slot)
+	first, ok := find[*proto.BattleTurn](client.take())
+	if !ok {
+		t.Fatal("no battle turn after casting")
+	}
+	activated := false
+	for _, event := range first.Events {
+		if event.Actor != slot {
+			continue
+		}
+		if event.Kind != "none" || event.Damage != 0 {
+			t.Fatalf("casting must wait without attacking: %+v", event)
+		}
+		activated = event.Skill == game.Battle.Skills[652].Name
+	}
+	if !activated {
+		t.Fatalf("native skill did not activate: %+v", first.Events)
+	}
+	w.BattleCommand(id, "guard", -1, -1)
+	w.BattlePetCommand(id, 1, targetSlot)
+	second, ok := find[*proto.BattleTurn](client.take())
+	if !ok {
+		t.Fatal("no battle turn after selecting a normal attack")
+	}
+	for _, event := range second.Events {
+		if event.Actor == slot && event.Kind == "attack" && event.Target == targetSlot {
+			return
+		}
+	}
+	t.Fatalf("the pet could not attack on the next turn: %+v", second.Events)
+}
+
 func TestPlayerPetWaterHealingBattleCommand(t *testing.T) {
 	w, db, g := setup(t)
 	enemy := petEnemy(t, g, 1)
