@@ -95,3 +95,71 @@ func TestPetSarsUsesPhysicalStatusCheck(t *testing.T) {
 		}
 	}
 }
+
+func TestPetSarsResistanceThreshold(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		base        [4]float64
+		priorSource bool
+		priorStatus int
+		threshold   int
+	}{
+		// At equal levels GMSV starts at 30 and subtracts
+		// (1 - vitality/total) * 0.9 * 40, then uses a strict comparison.
+		{name: "high vitality", base: [4]float64{75, 25}, threshold: 21},
+		{name: "low vitality", base: [4]float64{25, 75}, threshold: 3},
+		{name: "previously infected directly", base: [4]float64{75, 25}, priorSource: true, threshold: 20},
+		{name: "ordinary poison already active", base: [4]float64{75, 25}, priorStatus: StPoison},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			attacker, target := bigFoe(5), bigFoe(10)
+			attacker.Level, target.Level = 50, 50
+			target.Base, target.sarsSource = tc.base, tc.priorSource
+			if tc.priorStatus != StNone {
+				target.status[tc.priorStatus] = 2
+			}
+			rolls := []int{1}
+			if tc.threshold > 1 {
+				rolls = []int{tc.threshold - 1, tc.threshold}
+			}
+			for _, roll := range rolls {
+				b := sarsBattleWithFirstRoll(t, roll)
+				if got, want := b.statusCheck(attacker, target, StSars), roll < tc.threshold; got != want {
+					t.Errorf("roll %d: applied = %t, want %t", roll, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestSarsSpreadRollDoesNotUseDirectAttackResistance(t *testing.T) {
+	for _, roll := range []int{60, 61} {
+		b := sarsBattleWithFirstRoll(t, roll)
+		source, neighbor := bigFoe(3), bigFoe(1)
+		b.Add(source)
+		b.Add(neighbor)
+		source.status[StSars], source.sarsSource = 3, true
+		neighbor.Resist[StSars] = 100
+		neighbor.status[StPoison] = 2
+
+		var events []Event
+		b.tickSars(source, &events)
+		if got, want := neighbor.status[StSars] == 3, roll == 60; got != want {
+			t.Errorf("roll %d: spread = %t, want %t", roll, got, want)
+		}
+		if neighbor.status[StPoison] != 2 || neighbor.sarsSource {
+			t.Errorf("roll %d: spread changed the existing poison or created a new spread source", roll)
+		}
+	}
+}
+
+func sarsBattleWithFirstRoll(t *testing.T, roll int) *Battle {
+	t.Helper()
+	for seed := uint64(1); seed <= 2000; seed++ {
+		if New(rnd(seed)).randi(1, 100) == roll {
+			return New(rnd(seed))
+		}
+	}
+	t.Fatalf("no seed yields first roll %d", roll)
+	return nil
+}

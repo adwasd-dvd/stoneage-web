@@ -57,6 +57,24 @@ func TestClientProfessionNewBuildSeams(t *testing.T) {
 		testClientTransportAndDayPhase(t, dir)
 		testClientAssistBattlePolicy(t, dir)
 	})
+	t.Run("mixed-party battle handoff", func(t *testing.T) {
+		files := os.DirFS(dir)
+		handler := clientFieldCompatibility(http.FileServerFS(files), files)
+		main := httptest.NewRecorder()
+		handler.ServeHTTP(main, httptest.NewRequest(http.MethodGet, "/dist/main.js", nil))
+		if main.Code != http.StatusOK {
+			t.Fatalf("GET main.js: %d", main.Code)
+		}
+		builtBattle, err := filepath.Abs(battlePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(node, "client_compat/battle_handoff.mjs", builtBattle)
+		cmd.Stdin = main.Body
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("battle handoff: %v\n%s", err, output)
+		}
+	})
 	t.Run("legacy PetOut marker", func(t *testing.T) {
 		legacy := replaceClientScript(battle, `rideMaxHp: 0, fallSprite: 0, pet: true };`,
 			`rideMaxHp: 0, fallSprite: 0 };`)
