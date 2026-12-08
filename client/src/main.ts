@@ -343,6 +343,7 @@ const app: App = {
         ui, assets, root: ASSETS,
         send: (kind, target, item = -1) => app.net?.send({ t: "BattleCommand", kind, target, item }),
         sendHelp: (on) => app.net?.send({ t: "BattleHelp", on }),
+        stopStayEncounter: () => app.net?.send({ t: "StopStayEncounter" }),
         // 抓到宠物：放一次 BGM 0，255 帧后战斗音乐从头再播（oft.cpp 8675 / 8732）
         captured: () => { audio.playBgm(0); setTimeout(() => { if (battle) audio.playBgm(bgm); }, 255 * 1000 / 60); },
         sendPet: (skill, target) => app.net?.send({ t: "BattlePetCommand", skill, target }),
@@ -948,6 +949,7 @@ function frame(now: number) {
   ui.begin();
   if (!(screen instanceof FieldScreen) && !battle) updatePalette(now, 0); // 登录画面固定用 0 号调色板（PaletteChange(DEF_PAL)）
   try {
+    if (!modal && keyPressed.has("Escape") && battle?.stopStayEncounter()) keyPressed.delete("Escape");
     screen.frame(now);
     if (battle?.quick) battle.quickFrame(now); // 快速战斗：画面还是地图，战斗在背后一口气打完
   } catch (e) {
