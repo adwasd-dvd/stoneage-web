@@ -410,6 +410,10 @@ func (w *World) residentPetPracticeTarget(e *entity, pet *Pet) int {
 	// growth catch up without sending an unready pet to the veteran's route.
 	if pet != nil && pet.Trans == 0 && pet.TempNo >= 901 && pet.TempNo <= 904 &&
 		e.char.Level >= 15 && petMaxLevel(pet) >= 16 {
+		if w.fixedResidentLeveling(e) && pet.Level >= 20 && w.petAt(e, e.pets.Battle) == pet {
+			// The selected slot survives a reload; the in-memory practice pointer does not.
+			return min(e.char.Level, petMaxLevel(pet))
+		}
 		if pet.Level < 16 {
 			return 16
 		}
