@@ -616,9 +616,10 @@ func (w *World) recruitResidentEarthFangPeer(leader *entity) bool {
 		return false
 	}
 	var peer *entity
-	bestLevel := 0
+	bestDistance, bestLevel := ViewRadius+1, 0
 	for _, candidate := range w.floors[leader.floor] {
-		if chebyshev(leader, candidate) > 1 || !residentSupportPeerAvailable(leader, candidate) ||
+		distance := chebyshev(leader, candidate)
+		if distance > ViewRadius || distance > bestDistance || !residentSupportPeerAvailable(leader, candidate) ||
 			candidate.aiActor.angelHandoff || candidate.aiActor.angelJourney {
 			continue
 		}
@@ -628,13 +629,21 @@ func (w *World) recruitResidentEarthFangPeer(leader *entity) bool {
 			continue
 		}
 		level := max(candidate.char.Level, pet.Level)
-		if level < enemy.LvMin || peer != nil && (level < bestLevel || level == bestLevel && candidate.id > peer.id) {
+		if level < enemy.LvMin || distance == bestDistance && (level < bestLevel || level == bestLevel && candidate.id > peer.id) {
 			continue
 		}
-		peer, bestLevel = candidate, level
+		if distance > 1 && len(w.searchAIResidentPath(leader, leader.x, leader.y,
+			aiWaypoint{x: candidate.x, y: candidate.y, radius: 1}, ViewRadius+4)) == 0 {
+			continue
+		}
+		peer, bestDistance, bestLevel = candidate, distance, level
 	}
 	if peer == nil {
 		return false
+	}
+	if bestDistance > 1 {
+		leader.aiActor.goal = "精灵召唤 · 去和" + peer.name + "集合"
+		return w.walkResidentAngel(leader, aiWaypoint{x: peer.x, y: peer.y, radius: 1})
 	}
 	w.residentTell(leader, peer, "我在收地龙蜥的牙，一起打几场吗？")
 	w.residentTell(peer, leader, "好，我跟上。")

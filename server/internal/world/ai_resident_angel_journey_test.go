@@ -413,8 +413,32 @@ func TestResidentAngelMissionHuntsWithOwnParty(t *testing.T) {
 			return
 		}
 		pet.HP = petHP
-		if !w.stepResidentAngelJourney(hero) || member.party != hero.party || !residentOwnTeam(hero) {
-			t.Error("the hero did not recruit the eligible nearby resident through the native party path")
+		peerX, peerY := 0, 0
+		for _, offset := range MOVE {
+			x, y := hero.x+3*offset[0], hero.y+3*offset[1]
+			if w.residentWalkable(member, x, y) && len(w.searchAIResidentPath(hero, hero.x, hero.y, aiWaypoint{x: x, y: y, radius: 1}, ViewRadius+4)) > 0 {
+				peerX, peerY = x, y
+				break
+			}
+		}
+		if peerX == 0 {
+			t.Error("fixture needs a walkable and reachable nearby tile")
+			return
+		}
+		w.placeOnFloor(member, earthIsland, peerX, peerY, member.dir)
+		if chebyshev(hero, member) <= 1 || !w.stepResidentAngelJourney(hero) || member.party != nil {
+			t.Error("a healthy resident a few tiles away should be approached before being invited")
+			return
+		}
+		for range 20 {
+			now = now.Add(2 * time.Second)
+			w.stepResidentAngelJourney(hero)
+			if member.party != nil {
+				break
+			}
+		}
+		if member.party != hero.party || !residentOwnTeam(hero) || chebyshev(hero, member) > 1 || member.x != peerX || member.y != peerY {
+			t.Errorf("the hero did not walk to the nearby resident through the native party path: hero=(%d,%d) peer=(%d,%d) distance=%d own team=%t same party=%t goal=%q", hero.x, hero.y, member.x, member.y, chebyshev(hero, member), residentOwnTeam(hero), hero.party == member.party, hero.aiActor.goal)
 			return
 		}
 		w.Rules.EncounterRate = 4
