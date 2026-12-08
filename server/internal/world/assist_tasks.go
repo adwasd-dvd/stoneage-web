@@ -15,6 +15,7 @@ const playerQuestPrefix = "quest:"
 type playerAssistTask struct {
 	plan                    activities.Plan
 	caveCampaign            bool
+	heroCampaign            bool
 	training                *playerAssistTraining
 	capture                 *playerAssistCapture
 	journey                 *learnedAssistRoute
@@ -97,6 +98,8 @@ func (task *playerAssistTask) sendStatus(e *entity, state, detail string, force 
 	id, title := playerQuestPrefix+task.plan.ID, task.plan.Title
 	if task.caveCampaign {
 		id, title = caveCampaignID, caveCampaignTitle
+	} else if task.heroCampaign {
+		id, title = heroCampaignID, heroCampaignTitle
 	} else if task.training != nil {
 		id, title = playerTrainingID(task.training.destination), task.training.destination.name
 	} else if task.rebirth != nil {
@@ -129,11 +132,34 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 			learned = learned && journey.Practice == nil
 			rebirth := command.ID == residentRebirthScript.ID
 			caveCampaign := command.ID == caveCampaignID
-			if !quest && !training && !rebirth && !capture && !learned && !caveCampaign {
+			heroCampaign := command.ID == heroCampaignID
+			if !quest && !training && !rebirth && !capture && !learned && !caveCampaign && !heroCampaign {
 				e.client.Send(&proto.AssistTaskStatus{ID: command.ID, State: "stopped", Detail: "没有这个原生脚本"})
 				return
 			}
-			task = &playerAssistTask{plan: plan, caveCampaign: caveCampaign, confirmCaveFeather: command.ConfirmTicket, confirmTravelTicket: command.ConfirmTicket}
+			task = &playerAssistTask{plan: plan, caveCampaign: caveCampaign, heroCampaign: heroCampaign,
+				confirmCaveFeather: command.ConfirmTicket, confirmTravelTicket: command.ConfirmTicket}
+			if heroCampaign {
+				entry := w.playerHeroCampaignEntry(e)
+				switch {
+				case entry.Reason != "":
+					task.sendStatus(e, "stopped", entry.Reason, true)
+					return
+				case entry.ConfirmPet && !command.ConfirmPet:
+					task.sendStatus(e, "stopped", "请先确认连做任务中会交付的任务宠物", true)
+					return
+				case !sameIntSet(command.ConfirmItems, entry.MaterialIDs):
+					task.sendStatus(e, "stopped", "请先确认连做任务列出的材料", true)
+					return
+				}
+				if command.ConfirmGold {
+					task.goldRemaining = max(0, min(command.GoldLimit, entry.GoldBudget))
+				}
+				if min(task.goldRemaining, e.char.Gold) < w.heroCampaignFareQuote(e) {
+					task.sendStatus(e, "stopped", "请先确认并备足剩余原生航线的石币费用", true)
+					return
+				}
+			}
 			if caveCampaign {
 				entry := w.playerCaveCampaignEntry(e)
 				if entry.Reason != "" {
@@ -214,7 +240,7 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 				if command.ConfirmTicket {
 					task.confirmTravelTicket = true
 				}
-				if (task.plan.ID == heroFireStonePlan || task.plan.ID == heroFourStonesPlan) && command.ConfirmGold {
+				if !task.heroCampaign && (task.plan.ID == heroFireStonePlan || task.plan.ID == heroFourStonesPlan) && command.ConfirmGold {
 					task.goldRemaining = max(0, min(command.GoldLimit, w.playerAssistQuestGoldQuote(e, task.plan), e.char.Gold))
 				}
 				task.path, task.hasRoute = nil, false
@@ -282,7 +308,7 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 		}
 		task.transitVehicle = nil
 	}
-	if !task.caveCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && w.nativeActivityComplete(e, task.plan) {
+	if !task.caveCampaign && !task.heroCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && w.nativeActivityComplete(e, task.plan) {
 		w.finishPlayerAssistTask(e, "done", "原生任务已完成")
 		return
 	}
@@ -307,7 +333,19 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 		return
 	}
 	var step activities.Step
-	if task.caveCampaign {
+	if task.heroCampaign {
+		plan, found := w.nextHeroCampaignPlan(e)
+		if !found {
+			w.finishPlayerAssistTask(e, "done", "四圣石委托已完成")
+			return
+		}
+		if task.plan.ID != plan.ID {
+			task.practice.restore(w, e)
+			task.plan = plan
+			task.hasRoute, task.path = false, nil
+		}
+		step = w.playerHeroCampaignStep(e, plan)
+	} else if task.caveCampaign {
 		plan, found := w.nextCaveCampaignPlan(e)
 		if !found {
 			w.finishPlayerAssistTask(e, "done", "四座精灵洞窟的原生任务均已完成")
@@ -350,7 +388,7 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 		return
 	}
 	detail := step.Task
-	if task.caveCampaign {
+	if task.caveCampaign || task.heroCampaign {
 		detail = task.plan.Title + " · " + detail
 	}
 	route := step.Target
