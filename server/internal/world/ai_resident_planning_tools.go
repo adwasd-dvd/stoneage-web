@@ -35,11 +35,18 @@ type residentAbuPracticeCheck struct {
 	Blocked          string `json:"blocked,omitempty"`
 }
 
+type residentProtectedTrialCheck struct {
+	DestinationFloor int  `json:"destinationFloor"`
+	MaxBattles       int  `json:"maxBattles"`
+	NeedsPetClinic   bool `json:"needsPetClinic"`
+}
+
 type residentTrainingChecks struct {
-	NativeRoute  *residentTrainingRouteCheck `json:"nativeRoute,omitempty"`
-	RouteReasons []residentStallAttempt      `json:"nativeRouteReasons,omitempty"`
-	AbuPractice  residentAbuPracticeCheck    `json:"abuPractice"`
-	BattlePets   []residentBattleReadiness   `json:"battlePets,omitempty"`
+	NativeRoute    *residentTrainingRouteCheck  `json:"nativeRoute,omitempty"`
+	RouteReasons   []residentStallAttempt       `json:"nativeRouteReasons,omitempty"`
+	AbuPractice    residentAbuPracticeCheck     `json:"abuPractice"`
+	ProtectedTrial *residentProtectedTrialCheck `json:"protectedWalkingTrial,omitempty"`
+	BattlePets     []residentBattleReadiness    `json:"battlePets,omitempty"`
 }
 
 func residentStallPlanningSkills(stall residentStall, hasProtectedItems bool) ([]residentPlanningSkill, bool) {
@@ -58,7 +65,7 @@ func residentStallPlanningSkills(stall residentStall, hasProtectedItems bool) ([
 // These checks run only when handing a qualifying stall to the planner. Use
 // the ordinary eligibility rules so a model cannot price or authorize actions.
 func (w *World) residentReadTrainingChecks(e *entity) *residentTrainingChecks {
-	checks := &residentTrainingChecks{}
+	checks := &residentTrainingChecks{ProtectedTrial: w.residentReadProtectedTrial(e)}
 	var blockedRoutes []residentStallAttempt
 	if option, ok := w.inspectResidentNativeTraining(e, &blockedRoutes); ok {
 		checks.NativeRoute = &residentTrainingRouteCheck{
@@ -84,4 +91,24 @@ func (w *World) residentReadTrainingChecks(e *entity) *residentTrainingChecks {
 		})
 	}
 	return checks
+}
+
+// This reports a verified walking return, including when the same native
+// checks only pass after a clinic visit. Scheduling remains with the resident.
+func (w *World) residentReadProtectedTrial(e *entity) *residentProtectedTrialCheck {
+	r := e.aiActor.resident
+	if e.floor != fishingVillage || !r.training.gateLayover || r.training.abuTrial != nil ||
+		r.supportAssembly != nil || !e.eventNow(28) || !w.hasItem(e, 2507) {
+		return nil
+	}
+	check := residentProtectedTrialCheck{DestinationFloor: residentAbuTrialFloor, MaxBattles: residentAbuTrialLimit}
+	if _, trial := w.residentAbuTrialOffer(e); trial != nil && trial.walkBack {
+		return &check
+	}
+	pet := w.petAt(e, e.pets.Battle)
+	if pet == nil || !w.residentAbuTrialNeedsPetTreatment(e, pet) {
+		return nil
+	}
+	check.NeedsPetClinic = true
+	return &check
 }
