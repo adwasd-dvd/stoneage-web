@@ -109,6 +109,10 @@ func (w *World) assistStationary(e *entity, next *time.Time) {
 }
 
 func (w *World) tickAssistRecovery(e *entity) bool {
+	return w.useWaterBreathAssist(e) || w.tickFieldRecovery(e)
+}
+
+func (w *World) tickFieldRecovery(e *entity) bool {
 	policy, state := e.fieldRecoveryPolicy()
 	if policy.pauseBelow > 0 {
 		threshold := policy.pauseBelow
@@ -123,7 +127,7 @@ func (w *World) tickAssistRecovery(e *entity) bool {
 		policy.healHP = max(policy.healHP, policy.resumeAt)
 		policy.petHP = max(policy.petHP, policy.resumeAt)
 	}
-	healed := w.useWaterBreathAssist(e) || w.recoverWithAssist(e, policy)
+	healed := w.recoverWithAssist(e, policy)
 	w.reportEncounterRecovery(e, state, healed)
 	return healed
 }

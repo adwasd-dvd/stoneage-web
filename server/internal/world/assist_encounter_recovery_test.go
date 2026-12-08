@@ -27,6 +27,8 @@ func TestWildEncounterRecoveryUsesEachActorsPolicy(t *testing.T) {
 				})
 			}
 			w.Do(func() {
+				now := w.now()
+				w.now = func() time.Time { return now }
 				e := w.players[id]
 				var run *residentScriptRun
 				if resident {
@@ -47,7 +49,7 @@ func TestWildEncounterRecoveryUsesEachActorsPolicy(t *testing.T) {
 					w.startResidentScript(e, &activities.Script{ID: "assist-recovery", Code: [][]string{
 						{"set", "自动恢复", "1", "0", "0", "0", "0", "1", "40", "80"},
 						{"set", encounter, "1"},
-						{"delay", "60000"},
+						{"encounter", "1"},
 					}})
 					w.stepResidentScript(e)
 					run = profile.resident.script
@@ -99,10 +101,32 @@ func TestWildEncounterRecoveryUsesEachActorsPolicy(t *testing.T) {
 					}
 				}
 				_, hold := e.fieldRecoveryPolicy()
+				if resident {
+					// Resident scheduling can heal before a wild opportunity. The first
+					// partial heal must leave the hold active until the upper goal.
+					triggerHP := (w.petMaxHP(pet)*pause + 99) / 100
+					pet.HP = triggerHP - 1
+					e.inv[data.EquipSlot(spirit.Type)] = w.newItem(spirit)
+					if !w.prepareAIResident(e) || !hold.paused || pet.HP < triggerHP || pet.HP >= goal {
+						t.Errorf("ordinary resident preparation must latch a hold before partially healing, HP=%d state=%+v", pet.HP, hold)
+						return
+					}
+					e.inv[data.EquipSlot(spirit.Type)] = nil
+					e.char.MP = 1000
+				}
 				attempt()
 				if e.fight != nil || !hold.paused || hold.reason != "no_recovery" {
 					t.Errorf("shortage must keep the selected mode on hold, got %+v", hold)
 					return
+				}
+				if resident {
+					w.stepResidentScript(e)
+					now = now.Add(6 * time.Minute)
+					w.stepResidentScript(e)
+					if e.aiActor.resident.script != run || run.pc != 2 || run.retries != 0 {
+						t.Error("held encounter must retain the script frame and wait instead of timing out")
+						return
+					}
 				}
 				if !resident {
 					if status, ok := find[*proto.AssistEncounterRecovery](client.take()); !ok || !status.Paused || status.Reason != "no_recovery" {
@@ -144,6 +168,12 @@ func TestWildEncounterRecoveryUsesEachActorsPolicy(t *testing.T) {
 				attempt()
 				if e.fight == nil || hold.paused {
 					t.Errorf("selected mode did not resume at its recovery goal, HP=%d state=%+v", pet.HP, hold)
+				}
+				if resident {
+					w.stepResidentScript(e)
+					if e.aiActor.resident.script != run || !now.Before(run.waitUntil) || !now.Before(run.expires) {
+						t.Error("resuming the held encounter must restore the remaining wait")
+					}
 				}
 				if !resident {
 					if status, ok := find[*proto.AssistEncounterRecovery](client.take()); !ok || status.Paused || status.Reason != "" {

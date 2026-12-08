@@ -994,7 +994,7 @@ func (w *World) prepareAIResident(e *entity) bool {
 		e.floor == r.circuit.villageFloor || e.floor == r.circuit.homeFloor)
 	recoverHP := hurt || preparing && e.char.HP >= 0 && e.char.HP*5 < hp*4
 	if run := r.script; run != nil && run.recovery != nil {
-		if w.recoverWithAssist(e, *run.recovery) {
+		if w.tickFieldRecovery(e) {
 			return true
 		}
 	} else if w.prepareResidentFieldRecovery(e, hp, recoverHP, depleted, preparing) {

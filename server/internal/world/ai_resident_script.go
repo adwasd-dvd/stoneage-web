@@ -168,6 +168,7 @@ type residentScriptRun struct {
 	suppressWaterBreath        bool
 	recovery                   *fieldRecovery
 	encounterRecovery          encounterRecoveryState
+	encounterPausedAt          time.Time
 	catchNames                 string
 	catchLevel, catchHP        int
 }
@@ -274,6 +275,10 @@ func (w *World) stepResidentScript(e *entity) bool {
 		}
 		run.observedFloor = e.floor
 	}()
+	_, encounterRecovery := e.fieldRecoveryPolicy()
+	if run.holdWildBattleWait(now, encounterRecovery.paused) {
+		return true
+	}
 	if !now.Before(run.expires) {
 		if w.resolveResidentActivityDeadline(e, run) {
 			return r.script != nil
