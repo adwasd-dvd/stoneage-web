@@ -2,6 +2,7 @@ package world
 
 import (
 	"testing"
+	"time"
 
 	"sa/server/internal/activities"
 	"sa/server/internal/data"
@@ -130,5 +131,59 @@ func TestSharedReturnHomeWithQuestItems(t *testing.T) {
 				})
 			})
 		}
+	}
+}
+
+func TestResidentReturnHomeButtonClearsPriorNPCContext(t *testing.T) {
+	for _, blocked := range []bool{false, true} {
+		name := "same_floor_success"
+		if blocked {
+			name = "protected_item"
+		}
+		t.Run(name, func(t *testing.T) {
+			w, _, game := setup(t)
+			w.Do(func() {
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Error(err)
+					return
+				}
+				profile := w.aiActors.profiles[aiCompanionProfiles]
+				record := data.Hometowns[1]
+				e := w.placeAIActor(profile, record.Floor, record.X, record.Y)
+				if e == nil {
+					t.Error("could not place resident on its record floor")
+					return
+				}
+				e.char.Hometown, e.char.Elder = 1, -1
+				e.inv = &inventory{}
+				if blocked {
+					e.inv[data.EquipSlots] = w.newItem(game.Items[2507])
+				}
+				now := w.now()
+				w.now = func() time.Time { return now }
+				w.startResidentScript(e, &activities.Script{ID: "recall-dialog", Code: [][]string{
+					{"button", "记录点"}, {"waitdlg", "新的对话", "1", "1"},
+				}})
+				run := profile.resident.script
+				run.lastNPC = residentNPCResult{npc: "上一位 NPC", text: "旧窗口", refused: "上一条拒绝"}
+				e.residentNPC = &residentNPCResult{text: "旧捕获"}
+				w.stepResidentScript(e)
+				if run.lastNPC != (residentNPCResult{}) || e.residentNPC != nil {
+					t.Errorf("recall button retained old NPC context: last=%+v capture=%+v", run.lastNPC, e.residentNPC)
+				}
+				if blocked {
+					if run.pc != 0 || run.retryReason != "携带的物品使你无法回纪录点！" {
+						t.Errorf("blocked button must report native reason, pc=%d reason=%q", run.pc, run.retryReason)
+					}
+					return
+				}
+				w.stepResidentScript(e)
+				now = now.Add(2 * time.Second)
+				w.stepResidentScript(e)
+				if run.pc != 1 || run.retryReason != "NPC 回应与脚本预期不符" {
+					t.Errorf("waitdlg must time out without prior NPC text, pc=%d reason=%q", run.pc, run.retryReason)
+				}
+			})
+		})
 	}
 }

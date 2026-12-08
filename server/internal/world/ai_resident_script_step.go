@@ -254,22 +254,26 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 		if label == "任务日志" {
 			break // Native task conditions read the real journal directly.
 		}
-		if label == "记录点" || label == "返回记录点" {
-			if block := w.tryReturnHome(e); block != returnHomeAllowed {
-				return fail(block.message())
-			}
-			return native()
-		}
 		if run.rejectedNPCReply == run.residentScriptFrame {
 			return fail(run.retryReason)
 		}
+		var recallBlock returnHomeBlock
 		return w.runResidentNPCAction(e, run, "当前原生窗口没有相应按钮或选项", func() bool {
+			if label == "记录点" || label == "返回记录点" {
+				recallBlock = w.tryReturnHome(e)
+				return recallBlock == returnHomeAllowed
+			}
 			ok := w.residentScriptButton(e, label)
 			if ok && e.residentNPC.refused != "" {
 				run.rejectedNPCReply = run.residentScriptFrame
 			}
 			return ok
-		}, native, fail)
+		}, native, func(reason string) bool {
+			if recallBlock != returnHomeAllowed {
+				reason = recallBlock.message()
+			}
+			return fail(reason)
+		})
 	case "useitem":
 		if !w.residentScriptUseItem(e, a) {
 			return fail("找不到道具，或其用途需要单独核对")
