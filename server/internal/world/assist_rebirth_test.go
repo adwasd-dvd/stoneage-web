@@ -283,3 +283,42 @@ func TestPlayerRebirthDepartsOtherHometownsWithNativeFeather(t *testing.T) {
 		})
 	}
 }
+
+func TestResidentFifthRebirthHandsOverFourGuardians(t *testing.T) {
+	w, db, game := setup(t)
+	c := newChar(t, db, "fifth-rebirth", spiritKingFloor, 31, 28)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		e.char.Level, e.char.Trans, e.char.Points = 100, 4, 0
+		for _, event := range transNeedEvents {
+			e.setEventDone(event)
+		}
+		horse := w.petFromEnemy(game.Battle.Enemies[1797])
+		e.pets.Pets[0] = horse
+		for i, kind := range transGuardians {
+			if got := residentMissingRebirthGuardian(e); got != kind {
+				t.Errorf("next guardian %d, want %d", got, kind)
+				return
+			}
+			e.pets.Pets[4-i] = &Pet{TempNo: kind, Level: 50}
+		}
+		if residentMissingRebirthGuardian(e) != 0 {
+			t.Error("four guardians should qualify")
+			return
+		}
+		npc := w.residentRebirthNPC(e)
+		if npc == nil || !w.runCharacterRebirthDialogue(e, npc) {
+			t.Error("fifth rebirth dialogue failed")
+			return
+		}
+		if e.char.Trans != 5 || e.char.Level != 1 || e.pets.Pets[0] != horse || e.floor == spiritKingFloor {
+			t.Errorf("unexpected handover result: trans=%d level=%d floor=%d", e.char.Trans, e.char.Level, e.floor)
+		}
+		for _, kind := range transGuardians {
+			if transFindPet(e, func(p *Pet) bool { return p.TempNo == kind }) >= 0 {
+				t.Errorf("guardian %d was not handed over", kind)
+			}
+		}
+	})
+}
