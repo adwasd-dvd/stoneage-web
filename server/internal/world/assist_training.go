@@ -283,8 +283,8 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 				}
 				return
 			case w.trainingCampaignAtStop(e):
-				if !w.returnHome(e) {
-					w.pausePlayerAssistTask(e, "无法回记录点换区，请处理返回限制后继续")
+				if block := w.tryReturnHome(e); block != returnHomeAllowed {
+					w.pausePlayerAssistTask(e, block.message())
 				}
 				return
 			}
