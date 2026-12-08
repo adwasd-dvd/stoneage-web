@@ -2358,7 +2358,8 @@
             407
           ],
           "Action": "exchange",
-          "NPC": "poru/titan"
+          "NPC": "poru/titan",
+          "Checkpoints": [[274, 367], [295, 391], [314, 410], [377, 410], [435, 407]]
         },
         "Phase": "accept"
       },
@@ -2383,7 +2384,9 @@
             316
           ],
           "Action": "exchange",
-          "NPC": "poru/mary02"
+          "NPC": "poru/mary02",
+          "Mobile": true,
+          "Checkpoints": [[435, 407], [377, 410], [314, 410], [295, 391], [295, 367], [274, 351], [283, 337], [303, 316]]
         },
         "FreeBag": 1
       },
@@ -2409,7 +2412,9 @@
             316
           ],
           "Action": "exchange",
-          "NPC": "poru/mary02"
+          "NPC": "poru/mary02",
+          "Mobile": true,
+          "Checkpoints": [[435, 407], [377, 410], [314, 410], [295, 391], [295, 367], [274, 351], [283, 337], [303, 316]]
         },
         "FreeBag": 1
       },
@@ -2439,7 +2444,8 @@
             407
           ],
           "Action": "exchange",
-          "NPC": "poru/titan"
+          "NPC": "poru/titan",
+          "Checkpoints": [[274, 367], [295, 391], [314, 410], [377, 410], [435, 407]]
         },
         "FreeBag": 1
       },
