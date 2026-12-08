@@ -1316,44 +1316,50 @@ func TestFixedResidentAzureAfterAccept(t *testing.T) {
 	if catalog == "" {
 		t.Skip("requires the native script catalog")
 	}
-	w, _, game := setup(t)
-	w.Do(func() {
-		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
-			t.Error(err)
-			return
-		}
-		w.EnableAIResidentExpeditions()
-		w.EnableFixedResidentLevelingCampaign()
-		if _, err := w.LoadAIResidentScripts(catalog); err != nil {
-			t.Error(err)
-			return
-		}
-		w.Rules.EncounterRate = 0
-		p := w.aiActors.profiles[aiCompanionProfiles]
-		p.key = "ai-player:v1:1:reef"
-		e := w.placeAIActor(p, 3400, 63, 71)
-		e.char.Level, e.char.Trans, e.char.Gold = 103, 2, 99600
-		e.setEventDone(4)
-		e.setEventDone(40)
-		e.setEventDone(39)
-		e.setEventNow(46)
-		e.inv[data.EquipSlots] = w.newItem(game.Items[13045])
-		now := w.now()
-		w.now = func() time.Time { return now }
-		for range 600 {
-			now = now.Add(time.Second)
-			e.stepTokens = 2
-			if w.hasItem(e, 2768) {
-				break
-			}
-			if p.resident.script != nil {
-				w.stepResidentScript(e)
-			} else {
-				w.stepAIResident(e)
-			}
-		}
-		if !w.hasItem(e, 2768) || e.char.Gold != 99600 {
-			t.Errorf("Azure water after acceptance: floor=%d pos=(%d,%d) gold=%d goal=%s", e.floor, e.x, e.y, e.char.Gold, p.goal)
-		}
-	})
+	for _, start := range []struct{ floor, x, y int }{{3400, 63, 71}, {31301, 6, 64}} {
+		t.Run(fmt.Sprint(start.floor), func(t *testing.T) {
+			w, _, game := setup(t)
+			w.Do(func() {
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Error(err)
+					return
+				}
+				w.EnableAIResidentExpeditions()
+				w.EnableFixedResidentLevelingCampaign()
+				if _, err := w.LoadAIResidentScripts(catalog); err != nil {
+					t.Error(err)
+					return
+				}
+				w.Rules.EncounterRate = 0
+				p := w.aiActors.profiles[aiCompanionProfiles]
+				p.key = "ai-player:v1:1:reef"
+				e := w.placeAIActor(p, start.floor, start.x, start.y)
+				e.char.Level, e.char.Trans, e.char.Gold = 103, 2, 99600
+				e.setEventDone(4)
+				e.setEventDone(40)
+				e.setEventDone(39)
+				e.setEventNow(46)
+				if start.floor == 3400 {
+					e.inv[data.EquipSlots] = w.newItem(game.Items[13045])
+				}
+				now := w.now()
+				w.now = func() time.Time { return now }
+				for range 600 {
+					now = now.Add(time.Second)
+					e.stepTokens = 2
+					if w.hasItem(e, 2768) {
+						break
+					}
+					if p.resident.script != nil {
+						w.stepResidentScript(e)
+					} else {
+						w.stepAIResident(e)
+					}
+				}
+				if !w.hasItem(e, 2768) || e.char.Gold != 99600 {
+					t.Errorf("Azure water after acceptance: floor=%d pos=(%d,%d) gold=%d goal=%s", e.floor, e.x, e.y, e.char.Gold, p.goal)
+				}
+			})
+		})
+	}
 }
