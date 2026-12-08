@@ -524,7 +524,10 @@ def resident_story(events):
         elif kind == "转生":
             m = REBIRTH.search(text)
             if m and int(m[1]) != trans:
-                trans = int(m[1])
+                # Rebirth sends the character back to Lv.1: plot the drop at
+                # the rebirth time, even before the next level-up arrives.
+                trans, level = int(m[1]), 1
+                curve.append([at, level, trans])
                 rebirth = True
             else:
                 rebirth = False

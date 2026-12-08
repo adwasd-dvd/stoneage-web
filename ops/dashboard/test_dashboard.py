@@ -342,3 +342,19 @@ class DashboardTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ResidentStoryTest(unittest.TestCase):
+    def test_rebirth_drops_curve_at_rebirth_time(self):
+        events = [
+            {"at": 100, "kind": "存档基线", "text": "开始记录履历 · Lv.101 · 0 转 · 原存档宠物：甲"},
+            {"at": 200, "kind": "升级", "text": "Lv.101 → Lv.102"},
+            {"at": 300, "kind": "转生", "text": "Lv.102 完成第 1 次转生 · 回到 Lv.102，等六转满级核算用时与点数"},
+            {"at": 300, "kind": "转生", "text": "Lv.102 完成人物第 1 转 · +35 行为分"},
+        ]
+        story = dashboard.resident_story(events)
+        self.assertEqual(story["curve"][-1], [300, 1, 1])
+        self.assertEqual(story["days"][0]["rebirths"], 1)
+        events.append({"at": 400, "kind": "升级", "text": "Lv.1 → Lv.5"})
+        curve = dashboard.resident_story(events)["curve"]
+        self.assertEqual(curve[-2:], [[300, 1, 1], [400, 5, 1]])
