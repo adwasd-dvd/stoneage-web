@@ -385,7 +385,8 @@ type Event struct {
 	// 能力变化（Kind StatChange）
 	Stat, StatVal int
 
-	Recoil *NeedleRecoil // Additional damage dealt to the attacker by 针刺外皮.
+	Recoil          *NeedleRecoil // Additional damage dealt to the attacker by 针刺外皮.
+	ActorWakeStatus *int          // BM for a sleeping attacker injured by a redirected hit.
 	// 道具用掉了（item.go，不送给客户端）：Consume 一个、ConsumeAll 整叠
 	Consume, ConsumeAll bool `json:"-"`
 	// 攻击魔法放动画的位置（attmagic.bin）："攻击方式|时间差|显示方式|x|y"
@@ -1207,7 +1208,7 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	case dmg > 0 && d.Reflect > 0 && !a.throwing():
 		d.Reflect--
 		a.HP -= dmg
-		a.status[StSleep] = 0
+		e.recordAttackerWake(a)
 		if a.HP <= 0 {
 			a.HP, a.KilledBy = 0, d.Slot
 		}

@@ -13,6 +13,7 @@ func TestPhysicalDamageReactionWakesOnlyDamagedFighter(t *testing.T) {
 		{name: "protection blocks injury", result: Vanished, asleepTarget: true},
 		{name: "absorption heals instead", result: Absorbed, asleepTarget: true},
 		{name: "mirror damages the caster", result: Reflected, asleepTarget: true, actorHurt: true},
+		{name: "trap damages the attacker", result: Trapped, asleepTarget: true, actorHurt: true},
 		{name: "a protected hit also leaves a sleeping actor alone", result: Vanished, asleepActor: true, asleepTarget: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -29,6 +30,11 @@ func TestPhysicalDamageReactionWakesOnlyDamagedFighter(t *testing.T) {
 				d.Absorb = 1
 			case Reflected:
 				d.Reflect = 1
+			case Trapped:
+				d.professionTrapTurns, d.professionTrapDamage = 1, 50
+			}
+			if tc.actorHurt {
+				a.status[StSars] = 3
 			}
 			if !tc.actorHurt && !tc.asleepActor {
 				a.status[StSleep] = 0
@@ -38,6 +44,13 @@ func TestPhysicalDamageReactionWakesOnlyDamagedFighter(t *testing.T) {
 				(a.status[StSleep] > 0) != tc.asleepActor || (a.HP < 400) != tc.actorHurt ||
 				event.Status != d.Status() {
 				t.Fatalf("incorrect post-hit states: event=%+v hp=%d/%d status=%d/%d", event, a.HP, d.HP, a.Status(), d.Status())
+			}
+			if tc.actorHurt {
+				if event.ActorWakeStatus == nil || *event.ActorWakeStatus != StSars || event.Status != StSleep {
+					t.Fatalf("expected an attacker wake event retaining both remaining ailments: %+v", event)
+				}
+			} else if event.ActorWakeStatus != nil {
+				t.Fatalf("an uninjured attacker must not receive a wake event: %+v", event)
 			}
 		})
 	}
