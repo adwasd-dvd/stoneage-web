@@ -240,7 +240,11 @@ func (w *World) residentCombatTarget(e *entity, player *battle.Fighter, protect 
 	ft := e.fight
 	pet := ft.b.F[ft.slot+5]
 	if owned := w.petAt(e, ft.pet); owned != nil && pet.Alive() {
-		petReliable = w.petLoyalty(e, owned) >= 70 && pet.HP*3 >= pet.MaxHP
+		minimumLoyalty := 70
+		if residentCampaignTrainingRequiresReliablePet(e) {
+			minimumLoyalty = residentReliableTrainingLoyalty
+		}
+		petReliable = w.petLoyalty(e, owned) >= minimumLoyalty && pet.HP*3 >= pet.MaxHP
 	}
 	slot, best, count := -1, 0, 0
 	canFinish = false
@@ -333,9 +337,13 @@ func (w *World) residentTrainingLoadout(e *entity) residentTrainingLoadout {
 	if w.residentHasHealingSpirit(e) {
 		loadout.Sustain += 20
 	}
+	minimumLoyalty := residentSafeBattleLoyalty
+	if residentCampaignTrainingRequiresReliablePet(e) {
+		minimumLoyalty = residentReliableTrainingLoyalty
+	}
 	if slot := e.pets.Battle; w.residentBattlePetAvailable(e, slot) {
 		pet := w.petAt(e, slot)
-		if w.petLoyalty(e, pet) >= residentSafeBattleLoyalty {
+		if w.petLoyalty(e, pet) >= minimumLoyalty {
 			derived, _ := w.petDerive(pet)
 			loadout.PetAttack, loadout.PetDefense, loadout.PetHealth = derived.Atk, derived.Def, derived.HP
 			loadout.Sustain += w.residentPetHealPower(pet)

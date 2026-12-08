@@ -5,6 +5,26 @@ import (
 	"sa/server/internal/data"
 )
 
+const residentReliableTrainingLoyalty = 80
+
+// Campaign residents should not take an unreliable pet into a character-level
+// training fight. At loyalty 80 the native battle check always follows orders;
+// below that, even a healthy high-stat pet can randomize attacks or skills.
+func residentCampaignTrainingRequiresReliablePet(e *entity) bool {
+	if e == nil || e.aiActor == nil || e.aiActor.resident == nil || e.char.Level >= 70 || e.aiActor.resident.returning {
+		return false
+	}
+	if e.aiActor.key != "ai-player:v1:1:reef" && e.aiActor.key != "ai-player:v1:1:shell" {
+		return false
+	}
+	r := e.aiActor.resident
+	if r.intent.Goal == "pet" || r.intent.Goal == "quest" || r.intent.Goal == "market" {
+		return false
+	}
+	return r.intent.Goal == "train" || r.intent.Goal == "team" || r.training.assigned ||
+		r.nativeRouteID != "" || r.trainingRoute != nil
+}
+
 func visiblePetGrowthValue(growth []int) int {
 	return 5*growth[0] + 4*growth[1] + 2*growth[2] + growth[3]
 }
@@ -58,6 +78,10 @@ func (w *World) residentBattlePetValue(e *entity, pet *Pet) int {
 
 func (w *World) improveResidentBattlePet(e *entity) {
 	r := e.aiActor.resident
+	minimumLoyalty := residentSafeBattleLoyalty
+	if residentCampaignTrainingRequiresReliablePet(e) {
+		minimumLoyalty = residentReliableTrainingLoyalty
+	}
 	if r.practicePet != nil {
 		if r.intent.Goal == "pet" && r.practicePet == w.petAt(e, e.pets.Battle) &&
 			(w.residentPetPracticeOffer(e) == e.pets.Battle || w.residentAbuPetPractice(e).target > 0) {
@@ -89,7 +113,8 @@ func (w *World) improveResidentBattlePet(e *entity) {
 	if compareTempo {
 		ownSpeed, _ = w.residentMeleeSpeeds(e)
 	}
-	if pet := w.petAt(e, current); pet != nil && pet.HP > 0 && !pet.Away && !pet.Guard && !residentKeepsMarefia(pet) {
+	if pet := w.petAt(e, current); pet != nil && pet.HP > 0 && !pet.Away && !pet.Guard && !residentKeepsMarefia(pet) &&
+		w.petLoyalty(e, pet) >= minimumLoyalty {
 		before = w.residentBattlePetValue(e, pet)
 		if compareTempo {
 			beforeAffinity = w.residentMeleePetAffinity(e, pet, ownSpeed)
@@ -98,7 +123,8 @@ func (w *World) improveResidentBattlePet(e *entity) {
 	slot, best := current, before
 	bestFit, bestAffinity := before*(1000+beforeAffinity)/1000, beforeAffinity
 	for index, pet := range e.pets.Pets {
-		if index == current || !w.residentBattlePetAvailable(e, index) || pet.HP*2 < w.petMaxHP(pet) ||
+		if index == current || !w.residentBattlePetAvailable(e, index) || w.petLoyalty(e, pet) < minimumLoyalty ||
+			pet.HP*2 < w.petMaxHP(pet) ||
 			preserveSeaReadiness && !w.residentSeaPetRouteReady(e, index) {
 			continue
 		}
