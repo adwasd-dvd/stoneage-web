@@ -291,6 +291,10 @@ export class BattleScreen {
   join(m: S2CBattleJoin) {
     const added: Fighter[] = [];
     for (const f of m.fighters) {
+      // A rescuer without a pet can reuse a departed player's position.
+      if (f.slot < 5 && this.fighters.has(f.slot) && !m.fighters.some((member) => member.slot === f.slot + 5)) {
+        this.fighters.delete(f.slot + 5);
+      }
       const a = new Fighter(f);
       const off = f.slot < 10 ? 300 : -300;
       a.x += off; a.y += off;

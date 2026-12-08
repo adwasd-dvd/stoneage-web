@@ -51,3 +51,13 @@ originalBattle.end = { result: "win" };
 startBattle(packet);
 assert.equal(finishes, 1);
 assert.equal(env.battle.packet, packet, "the whole party must receive the next fight before its first turn");
+
+// The old positions may still be visible to participants who haven't played
+// the departure animation. Joining with no pet must retire the old pet.
+const existing = { fighters: new Map([[2, { old: true }], [7, { old: true }], [8, { other: true }]]), queue: [] };
+BattleScreen.prototype.join.call(existing, { fighters: [{ slot: 2, name: "rescuer" }] });
+assert.equal(existing.fighters.get(2).f.name, "rescuer");
+assert.equal(existing.fighters.has(7), false, "a pet from the departed player must not remain");
+assert.equal(existing.fighters.get(8).other, true);
+BattleScreen.prototype.join.call(existing, { fighters: [{ slot: 2, name: "second rescuer" }, { slot: 7, name: "new pet" }] });
+assert.equal(existing.fighters.get(7).f.name, "new pet");

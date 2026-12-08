@@ -457,6 +457,18 @@ func (b *Battle) Add(f *Fighter) {
 	b.F[f.Slot] = f
 }
 
+// ReleasePlayerSlots frees the player and pet positions after their progress
+// has settled. A later rescuer at either position cannot inherit their kills.
+func (b *Battle) ReleasePlayerSlots(playerSlot int) {
+	petSlot := playerSlot + 5
+	b.F[playerSlot], b.F[petSlot] = nil, nil
+	for _, f := range b.F {
+		if f != nil && (f.KilledBy == playerSlot || f.KilledBy == petSlot) {
+			f.KilledBy, f.KilledRide = -1, false
+		}
+	}
+}
+
 // rand 是原版的 RAND(x, y) 宏：x + (int)((y - x + 1) × [0,1))，参数可以是小数。
 func (b *Battle) rand(x, y float64) float64 {
 	if y < x {

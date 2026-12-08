@@ -496,6 +496,7 @@ func (w *World) battleTimeout(room *battleRoom) {
 			pf.Escaped = true
 		}
 		w.endMember(m, -1)
+		room.b.ReleasePlayerSlots(ft.slot)
 	}
 	if len(room.members) == 0 {
 		if room.timer != nil {
@@ -738,10 +739,7 @@ func (w *World) resolveTurn(room *battleRoom) {
 		slot := m.fight.slot
 		room.removeMember(m)
 		w.endMember(m, -1)
-		room.b.F[slot].Escaped = true
-		if pet := room.b.F[slot+5]; pet != nil {
-			pet.Escaped = true
-		}
+		room.b.ReleasePlayerSlots(slot)
 	}
 	w.activateBattleRescues(room)
 	if room.pvp {
@@ -760,8 +758,10 @@ func (w *World) resolveTurn(room *battleRoom) {
 		if room.pvp && p.Escaped {
 			w.duelEscape(room, m)
 		}
+		slot := m.fight.slot
 		room.removeMember(m)
 		w.endMember(m, -1)
+		room.b.ReleasePlayerSlots(slot)
 		if p.Flown {
 			w.flownHome(m)
 		}
@@ -1333,6 +1333,7 @@ func (w *World) abandonBattle(e *entity) {
 		e.char.Pets = e.pets.String()
 	}
 	e.fight = nil
+	room.b.ReleasePlayerSlots(ft.slot)
 	w.saveProgress(e)
 	switch {
 	case len(room.members) == 0:
