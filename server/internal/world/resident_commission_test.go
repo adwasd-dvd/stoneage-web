@@ -1,7 +1,10 @@
 package world
 
 import (
+	"context"
 	"encoding/json"
+	"io"
+	"log/slog"
 	"sa/server/internal/battle"
 	"sa/server/internal/proto"
 	"sa/server/internal/store"
@@ -47,6 +50,47 @@ func TestResidentCaptureAgreement(t *testing.T) {
 		}
 
 	})
+}
+
+type commissionCancelStore struct {
+	store.Store
+	order store.Commission
+	err   error
+}
+
+func (s commissionCancelStore) ActiveCommission(context.Context, string) (store.Commission, error) {
+	return s.order, nil
+}
+
+func (s commissionCancelStore) AdvanceCommission(context.Context, int64, string, string) (bool, error) {
+	return false, s.err
+}
+
+func TestResidentCommissionCancelDistinguishesStorageFailure(t *testing.T) {
+	order := store.Commission{ID: 1, Player: 2, State: "accepted"}
+	player := &entity{char: store.Character{ID: order.Player, Gold: 1000}}
+	resident := &entity{aiActor: &aiActorProfile{key: "resident", commission: order}}
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"deadline", context.DeadlineExceeded, "暂时没能取消委托，请稍后再试。"},
+		{"changed state", nil, "委托状态有变，再查一下吧。"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := &World{
+				db:  commissionCancelStore{order: order, err: tc.err},
+				log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+			}
+			if got := w.residentCommissionReply(player, resident, nil, "取消委托"); got != tc.want {
+				t.Fatalf("reply = %q, want %q", got, tc.want)
+			}
+			if resident.aiActor.commission != order || player.char.Gold != 1000 {
+				t.Fatal("a failed cancellation changed the local order or charged the player")
+			}
+		})
+	}
 }
 
 func TestResidentCommissionMeetingMail(t *testing.T) {

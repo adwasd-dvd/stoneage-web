@@ -979,7 +979,18 @@ func (w *World) aiBattleCommands(e *entity) {
 		if !deferOptionalCapture {
 			baby = w.residentCommissionCaptureTarget(e, player)
 			if baby < 0 {
-				backup = w.residentBackupCaptureTarget(e, player)
+				if e.floor == 32004 && e.party == nil && !ft.room.pvp && ft.room.npc == nil && ft.room.onEnd == nil &&
+					w.residentSeeksFirstGuardian(e) && p.resident.script == nil {
+					for i, enemy := range ft.b.F {
+						if enemy.Alive() && enemy.Enemy() && enemy.Seed != nil && enemy.Seed.TempNo == transGuardians[0] && w.canCapture(e, enemy) {
+							backup = i
+							break
+						}
+					}
+				}
+				if backup < 0 {
+					backup = w.residentBackupCaptureTarget(e, player)
+				}
 			}
 			if baby < 0 && backup < 0 {
 				baby = w.residentBabyTarget(e, player)

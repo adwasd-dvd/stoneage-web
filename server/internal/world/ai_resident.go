@@ -309,7 +309,50 @@ func (w *World) stepAIResident(e *entity) {
 	if w.aiActors.adaptiveTraining && w.stepResidentCommittedAbuPractice(e) {
 		return
 	}
+	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && (w.prepareResidentGuardianSlot(e) || w.approachResidentFirstGuardian(e)) {
+		return
+	}
+	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && e.char.Level >= 90 &&
+		e.char.Trans == 0 && !(e.eventDone(40) && e.eventDone(39) && e.eventDone(46) && e.eventDone(42)) && r.script == nil && e.party == nil &&
+		!residentHasFreight(e) {
+		quest, event := "shinku-cave", 40
+		if e.eventDone(40) && e.eventDone(39) && e.eventDone(46) {
+			quest, event = "genou-cave", 42
+		} else if e.eventDone(40) && e.eventDone(39) {
+			quest, event = "hekisei-cave", 46
+		} else if e.eventDone(40) {
+			quest, event = "ruri-cave", 39
+		}
+		// Both cave trips land in Kikaka. Keep the chosen quest through its
+		// first native conversation instead of bidding for unrelated travel.
+		if e.floor == 3400 && quest == "hekisei-cave" && !e.eventNow(event) &&
+			!r.returning && !e.busy() && w.runResidentScoredAction(e, residentBid{Goal: "quest", Quest: quest}) {
+			return
+		}
+		if quest == "genou-cave" && (e.eventNow(41) || e.floor == 1400) &&
+			!r.returning && !e.busy() && w.runResidentScoredAction(e, residentBid{Goal: "quest", Quest: quest}) {
+			return
+		}
+		if quest == "hekisei-cave" && e.floor == 5000 && e.eventNow(event) &&
+			!w.hasItem(e, 2768) && !w.hasItem(e, 2769) && !r.returning && !e.busy() &&
+			w.runResidentScoredAction(e, residentBid{Goal: "quest", Quest: quest}) {
+			return
+		}
+		if e.floor == fishingVillage && w.pursueResidentActivity(e, quest) {
+			return
+		}
+		if e.floor == fishingOutskirts && (!e.eventNow(event) || quest == "hekisei-cave") && !r.returning && !e.busy() {
+			door := r.circuit.returnVillage[r.doorOffset]
+			if max(abs(e.x-door.x), abs(e.y-door.y)) <= 8 &&
+				w.walkPublicResidentExitWithin(e, door, "回渔村准备转生前置任务", 16) {
+				return
+			}
+		}
+	}
 	if w.aiActors.adaptiveTraining && w.fixedResidentLeveling(e) {
+		if w.stepCampaignYearBeastTransport(e) {
+			return
+		}
 		if slot := w.residentCampaignYearBeast(e); slot >= 0 &&
 			e.floor != fishingOutskirts && e.floor != r.circuit.villageFloor && e.floor != r.circuit.homeFloor {
 			if !r.returning {
@@ -320,6 +363,18 @@ func (w *World) stepAIResident(e *entity) {
 			if w.travelAIResident(e) {
 				return
 			}
+		}
+		if w.residentCampaignYearBeast(e) >= 0 &&
+			(e.floor == fishingOutskirts || e.floor == r.circuit.villageFloor || e.floor == r.circuit.homeFloor) &&
+			(r.nativeRouteID != "" || r.trainingRoute != nil) {
+			// A retreat from an unsuitable expedition can leave its route selected.
+			// That route makes residentPetPracticeOffer reject the year-beast, so
+			// the resident immediately walks back into the same expedition loop.
+			r.nativeRouteID, r.nativeRouteStep, r.trainingRoute, r.trainingRouteStep = "", 0, nil, 0
+			r.nativeRouteCaptureStop, r.returning = false, false
+			r.path, r.destination = nil, aiWaypoint{}
+			w.recordAIProfile(p, "练宠计划", "回到安全区后清除旧练级路线，优先培养随队年兽")
+			w.saveAIActor(e)
 		}
 		if slot := w.residentPetPracticeOffer(e); slot >= 0 {
 			pet := e.pets.Pets[slot]
@@ -1190,6 +1245,37 @@ func (w *World) resetResidentAtRecordPoint(e *entity, reason string) {
 	r.path, r.destination, r.blockedWalk = nil, aiWaypoint{}, 0
 	w.recordAIProfile(e.aiActor, "路线恢复", reason)
 	w.saveAIActor(e)
+}
+
+// During the fixed year-beast campaign, discard the demonstrated route pass
+// or any original-rule recall blocker after an impossible quest route is
+// abandoned. This never runs during ordinary quest or route execution.
+func (w *World) discardResidentYearBeastRecallItems(e *entity) bool {
+	r := e.aiActor.resident
+	if !w.fixedResidentLeveling(e) || !r.returning || w.residentCampaignYearBeast(e) < 0 ||
+		e.busy() || e.party != nil || r.script != nil {
+		return false
+	}
+	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+		item := e.inv[slot]
+		if item == nil {
+			continue
+		}
+		def := w.itemDef(item)
+		if item.ID != 2422 && (def == nil || def.Type != data.ItemWares && !def.DropAtLogout) {
+			continue
+		}
+		name := w.itemName(item)
+		w.dropItem(e, slot)
+		if e.inv[slot] != nil {
+			return false
+		}
+		r.nextTravel = w.now()
+		w.recordAIProfile(e.aiActor, "整理背包", "任务路线无法继续，按练宠计划丢弃回记录点禁止携带的"+name)
+		w.saveAIActor(e)
+		return true
+	}
+	return false
 }
 
 // Plan through ordinary walkable tiles and allow only the expected public exit at the destination.

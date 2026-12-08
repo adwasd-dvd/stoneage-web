@@ -213,6 +213,19 @@ func (w *World) pursueResidentActivity(e *entity, id string) bool {
 		if w.residentActivityCoolingAfterDeath(e, w.aiActors.activityScripts[p.ID]) {
 			continue
 		}
+		if p.ID == "shinku-cave" && w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) &&
+			e.eventNow(40) && !w.hasItem(e, 2706) && w.freeBagSlots(e) < 3 {
+			for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+				item := e.inv[slot]
+				if item == nil || item.QuestReward || (item.ID != 1236 && item.ID != 1237) {
+					continue
+				}
+				if _, _, ok := w.dropTile(e, false, "item", "gold"); ok {
+					w.dropItem(e, slot)
+				}
+				break
+			}
+		}
 		step, ok := w.residentActivityStep(e, p)
 		if (!ok || step.Blocked != "") && w.stepResidentQuestTravel(e, p) {
 			return true

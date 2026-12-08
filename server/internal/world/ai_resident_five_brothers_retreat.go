@@ -136,8 +136,10 @@ func (w *World) stepResidentSeaQuestClinic(e *entity) bool {
 			}
 		}
 		for _, door := range doors {
-			if max(abs(e.x-door.x), abs(e.y-door.y)) <= 100 &&
-				w.walkPublicResidentExitWithin(e, door, reason, 100) {
+			// Residents may arrive from the ridge at the far side of the same
+			// public map. The verified clinic road remains valid across the map;
+			// do not strand them on an arbitrary 100-step radius cutoff.
+			if w.walkPublicResidentExit(e, door, reason) {
 				if e.floor == door.exitFloor {
 					r.clinicVisited = false
 				}
@@ -382,7 +384,7 @@ func (w *World) residentFiveBrothersRetreat(e *entity) bool {
 	if e.floor >= 31701 && e.floor <= 31706 {
 		return true
 	}
-	return (e.floor == 300 || e.floor == 5100 || e.floor == 5105) &&
+	return (e.floor == 300 || e.floor == 30101 || e.floor == 5100 || e.floor == 5105) &&
 		w.hasItemWhere(e, func(def *data.ItemDef) bool { return def.DropAtLogout })
 }
 
@@ -420,6 +422,11 @@ func (w *World) walkResidentFiveBrothersRetreat(e *entity) bool {
 	switch e.floor {
 	case 300:
 		return w.walkFiveBrothersExit(e, aiWaypoint{x: 498, y: 167, exitFloor: dannaVillageFloor})
+	case 30101:
+		// A recall-blocking quest paper can strand a resident in the ridge
+		// above Danna after a route is interrupted. Preserve it and take the
+		// verified reverse warp back to the ordinary Danna approach.
+		return w.walkFiveBrothersExit(e, aiWaypoint{x: 9, y: 99, exitFloor: 300})
 	case dannaVillageFloor:
 		if w.residentClinicCanTreatOnFloor(e, dannaClinicFloor) {
 			return w.walkFiveBrothersExit(e, aiWaypoint{x: 43, y: 31, exitFloor: dannaClinicFloor})
