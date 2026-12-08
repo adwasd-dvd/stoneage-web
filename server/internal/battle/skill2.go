@@ -97,6 +97,16 @@ func (b *Battle) setup2(f *Fighter, c Command) (Command, bool) {
 			return none, true
 		}
 		scale(f, 0.8, 0.7, 0)
+	case "PETSKILL_AttackShoot":
+		first, last, valid := strings.Cut(s.Option, "|")
+		lo, hi := data.Atoi(first), data.Atoi(last)
+		if f.Player || sameSide || !valid || lo <= 0 || hi < lo || hi >= Slots {
+			return none, true
+		}
+		c.chestnutShots = b.randi(lo, hi)
+		if f.Loyalty >= 100 && (b.randi(1, 300) == 300 || f.HP < 20 && b.randi(1, 50) == 50) {
+			c.chestnutShots = 8
+		}
 	case "PETSKILL_BattleTearDamage":
 		if f.Player {
 			return none, true
@@ -149,6 +159,8 @@ func (b *Battle) setup2(f *Fighter, c Command) (Command, bool) {
 			return none, true
 		}
 		applyMods(f, s.Option)
+	case "PETSKILL_Hector":
+		applyMods(f, s.Option)
 	case "PETSKILL_Explode":
 		// 爆裂攻击：不是 PvP 时就是普通攻击（PETSKILL_Explode 改成 BATTLE_COM_ATTACK）；PvP 时命中 + 腕力 ×50%、攻击力 = 腕力 ×70%
 		if !b.PvP {
@@ -200,6 +212,9 @@ func (b *Battle) skill2(f *Fighter, c Command, ev *[]Event) bool {
 	case "PETSKILL_AttackCrazed":
 		o.noCounter, o.randomNext = false, true
 		o.hits = max(1, leadNum(s.Option))
+	case "PETSKILL_AttackShoot":
+		b.chestnutAttack(f, c, o, ev)
+		return true
 	case "PETSKILL_Retrace":
 		f.com = Attack
 		o.noCounter, o.retrace = false, true
@@ -268,6 +283,9 @@ func (b *Battle) skill2(f *Fighter, c Command, ev *[]Event) bool {
 	case "PETSKILL_AntInter":
 		b.antBury(f, c, o, ev)
 		return true
+	case "PETSKILL_Hector":
+		b.hector(f, c, o, ev)
+		return true
 	case "PETSKILL_Regret":
 		b.regret(f, c, o, ev)
 		return true
@@ -301,16 +319,38 @@ func (b *Battle) skill2(f *Fighter, c Command, ev *[]Event) bool {
 
 // crazedTarget 是狂乱暴走的第二下起：对方还站着的人里随机一个（BATTLE_TargetListSet 只取 0..8 / 10..18）。
 func (b *Battle) crazedTarget(side int) int {
+	cand := b.crazedCandidates(side)
+	if len(cand) == 0 {
+		return -1
+	}
+	return cand[b.randi(0, len(cand)-1)]
+}
+
+func (b *Battle) crazedCandidates(side int) []int {
 	var cand []int
 	for _, i := range b.targetable(side) {
 		if i%SideOffset != 9 {
 			cand = append(cand, i)
 		}
 	}
-	if len(cand) == 0 {
-		return -1
+	return cand
+}
+
+func (b *Battle) chestnutAttack(f *Fighter, c Command, o attackOpts, ev *[]Event) {
+	o.hits, o.div = c.chestnutShots, float64(c.chestnutShots)
+	o.noCounter, o.shootChestnuts = false, true
+	if c.Target < 0 || c.Target >= Slots {
+		o.hits = 1 // BATTLE_TargetListSet terminates the list after the initial target adjustment.
+	} else if cand := b.crazedCandidates(c.Target / SideOffset); len(cand) > 0 {
+		// The original samples all slots before rolling any damage. The
+		// first sample is overwritten by the player's selected target.
+		_ = b.randi(0, len(cand)-1)
+		o.shotTargets = make([]int, max(0, o.hits-1))
+		for i := range o.shotTargets {
+			o.shotTargets[i] = cand[b.randi(0, len(cand)-1)]
+		}
 	}
-	return cand[b.randi(0, len(cand)-1)]
+	b.attackSeq(f, c.Target, o, ev)
 }
 
 // lightTake：对方的光镜守里排第一的（无效 > 吸收 > 反射）正好是参数那一种时，自己的那一种 = 对方剩下的 + 1
@@ -474,6 +514,25 @@ func (b *Battle) regret(f *Fighter, c Command, o attackOpts, ev *[]Event) {
 			hit(owner, o)
 		}
 	}
+}
+
+func (b *Battle) hector(f *Fighter, c Command, o attackOpts, ev *[]Event) {
+	if c.Target < 0 || c.Target >= Slots || b.F[c.Target] == nil || b.F[c.Target].Side() == f.Side() {
+		*ev = append(*ev, Event{Actor: f.Slot, Kind: None, Target: -1, HP: f.HP, Status: f.Status(), Guardian: -1})
+		return
+	}
+	target, option := b.F[c.Target], c.Skill.Option
+	chance := magicNum(option, "命%", 60)
+	// The original status roll happens before the physical attack. The
+	// existing profession-status rule ignores elemental resistance.
+	if b.randi(1, 100) < chance && target.Alive() && !target.hasBattleStatus() {
+		if status := statusOf(option); status > StNone {
+			target.status[status] = magicNum(option, "turn", 3)
+		}
+	}
+	f.com = Attack
+	o.noCounter = false
+	b.attackSeq(f, c.Target, o, ev)
 }
 
 func (b *Battle) antBury(f *Fighter, c Command, o attackOpts, ev *[]Event) {

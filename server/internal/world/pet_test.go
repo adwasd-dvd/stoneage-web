@@ -326,6 +326,81 @@ func TestPlayerPetSacrificeBattleCommand(t *testing.T) {
 	}
 }
 
+func TestPlayerPetChestnutBattleCommand(t *testing.T) {
+	w, db, game := setup(t)
+	c, client := petOwner(t, w, db, "chestnut command", 50, 100)
+	id := int(c.ID)
+	pet := givePet(t, w, id, petEnemy(t, game, 1), 50)
+	const firstSlot = battle.SideOffset + 9
+	w.Do(func() {
+		e := w.players[id]
+		p := w.petAt(e, pet)
+		p.Skills[0], p.VariableAI = 647, 10000
+		e.pets.Battle = pet
+		target := &battle.Fighter{Slot: firstSlot, Level: 50, Tactics: "gu:1", HP: 1, MaxHP: 2000}
+		other := &battle.Fighter{Slot: battle.SideOffset, Level: 50, Tactics: "gu:1", HP: 2000, MaxHP: 2000}
+		w.startBattleWith(e, []*battle.Fighter{other, target}, nil, func(string, []*entity) {})
+	})
+	start, ok := find[*proto.BattleStart](client.take())
+	if !ok {
+		t.Fatal("battle did not start")
+	}
+	w.BattleCommand(id, "guard", -1, -1)
+	w.BattlePetCommand(id, 0, firstSlot)
+	turn, ok := find[*proto.BattleTurn](client.take())
+	if !ok {
+		t.Fatal("battle did not resolve")
+	}
+	var hits []proto.BattleEvent
+	for _, event := range turn.Events {
+		if event.Actor == start.MySlot+5 && event.Kind == "attack" {
+			hits = append(hits, event)
+		}
+	}
+	if len(hits) < 6 || len(hits) > 8 || hits[0].Target != firstSlot || !hits[0].Dead {
+		t.Fatalf("wrong shot count or first target: %+v", hits)
+	}
+	for i, hit := range hits {
+		if i > 0 && hit.Target != battle.SideOffset || hit.Shoot != 1 ||
+			hit.Combo != (i < len(hits)-1) || hit.Skill != game.Battle.Skills[647].Name {
+			t.Fatalf("wrong Chestnut playback at shot %d: %+v", i+1, hit)
+		}
+	}
+}
+
+func TestPlayerPetHectorBattleCommand(t *testing.T) {
+	w, db, game := setup(t)
+	c, client := petOwner(t, w, db, "hector command", 50, 100)
+	id := int(c.ID)
+	pet := givePet(t, w, id, petEnemy(t, game, 1), 50)
+	const slot = battle.SideOffset
+	w.Do(func() {
+		e := w.players[id]
+		p := w.petAt(e, pet)
+		p.Skills[0], p.VariableAI = 704, 10000
+		e.pets.Battle = pet
+		target := &battle.Fighter{Slot: slot, Level: 50, Tactics: "gu:1", HP: 2000, MaxHP: 2000, Vanish: 1}
+		w.startBattleWith(e, []*battle.Fighter{target}, nil, func(string, []*entity) {})
+	})
+	start, ok := find[*proto.BattleStart](client.take())
+	if !ok {
+		t.Fatal("battle did not start")
+	}
+	w.BattleCommand(id, "guard", -1, -1)
+	w.BattlePetCommand(id, 0, slot)
+	turn, ok := find[*proto.BattleTurn](client.take())
+	if !ok {
+		t.Fatal("battle did not resolve")
+	}
+	for _, event := range turn.Events {
+		if event.Actor == start.MySlot+5 && event.Kind == "attack" && event.Target == slot &&
+			event.Result == "vanish" && event.Skill == game.Battle.Skills[704].Name {
+			return
+		}
+	}
+	t.Fatalf("missing original 704 pet command hit: %+v", turn.Events)
+}
+
 func TestPlayerPetWaterHealingBattleCommand(t *testing.T) {
 	w, db, g := setup(t)
 	enemy := petEnemy(t, g, 1)

@@ -96,7 +96,7 @@ func (w *World) describeAssistQuestStep(e *entity, plan activities.Plan, entry *
 	} else if ok && step.Target.Action == "feather" {
 		entry.Ticket = "前往" + w.assistFloorName(step.Target.To) + "的精灵羽毛（消耗 1 张）"
 	} else if ok && (step.Target.Action == caveDepartureFeather ||
-		plan.RepeatTripAfter > 0 && playerCaveCanDepart(e, plan)) {
+		plan.RepeatTripAfter > 0 && w.playerCaveCanDepart(e, plan)) {
 		entry.Ticket = "前往" + w.assistFloorName(plan.StartFeather) + "的精灵羽毛"
 	}
 	switch {
