@@ -637,7 +637,11 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 			}
 			return true
 		}
+		previousEncounter := *next
 		w.assistStationary(e, next)
+		if r.script != nil && next.After(previousEncounter) {
+			r.script.stagnant = 0
+		}
 		if tracksPractice {
 			w.observeResidentLearnedPractice(e, practiceRoute)
 		} else {
