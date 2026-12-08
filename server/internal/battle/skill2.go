@@ -159,7 +159,7 @@ func (b *Battle) setup2(f *Fighter, c Command) (Command, bool) {
 		f.Atk = int(f.Base[1] / 100 * 0.7)
 	case "PETSKILL_ShowMercy", "PETSKILL_BecomePig", "PETSKILL_BecomeFox", "PETSKILL_ToothCrushe",
 		"PETSKILL_SetMagicPet", "PETSKILL_SetDuck", "PETSKILL_Abduct", "PETSKILL_Steal", "PETSKILL_BatFly", "PETSKILL_DivideAttack",
-		"PETSKILL_Sonic", "PETSKILL_Roar":
+		"PETSKILL_Sonic", "PETSKILL_Roar", "PETSKILL_Retrace":
 	default:
 		if unregistered[s.Func] {
 			return none, true
@@ -195,6 +195,9 @@ func (b *Battle) skill2(f *Fighter, c Command, ev *[]Event) bool {
 	case "PETSKILL_AttackCrazed":
 		o.noCounter, o.randomNext = false, true
 		o.hits = max(1, leadNum(s.Option))
+	case "PETSKILL_Retrace":
+		f.com = Attack
+		o.noCounter, o.retrace = false, true
 	case "PETSKILL_BattleTearDamage":
 		o.tear = leadNum(s.Option)
 	case "PETSKILL_Mdfyattack":

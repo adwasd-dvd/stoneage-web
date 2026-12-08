@@ -906,6 +906,7 @@ type attackOpts struct {
 	mdfyElem          int     // 属性转换：攻方属性当作只有这一种 100（1..4，0 为没有）
 	fallRide          bool    // 落马术
 	randomNext        bool    // 狂乱暴走：第二下起打对方随机的人
+	retrace           bool    // 追迹攻击：首次被闪避才可能追打原目标
 	lightTake         string  // 穿透术 / 破镜重圆：对方的光镜守正好是这一种时，自己也得到一次
 	noBarrier         bool    // 火线猎杀：不看光镜守（BATTLE_DamageSub_FIREKILL）
 	explode           bool    // 爆裂攻击（PvP）
@@ -976,6 +977,13 @@ func (b *Battle) attackSeq(a *Fighter, target int, o attackOpts, ev *[]Event) {
 			d = b.F[g]
 		}
 		*ev = append(*ev, e)
+		if n == 0 && o.retrace && e.Result == Dodge && b.randi(1, 100) < 80 {
+			// GMSV uses FIXSTR for the new working attack and leaves the
+			// first blow's counter eligibility in place.
+			a.Atk = a.FixAtk + a.FixAtk/5
+			followUp, _ := b.attackOnce(a, t, o, false)
+			*ev = append(*ev, followUp)
+		}
 		if over, _ := b.Over(); over || !a.Alive() {
 			cont = false
 			break
