@@ -1050,6 +1050,9 @@ func (w *World) endMember(e *entity, win int) string {
 		}
 		if res.Result == "win" && p.HP > 0 {
 			r.defeats = 0
+			if ft.room.npc == nil && r.script == nil && w.fixedResidentLeveling(e) && w.freeBagSlots(e) < 3 {
+				w.dropResidentTrainingMeat(e)
+			}
 		} else if res.Result == "lose" || p.HP <= 0 {
 			r.defeats++
 			if r.defeats == 2 {
