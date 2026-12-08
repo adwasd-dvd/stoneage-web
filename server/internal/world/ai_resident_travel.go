@@ -119,6 +119,9 @@ func (w *World) travelAIResident(e *entity) bool {
 	if e.busy() || (e.party != nil && !residentOwnTeam(e)) || w.game.Battle == nil {
 		return false
 	}
+	if r.returning && w.discardResidentYearBeastRecallItems(e) {
+		return true
+	}
 	if w.stepResidentJiajiaCrystalRetreat(e) {
 		return true
 	}

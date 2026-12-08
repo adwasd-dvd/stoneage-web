@@ -4864,6 +4864,7 @@
   },
   {
     "ID": "ruri-cave",
+    "StartFeather": 3400,
     "Reward": {
       "Item": 2701,
       "Minutes": 18,
@@ -5084,6 +5085,12 @@
       }
     ],
     "Travel": [
+      {
+        "Floor": 3400,
+        "At": [61, 40],
+        "To": 200,
+        "Action": "walk"
+      },
       {
         "Floor": 200,
         "At": [
@@ -6272,6 +6279,18 @@
       "Unlock": "四大洞窟人物转生前置之一"
     },
     "Stage": [
+      {
+        "Phase": "accept",
+        "Require": {"Active": 41, "Floor": 100, "MaxX": 120, "MinY": 600},
+        "Title": "从渔村外返回记录点，准备第二程羽毛",
+        "Target": {"Floor": 100, "Action": "record"}
+      },
+      {
+        "Phase": "accept",
+        "Require": {"Active": 41, "Floor": 2000},
+        "Title": "使用第二枚羽毛前往姆哈萨所在区域",
+        "Target": {"Floor": 2000, "To": 1400, "Action": "feather"}
+      },
       {
         "Require": {
           "Floor": 11206,
@@ -7535,6 +7554,9 @@
         "Title": "向圣者交出群青之水和深蓝色石头",
         "FreeBag": 1,
         "DialogueEvent": 46,
+        "Travel": [
+          {"Floor": 2000, "To": 3400, "Action": "feather"}
+        ],
         "Target": {
           "Floor": 21308,
           "At": [
@@ -7638,6 +7660,11 @@
       }
     ],
     "Travel": [
+      {
+        "Floor": 2000,
+        "To": 5000,
+        "Action": "feather"
+      },
       {
         "Floor": 200,
         "At": [
