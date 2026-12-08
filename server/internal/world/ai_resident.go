@@ -310,10 +310,12 @@ func (w *World) stepAIResident(e *entity) {
 		return
 	}
 	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && e.char.Level >= 90 &&
-		e.char.Trans == 0 && !(e.eventDone(40) && e.eventDone(39)) && r.script == nil && e.party == nil &&
+		e.char.Trans == 0 && !(e.eventDone(40) && e.eventDone(39) && e.eventDone(46)) && r.script == nil && e.party == nil &&
 		!residentHasFreight(e) {
 		quest, event := "shinku-cave", 40
-		if e.eventDone(40) {
+		if e.eventDone(40) && e.eventDone(39) {
+			quest, event = "hekisei-cave", 46
+		} else if e.eventDone(40) {
 			quest, event = "ruri-cave", 39
 		}
 		if e.floor == fishingVillage && w.pursueResidentActivity(e, quest) {
