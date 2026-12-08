@@ -158,3 +158,49 @@ func TestResidentTrainsAcrossSeaAndReturnsWithWisdomCrystal(t *testing.T) {
 		t.Error("the original travel flow caused a world panic")
 	}
 }
+
+func TestWoundedResidentUsesFordeClinicExitWithAnswerPaper(t *testing.T) {
+	w, _, game := trainingCampaignTestWorld(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		profile := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(profile, 31301, 22, 21)
+		e.char.Level, e.char.Gold, e.noenemy = 57, 10000, 1
+		hp, _ := w.maxHPMP(e)
+		e.char.HP = hp * 78 / 100
+		paper := w.newItem(game.Items[2507])
+		e.inv[data.EquipSlots] = paper
+		e.setEventNow(28)
+		profile.resident.intent.Goal = "train"
+
+		door := [2]int{10, 10}
+		original := game.Warps[31301][door]
+		delete(game.Warps[31301], door)
+		if w.stepResidentChinuiTrainingTransfer(e) {
+			t.Error("wounded resident may only take the original exit")
+		}
+		game.Warps[31301][door] = original
+		e.stepTokens = 2
+		if !w.stepResidentChinuiTrainingTransfer(e) || !profile.resident.returning || e.floor != 31301 {
+			t.Error("wounded resident should start walking toward the public exit")
+			return
+		}
+		for range residentTrainingGateReturnSteps {
+			if e.floor == 5000 {
+				break
+			}
+			e.stepTokens = 2
+			w.stepResidentSeaQuestClinic(e)
+		}
+		if e.floor != 5000 || e.inv[data.EquipSlots] != paper || !e.eventNow(28) {
+			t.Errorf("expected native arrival in Forde with the active task and its paper, floor %d", e.floor)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Error("corridor retreat panicked")
+	}
+}

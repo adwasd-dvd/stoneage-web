@@ -109,6 +109,9 @@ func (w *World) stepResidentSeaQuestClinic(e *entity) bool {
 	const reason = "保留任务道具，沿原生道路去附近医院"
 	var entrance, exit aiWaypoint
 	switch e.floor {
+	case 31301:
+		return w.residentClinicCanTreatOnFloor(e, 5005) &&
+			w.walkPublicResidentExitWithin(e, aiWaypoint{x: 10, y: 10, exitFloor: 5000}, reason, residentTrainingGateReturnSteps)
 	case 300, 5000, 5005:
 		entrance = aiWaypoint{x: 48, y: 47, exitFloor: 5005}
 		exit = aiWaypoint{x: 10, y: 16, exitFloor: 5000}
@@ -203,6 +206,13 @@ func (w *World) stepResidentChinuiTrainingTransfer(e *entity) bool {
 		return false
 	}
 	hp, _ := w.maxHPMP(e)
+	// A resident already beyond the paid checkpoint can take the nearby
+	// public exit to Forde's clinic if an encounter interrupted the trip.
+	if e.floor == 31301 && decisionHP(e.char.HP, hp) < 80 && w.stepResidentSeaQuestClinic(e) {
+		r.returning, r.clinicVisited = true, false
+		w.saveAIActor(e)
+		return true
+	}
 	if decisionHP(e.char.HP, hp) < 80 || w.residentQuestTravelPet(e) < 0 ||
 		w.residentTrainingSpotAllowed(e, w.game.Battle.AreaAt(e.floor, e.x, e.y)) {
 		return false
