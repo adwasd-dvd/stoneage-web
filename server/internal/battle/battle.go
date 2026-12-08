@@ -167,6 +167,12 @@ type Fighter struct {
 	AttackMin, AttackMax int
 
 	Escaped bool
+	// OwnerFlown keeps an exit caused by the owner being blown away
+	// distinct from a pet that fled on its own.
+	OwnerFlown bool
+	// absorbedWhileDown is native CHAR_HP gained through a remaining
+	// absorb ward while CHAR_ISDIE still prevents actions and targeting.
+	absorbedWhileDown int
 	// Flown：被击飞（BENT_FLG_ULTIMATE，battle_event.c BATTLE_DamageSub）：一下伤害 ≥ 最大 HP × 1.2 + 20，或累计溢出的伤害（ultimate）达到该值，
 	// 算倒下而且直接离开战斗（世界层 flownHome / afterTurn）；雷尔（101813 / 101814）不会被击飞
 	Flown    bool
@@ -344,6 +350,8 @@ const (
 	Parried  Result = "parry"
 	Roared   Result = "roar" // A successful Roar has an attack animation but no damage.
 
+	WithdrawnForFlight Result = "ownerFlown"
+
 	AntBuried Result = "antBury"
 	// 守 / 光 / 镜的精灵：攻击无效、伤害变成回复、伤害反射给攻击者（Damage 是被反射的伤害，ActorHP 是攻击者剩下的 HP）
 	Vanished  Result = "vanish"
@@ -450,11 +458,24 @@ func (b *Battle) Add(f *Fighter) {
 	}
 	f.charge = -1
 	f.KilledBy = -1
+	f.absorbedWhileDown = 0
 	f.battleProperty = false
 	f.sarsSource = false
 	f.acupuncture = false
 	f.buriedPets = 0
 	b.F[f.Slot] = f
+}
+
+// ReleasePlayerSlots frees the player and pet positions after their progress
+// has settled. A later rescuer at either position cannot inherit their kills.
+func (b *Battle) ReleasePlayerSlots(playerSlot int) {
+	petSlot := playerSlot + 5
+	b.F[playerSlot], b.F[petSlot] = nil, nil
+	for _, f := range b.F {
+		if f != nil && (f.KilledBy == playerSlot || f.KilledBy == petSlot) {
+			f.KilledBy, f.KilledRide = -1, false
+		}
+	}
 }
 
 // rand 是原版的 RAND(x, y) 宏：x + (int)((y - x + 1) × [0,1))，参数可以是小数。
@@ -663,6 +684,7 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 	})
 
 	var ev []Event
+	b.withdrawPetsOfFlownPlayers(&ev)
 	b.settleActionRewards(nil, nil)
 	combos := b.planCombos(order, all)
 	for i := 0; i < len(order); {
@@ -692,6 +714,7 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 			}
 			i++
 		}
+		b.withdrawPetsOfFlownPlayers(&ev)
 		b.reviveKnockedOutPlayers(all, &ev)
 		b.settleActionRewards(actor, combined)
 	}
@@ -709,6 +732,23 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 		}
 	}
 	return ev
+}
+
+// BATTLE_UltimateExtra removes the active pet before the next action.
+// Keep its fighter for the owner's HP and loyalty settlement.
+func (b *Battle) withdrawPetsOfFlownPlayers(events *[]Event) {
+	for slot, owner := range b.F {
+		if owner == nil || !owner.Player || !owner.Flown || slot%SideOffset >= 5 {
+			continue
+		}
+		pet := b.F[slot+5]
+		if pet == nil || pet.Escaped || pet.Flown {
+			continue
+		}
+		pet.Escaped, pet.OwnerFlown = true, true
+		*events = append(*events, Event{Actor: pet.Slot, Kind: Flee, Target: -1, Guardian: -1,
+			Result: WithdrawnForFlight, HP: pet.HP, Dead: pet.HP <= 0})
+	}
 }
 
 func (b *Battle) reviveKnockedOutPlayers(cmds map[int]Command, ev *[]Event) {
@@ -948,6 +988,7 @@ type attackOpts struct {
 	encloseHit          bool
 	fixedDefense        bool // Use WORKFIXTOUGH in place of the normal calculated defense.
 	followUpPercent     int  // Sonic and Regret scale the hit on the owner instead of applying Guard.
+	skipItemWear        bool // A special attack settles item wear separately.
 }
 
 // icon 是攻击者头上要画的技能图示（Event.Icon）。
@@ -1230,7 +1271,7 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	if dmg > 0 {
 		d.status[StSleep] = 0 // BATTLE_DamageWakeUp only applies after resolving the reaction.
 	}
-	if dmg > 0 && b.OnHit != nil {
+	if dmg > 0 && b.OnHit != nil && !o.skipItemWear {
 		b.OnHit(a, d, dmg)
 	}
 	if o.combined != nil {
@@ -1269,22 +1310,24 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 		d.HP, e.Dead, cont = 0, true, false
 		d.KilledBy, d.KilledRide = a.Slot, a.riding() || attackerMounted
 	}
-	// 击飞（BATTLE_DamageSub 的 IsUltimate / BENT_FLG_ULTIMATE）：一下 ≥ 最大 HP × 1.2 + 20 直接击飞（2）；
-	// 否则只累计低于零的溢出伤害（CHAR_WORKULTIMATE）。雷尔不会被击飞（_PETSKILL_LER）。
+	// BATTLE_DamageSub calculates flight from the full hit or accumulated overkill.
+	// BATTLE_DefDieType only emits flight if the fighter actually ran out of HP.
 	if full > 0 && !o.professionEnragePet && d.Sprite != 101813 && d.Sprite != 101814 {
 		threshold := 6*d.MaxHP + 100
+		flight := 0
 		if full*5 >= threshold {
-			e.Fly = 2
+			flight = 2
 		} else if overkill > 0 {
 			d.ultimate += overkill
 			if d.ultimate*5 >= threshold {
-				e.Fly = 1
+				flight = 1
 			}
 		}
-		if e.Fly > 0 {
+		if flight > 0 {
 			d.ultimate = 0
-			d.HP, d.Flown, e.Dead, cont = 0, true, true, false
-			d.KilledBy, d.KilledRide = a.Slot, a.riding() || attackerMounted
+			if e.Dead {
+				e.Fly, d.Flown = flight, true
+			}
 		}
 	}
 	status, turns, statusOffset := o.status, o.turns, 30

@@ -291,6 +291,7 @@ func (w *World) sendBattleStart(m *entity, field, surprise, mode int) {
 		Speed: w.battleSpeedPct(), BattleMode: mode}
 	msg.Wild = !msg.Pvp && !msg.Event && m.fight.room.practiceArea != nil
 	if msg.Wild {
+		msg.StayEncounter = m.stay && !m.isFollower()
 		msg.AssistEscape, msg.AssistTraining = w.playerAssistWildPolicy(m, m.fight.room.practiceArea)
 		if task := m.assistTask; task != nil && task.state == "running" && task.capture != nil &&
 			task.capture.spot.matchesBattle(m.fight) {
@@ -299,7 +300,7 @@ func (w *World) sendBattleStart(m *entity, field, surprise, mode int) {
 	}
 	msg.ProfessionSkills = w.professionBattleOptions(m)
 	for _, f := range b.F {
-		if f != nil && !f.Escaped {
+		if f != nil && !f.Escaped && !f.Flown {
 			info := w.fighterInfo(m.fight.room, f)
 			if f.Enemy() {
 				player := b.F[m.fight.slot]
@@ -496,6 +497,7 @@ func (w *World) battleTimeout(room *battleRoom) {
 			pf.Escaped = true
 		}
 		w.endMember(m, -1)
+		room.b.ReleasePlayerSlots(ft.slot)
 	}
 	if len(room.members) == 0 {
 		if room.timer != nil {
@@ -738,10 +740,7 @@ func (w *World) resolveTurn(room *battleRoom) {
 		slot := m.fight.slot
 		room.removeMember(m)
 		w.endMember(m, -1)
-		room.b.F[slot].Escaped = true
-		if pet := room.b.F[slot+5]; pet != nil {
-			pet.Escaped = true
-		}
+		room.b.ReleasePlayerSlots(slot)
 	}
 	w.activateBattleRescues(room)
 	if room.pvp {
@@ -760,8 +759,10 @@ func (w *World) resolveTurn(room *battleRoom) {
 		if room.pvp && p.Escaped {
 			w.duelEscape(room, m)
 		}
+		slot := m.fight.slot
 		room.removeMember(m)
 		w.endMember(m, -1)
+		room.b.ReleasePlayerSlots(slot)
 		if p.Flown {
 			w.flownHome(m)
 		}
@@ -904,30 +905,26 @@ func (w *World) endMember(e *entity, win int) string {
 		c.HP = 1 // 原版：战斗结束时倒下的角色复活为 HP 1
 	}
 	res.Pets = []proto.PetResult{}
-	if !pvp && !ft.b.DuelPointBattle && (res.Result == "win" || win >= 0 && ft.b.ShareExp) { // BATTLE_Finish settles accumulated PvE experience.
-		// 战斗结束时还活着的才拿得到经验（三份怎么算见 battleExp）
+	// BATTLE_GetExpGold skips a player still down at settlement, including their pets.
+	if p.HP > 0 && !pvp && !ft.b.DuelPointBattle && (res.Result == "win" || win >= 0 && ft.b.ShareExp) {
 		charExp, petExp, rideExp := w.battleExp(e, ft)
-		if p.HP > 0 {
-			res.Exp = w.battleExperience(e, charExp, c.Level, MaxLevel, expCharacter)
-			res.LevelUp = w.gainExp(e, res.Exp)
-			if res.Exp > 0 && e.aiActor != nil && e.aiActor.resident != nil {
-				r := e.aiActor.resident
-				r.lastXPAt, r.lastBattleXP = w.now(), res.Exp
-				if res.Result == "win" {
-					w.recordResidentSupportPractice(e, ft.room, res.Exp)
-				}
-			}
+		res.Exp = w.battleExperience(e, charExp, c.Level, MaxLevel, expCharacter)
+		res.LevelUp = w.gainExp(e, res.Exp)
+		if res.Exp > 0 && e.aiActor != nil && e.aiActor.resident != nil {
+			r := e.aiActor.resident
+			r.lastXPAt, r.lastBattleXP = w.now(), res.Exp
 			if res.Result == "win" {
-				res.Items = w.giveDrops(e, p.Loot, ft.room.practiceArea)
+				w.recordResidentSupportPractice(e, ft.room, res.Exp)
 			}
+		}
+		if res.Result == "win" {
+			res.Items = w.giveDrops(e, p.Loot, ft.room.practiceArea)
 		}
 		if ft.b.ShareExp {
 			res.Pets = w.sharedBattlePetResults(e, ft, petExp, rideExp)
 		} else {
 			res.Pets = w.petResult(e, ft, petExp)
-			if p.HP > 0 {
-				res.Pets = append(res.Pets, w.rideResult(e, ft, rideExp)...)
-			}
+			res.Pets = append(res.Pets, w.rideResult(e, ft, rideExp)...)
 		}
 	}
 	if c.Gold != goldBefore && len(res.Items) == 0 {
@@ -1102,7 +1099,8 @@ func (w *World) endMember(e *entity, win int) string {
 func (w *World) battleExp(e *entity, ft *fight) (char, pet, ride int) {
 	f := ft.b.F[ft.slot]
 	var rp *Pet
-	if f.Ride != nil && !f.Ride.Fell && e.pets.Ride >= 0 {
+	// A living rider settles the mount's accrued experience after a fall.
+	if f.Ride != nil && e.pets.Ride >= 0 && (!f.Ride.Fell || f.HP > 0) {
 		rp = e.pets.Pets[e.pets.Ride]
 	}
 	if ft.b.ShareExp {
@@ -1333,6 +1331,7 @@ func (w *World) abandonBattle(e *entity) {
 		e.char.Pets = e.pets.String()
 	}
 	e.fight = nil
+	room.b.ReleasePlayerSlots(ft.slot)
 	w.saveProgress(e)
 	switch {
 	case len(room.members) == 0:

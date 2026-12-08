@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
@@ -361,13 +362,18 @@ func collectAngelEarthTeeth(t *testing.T, w *World, heroID int, client *fakeClie
 		t.Fatal("no walkable cell in the original earth fang encounter")
 	}
 	client.take()
-	for round := 1; round <= 1000; round++ {
-		count := 0
+	// The fang carrier has low encounter weight and a 30/1000 drop rate.
+	const huntSamples = 4096
+	count := 0
+	for round := 1; round <= huntSamples; round++ {
 		w.Do(func() {
 			h := w.players[heroID]
 			// Give the fixture a decisive speed and health advantage. Enemy
 			// selection, attack resolution, loot and payout use the live rules.
 			h.char.Vital, h.char.Str, h.char.Tgh, h.char.Dex, h.char.HP = 10000, 10000, 1000, 10000, -1
+			// Replay the same encounter sample regardless of preceding dialogue,
+			// crafting or world ticks. Every battle still rolls its own loot.
+			w.rnd = rand.New(rand.NewPCG(uint64(round), 77))
 			w.startBattle(h, area)
 			if h.fight == nil {
 				t.Error("could not enter the native earth fang encounter")
@@ -407,7 +413,7 @@ func collectAngelEarthTeeth(t *testing.T, w *World, heroID int, client *fakeClie
 			return count
 		}
 	}
-	t.Fatal("did not acquire five earth fangs through native battle drops")
+	t.Fatalf("acquired %d of five earth fangs in %d native battles", count, huntSamples)
 	return 0
 }
 

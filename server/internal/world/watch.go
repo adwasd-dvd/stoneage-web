@@ -94,7 +94,7 @@ func (w *World) startWatch(e *entity, room *battleRoom) {
 	msg := &proto.BattleStart{Field: room.field, MySlot: -1, TurnTime: 0, Pvp: room.pvp, Event: room.npc != nil, Watch: true,
 		Speed: w.battleSpeedPct(), BattleMode: room.baseMode()}
 	for _, f := range room.b.F {
-		if f != nil {
+		if f != nil && !f.Escaped && !f.Flown {
 			msg.Fighters = append(msg.Fighters, w.fighterInfo(room, f))
 		}
 	}

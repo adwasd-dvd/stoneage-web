@@ -108,7 +108,7 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 			}
 		case x.Kind == battle.Attack && x.Result == battle.Roared && (x.Actor == ft.slot+5 || x.Target == ft.slot+5):
 			w.sysMsg(e, x.Name+"被吼声吓跑了！", colorYellow)
-		case x.Kind == battle.Flee && x.Actor == ft.slot+5:
+		case x.Kind == battle.Flee && x.Actor == ft.slot+5 && x.Result != battle.WithdrawnForFlight:
 			// 怯战 / 旅程伙伴 / 狂狮怒吼：宠物被赶回主人身边（BATTLE_PetDefaultExit，CHAR_DEFAULTPET = -1）
 			if x.Result == battle.Roared {
 				if p := w.petAt(e, ft.pet); p != nil {
@@ -199,7 +199,7 @@ func (w *World) settlePet(e *entity, ft *fight) {
 		}
 	}
 	p.addVariableAI(pf.AIDelta)
-	if pf.HP <= 0 && !pf.Escaped && !ft.room.pvp && !ft.b.NoRisk {
+	if pf.HP <= 0 && (!pf.Escaped || pf.OwnerFlown) && !ft.room.pvp && !ft.b.NoRisk {
 		p.addVariableAI(battle.AIFixPetDead / div)
 		w.petDeathLoss(e, p)
 	}
@@ -287,13 +287,13 @@ func (w *World) petResult(e *entity, ft *fight, exp int) []proto.PetResult {
 	if ft.pet < 0 || pf == nil || !pf.Alive() || e.pets.Pets[ft.pet] == nil {
 		return []proto.PetResult{}
 	}
-	return []proto.PetResult{w.battlePetResult(e, ft.pet, exp)}
+	return []proto.PetResult{w.battlePetResult(e, ft, ft.pet, exp)}
 }
 
-func (w *World) battlePetResult(e *entity, slot, raw int) proto.PetResult {
+func (w *World) battlePetResult(e *entity, ft *fight, slot, raw int) proto.PetResult {
 	p := e.pets.Pets[slot]
 	recipient := expBattlePet
-	if slot == e.pets.Ride {
+	if ride := ft.b.F[ft.slot].Ride; slot == e.pets.Ride && ride != nil && !ride.Fell {
 		recipient = expMount
 	}
 	exp := w.battlePetExperience(e, p, raw, recipient)
@@ -318,7 +318,7 @@ func (w *World) sharedBattlePetResults(e *entity, ft *fight, active, mount int) 
 	results := make([]proto.PetResult, 0, 2)
 	for slot, exp := range raw {
 		if pet := e.pets.Pets[slot]; exp > 0 && pet != nil && pet.HP > 0 {
-			results = append(results, w.battlePetResult(e, slot, exp))
+			results = append(results, w.battlePetResult(e, ft, slot, exp))
 		}
 	}
 	return results

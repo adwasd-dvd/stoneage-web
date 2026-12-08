@@ -969,7 +969,11 @@ func (w *World) aiBattleCommands(e *entity) {
 	incoming, canFinish, petReliable := 0, false, false
 	withdrawFromTraining := false
 	adaptivePvE := p.owner == nil && p.resident != nil && w.aiActors.adaptiveTraining && !ft.room.pvp
-	petMayFall := adaptivePvE && residentBattlePetMayFall(ft, ft.b.F[ft.slot+5])
+	supportingResidentPair := p.owner != nil && w.aiActors.adaptiveTraining && !ft.room.pvp &&
+		residentSupportTrainingPeer(p.owner) == e && p.owner.fight != nil && p.owner.fight.room == ft.room
+	pairWithdraws := supportingResidentPair && w.residentSupportPairNeedsWithdrawal(p.owner, p.owner.fight) ||
+		adaptivePvE && w.residentSupportPairNeedsWithdrawal(e, ft)
+	petMayFall := (adaptivePvE || supportingResidentPair) && residentBattlePetMayFall(ft, ft.b.F[ft.slot+5])
 	deferOptionalCapture := petMayFall && (p.resident.script == nil || p.resident.script.entryID == residentCaptureScript.ID)
 	if p.owner == nil && p.resident != nil {
 		if !deferOptionalCapture {
@@ -1030,21 +1034,25 @@ func (w *World) aiBattleCommands(e *entity) {
 		if defend || target < 0 || (player.HP*4 < player.MaxHP && p.role == "护卫") {
 			command = battle.Command{Kind: battle.Guard, Target: -1}
 		}
-		if p.owner != nil {
+		escapeTravel := p.owner == nil && p.resident != nil && w.residentEscapesWildEncounter(e, ft)
+		if pairWithdraws || withdrawFromTraining && !escapeTravel {
+			if ft.withdrawalLoadout == nil {
+				ft.withdrawalLoadout = ft.initialTrainingLoadout
+				if ft.withdrawalLoadout == nil {
+					loadout := w.residentTrainingLoadout(e)
+					if supportingResidentPair {
+						loadout.Support = w.residentTrainingSupportAttack(p.owner, loadout)
+					}
+					ft.withdrawalLoadout = &loadout
+				}
+			}
+			command = battle.Command{Kind: battle.Escape, Target: -1}
+		} else if p.owner != nil {
 			if recovery := w.companionHealingCommand(e); recovery != nil {
 				command = *recovery
 			}
 		} else if p.resident != nil {
-			if w.residentEscapesWildEncounter(e, ft) {
-				command = battle.Command{Kind: battle.Escape, Target: -1}
-			} else if withdrawFromTraining {
-				if ft.withdrawalLoadout == nil {
-					ft.withdrawalLoadout = ft.initialTrainingLoadout
-					if ft.withdrawalLoadout == nil {
-						loadout := w.residentTrainingLoadout(e)
-						ft.withdrawalLoadout = &loadout
-					}
-				}
+			if escapeTravel {
 				command = battle.Command{Kind: battle.Escape, Target: -1}
 			} else if plannedPetHeal != nil {
 				// The pet can cover ordinary recovery with its native skill
@@ -1106,7 +1114,7 @@ func (w *World) aiBattleCommands(e *entity) {
 		if target < 0 || target == backup || defend || protectPet || trainee || ft.cmd != nil && (ft.cmd.Kind == battle.Capture || ft.cmd.Kind == battle.PetSwap || ft.cmd.Kind == battle.Escape) {
 			command = battle.Command{Kind: battle.Guard, Target: -1}
 		}
-		if adaptivePvE && ft.cmd != nil && (ft.cmd.Kind == battle.Attack || ft.cmd.Kind == battle.Guard ||
+		if (adaptivePvE || supportingResidentPair) && ft.cmd != nil && (ft.cmd.Kind == battle.Attack || ft.cmd.Kind == battle.Guard ||
 			ft.cmd.Kind == battle.Magic || ft.cmd.Kind == battle.UseItem) && (!canFinish || ft.cmd.Kind != battle.Attack) &&
 			(!petMayFall || pet.HP*5 > pet.MaxHP*2) {
 			if plannedPetHeal != nil {

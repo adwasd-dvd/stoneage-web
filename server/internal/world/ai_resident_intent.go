@@ -178,9 +178,6 @@ func (w *World) chooseResidentIntent(e *entity) {
 	if w.setResidentIntentRanking(e, ranking[0].Goal, ranking[0].Reason, ranking, &state) {
 		w.aiActors.ruleDecisions++
 	}
-	if r.review == "" && (r.defeats >= 2 || r.training.latest != nil && r.training.latest.Dry) {
-		w.planAIActor(e, "练级实测没有进展，参考攻略决定下一段行动。")
-	}
 }
 
 func (w *World) acceptResidentScoredAdvice(e *entity, goal, reason string) bool {
@@ -299,8 +296,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		choices = append(choices, bestQuest)
 	}
 	needsSupport := w.residentTrainingSupportNeed(e) != nil
+	fordeSupport := e.floor == 5000 && needsSupport && !routeAvailable
 	if slices.Contains(options, "team") && !now.Before(r.nextSocial) && (!noPractice || routeAvailable || needsSupport) &&
-		(e.floor == fishingOutskirts || residentDungeonAt(e.floor) != nil || e.floor == 300 && needsSupport) {
+		(e.floor == fishingOutskirts || residentDungeonAt(e.floor) != nil || e.floor == 300 && needsSupport || fordeSupport) {
 		if peer := w.residentSocialPeer(e); peer != nil {
 			self, selfPet := w.residentMeleeSpeeds(e)
 			ally, allyPet := w.residentMeleeSpeeds(peer)
@@ -505,8 +503,14 @@ func (w *World) residentSocialPeer(e *entity) *entity {
 	now := w.now()
 	speed, petSpeed := w.residentMeleeSpeeds(e)
 	need := w.residentTrainingSupportNeed(e)
+	fordeSupport := e.floor == 5000 && need != nil
+	radius := ViewRadius
+	if fordeSupport {
+		radius += 4
+	}
 	for _, other := range w.floors[e.floor] {
-		if chebyshev(e, other) > ViewRadius || !residentSupportPeerAvailable(e, other) ||
+		distance := chebyshev(e, other)
+		if distance > radius || !residentSupportPeerAvailable(e, other) ||
 			now.Before(other.aiActor.resident.nextSocial) {
 			continue
 		}
@@ -518,8 +522,17 @@ func (w *World) residentSocialPeer(e *entity) *entity {
 			need != nil && w.residentTrainingSupportAttack(other, *need) < need.requiredSupport() {
 			continue
 		}
+		if fordeSupport {
+			goal := aiWaypoint{x: other.x, y: other.y, radius: 1}
+			if distance > 1 && len(w.searchAIResidentPath(e, e.x, e.y, goal, radius)) == 0 {
+				continue
+			}
+			if w.previewResidentFordePairPractice(e, other) == nil {
+				continue
+			}
+		}
 		ally, allyPet := w.residentMeleeSpeeds(other)
-		score := e.aiActor.resident.familiarity(other.aiActor.key) - chebyshev(e, other) +
+		score := e.aiActor.resident.familiarity(other.aiActor.key) - distance +
 			residentPairAffinity(speed, petSpeed, ally, allyPet)/20
 		if peer == nil || score > best || score == best && other.id < peer.id {
 			peer, best = other, score
@@ -558,12 +571,20 @@ func (w *World) residentSocialStep(e *entity) bool {
 		now.Before(r.nextSocial) {
 		return false
 	}
-	if r.intent.Goal != "team" || now.After(r.intent.Until) {
-		if !r.training.gateLayover || w.residentTrainingSupportNeed(e) == nil {
-			return false
-		}
+	needsSupport := w.residentTrainingSupportNeed(e) != nil
+	fordeSupport := e.floor == 5000 && needsSupport
+	if (r.intent.Goal != "team" || now.After(r.intent.Until)) && !(needsSupport && (r.training.gateLayover || fordeSupport)) {
+		return false
 	}
-	peer := w.residentSocialPeer(e)
+	var peer *entity
+	if rally := r.fordeGather; rally != nil && rally.leader == e {
+		peer = rally.peer
+	} else {
+		peer = w.residentSocialPeer(e)
+	}
+	if peer == nil && fordeSupport {
+		return false
+	}
 	if peer != nil && chebyshev(e, peer) > 1 {
 		goal := aiWaypoint{x: peer.x, y: peer.y, radius: 1}
 		if len(w.searchAIResidentPath(e, e.x, e.y, goal, ViewRadius+4)) > 0 {
@@ -592,6 +613,13 @@ func (w *World) residentSocialStep(e *entity) bool {
 		r.nextSocial = now.Add(45 * time.Second)
 		return false
 	}
+	var fordePractice *residentFordePractice
+	if fordeSupport {
+		fordePractice = w.previewResidentFordePairPractice(e, peer)
+		if fordePractice == nil {
+			return false
+		}
+	}
 	r.nextSocial = now.Add(8 * time.Minute)
 	w.residentTell(e, peer, "要一起打几场吗？包里有补给的话就出发。")
 	w.residentTell(peer, e, "行，我跟上，打几场看看。")
@@ -600,8 +628,13 @@ func (w *World) residentSocialStep(e *entity) bool {
 	e.fs |= fsParty
 	r.residentTeamUntil = now.Add(5 * time.Minute)
 	r.residentTeamTravelUntil = now.Add(30 * time.Minute)
-	w.improveResidentBattlePet(e)
-	w.improveResidentBattlePet(peer)
+	if fordePractice != nil {
+		r.supportPeers = [2]*entity{peer}
+		w.beginResidentFordePractice(e, fordePractice)
+	} else {
+		w.improveResidentBattlePet(e)
+		w.improveResidentBattlePet(peer)
+	}
 	w.saveAIActor(e)
 	w.saveAIActor(peer)
 	return true

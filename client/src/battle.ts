@@ -291,6 +291,10 @@ export class BattleScreen {
   join(m: S2CBattleJoin) {
     const added: Fighter[] = [];
     for (const f of m.fighters) {
+      // A rescuer without a pet can reuse a departed player's position.
+      if (f.slot < 5 && this.fighters.has(f.slot) && !m.fighters.some((member) => member.slot === f.slot + 5)) {
+        this.fighters.delete(f.slot + 5);
+      }
       const a = new Fighter(f);
       const off = f.slot < 10 ? 300 : -300;
       a.x += off; a.y += off;
@@ -527,6 +531,10 @@ export class BattleScreen {
         break;
       }
       case "flee": {
+        if (e.result === "ownerFlown" && e.dead) {
+          steps.push(this.waitStep(1, () => { a.gone = true; }));
+          break;
+        }
         // 被赶出战场 / 自己离开（怯战、旅程伙伴、偷窃：BATTLE_Exit）：转身跑出画面
         steps.push(this.waitStep(1, () => { a.dir = (a.homeDir() + 4) & 7; }));
         const off = a.f.slot < 10 ? 400 : -400;
@@ -1070,7 +1078,7 @@ export class BattleScreen {
         sfx(hitSe, t.x);
         this.animOnce(FX.ABSORB, t.x, t.y - 32, now);
         this.hitMark(t, now, false, false);
-        this.popup(t, now, { text: String(e.damage), color: FONT.GREEN });
+        if (e.damage > 0) this.popup(t, now, { text: String(e.damage), color: FONT.GREEN });
         t.shakeUntil = now + 8 * FRAME;
         break;
       case "reflect":
