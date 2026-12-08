@@ -178,9 +178,6 @@ func (w *World) chooseResidentIntent(e *entity) {
 	if w.setResidentIntentRanking(e, ranking[0].Goal, ranking[0].Reason, ranking, &state) {
 		w.aiActors.ruleDecisions++
 	}
-	if r.review == "" && (r.defeats >= 2 || r.training.latest != nil && r.training.latest.Dry) {
-		w.planAIActor(e, "练级实测没有进展，参考攻略决定下一段行动。")
-	}
 }
 
 func (w *World) acceptResidentScoredAdvice(e *entity, goal, reason string) bool {

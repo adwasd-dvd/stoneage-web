@@ -166,19 +166,29 @@ func (w *World) tryResidentLearnedStallStep(e *entity) bool {
 	return false
 }
 
+type residentStallTrainingResult struct {
+	Minutes      float64 `json:"minutes"`
+	Experience   float64 `json:"experience"`
+	Wins         int     `json:"wins,omitempty"`
+	Defeats      int     `json:"defeats,omitempty"`
+	PetDowns     int     `json:"petDowns,omitempty"`
+	NoExperience bool    `json:"noExperience,omitempty"`
+}
+
 type residentStallFacts struct {
-	Skills               []residentPlanningSkill `json:"skills,omitempty"`
-	TrainingChecks       *residentTrainingChecks `json:"trainingChecks,omitempty"`
-	AssistChecks         []proto.AssistScript    `json:"assistChecks,omitempty"`
-	AssistAction         string                  `json:"assistAction,omitempty"`
-	TrialForecast        string                  `json:"trialForecast,omitempty"`
-	MapID                int                     `json:"mapId"`
-	Attempts             []residentStallAttempt  `json:"attempts"`
-	OptionsExhausted     bool                    `json:"optionsExhausted"`
-	RecallBlockers       []string                `json:"recallBlockers,omitempty"`
-	BattlePetLoyalty     *int                    `json:"battlePetLoyalty,omitempty"`
-	BattlePetHP          *int                    `json:"battlePetHealthPercent,omitempty"`
-	TrainingRetrySeconds int                     `json:"trainingRetrySeconds,omitempty"`
+	Skills               []residentPlanningSkill      `json:"skills,omitempty"`
+	TrainingChecks       *residentTrainingChecks      `json:"trainingChecks,omitempty"`
+	RecentTraining       *residentStallTrainingResult `json:"recentTraining,omitempty"`
+	AssistChecks         []proto.AssistScript         `json:"assistChecks,omitempty"`
+	AssistAction         string                       `json:"assistAction,omitempty"`
+	TrialForecast        string                       `json:"trialForecast,omitempty"`
+	MapID                int                          `json:"mapId"`
+	Attempts             []residentStallAttempt       `json:"attempts"`
+	OptionsExhausted     bool                         `json:"optionsExhausted"`
+	RecallBlockers       []string                     `json:"recallBlockers,omitempty"`
+	BattlePetLoyalty     *int                         `json:"battlePetLoyalty,omitempty"`
+	BattlePetHP          *int                         `json:"battlePetHealthPercent,omitempty"`
+	TrainingRetrySeconds int                          `json:"trainingRetrySeconds,omitempty"`
 }
 
 func (w *World) residentLearnedAssistCheck(e *entity, planID string) (proto.AssistScript, bool) {
@@ -293,6 +303,12 @@ func (w *World) residentStallFacts(e *entity, stall residentStall) *residentStal
 	facts.Skills = skills
 	if training {
 		facts.TrainingChecks = w.residentReadTrainingChecks(e)
+		if score := e.aiActor.resident.training.latest; score != nil && (score.Dry || score.Defeats > 0 || score.PetDowns > 0) {
+			facts.RecentTraining = &residentStallTrainingResult{
+				Minutes: score.Elapsed, Experience: score.Experience, Wins: score.Wins, Defeats: score.Defeats,
+				PetDowns: score.PetDowns, NoExperience: score.Dry,
+			}
+		}
 	}
 	return facts
 }

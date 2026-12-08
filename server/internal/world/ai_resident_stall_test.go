@@ -148,6 +148,71 @@ func TestResidentStallReviewsRealAttemptsAndStoresProposal(t *testing.T) {
 	})
 }
 
+func TestResidentLowYieldUsesOnlyStructuredStallReview(t *testing.T) {
+	w, _, _ := setup(t)
+	model := make(residentStallModel, 4)
+	w.Do(func() {
+		ctx := t.Context()
+		w.UseAIDialogue(ctx)
+		if err := w.LoadAIActors(ctx, 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.UseAIActorBrain(NewAIDialogue(model, 300, "", "").NewActorBrain())
+		now := w.now()
+		w.now = func() time.Time { return now }
+		w.aiActors.nextTick = now.Add(time.Hour)
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingOutskirts, 119, 660)
+		r := p.resident
+		r.training.latest = &residentTrainingScore{Elapsed: 3, Dry: true, Defeats: 2, PetDowns: 1}
+		r.defeats = 2
+		for range 6 {
+			now = now.Add(40 * time.Second)
+			r.intent, r.nextIntent, r.returning = residentIntent{}, time.Time{}, false
+			w.chooseResidentIntent(e)
+			if !r.nextIntent.After(now) {
+				t.Error("the rule planner should run at each scheduled decision")
+			}
+		}
+		if w.aiActors.ruleDecisions == 0 || w.aiActors.modelDecisions != 0 {
+			t.Errorf("ranking should continue without replaying the same failed sample to the model: rules=%d models=%d",
+				w.aiActors.ruleDecisions, w.aiActors.modelDecisions)
+			return
+		}
+		nearby := residentStallAttempt{"就近找练级点", "附近没有通过原生安全和收益检查的练级区"}
+		further := residentStallAttempt{"评估原生跨图路线", "没有可执行的原生续程"}
+		w.noteResidentStall(e, residentTrainingRouteStall, nearby, further)
+		w.reviewResidentStall(e, now)
+		if w.aiActors.modelDecisions != 0 {
+			t.Error("two unresolved directions should be kept in the native planner")
+			return
+		}
+		for range 4 {
+			now = now.Add(35 * time.Second)
+			w.noteResidentStall(e, residentTrainingRouteStall, nearby)
+		}
+		r.stall.exhausted = true
+		w.reviewResidentStall(e, now)
+		w.reviewResidentStall(e, now)
+		if w.aiActors.stallModelDecisions != 1 || w.aiActors.modelDecisions != 1 {
+			t.Error("a confirmed exhausted case should receive one metered stall review")
+		}
+	})
+
+	select {
+	case request := <-model:
+		if !strings.Contains(request.instructions, "recentTraining") ||
+			!strings.Contains(request.input, `"recentTraining":{"minutes":3,"experience":0,"defeats":2,"petDowns":1,"noExperience":true}`) ||
+			!strings.Contains(request.input, `"optionsExhausted":true`) {
+			t.Fatal("the qualified request must carry the actual training evidence and exhaustion")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the confirmed stall did not reach the model")
+	}
+}
+
 func TestResidentKeepsNativeRecoveryWhenStallReplyArrivesLate(t *testing.T) {
 	w, _, _ := setup(t)
 	model := make(pendingDialogueModel, 1)
