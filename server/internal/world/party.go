@@ -157,6 +157,10 @@ func (w *World) partyCandidate(e, o *entity) *entity {
 	if chebyshev(e, leader) > 1 || leader.fight != nil || leader.watch != nil || leader.fs&fsParty == 0 || leader.trade != nil {
 		return nil
 	}
+	if leader.hasAngelEncounterProtection() {
+		w.sysMsg(e, "使者不可以当领队。", colorYellow)
+		return nil
+	}
 	if leader.party != nil && leader.party.free() < 0 {
 		return nil
 	}
