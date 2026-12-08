@@ -49,7 +49,8 @@ func TestWildEncounterRecoveryUsesEachActorsPolicy(t *testing.T) {
 					w.startResidentScript(e, &activities.Script{ID: "assist-recovery", Code: [][]string{
 						{"set", "自动恢复", "1", "0", "0", "0", "0", "1", "40", "80"},
 						{"set", encounter, "1"},
-						{"encounter", "1"},
+						{"let", "@战斗数", "=", "1"},
+						{"encounter", "@战斗数"},
 					}})
 					w.stepResidentScript(e)
 					run = profile.resident.script
@@ -123,7 +124,7 @@ func TestWildEncounterRecoveryUsesEachActorsPolicy(t *testing.T) {
 					w.stepResidentScript(e)
 					now = now.Add(6 * time.Minute)
 					w.stepResidentScript(e)
-					if e.aiActor.resident.script != run || run.pc != 2 || run.retries != 0 {
+					if e.aiActor.resident.script != run || run.pc != 3 || run.retries != 0 {
 						t.Error("held encounter must retain the script frame and wait instead of timing out")
 						return
 					}

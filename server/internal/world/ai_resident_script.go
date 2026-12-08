@@ -276,7 +276,7 @@ func (w *World) stepResidentScript(e *entity) bool {
 		run.observedFloor = e.floor
 	}()
 	_, encounterRecovery := e.fieldRecoveryPolicy()
-	if run.holdWildBattleWait(now, encounterRecovery.paused) {
+	if run.holdWildBattleWait(e, now, encounterRecovery.paused) {
 		return true
 	}
 	if !now.Before(run.expires) {

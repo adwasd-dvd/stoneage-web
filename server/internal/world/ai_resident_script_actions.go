@@ -682,11 +682,11 @@ func (w *World) residentScriptPickup(e *entity, name string) bool {
 	return false
 }
 
-func (run *residentScriptRun) holdWildBattleWait(now time.Time, paused bool) bool {
+func (run *residentScriptRun) holdWildBattleWait(e *entity, now time.Time, paused bool) bool {
 	if paused && run.pc >= 0 && run.pc < len(run.script.Code) {
 		line := run.script.Code[run.pc]
 		if len(line) == 2 && line[0] == "encounter" {
-			count := scriptNumber(line[1])
+			count := scriptNumber(run.args(e, line[1:])[0])
 			if count > 0 && count <= 100 &&
 				(run.waitPC != run.pc || run.battlesCompleted-run.encounterStart < count) {
 				if run.encounterPausedAt.IsZero() {
