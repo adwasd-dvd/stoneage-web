@@ -318,19 +318,48 @@ func (w *World) residentPetPurchaseBlock(e *entity, offer *residentPetOffer) str
 		return "未满足原生照顾宠物条件"
 	}
 	best := 0
+	var prospects []*Pet
 	for i, pet := range e.pets.Pets {
 		if pet != nil && i != e.pets.Ride && !pet.Away && !pet.EventPet && !pet.Guard {
 			best = max(best, w.residentPetRoleValue(e, pet))
+			prospects = append(prospects, pet)
 		}
 	}
 	value := w.residentPetRoleValue(e, offer.pet)
-	if value*100 < best*120 || value <= best {
-		return "估值未达到当前保留宠物的120%"
+	if value <= best || value*100 < best*120 {
+		if !w.residentPetInvestmentUpgrade(offer.pet, prospects) {
+			return "当前战力和同等级成长预测都未达到采购收益门槛"
+		}
+		// A prospect only earns the base and level allowance. Reserve the
+		// battle-upgrade premium for power the resident can use today.
+		value = best
 	}
 	if offer.price > 100+2*(value-best)+15*offer.pet.Level {
-		return "摊价超过当前战力收益的报价"
+		return "摊价超过可用战力或培养预算的报价"
 	}
 	return ""
+}
+
+func (w *World) residentPetInvestmentUpgrade(pet *Pet, owned []*Pet) bool {
+	forecast := w.residentPetForecast(pet)
+	if !forecast.measured || len(owned) == 0 {
+		return false
+	}
+	for _, other := range owned {
+		current := w.residentPetForecast(other)
+		candidateAt, currentAt := forecast.At140, current.At140
+		if candidateAt == nil || currentAt == nil || candidateAt.Level != MaxLevel || currentAt.Level != MaxLevel {
+			candidateAt, currentAt = forecast.At120, current.At120
+			if candidateAt == nil || currentAt == nil || candidateAt.Level != 120 || currentAt.Level != 120 {
+				return false
+			}
+		}
+		candidateValue, currentValue := candidateAt.trainingValue(), currentAt.trainingValue()
+		if candidateValue <= currentValue || candidateValue*100 < currentValue*residentPetInvestmentPercent {
+			return false
+		}
+	}
+	return true
 }
 
 func (w *World) persistResidentPetTrade(t *trade, buyer, seller *tradeSide, buyerInv, sellerInv *inventory, buyerBag, sellerBag *petBag) bool {

@@ -148,3 +148,88 @@ func TestResidentBuysFromHumanStallWithinBudget(t *testing.T) {
 		t.Errorf("human seller did not receive the stone payment once: %v; balance %d", err, human.Gold)
 	}
 }
+
+func TestResidentBuysMeasuredGrowthProspectAtNativeStall(t *testing.T) {
+	w, db, game := setup(t)
+	char := newChar(t, db, "prospectseller", fishingVillage, 68, 61)
+	w.Enter(char, &fakeClient{})
+	const funds, price = 3000, 150
+	var buyerKey string
+	var buyerID int64
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.aiActors.nextTick = w.now().Add(time.Hour)
+		seller := w.players[int(char.ID)]
+		seller.char.Gold = 1000
+		prospect := w.petFromEnemy(game.Battle.Enemies[983])
+		prospect.Owner, prospect.Level, prospect.GetLevel = char.ID, 6, 1
+		prospect.Vital, prospect.Str, prospect.Tgh, prospect.Dex = 1300, 1300, 1300, 1300
+		prospect.Born = &[4]int{300, 300, 300, 300}
+		prospect.HP = w.petMaxHP(prospect)
+		seller.pets = &petBag{Battle: -1, Ride: -1, Pets: [PetSlots]*Pet{prospect}}
+		w.vendorSet(seller, "试养宠摊", []int{1}, []int{0}, []int{price})
+		if seller.stall == nil {
+			t.Error("native stall did not accept the prospect")
+			return
+		}
+
+		buyer := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], fishingVillage, 67, 61)
+		buyerKey, buyerID = buyer.aiActor.key, buyer.char.ID
+		buyer.char.Gold, buyer.char.Level, buyer.char.Charm = funds, 48, 100
+		veteran := w.petFromEnemy(game.Battle.Enemies[983])
+		veteran.Owner, veteran.Level, veteran.GetLevel = buyerID, 40, 1
+		veteran.Vital, veteran.Str, veteran.Tgh, veteran.Dex = 5000, 5000, 5000, 5000
+		veteran.Born = &[4]int{4500, 4500, 4500, 4500}
+		veteran.HP, veteran.VariableAI = w.petMaxHP(veteran), 10000
+		buyer.pets = &petBag{Battle: 0, Ride: -1, Pets: [PetSlots]*Pet{veteran}}
+		if w.residentPetRoleValue(buyer, prospect) >= w.residentPetRoleValue(buyer, veteran) {
+			t.Error("prospect must not qualify as an immediate upgrade")
+		}
+
+		offer := &residentPetOffer{pet: prospect, price: price}
+		born := prospect.Born
+		prospect.Born = nil
+		if w.residentPetWorthBuying(buyer, offer) {
+			t.Error("an unmeasured prospect earned the growth purchase")
+		}
+		prospect.Born = born
+		prospect.LimitLevel = 110
+		if w.residentPetWorthBuying(buyer, offer) {
+			t.Error("comparison mixed projected stats at grown levels 110 and 120")
+		}
+		prospect.LimitLevel = 120
+		if !w.residentPetWorthBuying(buyer, offer) {
+			t.Error("both pets can be compared at level 120")
+		}
+		offer.price = 200
+		if !strings.Contains(w.residentPetPurchaseBlock(buyer, offer), "培养预算") {
+			t.Error("the long-term forecast must not increase the purchase budget")
+		}
+		offer.price = price
+		if !w.shopResidentVendors(buyer) || buyer.char.Gold != funds-price || buyer.pets.Pets[1] == nil {
+			t.Error("resident failed to purchase the young prospect through the real stall")
+		}
+		w.improveResidentBattlePet(buyer)
+		if buyer.pets.Battle != 0 || buyer.pets.Pets[0] != veteran {
+			t.Error("the growth purchase displaced the active veteran")
+		}
+	})
+
+	raw, err := db.GetKV(t.Context(), buyerKey)
+	var buyer store.Character
+	if err != nil || json.Unmarshal([]byte(raw), &buyer) != nil || buyer.Gold != funds-price {
+		t.Fatal("purchase was not persisted with the quoted payment")
+	}
+	bag := parsePets(buyer.Pets)
+	if bag.Pets[1] == nil || bag.Pets[1].Owner != buyerID || bag.Pets[1].Level != 6 {
+		t.Error("resident did not retain ownership of the new prospect")
+	}
+	human, err := db.GetCharacter(t.Context(), char.AccountID, char.ID)
+	if err != nil || human.Gold != 1000+price || parsePets(human.Pets).Pets[0] != nil {
+		t.Error("seller did not receive the payment once")
+	}
+}

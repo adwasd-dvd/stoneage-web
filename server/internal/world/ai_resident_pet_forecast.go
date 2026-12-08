@@ -1,5 +1,7 @@
 package world
 
+const residentPetInvestmentPercent = 105
+
 type residentPetProjectedStats struct {
 	Level   int `json:"level"`
 	Attack  int `json:"attack"`
@@ -17,6 +19,7 @@ type residentPetForecast struct {
 	Source   string                     `json:"growthSource"`
 	At120    *residentPetProjectedStats `json:"at120,omitempty"`
 	At140    *residentPetProjectedStats `json:"at140,omitempty"`
+	measured bool
 }
 
 func (w *World) residentPetForecast(pet *Pet) residentPetForecast {
@@ -27,6 +30,7 @@ func (w *World) residentPetForecast(pet *Pet) residentPetForecast {
 	growth := ext.Grow
 	if measuredResidentGrowth(pet) && len(ext.Real) == 4 {
 		growth = ext.Real
+		forecast.measured = true
 		forecast.Source = "本次成长阶段实测"
 	}
 	current := derive100([4]float64{float64(pet.Vital), float64(pet.Str), float64(pet.Tgh), float64(pet.Dex)})

@@ -427,7 +427,7 @@ func (w *World) residentPetPracticeTarget(e *entity, pet *Pet) int {
 	if active != nil && active != pet {
 		candidate, current := w.residentPetForecast(pet).At140, w.residentPetForecast(active).At140
 		if candidate != nil && current != nil && candidate.Level == current.Level {
-			if candidate.trainingValue()*100 >= current.trainingValue()*105 {
+			if candidate.trainingValue()*100 >= current.trainingValue()*residentPetInvestmentPercent {
 				return 16
 			}
 			return 6
