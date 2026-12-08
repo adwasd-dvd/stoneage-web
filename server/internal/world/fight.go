@@ -892,7 +892,7 @@ func (w *World) endMember(e *entity, win int) string {
 				}
 			}
 			if res.Result == "win" {
-				res.Items = w.giveDrops(e, p.Loot)
+				res.Items = w.giveDrops(e, p.Loot, ft.room.practiceArea)
 			}
 		}
 		if ft.b.ShareExp {
@@ -1146,9 +1146,11 @@ func (w *World) StatUp(charID, stat int) {
 }
 
 // giveDrops puts the player's assigned battle loot into their inventory.
-func (w *World) giveDrops(e *entity, got []int) []string {
+func (w *World) giveDrops(e *entity, got []int, area *data.EncountArea) []string {
 	names := []string{}
 	changed := false
+	reserved := w.heroMiningLootReservation(e, area)
+	skippedOrdinary := false
 	for _, id := range got {
 		if w.reserveAdultRiteBag(e) {
 			break
@@ -1157,12 +1159,22 @@ func (w *World) giveDrops(e *entity, got []int) []string {
 		if def == nil {
 			continue
 		}
+		if reserved > 0 && w.freeBagSlots(e) <= reserved && (id == 2469 || id == 2470 || residentMeat(def)) {
+			skippedOrdinary = true
+			continue
+		}
 		if w.freeBagSlots(e) == 0 || w.addItem(e.inv, w.newItem(def)) < 0 {
 			w.itemMsg(e, "道具栏已满，"+def.Name+"没能拿到。")
 			continue
 		}
 		names = append(names, def.Name)
 		changed = true
+		if reserved > 0 && id == heroMiningOre {
+			reserved--
+		}
+	}
+	if skippedOrdinary {
+		w.itemMsg(e, "已为任务矿石预留背包空间，本轮部分普通掉落未收入背包。")
 	}
 	if changed {
 		e.char.Items = e.inv.String()
