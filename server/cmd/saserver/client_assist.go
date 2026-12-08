@@ -60,6 +60,7 @@ let screen         = { frame() {} };`,
 		`    c.on("PartyMember", (m) => {`, `    c.on("AssistCatalog", (m) => assist.setCatalog(m.scripts ?? []));
     c.on("AssistTaskStatus", (m) => assist.reportTask(m));
     c.on("AssistHuntState", (m) => { if (m.reason && assist.run && !assist.run.paused) assist.finish(m.reason); });
+    c.on("AssistEncounterRecovery", (m) => assist.reportEncounterRecovery(m));
     c.on("PartyMember", (m) => {`,
 		`    settingsChanged: () => {`, `    assistSettings: () => assist.openSettings(),
     settingsChanged: () => {`,

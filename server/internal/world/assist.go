@@ -12,11 +12,13 @@ type fieldAssist struct {
 	hunt              string
 	nextEncounter     time.Time
 	fieldRecovery
+	encounterRecovery encounterRecoveryState
 }
 
 type fieldRecovery struct {
-	healHP, petHP, mp int
-	medicine, spirits bool
+	healHP, petHP, mp    int
+	medicine, spirits    bool
+	pauseBelow, resumeAt int
 }
 
 func (a *fieldAssist) stopStationary() {
@@ -40,6 +42,7 @@ func (w *World) ConfigureAssist(charID int, config proto.AssistConfig) {
 			healHP: max(0, min(95, config.HealHP)), petHP: max(0, min(95, config.PetHP)),
 			mp: max(0, min(95, config.KeepMP)), medicine: config.Medicine, spirits: config.Spirits,
 		}
+		a.fieldRecovery.setEncounterThresholds(config.PauseEncounterHP, config.ResumeEncounterHP)
 		if config.Hunt == a.hunt {
 			return
 		}
@@ -97,12 +100,28 @@ func (w *World) assistStationary(e *entity, next *time.Time) {
 	}
 	*next = now.Add(10 * time.Second)
 	if area := w.game.Battle.AreaAt(e.floor, e.x, e.y); area != nil && area.ProbMax > 0 && w.randEnemyPass(e) {
-		w.startBattle(e, area)
+		w.startWildBattle(e, area)
 	}
 }
 
 func (w *World) tickAssistRecovery(e *entity) bool {
-	return w.useWaterBreathAssist(e) || w.recoverWithAssist(e, e.assist.fieldRecovery)
+	policy, state := e.fieldRecoveryPolicy()
+	if policy.pauseBelow > 0 {
+		threshold := policy.pauseBelow
+		if state.paused {
+			threshold = policy.resumeAt
+		}
+		state.paused = w.belowEncounterHP(e, threshold)
+	} else {
+		state.paused = false
+	}
+	if state.paused {
+		policy.healHP = max(policy.healHP, policy.resumeAt)
+		policy.petHP = max(policy.petHP, policy.resumeAt)
+	}
+	healed := w.useWaterBreathAssist(e) || w.recoverWithAssist(e, policy)
+	w.reportEncounterRecovery(e, state, healed)
+	return healed
 }
 
 // Quick and stay encounters can turn around faster than the five-second player
@@ -117,11 +136,10 @@ func (w *World) tickConfiguredFieldRecovery() {
 	}
 }
 
-// Do not spend another recovery action here if none was available. In that
-// case the caller may continue the fight and the existing supply/escape logic
-// remains responsible for handling the shortage.
 func (w *World) recoverBeforeWildEncounter(e *entity) bool {
-	return w.tickAssistRecovery(e)
+	recovered := w.tickAssistRecovery(e)
+	_, state := e.fieldRecoveryPolicy()
+	return recovered || state.paused
 }
 
 func (w *World) recoverWithAssist(e *entity, a fieldRecovery) bool {
@@ -161,7 +179,7 @@ func (w *World) assistHealTarget(e *entity, a fieldRecovery, pet *Pet, target, m
 			_, maxMP := w.maxHPMP(e)
 			reserve = a.mp * maxMP / 100
 		}
-		if slot, _, _ := w.healingSpirit(e, missing, e.char.MP-reserve, false, pet != nil, false); slot >= 0 {
+		if slot, _, _ := w.healingSpirit(e, missing, max(0, e.char.MP-reserve), false, pet != nil, false); slot >= 0 {
 			w.magicUseField(e, slot, target)
 			return true
 		}

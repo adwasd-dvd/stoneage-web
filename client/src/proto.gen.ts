@@ -25,7 +25,7 @@ export interface QuestEntry { id: number; name: string; state: string; hint: str
 export interface AddressEntry { slot: number; used: boolean; name: string; level: number; dp: number; online: number; face: number; trans: number; }
 export interface PetResult { slot: number; name: string; exp: number; levelUp: number; level: number; }
 
-export interface C2SAssistConfig { t: "AssistConfig"; regularEncounters: boolean; hunt: string; healHP: number; petHP: number; keepMP: number; medicine: boolean; spirits: boolean; waterBreath: boolean; }
+export interface C2SAssistConfig { t: "AssistConfig"; regularEncounters: boolean; hunt: string; healHP: number; petHP: number; keepMP: number; medicine: boolean; spirits: boolean; waterBreath: boolean; pauseEncounterHP: number; resumeEncounterHP: number; }
 export interface C2SAssistCatalogReq { t: "AssistCatalogReq"; }
 export interface C2SAssistTaskControl { t: "AssistTaskControl"; id: string; action: string; confirmPet: boolean; confirmGold: boolean; confirmTicket: boolean; goldLimit: number; confirmCraft: boolean; confirmRebirth: string; confirmItems: number[]; }
 export interface C2SSetFlags { t: "SetFlags"; flags: number; }
@@ -91,6 +91,7 @@ export type C2SType = C2S["t"];
 export interface S2CAssistCatalog { t: "AssistCatalog"; scripts: AssistScript[]; }
 export interface S2CAssistTaskStatus { t: "AssistTaskStatus"; id: string; title: string; state: string; detail: string; ticket: string; }
 export interface S2CAssistHuntState { t: "AssistHuntState"; reason: string; }
+export interface S2CAssistEncounterRecovery { t: "AssistEncounterRecovery"; paused: boolean; reason: string; }
 export interface S2CFlags { t: "Flags"; flags: number; }
 export interface S2CGmMenu { t: "GmMenu"; items: GmItem[]; }
 export interface S2CGmList { t: "GmList"; kind: string; entries: GmEntry[]; }
@@ -153,7 +154,7 @@ export interface S2CBattleTurn { t: "BattleTurn"; turn: number; events: BattleEv
 export interface S2CBattleEnd { t: "BattleEnd"; result: string; exp: number; levelUp: number; level: number; items: string[]; pets: PetResult[]; }
 export interface S2CPets { t: "Pets"; battle: number; ride: number; pets: PetInfo[]; }
 export interface S2CInventory { t: "Inventory"; gold: number; items: InvItem[]; }
-export type S2C = S2CAssistCatalog | S2CAssistTaskStatus | S2CAssistHuntState | S2CFlags | S2CGmMenu | S2CGmList | S2CQuestLog | S2CGmDetail | S2CDuelResult | S2CFamilyMsg | S2CFamilyStatus | S2CObjFamily | S2CAddressBook | S2CAddressUpdate | S2CMailRecv | S2CObjAction | S2CObjMind | S2CTradeOpen | S2CTradeItem | S2CTradeGold | S2CTradePet | S2CTradeState | S2CTradeClose | S2CPartyResult | S2CPartyMember | S2CObjMark | S2CVendorSetup | S2CVendorList | S2CVendorClose | S2CVendorDetail | S2CSound | S2CHelpFlag | S2CBattleJoin | S2CHello | S2CPetSkillResult | S2CError | S2CAuthResult | S2CAccountInfo | S2CAccountResult | S2CServerList | S2CLineSelected | S2CCharListResult | S2CCharCreateResult | S2CSelf | S2CStatus | S2CEnterFloor | S2CMapData | S2CNpcList | S2CPosCorrect | S2CObjAppear | S2CObjDisappear | S2CObjMove | S2CObjTurn | S2CObjSprite | S2CNpcTalk | S2CNpcWindow | S2CShopWindow | S2CChatMsg | S2CPong | S2CStayEncounterState | S2CBattleStart | S2CBattleTurn | S2CBattleEnd | S2CPets | S2CInventory;
+export type S2C = S2CAssistCatalog | S2CAssistTaskStatus | S2CAssistHuntState | S2CAssistEncounterRecovery | S2CFlags | S2CGmMenu | S2CGmList | S2CQuestLog | S2CGmDetail | S2CDuelResult | S2CFamilyMsg | S2CFamilyStatus | S2CObjFamily | S2CAddressBook | S2CAddressUpdate | S2CMailRecv | S2CObjAction | S2CObjMind | S2CTradeOpen | S2CTradeItem | S2CTradeGold | S2CTradePet | S2CTradeState | S2CTradeClose | S2CPartyResult | S2CPartyMember | S2CObjMark | S2CVendorSetup | S2CVendorList | S2CVendorClose | S2CVendorDetail | S2CSound | S2CHelpFlag | S2CBattleJoin | S2CHello | S2CPetSkillResult | S2CError | S2CAuthResult | S2CAccountInfo | S2CAccountResult | S2CServerList | S2CLineSelected | S2CCharListResult | S2CCharCreateResult | S2CSelf | S2CStatus | S2CEnterFloor | S2CMapData | S2CNpcList | S2CPosCorrect | S2CObjAppear | S2CObjDisappear | S2CObjMove | S2CObjTurn | S2CObjSprite | S2CNpcTalk | S2CNpcWindow | S2CShopWindow | S2CChatMsg | S2CPong | S2CStayEncounterState | S2CBattleStart | S2CBattleTurn | S2CBattleEnd | S2CPets | S2CInventory;
 export type S2CType = S2C["t"];
 
 // 栏位的预设值表（fillDefaults 用）：i 数字、s 字串、b 布林、a 阵列、T:型别、A:型别阵列
@@ -185,6 +186,7 @@ const SCHEMA: Record<string, [string, string][]> = {
   AssistCatalog: [["scripts","A:AssistScript"]],
   AssistTaskStatus: [["id","s"],["title","s"],["state","s"],["detail","s"],["ticket","s"]],
   AssistHuntState: [["reason","s"]],
+  AssistEncounterRecovery: [["paused","b"],["reason","s"]],
   Flags: [["flags","i"]],
   GmMenu: [["items","A:GmItem"]],
   GmList: [["kind","s"],["entries","A:GmEntry"]],

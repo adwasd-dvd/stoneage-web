@@ -358,3 +358,21 @@ test("water breathing item use requires the recovery switch and its own option",
   assist.syncPolicy();
   assert.equal(configs.at(-1).waterBreath, false);
 });
+
+test("field recovery hold preserves the selected encounter mode", () => {
+  const { assist } = harness();
+  const configs = [];
+  assist.host.configure = config => configs.push(config);
+  assist.key = "encounter-recovery-fixture";
+  assist.run = { mode: "train", steps: [], cursor: 0, paused: false };
+  assist.policy.pauseEncounterHP = 40;
+  assist.policy.resumeEncounterHP = 80;
+  assist.syncPolicy();
+  assist.reportEncounterRecovery({ paused: true, reason: "no_recovery" });
+  assert.equal(assist.run.paused, false);
+  assert.equal(assist.encounterRecovery, "no_recovery");
+  assert.deepEqual([configs[0].hunt, configs[0].pauseEncounterHP, configs[0].resumeEncounterHP], ["stationary", 40, 80]);
+  assist.reportEncounterRecovery({});
+  assert.equal(assist.encounterRecovery, null);
+  assert.equal(assist.run.mode, "train");
+});

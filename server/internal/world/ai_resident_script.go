@@ -167,6 +167,7 @@ type residentScriptRun struct {
 	regularEncounters          bool
 	suppressWaterBreath        bool
 	recovery                   *fieldRecovery
+	encounterRecovery          encounterRecoveryState
 	catchNames                 string
 	catchLevel, catchHP        int
 }

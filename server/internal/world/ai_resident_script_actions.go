@@ -450,7 +450,7 @@ func residentScriptRecovery(args []string) (fieldRecovery, bool) {
 	default:
 		return fieldRecovery{}, false
 	}
-	if len(args) != 6 || args[4] != "0" && args[4] != "1" || args[5] != "0" && args[5] != "1" {
+	if (len(args) != 6 && len(args) != 8) || args[4] != "0" && args[4] != "1" || args[5] != "0" && args[5] != "1" {
 		return fieldRecovery{}, false
 	}
 	var thresholds [3]int
@@ -461,8 +461,18 @@ func residentScriptRecovery(args []string) (fieldRecovery, bool) {
 		}
 		thresholds[i] = value
 	}
-	return fieldRecovery{healHP: thresholds[0], petHP: thresholds[1], mp: thresholds[2],
-		medicine: args[4] == "1", spirits: args[5] == "1"}, true
+	recovery := fieldRecovery{healHP: thresholds[0], petHP: thresholds[1], mp: thresholds[2],
+		medicine: args[4] == "1", spirits: args[5] == "1"}
+	if len(args) == 8 {
+		pause, pauseErr := strconv.Atoi(args[6])
+		resume, resumeErr := strconv.Atoi(args[7])
+		if pauseErr != nil || resumeErr != nil || pause < 0 || pause > 99 ||
+			(pause != 0 && (resume <= pause || resume > 100)) || pause == 0 && resume != 0 {
+			return fieldRecovery{}, false
+		}
+		recovery.setEncounterThresholds(pause, resume)
+	}
+	return recovery, true
 }
 
 func (w *World) residentScriptSetting(e *entity, run *residentScriptRun, args []string) bool {

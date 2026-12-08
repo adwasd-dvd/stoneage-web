@@ -243,28 +243,14 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 			return
 		}
 	}
-	maxHP, _ := w.maxHPMP(e)
-	if e.char.HP >= 0 && e.char.HP*100 < maxHP*max(35, e.assist.healHP) {
-		if w.tickAssistRecovery(e) {
+	if e.assist.pauseBelow > 0 {
+		if w.recoverBeforeWildEncounter(e) {
 			return
 		}
-		w.pausePlayerAssistTask(e, "人物体力不足，回复后继续")
-		return
-	}
-	if p := w.petAt(e, e.pets.Battle); p != nil && p.HP*100 < w.petMaxHP(p)*max(25, e.assist.petHP) {
-		if w.tickAssistRecovery(e) {
-			return
-		}
-		w.pausePlayerAssistTask(e, "战宠体力不足，回复或更换战宠后继续")
+	} else if w.checkPlayerTrainingVitals(e, d.campaign) {
 		return
 	}
 	if d.campaign {
-		if p := w.petAt(e, e.pets.Ride); p != nil && p.HP*100 < w.petMaxHP(p)*max(25, e.assist.petHP) {
-			if !w.tickAssistRecovery(e) {
-				w.pausePlayerAssistTask(e, "乘骑宠物体力不足，回复或解除乘骑后继续")
-			}
-			return
-		}
 		stop := w.trainingCampaignStop(e)
 		d.floor, d.anchor = stop.floor, aiWaypoint{x: stop.x, y: stop.y}
 		t.destination = d
@@ -401,6 +387,25 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 			t.step++
 		}
 	}
+}
+
+func (w *World) checkPlayerTrainingVitals(e *entity, campaign bool) bool {
+	maxHP, _ := w.maxHPMP(e)
+	reason := ""
+	if e.char.HP >= 0 && e.char.HP*100 < maxHP*max(35, e.assist.healHP) {
+		reason = "人物体力不足，回复后继续"
+	} else if p := w.petAt(e, e.pets.Battle); p != nil && p.HP*100 < w.petMaxHP(p)*max(25, e.assist.petHP) {
+		reason = "战宠体力不足，回复或更换战宠后继续"
+	} else if p := w.petAt(e, e.pets.Ride); campaign && p != nil && p.HP*100 < w.petMaxHP(p)*max(25, e.assist.petHP) {
+		reason = "乘骑宠物体力不足，回复或解除乘骑后继续"
+	}
+	if reason == "" {
+		return false
+	}
+	if !w.tickAssistRecovery(e) {
+		w.pausePlayerAssistTask(e, reason)
+	}
+	return true
 }
 
 func (w *World) usePlayerTrainingTicket(e *entity, task *playerAssistTask, step activities.NativeRouteStep) {

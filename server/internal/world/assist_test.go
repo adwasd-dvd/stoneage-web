@@ -117,7 +117,7 @@ func TestWildEncounterGivesConfiguredFieldRecoveryTimeAndPrioritizesBattlePet(t 
 			return
 		}
 
-		w.startBattle(e, area)
+		w.startWildBattle(e, area)
 		if e.fight != nil || pet.HP <= 1 || e.char.HP != 1 || e.char.MP != 100-spirit.MagicMP {
 			t.Errorf("wild encounter should give the injured battle pet the configured recovery action first: fight=%v petHP=%d charHP=%d MP=%d", e.fight != nil, pet.HP, e.char.HP, e.char.MP)
 		}
