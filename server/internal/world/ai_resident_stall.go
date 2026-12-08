@@ -102,16 +102,18 @@ func (w *World) reviewResidentStall(e *entity, now time.Time) {
 }
 
 type residentStallFacts struct {
-	AssistChecks         []proto.AssistScript   `json:"assistChecks,omitempty"`
-	AssistAction         string                 `json:"assistAction,omitempty"`
-	TrialForecast        string                 `json:"trialForecast,omitempty"`
-	MapID                int                    `json:"mapId"`
-	Attempts             []residentStallAttempt `json:"attempts"`
-	OptionsExhausted     bool                   `json:"optionsExhausted"`
-	RecallBlockers       []string               `json:"recallBlockers,omitempty"`
-	BattlePetLoyalty     *int                   `json:"battlePetLoyalty,omitempty"`
-	BattlePetHP          *int                   `json:"battlePetHealthPercent,omitempty"`
-	TrainingRetrySeconds int                    `json:"trainingRetrySeconds,omitempty"`
+	Skills               []residentPlanningSkill `json:"skills,omitempty"`
+	TrainingChecks       *residentTrainingChecks `json:"trainingChecks,omitempty"`
+	AssistChecks         []proto.AssistScript    `json:"assistChecks,omitempty"`
+	AssistAction         string                  `json:"assistAction,omitempty"`
+	TrialForecast        string                  `json:"trialForecast,omitempty"`
+	MapID                int                     `json:"mapId"`
+	Attempts             []residentStallAttempt  `json:"attempts"`
+	OptionsExhausted     bool                    `json:"optionsExhausted"`
+	RecallBlockers       []string                `json:"recallBlockers,omitempty"`
+	BattlePetLoyalty     *int                    `json:"battlePetLoyalty,omitempty"`
+	BattlePetHP          *int                    `json:"battlePetHealthPercent,omitempty"`
+	TrainingRetrySeconds int                     `json:"trainingRetrySeconds,omitempty"`
 }
 
 func (w *World) residentLearnedAssistCheck(e *entity, planID string) (proto.AssistScript, bool) {
@@ -224,6 +226,11 @@ func (w *World) residentStallFacts(e *entity, stall residentStall) *residentStal
 		loyalty := w.petLoyalty(e, pet)
 		health := decisionHP(pet.HP, w.petMaxHP(pet))
 		facts.BattlePetLoyalty, facts.BattlePetHP = &loyalty, &health
+	}
+	skills, training := residentStallPlanningSkills(stall, len(facts.RecallBlockers) != 0)
+	facts.Skills = skills
+	if training {
+		facts.TrainingChecks = w.residentReadTrainingChecks(e)
 	}
 	return facts
 }
