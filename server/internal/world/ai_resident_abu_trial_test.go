@@ -50,6 +50,7 @@ func TestWaitingResidentTrialsAbuOnlyWithNativeReturn(t *testing.T) {
 		}
 		blocker := w.newItem(def)
 		e.inv[data.EquipSlots] = blocker
+		r.nextSocial = now.Add(8 * time.Minute)
 		for range 4 {
 			now = now.Add(45 * time.Second)
 			w.stepResidentGateLayover(e)
@@ -57,6 +58,9 @@ func TestWaitingResidentTrialsAbuOnlyWithNativeReturn(t *testing.T) {
 		if training.abuTrial != nil || e.floor != fishingVillage || e.inv[data.EquipSlots] != blocker {
 			t.Error("trial must keep the resident and its protected item in the village")
 			return
+		}
+		if r.stall.exhausted {
+			t.Error("an invitation cooldown must not be reported as exhausted to the model")
 		}
 		e.inv[data.EquipSlots] = nil
 		for range 120 {
@@ -69,7 +73,7 @@ func TestWaitingResidentTrialsAbuOnlyWithNativeReturn(t *testing.T) {
 			w.stepResidentGateLayover(e)
 		}
 		if e.floor != residentAbuTrialFloor || training.abuTrial == nil || training.gateLayover {
-			t.Errorf("an eligible waiting resident should reach Abu through the shared NPC, floor %d", e.floor)
+			t.Errorf("an eligible waiting resident should reach Abu through the shared NPC during the invitation cooldown, floor %d", e.floor)
 			return
 		}
 		now = training.abuTrial.until

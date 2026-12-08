@@ -661,7 +661,7 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 		return true
 	}
 	var checks []residentStallAttempt
-	checkedAvailable := false
+	optionsExhausted, trialAvailable := false, false
 	if !now.Before(t.gateRecheck) {
 		exit := c.leaveVillage[r.doorOffset]
 		if landing, ok := w.game.WarpAt(e.floor, exit.x, exit.y); ok && landing.ToFloor == fishingOutskirts {
@@ -692,7 +692,7 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 			teamReady := !now.Before(r.nextSocial)
 			npc := w.fishingTrainingTransport()
 			transportApplies := e.floor == fishingVillage && npc != nil
-			checkedAvailable = walkingReady && teamReady && !transportApplies
+			optionsExhausted = walkingReady && teamReady && !transportApplies
 			if transportApplies &&
 				r.stall.ongoing(e, now) && now.Sub(r.stall.firstAttempt) >= residentStallConfirm &&
 				!now.Before(r.retryTrainingRoute) && !now.Before(r.nextTravel) {
@@ -702,7 +702,7 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 						return true
 					}
 				}
-				checkedAvailable = teamReady
+				optionsExhausted, trialAvailable = teamReady, true
 				checks = append(checks, residentStallAttempt{
 					"询问渔村练级传送员", "没有可用落点或无法安全往返",
 				})
@@ -721,7 +721,7 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 			return w.travelAIResident(e)
 		}
 		if reason == "" {
-			checkedAvailable = false
+			optionsExhausted, trialAvailable = false, false
 			reason = "有常规补练方案，等待安排该行程"
 		}
 		checks = append(checks, residentStallAttempt{
@@ -732,13 +732,15 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 		r.stall = residentStall{}
 		return true
 	}
-	if checkedAvailable && w.startResidentAbuTrial(e) {
+	// Active recruitment takes priority. Its cooldown does not prevent a
+	// checked solo trial, and still does not count as exhausted for escalation.
+	if trialAvailable && r.supportAssembly == nil && w.startResidentAbuTrial(e) {
 		return true
 	}
 	if len(checks) > 0 && w.Rules.EncounterRate > 0 {
 		w.noteResidentStall(e, "在村内多次复查仍无安全练级路线", checks...)
 		if w.aiActors.adaptiveTraining {
-			r.stall.exhausted = checkedAvailable
+			r.stall.exhausted = optionsExhausted
 		}
 	}
 	const waiting = "在村内准备，等待合适的练级路线"
