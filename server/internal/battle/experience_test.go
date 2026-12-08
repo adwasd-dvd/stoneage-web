@@ -3,7 +3,66 @@ package battle
 import (
 	"math/rand/v2"
 	"testing"
+
+	"sa/server/internal/data"
 )
+
+func TestSharedExperienceExcludesProfessionChargingUntilRelease(t *testing.T) {
+	for _, spell := range []struct {
+		name                string
+		id, target, release int
+	}{
+		{"fire_spear", 13, EnemySlot(4), 2},
+		{"doom", 3, 21, 3},
+	} {
+		t.Run(spell.name, func(t *testing.T) {
+			b := New(rand.New(rand.NewPCG(48, 13)))
+			b.ShareExp = true
+			killer := player(0)
+			killer.Level, killer.Quick, killer.Atk = 20, 500, 180
+			killer.AttackMin, killer.AttackMax = 1, 1
+			caster := player(1)
+			caster.Level, caster.Quick = 20, 35
+			caster.Ride = &Mount{Level: 20, HP: 1000}
+			slow := player(2)
+			slow.Level, slow.Quick, slow.Atk = 20, 1, 20000
+			slow.AttackMin, slow.AttackMax = 1, 1
+			b.Add(killer)
+			b.Add(caster)
+			b.Add(slow)
+			b.Add(&Fighter{Slot: EnemySlot(4), Level: 20, HP: 10000, MaxHP: 10000, Exp: 100, Tactics: "gu:1"})
+			cmd := Command{Kind: Profession, Target: spell.target, ProfessionRank: 1,
+				ProfessionSkill: &data.ProfessionSkill{ID: spell.id, Name: spell.name}}
+			total := 0
+			for round := 1; round <= spell.release+1; round++ {
+				slot := EnemySlot(round - 1)
+				b.Add(&Fighter{Slot: slot, Level: 20, HP: 1, MaxHP: 100, Exp: 100, Tactics: "gu:1"})
+				cmds := map[int]Command{0: {Kind: Attack, Target: slot}}
+				if round == 1 {
+					cmds[1] = cmd
+				}
+				if round == spell.release {
+					afterRelease := EnemySlot(6)
+					b.Add(&Fighter{Slot: afterRelease, Level: 20, HP: 500, MaxHP: 500, Exp: 100, Tactics: "gu:1"})
+					cmds[2] = Command{Kind: Attack, Target: afterRelease}
+					total += 100
+				}
+				events := b.Resolve(cmds)
+				total += 100
+				want, wantMount := 0, 0
+				if round == spell.release {
+					want, wantMount = 100, 60
+				} else if round > spell.release {
+					want, wantMount = 200, 120
+				}
+				if killer.SharedExp != total || caster.SharedExp != want || caster.Ride.SharedExp != wantMount {
+					t.Fatalf("round %d: killer=%d caster=%d mount=%d; want %d/%d/%d events=%+v", round,
+						killer.SharedExp, caster.SharedExp, caster.Ride.SharedExp, total, want, wantMount, events)
+				}
+			}
+		})
+	}
+}
 
 func TestSharedExperienceUsesEligibilityAtEachDefeat(t *testing.T) {
 	b := New(rand.New(rand.NewPCG(1, 2)))

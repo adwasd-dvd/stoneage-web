@@ -31,7 +31,9 @@ func (b *Battle) settleEnemyRewards(combined []*Fighter) {
 			}
 		}
 		for _, recipient := range b.F[:SideOffset] {
-			if !recipient.Alive() || !recipient.canMove() {
+			// GMSV sets CHAR_DOOMTIME when accepting the spell command,
+			// before faster allies can defeat an enemy on that turn.
+			if !recipient.Alive() || !recipient.canMove() || recipient.chargeQueued || recipient.ProfessionCharging() {
 				continue
 			}
 			b.awardDefeatExperience(recipient, enemy)

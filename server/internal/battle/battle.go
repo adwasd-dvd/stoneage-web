@@ -224,6 +224,7 @@ type Fighter struct {
 	professionWard        professionWard
 	professionCharge      Command
 	professionChargeTurns int
+	chargeQueued          bool
 	instigateLoss         int
 	instigateRestore      [3]int
 	vary                  int    // 暗月变身：变身中剩下的行动次数
@@ -596,6 +597,7 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 	all := map[int]Command{}
 	for i, f := range b.F {
 		if f != nil {
+			f.chargeQueued = false
 			f.FixDef += f.scapegoatDefRestore
 			f.scapegoatDefRestore = 0
 			f.FixAtk += f.instigateRestore[0]
@@ -646,6 +648,7 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 			c = b.enemyAI(f)
 		}
 		all[i] = b.setup(f, c)
+		f.chargeQueued = all[i].Kind == Profession && f.validProfessionCharge(all[i])
 		f.professionChaos = c.Kind == Profession && c.ProfessionSkill != nil && c.ProfessionSkill.ID == 42
 	}
 	// 行动顺序：(速度 + 20) − RAND(0, 10%)，大的先动
@@ -703,6 +706,7 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 			tickBoundary := b.F[a.slot] == actor && actor.Alive()
 			c, ok := b.prepareTurnAction(a, all[a.slot], &ev)
 			f := a.f
+			f.chargeQueued = false
 			if f.ProfessionCharging() && f.Alive() {
 				b.advanceProfessionCharge(f, &ev)
 				b.afterAct(f, &ev)
