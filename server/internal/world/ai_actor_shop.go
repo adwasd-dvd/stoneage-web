@@ -288,6 +288,16 @@ func (w *World) restockAIMedicine(e *entity, shops []*entity) bool {
 	if !e.aiActor.medic || w.recoveryItemSlot(e.inv) >= 0 {
 		return false
 	}
+	seller, best := w.aiMedicineOffer(e, shops)
+	if seller == nil || !w.shopBuyUnits(e, seller, best, 1, best.price, true) {
+		return false
+	}
+	w.face(e, seller)
+	w.itemsChanged(e)
+	return true
+}
+
+func (w *World) aiMedicineOffer(e *entity, shops []*entity) (*entity, shopGood) {
 	var seller *entity
 	var best shopGood
 	budget := e.char.Gold
@@ -305,12 +315,7 @@ func (w *World) restockAIMedicine(e *entity, shops []*entity) bool {
 			}
 		}
 	}
-	if seller == nil || !w.shopBuyUnits(e, seller, best, 1, best.price, true) {
-		return false
-	}
-	w.face(e, seller)
-	w.itemsChanged(e)
-	return true
+	return seller, best
 }
 
 // upgradeAIWeapon takes a shopping turn when the actor is beside a shop with an affordable upgrade.
