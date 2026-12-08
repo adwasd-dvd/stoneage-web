@@ -16,6 +16,8 @@ const (
 	RouteWarp       = "warp"
 	RouteGate       = "gate"
 	RouteBuy        = "buy"
+	RouteUseTicket  = "use-ticket"
+	RouteUseFeather = "use-feather"
 	RouteEscapeWild = "escape"
 )
 

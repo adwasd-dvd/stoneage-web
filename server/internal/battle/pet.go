@@ -35,20 +35,25 @@ const (
 
 // CaptureRate 是 BATTLE_CaptureCheck 的捕获机率（%）：
 // (10 − HP²/最大HP + 自己等级/2 − 对方等级/2 + 自己敏捷/15 − 对方敏捷/15 + 捕获难度 + 运气) × 魅力 / 50，
-// 对方睡着时 +15，最多 99。不是可捕获的敌人、或对方比自己高 5 级以上时为 0（不能捕获）。
+// 先检查目标可捕获及等级差。驯兽戒指可豁免等级差。道具与职业捕获加成在其后计算，睡着再加 15，最多 99。
 func CaptureRate(a, d *Fighter) float64 {
-	if !d.Enemy() || d.Seed == nil || !d.Seed.Capture || a.Level+5 < d.Level {
+	if !d.Enemy() || d.Seed == nil || !d.Seed.Capture || !a.PickAllPets && a.Level+5 < d.Level {
 		return 0
 	}
 	maxHP := float64(max(1, d.MaxHP))
 	hp := float64(d.HP)
 	per := (10 - hp*hp/maxHP) + (float64(a.Level)/2 - float64(d.Level)/2) +
 		(float64(a.FixQuick)/15 - float64(d.FixQuick)/15) + float64(d.Seed.Get+a.Luck)
-	per = per * float64(a.Charm) / 50
+	per = per*float64(a.Charm)/50 + float64(a.CaptureUp)
 	if d.status[StSleep] > 0 {
 		per += 15
 	}
 	return math.Min(per, 99)
+}
+
+// addCaptureBonus 是 BATTLE_MultiCaptureUp 对一名存活玩家的增益。
+func (b *Battle) addCaptureBonus(target *Fighter, power int) {
+	target.CaptureUp += int(b.rand(float64(power)*0.9, float64(power)*1.1))
 }
 
 // capture 是 BATTLE_Capture：目标不在就改抓对方随机一个（BATTLE_TargetAdjust）；
@@ -62,9 +67,6 @@ func (b *Battle) capture(f *Fighter, target int, ev *[]Event) {
 	ok := b.CanCapture == nil || b.CanCapture(f, t)
 	if ok {
 		per := CaptureRate(f, t)
-		if per > 0 {
-			per = math.Min(99, per+float64(f.CaptureUp)) // WORKMODCAPTURE（捕获之果等）
-		}
 		ok = per > 0 && b.rand(1, 100) < per
 	}
 	f.CaptureUp = 0 // 捕捉一次后归零（battle_event.c）
@@ -215,7 +217,7 @@ func (b *Battle) petSwap(f *Fighter, c Command, ev *[]Event) {
 	slot := f.Slot + 5
 	base := Event{Actor: f.Slot, Target: slot, Guardian: -1, HP: f.HP, Status: f.Status()}
 	old := b.F[slot]
-	if old == nil && c.Swap == nil {
+	if old == nil && c.Swap == nil || c.Swap != nil && f.buriedPets&(1<<c.Swap.PetIndex) != 0 {
 		e := base
 		e.Kind, e.Target = None, -1
 		*ev = append(*ev, e)

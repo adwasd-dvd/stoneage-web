@@ -32,18 +32,21 @@ import (
 
 // 世界层要处理的事件
 const (
-	Flee   Kind = "flee"   // 被赶出 / 自己离开战场（怯战、旅程伙伴、偷窃）：Actor 是离开的人
-	Abduct Kind = "abduct" // 旅程伙伴：OK 表示带走了对方
-	Steal  Kind = "steal"  // 偷窃：OK 表示得手，Result 是 "gold" 或 "item"（由世界层扣）
-	Vary   Kind = "vary"   // 变身 / 变回：Sprite 是新的图
+	Flee     Kind   = "flee"   // 被赶出 / 自己离开战场（怯战、旅程伙伴、偷窃）：Actor 是离开的人
+	Abduct   Kind   = "abduct" // 旅程伙伴：OK 表示带走了对方
+	Steal    Kind   = "steal"  // 偷窃：OK 表示得手，Result 是 "gold" 或 "item"（由世界层扣）
+	Donation Result = "donation"
+	Vary     Kind   = "vary" // 变身 / 变回：Sprite 是新的图
 )
 
 // unregistered 是 petskill.txt 里写了、但 PETSKILL_functbl 没有的函数名（PETSKILL_Use 失败，什么也不做）。
 // petskill2.txt 新出现的进化、挑衅反击、食物化、偷窃T改、黏液攻击、魔幻之术、骑乘术、增时等也都没有登记。
+// 技能 502 写成 EnemyHELP，原版回调表里的 EnemyHelp 区分大小写。
 var unregistered = map[string]bool{"PETSKILL_MpDamage2": true, "PETSKILL_deadattack": true, "PETSKILL_Relifeact": true,
 	"PETSKILL_SelfExplodeAttack": true, "PETSKILL_BecomeEatting": true, "PETSKILL_Evolution": true, "PETSKILL_ProvokeFight": true,
 	"PETSKILL_Becomefood": true, "PETSKILL_FixBecomefood": true, "PETSKILL_Steal2": true, "PETSKILL_Mucus": true, "PETSKILL_Take": true,
-	"PETSKILL_Ride": true, "PETSKILL_Additemtime": true}
+	"PETSKILL_Ride": true, "PETSKILL_Additemtime": true, "ENEMYSKILL_EnemyHELP": true,
+	"PETSKILL_Awaken": true, "PETSKILL_Temptation": true, "PETSKILL_Intensify": true, "PETSKILL_Upinslay": true, "PETSKILL_CallBus": true}
 
 // dexBonus 是束缚 / 风之吹息加在敏捷上的量（Other_DefcharWorkInt：以耐力为底，原版的笔误）。
 func (f *Fighter) dexBonus() int {
@@ -97,6 +100,16 @@ func (b *Battle) setup2(f *Fighter, c Command) (Command, bool) {
 			return none, true
 		}
 		scale(f, 0.8, 0.7, 0)
+	case "PETSKILL_AttackShoot":
+		first, last, valid := strings.Cut(s.Option, "|")
+		lo, hi := data.Atoi(first), data.Atoi(last)
+		if f.Player || sameSide || !valid || lo <= 0 || hi < lo || hi >= Slots {
+			return none, true
+		}
+		c.chestnutShots = b.randi(lo, hi)
+		if f.Loyalty >= 100 && (b.randi(1, 300) == 300 || f.HP < 20 && b.randi(1, 50) == 50) {
+			c.chestnutShots = 8
+		}
 	case "PETSKILL_BattleTearDamage":
 		if f.Player {
 			return none, true
@@ -149,6 +162,12 @@ func (b *Battle) setup2(f *Fighter, c Command) (Command, bool) {
 			return none, true
 		}
 		applyMods(f, s.Option)
+	case "PETSKILL_Hector":
+		applyMods(f, s.Option)
+	case "PETSKILL_BattleProperty":
+		if f.Player {
+			return none, true
+		}
 	case "PETSKILL_Explode":
 		// 爆裂攻击：不是 PvP 时就是普通攻击（PETSKILL_Explode 改成 BATTLE_COM_ATTACK）；PvP 时命中 + 腕力 ×50%、攻击力 = 腕力 ×70%
 		if !b.PvP {
@@ -157,8 +176,14 @@ func (b *Battle) setup2(f *Fighter, c Command) (Command, bool) {
 		}
 		f.Quick += int(f.Base[1] / 100 * 0.5) // WORKFIXDEX 只在这一回合
 		f.Atk = int(f.Base[1] / 100 * 0.7)
+	case "PETSKILL_Sacrifice":
+		if f.HP <= f.MaxHP/5 {
+			b.say(f, f.Name+"自身耐久力不足 救援失败!!")
+			return none, true
+		}
 	case "PETSKILL_ShowMercy", "PETSKILL_BecomePig", "PETSKILL_BecomeFox", "PETSKILL_ToothCrushe",
-		"PETSKILL_SetMagicPet", "PETSKILL_SetDuck", "PETSKILL_Abduct", "PETSKILL_Steal", "PETSKILL_BatFly", "PETSKILL_DivideAttack":
+		"PETSKILL_SetMagicPet", "PETSKILL_SetDuck", "PETSKILL_Abduct", "PETSKILL_Steal", "PETSKILL_BatFly", "PETSKILL_DivideAttack",
+		"PETSKILL_Sonic", "PETSKILL_Roar", "PETSKILL_Retrace", "PETSKILL_AntInter", "PETSKILL_Acupuncture", "PETSKILL_StealMoney":
 	default:
 		if unregistered[s.Func] {
 			return none, true
@@ -194,6 +219,12 @@ func (b *Battle) skill2(f *Fighter, c Command, ev *[]Event) bool {
 	case "PETSKILL_AttackCrazed":
 		o.noCounter, o.randomNext = false, true
 		o.hits = max(1, leadNum(s.Option))
+	case "PETSKILL_AttackShoot":
+		b.chestnutAttack(f, c, o, ev)
+		return true
+	case "PETSKILL_Retrace":
+		f.com = Attack
+		o.noCounter, o.retrace = false, true
 	case "PETSKILL_BattleTearDamage":
 		o.tear = leadNum(s.Option)
 	case "PETSKILL_Mdfyattack":
@@ -247,6 +278,34 @@ func (b *Battle) skill2(f *Fighter, c Command, ev *[]Event) bool {
 	case "PETSKILL_Gyrate":
 		b.gyrate(f, c, o, ev)
 		return true
+	case "PETSKILL_Sonic":
+		b.sonic(f, c.Target, o, ev)
+		return true
+	case "PETSKILL_Roar":
+		b.roar(f, c, ev)
+		return true
+	case "PETSKILL_Sacrifice":
+		b.sacrifice(f, c, ev)
+		return true
+	case "PETSKILL_AntInter":
+		b.antBury(f, c, o, ev)
+		return true
+	case "PETSKILL_Hector":
+		b.hector(f, c, o, ev)
+		return true
+	case "PETSKILL_BattleProperty":
+		f.battleProperty = s.Option == "PET_PetskillPropertyEvent"
+		*ev = append(*ev, Event{Actor: f.Slot, Kind: None, Target: -1, Skill: s.Name, HP: f.HP, Status: f.Status(), Guardian: -1})
+		return true
+	case "PETSKILL_Acupuncture":
+		f.acupuncture = true
+		if c.Target != f.Slot {
+			o.noCounter = false
+			b.attackSeq(f, c.Target, o, ev)
+		} else {
+			*ev = append(*ev, Event{Actor: f.Slot, Kind: NeedleCoat, Target: -1, Skill: s.Name, HP: f.HP, Status: f.Status(), Guardian: -1})
+		}
+		return true
 	case "PETSKILL_Regret":
 		b.regret(f, c, o, ev)
 		return true
@@ -268,6 +327,9 @@ func (b *Battle) skill2(f *Fighter, c Command, ev *[]Event) bool {
 	case "PETSKILL_Steal":
 		b.steal(f, c, ev)
 		return true
+	case "PETSKILL_StealMoney":
+		b.donation(f, c, ev)
+		return true
 	case "PETSKILL_BatFly", "PETSKILL_DivideAttack":
 		b.drainAll(f, s, ev)
 		return true
@@ -280,16 +342,38 @@ func (b *Battle) skill2(f *Fighter, c Command, ev *[]Event) bool {
 
 // crazedTarget 是狂乱暴走的第二下起：对方还站着的人里随机一个（BATTLE_TargetListSet 只取 0..8 / 10..18）。
 func (b *Battle) crazedTarget(side int) int {
+	cand := b.crazedCandidates(side)
+	if len(cand) == 0 {
+		return -1
+	}
+	return cand[b.randi(0, len(cand)-1)]
+}
+
+func (b *Battle) crazedCandidates(side int) []int {
 	var cand []int
 	for _, i := range b.targetable(side) {
 		if i%SideOffset != 9 {
 			cand = append(cand, i)
 		}
 	}
-	if len(cand) == 0 {
-		return -1
+	return cand
+}
+
+func (b *Battle) chestnutAttack(f *Fighter, c Command, o attackOpts, ev *[]Event) {
+	o.hits, o.div = c.chestnutShots, float64(c.chestnutShots)
+	o.noCounter, o.shootChestnuts = false, true
+	if c.Target < 0 || c.Target >= Slots {
+		o.hits = 1 // BATTLE_TargetListSet terminates the list after the initial target adjustment.
+	} else if cand := b.crazedCandidates(c.Target / SideOffset); len(cand) > 0 {
+		// The original samples all slots before rolling any damage. The
+		// first sample is overwritten by the player's selected target.
+		_ = b.randi(0, len(cand)-1)
+		o.shotTargets = make([]int, max(0, o.hits-1))
+		for i := range o.shotTargets {
+			o.shotTargets[i] = cand[b.randi(0, len(cand)-1)]
+		}
 	}
-	return cand[b.randi(0, len(cand)-1)]
+	b.attackSeq(f, c.Target, o, ev)
 }
 
 // lightTake：对方的光镜守里排第一的（无效 > 吸收 > 反射）正好是参数那一种时，自己的那一种 = 对方剩下的 + 1
@@ -340,6 +424,43 @@ func (b *Battle) flee(t *Fighter, ev *[]Event) {
 			p.Escaped = true
 			*ev = append(*ev, Event{Actor: p.Slot, Kind: Flee, Target: -1, Guardian: -1, HP: p.HP, Status: p.Status()})
 		}
+	}
+}
+
+// roar is BATTLE_S_Roar. The option lists CHAR_PETID values, which
+// correspond to template IDs for both owned pets and wild enemies.
+func (b *Battle) roar(f *Fighter, c Command, ev *[]Event) {
+	if c.Target == f.Slot {
+		return
+	}
+	target := b.pickTarget(f, c.Target)
+	if target == nil || target.Player {
+		return
+	}
+	template := target.TempNo
+	if target.Pet {
+		if target.Slot%SideOffset < 5 {
+			return
+		}
+		owner := b.F[target.Slot-5]
+		if owner == nil || owner.Escaped || owner.Flown {
+			return
+		}
+	} else if target.Seed != nil {
+		template = target.Seed.TempNo
+	}
+	if template <= 0 {
+		return
+	}
+	for _, id := range strings.Split(c.Skill.Option, "|") {
+		if template != data.Atoi(id) {
+			continue
+		}
+		*ev = append(*ev, Event{Actor: f.Slot, Kind: Attack, Target: target.Slot, Result: Roared,
+			Skill: c.Skill.Name, Name: target.Name, HP: target.HP, Status: target.Status(), Guardian: -1, ActorHP: f.HP, RideHP: target.rideHP()})
+		b.flee(target, ev)
+		(*ev)[len(*ev)-1].Result = Roared
+		return
 	}
 }
 
@@ -396,9 +517,11 @@ func (b *Battle) regret(f *Fighter, c Command, o attackOpts, ev *[]Event) {
 	if v, ok := optNum(c.Skill.Option, "命%"); ok {
 		per = v
 	}
+	o.fixedDefense = true
 	hit := func(d *Fighter, o attackOpts) {
+		reaction := d.hasDamageReaction()
 		e, _ := b.attackOnce(f, d, o, false)
-		if x := b.F[e.Target]; e.Damage > 0 && x.Alive() && x.Status() == StNone && x.dizzy <= 0 && b.randi(1, 100) < per {
+		if x := b.F[e.Target]; !reaction && e.Damage > 0 && x.Alive() && x.Status() == StNone && x.dizzy <= 0 && b.randi(1, 100) < per {
 			x.dizzy = 2 // PROFESSION_BATTLE_StatusAttackCheck(…, 12, 20)：WORKDIZZY = 2
 			x.charge = -1
 		}
@@ -408,8 +531,107 @@ func (b *Battle) regret(f *Fighter, c Command, o attackOpts, ev *[]Event) {
 	if t.Slot%SideOffset >= 5 && f.Alive() {
 		if owner := b.F[t.Slot-5]; owner.Alive() {
 			(*ev)[len(*ev)-1].Combo = true
-			o.dmgMod = 0.8
+			if !owner.hasDamageReaction() {
+				o.followUpPercent = 80
+			}
 			hit(owner, o)
+		}
+	}
+}
+
+func (b *Battle) hector(f *Fighter, c Command, o attackOpts, ev *[]Event) {
+	if c.Target < 0 || c.Target >= Slots || b.F[c.Target] == nil || b.F[c.Target].Side() == f.Side() {
+		*ev = append(*ev, Event{Actor: f.Slot, Kind: None, Target: -1, HP: f.HP, Status: f.Status(), Guardian: -1})
+		return
+	}
+	target, option := b.F[c.Target], c.Skill.Option
+	chance := magicNum(option, "命%", 60)
+	// The original status roll happens before the physical attack. The
+	// existing profession-status rule ignores elemental resistance.
+	if b.randi(1, 100) < chance && target.Alive() && !target.hasBattleStatus() {
+		if status := statusOf(option); status > StNone {
+			target.status[status] = magicNum(option, "turn", 3)
+		}
+	}
+	f.com = Attack
+	o.noCounter = false
+	b.attackSeq(f, c.Target, o, ev)
+}
+
+func (b *Battle) antBury(f *Fighter, c Command, o attackOpts, ev *[]Event) {
+	if c.Target >= 0 && c.Target < Slots && c.Target%SideOffset >= 5 {
+		pet, owner := b.F[c.Target], b.F[c.Target-5]
+		if pet != nil && pet.Pet && pet.HP <= 0 && !pet.Escaped && owner != nil && owner.Player {
+			if pet.hasDamageReaction() {
+				hit, _ := b.attackOnce(f, pet, o, false)
+				*ev = append(*ev, hit)
+				return
+			}
+			pet.Escaped = true
+			owner.buriedPets |= 1 << pet.PetIndex
+			*ev = append(*ev, Event{Actor: f.Slot, Kind: Attack, Target: pet.Slot, Skill: c.Skill.Name,
+				Result: AntBuried, Dead: true, Fly: 2, Guardian: -1, ActorHP: f.HP})
+			return
+		}
+	}
+	if c.Target == f.Slot {
+		*ev = append(*ev, Event{Actor: f.Slot, Kind: None, Target: -1, HP: f.HP, Status: f.Status(), Guardian: -1})
+		return
+	}
+	// Invalid burial targets fall through to the normal attack group in GMSV.
+	f.com = Attack
+	o.noCounter = false
+	b.attackSeq(f, c.Target, o, ev)
+}
+
+func (b *Battle) sacrifice(f *Fighter, c Command, ev *[]Event) {
+	slot := c.Target
+	if slot < 0 || slot >= Slots || !b.F[slot].Alive() || b.F[slot].hidden {
+		slot = b.defaultAttacker(1 - f.Side())
+	}
+	if slot < 0 {
+		*ev = append(*ev, Event{Actor: f.Slot, Kind: None, Target: -1, HP: f.HP, Status: f.Status(), Guardian: -1})
+		return
+	}
+	target := b.F[slot]
+	// GMSV reports the new half-HP value for both popups, even when the
+	// caster paid one more HP or the recipient ran into their maximum HP.
+	f.HP /= 2
+	amount := f.HP
+	*ev = append(*ev, Event{Actor: f.Slot, Kind: Magic, Target: f.Slot, Skill: c.Skill.Name, Result: MagicHPCost,
+		HP: f.HP, Damage: amount, Status: f.Status(), Guardian: -1, Combo: true, Dead: f.HP == 0,
+		ActorHP: f.HP, ActorMP: f.MP, RideHP: f.rideHP()})
+	target.HP = min(target.MaxHP, target.HP+amount)
+	*ev = append(*ev, Event{Actor: f.Slot, Kind: Magic, Target: target.Slot, Skill: c.Skill.Name, Result: MagicHeal,
+		HP: target.HP, Damage: amount, Status: target.Status(), Guardian: -1, Effect: sprHeal2,
+		ActorHP: f.HP, ActorMP: f.MP, RideHP: target.rideHP()})
+}
+
+func (b *Battle) sonic(f *Fighter, slot int, o attackOpts, ev *[]Event) {
+	target := b.pickTarget(f, slot)
+	if target == nil {
+		*ev = append(*ev, Event{Actor: f.Slot, Kind: None, Target: -1, HP: f.HP, Status: f.Status(), Guardian: -1})
+		return
+	}
+	reaction := target.hasDamageReaction()
+	hit, _ := b.attackOnce(f, target, o, false)
+	if !reaction {
+		hit.Effect = 101704
+		if target.Side() == 1 {
+			hit.Effect = 101703
+		}
+	}
+	*ev = append(*ev, hit)
+	if target.Slot%SideOffset >= 5 && f.Alive() {
+		if owner := b.F[target.Slot-5]; owner.Alive() {
+			(*ev)[len(*ev)-1].Combo = true
+			// BATTLE_S_AttackDamage removes the special mode when a
+			// pre-existing magic reaction is on the selected target.
+			if !owner.hasDamageReaction() {
+				o.followUpPercent = 50
+			}
+			followUp, _ := b.attackOnce(f, owner, o, false)
+			*ev = append(*ev, followUp)
 		}
 	}
 }
@@ -423,6 +645,7 @@ func (b *Battle) battleModel(f *Fighter, c Command, o attackOpts, ev *[]Event) {
 		p = append(p, "")
 	}
 	typ, objs := data.Atoi(p[0]), data.Atoi(p[1])
+	o.summon, o.summonPhysical = true, typ&4 != 0
 	st, turns, per := statusOf(p[2]), data.Atoi(p[3]), data.Atoi(p[4])
 	if objs <= 0 {
 		objs = b.randi(1, 10)
@@ -615,6 +838,46 @@ func (b *Battle) steal(f *Fighter, c Command, ev *[]Event) {
 		e.Result = "gold"
 		if b.Rnd.IntN(2) == 1 {
 			e.Result = "item"
+		}
+	}
+	*ev = append(*ev, e)
+	if e.OK {
+		b.flee(f, ev)
+	}
+}
+
+// donation implements BATTLE_StealMoney. A successful pet returns to its owner.
+func (b *Battle) donation(f *Fighter, c Command, ev *[]Event) {
+	t := b.pickTarget(f, c.Target)
+	if t == nil || !f.Pet || f.Slot%SideOffset < 5 || b.DonationWallet == nil || b.OnDonation == nil {
+		*ev = append(*ev, Event{Actor: f.Slot, Kind: None, Target: -1, Guardian: -1})
+		return
+	}
+	owner := b.F[f.Slot-5]
+	if owner == nil || !owner.Player {
+		return
+	}
+	e := Event{Actor: f.Slot, Kind: Steal, Target: t.Slot, Guardian: -1, Skill: c.Skill.Name, Result: Donation, HP: f.HP, Status: f.Status()}
+	gold, limit := b.DonationWallet(owner)
+	chance := 0
+	if gold < limit {
+		switch {
+		case t.Player && t.Side() != f.Side():
+			chance = ((50+t.Level)/4 + 10) >> 1
+		case !t.Player && !t.Pet:
+			chance = 5
+		}
+	}
+	if b.randi(1, 100) < chance {
+		var amount int
+		if t.Player {
+			targetGold, _ := b.DonationWallet(t)
+			amount = int(float64(float32(targetGold)*float32(b.randi(1, 15))) * 0.01)
+		} else {
+			amount = b.randi(10, 100)
+		}
+		if amount = min(amount, limit-gold); amount > 0 {
+			e.OK = b.OnDonation(owner, t, amount)
 		}
 	}
 	*ev = append(*ev, e)

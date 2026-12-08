@@ -341,8 +341,7 @@ func (w *World) transmigrate(p *entity, arg string, village int) bool {
 	return true
 }
 
-// transDelPets 是 NPC_TransmigrationDelPet（trans 是转生前的次数）。
-func (w *World) transDelPets(p *entity, trans int) bool {
+func transPetSlots(p *entity, trans int) []int {
 	var slots []int
 	switch {
 	case trans < 4:
@@ -354,6 +353,12 @@ func (w *World) transDelPets(p *entity, trans int) bool {
 	default:
 		slots = append(slots, transFindPet(p, transSixPetOK))
 	}
+	return slots
+}
+
+// transDelPets 是 NPC_TransmigrationDelPet（trans 是转生前的次数）。
+func (w *World) transDelPets(p *entity, trans int) bool {
+	slots := transPetSlots(p, trans)
 	for _, s := range slots {
 		if s < 0 {
 			return false
@@ -401,8 +406,8 @@ func (w *World) transStatus(p *entity) {
 	tQuest := (c.TransEq>>16)&0xFFFF + quest
 	tLevel := c.TransEq&0xFFFF + min(c.Level, 130)
 	c.TransEq = tQuest<<16 + tLevel
-	total := c.Vital + c.Str + c.Tgh + c.Dex
-	old := float64(total)
+	total := c.Vital*100 + c.Str*100 + rawToughness(c) + c.Dex*100
+	old := float64(total) / 100
 	if c.Trans == transMax {
 		old = 620
 	}
@@ -411,7 +416,8 @@ func (w *World) transStatus(p *entity) {
 		return
 	}
 	share := func(v int) int { return max(0, int(float64(v)/float64(total)*ans+0.5)) }
-	c.Vital, c.Str, c.Tgh, c.Dex = share(c.Vital), share(c.Str), share(c.Tgh), share(c.Dex)
+	c.Vital, c.Str, c.Tgh, c.Dex = share(c.Vital*100), share(c.Str*100), share(rawToughness(c)), share(c.Dex*100)
+	c.ToughRemainder = 0
 }
 
 // transFlags 是 NPC_TransmigrationFlg_CLS：清掉 0..255 号旗标（_NO_CLS_EVENT_255：256 号以后的不清），保留几个宠物转生的旗标，

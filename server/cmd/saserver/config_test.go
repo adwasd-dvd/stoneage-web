@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -25,6 +27,24 @@ func TestBattleGoldConfiguration(t *testing.T) {
 		if err != nil || r.BattleGold != tc.want {
 			t.Errorf("rules %q: battleGold = %d, want %d, err = %v", tc.yaml, r.BattleGold, tc.want, err)
 		}
+	}
+}
+
+func TestEquipmentExperienceConfiguration(t *testing.T) {
+	cfg := defaultConfig()
+	if cfg.Rules.EquipmentExpRate != 0 {
+		t.Fatal("equipment experience should default to the original zero configuration")
+	}
+	if err := yaml.Unmarshal([]byte("rules:\n  equipmentExpRate: 3\n"), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	rules, err := cfg.Rules.world()
+	if err != nil || rules.EquipmentExpRate != 3 {
+		t.Fatalf("experience multiplier not mapped: %d, %v", rules.EquipmentExpRate, err)
+	}
+	cfg.Rules.EquipmentExpRate = -1
+	if _, err := cfg.Rules.world(); err == nil {
+		t.Fatal("negative equipment experience multiplier accepted")
 	}
 }
 
@@ -63,5 +83,46 @@ func TestTransportStepConfiguration(t *testing.T) {
 	cfg.Rules.AirplaneStep = 99
 	if _, err := cfg.Rules.world(); err == nil {
 		t.Fatal("expected invalid airplane step to be rejected")
+	}
+}
+
+func TestProfessionDataConfiguration(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	write := func(file, contents string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, file), []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("config.yaml", "professionData: reference\n")
+	cfg, _, err := loadConfig()
+	if err != nil || cfg.ProfessionData != filepath.Join(root, "reference") || len(cfg.Warnings) != 0 {
+		t.Fatalf("relative profession path was not loaded: %q, %v, %v", cfg.ProfessionData, cfg.Warnings, err)
+	}
+	override := filepath.Join(root, "override")
+	write("config.local.yaml", "professionData: "+override+"\n")
+	cfg, _, err = loadConfig()
+	if err != nil || cfg.ProfessionData != override {
+		t.Fatalf("local configuration did not override profession data: %q, %v", cfg.ProfessionData, err)
+	}
+	write("config.local.yaml", "professionData: \"\"\n")
+	cfg, _, err = loadConfig()
+	if err != nil || cfg.ProfessionData != "" {
+		t.Fatalf("local configuration could not disable the reference pack: %q, %v", cfg.ProfessionData, err)
+	}
+}
+
+func TestWatchOnlyConfiguration(t *testing.T) {
+	cfg := defaultConfig()
+	if cfg.Rules.WatchOnly || len(cfg.Rules.WatchOnlyFloors) != 0 {
+		t.Fatal("watch-only overrides should default to off")
+	}
+	if err := yaml.Unmarshal([]byte("rules:\n  watchOnly: true\n  watchOnlyFloors: [124, 125]\n  noHelpFloors: [201]\n"), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	r, err := cfg.Rules.world()
+	if err != nil || !r.WatchOnly || len(r.WatchOnlyFloors) != 2 || r.WatchOnlyFloors[0] != 124 || r.WatchOnlyFloors[1] != 125 || len(r.NoHelpFloors) != 1 || r.NoHelpFloors[0] != 201 {
+		t.Fatalf("watch-only configuration not applied: %+v, %v", r, err)
 	}
 }

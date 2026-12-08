@@ -300,8 +300,8 @@ func (w *World) npcSayParty(p, n *entity, msg string) {
 // 开打后说 startmsg；steal:0 的这时就收走道具。
 func (w *World) npcEnemyBattleIn(p, n *entity) bool {
 	arg := n.npc.Arg
-	if p.isFollower() {
-		return false // BATTLE_CreateVsEnemy：队员不能开打（BATTLE_ERR_END）
+	if p.isFollower() || p.hasAngelEncounterProtection() {
+		return false // BATTLE_CreateVsEnemy: follower and angel modes return BATTLE_ERR_END.
 	}
 	if v, ok := npcEnemyDied.Load(n); ok && w.now().Before(v.(time.Time).Add(w.npcEnemyRevivalTime(n))) {
 		return false

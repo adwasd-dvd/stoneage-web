@@ -544,7 +544,7 @@ func (w *World) shopSell(p, n *entity, sel string) bool {
 const maxPersonalFame = 100_000_000
 
 // earnFame 是 CHAR_earnFame（_PERSONAL_FAME、_NEW_MANOR_LAW）：声望与个人气势一起加减（内部值），限制在 0..上限并存档，
-// 再更新家族名单上的数字。来源是家族冒险（第一次做完事件时 AddFMAdv）与饲育（宠物 30 级以上升级，petFeed）。
+// 再更新家族名单上的数字。来源是家族冒险（第一次做完事件时 AddFMAdv）与饲育（宠物 30 级以上升级，petGainExp）。
 // 不能在拿着家族锁的时候调用。
 func (w *World) earnFame(p *entity, fame int) {
 	p.char.Fame = min(maxPersonalFame, max(0, p.char.Fame+fame))
@@ -552,19 +552,4 @@ func (w *World) earnFame(p *entity, fame int) {
 	p.char.Family = p.fmc.String()
 	w.saveProgress(p)
 	w.famFame(p, 0, 0)
-}
-
-// petFeed 是 CHAR_PetLevelUp 里的"饲育家族声望"：宠物升到 31 级以上的每一级，主人得到 上一级所需经验 ÷ 20000 的声望，
-// 正式族人另外加到家族的饲育声望。
-func (w *World) petFeed(e *entity, p *Pet, from int) {
-	feed := 0
-	for lv := from + 1; lv <= p.Level; lv++ {
-		if lv > 30 {
-			feed += max(0, w.game.Battle.NextLevelExp(lv-2)) / 20000
-		}
-	}
-	if feed > 0 {
-		w.earnFame(e, feed)
-		w.famFame(e, 0, feed)
-	}
 }

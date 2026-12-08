@@ -39,7 +39,7 @@ func (w *World) residentPetFit(e *entity, pet *Pet) int {
 
 func (w *World) residentBattlePetAvailable(e *entity, slot int) bool {
 	pet := w.petAt(e, slot)
-	return pet != nil && slot != e.pets.Ride && e.pets.Standby&(1<<slot) == 0 &&
+	return pet != nil && pet.CommissionID == 0 && slot != e.pets.Ride && e.pets.Standby&(1<<slot) == 0 &&
 		!pet.Away && !pet.Guard && (!pet.EventPet || residentHumanDragon(pet.TempNo)) &&
 		!residentKeepsMarefia(pet) && pet.HP > 0
 }
@@ -59,6 +59,10 @@ func (w *World) residentBattlePetValue(e *entity, pet *Pet) int {
 func (w *World) improveResidentBattlePet(e *entity) {
 	r := e.aiActor.resident
 	if r.practicePet != nil {
+		if w.fixedResidentLeveling(e) && r.practicePet.TempNo >= 901 && r.practicePet.TempNo <= 904 &&
+			r.practicePet == w.petAt(e, e.pets.Battle) && w.residentPetPracticeOffer(e) == e.pets.Battle {
+			return
+		}
 		if r.intent.Goal == "pet" && r.practicePet == w.petAt(e, e.pets.Battle) &&
 			(w.residentPetPracticeOffer(e) == e.pets.Battle || w.residentAbuPetPractice(e).target > 0) {
 			return

@@ -8,29 +8,19 @@ var residentRebirthScript = activities.Script{
 	ID: "native-character-rebirth", Title: "精灵王人物转生",
 	Purpose:  "核对转生条件、分配剩余点数，与精灵王走完原生对话。",
 	Category: "任务", AutoMinLevel: transMinLevel, Code: [][]string{{"rebirth"}},
-	Entries: []activities.ScriptEntry{{Floor: spiritKingFloor, Anchor: activities.Point{31, 28}}},
+	Entries: []activities.ScriptEntry{{Floor: spiritKingFloor, Anchor: activities.Point{31, 28}}, {Floor: spiritKingFloor, Anchor: activities.Point{29, 57}}},
+}
+
+func residentRebirthCavePlan(id string) bool {
+	return id == "dark-cave-entry" || id == "dark-cave-maze" || id == "dark-cave-upper"
 }
 
 func (w *World) residentRebirthNPC(e *entity) *entity {
-	if e.floor != spiritKingFloor || e.char.Trans >= transMax || transVillage(e) < 0 {
+	if e.floor != spiritKingFloor {
 		return nil
 	}
-	if status, _ := w.transRequirements(e); status != e.char.Trans {
-		return nil
-	}
-	for _, pet := range e.pets.Pets {
-		// Native dialogue switches to pet rebirth at 79 and can remove
-		// an over-levelled Marefia. Keep those choices separate.
-		if pet != nil && pet.Level >= 79 && (pet.TempNo == transPetRebel || pet.TempNo == transPetRebl2) {
-			return nil
-		}
-	}
-	for _, n := range w.floors[e.floor] {
-		if n.npc != nil && n.npc.Function == "Transmigration" && !n.hidden() {
-			return n
-		}
-	}
-	return nil
+	npc, _ := w.characterRebirthReadiness(e)
+	return npc
 }
 
 func (w *World) stepResidentRebirth(e, n *entity) (bool, string) {
@@ -43,7 +33,20 @@ func (w *World) stepResidentRebirth(e, n *entity) (bool, string) {
 		w.walkAIResident(e, goal)
 		return false, ""
 	}
+	if n.npc.Function == "WarpMan" {
+		if !w.passRebirthGate(e, n) {
+			return false, "守门人未放行"
+		}
+		return false, ""
+	}
 	w.distributeResidentPoints(e, e.char.Points, e.char.Level)
+	if !w.runCharacterRebirthDialogue(e, n) {
+		return false, "精灵王没有确认人物转生"
+	}
+	return true, ""
+}
+
+func (w *World) runCharacterRebirthDialogue(e, n *entity) bool {
 	before := e.char.Trans
 	e.window = nil
 	w.talkNPC(e, n)
@@ -67,8 +70,5 @@ func (w *World) stepResidentRebirth(e, n *entity) (bool, string) {
 		w.npcWindowReply(e.id, n.id, win.seq, button, "")
 	}
 	e.window = nil
-	if e.char.Trans != before+1 {
-		return false, "精灵王没有确认人物转生"
-	}
-	return true, ""
+	return e.char.Trans == before+1
 }

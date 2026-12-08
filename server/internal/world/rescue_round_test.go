@@ -95,3 +95,135 @@ func TestRescuerWaitsForFollowingRound(t *testing.T) {
 		})
 	}
 }
+
+func TestJoinBattleWatchFallback(t *testing.T) {
+	for _, name := range []string{"ordinary rescue", "full battle", "configured floor", "global watch", "help-disabled floor"} {
+		t.Run(name, func(t *testing.T) {
+			w, db, g := setup(t)
+			caller := newChar(t, db, "caller", 1000, 47, 82)
+			rescuer := newChar(t, db, "rescuer", 1000, 48, 82)
+			client := &fakeClient{}
+			w.Enter(caller, &fakeClient{})
+			w.Enter(rescuer, client)
+			var participants []int
+			if name == "full battle" {
+				for _, name := range []string{"two", "three", "four", "five"} {
+					char := newChar(t, db, name, 1000, 49, 82)
+					w.Enter(char, &fakeClient{})
+					participants = append(participants, int(char.ID))
+				}
+			}
+			var room *battleRoom
+			w.Do(func() {
+				e := w.players[int(rescuer.ID)]
+				e.dir = moveDir(-1, 0)
+				actor := w.players[int(caller.ID)]
+				en := enemyFighter(w, petEnemy(t, g, 1), 1, battle.EnemySlot(0))
+				w.startBattleWith(actor, []*battle.Fighter{en}, nil, nil)
+				room = actor.fight.room
+				switch name {
+				case "full battle":
+					for i, id := range participants {
+						w.joinRoom(room, w.players[id], i+1)
+					}
+				case "configured floor":
+					w.Rules.WatchOnlyFloors = []int{e.floor}
+				case "global watch":
+					w.Rules.WatchOnly = true
+				case "help-disabled floor":
+					w.Rules.NoHelpFloors = []int{e.floor}
+				}
+			})
+			w.BattleHelp(int(caller.ID), true)
+			client.take()
+			w.JoinBattle(int(rescuer.ID))
+			msgs := client.take()
+			start, _ := find[*proto.BattleStart](msgs)
+			w.Do(func() {
+				e := w.players[int(rescuer.ID)]
+				if name == "ordinary rescue" {
+					if e.watch != nil || e.fight == nil || !e.fight.rescuePending || e.fight.room != room || start != nil {
+						t.Error("ordinary rescue should join from the next round")
+					}
+				} else if e.fight != nil || e.watch != room || start == nil || !start.Watch {
+					t.Errorf("expected observation of the original battle, got start %+v", start)
+				}
+				if (name == "help-disabled floor") == room.help {
+					t.Error("opening help did not honor the floor's setting")
+				}
+				if name == "full battle" && len(room.members) != partyMax {
+					t.Error("a spectator changed a full battle's roster")
+				}
+			})
+			if name == "full battle" {
+				if msg, ok := find[*proto.ChatMsg](msgs); !ok || msg.Text != "无法参战。" {
+					t.Fatalf("full battle did not report failed rescue: %+v", msg)
+				}
+			}
+		})
+	}
+}
+
+func TestRescueSelectionUsesTileOrderAndRechecksTarget(t *testing.T) {
+	w, db, g := setup(t)
+	rescuer := newChar(t, db, "rescuer", 1000, 48, 82)
+	client := &fakeClient{}
+	w.Enter(rescuer, client)
+	id := int(rescuer.ID)
+	var callers []int
+	for _, name := range []string{"one", "two", "three", "four", "five", "six", "seven", "eight"} {
+		c := newChar(t, db, name, 1000, 47, 82)
+		w.Enter(c, &fakeClient{})
+		callers = append(callers, int(c.ID))
+	}
+	w.Do(func() {
+		w.players[id].dir = moveDir(-1, 0)
+		first := w.players[callers[0]]
+		w.placeOnFloor(first, 1000, 49, 82, first.dir)
+		w.placeOnFloor(first, 1000, 47, 82, first.dir)
+		for _, charID := range callers {
+			o := w.players[charID]
+			en := enemyFighter(w, petEnemy(t, g, 1), 1, battle.EnemySlot(0))
+			w.startBattleWith(o, []*battle.Fighter{en}, nil, nil)
+			o.fight.room.help = true
+		}
+	})
+	open := func() {
+		t.Helper()
+		client.take()
+		w.JoinBattle(id)
+		win, ok := find[*proto.NpcWindow](client.take())
+		if !ok || win.Seq != battleSelectSeq {
+			t.Fatalf("expected rescue selection, got %+v", win)
+		}
+	}
+	open()
+	w.Do(func() {
+		ids := w.players[id].window.ids
+		if len(ids) != 7 {
+			t.Errorf("expected seven rescue candidates, got %v", ids)
+			return
+		}
+		for i, candidate := range ids {
+			if candidate != callers[i+1] {
+				t.Errorf("selection %d = %d, want %d", i+1, candidate, callers[i+1])
+			}
+		}
+		w.players[callers[7]].fight.room.help = false
+	})
+	w.NpcWindowReply(id, 0, battleSelectSeq, 0, "7")
+	w.Do(func() {
+		e := w.players[id]
+		if e.fight != nil || e.watch != nil {
+			t.Error("closing the target's call should prevent either entry")
+		}
+	})
+	open()
+	w.NpcWindowReply(id, 0, battleSelectSeq, 0, "1")
+	w.Do(func() {
+		e := w.players[id]
+		if e.watch != nil || e.fight == nil || e.fight.room != w.players[callers[1]].fight.room || !e.fight.rescuePending {
+			t.Error("valid selection did not join the displayed rescue battle")
+		}
+	})
+}

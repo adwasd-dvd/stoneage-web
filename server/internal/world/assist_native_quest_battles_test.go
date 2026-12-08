@@ -1,0 +1,284 @@
+package world
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"slices"
+	"testing"
+	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/battle"
+	"sa/server/internal/proto"
+)
+
+type nativeAssistQuestCase struct {
+	id            string
+	floor, x, y   int
+	event, reward int
+	feathers      []int
+	used          []int
+	guardFloors   []int
+	phoenix       *activities.Point
+	oldLanding    bool
+	resumeTrial   bool
+}
+
+func TestPlayerAssistCompletesNativeElementalCaves(t *testing.T) {
+	cases := []nativeAssistQuestCase{
+		{id: "ruri-cave", floor: 200, x: 228, y: 988, event: 39, reward: 2701,
+			used: []int{2698, 2699}, guardFloors: []int{21009, 21014}},
+		{id: "genou-cave", floor: 2000, x: 91, y: 90, event: 42, reward: 2735,
+			feathers: []int{1400, 1400}, used: []int{2736}, guardFloors: []int{100, 11107, 11214}},
+		{id: "hekisei-cave", floor: 3400, x: 63, y: 73, event: 46, reward: 2770,
+			feathers: []int{5000, 3400}, used: []int{2767, 2768, 2769}, guardFloors: []int{21208, 21214}},
+		{id: "hekisei-cave", floor: 21215, x: 26, y: 10, event: 46, reward: 2770,
+			used: []int{2769}, oldLanding: true},
+	}
+	for _, point := range []activities.Point{{18, 13}, {32, 28}, {46, 45}, {55, 49}} {
+		scenario := nativeAssistQuestCase{id: "shinku-cave", floor: 5106, x: 26, y: 16, event: 40, reward: 2707,
+			feathers: []int{3300, 30502}, used: []int{2706}, guardFloors: []int{30007, 30016}, phoenix: &point}
+		if point == (activities.Point{46, 45}) {
+			scenario.floor, scenario.x, scenario.y = 2000, 91, 90
+			scenario.feathers = append(scenario.feathers, 5106)
+		}
+		cases = append(cases, scenario)
+	}
+	checkPlayerAssistQuestBattles(t, cases)
+}
+
+func TestPlayerAssistCompletesNativeFiveBrothers(t *testing.T) {
+	checkPlayerAssistQuestBattles(t, []nativeAssistQuestCase{
+		{id: "five-brothers", floor: 5000, x: 45, y: 39, event: 31, reward: 2525,
+			used: []int{2507, 2509, 2511, 2513, 2515, 2517}, guardFloors: []int{31706}},
+		{id: "five-brothers", floor: 2000, x: 91, y: 90, event: 31, reward: 2525,
+			feathers: []int{5000}, used: []int{2517}, guardFloors: []int{31706}, resumeTrial: true},
+	})
+}
+
+func checkPlayerAssistQuestBattles(t *testing.T, cases []nativeAssistQuestCase) {
+	t.Helper()
+	for _, tc := range cases {
+		name := tc.id
+		if tc.phoenix != nil {
+			name += fmt.Sprintf("-%d-%d", tc.phoenix[0], tc.phoenix[1])
+		}
+		if tc.oldLanding {
+			name += "-previous-landing"
+		}
+		if tc.resumeTrial {
+			name += "-resume-from-village"
+		}
+		t.Run(name, func(t *testing.T) {
+			w, db, game := setup(t)
+			c := newChar(t, db, "elemental-cave-player", tc.floor, tc.x, tc.y)
+			client := &fakeClient{}
+			w.Enter(c, client)
+			id := int(c.ID)
+			feathers := make(map[int]bool)
+			w.Do(func() {
+				e := w.players[id]
+				w.Rules.EncounterRate = 0
+				w.rnd = rand.New(rand.NewPCG(61, 13))
+				e.char.Level, e.char.Str, e.char.Tgh, e.char.Vital, e.char.Dex = 100, 420, 300, 300, 160
+				e.char.HP, e.char.MP = -1, 100
+				e.setEventDone(4)
+				if tc.id == "hekisei-cave" {
+					// Match the combat-ready character used by the learned route test.
+					e.char.Str, e.char.Tgh, e.char.Vital, e.char.Dex = 800, 500, 1500, 400
+					e.setEventDone(39)
+				}
+				if tc.oldLanding {
+					e.setEventNow(46)
+					w.addItem(e.inv, w.newItem(game.Items[2769]))
+				}
+				if tc.phoenix != nil {
+					npc := w.residentActivityNPC(activities.Route{Floor: 20309, Action: "exchange",
+						Mobile: true, NPC: "giiru/event/sink/sink01"})
+					if npc == nil {
+						t.Error("missing the native phoenix")
+						return
+					}
+					w.exMoveNpc(npc, 20309, tc.phoenix[0], tc.phoenix[1])
+				}
+				for _, floor := range tc.feathers {
+					best := 0
+					for itemID, item := range game.Items {
+						if playerFeatherFits(e, item, floor) && (best == 0 || itemID < best) {
+							best = itemID
+						}
+					}
+					if best == 0 {
+						t.Errorf("missing a native feather for map %d", floor)
+						continue
+					}
+					feathers[best] = true
+					w.addItem(e.inv, w.newItem(game.Items[best]))
+				}
+			})
+			if t.Failed() {
+				return
+			}
+			scriptID := "quest:" + tc.id
+			if tc.resumeTrial {
+				w.Do(func() {
+					e := w.players[id]
+					e.setEventDone(28)
+					e.setEventNow(31)
+				})
+				plan, found := playerAssistPlan(scriptID)
+				if !found {
+					t.Fatal("missing native trial plan")
+				}
+				w.Do(func() {
+					e := w.players[id]
+					if step, ok := w.playerActivityStep(e, plan); ok && step.Target.Action == caveDepartureFeather && step.Blocked == "" {
+						t.Error("active trial cannot fly without the original crystal")
+					}
+					w.addItem(e.inv, w.newItem(game.Items[2517]))
+					for _, protected := range []int{2609, 2704} {
+						slot := w.addItem(e.inv, w.newItem(game.Items[protected]))
+						if slot < 0 {
+							t.Error("fixture ran out of bag space")
+							return
+						}
+						if step, ok := w.playerActivityStep(e, plan); ok && step.Target.Action == caveDepartureFeather && step.Blocked == "" {
+							t.Errorf("automatic flight would discard protected task item %d", protected)
+						}
+						e.inv[slot] = nil
+					}
+				})
+			}
+			w.AssistCatalog(id)
+			list, _ := find[*proto.AssistCatalog](client.take())
+			available := false
+			if list != nil {
+				for _, script := range list.Scripts {
+					if script.ID == scriptID && script.Native && script.Reason == "" {
+						available = true
+						if tc.floor == 2000 && script.Ticket == "" {
+							t.Error("departures from the village must advertise feather consent")
+						}
+					}
+				}
+			}
+			if !available {
+				t.Error("the prepared player could not select the native quest in the catalogue")
+			}
+			if tc.id == "genou-cave" {
+				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: scriptID})
+				w.Do(func() {
+					e := w.players[id]
+					w.tickPlayerAssistTasks()
+					if e.assistTask == nil || e.assistTask.state != "paused" ||
+						e.floor != tc.floor || w.residentQuestFeatherCount(e, "feather:1400") != 2 {
+						t.Error("starting without authorization must pause without using either feather")
+					}
+				})
+				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "stop", ID: scriptID})
+			}
+			if tc.resumeTrial {
+				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: scriptID})
+				w.Do(func() {
+					e := w.players[id]
+					w.tickPlayerAssistTasks()
+					if e.assistTask == nil || e.assistTask.state != "paused" || e.floor != tc.floor ||
+						w.residentQuestFeatherCount(e, "feather:5000") != 1 || !w.hasItem(e, 2517) {
+						t.Error("unconfirmed departure must preserve the feather, crystal and current floor")
+					}
+				})
+				if t.Failed() {
+					return
+				}
+				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ID: scriptID, ConfirmTicket: true})
+			} else {
+				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: scriptID, ConfirmTicket: true})
+			}
+			w.Do(func() {
+				e := w.players[id]
+				now, clock := w.now(), w.now
+				defer func() { w.now = clock }()
+				w.now = func() time.Time { return now }
+				guards, seenItems := map[int]bool{}, map[int]bool{}
+				var ninthFloor []string
+				var task *playerAssistTask
+				for range 10000 {
+					now = now.Add(time.Second)
+					for _, item := range tc.used {
+						seenItems[item] = seenItems[item] || w.hasItem(e, item)
+					}
+					if e.assistTask == nil || e.assistTask.state != "running" {
+						break
+					}
+					task = e.assistTask
+					if fight := e.fight; fight != nil {
+						if npc := fight.room.npc; npc != nil {
+							guards[npc.floor] = true
+						}
+						for _, foe := range fight.b.F[battle.SideOffset:] {
+							if foe.Alive() {
+								fight.cmd = &battle.Command{Kind: battle.Attack, Target: foe.Slot}
+								w.tryResolve(fight.room)
+								break
+							}
+						}
+						if tc.id == "hekisei-cave" && e.fight == nil && fight.room.practiceArea != nil && fight.room.practiceArea.Index == 570 {
+							// Keep the native quest drops. This route test does not depend on
+							// how many other items the player picked up while hunting the stone.
+							for slot, item := range e.inv {
+								if item != nil && !feathers[item.ID] && !slices.Contains(tc.used, item.ID) {
+									e.inv[slot] = nil
+								}
+							}
+						}
+						continue
+					}
+					e.stepTokens = 2
+					if tc.id == "hekisei-cave" {
+						w.Rules.EncounterRate = 0
+						if e.floor == 30305 && !w.hasItem(e, 2767) {
+							w.Rules.EncounterRate = 0.000001
+						}
+					}
+					w.tickPlayerAssistTasks()
+					if e.floor == 21009 {
+						ninthFloor = append(ninthFloor, fmt.Sprintf("(%d,%d) %s", e.x, e.y, task.detail))
+					}
+				}
+				if task == nil || task.state != "done" || !e.eventDone(tc.event) || w.exBagEntries(e, tc.reward) != 1 {
+					state, detail := "", ""
+					if e.assistTask != nil {
+						state, detail = e.assistTask.state, e.assistTask.detail
+					}
+					t.Errorf("cave incomplete at %d (%d,%d), %s %s, guards=%v, items=%v, events=%s/%s",
+						e.floor, e.x, e.y, state, detail, guards, seenItems, e.char.NowEvents, e.char.EndEvents)
+					return
+				}
+				for _, item := range tc.used {
+					if !seenItems[item] || w.hasItem(e, item) {
+						t.Errorf("expected to receive then consume original task item %d", item)
+					}
+				}
+				for _, floor := range tc.feathers {
+					if _, item := w.playerHeldFeather(e, floor); item != nil {
+						t.Errorf("expected native feather for map %d to be used", floor)
+					}
+				}
+				for _, floor := range tc.guardFloors {
+					if !guards[floor] {
+						t.Errorf("expected original guard battle on map %d, ninth floor=%v", floor, ninthFloor)
+					}
+				}
+				if tc.id == "five-brothers" {
+					pet := w.petAt(e, 0)
+					if pet == nil || pet.EnemyID != 481 || !e.eventDone(28) {
+						t.Error("the player must finish the five riddles and claim the original dragon")
+					}
+				}
+				if tc.id == "genou-cave" && !e.eventDone(41) {
+					t.Error("Will's original quest must complete before the goddess reward")
+				}
+			})
+		})
+	}
+}

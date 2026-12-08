@@ -57,6 +57,9 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 			run.script.Title, run.script.ID, run.script.Line(run.pc), e.floor, e.x, e.y, reason))
 		w.finishResidentScript(e, reason, false)
 		return true
+	case "craft_route":
+		w.stepResidentCraftRoute(e, run)
+		return true
 	case "craft_ready", "craft_process":
 		reason := w.residentScriptCraft(e, op == "craft_process", a)
 		if reason != "" {
@@ -125,9 +128,10 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 				return true
 			}
 			if w.now().Before(e.aiActor.resident.nextPetQuest) {
+				run.stagnant = 0
 				return true
 			}
-			if e.eventDone(plan.Event) {
+			if w.nativeActivityComplete(e, plan) {
 				run.advance()
 				return false
 			}
@@ -211,6 +215,8 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 		}
 	case "waitmap", "waitpos", "waitdlg", "waititem", "waitpet", "wait":
 		return w.waitResidentScript(e, run, op, a)
+	case "encounter", "waitbattle":
+		return w.residentScriptBattleWait(e, run, op, a)
 	case "walkpos", "chmap":
 		return w.walkResidentScript(e, run, op, a)
 	case "delay":

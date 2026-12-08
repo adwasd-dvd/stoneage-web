@@ -71,9 +71,16 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 			if ai := battle.DefaultMaxAI - w.petLoyalty(e, p); ai < 0 {
 				p.addVariableAI(ai * 100)
 			}
+			if e.aiActor != nil {
+				order := e.aiActor.commission
+				if order.Kind == "capture" && order.State == "accepted" && order.Target == p.TempNo && !e.pets.hasCommissionPet(order.ID) {
+					p.CommissionID = order.ID
+				}
+			}
 			if w.addPet(e, p) < 0 {
 				continue
 			}
+			w.recordPlayerAssistCapture(e, t)
 			w.recordResidentPetAcquisition(e, p, "捕获", fmt.Sprintf("战斗中捕获 %s · Lv.%d", p.displayName(), p.Level))
 			if e.aiActor != nil && e.aiActor.resident != nil {
 				if run := e.aiActor.resident.script; run != nil && run.entryID == residentCaptureScript.ID &&
@@ -99,11 +106,18 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 			} else {
 				e.metamo = &metamoState{sprite: e.pets.Pets[ft.pet].Sprite, until: w.now().Add(time.Duration(x.Damage) * time.Second), body: e.inv[data.SlotBody]}
 			}
+		case x.Kind == battle.Attack && x.Result == battle.Roared && (x.Actor == ft.slot+5 || x.Target == ft.slot+5):
+			w.sysMsg(e, x.Name+"被吼声吓跑了！", colorYellow)
 		case x.Kind == battle.Flee && x.Actor == ft.slot+5:
 			// 怯战 / 旅程伙伴 / 狂狮怒吼：宠物被赶回主人身边（BATTLE_PetDefaultExit，CHAR_DEFAULTPET = -1）
+			if x.Result == battle.Roared {
+				if p := w.petAt(e, ft.pet); p != nil {
+					p.HP = max(1, x.HP)
+				}
+			}
 			e.pets.Battle = -1
 			pets = true
-		case x.Kind == battle.Steal && x.OK && x.Target == ft.slot:
+		case x.Kind == battle.Steal && x.Result != battle.Donation && x.OK && x.Target == ft.slot:
 			if w.stolen(e, string(x.Result)) {
 				items = true
 			}
@@ -111,7 +125,13 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 			e.pets.Battle = -1
 			e.char.Charm = max(0, min(100, e.char.Charm+battle.CHFixPetEscape))
 			pets = true
-		case x.Fly > 0 && x.Target == ft.slot+5:
+		case x.Result == battle.AntBuried && x.Target == ft.slot+5:
+			e.pets.Battle = -1
+			if p := w.petAt(e, ft.pet); p != nil {
+				p.HP = 1
+			}
+			pets = true
+		case x.Fly > 0 && x.Target == ft.slot+5 || x.Recoil != nil && x.Recoil.Fly > 0 && x.Actor == ft.slot+5:
 			// 宠物被击飞（BATTLE_UltimateExtra）：离开战斗、收回（CHAR_DEFAULTPET = -1），P_vs_E 扣忠诚度 AI_FIX_PETULTIMATE（主人 10 级以下减半）
 			if pf := ft.b.F[ft.slot+5]; pf != nil {
 				pf.Escaped = true
@@ -121,7 +141,7 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 				e.pets.Pets[ft.pet].addVariableAI(battle.AIFixPetUltimate / deadDiv(e))
 			}
 			pets = true
-		case x.Fly > 0 && x.Target == ft.slot:
+		case x.Fly > 0 && x.Target == ft.slot || x.Recoil != nil && x.Recoil.Fly > 0 && x.Actor == ft.slot:
 			// 自己被击飞：宠物一起退场（BATTLE_PetDefaultExit），P_vs_E 扣魅力 CH_FIX_PLAYEULTIMATE 与出战宠物的忠诚度 AI_FIX_PLAYERULTIMATE；
 			// 离开战斗与传回记录点在 resolveTurn → flownHome
 			if pf := ft.b.F[ft.slot+5]; pf != nil {
@@ -270,11 +290,15 @@ func (w *World) petResult(e *entity, ft *fight, exp int) []proto.PetResult {
 	return []proto.PetResult{w.battlePetResult(e, ft.pet, exp)}
 }
 
-func (w *World) battlePetResult(e *entity, slot, exp int) proto.PetResult {
+func (w *World) battlePetResult(e *entity, slot, raw int) proto.PetResult {
 	p := e.pets.Pets[slot]
+	recipient := expBattlePet
+	if slot == e.pets.Ride {
+		recipient = expMount
+	}
+	exp := w.battlePetExperience(e, p, raw, recipient)
 	from := p.Level
 	ups := w.petGainExp(e, p, exp)
-	w.petFeed(e, p, from)
 	w.recordResidentBabyGrowth(e, p, from)
 	return proto.PetResult{Slot: slot, Name: p.displayName(), Exp: exp, LevelUp: ups, Level: p.Level}
 }
@@ -294,7 +318,7 @@ func (w *World) sharedBattlePetResults(e *entity, ft *fight, active, mount int) 
 	results := make([]proto.PetResult, 0, 2)
 	for slot, exp := range raw {
 		if pet := e.pets.Pets[slot]; exp > 0 && pet != nil && pet.HP > 0 {
-			results = append(results, w.battlePetResult(e, slot, e.addExp.boost(w.Rules.scaleExp(exp))))
+			results = append(results, w.battlePetResult(e, slot, exp))
 		}
 	}
 	return results

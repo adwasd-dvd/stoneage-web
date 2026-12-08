@@ -468,18 +468,28 @@ func (w *World) petFixItem(e *entity, slots []int) int {
 // petInslay 是 PETSKILL_Inslay：选一件精工装备（TYPECODE 含 INSLAY）与几颗宝石（有 TYPECODE 的），一颗一颗镶上去，
 // 镶好的宝石用掉；中途镶不下就停（之前镶上的照算）。
 func (w *World) petInslay(e *entity, s *data.Skill, slots []int) int {
+	const maxInlaySelection = 15
 	base := -1
 	var picked []int
-	for _, x := range slots {
-		if x < 0 || e.inv[x] == nil || w.game.Items[e.inv[x].ID] == nil {
+	for _, x := range slots[:min(len(slots), maxInlaySelection)] {
+		if x < 0 {
 			continue
+		}
+		item := e.inv[x]
+		def := w.itemDef(item)
+		if def == nil {
+			continue
+		}
+		if def.CanPile && item.count() > 1 {
+			w.sysMsg(e, "请拆分叠加物品后再进行精工。", colorYellow)
+			return 0
 		}
 		for _, y := range picked {
 			if y == x {
 				return 0
 			}
 		}
-		tc := w.game.Items[e.inv[x].ID].TypeCode
+		tc := def.TypeCode
 		if tc == "" || tc == "NULL" {
 			w.sysMsg(e, "这样物品不适合精工。", colorYellow)
 			return 0
@@ -507,15 +517,14 @@ func (w *World) petInslay(e *entity, s *data.Skill, slots []int) int {
 			ret = 0
 			break
 		}
-		e.inv[x] = nil // CHAR_DelItem
+		w.useUp(e, x) // CHAR_DelItem
 	}
 	w.itemsChanged(e)
 	return ret
 }
 
 // inslay 是 PETSKILL_ITEM_inslay：宝石的代码放进第一个空位（"NULL"），攻防敏 HP MP 运加上宝石的，宝石带的咒术换上去，
-// 说明改成"攻+n 防+n 敏+n HP+n MP+n 伤+n 吸+n 咒术名"。宝石的功能与参数原版也照抄过去，这份数据的宝石都没有，略过；
-// 伤 / 吸（ITEM_OTHERDAMAGE / OTHERDEFC）这里的道具没有，一律是 0。
+// 说明改成"攻+n 防+n 敏+n HP+n MP+n 伤+n 吸+n 咒术名"。
 func (w *World) inslay(e *entity, base, gem, most int) bool {
 	bit, git := e.inv[base], e.inv[gem]
 	bdef, gdef := w.game.Items[bit.ID], w.game.Items[git.ID]
@@ -548,9 +557,17 @@ func (w *World) inslay(e *entity, base, gem, most int) bool {
 	for _, k := range []int{data.ModAtk, data.ModDef, data.ModQuick, data.ModHP, data.ModMP, data.ModLuck} {
 		bit.Mods[k] += git.Mods[k]
 	}
+	physical, gemPhysical := itemPhysicalDamage(bit, bdef), itemPhysicalDamage(git, gdef)
+	if gemPhysical != [2]int{} {
+		physical[0] += gemPhysical[0]
+		physical[1] += gemPhysical[1]
+		bit.InlaidDamage = &physical
+	}
 	if gdef.MagicID > 0 {
 		bit.Magic = &[2]int{gdef.MagicID, gdef.MagicMP}
 	}
+	bit.Arg = git.argument(gdef)
+	bit.inlayArgumentCleared = bit.Arg == ""
 	magic := ""
 	id := bdef.MagicID
 	if bit.Magic != nil {
@@ -565,7 +582,7 @@ func (w *World) inslay(e *entity, base, gem, most int) bool {
 		}
 		return strconv.Itoa(v)
 	}
-	bit.Memo = fmt.Sprintf("攻%s 防%s 敏%s HP%s MP%s 伤+0 吸+0 %s", sign(bit.Mods[data.ModAtk]), sign(bit.Mods[data.ModDef]),
-		sign(bit.Mods[data.ModQuick]), sign(bit.Mods[data.ModHP]), sign(bit.Mods[data.ModMP]), magic)
+	bit.Memo = fmt.Sprintf("攻%s 防%s 敏%s HP%s MP%s 伤%s 吸%s %s", sign(bit.Mods[data.ModAtk]), sign(bit.Mods[data.ModDef]),
+		sign(bit.Mods[data.ModQuick]), sign(bit.Mods[data.ModHP]), sign(bit.Mods[data.ModMP]), sign(physical[0]), sign(physical[1]), magic)
 	return true
 }

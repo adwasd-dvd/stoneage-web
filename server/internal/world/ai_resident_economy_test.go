@@ -574,3 +574,50 @@ func TestResidentTakesSafeWildCaptureOpportunity(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentChinuiAftercareRejectsUnreachableOptionalSale(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 6000, 43, 67)
+		e.char.Level, e.char.Gold, e.char.HP = 56, 80000, -1
+		e.setEventNow(28)
+		clear(e.inv[:])
+		questItem := w.newItem(game.Items[2507])
+		e.inv[data.EquipSlots] = questItem
+		for slot := data.EquipSlots + 1; slot < data.ItemSlots; slot++ {
+			e.inv[slot] = w.newItem(game.Items[1612])
+		}
+		if w.returnHome(e) || w.residentSeaReturnReady(e) {
+			t.Error("fixture must be unable to reach the home market by a return item")
+			return
+		}
+		if sale, _ := w.residentBestTownSale(e); sale.shop == nil || w.residentCashShortfall(e) > 0 {
+			t.Error("fixture must have saleable stock and enough stone coins to continue")
+			return
+		}
+		if value, reason := w.residentMarketValue(e, w.residentDecisionState(e)); value != 0 {
+			t.Errorf("an unreachable optional sale should not score: %g (%s)", value, reason)
+		}
+		if w.runResidentScoredAction(e, residentBid{Goal: "market"}) || p.resident.returning {
+			t.Error("an old market bid should not put the resident back into a blocked return")
+		}
+		p.resident.returning = true
+		p.resident.intent.Goal = "market"
+		if !w.travelAIResident(e) || p.resident.returning || p.resident.intent.Goal != "" {
+			t.Error("a recovered resident with a saved market return should resume normal play")
+		}
+		if e.inv[data.EquipSlots] != questItem || !e.eventNow(28) {
+			t.Error("the answer paper and its quest event should be preserved")
+		}
+		e.inv[data.EquipSlots] = nil
+		if value, _ := w.residentMarketValue(e, w.residentDecisionState(e)); value <= 0 {
+			t.Error("ordinary sales should remain available when recall is possible")
+		}
+	})
+}

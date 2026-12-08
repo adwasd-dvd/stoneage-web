@@ -65,6 +65,54 @@ func TestAIProfileHistoryOutlivesRollingSnapshot(t *testing.T) {
 	}
 }
 
+func TestBattleWalletsRollBackAcrossCharacterAndResident(t *testing.T) {
+	ctx := t.Context()
+	s, err := OpenSQLite(filepath.Join(t.TempDir(), "battle-wallets.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	a, err := s.CreateAccount(ctx, "wallet", "secret", "code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.CreateCharacter(ctx, Character{AccountID: a.ID, Name: "Wallet", Sprite: 100000, Gold: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const profileKey = "resident:wallet"
+	const before, after = `{"character":{"Gold":30}}`, `{"character":{"Gold":42}}`
+	if err := s.PutAIProfile(ctx, profileKey, before); err != nil {
+		t.Fatal(err)
+	}
+	profile := BattleWallet{Key: profileKey, Profile: after}
+	character := BattleWallet{CharID: c.ID, Gold: c.Gold - 12, Pets: "-1"}
+	missing := BattleWallet{CharID: c.ID + 1}
+	if err := s.CommitBattleWallets(ctx, []BattleWallet{profile, character, missing}); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("missing player should fail the whole transaction, got %v", err)
+	}
+	check := func(wantGold int, wantProfile string) Character {
+		t.Helper()
+		current, err := s.GetCharacter(ctx, a.ID, c.ID)
+		if err != nil || current.Gold != wantGold {
+			t.Fatalf("balance=%d, want %d: %v", current.Gold, wantGold, err)
+		}
+		if raw, err := s.GetKV(ctx, profileKey); err != nil || raw != wantProfile {
+			t.Fatalf("profile=%q, want %q: %v", raw, wantProfile, err)
+		}
+		return current
+	}
+	if current := check(c.Gold, before); current.Pets != c.Pets {
+		t.Fatalf("default pet was changed by a failed transaction: %q", current.Pets)
+	}
+	if err := s.CommitBattleWallets(ctx, []BattleWallet{profile, character}); err != nil {
+		t.Fatal(err)
+	}
+	if current := check(character.Gold, after); current.Pets != character.Pets {
+		t.Fatalf("default pet was not committed with payment: %q", current.Pets)
+	}
+}
+
 func TestStore(t *testing.T) {
 	ctx := context.Background()
 	s, err := OpenSQLite(filepath.Join(t.TempDir(), "t.db"))

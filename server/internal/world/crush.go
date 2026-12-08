@@ -94,6 +94,9 @@ func (w *World) setDur(e *entity, ft *fight, items []*Item, slot int, def *data.
 	if cur <= 0 {
 		items[slot] = nil
 		if !pet {
+			if def.AttachFunc == "ITEM_WearEquip" && ft.b != nil && ft.b.F[ft.slot] != nil {
+				ft.b.F[ft.slot].PickAllPets = w.pickAllPets(e)
+			}
 			w.sysMsg(e, def.Name+"因过度损坏而消失。", colorYellow)
 		}
 		*dirty = true

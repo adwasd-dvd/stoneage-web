@@ -874,6 +874,47 @@ func TestResidentDoesNotUsePetLevelToQualifyFordeSouth(t *testing.T) {
 	})
 }
 
+func TestFixedCampaignUsesSafePositiveXPFallback(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 300, 264, 417) // Reef, level 58.
+		e.char.Level = 58
+		area := game.Battle.AreaAt(e.floor, e.x, e.y)
+		if area == nil || area.Index != 306 {
+			t.Fatalf("expected Forde area 306, got %#v", area)
+		}
+		if w.residentTrainingAreaFitsWithin(e, area, 12, 50) {
+			t.Fatal("fixture should be below the standard training yield")
+		}
+		if w.residentTrainingAreaFits(e, area) {
+			t.Fatal("an ordinary world must still apply the standard yield to a fixed resident key")
+		}
+		w.EnableFixedResidentLevelingCampaign()
+		if !w.residentTrainingAreaFitsWithin(e, area, 20, 1) || !w.residentTrainingSpotAllowed(e, area) {
+			t.Fatal("campaign resident should accept safe positive character XP as a fallback")
+		}
+		if anchor, ok := w.residentNearbyTrainingAnchorWithin(e, 0); !ok || anchor != (aiWaypoint{x: e.x, y: e.y}) {
+			t.Fatalf("expected current safe low-yield area as the fallback anchor, got %#v, %t", anchor, ok)
+		}
+		w.markResidentTrainingDanger(e, area, 1, nil)
+		if w.residentTrainingSpotAllowed(e, area) {
+			t.Fatal("positive XP fallback must not override a danger record")
+		}
+		if _, ok := w.residentNearbyTrainingAnchorWithin(e, 0); ok {
+			t.Fatal("nearby fallback search must honor a danger record")
+		}
+		e.char.Level = 70
+		if w.residentTrainingAreaFits(e, area) {
+			t.Fatal("fallback should end at level 70")
+		}
+	})
+}
+
 func TestResidentUsesSeaMastersAsTemporaryTrainingBridge(t *testing.T) {
 	w, _, game := setup(t)
 	w.Do(func() {

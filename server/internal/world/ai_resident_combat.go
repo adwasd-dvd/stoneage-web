@@ -102,7 +102,7 @@ func (w *World) residentTrialPetDamage(e *entity, slot int, guardian *battle.Fig
 // Only count residents who can join immediately. The caller must be able
 // to take a hit even if the guardian focuses on the original challenger.
 func (w *World) residentBrudeHelpers(e, npc *entity, radius int) []*entity {
-	if noHelpFloor(e.floor) || e.floor != npc.floor || e.party != nil {
+	if w.noHelpFloor(e.floor) || w.watchOnlyFloor(e.floor) || e.floor != npc.floor || e.party != nil {
 		return nil
 	}
 	guardian, arena := w.residentBrudeTarget(npc)
@@ -187,11 +187,27 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 		return false
 	}
 	r := e.aiActor.resident
-	if r.freightWalkHome || r.returning && w.residentFiveBrothersRetreat(e) {
+	if practice := r.training.fordePractice; practice != nil && room.practiceArea != nil {
+		return practice.walkingBack || e.floor != practice.door.exitFloor || room.practiceArea.Index != practice.encounter
+	}
+	if r.freightWalkHome || r.returning && (w.residentFiveBrothersRetreat(e) || r.destination.exitFloor == wuliVillageFloor) {
 		return true
 	}
-	if r.script != nil {
-		return r.script.escapeEncounters
+	// A protected quest-paper transfer to Forde is travel, not a training stop.
+	if e.floor == 31301 && r.destination.exitFloor == 5000 && e.party == nil &&
+		(r.intent.Goal == "train" || r.intent.Goal == "explore") && e.eventNow(28) && w.hasItem(e, 2507) {
+		return true
+	}
+	if run := r.script; run != nil {
+		if !run.escapeEncounters {
+			return false
+		}
+		for _, plan := range residentActivities {
+			if plan.ID == run.activityID {
+				return !w.nativeActivityNeedsEncounter(e, plan, room.practiceArea)
+			}
+		}
+		return !run.isPatrolEncounter(room.practiceArea)
 	}
 	if r.returning && e.party == nil && room.practiceArea != nil &&
 		w.residentRecentTrainingDanger(e, r.training.known[room.practiceArea.Index]) {
@@ -203,12 +219,18 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 		bid := residentSelectedBid(r.intent)
 		for _, plan := range residentActivities {
 			if plan.ID == bid.Quest && plan.EscapeWild && !e.eventDone(plan.Event) {
-				return true
+				return !w.nativeActivityNeedsEncounter(e, plan, room.practiceArea)
 			}
 		}
 	}
 	route := residentNativeRouteByID(r.nativeRouteID)
 	if r.returning || route == nil || route.WildBattles != activities.RouteEscapeWild {
+		return false
+	}
+	// A successful native escape breaks up the party. Let a committed
+	// resident team assess the encounter rather than automatically fleeing.
+	if members, ok := residentSupportTrainingMembers(e); ok && r.supportRoute == route.ID &&
+		len(room.members) == len(members) && slices.Contains(room.members, members[1]) && slices.Contains(room.members, members[2]) {
 		return false
 	}
 	return e.floor != route.Destination.Floor || room.practiceArea == nil ||
@@ -264,12 +286,17 @@ func (w *World) residentTrainingNeedsWithdrawal(e *entity, player *battle.Fighte
 	area := room.practiceArea
 	if protected >= 0 || area == nil ||
 		e.party != nil || len(room.members) != 1 || r.script != nil || r.returning ||
-		r.intent.Goal == "pet" || r.intent.Goal == "quest" ||
 		room.pvp || room.npc != nil || room.onEnd != nil || slices.Contains(w.Rules.NoEscapeFloors, e.floor) {
 		return false
 	}
+	practice := r.training.fordePractice
+	atFordePractice := practice != nil && !practice.walkingBack && e.floor == practice.door.exitFloor &&
+		area.Floor == e.floor && area.Index == practice.encounter
+	if !atFordePractice && (r.intent.Goal == "pet" || r.intent.Goal == "quest") {
+		return false
+	}
 	route := residentNativeRouteByID(r.nativeRouteID)
-	atTraining := e.aiActor.goal == "train" || r.training.assigned && r.training.area == area.Index ||
+	atTraining := atFordePractice || e.aiActor.goal == "train" || r.training.assigned && r.training.area == area.Index ||
 		route != nil && route.Destination.Floor == e.floor && route.Destination.Encounter == area.Index
 	if !atTraining {
 		return false
@@ -445,32 +472,3 @@ func residentPetCanAttackToRemoveThreat(ft *fight, player, pet *battle.Fighter, 
 
 // Share a committed normal-attack target with the allied fighter closest
 // in initiative. This also lets residents follow a human teammate's target.
-func (w *World) residentPartyAttackTarget(e *entity, player *battle.Fighter) int {
-	ft := e.fight
-	target, nearest := -1, int(^uint(0)>>1)
-	for _, member := range ft.room.members {
-		ally := member.fight
-		if member == e || ally == nil || ally.slot/battle.SideOffset != player.Side() {
-			continue
-		}
-		for _, choice := range []struct {
-			command *battle.Command
-			slot    int
-		}{{ally.cmd, ally.slot}, {ally.petCmd, ally.slot + 5}} {
-			cmd, fighter := choice.command, ft.b.F[choice.slot]
-			if !fighter.Alive() || cmd == nil || cmd.Kind != battle.Attack || cmd.Skill != nil ||
-				cmd.Target < 0 || cmd.Target >= len(ft.b.F) {
-				continue
-			}
-			foe := ft.b.F[cmd.Target]
-			if !foe.Alive() || foe.Side() == player.Side() {
-				continue
-			}
-			difference := abs(player.NormalInitiative() - fighter.NormalInitiative())
-			if difference < nearest || difference == nearest && cmd.Target < target {
-				target, nearest = cmd.Target, difference
-			}
-		}
-	}
-	return target
-}

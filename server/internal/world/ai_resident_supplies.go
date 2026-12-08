@@ -2,11 +2,36 @@ package world
 
 import (
 	"fmt"
+	"math"
 	"time"
 
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
 )
+
+func (w *World) healingSpirit(e *entity, missing, mp int, combat, other, economical bool) (slot, cost int, magic *data.Magic) {
+	best := -1
+	if !economical {
+		best = math.MinInt
+	}
+	slot = -1
+	for i := range data.EquipSlots {
+		m, price := w.equipMagic(e, i)
+		if !recoverySpirit(m) || price > mp || combat && m.Field == 2 || !combat && m.Field == 1 ||
+			other && m.Func != "MAGIC_OtherRecovery" {
+			continue
+		}
+		heal := argNum(" "+m.Option, " ", 0)
+		if heal <= 0 {
+			continue
+		}
+		score := min(heal, missing)*4 - 3*price
+		if score > best {
+			slot, cost, magic, best = i, price, m, score
+		}
+	}
+	return
+}
 
 func recoverySpirit(m *data.Magic) bool {
 	return m != nil && (m.Func == "MAGIC_Recovery" || m.Func == "MAGIC_OtherRecovery")
@@ -30,24 +55,7 @@ func (w *World) itemSpiritValue(def *data.ItemDef, item *Item) int {
 // Pick the least wasteful affordable heal from equipped spirits. Field and
 // battle actions have separate native availability and target rules.
 func (w *World) residentHealingSpirit(e *entity, missing, mp int, combat, other bool) (slot, cost int, magic *data.Magic) {
-	best := -1
-	slot = -1
-	for i := range data.EquipSlots {
-		m, price := w.equipMagic(e, i)
-		if !recoverySpirit(m) || price > mp || combat && m.Field == 2 || !combat && m.Field == 1 ||
-			other && m.Func != "MAGIC_OtherRecovery" {
-			continue
-		}
-		heal := argNum(" "+m.Option, " ", 0)
-		if heal <= 0 {
-			continue
-		}
-		score := min(heal, missing)*4 - 3*price
-		if score > best {
-			slot, cost, magic, best = i, price, m, score
-		}
-	}
-	return
+	return w.healingSpirit(e, missing, mp, combat, other, true)
 }
 
 func (w *World) residentFieldSpirit(e *entity, hp int, traveling bool) bool {
@@ -166,22 +174,18 @@ func (w *World) residentBattleSpirit(e *entity, player *battle.Fighter) *battle.
 		return nil
 	}
 	target := player
-	mountMissing := 0
-	mountUrgent := false
-	if ride := player.Ride; ride != nil && !ride.Fell && ride.HP > 0 {
-		mountMissing = ride.MaxHP - ride.HP
-		mountUrgent = ride.HP*5 < ride.MaxHP*2
-	}
-	if player.HP*5 >= player.MaxHP*3 && !mountUrgent {
+	hp, mountHP, missing := residentBattleHealthAfterAid(e.fight.room, player)
+	mountUrgent := mountHP > 0 && mountHP*5 < player.Ride.MaxHP*2
+	if hp*5 >= player.MaxHP*3 && !mountUrgent {
 		pet := e.fight.b.F[e.fight.slot+5]
 		if !residentBattlePetAtRisk(e.fight, pet) || player.HP*4 < player.MaxHP*3 {
 			return nil
 		}
 		target = pet
+		_, _, missing = residentBattleHealthAfterAid(e.fight.room, pet)
 	}
-	missing := target.MaxHP - target.HP
-	if target == player {
-		missing += mountMissing
+	if missing <= 0 {
+		return nil
 	}
 	_, cost, magic := w.residentHealingSpirit(e, missing, player.MP, true, target != player)
 	if magic == nil {

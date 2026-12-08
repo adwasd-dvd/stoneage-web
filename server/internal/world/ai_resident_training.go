@@ -220,7 +220,16 @@ func (s *residentTrainingScore) battle(exp, needed, levels int, result string, d
 	}
 }
 
+type residentDannaTrainingPass struct {
+	rebirth, level, exp int
+	loadout             residentTrainingLoadout
+}
+
 type residentTrainingTrial struct {
+	fordePractice     *residentFordePractice
+	nextFordePractice time.Time
+
+	dannaPass        *residentDannaTrainingPass
 	area             int
 	floor            int
 	anchor           aiWaypoint
@@ -252,6 +261,9 @@ type residentTrainingTrial struct {
 	noPracticeAt     aiWaypoint
 	noPracticeUntil  time.Time
 	gateLayover      bool
+	gateTransport    trainingTransportStop
+	abuTrial         *residentAbuTrial
+	nextAbuTrial     time.Time
 	gateRecheck      time.Time
 	gateRest         aiWaypoint
 }

@@ -1,0 +1,473 @@
+package world
+
+import (
+	"math/rand/v2"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/battle"
+	"sa/server/internal/data"
+	"sa/server/internal/proto"
+)
+
+type assistCaptureStart struct {
+	id, name    string
+	floor, x, y int
+}
+
+func TestPlayerAssistCaptureFromVillage(t *testing.T) {
+	testPlayerAssistCaptureStarts(t, []assistCaptureStart{
+		{"capture:191", "贝鲁卡", 3300, 43, 67},
+		{"capture:192", "贝鲁伊卡", 3300, 43, 67},
+		{"capture:193", "格鲁西斯", 5000, 28, 34},
+		{"capture:92", "扬奇洛斯", 5100, 50, 38},
+		{"capture:94", "邦奇诺", 5100, 50, 38},
+	}, true)
+}
+
+func TestPlayerAssistCaptureInsideNativeMap(t *testing.T) {
+	testPlayerAssistCaptureStarts(t, []assistCaptureStart{
+		{"capture:1095", "罗多克雷", 817, 324, 28},
+		{"capture:89", "培罗多", 7025, 143, 134},
+		{"capture:80", "克雷多", 7025, 143, 134},
+		{"capture:768", "戈登尔顿", 7025, 143, 134},
+		{"capture:812", "斑尼迪克", 60054, 45, 26},
+	}, false)
+}
+
+func TestPlayerAssistGoldCaptureFromFishingVillage(t *testing.T) {
+	testPlayerAssistCaptureStarts(t, []assistCaptureStart{
+		{"capture:812", "斑尼迪克", fishingVillage, 65, 58},
+	}, false)
+}
+
+func testPlayerAssistCaptureStarts(t *testing.T, starts []assistCaptureStart, village bool) {
+	t.Helper()
+	for _, tc := range starts {
+		t.Run(tc.name, func(t *testing.T) {
+			w, db, game := setup(t)
+			const goldFlightTicket = 20148
+			fromFlight := tc.id == "capture:812" && tc.floor == fishingVillage
+			if fromFlight {
+				catalog := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+				if catalog == "" {
+					t.Skip("requires the reviewed ASSA import library")
+				}
+				w.Do(func() {
+					if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+						t.Error(err)
+						return
+					}
+					if _, err := w.LoadAIResidentScripts(catalog); err != nil {
+						t.Error(err)
+					}
+				})
+				if t.Failed() {
+					return
+				}
+			}
+			startX, startY := tc.x, tc.y
+			if village {
+				startX = -1
+				for _, offset := range MOVE {
+					x, y := tc.x+offset[0], tc.y+offset[1]
+					if _, warp := game.WarpAt(tc.floor, x, y); !warp && game.Tiles.Walkable(game.Floors[tc.floor], x, y) {
+						startX, startY = x, y
+						break
+					}
+				}
+				if startX < 0 {
+					t.Fatal("no walkable tile next to the village exit")
+				}
+			}
+			c := newChar(t, db, "catalogue-capture", tc.floor, startX, startY)
+			client := &fakeClient{}
+			w.Enter(c, client)
+			id := int(c.ID)
+			mercy := (*data.Skill)(nil)
+			petSlot := -1
+			var materials []int
+			if !village {
+				petSlot = givePet(t, w, id, petEnemy(t, game, 1), 100)
+				for _, skill := range game.Battle.Skills {
+					if skill.Func == "PETSKILL_ShowMercy" {
+						mercy = skill
+						break
+					}
+				}
+				if mercy == nil {
+					t.Fatal("missing the native skill for weakening a baby without defeating it")
+				}
+			}
+			w.Do(func() {
+				e := w.players[id]
+				e.char.Level, e.char.Charm, e.char.HP = 120, 100, -1
+				e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 350, 100, 200, 100
+				// Forward only the native encounter at the verified waypoint.
+				w.Rules.EncounterRate = 0.000001
+
+				if !village {
+					e.char.Dex = 250
+					if fromFlight {
+						for range 2 {
+							w.addItem(e.inv, w.newItem(game.Items[goldFlightTicket]))
+						}
+					}
+					e.pets.Battle = petSlot
+					pet := w.petAt(e, petSlot)
+					pet.Skills[0], pet.VariableAI = mercy.ID, 10000
+					spot, _, ok := w.playerCaptureDestination(tc.id)
+					outside := *e
+					outside.floor = fishingClinic
+					if !ok || w.playerCaptureBlock(&outside, spot) == "" {
+						t.Error("a route inside a native map must require being on that map")
+					}
+					materials = captureNeeds[spot.temp]
+					if len(materials) != 0 && !strings.Contains(w.playerCaptureBlock(e, spot), "缺少原生捕捉道具") {
+						t.Error("capture with native material requirements must reject an empty bag")
+					}
+					for _, item := range materials {
+						w.addItem(e.inv, w.newItem(game.Items[item]))
+					}
+				}
+			})
+			w.AssistCatalog(id)
+			list, ok := find[*proto.AssistCatalog](client.take())
+			if !ok {
+				t.Fatal("the server did not send a script catalogue")
+			}
+			found := false
+			var listed proto.AssistScript
+			for _, entry := range list.Scripts {
+				if entry.ID == tc.id {
+					listed = entry
+					found = entry.Title == "捕捉 Lv.1 "+tc.name && entry.Native && entry.Category == "抓宠" && entry.Reason == ""
+				}
+			}
+			if !found {
+				w.Do(func() {
+					e := w.players[id]
+					t.Logf("character floor %d (%d,%d), entry %+v", e.floor, e.x, e.y, listed)
+				})
+				t.Fatal("the native capture should be available at the verified departure")
+			}
+			if !sameIntSet(listed.MaterialIDs, materials) || len(listed.Materials) != len(materials) {
+				t.Fatal("the script catalog did not disclose the required capture materials")
+			}
+			if len(materials) > 0 {
+				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "start"})
+				w.Do(func() {
+					e := w.players[id]
+					if e.assistTask != nil {
+						t.Error("the assistant started a consuming capture without confirmation")
+					}
+					for _, item := range materials {
+						if w.countItem(e, item) != 1 {
+							t.Error("the unconfirmed request affected the native capture item")
+						}
+					}
+				})
+			}
+			var captureTask *playerAssistTask
+			if fromFlight {
+				ticket := game.Items[goldFlightTicket].Name
+				if listed.Ticket != ticket {
+					t.Fatal("capture catalog did not disclose the airport ticket")
+				}
+				checkUnconfirmedFlight := func() {
+					t.Helper()
+					w.Do(func() {
+						w.tickPlayerAssistTasks()
+						e := w.players[id]
+						if e.assistTask == nil || e.assistTask.state != "paused" || e.floor != fishingVillage ||
+							w.countItem(e, goldFlightTicket) != 2 || w.countItem(e, materials[0]) != 1 {
+							t.Error("unconfirmed flight did not pause with both tickets and the capture material intact")
+						}
+						if captureTask == nil {
+							captureTask = e.assistTask
+						}
+					})
+					if !slices.ContainsFunc(client.take(), func(message proto.Message) bool {
+						status, ok := message.(*proto.AssistTaskStatus)
+						return ok && status.ID == tc.id && status.State == "paused" && status.Ticket == ticket+"（消耗 1 张）"
+					}) {
+						t.Error("capture pause did not request approval for the original airport ticket")
+					}
+				}
+				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "start", ConfirmItems: materials})
+				checkUnconfirmedFlight()
+				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "resume"})
+				checkUnconfirmedFlight()
+				if t.Failed() {
+					return
+				}
+				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "resume", ConfirmTicket: true})
+			} else {
+				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "start", ConfirmItems: materials})
+			}
+			w.Do(func() {
+				e := w.players[id]
+				now, clock := w.now(), w.now
+				defer func() { w.now = clock }()
+				w.now = func() time.Time { return now }
+				for range 1500 {
+					task := e.assistTask
+					if task == nil || task.state != "running" || !task.capture.startedAt.IsZero() {
+						break
+					}
+					now = now.Add(time.Second)
+					if fromFlight && e.fight != nil {
+						ft := e.fight
+						area := ft.room.practiceArea
+						flee, _ := w.playerAssistWildPolicy(e, area)
+						if area == nil || !flee || ft.room.npc != nil {
+							t.Errorf("unexpected battle while traveling to the trap: map=%d area=%v npc=%t", e.floor, area != nil, ft.room.npc != nil)
+							return
+						}
+						ft.cmd = &battle.Command{Kind: battle.Escape, Target: -1}
+						if ft.pet >= 0 && ft.b.F[ft.slot+5].Alive() {
+							ft.petCmd = &battle.Command{Kind: battle.Guard, Target: -1}
+						}
+						w.tryResolve(ft.room)
+						continue
+					}
+					w.tickPlayerAssistTasks()
+				}
+				task := e.assistTask
+				area := game.Battle.AreaAt(e.floor, e.x, e.y)
+				if task == nil || task.state != "running" || task.capture.startedAt.IsZero() ||
+					area == nil || area.Index != task.capture.spot.area {
+					t.Errorf("failed to reach the native area from the verified departure: floor=%d x=%d y=%d task=%+v", e.floor, e.x, e.y, task)
+					return
+				}
+				if fromFlight && (task != captureTask || task.training != nil || w.countItem(e, goldFlightTicket) != 1) {
+					t.Error("the capture must leave the flight stage and use exactly one native ticket")
+				}
+				// Find a reproducible native rare spawn without replacing the enemy table.
+				seedFound := false
+				for seed := uint64(1); seed <= 10000 && !seedFound; seed++ {
+					rng := rand.New(rand.NewPCG(seed, 17))
+					for _, spec := range battle.PickEnemies(game.Battle, area, rng, w.encounterCharacter(e)) {
+						if spec.Temp.TempNo == task.capture.spot.temp && spec.Level == 1 {
+							w.rnd, seedFound = rand.New(rand.NewPCG(seed, 17)), true
+							break
+						}
+					}
+				}
+				if !seedFound {
+					t.Error("native group selection never produced the requested baby")
+					return
+				}
+				client.take()
+				now = now.Add(11 * time.Second)
+				w.tickPlayerAssistTasks()
+				start, sent := find[*proto.BattleStart](client.take())
+				if e.fight == nil || e.fight.room.practiceArea != area || !sent || start.AssistCapture != tc.name {
+					t.Error("the stationary hunt must start a native capture battle for the requested pet")
+					return
+				}
+				for _, item := range materials {
+					if w.countItem(e, item) != 1 {
+						t.Error("a capture item was consumed at fight start")
+					}
+				}
+				captureAttempts, weakenAttempts := 0, 0
+				for range 80 {
+					ft := e.fight
+					if ft == nil {
+						break
+					}
+					var baby, other *battle.Fighter
+					for _, foe := range ft.b.F {
+						if !foe.Alive() || !foe.Enemy() {
+							continue
+						}
+						if foe.Seed.TempNo == task.capture.spot.temp && foe.Level == 1 && baby == nil {
+							baby = foe
+						} else {
+							other = foe
+						}
+					}
+					player := ft.b.F[ft.slot]
+					if ft.pet >= 0 && ft.b.F[ft.slot+5].Alive() {
+						ft.petCmd = &battle.Command{Kind: battle.Guard, Target: -1}
+					}
+					switch {
+					case task.capture.caught:
+						ft.cmd = &battle.Command{Kind: battle.Escape}
+					case !village && baby != nil && mercy != nil && ft.petCmd != nil && baby.HP > 1 && battle.CaptureRate(player, baby) < 25:
+						ft.cmd = &battle.Command{Kind: battle.Guard, Target: -1}
+						ft.petCmd = &battle.Command{Kind: battle.Attack, Target: baby.Slot, Skill: mercy}
+						weakenAttempts++
+					case baby != nil && (!village || other == nil):
+						ft.cmd = &battle.Command{Kind: battle.Capture, Target: baby.Slot}
+						captureAttempts++
+					case other != nil:
+						// A second attack can retarget if the first kills its foe.
+						ft.cmd = &battle.Command{Kind: battle.Attack, Target: other.Slot}
+					default:
+						t.Error("the generated target disappeared")
+						return
+					}
+					w.tryResolve(ft.room)
+					now = now.Add(time.Second)
+				}
+				caught := slices.ContainsFunc(e.pets.Pets[:], func(p *Pet) bool {
+					return p != nil && p.GetLevel == 1 && p.TempNo == task.capture.spot.temp
+				})
+				if e.assistTask != nil || e.fight != nil || !caught {
+					t.Errorf("expected native capture and completion: captures=%d weakening=%d stored=%t",
+						captureAttempts, weakenAttempts, caught)
+				}
+				for _, item := range materials {
+					if w.countItem(e, item) != 0 {
+						t.Error("native capture did not consume its required material")
+					}
+				}
+				status, sent := find[*proto.AssistTaskStatus](client.take())
+				if !sent || status.State != "done" || status.ID != tc.id {
+					t.Errorf("expected a native completion receipt, got %+v", status)
+				}
+				now = now.Add(15 * time.Second)
+				w.tickPlayerAssistTasks()
+				if e.fight != nil {
+					t.Error("a completed capture script must not start another encounter")
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("a native capture tick panicked")
+			}
+			if fromFlight && !t.Failed() {
+				select {
+				case <-w.Leave(id, client):
+				case <-time.After(5 * time.Second):
+					t.Fatal("native capture logout did not finish saving")
+				}
+				saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				pets := parsePets(saved.Pets)
+				if saved.Floor != 60054 || !slices.ContainsFunc(pets.Pets[:], func(pet *Pet) bool {
+					return pet != nil && pet.TempNo == 812 && pet.GetLevel == 1
+				}) {
+					t.Error("the captured level 1 pet did not survive logout")
+				}
+				tickets := 0
+				for _, item := range parseInventory(saved.Items) {
+					if item != nil && item.ID == goldFlightTicket {
+						tickets += item.count()
+					}
+					if item != nil && slices.Contains(materials, item.ID) {
+						t.Error("the consumed capture material reappeared on load")
+					}
+				}
+				if tickets != 1 {
+					t.Errorf("expected exactly one remaining native ticket in the save, got %d", tickets)
+				}
+			}
+		})
+	}
+}
+
+func TestPlayerAssistCaptureResumesAfterSearchWindow(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "catalogue-hunt-window", 200, 432, 630)
+	w.Enter(c, &fakeClient{})
+	id := int(c.ID)
+	w.Do(func() {
+		w.Rules.EncounterRate = 1
+		w.players[id].char.Level, w.players[id].char.HP = 30, -1
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: "capture:191", Action: "start"})
+	w.Do(func() {
+		e := w.players[id]
+		now, clock := w.now(), w.now
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		w.tickPlayerAssistTasks()
+		now = now.Add(playerCaptureSearchTime)
+		w.tickPlayerAssistTasks()
+		if e.fight != nil || e.assistTask == nil || e.assistTask.state != "paused" {
+			t.Error("a hunt must pause without initiating another fight at the search limit")
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: "capture:191", Action: "resume"})
+	w.Do(func() {
+		e := w.players[id]
+		w.tickPlayerAssistTasks()
+		if e.assistTask == nil || e.assistTask.state != "running" || e.assistTask.capture.startedAt.IsZero() || e.fight != nil {
+			t.Fatal("resuming should start another search window at the existing encounter point")
+		}
+	})
+}
+
+func TestResidentDirectedCaptureUsesNativeMercy(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		profile := w.aiActors.profiles[aiCompanionProfiles]
+		profile.char.Level, profile.char.Charm, profile.char.Dex = 100, 100, 100
+		e := w.placeAIActor(profile, 300, 511, 93)
+		e.char.HP = -1
+		pet := w.petAt(e, e.pets.Battle)
+		if pet == nil {
+			t.Error("resident fixture did not have a battle pet")
+			return
+		}
+		for _, skill := range game.Battle.Skills {
+			if skill.Func == "PETSKILL_ShowMercy" && skill.Field != 2 {
+				pet.Skills[0], pet.VariableAI = skill.ID, 10000
+				break
+			}
+		}
+		pet.Level, pet.Vital, pet.Str, pet.Dex = 80, 18000, 26000, 20000
+		pet.HP = w.petMaxHP(pet)
+
+		baby := enemyFighter(w, game.Battle.Enemies[983], 1, battle.EnemySlot(0))
+		w.startResidentScript(e, &activities.Script{ID: "mercy-hunt", Code: [][]string{{"delay", "10000"}}})
+		run := profile.resident.script
+		run.catch, run.catchLevel, run.catchNames, run.catchHP = true, 1, baby.Name, 1
+		if w.residentScriptSetting(e, run, []string{"锁定战宠", strconv.Itoa(e.pets.Battle + 1)}) {
+			t.Error("the directed hunt could not lock its trained battle pet")
+			return
+		}
+		w.startBattleWith(e, []*battle.Fighter{baby}, nil, nil)
+		ft := e.fight
+		if ft == nil || baby.HP <= 1 {
+			t.Error("native full-health encounter needed for the capture setup")
+			return
+		}
+		expected := w.residentCaptureMercy(e, baby.Slot)
+		fighter := ft.b.F[ft.slot+5]
+		w.aiBattleCommands(e)
+		if ft.cmd == nil || ft.cmd.Kind != battle.Guard || ft.petCmd == nil ||
+			ft.petCmd.Target != baby.Slot || ft.petCmd.Skill == nil || ft.petCmd.Skill.Func != "PETSKILL_ShowMercy" {
+			t.Errorf("expected guard and native mercy: supported=%t pet=%d status=%d native skill=%+v recognized=%d kind=%v target=%d",
+				expected != nil, ft.pet, fighter.Status(), fighter.Skills[0], w.residentBabyTarget(e, ft.b.F[ft.slot]), ft.cmd.Kind, ft.cmd.Target)
+			return
+		}
+		for range 12 {
+			w.tryResolve(ft.room)
+			if e.fight != ft {
+				break
+			}
+			w.aiBattleCommands(e)
+		}
+		if !hasPetOwnedBy(e.pets, baby.Name, e.char.ID) || !baby.Captured {
+			t.Errorf("the resident did not capture the weakened native baby, remaining HP=%d", baby.HP)
+		}
+	})
+}

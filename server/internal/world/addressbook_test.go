@@ -49,10 +49,15 @@ func TestAddressBook(t *testing.T) {
 	w.CardExchange(a)
 	w.Leave(b, clb)
 	w.MailSend(a, 0, "上线再看")
-	w.Do(func() {})
-	time.Sleep(200 * time.Millisecond) // 等存档队列写完 bob 的名片匣
+	flushSaves(w)
 	cl2 := &fakeClient{}
-	cb2, _ := db.GetCharacter(t.Context(), cb.AccountID, cb.ID)
+	cb2, err := db.GetCharacter(t.Context(), cb.AccountID, cb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parseAddressBook(cb2.AddressBook).find(ca.ID) < 0 {
+		t.Fatal("重新交换的名片没有写入存档")
+	}
 	w.Enter(cb2, cl2)
 	var got *proto.MailRecv
 	for i := 0; i < 100 && got == nil; i++ { // 存档队列是另一个协程

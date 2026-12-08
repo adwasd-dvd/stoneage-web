@@ -18,9 +18,12 @@ type residentQuestFare struct {
 // The final feather takes the resident to the original quest giver.
 func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (residentQuestFare, bool) {
 	r := e.aiActor.resident
-	if plan.StartFeather <= 0 || e.floor != r.circuit.villageFloor || e.char.Level < plan.Level ||
-		e.eventNow(plan.Event) || e.eventDone(plan.Event) || r.returning || e.party != nil || e.bus != nil ||
-		residentHasFreight(e) || !r.livelihoodDue().IsZero() || plan.EntryEvent > 0 && !e.eventDone(plan.EntryEvent) {
+	step, stepOK := w.residentActivityStep(e, plan)
+	featherRoute := stepOK && step.Target.Action == "feather"
+	if plan.StartFeather <= 0 && !featherRoute || e.floor != r.circuit.villageFloor || e.char.Level < plan.Level ||
+		e.eventNow(plan.Event) && !w.canResumeFiveBrothersByFeather(e, plan) && !featherRoute ||
+		w.nativeActivityComplete(e, plan) || r.returning || e.party != nil || e.bus != nil ||
+		residentHasFreight(e) || !r.livelihoodDue().IsZero() || !e.eventNow(plan.Event) && !plan.EntryReady(e.eventDone) {
 		return residentQuestFare{}, false
 	}
 	hp, _ := w.maxHPMP(e)
@@ -39,6 +42,12 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 	}
 	quote, missing := residentQuestFare{}, 0
 	feathers := append(append([]int{}, plan.EntryFeathers...), plan.StartFeather)
+	if plan.StartFeather <= 0 {
+		feathers = feathers[:0]
+	}
+	if featherRoute {
+		feathers = append(feathers, step.Target.To)
+	}
 	if plan.RepeatTripAfter > 0 && !e.eventNow(plan.RepeatTripAfter) && !e.eventDone(plan.RepeatTripAfter) {
 		feathers = append(feathers, plan.StartFeather)
 	}
@@ -137,8 +146,31 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 		w.itemsChanged(e)
 		return true
 	}
-	if !w.residentScriptUseItem(e, []string{fmt.Sprintf("feather:%d", plan.StartFeather)}) || e.floor != plan.StartFeather {
+	// A route feather is only a prerequisite for the ordinary activity step.
+	// Let that step consume it so we do not mistake route.To for StartFeather.
+	if step, ok := w.residentActivityStep(e, plan); ok && step.Target.Action == "feather" {
 		return false
+	}
+	if plan.StartFeather <= 0 {
+		return false
+	}
+	resuming := w.canResumeFiveBrothersByFeather(e, plan)
+	name := fmt.Sprintf("feather:%d", plan.StartFeather)
+	slot, feather := w.residentScriptNamedItem(e, name)
+	step, ready := w.playerActivityStep(e, plan)
+	entrance := workflowEntrance(step.Target)
+	contact := assistRoutePoint{e.floor, e.x, e.y}
+	before := 0
+	if feather != nil {
+		before = feather.count()
+	}
+	if !w.residentScriptUseItem(e, []string{name}) || e.floor != plan.StartFeather {
+		return false
+	}
+	if ready && step.Blocked == "" && entrance.Action == caveDepartureFeather && feather != nil &&
+		(e.inv[slot] != feather || feather.count() < before) && residentCanLearnWorkflowTravel(e, plan, step, entrance) {
+		w.recordResidentWorkflowTravel(e, plan, step, learnedWorkflowTravel{Entrance: entrance, Contact: contact,
+			Landing: assistRoutePoint{e.floor, e.x, e.y}, Feather: feather.ID})
 	}
 	if slot := w.residentQuestTravelPet(e); slot >= 0 && slot != e.pets.Battle {
 		e.pets.Battle = slot
@@ -146,6 +178,9 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 		w.petsChanged(e)
 	}
 	p.goal = "到达任务入口，准备接取" + plan.Title
+	if resuming {
+		p.goal = "保留智慧晶石，回到福尔德继续" + plan.Title
+	}
 	w.recordResidentTravel(e, p.goal)
 	w.saveAIActor(e)
 	return true

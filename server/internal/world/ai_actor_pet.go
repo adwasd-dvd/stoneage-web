@@ -19,7 +19,7 @@ func chooseAIActorBattlePet(bag *petBag, keepMarefia bool) {
 			return false
 		}
 		p := bag.Pets[i]
-		return p != nil && !p.Away && p.HP > 0 && (!keepMarefia || !residentKeepsMarefia(p))
+		return p != nil && p.CommissionID == 0 && !p.Away && p.HP > 0 && (!keepMarefia || !residentKeepsMarefia(p))
 	}
 	if available(bag.Battle) {
 		return
@@ -167,7 +167,7 @@ func (w *World) maintainAIActorMount(e *entity) {
 		chooseAIActorBattlePet(e.pets, keepMarefia)
 	}
 	canRide := func(p *Pet) bool {
-		return p != nil && !p.Away && (!keepMarefia || !residentKeepsMarefia(p)) &&
+		return p != nil && p.CommissionID == 0 && !p.Away && (!keepMarefia || !residentKeepsMarefia(p)) &&
 			p.HP*10 >= w.petMaxHP(p)*3 && e.char.Pig <= 0 && w.rideInfo(e, p) == "ok"
 	}
 	dismounted := false

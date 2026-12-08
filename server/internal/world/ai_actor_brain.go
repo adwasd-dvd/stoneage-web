@@ -22,7 +22,11 @@ const (
 var residentTrainingGuide string
 
 // AIActorPlanPrompt is shared by live planning and model comparisons.
-var AIActorPlanPrompt = "你是石器村庄的冒险者。只用游戏中能看到的状态、亲历结果和公开攻略。按目前角色阶段、风险、实际耗时和个人偏好选择。比较奖励对自己现有装备、战宠和阶段任务的边际价值，扣掉跑路、训练、捕捉运气、加工耗材和失败的机会成本。攻略的宠物成长是参考值，成长实测优先；同类装备宠物可以比较任务、捕捉、交易或合成。goal 从 observation.options 中选：train 沿用练级点、explore 试路线、rest 回村补给、team 找人合作、quest 推任务、craft 做装备、market 处理旧货、freight 运货、forage 打猎攒补给、help 帮人、pet 养宠抓宠、script 使用具体脚本、build 分配能力点。生计观察有截止时间。reviewPoints 是本观察期净分，reviewShortfall 是补给和还款还缺的石币。持续严重亏损会结束当前生涯，由新角色接替。先补足资金缺口，同时选有实测收益或能减少战败的行动。耐久低于四分之一先休整。留足诊费和待还本金，再用可支配石币购置有实际用处的装备。缺钱时优先卖多余的肉和旧货，或在身体状况允许时接有利润的送货活。用简短中文告诉自己为何这么选。输出 JSON 对象，包含 goal 和 reason。\n" + residentGuide + "\n" + residentTrainingGuide
+var AIActorPlanPrompt = "你是石器村庄的冒险者。只用游戏中能看到的状态、亲历结果和公开攻略。按目前角色阶段、风险、实际耗时和个人偏好选择。比较奖励对自己现有装备、战宠和阶段任务的边际价值，扣掉跑路、训练、捕捉运气、加工耗材和失败的机会成本。攻略的宠物成长是参考值，成长实测优先；同类装备宠物可以比较任务、捕捉、交易或合成。goal 从 observation.options 中选：train 沿用练级点、explore 试路线、rest 回村补给、team 找人合作、quest 推任务、craft 做装备、market 处理旧货、freight 运货、forage 打猎攒补给、help 帮人、pet 养宠抓宠、script 使用具体脚本、build 分配能力点。生计观察有截止时间。reviewPoints 是本观察期净分，reviewShortfall 是补给和还款还缺的石币。持续严重亏损会结束当前生涯，由新角色接替。先补足资金缺口，同时选有实测收益或能减少战败的行动。耐久低于四分之一先休整。留足诊费和待还本金，再用可支配石币购置有实际用处的装备。缺钱时优先卖多余的肉和旧货，或在身体状况允许时接有利润的送货活。用简短中文告诉自己为何这么选。输出 JSON 对象，包含 goal 和 reason。\n" + residentGuide + "\n" + residentTrainingGuide + "\n" + residentRiskAndGrowthGuide
+
+const residentRiskAndGrowthGuide = "petForecasts 提供当前培养阶段的宠物裸装成长预测。按同一个实际 level 比较 at120 或 at140 的攻防敏与 HP；限级宠的实际 level 可能较低，预测值只能用于长期培养。出战和赶路仍看当前耐久、忠诚、战力和任务条件。" +
+	"有战损的 PvE 中人物倒下会扣魅力，出战宠会损失忠诚；主人打自己的宠物、宠物倒下、人物或宠物被击飞都可能扣忠诚。宠物自行逃离可扣主人魅力。人员或宠物逃跑、倒下、击飞应分别核对战报。" +
+	"赶路优先启用减少野怪；单人纯赶路可以对无关野怪使用脚本的自动逃跑；有队伍时，先考虑逃跑会使队伍散开。在目标练级点、刷任务掉落或练宠时处理目标遭遇；风险过高则补给、撤退或改组队。原生守关、玩家对战和禁逃地图仍由原生规则处理。"
 
 // AIActorTellPrompt describes the tactics available to the current speaker.
 func AIActorTellPrompt(leader bool) string {
@@ -38,6 +42,7 @@ type AIActorBrain struct {
 	decisions     chan struct{}
 	chats         chan struct{}
 	planningCalls [6]time.Time // Access is serialized by decisions across all lines.
+	stallReviews  map[residentStallKey]time.Time
 	guide         []residentGuideExcerpt
 }
 
@@ -57,6 +62,14 @@ type actorDecision struct {
 	Reply     string `json:"reply"`
 	Reason    string `json:"reason"`
 	Diagnosis string `json:"diagnosis"`
+	AssistID  string `json:"assistId"`
+	Proposal  *struct {
+		Kind       string `json:"kind"`
+		Scope      string `json:"scope"`
+		Evidence   string `json:"evidence"`
+		Change     string `json:"change"`
+		Acceptance string `json:"acceptance"`
+	} `json:"proposal"`
 }
 
 type actorObservation struct {
@@ -97,6 +110,7 @@ type actorObservation struct {
 	BagKeyItems   []string               `json:"keyItems,omitempty"`
 	BagSlots      int                    `json:"bagSlots"`
 	BagFree       int                    `json:"bagFree"`
+	Stall         *residentStallFacts    `json:"stall,omitempty"`
 	Equipment     []string               `json:"equipment,omitempty"`
 	Guide         []residentGuideExcerpt `json:"publicGuideExcerpts,omitempty"`
 	ActiveScript  *residentScriptBrief   `json:"activeScript,omitempty"`
@@ -155,6 +169,10 @@ func (p *aiActorProfile) takeModelCall(now time.Time) bool {
 }
 
 func (w *World) planAIActor(e *entity, reason string) bool {
+	return w.planAIActorWithStall(e, reason, residentStall{})
+}
+
+func (w *World) planAIActorWithStall(e *entity, reason string, stall residentStall) bool {
 	p, brain := e.aiActor, w.aiActors.brain
 	if brain == nil || p.planning || w.now().Before(p.nextPlan) {
 		return false
@@ -165,6 +183,11 @@ func (w *World) planAIActor(e *entity, reason string) bool {
 		return false
 	}
 	now := w.now()
+	if stall.count > 0 && now.Before(brain.stallReviews[stall.key]) {
+		p.resident.stall.nextReview = brain.stallReviews[stall.key]
+		<-brain.decisions
+		return false
+	}
 	if oldest := brain.planningCalls[0]; !oldest.IsZero() && now.Before(oldest.Add(aiModelWindow)) {
 		p.nextPlan = oldest.Add(aiModelWindow)
 		<-brain.decisions
@@ -176,6 +199,18 @@ func (w *World) planAIActor(e *entity, reason string) bool {
 	}
 	copy(brain.planningCalls[:], brain.planningCalls[1:])
 	brain.planningCalls[len(brain.planningCalls)-1] = now
+	if stall.count > 0 {
+		if brain.stallReviews == nil {
+			brain.stallReviews = make(map[residentStallKey]time.Time)
+		}
+		for key, until := range brain.stallReviews {
+			if !now.Before(until) {
+				delete(brain.stallReviews, key)
+			}
+		}
+		brain.stallReviews[stall.key] = now.Add(residentStallReviewGap)
+		w.aiActors.stallModelDecisions++
+	}
 	p.planning = true
 	p.nextPlan = now.Add(aiPlanInterval)
 	floor, input := e.floor, w.actorObservation(e)
@@ -213,6 +248,14 @@ func (w *World) planAIActor(e *entity, reason string) bool {
 		instructions += "\n这次是脚本卡关。根据 event、角色状态和公开资料，提出一个最可能缺少的条件，或一个可验证的原生替代步骤与成功条件，放入 diagnosis。区分角色准备不足和脚本指令有错。资料不足就写明。goal 选择在排查时居民可以继续做的事。"
 		instructions += "\nevent 中的地图和坐标记录的是卡关当时。map 和 position 是居民此刻的位置，居民可能已经离开现场。分析故障以 event 的位置为准。"
 	}
+	if stall.count > 0 {
+		input.Stall = w.residentStallFacts(e, stall)
+		instructions += "\n这是脱困诊断。stall.attempts 是各排查方向最近一次实际结果。stall.optionsExhausted 表示服务端是否已查完这一卡点的可用原生选项。stall.assistChecks 是内建助手按当前人物检出的步骤、所需道具或阻塞原因。地图编号相同也可能分为不连通的区域。先区分查找范围、实际不可达、等级收益、宠物战力和任务资格。以当前服原生结果优先于参考攻略；禁止把未知入口当作已核实路线，携带任务物品或货物时须保留并核查原生撤离。给出已有 options 中可立即尝试的 goal，没有合适行动则留空。用 diagnosis 引用已经尝试过的方向及结果。需要新逻辑、脚本或工单时，另给 proposal 对象，kind 可用 rule、script、issue、knowledge 或 skill，change 写明最小改动，acceptance 写明怎样验证。knowledge 或 skill 必须另填 scope（适用条件）和 evidence（本次原生结果或已经核实的检查）。"
+		instructions += "\n只读 skills 给本次适用的本服步骤。trainingChecks 给出此刻原生训练、补练和出战所需检查，travelBudget 是路线预算。passesBasicBattleChecks 只说明基础出战条件。recoveryPractice 表示补练以恢复路线，治疗要求看 blocked。protectedWalkingTrial 表示可保留任务物品并步行返回的原生短试练，needsPetClinic 为真时先治疗并复查。优先引用这些结果。"
+		if input.Stall.AssistAction != "" {
+			instructions += "\n如果适合立即推进任务，可把 stall.assistAction 的原值写入 assistId，执行该原生任务一步。其他步骤只作为诊断资料。"
+		}
+	}
 	go func() {
 		defer func() { <-brain.decisions }()
 		d := w.askAIActor(brain, instructions, input)
@@ -230,10 +273,22 @@ func (w *World) planAIActor(e *entity, reason string) bool {
 					w.saveAIActor(e)
 				}
 			}
+			if stall.count > 0 {
+				w.recordResidentStallReview(p, reason, d)
+				now := w.now()
+				if !stall.ongoing(e, now) || p.resident.stall.key != stall.key || residentTrainingRecoveryActive(e, now) {
+					return
+				}
+			}
 			if p.owner != nil || e.floor != floor || e.busy() {
 				return
 			}
 			if p.resident != nil && w.aiActors.adaptiveTraining {
+				if stall.count > 0 && p.resident.intent == currentIntent &&
+					w.startResidentStallAssist(e, input.Stall.AssistAction, d.AssistID) {
+					w.aiActors.acceptedModelDecisions++
+					return
+				}
 				if p.resident.intent == currentIntent && w.acceptResidentScoredAdvice(e, d.Goal, d.Reason) {
 					w.aiActors.acceptedModelDecisions++
 				}
@@ -411,13 +466,14 @@ func (w *World) residentBattleRecovery(e *entity, player *battle.Fighter) *battl
 		}
 	}
 	target, slot := player, -1
-	missing := player.MaxHP - player.HP
+	hp, missing := player.HP, player.MaxHP-player.HP
 	rideUrgent := false
-	if adaptive && player.Ride != nil && !player.Ride.Fell && player.Ride.HP > 0 {
-		rideUrgent = player.Ride.HP*5 < player.Ride.MaxHP*2
-		missing += player.Ride.MaxHP - player.Ride.HP
+	if adaptive {
+		var mountHP int
+		hp, mountHP, missing = residentBattleHealthAfterAid(e.fight.room, player)
+		rideUrgent = mountHP > 0 && mountHP*5 < player.Ride.MaxHP*2
 	}
-	if player.HP*2 < player.MaxHP || rideUrgent {
+	if hp*2 < player.MaxHP || rideUrgent {
 		slot = w.residentRecoverySlotFor(e, true, true, missing)
 	}
 	if adaptive && slot < 0 && player.HP*5 >= player.MaxHP*3 {

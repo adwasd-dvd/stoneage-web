@@ -118,13 +118,14 @@ func (w *World) residentNeedsTrainingPetClinic(e *entity) bool {
 			return found
 		}
 	}
-	if w.residentPetTreatmentOpensTraining(e) {
+	if w.residentPetTreatmentOpensTraining(e) || w.residentAbuTrialNeedsPetTreatment(e, active) {
 		return true
 	}
-	if !nearHome && !abu {
-		return false
-	}
-	if nearHome && active != nil && active.HP*5 < 2*w.petMaxHP(active) {
+	// A productive field session can pause before a trained pet falls
+	// if the ordinary return preserves the resident's belongings.
+	fieldReturn := !abu && r.training.assigned && r.training.floor == e.floor && r.training.spotXP > 0 &&
+		!noWarpFloors[e.floor] && !w.hasItemWhere(e, func(item *data.ItemDef) bool { return item.DropAtLogout })
+	if (nearHome || fieldReturn) && active != nil && active.HP*5 < 2*w.petMaxHP(active) {
 		for slot, spare := range e.pets.Pets {
 			if slot != e.pets.Battle && w.residentBattlePetAvailable(e, slot) &&
 				spare.HP*4 >= 3*w.petMaxHP(spare) && spare.Level >= active.Level &&
@@ -134,6 +135,9 @@ func (w *World) residentNeedsTrainingPetClinic(e *entity) bool {
 		}
 		_, found := w.residentHPTreatmentCost(e)
 		return found
+	}
+	if !nearHome && !abu {
+		return false
 	}
 	upgradeThreshold := 0
 	if abu && active != nil && w.residentTrainingSupportNeed(e) != nil {
@@ -153,6 +157,23 @@ func (w *World) residentNeedsTrainingPetClinic(e *entity) bool {
 		}
 	}
 	return false
+}
+
+func (w *World) residentAbuTrialNeedsPetTreatment(e *entity, active *Pet) bool {
+	r := e.aiActor.resident
+	if e.floor != fishingVillage || !r.training.gateLayover || r.supportAssembly != nil ||
+		!e.eventNow(28) || !w.hasItem(e, 2507) || !w.residentBattlePetAvailable(e, e.pets.Battle) ||
+		active.HP*4 >= 3*w.petMaxHP(active) {
+		return false
+	}
+	if _, found := w.residentHPTreatmentCost(e); !found {
+		return false
+	}
+	probe, bag, healed := *e, *e.pets, *active
+	healed.HP = w.petMaxHP(active)
+	bag.Pets[bag.Battle], probe.pets = &healed, &bag
+	_, trial := w.residentAbuTrialOffer(&probe)
+	return trial != nil
 }
 
 // Don't strand a resident between the old hunting ground and the next one

@@ -10,12 +10,52 @@ export class Field extends UpstreamField {
 
   constructor(assets, net) {
     super(assets, net);
+    this.legacyBlockingGround = this.blockingGround === undefined ? new Map() : null;
     net.on("ObjAppear", ({ objs }) => {
       for (const obj of objs) {
         const actor = this.actors.get(obj.id);
         if (actor) actor.transport = !!obj.transport;
+        if (!this.legacyBlockingGround) continue;
+        if (obj.blocksWalk) {
+          this.legacyBlockingGround.set(obj.id, obj.y * this.width + obj.x);
+          this.pathGoal = "";
+        } else if (this.legacyBlockingGround.delete(obj.id)) {
+          this.pathGoal = "";
+        }
       }
     });
+    if (this.legacyBlockingGround) {
+      net.on("ObjDisappear", ({ ids }) => {
+        for (const id of ids) {
+          if (this.legacyBlockingGround.delete(id)) this.pathGoal = "";
+        }
+      });
+    }
+  }
+
+  enterFloor(message) {
+    this.legacyBlockingGround?.clear();
+    return super.enterFloor(message);
+  }
+
+  canEnter(x, y) {
+    if (!super.canEnter(x, y)) return false;
+    const tile = y * this.width + x;
+    for (const blocked of this.legacyBlockingGround?.values() ?? []) {
+      if (blocked === tile) return false;
+    }
+    return true;
+  }
+
+  update(now) {
+    if (!this.followSteps.length || this.follower) return super.update(now);
+    // A native task can send the same server-owned movement used by party followers.
+    this.follower = true;
+    try {
+      return super.update(now);
+    } finally {
+      this.follower = false;
+    }
   }
 
   requestView() {

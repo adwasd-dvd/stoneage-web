@@ -50,6 +50,21 @@ const (
 	StDeepPoison // 剧毒（WORKDEEPPOISON）：像中毒一样扣血，回合数到了就阵亡
 	StBarrier    // 魔障（WORKBARRIER）：不能行动、不能守护
 	StNocast     // 沉默（WORKNOCAST）：不能吟唱咒术
+	StWater      // 职业暴风雨附加的水附体
+	StIceArrow   // 冰箭术降敏
+	StBloodWorms // 嗜血蛊持续扣血
+	StFear       // 世界末日的攻防敏减益
+	StEntwine    // 树根缠绕
+	StDragnet    // 天罗地网
+	StOblivion   // 遗忘
+	StInstigate  // 挑拨
+	StEncloseBurn
+	StEncloseFrost
+	StEncloseShock
+	StFireEnclose
+	StIceEnclose
+	StThunderEnclose
+	StSars
 	stCount
 )
 
@@ -86,6 +101,23 @@ type Fighter struct {
 	Pet    bool // 玩家带出场的宠物（CHAR_TYPEPET），站在主人位置 +5；Player 与 Pet 都不是的就是敌人
 	CharID int  // 玩家的角色 ID
 	Charm  int  // 玩家的魅力（CHAR_WORKFIXCHARM，捕获机率用）
+
+	PetIndex   int    // owned pet's bag slot
+	buriedPets uint32 // owned pets barred from rejoining this battle
+
+	Toxicated bool // NPC event status, separate from battle poison
+	Suit      EquipmentSuit
+	PhysicalEquipment
+	HitBonus                int    // 装备额外命中（WORKHITRIGHT）
+	Parry                   int    // 装备物理格挡（WORKARRANGEPOWER）
+	ProfessionDodge         int    // 职业回避对最终闪避率的百分比修正
+	ProfessionRecoveryRank  int    // 状态回复的魔法技能阶，0 表示未学习
+	ProfessionWeaponBonus   int    // 已匹配的职业武器专精
+	ProfessionMagicPractice [3]int // fire, thunder, ice
+	professionBoundary      int    // 地、水、火、风 = 1–4
+	professionBoundaryTurns int
+	EquippedMagic           EquippedMagic
+
 	// Loyalty 是宠物的忠诚度 0..100（CHAR_WORKFIXAI），决定会不会听指令（BATTLE_PetLoyalCheck）
 	Loyalty int
 	// AIDelta 累计这场战斗里宠物忠诚度变动值（CHAR_PetAddVariableAi 的点数，×100 为 1 点），战斗结束时由世界层加到宠物上
@@ -97,8 +129,9 @@ type Fighter struct {
 	// KilledRide 表示打倒的人那时骑着宠物（骑宠分到 6 成经验）
 	KilledBy       int
 	KilledRide     bool
-	SharedExp      int  // raw EXPSHARE accumulated at the time of each enemy defeat
-	expCounted     bool // a defeated enemy has already yielded its shared reward
+	SharedExp      int   // raw EXPSHARE accumulated at the time of each enemy defeat
+	Loot           []int // up to three drops assigned to this player during combat
+	rewardsCounted bool  // a defeated enemy has already yielded its rewards
 	DuelPoints     int
 	DuelDelta      int
 	dpDeathCounted bool
@@ -115,6 +148,9 @@ type Fighter struct {
 	Resist [stCount]int
 	// Absorb / Reflect / Vanish 是光、镜、守的精灵（MAGIC_MagicDef）剩下的次数：受到物理攻击时吸收、反射、无效
 	Absorb, Reflect, Vanish int
+	acupuncture             bool // One pending needle-skin reaction.
+	battleProperty          bool // The pet installed PET_PetskillPropertyEvent in this battle.
+	sarsSource              bool
 	// reversed 是彩虹 / 极光的精灵（MAGIC_AttReverse，BATTLEFLG_REVERSE）：地↔火、水↔风对调
 	reversed bool
 
@@ -131,13 +167,14 @@ type Fighter struct {
 	AttackMin, AttackMax int
 
 	Escaped bool
-	// Flown：被击飞（BENT_FLG_ULTIMATE，battle_event.c BATTLE_DamageSub）：一下伤害 ≥ 最大 HP × 1.2 + 20，或这场累计的伤害（ultimate）到了，
+	// Flown：被击飞（BENT_FLG_ULTIMATE，battle_event.c BATTLE_DamageSub）：一下伤害 ≥ 最大 HP × 1.2 + 20，或累计溢出的伤害（ultimate）达到该值，
 	// 算倒下而且直接离开战斗（世界层 flownHome / afterTurn）；雷尔（101813 / 101814）不会被击飞
 	Flown    bool
 	ultimate int
 
-	FixAtk, FixDef, FixQuick int // 不含临时加成的工作值（WORKFIXSTR / FIXTOUGH / FIXDEX）
-	fixed                    bool
+	FixAtk, FixDef, FixQuick       int // 不含临时加成的工作值（WORKFIXSTR / FIXTOUGH / FIXDEX）
+	entwineRound, entwineBaseQuick int
+	fixed                          bool
 
 	escapes int  // 逃跑失败次数（原版 Entry.escape）
 	guard   bool // 本回合防御中
@@ -152,18 +189,38 @@ type Fighter struct {
 	earthT  int    // 地球一周：钻地时选的目标（原版 CHAR_WORKBATTLECOM2，下回合 BATTLE_TargetAdjust 打它，倒了才另选）
 	earthN  string // 地球一周：技能名（钻出来那一下照样显示）
 	// CaptureUp 是捕获机率的加成（ITEM_useCaptureUp，WORKMODCAPTURE），捕捉一次后归零
-	CaptureUp int
+	CaptureUp   int
+	PickAllPets bool // CHAR_PickAllPet (驯兽戒指), 只免除捕获的等级差
 	// TempNo 是宠物的模板编号（CHAR_PETID，鞭炮用；敌人的在 Seed 里）；Pig 是乌力化剩下的秒数（玩家，世界层带进带出）；
 	// BaseSprite 是没变身时的形象（变回自己用）
 	TempNo, Pig, BaseSprite int
 	fox, foxSave            int       // 媚惑术：变成小狐狸的回合（0 没有）、原来的形象
 	imprecate               [3][2]int // 咒 / 恩 / 祝：每回合的量、剩下的次数（item.go）
 	// skill2.go 的持续效果
-	dizzy            int    // 晕眩（憾甲一击，CHAR_WORKDIZZY）：剩下的行动次数，> 0 不能行动
-	skillDuck, duckP int    // 闪避术（MYSKILLDUCK / DUCKPOWER）：剩下的回合、自动闪避的机率
-	dexTurns, dexP   int    // 束缚 / 风之吹息（MYSKILLDEX）：剩下的回合、敏捷加减（耐力的 %）
-	vary             int    // 暗月变身：变身中剩下的行动次数
-	varySave         [4]int // 变身前的 FixAtk / FixDef / FixQuick / Sprite
+	dizzy                 int // 晕眩（憾甲一击，CHAR_WORKDIZZY）：剩下的行动次数，> 0 不能行动
+	skillDuck, duckP      int // 闪避术（MYSKILLDUCK / DUCKPOWER）：剩下的回合、自动闪避的机率
+	dexTurns, dexP        int // 束缚 / 风之吹息（MYSKILLDEX）：剩下的回合、敏捷加减（耐力的 %）
+	professionModifiers   [3]professionModifier
+	professionDuck        bool
+	professionChaos       bool
+	encloseRank           int
+	encloseQuickRestore   int
+	scapegoatDefRestore   int // FIXTOUGH is recomputed at the next round
+	professionHit         int // current-turn adjustment to WORKHITRIGHT
+	professionAimTurns    int
+	professionAimAmount   int
+	professionTrapTurns   int
+	professionTrapDamage  int
+	professionIceLoss     int
+	forgottenSkills       uint8
+	professionWormCaster  *Fighter
+	professionWard        professionWard
+	professionCharge      Command
+	professionChargeTurns int
+	instigateLoss         int
+	instigateRestore      [3]int
+	vary                  int    // 暗月变身：变身中剩下的行动次数
+	varySave              [4]int // 变身前的 FixAtk / FixDef / FixQuick / Sprite
 }
 
 func (f *Fighter) Side() int { return f.Slot / SideOffset }
@@ -203,7 +260,8 @@ func (f *Fighter) Status() int {
 }
 
 func (f *Fighter) canMove() bool {
-	return f.status[StParalysis] <= 0 && f.status[StStone] <= 0 && f.status[StSleep] <= 0 && f.status[StBarrier] <= 0 && f.dizzy <= 0
+	return f.status[StParalysis] <= 0 && f.status[StStone] <= 0 && f.status[StSleep] <= 0 &&
+		f.status[StBarrier] <= 0 && f.status[StDragnet] <= 0 && f.status[StEncloseShock] <= 0 && f.dizzy <= 0
 }
 
 // attrs 是计算属性相克用的四属性：属性反转时地↔火、水↔风对调。
@@ -219,24 +277,25 @@ func (f *Fighter) attrs() [4]int {
 type Kind string
 
 const (
-	Attack  Kind = "attack"
-	Guard   Kind = "guard"
-	Escape  Kind = "escape"
-	None    Kind = "none" // 时间到、无法行动或待机
-	Counter Kind = "counter"
-	Charge  Kind = "charge" // 蓄力中
-	Hide    Kind = "hide"   // 地球一周：钻进地底
-	Heal    Kind = "heal"
-	Revive  Kind = "revive"
-	Poison  Kind = "poison" // 中毒扣血
-	Cure    Kind = "cure"   // 异常状态解除
-	Stun    Kind = "stun"   // 因麻痹/睡眠/石化不能行动
-	NoGuard Kind = "noguard"
-	UseItem Kind = "item"
-	Capture Kind = "capture" // 捕获（BATTLE_Capture），OK 表示成功
-	Disobey Kind = "disobey" // 宠物不听指令（BATTLE_PetLoyalCheck 的 "BX"），之后照改过的行动做
-	Leave   Kind = "leave"   // 宠物忠诚度太低逃走（BATTLE_LostEscape），回到主人身边休息
-	Magic   Kind = "magic"   // 咒术（magic.go）：一个目标一个事件，同一次施法的事件 Combo 相连
+	Attack     Kind = "attack"
+	Guard      Kind = "guard"
+	Escape     Kind = "escape"
+	None       Kind = "none" // 时间到、无法行动或待机
+	Counter    Kind = "counter"
+	Charge     Kind = "charge" // 蓄力中
+	Hide       Kind = "hide"   // 地球一周：钻进地底
+	Heal       Kind = "heal"
+	Revive     Kind = "revive"
+	Poison     Kind = "poison" // 中毒扣血
+	Cure       Kind = "cure"   // 异常状态解除
+	Stun       Kind = "stun"   // 因麻痹/睡眠/石化不能行动
+	NoGuard    Kind = "noguard"
+	UseItem    Kind = "item"
+	Capture    Kind = "capture" // 捕获（BATTLE_Capture），OK 表示成功
+	Disobey    Kind = "disobey" // 宠物不听指令（BATTLE_PetLoyalCheck 的 "BX"），之后照改过的行动做
+	Leave      Kind = "leave"   // 宠物忠诚度太低逃走（BATTLE_LostEscape），回到主人身边休息
+	Magic      Kind = "magic"   // 咒术（magic.go）：一个目标一个事件，同一次施法的事件 Combo 相连
+	Profession Kind = "profession"
 	// FieldAttr 是战场属性改变（"BV"）：Status 是新的属性 0 无 1 地 2 水 3 火 4 风；Actor -1 表示回合数到了回到无属性
 	FieldAttr Kind = "field"
 	// 换宠物（lssproto_B "S|n"，BATTLE_COM_PETIN / PETOUT）：玩家的行动。PetIn 收回 Target 位置的宠物，
@@ -246,12 +305,17 @@ const (
 	// StatChange 是能力变化的提示（原版 BD|…|d1 3..6 → "攻 上升N％"）：Stat 37 回避 38 攻 39 防 40 敏，StatVal 是百分比（负数下降）
 	StatChange Kind = "stat"
 	PetOut     Kind = "petout"
+	NeedleCoat Kind = "needleCoat"
 )
 
 type Command struct {
-	Kind   Kind
-	Target int
-	Skill  *data.Skill // 敌人使用的技能（nil 为普通行动）
+	Kind            Kind
+	Target          int
+	Skill           *data.Skill // 敌人使用的技能（nil 为普通行动）
+	ProfessionSkill *data.ProfessionSkill
+	ProfessionRank  int
+
+	chestnutShots int // selected when the pet commits to the skill
 
 	// 使用道具（item.go）：道具的 usefunc、参数、名字、在道具栏的格位，以及道具带的咒术（光镜守的种类）
 	ItemFunc, ItemArg, ItemName string
@@ -276,10 +340,16 @@ const (
 	Dodge    Result = "dodge"
 	Miss     Result = "miss"
 	AllGuard Result = "guard" // 防御把伤害全挡掉
+	Feint    Result = "feint" // 双重攻击的第一下虚招
+	Parried  Result = "parry"
+	Roared   Result = "roar" // A successful Roar has an attack animation but no damage.
+
+	AntBuried Result = "antBury"
 	// 守 / 光 / 镜的精灵：攻击无效、伤害变成回复、伤害反射给攻击者（Damage 是被反射的伤害，ActorHP 是攻击者剩下的 HP）
 	Vanished  Result = "vanish"
 	Absorbed  Result = "absorb"
 	Reflected Result = "reflect"
+	Trapped   Result = "trap"
 )
 
 // Event 是回合中按顺序发生的一个行动，客户端照此播放动画。
@@ -314,6 +384,8 @@ type Event struct {
 	Icon int
 	// 能力变化（Kind StatChange）
 	Stat, StatVal int
+
+	Recoil *NeedleRecoil // Additional damage dealt to the attacker by 针刺外皮.
 	// 道具用掉了（item.go，不送给客户端）：Consume 一个、ConsumeAll 整叠
 	Consume, ConsumeAll bool `json:"-"`
 	// 攻击魔法放动画的位置（attmagic.bin）："攻击方式|时间差|显示方式|x|y"
@@ -356,9 +428,15 @@ type Battle struct {
 	Notice    func(slot int, text string)
 	// NoAbduct：NPC 开的战斗，旅程伙伴带不走人（skill2.go abduct）
 	NoAbduct bool
+	// DonationWallet and OnDonation connect BATTLE_StealMoney to the world wallets.
+	// OnDonation succeeds only after the requested transfer is accepted.
+	DonationWallet func(player *Fighter) (gold, limit int)
+	OnDonation     func(owner, target *Fighter, gold int) bool
 	// OnHit 是每一下有伤害的攻击（BATTLE_ItemCrushSeq：装备磨损由世界层做）；OnTooth 是 E啮齿术打中玩家（BATTLE_S_ToothCrushe）
-	OnHit   func(a, d *Fighter, dmg int)
-	OnTooth func(a, d *Fighter)
+	OnHit                func(a, d *Fighter, dmg int)
+	OnTooth              func(a, d *Fighter)
+	OnProfessionPractice func(*Fighter, ProfessionPractice)
+	professionChargers   map[*Fighter]struct{}
 	// Recalled 是换宠物时收回的宠物（petSwap），世界层在回合结束后结算
 	Recalled []*Fighter
 }
@@ -371,6 +449,8 @@ func (b *Battle) Add(f *Fighter) {
 	}
 	f.charge = -1
 	f.KilledBy = -1
+	f.battleProperty = false
+	f.sarsSource = false
 	b.F[f.Slot] = f
 }
 
@@ -404,6 +484,34 @@ func (b *Battle) targetable(side int) []int {
 		}
 	}
 	return out
+}
+
+// AutoAttackTarget mirrors the H5 order over the existing battle snapshot.
+func (b *Battle) AutoAttackTarget(side int) int {
+	best := -1
+	for _, slot := range b.targetable(1 - side) {
+		if best < 0 || autoAttackBefore(b.F[slot], b.F[best]) {
+			best = slot
+		}
+	}
+	return best
+}
+
+func autoAttackBefore(a, b *Fighter) bool {
+	aFront := a.Slot%SideOffset >= SideOffset/2
+	bFront := b.Slot%SideOffset >= SideOffset/2
+	switch {
+	case aFront != bFront:
+		return aFront
+	case a.HP != b.HP:
+		return a.HP < b.HP
+	case a.MaxHP != b.MaxHP:
+		return a.MaxHP < b.MaxHP
+	case a.Level != b.Level:
+		return a.Level < b.Level
+	default:
+		return a.Slot < b.Slot
+	}
 }
 
 // Surprise 是 BATTLE_SurpriseCheck：按己方第一个人的运气，1 己方偷袭成功（敌人第一回合不动），2 被敌人偷袭。
@@ -462,11 +570,33 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 	b.guardian = map[int]int{}
 	all := map[int]Command{}
 	for i, f := range b.F {
+		if f != nil {
+			f.FixDef += f.scapegoatDefRestore
+			f.scapegoatDefRestore = 0
+			f.FixAtk += f.instigateRestore[0]
+			f.FixDef += f.instigateRestore[1]
+			f.FixQuick += f.instigateRestore[2]
+			f.instigateRestore = [3]int{}
+			f.FixQuick += f.encloseQuickRestore
+			f.encloseQuickRestore = 0
+		}
 		if !f.Alive() {
 			continue
 		}
+		if f.entwineRound != 0 {
+			f.FixQuick, f.entwineRound = f.entwineBaseQuick, 0
+		}
 		// 每回合把工作值恢复成基本值（技能的加减只在当回合有效）；酒醉时速度减半
 		f.Atk, f.Def, f.Quick = f.FixAtk, f.FixDef, f.FixQuick
+		if f.status[StFear] > 0 {
+			f.Atk, f.Def, f.Quick = f.Atk*9/10, f.Def*9/10, f.Quick*8/10
+		}
+		f.professionHit, f.professionChaos = 0, false
+		if f.professionAimTurns > 0 {
+			// ITEM_equipEffect also applies this working value to the skill timer.
+			f.professionAimTurns += f.FixDef * f.HitBonus / 100
+		}
+		f.applyProfessionModifiers()
 		if f.status[StWeaken] > 0 { // 虚弱：攻防速 ×0.8（Other_DefcharWorkInt）
 			f.Atk, f.Def, f.Quick = f.Atk*8/10, f.Def*8/10, f.Quick*8/10
 		}
@@ -477,6 +607,8 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 		var c Command
 		switch {
 		case b.Turn == 1 && f.Side() == b.Surprised:
+			c = Command{Kind: None}
+		case f.ProfessionCharging():
 			c = Command{Kind: None}
 		case f.charge >= 0 || f.hidden:
 			c = Command{Kind: Attack, Target: -1} // 蓄力中 / 地底：不重新选指令（BATTLE_IsCharge）
@@ -489,12 +621,24 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 			c = b.enemyAI(f)
 		}
 		all[i] = b.setup(f, c)
+		f.professionChaos = c.Kind == Profession && c.ProfessionSkill != nil && c.ProfessionSkill.ID == 42
 	}
 	// 行动顺序：(速度 + 20) − RAND(0, 10%)，大的先动
 	var order []turnAction
 	for i, c := range all {
 		w := b.F[i].rideQuick() + 20
-		dex := w - b.rand(0, w*0.1)
+		penaltyMin, penaltyMax := 0.0, w*0.1
+		if c.Kind == Profession && c.ProfessionSkill != nil {
+			switch c.ProfessionSkill.ID {
+			case 14:
+				w = float64(b.F[i].Quick + 20)
+				penaltyMin, penaltyMax = w*0.2, w*0.5
+			case 15, 16, 17:
+				w = float64(b.F[i].Quick + 20)
+				penaltyMin, penaltyMax = w*0.3, w*0.5
+			}
+		}
+		dex := w - b.rand(penaltyMin, penaltyMax)
 		if c.Kind == UseItem {
 			dex += w * 0.15 // BATTLE_DexCalc：用道具比较快
 		}
@@ -530,10 +674,18 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 		} else {
 			a := order[i]
 			actor = a.f
-			if c, ok := b.prepareTurnAction(a, all[a.slot], &ev); ok {
-				f := a.f
+			tickBoundary := b.F[a.slot] == actor && actor.Alive()
+			c, ok := b.prepareTurnAction(a, all[a.slot], &ev)
+			f := a.f
+			if f.ProfessionCharging() && f.Alive() {
+				b.advanceProfessionCharge(f, &ev)
+				b.afterAct(f, &ev)
+			} else if ok {
 				b.act(f, c, &ev)
 				b.afterAct(f, &ev)
+			}
+			if tickBoundary {
+				f.tickProfessionBoundary(&ev)
 			}
 			i++
 		}
@@ -557,6 +709,12 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 }
 
 func (b *Battle) reviveKnockedOutPlayers(cmds map[int]Command, ev *[]Event) {
+	for f := range b.professionChargers {
+		if !f.Alive() || b.F[f.Slot] != f {
+			f.professionCharge, f.professionChargeTurns = Command{}, 0
+			delete(b.professionChargers, f)
+		}
+	}
 	if b.OnKnockout == nil {
 		return
 	}
@@ -578,7 +736,6 @@ func (b *Battle) reviveKnockedOutPlayers(cmds map[int]Command, ev *[]Event) {
 // statusSeq 是行动前的状态处理（battle.c）：不能动的改为无行动；各状态回合数 −1，到 0 解除；
 // 中毒扣血（不会扣死）；混乱时 80% 改成随机攻击任意一方的一个人。返回 false 表示这次不行动。
 func (b *Battle) statusSeq(f *Fighter, c Command, ev *[]Event) (Command, bool) {
-	b.tickImprecate(f, ev)
 	stunned := !f.canMove()
 	stunStatus := f.Status()
 	if f.dizzy > 0 {
@@ -587,6 +744,15 @@ func (b *Battle) statusSeq(f *Fighter, c Command, ev *[]Event) (Command, bool) {
 	// BATTLE_StatusSeq 最后：闪避术、技能加减的回合数
 	if f.skillDuck > 0 {
 		f.skillDuck--
+		if f.skillDuck == 0 && f.professionDuck {
+			f.professionDuck = false
+			f.showProfessionModifier(37, -f.duckP, ev)
+		}
+	}
+	f.tickProfessionModifiers(ev)
+	// Weakness and barrier freeze the reference ward countdown.
+	if f.professionWard.turns > 0 && f.status[StWeaken] == 0 && f.status[StBarrier] == 0 {
+		f.professionWard.turns--
 	}
 	if f.dexTurns > 0 {
 		if f.dexTurns--; f.dexTurns == 0 {
@@ -610,6 +776,23 @@ func (b *Battle) statusSeq(f *Fighter, c Command, ev *[]Event) (Command, bool) {
 			continue
 		}
 		switch i {
+		case StIceArrow:
+			f.Quick -= f.FixQuick - f.FixQuick*(100-f.professionIceLoss)/100
+			f.showProfessionModifier(40, -f.professionIceLoss, ev)
+		case StEncloseBurn:
+			b.tickEncloseBurn(f, ev)
+			if !f.Alive() {
+				return c, false
+			}
+		case StEncloseFrost:
+			f.tickEncloseFrost(ev)
+		case StBloodWorms:
+			b.tickProfessionWorms(f, ev)
+			if !f.Alive() {
+				return c, false
+			}
+		case StSars:
+			b.tickSars(f, ev)
 		case StPoison, StDeepPoison:
 			// Compute_Down：(四项基本状态和 / 100 − 20) / 4，至少 1，最多扣到剩 1；骑着宠物时骑宠按自己的状态另外扣（也扣不死）
 			down := poisonDown(f.Base, f.HP)
@@ -625,23 +808,25 @@ func (b *Battle) statusSeq(f *Fighter, c Command, ev *[]Event) (Command, bool) {
 			}
 		case StConfusion:
 			if !stunned && b.randi(1, 100) <= 80 {
-				side, pos := b.randi(0, 1), b.randi(0, 9)
-				c = Command{Kind: Attack, Target: -1}
-				for k := 0; k < SideOffset; k++ {
-					if pos++; pos >= SideOffset {
-						pos = 0
-					}
-					t := side*SideOffset + pos
-					if t != f.Slot && b.F[t].Alive() && !b.F[t].hidden {
-						c.Target = t
-						break
-					}
-				}
+				c = b.disorientedAttack(f, b.randi(0, 1))
+			}
+		case StInstigate:
+			if !stunned && b.randi(1, 100) <= 80 {
+				c = b.disorientedAttack(f, f.Side())
+				f.guard, f.charge, f.com = false, -1, Attack
+				f.applyInstigateLoss()
 			}
 		}
 	}
+	b.tickImprecate(f, ev)
+	b.applyProfessionStatusRecovery(f, ev)
 	if stunned {
 		f.charge = -1
+	}
+	if stunned || f.entwineRound == b.Turn+1 {
+		if stunStatus == StEncloseShock {
+			stunStatus = f.Status()
+		}
 		*ev = append(*ev, Event{Actor: f.Slot, Kind: Stun, Target: -1, HP: f.HP, Status: stunStatus, Guardian: -1})
 		return c, false
 	}
@@ -665,11 +850,11 @@ func (b *Battle) act(f *Fighter, c Command, ev *[]Event) {
 	case f.charge == 0:
 		f.charge = -1
 		f.Atk = f.FixAtk + int(float64(f.FixAtk)*float64(f.chargeP)*0.01)
-		b.attackSeq(f, c.Target, attackOpts{name: "突击"}, ev)
+		b.attackSeq(f, c.Target, attackOpts{name: "突击", encloseHit: true}, ev)
 		return
 	case f.hidden:
 		f.hidden = false
-		b.attackSeq(f, f.earthT, attackOpts{name: f.earthN, dmgMod: 1 + 0.01*float64(f.earthP)}, ev)
+		b.attackSeq(f, f.earthT, attackOpts{name: f.earthN, dmgMod: 1 + 0.01*float64(f.earthP), encloseHit: true}, ev)
 		return
 	}
 	switch c.Kind {
@@ -710,6 +895,8 @@ func (b *Battle) act(f *Fighter, c Command, ev *[]Event) {
 		if c.Magic != nil {
 			b.castMagic(f, c, ev)
 		}
+	case Profession:
+		b.useProfessionSkill(f, c, ev)
 	case PetSwap:
 		b.petSwap(f, c, ev)
 	case Capture:
@@ -733,20 +920,31 @@ type attackOpts struct {
 	drain    int // 吸血：伤害的百分比回到自己身上
 	mpDamage int // MP 攻击：目标 MP 的百分比
 	// skill2.go 的技能
-	noCounter  bool    // 不会引起反击（只有普通攻击那一组 case 有反击，BATTLE_S_AttackDamage 等没有）
-	criMod     float64 // 会心机率倍率（浴血狂袭 ×1.3），0 视为 1
-	mercy      bool    // 手下留情：打不死对方（剩 1）
-	tear       int     // 撕裂伤口：再加上对方缺的 HP 的 %
-	modifyElem int     // 强化攻击：对方有这个属性时伤害 +20%（地水火风 1..4，0 为没有）
-	mdfyElem   int     // 属性转换：攻方属性当作只有这一种 100（1..4，0 为没有）
-	fallRide   bool    // 落马术
-	randomNext bool    // 狂乱暴走：第二下起打对方随机的人
-	lightTake  string  // 穿透术 / 破镜重圆：对方的光镜守正好是这一种时，自己也得到一次
-	noBarrier  bool    // 火线猎杀：不看光镜守（BATTLE_DamageSub_FIREKILL）
-	explode    bool    // 爆裂攻击（PvP）
-	tooth      bool    // E啮齿术（客户端画 SPR_tooth）
-	roar       bool    // 狂狮怒吼（客户端画 CG_ICON_ROAR）
-	combined   *comboImpact
+	noCounter         bool    // 不会引起反击（只有普通攻击那一组 case 有反击，BATTLE_S_AttackDamage 等没有）
+	criMod            float64 // 会心机率倍率（浴血狂袭 ×1.3），0 视为 1
+	mercy             bool    // 手下留情：打不死对方（剩 1）
+	tear              int     // 撕裂伤口：再加上对方缺的 HP 的 %
+	modifyElem        int     // 强化攻击：对方有这个属性时伤害 +20%（地水火风 1..4，0 为没有）
+	mdfyElem          int     // 属性转换：攻方属性当作只有这一种 100（1..4，0 为没有）
+	fallRide          bool    // 落马术
+	randomNext        bool    // 狂乱暴走：第二下起打对方随机的人
+	retrace           bool    // 追迹攻击：首次被闪避才可能追打原目标
+	shotTargets       []int   // Chestnut's preselected slots after the first shot.
+	shootChestnuts    bool    // Render as a bow shot without changing the fighter's weapon.
+	lightTake         string  // 穿透术 / 破镜重圆：对方的光镜守正好是这一种时，自己也得到一次
+	noBarrier         bool    // 火线猎杀：不看光镜守（BATTLE_DamageSub_FIREKILL）
+	explode           bool    // 爆裂攻击（PvP）
+	tooth             bool    // E啮齿术（客户端画 SPR_tooth）
+	roar              bool    // 狂狮怒吼（客户端画 CG_ICON_ROAR）
+	combined          *comboImpact
+	cavalryPetPercent int  // Seat attack's share for a live defending mount.
+	summon            bool // A projected battle-model hit has no physical attacker in GMSV.
+	summonPhysical    bool
+
+	professionEnragePet bool
+	encloseHit          bool
+	fixedDefense        bool // Use WORKFIXTOUGH in place of the normal calculated defense.
+	followUpPercent     int  // Sonic and Regret scale the hit on the owner instead of applying Guard.
 }
 
 // icon 是攻击者头上要画的技能图示（Event.Icon）。
@@ -791,7 +989,9 @@ func (b *Battle) attackSeq(a *Fighter, target int, o attackOpts, ev *[]Event) {
 	for n := 0; n < hits; n++ {
 		if n > 0 {
 			next := t.Slot
-			if o.randomNext {
+			if n-1 < len(o.shotTargets) {
+				next = o.shotTargets[n-1]
+			} else if o.randomNext {
 				next = b.crazedTarget(t.Side())
 			}
 			if t = b.pickTarget(a, next); t == nil {
@@ -805,6 +1005,13 @@ func (b *Battle) attackSeq(a *Fighter, target int, o attackOpts, ev *[]Event) {
 			d = b.F[g]
 		}
 		*ev = append(*ev, e)
+		if n == 0 && o.retrace && e.Result == Dodge && b.randi(1, 100) < 80 {
+			// GMSV uses FIXSTR for the new working attack and leaves the
+			// first blow's counter eligibility in place.
+			a.Atk = a.FixAtk + a.FixAtk/5
+			followUp, _ := b.attackOnce(a, t, o, false)
+			*ev = append(*ev, followUp)
+		}
 		if over, _ := b.Over(); over || !a.Alive() {
 			cont = false
 			break
@@ -848,50 +1055,49 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 		e.Kind = Counter
 	} else {
 		e.Shoot = shootKind(a.Weapon)
+		if o.shootChestnuts {
+			e.Shoot = 1
+		}
 		e.Icon = o.icon()
 	}
 	cont := true
 	if d.Pet && d.Slot-5 == a.Slot {
 		d.AIDelta += aiFixSekkan // 主人打自己的宠物
 	}
-	if o.combined == nil && b.duck(a, d, o.duckMod) {
+	if o.combined == nil && (b.duck(a, d, o.duckMod) || d.Suit.Dodge > 0 && b.Rnd.IntN(100) < d.Suit.Dodge) {
 		e.Result, e.HP, e.Status, e.ActorHP = Dodge, d.HP, d.Status(), a.HP
 		return e, cont
 	}
-	if !isCounter && o.combined == nil {
+	originalTarget := d
+	if !isCounter && o.combined == nil && !a.throwing() {
 		if g, ok := b.guardian[d.Slot]; ok {
 			gf := b.F[g]
-			if g != d.Slot && gf.Alive() && gf.canMove() && gf.status[StConfusion] <= 0 && gf != a {
+			if g != d.Slot && gf.Alive() && !gf.hidden && gf.canMove() &&
+				gf.status[StConfusion] <= 0 && gf.status[StInstigate] <= 0 && !gf.ProfessionCharging() && gf != a {
 				d = gf
 				e.Guardian = g
 			}
 		}
 	}
-	var dmg int
-	if o.mdfyElem > 0 {
-		// BATTLE_AttrAdjust 的 BCF_MODIFY：攻方属性只剩选的那一种（满 100）
-		save := a.Attr
-		a.Attr = [4]int{}
-		a.Attr[o.mdfyElem-1] = 100
-		defer func() { a.Attr = save }()
-	}
 	criPer := b.criticalPer(a, d)
 	if o.criMod > 0 {
 		criPer = int(float64(criPer) * o.criMod)
 	}
-	if b.Rnd.IntN(10000)+1 < criPer {
-		if a.Weapon == data.ItemBow {
-			dmg = b.damage(a, d) // 弓的会心一击没有额外伤害
-		} else {
-			dmg = b.criDamage(a, d)
+	critical := b.Rnd.IntN(10000)+1 < criPer
+	dmg := b.damageWithDefense(a, d, o.fixedDefense, o.mdfyElem)
+	if critical {
+		if a.Weapon != data.ItemBow {
+			dmg += criticalDamageBonus(a, d)
 		}
 		e.Result = Critical
 		cont = false
+		if a.Player && b.OnProfessionPractice != nil {
+			b.OnProfessionPractice(a, PracticeProfessionWeapon)
+		}
 	} else {
-		dmg = b.damage(a, d)
 		e.Result = Normal
 	}
-	guarding := d.guard && d.status[StConfusion] <= 0
+	guarding := o.followUpPercent == 0 && d.guard && d.status[StConfusion] <= 0
 	switch {
 	case o.gbreak == 1:
 		if !guarding {
@@ -903,6 +1109,8 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 		} else {
 			dmg = int(float64(dmg) * 0.7)
 		}
+	case o.followUpPercent != 0:
+		dmg = dmg * o.followUpPercent / 100
 	case guarding:
 		dmg = b.guardAdjust(dmg)
 	}
@@ -912,6 +1120,12 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	}
 	if dmg < 1 && o.gbreak != 1 {
 		dmg = b.randi(0, 1)
+	}
+	if d.Parry > 0 && !d.ProfessionCharging() && d.canAvoidPhysicalHit() && b.randi(1, 1000) <= min(d.Parry, 700) {
+		dmg, e.Result, cont = dmg/10, Parried, true
+		if d.Player && b.OnProfessionPractice != nil {
+			b.OnProfessionPractice(d, PracticeProfessionParry)
+		}
 	}
 	if dmg == 0 {
 		e.Result = Miss
@@ -931,7 +1145,7 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	if o.div > 1 && dmg > 0 {
 		dmg = max(1, int(float64(dmg)/o.div))
 	}
-	barrier := d.Vanish > 0 || d.Absorb > 0 || d.Reflect > 0
+	barrier := d.hasDamageReaction()
 	if o.tear > 0 && d.Side() != a.Side() && !barrier {
 		// 撕裂伤口（BATTLE_S_AttackDamage）：加上对方（与骑宠）缺的 HP 的 %；对方满血时整下没有伤害
 		lost := d.MaxHP - d.HP
@@ -953,6 +1167,14 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 			dmg += int(float64(dmg) * (0.20 + float64(b.Rnd.IntN(n+5)/100)))
 		}
 	}
+	if o.professionEnragePet {
+		// BATTLE_AttackSeq may read the guardian's defenses, but the
+		// enrage handler applies the resulting damage to the selected pet.
+		d, e.Guardian = originalTarget, -1
+		if dmg >= d.HP {
+			dmg = 0
+		}
+	}
 	if o.mercy && dmg >= d.HP {
 		dmg = max(0, d.HP-1) // BATTLE_DamageSub 的 SHOWMERCY
 	}
@@ -962,9 +1184,12 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 			e.Result = Normal
 		}
 	}
-	if dmg > 0 && d.status[StSleep] > 0 {
-		d.status[StSleep] = 0 // BATTLE_DamageWakeUp：挨打就醒
+	if o.cavalryPetPercent != 0 {
+		return b.finishProfessionCavalry(a, d, dmg, o.cavalryPetPercent, e), false
 	}
+	trapsHit := !o.noBarrier && d.Vanish == 0 && d.Absorb == 0 && d.Reflect == 0 &&
+		d.professionTrapTurns > 0 && !a.throwing()
+	var needleHit, attackerMounted bool
 	if o.lightTake != "" && dmg > 0 {
 		b.lightTake(a, d, o.lightTake)
 	}
@@ -982,11 +1207,25 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	case dmg > 0 && d.Reflect > 0 && !a.throwing():
 		d.Reflect--
 		a.HP -= dmg
+		a.status[StSleep] = 0
 		if a.HP <= 0 {
 			a.HP, a.KilledBy = 0, d.Slot
 		}
 		e.Result, e.Damage, e.HP, e.Status, e.ActorHP = Reflected, dmg, d.HP, d.Status(), a.HP
 		return e, false
+	case dmg > 0 && trapsHit:
+		springProfessionTrap(a, d, &e)
+		return e, false
+	case dmg > 0 && d.acupuncture && !a.throwing() && (!o.summon || o.summonPhysical):
+		needleHit, attackerMounted, cont = true, a.riding(), false
+		d.acupuncture = false
+		dmg += dmg % 2
+		if !o.summon {
+			e.Recoil = a.needleRecoil(d, dmg)
+		}
+	}
+	if dmg > 0 {
+		d.status[StSleep] = 0 // BATTLE_DamageWakeUp only applies after resolving the reaction.
 	}
 	if dmg > 0 && b.OnHit != nil {
 		b.OnHit(a, d, dmg)
@@ -998,44 +1237,65 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	}
 	explode := o.explode && dmg > 0 && d.Side() != a.Side()
 	if explode {
-		// BATTLE_S_Explode（PvP）：打中就扣对方一半的 HP、自己剩 1，骑着的一定落马
+		// BATTLE_S_Explode（PvP）：打中就扣对方一半的 HP、自己剩 1，落马检定点数固定为 100
 		dmg = max(1, d.HP/2)
 		a.HP = 1
 		e.ActorHP = a.HP
-		if d.riding() {
+		if d.riding() && 100 > 50+d.EquippedMagic.Dismount {
 			d.Ride.Fell, e.Fall = true, true
 		}
 	}
 	full := dmg // 分给骑宠之前的整下伤害（击飞的判定用它）
-	if dmg > 0 && !explode {
+	if needleHit {
+		// The original tests the attacking player's mount before attempting
+		// to divide the defender's damage. Battle pets are normally unmounted.
+		if attackerMounted && d.riding() {
+			dmg, e.PetDamage = d.needleDamageSplit(dmg)
+			e.Fall = d.applyNeedleMountDamage(e.PetDamage)
+		}
+	} else if dmg > 0 && !explode {
 		e.PetDamage, e.Fall = d.rideSplit(&dmg)
 	}
 	// 落马术（BATTLE_S_FallGround）：打中、没有光镜守、不是自己人时 RAND(0,100) > 50 就落马
-	if o.fallRide && dmg > 0 && d.Side() != a.Side() && d.riding() && b.randi(0, 100) > 50 {
+	if o.fallRide && dmg > 0 && d.Side() != a.Side() && d.riding() && b.randi(0, 100) > 50+d.EquippedMagic.Dismount {
 		d.Ride.Fell, e.Fall = true, true
 	}
 	d.HP -= dmg
+	overkill := max(0, -d.HP)
 	if d.HP <= 0 {
 		d.HP, e.Dead, cont = 0, true, false
-		d.KilledBy, d.KilledRide = a.Slot, a.riding()
+		d.KilledBy, d.KilledRide = a.Slot, a.riding() || attackerMounted
 	}
 	// 击飞（BATTLE_DamageSub 的 IsUltimate / BENT_FLG_ULTIMATE）：一下 ≥ 最大 HP × 1.2 + 20 直接击飞（2）；
-	// 否则累计这场挨的伤害（CHAR_WORKULTIMATE），到了也击飞（1）。雷尔不会被击飞（_PETSKILL_LER）。
-	if full > 0 && d.Sprite != 101813 && d.Sprite != 101814 {
-		thr := int(float64(d.MaxHP)*1.2 + 20)
-		if full >= thr {
+	// 否则只累计低于零的溢出伤害（CHAR_WORKULTIMATE）。雷尔不会被击飞（_PETSKILL_LER）。
+	if full > 0 && !o.professionEnragePet && d.Sprite != 101813 && d.Sprite != 101814 {
+		threshold := 6*d.MaxHP + 100
+		if full*5 >= threshold {
 			e.Fly = 2
-		} else if d.ultimate += dmg; d.ultimate >= thr {
-			e.Fly = 1
+		} else if overkill > 0 {
+			d.ultimate += overkill
+			if d.ultimate*5 >= threshold {
+				e.Fly = 1
+			}
 		}
 		if e.Fly > 0 {
 			d.ultimate = 0
 			d.HP, d.Flown, e.Dead, cont = 0, true, true, false
-			d.KilledBy, d.KilledRide = a.Slot, a.riding()
+			d.KilledBy, d.KilledRide = a.Slot, a.riding() || attackerMounted
 		}
 	}
-	if dmg > 0 && o.status > 0 && d.HP > 0 && b.statusCheck(a, d, o.status) {
-		d.status[o.status] = o.turns + 1
+	status, turns, statusOffset := o.status, o.turns, 30
+	if status == StNone && a.Suit.Poison > 0 {
+		status, turns, statusOffset = StPoison, 3, a.Suit.Poison
+	}
+	if dmg > 0 && status > StNone && d.HP > 0 && b.statusChance(a, d, status, statusOffset, 40, 2) {
+		d.status[status] = turns + 1
+		if status == StSars {
+			d.sarsSource = true
+		}
+	}
+	if o.encloseHit && dmg > 0 && a.Player && d.Alive() {
+		b.applyEncloseHit(a, d)
 	}
 	if dmg > 0 && o.drain > 0 {
 		a.HP = min(a.MaxHP, a.HP+dmg*o.drain/100)
@@ -1099,7 +1359,7 @@ func (b *Battle) counterCheck(a, d *Fighter) bool {
 		if tbl == 0 {
 			return false // 投掷类武器不会反击，也不会被反击
 		}
-		per = per*float64(tbl)*0.1 + float64(a.Luck)
+		per = per*float64(tbl)*0.1 + float64(a.Luck+a.Suit.Counter)
 		if per*100 <= 0 {
 			return false
 		}
@@ -1119,7 +1379,7 @@ func (b *Battle) statusCheck(a, d *Fighter, st int) bool { return b.statusChance
 // statusChance 是 BATTLE_StatusAttackCheck(攻, 守, 状态, PerOffset, Range, Bai)：
 // 物理攻击附带的是 (30, 40, 2)，咒术、道具与沉默 / 魔障 / 虚弱等技能是 (成, 30, 1.0)。
 func (b *Battle) statusChance(a, d *Fighter, st int, offset, rng int, bai float64) bool {
-	if d.Status() != StNone {
+	if d.Status() != StNone || d.professionWard.turns > 0 {
 		return false
 	}
 	var per float64
@@ -1129,23 +1389,42 @@ func (b *Battle) statusChance(a, d *Fighter, st int, offset, rng int, bai float6
 		sum := d.Base[0] + d.Base[1] + d.Base[2] + d.Base[3]
 		vit := 0.0
 		if sum > 0 {
-			vit = d.Base[0] / sum / 0.25 * 10
+			ratio := d.Base[0] / sum
+			if st == StSars {
+				ratio = (1 - ratio) * 0.9
+			}
+			vit = ratio / 0.25 * 10
 		}
-		lv := float64(a.Level-d.Level) * bai
-		lv = math.Max(-float64(rng), math.Min(float64(rng), lv))
+		if st == StSars && d.sarsSource {
+			offset--
+		}
+		lv := 0.0
+		if !b.PvP {
+			lv = float64(int(float64(a.Level-d.Level) * bai))
+			lv = math.Max(-float64(rng), math.Min(float64(rng), lv))
+		}
 		luck := 0
 		if a.Player {
 			luck = a.Luck
 		}
-		per = math.Min(80, float64(offset)+lv+float64(luck)-float64(max(0, d.Resist[st]))-vit)
+		per = float64(offset) + lv + float64(luck) - float64(d.Resist[st]+d.Suit.StatusResist) - vit
+		switch st {
+		case StWeaken:
+			per -= float64(d.EquippedMagic.Weakness + d.Suit.WeakenResist)
+		case StBarrier:
+			per -= float64(d.EquippedMagic.Barrier)
+		case StNocast:
+			per -= float64(d.EquippedMagic.Silence)
+		}
+		per = math.Min(80, per)
 	}
-	return float64(b.randi(1, 100)) < per
+	return b.randi(1, 100) < int(per)
 }
 
 // duck 是 BATTLE_DuckCheck：防御中、不能动时不会闪避；敌人打玩家时攻方敏捷 × 0.6，玩家打敌人时守方敏捷 × 0.6。
 // mod 是攻方技能的加成（一击必杀等降低命中），攻方酒醉时再加 20..30。
 func (b *Battle) duck(a, d *Fighter, mod int) bool {
-	if d.guard || !d.canMove() {
+	if !d.canAvoidPhysicalHit() {
 		return false
 	}
 	// 闪避术（BATTLE_CheckMySkillDuck）：rand()%100 <= 机率 就闪开
@@ -1189,7 +1468,32 @@ func (b *Battle) duck(a, d *Fighter, mod int) bool {
 	if per <= 0 {
 		per = 1
 	}
-	return float64(b.Rnd.IntN(10000)+1) <= per
+	if hitBonus := a.HitBonus + a.professionHit; a.Player && hitBonus != 0 {
+		// GMSV applies the hit adjustment after the dodge cap. The C RAND
+		// calculation also accepts reversed endpoints for a negative modifier.
+		hit := float64(hitBonus)
+		lo, hi := hit*0.8, hit*1.2
+		per = max(0, per-lo-float64(int((hi-lo+1)*b.Rnd.Float64())))
+	}
+	if d.ProfessionDodge > 0 {
+		per = float64(int(per) * (100 + d.ProfessionDodge) / 100)
+	}
+	if a.professionChaos {
+		per *= 1.4
+	}
+	dodged := float64(b.Rnd.IntN(10000)+1) <= per
+	if dodged && d.Player && b.OnProfessionPractice != nil {
+		b.OnProfessionPractice(d, PracticeProfessionDodge)
+	}
+	return dodged
+}
+
+func (f *Fighter) canAvoidPhysicalHit() bool {
+	return !f.guard && f.canMove() && !f.hasDamageReaction()
+}
+
+func (f *Fighter) hasDamageReaction() bool {
+	return f.Vanish > 0 || f.Absorb > 0 || f.Reflect > 0 || f.professionTrapTurns > 0 || f.acupuncture
 }
 
 // criticalPer 是 BATTLE_CriticalCheckPlayer 的机率（万分比）。没有装备，At_Soubi 为 0。
@@ -1233,6 +1537,10 @@ func (b *Battle) criticalPer(a, d *Fighter) int {
 
 // damage 是 BATTLE_DamageCalc。石化的目标防御力 ×2。
 func (b *Battle) damage(a, d *Fighter) int {
+	return b.damageWithDefense(a, d, false, 0)
+}
+
+func (b *Battle) damageWithDefense(a, d *Fighter, fixedDefense bool, offenseElement int) int {
 	attack := a.rideAtk()
 	defense := d.rideDef() * 0.70    // _BATTLE_NEWPOWER
 	if d.magStatus == magSuperWall { // 铁壁（_MAGIC_SUPERWALL）：防御 +(n + rand%20)%
@@ -1247,6 +1555,10 @@ func (b *Battle) damage(a, d *Fighter) int {
 	if d.status[StStone] > 0 {
 		defense *= 2
 	}
+	if fixedDefense {
+		defense = float64(d.FixDef)
+	}
+	defense = a.PhysicalEquipment.adjustDefense(defense)
 	var dmg int
 	switch {
 	case defense <= attack && attack < defense*8.0/7.0:
@@ -1257,13 +1569,39 @@ func (b *Battle) damage(a, d *Fighter) int {
 		k0 := b.rand(0, attack/8) - attack/16
 		dmg = int((attack-defense)*2.0 + k0)
 	}
-	return b.scalePhysicalDamage(a, d, dmg)
+	extra := 0
+	if a.OtherDamage != 0 || d.OtherDefense != 0 {
+		extra = int(rollPhysicalEquipment(a.OtherDamage, b.Rnd.Float64()) -
+			rollPhysicalEquipment(d.OtherDefense, b.Rnd.Float64()))
+	}
+	return b.scalePhysicalDamage(a, d, dmg, extra, offenseElement)
 }
 
-func (b *Battle) scalePhysicalDamage(a, d *Fighter, dmg int) int {
-	dmg = attrAdjust(a.attrs(), d.attrs(), dmg)
-	dmg = int(float64(dmg) * b.fieldPower(a.attrs()) / b.fieldPower(d.attrs()))
-	return dmg * DamageCalcRate / 100
+func (b *Battle) scalePhysicalDamage(a, d *Fighter, dmg, extra, offenseElement int) int {
+	baseAttack, baseDefense := a.physicalAttrs(), d.physicalAttrs()
+	attackAttr, defenseAttr := baseAttack, baseDefense
+	if offenseElement > 0 {
+		attackAttr = [4]int{}
+		attackAttr[offenseElement-1] = 100
+	}
+	attackNone := max(0, attrRemainder(attackAttr))
+	defenseNone := max(0, attrRemainder(defenseAttr))
+	if a.battleProperty {
+		attackAttr = counterAttributes(baseDefense)
+		attackNone = attrRemainder(attackAttr)
+	}
+	if d.battleProperty {
+		defenseAttr = counterAttributes(baseAttack)
+		defenseNone = attrRemainder(defenseAttr)
+	}
+	dmg = attrAdjustN(attackAttr, attackNone, defenseAttr, defenseNone, dmg)
+	dmg = int(float64(dmg) * b.fieldPower(attackAttr) / b.fieldPower(defenseAttr))
+	if element := d.ProfessionBoundary(); element != 0 {
+		// The reference checks that the ward is present, then reads the
+		// attacker's original working attribute, not its ward's strength.
+		dmg = dmg * (200 - max(0, a.Attr[element-1])) / 200
+	}
+	return max(0, dmg+extra) * DamageCalcRate / 100
 }
 
 // EstimateNormalHit uses the midpoint of the native physical damage roll.
@@ -1285,6 +1623,7 @@ func (b *Battle) EstimateNormalHit(a, d *Fighter) int {
 	if d.status[StStone] > 0 {
 		def *= 2
 	}
+	def = a.PhysicalEquipment.adjustDefense(def)
 	dmg := 1
 	switch {
 	case def > atk:
@@ -1293,7 +1632,27 @@ func (b *Battle) EstimateNormalHit(a, d *Fighter) int {
 	default:
 		dmg = int((atk - def) * 2)
 	}
-	return max(1, b.scalePhysicalDamage(a, d, dmg))
+	extra := int(rollPhysicalEquipment(a.OtherDamage, 0.5) - rollPhysicalEquipment(d.OtherDefense, 0.5))
+	return max(1, b.scalePhysicalDamage(a, d, dmg, extra, 0))
+}
+
+// PhysicalEquipment holds the combatant's work values from ITEM_equipEffect.
+type PhysicalEquipment struct {
+	OtherDamage, OtherDefense, NeglectGuard int
+}
+
+func (e PhysicalEquipment) adjustDefense(defense float64) float64 {
+	if e.NeglectGuard <= 1 {
+		return defense
+	}
+	return defense * float64(1-float32(e.NeglectGuard)/100)
+}
+
+// The C RAND macro keeps its fractional lower endpoint and accepts reversed
+// bounds for negative modifiers. The caller truncates only after subtraction.
+func rollPhysicalEquipment(value int, roll float64) float64 {
+	lo := float64(value) * 0.3
+	return lo + float64(int((float64(value)-lo+1)*roll))
 }
 
 // fieldPower 是 BATTLE_FieldAttAdjust：有战场属性时，那一种属性越高越有利（0.5 + 属性 × 强度 / 10000 × 0.5），没有时 0.5。
@@ -1306,11 +1665,15 @@ func (b *Battle) fieldPower(attr [4]int) float64 {
 
 // criDamage 是 BATTLE_CriDamageCalc：普通伤害 + 守方防御力 × 攻方等级 / 守方等级 × 0.5。
 func (b *Battle) criDamage(a, d *Fighter) int {
+	return b.damage(a, d) + criticalDamageBonus(a, d)
+}
+
+func criticalDamageBonus(a, d *Fighter) int {
 	lv := 1.0
 	if d.Level > 0 {
 		lv = float64(a.Level) / float64(d.Level)
 	}
-	return b.damage(a, d) + int(float64(d.Def)*lv*0.5)
+	return int(float64(d.Def) * lv * 0.5)
 }
 
 // guardAdjust 是 BATTLE_GuardAdjust：原版防御时伤害随机减为 0%..50%（25% 的机会完全挡掉）。
@@ -1333,24 +1696,25 @@ func (b *Battle) guardAdjust(dmg int) int {
 	return max(1, int(float64(dmg)*rate))
 }
 
-// attrAdjust 是 BATTLE_AttrAdjust + BATTLE_AttrCalc：地水火风与"无"属性（100 − 四属性之和）互相克制。
-// 克制关系：火克风、风克地、地克水、水克火（AJ_UP 1.5 / AJ_SAME 1.0 / AJ_DOWN 0.6）；无属性打任何属性都弱。
-// 战场属性没有实现，攻守两方的场地修正相同（0.5 / 0.5）。
-func attrAdjust(at, df [4]int, dmg int) int {
-	none := func(a [4]int) int {
-		n := 100
-		for _, v := range a {
-			n -= max(0, v)
-		}
-		return max(0, n)
+func attrRemainder(attr [4]int) int {
+	none := 100
+	for _, value := range attr {
+		none -= max(0, value)
 	}
-	return attrAdjustN(at, none(at), df, none(df), dmg)
+	return none
 }
 
-// attrAdjustN 是 BATTLE_AttrCalc：四属性与"无"属性另外给（攻击魔法的牵引属性，"无"仍是施法者原本的）。
+// The reference reads the other fighter's normal properties for each hit.
+// It rotates their properties to the elements that counter them.
+func counterAttributes(other [4]int) [4]int {
+	return [4]int{other[1], other[2], other[3], other[0]}
+}
+
+// attrAdjustN applies BATTLE_AttrCalc. The physical property callback may
+// pass a negative neutral remainder when the other side's elements exceed 100.
 func attrAdjustN(at [4]int, atNone int, df [4]int, dfNone int, dmg int) int {
 	pow := func(a [4]int, n int) (earth, water, fire, wind, none float64) {
-		return float64(max(0, a[0])), float64(max(0, a[1])), float64(max(0, a[2])), float64(max(0, a[3])), float64(max(0, n))
+		return float64(max(0, a[0])), float64(max(0, a[1])), float64(max(0, a[2])), float64(max(0, a[3])), float64(n)
 	}
 	const up, same, down = 1.5, 1.0, 0.6
 	ae, aw, af, ai, an := pow(at, atNone)

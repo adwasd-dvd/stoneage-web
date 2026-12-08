@@ -92,7 +92,7 @@ func (w *World) moveFollowingPet(e, o *entity) bool {
 		return false
 	}
 	nx, ny := o.x+dx, o.y+dy
-	if !w.game.Tiles.Walkable(w.game.Floors[o.floor], nx, ny) {
+	if !w.game.Tiles.Walkable(w.game.Floors[o.floor], nx, ny) || w.blockedByGround(o.floor, nx, ny) {
 		return false
 	}
 	o.x, o.y, o.dir = nx, ny, moveDir(dx, dy)

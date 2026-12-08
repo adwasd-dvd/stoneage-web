@@ -232,48 +232,62 @@ func (w *World) craftResidentEquipment(e *entity) bool {
 	return true
 }
 
-// residentScriptCraft uses the same skill and materials as a player's pet.
-// An automatic request makes one attempt, including when the outcome is a
-// different item or the native engine consumes materials without a result.
-func (w *World) residentScriptCraft(e *entity, attempt bool, args []string) string {
+type scriptCraftPreparation struct {
+	target  *data.ItemDef
+	crafter *Pet
+	slots   []int
+	missing []*data.ItemDef
+}
+
+func (w *World) prepareScriptCraft(e *entity, args []string) (prep scriptCraftPreparation, reason string) {
 	if len(args) < 4 || w.game.Battle == nil {
-		return "加工配方缺少成品或材料"
+		return prep, "加工配方缺少成品或材料"
 	}
-	target := w.game.Items[scriptNumber(args[0])]
-	if target == nil || !target.CanMergeTo {
-		return "本服目录没有该加工成品"
+	prep.target = w.game.Items[scriptNumber(args[0])]
+	if prep.target == nil || !prep.target.CanMergeTo {
+		return prep, "本服目录没有该加工成品"
 	}
-	crafter := w.residentRecipeCrafter(e, strings.Split(args[1], "|"))
-	if crafter == nil {
-		return "先准备本配方已实测适用、学会加工且健康的宠物"
+	prep.crafter = w.residentRecipeCrafter(e, strings.Split(args[1], "|"))
+	if prep.crafter == nil {
+		return prep, "先准备本配方已实测适用、学会加工且健康的宠物"
 	}
-	slots := make([]int, 0, len(args)-2)
-	missingCost := 0
 	for _, id := range args[2:] {
 		def := w.game.Items[scriptNumber(id)]
 		if def == nil || !def.CanMergeFrom || def.DropAtLogout || def.VanishDrop {
-			return "本服目录没有可安全使用的加工材料"
+			return prep, "本服目录没有可安全使用的加工材料"
 		}
 		slot := -1
 		for i := data.EquipSlots; i < data.ItemSlots; i++ {
-			if item := e.inv[i]; item != nil && item.ID == def.ID && !item.QuestReward && !slices.Contains(slots, i) {
+			if item := e.inv[i]; item != nil && item.ID == def.ID && !item.QuestReward && !slices.Contains(prep.slots, i) {
 				slot = i
 				break
 			}
 		}
 		if slot < 0 {
-			if attempt {
-				return "缺少加工材料「" + def.Name + "」"
-			}
-			missingCost += def.Cost
+			prep.missing = append(prep.missing, def)
 		} else {
-			slots = append(slots, slot)
+			prep.slots = append(prep.slots, slot)
 		}
 	}
-	if w.freeBagSlots(e) < len(args)-1-len(slots) {
+	return prep, ""
+}
+
+func (w *World) residentScriptCraft(e *entity, attempt bool, args []string) string {
+	prep, reason := w.prepareScriptCraft(e, args)
+	if attempt && len(prep.missing) > 0 {
+		return "缺少加工材料「" + prep.missing[0].Name + "」"
+	}
+	if reason != "" {
+		return reason
+	}
+	if w.freeBagSlots(e) <= len(prep.missing) {
 		return "加工需要预留材料格和一个成品格"
 	}
 	if !attempt {
+		missingCost := 0
+		for _, material := range prep.missing {
+			missingCost += material.Cost
+		}
 		if w.residentDiscretionaryGold(e) < missingCost {
 			return "保留补给钱后，买不起本次加工材料"
 		}
@@ -283,17 +297,25 @@ func (w *World) residentScriptCraft(e *entity, attempt bool, args []string) stri
 		return "原生加工仍在冷却"
 	}
 	before := *e.inv
-	w.tryResidentCraft(e, crafter, slots, target.ID)
+	w.tryResidentCraft(e, prep.crafter, prep.slots, prep.target.ID)
+	outcome := w.scriptCraftOutcome(e, before, args[2:])
+	w.recordAIProfile(e.aiActor, "制作", "尝试加工「"+prep.target.Name+"」 · "+outcome+" · 本次脚本只加工一次")
+	w.saveAIActor(e)
+	return ""
+}
+
+func (w *World) scriptCraftOutcome(e *entity, before inventory, materialIDs []string) string {
 	outcome := "本次未见成品"
 	for i := data.EquipSlots; i < data.ItemSlots; i++ {
 		if item := e.inv[i]; item != nil && item != before[i] && item.Merged {
 			outcome = "产出「" + w.itemName(item) + "」"
+			if slices.Contains(materialIDs, strconv.Itoa(item.ID)) {
+				outcome = "返还材料「" + w.itemName(item) + "」"
+			}
 			break
 		}
 	}
-	w.recordAIProfile(e.aiActor, "制作", "尝试加工「"+target.Name+"」 · "+outcome+" · 本次脚本只加工一次")
-	w.saveAIActor(e)
-	return ""
+	return outcome
 }
 
 func (w *World) pursueResidentPetQuest(e *entity) bool {

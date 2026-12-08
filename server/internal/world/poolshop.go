@@ -3,12 +3,13 @@ package world
 import (
 	"cmp"
 	"encoding/json"
+	"strings"
 
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
-// 寄放道具的店（npc_poolitemshop.c，_NPC_DEPOTITEM 未定义）：选单（寄放 / 取回 / 离开）→ 寄放的清单（身上的道具，每件收 cost 石币）
+// 寄放道具的店（npc_poolitemshop.c）：选单 → 寄放的清单（身上的道具，每件收 cost 石币）
 // 或取回的清单（寄放中的道具）。寄放中的道具存在 characters.pool（最多 CHAR_MAXPOOLITEMHAVE 件）。
 // 回传照原版：寄放是"格位 + 1"，取回是"第几件"，"0" 回选单。
 
@@ -62,7 +63,15 @@ func (w *World) poolShopOpen(p, n *entity) {
 	if !faceToFace(n, p, 2) && max(abs(n.x-p.x), abs(n.y-p.y)) > 1 {
 		return
 	}
-	w.sendWindow(p, n, "select", 0, seqPoolStart, poolShopMenuText)
+	w.poolShopMenu(p, n)
+}
+
+func (w *World) poolShopMenu(p, n *entity) {
+	text := poolShopMenuText
+	if p.char.AccountID > 0 && p.aiActor == nil {
+		text = strings.Replace(text, "＜取回道具＞\n", "＜取回道具＞\n          ＜使用仓库＞\n", 1)
+	}
+	w.sendWindow(p, n, "select", 0, seqPoolStart, text)
 }
 
 // poolable：登出消失、丢弃消失、不能宠物邮寄的道具不能寄放（poolflg）。
@@ -87,14 +96,21 @@ func (w *World) freeBagSlots(p *entity) int {
 
 // poolList 是 printWindow_Pool（寄放）/ printWindow_Draw（取回）。
 func (w *World) poolList(p, n *entity, draw bool) {
+	seq := seqPoolPool
+	if draw {
+		seq = seqPoolDraw
+	}
+	w.itemStorageList(p, n, draw, parsePool(p.char.Pool), itemPoolLimit(p), seq)
+}
+
+func (w *World) itemStorageList(p, n *entity, draw bool, pool []*Item, limit, seq int) {
 	arg := n.npc.Arg
-	pool := parsePool(p.char.Pool)
-	m := &proto.ShopWindow{Seq: seqPoolPool, Mode: "pool", Title: n.name, Msg: poolMsg(arg, "main_msg", "欢迎"),
+	m := &proto.ShopWindow{Seq: seq, Mode: "pool", Title: n.name, Msg: poolMsg(arg, "main_msg", "欢迎"),
 		Main: poolMsg(arg, "pool_main", "要寄放什麽呢"), Full: poolMsg(arg, "poolfull_msg", "超过的无法处理喔"),
 		Realy: poolMsg(arg, "realy_msg", "真的要那个吗"), Stone: poolMsg(arg, "stone_msg", "钱不够喔!"),
-		Rest: max(0, itemPoolLimit(p)-len(pool))}
+		Rest: max(0, limit-len(pool))}
 	if draw {
-		m.Seq, m.Mode, m.Main = seqPoolDraw, "draw", poolMsg(arg, "draw_main", "要领养什麽呢")
+		m.Mode, m.Main = "draw", poolMsg(arg, "draw_main", "要领养什麽呢")
 		m.Full, m.Rest = poolMsg(arg, "itemfull_msg", "项目有很多"), w.freeBagSlots(p)
 		for i, it := range pool {
 			def := w.game.Items[it.ID]
@@ -123,9 +139,9 @@ func (w *World) poolList(p, n *entity, draw bool) {
 }
 
 // poolShopReply 是 NPC_PoolItemShopWindowTalked。
-func (w *World) poolShopReply(p, n *entity, seq int, sel string) {
+func (w *World) poolShopReply(p, n *entity, win *npcWindow, sel string) {
 	pool := parsePool(p.char.Pool)
-	switch seq {
+	switch win.seq {
 	case seqPoolStart:
 		switch data.Atoi(sel) {
 		case 1:
@@ -140,23 +156,31 @@ func (w *World) poolShopReply(p, n *entity, seq int, sel string) {
 			} else {
 				w.sendWindow(p, n, "message", BtnOK, seqPoolItemFull, "\n\n    道具不是已经满了吗")
 			}
+		case 3:
+			if p.char.AccountID > 0 && p.aiActor == nil {
+				w.itemDepotMenu(p, n)
+			}
 		}
 	case seqPoolPool, seqPoolDraw:
 		k := data.Atoi(sel)
 		if k == 0 {
-			w.sendWindow(p, n, "select", 0, seqPoolStart, poolShopMenuText)
+			w.poolShopMenu(p, n)
 			return
 		}
-		if seq == seqPoolPool {
+		if win.seq == seqPoolPool {
 			if refusal := w.poolItem(p, n, k-1, pool); refusal != "" {
 				w.sysMsg(p, refusal, colorYellow)
 			}
 		} else if !w.drawItem(p, k-1, pool) && w.freeBagSlots(p) == 0 {
 			w.sysMsg(p, poolMsg(n.npc.Arg, "itemfull_msg", "道具不是已经满了吗"), colorYellow)
 		}
-		w.poolList(p, n, seq == seqPoolDraw)
+		w.poolList(p, n, win.seq == seqPoolDraw)
 	case seqPoolFull, seqPoolItemFull:
-		w.sendWindow(p, n, "select", 0, seqPoolStart, poolShopMenuText)
+		w.poolShopMenu(p, n)
+	case seqItemDepotMenu, seqItemDepotAdd, seqItemDepotGet:
+		if p.char.AccountID > 0 && p.aiActor == nil {
+			w.itemDepotReply(p, n, win, data.Atoi(sel))
+		}
 	}
 }
 

@@ -148,6 +148,14 @@ func main() {
 			log.Info("原生捕捉点已核对", "restored", restored)
 		}
 	}
+	if cfg.ProfessionData != "" {
+		added, err := game.RestoreProfessionTeachers(cfg.ProfessionData)
+		if err != nil {
+			log.Error("职业参考数据加载失败", "err", err)
+			os.Exit(1)
+		}
+		log.Info("职业参考数据已加载", "newTeachers", added, "skills", len(game.ProfessionSkills))
+	}
 	log.Info("练级经济掉落配置", "调整条目", game.ApplyTrainingEconomy())
 	log.Info("原版数据已加载", "floors", len(game.Floors), "tileAttrs", len(game.Tiles), "warnings", len(game.Warnings), "took", time.Since(start))
 	for village, id := range cfg.StarterPets {
@@ -244,7 +252,9 @@ func main() {
 				}
 				w.UseAIActorBrain(actorBrain)
 				w.EnableAIResidentExpeditions()
-				loadResidentScripts(w, log)
+				if os.Getenv("STONEAGE_AI_FIXED_LEVELING_CAMPAIGN") == "1" {
+					w.EnableFixedResidentLevelingCampaign()
+				}
 				if path := os.Getenv("STONEAGE_AI_RESIDENT_SCRIPT_CATALOG"); path != "" {
 					if entrances, err := w.LoadResidentScriptTravel(path); err != nil {
 						log.Warn("旧脚本的路线入口加载失败", "err", err)
@@ -253,10 +263,13 @@ func main() {
 					}
 				}
 				if unifiedWorld {
-					w.EnableResidentPacing()
+					w.EnableResidentPacing(strings.Split(os.Getenv("STONEAGE_AI_PRIORITY_RESIDENTS"), ",")...)
 				}
 				log.Info("AI 玩家已加载", "line", id, "residents", residentCount)
 			}
+
+			loadResidentScripts(w, log)
+			w.LoadAssistJourneys(id)
 
 			if families == nil {
 				families = w.Families()

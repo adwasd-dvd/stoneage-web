@@ -1,6 +1,11 @@
 package world
 
-import "fmt"
+import (
+	"encoding/json"
+	"fmt"
+
+	"sa/server/internal/store"
+)
 
 const (
 	professionNone = iota
@@ -29,12 +34,14 @@ func professionChangeError(p *entity, class int) string {
 
 func (w *World) joinProfession(p *entity, class int) {
 	c := &p.char
-	sum := c.Vital + c.Str + c.Tgh + c.Dex
+	sum := c.Vital*100 + c.Str*100 + rawToughness(c) + c.Dex*100
 	// PROFESSION_RESTORE_POINT divides before multiplying. The remainder goes to Vital.
-	c.Str, c.Tgh, c.Dex = 20*(c.Str/sum), 20*(c.Tgh/sum), 20*(c.Dex/sum)
+	c.Str, c.Tgh, c.Dex = 20*(c.Str*100/sum), 20*(rawToughness(c)/sum), 20*(c.Dex*100/sum)
 	c.Vital = 20 - c.Str - c.Tgh - c.Dex
-	c.Points = sum - 20
+	c.ToughRemainder = 0
+	c.Points = sum/100 - 20
 	c.Profession, c.ProfessionLevel, c.ProfessionPoints = class, 1, 1
+	c.ProfessionBaseMP = 0
 	resist := [...]int{0, 0, 10, 25}[class]
 	for i := range c.ProfessionResist {
 		c.ProfessionResist[i] += resist
@@ -48,7 +55,10 @@ func (w *World) joinProfession(p *entity, class int) {
 func (w *World) leaveProfession(p *entity) {
 	c := &p.char
 	c.Profession, c.ProfessionLevel, c.ProfessionPoints = 0, 0, 0
+	c.ProfessionBaseMP = 0
 	c.ProfessionResist = [3]int{}
+	c.ProfessionSkills = ""
+	p.professionEncounter = professionEncounterEffect{}
 	for event := 145; event <= 147; event++ {
 		p.clearEvent(event)
 	}
@@ -80,5 +90,50 @@ func spendStatPoint(p *entity, stat int) bool {
 	}
 	*points[stat]++
 	c.Points--
+	return true
+}
+
+func rawToughness(c *store.Character) int {
+	return c.Tgh*100 + c.ToughRemainder
+}
+
+const legacyProfessionSkillsEvent = 155
+
+// migrateProfessionSkills follows CHAR_CheckProfessionSkill on the first login
+// of a profession character. Event 155 prevents repeating the point deductions.
+func migrateProfessionSkills(p *entity) bool {
+	c := &p.char
+	if c.Profession < professionFighter || c.Profession > professionHunter || p.eventDone(legacyProfessionSkillsEvent) {
+		return false
+	}
+	var learned []learnedProfessionSkill
+	if c.ProfessionSkills != "" && json.Unmarshal([]byte(c.ProfessionSkills), &learned) != nil {
+		return false // Keep an unreadable legacy record recoverable.
+	}
+	remaining := learned[:0]
+	for _, skill := range learned {
+		switch skill.ID {
+		case 63:
+			deduction := [...]int{0, 25, 10, 15}[c.Profession]
+			tough := max(0, rawToughness(c)-deduction)
+			c.Tgh, c.ToughRemainder = tough/100, tough%100
+		case 64:
+			c.ProfessionBaseMP = 100
+		case 65:
+			// The old persisted pile bonus is not present in Go saves.
+		default:
+			if skill.ID > 0 {
+				remaining = append(remaining, skill)
+			}
+		}
+	}
+	if len(remaining) == 0 {
+		c.ProfessionSkills = ""
+	} else {
+		buf, _ := json.Marshal(remaining)
+		c.ProfessionSkills = string(buf)
+	}
+	c.ProfessionPoints = max(0, c.ProfessionLevel-len(remaining))
+	p.setEventDone(legacyProfessionSkillsEvent)
 	return true
 }

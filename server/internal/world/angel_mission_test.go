@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
 	"sa/server/internal/store"
@@ -364,20 +365,24 @@ func collectAngelEarthTeeth(t *testing.T, w *World, heroID int, client *fakeClie
 		count := 0
 		w.Do(func() {
 			h := w.players[heroID]
-			// Keep the fixture alive through surprise attacks. The enemy
-			// selection, generated loot and victory payout use the live tables.
-			h.char.Vital, h.char.Tgh, h.char.HP = 10000, 10000, -1
+			// Give the fixture a decisive speed and health advantage. Enemy
+			// selection, attack resolution, loot and payout use the live rules.
+			h.char.Vital, h.char.Str, h.char.Tgh, h.char.Dex, h.char.HP = 10000, 10000, 1000, 10000, -1
 			w.startBattle(h, area)
 			if h.fight == nil {
 				t.Error("could not enter the native earth fang encounter")
 				return
 			}
-			for _, f := range h.fight.b.F {
-				if f != nil && f.Enemy() {
-					f.HP = 0
+			for attempts := 0; h.fight != nil && attempts < battle.Slots*3; attempts++ {
+				room := h.fight.room
+				for _, foe := range room.b.F {
+					if foe != nil && foe.Enemy() && foe.Alive() {
+						h.fight.cmd = &battle.Command{Kind: battle.Attack, Target: foe.Slot}
+						break
+					}
 				}
+				w.resolveTurn(room)
 			}
-			w.resolveTurn(h.fight.room)
 			count = w.countItem(h, fangID)
 			for slot := data.EquipSlots; slot < len(h.inv); slot++ {
 				if item := h.inv[slot]; item != nil && item.ID != heroTokenID && item.ID != 2414 && item.ID != fangID {
@@ -385,7 +390,16 @@ func collectAngelEarthTeeth(t *testing.T, w *World, heroID int, client *fakeClie
 				}
 			}
 		})
-		if end, _ := find[*proto.BattleEnd](client.take()); end == nil || end.Result != "win" {
+		messages := client.take()
+		if end, _ := find[*proto.BattleEnd](messages); end == nil || end.Result != "win" {
+			for _, message := range messages {
+				if turn, ok := message.(*proto.BattleTurn); ok {
+					for _, ev := range turn.Events {
+						t.Logf("fang hunt event %s %s %d→%d damage=%d result=%s hp=%d actorHp=%d fly=%d",
+							ev.Kind, ev.Skill, ev.Actor, ev.Target, ev.Damage, ev.Result, ev.HP, ev.ActorHp, ev.Fly)
+					}
+				}
+			}
 			t.Fatalf("earth fang encounter did not settle: %+v", end)
 		}
 		if count >= 5 {
