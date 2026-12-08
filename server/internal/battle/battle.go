@@ -310,6 +310,8 @@ type Command struct {
 	ProfessionSkill *data.ProfessionSkill
 	ProfessionRank  int
 
+	chestnutShots int // selected when the pet commits to the skill
+
 	// 使用道具（item.go）：道具的 usefunc、参数、名字、在道具栏的格位，以及道具带的咒术（光镜守的种类）
 	ItemFunc, ItemArg, ItemName string
 	ItemSlot                    int
@@ -912,6 +914,8 @@ type attackOpts struct {
 	fallRide          bool    // 落马术
 	randomNext        bool    // 狂乱暴走：第二下起打对方随机的人
 	retrace           bool    // 追迹攻击：首次被闪避才可能追打原目标
+	shotTargets       []int   // Chestnut's preselected slots after the first shot.
+	shootChestnuts    bool    // Render as a bow shot without changing the fighter's weapon.
 	lightTake         string  // 穿透术 / 破镜重圆：对方的光镜守正好是这一种时，自己也得到一次
 	noBarrier         bool    // 火线猎杀：不看光镜守（BATTLE_DamageSub_FIREKILL）
 	explode           bool    // 爆裂攻击（PvP）
@@ -968,7 +972,9 @@ func (b *Battle) attackSeq(a *Fighter, target int, o attackOpts, ev *[]Event) {
 	for n := 0; n < hits; n++ {
 		if n > 0 {
 			next := t.Slot
-			if o.randomNext {
+			if n-1 < len(o.shotTargets) {
+				next = o.shotTargets[n-1]
+			} else if o.randomNext {
 				next = b.crazedTarget(t.Side())
 			}
 			if t = b.pickTarget(a, next); t == nil {
@@ -1032,6 +1038,9 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 		e.Kind = Counter
 	} else {
 		e.Shoot = shootKind(a.Weapon)
+		if o.shootChestnuts {
+			e.Shoot = 1
+		}
 		e.Icon = o.icon()
 	}
 	cont := true
