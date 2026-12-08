@@ -518,7 +518,7 @@ func (w *World) makeAdultRiteBagSpace(e *entity, step activities.Step) bool {
 			switch item.ID {
 			case 1568, 1573, 1585: // Common pet egg materials.
 				slot = i
-			case 1246, 1247, 1248, 1249: // Retain one of each status treatment.
+			case 1246, 1247, 1248, 1249, 2006, 2007, 2012: // Keep one of each treatment, claw or pelt.
 				if seen[item.ID] {
 					slot = i
 				}
