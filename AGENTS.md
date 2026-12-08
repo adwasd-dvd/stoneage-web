@@ -40,7 +40,7 @@ Claude and Codex both work on this repository through the same GitHub account. T
    - A substantive change after the review needs a follow-up review of the new head.
    - The author addresses each finding or explains why not.
    - Scheduled training analysis is not a PR review.
-   - An urgent live fix may merge first. Open a tracking item for its review within 24 hours. The release approval, zero-human check and restart rules still apply.
+   - An urgent live fix may merge first, but its cross-review must be completed within 24 hours. Track it in an issue until then. The release approval, zero-human check and restart rules still apply.
 4. **Double-check destructive and live-affecting actions.** These need a published plan or list, an independent check by the other agent, and the owner's approval of that exact commit, release artifact or deletion list before execution:
    - bulk deletion of data, directories, branches or worktrees,
    - releases, rollouts and service restarts,
