@@ -618,7 +618,7 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 				// the protected quest's local retreat as a trip home.
 				return false
 			}
-			if sale, _ := w.residentBestTownSale(e); sale.shop == nil {
+			if sale, _ := w.residentBestTownSale(e); sale.shop == nil || w.residentDeferChinuiMarketReturn(e, shortfall) {
 				return false
 			}
 			e.aiActor.resident.returning = true

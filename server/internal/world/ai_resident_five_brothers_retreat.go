@@ -141,7 +141,23 @@ func (w *World) stepResidentSeaQuestClinic(e *entity) bool {
 			}
 		}
 	case exit.exitFloor:
-		return w.residentClinicCanTreatOnFloor(e, entrance.exitFloor) && w.walkPublicResidentExit(e, entrance, reason)
+		if w.residentClinicCanTreatOnFloor(e, entrance.exitFloor) {
+			return w.walkPublicResidentExit(e, entrance, reason)
+		}
+		// A save from before the market check may still be flagged as
+		// returning. Resume ordinary play after safe local recovery.
+		hp, _ := w.maxHPMP(e)
+		if e.floor == 6000 && (e.char.HP < 0 || e.char.HP >= hp) && !w.petsHurt(e) &&
+			w.residentDeferChinuiMarketReturn(e, w.residentCashShortfall(e)) {
+			r.returning, r.clinicVisited, r.resupplied = false, false, false
+			if r.intent.Goal == "market" {
+				r.intent = residentIntent{}
+			}
+			e.aiActor.goal = "在奇努伊村重新选择行动"
+			w.saveAIActor(e)
+			return true
+		}
+		return false
 	case entrance.exitFloor:
 		if !r.clinicVisited && w.residentClinicCanTreatOnFloor(e, e.floor) {
 			for _, nurse := range w.floors[e.floor] {

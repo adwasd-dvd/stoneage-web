@@ -133,6 +133,18 @@ func (w *World) residentBestTownSale(e *entity) (residentShopOffer, aiWaypoint) 
 	return best, door
 }
 
+// In Chinui, a local clinic exit does not lead to the distant home buyer.
+// Defer optional sales when protected quest items rule out the available return.
+func (w *World) residentDeferChinuiMarketReturn(e *entity, shortfall int) bool {
+	if shortfall > 0 || (e.floor != 40 && e.floor != 6000 && e.floor != 6005) {
+		return false
+	}
+	c := e.aiActor.resident.circuit
+	return e.floor != c.villageFloor && e.floor != c.homeFloor && e.floor != c.clinicFloor &&
+		w.hasItemWhere(e, func(def *data.ItemDef) bool { return def.DropAtLogout }) &&
+		(noWarpFloors[e.floor] || !w.residentSeaReturnReady(e))
+}
+
 func (w *World) residentClinicBeforeMarket(e *entity) bool {
 	r := e.aiActor.resident
 	if !w.aiActors.adaptiveTraining || !r.returning || r.clinicVisited || e.char.HP < 0 {
