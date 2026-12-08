@@ -28,7 +28,7 @@ const residentRiskAndGrowthGuide = "petForecasts 提供当前培养阶段的宠�
 	"有战损的 PvE 中人物倒下会扣魅力，出战宠会损失忠诚；主人打自己的宠物、宠物倒下、人物或宠物被击飞都可能扣忠诚。宠物自行逃离可扣主人魅力。人员或宠物逃跑、倒下、击飞应分别核对战报。" +
 	"赶路优先启用减少野怪；单人纯赶路可以对无关野怪使用脚本的自动逃跑；有队伍时，先考虑逃跑会使队伍散开。在目标练级点、刷任务掉落或练宠时处理目标遭遇；风险过高则补给、撤退或改组队。原生守关、玩家对战和禁逃地图仍由原生规则处理。"
 
-const residentStallPlanPrompt = "诊断石器村庄居民的当前卡点。根据队伍、耐久、战宠、物品、预算和任务阶段，从 stall.skills 和已核实动作里找下一步。输出简短中文 JSON，包含 goal、reason 和 diagnosis。reason 说明下一步与预期结果；diagnosis 引用两三条最相关的失败及复查条件。已有数值只引用影响判断的部分。"
+const residentStallPlanPrompt = "诊断石器村庄居民的当前卡点。根据队伍、耐久、战宠、物品、预算和任务阶段，从 stall.skills 和已核实动作里找下一步。输出简短中文 JSON，goal、reason、diagnosis 均为单个字符串。reason 用一句话说明下一步和预期结果。diagnosis 在同一句中概述关键失败和复查条件。已有数值只引用影响判断的部分。"
 
 func residentStallInstructions(facts *residentStallFacts) string {
 	instructions := residentStallPlanPrompt + "\n" + residentRiskAndGrowthGuide
