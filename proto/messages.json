@@ -112,7 +112,7 @@
   },
   "s2c": {
     "AssistCatalog": [["scripts", "AssistScript[]"]],
-    "AssistTaskStatus": [["id", "string"], ["title", "string"], ["state", "string"], ["detail", "string"]],
+    "AssistTaskStatus": [["id", "string"], ["title", "string"], ["state", "string"], ["detail", "string"], ["ticket", "string"]],
     "AssistHuntState": [["reason", "string"]],
     "Flags": [["flags", "int"]],
     "GmMenu": [["items", "GmItem[]"]],

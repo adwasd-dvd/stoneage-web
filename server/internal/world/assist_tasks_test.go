@@ -21,10 +21,11 @@ func TestPlayerActivityConfirmsNativeRouteFeatherBeforeUse(t *testing.T) {
 	client := &fakeClient{}
 	w.Enter(c, client)
 	id := int(c.ID)
-	var itemID int
+	var itemID, startFloor int
 	var firstErr string
 	w.Do(func() {
 		e := w.players[id]
+		startFloor = e.floor
 		for id, def := range game.Items {
 			if playerFeatherFits(e, def, 2000) {
 				itemID = id
@@ -46,6 +47,27 @@ func TestPlayerActivityConfirmsNativeRouteFeatherBeforeUse(t *testing.T) {
 	if firstErr != "" {
 		t.Fatal(firstErr)
 	}
+	checkPausedWithoutUse := func() {
+		t.Helper()
+		if !slices.ContainsFunc(client.take(), func(message proto.Message) bool {
+			status, ok := message.(*proto.AssistTaskStatus)
+			return ok && status.State == "paused" && status.Ticket == "前往"+w.assistFloorName(2000)+"的精灵羽毛（消耗 1 张）"
+		}) {
+			t.Error("the pause must advertise the specific native feather")
+		}
+		exChar(w, id, func(e *entity) {
+			if e.floor != startFloor || w.exBagEntries(e, itemID) != 1 {
+				t.Error("the unconfirmed departure used the feather")
+			}
+		})
+	}
+	checkPausedWithoutUse()
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume"})
+	exChar(w, id, func(e *entity) {
+		step := activities.Step{Task: "前往萨姆吉尔", Target: activities.Route{Floor: e.floor, To: 2000, Action: "feather"}}
+		w.stepPlayerNativeActivity(e, e.assistTask, step)
+	})
+	checkPausedWithoutUse()
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmTicket: true})
 	var secondErr string
 	w.Do(func() {
@@ -58,6 +80,12 @@ func TestPlayerActivityConfirmsNativeRouteFeatherBeforeUse(t *testing.T) {
 	})
 	if secondErr != "" {
 		t.Fatal(secondErr)
+	}
+	client.take()
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "pause"})
+	status, ok := find[*proto.AssistTaskStatus](client.take())
+	if !ok || status.State != "paused" || status.Ticket != "" {
+		t.Errorf("an ordinary pause must clear the completed feather request: %+v", status)
 	}
 }
 

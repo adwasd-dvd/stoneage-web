@@ -360,7 +360,7 @@ func (w *World) stepPlayerLearnedWorkflow(e *entity, task *playerAssistTask) {
 			w.pausePlayerAssistTask(e, reason)
 		} else if travel.Feather != 0 {
 			if !task.confirmCaveFeather {
-				w.pausePlayerAssistTask(e, "请确认使用任务羽毛，或自行到达落点后继续")
+				w.pausePlayerAssistForFeather(e, travel.Entrance.To, "请确认使用任务羽毛，或自行到达落点后继续")
 				return
 			}
 			slot, item := w.heldWorkflowFeather(e, *travel)

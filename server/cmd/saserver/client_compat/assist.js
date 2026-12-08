@@ -121,11 +121,7 @@ export class FieldAssist {
     this.toggle.onclick = () => this.togglePanel(this.panel.hidden);
     this.summary = element("output", "", bar, { "aria-live": "polite" });
     this.pauseButton = element("button", "暂停", bar, { type: "button" });
-    this.pauseButton.onclick = () => {
-      if (this.serverTask) this.host.controlTask({ action: this.serverTask.state === "paused" ? "resume" : "pause" });
-      else if (this.run?.paused) this.resume(performance.now());
-      else this.pause();
-    };
+    this.pauseButton.onclick = () => this.toggleTaskPause();
     this.stopButton = element("button", "停止", bar, { type: "button" });
     this.stopButton.onclick = () => {
       if (this.serverTask) this.host.controlTask({ action: "stop" });
@@ -517,6 +513,23 @@ export class FieldAssist {
       for (const phase of chosen.steps) element("li", phase, phases);
     }
     this.render();
+  }
+
+  toggleTaskPause() {
+    if (this.serverTask?.state === "paused") {
+      const { ticket } = this.serverTask;
+      const command = { action: "resume" };
+      if (ticket && confirm(`继续时允许使用「${ticket}」？取消后仍可按当前任务进度继续。`)) {
+        command.confirmTicket = true;
+      }
+      this.host.controlTask(command);
+    } else if (this.serverTask) {
+      this.host.controlTask({ action: "pause" });
+    } else if (this.run?.paused) {
+      this.resume(performance.now());
+    } else {
+      this.pause();
+    }
   }
 
   reportTask(message) {
