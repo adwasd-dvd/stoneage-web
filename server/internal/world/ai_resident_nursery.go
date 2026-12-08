@@ -898,6 +898,20 @@ func (w *World) stepCampaignYearBeastTransport(e *entity) bool {
 	if pet.Level >= 34 && w.residentSeaPetRouteReady(e, slot) && w.residentReadyForSea(e) {
 		floor = 31401
 	}
+	// Once both can handle the next public training area, use a stop that
+	// still awards useful experience to the owner as well as the pet.
+	if floor == 31401 && pet.Level >= 58 {
+		for _, candidate := range trainingTransportStops {
+			if candidate.level != 58 {
+				continue
+			}
+			landing, ok := w.trainingTransportLanding(candidate)
+			if ok && w.trainingTransportTeamBlock(e, landing) == "" && w.residentTrainingSpotAllowed(residentWithBattlePet(e, slot), w.trainingTransportArea(landing)) {
+				floor = landing.floor
+			}
+			break
+		}
+	}
 	for _, stop := range trainingTransportStops {
 		if stop.floor != floor {
 			continue
@@ -911,7 +925,7 @@ func (w *World) stepCampaignYearBeastTransport(e *entity) bool {
 			return false
 		}
 		switch {
-		case e.floor == fishingOutskirts || (e.floor == 10006 || e.floor == 31401) && e.floor != floor:
+		case e.floor == fishingOutskirts || (e.floor == 10006 || e.floor == 31401 || e.floor == 703) && e.floor != floor:
 			if !w.returnHome(e) {
 				return false
 			}
