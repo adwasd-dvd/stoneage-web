@@ -1,6 +1,7 @@
 package world
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -21,7 +22,13 @@ func TestOriginalAngelTokenProtectsEquippedPlayer(t *testing.T) {
 		t.Fatal("missing original angel token")
 	}
 	slot := bagSlot(w, id, token)
-	npc := findNPC(t, w, "NPCEnemy", "sb_dbt.arg")
+	const entryItem = 2535
+	giveItem(w, id, entryItem)
+	npc := *findNPC(t, w, "NPCEnemy", "sb_bac.arg")
+	definition := *npc.npc
+	// Use the real opponent and entry item with the native charge-on-start mode.
+	definition.Arg = strings.Replace(definition.Arg, "steal:1", "steal:0", 1)
+	npc.npc = &definition
 	client.take()
 	w.ItemUse(id, slot, 0)
 	if !chatHas(client.take(), "你受到了精灵保护") {
@@ -51,9 +58,12 @@ func TestOriginalAngelTokenProtectsEquippedPlayer(t *testing.T) {
 			t.Error("H5 standing encounter started with the token equipped")
 			return
 		}
-		if w.npcEnemyBattleIn(e, npc) || e.fight != nil {
+		if w.npcEnemyBattleIn(e, &npc) || e.fight != nil {
 			t.Error("NPC fight started with the token equipped")
 			return
+		}
+		if !w.hasItem(e, entryItem) {
+			t.Error("the denied NPC battle still consumed its entry item")
 		}
 		if w.partyCandidate(other, e) != nil || !chatHas(peerClient.take(), "使者不可以当领队") {
 			t.Error("another player was allowed to join the angel's party")
@@ -81,8 +91,10 @@ func TestOriginalAngelTokenProtectsEquippedPlayer(t *testing.T) {
 			return
 		}
 		w.endBattle(e.fight.room, -1)
-		if !w.npcEnemyBattleIn(e, npc) || e.fight == nil {
+		if !w.npcEnemyBattleIn(e, &npc) || e.fight == nil {
 			t.Error("removing the token did not restore NPC combat")
+		} else if w.hasItem(e, entryItem) {
+			t.Error("the allowed NPC battle did not consume its entry item")
 		}
 	})
 }
