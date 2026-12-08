@@ -21,3 +21,11 @@ At issue closeout, record the merged commit and verification level. Review the r
 3. At task completion, remove the temporary directories you created. Move artifacts that need to be retained, such as release source snapshots, to `~/stoneage-archive/` and record their paths and purposes in the corresponding GitHub issue.
 4. Run `df -h /tmp ~` before starting a large task to check available space.
 5. When collaborating with Claude, comment on the GitHub issue to claim it before starting work. Follow the branch workflow above and use a dedicated worktree and `issue-<number>/<short-topic>` branch for each task. Make edits only in your own worktree.
+
+## Disk space and simulation retention
+
+1. Use a single Go build cache per machine. Set `GOCACHE=~/.cache/go-build` for all tasks, simulations, and release builds. Keep per-task and simulation directories free of their own `gocache/`. Run `go clean -cache` against the shared cache monthly or when it exceeds 15 GB.
+2. Check free disk space before starting work. When the root filesystem has less than 20 GB available, clean up or report the shortage before starting a new simulation or release build.
+3. Associate every `.local/simulation/*` directory with a GitHub issue. Record aggregate results in the issue and remove the directory within seven days of issue closure. Document the reason in the issue when a directory needs longer retention.
+4. Run the live game using binaries and data in fixed release directories outside temporary locations such as `.local/simulation/*`.
+5. Use `/dev/shm` only for short-lived builds, keep total usage at or below 1 GB, and clean up immediately after each build. Keep persistent worktrees on disk.
