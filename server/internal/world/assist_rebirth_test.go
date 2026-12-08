@@ -322,3 +322,40 @@ func TestResidentFifthRebirthHandsOverFourGuardians(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentStoresIdleBanginoForThirdGuardian(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingVillage, 60, 50)
+		e.char.Level, e.char.Trans, e.char.Gold = 103, 2, 62668
+		for _, event := range transNeedEvents {
+			e.setEventDone(event)
+		}
+		for i, kind := range []int{244, 192, 272, 903, 94} {
+			for _, enemy := range game.Battle.Enemies {
+				if enemy.TempNo == kind {
+					e.pets.Pets[i] = w.petFromEnemy(enemy)
+					break
+				}
+			}
+		}
+		e.pets.Battle, e.pets.Ride = 3, 1
+		pet := e.pets.Pets[4]
+		pet.Owner = e.char.ID
+		clerk := w.residentPetStorageClerk(e)
+		w.placeOnFloor(e, clerk.floor, clerk.x+1, clerk.y, 0)
+		e.pets.Standby = 1 << 4
+		if w.prepareResidentGuardianSlot(e) {
+			t.Error("standby pet selected for storage")
+		}
+		e.pets.Standby = 0
+		if !w.prepareResidentGuardianSlot(e) || e.pets.Pets[4] != nil || poolFree(e) != 1 || e.pets.Pool[0].TempNo != 94 {
+			t.Errorf("native deposit failed, free=%d stored=%d", e.pets.freeCount(), len(e.pets.Pool))
+		}
+	})
+}

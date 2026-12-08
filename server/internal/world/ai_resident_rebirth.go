@@ -109,7 +109,10 @@ func (w *World) prepareResidentGuardianSlot(e *entity) bool {
 	}
 	slot := -1
 	for i, pet := range e.pets.Pets {
-		if pet.TempNo < 1 || pet.TempNo > 3 || pet.Trans != 0 || pet.EventPet || pet.FreeName != "" ||
+		// An idle Bangino can also stay at the native inn. Keep its active
+		// combat, ride and standby roles protected by residentDepositSlot.
+		starter := pet.TempNo >= 1 && pet.TempNo <= 3
+		if (!starter && pet.TempNo != 94) || pet.Trans != 0 || pet.EventPet || pet.FreeName != "" ||
 			pet.CommissionID != 0 || w.residentDepositSlot(e, pet.Name) != i {
 			continue
 		}
