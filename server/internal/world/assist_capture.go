@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"sa/server/internal/activities"
@@ -29,7 +30,7 @@ var babyHuntSpots = [...]babyHuntSpot{
 	{floor: 7025, x: 143, y: 108, temp: 89, minLevel: 65, area: 1104},
 	{floor: 7025, x: 99, y: 116, temp: 80, minLevel: 65, area: 1109},
 	{floor: 7025, x: 99, y: 116, temp: 768, minLevel: 75, area: 1109},
-	{floor: 60054, x: 48, y: 16, temp: 812, minLevel: 120},
+	{floor: 60054, x: 46, y: 18, temp: 812, minLevel: 120, area: 877},
 }
 
 type playerAssistCapture struct {
@@ -99,7 +100,11 @@ func (w *World) playerCaptureEntry(e *entity, spot babyHuntSpot, name string) pr
 	village := w.game.Floors[spot.villageExit().Floor]
 	outdoors := w.game.Floors[spot.floor]
 	entry := proto.AssistScript{ID: spot.assistID(), Title: "捕捉 Lv.1 " + name, Category: "抓宠", Native: true,
-		Purpose: "捕获指定的 1 级野宠并在入栏后停止", Reason: w.playerCaptureBlock(e, spot)}
+		Purpose: "捕获指定的 1 级野宠并在入栏后停止", Reason: w.playerCaptureBlock(e, spot),
+		MaterialIDs: slices.Clone(captureNeeds[spot.temp])}
+	for _, id := range entry.MaterialIDs {
+		entry.Materials = append(entry.Materials, w.itemDefName(id)+" ×1")
+	}
 	if outdoors != nil {
 		departure := "到达" + outdoors.Name + "后启动脚本"
 		if village != nil {
@@ -136,6 +141,11 @@ func (w *World) playerCaptureBlock(e *entity, spot babyHuntSpot) string {
 	if e.floor == exit.Floor {
 		if warp, ok := w.game.WarpAt(exit.Floor, exit.At[0], exit.At[1]); !ok || warp.ToFloor != exit.To {
 			return "本服村口入口不可用"
+		}
+	}
+	for _, id := range captureNeeds[spot.temp] {
+		if !w.hasItem(e, id) {
+			return "缺少原生捕捉道具：" + w.itemDefName(id)
 		}
 	}
 	route := spot.huntRoute()
