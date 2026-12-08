@@ -546,9 +546,7 @@ func springProfessionTrap(attacker, defender *Fighter, ev *Event) {
 	}
 	overkill := max(0, damage-attacker.HP)
 	attacker.HP = max(0, min(attacker.MaxHP, attacker.HP-damage))
-	if attacker.status[StSleep] > 0 {
-		attacker.status[StSleep] = 0
-	}
+	ev.recordAttackerWake(attacker)
 	if attacker.HP == 0 {
 		attacker.KilledBy, attacker.KilledRide = defender.Slot, defender.riding()
 		if attacker.Sprite != 101813 && attacker.Sprite != 101814 {
@@ -567,4 +565,14 @@ func springProfessionTrap(attacker, defender *Fighter, ev *Event) {
 	}
 	ev.Result, ev.Damage, ev.ActorHP = Trapped, max(0, damage), attacker.HP
 	ev.HP, ev.Status, ev.RideHP = defender.HP, defender.Status(), attacker.rideHP()
+}
+
+// The attack event still carries the original target's status. A redirected
+// hit reports the attacker's change separately, as the native BM packet does.
+func (ev *Event) recordAttackerWake(attacker *Fighter) {
+	if attacker.status[StSleep] > 0 {
+		attacker.status[StSleep] = 0
+		status := attacker.Status()
+		ev.ActorWakeStatus = &status
+	}
 }

@@ -647,6 +647,33 @@ func (w *World) tryResolve(room *battleRoom) {
 	w.resolveTurn(room)
 }
 
+func battleTurnEvents(ev []battle.Event) []proto.BattleEvent {
+	messages := make([]proto.BattleEvent, 0, len(ev))
+	var wakeAfterGroup []proto.BattleEvent
+	for i, x := range ev {
+		var recoil *proto.NeedleRecoil
+		if back := x.Recoil; back != nil {
+			recoil = &proto.NeedleRecoil{Damage: back.Damage, PetDamage: back.PetDamage, RideHp: back.RideHP,
+				Status: back.Status, Fall: back.Fall, Dead: back.Dead, Fly: back.Fly}
+		}
+		messages = append(messages, proto.BattleEvent{Actor: x.Actor, Kind: string(x.Kind), Target: x.Target,
+			Result: string(x.Result), Damage: x.Damage, HP: x.HP, Dead: x.Dead, OK: x.OK, Skill: x.Skill,
+			Status: x.Status, Guardian: x.Guardian, Combo: x.Combo, ActorHp: x.ActorHP, MpDamage: x.MPDamage, Guarded: x.Guarded,
+			PetDamage: x.PetDamage, RideHp: x.RideHP, Fall: x.Fall, Effect: x.Effect, ActorMp: x.ActorMP, Shoot: x.Shoot, Fly: x.Fly,
+			Name: x.Name, Sprite: x.Sprite, Level: x.Level, MaxHp: x.MaxHP, Att: x.Att, Stat: x.Stat, StatVal: x.StatVal, Recoil: recoil})
+		if x.ActorWakeStatus != nil && x.ActorHP > 0 {
+			wakeAfterGroup = append(wakeAfterGroup, proto.BattleEvent{Actor: x.Actor, Kind: string(battle.Cure),
+				Target: -1, Guardian: -1, HP: x.ActorHP, Status: *x.ActorWakeStatus})
+		}
+		// Older H5 groups consecutive events from one actor while Combo is set.
+		if len(wakeAfterGroup) > 0 && (!x.Combo || i+1 == len(ev) || ev[i+1].Actor != x.Actor) {
+			messages = append(messages, wakeAfterGroup...)
+			wakeAfterGroup = wakeAfterGroup[:0]
+		}
+	}
+	return messages
+}
+
 func (w *World) resolveTurn(room *battleRoom) {
 	if w.residentPace != nil && residentOnlyBattle(room) {
 		w.residentPace.battleRounds++
@@ -684,19 +711,7 @@ func (w *World) resolveTurn(room *battleRoom) {
 	}
 	room.turn++
 	departures := room.rescueDepartures(waitingRescueSlots)
-	msg := &proto.BattleTurn{Turn: room.turn, Events: make([]proto.BattleEvent, 0, len(ev))}
-	for _, x := range ev {
-		var recoil *proto.NeedleRecoil
-		if back := x.Recoil; back != nil {
-			recoil = &proto.NeedleRecoil{Damage: back.Damage, PetDamage: back.PetDamage, RideHp: back.RideHP,
-				Status: back.Status, Fall: back.Fall, Dead: back.Dead, Fly: back.Fly}
-		}
-		msg.Events = append(msg.Events, proto.BattleEvent{Actor: x.Actor, Kind: string(x.Kind), Target: x.Target,
-			Result: string(x.Result), Damage: x.Damage, HP: x.HP, Dead: x.Dead, OK: x.OK, Skill: x.Skill,
-			Status: x.Status, Guardian: x.Guardian, Combo: x.Combo, ActorHp: x.ActorHP, MpDamage: x.MPDamage, Guarded: x.Guarded,
-			PetDamage: x.PetDamage, RideHp: x.RideHP, Fall: x.Fall, Effect: x.Effect, ActorMp: x.ActorMP, Shoot: x.Shoot, Fly: x.Fly,
-			Name: x.Name, Sprite: x.Sprite, Level: x.Level, MaxHp: x.MaxHP, Att: x.Att, Stat: x.Stat, StatVal: x.StatVal, Recoil: recoil})
-	}
+	msg := &proto.BattleTurn{Turn: room.turn, Events: battleTurnEvents(ev)}
 	for _, m := range departures {
 		for _, slot := range []int{m.fight.slot, m.fight.slot + 5} {
 			if f := room.b.F[slot]; f != nil && !f.Escaped {
