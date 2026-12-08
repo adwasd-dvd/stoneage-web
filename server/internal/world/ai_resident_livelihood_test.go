@@ -600,6 +600,10 @@ func TestFixedCampaignResidentPrioritizesLevelingUntil70(t *testing.T) {
 		if !slices.Contains(w.residentOptions(e), "quest") {
 			t.Fatal("fixture must expose an optional quest before the 70-level campaign gate")
 		}
+		if !w.residentCampaignGoalAllowed(e, state, "quest", "", false) {
+			t.Fatal("an ordinary world must still allow optional quests for a fixed resident key")
+		}
+		w.EnableFixedResidentLevelingCampaign()
 		if w.residentCampaignGoalAllowed(e, state, "quest", "", false) {
 			t.Fatal("campaign residents below level 70 must not select optional quests")
 		}

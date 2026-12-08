@@ -891,6 +891,10 @@ func TestFixedCampaignUsesSafePositiveXPFallback(t *testing.T) {
 		if w.residentTrainingAreaFitsWithin(e, area, 12, 50) {
 			t.Fatal("fixture should be below the standard training yield")
 		}
+		if w.residentTrainingAreaFits(e, area) {
+			t.Fatal("an ordinary world must still apply the standard yield to a fixed resident key")
+		}
+		w.EnableFixedResidentLevelingCampaign()
 		if !w.residentTrainingAreaFitsWithin(e, area, 20, 1) || !w.residentTrainingSpotAllowed(e, area) {
 			t.Fatal("campaign resident should accept safe positive character XP as a fallback")
 		}
