@@ -48,7 +48,7 @@ func (w *World) startResidentFordePractice(e *entity) bool {
 		}
 		landing := *e
 		landing.floor, landing.x, landing.y = warp.ToFloor, warp.ToX, warp.ToY
-		anchor, ok := w.residentNearbyTrainingAnchor(&landing)
+		anchor, ok := w.residentWiderTrainingAnchor(&landing, residentTrainingGateReturnSteps)
 		if !ok {
 			continue
 		}
