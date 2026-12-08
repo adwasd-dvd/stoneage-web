@@ -105,20 +105,26 @@ func residentTrainingRecoveryActive(e *entity, now time.Time) bool {
 	return false
 }
 
-func (w *World) reviewResidentStall(e *entity, now time.Time) {
+func (w *World) reviewResidentStall(e *entity, now time.Time) bool {
 	s := &e.aiActor.resident.stall
 	if !s.ongoing(e, now) {
 		*s = residentStall{}
-		return
+		return false
 	}
 	if e.busy() || residentTrainingRecoveryActive(e, now) || now.Before(s.nextReview) || s.count < 2 {
-		return
+		return false
 	}
 	if s.count < residentStallAttempts &&
 		(!s.exhausted || s.lastAttempt.Sub(s.firstAttempt) < residentStallConfirm || now.Sub(s.lastAttempt) > 45*time.Second) {
-		return
+		return false
 	}
 	reason := fmt.Sprintf("脱困复查 %d 条不同结果 · %s · 地图 %d (%d,%d)", s.count, s.key.Kind, s.key.Floor, s.x, s.y)
+	if w.tryResidentLearnedStallStep(e) {
+		s.nextReview = now.Add(residentStallReviewGap)
+		w.recordAIProfile(e.aiActor, "脱困助手", reason+" · "+e.assistTask.journey.Title)
+		w.saveAIActor(e)
+		return true
+	}
 	if w.planAIActorWithStall(e, reason, *s) {
 		s.nextReview = now.Add(residentStallReviewGap)
 		details := make([]string, 0, min(s.count, 6))
@@ -128,6 +134,33 @@ func (w *World) reviewResidentStall(e *entity, now time.Time) {
 		w.recordAIProfile(e.aiActor, "脱困尝试", reason+" · "+strings.Join(details, " / "))
 		w.saveAIActor(e)
 	}
+	return false
+}
+
+func (w *World) residentActiveAssistPlan(e *entity, plan activities.Plan) bool {
+	return (e.eventNow(plan.Event) ||
+		slices.ContainsFunc(plan.Stage, func(stage activities.Stage) bool {
+			return stage.DialogueEvent > 0 && e.eventNow(stage.DialogueEvent)
+		})) && !w.nativeActivityComplete(e, plan)
+}
+
+func (w *World) tryResidentLearnedStallStep(e *entity) bool {
+	if len(w.learnedJourneys) == 0 {
+		return false
+	}
+	hp, _ := w.maxHPMP(e)
+	if e.char.HP >= 0 && e.char.HP*2 < hp {
+		return false
+	}
+	for _, plan := range residentActivities {
+		if !w.residentActiveAssistPlan(e, plan) {
+			continue
+		}
+		if entry, ok := w.residentLearnedAssistCheck(e, plan.ID); ok && w.startResidentStallAssist(e, entry.ID, entry.ID) {
+			return true
+		}
+	}
+	return false
 }
 
 type residentStallFacts struct {
@@ -217,10 +250,7 @@ func (w *World) residentStallFacts(e *entity, stall residentStall) *residentStal
 		})
 	}
 	for _, plan := range residentActivities {
-		activeStage := e.eventNow(plan.Event) || slices.ContainsFunc(plan.Stage, func(stage activities.Stage) bool {
-			return stage.DialogueEvent > 0 && e.eventNow(stage.DialogueEvent)
-		})
-		if !activeStage || w.nativeActivityComplete(e, plan) {
+		if !w.residentActiveAssistPlan(e, plan) {
 			continue
 		}
 		entry := proto.AssistScript{ID: playerQuestPrefix + plan.ID, Title: plan.Title}

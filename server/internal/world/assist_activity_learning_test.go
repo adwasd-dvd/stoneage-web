@@ -209,26 +209,18 @@ func TestResidentLearnsNativeAdultRiteHandoff(t *testing.T) {
 			w.noteResidentStall(e, "成人礼交付前停滞",
 				residentStallAttempt{fmt.Sprintf("检查备选路径%d", i), "没有相应任务进度"})
 		}
-		w.reviewResidentStall(e, w.now())
+		if !w.prepareAIResident(e) {
+			t.Error("the resident did not take the known step from its normal preparation entry")
+		}
 	})
 	if t.Failed() {
 		return
 	}
-	select {
-	case request := <-model:
-		var input actorObservation
-		if err := json.Unmarshal([]byte(request.input), &input); err != nil || input.Stall == nil || input.Stall.AssistAction != route.ID {
-			t.Fatal("the model was not offered the native learned route")
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("model did not receive the stalled resident")
-	}
-	waitActorCondition(t, w, func() bool { return !second.aiActor.planning })
 	w.Do(func() {
 		e := second
 		if e.assistTask == nil || e.assistTask.journey == nil || e.assistTask.journey.ID != route.ID ||
-			w.aiActors.stallModelDecisions != 1 || w.aiActors.acceptedModelDecisions != 1 {
-			t.Error("resident did not start the offered assistant route after diagnosis")
+			w.aiActors.stallModelDecisions != 0 || w.aiActors.modelDecisions != 0 || e.aiActor.planning || len(model) != 0 {
+			t.Error("resident did not start the validated step without a model request")
 			return
 		}
 		for range assistTraceLimit + 2 {
