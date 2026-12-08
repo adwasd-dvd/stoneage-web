@@ -553,6 +553,15 @@ func TestResidentRaisesNativeBabyOutsideHomeVillage(t *testing.T) {
 }
 
 func TestResidentKeepsIssuedYearBeastOnPracticePlanAgainstVeteran(t *testing.T) {
+	testResidentIssuedYearBeastPractice(t, false)
+}
+
+func TestResidentUsesNativeExperienceBeanDuringYearBeastPractice(t *testing.T) {
+	testResidentIssuedYearBeastPractice(t, true)
+}
+
+func testResidentIssuedYearBeastPractice(t *testing.T, withBean bool) {
+	t.Helper()
 	w, _, game := setup(t)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -593,6 +602,26 @@ func TestResidentKeepsIssuedYearBeastOnPracticePlanAgainstVeteran(t *testing.T) 
 		w.EnableFixedResidentLevelingCampaign()
 		p.key = "ai-player:v1:1:shell"
 		e.char.Gold = 297331
+		var receipt *fakeClient
+		var beanPower int
+		if withBean {
+			bean := game.Items[noviceExperienceBean]
+			if bean == nil || bean.UseFunc != "ITEM_Addexp" {
+				t.Fatal("missing native novice experience bean")
+			}
+			beanPower = argNum(bean.Argument, "增", 0)
+			e.inv[data.EquipSlots] = w.newItem(bean)
+			for _, power := range []int{beanPower, beanPower + 1} {
+				active := addExp{power: power, secs: 60}
+				e.addExp, e.char.AddExp = active, active.String()
+				if w.useResidentYearBeastExperienceBean(e) || e.addExp != active || w.countItem(e, noviceExperienceBean) != 1 {
+					t.Fatal("resident replaced an active equal or stronger boost")
+				}
+			}
+			e.addExp, e.char.AddExp = addExp{}, ""
+			receipt = &fakeClient{}
+			e.client = receipt
+		}
 		now := w.now()
 		w.now = func() time.Time { return now }
 		w.Rules.EncounterRate = 12
@@ -620,6 +649,11 @@ func TestResidentKeepsIssuedYearBeastOnPracticePlanAgainstVeteran(t *testing.T) 
 		}
 		if next := w.residentAbuPetPractice(e); next.target <= 16 {
 			t.Errorf("the trained year beast should qualify for a higher safe practice stage, got target %d", next.target)
+		}
+		if withBean && (e.addExp.power != beanPower || e.addExp.secs <= 0 || e.char.AddExp != e.addExp.String() ||
+			w.countItem(e, noviceExperienceBean) != 0 || !strings.Contains(fmtMsgs(receipt.take()), "学习经验的能力提升了")) {
+			t.Errorf("missing native item use receipt or persisted character effect: %+v, saved effect %q, beans %d",
+				e.addExp, e.char.AddExp, w.countItem(e, noviceExperienceBean))
 		}
 		t.Logf("issued wind year beast reached Lv.%d through %d native encounters with %d pet knockdowns; next Abu target=%d",
 			yearBeast.Level, w.battleSeq, r.training.outcome.PetDowns, w.residentAbuPetPractice(e).target)

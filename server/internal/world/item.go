@@ -13,9 +13,8 @@ import (
 
 // Item 是一件道具的实例。能力值在产生时从道具定义的 [最小, 最大] 里随机取（ITEM_getRandomValue）。
 type Item struct {
-	AngelMissionID int64              `json:"angelMissionId,omitempty"`
-	ID             int                `json:"id"`
-	Mods           [data.ModCount]int `json:"m"`
+	ID   int                `json:"id"`
+	Mods [data.ModCount]int `json:"m"`
 	// Resist stores the item's rolled poison, paralysis, sleep, stone, drunk and confusion modifiers.
 	Resist *[6]int `json:"resist,omitempty"`
 	// InlaidDamage records the fixed damage and protection totals after socketing.
@@ -38,6 +37,8 @@ type Item struct {
 	Inlay string  `json:"inlay,omitempty"`
 	Memo  string  `json:"memo,omitempty"`
 	Magic *[2]int `json:"magic,omitempty"`
+	// Preserve the assignment on items saved while the summon server is rolled back.
+	AngelMissionID int64 `json:"angelMissionId,omitempty"`
 
 	// GMSV omits an empty ITEM_ARGUMENT from saves, so a reload restores the template argument.
 	inlayArgumentCleared bool

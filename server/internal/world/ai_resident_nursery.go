@@ -603,9 +603,38 @@ func (w *World) stepResidentPetPractice(e *entity) bool {
 			r.practicePet, e.pets.Battle = pet, slot
 			w.petsChanged(e)
 		}
+		if pet.TempNo >= 901 && pet.TempNo <= 904 && w.useResidentYearBeastExperienceBean(e) {
+			return true
+		}
 		w.walkResidentPracticeArea(e, anchor, area.Index)
 	}
 	return true
+}
+
+const noviceExperienceBean = 26143 // 新手豆
+
+func (w *World) useResidentYearBeastExperienceBean(e *entity) bool {
+	if e.busy() || e.window != nil || e.isFollower() {
+		return false
+	}
+	def := w.game.Items[noviceExperienceBean]
+	if def == nil || def.UseFunc != "ITEM_Addexp" || def.Field == 1 {
+		return false
+	}
+	power := argNum(def.Argument, "增", 0)
+	minutes := argNum(def.Argument, "分", 0)
+	if power <= 0 || minutes <= 0 || minutes >= 172800 ||
+		e.addExp.secs > 0 && e.addExp.power >= power {
+		return false
+	}
+	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+		if item := e.inv[slot]; item != nil && item.ID == def.ID && !item.QuestReward {
+			w.useAddExp(e, slot, def, nil)
+			w.recordAIProfile(e.aiActor, "道具使用", "年兽带练时使用"+def.Name)
+			return true
+		}
+	}
+	return false
 }
 
 func (w *World) recordResidentBabyGrowth(e *entity, p *Pet, before int) {
