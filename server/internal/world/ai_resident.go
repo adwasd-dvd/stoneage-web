@@ -309,6 +309,9 @@ func (w *World) stepAIResident(e *entity) {
 	if w.aiActors.adaptiveTraining && w.stepResidentCommittedAbuPractice(e) {
 		return
 	}
+	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && w.prepareResidentGuardianSlot(e) {
+		return
+	}
 	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && e.char.Level >= 90 &&
 		e.char.Trans == 0 && !(e.eventDone(40) && e.eventDone(39) && e.eventDone(46) && e.eventDone(42)) && r.script == nil && e.party == nil &&
 		!residentHasFreight(e) {
