@@ -29,6 +29,7 @@ func (m learnedHandInModel) Reply(_ context.Context, instructions, input string)
 func TestResidentLearnsNativeAdultRiteHandoff(t *testing.T) {
 	w, db, game := setup(t)
 	var route, workflow learnedAssistRoute
+	var alternateStart assistRoutePoint
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 2); err != nil {
 			t.Error(err)
@@ -76,6 +77,33 @@ func TestResidentLearnsNativeAdultRiteHandoff(t *testing.T) {
 		if len(workflow.Approach) != 4 || workflow.Approach[0].start() != (assistRoutePoint{100, 509, 592}) ||
 			workflow.Approach[3].Entrance.Action != "gate" || workflow.Approach[3].Landing.Floor != 10204 {
 			t.Errorf("resident did not retain the three fixed entrances and the native hall gate: %d legs", len(workflow.Approach))
+		}
+		if len(workflow.Approach) != 0 {
+			primary := workflow.Approach[0]
+			start := primary.start()
+			alternateStart = learnedRouteTestNeighbor(w, start, primary.Trace)
+			direction := slices.Index(MOVE[:], [2]int{start.X - alternateStart.X, start.Y - alternateStart.Y})
+			if alternateStart.Floor != start.Floor || direction < 0 {
+				t.Error("missing a second legal entrance route on the original map")
+			} else {
+				w.placeOnFloor(e, alternateStart.Floor, alternateStart.X, alternateStart.Y, direction)
+				e.stepTokens = 2
+				w.movePlayer(e, e.x, e.y, direction)
+				if (assistRoutePoint{e.floor, e.x, e.y}) != start {
+					t.Error("the alternate start cannot enter the witnessed path")
+				} else {
+					alternate := workflow
+					alternate.Approach = slices.Clone(workflow.Approach)
+					alternate.Approach[0].Trace = append([]assistRouteMove{{From: alternateStart, Through: start, To: start}}, primary.Trace...)
+					first := alternate.Workflow[0]
+					plan, found := first.Action.reviewedAction(first.GuardArrival != nil)
+					if !found || !w.validWorkflowApproach(plan, first.Action, alternate.Approach, first.start()) {
+						t.Error("the alternate workflow approach must pass the original map validation")
+					} else {
+						w.storeAssistJourney(e, alternate)
+					}
+				}
+			}
 		}
 		w.removeAIActor(profile)
 	})
@@ -128,7 +156,8 @@ func TestResidentLearnsNativeAdultRiteHandoff(t *testing.T) {
 		if entry := w.learnedJourneys[route.ID]; entry.Activity == nil || *entry.Activity != *route.Activity {
 			t.Error("reviewed native action did not survive reload")
 		}
-		if entry := w.learnedJourneys[workflow.ID]; len(entry.Workflow) != 3 || len(entry.Approach) != 4 {
+		if entry := w.learnedJourneys[workflow.ID]; len(entry.Workflow) != 3 || len(entry.Approach) != 4 ||
+			len(entry.OtherApproaches) != 1 || entry.OtherApproaches[0][0].start() != alternateStart {
 			t.Error("complete resident workflow did not survive reload")
 		}
 	})
@@ -336,7 +365,7 @@ func TestResidentLearnsNativeAdultRiteHandoff(t *testing.T) {
 	}) {
 		t.Fatal("the complete resident workflow is not available as one player script")
 	}
-	play := func(untilAccepted bool) {
+	play := func(player int, untilAccepted bool) {
 		w.AssistTaskControl(player, proto.AssistTaskControl{ID: workflow.ID, Action: "start"})
 		w.Do(func() {
 			e := w.players[player]
@@ -364,9 +393,25 @@ func TestResidentLearnsNativeAdultRiteHandoff(t *testing.T) {
 			}
 		})
 	}
-	play(true)
+	play(player, true)
 	w.AssistTaskControl(player, proto.AssistTaskControl{Action: "stop"})
-	play(false)
+	play(player, false)
+	w.Leave(player, connection)
+
+	alternate := newChar(t, db, "learned-adult-alternate", alternateStart.Floor, alternateStart.X, alternateStart.Y)
+	alternate.Level = 30
+	connection = &fakeClient{}
+	w.Enter(alternate, connection)
+	otherPlayer := int(alternate.ID)
+	w.AssistCatalog(otherPlayer)
+	entries, ok := find[*proto.AssistCatalog](connection.take())
+	if !ok || !slices.ContainsFunc(entries.Scripts, func(entry proto.AssistScript) bool {
+		return entry.ID == workflow.ID && entry.Reason == "" &&
+			strings.Contains(entry.Title, fmt.Sprintf("(%d,%d)", alternateStart.X, alternateStart.Y))
+	}) {
+		t.Fatal("a second witnessed start must offer the same task ID and the actual starting position")
+	}
+	play(otherPlayer, false)
 }
 
 func TestResidentLearnsNativeGoayaRoundTrip(t *testing.T) {

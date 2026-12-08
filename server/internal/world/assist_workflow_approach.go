@@ -235,10 +235,68 @@ func (w *World) heldWorkflowFeather(e *entity, leg learnedWorkflowTravel) (int, 
 	return -1, nil
 }
 
-func (w *World) validStoredWorkflowApproach(route learnedAssistRoute) bool {
+const learnedWorkflowOtherApproaches = 3
+
+func (w *World) restoreWorkflowApproaches(route *learnedAssistRoute) {
 	first := route.Workflow[0]
-	plan, ok := first.Action.reviewedAction(first.GuardArrival != nil)
-	return ok && w.validWorkflowApproach(plan, first.Action, route.Approach, first.start())
+	plan, _ := first.Action.reviewedAction(first.GuardArrival != nil)
+	primary, other := route.Approach, route.OtherApproaches
+	route.Approach, route.OtherApproaches = nil, nil
+	for _, approach := range append([][]learnedWorkflowTravel{primary}, other...) {
+		if len(approach) != 0 && w.validWorkflowApproach(plan, first.Action, approach, first.start()) {
+			route.keepWorkflowApproach(approach)
+		}
+	}
+	start := first.start()
+	if len(route.Approach) != 0 {
+		start = route.Approach[0].start()
+	}
+	route.Title = w.learnedWorkflowTitle(workflowPlanTitle(plan, first, route.Approach), start)
+}
+
+func (route *learnedAssistRoute) keepWorkflowApproach(approach []learnedWorkflowTravel) bool {
+	if len(approach) == 0 {
+		return false
+	}
+	if len(route.Approach) == 0 {
+		route.Approach = approach
+		return true
+	}
+	if sameWorkflowApproach(route.Approach, approach) {
+		if workflowApproachSteps(approach) < workflowApproachSteps(route.Approach) {
+			route.Approach = approach
+		}
+		return false
+	}
+	for i, saved := range route.OtherApproaches {
+		if sameWorkflowApproach(saved, approach) {
+			if workflowApproachSteps(approach) < workflowApproachSteps(saved) {
+				route.OtherApproaches = slices.Clone(route.OtherApproaches)
+				route.OtherApproaches[i] = approach
+			}
+			return false
+		}
+	}
+	if len(route.OtherApproaches) >= learnedWorkflowOtherApproaches {
+		return false
+	}
+	route.OtherApproaches = append(slices.Clone(route.OtherApproaches), approach)
+	return true
+}
+
+func sameWorkflowApproach(a, b []learnedWorkflowTravel) bool {
+	return a[0].startsAt(b[0].start()) && slices.EqualFunc(a, b, func(old, next learnedWorkflowTravel) bool {
+		return old.Entrance == next.Entrance && old.Landing == next.Landing &&
+			old.Feather == next.Feather && old.GateApproach == next.GateApproach && old.EncounterItem == next.EncounterItem
+	})
+}
+
+func workflowApproachSteps(approach []learnedWorkflowTravel) int {
+	steps := 0
+	for _, leg := range approach {
+		steps += len(leg.Trace)
+	}
+	return steps
 }
 
 func (w *World) validWorkflowApproach(plan activities.Plan, action learnedAssistActivity, legs []learnedWorkflowTravel, first assistRoutePoint) bool {
@@ -301,6 +359,17 @@ func (w *World) walkResidentWorkflowEntrance(e *entity, plan activities.Plan, st
 	}
 }
 
+func (route learnedAssistRoute) workflowApproachFor(trip *learnedWorkflowTravel) []learnedWorkflowTravel {
+	for _, alternate := range route.OtherApproaches {
+		for i := range alternate {
+			if &alternate[i] == trip {
+				return alternate
+			}
+		}
+	}
+	return route.Approach
+}
+
 func (w *World) playerLearnedApproach(e *entity, plan activities.Plan, route *learnedAssistRoute) (*learnedWorkflowTravel, activities.Step, int, string) {
 	if e.party != nil {
 		return nil, activities.Step{}, -1, ""
@@ -310,21 +379,33 @@ func (w *World) playerLearnedApproach(e *entity, plan activities.Plan, route *le
 		step.Target.Action != "encounter" && step.Target.Action != "record" {
 		return nil, step, -1, ""
 	}
+	var blocked *learnedWorkflowTravel
+	blockedAt, blockedReason := -1, ""
 	for _, rejoin := range []bool{false, true} {
 		for i, leg := range route.Workflow {
-			if rejoin && i == 0 && step.Phase == "accept" {
+			if leg.Action.Phase != step.Phase || rejoin && i == 0 && step.Phase == "accept" {
 				continue
 			}
-			if leg.Action.Phase == step.Phase {
-				travel := leg.Travel
-				if i == 0 {
-					travel = route.Approach
+			approaches := [][]learnedWorkflowTravel{leg.Travel}
+			if i == 0 {
+				approaches = append([][]learnedWorkflowTravel{route.Approach}, route.OtherApproaches...)
+			}
+			for _, approach := range approaches {
+				entrance, at, reason := w.playerLearnedTravel(e, step, approach, rejoin)
+				if entrance == nil {
+					continue
 				}
-				if entrance, at, reason := w.playerLearnedTravel(e, step, travel, rejoin); entrance != nil {
-					return entrance, step, at, reason
+				if reason == "" {
+					return entrance, step, at, ""
+				}
+				if blocked == nil {
+					blocked, blockedAt, blockedReason = entrance, at, reason
 				}
 			}
 		}
+	}
+	if blocked != nil {
+		return blocked, step, blockedAt, blockedReason
 	}
 	return nil, step, -1, ""
 }
