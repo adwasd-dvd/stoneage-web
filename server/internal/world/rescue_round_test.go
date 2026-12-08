@@ -27,6 +27,10 @@ func TestRescuerWaitsForFollowingRound(t *testing.T) {
 				caller, helper := w.players[callerID], w.players[rescuerID]
 				caller.char.HP, helper.char.HP = -1, -1
 				caller.char.Vital, caller.char.Tgh = 100, 60
+				if departure == "flight" {
+					caller.pets.Battle = 0
+					caller.pets.Pets[0] = &Pet{Name: "原战宠", HP: 20, Level: 1, Vital: 500}
+				}
 				helper.pets.Battle = 0
 				helper.pets.Pets[0] = &Pet{Name: "救援战宠", HP: 20, Level: 1, Vital: 500, VariableAI: 10000}
 				foe := &battle.Fighter{Slot: battle.EnemySlot(0), HP: 100, MaxHP: 100, Atk: 20,
@@ -58,6 +62,9 @@ func TestRescuerWaitsForFollowingRound(t *testing.T) {
 				}
 				caller := w.players[callerID]
 				caller.fight.cmd = &battle.Command{Kind: battle.Guard}
+				if departure == "flight" {
+					caller.fight.petCmd = &battle.Command{Kind: battle.Guard}
+				}
 				w.tryResolve(room)
 				if room.turn != 1 || helper.fight == nil || helper.fight.rescuePending || room.b.F[1].HP != reserveHP {
 					t.Error("the round must finish without targeting or waiting for the rescuer")
@@ -69,6 +76,9 @@ func TestRescuerWaitsForFollowingRound(t *testing.T) {
 					t.Errorf("%s did not release both battle positions", departure)
 				}
 				if departure == "flight" {
+					if caller.pets.Battle != 0 || caller.pets.Pets[0].HP <= 1 {
+						t.Error("owner flight must preserve the active pet selection and surviving pet")
+					}
 					pos := w.elderPos(caller)
 					if caller.floor != pos.Floor || caller.x != pos.X || caller.y != pos.Y {
 						t.Error("a blown-away caller should return to the record point")
@@ -76,8 +86,16 @@ func TestRescuerWaitsForFollowingRound(t *testing.T) {
 				}
 			})
 			msgs := rescueClient.take()
-			if start, ok := find[*proto.BattleStart](msgs); !ok || start.MySlot != 1 {
+			start, ok := find[*proto.BattleStart](msgs)
+			if !ok || start.MySlot != 1 {
 				t.Fatalf("expected the rescuer to enter at the round boundary: %+v", msgs)
+			}
+			if departure == "flight" {
+				for _, fighter := range start.Fighters {
+					if fighter.Slot == 0 || fighter.Slot == 5 {
+						t.Errorf("departed character or pet in the rescuer's battle roster: %+v", fighter)
+					}
+				}
 			}
 			if _, ok := find[*proto.BattleTurn](msgs); ok {
 				t.Fatal("rescuer should not receive playback of the round before joining")

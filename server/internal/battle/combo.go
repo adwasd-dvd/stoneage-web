@@ -82,6 +82,7 @@ func (b *Battle) executeCombo(group []turnAction, cmds map[int]Command, ev *[]Ev
 			b.act(f, commands[i], ev)
 			b.afterAct(f, ev)
 			f.tickProfessionBoundary(ev)
+			b.withdrawPetsOfFlownPlayers(ev)
 			b.reviveKnockedOutPlayers(cmds, ev)
 			b.settleActionRewards(f, nil)
 		}

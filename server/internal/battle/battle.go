@@ -167,6 +167,9 @@ type Fighter struct {
 	AttackMin, AttackMax int
 
 	Escaped bool
+	// OwnerFlown keeps an exit caused by the owner being blown away
+	// distinct from a pet that fled on its own.
+	OwnerFlown bool
 	// Flown：被击飞（BENT_FLG_ULTIMATE，battle_event.c BATTLE_DamageSub）：一下伤害 ≥ 最大 HP × 1.2 + 20，或累计溢出的伤害（ultimate）达到该值，
 	// 算倒下而且直接离开战斗（世界层 flownHome / afterTurn）；雷尔（101813 / 101814）不会被击飞
 	Flown    bool
@@ -343,6 +346,8 @@ const (
 	Feint    Result = "feint" // 双重攻击的第一下虚招
 	Parried  Result = "parry"
 	Roared   Result = "roar" // A successful Roar has an attack animation but no damage.
+
+	WithdrawnForFlight Result = "ownerFlown"
 
 	AntBuried Result = "antBury"
 	// 守 / 光 / 镜的精灵：攻击无效、伤害变成回复、伤害反射给攻击者（Damage 是被反射的伤害，ActorHP 是攻击者剩下的 HP）
@@ -675,6 +680,7 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 	})
 
 	var ev []Event
+	b.withdrawPetsOfFlownPlayers(&ev)
 	b.settleActionRewards(nil, nil)
 	combos := b.planCombos(order, all)
 	for i := 0; i < len(order); {
@@ -704,6 +710,7 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 			}
 			i++
 		}
+		b.withdrawPetsOfFlownPlayers(&ev)
 		b.reviveKnockedOutPlayers(all, &ev)
 		b.settleActionRewards(actor, combined)
 	}
@@ -721,6 +728,23 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 		}
 	}
 	return ev
+}
+
+// BATTLE_UltimateExtra removes the active pet before the next action.
+// Keep its fighter for the owner's HP and loyalty settlement.
+func (b *Battle) withdrawPetsOfFlownPlayers(events *[]Event) {
+	for slot, owner := range b.F {
+		if owner == nil || !owner.Player || !owner.Flown || slot%SideOffset >= 5 {
+			continue
+		}
+		pet := b.F[slot+5]
+		if pet == nil || pet.Escaped || pet.Flown {
+			continue
+		}
+		pet.Escaped, pet.OwnerFlown = true, true
+		*events = append(*events, Event{Actor: pet.Slot, Kind: Flee, Target: -1, Guardian: -1,
+			Result: WithdrawnForFlight, HP: pet.HP, Dead: pet.HP <= 0})
+	}
 }
 
 func (b *Battle) reviveKnockedOutPlayers(cmds map[int]Command, ev *[]Event) {
