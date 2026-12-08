@@ -141,6 +141,27 @@ func (w *World) residentCampaignNeedsSale(e *entity, state residentDecisionState
 		state.Spendable < state.Reserve
 }
 
+func (w *World) residentCampaignGoalAllowed(e *entity, state residentDecisionState, goal, scriptID string, needsSupport bool) bool {
+	if !residentCampaignProfile(e) || e.char.Level >= 70 {
+		return true
+	}
+	switch goal {
+	case "train", "explore", "team", "rest", "build":
+		return true
+	case "pet", "craft":
+		return needsSupport
+	case "market":
+		return w.residentCampaignNeedsSale(e, state)
+	case "forage", "freight":
+		return state.Spendable < state.Reserve && state.ReviewShortfall > 0
+	case "script":
+		program := w.aiActors.scripts[scriptID]
+		return program != nil && (program.Category == "练级" || needsSupport && program.Category == "抓宠")
+	default:
+		return false
+	}
+}
+
 func (w *World) chooseResidentIntent(e *entity) {
 	r := e.aiActor.resident
 	now := w.now()
@@ -459,6 +480,18 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		ranking[i] = bid
 	}
 	slices.SortStableFunc(ranking[:len(choices)], func(a, b residentBid) int { return cmp.Compare(b.Rate, a.Rate) })
+	if residentCampaignProfile(e) && e.char.Level < 70 {
+		needsSupport := w.residentTrainingSupportNeed(e) != nil
+		count := 0
+		for _, bid := range ranking[:len(choices)] {
+			if !w.residentCampaignGoalAllowed(e, state, bid.Goal, bid.Script, needsSupport) {
+				continue
+			}
+			ranking[count] = bid
+			count++
+		}
+		clear(ranking[count:])
+	}
 	return ranking
 }
 
