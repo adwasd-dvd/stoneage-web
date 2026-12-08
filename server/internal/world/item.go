@@ -37,9 +37,19 @@ type Item struct {
 	Inlay string  `json:"inlay,omitempty"`
 	Memo  string  `json:"memo,omitempty"`
 	Magic *[2]int `json:"magic,omitempty"`
+
+	// GMSV omits an empty ITEM_ARGUMENT from saves, so a reload restores the template argument.
+	inlayArgumentCleared bool
 }
 
 func (it *Item) count() int { return max(1, it.Pile) }
+
+func (it *Item) argument(def *data.ItemDef) string {
+	if it.Arg != "" || it.inlayArgumentCleared {
+		return it.Arg
+	}
+	return def.Argument
+}
 
 // inventory 是 9 个装备位 + 45 格道具栏（_NEW_ITEM_ 三页），下标见 data.Slot*。
 type inventory [data.ItemSlots]*Item
@@ -168,11 +178,12 @@ func (w *World) equipMods(items []*Item, base [5]int, profession int, pet bool, 
 		if offhand && offhandScale == 0 {
 			continue
 		}
+		arg := it.argument(def)
 		for i := range mods {
 			v := it.Mods[i]
 			if offhand {
 				v = v * offhandScale / 100
-			} else if i < len(base) && strings.Contains(def.Argument, keys[i]) {
+			} else if i < len(base) && strings.Contains(arg, keys[i]) {
 				v = base[i] * v / 100
 			}
 			mods[i] += v
@@ -217,10 +228,7 @@ func (combat *equipmentCombatBonuses) addMagic(it *Item, def *data.ItemDef) {
 	if def.AttachFunc != "ITEM_MagicEquitWear" && def.AttachFunc != "ITEM_P_MagicEquitWear" && def.AttachFunc != "ITEM_MagicResist" {
 		return
 	}
-	arg := def.Argument
-	if it.Arg != "" {
-		arg = it.Arg
-	}
+	arg := it.argument(def)
 	amount := func(key string) int {
 		raw, _ := data.ArgField(arg, key)
 		value := data.Atoi(raw)
@@ -387,6 +395,7 @@ func invItem(slot int, it *Item, def *data.ItemDef) proto.InvItem {
 func itemParams(def *data.ItemDef, it *Item, scale int) string {
 	names := [data.ModCount]string{"攻", "防", "敏", "体", "气", "运", "魅", "回避", "必杀"}
 	keys := []string{"攻", "防", "敏", "体", "气", "运", "魅", "回"}
+	arg := it.argument(def)
 	var parts []string
 	for i, v := range it.Mods {
 		v = v * scale / 100
@@ -394,7 +403,7 @@ func itemParams(def *data.ItemDef, it *Item, scale int) string {
 			continue
 		}
 		s := fmt.Sprintf("%s%+d", names[i], v)
-		if scale == 100 && i < len(keys) && strings.Contains(def.Argument, keys[i]) {
+		if scale == 100 && i < len(keys) && strings.Contains(arg, keys[i]) {
 			s += "%"
 		}
 		parts = append(parts, s)

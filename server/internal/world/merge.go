@@ -566,6 +566,8 @@ func (w *World) inslay(e *entity, base, gem, most int) bool {
 	if gdef.MagicID > 0 {
 		bit.Magic = &[2]int{gdef.MagicID, gdef.MagicMP}
 	}
+	bit.Arg = git.argument(gdef)
+	bit.inlayArgumentCleared = bit.Arg == ""
 	magic := ""
 	id := bdef.MagicID
 	if bit.Magic != nil {
