@@ -403,24 +403,20 @@ func (w *World) residentBabyForPractice(e *entity) int {
 }
 
 func (w *World) residentPetPracticeTarget(e *entity, pet *Pet) int {
-	// The four issued horse year-beasts are campaign investments. First bring
-	// them to a safe battle-ready level; then keep investing when measured
-	// growth forecasts beat the current battle pet at Lv.140. Stop at the
-	// character's level so their practice area never asks them to outlevel the
-	// resident they are accompanying.
+	// The four issued horse year-beasts are explicit campaign investments.
+	// First reach Lv16, then continue to a practical Lv25 milestone even if a
+	// veteran currently wins. Once a supervised session is underway, keep the
+	// year-beast in practice up to the resident's level. This lets its real
+	// growth catch up without sending an unready pet to the veteran's route.
 	if pet != nil && pet.Trans == 0 && pet.TempNo >= 901 && pet.TempNo <= 904 &&
 		e.char.Level >= 15 && petMaxLevel(pet) >= 16 {
 		if pet.Level < 16 {
 			return 16
 		}
-		active := w.petAt(e, e.pets.Battle)
-		if active == nil || active == pet {
+		if active := w.petAt(e, e.pets.Battle); active == pet && e.aiActor.resident.practicePet == pet {
 			return min(e.char.Level, petMaxLevel(pet))
 		}
-		candidate, current := w.residentPetForecast(pet).At140, w.residentPetForecast(active).At140
-		if candidate != nil && current != nil && candidate.trainingValue()*100 >= current.trainingValue()*105 {
-			return min(e.char.Level, petMaxLevel(pet))
-		}
+		return min(min(25, e.char.Level), petMaxLevel(pet))
 	}
 	if e.char.Level < 43 || pet.Level < 6 || petMaxLevel(pet) < 16 || !measuredResidentGrowth(pet) {
 		return 6

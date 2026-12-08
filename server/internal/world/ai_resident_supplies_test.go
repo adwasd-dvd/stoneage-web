@@ -600,8 +600,8 @@ func testResidentIssuedYearBeastPractice(t *testing.T, withBean bool) {
 			t.Errorf("issued year beast should be selected for supervised practice, got slot %d want %d", selected, slot)
 		}
 		yearBeast.Level = 16
-		if target := w.residentPetPracticeTarget(e, yearBeast); target <= 16 {
-			t.Errorf("issued year beast with a stronger Lv.140 forecast should continue beyond Lv.16, target=%d", target)
+		if target := w.residentPetPracticeTarget(e, yearBeast); target < 25 {
+			t.Errorf("issued year beast should continue to the practical Lv.25 milestone, target=%d", target)
 		}
 		if selected := w.residentBabyForPractice(e); selected != slot {
 			t.Errorf("underleveled issued year beast should remain selected after Lv.16, got slot %d want %d", selected, slot)
