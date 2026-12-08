@@ -329,6 +329,14 @@ func (w *World) stepAIResident(e *entity) {
 		}
 		// Both cave trips land in Kikaka. Keep the chosen quest through its
 		// first native conversation instead of bidding for unrelated travel.
+		if quest == "ruri-cave" && !e.eventNow(event) && !r.returning && !e.busy() {
+			if e.floor == 3400 && w.walkPublicResidentExitWithin(e, aiWaypoint{x: 60, y: 40, exitFloor: 200}, "从奇喀喀北门前往东方小屋", 0) {
+				return
+			}
+			if e.floor == 200 && w.runResidentScoredAction(e, residentBid{Goal: "quest", Quest: quest}) {
+				return
+			}
+		}
 		if e.floor == 3400 && quest == "hekisei-cave" && !e.eventNow(event) &&
 			!r.returning && !e.busy() && w.pursueResidentActivity(e, quest) {
 			return
@@ -350,7 +358,7 @@ func (w *World) stepAIResident(e *entity) {
 			!r.returning && !e.busy() && w.runResidentScoredAction(e, residentBid{Goal: "quest", Quest: quest}) {
 			return
 		}
-		if quest == "hekisei-cave" && e.floor == 5000 && e.eventNow(event) &&
+		if quest == "hekisei-cave" && (e.floor == 3400 || e.floor == 5000 || e.floor == 31301 || e.floor == 31302) && e.eventNow(event) &&
 			!w.hasItem(e, 2767) && !w.hasItem(e, 2769) && !r.returning && !e.busy() &&
 			w.runResidentScoredAction(e, residentBid{Goal: "quest", Quest: quest}) {
 			return
