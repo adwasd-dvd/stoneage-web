@@ -634,6 +634,44 @@ func TestPlayerPetSarsBattleCommand(t *testing.T) {
 	t.Fatal("normal pet command never produced a native poison tick")
 }
 
+func TestSourceUnregisteredPetSkillsStayIdle(t *testing.T) {
+	w, db, game := setup(t)
+	c, client := petOwner(t, w, db, "unregistered pet skills", 60, 100)
+	id := int(c.ID)
+	petIndex := givePet(t, w, id, petEnemy(t, game, 1), 50)
+	const target = battle.SideOffset
+	w.Do(func() {
+		e := w.players[id]
+		e.pets.Battle = petIndex
+		p := w.petAt(e, petIndex)
+		p.Skills[0], p.Skills[1], p.Skills[2], p.Skills[3], p.VariableAI = 642, 643, 650, 1, 10000
+		enemy := &battle.Fighter{Slot: target, Level: 1, HP: 30000, MaxHP: 30000, Tactics: "wa:1"}
+		enemy.Skills[0] = game.Battle.Skills[502]
+		w.startBattleWith(e, []*battle.Fighter{enemy}, nil, func(string, []*entity) {})
+	})
+	if _, ok := find[*proto.BattleStart](client.take()); !ok {
+		t.Fatal("battle did not start")
+	}
+	for i := 0; i < 4; i++ {
+		w.BattleCommand(id, "guard", -1, -1)
+		w.BattlePetCommand(id, i, target)
+		turn, ok := find[*proto.BattleTurn](client.take())
+		if !ok {
+			t.Fatal("an unsupported command must still let the turn resolve")
+		}
+		var normalAttack bool
+		for _, ev := range turn.Events {
+			if (ev.Actor == 5 && i < 3 || ev.Actor == target) && (ev.Kind != "none" || ev.Damage != 0) {
+				t.Fatalf("turn %d: unregistered skill acted: %+v", i, ev)
+			}
+			normalAttack = normalAttack || ev.Actor == 5 && ev.Kind == "attack" && ev.Target == target
+		}
+		if i == 3 && !normalAttack {
+			t.Fatalf("the following valid normal attack was lost: %+v", turn.Events)
+		}
+	}
+}
+
 func TestPlayerPetWaterHealingBattleCommand(t *testing.T) {
 	w, db, g := setup(t)
 	enemy := petEnemy(t, g, 1)

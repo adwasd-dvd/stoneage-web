@@ -64,6 +64,27 @@ func TestSkillNoCounterMercyUnregistered(t *testing.T) {
 	}
 }
 
+func TestOriginalUnregisteredPetAndEnemySkills(t *testing.T) {
+	for _, name := range []string{"PETSKILL_Awaken", "PETSKILL_Temptation", "PETSKILL_Intensify", "PETSKILL_Upinslay", "PETSKILL_CallBus"} {
+		e := bigFoe(EnemySlot(0))
+		b, pet := skillBattle(3, e)
+		for _, ev := range petUse(b, &data.Skill{Func: name}, e.Slot) {
+			if ev.Actor == pet.Slot && ev.Kind != None {
+				t.Errorf("unregistered %s acted: %+v", name, ev)
+			}
+		}
+	}
+	en := bigFoe(EnemySlot(0))
+	en.Tactics = "wa:1"
+	en.Skills[0] = &data.Skill{Func: "ENEMYSKILL_EnemyHELP", ID: 502}
+	b, _ := skillBattle(3, en)
+	for _, ev := range b.Resolve(map[int]Command{0: {Kind: Guard}, 5: {Kind: Guard}}) {
+		if ev.Actor == en.Slot && ev.Kind != None {
+			t.Fatalf("enemy skill 502 turned into a real action: %+v", ev)
+		}
+	}
+}
+
 // 回旋攻击打目标那一整排；撕裂伤口打满血的对手没有伤害。
 func TestGyrateAndTear(t *testing.T) {
 	a, c := foe(15), foe(16)
