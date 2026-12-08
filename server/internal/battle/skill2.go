@@ -41,10 +41,12 @@ const (
 
 // unregistered 是 petskill.txt 里写了、但 PETSKILL_functbl 没有的函数名（PETSKILL_Use 失败，什么也不做）。
 // petskill2.txt 新出现的进化、挑衅反击、食物化、偷窃T改、黏液攻击、魔幻之术、骑乘术、增时等也都没有登记。
+// 技能 502 写成 EnemyHELP，原版回调表里的 EnemyHelp 区分大小写。
 var unregistered = map[string]bool{"PETSKILL_MpDamage2": true, "PETSKILL_deadattack": true, "PETSKILL_Relifeact": true,
 	"PETSKILL_SelfExplodeAttack": true, "PETSKILL_BecomeEatting": true, "PETSKILL_Evolution": true, "PETSKILL_ProvokeFight": true,
 	"PETSKILL_Becomefood": true, "PETSKILL_FixBecomefood": true, "PETSKILL_Steal2": true, "PETSKILL_Mucus": true, "PETSKILL_Take": true,
-	"PETSKILL_Ride": true, "PETSKILL_Additemtime": true}
+	"PETSKILL_Ride": true, "PETSKILL_Additemtime": true, "ENEMYSKILL_EnemyHELP": true,
+	"PETSKILL_Awaken": true, "PETSKILL_Temptation": true, "PETSKILL_Intensify": true, "PETSKILL_Upinslay": true, "PETSKILL_CallBus": true}
 
 // dexBonus 是束缚 / 风之吹息加在敏捷上的量（Other_DefcharWorkInt：以耐力为底，原版的笔误）。
 func (f *Fighter) dexBonus() int {
