@@ -863,7 +863,9 @@ func (w *World) endMember(e *entity, win int) string {
 	pvp := ft.room.pvp
 	if !pvp && ft.room.npc == nil && !ft.b.DuelPointBattle && e.aiActor != nil && e.aiActor.resident != nil {
 		if run := e.aiActor.resident.script; run != nil && res.Result != "lose" {
-			run.battlesCompleted++
+			if res.Result == "win" || !run.isPatrolEncounter(ft.room.practiceArea) {
+				run.battlesCompleted++
+			}
 		}
 	}
 	c := &e.char

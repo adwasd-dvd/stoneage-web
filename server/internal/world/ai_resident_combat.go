@@ -204,7 +204,7 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 				return !w.nativeActivityNeedsEncounter(e, plan, room.practiceArea)
 			}
 		}
-		return true
+		return !run.isPatrolEncounter(room.practiceArea)
 	}
 	if r.returning && e.party == nil && room.practiceArea != nil &&
 		w.residentRecentTrainingDanger(e, r.training.known[room.practiceArea.Index]) {
