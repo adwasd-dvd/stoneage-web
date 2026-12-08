@@ -14,6 +14,7 @@ const adultRiteHall = 10204
 const adultRiteBagSlots = 15
 const heroIslandRescuePlan = "hero-island-rescue"
 const heroFireStonePlan = "hero-fire-stone"
+const heroFourStonesPlan = "hero-four-stones"
 
 var residentHekiseiScript = activities.Script{
 	ID: "native-hekisei-cave", Title: "碧青洞窟", Category: "任务",
@@ -43,6 +44,12 @@ var residentHeroFireStoneScript = activities.Script{
 	ID: "native-hero-fire-stone", Title: "炎之圣石", Category: "任务",
 	Purpose: "向泰坦队员换钥匙，搭原生航线到考古家处换炎之圣石",
 	Code:    [][]string{{"activity", heroFireStonePlan}},
+}
+
+var residentHeroFourStonesScript = activities.Script{
+	ID: "native-hero-four-stones", Title: "四圣石交付", Category: "任务",
+	Purpose: "将四圣石交给海底宫殿的萨姆吉尔，按原生规则领取金格萨贝鲁",
+	Code:    [][]string{{"activity", heroFourStonesPlan}},
 }
 
 var residentHeroShellScript = activities.Script{
@@ -344,6 +351,10 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 				step.Phase = "submit"
 			}
 		}
+	}
+	if ok && step.Blocked == "" && plan.ID == heroFourStonesPlan &&
+		(w.countItem(e, 18556) > 1 || w.countItem(e, 18557) > 1 || w.countItem(e, 18559) > 1) {
+		step.Blocked = "萨姆吉尔会收走全部同类岩、涛、岚之圣石，请各只携带一颗"
 	}
 	if ok && step.Blocked == "" && slices.Contains(step.RecordFrom, e.floor) && w.canRecallForActivity(e, plan) {
 		step.Target = activities.Route{Floor: e.floor, Action: "record"}

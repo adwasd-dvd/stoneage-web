@@ -122,5 +122,5 @@ func (w *World) playerCaveCampaignStep(e *entity, plan activities.Plan) activiti
 		return activities.Step{Task: "使用背包里的羽毛前往奇喀喀村",
 			Target: activities.Route{Floor: e.floor, To: 3400, Action: caveDepartureFeather}}
 	}
-	return activities.Step{Blocked: playerAssistUnavailable(e, plan)}
+	return activities.Step{Blocked: w.playerAssistUnavailable(e, plan)}
 }

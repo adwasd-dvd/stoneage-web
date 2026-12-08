@@ -91,6 +91,8 @@ func (w *World) describeAssistQuestStep(e *entity, plan activities.Plan, entry *
 	step, ok := w.playerActivityStep(e, plan)
 	if ok && plan.ID == heroFireStonePlan && entry.GoldBudget > 0 && e.floor != 2000 && e.floor != 6000 {
 		entry.Ticket = "前往" + w.assistFloorName(2000) + "的精灵羽毛（消耗 1 张）"
+	} else if ok && plan.ID == heroFourStonesPlan && entry.GoldBudget > 0 {
+		entry.Ticket = "前往" + w.assistFloorName(1000) + "的精灵羽毛（消耗 1 张）"
 	} else if ok && step.Target.Action == "feather" {
 		entry.Ticket = "前往" + w.assistFloorName(step.Target.To) + "的精灵羽毛（消耗 1 张）"
 	} else if ok && (step.Target.Action == caveDepartureFeather ||
@@ -101,7 +103,7 @@ func (w *World) describeAssistQuestStep(e *entity, plan activities.Plan, entry *
 	case w.nativeActivityComplete(e, plan):
 		entry.Reason = "这个角色已经完成任务"
 	case !ok:
-		entry.Reason = playerAssistUnavailable(e, plan)
+		entry.Reason = w.playerAssistUnavailable(e, plan)
 	case step.Blocked != "":
 		entry.Reason = step.Blocked
 	default:

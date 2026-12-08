@@ -19,6 +19,10 @@ type learnedAssistActivity struct {
 
 func learnedActivityForStep(plan activities.Plan, step activities.Step) (learnedAssistActivity, bool) {
 	route := step.Target
+	// These exchanges require material confirmation in the native task entry.
+	if plan.ID == heroFireStonePlan || plan.ID == heroFourStonesPlan {
+		return learnedAssistActivity{}, false
+	}
 	if plan.Reward.SpendPet != 0 || route.Action != "exchange" || route.NPC == "" || step.CleanEvent {
 		return learnedAssistActivity{}, false
 	}
@@ -235,7 +239,7 @@ func (w *World) playerLearnedActivityStep(e *entity, ref learnedAssistActivity, 
 	}
 	step, ok := w.playerActivityStep(e, plan)
 	if !ok {
-		return plan, step, playerAssistUnavailable(e, plan)
+		return plan, step, w.playerAssistUnavailable(e, plan)
 	}
 	current, learnable := learnedActivityForStep(plan, step)
 	if guard {
