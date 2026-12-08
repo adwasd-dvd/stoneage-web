@@ -11,6 +11,66 @@ import (
 	"sa/server/internal/proto"
 )
 
+func TestNativeEquipmentDragRequiresInventoryBetweenSlots(t *testing.T) {
+	w, db, _ := setup(t)
+	c, client := petOwner(t, w, db, "equipment drag", 80, 100)
+	id := int(c.ID)
+	const bag = data.EquipSlots
+	const first, second = data.SlotDeco1, data.SlotDeco2
+	giveItem(w, id, 1975)
+	w.ItemMove(id, bag, first)
+
+	check := func(wantMessage string, wantFirst, wantSecond int) {
+		t.Helper()
+		if wantMessage != "" {
+			messages := client.take()
+			rejection, _ := find[*proto.ChatMsg](messages)
+			inventory, _ := find[*proto.Inventory](messages)
+			if rejection == nil || rejection.Text != wantMessage || inventory == nil {
+				t.Fatalf("missing refusal or inventory refresh, expected %q", wantMessage)
+			}
+		}
+		w.Do(func() {
+			e := w.players[id]
+			for slot, want := range map[int]int{first: wantFirst, second: wantSecond} {
+				for _, inv := range []*inventory{e.inv, parseInventory(e.char.Items)} {
+					got := 0
+					if it := inv[slot]; it != nil {
+						got = it.ID
+					}
+					if got != want {
+						t.Errorf("slot %d contains item %d, want %d", slot, got, want)
+					}
+				}
+			}
+		})
+	}
+
+	client.take()
+	w.ItemMove(id, first, second)
+	check("无法移动该项物品。", 1975, 0)
+	w.ItemMove(id, first, bag)
+	check("", 0, 0)
+	w.ItemMove(id, bag, second)
+	check("", 0, 1975)
+
+	giveItem(w, id, 1350)
+	w.ItemMove(id, bag, first)
+	check("", 1350, 1975)
+	w.Leave(id, client)
+	if !w.Flush(3 * time.Second) {
+		t.Fatal("could not save equipped items")
+	}
+	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(saved, client)
+	client.take()
+	w.ItemMove(id, second, first)
+	check("无法交换此两项物品。", 1350, 1975)
+}
+
 func TestNativePetLevelRingsOnEquipmentAndReload(t *testing.T) {
 	w, db, game := setup(t)
 	const bag = data.EquipSlots
