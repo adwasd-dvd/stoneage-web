@@ -2,6 +2,7 @@ package world
 
 import (
 	"strings"
+	"time"
 
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
@@ -26,21 +27,31 @@ func noHelpFloor(floor int) bool {
 func (w *World) BattleHelp(charID int, on bool) {
 	w.Do(func() {
 		e := w.players[charID]
-		if e == nil || e.fight == nil || e.fight.room.pvp || noHelpFloor(e.floor) {
-			return
-		}
-		room := e.fight.room
-		room.help = on
-		msg := e.name + " 在求救！"
-		if !on {
-			msg = e.name + " 决定拒绝帮助。"
-		}
-		for _, m := range room.members {
-			m.client.Send(&proto.HelpFlag{On: on})
-			w.sysMsg(m, msg, colorYellow)
-			w.broadcastMark(m)
-		}
+		w.setBattleHelp(e, on)
 	})
+}
+
+func (w *World) setBattleHelp(e *entity, on bool) bool {
+	if e == nil || e.fight == nil || e.fight.room.pvp || noHelpFloor(e.floor) {
+		return false
+	}
+	room := e.fight.room
+	room.help = on
+	if on {
+		e.aiHelpCallUntil = w.now().Add(20 * time.Second)
+	} else {
+		e.aiHelpCallUntil = time.Time{}
+	}
+	msg := e.name + " 在求救！"
+	if !on {
+		msg = e.name + " 决定拒绝帮助。"
+	}
+	for _, m := range room.members {
+		m.client.Send(&proto.HelpFlag{On: on})
+		w.sysMsg(m, msg, colorYellow)
+		w.broadcastMark(m)
+	}
+	return true
 }
 
 // JoinBattle 是 lssproto_JB_recv → BATTLE_RescueTry。
@@ -119,19 +130,60 @@ func (w *World) rescueEntry(e, target *entity) {
 		return
 	}
 	w.joinRoom(room, e, slot)
-	w.sendBattleStart(e, room.field, 0)
-	e.client.Send(&proto.HelpFlag{On: room.help})
-	join := &proto.BattleJoin{}
-	for _, s := range []int{slot, slot + 5} {
-		if f := room.b.F[s]; f != nil {
-			join.Fighters = append(join.Fighters, w.fighterInfo(room, f))
+	e.fight.rescuePending = true
+	w.broadcastMark(e)
+}
+
+// rescueDepartures matches BATTLE_OnlyRescue: when only newly arrived rescuers
+// are alive, the downed participants leave before the next round.
+func (r *battleRoom) rescueDepartures(waiting []int) []*entity {
+	if len(waiting) == 0 {
+		return nil
+	}
+	var liveRescue bool
+	var downed []*entity
+	for _, m := range r.members {
+		ft := m.fight
+		f := r.b.F[ft.slot]
+		if ft.rescuePending {
+			liveRescue = liveRescue || f.Alive()
+		} else if f.Alive() {
+			return nil
+		} else if !f.Escaped && !f.Flown {
+			downed = append(downed, m)
 		}
 	}
+	if liveRescue {
+		return downed
+	}
+	return nil
+}
+
+func (w *World) activateBattleRescues(room *battleRoom) {
+	var arrived, current []*entity
 	for _, m := range room.members {
-		if m != e {
-			m.client.Send(join)
+		if m.fight.rescuePending {
+			m.fight.rescuePending = false
+			arrived = append(arrived, m)
+		} else {
+			current = append(current, m)
 		}
+	}
+	if len(arrived) == 0 {
+		return
+	}
+	join := &proto.BattleJoin{}
+	for _, m := range arrived {
+		w.sendBattleStart(m, room.field, 0, room.baseMode())
+		m.client.Send(&proto.HelpFlag{On: room.help})
+		for _, slot := range []int{m.fight.slot, m.fight.slot + 5} {
+			if f := room.b.F[slot]; f != nil {
+				join.Fighters = append(join.Fighters, w.fighterInfo(room, f))
+			}
+		}
+	}
+	for _, m := range current {
+		m.client.Send(join)
 	}
 	w.sendWatchers(room, join)
-	w.broadcastMark(e)
 }

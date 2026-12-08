@@ -140,13 +140,15 @@ func (w *World) petShopWindow(p, n *entity, num, sel, rel int) {
 		if !pool {
 			return
 		}
-		page := rel + sel
+		lastPage := max(0, len(p.pets.Pool)-1) / poolPerPage
+		page := clamp(rel+sel, 0, lastPage)
 		buttons, text := w.drawPetList(p, page)
 		w.sendWindow(p, n, "select", buttons, seqPetShopDrawSelect, text)
 		rel = page
 	case 10: // NPC_PetDate3：领回哪一只
 		idx := rel*poolPerPage + sel - 1
-		if idx < 0 || idx >= len(p.pets.Pool) {
+		if sel < 1 || sel > poolPerPage || idx < 0 || idx >= len(p.pets.Pool) {
+			w.petShopWindow(p, n, 9, 0, rel)
 			return
 		}
 		w.sendWindow(p, n, "message", BtnYesNo, seqPetShopAskDraw, fmt.Sprintf("\n领回[%s]", p.pets.Pool[idx].displayName()))
@@ -227,12 +229,14 @@ func (w *World) petShopReply(p, n *entity, win *npcWindow, button int, text stri
 		}
 	case seqPetShopDrawSelect:
 		switch {
-		case button == BtnPrev:
+		case button == BtnPrev && win.buttons&BtnPrev != 0:
 			w.petShopWindow(p, n, 9, -1, win.event)
-		case button == BtnNext:
+		case button == BtnNext && win.buttons&BtnNext != 0:
 			w.petShopWindow(p, n, 9, 1, win.event)
 		case button == BtnCancel:
 			w.petShopWindow(p, n, 0, -1, 0)
+		case button != 0:
+			w.petShopWindow(p, n, 9, 0, win.event)
 		case p.pets.free() >= 0:
 			w.petShopWindow(p, n, 10, sel, win.event)
 		default:
@@ -333,6 +337,9 @@ func (w *World) petSell(e *entity, n *entity, i int) string {
 	}
 	cost := w.petSellCost(e, n, pet)
 	w.removePet(e, i)
+	if cost > 0 {
+		e.noteResidentGold("向" + n.name + "出售宠物" + pet.displayName())
+	}
 	e.char.Gold = min(maxGold(e.char.Trans), e.char.Gold+cost) // CHAR_AddGold
 	w.petsChanged(e)
 	w.sendInventory(e)
@@ -356,6 +363,7 @@ func (w *World) petPool(e *entity, n *entity, i int) string {
 	}
 	w.removePet(e, i)
 	e.pets.Pool = append(e.pets.Pool, pet)
+	e.noteResidentGold("向" + n.name + "寄放宠物" + pet.displayName())
 	e.char.Gold -= petPoolCost(e)
 	w.petsChanged(e)
 	w.sendInventory(e)
@@ -384,21 +392,15 @@ func (w *World) removePet(e *entity, i int) {
 
 // drawPetList 是 NPC_getDrawPet：第 page 页的寄放宠物（LV、MaxHP、名字），按钮按页数加上一页 / 下一页。
 func (w *World) drawPetList(e *entity, page int) (int, string) {
-	limit := poolLimit(e)
-	end := (page + 1) * poolPerPage
-	start := end - poolPerPage
+	limit := max(poolLimit(e), len(e.pets.Pool))
+	start := page * poolPerPage
+	end := min(start+poolPerPage, limit)
 	buttons := BtnCancel
-	switch {
-	case end >= limit:
-		end = limit
-		if page != 0 {
-			buttons |= BtnPrev
-		}
-	case end <= poolPerPage:
-		end = poolPerPage
+	if page > 0 {
+		buttons |= BtnPrev
+	}
+	if end < len(e.pets.Pool) {
 		buttons |= BtnNext
-	default:
-		buttons |= BtnPrev | BtnNext
 	}
 	var sb strings.Builder
 	sb.WriteString("2\n　　　　请选择宠物　　　　\n\n")
@@ -409,9 +411,6 @@ func (w *World) drawPetList(e *entity, page int) (int, string) {
 		} else {
 			sb.WriteString("\n")
 		}
-	}
-	if end != limit && end >= len(e.pets.Pool) {
-		buttons &^= BtnNext // 下一页没有宠物就不给"下一页"
 	}
 	return buttons, sb.String()
 }

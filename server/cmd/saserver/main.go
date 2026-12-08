@@ -19,15 +19,74 @@ import (
 	"sync"
 	"time"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/data"
 	"sa/server/internal/server"
 	"sa/server/internal/store"
 	"sa/server/internal/world"
 )
 
+func residentScriptPaths() (native, compatibility string) {
+	return os.Getenv("STONEAGE_AI_NATIVE_RESIDENT_SCRIPTS"), os.Getenv("STONEAGE_AI_RESIDENT_SCRIPTS")
+}
+
+func checkResidentScripts() error {
+	native, compatibility := residentScriptPaths()
+	path := native
+	if path == "" {
+		path = compatibility
+	}
+	if path == "" {
+		return errors.New("没有配置居民脚本库")
+	}
+	programs, err := activities.LoadScripts(path)
+	if err != nil {
+		return fmt.Errorf("核对居民脚本库 %s: %w", path, err)
+	}
+	if len(programs) == 0 {
+		return errors.New("居民脚本库为空")
+	}
+	routes, err := activities.NativeRoutes()
+	if err != nil {
+		return err
+	}
+	plans, err := activities.Plans()
+	if err != nil {
+		return err
+	}
+	fmt.Printf("已核对 %d 个脚本程序、%d 条原生路线和 %d 条原生任务流程。\n", len(programs), len(routes), len(plans))
+	return nil
+}
+
+func loadResidentScripts(w *world.World, log *slog.Logger) {
+	native, compatibility := residentScriptPaths()
+	paths := []string{native}
+	if compatibility != native {
+		paths = append(paths, compatibility)
+	}
+	for _, path := range paths {
+		if path == "" {
+			continue
+		}
+		count, err := w.LoadAIResidentScripts(path)
+		if err != nil {
+			log.Warn("居民脚本程序加载失败", "file", path, "err", err)
+			continue
+		}
+		log.Info("居民脚本程序已加载", "programs", count, "file", path)
+		return
+	}
+}
+
 func main() {
 	if len(os.Args) == 2 {
 		switch os.Args[1] {
+		case "--check-resident-scripts":
+			if err := checkResidentScripts(); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			return
 		case "--ai-login", "--ai-models", "--ai-probe", "--ai-eval":
 			if err := runAICommand(os.Args[1]); err != nil {
 				fmt.Fprintln(os.Stderr, err)
@@ -39,6 +98,7 @@ func main() {
 	level := new(slog.LevelVar)
 	log := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
 	enableAIPlayers := os.Getenv("STONEAGE_AI_PLAYERS") == "1"
+	unifiedWorld := enableAIPlayers && os.Getenv("STONEAGE_AI_UNIFIED_WORLD") == "1"
 	residentCount := world.DefaultAIResidents
 	if value := strings.TrimSpace(os.Getenv("STONEAGE_AI_RESIDENTS")); enableAIPlayers && value != "" {
 		var err error
@@ -68,6 +128,32 @@ func main() {
 		log.Error("读取原版数据失败", "err", err)
 		os.Exit(1)
 	}
+	if cfg.FishingAreaData != "" {
+		if err := game.ApplyFishingArea(cfg.FishingAreaData); err != nil {
+			log.Error("渔村区域数据加载失败", "err", err)
+			os.Exit(1)
+		}
+		log.Info("渔村区域数据已加载", "data", cfg.FishingAreaData)
+		if restored, err := game.RestoreHighLevelLoot(cfg.FishingAreaData); err != nil {
+			log.Warn("未能从参考包补回高阶掉落", "err", err)
+		} else {
+			log.Info("已从参考包补回高阶掉落", "entries", restored)
+		}
+		if restored, err := game.RestoreVerifiedCaptureAreas(cfg.FishingAreaData); err != nil {
+			log.Warn("未能从参考包补回已核对捕捉点", "err", err)
+		} else {
+			log.Info("原生捕捉点已核对", "restored", restored)
+		}
+	}
+	if cfg.ProfessionData != "" {
+		added, err := game.RestoreProfessionTeachers(cfg.ProfessionData)
+		if err != nil {
+			log.Error("职业参考数据加载失败", "err", err)
+			os.Exit(1)
+		}
+		log.Info("职业参考数据已加载", "newTeachers", added, "skills", len(game.ProfessionSkills))
+	}
+	log.Info("练级经济掉落配置", "调整条目", game.ApplyTrainingEconomy())
 	log.Info("原版数据已加载", "floors", len(game.Floors), "tileAttrs", len(game.Tiles), "warnings", len(game.Warnings), "took", time.Since(start))
 	for village, id := range cfg.StarterPets {
 		if id == 0 {
@@ -113,6 +199,19 @@ func main() {
 			}
 		}
 		actorBrain = dialogues[0].NewActorBrain()
+		if enableAIPlayers {
+			for i, key := range []string{"STONEAGE_AI_RESIDENT_GUIDE", "STONEAGE_AI_RESIDENT_SCRIPT_GUIDE"} {
+				path := os.Getenv(key)
+				if path == "" {
+					continue
+				}
+				if err := actorBrain.LoadResidentGuide(path, i == 1); err != nil {
+					log.Warn("居民攻略资料库加载失败", "path", path, "error", err)
+				} else {
+					log.Info("居民攻略资料库已加载", "path", path)
+				}
+			}
+		}
 	}
 
 	// 每条线路一个独立的世界（原版每条线路是一台 gmsv），共用账号与角色存档
@@ -139,13 +238,31 @@ func main() {
 				}
 			}
 			if enableAIPlayers {
-				if err := w.LoadAIActors(ctx, id, residentCount); err != nil {
+				w.RecordAIHistory = true
+				load := w.LoadAIActors
+				if unifiedWorld {
+					load = w.LoadUnifiedAIActors
+				}
+				if err := load(ctx, id, residentCount); err != nil {
 					log.Error("AI 玩家存档加载失败", "line", id, "err", err)
 					os.Exit(1)
 				}
 				w.UseAIActorBrain(actorBrain)
+				w.EnableAIResidentExpeditions()
+				if path := os.Getenv("STONEAGE_AI_RESIDENT_SCRIPT_CATALOG"); path != "" {
+					if entrances, err := w.LoadResidentScriptTravel(path); err != nil {
+						log.Warn("旧脚本的路线入口加载失败", "err", err)
+					} else {
+						log.Info("旧脚本的原生入口已核对", "entrances", entrances)
+					}
+				}
+				if unifiedWorld {
+					w.EnableResidentPacing()
+				}
 				log.Info("AI 玩家已加载", "line", id, "residents", residentCount)
 			}
+			loadResidentScripts(w, log)
+			w.LoadAssistJourneys(id)
 
 			if families == nil {
 				families = w.Families()
@@ -157,6 +274,9 @@ func main() {
 		}
 	}
 	log.Info("线路已启动", "count", len(lines))
+	if path := os.Getenv("STONEAGE_AI_WORLD_STATUS"); unifiedWorld && path != "" {
+		go publishResidentWorld(ctx, path, lines, log)
+	}
 	worldDone := make(chan struct{})
 	go func() { wg.Wait(); close(worldDone) }()
 
@@ -180,7 +300,7 @@ func main() {
 
 	mux.Handle("/assets/", gzipped(http.StripPrefix("/assets/", http.FileServer(noListing{http.Dir(cfg.Assets)}))))
 	// 客户端页面与脚本要求每次校验（no-cache），改完代码刷新即生效；资源文件不变，交给浏览器缓存
-	clientFiles := gzipped(http.FileServer(noListing{http.Dir(cfg.Client)}))
+	clientFiles := gzipped(clientFieldCompatibility(http.FileServer(noListing{http.Dir(cfg.Client)}), os.DirFS(cfg.Client)))
 	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
 		clientFiles.ServeHTTP(w, r)

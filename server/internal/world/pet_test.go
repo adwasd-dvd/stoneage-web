@@ -2,6 +2,7 @@ package world
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -58,6 +59,55 @@ func givePet(t *testing.T, w *World, charID int, e *data.Enemy, level int) int {
 	return slot
 }
 
+func TestPlayerPetWaterHealingBattleCommand(t *testing.T) {
+	w, db, g := setup(t)
+	enemy := petEnemy(t, g, 1)
+	for _, skillID := range []int{602, 699, 712} {
+		skill := g.Battle.Skills[skillID]
+		if skill == nil || skill.Func != "PETSKILL_SetMagicPet" {
+			t.Fatalf("missing native 水灵滋润 skill %d", skillID)
+		}
+		t.Run(skill.Name, func(t *testing.T) {
+			c, client := petOwner(t, w, db, "water"+strconv.Itoa(skillID), 30, 100)
+			id := int(c.ID)
+			battlePet := givePet(t, w, id, enemy, 1)
+			const healingSlot = 2
+			w.Do(func() {
+				e := w.players[id]
+				pet := w.petAt(e, battlePet)
+				pet.Skills[healingSlot], pet.VariableAI = skillID, 10000
+				e.pets.Battle = battlePet
+				target := enemyFighter(w, enemy, 1, battle.EnemySlot(0))
+				target.Tactics = "gu:1"
+				w.startBattleWith(e, []*battle.Fighter{target}, nil, nil)
+				ft := e.fight
+				ft.b.F[ft.slot].HP = 15
+				ft.b.F[ft.slot+5].HP = 1
+			})
+			start, ok := find[*proto.BattleStart](client.take())
+			if !ok {
+				t.Fatal("native battle did not start")
+			}
+			w.BattleCommand(id, "guard", -1, -1)
+			w.BattlePetCommand(id, healingSlot, start.MySlot+5)
+			turn, ok := find[*proto.BattleTurn](client.take())
+			if !ok {
+				t.Fatal("native battle did not resolve")
+			}
+			healed := map[int]bool{}
+			for _, event := range turn.Events {
+				if event.Actor == start.MySlot+5 && event.Skill == skill.Name && event.Result == string(battle.MagicHeal) {
+					healed[event.Target] = event.Damage > 0
+				}
+			}
+			if !healed[start.MySlot] || !healed[start.MySlot+5] {
+				t.Fatalf("skill %d did not heal the player and pet: %+v", skillID, turn.Events)
+			}
+			w.Leave(id, client)
+		})
+	}
+}
+
 func TestCapture(t *testing.T) {
 	w, db, g := setup(t)
 	ene := petEnemy(t, g, 1)
@@ -69,8 +119,14 @@ func TestCapture(t *testing.T) {
 		target.HP = 1 // HP 越少越好抓
 		w.startBattleWith(w.players[id], []*battle.Fighter{target}, nil, nil)
 	})
-	if _, ok := find[*proto.BattleStart](cl.take()); !ok {
+	if start, ok := find[*proto.BattleStart](cl.take()); !ok {
 		t.Fatal("应开始战斗")
+	} else {
+		for _, fighter := range start.Fighters {
+			if fighter.Slot == target.Slot && fighter.CaptureDenied {
+				t.Fatal("the client must be able to select a capturable target")
+			}
+		}
 	}
 	var got *proto.Pets
 	for turn := 0; turn < 30 && got == nil; turn++ {
@@ -167,12 +223,14 @@ func petBattle(t *testing.T, share bool) {
 	if p, ok := find[*proto.Pets](lastOf(cl.take())); !ok || p.Battle != slot || p.Pets[0].State != "battle" {
 		t.Fatalf("应改为出战：%+v", p)
 	}
-	before := 0
+	before, rawExp := 0, 0
 	w.Do(func() {
 		p := w.players[id].pets.Pets[slot]
 		p.VariableAI = 100 * 100 // 忠诚度满，一定听话
 		before = p.Exp
-		w.startBattleWith(w.players[id], []*battle.Fighter{enemyFighter(w, ene, 1, battle.EnemySlot(0))}, nil, nil)
+		enemy := enemyFighter(w, ene, 1, battle.EnemySlot(0))
+		rawExp = enemy.Exp
+		w.startBattleWith(w.players[id], []*battle.Fighter{enemy}, nil, nil)
 	})
 	st, ok := find[*proto.BattleStart](cl.take())
 	if !ok {
@@ -215,9 +273,8 @@ func petBattle(t *testing.T, share bool) {
 		t.Fatalf("宠物应打赢：%+v", end)
 	}
 	if share {
-		// 经验共享：人与宠物拿一样多（按两者里较低的等级 20 折算）
-		if len(end.Pets) != 1 || end.Pets[0].Exp <= 0 || end.Exp != end.Pets[0].Exp {
-			t.Errorf("人与宠物应拿一样多的经验：%+v", end)
+		if len(end.Pets) != 1 || end.Pets[0].Exp != battle.KillExp(rawExp, 20, 1) || end.Exp != battle.KillExp(rawExp, 30, 1) {
+			t.Errorf("人与宠物应按各自等级取得经验：%+v", end)
 		}
 	} else if end.Exp != 0 || len(end.Pets) != 1 || end.Pets[0].Exp <= 0 {
 		// 原版：敌人是宠物打倒的，经验给宠物，人没有

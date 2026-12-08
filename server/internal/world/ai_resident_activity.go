@@ -1,0 +1,942 @@
+package world
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/data"
+)
+
+const adultRiteHall = 10204
+const adultRiteBagSlots = 15
+
+var residentHekiseiScript = activities.Script{
+	ID: "native-hekisei-cave", Title: "碧青洞窟", Category: "任务",
+	Purpose: "取群青之水、打深蓝色石头，经贤者合成水晶并领取水之戒指",
+	Code:    [][]string{{"activity", "hekisei-cave"}},
+}
+
+var residentForestryPermitScript = activities.Script{
+	ID: "native-forestry-permit", Title: "采伐许可证", Category: "任务",
+	Purpose: "给樵夫巴尔取来石斧，用他的介绍信找赛尚领取采伐许可证",
+	Code:    [][]string{{"activity", "forestry-permit"}},
+}
+
+var residentHeroWaterStoneScript = activities.Script{
+	ID: "native-hero-water-stone", Title: "涛之圣石", Category: "任务",
+	Purpose: "替米兰达训练指定的迪欧，办理采伐许可证，完成原生交付",
+	Code:    [][]string{{"activity", "hero-water-stone"}},
+}
+
+var residentHeroKameiPoleScript = activities.Script{
+	ID: "native-hero-kamei-pole", Title: "制作仙人钓竿", Category: "任务",
+	Purpose: "按本服原生配方，在白天用曼模竿和超级姆依制作仙人钓竿",
+	Code:    [][]string{{"activity", "hero-kamei-pole"}},
+}
+
+var residentHeroWindStoneScript = activities.Script{
+	ID: "native-hero-wind-stone", Title: "岚之圣石与加美训练", Category: "任务",
+	Purpose: "领取加美、分段练到 33 级，按需拼接仙人钓竿微脚本并交付原生圣石任务",
+	Code:    [][]string{{"activity", "hero-wind-stone"}},
+}
+
+var residentHeroShellScript = activities.Script{
+	ID: "native-hero-shell", Title: "不可思议的贝壳", Category: "任务",
+	Purpose: "根据角色已登记的原生记录点完成贝壳与花的交换委托",
+	Code:    [][]string{{"activity", "hero-shell"}},
+}
+
+var residentHeroIslandEntryScript = activities.Script{
+	ID: "native-hero-island-entry", Title: "英雄岛入岛", Category: "任务",
+	Purpose: "携带不可思议的贝壳，按原生条件从萨村免费进入英雄岛",
+	Code:    [][]string{{"activity", "hero-island-entry"}},
+}
+
+func (w *World) reserveAdultRiteBag(e *entity) bool {
+	if e.aiActor == nil || e.aiActor.resident == nil || e.char.Level < 30 || e.eventDone(4) ||
+		w.exBagEntries(e, 2417) >= adultRiteBagSlots || w.freeBagSlots(e) > adultRiteBagSlots {
+		return false
+	}
+	run := e.aiActor.resident.script
+	program := w.aiActors.activityScripts["adult-rite"]
+	return e.floor == adultRiteHall || run != nil && program != nil && run.entryID == program.ID
+}
+
+var residentActivities = func() []activities.Plan {
+	plans, err := activities.Plans()
+	if err != nil {
+		panic(err)
+	}
+	return plans
+}()
+
+func (w *World) startResidentActivityScript(e *entity, program *activities.Script, id string) bool {
+	if w.residentActivityCoolingAfterDeath(e, program) {
+		return false
+	}
+	for _, plan := range residentActivities {
+		if plan.ID != id || w.nativeActivityComplete(e, plan) {
+			continue
+		}
+		step, ok := w.residentActivityStep(e, plan)
+		if !ok || step.Blocked != "" || w.now().Before(e.aiActor.resident.nextPetQuest) {
+			return false
+		}
+		r := e.aiActor.resident
+		r.activityFloor = 0
+		r.activityDetour = residentActivityDetour{}
+		w.startResidentScript(e, program)
+		r.script.escapeEncounters = plan.EscapeWild
+		minutes := plan.RunMinutes
+		if minutes <= 0 {
+			minutes = min(20, max(5, plan.Reward.Minutes+5))
+		}
+		r.script.expires = w.now().Add(time.Duration(minutes) * time.Minute)
+		w.stepResidentScript(e)
+		return true
+	}
+	return false
+}
+
+func (w *World) resolveResidentActivityDeadline(e *entity, run *residentScriptRun) bool {
+	if run.activityID == "" {
+		return false
+	}
+	for _, plan := range residentActivities {
+		if plan.ID != run.activityID {
+			continue
+		}
+		step, ok := w.residentActivityStep(e, plan)
+		done := w.nativeActivityComplete(e, plan)
+		freshStage := e.char.NowEvents != run.entryActive || e.char.EndEvents != run.entryEvents
+		if !run.activityGrace && ok && step.Blocked == "" && step.Target.Floor == e.floor &&
+			(done || step.Target.Action == "exchange" && (step.Phase == "submit" || step.Phase == "collect" && freshStage)) {
+			distance := max(abs(e.x-step.Target.At[0]), abs(e.y-step.Target.At[1]))
+			minutes := min(8, 2+(distance+29)/30)
+			run.activityGrace = true
+			run.expires = w.now().Add(time.Duration(minutes) * time.Minute)
+			w.recordAIProfile(e.aiActor, "脚本续跑", fmt.Sprintf("%s · 可就地继续%s，续跑 %d 分钟", plan.Title, step.Task, minutes))
+			return true
+		}
+		if done {
+			w.finishResidentScript(e, "原生任务已完成", true)
+			return true
+		}
+		break
+	}
+	return false
+}
+
+func (w *World) leaveResidentAdultRite(e *entity) bool {
+	for _, plan := range residentActivities {
+		if plan.ID == "adult-rite" {
+			for _, exit := range plan.Exit {
+				if exit.Floor == e.floor && exit.Action == "walk" {
+					goal := aiWaypoint{x: exit.At[0], y: exit.At[1], exitFloor: exit.To}
+					return w.walkPublicResidentExit(e, goal, "成人礼 · 离开任务地点")
+				}
+			}
+			return false
+		}
+	}
+	return false
+}
+
+func (w *World) pursueResidentActivity(e *entity, id string) bool {
+	r := e.aiActor.resident
+	if r.returning || e.busy() || e.party != nil || w.now().Before(r.nextPetQuest) {
+		return false
+	}
+	for _, p := range residentActivities {
+		if id != "" && p.ID != id {
+			continue
+		}
+		if w.residentActivityCoolingAfterDeath(e, w.aiActors.activityScripts[p.ID]) {
+			continue
+		}
+		step, ok := w.residentActivityStep(e, p)
+		if (!ok || step.Blocked != "") && w.stepResidentQuestTravel(e, p) {
+			return true
+		}
+		if !ok {
+			continue
+		}
+		if step.Blocked != "" && p.ID == "adult-rite" && e.floor == adultRiteHall {
+			return w.makeAdultRiteBagSpace(e, step)
+		}
+		if step.Blocked != "" {
+			w.residentActivityBlocked(e, step, step.Blocked)
+			return true
+		}
+		if w.executeResidentActivity(e, p, step) {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *World) residentActivityCoolingAfterDeath(e *entity, program *activities.Script) bool {
+	if program == nil {
+		return false
+	}
+	outcome := e.aiActor.resident.scriptExperience[program.ID]
+	return outcome.Deaths > 0 && w.now().Before(outcome.Until)
+}
+
+func (w *World) residentActivityStep(e *entity, plan activities.Plan) (activities.Step, bool) {
+	step, ok := w.nativeActivityStep(e, plan)
+	if e.aiActor != nil && e.aiActor.resident != nil &&
+		ok && step.Blocked == "" && plan.ID == "five-brothers" && (e.floor == 300 || e.floor == 5000) {
+		// Compare the resident's readiness before it spends time on the dungeon approach.
+		step.Blocked = w.residentQuestTrialBlock(e, plan)
+	}
+	return step, ok
+}
+
+func (w *World) nativeActivityComplete(e *entity, plan activities.Plan) bool {
+	if plan.CompletionFloor > 0 {
+		return e.floor == plan.CompletionFloor
+	}
+	if plan.CompletionItem > 0 {
+		return w.hasItem(e, plan.CompletionItem)
+	}
+	return e.eventDone(plan.Event)
+}
+
+func (w *World) nativeActivityStep(e *entity, plan activities.Plan) (activities.Step, bool) {
+	return w.nativeActivityStepWithSubplan(e, plan, true)
+}
+
+func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, allowSubplan bool) (activities.Step, bool) {
+	state := activities.State{
+		Floor: e.floor, Level: e.char.Level, Hometown: e.char.Hometown, SavePoints: e.char.SavePoints, InParty: e.party != nil,
+		TimeSection: lsSection(w.saHour()),
+		At:          activities.Point{e.x, e.y},
+		FreeBag:     w.freeBagSlots(e), FreePets: e.pets.freeCount(), Items: w.exBagEntries(e, plan.Item),
+		Started: e.eventNow(plan.Event), Complete: w.nativeActivityComplete(e, plan),
+		EventActive: e.eventNow, EventFinished: e.eventDone,
+		HasItem:   func(item int) bool { return w.exBagEntries(e, item) > 0 },
+		CountItem: func(item int) int { return w.exItemCount(e, item) },
+		LevelOfPet: func(enemy int) int {
+			return activityPracticePetLevel(e, enemy)
+		},
+		NeedsPetClinic: func(enemy int) bool {
+			return w.needsActivityPetClinic(e, enemy)
+		},
+		NeedsPetCharm: func(enemy int) bool {
+			return w.needsActivityPetCharm(e, enemy)
+		},
+		HasPet: func(template, level int) bool {
+			condition := exPetCond{temp: template, level: level, flg: exEq}
+			return slices.ContainsFunc(e.pets.Pets[:], func(pet *Pet) bool {
+				return condition.match(pet, "", false)
+			})
+		},
+		NPCAt: func(floor int, at activities.Point, file string) bool {
+			return w.residentActivityNPC(activities.Route{Floor: floor, At: at, Action: "exchange", NPC: file}) != nil
+		},
+		Reaches: func(at activities.Point) bool {
+			goal := aiWaypoint{x: at[0], y: at[1]}
+			return goal.reached(e.x, e.y) || len(w.searchAIResidentPath(e, e.x, e.y, goal, 130)) != 0
+		},
+		ReachesExit: func(route activities.Route) bool {
+			goal := aiWaypoint{x: route.At[0], y: route.At[1], exitFloor: route.To}
+			return goal.reached(e.x, e.y) || len(w.aiResidentPath(e, goal)) != 0
+		},
+		HasFeather: func(floor int) bool {
+			_, item := w.residentScriptNamedItem(e, fmt.Sprintf("feather:%d", floor))
+			return item != nil && !residentHasFreight(e)
+		},
+	}
+	if allowSubplan {
+		state.RunSubplan = func(id string) (activities.Step, bool) {
+			if child, ok := playerAssistPlan(playerQuestPrefix + id); ok {
+				child.Travel = slices.Concat(child.Travel, plan.Travel)
+				return w.nativeActivityStepWithSubplan(e, child, false)
+			}
+			return activities.Step{}, false
+		}
+	}
+	if w.aiActors != nil && len(w.aiActors.scriptTravel[e.floor]) != 0 {
+		state.Approach = func(target int, routes []activities.Route) (activities.Route, bool) {
+			return w.residentScriptApproach(e, target, routes)
+		}
+	}
+	step, ok := plan.Next(state)
+	if ok && !state.Complete && plan.ID == "genou-cave" && step.Phase == "" {
+		// The same physical guards and doorway can be used on both visits.
+		step.Phase = "accept"
+		if state.Started {
+			step.Phase = "collect"
+			if state.Items >= plan.Quantity {
+				step.Phase = "submit"
+			}
+		}
+	}
+	if ok && step.Blocked == "" && slices.Contains(step.RecordFrom, e.floor) && w.canRecallForActivity(e, plan) {
+		step.Target = activities.Route{Floor: e.floor, Action: "record"}
+		return step, true
+	}
+	if ok && step.Blocked == "" && step.Target.Floor == e.floor && step.Target.GuardPass != nil {
+		pass := *step.Target.GuardPass
+		goal := aiWaypoint{x: pass[0], y: pass[1]}
+		if max(abs(e.x-goal.x), abs(e.y-goal.y)) <= 32 && !goal.reached(e.x, e.y) &&
+			len(w.searchAIResidentPath(e, e.x, e.y, goal, 64)) == 0 {
+			if guard, found := w.reachableActivityGuard(e, step.Target.ApproachGuard); found {
+				step.Task = "击败愿藏，通过练宠路线的桥"
+				step.Target = guard
+			}
+		}
+	}
+	if ok && step.Blocked == "" && step.Target.NPC == "poru/team02" && e.eventNow(56) &&
+		!hasSingleDioToHandIn(e) {
+		step.Blocked = "请只携带一只符合交付条件的 30 级任务迪欧"
+	}
+	if ok && step.Blocked == "" && step.Target.NPC == "poru/team03" && step.DialogueType == "exchange" &&
+		step.DialogueEvent == 57 && !hasSingleHeroPetToHandIn(e, "PET=33-721", 1482) {
+		step.Blocked = "请只携带一只符合交付条件的 33 级任务加美"
+	}
+
+	if ok && step.Blocked == "" && step.Target.Floor == e.floor && step.Target.ApproachGuard != "" &&
+		(len(step.Target.Checkpoints) == 0 || max(abs(e.x-step.Target.At[0]), abs(e.y-step.Target.At[1])) <= 24) {
+		if npc := w.residentActivityNPC(step.Target); npc != nil {
+			goal := aiWaypoint{x: npc.x, y: npc.y, radius: 1}
+			if !goal.reached(e.x, e.y) && len(w.aiResidentPath(e, goal)) == 0 {
+				if guard, found := w.reachableActivityGuard(e, step.Target.ApproachGuard); found {
+					step.Task = "击败通往" + npc.name + "的守关怪"
+					step.Target = guard
+				} else if exit, found := w.nativeActivityLocalExit(e, plan.Travel); found {
+					step.Task = "循原路退出，前往" + npc.name + "所在洞区"
+					step.Target = exit
+				}
+			}
+		}
+	}
+	return step, ok
+}
+
+func (w *World) canRecallForActivity(e *entity, plan activities.Plan) bool {
+	record := w.elderPos(e).Floor
+	if e.party != nil || !slices.Contains(plan.RecordFloors, record) {
+		return false
+	}
+	if e.aiActor != nil && e.aiActor.resident != nil && !w.residentQuestRecordInVillage(e) {
+		return false
+	}
+	return !w.hasItemWhere(e, func(d *data.ItemDef) bool {
+		return d.Type == data.ItemWares || d.DropAtLogout
+	})
+}
+
+func (w *World) nativeActivityLocalExit(e *entity, routes []activities.Route) (activities.Route, bool) {
+	for _, route := range routes {
+		if route.Floor != e.floor || route.To == 0 || route.To == e.floor || route.Action != "walk" {
+			continue
+		}
+		goal := aiWaypoint{x: route.At[0], y: route.At[1], exitFloor: route.To}
+		if goal.reached(e.x, e.y) || len(w.aiResidentPath(e, goal)) != 0 {
+			return route, true
+		}
+	}
+	return activities.Route{}, false
+}
+
+func (w *World) reachableActivityGuard(e *entity, file string) (activities.Route, bool) {
+	var guard *entity
+	for _, n := range w.floors[e.floor] {
+		if n.npc == nil || n.hidden() || n.npc.Function != "NPCEnemy" || !slices.Contains(n.npc.Args, "file:"+file) {
+			continue
+		}
+		goal := aiWaypoint{x: n.x, y: n.y, radius: 1}
+		if (guard == nil || chebyshev(e, n) < chebyshev(e, guard) || chebyshev(e, n) == chebyshev(e, guard) && n.id < guard.id) &&
+			(goal.reached(e.x, e.y) || len(w.aiResidentPath(e, goal)) != 0) {
+			guard = n
+		}
+	}
+	if guard == nil {
+		return activities.Route{}, false
+	}
+	return activities.Route{Floor: e.floor, At: activities.Point{guard.x, guard.y}, Action: "battle", NPC: file}, true
+}
+
+func (w *World) makeAdultRiteBagSpace(e *entity, step activities.Step) bool {
+	free := w.freeBagSlots(e)
+	e.aiActor.goal = fmt.Sprintf("成人礼 · 整理背包（空 %d / 需 %d 格）", free, adultRiteBagSlots)
+	if w.sellResidentMeat(e) {
+		return true
+	}
+	herb, meat, food := -1, -1, 0
+	for i := data.EquipSlots; i < data.ItemSlots; i++ {
+		item := e.inv[i]
+		if item == nil || item.QuestReward {
+			continue
+		}
+		if item.ID == 1572 && item.count() == 1 {
+			herb = i
+		}
+		if residentMeat(w.itemDef(item)) {
+			food += item.count()
+			if item.count() == 1 {
+				meat = i
+			}
+		}
+	}
+	slot := herb
+	if slot < 0 {
+		slot = w.residentOverflowSlot(e, false)
+	}
+	if slot < 0 && food > residentMeatReserve {
+		slot = meat
+	}
+	if slot >= 0 {
+		if _, _, ok := w.dropTile(e, false, "item", "gold"); ok {
+			w.dropItem(e, slot)
+			if w.freeBagSlots(e) >= adultRiteBagSlots {
+				w.recordAIProfile(e.aiActor, "成人礼准备", "整理多余材料和补给，已留出 15 格领取仪玉")
+				w.saveAIActor(e)
+			}
+			return true
+		}
+		// Move to a clear adjacent patch instead of repeatedly trying the same crowded tiles.
+		for _, delta := range MOVE {
+			x, y := e.x+delta[0], e.y+delta[1]
+			next := *e
+			next.x, next.y = x, y
+			if !w.residentWalkable(e, x, y) {
+				continue
+			}
+			if _, _, ok := w.dropTile(&next, false, "item", "gold"); ok {
+				w.walkAIResident(e, aiWaypoint{x: x, y: y})
+				return true
+			}
+		}
+	}
+	w.residentActivityBlocked(e, step, fmt.Sprintf("仪玉需要 15 个空格，目前有 %d 格", free))
+	e.aiActor.nextStep = w.now().Add(time.Minute)
+	return true
+}
+
+func (w *World) activityEncounterEnabled(e *entity, route activities.Route) bool {
+	if w.game.Battle == nil || w.Rules.EncounterRate <= 0 || w.encounterBlocked(e) {
+		return false
+	}
+	area := w.game.Battle.AreaAt(route.Floor, route.At[0], route.At[1])
+	return area != nil && area.Index == route.Encounter && area.ProbMax > 0
+}
+
+func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step activities.Step) bool {
+	if step.PlanID != "" && step.PlanID != plan.ID {
+		if subplan, found := playerAssistPlan(playerQuestPrefix + step.PlanID); found {
+			plan = subplan
+		}
+	}
+	r := e.aiActor.resident
+	route := step.Target
+	x, y := route.At[0], route.At[1]
+	label := step.Plan + " · " + step.Task
+	e.aiActor.goal = label
+	if r.script != nil && route.PracticePet == 0 && r.script.practice.restore(w, e) {
+		r.script.battleChosen = false
+	}
+	if route.Action == "encounter" {
+		if !w.activityEncounterEnabled(e, route) {
+			w.residentActivityBlocked(e, step, "此处无法进行任务遇敌，请核对线路和驱魔状态")
+			return false
+		}
+		next := &e.assist.nextEncounter
+		var practice *activityPracticeSelection
+		if r.script != nil {
+			next = &r.script.assistNext
+			practice = &r.script.practice
+		}
+		if route.PracticePet > 0 && !w.atActivityPractice(e, route.Encounter) {
+			if practice != nil && practice.restore(w, e) {
+				r.script.battleChosen = false
+			}
+		} else if route.PracticePet > 0 {
+			if ready, reason := w.prepareActivityPracticePet(e, route.PracticePet, practice); !ready {
+				if reason != "" {
+					w.residentActivityBlocked(e, step, reason)
+				}
+				return true
+			}
+			if r.script != nil {
+				r.script.battleChosen = true
+			}
+		}
+		goal := aiWaypoint{x: x, y: y}
+		entrance := workflowEntrance(route)
+		practiceRoute, tracksPractice := w.reviewedLearnedPractice(plan, step)
+		tracksPractice = tracksPractice && e.party == nil
+		if !goal.reached(e.x, e.y) {
+			*next = time.Time{}
+			if len(route.Checkpoints) > 0 {
+				goal = w.residentActivityWaypoint(e, step)
+			}
+			if tracksPractice {
+				w.walkResidentAssistTravel(e, goal, practiceRoute.source(), learnedWorkflowTravelLimit)
+				w.observeResidentLearnedPractice(e, practiceRoute)
+			} else if residentCanLearnWorkflowTravel(e, plan, step, entrance) {
+				w.walkResidentAssistTravel(e, goal, entrance.source(plan), learnedWorkflowTravelLimit)
+				if e.floor == route.Floor && e.x == x && e.y == y {
+					w.observeResidentWorkflowEncounter(e, plan, step, entrance)
+				}
+			} else {
+				w.walkAIResident(e, goal)
+			}
+			return true
+		}
+		w.assistStationary(e, next)
+		if tracksPractice {
+			w.observeResidentLearnedPractice(e, practiceRoute)
+		} else {
+			w.observeResidentWorkflowEncounter(e, plan, step, entrance)
+		}
+		return true
+	}
+	if route.Action == "record" {
+		entrance := workflowEntrance(route)
+		contact := assistRoutePoint{e.floor, e.x, e.y}
+		observe := residentCanLearnWorkflowTravel(e, plan, step, entrance)
+		if !w.residentQuestRecordInVillage(e) || !w.returnHome(e) {
+			w.residentActivityBlocked(e, step, "无法返回驻地记录点")
+			return false
+		}
+		if observe {
+			w.recordResidentWorkflowTravel(e, plan, step, learnedWorkflowTravel{Entrance: entrance,
+				Contact: contact, Landing: assistRoutePoint{e.floor, e.x, e.y}})
+		}
+		r.clinicVisited = false
+		w.recordResidentTravel(e, "按原生规则返回记录点，继续"+plan.Title)
+		return true
+	}
+	if route.Action == "feather" {
+		name := fmt.Sprintf("feather:%d", route.To)
+		slot, item := w.residentScriptNamedItem(e, name)
+		if item == nil || residentHasFreight(e) {
+			w.residentActivityBlocked(e, step, "无法使用原生羽毛到达下一站")
+			return false
+		}
+		entrance := workflowEntrance(route)
+		contact := assistRoutePoint{e.floor, e.x, e.y}
+		observe := residentCanLearnWorkflowTravel(e, plan, step, entrance)
+		before := item.count()
+		if !w.residentScriptUseItem(e, []string{name}) || e.floor != route.To {
+			w.residentActivityBlocked(e, step, "无法使用原生羽毛到达下一站")
+			return false
+		}
+		if observe && (e.inv[slot] != item || item.count() < before) {
+			w.recordResidentWorkflowTravel(e, plan, step, learnedWorkflowTravel{Entrance: entrance,
+				Contact: contact, Landing: assistRoutePoint{e.floor, e.x, e.y}, Feather: item.ID})
+		}
+		w.recordResidentTravel(e, fmt.Sprintf("使用%s前往%s", w.itemName(item), w.game.Floors[route.To].Name))
+		return true
+	}
+	if route.Action == "walk" {
+		if r.activityDetour.matches(route) {
+			w.walkAIResident(e, r.activityDetour.goal)
+			if !w.now().Before(e.aiActor.nextStep) || e.aiActor.nextStep.Equal(e.aiActor.pacedStep) {
+				return true
+			}
+			r.activityDetour = residentActivityDetour{}
+			e.aiActor.nextStep = e.aiActor.pacedStep
+		}
+		warp, ok := w.game.WarpAt(route.Floor, x, y)
+		if !ok || warp.ToFloor != route.To || warp.Free != "" {
+			w.residentActivityBlocked(e, step, "原生入口不存在、落点改变或需要另行确认")
+			return false
+		}
+		goal := w.residentActivityWaypoint(e, step)
+		w.walkResidentWorkflowEntrance(e, plan, step, goal)
+		if w.now().Before(e.aiActor.nextStep) && !e.aiActor.nextStep.Equal(e.aiActor.pacedStep) {
+			if len(route.Checkpoints) > 0 {
+				// A retreat can bring the resident back to the same map with
+				// the same task but on the other side of the old checkpoint.
+				r.activityFloor = 0
+				fresh := w.residentActivityWaypoint(e, step)
+				if fresh != goal {
+					if path := w.aiResidentPath(e, fresh); len(path) != 0 {
+						r.destination, r.path, r.pathFloor, r.pathX, r.pathY = fresh, path, e.floor, e.x, e.y
+						e.aiActor.nextStep = e.aiActor.pacedStep
+						w.walkResidentWorkflowEntrance(e, plan, step, fresh)
+						return true
+					}
+				}
+			}
+			if goal.exitFloor != 0 && w.tryResidentAlternateEntrance(e, step) {
+				e.aiActor.nextStep = e.aiActor.pacedStep
+				return true
+			}
+			w.residentActivityBlocked(e, step, fmt.Sprintf("原生寻路无法走到路标 (%d,%d)", goal.x, goal.y))
+			return false
+		}
+		return true
+	}
+	n := w.residentActivityNPC(route)
+	if n == nil {
+		w.residentActivityBlocked(e, step, "当前地图未找到配置中的 NPC")
+		return false
+	}
+	goal := aiWaypoint{x: n.x, y: n.y, radius: 1}
+	learnedStep, canLearnStep := learnedActivityForStep(plan, step)
+	canLearnStep = canLearnStep && e.party == nil && w.learnableActivityNPC(plan, n)
+	var observedNPC *assistRoutePoint
+	if canLearnStep && route.Mobile {
+		canLearnStep = w.learnedExchangeNPC(route) == n
+		if canLearnStep {
+			observedNPC = &assistRoutePoint{n.floor, n.x, n.y}
+		}
+	}
+	guardStep, canLearnGuard := learnedGuardForStep(plan, step)
+	canLearnGuard = canLearnGuard && e.party == nil && learnableGuardNPC(n)
+	if canLearnGuard {
+		w.retainResidentApproachToGuard(e, plan, guardStep)
+	}
+	gateStep, sameFloorGate := learnedGateForStep(plan, step)
+	gateEntrance := workflowEntrance(route)
+	var sameFloorLanding assistRoutePoint
+	var mayWalkThroughGateArea bool
+	if sameFloorGate {
+		gateNPC, landing := w.workflowGate(gateEntrance)
+		stage, reviewed := gateStep.reviewedGateStage(plan)
+		sameFloorGate = reviewed && e.party == nil && gateNPC == n
+		mayWalkThroughGateArea = stage.Require.NotReachable != nil
+		sameFloorLanding = landing
+	}
+	if route.Action == "heal-pets" {
+		goal.radius, goal.counter = healerRange(n), true
+	} else if route.Action == "charm-pet" {
+		goal = charmNPCGoal(n)
+	}
+	if !goal.reached(e.x, e.y) {
+		if len(route.Checkpoints) > 0 {
+			waypoint := w.residentActivityWaypoint(e, step)
+			if waypoint.exitFloor == 0 && (waypoint.x != route.At[0] || waypoint.y != route.At[1]) {
+				goal = waypoint
+			}
+		}
+		if canLearnStep {
+			w.walkResidentAssistTravel(e, goal, learnedStep.source(), assistTraceLimit)
+		} else if canLearnGuard {
+			w.walkResidentAssistTravel(e, goal, learnedActionSource(guardStep, true), assistTraceLimit)
+		} else if sameFloorGate {
+			w.walkResidentAssistTravel(e, goal, gateEntrance.source(plan), assistTraceLimit)
+			// Some corridors can be reached on foot. Keep the observed path if
+			// the native planner switched tasks before the resident used the gate.
+			if mayWalkThroughGateArea && residentCanLearnWorkflowApproach(e, plan, step) {
+				next, ok := w.residentActivityStep(e, plan)
+				if ok && next.Blocked == "" && next.Phase == step.Phase && !samePlayerAssistRoute(next.Target, route) {
+					travel := r.assistTravel
+					w.recordResidentWorkflowTravel(e, plan, step, learnedWorkflowTravel{Entrance: gateEntrance,
+						Trace: optimizeAssistTrace(travel.trace), GateApproach: true, Landing: assistRoutePoint{e.floor, e.x, e.y}})
+					r.assistTravel = residentAssistTravel{}
+				}
+			}
+		} else if route.Action == "gate" {
+			w.walkResidentWorkflowEntrance(e, plan, step, goal)
+		} else {
+			w.walkAIResident(e, goal)
+		}
+		if w.now().Before(e.aiActor.nextStep) && !e.aiActor.nextStep.Equal(e.aiActor.pacedStep) {
+			w.residentActivityBlocked(e, step, "原生寻路无法走到 NPC 身边")
+			return false
+		}
+		return true
+	}
+	var helpers []*entity
+	if route.Action == "heal-pets" {
+		w.healActivityPets(e, n)
+		return true
+	}
+	if route.Action == "charm-pet" {
+		budget := w.residentDiscretionaryGold(e)
+		if w.heroPracticeCharmQuote(e) > budget {
+			w.residentActivityBlocked(e, step, "剩余石币不足以支付训练迪欧的美容费用")
+			return false
+		}
+		spent, reason := w.buyActivityPracticeCharm(e, n, budget)
+		if reason != "" {
+			w.residentActivityBlocked(e, step, reason)
+			return false
+		}
+		w.recordAIProfile(e.aiActor, "练宠准备", fmt.Sprintf("为训练迪欧美容，实付 %d 石币，魅力升到 %d", spent, e.char.Charm))
+		w.saveAIActor(e)
+		return true
+	}
+	if route.Action == "battle" {
+		maxHP, _ := w.maxHPMP(e)
+		if e.char.HP >= 0 && e.char.HP*5 < maxHP*3 {
+			r.returning, r.clinicVisited = true, false
+			w.recordAIProfile(e.aiActor, "补给", "守关战前耐久不足，先撤回治疗")
+			return true
+		}
+		if w.prepareResidentGuardPets(e) {
+			return true
+		}
+		if reason := w.residentQuestTrialBlock(e, plan); reason != "" {
+			helpers = w.residentBrudeHelpers(e, n, 1)
+			if len(helpers) == 0 {
+				if w.waitForResidentBrudeHelp(e, n) {
+					return true
+				}
+				r.brudeWaitUntil = time.Time{}
+				w.residentActivityBlocked(e, step, reason)
+				r.nextPetQuest = w.now().Add(3 * time.Minute)
+				if r.script != nil {
+					w.finishResidentScript(e, reason, false)
+				}
+				return true
+			}
+		}
+	}
+	r.brudeWaitUntil = time.Time{}
+	r.nextPetQuest = w.now().Add(2 * time.Second)
+	result := e.captureResidentNPC()
+	defer func() {
+		e.residentNPC = nil
+		e.window = nil
+	}()
+	e.window = nil
+	floor, x, y := e.floor, e.x, e.y
+	var trace []assistRouteMove
+	var stationary *assistRoutePoint
+	var before assistExchangeState
+	pets, gold := e.pets.Pets, e.char.Gold
+	var gate *entity
+	var gateLanding assistRoutePoint
+	if route.Action == "gate" && residentCanLearnWorkflowTravel(e, plan, step, gateEntrance) {
+		gate, gateLanding = w.workflowGate(gateEntrance)
+	}
+	if canLearnStep || canLearnGuard || sameFloorGate {
+		travel := r.assistTravel
+		r.assistTravel = residentAssistTravel{}
+		source := learnedStep.source()
+		if canLearnGuard {
+			source = learnedActionSource(guardStep, true)
+		} else if sameFloorGate {
+			source = gateEntrance.source(plan)
+		}
+		if travel.source == source && len(travel.trace) > 0 &&
+			travel.trace[len(travel.trace)-1].To == (assistRoutePoint{floor, x, y}) {
+			trace = optimizeAssistTrace(travel.trace)
+		}
+		if canLearnStep {
+			contact := assistRoutePoint{floor, x, y}
+			if len(trace) == 0 && (len(r.assistWorkflow.legs) > 0 || learnedStep.Phase == "accept") &&
+				w.validStationaryLearnedExchange(learnedStep, contact) {
+				stationary = &contact
+			}
+			if len(trace) > 0 || stationary != nil {
+				before = observeAssistExchange(e)
+			}
+		}
+	}
+	if route.Action == "gate" && route.Keyword != "" {
+		w.face(e, n)
+		w.warpmanTalk(e, n, route.Keyword)
+	} else {
+		w.talkNPC(e, n)
+	}
+	for range 12 {
+		win := e.window
+		if result.refused != "" || win == nil || win.npc != n.id {
+			break
+		}
+		button := activityReply(step, plan.Event, win)
+		if button == 0 {
+			break
+		}
+		w.npcWindowReply(e.id, n.id, win.seq, button, "")
+	}
+	if e.fight != nil && e.fight.room.help {
+		for _, helper := range helpers {
+			w.joinResidentRescue(helper, e)
+			helper.aiActor.resident.brudeHelpTarget = 0
+			helper.aiActor.resident.brudeHelpUntil = time.Time{}
+		}
+	}
+	if e.fight != nil && route.Action == "battle" && route.To > 0 && r.script != nil {
+		r.script.expectedBattleArrival = route.To
+	}
+	if canLearnGuard && result.refused == "" {
+		w.observeResidentGuardWin(e, n, plan, step, guardStep, trace)
+	}
+	next, ok := w.residentActivityStep(e, plan)
+	if sameFloorGate && len(trace) > 0 && e.fight == nil && result.refused == "" && gold == e.char.Gold && ok &&
+		sameFloorLanding == (assistRoutePoint{e.floor, e.x, e.y}) &&
+		(next.Task != step.Task || !samePlayerAssistRoute(next.Target, step.Target)) {
+		leg := learnedActivityLeg{Action: gateStep, Trace: trace, GateArrival: &sameFloorLanding}
+		if w.validLearnedGateLeg(plan, leg) {
+			w.observeResidentLearnedWorkflow(e, plan, leg, next)
+		}
+	}
+	if gate != nil && result.refused == "" && gold == e.char.Gold && gateLanding == (assistRoutePoint{e.floor, e.x, e.y}) {
+		contact := assistRoutePoint{floor, x, y}
+		travel := r.assistTravel
+		r.assistTravel = residentAssistTravel{}
+		var walked []assistRouteMove
+		if travel.source == gateEntrance.source(plan) && len(travel.trace) > 0 && travel.trace[len(travel.trace)-1].To == contact {
+			walked = optimizeAssistTrace(travel.trace)
+		}
+		w.recordResidentWorkflowTravel(e, plan, step, learnedWorkflowTravel{Entrance: gateEntrance, Trace: walked,
+			Contact: contact, Landing: gateLanding})
+	}
+	if canLearnStep && (len(trace) > 0 || stationary != nil) && result.refused == "" && e.fight == nil && e.floor == floor && e.x == x && e.y == y &&
+		learnedActivityPetsMatch(plan, learnedStep, pets, e.pets.Pets) && e.char.Gold == gold && before.progressed(e) &&
+		(w.nativeActivityComplete(e, plan) || !ok || next.Task != step.Task || !samePlayerAssistRoute(next.Target, step.Target)) {
+		if stationary != nil || w.validAssistTrace(trace, 1, assistTraceLimit) && w.validLearnedAssistActivity(trace, learnedStep, false, observedNPC) {
+			if stationary == nil && w.publishAssistJourneyWithAction(e, learnedStep.source(), trace, &learnedStep, false, observedNPC) {
+				w.publishResidentAssistFragments(e, learnedStep.source(), trace)
+			}
+			w.observeResidentLearnedWorkflow(e, plan, learnedActivityLeg{Action: learnedStep, Trace: trace, MobileContact: observedNPC, Contact: stationary}, next)
+		}
+	}
+	if result.refused != "" || (e.fight == nil && e.floor == floor && e.x == x && e.y == y && ok && next.Task == step.Task) {
+		w.residentActivityBlocked(e, step, result.describe("NPC 对话结束，任务仍在同一步"))
+	}
+	return true
+}
+
+func (w *World) residentActivityNPC(route activities.Route) *entity {
+	if route.Action == "battle" {
+		return w.residentActivityGuard(route, false)
+	}
+	for _, n := range w.floors[route.Floor] {
+		if n.npc == nil || n.hidden() {
+			continue
+		}
+		if !route.Mobile && (n.x != route.At[0] || n.y != route.At[1]) {
+			continue
+		}
+		switch route.Action {
+		case "heal-pets":
+			if n.npc.Function == "WindowHealer" {
+				return n
+			}
+		case "charm-pet":
+			if n.npc.Function == "Charm" {
+				return n
+			}
+		case "gate":
+			warp, _ := data.ArgField(n.npc.Arg, "WARP")
+			if n.npc.Function == "WarpMan" && data.Atoi(strings.Split(warp, ",")[0]) == route.To {
+				return n
+			}
+		case "exchange":
+			if n.npc.Function != "ExChangeMan" {
+				continue
+			}
+			if strings.HasPrefix(route.NPC, "EventNo:") {
+				for _, segment := range strings.Split(n.npc.Arg, "EventEnd") {
+					if event, _ := data.ArgField(segment, "EventNo"); "EventNo:"+event == route.NPC {
+						return n
+					}
+				}
+			} else if slices.Contains(n.npc.Args, "file:"+route.NPC) {
+				return n
+			}
+		}
+	}
+	return nil
+}
+
+func (w *World) residentActivityGuard(route activities.Route, includeHidden bool) *entity {
+	return w.residentActivityGuardAtContact(route, includeHidden, nil)
+}
+
+func (w *World) residentActivityGuardAtContact(route activities.Route, includeHidden bool, contact *assistRoutePoint) *entity {
+	var selected *entity
+	distance := 0
+	for _, n := range w.floors[route.Floor] {
+		if n.npc == nil || !includeHidden && n.hidden() || n.npc.Function != "NPCEnemy" ||
+			!slices.Contains(n.npc.Args, "file:"+route.NPC) {
+			continue
+		}
+		d := 0
+		if route.At != (activities.Point{}) {
+			d = max(abs(n.x-route.At[0]), abs(n.y-route.At[1]))
+			if d > 1 {
+				continue
+			}
+		}
+		if contact != nil && (contact.Floor != n.floor || max(abs(contact.X-n.x), abs(contact.Y-n.y)) != 1) {
+			continue
+		}
+		if selected == nil || d < distance || d == distance && (n.x < selected.x ||
+			n.x == selected.x && (n.y < selected.y || n.y == selected.y && n.id < selected.id)) {
+			selected, distance = n, d
+		}
+	}
+	return selected
+}
+
+func activityReply(step activities.Step, event int, win *npcWindow) int {
+	route := step.Target
+	switch {
+	case route.Action == "battle" && win.seq == seqNpcEnemyStart:
+		return win.buttons & BtnYes
+	case route.Action == "gate" && win.seq == seqWarpMan && win.cost == -1:
+		return win.buttons & BtnYes
+	case route.Action == "exchange":
+		switch win.seq {
+		case seqExClean:
+			if step.CleanEvent {
+				return win.buttons & BtnYes
+			}
+		case seqExReqMain, seqExAccMain:
+			dialogue := step.DialogueType
+			if dialogue == "" {
+				switch step.Phase {
+				case "accept", "trial":
+					dialogue = "request"
+				case "collect", "submit":
+					dialogue = "exchange"
+				}
+			}
+			if (step.DialogueEvent != 0 && win.questEvent != step.DialogueEvent) ||
+				(step.DialogueEvent == 0 && step.Phase != "" && win.questEvent != event) ||
+				(dialogue == "request" && win.seq != seqExReqMain) ||
+				(dialogue == "exchange" && win.seq != seqExAccMain) {
+				return 0
+			}
+			if win.buttons&BtnYes != 0 {
+				return BtnYes
+			}
+			return win.buttons & BtnNext
+		case seqExReqThank, seqExAccThankNew:
+			if win.buttons&BtnNext != 0 {
+				return BtnNext
+			}
+			return win.buttons & BtnOK
+		}
+	}
+	return 0
+}
+
+func (w *World) residentActivityWaypoint(e *entity, step activities.Step) aiWaypoint {
+	r, route := e.aiActor.resident, step.Target
+	exit := aiWaypoint{x: route.At[0], y: route.At[1], exitFloor: route.To}
+	if len(route.Checkpoints) == 0 {
+		return exit
+	}
+	points := make([]aiWaypoint, 0, len(route.Checkpoints)+1)
+	radius := 2
+	if route.ExactCheckpoints {
+		radius = 0
+	}
+	for _, p := range route.Checkpoints {
+		points = append(points, aiWaypoint{x: p[0], y: p[1], radius: radius})
+	}
+	points = append(points, exit)
+	if r.activityFloor != e.floor || r.activityTask != step.Task || r.activityRouteAt != route.At {
+		r.activityFloor, r.activityTask, r.activityRouteAt = e.floor, step.Task, route.At
+		r.activityWaypoint = nearestResidentWaypoint(points, e.x, e.y)
+	}
+	if at := r.activityWaypoint; at < len(points)-1 && points[at].reached(e.x, e.y) {
+		r.activityWaypoint++
+	}
+	return points[r.activityWaypoint]
+}

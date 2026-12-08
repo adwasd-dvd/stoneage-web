@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
@@ -24,8 +25,9 @@ type Item struct {
 	Dur   int `json:"dur,omitempty"`
 	Crush int `json:"crush,omitempty"`
 	// Merged 是加工 / 料理做出来的（ITEM_MERGEFLG，魔术笔只能改这种）；Name 是改过的名字（ITEM_SECRETNAME）
-	Merged bool   `json:"merged,omitempty"`
-	Name   string `json:"name,omitempty"`
+	Merged      bool   `json:"merged,omitempty"`
+	Name        string `json:"name,omitempty"`
+	QuestReward bool   `json:"questReward,omitempty"`
 	// 镶过宝石的精工装备（PETSKILL_ITEM_inslay）：已镶的代码（ITEM_INLAYCODE）、改写的说明（ITEM_EFFECTSTRING）、
 	// 宝石带来的咒术（ITEM_MAGICID / MAGICUSEMP：编号、MP）
 	Inlay string  `json:"inlay,omitempty"`
@@ -59,6 +61,9 @@ func (inv *inventory) String() string {
 // newItem 是 ITEM_makeItem：各项能力在最小、最大值之间随机。
 func (w *World) newItem(def *data.ItemDef) *Item {
 	it := &Item{ID: def.ID, Pile: 1, Dur: durStart(def)}
+	if def.CanPile {
+		it.Pile = max(1, def.InitialPile)
+	}
 	for i, r := range def.Mods {
 		it.Mods[i] = r[0]
 		if r[1] > r[0] {
@@ -68,17 +73,8 @@ func (w *World) newItem(def *data.ItemDef) *Item {
 	return it
 }
 
-// addItem 放进第一个空格（同种可堆叠的先叠上去），返回格位，满了回 -1（CHAR_addItemSpecificItemIndex）。
+// addItem adds a new inventory entry in the first free slot.
 func (w *World) addItem(inv *inventory, it *Item) int {
-	def := w.game.Items[it.ID]
-	if def != nil && def.MaxPile > 1 {
-		for i := data.EquipSlots; i < data.ItemSlots; i++ {
-			if x := inv[i]; x != nil && x.ID == it.ID && x.count()+it.count() <= def.MaxPile {
-				x.Pile = x.count() + it.count()
-				return i
-			}
-		}
-	}
 	for i := data.EquipSlots; i < data.ItemSlots; i++ {
 		if inv[i] == nil {
 			inv[i] = it
@@ -88,16 +84,21 @@ func (w *World) addItem(inv *inventory, it *Item) int {
 	return -1
 }
 
+type equipmentCombatBonuses struct {
+	hit, parry, attachPile int
+	magic                  battle.EquippedMagic
+}
+
 // equipMods 是 ITEM_equipEffect：所有装备的能力加总。参数里写了"攻""防""敏""体""气""运""魅""回"的，那一项是百分比。
 // items 是装备着的那几格（角色的装备位或宠物身上的道具），base 是不含装备时的攻、防、敏、HP、MP（用于百分比）。
-func (w *World) equipMods(items []*Item, base [5]int) (mods [data.ModCount]int, attrib [4]int) {
+func (w *World) equipMods(items []*Item, base [5]int, profession int, pet bool) (mods [data.ModCount]int, attrib [4]int, combat equipmentCombatBonuses) {
 	keys := []string{"攻", "防", "敏", "体", "气", "运", "魅", "回"}
-	for _, it := range items {
+	for slot, it := range items {
 		if it == nil {
 			continue
 		}
 		def := w.game.Items[it.ID]
-		if def == nil || def.NeedProfession > 0 { // 职业不合的装备没有效果（CHAR_complianceParameter 前先拿下，见 unequipProfession）
+		if def == nil || def.NeedProfession > 0 && def.NeedProfession != profession {
 			continue
 		}
 		for i := range mods {
@@ -107,17 +108,93 @@ func (w *World) equipMods(items []*Item, base [5]int) (mods [data.ModCount]int, 
 			}
 			mods[i] += v
 		}
+		if pet || slot != data.SlotShield || def.Type == data.ItemWShield {
+			combat.hit += def.HitBonus
+			combat.parry += def.Parry
+			combat.attachPile += def.AttachPile
+		}
+		if !pet {
+			combat.addMagic(it, def)
+		}
 		if def.Attrib >= 1 && def.Attrib <= 4 {
 			attrib[def.Attrib-1] += def.AttribValue
 		}
 	}
+	combat.parry = min(1000, max(0, combat.parry))
 	return
+}
+
+func (combat *equipmentCombatBonuses) addMagic(it *Item, def *data.ItemDef) {
+	if def.AttachFunc != "ITEM_MagicEquitWear" && def.AttachFunc != "ITEM_P_MagicEquitWear" && def.AttachFunc != "ITEM_MagicResist" {
+		return
+	}
+	arg := def.Argument
+	if it.Arg != "" {
+		arg = it.Arg
+	}
+	amount := func(key string) int {
+		raw, _ := data.ArgField(arg, key)
+		value := data.Atoi(raw)
+		if value < -100 || value > 100 {
+			return 0
+		}
+		return value
+	}
+	switch def.AttachFunc {
+	case "ITEM_MagicEquitWear":
+		for i, key := range [...]string{"EA", "WA", "FI", "WI"} {
+			combat.magic.SpiritResist[i] += amount(key)
+		}
+		combat.magic.Dodge += amount("QU")
+	case "ITEM_P_MagicEquitWear":
+		for i, key := range [...]string{"FR", "TR", "IR"} {
+			combat.magic.ProfessionSuit[i] += amount(key)
+		}
+	case "ITEM_MagicResist":
+		arg = strings.TrimSpace(arg)
+		for _, protection := range [...]struct {
+			name  string
+			bonus *int
+		}{
+			{"虚弱", &combat.magic.Weakness},
+			{"魔障", &combat.magic.Barrier},
+			{"沉默", &combat.magic.Silence},
+			{"落马", &combat.magic.Dismount},
+		} {
+			if value, ok := strings.CutPrefix(arg, protection.name); ok {
+				*protection.bonus = data.Atoi(strings.TrimLeft(value, " :："))
+				return
+			}
+		}
+		for _, entry := range []struct {
+			element int
+			names   []string
+		}{
+			{battle.ProfessionFire, []string{"抗火", "火抗"}},
+			{battle.ProfessionThunder, []string{"抗雷", "雷抗", "抗电", "电抗"}},
+			{battle.ProfessionIce, []string{"抗冰", "冰抗"}},
+		} {
+			for _, name := range entry.names {
+				if value, ok := strings.CutPrefix(arg, name); ok {
+					combat.magic.ProfessionResist[entry.element] = data.Atoi(strings.TrimLeft(value, " :："))
+					return
+				}
+			}
+		}
+	}
 }
 
 // equipSprite 是 CHAR_getNewImagenumberFromEquip（char_data.c CHAR_eqimagetbl）：每个形象的每种颜色有 5 张连续的图，
 // 依次是空手（拳套）、斧、棍、枪、弓；显示的形象 = 基本形象 + 武器种类（0..4），其他武器（回力镖、投掷类）用基本形象。
 // equipSprite 是现在的形象：骑着宠物时是骑乘形象（ride.go），否则是拿着武器的形象。
 func (w *World) equipSprite(e *entity) int {
+	if s := e.passengerSprite(); s > 0 {
+		// An explicit ride command can still set a mount while aboard, as in GMSV.
+		if ride := w.rideSprite(e); ride > 0 {
+			return ride
+		}
+		return s
+	}
 	if e.char.Pig > 0 {
 		return pigSprite // 乌力化中（_CHAR_complianceParameter 保留乌力的形象）
 	}
@@ -137,7 +214,7 @@ func (w *World) weaponSprite(e *entity) int {
 		return base
 	}
 	cat := data.ItemFist
-	if wp := w.weapon(e.inv); wp != nil {
+	if wp := w.weapon(e); wp != nil {
 		cat = wp.Type
 	}
 	if cat < 0 || cat > data.ItemBow {
@@ -147,9 +224,9 @@ func (w *World) weaponSprite(e *entity) int {
 }
 
 // weapon 回传装备的武器（没有时 nil）。
-func (w *World) weapon(inv *inventory) *data.ItemDef {
-	if it := inv[data.SlotArm]; it != nil {
-		return w.game.Items[it.ID]
+func (w *World) weapon(e *entity) *data.ItemDef {
+	if d := w.itemDef(e.inv[data.SlotArm]); d != nil && (d.NeedProfession <= 0 || d.NeedProfession == e.char.Profession) {
+		return d
 	}
 	return nil
 }
@@ -183,6 +260,9 @@ func invItem(slot int, it *Item, def *data.ItemDef) proto.InvItem {
 		Level: def.Level, Pile: it.count(), Type: def.Type, Field: def.Field, Target: def.Target,
 		Usable: def.UseFunc != "" && (def.Type == data.ItemOther || def.Type == data.ItemDish), Equip: data.EquipSlot(def.Type),
 		Params: itemParams(def, it), Damage: itemDamage(def, it), Merged: it.Merged, Alch: "杂", Jigsaw: jigsawArg(it, def)}
+	if def.UseFunc == "ITEM_useRecovery" && def.Field != 2 {
+		x.BattleRecovery, x.BattleRecoveryAmount = battle.ItemRecovery(def.Argument)
+	}
 	if it.Name != "" {
 		x.Name = it.Name
 	}
@@ -262,6 +342,16 @@ func (w *World) itemsChanged(e *entity) {
 	w.checkMetamo(e) // 脱下衣服就变回来
 	w.updateSprite(e)
 	w.sendInventory(e)
+	if e.pets != nil && w.game.Ride != nil {
+		for _, pet := range e.pets.Pets {
+			if pet != nil {
+				if _, sprite := w.game.Ride.EquipmentRide(e.char.Sprite, pet.Sprite); sprite > 0 {
+					w.sendPets(e)
+					break
+				}
+			}
+		}
+	}
 	w.sendStatus(e)
 	w.saveProgress(e)
 }
@@ -311,8 +401,8 @@ func (w *World) canEquip(e *entity, it *Item, slot int) error {
 	if e.char.Trans == 0 && def.Level > e.char.Level {
 		return fmt.Errorf("等级不够，无法装备")
 	}
-	// CHAR_EquipItem（_ITEMSET4_TXT）：腕力、敏捷、转生次数不够，或要职业的道具（没有职业系统，人物都是无职业）都不能装备
-	if def.NeedProfession != 0 {
+	// CHAR_EquipItem（_ITEMSET4_TXT）：装备需要的职业、腕力、敏捷和转生次数。
+	if def.NeedProfession != 0 && def.NeedProfession != e.char.Profession {
 		return fmt.Errorf("职业不符，无法装备")
 	}
 	if e.char.Str*100 < def.NeedStr || e.char.Dex*100 < def.NeedDex || e.char.Trans < def.NeedTrans {
@@ -328,7 +418,7 @@ func (w *World) canEquip(e *entity, it *Item, slot int) error {
 // unequipProfession 是 _CHAR_PROFESSION 上线时的修正（char.c）：与人物职业不合的装备拿下放进道具栏（道具栏满了就留在身上，但没有效果）。
 func (w *World) unequipProfession(e *entity) {
 	for i := 0; i < data.EquipSlots; i++ {
-		if d := w.itemDef(e.inv[i]); d != nil && d.NeedProfession > 0 {
+		if d := w.itemDef(e.inv[i]); d != nil && d.NeedProfession > 0 && d.NeedProfession != e.char.Profession {
 			it := e.inv[i]
 			e.inv[i] = nil
 			if w.addItem(e.inv, it) < 0 {
@@ -338,6 +428,25 @@ func (w *World) unequipProfession(e *entity) {
 
 	}
 	e.char.Items = e.inv.String()
+}
+
+// inventoryPileLimit is CHAR_getMyMaxPilenum. The equipment bonus is summed
+// before the retained common profession skill is applied.
+func (w *World) inventoryPileLimit(e *entity) int {
+	trans := e.char.Trans
+	limit := 3 + trans + 2*(trans/5) + w.stats(e).AttachPile
+	for _, skill := range learnedProfessionSkills(e) {
+		if skill.ID == 65 {
+			switch e.char.Profession {
+			case professionFighter, professionWizard:
+				limit += 2
+			case professionHunter:
+				limit += 6
+			}
+			break
+		}
+	}
+	return max(0, limit)
 }
 
 // ItemMove 移动道具：道具栏之间交换或叠加；拖到装备位就是装备，从装备位拖回道具栏就是卸下。
@@ -392,9 +501,10 @@ func (w *World) ItemMove(charID, from, to int) {
 		}
 		// 同种可堆叠的道具叠在一起
 		if other != nil && other.ID == it.ID && from >= data.EquipSlots && to >= data.EquipSlots {
-			if def := w.game.Items[it.ID]; def != nil && def.MaxPile > 1 {
-				n := min(def.MaxPile-other.count(), it.count())
-				if n > 0 {
+			if def := w.game.Items[it.ID]; def != nil && def.CanPile {
+				limit := w.inventoryPileLimit(e)
+				if it.count() < limit && other.count() < limit {
+					n := min(limit-other.count(), it.count())
 					other.Pile = other.count() + n
 					it.Pile = it.count() - n
 					if it.Pile <= 0 {

@@ -39,14 +39,43 @@ type battleRoom struct {
 	started time.Time
 	// npc 是开这场战斗的 NPC（BattleArray.createindex，遇敌为 nil）；onEnd 在结果送出之后以队长的 "win" / "lose" / "escape" 调用
 	// （原版 BattleArray.WinFunc 只在打赢时由 BATTLE_Finish 调用，见 startBattleWith）。
-	npc   *entity
-	onEnd func(result string, members []*entity) // members 是打完时还在场的玩家（队长在前）
-	no    int                                    // 战斗编号（地图上的战斗记号）
-	help  bool                                   // 我方开着求救（BSIDE_FLG_HELP_OK），别人可以加入
-	field int                                    // 战斗背景（加入的人用同一张）
+	npc                   *entity
+	onEnd                 func(result string, members []*entity) // members 是打完时还在场的玩家（队长在前）
+	no                    int                                    // 战斗编号（地图上的战斗记号）
+	help                  bool                                   // 我方开着求救（BSIDE_FLG_HELP_OK），别人可以加入
+	field                 int                                    // 战斗背景（加入的人用同一张）
+	practiceArea          *data.EncountArea
+	residentTeamSize      int
+	residentTeamHasPlayer bool
 	// pvp 是玩家对玩家（BATTLE_TYPE_P_vs_P，duel.go）；charaLost：已经有玩家倒下（BATTLE_FLG_CHARALOST，之后逃跑就要扣 DP）
 	pvp, charaLost bool
+	familyWar      bool
 	watchers       []*entity // 观战的人（watch.go）：收 BattleStart / BattleTurn / BattleJoin / BattleEnd，不在场上
+}
+
+// The EN packet sends a presentation mode, which can differ from the room's combat type.
+const (
+	battleModePvE  = 1
+	battleModePvP  = 2
+	battleModeDP   = 5
+	battleModeBoss = 6
+)
+
+func (r *battleRoom) baseMode() int {
+	if r.pvp {
+		return battleModePvP
+	}
+	return battleModePvE
+}
+
+func (r *battleRoom) encounterMode(slot int) int {
+	if r.b.DuelPointBattle && slot == 0 {
+		return battleModeDP
+	}
+	if r.npc != nil && !r.b.NoRisk {
+		return battleModeBoss
+	}
+	return r.baseMode()
 }
 
 // member 是站在 slot（或它的宠物位置 slot+5）的玩家。
@@ -66,14 +95,22 @@ type fight struct {
 	slot int            // 玩家在战斗中的位置
 	cmd  *battle.Command
 	// pet 是出战的宠物在宠物栏的格位（-1 没带），站在 slot+5；petCmd 是它这回合的指令
-	pet    int
-	petCmd *battle.Command
-	swapTo int // 这回合要叫出的宠物格位（换宠物的指令）
+	pet                     int
+	petCmd                  *battle.Command
+	recalledPetExp          [PetSlots]int
+	rescuePending           bool // BATTLE_CHARMODE_RESCUE until the next round.
+	swapTo                  int  // 这回合要叫出的宠物格位（换宠物的指令）
+	babyCaptureAttempts     int
+	backupCaptureAttempts   int
+	residentPetThreatAttack bool
+	initialTrainingLoadout  *residentTrainingLoadout
+	withdrawalLoadout       *residentTrainingLoadout
 	// itemsDirty：装备在战斗中坏掉或损坏等级变了，回合结束时重发道具栏
-	itemsDirty bool
-	petsDirty  bool // 宠物身上的道具磨损了（_TAKE_ITEMDAMAGE_FOR_PET）
-	dp         int  // PvP 这场的 DP 增减（CHAR_WORKGETEXP）
-	dead       bool // PvP 倒下时算过 DP 了（CHAR_ISDIE）
+	itemsDirty   bool
+	petsDirty    bool // 宠物身上的道具磨损了（_TAKE_ITEMDAMAGE_FOR_PET）
+	dp           int  // PvP 这场的 DP 增减（CHAR_WORKGETEXP）
+	dead         bool // PvP 倒下时算过 DP 了（CHAR_ISDIE）
+	contribution residentBattleContribution
 }
 
 // rollEncounter 在走完一步后判定是否遇敌（char_walk.c CHAR_walk_check 的遇敌部分）：
@@ -95,8 +132,11 @@ func (w *World) rollEncounter(e *entity) {
 		return
 	}
 	e.cep = max(a.ProbMin, min(a.ProbMax, e.cep))
-	if float64(w.rnd.IntN(EncounterDivisor)) < float64(e.cep)*w.Rules.EncounterRate { // 遇敌率倍率（rules.encounterRate）
+	if float64(w.rnd.IntN(EncounterDivisor)) < float64(w.professionEncounterValue(e, e.cep))*w.Rules.EncounterRate { // 遇敌率倍率（rules.encounterRate）
 		if !w.randEnemyPass(e) { // 月亮首饰 / 星星之守护：这次不遇敌，遇敌值不变
+			return
+		}
+		if w.assistReducesWild(e) && w.rnd.IntN(4) == 0 {
 			return
 		}
 		e.cep = a.ProbMin
@@ -117,21 +157,51 @@ func (w *World) startBattle(e *entity, a *data.EncountArea) {
 		s.DropRate = w.Rules.DropRate
 		enemies[i] = battle.NewEnemy(s, battle.EnemySlot(i), w.game.Battle.Skills, w.rnd)
 	}
-	w.startBattleWith(e, enemies, nil, nil)
+	w.startBattleEncounter(e, enemies, nil, nil, a)
 }
 
 // startBattleWith 是 BATTLE_CreateVsEnemy 共用的部分：e 对已经产生好、排好位置的 enemies 开打。
 // npc、onEnd 见 fight；有 onEnd 的战斗不判定偷袭（BATTLE_SurpriseCheck：WinFunc 不为 NULL 时返回 0）。
 func (w *World) startBattleWith(e *entity, enemies []*battle.Fighter, npc *entity, onEnd func(result string, members []*entity)) {
+	w.startBattleEncounter(e, enemies, npc, onEnd, nil)
+}
+
+func (w *World) startBattleEncounter(e *entity, enemies []*battle.Fighter, npc *entity, onEnd func(result string, members []*entity), area *data.EncountArea) {
 	b := battle.New(w.rnd)
+	b.EndWithoutPlayers = true
+	b.ShareExp = w.Rules.ShareExp
+	b.NoRisk = npc != nil && npc.npc != nil && npc.npc.Function == "NPCEnemy" && npcArgNum(npc.npc.Arg, "gym") > 0
 	b.GuardScale, b.NoEnemyGuard = w.Rules.EnemyGuardRate, w.Rules.EnemyGuardRate <= 0
 	w.battleSeq++
-	room := &battleRoom{b: b, started: w.now(), npc: npc, onEnd: onEnd, no: w.battleSeq}
+	room := &battleRoom{b: b, started: w.now(), npc: npc, onEnd: onEnd, no: w.battleSeq, practiceArea: area}
+	b.OnKnockout = func(f *battle.Fighter) (int, string) { return w.battleRevivalItem(room, f) }
 	for i, m := range w.battleMembers(e) { // 队长在 0，队员依序 1..4（BATTLE_CreateVsEnemy 的 BATTLE_PartyNewEntry）
 		w.joinRoom(room, m, i)
+		room.residentTeamHasPlayer = room.residentTeamHasPlayer || m.aiActor == nil
 	}
+	room.residentTeamSize = len(room.members)
 	for _, f := range enemies {
 		b.Add(f)
+		b.DuelPointBattle = b.DuelPointBattle || f.DuelPoints > 0
+	}
+	if area != nil {
+		if w.aiActors != nil && w.aiActors.adaptiveTraining {
+			for _, member := range room.members {
+				if member.aiActor == nil || member.aiActor.resident == nil || member.aiActor.owner != nil ||
+					residentIsNewcomer(member) {
+					continue
+				}
+				// Keep the starting build and support before equipment or party members are lost.
+				loadout := w.residentTrainingLoadout(member)
+				for _, ally := range room.members {
+					if ally != member {
+						loadout.Support += w.residentTrainingSupportAttack(ally, loadout)
+					}
+				}
+				member.fight.initialTrainingLoadout = &loadout
+			}
+		}
+		w.observeResidentPracticeBattle(e, area.Index, enemies)
 	}
 	b.CanCapture = func(a, d *battle.Fighter) bool { m := room.member(a.Slot); return m != nil && w.canCapture(m, d) }
 	b.NoAbduct = npc != nil || onEnd != nil         // BATTLE_Abduct：有 WinFunc 的战斗带不走人
@@ -161,7 +231,7 @@ func (w *World) startBattleWith(e *entity, enemies []*battle.Fighter, npc *entit
 	field := w.battleField(e)
 	room.field = field
 	for _, m := range room.members {
-		w.sendBattleStart(m, field, surprise)
+		w.sendBattleStart(m, field, surprise, room.encounterMode(m.fight.slot))
 		w.broadcastMark(m) // CHAR_sendBattleEffect(ON)
 	}
 	if surprise == 2 {
@@ -176,10 +246,20 @@ func (w *World) joinRoom(room *battleRoom, m *entity, slot int) {
 	w.cancelTrade(m)
 	m.clearAction()
 	if m.aiActor != nil {
-		chooseAIActorBattlePet(m.pets)
+		r := m.aiActor.resident
+		if r == nil || !w.aiActors.adaptiveTraining {
+			chooseAIActorBattlePet(m.pets, r != nil)
+		} else if (r.script == nil || !r.script.battleChosen) && !w.selectResidentBrudePet(m, room.npc) {
+			w.improveResidentBattlePet(m)
+		}
 		w.removeAIActorPet(m)
 	}
 	b := room.b
+	if b.OnProfessionPractice == nil {
+		b.OnProfessionPractice = func(f *battle.Fighter, practice battle.ProfessionPractice) {
+			w.practiceProfessionPassive(room.member(f.Slot), practice)
+		}
+	}
 	p := w.playerFighter(m, slot)
 	b.Add(p)
 	pet := -1
@@ -192,14 +272,31 @@ func (w *World) joinRoom(room *battleRoom, m *entity, slot int) {
 }
 
 // sendBattleStart 送 m 这场战斗的全部人（BATTLE_CharSendOne 的 B| 字串开头）。
-func (w *World) sendBattleStart(m *entity, field, surprise int) {
+func (w *World) sendBattleStart(m *entity, field, surprise, mode int) {
 	b := m.fight.b
 	msg := &proto.BattleStart{Field: field, MySlot: m.fight.slot, TurnTime: int(w.Rules.TurnTime / time.Millisecond), Surprise: surprise, Pvp: m.fight.room.pvp,
-		Event: m.fight.room.npc != nil, // eventEnemyFlag：NPC 开的战斗（客户端放头目的战斗音乐）
-		Speed: w.battleSpeedPct()}
+		Event: m.fight.room.npc != nil, // eventEnemyFlag：NPC 开的任务或道场战斗。
+		Speed: w.battleSpeedPct(), BattleMode: mode}
+	msg.Wild = !msg.Pvp && !msg.Event && m.fight.room.practiceArea != nil
+	if msg.Wild {
+		msg.AssistEscape, msg.AssistTraining = w.playerAssistWildPolicy(m, m.fight.room.practiceArea)
+		if task := m.assistTask; task != nil && task.state == "running" && task.capture != nil &&
+			task.capture.spot.matchesBattle(m.fight) {
+			msg.AssistCapture = task.capture.name
+		}
+	}
+	msg.ProfessionSkills = w.professionBattleOptions(m)
 	for _, f := range b.F {
-		if f != nil {
-			msg.Fighters = append(msg.Fighters, w.fighterInfo(m.fight.room, f))
+		if f != nil && !f.Escaped {
+			info := w.fighterInfo(m.fight.room, f)
+			if f.Enemy() {
+				player := b.F[m.fight.slot]
+				info.CaptureDenied = f.Seed == nil || !f.Seed.Capture || player.Level+5 < f.Level || !w.canCapture(m, f)
+				if msg.AssistCapture != "" && f.Seed != nil && f.Seed.TempNo != m.assistTask.capture.spot.temp {
+					info.CaptureDenied = true
+				}
+			}
+			msg.Fighters = append(msg.Fighters, info)
 		}
 	}
 	m.client.Send(msg)
@@ -208,7 +305,7 @@ func (w *World) sendBattleStart(m *entity, field, surprise int) {
 // fighterInfo 是一个战斗者在 B| 字串里的资料。
 func (w *World) fighterInfo(room *battleRoom, f *battle.Fighter) proto.BattleFighter {
 	bf := proto.BattleFighter{Slot: f.Slot, Name: f.Name, Sprite: f.Sprite,
-		Level: f.Level, HP: f.HP, MaxHp: f.MaxHP, Mp: f.MP, MaxMp: f.MaxMP}
+		Level: f.Level, HP: f.HP, MaxHp: f.MaxHP, Mp: f.MP, MaxMp: f.MaxMP, Ranged: !f.NormalMelee()}
 	if r := f.Ride; r != nil {
 		// 落马后换回拿武器的形象（BATTLE_changeRideImage）
 		bf.RideName, bf.RideLevel, bf.RideHp, bf.RideMaxHp = r.Name, r.Level, r.HP, r.MaxHP
@@ -233,17 +330,26 @@ func (w *World) battleField(e *entity) int {
 type workStats struct {
 	Atk, Def, Quick, MaxHP, MaxMP, Charm, Luck, Avoid, Critical int
 	Attr                                                        [4]int
+	HitBonus, Parry, AttachPile                                 int
+	EquippedMagic                                               battle.EquippedMagic
 }
 
 func (w *World) stats(e *entity) workStats {
 	c := e.char
-	d := battle.Derive(float64(c.Vital*100), float64(c.Str*100), float64(c.Tgh*100), float64(c.Dex*100))
-	s := workStats{Atk: d.Atk, Def: d.Def, Quick: d.Quick, MaxHP: d.HP, MaxMP: 100, Charm: c.Charm, Luck: max(1, e.char.Luck),
+	d := battle.Derive(float64(c.Vital*100), float64(c.Str*100), float64(rawToughness(&c)), float64(c.Dex*100))
+	baseMP := 100
+	if c.Profession == professionWizard {
+		baseMP = 150
+	}
+	if c.ProfessionBaseMP > 0 {
+		baseMP = c.ProfessionBaseMP
+	}
+	s := workStats{Atk: d.Atk, Def: d.Def, Quick: d.Quick, MaxHP: d.HP, MaxMP: baseMP, Charm: c.Charm, Luck: max(1, e.char.Luck),
 		Attr: [4]int{c.Earth * 10, c.Water * 10, c.Fire * 10, c.Wind * 10}}
 	if e.inv == nil {
 		return s
 	}
-	mods, attr := w.equipMods(e.inv[:data.EquipSlots], [5]int{d.Atk, d.Def, d.Quick, d.HP, 100})
+	mods, attr, combat := w.equipMods(e.inv[:data.EquipSlots], [5]int{d.Atk, d.Def, d.Quick, d.HP, baseMP}, c.Profession, false)
 	// ITEM_equipEffect：攻击力最少 0，防御力与敏捷最少 -100（会是负数，状态窗口照样显示负数）
 	s.Atk = max(0, s.Atk+mods[data.ModAtk])
 	s.Def = max(minDefQuick, s.Def+mods[data.ModDef])
@@ -254,6 +360,8 @@ func (w *World) stats(e *entity) workStats {
 	s.Luck = max(1, min(5, s.Luck+mods[data.ModLuck]))
 	s.Charm = max(0, min(100, s.Charm+mods[data.ModCharm]))
 	s.Avoid, s.Critical = mods[data.ModAvoid], mods[data.ModCritical]
+	s.HitBonus, s.Parry, s.EquippedMagic = combat.hit, combat.parry, combat.magic
+	s.AttachPile = combat.attachPile
 	for i := range s.Attr {
 		s.Attr[i] = max(0, min(100, s.Attr[i]+attr[i]))
 	}
@@ -275,11 +383,13 @@ func (w *World) playerFighter(e *entity, slot int) *battle.Fighter {
 	}
 	f := &battle.Fighter{Slot: slot, Name: c.Name, Sprite: e.sprite, Level: c.Level, HP: hp, MaxHP: s.MaxHP,
 		MP: min(c.MP, s.MaxMP), MaxMP: s.MaxMP, Atk: s.Atk, Def: s.Def, Quick: s.Quick, Charm: s.Charm,
-		Base: [4]float64{float64(c.Vital * 100), float64(c.Str * 100), float64(c.Tgh * 100), float64(c.Dex * 100)},
-		Attr: s.Attr, Luck: s.Luck, Player: true, CharID: int(c.ID), Weapon: -1}
-	if wp := w.weapon(e.inv); wp != nil {
+		Base: [4]float64{float64(c.Vital * 100), float64(c.Str * 100), float64(rawToughness(&c)), float64(c.Dex * 100)},
+		Attr: s.Attr, Luck: s.Luck, HitBonus: s.HitBonus, Parry: s.Parry, EquippedMagic: s.EquippedMagic,
+		Player: true, CharID: int(c.ID), Weapon: -1, DuelPoints: c.DP}
+	if wp := w.weapon(e); wp != nil {
 		f.Weapon, f.AttackMin, f.AttackMax = wp.Type, wp.AttackMin, wp.AttackMax
 	}
+	w.applyProfessionPassives(e, f)
 	f.Ride = w.mount(e)
 	f.Pig, f.BaseSprite = e.char.Pig, w.weaponSprite(e) // 乌力化（item2.go）、变回自己用的形象
 	if f.Pig > 0 {
@@ -299,6 +409,9 @@ func (w *World) armTurnTimer(room *battleRoom, events int) {
 	}
 	turn := room.turn
 	d := w.Rules.TurnTime + time.Duration(events)*1500*time.Millisecond + 5*time.Second
+	if room.professionChargeOnly() {
+		d = min(d, time.Duration(events)*1500*time.Millisecond+time.Second)
+	}
 	room.timer = time.AfterFunc(d, func() {
 		w.Do(func() {
 			if room.turn != turn || len(room.members) == 0 {
@@ -314,6 +427,27 @@ func (w *World) armTurnTimer(room *battleRoom, events int) {
 	})
 }
 
+func (r *battleRoom) professionChargeOnly() bool {
+	charging := false
+	for _, m := range r.members {
+		ft := m.fight
+		if ft.rescuePending {
+			continue
+		}
+		f := r.b.F[ft.slot]
+		if f.Alive() {
+			if !f.ProfessionCharging() {
+				return false
+			}
+			charging = true
+		}
+		if ft.pet >= 0 && r.b.F[ft.slot+5].Alive() {
+			return false
+		}
+	}
+	return charging
+}
+
 // BattleTimeLimit 是 BATTLE_TIME_LIMIT：一场战斗开打 60 分钟后，还没下指令的玩家被请出战斗。
 const BattleTimeLimit = 60 * time.Minute
 
@@ -322,7 +456,10 @@ const BattleTimeLimit = 60 * time.Minute
 func (w *World) battleTimeout(room *battleRoom) {
 	for _, m := range append([]*entity(nil), room.members...) {
 		ft := m.fight
-		if ft == nil || ft.cmd != nil {
+		if ft == nil || ft.rescuePending || ft.cmd != nil {
+			continue
+		}
+		if ft.b.F[ft.slot].ProfessionCharging() {
 			continue
 		}
 		w.sysMsg(m, "时间到，结束战斗。", colorYellow)
@@ -362,7 +499,13 @@ func (w *World) BattleCommand(charID int, kind string, target, item int) {
 			}
 			return
 		}
-		if e == nil || e.fight == nil || e.fight.cmd != nil || !e.fight.b.F[e.fight.slot].Alive() {
+		if e == nil || e.fight == nil || e.fight.rescuePending || e.fight.cmd != nil || !e.fight.b.F[e.fight.slot].Alive() {
+			return
+		}
+		if e.fight.b.F[e.fight.slot].ProfessionCharging() {
+			if kind == string(battle.None) {
+				w.tryResolve(e.fight.room)
+			}
 			return
 		}
 		c := battle.Command{Kind: battle.Kind(kind), Target: target}
@@ -375,6 +518,8 @@ func (w *World) BattleCommand(charID int, kind string, target, item int) {
 			}
 		case battle.Attack, battle.Guard, battle.None, battle.Capture:
 
+		case battle.Profession:
+			c = w.prepareProfessionCommand(e, item, target)
 		case battle.UseItem:
 			// lssproto_B 的 "I|格位|目标"：目标要合道具的种类（ITEM_isTargetValid）；地图专用的道具由客户端挡（原版服务端不查）
 			var def *data.ItemDef
@@ -411,7 +556,7 @@ func (w *World) BattleCommand(charID int, kind string, target, item int) {
 		case battle.Magic:
 			// lssproto_B 的 "J|装备位|目标"：装备着的道具上的咒术（MAGIC_GetArrayNo），目标要合咒术的种类（MAGIC_isTargetValid）
 			m, mp := w.equipMagic(e, item)
-			if m == nil || m.Field == 2 || !magicTargetValid(m, target) {
+			if m == nil || m.Field == 2 || !magicTargetValid(m, target, e.fight.slot) {
 				c = battle.Command{Kind: battle.None}
 				break
 			}
@@ -432,7 +577,7 @@ func (w *World) BattleCommand(charID int, kind string, target, item int) {
 func (w *World) BattlePetCommand(charID, skill, target int) {
 	w.Do(func() {
 		e := w.players[charID]
-		if e == nil || e.fight == nil || e.fight.petCmd != nil {
+		if e == nil || e.fight == nil || e.fight.rescuePending || e.fight.petCmd != nil {
 			return
 		}
 		ft := e.fight
@@ -454,13 +599,16 @@ func (w *World) BattlePetCommand(charID, skill, target int) {
 // tryResolve：这场战斗里每个玩家还在场上的人与宠物都下了指令就结算（BATTLE_ActionSelectCheck）。
 func (w *World) tryResolve(room *battleRoom) {
 	for _, m := range room.members {
-		if m.aiActor != nil && m.aiActor.owner != nil && m.aiActor.tactic == "focus" {
+		if !m.fight.rescuePending && m.aiActor != nil && m.aiActor.owner != nil && m.aiActor.tactic == "focus" {
 			w.aiBattleCommands(m)
 		}
 	}
 	for _, m := range room.members {
 		ft := m.fight
-		if ft.b.F[ft.slot].Alive() && ft.cmd == nil {
+		if ft.rescuePending {
+			continue
+		}
+		if f := ft.b.F[ft.slot]; f.Alive() && !f.ProfessionCharging() && ft.cmd == nil {
 			return
 		}
 		if pf := ft.b.F[ft.slot+5]; ft.pet >= 0 && pf.Alive() && ft.petCmd == nil {
@@ -471,9 +619,28 @@ func (w *World) tryResolve(room *battleRoom) {
 }
 
 func (w *World) resolveTurn(room *battleRoom) {
+	if w.residentPace != nil && residentOnlyBattle(room) {
+		w.residentPace.battleRounds++
+	}
 	cmds := map[int]battle.Command{}
+	var waitingRescueSlots []int
 	for _, m := range room.members {
 		ft := m.fight
+		if ft.rescuePending {
+			waitingRescueSlots = append(waitingRescueSlots, ft.slot, ft.slot+5)
+			continue
+		}
+		if w.aiActors != nil && w.aiActors.adaptiveTraining && m.aiActor != nil && m.aiActor.resident != nil {
+			fighter := room.b.F[ft.slot]
+			if fighter.Alive() && fighter.Status() == battle.StNone {
+				ft.contribution.rounds++
+			}
+			for _, command := range []*battle.Command{ft.cmd, ft.petCmd} {
+				if command != nil && (command.Kind == battle.Attack || command.Kind == battle.Magic || command.Kind == battle.Profession || command.Kind == battle.UseItem) {
+					ft.contribution.attempts++
+				}
+			}
+		}
 		if ft.cmd != nil {
 			cmds[ft.slot] = *ft.cmd
 		}
@@ -481,23 +648,50 @@ func (w *World) resolveTurn(room *battleRoom) {
 			cmds[ft.slot+5] = *ft.petCmd
 		}
 	}
-	ev := room.b.Resolve(cmds)
+	ev := room.b.Resolve(cmds, waitingRescueSlots...)
+	w.observeResidentTeamRound(room, ev)
 	for _, m := range room.members {
 		w.afterMemberTurn(m, ev)
 	}
 	room.turn++
+	departures := room.rescueDepartures(waitingRescueSlots)
 	msg := &proto.BattleTurn{Turn: room.turn, Events: make([]proto.BattleEvent, 0, len(ev))}
 	for _, x := range ev {
 		msg.Events = append(msg.Events, proto.BattleEvent{Actor: x.Actor, Kind: string(x.Kind), Target: x.Target,
 			Result: string(x.Result), Damage: x.Damage, HP: x.HP, Dead: x.Dead, OK: x.OK, Skill: x.Skill,
 			Status: x.Status, Guardian: x.Guardian, Combo: x.Combo, ActorHp: x.ActorHP, MpDamage: x.MPDamage, Guarded: x.Guarded,
 			PetDamage: x.PetDamage, RideHp: x.RideHP, Fall: x.Fall, Effect: x.Effect, ActorMp: x.ActorMP, Shoot: x.Shoot, Fly: x.Fly,
-			Name: x.Name, Sprite: x.Sprite, Level: x.Level, MaxHp: x.MaxHP, Att: x.Att})
+			Name: x.Name, Sprite: x.Sprite, Level: x.Level, MaxHp: x.MaxHP, Att: x.Att, Stat: x.Stat, StatVal: x.StatVal})
+	}
+	for _, m := range departures {
+		for _, slot := range []int{m.fight.slot, m.fight.slot + 5} {
+			if f := room.b.F[slot]; f != nil && !f.Escaped {
+				msg.Events = append(msg.Events, proto.BattleEvent{Actor: slot, Kind: string(battle.Leave), Target: -1, Guardian: -1})
+			}
+		}
 	}
 	for _, m := range room.members {
-		m.client.Send(msg)
+		if !m.fight.rescuePending {
+			if f := room.b.F[m.fight.slot]; f != nil && m.char.Profession > 0 && m.char.ProfessionSkills != "" {
+				personal := *msg
+				personal.Self = &proto.BattleSelfState{Mp: f.MP, ProfessionCharging: f.ProfessionCharging()}
+				m.client.Send(&personal)
+			} else {
+				m.client.Send(msg)
+			}
+		}
 	}
 	w.sendWatchers(room, msg)
+	for _, m := range departures {
+		slot := m.fight.slot
+		room.removeMember(m)
+		w.endMember(m, -1)
+		room.b.F[slot].Escaped = true
+		if pet := room.b.F[slot+5]; pet != nil {
+			pet.Escaped = true
+		}
+	}
+	w.activateBattleRescues(room)
 	if room.pvp {
 		w.duelDeaths(room) // BATTLE_AddDuelPoint
 	}
@@ -546,11 +740,22 @@ func (w *World) afterMemberTurn(e *entity, ev []battle.Event) {
 	w.afterTurn(e, ev)
 	if ft.itemsDirty {
 		ft.itemsDirty = false
+		f, stats := ft.b.F[ft.slot], w.stats(e)
+		f.HitBonus, f.Parry, f.EquippedMagic = stats.HitBonus, stats.Parry, stats.EquippedMagic
+		if f.ProfessionWeaponBonus > 0 && w.weapon(e) == nil {
+			f.FixAtk, f.ProfessionWeaponBonus = stats.Atk, 0
+		}
 		e.char.Items = e.inv.String()
 		w.sendInventory(e)
 	}
 	if ft.petsDirty {
 		ft.petsDirty = false
+		if ft.pet >= 0 {
+			if f, p := ft.b.F[ft.slot+5], e.pets.Pets[ft.pet]; f != nil && p != nil {
+				stats, _ := w.petDerive(p)
+				f.Parry = stats.Parry
+			}
+		}
 		e.char.Pets = e.pets.String()
 		w.sendPets(e)
 	}
@@ -559,10 +764,18 @@ func (w *World) afterMemberTurn(e *entity, ev []battle.Event) {
 		for _, x := range ev {
 			if x.Actor == ft.slot && x.Consume {
 				if it := e.inv[ft.cmd.ItemSlot]; it != nil {
-					if def := w.game.Items[it.ID]; def != nil && def.UseFunc == "ITEM_useMagic" && def.Uses-it.Used > 0 {
+					def := w.game.Items[it.ID]
+					if def != nil && def.UseFunc == "ITEM_useMagic" && def.Uses-it.Used > 0 {
 						it.Used++ // 有次数（damagebreak）的施法道具先扣次数
-					} else if it.Pile = it.count() - 1; it.Pile <= 0 || x.ConsumeAll {
-						e.inv[ft.cmd.ItemSlot] = nil
+					} else {
+						count := 1
+						if x.ConsumeAll {
+							count = it.count()
+						}
+						w.recordResidentTrainingSupply(e, def, count, ft.room.practiceArea)
+						if it.Pile = it.count() - 1; it.Pile <= 0 || x.ConsumeAll {
+							e.inv[ft.cmd.ItemSlot] = nil
+						}
 					}
 					e.char.Items = e.inv.String()
 					w.sendInventory(e)
@@ -610,29 +823,63 @@ func (w *World) endMember(e *entity, win int) string {
 	case win == ft.slot/battle.SideOffset:
 		res.Result = "win"
 	}
+	if res.Result == "lose" || res.Result == "escape" && ft.room.npc != nil {
+		w.pausePlayerAssistTask(e, "任务战斗未完成，请整备后继续")
+	}
+	w.recordPlayerAssistTrainingBattle(e, ft, res.Result)
+	if task := e.assistTask; task != nil && task.capture != nil && task.capture.caught {
+		w.finishPlayerAssistTask(e, "done", "通过原生捕获收下 Lv.1 "+task.capture.name)
+	}
 	pvp := ft.room.pvp
+	if !pvp && ft.room.npc == nil && !ft.b.DuelPointBattle && e.aiActor != nil && e.aiActor.resident != nil {
+		if run := e.aiActor.resident.script; run != nil && res.Result != "lose" {
+			run.battlesCompleted++
+		}
+	}
 	c := &e.char
+	goldBefore := c.Gold
+	if win >= 0 && !pvp && !ft.b.DuelPointBattle && p.Alive() && w.Rules.BattleGold > 0 {
+		c.Gold = min(maxGold(c.Trans), c.Gold+w.Rules.BattleGold)
+	}
+	levelBeforeFight := c.Level
 	c.HP, c.MP = p.HP, p.MP
 	c.Items = e.inv.String() // 战斗中的耐久磨损
 	if p.HP <= 0 {
 		c.HP = 1 // 原版：战斗结束时倒下的角色复活为 HP 1
 	}
 	res.Pets = []proto.PetResult{}
-	if res.Result == "win" && !pvp { // PvP 没有经验、石币与道具（dpbattle：改算 DP）
+	if !pvp && !ft.b.DuelPointBattle && (res.Result == "win" || win >= 0 && ft.b.ShareExp) { // BATTLE_Finish settles accumulated PvE experience.
 		// 战斗结束时还活着的才拿得到经验（三份怎么算见 battleExp）
 		charExp, petExp, rideExp := w.battleExp(e, ft)
 		if p.HP > 0 {
 			res.Exp = charExp
 			res.LevelUp = w.gainExp(e, res.Exp)
-			res.Items = w.giveDrops(e, ft.b)
+			if res.Exp > 0 && e.aiActor != nil && e.aiActor.resident != nil {
+				r := e.aiActor.resident
+				r.lastXPAt, r.lastBattleXP = w.now(), res.Exp
+				if res.Result == "win" {
+					w.recordResidentSupportPractice(e, ft.room, res.Exp)
+				}
+			}
+			if res.Result == "win" {
+				res.Items = w.giveDrops(e, ft.b)
+			}
 		}
-		res.Pets = w.petResult(e, ft, petExp)
-		if p.HP > 0 {
-			res.Pets = append(res.Pets, w.rideResult(e, ft, rideExp)...)
+		if ft.b.ShareExp {
+			res.Pets = w.sharedBattlePetResults(e, ft, petExp, rideExp)
+		} else {
+			res.Pets = w.petResult(e, ft, petExp)
+			if p.HP > 0 {
+				res.Pets = append(res.Pets, w.rideResult(e, ft, rideExp)...)
+			}
 		}
 	}
+	if c.Gold != goldBefore && len(res.Items) == 0 {
+		w.sendInventory(e)
+	}
+	rideSlot := e.pets.Ride
 	w.settleRide(e, ft)
-	if p.HP <= 0 && !pvp && !p.Flown { // 被击飞的走 UltimateExtra 那一套（afterTurn），不再算普通倒下
+	if p.HP <= 0 && !pvp && !ft.b.NoRisk && !p.Flown { // 被击飞的走 UltimateExtra 那一套（afterTurn），不再算普通倒下
 		// BATTLE_NormalDeadExtra（只有 P_vs_E）：玩家倒下魅力 CH_FIX_PLAYERDEAD（10 级以下减半）
 		div := 1
 		if c.Level <= 10 {
@@ -641,10 +888,95 @@ func (w *World) endMember(e *entity, win int) string {
 		c.Charm = max(0, min(100, c.Charm+battle.CHFixPlayerDead/div))
 	}
 	w.settlePet(e, ft)
+	if e.aiActor != nil && e.aiActor.resident != nil && w.aiActors != nil && w.aiActors.adaptiveTraining {
+		w.settleResidentTeam(e, ft, res.Result == "win")
+		if npc := ft.room.npc; npc != nil && ft.room.onEnd != nil {
+			outcome := map[string]string{"win": "获胜", "lose": "失败", "escape": "撤退"}[res.Result]
+			w.recordAIProfile(e.aiActor, "挑战战报", fmt.Sprintf("%s · %s · 用时 %.0f 秒 · 实际伤害 %d，支援 %d 次",
+				npc.name, outcome, w.now().Sub(ft.room.started).Seconds(), ft.contribution.damage, ft.contribution.support))
+		}
+	}
 	if e.aiActor != nil && e.aiActor.resident != nil && e.aiActor.owner == nil && !pvp {
 		r := e.aiActor.resident
+		dead := p.HP <= 0 || p.Flown
+		loss := residentTrainingScore{}
+		loss.battle(0, 0, 0, res.Result, dead)
+		pet := ft.b.F[ft.slot+5]
+		battlePetDown := ft.pet >= 0 && pet != nil && (pet.HP <= 0 || pet.Flown)
+		mountDown := p.Ride != nil && p.Ride.Fell
+		if battlePetDown {
+			loss.PetDowns++
+		}
+		if mountDown {
+			loss.PetDowns++
+		}
+		if w.aiActors.adaptiveTraining {
+			w.chargeResidentBattleLoss(e, loss)
+			if loss.PetDowns > 0 && w.RecordAIHistory {
+				switch {
+				case battlePetDown && mountDown:
+					w.recordAIProfile(e.aiActor, "宠物战况", fmt.Sprintf("%s与骑宠%s均倒下", pet.Name, p.Ride.Name))
+				case battlePetDown:
+					w.recordAIProfile(e.aiActor, "宠物战况", fmt.Sprintf("出战宠%s倒下", pet.Name))
+				case mountDown:
+					w.recordAIProfile(e.aiActor, "宠物战况", fmt.Sprintf("骑宠%s倒下", p.Ride.Name))
+				}
+			}
+			if dead || res.Result == "lose" {
+				w.markResidentTrainingDanger(e, ft.room.practiceArea, len(ft.room.members), ft.initialTrainingLoadout)
+			} else if ft.withdrawalLoadout != nil && res.Result == "escape" {
+				w.markResidentTrainingRisk(e, ft.room.practiceArea, 1, ft.withdrawalLoadout, residentTrainingWithdrawal)
+			} else if res.Result == "win" && loss.PetDowns > 0 && len(ft.room.members) == 1 {
+				w.observeResidentTrainingPetLoss(e, ft.room.practiceArea, ft.initialTrainingLoadout)
+			}
+		}
+		if !r.training.start.IsZero() {
+			r.training.exp += res.Exp
+			if area := ft.room.practiceArea; area != nil && area.Index == r.training.area && area.Floor == e.floor {
+				r.training.spotXP += res.Exp
+			}
+			r.training.outcome.battle(res.Exp, w.game.Battle.NextLevelExp(levelBeforeFight), res.LevelUp, res.Result, dead)
+			r.training.outcome.PetDowns += loss.PetDowns
+			for _, pet := range res.Pets {
+				r.training.outcome.PetLevels += pet.LevelUp
+			}
+			if res.Result == "lose" || dead {
+				r.training.losses++
+			}
+		} else if w.aiActors.adaptiveTraining && !pvp {
+			w.creditResidentUnmeasuredBattle(e, res, levelBeforeFight)
+		}
+		if w.aiActors.adaptiveTraining {
+			w.observeResidentOneXP(e, ft.room.practiceArea, res.Exp, res.Result)
+		}
+		if area := ft.room.practiceArea; e.aiActor.goal == residentAbuPetPracticeGoal && area != nil &&
+			(area.Index == 72 || area.Index == 78) {
+			for _, pet := range res.Pets {
+				if pet.Slot == ft.pet && pet.LevelUp > 0 {
+					w.recordAIProfile(e.aiActor, "战宠补练", fmt.Sprintf("%s获得 %d 经验，升到 Lv.%d", pet.Name, pet.Exp, pet.Level))
+					if route := residentNativeRouteByID(r.abuPracticeRoute); route != nil && r.abuPracticeTarget > 0 &&
+						w.now().Before(r.abuPracticeRouteUntil) && w.residentBattlePetAvailable(e, pet.Slot) &&
+						r.abuPracticePet == e.pets.Pets[pet.Slot] && w.residentRoutePetQualified(e, route, r.abuPracticePet) {
+						r.abuPracticeTarget, r.abuPracticePet = 0, nil
+						r.abuPracticeRouteUntil = w.now().Add(25 * time.Minute)
+						r.intent, r.nextIntent = residentIntent{}, time.Time{}
+						r.returning = true
+						w.recordAIProfile(e.aiActor, "战宠补练", fmt.Sprintf("%s已达到「%s」的战宠要求，回村准备出发", pet.Name, route.Title))
+					}
+				}
+			}
+		}
 		if res.Exp > 0 {
 			r.lastProgress = w.now()
+			if r.progress.Result == nil {
+				r.progress.Experience += res.Exp
+			}
+		}
+		if npc := ft.room.npc; npc != nil && ft.room.onEnd != nil && res.Result == "win" && p.HP > 0 && !p.Flown {
+			key := fmt.Sprintf("challenge:%d:%d:%d:%s", npc.floor, npc.x, npc.y, npc.name)
+			if w.awardResidentMilestone(e, key, 20) {
+				w.recordAIProfile(e.aiActor, "挑战", "首次击败 "+npc.name+" · +20 分")
+			}
 		}
 		if res.Result == "win" && p.HP > 0 {
 			r.defeats = 0
@@ -663,6 +995,9 @@ func (w *World) endMember(e *entity, win int) string {
 	}
 	res.Level = c.Level
 	e.client.Send(res)
+	if ft.b.DuelPointBattle && !p.Escaped && (win >= 0 || p.Flown) {
+		w.sendDuelPoints(e, p.DuelDelta)
+	}
 	if pvp {
 		w.duelResult(e, ft)
 		if p.HP <= 0 || p.Escaped {
@@ -677,10 +1012,11 @@ func (w *World) endMember(e *entity, win int) string {
 	if p.Escaped {
 		w.leaveParty(e, false) // 逃走：CHAR_DischargePartyNoMsg（队长逃走就解散）
 	}
-	if ft.pet >= 0 || p.Ride != nil {
+	if ft.pet >= 0 || p.Ride != nil || len(res.Pets) > 0 {
 		e.char.Pets = e.pets.String()
 		w.sendPets(e)
 	}
+	w.residentPace.recordBattle(e, ft.room, res, rideSlot)
 	w.saveProgress(e)
 	return res.Result
 }
@@ -690,30 +1026,22 @@ func (w *World) endMember(e *entity, win int) string {
 // 原版 BATTLE_AddExp（rules.shareExp: false）：各拿自己打倒的敌人，按各自与敌人的等级差折算（KillExp）；
 // 人物与宠物再乘智慧之果（宠物用主人的），骑宠是骑着时打倒的、按骑宠的等级折算后 × 0.6。
 //
-// 经验共享（额外新功能，预设）：人物、出战宠物（含中途收回的那只打倒的）、骑宠打倒的敌人全部加起来，
-// 按战斗结束时还在场的三者里最低的等级折算、乘智慧之果，三者都拿这么多（不是平分）。
+// EXPSHARE takes the per-fighter awards already recorded by the battle engine.
 func (w *World) battleExp(e *entity, ft *fight) (char, pet, ride int) {
 	f := ft.b.F[ft.slot]
 	var rp *Pet
 	if f.Ride != nil && !f.Ride.Fell && e.pets.Ride >= 0 {
 		rp = e.pets.Pets[e.pets.Ride]
 	}
-	if w.Rules.ShareExp {
-		level := e.char.Level
+	if ft.b.ShareExp {
+		char = f.SharedExp
 		if pf := ft.b.F[ft.slot+5]; ft.pet >= 0 && pf != nil && pf.Alive() {
-			level = min(level, pf.Level)
+			pet = pf.SharedExp
 		}
 		if rp != nil {
-			level = min(level, rp.Level)
+			ride = f.Ride.SharedExp
 		}
-		total := 0
-		for _, x := range ft.b.F {
-			if x != nil && x.Enemy() && x.HP <= 0 && (x.KilledBy == ft.slot || x.KilledBy == ft.slot+5) {
-				total += battle.KillExp(x.Exp, level, x.Level)
-			}
-		}
-		n := e.addExp.boost(w.Rules.scaleExp(total))
-		return n, n, n
+		return e.addExp.boost(w.Rules.scaleExp(char)), pet, ride
 	}
 	for _, x := range ft.b.F {
 		if x != nil && x.Enemy() && x.HP <= 0 && x.KilledBy == ft.slot {
@@ -756,6 +1084,14 @@ func (w *World) gainExp(e *entity, exp int) int {
 	if fame > 0 {
 		w.earnFame(e, fame)
 	}
+	if ups > 0 {
+		w.broadcastPlayerLevel(e)
+	}
+	if e.aiActor != nil && e.aiActor.resident != nil && e.aiActor.resident.script != nil {
+		run := e.aiActor.resident.script
+		run.earnedXP += exp
+		run.earnedLevels += ups
+	}
 	return ups
 }
 
@@ -766,12 +1102,9 @@ func (w *World) StatUp(charID, stat int) {
 		if e == nil || e.fight != nil || e.char.Points <= 0 || stat < 0 || stat > 3 {
 			return
 		}
-		c := &e.char
-		full := c.HP < 0
-		*[]*int{&c.Vital, &c.Str, &c.Tgh, &c.Dex}[stat]++
-		c.Points--
-		if full {
-			c.HP = -1
+		if !spendStatPoint(e, stat) {
+			w.sysMsg(e, "这个能力已达职业上限。", colorYellow)
+			return
 		}
 		w.sendStatus(e)
 		w.saveProgress(e)
@@ -797,6 +1130,9 @@ func (w *World) giveDrops(e *entity, b *battle.Battle) []string {
 	names := []string{}
 	changed := false
 	for _, id := range got {
+		if w.reserveAdultRiteBag(e) {
+			break
+		}
 		def := w.game.Items[id]
 		if def == nil {
 			continue
@@ -832,14 +1168,14 @@ func (w *World) statusOf(e *entity) *proto.Status {
 		HP: hp, MaxHp: s.MaxHP, Mp: min(c.MP, s.MaxMP), MaxMp: s.MaxMP, Atk: s.Atk, Def: s.Def, Agi: s.Quick,
 		Charm: s.Charm, DP: c.DP, Vital: c.Vital, Str: c.Str, Tgh: c.Tgh, Dex: c.Dex,
 		Attrs: s.Attr[:], Hometown: c.Hometown, Trans: c.Trans,
-		Points: c.Points, Detail: w.charDetail(e, s)}
+		Points: c.Points, Detail: w.charDetail(e, s), ProfessionFieldSkills: w.professionFieldOptions(e)}
 }
 
 // charDetail 是状态窗口旁边的详细资料（额外新功能，像宠物的扩展资料）：每行一段文字，客户端照着画。
 // 本身 = 只按体腕耐敏换算（battle.Derive），装备 = 装备加减（equipMods），会心 / 回避是装备给的加成（原版 CHAR_WORKFIXCRITICAL 等）。
 func (w *World) charDetail(e *entity, s workStats) []string {
 	c := e.char
-	d := battle.Derive(float64(c.Vital*100), float64(c.Str*100), float64(c.Tgh*100), float64(c.Dex*100))
+	d := battle.Derive(float64(c.Vital*100), float64(c.Str*100), float64(rawToughness(&c)), float64(c.Dex*100))
 	sign := func(v int) string {
 		if v >= 0 {
 			return fmt.Sprintf("+%d", v)
@@ -855,6 +1191,9 @@ func (w *World) charDetail(e *entity, s workStats) []string {
 		fmt.Sprintf("魅力 %d　运气 %d　转生 %d", s.Charm, s.Luck, c.Trans),
 		fmt.Sprintf("属性 地%d 水%d 火%d 风%d", s.Attr[0], s.Attr[1], s.Attr[2], s.Attr[3]),
 		fmt.Sprintf("声望 %d　DP %d", c.Fame/100, c.DP),
+	}
+	if c.Profession > professionNone && c.Profession < len(professionNames) {
+		out = append(out, fmt.Sprintf("职业 %s Lv.%d　职业技能点 %d", professionNames[c.Profession], c.ProfessionLevel, c.ProfessionPoints))
 	}
 	next := -1
 	if w.game.Battle != nil {

@@ -1,6 +1,7 @@
 package world
 
 import (
+	"cmp"
 	"encoding/json"
 
 	"sa/server/internal/data"
@@ -49,7 +50,9 @@ func poolMsg(arg, key, def string) string {
 
 func poolCost(arg string) int {
 	if v, ok := data.ArgField(arg, "cost"); ok {
-		return data.Atoi(v)
+		if cost := data.Atoi(v); cost >= 0 {
+			return cost
+		}
 	}
 	return defaultPoolCost
 }
@@ -65,6 +68,11 @@ func (w *World) poolShopOpen(p, n *entity) {
 // poolable：登出消失、丢弃消失、不能宠物邮寄的道具不能寄放（poolflg）。
 func poolable(def *data.ItemDef) bool {
 	return def != nil && !def.DropAtLogout && !def.VanishDrop && def.CanPetMail
+}
+
+// CHAR_getCharPoolItemIndexElement unlocks four slots per reincarnation.
+func itemPoolLimit(p *entity) int {
+	return min(maxPoolItems, 10+4*max(0, p.char.Trans))
 }
 
 func (w *World) freeBagSlots(p *entity) int {
@@ -83,7 +91,8 @@ func (w *World) poolList(p, n *entity, draw bool) {
 	pool := parsePool(p.char.Pool)
 	m := &proto.ShopWindow{Seq: seqPoolPool, Mode: "pool", Title: n.name, Msg: poolMsg(arg, "main_msg", "欢迎"),
 		Main: poolMsg(arg, "pool_main", "要寄放什麽呢"), Full: poolMsg(arg, "poolfull_msg", "超过的无法处理喔"),
-		Realy: poolMsg(arg, "realy_msg", "真的要那个吗"), Rest: maxPoolItems - len(pool)}
+		Realy: poolMsg(arg, "realy_msg", "真的要那个吗"), Stone: poolMsg(arg, "stone_msg", "钱不够喔!"),
+		Rest: max(0, itemPoolLimit(p)-len(pool))}
 	if draw {
 		m.Seq, m.Mode, m.Main = seqPoolDraw, "draw", poolMsg(arg, "draw_main", "要领养什麽呢")
 		m.Full, m.Rest = poolMsg(arg, "itemfull_msg", "项目有很多"), w.freeBagSlots(p)
@@ -92,8 +101,8 @@ func (w *World) poolList(p, n *entity, draw bool) {
 			if def == nil {
 				continue
 			}
-			m.Items = append(m.Items, proto.ShopItem{Name: def.Name, Level: def.Level, Price: def.Cost, Image: def.Image,
-				Info: def.Memo, Slot: i + 1, Pile: it.count(), Fame: -1})
+			m.Items = append(m.Items, proto.ShopItem{Name: cmp.Or(it.Name, def.Name), Level: def.Level, Price: def.Cost, Image: def.Image,
+				Info: cmp.Or(it.Memo, def.Memo), Slot: i + 1, Pile: it.count(), Fame: -1})
 		}
 	} else {
 		cost := poolCost(arg)
@@ -106,8 +115,8 @@ func (w *World) poolList(p, n *entity, draw bool) {
 			if def == nil {
 				continue
 			}
-			m.Items = append(m.Items, proto.ShopItem{Name: def.Name, Level: def.Level, Price: cost, Image: def.Image,
-				Info: def.Memo, Sealed: !poolable(def), Slot: i + 1, Pile: it.count(), Fame: -1})
+			m.Items = append(m.Items, proto.ShopItem{Name: cmp.Or(it.Name, def.Name), Level: def.Level, Price: cost, Image: def.Image,
+				Info: cmp.Or(it.Memo, def.Memo), Sealed: !poolable(def), Slot: i + 1, Pile: it.count(), Fame: -1})
 		}
 	}
 	w.sendShop(p, n, m)
@@ -115,15 +124,12 @@ func (w *World) poolList(p, n *entity, draw bool) {
 
 // poolShopReply 是 NPC_PoolItemShopWindowTalked。
 func (w *World) poolShopReply(p, n *entity, seq int, sel string) {
-	if max(abs(n.x-p.x), abs(n.y-p.y)) > 3 {
-		return
-	}
 	pool := parsePool(p.char.Pool)
 	switch seq {
 	case seqPoolStart:
 		switch data.Atoi(sel) {
 		case 1:
-			if len(pool) < maxPoolItems {
+			if len(pool) < itemPoolLimit(p) {
 				w.poolList(p, n, false)
 			} else {
 				w.sendWindow(p, n, "message", BtnOK, seqPoolFull, "\n\n    超过的无法处理喔")
@@ -141,15 +147,14 @@ func (w *World) poolShopReply(p, n *entity, seq int, sel string) {
 			w.sendWindow(p, n, "select", 0, seqPoolStart, poolShopMenuText)
 			return
 		}
-		ok := false
 		if seq == seqPoolPool {
-			ok = w.poolItem(p, n, k-1, pool)
-		} else {
-			ok = w.drawItem(p, k-1, pool)
+			if refusal := w.poolItem(p, n, k-1, pool); refusal != "" {
+				w.sysMsg(p, refusal, colorYellow)
+			}
+		} else if !w.drawItem(p, k-1, pool) && w.freeBagSlots(p) == 0 {
+			w.sysMsg(p, poolMsg(n.npc.Arg, "itemfull_msg", "道具不是已经满了吗"), colorYellow)
 		}
-		if ok { // 原版不重发清单（客户端自己删掉那一项）；这里以服务端的结果重发
-			w.poolList(p, n, seq == seqPoolDraw)
-		}
+		w.poolList(p, n, seq == seqPoolDraw)
 	case seqPoolFull, seqPoolItemFull:
 		w.sendWindow(p, n, "select", 0, seqPoolStart, poolShopMenuText)
 	}
@@ -157,19 +162,24 @@ func (w *World) poolShopReply(p, n *entity, seq int, sel string) {
 
 // poolItem 是 NPC_PoolItemShop_PoolItem：把道具栏 slot 的道具放进寄放，收 cost 石币。
 // 原版不检查身上的钱（客户端挡），这里钱不够就不收。
-func (w *World) poolItem(p, n *entity, slot int, pool []*Item) bool {
-	if len(pool) >= maxPoolItems || slot < data.EquipSlots || slot >= data.ItemSlots || p.inv[slot] == nil {
-		return false
+func (w *World) poolItem(p, n *entity, slot int, pool []*Item) string {
+	if len(pool) >= itemPoolLimit(p) {
+		return poolMsg(n.npc.Arg, "poolfull_msg", "超过的无法处理喔")
+	}
+	if slot < data.EquipSlots || slot >= data.ItemSlots || p.inv[slot] == nil ||
+		!poolable(w.game.Items[p.inv[slot].ID]) {
+		return "这件道具无法寄放。"
 	}
 	cost := poolCost(n.npc.Arg)
-	if !poolable(w.game.Items[p.inv[slot].ID]) || p.char.Gold < cost {
-		return false
+	if p.char.Gold < cost {
+		return poolMsg(n.npc.Arg, "stone_msg", "钱不够喔!")
 	}
+	p.noteResidentGold("道具寄放")
 	p.char.Gold -= cost
 	p.char.Pool = poolString(append(pool, p.inv[slot]))
 	p.inv[slot] = nil
 	w.itemsChanged(p)
-	return true
+	return ""
 }
 
 // drawItem 是 NPC_PoolItemShop_DrawItem：取回第 k 件放进第一个空格，后面的往前补。

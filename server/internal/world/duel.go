@@ -130,7 +130,7 @@ func (w *World) startDuel(c0, c1 *entity) bool {
 	b := battle.New(w.rnd)
 	b.PvP = true
 	w.battleSeq++
-	room := &battleRoom{b: b, started: now, no: w.battleSeq, pvp: true}
+	room := &battleRoom{b: b, started: now, no: w.battleSeq, pvp: true, familyWar: w.warOpponents(c0, c1)}
 	for i, m := range w.battleMembers(c0) {
 		w.joinRoom(room, m, i)
 	}
@@ -153,7 +153,7 @@ func (w *World) startDuel(c0, c1 *entity) bool {
 	}
 	room.field = w.battleField(c0) // 挑战的人脚下的背景
 	for _, m := range room.members {
-		w.sendBattleStart(m, room.field, 0)
+		w.sendBattleStart(m, room.field, 0, room.baseMode())
 		w.broadcastMark(m)
 	}
 	w.armTurnTimer(room, 0)
@@ -215,20 +215,17 @@ func (w *World) duelEscape(room *battleRoom, m *entity) {
 
 // duelResult 是 BATTLE_GetDuelPoint：DP 加上这场的增减（至少 ±1），送 RD；"决斗"开关关掉（battle.c _BATTLE_Exit）。
 func (w *World) duelResult(e *entity, ft *fight) {
-	d := ft.dp
-	switch {
-	case d < 0:
-		d = min(-1, d)
-	case d > 0:
-		d = max(1, d)
-	}
-	e.char.DP = max(0, min(maxDuelPoint, e.char.DP+d))
-	e.client.Send(&proto.DuelResult{Delta: d, DP: e.char.DP})
+	w.sendDuelPoints(e, ft.dp)
 	e.fs &^= fsDuel
 	e.client.Send(&proto.Flags{Flags: e.fs})
 	if isFamilyWarFloor(e.floor) { // _BATTLE_OVER_STAR_TIME：庄园竞技场打完要冷却
 		e.duelCool = w.now().Add(duelCoolDown)
 	}
+}
+
+func (w *World) sendDuelPoints(e *entity, delta int) {
+	e.char.DP = max(0, min(maxDuelPoint, e.char.DP+delta))
+	e.client.Send(&proto.DuelResult{Delta: delta, DP: e.char.DP})
 }
 
 // ---------------- 强者表 ----------------

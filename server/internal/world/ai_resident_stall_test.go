@@ -1,0 +1,110 @@
+package world
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"sa/server/internal/data"
+)
+
+type residentStallModel chan loreRequest
+
+func (m residentStallModel) Reply(_ context.Context, instructions, input string) (string, error) {
+	m <- loreRequest{instructions, input}
+	return `{"goal":"explore","diagnosis":"入口与落点在两个区域","proposal":{"kind":"knowledge","change":"记录已核实的村内公共道路绕行条件","acceptance":"穿过原生出口且保留晶石"}}`, nil
+}
+
+func TestResidentStallReviewsRealAttemptsAndStoresProposal(t *testing.T) {
+	w, _, _ := setup(t)
+	model := make(residentStallModel, 2)
+	const failure = "找不到可达且适级的练级区"
+	var actor, peer *entity
+	var now time.Time
+	local := residentStallAttempt{"就近找练级点", "85 步搜索失败"}
+	native := residentStallAttempt{"评估原生跨图路线", "达那区域入口不连通"}
+	w.Do(func() {
+		ctx := t.Context()
+		w.UseAIDialogue(ctx)
+		if err := w.LoadAIActors(ctx, 1, 2); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		w.UseAIActorBrain(NewAIDialogue(model, 300, "", "").NewActorBrain())
+		w.RecordAIHistory = true
+		now = w.now()
+		w.now = func() time.Time { return now }
+		w.aiActors.nextTick = now.Add(time.Hour)
+		actor = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 300, 498, 165)
+		peer = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles+1], 300, 499, 165)
+		actor.setEventNow(31)
+		actor.inv[data.EquipSlots] = w.newItem(w.game.Items[2517])
+
+		for range residentStallAttempts + 1 {
+			now = now.Add(20 * time.Second)
+			w.noteResidentStall(actor, failure, local)
+			w.noteResidentStall(peer, failure, local, native)
+			w.reviewResidentStall(actor, now)
+		}
+		if w.aiActors.modelDecisions != 0 || actor.aiActor.resident.stall.count != 1 {
+			t.Fatal("repeating one direction must not trigger diagnosis")
+		}
+		actor.x += 9
+		w.noteResidentStall(actor, failure, native)
+		if actor.aiActor.resident.stall.count != 2 {
+			t.Fatal("walking without experience erased the failure history")
+		}
+		for i := 2; i < residentStallAttempts-1; i++ {
+			w.noteResidentStall(actor, failure, residentStallAttempt{fmt.Sprintf("检查路线 %d", i), "入口不可达"})
+		}
+		w.reviewResidentStall(actor, now)
+		if w.aiActors.modelDecisions != 0 {
+			t.Fatal("24 checks without an exhaustive sweep must keep the diagnosis local")
+		}
+		w.noteResidentStall(actor, failure, residentStallAttempt{"最后候选区域", "入口不可达"})
+		peer.aiActor.resident.stall.exhausted = true
+		w.reviewResidentStall(actor, now)
+		w.reviewResidentStall(actor, now)
+		if w.aiActors.modelDecisions != 1 {
+			t.Fatalf("expected one decision at the threshold, got %d", w.aiActors.modelDecisions)
+		}
+	})
+	select {
+	case request := <-model:
+		if !strings.Contains(request.input, local.Result) || !strings.Contains(request.input, native.Result) ||
+			!strings.Contains(request.input, `"checkedAvailableOptions":false`) ||
+			!strings.Contains(request.input, "assistChecks") || !strings.Contains(request.input, "five-brothers") ||
+			!strings.Contains(request.input, "recallBlockers") || !strings.Contains(request.instructions, "acceptance") ||
+			!strings.Contains(request.instructions, "奇努伊海底通路") {
+			t.Fatal("missing observed failure and proposal criteria")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("model did not receive the diagnosis request")
+	}
+	waitActorCondition(t, w, func() bool {
+		return !actor.aiActor.planning && len(w.aiActors.brain.decisions) == 0
+	})
+	w.Do(func() {
+		var diagnosed, proposed bool
+		for _, event := range actor.aiActor.history {
+			diagnosed = diagnosed || event.Kind == "脱困排查"
+			proposed = proposed || event.Kind == "脱困改进建议" && strings.Contains(event.Text, "knowledge") && strings.Contains(event.Text, "穿过原生出口且保留晶石")
+		}
+		if !diagnosed || !proposed {
+			t.Fatalf("missing model diagnosis and proposal: %v", actor.aiActor.history)
+		}
+		r := actor.aiActor.resident
+		actor.char.Exp++
+		w.reviewResidentStall(actor, now)
+		if r.stall.count != 0 || w.aiActors.modelDecisions != 1 {
+			t.Fatal("experience gain did not reset the stall")
+		}
+		w.reviewResidentStall(peer, now)
+		if w.aiActors.modelDecisions != 1 ||
+			!peer.aiActor.resident.stall.nextReview.Equal(now.Add(residentStallReviewGap)) {
+			t.Fatal("the same cause in the same area must share the existing review")
+		}
+	})
+}

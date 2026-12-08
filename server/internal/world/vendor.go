@@ -341,17 +341,26 @@ func (w *World) vendorBuy(b *entity, want []int) {
 			break
 		}
 		var name string
+		receiver, seller := b, s
+		residentSale := isResidentVendorActor(b) || isResidentVendorActor(s)
+		if residentSale {
+			receiver, seller = vendorSaleCopy(b), vendorSaleCopy(s)
+		}
 		if v.kind == 0 {
 			it := s.inv[v.slot]
 			if it == nil || w.game.Items[it.ID] == nil || it.ID != v.itemID || it.count() != v.pile {
 				v.sold = true // 那一格的东西和开张时不一样（照理不会：摆着时不能动道具），这项作废
 				continue
 			}
-			if w.addItem(b.inv, it) < 0 {
+			if it.count() > w.inventoryPileLimit(receiver) {
+				w.sysMsg(b, "身上堆叠数上限不足。", colorRed)
+				continue
+			}
+			if w.addItem(receiver.inv, seller.inv[v.slot]) < 0 {
 				w.sysMsg(b, "道具栏满了。", colorRed)
 				break
 			}
-			s.inv[v.slot] = nil
+			seller.inv[v.slot] = nil
 			name = w.game.Items[it.ID].Name
 		} else {
 			p := s.pets.Pets[v.slot]
@@ -363,16 +372,20 @@ func (w *World) vendorBuy(b *entity, want []int) {
 				w.sysMsg(b, "宠物栏满了。", colorRed)
 				break
 			}
-			pets := w.tradeTakePets(&tradeSide{e: s, pets: []int{v.slot}})
-			w.tradeGivePets(b, pets)
+			pets := w.tradeTakePets(&tradeSide{e: seller, pets: []int{v.slot}})
+			w.tradeGivePets(receiver, pets)
 			name = p.Name
 		}
 		fee := 0
 		if tax > 0 {
 			fee = max(1, v.price*tax/100)
 		}
-		b.char.Gold -= v.price
-		s.char.Gold += v.price - fee
+		receiver.char.Gold -= v.price
+		seller.char.Gold += v.price - fee
+		if residentSale && !w.commitResidentVendorSale(b, s, receiver, seller, v, name, fee) {
+			w.sysMsg(b, "摊位暂时无法完成存档，稍后再试。", colorRed)
+			break
+		}
 		v.sold = true
 		bought++
 		w.sysMsg(b, fmt.Sprintf("买下了%s，花费 %d 石币。", name, v.price), colorYellow)

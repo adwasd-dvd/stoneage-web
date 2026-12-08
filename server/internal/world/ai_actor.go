@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/store"
@@ -19,46 +21,112 @@ const (
 )
 
 type aiActorProfile struct {
+	meeting            *commissionMeeting
+	commission         store.Commission
 	key, role          string
 	medic              bool
+	starterPet         int
+	residentSlot       int
+	retiring           bool
 	char               store.Character
 	entity             *entity
 	petFollower        *entity
 	petCareInitialized bool
 	owner              *entity
 	nextStep           time.Time
+	pacedStep          time.Time // Last default deadline, distinct from a wait set by a behavior.
 	goal, tactic       string
 	nextPlan, nextChat time.Time
 	planning, chatting bool
+	suspended          bool
 	modelCalls         [3]time.Time
 	resident           *aiResident
+	history            []aiActorMilestone
 }
 
 type aiActorRoster struct {
-	profiles    []*aiActorProfile
-	nextTick    time.Time
-	brain       *AIActorBrain
-	training    map[int][]data.EncountArea
-	routeSearch aiRouteSearch
+	profiles                                              []*aiActorProfile
+	nextTick                                              time.Time
+	nextBattleTick                                        time.Time
+	brain                                                 *AIActorBrain
+	training                                              map[int][]data.EncountArea
+	routeSearch                                           aiRouteSearch
+	scriptTravel                                          map[int][]activities.Route
+	scripts                                               map[string]*activities.Script
+	activityScripts                                       map[string]*activities.Script
+	scriptStarts                                          map[int][]residentScriptEntry
+	scriptReviews                                         map[residentScriptFrame]time.Time
+	line                                                  int
+	evidenceKey                                           string
+	scriptEvidence                                        map[string]residentScriptEvidence
+	practiceReports                                       map[[2]int][]residentPracticeReport
+	verifiedPractice                                      map[string]bool
+	ruleDecisions, modelDecisions, acceptedModelDecisions uint64
+	stallModelDecisions, stallProposals                   uint64
+	activeScriptTrials                                    int
+	expeditions                                           bool
+	adaptiveTraining                                      bool
+	residentRescue                                        bool
+	nextPublicResidentChat                                time.Time
+}
+
+// EnableAIResidentExpeditions lets the regular world loop use proven training routes.
+// Call after LoadAIActors and before starting World.Run.
+func (w *World) EnableAIResidentExpeditions() {
+	if w.aiActors != nil {
+		w.aiActors.expeditions = true
+		w.aiActors.adaptiveTraining = true
+	}
 }
 
 type aiActorSave struct {
 	store.Character
-	Goal               string `json:"aiGoal,omitempty"`
-	Returning          bool   `json:"aiReturning,omitempty"`
-	TrainingSteps      int    `json:"aiTrainingSteps,omitempty"`
-	Resupplied         bool   `json:"aiResupplied,omitempty"`
-	Defeats            int    `json:"aiDefeats,omitempty"`
-	ClinicVisited      bool   `json:"aiClinicVisited,omitempty"`
-	AlternateSpot      bool   `json:"aiAlternateSpot,omitempty"`
-	PetCareInitialized bool   `json:"aiPetCareInitialized,omitempty"`
+	Goal               string                              `json:"aiGoal,omitempty"`
+	Mount              *string                             `json:"aiMount,omitempty"`
+	History            []aiActorMilestone                  `json:"aiHistory,omitempty"`
+	TrainingRate       *float64                            `json:"aiTrainingRate,omitempty"`
+	TrainingScore      *residentTrainingScore              `json:"aiTrainingScore,omitempty"`
+	BehaviorScore      *residentBehaviorScore              `json:"aiBehaviorScore,omitempty"`
+	Livelihood         *residentLivelihood                 `json:"aiLivelihood,omitempty"`
+	ScriptExperience   map[string]residentScriptExperience `json:"aiScriptExperience,omitempty"`
+	NativeRouteFees    map[string]time.Time                `json:"aiNativeRouteFees,omitempty"`
+	NextBackupStorage  time.Time                           `json:"aiNextBackupStorage,omitzero"`
+	DeferredHunt       *residentDeferredHunt               `json:"aiDeferredHunt,omitempty"`
+	CraftExperience    map[string]residentCraftExperience  `json:"aiCraftExperience,omitempty"`
+	RestorePetHealth   bool                                `json:"aiRestorePetHealth,omitempty"`
+	TrainingPoints     float64                             `json:"aiTrainingPoints,omitempty"`
+	HelpPoints         int                                 `json:"aiHelpPoints,omitempty"`
+	Milestones         map[string]int                      `json:"aiMilestones,omitempty"`
+	Career             *residentCareer                     `json:"aiCareer,omitempty"`
+	CareerProgress     *residentCareerProgress             `json:"aiCareerProgress,omitempty"`
+	MarefiaPlan        string                              `json:"aiMarefiaPlan,omitempty"`
+	Intent             *residentIntent                     `json:"aiIntent,omitempty"`
+	Disposition        *residentDisposition                `json:"aiDisposition,omitempty"`
+	Contacts           map[string]residentContact          `json:"aiContacts,omitempty"`
+	Contributions      []residentContribution              `json:"aiContributions,omitempty"`
+	FamilyName         string                              `json:"aiFamilyName,omitempty"`
+	TradeMerit         *residentTradeMerit                 `json:"aiTradeMerit,omitempty"`
+	Credit             residentCredit                      `json:"aiCredit,omitzero"`
+	FreightAccount     residentFreightAccount              `json:"aiFreightAccount,omitzero"`
+	FreightRoadSeconds int                                 `json:"aiFreightRoadSeconds,omitempty"`
+	PracticeSpots      map[int]residentTrainingSample      `json:"aiPracticeSpots,omitempty"`
+	Returning          bool                                `json:"aiReturning,omitempty"`
+	FreightWalkHome    bool                                `json:"aiFreightWalkHome,omitempty"`
+	TrainingSteps      int                                 `json:"aiTrainingSteps,omitempty"`
+	Resupplied         bool                                `json:"aiResupplied,omitempty"`
+	Defeats            int                                 `json:"aiDefeats,omitempty"`
+	ClinicVisited      bool                                `json:"aiClinicVisited,omitempty"`
+	AlternateSpot      bool                                `json:"aiAlternateSpot,omitempty"`
+	PetCareInitialized bool                                `json:"aiPetCareInitialized,omitempty"`
 }
 
-var aiActorTemplates = []struct {
+type aiActorTemplate struct {
 	key, name, role string
 	level, pet      int
 	medic           bool
-}{
+}
+
+var aiActorTemplates = []aiActorTemplate{
 	{"sprout", "石芽·AI", "新手向导", 1, 1, false},
 	{"fern", "青蕨·AI", "护卫", 5, 2, false},
 	{"shore", "听潮·AI", "随队医护", 12, 3, true},
@@ -91,13 +159,50 @@ const (
 
 // LoadAIActors prepares a durable, line-specific roster before World.Run.
 func (w *World) LoadAIActors(ctx context.Context, line, residents int) error {
+	return w.loadAIActors(ctx, line, residents, false)
+}
+
+func (w *World) LoadUnifiedAIActors(ctx context.Context, line, residents int) error {
+	return w.loadAIActors(ctx, line, residents, true)
+}
+
+func (w *World) loadAIActors(ctx context.Context, line, residents int, unified bool) error {
 	if line < 1 || line > 100000 {
 		return fmt.Errorf("invalid AI roster line %d", line)
 	}
 	if residents < 0 || residents > MaxAIResidents {
 		return fmt.Errorf("AI residents must be between 0 and %d", MaxAIResidents)
 	}
-	roster := &aiActorRoster{training: make(map[int][]data.EncountArea)}
+	var arrivals []struct {
+		Key      string
+		Template string
+		ID       int
+	}
+	if unified {
+		prefix := fmt.Sprintf("ai-player:v1:%d:", line)
+		raw, err := w.db.GetKV(ctx, fmt.Sprintf("resident-roster:v1:%d", line))
+		if err != nil {
+			return err
+		}
+		if raw != "" {
+			if err := json.Unmarshal([]byte(raw), &arrivals); err != nil {
+				return fmt.Errorf("load merged resident roster: %w", err)
+			}
+		}
+		if len(arrivals) > 48 {
+			return fmt.Errorf("too many merged residents: %d", len(arrivals))
+		}
+		keys, ids := map[string]bool{}, map[int]bool{}
+		for _, a := range arrivals {
+			if !strings.HasPrefix(a.Key, prefix+"arrival-") || a.ID < 504000000 || a.ID >= 505000000 ||
+				keys[a.Key] || ids[a.ID] {
+				return fmt.Errorf("invalid merged resident identity: %s", a.Key)
+			}
+			keys[a.Key], ids[a.ID] = true, true
+		}
+	}
+	roster := &aiActorRoster{line: line, training: make(map[int][]data.EncountArea),
+		practiceReports: make(map[[2]int][]residentPracticeReport), verifiedPractice: make(map[string]bool)}
 	if bd := w.game.Battle; bd != nil {
 		for _, area := range bd.Areas {
 			if area.ZOrder > 0 {
@@ -112,11 +217,20 @@ func (w *World) LoadAIActors(ctx context.Context, line, residents int) error {
 			medicine = def
 		}
 	}
-	for slot := range aiCompanionProfiles + residents {
+	baseCount := aiCompanionProfiles + residents
+	fishing := w.fishingResidentCircuit()
+	for slot := range baseCount + len(arrivals) {
 		i := slot
+		imported := slot >= baseCount
 		// Place two new Samugir residents early in the selectable roster while
 		// keeping the previous template indices and saved character IDs stable.
 		switch {
+		case imported:
+			a := arrivals[slot-baseCount]
+			i = slices.IndexFunc(aiActorTemplates, func(t aiActorTemplate) bool { return t.key == a.Template })
+			if i < aiCompanionProfiles {
+				return fmt.Errorf("unknown template for merged resident %s", a.Key)
+			}
 		case slot == aiCompanionProfiles+6 || slot == aiCompanionProfiles+7:
 			i += 10
 		case slot >= aiCompanionProfiles+8:
@@ -125,7 +239,7 @@ func (w *World) LoadAIActors(ctx context.Context, line, residents int) error {
 		template := aiActorTemplates[i]
 		id := aiActorIDBase + line*aiCompanionProfiles + i
 		key := fmt.Sprintf("ai-player:v1:%d:%s", line, template.key)
-		p := &aiActorProfile{key: key, role: template.role, medic: template.medic}
+		p := &aiActorProfile{key: key, role: template.role, medic: template.medic, starterPet: template.pet}
 		if i >= aiCompanionProfiles {
 			index := i - aiCompanionProfiles
 			id = aiActorIDBase + 500000 + line*8 + index
@@ -135,28 +249,103 @@ func (w *World) LoadAIActors(ctx context.Context, line, residents int) error {
 				id = aiActorIDBase + 1500000 + (line-1)*8 + (index - 8)
 			}
 			order := slot - aiCompanionProfiles
-			p.resident = newAIResident(order)
+			p.resident = newAIResident(order % MaxAIResidents)
+			p.residentSlot = order
 			if order >= 2 {
 				p.nextStep = w.now().Add(time.Duration(order) * 2400 * time.Millisecond)
 			}
+		}
+		if imported {
+			a := arrivals[slot-baseCount]
+			id, key = a.ID, a.Key
+			p.key = key
+			p.nextStep = w.now().Add(time.Duration(2+slot-baseCount) * time.Second)
+		}
+		if p.resident != nil {
+			p.resident.disposition = newResidentDisposition(p.key)
 		}
 		saved, err := w.db.GetKV(ctx, key)
 		if err != nil {
 			return err
 		}
+		restorePetHealth := false
 		if saved != "" {
 			var state aiActorSave
 			if err := json.Unmarshal([]byte(saved), &state); err != nil {
 				return fmt.Errorf("read AI profile %s: %w", template.key, err)
 			}
-			p.char, p.goal = state.Character, state.Goal
+			p.char, p.goal, p.history = state.Character, state.Goal, state.History
+			if p.resident != nil && strings.Contains(p.goal, " · 脚本第 ") {
+				p.goal = "" // Active legacy scripts are not restored from resident saves.
+			}
+			for i := range p.history {
+				if p.history[i].Seq == 0 {
+					p.history[i].Seq = i + 1
+				}
+			}
 			p.petCareInitialized = state.PetCareInitialized
 			if p.resident != nil {
+				restorePetHealth = state.RestorePetHealth
+				if state.Disposition != nil && state.Disposition.Style != "" {
+					state.Disposition.Personality = state.Disposition.Personality.fillMissing(p.resident.disposition.Personality)
+					p.resident.disposition = *state.Disposition
+				}
+				p.resident.contacts, p.resident.contributions = state.Contacts, state.Contributions
+				p.resident.training.latest, p.resident.helpPoints = state.TrainingScore, state.HelpPoints
+				p.resident.training.points = state.TrainingPoints
+				p.resident.milestones = state.Milestones
+				for i := 1; i <= transMax; i++ {
+					delete(p.resident.milestones, fmt.Sprintf("rebirth:%d", i))
+				}
+				if state.CareerProgress != nil {
+					p.resident.progress = *state.CareerProgress
+				}
+				if state.TradeMerit != nil {
+					p.resident.tradeMerit = *state.TradeMerit
+				}
+				if state.BehaviorScore == nil || state.BehaviorScore.Total != state.behaviorTotal() {
+					// Existing saves initialize at the existing total. Migration
+					// and administrative score resets are not game behavior.
+					state.BehaviorScore = &residentBehaviorScore{Total: state.behaviorTotal()}
+				}
+				p.resident.behaviorScore = state.BehaviorScore
+				p.resident.credit = state.Credit
+				p.resident.freightAccount = state.FreightAccount
+				p.resident.freightRoadSeconds = state.FreightRoadSeconds
+				p.resident.livelihood = state.Livelihood
+				p.resident.scriptExperience = state.ScriptExperience
+				p.resident.nativeRouteFees = state.NativeRouteFees
+				p.resident.nextBackupStorage = state.NextBackupStorage
+				p.resident.deferredHunt = state.DeferredHunt
+				p.resident.craftExperience = state.CraftExperience
+				p.resident.training.known = state.PracticeSpots
+				for area, sample := range state.PracticeSpots {
+					if sample.Shared && w.now().Before(sample.Until) {
+						roster.rememberPracticeReport([2]int{sample.Floor, area}, residentPracticeReport{key, sample})
+						if latest := p.resident.training.latestShare; sample.Spot != nil && (latest == nil || sample.Until.After(latest.Until)) {
+							p.resident.training.latestShare = &sample
+						}
+					}
+				}
+				for milestone := range state.Milestones {
+					if receipt, ok := strings.CutPrefix(milestone, "knowledge:"); ok && strings.HasPrefix(receipt, "练级:") {
+						roster.verifiedPractice[receipt] = true
+					}
+				}
+				if state.Intent != nil && w.now().Before(state.Intent.Until) {
+					p.resident.intent = *state.Intent
+				}
+				if state.TrainingRate != nil {
+					p.resident.training.rate, p.resident.training.measured = *state.TrainingRate, true
+				}
 				p.resident.returning, p.resident.trainingSteps = state.Returning, state.TrainingSteps
+				p.resident.freightWalkHome = state.FreightWalkHome
 				p.resident.resupplied = state.Resupplied
 				p.resident.defeats = state.Defeats
 				p.resident.clinicVisited, p.resident.alternateSpot = state.ClinicVisited, state.AlternateSpot
 			}
+		} else if imported {
+			return fmt.Errorf("merged resident has no save: %s", key)
 		} else {
 			p.char = store.Character{Level: template.level, Sprite: data.PlayerSprites[(i*4)%len(data.PlayerSprites)], HP: -1, MP: -1,
 				Vital: 5 + template.level, Str: 5 + template.level, Tgh: 5 + template.level/2,
@@ -183,19 +372,64 @@ func (w *World) LoadAIActors(ctx context.Context, line, residents int) error {
 		}
 		if p.resident != nil && p.char.Hometown == 0 {
 			p.resident.circuit = &samugirCircuit
+		} else if p.resident != nil {
+			p.resident.circuit = fishing
 		}
-		p.char.ID, p.char.Name = int64(id), template.name
+		if p.resident != nil && p.resident.livelihood != nil && p.resident.livelihood.Generation > 1 {
+			gen := p.resident.livelihood.Generation
+			if gen > 200 || p.char.ID != residentGenerationID(line, p.residentSlot, gen) || p.char.Name == "" {
+				return fmt.Errorf("replacement resident save identity does not match: %s", key)
+			}
+		} else if imported {
+			if p.char.ID != int64(id) || p.char.Name == "" {
+				return fmt.Errorf("merged resident save identity does not match: %s", key)
+			}
+		} else {
+			p.char.ID = int64(id)
+			if p.char.Name == "" {
+				p.char.Name = template.name
+			}
+		}
 		bag := parsePets(p.char.Pets)
+		if w.RecordAIHistory && len(p.history) == 0 {
+			if saved == "" {
+				w.recordAIProfile(p, "创建", fmt.Sprintf("以 Lv.%d 开始冒险", p.char.Level))
+			} else {
+				w.backfillAIProfile(p, bag)
+			}
+		}
 		if bd := w.game.Battle; bag.freeCount() == PetSlots && bd != nil {
 			if enemy := bd.Enemies[template.pet]; enemy != nil && bd.Temps[enemy.TempNo] != nil {
 				bag = parsePets(w.StarterPetBag(template.pet, p.char.ID))
+				w.recordAIProfile(p, "初始配置", "发放模板出生宠 "+bag.Pets[0].Name)
 			}
 		}
 		if !p.petCareInitialized {
 			withMount := template.key == "reef" || template.key == "samugir-maple" || template.key == "flint"
 			w.initializeAIActorPetCare(p, bag, withMount)
 		}
-		chooseAIActorBattlePet(bag)
+		if restorePetHealth {
+			w.restoreResidentPetHealth(p.char, bag)
+		}
+		if p.resident != nil {
+			active, err := w.db.ActiveCommission(ctx, p.key)
+			if err != nil {
+				return fmt.Errorf("load resident commission: %w", err)
+			}
+			p.commission = active
+			// A cancellation can commit before the next resident profile snapshot.
+			for _, pet := range bag.Pets {
+				if pet != nil && pet.CommissionID != active.ID {
+					pet.CommissionID = 0
+				}
+			}
+			for _, pet := range bag.Pool {
+				if pet != nil && pet.CommissionID != active.ID {
+					pet.CommissionID = 0
+				}
+			}
+		}
+		chooseAIActorBattlePet(bag, p.resident != nil)
 		p.char.Pets = bag.String()
 		roster.profiles = append(roster.profiles, p)
 	}
@@ -205,28 +439,133 @@ func (w *World) LoadAIActors(ctx context.Context, line, residents int) error {
 
 func (w *World) saveAIActor(e *entity) {
 	p := e.aiActor
+	if p.retiring {
+		return
+	}
+	w.settleResidentFreightAccount(e)
 	c := e.char
 	c.Floor, c.X, c.Y, c.Dir = e.floor, e.x, e.y, e.dir
 	c.Items, c.Pets = e.inv.String(), e.pets.String()
+	w.observeResidentCareer(e, p.char, c)
+	w.observeAIProgress(e, p.char, c)
+	w.observeResidentGold(e, p.char.Gold, c.Gold)
+	e.residentGoldReason = ""
 	p.char = c
-	state := aiActorSave{Character: c, Goal: p.goal, PetCareInitialized: p.petCareInitialized}
+	state := w.aiActorSnapshot(e, c)
+	state.settleBehaviorScore(w.now())
 	if p.resident != nil {
-		state.Returning, state.TrainingSteps = p.resident.returning, p.resident.trainingSteps
-		state.Resupplied = p.resident.resupplied
-		state.Defeats = p.resident.defeats
-		state.ClinicVisited, state.AlternateSpot = p.resident.clinicVisited, p.resident.alternateSpot
+		p.resident.behaviorScore = state.BehaviorScore
 	}
-	w.enqueue(p.key, func() {
+	archive := len(state.History) != 0 && w.RecordAIHistory
+	queueKey := p.key
+	if archive {
+		// Coalesce saves of the same history, while keeping distinct events
+		// queued if the resident's display history rolls over before disk catches up.
+		queueKey = fmt.Sprintf("%s:history:%d", p.key, state.History[len(state.History)-1].Seq)
+	}
+	order := p.commission
+	captured := (order.Kind == "capture" || order.Kind == "request") && order.State == "accepted" && e.pets.hasCommissionPet(order.ID)
+	var notice string
+	if captured && e.book != nil && e.book.find(order.Player) >= 0 {
+		msg := fmt.Sprintf("约好的乌力已经抓到了，交货价是%d石币。", order.Gold)
+		if order.Kind == "request" {
+			msg = "约好的宠物已经留给你了，带上我们说好的东西来换。"
+		}
+		body, _ := json.Marshal(mailBody{From: e.char.ID, Name: e.name, Date: w.mailDate(), Text: msg + "回信「约见」就能约地点。"})
+		notice = string(body)
+	}
+	w.enqueue(queueKey, func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		raw, err := json.Marshal(state)
 		if err == nil {
-			err = w.db.PutKV(ctx, p.key, string(raw))
+			if archive {
+				err = w.db.PutAIProfile(ctx, p.key, string(raw))
+			} else {
+				err = w.db.PutKV(ctx, p.key, string(raw))
+			}
 		}
 		if err != nil {
 			w.log.Warn("保存 AI 玩家失败", "profile", p.key, "error", err)
+			return
+		}
+		if captured {
+			changed, err := w.db.ReadyCommission(ctx, order.ID, notice)
+			if err != nil {
+				w.log.Warn("保存捕宠委托通知失败", "order", order.ID, "error", err)
+				return
+			}
+			if changed {
+				go w.Do(func() {
+					if p.commission.ID == order.ID && p.commission.State == "accepted" {
+						p.commission.State = "ready"
+					}
+					if online := w.players[int(order.Player)]; online != nil && notice != "" {
+						w.deliverStoredMails(online)
+					}
+				})
+			}
 		}
 	})
+}
+
+func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
+	p := e.aiActor
+	state := aiActorSave{Character: c, Goal: p.goal, PetCareInitialized: p.petCareInitialized,
+		History: slices.Clone(p.history)}
+	mount := ""
+	if w.rideSprite(e) != 0 {
+		mount = e.pets.Pets[e.pets.Ride].displayName()
+	}
+	state.Mount = &mount
+	state.FamilyName = e.fm.Name
+	if p.resident != nil {
+		disposition := p.resident.disposition
+		state.Disposition = &disposition
+		state.Contacts = maps.Clone(p.resident.contacts)
+		state.Contributions = slices.Clone(p.resident.contributions)
+		state.TrainingScore, state.HelpPoints = p.resident.training.latest, p.resident.helpPoints
+		state.TrainingPoints = p.resident.training.points
+		state.BehaviorScore = p.resident.behaviorScore
+		state.ScriptExperience = maps.Clone(p.resident.scriptExperience)
+		state.NativeRouteFees = maps.Clone(p.resident.nativeRouteFees)
+		state.NextBackupStorage = p.resident.nextBackupStorage
+		if note := p.resident.deferredHunt; note != nil && w.now().Before(note.Until) {
+			state.DeferredHunt = note
+		}
+		state.CraftExperience = maps.Clone(p.resident.craftExperience)
+		if p.resident.livelihood != nil {
+			livelihood := *p.resident.livelihood
+			state.Livelihood = &livelihood
+		}
+		career := playerResidentCareer(e)
+		state.Career = &career
+		progress := p.resident.progress
+		progress.RebirthLevels = slices.Clone(progress.RebirthLevels)
+		state.CareerProgress = &progress
+		state.MarefiaPlan = residentMarefiaPlan(e)
+		if intent := p.resident.intent; intent.Goal != "" && w.now().Before(intent.Until) {
+			state.Intent = &intent
+		}
+		merit := p.resident.tradeMerit
+		merit.Recent = maps.Clone(merit.Recent)
+		state.TradeMerit = &merit
+		state.Credit = p.resident.credit
+		state.FreightAccount = p.resident.freightAccount
+		state.FreightRoadSeconds = p.resident.freightRoadSeconds
+		state.PracticeSpots = maps.Clone(p.resident.training.known)
+		state.Milestones = maps.Clone(p.resident.milestones)
+		if p.resident.training.measured {
+			rate := p.resident.training.rate
+			state.TrainingRate = &rate
+		}
+		state.Returning, state.TrainingSteps = p.resident.returning, p.resident.trainingSteps
+		state.FreightWalkHome = p.resident.freightWalkHome
+		state.Resupplied = p.resident.resupplied
+		state.Defeats = p.resident.defeats
+		state.ClinicVisited, state.AlternateSpot = p.resident.clinicVisited, p.resident.alternateSpot
+	}
+	return state
 }
 
 func (w *World) spawnAIActor(p *aiActorProfile, near *entity, maxRadius int) *entity {
@@ -262,8 +601,11 @@ func (w *World) placeAIActor(p *aiActorProfile, floor, x, y int) *entity {
 	e := &entity{aiActor: p, id: id, kind: "player", name: c.Name, sprite: c.Sprite,
 		floor: floor, x: x, y: y, dir: c.Dir, client: nopClient{}, char: c, visible: map[int]bool{},
 		inv: parseInventory(c.Items), pets: parsePets(c.Pets), magic: parseMagic(c.Magic),
-		addExp: parseAddExp(c.AddExp), book: parseAddressBook(""), fs: fsTell | fsTrade,
+		addExp: parseAddExp(c.AddExp), book: parseAddressBook(c.AddressBook), fs: fsTell | fsTrade,
 		stepTokens: StepBurst}
+	if p.resident != nil {
+		e.fs |= fsCard
+	}
 	e.sprite = w.equipSprite(e)
 	if e.char.MP < 0 {
 		_, e.char.MP = w.maxHPMP(e)
@@ -295,6 +637,9 @@ func (w *World) aiWalkable(floor, x, y int) bool {
 
 func (w *World) removeAIActor(p *aiActorProfile) {
 	if e := p.entity; e != nil {
+		if p.resident != nil && p.resident.script != nil {
+			w.finishResidentScript(e, "居民下线", false)
+		}
 		w.leave(e)
 	}
 	p.entity, p.owner = nil, nil
@@ -380,6 +725,9 @@ func (w *World) companionCommand(player *entity, dismiss bool) {
 }
 
 func (w *World) attachCompanion(player *entity, p *aiActorProfile) {
+	if p.resident != nil && p.resident.script != nil {
+		w.finishResidentScript(p.entity, "先陪队友行动，之后再尝试脚本", false)
+	}
 	w.joinPartyMain(p.entity, player)
 	p.owner, p.tactic = player, "balanced"
 	w.sysMsg(player, fmt.Sprintf("%s（%s，等级 %d）加入了你的队伍。", p.entity.name, p.role, p.entity.char.Level), colorYellow)
@@ -387,6 +735,12 @@ func (w *World) attachCompanion(player *entity, p *aiActorProfile) {
 
 func (w *World) aiActorTell(player, actor *entity, text string, color int) {
 	w.sysMsg(player, fmt.Sprintf("你告诉%s：%s", actor.name, text), color)
+	if actor.aiActor.resident != nil && w.aiActors.adaptiveTraining &&
+		residentTrainingInvitation(text) && chebyshev(player, actor) <= 1 && w.canRecruitResident(player, actor) {
+		w.residentTell(actor, player, "行，组上一起走。")
+		w.recruitResident(player, actor)
+		return
+	}
 	if !w.modelAIActorTell(player, actor, text, color) {
 		w.ruleAIActorReply(player, actor, text, color)
 	}
@@ -396,6 +750,15 @@ func (w *World) ruleAIActorReply(player, actor *entity, text string, color int) 
 	p := actor.aiActor
 	var response string
 	switch {
+	case p.resident != nil && (strings.Contains(text, "练级") || strings.Contains(text, "练功")):
+		if r := p.resident; r.training.measured && r.training.rate > 0 {
+			response = fmt.Sprintf("我最近实测约 %.0f 经验/分。", r.training.rate)
+			if r.intent.Reason != "" {
+				response += "现在想" + residentIntentName(r.intent.Goal) + "。"
+			}
+		} else {
+			response = "我刚开始试。渔村开荒可以先打村外，战宠和补给准备好后再去洞窟。"
+		}
 	case strings.Contains(text, "宠物"):
 		if slot := actor.pets.Battle; slot >= 0 {
 			pet := actor.pets.Pets[slot]
@@ -413,13 +776,36 @@ func (w *World) ruleAIActorReply(player, actor *entity, text string, color int) 
 
 func (w *World) tickAIActors() {
 	roster := w.aiActors
-	if roster == nil || w.now().Before(roster.nextTick) {
+	now := w.now()
+	if roster == nil || now.Before(roster.nextTick) {
 		return
 	}
-	now := w.now()
-	roster.nextTick = now.Add(aiTickGap)
+	sharedPace := w.sharedResidentPace()
+	battleInterval := w.residentBattleInterval(sharedPace)
+	battleTick := !now.Before(roster.nextBattleTick)
+	if battleTick {
+		roster.nextBattleTick = now.Add(battleInterval)
+	}
+	roster.nextTick = roster.nextBattleTick
+	if sharedPace {
+		roster.nextTick = now.Add(min(baseWalkStep, roster.nextBattleTick.Sub(now)))
+	}
+	w.stepAIActors(now, battleTick, false, sharedPace)
+}
+
+func (w *World) stepAIActors(now time.Time, battleTick, fast, sharedPace bool) {
+	roster := w.aiActors
+	if w.residentPace != nil {
+		w.residentPace.ticks++
+		if fast {
+			w.residentPace.acceleratedTicks++
+		}
+	}
 	rooms := map[*battleRoom]bool{}
 	for _, p := range roster.profiles {
+		if p.suspended {
+			continue
+		}
 		e := p.entity
 		if e == nil {
 			if p.resident != nil && !now.Before(p.nextStep) {
@@ -427,22 +813,61 @@ func (w *World) tickAIActors() {
 			}
 			continue
 		}
+		if roster.adaptiveTraining && p.resident != nil {
+			p.resident.progress.tick(now, e.char)
+		}
 		if e.trade != nil && !now.Before(e.trade.aiDeadline) {
 			w.expireAITrade(e)
+		}
+		if p.resident != nil && e.stall != nil && (w.vendorSoldOut(e) || !now.Before(p.resident.vendorUntil)) {
+			w.vendorEnd(e)
+			w.recordAIProfile(p, "收摊", "本次摆摊结束，继续原来的活动")
+			w.saveAIActor(e)
 		}
 		if p.owner != nil && (w.players[p.owner.id] != p.owner || e.party == nil || e.party != p.owner.party) && !e.busy() {
 			w.releaseCompanion(p)
 			continue
 		}
 		if e.fight != nil {
-			w.aiBattleCommands(e)
-			rooms[e.fight.room] = true
+			if battleTick && (!fast || residentOnlyBattle(e.fight.room)) {
+				w.aiBattleCommands(e)
+				rooms[e.fight.room] = true
+			}
 			continue
 		}
-		if p.resident != nil && p.owner == nil && !e.busy() && e.party == nil && !now.Before(p.nextStep) {
-			p.nextStep = now.Add(1600 * time.Millisecond)
-			w.maintainAIActorMount(e)
+		if roster.adaptiveTraining && p.resident != nil && p.owner != nil && !e.busy() {
+			w.reviewResidentLivelihood(e)
+		}
+		ready := !now.Before(p.nextStep) || (fast && p.nextStep.Equal(p.pacedStep))
+		if p.resident != nil && p.owner == nil && !e.busy() && ready && (e.party == nil || residentOwnTeam(e)) {
+			if e.party != nil {
+				w.expireResidentTrainingTeam(e, now)
+			}
+			nextDecision := now.Add(residentStepGap)
+			p.nextStep, p.pacedStep = nextDecision, nextDecision
+			floor, x, y := e.floor, e.x, e.y
+			if fast {
+				// A scheduling slot supplies one movement token. Native movement
+				// still checks collisions, battle state, warps and encounters.
+				e.stepTokens = max(1, e.stepTokens)
+			}
+			script := p.resident.script
+			if script == nil || !script.mountChosen {
+				w.maintainAIActorMount(e)
+			}
+			if roster.adaptiveTraining && (script == nil || !script.battleChosen) {
+				w.improveResidentBattlePet(e)
+			}
 			w.stepAIResident(e)
+			if w.residentPace != nil {
+				w.residentPace.actions++
+			}
+			if sharedPace && (e.floor != floor || e.x != x || e.y != y) {
+				deadline := now.Add(baseWalkStep)
+				if p.nextStep.Equal(nextDecision) || p.nextStep.Before(deadline) {
+					p.nextStep, p.pacedStep = deadline, deadline
+				}
+			}
 		}
 	}
 	for room := range rooms {
@@ -450,6 +875,19 @@ func (w *World) tickAIActors() {
 			w.tryResolve(room)
 		}
 	}
+}
+
+func residentOnlyBattle(room *battleRoom) bool {
+	for _, member := range room.members {
+		p := member.aiActor
+		if p == nil || p.resident == nil {
+			return false
+		}
+		if owner := p.owner; owner != nil && (owner.aiActor == nil || owner.aiActor.resident == nil) {
+			return false
+		}
+	}
+	return true
 }
 
 func (w *World) tendAIActor(e *entity) bool {
@@ -471,12 +909,15 @@ func (w *World) tendAIActor(e *entity) bool {
 }
 
 func (w *World) roamAIActor(e *entity) {
-	if w.tendAIActor(e) {
+	if (w.residentPace == nil || e.aiActor.resident == nil) && w.tendAIActor(e) {
 		return
 	}
 	if w.Rules.EncounterRate > 0 && (e.aiActor.goal == "train" || e.aiActor.goal == "" || w.aiActors.brain == nil) {
 		if dir, ok := w.actorTrainingStep(e); ok {
+			hunt := e.assist.hunt
+			e.assist.hunt = "patrol"
 			w.movePlayer(e, e.x, e.y, dir)
+			e.assist.hunt = hunt
 			return
 		}
 	}
@@ -493,6 +934,9 @@ func (w *World) roamAIActor(e *entity) {
 
 func (w *World) aiBattleCommands(e *entity) {
 	ft := e.fight
+	if ft.rescuePending {
+		return
+	}
 	player := ft.b.F[ft.slot]
 	target := -1
 	enemies := 0
@@ -505,6 +949,48 @@ func (w *World) aiBattleCommands(e *entity) {
 		}
 	}
 	p := e.aiActor
+	baby, backup := -1, -1
+	protected := -1
+	incoming, canFinish, petReliable := 0, false, false
+	withdrawFromTraining := false
+	adaptivePvE := p.owner == nil && p.resident != nil && w.aiActors.adaptiveTraining && !ft.room.pvp
+	petMayFall := adaptivePvE && residentBattlePetMayFall(ft, ft.b.F[ft.slot+5])
+	deferOptionalCapture := petMayFall && (p.resident.script == nil || p.resident.script.entryID == residentCaptureScript.ID)
+	if p.owner == nil && p.resident != nil {
+		if !deferOptionalCapture {
+			baby = w.residentCommissionCaptureTarget(e, player)
+			if baby < 0 {
+				backup = w.residentBackupCaptureTarget(e, player)
+			}
+			if baby < 0 && backup < 0 {
+				baby = w.residentBabyTarget(e, player)
+			}
+		}
+		protected = max(baby, backup)
+		if protected >= 0 && target == protected && enemies > 1 {
+			target = -1
+			for _, f := range ft.b.F {
+				if f.Alive() && f.Enemy() && f.Slot != protected && (target < 0 || f.HP < ft.b.F[target].HP) {
+					target = f.Slot
+				}
+			}
+		}
+		if adaptivePvE && (ft.cmd == nil || ft.pet >= 0 && ft.petCmd == nil) {
+			candidate, pressure, fastest, finish, reliable := w.residentCombatTarget(e, player, protected)
+			incoming, canFinish, petReliable = pressure, finish, reliable
+			withdrawFromTraining = w.residentTrainingNeedsWithdrawal(e, player, incoming, fastest, protected, candidate, canFinish)
+			if candidate >= 0 {
+				target = candidate
+			}
+		}
+	}
+	sharedAttack := false
+	if !ft.room.pvp && protected < 0 {
+		if focus := ft.b.AutoAttackTarget(player.Side()); focus >= 0 {
+			target = focus
+			sharedAttack = len(ft.room.members) > 1 || ft.b.F[ft.slot+5].Alive()
+		}
+	}
 	if p.owner != nil && p.tactic == "focus" && p.owner.fight != nil && p.owner.fight.room == ft.room {
 		if cmd := p.owner.fight.cmd; cmd != nil && cmd.Kind == battle.Attack &&
 			cmd.Target >= 0 && cmd.Target < len(ft.b.F) && ft.b.F[cmd.Target].Alive() &&
@@ -518,6 +1004,24 @@ func (w *World) aiBattleCommands(e *entity) {
 		}
 	}
 	defend := p.owner != nil && p.tactic == "defend"
+	var plannedPetHeal *battle.Command
+	if adaptivePvE && !canFinish && !petMayFall && player.HP*2 >= player.MaxHP && incoming*2 < player.HP {
+		if pet := ft.b.F[ft.slot+5]; ft.pet >= 0 && pet.Alive() && ft.petCmd == nil {
+			plannedPetHeal = w.residentPetHealingCommand(ft, pet)
+		}
+	}
+	protectBaby := baby >= 0 && target == baby && enemies == 1 &&
+		p.resident != nil && p.resident.script != nil && p.resident.script.entryID == residentCaptureScript.ID
+	battlePet := ft.b.F[ft.slot+5]
+	var mercy *data.Skill
+	if protectBaby && battlePet.Alive() && battlePet.Loyalty >= 80 && battlePet.Status() != battle.StNocast {
+		for _, skill := range battlePet.Skills {
+			if skill != nil && skill.Field != 2 && skill.Func == "PETSKILL_ShowMercy" {
+				mercy = skill
+				break
+			}
+		}
+	}
 	if player.Alive() && ft.cmd == nil {
 		command := battle.Command{Kind: battle.Attack, Target: target}
 		if defend || target < 0 || (player.HP*4 < player.MaxHP && p.role == "护卫") {
@@ -528,14 +1032,51 @@ func (w *World) aiBattleCommands(e *entity) {
 				command = *recovery
 			}
 		} else if p.resident != nil {
-			if recovery := w.residentBattleRecovery(e, player); recovery != nil {
+			if w.residentEscapesWildEncounter(e, ft) {
+				command = battle.Command{Kind: battle.Escape, Target: -1}
+			} else if withdrawFromTraining {
+				if ft.withdrawalLoadout == nil {
+					ft.withdrawalLoadout = ft.initialTrainingLoadout
+					if ft.withdrawalLoadout == nil {
+						loadout := w.residentTrainingLoadout(e)
+						ft.withdrawalLoadout = &loadout
+					}
+				}
+				command = battle.Command{Kind: battle.Escape, Target: -1}
+			} else if plannedPetHeal != nil {
+				// The pet can cover ordinary recovery with its native skill
+				// while the character keeps attacking and saves a ration.
+			} else if recovery := w.residentBattleRecovery(e, player); recovery != nil {
 				command = *recovery
-			} else if p.resident.returning && player.HP*10 < player.MaxHP*3 && !e.fight.room.pvp &&
-				!slices.Contains(w.Rules.NoEscapeFloors, e.floor) {
+			} else if w.aiActors.adaptiveTraining && w.residentShouldRetreat(e, player, incoming, canFinish) {
+				command = battle.Command{Kind: battle.Escape, Target: -1}
+			} else if aid := w.residentBattleAssist(e); aid != nil {
+				command = *aid
+			} else if w.aiActors.adaptiveTraining && !p.resident.returning && !canFinish &&
+				player.HP*3 < player.MaxHP && petReliable && incoming >= player.HP/2 {
+				command = battle.Command{Kind: battle.Guard, Target: -1}
+			} else if !w.aiActors.adaptiveTraining && p.resident.returning && w.residentShouldRetreat(e, player, 0, false) {
 				command = battle.Command{Kind: battle.Escape, Target: -1}
 			} else if target >= 0 && !p.resident.returning {
-				if magic := w.residentBattleMagic(e, player, target, enemies); magic != nil {
-					command = *magic
+				if target == backup && enemies == 1 && battle.CaptureRate(player, ft.b.F[target]) >= 8 {
+					ft.backupCaptureAttempts++
+					command = battle.Command{Kind: battle.Capture, Target: target}
+				} else if backup >= 0 || deferOptionalCapture {
+					command = battle.Command{Kind: battle.Attack, Target: target}
+				} else if capture := w.residentCaptureCommand(e, player); capture != nil {
+					command = *capture
+				} else if protectBaby {
+					command = battle.Command{Kind: battle.Guard, Target: -1}
+					if (mercy == nil || ft.babyCaptureAttempts >= 4) && !slices.Contains(w.Rules.NoEscapeFloors, e.floor) {
+						command.Kind = battle.Escape
+					}
+				} else if baby < 0 {
+					if trial := w.residentBabyTrialCommand(e, player); trial != nil {
+						command = *trial
+					} else if magic := w.residentBattleMagic(e, player, target, enemies); magic != nil &&
+						(!sharedAttack || magic.Magic.Func != "MAGIC_AttMagic") {
+						command = *magic
+					}
 				}
 			}
 		}
@@ -543,9 +1084,36 @@ func (w *World) aiBattleCommands(e *entity) {
 	}
 	if pet := ft.b.F[ft.slot+5]; ft.pet >= 0 && pet.Alive() && ft.petCmd == nil {
 		command := battle.Command{Kind: battle.Attack, Target: target}
-		if target < 0 || defend {
+		protectPet, canRemoveThreat := false, false
+		if adaptivePvE {
+			receivingCare := ft.cmd != nil && ft.cmd.Target == pet.Slot &&
+				(ft.cmd.Kind == battle.Magic && recoverySpirit(ft.cmd.Magic) || ft.cmd.Kind == battle.UseItem && ft.cmd.ItemFunc == "ITEM_useRecovery")
+			canRemoveThreat = petMayFall && petReliable && residentPetCanAttackToRemoveThreat(ft, player, pet, target)
+			protectPet = receivingCare && (petMayFall || pet.HP*5 < pet.MaxHP*2) ||
+				!canFinish && petMayFall && !canRemoveThreat
+		}
+		if target < 0 || target == backup || defend || protectPet || ft.cmd != nil && (ft.cmd.Kind == battle.Capture || ft.cmd.Kind == battle.PetSwap || ft.cmd.Kind == battle.Escape) {
 			command = battle.Command{Kind: battle.Guard, Target: -1}
 		}
+		if protectBaby {
+			command = battle.Command{Kind: battle.Guard, Target: -1}
+			if mercy != nil && !protectPet && ft.cmd != nil && ft.cmd.Kind == battle.Guard {
+				command = battle.Command{Kind: battle.Attack, Target: baby, Skill: mercy}
+			}
+		}
+		if adaptivePvE && ft.cmd != nil && (ft.cmd.Kind == battle.Attack || ft.cmd.Kind == battle.Guard ||
+			ft.cmd.Kind == battle.Magic || ft.cmd.Kind == battle.UseItem) && (!canFinish || ft.cmd.Kind != battle.Attack) &&
+			(!petMayFall || pet.HP*5 > pet.MaxHP*2) {
+			if plannedPetHeal != nil {
+				command = *plannedPetHeal
+			} else if heal := w.residentPetHealingCommand(ft, pet); heal != nil {
+				command = *heal
+			}
+		}
 		ft.petCmd = &command
+		if canRemoveThreat && command.Kind == battle.Attack && !ft.residentPetThreatAttack {
+			ft.residentPetThreatAttack = true
+			w.recordAIProfile(p, "人宠配合", fmt.Sprintf("估算双方能先出手，尝试联手击倒%s", ft.b.F[target].Name))
+		}
 	}
 }

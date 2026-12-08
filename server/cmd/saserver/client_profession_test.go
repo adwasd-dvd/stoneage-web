@@ -1,0 +1,143 @@
+package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func TestClientProfessionBattleSeams(t *testing.T) {
+	dir := os.Getenv("STONEAGE_TEST_CLIENT")
+	if dir == "" {
+		t.Skip("set the shipped client directory")
+	}
+	files := os.DirFS(dir)
+	handler := clientFieldCompatibility(http.FileServerFS(files), files)
+	battle := httptest.NewRecorder()
+	handler.ServeHTTP(battle, httptest.NewRequest(http.MethodGet, "/dist/battle.js", nil))
+	dependency := regexp.MustCompile(`profession_battle\.js\?v=([A-Za-z0-9]+)`).FindString(battle.Body.String())
+	if battle.Code != 200 || dependency == "" || !strings.Contains(battle.Body.String(), `if (this.professionPick && side(s) === mine) return false;`) ||
+		!strings.Contains(battle.Body.String(), "syncProfessionBattleMP(this, m)") ||
+		!strings.Contains(battle.Body.String(), `case "feint":`) || !strings.Contains(battle.Body.String(), "if (e.stat === 1)") ||
+		!strings.Contains(battle.Body.String(), `case "trap": {`) || !strings.Contains(battle.Body.String(), "a.rideHp = e.rideHp;") ||
+		!strings.Contains(battle.Body.String(), `case "parry":`) || !strings.Contains(battle.Body.String(), "this.animOnce(readyEffect, a.x, a.y, now)") ||
+		!strings.Contains(battle.Body.String(), `["水附体", "冰箭降敏", "嗜血蛊", "恐惧"]`) ||
+		!strings.Contains(battle.Body.String(), `if (this.professionCharging) {`) ||
+		!strings.Contains(battle.Body.String(), "if (e.fall) a.f.sprite = a.f.fallSprite;") {
+		t.Fatal("the shipped battle client did not receive the skill menu and command changes")
+	}
+	for path, marker := range map[string]string{
+		"/dist/main.js":  `t: "ProfessionFieldUse"`,
+		"/dist/menus.js": `professionFieldWindow(this, FONT)`,
+	} {
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, path, nil))
+		if resp.Code != 200 || !strings.Contains(resp.Body.String(), marker) {
+			t.Fatalf("the shipped field client did not receive %s", marker)
+		}
+	}
+	module := httptest.NewRecorder()
+	handler.ServeHTTP(module, httptest.NewRequest(http.MethodGet, "/dist/"+dependency, nil))
+	if module.Code != 200 || !strings.Contains(module.Body.String(), "export function professionMenu") {
+		t.Fatal("missing versioned profession module")
+	}
+	if node, err := exec.LookPath("node"); err == nil {
+		js := filepath.Join(t.TempDir(), "battle.mjs")
+		if err := os.WriteFile(js, battle.Body.Bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if output, err := exec.Command(node, "--check", js).CombinedOutput(); err != nil {
+			t.Fatalf("patched battle script has a syntax error: %v\n%s", err, output)
+		}
+		profession := filepath.Join(filepath.Dir(js), "profession.mjs")
+		if err := os.WriteFile(profession, module.Body.Bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+		const exercise = `
+import assert from "node:assert/strict";
+import { pathToFileURL } from "node:url";
+const {professionFieldWindow, professionMenu, syncProfessionBattleMP} = await import(pathToFileURL(process.argv[1]));
+const f = {mp: 6};
+const battle = {
+  me: 0, fighters: new Map([[0, f]]), queue: [], waitStep: (_, fn) => fn,
+  professionSkills: [{name: "连环攻击", mp: 7}], professionPage: null, professionPick: null,
+  offButtons() { this.professionPage = null; this.professionPick = null; this.selecting = false; }
+};
+let hit = "battle-profession";
+const ui = {mouse: {}, text: (_, __, ___, ____, id) => id === hit, window() {}, hovered: () => false};
+assert.equal(professionMenu(battle, ui, {}), true);
+assert.equal(battle.professionPage, 0);
+hit = "profession-pick-0";
+professionMenu(battle, ui, {});
+assert.equal(battle.professionPick, null);
+f.mp = 7;
+assert.equal(professionMenu(battle, ui, {}), true);
+assert.equal(battle.professionPick.name, "连环攻击");
+assert.equal(battle.selecting, true);
+assert.equal(battle.professionPage, null);
+syncProfessionBattleMP(battle, {self: {professionCharging: true}});
+assert.equal(battle.professionCharging, true);
+assert.equal(f.mp, 7);
+battle.queue.shift()();
+assert.equal(f.mp, 0);
+syncProfessionBattleMP(battle, {});
+assert.equal(battle.professionCharging, false);
+battle.professionSkills = [];
+hit = "battle-profession";
+assert.equal(professionMenu(battle, ui, {}), false);
+const sent = [];
+battle.offButtons();
+battle.host = {send: (...args) => sent.push(args)};
+battle.afterPlayer = (kind) => sent.push(kind);
+battle.professionSkills = [{slot: 4, name: "能量聚集", mp: 10, selfTarget: true}];
+f.mp = 20;
+professionMenu(battle, ui, {});
+hit = "profession-pick-4";
+professionMenu(battle, ui, {});
+assert.deepEqual(sent, [["profession", 0, 4], "profession"]);
+battle.sent = false;
+battle.me = 10;
+battle.fighters.set(10, f);
+battle.professionSkills = [{slot: 6, name: "火星球", mp: 10, targetMode: 10}];
+hit = "battle-profession";
+professionMenu(battle, ui, {});
+hit = "profession-pick-6";
+professionMenu(battle, ui, {});
+battle.chooseTarget = (mode, dead, onPick) => {
+  assert.equal(mode, 10);
+  assert.equal(dead, false);
+  onPick(26);
+};
+hit = "";
+assert.equal(professionMenu(battle, ui, {}), true);
+assert.deepEqual(sent.slice(2), [["profession", 26, 6], "profession"]);
+const fieldCommands = [];
+const menu = {
+  ui, rects: [], statusPage: 2,
+  host: {
+    status: {mp: 12, professionFieldSkills: [{slot: 3, name: "追寻敌踪", mp: 13}]},
+    professionFieldUse(slot) { fieldCommands.push(slot); },
+    uiSe() {},
+  },
+};
+hit = "st-profession-use-3";
+professionFieldWindow(menu, {});
+assert.deepEqual(fieldCommands, []);
+menu.host.status.mp = 13;
+professionFieldWindow(menu, {});
+assert.deepEqual(fieldCommands, [3]);
+hit = "st-profession-back";
+professionFieldWindow(menu, {});
+assert.equal(menu.statusPage, 0);
+
+`
+		if output, err := exec.Command(node, "--input-type=module", "-e", exercise, profession).CombinedOutput(); err != nil {
+			t.Fatalf("profession menu behavior failed: %v\n%s", err, output)
+		}
+	}
+}

@@ -39,101 +39,169 @@ type npcWindow struct {
 	aiRequest   *aiDialogueRequest
 	npc, seq    int
 	kind        string
+	text        string
 	buttons     int
 	cost, event int
+	questEvent  int   // Event number associated with a native exchange offer.
 	slot, pet   int   // 道具开的窗口（npc 为 0）：道具栏格位、宠物栏格位
 	ids         []int // 选人的窗口（选队伍、选要加入的战斗）列出的玩家
 }
 
 func (w *World) sendWindow(p, n *entity, kind string, buttons, seq int, text string) {
-	p.window = &npcWindow{npc: n.id, seq: seq, kind: kind, buttons: buttons}
-	p.client.Send(&proto.NpcWindow{ID: n.id, Kind: kind, Buttons: buttons, Seq: seq, Text: text})
+	p.window = &npcWindow{npc: n.id, seq: seq, kind: kind, buttons: buttons, text: text}
+	p.rememberResidentNPC(n, text)
+	if p.assistTask == nil || !p.assistTask.answering {
+		p.client.Send(&proto.NpcWindow{ID: n.id, Kind: kind, Buttons: buttons, Seq: seq, Text: text})
+	}
+}
+
+type residentNPCResult struct {
+	npc, text, refused string
+}
+
+func (p *entity) rememberResidentNPC(n *entity, text string) {
+	if result := p.residentNPC; result != nil && n != nil && strings.TrimSpace(text) != "" {
+		result.npc, result.text = n.name, text
+	}
+}
+
+func (p *entity) refuseResidentNPC(reason string) {
+	if p.residentNPC != nil {
+		p.residentNPC.refused = reason
+	}
+}
+
+func (p *entity) captureResidentNPC() *residentNPCResult {
+	result := &residentNPCResult{}
+	p.residentNPC = result
+	return result
+}
+
+func (r *residentNPCResult) describe(reason string) string {
+	if r.refused != "" {
+		reason = r.refused
+	}
+	return residentNPCDialogue(reason, r.npc, r.text)
+}
+
+func residentNPCDialogue(reason, npc, dialogue string) string {
+	dialogue = strings.Join(strings.Fields(npcText(dialogue)), " ")
+	if dialogue == "" {
+		return reason
+	}
+	if chars := []rune(dialogue); len(chars) > 140 {
+		dialogue = string(chars[:140]) + "…"
+	}
+	if npc == "" {
+		npc = "NPC"
+	}
+	return reason + "｜" + npc + "：「" + dialogue + "」"
 }
 
 // NpcWindowReply 处理窗口的回传（NPC_WindowHealerWindowTalked、NPC_WarpManWindowTalked 等）。离 NPC 超过 范围+4 格不处理。
 func (w *World) NpcWindowReply(charID, npcID, seq, button int, data string) {
-	w.Do(func() {
-		p := w.players[charID]
-		if p == nil || p.window == nil || p.window.npc != npcID || p.window.seq != seq || p.fight != nil || p.trade != nil || p.stall != nil {
-			return
-		}
-		win := p.window
-		p.window = nil
-		if win.npc == 0 {
-			w.itemWindowReply(p, win, button, data)
-			return
-		}
-		// 文字窗口只认窗口上有的按钮（原版不检查，OK 窗口回传"是"也会照"是"处理）
-		if (win.kind == "message" || win.kind == "wideinput" || win.kind == "input") && button&^win.buttons != 0 {
-			return
-		}
-		n := w.floors[p.floor][npcID]
-		if w.trailWindowReply(p, n, win, button, data) {
-			return
-		}
-		if w.aiWindowReply(p, n, win, button, data) {
-			return
-		}
-		if n == nil || n.npc == nil || max(abs(n.x-p.x), abs(n.y-p.y)) > 1+4 {
-			return
-		}
-		switch n.npc.Function {
-		case "WindowHealer", "Healer":
-			w.healerReply(p, n, seq, button, data)
-		case "WarpMan":
-			w.warpmanReply(p, n, win, button)
-		case "Windowman":
-			w.windowmanReply(p, n, seq, button, data)
-		case "SavePoint":
-			w.savePointReply(p, n, seq, button)
-		case "ItemShop":
-			w.shopReply(p, n, seq, button, data)
-		case "PoolItemShop":
+	w.Do(func() { w.npcWindowReply(charID, npcID, seq, button, data) })
+}
+
+func (w *World) npcWindowReply(charID, npcID, seq, button int, data string) {
+	p := w.players[charID]
+	if p == nil || p.window == nil || p.window.npc != npcID || p.window.seq != seq || p.fight != nil || p.trade != nil || p.stall != nil {
+		return
+	}
+	win := p.window
+	p.window = nil
+	if win.npc == 0 {
+		w.itemWindowReply(p, win, button, data)
+		return
+	}
+	// 文字窗口只认窗口上有的按钮（原版不检查，OK 窗口回传"是"也会照"是"处理）
+	if (win.kind == "message" || win.kind == "wideinput" || win.kind == "input") && button&^win.buttons != 0 {
+		return
+	}
+	n := w.floors[p.floor][npcID]
+	if w.trailWindowReply(p, n, win, button, data) {
+		return
+	}
+	if w.aiWindowReply(p, n, win, button, data) {
+		return
+	}
+	if n == nil || n.npc == nil {
+		return
+	}
+	reach := 1
+	if n.npc.Function == "WindowHealer" {
+		reach = healerRange(n)
+	}
+	// GMSV permits replies to open item and pet storage windows after walking away.
+	if n.npc.Function != "PoolItemShop" && n.npc.Function != "PetShop" && chebyshev(p, n) > reach+4 {
+		return
+	}
+	switch n.npc.Function {
+	case "WindowHealer":
+		w.healerReply(p, n, seq, button, data)
+	case "WarpMan":
+		w.warpmanReply(p, n, win, button)
+	case "TrainingTransport":
+		w.trainingTransportReply(p, n, win, button, data)
+	case "Windowman":
+		w.windowmanReply(p, n, seq, button, data)
+	case "SavePoint":
+		w.savePointReply(p, n, seq, button)
+	case "ItemShop":
+		w.shopReply(p, n, seq, button, data)
+	case "PoolItemShop":
+		if !p.busy() {
 			w.poolShopReply(p, n, seq, data)
-		case "Dengon":
-			w.dengonReply(p, n, win, button, data)
-		case "Bankman":
-			w.bankmanReply(p, n, seq, button, data)
-		case "Charm":
-			w.charmReply(p, n, seq, button, data)
-		case "LuckyMan":
-			w.luckyReply(p, n, button)
-		case "Duelranking":
-			w.duelRankingReply(p, n, seq, button, data)
-		case "Janken":
-			w.jankenReply(p, n, seq, button, data)
-		case "ExChangeMan":
-			w.exchangeReply(p, n, win, button, data)
-		case "NPCEnemy":
-			w.npcEnemyReply(p, n, win, button, data)
-		case "Quiz":
-			w.quizReply(p, n, win, button, data)
-		case "ItemchangeMan":
-			w.itemChangeReply(p, n, win, button, data)
-		case "Riderman":
-			w.ridermanReply(p, n, seq, button, data)
-		case "Familyman":
-			w.familymanReply(p, n, seq, button, data)
-		case "FmLetter":
-			w.fmLetterReply(p, n, seq, button, data)
-		case "ManorSman":
-			w.manorSmanReply(p, n, win, button, data)
-		case "Scheduleman":
-			w.schedulemanReply(p, n, win, button, data)
-		case "FMWarpMan":
-			w.fmWarpManReply(p, n, win, button)
-		case "FMPKMan":
-			w.fmPkManReply(p, n, win, button, data)
-		case "FMPKCallMan":
-			w.fmPkCallManReply(p, n, win, button, data)
-		case "PetShop":
-			w.petShopReply(p, n, win, button, data)
-		case "PetSkillShop":
-			w.petSkillShopReply(p, n, data)
-		case "Transmigration":
-			w.transReply(p, n, win, button, data)
 		}
-	})
+	case "Dengon":
+		w.dengonReply(p, n, win, button, data)
+	case "Bankman":
+		w.bankmanReply(p, n, seq, button, data)
+	case "Charm":
+		w.charmReply(p, n, seq, button, data)
+	case "LuckyMan":
+		w.luckyReply(p, n, button)
+	case "Duelranking":
+		w.duelRankingReply(p, n, seq, button, data)
+	case "Janken":
+		w.jankenReply(p, n, seq, button, data)
+	case "ExChangeMan":
+		w.exchangeReply(p, n, win, button, data)
+	case "NPCEnemy":
+		w.npcEnemyReply(p, n, win, button, data)
+	case "Quiz":
+		w.quizReply(p, n, win, button, data)
+	case "ItemchangeMan":
+		w.itemChangeReply(p, n, win, button, data)
+	case "Riderman":
+		w.ridermanReply(p, n, seq, button, data)
+	case "Familyman":
+		w.familymanReply(p, n, seq, button, data)
+	case "FmLetter":
+		w.fmLetterReply(p, n, seq, button, data)
+	case "ManorSman":
+		w.manorSmanReply(p, n, win, button, data)
+	case "Scheduleman":
+		w.schedulemanReply(p, n, win, button, data)
+	case "FMWarpMan":
+		w.fmWarpManReply(p, n, win, button)
+	case "FMPKMan":
+		w.fmPkManReply(p, n, win, button, data)
+	case "FMPKCallMan":
+		w.fmPkCallManReply(p, n, win, button, data)
+	case "PetShop":
+		if !p.busy() {
+			w.petShopReply(p, n, win, button, data)
+		}
+	case "PetSkillShop":
+		w.petSkillShopReply(p, n, data)
+	case "NPC_FreePetSkill":
+		w.freePetSkillShopReply(p, n, win, button, data)
+	case "welfare":
+		w.professionShopReply(p, n, win, button, data)
+	case "Transmigration":
+		w.transReply(p, n, win, button, data)
+	}
 }
 
 // 护士（npc_windowhealer.c）的原版文字。
@@ -148,11 +216,7 @@ const (
 )
 
 // healerRange 是 NPC_WindowHealerInit 的 CHAR_WORK_RANGE：参数第 4 段（没写或 0 时为 1）。
-// 原版的普通护士（npc_healer.c NPC_HealerTalked）固定 2 格。隔着柜台的护士参数多半写 2。
 func healerRange(n *entity) int {
-	if n.npc.Function == "Healer" {
-		return 2
-	}
 	if len(n.npc.Args) >= 4 {
 		if r := data.Atoi(n.npc.Args[3]); r > 0 {
 			return r
@@ -162,11 +226,8 @@ func healerRange(n *entity) int {
 }
 
 // healerRates 是 NPC_WindowHealerInit：参数第 1 段是开始收费的等级，第 2、3 段是耐久力、气力每级的价钱（atof，0 时为 0.5 / 2.0；
-// 原版存成 ×1000 的整数）。普通护士（Healer）不收钱。
+// 原版存成 ×1000 的整数）。
 func healerRates(n *entity) (level int, hp, mp float64) {
-	if n.npc.Function != "WindowHealer" {
-		return 1 << 30, 0, 0
-	}
 	a := n.npc.Args
 	rate := func(i int, def float64) float64 {
 		if i >= len(a) {
@@ -182,6 +243,55 @@ func healerRates(n *entity) (level int, hp, mp float64) {
 		level = data.Atoi(a[0])
 	}
 	return level, rate(1, 0.5), rate(2, 2.0)
+}
+
+// NPC_HealerTalked heals the caller immediately, or the whole party if called by its leader.
+func (w *World) ordinaryHealerTalk(p, n *entity) {
+	if chebyshev(p, n) > 2 {
+		return
+	}
+	var text string
+	arg, _, _ := strings.Cut(n.npc.Arg, "|")
+	switch data.Atoi(arg) {
+	case 1:
+		text = "已经全部回复。请在下次的比赛中加油唷！"
+	case 2:
+		text = "由於你很诚实，让我帮你回复吧！"
+	}
+	patients := []*entity{p}
+	if p.isLeader() {
+		patients = p.party.slots[:]
+	}
+	for _, patient := range patients {
+		if patient == nil {
+			continue
+		}
+		_, mp := w.maxHPMP(patient)
+		patient.char.HP, patient.char.MP = -1, mp
+		w.healPets(patient)
+		w.sendStatus(patient)
+		w.saveProgress(patient)
+		if text != "" {
+			w.npcSay(patient, n, text)
+		}
+	}
+}
+
+// NPC_WindowHealerTalked gives each party member a personal menu if the leader speaks.
+// Looking at the nurse uses healerOpen directly.
+func (w *World) windowHealerTalk(p, n *entity) {
+	if chebyshev(p, n) > healerRange(n) {
+		return
+	}
+	if !p.isLeader() {
+		w.healerOpen(p, n)
+		return
+	}
+	for _, member := range p.party.slots {
+		if member != nil {
+			w.healerOpen(member, n)
+		}
+	}
 }
 
 // healerCost 是 NPC_WindowCostCheck / NPC_WindowCostCheckMp：等级 × 每级的价钱，最少 1；等级不到收费等级时免费（回传 0）。
@@ -223,6 +333,9 @@ func (w *World) healerReply(p, n *entity, seq, button int, data string) {
 	switch seq {
 	case healStart:
 		if button == BtnCancel {
+			if p.isFollower() {
+				w.doAction(p, actHappy, true)
+			}
 			return
 		}
 		// 自己不必回复但宠物受伤时（NPC_PetHealerCheck）：先帮宠物回复
@@ -284,7 +397,10 @@ func (w *World) healerReply(p, n *entity, seq, button int, data string) {
 				text = "　　　　 ＜耐久力气力已回复＞\n　　  ＜宠物也已回复一般状态＞\n\n\n　　　　这样一来就回复健康了！"
 				seq = healOKAll
 			}
-			c.Gold -= cost
+			if cost > 0 {
+				p.noteResidentGold("在" + n.name + "治疗")
+				c.Gold -= cost
+			}
 			w.healPets(p)
 			w.sendStatus(p)
 			if cost > 0 {

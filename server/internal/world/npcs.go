@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"sa/server/internal/data"
@@ -20,6 +21,7 @@ const (
 
 // npcSay 是 CHAR_talkToCli(talker, npc, ...)：NPC 对玩家说一句（聊天栏 + 头顶气泡）。
 func (w *World) npcSay(p, n *entity, text string) {
+	p.rememberResidentNPC(n, text)
 	p.client.Send(&proto.NpcTalk{ID: n.id, Name: n.name, Text: text})
 }
 
@@ -123,6 +125,7 @@ func (w *World) checkWarpMsg(p, n *entity, arg, talk string) int {
 		w.npcSay(p, n, msg)
 	}
 	w.warpByArg(p, arg)
+	w.warpNPCByArg(n, arg)
 	return 4
 }
 
@@ -132,6 +135,7 @@ func (w *World) warpPartyOK(p, n *entity, arg string) bool {
 	if p.party == nil {
 		return true
 	}
+	p.refuseResidentNPC("此传送要求先离开队伍")
 	msg, ok := data.ArgField(arg, "PartyMsg")
 	if !ok || msg == "" {
 		msg = "\n\n　　　　无法加入团队。　　\n\n　　　 请解散团队 。　"
@@ -182,33 +186,20 @@ func (w *World) warpmanOpen(p, n *entity) {
 		}
 		text, cost = fill(msg, 0), -1
 	} else if pay, ok := data.ArgField(arg, "PayMsg"); ok {
-		money := 100
-		price, _ := data.ArgField(arg, "MONEY")
-		if strings.Contains(pay, "%8d") {
-			if _, k, lv := strings.Cut(price, "*"); lv && strings.Contains(price, "LV") {
-				money = p.char.Level * data.Atoi(k)
-			} else {
-				money = data.Atoi(price)
-			}
-		} else if strings.Contains(price, "-") {
+		quoted, charge, payable := warpmanPayQuote(p, arg, pay)
+		if !payable {
 			// 只有说明、不能付钱通过（原版发 OK 窗口后结束）
+			p.refuseResidentNPC("当前不满足通行要求")
 			w.sendWindow(p, n, "message", BtnOK, seqWarpMan, fill(pay, 0))
 			return
-		} else if !strings.Contains(pay, "%4d") {
-			money = data.Atoi(price) // 原版只有不带 %4d 的说明才读 MONEY，带 %4d 的维持预设的 100
 		}
-		text = fill(pay, money)
-		if p.floor == 117 { // 原版特例：117 号地图收身上金钱的九成，身无分文就送回 117 (225,13)
-			money = p.char.Gold
-			if money >= 10 {
-				money = money * 9 / 10
-			} else if money == 0 {
-				w.warpTo(p, 117, 225, 13)
-				return
-			}
+		text, cost = fill(pay, quoted), charge
+		if p.floor == 117 && p.char.Gold == 0 {
+			w.warpTo(p, 117, 225, 13)
+			return
 		}
-		cost = money
 	} else if msg, ok := data.ArgField(arg, "NomalMsg"); ok {
+		p.refuseResidentNPC("当前不满足通行要求")
 		w.sendWindow(p, n, "message", BtnOK, seqWarpMan, npcText(msg))
 		return
 	} else {
@@ -216,6 +207,31 @@ func (w *World) warpmanOpen(p, n *entity) {
 	}
 	w.sendWindow(p, n, "message", BtnYesNo, seqWarpMan, text)
 	p.window.cost = cost
+}
+
+func warpmanPayQuote(p *entity, arg, pay string) (quoted, charge int, payable bool) {
+	quoted = 100
+	price, _ := data.ArgField(arg, "MONEY")
+	switch {
+	case strings.Contains(pay, "%8d"):
+		if _, rate, ok := strings.Cut(price, "*"); ok && strings.Contains(price, "LV") {
+			quoted = p.char.Level * data.Atoi(rate)
+		} else {
+			quoted = data.Atoi(price)
+		}
+	case strings.Contains(price, "-"):
+		return 0, 0, false
+	case !strings.Contains(pay, "%4d"):
+		quoted = data.Atoi(price)
+	}
+	charge = quoted
+	if p.floor == 117 {
+		charge = p.char.Gold
+		if charge >= 10 {
+			charge = charge * 9 / 10
+		}
+	}
+	return quoted, charge, true
 }
 
 // newWarpmanOpen 是 _NEW_WARPMAN 的 NPC_NewWarpMan_selectWindow：参数用 "OVER" 分成几段，
@@ -248,6 +264,7 @@ func (w *World) newWarpmanOpen(p, n *entity, talk string) {
 	if len(blocks) == 0 || !strings.Contains(blocks[0], "NOFREE") {
 		return
 	}
+	p.refuseResidentNPC("当前不满足通行要求")
 	if msg, ok := data.ArgField(blocks[0], "NomalMsg"); ok {
 		w.npcSay(p, n, msg)
 	}
@@ -290,9 +307,11 @@ func (w *World) warpmanReply(p, n *entity, win *npcWindow, button int) {
 	// 钱不够要在交出道具之前就挡下（原版先 DelItem 再检查金钱，钱不够时道具已经被收走）。
 	if win.cost < 0 {
 		if free, _ := data.ArgField(arg, "FREE"); !w.passCheck(p, free) && !strings.Contains(free, "ALLFREE") {
+			p.refuseResidentNPC("确认通行时未满足门票或任务要求")
 			return
 		}
 	} else if p.char.Gold < win.cost {
+		p.refuseResidentNPC("石币不足，无法通行")
 		msg, ok := data.ArgField(arg, "MoneyMsg")
 		if !ok || msg == "" {
 			msg = "\n\n　　　　似乎金钱不足唷。　　\n\n　请存好钱後，再过来。"
@@ -300,22 +319,49 @@ func (w *World) warpmanReply(p, n *entity, win *npcWindow, button int) {
 		w.sendWindow(p, n, "message", BtnOK, seqWarpManErr, npcText(msg))
 		return
 	}
+	var residentToll string
+	if win.cost > 0 && p.aiActor != nil && p.aiActor.resident != nil {
+		residentToll = residentTrainingTollKey(n)
+		if residentToll != "" && w.now().Before(p.aiActor.resident.nativeRouteFees[residentToll]) {
+			p.refuseResidentNPC("近期已付过这段通行费，先在附近练级或补给")
+			return
+		}
+	}
 	if !w.runEventAction(p, arg) {
+		p.refuseResidentNPC("无法完成通行所需的交付，请检查石币、道具和宠物栏")
 		return
 	}
 	if win.cost > 0 {
+		p.noteResidentGold("支付" + n.name + "的通行费")
 		p.char.Gold -= win.cost // CHAR_DelGold
+		if residentToll != "" {
+			w.rememberResidentRouteFee(p, residentToll)
+		}
 		w.sendInventory(p)
 		w.saveProgress(p)
 	}
 	w.warpByArg(p, arg)
+	w.warpNPCByArg(n, arg)
 }
 
 // runEventAction 是 Action_RunDoEventAction 里有资料用到的几项，照原版顺序：AddGold（加钱，最多到金钱上限）、
-// DelGold（扣钱，不够说"你身上的钱不够喔！"）、DelItem（交出道具）、AddItem（拿到道具，逗号分开，空格不够说"物品栏空间不足！！"）。
+// DelGold、DelItem、AddItem、AddPet，再更新任务旗标。
 // 原版一项一项做，后面的失败时前面的已经做了（例如钱扣了、道具不够）；这里先全部检查，都可以才一起做。
 func (w *World) runEventAction(p *entity, arg string) bool {
 	c := &p.char
+	class := professionNone
+	classSpec, changeClass := data.ArgField(arg, "PROFESSION")
+	if changeClass {
+		var err error
+		class, err = strconv.Atoi(strings.TrimSpace(classSpec))
+		if err != nil {
+			return false
+		}
+		if reason := professionChangeError(p, class); reason != "" {
+			w.sysMsg(p, reason, colorYellow)
+			return false
+		}
+	}
 	delGold, hasDel := data.ArgField(arg, "DelGold")
 	if hasDel && c.Gold < data.Atoi(delGold) {
 		w.sysMsg(p, "你身上的钱不够喔！", colorYellow)
@@ -338,10 +384,28 @@ func (w *World) runEventAction(p *entity, arg string) bool {
 			return false
 		}
 	}
-	addGold, hasAdd := data.ArgField(arg, "AddGold")
-	if !hasAdd && !hasDel && !hasDelItem && len(adds) == 0 {
-		return true // 没有任何动作
+	var returnedPets []int
+	if spec, ok := data.ArgField(arg, "DelPet"); ok {
+		var valid bool
+		returnedPets, valid = eventPetReturns(p, spec)
+		if !valid {
+			w.sysMsg(p, "没有符合交付条件的宠物。", colorYellow)
+			return false
+		}
 	}
+	var pets []*data.Enemy
+	if spec, ok := data.ArgField(arg, "AddPet"); ok {
+		for _, s := range strings.Split(spec, ",") {
+			if en := w.game.Battle.Enemies[data.Atoi(s)]; en != nil && w.game.Battle.Temps[en.TempNo] != nil {
+				pets = append(pets, en)
+			}
+		}
+		if len(pets) > p.pets.freeCount()+len(returnedPets) {
+			w.sysMsg(p, "宠物栏已满。", colorYellow)
+			return false
+		}
+	}
+	addGold, hasAdd := data.ArgField(arg, "AddGold")
 	if hasAdd {
 		c.Gold = min(maxGold(c.Trans), c.Gold+data.Atoi(addGold))
 	}
@@ -356,8 +420,66 @@ func (w *World) runEventAction(p *entity, arg string) bool {
 		w.addItem(p.inv, w.newItem(def))
 		w.sysMsg(p, "拿到"+def.Name+"。", colorYellow)
 	}
-	w.itemsChanged(p) // 金钱、道具、存档
+	for _, slot := range returnedPets {
+		w.giveUpPet(p, slot)
+	}
+	for _, en := range pets {
+		pet := w.petFromEnemy(en)
+		pet.VariableAI = 10000 // NPC_ActionAddPet 的初始忠诚修正
+		w.addPet(p, pet)
+		w.recordResidentPetAcquisition(p, pet, "NPC 领宠", "领取 "+pet.Name)
+		w.sysMsg(p, "得到"+pet.Name+"。", colorYellow)
+	}
+	flagsChanged := w.runEventFlags(p, arg)
+	if changeClass {
+		if class == professionNone {
+			w.leaveProfession(p)
+		} else {
+			w.joinProfession(p, class)
+			if _, ok := data.ArgField(arg, "OK_MSG"); !ok {
+				w.sysMsg(p, "欢迎加入！", colorYellow)
+			}
+		}
+	}
+	petsChanged := len(pets)+len(returnedPets) > 0
+	if petsChanged {
+		w.petsChanged(p)
+	}
+	if hasAdd || hasDel || hasDelItem || len(adds) > 0 || changeClass {
+		w.itemsChanged(p) // 金钱、道具、存档
+	} else if flagsChanged && !petsChanged {
+		w.saveProgress(p)
+	}
 	return true
+}
+
+func (w *World) runEventFlags(p *entity, arg string) bool {
+	changed := false
+	for _, key := range []string{"EvEnd", "EvNow", "Event_End", "Event_Now", "EvClr"} {
+		spec, ok := data.ArgField(arg, key)
+		if !ok {
+			continue
+		}
+		// 原版这些动作读取参数开头的事件编号。
+		first, _, _ := strings.Cut(spec, ",")
+		flag, err := strconv.Atoi(strings.TrimSpace(first))
+		if err != nil || flag < 0 || flag >= maxEventFlag {
+			continue
+		}
+		switch key {
+		case "EvEnd", "Event_End":
+			if !p.eventDone(flag) {
+				w.addFMAdv(p, flag)
+			}
+			p.setEventDone(flag)
+		case "EvNow", "Event_Now":
+			p.setEventNow(flag)
+		case "EvClr":
+			p.clearEvent(flag)
+		}
+		changed = true
+	}
+	return changed
 }
 
 // freeWarpDest 是 NPC_WarpWarpCharacter 的 FREEMORE（_NEW_WARPPOINT）：参数按 "OVER" 分段，第一段 FREE 条件成立的，
@@ -401,10 +523,24 @@ func (w *World) freeWarpDest(e *entity, warp data.Warp) (int, int, int) {
 
 // warpByArg 是 NPC_WarpMsg：WARP 可以写几个以 ";" 分开的 "楼层,x,y"，随机挑一个（GetRand_WarpPoint）；0,0,0 表示不传送。
 func (w *World) warpByArg(p *entity, arg string) {
-	spec, ok := data.ArgField(arg, "WARP")
+	if spec, ok := data.ArgField(arg, "WARP"); ok {
+		if pt := w.randomWarpPoint(spec); pt != [3]int{} {
+			w.warpTo(p, pt[0], pt[1], pt[2])
+		}
+	}
+}
+
+// warpNPCByArg 是 NPC_NpcWarpMsg：成功对话后，NPC 自己移到 NPCPOINT 指定的位置。
+func (w *World) warpNPCByArg(n *entity, arg string) {
+	spec, ok := data.ArgField(arg, "NPCPOINT")
 	if !ok {
 		return
 	}
+	pt := w.randomWarpPoint(spec)
+	w.exMoveNpc(n, pt[0], pt[1], pt[2])
+}
+
+func (w *World) randomWarpPoint(spec string) [3]int {
 	var pts [][3]int
 	for _, s := range strings.Split(spec, ";") {
 		if len(pts) == 20 {
@@ -421,11 +557,7 @@ func (w *World) warpByArg(p *entity, arg string) {
 	if i >= len(pts) || pts[i][0] <= 0 {
 		i = 0
 	}
-	pt := pts[i]
-	if pt == [3]int{} {
-		return
-	}
-	w.warpTo(p, pt[0], pt[1], pt[2])
+	return pts[i]
 }
 
 // warpTo 是 CHAR_warpToSpecificPoint：坐标不在地图内（MAP_IsValidCoordinate）就不动。

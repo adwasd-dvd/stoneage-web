@@ -18,56 +18,61 @@ import (
 
 // 文件里的相对路径都以 config.yaml 所在的目录为准。
 type Config struct {
-	Warnings []string    `yaml:"-"`       // 读设定时发现的问题（写错层级、不认得的项目），开机时记进日志
-	Addr     string      `yaml:"addr"`    // 监听地址
-	Data     string      `yaml:"data"`    // 原版 gmsv 数据（含 map/ 与 npc/）
-	DB       string      `yaml:"db"`      // SQLite 数据库文件
-	Assets   string      `yaml:"assets"`  // 导出的网页资源（tools/asset-export 生成）
-	Client   string      `yaml:"client"`  // 客户端页面（含 index.html 与 dist/）
-	Origins  []string    `yaml:"origins"` // 额外允许的页面来源（默认只允许同源）
-	GMs      []string    `yaml:"gms"`     // GM 的账号名（可以多个）：有 GM 指令选单、能用 GM 指令
-	Groups   []LineGroup `yaml:"groups"`  // 大区与线路
-	TLSCert  string      `yaml:"tlsCert"` // 给了就用 HTTPS / WSS（PEM 证书与私钥；对外时账号密码才不是明文）
-	TLSKey   string      `yaml:"tlsKey"`
-	Log      string      `yaml:"log"`      // 日志等级：debug / info / warn / error
-	MaxChars int         `yaml:"maxChars"` // 每个账号的角色位（原版 2）
-	Rules    RulesConfig `yaml:"rules"`    // 游戏规则（world.Rules）
+	Warnings        []string    `yaml:"-"`               // 读设定时发现的问题（写错层级、不认得的项目），开机时记进日志
+	Addr            string      `yaml:"addr"`            // 监听地址
+	Data            string      `yaml:"data"`            // 原版 gmsv 数据（含 map/ 与 npc/）
+	FishingAreaData string      `yaml:"fishingAreaData"` // 渔村区域数据包
+	ProfessionData  string      `yaml:"professionData"`  // 职业技能与教官参考数据包
+	DB              string      `yaml:"db"`              // SQLite 数据库文件
+	Assets          string      `yaml:"assets"`          // 导出的网页资源（tools/asset-export 生成）
+	Client          string      `yaml:"client"`          // 客户端页面（含 index.html 与 dist/）
+	Origins         []string    `yaml:"origins"`         // 额外允许的页面来源（默认只允许同源）
+	GMs             []string    `yaml:"gms"`             // GM 的账号名（可以多个）：有 GM 指令选单、能用 GM 指令
+	Groups          []LineGroup `yaml:"groups"`          // 大区与线路
+	TLSCert         string      `yaml:"tlsCert"`         // 给了就用 HTTPS / WSS（PEM 证书与私钥；对外时账号密码才不是明文）
+	TLSKey          string      `yaml:"tlsKey"`
+	Log             string      `yaml:"log"`      // 日志等级：debug / info / warn / error
+	MaxChars        int         `yaml:"maxChars"` // 每个账号的角色位（原版 2）
+	Rules           RulesConfig `yaml:"rules"`    // 游戏规则（world.Rules）
 
 	StarterPets [4]int `yaml:"starterPets"` // 四个出生村的 1 级宠物，0 不发
 }
 
 // RulesConfig 是 config.yaml 的 rules，对应 world.Rules（时间都以秒为单位）。没写的项目用原版的值。
 type RulesConfig struct {
-	ExpRate       float64 `yaml:"expRate"`        // 战斗经验倍率
-	ShareExp      bool    `yaml:"shareExp"`       // 人物、出战宠物、骑宠都拿一样多的经验（false：原版的谁打倒谁拿）
-	DropRate      float64 `yaml:"dropRate"`       // 战利品机率倍率
-	EncounterRate float64 `yaml:"encounterRate"`  // 遇敌机率倍率（0 不会遇敌）
-	TurnTime      int     `yaml:"turnTime"`       // 每回合选指令的秒数
-	LevelUpPoints int     `yaml:"levelUpPoints"`  // 每升一级的加点
-	GroundItem    int     `yaml:"groundItem"`     // 地上的道具几秒后消失
-	GroundPet     int     `yaml:"groundPet"`      // 地上的宠物几秒后消失
-	GroundGold    int     `yaml:"groundGold"`     // 地上的石币几秒后消失
-	FamilyFee     int     `yaml:"familyFee"`      // 成立家族的手续费
-	NoEscape      []int   `yaml:"noEscapeFloors"` // 逃不掉的楼层（按逃跑改成防御）
-	WorldTrans    int     `yaml:"worldTrans"`     // 世界频道要几转
-	WorldLevel    int     `yaml:"worldLevel"`     // 世界频道要几级
-	WorldFame     int     `yaml:"worldFame"`      // 世界频道每句扣的声望（内部值，100 = 1 点）
-	AllServTrans  int     `yaml:"allServTrans"`   // 星球频道（跨线路）要几转
-	AllServLevel  int     `yaml:"allServLevel"`   // 星球频道要几级
-	AllServFame   int     `yaml:"allServFame"`    // 星球频道每句扣的声望
-	BusStep       int     `yaml:"busStep"`        // 长毛象巴士 / 加美航空每走一步的毫秒数（越小越快，100..2000）
-	VendorTax     int     `yaml:"vendorTax"`      // 摆摊卖出时抽的税（百分比，0..100；原版 0）
-	WalkSpeed     float64 `yaml:"walkSpeed"`      // 走路速度倍数（0.25..4，1 是原版）
-	BattleSpeed   float64 `yaml:"battleSpeed"`    // 战斗演出的速度倍数（0.25..4，1 是原版）
-	PetDeathLoss  float64 `yaml:"petDeathLoss"`   // 宠物倒下扣掉几级的成长（0..10；0 不扣，照原版）
-	EnemyGuard    float64 `yaml:"enemyGuardRate"` // 敌人选防御的机会倍率（0..1；1 原版，0 不防御）
+	ExpRate          float64 `yaml:"expRate"`       // 战斗经验倍率
+	ShareExp         bool    `yaml:"shareExp"`      // EXPSHARE：按己方存活可行动角色各自等级计经验
+	BattleGold       int     `yaml:"battleGold"`    // BATTLEGOLD：普通战斗结束后发放的石币，限制 0..100
+	DropRate         float64 `yaml:"dropRate"`      // 战利品机率倍率
+	EncounterRate    float64 `yaml:"encounterRate"` // 遇敌机率倍率（0 不会遇敌）
+	TurnTime         int     `yaml:"turnTime"`      // 每回合选指令的秒数
+	LevelUpPoints    int     `yaml:"levelUpPoints"` // 每升一级的加点
+	GroundItem       int     `yaml:"groundItem"`    // 地上的道具几秒后消失
+	GroundPet        int     `yaml:"groundPet"`     // 地上的宠物几秒后消失
+	SharedGroundPets bool    `yaml:"sharedGroundPets"`
+	GroundGold       int     `yaml:"groundGold"`     // 地上的石币几秒后消失
+	FamilyFee        int     `yaml:"familyFee"`      // 成立家族的手续费
+	NoEscape         []int   `yaml:"noEscapeFloors"` // 逃不掉的楼层（按逃跑改成防御）
+	WorldTrans       int     `yaml:"worldTrans"`     // 世界频道要几转
+	WorldLevel       int     `yaml:"worldLevel"`     // 世界频道要几级
+	WorldFame        int     `yaml:"worldFame"`      // 世界频道每句扣的声望（内部值，100 = 1 点）
+	AllServTrans     int     `yaml:"allServTrans"`   // 星球频道（跨线路）要几转
+	AllServLevel     int     `yaml:"allServLevel"`   // 星球频道要几级
+	AllServFame      int     `yaml:"allServFame"`    // 星球频道每句扣的声望
+	BusStep          int     `yaml:"busStep"`        // 长毛象巴士每轮行驶的毫秒数（100..2000）
+	AirplaneStep     int     `yaml:"airplaneStep"`   // 加美航空每轮行驶的毫秒数（100..2000）
+	VendorTax        int     `yaml:"vendorTax"`      // 摆摊卖出时抽的税（百分比，0..100；原版 0）
+	WalkSpeed        float64 `yaml:"walkSpeed"`      // 走路速度倍数（0.25..4，1 是原版）
+	BattleSpeed      float64 `yaml:"battleSpeed"`    // 战斗演出的速度倍数（0.25..4，1 是原版）
+	PetDeathLoss     float64 `yaml:"petDeathLoss"`   // 宠物倒下扣掉几级的成长（0..10；0 不扣，照原版）
+	EnemyGuard       float64 `yaml:"enemyGuardRate"` // 敌人选防御的机会倍率（0..1；1 原版，0 不防御）
 }
 
 func rulesConfig(r world.Rules) RulesConfig {
-	return RulesConfig{ExpRate: r.ExpRate, ShareExp: r.ShareExp, DropRate: r.DropRate, EncounterRate: r.EncounterRate,
+	return RulesConfig{ExpRate: r.ExpRate, ShareExp: r.ShareExp, BattleGold: r.BattleGold, DropRate: r.DropRate, EncounterRate: r.EncounterRate,
 		TurnTime: int(r.TurnTime / time.Second), LevelUpPoints: r.LevelUpPoints, GroundItem: int(r.GroundItem / time.Second),
-		GroundPet: int(r.GroundPet / time.Second), GroundGold: int(r.GroundGold / time.Second), FamilyFee: r.FamilyFee,
-		NoEscape: r.NoEscapeFloors, WorldTrans: r.WorldTrans, WorldLevel: r.WorldLevel, WorldFame: r.WorldFame, AllServTrans: r.AllServTrans, AllServLevel: r.AllServLevel, AllServFame: r.AllServFame, BusStep: int(r.BusStep / time.Millisecond), VendorTax: r.VendorTax, WalkSpeed: r.WalkSpeed, BattleSpeed: r.BattleSpeed, PetDeathLoss: r.PetDeathLoss, EnemyGuard: r.EnemyGuardRate}
+		GroundPet: int(r.GroundPet / time.Second), SharedGroundPets: r.SharedGroundPets, GroundGold: int(r.GroundGold / time.Second), FamilyFee: r.FamilyFee,
+		NoEscape: r.NoEscapeFloors, WorldTrans: r.WorldTrans, WorldLevel: r.WorldLevel, WorldFame: r.WorldFame, AllServTrans: r.AllServTrans, AllServLevel: r.AllServLevel, AllServFame: r.AllServFame, BusStep: int(r.BusStep / time.Millisecond), AirplaneStep: int(r.AirplaneStep / time.Millisecond), VendorTax: r.VendorTax, WalkSpeed: r.WalkSpeed, BattleSpeed: r.BattleSpeed, PetDeathLoss: r.PetDeathLoss, EnemyGuard: r.EnemyGuardRate}
 }
 
 // world 检查数值的范围，换成 world.Rules。
@@ -80,6 +85,8 @@ func (c RulesConfig) world() (world.Rules, error) {
 		return world.Rules{}, errors.New("rules.turnTime 要在 5..300 秒")
 	case c.BusStep < 100 || c.BusStep > 2000:
 		return world.Rules{}, errors.New("rules.busStep 要在 100..2000 毫秒")
+	case c.AirplaneStep < 100 || c.AirplaneStep > 2000:
+		return world.Rules{}, errors.New("rules.airplaneStep 要在 100..2000 毫秒")
 	case c.VendorTax < 0 || c.VendorTax > 100:
 		return world.Rules{}, errors.New("rules.vendorTax 要在 0..100")
 	case c.WalkSpeed < 0.25 || c.WalkSpeed > 4:
@@ -97,10 +104,10 @@ func (c RulesConfig) world() (world.Rules, error) {
 	case c.WorldTrans < 0 || c.WorldLevel < 0 || c.WorldFame < 0 || c.AllServTrans < 0 || c.AllServLevel < 0 || c.AllServFame < 0:
 		return world.Rules{}, errors.New("rules.worldTrans / worldLevel / worldFame / allServ* 不能是负数")
 	}
-	return world.Rules{ExpRate: c.ExpRate, ShareExp: c.ShareExp, DropRate: c.DropRate, EncounterRate: c.EncounterRate,
-		TurnTime: sec(c.TurnTime), LevelUpPoints: c.LevelUpPoints, GroundItem: sec(c.GroundItem), GroundPet: sec(c.GroundPet),
+	return world.Rules{ExpRate: c.ExpRate, ShareExp: c.ShareExp, BattleGold: max(0, min(100, c.BattleGold)), DropRate: c.DropRate, EncounterRate: c.EncounterRate,
+		TurnTime: sec(c.TurnTime), LevelUpPoints: c.LevelUpPoints, GroundItem: sec(c.GroundItem), GroundPet: sec(c.GroundPet), SharedGroundPets: c.SharedGroundPets,
 		GroundGold: sec(c.GroundGold), FamilyFee: c.FamilyFee,
-		NoEscapeFloors: c.NoEscape, WorldTrans: c.WorldTrans, WorldLevel: c.WorldLevel, WorldFame: c.WorldFame, AllServTrans: c.AllServTrans, AllServLevel: c.AllServLevel, AllServFame: c.AllServFame, BusStep: time.Duration(c.BusStep) * time.Millisecond, VendorTax: c.VendorTax, WalkSpeed: c.WalkSpeed, BattleSpeed: c.BattleSpeed, PetDeathLoss: c.PetDeathLoss, EnemyGuardRate: c.EnemyGuard}, nil
+		NoEscapeFloors: c.NoEscape, WorldTrans: c.WorldTrans, WorldLevel: c.WorldLevel, WorldFame: c.WorldFame, AllServTrans: c.AllServTrans, AllServLevel: c.AllServLevel, AllServFame: c.AllServFame, BusStep: time.Duration(c.BusStep) * time.Millisecond, AirplaneStep: time.Duration(c.AirplaneStep) * time.Millisecond, VendorTax: c.VendorTax, WalkSpeed: c.WalkSpeed, BattleSpeed: c.BattleSpeed, PetDeathLoss: c.PetDeathLoss, EnemyGuardRate: c.EnemyGuard}, nil
 
 }
 
@@ -193,7 +200,7 @@ func loadConfig() (Config, string, error) {
 		}
 	}
 	base := filepath.Dir(path)
-	for _, p := range []*string{&cfg.Data, &cfg.DB, &cfg.Assets, &cfg.Client, &cfg.TLSCert, &cfg.TLSKey} {
+	for _, p := range []*string{&cfg.Data, &cfg.FishingAreaData, &cfg.ProfessionData, &cfg.DB, &cfg.Assets, &cfg.Client, &cfg.TLSCert, &cfg.TLSKey} {
 		if *p != "" && !filepath.IsAbs(*p) {
 			*p = filepath.Join(base, *p)
 		}

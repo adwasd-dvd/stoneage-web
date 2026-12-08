@@ -1,6 +1,7 @@
 package world
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 
@@ -35,19 +36,79 @@ func (w *World) rideSprite(e *entity) int {
 	if p == nil {
 		return 0
 	}
-	return w.mountSprite(e, p.Sprite)
+	if sprite := w.mountSprite(e, p.Sprite); sprite != 0 {
+		return sprite
+	}
+	// GMSV leaves the current riding image in place if equipment changes after mounting.
+	_, sprite := w.game.Ride.EquipmentRide(e.char.Sprite, p.Sprite)
+	if sprite == e.pets.RideInlaySprite {
+		return sprite
+	}
+	return 0
 }
 
-// mountSprite 是 FamilyRideFunction 的全部：先查证书 / 老虎 / 固定配对（data.Ride.Sprite），再查庄园骑宠（Pointpetlist）。
-// 庄园骑宠原版要家族占有庄园、守护精灵颜色对、不是申请中的人；这里改成不看家族，用那个庄园的骑乘书（左迪洛斯 / 巴朵兰恩骑乘书）学会就能骑。骑不了回 0。
+// mountSprite resolves FamilyRideFunction in Lua table order.
 func (w *World) mountSprite(e *entity, petSprite int) int {
 	if s := w.game.Ride.Sprite(e.char.Sprite, w.weaponSprite(e), petSprite, e.pets.Licence[0]); s != 0 {
 		return s
 	}
-	if i := w.game.Ride.ManorIndex(petSprite); i >= 0 && e.pets.Licence[0]&(1<<w.game.Ride.ManorLicence(i)) != 0 {
+	if i := w.game.Ride.ManorIndex(petSprite); i >= 0 && w.canRideManorPet(e, i) {
 		return w.game.Ride.ManorSprite(e.char.Sprite, i)
 	}
+	return w.inlayMountSprite(e, petSprite)
+}
+
+func (w *World) inlayMountSprite(e *entity, petSprite int) int {
+	code, sprite := w.game.Ride.EquipmentRide(e.char.Sprite, petSprite)
+	if sprite == 0 || e.inv == nil {
+		return 0
+	}
+	for _, item := range e.inv[:data.SlotBelt+1] {
+		def := w.itemDef(item)
+		if def == nil {
+			continue
+		}
+		kind, _, _ := strings.Cut(def.TypeCode, " ")
+		if kind != "INSLAY" {
+			continue
+		}
+		slots := strings.SplitN(cmp.Or(item.Inlay, def.InlayCode), "|", 6)
+		for _, inlay := range slots[:min(len(slots), 5)] {
+			if inlay == code {
+				return sprite
+			}
+		}
+	}
 	return 0
+}
+
+func (w *World) canRideManorPet(e *entity, kind int) bool {
+	return e.fm.formal() && w.game.Ride.ManorOK(kind, e.fm.Floor, e.fm.Sprite) ||
+		e.pets.Licence[0]&(1<<w.game.Ride.ManorLicence(kind)) != 0
+}
+
+func (w *World) refreshManorRide(e *entity, old famView) {
+	inWorld := w.floors[e.floor][e.id] == e
+	if w.game.Ride == nil || e.pets == nil ||
+		inWorld && old.Floor == e.fm.Floor && old.Sprite == e.fm.Sprite && old.formal() == e.fm.formal() {
+		return
+	}
+	pet := w.petAt(e, e.pets.Ride)
+	if pet != nil && w.game.Ride.ManorIndex(pet.Sprite) >= 0 {
+		if w.mountSprite(e, pet.Sprite) == 0 {
+			w.dismount(e)
+			w.petsChanged(e)
+			return
+		}
+		sprite := e.sprite
+		w.updateSprite(e)
+		if !inWorld && e.sprite != sprite {
+			e.client.Send(&proto.ObjSprite{ID: e.id, Sprite: e.sprite})
+		}
+	}
+	if inWorld {
+		w.sendPets(e)
+	}
 }
 
 // PetRide 是 FAMILY_RidePet：slot 为 -1 或已经骑着时下来；否则依次检查后骑上第 slot 格的宠物。
@@ -101,7 +162,9 @@ func (w *World) PetRide(charID, slot int) {
 		}
 		if w.mountSprite(e, p.Sprite) == 0 {
 			if w.game.Ride.ManorIndex(p.Sprite) >= 0 {
-				w.sysMsg(e, "要先用这只庄园骑宠的骑乘书学会才能骑。", colorYellow)
+				w.sysMsg(e, "需要加入符合条件的庄园家族，或学习这只宠物的骑乘书。", colorYellow)
+			} else if _, sprite := w.game.Ride.EquipmentRide(e.char.Sprite, p.Sprite); sprite > 0 {
+				w.sysMsg(e, "需要穿戴镶有对应宝石的精工装备。", colorYellow)
 			}
 			return
 		}
@@ -111,6 +174,7 @@ func (w *World) PetRide(charID, slot int) {
 
 func (w *World) setMountedPet(e *entity, slot int) {
 	e.pets.Ride = slot
+	e.pets.RideInlaySprite = w.inlayMountSprite(e, e.pets.Pets[slot].Sprite)
 	if e.pets.Battle == slot {
 		e.pets.Battle = -1
 	}
@@ -122,6 +186,10 @@ func (w *World) setMountedPet(e *entity, slot int) {
 // rideInfo 是宠物窗口详情里的骑乘说明（额外新功能）："no" 这种宠物不能骑；"ok" 现在就能骑；
 // 否则 "need:" 加上还差的条件（照 PetRide / FAMILY_RidePet 的检查顺序）。
 func (w *World) rideInfo(e *entity, p *Pet) string {
+	return w.rideRequirements(e, p, true)
+}
+
+func (w *World) rideRequirements(e *entity, p *Pet, checkLoyalty bool) string {
 	if !w.game.Ride.Rideable(p.Sprite) {
 		return "no"
 	}
@@ -129,7 +197,7 @@ func (w *World) rideInfo(e *entity, p *Pet) string {
 	if lr := learnRide(e); lr < p.Level {
 		need = append(need, fmt.Sprintf("骑乘课程（现在只能骑 %d 级以下）", lr))
 	}
-	if ai := w.petLoyalty(e, p); ai < 100 {
+	if ai := w.petLoyalty(e, p); checkLoyalty && ai < 100 {
 		need = append(need, fmt.Sprintf("忠诚度 100（现在 %d）", ai))
 	}
 	if e.char.Level+RideLevel < p.Level {
@@ -140,11 +208,13 @@ func (w *World) rideInfo(e *entity, p *Pet) string {
 	}
 	if w.mountSprite(e, p.Sprite) == 0 {
 		if mi := w.game.Ride.ManorIndex(p.Sprite); mi >= 0 {
-			if e.pets.Licence[0]&(1<<w.game.Ride.ManorLicence(mi)) == 0 {
-				need = append(need, "先用这只庄园骑宠的骑乘书学会")
+			if !w.canRideManorPet(e, mi) {
+				need = append(need, "符合条件的庄园家族，或这只宠物的骑乘书")
 			} else {
 				need = append(need, "你的人物形象骑不了这只")
 			}
+		} else if _, sprite := w.game.Ride.EquipmentRide(e.char.Sprite, p.Sprite); sprite > 0 {
+			need = append(need, "穿戴镶有对应宝石的精工装备")
 		} else if i := w.game.Ride.LicenceIndex(p.Sprite); i >= 0 && e.pets.Licence[0]&(1<<i) == 0 {
 			need = append(need, "先用这种宠物的骑乘书学会")
 		} else {
@@ -160,6 +230,7 @@ func (w *World) rideInfo(e *entity, p *Pet) string {
 // dismount：下来（RIDEPET = -1，形象换回拿武器的样子）。
 func (w *World) dismount(e *entity) {
 	e.pets.Ride = -1
+	e.pets.RideInlaySprite = 0
 	w.updateSprite(e)
 }
 
@@ -182,7 +253,12 @@ func (w *World) learnRideItem(e *entity, slot int, def *data.ItemDef) {
 		}
 		return
 	}
-	e.pets.Licence[n/32] |= 1 << (n % 32)
+	mask := uint32(1) << (n % 32)
+	newLicence := e.pets.Licence[n/32]&mask == 0
+	e.pets.Licence[n/32] |= mask
+	if newLicence && e.aiActor != nil && w.awardResidentMilestone(e, fmt.Sprintf("ride-licence:%d", n), 8) {
+		w.recordAIProfile(e.aiActor, "骑乘", fmt.Sprintf("使用证书解锁 %s 骑乘资格 · +8 分", name))
+	}
 	if name != "" { // 原版只有参数写了宠物名时才说、才收走道具
 		w.sysMsg(e, fmt.Sprintf("学习了新的骑宠 (%s)。", name), colorYellow)
 		e.inv[slot] = nil
@@ -239,6 +315,12 @@ func (w *World) settleRide(e *entity, ft *fight) {
 
 // ---------------- 骑乘训练师（npc_riderman.c） ----------------
 
+func (w *World) ridermanTalk(p, n *entity) {
+	if !p.busy() && inFront(p, n, 1) {
+		w.windowmanOpen(p, n, 1)
+	}
+}
+
 // rideLessons 是 NPC_RidermanWindowTalked 的特别窗口 6..9：学会后能骑的等级、要先学过的等级、课程名。
 var rideLessons = map[int]struct {
 	level, need int
@@ -251,7 +333,7 @@ var rideLessons = map[int]struct {
 }
 
 // ridermanReply 是 NPC_RidermanWindowTalked：与万事通相同的设定档流程，gotowin 5 显示能骑的宠物，6..9 是骑乘课程
-// （学费是按下"是"的那个窗口的 takegold）。原版把学费的 1/5 交给这个村子的庄园家族，还没有家族，略过。
+// 学费取确认窗口的 takegold，五分之一交给本村的庄园家族。
 func (w *World) ridermanReply(p, n *entity, seq, button int, sel string) {
 	if max(abs(n.x-p.x), abs(n.y-p.y)) > 1 {
 		return
@@ -294,7 +376,7 @@ func (w *World) ridermanReply(p, n *entity, seq, button int, sel string) {
 	if l, ok := rideLessons[next]; ok {
 		lr := learnRide(p)
 		switch {
-		case next == 9 && lr > 200, next != 9 && lr >= l.level:
+		case lr >= l.level:
 			msg("\n\n你已经学会" + l.name + "了呀。\n不需要再学了。")
 		case lr < l.need:
 			prev := rideLessons[next-1].name
@@ -302,6 +384,7 @@ func (w *World) ridermanReply(p, n *entity, seq, button int, sel string) {
 		case p.char.Gold < def.TakeGold:
 			msg(fmt.Sprintf("\n很抱歉喔！你的学费不足！\n学习骑乘宠物%s需要%d石币。", l.name, def.TakeGold))
 		default:
+			p.noteResidentGold("学习骑乘" + l.name)
 			p.char.Gold -= def.TakeGold
 			w.addManorGold(n.npc.Family, def.TakeGold/5) // 学费的 1/5 给庄园的家族（ACFixFMData FM_FIX_FMGOLD）
 			p.pets.LearnRide = l.level

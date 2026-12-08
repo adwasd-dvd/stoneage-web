@@ -343,6 +343,162 @@ func TestNpcDialogSweep(t *testing.T) {
 	t.Logf("%d 个 NPC，打开 %d 次窗口", len(npcs), windows)
 }
 
+func TestArenaNurseRestoresCallerOrWholeParty(t *testing.T) {
+	w, db, g := setup(t)
+	var n *entity
+	w.Do(func() {
+		for _, npc := range w.floors[130] {
+			if npc.npc != nil && npc.npc.Function == "Healer" && npc.x == 31 && npc.y == 3 {
+				n = npc
+				return
+			}
+		}
+	})
+	if n == nil {
+		t.Fatal("missing original arena nurse at (31,3)")
+	}
+	leader, leaderClient := besideNPC(t, w, db, "arena patient leader", n)
+	member, memberClient := besideNPC(t, w, db, "arena patient member", n)
+	leaderID, memberID := int(leader.ID), int(member.ID)
+	enemy := petEnemy(t, g, 1)
+	leaderPet := givePet(t, w, leaderID, enemy, 10)
+	memberPet := givePet(t, w, memberID, enemy, 10)
+	w.Do(func() {
+		l, m := w.players[leaderID], w.players[memberID]
+		w.placeOnFloor(l, n.floor, n.x+3, n.y, 2)
+		w.placeOnFloor(m, n.floor, n.x+2, n.y, 2)
+		l.char.HP, l.char.MP, l.char.Gold = 1, 0, 40
+		m.char.HP, m.char.MP, m.char.Gold = 1, 0, 90
+		l.pets.Pets[leaderPet].HP = 0
+		m.pets.Pets[memberPet].HP = 0
+		w.joinPartyMain(m, l)
+	})
+
+	w.Talk(leaderID, n.id)
+	w.Do(func() {
+		if w.players[leaderID].char.HP != 1 || w.players[memberID].char.HP != 1 {
+			t.Error("nurse healed someone when called from three tiles away")
+		}
+	})
+	w.Talk(memberID, n.id)
+	w.Do(func() {
+		l, m := w.players[leaderID], w.players[memberID]
+		_, maxMP := w.maxHPMP(m)
+		pet := m.pets.Pets[memberPet]
+		if l.char.HP != 1 || l.pets.Pets[leaderPet].HP != 0 ||
+			m.char.HP != -1 || m.char.MP != maxMP || pet.HP != w.petMaxHP(pet) {
+			t.Error("party member should restore only themselves and their pet")
+		}
+		m.char.HP, m.char.MP, pet.HP = 1, 0, 0
+		w.placeOnFloor(l, n.floor, n.x+1, n.y, 2)
+	})
+	leaderClient.take()
+	memberClient.take()
+	w.Chat(leaderID, "near", "治疗", 0, 1)
+	w.Do(func() {
+		for _, p := range []struct{ id, slot, gold int }{
+			{leaderID, leaderPet, 40}, {memberID, memberPet, 90},
+		} {
+			e := w.players[p.id]
+			_, maxMP := w.maxHPMP(e)
+			pet := e.pets.Pets[p.slot]
+			if e.char.HP != -1 || e.char.MP != maxMP || e.char.Gold != p.gold || pet.HP != w.petMaxHP(pet) {
+				t.Errorf("nurse did not restore party member %d without payment", p.id)
+			}
+		}
+	})
+	for _, client := range []*fakeClient{leaderClient, memberClient} {
+		msgs := client.take()
+		line, _ := find[*proto.NpcTalk](msgs)
+		if _, menu := find[*proto.NpcWindow](msgs); menu || line == nil || !strings.Contains(line.Text, "下次的比赛") {
+			t.Error("arena nurse should send her recovery line directly")
+		}
+	}
+}
+
+func TestNurseTalkAndLookUseOriginalPartyRules(t *testing.T) {
+	w, db, _ := setup(t)
+	var n *entity
+	w.Do(func() {
+		for _, npc := range w.floors[10914] {
+			if npc.npc != nil && npc.npc.Function == "WindowHealer" && npc.x == 15 && npc.y == 25 {
+				n = npc
+				return
+			}
+		}
+	})
+	if n == nil || healerRange(n) != 2 {
+		t.Fatal("missing the original range-2 SBC nurse")
+	}
+	leader, leaderClient := besideNPC(t, w, db, "sbc patient leader", n)
+	member, memberClient := besideNPC(t, w, db, "sbc patient member", n)
+	leaderID, memberID := int(leader.ID), int(member.ID)
+	w.Do(func() {
+		l, m := w.players[leaderID], w.players[memberID]
+		w.placeOnFloor(l, n.floor, n.x+2, n.y, 2)
+		w.placeOnFloor(m, n.floor, n.x+1, n.y, 2)
+		l.char.Level, l.char.HP, l.char.Gold = 20, 1, 100
+		m.char.Level, m.char.HP, m.char.Gold = 20, 1, 100
+		w.joinPartyMain(m, l)
+	})
+	takeMenu := func(client *fakeClient) *proto.NpcWindow {
+		for _, msg := range client.take() {
+			if win, ok := msg.(*proto.NpcWindow); ok && win.ID == n.id {
+				return win
+			}
+		}
+		return nil
+	}
+	w.Talk(leaderID, n.id)
+	if takeMenu(leaderClient) == nil || takeMenu(memberClient) != nil {
+		t.Fatal("clicking the nurse should open only the caller's menu")
+	}
+	w.Chat(leaderID, "party", "治疗", 0, 1)
+	if takeMenu(leaderClient) != nil || takeMenu(memberClient) != nil {
+		t.Fatal("the private party channel should not reach the nurse")
+	}
+	w.Chat(memberID, "near", "治疗", 0, 1)
+	if takeMenu(leaderClient) != nil || takeMenu(memberClient) == nil {
+		t.Fatal("a follower speaking nearby should receive only their own menu")
+	}
+	w.Chat(leaderID, "near", "治疗", 0, 1)
+	lwin, mwin := takeMenu(leaderClient), takeMenu(memberClient)
+	if lwin == nil || mwin == nil || lwin.Seq != healStart || mwin.Seq != healStart {
+		t.Fatal("a leader speaking nearby should open personal menus for both members")
+	}
+	w.NpcWindowReply(memberID, n.id, mwin.Seq, BtnCancel, "")
+	action, _ := find[*proto.ObjAction](memberClient.take())
+	if action == nil || action.Action != actHappy {
+		t.Fatal("a follower cancelling the nurse menu should play the original gesture")
+	}
+	w.NpcWindowReply(leaderID, n.id, lwin.Seq, 0, "2")
+	quote := takeMenu(leaderClient)
+	if quote == nil || quote.Seq != healHP || quote.Buttons != BtnYesNo {
+		t.Fatal("missing the leader's HP quote")
+	}
+	w.Do(func() { w.placeOnFloor(w.players[leaderID], n.floor, n.x+6, n.y, 2) })
+	w.NpcWindowReply(leaderID, n.id, quote.Seq, BtnYes, "")
+	w.Do(func() {
+		l, m := w.players[leaderID], w.players[memberID]
+		if l.char.HP != -1 || l.char.Gold != 40 ||
+			m.char.HP != 1 || m.char.Gold != 100 || m.party != l.party {
+			t.Error("the reply at range+4 should pay for and heal only the responding player")
+		}
+		l.char.HP, l.char.Gold = 1, 100
+		w.placeOnFloor(l, n.floor, n.x+2, n.y, 2)
+	})
+	w.Talk(leaderID, n.id)
+	w.NpcWindowReply(leaderID, n.id, healStart, 0, "2")
+	w.Do(func() { w.placeOnFloor(w.players[leaderID], n.floor, n.x+7, n.y, 2) })
+	w.NpcWindowReply(leaderID, n.id, healHP, BtnYes, "")
+	w.Do(func() {
+		p := w.players[leaderID]
+		if p.char.HP != 1 || p.char.Gold != 100 {
+			t.Error("the reply beyond range+4 should not change HP or gold")
+		}
+	})
+}
+
 // 隔着柜台的护士（参数第 4 段 range 2）：站在两格外面向她也能说话；range 1 的护士要相邻。
 func TestNurseAcrossCounter(t *testing.T) {
 	w, db, _ := setup(t)

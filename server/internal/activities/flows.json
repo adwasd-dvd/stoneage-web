@@ -1,0 +1,10724 @@
+[
+  {
+    "ID": "hero-island-entry",
+    "Title": "英雄岛入岛",
+    "Source": "original/npc/poru/wpm_500_470_470；萨姆吉尔村黑乌力",
+    "Level": 80,
+    "CompletionFloor": 500,
+    "Solo": true,
+    "RunMinutes": 30,
+    "Stage": [
+      {
+        "Phase": "accept",
+        "Title": "携带不可思议的贝壳从黑乌力免费进入英雄岛",
+        "Require": {
+          "MinLevel": 80,
+          "Item": 2414
+        },
+        "Target": {
+          "Floor": 1000,
+          "At": [
+            71,
+            48
+          ],
+          "To": 500,
+          "Action": "gate"
+        }
+      }
+    ],
+    "Travel": [
+      {
+        "Floor": 1006,
+        "At": [
+          10,
+          20
+        ],
+        "To": 1000,
+        "Action": "walk"
+      },
+      {
+        "Floor": 2006,
+        "At": [
+          20,
+          21
+        ],
+        "To": 2000,
+        "Action": "walk"
+      },
+      {
+        "Floor": 3006,
+        "At": [
+          21,
+          16
+        ],
+        "To": 3000,
+        "Action": "walk"
+      },
+      {
+        "Floor": 4006,
+        "At": [
+          14,
+          20
+        ],
+        "To": 4000,
+        "Action": "walk"
+      },
+      {
+        "Floor": 2000,
+        "To": 1000,
+        "Action": "feather"
+      },
+      {
+        "Floor": 3000,
+        "To": 1000,
+        "Action": "feather"
+      },
+      {
+        "Floor": 4000,
+        "To": 1000,
+        "Action": "feather"
+      }
+    ]
+  },
+  {
+    "ID": "hero-shell",
+    "Title": "不可思议的贝壳",
+    "Source": "original/npc/sainasu/event/event02.create；原版 NPC SP 分支",
+    "Level": 80,
+    "Event": 2,
+    "CompletionItem": 2414,
+    "RequirementPhases": true,
+    "RunMinutes": 120,
+    "Stage": [
+      {
+        "Phase": "accept",
+        "Title": "按原生恢复条件重开弥生的贝壳委托",
+        "CleanEvent": true,
+        "Require": {
+          "SavePointsAny": [
+            0,
+            3
+          ],
+          "Finished": 2,
+          "MissingItem": 2414
+        },
+        "Target": {
+          "Floor": 2000,
+          "At": [
+            55,
+            92
+          ],
+          "Action": "exchange",
+          "NPC": "sainasu/event/event02_1"
+        }
+      },
+      {
+        "Phase": "accept",
+        "Title": "按原生恢复条件重开日美子的花委托",
+        "CleanEvent": true,
+        "Require": {
+          "SavePointsAny": [
+            1,
+            2
+          ],
+          "Finished": 2,
+          "MissingItem": 2414
+        },
+        "Target": {
+          "Floor": 1000,
+          "At": [
+            57,
+            124
+          ],
+          "Action": "exchange",
+          "NPC": "sainasu/event/event02_2"
+        }
+      },
+      {
+        "Phase": "collect",
+        "Title": "按已登记记录点把花交给弥生换贝壳",
+        "DialogueType": "exchange",
+        "DialogueEvent": 2,
+        "Require": {
+          "SavePointsAny": [
+            1,
+            2
+          ],
+          "Active": 2,
+          "Item": 2415,
+          "MissingItem": 2414
+        },
+        "Target": {
+          "Floor": 2000,
+          "At": [
+            55,
+            92
+          ],
+          "Action": "exchange",
+          "NPC": "sainasu/event/event02_1"
+        },
+        "FreeBag": 1
+      },
+      {
+        "Phase": "accept",
+        "Title": "按已登记记录点向弥生领取贝壳",
+        "DialogueType": "request",
+        "DialogueEvent": 2,
+        "Require": {
+          "SavePointsAny": [
+            1,
+            2
+          ],
+          "NotActive": 2,
+          "MissingItem": 2414
+        },
+        "Target": {
+          "Floor": 2000,
+          "At": [
+            55,
+            92
+          ],
+          "Action": "exchange",
+          "NPC": "sainasu/event/event02_1"
+        },
+        "FreeBag": 1
+      },
+      {
+        "Phase": "collect",
+        "Title": "回到弥生处重新领取贝壳",
+        "DialogueType": "request",
+        "DialogueEvent": 2,
+        "Require": {
+          "SavePointsAny": [
+            1,
+            2
+          ],
+          "MissingItem": 2414
+        },
+        "Target": {
+          "Floor": 2000,
+          "At": [
+            55,
+            92
+          ],
+          "Action": "exchange",
+          "NPC": "sainasu/event/event02_1"
+        },
+        "FreeBag": 1
+      },
+      {
+        "Phase": "accept",
+        "Title": "按已登记记录点向日美子领取花",
+        "DialogueType": "request",
+        "DialogueEvent": 2,
+        "Require": {
+          "SavePointsAny": [
+            0,
+            3
+          ],
+          "NotActive": 2,
+          "MissingItem": 2414
+        },
+        "Target": {
+          "Floor": 1000,
+          "At": [
+            57,
+            124
+          ],
+          "Action": "exchange",
+          "NPC": "sainasu/event/event02_2"
+        },
+        "FreeBag": 1
+      },
+      {
+        "Phase": "collect",
+        "Title": "把花交给弥生换取贝壳",
+        "DialogueType": "exchange",
+        "DialogueEvent": 2,
+        "Require": {
+          "SavePointsAny": [
+            0,
+            3
+          ],
+          "Active": 2,
+          "Item": 2415,
+          "MissingItem": 2414
+        },
+        "Target": {
+          "Floor": 2000,
+          "At": [
+            55,
+            92
+          ],
+          "Action": "exchange",
+          "NPC": "sainasu/event/event02_1"
+        },
+        "FreeBag": 1
+      },
+      {
+        "Phase": "collect",
+        "Title": "回到日美子处重新领取花",
+        "DialogueType": "request",
+        "DialogueEvent": 2,
+        "Require": {
+          "SavePointsAny": [
+            0,
+            3
+          ],
+          "MissingItem": 2415
+        },
+        "Target": {
+          "Floor": 1000,
+          "At": [
+            57,
+            124
+          ],
+          "Action": "exchange",
+          "NPC": "sainasu/event/event02_2"
+        },
+        "FreeBag": 1
+      }
+    ],
+    "Travel": [
+      {
+        "Floor": 1006,
+        "At": [
+          10,
+          20
+        ],
+        "To": 1000,
+        "Action": "walk"
+      },
+      {
+        "Floor": 2006,
+        "At": [
+          20,
+          21
+        ],
+        "To": 2000,
+        "Action": "walk"
+      },
+      {
+        "Floor": 3006,
+        "At": [
+          21,
+          16
+        ],
+        "To": 3000,
+        "Action": "walk"
+      },
+      {
+        "Floor": 4006,
+        "At": [
+          14,
+          20
+        ],
+        "To": 4000,
+        "Action": "walk"
+      },
+      {
+        "Floor": 1000,
+        "To": 2000,
+        "Action": "feather"
+      },
+      {
+        "Floor": 2000,
+        "To": 1000,
+        "Action": "feather"
+      },
+      {
+        "Floor": 3000,
+        "To": 1000,
+        "Action": "feather"
+      },
+      {
+        "Floor": 3000,
+        "To": 2000,
+        "Action": "feather"
+      },
+      {
+        "Floor": 4000,
+        "To": 1000,
+        "Action": "feather"
+      },
+      {
+        "Floor": 4000,
+        "To": 2000,
+        "Action": "feather"
+      }
+    ]
+  },
+  {
+    "ID": "hero-water-stone",
+    "Reward": {
+      "Item": 18557,
+      "SpendPet": 719,
+      "Minutes": 18,
+      "Unlock": "涛之圣石，可进入相应的水雷练级区",
+      "SpendItems": [
+        2471,
+        2474
+      ]
+    },
+    "Title": "涛之圣石",
+    "Source": "poru/team02；英雄岛/拿迪欧、练鲁乌和迪欧、拿涛之圣石（ASSA）",
+    "Event": 56,
+    "Item": 2478,
+    "Quantity": 1,
+    "RunMinutes": 300,
+    "EscapeWild": true,
+    "RecordFloors": [
+      1000,
+      1006
+    ],
+    "Stage": [
+      {
+        "Title": "向玛丽娜丝接下寻找四颗圣石的委托",
+        "DialogueType": "request",
+        "DialogueEvent": 64,
+        "Require": {
+          "Finished": 63,
+          "NotActive": 64,
+          "NotFinished": 64
+        },
+        "Target": {
+          "Floor": 5530,
+          "At": [
+            31,
+            6
+          ],
+          "Action": "exchange",
+          "NPC": "poru/mary"
+        },
+        "Phase": "accept"
+      },
+      {
+        "Title": "向泰坦队员接回收遗失公文委托",
+        "DialogueType": "request",
+        "DialogueEvent": 65,
+        "Require": {
+          "Active": 64,
+          "NotActive": 65,
+          "NotFinishedEvents": [
+            55,
+            65
+          ]
+        },
+        "Target": {
+          "Floor": 500,
+          "At": [
+            438,
+            407
+          ],
+          "Action": "exchange",
+          "NPC": "poru/titan"
+        },
+        "Phase": "accept"
+      },
+      {
+        "Title": "从萨姆吉尔队员处找回第一份公文",
+        "DialogueType": "exchange",
+        "DialogueEvent": -1,
+        "Require": {
+          "Active": 64,
+          "ActiveEvents": [
+            65
+          ],
+          "MissingItem": 18551,
+          "NotFinishedEvents": [
+            55
+          ]
+        },
+        "Target": {
+          "Floor": 500,
+          "At": [
+            306,
+            316
+          ],
+          "Action": "exchange",
+          "NPC": "poru/mary02"
+        },
+        "FreeBag": 1
+      },
+      {
+        "Title": "从萨姆吉尔队员处找回第二份公文",
+        "DialogueType": "exchange",
+        "DialogueEvent": -1,
+        "Require": {
+          "Active": 64,
+          "ActiveEvents": [
+            65
+          ],
+          "Item": 18551,
+          "MissingItem": 18552,
+          "NotFinishedEvents": [
+            55
+          ]
+        },
+        "Target": {
+          "Floor": 500,
+          "At": [
+            306,
+            316
+          ],
+          "Action": "exchange",
+          "NPC": "poru/mary02"
+        },
+        "FreeBag": 1
+      },
+      {
+        "Title": "把两份公文交还泰坦队员领取部队通行证",
+        "DialogueType": "exchange",
+        "DialogueEvent": 65,
+        "Require": {
+          "Active": 64,
+          "ActiveEvents": [
+            65
+          ],
+          "Item": 18551,
+          "MissingItem": 0,
+          "Items": [
+            18551,
+            18552
+          ],
+          "NotFinishedEvents": [
+            55
+          ]
+        },
+        "Target": {
+          "Floor": 500,
+          "At": [
+            438,
+            407
+          ],
+          "Action": "exchange",
+          "NPC": "poru/titan"
+        },
+        "FreeBag": 1
+      },
+      {
+        "Title": "向泰坦队长报告并接下训练鲁乌的任务",
+        "DialogueType": "request",
+        "DialogueEvent": 66,
+        "Require": {
+          "Active": 64,
+          "Finished": 65,
+          "NotActive": 66,
+          "NotFinished": 66,
+          "NotFinishedEvents": [
+            55
+          ]
+        },
+        "Target": {
+          "Floor": 5532,
+          "At": [
+            31,
+            13
+          ],
+          "Action": "exchange",
+          "NPC": "poru/team01"
+        }
+      },
+      {
+        "Title": "从小队长处领取鲁乌",
+        "DialogueType": "exchange",
+        "DialogueEvent": 55,
+        "Require": {
+          "Active": 66,
+          "Finished": 65,
+          "NotFinished": 66,
+          "NotFinishedEvents": [
+            55
+          ]
+        },
+        "Target": {
+          "Floor": 5532,
+          "At": [
+            28,
+            8
+          ],
+          "Action": "exchange",
+          "NPC": "poru/mary04"
+        },
+        "FreePets": 1
+      },
+      {
+        "Title": "在柯尔克矿坑收集 5 份超特级矿石",
+        "Require": {
+          "Active": 64,
+          "ActiveEvents": [
+            55
+          ],
+          "MissingItem": 2474,
+          "ItemCountItem": 2471,
+          "ItemCountBelow": 5
+        },
+        "Target": {
+          "Floor": 10603,
+          "At": [
+            41,
+            24
+          ],
+          "Action": "encounter",
+          "Encounter": 239
+        }
+      },
+      {
+        "Title": "在矿坑鉴定家处兑换采石鉴定书",
+        "DialogueType": "accept",
+        "Require": {
+          "Active": 64,
+          "ActiveEvents": [
+            55
+          ],
+          "MissingItem": 2474,
+          "ItemCountItem": 2471,
+          "ItemCountMin": 5
+        },
+        "Target": {
+          "Floor": 10605,
+          "At": [
+            42,
+            36
+          ],
+          "Action": "exchange",
+          "NPC": "sainasu/event/nevent03_3"
+        },
+        "FreeBag": 1
+      },
+      {
+        "Title": "让鲁乌在萨姆吉尔村外出战练到 4 级",
+        "Require": {
+          "PetEnemy": 1483,
+          "PetBelow": 4,
+          "Active": 64,
+          "ActiveEvents": [
+            55
+          ]
+        },
+        "Target": {
+          "Floor": 100,
+          "At": [
+            599,
+            568
+          ],
+          "Action": "encounter",
+          "Encounter": 65,
+          "PracticePet": 1483,
+          "Checkpoints": [
+            [
+              625,
+              512
+            ],
+            [
+              614,
+              534
+            ],
+            [
+              605,
+              553
+            ]
+          ]
+        },
+        "RecordFrom": [
+          500
+        ]
+      },
+      {
+        "Title": "让鲁乌随队练到 8 级",
+        "Require": {
+          "PetEnemy": 1483,
+          "PetBelow": 8,
+          "PetAtLeast": 4,
+          "Active": 64,
+          "ActiveEvents": [
+            55
+          ]
+        },
+        "Target": {
+          "Floor": 100,
+          "At": [
+            480,
+            554
+          ],
+          "Action": "encounter",
+          "Encounter": 26,
+          "PracticePet": 1483,
+          "Checkpoints": [
+            [
+              599,
+              568
+            ],
+            [
+              592,
+              573
+            ],
+            [
+              564,
+              601
+            ],
+            [
+              536,
+              606
+            ],
+            [
+              508,
+              582
+            ]
+          ],
+          "ExactCheckpoints": true
+        },
+        "RecordFrom": [
+          500
+        ]
+      },
+      {
+        "Title": "让鲁乌随队练到 16 级",
+        "Require": {
+          "PetEnemy": 1483,
+          "PetBelow": 16,
+          "PetAtLeast": 8,
+          "Active": 64,
+          "ActiveEvents": [
+            55
+          ]
+        },
+        "Target": {
+          "Floor": 100,
+          "At": [
+            504,
+            298
+          ],
+          "Action": "encounter",
+          "Encounter": 44,
+          "PracticePet": 1483,
+          "Checkpoints": [
+            [
+              599,
+              568
+            ],
+            [
+              580,
+              540
+            ],
+            [
+              552,
+              512
+            ],
+            [
+              537,
+              484
+            ],
+            [
+              509,
+              456
+            ],
+            [
+              481,
+              428
+            ],
+            [
+              453,
+              400
+            ],
+            [
+              427,
+              372
+            ],
+            [
+              434,
+              344
+            ],
+            [
+              453,
+              316
+            ],
+            [
+              476,
+              290
+            ]
+          ],
+          "ExactCheckpoints": true,
+          "ApproachGuard": "100/sb_ganzo.arg",
+          "GuardPass": [
+            476,
+            290
+          ]
+        },
+        "RecordFrom": [
+          500
+        ]
+      },
+      {
+        "Title": "继续训练鲁乌到 30 级",
+        "Require": {
+          "PetEnemy": 1483,
+          "PetBelow": 30,
+          "PetAtLeast": 16,
+          "Active": 64,
+          "ActiveEvents": [
+            55
+          ]
+        },
+        "Target": {
+          "Floor": 100,
+          "At": [
+            588,
+            362
+          ],
+          "Action": "encounter",
+          "Encounter": 54,
+          "PracticePet": 1483,
+          "Checkpoints": [
+            [
+              599,
+              568
+            ],
+            [
+              580,
+              540
+            ],
+            [
+              552,
+              512
+            ],
+            [
+              537,
+              484
+            ],
+            [
+              509,
+              456
+            ],
+            [
+              481,
+              428
+            ],
+            [
+              453,
+              400
+            ],
+            [
+              427,
+              372
+            ],
+            [
+              434,
+              344
+            ],
+            [
+              453,
+              316
+            ],
+            [
+              476,
+              290
+            ],
+            [
+              504,
+              289
+            ],
+            [
+              532,
+              317
+            ],
+            [
+              560,
+              344
+            ]
+          ],
+          "ExactCheckpoints": true,
+          "ApproachGuard": "100/sb_ganzo.arg",
+          "GuardPass": [
+            476,
+            290
+          ]
+        },
+        "RecordFrom": [
+          500
+        ]
+      },
+      {
+        "Title": "确认后向泰坦队长交付 30 级鲁乌和采石鉴定书",
+        "DialogueType": "exchange",
+        "DialogueEvent": 55,
+        "Require": {
+          "ActiveEvents": [
+            64,
+            55
+          ],
+          "Item": 2474,
+          "PetTemplate": 720,
+          "PetLevel": 30
+        },
+        "Target": {
+          "Floor": 5532,
+          "At": [
+            31,
+            13
+          ],
+          "Action": "exchange",
+          "NPC": "poru/team01"
+        },
+        "FreeBag": 2
+      },
+      {
+        "Phase": "submit",
+        "Title": "将 30 级迪欧和采伐许可证交给米兰达",
+        "Require": {
+          "Active": 64,
+          "Item": 18554,
+          "PetTemplate": 719,
+          "PetLevel": 30
+        },
+        "Target": {
+          "Floor": 5537,
+          "At": [
+            4,
+            5
+          ],
+          "Action": "exchange",
+          "NPC": "poru/team02"
+        },
+        "FreeBag": 1
+      },
+      {
+        "Phase": "accept",
+        "Title": "找米兰达接下训练迪欧的委托",
+        "DialogueEvent": 67,
+        "Require": {
+          "Active": 64,
+          "Finished": 55,
+          "NotActive": 67,
+          "NotFinished": 67,
+          "Item": 18554
+        },
+        "Target": {
+          "Floor": 5537,
+          "At": [
+            4,
+            5
+          ],
+          "Action": "exchange",
+          "NPC": "poru/team02"
+        }
+      },
+      {
+        "Title": "找小队长领取迪欧",
+        "DialogueEvent": 56,
+        "FreePets": 1,
+        "Require": {
+          "Active": 67,
+          "NotFinished": 67,
+          "Item": 18554
+        },
+        "Target": {
+          "Floor": 5538,
+          "At": [
+            7,
+            9
+          ],
+          "Action": "exchange",
+          "NPC": "poru/mary06"
+        }
+      },
+      {
+        "Title": "去萨姆吉尔美容师处提高迪欧的忠诚",
+        "Require": {
+          "Active": 56,
+          "Item": 18554,
+          "PetEnemy": 1481,
+          "PetBelow": 30,
+          "PetCharm": true
+        },
+        "Target": {
+          "Floor": 1005,
+          "At": [
+            25,
+            15
+          ],
+          "Action": "charm-pet"
+        },
+        "RecordFrom": [
+          100,
+          500
+        ]
+      },
+      {
+        "Title": "去萨姆吉尔医院免费治疗迪欧",
+        "Require": {
+          "Active": 56,
+          "Item": 18554,
+          "PetEnemy": 1481,
+          "PetBelow": 30,
+          "PetClinic": true
+        },
+        "Target": {
+          "Floor": 1005,
+          "At": [
+            17,
+            13
+          ],
+          "Action": "heal-pets"
+        },
+        "RecordFrom": [
+          100
+        ]
+      },
+      {
+        "Title": "让迪欧在萨姆吉尔村外出战练到 4 级",
+        "Require": {
+          "Active": 56,
+          "Item": 18554,
+          "PetEnemy": 1481,
+          "PetBelow": 4
+        },
+        "Target": {
+          "Floor": 100,
+          "At": [
+            599,
+            568
+          ],
+          "Action": "encounter",
+          "Encounter": 65,
+          "PracticePet": 1481,
+          "Checkpoints": [
+            [
+              625,
+              512
+            ],
+            [
+              614,
+              534
+            ],
+            [
+              605,
+              553
+            ]
+          ]
+        },
+        "RecordFrom": [
+          500
+        ]
+      },
+      {
+        "Title": "让迪欧随队练到 8 级",
+        "Require": {
+          "Active": 56,
+          "Item": 18554,
+          "PetEnemy": 1481,
+          "PetAtLeast": 4,
+          "PetBelow": 8
+        },
+        "Target": {
+          "Floor": 100,
+          "At": [
+            480,
+            554
+          ],
+          "Action": "encounter",
+          "Encounter": 26,
+          "PracticePet": 1481,
+          "Checkpoints": [
+            [
+              599,
+              568
+            ],
+            [
+              592,
+              573
+            ],
+            [
+              564,
+              601
+            ],
+            [
+              536,
+              606
+            ],
+            [
+              508,
+              582
+            ]
+          ],
+          "ExactCheckpoints": true
+        },
+        "RecordFrom": [
+          500
+        ]
+      },
+      {
+        "Title": "让迪欧随队练到 16 级",
+        "Require": {
+          "Active": 56,
+          "Item": 18554,
+          "PetEnemy": 1481,
+          "PetAtLeast": 8,
+          "PetBelow": 16
+        },
+        "Target": {
+          "Floor": 100,
+          "At": [
+            504,
+            298
+          ],
+          "Action": "encounter",
+          "Encounter": 44,
+          "PracticePet": 1481,
+          "Checkpoints": [
+            [
+              599,
+              568
+            ],
+            [
+              580,
+              540
+            ],
+            [
+              552,
+              512
+            ],
+            [
+              537,
+              484
+            ],
+            [
+              509,
+              456
+            ],
+            [
+              481,
+              428
+            ],
+            [
+              453,
+              400
+            ],
+            [
+              427,
+              372
+            ],
+            [
+              434,
+              344
+            ],
+            [
+              453,
+              316
+            ],
+            [
+              476,
+              290
+            ]
+          ],
+          "ExactCheckpoints": true,
+          "ApproachGuard": "100/sb_ganzo.arg",
+          "GuardPass": [
+            476,
+            290
+          ]
+        },
+        "RecordFrom": [
+          500
+        ]
+      },
+      {
+        "Title": "继续训练同一只迪欧到 30 级",
+        "Require": {
+          "Active": 56,
+          "Item": 18554,
+          "PetEnemy": 1481,
+          "PetAtLeast": 16,
+          "PetBelow": 30
+        },
+        "Target": {
+          "Floor": 100,
+          "At": [
+            588,
+            362
+          ],
+          "Action": "encounter",
+          "Encounter": 54,
+          "PracticePet": 1481,
+          "Checkpoints": [
+            [
+              599,
+              568
+            ],
+            [
+              580,
+              540
+            ],
+            [
+              552,
+              512
+            ],
+            [
+              537,
+              484
+            ],
+            [
+              509,
+              456
+            ],
+            [
+              481,
+              428
+            ],
+            [
+              453,
+              400
+            ],
+            [
+              427,
+              372
+            ],
+            [
+              434,
+              344
+            ],
+            [
+              453,
+              316
+            ],
+            [
+              476,
+              290
+            ],
+            [
+              504,
+              289
+            ],
+            [
+              532,
+              317
+            ],
+            [
+              560,
+              344
+            ]
+          ],
+          "ExactCheckpoints": true,
+          "ApproachGuard": "100/sb_ganzo.arg",
+          "GuardPass": [
+            476,
+            290
+          ]
+        },
+        "RecordFrom": [
+          500
+        ]
+      },
+      {
+        "Title": "办理采伐许可证",
+        "Subplan": "forestry-permit",
+        "Require": {
+          "Active": 56,
+          "Item": 18554,
+          "MissingItem": 2478,
+          "PetTemplate": 719,
+          "PetLevel": 30
+        },
+        "Target": {
+          "Floor": 3300,
+          "At": [
+            60,
+            75
+          ],
+          "Action": "exchange",
+          "NPC": "jaruga/event/20501ev3"
+        },
+        "RecordFrom": [
+          100
+        ]
+      }
+    ],
+    "Travel": [
+      {
+        "Floor": 500,
+        "At": [
+          207,
+          309
+        ],
+        "To": 5530,
+        "Action": "walk"
+      },
+      {
+        "Floor": 5530,
+        "At": [
+          23,
+          59
+        ],
+        "To": 500,
+        "Action": "walk"
+      },
+      {
+        "Floor": 500,
+        "At": [
+          451,
+          391
+        ],
+        "To": 5532,
+        "Action": "walk"
+      },
+      {
+        "Floor": 500,
+        "At": [
+          410,
+          622
+        ],
+        "To": 5536,
+        "Action": "gate",
+        "StartRadius": 45,
+        "Checkpoints": [
+          [
+            274,
+            367
+          ],
+          [
+            295,
+            367
+          ],
+          [
+            295,
+            378
+          ],
+          [
+            295,
+            386
+          ],
+          [
+            295,
+            394
+          ],
+          [
+            295,
+            402
+          ],
+          [
+            296,
+            410
+          ],
+          [
+            298,
+            412
+          ],
+          [
+            299,
+            417
+          ],
+          [
+            300,
+            422
+          ],
+          [
+            301,
+            427
+          ],
+          [
+            302,
+            432
+          ],
+          [
+            303,
+            437
+          ],
+          [
+            304,
+            442
+          ],
+          [
+            305,
+            447
+          ],
+          [
+            306,
+            454
+          ],
+          [
+            307,
+            461
+          ],
+          [
+            308,
+            468
+          ],
+          [
+            309,
+            475
+          ],
+          [
+            310,
+            482
+          ],
+          [
+            311,
+            490
+          ],
+          [
+            312,
+            498
+          ],
+          [
+            313,
+            506
+          ],
+          [
+            314,
+            514
+          ],
+          [
+            321,
+            516
+          ],
+          [
+            328,
+            518
+          ],
+          [
+            335,
+            520
+          ],
+          [
+            342,
+            522
+          ],
+          [
+            345,
+            524
+          ],
+          [
+            351,
+            527
+          ],
+          [
+            357,
+            530
+          ],
+          [
+            363,
+            533
+          ],
+          [
+            368,
+            537
+          ],
+          [
+            371,
+            542
+          ],
+          [
+            377,
+            543
+          ],
+          [
+            380,
+            547
+          ],
+          [
+            383,
+            552
+          ],
+          [
+            386,
+            557
+          ],
+          [
+            387,
+            563
+          ],
+          [
+            391,
+            573
+          ],
+          [
+            393,
+            578
+          ],
+          [
+            395,
+            583
+          ],
+          [
+            397,
+            588
+          ],
+          [
+            399,
+            593
+          ],
+          [
+            410,
+            593
+          ],
+          [
+            410,
+            600
+          ],
+          [
+            410,
+            607
+          ],
+          [
+            410,
+            614
+          ],
+          [
+            410,
+            618
+          ]
+        ]
+      },
+      {
+        "Floor": 5536,
+        "At": [
+          41,
+          25
+        ],
+        "To": 5537,
+        "Action": "walk"
+      },
+      {
+        "Floor": 5536,
+        "At": [
+          19,
+          29
+        ],
+        "To": 5538,
+        "Action": "walk"
+      },
+      {
+        "Floor": 5537,
+        "At": [
+          0,
+          5
+        ],
+        "To": 5536,
+        "Action": "walk"
+      },
+      {
+        "Floor": 5538,
+        "At": [
+          4,
+          14
+        ],
+        "To": 5536,
+        "Action": "walk"
+      },
+      {
+        "Floor": 5536,
+        "At": [
+          30,
+          13
+        ],
+        "To": 500,
+        "Action": "walk"
+      },
+      {
+        "Floor": 500,
+        "At": [
+          275,
+          369
+        ],
+        "To": 1000,
+        "Action": "gate",
+        "Checkpoints": [
+          [
+            410,
+            618
+          ],
+          [
+            410,
+            614
+          ],
+          [
+            410,
+            607
+          ],
+          [
+            410,
+            600
+          ],
+          [
+            410,
+            593
+          ],
+          [
+            399,
+            593
+          ],
+          [
+            397,
+            588
+          ],
+          [
+            395,
+            583
+          ],
+          [
+            393,
+            578
+          ],
+          [
+            391,
+            573
+          ],
+          [
+            387,
+            563
+          ],
+          [
+            386,
+            557
+          ],
+          [
+            383,
+            552
+          ],
+          [
+            380,
+            547
+          ],
+          [
+            377,
+            543
+          ],
+          [
+            371,
+            542
+          ],
+          [
+            368,
+            537
+          ],
+          [
+            363,
+            533
+          ],
+          [
+            357,
+            530
+          ],
+          [
+            351,
+            527
+          ],
+          [
+            345,
+            524
+          ],
+          [
+            342,
+            522
+          ],
+          [
+            335,
+            520
+          ],
+          [
+            328,
+            518
+          ],
+          [
+            321,
+            516
+          ],
+          [
+            314,
+            514
+          ],
+          [
+            313,
+            506
+          ],
+          [
+            312,
+            498
+          ],
+          [
+            311,
+            490
+          ],
+          [
+            310,
+            482
+          ],
+          [
+            309,
+            475
+          ],
+          [
+            308,
+            468
+          ],
+          [
+            307,
+            461
+          ],
+          [
+            306,
+            454
+          ],
+          [
+            305,
+            447
+          ],
+          [
+            304,
+            442
+          ],
+          [
+            303,
+            437
+          ],
+          [
+            302,
+            432
+          ],
+          [
+            301,
+            427
+          ],
+          [
+            300,
+            422
+          ],
+          [
+            299,
+            417
+          ],
+          [
+            298,
+            412
+          ],
+          [
+            296,
+            410
+          ],
+          [
+            295,
+            402
+          ],
+          [
+            295,
+            394
+          ],
+          [
+            295,
+            386
+          ],
+          [
+            295,
+            378
+          ],
+          [
+            295,
+            367
+          ]
+        ]
+      },
+      {
+        "Floor": 1000,
+        "At": [
+          71,
+          48
+        ],
+        "To": 500,
+        "Action": "gate"
+      },
+      {
+        "Floor": 1000,
+        "At": [
+          49,
+          117
+        ],
+        "To": 100,
+        "Action": "walk"
+      },
+      {
+        "Floor": 100,
+        "At": [
+          638,
+          492
+        ],
+        "To": 1000,
+        "Action": "walk",
+        "StartRadius": 55,
+        "Checkpoints": [
+          [
+            588,
+            362
+          ],
+          [
+            560,
+            344
+          ],
+          [
+            532,
+            317
+          ],
+          [
+            504,
+            289
+          ],
+          [
+            476,
+            290
+          ],
+          [
+            453,
+            316
+          ],
+          [
+            434,
+            344
+          ],
+          [
+            427,
+            372
+          ],
+          [
+            453,
+            400
+          ],
+          [
+            481,
+            428
+          ],
+          [
+            509,
+            456
+          ],
+          [
+            537,
+            484
+          ],
+          [
+            552,
+            512
+          ],
+          [
+            580,
+            540
+          ],
+          [
+            599,
+            568
+          ],
+          [
+            605,
+            553
+          ],
+          [
+            614,
+            534
+          ],
+          [
+            625,
+            512
+          ]
+        ],
+        "ExactCheckpoints": true,
+        "ApproachGuard": "100/sb_ganzo.arg",
+        "GuardPass": [
+          453,
+          316
+        ]
+      },
+      {
+        "Floor": 100,
+        "At": [
+          638,
+          492
+        ],
+        "To": 1000,
+        "Action": "walk",
+        "StartRadius": 55,
+        "Checkpoints": [
+          [
+            504,
+            298
+          ],
+          [
+            476,
+            290
+          ],
+          [
+            453,
+            316
+          ],
+          [
+            434,
+            344
+          ],
+          [
+            427,
+            372
+          ],
+          [
+            453,
+            400
+          ],
+          [
+            481,
+            428
+          ],
+          [
+            509,
+            456
+          ],
+          [
+            537,
+            484
+          ],
+          [
+            552,
+            512
+          ],
+          [
+            580,
+            540
+          ],
+          [
+            599,
+            568
+          ],
+          [
+            605,
+            553
+          ],
+          [
+            614,
+            534
+          ],
+          [
+            625,
+            512
+          ]
+        ],
+        "ExactCheckpoints": true,
+        "ApproachGuard": "100/sb_ganzo.arg",
+        "GuardPass": [
+          453,
+          316
+        ]
+      },
+      {
+        "Floor": 100,
+        "At": [
+          638,
+          492
+        ],
+        "To": 1000,
+        "Action": "walk",
+        "StartRadius": 55,
+        "Checkpoints": [
+          [
+            480,
+            554
+          ],
+          [
+            508,
+            582
+          ],
+          [
+            536,
+            606
+          ],
+          [
+            564,
+            601
+          ],
+          [
+            592,
+            573
+          ],
+          [
+            599,
+            568
+          ],
+          [
+            605,
+            553
+          ],
+          [
+            614,
+            534
+          ],
+          [
+            625,
+            512
+          ]
+        ],
+        "ExactCheckpoints": true
+      },
+      {
+        "Floor": 1000,
+        "To": 3300,
+        "Action": "feather"
+      },
+      {
+        "Floor": 3000,
+        "To": 1000,
+        "Action": "feather"
+      },
+      {
+        "Floor": 1000,
+        "At": [
+          80,
+          66
+        ],
+        "To": 1005,
+        "Action": "walk"
+      },
+      {
+        "Floor": 1005,
+        "At": [
+          15,
+          21
+        ],
+        "To": 1000,
+        "Action": "walk"
+      },
+      {
+        "Floor": 1006,
+        "At": [
+          10,
+          20
+        ],
+        "To": 1000,
+        "Action": "walk"
+      },
+      {
+        "Floor": 5532,
+        "At": [
+          0,
+          22
+        ],
+        "To": 500,
+        "Action": "walk"
+      },
+      {
+        "Floor": 100,
+        "At": [
+          411,
+          339
+        ],
+        "To": 10601,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10601,
+        "At": [
+          45,
+          43
+        ],
+        "To": 10602,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10602,
+        "At": [
+          5,
+          4
+        ],
+        "To": 10603,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10603,
+        "At": [
+          7,
+          45
+        ],
+        "To": 10604,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10604,
+        "At": [
+          4,
+          34
+        ],
+        "To": 10605,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10605,
+        "At": [
+          11,
+          4
+        ],
+        "To": 10604,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10604,
+        "At": [
+          4,
+          3
+        ],
+        "To": 10603,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10603,
+        "At": [
+          7,
+          3
+        ],
+        "To": 10602,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10602,
+        "At": [
+          7,
+          41
+        ],
+        "To": 10601,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10601,
+        "At": [
+          27,
+          49
+        ],
+        "To": 100,
+        "Action": "walk"
+      }
+    ],
+    "Exit": [
+      {
+        "Floor": 5537,
+        "At": [
+          0,
+          5
+        ],
+        "To": 5536,
+        "Action": "walk"
+      },
+      {
+        "Floor": 5536,
+        "At": [
+          30,
+          13
+        ],
+        "To": 500,
+        "Action": "walk"
+      }
+    ]
+  },
+  {
+    "ID": "adult-rite",
+    "Reward": {
+      "Item": 2418,
+      "Minutes": 10,
+      "Unlock": "成人礼后续通行资格"
+    },
+    "Title": "成人礼",
+    "Source": "07.公益任务/7.内建脚本/柯奥/成人.ASC",
+    "Event": 4,
+    "Level": 30,
+    "Item": 2417,
+    "Quantity": 15,
+    "Stage": [
+      {
+        "Phase": "accept",
+        "Title": "找仪式审判官接成人礼",
+        "Target": {
+          "Floor": 10204,
+          "At": [
+            14,
+            6
+          ],
+          "Action": "exchange",
+          "NPC": "jaruga/event/event04_1"
+        }
+      },
+      {
+        "Phase": "collect",
+        "Title": "向仪式使者领取十五个仪玉",
+        "FreeBag": 15,
+        "Target": {
+          "Floor": 10204,
+          "At": [
+            188,
+            13
+          ],
+          "Action": "exchange",
+          "NPC": "jaruga/event/event04_2"
+        }
+      },
+      {
+        "Phase": "submit",
+        "Title": "把十五个仪玉交给仪式审判官",
+        "Target": {
+          "Floor": 10204,
+          "At": [
+            14,
+            6
+          ],
+          "Action": "exchange",
+          "NPC": "jaruga/event/event04_1"
+        }
+      }
+    ],
+    "Travel": [
+      {
+        "Floor": 1006,
+        "At": [
+          10,
+          20
+        ],
+        "To": 1000,
+        "Action": "walk"
+      },
+      {
+        "Floor": 1000,
+        "At": [
+          49,
+          117
+        ],
+        "To": 100,
+        "Action": "walk"
+      },
+      {
+        "Floor": 2006,
+        "At": [
+          20,
+          21
+        ],
+        "To": 2000,
+        "Action": "walk"
+      },
+      {
+        "Floor": 2000,
+        "At": [
+          108,
+          81
+        ],
+        "To": 100,
+        "Action": "walk"
+      },
+      {
+        "Floor": 100,
+        "At": [
+          472,
+          631
+        ],
+        "To": 1100,
+        "Action": "walk",
+        "StartRadius": 64,
+        "Checkpoints": [
+          [
+            509,
+            592
+          ],
+          [
+            534,
+            604
+          ],
+          [
+            535,
+            614
+          ],
+          [
+            520,
+            606
+          ],
+          [
+            495,
+            608
+          ]
+        ],
+        "ExactCheckpoints": true
+      },
+      {
+        "Floor": 100,
+        "At": [
+          470,
+          631
+        ],
+        "To": 1100,
+        "Action": "walk",
+        "StartRadius": 52,
+        "Checkpoints": [
+          [
+            615,
+            515
+          ],
+          [
+            597,
+            537
+          ],
+          [
+            575,
+            559
+          ],
+          [
+            553,
+            581
+          ],
+          [
+            533,
+            603
+          ],
+          [
+            524,
+            610
+          ],
+          [
+            502,
+            602
+          ],
+          [
+            480,
+            619
+          ]
+        ]
+      },
+      {
+        "Floor": 100,
+        "At": [
+          470,
+          631
+        ],
+        "To": 1100,
+        "Action": "walk",
+        "StartRadius": 44,
+        "Checkpoints": [
+          [
+            146,
+            632
+          ],
+          [
+            178,
+            606
+          ],
+          [
+            210,
+            574
+          ],
+          [
+            242,
+            542
+          ],
+          [
+            274,
+            510
+          ],
+          [
+            306,
+            503
+          ],
+          [
+            338,
+            534
+          ],
+          [
+            370,
+            566
+          ],
+          [
+            402,
+            590
+          ],
+          [
+            434,
+            605
+          ],
+          [
+            464,
+            628
+          ]
+        ]
+      },
+      {
+        "Floor": 1100,
+        "At": [
+          96,
+          62
+        ],
+        "To": 10201,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10201,
+        "At": [
+          18,
+          48
+        ],
+        "To": 10202,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10202,
+        "At": [
+          31,
+          13
+        ],
+        "To": 10204,
+        "Action": "gate"
+      }
+    ],
+    "Exit": [
+      {
+        "Floor": 10204,
+        "At": [
+          0,
+          6
+        ],
+        "To": 10202,
+        "Action": "walk"
+      }
+    ]
+  },
+  {
+    "ID": "goaya",
+    "Reward": {
+      "Pets": [
+        "特洛昆",
+        "呼拔拔"
+      ],
+      "Minutes": 13
+    },
+    "Title": "哥亚山领宠",
+    "Source": "03.极品人任务/【1】1.82连做/1.82连做10哥亚山.asc",
+    "Event": 6,
+    "Level": 10,
+    "PetSlots": 1,
+    "Item": 2414,
+    "Quantity": 1,
+    "Stage": [
+      {
+        "Phase": "accept",
+        "Title": "找哥亚山青年接任务",
+        "Target": {
+          "Floor": 20401,
+          "At": [
+            12,
+            13
+          ],
+          "Action": "exchange",
+          "NPC": "EventNo:6"
+        },
+        "Travel": [
+          {
+            "Floor": 4000,
+            "At": [
+              101,
+              96
+            ],
+            "To": 200,
+            "Action": "walk"
+          },
+          {
+            "Floor": 200,
+            "At": [
+              98,
+              425
+            ],
+            "To": 20401,
+            "Action": "walk",
+            "StartRadius": 64,
+            "Checkpoints": [
+              [
+                304,
+                578
+              ],
+              [
+                299,
+                549
+              ],
+              [
+                290,
+                507
+              ],
+              [
+                265,
+                492
+              ],
+              [
+                238,
+                484
+              ],
+              [
+                218,
+                464
+              ],
+              [
+                181,
+                464
+              ],
+              [
+                162,
+                434
+              ],
+              [
+                106,
+                434
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "Phase": "collect",
+        "Title": "向卡鲁它那商人领取贝壳",
+        "FreeBag": 2,
+        "Target": {
+          "Floor": 4000,
+          "At": [
+            71,
+            97
+          ],
+          "Action": "exchange",
+          "NPC": "EventNo:6"
+        },
+        "Travel": [
+          {
+            "Floor": 20401,
+            "At": [
+              29,
+              49
+            ],
+            "To": 200,
+            "Action": "walk"
+          },
+          {
+            "Floor": 200,
+            "At": [
+              300,
+              640
+            ],
+            "To": 4000,
+            "Action": "walk",
+            "Checkpoints": [
+              [
+                106,
+                434
+              ],
+              [
+                162,
+                434
+              ],
+              [
+                181,
+                464
+              ],
+              [
+                218,
+                464
+              ],
+              [
+                238,
+                484
+              ],
+              [
+                265,
+                492
+              ],
+              [
+                290,
+                507
+              ],
+              [
+                299,
+                549
+              ],
+              [
+                304,
+                578
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "Phase": "submit",
+        "Title": "用贝壳找青年领宠",
+        "Target": {
+          "Floor": 20401,
+          "At": [
+            12,
+            13
+          ],
+          "Action": "exchange",
+          "NPC": "EventNo:6"
+        },
+        "Travel": [
+          {
+            "Floor": 4000,
+            "At": [
+              101,
+              96
+            ],
+            "To": 200,
+            "Action": "walk"
+          },
+          {
+            "Floor": 200,
+            "At": [
+              98,
+              425
+            ],
+            "To": 20401,
+            "Action": "walk",
+            "Checkpoints": [
+              [
+                304,
+                578
+              ],
+              [
+                299,
+                549
+              ],
+              [
+                290,
+                507
+              ],
+              [
+                265,
+                492
+              ],
+              [
+                238,
+                484
+              ],
+              [
+                218,
+                464
+              ],
+              [
+                181,
+                464
+              ],
+              [
+                162,
+                434
+              ],
+              [
+                106,
+                434
+              ]
+            ]
+          }
+        ]
+      }
+    ],
+    "Exit": [
+      {
+        "Floor": 20401,
+        "At": [
+          29,
+          49
+        ],
+        "To": 200,
+        "Action": "walk"
+      }
+    ]
+  },
+  {
+    "ID": "five-brothers",
+    "Reward": {
+      "Item": 2525,
+      "Pets": [
+        "布鲁顿"
+      ],
+      "Minutes": 18
+    },
+    "Title": "五兄弟之谜",
+    "EscapeWild": true,
+    "RequirementPhases": true,
+    "Source": "03.极品人任务/【1】1.82连做/1.82连做04五兄弟人龙.asc",
+    "Event": 31,
+    "Level": 31,
+    "RunMinutes": 45,
+    "StartFeather": 5000,
+    "PetSlots": 1,
+    "Stage": [
+      {
+        "Phase": "accept",
+        "Title": "从福尔德绕经东侧山洞前往达那",
+        "Require": {
+          "Floor": 300,
+          "MinY": 240
+        },
+        "Target": {
+          "Floor": 300,
+          "At": [
+            393,
+            245
+          ],
+          "To": 30101,
+          "Action": "walk",
+          "Checkpoints": [
+            [
+              264,
+              417
+            ],
+            [
+              294,
+              387
+            ],
+            [
+              324,
+              384
+            ],
+            [
+              338,
+              355
+            ],
+            [
+              332,
+              325
+            ],
+            [
+              343,
+              295
+            ],
+            [
+              373,
+              265
+            ]
+          ]
+        }
+      },
+      {
+        "Phase": "accept",
+        "Title": "穿过福尔德东侧山洞",
+        "Require": {
+          "Floor": 30101
+        },
+        "Target": {
+          "Floor": 30101,
+          "At": [
+            73,
+            7
+          ],
+          "To": 30107,
+          "Action": "walk"
+        }
+      },
+      {
+        "Phase": "accept",
+        "Title": "通过东侧山洞下层",
+        "Require": {
+          "Floor": 30107
+        },
+        "Target": {
+          "Floor": 30107,
+          "At": [
+            34,
+            30
+          ],
+          "To": 30108,
+          "Action": "walk"
+        }
+      },
+      {
+        "Phase": "accept",
+        "Title": "出洞到达那一侧",
+        "Require": {
+          "Floor": 30108
+        },
+        "Target": {
+          "Floor": 30108,
+          "At": [
+            0,
+            10
+          ],
+          "To": 300,
+          "Action": "walk"
+        }
+      },
+      {
+        "Phase": "accept",
+        "DialogueEvent": 28,
+        "Title": "跟第一层的吉诺接谜题",
+        "FreeBag": 5,
+        "Require": {
+          "NotActive": 28,
+          "NotFinished": 28
+        },
+        "Target": {
+          "Floor": 31701,
+          "At": [
+            29,
+            44
+          ],
+          "Action": "exchange",
+          "NPC": "giiru/event/ev28_0"
+        }
+      },
+      {
+        "Phase": "collect",
+        "DialogueEvent": 28,
+        "Title": "第一题 选择青",
+        "FreeBag": 1,
+        "Require": {
+          "Active": 28,
+          "NotFinished": 28,
+          "MissingItem": 2507
+        },
+        "Target": {
+          "Floor": 31701,
+          "At": [
+            8,
+            5
+          ],
+          "Action": "exchange",
+          "NPC": "giiru/event/ev28_5"
+        }
+      },
+      {
+        "Phase": "collect",
+        "DialogueEvent": 28,
+        "Title": "第二题 选择 424KG",
+        "FreeBag": 1,
+        "Require": {
+          "Active": 28,
+          "NotFinished": 28,
+          "MissingItem": 2509
+        },
+        "Target": {
+          "Floor": 31702,
+          "At": [
+            43,
+            43
+          ],
+          "Action": "exchange",
+          "NPC": "giiru/event/ev28_8"
+        }
+      },
+      {
+        "Phase": "collect",
+        "DialogueEvent": 28,
+        "Title": "第三题 选择火风",
+        "FreeBag": 1,
+        "Require": {
+          "Active": 28,
+          "NotFinished": 28,
+          "MissingItem": 2511
+        },
+        "Target": {
+          "Floor": 31703,
+          "At": [
+            27,
+            43
+          ],
+          "Action": "exchange",
+          "NPC": "giiru/event/ev28_12"
+        }
+      },
+      {
+        "Phase": "collect",
+        "DialogueEvent": 28,
+        "Title": "第四题 选择地",
+        "FreeBag": 1,
+        "Require": {
+          "Active": 28,
+          "NotFinished": 28,
+          "MissingItem": 2513
+        },
+        "Target": {
+          "Floor": 31704,
+          "At": [
+            40,
+            22
+          ],
+          "Action": "exchange",
+          "NPC": "giiru/event/ev28_15"
+        }
+      },
+      {
+        "Phase": "collect",
+        "DialogueEvent": 28,
+        "Title": "第五题 选择火",
+        "FreeBag": 1,
+        "Require": {
+          "Active": 28,
+          "NotFinished": 28,
+          "MissingItem": 2515
+        },
+        "Target": {
+          "Floor": 31705,
+          "At": [
+            17,
+            40
+          ],
+          "Action": "exchange",
+          "NPC": "giiru/event/ev28_19"
+        }
+      },
+      {
+        "Phase": "collect",
+        "DialogueEvent": 28,
+        "Title": "交五张答案领取智慧晶石",
+        "Require": {
+          "Active": 28,
+          "NotFinished": 28
+        },
+        "Target": {
+          "Floor": 31705,
+          "At": [
+            25,
+            21
+          ],
+          "Action": "exchange",
+          "NPC": "giiru/event/ev28_end"
+        }
+      },
+      {
+        "Phase": "trial",
+        "DialogueEvent": 31,
+        "Title": "和奇洛斯确认最终试炼",
+        "Require": {
+          "Finished": 28,
+          "NotActive": 31,
+          "NotFinished": 31
+        },
+        "Target": {
+          "Floor": 31705,
+          "At": [
+            25,
+            21
+          ],
+          "Action": "exchange",
+          "NPC": "giiru/event/ev28_end"
+        }
+      },
+      {
+        "Phase": "submit",
+        "Title": "打赢第六层的布鲁德",
+        "Require": {
+          "Finished": 28,
+          "Active": 31,
+          "NotFinished": 31,
+          "Floor": 31706,
+          "MinY": 60
+        },
+        "Target": {
+          "Floor": 31706,
+          "At": [
+            15,
+            63
+          ],
+          "Action": "battle",
+          "NPC": "300/sb_5b5.arg"
+        }
+      },
+      {
+        "Phase": "submit",
+        "Title": "通过试炼后的出口",
+        "Require": {
+          "Finished": 28,
+          "Active": 31,
+          "NotFinished": 31,
+          "Floor": 31706,
+          "MinY": 10,
+          "MaxY": 59
+        },
+        "Target": {
+          "Floor": 31706,
+          "At": [
+            15,
+            60
+          ],
+          "Action": "walk",
+          "To": 31706
+        }
+      },
+      {
+        "Phase": "submit",
+        "DialogueEvent": 31,
+        "Title": "找浦鲁德用智慧晶石领取黄人龙",
+        "Require": {
+          "Finished": 28,
+          "Active": 31,
+          "NotFinished": 31
+        },
+        "Target": {
+          "Floor": 31706,
+          "At": [
+            32,
+            4
+          ],
+          "Action": "exchange",
+          "NPC": "giiru/event/ev28_ed5"
+        }
+      }
+    ],
+    "Travel": [
+      {
+        "Floor": 5000,
+        "At": [
+          57,
+          23
+        ],
+        "To": 300,
+        "Action": "walk"
+      },
+      {
+        "Floor": 300,
+        "At": [
+          343,
+          191
+        ],
+        "To": 31701,
+        "Action": "walk",
+        "StartRadius": 72,
+        "Checkpoints": [
+          [
+            411,
+            203
+          ],
+          [
+            381,
+            187
+          ],
+          [
+            356,
+            178
+          ],
+          [
+            347,
+            187
+          ]
+        ]
+      },
+      {
+        "Floor": 31701,
+        "At": [
+          11,
+          4
+        ],
+        "To": 31702,
+        "Action": "walk"
+      },
+      {
+        "Floor": 31702,
+        "At": [
+          37,
+          41
+        ],
+        "To": 31703,
+        "Action": "walk"
+      },
+      {
+        "Floor": 31703,
+        "At": [
+          10,
+          4
+        ],
+        "To": 31704,
+        "Action": "walk"
+      },
+      {
+        "Floor": 31704,
+        "At": [
+          37,
+          45
+        ],
+        "To": 31705,
+        "Action": "walk"
+      },
+      {
+        "Floor": 31705,
+        "At": [
+          25,
+          8
+        ],
+        "To": 31706,
+        "Action": "gate"
+      },
+      {
+        "Floor": 31702,
+        "At": [
+          20,
+          2
+        ],
+        "To": 31701,
+        "Action": "walk"
+      },
+      {
+        "Floor": 31703,
+        "At": [
+          45,
+          41
+        ],
+        "To": 31702,
+        "Action": "walk"
+      },
+      {
+        "Floor": 31704,
+        "At": [
+          5,
+          5
+        ],
+        "To": 31703,
+        "Action": "walk"
+      },
+      {
+        "Floor": 31705,
+        "At": [
+          7,
+          65
+        ],
+        "To": 31704,
+        "Action": "walk"
+      },
+      {
+        "Floor": 31706,
+        "At": [
+          42,
+          74
+        ],
+        "To": 31705,
+        "Action": "gate"
+      }
+    ],
+    "Exit": [
+      {
+        "Floor": 31706,
+        "At": [
+          43,
+          6
+        ],
+        "To": 300,
+        "Action": "walk"
+      }
+    ]
+  },
+  {
+    "ID": "ruri-cave",
+    "Reward": {
+      "Item": 2701,
+      "Minutes": 18,
+      "Unlock": "四大洞窟人物转生前置之一"
+    },
+    "Title": "琉璃洞窟",
+    "Source": "03.极品人任务/【4】四大漆黑转生/四大4琉璃.asc",
+    "Event": 39,
+    "Level": 65,
+    "RunMinutes": 35,
+    "Item": 2698,
+    "Quantity": 1,
+    "Stage": [
+      {
+        "Phase": "accept",
+        "Title": "进东方小屋向拉鲁接任务并领取项链",
+        "FreeBag": 2,
+        "Require": {
+          "Finished": 4
+        },
+        "Target": {
+          "Floor": 3413,
+          "At": [
+            16,
+            18
+          ],
+          "Action": "exchange",
+          "NPC": "jaruga/event/ruri02"
+        }
+      },
+      {
+        "Phase": "collect",
+        "Title": "在奇喀喀一带找到伊布领取日记",
+        "FreeBag": 1,
+        "Require": {
+          "Finished": 4
+        },
+        "DialogueEvent": -1,
+        "Target": {
+          "Floor": 200,
+          "At": [
+            158,
+            1005
+          ],
+          "Action": "exchange",
+          "NPC": "jaruga/event/ruri03",
+          "Mobile": true
+        }
+      },
+      {
+        "Phase": "submit",
+        "Title": "在三楼向审议者出示任务资格",
+        "Require": {
+          "Floor": 21003,
+          "MinY": 8
+        },
+        "Target": {
+          "Floor": 21003,
+          "At": [
+            34,
+            10
+          ],
+          "Action": "gate",
+          "To": 21003
+        }
+      },
+      {
+        "Phase": "submit",
+        "Title": "通过九楼大地守护兽的考验",
+        "Require": {
+          "Floor": 21009,
+          "MaxY": 44
+        },
+        "Target": {
+          "Floor": 21009,
+          "At": [
+            43,
+            48
+          ],
+          "Action": "battle",
+          "NPC": "200/sb_dtp.arg",
+          "Checkpoints": [
+            [
+              28,
+              12
+            ],
+            [
+              32,
+              12
+            ],
+            [
+              32,
+              21
+            ],
+            [
+              27,
+              21
+            ],
+            [
+              27,
+              32
+            ],
+            [
+              27,
+              42
+            ],
+            [
+              31,
+              42
+            ],
+            [
+              31,
+              48
+            ],
+            [
+              36,
+              48
+            ],
+            [
+              41,
+              48
+            ]
+          ]
+        }
+      },
+      {
+        "Phase": "submit",
+        "Title": "通过九楼大地守护兽的考验",
+        "Require": {
+          "Floor": 21009,
+          "MinY": 45,
+          "MaxX": 44
+        },
+        "Target": {
+          "Floor": 21009,
+          "At": [
+            43,
+            48
+          ],
+          "Action": "battle",
+          "NPC": "200/sb_dtp.arg",
+          "Checkpoints": [
+            [
+              28,
+              12
+            ],
+            [
+              32,
+              12
+            ],
+            [
+              32,
+              21
+            ],
+            [
+              27,
+              21
+            ],
+            [
+              27,
+              32
+            ],
+            [
+              27,
+              42
+            ],
+            [
+              31,
+              42
+            ],
+            [
+              31,
+              48
+            ],
+            [
+              36,
+              48
+            ],
+            [
+              41,
+              48
+            ]
+          ]
+        }
+      },
+      {
+        "Phase": "submit",
+        "Title": "通过十四楼大地守护兽的考验",
+        "Require": {
+          "Floor": 21014
+        },
+        "Target": {
+          "Floor": 21014,
+          "At": [
+            14,
+            14
+          ],
+          "Action": "battle",
+          "To": 21015,
+          "NPC": "200/sb_dbt.arg"
+        }
+      },
+      {
+        "Phase": "submit",
+        "Title": "拿日记和项链向蒂亚特交付",
+        "Require": {
+          "Item": 2699
+        },
+        "Target": {
+          "Floor": 21015,
+          "At": [
+            10,
+            8
+          ],
+          "Action": "exchange",
+          "NPC": "jaruga/event/ruri01"
+        }
+      }
+    ],
+    "Travel": [
+      {
+        "Floor": 200,
+        "At": [
+          229,
+          988
+        ],
+        "To": 3413,
+        "Action": "walk",
+        "StartRadius": 110
+      },
+      {
+        "Floor": 3413,
+        "At": [
+          10,
+          15
+        ],
+        "To": 200,
+        "Action": "walk"
+      },
+      {
+        "Floor": 200,
+        "At": [
+          358,
+          671
+        ],
+        "To": 21001,
+        "Action": "gate",
+        "StartRadius": 130,
+        "Checkpoints": [
+          [
+            158,
+            1005
+          ],
+          [
+            194,
+            991
+          ],
+          [
+            222,
+            938
+          ],
+          [
+            254,
+            908
+          ],
+          [
+            286,
+            885
+          ],
+          [
+            318,
+            876
+          ],
+          [
+            350,
+            845
+          ],
+          [
+            382,
+            814
+          ],
+          [
+            414,
+            785
+          ],
+          [
+            446,
+            756
+          ],
+          [
+            447,
+            763
+          ],
+          [
+            421,
+            758
+          ],
+          [
+            394,
+            761
+          ],
+          [
+            374,
+            753
+          ],
+          [
+            372,
+            726
+          ],
+          [
+            379,
+            704
+          ],
+          [
+            394,
+            697
+          ],
+          [
+            424,
+            699
+          ],
+          [
+            443,
+            698
+          ],
+          [
+            457,
+            682
+          ],
+          [
+            463,
+            655
+          ],
+          [
+            470,
+            633
+          ],
+          [
+            453,
+            631
+          ],
+          [
+            438,
+            648
+          ],
+          [
+            429,
+            671
+          ],
+          [
+            409,
+            683
+          ],
+          [
+            384,
+            680
+          ],
+          [
+            367,
+            686
+          ],
+          [
+            358,
+            672
+          ]
+        ]
+      },
+      {
+        "Floor": 21001,
+        "At": [
+          8,
+          61
+        ],
+        "To": 21002,
+        "Action": "walk"
+      },
+      {
+        "Floor": 21002,
+        "At": [
+          40,
+          25
+        ],
+        "To": 21003,
+        "Action": "walk"
+      },
+      {
+        "Floor": 21003,
+        "At": [
+          34,
+          6
+        ],
+        "To": 21004,
+        "Action": "walk"
+      },
+      {
+        "Floor": 21004,
+        "At": [
+          61,
+          64
+        ],
+        "To": 21005,
+        "Action": "walk"
+      },
+      {
+        "Floor": 21005,
+        "At": [
+          24,
+          4
+        ],
+        "To": 21006,
+        "Action": "walk"
+      },
+      {
+        "Floor": 21006,
+        "At": [
+          60,
+          59
+        ],
+        "To": 21007,
+        "Action": "walk"
+      },
+      {
+        "Floor": 21007,
+        "At": [
+          5,
+          36
+        ],
+        "To": 21008,
+        "Action": "walk"
+      },
+      {
+        "Floor": 21008,
+        "At": [
+          34,
+          29
+        ],
+        "To": 21009,
+        "Action": "walk"
+      },
+      {
+        "Floor": 21009,
+        "At": [
+          47,
+          47
+        ],
+        "To": 21010,
+        "Action": "walk"
+      },
+      {
+        "Floor": 21010,
+        "At": [
+          6,
+          4
+        ],
+        "To": 21011,
+        "Action": "walk"
+      },
+      {
+        "Floor": 21011,
+        "At": [
+          5,
+          32
+        ],
+        "To": 21012,
+        "Action": "walk"
+      },
+      {
+        "Floor": 21012,
+        "At": [
+          28,
+          3
+        ],
+        "To": 21013,
+        "Action": "walk"
+      },
+      {
+        "Floor": 21013,
+        "At": [
+          17,
+          3
+        ],
+        "To": 21014,
+        "Action": "walk"
+      },
+      {
+        "Floor": 21014,
+        "At": [
+          14,
+          14
+        ],
+        "To": 21015,
+        "Action": "battle"
+      }
+    ]
+  },
+  {
+    "ID": "shinku-cave",
+    "Reward": {
+      "Item": 2707,
+      "Minutes": 20,
+      "Unlock": "四大洞窟人物转生前置之一"
+    },
+    "Title": "深红洞窟",
+    "Source": "03.极品人任务/【4】四大漆黑转生/四大6深红.asc",
+    "Event": 40,
+    "Level": 65,
+    "RunMinutes": 50,
+    "EntryFeathers": [
+      3300,
+      30502
+    ],
+    "StartFeather": 5106,
+    "EntryEvent": 4,
+    "Item": 2706,
+    "Quantity": 1,
+    "Stage": [
+      {
+        "Phase": "accept",
+        "Title": "到达那村的村长家向真红接精灵仪式",
+        "FreeBag": 2,
+        "Target": {
+          "Floor": 5106,
+          "At": [
+            26,
+            15
+          ],
+          "Action": "exchange",
+          "NPC": "giiru/event/sink/sink07"
+        }
+      },
+      {
+        "Phase": "collect",
+        "Title": "向拉多拉回廊的守卫出示任务资格",
+        "Require": {
+          "Floor": 20301,
+          "NotReachable": [
+            210,
+            43
+          ]
+        },
+        "Target": {
+          "Floor": 20301,
+          "At": [
+            200,
+            39
+          ],
+          "To": 20301,
+          "Action": "gate",
+          "ExactCheckpoints": true,
+          "Checkpoints": [
+            [
+              277,
+              129
+            ],
+            [
+              265,
+              112
+            ],
+            [
+              233,
+              91
+            ],
+            [
+              202,
+              86
+            ],
+            [
+              168,
+              79
+            ],
+            [
+              149,
+              59
+            ],
+            [
+              148,
+              39
+            ],
+            [
+              182,
+              29
+            ],
+            [
+              197,
+              32
+            ]
+          ]
+        }
+      },
+      {
+        "Phase": "collect",
+        "Title": "到不死鸟当前所在的洞区领取羽毛",
+        "FreeBag": 1,
+        "DialogueEvent": -1,
+        "Require": {
+          "NPCPosition": [
+            20309,
+            18,
+            13
+          ],
+          "NPCFile": "giiru/event/sink/sink01"
+        },
+        "Target": {
+          "Floor": 20309,
+          "At": [
+            18,
+            13
+          ],
+          "Action": "exchange",
+          "NPC": "giiru/event/sink/sink01",
+          "Mobile": true,
+          "ApproachGuard": "200/sb_fusi.arg"
+        },
+        "Travel": [
+          {
+            "Floor": 20302,
+            "At": [
+              64,
+              87
+            ],
+            "To": 20303,
+            "Action": "walk",
+            "Checkpoints": [
+              [
+                58,
+                45
+              ],
+              [
+                55,
+                61
+              ],
+              [
+                71,
+                75
+              ],
+              [
+                86,
+                89
+              ],
+              [
+                75,
+                93
+              ],
+              [
+                64,
+                89
+              ]
+            ]
+          },
+          {
+            "Floor": 20303,
+            "At": [
+              8,
+              43
+            ],
+            "To": 20304,
+            "Action": "walk",
+            "Checkpoints": [
+              [
+                67,
+                9
+              ],
+              [
+                93,
+                15
+              ],
+              [
+                85,
+                36
+              ],
+              [
+                80,
+                57
+              ],
+              [
+                68,
+                75
+              ],
+              [
+                55,
+                53
+              ],
+              [
+                45,
+                35
+              ],
+              [
+                27,
+                50
+              ],
+              [
+                15,
+                68
+              ],
+              [
+                7,
+                48
+              ],
+              [
+                8,
+                45
+              ]
+            ]
+          },
+          {
+            "Floor": 20304,
+            "At": [
+              65,
+              5
+            ],
+            "To": 20309,
+            "Action": "walk",
+            "Checkpoints": [
+              [
+                39,
+                76
+              ],
+              [
+                10,
+                82
+              ],
+              [
+                13,
+                93
+              ],
+              [
+                36,
+                91
+              ],
+              [
+                69,
+                89
+              ],
+              [
+                88,
+                82
+              ],
+              [
+                81,
+                63
+              ],
+              [
+                79,
+                39
+              ],
+              [
+                93,
+                16
+              ],
+              [
+                67,
+                9
+              ],
+              [
+                65,
+                7
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "Phase": "collect",
+        "Title": "到不死鸟当前所在的洞区领取羽毛",
+        "FreeBag": 1,
+        "DialogueEvent": -1,
+        "Require": {
+          "NPCPosition": [
+            20309,
+            32,
+            28
+          ],
+          "NPCFile": "giiru/event/sink/sink01"
+        },
+        "Target": {
+          "Floor": 20309,
+          "At": [
+            32,
+            28
+          ],
+          "Action": "exchange",
+          "NPC": "giiru/event/sink/sink01",
+          "Mobile": true,
+          "ApproachGuard": "200/sb_fusi.arg"
+        },
+        "Travel": [
+          {
+            "Floor": 20302,
+            "At": [
+              64,
+              87
+            ],
+            "To": 20303,
+            "Action": "walk",
+            "Checkpoints": [
+              [
+                58,
+                45
+              ],
+              [
+                55,
+                61
+              ],
+              [
+                71,
+                75
+              ],
+              [
+                86,
+                89
+              ],
+              [
+                75,
+                93
+              ],
+              [
+                64,
+                89
+              ]
+            ]
+          },
+          {
+            "Floor": 20303,
+            "At": [
+              8,
+              43
+            ],
+            "To": 20304,
+            "Action": "walk",
+            "Checkpoints": [
+              [
+                67,
+                9
+              ],
+              [
+                93,
+                15
+              ],
+              [
+                85,
+                36
+              ],
+              [
+                80,
+                57
+              ],
+              [
+                68,
+                75
+              ],
+              [
+                55,
+                53
+              ],
+              [
+                45,
+                35
+              ],
+              [
+                27,
+                50
+              ],
+              [
+                15,
+                68
+              ],
+              [
+                7,
+                48
+              ],
+              [
+                8,
+                45
+              ]
+            ]
+          },
+          {
+            "Floor": 20304,
+            "At": [
+              65,
+              5
+            ],
+            "To": 20309,
+            "Action": "walk",
+            "Checkpoints": [
+              [
+                39,
+                76
+              ],
+              [
+                10,
+                82
+              ],
+              [
+                13,
+                93
+              ],
+              [
+                36,
+                91
+              ],
+              [
+                69,
+                89
+              ],
+              [
+                88,
+                82
+              ],
+              [
+                81,
+                63
+              ],
+              [
+                79,
+                39
+              ],
+              [
+                93,
+                16
+              ],
+              [
+                67,
+                9
+              ],
+              [
+                65,
+                7
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "Phase": "collect",
+        "Title": "到不死鸟当前所在的洞区领取羽毛",
+        "FreeBag": 1,
+        "DialogueEvent": -1,
+        "Require": {
+          "NPCPosition": [
+            20309,
+            46,
+            45
+          ],
+          "NPCFile": "giiru/event/sink/sink01"
+        },
+        "Target": {
+          "Floor": 20309,
+          "At": [
+            46,
+            45
+          ],
+          "Action": "exchange",
+          "NPC": "giiru/event/sink/sink01",
+          "Mobile": true,
+          "ApproachGuard": "200/sb_fusi.arg"
+        },
+        "Travel": [
+          {
+            "Floor": 20302,
+            "To": 20306,
+            "At": [
+              38,
+              87
+            ],
+            "Action": "walk"
+          },
+          {
+            "Floor": 20306,
+            "To": 20307,
+            "At": [
+              34,
+              59
+            ],
+            "Action": "walk"
+          },
+          {
+            "Floor": 20307,
+            "To": 20309,
+            "At": [
+              8,
+              31
+            ],
+            "Action": "walk"
+          }
+        ]
+      },
+      {
+        "Phase": "collect",
+        "Title": "到不死鸟当前所在的洞区领取羽毛",
+        "FreeBag": 1,
+        "DialogueEvent": -1,
+        "Require": {
+          "NPCPosition": [
+            20309,
+            55,
+            49
+          ],
+          "NPCFile": "giiru/event/sink/sink01"
+        },
+        "Target": {
+          "Floor": 20309,
+          "At": [
+            55,
+            49
+          ],
+          "Action": "exchange",
+          "NPC": "giiru/event/sink/sink01",
+          "Mobile": true,
+          "ApproachGuard": "200/sb_fusi.arg"
+        },
+        "Travel": [
+          {
+            "Floor": 20302,
+            "To": 20306,
+            "At": [
+              38,
+              87
+            ],
+            "Action": "walk"
+          },
+          {
+            "Floor": 20306,
+            "To": 20308,
+            "At": [
+              15,
+              17
+            ],
+            "Action": "walk"
+          },
+          {
+            "Floor": 20308,
+            "To": 20309,
+            "At": [
+              66,
+              47
+            ],
+            "Action": "walk"
+          }
+        ]
+      },
+      {
+        "Phase": "submit",
+        "Title": "击败深红七楼的火之守护兽",
+        "Require": {
+          "Floor": 30007
+        },
+        "Target": {
+          "Floor": 30007,
+          "At": [
+            16,
+            11
+          ],
+          "Action": "battle",
+          "To": 30008,
+          "NPC": "300/sb_hba7.arg"
+        }
+      },
+      {
+        "Phase": "submit",
+        "Title": "击败伊拉前的火之守护兽",
+        "Require": {
+          "Floor": 30016,
+          "MinY": 65
+        },
+        "Target": {
+          "Floor": 30016,
+          "At": [
+            26,
+            66
+          ],
+          "Action": "battle",
+          "NPC": "300/sb_hpa.arg"
+        }
+      },
+      {
+        "Phase": "submit",
+        "Title": "向伊拉交出不死鸟的羽毛",
+        "Target": {
+          "Floor": 30016,
+          "At": [
+            26,
+            30
+          ],
+          "Action": "exchange",
+          "NPC": "giiru/event/sink/sink02"
+        }
+      }
+    ],
+    "Travel": [
+      {
+        "Floor": 300,
+        "At": [
+          499,
+          167
+        ],
+        "To": 5100,
+        "Action": "walk",
+        "StartRadius": 95
+      },
+      {
+        "Floor": 5100,
+        "At": [
+          22,
+          31
+        ],
+        "To": 5106,
+        "Action": "walk"
+      },
+      {
+        "Floor": 5106,
+        "To": 3300,
+        "Action": "feather"
+      },
+      {
+        "Floor": 3300,
+        "At": [
+          43,
+          66
+        ],
+        "To": 200,
+        "Action": "walk"
+      },
+      {
+        "Floor": 200,
+        "At": [
+          502,
+          647
+        ],
+        "To": 20301,
+        "Action": "walk",
+        "StartRadius": 74,
+        "Checkpoints": [
+          [
+            514,
+            756
+          ],
+          [
+            514,
+            723
+          ],
+          [
+            509,
+            693
+          ],
+          [
+            509,
+            676
+          ],
+          [
+            506,
+            660
+          ]
+        ]
+      },
+      {
+        "Floor": 20301,
+        "At": [
+          275,
+          21
+        ],
+        "To": 20302,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            204,
+            41
+          ],
+          [
+            214,
+            43
+          ],
+          [
+            223,
+            38
+          ],
+          [
+            230,
+            31
+          ],
+          [
+            244,
+            31
+          ],
+          [
+            253,
+            32
+          ],
+          [
+            263,
+            37
+          ],
+          [
+            270,
+            30
+          ],
+          [
+            270,
+            24
+          ]
+        ]
+      },
+      {
+        "Floor": 20309,
+        "At": [
+          20,
+          25
+        ],
+        "To": 20304,
+        "Action": "walk"
+      },
+      {
+        "Floor": 20309,
+        "At": [
+          43,
+          70
+        ],
+        "To": 20307,
+        "Action": "walk"
+      },
+      {
+        "Floor": 20309,
+        "At": [
+          62,
+          63
+        ],
+        "To": 20308,
+        "Action": "walk"
+      },
+      {
+        "Floor": 20304,
+        "At": [
+          44,
+          75
+        ],
+        "To": 20303,
+        "Action": "walk"
+      },
+      {
+        "Floor": 20307,
+        "At": [
+          44,
+          75
+        ],
+        "To": 20306,
+        "Action": "walk"
+      },
+      {
+        "Floor": 20308,
+        "At": [
+          44,
+          75
+        ],
+        "To": 20306,
+        "Action": "walk"
+      },
+      {
+        "Floor": 20303,
+        "At": [
+          65,
+          5
+        ],
+        "To": 20302,
+        "Action": "walk"
+      },
+      {
+        "Floor": 20306,
+        "At": [
+          65,
+          5
+        ],
+        "To": 20302,
+        "Action": "walk"
+      },
+      {
+        "Floor": 20309,
+        "To": 30502,
+        "Action": "feather"
+      },
+      {
+        "Floor": 30502,
+        "At": [
+          45,
+          41
+        ],
+        "To": 30001,
+        "Action": "gate"
+      },
+      {
+        "Floor": 30001,
+        "At": [
+          19,
+          43
+        ],
+        "To": 30002,
+        "Action": "walk"
+      },
+      {
+        "Floor": 30002,
+        "At": [
+          9,
+          42
+        ],
+        "To": 30003,
+        "Action": "walk"
+      },
+      {
+        "Floor": 30003,
+        "At": [
+          22,
+          40
+        ],
+        "To": 30004,
+        "Action": "walk"
+      },
+      {
+        "Floor": 30004,
+        "At": [
+          9,
+          3
+        ],
+        "To": 30005,
+        "Action": "walk"
+      },
+      {
+        "Floor": 30005,
+        "At": [
+          55,
+          52
+        ],
+        "To": 30006,
+        "Action": "walk"
+      },
+      {
+        "Floor": 30006,
+        "At": [
+          15,
+          19
+        ],
+        "To": 30007,
+        "Action": "walk"
+      },
+      {
+        "Floor": 30007,
+        "At": [
+          16,
+          11
+        ],
+        "To": 30008,
+        "Action": "battle"
+      },
+      {
+        "Floor": 30008,
+        "At": [
+          50,
+          54
+        ],
+        "To": 30016,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            77,
+            75
+          ],
+          [
+            42,
+            75
+          ],
+          [
+            19,
+            70
+          ],
+          [
+            28,
+            31
+          ],
+          [
+            54,
+            17
+          ],
+          [
+            66,
+            53
+          ],
+          [
+            50,
+            55
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "ID": "genou-cave",
+    "Title": "玄黄洞窟",
+    "Source": "03.极品人任务/【4】四大漆黑转生/四大1玄黄.asc",
+    "Event": 42,
+    "Level": 70,
+    "RunMinutes": 75,
+    "EntryEvent": 4,
+    "Item": 2736,
+    "Quantity": 1,
+    "Reward": {
+      "Item": 2735,
+      "Minutes": 38,
+      "Unlock": "四大洞窟人物转生前置之一"
+    },
+    "Stage": [
+      {
+        "Require": {
+          "Floor": 11206,
+          "MaxY": 37,
+          "MaxX": 6,
+          "NotActive": 41
+        },
+        "Title": "穿过玄黄洞窟六楼内门",
+        "Target": {
+          "Floor": 11206,
+          "At": [
+            5,
+            38
+          ],
+          "To": 11206,
+          "Action": "walk"
+        }
+      },
+      {
+        "Require": {
+          "Floor": 11208,
+          "NotReachable": [
+            45,
+            41
+          ],
+          "NotActive": 41
+        },
+        "Title": "击败玄黄洞窟八楼守护兽",
+        "Target": {
+          "Floor": 11208,
+          "At": [
+            42,
+            38
+          ],
+          "Action": "battle",
+          "NPC": "100/sb_kbu.arg"
+        }
+      },
+      {
+        "Require": {
+          "Floor": 11214,
+          "NotActive": 41
+        },
+        "Title": "击败顶层守护兽进入女神房间",
+        "Target": {
+          "Floor": 11214,
+          "At": [
+            41,
+            36
+          ],
+          "To": 11215,
+          "Action": "battle",
+          "NPC": "100/sb_kgi.arg"
+        }
+      },
+      {
+        "Phase": "accept",
+        "Require": {
+          "Active": 41,
+          "Floor": 11215
+        },
+        "Title": "返回记录点，换路线前往姆哈萨处",
+        "Target": {
+          "Floor": 11215,
+          "Action": "record"
+        }
+      },
+      {
+        "Phase": "accept",
+        "Require": {
+          "Active": 41,
+          "Floor": 1006
+        },
+        "Title": "离开村长家，准备前往姆哈萨处",
+        "Target": {
+          "Floor": 1006,
+          "At": [
+            10,
+            20
+          ],
+          "To": 1000,
+          "Action": "walk"
+        }
+      },
+      {
+        "Phase": "accept",
+        "Require": {
+          "Active": 41,
+          "Floor": 2006
+        },
+        "Title": "离开村长家，准备前往姆哈萨处",
+        "Target": {
+          "Floor": 2006,
+          "At": [
+            20,
+            21
+          ],
+          "To": 2000,
+          "Action": "walk"
+        }
+      },
+      {
+        "Phase": "accept",
+        "Require": {
+          "NotActive": 41,
+          "NotFinished": 41
+        },
+        "Title": "进入玄黄洞窟向威尔接取委托",
+        "DialogueEvent": 41,
+        "Target": {
+          "Floor": 11215,
+          "At": [
+            10,
+            10
+          ],
+          "Action": "exchange",
+          "NPC": "sainasu/event/genou_1"
+        },
+        "Travel": [
+          {
+            "Floor": 100,
+            "At": [
+              278,
+              325
+            ],
+            "To": 11201,
+            "Action": "gate",
+            "StartRadius": 75,
+            "Checkpoints": [
+              [
+                260,
+                204
+              ],
+              [
+                277,
+                221
+              ],
+              [
+                277,
+                265
+              ],
+              [
+                292,
+                279
+              ],
+              [
+                300,
+                288
+              ],
+              [
+                306,
+                291
+              ],
+              [
+                317,
+                294
+              ],
+              [
+                326,
+                305
+              ],
+              [
+                331,
+                312
+              ],
+              [
+                340,
+                321
+              ],
+              [
+                340,
+                328
+              ],
+              [
+                304,
+                328
+              ],
+              [
+                300,
+                332
+              ],
+              [
+                300,
+                336
+              ],
+              [
+                294,
+                336
+              ],
+              [
+                291,
+                340
+              ],
+              [
+                290,
+                346
+              ],
+              [
+                284,
+                344
+              ],
+              [
+                281,
+                338
+              ],
+              [
+                279,
+                333
+              ],
+              [
+                278,
+                328
+              ],
+              [
+                278,
+                327
+              ]
+            ],
+            "ExactCheckpoints": true
+          }
+        ]
+      },
+      {
+        "Phase": "accept",
+        "Require": {
+          "Active": 41
+        },
+        "Title": "击退围堵并接受姆哈萨的委托",
+        "DialogueEvent": 42,
+        "Target": {
+          "Floor": 100,
+          "At": [
+            346,
+            356
+          ],
+          "Action": "exchange",
+          "NPC": "sainasu/event/genou_3",
+          "ApproachGuard": "100/sb_dpd.arg",
+          "Checkpoints": [
+            [
+              260,
+              204
+            ],
+            [
+              277,
+              221
+            ],
+            [
+              277,
+              265
+            ],
+            [
+              292,
+              279
+            ],
+            [
+              300,
+              288
+            ],
+            [
+              306,
+              291
+            ],
+            [
+              317,
+              294
+            ],
+            [
+              326,
+              305
+            ],
+            [
+              331,
+              312
+            ],
+            [
+              340,
+              321
+            ],
+            [
+              340,
+              328
+            ],
+            [
+              340,
+              336
+            ],
+            [
+              340,
+              356
+            ],
+            [
+              343,
+              356
+            ]
+          ]
+        }
+      },
+      {
+        "Phase": "collect",
+        "Require": {
+          "Floor": 11107,
+          "MinY": 38
+        },
+        "Title": "击败门口的悟以见梦德族长",
+        "Target": {
+          "Floor": 11107,
+          "At": [
+            22,
+            41
+          ],
+          "To": 11107,
+          "Action": "battle",
+          "NPC": "100/sb_go.arg"
+        }
+      },
+      {
+        "Phase": "collect",
+        "Title": "到梦德族长处取风之竖琴",
+        "FreeBag": 1,
+        "DialogueEvent": 41,
+        "Target": {
+          "Floor": 11107,
+          "At": [
+            24,
+            6
+          ],
+          "Action": "exchange",
+          "NPC": "sainasu/event/event12"
+        },
+        "Travel": [
+          {
+            "Floor": 100,
+            "At": [
+              443,
+              127
+            ],
+            "To": 11101,
+            "Action": "gate",
+            "Keyword": "在卡坦有梦德",
+            "StartRadius": 75,
+            "Checkpoints": [
+              [
+                343,
+                356
+              ],
+              [
+                323,
+                335
+              ],
+              [
+                331,
+                313
+              ],
+              [
+                310,
+                291
+              ],
+              [
+                296,
+                274
+              ],
+              [
+                318,
+                252
+              ],
+              [
+                340,
+                230
+              ],
+              [
+                362,
+                208
+              ],
+              [
+                384,
+                186
+              ],
+              [
+                406,
+                164
+              ],
+              [
+                428,
+                142
+              ]
+            ]
+          },
+          {
+            "Floor": 11101,
+            "At": [
+              64,
+              5
+            ],
+            "To": 11102,
+            "Action": "walk",
+            "Checkpoints": [
+              [
+                33,
+                39
+              ],
+              [
+                53,
+                59
+              ],
+              [
+                60,
+                30
+              ],
+              [
+                40,
+                17
+              ],
+              [
+                52,
+                8
+              ],
+              [
+                55,
+                5
+              ]
+            ]
+          },
+          {
+            "Floor": 11102,
+            "At": [
+              9,
+              44
+            ],
+            "To": 11103,
+            "Action": "walk",
+            "Checkpoints": [
+              [
+                38,
+                7
+              ],
+              [
+                4,
+                15
+              ],
+              [
+                13,
+                37
+              ],
+              [
+                35,
+                44
+              ],
+              [
+                12,
+                44
+              ]
+            ]
+          },
+          {
+            "Floor": 11103,
+            "At": [
+              7,
+              3
+            ],
+            "To": 11104,
+            "Action": "walk",
+            "Checkpoints": [
+              [
+                8,
+                37
+              ],
+              [
+                16,
+                17
+              ],
+              [
+                20,
+                6
+              ],
+              [
+                10,
+                6
+              ]
+            ]
+          },
+          {
+            "Floor": 11104,
+            "At": [
+              45,
+              43
+            ],
+            "To": 11105,
+            "Action": "walk",
+            "Checkpoints": [
+              [
+                7,
+                12
+              ],
+              [
+                19,
+                30
+              ],
+              [
+                42,
+                43
+              ]
+            ]
+          },
+          {
+            "Floor": 11105,
+            "At": [
+              24,
+              3
+            ],
+            "To": 11106,
+            "Action": "walk",
+            "Checkpoints": [
+              [
+                40,
+                45
+              ],
+              [
+                25,
+                30
+              ],
+              [
+                24,
+                5
+              ]
+            ]
+          },
+          {
+            "Floor": 11106,
+            "At": [
+              18,
+              39
+            ],
+            "To": 11107,
+            "Action": "walk",
+            "Checkpoints": [
+              [
+                24,
+                21
+              ],
+              [
+                18,
+                41
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "Phase": "submit",
+        "Title": "把风之竖琴交给威尔",
+        "Target": {
+          "Floor": 11215,
+          "At": [
+            10,
+            10
+          ],
+          "Action": "exchange",
+          "NPC": "sainasu/event/genou_1"
+        },
+        "Travel": [
+          {
+            "Floor": 11107,
+            "At": [
+              32,
+              7
+            ],
+            "To": 100,
+            "Action": "walk"
+          },
+          {
+            "Floor": 100,
+            "At": [
+              278,
+              325
+            ],
+            "To": 11201,
+            "Action": "gate",
+            "StartRadius": 75,
+            "Checkpoints": [
+              [
+                457,
+                137
+              ],
+              [
+                449,
+                145
+              ],
+              [
+                441,
+                153
+              ],
+              [
+                433,
+                161
+              ],
+              [
+                425,
+                169
+              ],
+              [
+                417,
+                177
+              ],
+              [
+                409,
+                185
+              ],
+              [
+                401,
+                193
+              ],
+              [
+                393,
+                201
+              ],
+              [
+                385,
+                209
+              ],
+              [
+                377,
+                217
+              ],
+              [
+                369,
+                225
+              ],
+              [
+                361,
+                233
+              ],
+              [
+                353,
+                240
+              ],
+              [
+                345,
+                248
+              ],
+              [
+                337,
+                256
+              ],
+              [
+                329,
+                262
+              ],
+              [
+                321,
+                269
+              ],
+              [
+                313,
+                274
+              ],
+              [
+                305,
+                279
+              ],
+              [
+                297,
+                283
+              ],
+              [
+                305,
+                290
+              ],
+              [
+                313,
+                294
+              ],
+              [
+                321,
+                302
+              ],
+              [
+                328,
+                310
+              ],
+              [
+                335,
+                318
+              ],
+              [
+                332,
+                326
+              ],
+              [
+                324,
+                326
+              ],
+              [
+                316,
+                320
+              ],
+              [
+                308,
+                324
+              ],
+              [
+                300,
+                332
+              ],
+              [
+                292,
+                339
+              ],
+              [
+                284,
+                341
+              ],
+              [
+                277,
+                333
+              ]
+            ],
+            "ExactCheckpoints": true
+          }
+        ]
+      }
+    ],
+    "Travel": [
+      {
+        "Floor": 11214,
+        "At": [
+          41,
+          36
+        ],
+        "To": 11215,
+        "Action": "battle"
+      },
+      {
+        "Floor": 11201,
+        "At": [
+          54,
+          33
+        ],
+        "To": 11202,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            29,
+            63
+          ],
+          [
+            27,
+            37
+          ],
+          [
+            51,
+            32
+          ]
+        ]
+      },
+      {
+        "Floor": 11202,
+        "At": [
+          40,
+          75
+        ],
+        "To": 11203,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            31,
+            16
+          ],
+          [
+            57,
+            42
+          ],
+          [
+            17,
+            42
+          ],
+          [
+            15,
+            65
+          ],
+          [
+            38,
+            75
+          ]
+        ]
+      },
+      {
+        "Floor": 11203,
+        "At": [
+          60,
+          51
+        ],
+        "To": 11204,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            60,
+            52
+          ]
+        ]
+      },
+      {
+        "Floor": 11204,
+        "At": [
+          55,
+          13
+        ],
+        "To": 11205,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            47,
+            52
+          ],
+          [
+            63,
+            50
+          ],
+          [
+            63,
+            10
+          ],
+          [
+            39,
+            5
+          ],
+          [
+            50,
+            13
+          ]
+        ]
+      },
+      {
+        "Floor": 11205,
+        "At": [
+          30,
+          55
+        ],
+        "To": 11206,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            8,
+            9
+          ],
+          [
+            23,
+            25
+          ],
+          [
+            33,
+            44
+          ],
+          [
+            9,
+            65
+          ],
+          [
+            27,
+            56
+          ]
+        ]
+      },
+      {
+        "Floor": 11206,
+        "At": [
+          57,
+          43
+        ],
+        "To": 11207,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            5,
+            43
+          ],
+          [
+            13,
+            47
+          ],
+          [
+            22,
+            49
+          ],
+          [
+            34,
+            20
+          ],
+          [
+            46,
+            26
+          ],
+          [
+            57,
+            42
+          ]
+        ]
+      },
+      {
+        "Floor": 11207,
+        "At": [
+          7,
+          13
+        ],
+        "To": 11208,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            6,
+            44
+          ],
+          [
+            35,
+            52
+          ],
+          [
+            33,
+            33
+          ],
+          [
+            18,
+            19
+          ],
+          [
+            12,
+            13
+          ]
+        ]
+      },
+      {
+        "Floor": 11208,
+        "At": [
+          46,
+          41
+        ],
+        "To": 11209,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            43,
+            38
+          ],
+          [
+            44,
+            41
+          ]
+        ]
+      },
+      {
+        "Floor": 11209,
+        "At": [
+          54,
+          12
+        ],
+        "To": 11210,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            42,
+            39
+          ],
+          [
+            54,
+            48
+          ],
+          [
+            36,
+            23
+          ],
+          [
+            52,
+            12
+          ]
+        ]
+      },
+      {
+        "Floor": 11210,
+        "At": [
+          32,
+          39
+        ],
+        "To": 11211,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            36,
+            20
+          ],
+          [
+            32,
+            41
+          ]
+        ]
+      },
+      {
+        "Floor": 11211,
+        "At": [
+          4,
+          14
+        ],
+        "To": 11212,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            27,
+            30
+          ],
+          [
+            43,
+            18
+          ],
+          [
+            4,
+            12
+          ]
+        ]
+      },
+      {
+        "Floor": 11212,
+        "At": [
+          26,
+          36
+        ],
+        "To": 11213,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            22,
+            5
+          ],
+          [
+            35,
+            27
+          ],
+          [
+            25,
+            43
+          ],
+          [
+            13,
+            29
+          ],
+          [
+            25,
+            35
+          ]
+        ]
+      },
+      {
+        "Floor": 11213,
+        "At": [
+          45,
+          26
+        ],
+        "To": 11214,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            23,
+            39
+          ],
+          [
+            44,
+            26
+          ]
+        ]
+      },
+      {
+        "Floor": 1400,
+        "At": [
+          72,
+          116
+        ],
+        "To": 100,
+        "Action": "walk"
+      }
+    ],
+    "StartFeather": 1400,
+    "RepeatTripAfter": 41
+  },
+  {
+    "ID": "hekisei-cave",
+    "Title": "碧青洞窟",
+    "Source": "03.极品人任务/【4】四大漆黑转生/四大7碧青接任务.asc；四大8碧青1.asc；四大9碧青2.asc",
+    "Event": 46,
+    "Level": 65,
+    "RunMinutes": 150,
+    "EntryFeathers": [
+      5000,
+      3400
+    ],
+    "StartFeather": 3400,
+    "EntryEvent": 4,
+    "EntryAnyEvents": [
+      39,
+      40,
+      42
+    ],
+    "Item": 2769,
+    "Quantity": 1,
+    "EscapeWild": true,
+    "Reward": {
+      "Item": 2770,
+      "Minutes": 45,
+      "Unlock": "四大洞窟人物转生前置之一"
+    },
+    "Stage": [
+      {
+        "Phase": "accept",
+        "Title": "向奇喀喀村的水使者接取委托",
+        "FreeBag": 2,
+        "Target": {
+          "Floor": 3400,
+          "At": [
+            63,
+            72
+          ],
+          "Action": "exchange",
+          "NPC": "jaruga/event/hekisei"
+        }
+      },
+      {
+        "Phase": "collect",
+        "Title": "向菲伊领取群青之水",
+        "FreeBag": 1,
+        "DialogueEvent": -1,
+        "Require": {
+          "MissingItem": 2768
+        },
+        "Target": {
+          "Floor": 31302,
+          "At": [
+            27,
+            31
+          ],
+          "Action": "exchange",
+          "NPC": "jaruga/event/hekisei04"
+        }
+      },
+      {
+        "Phase": "collect",
+        "Title": "在盗贼洞窟五楼打深蓝色石头",
+        "FreeBag": 1,
+        "Require": {
+          "MissingItem": 2767
+        },
+        "Target": {
+          "Floor": 30305,
+          "At": [
+            54,
+            52
+          ],
+          "Action": "encounter",
+          "Encounter": 570
+        }
+      },
+      {
+        "Phase": "collect",
+        "Title": "击败碧青洞窟八楼的水之守护兽",
+        "Require": {
+          "Floor": 21208,
+          "MinX": 29,
+          "MinY": 15
+        },
+        "Target": {
+          "Floor": 21208,
+          "At": [
+            30,
+            16
+          ],
+          "Action": "battle",
+          "NPC": "200/sb_mzl.arg",
+          "Checkpoints": [
+            [
+              42,
+              54
+            ],
+            [
+              40,
+              56
+            ],
+            [
+              38,
+              56
+            ],
+            [
+              34,
+              52
+            ],
+            [
+              34,
+              38
+            ],
+            [
+              34,
+              28
+            ],
+            [
+              37,
+              25
+            ],
+            [
+              37,
+              17
+            ],
+            [
+              33,
+              17
+            ]
+          ]
+        }
+      },
+      {
+        "Phase": "collect",
+        "Title": "向贤者的看门人出示群青之水和深蓝色石头",
+        "Require": {
+          "Floor": 21308,
+          "NotReachable": [
+            20,
+            6
+          ]
+        },
+        "Target": {
+          "Floor": 21308,
+          "At": [
+            20,
+            10
+          ],
+          "To": 21308,
+          "Action": "gate",
+          "Checkpoints": [
+            [
+              7,
+              14
+            ],
+            [
+              7,
+              23
+            ],
+            [
+              10,
+              26
+            ],
+            [
+              14,
+              26
+            ],
+            [
+              20,
+              20
+            ],
+            [
+              20,
+              12
+            ]
+          ]
+        }
+      },
+      {
+        "Phase": "collect",
+        "Title": "向圣者交出群青之水和深蓝色石头",
+        "FreeBag": 1,
+        "DialogueEvent": 46,
+        "Target": {
+          "Floor": 21308,
+          "At": [
+            20,
+            3
+          ],
+          "Action": "exchange",
+          "NPC": "jaruga/event/hekisei03"
+        }
+      },
+      {
+        "Phase": "submit",
+        "Title": "离开贤者房间",
+        "Require": {
+          "Floor": 21308,
+          "MinX": 18,
+          "MaxX": 22,
+          "MaxY": 7
+        },
+        "Target": {
+          "Floor": 21308,
+          "At": [
+            20,
+            8
+          ],
+          "To": 21308,
+          "Action": "walk"
+        }
+      },
+      {
+        "Phase": "submit",
+        "Title": "退回通道，换用通往女神的出口",
+        "Require": {
+          "Floor": 21215,
+          "MinX": 26,
+          "MaxX": 26,
+          "MaxY": 10
+        },
+        "Target": {
+          "Floor": 21215,
+          "At": [
+            26,
+            11
+          ],
+          "To": 21315,
+          "Action": "walk"
+        }
+      },
+      {
+        "Phase": "submit",
+        "Title": "向水的女神交出碧青水晶",
+        "FreeBag": 1,
+        "DialogueEvent": 46,
+        "Target": {
+          "Floor": 21215,
+          "At": [
+            25,
+            30
+          ],
+          "Action": "exchange",
+          "NPC": "jaruga/event/hekisei01",
+          "Checkpoints": [
+            [
+              26,
+              14
+            ],
+            [
+              36,
+              24
+            ],
+            [
+              36,
+              26
+            ],
+            [
+              37,
+              27
+            ],
+            [
+              37,
+              35
+            ],
+            [
+              34,
+              38
+            ],
+            [
+              34,
+              44
+            ],
+            [
+              25,
+              44
+            ],
+            [
+              25,
+              35
+            ]
+          ]
+        }
+      }
+    ],
+    "Travel": [
+      {
+        "Floor": 200,
+        "At": [
+          125,
+          1048
+        ],
+        "To": 3400,
+        "Action": "walk",
+        "StartRadius": 60
+      },
+      {
+        "Floor": 3400,
+        "To": 5000,
+        "Action": "feather"
+      },
+      {
+        "Floor": 300,
+        "To": 3400,
+        "Action": "feather"
+      },
+      {
+        "Floor": 3400,
+        "At": [
+          61,
+          40
+        ],
+        "To": 200,
+        "Action": "walk"
+      },
+      {
+        "Floor": 31302,
+        "At": [
+          52,
+          11
+        ],
+        "To": 31301,
+        "Action": "walk"
+      },
+      {
+        "Floor": 31301,
+        "At": [
+          10,
+          10
+        ],
+        "To": 5000,
+        "Action": "walk"
+      },
+      {
+        "Floor": 5000,
+        "At": [
+          46,
+          18
+        ],
+        "To": 31301,
+        "Action": "walk",
+        "Checkpoints": []
+      },
+      {
+        "Floor": 31301,
+        "At": [
+          9,
+          51
+        ],
+        "To": 31302,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            12,
+            15
+          ],
+          [
+            22,
+            15
+          ],
+          [
+            22,
+            22
+          ],
+          [
+            20,
+            24
+          ],
+          [
+            20,
+            30
+          ],
+          [
+            24,
+            34
+          ],
+          [
+            24,
+            47
+          ],
+          [
+            21,
+            50
+          ],
+          [
+            21,
+            59
+          ],
+          [
+            17,
+            63
+          ],
+          [
+            12,
+            68
+          ],
+          [
+            7,
+            68
+          ],
+          [
+            7,
+            62
+          ],
+          [
+            4,
+            62
+          ],
+          [
+            4,
+            55
+          ],
+          [
+            8,
+            51
+          ]
+        ]
+      },
+      {
+        "Floor": 5000,
+        "At": [
+          28,
+          35
+        ],
+        "To": 300,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            45,
+            39
+          ],
+          [
+            41,
+            35
+          ],
+          [
+            33,
+            35
+          ]
+        ]
+      },
+      {
+        "Floor": 30301,
+        "At": [
+          40,
+          3
+        ],
+        "To": 30302,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            23,
+            31
+          ],
+          [
+            32,
+            31
+          ],
+          [
+            32,
+            26
+          ],
+          [
+            32,
+            19
+          ],
+          [
+            40,
+            11
+          ]
+        ]
+      },
+      {
+        "Floor": 30302,
+        "At": [
+          16,
+          3
+        ],
+        "To": 30303,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            27,
+            33
+          ],
+          [
+            19,
+            33
+          ],
+          [
+            13,
+            33
+          ],
+          [
+            13,
+            19
+          ],
+          [
+            15,
+            17
+          ],
+          [
+            15,
+            14
+          ],
+          [
+            14,
+            13
+          ],
+          [
+            14,
+            7
+          ],
+          [
+            16,
+            5
+          ]
+        ]
+      },
+      {
+        "Floor": 30303,
+        "At": [
+          47,
+          19
+        ],
+        "To": 30304,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            22,
+            40
+          ],
+          [
+            22,
+            37
+          ],
+          [
+            17,
+            37
+          ],
+          [
+            17,
+            31
+          ],
+          [
+            22,
+            31
+          ],
+          [
+            29,
+            24
+          ],
+          [
+            41,
+            24
+          ],
+          [
+            46,
+            19
+          ]
+        ]
+      },
+      {
+        "Floor": 30304,
+        "At": [
+          37,
+          11
+        ],
+        "To": 30305,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            27,
+            43
+          ],
+          [
+            21,
+            43
+          ],
+          [
+            21,
+            39
+          ],
+          [
+            22,
+            38
+          ],
+          [
+            22,
+            25
+          ],
+          [
+            28,
+            19
+          ],
+          [
+            32,
+            19
+          ],
+          [
+            37,
+            14
+          ]
+        ]
+      },
+      {
+        "Floor": 300,
+        "At": [
+          247,
+          222
+        ],
+        "To": 30301,
+        "Action": "gate",
+        "Checkpoints": [
+          [
+            233,
+            420
+          ],
+          [
+            233,
+            410
+          ],
+          [
+            233,
+            400
+          ],
+          [
+            230,
+            397
+          ],
+          [
+            230,
+            387
+          ],
+          [
+            234,
+            383
+          ],
+          [
+            234,
+            375
+          ],
+          [
+            234,
+            367
+          ],
+          [
+            234,
+            357
+          ],
+          [
+            223,
+            346
+          ],
+          [
+            223,
+            339
+          ],
+          [
+            220,
+            339
+          ],
+          [
+            220,
+            333
+          ],
+          [
+            214,
+            327
+          ],
+          [
+            214,
+            317
+          ],
+          [
+            214,
+            307
+          ],
+          [
+            214,
+            297
+          ],
+          [
+            214,
+            292
+          ],
+          [
+            210,
+            288
+          ],
+          [
+            210,
+            275
+          ],
+          [
+            210,
+            265
+          ],
+          [
+            225,
+            230
+          ],
+          [
+            235,
+            230
+          ],
+          [
+            235,
+            225
+          ],
+          [
+            245,
+            225
+          ]
+        ]
+      },
+      {
+        "Floor": 30305,
+        "At": [
+          50,
+          52
+        ],
+        "To": 30304,
+        "Action": "walk"
+      },
+      {
+        "Floor": 30304,
+        "At": [
+          30,
+          40
+        ],
+        "To": 30303,
+        "Action": "walk"
+      },
+      {
+        "Floor": 30303,
+        "At": [
+          30,
+          40
+        ],
+        "To": 30302,
+        "Action": "walk"
+      },
+      {
+        "Floor": 30302,
+        "At": [
+          27,
+          23
+        ],
+        "To": 30301,
+        "Action": "walk"
+      },
+      {
+        "Floor": 30301,
+        "At": [
+          23,
+          37
+        ],
+        "To": 300,
+        "Action": "walk"
+      },
+      {
+        "Floor": 200,
+        "At": [
+          73,
+          696
+        ],
+        "To": 21201,
+        "Action": "gate",
+        "Checkpoints": [
+          [
+            140,
+            1007
+          ],
+          [
+            125,
+            1007
+          ],
+          [
+            118,
+            997
+          ],
+          [
+            129,
+            974
+          ],
+          [
+            129,
+            971
+          ],
+          [
+            130,
+            966
+          ],
+          [
+            130,
+            962
+          ],
+          [
+            123,
+            953
+          ],
+          [
+            123,
+            949
+          ],
+          [
+            124,
+            945
+          ],
+          [
+            124,
+            940
+          ],
+          [
+            143,
+            898
+          ],
+          [
+            143,
+            894
+          ],
+          [
+            166,
+            874
+          ],
+          [
+            172,
+            874
+          ],
+          [
+            194,
+            881
+          ],
+          [
+            199,
+            881
+          ],
+          [
+            204,
+            882
+          ],
+          [
+            208,
+            882
+          ],
+          [
+            215,
+            873
+          ],
+          [
+            215,
+            871
+          ],
+          [
+            203,
+            871
+          ],
+          [
+            172,
+            861
+          ],
+          [
+            162,
+            861
+          ],
+          [
+            157,
+            860
+          ],
+          [
+            152,
+            860
+          ],
+          [
+            142,
+            862
+          ],
+          [
+            137,
+            862
+          ],
+          [
+            129,
+            864
+          ],
+          [
+            119,
+            864
+          ],
+          [
+            116,
+            857
+          ],
+          [
+            130,
+            831
+          ],
+          [
+            129,
+            827
+          ],
+          [
+            162,
+            802
+          ],
+          [
+            162,
+            793
+          ],
+          [
+            161,
+            788
+          ],
+          [
+            172,
+            772
+          ],
+          [
+            171,
+            769
+          ],
+          [
+            175,
+            761
+          ],
+          [
+            175,
+            744
+          ],
+          [
+            174,
+            739
+          ],
+          [
+            174,
+            734
+          ],
+          [
+            172,
+            730
+          ],
+          [
+            166,
+            732
+          ],
+          [
+            160,
+            725
+          ],
+          [
+            167,
+            720
+          ],
+          [
+            167,
+            717
+          ],
+          [
+            166,
+            715
+          ],
+          [
+            162,
+            715
+          ],
+          [
+            147,
+            727
+          ],
+          [
+            145,
+            727
+          ],
+          [
+            142,
+            723
+          ],
+          [
+            139,
+            723
+          ],
+          [
+            130,
+            727
+          ],
+          [
+            127,
+            727
+          ],
+          [
+            127,
+            721
+          ],
+          [
+            134,
+            708
+          ],
+          [
+            127,
+            701
+          ],
+          [
+            124,
+            701
+          ],
+          [
+            115,
+            694
+          ],
+          [
+            115,
+            697
+          ],
+          [
+            114,
+            697
+          ],
+          [
+            111,
+            698
+          ],
+          [
+            105,
+            698
+          ],
+          [
+            97,
+            694
+          ],
+          [
+            74,
+            700
+          ],
+          [
+            73,
+            699
+          ],
+          [
+            73,
+            697
+          ]
+        ]
+      },
+      {
+        "Floor": 21201,
+        "At": [
+          49,
+          88
+        ],
+        "To": 21202,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            61,
+            53
+          ],
+          [
+            52,
+            53
+          ],
+          [
+            52,
+            42
+          ],
+          [
+            56,
+            38
+          ],
+          [
+            66,
+            38
+          ],
+          [
+            74,
+            46
+          ],
+          [
+            74,
+            65
+          ],
+          [
+            88,
+            79
+          ],
+          [
+            88,
+            91
+          ],
+          [
+            86,
+            93
+          ],
+          [
+            65,
+            93
+          ],
+          [
+            63,
+            91
+          ],
+          [
+            49,
+            91
+          ]
+        ]
+      },
+      {
+        "Floor": 21202,
+        "At": [
+          42,
+          56
+        ],
+        "To": 21203,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            89,
+            32
+          ],
+          [
+            98,
+            41
+          ],
+          [
+            106,
+            41
+          ],
+          [
+            106,
+            46
+          ],
+          [
+            107,
+            47
+          ],
+          [
+            107,
+            54
+          ],
+          [
+            107,
+            61
+          ],
+          [
+            107,
+            68
+          ],
+          [
+            107,
+            75
+          ],
+          [
+            107,
+            82
+          ],
+          [
+            103,
+            86
+          ],
+          [
+            99,
+            90
+          ],
+          [
+            99,
+            101
+          ],
+          [
+            96,
+            104
+          ],
+          [
+            93,
+            104
+          ],
+          [
+            91,
+            102
+          ],
+          [
+            86,
+            102
+          ],
+          [
+            81,
+            107
+          ],
+          [
+            76,
+            107
+          ],
+          [
+            70,
+            101
+          ],
+          [
+            57,
+            101
+          ],
+          [
+            57,
+            96
+          ],
+          [
+            61,
+            92
+          ],
+          [
+            65,
+            92
+          ],
+          [
+            67,
+            94
+          ],
+          [
+            77,
+            94
+          ],
+          [
+            88,
+            94
+          ],
+          [
+            88,
+            85
+          ],
+          [
+            98,
+            75
+          ],
+          [
+            98,
+            68
+          ],
+          [
+            94,
+            64
+          ],
+          [
+            87,
+            64
+          ],
+          [
+            87,
+            51
+          ],
+          [
+            72,
+            51
+          ],
+          [
+            70,
+            49
+          ],
+          [
+            67,
+            49
+          ],
+          [
+            55,
+            61
+          ],
+          [
+            42,
+            61
+          ]
+        ]
+      },
+      {
+        "Floor": 21203,
+        "At": [
+          44,
+          105
+        ],
+        "To": 21204,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            59,
+            26
+          ],
+          [
+            71,
+            26
+          ],
+          [
+            82,
+            37
+          ],
+          [
+            82,
+            43
+          ],
+          [
+            87,
+            48
+          ],
+          [
+            87,
+            60
+          ],
+          [
+            92,
+            65
+          ],
+          [
+            95,
+            65
+          ],
+          [
+            101,
+            71
+          ],
+          [
+            88,
+            84
+          ],
+          [
+            88,
+            93
+          ],
+          [
+            66,
+            93
+          ],
+          [
+            61,
+            92
+          ],
+          [
+            55,
+            98
+          ],
+          [
+            55,
+            104
+          ],
+          [
+            49,
+            104
+          ],
+          [
+            48,
+            105
+          ]
+        ]
+      },
+      {
+        "Floor": 21204,
+        "At": [
+          24,
+          7
+        ],
+        "To": 21205,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            8,
+            39
+          ],
+          [
+            17,
+            39
+          ],
+          [
+            22,
+            38
+          ],
+          [
+            22,
+            29
+          ],
+          [
+            14,
+            29
+          ],
+          [
+            9,
+            29
+          ],
+          [
+            9,
+            24
+          ],
+          [
+            15,
+            18
+          ],
+          [
+            22,
+            18
+          ],
+          [
+            22,
+            11
+          ],
+          [
+            24,
+            9
+          ]
+        ]
+      },
+      {
+        "Floor": 21205,
+        "At": [
+          37,
+          9
+        ],
+        "To": 21206,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            48,
+            41
+          ],
+          [
+            48,
+            33
+          ],
+          [
+            51,
+            30
+          ],
+          [
+            51,
+            26
+          ],
+          [
+            46,
+            21
+          ],
+          [
+            46,
+            15
+          ],
+          [
+            51,
+            10
+          ],
+          [
+            48,
+            7
+          ],
+          [
+            45,
+            7
+          ],
+          [
+            43,
+            9
+          ]
+        ]
+      },
+      {
+        "Floor": 21206,
+        "At": [
+          16,
+          22
+        ],
+        "To": 21207,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            50,
+            51
+          ],
+          [
+            46,
+            55
+          ],
+          [
+            36,
+            55
+          ],
+          [
+            30,
+            55
+          ],
+          [
+            25,
+            50
+          ],
+          [
+            15,
+            50
+          ],
+          [
+            7,
+            50
+          ],
+          [
+            7,
+            43
+          ],
+          [
+            12,
+            38
+          ],
+          [
+            19,
+            38
+          ],
+          [
+            19,
+            31
+          ],
+          [
+            18,
+            30
+          ],
+          [
+            8,
+            30
+          ],
+          [
+            8,
+            24
+          ],
+          [
+            16,
+            24
+          ]
+        ]
+      },
+      {
+        "Floor": 21207,
+        "At": [
+          29,
+          27
+        ],
+        "To": 21208,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            11,
+            8
+          ],
+          [
+            23,
+            8
+          ],
+          [
+            33,
+            8
+          ],
+          [
+            33,
+            14
+          ],
+          [
+            24,
+            23
+          ],
+          [
+            24,
+            27
+          ]
+        ]
+      },
+      {
+        "Floor": 21208,
+        "At": [
+          48,
+          6
+        ],
+        "To": 21209,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            16,
+            17
+          ],
+          [
+            11,
+            22
+          ],
+          [
+            7,
+            22
+          ],
+          [
+            7,
+            14
+          ],
+          [
+            5,
+            12
+          ],
+          [
+            5,
+            9
+          ],
+          [
+            7,
+            7
+          ],
+          [
+            15,
+            7
+          ],
+          [
+            17,
+            9
+          ],
+          [
+            33,
+            9
+          ],
+          [
+            43,
+            9
+          ],
+          [
+            46,
+            6
+          ]
+        ]
+      },
+      {
+        "Floor": 21209,
+        "At": [
+          18,
+          18
+        ],
+        "To": 21210,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            13,
+            5
+          ],
+          [
+            17,
+            9
+          ],
+          [
+            25,
+            9
+          ],
+          [
+            33,
+            9
+          ],
+          [
+            41,
+            9
+          ],
+          [
+            49,
+            9
+          ],
+          [
+            50,
+            8
+          ],
+          [
+            52,
+            10
+          ],
+          [
+            52,
+            11
+          ],
+          [
+            48,
+            15
+          ],
+          [
+            48,
+            22
+          ],
+          [
+            52,
+            26
+          ],
+          [
+            52,
+            30
+          ],
+          [
+            49,
+            33
+          ],
+          [
+            49,
+            47
+          ],
+          [
+            52,
+            50
+          ],
+          [
+            52,
+            55
+          ],
+          [
+            41,
+            55
+          ],
+          [
+            31,
+            55
+          ],
+          [
+            25,
+            49
+          ],
+          [
+            25,
+            45
+          ],
+          [
+            20,
+            40
+          ],
+          [
+            20,
+            31
+          ],
+          [
+            17,
+            28
+          ],
+          [
+            17,
+            22
+          ],
+          [
+            18,
+            20
+          ]
+        ]
+      },
+      {
+        "Floor": 21210,
+        "At": [
+          27,
+          7
+        ],
+        "To": 21211,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            49,
+            43
+          ],
+          [
+            49,
+            33
+          ],
+          [
+            52,
+            30
+          ],
+          [
+            52,
+            26
+          ],
+          [
+            48,
+            22
+          ],
+          [
+            48,
+            15
+          ],
+          [
+            51,
+            12
+          ],
+          [
+            47,
+            8
+          ],
+          [
+            40,
+            8
+          ],
+          [
+            37,
+            9
+          ],
+          [
+            32,
+            9
+          ],
+          [
+            31,
+            8
+          ],
+          [
+            27,
+            8
+          ]
+        ]
+      },
+      {
+        "Floor": 21211,
+        "At": [
+          14,
+          19
+        ],
+        "To": 21212,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            29,
+            9
+          ],
+          [
+            35,
+            9
+          ],
+          [
+            41,
+            9
+          ],
+          [
+            48,
+            9
+          ],
+          [
+            48,
+            13
+          ],
+          [
+            48,
+            19
+          ],
+          [
+            48,
+            24
+          ],
+          [
+            44,
+            28
+          ],
+          [
+            38,
+            28
+          ],
+          [
+            37,
+            27
+          ],
+          [
+            34,
+            27
+          ],
+          [
+            29,
+            32
+          ],
+          [
+            23,
+            32
+          ],
+          [
+            23,
+            40
+          ],
+          [
+            20,
+            40
+          ],
+          [
+            8,
+            28
+          ],
+          [
+            5,
+            28
+          ],
+          [
+            5,
+            23
+          ],
+          [
+            8,
+            20
+          ],
+          [
+            14,
+            20
+          ]
+        ]
+      },
+      {
+        "Floor": 21212,
+        "At": [
+          8,
+          5
+        ],
+        "To": 21213,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            31,
+            28
+          ],
+          [
+            29,
+            26
+          ],
+          [
+            23,
+            26
+          ],
+          [
+            21,
+            24
+          ],
+          [
+            18,
+            24
+          ],
+          [
+            11,
+            17
+          ],
+          [
+            11,
+            11
+          ],
+          [
+            11,
+            5
+          ]
+        ]
+      },
+      {
+        "Floor": 21213,
+        "At": [
+          51,
+          45
+        ],
+        "To": 21214,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            27,
+            9
+          ],
+          [
+            35,
+            9
+          ],
+          [
+            42,
+            9
+          ],
+          [
+            42,
+            16
+          ],
+          [
+            48,
+            22
+          ],
+          [
+            48,
+            26
+          ],
+          [
+            40,
+            34
+          ],
+          [
+            40,
+            40
+          ],
+          [
+            44,
+            44
+          ],
+          [
+            47,
+            41
+          ],
+          [
+            51,
+            41
+          ]
+        ]
+      },
+      {
+        "Floor": 21214,
+        "At": [
+          30,
+          40
+        ],
+        "To": 21215,
+        "Action": "battle",
+        "Checkpoints": [
+          [
+            48,
+            15
+          ],
+          [
+            48,
+            23
+          ],
+          [
+            51,
+            26
+          ],
+          [
+            51,
+            33
+          ],
+          [
+            41,
+            43
+          ],
+          [
+            38,
+            46
+          ],
+          [
+            38,
+            55
+          ],
+          [
+            32,
+            55
+          ],
+          [
+            29,
+            52
+          ],
+          [
+            29,
+            45
+          ],
+          [
+            30,
+            42
+          ]
+        ],
+        "NPC": "200/sb_mzn.arg"
+      },
+      {
+        "Floor": 21215,
+        "At": [
+          26,
+          11
+        ],
+        "To": 21315,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            24,
+            93
+          ],
+          [
+            24,
+            85
+          ],
+          [
+            24,
+            77
+          ],
+          [
+            23,
+            72
+          ],
+          [
+            24,
+            68
+          ],
+          [
+            24,
+            62
+          ],
+          [
+            24,
+            55
+          ],
+          [
+            25,
+            44
+          ],
+          [
+            34,
+            44
+          ],
+          [
+            34,
+            38
+          ],
+          [
+            37,
+            35
+          ],
+          [
+            37,
+            27
+          ],
+          [
+            36,
+            26
+          ],
+          [
+            36,
+            24
+          ],
+          [
+            26,
+            14
+          ]
+        ]
+      },
+      {
+        "Floor": 21315,
+        "At": [
+          35,
+          2
+        ],
+        "To": 21314,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            53,
+            55
+          ],
+          [
+            41,
+            55
+          ],
+          [
+            41,
+            47
+          ],
+          [
+            43,
+            45
+          ],
+          [
+            40,
+            42
+          ],
+          [
+            32,
+            42
+          ],
+          [
+            20,
+            54
+          ],
+          [
+            17,
+            54
+          ],
+          [
+            14,
+            51
+          ],
+          [
+            5,
+            51
+          ],
+          [
+            5,
+            43
+          ],
+          [
+            15,
+            43
+          ],
+          [
+            15,
+            34
+          ],
+          [
+            9,
+            28
+          ],
+          [
+            9,
+            22
+          ],
+          [
+            6,
+            19
+          ],
+          [
+            6,
+            8
+          ],
+          [
+            12,
+            8
+          ],
+          [
+            16,
+            12
+          ],
+          [
+            16,
+            24
+          ],
+          [
+            22,
+            30
+          ],
+          [
+            26,
+            30
+          ],
+          [
+            26,
+            23
+          ],
+          [
+            33,
+            23
+          ],
+          [
+            37,
+            19
+          ],
+          [
+            32,
+            14
+          ],
+          [
+            35,
+            11
+          ]
+        ]
+      },
+      {
+        "Floor": 21314,
+        "At": [
+          8,
+          3
+        ],
+        "To": 21313,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            36,
+            10
+          ],
+          [
+            32,
+            14
+          ],
+          [
+            37,
+            19
+          ],
+          [
+            33,
+            23
+          ],
+          [
+            26,
+            23
+          ],
+          [
+            26,
+            31
+          ],
+          [
+            36,
+            31
+          ],
+          [
+            45,
+            22
+          ],
+          [
+            45,
+            8
+          ],
+          [
+            54,
+            8
+          ],
+          [
+            54,
+            23
+          ],
+          [
+            47,
+            30
+          ],
+          [
+            47,
+            37
+          ],
+          [
+            55,
+            45
+          ],
+          [
+            46,
+            54
+          ],
+          [
+            41,
+            54
+          ],
+          [
+            41,
+            48
+          ],
+          [
+            42,
+            42
+          ],
+          [
+            29,
+            42
+          ],
+          [
+            29,
+            56
+          ],
+          [
+            5,
+            56
+          ],
+          [
+            5,
+            32
+          ],
+          [
+            13,
+            32
+          ],
+          [
+            21,
+            34
+          ],
+          [
+            21,
+            29
+          ],
+          [
+            15,
+            23
+          ],
+          [
+            15,
+            17
+          ],
+          [
+            16,
+            12
+          ],
+          [
+            8,
+            4
+          ]
+        ]
+      },
+      {
+        "Floor": 21313,
+        "At": [
+          55,
+          49
+        ],
+        "To": 21312,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            6,
+            7
+          ],
+          [
+            6,
+            17
+          ],
+          [
+            13,
+            17
+          ],
+          [
+            27,
+            31
+          ],
+          [
+            36,
+            31
+          ],
+          [
+            36,
+            41
+          ],
+          [
+            46,
+            41
+          ],
+          [
+            49,
+            38
+          ],
+          [
+            55,
+            38
+          ],
+          [
+            55,
+            46
+          ]
+        ]
+      },
+      {
+        "Floor": 21312,
+        "At": [
+          8,
+          3
+        ],
+        "To": 21311,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            49,
+            43
+          ],
+          [
+            49,
+            25
+          ],
+          [
+            37,
+            13
+          ],
+          [
+            32,
+            13
+          ],
+          [
+            30,
+            11
+          ],
+          [
+            16,
+            11
+          ]
+        ]
+      },
+      {
+        "Floor": 21311,
+        "At": [
+          55,
+          49
+        ],
+        "To": 21310,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            14,
+            9
+          ],
+          [
+            20,
+            9
+          ],
+          [
+            31,
+            11
+          ],
+          [
+            44,
+            24
+          ],
+          [
+            44,
+            29
+          ],
+          [
+            41,
+            32
+          ],
+          [
+            38,
+            32
+          ],
+          [
+            36,
+            30
+          ],
+          [
+            30,
+            36
+          ],
+          [
+            25,
+            41
+          ],
+          [
+            35,
+            51
+          ],
+          [
+            39,
+            51
+          ],
+          [
+            43,
+            55
+          ],
+          [
+            49,
+            55
+          ]
+        ]
+      },
+      {
+        "Floor": 21310,
+        "At": [
+          8,
+          3
+        ],
+        "To": 21309,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            49,
+            55
+          ],
+          [
+            41,
+            55
+          ],
+          [
+            41,
+            45
+          ],
+          [
+            30,
+            34
+          ],
+          [
+            30,
+            28
+          ],
+          [
+            23,
+            28
+          ],
+          [
+            8,
+            13
+          ]
+        ]
+      },
+      {
+        "Floor": 21309,
+        "At": [
+          56,
+          31
+        ],
+        "To": 21308,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            8,
+            13
+          ],
+          [
+            12,
+            17
+          ],
+          [
+            21,
+            17
+          ],
+          [
+            21,
+            22
+          ],
+          [
+            15,
+            28
+          ],
+          [
+            15,
+            32
+          ],
+          [
+            11,
+            36
+          ],
+          [
+            4,
+            36
+          ],
+          [
+            4,
+            55
+          ],
+          [
+            11,
+            55
+          ],
+          [
+            11,
+            43
+          ],
+          [
+            17,
+            43
+          ],
+          [
+            17,
+            55
+          ],
+          [
+            28,
+            55
+          ],
+          [
+            38,
+            53
+          ],
+          [
+            38,
+            47
+          ],
+          [
+            28,
+            47
+          ],
+          [
+            24,
+            48
+          ],
+          [
+            24,
+            45
+          ],
+          [
+            29,
+            40
+          ],
+          [
+            38,
+            40
+          ],
+          [
+            38,
+            35
+          ],
+          [
+            27,
+            35
+          ],
+          [
+            27,
+            28
+          ],
+          [
+            38,
+            28
+          ],
+          [
+            47,
+            37
+          ],
+          [
+            47,
+            54
+          ],
+          [
+            55,
+            54
+          ],
+          [
+            55,
+            41
+          ],
+          [
+            55,
+            31
+          ]
+        ]
+      },
+      {
+        "Floor": 21308,
+        "At": [
+          8,
+          3
+        ],
+        "To": 21309,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            20,
+            20
+          ],
+          [
+            14,
+            26
+          ],
+          [
+            10,
+            26
+          ],
+          [
+            7,
+            23
+          ],
+          [
+            7,
+            13
+          ],
+          [
+            8,
+            5
+          ]
+        ]
+      },
+      {
+        "Floor": 21309,
+        "At": [
+          8,
+          3
+        ],
+        "To": 21310,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            55,
+            41
+          ],
+          [
+            55,
+            54
+          ],
+          [
+            47,
+            54
+          ],
+          [
+            47,
+            37
+          ],
+          [
+            38,
+            28
+          ],
+          [
+            27,
+            28
+          ],
+          [
+            27,
+            35
+          ],
+          [
+            38,
+            35
+          ],
+          [
+            38,
+            40
+          ],
+          [
+            29,
+            40
+          ],
+          [
+            24,
+            45
+          ],
+          [
+            24,
+            48
+          ],
+          [
+            28,
+            47
+          ],
+          [
+            38,
+            47
+          ],
+          [
+            38,
+            53
+          ],
+          [
+            30,
+            53
+          ],
+          [
+            28,
+            55
+          ],
+          [
+            17,
+            55
+          ],
+          [
+            17,
+            43
+          ],
+          [
+            11,
+            43
+          ],
+          [
+            11,
+            55
+          ],
+          [
+            4,
+            55
+          ],
+          [
+            4,
+            36
+          ],
+          [
+            11,
+            36
+          ],
+          [
+            15,
+            32
+          ],
+          [
+            15,
+            28
+          ],
+          [
+            21,
+            22
+          ],
+          [
+            21,
+            17
+          ],
+          [
+            12,
+            17
+          ],
+          [
+            8,
+            13
+          ]
+        ]
+      },
+      {
+        "Floor": 21310,
+        "At": [
+          55,
+          49
+        ],
+        "To": 21311,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            8,
+            13
+          ],
+          [
+            23,
+            28
+          ],
+          [
+            30,
+            28
+          ],
+          [
+            30,
+            34
+          ],
+          [
+            41,
+            45
+          ],
+          [
+            41,
+            55
+          ],
+          [
+            49,
+            55
+          ]
+        ]
+      },
+      {
+        "Floor": 21311,
+        "At": [
+          8,
+          3
+        ],
+        "To": 21312,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            49,
+            55
+          ],
+          [
+            43,
+            55
+          ],
+          [
+            39,
+            51
+          ],
+          [
+            35,
+            51
+          ],
+          [
+            25,
+            41
+          ],
+          [
+            30,
+            36
+          ],
+          [
+            36,
+            30
+          ],
+          [
+            38,
+            32
+          ],
+          [
+            41,
+            32
+          ],
+          [
+            44,
+            29
+          ],
+          [
+            44,
+            24
+          ],
+          [
+            31,
+            11
+          ],
+          [
+            22,
+            11
+          ],
+          [
+            20,
+            9
+          ],
+          [
+            14,
+            9
+          ]
+        ]
+      },
+      {
+        "Floor": 21312,
+        "At": [
+          55,
+          49
+        ],
+        "To": 21313,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            16,
+            11
+          ],
+          [
+            30,
+            11
+          ],
+          [
+            32,
+            13
+          ],
+          [
+            37,
+            13
+          ],
+          [
+            49,
+            25
+          ],
+          [
+            49,
+            43
+          ]
+        ]
+      },
+      {
+        "Floor": 21313,
+        "At": [
+          8,
+          3
+        ],
+        "To": 21314,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            55,
+            46
+          ],
+          [
+            55,
+            38
+          ],
+          [
+            49,
+            38
+          ],
+          [
+            46,
+            41
+          ],
+          [
+            36,
+            41
+          ],
+          [
+            36,
+            31
+          ],
+          [
+            27,
+            31
+          ],
+          [
+            13,
+            17
+          ],
+          [
+            6,
+            17
+          ],
+          [
+            6,
+            7
+          ]
+        ]
+      },
+      {
+        "Floor": 21314,
+        "At": [
+          35,
+          2
+        ],
+        "To": 21315,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            8,
+            4
+          ],
+          [
+            16,
+            12
+          ],
+          [
+            15,
+            17
+          ],
+          [
+            15,
+            23
+          ],
+          [
+            21,
+            29
+          ],
+          [
+            21,
+            34
+          ],
+          [
+            13,
+            32
+          ],
+          [
+            5,
+            32
+          ],
+          [
+            5,
+            56
+          ],
+          [
+            29,
+            56
+          ],
+          [
+            29,
+            42
+          ],
+          [
+            42,
+            42
+          ],
+          [
+            41,
+            48
+          ],
+          [
+            41,
+            54
+          ],
+          [
+            46,
+            54
+          ],
+          [
+            55,
+            45
+          ],
+          [
+            47,
+            37
+          ],
+          [
+            47,
+            30
+          ],
+          [
+            54,
+            23
+          ],
+          [
+            54,
+            8
+          ],
+          [
+            45,
+            8
+          ],
+          [
+            45,
+            22
+          ],
+          [
+            36,
+            31
+          ],
+          [
+            26,
+            31
+          ],
+          [
+            26,
+            23
+          ],
+          [
+            33,
+            23
+          ],
+          [
+            37,
+            19
+          ],
+          [
+            32,
+            14
+          ],
+          [
+            36,
+            10
+          ]
+        ]
+      },
+      {
+        "Floor": 21315,
+        "At": [
+          52,
+          59
+        ],
+        "To": 21215,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            35,
+            11
+          ],
+          [
+            32,
+            14
+          ],
+          [
+            37,
+            19
+          ],
+          [
+            33,
+            23
+          ],
+          [
+            26,
+            23
+          ],
+          [
+            26,
+            30
+          ],
+          [
+            22,
+            30
+          ],
+          [
+            16,
+            24
+          ],
+          [
+            16,
+            12
+          ],
+          [
+            12,
+            8
+          ],
+          [
+            6,
+            8
+          ],
+          [
+            6,
+            19
+          ],
+          [
+            9,
+            22
+          ],
+          [
+            9,
+            28
+          ],
+          [
+            15,
+            34
+          ],
+          [
+            15,
+            43
+          ],
+          [
+            5,
+            43
+          ],
+          [
+            5,
+            51
+          ],
+          [
+            14,
+            51
+          ],
+          [
+            17,
+            54
+          ],
+          [
+            20,
+            54
+          ],
+          [
+            32,
+            42
+          ],
+          [
+            40,
+            42
+          ],
+          [
+            43,
+            45
+          ],
+          [
+            41,
+            47
+          ],
+          [
+            41,
+            55
+          ],
+          [
+            53,
+            55
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "ID": "forestry-permit",
+    "Title": "采伐许可证",
+    "Source": "英雄岛/伐木许可证（ASSA）；jaruga/event/20501ev1–5",
+    "Event": 18,
+    "Level": 15,
+    "CompletionItem": 2478,
+    "RunMinutes": 100,
+    "EscapeWild": true,
+    "RequirementPhases": true,
+    "Reward": {
+      "Item": 2478,
+      "Minutes": 32,
+      "Unlock": "英雄岛涛之圣石所需的采伐许可证"
+    },
+    "Stage": [
+      {
+        "Phase": "submit",
+        "DialogueType": "request",
+        "Title": "把介绍信交给加加村木材商人赛尚",
+        "Target": {
+          "Floor": 3000,
+          "At": [
+            114,
+            69
+          ],
+          "Action": "exchange",
+          "NPC": "jaruga/event/20501ev5"
+        },
+        "DialogueEvent": -1,
+        "Require": {
+          "Item": 2467
+        },
+        "FreeBag": 1
+      },
+      {
+        "Phase": "collect",
+        "Title": "把哈恩的石斧交给樵夫巴尔",
+        "Target": {
+          "Floor": 3300,
+          "At": [
+            60,
+            75
+          ],
+          "Action": "exchange",
+          "NPC": "jaruga/event/20501ev3"
+        },
+        "DialogueEvent": 18,
+        "Require": {
+          "Item": 2465
+        },
+        "FreeBag": 2
+      },
+      {
+        "Phase": "collect",
+        "Title": "把水和委托书交给哈恩制作石斧",
+        "Target": {
+          "Floor": 20508,
+          "At": [
+            12,
+            11
+          ],
+          "Action": "exchange",
+          "NPC": "jaruga/event/20501ev1"
+        },
+        "DialogueEvent": 19,
+        "Require": {
+          "Item": 2464,
+          "Active": 19
+        },
+        "FreeBag": 1
+      },
+      {
+        "Phase": "collect",
+        "Title": "向科巴尔特取水",
+        "Target": {
+          "Floor": 20507,
+          "At": [
+            32,
+            29
+          ],
+          "Action": "exchange",
+          "NPC": "jaruga/event/20501ev2"
+        },
+        "DialogueEvent": -1,
+        "Require": {
+          "Item": 2463,
+          "MissingItem": 2464
+        },
+        "FreeBag": 1
+      },
+      {
+        "Phase": "collect",
+        "DialogueType": "request",
+        "Title": "向哈恩出示委托书并领取水壶",
+        "Target": {
+          "Floor": 20508,
+          "At": [
+            12,
+            11
+          ],
+          "Action": "exchange",
+          "NPC": "jaruga/event/20501ev1"
+        },
+        "DialogueEvent": 19,
+        "Require": {
+          "Item": 2466
+        },
+        "FreeBag": 1
+      },
+      {
+        "Title": "向年轻人打听樵夫近况，重开原生委托",
+        "Target": {
+          "Floor": 3300,
+          "At": [
+            46,
+            55
+          ],
+          "Action": "exchange",
+          "NPC": "jaruga/event/20501ev4"
+        },
+        "DialogueEvent": -1,
+        "Require": {
+          "Finished": 18
+        },
+        "CleanEvent": true
+      },
+      {
+        "Phase": "accept",
+        "Title": "找樵夫巴尔领取造斧委托书",
+        "Target": {
+          "Floor": 3300,
+          "At": [
+            60,
+            75
+          ],
+          "Action": "exchange",
+          "NPC": "jaruga/event/20501ev3"
+        },
+        "DialogueEvent": 18,
+        "FreeBag": 1
+      }
+    ],
+    "Travel": [
+      {
+        "Floor": 3300,
+        "At": [
+          43,
+          67
+        ],
+        "To": 200,
+        "Action": "walk"
+      },
+      {
+        "Floor": 200,
+        "At": [
+          518,
+          767
+        ],
+        "To": 3300,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            394,
+            821
+          ],
+          [
+            392,
+            819
+          ],
+          [
+            387,
+            815
+          ],
+          [
+            388,
+            809
+          ],
+          [
+            391,
+            804
+          ],
+          [
+            394,
+            799
+          ],
+          [
+            400,
+            797
+          ],
+          [
+            407,
+            796
+          ],
+          [
+            414,
+            794
+          ],
+          [
+            422,
+            786
+          ],
+          [
+            434,
+            774
+          ],
+          [
+            446,
+            762
+          ],
+          [
+            455,
+            764
+          ],
+          [
+            460,
+            768
+          ],
+          [
+            469,
+            769
+          ],
+          [
+            477,
+            768
+          ],
+          [
+            485,
+            767
+          ],
+          [
+            493,
+            766
+          ],
+          [
+            501,
+            765
+          ],
+          [
+            509,
+            765
+          ]
+        ],
+        "StartRadius": 50
+      },
+      {
+        "Floor": 3300,
+        "To": 3000,
+        "Action": "feather"
+      },
+      {
+        "Floor": 20508,
+        "At": [
+          20,
+          11
+        ],
+        "To": 200,
+        "Action": "walk"
+      },
+      {
+        "Floor": 200,
+        "At": [
+          396,
+          821
+        ],
+        "To": 20501,
+        "Action": "walk",
+        "Checkpoints": [
+          [
+            509,
+            765
+          ],
+          [
+            501,
+            765
+          ],
+          [
+            493,
+            766
+          ],
+          [
+            485,
+            767
+          ],
+          [
+            477,
+            768
+          ],
+          [
+            469,
+            769
+          ],
+          [
+            460,
+            768
+          ],
+          [
+            455,
+            764
+          ],
+          [
+            446,
+            762
+          ],
+          [
+            434,
+            774
+          ],
+          [
+            422,
+            786
+          ],
+          [
+            414,
+            794
+          ],
+          [
+            407,
+            796
+          ],
+          [
+            400,
+            797
+          ],
+          [
+            394,
+            799
+          ],
+          [
+            391,
+            804
+          ],
+          [
+            388,
+            809
+          ],
+          [
+            387,
+            815
+          ],
+          [
+            392,
+            819
+          ],
+          [
+            394,
+            821
+          ]
+        ],
+        "StartRadius": 45,
+        "ToSide": 1
+      },
+      {
+        "Floor": 20501,
+        "At": [
+          27,
+          22
+        ],
+        "To": 20502,
+        "Action": "walk",
+        "FromSide": 1,
+        "ToSide": 1
+      },
+      {
+        "Floor": 20502,
+        "At": [
+          27,
+          22
+        ],
+        "To": 20501,
+        "Action": "walk",
+        "FromSide": 1,
+        "ToSide": 1
+      },
+      {
+        "Floor": 20502,
+        "At": [
+          8,
+          53
+        ],
+        "To": 20503,
+        "Action": "walk",
+        "FromSide": 1,
+        "ToSide": 1
+      },
+      {
+        "Floor": 20503,
+        "At": [
+          8,
+          53
+        ],
+        "To": 20502,
+        "Action": "walk",
+        "FromSide": 1,
+        "ToSide": 1
+      },
+      {
+        "Floor": 20503,
+        "At": [
+          37,
+          34
+        ],
+        "To": 20504,
+        "Action": "walk",
+        "FromSide": 1,
+        "ToSide": 1
+      },
+      {
+        "Floor": 20504,
+        "At": [
+          37,
+          34
+        ],
+        "To": 20503,
+        "Action": "walk",
+        "FromSide": 1,
+        "ToSide": 1
+      },
+      {
+        "Floor": 20504,
+        "At": [
+          56,
+          5
+        ],
+        "To": 20505,
+        "Action": "walk",
+        "FromSide": 1,
+        "ToSide": 1
+      },
+      {
+        "Floor": 20505,
+        "At": [
+          56,
+          5
+        ],
+        "To": 20504,
+        "Action": "walk",
+        "FromSide": 1,
+        "ToSide": 1
+      },
+      {
+        "Floor": 20505,
+        "At": [
+          27,
+          22
+        ],
+        "To": 20506,
+        "Action": "walk",
+        "FromSide": 1,
+        "ToSide": 1
+      },
+      {
+        "Floor": 20506,
+        "At": [
+          27,
+          22
+        ],
+        "To": 20505,
+        "Action": "walk",
+        "FromSide": 1,
+        "ToSide": 1
+      },
+      {
+        "Floor": 20506,
+        "At": [
+          8,
+          53
+        ],
+        "To": 20507,
+        "Action": "walk",
+        "FromSide": 1
+      },
+      {
+        "Floor": 20507,
+        "At": [
+          8,
+          53
+        ],
+        "To": 20506,
+        "Action": "walk",
+        "ToSide": 1
+      },
+      {
+        "Floor": 20507,
+        "At": [
+          56,
+          5
+        ],
+        "To": 20506,
+        "Action": "walk",
+        "ToSide": 2
+      },
+      {
+        "Floor": 20506,
+        "At": [
+          56,
+          5
+        ],
+        "To": 20507,
+        "Action": "walk",
+        "FromSide": 2
+      },
+      {
+        "Floor": 20506,
+        "At": [
+          37,
+          34
+        ],
+        "To": 20505,
+        "Action": "walk",
+        "FromSide": 2,
+        "ToSide": 2
+      },
+      {
+        "Floor": 20505,
+        "At": [
+          37,
+          34
+        ],
+        "To": 20506,
+        "Action": "walk",
+        "FromSide": 2,
+        "ToSide": 2
+      },
+      {
+        "Floor": 20505,
+        "At": [
+          8,
+          53
+        ],
+        "To": 20504,
+        "Action": "walk",
+        "FromSide": 2,
+        "ToSide": 2
+      },
+      {
+        "Floor": 20504,
+        "At": [
+          8,
+          53
+        ],
+        "To": 20505,
+        "Action": "walk",
+        "FromSide": 2,
+        "ToSide": 2
+      },
+      {
+        "Floor": 20504,
+        "At": [
+          27,
+          22
+        ],
+        "To": 20503,
+        "Action": "walk",
+        "FromSide": 2,
+        "ToSide": 2
+      },
+      {
+        "Floor": 20503,
+        "At": [
+          27,
+          22
+        ],
+        "To": 20504,
+        "Action": "walk",
+        "FromSide": 2,
+        "ToSide": 2
+      },
+      {
+        "Floor": 20503,
+        "At": [
+          56,
+          5
+        ],
+        "To": 20502,
+        "Action": "walk",
+        "FromSide": 2,
+        "ToSide": 2
+      },
+      {
+        "Floor": 20502,
+        "At": [
+          56,
+          5
+        ],
+        "To": 20503,
+        "Action": "walk",
+        "FromSide": 2,
+        "ToSide": 2
+      },
+      {
+        "Floor": 20502,
+        "At": [
+          37,
+          34
+        ],
+        "To": 20501,
+        "Action": "walk",
+        "FromSide": 2,
+        "ToSide": 2
+      },
+      {
+        "Floor": 20501,
+        "At": [
+          37,
+          34
+        ],
+        "To": 20502,
+        "Action": "walk",
+        "FromSide": 2,
+        "ToSide": 2
+      },
+      {
+        "Floor": 20501,
+        "At": [
+          8,
+          53
+        ],
+        "To": 20508,
+        "Action": "walk",
+        "FromSide": 2
+      },
+      {
+        "Floor": 20501,
+        "At": [
+          56,
+          5
+        ],
+        "To": 200,
+        "Action": "walk",
+        "FromSide": 1
+      }
+    ]
+  },
+  {
+    "ID": "hero-kamei-pole",
+    "Title": "制作仙人钓竿",
+    "Source": "本服原始 NPC sainasu/event/nevent01_2；ASSA 00.仙人钓竿、12拿岚之圣石",
+    "CompletionItem": 2432,
+    "Reward": {
+      "SpendItems": [
+        2569,
+        2572
+      ]
+    },
+    "Stage": [
+      {
+        "Title": "白天向钓竿专家提交曼模竿和超级姆依，制作仙人钓竿",
+        "DialogueType": "accept",
+        "Require": {
+          "MissingItem": 2432,
+          "Items": [
+            2569,
+            2572
+          ],
+          "TimeSections": [
+            1,
+            2,
+            3
+          ]
+        },
+        "Target": {
+          "Floor": 2000,
+          "At": [
+            77,
+            109
+          ],
+          "Action": "exchange",
+          "NPC": "sainasu/event/nevent01_2"
+        },
+        "FreeBag": 1,
+        "MissingMaterials": "请先在同一角色背包准备曼模竿和超级姆依（道具 2569、2572）"
+      }
+    ],
+    "Travel": [
+      {
+        "Floor": 1000,
+        "To": 2000,
+        "Action": "feather"
+      }
+    ]
+  },
+  {
+    "ID": "hero-wind-stone",
+    "Title": "岚之圣石与加美训练",
+    "Source": "poru/team03、poru/mary05；ASSA 10拿加美、11练加美、12拿岚之圣石；本服原生地图 Warp",
+    "Event": 57,
+    "CompletionItem": 18559,
+    "RunMinutes": 600,
+    "EscapeWild": true,
+    "RecordFloors": [
+      500
+    ],
+    "Reward": {
+      "Item": 18559,
+      "SpendPet": 721,
+      "Minutes": 16,
+      "Unlock": "岚之圣石，可继续四圣石后续任务",
+      "SpendItems": [
+        2432,
+        2569,
+        2572
+      ]
+    },
+    "Stage": [
+      {
+        "Title": "向泰坦队长补领爱丽儿队通行证",
+        "Require": {
+          "Floor": 500,
+          "Active": 64,
+          "Finished": 55,
+          "MissingItem": 18555
+        },
+        "Target": {
+          "Floor": 5532,
+          "At": [
+            31,
+            13
+          ],
+          "Action": "exchange",
+          "NPC": "poru/team01"
+        },
+        "FreeBag": 1
+      },
+      {
+        "Title": "向泰坦队长补领爱丽儿队通行证",
+        "Require": {
+          "Floor": 5532,
+          "Active": 64,
+          "Finished": 55,
+          "MissingItem": 18555
+        },
+        "Target": {
+          "Floor": 5532,
+          "At": [
+            31,
+            13
+          ],
+          "Action": "exchange",
+          "NPC": "poru/team01"
+        },
+        "FreeBag": 1
+      },
+      {
+        "Title": "向爱丽儿部队队长补领岚之圣石",
+        "Require": {
+          "Active": 64,
+          "Finished": 57,
+          "NotFinished": 64,
+          "MissingItem": 18559
+        },
+        "Target": {
+          "Floor": 5535,
+          "At": [4, 7],
+          "Action": "exchange",
+          "NPC": "poru/team03"
+        },
+        "FreeBag": 1
+      },
+      {
+        "Title": "向爱丽儿部队队长接下训练加美的任务",
+        "DialogueType": "request",
+        "DialogueEvent": 68,
+        "Require": {
+          "Active": 64,
+          "Finished": 55,
+          "NotActive": 68,
+          "NotFinished": 68
+        },
+        "Target": {
+          "Floor": 5535,
+          "At": [
+            4,
+            7
+          ],
+          "Action": "exchange",
+          "NPC": "poru/team03"
+        },
+        "Phase": "accept"
+      },
+      {
+        "Title": "向玛丽娜丝部队训练师领取加美",
+        "DialogueType": "accept",
+        "DialogueEvent": 57,
+        "Require": {
+          "Active": 68,
+          "NotFinished": 68
+        },
+        "Target": {
+          "Floor": 5533,
+          "At": [
+            38,
+            41
+          ],
+          "Action": "exchange",
+          "NPC": "poru/mary05"
+        },
+        "FreePets": 1
+      },
+      {
+        "Title": "在萨伊那斯野外训练加美到 13 级",
+        "Require": {
+          "Active": 64,
+          "ActiveEvents": [
+            57
+          ],
+          "PetEnemy": 1482,
+          "PetBelow": 13
+        },
+        "Target": {
+          "Floor": 100,
+          "At": [
+            599,
+            568
+          ],
+          "Action": "encounter",
+          "Encounter": 65,
+          "PracticePet": 1482
+        }
+      },
+      {
+        "Title": "在阿布洞窟训练加美到 21 级",
+        "Require": {
+          "Active": 64,
+          "ActiveEvents": [
+            57
+          ],
+          "PetEnemy": 1482,
+          "PetAtLeast": 13,
+          "PetBelow": 21
+        },
+        "Target": {
+          "Floor": 10001,
+          "At": [
+            34,
+            17
+          ],
+          "Action": "encounter",
+          "Encounter": 72,
+          "PracticePet": 1482
+        }
+      },
+      {
+        "Title": "通过萨伊那斯原生入口前往海主人练级区",
+        "Require": {
+          "Active": 64,
+          "ActiveEvents": [
+            57
+          ],
+          "PetEnemy": 1482,
+          "PetAtLeast": 21,
+          "PetBelow": 33
+        },
+        "Target": {
+          "Floor": 31401,
+          "At": [
+            48,
+            31
+          ],
+          "Action": "encounter",
+          "Encounter": 337,
+          "PracticePet": 1482
+        }
+      },
+      {
+        "Title": "制作交付所需的仙人钓竿",
+        "Subplan": "hero-kamei-pole",
+        "Require": {
+          "Active": 64,
+          "ActiveEvents": [
+            57
+          ],
+          "PetEnemy": 1482,
+          "PetAtLeast": 33,
+          "PetBelow": 1000,
+          "MissingItem": 2432
+        },
+        "Target": {
+          "Floor": 2000,
+          "At": [
+            77,
+            109
+          ],
+          "Action": "exchange",
+          "NPC": "sainasu/event/nevent01_2"
+        }
+      },
+      {
+        "Title": "向爱丽儿部队队长交付 33 级加美和仙人钓竿，领取岚之圣石",
+        "DialogueType": "exchange",
+        "DialogueEvent": 57,
+        "Require": {
+          "ActiveEvents": [
+            64,
+            57
+          ],
+          "Item": 2432,
+          "PetTemplate": 721,
+          "PetLevel": 33
+        },
+        "Target": {
+          "Floor": 5535,
+          "At": [
+            4,
+            7
+          ],
+          "Action": "exchange",
+          "NPC": "poru/team03"
+        },
+        "FreeBag": 2
+      }
+    ],
+    "Travel": [
+      {
+        "Floor": 500,
+        "At": [
+          207,
+          309
+        ],
+        "To": 5530,
+        "Action": "walk"
+      },
+      {
+        "Floor": 5530,
+        "At": [
+          23,
+          59
+        ],
+        "To": 500,
+        "Action": "walk"
+      },
+      {
+        "Floor": 500,
+        "At": [
+          451,
+          391
+        ],
+        "To": 5532,
+        "Action": "walk"
+      },
+      {
+        "Floor": 500,
+        "At": [
+          410,
+          622
+        ],
+        "To": 5536,
+        "Action": "gate",
+        "StartRadius": 45,
+        "Checkpoints": [
+          [
+            274,
+            367
+          ],
+          [
+            295,
+            367
+          ],
+          [
+            295,
+            378
+          ],
+          [
+            295,
+            386
+          ],
+          [
+            295,
+            394
+          ],
+          [
+            295,
+            402
+          ],
+          [
+            296,
+            410
+          ],
+          [
+            298,
+            412
+          ],
+          [
+            299,
+            417
+          ],
+          [
+            300,
+            422
+          ],
+          [
+            301,
+            427
+          ],
+          [
+            302,
+            432
+          ],
+          [
+            303,
+            437
+          ],
+          [
+            304,
+            442
+          ],
+          [
+            305,
+            447
+          ],
+          [
+            306,
+            454
+          ],
+          [
+            307,
+            461
+          ],
+          [
+            308,
+            468
+          ],
+          [
+            309,
+            475
+          ],
+          [
+            310,
+            482
+          ],
+          [
+            311,
+            490
+          ],
+          [
+            312,
+            498
+          ],
+          [
+            313,
+            506
+          ],
+          [
+            314,
+            514
+          ],
+          [
+            321,
+            516
+          ],
+          [
+            328,
+            518
+          ],
+          [
+            335,
+            520
+          ],
+          [
+            342,
+            522
+          ],
+          [
+            345,
+            524
+          ],
+          [
+            351,
+            527
+          ],
+          [
+            357,
+            530
+          ],
+          [
+            363,
+            533
+          ],
+          [
+            368,
+            537
+          ],
+          [
+            371,
+            542
+          ],
+          [
+            377,
+            543
+          ],
+          [
+            380,
+            547
+          ],
+          [
+            383,
+            552
+          ],
+          [
+            386,
+            557
+          ],
+          [
+            387,
+            563
+          ],
+          [
+            391,
+            573
+          ],
+          [
+            393,
+            578
+          ],
+          [
+            395,
+            583
+          ],
+          [
+            397,
+            588
+          ],
+          [
+            399,
+            593
+          ],
+          [
+            410,
+            593
+          ],
+          [
+            410,
+            600
+          ],
+          [
+            410,
+            607
+          ],
+          [
+            410,
+            614
+          ],
+          [
+            410,
+            618
+          ]
+        ]
+      },
+      {
+        "Floor": 5536,
+        "At": [
+          41,
+          25
+        ],
+        "To": 5537,
+        "Action": "walk"
+      },
+      {
+        "Floor": 5536,
+        "At": [
+          19,
+          29
+        ],
+        "To": 5538,
+        "Action": "walk"
+      },
+      {
+        "Floor": 5537,
+        "At": [
+          0,
+          5
+        ],
+        "To": 5536,
+        "Action": "walk"
+      },
+      {
+        "Floor": 5538,
+        "At": [
+          4,
+          14
+        ],
+        "To": 5536,
+        "Action": "walk"
+      },
+      {
+        "Floor": 5536,
+        "At": [
+          30,
+          13
+        ],
+        "To": 500,
+        "Action": "walk"
+      },
+      {
+        "Floor": 500, "At": [275, 369], "To": 1000, "Action": "gate",
+        "StartRadius": 16, "ExactCheckpoints": true,
+        "Checkpoints": [[224,429],[234,419],[244,413],[254,409],[264,406],[274,402],[284,397],[294,392],[293,382],[286,373],[276,370]]
+      },
+      {
+        "Floor": 500,
+        "At": [
+          275,
+          369
+        ],
+        "To": 1000,
+        "Action": "gate",
+        "Checkpoints": [
+          [
+            410,
+            618
+          ],
+          [
+            410,
+            614
+          ],
+          [
+            410,
+            607
+          ],
+          [
+            410,
+            600
+          ],
+          [
+            410,
+            593
+          ],
+          [
+            399,
+            593
+          ],
+          [
+            397,
+            588
+          ],
+          [
+            395,
+            583
+          ],
+          [
+            393,
+            578
+          ],
+          [
+            391,
+            573
+          ],
+          [
+            387,
+            563
+          ],
+          [
+            386,
+            557
+          ],
+          [
+            383,
+            552
+          ],
+          [
+            380,
+            547
+          ],
+          [
+            377,
+            543
+          ],
+          [
+            371,
+            542
+          ],
+          [
+            368,
+            537
+          ],
+          [
+            363,
+            533
+          ],
+          [
+            357,
+            530
+          ],
+          [
+            351,
+            527
+          ],
+          [
+            345,
+            524
+          ],
+          [
+            342,
+            522
+          ],
+          [
+            335,
+            520
+          ],
+          [
+            328,
+            518
+          ],
+          [
+            321,
+            516
+          ],
+          [
+            314,
+            514
+          ],
+          [
+            313,
+            506
+          ],
+          [
+            312,
+            498
+          ],
+          [
+            311,
+            490
+          ],
+          [
+            310,
+            482
+          ],
+          [
+            309,
+            475
+          ],
+          [
+            308,
+            468
+          ],
+          [
+            307,
+            461
+          ],
+          [
+            306,
+            454
+          ],
+          [
+            305,
+            447
+          ],
+          [
+            304,
+            442
+          ],
+          [
+            303,
+            437
+          ],
+          [
+            302,
+            432
+          ],
+          [
+            301,
+            427
+          ],
+          [
+            300,
+            422
+          ],
+          [
+            299,
+            417
+          ],
+          [
+            298,
+            412
+          ],
+          [
+            296,
+            410
+          ],
+          [
+            295,
+            402
+          ],
+          [
+            295,
+            394
+          ],
+          [
+            295,
+            386
+          ],
+          [
+            295,
+            378
+          ],
+          [
+            295,
+            367
+          ]
+        ]
+      },
+      {
+        "Floor": 1000,
+        "At": [
+          71,
+          48
+        ],
+        "To": 500,
+        "Action": "gate"
+      },
+      {
+        "Floor": 1000,
+        "At": [
+          49,
+          117
+        ],
+        "To": 100,
+        "Action": "walk"
+      },
+      {
+        "Floor": 100,
+        "At": [
+          638,
+          492
+        ],
+        "To": 1000,
+        "Action": "walk",
+        "StartRadius": 55,
+        "Checkpoints": [
+          [
+            588,
+            362
+          ],
+          [
+            560,
+            344
+          ],
+          [
+            532,
+            317
+          ],
+          [
+            504,
+            289
+          ],
+          [
+            476,
+            290
+          ],
+          [
+            453,
+            316
+          ],
+          [
+            434,
+            344
+          ],
+          [
+            427,
+            372
+          ],
+          [
+            453,
+            400
+          ],
+          [
+            481,
+            428
+          ],
+          [
+            509,
+            456
+          ],
+          [
+            537,
+            484
+          ],
+          [
+            552,
+            512
+          ],
+          [
+            580,
+            540
+          ],
+          [
+            599,
+            568
+          ],
+          [
+            605,
+            553
+          ],
+          [
+            614,
+            534
+          ],
+          [
+            625,
+            512
+          ]
+        ],
+        "ExactCheckpoints": true,
+        "ApproachGuard": "100/sb_ganzo.arg",
+        "GuardPass": [
+          453,
+          316
+        ]
+      },
+      {
+        "Floor": 100,
+        "At": [
+          638,
+          492
+        ],
+        "To": 1000,
+        "Action": "walk",
+        "StartRadius": 55,
+        "Checkpoints": [
+          [
+            504,
+            298
+          ],
+          [
+            476,
+            290
+          ],
+          [
+            453,
+            316
+          ],
+          [
+            434,
+            344
+          ],
+          [
+            427,
+            372
+          ],
+          [
+            453,
+            400
+          ],
+          [
+            481,
+            428
+          ],
+          [
+            509,
+            456
+          ],
+          [
+            537,
+            484
+          ],
+          [
+            552,
+            512
+          ],
+          [
+            580,
+            540
+          ],
+          [
+            599,
+            568
+          ],
+          [
+            605,
+            553
+          ],
+          [
+            614,
+            534
+          ],
+          [
+            625,
+            512
+          ]
+        ],
+        "ExactCheckpoints": true,
+        "ApproachGuard": "100/sb_ganzo.arg",
+        "GuardPass": [
+          453,
+          316
+        ]
+      },
+      {
+        "Floor": 100,
+        "At": [
+          638,
+          492
+        ],
+        "To": 1000,
+        "Action": "walk",
+        "StartRadius": 55,
+        "Checkpoints": [
+          [
+            480,
+            554
+          ],
+          [
+            508,
+            582
+          ],
+          [
+            536,
+            606
+          ],
+          [
+            564,
+            601
+          ],
+          [
+            592,
+            573
+          ],
+          [
+            599,
+            568
+          ],
+          [
+            605,
+            553
+          ],
+          [
+            614,
+            534
+          ],
+          [
+            625,
+            512
+          ]
+        ],
+        "ExactCheckpoints": true
+      },
+      {
+        "Floor": 1000,
+        "To": 3300,
+        "Action": "feather"
+      },
+      {
+        "Floor": 3000,
+        "To": 1000,
+        "Action": "feather"
+      },
+      {
+        "Floor": 1000,
+        "At": [
+          80,
+          66
+        ],
+        "To": 1005,
+        "Action": "walk"
+      },
+      {
+        "Floor": 1005,
+        "At": [
+          15,
+          21
+        ],
+        "To": 1000,
+        "Action": "walk"
+      },
+      {
+        "Floor": 1006,
+        "At": [
+          10,
+          20
+        ],
+        "To": 1000,
+        "Action": "walk"
+      },
+      {
+        "Floor": 5532,
+        "At": [
+          0,
+          22
+        ],
+        "To": 500,
+        "Action": "walk"
+      },
+      {
+        "Floor": 100,
+        "At": [
+          411,
+          339
+        ],
+        "To": 10601,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10601,
+        "At": [
+          45,
+          43
+        ],
+        "To": 10602,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10602,
+        "At": [
+          5,
+          4
+        ],
+        "To": 10603,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10603,
+        "At": [
+          7,
+          45
+        ],
+        "To": 10604,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10604,
+        "At": [
+          4,
+          34
+        ],
+        "To": 10605,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10605,
+        "At": [
+          11,
+          4
+        ],
+        "To": 10604,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10604,
+        "At": [
+          4,
+          3
+        ],
+        "To": 10603,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10603,
+        "At": [
+          7,
+          3
+        ],
+        "To": 10602,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10602,
+        "At": [
+          7,
+          41
+        ],
+        "To": 10601,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10601,
+        "At": [
+          27,
+          49
+        ],
+        "To": 100,
+        "Action": "walk"
+      },
+      {
+        "Floor": 500,
+        "At": [
+          225,
+          430
+        ],
+        "To": 5533,
+        "Action": "gate"
+      },
+      {
+        "Floor": 5533,
+        "At": [
+          29,
+          11
+        ],
+        "To": 500,
+        "Action": "walk"
+      },
+      {
+        "Floor": 5533,
+        "At": [
+          20,
+          33
+        ],
+        "To": 5535,
+        "Action": "walk"
+      },
+      {
+        "Floor": 5535,
+        "At": [
+          6,
+          11
+        ],
+        "To": 5533,
+        "Action": "walk"
+      },
+      {
+        "Floor": 100,
+        "At": [
+          191,
+          365
+        ],
+        "To": 10001,
+        "Action": "walk"
+      },
+      {
+        "Floor": 10001,
+        "At": [
+          40,
+          3
+        ],
+        "To": 100,
+        "Action": "walk"
+      },
+      {
+        "Floor": 100,
+        "At": [
+          666,
+          235
+        ],
+        "To": 31401,
+        "Action": "walk"
+      },
+      {
+        "Floor": 31401,
+        "At": [
+          12,
+          2
+        ],
+        "To": 100,
+        "Action": "walk"
+      }
+    ]
+  }
+]

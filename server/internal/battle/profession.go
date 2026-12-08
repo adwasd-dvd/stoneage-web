@@ -1,0 +1,449 @@
+package battle
+
+import (
+	"strings"
+
+	"sa/server/internal/data"
+)
+
+type ProfessionSkillUse struct {
+	MP, Rank   int
+	Self       bool
+	TargetMode int
+}
+
+type ProfessionPractice uint8
+
+const (
+	PracticeProfessionDodge ProfessionPractice = iota
+	PracticeProfessionWeapon
+	PracticeProfessionParry
+	PracticeProfessionFire
+	PracticeProfessionThunder
+	PracticeProfessionIce
+)
+
+// ProfessionUse reports the targeting and MP rules for skill effects implemented here.
+func ProfessionUse(skill data.ProfessionSkill, proficiency int) (ProfessionSkillUse, bool) {
+	if skill.Use == 0 || proficiency < 100 {
+		return ProfessionSkillUse{}, false
+	}
+	use := ProfessionSkillUse{MP: skill.MP, Rank: ProfessionAttackRank(proficiency)}
+	switch skill.ID {
+	case 1:
+		use.Rank = ProfessionMagicRank(proficiency)
+		use.MP = [...]int{0, 10, 10, 15, 15, 20, 20, 30, 30, 30, 35}[use.Rank]
+	case 3:
+		use.Rank = ProfessionMagicRank(proficiency)
+		use.MP = [...]int{0, 50, 50, 50, 50, 100, 100, 100, 100, 150, 150}[use.Rank]
+		use.TargetMode = data.MagicTargetAllOtherSide
+	case 6:
+		use.Rank = ProfessionMagicRank(proficiency)
+		use.MP = [...]int{0, 10, 10, 20, 20, 25, 25, 25, 30, 30, 30}[use.Rank]
+	case 7:
+		use.Rank = ProfessionMagicRank(proficiency)
+		use.MP = [...]int{0, 30, 30, 35, 35, 40, 40, 45, 45, 50, 50}[use.Rank]
+		use.TargetMode = data.MagicTargetAllOtherSide
+	case 8:
+		use.Rank = ProfessionMagicRank(proficiency)
+		use.MP = [...]int{0, 30, 30, 40, 40, 50, 50, 60, 70, 80, 100}[use.Rank]
+		use.TargetMode = data.MagicTargetAllOtherSide
+	case 9:
+		use.Rank = ProfessionMagicRank(proficiency)
+		use.MP = [...]int{0, 30, 30, 35, 35, 40, 40, 45, 45, 50, 50}[use.Rank]
+		use.TargetMode = data.MagicTargetOneRow
+	case 10:
+		use.Rank = ProfessionMagicRank(proficiency)
+		use.MP = [...]int{0, 5, 5, 5, 5, 10, 10, 10, 10, 10, 15}[use.Rank]
+	case 11:
+		use.Rank, use.MP, use.Self = ProfessionMagicRank(proficiency), 0, true
+	case 12:
+		use.Rank = ProfessionMagicRank(proficiency)
+		use.MP = [...]int{0, 10, 10, 10, 15, 15, 15, 15, 20, 20, 20}[use.Rank]
+	case 13:
+		use.Rank = ProfessionMagicRank(proficiency)
+		use.MP = [...]int{0, 30, 30, 40, 40, 60, 60, 70, 70, 80, 80}[use.Rank]
+	case 22, 23, 24, 38, 40, 51:
+	case 35, 36, 37, 59, 60, 61:
+		use.Self = true
+	case 66:
+		use.Self = true
+		magicRank := ProfessionMagicRank(proficiency)
+		use.MP = [...]int{0, 5, 5, 5, 5, 5, 10, 10, 10, 15, 20}[magicRank]
+		// Nature's ward uses the original whole proficiency for its effect.
+		use.Rank = min(100, proficiency/100)
+	case 21, 47:
+		use.Self = true
+		use.Rank = ProfessionMagicRank(proficiency)
+		if skill.ID == 47 {
+			break
+		}
+		switch {
+		case use.Rank >= 10:
+			use.MP = 50
+		case use.Rank >= 9:
+			use.MP = 40
+		case use.Rank >= 7:
+			use.MP = 30
+		case use.Rank >= 4:
+			use.MP = 20
+		default:
+			use.MP = 10
+		}
+	default:
+		return ProfessionSkillUse{}, false
+	}
+	return use, use.MP > 0 || skill.ID == 11
+}
+
+func (b *Battle) ValidProfessionTarget(f *Fighter, target int, use ProfessionSkillUse) bool {
+	switch use.TargetMode {
+	case data.MagicTargetAllOtherSide:
+		return target == 20+1-f.Side() && len(b.magicTargets(target, false)) != 0
+	case data.MagicTargetOneRow:
+		firstRow := 23 + f.Side()*2
+		return (target == firstRow || target == firstRow+1) && len(b.magicTargets(target, false)) != 0
+	default:
+		if target < 0 || target >= Slots || !b.F[target].Alive() {
+			return false
+		}
+		if use.Self {
+			return target == f.Slot
+		}
+		return b.F[target].Side() != f.Side()
+	}
+}
+
+func ProfessionMagicRank(proficiency int) int {
+	return min(10, max(1, (proficiency/100-1)/10+1))
+}
+
+// ProfessionAttackRank is the physical-skill table from PROFESSION_CHANGE_SKILL_LEVEL_A.
+// Proficiency is kept in hundredths and the original comparisons use whole percentages.
+func ProfessionAttackRank(proficiency int) int {
+	percent := proficiency / 100
+	if percent >= 100 {
+		return 10
+	}
+	return max(0, (percent-1)/10)
+}
+
+func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
+	if c.ProfessionSkill == nil {
+		return
+	}
+	skill := c.ProfessionSkill
+	if skill.ID == 3 || skill.ID == 13 {
+		if skill.ID == 13 && (c.Target < 0 || c.Target >= Slots || c.Target/SideOffset == f.Side()) ||
+			skill.ID == 3 && c.Target != 21-f.Side() {
+			return
+		}
+		f.professionCharge, f.professionChargeTurns = c, 1
+		if skill.ID == 3 {
+			f.professionChargeTurns = 2
+		}
+		if b.professionChargers == nil {
+			b.professionChargers = make(map[*Fighter]struct{})
+		}
+		b.professionChargers[f] = struct{}{}
+		f.showProfessionCharge(ev)
+		return
+	}
+	if skill.ID >= 7 && skill.ID <= 9 {
+		mode := data.MagicTargetAllOtherSide
+		if skill.ID == 9 {
+			mode = data.MagicTargetOneRow
+		}
+		if b.ValidProfessionTarget(f, c.Target, ProfessionSkillUse{TargetMode: mode}) {
+			b.useProfessionAreaMagic(f, c, mode, ev)
+		}
+		return
+	}
+	if c.Target < 0 || c.Target >= Slots {
+		return
+	}
+	target := b.F[c.Target]
+	if skill.ID == 11 {
+		if target == f {
+			b.useProfessionAttackMagic(f, target, c, ev)
+		}
+		return
+	}
+	if skill.ID == 1 || skill.ID == 6 || skill.ID == 10 || skill.ID == 12 {
+		if !target.Alive() {
+			target = b.pickTarget(f, c.Target)
+		}
+		if target.Alive() && target.Side() != f.Side() {
+			b.useProfessionAttackMagic(f, target, c, ev)
+		}
+		return
+	}
+	if !target.Alive() || target.hidden {
+		return
+	}
+	if professionWardSkill(skill.ID) {
+		if target == f {
+			b.useProfessionWard(f, c, ev)
+		}
+		return
+	}
+	if skill.ID == 21 || skill.ID == 35 || skill.ID == 36 || skill.ID == 37 || skill.ID == 47 {
+		if target == f {
+			b.useProfessionAssist(f, c, ev)
+		}
+		return
+	}
+	if target.Side() == f.Side() {
+		return
+	}
+	switch skill.ID {
+	case 22: // PROFESSION_BRUST
+		// The original modifies WORKFIXSTR, while this strike uses WORKATTACKPOWER.
+		// Restore the base here because Resolve uses FixAtk to rebuild the next turn.
+		base := f.FixAtk
+		f.FixAtk = base * (100 + c.ProfessionRank*3) / 100
+		e, _ := b.attackOnce(f, target, attackOpts{name: skill.Name}, false)
+		f.FixAtk = base
+		e.ActorMP = f.MP
+		*ev = append(*ev, e)
+	case 23: // PROFESSION_CHAIN_ATK
+		rank := c.ProfessionRank
+		if rank%10 != 0 {
+			rank++
+		}
+		followUp := b.randi(1, 100) <= rank*5+15
+		e, _ := b.attackOnce(f, target, attackOpts{name: skill.Name}, false)
+		e.ActorMP = f.MP
+		e.Combo = followUp && f.Alive() && target.Alive()
+		*ev = append(*ev, e)
+		if e.Combo {
+			b.attackSeq(f, c.Target, attackOpts{}, ev)
+		}
+	case 24: // PROFESSION_CHAIN_ATK_2
+		target.Absorb = max(0, target.Absorb-1)
+		target.Vanish = max(0, target.Vanish-1)
+		target.professionTrapTurns = 0
+		*ev = append(*ev, Event{Actor: f.Slot, Kind: Attack, Target: target.Slot, Guardian: -1,
+			Result: Feint, Combo: true, Skill: skill.Name, HP: target.HP, RideHP: target.rideHP(),
+			Status: target.Status(), ActorHP: f.HP, ActorMP: f.MP})
+		f.Atk = f.FixAtk * (100 + c.ProfessionRank*2) / 100
+		b.attackSeq(f, c.Target, attackOpts{}, ev)
+	case 38: // PROFESSION_SHIELD_ATTACK
+		if c.ProfessionRank != 10 {
+			f.Atk /= 2
+		}
+		e, _ := b.attackOnce(f, target, attackOpts{name: skill.Name}, false)
+		e.ActorMP = f.MP
+		*ev = append(*ev, e)
+		if (e.Result == Normal || e.Result == Critical) && skill.AttackSprite != 0 && strings.Contains(skill.Options, "晕") {
+			roll := b.randi(1, 100)
+			chance := magicNum(skill.Options, "成%", -1) + c.ProfessionRank*4
+			if roll < chance && target.Alive() && !target.hasBattleStatus() {
+				target.dizzy = max(1, magicNum(skill.Options, "回%", 1))
+			}
+		}
+	case 40: // PROFESSION_DEAD_ATTACK
+		if f.HP <= 10 {
+			*ev = append(*ev, Event{Actor: f.Slot, Kind: Magic, Target: f.Slot, Guardian: -1,
+				Result: MagicFail, Skill: skill.Name, HP: f.HP, Status: f.Status(), ActorMP: f.MP, RideHP: f.rideHP()})
+			return
+		}
+		before := f.HP
+		f.HP = before * (10 + 2*c.ProfessionRank) / 100
+		f.professionAimTurns, f.professionAimAmount = 1, 80+2*c.ProfessionRank
+		f.professionHit += f.professionAimAmount
+		f.showProfessionModifier(1, f.HP-before, ev)
+		e, _ := b.attackOnce(f, target, attackOpts{name: skill.Name}, false)
+		e.ActorMP = f.MP
+		*ev = append(*ev, e)
+	case 51: // PROFESSION_ATTACK_WEAK
+		if target.Pet || target.Enemy() {
+			f.Atk = f.Atk * (110 + c.ProfessionRank*2) / 100
+		}
+		loss := c.ProfessionRank + 10
+		f.Quick = f.FixQuick * (100 - loss) / 100
+		*ev = append(*ev, Event{Actor: f.Slot, Kind: StatChange, Target: f.Slot, Guardian: -1,
+			HP: f.HP, Status: f.Status(), Stat: 40, StatVal: -loss})
+		e, _ := b.attackOnce(f, target, attackOpts{name: skill.Name}, false)
+		e.ActorMP = f.MP
+		*ev = append(*ev, e)
+	}
+}
+
+func (f *Fighter) ProfessionCharging() bool {
+	return f.Alive() && f.professionChargeTurns > 0
+}
+
+func (f *Fighter) showProfessionCharge(ev *[]Event) {
+	*ev = append(*ev, Event{Actor: f.Slot, Target: -1, Guardian: -1, Kind: Charge,
+		HP: f.HP, Status: f.Status(), Skill: f.professionCharge.ProfessionSkill.Name, ActorMP: f.MP})
+}
+
+func (b *Battle) advanceProfessionCharge(f *Fighter, ev *[]Event) {
+	f.professionChargeTurns--
+	if f.professionChargeTurns > 0 {
+		f.showProfessionCharge(ev)
+		return
+	}
+	c := f.professionCharge
+	f.professionCharge = Command{}
+	delete(b.professionChargers, f)
+	if c.ProfessionSkill.ID == 3 {
+		b.useProfessionAreaMagic(f, c, data.MagicTargetAllOtherSide, ev)
+		return
+	}
+	target := b.F[c.Target]
+	if !target.Alive() {
+		target = b.pickTarget(f, c.Target)
+	}
+	if target.Alive() && target.Side() != f.Side() {
+		b.useProfessionAttackMagic(f, target, c, ev)
+	}
+}
+
+type professionModifier struct {
+	percent, turns int
+}
+
+const (
+	professionAttackMod = iota
+	professionDefenseMod
+	professionQuickMod
+)
+
+func (b *Battle) useProfessionAssist(f *Fighter, c Command, ev *[]Event) {
+	skill, rank := c.ProfessionSkill, c.ProfessionRank
+	e := Event{Actor: f.Slot, Target: f.Slot, Kind: Magic, Result: MagicHit, HP: f.HP,
+		Status: f.Status(), Guardian: -1, Skill: skill.Name, Effect: skill.AttackSprite, ActorMP: f.MP, RideHP: f.rideHP()}
+	if skill.ID == 21 && f.skillDuck > 0 {
+		e.Result = MagicFail
+		*ev = append(*ev, e)
+		return
+	}
+	*ev = append(*ev, e)
+	if skill.ID == 47 {
+		turns := 1
+		if rank >= 10 {
+			turns = 3
+		} else if rank >= 5 {
+			turns = 2
+		}
+		f.professionTrapTurns, f.professionTrapDamage = turns, 100+rank*30
+		return
+	}
+	if skill.ID == 37 {
+		// GMSV sets the removal amount and timer, but leaves WORKHITRIGHT alone here.
+		f.professionAimTurns, f.professionAimAmount = 2, 100
+		return
+	}
+	if skill.ID == 21 {
+		avoid := [...]int{0, 10, 10, 25, 25, 30, 45, 45, 50, 60, 70}[rank]
+		turns := 3
+		if rank >= 10 {
+			turns = 5
+		} else if rank >= 6 {
+			turns = 4
+		}
+		f.skillDuck, f.duckP, f.professionDuck = turns+1, avoid, true
+		f.showProfessionModifier(37, avoid, ev)
+		return
+	}
+	turns := 3
+	if rank >= 10 {
+		turns = 5
+	} else if rank >= 5 {
+		turns = 4
+	}
+	first, second := professionDefenseMod, professionAttackMod
+	a, d := -(rank*2 + 10), rank*2+20
+	displayA, displayD := a, d
+	if skill.ID == 36 {
+		first, second = professionQuickMod, professionDefenseMod
+		a, d = rank*2+10, rank*2+20
+		// GMSV stores a positive agility modifier and sends a negative popup.
+		displayA, displayD = -a, d
+	}
+	f.professionModifiers[first] = professionModifier{a, turns}
+	f.professionModifiers[second] = professionModifier{d, turns}
+	f.showProfessionModifier(38+first, displayA, ev)
+	f.showProfessionModifier(38+second, displayD, ev)
+}
+
+func (f *Fighter) showProfessionModifier(stat, value int, ev *[]Event) {
+	*ev = append(*ev, Event{Actor: f.Slot, Target: f.Slot, Kind: StatChange, HP: f.HP,
+		Status: f.Status(), Guardian: -1, Stat: stat, StatVal: value})
+}
+
+func (f *Fighter) applyProfessionModifiers() {
+	// ITEM_equipEffect derives each temporary bonus from unmodified defense.
+	for i, stat := range [...]*int{&f.Atk, &f.Def, &f.Quick} {
+		if mod := f.professionModifiers[i]; mod.turns > 0 {
+			*stat += f.FixDef * mod.percent / 100
+		}
+	}
+}
+
+func (f *Fighter) tickProfessionModifiers(ev *[]Event) {
+	if f.professionTrapTurns > 0 {
+		f.professionTrapTurns--
+	}
+	if f.professionAimTurns > 0 {
+		f.professionAimTurns--
+		if f.professionAimTurns == 0 {
+			f.professionHit -= f.professionAimAmount
+		}
+	}
+	for i, mod := range f.professionModifiers {
+		if mod.turns > 0 {
+			f.professionModifiers[i].turns--
+			if mod.turns == 1 {
+				f.showProfessionModifier(38+i, -mod.percent, ev)
+			}
+		}
+	}
+}
+
+// springProfessionTrap redirects the hit to the attacker. The outgoing damage
+// only determines whether it activates; damage and mounting use the trap owner's skill.
+func springProfessionTrap(attacker, defender *Fighter, ev *Event) {
+	defender.professionTrapTurns = 0
+	full := defender.professionTrapDamage
+	damage := full
+	if attacker.riding() {
+		mountDefense := attacker.Ride.Def
+		guard := attacker.Def + mountDefense
+		if guard == 0 {
+			// The reference divides by zero when the two working defences cancel.
+			mountDefense, guard = attacker.RiderDamageShare()
+		}
+		damage = full*mountDefense/guard + 1
+		pet := full - damage + 1
+		attacker.Ride.HP = max(0, min(attacker.Ride.MaxHP, attacker.Ride.HP-pet))
+		ev.PetDamage = max(0, pet)
+		ev.Fall = attacker.Ride.HP == 0
+		attacker.Ride.Fell = ev.Fall
+	}
+	overkill := max(0, damage-attacker.HP)
+	attacker.HP = max(0, min(attacker.MaxHP, attacker.HP-damage))
+	if attacker.status[StSleep] > 0 {
+		attacker.status[StSleep] = 0
+	}
+	if attacker.HP == 0 {
+		attacker.KilledBy, attacker.KilledRide = defender.Slot, defender.riding()
+		if attacker.Sprite != 101813 && attacker.Sprite != 101814 {
+			threshold := int(float64(attacker.MaxHP)*1.2 + 20)
+			attacker.ultimate += overkill
+			switch {
+			case full >= threshold:
+				ev.Fly = 2
+			case overkill > 0 && attacker.ultimate >= threshold:
+				ev.Fly = 1
+			}
+			if ev.Fly > 0 {
+				attacker.Flown, attacker.ultimate = true, 0
+			}
+		}
+	}
+	ev.Result, ev.Damage, ev.ActorHP = Trapped, max(0, damage), attacker.HP
+	ev.HP, ev.Status, ev.RideHP = defender.HP, defender.Status(), attacker.rideHP()
+}

@@ -41,6 +41,18 @@ type NPC struct {
 	Family  int             // .create 的 family=（CHAR_FMINDEX）：庄园的 NPC 是第几个村（1..4）
 }
 
+func showMapNPC(n NPC) bool {
+	if n.Sprite <= 0 || n.Type == "npcgen_warp" {
+		return false
+	}
+	if n.Function == "SignBoard" && (n.Floor == 1000 || n.Floor == 2000 || n.Floor == 3000 || n.Floor == 4000) {
+		if name, ok := strings.CutPrefix(n.Name, "竞技场前"); ok {
+			return !strings.HasPrefix(strings.TrimPrefix(name, "的"), "看板")
+		}
+	}
+	return true
+}
+
 // npcFunctions 是 npc/genout/npcgen.template（与 windowman 的 .template）中模板名到 functionset 的对应（只列出已实现对话的几种）。
 var npcFunctions = map[string]string{"npcgen_man": "TownPeople", "npcgen_signboard": "SignBoard",
 	"npcgen_winhealer": "WindowHealer", "npcgen_healer": "Healer", "npcgen_warpman": "WarpMan",
@@ -53,10 +65,10 @@ var npcFunctions = map[string]string{"npcgen_man": "TownPeople", "npcgen_signboa
 var Implemented = map[string]bool{"TownPeople": true, "SignBoard": true, "WindowHealer": true, "Healer": true, "WarpMan": true,
 	"Windowman": true, "SavePoint": true, "TimeMan": true, "ItemShop": true, "PoolItemShop": true, "Dengon": true, "Bankman": true,
 	"Charm": true, "LuckyMan": true, "Janken": true, "ExChangeMan": true, "NPCEnemy": true, "Quiz": true,
-	"ItemchangeMan": true, "Mic": true, "Action": true, "PetShop": true, "PetSkillShop": true, "Riderman": true, "Duelranking": true,
+	"ItemchangeMan": true, "Mic": true, "Action": true, "PetShop": true, "PetSkillShop": true, "NPC_FreePetSkill": true, "Riderman": true, "Duelranking": true,
 	"Familyman": true, "FmDengon": true, "FmLetter": true, "FmHealer": true,
 	"Bus": true, "Airplane": true, "ManorSman": true, "Scheduleman": true, "FMWarpMan": true, "FMPKMan": true, "FMPKCallMan": true,
-	"Transmigration": true}
+	"Transmigration": true, "welfare": true, "TrainingTransport": true}
 
 // loadTemplates 读 npc 目录下所有 .template（npctemplate.c）：模板名 → functionset。
 func loadTemplates(dir string) map[string]string {

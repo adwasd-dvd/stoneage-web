@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"sa/server/internal/data"
@@ -161,6 +162,7 @@ func (w *World) exMessage(p, n *entity, b string, evNo int, st exState) {
 func (w *World) exchangeReply(p, n *entity, win *npcWindow, button int, _ string) {
 	defer w.flushQuests(p)
 	if max(abs(n.x-p.x), abs(n.y-p.y)) > 2 {
+		p.refuseResidentNPC("离任务 NPC 太远，无法确认交换")
 		return
 	}
 	st := exState{key: win.cost, page: win.event}
@@ -252,6 +254,10 @@ func (w *World) exMsgDisp(p, n *entity, num int, st exState) {
 	out := func() {
 		if found {
 			w.exWindow(p, n, buttons, seq, text, st)
+			if seq == seqExReqMain || seq == seqExAccMain {
+				event, _ := data.ArgField(b, "EventNo")
+				p.window.questEvent = data.Atoi(event)
+			}
 		}
 	}
 	switch num {
@@ -327,9 +333,27 @@ func (w *World) exMsgDisp(p, n *entity, num int, st exState) {
 				return
 			}
 			w.exEndFlags(p, b, evNo)
+			// The Miranda deputy closes the recruiting event and hands
+			// over Dio. The captain's next dialog requires NOWEV=56.
+			if evNo == 56 && p.eventNow(67) && p.eventDone(67) &&
+				slices.Contains(n.npc.Args, "file:poru/mary06") {
+				p.clearEventNow(67)
+				p.setEventNow(56)
+			}
+			// Mary gives Kamei for event 68. Both the trainer and the
+			// captain use NOWEV=57 for the subsequent training and hand-in.
+			if evNo == 57 && p.eventNow(68) && p.eventDone(68) &&
+				slices.Contains(n.npc.Args, "file:poru/mary05") {
+				p.clearEventNow(68)
+				p.setEventNow(57)
+			}
 			if v, ok := data.ArgField(b, "Charm"); ok && p.char.Charm < 100 && evNo > 0 {
 				p.char.Charm = min(100, p.char.Charm+data.Atoi(v))
 				w.sendStatus(p)
+			}
+			if class, ok := data.ArgField(b, "PROFESSION"); ok && strings.TrimSpace(class) == "0" {
+				w.leaveProfession(p)
+				w.itemsChanged(p)
 			}
 			w.saveProgress(p)
 		}
@@ -361,12 +385,16 @@ func (w *World) exMsgDisp(p, n *entity, num int, st exState) {
 		w.saveProgress(p)
 		buttons = BtnYes
 	case exItemFull:
+		p.refuseResidentNPC("任务需要更多道具栏空位")
 		field("ItemFullMsg")
 	case exPetFull:
+		p.refuseResidentNPC("任务需要宠物栏空位")
 		field("PetFullMsg")
 	case exStoneFull:
+		p.refuseResidentNPC("领取石币会超过携带上限")
 		field("StoneFullMsg")
 	case exStoneLess:
+		p.refuseResidentNPC("石币不足，任务交换未通过")
 		field("StoneLessMsg")
 	case exCleanMain:
 		if field("CleanMainMsg"); found {
@@ -567,6 +595,8 @@ func (w *World) exFreeIf(p *entity, name string, n, flg int) bool {
 		return exCmp(n, lsSection(w.saHour()), flg)
 	case "TRANS": // _NPC_EXCHANGEMANTRANS
 		return exCmp(n, c.Trans, flg)
+	case "CLASS":
+		return exCmp(n, c.Profession, flg)
 	}
 	if strings.Contains(name, "reITEM") { // _ADD_reITEM：道具栏的空格数
 		return exCmp(n, w.freeBagSlots(p), flg)
@@ -710,6 +740,18 @@ func (w *World) exBagEntries(p *entity, id int) int {
 	return n
 }
 
+// exItemCount counts physical units, including item stacks, for native NPC
+// requirements such as the five ore pieces needed for a certificate.
+func (w *World) exItemCount(p *entity, id int) int {
+	n := 0
+	for i := data.EquipSlots; i < data.ItemSlots; i++ {
+		if it := p.inv[i]; it != nil && it.ID == id {
+			n += it.count()
+		}
+	}
+	return n
+}
+
 // exTake 从整个道具栏（照原版从第 0 格起，含装备）收走编号 id 的道具：all 时全部，否则 n 个（堆叠的按个数）。
 // 每收走一格说一次 say(道具名)。
 func (w *World) exTake(p *entity, id, n int, all bool, say func(string) string) bool {
@@ -806,7 +848,7 @@ func (w *World) exDelItems(p *entity, b, group string) bool {
 func (w *World) exRandItem(p *entity, spec string) bool {
 	ids := strings.Split(spec, ",")
 	def := w.game.Items[data.Atoi(ids[w.rnd.IntN(len(ids))])]
-	if def == nil || w.addItem(p.inv, w.newItem(def)) < 0 {
+	if def == nil || w.addItem(p.inv, residentExchangeItem(w, p, def)) < 0 {
 		return false
 	}
 	w.sysMsg(p, "收下了"+def.Name, colorWhite)
@@ -822,7 +864,7 @@ func (w *World) exAddItems(p *entity, spec string) (ok, changed bool) {
 		}
 		for j := 0; j < n; j++ {
 			def := w.game.Items[data.Atoi(id)]
-			if def == nil || w.addItem(p.inv, w.newItem(def)) < 0 {
+			if def == nil || w.addItem(p.inv, residentExchangeItem(w, p, def)) < 0 {
 				return false, changed
 			}
 			w.sysMsg(p, "拿到"+def.Name+"。", colorWhite)
@@ -838,6 +880,7 @@ func (w *World) exAddItems(p *entity, spec string) (ok, changed bool) {
 func (w *World) exEventAdd(p, n *entity, mode int, st exState) bool {
 	_, b, _, g, ok := w.exSelect(p, n, st.key)
 	if !ok {
+		p.refuseResidentNPC("确认委托时，NPC 要求未满足")
 		return false
 	}
 	group := exGroup(b, g)
@@ -910,6 +953,7 @@ func (w *World) exEventAdd(p, n *entity, mode int, st exState) bool {
 func (w *World) exAcceptDel(p, n *entity, st exState) bool {
 	_, b, _, g, ok := w.exSelect(p, n, st.key)
 	if !ok {
+		p.refuseResidentNPC("确认交换时，NPC 要求未满足")
 		return false
 	}
 	group := exGroup(b, g)

@@ -1,0 +1,211 @@
+package world
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/data"
+)
+
+func TestResidentQuestChoiceValuesRelevantPetAndTime(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingVillage, 91, 90)
+		ref := residentPetReferences["布鲁顿"]
+		if ref.Growth[1] < 2 || !strings.Contains(ref.Where, "五兄弟") {
+			t.Errorf("wrong public reference: %+v", ref)
+		}
+		plan := activities.Plan{ID: "five-brothers", Title: "五兄弟之谜", Reward: activities.Reward{
+			Pets: []string{"布鲁顿"}, Minutes: 15,
+		}}
+		state := residentDecisionState{Level: 54, HP: 100, PetHP: 100}
+		step := activities.Step{Target: activities.Route{At: activities.Point{e.x, e.y}}}
+		need := w.residentQuestOpportunity(e, plan, step, state)
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Name, pet.Level = "布鲁顿", 54
+		state.PetLevel = pet.Level
+		redundant := w.residentQuestOpportunity(e, plan, step, state)
+		step.Phase = "submit"
+		ready := w.residentQuestOpportunity(e, plan, step, state)
+		if need.value <= redundant.value || ready.value <= redundant.value ||
+			!strings.Contains(need.reason, "布鲁顿") || !strings.Contains(need.reason, "分钟") || strings.Contains(need.reason, w.game.Items[0].Name) {
+			t.Errorf("expected relevance and remaining time to affect the decision: %+v %+v %+v", need, redundant, ready)
+		}
+	})
+}
+
+func TestResidentRewardUsesARealBuybackQuoteForSpareGear(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingVillage, 91, 90)
+		e.char.Level = 80
+		state := residentDecisionState{Reserve: 120}
+		for _, def := range g.Items {
+			slot := data.EquipSlot(def.Type)
+			if slot < 0 || slot == data.SlotDeco1 || !def.CanPetMail || def.MagicID >= 0 || def.UseFunc != "" ||
+				def.AttachFunc != "" || def.DetachFunc != "" || w.residentBuybackQuote(e, def) <= 0 {
+				continue
+			}
+			original := e.inv[slot]
+			e.inv[slot] = w.newItem(def)
+			e.inv[slot].Mods[data.ModDef] = 500
+			value, detail := w.residentRewardGearValue(e, def, state)
+			e.inv[slot] = original
+			if value <= 0 || !strings.Contains(detail, "收购报价") {
+				t.Errorf("an NPC quote should value redundant gear %s: %g %s", def.Name, value, detail)
+			}
+			return
+		}
+		t.Error("the native village should have a buyer for at least one ordinary equipment item")
+	})
+}
+
+func TestResidentScriptRecordsActualRewardsAndSpentGold(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingVillage, 91, 90)
+		now := w.now()
+		w.now = func() time.Time { return now }
+		e.char.Gold = 1000
+		program := &activities.Script{ID: "rewarded-flow", Title: "奖励实测", Category: "任务"}
+		w.startResidentScript(e, program)
+		now = now.Add(2 * time.Minute)
+		e.char.Gold -= 65
+		ok, _ := w.exAddItems(e, "1206")
+		if !ok {
+			t.Error("expected real reward delivery")
+			return
+		}
+		w.finishResidentScript(e, "试跑结束", true)
+		o := p.resident.scriptExperience[program.ID]
+		if !o.Useful || o.Gold != -65 || o.Seconds != 120 || !slices.Contains(o.ItemIDs, 1206) {
+			t.Errorf("did not reflect the run's realized cost and reward: %+v", o)
+		}
+		w.startResidentScript(e, program)
+		w.placeOnFloor(e, fishingElderHouse, 18, 18, 0)
+		w.finishResidentScript(e, "只换了地图", true)
+		if p.resident.scriptExperience[program.ID].Useful {
+			t.Error("a quest should not look profitable simply because it changed maps")
+		}
+	})
+}
+
+func TestResidentPicksLessCostlyScriptForSameMeasuredReward(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingVillage, 91, 90)
+		e.char.Level = 30
+		e.char.MP = 100
+		e.char.Gold = 3000
+		now := w.now()
+		w.now = func() time.Time { return now }
+		costly := &activities.Script{ID: "a-costly", Title: "交材料路线", Category: "任务"}
+		cheap := &activities.Script{ID: "z-cheap", Title: "直接领路线", Category: "任务"}
+		at := activities.Point{e.x, e.y}
+		w.aiActors.scriptStarts[e.floor] = []residentScriptEntry{{program: costly, anchor: at, trial: true}, {program: cheap, anchor: at, trial: true}}
+		original := *e.inv
+		e.inv[9] = w.newItem(game.Items[11881])
+		w.startResidentScript(e, costly)
+		now = now.Add(2 * time.Minute)
+		e.inv[9] = nil
+		if ok, _ := w.exAddItems(e, "1206"); !ok {
+			t.Error("could not grant the native reward")
+			return
+		}
+		w.finishResidentScript(e, "交付结束", true)
+		if o := p.resident.scriptExperience[costly.ID]; o.InputValue <= 0 {
+			t.Error("removed material must appear as the cost of the script")
+		}
+		*e.inv = original
+		w.startResidentScript(e, cheap)
+		now = now.Add(2 * time.Minute)
+		w.exAddItems(e, "1206")
+		w.finishResidentScript(e, "交付结束", true)
+		*e.inv = original
+		now = now.Add(21 * time.Minute)
+		if best, _ := w.residentScriptOffer(e, w.residentDecisionState(e)); best != cheap {
+			t.Errorf("expected cheaper route for the same measured reward, got %+v", best)
+		}
+	})
+}
+
+func TestResidentTransportRequiresAReachableQuestAtArrival(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingVillage, 91, 90)
+		e.char.Level, e.char.MP, e.char.Gold = 42, 100, 15000
+		def := &data.ItemDef{ID: 900001, Name: "卡鲁它那羽毛", UseFunc: "ITEM_useWarp", Argument: "0 4000 71 98"}
+		game.Items[def.ID] = def
+		e.inv[data.EquipSlots] = w.newItem(def)
+		program := &activities.Script{ID: "test-ferry", Title: "渔村-卡鲁它那", Category: "任务",
+			Purpose: "从渔村前往卡鲁它那。", StartFeather: 4000, Code: [][]string{{"delay", "2000"}}}
+		at := activities.Point{65, 58}
+		w.aiActors.scripts = map[string]*activities.Script{program.ID: program}
+		w.aiActors.scriptStarts[e.floor] = []residentScriptEntry{{program: program, anchor: at, trial: true}}
+		if offer, _ := w.residentScriptOffer(e, w.residentDecisionState(e)); offer != nil {
+			t.Error("a transport script without a task at its destination must not be selected")
+		}
+		e.setEventNow(6)
+		if offer, _ := w.residentScriptOffer(e, w.residentDecisionState(e)); offer != program {
+			t.Fatal("the resident should consider a useful script at a walkable village entrance")
+		}
+		now := w.now()
+		w.now = func() time.Time { return now }
+		bid := residentBid{Goal: "script", Script: program.ID}
+		if !w.runResidentScoredAction(e, bid) || p.resident.script != nil {
+			t.Fatal("a resident must walk to the entrance before starting the script")
+		}
+		for range 60 {
+			if p.resident.script != nil {
+				break
+			}
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			if !w.runResidentScoredAction(e, bid) {
+				break
+			}
+		}
+		if max(abs(e.x-at[0]), abs(e.y-at[1])) > residentScriptStartRadius ||
+			p.resident.script == nil || p.resident.script.travelQuest != "goaya" {
+			t.Error("the needed shell task should make the existing feather worth using")
+			return
+		}
+		w.placeOnFloor(e, 4000, 71, 98, 0)
+		w.finishResidentScript(e, "抵达", true)
+		if selected := residentSelectedBid(p.resident.intent); selected.Goal != "quest" || selected.Quest != "goaya" {
+			t.Errorf("arrival left no task to continue: %+v", selected)
+		}
+	})
+}

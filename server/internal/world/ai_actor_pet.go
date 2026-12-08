@@ -1,6 +1,11 @@
 package world
 
-import "sa/server/internal/data"
+import (
+	"time"
+
+	"sa/server/internal/data"
+	"sa/server/internal/store"
+)
 
 // Simulated players can display their active battle pet while walking. The
 // visible entity is not a dropped pet; its owner retains the pet in the bag.
@@ -8,13 +13,13 @@ func (e *entity) isAIActorPet() bool {
 	return e.kind == "pet" && e.ground == nil
 }
 
-func chooseAIActorBattlePet(bag *petBag) {
+func chooseAIActorBattlePet(bag *petBag, keepMarefia bool) {
 	available := func(i int) bool {
 		if i < 0 || i >= PetSlots || i == bag.Ride {
 			return false
 		}
 		p := bag.Pets[i]
-		return p != nil && !p.Away && p.HP > 0
+		return p != nil && p.CommissionID == 0 && !p.Away && p.HP > 0 && (!keepMarefia || !residentKeepsMarefia(p))
 	}
 	if available(bag.Battle) {
 		return
@@ -25,6 +30,24 @@ func chooseAIActorBattlePet(bag *petBag) {
 			bag.Battle = i
 			return
 		}
+	}
+}
+
+func (w *World) restoreResidentPetHealth(char store.Character, bag *petBag) {
+	e := &entity{char: char, inv: parseInventory(char.Items), pets: bag}
+	restore := func(p *Pet) {
+		if p == nil || p.Away {
+			return
+		}
+		p.HP = w.petMaxHP(p)
+		p.VariableAI = 0
+		p.addVariableAI((100 - w.petLoyalty(e, p)) * 100)
+	}
+	for _, p := range bag.Pets {
+		restore(p)
+	}
+	for _, p := range bag.Pool {
+		restore(p)
 	}
 }
 
@@ -40,11 +63,11 @@ func (w *World) syncAIActorPet(e *entity) {
 	if p == nil {
 		return
 	}
-	if e.fight != nil || w.floors[e.floor][e.id] != e {
+	if p.resident != nil || e.fight != nil || w.floors[e.floor][e.id] != e {
 		w.removeAIActorPet(e)
 		return
 	}
-	chooseAIActorBattlePet(e.pets)
+	chooseAIActorBattlePet(e.pets, p.resident != nil)
 	if e.pets.Battle < 0 {
 		w.removeAIActorPet(e)
 		return
@@ -90,7 +113,7 @@ func (w *World) stepAIActorPet(e *entity) {
 func (w *World) initializeAIActorPetCare(profile *aiActorProfile, bag *petBag, withMount bool) {
 	profile.char.Charm = min(100, profile.char.Charm+data.InitialCharm)
 	e := &entity{char: profile.char, inv: parseInventory(profile.char.Items), pets: bag}
-	chooseAIActorBattlePet(bag)
+	chooseAIActorBattlePet(bag, profile.resident != nil)
 	if i := bag.Battle; i >= 0 {
 		if p := bag.Pets[i]; w.petLoyalty(e, p) < 85 {
 			p.addVariableAI((85 - w.petLoyalty(e, p)) * 100)
@@ -108,6 +131,7 @@ func (w *World) initializeAIActorPetCare(profile *aiActorProfile, bag *petBag, w
 			if slot, enemyID := bag.free(), w.aiActorMountEnemy(e); slot >= 0 && enemyID > 0 {
 				chosen = parsePets(w.StarterPetBag(enemyID, profile.char.ID)).Pets[0]
 				bag.Pets[slot] = chosen
+				w.recordAIProfile(profile, "初始配置", "发放测试骑宠 "+chosen.Name)
 			}
 		}
 		if chosen != nil {
@@ -138,31 +162,110 @@ func (w *World) maintainAIActorMount(e *entity) {
 	if w.game.Ride == nil || e.busy() {
 		return
 	}
-	chooseAIActorBattlePet(e.pets)
+	keepMarefia := e.aiActor.resident != nil
+	if !keepMarefia || !w.aiActors.adaptiveTraining {
+		chooseAIActorBattlePet(e.pets, keepMarefia)
+	}
 	canRide := func(p *Pet) bool {
-		return p != nil && !p.Away && p.HP*10 >= w.petMaxHP(p)*3 && e.char.Pig <= 0 && w.rideInfo(e, p) == "ok"
+		return p != nil && p.CommissionID == 0 && !p.Away && (!keepMarefia || !residentKeepsMarefia(p)) &&
+			p.HP*10 >= w.petMaxHP(p)*3 && e.char.Pig <= 0 && w.rideInfo(e, p) == "ok"
 	}
 	dismounted := false
-	if slot := e.pets.Ride; slot >= 0 {
-		if e.pets.Battle >= 0 && canRide(e.pets.Pets[slot]) {
-			return
-		}
-		w.dismount(e)
-		dismounted = true
-		chooseAIActorBattlePet(e.pets)
-	}
-	best := -1
-	if e.pets.Battle >= 0 {
-		for i, pet := range e.pets.Pets {
-			if i != e.pets.Battle && canRide(pet) &&
-				(best < 0 || pet.Dex > e.pets.Pets[best].Dex) {
-				best = i
+	current := e.pets.Ride
+	if current >= 0 {
+		if e.pets.Battle >= 0 && canRide(e.pets.Pets[current]) {
+			if !keepMarefia || !w.aiActors.adaptiveTraining {
+				return
+			}
+			r, now := e.aiActor.resident, w.now()
+			if now.Before(r.nextMountReview) {
+				return
+			}
+			r.nextMountReview = now.Add(30 * time.Second)
+		} else {
+			w.dismount(e)
+			dismounted = true
+			current = -1
+			if !keepMarefia || !w.aiActors.adaptiveTraining {
+				chooseAIActorBattlePet(e.pets, keepMarefia)
 			}
 		}
 	}
+	best, mountValue := -1, 0
+	if keepMarefia {
+		mountValue = w.residentMountValue(e, nil)
+	}
+	baseline := mountValue
+	if current >= 0 {
+		baseline = w.residentMountValue(e, e.pets.Pets[current])
+		// Keep the current assignment when the estimated difference is small.
+		if mountValue*100 < baseline*108 {
+			best, mountValue = current, baseline
+		}
+	}
+	if e.pets.Battle >= 0 {
+		for i, pet := range e.pets.Pets {
+			if i == current || i == e.pets.Battle || !canRide(pet) {
+				continue
+			}
+			value := pet.Dex
+			if keepMarefia {
+				value = w.residentMountValue(e, pet)
+				if current >= 0 && value*100 < baseline*108 {
+					continue
+				}
+			}
+			if !keepMarefia && best < 0 || value > mountValue {
+				best, mountValue = i, value
+			}
+		}
+	}
+	if current >= 0 && best == current {
+		return
+	}
+	if current >= 0 && best < 0 {
+		w.dismount(e)
+		w.petsChanged(e)
+		w.recordAIProfile(e.aiActor, "骑乘", "比较原生攻防敏和剩余分伤续航后改为步战")
+		return
+	}
 	if best >= 0 {
 		w.setMountedPet(e, best)
+		if keepMarefia {
+			w.recordResidentMountBuild(e)
+		}
+	} else if keepMarefia && w.tryResidentMountWithBackup(e, canRide) {
+		return
 	} else if dismounted {
 		w.petsChanged(e)
 	}
+}
+
+func (w *World) tryResidentMountWithBackup(e *entity, canRide func(*Pet) bool) bool {
+	active := e.pets.Battle
+	mount := w.petAt(e, active)
+	if !canRide(mount) {
+		return false
+	}
+	if w.residentMountValue(e, mount) <= w.residentMountValue(e, nil) {
+		return false
+	}
+	best, backup := 0, -1
+	for i, pet := range e.pets.Pets {
+		if i == active || !w.residentBattlePetAvailable(e, i) ||
+			pet.HP*2 < w.petMaxHP(pet) || w.petLoyalty(e, pet) < 70 {
+			continue
+		}
+		if score := w.residentBattlePetValue(e, pet); score > best {
+			best, backup = score, i
+		}
+	}
+	if backup < 0 || best*100 < w.residentBattlePetValue(e, mount)*65 {
+		return false
+	}
+	e.pets.Battle = backup
+	w.recordAIProfile(e.aiActor, "骑乘", "骑上"+mount.displayName()+"，由"+e.pets.Pets[backup].displayName()+"出战")
+	w.setMountedPet(e, active)
+	w.recordResidentMountBuild(e)
+	return true
 }

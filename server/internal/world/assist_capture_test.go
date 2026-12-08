@@ -1,0 +1,196 @@
+package world
+
+import (
+	"math/rand/v2"
+	"testing"
+	"time"
+
+	"sa/server/internal/battle"
+	"sa/server/internal/proto"
+)
+
+func TestPlayerAssistCaptureFromVillage(t *testing.T) {
+	for _, tc := range []struct {
+		id, name    string
+		floor, x, y int
+	}{
+		{"capture:191", "贝鲁卡", 3300, 43, 67},
+		{"capture:192", "贝鲁伊卡", 3300, 43, 67},
+		{"capture:193", "格鲁西斯", 5000, 28, 34},
+		{"capture:92", "扬奇洛斯", 5100, 50, 38},
+		{"capture:94", "邦奇诺", 5100, 50, 38},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, db, game := setup(t)
+			startX, startY := -1, -1
+			for _, offset := range MOVE {
+				x, y := tc.x+offset[0], tc.y+offset[1]
+				if _, warp := game.WarpAt(tc.floor, x, y); !warp && game.Tiles.Walkable(game.Floors[tc.floor], x, y) {
+					startX, startY = x, y
+					break
+				}
+			}
+			if startX < 0 {
+				t.Fatal("no walkable tile next to the village exit")
+			}
+			c := newChar(t, db, "catalogue-capture", tc.floor, startX, startY)
+			client := &fakeClient{}
+			w.Enter(c, client)
+			id := int(c.ID)
+			w.Do(func() {
+				e := w.players[id]
+				e.char.Level, e.char.Charm, e.char.HP = 120, 100, -1
+				e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 350, 100, 200, 100
+				// Forward only the native encounter at the verified waypoint.
+				w.Rules.EncounterRate = 0.000001
+			})
+			w.AssistCatalog(id)
+			list, ok := find[*proto.AssistCatalog](client.take())
+			if !ok {
+				t.Fatal("the server did not send a script catalogue")
+			}
+			found := false
+			var listed proto.AssistScript
+			for _, entry := range list.Scripts {
+				if entry.ID == tc.id {
+					listed = entry
+					found = entry.Title == "捕捉 Lv.1 "+tc.name && entry.Native && entry.Category == "抓宠" && entry.Reason == ""
+				}
+			}
+			if !found {
+				w.Do(func() {
+					e := w.players[id]
+					t.Logf("character floor %d (%d,%d), entry %+v", e.floor, e.x, e.y, listed)
+				})
+				t.Fatal("the native capture should be available at its village")
+			}
+			w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "start"})
+			w.Do(func() {
+				e := w.players[id]
+				now, clock := w.now(), w.now
+				defer func() { w.now = clock }()
+				w.now = func() time.Time { return now }
+				for range 1500 {
+					task := e.assistTask
+					if task == nil || task.state != "running" || !task.capture.startedAt.IsZero() {
+						break
+					}
+					now = now.Add(time.Second)
+					w.tickPlayerAssistTasks()
+				}
+				task := e.assistTask
+				area := game.Battle.AreaAt(e.floor, e.x, e.y)
+				if task == nil || task.state != "running" || task.capture.startedAt.IsZero() ||
+					area == nil || area.Index != task.capture.spot.area {
+					t.Errorf("failed to reach the native area from the village: floor=%d x=%d y=%d task=%+v", e.floor, e.x, e.y, task)
+					return
+				}
+				// Find a reproducible native rare spawn without replacing the enemy table.
+				seedFound := false
+				for seed := uint64(1); seed <= 10000 && !seedFound; seed++ {
+					rng := rand.New(rand.NewPCG(seed, 17))
+					for _, spec := range battle.PickEnemies(game.Battle, area, rng, func(n int) bool { return w.hasItem(e, n) }) {
+						if spec.Temp.TempNo == task.capture.spot.temp && spec.Level == 1 {
+							w.rnd, seedFound = rand.New(rand.NewPCG(seed, 17)), true
+							break
+						}
+					}
+				}
+				if !seedFound {
+					t.Error("native group selection never produced the requested baby")
+					return
+				}
+				client.take()
+				now = now.Add(11 * time.Second)
+				w.tickPlayerAssistTasks()
+				start, sent := find[*proto.BattleStart](client.take())
+				if e.fight == nil || e.fight.room.practiceArea != area || !sent || start.AssistCapture != tc.name {
+					t.Error("the stationary hunt must start a native capture battle for the requested pet")
+					return
+				}
+				for range 25 {
+					ft := e.fight
+					if ft == nil {
+						break
+					}
+					var baby, other *battle.Fighter
+					for _, foe := range ft.b.F {
+						if !foe.Alive() || !foe.Enemy() {
+							continue
+						}
+						if foe.Seed.TempNo == task.capture.spot.temp && foe.Level == 1 && baby == nil {
+							baby = foe
+						} else {
+							other = foe
+						}
+					}
+					switch {
+					case task.capture.caught:
+						ft.cmd = &battle.Command{Kind: battle.Escape}
+					case other != nil:
+						ft.cmd = &battle.Command{Kind: battle.Attack, Target: other.Slot}
+					case baby != nil:
+						ft.cmd = &battle.Command{Kind: battle.Capture, Target: baby.Slot}
+					default:
+						t.Error("the generated target disappeared")
+						return
+					}
+					w.tryResolve(ft.room)
+					now = now.Add(time.Second)
+				}
+				pet := e.pets.Pets[0]
+				if e.assistTask != nil || e.fight != nil || pet == nil || pet.GetLevel != 1 ||
+					pet.TempNo != task.capture.spot.temp {
+					t.Errorf("expected the newly captured baby to remain in the roster and stop the hunt; pet=%+v", pet)
+				}
+				status, sent := find[*proto.AssistTaskStatus](client.take())
+				if !sent || status.State != "done" || status.ID != tc.id {
+					t.Errorf("expected a native completion receipt, got %+v", status)
+				}
+				now = now.Add(15 * time.Second)
+				w.tickPlayerAssistTasks()
+				if e.fight != nil {
+					t.Error("a completed capture script must not start another encounter")
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("a native capture tick panicked")
+			}
+		})
+	}
+}
+
+func TestPlayerAssistCaptureResumesAfterSearchWindow(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "catalogue-hunt-window", 200, 432, 630)
+	w.Enter(c, &fakeClient{})
+	id := int(c.ID)
+	w.Do(func() {
+		w.Rules.EncounterRate = 1
+		w.players[id].char.Level, w.players[id].char.HP = 30, -1
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: "capture:191", Action: "start"})
+	w.Do(func() {
+		e := w.players[id]
+		now, clock := w.now(), w.now
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		w.tickPlayerAssistTasks()
+		now = now.Add(playerCaptureSearchTime)
+		w.tickPlayerAssistTasks()
+		if e.fight != nil || e.assistTask == nil || e.assistTask.state != "paused" {
+			t.Error("a hunt must pause without initiating another fight at the search limit")
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: "capture:191", Action: "resume"})
+	w.Do(func() {
+		e := w.players[id]
+		w.tickPlayerAssistTasks()
+		if e.assistTask == nil || e.assistTask.state != "running" || e.assistTask.capture.startedAt.IsZero() || e.fight != nil {
+			t.Fatal("resuming should start another search window at the existing encounter point")
+		}
+	})
+}

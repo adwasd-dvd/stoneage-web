@@ -1,0 +1,86 @@
+package world
+
+import (
+	"fmt"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/data"
+)
+
+const caveDepartureFeather = "cave-departure-feather"
+
+func playerCaveCanDepart(e *entity, plan activities.Plan) bool {
+	switch plan.ID {
+	case "genou-cave":
+		return !e.eventNow(plan.Event) && !e.eventDone(plan.Event) && !e.eventDone(plan.RepeatTripAfter)
+	case "shinku-cave":
+		return !e.eventNow(plan.Event) && !e.eventDone(plan.Event)
+	case "five-brothers":
+		return !e.eventNow(28) && !e.eventDone(28) && !e.eventNow(plan.Event) && !e.eventDone(plan.Event)
+	}
+	return false
+}
+
+func (w *World) playerAtCaveDeparture(e *entity) bool {
+	switch e.floor {
+	case 1000, 2000, 3000, 4000, 1006, 2006, 3006, 4006:
+		return true
+	}
+	return e.floor == w.elderPos(e).Floor
+}
+
+func (w *World) playerActivityStep(e *entity, plan activities.Plan) (activities.Step, bool) {
+	step, ok := w.nativeActivityStep(e, plan)
+	if ok || !playerCaveCanDepart(e, plan) || !w.playerAtCaveDeparture(e) ||
+		e.floor == plan.StartFeather || e.char.Level < plan.Level || !plan.EntryReady(e.eventDone) {
+		return step, ok
+	}
+	destination := w.assistFloorName(plan.StartFeather)
+	step = activities.Step{Plan: plan.Title, Phase: "accept", Task: "使用背包里的羽毛前往" + destination,
+		Target: activities.Route{Floor: e.floor, To: plan.StartFeather, Action: caveDepartureFeather}}
+	if e.party != nil {
+		step.Blocked = "请单独行动后再使用任务羽毛"
+		return step, true
+	}
+	if plan.ID == "five-brothers" && e.pets.freeCount() < plan.PetSlots {
+		step.Blocked = "请先留出一个宠物栏空位领取黄人龙"
+		return step, true
+	}
+	var departures int
+	for _, item := range e.inv[data.EquipSlots:] {
+		if playerFeatherFits(e, w.itemDef(item), plan.StartFeather) {
+			departures += item.count()
+		}
+	}
+	required := 1
+	if plan.RepeatTripAfter > 0 && !e.eventNow(plan.RepeatTripAfter) {
+		required = 2
+	}
+	if departures < required {
+		step.Blocked = fmt.Sprintf("请先准备 %d 枚前往%s的精灵羽毛", required, destination)
+		return step, true
+	}
+	for _, floor := range plan.EntryFeathers {
+		if _, item := w.playerHeldFeather(e, floor); item == nil {
+			step.Blocked = "请先准备前往" + w.assistFloorName(floor) + "的精灵羽毛"
+			break
+		}
+	}
+	return step, true
+}
+
+func (w *World) usePlayerCaveDeparture(e *entity, task *playerAssistTask, destination int) {
+	if !task.confirmCaveFeather {
+		w.pausePlayerAssistTask(e, "请确认使用任务羽毛，或自行到达入口后继续")
+		return
+	}
+	slot, item := w.playerHeldFeather(e, destination)
+	if item == nil {
+		w.pausePlayerAssistTask(e, "缺少前往"+w.assistFloorName(destination)+"的精灵羽毛")
+		return
+	}
+	w.useWarp(e, slot, w.itemDef(item))
+	if e.floor != destination {
+		w.pausePlayerAssistTask(e, "原生羽毛未能到达预定地点")
+	}
+}

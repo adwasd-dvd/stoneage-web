@@ -2,6 +2,7 @@ package world
 
 import (
 	"context"
+	"encoding/json"
 	"strconv"
 	"testing"
 	"time"
@@ -9,6 +10,67 @@ import (
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
 )
+
+func TestResidentCanTrainAtZeroMPWithoutRepeatedRetreats(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingOutskirts, 156, 628)
+		e.inv = &inventory{}
+		e.char.HP, e.char.MP = -1, 0
+		p.resident.criticalSince = w.now().Add(-3 * time.Minute)
+		w.prepareAIResident(e)
+		if p.resident.returning || !p.resident.criticalSince.IsZero() {
+			t.Error("a healthy resident with zero MP was sent to rest again")
+		}
+		e.char.HP = 1
+		p.resident.criticalSince = w.now().Add(-3 * time.Minute)
+		w.prepareAIResident(e)
+		if !p.resident.returning {
+			t.Error("a resident with sustained critical HP should still return")
+		}
+	})
+}
+
+func TestAIResidentsPlayOnRegularWorldClock(t *testing.T) {
+	w, db, _ := setup(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
+	defer cancel()
+	w.Do(func() {
+		if err := w.LoadAIActors(ctx, 1, 2); err != nil {
+			t.Error(err)
+		}
+		w.EnableAIResidentExpeditions()
+	})
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			t.Fatal("resident did not walk from the elder house into the village and save")
+		case <-ticker.C:
+			raw, err := db.GetKV(ctx, "ai-player:v1:1:reef")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if raw == "" {
+				continue
+			}
+			var saved aiActorSave
+			if err := json.Unmarshal([]byte(raw), &saved); err != nil {
+				t.Fatal(err)
+			}
+			if saved.Floor == fishingVillage && saved.Mount != nil {
+				return
+			}
+		}
+	}
+}
 
 func TestAIResidentsWalkFishingVillageCircuitWithoutPlayers(t *testing.T) {
 	for _, count := range []int{2, MaxAIResidents} {

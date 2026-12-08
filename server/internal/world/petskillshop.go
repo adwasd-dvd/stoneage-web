@@ -20,7 +20,14 @@ func (w *World) petSkillShopList(n *entity) []*data.Skill {
 	list, _ := data.ArgField(n.npc.Arg, "pet_skill")
 	var out []*data.Skill
 	for _, id := range strings.Split(list, ",") {
-		if s := w.game.Battle.Skills[data.Atoi(id)]; strings.TrimSpace(id) != "" && s != nil {
+		if strings.TrimSpace(id) == "" {
+			continue
+		}
+		s := w.game.Battle.Skills[data.Atoi(id)]
+		if n.npc.Function == "NPC_FreePetSkill" {
+			s = w.game.SpecialTrainingSkill(n.floor, data.Atoi(id))
+		}
+		if s != nil && !s.Unlisted {
 			out = append(out, s)
 		}
 	}
@@ -45,6 +52,10 @@ func (w *World) petSkillShopOpen(p, n *entity) {
 }
 
 func (w *World) petSkillShopWindow(p, n *entity) {
+	w.sendPetSkillShopWindow(p, n, seqPetSkillShop)
+}
+
+func (w *World) sendPetSkillShopWindow(p, n *entity, seq int) {
 	msg, ok := data.ArgField(n.npc.Arg, "main_msg")
 	if !ok {
 		return
@@ -55,33 +66,47 @@ func (w *World) petSkillShopWindow(p, n *entity) {
 	for _, s := range w.petSkillShopList(n) {
 		fmt.Fprintf(&sb, "|%s|%d|%s", s.Name, int(float64(s.Price)*rate), s.Comment)
 	}
-	w.sendWindow(p, n, "petskillshop", 0, seqPetSkillShop, sb.String())
+	w.sendWindow(p, n, "petskillshop", 0, seq, sb.String())
 }
 
 // petSkillShopReply 是 NPC_PetSkillShopWindowTalked：换掉宠物的第 slot 格技能，收技能价格 × skill_rate。
-// 离 NPC 超过 2 格、战斗中、钱不够都不处理；买完重新显示窗口。
+// 近距离交易，操作后同步实际余额与当前技能清单。
 func (w *World) petSkillShopReply(p, n *entity, text string) {
-	if max(abs(p.x-n.x), abs(p.y-n.y)) > 2 || p.fight != nil {
+	if chebyshev(p, n) > 2 || p.busy() {
 		return
 	}
+	s, pet, slot, cost := w.petSkillPurchase(p, n, text)
+	if s == nil {
+		w.sendInventory(p)
+		w.petSkillShopWindow(p, n)
+		return
+	}
+	w.teachPetSkill(p, pet, slot, s, cost)
+	w.petSkillShopWindow(p, n)
+}
+
+func (w *World) petSkillPurchase(p, n *entity, text string) (*data.Skill, *Pet, int, int) {
 	f := strings.Split(text, "|")
-	for len(f) < 4 {
-		f = append(f, "")
+	if len(f) < 3 {
+		return nil, nil, 0, 0
 	}
 	skill, petNo, slot := data.Atoi(f[0]), data.Atoi(f[1]), data.Atoi(f[2])-1
 	list := w.petSkillShopList(n)
 	pet := w.petAt(p, petNo-1)
-	if skill < 1 || skill > len(list) || pet == nil || slot < 0 || slot >= petSkillMax {
-		return
+	if skill < 1 || skill > len(list) || pet == nil || pet.Away || slot < 0 || slot >= petSkillMax {
+		return nil, nil, 0, 0
 	}
 	s := list[skill-1]
 	cost := int(float64(s.Price) * petSkillRate(n))
-	if p.char.Gold < cost {
-		return
+	if cost < 0 || p.char.Gold < cost {
+		return nil, nil, 0, 0
 	}
+	return s, pet, slot, cost
+}
+
+func (w *World) teachPetSkill(p *entity, pet *Pet, slot int, s *data.Skill, cost int) {
 	pet.Skills[slot] = s.ID // CHAR_setPetSkill
 	p.char.Gold -= cost
 	w.petsChanged(p)
 	w.sendInventory(p)
-	w.petSkillShopWindow(p, n)
 }

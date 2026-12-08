@@ -135,7 +135,7 @@ func (w *World) aiTradeContext(p, n *entity) string {
 	}
 	if b := policy.Bulk; b != nil && ordinaryAIShop(n) {
 		var stock []aiShopFact
-		for _, g := range w.shopGoods(n.npc.Arg) {
+		for _, g := range w.npcShopGoods(n) {
 			if g.price > 0 && g.fame <= 0 && (p.char.Trans > 0 || p.char.Level >= g.def.Level) {
 				stock = append(stock, aiShopFact{g.def.ID, g.def.Name, g.price})
 			}
@@ -192,7 +192,7 @@ func (w *World) aiBulkGood(p, n *entity, d aiDecision) (shopGood, int, bool) {
 		d.Discount < 1 || d.Discount > b.MaxDiscount {
 		return shopGood{}, 0, false
 	}
-	for _, g := range w.shopGoods(n.npc.Arg) {
+	for _, g := range w.npcShopGoods(n) {
 		if g.def.ID == d.ItemID && g.price > 1 && g.price <= 100000000 && g.fame <= 0 &&
 			(p.char.Trans > 0 || p.char.Level >= g.def.Level) {
 			return g, max(1, int(int64(g.price)*int64(100-d.Discount)/100)), true

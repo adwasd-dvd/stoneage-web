@@ -516,6 +516,12 @@ func (s *session) handleWorld(m proto.Message) {
 		w.GmCommand(id, m.Text)
 	case *proto.ReturnHome:
 		w.ReturnHome(id)
+	case *proto.AssistConfig:
+		w.ConfigureAssist(id, *m)
+	case *proto.AssistCatalogReq:
+		w.AssistCatalog(id)
+	case *proto.AssistTaskControl:
+		w.AssistTaskControl(id, *m)
 	case *proto.BattleCommand:
 		w.BattleCommand(id, m.Kind, m.Target, m.Item)
 	case *proto.BattlePetCommand:
@@ -566,6 +572,8 @@ func (s *session) handleWorld(m proto.Message) {
 		w.PetItemEquip(id, m.Pet, m.From, m.To)
 	case *proto.ItemUse:
 		w.ItemUse(id, m.Slot, m.Target)
+	case *proto.ProfessionFieldUse:
+		w.ProfessionFieldUse(id, m.Slot)
 	case *proto.MagicUse:
 		w.MagicUse(id, m.Slot, m.Target)
 	case *proto.ItemDrop:

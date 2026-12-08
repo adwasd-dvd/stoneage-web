@@ -15,7 +15,7 @@ type actorBrainRecorder chan loreRequest
 
 func (m actorBrainRecorder) Reply(_ context.Context, instructions, input string) (string, error) {
 	m <- loreRequest{instructions, input}
-	if strings.Contains(instructions, "goal 只能") {
+	if instructions == AIActorPlanPrompt {
 		return `{"goal":"train"}`, nil
 	}
 	return `{"reply":"我们一起打同一个目标。","tactic":"focus"}`, nil
@@ -77,6 +77,9 @@ func TestAIActorModelGoalAndOwnerTactics(t *testing.T) {
 	req := readRequest()
 	if !strings.Contains(req.input, "trainingAreaNearby") || !strings.Contains(req.input, profile.char.Name) {
 		t.Fatalf("model missing world observation: %s", req.input)
+	}
+	if !strings.Contains(req.instructions, "柯奥山的小洞窟（龟洞）") || !strings.Contains(req.instructions, "涛之圣石") {
+		t.Fatal("model did not receive the shared training guide")
 	}
 	waitActorCondition(t, w, func() bool { return profile.goal == "train" })
 

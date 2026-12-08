@@ -1,0 +1,162 @@
+package world
+
+import (
+	"fmt"
+	"sa/server/internal/data"
+)
+
+func visiblePetGrowthValue(growth []int) int {
+	return 5*growth[0] + 4*growth[1] + 2*growth[2] + growth[3]
+}
+
+func residentKeepsMarefia(pet *Pet) bool {
+	return pet != nil && pet.Level >= 79 && (pet.TempNo == transPetRebel || pet.TempNo == transPetRebl2)
+}
+
+func (w *World) awardResidentMilestone(e *entity, key string, points int) bool {
+	if e.aiActor.resident == nil || w.aiActors == nil || !w.aiActors.adaptiveTraining {
+		return false
+	}
+	r := e.aiActor.resident
+	if _, earned := r.milestones[key]; earned {
+		return false
+	}
+	if r.milestones == nil {
+		r.milestones = make(map[string]int)
+	}
+	r.milestones[key] = points
+	return true
+}
+
+// Compare combat values and a short growth projection. A speculative catch
+// should only displace a proven battle pet if it can already contribute.
+func (w *World) residentPetFit(e *entity, pet *Pet) int {
+	if pet == nil {
+		return 0
+	}
+	return w.residentPetRoleUsable(e, pet)
+}
+
+func (w *World) residentBattlePetAvailable(e *entity, slot int) bool {
+	pet := w.petAt(e, slot)
+	return pet != nil && pet.CommissionID == 0 && slot != e.pets.Ride && e.pets.Standby&(1<<slot) == 0 &&
+		!pet.Away && !pet.Guard && (!pet.EventPet || residentHumanDragon(pet.TempNo)) &&
+		!residentKeepsMarefia(pet) && pet.HP > 0
+}
+
+func (w *World) residentBattlePetValue(e *entity, pet *Pet) int {
+	// Compare usable strength right now. A healthy reserve should get a
+	// chance to fight while the veteran is nearly knocked out.
+	loyalty := w.petLoyalty(e, pet)
+	if loyalty < residentSafeBattleLoyalty {
+		return 0
+	}
+	hp := min(100, 100*pet.HP/max(1, w.petMaxHP(pet)))
+	fit := w.scoreResidentPetRole(e, pet, true) * (50 + loyalty/2) / 100
+	return fit * (25 + 75*hp/100) / 100
+}
+
+func (w *World) improveResidentBattlePet(e *entity) {
+	r := e.aiActor.resident
+	if r.practicePet != nil {
+		if r.intent.Goal == "pet" && r.practicePet == w.petAt(e, e.pets.Battle) &&
+			(w.residentPetPracticeOffer(e) == e.pets.Battle || w.residentAbuPetPractice(e).target > 0) {
+			return
+		}
+		if r.practicePet == w.petAt(e, e.pets.Battle) && e.char.Level >= 43 && r.practicePet.Level >= 6 &&
+			(r.returning || r.intent.Goal == "pet" && w.residentNeedsTrainingPetClinic(e)) {
+			return
+		}
+		for slot, pet := range e.pets.Pets {
+			if pet != nil && pet == r.previousBattlePet && w.residentBattlePetAvailable(e, slot) &&
+				pet.HP*2 >= w.petMaxHP(pet) {
+				e.pets.Battle = slot
+				w.petsChanged(e)
+				break
+			}
+		}
+		r.practicePet, r.previousBattlePet = nil, nil
+	}
+	if route := residentNativeRouteByID(r.nativeRouteID); !r.returning && residentRouteNeedsPet(route) &&
+		w.equipResidentRoutePet(e, route) {
+		return
+	}
+	current := e.pets.Battle
+	onSeaRoute := e.floor == 31401 || r.trainingRoute == &residentDungeons[2]
+	preserveSeaReadiness := onSeaRoute && !r.returning && w.residentSeaPetRouteReady(e, current)
+	before, ownSpeed, beforeAffinity := 0, 0, 0
+	compareTempo := r.intent.Goal == "train" || r.intent.Goal == "team" || residentOwnTeam(e)
+	if compareTempo {
+		ownSpeed, _ = w.residentMeleeSpeeds(e)
+	}
+	if pet := w.petAt(e, current); pet != nil && pet.HP > 0 && !pet.Away && !pet.Guard && !residentKeepsMarefia(pet) {
+		before = w.residentBattlePetValue(e, pet)
+		if compareTempo {
+			beforeAffinity = w.residentMeleePetAffinity(e, pet, ownSpeed)
+		}
+	}
+	slot, best := current, before
+	bestFit, bestAffinity := before*(1000+beforeAffinity)/1000, beforeAffinity
+	for index, pet := range e.pets.Pets {
+		if index == current || !w.residentBattlePetAvailable(e, index) || pet.HP*2 < w.petMaxHP(pet) ||
+			preserveSeaReadiness && !w.residentSeaPetRouteReady(e, index) {
+			continue
+		}
+		fit, affinity := w.residentBattlePetValue(e, pet), 0
+		if compareTempo {
+			affinity = w.residentMeleePetAffinity(e, pet, ownSpeed)
+		}
+		stronger := fit*100 >= before*115
+		matchesTempo := compareTempo && fit*100 >= before*95 && affinity >= beforeAffinity+30
+		if score := fit * (1000 + affinity) / 1000; (stronger || matchesTempo) && score > bestFit {
+			slot, best, bestFit, bestAffinity = index, fit, score, affinity
+		}
+	}
+	if best == 0 {
+		if current >= 0 {
+			e.pets.Battle = -1
+			w.petsChanged(e)
+			w.recordAIProfile(e.aiActor, "战宠", "主战宠可能攻击主人，先收起并寻找可用替补")
+			w.saveAIActor(e)
+		}
+		return
+	}
+	if slot == current {
+		return
+	}
+	selected := e.pets.Pets[slot]
+	e.pets.Battle = slot
+	stats, _ := w.petDerive(selected)
+	reason := fmt.Sprintf("选 %s 出战 · 攻 %d、防 %d、敏 %d、HP %d/%d、忠诚 %d · 实战估分 %d → %d",
+		selected.displayName(), stats.Atk, stats.Def, stats.Quick, selected.HP, stats.HP, w.petLoyalty(e, selected), before, best)
+	if heal := w.residentPetHealPower(selected); heal > 0 {
+		reason += fmt.Sprintf("，会用团队回复（技能基础回复 %d）", heal)
+	}
+	if bestAffinity > beforeAffinity {
+		reason += "，与人宠及队友的出手速度更接近"
+	}
+	w.recordAIProfile(e.aiActor, "战宠", reason)
+	w.petsChanged(e)
+}
+
+// Spend an earned skill point item through its native use path; the
+// resident's normal build decides where the resulting points go.
+func (w *World) useResidentBlessing(e *entity) bool {
+	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+		def := w.itemDef(e.inv[slot])
+		if def == nil || def.UseFunc != "ITEM_useSkup" || def.Field == 1 {
+			continue
+		}
+		before := e.char.Points
+		w.useItem2(e, slot, def, nil)
+		gain := e.char.Points - before
+		if gain <= 0 {
+			return false
+		}
+		w.distributeResidentPoints(e, gain, e.char.Level)
+		w.recordAIProfile(e.aiActor, "培养", fmt.Sprintf("使用%s，分配实际获得的 %d 点", def.Name, gain))
+		w.saveAIActor(e)
+		return true
+	}
+	return false
+}

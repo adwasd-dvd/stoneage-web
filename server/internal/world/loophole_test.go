@@ -163,6 +163,22 @@ func TestProfessionEquip(t *testing.T) {
 		if e.inv[slot] != nil {
 			t.Error("上线时应把要职业的装备拿下来")
 		}
+		e.char.Profession = g.Items[id].NeedProfession
+		e.char.Str, e.char.Dex, e.char.Trans = 300, 400, 6
+		if err := w.canEquip(e, it, slot); err != nil {
+			t.Errorf("职业和能力相符时应能装备：%v", err)
+		}
+		e.inv[slot] = it
+		it.Mods[data.ModAtk] = 10
+		w.unequipProfession(e)
+		if e.inv[slot] != it {
+			t.Error("不应移除合法的职业装备")
+		}
+		activeAttack := w.stats(e).Atk
+		e.char.Profession = professionNone
+		if w.stats(e).Atk >= activeAttack {
+			t.Error("无职业角色不应得到该装备的攻击加成")
+		}
 	})
 }
 

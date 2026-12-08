@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
@@ -24,8 +25,9 @@ import (
 const (
 	ViewRadius   = 16                     // 视野半径（格）。原客户端一屏约 ±13 格，多留几格避免边缘闪现
 	MinStepGap   = 200 * time.Millisecond // 两步之间的最短间隔（客户端每步约 260ms）
-	StepBurst    = 3                      // 允许网络抖动造成的连续快步数
-	MaxMapReq    = 64                     // 一次 MapReq 的最大边长
+	baseWalkStep = 260 * time.Millisecond
+	StepBurst    = 3  // 允许网络抖动造成的连续快步数
+	MaxMapReq    = 64 // 一次 MapReq 的最大边长
 	MaxChatRunes = 120
 	// chatBurst / chatPerSecond：一个人连说几句之后限到每秒几句（防刷屏）
 	chatBurst     = 4.0
@@ -49,66 +51,75 @@ type Client interface {
 var MOVE = [8][2]int{{-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}, {1, 0}, {1, 1}, {0, 1}}
 
 type entity struct {
-	aiActor          *aiActorProfile
-	aiPending        *aiDialogueRequest // 只在世界协程中读写
-	aiTurns          map[string][]aiTurn
-	aiResidentSeen   time.Time // Last nearby resident, used to distribute encounters across players.
-	aiResidentPass   time.Time // A resident has already chosen a pass near this player.
-	id               int
-	kind             string // "player" / "npc"
-	name             string
-	sprite           int
-	floor, x, y, dir int
-	client           Client       // 玩家才有
-	party            *party       // 组队（party.go）
-	fs               int          // FS 开关（fsParty 等）
-	trade            *trade       // 交易中（trade.go）
-	act              int          // 身上的动作（action.go）：0 没有，否则动作编号 + 1
-	book             *addressBook // 名片匣（addressbook.go）
-	petMails         int          // 在外面的邮件宠物（CHAR_PETMAILNUMS）
-	petMailAt        time.Time    // 下次可以寄宠物邮件的时间
-	duelCool         time.Time    // 这之前不能 PK（_BATTLE_OVER_STAR_TIME）
-	rankStart        int          // 强者表现在的第一行（CHAR_WORKSHOPRELEVANT）
-	fm               famView      // 家族的快照（family.go）
-	fmc              fmChar       // 存在角色上的家族资料（个人气势、家族银行个人帐户）
-	char             store.Character
-	visible          map[int]bool // 玩家当前能看到的实体
-	stepTokens       float64
-	lastStep         time.Time
-	npc              *data.NPC    // NPC 才有：对话行为与内容
-	follow           *entity      // 溜着的宠物（地上的 "pet" 物件，petfollow.go；CHAR_WORKPETFOLLOW）
-	evWarp           int          // 任务交换 NPC 的 NpcWarp 下一个位置的序号（CHAR_WORK_EVENTWARP，0 当 1）
-	cep              int          // 遇敌值（原版 CONNECT_get_CEP）
-	watch            *battleRoom  // 正在观战的那场（watch.go），不能走动
-	bus              *bus         // 会走动的 NPC（bus.go）：巴士 / 飞机的路线与状态
-	stall            *vendorStall // 摆着的摊位（vendor.go，CHAR_WORKSTREETVENDOR 1 / 2）
-	buying           *entity      // 正在看谁的摊位（CHAR_WORKSTREETVENDOR 3）
-	warOut           bool         // 家族对战里倒下 / 逃跑过，等着被送出场（fmwar.go）
-	gm               bool         // 账号在 World.GMs 里（上线时定）
-	account          string       // 登录账号名（GM 的 /setpw、/setsecret 用）
-	questDirty       bool         // 任务旗标改过、任务日志还没重送（quest.go）
-	questSig         string       // 上次送出的任务日志签名（道具栏变动后比对，quest.go refreshQuests）
-	muteUntil        time.Time    // GM 的 /mute：这之前不能说话（不存档）
-	mind             int          // 留在头上的心情图示（CHAR_MIND_NUM：睡觉 / 咖啡 / 强调）
-	worldSentAt      time.Time    // 上次在世界频道说话（CHAR_WORKWORLDSENDTIME）
-	chatTokens       float64      // 说话的令牌桶（chatBurst 满、每秒回 chatPerSecond），刷屏的句子直接丢掉
-	chatAt           time.Time
-	dbAt             time.Time // 上次在世界协程里替它同步查库（传言板、强者表）的时间：刷太快就不理，免得卡住所有人
+	aiActor              *aiActorProfile
+	aiPending            *aiDialogueRequest // 只在世界协程中读写
+	aiTurns              map[string][]aiTurn
+	aiResidentSeen       time.Time // Last nearby resident, used to distribute encounters across players.
+	aiResidentPass       time.Time // A resident has already chosen a pass near this player.
+	aiHelpCallUntil      time.Time
+	aiTeamCallUntil      time.Time
+	id                   int
+	kind                 string // "player" / "npc"
+	name                 string
+	sprite               int
+	floor, x, y, dir     int
+	client               Client       // 玩家才有
+	party                *party       // 组队（party.go）
+	fs                   int          // FS 开关（fsParty 等）
+	trade                *trade       // 交易中（trade.go）
+	act                  int          // 身上的动作（action.go）：0 没有，否则动作编号 + 1
+	book                 *addressBook // 名片匣（addressbook.go）
+	petMails             int          // 在外面的邮件宠物（CHAR_PETMAILNUMS）
+	petMailAt            time.Time    // 下次可以寄宠物邮件的时间
+	duelCool             time.Time    // 这之前不能 PK（_BATTLE_OVER_STAR_TIME）
+	rankStart            int          // 强者表现在的第一行（CHAR_WORKSHOPRELEVANT）
+	fm                   famView      // 家族的快照（family.go）
+	fmc                  fmChar       // 存在角色上的家族资料（个人气势、家族银行个人帐户）
+	char                 store.Character
+	visible              map[int]bool // 玩家当前能看到的实体
+	stepTokens           float64
+	lastStep             time.Time
+	npc                  *data.NPC // NPC 才有：对话行为与内容
+	follow               *entity   // 溜着的宠物（地上的 "pet" 物件，petfollow.go；CHAR_WORKPETFOLLOW）
+	evWarp               int       // 任务交换 NPC 的 NpcWarp 下一个位置的序号（CHAR_WORK_EVENTWARP，0 当 1）
+	professionEncounter  professionEncounterEffect
+	cep                  int          // 遇敌值（原版 CONNECT_get_CEP）
+	watch                *battleRoom  // 正在观战的那场（watch.go），不能走动
+	bus                  *bus         // 会走动的 NPC（bus.go）：巴士 / 飞机的路线与状态
+	stall                *vendorStall // 摆着的摊位（vendor.go，CHAR_WORKSTREETVENDOR 1 / 2）
+	buying               *entity      // 正在看谁的摊位（CHAR_WORKSTREETVENDOR 3）
+	warOut               bool         // 家族对战里倒下 / 逃跑过，等着被送出场（fmwar.go）
+	gm                   bool         // 账号在 World.GMs 里（上线时定）
+	account              string       // 登录账号名（GM 的 /setpw、/setsecret 用）
+	questDirty           bool         // 任务旗标改过、任务日志还没重送（quest.go）
+	questSig             string       // 上次送出的任务日志签名（道具栏变动后比对，quest.go refreshQuests）
+	muteUntil            time.Time    // GM 的 /mute：这之前不能说话（不存档）
+	mind                 int          // 留在头上的心情图示（CHAR_MIND_NUM：睡觉 / 咖啡 / 强调）
+	worldSentAt          time.Time    // 上次在世界频道说话（CHAR_WORKWORLDSENDTIME）
+	chatTokens           float64      // 说话的令牌桶（chatBurst 满、每秒回 chatPerSecond），刷屏的句子直接丢掉
+	chatAt               time.Time
+	nextResidentReply    time.Time
+	residentConversation nearbyResidentConversation
+	residentGoldReason   string
+	dbAt                 time.Time // 上次在世界协程里替它同步查库（传言板、强者表）的时间：刷太快就不理，免得卡住所有人
 
-	fight     *fight             // 战斗中
-	window    *npcWindow         // 打开中的 NPC 窗口
-	inv       *inventory         // 道具与装备
-	pets      *petBag            // 宠物栏（pet.go）
-	magic     *battle.MagicSkill // 魔法熟练度与抗魔（characters.magic）
-	noenemy   int                // 驱魔（ITEM_useNoenemy）：剩下的分钟数，> 0 不遇敌（原版记在连线上，不存档）
-	eqRand    int                // 月亮首饰 / 星星之守护的 eqrandenemy（noenemy.go），不存档
-	stay      bool               // 原地遇敌（ITEM_useEncounter / UseDeathCounter），走动或传送就取消
-	water     int                // 水中呼吸剩下的分钟数（鱼鳃草，CHAR_WORKSTATUSWATER，不存档）
-	lastMerge int64              // 上次加工 / 料理的时间（CHAR_WORKLASTMERGETIME，unix 秒）
-	ground    *ground            // 地上的道具 / 石币 / 宠物才有（ground.go）
-	addExp    addExp             // 智慧之果（itemuse.go）
-	metamo    *metamoState       // 变身中（itemuse.go）
-	level     int                // 地上的宠物的等级（滑鼠停着时显示）
+	fight       *fight             // 战斗中
+	window      *npcWindow         // 打开中的 NPC 窗口
+	residentNPC *residentNPCResult // Set only while a resident invokes a native NPC action.
+	inv         *inventory         // 道具与装备
+	pets        *petBag            // 宠物栏（pet.go）
+	magic       *battle.MagicSkill // 魔法熟练度与抗魔（characters.magic）
+	noenemy     int                // 驱魔（ITEM_useNoenemy）：剩下的分钟数，> 0 不遇敌（原版记在连线上，不存档）
+	eqRand      int                // 月亮首饰 / 星星之守护的 eqrandenemy（noenemy.go），不存档
+	stay        bool               // 原地遇敌（ITEM_useEncounter / UseDeathCounter），走动或传送就取消
+	assist      fieldAssist
+	assistTask  *playerAssistTask
+	water       int          // 水中呼吸剩下的分钟数（鱼鳃草，CHAR_WORKSTATUSWATER，不存档）
+	lastMerge   int64        // 上次加工 / 料理的时间（CHAR_WORKLASTMERGETIME，unix 秒）
+	ground      *ground      // 地上的道具 / 石币 / 宠物才有（ground.go）
+	addExp      addExp       // 智慧之果（itemuse.go）
+	metamo      *metamoState // 变身中（itemuse.go）
+	level       int          // 地上的宠物的等级（滑鼠停着时显示）
 }
 
 // hidden：按时间出现的人不在的时候（图号 9999）看不到。
@@ -116,27 +127,40 @@ func (e *entity) hidden() bool { return e.npc != nil && e.sprite == timeManHidde
 
 func (e *entity) info() proto.ObjInfo {
 	m := e.mark() // 头上的队长 / 战斗记号（CHAR_sendCharaAtWalk 补送的 CA）
-	return proto.ObjInfo{ID: e.id, Kind: e.kind, Name: e.name, Sprite: e.sprite, X: e.x, Y: e.y, Dir: e.dir, Level: e.level, Mind: e.mind,
-		Leader: m.Leader, Battle: m.Battle, Help: m.Help, Action: e.act - 1, Family: e.fm.Name, Trade: m.Trade, Vendor: m.Vendor}
+	level := e.level
+	if e.kind == "player" {
+		level = e.char.Level
+	}
+	return proto.ObjInfo{ID: e.id, Kind: e.kind, Name: e.name, Sprite: e.sprite, X: e.x, Y: e.y, Dir: e.dir, Level: level, Mind: e.mind,
+		Leader: m.Leader, Battle: m.Battle, Help: m.Help, Action: e.act - 1, Family: e.fm.Name, Trade: m.Trade, Vendor: m.Vendor,
+		Transport: e.bus != nil}
 }
 
 type World struct {
-	aiActors    *aiActorRoster
-	aiContext   context.Context
-	aiDialogues []*AIDialogue
-	aiWindowSeq int
-	aiTrail     *aiTrail
-	Name        string // 线路名（大区 + 线路，星球频道的 [星球X] 用）
-	game        *data.Game
-	db          store.Store
-	log         *slog.Logger
-	cmds        chan func()
-	floors      map[int]map[int]*entity // 楼层 → 实体
-	players     map[int]*entity         // 角色 ID → 实体
-	mergeCache  []mergeTarget           // 能加工出来的道具（merge.go，第一次加工时建立）
-	towns       []gmTown                // GM /town2 的村庄清单（记录点 / 长老的位置，开机建）
-	now         func() time.Time
-	rnd         *rand.Rand
+	RecordAIHistory bool // Record milestones for the running game server.
+
+	aiActors             *aiActorRoster
+	playerRoutes         aiRouteSearch
+	learnedRoutes        map[string]learnedAssistRoute
+	learnedJourneys      map[string]learnedAssistRoute
+	importedAssistRoutes map[string]residentTrainingDestination
+	assistPrograms       []*activities.Script
+	residentPace         *residentPacing
+	aiContext            context.Context
+	aiDialogues          []*AIDialogue
+	aiWindowSeq          int
+	aiTrail              *aiTrail
+	Name                 string // 线路名（大区 + 线路，星球频道的 [星球X] 用）
+	game                 *data.Game
+	db                   store.Store
+	log                  *slog.Logger
+	cmds                 chan func()
+	floors               map[int]map[int]*entity // 楼层 → 实体
+	players              map[int]*entity         // 角色 ID → 实体
+	mergeCache           []mergeTarget           // 能加工出来的道具（merge.go，第一次加工时建立）
+	towns                []gmTown                // GM /town2 的村庄清单（记录点 / 长老的位置，开机建）
+	now                  func() time.Time
+	rnd                  *rand.Rand
 	// groundSeq 编地上物的 id（groundIDBase 起）；ticks 是时钟跳了几次（5 秒一次）
 	groundSeq, ticks int
 	partyWarping     bool // 正在把队员跟着队长传送
@@ -233,13 +257,31 @@ func (w *World) Run(ctx context.Context) {
 	defer save.Stop()
 	clock := time.NewTicker(timeManInterval)
 	defer clock.Stop()
-	busStep := w.Rules.BusStep
-	if busStep <= 0 {
-		busStep = busLoopTime
+	actorTick := time.NewTicker(300 * time.Millisecond)
+	defer actorTick.Stop()
+	var transportTimer *time.Timer
+	var transportTick <-chan time.Time
+	var scheduledTransport time.Time
+	if len(w.buses) > 0 {
+		transportTimer = time.NewTimer(time.Hour)
+		transportTimer.Stop()
+		defer transportTimer.Stop()
+		transportTick = transportTimer.C
 	}
-	busTick := time.NewTicker(busStep)
-	defer busTick.Stop()
+	var residentTicks <-chan time.Time
+	if w.residentPace != nil {
+		ticker := time.NewTicker(residentPulse)
+		defer ticker.Stop()
+		residentTicks = ticker.C
+	}
 	for {
+		if transportTimer != nil {
+			next := w.nextBusLoop()
+			if !next.Equal(scheduledTransport) {
+				transportTimer.Reset(next.Sub(w.now()))
+				scheduledTransport = next
+			}
+		}
 		select {
 		case <-ctx.Done():
 			for _, e := range w.players {
@@ -260,9 +302,18 @@ func (w *World) Run(ctx context.Context) {
 			w.drain()
 		case <-save.C:
 			w.safe(w.saveAll)
-		case <-busTick.C:
+		case <-transportTick:
+			scheduledTransport = time.Time{}
 			w.safe(w.tickBuses)
+		case <-actorTick.C:
 			w.safe(w.tickAIActors)
+			w.safe(w.tickPlayerAssistTasks)
+		case <-residentTicks:
+			if w.sharedResidentPace() {
+				w.safe(w.tickAIActors)
+			} else {
+				w.safe(func() { w.runResidentBatch(ctx) })
+			}
 		case <-clock.C:
 			w.safe(w.updateTimeMen)
 			w.safe(w.sweepGround)
@@ -345,11 +396,15 @@ func (w *World) Enter(c store.Character, cl Client) {
 		f := w.game.Floors[c.Floor]
 		if f == nil || !w.game.Tiles.Walkable(f, c.X, c.Y) {
 			h := data.Hometowns[max(0, min(c.Hometown, len(data.Hometowns)-1))]
+			if w.game.FishingMarket != nil && data.IsFishingArea(c.Floor) {
+				h = w.validRecordPoint(c)
+			}
 			c.Floor, c.X, c.Y = h.Floor, h.X, h.Y
 		}
 		e := &entity{id: int(c.ID), kind: "player", name: c.Name, sprite: c.Sprite, floor: c.Floor, x: c.X, y: c.Y,
 			dir: c.Dir, client: cl, char: c, visible: map[int]bool{}, stepTokens: StepBurst}
 		w.players[e.id] = e
+		w.residentHumanArrived()
 		w.setLuck(e)
 		if a, ok := cl.(interface{ Account() string }); ok {
 			e.account = a.Account()
@@ -357,6 +412,11 @@ func (w *World) Enter(c store.Character, cl Client) {
 		}
 		e.inv = parseInventory(c.Items)
 		w.unequipProfession(e)
+		if migrateProfessionSkills(e) {
+			_, limit := w.maxHPMP(e)
+			e.char.MP = min(e.char.MP, limit)
+			w.saveProgress(e)
+		}
 
 		e.pets = parsePets(c.Pets)
 		e.magic = parseMagic(c.Magic)
@@ -382,6 +442,15 @@ func (w *World) Enter(c store.Character, cl Client) {
 		}
 		w.log.Info("上线", "char", e.name, "floor", e.floor, "x", e.x, "y", e.y, "gm", e.gm)
 	})
+}
+
+func (w *World) validRecordPoint(c store.Character) data.Hometown {
+	if h, ok := w.game.Elders[c.Elder]; c.Elder >= 0 && ok {
+		if f := w.game.Floors[h.Floor]; f != nil && w.game.Tiles.Walkable(f, h.X, h.Y) {
+			return h
+		}
+	}
+	return data.Hometowns[max(0, min(c.Hometown, len(data.Hometowns)-1))]
 }
 
 // hasItemWhere：身上（装备与道具栏）有没有符合条件的道具。
@@ -462,6 +531,9 @@ func (w *World) leave(e *entity) {
 	}
 	w.removeFromFloor(e)
 	delete(w.players, e.id)
+	if e.aiActor == nil && w.residentPace != nil && w.humanPlayers() == 0 {
+		w.residentPace.resumeAt = w.now().Add(residentIdleDelay)
+	}
 	w.notifyLoginLogout(e, false)
 	w.famLogout(e)
 	w.save(e)
@@ -477,6 +549,7 @@ func (w *World) Move(charID, x, y, dir int) {
 		if e == nil {
 			return
 		}
+		w.pausePlayerAssistTask(e, "已由玩家接管移动")
 		w.movePlayer(e, x, y, dir)
 	})
 }
@@ -500,19 +573,29 @@ func (w *World) movePlayer(e *entity, x, y, dir int) {
 	}
 	ox, oy := e.x, e.y
 	e.x, e.y, e.dir = nx, ny, dir
+	if e.aiActor != nil && e.aiActor.resident != nil {
+		e.aiActor.resident.lastMoved = w.now()
+		if w.residentPace != nil {
+			w.residentPace.moves++
+		}
+	}
 	e.clearAction()
 	if warp, found := w.game.WarpAt(e.floor, nx, ny); found {
+		from := assistRoutePoint{e.floor, ox, oy}
 		fl, x, y := warp.ToFloor, warp.ToX, warp.ToY
 		if warp.Free != "" {
 			fl, x, y = w.freeWarpDest(e, warp)
 		}
 		w.placeOnFloor(e, fl, x, y, e.dir)
+		w.observeResidentAssistMove(e, from, assistRoutePoint{from.Floor, nx, ny}, warp.Free == "")
 		return
 	}
+	w.observeResidentAssistMove(e, assistRoutePoint{e.floor, ox, oy}, assistRoutePoint{e.floor, nx, ny}, true)
 	w.broadcastMove(e)
 	w.partyFollow(e, ox, oy)
 	w.petFollowStep(e) // 溜着的宠物跟上来
 	e.stay = false     // 走一步就不再原地遇敌（clearStayEncount）
+	e.assist.stopStationary()
 	w.rollEncounter(e)
 }
 
@@ -533,9 +616,11 @@ func (w *World) battleSpeedPct() int {
 }
 
 // clientStepMs 是客户端自己走一格要用的毫秒数（EnterFloor.step）：原版 260 ms 除以速度倍数。
-func (w *World) clientStepMs() int { return int(260/w.walkSpeed() + 0.5) }
+func (w *World) clientStepMs() int {
+	return int(float64(baseWalkStep.Milliseconds())/w.walkSpeed() + 0.5)
+}
 
-// takeStepToken 是简单的令牌桶：平均不快于 MinStepGap / walkSpeed 一步，允许 StepBurst 步的突发。
+// takeStepToken limits native movement.
 func (w *World) takeStepToken(e *entity) bool {
 	now := w.now()
 	if !e.lastStep.IsZero() {
@@ -613,13 +698,22 @@ func (w *World) talkNPC(p, n *entity) {
 		}
 		lines := strings.Split(n.npc.Text, ",")
 		p.client.Send(&proto.NpcTalk{ID: n.id, Name: n.name, Text: strings.TrimSpace(lines[w.rnd.IntN(len(lines))])})
+		if n.npc.Source == "genout/airway.create" || n.npc.Source == "genout/bus.create" {
+			w.busStationTalk(p, n)
+		}
 	case "SignBoard":
 		if dist > 1 || n.npc.Text == "" {
 			return
 		}
 		w.face(p, n)
 		p.client.Send(&proto.NpcTalk{ID: n.id, Name: n.name, Text: npcText(w.manorText(n.npc.Text)), Window: true}) // 告示牌文字里写成两个字的 \n 是换行
-	case "WindowHealer", "Healer":
+	case "Healer":
+		if dist > 2 {
+			return
+		}
+		w.face(p, n)
+		w.ordinaryHealerTalk(p, n)
+	case "WindowHealer":
 		if dist > healerRange(n) {
 			return
 		}
@@ -631,6 +725,8 @@ func (w *World) talkNPC(p, n *entity) {
 		}
 		w.face(p, n)
 		w.warpmanTalk(p, n, "")
+	case "TrainingTransport":
+		w.trainingTransportOpen(p, n)
 	case "Windowman":
 		if dist > 1 {
 			return
@@ -722,7 +818,7 @@ func (w *World) talkNPC(p, n *entity) {
 			return
 		}
 		w.face(p, n)
-		w.windowmanOpen(p, n, 1) // NPC_Riderman_selectWindow(1)
+		w.ridermanTalk(p, n)
 	case "Bus", "Airplane":
 		w.busTalk(p, n)
 	case "Transmigration":
@@ -775,6 +871,16 @@ func (w *World) talkNPC(p, n *entity) {
 		}
 		w.face(p, n)
 		w.petSkillShopOpen(p, n)
+	case "NPC_FreePetSkill":
+		if dist <= 2 {
+			w.face(p, n)
+			w.freePetSkillShopOpen(p, n)
+		}
+	case "welfare":
+		if dist <= 2 {
+			w.face(p, n)
+			w.professionShopOpen(p, n, 0)
+		}
 	case "Action":
 		if dist > 1 {
 			return
@@ -867,154 +973,186 @@ func (w *World) MapReq(charID, floor, x1, y1, x2, y2 int) {
 // 附近频道按原版 CHAR_Talk 决定听得到的范围：音量 = area-1+句末'!'个数，范围查 chatvol 表；
 // 以"..."结尾是悄悄话，只有脚下和面前一格的人听得到。
 func (w *World) Chat(charID int, channel, text string, color, area int) {
-	w.Do(func() {
-		e := w.players[charID]
-		if e == nil || text == "" || !utf8.ValidString(text) {
-			return
-		}
-		if utf8.RuneCountInString(text) > MaxChatRunes {
-			text = string([]rune(text)[:MaxChatRunes])
-		}
-		// 发言限速：一个人刷屏会把看得到他的每个人的发送队列塞满（慢的那个会被踢），所以每秒最多几句
-		now := w.now()
-		if e.chatAt.IsZero() {
-			e.chatTokens = chatBurst
-		} else {
-			e.chatTokens = min(chatBurst, e.chatTokens+now.Sub(e.chatAt).Seconds()*chatPerSecond)
-		}
-		e.chatAt = now
-		if e.chatTokens < 1 {
-			w.sysMsg(e, "说话太快了，慢一点。", colorRed)
-			return
-		}
-		e.chatTokens--
-		if e.gm && strings.HasPrefix(text, "/") && w.gmCommand(e, text) {
-			return
-		}
-		if w.now().Before(e.muteUntil) {
-			w.sysMsg(e, fmt.Sprintf("你被禁言了，还有 %d 分钟。", int(e.muteUntil.Sub(w.now()).Minutes())+1), colorRed)
-			return
-		}
+	w.Do(func() { w.chatLocked(charID, channel, text, color, area) })
+}
 
-		if text == "/companion" || text == "/companion dismiss" {
-			w.companionCommand(e, text == "/companion dismiss")
+func (w *World) chatLocked(charID int, channel, text string, color, area int) {
+	e := w.players[charID]
+	if e == nil || text == "" || !utf8.ValidString(text) {
+		return
+	}
+	if utf8.RuneCountInString(text) > MaxChatRunes {
+		text = string([]rune(text)[:MaxChatRunes])
+	}
+	// 发言限速：一个人刷屏会把看得到他的每个人的发送队列塞满（慢的那个会被踢），所以每秒最多几句
+	now := w.now()
+	if e.chatAt.IsZero() {
+		e.chatTokens = chatBurst
+	} else {
+		e.chatTokens = min(chatBurst, e.chatTokens+now.Sub(e.chatAt).Seconds()*chatPerSecond)
+	}
+	e.chatAt = now
+	if e.chatTokens < 1 {
+		w.sysMsg(e, "说话太快了，慢一点。", colorRed)
+		return
+	}
+	e.chatTokens--
+	if e.gm && strings.HasPrefix(text, "/") && w.gmCommand(e, text) {
+		return
+	}
+	if w.now().Before(e.muteUntil) {
+		w.sysMsg(e, fmt.Sprintf("你被禁言了，还有 %d 分钟。", int(e.muteUntil.Sub(w.now()).Minutes())+1), colorRed)
+		return
+	}
+
+	if text == "/companion" || text == "/companion dismiss" {
+		w.companionCommand(e, text == "/companion dismiss")
+		return
+	}
+	if text == "/companion trade" {
+		w.requestCompanionTrade(e)
+		return
+	}
+	if name, ok := strings.CutPrefix(text, "/pettrade "); ok {
+		w.requestResidentPetTrade(e, strings.TrimSpace(name))
+		return
+	}
+	if text == "/npc" || strings.HasPrefix(text, "/npc ") {
+		w.aiChat(e, strings.TrimSpace(strings.TrimPrefix(text, "/npc")))
+		return
+	}
+	if color < 0 || color >= FontPalCount {
+		color = 0
+	}
+	if strings.HasPrefix(text, "/tell ") { // 密语（char_talk.c OneByOneTkChannel，_TELLCHANNEL）
+		w.tell(e, strings.TrimSpace(text[len("/tell "):]), color)
+		return
+	}
+	msg := &proto.ChatMsg{Channel: channel, FromID: e.id, From: e.name, Text: text, Color: color}
+	switch channel {
+	case "world":
+		// char_talk.c _THE_WORLD_SEND：间隔 5 秒以上、转生与等级够、声望够（每句扣掉）才说得出去
+		now := w.now()
+		r := w.Rules
+		switch {
+		case now.Sub(e.worldSentAt) <= worldChatGap:
+			w.sysMsg(e, "每次使用世界频道需间隔五秒才能使用世界频道!", colorRed)
+			return
+		case e.char.Trans < r.WorldTrans || e.char.Level < r.WorldLevel:
+			w.sysMsg(e, "您的转生等级未达到要求,暂不能使用世界频道!", colorRed)
+			return
+		case e.char.Fame < r.WorldFame:
+			w.sysMsg(e, "您的声望不足,暂无法使用世界频道!", colorRed)
 			return
 		}
-		if text == "/companion trade" {
-			w.requestCompanionTrade(e)
+		e.char.Fame -= r.WorldFame
+		e.worldSentAt = now
+		w.noteResidentHelpCall(e, text)
+		if r.WorldFame > 0 {
+			w.saveProgress(e)
+		}
+		for _, p := range w.players {
+			p.client.Send(msg)
+		}
+	case "allserv":
+		// 星球频道（char_talk.c _ALL_SERV_SEND：转生、等级、声望门槛同世界频道的写法；原版经 AC 广播到所有 gmsv，这里是同一进程的所有线路）
+		r := w.Rules
+		switch {
+		case e.char.Trans < r.AllServTrans || e.char.Level < r.AllServLevel:
+			w.sysMsg(e, "您的转生等级未达到要求,暂不能使用星球频道!", colorRed)
+			return
+		case e.char.Fame < r.AllServFame:
+			w.sysMsg(e, fmt.Sprintf("您的声望不足%d，无法使用星球频道功能！", r.AllServFame), colorRed)
 			return
 		}
-		if text == "/npc" || strings.HasPrefix(text, "/npc ") {
-			w.aiChat(e, strings.TrimSpace(strings.TrimPrefix(text, "/npc")))
-			return
+		e.char.Fame -= r.AllServFame
+		w.noteResidentHelpCall(e, text)
+		if r.AllServFame > 0 {
+			w.saveProgress(e)
 		}
-		if color < 0 || color >= FontPalCount {
-			color = 0
-		}
-		if strings.HasPrefix(text, "/tell ") { // 密语（char_talk.c OneByOneTkChannel，_TELLCHANNEL）
-			w.tell(e, strings.TrimSpace(text[len("/tell "):]), color)
-			return
-		}
-		msg := &proto.ChatMsg{Channel: channel, FromID: e.id, From: e.name, Text: text, Color: color}
-		switch channel {
-		case "world":
-			// char_talk.c _THE_WORLD_SEND：间隔 5 秒以上、转生与等级够、声望够（每句扣掉）才说得出去
-			now := w.now()
-			r := w.Rules
-			switch {
-			case now.Sub(e.worldSentAt) <= worldChatGap:
-				w.sysMsg(e, "每次使用世界频道需间隔五秒才能使用世界频道!", colorRed)
-				return
-			case e.char.Trans < r.WorldTrans || e.char.Level < r.WorldLevel:
-				w.sysMsg(e, "您的转生等级未达到要求,暂不能使用世界频道!", colorRed)
-				return
-			case e.char.Fame < r.WorldFame:
-				w.sysMsg(e, "您的声望不足,暂无法使用世界频道!", colorRed)
-				return
-			}
-			e.char.Fame -= r.WorldFame
-			e.worldSentAt = now
-			if r.WorldFame > 0 {
-				w.saveProgress(e)
-			}
-			for _, p := range w.players {
+		// saacproto_AllServSend_recv：所有线路的所有人都收到，颜色随机（rand() % CHAR_COLORNUM）
+		msg := &proto.ChatMsg{Channel: "allserv", Text: fmt.Sprintf("[星球%s] %s 说：%s", w.Name, e.name, text), Color: w.rnd.IntN(FontPalCount)}
+		w.fam.each(func(o *World) {
+			for _, p := range o.players {
 				p.client.Send(msg)
 			}
-		case "allserv":
-			// 星球频道（char_talk.c _ALL_SERV_SEND：转生、等级、声望门槛同世界频道的写法；原版经 AC 广播到所有 gmsv，这里是同一进程的所有线路）
-			r := w.Rules
-			switch {
-			case e.char.Trans < r.AllServTrans || e.char.Level < r.AllServLevel:
-				w.sysMsg(e, "您的转生等级未达到要求,暂不能使用星球频道!", colorRed)
-				return
-			case e.char.Fame < r.AllServFame:
-				w.sysMsg(e, fmt.Sprintf("您的声望不足%d，无法使用星球频道功能！", r.AllServFame), colorRed)
-				return
+		})
+	case "family": // 家族频道（客户端的 /FM）
+		w.familyChat(e, msg)
+	case "party":
+		// 队伍频道（CHAR_ISPARTYCHAT）：只有同一队的人听得到，"[队]" 开头（_CHANNEL_MODIFY 的 P|T|）
+		if e.party == nil {
+			return
+		}
+		msg.Text = "[队]" + text
+		for _, m := range e.party.slots {
+			if m != nil {
+				m.client.Send(msg)
 			}
-			e.char.Fame -= r.AllServFame
-			if r.AllServFame > 0 {
-				w.saveProgress(e)
+		}
+		w.busChat(e, text)
+	default:
+		msg.Channel = "near"
+		hear := chatHears(e, text, area)
+		w.noteResidentHelpCall(e, text)
+		for _, o := range w.floors[e.floor] {
+			if o.client != nil && (o == e || (o.visible[e.id] && hear(o))) {
+				o.client.Send(msg)
 			}
-			// saacproto_AllServSend_recv：所有线路的所有人都收到，颜色随机（rand() % CHAR_COLORNUM）
-			msg := &proto.ChatMsg{Channel: "allserv", Text: fmt.Sprintf("[星球%s] %s 说：%s", w.Name, e.name, text), Color: w.rnd.IntN(FontPalCount)}
-			w.fam.each(func(o *World) {
-				for _, p := range o.players {
-					p.client.Send(msg)
-				}
-			})
-		case "family": // 家族频道（客户端的 /FM）
-			w.familyChat(e, msg)
-		case "party":
-			// 队伍频道（CHAR_ISPARTYCHAT）：只有同一队的人听得到，"[队]" 开头（_CHANNEL_MODIFY 的 P|T|）
-			if e.party == nil {
-				return
-			}
-			msg.Text = "[队]" + text
+		}
+		if e.party != nil { // CHAR_Talk：队员不管多远都听得到
 			for _, m := range e.party.slots {
-				if m != nil {
+				if m != nil && m != e && !(m.floor == e.floor && m.visible[e.id] && hear(m)) {
 					m.client.Send(msg)
 				}
 			}
-		default:
-			msg.Channel = "near"
-			hear := chatHears(e, text, area)
+		}
+		if w.busChat(e, text) {
+			return
+		}
+		w.answerNearbyPlayer(e, text, hear)
+		w.talkAction(e, text)
+		// 原版 CHAR_Talk 会把话转给听得到的 NPC（Talked）；用得到说的内容的是带暗语（warp_msg）的传送员和道具店（buy_msg 等）；地上的宠物也听（PET_Talkfunc）
+		if e.fight == nil {
 			for _, o := range w.floors[e.floor] {
-				if o.client != nil && (o == e || (o.visible[e.id] && hear(o))) {
-					o.client.Send(msg)
+				if o.ground != nil && o.ground.pet != nil && hear(o) { // 地上的宠物（PET_Talkfunc）
+					w.petTalk(e, o, text)
+					continue
 				}
-			}
-			w.talkAction(e, text)
-			if e.party != nil { // CHAR_Talk：队员不管多远都听得到
-				for _, m := range e.party.slots {
-					if m != nil && m != e && !(m.floor == e.floor && m.visible[e.id] && hear(m)) {
-						m.client.Send(msg)
-					}
+				if o.npc == nil || !hear(o) || e.window != nil && e.window.kind == "shop" {
+					continue
 				}
-			}
-			// 原版 CHAR_Talk 会把话转给听得到的 NPC（Talked）；用得到说的内容的是带暗语（warp_msg）的传送员和道具店（buy_msg 等）；地上的宠物也听（PET_Talkfunc）
-			if e.fight == nil {
-				for _, o := range w.floors[e.floor] {
-					if o.ground != nil && o.ground.pet != nil && hear(o) { // 地上的宠物（PET_Talkfunc）
-						w.petTalk(e, o, text)
-						continue
-					}
-					if o.npc == nil || !hear(o) || e.window != nil && e.window.kind == "shop" {
-						continue
-					}
-					switch {
-					case o.npc.Function == "WarpMan" && strings.Contains(o.npc.Arg, "warp_msg"):
-						w.warpmanTalk(e, o, text)
-					case o.npc.Function == "ItemShop":
-						w.shopTalk(e, o, text)
-					case o.npc.Function == "ExChangeMan" && strings.Contains(o.npc.Arg, "KeyWord"):
-						w.exchangeTalk(e, o, text)
-					case o.npc.Function == "Mic":
-						w.micTalk(e, o, text)
-					}
+				switch {
+				case o.npc.Function == "WarpMan" && strings.Contains(o.npc.Arg, "warp_msg"):
+					w.warpmanTalk(e, o, text)
+				case o.npc.Function == "TrainingTransport" && strings.TrimSpace(text) == "送我练级":
+					w.trainingTransportOpen(e, o)
+				case o.npc.Function == "ItemShop":
+					w.shopTalk(e, o, text)
+				case o.npc.Function == "Healer" && !e.busy() && !o.hidden():
+					w.ordinaryHealerTalk(e, o)
+				case o.npc.Function == "WindowHealer" && !e.busy() && !o.hidden():
+					w.windowHealerTalk(e, o)
+				case o.npc.Function == "PoolItemShop" && !e.busy() && !o.hidden():
+					w.poolShopOpen(e, o)
+				case o.npc.Function == "PetShop" && !e.busy() && !o.hidden():
+					w.petShopTalk(e, o)
+				case o.npc.Function == "PetSkillShop" && !e.busy() && !o.hidden():
+					w.petSkillShopOpen(e, o)
+				case o.npc.Function == "NPC_FreePetSkill" && !o.hidden():
+					w.freePetSkillShopOpen(e, o)
+				case o.npc.Function == "welfare" && !o.hidden():
+					w.professionShopOpen(e, o, 0)
+				case o.npc.Function == "Riderman" && !o.hidden():
+					w.ridermanTalk(e, o)
+				case o.npc.Function == "ExChangeMan" && strings.Contains(o.npc.Arg, "KeyWord"):
+					w.exchangeTalk(e, o, text)
+				case o.npc.Function == "Mic":
+					w.micTalk(e, o, text)
 				}
 			}
 		}
-	})
+	}
 }
 
 // FontPalCount 原版 FONT_PAL_NUM：可选的文字颜色数。
@@ -1054,32 +1192,35 @@ func chatHears(e *entity, text string, area int) func(o *entity) bool {
 // 没在记录点登记过时是出生村落的村长家门口。
 func (w *World) ReturnHome(charID int) {
 	w.Do(func() {
-		e := w.players[charID]
-		if e == nil {
-			return
+		if e := w.players[charID]; e != nil {
+			w.returnHome(e)
 		}
-		// lssproto_CharLogout_recv（flg 1 回记录点，_CHAR_NEWLOGOUT）的检查，照原版的顺序
-		h := w.elderPos(e)
-		msg := ""
-		switch {
-		case e.party != nil && h.Floor == 30691: // _NO_TEAMWARP_SKYLAND
-			msg = "团队中无法回天空之岛！"
-		case e.fight != nil || e.watch != nil:
-			msg = "战斗中无法回纪录点！"
-		case w.hasItemWhere(e, func(d *data.ItemDef) bool { return d.Type == data.ItemWares }): // _ITEM_CHECKWARES
-			msg = "携带货物无法使用。"
-		case e.isFollower(): // 队员不能回记录点，队长回就全队一起
-			msg = "团队中无法回纪录点！"
-		case w.hasItemWhere(e, func(d *data.ItemDef) bool { return d.DropAtLogout }): // _ITEM_CHECKDROPATLOGOUT
-			msg = "携带的物品使你无法回纪录点！"
-		}
-		if msg != "" {
-			w.sysMsg(e, msg, colorYellow)
-			return
-		}
-		w.placeOnFloor(e, h.Floor, h.X, h.Y, e.dir)
-		w.save(e)
 	})
+}
+
+func (w *World) returnHome(e *entity) bool {
+	// lssproto_CharLogout_recv（flg 1 回记录点，_CHAR_NEWLOGOUT）的检查，照原版的顺序
+	h := w.elderPos(e)
+	msg := ""
+	switch {
+	case e.party != nil && h.Floor == 30691: // _NO_TEAMWARP_SKYLAND
+		msg = "团队中无法回天空之岛！"
+	case e.fight != nil || e.watch != nil:
+		msg = "战斗中无法回纪录点！"
+	case w.hasItemWhere(e, func(d *data.ItemDef) bool { return d.Type == data.ItemWares }): // _ITEM_CHECKWARES
+		msg = "携带货物无法使用。"
+	case e.isFollower(): // 队员不能回记录点，队长回就全队一起
+		msg = "团队中无法回纪录点！"
+	case w.hasItemWhere(e, func(d *data.ItemDef) bool { return d.DropAtLogout }): // _ITEM_CHECKDROPATLOGOUT
+		msg = "携带的物品使你无法回纪录点！"
+	}
+	if msg != "" {
+		w.sysMsg(e, msg, colorYellow)
+		return false
+	}
+	w.placeOnFloor(e, h.Floor, h.X, h.Y, e.dir)
+	w.save(e)
+	return true
 }
 
 // tell 是 OneByOneTkChannel（_CHANNEL_MODIFY）："/tell 名字 内容" 只说给这条线路上叫那个名字的人；对方关了密语频道回"X 关闭了此频道"，
@@ -1129,6 +1270,7 @@ func (w *World) addToFloor(e *entity) {
 func (w *World) placeOnFloor(e *entity, floor, x, y, dir int) {
 	w.stopWatch(e, true) // 被传送走就不看了
 	e.stay = false
+	e.assist.stopStationary()
 	e.clearAction()
 	w.cancelTrade(e)
 	w.vendorClear(e)
@@ -1211,6 +1353,16 @@ func (w *World) announce(e *entity) {
 		if o != e && o.client != nil && o.aiActor == nil && near(o, e) && !o.visible[e.id] {
 			o.visible[e.id] = true
 			o.client.Send(&proto.ObjAppear{Objs: []proto.ObjInfo{e.info()}})
+		}
+	}
+}
+
+// The field client caches the player's name and level from ObjAppear.
+func (w *World) broadcastPlayerLevel(e *entity) {
+	update := &proto.ObjAppear{Objs: []proto.ObjInfo{e.info()}}
+	for _, o := range w.floors[e.floor] {
+		if o != e && o.client != nil && o.aiActor == nil && o.visible[e.id] {
+			o.client.Send(update)
 		}
 	}
 }

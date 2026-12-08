@@ -3,6 +3,7 @@
 
 addr: 127.0.0.1:8800      # 监听地址；要让别的机器连进来就改成 0.0.0.0:8800
 data: gamedata            # 原版服务端数据（map/、npc/、item/、battle/……）
+# professionData: path/to/reference-gmsv-data # 可选，含 profession.txt 与 npc/sa70/skill.create
 db: bin/saserver.db       # SQLite 数据库（账号、角色、家族……），第一次启动时建立
 assets: assets            # 从原客户端导出的资源（tools/asset-export）
 client: client            # 客户端页面（index.html 与 node client/build.mjs 产生的 dist/）
@@ -24,9 +25,12 @@ maxChars: 2               # 每个账号的角色位（原版 2，最多 8）
 # 游戏规则（没写的项目用原版的值；时间以秒为单位）
 rules:
   expRate: 1              # 战斗经验倍率
-  shareExp: true          # 经验共享：战斗结束时还在场的人物、出战宠物、骑宠都拿一样多的经验；false 是原版的谁打倒谁拿
+  shareExp: true          # 经验共享：击倒时按存活且能行动的参战角色各自等级计算
+  battleGold: 0           # 普通 PvE 结算每位存活角色收到的石币，范围 0..100
   dropRate: 1             # 战利品机率倍率
   walkSpeed: 1            # 走路速度倍数（0.25..4，1 是原版）
+  busStep: 200            # 长毛象巴士行驶循环，毫秒
+  airplaneStep: 100       # 加美航空行驶循环，毫秒
   battleSpeed: 1          # 战斗演出的速度倍数（0.25..4，1 是原版）：走过去、走回来与攻击等动作动画一起加速
   enemyGuardRate: 0.5     # 敌人选防御的机会倍率（0..1；1 原版，0 敌人不防御）
   petDeathLoss: 0         # 宠物在对敌人的战斗里倒下时扣掉几级的成长（0..10；0 不扣，原版只扣忠诚度）

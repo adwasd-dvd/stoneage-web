@@ -18,6 +18,60 @@ type gmClient struct {
 
 func (c *gmClient) Account() string { return c.account }
 
+func TestGMResidentRenameKeepsProfileAcrossReload(t *testing.T) {
+	w, db, game := setup(t)
+	w.GMs = map[string]bool{"renameadmin": true}
+	gm := newChar(t, db, "renameadmin", fishingElderHouse, 21, 16)
+	guest := newChar(t, db, "renameguest", fishingElderHouse, 22, 16)
+	view := &gmClient{account: "renameadmin"}
+	w.Enter(gm, view)
+	w.Enter(guest, &gmClient{account: "renameguest"})
+	var residentID int
+	var original, key string
+	var loadErr error
+	w.Do(func() {
+		w.RecordAIHistory = true
+		loadErr = w.LoadAIActors(t.Context(), 1, 2)
+		if loadErr != nil {
+			return
+		}
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingElderHouse, 20, 16)
+		residentID, original, key = e.id, e.name, p.key
+	})
+	if loadErr != nil {
+		t.Fatal(loadErr)
+	}
+	w.GmCommand(int(guest.ID), "/residentname "+original+" 访客")
+	w.GmCommand(int(gm.ID), "/residentname "+original+" 汐禾")
+	w.Do(func() {
+		if w.players[residentID].name != original {
+			t.Error("unauthorized or duplicate rename changed the resident")
+		}
+	})
+	view.take()
+	w.GmCommand(int(gm.ID), "/residentname "+original+" 山风")
+	var updated bool
+	for _, message := range view.take() {
+		if appear, ok := message.(*proto.ObjAppear); ok {
+			for _, actor := range appear.Objs {
+				updated = updated || actor.ID == residentID && actor.Name == "山风·AI"
+			}
+		}
+	}
+	if !updated {
+		t.Error("nearby client did not receive the new display name")
+	}
+	reloaded := New(game, db, w.log, 1)
+	if err := reloaded.LoadAIActors(t.Context(), 1, 2); err != nil {
+		t.Fatal(err)
+	}
+	p := reloaded.aiActors.profiles[aiCompanionProfiles]
+	if p.key != key || p.char.ID != int64(residentID) || p.char.Name != "山风·AI" || p.history[len(p.history)-1].Kind != "改名" {
+		t.Fatal("renamed resident did not keep its name, identity and history across reload")
+	}
+}
+
 func TestGMOnlyForConfiguredAccounts(t *testing.T) {
 	w, db, _ := setup(t)
 	w.GMs = map[string]bool{"boss": true}

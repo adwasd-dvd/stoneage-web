@@ -49,6 +49,7 @@ type Enemy struct {
 	CreateMin    int
 	TacticsMode  int
 	Exp          int // -1 表示按等级查表（ENEMY_getExp）
+	DuelPoint    int // 正数使原版战斗走 BATTLE_GetDuelPoint
 	Style        int
 	PetFlag      int
 	Items        [10]int // 掉落道具（ENEMY_ITEM1..10）
@@ -184,11 +185,8 @@ func LoadBattle(dataDir string) (*BattleData, error) {
 		}
 		v := func(i int) int { return num(c[3+i], 0) }
 		e := &Enemy{Name: c[0], Tactics: c[1], ID: v(0), TempNo: v(1), LvMin: v(2), LvMax: v(3),
-			CreateMax: v(4), CreateMin: v(5), TacticsMode: v(6), Exp: v(7), Style: v(9), PetFlag: v(10)}
-		for i := 0; i < 10 && 3+21+i < len(c); i++ {
-			e.Items[i] = num(c[3+11+i], 0)
-			e.ItemProbs[i] = num(c[3+21+i], 0)
-		}
+			CreateMax: v(4), CreateMin: v(5), TacticsMode: v(6), Exp: v(7), DuelPoint: v(8), Style: v(9), PetFlag: v(10)}
+		e.Items, e.ItemProbs = enemyDrops(c)
 		if d.Temps[e.TempNo] == nil {
 			continue // 原版：模板不存在的敌人不读
 		}
@@ -223,36 +221,9 @@ func LoadBattle(dataDir string) (*BattleData, error) {
 		}
 	}
 
-	// encount.txt：编号,楼层,x1,y1,x2,y2,机率下限,机率上限,敌人上限,优先度,队伍×10,权重×10
-	if lines, err = readLines(filepath.Join(dir, "encount.txt")); err != nil {
+	d.Areas, err = loadEncounterAreas(filepath.Join(dir, "encount.txt"))
+	if err != nil {
 		return nil, err
-	}
-	for _, l := range lines {
-		c := cols(l)
-		if len(c) < 10 {
-			continue
-		}
-		v := func(i int, def int) int {
-			if i >= len(c) {
-				return def
-			}
-			return num(c[i], def)
-		}
-		a := EncountArea{Index: v(0, -1), Floor: v(1, 0),
-			X1: min(v(2, 0), v(4, 0)), X2: max(v(2, 0), v(4, 0)), Y1: min(v(3, 0), v(5, 0)), Y2: max(v(3, 0), v(5, 0)),
-			ProbMin: min(v(6, 1), v(7, 50)), ProbMax: max(v(6, 1), v(7, 50)), EnemyMax: v(8, 4), ZOrder: v(9, 0)}
-		if a.EnemyMax < 1 || a.EnemyMax > 10 {
-			a.EnemyMax = 4
-		}
-		for i := 0; i < 10; i++ {
-			gid, p := v(10+i, -1), v(20+i, -1)
-			if gid == -1 {
-				continue
-			}
-			a.Groups = append(a.Groups, gid)
-			a.GroupProbs = append(a.GroupProbs, max(0, p))
-		}
-		d.Areas = append(d.Areas, a)
 	}
 
 	// exp.txt：每行"等级 经验"，第 n 个有效行就是 NeedLevelUpTbls[n]（configfile.c）
@@ -278,6 +249,109 @@ func LoadBattle(dataDir string) (*BattleData, error) {
 		return nil, err
 	}
 	return d, nil
+}
+
+func enemyDrops(c []string) (items, probs [10]int) {
+	for i := 0; i < len(items) && 3+21+i < len(c); i++ {
+		items[i] = num(c[3+11+i], 0)
+		probs[i] = num(c[3+21+i], 0)
+	}
+	return
+}
+
+// encount.txt contains the bounds, priority and weighted group slots of each
+// native encounter area. Reference and running data use the same loader.
+func loadEncounterAreas(path string) ([]EncountArea, error) {
+	lines, err := readLines(path)
+	if err != nil {
+		return nil, err
+	}
+	areas := make([]EncountArea, 0, len(lines))
+	for _, l := range lines {
+		c := cols(l)
+		if len(c) < 10 {
+			continue
+		}
+		v := func(i int, def int) int {
+			if i >= len(c) {
+				return def
+			}
+			return num(c[i], def)
+		}
+		a := EncountArea{Index: v(0, -1), Floor: v(1, 0),
+			X1: min(v(2, 0), v(4, 0)), X2: max(v(2, 0), v(4, 0)), Y1: min(v(3, 0), v(5, 0)), Y2: max(v(3, 0), v(5, 0)),
+			ProbMin: min(v(6, 1), v(7, 50)), ProbMax: max(v(6, 1), v(7, 50)), EnemyMax: v(8, 4), ZOrder: v(9, 0)}
+		if a.EnemyMax < 1 || a.EnemyMax > 10 {
+			a.EnemyMax = 4
+		}
+		for i := 0; i < 10; i++ {
+			gid, p := v(10+i, -1), v(20+i, -1)
+			if gid == -1 {
+				continue
+			}
+			a.Groups = append(a.Groups, gid)
+			a.GroupProbs = append(a.GroupProbs, max(0, p))
+		}
+		areas = append(areas, a)
+	}
+	return areas, nil
+}
+
+// RestoreHighLevelLoot fills missing drops from the matching enemies in the
+// reference pack. The game server still determines eligibility and rolls loot.
+func (g *Game) RestoreHighLevelLoot(dir string) (int, error) {
+	lines, err := readLines(filepath.Join(dir, "enemy1.txt"))
+	if err != nil {
+		return 0, err
+	}
+	referenceItems, err := loadItemTable(filepath.Join(dir, "itemset6.txt"))
+	if err != nil {
+		return 0, err
+	}
+	restored := 0
+	for _, line := range lines {
+		c := cols(line)
+		if len(c) < 7 {
+			continue
+		}
+		id := num(c[3], 0)
+		switch id {
+		case 1953, 1954, 1957, 1960: // 帕拉火之眼和库塔伊洞窟
+		default:
+			continue
+		}
+		enemy := g.Battle.Enemies[id]
+		if enemy == nil || enemy.TempNo != num(c[4], 0) ||
+			enemy.LvMin != num(c[5], 0) || enemy.LvMax != num(c[6], 0) {
+			continue
+		}
+		items, probs := enemyDrops(c)
+		for i, item := range items {
+			if item <= 0 || probs[i] <= 0 || probs[i] > 1000 {
+				continue
+			}
+			// An item number can refer to different equipment in different
+			// data packs. Restore only drops whose item identity also matches.
+			if !sameCatalogItem(referenceItems[item], g.Items[item]) {
+				continue
+			}
+			slot := -1
+			for j, existing := range enemy.Items {
+				if existing == item {
+					slot = -1
+					break
+				}
+				if slot == -1 && existing == 0 && enemy.ItemProbs[j] == 0 {
+					slot = j
+				}
+			}
+			if slot >= 0 {
+				enemy.Items[slot], enemy.ItemProbs[slot] = item, probs[i]
+				restored++
+			}
+		}
+	}
+	return restored, nil
 }
 
 // loadBattleMap：$ a b c 设定当前的三个背景编号（只给一个时三个相同），之后的"n"或"n to m"行把这些地块设成当前背景。
@@ -355,6 +429,11 @@ var enemyBaseExp = []int{
 	303, 318, 333, 348, 365, 381, 398, 415, 432, 450, 468, 486, 506, 525, 545, 564, 585, 606, 627, 648,
 	670, 692, 714, 737, 760, 784, 808, 832, 857, 882, 907, 933, 959, 956, 1012, 1040, 1067, 1095, 1123, 1152,
 	1181, 1210, 1240, 1270, 1300, 1331, 1362, 1394, 1426, 1458, 1490, 1524, 1557, 1590, 1625, 1659, 1694, 1729, 1764, 1800,
+	1836, 1872, 1909, 1946, 1983, 2021, 2059, 2097, 2136, 2175, 2214, 2254, 2294, 2334, 2374, 2414, 2455, 2496, 2537, 2578,
+	2619, 2661, 2703, 2745, 2787, 2829, 2872, 2915, 2958, 3000, 3043, 3088, 3132, 3176, 3220, 3264, 3309, 3354, 3399, 3444,
+	3489, 3535, 3581, 3627, 3673, 3719, 3765, 3812, 3859, 3906, 3953, 4000, 4047, 4095, 4143, 4191, 4239, 4287, 4335, 4384,
+	4433, 4482, 4531, 4580, 4629, 4679, 4729, 4779, 4829, 4879, 4929, 4980, 5031, 5082, 5133, 5184, 5235, 5287, 5339, 5391,
+	5443, 5495, 5547, 5599, 5652, 5705, 5758, 5811, 5864, 5917, 5970, 6024, 6078, 6132, 6186, 6240, 6295, 6350, 6405, 6460,
 }
 
 // EnemyRank 是 ENEMY_getRank：四项成长率之和对应的档次 0..5。
@@ -388,14 +467,17 @@ func EnemyExp(e *Enemy, t *EnemyTemp, level int) int {
 // 名字、说明、函数名、参数、条件、种类码，之后是编号、使用场合、目标、USETYPE、价格、ILLEGAL。
 // _PETSKILL2_TXT 开着时 configfile.c 只登记 petskillfile2 这个键，setup.cf 里的 petskillfile1 不认，所以读的是 petskill2.txt。
 type Skill struct {
-	ID      int
-	Name    string
-	Func    string // 如 PETSKILL_ContinuationAttack
-	Option  string // 如 "2"、"毒 turn 3  攻%-30"
-	Comment string // 说明（宠物窗口与宠物技能店显示）
-	Field   int    // PETSKILL_FIELD：0 都能用、1 只在战斗、2 只在地图
-	Target  int    // PETSKILL_TARGET：0 自己、1 别人（含自己）、2 我方全体、3 对方全体、4 全部、5 无、6 别人（不含自己）、7 自己与宠物以外
-	Price   int    // PETSKILL_COST：宠物技能店的价格
+	ID                int
+	Name              string
+	Func              string // 如 PETSKILL_ContinuationAttack
+	Option            string // 如 "2"、"毒 turn 3  攻%-30"
+	Comment           string // 说明（宠物窗口与宠物技能店显示）
+	Field             int    // PETSKILL_FIELD：0 都能用、1 只在战斗、2 只在地图
+	Target            int    // PETSKILL_TARGET：0 自己、1 别人（含自己）、2 我方全体、3 对方全体、4 全部、5 无、6 别人（不含自己）、7 自己与宠物以外
+	Price             int    // PETSKILL_COST：宠物技能店的价格
+	Unlisted          bool   // PETSKILL_ILLEGAL：不列入宠物技能店的出售名单
+	TrainingCondition string // PETSKILL_FREE：特殊训练师检查宠物的等级与已有技能
+	TrainingCode      string // PETSKILL_KINDCODE：特殊训练师允许的宠物代码
 }
 
 func loadSkills(path string) (map[int]*Skill, error) {
@@ -410,9 +492,12 @@ func loadSkills(path string) (map[int]*Skill, error) {
 			continue
 		}
 		s := &Skill{ID: num(c[6], -1), Name: c[0], Func: strings.TrimSpace(c[2]), Option: c[3], Comment: c[1]}
+		s.TrainingCondition, s.TrainingCode = strings.TrimSpace(c[4]), strings.TrimSpace(c[5])
 		if len(c) >= 11 {
 			s.Field, s.Target, s.Price = num(c[7], 0), num(c[8], 0), num(c[10], 0)
 		}
+		// _CFREE_petskill marks the E-prefixed entries as illegal for shops.
+		s.Unlisted = strings.HasPrefix(l, "E") || len(c) > 11 && num(c[11], 0) == 1
 		if s.ID >= 0 {
 			out[s.ID] = s
 		}

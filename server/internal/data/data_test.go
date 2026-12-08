@@ -8,6 +8,112 @@ import (
 // 用仓库里的原版数据做集成测试；数据不存在时跳过。
 const realData = "../../../gamedata"
 
+func TestEnemyExpUsesFullNativeLevelTable(t *testing.T) {
+	enemy := Enemy{Exp: -1}
+	// A rank-five template with no bonus produces the table value directly.
+	template := EnemyTemp{}
+	for level, want := range map[int]int{
+		0: 0, 100: 1800, 101: 1836, 120: 2578, 130: 3000, 140: 3444, 200: 6460, 201: 0,
+	} {
+		if got := EnemyExp(&enemy, &template, level); got != want {
+			t.Errorf("level %d base experience = %d, want %d", level, got, want)
+		}
+	}
+	enemy.Exp = 42
+	if got := EnemyExp(&enemy, &template, 140); got != 42 {
+		t.Errorf("configured experience = %d, want 42", got)
+	}
+}
+
+func TestRestoreHighLevelLootFromReferencePack(t *testing.T) {
+	dir, pack := os.Getenv("STONEAGE_TEST_DATA"), os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
+	if dir == "" || pack == "" {
+		t.Skip("native server and reference data paths are required")
+	}
+	game, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count, err := game.RestoreHighLevelLoot(pack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[int]map[int]int{
+		1953: {1238: 200},
+		1954: {1238: 200, 1583: 13},
+		1957: {1238: 200},
+		1960: {1238: 200},
+	}
+	for id, drops := range want {
+		enemy := game.Battle.Enemies[id]
+		got := map[int]int{}
+		for i, item := range enemy.Items {
+			if item > 0 && enemy.ItemProbs[i] > 0 {
+				got[item] = enemy.ItemProbs[i]
+			}
+		}
+		if len(got) != len(drops) {
+			t.Errorf("enemy %d has drops %v, want %v", id, got, drops)
+		}
+		for item, prob := range drops {
+			if got[item] != prob {
+				t.Errorf("enemy %d item %d probability = %d, want %d", id, item, got[item], prob)
+			}
+		}
+	}
+	if count != 4 {
+		t.Errorf("restored %d drops, want 4", count)
+	}
+	if count, err = game.RestoreHighLevelLoot(pack); count != 0 || err != nil {
+		t.Errorf("reapply restored %d drops, error %v", count, err)
+	}
+}
+
+func TestTrainingEconomyTargetsOrdinaryLoot(t *testing.T) {
+	dir := os.Getenv("STONEAGE_TEST_DATA")
+	if dir == "" {
+		t.Skip("native server data path is required")
+	}
+	game, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := map[int][2]int{
+		275: {1236, 180}, 1448: {1238, 250}, 1449: {1238, 250},
+		1954: {1238, 320}, 1957: {1238, 320}, 1960: {1238, 320},
+	}
+	before := make(map[int]Enemy, len(game.Battle.Enemies))
+	for id, enemy := range game.Battle.Enemies {
+		before[id] = *enemy
+	}
+	if n := game.ApplyTrainingEconomy(); n != len(expected) {
+		t.Errorf("changed %d enemies, want %d", n, len(expected))
+	}
+	for id, enemy := range game.Battle.Enemies {
+		want := before[id]
+		drop, changed := expected[id]
+		if changed {
+			found := false
+			for i, item := range enemy.Items {
+				if item == drop[0] && enemy.ItemProbs[i] == drop[1] {
+					found = true
+					want.Items[i], want.ItemProbs[i] = item, drop[1]
+					break
+				}
+			}
+			if !found {
+				t.Errorf("enemy %d missing the adjusted drop %v", id, drop)
+			}
+		}
+		if *enemy != want {
+			t.Errorf("enemy %d has unexpected data changes", id)
+		}
+	}
+	if n := game.ApplyTrainingEconomy(); n != 0 {
+		t.Errorf("applying the same balance again changed %d enemies", n)
+	}
+}
+
 func loadReal(t *testing.T) *Game {
 	t.Helper()
 	if _, err := os.Stat(realData); err != nil {
@@ -137,4 +243,38 @@ func TestNpcArgAndWindows(t *testing.T) {
 		t.Fatalf("长老 0 是第一个村庄：%+v", h)
 	}
 	t.Logf("NPC 功能：%v", counts)
+}
+
+func TestRestoreVerifiedCaptureSitesFromReference(t *testing.T) {
+	dir, pack := os.Getenv("STONEAGE_TEST_DATA"), os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
+	if dir == "" || pack == "" {
+		t.Skip("native and reference data required")
+	}
+	game, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	needsRepair := 0
+	for _, site := range verifiedCaptureSites {
+		if !captureGroupContains(game.Battle.AreaAt(site.floor, site.x, site.y), site.group) {
+			needsRepair++
+		}
+	}
+	count, err := game.RestoreVerifiedCaptureAreas(pack)
+	if err != nil || count != needsRepair {
+		t.Fatalf("restored %d, want %d: %v", count, needsRepair, err)
+	}
+	for _, site := range verifiedCaptureSites {
+		area := game.Battle.AreaAt(site.floor, site.x, site.y)
+		if area == nil || area.Index != site.area || !captureGroupContains(area, site.group) {
+			t.Errorf("missing native capture at floor %d (%d,%d): %+v", site.floor, site.x, site.y, area)
+		}
+		if gate := game.Battle.Groups[site.group].AppearItem; (site.group == 1097 && gate != 20259) ||
+			((site.group == 1263 || site.group == 1264) && gate != 13062) {
+			t.Errorf("native item requirement lost in group %d: %d", site.group, gate)
+		}
+	}
+	if count, err := game.RestoreVerifiedCaptureAreas(pack); count != 0 || err != nil {
+		t.Errorf("repeat changed %d capture areas: %v", count, err)
+	}
 }

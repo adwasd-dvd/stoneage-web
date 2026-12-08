@@ -24,34 +24,35 @@ const (
 
 // Pet 是宠物栏里的一只宠物。Vital/Str/Tgh/Dex 是原版内部值（不像角色的点数，宠物的是成长次数 × 成长率，不一定是 100 的倍数）。
 type Pet struct {
-	TempNo     int    `json:"temp"`  // CHAR_PETID：敌人模板编号
-	EnemyID    int    `json:"enemy"` // CHAR_PETENEMYID
-	Name       string `json:"name"`
-	FreeName   string `json:"free,omitempty"` // CHAR_USERPETNAME：主人取的名字
-	Owner      int64  `json:"owner"`          // 捕获它的角色（CHAR_CDKEY；只有原主人能改名）
-	Sprite     int    `json:"sprite"`
-	Level      int    `json:"lv"`
-	Exp        int    `json:"exp"`
-	HP         int    `json:"hp"`
-	Vital      int    `json:"vit"`
-	Str        int    `json:"str"`
-	Tgh        int    `json:"tgh"`
-	Dex        int    `json:"dex"`
-	Alloc      [4]int `json:"alloc"` // CHAR_ALLOCPOINT
-	Rank       int    `json:"rank"`  // CHAR_PETRANK
-	Attr       [4]int `json:"attr"`  // 地水火风 0..100
-	Resist     [6]int `json:"resist"`
-	Skills     [7]int `json:"skills"` // 技能编号，-1 为空
-	Slot       int    `json:"slot"`   // CHAR_SLOT：可用的技能栏数
-	ModAI      int    `json:"modai"`
-	VariableAI int    `json:"vai"` // CHAR_VARIABLEAI（100 为 1 点忠诚度）
-	Rare       int    `json:"rare"`
-	Critical   int    `json:"cri"`
-	Counter    int    `json:"ctr"`
-	GetLevel   int    `json:"getlv"` // CHAR_PETGETLV：捕获时的等级
-	LimitLevel int    `json:"limit,omitempty"`
-	Trans      int    `json:"trans,omitempty"`
-	EventPet   bool   `json:"ev,omitempty"` // CHAR_ENDEVENT：任务给的宠物（任务条件里写了 EV 的才认它）
+	CommissionID int64  `json:"commissionId,omitempty"`
+	TempNo       int    `json:"temp"`  // CHAR_PETID：敌人模板编号
+	EnemyID      int    `json:"enemy"` // CHAR_PETENEMYID
+	Name         string `json:"name"`
+	FreeName     string `json:"free,omitempty"` // CHAR_USERPETNAME：主人取的名字
+	Owner        int64  `json:"owner"`          // 捕获它的角色（CHAR_CDKEY；只有原主人能改名）
+	Sprite       int    `json:"sprite"`
+	Level        int    `json:"lv"`
+	Exp          int    `json:"exp"`
+	HP           int    `json:"hp"`
+	Vital        int    `json:"vit"`
+	Str          int    `json:"str"`
+	Tgh          int    `json:"tgh"`
+	Dex          int    `json:"dex"`
+	Alloc        [4]int `json:"alloc"` // CHAR_ALLOCPOINT
+	Rank         int    `json:"rank"`  // CHAR_PETRANK
+	Attr         [4]int `json:"attr"`  // 地水火风 0..100
+	Resist       [6]int `json:"resist"`
+	Skills       [7]int `json:"skills"` // 技能编号，-1 为空
+	Slot         int    `json:"slot"`   // CHAR_SLOT：可用的技能栏数
+	ModAI        int    `json:"modai"`
+	VariableAI   int    `json:"vai"` // CHAR_VARIABLEAI（100 为 1 点忠诚度）
+	Rare         int    `json:"rare"`
+	Critical     int    `json:"cri"`
+	Counter      int    `json:"ctr"`
+	GetLevel     int    `json:"getlv"` // CHAR_PETGETLV：捕获时的等级
+	LimitLevel   int    `json:"limit,omitempty"`
+	Trans        int    `json:"trans,omitempty"`
+	EventPet     bool   `json:"ev,omitempty"` // CHAR_ENDEVENT：任务给的宠物（任务条件里写了 EV 的才认它）
 	// Mag 是魔法熟练度与抗魔（CHAR_EARTH_EXP.. 等），没打过魔法的宠物为 nil
 	Mag *battle.MagicSkill `json:"mag,omitempty"`
 	// Items 是身上的道具（_PET_ITEM，7 格，petitem.go），都没有时为 nil
@@ -86,9 +87,10 @@ type petBag struct {
 	Pool    []*Pet         `json:"pool,omitempty"` // 寄放在宠物店的宠物（CHAR_POOLPET，petshop.go）
 	// 骑宠（ride.go）：骑着的那一格（CHAR_RIDEPET，-1 没有）、能骑的宠物等级上限（CHAR_LEARNRIDE，0 当作预设）、
 	// 骑宠证书（CHAR_LOWRIDEPETS / 1 / 2 的位元）
-	Ride      int       `json:"ride"`
-	LearnRide int       `json:"learnride,omitempty"`
-	Licence   [3]uint32 `json:"licence"`
+	Ride            int       `json:"ride"`
+	RideInlaySprite int       `json:"rideinlaysprite,omitempty"` // 原版骑上后保留的精工骑宠形象。
+	LearnRide       int       `json:"learnride,omitempty"`
+	Licence         [3]uint32 `json:"licence"`
 }
 
 func parsePets(s string) *petBag {
@@ -258,7 +260,7 @@ func (w *World) petFighter(e *entity, idx, slot int) *battle.Fighter {
 		attr[i] = max(0, min(100, p.Attr[i]+attr[i]))
 	}
 	f := &battle.Fighter{Slot: slot, Name: p.displayName(), Sprite: p.Sprite, Level: p.Level,
-		HP: max(0, min(p.HP, d.HP)), MaxHP: d.HP, Atk: d.Atk, Def: d.Def, Quick: d.Quick, Attr: attr,
+		HP: max(0, min(p.HP, d.HP)), MaxHP: d.HP, Atk: d.Atk, Def: d.Def, Quick: d.Quick, Attr: attr, Parry: d.Parry,
 		Base: [4]float64{float64(p.Vital), float64(p.Str), float64(p.Tgh), float64(p.Dex)},
 		Pet:  true, CharID: int(e.char.ID), Loyalty: w.petLoyalty(e, p), Rare: p.Rare, Weapon: -1}
 	if p.Mag == nil {
@@ -307,7 +309,7 @@ func (w *World) petInfo(e *entity, i int) proto.PetInfo {
 		Ext: w.petExt(p), RideInfo: w.rideInfo(e, p),
 
 		// 骑乘钮：这个角色骑得上这只宠物才出现（原客户端按自己的人物与骑宠对照表决定；四色老虎要同色、证书骑宠要学过）
-		Rideable: w.mountSprite(e, p.Sprite) != 0}
+		Rideable: e.pets.Ride == i || w.mountSprite(e, p.Sprite) != 0}
 	for k, id := range p.Skills {
 		if s := w.game.Battle.Skills[id]; id >= 0 && s != nil {
 			info.Skills = append(info.Skills, proto.PetSkill{Slot: k, ID: id, Name: s.Name, Memo: s.Comment, Field: s.Field, Target: s.Target, Func: s.Func, Option: s.Option})
@@ -330,6 +332,7 @@ func (w *World) sendPets(e *entity) {
 func (w *World) petsChanged(e *entity) {
 	e.char.Pets = e.pets.String()
 	w.sendPets(e)
+	w.partyUpdate(e)
 	w.saveProgress(e)
 }
 

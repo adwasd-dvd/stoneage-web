@@ -51,14 +51,15 @@ func (w *World) equipMagic(e *entity, slot int) (*data.Magic, int) {
 	return m, w.magicMP(e, m, mp)
 }
 
-// magicTargetValid 是 MAGIC_isTargetValid（_ATTACK_MAGIC）：0..19 单人都行；20 / 21 一边要"点哪边就是哪边"或"整排"的咒术，
+// magicTargetValid 是 MAGIC_isTargetValid（_ATTACK_MAGIC）：0..19 单人都行；20 / 21 支持整边和对应的我方全体，
 // 22 全体要 MAGIC_TARGET_ALL，23..26 一排要 MAGIC_TARGET_ONE_ROW。
-func magicTargetValid(m *data.Magic, to int) bool {
+func magicTargetValid(m *data.Magic, to, casterSlot int) bool {
 	switch {
 	case to >= 0 && to <= 19:
 		return true
 	case to == 20 || to == 21:
-		return m.Target == data.MagicTargetWholeOtherSide || m.Target == data.MagicTargetAllRows
+		return m.Target == data.MagicTargetWholeOtherSide || m.Target == data.MagicTargetAllRows ||
+			m.Target == data.MagicTargetAllMySide && to == 20+casterSlot/battle.SideOffset
 	case to == 22:
 		return m.Target == data.MagicTargetAll
 	case to >= 23 && to <= 26:
@@ -72,76 +73,80 @@ func magicTargetValid(m *data.Magic, to int) bool {
 // 回复量 RAND(0.9p, 1.1p)（_MAGIC_REHPAI 开着，不乘 GetRecoveryRate）；MAGIC_Metamo（变幻的精灵）同变身镜（itemuse.go metamo）。
 func (w *World) MagicUse(charID, slot, target int) {
 	w.Do(func() {
-		e := w.players[charID]
-		if e == nil || e.busy() {
-			return
-		}
-		m, mp := w.equipMagic(e, slot)
-		if m == nil || m.Field == 1 || target < 0 || target >= 6+partyMax {
-			return
-		}
-		var pet *Pet
-		who := e // 6..10 是队伍的第几格
-		switch {
-		case target >= 6:
-			if who = w.partyAt(e, target-6); who == nil || who.fight != nil {
-				return
-			}
-		case target > 0:
-			if pet = e.pets.Pets[target-1]; pet == nil {
-				return
-			}
-		}
-		c := &e.char
-		switch m.Func {
-		case "MAGIC_Recovery":
-			pet, who = nil, e // 只回复自己
-		case "MAGIC_OtherRecovery":
-		case "MAGIC_Metamo":
-			if who != e {
-				return
-			}
-			// 变幻的精灵（MAGIC_Metamo）：变成自己的宠物 N 秒，对自己用是变回来；条件同变身镜，成立才扣 MP
-			if c.MP >= mp && w.metamo(e, pet, data.Atoi(m.Option)) {
-				c.MP -= mp
-				w.sendStatus(e)
-				w.saveProgress(e)
-			}
-			return
-		default:
-			return
-		}
-		if c.MP < mp {
-			return
-		}
-		c.MP -= mp
-		if maxHP, _ := w.maxHPMP(e); c.HP < 0 {
-			c.HP = maxHP // -1 是满血
-		}
-		p := float64(data.Atoi(strings.Fields(m.Option + " 0")[0]))
-		heal := int(p*0.9 + w.rnd.Float64()*(p*1.1-p*0.9))
-		if pet != nil {
-			before := pet.HP
-			pet.HP = min(w.petMaxHP(pet), pet.HP+heal)
-			w.sysMsg(e, fmt.Sprintf("%s的耐久力回复%d", pet.displayName(), pet.HP-before), colorWhite)
-			w.petsChanged(e)
-		} else {
-			tc := &who.char
-			maxHP, _ := w.maxHPMP(who)
-			if tc.HP < 0 {
-				tc.HP = maxHP
-			}
-			before := tc.HP
-			tc.HP = min(maxHP, tc.HP+heal)
-			w.sysMsg(e, fmt.Sprintf("耐久力回复%d", tc.HP-before), colorWhite)
-		}
-		w.sendStatus(e)
-		w.saveProgress(e)
-		if who != e {
-			w.sendStatus(who)
-			w.saveProgress(who)
-		}
+		w.magicUseField(w.players[charID], slot, target)
 	})
+}
+
+// magicUseField is shared by player inputs and resident actions on the world goroutine.
+func (w *World) magicUseField(e *entity, slot, target int) {
+	if e == nil || e.busy() {
+		return
+	}
+	m, mp := w.equipMagic(e, slot)
+	if m == nil || m.Field == 1 || target < 0 || target >= 6+partyMax {
+		return
+	}
+	var pet *Pet
+	who := e // 6..10 是队伍的第几格
+	switch {
+	case target >= 6:
+		if who = w.partyAt(e, target-6); who == nil || who.fight != nil {
+			return
+		}
+	case target > 0:
+		if pet = e.pets.Pets[target-1]; pet == nil {
+			return
+		}
+	}
+	c := &e.char
+	switch m.Func {
+	case "MAGIC_Recovery":
+		pet, who = nil, e // 只回复自己
+	case "MAGIC_OtherRecovery":
+	case "MAGIC_Metamo":
+		if who != e {
+			return
+		}
+		// 变幻的精灵（MAGIC_Metamo）：变成自己的宠物 N 秒，对自己用是变回来；条件同变身镜，成立才扣 MP
+		if c.MP >= mp && w.metamo(e, pet, data.Atoi(m.Option)) {
+			c.MP -= mp
+			w.sendStatus(e)
+			w.saveProgress(e)
+		}
+		return
+	default:
+		return
+	}
+	if c.MP < mp {
+		return
+	}
+	c.MP -= mp
+	if maxHP, _ := w.maxHPMP(e); c.HP < 0 {
+		c.HP = maxHP // -1 是满血
+	}
+	p := float64(data.Atoi(strings.Fields(m.Option + " 0")[0]))
+	heal := int(p*0.9 + w.rnd.Float64()*(p*1.1-p*0.9))
+	if pet != nil {
+		before := pet.HP
+		pet.HP = min(w.petMaxHP(pet), pet.HP+heal)
+		w.sysMsg(e, fmt.Sprintf("%s的耐久力回复%d", pet.displayName(), pet.HP-before), colorWhite)
+		w.petsChanged(e)
+	} else {
+		tc := &who.char
+		maxHP, _ := w.maxHPMP(who)
+		if tc.HP < 0 {
+			tc.HP = maxHP
+		}
+		before := tc.HP
+		tc.HP = min(maxHP, tc.HP+heal)
+		w.sysMsg(e, fmt.Sprintf("耐久力回复%d", tc.HP-before), colorWhite)
+	}
+	w.sendStatus(e)
+	w.saveProgress(e)
+	if who != e {
+		w.sendStatus(who)
+		w.saveProgress(who)
+	}
 }
 
 // itemTargetValid 是 ITEM_isTargetValid：0..19 都行；20 是"我方全体"（自己在 0 边）或"对方全体"（自己在 1 边），21 相反；22 要"全体"。

@@ -95,6 +95,8 @@ func (w *World) freeIf(p *entity, name string, n, flg, temp int) bool {
 		return compare(n, c.Gold, flg)
 	case "TRANS":
 		return compare(n, c.Trans, flg)
+	case "CLASS":
+		return compare(n, c.Profession, flg)
 	case "PET": // ActionCheckMyPet："PET<等级-模板编号"
 		return w.petCheck(p, n, flg, temp)
 	case "ITEM": // NPC_ActionItemCheck：道具栏（不含装备）里有任一件编号符合

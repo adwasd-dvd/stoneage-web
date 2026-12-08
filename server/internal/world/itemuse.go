@@ -225,6 +225,9 @@ func (w *World) useRecoveryField(e, who *entity, slot int, def *data.ItemDef, pe
 	say(mpOn, dMP, "%s的气力回复%d", "%s的气力减低%d")
 	say(charmOn, dCharm, "%s的魅力上升%d", "%s的魅力下降%d")
 	say(aiOn, dAI, "%s的忠诚度上升%d", "%s的忠诚度下降%d")
+	if e.aiActor != nil && e.aiActor.resident != nil && who == e && w.game.Battle != nil {
+		w.recordResidentTrainingSupply(e, def, 1, w.game.Battle.AreaAt(e.floor, e.x, e.y))
+	}
 	w.useUp(e, slot)
 	w.itemsChanged(e)
 	if pet != nil {
@@ -367,8 +370,8 @@ func (w *World) tickAddExp(e *entity) {
 // noWarpFloors 是 ITEM_WarpForAny 里不能用传送道具的楼层。
 var noWarpFloors = map[int]bool{117: true, 8513: true, 17003: true, 17005: true}
 
-// warpForAny 是 ITEM_WarpForAny（没有组队，只有单人的分支）：传送前收走 2609、2704 号道具（ITEM_WarpDelErrorItem）。
-func (w *World) warpForAny(e *entity, floor, x, y int) bool {
+// warpForAny 是 ITEM_WarpForAny：传送前收走 2609、2704 号道具（ITEM_WarpDelErrorItem）。
+func (w *World) warpForAny(e *entity, floor, x, y int, carryParty bool) bool {
 	if noWarpFloors[e.floor] {
 		w.sysMsg(e, "此处无法使用。", colorYellow)
 		return false
@@ -376,6 +379,9 @@ func (w *World) warpForAny(e *entity, floor, x, y int) bool {
 	f := w.game.Floors[floor]
 	if f == nil || !f.In(x, y) {
 		return false
+	}
+	if !carryParty && e.party != nil {
+		w.leaveParty(e, true)
 	}
 	for i, it := range e.inv {
 		if it != nil && (it.ID == 2609 || it.ID == 2704) {
@@ -392,7 +398,12 @@ func (w *World) useWarp(e *entity, slot int, def *data.ItemDef) {
 	if len(p) < 4 {
 		return
 	}
-	if w.warpForAny(e, data.Atoi(p[1]), data.Atoi(p[2]), data.Atoi(p[3])) {
+	group := p[0] == "1"
+	if group && e.isFollower() {
+		w.sysMsg(e, "请由队长使用群飞道具。", colorYellow)
+		return
+	}
+	if w.warpForAny(e, data.Atoi(p[1]), data.Atoi(p[2]), data.Atoi(p[3]), group) {
 		w.useUp(e, slot)
 		w.itemsChanged(e)
 	}
@@ -427,7 +438,7 @@ func (w *World) useWarpForNum(e *entity, slot int, def *data.ItemDef) {
 		w.sysMsg(e, fmt.Sprintf("飞行纪录点(%s,%d,%d)", name, e.x, e.y), colorYellow)
 	}
 	w.itemsChanged(e)
-	w.warpForAny(e, floor, x, y)
+	w.warpForAny(e, floor, x, y, true)
 }
 
 // ---------------- 体质 ----------------
@@ -481,7 +492,7 @@ func (w *World) metamo(e *entity, pet *Pet, secs int) bool {
 		w.sysMsg(e, "无法变身，骑乘中不能变身！", colorYellow)
 		return false
 	}
-	if wp := w.weapon(e.inv); wp != nil && (wp.Type == data.ItemBow || wp.Type == data.ItemBoundThrow ||
+	if wp := w.weapon(e); wp != nil && (wp.Type == data.ItemBow || wp.Type == data.ItemBoundThrow ||
 		wp.Type == data.ItemBreakThrow || wp.Type == data.ItemBoomerang) {
 		w.sysMsg(e, "使用远距离武器无法变身！", colorYellow)
 		return false
@@ -538,11 +549,14 @@ func (w *World) tickPlayers() {
 		if w.ticks%60 == 0 {
 			w.tickAddExp(e)
 		}
+		recovered := w.tickAssistRecovery(e)
 		// CHAR_BattleStayLoop：原地遇敌（原版每 2.5 秒，这里跟世界的时钟每 5 秒）
 		if e.stay && e.fight == nil && w.game.Battle != nil {
 			if a := w.game.Battle.AreaAt(e.floor, e.x, e.y); a != nil {
 				w.startBattle(e, a)
 			}
+		} else if !recovered && e.assist.hunt == "stationary" {
+			w.assistStationary(e, &e.assist.nextEncounter)
 		}
 	}
 }

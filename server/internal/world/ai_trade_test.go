@@ -3,6 +3,7 @@ package world
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ func TestAIPlayerNativeTrade(t *testing.T) {
 	var itemSlot, aiID, price int
 	var initErr error
 	w.Do(func() {
+		w.RecordAIHistory = true
 		initErr = w.LoadAIActors(context.Background(), 1, 2)
 		if initErr != nil {
 			return
@@ -138,4 +140,13 @@ func TestAIPlayerNativeTrade(t *testing.T) {
 	}
 	w.Trade(id, "ok", 0, 0)
 	assertBalances(initialGold+payout-price, 1, 100-payout+price, 0)
+	raw, err := db.GetKV(context.Background(), profile.key)
+	var saved aiActorSave
+	if err != nil || json.Unmarshal([]byte(raw), &saved) != nil {
+		t.Fatalf("read AI history: %v", err)
+	}
+	trades := slices.DeleteFunc(slices.Clone(saved.History), func(event aiActorMilestone) bool { return event.Kind != "交易" })
+	if len(trades) != 2 || !saved.PetCareInitialized {
+		t.Fatalf("expected two committed trades and preserved profile data, got %#v", saved.History)
+	}
 }

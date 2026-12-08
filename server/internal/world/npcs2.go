@@ -258,6 +258,7 @@ func (w *World) charmReply(p, n *entity, seq, button int, sel string) {
 			w.sendWindow(p, n, "message", BtnOK, seqCharmEnd, charmTitle+"\n\n　　 哎呀!你的钱不够唷！\n　　    先去存好钱下次再来吧！")
 			return
 		}
+		p.noteResidentGold("向" + n.name + "购买魅力服务")
 		c.Gold -= cost
 		c.Charm = min(100, c.Charm+5) // CHARMHEAL
 		w.itemsChanged(p)             // 金钱、状态、存档

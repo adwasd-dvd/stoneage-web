@@ -82,7 +82,14 @@ func (w *World) SetFlags(charID, flags int) {
 func (w *World) PartyRequest(charID, request int) {
 	w.Do(func() {
 		e := w.players[charID]
-		if e == nil || e.fight != nil || e.watch != nil || e.trade != nil {
+		if e == nil {
+			return
+		}
+		if request == 0 && e.party == nil {
+			e.client.Send(&proto.PartyResult{Request: 0, OK: true})
+			return
+		}
+		if e.fight != nil || e.watch != nil || e.trade != nil {
 			return
 		}
 		if request == 0 {
@@ -113,6 +120,9 @@ func (w *World) partyCandidate(e, o *entity) *entity {
 	if o.party != nil {
 		leader = o.party.leader()
 	}
+	if leader.aiActor != nil && leader.aiActor.resident != nil && !residentOwnTeam(leader) {
+		return nil
+	}
 	if chebyshev(e, leader) > 1 || leader.fight != nil || leader.watch != nil || leader.fs&fsParty == 0 || leader.trade != nil {
 		return nil
 	}
@@ -140,12 +150,16 @@ func (w *World) joinParty(e *entity) {
 	}
 	fx, fy := e.x+MOVE[e.dir][0], e.y+MOVE[e.dir][1]
 	var cands []*entity
+	var standingVehicle *entity
 	found := false
 	for _, o := range w.floors[e.floor] {
 		if o.bus != nil && o.x == fx && o.y == fy { // 面前是巴士 / 飞机：按"组队"钮也算上车（原版要对它说话；两种都行）
 			w.busBoard(e, o)
 			e.client.Send(&proto.PartyResult{Request: 1, OK: e.party != nil})
 			return
+		}
+		if o.bus != nil && o.x == e.x && o.y == e.y {
+			standingVehicle = o
 		}
 		if o == e || o.kind != "player" || o.x != fx || o.y != fy {
 			continue
@@ -157,13 +171,18 @@ func (w *World) joinParty(e *entity) {
 	}
 	switch len(cands) {
 	case 0:
+		if standingVehicle != nil {
+			w.busBoard(e, standingVehicle)
+			e.client.Send(&proto.PartyResult{Request: 1, OK: e.party != nil})
+			return
+		}
 		if found {
 			w.sysMsg(e, "无法加入团队。", colorYellow)
 		}
 		e.client.Send(&proto.PartyResult{Request: 1, OK: false})
 	case 1:
 		w.joinPartyCandidate(e, cands[0])
-		e.client.Send(&proto.PartyResult{Request: 1, OK: true})
+		e.client.Send(&proto.PartyResult{Request: 1, OK: e.party != nil})
 	default:
 		var sb strings.Builder
 		sb.WriteString("1\n和谁组成团队呢？\n")
@@ -192,7 +211,7 @@ func (w *World) partySelectReply(e *entity, win *npcWindow, button int, arg stri
 	if n := data.Atoi(arg) - 1; button == 0 && n >= 0 && n < len(win.ids) && e.party == nil {
 		if o := w.players[win.ids[n]]; o != nil && w.partyCandidate(e, o) == o {
 			w.joinPartyCandidate(e, o)
-			ok = true
+			ok = e.party != nil
 		}
 	}
 	if !ok {
@@ -202,7 +221,7 @@ func (w *World) partySelectReply(e *entity, win *npcWindow, button int, arg stri
 }
 
 func (w *World) joinPartyCandidate(player, candidate *entity) {
-	if candidate.aiActor != nil {
+	if candidate.aiActor != nil && candidate.party == nil {
 		w.attachCompanion(player, candidate.aiActor)
 		return
 	}
@@ -252,7 +271,8 @@ func (w *World) partyMember(p *party, slot int) *proto.PartyMember {
 		return &proto.PartyMember{Slot: slot, Used: true, ID: m.id, Level: 1, MaxHp: 1, HP: 1, Mp: 0, Name: m.name}
 	}
 	st := w.statusOf(m)
-	return &proto.PartyMember{Slot: slot, Used: true, ID: m.id, Level: st.Level, MaxHp: st.MaxHp, HP: st.HP, Mp: st.Mp, Name: m.name}
+	return &proto.PartyMember{Slot: slot, Used: true, ID: m.id, Level: st.Level, MaxHp: st.MaxHp, HP: st.HP,
+		Mp: st.Mp, MaxMp: st.MaxMp, Name: m.name, BattlePet: w.assistPetVitals(m, m.pets.Battle), Mount: w.assistPetVitals(m, m.pets.Ride)}
 }
 
 // partyUpdate 是 CHAR_PartyUpdate：e 的等级、HP、MP 变了，告诉其他队员。
@@ -301,6 +321,7 @@ func (w *World) leaveParty(e *entity, msg bool) {
 				w.sysMsg(m, "团队已解散！", colorYellow)
 			}
 			m.client.Send(&proto.PartyResult{Request: 0, OK: true})
+			w.transportDisembark(m, e)
 		}
 		w.broadcastMark(e)
 		return
@@ -327,11 +348,15 @@ func (w *World) leaveParty(e *entity, msg bool) {
 		m.client.Send(&proto.PartyMember{Slot: slot})
 		alone = alone && m == p.leader()
 	}
+	leader := p.leader()
 	if alone { // 只剩队长：队伍没了
-		l := p.leader()
-		p.slots[0], l.party = nil, nil
-		w.broadcastMark(l)
+		p.slots[0], leader.party = nil, nil
+		leader.client.Send(&proto.PartyResult{Request: 0, OK: true})
+		w.broadcastMark(leader)
 	}
+	w.collectTransportTickets(e, leader)
+	w.dismountTransportPassenger(e, leader)
+	w.transportDisembark(e, leader)
 }
 
 // PartyKick 是 lssproto_KTEAM_recv：队长把 slot 的队员踢出去。

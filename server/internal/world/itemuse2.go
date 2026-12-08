@@ -124,6 +124,7 @@ func (w *World) mysteriousGift(e *entity, slot int, def *data.ItemDef) {
 	}
 	pet := w.petFromEnemy(en)
 	w.addPet(e, pet)
+	w.recordAIProfile(e.aiActor, "道具领宠", "使用 "+def.Name+" 获得 "+pet.Name)
 	w.sysMsg(e, "拿到"+pet.Name, colorYellow)
 	w.useUp(e, slot)
 	w.petsChanged(e)

@@ -87,6 +87,32 @@ func TestTurnAndOutcome(t *testing.T) {
 	}
 }
 
+func TestLethalActionStopsPetsUnlessPlayerRevives(t *testing.T) {
+	for _, revive := range []bool{false, true} {
+		b := New(rand.New(rand.NewPCG(1, 2)))
+		b.EndWithoutPlayers = true
+		p := &Fighter{Slot: 0, Player: true, HP: 20, MaxHP: 20, Quick: 500}
+		p.status[StDeepPoison] = 2
+		b.Add(p)
+		b.Add(&Fighter{Slot: 5, Pet: true, HP: 100, MaxHP: 100, Atk: 20, Loyalty: 100})
+		b.Add(&Fighter{Slot: EnemySlot(0), HP: 100, MaxHP: 100, Tactics: "gu:1"})
+		if revive {
+			b.OnKnockout = func(*Fighter) (int, string) { return 10, "revival item" }
+		}
+		ev := b.Resolve(map[int]Command{5: {Kind: Attack, Target: EnemySlot(0)}})
+		var petActed, revived bool
+		for _, e := range ev {
+			petActed = petActed || e.Actor == 5 && e.Kind == Attack
+			revived = revived || e.Actor == 0 && e.Result == MagicRevive && e.HP == 10
+		}
+		over, side := b.Over()
+		if petActed != revive || revived != revive || over == revive || over && side != 1 {
+			t.Fatalf("revival enabled %t: pet attack %t, revival event %t, over %t, winner %d: %+v",
+				revive, petActed, revived, over, side, ev)
+		}
+	}
+}
+
 func TestEscapeAndTimeout(t *testing.T) {
 	b := New(rnd(5))
 	p := player(0)

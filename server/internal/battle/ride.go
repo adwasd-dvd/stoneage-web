@@ -13,6 +13,7 @@ import "sa/server/internal/data"
 type Mount struct {
 	Name            string
 	Level           int
+	SharedExp       int // raw mount experience awarded while mounted
 	HP, MaxHP       int
 	Atk, Def, Quick int
 	Fell            bool       // 这场战斗里落马了
@@ -85,13 +86,32 @@ func (f *Fighter) rideQuick() float64 {
 	return float64(f.Quick)*0.2 + float64(f.Ride.Quick)*0.8
 }
 
+// EffectivePhysicalStats is the attack/defence/initiative input before a turn's
+// random roll, elemental matchup and other situational combat effects.
+func (f *Fighter) EffectivePhysicalStats() Stats {
+	return Stats{Atk: int(f.rideAtk()), Def: int(f.rideDef()), Quick: int(f.rideQuick())}
+}
+
+// NormalMelee reports whether the current weapon can strike at close range.
+func (f *Fighter) NormalMelee() bool { return !f.throwing() }
+
+// RiderDamageShare returns the proportional share taken by the player when
+// mounted, before the native one-point adjustment and any fall.
+func (f *Fighter) RiderDamageShare() (int, int) {
+	if !f.riding() {
+		return 1, 1
+	}
+	mountDefense := max(1, f.Ride.Def)
+	return mountDefense, max(1, f.Def) + mountDefense
+}
+
 // rideSplit 是 BATTLE_DamageSub 的分摊：*dmg 改成人分到的伤害，回传骑宠分到的伤害与是否因此落马。
 func (f *Fighter) rideSplit(dmg *int) (int, bool) {
 	if !f.riding() {
 		return 0, false
 	}
-	rd, pd := max(1, f.Def), max(1, f.Ride.Def)
-	player := *dmg*pd/(rd+pd) + 1
+	numerator, denominator := f.RiderDamageShare()
+	player := *dmg*numerator/denominator + 1
 	pet := *dmg - player + 1
 	*dmg = player
 	f.Ride.HP -= pet

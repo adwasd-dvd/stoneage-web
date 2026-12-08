@@ -166,7 +166,7 @@ func NewEnemy(s EnemySpec, slot int, skills map[int]*data.Skill, rnd *rand.Rand)
 	d := Derive(vit, str, tgh, dex)
 	f := &Fighter{Slot: slot, Name: t.Name, Sprite: t.Image, Level: s.Level, HP: d.HP, MaxHP: d.HP,
 		Atk: d.Atk, Def: d.Def, Quick: d.Quick, Attr: t.Attr, Tactics: s.Enemy.Tactics, Rare: max(0, t.Rare),
-		Exp: data.EnemyExp(s.Enemy, t, s.Level), Base: [4]float64{vit, str, tgh, dex}, Big: t.Size == 1}
+		Exp: data.EnemyExp(s.Enemy, t, s.Level), DuelPoints: s.Enemy.DuelPoint, Base: [4]float64{vit, str, tgh, dex}, Big: t.Size == 1}
 	for i := 1; i <= len(t.Status); i++ {
 		f.Resist[i] = t.Status[i-1] // 模板的毒/麻/眠/石/醉/乱（E_T_POISON..）就是抗性（CHAR_WORKMODPOISON..）
 	}
@@ -194,7 +194,7 @@ func NewEnemy(s EnemySpec, slot int, skills map[int]*data.Skill, rnd *rand.Rand)
 }
 
 // Stats 是由基本状态换算出的工作值。
-type Stats struct{ HP, Atk, Def, Quick int }
+type Stats struct{ HP, Atk, Def, Quick, Parry int }
 
 // Derive 是 CHAR_initcharWorkInt：参数是原版内部单位（基本状态点数 × 100）。
 //
