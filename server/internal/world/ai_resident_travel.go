@@ -119,6 +119,9 @@ func (w *World) travelAIResident(e *entity) bool {
 	if e.busy() || (e.party != nil && !residentOwnTeam(e)) || w.game.Battle == nil {
 		return false
 	}
+	if r.returning && w.discardResidentYearBeastRecallItems(e) {
+		return true
+	}
 	if w.stepResidentJiajiaCrystalRetreat(e) {
 		return true
 	}
@@ -152,9 +155,6 @@ func (w *World) travelAIResident(e *entity) bool {
 				checkedReturn := !w.now().Before(r.nextTravel)
 				if checkedReturn {
 					r.nextTravel = w.now().Add(30 * time.Second)
-					if w.discardResidentYearBeastRecallItems(e) {
-						return true
-					}
 					beforeFloor, beforeX, beforeY := e.floor, e.x, e.y
 					w.resetResidentAtRecordPoint(e, "离开陌生地图，按原生规则回记录点补给")
 					if e.floor != beforeFloor || e.x != beforeX || e.y != beforeY {
