@@ -328,3 +328,62 @@ func TestResidentContinuesWalkingToDannaAfterTrainingWait(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentSchedulesFordeClinicForWoundedOriginalPet(t *testing.T) {
+	w, _, game := trainingCampaignTestWorld(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		profile := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(profile, 5000, 57, 23)
+		r := profile.resident
+		e.char.Level, e.char.Gold = 49, 10000
+		e.setEventNow(28)
+		paper := w.newItem(game.Items[2507])
+		e.inv[data.EquipSlots] = paper
+		e.char.HP, _ = w.maxHPMP(e)
+		pet := w.petAt(e, e.pets.Battle)
+		if pet == nil {
+			t.Error("missing original battle pet")
+			return
+		}
+		pet.HP = max(1, w.petMaxHP(pet)/6)
+		last := w.residentTrainingLoadout(e)
+		r.training.known[306] = residentTrainingSample{UnsafeLoadout: &last, UnsafeUntil: w.now().Add(time.Hour)}
+
+		key := [2]int{fordeClinicEntrance.x, fordeClinicEntrance.y}
+		warp := game.Warps[5000][key]
+		delete(game.Warps[5000], key)
+		if w.residentNeedsTrainingPetClinic(e) {
+			t.Error("preparation scheduled a clinic trip without a usable native door")
+		}
+		game.Warps[5000][key] = warp
+		w.prepareAIResident(e)
+		if !r.returning {
+			t.Error("the injured combat pet did not schedule local recovery")
+			return
+		}
+		now, clock := w.now(), w.now
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		visited, activeRecovery := false, false
+		for range 150 {
+			e.stepTokens = 2
+			now = now.Add(time.Second)
+			w.travelAIResident(e)
+			activeRecovery = activeRecovery || residentTrainingRecoveryActive(e, now)
+			visited = visited || e.floor == fordeClinicEntrance.exitFloor
+			if visited && e.floor == 5000 {
+				break
+			}
+		}
+		if !visited || !activeRecovery || e.floor != 5000 || r.returning ||
+			e.inv[data.EquipSlots] != paper || !e.eventNow(28) ||
+			w.petAt(e, e.pets.Battle) != pet || pet.HP != w.petMaxHP(pet) {
+			t.Error("local native treatment did not restore the original pet and return with the quest paper")
+		}
+	})
+}
