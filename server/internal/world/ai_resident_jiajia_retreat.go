@@ -2,6 +2,8 @@ package world
 
 import "time"
 
+const jiajiaCavernApproachSource = "jiajia-public-cavern-approach"
+
 var residentJiajiaCrystalDoor = aiWaypoint{x: 56, y: 118, exitFloor: 200}
 
 // The last point joins the reviewed Namida return road.
@@ -62,7 +64,11 @@ func (w *World) stepResidentJiajiaCrystalRetreat(e *entity) bool {
 	}
 	switch e.floor {
 	case jiajiaFreightCircuit.villageFloor:
-		if w.walkPublicResidentExitWithin(e, residentJiajiaCrystalDoor, "保留智慧晶石，从加加村步行返回柯奥", 85) {
+		var walking bool
+		w.trackResidentAssistTravel(e, jiajiaCavernApproachSource, assistTraceLimit, func() {
+			walking = w.walkPublicResidentExitWithin(e, residentJiajiaCrystalDoor, "保留智慧晶石，从加加村步行返回柯奥", 85)
+		})
+		if walking {
 			return true
 		}
 		r.returning = false
@@ -72,6 +78,13 @@ func (w *World) stepResidentJiajiaCrystalRetreat(e *entity) bool {
 			w.saveAIActor(e)
 		}
 		if trip.Step == len(residentJiajiaCrystalRoad) {
+			if r.assistTravel.source == jiajiaCavernApproachSource {
+				if validJiajiaCavernApproach(r.assistTravel.trace) {
+					w.finishResidentAssistTravel(e, jiajiaCavernApproachSource)
+				} else {
+					r.assistTravel = residentAssistTravel{}
+				}
+			}
 			if w.walkResidentNamidaRetreat(e) {
 				return true
 			}
@@ -79,7 +92,7 @@ func (w *World) stepResidentJiajiaCrystalRetreat(e *entity) bool {
 			goal := residentJiajiaCrystalRoad[trip.Step]
 			if r.destination == goal && len(r.path) != 0 || len(w.aiResidentPath(e, goal)) != 0 {
 				e.aiActor.goal = "沿加鲁卡公共道路接上海底洞窟返程线"
-				w.walkResidentAssistTravel(e, goal, namidaReturnAssistSource, assistTraceLimit)
+				w.walkResidentAssistTravel(e, goal, jiajiaCavernApproachSource, assistTraceLimit)
 				return true
 			}
 		}
@@ -94,4 +107,28 @@ func (w *World) stepResidentJiajiaCrystalRetreat(e *entity) bool {
 	r.jiajiaCrystalRetreat = nil
 	w.saveAIActor(e)
 	return false
+}
+
+// A checkpoint can resume after the village exit, but the public entry
+// requires a witnessed, continuous approach from that actual public door.
+func validJiajiaCavernApproach(trace []assistRouteMove) bool {
+	if len(trace) == 0 || trace[0].From.Floor != jiajiaFreightCircuit.villageFloor {
+		return false
+	}
+	join := residentJiajiaCrystalRoad[len(residentJiajiaCrystalRoad)-1]
+	if trace[len(trace)-1].To != (assistRoutePoint{200, join.x, join.y}) {
+		return false
+	}
+	crossed := false
+	door := assistRoutePoint{jiajiaFreightCircuit.villageFloor, residentJiajiaCrystalDoor.x, residentJiajiaCrystalDoor.y}
+	for _, step := range trace {
+		if step.From.Floor == step.To.Floor {
+			continue
+		}
+		if crossed || step.Through != door || step.To.Floor != residentJiajiaCrystalDoor.exitFloor {
+			return false
+		}
+		crossed = true
+	}
+	return crossed
 }
