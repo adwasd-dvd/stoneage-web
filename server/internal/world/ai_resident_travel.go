@@ -652,8 +652,8 @@ func (w *World) inspectResidentNativeTraining(e *entity, checks *[]residentStall
 			continue
 		}
 		d.anchor = anchor
-		if (e.floor == 300 || e.floor == tearSeaFloor) && r.nativeRouteID == "" {
-			// These maps have disconnected sections on the same floor.
+		if (e.floor == 200 || e.floor == 300 || e.floor == tearSeaFloor) && r.nativeRouteID == "" {
+			// Sharing a floor does not establish a usable connection to a route.
 			area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
 			if area == nil || area.Index != script.Destination.Encounter {
 				if _, _, reachable := w.residentNativeRouteStep(e, d); !reachable {
