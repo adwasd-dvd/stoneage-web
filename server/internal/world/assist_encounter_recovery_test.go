@@ -82,7 +82,11 @@ func TestWildEncounterRecoveryUsesEachActorsPolicy(t *testing.T) {
 					gem := game.Items[20129]
 					slot := data.EquipSlots
 					e.inv[slot] = w.newItem(gem)
-					w.deathCounter(e, slot, gem)
+					if resident {
+						w.stepResidentScript(e)
+					} else {
+						w.deathCounter(e, slot, gem)
+					}
 					if !e.stay {
 						t.Error("native gem did not start")
 						return
