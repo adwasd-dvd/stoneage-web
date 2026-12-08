@@ -136,7 +136,9 @@ func (w *World) travelAIResident(e *entity) bool {
 	}
 	if r.returning {
 		r.nativeRouteID, r.nativeRouteStep, r.trainingRoute = "", 0, nil
-		if e.floor != 200 || r.assistTravel.source != namidaReturnAssistSource {
+		continuingPublicApproach := e.floor == 200 && r.assistTravel.source == namidaReturnAssistSource ||
+			e.floor == 300 && r.assistTravel.source == dannaApproachAssistSource
+		if !continuingPublicApproach {
 			r.assistTravel = residentAssistTravel{}
 		}
 		r.fordeShortcutLoadout = nil

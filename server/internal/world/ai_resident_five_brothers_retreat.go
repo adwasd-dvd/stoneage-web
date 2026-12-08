@@ -9,9 +9,10 @@ import (
 )
 
 const (
-	dannaVillageFloor = 5100
-	dannaMarketFloor  = 5101
-	dannaClinicFloor  = 5105
+	dannaVillageFloor         = 5100
+	dannaMarketFloor          = 5101
+	dannaClinicFloor          = 5105
+	dannaApproachAssistSource = "danna-public-approach"
 )
 
 const (
@@ -500,6 +501,13 @@ func (w *World) walkPublicResidentExitWithin(e *entity, goal aiWaypoint, reason 
 		r.destination, r.path, r.pathFloor, r.pathX, r.pathY = goal, path, e.floor, e.x, e.y
 	}
 	e.aiActor.goal = reason
-	w.walkAIResident(e, goal)
+	if e.floor == 300 && goal == (aiWaypoint{x: 498, y: 167, exitFloor: dannaVillageFloor}) {
+		w.walkResidentAssistTravel(e, goal, dannaApproachAssistSource, assistTraceLimit)
+		if e.floor == dannaVillageFloor {
+			w.finishResidentAssistTravel(e, dannaApproachAssistSource)
+		}
+	} else {
+		w.walkAIResident(e, goal)
+	}
 	return true
 }
