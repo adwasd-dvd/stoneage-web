@@ -102,15 +102,32 @@ func (w *World) tickAssistRecovery(e *entity) bool {
 	return w.recoverWithAssist(e, e.assist.fieldRecovery)
 }
 
+// Quick and stay encounters can turn around faster than the five-second player
+// clock. Keep configured field recovery moving between battles, including for
+// residents that are not currently running a player-assist task.
+func (w *World) tickConfiguredFieldRecovery() {
+	for _, e := range w.players {
+		if task := e.assistTask; task != nil && task.state == "running" {
+			continue
+		}
+		w.tickAssistRecovery(e)
+	}
+}
+
+// Do not spend another recovery action here if none was available. In that
+// case the caller may continue the fight and the existing supply/escape logic
+// remains responsible for handling the shortage.
+func (w *World) recoverBeforeWildEncounter(e *entity) bool {
+	return w.tickAssistRecovery(e)
+}
+
 func (w *World) recoverWithAssist(e *entity, a fieldRecovery) bool {
 	if (!a.medicine && !a.spirits) || e.busy() || e.window != nil {
 		return false
 	}
 	maxHP, maxMP := w.maxHPMP(e)
-	if e.char.HP > 0 && e.char.HP*100 < a.healHP*maxHP &&
-		w.assistHealTarget(e, a, nil, 0, maxHP-e.char.HP) {
-		return true
-	}
+	// Heal the battle pet first: losing it also costs loyalty and removes most
+	// of the team's damage. The mount is next, then the character.
 	for _, slot := range []int{e.pets.Battle, e.pets.Ride} {
 		p := w.petAt(e, slot)
 		if p == nil || p.Away || p.HP <= 0 {
@@ -120,6 +137,10 @@ func (w *World) recoverWithAssist(e *entity, a fieldRecovery) bool {
 		if p.HP*100 < a.petHP*maxHP && w.assistHealTarget(e, a, p, slot+1, maxHP-p.HP) {
 			return true
 		}
+	}
+	if e.char.HP > 0 && e.char.HP*100 < a.healHP*maxHP &&
+		w.assistHealTarget(e, a, nil, 0, maxHP-e.char.HP) {
+		return true
 	}
 	if a.medicine && e.char.MP*100 < a.mp*maxMP {
 		if slot := w.residentRecoverySlotFor(e, false, false, maxMP-e.char.MP); slot >= 0 {

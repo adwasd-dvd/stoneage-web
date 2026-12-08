@@ -320,6 +320,7 @@ func (w *World) Run(ctx context.Context) {
 			w.safe(w.tickBuses)
 		case <-actorTick.C:
 			w.safe(w.tickAIActors)
+			w.safe(w.tickConfiguredFieldRecovery)
 			w.safe(w.tickPlayerAssistTasks)
 			w.safe(w.tickHumanStayEncounters)
 		case <-residentTicks:

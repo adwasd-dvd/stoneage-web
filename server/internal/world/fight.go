@@ -156,6 +156,9 @@ func (w *World) startBattle(e *entity, a *data.EncountArea) {
 	if e.hasAngelEncounterProtection() {
 		return
 	}
+	if w.recoverBeforeWildEncounter(e) {
+		return
+	}
 	specs := battle.PickEnemies(w.game.Battle, a, w.rnd, w.encounterCharacter(e))
 	if len(specs) == 0 {
 		return
