@@ -321,6 +321,18 @@ func (w *World) stepAIResident(e *entity) {
 				return
 			}
 		}
+		if w.residentCampaignYearBeast(e) >= 0 &&
+			(e.floor == fishingOutskirts || e.floor == r.circuit.villageFloor || e.floor == r.circuit.homeFloor) &&
+			(r.nativeRouteID != "" || r.trainingRoute != nil) {
+			// A retreat from an unsuitable expedition can leave its route selected.
+			// That route makes residentPetPracticeOffer reject the year-beast, so
+			// the resident immediately walks back into the same expedition loop.
+			r.nativeRouteID, r.nativeRouteStep, r.trainingRoute, r.trainingRouteStep = "", 0, nil, 0
+			r.nativeRouteCaptureStop, r.returning = false, false
+			r.path, r.destination = nil, aiWaypoint{}
+			w.recordAIProfile(p, "练宠计划", "回到安全区后清除旧练级路线，优先培养随队年兽")
+			w.saveAIActor(e)
+		}
 		if slot := w.residentPetPracticeOffer(e); slot >= 0 {
 			pet := e.pets.Pets[slot]
 			if pet.TempNo >= 901 && pet.TempNo <= 904 {
