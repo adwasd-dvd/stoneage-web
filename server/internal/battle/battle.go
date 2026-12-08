@@ -332,6 +332,7 @@ const (
 	AllGuard Result = "guard" // 防御把伤害全挡掉
 	Feint    Result = "feint" // 双重攻击的第一下虚招
 	Parried  Result = "parry"
+	Roared   Result = "roar" // A successful Roar has an attack animation but no damage.
 	// 守 / 光 / 镜的精灵：攻击无效、伤害变成回复、伤害反射给攻击者（Damage 是被反射的伤害，ActorHP 是攻击者剩下的 HP）
 	Vanished  Result = "vanish"
 	Absorbed  Result = "absorb"

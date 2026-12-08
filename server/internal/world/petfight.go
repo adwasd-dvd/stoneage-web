@@ -106,8 +106,15 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 			} else {
 				e.metamo = &metamoState{sprite: e.pets.Pets[ft.pet].Sprite, until: w.now().Add(time.Duration(x.Damage) * time.Second), body: e.inv[data.SlotBody]}
 			}
+		case x.Kind == battle.Attack && x.Result == battle.Roared && (x.Actor == ft.slot+5 || x.Target == ft.slot+5):
+			w.sysMsg(e, x.Name+"被吼声吓跑了！", colorYellow)
 		case x.Kind == battle.Flee && x.Actor == ft.slot+5:
 			// 怯战 / 旅程伙伴 / 狂狮怒吼：宠物被赶回主人身边（BATTLE_PetDefaultExit，CHAR_DEFAULTPET = -1）
+			if x.Result == battle.Roared {
+				if p := w.petAt(e, ft.pet); p != nil {
+					p.HP = max(1, x.HP)
+				}
+			}
 			e.pets.Battle = -1
 			pets = true
 		case x.Kind == battle.Steal && x.OK && x.Target == ft.slot:

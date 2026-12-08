@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
@@ -57,6 +58,93 @@ func givePet(t *testing.T, w *World, charID int, e *data.Enemy, level int) int {
 		t.Fatal("宠物栏满了")
 	}
 	return slot
+}
+
+func TestPlayerRoarWithdrawsPetAndKeepsItsOwnerInBattle(t *testing.T) {
+	w, db, game := setup(t)
+	caster, casterClient := petOwner(t, w, db, "roar caster", 60, 100)
+	target, targetClient := petOwner(t, w, db, "roar target", 60, 100)
+	casterID, targetID := int(caster.ID), int(target.ID)
+	casterPet := givePet(t, w, casterID, petEnemy(t, game, 1), 50)
+	targetPet := givePet(t, w, targetID, petByTemp(t, game, 901), 50)
+	const petHP = 31
+	w.Do(func() {
+		a, d := w.players[casterID], w.players[targetID]
+		a.pets.Battle, d.pets.Battle = casterPet, targetPet
+		a.pets.Pets[casterPet].Skills[0] = 581
+		a.pets.Pets[casterPet].VariableAI, d.pets.Pets[targetPet].VariableAI = 10000, 10000
+		if !w.startDuel(a, d) {
+			t.Error("could not start duel")
+			return
+		}
+		d.fight.b.F[d.fight.slot+5].HP = petHP
+	})
+	start, ok := find[*proto.BattleStart](targetClient.take())
+	if !ok {
+		t.Fatal("no target in the arena")
+	}
+	casterClient.take()
+	w.BattleCommand(casterID, "guard", -1, -1)
+	w.BattlePetCommand(casterID, 0, start.MySlot+5)
+	w.BattleCommand(targetID, "guard", -1, -1)
+	w.BattlePetCommand(targetID, -1, -1)
+	messages := targetClient.take()
+	turn, ok := find[*proto.BattleTurn](messages)
+	if !ok {
+		t.Fatal("no duel turn after Roar")
+	}
+	roared, fled := false, false
+	for _, event := range turn.Events {
+		roared = roared || (event.Result == "roar" && event.Target == start.MySlot+5 && event.Damage == 0)
+		fled = fled || (event.Kind == "flee" && event.Actor == start.MySlot+5 && event.HP == petHP)
+	}
+	notice, _ := find[*proto.ChatMsg](messages)
+	if !roared || !fled || notice == nil || notice.Color != colorYellow || !strings.Contains(notice.Text, "被吼声吓跑了！") {
+		t.Fatalf("missing native Roar hit, notice, or departure: %+v", turn.Events)
+	}
+	w.Do(func() {
+		e := w.players[targetID]
+		if e.fight == nil || e.fight.b.F[start.MySlot].Escaped || e.pets.Battle != -1 {
+			t.Error("Roar must clear the default battle pet without withdrawing its owner")
+		}
+	})
+	if !w.Flush(3 * time.Second) {
+		t.Fatal("could not flush the pet withdrawal")
+	}
+	saved, err := db.GetCharacter(t.Context(), target.AccountID, target.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pets := parsePets(saved.Pets)
+	if p := pets.Pets[targetPet]; pets.Battle != -1 || p == nil || p.TempNo != 901 || p.HP != petHP ||
+		saved.Exp != target.Exp {
+		t.Fatalf("withdrawal changed ownership, pet HP, or experience: %+v", pets)
+	}
+}
+
+func TestRoarDepartureDoesNotSettleDefeatReward(t *testing.T) {
+	w, db, game := setup(t)
+	c, client := petOwner(t, w, db, "roar wild target", 60, 100)
+	id := int(c.ID)
+	casterPet := givePet(t, w, id, petEnemy(t, game, 1), 50)
+	enemy := petByTemp(t, game, 901)
+	slot := battle.EnemySlot(0)
+	w.Do(func() {
+		e := w.players[id]
+		e.pets.Battle = casterPet
+		p := e.pets.Pets[casterPet]
+		p.Skills[0], p.VariableAI = 581, 10000
+		target := enemyFighter(w, enemy, 60, slot)
+		target.Exp, target.Drops, target.Tactics = 5000, []int{0}, "gu:1"
+		w.startBattleWith(e, []*battle.Fighter{target}, nil, func(string, []*entity) {})
+	})
+	client.take()
+	w.BattleCommand(id, "guard", -1, -1)
+	w.BattlePetCommand(id, 0, slot)
+	end, ok := find[*proto.BattleEnd](client.take())
+	if !ok || end.Exp != 0 || len(end.Items) > 0 {
+		t.Fatalf("a departure must end the encounter without defeat rewards: %+v", end)
+	}
 }
 
 func TestPlayerPetSonicBattleCommand(t *testing.T) {

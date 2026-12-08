@@ -1009,6 +1009,9 @@ export class BattleScreen {
   private applyHit(e: BattleEvent, t: Fighter, a: Fighter, now: number, hitSe = damageSe(a.hitMarker), shownDamage = e.damage) {
     const redirected = e.result === "reflect" || e.result === "trap";
     switch (e.result) {
+      case "roar":
+        this.skillIcon(a, 11, now);
+        break;
       case "dodge": {
         // 闪避：往攻击者的反方向一闪再回来（SE 8）；攻击者正站在面前，所以就是背着他退一步
         sfx(8, t.x);

@@ -159,7 +159,7 @@ func (b *Battle) setup2(f *Fighter, c Command) (Command, bool) {
 		f.Atk = int(f.Base[1] / 100 * 0.7)
 	case "PETSKILL_ShowMercy", "PETSKILL_BecomePig", "PETSKILL_BecomeFox", "PETSKILL_ToothCrushe",
 		"PETSKILL_SetMagicPet", "PETSKILL_SetDuck", "PETSKILL_Abduct", "PETSKILL_Steal", "PETSKILL_BatFly", "PETSKILL_DivideAttack",
-		"PETSKILL_Sonic":
+		"PETSKILL_Sonic", "PETSKILL_Roar":
 	default:
 		if unregistered[s.Func] {
 			return none, true
@@ -250,6 +250,9 @@ func (b *Battle) skill2(f *Fighter, c Command, ev *[]Event) bool {
 		return true
 	case "PETSKILL_Sonic":
 		b.sonic(f, c.Target, o, ev)
+		return true
+	case "PETSKILL_Roar":
+		b.roar(f, c, ev)
 		return true
 	case "PETSKILL_Regret":
 		b.regret(f, c, o, ev)
@@ -344,6 +347,43 @@ func (b *Battle) flee(t *Fighter, ev *[]Event) {
 			p.Escaped = true
 			*ev = append(*ev, Event{Actor: p.Slot, Kind: Flee, Target: -1, Guardian: -1, HP: p.HP, Status: p.Status()})
 		}
+	}
+}
+
+// roar is BATTLE_S_Roar. The option lists CHAR_PETID values, which
+// correspond to template IDs for both owned pets and wild enemies.
+func (b *Battle) roar(f *Fighter, c Command, ev *[]Event) {
+	if c.Target == f.Slot {
+		return
+	}
+	target := b.pickTarget(f, c.Target)
+	if target == nil || target.Player {
+		return
+	}
+	template := target.TempNo
+	if target.Pet {
+		if target.Slot%SideOffset < 5 {
+			return
+		}
+		owner := b.F[target.Slot-5]
+		if owner == nil || owner.Escaped || owner.Flown {
+			return
+		}
+	} else if target.Seed != nil {
+		template = target.Seed.TempNo
+	}
+	if template <= 0 {
+		return
+	}
+	for _, id := range strings.Split(c.Skill.Option, "|") {
+		if template != data.Atoi(id) {
+			continue
+		}
+		*ev = append(*ev, Event{Actor: f.Slot, Kind: Attack, Target: target.Slot, Result: Roared,
+			Skill: c.Skill.Name, Name: target.Name, HP: target.HP, Status: target.Status(), Guardian: -1, ActorHP: f.HP, RideHP: target.rideHP()})
+		b.flee(target, ev)
+		(*ev)[len(*ev)-1].Result = Roared
+		return
 	}
 }
 
