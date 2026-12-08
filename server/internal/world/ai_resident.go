@@ -280,6 +280,9 @@ func (w *World) stepAIResident(e *entity) {
 	if w.residentRecruitments[e] != nil || w.stepResidentRecruitment(e) {
 		return
 	}
+	if r.script != nil && r.script.recruitment != nil && w.stepResidentScript(e) {
+		return
+	}
 	if r.jiajiaCrystalRetreat != nil && w.travelAIResident(e) {
 		return
 	}

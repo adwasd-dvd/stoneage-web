@@ -478,18 +478,6 @@ func residentScriptRecovery(args []string) (fieldRecovery, bool) {
 func (w *World) residentScriptSetting(e *entity, run *residentScriptRun, args []string) bool {
 	on := scriptArg(args, 1) != "0"
 	switch scriptArg(args, 0) {
-	case "召集居民":
-		purpose := scriptArg(args, 2)
-		if purpose == "练级" {
-			purpose = "train"
-		} else if purpose == "陪任务" {
-			purpose = "quest"
-		}
-		if reason := w.startResidentRecruitment(e, scriptNumber(scriptArg(args, 1)), purpose); reason != "" {
-			w.recordAIProfile(e.aiActor, "居民召集", reason)
-			return true
-		}
-		return false
 	case "原地保护":
 		run.protect = on
 	case "走动遇敌":

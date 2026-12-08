@@ -8,6 +8,7 @@ import (
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
+	"sa/server/internal/store"
 )
 
 func TestResidentRecruitmentHumanPriorityAndNativePartyCapacity(t *testing.T) {
@@ -44,8 +45,11 @@ func TestResidentRecruitmentHumanPriorityAndNativePartyCapacity(t *testing.T) {
 			peers = append(peers, peer)
 		}
 		residentLeader := peers[0]
-		if w.residentScriptSetting(residentLeader, &residentScriptRun{}, []string{"召集居民", "2", "陪任务"}) ||
-			w.residentRecruitments[residentLeader] == nil || w.residentRecruitments[residentLeader].purpose != "quest" {
+		w.startResidentScript(residentLeader, &activities.Script{ID: "recruit-quest", Code: [][]string{
+			{"set", "召集居民", "2", "陪任务"}, {"set", "原地保护", "1"}, {"delay", "1000"},
+		}})
+		if !w.stepResidentScript(residentLeader) || w.residentRecruitments[residentLeader] == nil ||
+			w.residentRecruitments[residentLeader].purpose != "quest" {
 			t.Error("ordinary resident script did not reach the shared recruitment")
 		}
 		if reason := w.startResidentRecruitment(leader, 5, "train"); reason == "" {
@@ -117,6 +121,30 @@ func TestResidentRecruitmentHumanPriorityAndNativePartyCapacity(t *testing.T) {
 		}
 		if fundingRequests != 1 || leader.char.Gold != 1000 {
 			t.Errorf("resident should ask once without deducting gold; asks=%d gold=%d", fundingRequests, leader.char.Gold)
+		}
+
+		residentLeader := w.aiActors.profiles[aiCompanionProfiles].entity
+		run := residentLeader.aiActor.resident.script
+		if run == nil || !w.stepResidentScript(residentLeader) || run.pc != 1 || run.protect {
+			t.Error("resident script should wait at the following line until its own recruits have arrived")
+			return
+		}
+		for i := 4; i <= 5; i++ {
+			peer := w.aiActors.profiles[aiCompanionProfiles+i].entity
+			w.releaseCompanion(peer.aiActor)
+			peer.aiActor.resident.intent.Goal = "social"
+			for j := 0; j < 20 && peer.party == nil; j++ {
+				now = now.Add(time.Second)
+				peer.stepTokens = StepBurst
+				w.stepResidentRecruitment(peer)
+			}
+			if peer.party == nil || peer.party != residentLeader.party || peer.aiActor.owner != residentLeader {
+				t.Error("the resident script did not assemble a native resident-led party")
+				return
+			}
+		}
+		if w.residentRecruitments[residentLeader] != nil || !w.stepResidentScript(residentLeader) || !run.protect {
+			t.Error("the same resident script must resume behind the completed native gathering")
 		}
 	})
 }
@@ -248,9 +276,20 @@ func TestResidentRecruitmentPreservesNativeRecallAndExpires(t *testing.T) {
 }
 
 func TestResidentRecruitmentAidUsesNativeTradeAndPersistsOnlyOnConfirmation(t *testing.T) {
-	w, db, _ := setup(t)
+	t.Run("original", func(t *testing.T) {
+		w, db, _ := setup(t)
+		verifyResidentRecruitmentAid(t, w, db)
+	})
+	t.Run("fishing_area_pack", func(t *testing.T) {
+		w, db, _ := trainingCampaignTestWorld(t)
+		verifyResidentRecruitmentAid(t, w, db)
+	})
+}
+
+func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store) {
+	t.Helper()
 	shop := findNPC(t, w, "ItemShop", "ss_2005_15_7")
-	door := fishingCircuit.enterClinic[0]
+	door := w.fishingResidentCircuit().enterClinic[0]
 	char := newChar(t, db, "资助验收", fishingVillage, door.x, door.y-1)
 	char.Level, char.Gold = 30, 1000
 	client := &fakeClient{}

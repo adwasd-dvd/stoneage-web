@@ -194,14 +194,14 @@ func (w *World) availableResidentRecruit(leader, peer *entity) bool {
 	return true
 }
 
-func recruitFishingExit(e *entity) (aiWaypoint, bool) {
+func (w *World) recruitFishingExit(e *entity) (aiWaypoint, bool) {
 	switch e.floor {
 	case fishingElderHouse:
 		return fishingCircuit.leaveHome[0], true
 	case fishingOutskirts:
 		return fishingCircuit.returnVillage[0], true
 	case fishingClinic:
-		return fishingCircuit.leaveClinic[0], true
+		return w.fishingResidentCircuit().leaveClinic[0], true
 	}
 	return aiWaypoint{}, false
 }
@@ -210,7 +210,7 @@ func (w *World) residentRecruitCanReachVillage(e *entity) bool {
 	if e.floor == fishingVillage {
 		return true
 	}
-	if exit, ok := recruitFishingExit(e); ok && w.residentRecruitExitPassable(e, exit) {
+	if exit, ok := w.recruitFishingExit(e); ok && w.residentRecruitExitPassable(e, exit) {
 		return true
 	}
 	record, block := w.checkReturnHome(e)
@@ -263,10 +263,10 @@ func (w *World) stepResidentRecruitment(peer *entity) bool {
 	}
 	peer.aiActor.goal = "前往渔村会合"
 	if peer.floor != fishingVillage {
-		if peer.floor == fishingClinic && (w.shopAIActor(peer) || w.approachRecruitmentMedicineShop(peer)) {
+		if peer.floor == fishingClinic && (w.shopAIActor(peer) || w.stepRecruitmentMedicineShop(peer)) {
 			return true
 		}
-		if exit, ok := recruitFishingExit(peer); ok && w.residentRecruitExitPassable(peer, exit) {
+		if exit, ok := w.recruitFishingExit(peer); ok && w.residentRecruitExitPassable(peer, exit) {
 			w.walkAIResident(peer, exit)
 			return true
 		}
@@ -318,7 +318,7 @@ func (w *World) prepareResidentRecruitment(peer, leader *entity) bool {
 	}
 	w.improveResidentBattlePet(peer)
 	w.maintainAIActorMount(peer)
-	if w.approachRecruitmentMedicineShop(peer) {
+	if w.stepRecruitmentMedicineShop(peer) {
 		return true
 	}
 	if peer.aiActor.medic && w.recoveryItemSlot(peer.inv) < 0 &&
@@ -333,25 +333,29 @@ func (w *World) prepareResidentRecruitment(peer, leader *entity) bool {
 	return false
 }
 
-func (w *World) approachRecruitmentMedicineShop(peer *entity) bool {
+func (w *World) stepRecruitmentMedicineShop(peer *entity) bool {
 	if !peer.aiActor.medic || w.recoveryItemSlot(peer.inv) >= 0 || w.freeBagSlots(peer) == 0 {
 		return false
 	}
 	var shops []*entity
 	for _, shop := range w.floors[peer.floor] {
-		if shop.npc == nil || shop.hidden() || !ordinaryAIShop(shop) || chebyshev(peer, shop) <= 1 {
+		if shop.npc == nil || shop.hidden() || !ordinaryAIShop(shop) {
 			continue
 		}
-		goal := aiWaypoint{x: shop.x, y: shop.y, radius: 1}
-		if len(w.searchAIResidentPath(peer, peer.x, peer.y, goal, 48)) != 0 {
+		counter := residentCounter(shop)
+		if counter.reached(peer.x, peer.y) || len(w.searchAIResidentPath(peer, peer.x, peer.y, counter, 48)) != 0 {
 			shops = append(shops, shop)
 		}
 	}
 	if shop, _ := w.aiMedicineOffer(peer, shops); shop != nil {
-		w.walkAIResident(peer, aiWaypoint{x: shop.x, y: shop.y, radius: 1})
+		counter := residentCounter(shop)
+		if counter.reached(peer.x, peer.y) {
+			return w.restockAIMedicine(peer, []*entity{shop})
+		}
+		w.walkAIResident(peer, counter)
 		return true
 	}
-	door := fishingCircuit.enterClinic[0]
+	door := w.fishingResidentCircuit().enterClinic[0]
 	if peer.floor != fishingVillage || !w.residentRecruitExitPassable(peer, door) {
 		return false
 	}
