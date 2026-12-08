@@ -251,6 +251,7 @@ const app: App = {
     c.onClose = (reason) => {
       if (app.net !== c) return;
       app.net = null;
+      stayEncounterActive = false;
       field = null;
       battle = null;
       app.go(new LoginScreen(app));
@@ -259,7 +260,9 @@ const app: App = {
     };
     c.on("Error", (m) => { if (m.code !== "rate") app.message(m.message); });
     c.on("CharListResult", (m) => { app.chars = m.chars; app.maxChars = m.maxChars; });
+    c.on("StayEncounterState", (m) => { stayEncounterActive = !!m.active; });
     c.on("EnterFloor", (m) => {
+      stayEncounterActive = false;
       // 換樓層時若戰鬥仍在進行（例如被打飛傳送回記錄點），不強行中斷戰鬥演出。
       // 地圖資訊已在背景更新，待戰鬥畫面自然播放完畢後由 finish 切回地圖，避免狀態殘留。
       if (!battle && !(screen instanceof FieldScreen)) app.go(new FieldScreen());
@@ -343,7 +346,6 @@ const app: App = {
         ui, assets, root: ASSETS,
         send: (kind, target, item = -1) => app.net?.send({ t: "BattleCommand", kind, target, item }),
         sendHelp: (on) => app.net?.send({ t: "BattleHelp", on }),
-        stopStayEncounter: () => app.net?.send({ t: "StopStayEncounter" }),
         // 抓到宠物：放一次 BGM 0，255 帧后战斗音乐从头再播（oft.cpp 8675 / 8732）
         captured: () => { audio.playBgm(0); setTimeout(() => { if (battle) audio.playBgm(bgm); }, 255 * 1000 / 60); },
         sendPet: (skill, target) => app.net?.send({ t: "BattlePetCommand", skill, target }),
@@ -441,6 +443,12 @@ const app: App = {
 
 let field: Field | null = null;
 let battle: BattleScreen | null = null;
+let stayEncounterActive = false;
+
+function stopStayEncounter() {
+  stayEncounterActive = false;
+  app.net?.send({ t: "StopStayEncounter" });
+}
 let selfStatus: S2CStatus | null = null;
 let inventory: S2CInventory = { t: "Inventory", gold: 0, items: [] };
 let pets: S2CPets | null = null; // 宠物栏（原版 pet[5] 与 pc.battlePetNo）
@@ -949,9 +957,16 @@ function frame(now: number) {
   ui.begin();
   if (!(screen instanceof FieldScreen) && !battle) updatePalette(now, 0); // 登录画面固定用 0 号调色板（PaletteChange(DEF_PAL)）
   try {
-    if (!modal && keyPressed.has("Escape") && battle?.stopStayEncounter()) keyPressed.delete("Escape");
+    if (!modal && stayEncounterActive && keyPressed.has("Escape")) {
+      keyPressed.delete("Escape");
+      stopStayEncounter();
+    }
     screen.frame(now);
     if (battle?.quick) battle.quickFrame(now); // 快速战斗：画面还是地图，战斗在背后一口气打完
+    if (!modal && stayEncounterActive && (battle || screen instanceof FieldScreen)) {
+      ui.box(582, 34, 706, 58, "rgba(0,0,0,0.7)", true);
+      if (ui.textButton(592, 38, "停止遇敌 (Esc)", FONT.YELLOW, "battle-stop-stay")) stopStayEncounter();
+    }
   } catch (e) {
 
     console.error(e); // 一帧出错不能让整个渲染循环停掉

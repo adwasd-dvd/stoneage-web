@@ -620,8 +620,8 @@ func (w *World) movePlayer(e *entity, x, y, dir int) {
 	w.observeResidentAssistMove(e, assistRoutePoint{e.floor, ox, oy}, assistRoutePoint{e.floor, nx, ny}, true)
 	w.broadcastMove(e)
 	w.partyFollow(e, ox, oy)
-	w.petFollowStep(e) // 溜着的宠物跟上来
-	e.stay = false     // 走一步就不再原地遇敌（clearStayEncount）
+	w.petFollowStep(e)      // 溜着的宠物跟上来
+	w.clearStayEncounter(e) // 走一步就不再原地遇敌（clearStayEncount）
 	e.assist.stopStationary()
 	w.rollEncounter(e)
 }
@@ -1306,7 +1306,7 @@ func (w *World) markTileArrival(e *entity) {
 // placeOnFloor 把玩家放到某楼层的某格（上线或传送），发 EnterFloor 并重建视野。
 func (w *World) placeOnFloor(e *entity, floor, x, y, dir int) {
 	w.stopWatch(e, true) // 被传送走就不看了
-	e.stay = false
+	w.clearStayEncounter(e)
 	e.assist.stopStationary()
 	e.clearAction()
 	w.cancelTrade(e)
