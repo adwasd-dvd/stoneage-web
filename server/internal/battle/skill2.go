@@ -563,8 +563,7 @@ func (b *Battle) antBury(f *Fighter, c Command, o attackOpts, ev *[]Event) {
 		pet, owner := b.F[c.Target], b.F[c.Target-5]
 		if pet != nil && pet.Pet && pet.HP <= 0 && !pet.Escaped && owner != nil && owner.Player {
 			if pet.hasDamageReaction() {
-				hit, _ := b.attackOnce(f, pet, o, false)
-				*ev = append(*ev, hit)
+				*ev = append(*ev, b.antBuryAgainstWard(f, pet, o))
 				return
 			}
 			// BATTLE_S_AttackDamage passes an internal damage of one to
@@ -587,6 +586,37 @@ func (b *Battle) antBury(f *Fighter, c Command, o attackOpts, ev *[]Event) {
 	f.com = Attack
 	o.noCounter = false
 	b.attackSeq(f, c.Target, o, ev)
+}
+
+// BATTLE_S_AttackDamage uses the generic attack packet when the target
+// has a ward. It still forces one point of item wear on the effective pet
+// defender. The generic branch does not take the original pet out of battle.
+func (b *Battle) antBuryAgainstWard(attacker, pet *Fighter, opts attackOpts) Event {
+	redirectOnMiss := pet.Vanish == 0 && pet.Absorb == 0 &&
+		(pet.Reflect > 0 || pet.professionTrapTurns > 0 || pet.acupuncture)
+	flownBefore := pet.Flown
+	opts.skipItemWear = true
+	hit, _ := b.attackOnce(attacker, pet, opts, false)
+	recipient, wearDamage := pet, hit.Damage
+	// The reference keeps react unchanged when BATTLE_DamageSub returns
+	// early on zero damage, so a reflected miss still redirects the wear.
+	if hit.Result == Reflected || hit.Result == Trapped || hit.Recoil != nil ||
+		hit.Damage == 0 && redirectOnMiss {
+		recipient = attacker
+	}
+	if recipient.Pet {
+		recipient.ultimate = 0
+		wearDamage = 1
+	}
+	if b.OnHit != nil && wearDamage > 0 {
+		b.OnHit(attacker, recipient, wearDamage)
+	}
+	// The selected pet was already down. The generic wire flags can claim
+	// flight even when the old server does not actually remove that pet.
+	if hit.Guardian < 0 && recipient == pet {
+		pet.Flown, hit.Fly = flownBefore, 0
+	}
+	return hit
 }
 
 func (b *Battle) sacrifice(f *Fighter, c Command, ev *[]Event) {

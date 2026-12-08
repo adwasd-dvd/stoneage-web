@@ -984,6 +984,7 @@ type attackOpts struct {
 	encloseHit          bool
 	fixedDefense        bool // Use WORKFIXTOUGH in place of the normal calculated defense.
 	followUpPercent     int  // Sonic and Regret scale the hit on the owner instead of applying Guard.
+	skipItemWear        bool // A special attack settles item wear separately.
 }
 
 // icon 是攻击者头上要画的技能图示（Event.Icon）。
@@ -1266,7 +1267,7 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	if dmg > 0 {
 		d.status[StSleep] = 0 // BATTLE_DamageWakeUp only applies after resolving the reaction.
 	}
-	if dmg > 0 && b.OnHit != nil {
+	if dmg > 0 && b.OnHit != nil && !o.skipItemWear {
 		b.OnHit(a, d, dmg)
 	}
 	if o.combined != nil {
