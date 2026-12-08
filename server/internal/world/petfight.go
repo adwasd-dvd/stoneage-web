@@ -210,7 +210,7 @@ func (w *World) settlePet(e *entity, ft *fight) {
 }
 
 // settleRecalled 是收回宠物时的 BATTLE_Exit：HP 写回（倒下的回到 1）、累计的忠诚度变动与倒下的惩罚；
-// 打倒敌人的经验与忠诚度要到战斗结束时还在场才拿得到（BATTLE_AddExp），收回的宠物打倒的敌人不再算给这个位置；
+// 将逐次结算的经验按宠物栏保存，后来入场的宠物不会继承该经验。
 func (w *World) settleRecalled(e *entity, ft *fight, pf *battle.Fighter) {
 	for _, f := range ft.b.F {
 		if !ft.b.ShareExp && f != nil && f.Enemy() && f.KilledBy == pf.Slot {
@@ -222,7 +222,12 @@ func (w *World) settleRecalled(e *entity, ft *fight, pf *battle.Fighter) {
 		return
 	}
 	p := e.pets.Pets[ft.pet]
-	ft.recalledPetExp[ft.pet] += pf.SharedExp
+	if !ft.b.ShareExp && pf.HP <= 0 {
+		// Native settlement skips a defeated pet even after it is recalled.
+		ft.recalledPetExp[ft.pet] = 0
+	} else {
+		ft.recalledPetExp[ft.pet] += pf.SharedExp
+	}
 	p.addVariableAI(pf.AIDelta)
 	if pf.HP <= 0 && !pf.Escaped && !ft.b.NoRisk {
 		div := 1
@@ -265,7 +270,7 @@ func petKills(ft *fight) []*battle.Fighter {
 	}
 	var out []*battle.Fighter
 	for _, f := range ft.b.F {
-		if f != nil && f.Enemy() && f.HP <= 0 && f.KilledBy == pf.Slot {
+		if f.ExperienceFromLastHit(pf.Slot) {
 			out = append(out, f)
 		}
 	}
@@ -303,19 +308,33 @@ func (w *World) battlePetResult(e *entity, ft *fight, slot, raw int) proto.PetRe
 	return proto.PetResult{Slot: slot, Name: p.displayName(), Exp: exp, LevelUp: ups, Level: p.Level}
 }
 
-func (w *World) sharedBattlePetResults(e *entity, ft *fight, active, mount int) []proto.PetResult {
+func (w *World) battlePetResults(e *entity, ft *fight, active, mount int) []proto.PetResult {
 	raw := ft.recalledPetExp
-	if slot := ft.pet; slot >= 0 {
-		if ft.b.F[ft.slot+5].Alive() {
-			raw[slot] += active
-		} else if f := ft.b.F[ft.slot+5]; f != nil && f.HP <= 0 {
-			raw[slot] = 0
+	results := make([]proto.PetResult, 0, 2)
+	activeSlot, mountSlot := ft.pet, e.pets.Ride
+	if !ft.b.ShareExp {
+		if activeSlot >= 0 {
+			active += raw[activeSlot]
+			raw[activeSlot] = 0
+		}
+		if mountSlot >= 0 {
+			mount += raw[mountSlot]
+			raw[mountSlot] = 0
+		}
+		results = append(results, w.petResult(e, ft, active)...)
+		results = append(results, w.rideResult(e, ft, mount)...)
+	} else {
+		if activeSlot >= 0 {
+			if f := ft.b.F[ft.slot+5]; f.Alive() {
+				raw[activeSlot] += active
+			} else if f != nil && f.HP <= 0 {
+				raw[activeSlot] = 0
+			}
+		}
+		if mountSlot >= 0 {
+			raw[mountSlot] += mount
 		}
 	}
-	if slot := e.pets.Ride; slot >= 0 {
-		raw[slot] += mount
-	}
-	results := make([]proto.PetResult, 0, 2)
 	for slot, exp := range raw {
 		if pet := e.pets.Pets[slot]; exp > 0 && pet != nil && pet.HP > 0 {
 			results = append(results, w.battlePetResult(e, ft, slot, exp))

@@ -342,3 +342,19 @@ test("healing uses affordable spirits and actual battle item effects with legal 
   result = round(null, attack, { fighters, inv: [spirit, mana] });
   assert.deepEqual([result.kind, result.item, result.target], ["item", 11, 0]);
 });
+
+test("water breathing item use requires the recovery switch and its own option", () => {
+  const { assist } = harness();
+  const configs = [];
+  assist.host.configure = config => configs.push(config);
+  assist.key = "water-assist-fixture";
+  assist.policy.waterBreath = true;
+  assist.syncPolicy();
+  assert.equal(configs.at(-1).waterBreath, false);
+  assist.policy.recovery = true;
+  assist.syncPolicy();
+  assert.equal(configs.at(-1).waterBreath, true);
+  assist.policy.waterBreath = false;
+  assist.syncPolicy();
+  assert.equal(configs.at(-1).waterBreath, false);
+});

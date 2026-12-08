@@ -93,3 +93,42 @@ func TestPetSwap(t *testing.T) {
 	w.BattleCommand(id, "guard", -1, -1)
 	turn()
 }
+
+func TestNonsharedRecallOfDefeatedPetDiscardsBattleExperience(t *testing.T) {
+	w, db, g := setup(t)
+	c, client := petOwner(t, w, db, "defeated-recall", 25, 100)
+	id := int(c.ID)
+	enemy := petEnemy(t, g, 1)
+	slot := givePet(t, w, id, enemy, 25)
+	w.Do(func() {
+		e := w.players[id]
+		e.pets.Battle = slot
+		e.pets.Pets[slot].VariableAI = 10000
+		w.Rules.ShareExp = false
+		foe := enemyFighter(w, enemy, 1, battle.EnemySlot(0))
+		foe.HP, foe.Tactics = 5, "gu:1"
+		w.startBattleWith(e, []*battle.Fighter{foe}, nil, nil)
+		fighter := e.fight.b.F[5]
+		fighter.SharedExp, fighter.HP = 150, 0
+		e.fight.b.F[0].FixAtk = 2000
+	})
+	client.take()
+	w.BattleCommand(id, "pet", -1, -1)
+	turn, ok := find[*proto.BattleTurn](client.take())
+	if !ok {
+		t.Fatal("recall did not resolve")
+	}
+	recalled := false
+	for _, event := range turn.Events {
+		recalled = recalled || event.Kind == "petin" && event.Target == 5
+	}
+	if !recalled {
+		t.Fatal("the defeated pet did not leave battle")
+	}
+
+	w.BattleCommand(id, "attack", battle.EnemySlot(0), -1)
+	end, ok := find[*proto.BattleEnd](client.take())
+	if !ok || end.Result != "win" || len(end.Pets) != 0 {
+		t.Fatalf("a defeated, recalled pet must not receive experience: %+v", end)
+	}
+}

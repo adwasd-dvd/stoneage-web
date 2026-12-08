@@ -242,5 +242,18 @@ func TestPriorityResidentsKeepAdmissionUnderHostLimit(t *testing.T) {
 		if total-paused != 16 || selected.suspended {
 			t.Errorf("priority readmission: paused=%d selected suspended=%v", paused, selected.suspended)
 		}
+
+		// Keep every slot occupied while the selected resident waits.
+		for _, actor := range w.aiActors.profiles {
+			if actor.suspended {
+				actor.suspended = false
+				break
+			}
+		}
+		selected.suspended = true
+		_, paused = w.adjustResidentAdmission()
+		if total-paused != 16 || selected.suspended {
+			t.Errorf("full roster did not restore priority: paused=%d selected suspended=%v", paused, selected.suspended)
+		}
 	})
 }

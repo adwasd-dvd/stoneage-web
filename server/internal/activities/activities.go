@@ -193,7 +193,7 @@ func (p Plan) Next(s State) (Step, bool) {
 			step.Blocked = "此处守门人要求先离开队伍"
 		case s.FreePets < petSlots:
 			step.Blocked = fmt.Sprintf("需要 %d 格宠物栏空位，当前 %d 格", petSlots, s.FreePets)
-		case s.FreeBag < stage.FreeBag:
+		case s.FreeBag < stage.FreeBag && !(p.ID == "hekisei-cave" && stage.Phase == "accept" && route.Action == "feather" && route.To == stage.Target.Floor && s.FreeBag+1 >= stage.FreeBag):
 			step.Blocked = fmt.Sprintf("需要 %d 格道具栏空位，当前 %d 格", stage.FreeBag, s.FreeBag)
 		}
 		if step.Blocked == "" && stage.Phase == "accept" {

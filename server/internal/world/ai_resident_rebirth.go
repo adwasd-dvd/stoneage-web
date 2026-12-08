@@ -1,6 +1,9 @@
 package world
 
-import "sa/server/internal/activities"
+import (
+	"fmt"
+	"sa/server/internal/activities"
+)
 
 const spiritKingFloor = 32021
 
@@ -9,6 +12,15 @@ var residentRebirthScript = activities.Script{
 	Purpose:  "核对转生条件、分配剩余点数，与精灵王走完原生对话。",
 	Category: "任务", AutoMinLevel: transMinLevel, Code: [][]string{{"rebirth"}},
 	Entries: []activities.ScriptEntry{{Floor: spiritKingFloor, Anchor: activities.Point{31, 28}}, {Floor: spiritKingFloor, Anchor: activities.Point{29, 57}}},
+}
+
+func (w *World) fixedResidentReadyForRebirth(e *entity) bool {
+	return w.aiActors != nil && w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) &&
+		e.char.Trans < 5 && w.characterRebirthQualification(e) == ""
+}
+
+func residentUnrelatedActivityScript(p *activities.Script) bool {
+	return len(p.Code) == 1 && len(p.Code[0]) == 2 && p.Code[0][0] == "activity" && !residentRebirthCavePlan(p.Code[0][1])
 }
 
 func residentRebirthCavePlan(id string) bool {
@@ -71,4 +83,175 @@ func (w *World) runCharacterRebirthDialogue(e, n *entity) bool {
 	}
 	e.window = nil
 	return e.char.Trans == before+1
+}
+
+// The fifth rebirth consumes all four guardians together.
+func residentMissingRebirthGuardian(e *entity) int {
+	trans := e.char.Trans
+	if trans < 0 || trans > len(transGuardians) {
+		return 0
+	}
+	required := transGuardians[:]
+	if trans < len(required) {
+		required = required[trans : trans+1]
+	}
+	for _, kind := range required {
+		if transFindPet(e, func(p *Pet) bool { return p.TempNo == kind }) < 0 {
+			return kind
+		}
+	}
+	return 0
+}
+
+// Reserve space for the required guardian during a village visit after the four caves.
+func (w *World) prepareResidentGuardianSlot(e *entity) bool {
+	r := e.aiActor.resident
+	if residentMissingRebirthGuardian(e) == 0 || e.char.Level < transMinLevel || e.pets.freeCount() != 0 ||
+		r.script != nil || r.returning || e.busy() || e.party != nil || residentHasFreight(e) {
+		return false
+	}
+	for _, event := range transNeedEvents {
+		if !e.eventDone(event) {
+			return false
+		}
+	}
+	slot := -1
+	for i, pet := range e.pets.Pets {
+		// An idle Bangino can also stay at the native inn. Keep its active
+		// combat, ride and standby roles protected by residentDepositSlot.
+		starter := pet.TempNo >= 1 && pet.TempNo <= 3
+		if (!starter && pet.TempNo != 94) || pet.Trans != 0 || pet.EventPet || pet.FreeName != "" ||
+			pet.CommissionID != 0 || w.residentDepositSlot(e, pet.Name) != i {
+			continue
+		}
+		if slot < 0 || pet.Level < e.pets.Pets[slot].Level {
+			slot = i
+		}
+	}
+	if slot < 0 {
+		return false
+	}
+	if e.floor == r.circuit.homeFloor {
+		w.walkAIResident(e, r.circuit.leaveHome[r.doorOffset])
+		return true
+	}
+	if e.floor != r.circuit.villageFloor && e.floor != r.circuit.petShopFloor {
+		return w.canRecallForActivity(e, activities.Plan{RecordFloors: []int{r.circuit.villageFloor, r.circuit.homeFloor}}) && w.returnHome(e)
+	}
+	name, before := e.pets.Pets[slot].displayName(), e.char.Gold
+	stored, reason := w.residentPetPoolStep(e, slot)
+	if stored {
+		w.recordAIProfile(e.aiActor, "转生准备", fmt.Sprintf("寄放%s，为转生守护兽留位，实付 %d 石币", name, before-e.char.Gold))
+		w.saveAIActor(e)
+	}
+	return reason == ""
+}
+
+func (w *World) residentSeeksRebirthGuardian(e *entity) bool {
+	if !w.aiActors.fixedLevelingCampaign || !residentCampaignProfile(e) || residentMissingRebirthGuardian(e) == 0 || e.char.Level < transMinLevel ||
+		e.pets.freeCount() == 0 {
+		return false
+	}
+	for _, event := range transNeedEvents {
+		if !e.eventDone(event) {
+			return false
+		}
+	}
+	return true
+}
+
+// Earn the missing first-rebirth fare through profitable overland deliveries.
+func (w *World) stepResidentRebirthFare(e *entity) bool {
+	r := e.aiActor.resident
+	if !w.aiActors.fixedLevelingCampaign || !residentCampaignProfile(e) || e.char.Trans != 0 ||
+		r.script != nil || r.returning || e.busy() || e.party != nil || residentHasFreight(e) ||
+		w.characterRebirthQualification(e) != "" || w.residentQuestTravelPet(e) < 0 ||
+		w.questFeatherWouldDiscardItems(e) || !w.residentQuestRecordInVillage(e) {
+		return false
+	}
+	if _, item := w.playerHeldFeather(e, 5000); item != nil {
+		return false
+	}
+	fare := w.residentFeatherOffer(e, r.circuit.villageFloor, fordeFeather, maxGold(e.char.Trans))
+	if fare.shop == nil {
+		return false
+	}
+	gap := fare.good.price - w.residentDiscretionaryGold(e)
+	if gap <= 0 {
+		if e.floor == r.circuit.homeFloor {
+			w.walkAIResident(e, r.circuit.leaveHome[r.doorOffset])
+			return true
+		}
+		if e.floor == fishingFreight.floor || e.floor == samugirFreight.floor {
+			return w.returnHome(e)
+		}
+		return false
+	}
+	source, target, backhaul := w.residentWorkOffer(e, true)
+	if source == nil || backhaul {
+		return false
+	}
+	clerk := w.freightClerk(source)
+	_, count := w.residentFreightOffer(e, clerk, target)
+	_, _, margin := w.residentFreightQuote(clerk, target)
+	return count > 0 && margin > 0 && w.residentFreightBetween(e, source, target, -1, true)
+}
+
+func (w *World) approachResidentRebirth(e *entity) bool {
+	r := e.aiActor.resident
+	if e.char.Trans < 0 || e.char.Trans > len(transGuardians) || r.script != nil || r.returning || e.busy() || e.party != nil || residentHasFreight(e) ||
+		w.residentQuestTravelPet(e) < 0 || e.char.HP == 0 {
+		return false
+	}
+	seeking := w.residentSeeksRebirthGuardian(e)
+	if !seeking && w.characterRebirthQualification(e) != "" {
+		return false
+	}
+	if !seeking && e.floor == spiritKingFloor {
+		if npc := w.residentRebirthNPC(e); npc != nil {
+			_, reason := w.stepResidentRebirth(e, npc)
+			return reason == ""
+		}
+		return false
+	}
+	if seeking && e.floor == 32004 && w.game.Battle != nil {
+		area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
+		if area != nil && w.residentAreaOffersCapture(e, *area, residentMissingRebirthGuardian(e), false) {
+			e.aiActor.goal = "寻找本次转生守护兽"
+			w.assistStationary(e, &e.assist.nextEncounter)
+			return true
+		}
+	}
+	plan, step, reason := w.playerRebirthApproach(e)
+	if step.Target.Action == "feather" && reason != "" && e.floor == r.circuit.villageFloor &&
+		!w.questFeatherWouldDiscardItems(e) && w.freeBagSlots(e) > 0 {
+		offer := w.residentFeatherOffer(e, e.floor, fordeFeather, w.residentDiscretionaryGold(e))
+		if offer.shop == nil {
+			return false
+		}
+		goal := residentCounter(offer.shop)
+		if !goal.reached(e.x, e.y) {
+			if len(w.aiResidentPath(e, goal)) == 0 {
+				return false
+			}
+			w.walkAIResident(e, goal)
+			return true
+		}
+		if !w.buyActivityShopItem(e, offer) {
+			return false
+		}
+		w.recordAIProfile(e.aiActor, "转生准备", fmt.Sprintf("实付 %d 石币购买前往转生守护兽路线的羽毛", offer.good.price))
+		return true
+	}
+	if reason != "" {
+		if !seeking && step.Target.Action == "" && w.residentQuestRecordInVillage(e) && !w.playerAtCaveDeparture(e) {
+			return w.returnHome(e)
+		}
+		return false
+	}
+	step.Plan = "前往转生守护兽出没处"
+	if !seeking {
+		step.Plan = "前往精灵王房间"
+	}
+	return w.executeResidentActivity(e, plan, step)
 }
