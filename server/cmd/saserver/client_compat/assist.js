@@ -30,6 +30,7 @@ export function quickBattleAction(event, before, roster, actualTarget = event.ta
     if (current.hp === 0) effects.push("倒下");
   };
   for (const slot of new Set([actualTarget, event.actor])) changed(slot);
+  if (event.kind === "poison" && event.mpDamage > 0) effects.push(`${source} −${event.mpDamage} 气力`);
   const previousTarget = before.get(actualTarget), nextTarget = roster.get(actualTarget);
   if (nextTarget?.rideName && previousTarget && previousTarget.rideHp !== nextTarget.rideHp) {
     const delta = nextTarget.rideHp - previousTarget.rideHp;

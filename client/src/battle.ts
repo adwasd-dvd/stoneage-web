@@ -35,7 +35,7 @@ const CG = {
 };
 // 异常状态动画（oft.cpp set_single_jujutsu），下标为状态编号 1 毒 2 麻 3 眠 4 石 5 醉 6 乱 7 虚 8 剧 9 障 10 默
 const STATUS_SPR = [0, 100555, 100551, 100553, 100550, 100552, 100554, 101420, 101417, 101421, 101419];
-const CONTROL_STATUS: Record<number, string> = { 15: "树根缠绕", 16: "天罗地网" };
+const CONTROL_STATUS: Record<number, string> = { 15: "树根缠绕", 16: "天罗地网", 25: "毒煞" };
 const ST_NOCAST = 10;
 // 咒术（battlemenu.cpp BattleButtonJujutsu）：窗口 MakeWindowDisp(520, 140, 271, 281)（_NEW_WIN_POS_，不平移），底图 CG_JUJUTU_WND
 const JUJUTU = { WND: 26068, X: 520, Y: 140, W: 271, H: 281, EFFECT_USER: 100600 };
@@ -594,10 +594,19 @@ export class BattleScreen {
           a.hp = e.hp; a.status = e.status;
           if (a.f.rideMaxHp > 0) a.rideHp = e.rideHp;
           if (e.damage > 0) this.popup(a, now, { text: String(e.damage), color: FONT.PURPLE });
+          if (e.mpDamage > 0) {
+            a.mp = e.actorMp;
+            this.popup(a, now, { text: String(e.mpDamage), color: FONT.YELLOW, dy: 14 });
+          }
           if (e.petDamage > 0) this.popup(a, now, { text: String(e.petDamage), color: FONT.PURPLE, dy: 25 });
           a.play(ANIM.DAMAGE, now);
         }));
         break;
+      case "sarsSpread": {
+        const t = this.fighters.get(e.target);
+        if (t) steps.push(this.waitStep(1, () => { t.status = e.status; }));
+        break;
+      }
       case "cure":
         steps.push(this.waitStep(200, () => { a.status = e.status; }));
         break;
