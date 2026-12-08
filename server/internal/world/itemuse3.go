@@ -173,13 +173,8 @@ func (w *World) useWaterBreathAssist(e *entity) bool {
 	if e.water != 0 || !waterFloors[e.floor] || e.inv == nil || e.busy() || e.window != nil {
 		return false
 	}
-	if !e.assist.waterBreath {
-		if e.aiActor == nil || e.aiActor.resident == nil {
-			return false
-		}
-		if run := e.aiActor.resident.script; run != nil && run.suppressWaterBreath {
-			return false
-		}
+	if !waterBreathAssistEnabled(e) {
+		return false
 	}
 	def := w.game.Items[waterBreathHerb]
 	if def == nil || def.UseFunc != "ITEM_WaterWordStatus" || waterBreathMinutes(def) <= 0 {
