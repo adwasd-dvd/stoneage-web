@@ -596,7 +596,7 @@ func (w *World) stepResidentPetPractice(e *entity) bool {
 			w.walkAIResident(e, anchor)
 			return true
 		}
-		if r.practicePet != pet {
+		if r.practicePet != pet || e.pets.Battle != slot {
 			if e.pets.Battle != slot {
 				r.previousBattlePet = w.petAt(e, e.pets.Battle)
 			}
