@@ -137,7 +137,7 @@ func (w *World) residentCampaignNeedsSale(e *entity, state residentDecisionState
 	if !residentCampaignProfile(e) {
 		return true
 	}
-	return w.residentCashShortfall(e) > 0 || state.ReviewShortfall > 0 || state.FreeBag < 5 ||
+	return w.residentCashShortfall(e) > 0 || state.ReviewShortfall > 0 || state.FreeBag < 1 ||
 		state.Spendable < state.Reserve
 }
 
