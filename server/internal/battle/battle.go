@@ -452,6 +452,7 @@ func (b *Battle) Add(f *Fighter) {
 	f.KilledBy = -1
 	f.battleProperty = false
 	f.sarsSource = false
+	f.acupuncture = false
 	b.F[f.Slot] = f
 }
 
