@@ -24,7 +24,7 @@ func (w *World) LoadAssistJourneys(line int) {
 	w.learnedJourneys = w.readAssistRouteBook(learnedJourneyKey(line), "journey-")
 	for id, route := range w.learnedJourneys {
 		if route.Practice != nil {
-			if route.Activity != nil || route.Guard || route.MobileContact != nil || len(route.Workflow) != 0 || len(route.Approach) != 0 ||
+			if route.Activity != nil || route.Guard || route.MobileContact != nil || len(route.Workflow) != 0 || len(route.Approach) != 0 || len(route.OtherApproaches) != 0 ||
 				route.Observations <= 0 || route.Source != route.Practice.source() ||
 				!w.validLearnedPracticeTrace(*route.Practice, route.Trace) || id != route.stableID() {
 				delete(w.learnedJourneys, id)
@@ -37,18 +37,12 @@ func (w *World) LoadAssistJourneys(line int) {
 				delete(w.learnedJourneys, id)
 				continue
 			}
-			if !w.validStoredWorkflowApproach(route) {
-				first := route.Workflow[0]
-				plan, _ := first.Action.reviewedAction(first.GuardArrival != nil)
-				start := first.start()
-				route.Approach = nil
-				route.Title = w.learnedWorkflowTitle(workflowPlanTitle(plan, first, nil), start)
-				w.learnedJourneys[id] = route
-			}
+			w.restoreWorkflowApproaches(&route)
+			w.learnedJourneys[id] = route
 			continue
 		}
 		action := route.Activity
-		if len(route.Approach) != 0 || (route.Guard || route.MobileContact != nil) && action == nil || !w.validAssistJourney(route.Trace) || id != route.stableID() ||
+		if len(route.Approach) != 0 || len(route.OtherApproaches) != 0 || (route.Guard || route.MobileContact != nil) && action == nil || !w.validAssistJourney(route.Trace) || id != route.stableID() ||
 			action != nil && (route.Source != learnedActionSource(*action, route.Guard) || route.Observations <= 0 ||
 				!w.validLearnedAssistActivity(route.Trace, *action, route.Guard, route.MobileContact)) {
 			delete(w.learnedJourneys, id)
@@ -179,18 +173,26 @@ func (w *World) storeAssistJourney(e *entity, candidate learnedAssistRoute) {
 		}
 		delete(w.learnedJourneys, evict.ID)
 	}
-	extended := len(candidate.Approach) > len(route.Approach)
-	shorter := len(candidate.Approach) == len(route.Approach) && candidate.walkSteps() < route.walkSteps()
-	if !existing || extended || shorter {
-		if existing {
-			if extended {
-				w.recordAIProfile(e.aiActor, "共用路线", "新增可重放的任务入口 · "+candidate.Title)
-			} else {
-				w.recordAIProfile(e.aiActor, "共用路线", fmt.Sprintf("路线从 %d 步缩短到 %d 步 · %s", route.walkSteps(), candidate.walkSteps(), candidate.Title))
-			}
-		} else if candidate.Practice != nil {
+	if existing && len(route.Workflow) != 0 {
+		hadApproach := len(route.Approach) != 0
+		added := route.keepWorkflowApproach(candidate.Approach)
+		if !hadApproach && added {
+			route.Title = candidate.Title
+		}
+		if added {
+			w.recordAIProfile(e.aiActor, "共用路线", "新增可重放的任务入口 · "+candidate.Title)
+		}
+		if candidate.workflowSteps() < route.workflowSteps() {
+			w.recordAIProfile(e.aiActor, "共用路线", fmt.Sprintf("任务步骤从 %d 步缩短到 %d 步 · %s", route.workflowSteps(), candidate.workflowSteps(), route.Title))
+			route.Workflow = candidate.Workflow
+		}
+	} else if !existing || candidate.walkSteps() < route.walkSteps() {
+		switch {
+		case existing:
+			w.recordAIProfile(e.aiActor, "共用路线", fmt.Sprintf("路线从 %d 步缩短到 %d 步 · %s", route.walkSteps(), candidate.walkSteps(), candidate.Title))
+		case candidate.Practice != nil:
 			w.recordAIProfile(e.aiActor, "共用路线", "原生练宠达标后记录路线 · "+candidate.Title)
-		} else {
+		default:
 			w.recordAIProfile(e.aiActor, "共用路线", "发布已走通的路线 · "+candidate.Title)
 		}
 		candidate.ID, candidate.Observations = id, route.Observations

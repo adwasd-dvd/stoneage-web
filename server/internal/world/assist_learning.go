@@ -27,12 +27,13 @@ type assistRouteMove struct {
 type learnedAssistRoute struct {
 	ID, Source, Title string
 	Trace             []assistRouteMove
-	Activity          *learnedAssistActivity  `json:",omitempty"`
-	MobileContact     *assistRoutePoint       `json:",omitempty"`
-	Practice          *learnedAssistPractice  `json:",omitempty"`
-	Guard             bool                    `json:",omitempty"`
-	Workflow          []learnedActivityLeg    `json:",omitempty"`
-	Approach          []learnedWorkflowTravel `json:",omitempty"`
+	Activity          *learnedAssistActivity    `json:",omitempty"`
+	MobileContact     *assistRoutePoint         `json:",omitempty"`
+	Practice          *learnedAssistPractice    `json:",omitempty"`
+	Guard             bool                      `json:",omitempty"`
+	Workflow          []learnedActivityLeg      `json:",omitempty"`
+	Approach          []learnedWorkflowTravel   `json:",omitempty"`
+	OtherApproaches   [][]learnedWorkflowTravel `json:",omitempty"`
 	Observations      int
 	LastObserved      int64
 }
@@ -319,6 +320,9 @@ func (w *World) learnedAssistPath(e *entity, goal aiWaypoint) []int {
 			tryEntrance(leg.Travel)
 		}
 		tryEntrance(route.Approach)
+		for _, approach := range route.OtherApproaches {
+			tryEntrance(approach)
+		}
 	}
 	return best
 }

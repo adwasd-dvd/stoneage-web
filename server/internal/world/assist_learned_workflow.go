@@ -61,15 +61,16 @@ func (w *World) learnedWorkflowTitle(title string, start assistRoutePoint) strin
 }
 
 func (route learnedAssistRoute) walkSteps() int {
-	total := len(route.Trace)
+	return len(route.Trace) + route.workflowSteps() + workflowApproachSteps(route.Approach)
+}
+
+func (route learnedAssistRoute) workflowSteps() int {
+	total := 0
 	for _, leg := range route.Workflow {
 		total += len(leg.Trace)
 		for _, travel := range leg.Travel {
 			total += len(travel.Trace)
 		}
-	}
-	for _, leg := range route.Approach {
-		total += len(leg.Trace)
 	}
 	return total
 }
@@ -242,6 +243,13 @@ func workflowPlanTitle(plan activities.Plan, first learnedActivityLeg, approach 
 func (w *World) playerLearnedWorkflowEntry(e *entity, route learnedAssistRoute) proto.AssistScript {
 	entry := proto.AssistScript{ID: route.ID, Title: route.Title, Category: "居民任务", Native: true,
 		Purpose: "沿居民实际走通的行程，从角色当前任务进度继续"}
+	first := route.Workflow[0]
+	plan, _ := first.Action.reviewedAction(first.GuardArrival != nil)
+	trip, _, _, reason := w.playerLearnedApproach(e, plan, &route)
+	approach := route.workflowApproachFor(trip)
+	if len(approach) != 0 {
+		entry.Title = w.learnedWorkflowTitle(workflowPlanTitle(plan, first, approach), approach[0].start())
+	}
 	var tickets []string
 	ticketCounts := make(map[string]int)
 	addTravel := func(travel []learnedWorkflowTravel) {
@@ -267,7 +275,7 @@ func (w *World) playerLearnedWorkflowEntry(e *entity, route learnedAssistRoute) 
 			}
 		}
 	}
-	addTravel(route.Approach)
+	addTravel(approach)
 	for _, leg := range route.Workflow {
 		addTravel(leg.Travel)
 		entry.Steps = append(entry.Steps, leg.Action.Task)
@@ -278,13 +286,11 @@ func (w *World) playerLearnedWorkflowEntry(e *entity, route learnedAssistRoute) 
 		}
 	}
 	entry.Ticket = strings.Join(tickets, "、")
-	first := route.Workflow[0]
-	plan, _ := first.Action.reviewedAction(first.GuardArrival != nil)
 	if w.nativeActivityComplete(e, plan) {
 		entry.Reason = "这个角色已经完成任务"
 		return entry
 	}
-	if trip, _, _, reason := w.playerLearnedApproach(e, plan, &route); trip != nil {
+	if trip != nil {
 		entry.Reason = reason
 		return entry
 	}
@@ -342,6 +348,14 @@ func (w *World) stepPlayerLearnedWorkflow(e *entity, task *playerAssistTask) {
 		return
 	}
 	if travel, step, at, reason := w.playerLearnedApproach(e, plan, task.journey); travel != nil {
+		if len(task.journey.OtherApproaches) != 0 && reason == "" {
+			// Stay on the entrance shown when the task began, even if its
+			// later steps overlap a different approach with different costs.
+			selected := *task.journey
+			selected.Approach = selected.workflowApproachFor(travel)
+			selected.OtherApproaches = nil
+			task.journey = &selected
+		}
 		if reason != "" {
 			w.pausePlayerAssistTask(e, reason)
 		} else if travel.Feather != 0 {
