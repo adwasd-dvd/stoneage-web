@@ -16,6 +16,16 @@ const residentTrainingGateReturnSteps = 85
 // Compare the usual encounters at this spot using the game's level-difference
 // experience calculation. One rare strong spawn is not a training route.
 func (w *World) residentTrainingAreaFits(e *entity, area *data.EncountArea) bool {
+	if w.residentTrainingAreaFitsWithin(e, area, 12, 50) {
+		return true
+	}
+	// The fixed leveling campaign may trade speed for any positive character
+	// XP, but only below level 70 and only when no danger record blocks the spot.
+	return residentCampaignProfile(e) && e.char.Level < 70 &&
+		w.residentTrainingAreaFitsWithin(e, area, 20, 1)
+}
+
+func (w *World) residentTrainingAreaFitsStandard(e *entity, area *data.EncountArea) bool {
 	return w.residentTrainingAreaFitsWithin(e, area, 12, 50)
 }
 
@@ -773,30 +783,42 @@ func (w *World) residentNearbyTrainingAnchor(e *entity) (aiWaypoint, bool) {
 
 func (w *World) residentNearbyTrainingAnchorWithin(e *entity, maxSteps int) (aiWaypoint, bool) {
 	bd := w.game.Battle
-	best, distance := aiWaypoint{}, maxSteps+1
-	for _, area := range w.aiActors.training[e.floor] {
-		x, y := clamp(e.x, area.X1, area.X2), clamp(e.y, area.Y1, area.Y2)
-		if max(abs(e.x-x), abs(e.y-y)) >= distance || !w.residentTrainingSpotAllowed(e, &area) {
-			continue
-		}
-		for dx := -2; dx <= 2; dx++ {
-			for dy := -2; dy <= 2; dy++ {
-				at := aiWaypoint{x: x + dx, y: y + dy}
-				d := max(abs(e.x-at.x), abs(e.y-at.y))
-				if d >= distance || !w.residentWalkable(e, at.x, at.y) {
-					continue
-				}
-				actual := bd.AreaAt(e.floor, at.x, at.y)
-				if actual == nil || actual.Index != area.Index {
-					continue
-				}
-				if d == 0 || len(w.searchAIResidentPath(e, e.x, e.y, at, maxSteps)) > 0 {
-					best, distance = at, d
+	for pass := 0; pass < 2; pass++ {
+		best, distance := aiWaypoint{}, maxSteps+1
+		for _, area := range w.aiActors.training[e.floor] {
+			standard := w.residentTrainingAreaFitsStandard(e, &area)
+			lowYieldFallback := residentCampaignProfile(e) && e.char.Level < 70 && !standard &&
+				w.residentTrainingAreaFitsWithin(e, &area, 20, 1)
+			if !w.residentTrainingSpotAllowed(e, &area) ||
+				(pass == 0 && lowYieldFallback) || (pass == 1 && !lowYieldFallback) {
+				continue
+			}
+			x, y := clamp(e.x, area.X1, area.X2), clamp(e.y, area.Y1, area.Y2)
+			if max(abs(e.x-x), abs(e.y-y)) >= distance {
+				continue
+			}
+			for dx := -2; dx <= 2; dx++ {
+				for dy := -2; dy <= 2; dy++ {
+					at := aiWaypoint{x: x + dx, y: y + dy}
+					d := max(abs(e.x-at.x), abs(e.y-at.y))
+					if d >= distance || !w.residentWalkable(e, at.x, at.y) {
+						continue
+					}
+					actual := bd.AreaAt(e.floor, at.x, at.y)
+					if actual == nil || actual.Index != area.Index {
+						continue
+					}
+					if d == 0 || len(w.searchAIResidentPath(e, e.x, e.y, at, maxSteps)) > 0 {
+						best, distance = at, d
+					}
 				}
 			}
 		}
+		if distance <= maxSteps {
+			return best, true
+		}
 	}
-	return best, distance <= maxSteps
+	return aiWaypoint{}, false
 }
 
 func (w *World) returnResidentForTraining(e *entity) {
