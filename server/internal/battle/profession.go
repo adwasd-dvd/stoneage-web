@@ -205,8 +205,7 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 		return
 	}
 	if skill.ID == 3 || skill.ID == 13 {
-		if skill.ID == 13 && (c.Target < 0 || c.Target >= Slots || c.Target/SideOffset == f.Side()) ||
-			skill.ID == 3 && c.Target != 21-f.Side() {
+		if !f.validProfessionCharge(c) {
 			return
 		}
 		f.professionCharge, f.professionChargeTurns = c, 1
@@ -395,6 +394,19 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 		e.ActorMP = f.MP
 		*ev = append(*ev, e)
 	}
+}
+
+func (f *Fighter) validProfessionCharge(c Command) bool {
+	if c.ProfessionSkill == nil {
+		return false
+	}
+	switch c.ProfessionSkill.ID {
+	case 3:
+		return c.Target == 21-f.Side()
+	case 13:
+		return c.Target >= 0 && c.Target < Slots && c.Target/SideOffset != f.Side()
+	}
+	return false
 }
 
 func (f *Fighter) ProfessionCharging() bool {

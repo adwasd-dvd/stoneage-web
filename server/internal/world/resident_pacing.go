@@ -168,6 +168,25 @@ func (w *World) adjustResidentAdmission() (total, paused int) {
 			w.removeAIActor(actor)
 			paused++
 		}
+	case active == p.admissionLimit && len(p.admissionPriority) > 0:
+		for _, waiting := range resting {
+			if p.admissionPriority[waiting.key] == 0 {
+				continue
+			}
+			for len(candidates) > 0 {
+				last := len(candidates) - 1
+				donor := candidates[last]
+				candidates = candidates[:last]
+				if p.admissionPriority[donor.key] != 0 {
+					continue
+				}
+				donor.suspended = true
+				w.removeAIActor(donor)
+				waiting.suspended = false
+				waiting.nextStep = w.now()
+				break
+			}
+		}
 	case active < p.admissionLimit:
 		now := w.now()
 		if len(p.admissionPriority) > 0 {

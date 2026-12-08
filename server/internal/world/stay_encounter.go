@@ -1,14 +1,40 @@
 package world
 
-import "time"
+import (
+	"time"
+
+	"sa/server/internal/proto"
+)
 
 const stayEncounterInterval = 2500 * time.Millisecond
 
 func (w *World) startStayEncounter(e *entity) {
-	if !e.stay && e.aiActor == nil {
-		e.stayAt = w.now().Add(stayEncounterInterval)
+	if e.stay {
+		return
 	}
 	e.stay = true
+	if e.aiActor == nil {
+		e.stayAt = w.now().Add(stayEncounterInterval)
+		e.client.Send(&proto.StayEncounterState{Active: true})
+	}
+}
+
+func (w *World) clearStayEncounter(e *entity) {
+	wasActive := e.stay
+	e.stay = false
+	e.stayAt = time.Time{}
+	if wasActive && e.aiActor == nil {
+		e.client.Send(&proto.StayEncounterState{})
+	}
+}
+
+// StopStayEncounter cancels future encounters without changing the current battle.
+func (w *World) StopStayEncounter(charID int) {
+	w.Do(func() {
+		if e := w.players[charID]; e != nil {
+			w.clearStayEncounter(e)
+		}
+	})
 }
 
 func (w *World) tickHumanStayEncounters() {

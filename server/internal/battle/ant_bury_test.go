@@ -21,15 +21,20 @@ func TestNativeAntBurial(t *testing.T) {
 		t.Fatal("missing original Ant Burial skill and dead-pet target mode")
 	}
 	for _, tc := range []struct {
-		name                      string
-		slot, hp                  int
-		bury, revived, protection bool
+		name                 string
+		slot, hp             int
+		bury, revived, dodge bool
+		protection           Result
 	}{
 		{name: "fallen owned pet", slot: 15, bury: true},
 		{name: "revived before execution", slot: 15, revived: true},
 		{name: "living owned pet", slot: 15, hp: 500},
 		{name: "living enemy player", slot: 10, hp: 800},
-		{name: "existing protection", slot: 15, protection: true},
+		{name: "existing vanish ward", slot: 15, protection: Vanished},
+		{name: "existing absorb ward", slot: 15, protection: Absorbed},
+		{name: "existing reflect ward", slot: 15, protection: Reflected},
+		{name: "miss while reflect remains active", slot: 15, protection: Reflected, dodge: true},
+		{name: "existing profession trap", slot: 15, protection: Trapped},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := New(rnd(12))
@@ -46,14 +51,29 @@ func TestNativeAntBurial(t *testing.T) {
 			if tc.revived {
 				pet.HP = 500
 			}
-			if tc.protection {
+			wearTarget := pet
+			switch tc.protection {
+			case Vanished:
 				pet.Vanish = 1
+			case Absorbed:
+				pet.Absorb = 1
+			case Reflected:
+				pet.Reflect = 1
+				wearTarget = attacker
+			case Trapped:
+				pet.professionTrapTurns, pet.professionTrapDamage = 1, 50
+				wearTarget = attacker
+			}
+			wantResult := tc.protection
+			if tc.dodge {
+				pet.Suit.Dodge = 100
+				wantResult = Dodge
 			}
 			wearCalls := 0
-			if tc.bury {
+			if tc.bury || tc.protection != "" {
 				b.OnHit = func(a, d *Fighter, damage int) {
 					wearCalls++
-					if a != attacker || d != pet || damage != 1 {
+					if a != attacker || d != wearTarget || damage != 1 {
 						t.Errorf("wrong equipment wear inputs: attacker %v, defender %v, damage %d", a.Slot, d.Slot, damage)
 					}
 				}
@@ -66,9 +86,25 @@ func TestNativeAntBurial(t *testing.T) {
 			hit := events[0]
 			if !tc.bury {
 				if hit.Result == AntBuried || pet.Escaped || owner.buriedPets != 0 ||
-					tc.protection && (hit.Result != Vanished || pet.Vanish != 0) ||
-					!tc.protection && hit.Damage == 0 {
+					tc.protection != "" && (hit.Result != wantResult || pet.hasDamageReaction() != tc.dodge || wearCalls != 1) ||
+					tc.protection == "" && hit.Damage == 0 {
 					t.Fatalf("unexpected fallback: %+v", hit)
+				}
+				if tc.protection == Absorbed {
+					stored := pet.absorbedWhileDown
+					if hit.HP != 0 || hit.Damage != 0 || pet.Alive() || stored <= 0 {
+						t.Fatalf("absorption revived a downed pet: hit=%+v storedHP=%d", hit, stored)
+					}
+					b.OnHit = nil // The next attack follows ordinary equipment rules.
+					b.skillAttack(attacker, command, &events)
+					if pet.Escaped || events[len(events)-1].Result == AntBuried {
+						t.Fatal("a second Ant Burial ignored the absorbed internal HP")
+					}
+					b.magicRessurect(owner, Command{Target: pet.Slot, Magic: &data.Magic{Func: "MAGIC_Ressurect", Option: "50"}}, &events)
+					if !pet.Alive() || pet.absorbedWhileDown != 0 || pet.HP < stored+45 || pet.HP > stored+55 {
+						t.Fatalf("actual resurrection lost the absorbed HP: alive=%t HP=%d stored=%d",
+							pet.Alive(), pet.HP, stored)
+					}
 				}
 				return
 			}

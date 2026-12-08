@@ -968,20 +968,16 @@ func checkResidentShinkuCave(t *testing.T, catalog string, spawn activities.Poin
 				if p.resident.script != nil {
 					break
 				}
-				w.chooseResidentIntent(e)
-				if !w.stepResidentSelectedSkill(e) {
-					break
+				// Exercise the resident's native procurement after selecting
+				// Shinku. Other eligible caves can legitimately rank higher.
+				if !w.runResidentScoredAction(e, residentBid{Goal: "quest", Quest: residentActivities[plan].ID}) {
+					t.Errorf("the resident did not purchase the Shinku trip: goal=%s", p.goal)
+					return
 				}
 			}
-			if e.floor != 5106 || e.char.Gold != 17000 || p.resident.script == nil {
-				t.Errorf("resident failed to buy and depart for Shinku: floor=%d gold=%d goal=%s next=%s", e.floor, e.char.Gold, p.goal, p.resident.intent.Goal)
-				if ranking := p.resident.intent.Ranking; ranking != nil {
-					for _, bid := range ranking {
-						if bid.Goal != "" {
-							t.Logf("%+v", bid)
-						}
-					}
-				}
+			if e.floor != 5106 || e.char.Gold != 17000 || p.resident.script == nil ||
+				p.resident.script.activityID != residentActivities[plan].ID {
+				t.Errorf("resident failed to buy and depart for Shinku: floor=%d gold=%d goal=%s", e.floor, e.char.Gold, p.goal)
 				return
 			}
 		} else {
@@ -1239,6 +1235,164 @@ func TestResidentHeroWaterStoneRecruitsRuuAtTheNativeCaptain(t *testing.T) {
 		w.executeResidentActivity(e, plan, step)
 		if !e.eventDone(66) || !e.eventNow(55) || activityPracticePetLevel(e, 1483) == 0 {
 			t.Errorf("resident did not receive the native Ruu or resume training: active=%q complete=%q", e.char.NowEvents, e.char.EndEvents)
+		}
+	})
+}
+
+func TestFixedShinkuMakesRoomForPhoenixFeather(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableFixedResidentLevelingCampaign()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.key = "ai-player:v1:1:reef"
+		e := w.placeAIActor(p, 20307, 37, 87)
+		e.setEventNow(40)
+		e.setEventDone(4)
+		e.char.Level = 103
+		for _, meat := range []int{1235, 1238} {
+			for i := data.EquipSlots; i < data.ItemSlots; i++ {
+				e.inv[i] = w.newItem(game.Items[meat])
+				e.inv[i].QuestReward = true
+			}
+			e.inv[data.ItemSlots-1].QuestReward = false
+			w.pursueResidentActivity(e, "shinku-cave")
+			if w.freeBagSlots(e) != 1 || e.inv[data.ItemSlots-1] != nil {
+				t.Errorf("meat %d: expected one free slot from the unprotected item", meat)
+			}
+		}
+	})
+}
+
+func TestFixedResidentRuriAfterPaidArrival(t *testing.T) {
+	catalog := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if catalog == "" {
+		t.Skip("requires the native script catalog")
+	}
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.EnableFixedResidentLevelingCampaign()
+		if _, err := w.LoadAIResidentScripts(catalog); err != nil {
+			t.Error(err)
+			return
+		}
+		w.Rules.EncounterRate = 0
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.key = "ai-player:v1:1:reef"
+		e := w.placeAIActor(p, 3400, 63, 48)
+		e.char.Level, e.char.Trans, e.char.Gold = 103, 2, 99600
+		e.setEventDone(4)
+		e.setEventDone(40)
+		now := w.now()
+		w.now = func() time.Time { return now }
+		for range 600 {
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			if e.eventNow(39) {
+				break
+			}
+			if p.resident.script != nil {
+				w.stepResidentScript(e)
+			} else {
+				w.stepAIResident(e)
+			}
+		}
+		if !e.eventNow(39) || e.char.Gold != 99600 {
+			t.Errorf("Ruri acceptance after landing: floor=%d pos=(%d,%d) gold=%d goal=%s", e.floor, e.x, e.y, e.char.Gold, p.goal)
+		}
+	})
+}
+
+func TestFixedResidentAzureAfterAccept(t *testing.T) {
+	catalog := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if catalog == "" {
+		t.Skip("requires the native script catalog")
+	}
+	for _, start := range []struct{ floor, x, y int }{{3400, 63, 71}, {31301, 6, 64}} {
+		t.Run(fmt.Sprint(start.floor), func(t *testing.T) {
+			w, _, game := setup(t)
+			w.Do(func() {
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Error(err)
+					return
+				}
+				w.EnableAIResidentExpeditions()
+				w.EnableFixedResidentLevelingCampaign()
+				if _, err := w.LoadAIResidentScripts(catalog); err != nil {
+					t.Error(err)
+					return
+				}
+				w.Rules.EncounterRate = 0
+				p := w.aiActors.profiles[aiCompanionProfiles]
+				p.key = "ai-player:v1:1:reef"
+				e := w.placeAIActor(p, start.floor, start.x, start.y)
+				e.char.Level, e.char.Trans, e.char.Gold = 103, 2, 99600
+				e.setEventDone(4)
+				e.setEventDone(40)
+				e.setEventDone(39)
+				e.setEventNow(46)
+				if start.floor == 3400 {
+					e.inv[data.EquipSlots] = w.newItem(game.Items[13045])
+				}
+				now := w.now()
+				w.now = func() time.Time { return now }
+				for range 600 {
+					now = now.Add(time.Second)
+					e.stepTokens = 2
+					if w.hasItem(e, 2768) {
+						break
+					}
+					if p.resident.script != nil {
+						w.stepResidentScript(e)
+					} else {
+						w.stepAIResident(e)
+					}
+				}
+				if !w.hasItem(e, 2768) || e.char.Gold != 99600 {
+					t.Errorf("Azure water after acceptance: floor=%d pos=(%d,%d) gold=%d goal=%s", e.floor, e.x, e.y, e.char.Gold, p.goal)
+				}
+			})
+		})
+	}
+}
+
+func TestResidentRiteClearsFourAlgaeSlots(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableFixedResidentLevelingCampaign()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.key = "ai-player:v1:1:reef"
+		e := w.placeAIActor(p, adultRiteHall, 13, 7)
+		for i := data.EquipSlots; i < data.ItemSlots; i++ {
+			e.inv[i] = nil
+			if i < data.ItemSlots-11 {
+				e.inv[i] = w.newItem(game.Items[2418])
+				e.inv[i].QuestReward = true
+			}
+		}
+		for i, id := range []int{1575, 1575, 1575, 1579} {
+			e.inv[data.EquipSlots+i] = w.newItem(game.Items[id])
+		}
+		for range 4 {
+			if !w.makeAdultRiteBagSpace(e, activities.Step{}) {
+				t.Error("failed to prepare rite inventory")
+				return
+			}
+		}
+		if free := w.freeBagSlots(e); free != adultRiteBagSlots {
+			t.Errorf("got %d free slots after clearing four algae", free)
 		}
 	})
 }

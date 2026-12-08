@@ -34,6 +34,7 @@ func (b *Battle) useProfessionControl(a, target *Fighter, c Command, ev *[]Event
 	*ev = append(*ev, e)
 	if status == StDragnet {
 		target.professionCharge, target.professionChargeTurns = Command{}, 0
+		target.chargeQueued = false
 		delete(b.professionChargers, target)
 		return
 	}

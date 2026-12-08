@@ -94,6 +94,24 @@ func residentMeat(def *data.ItemDef) bool {
 		!def.DropAtLogout && !def.VanishDrop && !strings.HasPrefix(def.Name, "*")
 }
 
+// Use the same native item drop as the client's post-battle meat setting.
+func (w *World) dropResidentTrainingMeat(e *entity) {
+	if w.residentDiscretionaryGold(e) < w.residentCashReserve(e) || residentHasFreight(e) {
+		return
+	}
+	_, cost, heal := w.residentHealingSpirit(e, 100, 0, false, false)
+	if heal == nil || cost != 0 {
+		return
+	}
+	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+		item := e.inv[slot]
+		def := w.itemDef(item)
+		if residentMeat(def) && def.Image >= 24000 && def.Image <= 24044 && !item.QuestReward && !item.Merged {
+			w.dropItem(e, slot)
+		}
+	}
+}
+
 // Shop windows accept facing the NPC two tiles away, including across a counter.
 func residentCounter(n *entity) aiWaypoint {
 	return aiWaypoint{x: n.x, y: n.y, radius: 2, counter: true}

@@ -213,8 +213,25 @@ func (w *World) pursueResidentActivity(e *entity, id string) bool {
 		if w.residentActivityCoolingAfterDeath(e, w.aiActors.activityScripts[p.ID]) {
 			continue
 		}
+		if p.ID == "shinku-cave" && w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) &&
+			e.eventNow(40) && !w.hasItem(e, 2706) && w.freeBagSlots(e) < 3 {
+			slot := w.residentSpareRiteSupply(e)
+			for i := data.EquipSlots; i < data.ItemSlots; i++ {
+				item := e.inv[i]
+				if item != nil && !item.QuestReward && !item.Merged && item.ID >= 1235 && item.ID <= 1238 && item.count() == 1 {
+					slot = i
+					break
+				}
+			}
+			if slot >= 0 {
+				if _, _, ok := w.dropTile(e, false, "item", "gold"); ok {
+					w.dropItem(e, slot)
+				}
+			}
+		}
 		step, ok := w.residentActivityStep(e, p)
-		if (!ok || step.Blocked != "") && w.stepResidentQuestTravel(e, p) {
+		prepareAzureDeparture := p.ID == "hekisei-cave" && !e.eventNow(p.Event) && e.floor == fishingVillage && step.Target.Action == "feather"
+		if (!ok || step.Blocked != "" || prepareAzureDeparture) && w.stepResidentQuestTravel(e, p) {
 			return true
 		}
 		if !ok {
@@ -466,6 +483,30 @@ func (w *World) reachableActivityGuard(e *entity, file string) (activities.Route
 	return activities.Route{Floor: e.floor, At: activities.Point{guard.x, guard.y}, Action: "battle", NPC: file}, true
 }
 
+func (w *World) residentSpareRiteSupply(e *entity) int {
+	slot := -1
+	seen := make(map[int]bool)
+	for i := data.EquipSlots; i < data.ItemSlots; i++ {
+		item := e.inv[i]
+		if item == nil || item.QuestReward || item.Merged || item.count() != 1 {
+			continue
+		}
+		switch item.ID {
+		case 1568, 1573, 1575, 1579, 1585, 2006, 2007, 2010, 2011, 2012, 21670, 21702, 21729, 21738: // Ordinary materials from hunting or pet eggs.
+			slot = i
+		case 1246, 1247, 1248, 1249: // Keep one of each treatment.
+			if seen[item.ID] {
+				slot = i
+			}
+			seen[item.ID] = true
+		}
+		if slot >= 0 {
+			break
+		}
+	}
+	return slot
+}
+
 func (w *World) makeAdultRiteBagSpace(e *entity, step activities.Step) bool {
 	free := w.freeBagSlots(e)
 	e.aiActor.goal = fmt.Sprintf("成人礼 · 整理背包（空 %d / 需 %d 格）", free, adultRiteBagSlots)
@@ -494,6 +535,9 @@ func (w *World) makeAdultRiteBagSpace(e *entity, step activities.Step) bool {
 	}
 	if slot < 0 && food > residentMeatReserve {
 		slot = meat
+	}
+	if slot < 0 && w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) {
+		slot = w.residentSpareRiteSupply(e)
 	}
 	if slot >= 0 {
 		if _, _, ok := w.dropTile(e, false, "item", "gold"); ok {
@@ -593,7 +637,11 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 			}
 			return true
 		}
+		previousEncounter := *next
 		w.assistStationary(e, next)
+		if r.script != nil && next.After(previousEncounter) {
+			r.script.stagnant = 0
+		}
 		if tracksPractice {
 			w.observeResidentLearnedPractice(e, practiceRoute)
 		} else {

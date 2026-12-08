@@ -198,6 +198,9 @@ func (w *World) takeResidentNativeTrainingTransport(e *entity) bool {
 	if e.floor == destination.floor {
 		r := e.aiActor.resident
 		r.training.gateLayover = false
+		r.returning = false
+		r.training.replacementFloor = destination.floor
+		r.training.replacement = aiWaypoint{x: destination.x, y: destination.y}
 		r.stall = residentStall{}
 		if best != nil {
 			if residentRouteNeedsPet(best) {
@@ -878,6 +881,15 @@ func (w *World) returnResidentForTraining(e *entity) {
 	if e.floor == c.villageFloor || e.floor == c.homeFloor || e.floor == c.clinicFloor || residentShopInterior(e) ||
 		e.bus != nil || e.busy() || e.party != nil || noWarpFloors[e.floor] || now.Before(r.nextTravel) {
 		return
+	}
+	// A training fallback can be invoked while the fixed resident is still
+	// following the native rebirth route. Try that step before buying another trip.
+	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && e.floor >= 32001 && e.floor <= 32020 &&
+		w.residentTrainingTransportReady(e) {
+		x, y := e.x, e.y
+		if w.approachResidentRebirth(e) || e.x != x || e.y != y {
+			return
+		}
 	}
 	r.nextTravel = now.Add(2 * time.Minute)
 	if w.useResidentFeather(e, nil) {

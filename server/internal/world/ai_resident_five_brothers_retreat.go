@@ -101,6 +101,33 @@ func (w *World) residentClinicCanTreatOnFloor(e *entity, floor int) bool {
 	return false
 }
 
+var fordeClinicEntrance = aiWaypoint{x: 48, y: 47, exitFloor: 5005}
+
+// Finish recovery already underway. In the village, a badly injured resident
+// or battle pet can use the local clinic before attempting a longer return.
+func (w *World) residentPrioritizesFordeClinic(e *entity) bool {
+	if e.floor == fordeClinicEntrance.exitFloor {
+		return true
+	}
+	if e.floor != 5000 {
+		return false
+	}
+	r := e.aiActor.resident
+	hp, _ := w.maxHPMP(e)
+	active := w.petAt(e, e.pets.Battle)
+	return (r.destination == fordeClinicEntrance && len(r.path) != 0) || decisionHP(e.char.HP, hp) < 80 ||
+		active != nil && active.HP*5 < 2*w.petMaxHP(active)
+}
+
+func (w *World) canReachFordeQuestClinic(e *entity) bool {
+	door := fordeClinicEntrance
+	warp, ok := w.game.WarpAt(e.floor, door.x, door.y)
+	return ok && warp.Free == "" && warp.ToFloor == door.exitFloor &&
+		w.hasItemWhere(e, func(def *data.ItemDef) bool { return def.DropAtLogout }) &&
+		w.residentClinicCanTreatOnFloor(e, door.exitFloor) &&
+		(door.reached(e.x, e.y) || len(w.searchAIResidentPath(e, e.x, e.y, door, residentTrainingGateReturnSteps)) > 0)
+}
+
 func (w *World) stepResidentSeaQuestClinic(e *entity) bool {
 	if e.party != nil || residentHasFreight(e) ||
 		!w.hasItemWhere(e, func(def *data.ItemDef) bool { return def.DropAtLogout }) {
@@ -114,7 +141,7 @@ func (w *World) stepResidentSeaQuestClinic(e *entity) bool {
 		return w.residentClinicCanTreatOnFloor(e, 5005) &&
 			w.walkPublicResidentExitWithin(e, aiWaypoint{x: 10, y: 10, exitFloor: 5000}, reason, residentTrainingGateReturnSteps)
 	case 300, 5000, 5005:
-		entrance = aiWaypoint{x: 48, y: 47, exitFloor: 5005}
+		entrance = fordeClinicEntrance
 		exit = aiWaypoint{x: 10, y: 16, exitFloor: 5000}
 	case 40, 6000, 6005:
 		entrance = aiWaypoint{x: 44, y: 67, exitFloor: 6005}
@@ -136,8 +163,10 @@ func (w *World) stepResidentSeaQuestClinic(e *entity) bool {
 			}
 		}
 		for _, door := range doors {
-			if max(abs(e.x-door.x), abs(e.y-door.y)) <= 100 &&
-				w.walkPublicResidentExitWithin(e, door, reason, 100) {
+			// Residents may arrive from the ridge at the far side of the same
+			// public map. The verified clinic road remains valid across the map;
+			// do not strand them on an arbitrary 100-step radius cutoff.
+			if w.walkPublicResidentExit(e, door, reason) {
 				if e.floor == door.exitFloor {
 					r.clinicVisited = false
 				}
@@ -382,7 +411,7 @@ func (w *World) residentFiveBrothersRetreat(e *entity) bool {
 	if e.floor >= 31701 && e.floor <= 31706 {
 		return true
 	}
-	return (e.floor == 300 || e.floor == 5100 || e.floor == 5105) &&
+	return (e.floor == 300 || e.floor == 30101 || e.floor == 5100 || e.floor == 5105) &&
 		w.hasItemWhere(e, func(def *data.ItemDef) bool { return def.DropAtLogout })
 }
 
@@ -420,6 +449,11 @@ func (w *World) walkResidentFiveBrothersRetreat(e *entity) bool {
 	switch e.floor {
 	case 300:
 		return w.walkFiveBrothersExit(e, aiWaypoint{x: 498, y: 167, exitFloor: dannaVillageFloor})
+	case 30101:
+		// A recall-blocking quest paper can strand a resident in the ridge
+		// above Danna after a route is interrupted. Preserve it and take the
+		// verified reverse warp back to the ordinary Danna approach.
+		return w.walkFiveBrothersExit(e, aiWaypoint{x: 9, y: 99, exitFloor: 300})
 	case dannaVillageFloor:
 		if w.residentClinicCanTreatOnFloor(e, dannaClinicFloor) {
 			return w.walkFiveBrothersExit(e, aiWaypoint{x: 43, y: 31, exitFloor: dannaClinicFloor})

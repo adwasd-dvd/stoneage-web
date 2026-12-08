@@ -3,9 +3,20 @@ package world
 import (
 	"fmt"
 	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/data"
 )
 
-const residentFordePracticeLimit = 2
+const (
+	residentFordePracticeLimit = 2
+	fordeSouthTrainingRoute    = "giiru-forde-south-training"
+)
+
+func fordeSouthTrainingLanding(warp data.Warp, route *activities.NativeRoute) bool {
+	return route != nil && warp.Free == "" && warp.ToFloor == route.Destination.Floor &&
+		warp.ToX == route.Destination.At[0] && warp.ToY == route.Destination.At[1]
+}
 
 type residentFordePractice struct {
 	door, anchor, returnDoor      aiWaypoint
@@ -109,8 +120,8 @@ func (w *World) findResidentFordePractice(e, peer *entity) *residentFordePractic
 		} else {
 			// Reserve the pair for the south gate where it can train
 			// immediately and return without a long outdoor approach.
-			south := residentNativeRouteByID("giiru-forde-south-training")
-			if south == nil || landing.x != south.Destination.At[0] || landing.y != south.Destination.At[1] {
+			south := residentNativeRouteByID(fordeSouthTrainingRoute)
+			if !fordeSouthTrainingLanding(warp, south) {
 				continue
 			}
 			ally, team := *peer, *e.party
