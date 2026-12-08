@@ -1192,6 +1192,35 @@ func (w *World) resetResidentAtRecordPoint(e *entity, reason string) {
 	w.saveAIActor(e)
 }
 
+// During the fixed year-beast campaign, discard the two obsolete sea-route
+// items the human playtest removed before returning to a saved record point.
+// This is limited to a safe home/village map and never runs during ordinary
+// quest or route execution.
+func (w *World) discardResidentYearBeastRecallItems(e *entity) bool {
+	r := e.aiActor.resident
+	if !w.fixedResidentLeveling(e) || !r.returning || w.residentCampaignYearBeast(e) < 0 ||
+		e.busy() || e.party != nil ||
+		(e.floor != r.circuit.villageFloor && e.floor != r.circuit.homeFloor && e.floor != 5000) {
+		return false
+	}
+	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+		item := e.inv[slot]
+		if item == nil || item.ID != 2507 && item.ID != 2422 {
+			continue
+		}
+		name := w.itemName(item)
+		w.dropItem(e, slot)
+		if e.inv[slot] != nil {
+			return false
+		}
+		r.nextTravel = w.now()
+		w.recordAIProfile(e.aiActor, "整理背包", "按练宠计划丢弃暂不需要的"+name+"，继续回记录点")
+		w.saveAIActor(e)
+		return true
+	}
+	return false
+}
+
 // Plan through ordinary walkable tiles and allow only the expected public exit at the destination.
 func (w *World) aiResidentPath(e *entity, goal aiWaypoint) []int {
 	if path := w.learnedAssistPath(e, goal); len(path) != 0 {

@@ -104,6 +104,60 @@ func TestResidentTakesNativeReverseCaveToFordeWithWisdomCrystal(t *testing.T) {
 	})
 }
 
+func TestFixedYearBeastCampaignDropsDemoRecallItemsAtForde(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		w.EnableFixedResidentLevelingCampaign()
+		w.RecordAIHistory = true
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.key = "ai-player:v1:1:reef"
+		p.resident.circuit = &fishingCircuit
+		e := w.placeAIActor(p, 5000, 48, 47)
+		e.char.Level, e.char.HP, e.char.Gold = 60, -1, 300_000
+		e.inv = &inventory{}
+		yearBeast := w.petFromEnemy(game.Battle.Enemies[1797])
+		yearBeast.Owner, yearBeast.Level, yearBeast.GetLevel = e.char.ID, 3, 1
+		yearBeast.HP = w.petMaxHP(yearBeast)
+		e.pets.Pets[4] = yearBeast
+		e.aiActor.resident.returning = true
+		e.inv[data.EquipSlots] = w.newItem(game.Items[2507])   // 问题1的答案用纸
+		e.inv[data.EquipSlots+1] = w.newItem(game.Items[2422]) // 通行证
+		if w.returnHome(e) {
+			t.Fatal("the original record-point rule must refuse the carried answer paper")
+		}
+		gold := e.char.Gold
+		now := w.now()
+		w.now = func() time.Time { return now }
+		for range 5 {
+			w.travelAIResident(e)
+			if e.floor != 5000 {
+				break
+			}
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
+		}
+		home := w.elderPos(e)
+		if e.floor != home.Floor || e.x != home.X || e.y != home.Y ||
+			w.countItem(e, 2507) != 0 || w.countItem(e, 2422) != 0 || e.char.Gold != gold ||
+			w.residentCampaignYearBeast(e) < 0 {
+			t.Errorf("expected the two demonstrated items to be discarded and the resident to return without cost while retaining the year-beast: floor=%d (%d,%d), gold=%d, paper=%d, pass=%d",
+				e.floor, e.x, e.y, e.char.Gold, w.countItem(e, 2507), w.countItem(e, 2422))
+		}
+		kinds := map[string]int{}
+		for _, event := range p.history {
+			kinds[event.Kind]++
+		}
+		if kinds["整理背包"] < 2 || kinds["路线恢复"] == 0 {
+			t.Errorf("return should record both item drops and the successful record-point recovery: %v", kinds)
+		}
+	})
+}
+
 func TestResidentRetreatsFromBrudeToDannaWithWisdomCrystal(t *testing.T) {
 	w, _, game := setup(t)
 	w.Do(func() {
