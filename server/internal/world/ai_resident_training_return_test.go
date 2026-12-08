@@ -352,7 +352,9 @@ func TestResidentSchedulesFordeClinicForWoundedOriginalPet(t *testing.T) {
 		}
 		pet.HP = max(1, w.petMaxHP(pet)/6)
 		last := w.residentTrainingLoadout(e)
-		r.training.known[306] = residentTrainingSample{UnsafeLoadout: &last, UnsafeUntil: w.now().Add(time.Hour)}
+		r.training.known = map[int]residentTrainingSample{
+			306: {UnsafeLoadout: &last, UnsafeUntil: w.now().Add(time.Hour)},
+		}
 
 		key := [2]int{fordeClinicEntrance.x, fordeClinicEntrance.y}
 		warp := game.Warps[5000][key]
@@ -386,4 +388,7 @@ func TestResidentSchedulesFordeClinicForWoundedOriginalPet(t *testing.T) {
 			t.Error("local native treatment did not restore the original pet and return with the quest paper")
 		}
 	})
+	if w.Panics() != 0 {
+		t.Error("local clinic replay panicked")
+	}
 }
