@@ -3,11 +3,13 @@ package world
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"sa/server/internal/data"
+	"sa/server/internal/proto"
 )
 
 type residentStallModel chan loreRequest
@@ -112,6 +114,48 @@ func TestResidentStallReviewsRealAttemptsAndStoresProposal(t *testing.T) {
 		if w.aiActors.modelDecisions != 1 ||
 			!peer.aiActor.resident.stall.nextReview.Equal(now.Add(residentStallReviewGap)) {
 			t.Fatal("the same cause in the same area must share the existing review")
+		}
+	})
+}
+
+func TestResidentStallIncludesEarlierNativeQuestStage(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 31702, 43, 42)
+		e.char.Level, e.char.HP = 57, -1
+		e.setEventNow(28)
+		e.inv[data.EquipSlots] = w.newItem(game.Items[2507])
+
+		const id = playerQuestPrefix + "five-brothers"
+		findQuest := func() (proto.AssistScript, int) {
+			facts := w.residentStallFacts(e, residentStall{})
+			index := slices.IndexFunc(facts.AssistChecks, func(entry proto.AssistScript) bool {
+				return entry.ID == id
+			})
+			if index < 0 {
+				return proto.AssistScript{}, len(facts.AssistChecks)
+			}
+			return facts.AssistChecks[index], len(facts.AssistChecks)
+		}
+		quest, count := findQuest()
+		if quest.ID != id || !strings.Contains(quest.Purpose, "第二题") || count > 3 {
+			t.Errorf("expected the next native question in the bounded stall checks, got %+v (%d checks)", quest, count)
+		}
+
+		e.clearEventNow(28)
+		if idle, _ := findQuest(); idle.ID != "" {
+			t.Error("holding the first answer alone must not count as an active quest")
+		}
+		e.setEventNow(28)
+		e.setEventDone(31)
+		if complete, _ := findQuest(); complete.ID != "" {
+			t.Error("completed native quest must not be proposed again")
 		}
 	})
 }
