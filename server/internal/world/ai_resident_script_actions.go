@@ -440,6 +440,34 @@ func (w *World) featherOffer(e *entity, floor int, wanted string, budget int, ac
 	return best
 }
 
+// Automatic recovery accepts the switch followed by optional HP, pet HP, MP,
+// medicine and spirit settings. Percentages follow the player settings.
+func residentScriptRecovery(args []string) (fieldRecovery, bool) {
+	switch scriptArg(args, 0) {
+	case "0":
+		return fieldRecovery{}, len(args) == 1
+	case "1":
+		if len(args) == 1 {
+			return fieldRecovery{healHP: 65, petHP: 70, mp: 25, medicine: true, spirits: true}, true
+		}
+	default:
+		return fieldRecovery{}, false
+	}
+	if len(args) != 6 || args[4] != "0" && args[4] != "1" || args[5] != "0" && args[5] != "1" {
+		return fieldRecovery{}, false
+	}
+	var thresholds [3]int
+	for i, arg := range args[1:4] {
+		value, err := strconv.Atoi(arg)
+		if err != nil || value < 0 || value > 95 {
+			return fieldRecovery{}, false
+		}
+		thresholds[i] = value
+	}
+	return fieldRecovery{healHP: thresholds[0], petHP: thresholds[1], mp: thresholds[2],
+		medicine: args[4] == "1", spirits: args[5] == "1"}, true
+}
+
 func (w *World) residentScriptSetting(e *entity, run *residentScriptRun, args []string) bool {
 	on := scriptArg(args, 1) != "0"
 	switch scriptArg(args, 0) {
@@ -448,7 +476,16 @@ func (w *World) residentScriptSetting(e *entity, run *residentScriptRun, args []
 	case "走动遇敌":
 		run.walk = on
 	case "快速遇敌":
-		run.fast = on
+		run.fast, run.stationaryWithoutItem = on, false
+	case "原地遇敌":
+		if value := scriptArg(args, 1); value != "0" && value != "1" {
+			return true
+		}
+		run.fast, run.stationaryWithoutItem = on, on
+		if on {
+			e.stay = false
+			run.assistNext = time.Time{}
+		}
 	case "自动捉宠":
 		if on && !run.catch {
 			e.aiActor.resident.nextCapture = time.Time{}
@@ -456,6 +493,23 @@ func (w *World) residentScriptSetting(e *entity, run *residentScriptRun, args []
 		run.catch = on
 	case "自动逃跑":
 		run.escapeEncounters = on
+	case "减少野怪":
+		switch scriptArg(args, 1) {
+		case "0":
+			run.regularEncounters = true
+		case "1":
+			run.regularEncounters = false
+		default:
+			return true
+		}
+		return false
+	case "自动恢复", "自动补血":
+		recovery, ok := residentScriptRecovery(args[1:])
+		if !ok {
+			return true
+		}
+		run.recovery = &recovery
+		return false
 	case "自动KNPC":
 		// NPC fights opened through native dialogue already use the normal battle policy.
 		// This client preference never starts a fight or bypasses its dialogue.
@@ -688,6 +742,14 @@ func (w *World) residentScriptPatrol(e *entity, run *residentScriptRun) {
 	}
 	if (e.x != x || e.y != y) && run.protect {
 		w.walkAIResident(e, aiWaypoint{x: x, y: y})
+		return
+	}
+	if run.stationaryWithoutItem {
+		if e.x != x || e.y != y {
+			w.walkAIResident(e, aiWaypoint{x: x, y: y})
+		} else {
+			w.assistStationary(e, &run.assistNext)
+		}
 		return
 	}
 	if run.fast && e.stay {

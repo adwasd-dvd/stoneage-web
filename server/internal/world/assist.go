@@ -10,6 +10,10 @@ type fieldAssist struct {
 	regularEncounters bool
 	hunt              string
 	nextEncounter     time.Time
+	fieldRecovery
+}
+
+type fieldRecovery struct {
 	healHP, petHP, mp int
 	medicine, spirits bool
 }
@@ -29,10 +33,10 @@ func (w *World) ConfigureAssist(charID int, config proto.AssistConfig) {
 		}
 		a := &e.assist
 		a.regularEncounters = config.RegularEncounters
-		a.healHP = max(0, min(95, config.HealHP))
-		a.petHP = max(0, min(95, config.PetHP))
-		a.mp = max(0, min(95, config.KeepMP))
-		a.medicine, a.spirits = config.Medicine, config.Spirits
+		a.fieldRecovery = fieldRecovery{
+			healHP: max(0, min(95, config.HealHP)), petHP: max(0, min(95, config.PetHP)),
+			mp: max(0, min(95, config.KeepMP)), medicine: config.Medicine, spirits: config.Spirits,
+		}
 		if config.Hunt == a.hunt {
 			return
 		}
@@ -73,7 +77,7 @@ func (w *World) assistReducesWild(e *entity) bool {
 	}
 	if a := e.aiActor; a != nil && a.resident != nil {
 		r := a.resident
-		return a.goal != "train" && (r.script == nil || !r.script.walk && !r.script.fast && !r.script.catch)
+		return a.goal != "train" && (r.script == nil || !r.script.walk && !r.script.fast && !r.script.catch && !r.script.regularEncounters)
 	}
 	return true
 }
@@ -95,13 +99,16 @@ func (w *World) assistStationary(e *entity, next *time.Time) {
 }
 
 func (w *World) tickAssistRecovery(e *entity) bool {
-	a := &e.assist
+	return w.recoverWithAssist(e, e.assist.fieldRecovery)
+}
+
+func (w *World) recoverWithAssist(e *entity, a fieldRecovery) bool {
 	if (!a.medicine && !a.spirits) || e.busy() || e.window != nil {
 		return false
 	}
 	maxHP, maxMP := w.maxHPMP(e)
 	if e.char.HP > 0 && e.char.HP*100 < a.healHP*maxHP &&
-		w.assistHealTarget(e, nil, 0, maxHP-e.char.HP) {
+		w.assistHealTarget(e, a, nil, 0, maxHP-e.char.HP) {
 		return true
 	}
 	for _, slot := range []int{e.pets.Battle, e.pets.Ride} {
@@ -110,7 +117,7 @@ func (w *World) tickAssistRecovery(e *entity) bool {
 			continue
 		}
 		maxHP := w.petMaxHP(p)
-		if p.HP*100 < a.petHP*maxHP && w.assistHealTarget(e, p, slot+1, maxHP-p.HP) {
+		if p.HP*100 < a.petHP*maxHP && w.assistHealTarget(e, a, p, slot+1, maxHP-p.HP) {
 			return true
 		}
 	}
@@ -123,19 +130,19 @@ func (w *World) tickAssistRecovery(e *entity) bool {
 	return false
 }
 
-func (w *World) assistHealTarget(e *entity, pet *Pet, target, missing int) bool {
-	if e.assist.spirits {
+func (w *World) assistHealTarget(e *entity, a fieldRecovery, pet *Pet, target, missing int) bool {
+	if a.spirits {
 		reserve := 0
-		if e.assist.mp > 0 {
+		if a.mp > 0 {
 			_, maxMP := w.maxHPMP(e)
-			reserve = e.assist.mp * maxMP / 100
+			reserve = a.mp * maxMP / 100
 		}
 		if slot, _, _ := w.healingSpirit(e, missing, e.char.MP-reserve, false, pet != nil, false); slot >= 0 {
 			w.magicUseField(e, slot, target)
 			return true
 		}
 	}
-	if e.assist.medicine {
+	if a.medicine {
 		if slot := w.residentRecoverySlotFor(e, true, false, missing); slot >= 0 {
 			w.useRecoveryField(e, e, slot, w.itemDef(e.inv[slot]), pet)
 			return true
