@@ -283,8 +283,8 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 				}
 				return
 			case w.trainingCampaignAtStop(e):
-				if !w.returnHome(e) {
-					w.pausePlayerAssistTask(e, "无法回记录点换区，请处理返回限制后继续")
+				if block := w.tryReturnHome(e); block != returnHomeAllowed {
+					w.pausePlayerAssistTask(e, block.message())
 				}
 				return
 			}
@@ -348,6 +348,28 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	switch step.Action {
 	case activities.RouteBuy:
 		w.buyPlayerTrainingPass(e, task, route, step.Item)
+	case activities.RouteCollect:
+		if !w.needsRouteHerb(e, step) {
+			t.step++
+			return
+		}
+		npc := w.routeHerbFisher(step)
+		switch {
+		case npc == nil || w.freeBagSlots(e) == 0:
+			w.pausePlayerAssistTask(e, "找不到老渔民或背包已满，请准备鱼鳃草后继续")
+		case chebyshev(e, npc) > 1:
+			goal.radius = 1
+			w.walkPlayerAssistRoute(e, task, route, goal)
+		default:
+			task.answering = true
+			collected := w.collectRouteHerb(e, npc)
+			task.answering = false
+			if !collected {
+				w.pausePlayerAssistTask(e, "无法领取鱼鳃草，请完成老渔民对话后继续")
+				return
+			}
+			t.step++
+		}
 	case activities.RouteUseTicket:
 		w.usePlayerTrainingTicket(e, task, step)
 	case activities.RouteUseFeather:

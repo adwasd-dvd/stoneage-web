@@ -278,9 +278,6 @@ func (w *World) residentScriptKeyword(e *entity, word string) bool {
 }
 
 func (w *World) residentScriptButton(e *entity, label string) bool {
-	if label == "记录点" || label == "返回记录点" {
-		return w.returnHome(e)
-	}
 	win := e.window
 	if win == nil || win.npc == 0 || win.aiOffer != nil || win.aiRequest != nil {
 		return false
@@ -503,6 +500,12 @@ func (w *World) residentScriptSetting(e *entity, run *residentScriptRun, args []
 			return true
 		}
 		return false
+	case "吃鱼鳃草":
+		run.suppressWaterBreath = !on
+		if on {
+			w.useWaterBreathAssist(e)
+		}
+		return false
 	case "自动恢复", "自动补血":
 		recovery, ok := residentScriptRecovery(args[1:])
 		if !ok {
@@ -531,7 +534,7 @@ func (w *World) residentScriptSetting(e *entity, run *residentScriptRun, args []
 		}
 	case "走路步伐", "走动步数", "加速", "脚本延时", "快速延迟", "等待时间", "断线重登", "自动登陆", "缩短等待",
 		"关闭特效", "隐藏石器", "屏蔽人物", "自动战斗", "快速战斗", "快速行走", "队伍频道", "对话储存",
-		"自动加点", "自动堆叠", "吃鱼鳃草", "吃智慧果", "吃补血肉":
+		"自动加点", "自动堆叠", "吃智慧果", "吃补血肉":
 		return false // Native clock, movement and battle policy already own these.
 	default:
 		return true

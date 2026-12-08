@@ -95,8 +95,9 @@ func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*ac
 	var best *activities.Script
 	var score float64
 	var distances map[activities.Point]int
+	rebirthReady := w.fixedResidentReadyForRebirth(e)
 	for _, entry := range w.aiActors.scriptStarts[e.floor] {
-		if !entry.trial || max(abs(entry.anchor[0]-e.x), abs(entry.anchor[1]-e.y)) > 44 ||
+		if !entry.trial || (rebirthReady && residentUnrelatedActivityScript(entry.program)) || max(abs(entry.anchor[0]-e.x), abs(entry.anchor[1]-e.y)) > 44 ||
 			!w.residentScriptReady(e, entry.program) {
 			continue
 		}

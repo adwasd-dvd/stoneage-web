@@ -119,6 +119,9 @@ func (w *World) travelAIResident(e *entity) bool {
 	if e.busy() || (e.party != nil && !residentOwnTeam(e)) || w.game.Battle == nil {
 		return false
 	}
+	if r.returning && w.discardResidentYearBeastRecallItems(e) {
+		return true
+	}
 	if w.stepResidentJiajiaCrystalRetreat(e) {
 		return true
 	}
@@ -767,6 +770,9 @@ func (w *World) travelResidentNativeRoute(e *entity, d residentTrainingDestinati
 	if step.Action == activities.RouteBuy {
 		return w.buyResidentNativeRouteItem(e, script.Title, step)
 	}
+	if step.Action == activities.RouteCollect {
+		return w.collectResidentRouteHerb(e, script.Title, step)
+	}
 	var gate *entity
 	if step.Action == activities.RouteGate {
 		gate = w.residentActivityNPC(activities.Route{Floor: step.Floor, At: step.At, To: step.To, Action: "gate"})
@@ -1101,6 +1107,10 @@ func (w *World) nativeTrainingRouteStep(e *entity, d residentTrainingDestination
 	}
 	if best == len(steps) {
 		return final, best, true
+	}
+	// A route joined at the shore still visits the fisher before the entrance.
+	if best > 0 && steps[best].Action == activities.RouteWarp && steps[best-1].Action == activities.RouteCollect {
+		best--
 	}
 	return steps[best], best, true
 }

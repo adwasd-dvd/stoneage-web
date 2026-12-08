@@ -330,6 +330,7 @@ type AssistConfig struct {
 	KeepMP            int    `json:"keepMP,omitempty"`
 	Medicine          bool   `json:"medicine,omitempty"`
 	Spirits           bool   `json:"spirits,omitempty"`
+	WaterBreath       bool   `json:"waterBreath,omitempty"`
 }
 
 func (*AssistConfig) MsgType() string { return "AssistConfig" }
@@ -441,6 +442,11 @@ type BattleHelp struct {
 }
 
 func (*BattleHelp) MsgType() string { return "BattleHelp" }
+
+type StopStayEncounter struct {
+}
+
+func (*StopStayEncounter) MsgType() string { return "StopStayEncounter" }
 
 type JoinBattle struct {
 }
@@ -1227,6 +1233,12 @@ type Pong struct {
 
 func (*Pong) MsgType() string { return "Pong" }
 
+type StayEncounterState struct {
+	Active bool `json:"active,omitempty"`
+}
+
+func (*StayEncounterState) MsgType() string { return "StayEncounterState" }
+
 type BattleStart struct {
 	Field            int                     `json:"field,omitempty"`
 	MySlot           int                     `json:"mySlot,omitempty"`
@@ -1243,6 +1255,7 @@ type BattleStart struct {
 	AssistEscape     bool                    `json:"assistEscape,omitempty"`
 	AssistTraining   bool                    `json:"assistTraining,omitempty"`
 	AssistCapture    string                  `json:"assistCapture,omitempty"`
+	StayEncounter    bool                    `json:"stayEncounter,omitempty"`
 }
 
 func (*BattleStart) MsgType() string { return "BattleStart" }
@@ -1326,6 +1339,8 @@ func DecodeClient(data []byte) (Message, error) {
 		m = &Vendor{}
 	case "BattleHelp":
 		m = &BattleHelp{}
+	case "StopStayEncounter":
+		m = &StopStayEncounter{}
 	case "JoinBattle":
 		m = &JoinBattle{}
 	case "Duel":

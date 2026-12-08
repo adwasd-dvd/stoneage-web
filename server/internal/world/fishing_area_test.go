@@ -84,6 +84,10 @@ func TestFishingAreaUsesPackClinicShopsAndRecordPoint(t *testing.T) {
 	visitor.Level, visitor.Gold = 21, 500
 	client := &fakeClient{}
 	w.Enter(visitor, client)
+	w.MapReq(int(visitor.ID), 2000, 108, 82, 109, 86)
+	if msg, ok := find[*proto.MapData](client.take()); !ok || msg.Walk != "2000" {
+		t.Fatalf("east exit must advertise only the walkable portal: %+v", msg)
+	}
 	companion := newChar(t, db, "fishing-party-test", 2000, 70, 64)
 	peerClient := &fakeClient{}
 	w.Enter(companion, peerClient)

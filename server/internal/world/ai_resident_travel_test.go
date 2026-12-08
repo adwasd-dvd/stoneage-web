@@ -104,6 +104,105 @@ func TestResidentTakesNativeReverseCaveToFordeWithWisdomCrystal(t *testing.T) {
 	})
 }
 
+func TestFixedYearBeastCampaignDropsDemoRecallItemsAtForde(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		w.EnableFixedResidentLevelingCampaign()
+		w.RecordAIHistory = true
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.key = "ai-player:v1:1:reef"
+		p.resident.circuit = &fishingCircuit
+		e := w.placeAIActor(p, 5000, 48, 47)
+		e.char.Level, e.char.HP, e.char.Gold = 60, -1, 300_000
+		e.inv = &inventory{}
+		yearBeast := w.petFromEnemy(game.Battle.Enemies[1797])
+		yearBeast.Owner, yearBeast.Level, yearBeast.GetLevel = e.char.ID, 3, 1
+		yearBeast.HP = w.petMaxHP(yearBeast)
+		e.pets.Pets[4] = yearBeast
+		e.aiActor.resident.returning = true
+		e.inv[data.EquipSlots] = w.newItem(game.Items[2507])   // 问题1的答案用纸
+		e.inv[data.EquipSlots+1] = w.newItem(game.Items[2422]) // 通行证
+		if w.returnHome(e) {
+			t.Fatal("the original record-point rule must refuse the carried answer paper")
+		}
+		gold := e.char.Gold
+		now := w.now()
+		w.now = func() time.Time { return now }
+		for range 5 {
+			w.travelAIResident(e)
+			if e.floor != 5000 {
+				break
+			}
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
+		}
+		home := w.elderPos(e)
+		if e.floor != home.Floor || e.x != home.X || e.y != home.Y ||
+			w.countItem(e, 2507) != 0 || w.countItem(e, 2422) != 0 || e.char.Gold != gold ||
+			w.residentCampaignYearBeast(e) < 0 {
+			t.Errorf("expected the two demonstrated items to be discarded and the resident to return without cost while retaining the year-beast: floor=%d (%d,%d), gold=%d, paper=%d, pass=%d",
+				e.floor, e.x, e.y, e.char.Gold, w.countItem(e, 2507), w.countItem(e, 2422))
+		}
+		kinds := map[string]int{}
+		for _, event := range p.history {
+			kinds[event.Kind]++
+		}
+		if kinds["整理背包"] < 2 || kinds["路线恢复"] == 0 {
+			t.Errorf("return should record both item drops and the successful record-point recovery: %v", kinds)
+		}
+	})
+}
+
+func TestFixedYearBeastCampaignDropsAbandonedQuestBlockerBeforeRecall(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		w.EnableFixedResidentLevelingCampaign()
+		w.RecordAIHistory = true
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.key = "ai-player:v1:1:shell"
+		p.resident.circuit = &fishingCircuit
+		e := w.placeAIActor(p, 100, 663, 232)
+		e.char.Level, e.char.HP, e.char.Gold = 53, -1, 300_000
+		e.inv = &inventory{}
+		yearBeast := w.petFromEnemy(game.Battle.Enemies[1797])
+		yearBeast.Owner, yearBeast.Level, yearBeast.GetLevel = e.char.ID, 24, 0
+		yearBeast.HP = w.petMaxHP(yearBeast)
+		e.pets.Pets[4] = yearBeast
+		e.aiActor.resident.returning = true
+		e.inv[data.EquipSlots] = w.newItem(game.Items[2517]) // abandoned-task wisdom crystal
+		if w.returnHome(e) {
+			t.Fatal("the original record-point rule must refuse the abandoned quest item")
+		}
+		gold := e.char.Gold
+		w.travelAIResident(e) // Drop the original-rule blocker.
+		w.travelAIResident(e) // Now use the native record-point return.
+		home := w.elderPos(e)
+		if e.floor != home.Floor || e.x != home.X || e.y != home.Y ||
+			w.countItem(e, 2517) != 0 || e.char.Gold != gold || w.residentCampaignYearBeast(e) < 0 {
+			t.Errorf("expected to abandon the blocked quest item and return without cost while keeping the year-beast: floor=%d (%d,%d), gold=%d, crystal=%d",
+				e.floor, e.x, e.y, e.char.Gold, w.countItem(e, 2517))
+		}
+		recordedReturn := false
+		for _, event := range p.history {
+			if event.Kind == "赶路" && strings.Contains(event.Text, "返回记录点") {
+				recordedReturn = true
+			}
+		}
+		if !recordedReturn {
+			t.Error("successful record-point recovery was not recorded")
+		}
+	})
+}
+
 func TestResidentRetreatsFromBrudeToDannaWithWisdomCrystal(t *testing.T) {
 	w, _, game := setup(t)
 	w.Do(func() {
@@ -1689,9 +1788,11 @@ func TestResidentQuestRetreatUsesLocalSeaClinic(t *testing.T) {
 	for _, route := range []struct {
 		name                               string
 		floor, x, y, village, clinic, item int
+		escapeOnly                         bool
 	}{
-		{"Forde", 300, 328, 376, 5000, 5005, 2517},
-		{"Chinui", 40, 10, 1, 6000, 6005, 2507},
+		{"Forde", 300, 328, 376, 5000, 5005, 2517, false},
+		{"Danna ridge", 30101, 61, 65, 5100, 5105, 2517, true},
+		{"Chinui", 40, 10, 1, 6000, 6005, 2507, false},
 	} {
 		t.Run(route.name, func(t *testing.T) {
 			w, _, game := setup(t)
@@ -1716,20 +1817,30 @@ func TestResidentQuestRetreatUsesLocalSeaClinic(t *testing.T) {
 				now := w.now()
 				w.now = func() time.Time { return now }
 				visited := false
-				for range 450 {
+				for range 1800 {
 					now = now.Add(time.Second)
 					e.stepTokens = 2
 					p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
 					w.stepAIResident(e)
 					visited = visited || e.floor == route.clinic
+					if route.escapeOnly && e.floor != route.floor && p.goal != "随身物品限制回记录点，等待安全撤离" {
+						break
+					}
 					if visited && !p.resident.returning {
 						break
 					}
 				}
+				if route.escapeOnly {
+					if e.floor == route.floor || e.inv[data.EquipSlots] != questItem || !e.eventNow(31) ||
+						p.goal == "随身物品限制回记录点，等待安全撤离" {
+						t.Errorf("quest-item retreat stalled on the Danna ridge: floor=%d (%d,%d) goal=%q", e.floor, e.x, e.y, p.goal)
+					}
+					return
+				}
 				if !visited || e.floor != route.village || p.resident.returning ||
 					e.char.HP == 20 || e.char.Gold >= 2000 ||
 					e.inv[data.EquipSlots] != questItem || !e.eventNow(31) {
-					t.Errorf("retreat did not finish through the local clinic: floor=%d hp=%d paid=%d goal=%q", e.floor, e.char.HP, 2000-e.char.Gold, p.goal)
+					t.Errorf("retreat did not finish through the local clinic: floor=%d (%d,%d) hp=%d paid=%d goal=%q", e.floor, e.x, e.y, e.char.HP, 2000-e.char.Gold, p.goal)
 				}
 			})
 			if w.Panics() != 0 {

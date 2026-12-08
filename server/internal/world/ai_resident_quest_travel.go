@@ -10,8 +10,9 @@ import (
 )
 
 type residentQuestFare struct {
-	offer residentSupplyPurchase
-	cost  int
+	offer         residentSupplyPurchase
+	cost          int
+	needsBagSpace bool
 }
 
 // Quote every missing feather before committing to the first purchase.
@@ -44,8 +45,17 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 	}
 	quote, missing := residentQuestFare{}, 0
 	feathers := append(append([]int{}, plan.EntryFeathers...), plan.StartFeather)
-	if plan.StartFeather <= 0 {
+	if plan.ID == "hekisei-cave" && !e.eventNow(plan.Event) && featherRoute && step.Target.To == plan.StartFeather {
+		feathers = append([]int{}, plan.EntryFeathers...)
+	}
+	if plan.StartFeather <= 0 || (plan.ID == "hekisei-cave" || plan.ID == "genou-cave") && e.eventNow(plan.Event) && featherRoute {
 		feathers = feathers[:0]
+	}
+	if plan.ID == "shinku-cave" && e.eventNow(plan.Event) && featherRoute {
+		feathers = nil
+		if step.Target.To == 3300 {
+			feathers = append(feathers, 30502)
+		}
 	}
 	if featherRoute {
 		feathers = append(feathers, step.Target.To)
@@ -74,7 +84,26 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 	for _, step := range plan.Stage {
 		bag = max(bag, step.FreeBag)
 	}
-	if w.freeBagSlots(e) < missing+bag || e.pets.freeCount() < plan.PetSlots {
+	if plan.ID == "hekisei-cave" && !e.eventNow(plan.Event) && featherRoute && step.Target.To == plan.StartFeather {
+		bag-- // The outbound feather is consumed before the quest giver needs two slots.
+	}
+	// The first Genou feather is used before any quest items are collected.
+	if plan.ID == "genou-cave" && (!e.eventNow(plan.Event) && !e.eventNow(plan.RepeatTripAfter) && !e.eventDone(plan.RepeatTripAfter) || featherRoute && step.Target.To == plan.StartFeather) {
+		bag--
+	}
+	// The stone takes one slot. The Forde feather is consumed before the hunt.
+	if plan.ID == "hekisei-cave" && e.eventNow(plan.Event) && featherRoute && step.Target.To == 5000 && w.hasItem(e, 2768) && !w.hasItem(e, 2767) {
+		bag = 1
+	}
+	// On the final Shinku trip the resident already holds the phoenix feather.
+	// Using the transport feather frees its slot before the native exchange.
+	if plan.ID == "shinku-cave" && featherRoute && step.Target.To == 30502 && w.hasItem(e, 2706) {
+		bag = 0
+	}
+	if w.freeBagSlots(e) < missing+bag && e.pets.freeCount() >= plan.PetSlots {
+		return residentQuestFare{needsBagSpace: true}, false
+	}
+	if e.pets.freeCount() < plan.PetSlots {
 		return residentQuestFare{}, false
 	}
 	return quote, true
@@ -124,6 +153,28 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 		return true
 	}
 	quote, ok := w.residentQuestTravelQuote(e, plan)
+	if !ok && quote.needsBagSpace && w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && (e.char.Trans > 0 || plan.ID == "genou-cave" && e.eventNow(plan.Event)) && e.floor == fishingVillage {
+		slot := w.residentSpareRiteSupply(e)
+		if slot < 0 {
+			food := 0
+			for i := data.EquipSlots; i < data.ItemSlots; i++ {
+				item := e.inv[i]
+				if item != nil && !item.QuestReward && !item.Merged && residentMeat(w.itemDef(item)) {
+					food += item.count()
+					if item.count() == 1 && food > residentMeatReserve {
+						slot = i
+						break
+					}
+				}
+			}
+		}
+		if slot >= 0 {
+			w.dropItem(e, slot)
+			if e.inv[slot] == nil {
+				return true
+			}
+		}
+	}
 	if !ok {
 		return false
 	}
