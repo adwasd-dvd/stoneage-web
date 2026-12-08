@@ -61,17 +61,27 @@ func TestNativeAcupuncture(t *testing.T) {
 	if followUp.Recoil != nil {
 		t.Fatal("a consumed needle skin still reflected the next hit")
 	}
+	b.act(pet, command, &events)
+	if !pet.acupuncture {
+		t.Fatal("needle skin did not rearm before checking battle reentry")
+	}
+	next := New(rnd(17))
+	next.Add(pet)
+	if pet.acupuncture {
+		t.Fatal("a new battle inherited the previous needle skin")
+	}
 }
 
 func TestNativeAcupunctureCanDefeatBothCombatants(t *testing.T) {
 	b := New(rnd(17))
 	b.ShareExp = true
 	owner := &Fighter{Slot: 0, Player: true, HP: 1000, MaxHP: 1000, Level: 50}
-	pet := &Fighter{Slot: 5, Pet: true, HP: 1, MaxHP: 1000, Level: 50, Quick: 1, acupuncture: true}
+	pet := &Fighter{Slot: 5, Pet: true, HP: 1, MaxHP: 1000, Level: 50, Quick: 1}
 	attacker := &Fighter{Slot: SideOffset, HP: 20, MaxHP: 1000, Level: 50, Atk: 200, Quick: 1, Exp: 3000}
 	for _, f := range []*Fighter{owner, pet, attacker} {
 		b.Add(f)
 	}
+	pet.acupuncture = true
 	hit, _ := b.attackOnce(attacker, pet, attackOpts{}, false)
 	b.settleActionRewards(attacker, nil)
 	if !hit.Dead || hit.Recoil == nil || !hit.Recoil.Dead || pet.KilledBy != attacker.Slot ||
@@ -90,5 +100,40 @@ func TestNativeAcupunctureMountedRecoil(t *testing.T) {
 	if recoil.Damage != 19 || recoil.PetDamage != 8 || recoil.RideHP != 0 || !recoil.Fall || !recoil.Dead ||
 		f.HP != 0 || f.Ride.HP != 0 || f.KilledBy != source.Slot || f.Flown {
 		t.Fatalf("wrong rider and mount result: %+v", recoil)
+	}
+}
+
+func TestNativeAcupunctureSeparatesBothMountedSides(t *testing.T) {
+	b := New(rnd(17))
+	a := &Fighter{Slot: 0, Player: true, Level: 50, HP: 1000, MaxHP: 1000, Atk: 220, Def: 30, Quick: 1,
+		Ride: &Mount{HP: 600, MaxHP: 600, Def: 70}}
+	d := &Fighter{Slot: SideOffset, Player: true, Level: 50, HP: 1500, MaxHP: 1500, Def: 80, Quick: 1,
+		Ride: &Mount{HP: 800, MaxHP: 800, Def: 20}}
+	b.Add(a)
+	b.Add(d)
+	d.acupuncture = true
+	hit, _ := b.attackOnce(a, d, attackOpts{}, false)
+	if hit.Recoil == nil || hit.Damage <= 0 || hit.PetDamage <= hit.Damage || hit.Damage%2 != 0 ||
+		hit.PetDamage%2 != 0 || hit.HP != 1500-hit.Damage || hit.RideHP != 800-hit.PetDamage ||
+		hit.Recoil.PetDamage <= 0 || hit.Recoil.Damage <= hit.Recoil.PetDamage ||
+		hit.ActorHP != 1000-hit.Recoil.Damage || hit.Recoil.RideHP != 600-hit.Recoil.PetDamage {
+		t.Fatalf("damage and remaining health must be separate for both riders and mounts: %+v, recoil %+v", hit, hit.Recoil)
+	}
+}
+
+func TestNativeAcupunctureSummonDoesNotHurtSummoner(t *testing.T) {
+	for _, physical := range []bool{true, false} {
+		b := New(rnd(17))
+		a := &Fighter{Slot: 0, Player: true, Level: 50, HP: 1000, MaxHP: 1000, Atk: 220, Quick: 1}
+		d := &Fighter{Slot: SideOffset, Pet: true, Level: 50, HP: 1500, MaxHP: 1500, Def: 40, Quick: 1}
+		b.Add(a)
+		b.Add(d)
+		d.acupuncture = true
+		hit, _ := b.attackOnce(a, d, attackOpts{summon: true, summonPhysical: physical}, false)
+		wantArmed := !physical
+		if hit.Damage <= 0 || hit.Recoil != nil || a.HP != 1000 ||
+			d.acupuncture != wantArmed || (physical && hit.Damage%2 != 0) {
+			t.Errorf("physical summon %t: damage or reaction did not follow the native summon branch: %+v", physical, hit)
+		}
 	}
 }
