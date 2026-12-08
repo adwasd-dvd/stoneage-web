@@ -131,7 +131,7 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 				p.HP = 1
 			}
 			pets = true
-		case x.Fly > 0 && x.Target == ft.slot+5:
+		case x.Fly > 0 && x.Target == ft.slot+5 || x.Recoil != nil && x.Recoil.Fly > 0 && x.Actor == ft.slot+5:
 			// 宠物被击飞（BATTLE_UltimateExtra）：离开战斗、收回（CHAR_DEFAULTPET = -1），P_vs_E 扣忠诚度 AI_FIX_PETULTIMATE（主人 10 级以下减半）
 			if pf := ft.b.F[ft.slot+5]; pf != nil {
 				pf.Escaped = true
@@ -141,7 +141,7 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 				e.pets.Pets[ft.pet].addVariableAI(battle.AIFixPetUltimate / deadDiv(e))
 			}
 			pets = true
-		case x.Fly > 0 && x.Target == ft.slot:
+		case x.Fly > 0 && x.Target == ft.slot || x.Recoil != nil && x.Recoil.Fly > 0 && x.Actor == ft.slot:
 			// 自己被击飞：宠物一起退场（BATTLE_PetDefaultExit），P_vs_E 扣魅力 CH_FIX_PLAYEULTIMATE 与出战宠物的忠诚度 AI_FIX_PLAYERULTIMATE；
 			// 离开战斗与传回记录点在 resolveTurn → flownHome
 			if pf := ft.b.F[ft.slot+5]; pf != nil {

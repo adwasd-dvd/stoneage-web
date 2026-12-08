@@ -176,7 +176,7 @@ func (b *Battle) setup2(f *Fighter, c Command) (Command, bool) {
 		}
 	case "PETSKILL_ShowMercy", "PETSKILL_BecomePig", "PETSKILL_BecomeFox", "PETSKILL_ToothCrushe",
 		"PETSKILL_SetMagicPet", "PETSKILL_SetDuck", "PETSKILL_Abduct", "PETSKILL_Steal", "PETSKILL_BatFly", "PETSKILL_DivideAttack",
-		"PETSKILL_Sonic", "PETSKILL_Roar", "PETSKILL_Retrace", "PETSKILL_AntInter":
+		"PETSKILL_Sonic", "PETSKILL_Roar", "PETSKILL_Retrace", "PETSKILL_AntInter", "PETSKILL_Acupuncture":
 	default:
 		if unregistered[s.Func] {
 			return none, true
@@ -285,6 +285,15 @@ func (b *Battle) skill2(f *Fighter, c Command, ev *[]Event) bool {
 		return true
 	case "PETSKILL_Hector":
 		b.hector(f, c, o, ev)
+		return true
+	case "PETSKILL_Acupuncture":
+		f.acupuncture = true
+		if c.Target != f.Slot {
+			o.noCounter = false
+			b.attackSeq(f, c.Target, o, ev)
+		} else {
+			*ev = append(*ev, Event{Actor: f.Slot, Kind: NeedleCoat, Target: -1, Skill: s.Name, HP: f.HP, Status: f.Status(), Guardian: -1})
+		}
 		return true
 	case "PETSKILL_Regret":
 		b.regret(f, c, o, ev)
@@ -622,6 +631,7 @@ func (b *Battle) battleModel(f *Fighter, c Command, o attackOpts, ev *[]Event) {
 		p = append(p, "")
 	}
 	typ, objs := data.Atoi(p[0]), data.Atoi(p[1])
+	o.summon, o.summonPhysical = true, typ&4 != 0
 	st, turns, per := statusOf(p[2]), data.Atoi(p[3]), data.Atoi(p[4])
 	if objs <= 0 {
 		objs = b.randi(1, 10)
