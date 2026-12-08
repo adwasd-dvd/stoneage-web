@@ -311,8 +311,17 @@ func (w *World) stepAIResident(e *entity) {
 	}
 	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && e.char.Level >= 90 &&
 		e.char.Trans == 0 && !e.eventDone(40) && r.script == nil && e.party == nil &&
-		e.floor == fishingVillage && !residentHasFreight(e) && w.pursueResidentActivity(e, "shinku-cave") {
-		return
+		!residentHasFreight(e) {
+		if e.floor == fishingVillage && w.pursueResidentActivity(e, "shinku-cave") {
+			return
+		}
+		if e.floor == fishingOutskirts && !e.eventNow(40) && !r.returning && !e.busy() {
+			door := r.circuit.returnVillage[r.doorOffset]
+			if max(abs(e.x-door.x), abs(e.y-door.y)) <= 8 &&
+				w.walkPublicResidentExitWithin(e, door, "回渔村准备深红洞窟任务", 16) {
+				return
+			}
+		}
 	}
 	if w.aiActors.adaptiveTraining && w.fixedResidentLeveling(e) {
 		if w.stepCampaignYearBeastTransport(e) {
