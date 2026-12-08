@@ -1,10 +1,16 @@
 package world
 
-import "strings"
+import (
+	"cmp"
+	"slices"
+	"strings"
+	"time"
+)
 
 type residentPlanningSkill struct {
-	ID    string `json:"id"`
-	Steps string `json:"steps"`
+	ID      string `json:"id"`
+	Version int    `json:"version"`
+	Steps   string `json:"steps"`
 }
 
 const (
@@ -41,23 +47,41 @@ type residentProtectedTrialCheck struct {
 	NeedsPetClinic   bool `json:"needsPetClinic"`
 }
 
+type residentPetQuoteCheck struct {
+	Name    string `json:"name"`
+	Level   int    `json:"level"`
+	Price   int    `json:"price"`
+	Blocked string `json:"blocked,omitempty"`
+}
+
+type residentPetAcquisitionChecks struct {
+	FreePetSlots     int                     `json:"freePetSlots"`
+	FreeStorageSlots int                     `json:"freeStorageSlots"`
+	MarketBlocked    string                  `json:"marketBlocked,omitempty"`
+	MarketRetryAfter int                     `json:"marketRetryAfter,omitempty"`
+	NearbyOffers     []residentPetQuoteCheck `json:"nearbyOffers,omitempty"`
+}
+
 type residentTrainingChecks struct {
 	NativeRoute    *residentTrainingRouteCheck  `json:"nativeRoute,omitempty"`
 	RouteReasons   []residentStallAttempt       `json:"nativeRouteReasons,omitempty"`
 	AbuPractice    residentAbuPracticeCheck     `json:"abuPractice"`
 	ProtectedTrial *residentProtectedTrialCheck `json:"protectedWalkingTrial,omitempty"`
 	BattlePets     []residentBattleReadiness    `json:"battlePets,omitempty"`
+	PetAcquisition residentPetAcquisitionChecks `json:"petAcquisition"`
 }
 
 func residentStallPlanningSkills(stall residentStall, hasProtectedItems bool) ([]residentPlanningSkill, bool) {
 	var skills []residentPlanningSkill
 	if hasProtectedItems {
-		skills = append(skills, residentPlanningSkill{"preserve-quest-items", residentProtectQuestSkill})
+		skills = append(skills, residentPlanningSkill{ID: "preserve-quest-items", Version: 1, Steps: residentProtectQuestSkill})
 	}
 	training := strings.Contains(stall.key.Kind, "练级") || strings.Contains(stall.key.Kind, "战宠")
 	if training {
-		skills = append(skills, residentPlanningSkill{"find-native-training", residentFindTrainingSkill},
-			residentPlanningSkill{"prepare-battle-pet", residentRaiseBattlePetSkill})
+		skills = append(skills,
+			residentPlanningSkill{ID: "find-native-training", Version: 1, Steps: residentFindTrainingSkill},
+			residentPlanningSkill{ID: "prepare-battle-pet", Version: 1, Steps: residentRaiseBattlePetSkill},
+		)
 	}
 	return skills, training
 }
@@ -65,7 +89,9 @@ func residentStallPlanningSkills(stall residentStall, hasProtectedItems bool) ([
 // These checks run only when handing a qualifying stall to the planner. Use
 // the ordinary eligibility rules so a model cannot price or authorize actions.
 func (w *World) residentReadTrainingChecks(e *entity) *residentTrainingChecks {
-	checks := &residentTrainingChecks{ProtectedTrial: w.residentReadProtectedTrial(e)}
+	checks := &residentTrainingChecks{
+		ProtectedTrial: w.residentReadProtectedTrial(e), PetAcquisition: w.residentReadPetAcquisition(e),
+	}
 	var blockedRoutes []residentStallAttempt
 	if option, ok := w.inspectResidentNativeTraining(e, &blockedRoutes); ok {
 		checks.NativeRoute = &residentTrainingRouteCheck{
@@ -91,6 +117,51 @@ func (w *World) residentReadTrainingChecks(e *entity) *residentTrainingChecks {
 		})
 	}
 	return checks
+}
+
+func (w *World) residentReadPetAcquisition(e *entity) residentPetAcquisitionChecks {
+	now := w.now()
+	report := residentPetAcquisitionChecks{
+		FreePetSlots: e.pets.freeCount(), FreeStorageSlots: max(0, poolLimit(e)-len(e.pets.Pool)),
+		MarketBlocked: residentVendorBrowseBlock(e, now),
+	}
+	if retry := e.aiActor.resident.nextVendorBuy.Sub(now); retry > 0 {
+		report.MarketRetryAfter = int((retry + time.Second - 1) / time.Second)
+	}
+	for _, seller := range w.floors[e.floor] {
+		distance := chebyshev(e, seller)
+		if seller == e || seller.stall == nil || seller.stall.who != nil || seller.hidden() || distance == 0 || distance > 5 {
+			continue
+		}
+		for _, entry := range seller.stall.entries {
+			if entry.kind != 1 || entry.sold || entry.price <= 0 {
+				continue
+			}
+			offer := vendorPetOffer(seller, entry)
+			if offer == nil {
+				continue
+			}
+			blocked := w.residentPetPurchaseBlock(e, offer)
+			if blocked == "" && distance > 1 && len(w.searchAIResidentPath(e, e.x, e.y,
+				aiWaypoint{x: seller.x, y: seller.y, radius: 1}, 8)) == 0 {
+				blocked = "走不到摊位旁边"
+			}
+			report.NearbyOffers = append(report.NearbyOffers, residentPetQuoteCheck{
+				Name: offer.pet.displayName(), Level: offer.pet.Level, Price: entry.price, Blocked: blocked,
+			})
+		}
+	}
+	slices.SortFunc(report.NearbyOffers, func(a, b residentPetQuoteCheck) int {
+		if a.Blocked == "" && b.Blocked != "" {
+			return -1
+		}
+		if a.Blocked != "" && b.Blocked == "" {
+			return 1
+		}
+		return cmp.Or(cmp.Compare(a.Price, b.Price), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Level, b.Level))
+	})
+	report.NearbyOffers = report.NearbyOffers[:min(3, len(report.NearbyOffers))]
+	return report
 }
 
 // This reports a verified walking return, including when the same native
