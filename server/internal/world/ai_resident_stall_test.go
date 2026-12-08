@@ -101,12 +101,13 @@ func TestResidentStallReviewsRealAttemptsAndStoresProposal(t *testing.T) {
 			!strings.Contains(request.input, "assistChecks") || !strings.Contains(request.input, "five-brothers") ||
 			!strings.Contains(request.input, "recallBlockers") || !strings.Contains(request.input, `"optionsExhausted":false`) ||
 			!strings.Contains(request.input, "preserve-quest-items") || !strings.Contains(request.input, "find-native-training") ||
-			!strings.Contains(request.input, "trainingChecks") ||
+			!strings.Contains(request.input, "trainingChecks") || !strings.Contains(request.input, "battleRisk") ||
 			!strings.Contains(request.instructions, "acceptance") {
 			t.Fatal("missing observed failure and proposal criteria")
 		}
 		if strings.Contains(request.instructions, "库塔伊洞窟") ||
 			!strings.Contains(request.instructions, "人物倒下会扣魅力") ||
+			!strings.Contains(request.instructions, "忠诚修正值") ||
 			!strings.Contains(request.instructions, "6 楼 28–30") ||
 			!strings.Contains(request.instructions, "已有失败且条件未变时不要重试") {
 			t.Fatal("stall review should retain the applicable game rules without the full training guide")

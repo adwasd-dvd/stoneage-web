@@ -36,6 +36,9 @@ func residentStallInstructions(facts *residentStallFacts) string {
 	if facts.TrainingChecks != nil {
 		instructions += "\ntrainingChecks 给出当前训练、补练和出战检查。travelBudget 是路线预算；passesBasicBattleChecks 只说明基础出战条件；recoveryPractice 是补足原路线的准备，blocked 给出阻塞。protectedWalkingTrial 是已核实可保任务物往返的试练：needsPetClinic 为真时先治疗再复查，否则在常规练级路线不可用时优先考虑这条短试练。缺少这个结果时，不能仅凭攻略认定可以带任务物往返。阿布的洞窟可按实战选楼，1 楼怪 20–22，6 楼 28–30。共享经验时，人物、在场战宠与乘骑中的宠物按最低等级折算。比较实际经验、战损、补给与往返时间。"
 	}
+	if facts.BattleRisk != nil {
+		instructions += "\nbattleRisk 给出当前地图遇敌或当前战斗的逃跑策略，以及每种结果对基础魅力和战宠忠诚修正值的单项变化。普通倒下和击飞分别计算。忠诚修正值会和魅力一起影响最终显示忠诚。自动逃跑策略仍需遇敌时由服务端复核，无法保证逃跑成功。"
+	}
 	if facts.AssistAction != "" {
 		instructions += "\n如果适合立即推进任务，可把 stall.assistAction 的原值写入 assistId，执行该原生任务一步。其他步骤只作为诊断资料。"
 	}
