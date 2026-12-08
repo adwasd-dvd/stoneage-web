@@ -115,6 +115,7 @@ type entity struct {
 	assist      fieldAssist
 	assistTask  *playerAssistTask
 	stay        bool         // 原地遇敌（ITEM_useEncounter / UseDeathCounter），走动或传送就取消
+	stayAt      time.Time    // 真人下次执行 CHAR_BattleStayLoop 的时间
 	water       int          // 水中呼吸剩下的分钟数（鱼鳃草，CHAR_WORKSTATUSWATER，不存档）
 	lastMerge   int64        // 上次加工 / 料理的时间（CHAR_WORKLASTMERGETIME，unix 秒）
 	ground      *ground      // 地上的道具 / 石币 / 宠物才有（ground.go）
@@ -317,6 +318,7 @@ func (w *World) Run(ctx context.Context) {
 		case <-actorTick.C:
 			w.safe(w.tickAIActors)
 			w.safe(w.tickPlayerAssistTasks)
+			w.safe(w.tickHumanStayEncounters)
 		case <-residentTicks:
 			if w.sharedResidentPace() {
 				w.safe(w.tickAIActors)
