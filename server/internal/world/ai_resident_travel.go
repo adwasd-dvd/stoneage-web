@@ -226,8 +226,10 @@ func (w *World) travelAIResident(e *entity) bool {
 			if w.walkResidentDannaClinicExit(e) {
 				return true
 			}
-		case 5100:
-			exit = aiWaypoint{x: 50, y: 38, exitFloor: 300}
+		case dannaVillageFloor:
+			if w.walkResidentDannaDeparture(e, "离开达那补给点，再选下一步") {
+				return true
+			}
 		}
 		if exit.exitFloor != 0 && w.walkFiveBrothersExit(e, exit) {
 			return true

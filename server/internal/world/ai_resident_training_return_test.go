@@ -204,3 +204,64 @@ func TestWoundedResidentUsesFordeClinicExitWithAnswerPaper(t *testing.T) {
 		t.Error("corridor retreat panicked")
 	}
 }
+
+func TestResidentContinuesWalkingToDannaAfterTrainingWait(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		profile := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(profile, 300, 490, 162)
+		e.char.Level, e.char.HP = 62, -1
+		e.setEventNow(31)
+		crystal := w.newItem(game.Items[2517])
+		e.inv[data.EquipSlots] = crystal
+		if pet := w.petAt(e, e.pets.Battle); pet != nil {
+			pet.HP = w.petMaxHP(pet)
+		}
+		e.noenemy = 1
+		now, clock := w.now(), w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		e.stepTokens = 2
+		w.returnResidentForTraining(e)
+		if !profile.resident.returning || e.floor != 300 {
+			t.Error("an authorized first step should commit to the rest of the public approach")
+			return
+		}
+		visited := false
+		for range 110 {
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			w.stepAIActors(now, true, true, false)
+			visited = visited || e.floor == dannaVillageFloor
+			if visited && e.floor == 300 && !profile.resident.returning {
+				break
+			}
+		}
+		if !visited || e.floor != 300 || profile.resident.returning || !e.eventNow(31) || !w.hasItem(e, crystal.ID) {
+			t.Errorf("expected native arrival and departure with protected quest: visited=%t floor=%d returning=%t", visited, e.floor, profile.resident.returning)
+			return
+		}
+		if profile.resident.training.dannaPass == nil {
+			t.Error("native re-entry should be recorded only after the public departure")
+			return
+		}
+		now = now.Add(5 * time.Minute)
+		e.stepTokens = 2
+		w.returnResidentForTraining(e)
+		if profile.resident.returning {
+			t.Error("no progress or build improvement should not send the resident around the same village again")
+		}
+		e.char.Exp++
+		now = now.Add(5 * time.Minute)
+		e.stepTokens = 2
+		w.returnResidentForTraining(e)
+		if !profile.resident.returning {
+			t.Error("new actual experience allows the route decision to be revisited")
+		}
+	})
+}
