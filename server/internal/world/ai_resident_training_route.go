@@ -256,10 +256,10 @@ func (w *World) stepResidentGateTransport(e *entity, npc *entity) bool {
 	var ok bool
 	if t.abuTrial != nil {
 		stop, ok = w.residentAbuTrialLanding(e, t.gateTransport)
-	} else {
+	} else if w.residentTrainingTransportReady(e) {
 		stop, ok = w.residentTrainingFallbackLanding(e, t.gateTransport)
 	}
-	if npc == nil || !w.residentTrainingTransportReady(e) || !ok || !w.stepResidentTrainingTransport(e, npc, stop) {
+	if npc == nil || !ok || !w.stepResidentTrainingTransport(e, npc, stop) {
 		t.gateTransport = trainingTransportStop{}
 		t.abuTrial = nil
 		return false

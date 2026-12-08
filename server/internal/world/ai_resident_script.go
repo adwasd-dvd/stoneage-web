@@ -564,6 +564,9 @@ func (w *World) retryResidentScript(e *entity, reason, branch string) {
 	w.shareResidentScriptFailure(e, run, reason)
 	w.rememberResidentScriptOutcome(e, false)
 	if !now.Before(w.aiActors.scriptReviews[run.retryFrame]) {
+		if w.aiActors.scriptReviews == nil {
+			w.aiActors.scriptReviews = make(map[residentScriptFrame]time.Time)
+		}
 		w.aiActors.scriptReviews[run.retryFrame] = now.Add(20 * time.Minute)
 		r.review = label
 	}

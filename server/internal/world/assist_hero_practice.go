@@ -14,7 +14,29 @@ const (
 	heroKameiPolePlan       = "hero-kamei-pole"
 	heroWindStonePlan       = "hero-wind-stone"
 	obedientPracticeLoyalty = 80
+	heroMiningEncounter     = 239
+	heroMiningOre           = 2471
+	heroMiningOreTarget     = 5
 )
+
+func (w *World) heroMiningOreNeeded(e *entity) int {
+	return max(0, heroMiningOreTarget-w.countItem(e, heroMiningOre))
+}
+
+func (w *World) heroMiningLootReservation(e *entity, area *data.EncountArea) int {
+	if area == nil || area.Index != heroMiningEncounter || !e.eventNow(64) || !e.eventNow(55) || w.hasItem(e, 2474) {
+		return 0
+	}
+	if task := e.assistTask; task != nil && task.state == "running" && task.plan.ID == heroWaterStonePlan {
+		return w.heroMiningOreNeeded(e)
+	}
+	if e.aiActor != nil && e.aiActor.resident != nil {
+		if run := e.aiActor.resident.script; run != nil && run.activityID == heroWaterStonePlan {
+			return w.heroMiningOreNeeded(e)
+		}
+	}
+	return 0
+}
 
 type activityPracticeSelection struct {
 	original, selected *Pet

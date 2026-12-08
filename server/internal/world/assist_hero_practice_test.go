@@ -28,7 +28,9 @@ func replayHeroDio(t *testing.T, resident bool, book string) string {
 			t.Fatal(err)
 		}
 	}
-	c := newChar(t, db, "assist-hero-dio", 500, 409, 622)
+	// Resume immediately after handing Ruu to Titan, before using the native exit.
+	const titanFloor, titanX, titanY = 5532, 31, 14
+	c := newChar(t, db, "assist-hero-dio", titanFloor, titanX, titanY)
 	w.Enter(c, &fakeClient{})
 	id := int(c.ID)
 	plan, _ := playerAssistPlan("quest:hero-water-stone")
@@ -51,7 +53,7 @@ func replayHeroDio(t *testing.T, resident bool, book string) string {
 			}
 			w.EnableAIResidentExpeditions()
 			w.RecordAIHistory = true
-			e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 500, 410, 621)
+			e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], titanFloor, titanX, titanY)
 		}
 		e.char.Level, e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 80, 500, 240, 350, 240
 		// Use a prepared hero. Luck 5 is the native maximum and avoids

@@ -11,6 +11,56 @@ import (
 	"sa/server/internal/proto"
 )
 
+func TestHeroMiningReservesTheLastSlotForAnOutstandingOre(t *testing.T) {
+	for _, mode := range []string{"player-assist", "resident-assist", "manual"} {
+		t.Run(mode, func(t *testing.T) {
+			w, db, game := setup(t)
+			c := newChar(t, db, "hero-ore-slot-"+mode, 10603, 41, 24)
+			w.Enter(c, &fakeClient{})
+			exChar(w, int(c.ID), func(e *entity) {
+				if mode == "resident-assist" {
+					if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+						t.Error(err)
+						return
+					}
+					e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], e.floor, e.x, e.y)
+					e.aiActor.resident.script = &residentScriptRun{activityID: heroWaterStonePlan}
+				}
+				if mode == "player-assist" {
+					plan, _ := playerAssistPlan("quest:hero-water-stone")
+					e.assistTask = &playerAssistTask{plan: plan, state: "running"}
+				}
+				e.setEventNow(64)
+				e.setEventNow(55)
+				for range heroMiningOreTarget - 1 {
+					w.addItem(e.inv, w.newItem(game.Items[heroMiningOre]))
+				}
+				const ordinary = 2469
+				for w.freeBagSlots(e) > 1 {
+					w.addItem(e.inv, w.newItem(game.Items[ordinary]))
+				}
+				ordinaryBefore := w.countItem(e, ordinary)
+				want := heroMiningOre
+				if mode == "manual" {
+					want = ordinary
+				}
+				area := game.Battle.AreaAt(e.floor, e.x, e.y)
+				if area == nil || area.Index != heroMiningEncounter {
+					t.Error("fixture missed the native mining encounter")
+					return
+				}
+				drops := w.giveDrops(e, []int{ordinary, heroMiningOre}, area)
+				if !slices.Equal(drops, []string{game.Items[want].Name}) {
+					t.Errorf("native final-slot loot = %v, want %s", drops, game.Items[want].Name)
+				}
+				if mode != "manual" && (w.countItem(e, ordinary) != ordinaryBefore || w.countItem(e, heroMiningOre) != heroMiningOreTarget) {
+					t.Error("the helper did not preserve the existing items and receive the required ore")
+				}
+			})
+		})
+	}
+}
+
 func TestHeroWaterStoneUsesNativeMineEntranceAndLoot(t *testing.T) {
 	w, db, game := setup(t)
 	c := newChar(t, db, "water-stone-mine-route", 100, 411, 338)
@@ -51,7 +101,7 @@ func TestHeroWaterStoneUsesNativeMineEntranceAndLoot(t *testing.T) {
 		w.now = func() time.Time { return now }
 		defer func() { w.now = clock }()
 		var visited []int
-		battles := 0
+		battles, filler, oreBeforeExchange := 0, 0, 0
 		for range 8000 {
 			if len(visited) == 0 || visited[len(visited)-1] != e.floor {
 				visited = append(visited, e.floor)
@@ -89,10 +139,23 @@ func TestHeroWaterStoneUsesNativeMineEntranceAndLoot(t *testing.T) {
 				}
 				continue
 			}
+			if e.floor == 10605 && oreBeforeExchange == 0 {
+				// The native appraisal can reuse a slot freed by the ore.
+				oreBeforeExchange = w.countItem(e, 2471)
+				for w.freeBagSlots(e) > 0 {
+					if w.addItem(e.inv, w.newItem(game.Items[1930])) < 0 {
+						t.Error("could not fill the fixture's remaining inventory slots")
+						return
+					}
+					filler++
+				}
+			}
 			w.tickPlayerAssistTasks()
 		}
 		want := []int{100, 10601, 10602, 10603, 10604, 10605}
-		if !slices.Equal(visited, want) || battles == 0 || !e.eventNow(55) || w.countItem(e, 2474) != 1 || !w.hasItem(e, 2477) || e.char.Gold != 9_000 {
+		if !slices.Equal(visited, want) || battles == 0 || !e.eventNow(55) || w.countItem(e, 2474) != 1 ||
+			!w.hasItem(e, 2477) || e.char.Gold != 9_000 || filler == 0 ||
+			w.countItem(e, 1930) != filler || oreBeforeExchange-w.countItem(e, 2471) != 5 {
 			var detail string
 			if e.assistTask != nil {
 				detail = e.assistTask.detail
