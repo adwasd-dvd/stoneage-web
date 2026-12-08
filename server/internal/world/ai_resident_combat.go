@@ -191,7 +191,7 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 		return practice.walkingBack || e.floor != practice.door.exitFloor || room.practiceArea.Index != practice.encounter
 	}
 	if r.freightWalkHome || r.returning && (r.jiajiaCrystalRetreat != nil ||
-		w.residentFiveBrothersRetreat(e) || r.destination.exitFloor == wuliVillageFloor) {
+		r.fordeSupportReturnStep != 0 || w.residentFiveBrothersRetreat(e) || r.destination.exitFloor == wuliVillageFloor) {
 		return true
 	}
 	// A protected quest-paper transfer to Forde is travel, not a training stop.
@@ -234,8 +234,38 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 		len(room.members) == len(members) && slices.Contains(room.members, members[1]) && slices.Contains(room.members, members[2]) {
 		return false
 	}
+	if peer := residentSupportTrainingPeer(e); peer != nil && r.supportRoute == route.ID &&
+		len(room.members) == 2 && peer.fight != nil && peer.fight.room == room {
+		return false
+	}
 	return e.floor != route.Destination.Floor || room.practiceArea == nil ||
 		room.practiceArea.Index != route.Destination.Encounter
+}
+
+func (w *World) residentSupportPairNeedsWithdrawal(leader *entity, ft *fight) bool {
+	peer := residentSupportTrainingPeer(leader)
+	room := ft.room
+	if peer == nil || peer.fight == nil || peer.fight.room != room || len(room.members) != 2 ||
+		room.practiceArea == nil || room.pvp || room.npc != nil || room.onEnd != nil ||
+		slices.Contains(w.Rules.NoEscapeFloors, leader.floor) {
+		return false
+	}
+	for _, member := range room.members {
+		defender := ft.b.F[member.fight.slot]
+		if !defender.Alive() {
+			continue
+		}
+		pressure := 0
+		for _, foe := range ft.b.F {
+			if foe.Alive() && foe.Side() != defender.Side() {
+				pressure += ft.b.EstimateNormalHit(foe, defender)
+			}
+		}
+		if pressure >= defender.HP+residentMountAbsorption(defender, defender.HP) {
+			return true
+		}
+	}
+	return false
 }
 
 // Reuse the game's damage model to favour opponents that can be removed

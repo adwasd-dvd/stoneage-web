@@ -299,8 +299,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		choices = append(choices, bestQuest)
 	}
 	needsSupport := w.residentTrainingSupportNeed(e) != nil
+	fordeSupport := e.floor == 5000 && needsSupport && !routeAvailable
 	if slices.Contains(options, "team") && !now.Before(r.nextSocial) && (!noPractice || routeAvailable || needsSupport) &&
-		(e.floor == fishingOutskirts || residentDungeonAt(e.floor) != nil || e.floor == 300 && needsSupport) {
+		(e.floor == fishingOutskirts || residentDungeonAt(e.floor) != nil || e.floor == 300 && needsSupport || fordeSupport) {
 		if peer := w.residentSocialPeer(e); peer != nil {
 			self, selfPet := w.residentMeleeSpeeds(e)
 			ally, allyPet := w.residentMeleeSpeeds(peer)
@@ -505,8 +506,14 @@ func (w *World) residentSocialPeer(e *entity) *entity {
 	now := w.now()
 	speed, petSpeed := w.residentMeleeSpeeds(e)
 	need := w.residentTrainingSupportNeed(e)
+	fordeSupport := e.floor == 5000 && need != nil
+	radius := ViewRadius
+	if fordeSupport {
+		radius += 4
+	}
 	for _, other := range w.floors[e.floor] {
-		if chebyshev(e, other) > ViewRadius || !residentSupportPeerAvailable(e, other) ||
+		distance := chebyshev(e, other)
+		if distance > radius || !residentSupportPeerAvailable(e, other) ||
 			now.Before(other.aiActor.resident.nextSocial) {
 			continue
 		}
@@ -518,8 +525,17 @@ func (w *World) residentSocialPeer(e *entity) *entity {
 			need != nil && w.residentTrainingSupportAttack(other, *need) < need.requiredSupport() {
 			continue
 		}
+		if fordeSupport {
+			goal := aiWaypoint{x: other.x, y: other.y, radius: 1}
+			if distance > 1 && len(w.searchAIResidentPath(e, e.x, e.y, goal, radius)) == 0 {
+				continue
+			}
+			if route, ok := w.residentSupportAssemblyRoute(e, [2]*entity{other}); !ok || route == "" {
+				continue
+			}
+		}
 		ally, allyPet := w.residentMeleeSpeeds(other)
-		score := e.aiActor.resident.familiarity(other.aiActor.key) - chebyshev(e, other) +
+		score := e.aiActor.resident.familiarity(other.aiActor.key) - distance +
 			residentPairAffinity(speed, petSpeed, ally, allyPet)/20
 		if peer == nil || score > best || score == best && other.id < peer.id {
 			peer, best = other, score
@@ -592,6 +608,13 @@ func (w *World) residentSocialStep(e *entity) bool {
 		r.nextSocial = now.Add(45 * time.Second)
 		return false
 	}
+	if e.floor == 5000 && w.residentTrainingSupportNeed(e) != nil {
+		route, ok := w.residentSupportAssemblyRoute(e, [2]*entity{peer})
+		if !ok || route == "" {
+			return false
+		}
+		r.supportPeers, r.supportRoute = [2]*entity{peer}, route
+	}
 	r.nextSocial = now.Add(8 * time.Minute)
 	w.residentTell(e, peer, "要一起打几场吗？包里有补给的话就出发。")
 	w.residentTell(peer, e, "行，我跟上，打几场看看。")
@@ -633,7 +656,11 @@ func (w *World) expireResidentTrainingTeam(e *entity, now time.Time) {
 			return
 		}
 	}
+	paired := residentSupportTrainingPeer(e) != nil
 	w.leaveParty(e, true)
+	if paired {
+		w.endResidentFordeSupportPair(e)
+	}
 	r.supportPeers, r.supportRoute = [2]*entity{}, ""
 	r.supportPracticeArea = nil
 	r.residentTeamUntil, r.residentTeamTravelUntil = time.Time{}, time.Time{}

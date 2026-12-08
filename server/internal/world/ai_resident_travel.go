@@ -123,7 +123,7 @@ func (w *World) travelAIResident(e *entity) bool {
 		return true
 	}
 	_, originalTeam := residentSupportTrainingMembers(e)
-	followTeamRoute := originalTeam && r.supportRoute != ""
+	followTeamRoute := r.supportRoute != "" && (originalTeam || residentSupportTrainingPeer(e) != nil)
 	dungeon := residentDungeonAt(e.floor)
 	abu := &residentDungeons[1]
 	recruiting := (r.intent.Goal == "pet" || r.trainingRoute == abu || dungeon == abu) && w.residentCanRecruitBackup(e)
@@ -559,7 +559,7 @@ func (w *World) inspectResidentNativeTraining(e *entity, checks *[]residentStall
 		return residentTrainingDestination{}, false
 	}
 	planned := ""
-	if _, ok := residentSupportTrainingMembers(e); ok {
+	if _, ok := residentSupportTrainingMembers(e); ok || residentSupportTrainingPeer(e) != nil {
 		planned = r.supportRoute
 	}
 	var best residentTrainingDestination
@@ -733,7 +733,7 @@ func (w *World) travelResidentNativeRoute(e *entity, d residentTrainingDestinati
 			if r.nativeRouteID == script.ID {
 				w.finishResidentAssistTravel(e, script.ID)
 				w.recordAIProfile(e.aiActor, "路线完成", script.Title+" · 已到达原生遇敌区")
-				if _, ok := residentSupportTrainingMembers(e); ok && r.supportRoute == script.ID {
+				if _, ok := residentSupportTrainingMembers(e); r.supportRoute == script.ID && (ok || residentSupportTrainingPeer(e) != nil) {
 					r.supportPracticeArea = area
 					r.residentTeamUntil = w.now().Add(5 * time.Minute)
 				}

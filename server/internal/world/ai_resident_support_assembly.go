@@ -108,6 +108,9 @@ func (w *World) residentSupportAssemblyRoute(departure *entity, peers [2]*entity
 	team := &party{}
 	leader.party, team.slots[0] = team, &leader
 	for i, peer := range peers {
+		if peer == nil {
+			continue
+		}
 		member, memberProfile := *peer, *peer.aiActor
 		member.aiActor, memberProfile.owner = &memberProfile, &leader
 		member.party, member.floor, member.x, member.y = team, leader.floor, leader.x, leader.y
@@ -115,6 +118,9 @@ func (w *World) residentSupportAssemblyRoute(departure *entity, peers [2]*entity
 	}
 	if destination, ok := w.residentNativeTrainingDestination(&leader); ok {
 		for _, member := range team.slots[:3] {
+			if member == nil {
+				continue
+			}
 			missing := 0
 			for _, step := range destination.script.Steps {
 				if step.Action == activities.RouteBuy && !w.hasItem(member, step.Item) {
@@ -215,10 +221,18 @@ func (w *World) stepResidentSupportAssembly(e *entity) bool {
 func (w *World) recordResidentSupportPractice(e *entity, room *battleRoom, xp int) {
 	r := e.aiActor.resident
 	if !w.RecordAIHistory || xp <= 0 || r.supportPracticeArea == nil || room.practiceArea != r.supportPracticeArea ||
-		len(room.members) != 3 || room.members[0] != e ||
-		!slices.Contains(room.members, r.supportPeers[0]) || !slices.Contains(room.members, r.supportPeers[1]) {
+		len(room.members) == 0 || room.members[0] != e || !slices.Contains(room.members, r.supportPeers[0]) {
+		return
+	}
+	size := "两人"
+	if r.supportPeers[1] != nil {
+		if len(room.members) != 3 || !slices.Contains(room.members, r.supportPeers[1]) {
+			return
+		}
+		size = "三人"
+	} else if len(room.members) != 2 {
 		return
 	}
 	r.supportPracticeArea = nil
-	w.recordAIProfile(e.aiActor, "组队练级结算", fmt.Sprintf("原班三人队在目标遇敌区获胜，队长获得 %d 点经验", xp))
+	w.recordAIProfile(e.aiActor, "组队练级结算", fmt.Sprintf("原班%s队在目标遇敌区获胜，队长获得 %d 点经验", size, xp))
 }

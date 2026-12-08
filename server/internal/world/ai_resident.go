@@ -71,6 +71,7 @@ type aiResident struct {
 	nextSocial                                   time.Time
 	supportAssembly                              *residentSupportAssembly
 	supportPeers                                 [2]*entity
+	fordeSupportReturnStep                       int
 	supportRoute                                 string
 	supportTravelStep                            int
 	supportPracticeArea                          *data.EncountArea
@@ -256,6 +257,12 @@ func (w *World) stepAIResident(e *entity) {
 		return
 	}
 	if r.supportGate != nil && w.stepResidentSupportGate(e) {
+		return
+	}
+	if e.party == nil && r.supportPeers[0] != nil && r.supportPeers[1] == nil {
+		w.endResidentFordeSupportPair(e)
+	}
+	if w.stepResidentFordeSupportReturn(e) {
 		return
 	}
 	if w.aiActors.adaptiveTraining && w.reviewResidentLivelihood(e) {
