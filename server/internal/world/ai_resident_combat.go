@@ -187,6 +187,9 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 		return false
 	}
 	r := e.aiActor.resident
+	if practice := r.training.fordePractice; practice != nil && room.practiceArea != nil {
+		return practice.walkingBack || e.floor != practice.door.exitFloor || room.practiceArea.Index != practice.encounter
+	}
 	if r.freightWalkHome || r.returning && (w.residentFiveBrothersRetreat(e) || r.destination.exitFloor == wuliVillageFloor) {
 		return true
 	}
@@ -283,12 +286,17 @@ func (w *World) residentTrainingNeedsWithdrawal(e *entity, player *battle.Fighte
 	area := room.practiceArea
 	if protected >= 0 || area == nil ||
 		e.party != nil || len(room.members) != 1 || r.script != nil || r.returning ||
-		r.intent.Goal == "pet" || r.intent.Goal == "quest" ||
 		room.pvp || room.npc != nil || room.onEnd != nil || slices.Contains(w.Rules.NoEscapeFloors, e.floor) {
 		return false
 	}
+	practice := r.training.fordePractice
+	atFordePractice := practice != nil && !practice.walkingBack && e.floor == practice.door.exitFloor &&
+		area.Floor == e.floor && area.Index == practice.encounter
+	if !atFordePractice && (r.intent.Goal == "pet" || r.intent.Goal == "quest") {
+		return false
+	}
 	route := residentNativeRouteByID(r.nativeRouteID)
-	atTraining := e.aiActor.goal == "train" || r.training.assigned && r.training.area == area.Index ||
+	atTraining := atFordePractice || e.aiActor.goal == "train" || r.training.assigned && r.training.area == area.Index ||
 		route != nil && route.Destination.Floor == e.floor && route.Destination.Encounter == area.Index
 	if !atTraining {
 		return false

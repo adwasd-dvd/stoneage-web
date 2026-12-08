@@ -173,6 +173,19 @@ func TestResidentChecksFirstStrikeBeforeStayingInTraining(t *testing.T) {
 		if ft.cmd == nil || ft.cmd.Kind != battle.Escape || ft.withdrawalLoadout == nil {
 			t.Fatal("the resident should use native escape before trading a lethal blow")
 		}
+		p.goal, p.resident.intent.Goal = "福尔德村外短练", "quest"
+		practice := &residentFordePractice{door: aiWaypoint{exitFloor: e.floor}, encounter: ft.room.practiceArea.Index}
+		p.resident.training.fordePractice = practice
+		ft.cmd, ft.petCmd, ft.withdrawalLoadout = nil, nil, nil
+		w.aiBattleCommands(e)
+		if ft.cmd == nil || ft.cmd.Kind != battle.Escape || ft.withdrawalLoadout == nil {
+			t.Fatal("the approved practice encounter needs the same pre-emptive withdrawal rule")
+		}
+		practice.walkingBack = true
+		if w.residentTrainingNeedsWithdrawal(e, player, incoming, fastest, -1, candidate, canFinish) {
+			t.Fatal("the return uses transit escape rather than treating the fight as practice")
+		}
+		p.goal, p.resident.intent.Goal, p.resident.training.fordePractice = "train", "train", nil
 		foe.Quick = 5
 		if w.residentTrainingNeedsWithdrawal(e, player, incoming, fastest, -1, candidate, canFinish) {
 			t.Fatal("the resident can safely finish the slower foe first")

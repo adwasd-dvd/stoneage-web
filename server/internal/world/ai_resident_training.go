@@ -226,6 +226,9 @@ type residentDannaTrainingPass struct {
 }
 
 type residentTrainingTrial struct {
+	fordePractice     *residentFordePractice
+	nextFordePractice time.Time
+
 	dannaPass        *residentDannaTrainingPass
 	area             int
 	floor            int
