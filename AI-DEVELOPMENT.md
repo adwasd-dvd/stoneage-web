@@ -64,7 +64,9 @@
 
 居民的服务端决策在 [`chooseResidentIntent`](server/internal/world/ai_resident_intent.go) 根据地图、任务阶段、战力与物品选择当前可执行的行动。[原生任务阶段](server/internal/activities/flows.json) 和 [脚本执行器](server/internal/world/ai_resident_script.go) 负责移动、NPC 交互、战斗和交付。野外遇敌、回复和赶路逃跑也由服务端按现有规则执行。真人的目录 ID 属于已登录角色的控制入口，居民在世界循环内启动规则允许的脚本或子步骤。
 
-居民实走过的路线和原生任务进展由[路线学习](server/internal/world/assist_learning.go)及[任务流程学习](server/internal/world/assist_learned_workflow.go)记录。同一个任务可记录多个已验证的入口，真人在「居民任务」中直接选择完整行程，居民也可在寻路时复用已验证的路段。规则处理常规步骤。出现卡点时，[居民脱困](server/internal/world/ai_resident_stall.go)可在已配置模型的情况下，提供本次允许的候选。服务端重新核对原生条件后，才会执行模型选中的任务步骤。
+居民实走过的路线和原生任务进展由[路线学习](server/internal/world/assist_learning.go)及[任务流程学习](server/internal/world/assist_learned_workflow.go)记录。完成一个可验证的原生任务步骤后，居民会保存已完成的步骤和已验证的入口，重启后继续积累。同一个任务可记录多个入口。完整行程通过验证后，真人可在「居民任务」里选择，居民也可复用其中已验证的路段。
+
+规则处理常规步骤。出现卡点时，[居民脱困](server/internal/world/ai_resident_stall.go)先尝试当前任务中符合原生条件的已验证步骤。无可用步骤且配置了模型时，模型可从本次允许的候选中给出建议。服务端重新核对原生条件后，才会执行模型选中的任务步骤。
 
 ### 协议调试
 

@@ -567,6 +567,11 @@ func (b *Battle) antBury(f *Fighter, c Command, o attackOpts, ev *[]Event) {
 				*ev = append(*ev, hit)
 				return
 			}
+			// BATTLE_S_AttackDamage passes an internal damage of one to
+			// BATTLE_ItemCrushSeq, then sends zero HP damage to the client.
+			if b.OnHit != nil {
+				b.OnHit(f, pet, 1)
+			}
 			pet.Escaped = true
 			owner.buriedPets |= 1 << pet.PetIndex
 			*ev = append(*ev, Event{Actor: f.Slot, Kind: Attack, Target: pet.Slot, Skill: c.Skill.Name,
