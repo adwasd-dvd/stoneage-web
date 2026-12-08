@@ -14,6 +14,11 @@ type comboQuarterRoll struct{}
 func (comboQuarterRoll) Uint64() uint64 { return 0x3000000000000081 }
 
 func TestNonsharedComboExperienceSettlesAndSaves(t *testing.T) {
+	t.Run("pet remains active", func(t *testing.T) { testNonsharedComboExperience(t, false) })
+	t.Run("pet is recalled", func(t *testing.T) { testNonsharedComboExperience(t, true) })
+}
+
+func testNonsharedComboExperience(t *testing.T, recall bool) {
 	w, db, g := setup(t)
 	rider, riderClient := petOwner(t, w, db, "combo-rider", 25, 100)
 	ally, allyClient := petOwner(t, w, db, "combo-ally", 20, 100)
@@ -26,16 +31,22 @@ func TestNonsharedComboExperienceSettlesAndSaves(t *testing.T) {
 	})
 	w.PetRide(riderID, mount)
 
-	foe := battle.EnemySlot(0)
+	foe, last := battle.EnemySlot(0), battle.EnemySlot(1)
 	w.Do(func() {
 		a, b := w.players[riderID], w.players[allyID]
 		b.pets.Battle = active
 		b.pets.Pets[active].VariableAI = 10000
 		b.pets.Pets[active].Skills[0] = 1 // Native normal attack.
 		w.joinPartyMain(b, a)
-		w.startBattleWith(a, []*battle.Fighter{
+		enemies := []*battle.Fighter{
 			{Slot: foe, Name: "combo foe", HP: 5, MaxHP: 300, Exp: 150, Level: 20, Tactics: "gu:1"},
-		}, nil, nil)
+		}
+		if recall {
+			enemies = append(enemies, &battle.Fighter{
+				Slot: last, Name: "last foe", HP: 5, MaxHP: 300, Level: 20, Tactics: "gu:1",
+			})
+		}
+		w.startBattleWith(a, enemies, nil, nil)
 		if a.fight == nil || b.fight == nil || a.fight.b.F[a.fight.slot].Ride == nil || b.fight.pet != active {
 			t.Error("expected both owners, the active pet and mount")
 			return
@@ -66,6 +77,24 @@ func TestNonsharedComboExperienceSettlesAndSaves(t *testing.T) {
 	}
 	if combined != 2 {
 		t.Fatalf("expected an actual two-strike combo, found %d: %+v", combined, turn.Events)
+	}
+
+	if recall {
+		w.BattleCommand(riderID, "guard", -1, -1)
+		w.BattleCommand(allyID, "pet", -1, -1)
+		w.BattlePetCommand(allyID, -1, -1)
+		w.Do(func() {
+			e := w.players[allyID]
+			if e.fight == nil || e.fight.pet != -1 || e.fight.recalledPetExp[active] != 150 {
+				t.Error("expected the recall to retain the pet's accrued experience")
+			}
+		})
+		if t.Failed() {
+			return
+		}
+		w.BattleCommand(riderID, "attack", last, -1)
+		w.BattleCommand(allyID, "guard", -1, -1)
+		riderMessages, allyMessages = riderClient.take(), allyClient.take()
 	}
 
 	for _, tc := range []struct {
