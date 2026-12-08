@@ -1,0 +1,360 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { test } from "node:test";
+import { pathToFileURL } from "node:url";
+
+const modules = process.env.STONEAGE_ASSIST_MODULES;
+const { FieldAssist, parseRoute, quickBattleAction } = await import(pathToFileURL(join(modules, "assist.js")));
+const { smartChoose } = await import(pathToFileURL(join(modules, "aismart.js")));
+
+test("quick battle uses the resolved target and HP, including a guard and a heal", () => {
+  const actor = { slot: 0, name: "队长", hp: 45 };
+  const enemy = { slot: 10, name: "野怪", hp: 65 };
+  const covering = { slot: 11, name: "护卫", hp: 30, rideName: "骑宠", rideHp: 20 };
+  const initial = new Map([[0, actor], [10, enemy], [11, covering]]);
+  const hit = new Map(initial);
+  hit.set(11, { ...covering, hp: 0, rideHp: 10 });
+  const attack = quickBattleAction({ kind: "attack", actor: 0, target: 10, combo: true }, initial, hit, 11);
+  assert.equal(attack.target, 11);
+  assert.match(attack.text, /队长 · 合击 → 护卫 · 护卫 −30 HP · 倒下 · 骑宠 −10 HP/);
+  const healed = new Map(hit);
+  healed.set(11, { ...hit.get(11), hp: 18 });
+  assert.match(quickBattleAction({ kind: "heal", actor: 0, target: 11 }, hit, healed).text, /护卫 \+18 HP/);
+  assert.equal(quickBattleAction({ kind: "guard", actor: 0, target: 0 }, healed, healed).text, "队长 · 防御");
+  const fly = quickBattleAction({ kind: "attack", actor: 0, target: 10, fly: 2 }, initial, hit, 11);
+  assert.equal(fly.target, 11);
+  assert.match(fly.text, /护卫 被击飞/);
+  const reflected = quickBattleAction({ kind: "attack", actor: 0, target: 10, result: "reflect", fly: 2 }, initial, hit);
+  assert.equal(reflected.target, 0);
+  assert.match(reflected.text, /队长 被击飞/);
+});
+
+test("quick battle shows poison HP and MP against the afflicted fighter", () => {
+  const before = new Map([[0, { slot: 0, name: "玩家", hp: 80 }]]);
+  const after = new Map([[0, { slot: 0, name: "玩家", hp: 72 }]]);
+  const tick = quickBattleAction({ actor: 0, target: -1, kind: "poison", skill: "毒煞", mpDamage: 4 }, before, after);
+  assert.equal(tick.target, 0);
+  assert.match(tick.text, /玩家 · 毒煞 · 玩家 −8 HP · 玩家 −4 气力/);
+});
+
+function harness() {
+  const field = {
+    floor: 1, self: { x: 4, y: 5, moving: () => false }, target: null,
+    plainWalkable: () => true, canEnter: () => true,
+  };
+  const state = { field, battle: null, blocked: false, status: { hp: 100, maxHp: 100 }, slots: true };
+  return {
+    field, state,
+    assist: new FieldAssist(null, { state: () => state, takeMovement() {}, directions: [[1, 0]] }),
+  };
+}
+
+test("training pause, resume, manual movement, and low HP stop", () => {
+  const { assist, field, state } = harness();
+  assist.start(0);
+  assert.deepEqual(field.target, [5, 5]);
+  assist.pause();
+  assert.equal(field.target, null);
+  assist.resume(100);
+  assert.deepEqual(field.target, [5, 5]);
+  field.target = [2, 5];
+  assist.tick(150);
+  assert.equal(assist.run, null);
+  assert.deepEqual(field.target, [2, 5]);
+  field.target = null;
+  assist.start(200);
+  state.status.hp = 15;
+  assist.tick(300);
+  assert.equal(assist.status, "体力低于停止阈值");
+  assert.equal(field.target, null);
+});
+
+test("a paused native task requests its feather before continuing", (t) => {
+  const { assist } = harness();
+  const commands = [];
+  const prompts = [];
+  assist.host.controlTask = (command) => commands.push(command);
+  const confirmBefore = globalThis.confirm;
+  t.after(() => {
+    if (confirmBefore === undefined) delete globalThis.confirm;
+    else globalThis.confirm = confirmBefore;
+  });
+  let approve = false;
+  globalThis.confirm = (prompt) => { prompts.push(prompt); return approve; };
+
+  assist.reportTask({ state: "paused", detail: "等待", ticket: "飞往福尔德的羽毛" });
+  assist.toggleTaskPause();
+  assert.deepEqual(commands.pop(), { action: "resume" });
+  assert.match(prompts.pop(), /福尔德/);
+
+  approve = true;
+  assist.toggleTaskPause();
+  assert.deepEqual(commands.pop(), { action: "resume", confirmTicket: true });
+  assert.match(prompts.pop(), /福尔德/);
+
+  assist.reportTask({ state: "paused", detail: "已暂停" });
+  assist.toggleTaskPause();
+  assert.deepEqual(commands.pop(), { action: "resume" });
+  assert.equal(prompts.length, 0);
+});
+
+test("a saved encounter point uses the route walker before starting the encounter loop", () => {
+  const { assist, field } = harness();
+  assist.profile.destination = { floor: 2, x: 7, y: 5 };
+  assert.throws(() => assist.start(0), /遇敌地点不在当前/);
+  field.floor = 2;
+  assist.start(10);
+  assert.deepEqual(field.target, [7, 5]);
+  assert.match(assist.status, /前往遇敌地点/);
+  field.self.x = 7;
+  field.target = null;
+  assist.tick(20);
+  assist.tick(30);
+  assert.deepEqual(field.target, [8, 5]);
+  assert.equal(assist.status, "正在遇敌");
+});
+
+test("route confirms floor then counts a real battle result", () => {
+  assert.throws(() => parseRoute("encounter 0"), /第 1 行/);
+  assert.throws(() => parseRoute("eval 1"), /未知指令/);
+  assert.deepEqual(parseRoute("movement.walk_to 5 5\ncombat.wait_end").map(({ op }) => op), ["walk", "battle"]);
+  const { assist, field, state } = harness();
+  field.plainWalkable = (x) => x !== 5;
+  assist.profile.mode = "route";
+  assist.profile.route = "chmap 5 5\n等待地图 2\nencounter 1\nwaitbattle\nend";
+  assist.start(0);
+  assert.deepEqual(field.target, [5, 5]);
+  field.target = null;
+  field.floor = 2;
+  assist.tick(10);
+  assist.tick(20);
+  field.plainWalkable = () => true;
+  assist.tick(30);
+  state.battle = {};
+  assist.battleStarted();
+  assist.tick(40);
+  assert.equal(assist.run.cursor, 2);
+  state.battle = null;
+  assist.battleEnded("win");
+  assist.tick(50);
+  assist.tick(60);
+  assist.tick(70);
+  assert.equal(assist.status, "路线已完成");
+  assert.equal(assist.run, null);
+});
+
+test("capture stops after the player's confirmed result and refuses full slots", () => {
+  const { assist, state } = harness();
+  assist.profile.mode = "capture";
+  assist.profile.name = "目标宠";
+  state.slots = false;
+  assert.throws(() => assist.start(0), /宠物栏已满/);
+  state.slots = true;
+  assist.start(0);
+  assist.battleStarted();
+  assist.battleTurn([{ kind: "capture", actor: 1, ok: true }], 0);
+  assert.equal(assist.run.caught, false);
+  assist.battleTurn([{ kind: "capture", ok: true }], 0);
+  assist.battleEnded("escape");
+  assert.equal(assist.status, "已捕获 目标宠");
+});
+
+test("route can confirm a native teleport within the same numbered map", () => {
+  const { assist, field } = harness();
+  field.plainWalkable = () => false;
+  assist.profile.mode = "route";
+  assist.profile.route = "chmap 5 5\nwaitmap 1\nend";
+  assist.start(0);
+  assert.deepEqual(field.target, [5, 5]);
+  field.target = null;
+  assist.floorEntered();
+  assist.tick(10);
+  assist.tick(20);
+  assist.tick(30);
+  assert.equal(assist.status, "路线已完成");
+});
+
+const fighter = (slot, name, hp = 100, props = {}) => ({
+  slot, name, hp, maxHp: 100, mp: 50, level: 1, status: 0, ...props,
+});
+const settings = {
+  healAt: 30, escape: false, magic: true, capture: false,
+  first: { kind: "auto" }, then: { kind: "auto" },
+  petFirst: { kind: "auto" }, petThen: { kind: "auto" },
+};
+const attack = { id: 1, slot: 0, field: 0, func: "PETSKILL_NormalAttack", target: 1 };
+const mercy = { id: 3, slot: 2, field: 0, func: "PETSKILL_ShowMercy", target: 1 };
+const water = { id: 712, slot: 4, field: 1, func: "PETSKILL_SetMagicPet", target: 2, option: "3|600|HP", name: "T水灵滋润" };
+
+function round(assist, skill, overrides = {}, settingsOverrides = {}) {
+  return smartChoose({ ...settings, ...settingsOverrides }, {
+    me: 0, first: true, inv: [], myAtk: 50, noEscape: false, capturePlace: true,
+    captureSpace: true, assist,
+    fighters: new Map([fighter(0, "人物"), fighter(5, "战宠"), fighter(15, "目标宠", 70), fighter(16, "路过怪", 90)]
+      .map((f) => [f.slot, f])),
+    pet: { name: "战宠", atk: 50, skills: [attack, skill] },
+    mem: { get: (_k, v) => v, threat: (_k, v) => v },
+    ...overrides,
+  });
+}
+
+test("automatic escape applies only to ordinary wild battles or a scripted approach", () => {
+  const { assist } = harness();
+  const wild = { wild: true };
+  assist.policy.autoFlee = true;
+  assert.equal(round(assist.battleOptions(wild), attack).kind, "escape");
+  for (const flag of ["event", "watch", "pvp"]) {
+    assert.notEqual(round(assist.battleOptions({ ...wild, [flag]: true }), attack).kind, "escape");
+  }
+  assist.serverTask = { state: "running" };
+  assert.equal(round(assist.battleOptions({ ...wild, assistEscape: true }), attack).kind, "escape");
+  const training = assist.battleOptions({ ...wild, assistTraining: true });
+  assert.equal(training.train, true);
+  assert.notEqual(round(training, attack).kind, "escape");
+  assert.notEqual(round({ flee: true }, attack, { noEscape: true }).kind, "escape");
+});
+
+test("people and pets follow the same enemy order by default, even when one hit could kill", () => {
+  const result = round(null, attack, { myAtk: 500 });
+  assert.equal(result.kind, "attack");
+  assert.equal(result.target, 15);
+  assert.deepEqual(result.pet, [0, 15]);
+});
+
+test("different party members choose the same focus with different damage estimates", () => {
+  const combatants = [
+    fighter(0, "队长"), fighter(1, "队员"), fighter(5, "队长宠物"), fighter(6, "队员宠物"),
+    fighter(10, "残血后排", 1), fighter(15, "前排一", 95), fighter(16, "前排二", 85),
+  ];
+  const group = new Map(combatants.map((f) => [f.slot, f]));
+  for (const [me, myAtk] of [[0, 5], [1, 1000]]) {
+    const result = round(null, attack, { me, myAtk, fighters: group });
+    assert.equal(result.target, 16);
+    assert.deepEqual(result.pet, [0, 16]);
+  }
+});
+
+test("collective targeting respects explicit guard choices and ignores expired targets", () => {
+  const guard = { kind: "guard", target: "auto" };
+  const petGuard = { id: 2, slot: 3, field: 0, func: "PETSKILL_NormalGuard", target: 0 };
+  const result = round(null, petGuard, {}, { first: guard, petFirst: guard });
+  assert.equal(result.kind, "guard");
+  assert.deepEqual(result.pet, [3, 5]);
+  const fighters = new Map([fighter(0, "人物"), fighter(5, "宠物"), fighter(15, "前排", 0), fighter(10, "后排")]
+    .map((f) => [f.slot, f]));
+  const fallback = round(null, attack, { fighters });
+  assert.equal(fallback.kind, "attack");
+  assert.equal(fallback.target, 10);
+});
+
+test("targeted capture softens safely and avoids impossible or unrelated catches", () => {
+  const capture = { name: "目标宠", level: 1, hp: 45, attempts: 0 };
+  let result = round({ capture }, mercy);
+  assert.equal(result.kind, "guard");
+  assert.deepEqual(result.pet, [2, 15]);
+  result = round({ capture: { ...capture, hp: 100 } }, mercy);
+  assert.equal(result.kind, "capture");
+  assert.equal(result.target, 15);
+  assert.equal(round({ capture: { ...capture, attempts: 8 } }, mercy).kind, "escape");
+  assert.equal(round({ capture: { ...capture, name: "别的宠物" } }, mercy).kind, "escape");
+  assert.equal(round({ caught: true }, mercy).kind, "escape");
+  const fighters = new Map([fighter(0, "人物"), fighter(5, "战宠"), fighter(15, "目标宠", 70, { captureDenied: true })]
+    .map((f) => [f.slot, f]));
+  assert.equal(round({ capture }, mercy, { fighters }).kind, "escape");
+});
+
+test("the catalog capture protects its target and leaves after the native catch", () => {
+  const { assist } = harness();
+  const wild = { wild: true, assistCapture: "目标宠", fighters: [
+    fighter(15, "目标宠", 70), fighter(16, "路过怪", 90),
+  ] };
+  assist.serverTask = { id: "capture:191", state: "running" };
+  assist.battleStarted(wild, false);
+  const pet = { name: "战宠", loyalty: 100, atk: 50, skills: [attack, mercy] };
+  const mixed = round(assist.battleOptions(wild), mercy, { pet });
+  assert.equal(mixed.target, 16);
+  assert.deepEqual(mixed.pet, [0, 16]);
+  const onlyBaby = new Map([fighter(0, "人物"), fighter(5, "战宠"), fighter(15, "目标宠", 70)]
+    .map(f => [f.slot, f]));
+  const preparing = round(assist.battleOptions(wild), mercy, { pet, fighters: onlyBaby });
+  assert.equal(preparing.kind, "guard");
+  assert.deepEqual(preparing.pet, [2, 15]);
+  assist.battleTurn([{ kind: "capture", target: 16, ok: true }], 0);
+  assert.equal(assist.battleOptions(wild).capture.attempts, 0);
+  assist.battleTurn([{ kind: "capture", target: 15, ok: false }], 0);
+  assert.equal(assist.battleOptions(wild).capture.attempts, 1);
+  assist.battleTurn([{ kind: "capture", target: 15, ok: true }], 0);
+  assert.equal(round(assist.battleOptions(wild), mercy).kind, "escape");
+  assist.battleEnded("escape");
+  assist.battleStarted({ wild: true }, false);
+  assert.equal(assist.battleOptions({ wild: true }).capture, null);
+});
+
+test("legacy capture respects pet slots and overrides a fixed damaging pet action", () => {
+  const petFirst = { kind: "attack", target: "enemy" };
+  assert.notEqual(round(null, mercy, { captureSpace: false }, { capture: true }).kind, "capture");
+  const result = round(null, mercy, {}, { capture: true, petFirst });
+  assert.equal(result.kind, "capture");
+  assert.deepEqual(result.pet, [2, 15]);
+});
+
+test("water healing preempts fixed pet attacks, capture and combo without wasting player medicine", () => {
+  const fighters = new Map([fighter(0, "人物", 25), fighter(5, "战宠"), fighter(15, "目标宠", 90)]
+    .map((f) => [f.slot, f]));
+  const pet = { name: "战宠", loyalty: 100, atk: 50, skills: [attack, mercy, water] };
+  const medicine = { slot: 9, field: 0, target: 1, battleRecovery: "hp", battleRecoveryAmount: 100, name: "回复药" };
+  const context = { fighters, pet, inv: [medicine] };
+  const fixedPet = { petFirst: { kind: "attack", target: "enemy" } };
+  const capture = { name: "目标宠", level: 1, hp: 100, attempts: 0 };
+  const capturing = round({ capture }, mercy, context, fixedPet);
+  assert.equal(capturing.kind, "capture");
+  assert.deepEqual(capturing.pet, [4, 5]);
+  assert.equal(capturing.petLabel, water.name);
+  const first = round(null, mercy, context, fixedPet);
+  assert.equal(first.kind, "guard");
+  assert.equal(first.heldForPetHeal, true);
+  assert.deepEqual(first.pet, [4, 5]);
+  const later = round(null, mercy, { ...context, heldForPetHeal: true }, fixedPet);
+  assert.equal(later.kind, "attack");
+  assert.deepEqual(later.pet, [4, 5]);
+  fighters.get(5).status = 10;
+  const silenced = round(null, mercy, context);
+  assert.equal(silenced.kind, "item");
+  assert.equal(silenced.item, medicine.slot);
+  assert.notEqual(silenced.pet[0], 4);
+});
+
+test("healing uses affordable spirits and actual battle item effects with legal targets", () => {
+  const fighters = new Map([fighter(0, "人物", 25, { mp: 8 }), fighter(5, "战宠", 25), fighter(15, "敌人")]
+    .map((f) => [f.slot, f]));
+  const spirit = { slot: 2, magic: "滋润的精灵", magicFunc: "MAGIC_OtherRecovery",
+    magicTarget: 2, magicField: 0, magicOption: "100", magicMp: 10 };
+  const mapItem = { slot: 9, field: 2, target: 1, battleRecovery: "hp", battleRecoveryAmount: 75, name: "地图用药" };
+  const valid = { slot: 10, field: 0, target: 2, battleRecovery: "hp", battleRecoveryAmount: 90, name: "无回复字样" };
+  const mana = { slot: 11, field: 0, target: 0, battleRecovery: "mp", battleRecoveryAmount: 1, name: "补气道具" };
+  const falseMedicine = { slot: 12, field: 0, target: 1, memo: "回复耐久力 300", name: "误导说明" };
+  let result = round(null, attack, { fighters, inv: [spirit, mapItem, valid, falseMedicine] });
+  assert.deepEqual([result.kind, result.item, result.target], ["item", 10, 20]);
+  fighters.get(0).mp = 10;
+  result = round(null, attack, { fighters, inv: [spirit] });
+  assert.deepEqual([result.kind, result.item, result.target], ["magic", 2, 20]);
+  fighters.get(0).mp = 8;
+  result = round(null, attack, { fighters, inv: [spirit, mana] });
+  assert.deepEqual([result.kind, result.item, result.target], ["item", 11, 0]);
+});
+
+test("water breathing item use requires the recovery switch and its own option", () => {
+  const { assist } = harness();
+  const configs = [];
+  assist.host.configure = config => configs.push(config);
+  assist.key = "water-assist-fixture";
+  assist.policy.waterBreath = true;
+  assist.syncPolicy();
+  assert.equal(configs.at(-1).waterBreath, false);
+  assist.policy.recovery = true;
+  assist.syncPolicy();
+  assert.equal(configs.at(-1).waterBreath, true);
+  assist.policy.waterBreath = false;
+  assist.syncPolicy();
+  assert.equal(configs.at(-1).waterBreath, false);
+});

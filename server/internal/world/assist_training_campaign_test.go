@@ -1,0 +1,684 @@
+package world
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"sa/server/internal/battle"
+	"sa/server/internal/data"
+	"sa/server/internal/proto"
+	"sa/server/internal/store"
+)
+
+func trainingCampaignTestWorld(t *testing.T) (*World, store.Store, *data.Game) {
+	t.Helper()
+	base, pack := os.Getenv("STONEAGE_TEST_DATA"), os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
+	if base == "" || pack == "" {
+		t.Skip("set original and fishing area data directories")
+	}
+	game, err := data.Load(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := game.ApplyFishingArea(pack); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "training.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := New(game, db, slog.New(slog.NewTextHandler(io.Discard, nil)), 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); w.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-done; db.Close() })
+	return w, db, game
+}
+
+func TestTrainingCampaignAdvancesFromFishingRecordPoint(t *testing.T) {
+	w, db, game := trainingCampaignTestWorld(t)
+	record := data.Hometowns[1]
+	c := newChar(t, db, "campaign-player", record.Floor, record.X, record.Y)
+	c.Hometown, c.Elder, c.Level = 1, -1, 1
+	// Isolate routing and XP thresholds from high-level encounter difficulty.
+	c.Vital, c.Str, c.Tgh, c.Dex = 5000, 5000, 5000, 5000
+	client := &fakeClient{}
+	w.Enter(c, client)
+	id := int(c.ID)
+	w.Do(func() {
+		w.players[id].noenemy = 1
+	})
+	w.AssistCatalog(id)
+	catalog, ok := find[*proto.AssistCatalog](client.take())
+	available := false
+	if ok {
+		for _, script := range catalog.Scripts {
+			available = available || (script.ID == trainingCampaignID && script.Reason == "")
+		}
+	}
+	if !available {
+		t.Fatal("training campaign is unavailable from the fishing record point")
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: trainingCampaignID, Action: "start"})
+	w.Do(func() {
+		e := w.players[id]
+		now, clock := w.now(), w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		step := func() {
+			now = now.Add(time.Second)
+			w.tickPlayerAssistTasks()
+		}
+		arrive := func(floor, area int) bool {
+			for range 240 {
+				if e.assistTask == nil || e.assistTask.state != "running" {
+					break
+				}
+				if e.floor == floor && e.assistTask.training.area == area {
+					return true
+				}
+				step()
+			}
+			if e.assistTask != nil {
+				t.Errorf("expected map %d, reached %d (%d,%d): %s", floor, e.floor, e.x, e.y, e.assistTask.detail)
+			} else {
+				t.Errorf("campaign ended before reaching map %d", floor)
+			}
+			return false
+		}
+		stages := []struct{ level, floor, area int }{
+			{1, 100, 28}, {4, 100, 26}, {8, 11001, 232}, {16, 10001, 72}, {25, 10006, 78},
+			{34, 31401, 337}, {38, 300, 306}, {46, 300, 478}, {51, 817, 1025},
+			{58, 703, 835}, {76, 60300, 847}, {90, 60059, 969}, {97, 7402, 855}, {114, 60049, 878},
+			{126, 60050, 879}, {131, 60051, 880},
+		}
+		wins, visited, dryWins := 0, 0, 0
+		for e.char.Level < 140 {
+			level := e.char.Level
+			index := 0
+			for index < len(stages)-1 && level >= stages[index+1].level {
+				index++
+			}
+			stage := stages[index]
+			if !arrive(stage.floor, stage.area) {
+				return
+			}
+			visited |= 1 << index
+			// Use the native XP table and kill settlement for each observed level-up.
+			e.char.Exp = game.Battle.NextLevelExp(level) - 1
+			e.noenemy = 0
+			for range 5 {
+				if e.fight != nil {
+					break
+				}
+				now = now.Add(11 * time.Second)
+				w.tickPlayerAssistTasks()
+			}
+			if e.fight == nil || e.fight.room.practiceArea.Index != stage.area {
+				t.Errorf("level %d did not initiate an encounter in %d", level, stage.area)
+				return
+			}
+			for range 32 {
+				ft := e.fight
+				if ft == nil {
+					break
+				}
+				for _, enemy := range ft.b.F {
+					if enemy != nil && enemy.Enemy() && enemy.Alive() {
+						ft.cmd = &battle.Command{Kind: battle.Attack, Target: enemy.Slot}
+						w.tryResolve(ft.room)
+						break
+					}
+				}
+			}
+			result, ok := find[*proto.BattleEnd](client.take())
+			if !ok || result.Result != "win" {
+				t.Errorf("level %d did not advance via native battle settlement: %+v", level, result)
+				return
+			}
+			wins++
+			if result.Exp == 0 || e.char.Level <= level {
+				dryWins++
+				if dryWins >= 4 {
+					t.Errorf("level %d did not advance after four native wins in encounter %d", level, stage.area)
+					return
+				}
+			} else {
+				dryWins = 0
+			}
+			// Keep the travel and XP boundaries independent of accumulated damage.
+			e.char.HP = -1
+			e.noenemy = 1
+			step()
+		}
+		if visited != (1<<len(stages))-1 {
+			t.Errorf("campaign skipped a planned no-adult-rite training band: %b", visited)
+		}
+		if e.assistTask != nil {
+			t.Error("campaign continued after reaching level 140")
+		}
+		t.Logf("settled %d native wins across %d training bands to level %d", wins, len(stages), e.char.Level)
+	})
+}
+
+func TestResidentTrainingTransportSavesAbuTravel(t *testing.T) {
+	w, _, game := trainingCampaignTestWorld(t)
+	w.Do(func() {
+		w.rnd = rand.New(rand.NewPCG(61, 13))
+		if err := w.LoadAIActors(t.Context(), 1, 3); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		now, clock := w.now(), w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		replay := func(index int, takeTransport bool) (int, *entity) {
+			profile := w.aiActors.profiles[aiCompanionProfiles+index]
+			e := w.placeAIActor(profile, fishingVillage, 61, 56)
+			if e == nil {
+				t.Error("could not place the resident in the fishing village")
+				return 0, nil
+			}
+			r := profile.resident
+			r.circuit, r.doorOffset, r.resupplied = &fishingCircuit, 0, true
+			e.char.Level, e.char.HP, e.char.Gold, e.noenemy = 22, -1, 3000, 1
+			for tick := 1; tick <= 1200; tick++ {
+				now = now.Add(time.Second)
+				e.stepTokens = 2
+				profile.pacedStep, profile.nextStep = now.Add(residentStepGap), now.Add(residentStepGap)
+				if !takeTransport && e.floor == fishingVillage {
+					w.walkAIResident(e, fishingCircuit.leaveVillage[0])
+				} else {
+					w.travelAIResident(e)
+				}
+				area := game.Battle.AreaAt(e.floor, e.x, e.y)
+				if area != nil && e.floor == 10001 && area.Index == 72 {
+					return tick, e
+				}
+			}
+			t.Errorf("resident did not reach Abu with transport=%t: %d (%d,%d), %s", takeTransport, e.floor, e.x, e.y, profile.goal)
+			return 0, e
+		}
+		walkTicks, _ := replay(0, false)
+		travelTicks, resident := replay(1, true)
+		if walkTicks == 0 || travelTicks == 0 || travelTicks >= walkTicks || resident.char.Gold != 3000 ||
+			resident.aiActor.goal != "搭乘练级传送前往阿布洞窟一楼" {
+			t.Errorf("expected the shared teleport to save travel without charging: ordinary %d ticks, teleport %d ticks", walkTicks, travelTicks)
+			return
+		}
+		t.Logf("ordinary travel %d ticks, shared NPC %d ticks, saved %d ticks", walkTicks, travelTicks, walkTicks-travelTicks)
+		// Travel was tested with the original loadout. Give the settlement
+		// check a consistent solo fighter independent of starter pet rolls.
+		resident.pets.Pets = [PetSlots]*Pet{}
+		resident.pets.Battle, resident.pets.Ride = -1, -1
+		resident.char.Vital, resident.char.Str, resident.char.Tgh, resident.char.Dex = 70, 70, 60, 55
+		resident.char.HP, resident.noenemy = -1, 0
+		client := &fakeClient{}
+		resident.client = client
+		exp := resident.char.Exp
+		for range 100 {
+			if resident.fight != nil {
+				break
+			}
+			now = now.Add(time.Second)
+			resident.stepTokens = 2
+			w.travelAIResident(resident)
+		}
+		if resident.fight == nil || resident.fight.room.practiceArea.Index != 72 {
+			t.Error("the resident did not start a native Abu encounter after landing")
+			return
+		}
+		for range 48 {
+			if resident.fight == nil {
+				break
+			}
+			w.aiBattleCommands(resident)
+			w.tryResolve(resident.fight.room)
+		}
+		result, settled := find[*proto.BattleEnd](client.take())
+		if resident.fight != nil || !settled || result.Result != "win" || result.Exp <= 0 || resident.char.Exp <= exp {
+			t.Errorf("the resident did not settle native training experience after taking the NPC: %+v", result)
+			return
+		}
+		t.Logf("resident settled %d character XP from the destination's native encounter", resident.char.Exp-exp)
+
+		profile := w.aiActors.profiles[aiCompanionProfiles+2]
+		farmer := w.placeAIActor(profile, fishingVillage, 61, 56)
+		if farmer == nil {
+			t.Error("could not place the experienced resident in the fishing village")
+			return
+		}
+		r := profile.resident
+		r.circuit, r.doorOffset, r.resupplied = &fishingCircuit, 0, true
+		r.intent.Goal = "train"
+		farmer.char.Level, farmer.char.HP, farmer.char.Charm, farmer.char.Gold, farmer.noenemy = 52, -1, 0, 3000, 1
+		for range 40 {
+			if farmer.floor != fishingVillage {
+				break
+			}
+			now = now.Add(time.Second)
+			farmer.stepTokens = 2
+			w.travelAIResident(farmer)
+		}
+		area := game.Battle.AreaAt(farmer.floor, farmer.x, farmer.y)
+		if area == nil || area.Index != 478 || r.nativeRouteID != "giiru-danna-training" || farmer.char.Gold != 3000 {
+			t.Errorf("experienced resident did not take the shared NPC to Danna and enter its native training route: %d (%d,%d), %s", farmer.floor, farmer.x, farmer.y, profile.goal)
+			return
+		}
+		w.travelAIResident(farmer)
+		if profile.goal != "train" || !r.training.assigned || r.training.area != 478 {
+			t.Errorf("resident did not start its usual training on arrival at Danna: %s", profile.goal)
+		} else {
+			t.Log("level 52 resident used the shared NPC to reach Danna and started the existing native training route")
+		}
+	})
+}
+
+func TestWaitingResidentUsesSharedTrainingStop(t *testing.T) {
+	w, _, game := trainingCampaignTestWorld(t)
+	w.Do(func() {
+		w.rnd = rand.New(rand.NewPCG(61, 13))
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		npc := w.fishingTrainingTransport()
+		if npc == nil {
+			t.Fatal("missing native training NPC")
+		}
+		clock := w.now
+		now := clock()
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		profile := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(profile, fishingVillage, 61, 56)
+		e.char.Hometown, e.char.Elder, e.char.Level, e.char.HP, e.char.Gold = 1, -1, 78, -1, 3000
+		e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 500, 500, 500, 500
+		r := profile.resident
+		r.circuit, r.doorOffset = &fishingCircuit, 0
+		r.training.gateLayover = true
+		r.training.gateRest = aiWaypoint{x: e.x, y: e.y}
+		r.training.known = make(map[int]residentTrainingSample)
+		const encounter = 847
+		for _, area := range game.Battle.Areas {
+			if area.Index != encounter {
+				r.training.known[area.Index] = residentTrainingSample{UnsafeUntil: now.Add(time.Hour), UnsafeLevel: e.char.Level, UnsafeParty: 1}
+			}
+		}
+		r.training.known[encounter] = residentTrainingSample{UnsafeUntil: now.Add(time.Hour), UnsafeLevel: e.char.Level, UnsafeParty: 1}
+		if _, ok := w.residentTrainingTransportFallback(e); ok {
+			t.Fatal("a documented dangerous stop was selected")
+		}
+		delete(r.training.known, encounter)
+		e.char.Level = 75
+		if stop, ok := w.residentTrainingTransportFallback(e); ok && stop.encounter == encounter {
+			t.Fatal("an under-level resident was sent to the Monda stop")
+		}
+		e.char.Level = 78
+		w.stepResidentGateLayover(e)
+		if e.floor != fishingVillage || r.training.gateTransport.floor != 0 {
+			t.Fatal("a new wait diverted directly to the fallback transport")
+		}
+		clear(e.inv[:])
+		e.inv[data.EquipSlots] = w.newItem(game.Items[2517])
+		for range 4 {
+			now = now.Add(45 * time.Second)
+			w.stepResidentGateLayover(e)
+			if e.floor != fishingVillage || r.training.gateTransport.floor != 0 {
+				t.Fatal("a resident carrying return-restricted items used the training transport")
+			}
+		}
+		clear(e.inv[:])
+		now = now.Add(45 * time.Second)
+		for range 70 {
+			if e.floor != fishingVillage {
+				break
+			}
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			profile.pacedStep, profile.nextStep = now.Add(residentStepGap), now.Add(residentStepGap)
+			w.stepResidentGateLayover(e)
+		}
+		if e.floor != 60300 || r.training.gateLayover || e.char.Gold != 3000 {
+			t.Fatalf("waiting resident did not take the native Monda stop, floor %d, goal %q", e.floor, profile.goal)
+		}
+		before := e.char.Exp
+		for range 240 {
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			profile.pacedStep, profile.nextStep = now.Add(residentStepGap), now.Add(residentStepGap)
+			if e.fight != nil {
+				w.aiBattleCommands(e)
+				w.tryResolve(e.fight.room)
+			} else if e.char.Exp > before || e.char.Level > 78 {
+				return
+			} else {
+				w.travelAIResident(e)
+			}
+		}
+		t.Fatalf("resident did not settle experience at the shared training stop: floor=%d goal=%q assigned=%t",
+			e.floor, profile.goal, r.training.assigned)
+	})
+}
+
+func TestResidentSharedTrainingStopKeepsNativeDestinationRequirements(t *testing.T) {
+	w, _, _ := trainingCampaignTestWorld(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], fishingVillage, 61, 56)
+		e.char.Level, e.char.Charm, e.char.HP = 55, 100, -1
+		clear(e.inv[:])
+		index := slices.IndexFunc(trainingTransportStops, func(stop trainingTransportStop) bool { return stop.encounter == 1025 })
+		if index < 0 {
+			t.Fatal("missing the shared sea reef stop")
+		}
+		stop, available := w.trainingTransportLanding(trainingTransportStops[index])
+		if !available || w.trainingTransportBlock(e, stop) != "" {
+			t.Fatal("the native NPC must offer this stop before the resident route level")
+		}
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.VariableAI = 50, 10000
+		pet.HP = w.petMaxHP(pet)
+		if _, ok := w.residentTrainingFallbackLanding(e, stop); ok {
+			t.Fatal("NPC access bypassed the resident route level")
+		}
+		e.char.Level = 56
+		if _, ok := w.residentTrainingFallbackLanding(e, stop); ok {
+			t.Fatal("NPC access bypassed the route's battle pet requirement")
+		}
+		pet.Level, pet.VariableAI = 51, -3500
+		if _, ok := w.residentTrainingFallbackLanding(e, stop); ok {
+			t.Fatal("NPC access bypassed the route's battle pet loyalty requirement")
+		}
+		pet.VariableAI, pet.HP = 10000, w.petMaxHP(pet)
+		if _, ok := w.residentTrainingFallbackLanding(e, stop); !ok {
+			t.Fatal("a resident who meets the original requirements could not use the alternate access")
+		}
+	})
+}
+
+func TestResidentUsesTrainingTransportForKutaiLeveling(t *testing.T) {
+	w, _, game := trainingCampaignTestWorld(t)
+	w.Do(func() {
+		for _, dungeon := range residentKutaiTrainingDungeons {
+			warp, ok := game.WarpAt(dungeon.floor, dungeon.exit.x, dungeon.exit.y)
+			if !ok || warp.Free != "" || warp.ToFloor != dungeon.exit.exitFloor {
+				t.Errorf("%s retreat does not use its native stair: %+v", dungeon.name, warp)
+			}
+		}
+		w.rnd = rand.New(rand.NewPCG(731, 19))
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		profile := w.aiActors.profiles[aiCompanionProfiles]
+		resident := w.placeAIActor(profile, fishingVillage, 61, 56)
+		if resident == nil {
+			t.Fatal("could not place the resident in the fishing village")
+		}
+		profile.resident.circuit, profile.resident.doorOffset, profile.resident.resupplied = &fishingCircuit, 0, true
+		resident.char.Level, resident.char.HP, resident.char.Gold, resident.noenemy = 126, -1, 3000, 1
+		var now time.Time
+		if w.now != nil {
+			now = w.now()
+		}
+		clock := w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		for tick := 0; tick < 240; tick++ {
+			now = now.Add(time.Second)
+			resident.stepTokens = 2
+			profile.pacedStep, profile.nextStep = now.Add(residentStepGap), now.Add(residentStepGap)
+			if resident.floor == 60050 {
+				break
+			}
+			w.takeResidentNativeTrainingTransport(resident)
+		}
+		area := game.Battle.AreaAt(resident.floor, resident.x, resident.y)
+		if resident.floor != 60050 || area == nil || area.Index != 879 || resident.char.Gold != 3000 ||
+			resident.aiActor.goal != "搭乘练级传送前往库塔伊洞窟二楼雷龙区" || residentDungeonAt(resident.floor) != &residentKutaiTrainingDungeons[1] {
+			t.Errorf("resident did not use the safe second-floor transfer: floor=%d area=%v gold=%d goal=%q",
+				resident.floor, area, resident.char.Gold, resident.aiActor.goal)
+		}
+	})
+}
+
+func TestTrainingCampaignPausesForNativeRecallRestriction(t *testing.T) {
+	w, db, game := trainingCampaignTestWorld(t)
+	c := newChar(t, db, "training-recall-test", 100, 459, 490)
+	c.Hometown, c.Elder, c.Level = 1, -1, 8
+	w.Enter(c, &fakeClient{})
+	id := int(c.ID)
+	w.Do(func() {
+		e := w.players[id]
+		e.inv[data.EquipSlots] = w.newItem(game.Items[2517])
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: trainingCampaignID, Action: "start"})
+	w.Do(func() {
+		e := w.players[id]
+		w.tickPlayerAssistTasks()
+		if e.assistTask == nil || e.assistTask.state != "paused" || e.floor != 100 || !w.hasItem(e, 2517) {
+			t.Error("the training campaign disregarded a native recall restriction")
+		}
+		e.inv[data.EquipSlots] = nil
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume"})
+	w.Do(func() {
+		e := w.players[id]
+		w.tickPlayerAssistTasks()
+		if e.assistTask == nil || e.assistTask.state != "running" || e.floor != fishingElderHouse {
+			t.Error("the campaign did not resume through the native record point")
+		}
+	})
+}
+
+func TestTrainingCampaignClearsNativeProtectionAndEarnsEarlyLevels(t *testing.T) {
+	w, db, game := trainingCampaignTestWorld(t)
+	c := newChar(t, db, "campaign-natural-xp", 100, 145, 632)
+	c.Hometown, c.Elder, c.Level = 1, -1, 1
+	c.Vital, c.Str, c.Tgh, c.Dex = 100, 100, 100, 80
+	w.Enter(c, &fakeClient{})
+	id := int(c.ID)
+	w.Do(func() {
+		e := w.players[id]
+		e.noenemy, e.char.HP = 80, -1
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: trainingCampaignID, Action: "start"})
+	w.Do(func() {
+		e := w.players[id]
+		now, clock := w.now(), w.now
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		for range 3 {
+			now = now.Add(11 * time.Second)
+			w.tickPlayerAssistTasks()
+		}
+		if e.fight != nil || e.assistTask == nil || e.assistTask.state != "running" ||
+			!strings.Contains(e.assistTask.detail, "驱魔") || e.char.Exp != 0 {
+			t.Error("native encounter protection should keep the script waiting with a visible reason")
+			return
+		}
+		e.noenemy = 0
+		visited := map[int]bool{}
+		wins := 0
+		var last *fight
+		for range 16000 {
+			now = now.Add(time.Second)
+			if e.assistTask == nil || e.assistTask.state != "running" {
+				break
+			}
+			if f := e.fight; f != nil {
+				if f != last {
+					last, wins = f, wins+1
+				}
+				for _, foe := range f.b.F[battle.SideOffset:] {
+					if foe.Alive() {
+						f.cmd = &battle.Command{Kind: battle.Attack, Target: foe.Slot}
+						w.tryResolve(f.room)
+						break
+					}
+				}
+				continue
+			}
+			w.tickPlayerAssistTasks()
+			if area := game.Battle.AreaAt(e.floor, e.x, e.y); area != nil {
+				visited[area.Index] = true
+			}
+			if e.char.Level >= 8 && visited[232] {
+				break
+			}
+		}
+		if e.char.Level < 8 || !visited[28] || !visited[26] || !visited[232] || wins == 0 {
+			t.Errorf("expected real XP from level 1 through three bands, got level %d, areas %v, %d battles",
+				e.char.Level, visited, wins)
+		} else {
+			t.Logf("earned level %d starting from level 1 and zero XP in %d native battles", e.char.Level, wins)
+		}
+	})
+}
+
+func TestTrainingCampaignChecksMountedPetHealth(t *testing.T) {
+	w, db, game := trainingCampaignTestWorld(t)
+	c := newChar(t, db, "campaign-mount-health", 10001, 34, 17)
+	c.Hometown, c.Elder, c.Level, c.Charm = 1, -1, 20, 100
+	w.Enter(c, &fakeClient{})
+	id := int(c.ID)
+	slot := givePet(t, w, id, petByTemp(t, game, 193), 1)
+	w.Do(func() {
+		w.players[id].pets.Pets[slot].VariableAI = 10000
+	})
+	w.PetRide(id, slot)
+	w.Do(func() {
+		e := w.players[id]
+		if e.pets.Ride != slot {
+			t.Error("fixture could not mount the tiger through the native command")
+			return
+		}
+		e.char.HP, e.pets.Pets[slot].HP = -1, 1
+	})
+	if t.Failed() {
+		return
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: trainingCampaignID, Action: "start"})
+	w.Do(func() {
+		e := w.players[id]
+		w.tickPlayerAssistTasks()
+		if e.fight != nil || e.assistTask == nil || e.assistTask.state != "paused" ||
+			!strings.Contains(e.assistTask.detail, "乘骑") {
+			t.Error("the script should pause instead of ignoring the injured mount")
+		}
+	})
+	w.PetRide(id, -1)
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: trainingCampaignID, Action: "resume"})
+	w.Do(func() {
+		e := w.players[id]
+		w.tickPlayerAssistTasks()
+		if e.assistTask == nil || e.assistTask.state != "running" || e.assistTask.training.area != 72 {
+			t.Error("dismounting should allow the player to resume training in the native area")
+		}
+	})
+}
+
+func TestResidentChoosesTrainingAndContinuesAfterSettlement(t *testing.T) {
+	for _, intent := range []string{"train", "forage"} {
+		t.Run(intent, func(t *testing.T) { testResidentEarnsActivityXP(t, intent) })
+	}
+}
+
+func testResidentEarnsActivityXP(t *testing.T, intent string) {
+	t.Helper()
+	w, _, _ := trainingCampaignTestWorld(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingOutskirts, 118, 663)
+		if intent == "train" {
+			e.char.Gold = 4 * w.residentCashReserve(e)
+			e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 100, 100, 100, 100
+		}
+		e.char.HP = -1
+		p.resident.circuit = &fishingCircuit
+		p.resident.disposition = residentDisposition{}
+		now, clock := w.now(), w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		level, xp := e.char.Level, e.char.Exp
+		settlements := 0
+		for range 1200 {
+			now = now.Add(time.Second)
+			if e.fight != nil {
+				w.aiBattleCommands(e)
+				w.tryResolve(e.fight.room)
+				if e.fight == nil {
+					if p.resident.intent.Goal == intent && (e.char.Level > level || e.char.Exp > xp) {
+						settlements++
+						if settlements == 2 {
+							return
+						}
+					}
+					level, xp = e.char.Level, e.char.Exp
+				}
+				continue
+			}
+			e.stepTokens = 2
+			p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
+			w.stepAIResident(e)
+		}
+		t.Errorf("wanted=%q positive settlements=%d last intent=%q goal=%q floor=%d", intent, settlements, p.resident.intent.Goal, p.goal, e.floor)
+	})
+}
+
+func TestTrainingCampaignPausesAfterNativeDefeat(t *testing.T) {
+	w, db, game := trainingCampaignTestWorld(t)
+	c := newChar(t, db, "campaign-defeat", 60051, 1, 1)
+	c.Level, c.Hometown, c.Elder = 133, 1, -1
+	client := &fakeClient{}
+	w.Enter(c, client)
+	id := int(c.ID)
+	w.Do(func() {
+		e := w.players[id]
+		stop := w.trainingCampaignStop(e)
+		w.placeOnFloor(e, stop.floor, stop.x, stop.y, e.dir)
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: trainingCampaignID, Action: "start"})
+	w.Do(func() {
+		e := w.players[id]
+		area := game.Battle.AreaAt(e.floor, e.x, e.y)
+		if area == nil || area.Index != 880 || e.assistTask == nil {
+			t.Error("missing final training area or campaign")
+			return
+		}
+		w.startBattle(e, area)
+		if e.fight == nil {
+			t.Error("native training encounter did not start")
+			return
+		}
+		e.fight.b.F[e.fight.slot].HP = 0
+		w.endBattle(e.fight.room, 1)
+		w.tickPlayerAssistTasks()
+		if e.assistTask == nil || e.assistTask.state != "paused" || e.assistTask.training.wins != 0 || e.fight != nil {
+			t.Error("defeated campaign should remain paused with no wins")
+		}
+		result, ok := find[*proto.BattleEnd](client.take())
+		if !ok || result.Result != "lose" || result.Exp != 0 {
+			t.Errorf("unexpected defeat settlement: %+v", result)
+		}
+	})
+}

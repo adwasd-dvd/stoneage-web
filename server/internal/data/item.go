@@ -74,19 +74,29 @@ type ItemDef struct {
 	Field         int // 0 都能用、1 只在战斗、2 只在地图（ITEM_FIELDTYPE）
 	Target        int // 0 自己、1 其他人、2 我方全体、3 对方全体、4 全体（ITEM_TARGETTYPE）
 	Level         int
-	MaxPile       int // 堆叠上限（upinums）
-	Durability    int // damcrushe / maxdmce
-	AttackMin     int // 攻击次数
+	InitialPile   int  // 新建实例的数量（upinums）
+	CanPile       bool // 可堆叠（campile）
+	AttachPile    int  // 穿戴时增加人物堆叠上限（iapi）
+	Durability    int  // damcrushe / maxdmce
+	AttackMin     int  // 攻击次数
 	AttackMax     int
 	Mods          [ModCount][2]int // 各项加减的最小、最大值
+	HitBonus      int              // ITEM_HITRIGHT：固定额外命中
+	Parry         int              // ITEM_MODIFYARRANGE：固定格挡值（千分比）
+	OtherDamage   int              // ITEM_OTHERDAMAGE
+	OtherDefense  int              // ITEM_OTHERDEFC
+	SuitCode      int              // ITEM_SUITCODE
+	NeglectGuard  int              // ITEM_NEGLECTGUARD
 	Attrib        int              // 1..4 地水火风
 	AttribValue   int
 	MagicID       int       // 装备着就能用的咒术（magic.txt 编号，-1 没有）
 	MagicMP       int       // 用这个咒术要的 MP（magicusemp）
 	Resist        [6][2]int // 毒、麻、眠、石、醉、乱抗性
 	VanishDrop    bool
-	Uses          int // damagebreak：有次数的道具（ITEM_useWarpForNum）能用几次
-	DurInit       int // damagecrushe：产生时的耐久（Durability 是最大耐久 maxdamagecrushe）
+	BlocksWalk    bool // ITEM_ISOVERED explicitly set to false
+	UseAction     *int // ITEM_USEACTION; nil means there is no map action
+	Uses          int  // damagebreak：有次数的道具（ITEM_useWarpForNum）能用几次
+	DurInit       int  // damagecrushe：产生时的耐久（Durability 是最大耐久 maxdamagecrushe）
 	// 装备条件（_ITEMSET4_TXT 的 nestr / nedex / netra / neprof）：腕力、敏捷（原版内部值，点数 × 100）、转生次数、职业（_CHAR_PROFESSION）
 	NeedStr, NeedDex, NeedTrans, NeedProfession int
 	// 不能寄放（npc_poolitemshop.c：登出消失、丢弃消失、不能宠物邮寄的都不收）
@@ -126,30 +136,54 @@ func loadItemTable(path string) (map[int]*ItemDef, error) {
 		if len(c) < 94 {
 			continue
 		}
+		// Compact rows omit the ten _VERSION_GF fields after neguard.
+		// A batch of compact rows retains ten empty fields and a zero
+		// at the very end. Its useaction is still in column 78.
+		paddedCompact := len(c) == 105 && c[77] == "-1" && c[87] != "-1" &&
+			c[104] == "0" && strings.Join(c[94:104], "") == ""
+		tailOffset := 0
+		if len(c) < 104 || paddedCompact {
+			tailOffset = -10
+		}
 		v := func(col int) int { return num(c[col-1], 0) } // 栏位从 1 起，和 getStringFromIndexWithDelim 一致
+		tailFlag := func(col int) bool {
+			switch strings.ToLower(c[col+tailOffset-1]) {
+			case "1", "true", "on":
+				return true
+			default:
+				return false
+			}
+		}
 		pair := func(col int) [2]int {
 			a, b := v(col), v(col+1)
 			return [2]int{min(a, b), max(a, b)}
 		}
 		d := &ItemDef{Name: c[0], SecretName: c[1], Memo: c[2], Argument: c[3], UseFunc: c[10], AttachFunc: strings.TrimSpace(c[11]), DetachFunc: strings.TrimSpace(c[12]), DieRelifeFunc: strings.TrimSpace(c[15]),
 			ID: v(17), Image: v(18), Cost: v(19), Type: v(20), Field: v(21), Target: v(22), Level: v(23),
-			MaxPile: v(25), Durability: v(32), AttackMin: v(36), AttackMax: v(37),
-			Attrib: v(54), AttribValue: v(55), MagicID: num(c[55], -1), MagicMP: v(58), VanishDrop: v(90) == 1, Uses: v(24), DurInit: v(31),
-			DropAtLogout: v(89) == 1, CanPetMail: v(92) == 1,
+			InitialPile: v(25), CanPile: v(26) == 1, AttachPile: v(61), Durability: v(32), AttackMin: v(36), AttackMax: v(37),
+			OtherDamage: v(33), OtherDefense: v(34), SuitCode: v(35), NeglectGuard: v(63),
+			Attrib: v(54), AttribValue: v(55), MagicID: num(c[55], -1), MagicMP: v(58), Parry: v(59), HitBonus: v(62),
+			VanishDrop: tailFlag(90), Uses: v(24), DurInit: v(31),
+			DropAtLogout: tailFlag(89), CanPetMail: tailFlag(92),
 			NeedStr: v(27), NeedDex: v(28), NeedTrans: v(29), NeedProfession: v(30)}
 
 		for i := 0; i < 8; i++ { // 攻 防 敏 体 气 运 魅 回避：38..53
 			d.Mods[i] = pair(38 + i*2)
 		}
-		for i := 0; i < 6; i++ { // 毒 麻 眠 石 醉 乱：74..85
-			d.Resist[i] = pair(74 + i*2)
+		for i := range d.Resist {
+			d.Resist[i] = pair(74 + tailOffset + i*2)
 		}
-		d.Mods[ModCritical] = pair(86)
+		d.Mods[ModCritical] = pair(86 + tailOffset)
+		if action := v(88 + tailOffset); c[87+tailOffset] != "" && action >= 0 {
+			d.UseAction = &action
+		}
+		d.BlocksWalk = c[90+tailOffset] != "" && !tailFlag(91)
 		d.TypeCode, d.InlayCode = c[4], c[5]
-		d.CanMergeFrom, d.CanMergeTo = v(93) == 1, v(94) == 1
-		for i := 0; i < 5 && 95+i*2 < len(c); i++ { // 成分：95..104，名字与数值交替
-			if name := strings.TrimSpace(c[94+i*2]); name != "" {
-				d.Ings = append(d.Ings, Ingredient{name, v(96 + i*2)})
+		d.CanMergeFrom, d.CanMergeTo = tailFlag(93), tailFlag(94)
+		for i := 0; i < 5; i++ {
+			nameColumn := 95 + tailOffset + i*2
+			if name := strings.TrimSpace(c[nameColumn-1]); name != "" {
+				d.Ings = append(d.Ings, Ingredient{name, v(nameColumn + 1)})
 			}
 		}
 		if d.AttackMin == 0 {

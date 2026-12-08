@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
@@ -62,6 +63,7 @@ type entity struct {
 	name                 string
 	sprite               int
 	floor, x, y, dir     int
+	tileArrival          uint64
 	client               Client       // 玩家才有
 	party                *party       // 组队（party.go）
 	fs                   int          // FS 开关（fsParty 等）
@@ -78,9 +80,10 @@ type entity struct {
 	visible              map[int]bool // 玩家当前能看到的实体
 	stepTokens           float64
 	lastStep             time.Time
-	npc                  *data.NPC    // NPC 才有：对话行为与内容
-	follow               *entity      // 溜着的宠物（地上的 "pet" 物件，petfollow.go；CHAR_WORKPETFOLLOW）
-	evWarp               int          // 任务交换 NPC 的 NpcWarp 下一个位置的序号（CHAR_WORK_EVENTWARP，0 当 1）
+	npc                  *data.NPC // NPC 才有：对话行为与内容
+	follow               *entity   // 溜着的宠物（地上的 "pet" 物件，petfollow.go；CHAR_WORKPETFOLLOW）
+	evWarp               int       // 任务交换 NPC 的 NpcWarp 下一个位置的序号（CHAR_WORK_EVENTWARP，0 当 1）
+	professionEncounter  professionEncounterEffect
 	cep                  int          // 遇敌值（原版 CONNECT_get_CEP）
 	watch                *battleRoom  // 正在观战的那场（watch.go），不能走动
 	bus                  *bus         // 会走动的 NPC（bus.go）：巴士 / 飞机的路线与状态
@@ -109,13 +112,20 @@ type entity struct {
 	magic       *battle.MagicSkill // 魔法熟练度与抗魔（characters.magic）
 	noenemy     int                // 驱魔（ITEM_useNoenemy）：剩下的分钟数，> 0 不遇敌（原版记在连线上，不存档）
 	eqRand      int                // 月亮首饰 / 星星之守护的 eqrandenemy（noenemy.go），不存档
-	stay        bool               // 原地遇敌（ITEM_useEncounter / UseDeathCounter），走动或传送就取消
-	water       int                // 水中呼吸剩下的分钟数（鱼鳃草，CHAR_WORKSTATUSWATER，不存档）
-	lastMerge   int64              // 上次加工 / 料理的时间（CHAR_WORKLASTMERGETIME，unix 秒）
-	ground      *ground            // 地上的道具 / 石币 / 宠物才有（ground.go）
-	addExp      addExp             // 智慧之果（itemuse.go）
-	metamo      *metamoState       // 变身中（itemuse.go）
-	level       int                // 地上的宠物的等级（滑鼠停着时显示）
+	assist      fieldAssist
+	assistTask  *playerAssistTask
+	stay        bool         // 原地遇敌（ITEM_useEncounter / UseDeathCounter），走动或传送就取消
+	stayAt      time.Time    // 真人下次执行 CHAR_BattleStayLoop 的时间
+	water       int          // 水中呼吸剩下的分钟数（鱼鳃草，CHAR_WORKSTATUSWATER，不存档）
+	lastMerge   int64        // 上次加工 / 料理的时间（CHAR_WORKLASTMERGETIME，unix 秒）
+	ground      *ground      // 地上的道具 / 石币 / 宠物才有（ground.go）
+	addExp      addExp       // 智慧之果（itemuse.go）
+	metamo      *metamoState // 变身中（itemuse.go）
+	level       int          // 地上的宠物的等级（滑鼠停着时显示）
+
+	equipmentSuit   equipmentSuit // suit work values are refreshed by equipment callbacks
+	toxicated       bool          // GMSV connection state, cleared on relogin
+	toxicationTicks int
 }
 
 // hidden：按时间出现的人不在的时候（图号 9999）看不到。
@@ -129,11 +139,16 @@ func (e *entity) info() proto.ObjInfo {
 	}
 	return proto.ObjInfo{ID: e.id, Kind: e.kind, Name: e.name, Sprite: e.sprite, X: e.x, Y: e.y, Dir: e.dir, Level: level, Mind: e.mind,
 		Leader: m.Leader, Battle: m.Battle, Help: m.Help, Action: e.act - 1, Family: e.fm.Name, Trade: m.Trade, Vendor: m.Vendor,
-		Transport: e.bus != nil}
+		Transport: e.bus != nil, BlocksWalk: e.ground != nil && e.ground.blocksWalk}
 }
 
 type World struct {
-	RecordAIHistory bool // Record milestones for the running game server.
+	playerRoutes         aiRouteSearch
+	learnedRoutes        map[string]learnedAssistRoute
+	learnedJourneys      map[string]learnedAssistRoute
+	importedAssistRoutes map[string]residentTrainingDestination
+	assistPrograms       []*activities.Script
+	RecordAIHistory      bool // Record milestones for the running game server.
 
 	residentAngelReady bool
 	residentAngelNext  time.Time
@@ -162,6 +177,10 @@ type World struct {
 	groundSeq, ticks int
 	partyWarping     bool // 正在把队员跟着队长传送
 	battleSeq        int  // 战斗的编号（地图上的战斗记号 CG_VS_MARK 按它轮换）
+	tileArrivalSeq   uint64
+
+	blockingGround map[[3]int]int // floor, x, y → number of blocking items
+
 	// GMs 是 config.yaml 的 gms：这些账号（登录用的账号名，不分大小写）上线的角色是 GM，
 	// 有 GM 指令选单、能用 GM 指令（gm.go）；别的玩家收不到选单，送来的指令也不执行
 	GMs map[string]bool
@@ -304,6 +323,8 @@ func (w *World) Run(ctx context.Context) {
 			w.safe(w.tickBuses)
 		case <-actorTick.C:
 			w.safe(w.tickAIActors)
+			w.safe(w.tickPlayerAssistTasks)
+			w.safe(w.tickHumanStayEncounters)
 		case <-residentTicks:
 			if w.sharedResidentPace() {
 				w.safe(w.tickAIActors)
@@ -410,6 +431,11 @@ func (w *World) Enter(c store.Character, cl Client) {
 		}
 		e.inv = parseInventory(c.Items)
 		w.unequipProfession(e)
+		if migrateProfessionSkills(e) {
+			_, limit := w.maxHPMP(e)
+			e.char.MP = min(e.char.MP, limit)
+			w.saveProgress(e)
+		}
 
 		e.pets = parsePets(c.Pets)
 		e.magic = parseMagic(c.Magic)
@@ -421,9 +447,9 @@ func (w *World) Enter(c store.Character, cl Client) {
 		cl.Send(&proto.Self{ID: e.id, Name: e.name, Sprite: e.sprite})
 		w.famLogin(e) // ACFMCharLogin：F 状态、家族频道
 		cl.Send(&proto.Flags{Flags: e.fs})
+		w.loginAttach(e) // CHAR_login：装着的道具执行 attachfunc（太阳神 / 月亮首饰）
 		cl.Send(w.statusOf(e))
 		w.sendInventory(e)
-		w.loginAttach(e) // CHAR_login：装着的道具执行 attachfunc（太阳神 / 月亮首饰）
 		w.sendPets(e)
 		w.sendQuests(e)
 		w.placeOnFloor(e, c.Floor, c.X, c.Y, c.Dir)
@@ -501,12 +527,18 @@ func saDayOf(t int64) int64 {
 
 // Leave 让角色下线并存档。只有当前在线的正是这个连接时才生效：
 // 被顶号的旧连接断开时，不能把新连接的角色也带下线。
-func (w *World) Leave(charID int, cl Client) {
+// The returned channel closes after the logout writes have run in order.
+func (w *World) Leave(charID int, cl Client) <-chan struct{} {
+	saved := make(chan struct{})
 	w.Do(func() {
 		if e := w.players[charID]; e != nil && e.client == cl {
 			w.leave(e)
+			w.saves <- func() { close(saved) }
+		} else {
+			close(saved)
 		}
 	})
+	return saved
 }
 
 func (w *World) leave(e *entity) {
@@ -543,6 +575,7 @@ func (w *World) Move(charID, x, y, dir int) {
 		if e == nil {
 			return
 		}
+		w.pausePlayerAssistTask(e, "已由玩家接管移动")
 		w.movePlayer(e, x, y, dir)
 	})
 }
@@ -559,6 +592,10 @@ func (w *World) movePlayer(e *entity, x, y, dir int) {
 	if ok {
 		nx, ny = e.x+MOVE[dir][0], e.y+MOVE[dir][1]
 		ok = w.game.Tiles.Walkable(f, nx, ny)
+		if ok && w.blockedByGround(e.floor, nx, ny) {
+			e.dir = dir
+			ok = false
+		}
 	}
 	if !ok {
 		e.client.Send(&proto.PosCorrect{X: e.x, Y: e.y, Dir: e.dir})
@@ -574,17 +611,21 @@ func (w *World) movePlayer(e *entity, x, y, dir int) {
 	}
 	e.clearAction()
 	if warp, found := w.game.WarpAt(e.floor, nx, ny); found {
+		from := assistRoutePoint{e.floor, ox, oy}
 		fl, x, y := warp.ToFloor, warp.ToX, warp.ToY
 		if warp.Free != "" {
 			fl, x, y = w.freeWarpDest(e, warp)
 		}
 		w.placeOnFloor(e, fl, x, y, e.dir)
+		w.observeResidentAssistMove(e, from, assistRoutePoint{from.Floor, nx, ny}, warp.Free == "")
 		return
 	}
+	w.observeResidentAssistMove(e, assistRoutePoint{e.floor, ox, oy}, assistRoutePoint{e.floor, nx, ny}, true)
 	w.broadcastMove(e)
 	w.partyFollow(e, ox, oy)
-	w.petFollowStep(e) // 溜着的宠物跟上来
-	e.stay = false     // 走一步就不再原地遇敌（clearStayEncount）
+	w.petFollowStep(e)      // 溜着的宠物跟上来
+	w.clearStayEncounter(e) // 走一步就不再原地遇敌（clearStayEncount）
+	e.assist.stopStationary()
 	w.rollEncounter(e)
 }
 
@@ -800,6 +841,8 @@ func (w *World) talkNPC(p, n *entity) {
 		}
 		w.face(p, n)
 		w.itemChangeOpen(p, n)
+	case "TrainingTransport":
+		w.trainingTransportOpen(p, n)
 	case "Riderman":
 		if dist > 1 {
 			return
@@ -862,6 +905,11 @@ func (w *World) talkNPC(p, n *entity) {
 		if dist <= 2 {
 			w.face(p, n)
 			w.freePetSkillShopOpen(p, n)
+		}
+	case "welfare":
+		if dist <= 2 {
+			w.face(p, n)
+			w.professionShopOpen(p, n, 0)
 		}
 	case "Action":
 		if dist > 1 {
@@ -936,10 +984,11 @@ func (w *World) MapReq(charID, floor, x1, y1, x2, y2 int) {
 				walk[i] = '0'
 				if f.In(x, y) {
 					md.Tiles[i], md.Objs[i] = int(f.Tiles[y*f.W+x]), int(f.Objs[y*f.W+x])
-					if _, ok := w.game.WarpAt(floor, x, y); ok {
-						walk[i] = '2'
-					} else if w.game.Tiles.Walkable(f, x, y) {
+					if w.game.Tiles.Walkable(f, x, y) {
 						walk[i] = '1'
+						if _, ok := w.game.WarpAt(floor, x, y); ok {
+							walk[i] = '2'
+						}
 					}
 				}
 				i++
@@ -1121,6 +1170,10 @@ func (w *World) chatLocked(charID int, channel, text string, color, area int) {
 					w.petSkillShopOpen(e, o)
 				case o.npc.Function == "NPC_FreePetSkill" && !o.hidden():
 					w.freePetSkillShopOpen(e, o)
+				case o.npc.Function == "TrainingTransport" && strings.TrimSpace(text) == "送我练级":
+					w.trainingTransportOpen(e, o)
+				case o.npc.Function == "welfare" && !o.hidden():
+					w.professionShopOpen(e, o, 0)
 				case o.npc.Function == "Riderman" && !o.hidden():
 					w.ridermanTalk(e, o)
 				case o.npc.Function == "ExChangeMan" && strings.Contains(o.npc.Arg, "KeyWord"):
@@ -1242,12 +1295,22 @@ func (w *World) addToFloor(e *entity) {
 		w.floors[e.floor] = map[int]*entity{}
 	}
 	w.floors[e.floor][e.id] = e
+	w.markTileArrival(e)
+}
+
+// MAP_appendTailObj puts each entering player after the players already on the tile.
+func (w *World) markTileArrival(e *entity) {
+	if e.kind == "player" {
+		w.tileArrivalSeq++
+		e.tileArrival = w.tileArrivalSeq
+	}
 }
 
 // placeOnFloor 把玩家放到某楼层的某格（上线或传送），发 EnterFloor 并重建视野。
 func (w *World) placeOnFloor(e *entity, floor, x, y, dir int) {
 	w.stopWatch(e, true) // 被传送走就不看了
-	e.stay = false
+	w.clearStayEncounter(e)
+	e.assist.stopStationary()
 	e.clearAction()
 	w.cancelTrade(e)
 	w.vendorClear(e)
@@ -1273,6 +1336,7 @@ func (w *World) placeOnFloor(e *entity, floor, x, y, dir int) {
 	case e.isFollower() && !w.partyWarping:
 		w.leaveParty(e, true) // 队员自己被传走就离队（原版留在队伍里但跟不上）
 	}
+	w.useWaterBreathAssist(e)
 }
 
 // removeFromFloor 从当前楼层移除，并让看得到它的玩家删掉它。
@@ -1346,6 +1410,7 @@ func (w *World) broadcastPlayerLevel(e *entity) {
 
 // broadcastMove 在 e 走了一步之后：更新它自己的视野，并通知其他玩家（移动 / 出现 / 消失）。
 func (w *World) broadcastMove(e *entity) {
+	w.markTileArrival(e)
 	if e.client != nil { // 溜着的宠物没有自己的画面
 		w.refreshView(e)
 	}

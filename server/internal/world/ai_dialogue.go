@@ -72,6 +72,27 @@ type DialogueModel interface {
 	Reply(context.Context, string, string) (string, error)
 }
 
+// DialogueTokenUsage contains only token counts returned by the provider.
+type DialogueTokenUsage struct {
+	Input, Output uint64
+	Reported      bool
+}
+
+type dialogueTokenUsageKey struct{}
+
+// WithDialogueTokenUsage opts a single synchronous model request into metering.
+func WithDialogueTokenUsage(ctx context.Context) (context.Context, *DialogueTokenUsage) {
+	usage := new(DialogueTokenUsage)
+	return context.WithValue(ctx, dialogueTokenUsageKey{}, usage), usage
+}
+
+// ReportDialogueTokenUsage records provider usage when the caller collects it.
+func ReportDialogueTokenUsage(ctx context.Context, input, output uint64) {
+	if usage, ok := ctx.Value(dialogueTokenUsageKey{}).(*DialogueTokenUsage); ok {
+		*usage = DialogueTokenUsage{Input: input, Output: output, Reported: true}
+	}
+}
+
 // DecodeAIObject accepts a JSON object, optionally enclosed in a single JSON code fence.
 // Game rules still validate any proposed action.
 func DecodeAIObject(reply string, target any) error {

@@ -1,0 +1,126 @@
+package world
+
+import (
+	"fmt"
+	"strings"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/proto"
+)
+
+const (
+	caveCampaignID    = "quest:elemental-caves"
+	caveCampaignTitle = "四大精灵洞窟连做"
+)
+
+// The ASSA campaign calls the four cave scripts in this order. Each child is
+// also an independent resident activity with its own prerequisites and reward.
+var caveCampaignPlans = func() []activities.Plan {
+	var plans []activities.Plan
+	for _, id := range []string{"genou-cave", "ruri-cave", "shinku-cave", "hekisei-cave"} {
+		plan, ok := playerAssistPlan(playerQuestPrefix + id)
+		if !ok {
+			panic("missing cave campaign activity: " + id)
+		}
+		plans = append(plans, plan)
+	}
+	return plans
+}()
+
+func (w *World) nextCaveCampaignPlan(e *entity) (activities.Plan, bool) {
+	var next activities.Plan
+	for _, plan := range caveCampaignPlans {
+		if w.nativeActivityComplete(e, plan) {
+			continue
+		}
+		if e.eventNow(plan.Event) || plan.RepeatTripAfter > 0 && e.eventNow(plan.RepeatTripAfter) {
+			return plan, true
+		}
+		if next.ID == "" {
+			next = plan
+		}
+	}
+	return next, next.ID != ""
+}
+
+func (w *World) playerCaveCampaignEntry(e *entity) proto.AssistScript {
+	entry := proto.AssistScript{ID: caveCampaignID, Title: caveCampaignTitle, Category: "任务", Native: true,
+		Purpose: "按原生任务进度连做玄黄、琉璃、深红、碧青洞窟"}
+	var tickets []string
+	seen := make(map[int]bool)
+	addTicket := func(floor int) {
+		if floor != 0 && !seen[floor] {
+			seen[floor] = true
+			tickets = append(tickets, w.assistFloorName(floor))
+		}
+	}
+	for _, plan := range caveCampaignPlans {
+		label := plan.Title
+		if w.nativeActivityComplete(e, plan) {
+			label += "（已完成）"
+		} else {
+			addTicket(plan.StartFeather)
+			if plan.ID == "ruri-cave" {
+				addTicket(3400)
+			}
+			for _, floor := range plan.EntryFeathers {
+				addTicket(floor)
+			}
+		}
+		entry.Steps = append(entry.Steps, label)
+	}
+	plan, found := w.nextCaveCampaignPlan(e)
+	if !found {
+		entry.Reason = "这个角色已完成四座精灵洞窟"
+		return entry
+	}
+	step := w.playerCaveCampaignStep(e, plan)
+	entry.Ticket = "前往" + strings.Join(tickets, "、") + "的精灵羽毛（按任务进度使用）"
+	entry.Reason = step.Blocked
+	if step.Blocked == "" {
+		entry.Purpose = plan.Title + " · " + step.Task
+	}
+	return entry
+}
+
+func (w *World) playerCaveCampaignStep(e *entity, plan activities.Plan) activities.Step {
+	if e.party != nil {
+		return activities.Step{Blocked: "请单独行动后开始四大洞窟连做"}
+	}
+	if !e.eventDone(4) {
+		return activities.Step{Blocked: "请先完成成人礼"}
+	}
+	for _, child := range caveCampaignPlans {
+		if !w.nativeActivityComplete(e, child) && e.char.Level < child.Level {
+			return activities.Step{Blocked: fmt.Sprintf("%s需要达到 %d 级", child.Title, child.Level)}
+		}
+	}
+	if step, ok := w.playerActivityStep(e, plan); ok {
+		return step
+	}
+	// Each native completion room stays put until the next task needs travel.
+	// Returning from a room uses the same inventory and party checks as a player.
+	for _, child := range caveCampaignPlans {
+		if !w.nativeActivityComplete(e, child) {
+			continue
+		}
+		for _, stage := range child.Stage {
+			if stage.Phase == "submit" && stage.Target.Action == "exchange" && stage.Target.Floor == e.floor &&
+				e.floor != w.elderPos(e).Floor {
+				return activities.Step{Task: "回记录点，准备前往下一座洞窟", Target: activities.Route{Action: "record"}}
+			}
+		}
+	}
+	if plan.ID == "ruri-cave" && e.floor == 3400 {
+		return activities.Step{Task: "从奇喀喀村北门前往东方小屋",
+			Target: activities.Route{Floor: 3400, At: activities.Point{60, 40}, To: 200, Action: "walk"}}
+	}
+	if (plan.ID == "ruri-cave" || plan.ID == "hekisei-cave") && w.playerAtCaveDeparture(e) && e.floor != 3400 {
+		if _, item := w.playerHeldFeather(e, 3400); item == nil {
+			return activities.Step{Blocked: "请先准备前往奇喀喀村的精灵羽毛"}
+		}
+		return w.protectPlayerQuestFeather(e, activities.Step{Task: "使用背包里的羽毛前往奇喀喀村",
+			Target: activities.Route{Floor: e.floor, To: 3400, Action: caveDepartureFeather}})
+	}
+	return activities.Step{Blocked: w.playerAssistUnavailable(e, plan)}
+}

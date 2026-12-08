@@ -21,6 +21,8 @@ func TestResidentAnswersNearbyHumanOnce(t *testing.T) {
 			return
 		}
 		w.EnableAIResidentExpeditions()
+		// Keep the two fixtures in earshot while the world handles the chat.
+		w.aiActors.nextTick = w.now().Add(time.Hour)
 		e := w.players[int(player.ID)]
 		w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], e.floor, e.x, e.y)
 		named = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles+1], e.floor, e.x, e.y)
@@ -44,7 +46,6 @@ func TestResidentAnswersNearbyHumanOnce(t *testing.T) {
 	w.Do(func() {
 		w.UseAIDialogue(t.Context())
 		w.UseAIActorBrain(NewAIDialogue(model, named.floor, "", "").NewActorBrain())
-		w.aiActors.nextTick = w.now().Add(time.Hour)
 		w.players[int(player.ID)].nextResidentReply = time.Time{}
 	})
 	w.Chat(int(player.ID), "near", "你打过哪些怪", 0, 3)
@@ -73,6 +74,9 @@ func TestResidentCollectsPlayerDroppedItemsAndGold(t *testing.T) {
 			return
 		}
 		w.EnableAIResidentExpeditions()
+		// Drive the resident explicitly below so a background tick cannot
+		// consume the drop or start the loot polling cooldown first.
+		w.aiActors.nextTick = w.now().Add(time.Hour)
 		e := w.players[int(player.ID)]
 		resident = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], e.floor, e.x, e.y)
 		for _, def := range game.Items {

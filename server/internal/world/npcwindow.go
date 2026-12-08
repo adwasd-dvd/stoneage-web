@@ -46,6 +46,9 @@ type npcWindow struct {
 	questEvent   int   // Event number associated with a native exchange offer.
 	slot, pet    int   // 道具开的窗口（npc 为 0）：道具栏格位、宠物栏格位
 	ids          []int // 选人的窗口（选队伍、选要加入的战斗）列出的玩家
+	depotState   string
+	depotPet     *Pet
+	depotBag     string
 }
 
 func (w *World) sendWindow(p, n *entity, kind string, buttons, seq int, text string) {
@@ -148,7 +151,7 @@ func (w *World) npcWindowReply(charID, npcID, seq, button int, data string) {
 		w.shopReply(p, n, seq, button, data)
 	case "PoolItemShop":
 		if !p.busy() {
-			w.poolShopReply(p, n, seq, data)
+			w.poolShopReply(p, n, win, data)
 		}
 	case "Dengon":
 		w.dengonReply(p, n, win, button, data)
@@ -170,6 +173,8 @@ func (w *World) npcWindowReply(charID, npcID, seq, button int, data string) {
 		w.quizReply(p, n, win, button, data)
 	case "ItemchangeMan":
 		w.itemChangeReply(p, n, win, button, data)
+	case "TrainingTransport":
+		w.trainingTransportReply(p, n, win, button, data)
 	case "Riderman":
 		w.ridermanReply(p, n, seq, button, data)
 	case "Familyman":
@@ -194,6 +199,8 @@ func (w *World) npcWindowReply(charID, npcID, seq, button int, data string) {
 		w.petSkillShopReply(p, n, data)
 	case "NPC_FreePetSkill":
 		w.freePetSkillShopReply(p, n, win, button, data)
+	case "welfare":
+		w.professionShopReply(p, n, win, button, data)
 	case "Transmigration":
 		w.transReply(p, n, win, button, data)
 	}

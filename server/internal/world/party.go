@@ -157,6 +157,10 @@ func (w *World) partyCandidate(e, o *entity) *entity {
 	if chebyshev(e, leader) > 1 || leader.fight != nil || leader.watch != nil || leader.fs&fsParty == 0 || leader.trade != nil {
 		return nil
 	}
+	if leader.hasAngelEncounterProtection() {
+		w.sysMsg(e, "使者不可以当领队。", colorYellow)
+		return nil
+	}
 	if leader.party != nil && leader.party.free() < 0 {
 		return nil
 	}
@@ -304,7 +308,12 @@ func (w *World) partyMember(p *party, slot int) *proto.PartyMember {
 		return &proto.PartyMember{Slot: slot, Used: true, ID: m.id, Level: 1, MaxHp: 1, HP: 1, Mp: 0, Name: m.name}
 	}
 	st := w.statusOf(m)
-	return &proto.PartyMember{Slot: slot, Used: true, ID: m.id, Level: st.Level, MaxHp: st.MaxHp, HP: st.HP, Mp: st.Mp, Name: m.name}
+	member := &proto.PartyMember{Slot: slot, Used: true, ID: m.id, Level: st.Level, MaxHp: st.MaxHp, HP: st.HP, Mp: st.Mp, MaxMp: st.MaxMp, Name: m.name}
+	if m.pets != nil {
+		member.BattlePet = w.assistPetVitals(m, m.pets.Battle)
+		member.Mount = w.assistPetVitals(m, m.pets.Ride)
+	}
+	return member
 }
 
 // partyUpdate 是 CHAR_PartyUpdate：e 的等级、HP、MP 变了，告诉其他队员。
@@ -418,10 +427,13 @@ func (w *World) partyFollow(e *entity, ox, oy int) {
 			continue
 		}
 		dx, dy := sign(ex-sx), sign(ey-sy)
-		d := moveDir(dx, dy)
-		m.x, m.y, m.dir = sx+dx, sy+dy, d
-		m.clearAction()
+		m.dir = moveDir(dx, dy)
 		ex, ey = sx, sy
+		if w.blockedByGround(m.floor, sx+dx, sy+dy) {
+			continue
+		}
+		m.x, m.y = sx+dx, sy+dy
+		m.clearAction()
 		w.broadcastMove(m)
 		m.client.Send(&proto.ObjMove{ID: m.id, X: m.x, Y: m.y, Dir: m.dir}) // 队员自己的画面跟着走
 		w.petFollowStep(m)
@@ -445,7 +457,7 @@ func (w *World) battleMembers(e *entity) []*entity {
 	}
 	var out []*entity
 	for _, m := range e.party.slots {
-		if m != nil && (m == e || m.fight == nil && m.floor == e.floor) {
+		if m != nil && (m == e || m.fight == nil && m.watch == nil && m.floor == e.floor) {
 			out = append(out, m)
 		}
 	}

@@ -49,6 +49,45 @@ func TestResidentBuildPrefersUsableGrowthAndDeduplicatesMilestones(t *testing.T)
 	}
 }
 
+func TestFixedCampaignKeepsYearBeastSelectedDuringPracticeTravel(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		w.EnableFixedResidentLevelingCampaign()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.key = "ai-player:v1:1:shell"
+		e := w.placeAIActor(p, fishingOutskirts, 118, 663)
+		e.char.Level, e.char.HP, e.char.Charm = 52, -1, 100
+		w.Rules.ShareExp = true
+		veteran := w.petAt(e, e.pets.Battle)
+		veteran.Level, veteran.Rank, veteran.HP = 48, 5, w.petMaxHP(veteran)
+		veteran.Vital, veteran.Str, veteran.Tgh, veteran.Dex = 4600, 5400, 4200, 5100
+		yearBeast := w.petFromEnemy(game.Battle.Enemies[1797])
+		yearBeast.Owner, yearBeast.Level, yearBeast.GetLevel = e.char.ID, 6, 1
+		yearBeast.Vital, yearBeast.Str, yearBeast.Tgh, yearBeast.Dex = 1859, 3106, 1999, 2379
+		yearBeast.Alloc, yearBeast.Rank, yearBeast.ModAI = [4]int{28, 45, 28, 35}, 0, 350
+		yearBeast.VariableAI = 10000
+		yearBeast.Born = &[4]int{1120, 1960, 1280, 1480}
+		yearBeast.HP = w.petMaxHP(yearBeast)
+		const slot = 4
+		e.pets.Pets[slot] = yearBeast
+		p.resident.intent = residentIntent{Goal: "pet", Until: w.now().Add(time.Minute)}
+		p.resident.practicePet, p.resident.previousBattlePet = yearBeast, veteran
+		e.pets.Battle = slot
+		if w.residentPetPracticeOffer(e) != slot {
+			t.Fatal("the issued year-beast should have a valid supervised practice offer")
+		}
+		e.floor = 100 // The practice goal may momentarily route through a connected region.
+		w.improveResidentBattlePet(e)
+		if e.pets.Battle != slot || p.resident.practicePet != yearBeast {
+			t.Error("normal combat scoring switched away from the year-beast during its committed practice plan")
+		}
+	})
+}
+
 func TestResidentQualityPlansAndEarnedItems(t *testing.T) {
 	w, _, game := setup(t)
 	w.Do(func() {
@@ -153,7 +192,7 @@ func TestResidentChoosesAndExecutesCharacterRebirthScript(t *testing.T) {
 		t.Skip("requires the native script catalog")
 	}
 	w, _, game := setup(t)
-	n := transNPC(t, w)
+
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 3); err != nil {
 			t.Error(err)
@@ -165,7 +204,7 @@ func TestResidentChoosesAndExecutesCharacterRebirthScript(t *testing.T) {
 			return
 		}
 		p := w.aiActors.profiles[aiCompanionProfiles+2]
-		e := w.spawnAIActor(p, n, 1)
+		e := w.placeAIActor(p, spiritKingFloor, 29, 57)
 		if e == nil {
 			t.Error("missing native arrival near the spirit king")
 			return
@@ -190,12 +229,17 @@ func TestResidentChoosesAndExecutesCharacterRebirthScript(t *testing.T) {
 			t.Errorf("eligible resident should select the executable rebirth script: %+v", bid)
 			return
 		}
-		for range 10 {
+		now, clock := w.now(), w.now
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		for range 160 {
+			now = now.Add(time.Second)
 			if p.resident.script == nil {
 				break
 			}
 			w.stepResidentScript(e)
 		}
+		t.Logf("ended on floor %d at (%d,%d), busy=%v", e.floor, e.x, e.y, e.busy())
 		outcome := p.resident.scriptExperience[residentRebirthScript.ID]
 		if e.char.Level != 1 || e.char.Trans != 1 || e.floor == spiritKingFloor || !outcome.Useful || outcome.Rebirths != 1 ||
 			p.resident.milestones["character-rebirth:1"] != 35 ||

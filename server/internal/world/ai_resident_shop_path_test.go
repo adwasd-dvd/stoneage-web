@@ -85,6 +85,59 @@ func TestResidentBuysUpgradeWhenTrainingIsBlocked(t *testing.T) {
 	})
 }
 
+func TestResidentKeepsEquipmentThatReopensAbu(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		w.Rules.EncounterRate = 1
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		r := p.resident
+		e := w.placeAIActor(p, r.circuit.villageFloor, r.circuit.counter.x, r.circuit.counter.y)
+		e.char.Level, e.char.Gold, e.char.HP = 29, 5939, -1
+		e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex, e.char.Charm = 36, 8, 35, 35, 94
+		old := &Item{ID: 120, Mods: [data.ModCount]int{data.ModAtk: 11, data.ModQuick: 18, data.ModCritical: 1}}
+		e.inv = &inventory{data.SlotArm: old, data.SlotHead: &Item{ID: 810, Mods: [data.ModCount]int{data.ModDef: 4}},
+			data.SlotBody: &Item{ID: 1111, Mods: [data.ModCount]int{data.ModDef: 3}}}
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.Vital, pet.Str, pet.Tgh, pet.Dex = 28, 4063, 3409, 3171, 4330
+		pet.HP, pet.VariableAI = w.petMaxHP(pet), 7496
+		now := w.now()
+		w.now = func() time.Time { return now }
+		before := w.residentTrainingLoadout(e)
+		abu := &residentDungeons[1]
+		r.training.known = map[int]residentTrainingSample{-abu.floor: {UnsafeLoadout: &before, UnsafeUntil: now}}
+		r.training.gateLayover = true
+		if w.residentDungeonTrainingFits(e, abu) {
+			t.Fatal("the remembered combat failure should block the previous weapon")
+		}
+		offer := w.residentSupplyAt(e, r.circuit.gearShopFloor, false)
+		if offer.shop == nil || w.residentEquipmentOfferValue(offer.good.def) >= w.residentItemValue(old) {
+			t.Fatal("the gear shop should quote a route-opening trade-off at a lower general score")
+		}
+		wantGold := e.char.Gold - offer.good.price
+		for range 200 {
+			now = now.Add(time.Second)
+			p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
+			w.stepAIResident(e)
+			if e.inv[data.SlotArm] != old && !w.residentRecentTrainingDanger(e, r.training.known[-abu.floor]) {
+				break
+			}
+		}
+		weapon := e.inv[data.SlotArm]
+		if weapon == nil || weapon == old || !w.residentDungeonTrainingFits(e, abu) ||
+			e.char.Gold != wantGold || w.residentItemValue(weapon) >= w.residentItemValue(old) {
+			t.Fatalf("the resident should buy the affordable route-opening trade-off: floor=%d, gold=%d, goal=%q", e.floor, e.char.Gold, p.goal)
+		}
+		w.equipResidentLoot(e)
+		if e.inv[data.SlotArm] != weapon {
+			t.Fatal("a higher general score should not bring back the failed loadout")
+		}
+	})
+}
+
 func TestResidentShopPathsFromNativeDoor(t *testing.T) {
 	w, _, _ := setup(t)
 	w.Do(func() {

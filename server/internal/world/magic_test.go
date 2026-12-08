@@ -24,6 +24,27 @@ func magicItem(t *testing.T, g *data.Game, fn string) (*data.ItemDef, *data.Magi
 	return nil, nil
 }
 
+func TestBattleRecoveryOwnSideTarget(t *testing.T) {
+	heal := &data.Magic{Func: "MAGIC_OtherRecovery", Target: data.MagicTargetAllMySide}
+	if !magicTargetValid(heal, 20, 0) || !magicTargetValid(heal, 21, 10) ||
+		magicTargetValid(heal, 21, 0) || magicTargetValid(heal, 20, 10) {
+		t.Fatal("a friendly group spell must accept only the caster’s own side")
+	}
+}
+
+func TestInventoryReportsNativeBattleRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		field, amount int
+		arg, kind     string
+	}{{0, 150, "体150", "hp"}, {1, -1, "体-1", "hp"}, {0, 1, "气1", "mp"}, {2, 0, "体150", ""}, {0, 0, "全", ""}} {
+		def := &data.ItemDef{Field: tc.field, UseFunc: "ITEM_useRecovery", Argument: tc.arg}
+		item := invItem(data.EquipSlots, &Item{}, def)
+		if item.BattleRecovery != tc.kind || item.BattleRecoveryAmount != tc.amount {
+			t.Errorf("%q field %d: got %q %d", tc.arg, tc.field, item.BattleRecovery, item.BattleRecoveryAmount)
+		}
+	}
+}
+
 // equipMagicItem 把道具直接装上，回传装备位。
 func equipMagicItem(w *World, id int, def *data.ItemDef) int {
 	slot := data.EquipSlot(def.Type)
@@ -98,7 +119,7 @@ func TestMagicBattle(t *testing.T) {
 		w.players[id].fight.b.F[target.Slot].Tactics = "gu:1"
 	})
 	cl.take()
-	if !magicTargetValid(m, 3) || magicTargetValid(m, 22) != (m.Target == data.MagicTargetAll) || magicTargetValid(m, 27) {
+	if !magicTargetValid(m, 3, 0) || magicTargetValid(m, 22, 0) != (m.Target == data.MagicTargetAll) || magicTargetValid(m, 27, 0) {
 		t.Fatal("MAGIC_isTargetValid 不对")
 	}
 	to := target.Slot

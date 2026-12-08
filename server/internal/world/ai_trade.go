@@ -200,6 +200,10 @@ func (w *World) lockAITrade(t *trade, player, actor *tradeSide) bool {
 	}
 	if !w.aiTradeValid(t, player, actor) {
 		if offer := t.aiPet; offer != nil {
+			if offer.commissionID != 0 {
+				w.sysMsg(player.e, "和委托说好的条件不一样，请按约定调整交易内容。", colorYellow)
+				return false
+			}
 			value, ok := w.residentPetPaymentValue(player, actor)
 			if ok {
 				w.sysMsg(player.e, fmt.Sprintf("这桌折算 %d 石币，宠物报价 %d 石币。请调整后再锁定。", value, offer.price), colorYellow)
@@ -245,6 +249,17 @@ func (w *World) persistAITrade(player, actor *tradeSide, playerInv, actorInv *in
 	pc.Gold, pc.Items = pc.Gold+actor.gold-player.gold, playerInv.String()
 	ac.Gold, ac.Items = ac.Gold+player.gold-actor.gold, actorInv.String()
 	ac.Floor, ac.X, ac.Y, ac.Dir = actor.e.floor, actor.e.x, actor.e.y, actor.e.dir
+	var orderID int64
+	if t.aiPet != nil {
+		orderID = t.aiPet.commissionID
+	}
+	if orderID != 0 {
+		for _, pet := range playerPets.Pets {
+			if pet != nil && pet.CommissionID == orderID {
+				pet.CommissionID = 0
+			}
+		}
+	}
 	pc.Pets, ac.Pets = playerPets.String(), actorPets.String()
 	profile := actor.e.aiActor.key
 	state := w.aiActorSnapshot(actor.e, ac)
@@ -316,11 +331,19 @@ func (w *World) persistAITrade(player, actor *tradeSide, playerInv, actorInv *in
 	w.saves <- func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
+		if orderID != 0 {
+			finished <- w.db.CommitCommissionTrade(ctx, orderID, pc.ID, pc.Gold, pc.Items, pc.Pets, profile, string(raw))
+			return
+		}
 		finished <- w.db.CommitAITrade(ctx, pc.ID, pc.Gold, pc.Items, pc.Pets, profile, string(raw))
 	}
 	if err := <-finished; err != nil {
 		w.log.Warn("保存 AI 交易失败", "profile", profile, "error", err)
 		return false
+	}
+	if orderID != 0 {
+		actor.e.aiActor.commission.ID = 0
+		actor.e.aiActor.commission.State = "completed"
 	}
 	actor.e.aiActor.history = state.History
 	if state.TradeMerit != nil {

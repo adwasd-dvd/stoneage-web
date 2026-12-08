@@ -3,6 +3,7 @@
 
 addr: 127.0.0.1:8800      # 监听地址；要让别的机器连进来就改成 0.0.0.0:8800
 data: gamedata            # 原版服务端数据（map/、npc/、item/、battle/……）
+# professionData: path/to/reference-gmsv-data # 可选，含 profession.txt 与 npc/sa70/skill.create
 db: bin/saserver.db       # SQLite 数据库（账号、角色、家族……），第一次启动时建立
 assets: assets            # 从原客户端导出的资源（tools/asset-export）
 client: client            # 客户端页面（index.html 与 node client/build.mjs 产生的 dist/）
@@ -23,8 +24,12 @@ maxChars: 2               # 每个账号的角色位（原版 2，最多 8）
 
 # 游戏规则（没写的项目用原版的值；时间以秒为单位）
 rules:
+  equipmentExpRate: 0   # 原版 battleexp，EXPUP 装备经验加成所用倍率
   expRate: 1              # 战斗经验倍率
   shareExp: true          # 经验共享：击倒时按存活且能行动的参战角色各自等级计算
+  watchOnly: false        # WATCHFLOOR：所有地图的参战按钮只进入观战
+  noHelpFloors: []        # nohelpmap：额外指定不能开启求救的楼层
+  watchOnlyFloors: []     # WATCHFLOOR1–5：额外指定只能观战的楼层
   battleGold: 0           # 普通 PvE 结算每位存活角色收到的石币，范围 0..100
   dropRate: 1             # 战利品机率倍率
   walkSpeed: 1            # 走路速度倍数（0.25..4，1 是原版）

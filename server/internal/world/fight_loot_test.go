@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"sa/server/internal/battle"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 	"sa/server/internal/store"
 )
@@ -61,8 +62,13 @@ func TestBattleDropsFollowAttacksAcrossNativeRescue(t *testing.T) {
 				w.countItem(e, 2890), w.countItem(e, 1234), w.countItem(peer, 2890), w.countItem(peer, 1234))
 		}
 	})
-	if !w.Flush(time.Second) || w.Panics() != 0 {
-		t.Fatal("battle rewards could not be flushed")
+	// The world queues both character and resident saves. An individual
+	// SQLite write may use up to five seconds under contention.
+	if !w.Flush(10 * time.Second) {
+		t.Fatal("battle reward save queue did not drain")
+	}
+	if n := w.Panics(); n != 0 {
+		t.Fatalf("world panicked %d times while resolving battle rewards", n)
 	}
 	characters, err := db.ListCharacters(t.Context(), leader.AccountID)
 	if err != nil || len(characters) != 1 || characters[0].ID != leader.ID ||
@@ -80,4 +86,57 @@ func storedOneBattleFang(c store.Character) bool {
 		}
 	}
 	return count == 1
+}
+
+func TestAssignedBattleLootIsDiscardedWhenWinnerCannotReceiveIt(t *testing.T) {
+	w, db, g := setup(t)
+	const drop = 2890
+	for _, tc := range []struct {
+		name                string
+		down, escaped, full bool
+		wantDrops           int
+		wantResult          string
+	}{
+		{name: "available", wantDrops: 1, wantResult: "win"},
+		{name: "full", full: true, wantResult: "win"},
+		{name: "down", down: true, wantResult: "win"},
+		{name: "escaped", escaped: true, wantResult: "escape"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			owner, client := petOwner(t, w, db, "loot"+tc.name, 20, 80)
+			peer, peerClient := petOwner(t, w, db, "ally"+tc.name, 20, 80)
+			var result string
+			w.Do(func() {
+				a, b := w.players[int(owner.ID)], w.players[int(peer.ID)]
+				w.joinPartyMain(b, a)
+				if tc.full {
+					for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+						a.inv[slot] = w.newItem(g.Items[1234])
+					}
+				}
+				enemy := &battle.Fighter{Slot: battle.EnemySlot(0), HP: 1, MaxHP: 1}
+				w.startBattleWith(a, []*battle.Fighter{enemy}, nil, func(outcome string, _ []*entity) {
+					result = outcome
+				})
+				// The owner earned exactly one drop before the final round.
+				fighter := a.fight.b.F[a.fight.slot]
+				fighter.Loot = []int{drop}
+				enemy.HP = 0
+				if tc.down {
+					fighter.HP = 0
+				}
+				fighter.Escaped = tc.escaped
+				w.endBattle(a.fight.room, 0)
+				if ownerGot, peerGot := w.countItem(a, drop), w.countItem(b, drop); ownerGot != tc.wantDrops || peerGot != 0 {
+					t.Errorf("allocated loot went to owner/ally %d/%d, want %d/0", ownerGot, peerGot, tc.wantDrops)
+				}
+			})
+			end, _ := find[*proto.BattleEnd](client.take())
+			peerEnd, _ := find[*proto.BattleEnd](peerClient.take())
+			if end == nil || end.Result != tc.wantResult || len(end.Items) != tc.wantDrops ||
+				peerEnd == nil || len(peerEnd.Items) != 0 || result != tc.wantResult {
+				t.Fatalf("unexpected result or loot: owner=%+v ally=%+v callback=%q", end, peerEnd, result)
+			}
+		})
+	}
 }

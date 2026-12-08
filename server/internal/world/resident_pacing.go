@@ -1,7 +1,10 @@
 package world
 
 import (
+	"cmp"
 	"context"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -15,26 +18,35 @@ const (
 )
 
 type residentPacing struct {
-	resumeAt         time.Time
-	hostLimit        int
-	ticks            uint64
-	acceleratedTicks uint64
-	actions          uint64
-	moves            uint64
-	battleRounds     uint64
-	sampleAt         time.Time
-	sampleActions    uint64
-	sampleMoves      uint64
-	sampleRounds     uint64
-	sampleMode       string
-	nextBatch        time.Time
-	admissionLimit   int
-	headroomSamples  int
+	resumeAt          time.Time
+	hostLimit         int
+	ticks             uint64
+	acceleratedTicks  uint64
+	actions           uint64
+	moves             uint64
+	battleRounds      uint64
+	sampleAt          time.Time
+	sampleActions     uint64
+	sampleMoves       uint64
+	sampleRounds      uint64
+	sampleMode        string
+	nextBatch         time.Time
+	admissionLimit    int
+	admissionPriority map[string]int
+	headroomSamples   int
 }
 
 // EnableResidentPacing is configured after loading residents and before Run.
-func (w *World) EnableResidentPacing() {
+func (w *World) EnableResidentPacing(priorityKeys ...string) {
 	w.residentPace = &residentPacing{resumeAt: w.now().Add(residentIdleDelay), hostLimit: 1}
+	for _, key := range priorityKeys {
+		if key = strings.TrimSpace(key); key != "" {
+			if w.residentPace.admissionPriority == nil {
+				w.residentPace.admissionPriority = make(map[string]int)
+			}
+			w.residentPace.admissionPriority[key] = 1
+		}
+	}
 	w.aiActors.residentRescue = true
 }
 
@@ -146,13 +158,42 @@ func (w *World) adjustResidentAdmission() (total, paused int) {
 	switch {
 	case active > p.admissionLimit:
 		w.rnd.Shuffle(len(candidates), func(i, j int) { candidates[i], candidates[j] = candidates[j], candidates[i] })
+		if len(p.admissionPriority) > 0 {
+			slices.SortStableFunc(candidates, func(a, b *aiActorProfile) int {
+				return cmp.Compare(p.admissionPriority[a.key], p.admissionPriority[b.key])
+			})
+		}
 		for _, actor := range candidates[:min(len(candidates), active-p.admissionLimit)] {
 			actor.suspended = true
 			w.removeAIActor(actor)
 			paused++
 		}
+	case active == p.admissionLimit && len(p.admissionPriority) > 0:
+		for _, waiting := range resting {
+			if p.admissionPriority[waiting.key] == 0 {
+				continue
+			}
+			for len(candidates) > 0 {
+				last := len(candidates) - 1
+				donor := candidates[last]
+				candidates = candidates[:last]
+				if p.admissionPriority[donor.key] != 0 {
+					continue
+				}
+				donor.suspended = true
+				w.removeAIActor(donor)
+				waiting.suspended = false
+				waiting.nextStep = w.now()
+				break
+			}
+		}
 	case active < p.admissionLimit:
 		now := w.now()
+		if len(p.admissionPriority) > 0 {
+			slices.SortStableFunc(resting, func(a, b *aiActorProfile) int {
+				return cmp.Compare(p.admissionPriority[b.key], p.admissionPriority[a.key])
+			})
+		}
 		for i, actor := range resting[:min(len(resting), p.admissionLimit-active)] {
 			actor.suspended = false
 			actor.nextStep = now.Add(time.Duration(i) * time.Second)
@@ -207,6 +248,11 @@ type ResidentWorldStatus struct {
 	RuleDecisions     uint64              `json:"rule_decisions"`
 	ModelDecisions    uint64              `json:"model_decisions"`
 	AcceptedModels    uint64              `json:"accepted_model_decisions"`
+	StallModelCalls   uint64              `json:"stall_model_calls"`
+	StallModelMetered uint64              `json:"stall_model_metered_calls"`
+	StallInputTokens  uint64              `json:"stall_model_input_tokens"`
+	StallOutputTokens uint64              `json:"stall_model_output_tokens"`
+	StallProposals    uint64              `json:"stall_proposals"`
 	Residents         []ResidentStatus    `json:"residents"`
 	HumanPlayers      []HumanPlayerStatus `json:"human_players,omitempty"`
 }
@@ -224,12 +270,44 @@ type ResidentStatus struct {
 	Personality                                                    residentPersonality
 	Contacts, EconomyPoints                                        int
 	Level, Trans, Exp, Gold, Floor, X, Y, HP, MaxHP, MP, MaxMP     int
+	WaitingForTraining                                             bool                        `json:",omitempty"`
+	TrainingWait                                                   *residentTrainingWaitStatus `json:",omitempty"`
 	CashReserve, Debt, Spendable                                   int
 	LastMovedAt, LastBattleXPAt                                    int64                    `json:",omitempty"`
 	LastBattleXP, WaitSeconds                                      int                      `json:",omitempty"`
 	ActiveScript                                                   *residentScriptBrief     `json:",omitempty"`
 	Livelihood                                                     *residentLivelihood      `json:",omitempty"`
 	PetOffer                                                       *residentPetMarketStatus `json:",omitempty"`
+}
+
+type residentTrainingWaitStatus struct {
+	Reason    string                 `json:"reason"`
+	Checks    []residentStallAttempt `json:"checks,omitempty"`
+	RecheckAt int64                  `json:"recheckAt,omitempty"`
+}
+
+func trainingWaitStatus(e *entity, now time.Time) *residentTrainingWaitStatus {
+	r := e.aiActor.resident
+	ongoing := r.stall.ongoing(e, now)
+	if residentTrainingRecoveryActive(e, now) || !r.training.gateLayover && !ongoing {
+		return nil
+	}
+	status := &residentTrainingWaitStatus{}
+	if ongoing {
+		status.Reason = r.stall.key.Kind
+		status.Checks = slices.Clone(r.stall.attempts[:r.stall.count])
+	}
+	if r.training.gateLayover {
+		if status.Reason == "" {
+			status.Reason = "回村后从实际出口复查练级路线"
+		}
+		if r.training.gateRecheck.After(now) {
+			status.RecheckAt = r.training.gateRecheck.Unix()
+		}
+	} else if r.training.nextAdvice.After(now) && r.stall.key.Kind == residentTrainingRouteStall {
+		status.RecheckAt = r.training.nextAdvice.Unix()
+	}
+	return status
 }
 
 type residentPetMarketStatus struct {
@@ -265,7 +343,9 @@ func (w *World) ResidentStatus(hostLimit int) (status ResidentWorldStatus) {
 			Mode: mode, Actions: p.actions, Moves: p.moves, BattleRounds: p.battleRounds,
 			RosterSize: total, AdmissionLimit: p.admissionLimit, PausedResidents: paused,
 			RuleDecisions: w.aiActors.ruleDecisions, ModelDecisions: w.aiActors.modelDecisions,
-			AcceptedModels: w.aiActors.acceptedModelDecisions,
+			AcceptedModels: w.aiActors.acceptedModelDecisions, StallModelCalls: w.aiActors.stallModelDecisions,
+			StallProposals: w.aiActors.stallProposals, StallModelMetered: w.aiActors.stallModelMetered,
+			StallInputTokens: w.aiActors.stallModelInput, StallOutputTokens: w.aiActors.stallModelOutput,
 		}
 		wall := time.Now()
 		if elapsed := wall.Sub(p.sampleAt).Seconds(); p.sampleMode == mode && elapsed > 0 {
@@ -318,6 +398,10 @@ func (w *World) ResidentStatus(hostLimit int) (status ResidentWorldStatus) {
 			}
 			if offer := w.residentPetMarketOffer(e); offer != nil {
 				s.PetOffer = &residentPetMarketStatus{Name: offer.pet.displayName(), Level: offer.pet.Level, Price: offer.price}
+			}
+			if !e.busy() {
+				s.TrainingWait = trainingWaitStatus(e, now)
+				s.WaitingForTraining = s.TrainingWait != nil && actor.resident.training.gateLayover
 			}
 			if r := actor.resident; !r.lastMoved.IsZero() {
 				s.LastMovedAt = r.lastMoved.Unix()

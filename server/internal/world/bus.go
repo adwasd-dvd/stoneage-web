@@ -495,9 +495,14 @@ func (w *World) busWalk(n *entity) {
 		b.targetSelected = true
 		return
 	}
+	warp := t[0] != n.floor || abs(t[1]-n.x) > 1 || abs(t[2]-n.y) > 1
+	if !warp && (t[1] != n.x || t[2] != n.y) && w.blockedByGround(n.floor, t[1], t[2]) {
+		n.dir = moveDir(t[1]-n.x, t[2]-n.y)
+		return
+	}
 	b.targetSelected = false
 	b.step = next
-	if t[0] != n.floor || abs(t[1]-n.x) > 1 || abs(t[2]-n.y) > 1 {
+	if warp {
 		w.npcWarp(n, t[0], t[1], t[2])
 		return
 	}

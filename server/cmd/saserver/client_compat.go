@@ -14,7 +14,7 @@ import (
 //go:embed client_compat/field.js
 var clientFieldFix []byte
 
-var clientModuleURL = regexp.MustCompile(`(main\.js|field\.js|fieldpanel\.js|field-upstream\.js|battle\.js|aismart\.js)(\?v=[A-Za-z0-9]+)?(["'])`)
+var clientModuleURL = regexp.MustCompile(`(main\.js|menus\.js|field\.js|fieldpanel\.js|field-upstream\.js|profession_battle\.js|battle\.js|aismart\.js|assist\.js|assist\.css|battle_recovery\.js)(\?v=[A-Za-z0-9]+)?(["'])`)
 
 // Keep the shipped client assets intact and serve the field compatibility changes from the server.
 func clientFieldCompatibility(files http.Handler, client fs.FS) http.Handler {
@@ -121,9 +121,31 @@ function saProgress(now) {
   }`,
 		`  let done = false;`, `  let done = onlyPet;`,
 		`const captureTarget = s.capture && c.capturePlace ?`, `const captureTarget = !onlyPet && s.capture && c.capturePlace ?`)
+	main, battle, smart = patchFieldAssist(main, battle, smart)
+	menus := patchClientScript(client, "dist/menus.js",
+		`"    战斗设定  ", "sys-ai")) { this.systemOpen = false; this.ai.show(this.host.status?.name ?? ""); }`,
+		`"    辅助设置  ", "sys-ai")) { this.systemOpen = false; this.host.assistSettings(); }`,
+		`export function saveSettings() {`, `if (settings.quickBattle && settings.autoBattle) setBattleMode("quick");
+export function getBattleMode() {
+  return settings.quickBattle ? "quick" : settings.autoBattle ? "auto" : "manual";
+}
+export function setBattleMode(mode) {
+  settings.autoBattle = mode === "auto";
+  settings.quickBattle = mode === "quick";
+  saveSettings();
+}
+export function saveSettings() {`,
+		`settings.autoBattle = !settings.autoBattle;`, `setBattleMode(getBattleMode() === "auto" ? "manual" : "auto");`,
+		`settings.quickBattle = !settings.quickBattle;`, `setBattleMode(getBattleMode() === "quick" ? "manual" : "quick");`)
+	main, menus = patchProfessionField(main, menus)
+	battle = patchProfessionBattle(battle)
 	index, _ := fs.ReadFile(client, "index.html")
+	if bytes.Contains(main, []byte("import { FieldAssist }")) {
+		index = bytes.Replace(index, []byte("</head>"),
+			[]byte("<link rel=\"stylesheet\" href=\"dist/assist.css\">\n</head>"), 1)
+	}
 	h := sha256.New()
-	for _, body := range [][]byte{index, main, panel, clientFieldFix, battle, smart} {
+	for _, body := range [][]byte{index, main, panel, menus, clientFieldFix, battle, smart, clientAssistJS, clientAssistCSS, clientBattleRecovery, clientProfessionBattle} {
 		h.Write(body)
 	}
 	version := hex.EncodeToString(h.Sum(nil)[:8])
@@ -131,11 +153,15 @@ function saProgress(now) {
 		return clientModuleURL.ReplaceAll(body, []byte("${1}?v="+version+"${3}"))
 	}
 	scripts := map[string][]byte{
-		"/dist/field.js":      stamp(clientFieldFix),
-		"/dist/main.js":       stamp(main),
-		"/dist/fieldpanel.js": stamp(panel),
-		"/dist/battle.js":     stamp(battle),
-		"/dist/aismart.js":    stamp(smart),
+		"/dist/field.js":             stamp(clientFieldFix),
+		"/dist/main.js":              stamp(main),
+		"/dist/menus.js":             stamp(menus),
+		"/dist/fieldpanel.js":        stamp(panel),
+		"/dist/battle.js":            stamp(battle),
+		"/dist/aismart.js":           stamp(smart),
+		"/dist/assist.js":            clientAssistJS,
+		"/dist/battle_recovery.js":   clientBattleRecovery,
+		"/dist/profession_battle.js": clientProfessionBattle,
 	}
 	index = stamp(index)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -151,6 +177,12 @@ function saProgress(now) {
 			http.ServeContent(w, r, r.URL.Path, time.Time{}, bytes.NewReader(script))
 			return
 		}
+		if r.URL.Path == "/dist/assist.css" {
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Content-Type", "text/css; charset=utf-8")
+			http.ServeContent(w, r, r.URL.Path, time.Time{}, bytes.NewReader(clientAssistCSS))
+			return
+		}
 		if r.URL.Path == "/dist/field-upstream.js" {
 			r = r.Clone(r.Context())
 			r.URL.Path, r.URL.RawPath = "/dist/field.js", ""
@@ -164,6 +196,10 @@ func patchClientScript(client fs.FS, name string, changes ...string) []byte {
 	if err != nil {
 		return nil
 	}
+	return replaceClientScript(src, changes...)
+}
+
+func replaceClientScript(src []byte, changes ...string) []byte {
 	for i := 0; i < len(changes); i += 2 {
 		old := []byte(changes[i])
 		if bytes.Count(src, old) != 1 {

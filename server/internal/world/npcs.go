@@ -186,33 +186,18 @@ func (w *World) warpmanOpen(p, n *entity) {
 		}
 		text, cost = fill(msg, 0), -1
 	} else if pay, ok := data.ArgField(arg, "PayMsg"); ok {
-		money := 100
-		price, _ := data.ArgField(arg, "MONEY")
-		if strings.Contains(pay, "%8d") {
-			if _, k, lv := strings.Cut(price, "*"); lv && strings.Contains(price, "LV") {
-				money = p.char.Level * data.Atoi(k)
-			} else {
-				money = data.Atoi(price)
-			}
-		} else if strings.Contains(price, "-") {
+		quoted, charge, payable := warpmanPayQuote(p, arg, pay)
+		if !payable {
 			// 只有说明、不能付钱通过（原版发 OK 窗口后结束）
 			p.refuseResidentNPC("当前不满足通行要求")
 			w.sendWindow(p, n, "message", BtnOK, seqWarpMan, fill(pay, 0))
 			return
-		} else if !strings.Contains(pay, "%4d") {
-			money = data.Atoi(price) // 原版只有不带 %4d 的说明才读 MONEY，带 %4d 的维持预设的 100
 		}
-		text = fill(pay, money)
-		if p.floor == 117 { // 原版特例：117 号地图收身上金钱的九成，身无分文就送回 117 (225,13)
-			money = p.char.Gold
-			if money >= 10 {
-				money = money * 9 / 10
-			} else if money == 0 {
-				w.warpTo(p, 117, 225, 13)
-				return
-			}
+		text, cost = fill(pay, quoted), charge
+		if p.floor == 117 && p.char.Gold == 0 {
+			w.warpTo(p, 117, 225, 13)
+			return
 		}
-		cost = money
 	} else if msg, ok := data.ArgField(arg, "NomalMsg"); ok {
 		p.refuseResidentNPC("当前不满足通行要求")
 		w.sendWindow(p, n, "message", BtnOK, seqWarpMan, npcText(msg))
@@ -222,6 +207,31 @@ func (w *World) warpmanOpen(p, n *entity) {
 	}
 	w.sendWindow(p, n, "message", BtnYesNo, seqWarpMan, text)
 	p.window.cost = cost
+}
+
+func warpmanPayQuote(p *entity, arg, pay string) (quoted, charge int, payable bool) {
+	quoted = 100
+	price, _ := data.ArgField(arg, "MONEY")
+	switch {
+	case strings.Contains(pay, "%8d"):
+		if _, rate, ok := strings.Cut(price, "*"); ok && strings.Contains(price, "LV") {
+			quoted = p.char.Level * data.Atoi(rate)
+		} else {
+			quoted = data.Atoi(price)
+		}
+	case strings.Contains(price, "-"):
+		return 0, 0, false
+	case !strings.Contains(pay, "%4d"):
+		quoted = data.Atoi(price)
+	}
+	charge = quoted
+	if p.floor == 117 {
+		charge = p.char.Gold
+		if charge >= 10 {
+			charge = charge * 9 / 10
+		}
+	}
+	return quoted, charge, true
 }
 
 // newWarpmanOpen 是 _NEW_WARPMAN 的 NPC_NewWarpMan_selectWindow：参数用 "OVER" 分成几段，
@@ -421,6 +431,7 @@ func (w *World) runEventAction(p *entity, arg string) bool {
 		w.sysMsg(p, "得到"+pet.Name+"。", colorYellow)
 	}
 	flagsChanged := w.runEventFlags(p, arg)
+	w.applyToxicationAction(p, arg)
 	if changeClass {
 		if class == professionNone {
 			w.leaveProfession(p)

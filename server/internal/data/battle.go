@@ -27,13 +27,15 @@ type EncountArea struct {
 	EnemyMax           int // 一场战斗最多出现的敌人数
 	ZOrder             int // 区域重叠时取较大者；0 的区域不生效
 	Groups, GroupProbs []int
+	// _ADD_ENCOUNT: original optional flags and replacement enemy slots.
+	EventNow, EventDone, EventGroup int
 }
 
 // Group 是 group1.txt 的一行：一支敌人队伍可能出现的敌人与权重。
 type Group struct {
 	ID         int
 	Name       string
-	Enemies    []int // 敌人 ID
+	Enemies    []int // 敌人 ID，保留原表空位（-1）
 	Probs      []int // 对应权重
 	AppearItem int   // 带着这件道具才出现（-1 不限）
 	HideItem   int   // 带着这件道具就不出现（-1 不限）
@@ -208,15 +210,18 @@ func LoadBattle(dataDir string) (*BattleData, error) {
 		}
 		v := func(i int) int { return num(c[1+i], -1) }
 		g := &Group{Name: c[0], ID: v(0), AppearItem: v(1), HideItem: v(2)}
+		hasEnemy := false
 		for i := 0; i < 10; i++ {
 			id, p := v(3+i), v(13+i)
-			if id == -1 || d.Enemies[id] == nil {
-				continue
+			if d.Enemies[id] == nil {
+				id = -1
+			} else {
+				hasEnemy = true
 			}
 			g.Enemies = append(g.Enemies, id)
 			g.Probs = append(g.Probs, max(0, p))
 		}
-		if len(g.Enemies) > 0 {
+		if hasEnemy {
 			d.Groups[g.ID] = g
 		}
 	}
@@ -280,7 +285,7 @@ func loadEncounterAreas(path string) ([]EncountArea, error) {
 		}
 		a := EncountArea{Index: v(0, -1), Floor: v(1, 0),
 			X1: min(v(2, 0), v(4, 0)), X2: max(v(2, 0), v(4, 0)), Y1: min(v(3, 0), v(5, 0)), Y2: max(v(3, 0), v(5, 0)),
-			ProbMin: min(v(6, 1), v(7, 50)), ProbMax: max(v(6, 1), v(7, 50)), EnemyMax: v(8, 4), ZOrder: v(9, 0)}
+			ProbMin: min(v(6, 1), v(7, 50)), ProbMax: max(v(6, 1), v(7, 50)), EnemyMax: v(8, 4), ZOrder: v(9, 0), EventNow: -1, EventDone: -1, EventGroup: -1}
 		if a.EnemyMax < 1 || a.EnemyMax > 10 {
 			a.EnemyMax = 4
 		}
@@ -291,6 +296,9 @@ func loadEncounterAreas(path string) ([]EncountArea, error) {
 			}
 			a.Groups = append(a.Groups, gid)
 			a.GroupProbs = append(a.GroupProbs, max(0, p))
+		}
+		if len(c) >= 33 {
+			a.EventNow, a.EventDone, a.EventGroup = v(30, 0), v(31, 0), v(32, 0)
 		}
 		areas = append(areas, a)
 	}

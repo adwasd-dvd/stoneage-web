@@ -42,7 +42,7 @@ func (w *World) petExt(p *Pet) proto.PetExt {
 	}
 	x.Std = t.Base[:]
 	// 捕获时的体腕耐敏：新抓的宠物记在 Born；旧存档没有，按成长率 + 平均 2.5 点随机推算
-	getLv := max(1, p.GetLevel)
+	getLv := petGrowthStartLevel(p)
 	grow0 := float64((getLv-1)*t.LvUpPoint + t.InitNum)
 	var born [4]float64
 	for k := range born {
@@ -66,6 +66,15 @@ func (w *World) petExt(p *Pet) proto.PetExt {
 		x.Real = derive100(gain)
 	}
 	return x
+}
+
+func petGrowthStartLevel(p *Pet) int {
+	// Rebirth writes a new Lv.1 baseline while preserving the original
+	// capture level in GetLevel for provenance.
+	if p.Trans > 0 && p.Born != nil {
+		return 1
+	}
+	return max(1, p.GetLevel)
 }
 
 // derive100 是 battle.Derive 不取整的版本（×100），给每级成长用：攻、防、敏、HP。

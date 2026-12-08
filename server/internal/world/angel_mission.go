@@ -311,15 +311,17 @@ func (w *World) useAngelMissionToken(e *entity, it *Item) {
 	w.warpTo(e, target.floor, target.x, target.y)
 }
 
-// tickAngelSummons implements AngelReadyProc. The optional setup.cf setting
-// is used as seconds at startup and divided by online count for later intervals.
+// tickAngelSummons implements AngelReadyProc with the reference's _ANGEL_TIME
+// build option. The setup value is in seconds at startup, then divided by
+// the online count to obtain the next interval in minutes.
 func (w *World) tickAngelSummons() {
 	if len(w.game.AngelMissions) == 0 {
 		return
 	}
 	// Residents get their own opportunity so unattended play cannot consume a
 	// pending invitation for the original human population.
-	w.tickAngelPopulation(w.humanPlayers(), &w.angelNext, &w.angelReady)
+	period := max(1, w.Rules.AngelPlayerTime)
+	w.tickAngelPopulation(w.humanPlayers(), max(2, w.Rules.AngelPlayerMin), period, period, &w.angelNext, &w.angelReady)
 	if w.aiActors != nil {
 		online := 0
 		for _, p := range w.players {
@@ -327,25 +329,21 @@ func (w *World) tickAngelSummons() {
 				online++
 			}
 		}
-		w.tickAngelPopulation(online, &w.residentAngelNext, &w.residentAngelReady)
+		initial, interval := period, period
+		if w.Rules.AngelPlayerTime == 0 {
+			initial, interval = 60, 5000
+		}
+		w.tickAngelPopulation(online, max(0, w.Rules.AngelPlayerMin), initial, interval, &w.residentAngelNext, &w.residentAngelReady)
 	}
 }
 
-func (w *World) tickAngelPopulation(online int, next *time.Time, ready *bool) {
-	period := w.Rules.AngelPlayerTime
+func (w *World) tickAngelPopulation(online, minimum, initial, period int, next *time.Time, ready *bool) {
 	if next.IsZero() {
-		initial := period
-		if initial == 0 {
-			initial = 60
-		}
 		*next = w.started.Add(time.Duration(initial) * time.Second)
 	}
 	now := w.now()
-	if now.Before(*next) || online <= max(0, w.Rules.AngelPlayerMin) {
+	if now.Before(*next) || online <= minimum {
 		return
-	}
-	if period == 0 {
-		period = 5000
 	}
 	*ready = true
 	*next = now.Add(time.Duration(min(period/online, 100)) * time.Minute)

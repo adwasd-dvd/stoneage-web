@@ -1,0 +1,183 @@
+package world
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/data"
+)
+
+type reviewedAssistImport struct {
+	id                 string
+	level, targetFloor int
+	encounter, ticket  int
+	ticketFloor        int
+	featherLanding     *activities.Point
+}
+
+const goldCaveAssistImportID = "assa-7d3e5e02c968"
+
+var reviewedAssistImports = []reviewedAssistImport{
+	{id: "assa-045689aa0393", level: 1, targetFloor: 1300},
+	{id: "assa-92454cde2912", level: 1, targetFloor: 6000},
+	{id: goldCaveAssistImportID, level: 120, targetFloor: 60054, encounter: 875, ticket: 20148, ticketFloor: 7000},
+	{id: "assa-1569c67c9931", level: 1, targetFloor: 1400, featherLanding: &activities.Point{74, 104}},
+	{id: "assa-9202d16d1228", level: 1, targetFloor: 3000, featherLanding: &activities.Point{94, 97}},
+	{id: "assa-e341525a2d93", level: 1, targetFloor: 3100, featherLanding: &activities.Point{81, 70}},
+	{id: "assa-be5b269fdd24", level: 1, targetFloor: 3300, featherLanding: &activities.Point{69, 51}},
+	{id: "assa-46cdd356c515", level: 1, targetFloor: 4000, featherLanding: &activities.Point{66, 55}},
+}
+
+func (w *World) loadImportedAssistRoutes(programs []*activities.Script) {
+	w.importedAssistRoutes = make(map[string]residentTrainingDestination)
+	for _, spec := range reviewedAssistImports {
+		i := slices.IndexFunc(programs, func(program *activities.Script) bool { return program.ID == spec.id })
+		if i < 0 {
+			continue
+		}
+		route, err := w.compileImportedAssistRoute(programs[i], spec)
+		if err != nil {
+			w.log.Warn("旧脚本不能用于真人路线", "script", spec.id, "error", err)
+			continue
+		}
+		w.importedAssistRoutes[spec.id] = residentTrainingDestination{name: route.Title, level: route.Level,
+			floor: route.Destination.Floor, anchor: aiWaypoint{x: route.Destination.At[0], y: route.Destination.At[1]}, script: route}
+	}
+	count := len(w.importedAssistRoutes)
+	w.loadImportedAssistCraft(programs)
+	w.log.Info("真人导入路线已核对", "routes", count, "crafts", len(w.importedAssistRoutes)-count)
+}
+
+func (w *World) compileImportedAssistRoute(program *activities.Script, spec reviewedAssistImport) (*activities.NativeRoute, error) {
+	if program.Unavailable != "" || program.Floor <= 0 {
+		return nil, fmt.Errorf("来源标记为不可用或缺少入口")
+	}
+	route := &activities.NativeRoute{ID: program.ID, Title: program.Title, Purpose: program.Purpose, Level: spec.level}
+	var code [][]string
+	for _, line := range program.Code {
+		if len(line) > 0 {
+			code = append(code, line)
+		}
+	}
+	floor, at := program.Floor, program.Anchor
+	if spec.ticket > 0 {
+		def := w.game.Items[spec.ticket]
+		if def == nil || def.Name != program.StartItem || !validAssistTicket(def, spec.ticketFloor) || len(code) < 5 ||
+			!slices.Equal(code[0], []string{"set", "自动逃跑", "1"}) ||
+			!slices.Equal(code[1], []string{"ifmap", fmt.Sprint(spec.ticketFloor), "+2"}) ||
+			!slices.Equal(code[2], []string{"useitem", def.Name}) ||
+			!slices.Equal(code[3], []string{"waitmap", fmt.Sprint(spec.ticketFloor)}) {
+			return nil, fmt.Errorf("机票、目的机场或起步分支与已核对版本不符")
+		}
+		route.Steps = append(route.Steps, activities.NativeRouteStep{Floor: floor, To: spec.ticketFloor,
+			At: at, Item: def.ID, Action: activities.RouteUseTicket, Note: "使用「" + def.Name + "」前往机场"})
+		route.WildBattles = activities.RouteEscapeWild
+		floor, code = spec.ticketFloor, code[4:]
+	} else if spec.featherLanding != nil {
+		var ok bool
+		code, ok = w.importFeatherDeparture(program, code, spec)
+		if !ok {
+			return nil, fmt.Errorf("购买、羽毛或落点与已核对的村际路线不符")
+		}
+		route.Steps = append(route.Steps, activities.NativeRouteStep{Floor: floor, To: spec.targetFloor,
+			At: at, Action: activities.RouteUseFeather, Note: "使用通往目的村庄的精灵羽毛，需要时到原生商店购买"})
+		floor, at = spec.targetFloor, *spec.featherLanding
+	} else if program.StartItem != "" || program.StartFeather > 0 || len(program.RequiredItems) > 0 {
+		return nil, fmt.Errorf("路线出现未经核对的启程条件")
+	}
+	return w.compileImportedAssistWalks(route, spec, code, floor, at)
+}
+
+func (w *World) compileImportedAssistWalks(route *activities.NativeRoute, spec reviewedAssistImport, code [][]string, floor int, at activities.Point) (*activities.NativeRoute, error) {
+	ended := false
+	for i, line := range code {
+		switch line[0] {
+		case "label":
+			if len(line) != 2 {
+				return nil, fmt.Errorf("无效的路线标记")
+			}
+		case "delay", "set":
+			if line[0] == "delay" && len(line) != 2 || line[0] == "set" && !slices.Equal(line, []string{"set", "走路步伐", "1"}) {
+				return nil, fmt.Errorf("未经核对的路线设置")
+			}
+		case "waitmap":
+			if scriptNumber(scriptArg(line, 1)) != floor {
+				return nil, fmt.Errorf("地图确认和原生入口不一致")
+			}
+		case "walkpos":
+			point, ok := scriptPoint(line[1:])
+			f := w.game.Floors[floor]
+			if ended || len(line) != 3 || !ok || f == nil || !w.game.Tiles.Walkable(f, point[0], point[1]) {
+				return nil, fmt.Errorf("地图 %d 坐标 %v 无法用于路线", floor, point)
+			}
+			step := activities.NativeRouteStep{Floor: floor, At: point, Action: activities.RouteWalk}
+			at = point
+			if warp, ok := w.game.WarpAt(floor, point[0], point[1]); ok {
+				next := i + 1
+				for next < len(code) && code[next][0] == "delay" {
+					next++
+				}
+				if warp.Free != "" || next == len(code) || code[next][0] != "waitmap" || scriptNumber(scriptArg(code[next], 1)) != warp.ToFloor {
+					return nil, fmt.Errorf("地图 %d 坐标 %v 缺少匹配的固定出口确认", floor, point)
+				}
+				step.Action, step.To = activities.RouteWarp, warp.ToFloor
+				floor, at = warp.ToFloor, activities.Point{warp.ToX, warp.ToY}
+			}
+			route.Steps = append(route.Steps, step)
+		case "end":
+			ended = true
+		default:
+			return nil, fmt.Errorf("未经核对的动作 %s", line[0])
+		}
+	}
+	if !ended || floor != spec.targetFloor || len(route.Steps) == 0 {
+		return nil, fmt.Errorf("路线缺少已核对的终点")
+	}
+	if spec.encounter != 0 {
+		if w.game.Battle == nil {
+			return nil, fmt.Errorf("没有原生遇敌资料")
+		}
+		area := w.game.Battle.AreaAt(floor, at[0], at[1])
+		if area == nil || area.Index != spec.encounter || area.ProbMax <= 0 {
+			return nil, fmt.Errorf("终点遇敌区和已核对版本不符")
+		}
+	}
+	route.Destination = activities.RouteDestination{Floor: floor, At: at, Encounter: spec.encounter}
+	return route, nil
+}
+
+func (w *World) importFeatherDeparture(program *activities.Script, code [][]string, spec reviewedAssistImport) ([][]string, bool) {
+	wanted := fmt.Sprintf("feather:%d", spec.targetFloor)
+	if program.Floor != fishingVillage || program.StartFeather != spec.targetFloor || program.StartItem != "" || len(program.RequiredItems) != 0 {
+		return nil, false
+	}
+	// These imported scripts select the merchant through fixed dialogue rows.
+	// Match that reviewed pattern, then use the server's current native offer.
+	prefix := [][]string{
+		{"label", "s"}, {"log", "1"}, {"delay", "1000"}, {"waitmap", "2000", "3", "s"}, {"delay", "500"},
+		{"walkpos", "64", "58"}, {"walkpos", "60", "58"}, {"walkpos", "60", "63"}, {"walkpos", "64", "63"},
+		{"walkpos", "67", "63"}, {"w", "67", "63", "A"}, {"waitdlg", "巫女", "1", "s"}, {"button", "1"}, {"delay", "500"},
+		{"buy", wanted, "1"}, {"waititem", "?", wanted, "3", "-1"}, {"useitem", wanted},
+	}
+	if len(code) <= len(prefix) || !slices.EqualFunc(code[:len(prefix)], prefix, slices.Equal[[]string]) {
+		return nil, false
+	}
+	landing := *spec.featherLanding
+	for _, def := range w.game.Items {
+		if def == nil || !scriptItemMatches(def, def.Name, wanted) || !validAssistTicket(def, spec.targetFloor) {
+			continue
+		}
+		args := strings.Fields(def.Argument)
+		if landing == (activities.Point{scriptNumber(args[2]), scriptNumber(args[3])}) {
+			return code[len(prefix):], true
+		}
+	}
+	return nil, false
+}
+
+func validAssistTicket(def *data.ItemDef, floor int) bool {
+	fields := strings.Fields(def.Argument)
+	return def.Field != 1 && def.UseFunc == "ITEM_useWarp" && len(fields) >= 4 && scriptNumber(fields[1]) == floor
+}

@@ -2,6 +2,7 @@ package world
 
 import (
 	"testing"
+	"time"
 
 	"sa/server/internal/proto"
 )
@@ -48,7 +49,10 @@ func TestItemsBatch2(t *testing.T) {
 		if !e.stay {
 			t.Fatal("诱魔应原地遇敌")
 		}
-		w.tickPlayers()
+		timeAt := w.now
+		defer func() { w.now = timeAt }()
+		w.now = func() time.Time { return e.stayAt }
+		w.tickHumanStayEncounters()
 		if e.fight == nil {
 			t.Error("时钟跳时应开打")
 		}

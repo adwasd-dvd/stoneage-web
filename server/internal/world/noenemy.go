@@ -53,12 +53,8 @@ func (w *World) eqNoenemy(e *entity) int {
 
 // encounterBlocked 是 CHAR_walk 的 noen：驱魔中、或装着太阳神的首饰而这一层在它的楼层表里，就不遇敌（遇敌值也不加）。
 func (w *World) encounterBlocked(e *entity) bool {
-	if e.inv != nil {
-		for _, it := range e.inv[:data.EquipSlots] {
-			if it != nil && it.ID == angelTokenID && it.AngelMissionID != 0 {
-				return true
-			}
-		}
+	if e.hasAngelEncounterProtection() {
+		return true
 	}
 	if noEnemyFloor(e.floor) {
 		return false
@@ -74,6 +70,8 @@ func (w *World) randEnemyPass(e *entity) bool {
 // itemAttach / itemDetach 是道具的 attachfunc / detachfunc（CHAR_EquipItem / CHAR_UnequipItem，上线时 CHAR_login 也对装着的执行 attach）。
 func (w *World) itemAttach(e *entity, def *data.ItemDef) {
 	switch def.AttachFunc {
+	case "ITEM_suitEquip":
+		w.refreshEquipmentSuit(e)
 	case "ITEM_equipNoenemy":
 		if noenHere(itemArg(def, "noen"), e.floor) {
 			w.sysMsg(e, "一道奇异的光芒隐藏了你的行踪。", colorWhite)
@@ -90,6 +88,8 @@ func (w *World) itemAttach(e *entity, def *data.ItemDef) {
 
 func (w *World) itemDetach(e *entity, def *data.ItemDef) {
 	switch def.DetachFunc {
+	case "ITEM_ResuitEquip":
+		w.refreshEquipmentSuit(e)
 	case "ITEM_remNoenemy":
 		if noenHere(itemArg(def, "noen"), e.floor) {
 			w.sysMsg(e, "环绕着你的光芒消失了。", colorWhite)
@@ -115,6 +115,9 @@ func (w *World) equipChanged(e *entity, off, on *Item) {
 		if def := w.game.Items[on.ID]; def != nil {
 			w.itemAttach(e, def)
 		}
+		if on.ID == angelTokenID && (off == nil || off.ID != angelTokenID) && e.hasAngelEncounterProtection() {
+			w.noticeAngelEncounterProtection(e)
+		}
 	}
 }
 
@@ -126,6 +129,9 @@ func (w *World) loginAttach(e *entity) {
 				w.itemAttach(e, def)
 			}
 		}
+	}
+	if e.hasAngelEncounterProtection() {
+		w.noticeAngelEncounterProtection(e)
 	}
 }
 

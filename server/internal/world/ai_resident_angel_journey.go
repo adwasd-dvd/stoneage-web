@@ -240,9 +240,10 @@ func (w *World) planResidentAngelWalk(e *entity, goal aiWaypoint) bool {
 	// Named outdoor quest legs may cross most of a map. Reuse the planned
 	// path for regular movement and leave the routine training budget alone.
 	budget := 22000
-	if e.floor == angelPolaris {
-		f := w.game.Floors[e.floor]
-		budget = f.W * f.H
+	if e.floor == angelPolaris || e.floor == fishingOutskirts {
+		if f := w.game.Floors[e.floor]; f != nil {
+			budget = max(budget, f.W*f.H)
+		}
 	} else if residentAngelEdenFloor(e.floor) {
 		budget = 160000
 	}

@@ -293,6 +293,11 @@ func (w *World) MailSend(charID, index int, text string) {
 				w.sysMsg(e, fmt.Sprintf("寄信件给%s，但由於%s 没有名片，所以信件又被退回来了。", x.Name, x.Name), colorYellow)
 				return
 			}
+			if o.aiActor != nil && o.aiActor.resident != nil && strings.TrimSpace(text) == "约见" {
+				reply := w.arrangeCommissionMeeting(e, o)
+				e.client.Send(&proto.MailRecv{Index: index, Date: w.mailDate(), Text: reply, PetSprite: -1})
+				return
+			}
 			o.client.Send(&proto.MailRecv{Index: i, Date: w.mailDate(), Text: text, PetSprite: -1})
 			w.sysMsg(e, fmt.Sprintf("送信给%s 。", x.Name), colorWhite)
 			return

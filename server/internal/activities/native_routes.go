@@ -16,6 +16,9 @@ const (
 	RouteWarp       = "warp"
 	RouteGate       = "gate"
 	RouteBuy        = "buy"
+	RouteCollect    = "collect"
+	RouteUseTicket  = "use-ticket"
+	RouteUseFeather = "use-feather"
 	RouteEscapeWild = "escape"
 )
 
@@ -106,7 +109,7 @@ func (s NativeRouteStep) validate(nextFloor int) error {
 		if s.To == 0 && s.Item == 0 && s.Floor == nextFloor {
 			return nil
 		}
-	case RouteBuy:
+	case RouteBuy, RouteCollect:
 		if s.To == 0 && s.Item > 0 && s.Floor == nextFloor && s.Radius == 0 {
 			return nil
 		}

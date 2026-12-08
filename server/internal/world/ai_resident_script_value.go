@@ -149,38 +149,52 @@ func (w *World) residentObservedScriptAdjustment(e *entity, state residentDecisi
 }
 
 func (w *World) residentKnownScriptCraft(e *entity, program *activities.Script, state residentDecisionState) (float64, string, bool) {
-	for _, instruction := range program.Code {
-		if len(instruction) < 5 || instruction[0] != "craft_ready" {
-			continue
+	var args []string
+	if d, ok := w.importedAssistRoutes[program.ID]; ok && d.craft != nil && d.craft.remote != nil {
+		quote, reason := w.playerCraftQuote(e, d)
+		if reason != "" {
+			return 0, reason, true
 		}
-		args := instruction[1:]
+		if quote > w.residentDiscretionaryGold(e) {
+			return 0, "先保留补给钱，再准备加工预算", true
+		}
+		args = d.craft.args
+	} else {
+		for _, instruction := range program.Code {
+			if len(instruction) >= 5 && instruction[0] == "craft_ready" {
+				args = instruction[1:]
+				break
+			}
+		}
+		if len(args) == 0 {
+			return 0, "", false
+		}
 		if reason := w.residentScriptCraft(e, false, args); reason != "" {
 			return 0, reason, true
 		}
-		target := w.game.Items[scriptNumber(args[0])]
-		if w.hasItem(e, target.ID) {
-			return 0, "已经持有这件成品，先使用或处理手上的库存", true
-		}
-		materials := make([]int, 0, len(args)-2)
-		for _, raw := range args[2:] {
-			materials = append(materials, scriptNumber(raw))
-		}
-		crafter := w.residentRecipeCrafter(e, strings.Split(args[1], "|"))
-		slot := residentGearSlot(e, target, w.residentItemValue)
-		sellOnly := slot >= 0 && w.residentEquipmentOfferValue(target) <= w.residentItemValue(e.inv[slot])
-		if sellOnly {
-			gear, _ := w.residentRewardGearValue(e, target, state)
-			sample := e.aiActor.resident.craftExperience[residentCraftKey(target.ID, crafter.TempNo)]
-			net, _ := sample.netQuote(w.craftMaterialValue(materials))
-			if gear <= 0 || sample.PricedAttempts < 3 || net <= 0 {
-				return 0, "装备够用，暂未实测出可出售的利润", true
-			}
-		}
-		value, note := w.residentCraftOpportunity(e, crafter, state, target.ID, materials)
-		if sellOnly {
-			note = "计划出售成品 · " + note
-		}
-		return value, note, true
 	}
-	return 0, "", false
+	target := w.game.Items[scriptNumber(args[0])]
+	if w.hasItem(e, target.ID) {
+		return 0, "已经持有这件成品，先使用或处理手上的库存", true
+	}
+	materials := make([]int, 0, len(args)-2)
+	for _, raw := range args[2:] {
+		materials = append(materials, scriptNumber(raw))
+	}
+	crafter := w.residentRecipeCrafter(e, strings.Split(args[1], "|"))
+	slot := residentGearSlot(e, target, w.residentItemValue)
+	sellOnly := slot >= 0 && w.residentEquipmentOfferValue(target) <= w.residentItemValue(e.inv[slot])
+	if sellOnly {
+		gear, _ := w.residentRewardGearValue(e, target, state)
+		sample := e.aiActor.resident.craftExperience[residentCraftKey(target.ID, crafter.TempNo)]
+		net, _ := sample.netQuote(w.craftMaterialValue(materials))
+		if gear <= 0 || sample.PricedAttempts < 3 || net <= 0 {
+			return 0, "装备够用，暂未实测出可出售的利润", true
+		}
+	}
+	value, note := w.residentCraftOpportunity(e, crafter, state, target.ID, materials)
+	if sellOnly {
+		note = "计划出售成品 · " + note
+	}
+	return value, note, true
 }

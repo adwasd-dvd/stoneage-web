@@ -7,6 +7,30 @@ import (
 	"fmt"
 )
 
+type AssistPetVitals struct {
+	Name  string `json:"name,omitempty"`
+	Level int    `json:"level,omitempty"`
+	HP    int    `json:"hp,omitempty"`
+	MaxHp int    `json:"maxHp,omitempty"`
+}
+
+type AssistScript struct {
+	ID          string   `json:"id,omitempty"`
+	Title       string   `json:"title,omitempty"`
+	Category    string   `json:"category,omitempty"`
+	Purpose     string   `json:"purpose,omitempty"`
+	Reason      string   `json:"reason,omitempty"`
+	Steps       []string `json:"steps,omitempty"`
+	Native      bool     `json:"native,omitempty"`
+	ConfirmPet  bool     `json:"confirmPet,omitempty"`
+	MaterialIDs []int    `json:"materialIDs,omitempty"`
+	Materials   []string `json:"materials,omitempty"`
+	GoldBudget  int      `json:"goldBudget,omitempty"`
+	Ticket      string   `json:"ticket,omitempty"`
+	Craft       string   `json:"craft,omitempty"`
+	Rebirth     string   `json:"rebirth,omitempty"`
+}
+
 type CharSummary struct {
 	ID       int    `json:"id,omitempty"`
 	Name     string `json:"name,omitempty"`
@@ -36,23 +60,24 @@ type ServerGroup struct {
 }
 
 type ObjInfo struct {
-	Transport bool   `json:"transport,omitempty"`
-	ID        int    `json:"id,omitempty"`
-	Kind      string `json:"kind,omitempty"`
-	Name      string `json:"name,omitempty"`
-	Sprite    int    `json:"sprite,omitempty"`
-	X         int    `json:"x,omitempty"`
-	Y         int    `json:"y,omitempty"`
-	Dir       int    `json:"dir,omitempty"`
-	Level     int    `json:"level,omitempty"`
-	Leader    bool   `json:"leader,omitempty"`
-	Battle    int    `json:"battle,omitempty"`
-	Help      bool   `json:"help,omitempty"`
-	Action    int    `json:"action,omitempty"`
-	Family    string `json:"family,omitempty"`
-	Trade     bool   `json:"trade,omitempty"`
-	Vendor    string `json:"vendor,omitempty"`
-	Mind      int    `json:"mind,omitempty"`
+	Transport  bool   `json:"transport,omitempty"`
+	BlocksWalk bool   `json:"blocksWalk,omitempty"`
+	ID         int    `json:"id,omitempty"`
+	Kind       string `json:"kind,omitempty"`
+	Name       string `json:"name,omitempty"`
+	Sprite     int    `json:"sprite,omitempty"`
+	X          int    `json:"x,omitempty"`
+	Y          int    `json:"y,omitempty"`
+	Dir        int    `json:"dir,omitempty"`
+	Level      int    `json:"level,omitempty"`
+	Leader     bool   `json:"leader,omitempty"`
+	Battle     int    `json:"battle,omitempty"`
+	Help       bool   `json:"help,omitempty"`
+	Action     int    `json:"action,omitempty"`
+	Family     string `json:"family,omitempty"`
+	Trade      bool   `json:"trade,omitempty"`
+	Vendor     string `json:"vendor,omitempty"`
+	Mind       int    `json:"mind,omitempty"`
 }
 
 type NpcPos struct {
@@ -74,78 +99,117 @@ type VendorEntry struct {
 }
 
 type BattleFighter struct {
-	Slot       int    `json:"slot,omitempty"`
-	Name       string `json:"name,omitempty"`
-	Sprite     int    `json:"sprite,omitempty"`
-	Level      int    `json:"level,omitempty"`
-	HP         int    `json:"hp,omitempty"`
-	MaxHp      int    `json:"maxHp,omitempty"`
-	Mp         int    `json:"mp,omitempty"`
-	MaxMp      int    `json:"maxMp,omitempty"`
-	RideName   string `json:"rideName,omitempty"`
-	RideLevel  int    `json:"rideLevel,omitempty"`
-	RideHp     int    `json:"rideHp,omitempty"`
-	RideMaxHp  int    `json:"rideMaxHp,omitempty"`
-	FallSprite int    `json:"fallSprite,omitempty"`
+	Slot          int    `json:"slot,omitempty"`
+	Name          string `json:"name,omitempty"`
+	Sprite        int    `json:"sprite,omitempty"`
+	Level         int    `json:"level,omitempty"`
+	HP            int    `json:"hp,omitempty"`
+	MaxHp         int    `json:"maxHp,omitempty"`
+	Mp            int    `json:"mp,omitempty"`
+	MaxMp         int    `json:"maxMp,omitempty"`
+	RideName      string `json:"rideName,omitempty"`
+	RideLevel     int    `json:"rideLevel,omitempty"`
+	RideHp        int    `json:"rideHp,omitempty"`
+	RideMaxHp     int    `json:"rideMaxHp,omitempty"`
+	FallSprite    int    `json:"fallSprite,omitempty"`
+	Boundary      int    `json:"boundary,omitempty"`
+	Pet           bool   `json:"pet,omitempty"`
+	CaptureDenied bool   `json:"captureDenied,omitempty"`
+	Ranged        bool   `json:"ranged,omitempty"`
 }
 
 type InvItem struct {
-	Slot        int    `json:"slot,omitempty"`
-	ID          int    `json:"id,omitempty"`
-	Name        string `json:"name,omitempty"`
-	Image       int    `json:"image,omitempty"`
-	Memo        string `json:"memo,omitempty"`
-	Level       int    `json:"level,omitempty"`
-	Pile        int    `json:"pile,omitempty"`
-	Type        int    `json:"type,omitempty"`
-	Field       int    `json:"field,omitempty"`
-	Target      int    `json:"target,omitempty"`
-	Usable      bool   `json:"usable,omitempty"`
-	Equip       int    `json:"equip,omitempty"`
-	Params      string `json:"params,omitempty"`
-	Damage      string `json:"damage,omitempty"`
-	Magic       string `json:"magic,omitempty"`
-	MagicMemo   string `json:"magicMemo,omitempty"`
-	MagicMp     int    `json:"magicMp,omitempty"`
-	MagicField  int    `json:"magicField,omitempty"`
-	MagicTarget int    `json:"magicTarget,omitempty"`
-	MagicDead   bool   `json:"magicDead,omitempty"`
-	MagicFunc   string `json:"magicFunc,omitempty"`
-	MagicOption string `json:"magicOption,omitempty"`
-	Flags       int    `json:"flags,omitempty"`
-	Alch        string `json:"alch,omitempty"`
-	Merged      bool   `json:"merged,omitempty"`
-	Jigsaw      string `json:"jigsaw,omitempty"`
+	Slot                 int    `json:"slot,omitempty"`
+	ID                   int    `json:"id,omitempty"`
+	Name                 string `json:"name,omitempty"`
+	Image                int    `json:"image,omitempty"`
+	Memo                 string `json:"memo,omitempty"`
+	Level                int    `json:"level,omitempty"`
+	Pile                 int    `json:"pile,omitempty"`
+	Type                 int    `json:"type,omitempty"`
+	Field                int    `json:"field,omitempty"`
+	Target               int    `json:"target,omitempty"`
+	Usable               bool   `json:"usable,omitempty"`
+	Equip                int    `json:"equip,omitempty"`
+	Params               string `json:"params,omitempty"`
+	Damage               string `json:"damage,omitempty"`
+	Magic                string `json:"magic,omitempty"`
+	MagicMemo            string `json:"magicMemo,omitempty"`
+	MagicMp              int    `json:"magicMp,omitempty"`
+	MagicField           int    `json:"magicField,omitempty"`
+	MagicTarget          int    `json:"magicTarget,omitempty"`
+	MagicDead            bool   `json:"magicDead,omitempty"`
+	MagicFunc            string `json:"magicFunc,omitempty"`
+	MagicOption          string `json:"magicOption,omitempty"`
+	Flags                int    `json:"flags,omitempty"`
+	Alch                 string `json:"alch,omitempty"`
+	Merged               bool   `json:"merged,omitempty"`
+	Jigsaw               string `json:"jigsaw,omitempty"`
+	BattleRecovery       string `json:"battleRecovery,omitempty"`
+	BattleRecoveryAmount int    `json:"battleRecoveryAmount,omitempty"`
+}
+
+type NeedleRecoil struct {
+	Damage    int  `json:"damage,omitempty"`
+	PetDamage int  `json:"petDamage,omitempty"`
+	RideHp    int  `json:"rideHp,omitempty"`
+	Status    int  `json:"status,omitempty"`
+	Fall      bool `json:"fall,omitempty"`
+	Dead      bool `json:"dead,omitempty"`
+	Fly       int  `json:"fly,omitempty"`
 }
 
 type BattleEvent struct {
-	Actor     int    `json:"actor,omitempty"`
-	Kind      string `json:"kind,omitempty"`
-	Target    int    `json:"target,omitempty"`
-	Result    string `json:"result,omitempty"`
-	Damage    int    `json:"damage,omitempty"`
-	HP        int    `json:"hp,omitempty"`
-	Dead      bool   `json:"dead,omitempty"`
-	OK        bool   `json:"ok,omitempty"`
-	Skill     string `json:"skill,omitempty"`
-	Status    int    `json:"status,omitempty"`
-	Guardian  int    `json:"guardian,omitempty"`
-	Combo     bool   `json:"combo,omitempty"`
-	ActorHp   int    `json:"actorHp,omitempty"`
-	MpDamage  int    `json:"mpDamage,omitempty"`
-	Guarded   bool   `json:"guarded,omitempty"`
-	PetDamage int    `json:"petDamage,omitempty"`
-	RideHp    int    `json:"rideHp,omitempty"`
-	Fall      bool   `json:"fall,omitempty"`
-	Effect    int    `json:"effect,omitempty"`
-	ActorMp   int    `json:"actorMp,omitempty"`
-	Shoot     int    `json:"shoot,omitempty"`
-	Fly       int    `json:"fly,omitempty"`
-	Name      string `json:"name,omitempty"`
-	Sprite    int    `json:"sprite,omitempty"`
-	Level     int    `json:"level,omitempty"`
-	MaxHp     int    `json:"maxHp,omitempty"`
-	Att       string `json:"att,omitempty"`
+	Actor     int           `json:"actor,omitempty"`
+	Kind      string        `json:"kind,omitempty"`
+	Target    int           `json:"target,omitempty"`
+	Result    string        `json:"result,omitempty"`
+	Damage    int           `json:"damage,omitempty"`
+	HP        int           `json:"hp,omitempty"`
+	Dead      bool          `json:"dead,omitempty"`
+	OK        bool          `json:"ok,omitempty"`
+	Skill     string        `json:"skill,omitempty"`
+	Status    int           `json:"status,omitempty"`
+	Guardian  int           `json:"guardian,omitempty"`
+	Combo     bool          `json:"combo,omitempty"`
+	ActorHp   int           `json:"actorHp,omitempty"`
+	MpDamage  int           `json:"mpDamage,omitempty"`
+	Guarded   bool          `json:"guarded,omitempty"`
+	PetDamage int           `json:"petDamage,omitempty"`
+	RideHp    int           `json:"rideHp,omitempty"`
+	Fall      bool          `json:"fall,omitempty"`
+	Effect    int           `json:"effect,omitempty"`
+	ActorMp   int           `json:"actorMp,omitempty"`
+	Shoot     int           `json:"shoot,omitempty"`
+	Fly       int           `json:"fly,omitempty"`
+	Name      string        `json:"name,omitempty"`
+	Sprite    int           `json:"sprite,omitempty"`
+	Level     int           `json:"level,omitempty"`
+	MaxHp     int           `json:"maxHp,omitempty"`
+	Att       string        `json:"att,omitempty"`
+	Stat      int           `json:"stat,omitempty"`
+	StatVal   int           `json:"statVal,omitempty"`
+	Recoil    *NeedleRecoil `json:"recoil,omitempty"`
+}
+
+type ProfessionFieldSkill struct {
+	Slot int    `json:"slot,omitempty"`
+	Name string `json:"name,omitempty"`
+	Mp   int    `json:"mp,omitempty"`
+}
+
+type ProfessionBattleSkill struct {
+	Slot       int    `json:"slot,omitempty"`
+	Name       string `json:"name,omitempty"`
+	Mp         int    `json:"mp,omitempty"`
+	SelfTarget bool   `json:"selfTarget,omitempty"`
+	TargetMode int    `json:"targetMode,omitempty"`
+}
+
+type BattleSelfState struct {
+	Mp                 int  `json:"mp,omitempty"`
+	ProfessionCharging bool `json:"professionCharging,omitempty"`
+	PetForgotten       int  `json:"petForgotten,omitempty"`
 }
 
 type ShopItem struct {
@@ -258,6 +322,38 @@ type PetResult struct {
 	Level   int    `json:"level,omitempty"`
 }
 
+type AssistConfig struct {
+	RegularEncounters bool   `json:"regularEncounters,omitempty"`
+	Hunt              string `json:"hunt,omitempty"`
+	HealHP            int    `json:"healHP,omitempty"`
+	PetHP             int    `json:"petHP,omitempty"`
+	KeepMP            int    `json:"keepMP,omitempty"`
+	Medicine          bool   `json:"medicine,omitempty"`
+	Spirits           bool   `json:"spirits,omitempty"`
+	WaterBreath       bool   `json:"waterBreath,omitempty"`
+}
+
+func (*AssistConfig) MsgType() string { return "AssistConfig" }
+
+type AssistCatalogReq struct {
+}
+
+func (*AssistCatalogReq) MsgType() string { return "AssistCatalogReq" }
+
+type AssistTaskControl struct {
+	ID             string `json:"id,omitempty"`
+	Action         string `json:"action,omitempty"`
+	ConfirmPet     bool   `json:"confirmPet,omitempty"`
+	ConfirmGold    bool   `json:"confirmGold,omitempty"`
+	ConfirmTicket  bool   `json:"confirmTicket,omitempty"`
+	GoldLimit      int    `json:"goldLimit,omitempty"`
+	ConfirmCraft   bool   `json:"confirmCraft,omitempty"`
+	ConfirmRebirth string `json:"confirmRebirth,omitempty"`
+	ConfirmItems   []int  `json:"confirmItems,omitempty"`
+}
+
+func (*AssistTaskControl) MsgType() string { return "AssistTaskControl" }
+
 type SetFlags struct {
 	Flags int `json:"flags,omitempty"`
 }
@@ -346,6 +442,11 @@ type BattleHelp struct {
 }
 
 func (*BattleHelp) MsgType() string { return "BattleHelp" }
+
+type StopStayEncounter struct {
+}
+
+func (*StopStayEncounter) MsgType() string { return "StopStayEncounter" }
 
 type JoinBattle struct {
 }
@@ -560,6 +661,12 @@ type ItemUse struct {
 
 func (*ItemUse) MsgType() string { return "ItemUse" }
 
+type ProfessionFieldUse struct {
+	Slot int `json:"slot,omitempty"`
+}
+
+func (*ProfessionFieldUse) MsgType() string { return "ProfessionFieldUse" }
+
 type MagicUse struct {
 	Slot   int `json:"slot,omitempty"`
 	Target int `json:"target,omitempty"`
@@ -634,6 +741,28 @@ type Logout struct {
 }
 
 func (*Logout) MsgType() string { return "Logout" }
+
+type AssistCatalog struct {
+	Scripts []AssistScript `json:"scripts,omitempty"`
+}
+
+func (*AssistCatalog) MsgType() string { return "AssistCatalog" }
+
+type AssistTaskStatus struct {
+	ID     string `json:"id,omitempty"`
+	Title  string `json:"title,omitempty"`
+	State  string `json:"state,omitempty"`
+	Detail string `json:"detail,omitempty"`
+	Ticket string `json:"ticket,omitempty"`
+}
+
+func (*AssistTaskStatus) MsgType() string { return "AssistTaskStatus" }
+
+type AssistHuntState struct {
+	Reason string `json:"reason,omitempty"`
+}
+
+func (*AssistHuntState) MsgType() string { return "AssistHuntState" }
 
 type Flags struct {
 	Flags int `json:"flags,omitempty"`
@@ -784,14 +913,17 @@ type PartyResult struct {
 func (*PartyResult) MsgType() string { return "PartyResult" }
 
 type PartyMember struct {
-	Slot  int    `json:"slot,omitempty"`
-	Used  bool   `json:"used,omitempty"`
-	ID    int    `json:"id,omitempty"`
-	Level int    `json:"level,omitempty"`
-	MaxHp int    `json:"maxHp,omitempty"`
-	HP    int    `json:"hp,omitempty"`
-	Mp    int    `json:"mp,omitempty"`
-	Name  string `json:"name,omitempty"`
+	Slot      int              `json:"slot,omitempty"`
+	Used      bool             `json:"used,omitempty"`
+	ID        int              `json:"id,omitempty"`
+	Level     int              `json:"level,omitempty"`
+	MaxHp     int              `json:"maxHp,omitempty"`
+	HP        int              `json:"hp,omitempty"`
+	Mp        int              `json:"mp,omitempty"`
+	Name      string           `json:"name,omitempty"`
+	MaxMp     int              `json:"maxMp,omitempty"`
+	BattlePet *AssistPetVitals `json:"battlePet,omitempty"`
+	Mount     *AssistPetVitals `json:"mount,omitempty"`
 }
 
 func (*PartyMember) MsgType() string { return "PartyMember" }
@@ -937,29 +1069,30 @@ type Self struct {
 func (*Self) MsgType() string { return "Self" }
 
 type Status struct {
-	Name     string   `json:"name,omitempty"`
-	Face     int      `json:"face,omitempty"`
-	Level    int      `json:"level,omitempty"`
-	Exp      int      `json:"exp,omitempty"`
-	NextExp  int      `json:"nextExp,omitempty"`
-	HP       int      `json:"hp,omitempty"`
-	MaxHp    int      `json:"maxHp,omitempty"`
-	Mp       int      `json:"mp,omitempty"`
-	MaxMp    int      `json:"maxMp,omitempty"`
-	Atk      int      `json:"atk,omitempty"`
-	Def      int      `json:"def,omitempty"`
-	Agi      int      `json:"agi,omitempty"`
-	Charm    int      `json:"charm,omitempty"`
-	DP       int      `json:"dp,omitempty"`
-	Vital    int      `json:"vital,omitempty"`
-	Str      int      `json:"str,omitempty"`
-	Tgh      int      `json:"tgh,omitempty"`
-	Dex      int      `json:"dex,omitempty"`
-	Attrs    []int    `json:"attrs,omitempty"`
-	Hometown int      `json:"hometown,omitempty"`
-	Trans    int      `json:"trans,omitempty"`
-	Points   int      `json:"points,omitempty"`
-	Detail   []string `json:"detail,omitempty"`
+	Name                  string                 `json:"name,omitempty"`
+	Face                  int                    `json:"face,omitempty"`
+	Level                 int                    `json:"level,omitempty"`
+	Exp                   int                    `json:"exp,omitempty"`
+	NextExp               int                    `json:"nextExp,omitempty"`
+	HP                    int                    `json:"hp,omitempty"`
+	MaxHp                 int                    `json:"maxHp,omitempty"`
+	Mp                    int                    `json:"mp,omitempty"`
+	MaxMp                 int                    `json:"maxMp,omitempty"`
+	Atk                   int                    `json:"atk,omitempty"`
+	Def                   int                    `json:"def,omitempty"`
+	Agi                   int                    `json:"agi,omitempty"`
+	Charm                 int                    `json:"charm,omitempty"`
+	DP                    int                    `json:"dp,omitempty"`
+	Vital                 int                    `json:"vital,omitempty"`
+	Str                   int                    `json:"str,omitempty"`
+	Tgh                   int                    `json:"tgh,omitempty"`
+	Dex                   int                    `json:"dex,omitempty"`
+	Attrs                 []int                  `json:"attrs,omitempty"`
+	Hometown              int                    `json:"hometown,omitempty"`
+	Trans                 int                    `json:"trans,omitempty"`
+	Points                int                    `json:"points,omitempty"`
+	Detail                []string               `json:"detail,omitempty"`
+	ProfessionFieldSkills []ProfessionFieldSkill `json:"professionFieldSkills,omitempty"`
 }
 
 func (*Status) MsgType() string { return "Status" }
@@ -1100,24 +1233,37 @@ type Pong struct {
 
 func (*Pong) MsgType() string { return "Pong" }
 
+type StayEncounterState struct {
+	Active bool `json:"active,omitempty"`
+}
+
+func (*StayEncounterState) MsgType() string { return "StayEncounterState" }
+
 type BattleStart struct {
-	Field      int             `json:"field,omitempty"`
-	MySlot     int             `json:"mySlot,omitempty"`
-	TurnTime   int             `json:"turnTime,omitempty"`
-	Surprise   int             `json:"surprise,omitempty"`
-	Fighters   []BattleFighter `json:"fighters,omitempty"`
-	Pvp        bool            `json:"pvp,omitempty"`
-	Event      bool            `json:"event,omitempty"`
-	Watch      bool            `json:"watch,omitempty"`
-	Speed      int             `json:"speed,omitempty"`
-	BattleMode int             `json:"battleMode,omitempty"`
+	Field            int                     `json:"field,omitempty"`
+	MySlot           int                     `json:"mySlot,omitempty"`
+	TurnTime         int                     `json:"turnTime,omitempty"`
+	Surprise         int                     `json:"surprise,omitempty"`
+	Fighters         []BattleFighter         `json:"fighters,omitempty"`
+	Pvp              bool                    `json:"pvp,omitempty"`
+	Event            bool                    `json:"event,omitempty"`
+	Watch            bool                    `json:"watch,omitempty"`
+	Speed            int                     `json:"speed,omitempty"`
+	BattleMode       int                     `json:"battleMode,omitempty"`
+	ProfessionSkills []ProfessionBattleSkill `json:"professionSkills,omitempty"`
+	Wild             bool                    `json:"wild,omitempty"`
+	AssistEscape     bool                    `json:"assistEscape,omitempty"`
+	AssistTraining   bool                    `json:"assistTraining,omitempty"`
+	AssistCapture    string                  `json:"assistCapture,omitempty"`
+	StayEncounter    bool                    `json:"stayEncounter,omitempty"`
 }
 
 func (*BattleStart) MsgType() string { return "BattleStart" }
 
 type BattleTurn struct {
-	Turn   int           `json:"turn,omitempty"`
-	Events []BattleEvent `json:"events,omitempty"`
+	Turn   int              `json:"turn,omitempty"`
+	Events []BattleEvent    `json:"events,omitempty"`
+	Self   *BattleSelfState `json:"self,omitempty"`
 }
 
 func (*BattleTurn) MsgType() string { return "BattleTurn" }
@@ -1161,6 +1307,12 @@ func DecodeClient(data []byte) (Message, error) {
 	}
 	var m Message
 	switch head.T {
+	case "AssistConfig":
+		m = &AssistConfig{}
+	case "AssistCatalogReq":
+		m = &AssistCatalogReq{}
+	case "AssistTaskControl":
+		m = &AssistTaskControl{}
 	case "SetFlags":
 		m = &SetFlags{}
 	case "CardExchange":
@@ -1187,6 +1339,8 @@ func DecodeClient(data []byte) (Message, error) {
 		m = &Vendor{}
 	case "BattleHelp":
 		m = &BattleHelp{}
+	case "StopStayEncounter":
+		m = &StopStayEncounter{}
 	case "JoinBattle":
 		m = &JoinBattle{}
 	case "Duel":
@@ -1247,6 +1401,8 @@ func DecodeClient(data []byte) (Message, error) {
 		m = &PetSkillUse{}
 	case "ItemUse":
 		m = &ItemUse{}
+	case "ProfessionFieldUse":
+		m = &ProfessionFieldUse{}
 	case "MagicUse":
 		m = &MagicUse{}
 	case "ItemDrop":

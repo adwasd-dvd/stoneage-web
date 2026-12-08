@@ -81,6 +81,8 @@ func (b *Battle) executeCombo(group []turnAction, cmds map[int]Command, ev *[]Ev
 			}
 			b.act(f, commands[i], ev)
 			b.afterAct(f, ev)
+			f.tickProfessionBoundary(ev)
+			b.withdrawPetsOfFlownPlayers(ev)
 			b.reviveKnockedOutPlayers(cmds, ev)
 			b.settleActionRewards(f, nil)
 		}
@@ -89,17 +91,20 @@ func (b *Battle) executeCombo(group []turnAction, cmds map[int]Command, ev *[]Ev
 
 	defender := b.pickTarget(participants[0], target)
 	if defender == nil {
+		participants[0].tickProfessionBoundary(ev)
 		return nil
 	}
 	var impact comboImpact
 	for i, f := range participants {
 		e, _ := b.attackOnce(f, defender, attackOpts{name: "合击", combined: &impact}, false)
-		if i == len(participants)-1 {
+		if i == len(participants)-1 && (e.Result != Trapped || impact.player > 0) {
 			impact.apply(f, defender, &e)
 		}
 		*ev = append(*ev, e)
 		b.afterAct(f, ev)
 	}
+	// GMSV resolves an actual combo as the lead entry's command.
+	participants[0].tickProfessionBoundary(ev)
 	return participants
 }
 

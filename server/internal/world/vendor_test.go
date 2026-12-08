@@ -17,7 +17,7 @@ func TestStreetVendor(t *testing.T) {
 	sid, bid := int(s.ID), int(b.ID)
 	itemID := 0
 	for id, def := range g.Items {
-		if !def.VanishDrop && def.MaxPile <= 1 && def.Type == data.ItemOther && def.Name != "" {
+		if !def.VanishDrop && !def.CanPile && def.Type == data.ItemOther && def.Name != "" {
 			itemID = id
 			break
 		}

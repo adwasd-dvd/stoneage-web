@@ -81,6 +81,9 @@ func (b *Battle) setup(f *Fighter, c Command) Command {
 		return c
 	}
 	c = b.transformLimit(f, c) // 小狐狸 / 乌力的限制（item2.go）
+	if c.Skill != nil && f.Pet && f.ForgottenSkillMask() != 0 && f.forgottenSkill(c.Skill) {
+		c, f.com = Command{Kind: None}, None
+	}
 	s := c.Skill
 	if s != nil {
 		if c2, ok := b.setup2(f, c); ok {
@@ -133,7 +136,7 @@ func (b *Battle) setup(f *Fighter, c Command) Command {
 			} else {
 				c = Command{Kind: None, Skill: s}
 			}
-		case "PETSKILL_ContinuationAttack":
+		case "PETSKILL_ContinuationAttack", "PETSKILL_Sars":
 		default:
 			c.Skill = nil // 没做的技能（见 skill2.go 开头）当作普通攻击
 		}
@@ -155,13 +158,13 @@ const skillCom Kind = "skill"
 var attackGroup = map[string]bool{"PETSKILL_ChargeAttack": true, "PETSKILL_PowerBalance": true, "PETSKILL_StatusChange": true,
 	"PETSKILL_EarthRound": true, "PETSKILL_Mighty": true, "PETSKILL_Guardian": true, "PETSKILL_ContinuationAttack": true,
 	"PETSKILL_AttackCrazed": true, "PETSKILL_WildViolentAttack": true, "PETSKILL_SpeedyAttack": true,
-	"PETSKILL_BecomeFox": true, "PETSKILL_BecomePig": true, "PETSKILL_ShowMercy": true}
+	"PETSKILL_BecomeFox": true, "PETSKILL_BecomePig": true, "PETSKILL_ShowMercy": true, "PETSKILL_Sars": true}
 
 // skillAttack 执行攻击类的指令（普通攻击或攻击类技能）。
 func (b *Battle) skillAttack(f *Fighter, c Command, ev *[]Event) {
 	s := c.Skill
 	if s == nil {
-		o := attackOpts{hits: b.playerHits(f)}
+		o := attackOpts{hits: b.playerHits(f), encloseHit: true}
 		switch f.Weapon {
 		case data.ItemFist:
 			if o.hits > 1 {
@@ -199,7 +202,7 @@ func (b *Battle) skillAttack(f *Fighter, c Command, ev *[]Event) {
 		o.dmgMod = bai
 		o.duckMod, _ = optNum(s.Option, "避")
 	case "PETSKILL_StatusChange":
-		for i := 1; i < stCount; i++ {
+		for i := 1; i < len(statusChar); i++ {
 			if strings.Contains(s.Option, statusChar[i]) {
 				o.status = i
 				break
@@ -209,6 +212,8 @@ func (b *Battle) skillAttack(f *Fighter, c Command, ev *[]Event) {
 		if v, ok := optNum(s.Option, "turn"); ok {
 			o.turns = v
 		}
+	case "PETSKILL_Sars":
+		o.status, o.turns = sarsSkillOptions(s.Option)
 	case "PETSKILL_GuardBreak":
 		o.gbreak, o.noCounter = 1, true
 	case "PETSKILL_GuardBreak2":
@@ -273,7 +278,7 @@ func (b *Battle) boomerang(a *Fighter, target int, ev *[]Event) {
 		if !d.Alive() || d.hidden {
 			continue
 		}
-		e, _ := b.attackOnce(a, d, attackOpts{dmgMod: 0.3, noCounter: true}, false)
+		e, _ := b.attackOnce(a, d, attackOpts{dmgMod: 0.3, noCounter: true, encloseHit: true}, false)
 		*ev = append(*ev, e)
 		if over, _ := b.Over(); over || !a.Alive() {
 			break

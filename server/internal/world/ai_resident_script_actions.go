@@ -382,6 +382,10 @@ func scriptItemMatches(def *data.ItemDef, name, wanted string) bool {
 }
 
 func (w *World) residentScriptTripReady(e *entity, script *activities.Script) bool {
+	if d, ok := w.importedAssistRoutes[script.ID]; ok && d.craft != nil && d.craft.remote != nil {
+		quote, reason := w.playerCraftQuote(e, d)
+		return reason == "" && quote <= w.residentDiscretionaryGold(e)
+	}
 	for _, id := range script.RequiredItems {
 		if !w.hasItem(e, id) {
 			return false
@@ -412,6 +416,10 @@ func (w *World) residentScriptFeatherQuote(e *entity, destination int) (*data.It
 }
 
 func (w *World) residentFeatherOffer(e *entity, floor int, wanted string, budget int) residentSupplyPurchase {
+	return w.featherOffer(e, floor, wanted, budget, nil)
+}
+
+func (w *World) featherOffer(e *entity, floor int, wanted string, budget int, accepts func(shopGood) bool) residentSupplyPurchase {
 	var best residentSupplyPurchase
 	for _, n := range w.floors[floor] {
 		if n.npc == nil || !ordinaryAIShop(n) || n.hidden() {
@@ -419,7 +427,7 @@ func (w *World) residentFeatherOffer(e *entity, floor int, wanted string, budget
 		}
 		for _, good := range w.npcShopGoods(n) {
 			if good.price < 0 || good.price > budget || good.fame > e.char.Fame ||
-				!scriptItemMatches(good.def, good.def.Name, wanted) {
+				!scriptItemMatches(good.def, good.def.Name, wanted) || accepts != nil && !accepts(good) {
 				continue
 			}
 			if best.shop == nil || good.price < best.good.price ||
@@ -432,6 +440,34 @@ func (w *World) residentFeatherOffer(e *entity, floor int, wanted string, budget
 	return best
 }
 
+// Automatic recovery accepts the switch followed by optional HP, pet HP, MP,
+// medicine and spirit settings. Percentages follow the player settings.
+func residentScriptRecovery(args []string) (fieldRecovery, bool) {
+	switch scriptArg(args, 0) {
+	case "0":
+		return fieldRecovery{}, len(args) == 1
+	case "1":
+		if len(args) == 1 {
+			return fieldRecovery{healHP: 65, petHP: 70, mp: 25, medicine: true, spirits: true}, true
+		}
+	default:
+		return fieldRecovery{}, false
+	}
+	if len(args) != 6 || args[4] != "0" && args[4] != "1" || args[5] != "0" && args[5] != "1" {
+		return fieldRecovery{}, false
+	}
+	var thresholds [3]int
+	for i, arg := range args[1:4] {
+		value, err := strconv.Atoi(arg)
+		if err != nil || value < 0 || value > 95 {
+			return fieldRecovery{}, false
+		}
+		thresholds[i] = value
+	}
+	return fieldRecovery{healHP: thresholds[0], petHP: thresholds[1], mp: thresholds[2],
+		medicine: args[4] == "1", spirits: args[5] == "1"}, true
+}
+
 func (w *World) residentScriptSetting(e *entity, run *residentScriptRun, args []string) bool {
 	on := scriptArg(args, 1) != "0"
 	switch scriptArg(args, 0) {
@@ -440,7 +476,16 @@ func (w *World) residentScriptSetting(e *entity, run *residentScriptRun, args []
 	case "走动遇敌":
 		run.walk = on
 	case "快速遇敌":
-		run.fast = on
+		run.fast, run.stationaryWithoutItem = on, false
+	case "原地遇敌":
+		if value := scriptArg(args, 1); value != "0" && value != "1" {
+			return true
+		}
+		run.fast, run.stationaryWithoutItem = on, on
+		if on {
+			e.stay = false
+			run.assistNext = time.Time{}
+		}
 	case "自动捉宠":
 		if on && !run.catch {
 			e.aiActor.resident.nextCapture = time.Time{}
@@ -448,6 +493,29 @@ func (w *World) residentScriptSetting(e *entity, run *residentScriptRun, args []
 		run.catch = on
 	case "自动逃跑":
 		run.escapeEncounters = on
+	case "减少野怪":
+		switch scriptArg(args, 1) {
+		case "0":
+			run.regularEncounters = true
+		case "1":
+			run.regularEncounters = false
+		default:
+			return true
+		}
+		return false
+	case "吃鱼鳃草":
+		run.suppressWaterBreath = !on
+		if on {
+			w.useWaterBreathAssist(e)
+		}
+		return false
+	case "自动恢复", "自动补血":
+		recovery, ok := residentScriptRecovery(args[1:])
+		if !ok {
+			return true
+		}
+		run.recovery = &recovery
+		return false
 	case "自动KNPC":
 		// NPC fights opened through native dialogue already use the normal battle policy.
 		// This client preference never starts a fight or bypasses its dialogue.
@@ -469,7 +537,7 @@ func (w *World) residentScriptSetting(e *entity, run *residentScriptRun, args []
 		}
 	case "走路步伐", "走动步数", "加速", "脚本延时", "快速延迟", "等待时间", "断线重登", "自动登陆", "缩短等待",
 		"关闭特效", "隐藏石器", "屏蔽人物", "自动战斗", "快速战斗", "快速行走", "队伍频道", "对话储存",
-		"自动加点", "自动堆叠", "吃鱼鳃草", "吃智慧果", "吃补血肉":
+		"自动加点", "自动堆叠", "吃智慧果", "吃补血肉":
 		return false // Native clock, movement and battle policy already own these.
 	default:
 		return true
@@ -604,6 +672,54 @@ func (w *World) residentScriptPickup(e *entity, name string) bool {
 	return false
 }
 
+func (w *World) residentScriptBattleWait(e *entity, run *residentScriptRun, op string, args []string) bool {
+	count := 0
+	if op == "encounter" {
+		count = scriptNumber(scriptArg(args, 0))
+		if len(args) != 1 || count < 1 || count > 100 {
+			w.finishResidentScript(e, "遇敌次数须在 1 到 100 之间", false)
+			return true
+		}
+	} else if len(args) != 0 {
+		w.finishResidentScript(e, "等待战斗不接受参数", false)
+		return true
+	}
+	now := w.now()
+	if run.waitPC != run.pc {
+		timeout := 90 * time.Second
+		if count > 0 {
+			timeout = 5 * time.Minute
+		}
+		run.waitPC, run.waitUntil = run.pc, now.Add(timeout)
+		run.encounterStart = run.battlesCompleted
+	}
+	if count > 0 && run.battlesCompleted-run.encounterStart >= count {
+		run.advance()
+		return false
+	}
+	if count == 0 && run.battlesCompleted > run.battleWaitCursor {
+		run.battleWaitCursor = run.battlesCompleted
+		run.advance()
+		return false
+	}
+	if !now.Before(run.waitUntil) {
+		w.retryResidentScript(e, "等待战斗结果超时", "")
+		return true
+	}
+	run.stagnant = 0
+	if count > 0 {
+		if w.game.Battle == nil || w.game.Battle.AreaAt(e.floor, e.x, e.y) == nil || w.encounterBlocked(e) {
+			w.finishResidentScript(e, "当前位置不能走动遇敌", false)
+			return true
+		}
+		if run.patrolFloor != e.floor {
+			run.patrolFloor, run.patrolPoint = e.floor, activities.Point{e.x, e.y}
+		}
+		w.residentScriptPatrol(e, run)
+	}
+	return true
+}
+
 func (w *World) residentScriptPatrol(e *entity, run *residentScriptRun) {
 	if w.game.Battle == nil || e.floor != run.patrolFloor || e.fight != nil || w.encounterBlocked(e) {
 		return
@@ -634,6 +750,15 @@ func (w *World) residentScriptPatrol(e *entity, run *residentScriptRun) {
 		w.walkAIResident(e, aiWaypoint{x: x, y: y})
 		return
 	}
+	run.patrolEncounter = area
+	if run.stationaryWithoutItem {
+		if e.x != x || e.y != y {
+			w.walkAIResident(e, aiWaypoint{x: x, y: y})
+		} else {
+			w.assistStationary(e, &run.assistNext)
+		}
+		return
+	}
 	if run.fast && e.stay {
 		return // The real stay-encounter timer handles it.
 	}
@@ -644,7 +769,12 @@ func (w *World) residentScriptPatrol(e *entity, run *residentScriptRun) {
 				return
 			}
 		}
+		if w.Rules.EncounterRate > 0 {
+			w.assistStationary(e, &run.assistNext)
+			return
+		}
 	}
+	run.assistNext = time.Time{}
 	radius := 3
 	if run.protect {
 		radius = 1

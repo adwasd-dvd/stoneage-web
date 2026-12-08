@@ -21,6 +21,8 @@ const (
 )
 
 type aiActorProfile struct {
+	meeting            *commissionMeeting
+	commission         store.Commission
 	key, role          string
 	medic              bool
 	starterPet         int
@@ -47,6 +49,8 @@ type aiActorProfile struct {
 }
 
 type aiActorRoster struct {
+	stallModelDecisions, stallProposals                   uint64
+	stallModelMetered, stallModelInput, stallModelOutput  uint64
 	profiles                                              []*aiActorProfile
 	nextTick                                              time.Time
 	nextBattleTick                                        time.Time
@@ -67,6 +71,7 @@ type aiActorRoster struct {
 	activeScriptTrials                                    int
 	expeditions                                           bool
 	adaptiveTraining                                      bool
+	fixedLevelingCampaign                                 bool
 	residentRescue                                        bool
 	nextPublicResidentChat                                time.Time
 }
@@ -80,6 +85,14 @@ func (w *World) EnableAIResidentExpeditions() {
 	}
 }
 
+// EnableFixedResidentLevelingCampaign opts into the separate two-resident
+// leveling exercise. Call after loading the roster, before starting World.Run.
+func (w *World) EnableFixedResidentLevelingCampaign() {
+	if w.aiActors != nil {
+		w.aiActors.fixedLevelingCampaign = true
+	}
+}
+
 type aiActorSave struct {
 	store.Character
 	Goal               string                              `json:"aiGoal,omitempty"`
@@ -90,6 +103,7 @@ type aiActorSave struct {
 	BehaviorScore      *residentBehaviorScore              `json:"aiBehaviorScore,omitempty"`
 	Livelihood         *residentLivelihood                 `json:"aiLivelihood,omitempty"`
 	ScriptExperience   map[string]residentScriptExperience `json:"aiScriptExperience,omitempty"`
+	AssistWorkflow     *residentAssistWorkflowCheckpoint   `json:"aiAssistWorkflow,omitempty"`
 	NativeRouteFees    map[string]time.Time                `json:"aiNativeRouteFees,omitempty"`
 	NextBackupStorage  time.Time                           `json:"aiNextBackupStorage,omitzero"`
 	DeferredHunt       *residentDeferredHunt               `json:"aiDeferredHunt,omitempty"`
@@ -112,6 +126,7 @@ type aiActorSave struct {
 	FreightRoadSeconds int                                 `json:"aiFreightRoadSeconds,omitempty"`
 	PracticeSpots      map[int]residentTrainingSample      `json:"aiPracticeSpots,omitempty"`
 	Returning          bool                                `json:"aiReturning,omitempty"`
+	JiajiaRetreat      *residentJiajiaCrystalRetreat       `json:"aiJiajiaRetreat,omitempty"`
 	FreightWalkHome    bool                                `json:"aiFreightWalkHome,omitempty"`
 	TrainingSteps      int                                 `json:"aiTrainingSteps,omitempty"`
 	Resupplied         bool                                `json:"aiResupplied,omitempty"`
@@ -315,6 +330,7 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 				p.resident.freightRoadSeconds = state.FreightRoadSeconds
 				p.resident.livelihood = state.Livelihood
 				p.resident.scriptExperience = state.ScriptExperience
+				p.resident.assistWorkflow = w.restoreResidentAssistWorkflow(state.AssistWorkflow)
 				p.resident.nativeRouteFees = state.NativeRouteFees
 				p.resident.nextBackupStorage = state.NextBackupStorage
 				p.resident.deferredHunt = state.DeferredHunt
@@ -340,6 +356,7 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 					p.resident.training.rate, p.resident.training.measured = *state.TrainingRate, true
 				}
 				p.resident.returning, p.resident.trainingSteps = state.Returning, state.TrainingSteps
+				p.resident.jiajiaCrystalRetreat = state.JiajiaRetreat
 				p.resident.freightWalkHome = state.FreightWalkHome
 				p.resident.resupplied = state.Resupplied
 				p.resident.defeats = state.Defeats
@@ -412,6 +429,24 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 		if restorePetHealth {
 			w.restoreResidentPetHealth(p.char, bag)
 		}
+		if p.resident != nil {
+			active, err := w.db.ActiveCommission(ctx, p.key)
+			if err != nil {
+				return fmt.Errorf("load resident commission: %w", err)
+			}
+			p.commission = active
+			// A cancellation can commit before the next resident profile snapshot.
+			for _, pet := range bag.Pets {
+				if pet != nil && pet.CommissionID != active.ID {
+					pet.CommissionID = 0
+				}
+			}
+			for _, pet := range bag.Pool {
+				if pet != nil && pet.CommissionID != active.ID {
+					pet.CommissionID = 0
+				}
+			}
+		}
 		chooseAIActorBattlePet(bag, p.resident != nil)
 		p.char.Pets = bag.String()
 		roster.profiles = append(roster.profiles, p)
@@ -446,6 +481,17 @@ func (w *World) saveAIActor(e *entity) {
 		// queued if the resident's display history rolls over before disk catches up.
 		queueKey = fmt.Sprintf("%s:history:%d", p.key, state.History[len(state.History)-1].Seq)
 	}
+	order := p.commission
+	captured := (order.Kind == "capture" || order.Kind == "request") && order.State == "accepted" && e.pets.hasCommissionPet(order.ID)
+	var notice string
+	if captured && e.book != nil && e.book.find(order.Player) >= 0 {
+		msg := fmt.Sprintf("约好的乌力已经抓到了，交货价是%d石币。", order.Gold)
+		if order.Kind == "request" {
+			msg = "约好的宠物已经留给你了，带上我们说好的东西来换。"
+		}
+		body, _ := json.Marshal(mailBody{From: e.char.ID, Name: e.name, Date: w.mailDate(), Text: msg + "回信「约见」就能约地点。"})
+		notice = string(body)
+	}
 	w.enqueue(queueKey, func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -459,6 +505,24 @@ func (w *World) saveAIActor(e *entity) {
 		}
 		if err != nil {
 			w.log.Warn("保存 AI 玩家失败", "profile", p.key, "error", err)
+			return
+		}
+		if captured {
+			changed, err := w.db.ReadyCommission(ctx, order.ID, notice)
+			if err != nil {
+				w.log.Warn("保存捕宠委托通知失败", "order", order.ID, "error", err)
+				return
+			}
+			if changed {
+				go w.Do(func() {
+					if p.commission.ID == order.ID && p.commission.State == "accepted" {
+						p.commission.State = "ready"
+					}
+					if online := w.players[int(order.Player)]; online != nil && notice != "" {
+						w.deliverStoredMails(online)
+					}
+				})
+			}
 		}
 	})
 }
@@ -482,6 +546,7 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 		state.TrainingPoints = p.resident.training.points
 		state.BehaviorScore = p.resident.behaviorScore
 		state.ScriptExperience = maps.Clone(p.resident.scriptExperience)
+		state.AssistWorkflow = p.resident.assistWorkflow.checkpoint()
 		state.NativeRouteFees = maps.Clone(p.resident.nativeRouteFees)
 		state.NextBackupStorage = p.resident.nextBackupStorage
 		if note := p.resident.deferredHunt; note != nil && w.now().Before(note.Until) {
@@ -514,6 +579,10 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 			state.TrainingRate = &rate
 		}
 		state.Returning, state.TrainingSteps = p.resident.returning, p.resident.trainingSteps
+		if retreat := p.resident.jiajiaCrystalRetreat; retreat != nil {
+			checkpoint := *retreat
+			state.JiajiaRetreat = &checkpoint
+		}
 		state.FreightWalkHome = p.resident.freightWalkHome
 		state.Resupplied = p.resident.resupplied
 		state.Defeats = p.resident.defeats
@@ -555,8 +624,11 @@ func (w *World) placeAIActor(p *aiActorProfile, floor, x, y int) *entity {
 	e := &entity{aiActor: p, id: id, kind: "player", name: c.Name, sprite: c.Sprite,
 		floor: floor, x: x, y: y, dir: c.Dir, client: nopClient{}, char: c, visible: map[int]bool{},
 		inv: parseInventory(c.Items), pets: parsePets(c.Pets), magic: parseMagic(c.Magic),
-		addExp: parseAddExp(c.AddExp), book: parseAddressBook(""), fs: fsTell | fsTrade,
+		addExp: parseAddExp(c.AddExp), book: parseAddressBook(c.AddressBook), fs: fsTell | fsTrade,
 		stepTokens: StepBurst}
+	if p.resident != nil {
+		e.fs |= fsCard
+	}
 	e.sprite = w.equipSprite(e)
 	if e.char.MP < 0 {
 		_, e.char.MP = w.maxHPMP(e)
@@ -573,14 +645,14 @@ func (w *World) placeAIActor(p *aiActorProfile, floor, x, y int) *entity {
 
 func (w *World) aiWalkable(floor, x, y int) bool {
 	f := w.game.Floors[floor]
-	if f == nil || !w.game.Tiles.Walkable(f, x, y) {
+	if f == nil || !w.game.Tiles.Walkable(f, x, y) || w.blockedByGround(floor, x, y) {
 		return false
 	}
 	if _, warp := w.game.WarpAt(floor, x, y); warp {
 		return false
 	}
 	for _, o := range w.floors[floor] {
-		if o.x == x && o.y == y && !o.hidden() && !o.isAIActorPet() {
+		if o.x == x && o.y == y && o.kind != "item" && o.kind != "gold" && !o.hidden() && !o.isAIActorPet() {
 			return false
 		}
 	}
@@ -688,10 +760,9 @@ func (w *World) attachCompanion(player *entity, p *aiActorProfile) {
 func (w *World) aiActorTell(player, actor *entity, text string, color int) {
 	w.sysMsg(player, fmt.Sprintf("你告诉%s：%s", actor.name, text), color)
 	if actor.aiActor.resident != nil && w.aiActors.adaptiveTraining &&
-		(strings.Contains(text, "一起练级") || strings.Contains(text, "邀请你组队")) && player.party == nil &&
-		w.partyCandidate(player, actor) == actor && actor.party == nil && !actor.aiActor.resident.returning {
+		residentTrainingInvitation(text) && chebyshev(player, actor) <= 1 && w.canRecruitResident(player, actor) {
 		w.residentTell(actor, player, "行，组上一起走。")
-		w.attachCompanion(player, actor.aiActor)
+		w.recruitResident(player, actor)
 		return
 	}
 	if !w.modelAIActorTell(player, actor, text, color) {
@@ -899,7 +970,7 @@ func (w *World) aiBattleCommands(e *entity) {
 		}
 	}
 	p := e.aiActor
-	baby, backup := -1, -1
+	baby, backup, protected := -1, -1, -1
 	incoming, canFinish, petReliable := 0, false, false
 	withdrawFromTraining := false
 	adaptivePvE := p.owner == nil && p.resident != nil && w.aiActors.adaptiveTraining && !ft.room.pvp
@@ -907,16 +978,34 @@ func (w *World) aiBattleCommands(e *entity) {
 	if adaptivePvE {
 		fangHunter = residentEarthFangHunter(ft.room)
 	}
-	petMayFall := adaptivePvE && residentBattlePetMayFall(ft, ft.b.F[ft.slot+5])
+	supportingResidentPair := p.owner != nil && w.aiActors.adaptiveTraining && !ft.room.pvp &&
+		residentSupportTrainingPeer(p.owner) == e && p.owner.fight != nil && p.owner.fight.room == ft.room
+	pairWithdraws := supportingResidentPair && w.residentSupportPairNeedsWithdrawal(p.owner, p.owner.fight) ||
+		adaptivePvE && w.residentSupportPairNeedsWithdrawal(e, ft)
+	petMayFall := (adaptivePvE || supportingResidentPair) && residentBattlePetMayFall(ft, ft.b.F[ft.slot+5])
 	deferOptionalCapture := petMayFall && (p.resident.script == nil || p.resident.script.entryID == residentCaptureScript.ID)
 	if p.owner == nil && p.resident != nil {
 		if !deferOptionalCapture && fangHunter == nil {
-			backup = w.residentBackupCaptureTarget(e, player)
-			if backup < 0 {
+			baby = w.residentCommissionCaptureTarget(e, player)
+			if baby < 0 {
+				if e.floor == 32004 && e.party == nil && !ft.room.pvp && ft.room.npc == nil && ft.room.onEnd == nil &&
+					w.residentSeeksRebirthGuardian(e) && p.resident.script == nil {
+					for i, enemy := range ft.b.F {
+						if enemy.Alive() && enemy.Enemy() && enemy.Seed != nil && enemy.Seed.TempNo == transGuardians[e.char.Trans] && w.canCapture(e, enemy) {
+							backup = i
+							break
+						}
+					}
+				}
+				if backup < 0 {
+					backup = w.residentBackupCaptureTarget(e, player)
+				}
+			}
+			if baby < 0 && backup < 0 {
 				baby = w.residentBabyTarget(e, player)
 			}
 		}
-		protected := max(baby, backup)
+		protected = max(baby, backup)
 		if protected >= 0 && target == protected && enemies > 1 {
 			target = -1
 			for _, f := range ft.b.F {
@@ -932,14 +1021,17 @@ func (w *World) aiBattleCommands(e *entity) {
 			if candidate >= 0 {
 				target = candidate
 			}
-			if fangHunter != nil {
-				target = residentEarthFangTarget(ft, fangHunter)
-				canFinish = canFinish && target == candidate
-			} else if protected < 0 {
-				if focus := w.residentPartyAttackTarget(e, player); focus >= 0 {
-					target = focus
-				}
-			}
+		}
+	}
+	sharedAttack := false
+	if fangHunter != nil {
+		focus := residentEarthFangTarget(ft, fangHunter)
+		canFinish = canFinish && target == focus
+		target = focus
+	} else if !ft.room.pvp && protected < 0 {
+		if focus := ft.b.AutoAttackTarget(player.Side()); focus >= 0 {
+			target = focus
+			sharedAttack = len(ft.room.members) > 1 || ft.b.F[ft.slot+5].Alive()
 		}
 	}
 	if p.owner != nil && p.tactic == "focus" && p.owner.fight != nil && p.owner.fight.room == ft.room {
@@ -960,7 +1052,7 @@ func (w *World) aiBattleCommands(e *entity) {
 		w.recordAIProfile(p, "战斗求援", "地龙蜥与古斯特的攻势太强，已开启原生求援")
 	}
 	defend := p.owner != nil && p.tactic == "defend"
-	var plannedPetHeal *battle.Command
+	var plannedPetHeal, plannedMercy *battle.Command
 	if adaptivePvE && !canFinish && !petMayFall && player.HP*2 >= player.MaxHP && incoming*2 < player.HP {
 		if pet := ft.b.F[ft.slot+5]; ft.pet >= 0 && pet.Alive() && ft.petCmd == nil {
 			plannedPetHeal = w.residentPetHealingCommand(ft, pet)
@@ -971,21 +1063,25 @@ func (w *World) aiBattleCommands(e *entity) {
 		if defend || target < 0 || (player.HP*4 < player.MaxHP && p.role == "护卫") {
 			command = battle.Command{Kind: battle.Guard, Target: -1}
 		}
-		if p.owner != nil {
+		escapeTravel := p.owner == nil && p.resident != nil && w.residentEscapesWildEncounter(e, ft)
+		if pairWithdraws || withdrawFromTraining && !escapeTravel {
+			if ft.withdrawalLoadout == nil {
+				ft.withdrawalLoadout = ft.initialTrainingLoadout
+				if ft.withdrawalLoadout == nil {
+					loadout := w.residentTrainingLoadout(e)
+					if supportingResidentPair {
+						loadout.Support = w.residentTrainingSupportAttack(p.owner, loadout)
+					}
+					ft.withdrawalLoadout = &loadout
+				}
+			}
+			command = battle.Command{Kind: battle.Escape, Target: -1}
+		} else if p.owner != nil {
 			if recovery := w.companionHealingCommand(e); recovery != nil {
 				command = *recovery
 			}
 		} else if p.resident != nil {
-			if w.residentEscapesWildEncounter(e, ft) {
-				command = battle.Command{Kind: battle.Escape, Target: -1}
-			} else if withdrawFromTraining {
-				if ft.withdrawalLoadout == nil {
-					ft.withdrawalLoadout = ft.initialTrainingLoadout
-					if ft.withdrawalLoadout == nil {
-						loadout := w.residentTrainingLoadout(e)
-						ft.withdrawalLoadout = &loadout
-					}
-				}
+			if escapeTravel {
 				command = battle.Command{Kind: battle.Escape, Target: -1}
 			} else if plannedPetHeal != nil {
 				// The pet can cover ordinary recovery with its native skill
@@ -1009,10 +1105,16 @@ func (w *World) aiBattleCommands(e *entity) {
 					command = battle.Command{Kind: battle.Attack, Target: target}
 				} else if capture := w.residentCaptureCommand(e, player); capture != nil {
 					command = *capture
+				} else if baby == target && enemies == 1 {
+					if mercy := w.residentCaptureMercy(e, target); mercy != nil {
+						plannedMercy = mercy
+						command = battle.Command{Kind: battle.Guard, Target: -1}
+					}
 				} else if baby < 0 {
 					if trial := w.residentBabyTrialCommand(e, player); trial != nil {
 						command = *trial
-					} else if magic := w.residentBattleMagic(e, player, target, enemies); magic != nil {
+					} else if magic := w.residentBattleMagic(e, player, target, enemies); magic != nil &&
+						(!sharedAttack || magic.Magic.Func != "MAGIC_AttMagic") {
 						command = *magic
 					}
 				}
@@ -1021,6 +1123,10 @@ func (w *World) aiBattleCommands(e *entity) {
 		ft.cmd = &command
 	}
 	if pet := ft.b.F[ft.slot+5]; ft.pet >= 0 && pet.Alive() && ft.petCmd == nil {
+		if plannedMercy != nil {
+			ft.petCmd = plannedMercy
+			return
+		}
 		command := battle.Command{Kind: battle.Attack, Target: target}
 		protectPet, canRemoveThreat := false, false
 		if adaptivePvE {
@@ -1030,10 +1136,14 @@ func (w *World) aiBattleCommands(e *entity) {
 			protectPet = receivingCare && (petMayFall || pet.HP*5 < pet.MaxHP*2) ||
 				!canFinish && petMayFall && !canRemoveThreat
 		}
-		if target < 0 || target == backup || defend || protectPet || ft.cmd != nil && (ft.cmd.Kind == battle.Capture || ft.cmd.Kind == battle.PetSwap || ft.cmd.Kind == battle.Escape) {
+		// Quest trainees need to survive to earn XP. Keep them guarding and
+		// let the normal healing-skill check below decide when to intervene.
+		trainee := p.resident != nil && p.resident.script != nil &&
+			p.resident.script.practice.selected != nil && w.petAt(e, ft.pet) == p.resident.script.practice.selected
+		if target < 0 || target == backup || defend || protectPet || trainee || ft.cmd != nil && (ft.cmd.Kind == battle.Capture || ft.cmd.Kind == battle.PetSwap || ft.cmd.Kind == battle.Escape) {
 			command = battle.Command{Kind: battle.Guard, Target: -1}
 		}
-		if adaptivePvE && ft.cmd != nil && (ft.cmd.Kind == battle.Attack || ft.cmd.Kind == battle.Guard ||
+		if (adaptivePvE || supportingResidentPair) && ft.cmd != nil && (ft.cmd.Kind == battle.Attack || ft.cmd.Kind == battle.Guard ||
 			ft.cmd.Kind == battle.Magic || ft.cmd.Kind == battle.UseItem) && (!canFinish || ft.cmd.Kind != battle.Attack) &&
 			(!petMayFall || pet.HP*5 > pet.MaxHP*2) {
 			if plannedPetHeal != nil {

@@ -113,7 +113,11 @@ func (w *World) equipResidentLoot(e *entity) bool {
 		}
 		old := e.inv[target]
 		gain := w.residentItemValue(item) - w.residentItemValue(old)
-		if gain < 5 || w.canEquip(e, item, target) != nil || w.residentKeepsRecoverySpirit(e, target, def, item) {
+		if w.canEquip(e, item, target) != nil || w.residentKeepsRecoverySpirit(e, target, def, item) {
+			continue
+		}
+		opens, closes := w.residentAbuEquipmentImpact(e, target, item)
+		if closes || gain < 5 && !opens {
 			continue
 		}
 		e.inv[target], e.inv[slot] = item, old
@@ -124,6 +128,9 @@ func (w *World) equipResidentLoot(e *entity) bool {
 			if w.awardResidentMilestone(e, fmt.Sprintf("crafted:%d", def.ID), 6) {
 				text += " · 培养 +6 分"
 			}
+		}
+		if opens {
+			text = "换上" + w.itemName(item) + "，实装可重新通过阿布练级的战力检查"
 		}
 		w.recordAIProfile(e.aiActor, "装备", text)
 		w.itemsChanged(e)
@@ -172,7 +179,7 @@ func (w *World) residentEquipmentPurchase(e *entity, shops []*entity) residentSu
 	var best residentSupplyPurchase
 	bestScore := 0.0
 	needsSpirit := !w.residentHasHealingSpirit(e)
-	bestBasic := false
+	bestBasic, bestReopensAbu := false, false
 	for _, shop := range shops {
 		if shop.npc == nil || shop.hidden() || !ordinaryAIShop(shop) {
 			continue
@@ -181,7 +188,7 @@ func (w *World) residentEquipmentPurchase(e *entity, shops []*entity) residentSu
 			def := good.def
 			to := residentGearSlot(e, def, w.residentItemValue)
 			if to < 0 || good.price <= 0 || good.price > budget || good.fame > 0 || def.DropAtLogout ||
-				def.MaxPile > 1 || w.canEquip(e, &Item{ID: def.ID}, to) != nil ||
+				def.CanPile || w.canEquip(e, &Item{ID: def.ID}, to) != nil ||
 				w.residentKeepsRecoverySpirit(e, to, def, nil) {
 				continue
 			}
@@ -190,10 +197,15 @@ func (w *World) residentEquipmentPurchase(e *entity, shops []*entity) residentSu
 			firstSpirit := needsSpirit && w.itemSpiritValue(def, nil) > 0
 			fillsBasic := fillsResidentBasicGear(e, def)
 			investment := need != nil && good.price <= available/4 && w.residentGearBuildInvestment(e, def, to, *need)
-			if !fillsBasic && !firstSpirit && good.price > upgradeBudget && !investment {
+			opens, closes := w.residentAbuEquipmentImpact(e, to, residentEquipmentQuote(def))
+			reopensAbu := opens && good.price <= available/4
+			if closes {
 				continue
 			}
-			if gain < 5 || !firstWeapon && !firstSpirit && good.price > gain*500 {
+			if !fillsBasic && !firstSpirit && good.price > upgradeBudget && !investment && !reopensAbu {
+				continue
+			}
+			if !reopensAbu && (gain < 5 || !firstWeapon && !firstSpirit && good.price > gain*500) {
 				continue
 			}
 			// The spending cap keeps the next expedition affordable. Within
@@ -210,23 +222,55 @@ func (w *World) residentEquipmentPurchase(e *entity, shops []*entity) residentSu
 				score += 15
 			}
 			basic := e.char.Level >= residentGearPreparationLevel && fillsBasic
-			if basic && !bestBasic || basic == bestBasic &&
-				(score > bestScore || score == bestScore && best.shop != nil && shop.id < best.shop.id) {
-				best, bestScore, bestBasic = residentSupplyPurchase{shop: shop, good: good, count: 1}, score, basic
+			switch {
+			case reopensAbu:
+				if bestReopensAbu && (best.good.price < good.price || best.good.price == good.price && best.shop.id <= shop.id) {
+					continue
+				}
+			case bestReopensAbu || bestBasic && !basic:
+				continue
+			case basic == bestBasic && (score < bestScore || score == bestScore && (best.shop == nil || best.shop.id <= shop.id)):
+				continue
 			}
+			best = residentSupplyPurchase{shop: shop, good: good, count: 1}
+			bestScore, bestBasic, bestReopensAbu = score, basic, reopensAbu
 		}
 	}
 	return best
 }
 
-func (w *World) residentGearBuildInvestment(e *entity, def *data.ItemDef, slot int, previous residentTrainingLoadout) bool {
+func residentEquipmentQuote(def *data.ItemDef) *Item {
 	item := &Item{ID: def.ID}
 	for i, stats := range def.Mods {
 		item.Mods[i] = stats[0]
 	}
+	return item
+}
+
+func (w *World) residentGearBuildInvestment(e *entity, def *data.ItemDef, slot int, previous residentTrainingLoadout) bool {
+	probe, inv := *e, *e.inv
+	inv[slot], probe.inv = residentEquipmentQuote(def), &inv
+	return w.residentTrainingLoadout(&probe).improvesOn(previous)
+}
+
+func (w *World) residentAbuEquipmentImpact(e *entity, slot int, item *Item) (opens, closes bool) {
+	route := &residentDungeons[1]
+	r := e.aiActor.resident
+	prior := r.training.known[-route.floor]
+	if prior.UnsafeLoadout == nil || e.party != nil || w.game.Battle == nil || w.Rules.EncounterRate <= 0 ||
+		e.char.Level < route.level || len(route.waypoints(r.circuit)) == 0 {
+		return false, false
+	}
 	probe, inv := *e, *e.inv
 	inv[slot], probe.inv = item, &inv
-	return w.residentTrainingLoadout(&probe).improvesOn(previous)
+	wasDangerous, wouldBeDangerous := w.residentRecentTrainingDanger(e, prior), w.residentRecentTrainingDanger(&probe, prior)
+	switch {
+	case wasDangerous && !wouldBeDangerous && w.residentTrainingLoadout(&probe).improvesOn(w.residentTrainingLoadout(e)):
+		return w.residentDungeonTrainingFits(&probe, route), false
+	case !wasDangerous && wouldBeDangerous:
+		return false, w.residentDungeonTrainingFits(e, route)
+	}
+	return false, false
 }
 
 func fillsResidentBasicGear(e *entity, def *data.ItemDef) bool {
@@ -300,7 +344,7 @@ func (w *World) upgradeAIWeapon(e *entity, shops []*entity) bool {
 		for _, good := range w.npcShopGoods(n) {
 			attack := good.def.Mods[data.ModAtk][0]
 			if attack <= currentAttack || good.price <= 0 || good.price > budget || good.fame > 0 ||
-				good.def.MaxPile > 1 || w.canEquip(e, &Item{ID: good.def.ID}, data.SlotArm) != nil {
+				good.def.CanPile || w.canEquip(e, &Item{ID: good.def.ID}, data.SlotArm) != nil {
 				continue
 			}
 			if bestShop == nil || attack > bestAttack || (attack == bestAttack &&

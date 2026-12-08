@@ -12,6 +12,7 @@ import (
 	"sa/server/internal/activities"
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
+	"sa/server/internal/proto"
 )
 
 func TestResidentScriptEntranceUsesNativeWarp(t *testing.T) {
@@ -366,6 +367,83 @@ func TestResidentFiveBrothersActivityWalksWholeRoute(t *testing.T) {
 	})
 }
 
+func TestResidentResumesFiveBrothersFromVillageWithCrystal(t *testing.T) {
+	t.Run("fishing", func(t *testing.T) { testResidentResumesFiveBrothersWithCrystal(t, fishingVillage, 91, 90) })
+	t.Run("jiajia", func(t *testing.T) { testResidentResumesFiveBrothersWithCrystal(t, 3000, 94, 97) })
+}
+
+func testResidentResumesFiveBrothersWithCrystal(t *testing.T, floor, x, y int) {
+	t.Helper()
+	catalog := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if catalog == "" {
+		t.Skip("requires the native script catalog")
+	}
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		if _, err := w.LoadAIResidentScripts(catalog); err != nil {
+			t.Fatal(err)
+		}
+		w.Rules.EncounterRate = 0
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, floor, x, y)
+		e.char.Level, e.char.HP, e.char.Str, e.char.Tgh, e.char.Vital = 48, -1, 200, 200, 200
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.VariableAI = 39, 10000
+		pet.HP = w.petMaxHP(pet)
+		e.char.Gold = 15000
+		index := slices.IndexFunc(residentActivities, func(plan activities.Plan) bool { return plan.ID == "five-brothers" })
+		if index < 0 {
+			t.Fatal("missing Five Brothers plan")
+		}
+		plan := residentActivities[index]
+		if _, ok := w.residentQuestTravelQuote(e, plan); ok != (floor == p.resident.circuit.villageFloor) {
+			t.Fatal("starting the quest must still use its normal departure village")
+		}
+		e.setEventDone(28)
+		e.setEventNow(31)
+		if _, ok := w.residentQuestTravelQuote(e, plan); ok {
+			t.Fatal("an in-progress trial without its crystal should not buy a new flight")
+		}
+		crystal := w.newItem(game.Items[2517])
+		e.inv[data.EquipSlots] = crystal
+		e.inv[data.EquipSlots+1] = &Item{ID: 2609}
+		if _, ok := w.residentQuestTravelQuote(e, plan); ok {
+			t.Fatal("quest travel must not remove another quest item")
+		}
+		e.inv[data.EquipSlots+1] = nil
+		fare, ok := w.residentQuestTravelQuote(e, plan)
+		if !ok || fare.cost != 7500 || fare.offer.shop == nil || fare.offer.shop.floor != floor {
+			t.Fatalf("the active trial should quote a native feather bought locally: amount=%d admitted=%t", fare.cost, ok)
+		}
+		now := w.now()
+		w.now = func() time.Time { return now }
+		freeBefore := e.pets.freeCount()
+		for range 2800 {
+			if e.eventDone(31) {
+				break
+			}
+			now = now.Add(800 * time.Millisecond)
+			if e.fight != nil {
+				room := e.fight.room
+				w.aiBattleCommands(e)
+				w.tryResolve(room)
+				continue
+			}
+			p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
+			e.stepTokens = 2
+			w.runResidentScoredAction(e, residentBid{Goal: "quest", Quest: plan.ID})
+		}
+		if !e.eventDone(31) || e.char.Gold != 7500 || w.hasItem(e, 2517) || e.pets.freeCount() != freeBefore-1 {
+			t.Fatalf("expected native travel, guardian and exchange: floor=%d gold=%d goal=%s",
+				e.floor, e.char.Gold, p.goal)
+		}
+	})
+}
+
 func TestResidentFiveBrothersPaysForNativeDeparture(t *testing.T) {
 	catalog := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if catalog == "" {
@@ -409,6 +487,27 @@ func TestResidentFiveBrothersPaysForNativeDeparture(t *testing.T) {
 		if block := w.residentQuestTrialBlock(e, trial); block == "" {
 			t.Error("the actual guardian should be too strong for the resident's weaker build")
 		}
+		if got := w.residentStallFacts(e, residentStall{}).TrialForecast; got != "" {
+			t.Fatal("an unrelated stall received a guardian forecast")
+		}
+		e.setEventNow(31)
+		if got := w.residentStallFacts(e, residentStall{}).TrialForecast; got == "" || got != w.residentQuestTrialBlock(e, trial) {
+			t.Fatal("stall review should receive the active trial's native forecast")
+		}
+		facts := w.residentStallFacts(e, residentStall{})
+		questID := playerQuestPrefix + trial.ID
+		expected := proto.AssistScript{ID: questID, Title: trial.Title}
+		w.describeAssistQuestStep(e, trial, &expected)
+		pos := slices.IndexFunc(facts.AssistChecks, func(entry proto.AssistScript) bool {
+			return entry.ID == questID
+		})
+		if pos < 0 || facts.AssistChecks[pos].Reason != expected.Reason ||
+			facts.AssistChecks[pos].Purpose != expected.Purpose || facts.AssistChecks[pos].Ticket != expected.Ticket {
+			t.Fatal("stall review should receive the same active quest check as the assistant")
+		}
+
+		e.clearEventNow(31)
+
 		if w.runResidentScoredAction(e, bid) || e.char.Gold != 15000 {
 			t.Error("an affordable feather should not be purchased for an unready trial")
 		}
@@ -431,6 +530,18 @@ func TestResidentFiveBrothersPaysForNativeDeparture(t *testing.T) {
 		e.char = ready
 		p.resident.nextPetQuest = time.Time{}
 		w.placeOnFloor(e, fishingVillage, 91, 90, 0)
+		before := e.char.Gold
+		for _, protected := range []int{2609, 2704} {
+			slot := w.addItem(e.inv, w.newItem(w.game.Items[protected]))
+			if slot < 0 {
+				t.Fatal("could not add an unrelated quest item to the resident's bag")
+			}
+			if w.stepResidentQuestTravel(e, trial) || !w.hasItem(e, protected) ||
+				e.floor != fishingVillage || e.char.Gold != before {
+				t.Fatalf("resident purchased or used a quest feather while carrying protected item %d", protected)
+			}
+			e.inv[slot] = nil
+		}
 		now := w.now()
 		w.now = func() time.Time { return now }
 		visited := map[int]bool{}
@@ -533,7 +644,7 @@ func TestResidentBrudeTrialUsesItsCapableReserveAtBattleEntry(t *testing.T) {
 			t.Error("the native guarded battle should start with the selected reserve")
 			return
 		}
-		if !noPartyFloor(e.floor) || noHelpFloor(e.floor) || !e.fight.room.help {
+		if !noPartyFloor(e.floor) || w.noHelpFloor(e.floor) || !e.fight.room.help {
 			t.Error("the native Brude battle should accept rescue without a party")
 			return
 		}
@@ -680,8 +791,10 @@ func TestResidentHeroWaterStoneUsesNativeGateAndHandIn(t *testing.T) {
 			return
 		}
 		pet.Level = 29
-		if step() {
-			t.Error("resident tried the hand-in with an underleveled Dio")
+		step()
+		if e.eventDone(56) || !e.eventNow(56) || e.pets.Pets[slot] != pet ||
+			w.exBagEntries(e, 2478) != 1 || w.exBagEntries(e, 18557) != 0 {
+			t.Error("underleveled Dio or permit consumed, or stone granted before level 30")
 			return
 		}
 		pet.Level = 30
@@ -810,6 +923,11 @@ func checkResidentShinkuCave(t *testing.T, catalog string, spawn activities.Poin
 		e := w.placeAIActor(p, 5106, 26, 16)
 		w.RecordAIHistory = true
 		e.char.Level, e.char.Str, e.char.Tgh, e.char.Vital, e.char.Dex = 70, 250, 250, 250, 80
+		if relocate {
+			// Reaching the relocated Phoenix can require two native
+			// corridor battles. Give this route fixture room for both.
+			e.char.Str, e.char.Tgh, e.char.Vital, e.char.Dex = 800, 500, 1500, 400
+		}
 		e.char.HP, e.char.MP, e.char.Gold = -1, 100, 5000
 		if pet := w.petAt(e, e.pets.Battle); pet != nil {
 			pet.Level, pet.VariableAI = 65, 10000
@@ -850,20 +968,16 @@ func checkResidentShinkuCave(t *testing.T, catalog string, spawn activities.Poin
 				if p.resident.script != nil {
 					break
 				}
-				w.chooseResidentIntent(e)
-				if !w.stepResidentSelectedSkill(e) {
-					break
+				// Exercise the resident's native procurement after selecting
+				// Shinku. Other eligible caves can legitimately rank higher.
+				if !w.runResidentScoredAction(e, residentBid{Goal: "quest", Quest: residentActivities[plan].ID}) {
+					t.Errorf("the resident did not purchase the Shinku trip: goal=%s", p.goal)
+					return
 				}
 			}
-			if e.floor != 5106 || e.char.Gold != 17000 || p.resident.script == nil {
-				t.Errorf("resident failed to buy and depart for Shinku: floor=%d gold=%d goal=%s next=%s", e.floor, e.char.Gold, p.goal, p.resident.intent.Goal)
-				if ranking := p.resident.intent.Ranking; ranking != nil {
-					for _, bid := range ranking {
-						if bid.Goal != "" {
-							t.Logf("%+v", bid)
-						}
-					}
-				}
+			if e.floor != 5106 || e.char.Gold != 17000 || p.resident.script == nil ||
+				p.resident.script.activityID != residentActivities[plan].ID {
+				t.Errorf("resident failed to buy and depart for Shinku: floor=%d gold=%d goal=%s", e.floor, e.char.Gold, p.goal)
 				return
 			}
 		} else {
@@ -1010,6 +1124,117 @@ func checkResidentGenouCave(t *testing.T, catalog string, resume bool) {
 			for _, line := range p.history {
 				t.Log(line.Kind, line.Text)
 			}
+		}
+	})
+}
+
+func TestResidentHeroWindStoneAcceptsAndRecruitsKamei(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 5535, 5, 7)
+		e.char.Level = 80
+		w.addItem(e.inv, w.newItem(game.Items[2414]))
+		e.setEventNow(64)
+		e.setEventDone(55)
+		w.addItem(e.inv, w.newItem(game.Items[18555]))
+		slot := e.pets.free()
+		if slot < 0 {
+			t.Error("missing free slot for the quest pet")
+			return
+		}
+		now, clock := w.now(), w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		w.Rules.EncounterRate = 1
+		for range 1600 {
+			now = now.Add(3 * time.Second)
+			p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
+			e.stepTokens = 2
+			if w.atActivityPractice(e, 65) {
+				w.Rules.EncounterRate = 1
+			} else {
+				w.Rules.EncounterRate = 0.000001
+			}
+			w.pursueResidentActivity(e, "hero-wind-stone")
+			if e.fight != nil {
+				break
+			}
+		}
+		pet := e.pets.Pets[slot]
+		if pet == nil || pet.EnemyID != 1482 || !e.eventDone(68) || !e.eventNow(57) || !w.atActivityPractice(e, 65) || e.fight == nil {
+			t.Errorf("resident stalled at %d (%d,%d), events %q/%q, goal %q", e.floor, e.x, e.y, e.char.NowEvents, e.char.EndEvents, p.goal)
+		}
+	})
+}
+
+func TestResidentHeroWaterStoneStartsAtTheNativeFourStoneRequest(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.Rules.EncounterRate = 0
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 500, 207, 309)
+		e.char.Level = 80
+		e.setEventDone(63)
+		now := w.now()
+		w.now = func() time.Time { return now }
+		step := func() {
+			now = now.Add(3 * time.Second)
+			p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
+			w.pursueResidentActivity(e, "hero-water-stone")
+		}
+		for range 500 {
+			if e.eventNow(64) {
+				break
+			}
+			step()
+		}
+		if !e.eventDone(63) || !e.eventNow(64) {
+			t.Errorf("resident did not use the shared native Mary Marina request: floor=%d (%d,%d) done=%v now=%v goal=%s",
+				e.floor, e.x, e.y, e.eventDone(63), e.eventNow(64), p.goal)
+			return
+		}
+		step()
+		if !strings.HasPrefix(p.goal, "涛之圣石 · 向泰坦队员接回收遗失公文委托") {
+			t.Errorf("after accepting Event 64, resident should continue the same Titan activity, goal=%s", p.goal)
+		}
+	})
+}
+
+func TestResidentHeroWaterStoneRecruitsRuuAtTheNativeCaptain(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 5532, 29, 8)
+		e.char.Level = 80
+		e.setEventNow(64)
+		e.setEventNow(66)
+		e.setEventDone(65)
+		plan, ok := playerAssistPlan("quest:hero-water-stone")
+		if !ok {
+			t.Error("missing the shared water stone activity")
+			return
+		}
+		step, ok := w.residentActivityStep(e, plan)
+		if !ok || step.Blocked != "" || step.Target.NPC != "poru/mary04" {
+			t.Errorf("expected to resume at the native Ruu recruitment dialogue, got %+v", step)
+			return
+		}
+		w.executeResidentActivity(e, plan, step)
+		if !e.eventDone(66) || !e.eventNow(55) || activityPracticePetLevel(e, 1483) == 0 {
+			t.Errorf("resident did not receive the native Ruu or resume training: active=%q complete=%q", e.char.NowEvents, e.char.EndEvents)
 		}
 	})
 }
