@@ -4864,6 +4864,7 @@
   },
   {
     "ID": "ruri-cave",
+    "StartFeather": 3400,
     "Reward": {
       "Item": 2701,
       "Minutes": 18,
@@ -5084,6 +5085,12 @@
       }
     ],
     "Travel": [
+      {
+        "Floor": 3400,
+        "At": [61, 40],
+        "To": 200,
+        "Action": "walk"
+      },
       {
         "Floor": 200,
         "At": [
