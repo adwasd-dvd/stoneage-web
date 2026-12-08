@@ -508,6 +508,27 @@ func (w *World) makeAdultRiteBagSpace(e *entity, step activities.Step) bool {
 	if slot < 0 && food > residentMeatReserve {
 		slot = meat
 	}
+	if slot < 0 && w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) {
+		seen := make(map[int]bool)
+		for i := data.EquipSlots; i < data.ItemSlots; i++ {
+			item := e.inv[i]
+			if item == nil || item.QuestReward || item.Merged || item.count() != 1 {
+				continue
+			}
+			switch item.ID {
+			case 1568, 1573, 1585: // Common pet egg materials.
+				slot = i
+			case 1246, 1247, 1248, 1249: // Retain one of each status treatment.
+				if seen[item.ID] {
+					slot = i
+				}
+				seen[item.ID] = true
+			}
+			if slot >= 0 {
+				break
+			}
+		}
+	}
 	if slot >= 0 {
 		if _, _, ok := w.dropTile(e, false, "item", "gold"); ok {
 			w.dropItem(e, slot)
