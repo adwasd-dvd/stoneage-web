@@ -12,6 +12,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 
@@ -583,9 +584,20 @@ WORK_RESEARCH = (6, 7, 8, 9)
 WORK_LABELS = {"agent:claude", "agent:codex", "needs-owner", "needs-review:claude", "needs-review:codex"}
 
 
-def work_gh(*args):
+WORK_REFRESH_SECONDS = 180
+WORK_DEADLINE_SECONDS = 25
+WORK_APPROVAL = re.compile(r"^（(?:Claude|Codex)）所有者已批准")
+_work_lock = threading.Lock()
+_work_cache = {"at": 0.0, "data": None}
+
+
+def work_gh(*args, deadline=None):
+    remaining = 20 if deadline is None else deadline - time.monotonic()
+    if remaining <= 1:
+        raise subprocess.TimeoutExpired(["gh", *args], 0)
     return json.loads(subprocess.check_output(
-        ["gh", *args], timeout=20, text=True, stderr=subprocess.DEVNULL, env={**os.environ, "GH_PROMPT_DISABLED": "1"}
+        ["gh", *args], timeout=min(20, remaining), text=True, stderr=subprocess.DEVNULL,
+        env={**os.environ, "GH_PROMPT_DISABLED": "1"}
     ) or "null")
 
 
@@ -603,18 +615,24 @@ def work_author(text):
     return None
 
 
-def work_pr_status(pr, latest_comment):
+def work_pr_approved(pr, approvals):
+    """An owner approval counts only if it names the PR's current head commit."""
+    head = (pr.get("headRefOid") or "")[:10]
+    return bool(head) and any(WORK_APPROVAL.match(body.lstrip()) and head in body for body in approvals or ())
+
+
+def work_pr_status(pr, approvals):
     labels = {label["name"] for label in pr.get("labels") or []}
     if pr.get("isDraft"):
         return "草稿"
-    if "所有者已批准" in (latest_comment or {}).get("body", ""):
-        return "已批准待合并"
-    if "needs-owner" in labels:
-        return "审过了等你批准"
     if "needs-review:codex" in labels:
         return "等 Codex 审"
     if "needs-review:claude" in labels:
         return "等 Claude 审"
+    if work_pr_approved(pr, approvals):
+        return "已批准待合并"
+    if "needs-owner" in labels:
+        return "审过了等你批准"
     if pr.get("reviews"):
         return "已审，待处理"
     return "未请求审核"
@@ -634,7 +652,7 @@ def summarize_work(prs, issues, merged, closed, comments, now):
             out["latest"] = {"at": comment.get("createdAt"), "by": work_author(comment.get("body")),
                              "text": work_excerpt(comment.get("body"))}
         if kind == "pr":
-            out["status"] = work_pr_status(entry, comment)
+            out["status"] = work_pr_status(entry, comments.get(f"approvals:{number}"))
             out["head"] = (entry.get("headRefOid") or "")[:10]
         return out
 
@@ -665,15 +683,15 @@ def summarize_work(prs, issues, merged, closed, comments, now):
             "done": done[:30], "research": research}
 
 
-def work_latest_comments(numbers):
+def work_latest_comments(numbers, deadline=None):
     fields = []
     for number in numbers:
         fields.append(f"n{number}: issueOrPullRequest(number: {int(number)}) {{"
                       " ... on Issue { title comments(last: 1) { nodes { body createdAt } } }"
-                      " ... on PullRequest { title comments(last: 1) { nodes { body createdAt } } } }")
+                      " ... on PullRequest { title comments(last: 30) { nodes { body createdAt } } } }")
     owner, name = WORK_REPO.split("/")
     query = f'query {{ repository(owner: "{owner}", name: "{name}") {{ {" ".join(fields)} }} }}'
-    result = work_gh("api", "graphql", "-f", "query=" + query)
+    result = work_gh("api", "graphql", "-f", "query=" + query, deadline=deadline)
     comments = {}
     for key, value in ((result or {}).get("data", {}).get("repository") or {}).items():
         if not value:
@@ -682,28 +700,49 @@ def work_latest_comments(numbers):
         nodes = (value.get("comments") or {}).get("nodes") or []
         if nodes:
             comments[number] = nodes[-1]
+            comments[f"approvals:{number}"] = [n.get("body") or "" for n in nodes if WORK_APPROVAL.match((n.get("body") or "").lstrip())]
         comments[f"title:{number}"] = value.get("title", "")
     return comments
 
 
-@lru_cache(maxsize=2)
-def work_board(bucket):
+def refresh_work_board():
+    deadline = time.monotonic() + WORK_DEADLINE_SECONDS
+    since = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 7 * 86400))
+    prs = work_gh("pr", "list", "-R", WORK_REPO, "--state", "open", "--limit", "100", "--json",
+                  "number,title,body,url,isDraft,labels,headRefOid,updatedAt,reviews", deadline=deadline)
+    issues = work_gh("issue", "list", "-R", WORK_REPO, "--state", "open", "--limit", "300", "--json",
+                     "number,title,url,labels,updatedAt", deadline=deadline)
+    merged = work_gh("pr", "list", "-R", WORK_REPO, "--state", "merged", "--search", f"merged:>={since}",
+                     "--limit", "50", "--json", "number,title,url,mergedAt", deadline=deadline)
+    closed = work_gh("issue", "list", "-R", WORK_REPO, "--state", "closed", "--search", f"closed:>={since}",
+                     "--limit", "50", "--json", "number,title,url,closedAt", deadline=deadline)
+    numbers = {*WORK_RESEARCH, *(pr["number"] for pr in prs)}
+    numbers |= {i["number"] for i in issues if WORK_LABELS & {label["name"] for label in i.get("labels") or []}}
+    comments = work_latest_comments(sorted(numbers), deadline=deadline)
+    return summarize_work(prs, issues, merged, closed, comments, int(time.time()))
+
+
+def work_board():
+    """Serve cached data; at most one refresh runs, and concurrent requests reuse it."""
+    now = time.monotonic()
+    cached = _work_cache["data"]
+    if cached is not None and now - _work_cache["at"] < WORK_REFRESH_SECONDS:
+        return cached
+    acquired = (_work_lock.acquire(timeout=WORK_DEADLINE_SECONDS + 2) if cached is None
+                else _work_lock.acquire(blocking=False))
+    if not acquired:
+        return cached or {"error": "暂时读不到 GitHub 工单，稍后会自动重试"}
     try:
-        since = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 7 * 86400))
-        prs = work_gh("pr", "list", "-R", WORK_REPO, "--state", "open", "--limit", "100", "--json",
-                      "number,title,body,url,isDraft,labels,headRefOid,updatedAt,reviews")
-        issues = work_gh("issue", "list", "-R", WORK_REPO, "--state", "open", "--limit", "300", "--json",
-                         "number,title,url,labels,updatedAt")
-        merged = work_gh("pr", "list", "-R", WORK_REPO, "--state", "merged", "--search", f"merged:>={since}",
-                         "--limit", "50", "--json", "number,title,url,mergedAt")
-        closed = work_gh("issue", "list", "-R", WORK_REPO, "--state", "closed", "--search", f"closed:>={since}",
-                         "--limit", "50", "--json", "number,title,url,closedAt")
-        numbers = {*WORK_RESEARCH, *(pr["number"] for pr in prs)}
-        numbers |= {i["number"] for i in issues if WORK_LABELS & {label["name"] for label in i.get("labels") or []}}
-        comments = work_latest_comments(sorted(numbers))
-        return summarize_work(prs, issues, merged, closed, comments, int(time.time()))
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
-        return {"error": "暂时读不到 GitHub 工单，稍后会自动重试"}
+        if _work_cache["data"] is not None and time.monotonic() - _work_cache["at"] < WORK_REFRESH_SECONDS:
+            return _work_cache["data"]
+        try:
+            data = refresh_work_board()
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+            return _work_cache["data"] or {"error": "暂时读不到 GitHub 工单，稍后会自动重试"}
+        _work_cache.update(at=time.monotonic(), data=data)
+        return data
+    finally:
+        _work_lock.release()
 
 
 @lru_cache(maxsize=4)
@@ -853,9 +892,7 @@ class Handler(BaseHTTPRequestHandler):
             data = json.dumps(snapshot(campaign), ensure_ascii=False).encode()
             mime = "application/json"
         elif path == "/api/work":
-            board = work_board(int(time.time()) // 180)
-            if "error" in board:
-                work_board.cache_clear()
+            board = work_board()
             data = json.dumps(board, ensure_ascii=False).encode()
             mime = "application/json"
         elif path == "/api/resident-history":
