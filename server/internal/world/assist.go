@@ -8,6 +8,7 @@ import (
 
 type fieldAssist struct {
 	regularEncounters bool
+	waterBreath       bool
 	hunt              string
 	nextEncounter     time.Time
 	fieldRecovery
@@ -33,6 +34,8 @@ func (w *World) ConfigureAssist(charID int, config proto.AssistConfig) {
 		}
 		a := &e.assist
 		a.regularEncounters = config.RegularEncounters
+		a.waterBreath = config.WaterBreath
+		w.useWaterBreathAssist(e)
 		a.fieldRecovery = fieldRecovery{
 			healHP: max(0, min(95, config.HealHP)), petHP: max(0, min(95, config.PetHP)),
 			mp: max(0, min(95, config.KeepMP)), medicine: config.Medicine, spirits: config.Spirits,
@@ -99,7 +102,7 @@ func (w *World) assistStationary(e *entity, next *time.Time) {
 }
 
 func (w *World) tickAssistRecovery(e *entity) bool {
-	return w.recoverWithAssist(e, e.assist.fieldRecovery)
+	return w.useWaterBreathAssist(e) || w.recoverWithAssist(e, e.assist.fieldRecovery)
 }
 
 func (w *World) recoverWithAssist(e *entity, a fieldRecovery) bool {

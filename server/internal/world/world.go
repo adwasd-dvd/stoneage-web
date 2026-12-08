@@ -1333,6 +1333,7 @@ func (w *World) placeOnFloor(e *entity, floor, x, y, dir int) {
 	case e.isFollower() && !w.partyWarping:
 		w.leaveParty(e, true) // 队员自己被传走就离队（原版留在队伍里但跟不上）
 	}
+	w.useWaterBreathAssist(e)
 }
 
 // removeFromFloor 从当前楼层移除，并让看得到它的玩家删掉它。

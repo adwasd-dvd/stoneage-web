@@ -330,6 +330,7 @@ type AssistConfig struct {
 	KeepMP            int    `json:"keepMP,omitempty"`
 	Medicine          bool   `json:"medicine,omitempty"`
 	Spirits           bool   `json:"spirits,omitempty"`
+	WaterBreath       bool   `json:"waterBreath,omitempty"`
 }
 
 func (*AssistConfig) MsgType() string { return "AssistConfig" }
