@@ -55,6 +55,7 @@
         {"floor": 200, "at": [190, 967], "action": "walk", "radius": 2},
         {"floor": 200, "at": [158, 998], "action": "walk", "radius": 2},
         {"floor": 200, "at": [126, 1008], "action": "walk", "radius": 2},
+        {"floor": 200, "at": [100, 1018], "action": "collect", "item": 1721, "note": "开启水下辅助且缺鱼鳃草时，向老渔民领取一株"},
         {"floor": 200, "at": [102, 1022], "action": "warp", "to": 817},
         {"floor": 817, "at": [144, 25], "action": "warp", "to": 817},
         {"floor": 817, "at": [146, 44], "action": "warp", "to": 817}
