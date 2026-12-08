@@ -39,6 +39,9 @@ func replayForestryPermit(t *testing.T, resident bool) {
 				return
 			}
 			w.EnableAIResidentExpeditions()
+			// This replay starts and steps the resident script explicitly.
+			// Keep the world scheduler from starting the quest before that.
+			w.aiActors.nextTick = w.now().Add(time.Hour)
 			w.RecordAIHistory = true
 			e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 3300, 60, 74)
 			e.char.Level = 80
