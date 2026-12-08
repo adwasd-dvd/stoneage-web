@@ -1192,20 +1192,22 @@ func (w *World) resetResidentAtRecordPoint(e *entity, reason string) {
 	w.saveAIActor(e)
 }
 
-// During the fixed year-beast campaign, discard the two obsolete sea-route
-// items the human playtest removed before returning to a saved record point.
-// This is limited to a safe home/village map and never runs during ordinary
-// quest or route execution.
+// During the fixed year-beast campaign, discard the demonstrated route pass
+// or any original-rule recall blocker after an impossible quest route is
+// abandoned. This never runs during ordinary quest or route execution.
 func (w *World) discardResidentYearBeastRecallItems(e *entity) bool {
 	r := e.aiActor.resident
 	if !w.fixedResidentLeveling(e) || !r.returning || w.residentCampaignYearBeast(e) < 0 ||
-		e.busy() || e.party != nil ||
-		(e.floor != r.circuit.villageFloor && e.floor != r.circuit.homeFloor && e.floor != 5000) {
+		e.busy() || e.party != nil || r.script != nil {
 		return false
 	}
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		item := e.inv[slot]
-		if item == nil || item.ID != 2507 && item.ID != 2422 {
+		if item == nil {
+			continue
+		}
+		def := w.itemDef(item)
+		if item.ID != 2422 && (def == nil || def.Type != data.ItemWares && !def.DropAtLogout) {
 			continue
 		}
 		name := w.itemName(item)
@@ -1214,7 +1216,7 @@ func (w *World) discardResidentYearBeastRecallItems(e *entity) bool {
 			return false
 		}
 		r.nextTravel = w.now()
-		w.recordAIProfile(e.aiActor, "整理背包", "按练宠计划丢弃暂不需要的"+name+"，继续回记录点")
+		w.recordAIProfile(e.aiActor, "整理背包", "任务路线无法继续，按练宠计划丢弃回记录点禁止携带的"+name)
 		w.saveAIActor(e)
 		return true
 	}
