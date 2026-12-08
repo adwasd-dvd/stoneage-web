@@ -113,3 +113,58 @@ func (w *World) prepareResidentGuardianSlot(e *entity) bool {
 	}
 	return reason == ""
 }
+
+func (w *World) residentSeeksFirstGuardian(e *entity) bool {
+	if !w.aiActors.fixedLevelingCampaign || !residentCampaignProfile(e) || e.char.Trans != 0 || e.char.Level < transMinLevel ||
+		e.pets.freeCount() == 0 || transFindPet(e, func(pet *Pet) bool { return pet.TempNo == transGuardians[0] }) >= 0 {
+		return false
+	}
+	for _, event := range transNeedEvents {
+		if !e.eventDone(event) {
+			return false
+		}
+	}
+	return true
+}
+
+func (w *World) approachResidentFirstGuardian(e *entity) bool {
+	r := e.aiActor.resident
+	if !w.residentSeeksFirstGuardian(e) || r.script != nil || r.returning || e.busy() || e.party != nil || residentHasFreight(e) ||
+		w.residentQuestTravelPet(e) < 0 || e.char.HP == 0 {
+		return false
+	}
+	if e.floor == 32004 && w.game.Battle != nil {
+		area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
+		if area != nil && w.residentAreaOffersCapture(e, *area, transGuardians[0], false) {
+			e.aiActor.goal = "寻找地守护兽"
+			w.assistStationary(e, &e.assist.nextEncounter)
+			return true
+		}
+	}
+	plan, step, reason := w.playerRebirthApproach(e)
+	if step.Target.Action == "feather" && reason != "" && e.floor == r.circuit.villageFloor &&
+		!w.questFeatherWouldDiscardItems(e) && w.freeBagSlots(e) > 0 {
+		offer := w.residentFeatherOffer(e, e.floor, fordeFeather, w.residentDiscretionaryGold(e))
+		if offer.shop == nil {
+			return false
+		}
+		goal := residentCounter(offer.shop)
+		if !goal.reached(e.x, e.y) {
+			if len(w.aiResidentPath(e, goal)) == 0 {
+				return false
+			}
+			w.walkAIResident(e, goal)
+			return true
+		}
+		if !w.buyActivityShopItem(e, offer) {
+			return false
+		}
+		w.recordAIProfile(e.aiActor, "转生准备", fmt.Sprintf("实付 %d 石币购买前往地守护兽路线的羽毛", offer.good.price))
+		return true
+	}
+	if reason != "" {
+		return false
+	}
+	step.Plan = "前往地守护兽出没处"
+	return w.executeResidentActivity(e, plan, step)
+}

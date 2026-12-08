@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"slices"
+	"strings"
 
 	"sa/server/internal/activities"
 	"sa/server/internal/battle"
@@ -185,6 +186,9 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 	room := ft.room
 	if room.npc != nil || room.onEnd != nil || room.pvp || slices.Contains(w.Rules.NoEscapeFloors, e.floor) {
 		return false
+	}
+	if strings.HasPrefix(e.aiActor.goal, "前往地守护兽出没处 · ") && w.residentSeeksFirstGuardian(e) {
+		return true
 	}
 	r := e.aiActor.resident
 	if practice := r.training.fordePractice; practice != nil && room.practiceArea != nil {
