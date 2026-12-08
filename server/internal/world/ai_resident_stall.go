@@ -21,6 +21,9 @@ const (
 type residentStallAttempt struct {
 	Direction string `json:"direction"`
 	Result    string `json:"result"`
+	// Detail names the measured values behind Result, such as the closest
+	// pet and the gate it missed. Result stays a stable category for reports.
+	Detail string `json:"detail,omitempty"`
 }
 
 type residentStallKey struct {
@@ -139,7 +142,11 @@ func (w *World) reviewResidentStall(e *entity, now time.Time) bool {
 		s.nextReview = now.Add(residentStallReviewGap)
 		details := make([]string, 0, min(s.count, 6))
 		for _, attempt := range s.attempts[:min(s.count, 6)] {
-			details = append(details, attempt.Direction+" · "+attempt.Result)
+			detail := attempt.Direction + " · " + attempt.Result
+			if attempt.Detail != "" {
+				detail += "（" + attempt.Detail + "）"
+			}
+			details = append(details, detail)
 		}
 		w.recordAIProfile(e.aiActor, "脱困尝试", reason+" · "+strings.Join(details, " / "))
 		w.saveAIActor(e)
