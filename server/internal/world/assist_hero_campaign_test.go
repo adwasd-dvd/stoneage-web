@@ -218,3 +218,55 @@ func TestPlayerHeroCampaignGetsShellAndEntersInOneRun(t *testing.T) {
 		}
 	})
 }
+
+func TestPlayerHeroCampaignReachesWindFromWaterHandoff(t *testing.T) {
+	w, db, game := trainingCampaignTestWorld(t)
+	c := newChar(t, db, "hero-campaign-water-exit", 5537, 3, 4)
+	client := &fakeClient{}
+	w.Enter(c, client)
+	id := int(c.ID)
+	var approval proto.AssistTaskControl
+	w.Do(func() {
+		e := w.players[id]
+		w.Rules.EncounterRate = 0
+		e.char.Level, e.char.Gold = 100, 25000
+		for _, event := range []int{4, 55, 56, 63} {
+			e.setEventDone(event)
+		}
+		e.setEventNow(64)
+		for _, item := range []int{2414, 18544, 18555, 18556, 18557, 2569, 2572} {
+			w.addItem(e.inv, w.newItem(game.Items[item]))
+		}
+		entry := w.playerHeroCampaignEntry(e)
+		if entry.Reason != "" || !strings.HasPrefix(entry.Purpose, "岚之圣石") {
+			t.Errorf("water handoff state should offer Wind Stone next: %+v", entry)
+		}
+		approval = proto.AssistTaskControl{ID: heroCampaignID, Action: "start", ConfirmItems: entry.MaterialIDs,
+			ConfirmPet: true, ConfirmTicket: true, ConfirmGold: true, GoldLimit: entry.GoldBudget}
+	})
+	if t.Failed() {
+		return
+	}
+	w.AssistTaskControl(id, approval)
+	w.Do(func() {
+		e := w.players[id]
+		now, clock := w.now(), w.now
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		for range 1600 {
+			if e.floor == 5533 || e.assistTask == nil || e.assistTask.state != "running" {
+				break
+			}
+			now = now.Add(time.Second)
+			w.tickPlayerAssistTasks()
+			client.take()
+		}
+		if e.floor != 5533 {
+			var detail string
+			if e.assistTask != nil {
+				detail = e.assistTask.detail
+			}
+			t.Errorf("did not reach the native Wind Stone lodge: %d (%d,%d), %q", e.floor, e.x, e.y, detail)
+		}
+	})
+}
