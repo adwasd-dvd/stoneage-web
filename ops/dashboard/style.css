@@ -232,3 +232,18 @@ footer { color: var(--faint); margin-top: 17px; font-size: 11px; }
 .ov-event { display: flex; gap: 10px; align-items: baseline; font-size: 13px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .ov-event:last-child { border-bottom: 0; }
 .ov-time { color: var(--faint); font-size: 12px; min-width: 48px; }
+/* 工作进展 */
+.work-list { display: grid; gap: 10px; margin-top: 12px; }
+.work-item { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: grid; gap: 4px; min-width: 0; }
+.work-item-head { display: flex; justify-content: space-between; gap: 10px; align-items: start; }
+.work-link { color: var(--text); text-decoration: none; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.work-link:hover { color: var(--gold); text-decoration: underline; }
+.work-excerpt { font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.work-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 10px; }
+.work-columns h3 { margin: 14px 0 0; font-size: 12px; color: var(--muted); font-weight: 600; }
+.work-agent { font-size: 14px !important; color: var(--text) !important; margin-top: 4px !important; }
+.work-owner { border-color: #6d5c43; }
+.work-count { color: var(--gold); font-size: 13px; margin-left: 6px; }
+#work .top-grid { margin-top: 14px; }
+#work-done .ov-event { align-items: center; }
+@media (max-width: 860px) { .work-columns { grid-template-columns: 1fr; } }

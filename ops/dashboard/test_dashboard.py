@@ -283,7 +283,7 @@ class DashboardTest(unittest.TestCase):
         self.assertTrue(snapshot["histories"])
 
     def test_routes_and_method_limits(self):
-        for path in ("/", "/app.js", "/style.css"):
+        for path in ("/", "/app.js", "/style.css", "/work.js", "/resident-story.js"):
             headers, body = self.request(path)
             self.assertIn(b"200 OK", headers)
             self.assertTrue(body)
@@ -304,6 +304,40 @@ class DashboardTest(unittest.TestCase):
         self.assertIn(b"400", headers)
         headers, _ = self.request("/api/snapshot", "POST")
         self.assertIn(b"501", headers)
+
+    def test_work_board_groups_owner_agents_and_pr_status(self):
+        label = lambda *names: [{"name": n} for n in names]
+        prs = [
+            {"number": 10, "title": "（Claude）A", "url": "u10", "isDraft": False, "labels": label("agent:claude", "needs-review:codex"), "reviews": []},
+            {"number": 11, "title": "B", "body": "（Codex）body", "url": "u11", "isDraft": True, "labels": [], "reviews": []},
+            {"number": 12, "title": "C", "url": "u12", "isDraft": False, "labels": label("agent:claude", "needs-owner"), "reviews": [{}]},
+            {"number": 13, "title": "D", "url": "u13", "isDraft": False, "labels": label("agent:codex"), "reviews": []},
+        ]
+        issues = [
+            {"number": 6, "title": "overview", "url": "u6", "labels": label("needs-owner")},
+            {"number": 20, "title": "E", "url": "u20", "labels": label("needs-owner")},
+            {"number": 21, "title": "F", "url": "u21", "labels": []},
+        ]
+        comments = {13: {"body": "（Claude）所有者已批准合并此 PR", "createdAt": "2026-12-08T00:00:00Z"},
+                    7: {"body": "（Codex）**研究** 更新", "createdAt": "2026-12-08T01:00:00Z"}, "title:7": "研究记录"}
+        board = dashboard.summarize_work(prs, issues, [{"number": 30, "title": "G", "url": "u30", "mergedAt": "2026-12-07T00:00:00Z"}],
+                                         [{"number": 31, "title": "H", "url": "u31", "closedAt": "2026-12-08T00:00:00Z"}], comments, 1)
+        status = {i["number"]: i["status"] for agent in board["active"].values() for i in agent if i["kind"] == "pr"}
+        self.assertEqual(status, {10: "等 Codex 审", 11: "草稿", 12: "审过了等你批准", 13: "已批准待合并"})
+        self.assertEqual([i["number"] for i in board["owner"]], [12, 20])
+        self.assertEqual([i["number"] for i in board["active"]["codex"]], [11, 13])
+        self.assertEqual(board["unclaimed"], 3)  # issues 6, 20 and 21 carry no agent label
+        self.assertEqual([d["number"] for d in board["done"]], [31, 30])
+        note = next(r for r in board["research"] if r["number"] == 7)
+        self.assertEqual((note["title"], note["text"]), ("研究记录", "（Codex） 研究 更新"))
+
+    def test_work_endpoint_reports_gh_failure(self):
+        dashboard.work_board.cache_clear()
+        with patch.object(dashboard.subprocess, "check_output", side_effect=OSError):
+            headers, body = self.request("/api/work")
+        self.assertIn(b"200 OK", headers)
+        self.assertIn("error", json.loads(body))
+        dashboard.work_board.cache_clear()
 
 
 if __name__ == "__main__":

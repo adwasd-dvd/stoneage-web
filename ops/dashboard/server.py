@@ -575,6 +575,134 @@ def resident_story(events):
     return {"curve": curve, "days": summary[::-1]}
 
 
+WORK_REPO = "adwasd-dvd/stoneage-web"
+WORK_RESEARCH = (6, 7, 8, 9)
+WORK_LABELS = {"agent:claude", "agent:codex", "needs-owner", "needs-review:claude", "needs-review:codex"}
+
+
+def work_gh(*args):
+    return json.loads(subprocess.check_output(
+        ["gh", *args], timeout=20, text=True, stderr=subprocess.DEVNULL, env={**os.environ, "GH_PROMPT_DISABLED": "1"}
+    ) or "null")
+
+
+def work_excerpt(text, limit=200):
+    text = re.sub(r"\s+", " ", re.sub(r"[#*`>|_]+", " ", text or "")).strip()
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def work_author(text):
+    text = (text or "").lstrip()
+    if text.startswith("（Claude）"):
+        return "claude"
+    if text.startswith("（Codex）"):
+        return "codex"
+    return None
+
+
+def work_pr_status(pr, latest_comment):
+    labels = {label["name"] for label in pr.get("labels") or []}
+    if pr.get("isDraft"):
+        return "草稿"
+    if "所有者已批准" in (latest_comment or {}).get("body", ""):
+        return "已批准待合并"
+    if "needs-owner" in labels:
+        return "审过了等你批准"
+    if "needs-review:codex" in labels:
+        return "等 Codex 审"
+    if "needs-review:claude" in labels:
+        return "等 Claude 审"
+    if pr.get("reviews"):
+        return "已审，待处理"
+    return "未请求审核"
+
+
+def summarize_work(prs, issues, merged, closed, comments, now):
+    """Turn raw gh results into the owner's work board. comments maps number -> latest comment."""
+    def item(entry, kind):
+        number = entry["number"]
+        labels = sorted(label["name"] for label in entry.get("labels") or [])
+        comment = comments.get(number)
+        agent = ("claude" if "agent:claude" in labels else "codex" if "agent:codex" in labels
+                 else work_author(entry.get("title")) or work_author(entry.get("body")))
+        out = {"number": number, "kind": kind, "title": entry.get("title", ""), "url": entry.get("url", ""),
+               "labels": labels, "agent": agent, "updated": entry.get("updatedAt")}
+        if comment:
+            out["latest"] = {"at": comment.get("createdAt"), "by": work_author(comment.get("body")),
+                             "text": work_excerpt(comment.get("body"))}
+        if kind == "pr":
+            out["status"] = work_pr_status(entry, comment)
+            out["head"] = (entry.get("headRefOid") or "")[:10]
+        return out
+
+    items = [item(pr, "pr") for pr in prs] + [
+        item(issue, "issue") for issue in issues
+        if WORK_LABELS & {label["name"] for label in issue.get("labels") or []} and issue["number"] not in WORK_RESEARCH
+    ]
+    owner = [i for i in items if "needs-owner" in i["labels"]]
+    active = {"claude": [], "codex": []}
+    for i in items:
+        if i["agent"] in active:
+            active[i["agent"]].append(i)
+    # Same filter as unclaimed_url: open issues that neither agent has claimed.
+    unclaimed = sum(1 for issue in issues
+                    if not {label["name"] for label in issue.get("labels") or []} & {"agent:claude", "agent:codex"})
+    done = sorted(
+        [{"number": e["number"], "kind": "pr", "title": e.get("title", ""), "url": e.get("url", ""), "at": e.get("mergedAt")} for e in merged] +
+        [{"number": e["number"], "kind": "issue", "title": e.get("title", ""), "url": e.get("url", ""), "at": e.get("closedAt")} for e in closed],
+        key=lambda e: e["at"] or "", reverse=True)
+    research = []
+    for number in WORK_RESEARCH:
+        comment = comments.get(number) or {}
+        research.append({"number": number, "url": f"https://github.com/{WORK_REPO}/issues/{number}",
+                         "title": comments.get(f"title:{number}", ""), "at": comment.get("createdAt"),
+                         "text": work_excerpt(comment.get("body"), 240)})
+    return {"updated": now, "owner": owner, "active": active, "unclaimed": unclaimed,
+            "unclaimed_url": f"https://github.com/{WORK_REPO}/issues?q=is%3Aopen+-label%3Aagent%3Aclaude+-label%3Aagent%3Acodex",
+            "done": done[:30], "research": research}
+
+
+def work_latest_comments(numbers):
+    fields = []
+    for number in numbers:
+        fields.append(f"n{number}: issueOrPullRequest(number: {int(number)}) {{"
+                      " ... on Issue { title comments(last: 1) { nodes { body createdAt } } }"
+                      " ... on PullRequest { title comments(last: 1) { nodes { body createdAt } } } }")
+    owner, name = WORK_REPO.split("/")
+    query = f'query {{ repository(owner: "{owner}", name: "{name}") {{ {" ".join(fields)} }} }}'
+    result = work_gh("api", "graphql", "-f", "query=" + query)
+    comments = {}
+    for key, value in ((result or {}).get("data", {}).get("repository") or {}).items():
+        if not value:
+            continue
+        number = int(key[1:])
+        nodes = (value.get("comments") or {}).get("nodes") or []
+        if nodes:
+            comments[number] = nodes[-1]
+        comments[f"title:{number}"] = value.get("title", "")
+    return comments
+
+
+@lru_cache(maxsize=2)
+def work_board(bucket):
+    try:
+        since = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 7 * 86400))
+        prs = work_gh("pr", "list", "-R", WORK_REPO, "--state", "open", "--limit", "100", "--json",
+                      "number,title,body,url,isDraft,labels,headRefOid,updatedAt,reviews")
+        issues = work_gh("issue", "list", "-R", WORK_REPO, "--state", "open", "--limit", "300", "--json",
+                         "number,title,url,labels,updatedAt")
+        merged = work_gh("pr", "list", "-R", WORK_REPO, "--state", "merged", "--search", f"merged:>={since}",
+                         "--limit", "50", "--json", "number,title,url,mergedAt")
+        closed = work_gh("issue", "list", "-R", WORK_REPO, "--state", "closed", "--search", f"closed:>={since}",
+                         "--limit", "50", "--json", "number,title,url,closedAt")
+        numbers = {*WORK_RESEARCH, *(pr["number"] for pr in prs)}
+        numbers |= {i["number"] for i in issues if WORK_LABELS & {label["name"] for label in i.get("labels") or []}}
+        comments = work_latest_comments(sorted(numbers))
+        return summarize_work(prs, issues, merged, closed, comments, int(time.time()))
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        return {"error": "暂时读不到 GitHub 工单，稍后会自动重试"}
+
+
 @lru_cache(maxsize=4)
 def recent_financial_archive(path, version, profiles, period):
     archived = {}
@@ -699,7 +827,8 @@ class Handler(BaseHTTPRequestHandler):
     PREFIX = "/8802"
     STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
               "/style.css": ("style.css", "text/css"),
-              "/resident-story.js": ("resident-story.js", "text/javascript")}
+              "/resident-story.js": ("resident-story.js", "text/javascript"),
+              "/work.js": ("work.js", "text/javascript")}
 
     def respond(self, send_body):
         url = urlsplit(self.path)
@@ -719,6 +848,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error(400)
                 return
             data = json.dumps(snapshot(campaign), ensure_ascii=False).encode()
+            mime = "application/json"
+        elif path == "/api/work":
+            board = work_board(int(time.time()) // 180)
+            if "error" in board:
+                work_board.cache_clear()
+            data = json.dumps(board, ensure_ascii=False).encode()
             mime = "application/json"
         elif path == "/api/resident-history":
             args = parse_qs(url.query)
