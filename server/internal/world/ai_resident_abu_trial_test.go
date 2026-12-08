@@ -85,3 +85,89 @@ func TestWaitingResidentTrialsAbuOnlyWithNativeReturn(t *testing.T) {
 		t.Error("resident trial panicked")
 	}
 }
+
+func TestResidentAbuTrialWithAnswerPaperRequiresAndUsesPublicReturn(t *testing.T) {
+	w, _, game := trainingCampaignTestWorld(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		clock, now := w.now, w.now()
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		profile := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(profile, fishingVillage, 61, 56)
+		e.char.Hometown, e.char.Elder, e.char.Level, e.char.Charm, e.char.HP = 1, -1, 57, 100, -1
+		e.noenemy = 1
+		clear(e.inv[:])
+		paper := w.newItem(game.Items[2507])
+		e.inv[data.EquipSlots] = paper
+		e.setEventNow(28)
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.VariableAI = 48, 10000
+		pet.HP = w.petMaxHP(pet)
+		r := profile.resident
+		r.training.gateLayover = true
+		if w.returnHome(e) {
+			t.Error("the original answer paper must block return to the record point")
+			return
+		}
+
+		exit := residentAbuStairs[len(residentAbuStairs)-1].up
+		key := [2]int{exit.x, exit.y}
+		original := game.Warps[residentAbuTrialFloor][key]
+		delete(game.Warps[residentAbuTrialFloor], key)
+		withoutExit := w.startResidentAbuTrial(e)
+		game.Warps[residentAbuTrialFloor][key] = original
+		if withoutExit {
+			t.Error("trial should refuse a resident with a blocked record-point return and missing stair")
+			return
+		}
+
+		e.inv[data.EquipSlots+1] = w.newItem(game.Items[fishingFreight.cargo])
+		if w.startResidentAbuTrial(e) {
+			t.Error("carrying freight must still block the trial")
+			return
+		}
+		e.inv[data.EquipSlots+1] = nil
+		if !w.startResidentAbuTrial(e) {
+			t.Error("resident with the answer paper and verified public exit should be able to set out")
+			return
+		}
+		for range 100 {
+			if e.floor != fishingVillage {
+				break
+			}
+			now = now.Add(1600 * time.Millisecond)
+			e.stepTokens = 2
+			profile.pacedStep, profile.nextStep = now.Add(residentStepGap), now.Add(residentStepGap)
+			w.stepResidentGateTransport(e, w.fishingTrainingTransport())
+		}
+		trial := r.training.abuTrial
+		if e.floor != residentAbuTrialFloor || trial == nil || !trial.walkBack {
+			t.Errorf("expected the native Abu stop with a walking return, floor %d", e.floor)
+			return
+		}
+		now = trial.until
+		visited := make(map[int]bool)
+		for range 1500 {
+			if r.training.abuTrial == nil {
+				break
+			}
+			now = now.Add(1600 * time.Millisecond)
+			e.stepTokens = 2
+			profile.pacedStep, profile.nextStep = now.Add(residentStepGap), now.Add(residentStepGap)
+			visited[e.floor] = true
+			w.stepResidentAbuTrial(e)
+		}
+		if e.floor != fishingVillage || r.training.abuTrial != nil || !visited[10001] || !visited[fishingOutskirts] ||
+			e.inv[data.EquipSlots] != paper || !e.eventNow(28) {
+			t.Errorf("expected a public walking return with the original paper and quest stage, floor %d, floors %v", e.floor, visited)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Error("protected return test panicked")
+	}
+}
