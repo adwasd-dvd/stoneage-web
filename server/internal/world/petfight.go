@@ -222,7 +222,12 @@ func (w *World) settleRecalled(e *entity, ft *fight, pf *battle.Fighter) {
 		return
 	}
 	p := e.pets.Pets[ft.pet]
-	ft.recalledPetExp[ft.pet] += pf.SharedExp
+	if !ft.b.ShareExp && pf.HP <= 0 {
+		// Native settlement skips a defeated pet even after it is recalled.
+		ft.recalledPetExp[ft.pet] = 0
+	} else {
+		ft.recalledPetExp[ft.pet] += pf.SharedExp
+	}
 	p.addVariableAI(pf.AIDelta)
 	if pf.HP <= 0 && !pf.Escaped && !ft.b.NoRisk {
 		div := 1
