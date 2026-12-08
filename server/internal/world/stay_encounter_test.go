@@ -26,7 +26,9 @@ func TestNativeDevilGemCadenceInAbuB6(t *testing.T) {
 		w.now = func() time.Time { return now }
 	})
 	w.ItemUse(id, slot, 0)
-	client.take()
+	if state, ok := find[*proto.StayEncounterState](client.take()); !ok || !state.Active {
+		t.Fatalf("gem did not report the running encounter state: %+v", state)
+	}
 	w.Do(func() {
 		e := w.players[id]
 		if !e.stay || e.stayAt.Sub(now) != 2500*time.Millisecond {
@@ -53,9 +55,13 @@ func TestNativeDevilGemCadenceInAbuB6(t *testing.T) {
 			return
 		}
 		w.endBattle(first.room, 0)
-		if msg, ok := find[*proto.BattleEnd](client.take()); !ok || msg.Result != "win" || e.fight != nil {
+		messages := client.take()
+		if msg, ok := find[*proto.BattleEnd](messages); !ok || msg.Result != "win" || e.fight != nil {
 			t.Error("a battle must fully settle before another attempt")
 			return
+		}
+		if _, ok := find[*proto.StayEncounterState](messages); ok || !e.stay {
+			t.Error("settling one battle must leave the encounter option active on the field")
 		}
 		now = now.Add(stayEncounterInterval)
 		w.tickHumanStayEncounters()
@@ -119,8 +125,15 @@ func TestNativeDevilGemCadenceInAbuB6(t *testing.T) {
 		if e.stay || e.fight != nil || e.x == x && e.y == y {
 			t.Error("walking should cancel the running devil gem")
 		}
+		if state, ok := find[*proto.StayEncounterState](client.take()); !ok || state.Active {
+			t.Errorf("walking did not report the cleared encounter state: %+v", state)
+		}
 		w.startStayEncounter(e)
+		client.take()
 		w.placeOnFloor(e, floor, x, y, 0)
+		if state, ok := find[*proto.StayEncounterState](client.take()); !ok || state.Active {
+			t.Errorf("warping did not report the cleared encounter state: %+v", state)
+		}
 		now = now.Add(stayEncounterInterval)
 		w.tickHumanStayEncounters()
 		if e.stay || e.fight != nil {
@@ -141,6 +154,9 @@ func TestNativeDevilGemCadenceInAbuB6(t *testing.T) {
 		t.Fatalf("gem battle did not advertise its stop option: %+v", start)
 	}
 	w.StopStayEncounter(id)
+	if state, ok := find[*proto.StayEncounterState](client.take()); !ok || state.Active {
+		t.Fatalf("stopping did not report the cleared encounter state: %+v", state)
+	}
 	w.Do(func() {
 		e := w.players[id]
 		if e.stay || !e.stayAt.IsZero() || e.fight != current {

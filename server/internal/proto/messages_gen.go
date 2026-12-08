@@ -1232,6 +1232,12 @@ type Pong struct {
 
 func (*Pong) MsgType() string { return "Pong" }
 
+type StayEncounterState struct {
+	Active bool `json:"active,omitempty"`
+}
+
+func (*StayEncounterState) MsgType() string { return "StayEncounterState" }
+
 type BattleStart struct {
 	Field            int                     `json:"field,omitempty"`
 	MySlot           int                     `json:"mySlot,omitempty"`
