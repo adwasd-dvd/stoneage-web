@@ -193,6 +193,33 @@ func assistTracePosition(e *entity, trace []assistRouteMove) int {
 	return slices.IndexFunc(trace, func(move assistRouteMove) bool { return move.From == at })
 }
 
+// Rejoin the witnessed start on foot, without taking any map entrance.
+func (w *World) learnedJoinDirection(e *entity, start assistRoutePoint) int {
+	const maxSteps = 8
+	if e.floor != start.Floor || max(abs(e.x-start.X), abs(e.y-start.Y)) > maxSteps {
+		return -1
+	}
+	if path := w.findAIResidentPath(e, e.x, e.y, aiWaypoint{x: start.X, y: start.Y}, maxSteps, true); len(path) != 0 {
+		return path[0]
+	}
+	return -1
+}
+
+func (w *World) canJoinLearnedJourney(e *entity, route learnedAssistRoute) bool {
+	return route.playerPosition(e) >= 0 || w.learnedJoinDirection(e, route.Trace[0].From) >= 0
+}
+
+func (w *World) stepPlayerLearnedJoin(e *entity, task *playerAssistTask, start assistRoutePoint) {
+	dir := w.learnedJoinDirection(e, start)
+	if dir < 0 {
+		w.pausePlayerAssistTask(e, "暂时走不到居民路线起点，可手动到达后继续")
+		return
+	}
+	from := assistRoutePoint{e.floor, e.x, e.y}
+	next := assistRoutePoint{e.floor, e.x + MOVE[dir][0], e.y + MOVE[dir][1]}
+	w.stepPlayerLearnedMove(e, task, assistRouteMove{From: from, Through: next, To: next}, "步行接入居民路线")
+}
+
 func (w *World) playerJourneyEntry(e *entity, route learnedAssistRoute) proto.AssistScript {
 	if len(route.Workflow) != 0 {
 		return w.playerLearnedWorkflowEntry(e, route)
@@ -208,8 +235,8 @@ func (w *World) playerJourneyEntry(e *entity, route learnedAssistRoute) proto.As
 		entry.Reason = "请单独行动"
 	} else if route.MobileContact != nil && e.floor != route.MobileContact.Floor {
 		entry.Reason = "请先到任务 NPC 所在地图"
-	} else if at := route.playerPosition(e); at < 0 && route.MobileContact == nil {
-		entry.Reason = "请先到起点或走到路线上的位置"
+	} else if at := route.playerPosition(e); at < 0 && route.MobileContact == nil && w.learnedJoinDirection(e, first) < 0 {
+		entry.Reason = "请先走到路线附近的可达位置"
 	} else if at == len(trace) && route.Activity == nil {
 		entry.Reason = "角色已到达终点"
 	}
@@ -248,8 +275,8 @@ func (w *World) stepPlayerJourney(e *entity, task *playerAssistTask) {
 		return
 	}
 	at := route.playerPosition(e)
-	if e.party != nil || at < 0 && route.MobileContact == nil {
-		w.pausePlayerAssistTask(e, "请单独回到路线上的位置后继续")
+	if e.party != nil {
+		w.pausePlayerAssistTask(e, "请单独行动后继续")
 		return
 	}
 	if action := route.Activity; action != nil {
@@ -272,6 +299,10 @@ func (w *World) stepPlayerJourney(e *entity, task *playerAssistTask) {
 	}
 	if at == len(route.Trace) {
 		w.finishPlayerAssistTask(e, "done", "已到达居民路线终点")
+		return
+	}
+	if at < 0 {
+		w.stepPlayerLearnedJoin(e, task, route.Trace[0].From)
 		return
 	}
 	w.stepPlayerLearnedMove(e, task, route.Trace[at], fmt.Sprintf("前往终点 · %d / %d 步", at, len(route.Trace)))

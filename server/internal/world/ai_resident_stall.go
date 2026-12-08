@@ -121,7 +121,7 @@ func (w *World) residentLearnedAssistCheck(e *entity, planID string) (proto.Assi
 	}
 	for _, route := range w.learnedJourneys {
 		if route.Activity == nil || route.Activity.Plan != planID || len(route.Trace) == 0 ||
-			route.MobileContact != nil || route.playerPosition(e) < 0 {
+			route.MobileContact != nil || !w.canJoinLearnedJourney(e, route) {
 			continue
 		}
 		if best.ID != "" && (route.Observations < best.Observations ||
@@ -148,7 +148,7 @@ func (w *World) residentStallAssistJourney(e *entity, id string) (learnedAssistR
 	route, ok := w.learnedJourneys[id]
 	if !ok || route.Activity == nil || route.Guard || route.MobileContact != nil ||
 		route.Practice != nil || len(route.Workflow) != 0 || len(route.Trace) == 0 ||
-		route.playerPosition(e) < 0 {
+		!w.canJoinLearnedJourney(e, route) {
 		return learnedAssistRoute{}, false
 	}
 	plan, _, reason := w.playerLearnedActivityStep(e, *route.Activity, route.Guard)

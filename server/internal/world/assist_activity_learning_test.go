@@ -107,7 +107,12 @@ func TestResidentLearnsNativeAdultRiteHandoff(t *testing.T) {
 	model := make(learnedHandInModel, 1)
 	w.Do(func() {
 		profile := w.aiActors.profiles[aiCompanionProfiles+1]
-		e := w.placeAIActor(profile, start.Floor, start.X, start.Y)
+		nearby := learnedRouteTestNeighbor(w, start, route.Trace)
+		if nearby.Floor == 0 {
+			t.Error("the hand-in fixture needs an open square outside the witnessed trace")
+			return
+		}
+		e := w.placeAIActor(profile, nearby.Floor, nearby.X, nearby.Y)
 		if e == nil {
 			t.Error("could not place the second resident")
 			return

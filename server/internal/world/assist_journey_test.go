@@ -110,6 +110,7 @@ func TestResidentJourneyAppearsInPlayerCatalogAndResumes(t *testing.T) {
 	start, end := assistRoutePoint{4000, 71, 98}, assistRoutePoint{200, 304, 578}
 	var id string
 	var recorded learnedAssistRoute
+	var nearby assistRoutePoint
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
@@ -169,11 +170,24 @@ func TestResidentJourneyAppearsInPlayerCatalogAndResumes(t *testing.T) {
 		if _, ok := w.learnedJourneys[id]; !ok {
 			t.Error("the complete route did not survive reload")
 		}
+		nearby = learnedRouteTestNeighbor(w, start, recorded.Trace)
+		if nearby.Floor == 0 {
+			t.Error("the village fixture needs an open square outside the witnessed trace")
+		}
+		for _, move := range recorded.Trace {
+			if move.Through.Floor != move.To.Floor {
+				onTrace := &entity{floor: move.From.Floor, x: move.From.X, y: move.From.Y}
+				if w.learnedJoinDirection(onTrace, move.Through) >= 0 || w.learnedJoinDirection(onTrace, move.To) >= 0 {
+					t.Error("walking to a route start must never step on or across a portal")
+				}
+				break
+			}
+		}
 	})
 	if t.Failed() {
 		return
 	}
-	c := newChar(t, db, "shared-resident-journey", start.Floor, start.X, start.Y)
+	c := newChar(t, db, "shared-resident-journey", nearby.Floor, nearby.X, nearby.Y)
 	client := &fakeClient{}
 	w.Enter(c, client)
 	playerID := int(c.ID)
@@ -210,6 +224,11 @@ func TestResidentJourneyAppearsInPlayerCatalogAndResumes(t *testing.T) {
 			t.Error("the journey must respect the original no-escape floor")
 		}
 		w.Rules.NoEscapeFloors = nil
+		e.stepTokens = 2
+		w.tickPlayerAssistTasks()
+		if recorded.playerPosition(e) != 0 {
+			t.Error("the player did not join at the witnessed route start")
+		}
 		e.stepTokens = 2
 		w.tickPlayerAssistTasks()
 		w.pausePlayerAssistTask(e, "测试暂停")
@@ -253,6 +272,17 @@ func TestResidentJourneyAppearsInPlayerCatalogAndResumes(t *testing.T) {
 	if !finished {
 		t.Error("the server did not report arrival")
 	}
+}
+
+func learnedRouteTestNeighbor(w *World, start assistRoutePoint, trace []assistRouteMove) assistRoutePoint {
+	for _, offset := range MOVE {
+		x, y := start.X+offset[0], start.Y+offset[1]
+		e := &entity{floor: start.Floor, x: x, y: y}
+		if w.aiWalkable(start.Floor, x, y) && assistTracePosition(e, trace) < 0 {
+			return assistRoutePoint{start.Floor, x, y}
+		}
+	}
+	return assistRoutePoint{}
 }
 
 func TestResidentJourneyKeepsShorterWalkedRoute(t *testing.T) {

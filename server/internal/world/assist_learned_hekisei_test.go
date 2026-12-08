@@ -175,7 +175,7 @@ func TestResidentLearnsCompleteNativeHekisei(t *testing.T) {
 		w.rnd = rand.New(rand.NewPCG(61, 13))
 		w.Rules.DropRate = 0.000001
 		guards := make(map[int]bool)
-		var emptyWin, gotStone, usedExit bool
+		var emptyWin, gotStone, usedExit, rejoined bool
 		for range learned.walkSteps() + 4000 {
 			if e.assistTask == nil || e.assistTask.state != "running" {
 				break
@@ -213,10 +213,42 @@ func TestResidentLearnsCompleteNativeHekisei(t *testing.T) {
 			if e.floor == 30305 && !w.hasItem(e, 2767) {
 				w.Rules.EncounterRate = 0.000001
 			}
+			if !rejoined && (assistRoutePoint{e.floor, e.x, e.y}) == learned.Workflow[0].start() {
+				at := learned.Workflow[0].start()
+				nearby := learnedRouteTestNeighbor(w, at, learned.Workflow[0].Trace)
+				if nearby.Floor == 0 {
+					t.Error("the cave fixture needs an open square outside the first leg")
+					break
+				}
+				for dir, offset := range MOVE {
+					if e.x+offset[0] == nearby.X && e.y+offset[1] == nearby.Y {
+						w.movePlayer(e, e.x, e.y, dir)
+						break
+					}
+				}
+				if (assistRoutePoint{e.floor, e.x, e.y}) != nearby {
+					t.Error("could not move aside from the witnessed start")
+					break
+				}
+				_, position, _, reason := w.currentLearnedWorkflowLeg(e, plan, learned.Workflow)
+				if position >= 0 || reason != "" {
+					t.Errorf("the correct native phase did not allow rejoining (%d, %q)", position, reason)
+					break
+				}
+				now = now.Add(time.Second)
+				e.stepTokens = 2
+				w.tickPlayerAssistTasks()
+				rejoined = (assistRoutePoint{e.floor, e.x, e.y}) == at
+				if !rejoined {
+					t.Error("the task did not walk back to the witnessed start")
+					break
+				}
+				continue
+			}
 			w.tickPlayerAssistTasks()
 			usedExit = usedExit || (assistRoutePoint{e.floor, e.x, e.y}) == (assistRoutePoint{21308, 20, 11})
 		}
-		if e.assistTask != nil || !emptyWin || !gotStone || !usedExit || !guards[21208] || !guards[21214] ||
+		if e.assistTask != nil || !rejoined || !emptyWin || !gotStone || !usedExit || !guards[21208] || !guards[21214] ||
 			!e.eventDone(plan.Event) || w.exBagEntries(e, 2770) != 1 || w.hasItem(e, 2767) || w.hasItem(e, 2768) || w.hasItem(e, 2769) {
 			detail := ""
 			if e.assistTask != nil {

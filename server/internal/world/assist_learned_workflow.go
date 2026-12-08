@@ -213,7 +213,7 @@ func (w *World) currentLearnedWorkflowLeg(e *entity, plan activities.Plan, legs 
 			} else if *leg.Contact == (assistRoutePoint{e.floor, e.x, e.y}) {
 				at = 0
 			}
-			if at < 0 && (leg.MobileContact == nil || e.floor != leg.MobileContact.Floor) {
+			if at < 0 && (leg.MobileContact == nil || e.floor != leg.MobileContact.Floor) && w.learnedJoinDirection(e, leg.start()) < 0 {
 				return i, at, step, "请回到当前任务步骤对应的路线位置"
 			}
 			if gate {
@@ -399,6 +399,10 @@ func (w *World) stepPlayerLearnedWorkflow(e *entity, task *playerAssistTask) {
 	}
 	leg := legs[i]
 	if leg.MobileContact != nil && w.stepPlayerLearnedMobile(e, task, plan, step, *leg.MobileContact, at >= 0, true) {
+		return
+	}
+	if at < 0 {
+		w.stepPlayerLearnedJoin(e, task, leg.start())
 		return
 	}
 	if at < len(leg.Trace) {
