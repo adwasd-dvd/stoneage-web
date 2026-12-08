@@ -7554,6 +7554,9 @@
         "Title": "向圣者交出群青之水和深蓝色石头",
         "FreeBag": 1,
         "DialogueEvent": 46,
+        "Travel": [
+          {"Floor": 2000, "To": 3400, "Action": "feather"}
+        ],
         "Target": {
           "Floor": 21308,
           "At": [
