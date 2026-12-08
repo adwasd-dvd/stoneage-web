@@ -981,10 +981,11 @@ func (w *World) MapReq(charID, floor, x1, y1, x2, y2 int) {
 				walk[i] = '0'
 				if f.In(x, y) {
 					md.Tiles[i], md.Objs[i] = int(f.Tiles[y*f.W+x]), int(f.Objs[y*f.W+x])
-					if _, ok := w.game.WarpAt(floor, x, y); ok {
-						walk[i] = '2'
-					} else if w.game.Tiles.Walkable(f, x, y) {
+					if w.game.Tiles.Walkable(f, x, y) {
 						walk[i] = '1'
+						if _, ok := w.game.WarpAt(floor, x, y); ok {
+							walk[i] = '2'
+						}
 					}
 				}
 				i++
