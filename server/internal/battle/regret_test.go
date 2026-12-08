@@ -21,9 +21,9 @@ func TestRegretNativeDefenseAndFollowUp(t *testing.T) {
 		if skill == nil || skill.Func != "PETSKILL_Regret" {
 			t.Fatalf("missing native Regret skill %d", id)
 		}
-		run := func(ownerGuards bool) []Event {
+		run := func(ownerGuards bool, quick int) []Event {
 			b := New(rnd(41))
-			attacker := &Fighter{Slot: 5, Pet: true, Loyalty: 100, Level: 50, Atk: 200, Def: 100, Quick: 1, HP: 1000, MaxHP: 1000}
+			attacker := &Fighter{Slot: 5, Pet: true, Loyalty: 100, Level: 50, Atk: 200, Def: 100, Quick: quick, HP: 1000, MaxHP: 1000}
 			attacker.NeglectGuard = 50
 			owner := &Fighter{Slot: 10, Player: true, Level: 50, Def: 80, Quick: 1, HP: 1000, MaxHP: 1000,
 				Ride: &Mount{HP: 1000, MaxHP: 1000, Def: 300}}
@@ -40,7 +40,7 @@ func TestRegretNativeDefenseAndFollowUp(t *testing.T) {
 			b.skillAttack(attacker, command, &events)
 			return events
 		}
-		open, guarded := run(false), run(true)
+		open, guarded := run(false, 1), run(true, 1)
 		for _, events := range [][]Event{open, guarded} {
 			if len(events) != 2 || events[0].Target != 15 || events[1].Target != 10 {
 				t.Fatalf("skill %d did not hit the pet and owner: %+v", id, events)
@@ -70,6 +70,14 @@ func TestRegretNativeDefenseAndFollowUp(t *testing.T) {
 		}
 		if guarded[1].Damage != open[1].Damage {
 			t.Errorf("skill %d owner's guard changed follow-up damage from %d to %d", id, open[1].Damage, guarded[1].Damage)
+		}
+		critical := run(true, 2400)
+		if len(critical) != 2 || critical[1].Result != Critical {
+			t.Fatalf("skill %d missed the owner's forced critical case: %+v", id, critical)
+		}
+		followUp := critical[1].Damage + critical[1].PetDamage - 1
+		if followUp < 296 || followUp > 315 {
+			t.Errorf("skill %d critical follow-up dealt %d, want 296–315", id, followUp)
 		}
 	}
 }
