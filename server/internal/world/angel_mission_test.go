@@ -517,6 +517,7 @@ func TestAngelMissionAutomaticInvitation(t *testing.T) {
 	home := data.Hometowns[0]
 	angel := newChar(t, db, "angel-auto", home.Floor, home.X, home.Y)
 	hero := newChar(t, db, "hero-auto", home.Floor, home.X, home.Y)
+	observer := newChar(t, db, "angel-auto-observer", home.Floor, home.X, home.Y)
 	client := &fakeClient{}
 	w.Enter(angel, client)
 	w.Enter(hero, &fakeClient{})
@@ -528,22 +529,35 @@ func TestAngelMissionAutomaticInvitation(t *testing.T) {
 			2: {ID: 2, MinLevel: 100, Required: []int{4, 82}},
 		}
 		w.game = &localGame
-		w.Rules.AngelPlayerMin = 1
-		w.Rules.AngelPlayerTime = 0
 		a, h := w.players[int(angel.ID)], w.players[int(hero.ID)]
 		a.char.Level, a.char.Points, a.char.EndEvents = 30, 2, "4"
 		h.char.Level, h.char.EndEvents = 100, "4,81"
 		now := w.now
 		defer func() { w.now = now }()
-		w.now = func() time.Time { return w.started.Add(59 * time.Second) }
+		w.now = func() time.Time { return w.started }
+		w.tickAngelSummons()
+		if w.angelReady || w.angelNext.Sub(w.started) != time.Second {
+			t.Error("configured source build must wait one second by default")
+		}
+		w.now = func() time.Time { return w.started.Add(time.Second) }
 		w.tickAngelSummons()
 		if w.angelReady {
-			t.Error("summons opened before the original startup delay")
+			t.Error("summons opened with only two players")
 		}
-		w.now = func() time.Time { return w.started.Add(time.Minute) }
+	})
+	w.Enter(observer, &fakeClient{})
+	w.Do(func() {
+		now := w.now
+		defer func() { w.now = now }()
+		w.now = func() time.Time { return w.started.Add(time.Second) }
+		w.tickAngelSummons()
+		if !w.angelReady || !w.angelNext.Equal(w.now()) {
+			t.Error("one divided by three must truncate to a zero-minute interval")
+		}
+		w.Rules.AngelPlayerTime = 360
 		w.tickAngelSummons()
 		if !w.angelReady || w.angelNext.Sub(w.now()) != 100*time.Minute {
-			t.Error("summons did not open with the original capped interval")
+			t.Error("configured interval should be limited to 100 minutes")
 		}
 	})
 	w.StatUp(int(angel.ID), 0)

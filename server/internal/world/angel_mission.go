@@ -297,30 +297,24 @@ func (w *World) useAngelMissionToken(e *entity, it *Item) {
 	w.warpTo(e, target.floor, target.x, target.y)
 }
 
-// tickAngelSummons implements AngelReadyProc. The optional setup.cf setting
-// is used as seconds at startup and divided by online count for later intervals.
+// tickAngelSummons implements AngelReadyProc with the reference's _ANGEL_TIME
+// build option. The setup value is in seconds at startup, then divided by
+// the online count to obtain the next interval in minutes.
 func (w *World) tickAngelSummons() {
 	if len(w.game.AngelMissions) == 0 {
 		return
 	}
-	period := w.Rules.AngelPlayerTime
+	period := max(1, w.Rules.AngelPlayerTime)
 	if w.angelNext.IsZero() {
-		initial := period
-		if initial == 0 {
-			initial = 60
-		}
-		w.angelNext = w.started.Add(time.Duration(initial) * time.Second)
+		w.angelNext = w.started.Add(time.Duration(period) * time.Second)
 	}
 	now := w.now()
 	if now.Before(w.angelNext) {
 		return
 	}
 	online := w.humanPlayers()
-	if online <= max(0, w.Rules.AngelPlayerMin) {
+	if online <= max(2, w.Rules.AngelPlayerMin) {
 		return
-	}
-	if period == 0 {
-		period = 5000
 	}
 	w.angelReady = true
 	w.angelNext = now.Add(time.Duration(min(period/online, 100)) * time.Minute)
