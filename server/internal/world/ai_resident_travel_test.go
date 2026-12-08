@@ -1717,3 +1717,43 @@ func TestResidentWisdomCrystalClinicRoundTrip(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentOnlyOffersJarugaRoutesWithANativeNextStep(t *testing.T) {
+	w, _, game := trainingCampaignTestWorld(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		w.Rules.ShareExp, w.Rules.EncounterRate = true, 1
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 200, 570, 377)
+		e.char.Level, e.char.HP, e.char.Charm, e.char.Gold = 55, -1, 100, 15000
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.VariableAI = 53, 10000
+		pet.HP = w.petMaxHP(pet)
+		paper := w.newItem(game.Items[2517])
+		e.inv[data.EquipSlots] = paper
+		e.setEventNow(31)
+		var checks []residentStallAttempt
+		if route, ok := w.inspectResidentNativeTraining(e, &checks); ok {
+			t.Fatalf("the Jiajia landing should not offer an unconnected route: %q", route.name)
+		}
+		reason := false
+		for _, check := range checks {
+			reason = reason || check.Direction == "加鲁卡泪之海海底" &&
+				strings.Contains(check.Result, "接不上这条路线的下一段原生入口")
+		}
+		if !reason {
+			t.Errorf("expected the disconnected-route reason among %v", checks)
+		}
+		if p.resident.returning || !p.resident.retryTrainingRoute.IsZero() || e.inv[data.EquipSlots] != paper || !e.eventNow(31) {
+			t.Error("checking the route should preserve the crystal and avoid starting a failed trip")
+		}
+
+		w.placeOnFloor(e, 200, 480, 505, 0)
+		if route, ok := w.residentNativeTrainingDestination(e); !ok || route.script.ID != "jaruga-namida-training" {
+			t.Errorf("an established native road should continue to offer Namida, got %q", route.name)
+		}
+	})
+}
