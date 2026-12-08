@@ -14,11 +14,6 @@ type residentQuestFare struct {
 	cost  int
 }
 
-func (w *World) residentResumingFiveBrothers(e *entity, plan activities.Plan) bool {
-	return plan.ID == "five-brothers" && e.eventNow(31) && e.eventDone(28) && w.hasItem(e, 2517) &&
-		!w.hasItem(e, 2609) && !w.hasItem(e, 2704)
-}
-
 // Quote every missing feather before committing to the first purchase.
 // The final feather takes the resident to the original quest giver.
 func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (residentQuestFare, bool) {
@@ -26,7 +21,7 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 	step, stepOK := w.residentActivityStep(e, plan)
 	featherRoute := stepOK && step.Target.Action == "feather"
 	if plan.StartFeather <= 0 && !featherRoute || e.floor != r.circuit.villageFloor || e.char.Level < plan.Level ||
-		e.eventNow(plan.Event) && !w.residentResumingFiveBrothers(e, plan) && !featherRoute ||
+		e.eventNow(plan.Event) && !w.canResumeFiveBrothersByFeather(e, plan) && !featherRoute ||
 		w.nativeActivityComplete(e, plan) || r.returning || e.party != nil || e.bus != nil ||
 		residentHasFreight(e) || !r.livelihoodDue().IsZero() || !e.eventNow(plan.Event) && !plan.EntryReady(e.eventDone) {
 		return residentQuestFare{}, false
@@ -159,7 +154,7 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 	if plan.StartFeather <= 0 {
 		return false
 	}
-	resuming := w.residentResumingFiveBrothers(e, plan)
+	resuming := w.canResumeFiveBrothersByFeather(e, plan)
 	name := fmt.Sprintf("feather:%d", plan.StartFeather)
 	slot, feather := w.residentScriptNamedItem(e, name)
 	step, ready := w.playerActivityStep(e, plan)

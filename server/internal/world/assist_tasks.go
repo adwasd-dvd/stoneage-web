@@ -245,6 +245,7 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 		case "resume":
 			if task != nil && task.state == "paused" {
 				if command.ConfirmTicket {
+					task.confirmCaveFeather = true
 					task.confirmTravelTicket = true
 				}
 				if !task.heroCampaign && (task.plan.ID == heroFireStonePlan || task.plan.ID == heroFourStonesPlan) && command.ConfirmGold {
