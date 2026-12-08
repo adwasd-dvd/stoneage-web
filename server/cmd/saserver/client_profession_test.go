@@ -53,6 +53,10 @@ func TestClientProfessionNewBuildSeams(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Run("generated", func(t *testing.T) { testClientProfessionBattleSeams(t, dir) })
+	t.Run("generated battle assist", func(t *testing.T) {
+		testClientTransportAndDayPhase(t, dir)
+		testClientAssistBattlePolicy(t, dir)
+	})
 	t.Run("legacy PetOut marker", func(t *testing.T) {
 		legacy := replaceClientScript(battle, `rideMaxHp: 0, fallSprite: 0, pet: true };`,
 			`rideMaxHp: 0, fallSprite: 0 };`)

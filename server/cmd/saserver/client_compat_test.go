@@ -36,6 +36,11 @@ func TestClientCompatibilityPatchesShippedTransportAndDayPhase(t *testing.T) {
 	if dir == "" {
 		t.Skip("set the shipped client directory")
 	}
+	testClientTransportAndDayPhase(t, dir)
+}
+
+func testClientTransportAndDayPhase(t *testing.T, dir string) {
+	t.Helper()
 	files := os.DirFS(dir)
 	handler := clientFieldCompatibility(http.FileServerFS(files), files)
 	indexSource, err := os.ReadFile(dir + "/index.html")
@@ -62,8 +67,9 @@ func TestClientCompatibilityPatchesShippedTransportAndDayPhase(t *testing.T) {
 		"/dist/main.js":       {"dayClock: () => {", "Math.ceil((next - hour) * SA_DAY / 1024)", "field.js?v=" + version, "fieldpanel.js?v=" + version},
 		"/dist/fieldpanel.js": {"h.party(!inParty)", `"白昼", "日落", "夜晚", "日出"`, "RX + 81, 5, RX + 131, 37", "leftPanelWidth = 204"},
 		"/dist/field.js":      {"actor.transport = !!obj.transport", "field-upstream.js?v=" + version},
-		"/dist/battle.js":     {"else this.openPetMenu(now, this.myPet())", "this.menuAt = 0; this.petMenuAt = 0", "aismart.js?v=" + version},
-		"/dist/aismart.js":    {"const onlyPet = meF.hp <= 0", "let done = onlyPet", "const capture = !onlyPet", "const legacyCapture = !onlyPet"},
+		"/dist/battle.js": {"else this.openPetMenu(now, this.myPet())", "this.menuAt = 0; this.petMenuAt = 0", "aismart.js?v=" + version,
+			"this.applyHitNative(e, t, a, now, hitSe, shownDamage);"},
+		"/dist/aismart.js": {"const onlyPet = meF.hp <= 0", "let done = onlyPet", "const capture = !onlyPet", "const legacyCapture = !onlyPet"},
 	} {
 		res := httptest.NewRecorder()
 		handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, path+"?v="+version, nil))
@@ -82,6 +88,11 @@ func TestClientAssistControllerAndBattlePolicy(t *testing.T) {
 	if dir == "" {
 		t.Skip("set the shipped client directory")
 	}
+	testClientAssistBattlePolicy(t, dir)
+}
+
+func testClientAssistBattlePolicy(t *testing.T, dir string) {
+	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("Node.js not available")

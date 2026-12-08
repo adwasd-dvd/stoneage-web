@@ -1,6 +1,9 @@
 package main
 
-import _ "embed"
+import (
+	"bytes"
+	_ "embed"
+)
 
 //go:embed client_compat/assist.js
 var clientAssistJS []byte
@@ -113,6 +116,12 @@ let screen         = { frame() {} };`,
   assist.tickBattleLog(now);
   assist.visible(!!field?.self && !!selfStatus && (screen instanceof FieldScreen || !!battle), !!modal);
   // 开关窗口`)
+	const previousHit = `          applyHit(e             , t         , a         , now        , hitSe = damageSe(a.hitMarker)) {`
+	const currentHit = `          applyHit(e             , t         , a         , now        , hitSe = damageSe(a.hitMarker), shownDamage = e.damage) {`
+	hitSignature := previousHit
+	if bytes.Contains(battle, []byte(currentHit)) {
+		hitSignature = currentHit
+	}
 	updatedBattle := replaceClientScript(battle,
 		`    const ev = m.events;`, `    const ev = m.events;
     if (this.quick) this.queue.push(() => {
@@ -143,12 +152,12 @@ let screen         = { frame() {} };`,
   }
 
   applyMagicNative(e, t, a, now) {`,
-		`          applyHit(e             , t         , a         , now        , hitSe = damageSe(a.hitMarker)) {`, `          applyHit(e, t, a, now, hitSe = damageSe(a.hitMarker)) {
-    this.applyHitNative(e, t, a, now, hitSe);
+		hitSignature, `          applyHit(e, t, a, now, hitSe = damageSe(a.hitMarker), shownDamage = e.damage) {
+    this.applyHitNative(e, t, a, now, hitSe, shownDamage);
     if (this.quick) this.host.quickAction?.(this.quickReportTurn, e, this.fighters, t.f.slot);
   }
 
-  applyHitNative(e, t, a, now, hitSe) {`,
+  applyHitNative(e, t, a, now, hitSe, shownDamage) {`,
 		`    if (now - this.quickAt < 1500) return;`, `    if (now - this.quickAt < 1500 || this.host.showQuickReport?.()) return;`,
 		`    const s = this.host.aiSettings(), capturePlace`, `    const s = this.host.aiSettings(), assist = this.host.assistOptions?.(), capturePlace`,
 		`    this.aiLabel = cmd.label;`, `    this.aiLabel = [cmd.label, cmd.petLabel].filter(Boolean).join(" · ");`,
