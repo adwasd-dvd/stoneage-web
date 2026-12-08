@@ -138,7 +138,7 @@ func (w *World) rollEncounter(e *entity) {
 			return
 		}
 		e.cep = a.ProbMin
-		w.startBattle(e, a)
+		w.startWildBattle(e, a)
 	} else if e.cep < a.ProbMax {
 		e.cep++
 	}
@@ -149,6 +149,13 @@ func (w *World) encounterCharacter(e *entity) battle.EncounterCharacter {
 		HasItem:  func(id int) bool { return w.hasItem(e, id) },
 		EventNow: e.eventNow, EventDone: e.eventDone,
 	}
+}
+
+func (w *World) startWildBattle(e *entity, a *data.EncountArea) {
+	if e.hasAngelEncounterProtection() || w.recoverBeforeWildEncounter(e) {
+		return
+	}
+	w.startBattle(e, a)
 }
 
 // startBattle 按遇敌区域生成敌人并开打（BATTLE_CreateVsEnemy）。

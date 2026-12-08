@@ -5,7 +5,7 @@ const initial = {
   route: "# walkpos X Y\n# waitmap 楼层号\nencounter 1\nwaitbattle\nend",
 };
 const defaultPolicy = { reduce: true, stationary: true, recovery: false, autoFlee: false, medicine: true, spirits: true, waterBreath: false,
-  healHP: 65, petHP: 70, keepMP: 25, combatLog: true };
+  healHP: 65, petHP: 70, keepMP: 25, pauseEncounterHP: 0, resumeEncounterHP: 85, combatLog: true };
 const battleModes = { manual: "手动战斗", auto: "自动战斗", quick: "快速战斗" };
 const actionLabels = {
   attack: "攻击", counter: "反击", heal: "治疗", revive: "复活", magic: "施法", item: "使用道具",
@@ -319,18 +319,26 @@ export class FieldAssist {
     }
     this.settingsPages = pages;
     const policyFields = new Map();
-    const option = (parent, key, label, type = "checkbox") => {
+    const option = (parent, key, label, type = "checkbox", max = 95) => {
       const row = element("label", label, parent, { class: type === "checkbox" ? "sa-assist-check" : "" });
-      const input = element("input", "", row, type === "number" ? { type, min: "0", max: "95" } : { type });
+      const input = element("input", "", row, type === "number" ? { type, min: "0", max } : { type });
       input.onchange = () => {
-        this.policy[key] = type === "checkbox" ? input.checked : Math.max(0, Math.min(95, Math.trunc(Number(input.value) || 0)));
+        this.policy[key] = type === "checkbox" ? input.checked : Math.max(0, Math.min(max, Math.trunc(Number(input.value) || 0)));
+        if (key === "pauseEncounterHP" || key === "resumeEncounterHP") {
+          this.policy.resumeEncounterHP = Math.max(this.policy.pauseEncounterHP + 1, this.policy.resumeEncounterHP);
+          for (const [field, name] of policyFields) {
+            if (name === "resumeEncounterHP") field.value = this.policy.resumeEncounterHP;
+          }
+        }
         this.savePolicy();
       };
       policyFields.set(input, key);
     };
     for (const [id, fields] of [
       ["recovery", [["spirits", "使用已装备的恢复精灵"], ["medicine", "使用背包恢复道具"], ["waterBreath", "在水下自动使用鱼鳃草"],
-        ["healHP", "人物体力低于 (%)", "number"], ["petHP", "战宠或骑宠体力低于 (%)", "number"], ["keepMP", "保留气力 (%)", "number"]]],
+        ["healHP", "人物体力低于 (%)", "number"], ["petHP", "战宠或骑宠体力低于 (%)", "number"], ["keepMP", "保留气力 (%)", "number"],
+        ["pauseEncounterHP", "暂停遇敌体力 (%)，0 为关闭", "number", 99],
+        ["resumeEncounterHP", "恢复遇敌体力 (%)", "number", 100]]],
       ["display", [["combatLog", "快速战斗时显示战况"]]],
     ]) {
       for (const args of fields) option(pages.get(id).section, ...args);
@@ -457,7 +465,8 @@ export class FieldAssist {
       ? p.stationary ? "stationary" : "patrol" : this.nativePatrol ? "patrol" : "";
     const config = { regularEncounters: !p.reduce, hunt, healHP: p.recovery ? p.healHP : 0,
       petHP: p.recovery ? p.petHP : 0, keepMP: p.recovery ? p.keepMP : 0,
-      medicine: p.recovery && p.medicine, spirits: p.recovery && p.spirits, waterBreath: p.recovery && p.waterBreath };
+      medicine: p.recovery && p.medicine, spirits: p.recovery && p.spirits, waterBreath: p.recovery && p.waterBreath,
+      pauseEncounterHP: p.pauseEncounterHP, resumeEncounterHP: Math.max(p.pauseEncounterHP + 1, p.resumeEncounterHP) };
     const fingerprint = JSON.stringify(config);
     if (fingerprint === this.sentPolicy) return;
     this.sentPolicy = fingerprint;
@@ -653,6 +662,7 @@ export class FieldAssist {
     this.finish("待命");
     this.key = key;
     this.serverTask = null;
+    this.encounterRecovery = null;
     this.catalogSelected = false;
     this.catalogID = "";
     this.selected = null;
@@ -732,12 +742,21 @@ export class FieldAssist {
     this.render();
   }
 
+  reportEncounterRecovery(state) {
+    this.encounterRecovery = state.paused ? state.reason : null;
+    this.render();
+  }
+
   render() {
     if (!this.hud) return;
     const mode = this.run?.mode || (this.serverTask ? "route" : "");
     this.summary.textContent = this.selectingPoint ? "点击游戏画面选点"
       : this.serverTask ? `${this.serverTask.title} · ${this.serverTask.detail}`
         : mode ? `${labels[mode]} · ${this.status}` : this.status;
+    if (this.encounterRecovery && !this.selectingPoint) {
+      const detail = { recovering: "正在回复", no_recovery: "暂无可用回复", busy: "等待当前操作结束" };
+      this.summary.textContent += ` · 遇敌暂停 · ${detail[this.encounterRecovery] ?? "等待体力恢复"}`;
+    }
     this.pauseButton.hidden = !mode;
     this.pauseButton.textContent = this.run?.paused || this.serverTask?.state === "paused" ? "继续" : "暂停";
     this.stopButton.hidden = !mode;

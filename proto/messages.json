@@ -48,7 +48,7 @@
     "PetResult": [["slot", "int"], ["name", "string"], ["exp", "int"], ["levelUp", "int"], ["level", "int"]]
   },
   "c2s": {
-    "AssistConfig": [["regularEncounters", "bool"], ["hunt", "string"], ["healHP", "int"], ["petHP", "int"], ["keepMP", "int"], ["medicine", "bool"], ["spirits", "bool"], ["waterBreath", "bool"]],
+    "AssistConfig": [["regularEncounters", "bool"], ["hunt", "string"], ["healHP", "int"], ["petHP", "int"], ["keepMP", "int"], ["medicine", "bool"], ["spirits", "bool"], ["waterBreath", "bool"], ["pauseEncounterHP", "int"], ["resumeEncounterHP", "int"]],
     "AssistCatalogReq": [],
     "AssistTaskControl": [["id", "string"], ["action", "string"], ["confirmPet", "bool"], ["confirmGold", "bool"], ["confirmTicket", "bool"], ["goldLimit", "int"], ["confirmCraft", "bool"], ["confirmRebirth", "string"], ["confirmItems", "int[]"]],
     "SetFlags": [["flags", "int"]],
@@ -115,6 +115,7 @@
     "AssistCatalog": [["scripts", "AssistScript[]"]],
     "AssistTaskStatus": [["id", "string"], ["title", "string"], ["state", "string"], ["detail", "string"], ["ticket", "string"]],
     "AssistHuntState": [["reason", "string"]],
+    "AssistEncounterRecovery": [["paused", "bool"], ["reason", "string"]],
     "Flags": [["flags", "int"]],
     "GmMenu": [["items", "GmItem[]"]],
     "GmList": [["kind", "string"], ["entries", "GmEntry[]"]],

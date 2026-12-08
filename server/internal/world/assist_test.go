@@ -91,6 +91,39 @@ func TestAssistRecoversThroughNativeFieldSpirit(t *testing.T) {
 	})
 }
 
+func TestWildEncounterGivesConfiguredFieldRecoveryTimeAndPrioritizesBattlePet(t *testing.T) {
+	w, db, game := setup(t)
+	x, y := walkableAt(t, game, fishingOutskirts)
+	char := newChar(t, db, "assist-pet-recovery-gate", fishingOutskirts, x, y)
+	w.Enter(char, &fakeClient{})
+	id := int(char.ID)
+	spirit := fieldAssistTestSpirit(game)
+	if spirit == nil {
+		t.Fatal("missing field recovery spirit")
+	}
+	w.ConfigureAssist(id, proto.AssistConfig{HealHP: 80, PetHP: 80, Spirits: true})
+	w.Do(func() {
+		e := w.players[id]
+		e.inv[data.EquipSlot(spirit.Type)] = w.newItem(spirit)
+		e.char.Vital = 20
+		e.char.HP, e.char.MP = 1, 100
+		pet := w.petFromEnemy(game.Battle.Enemies[1481])
+		pet.Level, pet.HP = 30, 1
+		slot := e.pets.free()
+		e.pets.Pets[slot], e.pets.Battle = pet, slot
+		area := game.Battle.AreaAt(fishingOutskirts, x, y)
+		if area == nil {
+			t.Error("native encounter area missing")
+			return
+		}
+
+		w.startWildBattle(e, area)
+		if e.fight != nil || pet.HP <= 1 || e.char.HP != 1 || e.char.MP != 100-spirit.MagicMP {
+			t.Errorf("wild encounter should give the injured battle pet the configured recovery action first: fight=%v petHP=%d charHP=%d MP=%d", e.fight != nil, pet.HP, e.char.HP, e.char.MP)
+		}
+	})
+}
+
 func fieldAssistTestSpirit(game *data.Game) *data.ItemDef {
 	var def *data.ItemDef
 	for _, candidate := range game.Items {

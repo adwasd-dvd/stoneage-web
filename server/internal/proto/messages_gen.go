@@ -331,6 +331,8 @@ type AssistConfig struct {
 	Medicine          bool   `json:"medicine,omitempty"`
 	Spirits           bool   `json:"spirits,omitempty"`
 	WaterBreath       bool   `json:"waterBreath,omitempty"`
+	PauseEncounterHP  int    `json:"pauseEncounterHP,omitempty"`
+	ResumeEncounterHP int    `json:"resumeEncounterHP,omitempty"`
 }
 
 func (*AssistConfig) MsgType() string { return "AssistConfig" }
@@ -763,6 +765,13 @@ type AssistHuntState struct {
 }
 
 func (*AssistHuntState) MsgType() string { return "AssistHuntState" }
+
+type AssistEncounterRecovery struct {
+	Paused bool   `json:"paused,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
+func (*AssistEncounterRecovery) MsgType() string { return "AssistEncounterRecovery" }
 
 type Flags struct {
 	Flags int `json:"flags,omitempty"`

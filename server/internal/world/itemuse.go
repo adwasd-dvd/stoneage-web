@@ -637,14 +637,15 @@ func (w *World) tickPlayers() {
 		if w.ticks%60 == 0 {
 			w.tickAddExp(e)
 		}
-		recovered := w.tickAssistRecovery(e)
 		if e.stay && e.fight == nil && w.game.Battle != nil {
 			if e.aiActor != nil {
 				if a := w.game.Battle.AreaAt(e.floor, e.x, e.y); a != nil {
-					w.startBattle(e, a)
+					w.startWildBattle(e, a)
+					continue
 				}
 			}
-		} else if !recovered && e.assist.hunt == "stationary" {
+		}
+		if recovered := w.tickAssistRecovery(e); !recovered && !e.stay && e.assist.hunt == "stationary" {
 			w.assistStationary(e, &e.assist.nextEncounter)
 		}
 	}

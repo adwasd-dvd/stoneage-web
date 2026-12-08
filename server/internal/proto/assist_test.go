@@ -9,7 +9,7 @@ import (
 func TestClientAssistWireRoundTrip(t *testing.T) {
 	for _, want := range []Message{
 		&AssistCatalogReq{},
-		&AssistConfig{RegularEncounters: true, HealHP: 60, PetHP: 50, KeepMP: 20, Spirits: true},
+		&AssistConfig{RegularEncounters: true, HealHP: 60, PetHP: 50, KeepMP: 20, Spirits: true, PauseEncounterHP: 25, ResumeEncounterHP: 70},
 		&AssistTaskControl{ID: "test-route", Action: "start", ConfirmGold: true, GoldLimit: 200, ConfirmItems: []int{1511}},
 	} {
 		data, err := Encode(want)
@@ -19,6 +19,28 @@ func TestClientAssistWireRoundTrip(t *testing.T) {
 		got, err := DecodeClient(data)
 		if err != nil || !reflect.DeepEqual(want, got) {
 			t.Errorf("%s round trip: got %#v, err %v", want.MsgType(), got, err)
+		}
+	}
+}
+
+func TestAssistEncounterRecoveryWire(t *testing.T) {
+	for _, state := range []AssistEncounterRecovery{
+		{Paused: true, Reason: "no_recovery"},
+		{},
+	} {
+		data, err := Encode(&state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var frame struct {
+			Type string `json:"t"`
+			AssistEncounterRecovery
+		}
+		if err := json.Unmarshal(data, &frame); err != nil {
+			t.Fatal(err)
+		}
+		if frame.Type != "AssistEncounterRecovery" || frame.AssistEncounterRecovery != state {
+			t.Errorf("unexpected encounter recovery frame: %s", data)
 		}
 	}
 }

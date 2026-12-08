@@ -450,7 +450,7 @@ func residentScriptRecovery(args []string) (fieldRecovery, bool) {
 	default:
 		return fieldRecovery{}, false
 	}
-	if len(args) != 6 || args[4] != "0" && args[4] != "1" || args[5] != "0" && args[5] != "1" {
+	if (len(args) != 6 && len(args) != 8) || args[4] != "0" && args[4] != "1" || args[5] != "0" && args[5] != "1" {
 		return fieldRecovery{}, false
 	}
 	var thresholds [3]int
@@ -461,8 +461,18 @@ func residentScriptRecovery(args []string) (fieldRecovery, bool) {
 		}
 		thresholds[i] = value
 	}
-	return fieldRecovery{healHP: thresholds[0], petHP: thresholds[1], mp: thresholds[2],
-		medicine: args[4] == "1", spirits: args[5] == "1"}, true
+	recovery := fieldRecovery{healHP: thresholds[0], petHP: thresholds[1], mp: thresholds[2],
+		medicine: args[4] == "1", spirits: args[5] == "1"}
+	if len(args) == 8 {
+		pause, pauseErr := strconv.Atoi(args[6])
+		resume, resumeErr := strconv.Atoi(args[7])
+		if pauseErr != nil || resumeErr != nil || pause < 0 || pause > 99 ||
+			(pause != 0 && (resume <= pause || resume > 100)) || pause == 0 && resume != 0 {
+			return fieldRecovery{}, false
+		}
+		recovery.setEncounterThresholds(pause, resume)
+	}
+	return recovery, true
 }
 
 func (w *World) residentScriptSetting(e *entity, run *residentScriptRun, args []string) bool {
@@ -512,6 +522,9 @@ func (w *World) residentScriptSetting(e *entity, run *residentScriptRun, args []
 			return true
 		}
 		run.recovery = &recovery
+		if recovery.pauseBelow == 0 {
+			run.encounterRecovery = encounterRecoveryState{}
+		}
 		return false
 	case "自动KNPC":
 		// NPC fights opened through native dialogue already use the normal battle policy.
@@ -665,6 +678,31 @@ func (w *World) residentScriptPickup(e *entity, name string) bool {
 			(name == "*" || w.itemName(o.ground.item) == name) && w.pickOne(e, o) {
 			return true
 		}
+	}
+	return false
+}
+
+func (run *residentScriptRun) holdWildBattleWait(e *entity, now time.Time, paused bool) bool {
+	if paused && run.pc >= 0 && run.pc < len(run.script.Code) {
+		line := run.script.Code[run.pc]
+		if len(line) == 2 && line[0] == "encounter" {
+			count := scriptNumber(run.args(e, line[1:])[0])
+			if count > 0 && count <= 100 &&
+				(run.waitPC != run.pc || run.battlesCompleted-run.encounterStart < count) {
+				if run.encounterPausedAt.IsZero() {
+					run.encounterPausedAt = now
+				}
+				return true
+			}
+		}
+	}
+	if !run.encounterPausedAt.IsZero() {
+		duration := now.Sub(run.encounterPausedAt)
+		run.expires = run.expires.Add(duration)
+		if run.waitPC == run.pc {
+			run.waitUntil = run.waitUntil.Add(duration)
+		}
+		run.encounterPausedAt = time.Time{}
 	}
 	return false
 }

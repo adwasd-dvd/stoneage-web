@@ -12,11 +12,13 @@ type fieldAssist struct {
 	hunt              string
 	nextEncounter     time.Time
 	fieldRecovery
+	encounterRecovery encounterRecoveryState
 }
 
 type fieldRecovery struct {
-	healHP, petHP, mp int
-	medicine, spirits bool
+	healHP, petHP, mp    int
+	medicine, spirits    bool
+	pauseBelow, resumeAt int
 }
 
 func (a *fieldAssist) stopStationary() {
@@ -39,6 +41,11 @@ func (w *World) ConfigureAssist(charID int, config proto.AssistConfig) {
 		a.fieldRecovery = fieldRecovery{
 			healHP: max(0, min(95, config.HealHP)), petHP: max(0, min(95, config.PetHP)),
 			mp: max(0, min(95, config.KeepMP)), medicine: config.Medicine, spirits: config.Spirits,
+		}
+		a.fieldRecovery.setEncounterThresholds(config.PauseEncounterHP, config.ResumeEncounterHP)
+		if a.pauseBelow == 0 && a.encounterRecovery.paused {
+			a.encounterRecovery.paused = false
+			w.reportEncounterRecovery(e, &a.encounterRecovery, false)
 		}
 		if config.Hunt == a.hunt {
 			return
@@ -97,12 +104,50 @@ func (w *World) assistStationary(e *entity, next *time.Time) {
 	}
 	*next = now.Add(10 * time.Second)
 	if area := w.game.Battle.AreaAt(e.floor, e.x, e.y); area != nil && area.ProbMax > 0 && w.randEnemyPass(e) {
-		w.startBattle(e, area)
+		w.startWildBattle(e, area)
 	}
 }
 
 func (w *World) tickAssistRecovery(e *entity) bool {
-	return w.useWaterBreathAssist(e) || w.recoverWithAssist(e, e.assist.fieldRecovery)
+	return w.useWaterBreathAssist(e) || w.tickFieldRecovery(e)
+}
+
+func (w *World) tickFieldRecovery(e *entity) bool {
+	policy, state := e.fieldRecoveryPolicy()
+	if policy.pauseBelow > 0 {
+		threshold := policy.pauseBelow
+		if state.paused {
+			threshold = policy.resumeAt
+		}
+		state.paused = w.belowEncounterHP(e, threshold)
+	} else {
+		state.paused = false
+	}
+	if state.paused {
+		policy.healHP = max(policy.healHP, policy.resumeAt)
+		policy.petHP = max(policy.petHP, policy.resumeAt)
+	}
+	healed := w.recoverWithAssist(e, policy)
+	w.reportEncounterRecovery(e, state, healed)
+	return healed
+}
+
+// Quick and stay encounters can turn around faster than the five-second player
+// clock. Keep configured field recovery moving between battles, including for
+// residents that are not currently running a player-assist task.
+func (w *World) tickConfiguredFieldRecovery() {
+	for _, e := range w.players {
+		if task := e.assistTask; task != nil && task.state == "running" {
+			continue
+		}
+		w.tickAssistRecovery(e)
+	}
+}
+
+func (w *World) recoverBeforeWildEncounter(e *entity) bool {
+	recovered := w.tickAssistRecovery(e)
+	_, state := e.fieldRecoveryPolicy()
+	return recovered || state.paused
 }
 
 func (w *World) recoverWithAssist(e *entity, a fieldRecovery) bool {
@@ -110,10 +155,8 @@ func (w *World) recoverWithAssist(e *entity, a fieldRecovery) bool {
 		return false
 	}
 	maxHP, maxMP := w.maxHPMP(e)
-	if e.char.HP > 0 && e.char.HP*100 < a.healHP*maxHP &&
-		w.assistHealTarget(e, a, nil, 0, maxHP-e.char.HP) {
-		return true
-	}
+	// Heal the battle pet first: losing it also costs loyalty and removes most
+	// of the team's damage. The mount is next, then the character.
 	for _, slot := range []int{e.pets.Battle, e.pets.Ride} {
 		p := w.petAt(e, slot)
 		if p == nil || p.Away || p.HP <= 0 {
@@ -123,6 +166,10 @@ func (w *World) recoverWithAssist(e *entity, a fieldRecovery) bool {
 		if p.HP*100 < a.petHP*maxHP && w.assistHealTarget(e, a, p, slot+1, maxHP-p.HP) {
 			return true
 		}
+	}
+	if e.char.HP > 0 && e.char.HP*100 < a.healHP*maxHP &&
+		w.assistHealTarget(e, a, nil, 0, maxHP-e.char.HP) {
+		return true
 	}
 	if a.medicine && e.char.MP*100 < a.mp*maxMP {
 		if slot := w.residentRecoverySlotFor(e, false, false, maxMP-e.char.MP); slot >= 0 {
@@ -140,7 +187,7 @@ func (w *World) assistHealTarget(e *entity, a fieldRecovery, pet *Pet, target, m
 			_, maxMP := w.maxHPMP(e)
 			reserve = a.mp * maxMP / 100
 		}
-		if slot, _, _ := w.healingSpirit(e, missing, e.char.MP-reserve, false, pet != nil, false); slot >= 0 {
+		if slot, _, _ := w.healingSpirit(e, missing, max(0, e.char.MP-reserve), false, pet != nil, false); slot >= 0 {
 			w.magicUseField(e, slot, target)
 			return true
 		}
