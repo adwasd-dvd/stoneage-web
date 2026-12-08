@@ -226,3 +226,88 @@ func TestResidentScriptStationaryEncounterKeepsNativeItem(t *testing.T) {
 		}
 	})
 }
+
+func TestWaterBreathAssistUsesNativeStockOnlyUnderwater(t *testing.T) {
+	w, db, game := setup(t)
+	const sea = 8015
+	if game.Floors[sea] == nil || game.Items[waterBreathHerb] == nil {
+		t.Fatal("missing the native Tear Sea floor or herb")
+	}
+	player, _ := petOwner(t, w, db, "water-assist-player", 25, 100)
+	id := int(player.ID)
+	giveItem(w, id, waterBreathHerb)
+	giveItem(w, id, waterBreathHerb)
+	w.Do(func() {
+		e := w.players[id]
+		w.placeOnFloor(e, sea, 20, 20, e.dir)
+		if e.water != 0 || w.countItem(e, waterBreathHerb) != 2 {
+			t.Error("an opted-out visitor used an herb")
+		}
+		w.placeOnFloor(e, fishingVillage, 91, 90, e.dir)
+	})
+	w.ConfigureAssist(id, proto.AssistConfig{WaterBreath: true})
+	w.Do(func() {
+		e := w.players[id]
+		if e.water != 0 || w.countItem(e, waterBreathHerb) != 2 {
+			t.Error("the assistant used an herb on land")
+		}
+		w.placeOnFloor(e, sea, 20, 20, e.dir)
+		if e.water != 60 || w.countItem(e, waterBreathHerb) != 1 {
+			t.Error("entering the water should consume one native herb")
+		}
+		w.tickAssistRecovery(e)
+		if e.water != 60 || w.countItem(e, waterBreathHerb) != 1 {
+			t.Error("active breathing should prevent a repeat")
+		}
+		e.water = 1
+		e.char.HP, _ = w.maxHPMP(e)
+		before := e.char.HP
+		w.tickWater(e)
+		if e.water != 60 || w.countItem(e, waterBreathHerb) != 0 || e.char.HP != before {
+			t.Error("the remaining herb should replace expiring breathing before suffocation")
+		}
+		e.water = 1
+		w.tickWater(e)
+		if e.water != 0 || e.char.HP >= before {
+			t.Error("an empty bag must still allow native suffocation damage")
+		}
+	})
+}
+
+func TestResidentWaterBreathAssistUsesBattleDrops(t *testing.T) {
+	w, _, game := setup(t)
+	const sea = 8015
+	if game.Floors[sea] == nil || game.Items[waterBreathHerb] == nil {
+		t.Fatal("missing the native Tear Sea floor or herb")
+	}
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], sea, 20, 20)
+		if e == nil {
+			t.Error("failed to place the resident")
+			return
+		}
+		if got := w.giveDrops(e, []int{waterBreathHerb}, nil); len(got) != 1 {
+			t.Errorf("failed to loot a native herb: %v", got)
+			return
+		}
+		e.water = -1
+		if w.useWaterBreathAssist(e) || w.countItem(e, waterBreathHerb) != 1 {
+			t.Error("the water suit should protect the herb")
+		}
+		e.water = 0
+		run := &residentScriptRun{}
+		e.aiActor.resident.script = run
+		w.residentScriptSetting(e, run, []string{"吃鱼鳃草", "0"})
+		if w.useWaterBreathAssist(e) || w.countItem(e, waterBreathHerb) != 1 {
+			t.Error("the resident script disabled automatic use")
+		}
+		w.residentScriptSetting(e, run, []string{"吃鱼鳃草", "1"})
+		if e.water != 60 || w.countItem(e, waterBreathHerb) != 0 {
+			t.Error("the resident did not use the looted herb through the shared native action")
+		}
+	})
+}
