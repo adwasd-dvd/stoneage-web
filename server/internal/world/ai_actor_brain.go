@@ -258,11 +258,21 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 	}
 	go func() {
 		defer func() { <-brain.decisions }()
-		d := w.askAIActor(brain, instructions, input)
+		ctx := w.aiContext
+		var usage *DialogueTokenUsage
+		if stall.count > 0 {
+			ctx, usage = WithDialogueTokenUsage(ctx)
+		}
+		d := w.askAIActor(ctx, brain, instructions, input)
 		if w.aiContext.Err() != nil {
 			return
 		}
 		w.post(func() {
+			if usage != nil && usage.Reported {
+				w.aiActors.stallModelMetered++
+				w.aiActors.stallModelInput += usage.Input
+				w.aiActors.stallModelOutput += usage.Output
+			}
 			if p.entity != e {
 				return
 			}
@@ -312,7 +322,7 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 	return true
 }
 
-func (w *World) askAIActor(brain *AIActorBrain, instructions string, input actorObservation) actorDecision {
+func (w *World) askAIActor(ctx context.Context, brain *AIActorBrain, instructions string, input actorObservation) actorDecision {
 	if input.Personality != nil {
 		instructions += "\npersonality 是虚构角色设定。可用 MBTI 轻微调整说话风格和同等可行选项之间的偏好。星座和血型只是背景，不能由此推断能力或改变游戏规则。"
 	}
@@ -322,7 +332,7 @@ func (w *World) askAIActor(brain *AIActorBrain, instructions string, input actor
 	if input.ActiveScript != nil || len(input.NearbyScripts) > 0 {
 		instructions += "\nactiveScript 和 nearbyScripts 给出脚本用途。legacyNotes 来自旧脚本说明，实际资格以本服角色状态和原生任务提示为准。"
 	}
-	ctx, cancel := context.WithTimeout(w.aiContext, 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	raw, _ := json.Marshal(input)
 	result, err := brain.model.Reply(ctx, instructions, string(raw))
@@ -373,7 +383,7 @@ func (w *World) startActorChat(player, actor *entity, input actorObservation, pr
 	owner := p.owner
 	go func() {
 		defer func() { <-brain.chats }()
-		d := w.askAIActor(brain, prompt, input)
+		d := w.askAIActor(w.aiContext, brain, prompt, input)
 		if w.aiContext.Err() != nil {
 			return
 		}

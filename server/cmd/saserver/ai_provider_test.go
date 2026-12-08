@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"sa/server/internal/world"
 )
 
 type providerTransport func(*http.Request) (*http.Response, error)
@@ -31,7 +33,7 @@ func TestChatGPTPlanProbeReportsUsefulFailures(t *testing.T) {
 		name, body, want string
 		status           int
 	}{
-		{"completed", "data: {\"type\":\"response.output_text.delta\",\"delta\":\"你好\"}\n\ndata: {\"type\":\"response.completed\"}\n\n", "你好", http.StatusOK},
+		{"completed", "data: {\"type\":\"response.output_text.delta\",\"delta\":\"你好\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":18,\"output_tokens\":6}}}\n\n", "你好", http.StatusOK},
 		{"usage limit", `{"error":{"code":"subscription_sharing_usage_limit_exceeded","message":"private response text"}}`, "https://chatgpt.com/settings/usage", http.StatusTooManyRequests},
 		{"unsupported model", `{"error":{"code":"subscription_sharing_unsupported_capability","param":"model"}}`, "--ai-models", http.StatusBadRequest},
 		{"direct admission", `{"detail":"private response text"}`, "请检查服主账号", http.StatusUnauthorized},
@@ -52,12 +54,19 @@ func TestChatGPTPlanProbeReportsUsefulFailures(t *testing.T) {
 				}
 				return &http.Response{StatusCode: tc.status, Header: http.Header{"X-Request-Id": {"test-request"}}, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
 			})}
-			reply, err := provider.Reply(context.Background(), "NPC", "你好")
+			ctx, usage := world.WithDialogueTokenUsage(t.Context())
+			reply, err := provider.Reply(ctx, "NPC", "你好")
 			if tc.status == http.StatusOK {
+				if *usage != (world.DialogueTokenUsage{Input: 18, Output: 6, Reported: true}) {
+					t.Fatalf("OpenAI usage = %+v", usage)
+				}
 				if err != nil || reply != tc.want {
 					t.Fatalf("Reply() = %q, %v", reply, err)
 				}
 				return
+			}
+			if usage.Reported {
+				t.Fatal("a failed HTTP request must not fabricate token usage")
 			}
 			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "test-request") ||
 				strings.Contains(err.Error(), "private response text") || strings.Contains(err.Error(), "test-plan") {
@@ -67,12 +76,40 @@ func TestChatGPTPlanProbeReportsUsefulFailures(t *testing.T) {
 	}
 }
 
+func TestChatGPTTokenUsageIsOptionalAndSurvivesIncompleteReplies(t *testing.T) {
+	for _, tc := range []struct {
+		name, event string
+		want        world.DialogueTokenUsage
+	}{
+		{"missing", `{"type":"response.completed"}`, world.DialogueTokenUsage{}},
+		{"malformed", `{"type":"response.completed","response":{"usage":{"input_tokens":"unknown","output_tokens":8}}}`, world.DialogueTokenUsage{}},
+		{"incomplete", `{"type":"response.incomplete","response":{"usage":{"input_tokens":24,"output_tokens":8}}}`, world.DialogueTokenUsage{Input: 24, Output: 8, Reported: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := &chatGPTDialogue{
+				model: "test-model",
+				token: func(context.Context) (string, error) { return "test-token", nil },
+				client: &http.Client{Transport: providerTransport(func(*http.Request) (*http.Response, error) {
+					body := "data: " + tc.event + "\n\n"
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+				})},
+			}
+			ctx, usage := world.WithDialogueTokenUsage(t.Context())
+			_, err := provider.Reply(ctx, "alternate route", "blocked")
+			if *usage != tc.want || (err != nil) != (tc.name == "incomplete") {
+				t.Fatalf("unexpected completion metering: %+v, %v", usage, err)
+			}
+		})
+	}
+}
+
 func TestAIProviderHTTPContracts(t *testing.T) {
 	for _, tc := range []struct {
 		name, response, endpoint string
+		input, output            uint64
 	}{
-		{"claude", `{"content":[{"type":"thinking","thinking":"private"},{"type":"text","text":"你好"},{"type":"text","text":"，旅行者。"}],"stop_reason":"end_turn"}`, claudeMessagesURL},
-		{"local", `{"choices":[{"message":{"role":"assistant","content":"你好，旅行者。"},"finish_reason":"stop"}]}`, defaultLocalAIURL + "/chat/completions"},
+		{"claude", `{"content":[{"type":"thinking","thinking":"private"},{"type":"text","text":"你好"},{"type":"text","text":"，旅行者。"}],"stop_reason":"end_turn","usage":{"input_tokens":5,"output_tokens":9,"cache_creation_input_tokens":7,"cache_read_input_tokens":3}}`, claudeMessagesURL, 15, 9},
+		{"local", `{"choices":[{"message":{"role":"assistant","content":"你好，旅行者。"},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":8}}`, defaultLocalAIURL + "/chat/completions", 12, 8},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("STONEAGE_AI_PROVIDER", tc.name)
@@ -119,7 +156,11 @@ func TestAIProviderHTTPContracts(t *testing.T) {
 			default:
 				t.Fatal("incorrect provider selected")
 			}
-			out, err := provider.Reply(context.Background(), "role", "player")
+			ctx, usage := world.WithDialogueTokenUsage(t.Context())
+			out, err := provider.Reply(ctx, "role", "player")
+			if *usage != (world.DialogueTokenUsage{Input: tc.input, Output: tc.output, Reported: true}) {
+				t.Fatalf("%s usage = %+v", tc.name, usage)
+			}
 			if err != nil || out != "你好，旅行者。" {
 				t.Fatalf("bad response: %q, %v", out, err)
 			}
