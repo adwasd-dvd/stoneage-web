@@ -343,7 +343,7 @@ func (w *World) residentBabyTrialCommand(e *entity, player *battle.Fighter) *bat
 
 func (w *World) residentBabyForPractice(e *entity) int {
 	starter, investment := -1, -1
-	bestGrowth := 0
+	bestForecast := 0
 	for slot, pet := range e.pets.Pets {
 		active := pet != nil && pet == e.aiActor.resident.practicePet && e.floor == fishingOutskirts
 		// Start with a healthy baby. Keep an ongoing supervised session
@@ -370,9 +370,10 @@ func (w *World) residentBabyForPractice(e *entity) int {
 			}
 			continue
 		}
-		if growth := w.petExt(pet).Real; len(growth) == 4 {
-			if value := visiblePetGrowthValue(growth); investment < 0 || value > bestGrowth {
-				investment, bestGrowth = slot, value
+		projection := w.residentPetForecast(pet).At140
+		if projection != nil {
+			if value := projection.trainingValue(); investment < 0 || value > bestForecast {
+				investment, bestForecast = slot, value
 			}
 		}
 	}
@@ -399,12 +400,14 @@ func (w *World) residentPetPracticeTarget(e *entity, pet *Pet) int {
 		active = e.aiActor.resident.previousBattlePet
 	}
 	if active != nil && active != pet {
-		current := w.petExt(active)
-		if measuredResidentGrowth(active) && len(current.Real) == 4 {
-			reference = max(reference, visiblePetGrowthValue(current.Real))
-		} else if len(current.Grow) == 4 {
-			reference = max(reference, visiblePetGrowthValue(current.Grow))
+		candidate, current := w.residentPetForecast(pet).At140, w.residentPetForecast(active).At140
+		if candidate != nil && current != nil && candidate.Level == current.Level {
+			if candidate.trainingValue()*100 >= current.trainingValue()*105 {
+				return 16
+			}
+			return 6
 		}
+		return 6
 	}
 	if visiblePetGrowthValue(growth.Real)*100 >= reference*105 {
 		return 16

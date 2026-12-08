@@ -14,6 +14,8 @@ type residentDecisionState struct {
 	Level, Rebirth                           int
 	Career                                   string
 	HP, MP                                   int
+	Charm                                    int                   `json:"charm"`
+	PetForecasts                             []residentPetForecast `json:"petForecasts,omitempty"`
 	Attack, Defense, Speed                   int
 	CombatAttack, CombatDefense, CombatSpeed int
 	Unspent, FreeBag, Gold, Spendable        int
@@ -43,7 +45,7 @@ func (w *World) residentDecisionState(e *entity) residentDecisionState {
 		Training: r.training.points, Aid: r.helpPoints, Trade: r.tradeMerit.Points,
 		Level: e.char.Level, Rebirth: e.char.Trans, Career: playerResidentCareer(e).Name,
 		HP: decisionHP(e.char.HP, stats.MaxHP), MP: 100 * min(e.char.MP, stats.MaxMP) / max(1, stats.MaxMP),
-		Attack: stats.Atk, Defense: stats.Def, Speed: stats.Quick, Unspent: e.char.Points,
+		Charm: stats.Charm, Attack: stats.Atk, Defense: stats.Def, Speed: stats.Quick, Unspent: e.char.Points,
 		CombatAttack: combat.Atk, CombatDefense: combat.Def, CombatSpeed: combat.Quick,
 		FreeBag: w.freeBagSlots(e), Gold: e.char.Gold, Spendable: w.residentDiscretionaryGold(e),
 		Reserve: w.residentCashReserve(e), Debt: r.credit.Principal,
@@ -83,6 +85,14 @@ func (w *World) residentDecisionState(e *entity) residentDecisionState {
 		if measuredResidentGrowth(pet) {
 			s.PetMeasuredGrowth = w.petExt(pet).Real
 		}
+	}
+	for slot, pet := range e.pets.Pets {
+		if pet == nil || pet.Away || pet.CommissionID != 0 {
+			continue
+		}
+		forecast := w.residentPetForecast(pet)
+		forecast.Slot = slot
+		s.PetForecasts = append(s.PetForecasts, forecast)
 	}
 	for slot, item := range e.inv {
 		def := w.itemDef(item)
