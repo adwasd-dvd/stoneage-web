@@ -578,6 +578,9 @@ func (w *World) huntResidentEarthFangs(e *entity) bool {
 	if w.game.Battle == nil || w.freeBagSlots(e) == 0 {
 		return false
 	}
+	if w.recruitResidentEarthFangPeer(e) {
+		return true
+	}
 	e.aiActor.goal = "精灵召唤 · 走动遇敌收集地龙蜥的牙"
 	for dir, step := range MOVE {
 		x, y := e.x+step[0], e.y+step[1]
@@ -600,6 +603,46 @@ func (w *World) huntResidentEarthFangs(e *entity) bool {
 		}
 	}
 	return false
+}
+
+// Invite one nearby resident at a time. Use the existing companion party
+// path so the same scheduler leads the party and releases its members.
+func (w *World) recruitResidentEarthFangPeer(leader *entity) bool {
+	if !w.aiActors.adaptiveTraining || leader.party != nil && leader.party.free() < 0 {
+		return false
+	}
+	enemy := w.game.Battle.Enemies[earthFangEnemy]
+	if enemy == nil {
+		return false
+	}
+	var peer *entity
+	bestLevel := 0
+	for _, candidate := range w.floors[leader.floor] {
+		if chebyshev(leader, candidate) > 1 || !residentSupportPeerAvailable(leader, candidate) ||
+			candidate.aiActor.angelHandoff || candidate.aiActor.angelJourney {
+			continue
+		}
+		hp, _ := w.maxHPMP(candidate)
+		pet := w.petAt(candidate, candidate.pets.Battle)
+		if decisionHP(candidate.char.HP, hp) < 75 || pet == nil || pet.HP*4 < w.petMaxHP(pet)*3 {
+			continue
+		}
+		level := max(candidate.char.Level, pet.Level)
+		if level < enemy.LvMin || peer != nil && (level < bestLevel || level == bestLevel && candidate.id > peer.id) {
+			continue
+		}
+		peer, bestLevel = candidate, level
+	}
+	if peer == nil {
+		return false
+	}
+	w.residentTell(leader, peer, "我在收地龙蜥的牙，一起打几场吗？")
+	w.residentTell(peer, leader, "好，我跟上。")
+	leader.fs |= fsParty
+	w.attachCompanion(leader, peer.aiActor)
+	leader.aiActor.resident.residentTeamUntil = w.now().Add(5 * time.Minute)
+	w.recordAIProfile(leader.aiActor, "组队", "在洞区集合后一起打地龙蜥")
+	return true
 }
 
 func earthFangEnemyInBattle(foe *battle.Fighter) bool {

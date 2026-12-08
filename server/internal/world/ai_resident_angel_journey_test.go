@@ -389,8 +389,22 @@ func TestResidentAngelMissionHuntsWithOwnParty(t *testing.T) {
 			t.Error("a normal party must not be directed by the resident's task")
 			return
 		}
-		member.aiActor.owner = hero
-		hero.aiActor.resident.residentTeamUntil = now.Add(time.Minute)
+		w.leaveParty(hero, true)
+		member.char.Level, member.char.HP = 140, -1
+		member.aiActor.resident.intent.Goal = ""
+		pet := w.petFromEnemy(w.game.Battle.Enemies[55])
+		member.pets.Battle = w.addPet(member, pet)
+		petHP := pet.HP
+		pet.HP = 0
+		if w.recruitResidentEarthFangPeer(hero) {
+			t.Error("a resident with an incapacitated battle pet should be left to recover")
+			return
+		}
+		pet.HP = petHP
+		if !w.stepResidentAngelJourney(hero) || member.party != hero.party || !residentOwnTeam(hero) {
+			t.Error("the hero did not recruit the eligible nearby resident through the native party path")
+			return
+		}
 		w.Rules.EncounterRate = 4
 		for step := 0; step < 45 && hero.fight == nil; step++ {
 			now = now.Add(2 * time.Second)
@@ -402,6 +416,12 @@ func TestResidentAngelMissionHuntsWithOwnParty(t *testing.T) {
 			return
 		}
 		w.endBattle(hero.fight.room, 0)
+		w.releaseCompanion(member.aiActor)
+		now = now.Add(2 * time.Second)
+		if !w.stepResidentAngelJourney(hero) || member.party != hero.party || !residentOwnTeam(hero) {
+			t.Error("a recovered nearby resident should be able to rejoin the hunt")
+			return
+		}
 		// Start the final handoff stage with five items so the assertion is
 		// independent of the intentionally low native random drop rate.
 		for range 5 {
