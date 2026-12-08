@@ -1174,6 +1174,10 @@ func (w *World) searchAIResidentPath(e *entity, startX, startY int, goal aiWaypo
 }
 
 func (w *World) findAIResidentPath(e *entity, startX, startY int, goal aiWaypoint, maxSteps int, avoidOccupants bool) []int {
+	return w.findAIPath(e, startX, startY, goal, maxSteps, avoidOccupants, nil)
+}
+
+func (w *World) findAIPath(e *entity, startX, startY int, goal aiWaypoint, maxSteps int, avoidOccupants bool, match func(int, int) bool) []int {
 	f := w.game.Floors[e.floor]
 	if f == nil || !f.In(startX, startY) {
 		return nil
@@ -1216,12 +1220,12 @@ func (w *World) findAIResidentPath(e *entity, startX, startY int, goal aiWaypoin
 	}
 	const maxVisited = 22000
 	// A blocked tile near the shore should never make a short route search the island.
-	local := e.floor == fishingOutskirts && max(abs(startX-goal.x), abs(startY-goal.y)) <= 24
+	local := match == nil && e.floor == fishingOutskirts && max(abs(startX-goal.x), abs(startY-goal.y)) <= 24
 	xMin, xMax := min(startX, goal.x)-8, max(startX, goal.x)+8
 	yMin, yMax := min(startY, goal.y)-8, max(startY, goal.y)+8
 	for i := 0; i < len(search.queue) && i < maxVisited; i++ {
 		at := search.queue[i]
-		if goal.reached(at.x, at.y) {
+		if match == nil && goal.reached(at.x, at.y) || match != nil && match(at.x, at.y) {
 			var path []int
 			for n := at; n.prev >= 0; n = search.queue[n.prev] {
 				path = append(path, n.dir)

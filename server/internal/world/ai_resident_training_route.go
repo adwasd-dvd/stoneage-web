@@ -532,7 +532,7 @@ func (w *World) seekResidentTraining(e *entity) bool {
 	// the native encounter and safety checks while trying a different path.
 	var wider residentStallAttempt
 	if nearby.floor == 0 && !canTravel && !r.returning && !r.stall.ongoing(e, now) {
-		if anchor, ok := w.residentNearbyTrainingAnchorWithin(e, 140); ok {
+		if anchor, ok := w.residentWiderTrainingAnchor(e, 140); ok {
 			nearby = residentTrainingDestination{name: w.game.Floors[e.floor].Name + "较远的适级遇敌区", floor: e.floor, anchor: anchor}
 		} else {
 			wider = residentStallAttempt{"扩大同图搜索", "140 步内仍找不到可达且符合战力与经验要求的遇敌点"}
@@ -824,6 +824,51 @@ func (w *World) residentNearbyTrainingAnchorWithin(e *entity, maxSteps int) (aiW
 	return aiWaypoint{}, false
 }
 
+// Use the normal route search for a one-time fallback after sampling the
+// closest edge of each encounter rectangle yielded no usable tile.
+func (w *World) residentWiderTrainingAnchor(e *entity, maxSteps int) (aiWaypoint, bool) {
+	if at, ok := w.residentNearbyTrainingAnchorWithin(e, maxSteps); ok {
+		return at, true
+	}
+	var standard, reserve []data.EncountArea
+	for _, area := range w.aiActors.training[e.floor] {
+		x, y := clamp(e.x, area.X1, area.X2), clamp(e.y, area.Y1, area.Y2)
+		if max(abs(e.x-x), abs(e.y-y)) > maxSteps || area.ProbMax <= 0 || !w.residentTrainingSpotAllowed(e, &area) {
+			continue
+		}
+		if w.fixedResidentLeveling(e) && !w.residentTrainingAreaFitsStandard(e, &area) &&
+			w.residentTrainingAreaFitsWithin(e, &area, 20, 1) {
+			reserve = append(reserve, area)
+		} else {
+			standard = append(standard, area)
+		}
+	}
+	for _, areas := range [][]data.EncountArea{standard, reserve} {
+		if len(areas) == 0 {
+			continue
+		}
+		var found bool
+		var at aiWaypoint
+		w.findAIPath(e, e.x, e.y, aiWaypoint{}, maxSteps, true, func(x, y int) bool {
+			for _, area := range areas {
+				if x < area.X1 || x > area.X2 || y < area.Y1 || y > area.Y2 {
+					continue
+				}
+				actual := w.game.Battle.AreaAt(e.floor, x, y)
+				if actual != nil && actual.Index == area.Index && w.residentWalkable(e, x, y) {
+					found, at = true, aiWaypoint{x: x, y: y}
+					return true
+				}
+			}
+			return false
+		})
+		if found {
+			return at, true
+		}
+	}
+	return aiWaypoint{}, false
+}
+
 func (w *World) returnResidentForTraining(e *entity) {
 	r, now := e.aiActor.resident, w.now()
 	c := r.circuit
@@ -837,9 +882,17 @@ func (w *World) returnResidentForTraining(e *entity) {
 	}
 	switch e.floor {
 	case 300:
-		if e.y < 168 && w.residentFiveBrothersRetreat(e) && w.walkPublicResidentExit(e,
-			aiWaypoint{x: 498, y: 167, exitFloor: 5100}, "穿过达那村，从另一道门继续找练级点") {
-			return
+		if e.y < 168 && w.residentFiveBrothersRetreat(e) {
+			if pass := r.training.dannaPass; pass != nil && e.char.Trans == pass.rebirth &&
+				e.char.Level == pass.level && e.char.Exp == pass.exp && !w.residentTrainingLoadout(e).improvesOn(pass.loadout) {
+				w.noteResidentStall(e, residentTrainingRouteStall,
+					residentStallAttempt{"穿过达那村", "已从原生出口离村，当前角色经验与战力未提高，暂不重复同一趟穿村"})
+				return
+			}
+			if w.walkPublicResidentExit(e, aiWaypoint{x: 498, y: 167, exitFloor: dannaVillageFloor}, "穿过达那村，从另一道门继续找练级点") {
+				r.returning = true
+				return
+			}
 		}
 	case 10201, 10202, 10203, 1100, 1105:
 		if w.hasItemWhere(e, func(def *data.ItemDef) bool { return def.DropAtLogout }) {

@@ -423,7 +423,7 @@ func (w *World) walkResidentFiveBrothersRetreat(e *entity) bool {
 		if w.residentClinicCanTreatOnFloor(e, dannaClinicFloor) {
 			return w.walkFiveBrothersExit(e, aiWaypoint{x: 43, y: 31, exitFloor: dannaClinicFloor})
 		}
-		if !w.walkPublicResidentExit(e, aiWaypoint{x: 50, y: 38, exitFloor: 300}, "没有需要的医院补给，从达那村继续出发") {
+		if !w.walkResidentDannaDeparture(e, "没有需要的医院补给，从达那村继续出发") {
 			return false
 		}
 		if e.floor == 300 {
@@ -455,6 +455,19 @@ func (w *World) walkResidentFiveBrothersRetreat(e *entity) bool {
 		return w.walkFiveBrothersExit(e, aiWaypoint{x: route.At[0], y: route.At[1], exitFloor: route.To})
 	}
 	return false
+}
+
+func (w *World) walkResidentDannaDeparture(e *entity, reason string) bool {
+	if !w.walkPublicResidentExit(e, aiWaypoint{x: 50, y: 38, exitFloor: 300}, reason) {
+		return false
+	}
+	if e.floor == 300 {
+		e.aiActor.resident.training.dannaPass = &residentDannaTrainingPass{
+			rebirth: e.char.Trans, level: e.char.Level, exp: e.char.Exp,
+			loadout: w.residentTrainingLoadout(e),
+		}
+	}
+	return true
 }
 
 func (w *World) walkFiveBrothersExit(e *entity, goal aiWaypoint) bool {
