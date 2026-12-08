@@ -76,10 +76,28 @@ func (w *World) runCharacterRebirthDialogue(e, n *entity) bool {
 	return e.char.Trans == before+1
 }
 
+// The fifth rebirth consumes all four guardians together.
+func residentMissingRebirthGuardian(e *entity) int {
+	trans := e.char.Trans
+	if trans < 0 || trans > len(transGuardians) {
+		return 0
+	}
+	required := transGuardians[:]
+	if trans < len(required) {
+		required = required[trans : trans+1]
+	}
+	for _, kind := range required {
+		if transFindPet(e, func(p *Pet) bool { return p.TempNo == kind }) < 0 {
+			return kind
+		}
+	}
+	return 0
+}
+
 // Reserve space for the required guardian during a village visit after the four caves.
 func (w *World) prepareResidentGuardianSlot(e *entity) bool {
 	r := e.aiActor.resident
-	if e.char.Trans < 0 || e.char.Trans >= len(transGuardians) || e.char.Level < transMinLevel || e.pets.freeCount() != 0 ||
+	if residentMissingRebirthGuardian(e) == 0 || e.char.Level < transMinLevel || e.pets.freeCount() != 0 ||
 		r.script != nil || r.returning || e.busy() || e.party != nil || residentHasFreight(e) ||
 		(e.floor != r.circuit.villageFloor && e.floor != r.circuit.petShopFloor) {
 		return false
@@ -91,10 +109,10 @@ func (w *World) prepareResidentGuardianSlot(e *entity) bool {
 	}
 	slot := -1
 	for i, pet := range e.pets.Pets {
-		if pet.TempNo == transGuardians[e.char.Trans] {
-			return false
-		}
-		if pet.TempNo < 1 || pet.TempNo > 3 || pet.Trans != 0 || pet.EventPet || pet.FreeName != "" ||
+		// An idle Bangino can also stay at the native inn. Keep its active
+		// combat, ride and standby roles protected by residentDepositSlot.
+		starter := pet.TempNo >= 1 && pet.TempNo <= 3
+		if (!starter && pet.TempNo != 94) || pet.Trans != 0 || pet.EventPet || pet.FreeName != "" ||
 			pet.CommissionID != 0 || w.residentDepositSlot(e, pet.Name) != i {
 			continue
 		}
@@ -115,8 +133,8 @@ func (w *World) prepareResidentGuardianSlot(e *entity) bool {
 }
 
 func (w *World) residentSeeksRebirthGuardian(e *entity) bool {
-	if !w.aiActors.fixedLevelingCampaign || !residentCampaignProfile(e) || e.char.Trans < 0 || e.char.Trans >= len(transGuardians) || e.char.Level < transMinLevel ||
-		e.pets.freeCount() == 0 || transFindPet(e, func(pet *Pet) bool { return pet.TempNo == transGuardians[e.char.Trans] }) >= 0 {
+	if !w.aiActors.fixedLevelingCampaign || !residentCampaignProfile(e) || residentMissingRebirthGuardian(e) == 0 || e.char.Level < transMinLevel ||
+		e.pets.freeCount() == 0 {
 		return false
 	}
 	for _, event := range transNeedEvents {
@@ -166,7 +184,7 @@ func (w *World) stepResidentRebirthFare(e *entity) bool {
 
 func (w *World) approachResidentRebirth(e *entity) bool {
 	r := e.aiActor.resident
-	if e.char.Trans < 0 || e.char.Trans >= len(transGuardians) || r.script != nil || r.returning || e.busy() || e.party != nil || residentHasFreight(e) ||
+	if e.char.Trans < 0 || e.char.Trans > len(transGuardians) || r.script != nil || r.returning || e.busy() || e.party != nil || residentHasFreight(e) ||
 		w.residentQuestTravelPet(e) < 0 || e.char.HP == 0 {
 		return false
 	}
@@ -183,7 +201,7 @@ func (w *World) approachResidentRebirth(e *entity) bool {
 	}
 	if seeking && e.floor == 32004 && w.game.Battle != nil {
 		area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
-		if area != nil && w.residentAreaOffersCapture(e, *area, transGuardians[e.char.Trans], false) {
+		if area != nil && w.residentAreaOffersCapture(e, *area, residentMissingRebirthGuardian(e), false) {
 			e.aiActor.goal = "寻找本次转生守护兽"
 			w.assistStationary(e, &e.assist.nextEncounter)
 			return true
