@@ -21,6 +21,7 @@ type nativeAssistQuestCase struct {
 	guardFloors   []int
 	phoenix       *activities.Point
 	oldLanding    bool
+	resumeTrial   bool
 }
 
 func TestPlayerAssistCompletesNativeElementalCaves(t *testing.T) {
@@ -50,6 +51,8 @@ func TestPlayerAssistCompletesNativeFiveBrothers(t *testing.T) {
 	checkPlayerAssistQuestBattles(t, []nativeAssistQuestCase{
 		{id: "five-brothers", floor: 5000, x: 45, y: 39, event: 31, reward: 2525,
 			used: []int{2507, 2509, 2511, 2513, 2515, 2517}, guardFloors: []int{31706}},
+		{id: "five-brothers", floor: 2000, x: 91, y: 90, event: 31, reward: 2525,
+			feathers: []int{5000}, used: []int{2517}, guardFloors: []int{31706}, resumeTrial: true},
 	})
 }
 
@@ -62,6 +65,9 @@ func checkPlayerAssistQuestBattles(t *testing.T, cases []nativeAssistQuestCase) 
 		}
 		if tc.oldLanding {
 			name += "-previous-landing"
+		}
+		if tc.resumeTrial {
+			name += "-resume-from-village"
 		}
 		t.Run(name, func(t *testing.T) {
 			w, db, game := setup(t)
@@ -114,6 +120,35 @@ func checkPlayerAssistQuestBattles(t *testing.T, cases []nativeAssistQuestCase) 
 				return
 			}
 			scriptID := "quest:" + tc.id
+			if tc.resumeTrial {
+				w.Do(func() {
+					e := w.players[id]
+					e.setEventDone(28)
+					e.setEventNow(31)
+				})
+				plan, found := playerAssistPlan(scriptID)
+				if !found {
+					t.Fatal("missing native trial plan")
+				}
+				w.Do(func() {
+					e := w.players[id]
+					if step, ok := w.playerActivityStep(e, plan); ok && step.Target.Action == caveDepartureFeather && step.Blocked == "" {
+						t.Error("active trial cannot fly without the original crystal")
+					}
+					w.addItem(e.inv, w.newItem(game.Items[2517]))
+					for _, protected := range []int{2609, 2704} {
+						slot := w.addItem(e.inv, w.newItem(game.Items[protected]))
+						if slot < 0 {
+							t.Error("fixture ran out of bag space")
+							return
+						}
+						if step, ok := w.playerActivityStep(e, plan); ok && step.Target.Action == caveDepartureFeather && step.Blocked == "" {
+							t.Errorf("automatic flight would discard protected task item %d", protected)
+						}
+						e.inv[slot] = nil
+					}
+				})
+			}
 			w.AssistCatalog(id)
 			list, _ := find[*proto.AssistCatalog](client.take())
 			available := false
@@ -128,7 +163,7 @@ func checkPlayerAssistQuestBattles(t *testing.T, cases []nativeAssistQuestCase) 
 				}
 			}
 			if !available {
-				t.Error("the prepared player could not select the cave in the catalogue")
+				t.Error("the prepared player could not select the native quest in the catalogue")
 			}
 			if tc.id == "genou-cave" {
 				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: scriptID})
@@ -142,7 +177,23 @@ func checkPlayerAssistQuestBattles(t *testing.T, cases []nativeAssistQuestCase) 
 				})
 				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "stop", ID: scriptID})
 			}
-			w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: scriptID, ConfirmTicket: true})
+			if tc.resumeTrial {
+				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: scriptID})
+				w.Do(func() {
+					e := w.players[id]
+					w.tickPlayerAssistTasks()
+					if e.assistTask == nil || e.assistTask.state != "paused" || e.floor != tc.floor ||
+						w.residentQuestFeatherCount(e, "feather:5000") != 1 || !w.hasItem(e, 2517) {
+						t.Error("unconfirmed departure must preserve the feather, crystal and current floor")
+					}
+				})
+				if t.Failed() {
+					return
+				}
+				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ID: scriptID, ConfirmTicket: true})
+			} else {
+				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: scriptID, ConfirmTicket: true})
+			}
 			w.Do(func() {
 				e := w.players[id]
 				now, clock := w.now(), w.now

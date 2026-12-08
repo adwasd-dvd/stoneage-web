@@ -9,14 +9,20 @@ import (
 
 const caveDepartureFeather = "cave-departure-feather"
 
-func playerCaveCanDepart(e *entity, plan activities.Plan) bool {
+func (w *World) canResumeFiveBrothersByFeather(e *entity, plan activities.Plan) bool {
+	return plan.ID == "five-brothers" && e.eventNow(31) && e.eventDone(28) && w.hasItem(e, 2517) &&
+		!w.hasItem(e, 2609) && !w.hasItem(e, 2704)
+}
+
+func (w *World) playerCaveCanDepart(e *entity, plan activities.Plan) bool {
 	switch plan.ID {
 	case "genou-cave":
 		return !e.eventNow(plan.Event) && !e.eventDone(plan.Event) && !e.eventDone(plan.RepeatTripAfter)
 	case "shinku-cave":
 		return !e.eventNow(plan.Event) && !e.eventDone(plan.Event)
 	case "five-brothers":
-		return !e.eventNow(28) && !e.eventDone(28) && !e.eventNow(plan.Event) && !e.eventDone(plan.Event)
+		return !e.eventDone(plan.Event) && (w.canResumeFiveBrothersByFeather(e, plan) ||
+			!e.eventNow(28) && !e.eventDone(28) && !e.eventNow(plan.Event))
 	}
 	return false
 }
@@ -31,13 +37,16 @@ func (w *World) playerAtCaveDeparture(e *entity) bool {
 
 func (w *World) playerActivityStep(e *entity, plan activities.Plan) (activities.Step, bool) {
 	step, ok := w.nativeActivityStep(e, plan)
-	if ok || !playerCaveCanDepart(e, plan) || !w.playerAtCaveDeparture(e) ||
+	if ok || !w.playerCaveCanDepart(e, plan) || !w.playerAtCaveDeparture(e) ||
 		e.floor == plan.StartFeather || e.char.Level < plan.Level || !plan.EntryReady(e.eventDone) {
 		return step, ok
 	}
 	destination := w.assistFloorName(plan.StartFeather)
 	step = activities.Step{Plan: plan.Title, Phase: "accept", Task: "使用背包里的羽毛前往" + destination,
 		Target: activities.Route{Floor: e.floor, To: plan.StartFeather, Action: caveDepartureFeather}}
+	if w.canResumeFiveBrothersByFeather(e, plan) {
+		step.Task = "保留智慧晶石，使用背包里的羽毛返回" + destination + "继续试炼"
+	}
 	if e.party != nil {
 		step.Blocked = "请单独行动后再使用任务羽毛"
 		return step, true
