@@ -523,6 +523,18 @@ func TestResidentFiveBrothersPaysForNativeDeparture(t *testing.T) {
 		e.char = ready
 		p.resident.nextPetQuest = time.Time{}
 		w.placeOnFloor(e, fishingVillage, 91, 90, 0)
+		before := e.char.Gold
+		for _, protected := range []int{2609, 2704} {
+			slot := w.addItem(e.inv, w.newItem(w.game.Items[protected]))
+			if slot < 0 {
+				t.Fatal("could not add an unrelated quest item to the resident's bag")
+			}
+			if w.stepResidentQuestTravel(e, trial) || !w.hasItem(e, protected) ||
+				e.floor != fishingVillage || e.char.Gold != before {
+				t.Fatalf("resident purchased or used a quest feather while carrying protected item %d", protected)
+			}
+			e.inv[slot] = nil
+		}
 		now := w.now()
 		w.now = func() time.Time { return now }
 		visited := map[int]bool{}

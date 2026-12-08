@@ -13,6 +13,14 @@ func (w *World) questFeatherWouldDiscardItems(e *entity) bool {
 	return w.hasItem(e, 2609) || w.hasItem(e, 2704)
 }
 
+func (w *World) protectPlayerQuestFeather(e *entity, step activities.Step) activities.Step {
+	if step.Blocked == "" && (step.Target.Action == caveDepartureFeather || step.Target.Action == "feather") &&
+		w.questFeatherWouldDiscardItems(e) {
+		step.Blocked = "羽毛飞行会移除其他任务物品，请先处理这些物品或自行到达目的地后继续"
+	}
+	return step
+}
+
 func (w *World) canResumeFiveBrothersByFeather(e *entity, plan activities.Plan) bool {
 	return plan.ID == "five-brothers" && e.eventNow(31) && e.eventDone(28) && w.hasItem(e, 2517) &&
 		!w.questFeatherWouldDiscardItems(e)
@@ -43,7 +51,7 @@ func (w *World) playerActivityStep(e *entity, plan activities.Plan) (activities.
 	step, ok := w.nativeActivityStep(e, plan)
 	if ok || !w.playerCaveCanDepart(e, plan) || !w.playerAtCaveDeparture(e) ||
 		e.floor == plan.StartFeather || e.char.Level < plan.Level || !plan.EntryReady(e.eventDone) {
-		return step, ok
+		return w.protectPlayerQuestFeather(e, step), ok
 	}
 	destination := w.assistFloorName(plan.StartFeather)
 	step = activities.Step{Plan: plan.Title, Phase: "accept", Task: "使用背包里的羽毛前往" + destination,
@@ -79,7 +87,7 @@ func (w *World) playerActivityStep(e *entity, plan activities.Plan) (activities.
 			break
 		}
 	}
-	return step, true
+	return w.protectPlayerQuestFeather(e, step), true
 }
 
 func (w *World) usePlayerCaveDeparture(e *entity, task *playerAssistTask, destination int) {
