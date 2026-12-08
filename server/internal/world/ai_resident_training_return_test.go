@@ -1,10 +1,12 @@
 package world
 
 import (
+	"slices"
 	"testing"
 	"time"
 
 	"sa/server/internal/data"
+	"sa/server/internal/proto"
 )
 
 func TestResidentTrainsAcrossSeaAndReturnsWithWisdomCrystal(t *testing.T) {
@@ -206,7 +208,8 @@ func TestWoundedResidentUsesFordeClinicExitWithAnswerPaper(t *testing.T) {
 }
 
 func TestResidentContinuesWalkingToDannaAfterTrainingWait(t *testing.T) {
-	w, _, game := setup(t)
+	w, db, game := setup(t)
+	var approach learnedAssistRoute
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
@@ -214,7 +217,7 @@ func TestResidentContinuesWalkingToDannaAfterTrainingWait(t *testing.T) {
 		}
 		w.EnableAIResidentExpeditions()
 		profile := w.aiActors.profiles[aiCompanionProfiles]
-		e := w.placeAIActor(profile, 300, 490, 162)
+		e := w.placeAIActor(profile, 300, 491, 161)
 		e.char.Level, e.char.HP = 62, -1
 		e.setEventNow(31)
 		crystal := w.newItem(game.Items[2517])
@@ -246,6 +249,12 @@ func TestResidentContinuesWalkingToDannaAfterTrainingWait(t *testing.T) {
 			t.Errorf("expected native arrival and departure with protected quest: visited=%t floor=%d returning=%t", visited, e.floor, profile.resident.returning)
 			return
 		}
+		for _, route := range w.learnedJourneys {
+			if route.Source == dannaApproachAssistSource {
+				approach = route
+				break
+			}
+		}
 		if profile.resident.training.dannaPass == nil {
 			t.Error("native re-entry should be recorded only after the public departure")
 			return
@@ -262,6 +271,60 @@ func TestResidentContinuesWalkingToDannaAfterTrainingWait(t *testing.T) {
 		w.returnResidentForTraining(e)
 		if !profile.resident.returning {
 			t.Error("new actual experience allows the route decision to be revisited")
+		}
+	})
+
+	if approach.ID == "" {
+		t.Fatal("the witnessed public crossing was not added to the shared assistant")
+	}
+	start := approach.Trace[0].From
+	last := approach.Trace[len(approach.Trace)-1]
+	if start.Floor != 300 || last.To.Floor != dannaVillageFloor {
+		t.Fatalf("the shared trace must stop at the village landing: %v to %v", start, last.To)
+	}
+	c := newChar(t, db, "danna-shared-route", start.Floor, start.X, start.Y)
+	client := &fakeClient{}
+	w.Enter(c, client)
+	id := int(c.ID)
+	door := [2]int{last.Through.X, last.Through.Y}
+	warp := game.Warps[last.Through.Floor][door]
+	w.Do(func() {
+		player := w.players[id]
+		player.inv[data.EquipSlots] = w.newItem(game.Items[2517])
+		player.setEventNow(31)
+		player.noenemy = 1
+		delete(game.Warps[last.Through.Floor], door)
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: approach.ID, Action: "start"})
+	if status, ok := find[*proto.AssistTaskStatus](client.take()); !ok || status.State != "stopped" ||
+		status.Detail != "暂时无法通过达那村门" {
+		t.Fatal("the assistant accepted the approach after the public door was removed")
+	}
+	w.Do(func() { game.Warps[last.Through.Floor][door] = warp })
+
+	w.AssistCatalog(id)
+	if catalog, ok := find[*proto.AssistCatalog](client.take()); !ok || !slices.ContainsFunc(catalog.Scripts, func(entry proto.AssistScript) bool {
+		return entry.ID == approach.ID && entry.Native && entry.Reason == "" && entry.Purpose == "沿已验证的公共村门步行到达那村"
+	}) {
+		t.Fatal("the player cannot discover the same arrival route in the assistant")
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: approach.ID, Action: "start"})
+	w.Do(func() {
+		now, clock := w.now(), w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		player := w.players[id]
+		for range len(approach.Trace) + 5 {
+			if player.assistTask == nil {
+				break
+			}
+			now = now.Add(time.Second)
+			player.stepTokens = 2
+			w.tickPlayerAssistTasks()
+		}
+		if player.assistTask != nil || (assistRoutePoint{player.floor, player.x, player.y}) != last.To ||
+			!w.hasItem(player, 2517) || !player.eventNow(31) || w.aiActors.modelDecisions != 0 {
+			t.Error("shared travel should reach only the original village landing and preserve the crystal and quest")
 		}
 	})
 }

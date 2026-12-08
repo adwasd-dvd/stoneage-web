@@ -246,6 +246,17 @@ func (w *World) playerJourneyEntry(e *entity, route learnedAssistRoute) proto.As
 				move.Through.X, move.Through.Y, w.assistFloorName(move.To.Floor), move.To.X, move.To.Y))
 		}
 	}
+	if route.Source == dannaApproachAssistSource {
+		entry.Purpose = "沿已验证的公共村门步行到达那村"
+		if entry.Reason == "" {
+			door := trace[len(trace)-1].Through
+			warp, ok := w.game.WarpAt(door.Floor, door.X, door.Y)
+			if !ok || warp.Free != "" || last.Floor != dannaVillageFloor ||
+				warp.ToFloor != last.Floor || warp.ToX != last.X || warp.ToY != last.Y {
+				entry.Reason = "暂时无法通过达那村门"
+			}
+		}
+	}
 	if route.Source == namidaReturnAssistSource {
 		entry.Purpose = "沿已走通的公共道路进入海底洞窟，后续关卡仍需原生通行证"
 		if entry.Reason == "" && w.residentNamidaReturnGate(e) == nil {
