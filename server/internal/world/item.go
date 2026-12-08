@@ -591,9 +591,13 @@ func (w *World) ItemMove(charID, from, to int) {
 			}
 		}
 		other := inv[to]
-		if from < data.EquipSlots && to < data.EquipSlots &&
-			(offhandWeapon(from, w.itemDef(it)) || offhandWeapon(to, w.itemDef(other))) {
-			w.itemMsg(e, "请先将武器卸下到道具栏。")
+		if from < data.EquipSlots && to < data.EquipSlots {
+			if other == nil {
+				w.itemMsg(e, "无法移动该项物品。")
+			} else {
+				w.itemMsg(e, "无法交换此两项物品。")
+			}
+			w.sendInventory(e)
 			return
 		}
 		if to < data.EquipSlots {
@@ -625,7 +629,7 @@ func (w *World) ItemMove(charID, from, to int) {
 			}
 		}
 		inv[from], inv[to] = other, it
-		switch { // attachfunc / detachfunc（装备位之间互换不算）
+		switch { // attachfunc / detachfunc
 		case to < data.EquipSlots && from >= data.EquipSlots:
 			w.equipChanged(e, other, it)
 		case from < data.EquipSlots && to >= data.EquipSlots:
