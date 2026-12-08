@@ -66,6 +66,7 @@ type aiActorRoster struct {
 	activeScriptTrials                                    int
 	expeditions                                           bool
 	adaptiveTraining                                      bool
+	fixedLevelingCampaign                                 bool
 	residentRescue                                        bool
 	nextPublicResidentChat                                time.Time
 }
@@ -76,6 +77,14 @@ func (w *World) EnableAIResidentExpeditions() {
 	if w.aiActors != nil {
 		w.aiActors.expeditions = true
 		w.aiActors.adaptiveTraining = true
+	}
+}
+
+// EnableFixedResidentLevelingCampaign opts into the separate two-resident
+// leveling exercise. Call after loading the roster, before starting World.Run.
+func (w *World) EnableFixedResidentLevelingCampaign() {
+	if w.aiActors != nil {
+		w.aiActors.fixedLevelingCampaign = true
 	}
 }
 
