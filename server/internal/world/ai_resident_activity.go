@@ -492,7 +492,7 @@ func (w *World) residentSpareRiteSupply(e *entity) int {
 			continue
 		}
 		switch item.ID {
-		case 1568, 1573, 1585, 2006, 2007, 2010, 2011, 2012, 21670, 21702, 21729, 21738: // Ordinary materials from hunting or pet eggs.
+		case 1568, 1573, 1575, 1579, 1585, 2006, 2007, 2010, 2011, 2012, 21670, 21702, 21729, 21738: // Ordinary materials from hunting or pet eggs.
 			slot = i
 		case 1246, 1247, 1248, 1249: // Keep one of each treatment.
 			if seen[item.ID] {

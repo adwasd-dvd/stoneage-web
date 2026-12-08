@@ -1363,3 +1363,36 @@ func TestFixedResidentAzureAfterAccept(t *testing.T) {
 		})
 	}
 }
+
+func TestResidentRiteClearsFourAlgaeSlots(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableFixedResidentLevelingCampaign()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.key = "ai-player:v1:1:reef"
+		e := w.placeAIActor(p, adultRiteHall, 13, 7)
+		for i := data.EquipSlots; i < data.ItemSlots; i++ {
+			e.inv[i] = nil
+			if i < data.ItemSlots-11 {
+				e.inv[i] = w.newItem(game.Items[2418])
+				e.inv[i].QuestReward = true
+			}
+		}
+		for i, id := range []int{1575, 1575, 1575, 1579} {
+			e.inv[data.EquipSlots+i] = w.newItem(game.Items[id])
+		}
+		for range 4 {
+			if !w.makeAdultRiteBagSpace(e, activities.Step{}) {
+				t.Error("failed to prepare rite inventory")
+				return
+			}
+		}
+		if free := w.freeBagSlots(e); free != adultRiteBagSlots {
+			t.Errorf("got %d free slots after clearing four algae", free)
+		}
+	})
+}
