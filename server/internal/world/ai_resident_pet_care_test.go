@@ -382,6 +382,16 @@ func TestResidentQuotesMultiLevelLoyaltyRecovery(t *testing.T) {
 }
 
 func TestResidentPracticesPetToOpenNamedTrainingRoute(t *testing.T) {
+	// Residents have no built-in pet level floor. This test gives Namida a
+	// route-data level requirement to keep covering practice planning for
+	// routes that do declare one.
+	namida := residentNativeRouteByID("jaruga-namida-training")
+	if namida == nil {
+		t.Fatal("missing Namida training route")
+	}
+	previous := namida.MinPetLevelPercent
+	namida.MinPetLevelPercent = 75
+	t.Cleanup(func() { namida.MinPetLevelPercent = previous })
 	w, _, _ := setup(t)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -871,5 +881,35 @@ func testResidentAbuCaptureInvestment(t *testing.T, investing bool) {
 			}
 		}
 		t.Error("no successful native capture")
+	})
+}
+
+func TestResidentRoutePetGateHasNoBuiltInLevelFloor(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingOutskirts, 10, 10)
+		e.char.Level, e.char.Charm = 61, 100
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.VariableAI = 18, 10000
+		route := residentNativeRouteByID("jaruga-namida-training")
+		if route == nil || route.MinPetLevelPercent != 0 {
+			t.Error("expected Namida route data without a pet level requirement")
+			return
+		}
+		if loyalty := w.petLoyalty(e, pet); loyalty < max(residentSafeBattleLoyalty, route.MinPetLoyalty) {
+			t.Errorf("test pet should be loyal enough, got %d", loyalty)
+			return
+		}
+		if !w.residentRoutePetQualified(e, route, pet) {
+			t.Error("a loyal pet must qualify regardless of its level relative to the character")
+		}
+		if got := w.residentPetGateShortfall(e, 0, route.MinPetLevelPercent, route.MinPetLoyalty); strings.Contains(got, "等级") {
+			t.Errorf("shortfall must not mention a level requirement, got %q", got)
+		}
 	})
 }

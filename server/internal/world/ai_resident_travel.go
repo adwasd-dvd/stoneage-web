@@ -635,7 +635,7 @@ func (w *World) inspectResidentNativeTraining(e *entity, checks *[]residentStall
 				continue
 			case w.residentRoutePetSlot(e, script) < 0:
 				reject(script.Title, "没有满足这条原生路线条件的战宠", w.residentPetGateShortfall(e, 0,
-					max(75, script.MinPetLevelPercent), max(residentSafeBattleLoyalty, script.MinPetLoyalty)))
+					script.MinPetLevelPercent, max(residentSafeBattleLoyalty, script.MinPetLoyalty)))
 				continue
 			case sample.UnsafeLoadout == nil && !sample.UnsafeUntil.IsZero() && e.char.Level < sample.UnsafeLevel+3 &&
 				w.now().Before(sample.UnsafeUntil.Add(65*time.Minute)):
@@ -829,7 +829,7 @@ func (w *World) residentRoutePetReady(e *entity, route *activities.NativeRoute, 
 }
 
 func (w *World) residentRoutePetQualified(e *entity, route *activities.NativeRoute, pet *Pet) bool {
-	return pet.CommissionID == 0 && pet.Level*100 >= e.char.Level*max(75, route.MinPetLevelPercent) &&
+	return pet.CommissionID == 0 && pet.Level*100 >= e.char.Level*route.MinPetLevelPercent &&
 		w.petLoyalty(e, pet) >= max(residentSafeBattleLoyalty, route.MinPetLoyalty)
 }
 
