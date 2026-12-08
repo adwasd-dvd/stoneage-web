@@ -107,7 +107,8 @@ func TestResidentStallReviewsRealAttemptsAndStoresProposal(t *testing.T) {
 		}
 		if strings.Contains(request.instructions, "库塔伊洞窟") ||
 			!strings.Contains(request.instructions, "人物倒下会扣魅力") ||
-			!strings.Contains(request.instructions, "6 楼 28–30") {
+			!strings.Contains(request.instructions, "6 楼 28–30") ||
+			!strings.Contains(request.instructions, "已有失败且条件未变时不要重试") {
 			t.Fatal("stall review should retain the applicable game rules without the full training guide")
 		}
 		if len(request.instructions) >= len(AIActorPlanPrompt)/2 {
