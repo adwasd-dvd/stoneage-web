@@ -195,3 +195,40 @@ footer { color: var(--faint); margin-top: 17px; font-size: 11px; }
 .history-overview .empty { padding: 10px 0; }
 #interaction-list .row p { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 680px) { #interactions .panel-head { flex-wrap: wrap; } .interaction-filters { justify-content: flex-start; } }
+/* 角色履历：现在 + 成长 + 每日故事 */
+.story-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.story-head strong { font-size: 18px; }
+.story-sub { color: var(--muted); font-size: 13px; }
+.story-now { display: grid; gap: 6px; margin-top: 12px; }
+.story-field { display: grid; grid-template-columns: 96px 1fr; gap: 12px; font-size: 13px; line-height: 1.6; }
+.story-label { color: var(--faint); }
+.story-field.is-warn span:last-child, .story-facts .is-warn { color: var(--red); }
+.story-stuck { margin-top: 14px; padding: 12px 14px; border: 1px solid #5b3b39; border-radius: 8px; background: #241c1d; font-size: 13px; }
+.story-stuck strong { color: var(--red); }
+.story-stuck p { margin-top: 6px; }
+.story-stuck ul { margin: 6px 0 0; padding-left: 18px; color: var(--muted); font-size: 12px; line-height: 1.8; }
+.story-stuck b { color: var(--text); font-weight: 600; }
+.story { margin-top: 6px; }
+.story-section-head { margin: 22px 0 8px; }
+.story-section-head h3, .story-day h3, .story-more-head { margin: 0; font-size: 14px; font-weight: 650; }
+.story-section-head p { margin-top: 3px; font-size: 12px; }
+.story-curve { position: relative; }
+.story-curve svg { width: 100%; height: auto; display: block; }
+.story-curve .grid { stroke: var(--line); stroke-width: 1; }
+.story-curve .axis { fill: var(--faint); font-size: 11px; }
+.story-curve .line { fill: none; stroke: var(--mint); stroke-width: 2; stroke-linejoin: round; }
+.story-curve .rebirth { stroke: var(--gold); stroke-dasharray: 3 3; }
+.story-curve .cross { stroke: var(--muted); }
+.story-curve .dot { fill: var(--mint); stroke: var(--panel); stroke-width: 2; }
+.story-tip { position: absolute; top: 0; padding: 4px 8px; border: 1px solid var(--line); border-radius: 5px; background: var(--bar); font-size: 12px; pointer-events: none; white-space: nowrap; }
+.story-days { display: grid; gap: 12px; }
+.story-day { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+.story-facts { margin: 8px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.8; color: var(--muted); }
+.story-highlights { margin-top: 8px; border-top: 1px solid var(--line); }
+.story-days + .outline { margin-top: 12px; }
+.story-more-head { margin-top: 26px; color: var(--muted); }
+#game-history-panel .history-overview { display: none; }
+.ov-note { font-size: 12px; color: var(--faint); margin-top: 3px; }
+.ov-event { display: flex; gap: 10px; align-items: baseline; font-size: 13px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.ov-event:last-child { border-bottom: 0; }
+.ov-time { color: var(--faint); font-size: 12px; min-width: 48px; }
