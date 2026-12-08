@@ -55,6 +55,43 @@ func TestResidentHealsWoundedPetToResumeSeaTraining(t *testing.T) {
 	})
 }
 
+func TestResidentPetRoleUsesCautiousReferenceGrowthBeforeMeasurement(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		profile := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(profile, fishingOutskirts, 118, 663)
+		if e == nil || e.pets == nil || e.pets.Pets[0] == nil {
+			t.Fatal("expected resident starter pet")
+		}
+		base := *e.pets.Pets[0]
+		base.Level, base.GetLevel, base.Rank = 40, 40, 0
+		base.Vital, base.Str, base.Tgh, base.Dex = 10000, 10000, 10000, 10000
+		base.Born = &[4]int{base.Vital, base.Str, base.Tgh, base.Dex}
+		base.Alloc = [4]int{25, 25, 25, 25}
+		lowGrowth, highGrowth := base, base
+		lowGrowth.Alloc = [4]int{0, 0, 0, 100}
+		highGrowth.Alloc, highGrowth.Rank = [4]int{100, 0, 0, 0}, 5
+		if measuredResidentGrowth(&highGrowth) || measuredResidentGrowth(&lowGrowth) {
+			t.Fatal("same-level captures must remain unmeasured")
+		}
+		low := w.scoreResidentPetRole(e, &lowGrowth, true)
+		high := w.scoreResidentPetRole(e, &highGrowth, true)
+		if high <= low {
+			t.Fatalf("expected a same-level candidate with substantially better reference growth to rank higher: low=%d high=%d lowExt=%+v highExt=%+v", low, high, w.petExt(&lowGrowth), w.petExt(&highGrowth))
+		}
+		measuredBase := base
+		measuredBase.GetLevel = 1
+		baseValue := w.scoreResidentPetRole(e, &measuredBase, true)
+		if high > baseValue+baseValue/6 {
+			t.Fatalf("unmeasured growth must remain a capped tie-breaker, got candidate=%d base=%d", high, baseValue)
+		}
+	})
+}
+
 func TestResidentReturnsForInjuredPetDuringProductiveFieldPractice(t *testing.T) {
 	w, _, game := setup(t)
 	w.Do(func() {

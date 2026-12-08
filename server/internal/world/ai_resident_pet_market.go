@@ -44,9 +44,18 @@ func (w *World) scoreResidentPetRole(e *entity, p *Pet, forBattle bool) int {
 		}
 	}
 	value := attack*s.Atk + defense*s.Def + speed*s.Quick + hp*s.HP
-	if measuredResidentGrowth(p) {
-		if growth := w.petExt(p).Real; len(growth) == 4 {
-			projection := future * (attack*growth[0] + defense*growth[1] + speed*growth[2] + hp*growth[3]) / 25
+	if p != nil {
+		ext := w.petExt(p)
+		growth, divisor := ext.Real, 25
+		if !measuredResidentGrowth(p) && p.GetLevel > 0 {
+			// Template/rank growth is useful before investing in a captured
+			// candidate, but it is less certain than growth observed in play.
+			growth, divisor = ext.Grow, 50
+		} else if !measuredResidentGrowth(p) {
+			growth = nil
+		}
+		if len(growth) == 4 {
+			projection := future * (attack*growth[0] + defense*growth[1] + speed*growth[2] + hp*growth[3]) / divisor
 			if forBattle {
 				// Growth can break ties between usable pets, but does not
 				// make actual power and staying alive redundant today.
