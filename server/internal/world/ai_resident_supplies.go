@@ -49,7 +49,23 @@ func (w *World) itemSpiritValue(def *data.ItemDef, item *Item) int {
 	if !recoverySpirit(m) {
 		return 0
 	}
-	return 28 + min(30, 3*argNum(" "+m.Option, " ", 0)/max(1, cost))
+	return residentRecoveryValue(m, cost)
+}
+
+func residentRecoveryValue(m *data.Magic, cost int) int {
+	if !recoverySpirit(m) {
+		return 0
+	}
+	heal := argNum(" "+m.Option, " ", 0)
+	if heal <= 0 {
+		return 0
+	}
+	// Keep both the amount restored and the MP burden visible in equipment
+	// comparisons. A flat cap made Lv1, Lv2 and Lv3 spirits tie, even though a
+	// resident can restore substantially more HP per bottle with the stronger
+	// spell. The diminishing MP term avoids letting a zero-MP spirit swamp all
+	// ordinary combat stats while still rewarding lower-cost recovery.
+	return 28 + heal/4 + 60/max(1, cost+1)
 }
 
 // Pick the least wasteful affordable heal from equipped spirits. Field and
