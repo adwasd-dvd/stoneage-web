@@ -170,6 +170,9 @@ type Fighter struct {
 	// OwnerFlown keeps an exit caused by the owner being blown away
 	// distinct from a pet that fled on its own.
 	OwnerFlown bool
+	// absorbedWhileDown is native CHAR_HP gained through a remaining
+	// absorb ward while CHAR_ISDIE still prevents actions and targeting.
+	absorbedWhileDown int
 	// Flown：被击飞（BENT_FLG_ULTIMATE，battle_event.c BATTLE_DamageSub）：一下伤害 ≥ 最大 HP × 1.2 + 20，或累计溢出的伤害（ultimate）达到该值，
 	// 算倒下而且直接离开战斗（世界层 flownHome / afterTurn）；雷尔（101813 / 101814）不会被击飞
 	Flown    bool
@@ -455,6 +458,7 @@ func (b *Battle) Add(f *Fighter) {
 	}
 	f.charge = -1
 	f.KilledBy = -1
+	f.absorbedWhileDown = 0
 	f.battleProperty = false
 	f.sarsSource = false
 	f.acupuncture = false
@@ -984,6 +988,7 @@ type attackOpts struct {
 	encloseHit          bool
 	fixedDefense        bool // Use WORKFIXTOUGH in place of the normal calculated defense.
 	followUpPercent     int  // Sonic and Regret scale the hit on the owner instead of applying Guard.
+	skipItemWear        bool // A special attack settles item wear separately.
 }
 
 // icon 是攻击者头上要画的技能图示（Event.Icon）。
@@ -1266,7 +1271,7 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	if dmg > 0 {
 		d.status[StSleep] = 0 // BATTLE_DamageWakeUp only applies after resolving the reaction.
 	}
-	if dmg > 0 && b.OnHit != nil {
+	if dmg > 0 && b.OnHit != nil && !o.skipItemWear {
 		b.OnHit(a, d, dmg)
 	}
 	if o.combined != nil {

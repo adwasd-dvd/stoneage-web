@@ -2,6 +2,7 @@ package world
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -215,6 +216,68 @@ func TestPlayerPetAntBurialBattleCommand(t *testing.T) {
 				t.Errorf("incorrect active pet after requesting slot %d: got %d, want %d", slot, e.pets.Battle, want)
 			}
 		})
+	}
+
+	// A leftover mirror redirects internal wear to the caster. The generic
+	// ward reaction does not take the already downed target out of battle.
+	w.Do(func() {
+		a, d := w.players[casterID], w.players[targetID]
+		w.endBattle(a.fight.room, 0)
+		a.pets.Battle, d.pets.Battle = casterPet, targetPet
+		a.pets.Pets[casterPet].setItem(data.PetSlotClaw, &Item{ID: claw.ID, Dur: 1})
+		d.pets.Pets[targetPet].setItem(0, &Item{ID: head.ID, Dur: 1})
+		w.petsChanged(a)
+		w.petsChanged(d)
+		if !w.startDuel(a, d) {
+			t.Error("could not start ward duel")
+			return
+		}
+		p := d.fight.b.F[d.fight.slot+5]
+		p.HP, p.Reflect, p.FixDef = 0, 1, 20
+		a.fight.b.F[a.fight.slot+5].FixAtk = 180
+	})
+	if t.Failed() {
+		return
+	}
+	casterClient.take()
+	targetClient.take()
+	w.BattleCommand(casterID, "guard", -1, -1)
+	w.BattlePetCommand(casterID, 0, petSlot)
+	w.BattleCommand(targetID, "guard", -1, -1)
+	turn, ok = find[*proto.BattleTurn](targetClient.take())
+	if !ok || !slices.ContainsFunc(turn.Events, func(event proto.BattleEvent) bool {
+		return event.Target == petSlot && event.Result == string(battle.Reflected) && event.Fly == 0
+	}) {
+		t.Fatalf("ward did not report the real reflected outcome: %+v", turn)
+	}
+	w.Do(func() {
+		a, d := w.players[casterID], w.players[targetID]
+		if d.fight == nil || d.pets.Battle != targetPet || d.fight.b.F[d.fight.slot+5].Escaped {
+			t.Error("a mirror reaction took the target out of combat")
+		}
+		if a.fight == nil || a.pets.Pets[casterPet].item(data.PetSlotClaw) != nil {
+			t.Error("redirected wear did not remove the caster's claw in combat")
+			return
+		}
+		w.endBattle(a.fight.room, 0)
+	})
+	if !w.Flush(10 * time.Second) {
+		t.Fatal("could not flush redirected pet wear")
+	}
+	saved, err = db.GetCharacter(t.Context(), target.AccountID, target.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pets = parsePets(saved.Pets)
+	if p := pets.Pets[targetPet]; pets.Battle != targetPet || p == nil || p.item(0) == nil || p.item(0).Dur != 1 {
+		t.Fatal("a mirror reaction removed the target from battle or took durability from the wrong pet")
+	}
+	casterSave, err = db.GetCharacter(t.Context(), caster.AccountID, caster.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := parsePets(casterSave.Pets).Pets[casterPet]; p == nil || p.item(data.PetSlotClaw) != nil {
+		t.Fatal("redirected durability loss did not persist")
 	}
 }
 
