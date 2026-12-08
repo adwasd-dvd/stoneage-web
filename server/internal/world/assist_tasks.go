@@ -271,8 +271,12 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 }
 
 func (w *World) pausePlayerAssistForFeather(e *entity, destination int, reason string) {
+	w.pausePlayerAssistForTicket(e, "前往"+w.assistFloorName(destination)+"的精灵羽毛（消耗 1 张）", reason)
+}
+
+func (w *World) pausePlayerAssistForTicket(e *entity, ticket, reason string) {
 	if task := e.assistTask; task != nil && task.state == "running" {
-		task.ticket = "前往" + w.assistFloorName(destination) + "的精灵羽毛（消耗 1 张）"
+		task.ticket = ticket
 		w.pausePlayerAssistTask(e, reason)
 	}
 }

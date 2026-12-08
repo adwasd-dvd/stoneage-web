@@ -382,10 +382,6 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 }
 
 func (w *World) usePlayerTrainingTicket(e *entity, task *playerAssistTask, step activities.NativeRouteStep) {
-	if !task.training.confirmTicket {
-		w.pausePlayerAssistTask(e, "请手动使用机票，再从机场继续")
-		return
-	}
 	def := w.game.Items[step.Item]
 	if def == nil || !validAssistTicket(def, step.To) || e.party != nil {
 		w.pausePlayerAssistTask(e, "请单独行动并检查原生机票是否仍然有效")
@@ -394,6 +390,10 @@ func (w *World) usePlayerTrainingTicket(e *entity, task *playerAssistTask, step 
 	slot := slices.IndexFunc(e.inv[:], func(item *Item) bool { return item != nil && item.ID == def.ID })
 	if slot < 0 {
 		w.pausePlayerAssistTask(e, "背包中的机票已变更")
+		return
+	}
+	if !task.training.confirmTicket {
+		w.pausePlayerAssistForTicket(e, def.Name+"（消耗 1 张）", "请确认使用原生机票，或自行前往机场后继续")
 		return
 	}
 	// A second attempt needs an explicit confirmation after an unexpected result.
