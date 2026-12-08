@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"sa/server/internal/activities"
@@ -16,8 +17,8 @@ type babyHuntSpot struct {
 	area                        int
 }
 
-// Public entries have a verified encounter area and a native village exit.
-// Residents also consider the remaining spots when already nearby.
+// Public entries have a verified native encounter area. Routes with a
+// village exit can also start inside that village.
 var babyHuntSpots = [...]babyHuntSpot{
 	{floor: 200, x: 432, y: 630, temp: 191, minLevel: 18, area: 150},
 	{floor: 200, x: 352, y: 693, temp: 192, minLevel: 18, area: 147},
@@ -25,11 +26,11 @@ var babyHuntSpots = [...]babyHuntSpot{
 	{floor: 300, x: 511, y: 93, temp: 92, minLevel: 30, area: 314},
 	{floor: 300, x: 445, y: 112, temp: 94, minLevel: 30, area: 315},
 	{floor: 31301, x: 33, y: 43, temp: 787, minLevel: 48},
-	{floor: 817, x: 324, y: 28, temp: 1095, minLevel: 63},
-	{floor: 21007, x: 56, y: 47, temp: 89, minLevel: 65},
-	{floor: 30008, x: 81, y: 19, temp: 80, minLevel: 65},
-	{floor: 11210, x: 45, y: 36, temp: 768, minLevel: 75},
-	{floor: 60054, x: 48, y: 16, temp: 812, minLevel: 120},
+	{floor: 817, x: 326, y: 28, temp: 1095, minLevel: 63, area: 1028},
+	{floor: 7025, x: 143, y: 108, temp: 89, minLevel: 65, area: 1104},
+	{floor: 7025, x: 99, y: 116, temp: 80, minLevel: 65, area: 1109},
+	{floor: 7025, x: 99, y: 116, temp: 768, minLevel: 75, area: 1109},
+	{floor: 60054, x: 46, y: 18, temp: 812, minLevel: 120, area: 877},
 }
 
 type playerAssistCapture struct {
@@ -99,9 +100,17 @@ func (w *World) playerCaptureEntry(e *entity, spot babyHuntSpot, name string) pr
 	village := w.game.Floors[spot.villageExit().Floor]
 	outdoors := w.game.Floors[spot.floor]
 	entry := proto.AssistScript{ID: spot.assistID(), Title: "捕捉 Lv.1 " + name, Category: "抓宠", Native: true,
-		Purpose: "捕获指定的 1 级野宠并在入栏后停止", Reason: w.playerCaptureBlock(e, spot)}
-	if village != nil && outdoors != nil {
-		entry.Steps = []string{"从" + village.Name + "出发，或从" + outdoors.Name + "野外继续",
+		Purpose: "捕获指定的 1 级野宠并在入栏后停止", Reason: w.playerCaptureBlock(e, spot),
+		MaterialIDs: slices.Clone(captureNeeds[spot.temp])}
+	for _, id := range entry.MaterialIDs {
+		entry.Materials = append(entry.Materials, w.itemDefName(id)+" ×1")
+	}
+	if outdoors != nil {
+		departure := "到达" + outdoors.Name + "后启动脚本"
+		if village != nil {
+			departure = "从" + village.Name + "出发，或从" + outdoors.Name + "继续"
+		}
+		entry.Steps = []string{departure,
 			"捕获率取决于幼宠血量与人物魅力。准备会「手下留情」且忠诚度至少 80 的战宠可安全削弱目标",
 			fmt.Sprintf("走到原生遇敌区 (%d,%d)，保护 Lv.1 %s", spot.x, spot.y, name),
 			"按原生规则捕捉，目标入栏后停止。本轮最多寻找一小时，可随时暂停"}
@@ -120,15 +129,23 @@ func (w *World) playerCaptureBlock(e *entity, spot babyHuntSpot) string {
 		return fmt.Sprintf("达到 %d 级后可启用此抓宠路线", spot.minLevel)
 	}
 	exit := spot.villageExit()
-	if e.floor != spot.floor && e.floor != exit.Floor {
-		if village, outdoors := w.game.Floors[exit.Floor], w.game.Floors[spot.floor]; village != nil && outdoors != nil {
-			return "请先到" + village.Name + "或" + outdoors.Name + "野外"
+	if e.floor != spot.floor && (exit.Floor == 0 || e.floor != exit.Floor) {
+		if outdoors := w.game.Floors[spot.floor]; outdoors != nil {
+			if village := w.game.Floors[exit.Floor]; village != nil {
+				return "请先到" + village.Name + "或" + outdoors.Name
+			}
+			return "请先到" + outdoors.Name
 		}
-		return "请先到抓宠的野外地图"
+		return "请先到抓宠地图"
 	}
 	if e.floor == exit.Floor {
 		if warp, ok := w.game.WarpAt(exit.Floor, exit.At[0], exit.At[1]); !ok || warp.ToFloor != exit.To {
 			return "本服村口入口不可用"
+		}
+	}
+	for _, id := range captureNeeds[spot.temp] {
+		if !w.hasItem(e, id) {
+			return "缺少原生捕捉道具：" + w.itemDefName(id)
 		}
 	}
 	route := spot.huntRoute()

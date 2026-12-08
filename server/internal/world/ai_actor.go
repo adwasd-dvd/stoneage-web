@@ -66,6 +66,7 @@ type aiActorRoster struct {
 	activeScriptTrials                                    int
 	expeditions                                           bool
 	adaptiveTraining                                      bool
+	fixedLevelingCampaign                                 bool
 	residentRescue                                        bool
 	nextPublicResidentChat                                time.Time
 }
@@ -76,6 +77,14 @@ func (w *World) EnableAIResidentExpeditions() {
 	if w.aiActors != nil {
 		w.aiActors.expeditions = true
 		w.aiActors.adaptiveTraining = true
+	}
+}
+
+// EnableFixedResidentLevelingCampaign opts into the separate two-resident
+// leveling exercise. Call after loading the roster, before starting World.Run.
+func (w *World) EnableFixedResidentLevelingCampaign() {
+	if w.aiActors != nil {
+		w.aiActors.fixedLevelingCampaign = true
 	}
 }
 
@@ -1000,7 +1009,7 @@ func (w *World) aiBattleCommands(e *entity) {
 		}
 	}
 	defend := p.owner != nil && p.tactic == "defend"
-	var plannedPetHeal *battle.Command
+	var plannedPetHeal, plannedMercy *battle.Command
 	if adaptivePvE && !canFinish && !petMayFall && player.HP*2 >= player.MaxHP && incoming*2 < player.HP {
 		if pet := ft.b.F[ft.slot+5]; ft.pet >= 0 && pet.Alive() && ft.petCmd == nil {
 			plannedPetHeal = w.residentPetHealingCommand(ft, pet)
@@ -1049,6 +1058,11 @@ func (w *World) aiBattleCommands(e *entity) {
 					command = battle.Command{Kind: battle.Attack, Target: target}
 				} else if capture := w.residentCaptureCommand(e, player); capture != nil {
 					command = *capture
+				} else if baby == target && enemies == 1 {
+					if mercy := w.residentCaptureMercy(e, target); mercy != nil {
+						plannedMercy = mercy
+						command = battle.Command{Kind: battle.Guard, Target: -1}
+					}
 				} else if baby < 0 {
 					if trial := w.residentBabyTrialCommand(e, player); trial != nil {
 						command = *trial
@@ -1062,6 +1076,10 @@ func (w *World) aiBattleCommands(e *entity) {
 		ft.cmd = &command
 	}
 	if pet := ft.b.F[ft.slot+5]; ft.pet >= 0 && pet.Alive() && ft.petCmd == nil {
+		if plannedMercy != nil {
+			ft.petCmd = plannedMercy
+			return
+		}
 		command := battle.Command{Kind: battle.Attack, Target: target}
 		protectPet, canRemoveThreat := false, false
 		if adaptivePvE {
