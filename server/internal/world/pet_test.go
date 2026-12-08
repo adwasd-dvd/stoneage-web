@@ -590,6 +590,50 @@ func TestPlayerPetDonationBattleCommand(t *testing.T) {
 	}
 }
 
+func TestPlayerPetSarsBattleCommand(t *testing.T) {
+	w, db, game := setup(t)
+	c, client := petOwner(t, w, db, "sars owner", 60, 100)
+	id := int(c.ID)
+	petIndex := givePet(t, w, id, petEnemy(t, game, 1), 50)
+	const target = battle.SideOffset
+	w.Do(func() {
+		e := w.players[id]
+		p := w.petAt(e, petIndex)
+		e.pets.Battle = petIndex
+		p.Skills[0], p.VariableAI = 617, 10000
+		foe := &battle.Fighter{Slot: target, Level: 1, HP: 30000, MaxHP: 30000, Tactics: "gu:1"}
+		w.startBattleWith(e, []*battle.Fighter{foe}, nil, func(string, []*entity) {})
+	})
+	if _, ok := find[*proto.BattleStart](client.take()); !ok {
+		t.Fatal("battle did not start")
+	}
+	applied := false
+	for attempt := 0; attempt < 25; attempt++ {
+		w.BattleCommand(id, "guard", -1, -1)
+		skill := 0
+		if applied {
+			skill = -1
+		}
+		w.BattlePetCommand(id, skill, target)
+		turn, ok := find[*proto.BattleTurn](client.take())
+		if !ok {
+			t.Fatal("no battle turn")
+		}
+		for _, e := range turn.Events {
+			if e.Kind == "attack" && e.Actor == 5 && e.Target == target && e.Skill == game.Battle.Skills[617].Name && e.Status == battle.StSars {
+				applied = true
+			}
+			if applied && e.Kind == "poison" && e.Actor == target && e.Skill == "毒煞" && e.Status == battle.StSars {
+				if want := (e.HP + e.Damage) / 10; e.Damage != want || e.Damage == 0 {
+					t.Fatalf("wanted poison to take a tenth of current HP: %+v", e)
+				}
+				return
+			}
+		}
+	}
+	t.Fatal("normal pet command never produced a native poison tick")
+}
+
 func TestPlayerPetWaterHealingBattleCommand(t *testing.T) {
 	w, db, g := setup(t)
 	enemy := petEnemy(t, g, 1)

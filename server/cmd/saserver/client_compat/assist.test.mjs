@@ -29,6 +29,14 @@ test("quick battle uses the resolved target and HP, including a guard and a heal
   assert.match(reflected.text, /队长 被击飞/);
 });
 
+test("quick battle shows poison HP and MP against the afflicted fighter", () => {
+  const before = new Map([[0, { slot: 0, name: "玩家", hp: 80 }]]);
+  const after = new Map([[0, { slot: 0, name: "玩家", hp: 72 }]]);
+  const tick = quickBattleAction({ actor: 0, target: -1, kind: "poison", skill: "毒煞", mpDamage: 4 }, before, after);
+  assert.equal(tick.target, 0);
+  assert.match(tick.text, /玩家 · 毒煞 · 玩家 −8 HP · 玩家 −4 气力/);
+});
+
 function harness() {
   const field = {
     floor: 1, self: { x: 4, y: 5, moving: () => false }, target: null,

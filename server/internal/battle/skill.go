@@ -136,7 +136,7 @@ func (b *Battle) setup(f *Fighter, c Command) Command {
 			} else {
 				c = Command{Kind: None, Skill: s}
 			}
-		case "PETSKILL_ContinuationAttack":
+		case "PETSKILL_ContinuationAttack", "PETSKILL_Sars":
 		default:
 			c.Skill = nil // 没做的技能（见 skill2.go 开头）当作普通攻击
 		}
@@ -158,7 +158,7 @@ const skillCom Kind = "skill"
 var attackGroup = map[string]bool{"PETSKILL_ChargeAttack": true, "PETSKILL_PowerBalance": true, "PETSKILL_StatusChange": true,
 	"PETSKILL_EarthRound": true, "PETSKILL_Mighty": true, "PETSKILL_Guardian": true, "PETSKILL_ContinuationAttack": true,
 	"PETSKILL_AttackCrazed": true, "PETSKILL_WildViolentAttack": true, "PETSKILL_SpeedyAttack": true,
-	"PETSKILL_BecomeFox": true, "PETSKILL_BecomePig": true, "PETSKILL_ShowMercy": true}
+	"PETSKILL_BecomeFox": true, "PETSKILL_BecomePig": true, "PETSKILL_ShowMercy": true, "PETSKILL_Sars": true}
 
 // skillAttack 执行攻击类的指令（普通攻击或攻击类技能）。
 func (b *Battle) skillAttack(f *Fighter, c Command, ev *[]Event) {
@@ -212,6 +212,8 @@ func (b *Battle) skillAttack(f *Fighter, c Command, ev *[]Event) {
 		if v, ok := optNum(s.Option, "turn"); ok {
 			o.turns = v
 		}
+	case "PETSKILL_Sars":
+		o.status, o.turns = sarsSkillOptions(s.Option)
 	case "PETSKILL_GuardBreak":
 		o.gbreak, o.noCounter = 1, true
 	case "PETSKILL_GuardBreak2":

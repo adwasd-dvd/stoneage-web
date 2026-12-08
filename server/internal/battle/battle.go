@@ -64,6 +64,7 @@ const (
 	StFireEnclose
 	StIceEnclose
 	StThunderEnclose
+	StSars
 	stCount
 )
 
@@ -149,6 +150,7 @@ type Fighter struct {
 	Absorb, Reflect, Vanish int
 	acupuncture             bool // One pending needle-skin reaction.
 	battleProperty          bool // The pet installed PET_PetskillPropertyEvent in this battle.
+	sarsSource              bool
 	// reversed 是彩虹 / 极光的精灵（MAGIC_AttReverse，BATTLEFLG_REVERSE）：地↔火、水↔风对调
 	reversed bool
 
@@ -448,6 +450,7 @@ func (b *Battle) Add(f *Fighter) {
 	f.charge = -1
 	f.KilledBy = -1
 	f.battleProperty = false
+	f.sarsSource = false
 	b.F[f.Slot] = f
 }
 
@@ -788,6 +791,8 @@ func (b *Battle) statusSeq(f *Fighter, c Command, ev *[]Event) (Command, bool) {
 			if !f.Alive() {
 				return c, false
 			}
+		case StSars:
+			b.tickSars(f, ev)
 		case StPoison, StDeepPoison:
 			// Compute_Down：(四项基本状态和 / 100 − 20) / 4，至少 1，最多扣到剩 1；骑着宠物时骑宠按自己的状态另外扣（也扣不死）
 			down := poisonDown(f.Base, f.HP)
@@ -1285,6 +1290,9 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	}
 	if dmg > 0 && status > StNone && d.HP > 0 && b.statusChance(a, d, status, statusOffset, 40, 2) {
 		d.status[status] = turns + 1
+		if status == StSars {
+			d.sarsSource = true
+		}
 	}
 	if o.encloseHit && dmg > 0 && a.Player && d.Alive() {
 		b.applyEncloseHit(a, d)
@@ -1381,7 +1389,14 @@ func (b *Battle) statusChance(a, d *Fighter, st int, offset, rng int, bai float6
 		sum := d.Base[0] + d.Base[1] + d.Base[2] + d.Base[3]
 		vit := 0.0
 		if sum > 0 {
-			vit = d.Base[0] / sum / 0.25 * 10
+			ratio := d.Base[0] / sum
+			if st == StSars {
+				ratio = (1 - ratio) * 0.9
+			}
+			vit = ratio / 0.25 * 10
+		}
+		if st == StSars && d.sarsSource {
+			offset--
 		}
 		lv := 0.0
 		if !b.PvP {
