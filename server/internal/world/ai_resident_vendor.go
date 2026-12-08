@@ -160,10 +160,22 @@ func (w *World) openResidentVendor(e *entity) bool {
 	return true
 }
 
+func residentVendorBrowseBlock(e *entity, now time.Time) string {
+	r := e.aiActor.resident
+	switch {
+	case e.floor != r.circuit.villageFloor:
+		return "当前村不是常规逛摊所在村"
+	case e.busy() || e.party != nil || r.returning || r.script != nil || residentHasFreight(e):
+		return "当前正组队、返程或处理其他事务"
+	case now.Before(r.nextVendorBuy):
+		return "逛摊复查尚在冷却"
+	}
+	return ""
+}
+
 func (w *World) shopResidentVendors(e *entity) bool {
 	r, now := e.aiActor.resident, w.now()
-	if e.floor != r.circuit.villageFloor || e.busy() || e.party != nil || r.returning || r.script != nil ||
-		now.Before(r.nextVendorBuy) || residentHasFreight(e) {
+	if residentVendorBrowseBlock(e, now) != "" {
 		return false
 	}
 	r.nextVendorBuy = now.Add(15 * time.Second)
@@ -218,11 +230,18 @@ func (w *World) shopResidentVendors(e *entity) bool {
 	return e.char.Gold < gold
 }
 
+func vendorPetOffer(seller *entity, entry vendorEntry) *residentPetOffer {
+	pet := seller.pets.Pets[entry.slot]
+	if pet == nil || pet != entry.pet || pet.HP <= 0 || pet.Away || pet.Guard {
+		return nil
+	}
+	return &residentPetOffer{slot: entry.slot, pet: pet, price: entry.price}
+}
+
 func (w *World) residentVendorWorthBuying(buyer, seller *entity, entry vendorEntry) bool {
 	if entry.kind == 1 {
-		pet := seller.pets.Pets[entry.slot]
-		return pet != nil && pet == entry.pet && pet.HP > 0 && !pet.Away && !pet.Guard &&
-			w.residentPetWorthBuying(buyer, &residentPetOffer{slot: entry.slot, pet: pet, price: entry.price})
+		offer := vendorPetOffer(seller, entry)
+		return offer != nil && w.residentPetWorthBuying(buyer, offer)
 	}
 	item := seller.inv[entry.slot]
 	def := w.itemDef(item)

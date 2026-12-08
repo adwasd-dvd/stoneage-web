@@ -302,10 +302,20 @@ func (w *World) stepResidentPetMarket(seller *entity) bool {
 }
 
 func (w *World) residentPetWorthBuying(e *entity, offer *residentPetOffer) bool {
+	return w.residentPetPurchaseBlock(e, offer) == ""
+}
+
+func (w *World) residentPetPurchaseBlock(e *entity, offer *residentPetOffer) string {
 	r := e.aiActor.resident
-	if r == nil || r.returning || r.script != nil || e.aiActor.owner != nil || e.pets.freeCount() < 2 ||
-		w.residentDiscretionaryGold(e) < offer.price || !w.canCareForPet(e, offer.pet) {
-		return false
+	switch {
+	case r == nil || r.returning || r.script != nil || e.aiActor.owner != nil:
+		return "角色正在返程、执行脚本或跟队"
+	case e.pets.freeCount() < 2:
+		return "自动买宠需要两格空位，成交后保留一格"
+	case w.residentDiscretionaryGold(e) < offer.price:
+		return "预留补给与债务后石币不足"
+	case !w.canCareForPet(e, offer.pet):
+		return "未满足原生照顾宠物条件"
 	}
 	best := 0
 	for i, pet := range e.pets.Pets {
@@ -314,8 +324,13 @@ func (w *World) residentPetWorthBuying(e *entity, offer *residentPetOffer) bool 
 		}
 	}
 	value := w.residentPetRoleValue(e, offer.pet)
-	return value*100 >= best*120 && value > best &&
-		offer.price <= 100+2*(value-best)+15*offer.pet.Level
+	if value*100 < best*120 || value <= best {
+		return "估值未达到当前保留宠物的120%"
+	}
+	if offer.price > 100+2*(value-best)+15*offer.pet.Level {
+		return "摊价超过当前战力收益的报价"
+	}
+	return ""
 }
 
 func (w *World) persistResidentPetTrade(t *trade, buyer, seller *tradeSide, buyerInv, sellerInv *inventory, buyerBag, sellerBag *petBag) bool {

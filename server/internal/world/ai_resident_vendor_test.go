@@ -2,6 +2,7 @@ package world
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -102,11 +103,36 @@ func TestResidentBuysFromHumanStallWithinBudget(t *testing.T) {
 			{Name: "乌力", TempNo: 1, Owner: buyer.char.ID, Level: 1, HP: 10, Vital: 100, Str: 100, Tgh: 100, Dex: 100},
 		}}
 		buyerKey, buyerID = buyer.aiActor.key, buyer.char.ID
+		report := w.residentReadTrainingChecks(buyer).PetAcquisition
+		if report.FreePetSlots != 4 || report.MarketBlocked != "" || len(report.NearbyOffers) != 1 ||
+			!strings.Contains(report.NearbyOffers[0].Blocked, "石币不足") {
+			t.Errorf("expected the real stall and its affordability rejection: %+v", report)
+		}
+		if buyer.char.Gold != 200 || buyer.buying != nil || seller.stall.who != nil ||
+			!buyer.aiActor.resident.nextVendorBuy.IsZero() || w.aiActors.modelDecisions != 0 {
+			t.Error("reading the market should not commit a purchase, open the stall, or start a cooldown")
+		}
 		if w.shopResidentVendors(buyer) {
 			t.Error("resident spent more than its free budget")
 		}
 		buyer.char.Gold = 3000
 		buyer.aiActor.resident.nextVendorBuy = time.Time{}
+		for slot := 1; slot <= 3; slot++ {
+			reserve := *buyer.pets.Pets[0]
+			buyer.pets.Pets[slot] = &reserve
+		}
+		report = w.residentReadPetAcquisition(buyer)
+		if report.FreePetSlots != 1 || len(report.NearbyOffers) != 1 ||
+			!strings.Contains(report.NearbyOffers[0].Blocked, "两格空位") {
+			t.Errorf("expected the native reservation rule to explain a missed purchase: %+v", report)
+		}
+		for slot := 1; slot <= 3; slot++ {
+			buyer.pets.Pets[slot] = nil
+		}
+		report = w.residentReadPetAcquisition(buyer)
+		if len(report.NearbyOffers) != 1 || report.NearbyOffers[0].Blocked != "" {
+			t.Errorf("the funded resident with sufficient slots should see an actionable offer: %+v", report)
+		}
 		if !w.shopResidentVendors(buyer) || buyer.buying != nil {
 			t.Error("resident did not complete and leave the native stall")
 		}
