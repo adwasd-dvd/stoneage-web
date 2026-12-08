@@ -629,10 +629,11 @@ func (w *World) tickPlayers() {
 			w.tickAddExp(e)
 		}
 		recovered := w.tickAssistRecovery(e)
-		// CHAR_BattleStayLoop：原地遇敌（原版每 2.5 秒，这里跟世界的时钟每 5 秒）
 		if e.stay && e.fight == nil && w.game.Battle != nil {
-			if a := w.game.Battle.AreaAt(e.floor, e.x, e.y); a != nil {
-				w.startBattle(e, a)
+			if e.aiActor != nil {
+				if a := w.game.Battle.AreaAt(e.floor, e.x, e.y); a != nil {
+					w.startBattle(e, a)
+				}
 			}
 		} else if !recovered && e.assist.hunt == "stationary" {
 			w.assistStationary(e, &e.assist.nextEncounter)

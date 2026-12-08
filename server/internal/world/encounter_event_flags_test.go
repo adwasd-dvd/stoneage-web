@@ -37,9 +37,7 @@ func TestNativeWaterwayEventChangesWalkingAndStandingEncounters(t *testing.T) {
 				e.char.HP = -1
 				w.rnd = rand.New(rand.NewPCG(seed, 77))
 				if standing {
-					e.stay = true
-					w.tickPlayers()
-					e.stay = false
+					w.tryHumanStayEncounter(e)
 				} else {
 					w.rollEncounter(e)
 				}
