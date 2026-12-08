@@ -904,30 +904,26 @@ func (w *World) endMember(e *entity, win int) string {
 		c.HP = 1 // 原版：战斗结束时倒下的角色复活为 HP 1
 	}
 	res.Pets = []proto.PetResult{}
-	if !pvp && !ft.b.DuelPointBattle && (res.Result == "win" || win >= 0 && ft.b.ShareExp) { // BATTLE_Finish settles accumulated PvE experience.
-		// 战斗结束时还活着的才拿得到经验（三份怎么算见 battleExp）
+	// BATTLE_GetExpGold skips a player still down at settlement, including their pets.
+	if p.HP > 0 && !pvp && !ft.b.DuelPointBattle && (res.Result == "win" || win >= 0 && ft.b.ShareExp) {
 		charExp, petExp, rideExp := w.battleExp(e, ft)
-		if p.HP > 0 {
-			res.Exp = w.battleExperience(e, charExp, c.Level, MaxLevel, expCharacter)
-			res.LevelUp = w.gainExp(e, res.Exp)
-			if res.Exp > 0 && e.aiActor != nil && e.aiActor.resident != nil {
-				r := e.aiActor.resident
-				r.lastXPAt, r.lastBattleXP = w.now(), res.Exp
-				if res.Result == "win" {
-					w.recordResidentSupportPractice(e, ft.room, res.Exp)
-				}
-			}
+		res.Exp = w.battleExperience(e, charExp, c.Level, MaxLevel, expCharacter)
+		res.LevelUp = w.gainExp(e, res.Exp)
+		if res.Exp > 0 && e.aiActor != nil && e.aiActor.resident != nil {
+			r := e.aiActor.resident
+			r.lastXPAt, r.lastBattleXP = w.now(), res.Exp
 			if res.Result == "win" {
-				res.Items = w.giveDrops(e, p.Loot, ft.room.practiceArea)
+				w.recordResidentSupportPractice(e, ft.room, res.Exp)
 			}
+		}
+		if res.Result == "win" {
+			res.Items = w.giveDrops(e, p.Loot, ft.room.practiceArea)
 		}
 		if ft.b.ShareExp {
 			res.Pets = w.sharedBattlePetResults(e, ft, petExp, rideExp)
 		} else {
 			res.Pets = w.petResult(e, ft, petExp)
-			if p.HP > 0 {
-				res.Pets = append(res.Pets, w.rideResult(e, ft, rideExp)...)
-			}
+			res.Pets = append(res.Pets, w.rideResult(e, ft, rideExp)...)
 		}
 	}
 	if c.Gold != goldBefore && len(res.Items) == 0 {
