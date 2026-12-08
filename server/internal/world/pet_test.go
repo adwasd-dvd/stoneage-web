@@ -184,6 +184,42 @@ func TestPlayerPetSonicBattleCommand(t *testing.T) {
 	}
 }
 
+func TestPlayerPetRetraceBattleCommand(t *testing.T) {
+	w, db, game := setup(t)
+	c, client := petOwner(t, w, db, "retrace command", 50, 100)
+	id := int(c.ID)
+	pet := givePet(t, w, id, petEnemy(t, game, 1), 50)
+	const targetSlot = battle.SideOffset
+	w.Do(func() {
+		e := w.players[id]
+		p := w.petAt(e, pet)
+		p.Skills[0], p.VariableAI = 621, 10000
+		e.pets.Battle = pet
+		target := &battle.Fighter{Slot: targetSlot, Level: 50, Tactics: "gu:1", HP: 2000, MaxHP: 2000}
+		w.startBattleWith(e, []*battle.Fighter{target}, nil, func(string, []*entity) {})
+	})
+	start, ok := find[*proto.BattleStart](client.take())
+	if !ok {
+		t.Fatal("battle did not start")
+	}
+	w.BattleCommand(id, "guard", -1, -1)
+	w.BattlePetCommand(id, 0, targetSlot)
+	turn, ok := find[*proto.BattleTurn](client.take())
+	if !ok {
+		t.Fatal("battle did not resolve")
+	}
+	var hits []proto.BattleEvent
+	for _, hit := range turn.Events {
+		if hit.Actor == start.MySlot+5 && hit.Kind == "attack" {
+			hits = append(hits, hit)
+		}
+	}
+	if len(hits) != 1 || hits[0].Target != targetSlot || hits[0].Skill != game.Battle.Skills[621].Name ||
+		!hits[0].Guarded || hits[0].Combo {
+		t.Fatalf("guarded first hit must preserve the skill name and not trigger a retry: %+v", hits)
+	}
+}
+
 func TestPlayerPetWaterHealingBattleCommand(t *testing.T) {
 	w, db, g := setup(t)
 	enemy := petEnemy(t, g, 1)
