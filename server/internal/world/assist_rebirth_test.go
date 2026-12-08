@@ -347,6 +347,11 @@ func TestResidentStoresIdleBanginoForThirdGuardian(t *testing.T) {
 		e.pets.Battle, e.pets.Ride = 3, 1
 		pet := e.pets.Pets[4]
 		pet.Owner = e.char.ID
+		w.placeOnFloor(e, fishingOutskirts, 114, 662, 0)
+		e.char.Gold = 62668
+		if !w.prepareResidentGuardianSlot(e) || e.floor != w.elderPos(e).Floor || e.char.Gold != 62668 {
+			t.Errorf("failed to recall for guardian space: floor=%d gold=%d", e.floor, e.char.Gold)
+		}
 		clerk := w.residentPetStorageClerk(e)
 		w.placeOnFloor(e, clerk.floor, clerk.x+1, clerk.y, 0)
 		e.pets.Standby = 1 << 4

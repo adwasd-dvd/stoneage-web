@@ -98,8 +98,7 @@ func residentMissingRebirthGuardian(e *entity) int {
 func (w *World) prepareResidentGuardianSlot(e *entity) bool {
 	r := e.aiActor.resident
 	if residentMissingRebirthGuardian(e) == 0 || e.char.Level < transMinLevel || e.pets.freeCount() != 0 ||
-		r.script != nil || r.returning || e.busy() || e.party != nil || residentHasFreight(e) ||
-		(e.floor != r.circuit.villageFloor && e.floor != r.circuit.petShopFloor) {
+		r.script != nil || r.returning || e.busy() || e.party != nil || residentHasFreight(e) {
 		return false
 	}
 	for _, event := range transNeedEvents {
@@ -122,6 +121,13 @@ func (w *World) prepareResidentGuardianSlot(e *entity) bool {
 	}
 	if slot < 0 {
 		return false
+	}
+	if e.floor == r.circuit.homeFloor {
+		w.walkAIResident(e, r.circuit.leaveHome[r.doorOffset])
+		return true
+	}
+	if e.floor != r.circuit.villageFloor && e.floor != r.circuit.petShopFloor {
+		return w.canRecallForActivity(e, activities.Plan{RecordFloors: []int{r.circuit.villageFloor, r.circuit.homeFloor}}) && w.returnHome(e)
 	}
 	name, before := e.pets.Pets[slot].displayName(), e.char.Gold
 	stored, reason := w.residentPetPoolStep(e, slot)
