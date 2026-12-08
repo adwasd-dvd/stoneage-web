@@ -117,7 +117,7 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 			}
 			e.pets.Battle = -1
 			pets = true
-		case x.Kind == battle.Steal && x.OK && x.Target == ft.slot:
+		case x.Kind == battle.Steal && x.Result != battle.Donation && x.OK && x.Target == ft.slot:
 			if w.stolen(e, string(x.Result)) {
 				items = true
 			}

@@ -426,6 +426,10 @@ type Battle struct {
 	Notice    func(slot int, text string)
 	// NoAbduct：NPC 开的战斗，旅程伙伴带不走人（skill2.go abduct）
 	NoAbduct bool
+	// DonationWallet and OnDonation connect BATTLE_StealMoney to the world wallets.
+	// OnDonation succeeds only after the requested transfer is accepted.
+	DonationWallet func(player *Fighter) (gold, limit int)
+	OnDonation     func(owner, target *Fighter, gold int) bool
 	// OnHit 是每一下有伤害的攻击（BATTLE_ItemCrushSeq：装备磨损由世界层做）；OnTooth 是 E啮齿术打中玩家（BATTLE_S_ToothCrushe）
 	OnHit                func(a, d *Fighter, dmg int)
 	OnTooth              func(a, d *Fighter)

@@ -131,6 +131,7 @@ type Store interface {
 	CommitAITrade(ctx context.Context, charID int64, gold int, items, pets, profileKey, profile string) error
 	CommitCommissionTrade(ctx context.Context, orderID, charID int64, gold int, items, pets, profileKey, profile string) error
 	CommitResidentExchange(ctx context.Context, firstKey, first, secondKey, second string) error
+	CommitBattleWallets(ctx context.Context, changes []BattleWallet) error
 	PutMail(ctx context.Context, to int64, body string) error
 	TakeMails(ctx context.Context, to int64) ([]string, error)
 	Close() error
@@ -138,6 +139,16 @@ type Store interface {
 
 // DengonKeep 是 DENGONFILELINENUM：每块传言板保留的留言数（档案是 1000 行的环）。
 const DengonKeep = 1000
+
+// BattleWallet is the persisted state of one participant in a battle transfer.
+// Residents live in profile storage, while human wallets live in characters.
+type BattleWallet struct {
+	CharID  int64
+	Gold    int
+	Pets    string
+	Key     string
+	Profile string
+}
 
 type sqliteStore struct{ db *sql.DB }
 
@@ -537,6 +548,34 @@ func (s *sqliteStore) CommitResidentExchange(ctx context.Context, firstKey, firs
 	}
 	if err := putAIProfile(ctx, tx, secondKey, second); err != nil {
 		return err
+	}
+	return tx.Commit()
+}
+
+func (s *sqliteStore) CommitBattleWallets(ctx context.Context, changes []BattleWallet) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, change := range changes {
+		if change.Key != "" {
+			if err := putAIProfile(ctx, tx, change.Key, change.Profile); err != nil {
+				return err
+			}
+			continue
+		}
+		result, err := tx.ExecContext(ctx, `UPDATE characters SET gold=?, pets=? WHERE id=? AND deleted=0`, change.Gold, change.Pets, change.CharID)
+		if err != nil {
+			return err
+		}
+		count, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if count != 1 {
+			return sql.ErrNoRows
+		}
 	}
 	return tx.Commit()
 }
