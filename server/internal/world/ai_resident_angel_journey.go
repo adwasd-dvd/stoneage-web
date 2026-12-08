@@ -22,6 +22,8 @@ const (
 	earthFang         = 2890
 	earthTrophy       = 2894
 	earthAccessShell  = 2414
+	earthCity         = 7100
+	earthApproach     = 708
 	earthIsland       = 150
 	earthFangArea     = 1082
 	earthFangEnemy    = 2516
@@ -58,9 +60,10 @@ func (w *World) stepResidentAngelJourney(e *entity) bool {
 		p.resident.script != nil || e.busy() || e.window != nil || residentHasFreight(e) {
 		return false
 	}
-	// The native hunts are compatible with a party. Keep dialogue, cooking
-	// and transit under their existing individual control.
-	huntTeam := e.party != nil && residentOwnTeam(e) && e.floor == earthIsland && e.eventNow(earthHunt)
+	// Own parties can use the native route between the safe city and the
+	// cave. All other quest phases keep their existing individual control.
+	huntTeam := e.party != nil && residentOwnTeam(e) && e.eventNow(earthHunt) &&
+		(e.floor == earthCity || e.floor == earthApproach || e.floor == earthIsland)
 	if e.party != nil && !huntTeam {
 		return false
 	}
@@ -564,6 +567,9 @@ func (w *World) buyResidentAngelItem(e, shop *entity, good shopGood, title strin
 }
 
 func (w *World) huntResidentEarthFangs(e *entity) bool {
+	if e.floor == earthCity && w.game.Battle != nil && !w.residentEarthNeedsTreatment(e) && w.recruitResidentEarthFangPeer(e) {
+		return true
+	}
 	if e.floor != earthIsland {
 		return w.travelResidentEarthMission(e, earthIsland, "前往地系怪兽的岛屿")
 	}
@@ -648,8 +654,13 @@ func (w *World) recruitResidentEarthFangPeer(leader *entity) bool {
 	w.residentTell(leader, peer, "我在收地龙蜥的牙，一起打几场吗？")
 	w.residentTell(peer, leader, "好，我跟上。")
 	leader.fs |= fsParty
+	first := leader.party == nil
 	w.attachCompanion(leader, peer.aiActor)
-	leader.aiActor.resident.residentTeamUntil = w.now().Add(5 * time.Minute)
+	r, now := leader.aiActor.resident, w.now()
+	r.residentTeamUntil = now.Add(5 * time.Minute)
+	if first || r.residentTeamTravelUntil.IsZero() {
+		r.residentTeamTravelUntil = now.Add(30 * time.Minute)
+	}
 	w.recordAIProfile(leader.aiActor, "组队", "在洞区集合后一起打地龙蜥")
 	return true
 }

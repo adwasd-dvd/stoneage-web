@@ -458,6 +458,58 @@ func TestResidentAngelMissionHuntsWithOwnParty(t *testing.T) {
 			t.Error("a recovered nearby resident should be able to rejoin the hunt")
 			return
 		}
+		// Exercise the second trip from the safe town. Only this fixture
+		// suppresses encounters while verifying the original doors and party movement.
+		w.releaseCompanion(member.aiActor)
+		w.Rules.EncounterRate = 0
+		w.placeOnFloor(hero, earthCity, 21, 16, hero.dir)
+		w.placeOnFloor(member, earthCity, 21, 17, member.dir)
+		hero.inv[data.SlotArm] = w.newItem(w.game.Items[20303])
+		hero.inv[data.SlotBody] = w.newItem(w.game.Items[20151])
+		for range 3 {
+			w.addItem(hero.inv, w.newItem(w.game.Items[1506]))
+		}
+		now = now.Add(2 * time.Second)
+		if !w.stepResidentAngelJourney(hero) || hero.floor != earthCity || member.party != hero.party || !residentOwnTeam(hero) {
+			t.Errorf("the hero should recruit in town before leaving: floor=%d goal=%q", hero.floor, hero.aiActor.goal)
+			return
+		}
+		visitedApproach, renewedOnRoad := false, false
+		for range 1600 {
+			now = now.Add(2 * time.Second)
+			w.stepResidentAngelJourney(hero)
+			if hero.floor == earthApproach && !visitedApproach {
+				visitedApproach = true
+				approach := &fight{room: &battleRoom{}}
+				if w.residentEscapesWildEncounter(hero, approach) {
+					t.Error("automatic transit escape would dissolve the expedition on the native road")
+					return
+				}
+				hero.aiActor.resident.returning = true
+				if !w.residentEscapesWildEncounter(hero, approach) {
+					t.Error("a retreat for treatment should still try to avoid road battles")
+					return
+				}
+				hero.aiActor.resident.returning = false
+			}
+			if hero.floor == earthApproach && !renewedOnRoad && hero.aiActor.resident.destination.exitFloor == earthIsland {
+				r := hero.aiActor.resident
+				r.residentTeamUntil = now
+				w.expireResidentTrainingTeam(hero, now)
+				if !r.residentTeamUntil.After(now) || !residentOwnTeam(hero) {
+					t.Error("a healthy expedition moving toward the native cave should continue after five minutes")
+					return
+				}
+				renewedOnRoad = true
+			}
+			if hero.floor == earthIsland {
+				break
+			}
+		}
+		if !visitedApproach || !renewedOnRoad || hero.floor != earthIsland || member.floor != earthIsland || member.party != hero.party {
+			t.Errorf("the party did not follow the original road into the island: hero floor=%d peer floor=%d goal=%q", hero.floor, member.floor, hero.aiActor.goal)
+			return
+		}
 		// Start the final handoff stage with five items so the assertion is
 		// independent of the intentionally low native random drop rate.
 		for range 5 {

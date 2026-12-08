@@ -188,7 +188,10 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 		return false
 	}
 	if e.aiActor.angelCombat == angelTransit {
-		return true
+		// An automatic escape by the leader dissolves the native party.
+		// On the hunt approach, let the managed party judge ordinary danger.
+		return e.floor != earthApproach || !e.eventNow(earthHunt) ||
+			e.aiActor.resident.returning || !residentOwnTeam(e)
 	}
 	if e.aiActor.angelCombat == angelFangHunt {
 		for _, enemy := range room.b.F {

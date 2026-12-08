@@ -645,6 +645,16 @@ func (w *World) expireResidentTrainingTeam(e *entity, now time.Time) {
 	if !r.returning && now.Before(r.residentTeamUntil) {
 		return
 	}
+	if !r.returning && e.floor == earthApproach && e.aiActor.angelJourney && e.eventNow(earthHunt) &&
+		r.destination.exitFloor == earthIsland && now.Sub(r.lastMoved) <= 30*time.Second && now.Before(r.residentTeamTravelUntil) {
+		r.residentTeamUntil = now.Add(5 * time.Minute)
+		if r.residentTeamTravelUntil.Before(r.residentTeamUntil) {
+			r.residentTeamUntil = r.residentTeamTravelUntil
+		}
+		w.recordAIProfile(e.aiActor, "队伍续期", "仍沿原生道路前往地龙蜥洞，等队伍一起抵达")
+		w.saveAIActor(e)
+		return
+	}
 	if !r.returning && now.Sub(r.lastMoved) <= 30*time.Second &&
 		(r.trainingRoute != nil || r.nativeRouteID != "") {
 		_, originalTeam := residentSupportTrainingMembers(e)
