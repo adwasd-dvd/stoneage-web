@@ -599,6 +599,17 @@ func testResidentIssuedYearBeastPractice(t *testing.T, withBean bool) {
 		if selected := w.residentBabyForPractice(e); selected != slot {
 			t.Errorf("issued year beast should be selected for supervised practice, got slot %d want %d", selected, slot)
 		}
+		yearBeast.Level = 16
+		if target := w.residentPetPracticeTarget(e, yearBeast); target <= 16 {
+			t.Errorf("issued year beast with a stronger Lv.140 forecast should continue beyond Lv.16, target=%d", target)
+		}
+		if selected := w.residentBabyForPractice(e); selected != slot {
+			t.Errorf("underleveled issued year beast should remain selected after Lv.16, got slot %d want %d", selected, slot)
+		}
+		if anchor, area := w.residentPetPracticeAnchor(e, yearBeast.Level); area == nil {
+			t.Errorf("Lv.16 year beast has no checked safe practice area at %+v", anchor)
+		}
+		yearBeast.Level = 6
 		w.EnableFixedResidentLevelingCampaign()
 		p.key = "ai-player:v1:1:shell"
 		e.char.Gold = 297331
@@ -633,13 +644,13 @@ func testResidentIssuedYearBeastPractice(t *testing.T, withBean bool) {
 				room := e.fight.room
 				w.aiBattleCommands(e)
 				w.tryResolve(room)
-			} else if yearBeast.Level >= 16 && !r.returning && w.residentAbuPetPractice(e).target > 0 {
+			} else if yearBeast.Level > 16 && !r.returning && w.residentAbuPetPractice(e).target > yearBeast.Level {
 				break
 			} else {
 				w.stepAIResident(e)
 			}
 		}
-		if yearBeast.Level < 16 || w.battleSeq == 0 || e.pets.Battle != slot {
+		if yearBeast.Level <= 16 || w.battleSeq == 0 || e.pets.Battle != slot {
 			t.Errorf("year beast practice did not produce actual levels: floor %d (%d,%d), pet Lv.%d XP %d HP %d/%d, battles %d, battle slot %d, goal %q",
 				e.floor, e.x, e.y, yearBeast.Level, yearBeast.Exp, yearBeast.HP, w.petMaxHP(yearBeast), w.battleSeq, e.pets.Battle, p.goal)
 			return
@@ -647,8 +658,8 @@ func testResidentIssuedYearBeastPractice(t *testing.T, withBean bool) {
 		if r.training.outcome.PetDowns > 0 {
 			t.Errorf("the safe practice route knocked the year beast down %d times", r.training.outcome.PetDowns)
 		}
-		if next := w.residentAbuPetPractice(e); next.target <= 16 {
-			t.Errorf("the trained year beast should qualify for a higher safe practice stage, got target %d", next.target)
+		if next := w.residentAbuPetPractice(e); next.target <= yearBeast.Level {
+			t.Errorf("the trained year beast should qualify for another safe practice stage, got level %d target %d", yearBeast.Level, next.target)
 		}
 		if withBean && (e.addExp.power != beanPower || e.addExp.secs <= 0 || e.char.AddExp != e.addExp.String() ||
 			w.countItem(e, noviceExperienceBean) != 0 || !strings.Contains(fmtMsgs(receipt.take()), "学习经验的能力提升了")) {

@@ -370,7 +370,8 @@ func (w *World) residentBabyForPractice(e *entity) int {
 		if active {
 			minHP = 50
 		}
-		if pet == nil || pet.Level >= 16 || slot == e.pets.Ride || pet.Away || pet.EventPet || pet.Guard ||
+		issuedYearBeast := pet != nil && pet.Trans == 0 && pet.TempNo >= 901 && pet.TempNo <= 904
+		if pet == nil || pet.Level >= 16 && !issuedYearBeast || slot == e.pets.Ride || pet.Away || pet.EventPet || pet.Guard ||
 			e.pets.Standby&(1<<slot) != 0 || !w.residentRaisedFromLevelOne(pet) ||
 			pet.HP*100 < w.petMaxHP(pet)*minHP || w.petLoyalty(e, pet) < 50 {
 			continue
@@ -402,12 +403,24 @@ func (w *World) residentBabyForPractice(e *entity) int {
 }
 
 func (w *World) residentPetPracticeTarget(e *entity, pet *Pet) int {
-	// The four issued horse year-beasts are campaign investments. Their first
-	// safe practice stage must not be cancelled just because a veteran pet has
-	// higher measured growth or battle value at the moment they are issued.
+	// The four issued horse year-beasts are campaign investments. First bring
+	// them to a safe battle-ready level; then keep investing when measured
+	// growth forecasts beat the current battle pet at Lv.140. Stop at the
+	// character's level so their practice area never asks them to outlevel the
+	// resident they are accompanying.
 	if pet != nil && pet.Trans == 0 && pet.TempNo >= 901 && pet.TempNo <= 904 &&
-		e.char.Level >= 15 && petMaxLevel(pet) >= 16 && pet.Level < 16 {
-		return 16
+		e.char.Level >= 15 && petMaxLevel(pet) >= 16 {
+		if pet.Level < 16 {
+			return 16
+		}
+		active := w.petAt(e, e.pets.Battle)
+		if active == nil || active == pet {
+			return min(e.char.Level, petMaxLevel(pet))
+		}
+		candidate, current := w.residentPetForecast(pet).At140, w.residentPetForecast(active).At140
+		if candidate != nil && current != nil && candidate.trainingValue()*100 >= current.trainingValue()*105 {
+			return min(e.char.Level, petMaxLevel(pet))
+		}
 	}
 	if e.char.Level < 43 || pet.Level < 6 || petMaxLevel(pet) < 16 || !measuredResidentGrowth(pet) {
 		return 6
@@ -521,7 +534,8 @@ func (w *World) residentPetPracticeAnchor(e *entity, petLevel int) (aiWaypoint, 
 
 func (w *World) residentCampaignYearBeast(e *entity) int {
 	for slot, pet := range e.pets.Pets {
-		if pet != nil && pet.Trans == 0 && pet.TempNo >= 901 && pet.TempNo <= 904 && pet.Level < 16 {
+		if pet != nil && pet.Trans == 0 && pet.TempNo >= 901 && pet.TempNo <= 904 &&
+			pet.Level < w.residentPetPracticeTarget(e, pet) {
 			return slot
 		}
 	}

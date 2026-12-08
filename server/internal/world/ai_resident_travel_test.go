@@ -1689,9 +1689,11 @@ func TestResidentQuestRetreatUsesLocalSeaClinic(t *testing.T) {
 	for _, route := range []struct {
 		name                               string
 		floor, x, y, village, clinic, item int
+		escapeOnly                         bool
 	}{
-		{"Forde", 300, 328, 376, 5000, 5005, 2517},
-		{"Chinui", 40, 10, 1, 6000, 6005, 2507},
+		{"Forde", 300, 328, 376, 5000, 5005, 2517, false},
+		{"Danna ridge", 30101, 61, 65, 5100, 5105, 2517, true},
+		{"Chinui", 40, 10, 1, 6000, 6005, 2507, false},
 	} {
 		t.Run(route.name, func(t *testing.T) {
 			w, _, game := setup(t)
@@ -1716,20 +1718,30 @@ func TestResidentQuestRetreatUsesLocalSeaClinic(t *testing.T) {
 				now := w.now()
 				w.now = func() time.Time { return now }
 				visited := false
-				for range 450 {
+				for range 1800 {
 					now = now.Add(time.Second)
 					e.stepTokens = 2
 					p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
 					w.stepAIResident(e)
 					visited = visited || e.floor == route.clinic
+					if route.escapeOnly && e.floor != route.floor && p.goal != "随身物品限制回记录点，等待安全撤离" {
+						break
+					}
 					if visited && !p.resident.returning {
 						break
 					}
 				}
+				if route.escapeOnly {
+					if e.floor == route.floor || e.inv[data.EquipSlots] != questItem || !e.eventNow(31) ||
+						p.goal == "随身物品限制回记录点，等待安全撤离" {
+						t.Errorf("quest-item retreat stalled on the Danna ridge: floor=%d (%d,%d) goal=%q", e.floor, e.x, e.y, p.goal)
+					}
+					return
+				}
 				if !visited || e.floor != route.village || p.resident.returning ||
 					e.char.HP == 20 || e.char.Gold >= 2000 ||
 					e.inv[data.EquipSlots] != questItem || !e.eventNow(31) {
-					t.Errorf("retreat did not finish through the local clinic: floor=%d hp=%d paid=%d goal=%q", e.floor, e.char.HP, 2000-e.char.Gold, p.goal)
+					t.Errorf("retreat did not finish through the local clinic: floor=%d (%d,%d) hp=%d paid=%d goal=%q", e.floor, e.x, e.y, e.char.HP, 2000-e.char.Gold, p.goal)
 				}
 			})
 			if w.Panics() != 0 {
