@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"sa/server/internal/activities"
@@ -52,6 +53,56 @@ type residentAssistWorkflow struct {
 	approachPlan, approachPhase string
 }
 
+type residentAssistWorkflowCheckpoint struct {
+	Legs          []learnedActivityLeg    `json:",omitempty"`
+	Initial       []learnedWorkflowTravel `json:",omitempty"`
+	NextTask      string                  `json:",omitempty"`
+	NextPhase     string                  `json:",omitempty"`
+	NextTravel    bool                    `json:",omitempty"`
+	Approach      []learnedWorkflowTravel `json:",omitempty"`
+	ApproachPlan  string                  `json:",omitempty"`
+	ApproachPhase string                  `json:",omitempty"`
+}
+
+func (witness residentAssistWorkflow) checkpoint() *residentAssistWorkflowCheckpoint {
+	if len(witness.legs) == 0 && len(witness.approach) == 0 {
+		return nil
+	}
+	return &residentAssistWorkflowCheckpoint{
+		Legs: slices.Clone(witness.legs), Initial: slices.Clone(witness.initial),
+		NextTask: witness.nextTask, NextPhase: witness.nextPhase, NextTravel: witness.nextTravel,
+		Approach: slices.Clone(witness.approach), ApproachPlan: witness.approachPlan, ApproachPhase: witness.approachPhase,
+	}
+}
+
+func (w *World) restoreResidentAssistWorkflow(checkpoint *residentAssistWorkflowCheckpoint) residentAssistWorkflow {
+	var witness residentAssistWorkflow
+	if checkpoint == nil {
+		return witness
+	}
+	if len(checkpoint.Legs) > 0 {
+		if len(checkpoint.Legs) >= learnedWorkflowLegLimit || checkpoint.NextTask == "" || checkpoint.NextPhase == "" ||
+			!w.validLearnedWorkflowLegs(checkpoint.Legs) {
+			return witness
+		}
+		first := checkpoint.Legs[0]
+		plan, ok := playerAssistPlan(playerQuestPrefix + first.Action.Plan)
+		if !ok || !w.validWorkflowApproach(plan, first.Action, checkpoint.Initial, first.start()) {
+			return witness
+		}
+		witness.legs, witness.initial = checkpoint.Legs, checkpoint.Initial
+		witness.nextTask, witness.nextPhase, witness.nextTravel = checkpoint.NextTask, checkpoint.NextPhase, checkpoint.NextTravel
+	}
+	if n := len(checkpoint.Approach); n > 0 {
+		plan, ok := playerAssistPlan(playerQuestPrefix + checkpoint.ApproachPlan)
+		action := learnedAssistActivity{Plan: checkpoint.ApproachPlan, Phase: checkpoint.ApproachPhase}
+		if ok && w.validWorkflowApproach(plan, action, checkpoint.Approach, checkpoint.Approach[n-1].Landing) {
+			witness.approach, witness.approachPlan, witness.approachPhase = checkpoint.Approach, checkpoint.ApproachPlan, checkpoint.ApproachPhase
+		}
+	}
+	return witness
+}
+
 func workflowSource(legs []learnedActivityLeg) string {
 	return "quest-workflow:" + legs[0].Action.Plan
 }
@@ -76,8 +127,15 @@ func (route learnedAssistRoute) workflowSteps() int {
 }
 
 func (w *World) validLearnedWorkflow(legs []learnedActivityLeg) bool {
-	if len(legs) < 2 || len(legs) > learnedWorkflowLegLimit || !legs[0].canStartWorkflow() ||
+	if len(legs) < 2 || len(legs) > learnedWorkflowLegLimit ||
 		legs[len(legs)-1].Action.Phase != "submit" || legs[len(legs)-1].GuardArrival != nil || legs[len(legs)-1].GateArrival != nil {
+		return false
+	}
+	return w.validLearnedWorkflowLegs(legs)
+}
+
+func (w *World) validLearnedWorkflowLegs(legs []learnedActivityLeg) bool {
+	if !legs[0].canStartWorkflow() {
 		return false
 	}
 	actions := make(map[learnedAssistActivity]bool, len(legs))
@@ -157,6 +215,7 @@ func (w *World) observeResidentLearnedWorkflow(e *entity, plan activities.Plan, 
 		leg.Travel = pending
 	}
 	witness.legs = append(witness.legs, leg)
+	defer w.saveAIActor(e)
 	if w.nativeActivityComplete(e, plan) {
 		legs, approach := witness.legs, witness.initial
 		*witness = residentAssistWorkflow{}
