@@ -99,6 +99,7 @@ type aiActorSave struct {
 	BehaviorScore      *residentBehaviorScore              `json:"aiBehaviorScore,omitempty"`
 	Livelihood         *residentLivelihood                 `json:"aiLivelihood,omitempty"`
 	ScriptExperience   map[string]residentScriptExperience `json:"aiScriptExperience,omitempty"`
+	AssistWorkflow     *residentAssistWorkflowCheckpoint   `json:"aiAssistWorkflow,omitempty"`
 	NativeRouteFees    map[string]time.Time                `json:"aiNativeRouteFees,omitempty"`
 	NextBackupStorage  time.Time                           `json:"aiNextBackupStorage,omitzero"`
 	DeferredHunt       *residentDeferredHunt               `json:"aiDeferredHunt,omitempty"`
@@ -324,6 +325,7 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 				p.resident.freightRoadSeconds = state.FreightRoadSeconds
 				p.resident.livelihood = state.Livelihood
 				p.resident.scriptExperience = state.ScriptExperience
+				p.resident.assistWorkflow = w.restoreResidentAssistWorkflow(state.AssistWorkflow)
 				p.resident.nativeRouteFees = state.NativeRouteFees
 				p.resident.nextBackupStorage = state.NextBackupStorage
 				p.resident.deferredHunt = state.DeferredHunt
@@ -538,6 +540,7 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 		state.TrainingPoints = p.resident.training.points
 		state.BehaviorScore = p.resident.behaviorScore
 		state.ScriptExperience = maps.Clone(p.resident.scriptExperience)
+		state.AssistWorkflow = p.resident.assistWorkflow.checkpoint()
 		state.NativeRouteFees = maps.Clone(p.resident.nativeRouteFees)
 		state.NextBackupStorage = p.resident.nextBackupStorage
 		if note := p.resident.deferredHunt; note != nil && w.now().Before(note.Until) {
