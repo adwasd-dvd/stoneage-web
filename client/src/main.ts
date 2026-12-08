@@ -949,6 +949,7 @@ function frame(now: number) {
   ui.begin();
   if (!(screen instanceof FieldScreen) && !battle) updatePalette(now, 0); // 登录画面固定用 0 号调色板（PaletteChange(DEF_PAL)）
   try {
+    if (!modal && keyPressed.has("Escape") && battle?.stopStayEncounter()) keyPressed.delete("Escape");
     screen.frame(now);
     if (battle?.quick) battle.quickFrame(now); // 快速战斗：画面还是地图，战斗在背后一口气打完
   } catch (e) {

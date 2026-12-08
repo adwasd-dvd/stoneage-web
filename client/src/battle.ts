@@ -1276,14 +1276,18 @@ export class BattleScreen {
     ui.box(400 - 90, 40, 400 + 90, 62, "rgba(0,0,0,0.6)", true);
     ui.texts.push({ x: 400, y: 44, text: label, color: FONT.YELLOW, align: "center" });
   }
+  stopStayEncounter(): boolean {
+    if (!this.stayEncounter) return false;
+    this.stayEncounter = false;
+    this.host.stopStayEncounter();
+    return true;
+  }
+
   private drawStopStayEncounter() {
     if (!this.stayEncounter) return;
     const ui = this.host.ui;
-    ui.box(582, 34, 682, 58, "rgba(0,0,0,0.7)", true);
-    if (ui.textButton(592, 38, "停止遇敌", FONT.YELLOW, "battle-stop-stay")) {
-      this.stayEncounter = false;
-      this.host.stopStayEncounter();
-    }
+    ui.box(582, 34, 706, 58, "rgba(0,0,0,0.7)", true);
+    if (ui.textButton(592, 38, "停止遇敌 (Esc)", FONT.YELLOW, "battle-stop-stay")) this.stopStayEncounter();
   }
 
   private quickAt = 0; // 快速战斗开始画的时刻
