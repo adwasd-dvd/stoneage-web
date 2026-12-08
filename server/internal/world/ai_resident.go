@@ -309,12 +309,16 @@ func (w *World) stepAIResident(e *entity) {
 	if w.aiActors.adaptiveTraining && w.stepResidentCommittedAbuPractice(e) {
 		return
 	}
-	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && (w.prepareResidentGuardianSlot(e) || w.approachResidentFirstRebirth(e)) {
+	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && (w.prepareResidentGuardianSlot(e) || w.approachResidentRebirth(e)) {
 		return
 	}
 	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && e.char.Level >= 90 &&
-		e.char.Trans == 0 && !(e.eventDone(40) && e.eventDone(39) && e.eventDone(46) && e.eventDone(42)) && r.script == nil && e.party == nil &&
+		(e.char.Trans == 0 || e.char.Trans > 0 && e.char.Trans < len(transGuardians) && e.char.Level >= 100) && !(e.eventDone(40) && e.eventDone(39) && e.eventDone(46) && e.eventDone(42)) && r.script == nil && e.party == nil &&
 		!residentHasFreight(e) {
+		if e.char.Trans > 0 && (e.floor == 7402 || residentKutaiTrainingFloor(e.floor)) && !e.busy() && !r.returning &&
+			w.residentQuestRecordInVillage(e) && w.returnHome(e) {
+			return
+		}
 		quest, event := "shinku-cave", 40
 		if e.eventDone(40) && e.eventDone(39) && e.eventDone(46) {
 			quest, event = "genou-cave", 42
@@ -326,7 +330,20 @@ func (w *World) stepAIResident(e *entity) {
 		// Both cave trips land in Kikaka. Keep the chosen quest through its
 		// first native conversation instead of bidding for unrelated travel.
 		if e.floor == 3400 && quest == "hekisei-cave" && !e.eventNow(event) &&
+			!r.returning && !e.busy() && w.pursueResidentActivity(e, quest) {
+			return
+		}
+		if quest == "shinku-cave" && e.eventNow(event) && (e.floor == 3300 || e.floor == 30502) &&
 			!r.returning && !e.busy() && w.runResidentScoredAction(e, residentBid{Goal: "quest", Quest: quest}) {
+			return
+		}
+		if quest == "genou-cave" && e.eventNow(42) && e.floor >= 11201 && e.floor <= 11215 &&
+			!r.returning && !e.busy() && w.now().Before(r.nextPetQuest) {
+			p.nextStep = r.nextPetQuest
+			return
+		}
+		if quest == "genou-cave" && e.eventNow(42) && (e.floor == 1400 || e.floor == fishingOutskirts || e.floor >= 11201 && e.floor <= 11215) &&
+			!r.returning && !e.busy() && w.pursueResidentActivity(e, quest) {
 			return
 		}
 		if quest == "genou-cave" && (e.eventNow(41) || e.floor == 1400) &&
@@ -334,7 +351,7 @@ func (w *World) stepAIResident(e *entity) {
 			return
 		}
 		if quest == "hekisei-cave" && e.floor == 5000 && e.eventNow(event) &&
-			!w.hasItem(e, 2768) && !w.hasItem(e, 2769) && !r.returning && !e.busy() &&
+			!w.hasItem(e, 2767) && !w.hasItem(e, 2769) && !r.returning && !e.busy() &&
 			w.runResidentScoredAction(e, residentBid{Goal: "quest", Quest: quest}) {
 			return
 		}
@@ -347,7 +364,7 @@ func (w *World) stepAIResident(e *entity) {
 		if e.floor == fishingVillage && w.pursueResidentActivity(e, quest) {
 			return
 		}
-		if e.floor == fishingOutskirts && (!e.eventNow(event) || quest == "hekisei-cave") && !r.returning && !e.busy() {
+		if e.floor == fishingOutskirts && (!e.eventNow(event) || quest == "hekisei-cave" || quest == "genou-cave") && !r.returning && !e.busy() {
 			door := r.circuit.returnVillage[r.doorOffset]
 			if max(abs(e.x-door.x), abs(e.y-door.y)) <= 8 &&
 				w.walkPublicResidentExitWithin(e, door, "回渔村准备转生前置任务", 16) {
