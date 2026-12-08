@@ -997,6 +997,17 @@ func (w *World) endMember(e *entity, win int) string {
 				}
 			}
 		}
+		if trial, area := r.training.fordePractice, ft.room.practiceArea; trial != nil && !trial.walkingBack &&
+			ft.room.npc == nil && area != nil && area.Floor == trial.door.exitFloor && area.Index == trial.encounter {
+			trial.battles++
+			trial.xp += res.Exp
+			trial.unsafe = dead || res.Result != "win" || loss.PetDowns > 0
+			for _, pet := range res.Pets {
+				if pet.Slot == ft.pet {
+					trial.petXP += pet.Exp
+				}
+			}
+		}
 		if area := ft.room.practiceArea; e.aiActor.goal == residentAbuPetPracticeGoal && area != nil &&
 			(area.Index == 72 || area.Index == 78) {
 			for _, pet := range res.Pets {

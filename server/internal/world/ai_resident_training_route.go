@@ -538,6 +538,9 @@ func (w *World) seekResidentTraining(e *entity) bool {
 			wider = residentStallAttempt{"扩大同图搜索", "140 步内仍找不到可达且符合战力与经验要求的遇敌点"}
 		}
 	}
+	if nearby.floor == 0 && !canTravel && w.startResidentFordePractice(e) {
+		return true
+	}
 	if nearby.floor == 0 {
 		t.noPracticeFloor, t.noPracticeAt = e.floor, aiWaypoint{x: e.x, y: e.y}
 		t.noPracticeUntil = now.Add(2 * time.Minute)
