@@ -28,15 +28,15 @@ func TestDerive(t *testing.T) {
 func TestAttrAdjust(t *testing.T) {
 	none := [4]int{}
 	// 无属性打无属性：AJ_SAME，伤害不变
-	if got := attrAdjust(none, none, 100); got != 100 {
+	if got := attrAdjustN(none, 100, none, 100, 100); got != 100 {
 		t.Fatalf("无打无应为 100，得 %d", got)
 	}
 	// 纯火打纯风：1.5 倍；纯火打纯水：0.6 倍
 	fire, wind, water := [4]int{0, 0, 100, 0}, [4]int{0, 0, 0, 100}, [4]int{0, 100, 0, 0}
-	if got := attrAdjust(fire, wind, 100); got != 150 {
+	if got := attrAdjustN(fire, 0, wind, 0, 100); got != 150 {
 		t.Fatalf("火打风应为 150，得 %d", got)
 	}
-	if got := attrAdjust(fire, water, 100); got != 60 {
+	if got := attrAdjustN(fire, 0, water, 0, 100); got != 60 {
 		t.Fatalf("火打水应为 60，得 %d", got)
 	}
 }
