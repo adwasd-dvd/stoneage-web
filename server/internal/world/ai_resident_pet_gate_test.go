@@ -74,7 +74,8 @@ func TestResidentTreatsInjuredLowLevelPetWhenHealingOpensARoute(t *testing.T) {
 		e.char.Level, e.char.Charm, e.char.Gold, e.char.HP = 61, 100, 200000, -1
 		e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 300, 300, 300, 120
 		pet := w.petAt(e, e.pets.Battle)
-		pet.Level, pet.VariableAI = 18, 10000
+		// Well below 75% of the character, still fit for Giiru's monsters.
+		pet.Level, pet.VariableAI = 40, 10000
 		pet.HP = w.petMaxHP(pet) / 3
 		now := w.now()
 		r.training.noPracticeFloor, r.training.noPracticeAt = e.floor, aiWaypoint{x: e.x, y: e.y}

@@ -24,6 +24,61 @@ func (w *World) residentTrainingAreaFits(e *entity, area *data.EncountArea) bool
 	return w.fixedResidentLeveling(e) && w.residentTrainingAreaFitsWithin(e, area, 20, 1)
 }
 
+// residentPetMonsterGap is how far the usual monsters of an encounter area may
+// be above the battle pet's level. It is the same headroom the character
+// estimate above allows over the character's own level (Lv+18), applied to the
+// pet against the monsters it will fight, not to the character's level (#523).
+const residentPetMonsterGap = 18
+
+// residentPetFitsArea judges a battle pet against the area's actual monsters,
+// weighted like the character estimate: most encounter groups must have most
+// of their usual monster levels within the pet's headroom. A Lv5 pet is fine
+// against Lv8 monsters and unfit against Lv70 ones, whatever the character's
+// level; a low pet carried by a strong character in a pet-matched area is the
+// normal way to raise it.
+func (w *World) residentPetFitsArea(e *entity, pet *Pet, area *data.EncountArea) bool {
+	if pet == nil || area == nil || area.ProbMax <= 0 || w.game.Battle == nil {
+		return true
+	}
+	bd := w.game.Battle
+	groups, fitGroups := 0, 0
+	for i, gid := range area.Groups {
+		group := bd.Groups[gid]
+		weight := area.GroupProbs[i]
+		if group == nil || weight <= 0 || group.AppearItem > 0 && !w.hasItem(e, group.AppearItem) ||
+			group.HideItem > 0 && w.hasItem(e, group.HideItem) {
+			continue
+		}
+		total, fit := 0, 0
+		for j, id := range group.Enemies {
+			enemy := bd.Enemies[id]
+			if enemy == nil || group.Probs[j] <= 0 {
+				continue
+			}
+			total += group.Probs[j]
+			if (enemy.LvMin+enemy.LvMax)/2 <= pet.Level+residentPetMonsterGap {
+				fit += group.Probs[j]
+			}
+		}
+		if total > 0 {
+			groups += weight
+			if fit*2 >= total {
+				fitGroups += weight
+			}
+		}
+	}
+	return groups == 0 || fitGroups*2 >= groups
+}
+
+// residentBattlePetFitsArea applies residentPetFitsArea to the current battle
+// pet. A resident without a usable battle pet is judged on the character alone.
+func (w *World) residentBattlePetFitsArea(e *entity, area *data.EncountArea) bool {
+	if !w.residentBattlePetAvailable(e, e.pets.Battle) {
+		return true
+	}
+	return w.residentPetFitsArea(e, w.petAt(e, e.pets.Battle), area)
+}
+
 func (w *World) residentTrainingAreaFitsStandard(e *entity, area *data.EncountArea) bool {
 	return w.residentTrainingAreaFitsWithin(e, area, 12, 50)
 }

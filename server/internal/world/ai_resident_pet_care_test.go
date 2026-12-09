@@ -909,8 +909,13 @@ func TestResidentRoutePetGateHasNoBuiltInLevelFloor(t *testing.T) {
 		e := w.placeAIActor(p, fishingOutskirts, 10, 10)
 		e.char.Level, e.char.Charm = 61, 100
 		pet := w.petAt(e, e.pets.Battle)
-		pet.Level, pet.VariableAI = 18, 10000
 		route := residentNativeRouteByID("jaruga-namida-training")
+		// Far below 75% of the character, but fit for the route's monsters.
+		area := w.residentRouteArea(route)
+		pet.Level, pet.VariableAI = max(1, usualMonsterLevel(w, area)-residentPetMonsterGap+2), 10000
+		if pet.Level*100 >= e.char.Level*75 {
+			t.Fatalf("scenario: pet Lv%d should be well below the character Lv%d", pet.Level, e.char.Level)
+		}
 		if route == nil || route.MinPetLevelPercent != 0 {
 			t.Error("expected Namida route data without a pet level requirement")
 			return

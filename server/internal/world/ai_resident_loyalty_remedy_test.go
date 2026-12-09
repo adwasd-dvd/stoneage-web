@@ -64,10 +64,6 @@ func TestResidentSwapsInLoyalPetForRouteAndRecordsRemedy(t *testing.T) {
 		if got := w.residentRoutePetSlot(e, route); got >= 0 {
 			t.Errorf("a far weaker loyal pet should not be swapped in for the route, got slot %d", got)
 		}
-		if !w.residentSeaPetRouteReady(e, slot) || w.residentSeaPetRouteReady(e, mainSlot) {
-			t.Fatalf("scenario: only the weak pet should meet the sea loyalty (main %d, weak %d)",
-				w.petLoyalty(e, pet), w.petLoyalty(e, &weak))
-		}
 		if got := w.residentSeaPetSlot(e); got == slot {
 			t.Error("a far weaker loyal pet should not be swapped in for the sea either")
 		}
@@ -211,8 +207,7 @@ func TestResidentKeepsSeaDeparturePetUntilTheSeaRoute(t *testing.T) {
 	})
 }
 
-// The reef declares its own pet level requirement (90% of the resident's
-// level). A pet short of it is remedied, by a practice stint toward the reef
+// The reef's monsters set what pet it needs. A pet too low for them is remedied, by a practice stint toward the reef
 // or by a route the pet does meet, and the resident does not just wait (#523).
 func TestResidentRemediesReefPetLevelShortfall(t *testing.T) {
 	w, _, _ := setup(t)
@@ -232,10 +227,10 @@ func TestResidentRemediesReefPetLevelShortfall(t *testing.T) {
 		e.char.Level, e.char.HP, e.char.Charm, e.char.Gold = 53, -1, 100, 3000
 		e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 200, 200, 200, 80
 		reef := residentNativeRouteByID("jaruga-namida-reef-training")
-		if reef == nil || reef.MinPetLevelPercent != 90 {
-			t.Fatalf("the reef should declare its 90%% pet level requirement: %+v", reef)
+		if reef == nil || reef.MinPetLevelPercent != 0 {
+			t.Fatal("the reef should judge the pet against its monsters, not the character's level")
 		}
-		need := (e.char.Level*reef.MinPetLevelPercent + 99) / 100
+		need := usualMonsterLevel(w, w.residentRouteArea(reef)) - residentPetMonsterGap
 		pet := w.petAt(e, e.pets.Battle)
 		pet.Level, pet.VariableAI = need-2, 10000
 		pet.Vital, pet.Str, pet.Tgh, pet.Dex = 8500, 8500, 8500, 6000
@@ -244,7 +239,7 @@ func TestResidentRemediesReefPetLevelShortfall(t *testing.T) {
 			UnsafeUntil: now.Add(time.Hour), UnsafeLevel: e.char.Level, UnsafeParty: 1,
 		}}
 		if w.residentRoutePetReady(e, reef, e.pets.Battle) {
-			t.Fatal("scenario: the pet should be short of the reef's level requirement")
+			t.Fatal("scenario: the pet should be too low for the reef's monsters")
 		}
 		door := r.circuit.returnVillage[r.doorOffset]
 		probe := *e
@@ -253,7 +248,7 @@ func TestResidentRemediesReefPetLevelShortfall(t *testing.T) {
 		plan := w.residentAbuPetPractice(e)
 		switch {
 		case ready && d.script != nil && d.script.ID == reef.ID:
-			t.Fatal("a pet short of the reef's own level requirement must not be taken to the reef")
+			t.Fatal("a pet too low for the reef's monsters must not be taken to the reef")
 		case ready && d.script != nil:
 			// A route the pet meets: the resident trains there instead of waiting.
 			if !w.residentRoutePetReady(&probe, d.script, probe.pets.Battle) && residentRouteNeedsPet(d.script) {

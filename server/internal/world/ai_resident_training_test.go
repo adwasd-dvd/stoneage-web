@@ -821,8 +821,12 @@ func TestResidentKeepsProductiveAbuFallback(t *testing.T) {
 		if w.residentDungeonTrainingFits(e, &residentDungeons[1]) {
 			t.Error("a safe route should not keep the resident fighting one-XP mobs")
 		}
-		pet.VariableAI = 10000
+		pet.VariableAI, pet.Level = 10000, 40
+		pet.HP = w.petMaxHP(pet)
 		e.char.Level = 48
+		if !w.residentReadyForSea(e) {
+			t.Fatal("scenario: a loyal Lv40 pet should open the sea")
+		}
 		if w.residentDungeonTrainingFits(e, &residentDungeons[1]) {
 			t.Error("Abu should give way once the sea route opens")
 		}

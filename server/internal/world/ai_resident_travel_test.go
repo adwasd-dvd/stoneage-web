@@ -1041,8 +1041,10 @@ func TestResidentCanReachNamidaReefAfterAdultRiteWithoutPass(t *testing.T) {
 		pet := w.petAt(e, e.pets.Battle)
 		pet.Level, pet.VariableAI = 48, 10000
 		pet.HP = w.petMaxHP(pet)
+		pet.Level = 30
+		pet.HP = w.petMaxHP(pet)
 		if d, ok := w.residentNativeTrainingDestination(e); ok && d.script.ID == "jaruga-namida-reef-training" {
-			t.Error("a lower-level pet should not qualify for the reef expedition")
+			t.Error("a pet far below the reef's monsters should not qualify for the reef expedition")
 		}
 		pet.Level = 58
 		pet.HP = w.petMaxHP(pet)

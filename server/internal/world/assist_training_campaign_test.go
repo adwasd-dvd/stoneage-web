@@ -395,6 +395,10 @@ func TestResidentSharedTrainingStopKeepsNativeDestinationRequirements(t *testing
 			t.Fatal("NPC access bypassed the resident route level")
 		}
 		e.char.Level = 56
+		// The reef's monsters are far above a Lv20 pet (#523: pets are judged
+		// against the destination monsters, not the character's level).
+		pet.Level = 20
+		pet.HP = w.petMaxHP(pet)
 		if _, ok := w.residentTrainingFallbackLanding(e, stop); ok {
 			t.Fatal("NPC access bypassed the route's battle pet requirement")
 		}

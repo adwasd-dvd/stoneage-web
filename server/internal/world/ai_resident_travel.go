@@ -830,7 +830,17 @@ func (w *World) residentRoutePetReady(e *entity, route *activities.NativeRoute, 
 
 func (w *World) residentRoutePetQualified(e *entity, route *activities.NativeRoute, pet *Pet) bool {
 	return pet.CommissionID == 0 && pet.Level*100 >= e.char.Level*route.MinPetLevelPercent &&
-		w.petLoyalty(e, pet) >= max(residentSafeBattleLoyalty, route.MinPetLoyalty)
+		w.petLoyalty(e, pet) >= max(residentSafeBattleLoyalty, route.MinPetLoyalty) &&
+		w.residentPetFitsArea(e, pet, w.residentRouteArea(route))
+}
+
+// residentRouteArea is the encounter area a native route trains in.
+func (w *World) residentRouteArea(route *activities.NativeRoute) *data.EncountArea {
+	if route == nil || w.game.Battle == nil {
+		return nil
+	}
+	d := route.Destination
+	return w.game.Battle.AreaAt(d.Floor, d.At[0], d.At[1])
 }
 
 func (w *World) residentRoutePetSlot(e *entity, route *activities.NativeRoute) int {
@@ -1528,11 +1538,15 @@ func (w *World) residentSeaPetRouteReady(e *entity, slot int) bool {
 }
 
 func (w *World) residentSeaPetReady(e *entity, pet *Pet) bool {
-	return pet != nil && !pet.Away &&
-		pet.HP*4 >= w.petMaxHP(pet)*3 && w.petLoyalty(e, pet) >= residentSeaMinPetLoyalty
+	if pet == nil || pet.Away || pet.HP*4 < w.petMaxHP(pet)*3 || w.petLoyalty(e, pet) < residentSeaMinPetLoyalty {
+		return false
+	}
+	sea := &residentDungeons[2]
+	return w.game.Battle == nil || w.residentPetFitsArea(e, pet, w.game.Battle.AreaAt(sea.floor, sea.hunt.x, sea.hunt.y))
 }
 
-// Pet level is not a sea gate (#530), but loyalty is: replay showed disloyal
+// Pet level relative to the character is not a sea gate (#530); the pet is
+// judged against the sea cave monsters instead. Loyalty is a gate: replay showed disloyal
 // pets disobey, go down and lose more loyalty on the way (#523 run 2).
 const residentSeaMinPetLoyalty = 50
 
