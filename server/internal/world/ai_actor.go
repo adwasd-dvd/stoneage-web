@@ -81,6 +81,8 @@ type aiActorRoster struct {
 	eliminationHours                                      []int
 	waitCap                                               residentWaitCapPolicy
 	waitEscalations                                       ResidentWaitEscalations
+	fusion                                                ResidentFusionMetrics // #584, aggregate only
+	warpTiles                                             map[[2]int][]aiWaypoint
 }
 
 // EnableAIResidentExpeditions lets the regular world loop use proven training routes.
@@ -115,6 +117,7 @@ type aiActorSave struct {
 	NativeRouteFees    map[string]time.Time                `json:"aiNativeRouteFees,omitempty"`
 	NextBackupStorage  time.Time                           `json:"aiNextBackupStorage,omitzero"`
 	DeferredHunt       *residentDeferredHunt               `json:"aiDeferredHunt,omitempty"`
+	Fusion             *residentFusionPlan                 `json:"aiFusion,omitempty"`
 	CraftExperience    map[string]residentCraftExperience  `json:"aiCraftExperience,omitempty"`
 	RestorePetHealth   bool                                `json:"aiRestorePetHealth,omitempty"`
 	TrainingPoints     float64                             `json:"aiTrainingPoints,omitempty"`
@@ -355,6 +358,9 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 				p.resident.nativeRouteFees = state.NativeRouteFees
 				p.resident.nextBackupStorage = state.NextBackupStorage
 				p.resident.deferredHunt = state.DeferredHunt
+				if state.Fusion != nil {
+					p.resident.fusion = *state.Fusion
+				}
 				p.resident.craftExperience = state.CraftExperience
 				p.resident.training.known = state.PracticeSpots
 				for area, sample := range state.PracticeSpots {
@@ -581,6 +587,7 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 		if note := p.resident.deferredHunt; note != nil && w.now().Before(note.Until) {
 			state.DeferredHunt = note
 		}
+		state.Fusion = p.resident.fusion.saved(w.now())
 		state.CraftExperience = maps.Clone(p.resident.craftExperience)
 		if p.resident.livelihood != nil {
 			livelihood := *p.resident.livelihood
@@ -657,6 +664,9 @@ func (w *World) placeAIActor(p *aiActorProfile, floor, x, y int) *entity {
 		stepTokens: StepBurst}
 	if p.resident != nil {
 		e.fs |= fsCard
+	}
+	for _, pet := range e.pets.Pets {
+		w.resetEggTimer(pet) // 和玩家上线一样：离线（含居民暂停）的时间不算喂食计时（#584）
 	}
 	e.sprite = w.equipSprite(e)
 	if e.char.MP < 0 {

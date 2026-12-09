@@ -137,6 +137,8 @@ type aiResident struct {
 	lastScript                                   string
 	lastScriptUntil                              time.Time
 	activityDetour                               residentActivityDetour
+	fusion                                       residentFusionPlan
+	fusionTrip                                   *residentFusionTrip
 	lastMoved, lastXPAt                          time.Time
 	lastBattleXP                                 int
 }
@@ -261,6 +263,11 @@ func (w *World) startAIResident(p *aiActorProfile) {
 func (w *World) stepAIResident(e *entity) {
 	p, r := e.aiActor, e.aiActor.resident
 	if e.assistTask != nil {
+		return
+	}
+	// Feeding the fusion egg comes first, mid-activity too: it is one item
+	// use and the 2.5-hour penalty does not wait (#584).
+	if w.feedResidentEgg(e) {
 		return
 	}
 	if r.clinicVisited && w.walkResidentDannaClinicExit(e) {
@@ -515,6 +522,9 @@ func (w *World) stepAIResident(e *entity) {
 			return
 		}
 		if w.tryResidentCaptureOpportunity(e) {
+			return
+		}
+		if w.stepResidentFusion(e) {
 			return
 		}
 		if (r.nativeRouteID != "" || r.trainingRoute != nil) &&
@@ -859,6 +869,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			return w.stepResidentScript(e)
 		}
 	case "pet":
+		if bid.Script == residentFusionScript.ID {
+			return w.startResidentFusion(e, bid.Reason)
+		}
 		if (w.residentAbuPetPractice(e).target > 0 || w.residentCanRecruitBackup(e)) && w.travelAIResident(e) {
 			return true
 		}
