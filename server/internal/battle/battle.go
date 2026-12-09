@@ -652,8 +652,13 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 		f.professionChaos = c.Kind == Profession && c.ProfessionSkill != nil && c.ProfessionSkill.ID == 42
 	}
 	// 行动顺序：(速度 + 20) − RAND(0, 10%)，大的先动
+	// Draw the rolls in slot order so that a seeded battle replays exactly.
 	var order []turnAction
-	for i, c := range all {
+	for i := range b.F {
+		c, ok := all[i]
+		if !ok {
+			continue
+		}
 		w := b.F[i].rideQuick() + 20
 		penaltyMin, penaltyMax := 0.0, w*0.1
 		if c.Kind == Profession && c.ProfessionSkill != nil {
