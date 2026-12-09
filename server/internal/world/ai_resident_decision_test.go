@@ -807,3 +807,51 @@ func TestResidentDecisionStaysOutWhileTheResidentHasAPlan(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentDecisionDropsTheQuestionWhenAnAssistIntervenes(t *testing.T) {
+	w, _, _ := setup(t)
+	model := heldDecisionModel{`{"goal":"pet_train","reason":"旧回复"}`, make(chan struct{}, 1), make(chan struct{})}
+	var e *entity
+	var now time.Time
+	runs := map[string]int{}
+	w.Do(func() {
+		var clock *time.Time
+		e, clock, _ = decisionResident(t, w, "")
+		w.UseAIActorBrain(NewAIDialogue(model, 300, "", "").NewActorBrain())
+		w.stepResidentWaitCap(e)
+		*clock = clock.Add(residentWaitRemedyAfter)
+		now = *clock
+		w.now = func() time.Time { return now }
+		w.decideResidentTraining(e, &e.aiActor.resident.waitCap, now, testDiagnosis(), testOptions(100, 95, runs), -1)
+	})
+	<-model.requests
+	w.Do(func() {
+		if p := e.aiActor.resident.decision.pending; p == nil || !p.asked {
+			t.Fatal("the question should be in flight")
+		}
+		// An assist starts; the resident loop still reaches the wait cap,
+		// which steps aside for it.
+		e.assistTask = &playerAssistTask{}
+		if w.stepResidentWaitCap(e) {
+			t.Fatal("the wait cap must step aside during an assist")
+		}
+		now = now.Add(5 * time.Second)
+	})
+	// The reply arrives on time, while the assist runs.
+	close(model.release)
+	waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
+	w.Do(func() {
+		r := e.aiActor.resident
+		if p := r.decision.pending; p != nil {
+			t.Fatalf("the question should have been dropped for the assist: %+v", p)
+		}
+		// The assist ends within the same wait episode.
+		e.assistTask = nil
+		now = now.Add(time.Minute)
+		w.stepResidentWaitCap(e)
+		w.stepResidentWaitCap(e)
+		if runs[residentOptionPetTrain] != 0 || w.aiActors.decisions.Model != 0 {
+			t.Fatalf("the reply to a dropped question must not run after the assist: %v %+v", runs, w.aiActors.decisions)
+		}
+	})
+}

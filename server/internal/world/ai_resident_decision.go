@@ -765,6 +765,15 @@ func (w *World) residentDecisionHasPlan(e *entity) bool {
 		r.practicePet != nil || r.abuPracticePet != nil
 }
 
+// dropResidentDecisionQuestion discards a question still out to the model,
+// so its reply cannot run after the resident turned to something else, such
+// as an assist task. The reply is ignored when it arrives.
+func (w *World) dropResidentDecisionQuestion(e *entity) {
+	if e.aiActor != nil && e.aiActor.resident != nil {
+		e.aiActor.resident.decision.pending = nil
+	}
+}
+
 // stepResidentTrainingDecision runs the decision point inside the wait-cap
 // ladder. handled reports that the decision point owns this step of the
 // ladder; acted that it used the resident's step.
@@ -777,7 +786,7 @@ func (w *World) stepResidentTrainingDecision(e *entity, c *residentWaitCap, now 
 		// The resident is already doing something: the decision point only
 		// helps a resident that is idle in the wait. A question still out to
 		// the model is dropped; its reply would be stale.
-		dp.pending = nil
+		w.dropResidentDecisionQuestion(e)
 		return false, false
 	}
 	if !dp.episode.Equal(c.since) {
