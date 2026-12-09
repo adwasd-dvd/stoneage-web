@@ -2,6 +2,7 @@ package world
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -135,5 +136,108 @@ func TestResidentHeroEntryDoesNotOfferOutskirtsWalkDuringTraining(t *testing.T) 
 	})
 	if w.Panics() != 0 {
 		t.Error("outskirts training probe panicked")
+	}
+}
+
+func TestResidentHeroEntryHomeReturn(t *testing.T) {
+	for _, expire := range []bool{false, true} {
+		name := "resume"
+		if expire {
+			name = "expire"
+		}
+		t.Run(name, func(t *testing.T) {
+			w, _, game := trainingCampaignTestWorld(t)
+			w.Do(func() {
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Error(err)
+					return
+				}
+				w.EnableAIResidentExpeditions()
+				w.EnableFixedResidentLevelingCampaign()
+				w.RecordAIHistory = true
+				w.Rules.EncounterRate = 0
+
+				profile := w.aiActors.profiles[aiCompanionProfiles]
+				profile.key = "ai-player:v1:1:reef"
+				r := profile.resident
+				r.circuit = w.fishingResidentCircuit()
+				e := w.placeAIActor(profile, fishingVillage, 54, 92)
+				e.char.Level, e.char.Trans, e.char.HP, e.char.Gold = 97, 3, -1, 2000
+				pet := w.petAt(e, e.pets.Battle)
+				pet.Level, pet.VariableAI = 95, 10000
+				pet.HP = w.petMaxHP(pet)
+				e.setEventDone(4)
+				e.setEventNow(28)
+				shell, paper := w.newItem(game.Items[2414]), w.newItem(game.Items[2507])
+				e.inv[data.EquipSlots], e.inv[data.EquipSlots+1] = shell, paper
+
+				now, clock := w.now(), w.now
+				defer func() { w.now = clock }()
+				w.now = func() time.Time { return now }
+				if !w.startResidentActivityScript(e, &residentHeroIslandEntryScript, "hero-island-entry") {
+					t.Error("the native Hero Island task did not start")
+					return
+				}
+				run := r.script
+				r.intent = residentIntent{Goal: "quest", Until: run.expires}
+				r.returning = true // Request a normal resident return. The scheduler drives every move.
+
+				floors := []int{e.floor}
+				tick := func() {
+					now = now.Add(time.Second)
+					e.stepTokens = 2
+					w.tickAIActors()
+					if e.floor != floors[len(floors)-1] {
+						floors = append(floors, e.floor)
+					}
+				}
+				for range 300 {
+					if r.script != run || e.floor == r.circuit.homeFloor {
+						break
+					}
+					tick()
+				}
+				if e.floor != r.circuit.homeFloor || r.script != run || !run.heroEntryResupplying {
+					t.Errorf("scheduled return failed: floors %v, goal %q", floors, profile.goal)
+					return
+				}
+				if expire {
+					now = run.expires
+					tick()
+					if r.script != nil || e.floor != r.circuit.homeFloor || !r.returning ||
+						!slices.ContainsFunc(profile.history, func(event aiActorMilestone) bool {
+							return event.Kind == "脚本暂停" && strings.Contains(event.Text, "本次脚本时段结束")
+						}) {
+						t.Errorf("deadline at home did not release the script to the return scheduler: floors %v, goal %q", floors, profile.goal)
+						return
+					}
+					for range 120 {
+						if !r.returning || r.script != nil {
+							break
+						}
+						tick()
+					}
+					if r.returning || r.script != nil || profile.goal != "rest" {
+						t.Errorf("return scheduler did not finish resting at home after expiry: floors %v, goal %q", floors, profile.goal)
+					}
+				} else {
+					for now.Before(run.expires) && r.script == run && e.floor != 500 {
+						tick()
+					}
+					want := []int{fishingVillage, r.circuit.homeFloor, fishingVillage, fishingOutskirts, samugirCircuit.villageFloor, 500}
+					if !slices.Equal(floors, want) || r.script != run || r.returning || run.heroEntryResupplying {
+						t.Errorf("scheduled resume = %v, want %v with the original script (goal %q)", floors, want, profile.goal)
+					}
+				}
+				t.Logf("scheduled floors: %v", floors)
+				if e.inv[data.EquipSlots] != shell || e.inv[data.EquipSlots+1] != paper ||
+					!e.eventNow(28) || e.char.Gold != 2000 {
+					t.Error("return changed protected quest state or balance")
+				}
+			})
+			if w.Panics() != 0 {
+				t.Error("scheduled return panicked")
+			}
+		})
 	}
 }
