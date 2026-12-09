@@ -16,6 +16,10 @@
 // the v0.2.3 gamedata and docs/ok-gmsv-data the output's SHA-256 is
 // 22f1447fffd85a9f9d382c1ce9de0489894ec26df84049a19a7d438ac1940659; for
 // example Lv30-wild-AGI wins 100% at abu6 with about 153,919 XP per hour.
+// Adding -duel-out example-duel.csv also runs the plan's Lv60 round robin
+// under the duel rules; that file's SHA-256 is
+// 569ae2a454996e0ecb9258a67ce2327cf02962edddf278266e1d6e009f0d123d, and
+// Lv60-wild-BAL beats Lv60-wild-STR in 95% of 200 duels.
 package main
 
 import (
@@ -47,6 +51,8 @@ func main() {
 	only := flag.String("only", "", "only builds whose band is this name")
 	workers := flag.Int("workers", 1, "parallel workers, each with its own harness")
 	out := flag.String("out", "", "CSV output path (default stdout)")
+	duelOut := flag.String("duel-out", "", "also run the plan's duels and write their CSV here")
+	skipPvE := flag.Bool("skip-pve", false, "skip the build-versus-opponent batch")
 	flag.Parse()
 	if *planPath == "" || *dataDir == "" {
 		flag.Usage()
@@ -75,6 +81,20 @@ func main() {
 	}
 	log.Printf("game data loaded in %s; expRate %.2f shareExp %v enemyGuardRate %.2f battleSpeed %.2f",
 		time.Since(start).Round(time.Millisecond), rules.ExpRate, rules.ShareExp, rules.EnemyGuardRate, rules.BattleSpeed)
+	if *duelOut != "" {
+		f, err := os.Create(*duelOut)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := runDuels(game, rules, plan, max(1, *workers), f); err != nil {
+			log.Fatal(err)
+		}
+		f.Close()
+		log.Printf("duels done in %s", time.Since(start).Round(time.Second))
+	}
+	if *skipPvE {
+		return
+	}
 	w := io.Writer(os.Stdout)
 	if *out != "" {
 		f, err := os.Create(*out)
@@ -271,9 +291,31 @@ func (sim *Sim) petSkills(sb world.MetaSimBuild) []petSkillChoice {
 	return out
 }
 
+// skillSlot finds the battle pet's skill slot by name.
+func (sim *Sim) skillSlot(sb world.MetaSimBuild, name string) (petSkillChoice, bool) {
+	sim.ms.Reseed(0)
+	m, err := sim.ms.Join(sim.ms.NewBattle(), sb, 0)
+	if err != nil || m.BattlePet() == nil {
+		return -1, false
+	}
+	for i, s := range m.BattlePet().Skills {
+		if s != nil && s.Name == name {
+			return petSkillChoice(i), true
+		}
+	}
+	return -1, false
+}
+
 func (sim *Sim) evaluate(p pair, plan *Plan) (Summary, error) {
 	best, bestScore := petSkillChoice(-1), math.Inf(-1)
 	choices := sim.petSkills(p.sb)
+	if name := p.build.PetSkill; name != "" {
+		if k, ok := sim.skillSlot(p.sb, name); ok {
+			choices = []petSkillChoice{k}
+		} else {
+			return Summary{}, fmt.Errorf("build %s: pet has no skill %s", p.build.ID, name)
+		}
+	}
 	if len(choices) == 1 {
 		best = choices[0]
 	} else {

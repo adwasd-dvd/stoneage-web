@@ -20,6 +20,7 @@ type Plan struct {
 	Bands     []Band     `json:"bands"`
 	Builds    []Build    `json:"builds"`
 	Opponents []Opponent `json:"opponents"`
+	Duels     []Duel     `json:"duels,omitempty"`
 }
 
 type Band struct {
@@ -31,24 +32,26 @@ type Band struct {
 // Build is a character loadout. Stats is a direction (STR, VIT, AGI, BAL) or
 // Points gives the four allocations (vit, str, tgh, dex) explicitly.
 type Build struct {
-	ID      string   `json:"id"`
-	Band    string   `json:"band"`
-	Stats   string   `json:"stats"`
-	Points  *[4]int  `json:"points,omitempty"`
-	Element [4]int   `json:"element"` // earth, water, fire, wind points (sum 10)
-	Equip   []int    `json:"equip"`
-	Pet     *PetSpec `json:"pet,omitempty"`
-	Mount   *PetSpec `json:"mount,omitempty"`
-	Heal    Heal     `json:"heal"`
-	Loadout string   `json:"loadout"` // label shared by builds with the same pets and gear
-	Source  string   `json:"source"`  // acquisition path, free text
-	Cost    int      `json:"cost"`    // estimated acquisition cost in gold, free text in Source
+	ID       string   `json:"id"`
+	Band     string   `json:"band"`
+	Stats    string   `json:"stats"`
+	Points   *[4]int  `json:"points,omitempty"`
+	Element  [4]int   `json:"element"` // earth, water, fire, wind points (sum 10)
+	Equip    []int    `json:"equip"`
+	Pet      *PetSpec `json:"pet,omitempty"`
+	Mount    *PetSpec `json:"mount,omitempty"`
+	Heal     Heal     `json:"heal"`
+	Loadout  string   `json:"loadout"`             // label shared by builds with the same pets and gear
+	PetSkill string   `json:"pet_skill,omitempty"` // fixed battle-pet skill by name; empty lets a pilot choose in PvE
+	Source   string   `json:"source"`              // acquisition path, free text
+	Cost     int      `json:"cost"`                // estimated acquisition cost in gold, free text in Source
 }
 
 type PetSpec struct {
 	Enemy  int    `json:"enemy"`
 	Level  int    `json:"level,omitempty"` // 0 means the band level
 	From   int    `json:"from,omitempty"`  // level when obtained (capture level), 0 for a level-1 pet
+	Learn  []int  `json:"learn,omitempty"` // pet skills learned afterwards (petskill ids)
 	Name   string `json:"name"`
 	Grade  string `json:"grade,omitempty"`
 	Source string `json:"source,omitempty"`
@@ -107,10 +110,17 @@ func (p *Plan) band(name string) (Band, bool) {
 func statPoints(dir string, level, perLevel int) ([4]int, error) {
 	total := 20 + perLevel*(level-1)
 	share := map[string][4]int{ // vit, str, tgh, dex in quarters
-		"STR": {1, 3, 0, 0},
-		"VIT": {3, 1, 0, 0},
-		"AGI": {0, 1, 0, 3},
-		"BAL": {1, 1, 1, 1},
+		"STR":      {1, 3, 0, 0},
+		"VIT":      {3, 1, 0, 0},
+		"AGI":      {0, 1, 0, 3},
+		"BAL":      {1, 1, 1, 1},
+		"PURE_STR": {0, 4, 0, 0},
+		"PURE_AGI": {0, 0, 0, 4},
+		"AGI_STR":  {0, 2, 0, 2},
+		"AGI_DEF":  {0, 0, 2, 2},
+		"AGI_VIT":  {2, 0, 0, 2},
+		"STR_DEF":  {0, 2, 2, 0},
+		"STR_VIT":  {2, 2, 0, 0},
 	}
 	q, ok := share[strings.ToUpper(dir)]
 	if !ok {
@@ -151,7 +161,7 @@ func (b Build) simBuild(band Band, rules world.Rules) (world.MetaSimBuild, error
 		if lv <= 0 {
 			lv = band.Level
 		}
-		return &world.MetaSimPet{EnemyID: s.Enemy, Level: max(lv, s.From), From: s.From}
+		return &world.MetaSimPet{EnemyID: s.Enemy, Level: max(lv, s.From), From: s.From, Learn: s.Learn}
 	}
 	out.Pet, out.Mount = pet(b.Pet), pet(b.Mount)
 	return out, nil

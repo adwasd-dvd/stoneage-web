@@ -639,5 +639,17 @@
    "kind": "npc",
    "file": "300/sb_5b5.arg"
   }
+ ],
+ "duels": [
+  {
+   "band": "Lv60",
+   "builds": [
+    "Lv60-wild-STR",
+    "Lv60-wild-VIT",
+    "Lv60-wild-AGI",
+    "Lv60-wild-BAL"
+   ],
+   "runs": 200
+  }
  ]
 }

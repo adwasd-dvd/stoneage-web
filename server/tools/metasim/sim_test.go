@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 
@@ -153,5 +154,42 @@ func TestDuplicateIDsAreRejected(t *testing.T) {
 	plan.Builds = append(plan.Builds, plan.Builds[0])
 	if err := runPlan(g, rules, plan, "", 1, io.Discard); err == nil {
 		t.Fatal("a duplicate build id was accepted")
+	}
+}
+
+// Duels replay exactly for a seed and do not depend on the worker count; a
+// learned guard skill is written into the pet and used by name.
+func TestDuelsAreDeterministic(t *testing.T) {
+	g := loadTestGame(t)
+	rules := world.DefaultRules()
+	plan := testPlan(t, g)
+	guard := plan.Builds[0]
+	guard.ID, guard.Stats, guard.PetSkill = "t-guard", "STR_DEF", "忠犬"
+	guard.Pet = &PetSpec{Enemy: starterEnemy(t, g, 1), Name: "乌力", Learn: []int{20}}
+	agi := plan.Builds[0]
+	agi.ID, agi.Stats = "t-AGI", "AGI_STR"
+	plan.Builds = append(plan.Builds, guard, agi)
+	plan.Duels = []Duel{{Band: "Lv30", Builds: []string{"t-STR", "t-guard", "t-AGI"}, Runs: 10}}
+
+	sb, err := guard.simBuild(plan.Bands[0], rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sim := newSim(g, rules, plan.MaxRounds)
+	if k, ok := sim.skillSlot(sb, "忠犬"); !ok || k != 1 {
+		t.Fatalf("learned 忠犬 is in slot %d (%v), want 1", k, ok)
+	}
+	var one, two bytes.Buffer
+	if err := runDuels(g, rules, plan, 1, &one); err != nil {
+		t.Fatal(err)
+	}
+	if err := runDuels(g, rules, plan, 2, &two); err != nil {
+		t.Fatal(err)
+	}
+	if one.String() != two.String() {
+		t.Fatalf("duels differ by worker count:\n%s\n%s", one.String(), two.String())
+	}
+	if n := strings.Count(one.String(), "\n"); n != 4 {
+		t.Fatalf("want a header and 3 pairings, got %d lines:\n%s", n, one.String())
 	}
 }

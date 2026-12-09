@@ -163,27 +163,8 @@ func (s *Sim) run(seed uint64, build world.MetaSimBuild, heal Heal, opp *Opp, sk
 	for round := 0; round < s.max; round++ {
 		cmds := map[int]battle.Command{}
 		if !(round == 0 && surprise == 2) {
-			target := lowestEnemy(b)
-			if target < 0 {
+			if !policy(b, m, heal, petSkill, &out.HealsInBattle, cmds) {
 				break
-			}
-			cmds[player.Slot] = battle.Command{Kind: battle.Attack, Target: target}
-			if heal.Item > 0 && (heal.MaxPerRun <= 0 || out.HealsInBattle < heal.MaxPerRun) {
-				switch {
-				case player.Alive() && ratio(player.HP, player.MaxHP) < heal.Self:
-					if c, err := m.ItemCommand(heal.Item, player.Slot); err == nil {
-						cmds[player.Slot] = c
-						out.HealsInBattle++
-					}
-				case pet != nil && pet.Alive() && ratio(pet.HP, pet.MaxHP) < heal.Pet:
-					if c, err := m.ItemCommand(heal.Item, pet.Slot); err == nil {
-						cmds[player.Slot] = c
-						out.HealsInBattle++
-					}
-				}
-			}
-			if pet != nil && pet.Alive() {
-				cmds[pet.Slot] = petCommand(petSkill, pet, target)
 			}
 		}
 		ev := b.Resolve(cmds)
@@ -245,10 +226,40 @@ func ratio(hp, maxHP int) float64 {
 	return float64(hp) / float64(maxHP)
 }
 
-// lowestEnemy is the living enemy with the least HP, as the residents' battle policy picks.
-func lowestEnemy(b *battle.Battle) int {
+// policy fills one member's commands for the round: heal the character or the
+// battle pet below the thresholds, otherwise attack the weakest opponent; the
+// pet uses its chosen skill. It reports false when no opponent is left.
+func policy(b *battle.Battle, m *world.MetaSimMember, heal Heal, petSkill *data.Skill, heals *int, cmds map[int]battle.Command) bool {
+	player, pet := m.Player(), m.BattlePet()
+	target := lowestEnemy(b, 1-player.Side())
+	if target < 0 {
+		return false
+	}
+	cmds[player.Slot] = battle.Command{Kind: battle.Attack, Target: target}
+	if heal.Item > 0 && (heal.MaxPerRun <= 0 || *heals < heal.MaxPerRun) {
+		switch {
+		case player.Alive() && ratio(player.HP, player.MaxHP) < heal.Self:
+			if c, err := m.ItemCommand(heal.Item, player.Slot); err == nil {
+				cmds[player.Slot] = c
+				*heals++
+			}
+		case pet != nil && pet.Alive() && ratio(pet.HP, pet.MaxHP) < heal.Pet:
+			if c, err := m.ItemCommand(heal.Item, pet.Slot); err == nil {
+				cmds[player.Slot] = c
+				*heals++
+			}
+		}
+	}
+	if pet != nil && pet.Alive() {
+		cmds[pet.Slot] = petCommand(petSkill, pet, target)
+	}
+	return true
+}
+
+// lowestEnemy is the living fighter of a side with the least HP, as the residents' battle policy picks.
+func lowestEnemy(b *battle.Battle, side int) int {
 	target := -1
-	for i := battle.SideOffset; i < battle.Slots; i++ {
+	for i := side * battle.SideOffset; i < (side+1)*battle.SideOffset; i++ {
 		if f := b.F[i]; f.Alive() && (target < 0 || f.HP < b.F[target].HP) {
 			target = i
 		}

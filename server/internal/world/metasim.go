@@ -54,6 +54,7 @@ type MetaSimPet struct {
 	EnemyID int
 	Level   int
 	From    int
+	Learn   []int // pet skills learned afterwards, written into slots 1.. within the pet's skill slots
 }
 
 // MetaSimMember is one simulated character in a battle.
@@ -132,6 +133,15 @@ func (s *MetaSim) entity(b MetaSimBuild) (*entity, error) {
 		if err != nil {
 			return nil, err
 		}
+		for k, id := range spec.Learn {
+			if w.game.Battle.Skills[id] == nil {
+				return nil, fmt.Errorf("pet skill %d does not exist", id)
+			}
+			if k+1 >= min(p.Slot, petSkillMax) {
+				return nil, fmt.Errorf("%s has %d skill slots, too few to learn %v", p.Name, p.Slot, spec.Learn)
+			}
+			p.Skills[k+1] = id
+		}
 		e.pets.Pets[i] = p
 	}
 	if b.Pet != nil {
@@ -151,8 +161,8 @@ func (s *MetaSim) entity(b MetaSimBuild) (*entity, error) {
 
 // Join builds the character, battle pet and mount and adds them to b at slot (pet at slot+5).
 func (s *MetaSim) Join(b *battle.Battle, build MetaSimBuild, slot int) (*MetaSimMember, error) {
-	if slot < 0 || slot >= 5 {
-		return nil, errors.New("player slot must be 0..4")
+	if side := slot / battle.SideOffset; slot < 0 || slot%battle.SideOffset >= 5 || side > 1 {
+		return nil, errors.New("player slot must be 0..4 or 10..14")
 	}
 	e, err := s.entity(build)
 	if err != nil {
@@ -174,6 +184,17 @@ func (s *MetaSim) NewBattle() *battle.Battle {
 	b.EndWithoutPlayers = true
 	b.ShareExp = s.w.Rules.ShareExp
 	b.GuardScale, b.NoEnemyGuard = s.w.Rules.EnemyGuardRate, s.w.Rules.EnemyGuardRate <= 0
+	b.AttMagics, b.Magics = s.w.game.Battle.AttMagics, s.w.game.Battle.Magics
+	return b
+}
+
+// NewDuel is the player-versus-player setup of startDuel: escapes always
+// succeed, no capture, no revival on players, and a side loses only when its
+// characters and pets are all down.
+func (s *MetaSim) NewDuel() *battle.Battle {
+	b := battle.New(s.w.rnd)
+	b.PvP = true
+	b.CanCapture = func(a, d *battle.Fighter) bool { return false }
 	b.AttMagics, b.Magics = s.w.game.Battle.AttMagics, s.w.game.Battle.Magics
 	return b
 }
