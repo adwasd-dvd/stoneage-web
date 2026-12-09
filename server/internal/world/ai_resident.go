@@ -17,6 +17,7 @@ const (
 type aiResident struct {
 	bbsTally                     *residentBBSTally // evidence toward a forum post (#525)
 	nextBBSPost                  time.Time
+	bbsCandidates                map[residentBBSCandidateKey]residentBBSCandidate // spots chosen from forum posts
 	stall                        residentStall
 	waitCap                      residentWaitCap
 	assistTravel                 residentAssistTravel
