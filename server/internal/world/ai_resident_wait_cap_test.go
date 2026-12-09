@@ -153,6 +153,7 @@ func TestResidentWaitCapAsksTheModelOncePerEscalation(t *testing.T) {
 		r.waitCap.stage = residentWaitAlternative
 		r.waitCap.remedies = []string{"改用低一档练级区", "回村治疗补给"}
 		r.waitCap.alternatives = []string{"村外打猎补给"}
+		r.waitCap.seen = now.Add(-time.Minute) // observed throughout
 		w.stepResidentWaitCap(e)
 		if !r.waitCap.modelAsked || r.waitCap.stage != residentWaitModel || w.aiActors.waitEscalations.ModelAsks != 1 {
 			t.Fatalf("the model should be asked at the model threshold: %+v", r.waitCap)
@@ -313,4 +314,67 @@ func TestResidentWaitReasonKeyFoldsGateAliases(t *testing.T) {
 		residentWaitReasonKey(residentTrainingRouteStall+" · 地图 300") != residentTrainingRouteStall {
 		t.Fatal("wait reasons should be normalized")
 	}
+}
+
+func TestResidentWaitCapStartsFreshAfterALongBusyOrAssistGap(t *testing.T) {
+	for _, gap := range []string{"busy", "assist"} {
+		t.Run(gap, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				e, now, _ := waitCapResident(t, w, false)
+				r := e.aiActor.resident
+				w.stepResidentWaitCap(e)
+				*now = now.Add(residentWaitModelAfter)
+				r.waitCap.stage = residentWaitModel
+				r.waitCap.modelAsked, r.waitCap.modelUnavailable = true, true
+				r.waitCap.remedies = []string{"回村治疗补给"}
+				r.waitCap.alternatives = []string{"村外打猎补给"}
+				r.waitCap.seen = *now
+				// The ladder does not observe while the resident is busy or on
+				// an assist task; a gap past the lapse ends the old episode.
+				switch gap {
+				case "busy":
+					e.trade = &trade{}
+				case "assist":
+					e.assistTask = &playerAssistTask{residentUntil: now.Add(time.Hour)}
+				}
+				_, _, lapse := w.aiActors.waitCap.thresholds()
+				for range 3 {
+					*now = now.Add(lapse / 2)
+					if w.stepResidentWaitCap(e) {
+						t.Fatal("the ladder must not act while the resident is occupied")
+					}
+				}
+				e.trade, e.assistTask = nil, nil
+				w.stepResidentWaitCap(e)
+				c := r.waitCap
+				if c.reason != residentVillageWait || !c.since.Equal(*now) || c.stage != residentWaitRetry ||
+					c.modelAsked || c.modelUnavailable || len(c.remedies) != 0 || len(c.alternatives) != 0 {
+					t.Fatalf("the same reason after a long %s gap should start fresh: %+v", gap, c)
+				}
+				if w.aiActors.waitEscalations.Resolved != 1 {
+					t.Fatal("the old escalation should be closed")
+				}
+			})
+		})
+	}
+}
+
+func TestResidentWaitCapKeepsTheEpisodeAcrossAShortBusyGap(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := waitCapResident(t, w, false)
+		r := e.aiActor.resident
+		w.stepResidentWaitCap(e)
+		start := r.waitCap.since
+		e.trade = &trade{}
+		*now = now.Add(5 * time.Minute)
+		w.stepResidentWaitCap(e)
+		e.trade = nil
+		*now = now.Add(time.Minute)
+		w.stepResidentWaitCap(e)
+		if !r.waitCap.since.Equal(start) {
+			t.Fatal("a short occupied gap should not restart the wait")
+		}
+	})
 }

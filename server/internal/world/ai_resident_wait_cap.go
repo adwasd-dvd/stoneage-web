@@ -180,8 +180,11 @@ func (w *World) residentWaitEscalations() *ResidentWaitEscalations {
 }
 
 // observeResidentWait updates the episode and reports whether the resident is
-// waiting now. An episode ends on progress, on a different reason, or after
-// the resident has not waited on it for the model threshold.
+// waiting now. An episode ends on progress, on a different reason, or when the
+// wait has not been observed for the model threshold. That gap includes time
+// spent busy or on an assist task, when the ladder does not observe at all, so
+// the same reason seen again after a long gap starts a fresh episode at the
+// retry rung with a fresh model request.
 func (w *World) observeResidentWait(e *entity, now time.Time) (*residentWaitCap, bool) {
 	r := e.aiActor.resident
 	c := &r.waitCap
@@ -197,10 +200,10 @@ func (w *World) observeResidentWait(e *entity, now time.Time) (*residentWaitCap,
 				c.lowerTierUntil = now.Add(residentWaitLowerTierHold)
 			}
 			w.endResidentWait(e, c, now, "经验有进展")
+		case now.Sub(c.seen) >= lapse:
+			w.endResidentWait(e, c, now, "已不再等待")
 		case reason != "" && reason != c.reason:
 			w.endResidentWait(e, c, now, "等待原因改变")
-		case reason == "" && now.Sub(c.seen) >= lapse:
-			w.endResidentWait(e, c, now, "已不再等待")
 		}
 	}
 	if reason == "" {
