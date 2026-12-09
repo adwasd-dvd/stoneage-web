@@ -387,16 +387,23 @@ func (w *World) residentScriptNamedItem(e *entity, name string) (int, *Item) {
 	return 0, nil
 }
 
-// residentScriptPetMail sends `petmail 宠物 道具 名片`: pet 0 picks the first
-// pet that is neither fighting nor ridden, the item is optional and the card
-// counts from 1. It returns why the native pet mail refused, "" when sent.
+// residentScriptPetMail sends `petmail 宠物 道具 名片`: the pet counts from 1
+// and an explicit 0 picks the first pet that is neither fighting nor ridden,
+// the item is optional and the card counts from 1. A pet argument that is
+// missing, not a number or outside 0..PetSlots is rejected rather than read as
+// "any pet". It returns why the step or the native pet mail refused, "" when
+// sent.
 func (w *World) residentScriptPetMail(e *entity, args []string) string {
+	pet, err := strconv.Atoi(scriptArg(args, 0))
+	if err != nil || pet < 0 || pet > PetSlots {
+		return "宠物邮件的宠物参数无效（应为 0 或 1–" + strconv.Itoa(PetSlots) + "）"
+	}
 	card := scriptNumber(scriptArg(args, 2)) - 1
 	if card < 0 || card >= addressMax || e.book[card] == nil {
 		return "名片匣里没有指定的邮寄对象"
 	}
-	petSlot := scriptNumber(scriptArg(args, 0)) - 1
-	if petSlot < 0 {
+	petSlot := pet - 1
+	if pet == 0 {
 		for i, p := range e.pets.Pets {
 			if p != nil && !p.Away && i != e.pets.Battle && i != e.pets.Ride && p.LimitLevel == 0 && !p.Guard &&
 				!strings.HasPrefix(p.Name, "*") {

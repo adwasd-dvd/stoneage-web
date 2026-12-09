@@ -318,3 +318,20 @@ func TestValidateTalksToGatekeeperOnWarp(t *testing.T) {
 		t.Fatalf("steps = %q errors %+v", p.steps, r.Errors)
 	}
 }
+
+// The pet of 宠物邮件 must be 0 (any idle pet) or a pet slot 1..5; anything
+// else goes to review instead of becoming a runnable petmail step (#554).
+func TestTranslatePetMailRejectsInvalidPet(t *testing.T) {
+	for _, pet := range []string{"-1", "6", "x", ""} {
+		p := translate(parseSource("宠物邮件 "+pet+",,1"), exact)
+		if len(p.steps) != 1 || p.steps[0][0] != "review" {
+			t.Errorf("宠物邮件 %q,,1 -> %q, want review", pet, p.steps)
+		}
+	}
+	for _, pet := range []string{"0", "1", "5"} {
+		p := translate(parseSource("宠物邮件 "+pet+",,1"), exact)
+		if want := [][]string{{"petmail", pet, "", "1"}}; !reflect.DeepEqual(p.steps, want) {
+			t.Errorf("宠物邮件 %q,,1 -> %q, want %q", pet, p.steps, want)
+		}
+	}
+}

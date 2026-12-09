@@ -595,10 +595,12 @@ func (t *translator) twoStep(l sourceLine) {
 }
 
 // petMail is `宠物邮件 宠物,道具,名片`: send an idle pet (0 picks any pet that
-// is neither fighting nor ridden) carrying one item to the n-th address card.
+// is neither fighting nor ridden, 1..petMailSlots names one) carrying one item
+// to the n-th address card.
 func (t *translator) petMail(l sourceLine) {
 	a := splitArgs(l.rest)
-	if len(a) != 3 || !isNumber(a[0]) || !isNumber(a[2]) || scriptNumberOf(a[2]) < 1 {
+	if len(a) != 3 || !isNumber(a[0]) || !isNumber(a[2]) || scriptNumberOf(a[2]) < 1 ||
+		scriptNumberOf(a[0]) < 0 || scriptNumberOf(a[0]) > petMailSlots {
 		t.note(l.n, "unsupported", "宠物邮件 "+l.rest+"：参数无法解析")
 		t.emit(l.n, "review", l.cmd, l.rest)
 		return
@@ -626,6 +628,9 @@ func completed(name, full string) string {
 	}
 	return "道具「" + name + "」按本服道具表补全为「" + full + "」"
 }
+
+// petMailSlots is the number of pet slots (CHAR_MAXPETHAVE, world.PetSlots).
+const petMailSlots = 5
 
 func scriptNumberOf(s string) int {
 	n, _ := strconv.Atoi(s)

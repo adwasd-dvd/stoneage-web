@@ -1,6 +1,10 @@
 package world
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -118,6 +122,78 @@ func TestResidentScriptSendsNativePetMail(t *testing.T) {
 		}
 		if battle := w.petAt(e, e.pets.Battle); battle != nil && battle.Away {
 			t.Error("the battle pet must not be mailed")
+		}
+	})
+}
+
+// Only an explicit 0 lets petmail pick any idle pet. A pet argument that is
+// missing, not a number, negative or past the last pet slot must reject the
+// step and leave the pets and the item where they are (#554).
+func TestResidentScriptPetMailRejectsInvalidPetArgument(t *testing.T) {
+	w, db, g := setup(t)
+	const meat = 2971
+	if def := g.Items[meat]; def == nil || !def.CanPetMail {
+		t.Skip("no pet-mail item in this data pack")
+	}
+	cases := []string{"", "abc", "1.5", "-1", "-3", strconv.Itoa(PetSlots + 1), "99"}
+	var programs []map[string]any
+	for i, arg := range cases {
+		programs = append(programs, map[string]any{"ID": "s2-bad-pet-" + strconv.Itoa(i), "Title": "寄送测试",
+			"Steps": [][]string{{"pet.mail", arg, g.Items[meat].Name, "1"}, {"flow.finish"}}})
+	}
+	programs = append(programs, map[string]any{"ID": "s2-auto-pet", "Title": "寄送测试",
+		"Steps": [][]string{{"pet.mail", "0", g.Items[meat].Name, "1"}, {"flow.finish"}}})
+	raw, err := json.Marshal(map[string]any{"Version": 2, "Programs": programs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	library := filepath.Join(t.TempDir(), "library.json")
+	if err := os.WriteFile(library, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	scripts, err := activities.LoadScripts(library)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recipient, _ := petOwner(t, w, db, "s2badpet", 20, 80)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		now := w.now()
+		w.now = func() time.Time { return now }
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 1000, 47, 83)
+		mailer := w.petFromEnemy(petEnemy(t, g, 1))
+		mailer.Owner = e.char.ID
+		e.pets.Pets[e.pets.free()] = mailer
+		w.addItem(e.inv, w.newItem(g.Items[meat]))
+		e.book[0] = &addressEntry{ID: recipient.ID, Name: recipient.Name}
+		for i, arg := range cases {
+			w.startResidentScript(e, scripts[i])
+			w.stepResidentScript(e)
+			run := p.resident.script
+			if run == nil {
+				t.Fatalf("pet %q: the script ended instead of rejecting the step", arg)
+			}
+			if run.pc != 0 || !strings.Contains(run.retryReason, "宠物参数无效") {
+				t.Fatalf("pet %q: the step should be rejected, pc=%d reason=%q", arg, run.pc, run.retryReason)
+			}
+			for slot, pet := range e.pets.Pets {
+				if pet != nil && (pet.Away || pet.MailItem != nil) {
+					t.Fatalf("pet %q: pet in slot %d left with the mail", arg, slot)
+				}
+			}
+			if w.countItem(e, meat) != 1 {
+				t.Fatalf("pet %q: item left the bag (%d left)", arg, w.countItem(e, meat))
+			}
+			now = now.Add(time.Minute)
+		}
+		w.startResidentScript(e, scripts[len(cases)])
+		w.stepResidentScript(e)
+		if !mailer.Away || mailer.MailItem == nil || w.countItem(e, meat) != 0 {
+			t.Fatalf("explicit 0 should still pick the idle pet: away=%v item=%v left=%d goal=%q",
+				mailer.Away, mailer.MailItem, w.countItem(e, meat), p.goal)
 		}
 	})
 }
