@@ -117,14 +117,17 @@ func (w *World) tickAssistRecovery(e *entity) bool {
 
 func (w *World) tickFieldRecovery(e *entity) bool {
 	policy, state := e.fieldRecoveryPolicy()
-	if policy.pauseBelow > 0 {
-		threshold := policy.pauseBelow
-		if state.paused {
-			threshold = policy.resumeAt
-		}
-		state.paused = w.belowEncounterHP(e, threshold)
-	} else {
+	switch {
+	case policy.pauseBelow <= 0:
 		state.paused = false
+	case state.paused:
+		state.paused = w.belowEncounterHP(e, policy.resumeAt)
+	default:
+		state.pauseTrigger = w.encounterHPReason(e, policy.pauseBelow)
+		state.paused = state.pauseTrigger != ""
+	}
+	if !state.paused {
+		state.pauseTrigger = ""
 	}
 	if state.paused {
 		policy.healHP = max(policy.healHP, policy.resumeAt)

@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -277,6 +278,26 @@ func (w *World) residentScriptKeyword(e *entity, word string) bool {
 	return false
 }
 
+// scriptWindowButton names a window button. Imported helper scripts also
+// name the buttons of a two-button window by position: OK or YES on the left,
+// CANCEL or NO on the right.
+func scriptWindowButton(label string, buttons int) int {
+	switch label {
+	case "左键":
+		if buttons&BtnYes != 0 {
+			return BtnYes
+		}
+		return BtnOK
+	case "右键":
+		if buttons&BtnNo != 0 {
+			return BtnNo
+		}
+		return BtnCancel
+	}
+	return map[string]int{"OK": BtnOK, "确定": BtnOK, "确定键": BtnOK, "是": BtnYes, "否": BtnNo, "CANCEL": BtnCancel,
+		"取消": BtnCancel, "下一页": BtnNext, "继续": BtnNext}[strings.ToUpper(label)]
+}
+
 func (w *World) residentScriptButton(e *entity, label string) bool {
 	win := e.window
 	if win == nil || win.npc == 0 || win.aiOffer != nil || win.aiRequest != nil {
@@ -293,8 +314,7 @@ func (w *World) residentScriptButton(e *entity, label string) bool {
 		w.npcWindowReply(e.id, win.npc, win.seq, 0, label)
 		return true
 	}
-	button := map[string]int{"OK": BtnOK, "确定": BtnOK, "确定键": BtnOK, "是": BtnYes, "否": BtnNo, "CANCEL": BtnCancel,
-		"取消": BtnCancel, "下一页": BtnNext, "继续": BtnNext}[strings.ToUpper(label)]
+	button := scriptWindowButton(label, win.buttons)
 	if win.kind == "select" {
 		i := scriptNumber(label)
 		rows := strings.Split(win.text, "\n")
@@ -367,7 +387,78 @@ func (w *World) residentScriptNamedItem(e *entity, name string) (int, *Item) {
 	return 0, nil
 }
 
+// residentScriptPetMail sends `petmail 宠物 道具 名片`: the pet counts from 1
+// and an explicit 0 picks the first pet that is neither fighting nor ridden,
+// the item is optional and the card counts from 1. A pet argument that is
+// missing, not a number or outside 0..PetSlots is rejected rather than read as
+// "any pet". It returns why the step or the native pet mail refused, "" when
+// sent.
+func (w *World) residentScriptPetMail(e *entity, args []string) string {
+	pet, err := strconv.Atoi(scriptArg(args, 0))
+	if err != nil || pet < 0 || pet > PetSlots {
+		return "宠物邮件的宠物参数无效（应为 0 或 1–" + strconv.Itoa(PetSlots) + "）"
+	}
+	card := scriptNumber(scriptArg(args, 2)) - 1
+	if card < 0 || card >= addressMax || e.book[card] == nil {
+		return "名片匣里没有指定的邮寄对象"
+	}
+	petSlot := pet - 1
+	if pet == 0 {
+		for i, p := range e.pets.Pets {
+			if p != nil && !p.Away && i != e.pets.Battle && i != e.pets.Ride && p.LimitLevel == 0 && !p.Guard &&
+				!strings.HasPrefix(p.Name, "*") {
+				petSlot = i
+				break
+			}
+		}
+		if petSlot < 0 {
+			return "没有可以邮寄的闲置宠物"
+		}
+	}
+	itemSlot := -1
+	if name := scriptArg(args, 1); name != "" {
+		slot, item := w.residentScriptNamedItem(e, name)
+		if item == nil {
+			return "身上没有要寄的道具"
+		}
+		itemSlot = slot
+	}
+	reason, _, valid := w.petMailBlock(e, card, petSlot, itemSlot)
+	switch {
+	case !valid:
+		return "宠物或道具不能用宠物邮件寄送"
+	case reason != "":
+		return reason
+	}
+	w.sendPetMail(e, petSlot, itemSlot, e.book[card], "")
+	return ""
+}
+
+// scriptSlotItem reads a helper item location: bag slots count from 1 and
+// equipment slots from 101 (head, body, arm, two accessories, ...).
+func scriptSlotItem(e *entity, n int) (*Item, bool) {
+	switch {
+	case n >= 1 && data.EquipSlots+n-1 < data.ItemSlots:
+		return e.inv[data.EquipSlots+n-1], true
+	case n >= 101 && n-101 < data.EquipSlots:
+		return e.inv[n-101], true
+	}
+	return nil, false
+}
+
+// scriptSlotRange parses `a-b` over bag or equipment slots.
+func scriptSlotRange(s string) (int, int, bool) {
+	lo, hi, ok := strings.Cut(s, "-")
+	a, ea := strconv.Atoi(lo)
+	b, eb := strconv.Atoi(hi)
+	return a, b, ok && ea == nil && eb == nil && a <= b && b-a < data.ItemSlots
+}
+
 func scriptItemMatches(def *data.ItemDef, name, wanted string) bool {
+	if strings.ContainsAny(wanted, "*?") {
+		ok, err := path.Match(wanted, name)
+		return ok && err == nil
+	}
 	if floor, ok := strings.CutPrefix(wanted, "feather:"); ok {
 		if !residentTravelFeather(def) || def.UseFunc != "ITEM_useWarp" {
 			return false
@@ -439,13 +530,17 @@ func (w *World) featherOffer(e *entity, floor int, wanted string, budget int, ac
 
 // Automatic recovery accepts the switch followed by optional HP, pet HP, MP,
 // medicine and spirit settings. Percentages follow the player settings.
+func basicResidentFieldRecovery() fieldRecovery {
+	return fieldRecovery{healHP: 65, petHP: 70, mp: 25, medicine: true, spirits: true}
+}
+
 func residentScriptRecovery(args []string) (fieldRecovery, bool) {
 	switch scriptArg(args, 0) {
 	case "0":
 		return fieldRecovery{}, len(args) == 1
 	case "1":
 		if len(args) == 1 {
-			return fieldRecovery{healHP: 65, petHP: 70, mp: 25, medicine: true, spirits: true}, true
+			return basicResidentFieldRecovery(), true
 		}
 	default:
 		return fieldRecovery{}, false

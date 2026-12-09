@@ -24,12 +24,13 @@ type assistPause struct {
 // on its own. A zero condition means the pause waits for a decision.
 type assistResumeCondition struct {
 	charHP, petHP, rideHP int // minimum percent of max HP
+	encounterHP           int // minimum HP percent for the character and active pets
 	free                  bool
 	petRoute              *activities.NativeRoute // battle pet must meet this route again
 }
 
 func (c assistResumeCondition) auto() bool {
-	return c.charHP > 0 || c.petHP > 0 || c.rideHP > 0 || c.free || c.petRoute != nil
+	return c.charHP > 0 || c.petHP > 0 || c.rideHP > 0 || c.encounterHP > 0 || c.free || c.petRoute != nil
 }
 
 func (c assistResumeCondition) describe() string {
@@ -42,6 +43,9 @@ func (c assistResumeCondition) describe() string {
 	}
 	if c.rideHP > 0 {
 		parts = append(parts, fmt.Sprintf("乘骑宠物体力 ≥ %d%%", c.rideHP))
+	}
+	if c.encounterHP > 0 {
+		parts = append(parts, fmt.Sprintf("人物及出战和乘骑宠物体力 ≥ %d%%", c.encounterHP))
 	}
 	if c.petRoute != nil {
 		parts = append(parts, "出战宠物符合路线要求")
@@ -62,6 +66,9 @@ func (e *entity) assistResumePercent(pauseBelow int) int {
 
 func (w *World) assistResumeMet(e *entity, c assistResumeCondition) bool {
 	if !c.auto() {
+		return false
+	}
+	if c.encounterHP > 0 && w.belowEncounterHP(e, c.encounterHP) {
 		return false
 	}
 	if c.charHP > 0 {

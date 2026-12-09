@@ -41,7 +41,7 @@ func (w *World) takeResidentFordeFeather(e *entity) bool {
 	}
 	hp, _ := w.maxHPMP(e)
 	pet := w.petAt(e, e.pets.Battle)
-	if decisionHP(e.char.HP, hp) < 85 || pet == nil || pet.Level < 30 ||
+	if decisionHP(e.char.HP, hp) < 85 || pet == nil ||
 		pet.HP*4 < w.petMaxHP(pet)*3 || w.petLoyalty(e, pet) < 40 {
 		return false
 	}

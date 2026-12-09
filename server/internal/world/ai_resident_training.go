@@ -39,6 +39,9 @@ type residentTrainingSample struct {
 	MeasuredAt    time.Time                `json:"measuredAt,omitzero"`
 	Minutes       float64                  `json:"minutes,omitempty"`
 	AbuSolo       *residentAbuSoloProof    `json:"abuSolo,omitempty"`
+	// ExpRate is rules.expRate when the window was measured. Saves from
+	// before #547 lack it and were all measured at rate 1.
+	ExpRate float64 `json:"expRate,omitempty"`
 }
 
 type residentAbuSoloProof struct {
@@ -46,9 +49,18 @@ type residentAbuSoloProof struct {
 	At    time.Time
 }
 
+// rateOneXP converts XP measured in this sample back to expRate 1, so a
+// proof keeps meaning the same number of kills after the rate changes.
+func (s residentTrainingSample) rateOneXP(xp float64) float64 {
+	if s.ExpRate <= 0 {
+		return xp
+	}
+	return xp / s.ExpRate
+}
+
 func (s residentTrainingSample) abuSoloProof() *residentAbuSoloProof {
 	if s.Floor == 10006 && s.Spot != nil && s.Spot.PartySize == 1 && s.Score > 0 && !s.Avoid &&
-		!s.MeasuredAt.IsZero() && s.Spot.XPPerMinute*max(1, s.Minutes) >= 250 {
+		!s.MeasuredAt.IsZero() && s.rateOneXP(s.Spot.XPPerMinute*max(1, s.Minutes)) >= residentAbuSoloProofXP {
 		return &residentAbuSoloProof{Level: s.Level, At: s.MeasuredAt}
 	}
 	return s.AbuSolo
@@ -123,12 +135,13 @@ func (s residentTrainingScore) progressPoints() float64 {
 
 // A combat outside a grinding window still advances the career. Keep its
 // payout separate from measured route efficiency and the window's win bonus.
-func (w *World) creditResidentUnmeasuredBattle(e *entity, res *proto.BattleEnd, levelBefore int) {
+// rawExp is the award before expRate, so a minimum-XP win stays minimal at any rate.
+func (w *World) creditResidentUnmeasuredBattle(e *entity, res *proto.BattleEnd, rawExp, levelBefore int) {
 	if res.Result != "win" {
 		return
 	}
-	score := residentTrainingScore{Stage: playerResidentCareer(e).Name}
-	if res.Exp > 1 || res.LevelUp > 0 {
+	score := residentTrainingScore{Stage: w.residentCareer(e).Name}
+	if rawExp > 1 || res.LevelUp > 0 {
 		score.battle(res.Exp, w.game.Battle.NextLevelExp(levelBefore), res.LevelUp, res.Result, false)
 	}
 	for _, pet := range res.Pets {
@@ -172,7 +185,7 @@ func (s residentTrainingScore) cost() int {
 
 func (w *World) chargeResidentBattleLoss(e *entity, outcome residentTrainingScore) {
 	r := e.aiActor.resident
-	outcome.Stage = playerResidentCareer(e).Name
+	outcome.Stage = w.residentCareer(e).Name
 	cost := outcome.cost()
 	if cost == 0 {
 		return
@@ -380,7 +393,7 @@ func (w *World) settleResidentTraining(e *entity, trial *residentTrainingTrial) 
 	elapsed := now.Sub(trial.start)
 	trial.rate = float64(trial.exp) / max(1, elapsed.Minutes())
 	trial.measured = true
-	trial.outcome.Stage = playerResidentCareer(e).Name
+	trial.outcome.Stage = w.residentCareer(e).Name
 	if elapsed > 0 && e.char.Level < MaxLevel {
 		if trial.lowArea != trial.area {
 			trial.lowArea, trial.lowYield, trial.lowPending, trial.lowPendingXP = trial.area, 0, 0, 0
@@ -426,6 +439,7 @@ func (w *World) settleResidentTraining(e *entity, trial *residentTrainingTrial) 
 	sample := residentTrainingSample{
 		Level: e.char.Level, Score: score.PerMinute, Until: now.Add(12 * time.Minute), Avoid: trial.losses >= 2 || score.LowYieldCost > 0,
 		Team: e.party != nil, MaxHP: hp, Floor: trial.floor, MeasuredAt: now, Minutes: elapsed.Minutes(),
+		ExpRate: w.Rules.ExpRate,
 	}
 	if sample.Floor == 0 {
 		sample.Floor = e.floor
@@ -466,6 +480,74 @@ func (w *World) settleResidentTraining(e *entity, trial *residentTrainingTrial) 
 
 // A confirmed loss follows the encounter area even if return-to-town
 // interrupts a short training window before it can supply a useful sample.
+// residentAreaLoss is one resident's recent fight loss in an encounter area,
+// with the strength it fought with.
+type residentAreaLoss struct {
+	at      time.Time
+	loadout residentTrainingLoadout
+	party   int
+}
+
+// residentSharedLossWindow is how long one resident's loss warns the others.
+const residentSharedLossWindow = time.Hour
+
+func (w *World) shareResidentAreaLoss(area int, loss residentAreaLoss) {
+	if w.residentAreaLosses == nil {
+		w.residentAreaLosses = make(map[int][]residentAreaLoss)
+	}
+	kept := w.residentAreaLosses[area][:0]
+	for _, old := range w.residentAreaLosses[area] {
+		if loss.at.Sub(old.at) < residentSharedLossWindow {
+			kept = append(kept, old)
+		}
+	}
+	w.residentAreaLosses[area] = append(kept, loss)
+}
+
+// residentSharedTrainingDanger reports whether another resident lost a fight
+// in this area within the last hour with a strength this resident does not
+// clearly improve on, in a party no smaller. Each resident used to learn only
+// from its own loss, so a dangerous route such as the Namida undersea kept
+// drawing equally strong residents one after another (#523 replay 8).
+func (w *World) residentSharedTrainingDanger(e *entity, area int) bool {
+	losses := w.residentAreaLosses[area]
+	if len(losses) == 0 {
+		return false
+	}
+	now, party := w.now(), residentTrainingPartySize(e)
+	current := w.residentTrainingLoadout(e)
+	for _, loss := range losses {
+		if now.Sub(loss.at) < residentSharedLossWindow && party <= loss.party && !current.clearlyStrongerThan(loss.loadout) &&
+			!w.residentTrainingHasSupport(e, loss.loadout) {
+			return true
+		}
+	}
+	return false
+}
+
+// residentNativeDestinationFloor reports whether a native training route
+// ends on this floor.
+func residentNativeDestinationFloor(floor int) bool {
+	for _, d := range residentTrainingDestinations {
+		if d.script != nil && d.script.Destination.Floor == floor {
+			return true
+		}
+	}
+	return false
+}
+
+func residentTrainingPartySize(e *entity) int {
+	size := 1
+	if e.party != nil {
+		for _, member := range e.party.slots {
+			if member != nil && member != e && member.char.Level+8 >= e.char.Level {
+				size++
+			}
+		}
+	}
+	return size
+}
+
 func (w *World) markResidentTrainingDanger(e *entity, area *data.EncountArea, partySize int, loadout *residentTrainingLoadout) {
 	w.markResidentTrainingRisk(e, area, partySize, loadout, "战败")
 }
@@ -503,6 +585,13 @@ func (w *World) markResidentTrainingRisk(e *entity, area *data.EncountArea, part
 	if loadout != nil {
 		retryAfter = 0
 	}
+	if loadout != nil {
+		loss := residentAreaLoss{at: w.now(), loadout: *loadout, party: partySize}
+		w.shareResidentAreaLoss(area.Index, loss)
+		if route := residentNativeRouteByID(r.nativeRouteID); route != nil && route.Destination.Encounter != area.Index {
+			w.shareResidentAreaLoss(route.Destination.Encounter, loss)
+		}
+	}
 	sample := r.training.known[area.Index]
 	sample.UnsafeUntil = w.now().Add(retryAfter)
 	sample.UnsafeLevel, sample.UnsafeParty = e.char.Level, partySize
@@ -535,7 +624,11 @@ func (w *World) markResidentTrainingRisk(e *entity, area *data.EncountArea, part
 	}
 	if loadout != nil {
 		hp, _ := w.maxHPMP(e)
-		if reason == residentTrainingWithdrawal && e.floor == area.Floor && (e.char.HP < 0 || e.char.HP*5 >= hp*3) {
+		// On a native expedition's destination floor the neighbouring areas
+		// are as strong as the one just lost; replay 9 (#523) showed residents
+		// withdrawing and losing again at once. Resupply instead.
+		if reason == residentTrainingWithdrawal && e.floor == area.Floor && (e.char.HP < 0 || e.char.HP*5 >= hp*3) &&
+			!residentNativeDestinationFloor(area.Floor) {
 			if alternative, ok := w.residentNearbyTrainingAnchor(e); ok {
 				r.returning = false
 				r.training.replacement, r.training.replacementFloor = alternative, e.floor
@@ -549,6 +642,7 @@ func (w *World) markResidentTrainingRisk(e *entity, area *data.EncountArea, part
 
 // A repeatable 1-XP win is a signal from the native experience formula,
 // even if the static encounter estimate had recommended this spot.
+// xp is the raw award before expRate, so the minimum-award detector works at any rate.
 func (w *World) observeResidentOneXP(e *entity, area *data.EncountArea, xp int, result string) {
 	t := &e.aiActor.resident.training
 	if t.start.IsZero() || area == nil || area.Index != t.area || e.char.Level >= MaxLevel || result != "win" {

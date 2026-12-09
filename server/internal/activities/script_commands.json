@@ -23,6 +23,7 @@
     "ifstone": "wallet.branch_stone",
     "chpet": "pet.select",
     "deposit_pet": "pet.deposit",
+    "petmail": "pet.mail",
     "ifpet": "pet.branch",
     "waitpet": "pet.wait",
     "iffight": "combat.branch",

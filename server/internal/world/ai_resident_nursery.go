@@ -716,8 +716,18 @@ type residentAbuPractice struct {
 
 func (w *World) commitResidentAbuPractice(e *entity, plan residentAbuPractice) {
 	r := e.aiActor.resident
-	r.abuPracticeTarget, r.abuPracticePet = plan.target, w.petAt(e, e.pets.Battle)
+	pet := w.petAt(e, e.pets.Battle)
+	renewed := r.abuPracticeTarget == plan.target && r.abuPracticePet == pet &&
+		(plan.nextRoute == nil || r.abuPracticeRoute == plan.nextRoute.ID)
+	r.abuPracticeTarget, r.abuPracticePet = plan.target, pet
 	r.abuPracticeRouteUntil = w.now().Add(35 * time.Minute)
+	switch {
+	case renewed:
+	case plan.forSeaLoyalty:
+		w.recordAIProfile(e.aiActor, "脱困补救", fmt.Sprintf("去练忠诚：在阿布六楼把%s练到 Lv.%d，忠诚达到海路要求", r.abuPracticePet.displayName(), plan.target))
+	case plan.nextRoute != nil && !plan.recovery:
+		w.recordAIProfile(e.aiActor, "脱困补救", fmt.Sprintf("去练宠：把%s练到 Lv.%d，达到%s的战宠条件", r.abuPracticePet.displayName(), plan.target, plan.nextRoute.Title))
+	}
 	if plan.nextRoute != nil {
 		r.abuPracticeRoute = plan.nextRoute.ID
 	} else {
@@ -770,7 +780,7 @@ func (w *World) inspectResidentAbuPetPractice(e *entity, recoverHere bool) (resi
 		plan.target, plan.nextRoute = r.abuPracticeTarget, residentNativeRouteByID(r.abuPracticeRoute)
 	} else if target := w.residentSeaLoyaltyPracticeTarget(e, pet); target > 0 {
 		plan.target, plan.forSeaLoyalty = target, true
-	} else if pet.Level >= 30 && e.char.Level >= 48 {
+	} else if e.char.Level >= 48 {
 		if target, route := w.residentPetPracticeRoute(e, pet); route != nil {
 			plan.target, plan.nextRoute = target, route
 		}
@@ -838,7 +848,9 @@ func (w *World) residentPetPracticeRoute(e *entity, pet *Pet) (int, *activities.
 	bag, trained := *e.pets, *pet
 	bag.Pets[bag.Battle] = &trained
 	probe.pets = &bag
-	for trained.Level < min(pet.Level+2, petMaxLevel(pet)) {
+	// Loyalty grows with each native level, so a short stint can open a route
+	// whose loyalty the pet misses (#523): remedy it instead of waiting.
+	for trained.Level < min(pet.Level+residentPracticeLevels, petMaxLevel(pet)) {
 		trained.Level++
 		trained.addVariableAI(battle.AIFixPetLevelUp)
 		if destination, ready := w.residentNativeTrainingDestination(&probe); ready && residentRouteNeedsPet(destination.script) {
@@ -848,9 +860,13 @@ func (w *World) residentPetPracticeRoute(e *entity, pet *Pet) (int, *activities.
 	return 0, nil
 }
 
+// residentPracticeLevels is how many native levels a practice stint may plan
+// to open a route.
+const residentPracticeLevels = 4
+
 func (w *World) residentSeaLoyaltyPracticeTarget(e *entity, pet *Pet) int {
 	loyalty := w.petLoyalty(e, pet)
-	if pet.Level < 30 || loyalty < residentSafeBattleLoyalty ||
+	if loyalty < residentSafeBattleLoyalty ||
 		loyalty >= residentSeaMinPetLoyalty || w.residentSeaPetSlot(e) >= 0 {
 		return 0
 	}
@@ -867,7 +883,7 @@ func (w *World) residentSeaLoyaltyPracticeTarget(e *entity, pet *Pet) int {
 	abu := w.game.Battle.AreaAt(10006, residentAbuSixthHunt.x, residentAbuSixthHunt.y)
 	character := *e
 	probe := *pet
-	for probe.Level < min(pet.Level+4, petMaxLevel(pet)) {
+	for probe.Level < min(pet.Level+residentPracticeLevels, petMaxLevel(pet)) {
 		// The pet must still earn useful XP through the whole stint.
 		character.char.Level = probe.Level
 		if !w.residentTrainingAreaFits(&character, abu) {

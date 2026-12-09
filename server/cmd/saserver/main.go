@@ -155,6 +155,11 @@ func main() {
 		} else {
 			log.Info("镶宝石训练师已核对", "restored", restored)
 		}
+		if restored, err := game.RestoreQuestChainSources(cfg.FishingAreaData); err != nil {
+			log.Warn("未能从参考包补回任务链来源", "err", err)
+		} else {
+			log.Info("已从参考包补回任务链来源", "entries", restored)
+		}
 	}
 	if cfg.ProfessionData != "" {
 		added, err := game.RestoreProfessionTeachers(cfg.ProfessionData)
