@@ -163,8 +163,10 @@ func (w *World) stepResidentRecordPoint(e *entity, village int, reason string) (
 			}
 		}
 		e.aiActor.goal = "切换记录点 · 去记录点图腾"
+		floor, x, y := e.floor, e.x, e.y
 		w.walkAIResident(e, goal)
-		return true, false, nil
+		// A refused step yields the turn; the next call looks again.
+		return e.floor != floor || e.x != x || e.y != y, false, nil
 	}
 	from := w.elderPos(e)
 	e.window = nil

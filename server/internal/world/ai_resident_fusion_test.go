@@ -621,3 +621,105 @@ func TestResidentRecordPointContractAndCooldown(t *testing.T) {
 		}
 	})
 }
+
+// wallIn surrounds a resident with standing occupants so that no walk from
+// its tile can start.
+func wallIn(w *World, e *entity) {
+	for i, m := range MOVE {
+		id := -1000 - i
+		w.floors[e.floor][id] = &entity{id: id, kind: "wall", floor: e.floor, x: e.x + m[0], y: e.y + m[1]}
+	}
+}
+
+// An unreachable nutrient counter: the resident yields its turn at once,
+// records the skip after a bounded number of tries, keeps its egg and goes
+// back to other work.
+func TestResidentFusionUnreachableNutrientCounter(t *testing.T) {
+	w, g, rs, advance := fusionResidents(t)
+	e := rs[0]
+	giveResidentEgg(t, w, g, e)
+	w.Do(func() {
+		e.char.Gold = 200_000
+		shop, _, ok := w.residentFusionShop()
+		if !ok {
+			t.Fatal("no nutrient shop")
+		}
+		counter := residentCounter(shop)
+		w.placeOnFloor(e, residentFusionShopFloor, counter.x, counter.y+4, 0)
+		if counter.reached(e.x, e.y) {
+			t.Fatal("the test should start away from the counter")
+		}
+		e.aiActor.resident.fusionTrip = &residentFusionTrip{want: 5}
+		wallIn(w, e)
+	})
+	for i := range residentFusionWalkRetries {
+		w.Do(func() {
+			e.stepTokens = StepBurst
+			if w.stepResidentFusion(e) {
+				t.Errorf("try %d: an unreachable counter must not claim the turn", i)
+			}
+		})
+		advance(2 * time.Second)
+	}
+	w.Do(func() {
+		r := e.aiActor.resident
+		if r.fusionTrip != nil || !r.fusion.RetryAt.After(w.now()) || residentFusionEgg(e) < 0 {
+			t.Errorf("after %d blocked tries the trip should stop with the egg kept: trip %v retry %v", residentFusionWalkRetries, r.fusionTrip != nil, r.fusion.RetryAt)
+		}
+		if w.aiActors.fusion.Skips["native-fusion-nutrients:gate"] != 1 {
+			t.Errorf("skip metrics: %v", w.aiActors.fusion.Skips)
+		}
+		if w.stepResidentFusion(e) {
+			t.Error("during the retry delay the resident does other work")
+		}
+	})
+	if h := residentHistory(e); !strings.Contains(h, "脚本跳过：融合 · 买 1–3 级营养剂") || !strings.Contains(h, "走不到") {
+		t.Errorf("history:\n%s", h)
+	}
+}
+
+// An unreachable feather counter in a village without a fusion NPC: the same
+// bounded yield and skip, and the plan without an egg is dropped.
+func TestResidentFusionUnreachableFeatherCounter(t *testing.T) {
+	w, g, rs, advance := fusionResidents(t)
+	e := rs[0]
+	samugirFusionResident(t, w, g, e, "冲级", false)
+	w.Do(func() {
+		_, _, offer := w.residentFusionFeather(e)
+		if offer.shop == nil {
+			t.Fatal("萨姆吉尔村 should sell a feather to a fusion village")
+		}
+		counter := residentCounter(offer.shop)
+		w.placeOnFloor(e, samugirCircuit.villageFloor, counter.x, counter.y-4, 0)
+		if counter.reached(e.x, e.y) {
+			t.Fatal("the test should start away from the counter")
+		}
+		wallIn(w, e)
+		r := e.aiActor.resident
+		r.fusion = residentFusionPlan{Since: w.now()}
+	})
+	for i := range residentFusionWalkRetries {
+		w.Do(func() {
+			e.stepTokens = StepBurst
+			if w.stepResidentFusion(e) {
+				t.Errorf("try %d: an unreachable feather counter must not claim the turn", i)
+			}
+		})
+		advance(2 * time.Second)
+	}
+	w.Do(func() {
+		r := e.aiActor.resident
+		if !r.fusion.Since.IsZero() || !r.fusion.RetryAt.After(w.now()) {
+			t.Errorf("the plan should be dropped and retried later: %+v", r.fusion)
+		}
+		if w.aiActors.fusion.Skips["native-fusion-travel:gate"] != 1 {
+			t.Errorf("skip metrics: %v", w.aiActors.fusion.Skips)
+		}
+		if v, _ := w.residentFusionOpportunity(e, w.residentDecisionState(e)); v != 0 {
+			t.Error("during the retry delay fusion is not offered again")
+		}
+	})
+	if h := residentHistory(e); !strings.Contains(h, "脚本跳过：融合 · 用羽毛前往融合村") || !strings.Contains(h, "走不到") {
+		t.Errorf("history:\n%s", h)
+	}
+}

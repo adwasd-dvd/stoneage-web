@@ -140,6 +140,7 @@ type aiResident struct {
 	fusion                                       residentFusionPlan
 	recordPoint                                  residentRecordPoint // 切换记录点 (#592)
 	fusionTrip                                   *residentFusionTrip
+	fusionWalkFails                              int // unreachable fusion walks in a row
 	lastMoved, lastXPAt                          time.Time
 	lastBattleXP                                 int
 }

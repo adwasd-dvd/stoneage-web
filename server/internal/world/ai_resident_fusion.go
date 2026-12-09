@@ -35,7 +35,10 @@ const (
 	residentFusionCarry      = 10   // nutrients bought on one trip at most
 	residentFusionKeepFree   = 2    // bag slots left free after buying nutrients
 	residentFusionRetry      = 30 * time.Minute
-	residentFusionWaypoint   = 8 // field route waypoint spacing: the walker searches short legs within 8 tiles of their ends
+	// residentFusionWalkRetries is how many blocked walks in a row a fusion
+	// segment tolerates before it records the shortfall and pauses.
+	residentFusionWalkRetries = 3
+	residentFusionWaypoint    = 8 // field route waypoint spacing: the walker searches short legs within 8 tiles of their ends
 	// residentFusionNutrientName matches every nutrient (all of them are
 	// "…的<颜色>药<粉丸汤丹散酒露>" and use ITEM_useFusionEditBase).
 	residentFusionNutrientName = "*的?药?"
@@ -449,8 +452,7 @@ func (w *World) stepResidentFusionTravel(e *entity) bool {
 		case c.villageFloor:
 			counter := residentCounter(offer.shop)
 			if !counter.reached(e.x, e.y) {
-				w.walkAIResident(e, counter)
-				return true
+				return w.walkResidentFusion(e, counter, &residentFusionTravelScript, offer.shop.name+"的柜台")
 			}
 			w.face(e, offer.shop)
 			if w.shopBuyUnits(e, offer.shop, offer.good, 1, offer.good.price, true) {
@@ -463,8 +465,7 @@ func (w *World) stepResidentFusionTravel(e *entity) bool {
 				Detail: fmt.Sprintf("买不了%s（%d 石币）", offer.good.def.Name, offer.good.price)})
 			return false
 		case c.homeFloor:
-			w.walkAIResident(e, c.leaveHome[r.doorOffset])
-			return true
+			return w.walkResidentFusion(e, c.leaveHome[r.doorOffset], &residentFusionTravelScript, "家门口")
 		}
 		if !noWarpFloors[e.floor] && w.returnHome(e) {
 			w.recordResidentTravel(e, "去买融合村的羽毛，先返回记录点")
@@ -701,8 +702,7 @@ func (w *World) residentFusionParentRemedy(e *entity, need int) bool {
 	if seller, offer := w.residentFusionSeller(e); seller != nil {
 		if chebyshev(e, seller) > 1 {
 			e.aiActor.goal = "融合 · 去向" + seller.name + "买宠物"
-			w.walkAIResident(e, aiWaypoint{x: seller.x, y: seller.y, radius: 1})
-			return true
+			return w.walkResidentFusion(e, aiWaypoint{x: seller.x, y: seller.y, radius: 1}, &residentFusionParentsScript, seller.name+"身边")
 		}
 		name, price := offer.pet.displayName(), offer.price
 		if w.tradeResidentPetOffer(e, seller, offer) {
@@ -985,6 +985,38 @@ func residentBridgeGuard(o *entity) bool {
 	return o.npc != nil && o.npc.Function == "NPCEnemy" && o.name == "坏心眼的愿藏"
 }
 
+// walkResidentFusion takes one step toward a fusion segment's goal and says
+// whether it did. Without a path, or when the walker cannot take the step,
+// the resident yields its turn to other work; after
+// residentFusionWalkRetries blocked tries in a row the segment's shortfall
+// is recorded and fusion pauses, so an unreachable counter or exit never
+// holds the resident.
+func (w *World) walkResidentFusion(e *entity, goal aiWaypoint, segment *activities.Script, what string) bool {
+	r := e.aiActor.resident
+	moved := false
+	if r.destination == goal && len(r.path) > 0 || len(w.aiResidentPath(e, goal)) > 0 {
+		floor, x, y := e.floor, e.x, e.y
+		w.walkAIResident(e, goal)
+		moved = e.floor != floor || e.x != x || e.y != y
+	}
+	if moved {
+		r.fusionWalkFails = 0
+		return true
+	}
+	if len(r.path) > 0 {
+		// The walker kept its path but did not step (no movement token this
+		// slot): yield without counting it as blocked.
+		return false
+	}
+	r.fusionWalkFails++
+	if r.fusionWalkFails >= residentFusionWalkRetries {
+		r.fusionWalkFails = 0
+		w.blockResidentFusion(e, segment, scriptShortfall{Kind: shortfallGate, Reason: assistReasonPath,
+			Detail: fmt.Sprintf("连续 %d 次走不到%s（地图 %d 的 (%d,%d)）", residentFusionWalkRetries, what, e.floor, goal.x, goal.y)})
+	}
+	return false
+}
+
 // stepResidentFusionTrip walks village → field → 霍特尔村 → the shop, buys,
 // and returns to the record point.
 func (w *World) stepResidentFusionTrip(e *entity) bool {
@@ -1001,8 +1033,7 @@ func (w *World) stepResidentFusionTrip(e *entity) bool {
 		}
 		counter := residentCounter(shop)
 		if !counter.reached(e.x, e.y) {
-			w.walkAIResident(e, counter)
-			return true
+			return w.walkResidentFusion(e, counter, &residentFusionNutrientScript, shop.name+"的柜台")
 		}
 		w.face(e, shop)
 		stock, _ := w.residentFusionNutrients(e)
@@ -1045,14 +1076,11 @@ func (w *World) stepResidentFusionTrip(e *entity) bool {
 				Detail: fmt.Sprintf("去霍特尔村的路在 (%d,%d) 附近走不通", goal.x, goal.y)})
 			return false
 		}
-		w.walkAIResident(e, goal)
-		return true
+		return w.walkResidentFusion(e, goal, &residentFusionNutrientScript, "去霍特尔村的下一个路点")
 	case c.villageFloor:
-		w.walkAIResident(e, c.leaveVillage[r.doorOffset])
-		return true
+		return w.walkResidentFusion(e, c.leaveVillage[r.doorOffset], &residentFusionNutrientScript, "村口")
 	case c.homeFloor:
-		w.walkAIResident(e, c.leaveHome[r.doorOffset])
-		return true
+		return w.walkResidentFusion(e, c.leaveHome[r.doorOffset], &residentFusionNutrientScript, "家门口")
 	}
 	if !noWarpFloors[e.floor] && w.returnHome(e) {
 		w.recordResidentTravel(e, "去买营养剂前先返回记录点")
@@ -1076,8 +1104,7 @@ func (w *World) walkResidentFusionTripTo(e *entity, to int) bool {
 			best = t
 		}
 	}
-	w.walkAIResident(e, best)
-	return true
+	return w.walkResidentFusion(e, best, &residentFusionNutrientScript, fmt.Sprintf("去地图 %d 的入口", to))
 }
 
 // stepResidentFusionExchange walks to a fusion NPC and goes through its
@@ -1092,8 +1119,7 @@ func (w *World) stepResidentFusionExchange(e *entity, plan petfusion.Plan, slots
 			return w.stepResidentFusionTravel(e)
 		case e.floor == c.homeFloor:
 			e.aiActor.goal = "融合 · 去找融合助手"
-			w.walkAIResident(e, c.leaveHome[r.doorOffset])
-			return true
+			return w.walkResidentFusion(e, c.leaveHome[r.doorOffset], &residentFusionExchangeScript, "家门口")
 		case !noWarpFloors[e.floor] && w.returnHome(e):
 			w.recordResidentTravel(e, "去找融合助手，先返回记录点")
 			return true
@@ -1107,8 +1133,7 @@ func (w *World) stepResidentFusionExchange(e *entity, plan petfusion.Plan, slots
 	}
 	if chebyshev(e, n) > 1 {
 		e.aiActor.goal = "融合 · 去找融合助手"
-		w.walkAIResident(e, aiWaypoint{x: n.x, y: n.y, radius: 1})
-		return true
+		return w.walkResidentFusion(e, aiWaypoint{x: n.x, y: n.y, radius: 1}, &residentFusionExchangeScript, n.name+"身边")
 	}
 	sel := make([]string, 3)
 	for i := range sel {
