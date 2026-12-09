@@ -4,11 +4,28 @@
 # 免得在公开的 CI 日志里再泄漏一次。
 #
 # 用法：bash scripts/check-secrets.sh        （在仓库任意目录执行）
+# 回归测试：bash scripts/check-secrets-test.sh
 # 误报：在 scripts/check-secrets.allow 里加一行 ERE，匹配“路径:内容”即可放行。
+#
+# 退出码：0 未发现；1 发现疑似问题；2 扫描本身出错（git 失败、允许清单读不了等）。
+# 扫描出错时不能当作“未发现”，否则 CI 会在什么都没扫到的情况下通过。
 set -euo pipefail
 
-root=$(git rev-parse --show-toplevel)
-cd -- "$root"
+die() {
+  printf 'check-secrets: 扫描出错：%s\n' "$*" >&2
+  printf 'check-secrets: 扫描没有完成，结果不可信，按失败处理（退出码 2）。\n' >&2
+  exit 2
+}
+
+# 像 grep 一样过滤，但只把“没有匹配”（退出码 1）当作正常；2 及以上是执行错误。
+filter() {
+  local rc=0
+  grep "$@" || rc=$?
+  ((rc <= 1)) || return "$rc"
+}
+
+root=$(git rev-parse --show-toplevel) || die "git rev-parse 失败，当前目录不在 git 仓库里？"
+cd -- "$root" || die "无法进入仓库根目录"
 allow=scripts/check-secrets.allow
 self=scripts/check-secrets.sh
 
@@ -34,7 +51,12 @@ good_names='(^|/)\.env\.example$'
 
 patterns=""
 if [[ -f $allow ]]; then
-  patterns=$(grep -vE '^[[:space:]]*(#|$)' "$allow" || true)
+  patterns=$(filter -vE '^[[:space:]]*(#|$)' "$allow") || die "读取允许清单 $allow 失败"
+fi
+if [[ -n $patterns ]]; then
+  rc=0
+  grep -qE -e "$patterns" <<<"" || rc=$?
+  ((rc <= 1)) || die "允许清单 $allow 里有无效的正则"
 fi
 
 # 读入 git grep 的“路径:行号:内容”，去掉允许清单（匹配“路径:内容”）放行的行
@@ -53,7 +75,14 @@ found=0
 for rule in "${rules[@]}"; do
   name=${rule%%|*}
   re=${rule#*|}
-  hits=$(git -c core.quotePath=false grep --cached -nIE -e "$re" -- . ":(exclude)$self" ":(exclude)$allow" | allowed || true)
+  # git grep：0 有命中，1 没有命中，其他都是执行错误。
+  rc=0
+  raw=$(git -c core.quotePath=false grep --cached -nIE -e "$re" -- . ":(exclude)$self" ":(exclude)$allow") || rc=$?
+  ((rc <= 1)) || die "规则 $name 的 git grep 失败（退出码 $rc）"
+  hits=""
+  if [[ -n $raw ]]; then
+    hits=$(allowed <<<"$raw") || die "规则 $name 的允许清单过滤失败"
+  fi
   if [[ -n $hits ]]; then
     while IFS= read -r hit; do
       printf '%s  %s\n' "$(cut -d: -f1,2 <<<"$hit")" "$name"
@@ -62,7 +91,8 @@ for rule in "${rules[@]}"; do
   fi
 done
 
-names=$(git -c core.quotePath=false ls-files --cached | grep -E "$bad_names" | grep -vE "$good_names" || true)
+tracked=$(git -c core.quotePath=false ls-files --cached) || die "git ls-files 失败"
+names=$(printf '%s\n' "$tracked" | filter -E "$bad_names" | filter -vE "$good_names") || die "文件名扫描失败"
 if [[ -n $names ]]; then
   while IFS= read -r path; do
     printf '%s  tracked-sensitive-file\n' "$path"

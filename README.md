@@ -122,6 +122,7 @@ AI 居民的研究记录在工单里，只公开聚合数据：
 - `.gitignore` 已排除 `.env*`、`*.pem`、`*.key`、`secrets*`、`config.local.yaml`、`.local/` 与 SQLite 存档（`*.db` 等）。
 - `bash scripts/check-secrets.sh` 扫描已加入 git 的文件，找常见的密钥格式、私钥和本机绝对路径（如 `/home/<用户>/`），只报位置、不显示内容；
   PR 上也会自动运行。确认是测试占位等误报时，在 `scripts/check-secrets.allow` 加一行允许规则并写明理由。
+  退出码 0 表示未发现、1 表示发现疑似问题、2 表示扫描本身出错（同样算失败）；`bash scripts/check-secrets-test.sh` 是它的回归测试，CI 里一起跑。
 - 文档、工单和 PR 里不写主机名、用户名和本机绝对路径，用 `<主机>` 之类的占位。
 - 万一提交了密钥：**先作废或轮换密钥**，再从仓库删除。删除提交不能消除公开历史里的副本。
 
@@ -156,7 +157,7 @@ client/          浏览器客户端
   test/            点击移动路线的单元测试（node client/test/route.test.ts）
 ops/dashboard/   只读的研究看板（Python 标准库，默认监听本机 8802）
 docs/            使用手册与截图
-scripts/         仓库检查脚本（check-secrets.sh）
+scripts/         仓库检查脚本（check-secrets.sh 及回归测试 check-secrets-test.sh）
 bin/             编译出的 saserver 与运行时生成的 saserver.db（不进 git）
 config.yaml      服务端设定（config.local.yaml 是本机覆盖，不进 git）
 ```
