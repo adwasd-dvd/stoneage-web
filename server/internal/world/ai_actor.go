@@ -68,6 +68,7 @@ type aiActorRoster struct {
 	expeditions                                           bool
 	adaptiveTraining                                      bool
 	fixedLevelingCampaign                                 bool
+	goalSegments                                          bool
 	residentRescue                                        bool
 	nextPublicResidentChat                                time.Time
 	petCatalog                                            *residentExchangeCatalog

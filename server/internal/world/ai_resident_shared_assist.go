@@ -53,12 +53,19 @@ func (w *World) residentSharedAssistProgram(program *activities.Script) bool {
 // internal entry. The resident authorizes spending up to its discretionary
 // gold; the executor clamps the limit again on every step.
 func (w *World) startResidentSharedAssist(e *entity, id, title string) bool {
+	return w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: id}, title, nil)
+}
+
+// startResidentSharedGoal starts a task, optionally as a goal segment. The
+// command names the task and any items the resident authorizes.
+func (w *World) startResidentSharedGoal(e *entity, command proto.AssistTaskControl, title string, goal *activities.GoalCondition) bool {
 	r := e.aiActor.resident
+	id := command.ID
 	if r.sharedAssist != nil {
 		return false
 	}
-	command := proto.AssistTaskControl{ID: id, ConfirmGold: true, GoldLimit: w.residentDiscretionaryGold(e)}
-	task, result := w.startAssistTask(e, command)
+	command.ConfirmGold, command.GoldLimit = true, w.residentDiscretionaryGold(e)
+	task, result := w.startAssistTaskGoal(e, command, goal)
 	if task == nil {
 		r.lastScript, r.lastScriptUntil = id, w.now().Add(20*time.Minute)
 		w.recordAIProfile(e.aiActor, "辅助未启动", title+" · "+result.Detail)

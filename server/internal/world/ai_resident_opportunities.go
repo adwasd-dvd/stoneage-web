@@ -16,10 +16,11 @@ const residentScriptStartRadius = 12
 // Automatic trials need self-contained instructions. Keep scripts with
 // unresolved client menu positions available for explicit playtesting.
 func residentScriptTrialReady(p *activities.Script) bool {
-	if p.Unavailable != "" || p.Category == activities.SegmentCategory || p.Category == activities.StitchedCategory {
+	if p.Unavailable != "" || p.Category == activities.SegmentCategory || p.Category == activities.StitchedCategory && p.Goal == nil {
 		// A segment runs inside its composite, or when assigned or planned.
 		// A stitched script is a choice for the human panel: residents
-		// pick its parts on their own.
+		// pick its parts on their own. A goal script is one choice for
+		// both, when residents use goal segments.
 		return false
 	}
 	for _, instruction := range p.Code {
@@ -50,6 +51,9 @@ func (w *World) residentScriptReady(e *entity, program *activities.Script) bool 
 	}
 	outcome := r.scriptExperience[program.ID]
 	if now.Before(outcome.Until) && !outcome.Useful {
+		return false
+	}
+	if program.Goal != nil && (!w.aiActors.goalSegments || !w.residentSharedAssistProgram(program)) {
 		return false
 	}
 	if r.script != nil || r.returning || e.party != nil || e.char.Level < max(10, program.AutoMinLevel) ||

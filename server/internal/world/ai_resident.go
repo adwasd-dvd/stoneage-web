@@ -133,6 +133,7 @@ type aiResident struct {
 	script                                       *residentScriptRun
 	sharedAssist                                 *residentSharedAssist
 	sharedAssistHandback                         residentSharedAssistHandback
+	sharedGoalRetry                              time.Time
 	scriptExperience                             map[string]residentScriptExperience
 	scriptSkipNotes                              map[string]time.Time
 	nextScriptTrial                              time.Time

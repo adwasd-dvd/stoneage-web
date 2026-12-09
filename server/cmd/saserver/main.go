@@ -289,6 +289,10 @@ func main() {
 				if os.Getenv("STONEAGE_AI_REPLAY_REINCARNATE_ALL") == "1" {
 					w.QueueAllResidentReincarnations()
 				}
+				// Residents train and capture through the shared assist (#532).
+				if os.Getenv("STONEAGE_AI_RESIDENT_GOAL_SEGMENTS") == "1" {
+					w.EnableResidentGoalSegments()
+				}
 				if os.Getenv("STONEAGE_AI_FIXED_LEVELING_CAMPAIGN") == "1" {
 					w.EnableFixedResidentLevelingCampaign()
 				}

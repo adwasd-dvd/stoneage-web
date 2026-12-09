@@ -46,10 +46,18 @@ func assistGoalCatchCount(e *entity, template int) int {
 // assistGoalStartBlock is why a goal cannot be reached from here at all:
 // the encounter spot never shows the capture target, or the character has
 // no battle pet or pet slot the goal depends on.
-func (w *World) assistGoalStartBlock(e *entity, d residentTrainingDestination) (assistTaskReason, string) {
-	g := d.program.Goal
+func (w *World) assistGoalStartBlock(e *entity, d residentTrainingDestination, g activities.GoalCondition) (assistTaskReason, string) {
+	if d.campaign || playerAssistTransport(d) {
+		return assistReasonUnavailable, "这条路线的终点不是遇敌区，不能做目标段"
+	}
+	encounter := 0
+	if d.script != nil {
+		encounter = d.script.Destination.Encounter
+	} else if area := w.game.Battle.AreaAt(d.floor, d.anchor.x, d.anchor.y); area != nil {
+		encounter = area.Index
+	}
 	if c := g.Catch; c != nil {
-		if !w.encounterAreaHasTemplate(d.floor, d.script.Destination.Encounter, c.Template) {
+		if !w.encounterAreaHasTemplate(d.floor, encounter, c.Template) {
 			return assistReasonUnavailable, "目标遇敌区不会出现 Lv.1 " + c.Name
 		}
 		if e.pets.freeCount() == 0 {

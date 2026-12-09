@@ -65,6 +65,9 @@ func (w *World) startResidentCaptureScript(e *entity) bool {
 		r.deferredHunt = nil
 		w.recordAIProfile(e.aiActor, "抓宠重试", name+" · 当前配置已通过沿途和目标区战力评估")
 	}
+	if w.startResidentGoalCapture(e, anchor, name) {
+		return true
+	}
 	w.pauseResidentTraining(e)
 	w.startResidentScript(e, &residentCaptureScript)
 	run := r.script
