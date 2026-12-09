@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/data"
 )
 
@@ -61,5 +62,45 @@ func TestResidentHeroEntryAfterPublicWalk(t *testing.T) {
 	})
 	if w.Panics() != 0 {
 		t.Error("public-walk probe panicked")
+	}
+}
+
+func TestResidentHeroEntryDoesNotOfferOutskirtsWalkDuringTraining(t *testing.T) {
+	w, _, game := trainingCampaignTestWorld(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.EnableFixedResidentLevelingCampaign()
+
+		profile := w.aiActors.profiles[aiCompanionProfiles]
+		profile.key = "ai-player:v1:1:reef"
+		profile.resident.circuit = w.fishingResidentCircuit()
+		e := w.placeAIActor(profile, fishingOutskirts, 114, 662)
+		e.char.Level, e.char.Trans, e.char.HP, e.char.Gold = 97, 3, -1, 100000
+		e.setEventDone(4)
+		e.setEventNow(28)
+		e.inv[data.EquipSlots] = w.newItem(game.Items[2414])
+		if !w.setResidentIntent(e, "train", "练级") {
+			t.Error("could not set outskirts training intent")
+			return
+		}
+
+		idx := slices.IndexFunc(residentActivities, func(plan activities.Plan) bool {
+			return plan.ID == "hero-island-entry"
+		})
+		if idx < 0 {
+			t.Error("missing native Hero Island plan")
+			return
+		}
+		// This is the same step lookup used when the scheduler bids on quests.
+		if step, ok := w.residentActivityStep(e, residentActivities[idx]); ok && step.Target.Action == "walk" {
+			t.Errorf("training resident received an unsolicited Hero Island walk: %+v", step.Target)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Error("outskirts training probe panicked")
 	}
 }

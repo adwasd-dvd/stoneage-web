@@ -265,6 +265,11 @@ func (w *World) residentHeroEntryWalk(e *entity, plan activities.Plan, step acti
 		}
 		goal = w.fishingResidentCircuit().leaveVillage[e.aiActor.resident.doorOffset]
 	} else {
+		// Only an active entry task can continue this route from the outskirts.
+		run := e.aiActor.resident.script
+		if run == nil || run.activityID != plan.ID {
+			return activities.Step{}, false
+		}
 		goal = freightToSamugir[len(freightToSamugir)-1]
 		checkpoints = make([]activities.Point, 0, len(freightToSamugir)-1)
 		for _, waypoint := range freightToSamugir[:len(freightToSamugir)-1] {
