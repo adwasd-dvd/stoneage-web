@@ -140,7 +140,7 @@ func (w *World) creditResidentUnmeasuredBattle(e *entity, res *proto.BattleEnd, 
 	if res.Result != "win" {
 		return
 	}
-	score := residentTrainingScore{Stage: playerResidentCareer(e).Name}
+	score := residentTrainingScore{Stage: w.residentCareer(e).Name}
 	if rawExp > 1 || res.LevelUp > 0 {
 		score.battle(res.Exp, w.game.Battle.NextLevelExp(levelBefore), res.LevelUp, res.Result, false)
 	}
@@ -185,7 +185,7 @@ func (s residentTrainingScore) cost() int {
 
 func (w *World) chargeResidentBattleLoss(e *entity, outcome residentTrainingScore) {
 	r := e.aiActor.resident
-	outcome.Stage = playerResidentCareer(e).Name
+	outcome.Stage = w.residentCareer(e).Name
 	cost := outcome.cost()
 	if cost == 0 {
 		return
@@ -393,7 +393,7 @@ func (w *World) settleResidentTraining(e *entity, trial *residentTrainingTrial) 
 	elapsed := now.Sub(trial.start)
 	trial.rate = float64(trial.exp) / max(1, elapsed.Minutes())
 	trial.measured = true
-	trial.outcome.Stage = playerResidentCareer(e).Name
+	trial.outcome.Stage = w.residentCareer(e).Name
 	if elapsed > 0 && e.char.Level < MaxLevel {
 		if trial.lowArea != trial.area {
 			trial.lowArea, trial.lowYield, trial.lowPending, trial.lowPendingXP = trial.area, 0, 0, 0

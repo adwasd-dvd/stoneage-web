@@ -194,6 +194,41 @@ func (w *World) npcShopGoods(npc *entity) []shopGood {
 	return w.shopCatalog(npc.npc.Arg, w.villageMarket(npc))
 }
 
+// Human-only goods (issue #531). They are appended after the data-driven list,
+// so every original entry keeps its position, and residents never see them.
+const (
+	fishingDepartmentStore = "百货店商人"
+	smartBean6Item         = 26127 // 聪明的豆子6：经验 +400%，100 小时
+	smartBean6Price        = 450000
+)
+
+// humanOnlyShopGoods lists goods that only human players can buy from npc.
+func (w *World) humanOnlyShopGoods(npc *entity) []shopGood {
+	if npc.npc == nil || npc.floor != fishingVillage || npc.npc.Source != "scipt_plus/test2nd/test2nd.create" ||
+		npc.npc.Name != fishingDepartmentStore {
+		return nil
+	}
+	def := w.game.Items[smartBean6Item]
+	if def == nil {
+		return nil
+	}
+	return []shopGood{{def: def, price: smartBean6Price, fame: -1}}
+}
+
+// buyerShopGoods is the list a buyer sees and buys from by position:
+// npcShopGoods plus, for human players only, humanOnlyShopGoods.
+func (w *World) buyerShopGoods(buyer, npc *entity) []shopGood {
+	goods := w.npcShopGoods(npc)
+	if buyer == nil || buyer.aiActor != nil {
+		return goods
+	}
+	extra := w.humanOnlyShopGoods(npc)
+	if len(extra) == 0 {
+		return goods
+	}
+	return append(goods[:len(goods):len(goods)], extra...)
+}
+
 func (w *World) villageFeatherGoods(village int) []shopGood {
 	home := village/1000 - 1
 	goods := make([]shopGood, 0, 18)
@@ -271,7 +306,7 @@ func (w *World) shopBuyList(p, n *entity) {
 	f := func(k string) string { v, _ := data.ArgField(arg, k); return npcText(v) }
 	m := &proto.ShopWindow{Seq: seqShopBuy, Mode: "buy", Title: n.name, Msg: f("main_msg"), Main: f("buy_main"),
 		What: f("what_msg"), Level: f("level_msg"), Realy: f("realy_msg"), Full: f("itemfull_msg")}
-	for _, g := range w.npcShopGoods(n) {
+	for _, g := range w.buyerShopGoods(p, n) {
 		fame := -1
 		if g.fame >= 0 {
 			fame = g.fame / 100
@@ -463,7 +498,7 @@ func (w *World) shopReply(p, n *entity, seq, button int, sel string) {
 func (w *World) shopBuy(p, n *entity, sel string) bool {
 	a, b, _ := strings.Cut(sel, "|")
 	idx, count := data.Atoi(a), data.Atoi(b)
-	goods := w.npcShopGoods(n)
+	goods := w.buyerShopGoods(p, n)
 	if idx < 1 || idx > len(goods) || count <= 0 {
 		return false
 	}
