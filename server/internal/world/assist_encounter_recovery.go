@@ -4,6 +4,7 @@ import "sa/server/internal/proto"
 
 type encounterRecoveryState struct {
 	paused        bool
+	pauseTrigger  assistTaskReason
 	reason        string
 	cycle         residentRecoveryCycle
 	lastCompleted *residentRecoveryCycle
@@ -48,7 +49,9 @@ func (e *entity) residentEncounterRecoveryStatus() *residentEncounterRecoverySta
 		return nil
 	}
 	source := "assist"
-	if state != &e.assist.encounterRecovery {
+	if task := e.assistTask; task != nil && state == &task.encounterRecovery {
+		source = "task"
+	} else if state != &e.assist.encounterRecovery {
 		source = "script"
 	}
 	return &residentEncounterRecoveryStatus{
@@ -71,21 +74,28 @@ func (e *entity) fieldRecoveryPolicy() (fieldRecovery, *encounterRecoveryState) 
 		if run := actor.resident.script; run != nil && run.recovery != nil {
 			return *run.recovery, &run.encounterRecovery
 		}
+		if task := e.assistTask; task != nil && task.residentFieldRecovery.pauseBelow > 0 {
+			return task.residentFieldRecovery, &task.encounterRecovery
+		}
 	}
 	return e.assist.fieldRecovery, &e.assist.encounterRecovery
 }
 
 func (w *World) belowEncounterHP(e *entity, threshold int) bool {
+	return w.encounterHPReason(e, threshold) != ""
+}
+
+func (w *World) encounterHPReason(e *entity, threshold int) assistTaskReason {
 	maxHP, _ := w.maxHPMP(e)
 	if e.char.HP >= 0 && e.char.HP*100 < threshold*maxHP {
-		return true
+		return assistReasonPlayerHP
 	}
 	for _, slot := range []int{e.pets.Battle, e.pets.Ride} {
 		if pet := w.petAt(e, slot); pet != nil && !pet.Away && pet.HP*100 < threshold*w.petMaxHP(pet) {
-			return true
+			return assistReasonPetHP
 		}
 	}
-	return false
+	return ""
 }
 
 func (w *World) reportEncounterRecovery(e *entity, state *encounterRecoveryState, recovered bool) {
