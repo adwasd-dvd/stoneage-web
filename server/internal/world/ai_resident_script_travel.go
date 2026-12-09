@@ -100,11 +100,12 @@ func (w *World) residentActivityBlocked(e *entity, step activities.Step, reason 
 }
 
 func (w *World) handleBlockedCampaignHeroEntry(e *entity, run *residentScriptRun) {
-	if run.retryFrame != run.residentScriptFrame || run.retryReason != run.activityBlock {
-		run.retryFrame, run.retryReason, run.retries = run.residentScriptFrame, run.activityBlock, 0
+	streak := &run.heroEntryBlock
+	if streak.frame != run.residentScriptFrame || streak.reason != run.activityBlock {
+		*streak = residentActivityBlockStreak{frame: run.residentScriptFrame, reason: run.activityBlock}
 	}
-	run.retries++
-	if run.retries < 3 {
+	streak.count++
+	if streak.count < 3 {
 		return
 	}
 	w.rememberResidentScriptOutcome(e, false)

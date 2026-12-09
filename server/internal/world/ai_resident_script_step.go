@@ -129,7 +129,7 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 						w.handleBlockedCampaignHeroEntry(e, run)
 						return true
 					}
-					run.retries = 0
+					run.heroEntryBlock = residentActivityBlockStreak{}
 				}
 				if e.floor != floor || e.x != x || e.y != y || e.fight != nil {
 					run.stagnant = 0

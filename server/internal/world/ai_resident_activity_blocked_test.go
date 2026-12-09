@@ -15,8 +15,10 @@ func TestResidentHeroEntryBuysNativeFeatherWithOneFreeSlot(t *testing.T) {
 			return
 		}
 		w.EnableAIResidentExpeditions()
+		w.EnableFixedResidentLevelingCampaign()
 		w.Rules.EncounterRate = 0
 		profile := w.aiActors.profiles[aiCompanionProfiles]
+		profile.key = "ai-player:v1:1:reef"
 		profile.resident.circuit = w.fishingResidentCircuit()
 		e := w.placeAIActor(profile, fishingVillage, 54, 92)
 		e.char.Level, e.char.HP, e.char.Gold = 97, -1, 30000
@@ -49,6 +51,18 @@ func TestResidentHeroEntryBuysNativeFeatherWithOneFreeSlot(t *testing.T) {
 		defer func() { w.now = clock }()
 		w.now = func() time.Time { return now }
 		w.startResidentScript(e, &residentHeroIslandEntryScript)
+		run := profile.resident.script
+		const retryReason = "existing script retry"
+		run.retryFrame, run.retryReason, run.retries = run.residentScriptFrame, retryReason, 2
+		for _, reason := range []string{"first refusal", "first refusal", "different refusal"} {
+			run.activityBlock = reason
+			w.handleBlockedCampaignHeroEntry(e, run)
+		}
+		if profile.resident.script != run || run.heroEntryBlock.count != 1 ||
+			run.retryFrame != run.residentScriptFrame || run.retryReason != retryReason || run.retries != 2 {
+			t.Error("changed entry refusal did not start a new streak independently of script retries")
+			return
+		}
 		for range 1200 {
 			if profile.resident.script == nil || e.floor == 500 {
 				break
@@ -57,6 +71,10 @@ func TestResidentHeroEntryBuysNativeFeatherWithOneFreeSlot(t *testing.T) {
 			profile.nextStep, profile.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
 			e.stepTokens = 2
 			w.stepResidentScript(e)
+		}
+		if run.heroEntryBlock.count != 0 ||
+			run.retryFrame != run.residentScriptFrame || run.retryReason != retryReason || run.retries != 2 {
+			t.Error("resumed entry did not clear only the entry refusal streak")
 		}
 		if e.floor != 500 || e.char.Gold != gold-quote.cost || e.inv[data.EquipSlots] != shell ||
 			w.freeBagSlots(e) != 1 || w.residentQuestFeatherCount(e, "feather:1000") != 0 {

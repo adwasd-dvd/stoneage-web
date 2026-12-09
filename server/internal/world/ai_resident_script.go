@@ -108,12 +108,19 @@ type residentScriptExperience struct {
 	QuestChanged              bool
 }
 
+type residentActivityBlockStreak struct {
+	frame  residentScriptFrame
+	reason string
+	count  int
+}
+
 type residentScriptRun struct {
 	residentScriptFrame
 	entryID                    string
 	travelQuest                string
 	activityID                 string
 	activityBlock              string
+	heroEntryBlock             residentActivityBlockStreak
 	activityGrace              bool
 	entryFloor                 int
 	observedFloor              int
