@@ -20,9 +20,10 @@ import (
 //
 //	bbs:post:<line>:<board>:<slot>
 //
-// slot is the post ID modulo residentBBSRing, so each line and board keeps at
-// most residentBBSRing posts without a delete or a schema migration. Each
-// world owns the keys of its own line and is their only writer.
+// slot is the post's per-board sequence number modulo residentBBSRing, so
+// each line and board keeps at most residentBBSRing posts without a delete or
+// a schema migration. Each world owns the keys of its own line and is their
+// only writer.
 const (
 	residentBBSKeyPrefix   = "bbs:post:"
 	residentBBSBoardTrain  = "train" // 练级情报
@@ -49,7 +50,8 @@ var ResidentBBSBoards = []string{residentBBSBoardTrain, "trade", "team", "help",
 // ResidentBBSPost is one stored post. The dashboard reads the same JSON.
 type ResidentBBSPost struct {
 	Version    int                   `json:"v"`
-	ID         int                   `json:"id"`
+	ID         int                   `json:"id"`  // unique within the line
+	Seq        int                   `json:"seq"` // contiguous within the line and board; picks the ring slot
 	Line       int                   `json:"line"`
 	Board      string                `json:"board"`
 	Author     string                `json:"author"` // resident profile key
@@ -104,8 +106,9 @@ type ResidentBBSAdoption struct {
 
 // residentBBS is the in-memory copy of this line's posts, oldest first.
 type residentBBS struct {
-	posts  []*ResidentBBSPost
-	nextID int
+	posts   []*ResidentBBSPost
+	nextID  int
+	nextSeq map[string]int
 }
 
 // residentBBSTally accumulates one resident's windows at one spot until the
@@ -130,8 +133,8 @@ type residentBBSWindow struct {
 	monsters                 []string
 }
 
-func residentBBSKey(line int, board string, id int) string {
-	return fmt.Sprintf("%s%d:%s:%03d", residentBBSKeyPrefix, line, board, id%residentBBSRing)
+func residentBBSKey(line int, board string, seq int) string {
+	return fmt.Sprintf("%s%d:%s:%03d", residentBBSKeyPrefix, line, board, seq%residentBBSRing)
 }
 
 // EnableResidentBBS turns the resident forum on for this line and loads its
@@ -147,7 +150,7 @@ func (w *World) EnableResidentBBS() error {
 	if err != nil {
 		return err
 	}
-	bbs := &residentBBS{nextID: 1}
+	bbs := &residentBBS{nextID: 1, nextSeq: make(map[string]int)}
 	for _, value := range raw {
 		var post ResidentBBSPost
 		if json.Unmarshal([]byte(value), &post) != nil || post.ID <= 0 || post.Line != roster.line {
@@ -155,6 +158,7 @@ func (w *World) EnableResidentBBS() error {
 		}
 		bbs.posts = append(bbs.posts, &post)
 		bbs.nextID = max(bbs.nextID, post.ID+1)
+		bbs.nextSeq[post.Board] = max(bbs.nextSeq[post.Board], post.Seq+1)
 	}
 	slices.SortFunc(bbs.posts, func(a, b *ResidentBBSPost) int { return cmp.Compare(a.ID, b.ID) })
 	roster.bbs = bbs
@@ -171,7 +175,7 @@ func (w *World) saveResidentBBSPost(post *ResidentBBSPost) {
 		w.log.Warn("居民论坛帖子编码失败", "id", post.ID, "error", err)
 		return
 	}
-	key, value := residentBBSKey(post.Line, post.Board, post.ID), string(raw)
+	key, value := residentBBSKey(post.Line, post.Board, post.Seq), string(raw)
 	w.enqueue(key, func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
@@ -185,8 +189,9 @@ func (w *World) saveResidentBBSPost(post *ResidentBBSPost) {
 // same board once the ring is full.
 func (w *World) publishResidentBBS(post *ResidentBBSPost) {
 	bbs := w.aiActors.bbs
-	post.Version, post.ID, post.Line = 1, bbs.nextID, w.aiActors.line
+	post.Version, post.ID, post.Seq, post.Line = 1, bbs.nextID, bbs.nextSeq[post.Board], w.aiActors.line
 	bbs.nextID++
+	bbs.nextSeq[post.Board]++
 	count := 0
 	for _, old := range bbs.posts {
 		if old.Board == post.Board {
