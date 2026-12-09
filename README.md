@@ -149,6 +149,7 @@ server/          Go 服务端
   tools/protogen   由 messages.json 生成 Go 与 TypeScript 代码
   tools/assetindex 把图像清单与动画打包成 assets/index.bin.gz（资源重新导出后在 server 下 go run ./tools/assetindex）
   tools/gmsvcheck  核对发布候选的原版回归测试是否都跑过并通过
+  tools/gmsvref    按关键字并列检索 GMSV 参考源码、参考数据与本服实现（见 AI-DEVELOPMENT.md）
   tools/script2import, releaseaudit, replay  社区脚本导入、发布源码核对、存档回放的辅助工具
 client/          浏览器客户端
   src/             TypeScript 源码（proto.gen.ts 是生成的）
