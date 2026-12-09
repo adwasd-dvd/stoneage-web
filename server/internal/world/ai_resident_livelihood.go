@@ -238,6 +238,7 @@ func (w *World) stepResidentCashReturn(e *entity) bool {
 func (w *World) reviewResidentLivelihood(e *entity) bool {
 	p, now := e.aiActor, w.now()
 	r := p.resident
+	w.settleResidentScore(e)
 	if now.Before(r.nextLifeReview) {
 		return false
 	}
@@ -423,6 +424,9 @@ func (w *World) replaceResidentCareer(e *entity, points float64) bool {
 	successor.behaviorScore = &residentBehaviorScore{}
 	// The gift pet's grade rises with each reincarnation; the resident picks it
 	// after logging in.
+	if w.aiActors.scoreV2 {
+		successor.ledger.Score = newResidentScoreBook(now, fresh.Level, fresh.Trans, fresh.Floor)
+	}
 	gifts := w.addResidentStarterGifts(w.residentPetCatalog(), &successor.ledger, inv, generation-1)
 	if why := r.livelihood.Reincarnate; why != nil && why.Gift != 0 {
 		successor.ledger.GiftPick = why.Gift

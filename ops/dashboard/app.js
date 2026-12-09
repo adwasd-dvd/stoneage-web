@@ -588,6 +588,12 @@ function renderGameHistory() {
       ["交易", number(ledger.trade)],
       ["里程碑（任务、宠物、合成、知识等）", number(ledger.milestones)],
       ["兑换支出", ledger.spent ? "−" + number(ledger.spent) : "0"],
+      ...(actor.ScoreBook ? [
+        ["新规则（起步 500）本生涯加分", number(actor.ScoreBook.earned)],
+        ["新规则本生涯扣分", actor.ScoreBook.lost ? "−" + number(actor.ScoreBook.lost) : "0"],
+        ["上次加分", actor.ScoreBook.lastEarn ? stamp(Date.parse(actor.ScoreBook.lastEarn) / 1000) : "—"],
+        ...(actor.ScoreBook.legacy != null ? [["旧分（重置时存档）", number(actor.ScoreBook.legacy)]] : []),
+      ] : []),
       ...(Object.keys(actor.BehaviorExchanges || {}).length ? [["本生涯兑换次数",
         Object.entries(actor.BehaviorExchanges).map(([tier, count]) => tier + " × " + count).join("，")]] : []),
     ]));

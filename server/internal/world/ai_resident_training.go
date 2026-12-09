@@ -178,6 +178,14 @@ func (w *World) chargeResidentBattleLoss(e *entity, outcome residentTrainingScor
 		return
 	}
 	r.training.points -= float64(cost)
+	if b := r.ledger.Score; b != nil {
+		now := w.now()
+		for range outcome.Deaths {
+			b.apply(now, residentScoreEvent{Kind: scoreDeath, Points: b.deathPoints(now)})
+		}
+		b.apply(now, residentScoreEvent{Kind: scoreDefeat, Points: -2 * float64(outcome.Defeats)})
+		b.apply(now, residentScoreEvent{Kind: scorePetDown, Points: -float64(outcome.PetDowns)})
+	}
 	if r.script != nil {
 		r.script.deaths += outcome.Deaths
 		r.script.casualtyCost += cost

@@ -17,12 +17,6 @@ import (
 
 const (
 	residentLedgerEntries      = 64
-	residentNegativeConfirm    = 5 * time.Minute
-	residentLastPlaceInterval  = 2 * time.Hour
-	residentLastPlaceRetry     = 5 * time.Minute
-	residentLastPlaceMinLife   = 6 * time.Hour
-	residentLastPlaceRepeat    = 6 * time.Hour
-	residentLastPlaceMinField  = 4
 	residentPetExchangeQuotaKV = "resident-pet-exchange:v1:daily"
 )
 
@@ -54,11 +48,13 @@ type residentBehaviorLedger struct {
 	// when the score returns to zero or above.
 	NegativeSince time.Time               `json:"negativeSince,omitzero"`
 	Entries       []residentBehaviorSpend `json:"entries,omitempty"`
+	// Score is the v2 balance book (#552); nil until v2 is enabled.
+	Score *residentScoreBook `json:"score,omitempty"`
 }
 
 func (l residentBehaviorLedger) clone() *residentBehaviorLedger {
 	if l.Spent == 0 && len(l.Entries) == 0 && len(l.Counts) == 0 && len(l.Last) == 0 && l.GiftStage == nil &&
-		l.GiftPick == 0 && len(l.Marks) == 0 && l.NegativeSince.IsZero() {
+		l.GiftPick == 0 && len(l.Marks) == 0 && l.NegativeSince.IsZero() && l.Score == nil {
 		return nil
 	}
 	l.Counts = cloneCounts(l.Counts)
@@ -76,6 +72,7 @@ func (l residentBehaviorLedger) clone() *residentBehaviorLedger {
 		l.GiftStage = &stage
 	}
 	l.Entries = slices.Clone(l.Entries)
+	l.Score = l.Score.clone()
 	return &l
 }
 
@@ -109,6 +106,9 @@ func (r *aiResident) earnedPoints() float64 {
 }
 
 func (r *aiResident) netPoints() float64 {
+	if b := r.ledger.Score; b != nil {
+		return b.balance() - r.ledger.Spent
+	}
 	return r.earnedPoints() - r.ledger.Spent
 }
 
@@ -131,8 +131,11 @@ func (r *aiResident) trackNegative(now time.Time) bool {
 type ResidentExchangeQuota struct {
 	mu     sync.Mutex
 	loaded bool
-	Day    string         `json:"day"`
-	Counts map[string]int `json:"counts,omitempty"`
+	// Maps residents have reached, for the server-first exploration bonus.
+	Floors       map[int]bool   `json:"-"`
+	ExploreSince time.Time      `json:"-"`
+	Day          string         `json:"day"`
+	Counts       map[string]int `json:"counts,omitempty"`
 }
 
 func NewResidentExchangeQuota() *ResidentExchangeQuota { return &ResidentExchangeQuota{} }
@@ -267,6 +270,7 @@ const (
 	residentEliminationWarnCount = 5
 	residentEliminationPlanWait  = 2 * time.Minute
 	residentEliminationKeep      = 28
+	residentEliminationGather    = 10 * time.Minute
 	residentScoreMarks           = 8
 )
 
@@ -289,11 +293,15 @@ type residentEliminationRound struct {
 	Pool     int       `json:"pool"`
 	Reprieve bool      `json:"reprieve,omitempty"`
 	Recent   int       `json:"recentNegative,omitempty"` // negative for under 2 h, spared this round
+	Waiting  bool      `json:"bottomWaiting,omitempty"`  // bottom elimination waits a day after the v2 reset
 }
 
 type residentEliminationState struct {
-	Last   time.Time                  `json:"last"`
-	Rounds []residentEliminationRound `json:"rounds,omitempty"`
+	Last time.Time `json:"last"`
+	// ScoreSince is when the v2 score started on this line. Bottom
+	// elimination waits a full day after it (#552).
+	ScoreSince time.Time                  `json:"scoreSince,omitzero"`
+	Rounds     []residentEliminationRound `json:"rounds,omitempty"`
 }
 
 func residentEliminationKV(line int) string { return fmt.Sprintf("resident-elimination:v1:%d", line) }
@@ -387,6 +395,11 @@ func residentDayGain(r *aiResident, now time.Time) float64 {
 			return net - mark.Net
 		}
 	}
+	if b := r.ledger.Score; b != nil {
+		// Spending is not a loss of form; scale what the v2 book has earned.
+		hours := max(1, now.Sub(b.Since).Hours())
+		return b.Points * min(1, 24/hours)
+	}
 	hours := max(1, now.Sub(r.livelihood.Started).Hours())
 	return net * min(1, 24/hours)
 }
@@ -395,6 +408,7 @@ type residentRankEntry struct {
 	profile *aiActorProfile
 	net     float64
 	gain    float64
+	stall   time.Duration
 }
 
 func (w *World) residentRankText(e *entity) string {
@@ -425,6 +439,19 @@ func (w *World) runResidentEliminationRound() {
 	if slot.IsZero() || !slot.After(roster.elimination.Last) {
 		return
 	}
+	// A round right after a restart waits until every resident is back in
+	// the world, at most ten minutes, so it ranks the whole line.
+	if roster.eliminationWait.IsZero() {
+		roster.eliminationWait = now
+	}
+	if now.Sub(roster.eliminationWait) < residentEliminationGather {
+		for _, p := range roster.profiles {
+			if p.resident != nil && !p.retiring && (p.entity == nil || p.resident.livelihood == nil || p.resident.livelihood.Started.IsZero()) {
+				return
+			}
+		}
+	}
+	roster.eliminationWait = time.Time{}
 	roster.elimination.Last = slot
 	round := residentEliminationRound{At: slot}
 	var pool []residentRankEntry
@@ -449,7 +476,11 @@ func (w *World) runResidentEliminationRound() {
 			round.Negative++
 			w.markResidentElimination(p, "负分淘汰", fmt.Sprintf("净分 %.1f", net), false)
 		case p.owner == nil && now.Sub(life.Started) >= residentEliminationMinLife:
-			pool = append(pool, residentRankEntry{p, net, gain})
+			var stall time.Duration
+			if b := r.ledger.Score; b != nil {
+				stall = now.Sub(b.LastEarn)
+			}
+			pool = append(pool, residentRankEntry{p, net, gain, stall})
 		default:
 			w.saveAIActor(p.entity)
 		}
@@ -458,9 +489,13 @@ func (w *World) runResidentEliminationRound() {
 		w.log.Warn("本轮负分淘汰人数偏多", "line", roster.line, "count", round.Negative)
 	}
 	round.Pool = len(pool)
-	if len(pool) >= residentEliminationMinPool {
+	if since := roster.elimination.ScoreSince; roster.scoreV2 && !since.IsZero() && now.Sub(since) < residentEliminationMinLife {
+		round.Waiting = true
+	}
+	if len(pool) >= residentEliminationMinPool && !round.Waiting {
+		// The lowest balance goes; a tie goes to the longest stall.
 		slices.SortStableFunc(pool, func(a, b residentRankEntry) int {
-			return cmp.Or(cmp.Compare(a.net, b.net), cmp.Compare(a.gain, b.gain))
+			return cmp.Or(cmp.Compare(a.net, b.net), cmp.Compare(b.stall, a.stall), cmp.Compare(a.gain, b.gain))
 		})
 		gains := make([]float64, len(pool))
 		for i, entry := range pool {

@@ -267,13 +267,23 @@ type HumanPlayerStatus struct {
 }
 
 // The dashboard combines this live view with the residents' saved histories.
+// ResidentScoreStatus is the v2 behavior score (#552) shown on the dashboard.
+type ResidentScoreStatus struct {
+	Balance    float64  `json:"balance"`
+	Earned     float64  `json:"earned"`
+	Lost       float64  `json:"lost"`
+	StallHours float64  `json:"stallHours"`
+	Legacy     *float64 `json:"legacy,omitempty"` // the old score archived at the reset
+}
+
 type ResidentStatus struct {
 	Profile, Name, Map, Activity, Goal, Decision, Mount, BattlePet string
 	PlayStyle                                                      string
 	Personality                                                    residentPersonality
 	Contacts, EconomyPoints                                        int
-	BehaviorSpent                                                  float64        `json:",omitempty"`
-	BehaviorExchanges                                              map[string]int `json:",omitempty"`
+	BehaviorSpent                                                  float64              `json:",omitempty"`
+	BehaviorExchanges                                              map[string]int       `json:",omitempty"`
+	BehaviorScore                                                  *ResidentScoreStatus `json:",omitempty"`
 	Level, Trans, Exp, Gold, Floor, X, Y, HP, MaxHP, MP, MaxMP     int
 	WaitingForTraining                                             bool                        `json:",omitempty"`
 	TrainingWait                                                   *residentTrainingWaitStatus `json:",omitempty"`
@@ -397,6 +407,13 @@ func (w *World) ResidentStatus(hostLimit int) (status ResidentWorldStatus) {
 				EncounterRecovery: e.residentEncounterRecoveryStatus(),
 			}
 			s.Spendable = max(0, s.Gold-s.CashReserve-s.Debt)
+			if b := actor.resident.ledger.Score; b != nil {
+				s.BehaviorScore = &ResidentScoreStatus{Balance: b.balance() - actor.resident.ledger.Spent, Earned: b.Earned, Lost: b.Lost,
+					StallHours: max(0, now.Sub(b.LastEarn).Hours())}
+				if b.Legacy != nil {
+					s.BehaviorScore.Legacy = &b.Legacy.Net
+				}
+			}
 			if life := actor.resident.livelihood; life != nil {
 				copy := *life
 				s.Livelihood = &copy

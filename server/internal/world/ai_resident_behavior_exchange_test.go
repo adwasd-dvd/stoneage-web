@@ -302,6 +302,14 @@ func TestResidentEliminationScheduleSurvivesRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 		w.EnableResidentElimination()
+		// The round waits until the line's residents are back in the world.
+		w.runResidentEliminationRound()
+		if len(w.aiActors.elimination.Rounds) != 0 {
+			t.Fatal("a catch-up round waits for residents to log in")
+		}
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		w.placeAIActor(p, fishingVillage, 91, 90)
+		p.resident.livelihood = &residentLivelihood{Generation: 1, Started: now}
 		w.runResidentEliminationRound()
 		w.runResidentEliminationRound()
 		if rounds := w.aiActors.elimination.Rounds; len(rounds) != 1 || !w.aiActors.elimination.Last.Equal(slot) {

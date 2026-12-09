@@ -106,6 +106,7 @@ func (w *World) helpNearbyResident(e *entity) bool {
 		r.rememberContact(peer.aiActor.key, "help", now)
 		peer.aiActor.resident.rememberContact(e.aiActor.key, "help", now)
 		points = w.settleResidentAid(e, residentActionReceipt("补给", peer.id, now), points)
+		w.scoreResident(e, residentScoreEvent{Kind: scoreHelp, Points: 2, Peer: peer.aiActor.key})
 		r.nextHelpGive = now.Add(residentHelpCooldown)
 		peer.aiActor.resident.nextHelpReceive = now.Add(residentHelpCooldown)
 		text := fmt.Sprintf("用%s为%s实际回复 %d 耐久，互助 +%d 分", def.Name, peer.name, actual-before, points)

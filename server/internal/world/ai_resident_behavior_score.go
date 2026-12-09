@@ -30,6 +30,9 @@ func (s aiActorSave) behaviorTotal() float64 {
 	spent := 0.0
 	if s.BehaviorLedger != nil {
 		spent = s.BehaviorLedger.Spent
+		if b := s.BehaviorLedger.Score; b != nil {
+			return b.balance() - spent // v2 balance (#552)
+		}
 	}
 	// Ranking and reincarnation use the net score after spending (#531).
 	return s.TrainingPoints + float64(total) - spent

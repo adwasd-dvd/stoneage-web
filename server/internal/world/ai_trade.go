@@ -328,6 +328,19 @@ func (w *World) persistAITrade(player, actor *tradeSide, playerInv, actorInv *in
 			}
 		}
 	}
+	if receipt != "" {
+		// v2 (#552): a deal with a human is +5; reversing the same deal again
+		// is reneging.
+		goods := receipt
+		if _, rest, ok := strings.Cut(receipt, "/"); ok && t.aiPet == nil {
+			goods = "goods:" + rest
+		}
+		if tradePoints < 0 {
+			state.scoreSnapshot(w.now(), residentScoreEvent{Kind: scoreRenege, Points: residentRenegePenalty})
+		} else {
+			state.scoreSnapshot(w.now(), residentScoreEvent{Kind: scoreTrade, Points: 5, Peer: residentHumanPeer(p), Item: goods})
+		}
+	}
 	if state.TradeMerit != nil && tradePoints != 0 {
 		if tradePoints > 0 && useful == "" {
 			tradePoints = 0
@@ -369,6 +382,7 @@ func (w *World) persistAITrade(player, actor *tradeSide, playerInv, actorInv *in
 		actor.e.aiActor.resident.tradeMerit = *state.TradeMerit
 		actor.e.aiActor.resident.contributions = state.Contributions
 		actor.e.aiActor.resident.behaviorScore = state.BehaviorScore
+		actor.e.aiActor.resident.installScoreBook(state)
 	}
 	return true
 }
