@@ -303,3 +303,93 @@ func TestRescueSelectionUsesTileOrderAndRechecksTarget(t *testing.T) {
 		}
 	})
 }
+
+// GMSV sends the rescue menu and, because BATTLE_RescueTry still returns FALSE,
+// lssproto_JB_recv follows with BATTLE_WatchTry's watch menu (#102).
+func TestRescueMultipleTargetsSendsJoinThenWatchMenus(t *testing.T) {
+	w, db, g := setup(t)
+	rescuer := newChar(t, db, "dual-rescuer", 1000, 48, 82)
+	client := &fakeClient{}
+	w.Enter(rescuer, client)
+	id := int(rescuer.ID)
+	names := []string{"dual-a", "dual-b", "dual-c"}
+	var callers []int
+	for _, name := range names {
+		c := newChar(t, db, name, 1000, 47, 82)
+		w.Enter(c, &fakeClient{})
+		callers = append(callers, int(c.ID))
+	}
+	w.Do(func() {
+		w.players[id].dir = moveDir(-1, 0)
+		for i, charID := range callers {
+			o := w.players[charID]
+			en := enemyFighter(w, petEnemy(t, g, 1), 1, battle.EnemySlot(0))
+			w.startBattleWith(o, []*battle.Fighter{en}, nil, nil)
+			o.fight.room.help = i != 1 // dual-b is fighting without calling for help
+		}
+	})
+	open := func() []*proto.NpcWindow {
+		t.Helper()
+		client.take()
+		w.JoinBattle(id)
+		var wins []*proto.NpcWindow
+		for _, m := range client.take() {
+			if win, ok := m.(*proto.NpcWindow); ok {
+				wins = append(wins, win)
+			}
+		}
+		return wins
+	}
+	wins := open()
+	if len(wins) != 2 {
+		t.Fatalf("expected the rescue menu followed by the watch menu, got %+v", wins)
+	}
+	if wins[0].Seq != battleSelectSeq || wins[0].Buttons != BtnCancel || wins[0].Text != "1\n加入谁的战斗呢？\ndual-a\ndual-c\n" {
+		t.Errorf("first menu should list rescue targets: %+v", wins[0])
+	}
+	if wins[1].Seq != watchSelectSeq || wins[1].Buttons != BtnCancel || wins[1].Text != "1\n观看谁的战斗呢？\ndual-a\ndual-b\ndual-c\n" {
+		t.Errorf("second menu should list every battle on the tile: %+v", wins[1])
+	}
+	// Answering the rescue menu joins the battle it displayed.
+	w.NpcWindowReply(id, 0, battleSelectSeq, 0, "2")
+	w.Do(func() {
+		e := w.players[id]
+		if e.fight == nil || e.fight.room != w.players[callers[2]].fight.room || e.watch != nil {
+			t.Error("rescue menu choice 2 should join dual-c's battle")
+		}
+		if e.window != nil {
+			t.Error("answering one menu should consume both")
+		}
+	})
+}
+
+func TestRescueMultipleTargetsWatchMenuStillWorks(t *testing.T) {
+	w, db, g := setup(t)
+	rescuer := newChar(t, db, "dual-watcher", 1000, 48, 82)
+	client := &fakeClient{}
+	w.Enter(rescuer, client)
+	id := int(rescuer.ID)
+	var callers []int
+	for _, name := range []string{"watch-a", "watch-b", "watch-c"} {
+		c := newChar(t, db, name, 1000, 47, 82)
+		w.Enter(c, &fakeClient{})
+		callers = append(callers, int(c.ID))
+	}
+	w.Do(func() {
+		w.players[id].dir = moveDir(-1, 0)
+		for i, charID := range callers {
+			o := w.players[charID]
+			en := enemyFighter(w, petEnemy(t, g, 1), 1, battle.EnemySlot(0))
+			w.startBattleWith(o, []*battle.Fighter{en}, nil, nil)
+			o.fight.room.help = i != 1
+		}
+	})
+	w.JoinBattle(id)
+	w.NpcWindowReply(id, 0, watchSelectSeq, 0, "2")
+	w.Do(func() {
+		e := w.players[id]
+		if e.fight != nil || e.watch != w.players[callers[1]].fight.room {
+			t.Error("watch menu choice 2 should watch watch-b's battle")
+		}
+	})
+}
