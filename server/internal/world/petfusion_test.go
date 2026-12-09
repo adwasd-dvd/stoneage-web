@@ -14,6 +14,7 @@ import (
 
 	"sa/server/internal/data"
 	"sa/server/internal/petfusion"
+	"sa/server/internal/proto"
 	"sa/server/internal/store"
 )
 
@@ -491,5 +492,66 @@ func TestPetFusionFeedSavesItemsAndPetsTogether(t *testing.T) {
 		if p == nil || p.Egg != nil || p.TempNo != 1001 {
 			t.Errorf("hatch: a save has the item used but no hatched pet: %+v", p)
 		}
+	}
+}
+
+// 宠物窗口的蛋状态（PetInfo.egg / fused）：还要喂几次、还要等几秒、营养值；一般宠物都没有。
+func TestPetInfoShowsEggStatus(t *testing.T) {
+	w, db, g := setup(t)
+	advance := enablePetFusion(t, w)
+	n := findNPC(t, w, "PetFusion", "petfusion.arg")
+	c, _ := besideNPC(t, w, db, "egginfo", n)
+	id := int(c.ID)
+	plain := enemyPet(t, w, petEnemy(t, g, 1).ID, 5, c.ID)
+	egg := enemyPet(t, w, petEnemy(t, g, 1).ID, 1, c.ID)
+	egg.Fused = 1
+	w.Do(func() {
+		egg.Egg = &PetEgg{Target: 1001, Feeds: 12, Last: w.now().Unix(), Nutrient: [4]int{0, 25, 50, 0}}
+		w.addPet(w.players[id], plain)
+		w.addPet(w.players[id], egg)
+	})
+	advance(20 * time.Minute)
+	w.Do(func() {
+		p := w.players[id]
+		if info := w.petInfo(p, 0); info.Egg != nil || info.Fused {
+			t.Errorf("ordinary pet shows egg status: %+v", info)
+		}
+		info := w.petInfo(p, 1)
+		if !info.Fused || info.Egg == nil || info.Egg.Feeds != 12 || info.Egg.Wait != 40*60 || !slices.Equal(info.Egg.Nutrient, []int{0, 25, 50, 0}) {
+			t.Errorf("egg status: %+v %+v", info, info.Egg)
+		}
+	})
+	advance(2 * time.Hour)
+	w.Do(func() {
+		if info := w.petInfo(w.players[id], 1); info.Egg == nil || info.Egg.Wait != 0 {
+			t.Errorf("feedable egg should wait 0: %+v", info.Egg)
+		}
+	})
+}
+
+// proto/testdata/pets_feedable_egg.json 是一只可以喂的蛋（wait 0）照服务端实际送出的 JSON；
+// 客户端测试（client/test/petfusion.test.ts）用同一份解码，确认显示“现在可以喂食”（Codex #588）。
+func TestFeedableEggJSONFixture(t *testing.T) {
+	msg := &proto.Pets{Battle: -1, Ride: -1, Pets: []proto.PetInfo{{Slot: 1, Name: "宠物蛋", Level: 1, Trans: 2, MaxSkill: 7,
+		Skills: []proto.PetSkill{}, State: "rest", Fused: true, Egg: &proto.PetEgg{Feeds: 39, Wait: 0, Nutrient: []int{0, 25, 0, 0}}}}}
+	got, err := json.Marshal(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join("..", "..", "..", "proto", "testdata", "pets_feedable_egg.json")
+	if os.Getenv("UPDATE_FIXTURES") == "1" {
+		if err := os.WriteFile(path, append(got, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(want)) != string(got) {
+		t.Fatalf("fixture differs from the server's JSON:\n got %s\nwant %s", got, want)
+	}
+	if strings.Contains(string(got), `"wait"`) {
+		t.Fatalf("expected Go to omit wait=0 (the case the client must handle): %s", got)
 	}
 }
