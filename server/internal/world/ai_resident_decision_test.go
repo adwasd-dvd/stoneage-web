@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/data"
 )
 
@@ -318,8 +319,7 @@ func TestResidentDecisionRecordsTheOutcomeAndLearns(t *testing.T) {
 		if r.decision.active == nil || r.decision.active.kind != residentOptionLowerSpot {
 			t.Fatalf("the executed choice should be measured: %+v", r.decision)
 		}
-		// Twenty minutes and one and a half levels later: 450% per hour.
-		e.char.Level++
+		// Twenty minutes and half a level later: 150% per hour.
 		e.char.Exp = w.game.Battle.NextLevelExp(e.char.Level) / 2
 		r.training.points += 30
 		*now = now.Add(residentDecisionOutcomeAfter - time.Minute)
@@ -331,7 +331,7 @@ func TestResidentDecisionRecordsTheOutcomeAndLearns(t *testing.T) {
 		w.settleResidentDecision(e, *now, false)
 		stat := w.aiActors.decisions.Outcomes[residentOptionLowerSpot]
 		if r.decision.active != nil || stat.Count != 1 || stat.XPPerHour <= 0 ||
-			stat.LevelPercentPerHour < 445 || stat.LevelPercentPerHour > 455 || stat.ScorePerHour != 90 {
+			stat.LevelPercentPerHour < 145 || stat.LevelPercentPerHour > 155 || stat.ScorePerHour != 90 {
 			t.Fatalf("the outcome should record XP, level and score per hour: %+v", stat)
 		}
 		events := decisionEvents(e, "练级决策结果")
@@ -852,6 +852,146 @@ func TestResidentDecisionDropsTheQuestionWhenAnAssistIntervenes(t *testing.T) {
 		w.stepResidentWaitCap(e)
 		if runs[residentOptionPetTrain] != 0 || w.aiActors.decisions.Model != 0 {
 			t.Fatalf("the reply to a dropped question must not run after the assist: %v %+v", runs, w.aiActors.decisions)
+		}
+	})
+}
+
+func TestResidentDecisionKeepsOutliersOutOfLearning(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := decisionResident(t, w, "")
+		r := e.aiActor.resident
+		w.stepResidentWaitCap(e)
+		*now = now.Add(residentWaitRemedyAfter)
+		runs := map[string]int{}
+		measure := func(gain func()) residentDecisionOutcome {
+			t.Helper()
+			r.decision.tried = nil
+			e.char.Exp = 0
+			w.decideResidentTraining(e, &r.waitCap, *now, testDiagnosis(), testOptions(200, 60, runs), -1)
+			gain()
+			*now = now.Add(residentDecisionOutcomeAfter)
+			w.settleResidentDecision(e, *now, false)
+			events := decisionEvents(e, "练级决策结果")
+			return *events[len(events)-1].Decision.Outcome
+		}
+		// Several levels in one window: the wait ended and ordinary
+		// training (here an accelerated idle server) earned them.
+		if o := measure(func() { e.char.Level += 5 }); !o.Outlier {
+			t.Fatalf("a five-level window must be an outlier: %+v", o)
+		}
+		// A quest reward inside one level: far above any training rate.
+		if o := measure(func() { e.char.Exp = w.game.Battle.NextLevelExp(e.char.Level) * 9 / 10 }); !o.Outlier || o.LevelPercentPerHour < 200 {
+			t.Fatalf("a quest-sized jump must be an outlier: %+v", o)
+		}
+		stats := w.aiActors.decisions
+		if stats.OutlierOutcomes != 2 || stats.Outcomes[residentOptionLowerSpot].Count != 0 {
+			t.Fatalf("outliers are recorded but not learned: %+v", stats)
+		}
+		opt := residentDecisionOption{Kind: residentOptionLowerSpot, GainPerHour: 10, XPPerHour: 500}
+		w.applyResidentDecisionLearning(&opt)
+		if opt.Source == "learned" || w.residentExpectedXP(opt) != 500 {
+			t.Fatalf("the ranking must not see the outliers: %+v", opt)
+		}
+		// An ordinary window is learned.
+		if o := measure(func() { e.char.Exp = w.game.Battle.NextLevelExp(e.char.Level) / 5 }); o.Outlier {
+			t.Fatalf("a fifth of a level in 20 minutes is ordinary: %+v", o)
+		}
+		if w.aiActors.decisions.Outcomes[residentOptionLowerSpot].Count != 1 {
+			t.Fatalf("the ordinary window should be learned: %+v", w.aiActors.decisions)
+		}
+	})
+}
+
+func TestResidentDecisionOffersPetCatchOnlyWithAReachableCatch(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, _, _ := decisionResident(t, w, "")
+		r := e.aiActor.resident
+		r.nextPetQuest = w.now().Add(time.Hour)
+		// Above the backup-recruitment band, with the capture script loaded
+		// and idle: the old offer only needed the script to be idle.
+		e.char.Level = 65
+		if w.aiActors.scripts == nil {
+			w.aiActors.scripts = map[string]*activities.Script{}
+		}
+		w.aiActors.scripts[residentCaptureScript.ID] = &residentCaptureScript
+		d := residentTrainingDiagnosis{Level: e.char.Level, Gaps: []residentGapCount{{Gap: residentGapPet, Spots: 3}}}
+		_, hunt := w.residentBabyHuntOffer(e, 1)
+		if !w.residentCaptureScriptReady(e) || hunt != "" || w.residentCanRecruitBackup(e) {
+			t.Skipf("fixture: script %v hunt %q backup %v", w.residentCaptureScriptReady(e), hunt, w.residentCanRecruitBackup(e))
+		}
+		// The capture script being idle is not a catch: without a Lv.1 spot
+		// in reach or a backup to recruit, the option is not offered.
+		if hasOption(w.residentDecisionOptions(e, d), residentOptionPetCatch) || w.residentPetCatchReady(e) {
+			t.Fatal("pet catch must not be offered without a reachable catch")
+		}
+	})
+}
+
+func TestResidentDecisionRetriesAStaleDangerReportOnlyWhenReady(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := decisionResident(t, w, "")
+		r := e.aiActor.resident
+		probe := w.residentDecisionProbe(e)
+		// An area on the outskirts the resident can train in at its level.
+		var area *data.EncountArea
+		for i := range w.game.Battle.Areas {
+			a := &w.game.Battle.Areas[i]
+			if a.Floor != probe.floor {
+				continue
+			}
+			if monster := w.residentAreaMonsterLevel(e, a); monster > 0 {
+				e.char.Level = monster + 3
+				if _, ok := w.residentAreaAnchor(probe, a, residentDecisionLocalRange); ok &&
+					(w.residentTrainingAreaFitsStandard(e, a) || w.residentTrainingAreaFitsWithin(e, a, 20, 1)) {
+					area = a
+					break
+				}
+			}
+		}
+		if area == nil {
+			t.Skip("no outskirts area fits a resident")
+		}
+		e.char.HP, e.char.Charm = -1, 100
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.VariableAI = e.char.Level, 10000
+		pet.HP = w.petMaxHP(pet)
+		loadout := w.residentTrainingLoadout(e)
+		report := func(age time.Duration) {
+			r.training.known = map[int]residentTrainingSample{area.Index: {UnsafeLoadout: &loadout, UnsafeUntil: now.Add(-age),
+				UnsafeLevel: e.char.Level, UnsafeParty: 1}}
+		}
+		// A fresh report still closes the area.
+		report(time.Hour)
+		if _, ok := w.residentStaleDangerRetry(e); ok {
+			t.Fatal("a report younger than the retry age must hold")
+		}
+		// An old one opens a careful retry, but only at full strength.
+		report(3 * time.Hour)
+		hp, _ := w.maxHPMP(e)
+		e.char.HP = hp / 2
+		if _, ok := w.residentStaleDangerRetry(e); ok {
+			t.Fatal("a wounded resident must not retry")
+		}
+		e.char.HP = -1
+		retry, ok := w.residentStaleDangerRetry(e)
+		if !ok || retry.area != area.Index || !retry.local {
+			t.Fatalf("an old report on a fitting local area should be retried: %+v", retry)
+		}
+		d := residentTrainingDiagnosis{Level: e.char.Level, Gaps: []residentGapCount{{Gap: residentGapRoute, Spots: 3}}}
+		i := slices.IndexFunc(w.residentDecisionOptions(e, d), func(o residentDecisionOption) bool { return o.Kind == residentOptionRetrySpot })
+		if i < 0 {
+			t.Fatal("the retry should be an option")
+		}
+		opt := w.residentDecisionOptions(e, d)[i]
+		if !residentCombatOption(opt) || opt.Risk != "medium" {
+			t.Fatalf("the retry is a medium-risk combat option: %+v", opt)
+		}
+		if !opt.run(w, e, &r.waitCap, *now) || r.training.known[area.Index].UnsafeLoadout != nil ||
+			r.training.replacementFloor != area.Floor {
+			t.Fatalf("running the retry should clear the one report and head for the area: %+v", r.training.known[area.Index])
 		}
 	})
 }

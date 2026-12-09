@@ -49,6 +49,18 @@ const (
 	// An option that could not run is not offered to the same resident
 	// again for this long, across wait episodes.
 	residentDecisionUnavailableFor = 30 * time.Minute
+	// A sample that gains this many levels, or this share of a level per
+	// hour, did not come from the chosen option alone (a quest reward, or
+	// ordinary training after the wait ended): it is not learned from.
+	residentDecisionOutlierLevels  = 2
+	residentDecisionOutlierPercent = 200.0
+	// A danger report tied to a loadout never expires on its own: a
+	// resident stuck away from the hub cannot improve the loadout without
+	// fights, and waits for hours (#523). After this age, an area within the
+	// resident's level may be retried once in full health; a new loss
+	// records a fresh report.
+	residentDecisionDangerRetryAge = 2 * time.Hour
+	residentDecisionRetryShare     = 0.6
 )
 
 var residentDecisionReasons = map[string]bool{
@@ -64,12 +76,15 @@ const (
 	residentOptionPetClinic  = "pet_clinic"
 	residentOptionPetLoyalty = "pet_loyalty"
 	residentOptionPetTrain   = "pet_train"
-	residentOptionPetCatch   = "pet_catch"
-	residentOptionBag        = "bag"
-	residentOptionGear       = "gear"
-	residentOptionParty      = "party"
-	residentOptionHubTravel  = "hub_travel"
-	residentOptionActivity   = "activity"
+	// retry_spot retries an area the resident's own old danger report still
+	// closes, once it is fully ready.
+	residentOptionRetrySpot = "retry_spot"
+	residentOptionPetCatch  = "pet_catch"
+	residentOptionBag       = "bag"
+	residentOptionGear      = "gear"
+	residentOptionParty     = "party"
+	residentOptionHubTravel = "hub_travel"
+	residentOptionActivity  = "activity"
 )
 
 // residentOptionPrior is how likely an option restores training, how long it
@@ -93,7 +108,7 @@ var residentOptionPrior = map[string]struct {
 
 // Options that aim to resume training learn from realized outcomes.
 var residentTrainingOptionKinds = map[string]bool{
-	residentOptionTrainSpot: true, residentOptionLowerSpot: true, residentOptionClinic: true, residentOptionPetClinic: true,
+	residentOptionTrainSpot: true, residentOptionRetrySpot: true, residentOptionLowerSpot: true, residentOptionClinic: true, residentOptionPetClinic: true,
 	residentOptionPetLoyalty: true, residentOptionPetTrain: true, residentOptionPetCatch: true,
 	residentOptionBag: true, residentOptionGear: true, residentOptionParty: true, residentOptionHubTravel: true,
 }
@@ -154,6 +169,17 @@ func (w *World) residentDecisionOptions(e *entity, d residentTrainingDiagnosis) 
 		w.applyResidentDecisionLearning(&opt)
 		opts = append(opts, opt)
 	}
+	if retry, ok := w.residentStaleDangerRetry(e); ok && free {
+		label := fmt.Sprintf("满状态谨慎重试「%s」（旧危险战报已过 %d 小时）", retry.name, int(retry.age.Hours()))
+		opt := residentDecisionOption{ID: residentOptionRetrySpot, Kind: residentOptionRetrySpot, Label: label, Fixes: residentGapRoute,
+			GainPerHour: 60 * retry.rate * residentDecisionRetryShare, XPPerHour: int(retry.xph * residentDecisionRetryShare),
+			Risk: "medium", Source: "estimate",
+			run: func(w *World, e *entity, c *residentWaitCap, now time.Time) bool {
+				return w.runResidentDangerRetry(e, retry, now)
+			}}
+		w.applyResidentDecisionLearning(&opt)
+		opts = append(opts, opt)
+	}
 	hp, _ := w.maxHPMP(e)
 	if free && e.char.HP >= 0 && e.char.HP*5 < hp*4 {
 		if cost, found := w.residentHPTreatmentCost(e); found && e.char.Gold >= cost {
@@ -194,7 +220,7 @@ func (w *World) residentDecisionOptions(e *entity, d residentTrainingDiagnosis) 
 			return true
 		})
 	}
-	if _, hunt := w.residentBabyHuntOffer(e, 1); hunt != "" || w.residentCanRecruitBackup(e) || w.residentCaptureScriptReady(e) {
+	if w.residentPetCatchReady(e) {
 		label := "抓宠或找替补战宠（只抓 1 级，没有 1 级就逃跑）"
 		fix(residentOptionPetCatch, label, func(w *World, e *entity, _ *residentWaitCap, now time.Time) bool {
 			if w.startResidentCaptureScript(e) {
@@ -304,6 +330,21 @@ func (w *World) residentPetFoodReady(e *entity) bool {
 	return (e.floor == r.circuit.villageFloor || e.floor == r.circuit.petShopFloor) && w.residentPetFoodOffer(e).shop != nil
 }
 
+// residentPetCatchReady requires an actual catch: a reachable Lv.1 spot the
+// resident's fight setup passes on the way and at the target, a free pet
+// slot (the offer checks charm and slots), and either the capture script or
+// room for the plain baby hunt; or a backup it can recruit in the Abu cave.
+func (w *World) residentPetCatchReady(e *entity) bool {
+	if w.residentCanRecruitBackup(e) {
+		return true
+	}
+	goal, name := w.residentBabyHuntOffer(e, 1)
+	if name == "" || !w.residentCaptureTripReady(e, goal) {
+		return false
+	}
+	return w.residentCaptureScriptReady(e) || e.pets.freeCount() >= 2
+}
+
 // residentCharmRecoveryReady mirrors the preconditions of
 // stepResidentCharmRecovery, apart from its own retry timer.
 func (w *World) residentCharmRecoveryReady(e *entity) bool {
@@ -327,6 +368,111 @@ func (w *World) residentDecisionCandidates(e *entity, diag residentTrainingDiagn
 	return slices.DeleteFunc(w.residentDecisionOptions(e, diag), func(o residentDecisionOption) bool {
 		return slices.Contains(dp.tried, o.ID) || now.Before(dp.unavailable[o.ID])
 	})
+}
+
+// residentDangerRetry is an area closed only by the resident's own old
+// danger report.
+type residentDangerRetry struct {
+	area, floor, monster int
+	name                 string
+	anchor               aiWaypoint
+	local                bool // on the resident's map; otherwise a native route destination
+	rate, xph            float64
+	age                  time.Duration
+}
+
+// residentStaleDangerRetry finds the safest area to retry: the resident's
+// own loadout-tagged danger report is older than the retry age, nobody as
+// strong lost there within the hour, the monsters are no higher than the
+// resident and still give experience, and the area is reachable now, on the
+// map or by a native training route from it. The resident and its battle
+// pet must be at full strength.
+func (w *World) residentStaleDangerRetry(e *entity) (residentDangerRetry, bool) {
+	var best residentDangerRetry
+	bd, r, now := w.game.Battle, e.aiActor.resident, w.now()
+	if bd == nil || w.Rules.EncounterRate <= 0 {
+		return best, false
+	}
+	hp, _ := w.maxHPMP(e)
+	slot := e.pets.Battle
+	if e.char.HP >= 0 && e.char.HP*10 < hp*9 || !w.residentBattlePetAvailable(e, slot) {
+		return best, false
+	}
+	if pet := w.petAt(e, slot); pet == nil || pet.HP*10 < w.petMaxHP(pet)*9 || w.petLoyalty(e, pet) < residentSafeBattleLoyalty {
+		return best, false
+	}
+	probe := w.residentDecisionProbe(e)
+	found := false
+	for i := range bd.Areas {
+		area := &bd.Areas[i]
+		sample, known := r.training.known[area.Index]
+		if !known || sample.UnsafeLoadout == nil || now.Sub(sample.UnsafeUntil) < residentDecisionDangerRetryAge ||
+			!w.residentRecentTrainingDanger(e, sample) || w.residentSharedTrainingDanger(e, area.Index) {
+			continue
+		}
+		monster := w.residentAreaMonsterLevel(e, area)
+		if monster <= 0 || monster > e.char.Level || !w.residentTrainingAreaFitsStandard(e, area) &&
+			!w.residentTrainingAreaFitsWithin(e, area, 20, 1) {
+			continue
+		}
+		retry := residentDangerRetry{area: area.Index, floor: area.Floor, monster: monster, name: fmt.Sprintf("%s遇敌区 %d", w.floorName(area.Floor), area.Index),
+			age: now.Sub(sample.UnsafeUntil)}
+		if area.Floor == probe.floor {
+			anchor, ok := w.residentAreaAnchor(probe, area, residentDecisionLocalRange)
+			if !ok {
+				continue
+			}
+			retry.anchor, retry.local = anchor, true
+		} else if !w.residentNativeRouteReaches(e, area.Index) {
+			continue
+		}
+		retry.rate, retry.xph, _ = w.residentAreaGain(e, area)
+		if retry.rate <= 0 {
+			continue
+		}
+		// The lowest monsters first: the retry is about safety, not yield.
+		if !found || monster < best.monster || monster == best.monster && retry.rate > best.rate {
+			best, found = retry, true
+		}
+	}
+	return best, found
+}
+
+// residentNativeRouteReaches reports a native training route from the
+// resident's map to the area whose level and event gates it passes.
+func (w *World) residentNativeRouteReaches(e *entity, area int) bool {
+	for _, d := range residentTrainingDestinations {
+		script := d.script
+		if script != nil && script.Destination.Encounter == area && script.IncludesFloor(e.floor) &&
+			e.char.Level >= d.level && (script.RequiredEvent == 0 || e.eventDone(script.RequiredEvent)) {
+			return true
+		}
+	}
+	return false
+}
+
+// runResidentDangerRetry clears the one stale report and lets the training
+// logic take the area: on the map it walks there, otherwise the native
+// route recheck finds it.
+func (w *World) runResidentDangerRetry(e *entity, retry residentDangerRetry, now time.Time) bool {
+	r := e.aiActor.resident
+	sample, ok := r.training.known[retry.area]
+	if !ok || sample.UnsafeLoadout == nil {
+		return false
+	}
+	sample.UnsafeLoadout, sample.UnsafeUntil = nil, time.Time{}
+	r.training.known[retry.area] = sample
+	r.retryTrainingRoute, r.nextRouteCheck = time.Time{}, time.Time{}
+	t := &r.training
+	t.gateRecheck, t.noPracticeUntil, t.nextAdvice = time.Time{}, time.Time{}, time.Time{}
+	w.recordAIProfile(e.aiActor, "路线恢复", fmt.Sprintf("「%s」的危险战报已过 %d 小时，满状态谨慎重试", retry.name, int(retry.age.Hours())))
+	if retry.local {
+		t.replacement, t.replacementFloor = retry.anchor, retry.floor
+		t.gateLayover = false
+		e.aiActor.goal = "谨慎重试 · " + retry.name
+		w.walkAIResident(e, retry.anchor)
+	}
+	return true
 }
 
 // residentHubTrainingGain is the best estimate among the training transport
@@ -419,6 +565,7 @@ type ResidentDecisionStats struct {
 	Exhausted        uint64                                 `json:"exhausted"`
 	NotApplied       uint64                                 `json:"not_applied"`
 	PartialOutcomes  uint64                                 `json:"partial_outcomes"`
+	OutlierOutcomes  uint64                                 `json:"outlier_outcomes"`
 	ByKind           map[string]uint64                      `json:"by_kind,omitempty"`
 	Gaps             map[string]uint64                      `json:"gaps,omitempty"`
 	Outcomes         map[string]ResidentDecisionOutcomeStat `json:"outcomes,omitempty"`
@@ -485,7 +632,7 @@ func residentRuleChoice(opts []residentDecisionOption) (best int, dominant bool)
 // residentCombatOption reports whether an option keeps the resident in fights.
 func residentCombatOption(o residentDecisionOption) bool {
 	switch o.Kind {
-	case residentOptionTrainSpot, residentOptionLowerSpot, residentOptionHubTravel, residentOptionParty,
+	case residentOptionTrainSpot, residentOptionLowerSpot, residentOptionRetrySpot, residentOptionHubTravel, residentOptionParty,
 		residentOptionPetTrain, residentOptionPetCatch:
 		return true
 	}
@@ -599,6 +746,9 @@ type residentDecisionOutcome struct {
 	// Partial marks a sample a replacement decision ended before its
 	// window; it is recorded but not learned from.
 	Partial bool `json:"partial,omitempty"`
+	// Outlier marks a sample whose XP cannot be the option's (several
+	// levels, or a quest reward); it is recorded but not learned from.
+	Outlier bool `json:"outlier,omitempty"`
 }
 
 // residentDecisionMarker is the structured part of a "练级决策" history event.
@@ -723,8 +873,11 @@ func (w *World) settleResidentDecision(e *entity, now time.Time, early bool) {
 	score := residentScoreTotal(e.aiActor.resident) - a.score
 	outcome := residentDecisionOutcome{Minutes: int(elapsed / time.Minute), XPPerHour: int(xp / hours),
 		LevelPercentPerHour: percent / hours, ScorePerHour: score / hours, Partial: now.Before(a.measureAt)}
+	outcome.Outlier = level-a.level >= residentDecisionOutlierLevels || outcome.LevelPercentPerHour > residentDecisionOutlierPercent
 	stats := w.residentDecisionStats()
-	if outcome.Partial {
+	if outcome.Outlier {
+		stats.OutlierOutcomes++
+	} else if outcome.Partial {
 		// Only full windows enter the learning mean: a replacement chosen
 		// after the hold would otherwise feed it 10-minute samples.
 		stats.PartialOutcomes++
@@ -743,7 +896,10 @@ func (w *World) settleResidentDecision(e *entity, now time.Time, early bool) {
 	if p := e.aiActor; p != nil && w.RecordAIHistory {
 		text := fmt.Sprintf("%s · %d 分钟 · 经验 %d/小时 · 等级进度 %.1f%%/小时 · 评分 %.1f/小时",
 			a.id, outcome.Minutes, outcome.XPPerHour, outcome.LevelPercentPerHour, outcome.ScorePerHour)
-		if outcome.Partial {
+		switch {
+		case outcome.Outlier:
+			text += " · 跨级或疑似任务奖励，不计入学习"
+		case outcome.Partial:
 			text += " · 被新决策提前结束，不计入学习"
 		}
 		p.history = appendAIMilestone(p.history, aiActorMilestone{
