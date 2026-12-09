@@ -723,3 +723,76 @@ func TestResidentFusionUnreachableFeatherCounter(t *testing.T) {
 		t.Errorf("history:\n%s", h)
 	}
 }
+
+// A resident already standing on the warp tile it is walking to, with no
+// path cached: the walker steps off and back on, and the trip goes through.
+func TestResidentFusionTripStandingOnWarp(t *testing.T) {
+	w, g, rs, advance := fusionResidents(t)
+	e := rs[0]
+	giveResidentEgg(t, w, g, e)
+	w.Do(func() {
+		e.char.Gold = 200_000
+		tiles := w.warpTiles(residentFusionTownFloor, residentFusionShopFloor)
+		if len(tiles) == 0 {
+			t.Fatal("no warp into the nutrient shop")
+		}
+		w.placeOnFloor(e, residentFusionTownFloor, tiles[0].x, tiles[0].y, 0)
+		r := e.aiActor.resident
+		r.path, r.destination = nil, aiWaypoint{}
+		if e.floor != residentFusionTownFloor {
+			t.Fatalf("placing on the warp tile should not warp yet: floor %d", e.floor)
+		}
+		r.fusionTrip = &residentFusionTrip{want: 3}
+	})
+	for i := 0; i < 6; i++ {
+		arrived := false
+		w.Do(func() {
+			e.stepTokens = StepBurst
+			w.stepResidentFusion(e)
+			arrived = e.floor == residentFusionShopFloor
+		})
+		if arrived {
+			break
+		}
+		advance(2 * time.Second)
+	}
+	w.Do(func() {
+		r := e.aiActor.resident
+		if e.floor != residentFusionShopFloor || r.fusionWalkFails != 0 || len(w.aiActors.fusion.Skips) != 0 {
+			t.Errorf("the warp should be taken: floor %d fails %d skips %v", e.floor, r.fusionWalkFails, w.aiActors.fusion.Skips)
+		}
+	})
+}
+
+// A path left over from an earlier goal does not count as a way to the new
+// one: the blocked walk still yields and is skipped after bounded tries.
+func TestResidentFusionStalePathStillCountsMiss(t *testing.T) {
+	w, g, rs, advance := fusionResidents(t)
+	e := rs[0]
+	giveResidentEgg(t, w, g, e)
+	w.Do(func() {
+		e.char.Gold = 200_000
+		shop, _, _ := w.residentFusionShop()
+		counter := residentCounter(shop)
+		w.placeOnFloor(e, residentFusionShopFloor, counter.x, counter.y+4, 0)
+		r := e.aiActor.resident
+		r.fusionTrip = &residentFusionTrip{want: 5}
+		r.destination, r.path = aiWaypoint{x: 1, y: 1}, []int{0, 0, 0, 0}
+		wallIn(w, e)
+	})
+	for i := range residentFusionWalkRetries {
+		w.Do(func() {
+			e.stepTokens = StepBurst
+			if w.stepResidentFusion(e) {
+				t.Errorf("try %d: a stale path must not claim the turn", i)
+			}
+		})
+		advance(2 * time.Second)
+	}
+	w.Do(func() {
+		r := e.aiActor.resident
+		if r.fusionTrip != nil || !r.fusion.RetryAt.After(w.now()) || w.aiActors.fusion.Skips["native-fusion-nutrients:gate"] != 1 {
+			t.Errorf("the blocked walk should be skipped after %d tries: trip %v skips %v", residentFusionWalkRetries, r.fusionTrip != nil, w.aiActors.fusion.Skips)
+		}
+	})
+}

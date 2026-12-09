@@ -993,21 +993,24 @@ func residentBridgeGuard(o *entity) bool {
 // holds the resident.
 func (w *World) walkResidentFusion(e *entity, goal aiWaypoint, segment *activities.Script, what string) bool {
 	r := e.aiActor.resident
-	moved := false
-	if r.destination == goal && len(r.path) > 0 || len(w.aiResidentPath(e, goal)) > 0 {
+	// Standing on the goal's warp tile: the walker steps off and back on to
+	// trigger it, so it gets the step even though a search finds no path.
+	onExit := goal.exitFloor != 0 && goal.reached(e.x, e.y)
+	if onExit || r.destination == goal && len(r.path) > 0 || len(w.aiResidentPath(e, goal)) > 0 {
 		floor, x, y := e.floor, e.x, e.y
 		w.walkAIResident(e, goal)
-		moved = e.floor != floor || e.x != x || e.y != y
+		if e.floor != floor || e.x != x || e.y != y {
+			r.fusionWalkFails = 0
+			return true
+		}
+		if r.destination == goal && len(r.path) > 0 {
+			// The walker kept this goal's path but did not step (no
+			// movement token this slot): yield without counting it.
+			return false
+		}
 	}
-	if moved {
-		r.fusionWalkFails = 0
-		return true
-	}
-	if len(r.path) > 0 {
-		// The walker kept its path but did not step (no movement token this
-		// slot): yield without counting it as blocked.
-		return false
-	}
+	// No movement and no path to this goal (a path left from an earlier
+	// goal does not count).
 	r.fusionWalkFails++
 	if r.fusionWalkFails >= residentFusionWalkRetries {
 		r.fusionWalkFails = 0
