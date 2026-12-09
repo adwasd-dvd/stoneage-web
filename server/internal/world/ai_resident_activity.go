@@ -261,6 +261,11 @@ func (w *World) residentActivityCoolingAfterDeath(e *entity, program *activities
 
 func (w *World) residentActivityStep(e *entity, plan activities.Plan) (activities.Step, bool) {
 	step, ok := w.nativeActivityStep(e, plan)
+	if plan.ID == "hero-island-entry" && e.aiActor != nil && e.aiActor.resident != nil {
+		if walk, ready := w.residentHeroEntryWalk(e, plan, step); ready {
+			return walk, true
+		}
+	}
 	if ok && step.Blocked == "" && residentRebirthCavePlan(plan.ID) {
 		step.Blocked = w.characterRebirthQualification(e)
 		if step.Blocked == "" && plan.ID == "dark-cave-entry" && e.char.Level < residentRebirthTarget(e) {

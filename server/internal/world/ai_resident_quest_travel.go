@@ -9,6 +9,8 @@ import (
 	"sa/server/internal/activities"
 )
 
+const residentQuestTravelReserve = 500
+
 type residentQuestFare struct {
 	offer         residentSupplyPurchase
 	cost          int
@@ -39,7 +41,7 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 
 	// Keep the character's clinic reserve, debt repayment and working
 	// money aside for supplies during and after the trip.
-	budget := w.residentDiscretionaryGold(e) - 500
+	budget := w.residentDiscretionaryGold(e) - residentQuestTravelReserve
 	if plan.RepeatTripAfter > 0 && !w.residentQuestRecordInVillage(e) {
 		return residentQuestFare{}, false
 	}
@@ -241,6 +243,43 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 	w.recordResidentTravel(e, p.goal)
 	w.saveAIActor(e)
 	return true
+}
+
+// Fixed-campaign residents can continue the native gate task on the public
+// road when the ordinary Samugir feather is outside their travel budget.
+func (w *World) residentHeroEntryWalk(e *entity, plan activities.Plan, step activities.Step) (activities.Step, bool) {
+	if (e.floor != fishingVillage && e.floor != fishingOutskirts) ||
+		!w.aiActors.fixedLevelingCampaign || !residentCampaignProfile(e) ||
+		e.char.Level < plan.Level || w.exBagEntries(e, 2414) == 0 || residentHasFreight(e) {
+		return activities.Step{}, false
+	}
+	var goal aiWaypoint
+	var checkpoints []activities.Point
+	if e.floor == fishingVillage {
+		const feather = "feather:1000"
+		budget := w.residentDiscretionaryGold(e) - residentQuestTravelReserve
+		if step.Target.Action != "feather" || step.Target.To != samugirCircuit.villageFloor ||
+			step.Blocked == "" || w.residentQuestFeatherCount(e, feather) != 0 ||
+			w.residentFeatherOffer(e, e.floor, feather, budget).shop != nil {
+			return activities.Step{}, false
+		}
+		goal = w.fishingResidentCircuit().leaveVillage[e.aiActor.resident.doorOffset]
+	} else {
+		goal = freightToSamugir[len(freightToSamugir)-1]
+		checkpoints = make([]activities.Point, 0, len(freightToSamugir)-1)
+		for _, waypoint := range freightToSamugir[:len(freightToSamugir)-1] {
+			checkpoints = append(checkpoints, activities.Point{waypoint.x, waypoint.y})
+		}
+	}
+	warp, ok := w.game.WarpAt(e.floor, goal.x, goal.y)
+	if !ok || warp.ToFloor != goal.exitFloor || warp.Free != "" {
+		return activities.Step{}, false
+	}
+	return activities.Step{
+		Plan: plan.Title, Phase: "travel", Task: "沿公共道路步行前往萨姆吉尔",
+		Target: activities.Route{Floor: e.floor, At: activities.Point{goal.x, goal.y},
+			To: goal.exitFloor, Action: "walk", Checkpoints: checkpoints, ExactCheckpoints: true},
+	}, true
 }
 
 // Between paid legs use the same public hospital a resident visits on return

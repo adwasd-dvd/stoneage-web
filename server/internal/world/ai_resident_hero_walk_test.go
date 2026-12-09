@@ -1,6 +1,7 @@
 package world
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -29,76 +30,29 @@ func TestResidentHeroEntryAfterPublicWalk(t *testing.T) {
 		e.setEventNow(28)
 		shell, paper := w.newItem(game.Items[2414]), w.newItem(game.Items[2507])
 		e.inv[data.EquipSlots], e.inv[data.EquipSlots+1] = shell, paper
-		plan, found := playerAssistPlan("quest:hero-island-entry")
-		if !found {
-			t.Error("missing native Hero Island plan")
-			return
-		}
-
 		now, clock := w.now(), w.now
 		defer func() { w.now = clock }()
 		w.now = func() time.Time { return now }
-		t.Logf("start F%d (%d,%d); target F1000 (71,48)", e.floor, e.x, e.y)
-		if step, ok := w.residentActivityStep(e, plan); ok {
-			t.Logf("start action %s to F%d: %s", step.Target.Action, step.Target.To, step.Blocked)
-		}
-
-		// Exercise the ordinary public exit even if the quest planner prefers a feather.
-		exit := r.circuit.leaveVillage[r.doorOffset]
-		for range 600 {
-			now = now.Add(time.Second)
-			e.stepTokens = 2
-			w.walkAIResident(e, exit)
-			if e.floor != fishingVillage {
-				break
-			}
-		}
-		t.Logf("after ordinary exit F%d (%d,%d)", e.floor, e.x, e.y)
-		if e.floor != fishingOutskirts {
-			t.Errorf("did not reach public outskirts; exit %+v", exit)
-			return
-		}
-		if step, ok := w.residentActivityStep(e, plan); ok {
-			t.Logf("outskirts action %s at F%d (%d,%d) to F%d: %s", step.Target.Action,
-				step.Target.Floor, step.Target.At[0], step.Target.At[1], step.Target.To, step.Blocked)
-		} else {
-			t.Log("outskirts has no native Hero Island plan step")
-		}
-		for range 2000 {
-			now = now.Add(time.Second)
-			e.stepTokens = 2
-			w.walkResidentFreightRoad(e, &samugirFreight)
-			if e.floor != fishingOutskirts {
-				break
-			}
-		}
-		t.Logf("after public road F%d (%d,%d)", e.floor, e.x, e.y)
-		if e.floor != samugirCircuit.villageFloor {
-			t.Errorf("public road did not reach Samugir; next waypoint %+v", r.destination)
+		if !w.startResidentActivityScript(e, &residentHeroIslandEntryScript, "hero-island-entry") {
+			t.Error("the native Hero Island task did not start from the fishing village")
 			return
 		}
 
-		w.startResidentScript(e, &residentHeroIslandEntryScript)
-		for range 600 {
+		floors := []int{e.floor}
+		for range 1700 {
 			if r.script == nil || e.floor == 500 {
 				break
 			}
 			now = now.Add(time.Second)
 			e.stepTokens = 2
-			before := e.floor
-			w.stepResidentScript(e)
-			if e.floor != before {
-				t.Logf("script transition F%d -> F%d (%d,%d)", before, e.floor, e.x, e.y)
+			w.tickAIActors()
+			if e.floor != floors[len(floors)-1] {
+				floors = append(floors, e.floor)
 			}
 		}
-		t.Logf("end F%d (%d,%d), goal %q, script active %t", e.floor, e.x, e.y, profile.goal, r.script != nil)
-		for _, event := range profile.history {
-			if event.Kind == "任务卡关" || event.Kind == "脚本暂停" {
-				t.Logf("%s: %s", event.Kind, event.Text)
-			}
-		}
-		if e.floor != 500 {
-			t.Error("native Hero Island gate did not admit the resident after the public walk")
+		want := []int{fishingVillage, fishingOutskirts, samugirCircuit.villageFloor, 500}
+		if !slices.Equal(floors, want) {
+			t.Errorf("scheduled Hero Island route = %v, want %v (goal %q)", floors, want, profile.goal)
 		}
 		if e.inv[data.EquipSlots] != shell || e.inv[data.EquipSlots+1] != paper ||
 			!e.eventNow(28) || e.char.Gold != 2000 {
