@@ -846,6 +846,16 @@ def bbs_number(value, digits=0):
         return "0"
 
 
+def bbs_int(value):
+    """An integer from stored JSON, or 0 for anything else (corrupt rows)."""
+    if isinstance(value, bool):
+        return 0
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 def bbs_training_post(post, training, now):
     level = (f"Lv{training.get('levelMin')}" if training.get("levelMin") == training.get("levelMax")
              else f"Lv{training.get('levelMin')}–{training.get('levelMax')}")
@@ -862,14 +872,14 @@ def bbs_training_post(post, training, now):
     return {
         "title": f"{training.get('floorName') or '未知地图'} ({training.get('x')},{training.get('y')}) · {level}",
         "facts": facts,
-        "stale": now - int(post.get("created") or 0) >= BBS_FRESH,
+        "stale": now - bbs_int(post.get("created")) >= BBS_FRESH,
     }
 
 
 def bbs_adoption(row):
     label, color = BBS_RESULTS.get(row.get("result"), ("结果未知", ""))
     return {
-        "reader": str(row.get("readerName") or "某居民"), "at": int(row.get("at") or 0),
+        "reader": str(row.get("readerName") or "某居民"), "at": bbs_int(row.get("at")),
         "result": label, "color": color,
         "text": (f"Lv{row.get('level')} 去试，每分钟约 {bbs_number(row.get('xpPerMinute'))} 经验，"
                  f"{bbs_number(row.get('battles'))} 场" + (f"，宠物倒下 {row['petDowns']} 次" if row.get("petDowns") else "")),
@@ -877,20 +887,21 @@ def bbs_adoption(row):
 
 
 def bbs_view(post, now):
-    adopted = int(post.get("adopted") or 0)
-    counts = {key: int(post.get(field) or 0) for key, field in
+    adopted = bbs_int(post.get("adopted"))
+    counts = {key: bbs_int(post.get(field)) for key, field in
               (("good", "succeeded"), ("poor", "poor"), ("fail", "failed"))}
     if adopted:
         summary = f"{adopted} 位居民照着试过：相符 {counts['good']}，偏低 {counts['poor']}，失败 {counts['fail']}"
     else:
         summary = "还没有居民照着去试"
-    view = {"id": int(post.get("id") or 0), "line": int(post.get("line") or 0),
-            "author": str(post.get("authorName") or "某居民"), "created": int(post.get("created") or 0),
+    rows = post.get("adoptions")
+    rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+    view = {"id": bbs_int(post.get("id")), "line": bbs_int(post.get("line")),
+            "author": str(post.get("authorName") or "某居民"), "created": bbs_int(post.get("created")),
             "title": "居民帖子", "facts": [], "stale": False, "adopted": adopted, "results": counts,
             "summary": summary,
-            "adoptions": [bbs_adoption(row) for row in sorted(post.get("adoptions") or [],
-                                                              key=lambda row: row.get("at") or 0, reverse=True)[:5]
-                          if isinstance(row, dict)]}
+            "adoptions": [bbs_adoption(row) for row in sorted(rows, key=lambda row: bbs_int(row.get("at")),
+                                                              reverse=True)[:5]]}
     training = post.get("training")
     if isinstance(training, dict):
         view.update(bbs_training_post(post, training, now))
@@ -911,9 +922,9 @@ def resident_forum(path, now=None):
         for (raw,) in rows:
             try:
                 post = json.loads(raw)
-                if isinstance(post, dict) and post.get("board") in posts:
+                if isinstance(post, dict) and post.get("board") in posts and bbs_int(post.get("id")) > 0:
                     posts[post["board"]].append(bbs_view(post, now))
-            except (ValueError, TypeError, KeyError):
+            except (ValueError, TypeError, KeyError, AttributeError):
                 continue  # a malformed post is skipped, not fatal
     boards, totals = [], {"posts": 0, "adopted": 0, "good": 0, "poor": 0, "fail": 0}
     for board, name, note in BBS_BOARDS:
