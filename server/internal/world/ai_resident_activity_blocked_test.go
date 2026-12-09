@@ -1,6 +1,9 @@
 package world
 
 import (
+	"maps"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -101,19 +104,25 @@ func TestBlockedOptionalHeroScriptReturnsControlToCampaign(t *testing.T) {
 		profile.key = "ai-player:v1:1:reef"
 		profile.resident.circuit = w.fishingResidentCircuit()
 		e := w.placeAIActor(profile, fishingVillage, 54, 92)
-		e.char.Level, e.char.Trans, e.char.HP, e.char.Gold = 97, 3, -1, 0
+		// Cover routine training supplies without funding the 7,500-stone feather.
+		const startingGold = 2000
+		e.char.Level, e.char.Trans, e.char.HP, e.char.Gold = 97, 3, -1, startingGold
+		e.setEventDone(4) // This reborn resident has already completed adulthood.
 		e.setEventNow(28)
 		shell, paper := w.newItem(game.Items[2414]), w.newItem(game.Items[2507])
 		e.inv[data.EquipSlots], e.inv[data.EquipSlots+1] = shell, paper
 		// There is no legal item transport or public exit in this fixture.
 		// Leave the hero gate unchanged so its own prerequisites still apply.
+		villageWarps := maps.Clone(game.Warps[fishingVillage])
 		for point, portal := range game.Warps[fishingVillage] {
 			if portal.ToFloor == fishingOutskirts {
 				delete(game.Warps[fishingVillage], point)
 			}
 		}
 		w.startResidentScript(e, &residentHeroIslandEntryScript)
-		profile.resident.script.expires = w.now().Add(30 * time.Minute)
+		r := profile.resident
+		r.script.expires = w.now().Add(30 * time.Minute)
+		r.intent = residentIntent{Goal: "quest", Until: r.script.expires}
 		now, clock := w.now(), w.now
 		defer func() { w.now = clock }()
 		w.now = func() time.Time { return now }
@@ -127,11 +136,39 @@ func TestBlockedOptionalHeroScriptReturnsControlToCampaign(t *testing.T) {
 		}
 		if profile.resident.script != nil {
 			t.Error("unchanged optional transport restriction kept the campaign occupied for at least five minutes")
+			return
 		}
 		if e.inv[data.EquipSlots] != shell || e.inv[data.EquipSlots+1] != paper || !e.eventNow(28) ||
-			e.char.Gold != 0 || e.floor != fishingVillage {
+			e.char.Gold != startingGold || e.floor != fishingVillage {
 			t.Error("blocked script changed protected inventory, the quest state, location or balance")
 		}
+		if !slices.ContainsFunc(profile.history, func(event aiActorMilestone) bool {
+			return event.Kind == "脚本暂停" && strings.Contains(event.Text, "原生入岛条件持续未满足")
+		}) {
+			t.Error("expected the script to yield because of repeated native entry refusals")
+			return
+		}
+
+		// Reopen the ordinary village exit so the scheduler can execute a
+		// training departure after the blocked-script assertions above.
+		game.Warps[fishingVillage] = villageWarps
+		trainingExit := r.circuit.leaveVillage[r.doorOffset]
+		for range 180 {
+			now = now.Add(time.Second)
+			floor, x, y := e.floor, e.x, e.y
+			e.stepTokens = 2
+			w.tickAIActors()
+			if r.script != nil && r.script.entryID == residentHeroIslandEntryScript.ID {
+				t.Error("scheduler immediately restarted the blocked Hero Island script")
+				return
+			}
+			if floor == fishingVillage && r.destination == trainingExit &&
+				profile.goal == "explore" && r.intent.Goal == "explore" &&
+				(e.floor != floor || e.x != x || e.y != y) {
+				return
+			}
+		}
+		t.Errorf("scheduler did not start the training departure: goal %q, intent %q, floor %d", profile.goal, r.intent.Goal, e.floor)
 	})
 	if w.Panics() != 0 {
 		t.Error("blocked activity regression panicked")
