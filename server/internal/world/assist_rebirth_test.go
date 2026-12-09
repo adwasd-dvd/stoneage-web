@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"sa/server/internal/battle"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -44,6 +45,14 @@ func TestPlayerAssistRebirthUsesNativeRequirementsAndConfirmation(t *testing.T) 
 		if !strings.Contains(prompt, guardian.displayName()) || !strings.Contains(prompt, "1 级") {
 			t.Errorf("missing explicit native consequences in prompt: %s", prompt)
 		}
+		if strings.Contains(prompt, "魔界之门碎片") {
+			t.Errorf("prompt should mention shards only when carrying them: %s", prompt)
+		}
+		e.inv[data.EquipSlots] = w.newItem(game.Items[transShard])
+		if shardPrompt := w.playerAssistRebirthEntry(e).Rebirth; !strings.Contains(shardPrompt, "魔界之门碎片") {
+			t.Errorf("first rebirth also removes carried shards (#83): %s", shardPrompt)
+		}
+		e.inv[data.EquipSlots] = nil
 	})
 	if t.Failed() {
 		return
