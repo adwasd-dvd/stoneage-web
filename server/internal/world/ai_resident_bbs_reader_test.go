@@ -101,19 +101,19 @@ func TestResidentBBSPostBecomesCandidateSpotAndRecordsAdoption(t *testing.T) {
 			t.Fatal("training elsewhere is not an adoption")
 		}
 		w.adoptResidentBBSTraining(e, window)
-		if post.Adopted != 1 || post.Succeeded != 1 || len(e.aiActor.resident.bbsCandidates) != 0 {
+		if post.Adopted != 1 || post.Succeeded != 1 || bbsOpenCandidates(e) != 0 {
 			t.Fatalf("the first clean window should record one adoption: %+v", post)
 		}
 		w.adoptResidentBBSTraining(e, window)
 		if post.Adopted != 1 {
 			t.Fatal("an adoption is recorded once per choice")
 		}
-		// A choice too long ago is not attributed to the post.
+		// A settled choice stays closed, also once its window has passed.
 		w.markResidentBBSCandidate(e, e.floor, there.Index, post.ID)
 		*now = now.Add(residentBBSAdoptWindow)
 		w.adoptResidentBBSTraining(e, window)
-		if post.Adopted != 1 || len(e.aiActor.resident.bbsCandidates) != 0 {
-			t.Fatal("an expired choice should be dropped without an adoption")
+		if post.Adopted != 1 || bbsOpenCandidates(e) != 0 {
+			t.Fatal("a settled choice must not be attributed again")
 		}
 	})
 }
@@ -162,37 +162,70 @@ func TestResidentBBSAttributionKeepsSelectionContext(t *testing.T) {
 		team := good
 		team.party = 2
 		w.adoptResidentBBSTraining(e, team)
-		if post.Adopted != 0 || len(e.aiActor.resident.bbsCandidates) != 0 {
+		if post.Adopted != 0 || bbsOpenCandidates(e) != 0 {
 			t.Fatalf("a party change must not write back to the post: %+v", post)
 		}
-		// So is one measured several levels later.
-		w.markResidentBBSCandidate(e, e.floor, 7, post.ID)
+		// So is one measured several levels later (another posted area).
+		post8 := bbsTrainingPost(w, e.floor, 8, e.x, e.y, 20, 3)
+		w.markResidentBBSCandidate(e, e.floor, 8, post8.ID)
 		later := good
-		later.level = 23
+		later.area, later.level = 8, 23
 		w.adoptResidentBBSTraining(e, later)
-		if post.Adopted != 0 || len(e.aiActor.resident.bbsCandidates) != 0 {
-			t.Fatalf("a level change must not write back to the post: %+v", post)
+		if post8.Adopted != 0 || bbsOpenCandidates(e) != 0 {
+			t.Fatalf("a level change must not write back to the post: %+v", post8)
+		}
+		// A dropped choice is not re-registered by the next schedule.
+		w.markResidentBBSCandidate(e, e.floor, 7, post.ID)
+		w.adoptResidentBBSTraining(e, good)
+		if post.Adopted != 0 {
+			t.Fatal("a closed choice for the same post must stay closed")
 		}
 
-		// Repeated scheduling keeps the first execution time.
-		w.markResidentBBSCandidate(e, e.floor, 7, post.ID)
-		first := e.aiActor.resident.bbsCandidates[key].at
+		// Repeated scheduling keeps the first execution time, also after
+		// the window ran out while the same route keeps running.
+		post9 := bbsTrainingPost(w, e.floor, 9, e.x, e.y, 20, 3)
+		key9 := [2]int{e.floor, 9}
+		w.markResidentBBSCandidate(e, e.floor, 9, post9.ID)
+		first := e.aiActor.resident.bbsCandidates[key9].at
 		*now = now.Add(time.Hour)
-		w.markResidentBBSCandidate(e, e.floor, 7, post.ID)
-		if got := e.aiActor.resident.bbsCandidates[key].at; !got.Equal(first) {
+		w.markResidentBBSCandidate(e, e.floor, 9, post9.ID)
+		if got := e.aiActor.resident.bbsCandidates[key9].at; !got.Equal(first) {
 			t.Fatalf("a retry refreshed the attribution time from %v to %v", first, got)
 		}
 		*now = first.Add(residentBBSAdoptWindow)
-		w.adoptResidentBBSTraining(e, good)
-		if post.Adopted != 0 || len(e.aiActor.resident.bbsCandidates) != 0 {
-			t.Fatal("the window runs from the first execution, not the last retry")
+		w.markResidentBBSCandidate(e, e.floor, 9, post9.ID) // still scheduled after expiry
+		w.markResidentBBSCandidate(e, e.floor, 9, post9.ID)
+		at9 := good
+		at9.area = 9
+		w.adoptResidentBBSTraining(e, at9)
+		if post9.Adopted != 0 || bbsOpenCandidates(e) != 0 {
+			t.Fatal("scheduling after expiry must not open a new window for the same post")
+		}
+		*now = now.Add(time.Minute)
+		w.markResidentBBSCandidate(e, e.floor, 9, post9.ID)
+		w.adoptResidentBBSTraining(e, at9)
+		if post9.Adopted != 0 {
+			t.Fatal("a normal window on the continuing route must not write back after expiry")
 		}
 
 		// In the same context the result is recorded.
-		w.markResidentBBSCandidate(e, e.floor, 7, post.ID)
-		w.adoptResidentBBSTraining(e, good)
-		if post.Adopted != 1 || post.Succeeded != 1 {
-			t.Fatalf("a matching window should be recorded: %+v", post)
+		post10 := bbsTrainingPost(w, e.floor, 10, e.x, e.y, 20, 3)
+		w.markResidentBBSCandidate(e, e.floor, 10, post10.ID)
+		at10 := good
+		at10.area = 10
+		w.adoptResidentBBSTraining(e, at10)
+		if post10.Adopted != 1 || post10.Succeeded != 1 {
+			t.Fatalf("a matching window should be recorded: %+v", post10)
 		}
 	})
+}
+
+func bbsOpenCandidates(e *entity) int {
+	n := 0
+	for _, c := range e.aiActor.resident.bbsCandidates {
+		if !c.closed {
+			n++
+		}
+	}
+	return n
 }
