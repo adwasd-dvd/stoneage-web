@@ -140,11 +140,7 @@ func TestResidentHeroEntryDoesNotOfferOutskirtsWalkDuringTraining(t *testing.T) 
 }
 
 func TestResidentHeroEntryHomeReturn(t *testing.T) {
-	for _, expire := range []bool{false, true} {
-		name := "resume"
-		if expire {
-			name = "expire"
-		}
+	for _, name := range []string{"resume", "expire", "clinic"} {
 		t.Run(name, func(t *testing.T) {
 			w, _, game := trainingCampaignTestWorld(t)
 			w.Do(func() {
@@ -180,13 +176,28 @@ func TestResidentHeroEntryHomeReturn(t *testing.T) {
 				}
 				run := r.script
 				r.intent = residentIntent{Goal: "quest", Until: run.expires}
-				r.returning = true // Request a normal resident return. The scheduler drives every move.
+				initialGold := e.char.Gold
+				maxHP, maxMP := w.maxHPMP(e)
+				injuredHP, treatedHP := maxHP*3/5, 0
+				clinicCost := 0
+				if name == "clinic" {
+					e.char.HP, e.char.MP = injuredHP, maxMP
+				} else {
+					r.returning = true // Request a normal resident return for the full-health cases.
+				}
 
 				floors := []int{e.floor}
 				tick := func() {
 					now = now.Add(time.Second)
 					e.stepTokens = 2
 					w.tickAIActors()
+					if name == "clinic" && e.floor == r.circuit.clinicFloor && r.clinicVisited {
+						clinicCost = initialGold - e.char.Gold
+						treatedHP = e.char.HP
+						if treatedHP < 0 { // The native healer can store full HP as a sentinel.
+							treatedHP = maxHP
+						}
+					}
 					if e.floor != floors[len(floors)-1] {
 						floors = append(floors, e.floor)
 					}
@@ -201,7 +212,7 @@ func TestResidentHeroEntryHomeReturn(t *testing.T) {
 					t.Errorf("scheduled return failed: floors %v, goal %q", floors, profile.goal)
 					return
 				}
-				if expire {
+				if name == "expire" {
 					now = run.expires
 					tick()
 					if r.script != nil || e.floor != r.circuit.homeFloor || !r.returning ||
@@ -225,13 +236,21 @@ func TestResidentHeroEntryHomeReturn(t *testing.T) {
 						tick()
 					}
 					want := []int{fishingVillage, r.circuit.homeFloor, fishingVillage, fishingOutskirts, samugirCircuit.villageFloor, 500}
+					if name == "clinic" {
+						want = []int{fishingVillage, r.circuit.clinicFloor, fishingVillage, r.circuit.homeFloor,
+							fishingVillage, fishingOutskirts, samugirCircuit.villageFloor, 500}
+						t.Logf("clinic HP: %d → %d (max %d); gold spent: %d", injuredHP, treatedHP, maxHP, clinicCost)
+						if treatedHP <= injuredHP || decisionHP(treatedHP, maxHP) < 80 || clinicCost <= 0 {
+							t.Error("native clinic did not charge for healing above the departure threshold")
+						}
+					}
 					if !slices.Equal(floors, want) || r.script != run || r.returning || run.heroEntryResupplying {
 						t.Errorf("scheduled resume = %v, want %v with the original script (goal %q)", floors, want, profile.goal)
 					}
 				}
 				t.Logf("scheduled floors: %v", floors)
 				if e.inv[data.EquipSlots] != shell || e.inv[data.EquipSlots+1] != paper ||
-					!e.eventNow(28) || e.char.Gold != 2000 {
+					!e.eventNow(28) || e.char.Gold != initialGold-clinicCost {
 					t.Error("return changed protected quest state or balance")
 				}
 			})
