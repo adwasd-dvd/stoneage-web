@@ -96,3 +96,37 @@ func TestProfessionChaosIncreasesPhysicalDodgeAfterTheCap(t *testing.T) {
 		t.Fatalf("incorrect dodge change: ordinary %d, chaos %d", normalDodges, chaosDodges)
 	}
 }
+
+func TestProfessionChaosDrawsRemainingTargetsTogether(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		seed uint64
+		hp   []int
+		want []int
+	}{
+		{"surviving targets", 17, []int{5000, 5000, 5000}, []int{10, 11, 11, 12, 11}},
+		{"stale targets", 17, []int{5000, 100, 5000}, []int{10, 11, 10, 10, 10}},
+		{"empty side", 17, []int{100}, []int{10}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := New(rnd(tc.seed))
+			a := &Fighter{Slot: 0, Player: true, Level: 1, HP: 500, Atk: 1000, Weapon: data.ItemSpear}
+			b.Add(a)
+			for i, hp := range tc.hp {
+				b.Add(&Fighter{Slot: SideOffset + i, Player: true, Level: 1, HP: hp, MaxHP: hp})
+			}
+			skill := data.ProfessionSkill{ID: 42}
+			var events []Event
+			b.useProfessionSkill(a, Command{Target: SideOffset, ProfessionSkill: &skill, ProfessionRank: 10}, &events)
+			var got []int
+			for _, e := range events {
+				if e.Kind == Attack {
+					got = append(got, e.Target)
+				}
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("attack targets %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
