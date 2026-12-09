@@ -255,3 +255,82 @@ func TestResidentPlanDropsStaleSharedAssistCancel(t *testing.T) {
 		t.Fatal("resident shared assist panicked")
 	}
 }
+
+// Handback depends on what the pause waits for, not on supplies alone: a
+// busy pause without medicine waits for the interaction and continues, and
+// only hands back past its own limit; a pet condition goes back to the plan
+// layer at once even with medicine in the bag.
+func TestResidentPlanHandbackFollowsPauseKind(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		p, e, program := sharedAssistResidentFixture(t, w)
+		r := p.resident
+		now, clock := w.now(), w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		if !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: program.ID}) {
+			t.Fatal("plan layer did not start the program")
+		}
+		run := r.sharedAssist
+		if w.residentCanFieldRecover(e) {
+			t.Fatal("fixture resident must have no field recovery")
+		}
+		w.pausePlayerAssistUntil(e, assistReasonBusy, "等待交互结束", assistResumeCondition{free: true})
+		if !w.stepResidentSharedAssist(e) || r.sharedAssist != run {
+			t.Fatal("a busy pause without medicine must stay with the executor")
+		}
+		w.tickPlayerAssistTasks()
+		if got := run.task.result(); got.State != assistTaskRunning {
+			t.Fatalf("busy pause did not continue once free: %+v", got)
+		}
+		if !w.stepResidentSharedAssist(e) || residentHistoryCount(p, program.Title) != 0 {
+			t.Fatal("a resumed task must keep the resident without history")
+		}
+
+		// A busy pause that never clears goes back after its limit.
+		w.pausePlayerAssistUntil(e, assistReasonBusy, "等待交互结束", assistResumeCondition{free: true})
+		w.stepResidentSharedAssist(e)
+		now = now.Add(residentSharedAssistBusyPatience)
+		if w.stepResidentSharedAssist(e) || r.sharedAssist != nil || r.sharedAssistHandback.reason != assistReasonBusy {
+			t.Fatalf("a stuck busy pause must hand back: %+v", r.sharedAssistHandback)
+		}
+		if n := residentHistoryCount(p, program.Title); n != 1 {
+			t.Errorf("busy handback wrote %d entries, want 1", n)
+		}
+
+		// With medicine, a pet condition still goes back to the plan layer.
+		r.lastScript, r.lastScriptUntil, r.nextScriptTrial = "", time.Time{}, time.Time{}
+		if !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: program.ID}) {
+			t.Fatal("plan layer did not start the program again")
+		}
+		// The task's default policy uses medicine.
+		for id := range game.Items {
+			if d := game.Items[id]; d != nil && d.UseFunc == "ITEM_useRecovery" {
+				e.inv[data.EquipSlots] = w.newItem(d)
+				if w.residentCanFieldRecover(e) {
+					break
+				}
+				e.inv[data.EquipSlots] = nil
+			}
+		}
+		if e.inv[data.EquipSlots] == nil {
+			t.Fatal("no field recovery item usable by the default policy")
+		}
+		next := r.sharedAssist
+		w.pausePlayerAssistUntil(e, assistReasonPetRequired, "出战宠物不符合路线条件",
+			assistResumeCondition{petRoute: &activities.NativeRoute{ID: program.ID}})
+		if w.stepResidentSharedAssist(e) || r.sharedAssist != nil || e.assistTask != nil {
+			t.Fatal("a pet condition must hand back even with medicine")
+		}
+		if r.sharedAssistHandback.reason != assistReasonPetRequired || next.task.result().Reason != assistReasonStopped {
+			t.Errorf("pet handback lost its reason: %+v %+v", r.sharedAssistHandback, next.task.result())
+		}
+		last := p.history[len(p.history)-1]
+		if last.Kind != "辅助交回" || !strings.Contains(last.Text, "出战宠物") || residentHistoryCount(p, program.Title) != 2 {
+			t.Errorf("pet handback entry: %+v", last)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("resident shared assist panicked")
+	}
+}

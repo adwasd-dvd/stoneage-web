@@ -12,6 +12,10 @@ import (
 // executor would keep waiting for the resume condition.
 const residentSharedAssistPatience = 3 * time.Minute
 
+// residentSharedAssistBusyPatience bounds a pause that waits for an
+// interaction (a window, a follower state) to end.
+const residentSharedAssistBusyPatience = 2 * time.Minute
+
 // residentSharedAssist is the plan layer's hold on a task it started in the
 // shared assist executor (#532). The handle belongs to one entity: a resident
 // that leaves and comes back gets a new entity, and the old handle can no
@@ -97,19 +101,51 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 	if run.pausedAt.IsZero() {
 		run.pausedAt = now
 	}
-	waiting := run.task.state != "paused" || run.task.resume.auto()
-	if waiting && w.residentCanFieldRecover(e) && now.Sub(run.pausedAt) < residentSharedAssistPatience {
-		// The executor heals with the supplies the resident carries and
-		// continues by itself once the resume condition holds.
+	wait, why := w.residentSharedAssistWait(e, run, now.Sub(run.pausedAt))
+	if wait {
 		return true
 	}
-	why := "暂停后交回计划层：" + result.Detail
-	if waiting {
-		why = "缺少补给，交回计划层：" + result.Detail
-	}
 	r.sharedAssistHandback = residentSharedAssistHandback{id: run.id, reason: result.Reason, at: now}
-	w.cancelResidentSharedAssist(e, run, why)
+	w.cancelResidentSharedAssist(e, run, why+"，交回计划层："+result.Detail)
 	return false
+}
+
+// residentSharedAssistWait decides by what the pause waits for whether the
+// executor keeps the resident:
+//   - a health pause (the X/Y hold or an HP condition) waits while field
+//     supplies can still heal, up to the patience limit;
+//   - a busy pause only waits for an interaction to end, up to its own limit;
+//   - a pet condition, or a pause that needs a decision, goes back to the
+//     plan layer at once so it can run its remedy.
+func (w *World) residentSharedAssistWait(e *entity, run *residentSharedAssist, paused time.Duration) (bool, string) {
+	task := run.task
+	if task.state != "paused" {
+		// The encounter recovery hold reports paused while the task runs.
+		return w.residentHealthPauseWait(e, paused)
+	}
+	c := task.resume
+	switch {
+	case c.petRoute != nil:
+		return false, "出战宠物不符合路线条件"
+	case c.charHP > 0 || c.petHP > 0 || c.rideHP > 0 || c.encounterHP > 0:
+		return w.residentHealthPauseWait(e, paused)
+	case c.free:
+		if paused < residentSharedAssistBusyPatience {
+			return true, ""
+		}
+		return false, "交互长时间未结束"
+	}
+	return false, "暂停需要决定"
+}
+
+func (w *World) residentHealthPauseWait(e *entity, paused time.Duration) (bool, string) {
+	if !w.residentCanFieldRecover(e) {
+		return false, "缺少补给"
+	}
+	if paused >= residentSharedAssistPatience {
+		return false, "补给后仍未恢复"
+	}
+	return true, ""
 }
 
 // cancelResidentSharedAssist is the plan layer's cancel. It acts once on the
