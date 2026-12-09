@@ -138,6 +138,7 @@ type aiResident struct {
 	lastScriptUntil                              time.Time
 	activityDetour                               residentActivityDetour
 	fusion                                       residentFusionPlan
+	recordPoint                                  residentRecordPoint // 切换记录点 (#592)
 	fusionTrip                                   *residentFusionTrip
 	lastMoved, lastXPAt                          time.Time
 	lastBattleXP                                 int

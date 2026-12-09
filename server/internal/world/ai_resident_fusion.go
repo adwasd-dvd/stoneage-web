@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -93,13 +94,22 @@ var (
 			activities.ContractConsumes{Minutes: 60, Items: []activities.ContractItem{{Name: residentFusionNutrientName}}},
 			activities.ContractProduces{Pets: []string{"融合宠（第 40 次喂完）"}}),
 	}
+	residentFusionTravelScript = activities.Script{
+		ID: "native-fusion-travel", Title: "融合 · 用羽毛前往融合村", Category: activities.SegmentCategory,
+		Purpose: "记录点所在的村子没有融合助手时，在本村买前往融合村的羽毛（每个村子都卖），用羽毛过去，换完蛋回记录点。",
+		Code:    [][]string{{"pet_fusion", "travel"}},
+		Contract: residentFusionContract(activities.ContractRequires{
+			Items: []activities.ContractItem{{Name: "feather:" + strconv.Itoa(fishingVillage), Count: 1}}},
+			activities.ContractConsumes{Minutes: 5, Items: []activities.ContractItem{{Name: "feather:" + strconv.Itoa(fishingVillage), Count: 1}}},
+			activities.ContractProduces{At: &activities.ContractPlace{Floor: fishingVillage}}),
+	}
 	residentFusionSegments = []*activities.Script{&residentFusionParentsScript, &residentFusionNutrientScript,
 		&residentFusionExchangeScript, &residentFusionFeedScript}
 	// residentFusionScript is the whole chain. Its contract is combined from
 	// the segments; the higher-tier nutrient segment is an optional upgrade.
 	residentFusionScript = activities.Script{
 		ID: "native-pet-fusion", Title: "宠物融合", Category: "养宠",
-		Purpose:  "挑父母宠物 → 买营养剂 → 融合助手换蛋 → 在线每小时喂一次、共 40 次 → 孵化，自用或试养后出售。",
+		Purpose:  "挑父母宠物 → 买营养剂 → 融合助手换蛋（本村没有就用羽毛去融合村，长期养宠的可把记录点改过去） → 在线每小时喂一次、共 40 次 → 孵化，自用或试养后出售。",
 		Code:     [][]string{{"pet_fusion"}},
 		Segments: []string{"native-fusion-parents", "native-fusion-nutrients", "native-fusion-exchange", "native-fusion-feed"},
 		Contract: activities.CombineContracts([]*activities.ScriptContract{residentFusionParentsScript.Contract,
@@ -115,6 +125,8 @@ type residentFusionPlan struct {
 	Reason  string    `json:"reason,omitempty"`
 	RetryAt time.Time `json:"retryAt,omitzero"`
 	Blocked string    `json:"blocked,omitempty"`
+	// RecordChecked: the record-point segment was weighed for this egg.
+	RecordChecked bool `json:"recordChecked,omitempty"`
 }
 
 func (p residentFusionPlan) saved(now time.Time) *residentFusionPlan {
@@ -375,10 +387,132 @@ func (w *World) residentFusionNPC(floor int) *entity {
 	return nil
 }
 
-// residentFusionNPCReachable: a fusion NPC on this map or in the resident's
-// own village (the record point leads back there).
+// residentFusionNPCReachable: a fusion NPC on this map, in the resident's
+// own village (the record point leads back there), or in a fusion village
+// it can reach with a feather (the travel segment's remedy).
 func (w *World) residentFusionNPCReachable(e *entity) bool {
-	return w.residentFusionNPC(e.floor) != nil || w.residentFusionNPC(e.aiActor.resident.circuit.villageFloor) != nil
+	if w.residentFusionNPC(e.floor) != nil || w.residentFusionNPC(e.aiActor.resident.circuit.villageFloor) != nil {
+		return true
+	}
+	village, _, _ := w.residentFusionFeather(e)
+	return village != 0
+}
+
+// residentFusionVillages are the villages with a fusion NPC (#587).
+var residentFusionVillages = []int{fishingVillage, 4000, 7000}
+
+// residentFusionFeather is the fusion village a resident from a village
+// without one goes to: a feather to it already in the bag, or else the
+// cheapest one its own village's shops sell (every village sells feathers
+// to the others, and one back to itself).
+func (w *World) residentFusionFeather(e *entity) (village, slot int, offer residentSupplyPurchase) {
+	c := e.aiActor.resident.circuit
+	for _, v := range residentFusionVillages {
+		if w.residentFusionNPC(v) == nil {
+			continue
+		}
+		wanted := "feather:" + strconv.Itoa(v)
+		if s, item := w.residentScriptNamedItem(e, wanted); item != nil {
+			return v, s, residentSupplyPurchase{}
+		}
+		o := w.residentFeatherOffer(e, c.villageFloor, wanted, w.residentDiscretionaryGold(e))
+		if o.shop != nil && (offer.shop == nil || o.good.price < offer.good.price) {
+			village, offer = v, o
+		}
+	}
+	return village, 0, offer
+}
+
+// stepResidentFusionTravel is the travel segment: its contract needs a
+// feather to the fusion village; the remedy buys one in the resident's own
+// village, then the resident uses it like a player.
+func (w *World) stepResidentFusionTravel(e *entity) bool {
+	r := e.aiActor.resident
+	c := r.circuit
+	village, slot, offer := w.residentFusionFeather(e)
+	if village == 0 {
+		w.blockResidentFusion(e, &residentFusionTravelScript, scriptShortfall{Kind: shortfallItem, Reason: assistReasonBudget,
+			Item: activities.ContractItem{Name: "feather:" + strconv.Itoa(fishingVillage), Count: 1}, Need: 1,
+			Detail: "本村没有融合助手，也买不到（或买不起）前往融合村的羽毛"})
+		return false
+	}
+	req := residentFusionTravelScript.Requirements()
+	req.Items = []activities.ContractItem{{Name: "feather:" + strconv.Itoa(village), Count: 1}}
+	for _, s := range w.contractShortfalls(e, req) {
+		if s.Kind != shortfallItem || offer.shop == nil {
+			w.blockResidentFusion(e, &residentFusionTravelScript, s)
+			return false
+		}
+		// Remedy: buy the feather at the village shop.
+		e.aiActor.goal = "融合 · 买前往融合村的羽毛"
+		switch e.floor {
+		case c.villageFloor:
+			counter := residentCounter(offer.shop)
+			if !counter.reached(e.x, e.y) {
+				w.walkAIResident(e, counter)
+				return true
+			}
+			w.face(e, offer.shop)
+			if w.shopBuyUnits(e, offer.shop, offer.good, 1, offer.good.price, true) {
+				w.itemsChanged(e)
+				w.recordAIProfile(e.aiActor, "宠物融合", fmt.Sprintf("本村没有融合助手，在%s花 %d 石币买了%s", offer.shop.name, offer.good.price, offer.good.def.Name))
+				w.saveAIActor(e)
+				return true
+			}
+			w.blockResidentFusion(e, &residentFusionTravelScript, scriptShortfall{Kind: shortfallGold, Reason: assistReasonBudget,
+				Detail: fmt.Sprintf("买不了%s（%d 石币）", offer.good.def.Name, offer.good.price)})
+			return false
+		case c.homeFloor:
+			w.walkAIResident(e, c.leaveHome[r.doorOffset])
+			return true
+		}
+		if !noWarpFloors[e.floor] && w.returnHome(e) {
+			w.recordResidentTravel(e, "去买融合村的羽毛，先返回记录点")
+			return true
+		}
+		w.blockResidentFusion(e, &residentFusionTravelScript, scriptShortfall{Kind: shortfallStart, Reason: assistReasonPath,
+			Detail: "当前位置回不了村，买不到羽毛"})
+		return false
+	}
+	def := w.itemDef(e.inv[slot])
+	from := e.floor
+	if !noWarpFloors[e.floor] {
+		w.useWarp(e, slot, def)
+	}
+	if e.floor == from {
+		w.blockResidentFusion(e, &residentFusionTravelScript, scriptShortfall{Kind: shortfallGate, Reason: assistReasonUnavailable,
+			Detail: def.Name + "在这里用不了"})
+		return false
+	}
+	r.path = nil
+	e.aiActor.goal = "融合 · 前往融合村"
+	w.recordResidentTravel(e, "本村没有融合助手，用"+def.Name+"前往融合村")
+	w.saveAIActor(e)
+	return true
+}
+
+// residentFusionWantsRecord: a resident that keeps raising pets considers
+// moving its record point to the fusion village it came to (the generic
+// 切换记录点 step decides whether it can).
+func (w *World) residentFusionWantsRecord(e *entity) bool {
+	r := e.aiActor.resident
+	return e.floor != r.circuit.villageFloor && r.disposition.Style == "养宠" && !r.fusion.RecordChecked
+}
+
+// stepResidentFusionRecord runs the 切换记录点 remedy for fusion. A
+// shortfall is recorded and the resident keeps its record point and uses
+// feathers.
+func (w *World) stepResidentFusionRecord(e *entity) bool {
+	r := e.aiActor.resident
+	acting, done, s := w.stepResidentRecordPoint(e, e.floor, "要长期养融合宠，搬到有融合助手的村子")
+	if s != nil {
+		s.Detail += "，先保留原来的记录点，用羽毛往返"
+		w.noteResidentScriptSkip(e, &residentRecordPointScript, s)
+	}
+	if done || s != nil {
+		r.fusion.RecordChecked = true
+	}
+	return acting
 }
 
 // residentFusionOpportunity is the "pet" goal's fusion option: a way to get a
@@ -955,9 +1089,7 @@ func (w *World) stepResidentFusionExchange(e *entity, plan petfusion.Plan, slots
 		c := r.circuit
 		switch {
 		case w.residentFusionNPC(c.villageFloor) == nil:
-			w.blockResidentFusion(e, &residentFusionExchangeScript, scriptShortfall{Kind: shortfallStart, Reason: assistReasonPath,
-				Detail: "附近没有融合助手"})
-			return false
+			return w.stepResidentFusionTravel(e)
 		case e.floor == c.homeFloor:
 			e.aiActor.goal = "融合 · 去找融合助手"
 			w.walkAIResident(e, c.leaveHome[r.doorOffset])
@@ -969,6 +1101,9 @@ func (w *World) stepResidentFusionExchange(e *entity, plan petfusion.Plan, slots
 		w.blockResidentFusion(e, &residentFusionExchangeScript, scriptShortfall{Kind: shortfallStart, Reason: assistReasonPath,
 			Detail: "当前位置回不了村，找不到融合助手"})
 		return false
+	}
+	if w.residentFusionWantsRecord(e) && w.stepResidentFusionRecord(e) {
+		return true
 	}
 	if chebyshev(e, n) > 1 {
 		e.aiActor.goal = "融合 · 去找融合助手"
@@ -1005,10 +1140,14 @@ func (w *World) stepResidentFusionExchange(e *entity, plan petfusion.Plan, slots
 	if t := w.game.Battle.Temps[plan.Result]; t != nil {
 		target = "，会孵出" + t.Name
 	}
-	r.fusion.Since, r.fusion.Blocked = time.Time{}, ""
+	r.fusion = residentFusionPlan{}
 	e.aiActor.goal = "融合 · 换到宠物蛋"
 	w.recordAIProfile(e.aiActor, "宠物融合", fmt.Sprintf("在%s把%s融合成宠物蛋（成长 %d%s），之后每小时喂一次，共 40 次",
 		n.name, strings.Join(names, "、"), growthSum(plan.Work), target))
+	if c := r.circuit; e.floor != c.villageFloor && e.floor != c.homeFloor && w.returnHome(e) {
+		// Feeding needs no NPC: the resident goes back to its own village.
+		w.recordResidentTravel(e, "换完蛋，返回记录点")
+	}
 	w.saveAIActor(e)
 	return true
 }

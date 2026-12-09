@@ -447,8 +447,8 @@ func TestResidentFusionDecision(t *testing.T) {
 // The chain's contracts: each segment declares what it needs and makes, and
 // the composite contract is combined from them.
 func TestResidentFusionContracts(t *testing.T) {
-	for _, s := range append(residentFusionSegments, &residentFusionBoneScript) {
-		if s.Contract == nil || s.Category != "片段" || len(s.Contract.Produces.Pets)+len(s.Contract.Produces.Items) == 0 {
+	for _, s := range append(residentFusionSegments, &residentFusionBoneScript, &residentFusionTravelScript) {
+		if s.Contract == nil || s.Category != "片段" || len(s.Contract.Produces.Pets)+len(s.Contract.Produces.Items) == 0 && s.Contract.Produces.At == nil {
 			t.Errorf("segment %s: %+v", s.ID, s.Contract)
 		}
 	}
@@ -461,4 +461,163 @@ func TestResidentFusionContracts(t *testing.T) {
 			t.Errorf("segment %d: %s, want %s", i, residentFusionScript.Segments[i], s.ID)
 		}
 	}
+}
+
+// samugirFusionResident moves a resident to 萨姆吉尔村, whose village has no
+// fusion NPC, with two spare parents, nutrients and money: only the trip to
+// a fusion village is missing.
+func samugirFusionResident(t *testing.T, w *World, g *data.Game, e *entity, style string, meat bool) {
+	t.Helper()
+	keeper := fusionPet(t, w, g, 1, 36, e.char.ID)
+	a, b := fusionPet(t, w, g, 1, 30, e.char.ID), fusionPet(t, w, g, 1, 20, e.char.ID)
+	w.Do(func() {
+		r := e.aiActor.resident
+		e.char.Hometown, e.char.Elder, e.char.SavePoints = 0, -1, 0
+		r.circuit, r.disposition.Style = &samugirCircuit, style
+		e.char.Gold = 200_000
+		e.pets = &petBag{Battle: 0, Ride: -1, Pets: [PetSlots]*Pet{keeper, a, b}}
+		w.placeOnFloor(e, samugirCircuit.homeFloor, samugirCircuit.home.x, samugirCircuit.home.y, 0)
+		if w.residentFusionNPC(e.floor) != nil || w.residentFusionNPC(samugirCircuit.villageFloor) != nil {
+			t.Error("萨姆吉尔村 should have no fusion NPC")
+		}
+	})
+	for range 4 {
+		giveItem(w, int(e.char.ID), 1556)
+	}
+	if meat {
+		giveItem(w, int(e.char.ID), 1612)
+	}
+}
+
+// runResidentFusionUntilEgg steps a resident's fusion work until it has an egg.
+func runResidentFusionUntilEgg(t *testing.T, w *World, e *entity, advance func(time.Duration)) map[int]bool {
+	t.Helper()
+	visited := map[int]bool{}
+	for range 3000 {
+		done := false
+		w.Do(func() {
+			e.stepTokens = StepBurst
+			visited[e.floor] = true
+			w.stepResidentFusion(e)
+			visited[e.floor] = true
+			done = residentFusionEgg(e) >= 0
+		})
+
+		if done {
+			return visited
+		}
+		advance(2 * time.Second)
+	}
+	t.Fatalf("no egg:\n%s", residentHistory(e))
+	return nil
+}
+
+// A resident from a village without a fusion NPC buys a feather to the
+// fishing village at home, flies there, makes the egg and goes back to its
+// record point. Without the totem's item it keeps its record point.
+func TestResidentFusionTravelsByFeather(t *testing.T) {
+	w, g, rs, advance := fusionResidents(t)
+	e := rs[0]
+	samugirFusionResident(t, w, g, e, "养宠", false)
+	w.Do(func() {
+		if v, why := w.residentFusionOpportunity(e, w.residentDecisionState(e)); v <= 0 {
+			t.Errorf("a fusion village reachable by feather should count: %.2f %q", v, why)
+		}
+		if !w.startResidentFusion(e, "测试") {
+			t.Error("the travel segment should start")
+		}
+	})
+	visited := runResidentFusionUntilEgg(t, w, e, advance)
+	h := residentHistory(e)
+	w.Do(func() {
+		r := e.aiActor.resident
+		if !visited[fishingVillage] {
+			t.Errorf("the resident should fly to the fishing village: %v", visited)
+		}
+		if e.floor != samugirCircuit.villageFloor && e.floor != samugirCircuit.homeFloor {
+			t.Errorf("after the exchange the resident should be back home, on %d", e.floor)
+		}
+		if r.circuit.villageFloor != samugirCircuit.villageFloor || r.recordPoint.Village != 0 || w.elderPos(e).Floor != samugirCircuit.homeFloor {
+			t.Errorf("the record point should not move without the totem's item: circuit %d moved %+v", r.circuit.villageFloor, r.recordPoint)
+		}
+		if w.aiActors.fusion.EggsStarted != 1 {
+			t.Errorf("metrics %+v", w.aiActors.fusion)
+		}
+	})
+	for _, want := range []string{"本村没有融合助手，在", "用", "前往融合村", "脚本跳过：切换记录点", "融合成宠物蛋", "换完蛋，返回记录点"} {
+		if !strings.Contains(h, want) {
+			t.Errorf("history lacks %q:\n%s", want, h)
+		}
+	}
+}
+
+// A pet raiser carrying what the totem asks for moves its record point to
+// the fishing village while it is there, like a player at the totem, and
+// its daily circuit follows; the choice is kept across a reload.
+func TestResidentFusionMovesRecordPoint(t *testing.T) {
+	w, g, rs, advance := fusionResidents(t)
+	e := rs[0]
+	samugirFusionResident(t, w, g, e, "养宠", true)
+	w.Do(func() {
+		if !w.startResidentFusion(e, "测试") {
+			t.Error("the travel segment should start")
+		}
+	})
+	runResidentFusionUntilEgg(t, w, e, advance)
+	w.Do(func() {
+		r := e.aiActor.resident
+		totem, id := w.residentRecordPointTotem(fishingVillage)
+		if totem == nil || e.char.Elder != id || !savePointFlag(e, id) {
+			t.Errorf("the record point should be the fishing village totem: elder %d", e.char.Elder)
+		}
+		if r.recordPoint.Village != fishingVillage || r.circuit.villageFloor != fishingVillage || e.floor != fishingVillage {
+			t.Errorf("the circuit should follow: moved %+v circuit %d floor %d", r.recordPoint, r.circuit.villageFloor, e.floor)
+		}
+		if countItem(e, 1612) != 0 {
+			t.Error("the totem keeps the meat")
+		}
+		if !w.residentFusionNPCReachable(e) {
+			t.Error("the fusion NPC is now in the home village")
+		}
+		if state := w.aiActorSnapshot(e, e.char); state.RecordPoint == nil || state.RecordPoint.Village != fishingVillage {
+			t.Errorf("saved record point %+v", state.RecordPoint)
+		}
+	})
+	if h := residentHistory(e); !strings.Contains(h, "切换记录点：要长期养融合宠") {
+		t.Errorf("history:\n%s", h)
+	}
+}
+
+// The generic 切换记录点 step: its contract comes from the totem, and the
+// cooldown keeps a resident from moving back right away.
+func TestResidentRecordPointContractAndCooldown(t *testing.T) {
+	w, _, rs, advance := fusionResidents(t)
+	e := rs[0]
+	w.Do(func() {
+		c := w.residentRecordPointContract(fishingVillage)
+		if c.Requires.At == nil || c.Requires.At.Floor != fishingVillage || len(c.Requires.Items) == 0 ||
+			c.Produces.At == nil || c.Produces.At.Floor != fishingVillage {
+			t.Errorf("contract from the totem: %+v", c)
+		}
+		if s := w.residentRecordPointShortfall(e, fishingVillage); s == nil || s.Kind != shortfallStart {
+			t.Errorf("already there: %+v", s)
+		}
+		if s := w.residentRecordPointShortfall(e, 4000); s == nil || s.Kind != shortfallGate {
+			t.Errorf("no resident circuit at 4000: %+v", s)
+		}
+		e.aiActor.resident.circuit = &samugirCircuit
+		e.aiActor.resident.recordPoint = residentRecordPoint{Village: samugirCircuit.villageFloor, MovedAt: w.now()}
+		if s := w.residentRecordPointShortfall(e, fishingVillage); s == nil || !strings.Contains(s.Detail, "避免来回搬") {
+			t.Errorf("cooldown: %+v", s)
+		}
+	})
+	advance(residentRecordPointCooldown + time.Minute)
+	w.Do(func() {
+		if _, cooling := w.residentRecordPointCooling(e); cooling {
+			t.Error("the cooldown should be over")
+		}
+		if s := w.residentRecordPointShortfall(e, fishingVillage); s == nil || s.Kind != shortfallItem {
+			t.Errorf("after the cooldown only the totem's item is missing: %+v", s)
+		}
+	})
 }
