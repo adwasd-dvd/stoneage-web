@@ -86,6 +86,7 @@ func (g *Game) ApplyFishingArea(dir string) error {
 			n.Name, n.Sprite, n.Function = "练级传送员", 16067, "TrainingTransport"
 			n.Type, n.Args, n.Arg, n.Text = "training_transport", nil, "", ""
 		}
+		keepMarinaCookingRequests(&n, g.NPCs[n.Floor])
 		walling[n.Floor] = append(walling[n.Floor], n)
 	}
 	for _, w := range append(warps, NPCWarps(npcs)...) {

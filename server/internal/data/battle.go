@@ -119,6 +119,28 @@ func readLines(path string) ([]string, error) {
 // cols 把一行按逗号拆开；原版 getStringFromIndexWithDelim 把空字段当作空串。
 func cols(line string) []string { return strings.Split(line, ",") }
 
+// parseGroup reads one group1.txt row. Groups whose enemies are all unknown
+// are dropped, as in the original loader.
+func parseGroup(c []string, enemies map[int]*Enemy) (*Group, bool) {
+	if len(c) < 1+23 {
+		return nil, false
+	}
+	v := func(i int) int { return num(c[1+i], -1) }
+	g := &Group{Name: c[0], ID: v(0), AppearItem: v(1), HideItem: v(2)}
+	hasEnemy := false
+	for i := 0; i < 10; i++ {
+		id, p := v(3+i), v(13+i)
+		if enemies[id] == nil {
+			id = -1
+		} else {
+			hasEnemy = true
+		}
+		g.Enemies = append(g.Enemies, id)
+		g.Probs = append(g.Probs, max(0, p))
+	}
+	return g, hasEnemy
+}
+
 // num 是原版 atoi：取开头的整数部分，空串或非数字为 def。
 func num(s string, def int) int {
 	s = strings.TrimSpace(s)
@@ -204,24 +226,7 @@ func LoadBattle(dataDir string) (*BattleData, error) {
 		return nil, err
 	}
 	for _, l := range lines {
-		c := cols(l)
-		if len(c) < 1+23 {
-			continue
-		}
-		v := func(i int) int { return num(c[1+i], -1) }
-		g := &Group{Name: c[0], ID: v(0), AppearItem: v(1), HideItem: v(2)}
-		hasEnemy := false
-		for i := 0; i < 10; i++ {
-			id, p := v(3+i), v(13+i)
-			if d.Enemies[id] == nil {
-				id = -1
-			} else {
-				hasEnemy = true
-			}
-			g.Enemies = append(g.Enemies, id)
-			g.Probs = append(g.Probs, max(0, p))
-		}
-		if hasEnemy {
+		if g, ok := parseGroup(cols(l), d.Enemies); ok {
 			d.Groups[g.ID] = g
 		}
 	}
