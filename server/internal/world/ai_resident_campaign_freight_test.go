@@ -8,6 +8,8 @@ import (
 	"sa/server/internal/data"
 )
 
+// The Lv103 campaign-profile resident exercises the freight handoff above
+// the fixed-leveling window.
 func TestFixedCampaignFreightHandoff(t *testing.T) {
 	w, _, _ := trainingCampaignTestWorld(t)
 	w.Do(func() {
@@ -79,6 +81,11 @@ func TestFixedCampaignFreightHandoff(t *testing.T) {
 			script := ""
 			if r.script != nil {
 				script = r.script.entryID
+				if residentFreightProgram(script) || script == residentHeroIslandEntryScript.ID ||
+					r.script.activityID == "hero-island-entry" {
+					t.Errorf("unexpected script after freight handoff at tick %d: entry=%q activity=%q", i+1, script, r.script.activityID)
+					return
+				}
 			}
 			if script != previousScript {
 				t.Logf("script at tick %d: %q → %q", i+1, previousScript, script)
@@ -96,8 +103,7 @@ func TestFixedCampaignFreightHandoff(t *testing.T) {
 				stationaryOutskirts++
 			}
 		}
-		if firstIntent == "" || e.floor == fishingFreight.floor || residentHasFreight(e) ||
-			r.script != nil && residentFreightProgram(r.script.entryID) {
+		if firstIntent == "" || e.floor == fishingFreight.floor || residentHasFreight(e) {
 			t.Errorf("freight did not return control to resident scheduling: first choice=%q map=%d", firstIntent, e.floor)
 		}
 
@@ -145,8 +151,8 @@ func logFreightTrainingCandidate(t *testing.T, w *World, e *entity) {
 			destination.script.ID, destination.floor, destination.anchor.x, destination.anchor.y, area.Index,
 			w.residentRecentTrainingDanger(e, sample), w.residentTrainingAreaFitsStandard(e, area), w.residentTrainingSpotAllowed(e, area))
 		level := e.char.Level
-		t.Logf("standard gates at Lv%d: usual enemy Lv%d–%d, raw XP >= 2, adjusted XP >= 50%% of raw; at least half the enemy weight in at least half the group weight",
-			level, level-12, level+18)
+		t.Logf("experience checks at Lv%d: newcomer=%t, level capped=%t, fixed leveling=%t, area experience accepted=%t",
+			level, residentIsNewcomer(e), level >= MaxLevel, w.fixedResidentLeveling(e), w.residentTrainingAreaFits(e, area))
 		bd := w.game.Battle
 		for i, groupID := range area.Groups {
 			group := bd.Groups[groupID]
@@ -171,4 +177,5 @@ func logFreightTrainingCandidate(t *testing.T, w *World, e *entity) {
 		}
 		return
 	}
+	t.Logf("first check %q does not match a specific native training destination", checks[0].Direction)
 }
