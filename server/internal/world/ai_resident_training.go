@@ -460,6 +460,7 @@ func (w *World) settleResidentTraining(e *entity, trial *residentTrainingTrial) 
 			sample.Team = trial.spot.PartySize > 1
 		}
 	}
+	w.noteResidentBBSTraining(e, residentBBSTrainingWindow(e, trial, score, sample, elapsed))
 	previous := trial.known[trial.area]
 	if elapsed < time.Minute && !sample.Avoid && now.Before(previous.Until) &&
 		(previous.Spot != nil || previous.Minutes >= 2 || previous.Avoid) {
