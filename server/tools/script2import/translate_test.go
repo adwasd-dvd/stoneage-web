@@ -171,3 +171,32 @@ func TestLibraryLoadsAsNativeScripts(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestParseSourceSplitsOnAnyWhitespaceAndKeepsUnknownLines(t *testing.T) {
+	src := "地图 100\n坐标\t3\t4\n切换地图　5 6\n未知动作 42\n=====\n；注释\n// 注释\n=====风城=====\n结束"
+	lines := parseSource(src)
+	var got []string
+	for _, l := range lines {
+		got = append(got, l.cmd+"|"+l.rest)
+	}
+	want := []string{"地图|100", "坐标|3\t4", "切换地图|5 6", unknownCommand + "|未知动作 42", "结束|"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	p := translate(lines, exact)
+	steps := [][]string{{"waitmap", "100"}, {"walkpos", "3", "4"}, {"chmap", "5", "6"}, {"review", unknownCommand, "未知动作 42"}, {"end"}}
+	if !reflect.DeepEqual(p.steps[0][:2], steps[0]) || !reflect.DeepEqual(p.steps[1:], steps[1:]) {
+		t.Fatalf("steps = %q", p.steps)
+	}
+	if len(p.notes) != 1 || p.notes[0].Line != 4 || p.notes[0].Kind != "unsupported" {
+		t.Fatalf("notes = %+v", p.notes)
+	}
+}
+
+func TestUnknownLineBlocksPilot(t *testing.T) {
+	p := translate(parseSource("地图 2000\n坐标 10 10\n脚本说明 这里是一段说明\n坐标 2 2"), exact)
+	e := &entry{ID: "s2-x", Rel: "x.txt", Title: "x", Category: "交通", Program: p, Report: testWorld().validate(p)}
+	if e.status() != "unsupported" || e.Report.Unsupported[unknownCommand] != 1 || pilotReady(e) {
+		t.Fatalf("status %s unsupported %v ready %v", e.status(), e.Report.Unsupported, pilotReady(e))
+	}
+}

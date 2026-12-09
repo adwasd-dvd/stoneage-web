@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // A source line of the second community pack. Commands are Chinese words,
@@ -30,7 +31,7 @@ var commands = map[string]string{
 	"正确跳转": "jump", "错误跳转": "jump", "正确调用": "jump", "错误调用": "jump", "调用": "call", "返回": "return",
 	"结束": "end", "暂停": "pause", "人物方向": "face", "对话": "say", "对话框": "wait", "点击按钮": "button",
 	"设定等待": "timeout", "设定": "setting", "取消": "setting", "锁定": "lock", "清屏": "client", "信息": "client",
-	"小爱在线": "client", "开始位置": "start", "任意位置": "start", "听见": "wait",
+	"小爱在线": "client", unknownCommand: "unsupported", "开始位置": "start", "任意位置": "start", "听见": "wait",
 	"道具有": "check", "宠物有": "check", "道具数": "check", "宠物数": "check", "道具空": "check", "人物状态": "check",
 	"游戏状态": "check", "宠物状态": "check", "队员数": "check",
 	"使用道具": "useitem", "购买": "buy", "购买道具": "buy", "登出": "logout", "战宠": "pet",
@@ -58,15 +59,34 @@ var commandsByLength = func() []string {
 	return names
 }()
 
+// unknownCommand marks a line that is neither a command nor an explicit
+// comment or decoration. It is reported for review and blocks the pilot.
+const unknownCommand = "未识别行"
+
+// ignorable reports explicit comments (；, ;, //, ', #), section banners
+// that open with a rule (`=====风城=====`, `-----//说明`, `〓〓〓`) and
+// decoration lines made only of punctuation or symbols.
+func ignorable(line string) bool {
+	for _, prefix := range []string{"；", ";", "//", "'", "#", "===", "---", "〓", "\\\\"} {
+		if strings.HasPrefix(line, prefix) {
+			return true
+		}
+	}
+	return strings.IndexFunc(line, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) < 0
+}
+
 func parseSource(text string) []sourceLine {
 	text = strings.TrimPrefix(text, "\ufeff")
 	var out []sourceLine
 	for i, raw := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
-		line := strings.TrimSpace(strings.ReplaceAll(raw, "　", " "))
-		if line == "" {
+		line := strings.TrimSpace(raw)
+		if line == "" || ignorable(line) {
 			continue
 		}
-		cmd, rest, _ := strings.Cut(line, " ")
+		cmd, rest := line, ""
+		if at := strings.IndexFunc(line, unicode.IsSpace); at >= 0 {
+			cmd, rest = line[:at], line[at:]
+		}
 		if c, ok := aliases[cmd]; ok {
 			cmd = c
 		}
@@ -83,7 +103,7 @@ func parseSource(text string) []sourceLine {
 				}
 			}
 			if cmd == "" {
-				continue // comment, decoration or prose
+				cmd, rest = unknownCommand, line
 			}
 		}
 		out = append(out, sourceLine{n: i + 1, cmd: cmd, rest: strings.TrimSpace(rest)})
@@ -103,7 +123,7 @@ func splitArgs(s string) []string {
 }
 
 func point(s string) (int, int, bool) {
-	f := strings.FieldsFunc(s, func(r rune) bool { return r == ' ' || r == ',' || r == '，' || r == '\t' })
+	f := strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || r == ',' || r == '，' })
 	if len(f) < 2 {
 		return 0, 0, false
 	}
