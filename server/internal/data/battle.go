@@ -158,16 +158,14 @@ func num(s string, def int) int {
 	return v
 }
 
-// LoadBattle 读取战斗数据；dataDir 是 gamedata 目录。
-func LoadBattle(dataDir string) (*BattleData, error) {
-	d := &BattleData{Groups: map[int]*Group{}, Enemies: map[int]*Enemy{}, Temps: map[int]*EnemyTemp{}, BattleMap: map[int][3]int{}}
-	dir := filepath.Join(dataDir, "battle")
-
-	// enemybase1.txt：前 6 个字段是名字和 5 个素材名，之后是 ENEMYTEMP 整数（原版不足的行整行丢弃，这里取到形象为止即可）
-	lines, err := readLines(filepath.Join(dir, "enemybase1.txt"))
+// LoadEnemyTemps 按文件顺序读一份 enemybase 表（本服的或参考数据包的）。
+// 前 6 个字段是名字和 5 个素材名，之后是 ENEMYTEMP 整数（原版不足的行整行丢弃，这里取到形象为止即可）。
+func LoadEnemyTemps(path string) ([]*EnemyTemp, error) {
+	lines, err := readLines(path)
 	if err != nil {
 		return nil, err
 	}
+	var out []*EnemyTemp
 	for _, l := range lines {
 		c := cols(l)
 		if len(c) < 6+33 {
@@ -195,11 +193,30 @@ func LoadBattle(dataDir string) (*BattleData, error) {
 				t.AtomFix = append(t.AtomFix, AtomFix{name, n(0), n(1), n(2)})
 			}
 		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+// LoadSkills 读一份 petskill 表（本服的 petskill2.txt 或参考数据包的）。
+func LoadSkills(path string) (map[int]*Skill, error) { return loadSkills(path) }
+
+// LoadBattle 读取战斗数据；dataDir 是 gamedata 目录。
+func LoadBattle(dataDir string) (*BattleData, error) {
+	d := &BattleData{Groups: map[int]*Group{}, Enemies: map[int]*Enemy{}, Temps: map[int]*EnemyTemp{}, BattleMap: map[int][3]int{}}
+	dir := filepath.Join(dataDir, "battle")
+
+	temps, err := LoadEnemyTemps(filepath.Join(dir, "enemybase1.txt"))
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range temps {
 		d.Temps[t.TempNo] = t
 	}
 
 	// enemy1.txt：名字、行动方针、行动条件（_BATTLENPC_WARP_PLAYER），之后是 ENEMY 整数
-	if lines, err = readLines(filepath.Join(dir, "enemy1.txt")); err != nil {
+	lines, err := readLines(filepath.Join(dir, "enemy1.txt"))
+	if err != nil {
 		return nil, err
 	}
 	for _, l := range lines {

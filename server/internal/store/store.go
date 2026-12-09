@@ -127,6 +127,11 @@ type Store interface {
 	// AllCharacters 列出所有没删除的角色（开机时换算旧存档用）；SaveExpPets 只写回经验与宠物栏
 	AllCharacters(ctx context.Context) ([]Character, error)
 	SaveExpPets(ctx context.Context, charID int64, exp int, pets string) error
+	// 开机时的一次性存档迁移用：KVWithPrefix 列出 key 以 prefix 开头的 kv；BackupTo 用 VACUUM INTO 把整个数据库
+	// 复制成 path（path 不能已存在）；CommitPetBags 在同一个交易里写回角色的宠物栏、kv 里的资料与完成标记。
+	KVWithPrefix(ctx context.Context, prefix string) (map[string]string, error)
+	BackupTo(ctx context.Context, path string) error
+	CommitPetBags(ctx context.Context, chars map[int64]string, kv map[string]string, markerKey, markerValue string) error
 	PutKV(ctx context.Context, key, value string) error
 	PutAIProfile(ctx context.Context, key, value string) error
 	CommitAITrade(ctx context.Context, charID int64, gold int, items, pets, profileKey, profile string) error
@@ -532,6 +537,54 @@ func (s *sqliteStore) AllCharacters(ctx context.Context) ([]Character, error) {
 func (s *sqliteStore) SaveExpPets(ctx context.Context, charID int64, exp int, pets string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE characters SET exp=?, pets=? WHERE id = ?`, exp, pets, charID)
 	return err
+}
+
+func (s *sqliteStore) KVWithPrefix(ctx context.Context, prefix string) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT key, value FROM kv WHERE substr(key, 1, length(?1)) = ?1`, prefix)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			return nil, err
+		}
+		out[k] = v
+	}
+	return out, rows.Err()
+}
+
+func (s *sqliteStore) BackupTo(ctx context.Context, path string) error {
+	_, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, path)
+	return err
+}
+
+func (s *sqliteStore) CommitPetBags(ctx context.Context, chars map[int64]string, kv map[string]string, markerKey, markerValue string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for id, pets := range chars {
+		if _, err := tx.ExecContext(ctx, `UPDATE characters SET pets=? WHERE id=? AND deleted=0`, pets, id); err != nil {
+			return err
+		}
+	}
+	put := func(k, v string) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO kv(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, k, v)
+		return err
+	}
+	for k, v := range kv {
+		if err := put(k, v); err != nil {
+			return err
+		}
+	}
+	if err := put(markerKey, markerValue); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *sqliteStore) SaveProgress(ctx context.Context, c Character) error {
