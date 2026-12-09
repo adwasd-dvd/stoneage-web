@@ -1,0 +1,192 @@
+package world
+
+import (
+	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/proto"
+)
+
+// residentSharedAssistPatience bounds a recoverable pause that makes no
+// progress. Past it the plan layer takes the resident back even though the
+// executor would keep waiting for the resume condition.
+const residentSharedAssistPatience = 3 * time.Minute
+
+// residentSharedAssist is the plan layer's hold on a task it started in the
+// shared assist executor (#532). The handle belongs to one entity: a resident
+// that leaves and comes back gets a new entity, and the old handle can no
+// longer stop anything.
+type residentSharedAssist struct {
+	entity     *entity
+	task       *playerAssistTask
+	id, title  string
+	startedAt  time.Time
+	pausedAt   time.Time
+	closed     bool
+	lastResult assistTaskResult
+}
+
+// residentSharedAssistHandback is what the plan layer learns when a task is
+// handed back: the pause it stopped at and when.
+type residentSharedAssistHandback struct {
+	id     string
+	reason assistTaskReason
+	at     time.Time
+}
+
+// residentSharedAssistProgram reports whether the shared executor can run a
+// resident script program: an imported program that compiles to a native
+// route, the same set the human assist panel starts.
+func (w *World) residentSharedAssistProgram(program *activities.Script) bool {
+	if program == nil {
+		return false
+	}
+	d, ok := w.importedAssistRoutes[program.ID]
+	return ok && d.program != nil && d.script != nil && d.craft == nil
+}
+
+// startResidentSharedAssist starts a task through the shared executor's
+// internal entry. The resident authorizes spending up to its discretionary
+// gold; the executor clamps the limit again on every step.
+func (w *World) startResidentSharedAssist(e *entity, id, title string) bool {
+	r := e.aiActor.resident
+	if r.sharedAssist != nil {
+		return false
+	}
+	command := proto.AssistTaskControl{ID: id, ConfirmGold: true, GoldLimit: w.residentDiscretionaryGold(e)}
+	task, result := w.startAssistTask(e, command)
+	if task == nil {
+		r.lastScript, r.lastScriptUntil = id, w.now().Add(20*time.Minute)
+		w.recordAIProfile(e.aiActor, "辅助未启动", title+" · "+result.Detail)
+		return false
+	}
+	r.sharedAssist = &residentSharedAssist{entity: e, task: task, id: id, title: title, startedAt: w.now(), lastResult: result}
+	r.lastScript = id
+	e.aiActor.goal = "辅助 · " + title
+	return true
+}
+
+// stepResidentSharedAssist runs before the rest of the resident's plan. It
+// reports true while the executor keeps the resident. A finished task, a
+// pause that waiting cannot clear, or a resident that has left ends the hold
+// and returns the resident to the plan layer on the same tick.
+func (w *World) stepResidentSharedAssist(e *entity) bool {
+	r := e.aiActor.resident
+	run := r.sharedAssist
+	if run == nil {
+		return false
+	}
+	if run.entity != e || w.players[e.id] != e {
+		w.closeResidentSharedAssist(e.aiActor, run, "居民已离场，辅助任务结束")
+		return false
+	}
+	result := run.task.result()
+	run.lastResult = result
+	switch result.State {
+	case assistTaskRunning:
+		run.pausedAt = time.Time{}
+		return true
+	case assistTaskCompleted:
+		w.closeResidentSharedAssist(e.aiActor, run, "已完成")
+		return false
+	case assistTaskFailed:
+		w.closeResidentSharedAssist(e.aiActor, run, "未完成："+result.Detail)
+		return false
+	}
+	now := w.now()
+	if run.pausedAt.IsZero() {
+		run.pausedAt = now
+	}
+	waiting := run.task.state != "paused" || run.task.resume.auto()
+	if waiting && w.residentCanFieldRecover(e) && now.Sub(run.pausedAt) < residentSharedAssistPatience {
+		// The executor heals with the supplies the resident carries and
+		// continues by itself once the resume condition holds.
+		return true
+	}
+	why := "暂停后交回计划层：" + result.Detail
+	if waiting {
+		why = "缺少补给，交回计划层：" + result.Detail
+	}
+	r.sharedAssistHandback = residentSharedAssistHandback{id: run.id, reason: result.Reason, at: now}
+	w.cancelResidentSharedAssist(e, run, why)
+	return false
+}
+
+// cancelResidentSharedAssist is the plan layer's cancel. It acts once on the
+// hold it was given: a stale hold, one already closed or one whose resident
+// has left, is dropped without touching the resident's current task and is
+// not retried.
+func (w *World) cancelResidentSharedAssist(e *entity, run *residentSharedAssist, why string) bool {
+	if e == nil || e.aiActor == nil || e.aiActor.resident == nil || run == nil || run.closed ||
+		e.aiActor.resident.sharedAssist != run {
+		return false
+	}
+	if run.entity != e || !w.cancelAssistTask(e, run.task) {
+		w.closeResidentSharedAssist(e.aiActor, run, "居民已离场，辅助任务结束")
+		return false
+	}
+	w.closeResidentSharedAssist(e.aiActor, run, why)
+	return true
+}
+
+// closeResidentSharedAssist writes the task's one history entry and returns
+// the resident to the plan layer.
+func (w *World) closeResidentSharedAssist(p *aiActorProfile, run *residentSharedAssist, why string) {
+	r := p.resident
+	if run.closed {
+		return
+	}
+	run.closed = true
+	if r.sharedAssist == run {
+		r.sharedAssist = nil
+	}
+	kind := "辅助结束"
+	switch run.lastResult.State {
+	case assistTaskCompleted:
+		kind = "辅助完成"
+	case assistTaskPaused:
+		kind = "辅助交回"
+	}
+	w.recordAIProfile(p, kind, run.title+" · "+why)
+	now := w.now()
+	r.nextScriptTrial = now.Add(4 * time.Minute)
+	r.lastScript, r.lastScriptUntil = run.id, now.Add(20*time.Minute)
+	if p.entity == run.entity && p.goal == "辅助 · "+run.title {
+		p.goal = ""
+	}
+}
+
+// releaseResidentSharedAssist runs when the resident's entity leaves the
+// world: the task stops with it and its history is written then.
+func (w *World) releaseResidentSharedAssist(p *aiActorProfile) {
+	run := p.resident.sharedAssist
+	if run == nil {
+		return
+	}
+	if e := run.entity; e != nil && e.assistTask == run.task {
+		w.cancelAssistTask(e, run.task)
+	}
+	run.lastResult = run.task.result()
+	w.closeResidentSharedAssist(p, run, "居民下线，辅助任务结束")
+}
+
+// residentCanFieldRecover reports whether the field recovery the task runs
+// with can still heal anyone: a usable medicine or a healing spirit within
+// the MP reserve.
+func (w *World) residentCanFieldRecover(e *entity) bool {
+	policy, _ := e.fieldRecoveryPolicy()
+	if policy.medicine && w.residentRecoverySlotFor(e, true, false, 1) >= 0 {
+		return true
+	}
+	if !policy.spirits {
+		return false
+	}
+	_, maxMP := w.maxHPMP(e)
+	mp := max(0, e.char.MP-policy.mp*maxMP/100)
+	for _, other := range []bool{false, true} {
+		if slot, _, _ := w.healingSpirit(e, 1, mp, false, other, false); slot >= 0 {
+			return true
+		}
+	}
+	return false
+}
