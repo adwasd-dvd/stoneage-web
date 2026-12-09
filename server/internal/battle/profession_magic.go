@@ -185,6 +185,17 @@ func (b *Battle) castProfessionAttackMagic(f *Fighter, targets []int, c Command,
 // damage formula switches the ice and thunder work fields.
 var professionDamageElement = [...]int{ProfessionFire, ProfessionIce, ProfessionThunder}
 
+// professionMagicDodge is PROFESSION_MAGIC_DODGE. element < 0 is a skill
+// without an element (analysis_profession_parameter returns magic_type -1).
+//
+// Deliberate deviation (owner decision 12-09, #567): battle/battle_magic.c:4851-4853
+// adds CHAR_WORK_F_RESIST + magic_type - 1 for every magic_type != 0. For the
+// non-elemental THROUGH and CONVOLUTE (magic_type -1) that reads two fields
+// before F_RESIST, CHAR_WORK_I_PROFICIENCY (include/char_base.h:1294-1297), so
+// half of the defender's own ice proficiency becomes dodge. That read is outside
+// the resistance fields and is not replicated. The check is meant for elemental
+// spells only, the same guard Robin's fix gives the proficiency term below
+// (magic_type > 0, battle_magic.c:4864-4866).
 func professionMagicDodge(f, t *Fighter, element int) int {
 	avoid := min(20.0, float64(t.Level)*0.15)
 	if t.Player {

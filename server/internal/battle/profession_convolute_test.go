@@ -33,7 +33,7 @@ func TestProfessionConvoluteUsesNativeRowsAndWorkingAttack(t *testing.T) {
 		}
 		use, ok := ProfessionUse(skill, 10000)
 		if !ok || use.MP != 28 || use.Rank != 10 || use.TargetMode != data.MagicTargetOneRow ||
-			!b.ValidProfessionTarget(caster, tc.row, use) || b.ValidProfessionTarget(caster, 23+(1-caster.Side())*2, use) {
+			!b.ValidProfessionTarget(caster, tc.row, use) || b.ValidProfessionTarget(caster, 22, use) {
 			t.Fatalf("incorrect native selection: %+v", use)
 		}
 

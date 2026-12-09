@@ -20,6 +20,12 @@ func (f *Fighter) applyNeedleMountDamage(damage int) bool {
 	return f.Ride.Fell
 }
 
+// ultimateThreshold is the unrounded flight limit maxhp * 1.2 + 20 that
+// BATTLE_DamageSub compares in double precision (battle/battle_event.c:2062-2068,
+// 2357-2363). Truncating it let a MaxHP that is not a multiple of 5 fly one
+// point early (#567).
+func ultimateThreshold(maxHP int) float64 { return float64(maxHP)*1.2 + 20 }
+
 func (f *Fighter) needleRecoil(source *Fighter, full int) *NeedleRecoil {
 	recoil := &NeedleRecoil{Damage: full / 2, Status: f.Status()}
 	if f.riding() {
@@ -35,11 +41,11 @@ func (f *Fighter) needleRecoil(source *Fighter, full int) *NeedleRecoil {
 		f.KilledBy, f.KilledRide = source.Slot, source.riding()
 		if f.Sprite != 101813 && f.Sprite != 101814 {
 			f.ultimate += overkill
-			threshold := int(float64(f.MaxHP)*1.2 + 20)
+			threshold := ultimateThreshold(f.MaxHP)
 			switch {
-			case full >= threshold:
+			case float64(full) >= threshold:
 				recoil.Fly = 2
-			case overkill > 0 && f.ultimate >= threshold:
+			case overkill > 0 && float64(f.ultimate) >= threshold:
 				recoil.Fly = 1
 			}
 			if recoil.Fly > 0 {
