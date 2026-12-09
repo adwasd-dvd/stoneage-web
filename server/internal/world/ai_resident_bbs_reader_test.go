@@ -78,7 +78,7 @@ func TestResidentBBSPostBecomesCandidateSpotAndRecordsAdoption(t *testing.T) {
 		if !found || area != there.Index || anchor != target {
 			t.Fatalf("a strong post should make its spot the candidate, got %v %d %+v", found, area, anchor)
 		}
-		candidate, marked := e.aiActor.resident.bbsCandidates[[2]int{e.floor, there.Index}]
+		candidate, marked := e.aiActor.resident.bbsCandidates[residentBBSCandidateKey{e.floor, there.Index, post.ID}]
 		if !marked || candidate.post != post.ID {
 			t.Fatal("choosing a posted spot should link the choice to the post")
 		}
@@ -148,7 +148,7 @@ func TestResidentBBSAttributionKeepsSelectionContext(t *testing.T) {
 		residents, now := bbsResidents(t, w, 1, true)
 		e := residents[0]
 		post := bbsTrainingPost(w, e.floor, 7, e.x, e.y, 20, 3)
-		key := [2]int{e.floor, 7}
+		key := residentBBSCandidateKey{e.floor, 7, post.ID}
 		good := residentBBSWindow{floor: e.floor, area: 7, level: 20, minutes: 3, xp: 600, battles: 6, party: 1}
 
 		// A failure without a single measured spot is not written back.
@@ -184,7 +184,7 @@ func TestResidentBBSAttributionKeepsSelectionContext(t *testing.T) {
 		// Repeated scheduling keeps the first execution time, also after
 		// the window ran out while the same route keeps running.
 		post9 := bbsTrainingPost(w, e.floor, 9, e.x, e.y, 20, 3)
-		key9 := [2]int{e.floor, 9}
+		key9 := residentBBSCandidateKey{e.floor, 9, post9.ID}
 		w.markResidentBBSCandidate(e, e.floor, 9, post9.ID)
 		first := e.aiActor.resident.bbsCandidates[key9].at
 		*now = now.Add(time.Hour)
@@ -206,6 +206,31 @@ func TestResidentBBSAttributionKeepsSelectionContext(t *testing.T) {
 		w.adoptResidentBBSTraining(e, at9)
 		if post9.Adopted != 0 {
 			t.Fatal("a normal window on the continuing route must not write back after expiry")
+		}
+
+		// A→B→A on one area: switching to another post closes the first,
+		// and switching back cannot reopen it or start a new window.
+		postA := bbsTrainingPost(w, e.floor, 11, e.x, e.y, 20, 3)
+		postB := bbsTrainingPost(w, e.floor, 11, e.x, e.y, 20, 4)
+		at11 := good
+		at11.area = 11
+		w.markResidentBBSCandidate(e, e.floor, 11, postA.ID)
+		*now = now.Add(residentBBSAdoptWindow) // A runs out while the route keeps going
+		w.adoptResidentBBSTraining(e, residentBBSWindow{floor: e.floor, area: 11, level: 20, minutes: 3, xp: 600, battles: 6})
+		w.markResidentBBSCandidate(e, e.floor, 11, postB.ID)
+		w.markResidentBBSCandidate(e, e.floor, 11, postA.ID)
+		if c := e.aiActor.resident.bbsCandidates[residentBBSCandidateKey{e.floor, 11, postA.ID}]; !c.closed {
+			t.Fatal("returning to an earlier post must not reopen its entry")
+		}
+		w.adoptResidentBBSTraining(e, at11)
+		if postA.Adopted != 0 || postB.Adopted != 1 {
+			t.Fatalf("only the open post B may take the window: A %d, B %d", postA.Adopted, postB.Adopted)
+		}
+		w.markResidentBBSCandidate(e, e.floor, 11, postA.ID)
+		w.markResidentBBSCandidate(e, e.floor, 11, postB.ID)
+		w.adoptResidentBBSTraining(e, at11)
+		if postA.Adopted != 0 || postB.Adopted != 1 || bbsOpenCandidates(e) != 0 {
+			t.Fatal("after A→B→A neither post may be attributed again")
 		}
 
 		// In the same context the result is recorded.
