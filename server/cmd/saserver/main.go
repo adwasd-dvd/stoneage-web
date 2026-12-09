@@ -275,6 +275,14 @@ func main() {
 				if os.Getenv("STONEAGE_AI_FIXED_LEVELING_CAMPAIGN") == "1" {
 					w.EnableFixedResidentLevelingCampaign()
 				}
+				if value := os.Getenv("STONEAGE_AI_WAIT_CAP_MINUTES"); value != "" {
+					remedy, alternative, model, err := parseResidentWaitCap(value)
+					if err != nil {
+						log.Error("等待上限配置无效", "value", value, "err", err)
+						os.Exit(1)
+					}
+					w.SetResidentWaitCap(remedy, alternative, model)
+				}
 				if path := os.Getenv("STONEAGE_AI_RESIDENT_SCRIPT_CATALOG"); path != "" {
 					if entrances, err := w.LoadResidentScriptTravel(path); err != nil {
 						log.Warn("旧脚本的路线入口加载失败", "err", err)
@@ -375,4 +383,27 @@ func (n noListing) Open(name string) (http.File, error) {
 		}
 	}
 	return f, nil
+}
+
+// parseResidentWaitCap reads STONEAGE_AI_WAIT_CAP_MINUTES: "off", or three
+// increasing minute counts for remedy, alternative and model, such as
+// "10,20,40". Unset keeps the built-in defaults.
+func parseResidentWaitCap(value string) (remedy, alternative, model time.Duration, err error) {
+	if strings.TrimSpace(value) == "off" {
+		return -1, 0, 0, nil
+	}
+	parts := strings.Split(value, ",")
+	if len(parts) != 3 {
+		return 0, 0, 0, fmt.Errorf("需要三个分钟数或 off")
+	}
+	var minutes [3]int
+	for i, part := range parts {
+		n, err := strconv.Atoi(strings.TrimSpace(part))
+		if err != nil || n <= 0 || i > 0 && n <= minutes[i-1] {
+			return 0, 0, 0, fmt.Errorf("分钟数须为递增的正整数")
+		}
+		minutes[i] = n
+	}
+	return time.Duration(minutes[0]) * time.Minute, time.Duration(minutes[1]) * time.Minute,
+		time.Duration(minutes[2]) * time.Minute, nil
 }

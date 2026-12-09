@@ -33,6 +33,9 @@ const residentStallPlanPrompt = "诊断石器村庄居民的当前卡点。根�
 func residentStallInstructions(facts *residentStallFacts) string {
 	instructions := residentStallPlanPrompt + "\n" + residentRiskAndGrowthGuide
 	instructions += "\nstall.attempts 是各排查方向最近一次实际结果。stall.assistChecks 给出原生步骤、所需道具或阻塞原因。优先推进当前卡点，任务目录里的其他任务只在能解除此阻塞时考虑。以本服原生结果为准；同编号地图可能分成不连通区域，未知入口不能当作可执行路线。携带任务物品或货物时须保留并核查原生撤离。goal 从 options 中选当前可执行的一项。optionsExhausted 为假时，检查是否还有不同方向可以通过原生手段查证，有则指出具体检查；已有失败且条件未变时不要重试。没有可行动作时留空，写明复查所需的新证据或条件。需要修正时给 proposal，kind 可用 rule、script、issue、knowledge 或 skill，change 写最小改动，acceptance 写验证方法。knowledge 或 skill 另填 scope（适用条件）和 evidence（原生结果或已核实检查）。"
+	if facts.WaitCap != nil {
+		instructions += "\nwaitCap 是同一原因已等待的分钟数，以及已试过的补救和替代活动。这些都没有解除等待；不要重复已试且条件未变的做法，指出新的可执行方向，或给出 proposal。"
+	}
 	if facts.RecentTraining != nil {
 		instructions += "\nrecentTraining 是上一段实际结算，结合当前路线和状态检查是否仍适用。"
 	}

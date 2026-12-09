@@ -47,14 +47,15 @@ func (b *Battle) useProfessionToxinWeapon(a *Fighter, c Command, ev *[]Event) {
 	skill := c.ProfessionSkill
 	chance := magicNum(skill.Options, "成%", 20) + c.ProfessionRank*2
 	turns := max(1, magicNum(skill.Options, "回%", 5))
-	opts := attackOpts{name: skill.Name, noCounter: true}
+	// The toxin loop calls BATTLE_AttackSeq and BATTLE_DamageSub itself
+	// (battle_event.c:9410-9430); only its own poison roll follows, never the
+	// stone thrower's paralysis or the suit's poison.
+	opts := attackOpts{name: skill.Name, noCounter: true, noStatus: true}
 	switch a.Weapon {
 	case data.ItemBoomerang:
 		opts.dmgMod = 0.3
 	case data.ItemFist:
 		opts.div = float64(b.playerHits(a))
-	case data.ItemBreakThrow:
-		opts.status = StParalysis
 	}
 	first := len(*ev)
 	for _, slot := range b.professionToxinTargets(a, c.Target) {

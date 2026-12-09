@@ -79,6 +79,8 @@ type aiActorRoster struct {
 	eliminationWait                                       time.Time
 	reincarnateAll                                        map[string]bool
 	eliminationHours                                      []int
+	waitCap                                               residentWaitCapPolicy
+	waitEscalations                                       ResidentWaitEscalations
 }
 
 // EnableAIResidentExpeditions lets the regular world loop use proven training routes.

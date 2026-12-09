@@ -315,7 +315,7 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 		// Restore the base here because Resolve uses FixAtk to rebuild the next turn.
 		base := f.FixAtk
 		f.FixAtk = base * (100 + c.ProfessionRank*3) / 100
-		e, _ := b.attackOnce(f, target, attackOpts{name: skill.Name}, false)
+		e, _ := b.attackOnce(f, target, professionFirstHit(skill.Name), false)
 		f.FixAtk = base
 		e.ActorMP = f.MP
 		*ev = append(*ev, e)
@@ -324,18 +324,18 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 		if rank%10 != 0 {
 			rank++
 		}
-		opts := attackOpts{name: skill.Name}
 		divisor := 0.0
 		if f.Weapon == data.ItemFist {
 			divisor = float64(b.playerHits(f))
 		}
 		followUp := b.randi(1, 100) <= rank*5+15
-		e, _ := b.attackOnce(f, target, opts, false)
+		e, _ := b.attackOnce(f, target, professionFirstHit(skill.Name), false)
 		e.ActorMP, e.Shoot, e.Effect = f.MP, 0, skill.ReadySprite
 		e.Combo = followUp && f.Alive() && target.Alive()
 		*ev = append(*ev, e)
 		if e.Combo {
 			// The B+ stream calls BATTLE_Attack once on the selected slot.
+			opts := commandAttackOpts(f, skill.Name)
 			opts.div = divisor
 			follow, _ := b.attackOnce(f, target, opts, false)
 			follow.ActorMP, follow.Shoot = f.MP, 0
@@ -349,7 +349,11 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 			Result: Feint, Combo: true, Skill: skill.Name, HP: target.HP, RideHP: target.rideHP(),
 			Status: target.Status(), ActorHP: f.HP, ActorMP: f.MP})
 		f.Atk = f.FixAtk * (100 + c.ProfessionRank*2) / 100
-		b.attackSeq(f, c.Target, attackOpts{}, ev)
+		opts := commandAttackOpts(f, "")
+		if f.Weapon == data.ItemFist {
+			opts.div = float64(b.playerHits(f)) // gDamageDiv from BATTLE_CommandExec
+		}
+		b.attackSeq(f, c.Target, opts, ev)
 	case 38: // PROFESSION_SHIELD_ATTACK
 		if c.ProfessionRank != 10 {
 			f.Atk /= 2
@@ -375,7 +379,7 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 		f.professionAimTurns, f.professionAimAmount = 1, 80+2*c.ProfessionRank
 		f.professionHit += f.professionAimAmount
 		f.showProfessionModifier(1, f.HP-before, ev)
-		e, _ := b.attackOnce(f, target, attackOpts{name: skill.Name}, false)
+		e, _ := b.attackOnce(f, target, professionFirstHit(skill.Name), false)
 		e.ActorMP = f.MP
 		*ev = append(*ev, e)
 	case 51: // PROFESSION_ATTACK_WEAK
@@ -386,11 +390,13 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 		f.Quick = f.FixQuick * (100 - loss) / 100
 		*ev = append(*ev, Event{Actor: f.Slot, Kind: StatChange, Target: f.Slot, Guardian: -1,
 			HP: f.HP, Status: f.Status(), Stat: 40, StatVal: -loss})
-		e, _ := b.attackOnce(f, target, attackOpts{name: skill.Name}, false)
+		e, _ := b.attackOnce(f, target, professionFirstHit(skill.Name), false)
 		e.ActorMP = f.MP
 		*ev = append(*ev, e)
 	case 54: // PROFESSION_CAVALRY
-		e, _ := b.attackOnce(f, target, attackOpts{name: skill.Name, cavalryPetPercent: 60 + 2*c.ProfessionRank}, false)
+		opts := professionFirstHit(skill.Name)
+		opts.cavalryPetPercent = 60 + 2*c.ProfessionRank
+		e, _ := b.attackOnce(f, target, opts, false)
 		e.ActorMP = f.MP
 		*ev = append(*ev, e)
 	}
@@ -587,4 +593,21 @@ func (ev *Event) recordAttackerWake(attacker *Fighter) {
 		status := attacker.Status()
 		ev.ActorWakeStatus = &status
 	}
+}
+
+// professionFirstHit is the strike battle_profession_attack_fun resolves
+// itself for BRUST, CHAIN_ATK, DEAD_ATTACK, ATTACK_WEAK, CAVALRY and CHAOS.
+func professionFirstHit(name string) attackOpts {
+	return attackOpts{name: name, professionFirstHit: true, noStatus: true}
+}
+
+// commandAttackOpts are the options of a BATTLE_Attack call made inside a
+// profession command. BATTLE_CommandExec sets the stone thrower's paralysis
+// for the whole command (battle.c:8729-8731), so it reaches these strikes.
+func commandAttackOpts(f *Fighter, name string) attackOpts {
+	o := attackOpts{name: name}
+	if f.Weapon == data.ItemBreakThrow {
+		o.status, o.turns = StParalysis, 0
+	}
+	return o
 }

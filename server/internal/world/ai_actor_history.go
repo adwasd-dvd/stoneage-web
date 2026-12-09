@@ -19,6 +19,8 @@ type aiActorMilestone struct {
 	Points      int    `json:"points,omitempty"`
 	GoldDelta   int    `json:"goldDelta,omitempty"`
 	GoldBalance *int   `json:"goldBalance,omitempty"`
+	// Wait marks a wait-cap escalation for the dashboard and forum (#523).
+	Wait *residentWaitMarker `json:"wait,omitempty"`
 }
 
 func (e *entity) noteResidentGold(reason string) {
