@@ -30,7 +30,7 @@ func TestPetTemplatesCarryDefaultSkills(t *testing.T) {
 	}
 	names := map[int]string{1: "攻击", 2: "防御", 506: "MP攻击", 601: "大地铠甲", 602: "水灵滋润", 603: "火焰威能",
 		604: "风之吹息", 609: "采光术", 610: "破镜重圆", 611: "穿透术", 618: "音波冲击", 637: "净化之舞", 646: "元气",
-		659: "相栖共生", 664: "天旋地转", 682: "炙烈"}
+		659: "相栖共生", 664: "天旋地转", 682: "炙烈", 828: "剧毒", 829: "狂猫乱抓改"}
 	for _, tc := range []struct {
 		temp  int
 		name  string
@@ -46,6 +46,10 @@ func TestPetTemplatesCarryDefaultSkills(t *testing.T) {
 		{918, "凯恩", []int{1, 2, 506}},
 		{1180, "巴雅", []int{1, 2, 637}},
 		{1181, "巴特", []int{1, 2, 637}},
+		// 剧毒 and 狂猫乱抓改 (577 and 650 in the reference pack) under new numbers.
+		{35, "史卡皮诺", []int{1, 2, 828}},
+		{38, "史卡皮顿", []int{1, 2, 828}},
+		{1189, "卡萝丽", []int{1, 2, 829}},
 		// Our own 659 stays next to the restored 618.
 		{1221, "莱福", []int{1, 2, 659, 618}},
 		{1222, "乐多", []int{1, 2, 659, 618}},
@@ -89,6 +93,38 @@ func TestPetTemplatesCarryDefaultSkills(t *testing.T) {
 	for id := 1190; id <= 1209; id++ {
 		if tp := temps[id]; tp == nil || !slices.Contains(tp.Skills[:], 1) || !slices.Contains(tp.Skills[:], 2) {
 			t.Errorf("template %d lacks attack or guard: %+v", id, tp)
+		}
+	}
+}
+
+// #581: the reference pack's 剧毒 (577) and 狂猫乱抓改 (650) join our table under
+// unused numbers; our own 577 虚弱 and 650 强化 keep theirs.
+func TestReferencePetSkillsAddedUnderNewNumbers(t *testing.T) {
+	path := filepath.Join(realData, "battle", "petskill2.txt")
+	if _, err := os.Stat(path); err != nil {
+		t.Skip("repository gamedata/battle is not checked out")
+	}
+	skills, err := LoadSkills(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id                 int
+		name, fn, option   string
+		field, target, buy int
+	}{
+		{828, "剧毒", "PETSKILL_Deeppoison", "剧 turn 5 成 50", 1, 6, 0},
+		{829, "狂猫乱抓改", "PETSKILL_BattleModel", "5|5|麻|1|30|攻%20|101885 101884", 1, 3, 10000},
+	} {
+		s := skills[tc.id]
+		if s == nil || s.Name != tc.name || s.Func != tc.fn || s.Option != tc.option ||
+			s.Field != tc.field || s.Target != tc.target || s.Price != tc.buy {
+			t.Errorf("skill %d = %+v", tc.id, s)
+		}
+	}
+	for id, name := range map[int]string{577: "虚弱", 650: "强化"} {
+		if s := skills[id]; s == nil || s.Name != name {
+			t.Errorf("skill %d = %+v, want %s", id, s, name)
 		}
 	}
 }

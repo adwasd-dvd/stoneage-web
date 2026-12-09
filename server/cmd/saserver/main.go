@@ -192,6 +192,13 @@ func main() {
 		log.Error("换算经验存档失败", "err", err)
 		os.Exit(1)
 	}
+	if cfg.MigratePetTemplateSkills {
+		backup := fmt.Sprintf("%s.pre-581-%s.bak", cfg.DB, time.Now().Format("20060102-150405"))
+		if _, err := world.MigratePetTemplateSkills(context.Background(), db, backup, log); err != nil {
+			log.Error("存量宠物补模板技能失败", "err", err)
+			os.Exit(1)
+		}
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
