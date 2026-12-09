@@ -290,10 +290,16 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	if policy, state := e.fieldRecoveryPolicy(); policy.pauseBelow > 0 {
 		if w.recoverBeforeWildEncounter(e) {
 			if state.paused {
-				task.recoveryHold = assistReasonPetHP
+				reason := assistReasonPetHP
 				maxHP, _ := w.maxHPMP(e)
 				if e.char.HP >= 0 && e.char.HP*100 < maxHP*policy.resumeAt {
-					task.recoveryHold = assistReasonPlayerHP
+					reason = assistReasonPlayerHP
+				}
+				if task.residentFieldRecovery.pauseBelow > 0 && state.reason == "no_recovery" {
+					w.pausePlayerAssistUntil(e, reason, "当前没有可用的野外回复手段，请补给后继续",
+						assistResumeCondition{encounterHP: policy.resumeAt})
+				} else {
+					task.recoveryHold = reason
 				}
 			}
 			return

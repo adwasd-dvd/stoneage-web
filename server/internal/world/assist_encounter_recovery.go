@@ -48,7 +48,9 @@ func (e *entity) residentEncounterRecoveryStatus() *residentEncounterRecoverySta
 		return nil
 	}
 	source := "assist"
-	if state != &e.assist.encounterRecovery {
+	if task := e.assistTask; task != nil && state == &task.encounterRecovery {
+		source = "task"
+	} else if state != &e.assist.encounterRecovery {
 		source = "script"
 	}
 	return &residentEncounterRecoveryStatus{
@@ -70,6 +72,9 @@ func (e *entity) fieldRecoveryPolicy() (fieldRecovery, *encounterRecoveryState) 
 	if actor := e.aiActor; actor != nil && actor.resident != nil {
 		if run := actor.resident.script; run != nil && run.recovery != nil {
 			return *run.recovery, &run.encounterRecovery
+		}
+		if task := e.assistTask; task != nil && task.residentFieldRecovery.pauseBelow > 0 {
+			return task.residentFieldRecovery, &task.encounterRecovery
 		}
 	}
 	return e.assist.fieldRecovery, &e.assist.encounterRecovery

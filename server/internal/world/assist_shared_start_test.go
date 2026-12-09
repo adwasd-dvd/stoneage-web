@@ -26,6 +26,10 @@ func TestSharedAssistResidentTrainingResult(t *testing.T) {
 		e.char.Level, e.char.HP = 30, -1
 		e.pets.Battle, e.pets.Ride = -1, -1
 		e.inv = &inventory{}
+		e.char.MP = 0
+		if status := e.residentEncounterRecoveryStatus(); status != nil {
+			t.Errorf("idle resident should not have task recovery: %+v", status)
+		}
 
 		if handle, result := w.startAssistTask(e, proto.AssistTaskControl{ID: "missing"}); handle != nil ||
 			result.State != assistTaskFailed || result.Reason != assistReasonUnknownTask || e.assistTask != nil {
@@ -50,12 +54,15 @@ func TestSharedAssistResidentTrainingResult(t *testing.T) {
 		}) {
 			t.Errorf("resident did not inherit default recovery policy: %+v", policy)
 		}
-		if status := e.residentEncounterRecoveryStatus(); status == nil || status.Source != "assist" {
+		if status := e.residentEncounterRecoveryStatus(); status == nil || status.Source != "task" {
 			t.Errorf("expected the resident assist policy source, got %+v", status)
 		}
 		w.tickPlayerAssistTasks()
 		if result := handle.result(); result.State != assistTaskPaused || result.Reason != assistReasonPlayerHP || e.assistTask != handle {
 			t.Errorf("expected a recoverable X/Y pause on the same task: %+v", result)
+		}
+		if pause, ok := e.assistPauseState(); !ok || pause.kind != assistReasonPlayerHP || pause.resume.encounterHP != 80 {
+			t.Errorf("resident without medicine or MP must expose a real pause and its recovery condition: %+v", pause)
 		}
 		e.char.HP = (maxHP*80+99)/100 - 1
 		w.tickPlayerAssistTasks()
@@ -84,20 +91,32 @@ func TestSharedAssistResidentTrainingResult(t *testing.T) {
 		if result := handle.result(); result.State != assistTaskRunning || e.assistTask != handle {
 			t.Errorf("the same task did not resume at the script threshold: %+v", result)
 		}
-		p.resident.script = nil
-
-		e.assist.setEncounterThresholds(0, 0)
+		// An explicit disabled policy also takes precedence over task defaults.
+		p.resident.script.recovery = &fieldRecovery{}
 		e.char.HP = 1
 		w.tickPlayerAssistTasks()
 		if result := handle.result(); result.State != assistTaskPaused || result.Reason != assistReasonPlayerHP || handle.state != "paused" {
 			t.Errorf("legacy health pause lost the typed reason: %+v", result)
 		}
+		p.resident.script = nil
 		e.char.HP = -1
 		handle.sendStatus(e, "running", "test resume", true)
 		handle.training.wins = assistTrainingWins
 		w.tickPlayerAssistTasks()
 		if result := handle.result(); result.State != assistTaskCompleted || result.Reason != "" || e.assistTask != nil {
 			t.Errorf("completion must release the entity and leave a terminal result: %+v", result)
+		}
+		if policy, state := e.fieldRecoveryPolicy(); policy != (fieldRecovery{}) || state != &e.assist.encounterRecovery {
+			t.Errorf("task recovery leaked after completion: %+v", policy)
+		}
+		w.removeAIActor(p)
+		replaced := w.placeAIActor(p, 10006, 25, 50)
+		if replaced == nil {
+			t.Error("could not place resident again")
+			return
+		}
+		if status := replaced.residentEncounterRecoveryStatus(); status != nil {
+			t.Errorf("replaced resident inherited task recovery: %+v", status)
 		}
 	})
 	if w.Panics() != 0 {
