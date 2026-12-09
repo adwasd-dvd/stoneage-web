@@ -392,10 +392,14 @@ func (w *World) selectAngel(angel *entity) {
 	}
 }
 
-func (w *World) angelHeroCountCheck(p *entity, want, flg int, exchange bool) bool {
+func (w *World) angelHeroCompletions(p *entity) (int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	count, err := w.db.AngelHeroCompletions(ctx, p.char.ID)
+	return w.db.AngelHeroCompletions(ctx, p.char.ID)
+}
+
+func (w *World) angelHeroCountCheck(p *entity, want, flg int, exchange bool) bool {
+	count, err := w.angelHeroCompletions(p)
 	if err != nil {
 		return false
 	}

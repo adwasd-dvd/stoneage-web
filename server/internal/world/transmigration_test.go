@@ -3,9 +3,11 @@ package world
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
+	"sa/server/internal/store"
 )
 
 // transNPC 是漆黑的洞窟地下 20 楼（32021）的精灵王。
@@ -154,6 +156,108 @@ func TestTransmigrationRefuse(t *testing.T) {
 	w.Do(func() { w.players[id].char.Trans = 6 })
 	w.Talk(id, n.id)
 	transWin(t, cl, "最强的力量")
+}
+
+func TestTransmigrationSixthRequiresHeroCompletion(t *testing.T) {
+	w, db, game := setup(t)
+	king := transNPC(t, w)
+	carf := findNPC(t, w, "ExChangeMan", "file:add80/eden2/fight/fight-carf")
+	hero, client := besideNPC(t, w, db, "sixth hero", king)
+	heroID := int(hero.ID)
+	home := data.Hometowns[0]
+	angel := newChar(t, db, "sixth angel", home.Floor, home.X, home.Y)
+	elder := enemyPet(t, w, petEnemy(t, game, 2).ID, 100, hero.ID)
+	elder.Trans = 2
+	w.Do(func() {
+		p := w.players[heroID]
+		p.char.Level, p.char.Trans = 140, 5
+		for _, bank := range [][]int{transNeedEvents, transSixEvents} {
+			for _, flag := range bank {
+				p.setEventDone(flag)
+			}
+		}
+		w.addPet(p, elder)
+		for slot := data.EquipSlots; slot < data.EquipSlots+16; slot++ {
+			p.inv[slot] = &Item{ID: transShard}
+		}
+	})
+	client.take()
+	w.Talk(heroID, king.id)
+	missing, _ := find[*proto.ChatMsg](client.take())
+	if missing == nil || missing.Text != "你没有执行过精灵召唤的任务!" {
+		t.Fatalf("sixth rebirth without hero credit: %+v", missing)
+	}
+	w.Do(func() {
+		p := w.players[heroID]
+		if p.char.Trans != 5 || transFindPet(p, transSixPetOK) < 0 || w.countItem(p, transShard) != 16 {
+			t.Error("refusal changed rebirth count, pet or fragments")
+		}
+		w.Rules.CancelAngelTrans = 1
+	})
+	w.Talk(heroID, king.id)
+	if win := transWin(t, client, ""); win.Seq != seqTransStart || win.Buttons != BtnNext {
+		t.Fatalf("CANCELANGLETRANS did not waive the original requirement: %+v", win)
+	}
+
+	m, err := db.OfferAngelMission(t.Context(), store.AngelMission{
+		AngelID: angel.ID, HeroID: hero.ID, Mission: 1,
+	}, [2]store.AngelMissionEvents{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	const limit = 48 * time.Hour
+	if err := db.AcceptAngelMission(t.Context(), m.ID, angel.ID, now.Unix(), now.Add(limit).Unix(), "[]"); err != nil {
+		t.Fatal(err)
+	}
+	w.Do(func() {
+		local := *game
+		local.AngelMissions = map[int]data.AngelMission{1: {ID: 1, Limit: limit}}
+		w.game = &local
+		w.Rules.CancelAngelTrans = 0
+		p := w.players[heroID]
+		for _, flag := range []int{102, 224, 225} {
+			p.setEventDone(flag)
+		}
+		p.setEventNow(226)
+		p.inv[data.EquipSlots+16] = &Item{ID: heroTokenID, AngelMissionID: m.ID}
+		p.inv[data.EquipSlots+17] = &Item{ID: 2894}
+		w.placeOnFloor(p, carf.floor, carf.x+1, carf.y, 2)
+	})
+	client.take()
+	handInAngelTrophy(t, w, heroID, carf, client)
+	if count, err := db.AngelHeroCompletions(t.Context(), hero.ID); err != nil || count != 1 {
+		t.Fatalf("native mission turn-in did not grant hero credit: %d, %v", count, err)
+	}
+	if count, err := db.AngelHeroCompletions(t.Context(), angel.ID); err != nil || count != 0 {
+		t.Fatalf("the angel gained credit for acting as the hero: %d, %v", count, err)
+	}
+	if err := db.ClearAngelMission(t.Context(), m.ID); err != nil {
+		t.Fatal(err)
+	}
+	w.Do(func() { w.placeOnFloor(w.players[heroID], king.floor, king.x+1, king.y, 2) })
+	client.take()
+	w.Talk(heroID, king.id)
+	start := transWin(t, client, "")
+	w.NpcWindowReply(heroID, king.id, start.Seq, BtnNext, "")
+	confirm := transWin(t, client, "下定决心")
+	w.NpcWindowReply(heroID, king.id, confirm.Seq, BtnOK, "")
+	if win := transWin(t, client, ""); win.Seq != seqTransEnd {
+		t.Fatalf("sixth rebirth did not reach the native result: %+v", win)
+	}
+	w.Do(func() {
+		p := w.players[heroID]
+		if p.char.Trans != 6 || p.char.Level != 1 || w.countItem(p, transShard) != 0 {
+			t.Errorf("sixth rebirth did not settle: rebirth=%d level=%d fragments=%d", p.char.Trans, p.char.Level, w.countItem(p, transShard))
+		}
+		if reward := game.Battle.Enemies[transSixPet]; reward == nil ||
+			transFindPet(p, func(pet *Pet) bool { return pet.TempNo == reward.TempNo }) < 0 {
+			t.Error("the spirit king did not grant the original sixth-rebirth pet")
+		}
+		if transFindPet(p, transSixPetOK) >= 0 {
+			t.Error("the spirit king did not take the offered starter pet")
+		}
+	})
 }
 
 // 宠物转生：带着自己的 79 级玛蕾菲雅 → 选 80 级以上的宠物 → 按两者的成长重算、变回 1 级、转生 +1，玛蕾菲雅与灵石交出。

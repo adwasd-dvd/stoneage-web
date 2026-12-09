@@ -45,6 +45,9 @@ type Rules struct {
 	// AngelPlayerTime and AngelPlayerMin are ANGELPLAYERTIME and ANGELPLAYERMUN.
 	AngelPlayerTime int
 	AngelPlayerMin  int
+	// CancelAngelTrans is the native CANCELANGLETRANS setting. Values at least 1
+	// waive the hero mission requirement for the sixth rebirth.
+	CancelAngelTrans int
 }
 
 // DefaultRules 是原版的规则，另外经验共享预设开着。
