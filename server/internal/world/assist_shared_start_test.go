@@ -114,18 +114,21 @@ func TestSharedAssistResidentTrainingResult(t *testing.T) {
 		if pause, ok := e.assistPauseState(); !ok || pause.kind != assistReasonPlayerHP || pause.resume.encounterHP != 95 {
 			t.Errorf("expected a queryable no-supply pause at the script threshold: %+v", pause)
 		}
+		// Ending the script restores the default policy for future pauses.
+		// This pause still has to meet the condition it already reported.
+		p.resident.script = nil
 		e.char.HP = (maxHP*95+99)/100 - 1
 		w.tickPlayerAssistTasks()
 		if result := handle.result(); result.State != assistTaskPaused {
-			t.Errorf("task resumed below the script threshold: %+v", result)
+			t.Errorf("task resumed below the captured threshold after the script ended: %+v", result)
 		}
 		e.char.HP++
 		w.tickPlayerAssistTasks()
 		if result := handle.result(); result.State != assistTaskRunning || e.assistTask != handle {
-			t.Errorf("the same task did not resume at the script threshold: %+v", result)
+			t.Errorf("the same task did not resume at the captured threshold: %+v", result)
 		}
 		// An explicit disabled policy also takes precedence over task defaults.
-		p.resident.script.recovery = &fieldRecovery{}
+		p.resident.script = &residentScriptRun{recovery: &fieldRecovery{}}
 		e.char.HP = 1
 		w.tickPlayerAssistTasks()
 		if result := handle.result(); result.State != assistTaskPaused || result.Reason != assistReasonPlayerHP || handle.state != "paused" {
