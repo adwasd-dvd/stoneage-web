@@ -379,6 +379,13 @@ func (w *World) pausePlayerAssistUntil(e *entity, code assistTaskReason, reason 
 
 func (w *World) pausePlayerAssist(e *entity, pause assistPause) {
 	reason, code := pause.reason, pause.kind
+	if task := e.assistTask; task != nil && task.state == "paused" && code == assistReasonUser && task.reason != assistReasonUser {
+		// The player's own pause takes over an automatic one, so the task no
+		// longer continues by itself when the old condition clears.
+		task.reason, task.resume = code, assistResumeCondition{}
+		task.sendStatus(e, "paused", reason, true)
+		return
+	}
 	if task := e.assistTask; task != nil && task.state == "running" {
 		task.reason = code
 		if !task.residentUntil.IsZero() {

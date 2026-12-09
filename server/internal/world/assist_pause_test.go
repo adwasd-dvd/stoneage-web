@@ -101,6 +101,35 @@ func TestAssistRecoverablePauseResumesWhenConditionHolds(t *testing.T) {
 			t.Error("the player's resume command should still work")
 		}
 	})
+
+	// A player pause or takeover during an automatic pause cancels the automatic resume.
+	for _, take := range []func(){
+		func() { w.AssistTaskControl(id, proto.AssistTaskControl{Action: "pause"}) },
+		func() {
+			var x, y, dir int
+			w.Do(func() { e := w.players[id]; x, y, dir = e.x, e.y, e.dir })
+			w.Move(id, x, y, dir)
+		},
+	} {
+		w.Do(func() {
+			e := w.players[id]
+			e.window = &npcWindow{}
+			w.stepPlayerAssistTask(e, e.assistTask)
+			if pause, _ := e.assistPauseState(); pause.kind != assistReasonBusy {
+				t.Errorf("expected a busy pause first, got %q", pause.kind)
+			}
+		})
+		take()
+		w.Do(func() {
+			e := w.players[id]
+			e.window = nil
+			w.tickPlayerAssistTasks()
+			if pause, paused := e.assistPauseState(); !paused || pause.kind != assistReasonUser || pause.resume.auto() {
+				t.Errorf("the player's pause must replace the automatic one: paused=%v %+v", paused, pause)
+			}
+		})
+		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume"})
+	}
 }
 
 func TestAssistResumePercentLeavesAMargin(t *testing.T) {
