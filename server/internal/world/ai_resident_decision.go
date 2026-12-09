@@ -379,63 +379,72 @@ type residentDangerRetry struct {
 	local                bool // on the resident's map; otherwise a native route destination
 	rate, xph            float64
 	age                  time.Duration
+	// reportAt identifies the report the option was built on.
+	reportAt time.Time
 }
 
-// residentStaleDangerRetry finds the safest area to retry: the resident's
-// own loadout-tagged danger report is older than the retry age, nobody as
-// strong lost there within the hour, the monsters are no higher than the
-// resident and still give experience, and the area is reachable now, on the
-// map or by a native training route from it. The resident and its battle
-// pet must be at full strength.
+// residentStaleDangerRetry finds the safest area to retry (see
+// residentDangerRetryAt), the lowest monsters first: the retry is about
+// safety, not yield.
 func (w *World) residentStaleDangerRetry(e *entity) (residentDangerRetry, bool) {
 	var best residentDangerRetry
-	bd, r, now := w.game.Battle, e.aiActor.resident, w.now()
-	if bd == nil || w.Rules.EncounterRate <= 0 {
+	bd := w.game.Battle
+	if bd == nil || w.Rules.EncounterRate <= 0 || !w.residentReadyForDangerRetry(e) {
 		return best, false
 	}
-	hp, _ := w.maxHPMP(e)
-	slot := e.pets.Battle
-	if e.char.HP >= 0 && e.char.HP*10 < hp*9 || !w.residentBattlePetAvailable(e, slot) {
-		return best, false
-	}
-	if pet := w.petAt(e, slot); pet == nil || pet.HP*10 < w.petMaxHP(pet)*9 || w.petLoyalty(e, pet) < residentSafeBattleLoyalty {
-		return best, false
-	}
-	probe := w.residentDecisionProbe(e)
 	found := false
 	for i := range bd.Areas {
-		area := &bd.Areas[i]
-		sample, known := r.training.known[area.Index]
-		if !known || sample.UnsafeLoadout == nil || now.Sub(sample.UnsafeUntil) < residentDecisionDangerRetryAge ||
-			!w.residentRecentTrainingDanger(e, sample) || w.residentSharedTrainingDanger(e, area.Index) {
-			continue
-		}
-		monster := w.residentAreaMonsterLevel(e, area)
-		if monster <= 0 || monster > e.char.Level || !w.residentTrainingAreaFitsStandard(e, area) &&
-			!w.residentTrainingAreaFitsWithin(e, area, 20, 1) {
-			continue
-		}
-		retry := residentDangerRetry{area: area.Index, floor: area.Floor, monster: monster, name: fmt.Sprintf("%s遇敌区 %d", w.floorName(area.Floor), area.Index),
-			age: now.Sub(sample.UnsafeUntil)}
-		if area.Floor == probe.floor {
-			anchor, ok := w.residentAreaAnchor(probe, area, residentDecisionLocalRange)
-			if !ok {
-				continue
-			}
-			retry.anchor, retry.local = anchor, true
-		} else if !w.residentNativeRouteReaches(e, area.Index) {
-			continue
-		}
-		retry.rate, retry.xph, _ = w.residentAreaGain(e, area)
-		if retry.rate <= 0 {
-			continue
-		}
-		// The lowest monsters first: the retry is about safety, not yield.
-		if !found || monster < best.monster || monster == best.monster && retry.rate > best.rate {
+		retry, ok := w.residentDangerRetryAt(e, &bd.Areas[i])
+		if ok && (!found || retry.monster < best.monster || retry.monster == best.monster && retry.rate > best.rate) {
 			best, found = retry, true
 		}
 	}
 	return best, found
+}
+
+// residentReadyForDangerRetry requires the resident and its battle pet at
+// full strength.
+func (w *World) residentReadyForDangerRetry(e *entity) bool {
+	hp, _ := w.maxHPMP(e)
+	slot := e.pets.Battle
+	if e.char.HP >= 0 && e.char.HP*10 < hp*9 || !w.residentBattlePetAvailable(e, slot) {
+		return false
+	}
+	pet := w.petAt(e, slot)
+	return pet != nil && pet.HP*10 >= w.petMaxHP(pet)*9 && w.petLoyalty(e, pet) >= residentSafeBattleLoyalty
+}
+
+// residentDangerRetryAt reports whether one area may be retried: the
+// resident's own loadout-tagged danger report there is older than the
+// retry age and still applies, nobody as strong lost there within the hour,
+// the monsters are no higher than the resident and still give experience,
+// and the area is reachable now, on the map or by a native training route.
+func (w *World) residentDangerRetryAt(e *entity, area *data.EncountArea) (residentDangerRetry, bool) {
+	r, now := e.aiActor.resident, w.now()
+	sample, known := r.training.known[area.Index]
+	if !known || sample.UnsafeLoadout == nil || now.Sub(sample.UnsafeUntil) < residentDecisionDangerRetryAge ||
+		!w.residentRecentTrainingDanger(e, sample) || w.residentSharedTrainingDanger(e, area.Index) {
+		return residentDangerRetry{}, false
+	}
+	monster := w.residentAreaMonsterLevel(e, area)
+	if monster <= 0 || monster > e.char.Level || !w.residentTrainingAreaFitsStandard(e, area) &&
+		!w.residentTrainingAreaFitsWithin(e, area, 20, 1) {
+		return residentDangerRetry{}, false
+	}
+	retry := residentDangerRetry{area: area.Index, floor: area.Floor, monster: monster,
+		name: fmt.Sprintf("%s遇敌区 %d", w.floorName(area.Floor), area.Index), age: now.Sub(sample.UnsafeUntil),
+		reportAt: sample.UnsafeUntil}
+	if probe := w.residentDecisionProbe(e); area.Floor == probe.floor {
+		anchor, ok := w.residentAreaAnchor(probe, area, residentDecisionLocalRange)
+		if !ok {
+			return residentDangerRetry{}, false
+		}
+		retry.anchor, retry.local = anchor, true
+	} else if !w.residentNativeRouteReaches(e, area.Index) {
+		return residentDangerRetry{}, false
+	}
+	retry.rate, retry.xph, _ = w.residentAreaGain(e, area)
+	return retry, retry.rate > 0
 }
 
 // residentNativeRouteReaches reports a native training route from the
@@ -456,10 +465,19 @@ func (w *World) residentNativeRouteReaches(e *entity, area int) bool {
 // route recheck finds it.
 func (w *World) runResidentDangerRetry(e *entity, retry residentDangerRetry, now time.Time) bool {
 	r := e.aiActor.resident
-	sample, ok := r.training.known[retry.area]
-	if !ok || sample.UnsafeLoadout == nil {
+	// The choice may come well after the option was built (a model reply):
+	// check again that the resident is at full strength and the same old
+	// report still is the only thing closing the same area. A new loss
+	// there, by the resident or anyone as strong, refuses the retry.
+	area := slices.IndexFunc(w.game.Battle.Areas, func(a data.EncountArea) bool { return a.Index == retry.area })
+	if area < 0 || !w.residentReadyForDangerRetry(e) {
 		return false
 	}
+	current, ok := w.residentDangerRetryAt(e, &w.game.Battle.Areas[area])
+	if !ok || !current.reportAt.Equal(retry.reportAt) {
+		return false
+	}
+	sample := r.training.known[retry.area]
 	sample.UnsafeLoadout, sample.UnsafeUntil = nil, time.Time{}
 	r.training.known[retry.area] = sample
 	r.retryTrainingRoute, r.nextRouteCheck = time.Time{}, time.Time{}

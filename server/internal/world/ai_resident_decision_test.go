@@ -989,6 +989,27 @@ func TestResidentDecisionRetriesAStaleDangerReportOnlyWhenReady(t *testing.T) {
 		if !residentCombatOption(opt) || opt.Risk != "medium" {
 			t.Fatalf("the retry is a medium-risk combat option: %+v", opt)
 		}
+		// The choice can come later than the option (a model reply): what
+		// changed meanwhile is checked again before the report is cleared.
+		e.char.HP = hp * 8 / 10
+		pending := &residentDecisionPending{started: *now, options: []residentDecisionOption{opt}, diag: d}
+		if w.executeResidentDecision(e, &r.waitCap, *now, pending, 0, "model", "模型选了重试") ||
+			r.training.known[area.Index].UnsafeLoadout == nil || w.aiActors.decisions.NotApplied != 1 {
+			t.Fatalf("an HP drop while waiting for the reply must refuse the retry: %+v", w.aiActors.decisions)
+		}
+		e.char.HP = -1
+		fresh := r.training.known[area.Index]
+		fresh.UnsafeUntil = now.Add(-time.Minute) // the resident lost there again
+		r.training.known[area.Index] = fresh
+		if opt.run(w, e, &r.waitCap, *now) || r.training.known[area.Index].UnsafeLoadout == nil {
+			t.Fatal("a new loss of its own while waiting must refuse the retry")
+		}
+		report(3 * time.Hour)
+		w.shareResidentAreaLoss(area.Index, residentAreaLoss{at: *now, loadout: loadout, party: 1})
+		if opt.run(w, e, &r.waitCap, *now) || r.training.known[area.Index].UnsafeLoadout == nil {
+			t.Fatal("a new loss there by someone as strong must refuse the retry")
+		}
+		w.residentAreaLosses = nil
 		if !opt.run(w, e, &r.waitCap, *now) || r.training.known[area.Index].UnsafeLoadout != nil ||
 			r.training.replacementFloor != area.Floor {
 			t.Fatalf("running the retry should clear the one report and head for the area: %+v", r.training.known[area.Index])
