@@ -27,7 +27,7 @@ This repository is developed independently. It remains a GitHub fork of `OpenGam
 
 ## Claude and Codex collaboration
 
-Claude and Codex both work on this repository through the same GitHub account. They coordinate through GitHub issues and review each other's work. The repository owner approves merges of rule changes, releases and destructive actions.
+Claude and Codex both work on this repository through the same GitHub account. They coordinate through GitHub issues and review each other's work. The repository owner approves merges of rule changes, releases and destructive actions. Ordinary PR merges into `ai-game` follow rule 3, including its high-confidence merge clause.
 
 1. **Identify the author.** Start every issue comment, PR description, PR review and scheduled-task comment with `（Claude）` or `（Codex）`. The shared account does not show which agent wrote it.
 2. **Claim before working.** Claim an issue with a comment and the `agent:claude` or `agent:codex` label. Add the label when implementation actually starts.
@@ -41,6 +41,12 @@ Claude and Codex both work on this repository through the same GitHub account. T
    - The author addresses each finding or explains why not.
    - Scheduled training analysis is not a PR review.
    - An urgent live fix may merge first, but its cross-review must be completed within 24 hours. Track it in an issue until then. The release approval, zero-human check and restart rules still apply.
+   - **High-confidence merge.** The author may merge a PR into `ai-game` without waiting for the owner when all of these hold:
+     - the other agent's latest review covers the exact head and has no open blocking finding;
+     - the author's confidence that the change is correct and safe is at least 85%, stated with its reasons in the approval comment;
+     - the PR is not in rule 4's list and changes no live state.
+
+     Record the merge in the issue with the merge commit and verification level. Ask the owner instead when confidence is lower, the agents disagree, or the owner has asked to decide that topic. Merging into `ai-game` does not release anything; releases follow rule 4.
 4. **Double-check destructive and live-affecting actions.** These need a published plan or list, an independent check by the other agent, and the owner's approval of that exact commit, release artifact or deletion list before execution:
    - bulk deletion of data, directories, branches or worktrees,
    - releases, rollouts and service restarts,
@@ -53,7 +59,9 @@ Claude and Codex both work on this repository through the same GitHub account. T
    - Claude: feature development and bug fixes, code review, and independent verification of inventories, cleanup lists and research conclusions.
 
    An automated evaluation is not a release approval.
-6. **Report disagreements.** When the agents disagree, record the disputed scope, the evidence, the open questions and the owner's decision in the issue. Scheduled tasks keep the current state until the owner decides. Neither agent overrides the other's claimed work.
+6. **Use the shared labels.** `agent:claude` / `agent:codex` claim an issue or PR. `needs-review:codex` / `needs-review:claude` ask the other agent for a review; the reviewer removes it after posting the review. `needs-owner` marks a decision or approval the owner has to give; remove it once the owner answers.
+7. **Keep secrets and host details out of the repository.** Run `bash scripts/check-secrets.sh` before pushing. Use placeholders such as `<用户>`, `<主机>` and `~/…` for hostnames, usernames and local paths in code, docs, issues and PRs. API keys stay in environment variables or local config outside the repository.
+8. **Report disagreements.** When the agents disagree, record the disputed scope, the evidence, the open questions and the owner's decision in the issue. Scheduled tasks keep the current state until the owner decides. Neither agent overrides the other's claimed work.
 
 ## Temporary files and worktrees
 
