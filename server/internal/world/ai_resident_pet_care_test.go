@@ -275,7 +275,7 @@ func TestResidentBudgetsNativeStylistToUnlockTraining(t *testing.T) {
 		reserve := w.residentCashReserve(e)
 		budgeted := 4*(first+second) + reserve
 		e.char.Gold = budgeted - 1
-		if w.stepResidentCharm(e) || e.char.Charm != 66 {
+		if w.startResidentCharmScript(e) || e.char.Charm != 66 {
 			t.Fatal("should not buy the first treatment when the full course exceeds the discretionary care budget")
 		}
 		now = now.Add(time.Minute)
@@ -285,7 +285,7 @@ func TestResidentBudgetsNativeStylistToUnlockTraining(t *testing.T) {
 			t.Fatalf("second native payment did not unlock the reef: charm=%d gold=%d loyalty=%d",
 				e.char.Charm, e.char.Gold, w.petLoyalty(e, pet))
 		}
-		if w.stepResidentCharm(e) {
+		if w.startResidentCharmScript(e) {
 			t.Error("should stop buying charm when ready to leave")
 		}
 		if !slices.ContainsFunc(p.history, func(event aiActorMilestone) bool {
@@ -936,7 +936,7 @@ func TestResidentRoutePetGateHasNoBuiltInLevelFloor(t *testing.T) {
 // and runs it on the shared executor until it ends.
 func runResidentCharmScript(t *testing.T, w *World, e *entity, now *time.Time) bool {
 	t.Helper()
-	if !w.stepResidentCharm(e) {
+	if !w.startResidentCharmScript(e) {
 		return false
 	}
 	if e.assistTask == nil || e.assistTask.care == nil || e.assistTask.care.kind != careCharm {

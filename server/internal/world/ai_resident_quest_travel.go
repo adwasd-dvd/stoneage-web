@@ -258,21 +258,13 @@ func (w *World) stepResidentQuestResupply(e *entity) bool {
 		if len(w.aiResidentPath(e, goal)) == 0 && !goal.reached(e.x, e.y) {
 			return false
 		}
-		if !w.aiActors.legacyCare && w.startResidentClinicScript(e) {
-			return true
+		if !w.startResidentClinicScript(e) {
+			return false
 		}
 		e.aiActor.goal = "先去医院恢复，再走任务下一段"
-		w.walkAIResident(e, goal)
 	case circuit.clinicFloor:
-		if r.clinicVisited {
+		if r.clinicVisited || !w.startResidentClinicScript(e) {
 			w.walkAIResident(e, circuit.leaveClinic[side])
-		} else if !w.aiActors.legacyCare && w.startResidentClinicScript(e) {
-			return true
-		} else if circuit.nurse.reached(e.x, e.y) {
-			w.residentClinic(e)
-			r.clinicVisited = true
-		} else {
-			w.walkAIResident(e, circuit.nurse)
 		}
 	default:
 		return false

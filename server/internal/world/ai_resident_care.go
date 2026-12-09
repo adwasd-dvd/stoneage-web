@@ -65,8 +65,12 @@ func (w *World) startResidentClinicScript(e *entity) bool {
 		r.clinicVisited = true
 		return false
 	}
-	task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: clinicCareScript.ID})
+	task, result := w.startAssistTask(e, proto.AssistTaskControl{ID: clinicCareScript.ID})
 	if task == nil {
+		// One attempt per return trip, as at the nurse's counter.
+		r.clinicVisited = true
+		w.recordAIProfile(e.aiActor, "脚本未完成", clinicCareScript.Title+" · "+result.Detail)
+		w.saveAIActor(e)
 		return false
 	}
 	r.careTask = task

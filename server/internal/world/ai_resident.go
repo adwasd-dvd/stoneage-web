@@ -307,7 +307,7 @@ func (w *World) stepAIResident(e *entity) {
 	if w.aiActors.adaptiveTraining && w.stepResidentBrudeRendezvous(e) {
 		return
 	}
-	if w.aiActors.adaptiveTraining && w.stepResidentCharm(e) {
+	if w.aiActors.adaptiveTraining && w.startResidentCharmScript(e) {
 		return
 	}
 	if w.aiActors.residentRescue && (w.stepResidentRepayment(e) || w.repayResidentFreightCredit(e)) {
@@ -563,11 +563,9 @@ func (w *World) stepAIResident(e *entity) {
 		goal = circuit.leaveVillage[side]
 		if w.residentClinicBeforeMarket(e) {
 			p.goal = "rest"
-			if !w.aiActors.legacyCare && w.startResidentClinicScript(e) {
+			if w.startResidentClinicScript(e) {
 				return
 			}
-			w.walkAIResident(e, circuit.enterClinic[side])
-			return
 		}
 		if (!w.aiActors.adaptiveTraining || r.returning) && w.walkResidentTownMarket(e, 0) {
 			return
@@ -579,11 +577,8 @@ func (w *World) stepAIResident(e *entity) {
 		}
 		if r.returning {
 			goal = circuit.returnHome[side]
-			if w.residentNeedsClinic(e) && !r.clinicVisited {
-				if !w.aiActors.legacyCare && w.startResidentClinicScript(e) {
-					return
-				}
-				goal = circuit.enterClinic[side]
+			if w.residentNeedsClinic(e) && !r.clinicVisited && w.startResidentClinicScript(e) {
+				return
 			}
 		} else if !r.resupplied {
 			if w.aiActors.adaptiveTraining {
@@ -638,17 +633,8 @@ func (w *World) stepAIResident(e *entity) {
 		}
 	case circuit.clinicFloor:
 		goal = circuit.leaveClinic[side]
-		if !r.clinicVisited && !w.aiActors.legacyCare && w.startResidentClinicScript(e) {
+		if !r.clinicVisited && w.startResidentClinicScript(e) {
 			return
-		}
-		if !r.clinicVisited {
-			goal = circuit.nurse
-			if goal.reached(e.x, e.y) {
-				w.residentClinic(e)
-				r.clinicVisited = true
-				w.saveAIActor(e)
-				return
-			}
 		}
 	case fishingOutskirts:
 		adaptive := w.aiActors.adaptiveTraining && w.game.Battle != nil && w.Rules.EncounterRate > 0

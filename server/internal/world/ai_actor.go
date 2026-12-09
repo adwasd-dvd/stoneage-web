@@ -69,7 +69,6 @@ type aiActorRoster struct {
 	adaptiveTraining                                      bool
 	fixedLevelingCampaign                                 bool
 	residentRescue                                        bool
-	legacyCare                                            bool // the resident-only clinic and charm code (#530)
 	nextPublicResidentChat                                time.Time
 	petCatalog                                            *residentExchangeCatalog
 	exchangeQuota                                         *ResidentExchangeQuota
@@ -90,14 +89,6 @@ func (w *World) EnableAIResidentExpeditions() {
 	if w.aiActors != nil {
 		w.aiActors.expeditions = true
 		w.aiActors.adaptiveTraining = true
-	}
-}
-
-// UseLegacyResidentCare keeps the resident-only clinic and charm visits
-// instead of the shared care scripts. Call after loading the roster.
-func (w *World) UseLegacyResidentCare() {
-	if w.aiActors != nil {
-		w.aiActors.legacyCare = true
 	}
 }
 
