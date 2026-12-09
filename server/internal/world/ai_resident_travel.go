@@ -837,10 +837,23 @@ func (w *World) residentRoutePetSlot(e *entity, route *activities.NativeRoute) i
 	if w.residentRoutePetReady(e, route, e.pets.Battle) {
 		return e.pets.Battle
 	}
+	// A reserve must be a real fighter, not just loyal: the battle pet picker
+	// would swap a much weaker pet straight back, and it would be a liability
+	// at the destination (#523 replay 3). Then practice or a lower route remedies.
+	var current *Pet
+	floor := 0
+	if w.residentBattlePetAvailable(e, e.pets.Battle) {
+		current = w.petAt(e, e.pets.Battle)
+		floor = (w.residentBattlePetValue(e, current) + 1) / 2
+	}
 	bestSlot, bestValue := -1, 0
 	for slot, pet := range e.pets.Pets {
 		if w.residentRoutePetReady(e, route, slot) {
-			if value := w.residentBattlePetValue(e, pet); bestSlot < 0 || value > bestValue {
+			value := w.residentBattlePetValue(e, pet)
+			if current != nil && pet.Level < current.Level && value < floor {
+				continue
+			}
+			if bestSlot < 0 || value > bestValue {
 				bestSlot, bestValue = slot, value
 			}
 		}

@@ -32,7 +32,8 @@ func TestResidentSwapsInLoyalPetForRouteAndRecordsRemedy(t *testing.T) {
 		e := w.placeAIActor(p, fishingOutskirts, 114, 662)
 		e.char.Level, e.char.Charm = 53, 100
 		route := residentNativeRouteByID("jaruga-namida-training")
-		pet := w.petAt(e, e.pets.Battle)
+		mainSlot := e.pets.Battle
+		pet := w.petAt(e, mainSlot)
 		pet.Level, pet.VariableAI = 45, -6000
 		pet.HP = w.petMaxHP(pet)
 		backup := *pet
@@ -50,6 +51,18 @@ func TestResidentSwapsInLoyalPetForRouteAndRecordsRemedy(t *testing.T) {
 		}
 		if !remedyRecorded(p, "换上符合") {
 			t.Errorf("the swap should be recorded as a remedy: %+v", p.history)
+		}
+		// A loyal but far weaker pet is not a remedy: the battle pet picker
+		// would swap it straight back.
+		weak := backup
+		weak.Level, weak.Vital, weak.Str, weak.Tgh, weak.Dex = 12, 100, 100, 100, 100
+		weak.HP = w.petMaxHP(&weak)
+		e.pets.Pets[slot], e.pets.Battle = &weak, mainSlot
+		if w.residentBattlePetValue(e, &weak)*2 >= w.residentBattlePetValue(e, pet) {
+			t.Fatalf("scenario: weak value %d, main value %d", w.residentBattlePetValue(e, &weak), w.residentBattlePetValue(e, pet))
+		}
+		if got := w.residentRoutePetSlot(e, route); got >= 0 {
+			t.Errorf("a far weaker loyal pet should not be swapped in for the route, got slot %d", got)
 		}
 	})
 }
