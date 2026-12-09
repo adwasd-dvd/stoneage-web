@@ -230,6 +230,17 @@ func (w *World) pursueResidentActivity(e *entity, id string) bool {
 			}
 		}
 		step, ok := w.residentActivityStep(e, p)
+		if ok && p.ID == "hero-island-entry" && (e.floor == fishingVillage || e.floor == fishingOutskirts) &&
+			step.Target.Action == "walk" && step.Blocked != "" {
+			// Readiness can recover. Keep the current task without consuming
+			// an entry-block attempt or offering a paid fallback.
+			if run := r.script; run != nil && run.activityID == p.ID {
+				run.stagnant = 0
+				e.aiActor.goal = step.Plan + " · " + step.Blocked
+				return true
+			}
+			continue
+		}
 		prepareAzureDeparture := p.ID == "hekisei-cave" && !e.eventNow(p.Event) && e.floor == fishingVillage && step.Target.Action == "feather"
 		if (!ok || step.Blocked != "" || prepareAzureDeparture) && w.stepResidentQuestTravel(e, p) {
 			return true

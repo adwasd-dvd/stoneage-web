@@ -27,6 +27,9 @@ func TestResidentHeroEntryAfterPublicWalk(t *testing.T) {
 		r.circuit = w.fishingResidentCircuit()
 		e := w.placeAIActor(profile, fishingVillage, 54, 92)
 		e.char.Level, e.char.Trans, e.char.HP, e.char.Gold = 97, 3, -1, 2000
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.VariableAI = 95, 10000
+		pet.HP = w.petMaxHP(pet)
 		e.setEventDone(4)
 		e.setEventNow(28)
 		shell, paper := w.newItem(game.Items[2414]), w.newItem(game.Items[2507])
@@ -39,9 +42,39 @@ func TestResidentHeroEntryAfterPublicWalk(t *testing.T) {
 			return
 		}
 
+		run := r.script
+		r.intent = residentIntent{Goal: "quest", Until: run.expires}
+		intent := r.intent
+		floor, x, y := e.floor, e.x, e.y
+		pets := e.pets.Pets
+		for _, check := range []struct {
+			name    string
+			block   func()
+			recover func()
+		}{
+			{"low HP", func() { e.char.HP = 1 }, func() { e.char.HP = -1 }},
+			{"no travel pet", func() { clear(e.pets.Pets[:]) }, func() { e.pets.Pets = pets }},
+			{"returning", func() { r.returning = true }, func() { r.returning = false }},
+		} {
+			check.block()
+			for range 3 {
+				now = now.Add(time.Second)
+				e.stepTokens = 2
+				w.stepResidentScript(e)
+				if r.script != run || r.intent != intent || run.heroEntryBlock.count != 0 ||
+					e.floor != floor || e.x != x || e.y != y ||
+					e.inv[data.EquipSlots] != shell || e.inv[data.EquipSlots+1] != paper ||
+					!e.eventNow(28) || e.char.Gold != 2000 {
+					t.Errorf("%s changed the pending task, location, quest state or balance", check.name)
+					return
+				}
+			}
+			check.recover()
+		}
+
 		floors := []int{e.floor}
 		for range 1700 {
-			if r.script == nil || e.floor == 500 {
+			if r.script != run || e.floor == 500 {
 				break
 			}
 			now = now.Add(time.Second)

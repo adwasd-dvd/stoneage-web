@@ -27,12 +27,11 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 	atDeparture := e.floor == r.circuit.villageFloor || resuming && w.playerAtCaveDeparture(e)
 	if plan.StartFeather <= 0 && !featherRoute || !atDeparture || e.char.Level < plan.Level ||
 		e.eventNow(plan.Event) && !resuming && !featherRoute ||
-		w.nativeActivityComplete(e, plan) || w.questFeatherWouldDiscardItems(e) || r.returning || e.party != nil || e.bus != nil ||
+		w.nativeActivityComplete(e, plan) || w.questFeatherWouldDiscardItems(e) ||
 		residentHasFreight(e) || !r.livelihoodDue().IsZero() || !e.eventNow(plan.Event) && !plan.EntryReady(e.eventDone) {
 		return residentQuestFare{}, false
 	}
-	hp, _ := w.maxHPMP(e)
-	if decisionHP(e.char.HP, hp) < 80 || w.residentQuestTravelPet(e) < 0 {
+	if w.residentQuestDepartureBlock(e) != "" {
 		return residentQuestFare{}, false
 	}
 	if w.residentQuestTrialBlock(e, plan) != "" {
@@ -113,6 +112,20 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 		return residentQuestFare{}, false
 	}
 	return quote, true
+}
+
+func (w *World) residentQuestDepartureBlock(e *entity) string {
+	if e.aiActor.resident.returning || e.party != nil || e.bus != nil {
+		return "等待返程、队伍或载具行程结束"
+	}
+	hp, _ := w.maxHPMP(e)
+	if decisionHP(e.char.HP, hp) < 80 {
+		return "等待人物耐久恢复至八成"
+	}
+	if w.residentQuestTravelPet(e) < 0 {
+		return "等待可出行战宠"
+	}
+	return ""
 }
 
 func (w *World) residentQuestTravelPet(e *entity) int {
@@ -282,6 +295,7 @@ func (w *World) residentHeroEntryWalk(e *entity, plan activities.Plan, step acti
 	}
 	return activities.Step{
 		Plan: plan.Title, Phase: "travel", Task: "沿公共道路步行前往萨姆吉尔",
+		Blocked: w.residentQuestDepartureBlock(e),
 		Target: activities.Route{Floor: e.floor, At: activities.Point{goal.x, goal.y},
 			To: goal.exitFloor, Action: "walk", Checkpoints: checkpoints, ExactCheckpoints: true},
 	}, true

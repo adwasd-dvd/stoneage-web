@@ -143,9 +143,9 @@ func TestBlockedOptionalHeroScriptReturnsControlToCampaign(t *testing.T) {
 			t.Error("blocked script changed protected inventory, the quest state, location or balance")
 		}
 		if !slices.ContainsFunc(profile.history, func(event aiActorMilestone) bool {
-			return event.Kind == "脚本暂停" && strings.Contains(event.Text, "原生入岛条件持续未满足")
+			return event.Kind == "脚本暂停" && strings.Contains(event.Text, "入岛任务连续受阻")
 		}) {
-			t.Error("expected the script to yield because of repeated native entry refusals")
+			t.Error("expected the script to yield because of repeated transport blocks")
 			return
 		}
 

@@ -110,7 +110,7 @@ func (w *World) handleBlockedCampaignHeroEntry(e *entity, run *residentScriptRun
 	}
 	w.rememberResidentScriptOutcome(e, false)
 	e.aiActor.resident.intent = residentIntent{}
-	w.finishResidentScript(e, "原生入岛条件持续未满足，恢复固定练级 · "+run.activityBlock, false)
+	w.finishResidentScript(e, "入岛任务连续受阻，恢复固定练级 · "+run.activityBlock, false)
 }
 
 func (w *World) tryResidentAlternateEntrance(e *entity, step activities.Step) bool {

@@ -122,6 +122,7 @@ type residentScriptRun struct {
 	activityID                 string
 	activityBlock              string
 	heroEntryBlock             residentActivityBlockStreak
+	heroEntryResupplying       bool
 	activityGrace              bool
 	entryFloor                 int
 	observedFloor              int
@@ -268,6 +269,28 @@ func (w *World) stepResidentScript(e *entity) bool {
 		if req.joined < req.count || !residentOwnTeam(e) || partyMax-1-residentRecruitmentSlots(e) < req.count {
 			w.finishResidentScript(e, "召集队伍未到齐，暂停原路线", false)
 			return false
+		}
+	}
+	if run.activityID == "hero-island-entry" && w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) {
+		onPublicRoute := e.floor == fishingVillage || e.floor == fishingOutskirts
+		if r.returning && onPublicRoute && !run.heroEntryResupplying {
+			if plan, ok := playerAssistPlan("quest:" + run.activityID); ok {
+				step, _ := w.nativeActivityStep(e, plan)
+				_, run.heroEntryResupplying = w.residentHeroEntryWalk(e, plan, step)
+			}
+		}
+		if r.returning && run.heroEntryResupplying {
+			run.heroEntryBlock = residentActivityBlockStreak{}
+			return false // Let the normal resident scheduler handle the return.
+		}
+		if run.heroEntryResupplying {
+			if e.floor == r.circuit.homeFloor || e.floor == r.circuit.clinicFloor || e.floor == r.circuit.marketFloor {
+				return false
+			}
+			run.heroEntryResupplying = false
+			if onPublicRoute {
+				run.observedFloor = e.floor
+			}
 		}
 	}
 	if r.returning || run.recruitment == nil && !residentCanRunActivityWithParty(e, run.activityID) {
