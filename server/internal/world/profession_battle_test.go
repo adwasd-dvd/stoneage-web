@@ -303,7 +303,7 @@ func TestProfessionWizardAreaRejectsWrongGroupBeforeCharging(t *testing.T) {
 		e.char.ProfessionSkills = `[{"ID":8,"Proficiency":10000},{"ID":9,"Proficiency":10000}]`
 		w.startBattleWith(e, []*battle.Fighter{{Slot: 10, HP: 1000, MaxHP: 1000}}, nil, nil)
 		f := e.fight.b.F[e.fight.slot]
-		for _, wrong := range [][2]int{{0, 20}, {0, 22}, {0, 23}, {0, 10}, {1, 21}, {1, 25}, {1, 10}} {
+		for _, wrong := range [][2]int{{0, 22}, {0, 23}, {0, 10}, {1, 21}, {1, 10}} {
 			if cmd := w.prepareProfessionCommand(e, wrong[0], wrong[1]); cmd.Kind != battle.None || f.MP != 150 {
 				t.Errorf("invalid group %v was accepted or consumed MP: %+v, MP %d", wrong, cmd, f.MP)
 			}
@@ -313,6 +313,14 @@ func TestProfessionWizardAreaRejectsWrongGroupBeforeCharging(t *testing.T) {
 		}
 		if cmd := w.prepareProfessionCommand(e, 1, 23); cmd.Kind != battle.Profession || cmd.Target != 23 || f.MP != 0 {
 			t.Errorf("enemy-row command did not consume 50 MP: %+v, MP %d", cmd, f.MP)
+		}
+		// _PREVENT_TEAMATTACK is off in the reference build: the caster's own side and row are valid too (#567).
+		f.MP = 150
+		if cmd := w.prepareProfessionCommand(e, 0, 20); cmd.Kind != battle.Profession || cmd.Target != 20 || f.MP != 50 {
+			t.Errorf("own-side command was refused: %+v, MP %d", cmd, f.MP)
+		}
+		if cmd := w.prepareProfessionCommand(e, 1, 26); cmd.Kind != battle.Profession || cmd.Target != 26 || f.MP != 0 {
+			t.Errorf("own-row command was refused: %+v, MP %d", cmd, f.MP)
 		}
 	})
 	start, ok := find[*proto.BattleStart](cl.take())

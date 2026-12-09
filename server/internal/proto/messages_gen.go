@@ -29,6 +29,8 @@ type AssistScript struct {
 	Ticket      string   `json:"ticket,omitempty"`
 	Craft       string   `json:"craft,omitempty"`
 	Rebirth     string   `json:"rebirth,omitempty"`
+	Missing     []string `json:"missing,omitempty"`
+	Contract    string   `json:"contract,omitempty"`
 }
 
 type CharSummary struct {

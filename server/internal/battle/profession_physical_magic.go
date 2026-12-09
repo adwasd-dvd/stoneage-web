@@ -7,7 +7,8 @@ import (
 )
 
 func (b *Battle) useProfessionThroughAttack(f *Fighter, c Command, ev *[]Event) {
-	if c.Target < 0 || c.Target >= Slots || c.Target/SideOffset == f.Side() {
+	// _PREVENT_TEAMATTACK is off, so battle/battle.c:8968-8974 does not refuse allies.
+	if c.Target < 0 || c.Target >= Slots || c.Target == f.Slot {
 		return
 	}
 	selected := b.magicTargets(c.Target, false)

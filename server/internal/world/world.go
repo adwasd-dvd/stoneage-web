@@ -147,6 +147,7 @@ type World struct {
 	learnedRoutes        map[string]learnedAssistRoute
 	learnedJourneys      map[string]learnedAssistRoute
 	importedAssistRoutes map[string]residentTrainingDestination
+	scriptContracts      map[string]*scriptContractTally // measured runs per program contract
 	assistPrograms       []*activities.Script
 	RecordAIHistory      bool // Record milestones for the running game server.
 

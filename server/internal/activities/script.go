@@ -31,47 +31,10 @@ type Script struct {
 	Code                [][]string
 	SourceLines         []int           `json:"source_lines,omitempty"`
 	Contract            *ScriptContract `json:"contract,omitempty"`
-	labels              map[string]int
-	offsets             map[int]int
-}
-
-// ScriptContract declares what a program needs, spends and yields so that
-// programs can be chained (#530). Inferred contracts stay ContractPending
-// until the program has been used and checked in the live world.
-type ScriptContract struct {
-	Status   string           `json:"status"`
-	Evidence string           `json:"evidence,omitempty"`
-	Requires ContractRequires `json:"requires"`
-	Consumes ContractConsumes `json:"consumes"`
-	Produces ContractProduces `json:"produces"`
-}
-
-// ContractPending marks an automatically inferred contract (待确认).
-const ContractPending = "待确认"
-
-type ContractPlace struct {
-	Floor  int   `json:"floor"`
-	Anchor Point `json:"anchor"`
-}
-
-type ContractRequires struct {
-	At        *ContractPlace `json:"at,omitempty"`
-	CharLevel int            `json:"charLevel,omitempty"`
-	WildLevel [2]int         `json:"wildLevel,omitempty"` // enemy levels met on the way
-	Items     []string       `json:"items,omitempty"`
-	Gates     []string       `json:"gates,omitempty"` // NPCs that let the route pass on conditions
-}
-
-type ContractConsumes struct {
-	Minutes int      `json:"minutes,omitempty"`
-	Gold    int      `json:"gold,omitempty"`
-	Items   []string `json:"items,omitempty"`
-}
-
-type ContractProduces struct {
-	At    *ContractPlace `json:"at,omitempty"`
-	Pets  []string       `json:"pets,omitempty"`
-	Items []string       `json:"items,omitempty"`
+	// Segments lists the programs a composite runs in order (flow.run).
+	Segments []string `json:"segments,omitempty"`
+	labels   map[string]int
+	offsets  map[int]int
 }
 
 type ScriptEntry struct {
@@ -130,6 +93,9 @@ func LoadScripts(path string) ([]*Script, error) {
 				}
 			}
 		}
+	}
+	if err := ValidateSegments(programs); err != nil {
+		return nil, err
 	}
 	return programs, nil
 }

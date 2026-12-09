@@ -16,7 +16,8 @@ const residentScriptStartRadius = 12
 // Automatic trials need self-contained instructions. Keep scripts with
 // unresolved client menu positions available for explicit playtesting.
 func residentScriptTrialReady(p *activities.Script) bool {
-	if p.Unavailable != "" {
+	if p.Unavailable != "" || p.Category == activities.SegmentCategory {
+		// A segment runs inside its composite, or when assigned or planned.
 		return false
 	}
 	for _, instruction := range p.Code {
@@ -96,6 +97,11 @@ func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*ac
 	var best *activities.Script
 	var score float64
 	var distances map[activities.Point]int
+	// A program whose requirements cannot be prepared is skipped. When it
+	// would have been the best choice, the resident keeps why.
+	var skipped *activities.Script
+	var skippedScore float64
+	var skippedWhy *scriptShortfall
 	rebirthReady := w.fixedResidentReadyForRebirth(e)
 	for _, entry := range w.aiActors.scriptStarts[e.floor] {
 		if !entry.trial || (rebirthReady && residentUnrelatedActivityScript(entry.program)) || max(abs(entry.anchor[0]-e.x), abs(entry.anchor[1]-e.y)) > 44 ||
@@ -175,9 +181,18 @@ func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*ac
 		}
 		value -= float64(min(distance, residentScriptStartRadius))/20 +
 			float64(max(0, distance-residentScriptStartRadius))/40 + .04*float64(max(0, p.RunMinutes-5))
+		if _, blocked := w.residentScriptPreparation(e, p); blocked != nil {
+			if skipped == nil || value > skippedScore {
+				skipped, skippedScore, skippedWhy = p, value, blocked
+			}
+			continue
+		}
 		if value > score || value == score && best != nil && p.ID < best.ID {
 			best, score = p, value
 		}
+	}
+	if skipped != nil && (best == nil || skippedScore > score) {
+		w.noteResidentScriptSkip(e, skipped, skippedWhy)
 	}
 	return best, score
 }

@@ -319,6 +319,12 @@ func (w *World) startAssistTask(e *entity, command proto.AssistTaskControl) (*pl
 			budget = min(budget, command.GoldLimit)
 		}
 		task.training = &playerAssistTraining{destination: destination, step: -1, budget: budget, confirmTicket: command.ConfirmTicket}
+		if code, detail := w.script2StartBlock(e, destination); code != "" {
+			return nil, task.rejectStart(e, code, detail)
+		}
+		if destination.program != nil {
+			task.training.entryAt, task.training.entryGold, task.training.entryItems = w.now(), e.char.Gold, residentScriptItemCounts(e)
+		}
 		if destination.craft != nil && (!command.ConfirmCraft ||
 			(playerTrainingFeather(e, destination) > 0 || w.craftNeedsExcursion(e, destination)) && !command.ConfirmTicket) {
 			return nil, task.rejectStart(e, assistReasonConfirmation, "请先确认本次采购和单次材料加工")
@@ -423,6 +429,15 @@ func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
 		task.practice.restore(w, e)
 		if state == "stopped" && task.reason == "" {
 			task.reason = assistReasonFailed
+		}
+		if t := task.training; state == "done" && t != nil && t.destination.program != nil && t.entryItems != nil {
+			minutes := w.now().Sub(t.entryAt).Minutes()
+			if !playerAssistTransport(t.destination) {
+				minutes = 0 // the training wins are not part of the route's declared time
+			}
+			if note := w.noteScriptContractRun(t.destination.program, measureScriptRun(e, t.entryGold, t.entryItems, minutes)); note != "" {
+				reason += " · " + note
+			}
 		}
 		task.sendStatus(e, state, reason, true)
 		e.assistTask = nil

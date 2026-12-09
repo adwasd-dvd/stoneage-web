@@ -63,6 +63,14 @@ func (w *World) AssistCatalog(charID int) {
 			}
 			entry := proto.AssistScript{ID: ref, Title: script.Title, Category: script.Category, Purpose: script.Purpose}
 			entry.Steps, entry.Reason = w.playerScriptSteps(e, script)
+			if script.Contract != nil {
+				// Not yet runnable by the panel (NPC dialogue): still show the
+				// contract check the residents use.
+				entry.Contract = "契约" + script.Contract.Status
+				for _, s := range w.contractShortfalls(e, script.Requirements()) {
+					entry.Missing = append(entry.Missing, s.Detail)
+				}
+			}
 			entries = append(entries, entry)
 		}
 		for _, destination := range residentTrainingDestinations {

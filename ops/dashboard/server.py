@@ -3,6 +3,7 @@ import argparse
 import os
 from contextlib import closing
 import fcntl
+import gzip
 import importlib.util
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -885,6 +886,35 @@ def snapshot(campaign=None):
     }
 
 
+def accepts_gzip(header):
+    """Whether an Accept-Encoding header allows gzip (RFC 9110 §12.5.3).
+
+    An explicit gzip entry decides by its q value; otherwise a "*" entry does.
+    q=0 means "not acceptable".
+    """
+    explicit = wildcard = None
+    for part in header.split(","):
+        name, _, params = part.strip().partition(";")
+        name = name.strip().lower()
+        if not name:
+            continue
+        q = 1.0
+        for param in params.split(";"):
+            key, _, value = param.strip().partition("=")
+            if key.strip().lower() == "q":
+                try:
+                    q = float(value.strip())
+                except ValueError:
+                    q = 0.0
+        if name in ("gzip", "x-gzip"):
+            explicit = q if explicit is None else max(explicit, q)
+        elif name == "*":
+            wildcard = q
+    if explicit is not None:
+        return explicit > 0
+    return wildcard is not None and wildcard > 0
+
+
 class Handler(BaseHTTPRequestHandler):
     SERVER_NAME = "Stoneage dashboard"
     PREFIX = "/8802"
@@ -949,6 +979,14 @@ class Handler(BaseHTTPRequestHandler):
         if attachment:
             self.send_header("Content-Disposition", f'attachment; filename="{attachment}"')
         self.send_header("Cache-Control", "no-store")
+        # Snapshots are a few hundred KB of JSON; compress them for phones on
+        # the public proxy, where an uncompressed load can outlast the refresh.
+        compressible = len(data) > 1024 and not attachment
+        if compressible:
+            self.send_header("Vary", "Accept-Encoding")
+        if compressible and accepts_gzip(self.headers.get("Accept-Encoding", "")):
+            data = gzip.compress(data, compresslevel=5)
+            self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")

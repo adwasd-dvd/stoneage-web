@@ -139,6 +139,7 @@ export function saveSettings() {`,
 		`settings.quickBattle = !settings.quickBattle;`, `setBattleMode(getBattleMode() === "quick" ? "manual" : "quick");`)
 	main, menus = patchProfessionField(main, menus)
 	battle = patchProfessionBattle(battle)
+	main = patchBattleSelectMenus(main)
 	index, _ := fs.ReadFile(client, "index.html")
 	if bytes.Contains(main, []byte("import { FieldAssist }")) {
 		index = bytes.Replace(index, []byte("</head>"),

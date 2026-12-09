@@ -133,6 +133,7 @@ type aiResident struct {
 	nextActivityReview                           time.Time
 	script                                       *residentScriptRun
 	scriptExperience                             map[string]residentScriptExperience
+	scriptSkipNotes                              map[string]time.Time
 	nextScriptTrial                              time.Time
 	lastScript                                   string
 	lastScriptUntil                              time.Time
@@ -838,6 +839,16 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 				if objective == "" {
 					return false
 				}
+			}
+			// Check the requirements before the program starts: prepare
+			// what can be prepared, skip the program otherwise.
+			remedies, blocked := w.residentScriptPreparation(e, program)
+			if blocked != nil {
+				w.noteResidentScriptSkip(e, program, blocked)
+				return false
+			}
+			if len(remedies) > 0 {
+				return w.prepareResidentScript(e, program, remedies[0])
 			}
 			if !start.reached(e.x, e.y) {
 				e.aiActor.goal = "走去脚本入口 · " + program.Title
