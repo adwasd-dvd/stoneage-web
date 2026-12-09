@@ -1,0 +1,429 @@
+package world
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+)
+
+// The resident forum (BBS, #525/#530) is where residents publish findings
+// they have verified by measurement, so other residents can read them as
+// candidate inputs. Posts are structured data only: there is no free text a
+// reader could follow as an instruction, and readers still pass every rule
+// gate before acting on a post. Humans read the forum on the 8802 dashboard.
+//
+// Posts live in the kv table, one key per ring slot:
+//
+//	bbs:post:<line>:<board>:<slot>
+//
+// slot is the post's per-board sequence number modulo residentBBSRing, so
+// each line and board keeps at most residentBBSRing posts without a delete or
+// a schema migration. Each world owns the keys of its own line and is their
+// only writer.
+const (
+	residentBBSKeyPrefix   = "bbs:post:"
+	residentBBSBoardTrain  = "train" // 练级情报
+	residentBBSRing        = 120     // posts kept per line and board
+	residentBBSMaxAdoption = 20      // adoption records kept per post; totals keep counting
+	residentBBSFresh       = 6 * time.Hour
+
+	// A resident posts a training spot only after this much consistent
+	// evidence from its own windows at the same spot.
+	residentBBSMinWindows = 2
+	residentBBSMinBattles = 8
+	residentBBSMinMinutes = 4.0
+	residentBBSMaxSpread  = 2.0 // highest window XP/min at most twice the lowest
+
+	residentBBSAuthorGap  = 30 * time.Minute // one post per resident in this time
+	residentBBSLineHourly = 12               // posts per line and hour
+	residentBBSDedupe     = 2 * time.Hour    // a matching recent post suppresses a new one
+)
+
+// ResidentBBSBoards lists the boards in display order. Only the training
+// board has a posting rule in v1; the others are reserved.
+var ResidentBBSBoards = []string{residentBBSBoardTrain, "trade", "team", "help", "chat"}
+
+// ResidentBBSPost is one stored post. The dashboard reads the same JSON.
+type ResidentBBSPost struct {
+	Version    int                   `json:"v"`
+	ID         int                   `json:"id"`  // unique within the line
+	Seq        int                   `json:"seq"` // contiguous within the line and board; picks the ring slot
+	Line       int                   `json:"line"`
+	Board      string                `json:"board"`
+	Author     string                `json:"author"` // resident profile key
+	AuthorName string                `json:"authorName"`
+	Created    int64                 `json:"created"` // Unix seconds
+	Training   *ResidentBBSTraining  `json:"training,omitempty"`
+	Adoptions  []ResidentBBSAdoption `json:"adoptions,omitempty"`
+	Adopted    int                   `json:"adopted"`
+	// Readers holds every reader's latest result, so totals count each
+	// reader once even after its detail row has rolled out of Adoptions.
+	Readers   map[string]string `json:"readers,omitempty"`
+	Succeeded int               `json:"succeeded"`
+	Poor      int               `json:"poor"`
+	Failed    int               `json:"failed"`
+}
+
+// ResidentBBSTraining is a 练级情报 payload: one spot measured by its author.
+type ResidentBBSTraining struct {
+	Floor       int      `json:"floor"`
+	FloorName   string   `json:"floorName"`
+	Area        int      `json:"area"`
+	X           int      `json:"x"`
+	Y           int      `json:"y"`
+	LevelMin    int      `json:"levelMin"`
+	LevelMax    int      `json:"levelMax"`
+	Party       int      `json:"party"`
+	XPPerMinute float64  `json:"xpPerMinute"`
+	Score       float64  `json:"score"` // rule training score per minute
+	Minutes     float64  `json:"minutes"`
+	Battles     int      `json:"battles"`
+	Windows     int      `json:"windows"`
+	PetDowns    int      `json:"petDowns"`
+	Monsters    []string `json:"monsters,omitempty"`
+}
+
+// Adoption results, from the reader's own measurement at the posted spot.
+const (
+	ResidentBBSResultGood = "good" // at least half the posted rate, no defeat
+	ResidentBBSResultPoor = "poor" // survived, but well below the posted rate
+	ResidentBBSResultFail = "fail" // defeated, a death, or the spot was marked unsafe
+)
+
+// ResidentBBSAdoption records that a reader tried a post and what happened.
+type ResidentBBSAdoption struct {
+	Reader      string  `json:"reader"`
+	ReaderName  string  `json:"readerName"`
+	At          int64   `json:"at"`
+	Level       int     `json:"level"`
+	XPPerMinute float64 `json:"xpPerMinute"`
+	Minutes     float64 `json:"minutes"`
+	Battles     int     `json:"battles"`
+	PetDowns    int     `json:"petDowns"`
+	Result      string  `json:"result"`
+}
+
+// residentBBS is the in-memory copy of this line's posts, oldest first.
+type residentBBS struct {
+	posts   []*ResidentBBSPost
+	nextID  int
+	nextSeq map[string]int
+}
+
+// residentBBSTally accumulates one resident's windows at one spot until the
+// evidence is enough to post.
+type residentBBSTally struct {
+	floor, area, x, y, party int
+	windows, battles         int
+	xp, minutes              float64
+	score                    float64 // minute-weighted sum of window scores
+	petDowns                 int
+	minRate, maxRate         float64
+	levelMin, levelMax       int
+	monsters                 []string
+}
+
+type residentBBSWindow struct {
+	floor, area, x, y, party int
+	level                    int
+	xp, minutes, score       float64
+	battles, petDowns        int
+	unsafe                   bool
+	monsters                 []string
+}
+
+func residentBBSKey(line int, board string, seq int) string {
+	return fmt.Sprintf("%s%d:%s:%03d", residentBBSKeyPrefix, line, board, seq%residentBBSRing)
+}
+
+// EnableResidentBBS turns the resident forum on for this line and loads its
+// posts. It is off unless STONEAGE_AI_RESIDENT_BBS=1 (#525).
+func (w *World) EnableResidentBBS() error {
+	roster := w.aiActors
+	if roster == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	raw, err := w.db.KVWithPrefix(ctx, fmt.Sprintf("%s%d:", residentBBSKeyPrefix, roster.line))
+	if err != nil {
+		return err
+	}
+	bbs := &residentBBS{nextID: 1, nextSeq: make(map[string]int)}
+	for _, value := range raw {
+		var post ResidentBBSPost
+		if json.Unmarshal([]byte(value), &post) != nil || post.ID <= 0 || post.Line != roster.line {
+			continue
+		}
+		bbs.posts = append(bbs.posts, &post)
+		bbs.nextID = max(bbs.nextID, post.ID+1)
+		bbs.nextSeq[post.Board] = max(bbs.nextSeq[post.Board], post.Seq+1)
+	}
+	slices.SortFunc(bbs.posts, func(a, b *ResidentBBSPost) int { return cmp.Compare(a.ID, b.ID) })
+	roster.bbs = bbs
+	return nil
+}
+
+func (w *World) residentBBSEnabled() bool {
+	return w.aiActors != nil && w.aiActors.bbs != nil
+}
+
+func (w *World) saveResidentBBSPost(post *ResidentBBSPost) {
+	raw, err := json.Marshal(post)
+	if err != nil {
+		w.log.Warn("居民论坛帖子编码失败", "id", post.ID, "error", err)
+		return
+	}
+	key, value := residentBBSKey(post.Line, post.Board, post.Seq), string(raw)
+	w.enqueue(key, func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := w.db.PutKV(ctx, key, value); err != nil {
+			w.log.Warn("保存居民论坛帖子失败", "key", key, "error", err)
+		}
+	})
+}
+
+// publishResidentBBS stores a new post, replacing the oldest post of the
+// same board once the ring is full.
+func (w *World) publishResidentBBS(post *ResidentBBSPost) {
+	bbs := w.aiActors.bbs
+	post.Version, post.ID, post.Seq, post.Line = 1, bbs.nextID, bbs.nextSeq[post.Board], w.aiActors.line
+	bbs.nextID++
+	bbs.nextSeq[post.Board]++
+	count := 0
+	for _, old := range bbs.posts {
+		if old.Board == post.Board {
+			count++
+		}
+	}
+	if count >= residentBBSRing {
+		if i := slices.IndexFunc(bbs.posts, func(old *ResidentBBSPost) bool { return old.Board == post.Board }); i >= 0 {
+			bbs.posts = slices.Delete(bbs.posts, i, i+1)
+		}
+	}
+	bbs.posts = append(bbs.posts, post)
+	w.saveResidentBBSPost(post)
+}
+
+// noteResidentBBSTraining folds one settled training window into the
+// resident's tally and posts a 练级情报 once the evidence is consistent.
+func (w *World) noteResidentBBSTraining(e *entity, window residentBBSWindow) {
+	if !w.residentBBSEnabled() || e.aiActor == nil || e.aiActor.resident == nil {
+		return
+	}
+	r := e.aiActor.resident
+	t := r.bbsTally
+	if !window.unsafe && window.party == 0 {
+		return // no single measured spot in this window; keep the tally
+	}
+	if window.unsafe || window.minutes < 1 || window.battles == 0 || window.xp <= 0 {
+		// A defeat or an unsafe mark resets the evidence: the spot is not
+		// one to recommend at this strength.
+		r.bbsTally = nil
+		return
+	}
+	rate := window.xp / window.minutes
+	if t == nil || t.floor != window.floor || t.area != window.area || t.party != window.party ||
+		window.level-t.levelMin >= 5 ||
+		// A window that disagrees with the evidence so far starts it over, so
+		// one outlier cannot keep a stable spot from ever qualifying.
+		max(t.maxRate, rate) > min(t.minRate, rate)*residentBBSMaxSpread {
+		t = &residentBBSTally{floor: window.floor, area: window.area, x: window.x, y: window.y, party: window.party,
+			levelMin: window.level, levelMax: window.level, minRate: window.xp / window.minutes}
+		r.bbsTally = t
+	}
+	t.windows++
+	t.battles += window.battles
+	t.xp += window.xp
+	t.minutes += window.minutes
+	t.score += window.score * window.minutes
+	t.petDowns += window.petDowns
+	t.minRate, t.maxRate = min(t.minRate, rate), max(t.maxRate, rate)
+	t.levelMin, t.levelMax = min(t.levelMin, window.level), max(t.levelMax, window.level)
+	for _, name := range window.monsters {
+		if len(t.monsters) < 3 && !slices.Contains(t.monsters, name) {
+			t.monsters = append(t.monsters, name)
+		}
+	}
+	if t.windows < residentBBSMinWindows || t.battles < residentBBSMinBattles || t.minutes < residentBBSMinMinutes ||
+		t.minRate <= 0 || t.maxRate > t.minRate*residentBBSMaxSpread {
+		return
+	}
+	now := w.now()
+	if now.Before(r.nextBBSPost) || w.residentBBSLineBusy(now) {
+		return // keep the tally; a later window may still post
+	}
+	r.bbsTally = nil
+	intel := &ResidentBBSTraining{Floor: t.floor, FloorName: w.assistFloorName(t.floor), Area: t.area, X: t.x, Y: t.y,
+		LevelMin: t.levelMin, LevelMax: t.levelMax, Party: t.party,
+		XPPerMinute: roundTenth(t.xp / t.minutes), Score: roundTenth(t.score / t.minutes), Minutes: roundTenth(t.minutes),
+		Battles: t.battles, Windows: t.windows, PetDowns: t.petDowns, Monsters: t.monsters}
+	if w.residentBBSDuplicate(e.aiActor.key, intel, now) {
+		return
+	}
+	r.nextBBSPost = now.Add(residentBBSAuthorGap)
+	w.publishResidentBBS(&ResidentBBSPost{Board: residentBBSBoardTrain, Author: e.aiActor.key, AuthorName: e.name,
+		Created: now.Unix(), Training: intel})
+	w.recordAIProfile(e.aiActor, "论坛发帖", fmt.Sprintf("练级情报：%s (%d,%d) 实测 %.0f 经验/分，%d 场",
+		intel.FloorName, intel.X, intel.Y, intel.XPPerMinute, intel.Battles))
+}
+
+func roundTenth(v float64) float64 { return float64(int(v*10+0.5)) / 10 }
+
+func (w *World) residentBBSLineBusy(now time.Time) bool {
+	count := 0
+	for _, post := range w.aiActors.bbs.posts {
+		if now.Sub(time.Unix(post.Created, 0)) < time.Hour {
+			count++
+		}
+	}
+	return count >= residentBBSLineHourly
+}
+
+// residentBBSDuplicate reports whether a recent post already covers this
+// spot, party size and level band.
+func (w *World) residentBBSDuplicate(author string, intel *ResidentBBSTraining, now time.Time) bool {
+	for _, post := range w.aiActors.bbs.posts {
+		old := post.Training
+		if old == nil || now.Sub(time.Unix(post.Created, 0)) >= residentBBSDedupe {
+			continue
+		}
+		if old.Floor == intel.Floor && old.Area == intel.Area && old.Party == intel.Party &&
+			old.LevelMin-2 <= intel.LevelMax && intel.LevelMin <= old.LevelMax+2 {
+			return true
+		}
+		if post.Author == author && old.Floor == intel.Floor && old.Area == intel.Area {
+			return true
+		}
+	}
+	return false
+}
+
+// residentBBSTrainingPosts lists fresh 练级情报 posts a resident may use as
+// candidate spots on floor: written by someone else, for a similar level and
+// party size, and not refuted by readers' own results. The caller still
+// applies every rule gate before going there.
+func (w *World) residentBBSTrainingPosts(e *entity, floor int) []*ResidentBBSPost {
+	if !w.residentBBSEnabled() || e.aiActor == nil {
+		return nil
+	}
+	party := 1
+	if e.isLeader() {
+		party = len(w.battleMembers(e))
+	}
+	now, level := w.now(), e.char.Level
+	var out []*ResidentBBSPost
+	for _, post := range w.aiActors.bbs.posts {
+		t := post.Training
+		if t == nil || t.Floor != floor || post.Author == e.aiActor.key || now.Sub(time.Unix(post.Created, 0)) >= residentBBSFresh ||
+			level < t.LevelMin-2 || level > t.LevelMax+2 || t.Party != party ||
+			post.Failed >= 2 && post.Failed > post.Succeeded {
+			continue
+		}
+		out = append(out, post)
+	}
+	return out
+}
+
+// residentBBSTrainingIntel returns the best usable post for one encounter
+// area on floor.
+func (w *World) residentBBSTrainingIntel(e *entity, floor, area int) (*ResidentBBSPost, bool) {
+	var best *ResidentBBSPost
+	for _, post := range w.residentBBSTrainingPosts(e, floor) {
+		if post.Training.Area == area && (best == nil || post.Training.Score > best.Training.Score) {
+			best = post
+		}
+	}
+	return best, best != nil
+}
+
+func (w *World) residentBBSPost(id int) *ResidentBBSPost {
+	if !w.residentBBSEnabled() {
+		return nil
+	}
+	posts := w.aiActors.bbs.posts
+	if i, ok := slices.BinarySearchFunc(posts, id, func(p *ResidentBBSPost, id int) int { return cmp.Compare(p.ID, id) }); ok {
+		return posts[i]
+	}
+	return nil
+}
+
+// residentBBSResult classifies a reader's own window at a posted spot.
+func residentBBSResult(post *ResidentBBSTraining, window residentBBSWindow) string {
+	switch {
+	case window.unsafe:
+		return ResidentBBSResultFail
+	case window.minutes > 0 && window.xp/window.minutes*2 >= post.XPPerMinute:
+		return ResidentBBSResultGood
+	default:
+		return ResidentBBSResultPoor
+	}
+}
+
+// recordResidentBBSAdoption notes that e tried post id and how it went. One
+// reader counts once per post, also after its detail row rolled off or a
+// reload; a later result replaces its earlier one in the totals.
+func (w *World) recordResidentBBSAdoption(e *entity, id int, window residentBBSWindow) bool {
+	post := w.residentBBSPost(id)
+	if post == nil || post.Training == nil || e.aiActor == nil || post.Author == e.aiActor.key {
+		return false
+	}
+	adoption := ResidentBBSAdoption{Reader: e.aiActor.key, ReaderName: e.name, At: w.now().Unix(), Level: window.level,
+		Minutes: roundTenth(window.minutes), Battles: window.battles, PetDowns: window.petDowns,
+		Result: residentBBSResult(post.Training, window)}
+	if window.minutes > 0 {
+		adoption.XPPerMinute = roundTenth(window.xp / window.minutes)
+	}
+	if post.Readers == nil {
+		post.Readers = make(map[string]string)
+	}
+	if previous, seen := post.Readers[adoption.Reader]; seen {
+		post.countAdoption(previous, -1)
+	} else {
+		post.Adopted++
+	}
+	post.Readers[adoption.Reader] = adoption.Result
+	post.countAdoption(adoption.Result, 1)
+	if i := slices.IndexFunc(post.Adoptions, func(a ResidentBBSAdoption) bool { return a.Reader == adoption.Reader }); i >= 0 {
+		post.Adoptions = slices.Delete(post.Adoptions, i, i+1)
+	}
+	post.Adoptions = append(post.Adoptions, adoption)
+	if len(post.Adoptions) > residentBBSMaxAdoption {
+		post.Adoptions = slices.Delete(post.Adoptions, 0, len(post.Adoptions)-residentBBSMaxAdoption)
+	}
+	w.saveResidentBBSPost(post)
+	verb := map[string]string{ResidentBBSResultGood: "效果相符", ResidentBBSResultPoor: "效果偏低", ResidentBBSResultFail: "没有成功"}[adoption.Result]
+	w.recordAIProfile(e.aiActor, "论坛采信", fmt.Sprintf("试了%s的练级情报（%s），%s，实测 %.0f 经验/分",
+		strings.TrimSpace(post.AuthorName), post.Training.FloorName, verb, adoption.XPPerMinute))
+	return true
+}
+
+func (post *ResidentBBSPost) countAdoption(result string, delta int) {
+	switch result {
+	case ResidentBBSResultGood:
+		post.Succeeded += delta
+	case ResidentBBSResultPoor:
+		post.Poor += delta
+	case ResidentBBSResultFail:
+		post.Failed += delta
+	}
+}
+
+// residentBBSTrainingWindow describes a settled training window for the
+// forum. A window without a single measured spot is marked unusable.
+func residentBBSTrainingWindow(e *entity, trial *residentTrainingTrial, score residentTrainingScore,
+	sample residentTrainingSample, elapsed time.Duration) residentBBSWindow {
+	window := residentBBSWindow{floor: e.floor, area: trial.area, level: e.char.Level, minutes: elapsed.Minutes(),
+		score: score.PerMinute, battles: score.Wins + score.Escapes, petDowns: score.PetDowns,
+		unsafe: sample.Avoid || score.Deaths > 0 || score.Defeats > 0}
+	if spot := sample.Spot; spot != nil {
+		window.x, window.y, window.party, window.monsters = spot.X, spot.Y, spot.PartySize, spot.Monsters
+		window.xp = float64(trial.spotXP)
+	}
+	return window
+}

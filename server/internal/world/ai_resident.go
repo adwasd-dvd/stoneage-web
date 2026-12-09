@@ -15,6 +15,8 @@ const (
 )
 
 type aiResident struct {
+	bbsTally                     *residentBBSTally // evidence toward a forum post (#525)
+	nextBBSPost                  time.Time
 	stall                        residentStall
 	waitCap                      residentWaitCap
 	assistTravel                 residentAssistTravel

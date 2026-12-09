@@ -63,6 +63,7 @@ type aiActorRoster struct {
 	scriptEvidence                                        map[string]residentScriptEvidence
 	practiceReports                                       map[[2]int][]residentPracticeReport
 	verifiedPractice                                      map[string]bool
+	bbs                                                   *residentBBS // resident forum (#525); nil when off
 	ruleDecisions, modelDecisions, acceptedModelDecisions uint64
 	activeScriptTrials                                    int
 	expeditions                                           bool
