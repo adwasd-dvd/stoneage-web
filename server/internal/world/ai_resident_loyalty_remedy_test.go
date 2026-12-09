@@ -170,3 +170,43 @@ func TestResidentTakesLowerLoyaltyRouteWhenHigherOneIsShort(t *testing.T) {
 		}
 	})
 }
+
+// A sea pet chosen for departure stays chosen: the battle pet picker must not
+// swap a stronger but disloyal pet back before the resident reaches the sea
+// route, which replay 5 showed as endless swapping (#523).
+func TestResidentKeepsSeaDeparturePetUntilTheSeaRoute(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingOutskirts, 114, 662)
+		e.char.Level, e.char.Charm = 54, 100
+		mainSlot := e.pets.Battle
+		strong := w.petAt(e, mainSlot)
+		strong.Level, strong.VariableAI = 40, -6000
+		strong.Vital, strong.Str, strong.Tgh, strong.Dex = 9000, 14000, 9000, 7000
+		strong.HP = w.petMaxHP(strong)
+		loyal := *strong
+		loyal.Level, loyal.VariableAI = 30, 10000
+		loyal.Vital, loyal.Str, loyal.Tgh, loyal.Dex = 5000, 5000, 5000, 4000
+		loyal.HP = w.petMaxHP(&loyal)
+		slot := e.pets.free()
+		e.pets.Pets[slot] = &loyal
+		if w.residentSeaPetRouteReady(e, mainSlot) || !w.residentSeaPetRouteReady(e, slot) {
+			t.Fatalf("scenario: strong loyalty %d, loyal loyalty %d", w.petLoyalty(e, strong), w.petLoyalty(e, &loyal))
+		}
+		if v, s := w.residentBattlePetValue(e, &loyal), w.residentBattlePetValue(e, strong); v*2 < s || v*115 > s*100 {
+			t.Fatalf("scenario: the reserve must be worthy but clearly weaker (reserve %d, strong %d)", v, s)
+		}
+		w.equipResidentSeaPet(e)
+		if e.pets.Battle != slot {
+			t.Fatal("the loyal reserve should be chosen for the sea")
+		}
+		w.improveResidentBattlePet(e)
+		if e.pets.Battle != slot {
+			t.Error("the battle pet picker should not undo the sea departure pet")
+		}
+	})
+}

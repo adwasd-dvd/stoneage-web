@@ -1552,7 +1552,11 @@ func (w *World) prepareResidentSeaTeam(e *entity) bool {
 }
 
 func (w *World) equipResidentSeaPet(e *entity) {
-	if slot := w.residentSeaPetSlot(e); slot >= 0 && slot != e.pets.Battle {
+	slot := w.residentSeaPetSlot(e)
+	if slot >= 0 && e.aiActor != nil && e.aiActor.resident != nil {
+		e.aiActor.resident.seaPetPrepUntil = w.now().Add(10 * time.Minute)
+	}
+	if slot >= 0 && slot != e.pets.Battle {
 		e.pets.Battle = slot
 		w.petsChanged(e)
 		w.recordAIProfile(e.aiActor, "战宠", "换上"+e.pets.Pets[slot].displayName()+"，准备海洞练级")
