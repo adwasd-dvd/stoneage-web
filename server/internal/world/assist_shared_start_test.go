@@ -219,7 +219,8 @@ func TestSharedAssistResidentCancellation(t *testing.T) {
 				}
 				maxHP, _ := w.maxHPMP(e)
 				if initial == assistTaskPaused {
-					e.char.HP = (maxHP*40+99)/100 - 1
+					pauseBelow := task.residentFieldRecovery.pauseBelow
+					e.char.HP = (maxHP*pauseBelow+99)/100 - 1
 					w.tickPlayerAssistTasks()
 					if result := task.result(); result.State != initial || result.Reason != assistReasonPlayerHP || !task.resume.auto() {
 						t.Errorf("expected a recoverable low-HP pause: %+v", result)
