@@ -92,7 +92,7 @@ func TestResidentBBSPostsAfterConsistentEvidence(t *testing.T) {
 		if e.aiActor.resident.bbsTally != nil {
 			t.Fatal("a post consumes the tally")
 		}
-		key = residentBBSKey(1, residentBBSBoardTrain, post.ID)
+		key = residentBBSKey(1, residentBBSBoardTrain, post.Seq)
 	})
 	w.Flush(5 * time.Second)
 	raw, err := db.GetKV(context.Background(), key)
@@ -108,7 +108,7 @@ func TestResidentBBSPostsAfterConsistentEvidence(t *testing.T) {
 		if err := w.EnableResidentBBS(); err != nil {
 			t.Fatal(err)
 		}
-		if posts := bbsTrainingPosts(w); len(posts) != 1 || w.aiActors.bbs.nextID != 2 {
+		if posts := bbsTrainingPosts(w); len(posts) != 1 || w.aiActors.bbs.nextID != 2 || w.aiActors.bbs.nextSeq[residentBBSBoardTrain] != 1 {
 			t.Fatalf("reload should restore the post and the next ID, got %d posts, next %d", len(posts), w.aiActors.bbs.nextID)
 		}
 	})
@@ -200,16 +200,26 @@ func TestResidentBBSRingKeepsBoundedPosts(t *testing.T) {
 		for i := range residentBBSRing + 5 {
 			w.publishResidentBBS(&ResidentBBSPost{Board: residentBBSBoardTrain, Author: fmt.Sprint(i), Created: now.Unix(),
 				Training: &ResidentBBSTraining{Floor: i}})
+			if i%10 == 0 {
+				// Another board's posts take line IDs but not training slots.
+				w.publishResidentBBS(&ResidentBBSPost{Board: "chat", Author: fmt.Sprint(i), Created: now.Unix()})
+			}
 		}
 		posts := bbsTrainingPosts(w)
-		if len(posts) != residentBBSRing || posts[0].ID != 6 || posts[len(posts)-1].ID != residentBBSRing+5 {
-			t.Fatalf("ring should keep the newest %d posts, got %d from %d", residentBBSRing, len(posts), posts[0].ID)
+		if len(posts) != residentBBSRing || posts[0].Seq != 5 || posts[len(posts)-1].Seq != residentBBSRing+4 {
+			t.Fatalf("ring should keep the newest %d posts, got %d from seq %d", residentBBSRing, len(posts), posts[0].Seq)
 		}
 	})
 	w.Flush(5 * time.Second)
-	raw, err := db.KVWithPrefix(context.Background(), residentBBSKeyPrefix)
+	raw, err := db.KVWithPrefix(context.Background(), residentBBSKeyPrefix+"1:"+residentBBSBoardTrain+":")
 	if err != nil || len(raw) != residentBBSRing {
-		t.Fatalf("storage should hold %d keys, got %d (%v)", residentBBSRing, len(raw), err)
+		t.Fatalf("storage should hold %d training keys, got %d (%v)", residentBBSRing, len(raw), err)
+	}
+	for _, value := range raw {
+		var post ResidentBBSPost
+		if json.Unmarshal([]byte(value), &post) != nil || post.Seq < 5 {
+			t.Fatalf("an evicted post is still stored: %s", value)
+		}
 	}
 }
 
@@ -244,13 +254,13 @@ func TestResidentBBSReadersSeeComparableFreshPosts(t *testing.T) {
 
 func TestResidentBBSAdoptionRecordsOutcomes(t *testing.T) {
 	w, db, _ := setup(t)
-	var id int
+	var id, seq int
 	w.Do(func() {
 		residents, _ := bbsResidents(t, w, 3, true)
 		author, reader, other := residents[0], residents[1], residents[2]
 		w.noteResidentBBSTraining(author, bbsWindow(7, 20, 100))
 		w.noteResidentBBSTraining(author, bbsWindow(7, 20, 100))
-		id = bbsTrainingPosts(w)[0].ID
+		id, seq = bbsTrainingPosts(w)[0].ID, bbsTrainingPosts(w)[0].Seq
 		if w.recordResidentBBSAdoption(author, id, bbsWindow(7, 20, 100)) {
 			t.Fatal("an author cannot adopt its own post")
 		}
@@ -290,7 +300,7 @@ func TestResidentBBSAdoptionRecordsOutcomes(t *testing.T) {
 		}
 	})
 	w.Flush(5 * time.Second)
-	raw, _ := db.GetKV(context.Background(), residentBBSKey(1, residentBBSBoardTrain, id))
+	raw, _ := db.GetKV(context.Background(), residentBBSKey(1, residentBBSBoardTrain, seq))
 	var stored ResidentBBSPost
 	if json.Unmarshal([]byte(raw), &stored) != nil || stored.Adopted != 2+residentBBSMaxAdoption+5 {
 		t.Fatalf("adoptions should be stored, got %q", raw)
