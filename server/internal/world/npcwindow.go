@@ -46,6 +46,7 @@ type npcWindow struct {
 	questEvent   int   // Event number associated with a native exchange offer.
 	slot, pet    int   // 道具开的窗口（npc 为 0）：道具栏格位、宠物栏格位
 	ids          []int // 选人的窗口（选队伍、选要加入的战斗）列出的玩家
+	rescueIDs    []int // 观战选单紧跟在参战选单后面时（rescue.go JoinBattle），参战选单列出的玩家
 	depotState   string
 	depotPet     *Pet
 	depotBag     string
@@ -107,6 +108,14 @@ func (w *World) NpcWindowReply(charID, npcID, seq, button int, data string) {
 
 func (w *World) npcWindowReply(charID, npcID, seq, button int, data string) {
 	p := w.players[charID]
+	if p != nil && p.window != nil && p.window.npc == 0 && npcID == 0 && seq == battleSelectSeq &&
+		p.window.seq == watchSelectSeq && p.window.rescueIDs != nil && p.fight == nil && p.trade == nil && p.stall == nil {
+		// 参战、观战两个选单一起发出时，先回哪一个都照办（rescue.go JoinBattle）
+		win := p.window
+		p.window = nil
+		w.joinBattleReply(p, &npcWindow{npc: 0, seq: battleSelectSeq, kind: win.kind, buttons: win.buttons, ids: win.rescueIDs}, button, data)
+		return
+	}
 	if p == nil || p.window == nil || p.window.npc != npcID || p.window.seq != seq || p.fight != nil || p.trade != nil || p.stall != nil {
 		return
 	}

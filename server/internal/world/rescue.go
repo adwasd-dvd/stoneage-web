@@ -14,7 +14,7 @@ import (
 //
 //	求救     战斗中按"求救"切换我方的 BSIDE_FLG_HELP_OK，我方每个玩家看到"<名字> 在求救！" / "<名字> 决定拒绝帮助。"，地图上的战斗记号多一个求救图
 //	参战     没组队的玩家面向开着求救的战斗里的人按"参战"，站进我方第一个空位（0..4），从下一回合开始下指令；
-//	         面前有好几场可以加入时开选单"加入谁的战斗呢？"
+//	         面前有好几场可以加入时先开选单"加入谁的战斗呢？"，原版接着再开观战选单"观看谁的战斗呢？"（两个都发，#102）
 //
 // 加不进去（没开求救、决斗、只能观战的楼层、自己在队伍里）就改成观战（watch.go watchTry）。
 
@@ -99,7 +99,10 @@ func (w *World) JoinBattle(charID int) {
 				w.watchTry(e)
 			}
 		default:
-			// Keep the rescue selector active when there is more than one candidate.
+			// battle/battle.c:1836-1861：好几场可以加入时发"加入谁的战斗呢？"（CHAR_WINDOWTYPE_SELECTBATTLE），
+			// 但 BATTLE_RescueTry 仍回 FALSE（1864），lssproto_JB_recv（callfromcli.c:2290-2291）于是紧接着
+			// BATTLE_WatchTry，再发"观看谁的战斗呢？"（battle.c:2185-2215，CHAR_WINDOWTYPE_SELECTBATTLEWATCH）。
+			// owner 12-09 决定照原版依次发两个选单（#102）。可加入的人都在战斗中，观战名单至少同样多，第二个一定是选单。
 			sort.Slice(cands, func(i, j int) bool { return cands[i].tileArrival < cands[j].tileArrival })
 			cands = cands[:min(len(cands), battleSelectionLimit)]
 			var sb strings.Builder
@@ -109,8 +112,20 @@ func (w *World) JoinBattle(charID int) {
 				sb.WriteString(c.name + "\n")
 				ids[i] = c.id
 			}
-			e.window = &npcWindow{npc: 0, seq: battleSelectSeq, kind: "select", buttons: BtnCancel, ids: ids}
+			rescue := &npcWindow{npc: 0, seq: battleSelectSeq, kind: "select", buttons: BtnCancel, ids: ids}
+			e.window = rescue
 			e.client.Send(&proto.NpcWindow{ID: 0, Kind: "select", Buttons: BtnCancel, Seq: battleSelectSeq, Text: sb.String()})
+			w.watchTry(e)
+			// 原版两个选单的回应都照收（char/char.c:6583-6584、6614-6615 按窗口种类分派，没有"目前窗口"），
+			// 这里让观战选单的窗口也认参战选单的回应。原版两者共用 CONNECT_setBattlecharaindex 的名单，
+			// BATTLE_WatchTry 先清空（battle.c:2132-2134）再写观战名单，参战选单的回应其实按观战名单的序号取人
+			// （char/char.c:6273-6303 再查求救、P_vs_E、距离）；名单不同时会选到别人或失败，这里不复刻，参战回应
+			// 仍按参战选单上显示的名单。
+			if e.window != nil && e.window.seq == watchSelectSeq {
+				e.window.rescueIDs = ids
+			} else if e.fight == nil && e.watch == nil {
+				e.window = rescue
+			}
 		}
 	})
 }
