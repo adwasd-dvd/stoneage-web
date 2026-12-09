@@ -278,3 +278,28 @@ func TestRestoreVerifiedCaptureSitesFromReference(t *testing.T) {
 		t.Errorf("repeat changed %d capture areas: %v", count, err)
 	}
 }
+
+// enemybase1.txt 第 56 栏是融合种族码（E_T_FUSIONCODE）；没有这一栏或空着的是 -1。
+func TestEnemyTempFusionCode(t *testing.T) {
+	if _, err := os.Stat(realData); err != nil {
+		t.Skip("no game data")
+	}
+	b, err := LoadBattle(realData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for tempNo, want := range map[int]int{1: 0, 1001: -1, 1045: -1} {
+		if tp := b.Temps[tempNo]; tp == nil || tp.FusionCode != want {
+			t.Errorf("template %d fusion code = %+v, want %d", tempNo, tp, want)
+		}
+	}
+	fusable := 0
+	for _, tp := range b.Temps {
+		if tp.FusionCode >= 0 && tp.FusionCode < 29 {
+			fusable++
+		}
+	}
+	if fusable < 600 {
+		t.Errorf("only %d templates carry a fusion code 0..28", fusable)
+	}
+}

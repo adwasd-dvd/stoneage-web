@@ -304,3 +304,24 @@ func TestTransQuestHints(t *testing.T) {
 		t.Fatalf("6 转之后不应再列：%v", q)
 	}
 }
+
+// 融合宠与宠物蛋不能转生（_FUSIONBEIT_TRANS，本服 FUSIONBEIT 设定为 0，#584）；等级、玛蕾菲雅都满足也一样。
+func TestPetTransmigrationRefusesFusedPets(t *testing.T) {
+	w, db, g := setup(t)
+	n := transNPC(t, w)
+	c, _ := besideNPC(t, w, db, "fusedtrans", n)
+	marefia := enemyPet(t, w, 1479, 79, c.ID)
+	fused := enemyPet(t, w, petEnemy(t, g, 2).ID, 100, c.ID)
+	fused.Fused = 1
+	w.Do(func() {
+		p := w.players[int(c.ID)]
+		w.addPet(p, marefia)
+		slot := w.addPet(p, fused)
+		if got := w.petTransmigrate(p, slot, petTransSegment(n.npc.Arg)); !strings.Contains(got, "融合过的宠物") {
+			t.Fatalf("融合宠应被挡下：%q", got)
+		}
+		if fused.Trans != 0 || fused.Level != 100 {
+			t.Fatalf("融合宠不应被改动：%+v", fused)
+		}
+	})
+}

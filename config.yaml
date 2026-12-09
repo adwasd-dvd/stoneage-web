@@ -39,6 +39,7 @@ rules:
   battleSpeed: 1          # 战斗演出的速度倍数（0.25..4，1 是原版）：走过去、走回来与攻击等动作动画一起加速
   enemyGuardRate: 0.5     # 敌人选防御的机会倍率（0..1；1 原版，0 敌人不防御）
   petDeathLoss: 0         # 宠物在对敌人的战斗里倒下时扣掉几级的成长（0..10；0 不扣，原版只扣忠诚度）
+  petFusion: false        # 宠物融合（原版 _NPC_FUSION：融合 NPC、宠物蛋喂养与孵化，#584）；预设关闭
   encounterRate: 1        # 遇敌机率倍率（0 不会遇敌）
   turnTime: 30            # 每回合选指令的秒数（5..300）
   levelUpPoints: 3        # 人物每升一级的加点

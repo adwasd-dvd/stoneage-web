@@ -546,6 +546,9 @@ func (w *World) petTransmigrate(p *entity, slot int, seg string) string {
 	switch {
 	case pet == nil || pet.Away:
 		return transMsg(seg, "failmsg")
+	case pet.Fused > 0:
+		// _FUSIONBEIT_TRANS：CHAR_FUSIONBEIT 大于设定 FUSIONBEIT 就不能转生；本服设定为 0（#584），融合宠与宠物蛋一律不行
+		return "\n\n融合过的宠物已经接受过祝福了喔！"
 	case p.pets.Ride == slot:
 		return "\n\n骑乘中的宠物不能转生喔！"
 	case pet.Level < 80:

@@ -65,6 +65,17 @@ type Pet struct {
 	Guard bool `json:"guard,omitempty"`
 	// Born 是捕获时的体腕耐敏（扩展资料算实际成长用，petext.go）；旧存档没有
 	Born *[4]int `json:"born,omitempty"`
+	// 宠物融合（petfusion 包，#584）：Fused 是 CHAR_FUSIONBEIT（1 = 宠物蛋或融合宠）；Egg 是还没孵化的蛋，旧存档都没有
+	Fused int     `json:"fused,omitempty"`
+	Egg   *PetEgg `json:"egg,omitempty"`
+}
+
+// PetEgg 是宠物蛋要记的东西（PETFUSION_AddEgg / SetNewEgg）。
+type PetEgg struct {
+	Target   int    `json:"target"`   // CHAR_FUSIONINDEX：孵出来的模板编号
+	Feeds    int    `json:"feeds"`    // CHAR_FUSIONRAISE：还要喂几次
+	Last     int64  `json:"last"`     // CHAR_FUSIONTIMELIMIT：上次喂食（或重设计时）的 unix 秒
+	Nutrient [4]int `json:"nutrient"` // CHAR_EVOLUTIONBASE*：体腕耐敏的营养值（0..6000）
 }
 
 // gbkLen 是字串在原版（GBK）里的字节数：中文 2 个字节。

@@ -69,6 +69,9 @@ type EnemyTemp struct {
 	ModAI      int    // 忠诚度修正（E_T_MODAI，算宠物忠诚度的分母）
 	Slot       int    // 宠物的技能栏数（E_T_SLOT）
 	LimitLevel int    // 宠物的等级上限（E_T_LIMITLEVEL，0 为不限）
+	// FusionCode 是融合种族码（E_T_FUSIONCODE，enemybase1.txt 第 56 栏）：-1 不能融合，0..28 查 PetTable（petfusion 包）。
+	// 本服这份数据比原版多两栏（第 57 栏一律 0、第 58 栏与第 56 栏相同），都不读。
+	FusionCode int
 	Attr       [4]int // 地水火风 0..100
 	Status     [6]int // 毒、麻痹、睡眠、石化、酒醉、混乱抗性
 	Skills     [7]int // 宠物技能栏（petskill 编号，-1 为空），敌人按行动方针的 wa 权重选用
@@ -186,6 +189,10 @@ func LoadEnemyTemps(path string) ([]*EnemyTemp, error) {
 		}
 		if 6+48 < len(c) {
 			t.LimitLevel = max(0, v(48))
+		}
+		t.FusionCode = -1 // ENEMYTEMP_initEnemy 先把整数栏填 -1，空的或缺的栏不改
+		if 6+49 < len(c) {
+			t.FusionCode = v(49)
 		}
 		for i := 0; i < 5; i++ { // 素材名在第 2..6 栏，数值在 ENEMYTEMP 整数的 33..47（空的当 0，同 atoi）
 			if name := strings.TrimSpace(c[1+i]); name != "" && 6+35+i*3 < len(c) {
