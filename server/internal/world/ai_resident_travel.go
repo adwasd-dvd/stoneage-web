@@ -307,13 +307,8 @@ func (w *World) travelAIResident(e *entity) bool {
 		}
 		return true
 	}
-	if toGiiru {
-		if _, post, ok := w.residentBBSEstimate(e, giiru.script.Destination.Floor, giiru.script.Destination.Encounter); ok &&
-			!residentOwnRouteSample(e, r.training.known[giiru.script.Destination.Encounter], w.now()) {
-			w.markResidentBBSCandidate(e, giiru.script.Destination.Floor, giiru.script.Destination.Encounter, post)
-		}
-	}
 	if toGiiru && w.travelResidentNativeRoute(e, giiru) {
+		w.noteResidentBBSRouteChoice(e, giiru)
 		return true
 	}
 	if !toGiiru {
