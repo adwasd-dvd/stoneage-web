@@ -548,11 +548,7 @@ function renderGameHistory() {
   const stats = el("game-history-stats");
   stats.hidden = !actor;
   if (actor) {
-    const aims = { train: "沿用练级点", explore: "尝试路线", team: "找人合作", rest: "补给", quest: "推进任务", craft: "制作装备", market: "处理旧货", freight: "运货赚钱", forage: "村外打猎补给", help: "就近互助", pet: "抓宠或练宠", script: "尝试脚本", build: "分配能力点" };
-    const objective = aims[actor.aiIntent?.goal] || actor.aiCareer?.name;
-    overview.replaceChildren(node("strong", actor.Name + " · Lv." + actor.Level + " · " + number(actor.Trans) + " 转"));
-    if (objective) overview.append(node("p", "当前目标 · " + objective));
-    if (actor.aiIntent?.reason) overview.append(node("p", actor.aiIntent.reason));
+    overview.replaceChildren(...residentNow(actor));
   } else {
     overview.replaceChildren();
   }
@@ -656,6 +652,7 @@ function renderGameHistory() {
     ]));
   }
   el("game-history-stats-content").replaceChildren(...rows);
+  renderStory(actor?.Profile);
 }
 
 function renderRules() {

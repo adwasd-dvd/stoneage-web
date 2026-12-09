@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="dark">
   <title>石器时代 · 训练监控</title>
   <link rel="stylesheet" href="style.css">
+  <script src="resident-story.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -112,14 +113,16 @@
           </div>
         </div>
         <div id="game-history-profile" class="history-profile"></div>
+        <div id="game-story" class="story"></div>
+        <h3 class="story-more-head">详细资料</h3>
         <details id="game-character-details" class="history-details">
-          <summary>角色资料</summary>
+          <summary>角色资料（属性、装备、宠物、背包）</summary>
           <div id="game-character-data" class="profile-grid"></div>
         </details>
         <div id="game-history-wallet"></div>
         <div id="game-history"></div>
         <details id="game-history-stats" class="history-details" hidden>
-          <summary>角色评分与长线数据</summary>
+          <summary>开发用数据（评分、决策排名、生涯核算）</summary>
           <div class="profile-grid" id="game-history-stats-content"></div>
         </details>
       </section>

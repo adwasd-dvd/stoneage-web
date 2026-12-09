@@ -492,6 +492,92 @@ def game_history_archive(path, profile, money=False):
             "has_archive": bool(saved), "events": saved or actor.get("aiHistory") or []}
 
 
+STORY_NOISE = {"打算", "补给", "治疗", "精灵续航", "整理背包", "路线补给", "练级开销", "石币流水", "练宠计划",
+               "练级效率", "练级建议", "脚本生成", "战斗扣分", "揽货", "交货", "摆摊", "收摊"}
+STORY_STUCK = {"脱困尝试", "脱困排查", "脚本卡关", "任务卡关", "危险练级点"}
+STORY_SOCIAL = {"私信", "公开喊话", "组队", "互助", "练级分享"}
+LEVEL_UP = re.compile(r"Lv\.(\d+)\s*→\s*Lv\.(\d+)")
+REBIRTH = re.compile(r"第\s*(\d+)\s*(?:次转生|转)")
+NET_GOLD = re.compile(r"净收益\s*([+-]?[\d,]+)\s*石币")
+
+
+def resident_story(events):
+    """Fold a resident's full history into a level curve and one summary per day."""
+    curve, days, order = [], {}, []
+    trans = level = None
+    pet = None
+    rebirth = False
+    for event in events:
+        at, kind, text = event.get("at") or 0, event.get("kind") or "", event.get("text") or ""
+        if kind == "存档基线":
+            m = re.search(r"Lv\.(\d+)\s*·\s*(\d+)\s*转", text)
+            if m:
+                level, trans = int(m[1]), int(m[2])
+                curve.append([at, level, trans])
+        elif kind == "升级":
+            m = LEVEL_UP.search(text)
+            if m:
+                if level is not None and int(m[1]) != level:
+                    curve.append([at, int(m[1]), trans or 0])
+                level = int(m[2])
+                curve.append([at, level, trans or 0])
+        elif kind == "转生":
+            m = REBIRTH.search(text)
+            if m and int(m[1]) != trans:
+                # Rebirth sends the character back to Lv.1: plot the drop at
+                # the rebirth time, even before the next level-up arrives.
+                trans, level = int(m[1]), 1
+                curve.append([at, level, trans])
+                rebirth = True
+            else:
+                rebirth = False
+        day = time.strftime("%Y-%m-%d", time.localtime(at))
+        if day not in days:
+            order.append(day)
+            days[day] = {"day": day, "levels": [], "rebirths": 0, "freight": 0, "freight_gold": 0, "sales": 0,
+                         "stuck": 0, "stuck_reasons": {}, "social": 0, "places": [], "highlights": [],
+                         "pet_swaps": 0, "pet": None}
+        d = days[day]
+        if kind == "升级" and curve:
+            d["levels"].append(level)
+        elif kind == "转生" and rebirth:
+            d["rebirths"] += 1
+            d["highlights"].append([at, kind, f"完成第 {trans} 次转生，等级从 Lv.1 重新开始"])
+        elif kind == "货运结算":
+            d["freight"] += 1
+            m = NET_GOLD.search(text)
+            if m:
+                d["freight_gold"] += int(m[1].replace(",", ""))
+        elif kind == "出售":
+            d["sales"] += 1
+        elif kind in STORY_STUCK:
+            d["stuck"] += 1
+            reason = re.sub(r"^脱困复查 \d+ 条不同结果 · ", "", text.split("｜")[-1].split("：")[-1])
+            reason = re.sub(r" · 地图 .*$", "", reason)[:40]
+            d["stuck_reasons"][reason] = d["stuck_reasons"].get(reason, 0) + 1
+        elif kind in STORY_SOCIAL:
+            d["social"] += 1
+        elif kind == "路线完成":
+            place = text.split(" · ")[0]
+            if place not in d["places"]:
+                d["places"].append(place)
+        elif kind == "战宠":
+            m = re.match(r"选\s*(\S+)\s*出战", text)
+            if m and m[1] != pet:
+                pet = m[1]
+                d["pet_swaps"] += 1
+                d["pet"] = re.split(r" · 实战估分|，按", text)[0]
+        elif kind in {"捕获", "加点", "装备", "迁入", "转生准备", "成人礼准备", "骑乘", "挑战", "脚本结束"}:
+            d["highlights"].append([at, kind, text])
+    summary = []
+    for day in order:
+        d = days[day]
+        d["stuck_reasons"] = sorted(d["stuck_reasons"].items(), key=lambda item: -item[1])[:3]
+        d["highlights"] = d["highlights"][-200:]
+        summary.append(d)
+    return {"curve": curve, "days": summary[::-1]}
+
+
 @lru_cache(maxsize=4)
 def recent_financial_archive(path, version, profiles, period):
     archived = {}
@@ -615,7 +701,8 @@ class Handler(BaseHTTPRequestHandler):
     SERVER_NAME = "Stoneage dashboard"
     PREFIX = "/8802"
     STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
-              "/style.css": ("style.css", "text/css")}
+              "/style.css": ("style.css", "text/css"),
+              "/resident-story.js": ("resident-story.js", "text/javascript")}
 
     def respond(self, send_body):
         url = urlsplit(self.path)
@@ -639,7 +726,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/resident-history":
             args = parse_qs(url.query)
             profile = args.get("profile", [""])[0]
-            money = args.get("view", [""])[0] == "money"
+            view = args.get("view", [""])[0]
+            money = view == "money"
             if not RESIDENT_PROFILE.fullmatch(profile):
                 self.send_error(400)
                 return
@@ -651,9 +739,11 @@ class Handler(BaseHTTPRequestHandler):
             if archive is None:
                 self.send_error(404)
                 return
+            if view == "story":
+                archive = {"profile": profile, **resident_story(archive.get("events") or [])}
             data = json.dumps(archive, ensure_ascii=False, indent=2).encode()
             mime = "application/json"
-            if not money:
+            if not money and view != "story":
                 attachment = profile.replace(":", "-") + ".json"
         elif path in self.STATIC:
             file, mime = self.STATIC[path]
