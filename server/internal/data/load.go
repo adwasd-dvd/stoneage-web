@@ -41,6 +41,7 @@ type Game struct {
 	Warnings         []string
 	FishingMarket    *FishingMarket
 	AngelMissions    map[int]AngelMission
+	TrainingFloors   map[int]*PetTraining // 楼层 → 从参考包补回的特殊训练师所用的特训资格与价格
 }
 
 // Load 读取 gmsv 的 data 目录。
