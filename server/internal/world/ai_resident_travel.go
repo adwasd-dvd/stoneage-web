@@ -837,23 +837,10 @@ func (w *World) residentRoutePetSlot(e *entity, route *activities.NativeRoute) i
 	if w.residentRoutePetReady(e, route, e.pets.Battle) {
 		return e.pets.Battle
 	}
-	// A reserve must be a real fighter, not just loyal: the battle pet picker
-	// would swap a much weaker pet straight back, and it would be a liability
-	// at the destination (#523 replay 3). Then practice or a lower route remedies.
-	var current *Pet
-	floor := 0
-	if w.residentBattlePetAvailable(e, e.pets.Battle) {
-		current = w.petAt(e, e.pets.Battle)
-		floor = (w.residentBattlePetValue(e, current) + 1) / 2
-	}
 	bestSlot, bestValue := -1, 0
 	for slot, pet := range e.pets.Pets {
-		if w.residentRoutePetReady(e, route, slot) {
-			value := w.residentBattlePetValue(e, pet)
-			if current != nil && pet.Level < current.Level && value < floor {
-				continue
-			}
-			if bestSlot < 0 || value > bestValue {
+		if w.residentRoutePetReady(e, route, slot) && w.residentReserveWorthy(e, pet) {
+			if value := w.residentBattlePetValue(e, pet); bestSlot < 0 || value > bestValue {
 				bestSlot, bestValue = slot, value
 			}
 		}
@@ -1497,13 +1484,27 @@ func (w *World) residentSeaPetSlot(e *entity) int {
 	}
 	bestSlot, best := -1, 0
 	for slot, pet := range e.pets.Pets {
-		if w.residentSeaPetRouteReady(e, slot) {
+		if w.residentSeaPetRouteReady(e, slot) && w.residentReserveWorthy(e, pet) {
 			if value := w.residentBattlePetValue(e, pet); bestSlot < 0 || value > best {
 				bestSlot, best = slot, value
 			}
 		}
 	}
 	return bestSlot
+}
+
+// residentReserveWorthy keeps a reserve swapped in for a route or the sea a
+// real fighter, not just a loyal pet: the battle pet picker would swap a far
+// weaker one straight back, and it would be a liability on the trip (#523
+// replays 3 and 4). A lower-level reserve must be worth at least half of the
+// current battle pet; otherwise practice or another route remedies the gap.
+func (w *World) residentReserveWorthy(e *entity, pet *Pet) bool {
+	if !w.residentBattlePetAvailable(e, e.pets.Battle) {
+		return true
+	}
+	current := w.petAt(e, e.pets.Battle)
+	return pet == current || pet.Level >= current.Level ||
+		w.residentBattlePetValue(e, pet)*2 >= w.residentBattlePetValue(e, current)
 }
 
 func residentWithBattlePet(e *entity, slot int) *entity {

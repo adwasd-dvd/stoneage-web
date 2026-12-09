@@ -64,6 +64,13 @@ func TestResidentSwapsInLoyalPetForRouteAndRecordsRemedy(t *testing.T) {
 		if got := w.residentRoutePetSlot(e, route); got >= 0 {
 			t.Errorf("a far weaker loyal pet should not be swapped in for the route, got slot %d", got)
 		}
+		if !w.residentSeaPetRouteReady(e, slot) || w.residentSeaPetRouteReady(e, mainSlot) {
+			t.Fatalf("scenario: only the weak pet should meet the sea loyalty (main %d, weak %d)",
+				w.petLoyalty(e, pet), w.petLoyalty(e, &weak))
+		}
+		if got := w.residentSeaPetSlot(e); got == slot {
+			t.Error("a far weaker loyal pet should not be swapped in for the sea either")
+		}
 	})
 }
 
