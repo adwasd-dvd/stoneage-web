@@ -20,6 +20,10 @@ const residentBBSAdoptWindow = 90 * time.Minute
 // expired, so a route that keeps running on the same post cannot register
 // it again and win a fresh window. Tombstones are pruned once the post can
 // no longer be read (residentBBSFresh), which bounds the map.
+// residentBBSCandidateKey keeps one entry per post and spot, so a later
+// choice of another post for the same area cannot overwrite a closed one.
+type residentBBSCandidateKey struct{ floor, area, post int }
+
 type residentBBSCandidate struct {
 	post         int
 	at           time.Time // first actual execution; never refreshed
@@ -54,15 +58,21 @@ func (w *World) markResidentBBSCandidate(e *entity, floor, area, post int) {
 	}
 	r, now := e.aiActor.resident, w.now()
 	if r.bbsCandidates == nil {
-		r.bbsCandidates = make(map[[2]int]residentBBSCandidate)
+		r.bbsCandidates = make(map[residentBBSCandidateKey]residentBBSCandidate)
 	}
-	key := [2]int{floor, area}
-	if old, ok := r.bbsCandidates[key]; ok && old.post == post {
-		return // checked before any pruning: same post, same entry
+	key := residentBBSCandidateKey{floor, area, post}
+	if _, ok := r.bbsCandidates[key]; ok {
+		return // checked before any pruning: this post already has its entry
 	}
 	for other, c := range r.bbsCandidates {
-		if now.Sub(c.at) >= residentBBSFresh {
+		switch {
+		case now.Sub(c.at) >= residentBBSFresh:
 			delete(r.bbsCandidates, other)
+		case other.floor == floor && other.area == area && !c.closed:
+			// A different post now drives this area; the earlier one is
+			// closed for good, so switching back cannot reopen it.
+			c.closed = true
+			r.bbsCandidates[other] = c
 		}
 	}
 	r.bbsCandidates[key] = residentBBSCandidate{post: post, at: now, level: e.char.Level, party: w.residentBBSPartySize(e)}
@@ -75,9 +85,16 @@ func (w *World) adoptResidentBBSTraining(e *entity, window residentBBSWindow) {
 		return
 	}
 	r := e.aiActor.resident
-	key := [2]int{window.floor, window.area}
-	c, ok := r.bbsCandidates[key]
-	if !ok || c.closed {
+	var key residentBBSCandidateKey
+	var c residentBBSCandidate
+	found := false
+	for k, candidate := range r.bbsCandidates {
+		if k.floor == window.floor && k.area == window.area && !candidate.closed {
+			key, c, found = k, candidate, true // at most one open entry per area
+			break
+		}
+	}
+	if !found {
 		return
 	}
 	if w.now().Sub(c.at) >= residentBBSAdoptWindow {
