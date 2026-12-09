@@ -10,8 +10,23 @@ func TestScript2PilotLibraryLoads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(programs) == 0 || len(programs) > 30 {
-		t.Fatalf("pilot has %d programs", len(programs))
+	pilots, composites := 0, 0
+	for _, p := range programs {
+		if p.Category != SegmentCategory {
+			pilots++
+		}
+		if p.Composite() {
+			composites++
+			if p.Contract == nil {
+				t.Errorf("%s: composite without a combined contract", p.ID)
+			}
+		}
+		if p.Contract == nil || p.Contract.Status != ContractPending {
+			t.Errorf("%s: every pilot program and segment carries a pending contract", p.ID)
+		}
+	}
+	if pilots == 0 || pilots > 30 || composites == 0 {
+		t.Fatalf("pilot has %d programs, %d composites", pilots, composites)
 	}
 	for _, p := range programs {
 		if !strings.HasPrefix(p.ID, "s2-") || p.Floor <= 0 || len(p.SourceLines) != len(p.Code) {

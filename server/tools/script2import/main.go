@@ -548,7 +548,7 @@ func writeReport(dir string, entries []*entry, pilot []*entry) error {
 	if err := out.Error(); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, "summary.md"), []byte(summary(entries, pilot)), 0o644)
+	return os.WriteFile(filepath.Join(dir, "summary.md"), []byte(summary(entries, pilot)+segmentAnalysis(entries)), 0o644)
 }
 
 func summary(entries []*entry, pilot []*entry) string {
@@ -657,23 +657,16 @@ func writeLibrary(path, commandsPath string, pilot []*entry, g *data.Game, repla
 		Anchor      [2]int                     `json:"anchor"`
 		Entries     []any                      `json:"entries"`
 		LegacyNotes []string                   `json:"legacy_notes,omitempty"`
+		RunMinutes  int                        `json:"run_minutes,omitempty"`
 		Contract    *activities.ScriptContract `json:"contract,omitempty"`
+		Segments    []string                   `json:"segments,omitempty"`
 		Steps       [][]string                 `json:"steps"`
 		SourceLines []int                      `json:"source_lines"`
 	}
-	programs := []native{}
-	for _, e := range pilot {
-		start := entryPoint(e)
-		n := native{ID: e.ID, Title: e.Title, Category: e.Category, Floor: start.floor, Anchor: [2]int{start.x, start.y},
-			Entries: []any{map[string]any{"floor": start.floor, "anchor": []int{start.x, start.y}}},
-			Purpose: purpose(e)}
-		if r, ok := replay[e.ID]; ok && r.Passed {
-			n.Contract = inferContract(g, e, r)
-		}
-		for _, f := range e.Report.Repairs {
-			n.LegacyNotes = append(n.LegacyNotes, fmt.Sprintf("第 %d 行：%s", f.Line, f.Detail))
-		}
-		for pc, s := range e.Program.steps {
+	convert := func(rel string, steps [][]string, lines []int) ([][]string, []int, error) {
+		var out [][]string
+		var outLines []int
+		for pc, s := range steps {
 			if len(s) == 0 {
 				continue
 			}
@@ -684,12 +677,74 @@ func writeLibrary(path, commandsPath string, pilot []*entry, g *data.Game, repla
 			} else if action := registry.Commands[op]; action != "" {
 				step = append([]string{action}, args...)
 			} else {
-				return fmt.Errorf("%s 第 %d 行：没有原生动作 %q", e.Rel, e.Program.lines[pc], op)
+				return nil, nil, fmt.Errorf("%s 第 %d 行：没有原生动作 %q", rel, lines[pc], op)
 			}
-			n.Steps = append(n.Steps, step)
-			n.SourceLines = append(n.SourceLines, e.Program.lines[pc])
+			out = append(out, step)
+			outLines = append(outLines, lines[pc])
 		}
+		return out, outLines, nil
+	}
+	place := func(floor int, at [2]int) []any {
+		return []any{map[string]any{"floor": floor, "anchor": []int{at[0], at[1]}}}
+	}
+	programs := []native{}
+	for _, e := range pilot {
+		start := entryPoint(e)
+		n := native{ID: e.ID, Title: e.Title, Category: e.Category, Floor: start.floor, Anchor: [2]int{start.x, start.y},
+			Entries: place(start.floor, [2]int{start.x, start.y}), Purpose: purpose(e)}
+		r, replayed := replay[e.ID]
+		n.Contract = inferContract(g, e, r, replayed)
+		for _, f := range e.Report.Repairs {
+			n.LegacyNotes = append(n.LegacyNotes, fmt.Sprintf("第 %d 行：%s", f.Line, f.Detail))
+		}
+		segs := splitSegments(e.Program)
+		if len(segs) < 2 {
+			if n.Steps, n.SourceLines, err = convert(e.Rel, e.Program.steps, e.Program.lines); err != nil {
+				return err
+			}
+			programs = append(programs, n)
+			continue
+		}
+		// A multi-phase program becomes a composite that runs its segments
+		// in order; each segment is a program with its own contract.
+		walks := 0
+		for _, seg := range segs {
+			walks += max(1, len(seg.points))
+		}
+		var parts []native
+		var contracts []*activities.ScriptContract
+		for i, seg := range segs {
+			part := native{ID: fmt.Sprintf("%s-%d", e.ID, i+1), Category: activities.SegmentCategory,
+				Title: fmt.Sprintf("%s（%d/%d %s）", e.Title, i+1, len(segs), phaseLabels[seg.phase]),
+				Floor: seg.floor, Anchor: seg.at, Entries: place(seg.floor, seg.at)}
+			part.Purpose = fmt.Sprintf("「%s」的第 %d 段（%s）：从地图 %d 出发，到地图 %d 结束。可单独运行，也可由组合脚本按顺序调用。",
+				e.Title, i+1, phaseLabels[seg.phase], seg.floor, seg.endFloor)
+			share := float64(max(1, len(seg.points))) / float64(walks)
+			part.Contract = segmentContract(g, e, seg, n.Contract, share, i == len(segs)-1)
+			if part.Steps, part.SourceLines, err = convert(e.Rel, seg.steps, seg.lines); err != nil {
+				return err
+			}
+			part.RunMinutes = max(5, 2*part.Contract.Consumes.Minutes)
+			contracts = append(contracts, part.Contract)
+			parts = append(parts, part)
+			n.Segments = append(n.Segments, part.ID)
+			n.Steps = append(n.Steps, []string{registry.Commands["run"], part.ID})
+			n.SourceLines = append(n.SourceLines, seg.lines[0])
+		}
+		combined := activities.CombineContracts(contracts)
+		combined.Evidence = fmt.Sprintf("由 %d 个片段组成；%s", len(segs), n.Contract.Evidence)
+		combined.Requires.At = n.Contract.Requires.At
+		if n.Contract.Produces.At != nil {
+			combined.Produces.At = n.Contract.Produces.At
+		}
+		if n.Contract.Consumes.Minutes > 0 {
+			combined.Consumes.Minutes = n.Contract.Consumes.Minutes
+		}
+		n.Contract = combined
+		n.RunMinutes = max(5, 2*combined.Consumes.Minutes)
+		n.Purpose += fmt.Sprintf("（由 %d 个片段组成）", len(segs))
 		programs = append(programs, n)
+		programs = append(programs, parts...)
 	}
 	// One program per line keeps reviews and diffs readable.
 	var b strings.Builder

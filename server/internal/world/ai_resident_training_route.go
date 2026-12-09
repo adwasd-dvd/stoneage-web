@@ -148,6 +148,7 @@ type residentTrainingDestination struct {
 	script       *activities.NativeRoute
 	craft        *assistCraftRecipe
 	campaign     bool
+	program      *activities.Script // an imported program with a contract (assist_script2.go)
 }
 
 func (w *World) takeResidentTrainingTransport(e *entity, route *residentDungeonRoute) bool {

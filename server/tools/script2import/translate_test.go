@@ -172,10 +172,26 @@ func TestLibraryLoadsAsNativeScripts(t *testing.T) {
 		*c.Produces.At != (activities.ContractPlace{Floor: 2001, Anchor: activities.Point{3, 3}}) || c.Consumes.Minutes != 2 || c.Consumes.Gold != 300 {
 		t.Fatalf("contract = %+v", got.Contract)
 	}
-	want := [][]string{{"waitmap", "2000", "3"}, {"walkpos", "10", "10"}, {"set", "自动逃跑", "1"}, {"npc_keyword", "开门"},
-		{"chmap", "12", "10"}, {"waitmap", "2001", "3"}, {"walkpos", "3", "3"}, {"end"}}
-	if got.ID != "s2-test" || got.Floor != 2000 || got.Anchor != (activities.Point{10, 10}) || !reflect.DeepEqual(got.Code, want) {
+	// Walk, keyword talk, walk: the program becomes a composite of three
+	// segments, each runnable on its own from where the previous one ended.
+	segments := []string{"s2-test-1", "s2-test-2", "s2-test-3"}
+	if got.ID != "s2-test" || got.Floor != 2000 || got.Anchor != (activities.Point{10, 10}) || !reflect.DeepEqual(got.Segments, segments) ||
+		!reflect.DeepEqual(got.Code, [][]string{{"run", "s2-test-1"}, {"run", "s2-test-2"}, {"run", "s2-test-3"}}) || len(programs) != 4 {
 		t.Fatalf("program = %+v", got)
+	}
+	want := [][][]string{
+		{{"waitmap", "2000", "3"}, {"walkpos", "10", "10"}, {"set", "自动逃跑", "1"}, {"end"}},
+		{{"set", "自动逃跑", "1"}, {"waitmap", "2000", "3"}, {"walkpos", "10", "10"}, {"npc_keyword", "开门"}, {"end"}},
+		{{"set", "自动逃跑", "1"}, {"waitmap", "2000", "3"}, {"chmap", "12", "10"}, {"waitmap", "2001", "3"}, {"walkpos", "3", "3"}, {"end"}},
+	}
+	for i, seg := range programs[1:] {
+		if seg.ID != segments[i] || seg.Category != activities.SegmentCategory || !reflect.DeepEqual(seg.Code, want[i]) ||
+			seg.Contract == nil || seg.Contract.Status != activities.ContractPending || seg.Contract.Requires.At.Floor != 2000 {
+			t.Errorf("segment %d = %+v code %q", i, seg, seg.Code)
+		}
+	}
+	if last := programs[3].Contract; last.Produces.At.Floor != 2001 || last.Consumes.Gold != 300 {
+		t.Errorf("last segment contract = %+v", last)
 	}
 	if _, err := os.Stat(out); err != nil {
 		t.Fatal(err)

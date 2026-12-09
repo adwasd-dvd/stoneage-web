@@ -187,6 +187,8 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 	imported := len(programs)
 	w.assistPrograms = programs
 	w.loadImportedAssistRoutes(programs)
+	w.loadScript2AssistRoutes(programs)
+	w.loadScriptContractTallies(programs)
 	if w.aiActors == nil {
 		return imported, nil
 	}
@@ -475,24 +477,22 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 		for _, entry := range program.Entries {
 			if e.floor == entry.Floor {
 				if !w.residentScriptTripReady(e, program) {
-					for _, id := range program.RequiredItems {
-						if def := w.game.Items[id]; def != nil && !w.hasItem(e, id) {
-							return "居民需要先准备「" + def.Name + "」。"
-						}
-					}
 					if residentDepositSpecies(program) != "" {
 						return "没有可寄放的同名闲置宠物，或仓库、预算不足。"
 					}
-					if program.StartItem != "" {
-						return "居民需要先准备「" + program.StartItem + "」。"
-					}
 					return "居民还没有目的地的羽毛，或留足补给后买不起。"
+				}
+				if missing := w.contractShortfalls(e, program.Requirements()); len(missing) > 0 {
+					return "居民需要先准备：" + describeShortfalls(missing) + "。"
 				}
 				w.startResidentScript(e, program)
 				return "已安排居民试跑：" + program.Title
 			}
 		}
 		return "居民尚未到达脚本所需地图。"
+	}
+	if missing := w.contractShortfalls(e, program.Requirements()); len(missing) > 0 {
+		return "居民需要先准备：" + describeShortfalls(missing) + "。"
 	}
 	w.startResidentScript(e, program)
 	return "已安排在当前位置试跑：" + program.Title
@@ -523,6 +523,10 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 		}
 		w.rememberResidentScriptOutcome(e, useful)
 		reason += " · " + w.residentScriptOutcomeText(outcome)
+		if program := w.aiActors.scripts[run.entryID]; program != nil && program.Contract != nil {
+			measure := measureScriptRun(e, run.entryGold, run.entryItems, w.now().Sub(run.entryAt).Minutes())
+			reason += " · " + w.noteScriptContractRun(program, measure)
+		}
 		if useful {
 			w.publishResidentAssistRoute(e, run, true)
 		} else {
