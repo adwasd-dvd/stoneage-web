@@ -115,6 +115,8 @@ type ContractProduces struct {
 	Items  []ContractItem `json:"items,omitempty"`
 	Events []int          `json:"events,omitempty"`
 	XP     bool           `json:"xp,omitempty"` // a training loop: experience is measured, not declared
+	// Goal is a goal segment's condition in words (goal.go).
+	Goal string `json:"goal,omitempty"`
 }
 
 // GateCondition splits a gate into the NPC name and its native condition.

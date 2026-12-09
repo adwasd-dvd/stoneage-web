@@ -1,0 +1,203 @@
+package world
+
+import (
+	"fmt"
+	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/battle"
+)
+
+// assistReasonGoalLimit pauses a goal segment that used its time or gold
+// limit without reaching its condition. It needs a decision: a player can
+// continue for another round, a resident's plan layer takes it back.
+const assistReasonGoalLimit assistTaskReason = "goal_limit"
+
+// assistGoalRun is a goal segment in progress (activities.GoalCondition).
+// What the character had at the start is kept so progress counts only what
+// this segment achieved.
+type assistGoalRun struct {
+	cond       activities.GoalCondition
+	startedAt  time.Time
+	startLevel int
+	startGold  int
+	startCatch int
+	returned   bool
+}
+
+func (w *World) newAssistGoal(e *entity, cond activities.GoalCondition) *assistGoalRun {
+	g := &assistGoalRun{cond: cond, startedAt: w.now(), startLevel: e.char.Level, startGold: e.char.Gold}
+	if c := cond.Catch; c != nil {
+		g.startCatch = assistGoalCatchCount(e, c.Template)
+	}
+	return g
+}
+
+func assistGoalCatchCount(e *entity, template int) int {
+	count := 0
+	for _, pet := range e.pets.Pets {
+		if pet != nil && pet.TempNo == template && pet.Level == 1 {
+			count++
+		}
+	}
+	return count
+}
+
+// assistGoalStartBlock is why a goal cannot be reached from here at all:
+// the encounter spot never shows the capture target, or the character has
+// no battle pet or pet slot the goal depends on.
+func (w *World) assistGoalStartBlock(e *entity, d residentTrainingDestination) (assistTaskReason, string) {
+	g := d.program.Goal
+	if c := g.Catch; c != nil {
+		if !w.encounterAreaHasTemplate(d.floor, d.script.Destination.Encounter, c.Template) {
+			return assistReasonUnavailable, "目标遇敌区不会出现 Lv.1 " + c.Name
+		}
+		if e.pets.freeCount() == 0 {
+			return assistReasonAction, "宠物栏已满，请先空出一格再抓宠"
+		}
+	}
+	if g.PetTarget(e.char.Level) > 0 && w.petAt(e, e.pets.Battle) == nil {
+		return assistReasonPetRequired, "练宠目标需要一只出战宠物"
+	}
+	return "", ""
+}
+
+func (w *World) encounterAreaHasTemplate(floor, index, template int) bool {
+	bd := w.game.Battle
+	if bd == nil {
+		return false
+	}
+	for k := range bd.Areas {
+		area := &bd.Areas[k]
+		if area.Floor != floor || area.Index != index {
+			continue
+		}
+		for i, id := range area.Groups {
+			group := bd.Groups[id]
+			if group == nil || area.GroupProbs[i] <= 0 {
+				continue
+			}
+			for j, enemyID := range group.Enemies {
+				if enemy := bd.Enemies[enemyID]; enemy != nil && group.Probs[j] > 0 && enemy.TempNo == template && enemy.LvMin <= 1 {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// goalMet reports whether the condition holds. Every listed condition must
+// hold.
+func (w *World) assistGoalMet(e *entity, g *assistGoalRun) bool {
+	c := g.cond
+	if c.CharLevel > 0 && e.char.Level < c.CharLevel || c.Gain > 0 && e.char.Level < g.startLevel+c.Gain {
+		return false
+	}
+	if target := c.PetTarget(e.char.Level); target > 0 {
+		if pet := w.petAt(e, e.pets.Battle); pet == nil || pet.Level < target {
+			return false
+		}
+	}
+	if c.Catch != nil && assistGoalCatchCount(e, c.Catch.Template)-g.startCatch < c.Catch.Need() {
+		return false
+	}
+	if c.Item != nil && w.contractItemCount(e, *c.Item) < c.Item.Need() {
+		return false
+	}
+	return true
+}
+
+// assistGoalProgress is the progress line shown while the segment runs.
+func (w *World) assistGoalProgress(e *entity, g *assistGoalRun) string {
+	c := g.cond
+	text := "目标段 · "
+	switch {
+	case c.Catch != nil:
+		text += fmt.Sprintf("已捕获 Lv.1 %s %d/%d", c.Catch.Name, assistGoalCatchCount(e, c.Catch.Template)-g.startCatch, c.Catch.Need())
+	case c.PetTarget(e.char.Level) > 0:
+		level := 0
+		if pet := w.petAt(e, e.pets.Battle); pet != nil {
+			level = pet.Level
+		}
+		text += fmt.Sprintf("出战宠物 %d/%d 级", level, c.PetTarget(e.char.Level))
+	case c.CharLevel > 0:
+		text += fmt.Sprintf("人物 %d/%d 级", e.char.Level, c.CharLevel)
+	case c.Gain > 0:
+		text += fmt.Sprintf("人物 %d/%d 级", e.char.Level, g.startLevel+c.Gain)
+	case c.Item != nil:
+		text += fmt.Sprintf("%s %d/%d", c.Item.Label(), w.contractItemCount(e, *c.Item), c.Item.Need())
+	}
+	left := time.Duration(c.Minutes)*time.Minute - w.now().Sub(g.startedAt)
+	return text + fmt.Sprintf(" · 剩余约 %d 分钟", max(0, int(left.Minutes())))
+}
+
+// stepAssistGoal runs before the training loop. It reports true when the
+// segment finished or paused on this step.
+func (w *World) stepAssistGoal(e *entity, task *playerAssistTask) bool {
+	g := task.training.goal
+	if w.assistGoalMet(e, g) {
+		done := "目标达成：" + g.cond.Describe()
+		if g.cond.Return && !g.returned {
+			g.returned = true
+			if block := w.tryReturnHome(e); block != returnHomeAllowed {
+				done += " · 未能回记录点：" + block.message()
+			} else {
+				done += " · 已回记录点"
+			}
+		}
+		w.finishPlayerAssistTask(e, "done", done)
+		return true
+	}
+	c := g.cond
+	if c.Catch != nil && e.pets.freeCount() == 0 {
+		w.pausePlayerAssistTaskFor(e, assistReasonAction, "宠物栏已满，空出一格后继续抓宠")
+		return true
+	}
+	if c.PetTarget(e.char.Level) > 0 && w.petAt(e, e.pets.Battle) == nil {
+		w.pausePlayerAssistTaskFor(e, assistReasonPetRequired, "练宠目标需要一只出战宠物")
+		return true
+	}
+	if spent := g.startGold - e.char.Gold; c.Gold > 0 && spent > c.Gold {
+		w.pausePlayerAssistTaskFor(e, assistReasonGoalLimit, fmt.Sprintf("已花 %d 石币，超过目标段上限 %d，未达成：%s", spent, c.Gold, c.Describe()))
+		return true
+	}
+	if w.now().Sub(g.startedAt) >= time.Duration(c.Minutes)*time.Minute {
+		w.pausePlayerAssistTaskFor(e, assistReasonGoalLimit, fmt.Sprintf("已用满 %d 分钟，未达成：%s", c.Minutes, c.Describe()))
+		return true
+	}
+	return false
+}
+
+// assistCaptureTarget is the Lv.1 template the running task wants caught in
+// this battle, from a capture task or a goal segment.
+func (task *playerAssistTask) assistCaptureTarget(ft *fight) (name string, template int) {
+	if task == nil || task.state != "running" || ft == nil {
+		return "", 0
+	}
+	if c := task.capture; c != nil {
+		if c.spot.matchesBattle(ft) {
+			return c.name, c.spot.temp
+		}
+		return "", 0
+	}
+	t := task.training
+	if t == nil || t.goal == nil || t.goal.cond.Catch == nil {
+		return "", 0
+	}
+	area := ft.room.practiceArea
+	if ft.room.pvp || ft.room.npc != nil || len(ft.room.members) != 1 || area == nil || t.area == 0 || area.Index != t.area {
+		return "", 0
+	}
+	return t.goal.cond.Catch.Name, t.goal.cond.Catch.Template
+}
+
+// residentGoalCaptureCommand captures the goal segment's target for a
+// resident, whose battles the server fights.
+func (w *World) residentGoalCaptureCommand(e *entity, enemy *battle.Fighter, target int) *battle.Command {
+	_, template := e.assistTask.assistCaptureTarget(e.fight)
+	if template == 0 || enemy.Seed == nil || enemy.Seed.TempNo != template || enemy.Level != 1 {
+		return nil
+	}
+	return &battle.Command{Kind: battle.Capture, Target: target}
+}

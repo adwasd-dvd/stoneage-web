@@ -20,6 +20,8 @@ type playerAssistTraining struct {
 	next          time.Time
 	confirmTicket bool
 	boughtFeather bool
+	// goal is set when the route ends in a goal segment.
+	goal *assistGoalRun
 	// What an imported program started with, to measure its contract.
 	entryAt    time.Time
 	entryGold  int
@@ -272,7 +274,11 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		w.finishPlayerAssistTask(e, "done", "已达到 140 级")
 		return
 	}
-	if !d.campaign && t.wins >= assistTrainingWins {
+	if t.goal != nil {
+		if w.stepAssistGoal(e, task) {
+			return
+		}
+	} else if !d.campaign && t.wins >= assistTrainingWins {
 		w.finishPlayerAssistTask(e, "done", "练级完成 · 10 场野怪胜利")
 		return
 	}
@@ -354,6 +360,8 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 					return
 				}
 				task.sendStatus(e, "running", fmt.Sprintf("%s · 当前 %d 级，目标 140 级", w.trainingCampaignStop(e).name, e.char.Level), false)
+			} else if t.goal != nil {
+				task.sendStatus(e, "running", w.assistGoalProgress(e, t.goal), false)
 			} else {
 				task.sendStatus(e, "running", fmt.Sprintf("已到达练级点 · 胜利 %d/%d", t.wins, assistTrainingWins), false)
 			}

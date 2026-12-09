@@ -187,6 +187,9 @@ func (w *World) contractConsumesText(c activities.ContractConsumes) []string {
 
 func (w *World) contractProducesText(c activities.ContractProduces) []string {
 	var out []string
+	if c.Goal != "" {
+		out = append(out, "目标："+c.Goal)
+	}
 	if c.At != nil {
 		out = append(out, "到达："+w.assistFloorName(c.At.Floor))
 	}

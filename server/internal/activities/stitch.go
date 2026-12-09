@@ -17,6 +17,9 @@ type StitchSpec struct {
 	Title   string   `json:"title"`
 	Purpose string   `json:"purpose"`
 	Parts   []string `json:"parts"`
+	// Goal makes the end of the last part a goal segment; a goal script
+	// may have a single part.
+	Goal *GoalCondition `json:"goal,omitempty"`
 }
 
 //go:embed stitched.json
@@ -49,8 +52,16 @@ func Stitch(spec StitchSpec, byID map[string]*Script) (*Script, error) {
 	if byID[spec.ID] != nil {
 		return nil, fmt.Errorf("stitched script %q reuses a library id", spec.ID)
 	}
-	if len(spec.Parts) < 2 {
-		return nil, fmt.Errorf("stitched script %q needs at least two parts", spec.ID)
+	if len(spec.Parts) < 2 && (spec.Goal == nil || len(spec.Parts) == 0) {
+		return nil, fmt.Errorf("stitched script %q needs at least two parts, or one part and a goal", spec.ID)
+	}
+	if spec.Goal != nil {
+		if err := spec.Goal.Validate(); err != nil {
+			return nil, fmt.Errorf("stitched script %q: %w", spec.ID, err)
+		}
+		if last := byID[spec.Parts[len(spec.Parts)-1]]; last != nil && last.Goal != nil {
+			return nil, fmt.Errorf("stitched script %q: its last part already has a goal", spec.ID)
+		}
 	}
 	contracts := make([]*ScriptContract, 0, len(spec.Parts))
 	var previous *Script
@@ -83,6 +94,11 @@ func Stitch(spec StitchSpec, byID map[string]*Script) (*Script, error) {
 		Segments: append([]string(nil), spec.Parts...), Contract: CombineContracts(contracts),
 		labels: map[string]int{}}
 	s.Contract.Evidence = "由脚本契约拼接"
+	if spec.Goal != nil {
+		goal := *spec.Goal
+		s.Goal = &goal
+		s.Contract.applyGoal(s.Goal)
+	}
 	// Like an imported composite, the stitched script only runs its parts:
 	// the last part's own end, or its lack of one, decides how it stops.
 	for _, id := range spec.Parts {

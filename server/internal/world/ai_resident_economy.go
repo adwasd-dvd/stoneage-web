@@ -507,6 +507,20 @@ func (w *World) residentCommissionCaptureTarget(e *entity, player *battle.Fighte
 
 func (w *World) residentCaptureCommand(e *entity, player *battle.Fighter) *battle.Command {
 	ft, r := e.fight, e.aiActor.resident
+	if _, template := e.assistTask.assistCaptureTarget(ft); template != 0 {
+		// A shared-assist goal segment names its target (#532).
+		if e.pets.freeCount() == 0 || player.HP*2 < player.MaxHP {
+			return nil
+		}
+		for i, enemy := range ft.b.F {
+			if enemy.Alive() && enemy.Enemy() {
+				if command := w.residentGoalCaptureCommand(e, enemy, i); command != nil {
+					return command
+				}
+			}
+		}
+		return nil
+	}
 	replacing := w.aiActors.adaptiveTraining && r.script == nil && w.residentNeedsReplacementPet(e)
 	if ft.room.pvp || ft.room.npc != nil || ft.room.onEnd != nil || len(ft.room.members) != 1 ||
 		(e.floor != fishingOutskirts && !w.aiActors.adaptiveTraining) || r.returning ||

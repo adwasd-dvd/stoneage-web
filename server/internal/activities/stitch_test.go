@@ -83,12 +83,47 @@ func TestShippedStitchedScriptsChainInThePilotLibrary(t *testing.T) {
 		t.Error(err)
 	}
 	for _, s := range stitched {
-		if s.Contract == nil || s.Contract.Requires.At == nil || s.Contract.Produces.At == nil {
+		if s.Contract == nil || s.Contract.Requires.At == nil || s.Contract.Produces.At == nil && (s.Goal == nil || !s.Goal.Return) {
 			t.Errorf("%s: combined contract lacks its places", s.ID)
 		}
 	}
 	// A library without the parts simply has no stitched scripts.
 	if none, err := StitchLibrary(specs, nil); err != nil || len(none) != 0 {
 		t.Errorf("empty library stitched %d scripts: %v", len(none), err)
+	}
+}
+
+func TestGoalSegmentProducesItsConditionAndNeedsALimit(t *testing.T) {
+	a := stitchPart("a", 100, 200, ContractRequires{}, ContractProduces{})
+	byID := map[string]*Script{"a": a}
+	catch := &GoalCondition{Catch: &GoalCatch{Template: 755, Name: "杨格斯"}, Minutes: 60}
+	s, err := Stitch(StitchSpec{ID: "g", Title: "抓", Parts: []string{"a"}, Goal: catch}, byID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := s.Contract.Produces
+	if s.Goal == nil || !slices.Contains(p.Pets, "杨格斯") || !strings.Contains(p.Goal, "捕获 Lv.1 杨格斯 ×1") ||
+		p.At == nil || s.Contract.Consumes.Minutes != 3+60 {
+		t.Errorf("goal produces: %+v consumes %+v", p, s.Contract.Consumes)
+	}
+	level, err := Stitch(StitchSpec{ID: "l", Title: "练", Parts: []string{"a"},
+		Goal: &GoalCondition{CharLevel: 80, Minutes: 120, Return: true}}, byID)
+	if err != nil || !level.Contract.Produces.XP || level.Contract.Produces.At != nil {
+		t.Errorf("level goal with a return: %v %+v", err, level)
+	}
+	for name, goal := range map[string]*GoalCondition{
+		"no condition": {Minutes: 10},
+		"no limit":     {CharLevel: 10},
+		"bad catch":    {Catch: &GoalCatch{Name: "x"}, Minutes: 10},
+	} {
+		if _, err := Stitch(StitchSpec{ID: "x", Title: "x", Parts: []string{"a"}, Goal: goal}, byID); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+	if _, err := Stitch(StitchSpec{ID: "x", Title: "x", Parts: []string{"a"}}, byID); err == nil {
+		t.Error("a single part without a goal is not a stitched script")
+	}
+	if got := (GoalCondition{PetBelowChar: 5}).PetTarget(40); got != 35 {
+		t.Errorf("pet target %d, want 35", got)
 	}
 }
