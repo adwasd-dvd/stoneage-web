@@ -234,8 +234,7 @@ func (w *World) useFusionFeed(e *entity, slot int, def *data.ItemDef, petSlot in
 		if wait := petfusion.FeedWait(pet.Egg.Last, now); wait <= 0 {
 			w.sysMsg(e, fmt.Sprintf("宠物蛋已经可以喂食了，超过喂食时间%d分%d秒。", -wait/60, -wait%60), colorYellow)
 		}
-		w.itemsChanged(e)
-		w.petsChanged(e)
+		w.feedChanged(e)
 		return
 	}
 	if wait := petfusion.FeedWait(pet.Egg.Last, now); wait > 0 {
@@ -261,6 +260,13 @@ func (w *World) useFusionFeed(e *entity, slot int, def *data.ItemDef, petSlot in
 	} else {
 		w.sysMsg(e, fmt.Sprintf("蛋〈%s〉还要喂食 %d 次。", pet.displayName(), pet.Egg.Feeds), colorYellow)
 	}
+	w.feedChanged(e)
+}
+
+// feedChanged：喂食同时改了道具栏与宠物栏。两份都先序列化，再排存档：itemsChanged 排的第一笔存档
+// 可能在 petsChanged 之前就被写进去，不能是“营养剂扣了、蛋没变”的状态。
+func (w *World) feedChanged(e *entity) {
+	e.char.Pets = e.pets.String()
 	w.itemsChanged(e)
 	w.petsChanged(e)
 }
