@@ -45,6 +45,8 @@ type Rules struct {
 	// AngelPlayerTime and AngelPlayerMin are ANGELPLAYERTIME and ANGELPLAYERMUN.
 	AngelPlayerTime int
 	AngelPlayerMin  int
+	// PetFusion 开放原版的宠物融合（_NPC_FUSION：融合 NPC、宠物蛋喂养与孵化，#584）；预设关闭
+	PetFusion bool
 }
 
 // DefaultRules 是原版的规则，另外经验共享预设开着。
