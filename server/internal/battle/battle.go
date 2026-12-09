@@ -990,10 +990,18 @@ type attackOpts struct {
 	summonPhysical    bool
 
 	professionEnragePet bool
-	encloseHit          bool
-	fixedDefense        bool // Use WORKFIXTOUGH in place of the normal calculated defense.
-	followUpPercent     int  // Sonic and Regret scale the hit on the owner instead of applying Guard.
-	skipItemWear        bool // A special attack settles item wear separately.
+	// professionFirstHit is the strike battle_profession_attack_fun makes
+	// itself: BATTLE_AttackSeq may read a guardian's stats, but the damage
+	// lands on the selected fighter.
+	professionFirstHit bool
+	// noStatus marks a strike resolved outside BATTLE_Attack. Only that
+	// function rolls the command's status and the suit's poison
+	// (battle_event.c:2879).
+	noStatus        bool
+	encloseHit      bool
+	fixedDefense    bool // Use WORKFIXTOUGH in place of the normal calculated defense.
+	followUpPercent int  // Sonic and Regret scale the hit on the owner instead of applying Guard.
+	skipItemWear    bool // A special attack settles item wear separately.
 }
 
 // icon 是攻击者头上要画的技能图示（Event.Icon）。
@@ -1216,13 +1224,14 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 			dmg += int(float64(dmg) * (0.20 + float64(b.Rnd.IntN(n+5)/100)))
 		}
 	}
-	if o.professionEnragePet {
-		// BATTLE_AttackSeq may read the guardian's defenses, but the
-		// enrage handler applies the resulting damage to the selected pet.
+	if o.professionFirstHit || o.professionEnragePet {
+		// BATTLE_AttackSeq may read the guardian's defenses, but
+		// battle_profession_attack_fun applies the result to the selected
+		// fighter (battle_event.c:8216-8226).
 		d, e.Guardian = originalTarget, -1
-		if dmg >= d.HP {
-			dmg = 0
-		}
+	}
+	if o.professionEnragePet && dmg >= d.HP {
+		dmg = 0
 	}
 	if o.mercy && dmg >= d.HP {
 		dmg = max(0, d.HP-1) // BATTLE_DamageSub 的 SHOWMERCY
@@ -1339,7 +1348,7 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	if status == StNone && a.Suit.Poison > 0 {
 		status, turns, statusOffset = StPoison, 3, a.Suit.Poison
 	}
-	if dmg > 0 && status > StNone && d.HP > 0 && b.statusChance(a, d, status, statusOffset, 40, 2) {
+	if dmg > 0 && status > StNone && d.HP > 0 && !o.noStatus && b.statusChance(a, d, status, statusOffset, 40, 2) {
 		d.status[status] = turns + 1
 		if status == StSars {
 			d.sarsSource = true
