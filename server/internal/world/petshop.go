@@ -385,6 +385,7 @@ func (w *World) petDraw(e *entity, n *entity, idx int) string {
 	if idx < 0 || idx >= len(e.pets.Pool) || e.pets.free() < 0 {
 		return ""
 	}
+	w.resetEggTimer(e.pets.Pool[idx]) // npc_petshop.c NPC_PetDel3：领回宠物蛋时重设喂食时间
 	w.addPet(e, e.pets.Pool[idx])
 	e.pets.Pool = append(e.pets.Pool[:idx], e.pets.Pool[idx+1:]...)
 	w.petsChanged(e)

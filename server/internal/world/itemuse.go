@@ -104,6 +104,8 @@ func (w *World) ItemUse(charID, slot, target int) {
 			w.doAction(who, *action, true)
 		}
 		switch def.UseFunc {
+		case "ITEM_useFusionEditBase":
+			w.useFusionFeed(e, slot, def, target-1, pet)
 		case "ITEM_useRecovery":
 			w.useRecoveryField(e, who, slot, def, pet)
 		case "ITEM_useSkillCanned":
@@ -636,6 +638,9 @@ func (w *World) tickPlayers() {
 		}
 		if w.ticks%60 == 0 {
 			w.tickAddExp(e)
+		}
+		if w.ticks%12 == 0 && w.Rules.PetFusion {
+			w.tickEggs(e) // PET_CheckIncubateLoop：每分钟
 		}
 		if e.stay && e.fight == nil && w.game.Battle != nil {
 			if e.aiActor != nil {

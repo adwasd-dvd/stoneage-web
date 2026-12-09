@@ -39,6 +39,8 @@ type NPC struct {
 	Arg     string          // NPC_Util_GetArgStr 的结果（参数文件各行以 "|" 接起来），用 ArgField 取值
 	Windows map[int]*WinDef // 万事通：conff 指定的窗口设定档
 	Family  int             // .create 的 family=（CHAR_FMINDEX）：庄园的 NPC 是第几个村（1..4）
+	// Feature 是本服在 .create 加的 feature=：这个 NPC 属于哪个要设定打开才出现的功能（如 petFusion，#584），空的一律出现
+	Feature string
 }
 
 func showMapNPC(n NPC) bool {
@@ -77,7 +79,7 @@ var Implemented = map[string]bool{"TownPeople": true, "SignBoard": true, "Window
 	"ItemchangeMan": true, "Mic": true, "Action": true, "PetShop": true, "PetSkillShop": true, "NPC_FreePetSkill": true, "Riderman": true, "Duelranking": true,
 	"Familyman": true, "FmDengon": true, "FmLetter": true, "FmHealer": true,
 	"Bus": true, "Airplane": true, "ManorSman": true, "Scheduleman": true, "FMWarpMan": true, "FMPKMan": true, "FMPKCallMan": true,
-	"Transmigration": true, "welfare": true, "TrainingTransport": true}
+	"Transmigration": true, "welfare": true, "TrainingTransport": true, "PetFusion": true}
 
 // loadTemplates 读 npc 目录下所有 .template（npctemplate.c）：模板名 → functionset。
 func loadTemplates(dir string) map[string]string {
@@ -264,6 +266,7 @@ func npcFrom(kv map[string]string, source string) (NPC, bool) {
 	}
 	n.Sprite, _ = strconv.Atoi(kv["graphicname"])
 	n.Family, _ = strconv.Atoi(kv["family"])
+	n.Feature = kv["feature"]
 	if c, err := strconv.Atoi(kv["createnum"]); err == nil {
 		n.CreateNum = c
 	}
