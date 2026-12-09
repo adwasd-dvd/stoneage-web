@@ -2,6 +2,7 @@ package world
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -175,9 +176,10 @@ func TestResidentDecisionRuleDominantPicksWithoutTheModel(t *testing.T) {
 			len(events[0].Decision.Options) != 2 || len(events[0].Decision.Gaps) != 2 {
 			t.Fatalf("the decision should be a structured history event: %+v", events)
 		}
-		// It feeds the ladder: the episode is escalated and the option tried.
+		// It feeds the ladder: the episode is escalated, the ladder's lower-tier
+		// remedy stays on, and the option counts as tried.
 		if r.waitCap.stage != residentWaitRemedy || w.aiActors.waitEscalations.Episodes != 1 ||
-			len(r.waitCap.remedies) != 1 || !strings.Contains(r.waitCap.remedies[0], "低一档") {
+			!slices.Equal(r.waitCap.remedies, []string{"改用低一档练级区", "决策：低一档"}) || !(*now).Before(r.waitCap.lowerTierUntil) {
 			t.Fatalf("the decision should feed the wait cap: %+v", r.waitCap)
 		}
 	})
@@ -459,8 +461,11 @@ func TestResidentDecisionTakesARemoteResidentBackToTheHub(t *testing.T) {
 		if w.aiActors.decisions.Decisions != 1 {
 			t.Fatalf("the decision point should act for the remote wait: %+v", w.aiActors.decisions)
 		}
-		if !hub.run(w, e, &r.waitCap, *now) || e.floor != r.circuit.villageFloor {
-			t.Fatalf("the hub trip should take the resident home, now on floor %d", e.floor)
+		// Without a model the fallback prefers the trip that leads back to
+		// training, and the feather takes the resident home.
+		if events := decisionEvents(e, "练级决策"); len(events) != 1 || events[0].Decision.Kind != residentOptionHubTravel ||
+			e.floor != r.circuit.villageFloor {
+			t.Fatalf("the hub trip should take the resident home, now on floor %d: %+v", e.floor, events)
 		}
 	})
 }
@@ -599,6 +604,167 @@ func TestResidentDecisionKeepsMeasuringWhenAReplacementCannotRun(t *testing.T) {
 		if stats.PartialOutcomes != 1 || stats.Outcomes[residentOptionPetTrain].Count != 0 ||
 			len(events) != 2 || !events[1].Decision.Outcome.Partial || events[1].Decision.Outcome.Minutes != 10 {
 			t.Fatalf("an early-ended sample must be marked partial and not learned: %+v %+v", stats, events)
+		}
+	})
+}
+
+// decisionSupportFixture is the village variant of the support assembly
+// fixture: a resident whose departure needs two helpers, and two helpers in
+// reach whose combined support covers it.
+func decisionSupportFixture(t *testing.T, w *World) (*entity, [2]*entity) {
+	t.Helper()
+	if err := w.LoadAIActors(t.Context(), 1, 3); err != nil {
+		t.Fatal(err)
+	}
+	w.EnableAIResidentExpeditions()
+	w.EnableResidentDecisionPoint()
+	w.RecordAIHistory = true
+	roster := w.aiActors.profiles[aiCompanionProfiles:]
+	r := roster[0].resident
+	exit := r.circuit.leaveVillage[r.doorOffset]
+	e := w.placeAIActor(roster[0], r.circuit.villageFloor, exit.x-2, exit.y)
+	var next [2]*entity
+	for i := range next {
+		for dx := -4; dx <= 1 && next[i] == nil; dx++ {
+			x, y := e.x+dx+i, e.y-2-i
+			if w.aiWalkable(e.floor, x, y) && len(w.searchAIResidentPath(e, e.x, e.y, aiWaypoint{x: x, y: y, radius: 1}, 12)) > 0 {
+				next[i] = w.placeAIActor(roster[i+1], e.floor, x, y)
+			}
+		}
+		if next[i] == nil {
+			t.Fatal("no helper could walk to the village rendezvous")
+		}
+	}
+	now := w.now()
+	w.now = func() time.Time { return now }
+	for _, p := range []*entity{e, next[0], next[1]} {
+		p.char.Level, p.char.HP, p.char.Gold, p.char.Charm = 53, -1, 2000, 100
+		p.char.Vital, p.char.Str, p.char.Tgh, p.char.Dex = 100, 150, 120, 100
+		p.setEventDone(4)
+		p.noenemy = 1
+		p.aiActor.resident.intent = residentIntent{}
+		pet := w.petAt(p, p.pets.Battle)
+		pet.Level, pet.VariableAI = 45, 10000
+		pet.HP = w.petMaxHP(pet)
+		p.pets.Ride = -1
+	}
+	previous := w.residentTrainingLoadout(e)
+	r.training.known = map[int]residentTrainingSample{
+		996:    {UnsafeLoadout: &previous, UnsafeUntil: now.Add(time.Hour)},
+		-31401: {UnsafeUntil: now.Add(time.Hour), UnsafeLevel: e.char.Level, UnsafeParty: 5},
+	}
+	return e, next
+}
+
+func hasOption(opts []residentDecisionOption, kind string) bool {
+	return slices.ContainsFunc(opts, func(o residentDecisionOption) bool { return o.Kind == kind })
+}
+
+func TestResidentDecisionOffersOnlyOptionsThatCanRunNow(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, helpers := decisionSupportFixture(t, w)
+		now := w.now()
+		d := residentTrainingDiagnosis{Reason: residentVillageWait, Level: e.char.Level,
+			Gaps: []residentGapCount{{Gap: residentGapChar, Spots: 3}, {Gap: residentGapRoute, Spots: 3}}}
+		if !w.residentSupportAssemblyJoinable(e) || !hasOption(w.residentDecisionCandidates(e, d, now), residentOptionParty) {
+			t.Fatal("two matching helpers in reach should open the party option")
+		}
+		// A helper that cannot be asked leaves no joinable party: the option
+		// is not offered, rather than picked and found unable to run.
+		helpers[1].fs &^= fsTell
+		if hasOption(w.residentDecisionCandidates(e, d, now), residentOptionParty) {
+			t.Fatal("a party nobody can join must not be offered")
+		}
+		helpers[1].fs |= fsTell
+
+		// Pet food: offered only with food in the bag or a shop in reach.
+		pet := w.petAt(e, e.pets.Battle)
+		pet.VariableAI = -5000
+		if p, _ := w.residentPetNeedingFood(e); p == nil {
+			t.Fatal("the low-loyalty pet should need food")
+		} else {
+			for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+				e.inv[slot] = nil
+			}
+			e.char.Gold = 0
+			if hasOption(w.residentDecisionOptions(e, residentTrainingDiagnosis{Level: e.char.Level,
+				Gaps: []residentGapCount{{Gap: residentGapLoyalty, Spots: 3}}}), residentOptionPetLoyalty) {
+				t.Fatal("pet food the resident cannot get must not be offered")
+			}
+		}
+		pet.VariableAI = 10000
+
+		// An option that still fails to run is not offered to the resident
+		// again for a while, even in a new wait episode.
+		w.stepResidentWaitCap(e)
+		c := &e.aiActor.resident.waitCap
+		c.reason, c.since = residentVillageWait, now
+		dp := &e.aiActor.resident.decision
+		dp.episode = c.since
+		opts := w.residentDecisionCandidates(e, d, now)
+		i := slices.IndexFunc(opts, func(o residentDecisionOption) bool { return o.Kind == residentOptionParty })
+		opts[i].run = func(*World, *entity, *residentWaitCap, time.Time) bool { return false }
+		pending := &residentDecisionPending{started: now, options: opts, diag: d}
+		if w.executeResidentDecision(e, c, now, pending, i, "rule", "") {
+			t.Fatal("the failing option should report it did not run")
+		}
+		dp.tried, dp.episode = nil, now.Add(time.Minute)
+		if hasOption(w.residentDecisionCandidates(e, d, now.Add(5*time.Minute)), residentOptionParty) {
+			t.Fatal("an option that could not run should rest before it is offered again")
+		}
+		if !hasOption(w.residentDecisionCandidates(e, d, now.Add(residentDecisionUnavailableFor)), residentOptionParty) {
+			t.Fatal("the option should be offered again once its rest is over")
+		}
+	})
+}
+
+func TestResidentDecisionFallbackKeepsTheResidentFighting(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, requests := decisionResident(t, w, `{"goal":"activity:freight","reason":"x"}`)
+		w.stepResidentWaitCap(e)
+		*now = now.Add(residentWaitRemedyAfter)
+		for i := range w.aiActors.brain.planningCalls {
+			w.aiActors.brain.planningCalls[i] = *now
+		}
+		runs := map[string]int{}
+		run := func(id string) func(*World, *entity, *residentWaitCap, time.Time) bool {
+			return func(*World, *entity, *residentWaitCap, time.Time) bool { runs[id]++; return true }
+		}
+		opts := func() []residentDecisionOption {
+			return []residentDecisionOption{
+				{ID: "activity:freight", Kind: residentOptionActivity, Label: "运货", GainPerHour: 300, run: run("activity:freight")},
+				{ID: residentOptionPetClinic, Kind: residentOptionPetClinic, Label: "宠物诊所", GainPerHour: 280, run: run(residentOptionPetClinic)},
+				{ID: residentOptionLowerSpot, Kind: residentOptionLowerSpot, Label: "低一档", GainPerHour: 60, XPPerHour: 3000, run: run(residentOptionLowerSpot)},
+				{ID: residentOptionTrainSpot, Kind: residentOptionTrainSpot, Label: "适级", GainPerHour: 50, XPPerHour: 1000, run: run(residentOptionTrainSpot)},
+			}
+		}
+		// With the budget spent, the fallback ignores the higher non-combat
+		// gains and keeps the resident fighting, at the best expected XP.
+		d := testDiagnosis()
+		if got := opts()[w.residentFallbackChoice(opts(), d)].ID; got != residentOptionLowerSpot {
+			t.Fatalf("fallback should prefer the best combat option by XP, got %s", got)
+		}
+		// Learned outcomes count: the train spot has realized far more XP.
+		w.aiActors.decisions.Outcomes = map[string]ResidentDecisionOutcomeStat{
+			residentOptionTrainSpot: {Count: 2, XPPerHour: 9000},
+		}
+		e.aiActor.resident.waitCap.stage = residentWaitRetry
+		w.decideResidentTraining(e, &e.aiActor.resident.waitCap, *now, d, opts(), -1)
+		stats := w.aiActors.decisions
+		if runs[residentOptionTrainSpot] != 1 || len(runs) != 1 || stats.ModelBudget != 1 || stats.ModelCalls != 0 || len(requests) != 0 {
+			t.Fatalf("the budget fallback should run the learned best combat option: %v %+v", runs, stats)
+		}
+		// When the diagnosis says fighting is unsafe, recovery goes first.
+		unsafe := d
+		unsafe.Gaps = append(slices.Clone(d.Gaps), residentGapCount{Gap: residentGapSupplies, Spots: 3})
+		if got := opts()[w.residentFallbackChoice(opts(), unsafe)].ID; got != residentOptionPetClinic {
+			t.Fatalf("unsafe combat should send the resident to recover first, got %s", got)
+		}
+		// With no combat option the best non-combat one is used.
+		if got := opts()[:1][w.residentFallbackChoice(opts()[:1], d)].ID; got != "activity:freight" {
+			t.Fatalf("without combat options the fallback should still act, got %s", got)
 		}
 	})
 }

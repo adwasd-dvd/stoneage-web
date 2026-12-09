@@ -17,13 +17,28 @@ type residentSupportAssembly struct {
 
 func (w *World) startResidentSupportAssembly(e, departure *entity) bool {
 	r, now := e.aiActor.resident, w.now()
-	if now.Before(r.nextSocial) || noPartyFloor(e.floor) ||
-		(e.floor != r.circuit.villageFloor && e.floor != fishingOutskirts) {
+	if now.Before(r.nextSocial) {
 		return false
+	}
+	peers, ok := w.planResidentSupportAssembly(e, departure)
+	if !ok {
+		return false
+	}
+	r.supportAssembly = &residentSupportAssembly{peers: peers, floor: e.floor, until: now.Add(75 * time.Second)}
+	r.nextSocial = now.Add(8 * time.Minute)
+	return w.stepResidentSupportAssembly(e)
+}
+
+// planResidentSupportAssembly finds two available peers in view whose support
+// covers the departure's training need, without committing to them.
+func (w *World) planResidentSupportAssembly(e, departure *entity) (peers [2]*entity, ok bool) {
+	r := e.aiActor.resident
+	if noPartyFloor(e.floor) || (e.floor != r.circuit.villageFloor && e.floor != fishingOutskirts) {
+		return peers, false
 	}
 	need := w.residentTrainingSupportNeed(departure)
 	if need == nil {
-		return false
+		return peers, false
 	}
 	type candidate struct {
 		peer             *entity
@@ -58,26 +73,24 @@ func (w *World) startResidentSupportAssembly(e, departure *entity) bool {
 		return a.peer.id - b.peer.id
 	})
 	if len(candidates) < 2 || candidates[0].attack >= need.requiredSupport() {
-		return false
+		return peers, false
 	}
 	for i, a := range candidates {
 		for _, b := range candidates[i+1:] {
 			if a.attack+b.attack < need.requiredSupport() {
 				break
 			}
-			peers := [2]*entity{a.peer, b.peer}
+			peers = [2]*entity{a.peer, b.peer}
 			if _, ok := w.residentSupportAssemblyRoute(departure, peers); !ok {
 				continue
 			}
 			if b.distance < a.distance {
 				peers[0], peers[1] = peers[1], peers[0]
 			}
-			r.supportAssembly = &residentSupportAssembly{peers: peers, floor: e.floor, until: now.Add(75 * time.Second)}
-			r.nextSocial = now.Add(8 * time.Minute)
-			return w.stepResidentSupportAssembly(e)
+			return peers, true
 		}
 	}
-	return false
+	return [2]*entity{}, false
 }
 
 func residentSupportPeerAvailable(leader, peer *entity) bool {

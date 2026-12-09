@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"sa/server/internal/data"
 )
 
 // Decision point "no suitable training spot" (#523, #530 roadmap phases 4
@@ -43,6 +45,9 @@ const (
 	residentDecisionTrainingPrior = 2.0
 	residentDecisionSpotLimit     = 16
 	residentDecisionLocalRange    = 140
+	// An option that could not run is not offered to the same resident
+	// again for this long, across wait episodes.
+	residentDecisionUnavailableFor = 30 * time.Minute
 )
 
 var residentDecisionReasons = map[string]bool{
@@ -166,11 +171,13 @@ func (w *World) residentDecisionOptions(e *entity, d residentTrainingDiagnosis) 
 		})
 	}
 	if pet, _ := w.residentPetNeedingFood(e); pet != nil {
-		fix(residentOptionPetLoyalty, "喂养或购买宠物食品提高忠诚", func(w *World, e *entity, _ *residentWaitCap, _ time.Time) bool {
-			e.aiActor.resident.nextPetCare = time.Time{}
-			return w.stepResidentPetCare(e)
-		})
-	} else if route := w.residentCharmTrainingRoute(e); route != "" {
+		if w.residentPetFoodReady(e) {
+			fix(residentOptionPetLoyalty, "喂养或购买宠物食品提高忠诚", func(w *World, e *entity, _ *residentWaitCap, _ time.Time) bool {
+				e.aiActor.resident.nextPetCare = time.Time{}
+				return w.stepResidentPetCare(e)
+			})
+		}
+	} else if route := w.residentCharmTrainingRoute(e); route != "" && w.residentCharmRecoveryReady(e) {
 		fix(residentOptionPetLoyalty, "恢复魅力提高宠物忠诚，再走"+route, func(w *World, e *entity, _ *residentWaitCap, _ time.Time) bool {
 			e.aiActor.resident.nextCharmCare = time.Time{}
 			return w.stepResidentCharmRecovery(e)
@@ -228,8 +235,8 @@ func (w *World) residentDecisionOptions(e *entity, d residentTrainingDiagnosis) 
 				return true
 			})
 	}
-	if free && r.supportAssembly == nil && !noPartyFloor(e.floor) &&
-		(e.floor == c.villageFloor || e.floor == fishingOutskirts) {
+	// Party only when a matching pair of residents is in reach now.
+	if free && r.supportAssembly == nil && w.residentSupportAssemblyJoinable(e) {
 		fix(residentOptionParty, "召集同级队友带练", func(w *World, e *entity, _ *residentWaitCap, _ time.Time) bool {
 			r := e.aiActor.resident
 			next := r.nextSocial
@@ -271,6 +278,54 @@ func (w *World) residentDecisionOptions(e *entity, d residentTrainingDiagnosis) 
 		break
 	}
 	return opts
+}
+
+// Feasibility: options that cannot run now are left out when the list is
+// built, so the choice is only among actions the resident can take.
+
+func (w *World) residentSupportAssemblyJoinable(e *entity) bool {
+	_, ok := w.planResidentSupportAssembly(e, w.residentDecisionProbe(e))
+	return ok
+}
+
+// residentPetFoodReady mirrors stepResidentPetCare: food in the bag, or food
+// the village pet shop stocks within budget while the resident is there.
+func (w *World) residentPetFoodReady(e *entity) bool {
+	r := e.aiActor.resident
+	if r.script != nil || e.busy() || e.party != nil || r.returning {
+		return false
+	}
+	for i := data.EquipSlots; i < data.ItemSlots; i++ {
+		if residentPetFoodLoyalty(w.itemDef(e.inv[i])) > 0 {
+			return true
+		}
+	}
+	return (e.floor == r.circuit.villageFloor || e.floor == r.circuit.petShopFloor) && w.residentPetFoodOffer(e).shop != nil
+}
+
+// residentCharmRecoveryReady mirrors the preconditions of
+// stepResidentCharmRecovery, apart from its own retry timer.
+func (w *World) residentCharmRecoveryReady(e *entity) bool {
+	r := e.aiActor.resident
+	if e.char.Charm >= 100 || e.party != nil || e.busy() || r.returning || r.script != nil || r.nativeRouteID != "" ||
+		residentHasFreight(e) || r.credit.FreightStake > 0 {
+		return false
+	}
+	for _, npc := range w.floors[r.circuit.clinicFloor] {
+		if npc.npc != nil && npc.npc.Function == "Charm" && !npc.hidden() {
+			return true
+		}
+	}
+	return false
+}
+
+// residentDecisionCandidates are the options still open to the resident: not
+// tried in this episode, and not recently found unable to run.
+func (w *World) residentDecisionCandidates(e *entity, diag residentTrainingDiagnosis, now time.Time) []residentDecisionOption {
+	dp := &e.aiActor.resident.decision
+	return slices.DeleteFunc(w.residentDecisionOptions(e, diag), func(o residentDecisionOption) bool {
+		return slices.Contains(dp.tried, o.ID) || now.Before(dp.unavailable[o.ID])
+	})
 }
 
 // residentHubTrainingGain is the best estimate among the training transport
@@ -426,6 +481,66 @@ func residentRuleChoice(opts []residentDecisionOption) (best int, dominant bool)
 	return best, top >= second*residentDecisionMarginRatio && top-second >= residentDecisionMarginGain
 }
 
+// residentCombatOption reports whether an option keeps the resident in fights.
+func residentCombatOption(o residentDecisionOption) bool {
+	switch o.Kind {
+	case residentOptionTrainSpot, residentOptionLowerSpot, residentOptionHubTravel, residentOptionParty,
+		residentOptionPetTrain, residentOptionPetCatch:
+		return true
+	}
+	return o.ID == residentOptionActivity+":forage"
+}
+
+// residentCombatUnsafe reports that the diagnosis rules out fighting until the
+// resident or its pet recovers.
+func residentCombatUnsafe(d residentTrainingDiagnosis) bool {
+	return d.hasGap(residentGapSupplies)
+}
+
+// residentExpectedXP is an option's XP per hour, blended with the realized
+// XP of its kind like applyResidentDecisionLearning blends the gain.
+func (w *World) residentExpectedXP(o residentDecisionOption) float64 {
+	xp := float64(o.XPPerHour)
+	if stat := w.aiActors.decisions.Outcomes[o.Kind]; stat.Count > 0 {
+		n := float64(stat.Count)
+		if xp <= 0 {
+			return stat.XPPerHour
+		}
+		return (xp + n*stat.XPPerHour) / (1 + n)
+	}
+	return xp
+}
+
+// residentFallbackChoice picks without the model. Options that keep the
+// resident fighting go first, unless combat is unsafe, when recovery goes
+// first; within a tier, the higher learned or expected XP per hour wins, and
+// the gain breaks ties.
+func (w *World) residentFallbackChoice(opts []residentDecisionOption, d residentTrainingDiagnosis) int {
+	unsafe := residentCombatUnsafe(d)
+	tier := func(o residentDecisionOption) int {
+		if unsafe && (o.Kind == residentOptionClinic || o.Kind == residentOptionPetClinic) {
+			return 2
+		}
+		if residentCombatOption(o) {
+			return 1
+		}
+		return 0
+	}
+	best := -1
+	for i, o := range opts {
+		if best < 0 {
+			best = i
+			continue
+		}
+		b := opts[best]
+		if c := cmp.Or(cmp.Compare(tier(o), tier(b)), cmp.Compare(w.residentExpectedXP(o), w.residentExpectedXP(b)),
+			cmp.Compare(o.GainPerHour, b.GainPerHour)); c > 0 {
+			best = i
+		}
+	}
+	return best
+}
+
 // residentObviousFix reports the single fix when every meaningful failure
 // points at one gap. Spots above the resident's level and spots that are only
 // too easy do not count: they are not what keeps it from training.
@@ -543,6 +658,9 @@ type residentDecisionPoint struct {
 	active    *residentDecisionActive
 	sequence  uint64
 	done      bool
+	// unavailable holds option IDs that could not run, until the time they
+	// may be offered again.
+	unavailable map[string]time.Time
 }
 
 func residentScoreTotal(r *aiResident) float64 {
@@ -645,7 +763,7 @@ func (w *World) stepResidentTrainingDecision(e *entity, c *residentWaitCap, now 
 	}
 	dp := &e.aiActor.resident.decision
 	if !dp.episode.Equal(c.since) {
-		*dp = residentDecisionPoint{episode: c.since, active: dp.active, sequence: dp.sequence}
+		*dp = residentDecisionPoint{episode: c.since, active: dp.active, sequence: dp.sequence, unavailable: dp.unavailable}
 	}
 	if dp.pending != nil {
 		return true, w.continueResidentDecision(e, c, now)
@@ -663,9 +781,7 @@ func (w *World) stepResidentTrainingDecision(e *entity, c *residentWaitCap, now 
 	}
 	dp.nextCheck = now.Add(residentDecisionCheckGap)
 	diag := w.diagnoseResidentTraining(e, c.reason)
-	opts := slices.DeleteFunc(w.residentDecisionOptions(e, diag), func(o residentDecisionOption) bool {
-		return slices.Contains(dp.tried, o.ID)
-	})
+	opts := w.residentDecisionCandidates(e, diag, now)
 	obvious := residentObviousFix(diag, opts)
 	if elapsed < remedyAfter && obvious < 0 {
 		return false, false
@@ -684,6 +800,7 @@ func (w *World) stepResidentTrainingDecision(e *entity, c *residentWaitCap, now 
 func (w *World) decideResidentTraining(e *entity, c *residentWaitCap, now time.Time, diag residentTrainingDiagnosis,
 	opts []residentDecisionOption, obvious int) bool {
 	dp := &e.aiActor.resident.decision
+	w.keepResidentLowerTier(e, c, now)
 	pending := &residentDecisionPending{started: now, options: opts, diag: diag, minutes: int(now.Sub(c.since) / time.Minute)}
 	if obvious >= 0 {
 		pending.obvious = true
@@ -699,11 +816,32 @@ func (w *World) decideResidentTraining(e *entity, c *residentWaitCap, now time.T
 	return w.continueResidentDecision(e, c, now)
 }
 
+// keepResidentLowerTier keeps the ladder's first remedy when the decision
+// point takes its rung: from the remedy threshold on, the route recheck also
+// accepts lower-yield training areas. This is how most stuck residents got
+// back to fighting under the ladder alone; it stays on whatever is chosen.
+func (w *World) keepResidentLowerTier(e *entity, c *residentWaitCap, now time.Time) {
+	remedyAfter, _, _ := w.aiActors.waitCap.thresholds()
+	if now.Sub(c.since) < remedyAfter || now.Before(c.lowerTierUntil) {
+		return
+	}
+	r := e.aiActor.resident
+	c.lowerTierUntil = now.Add(residentWaitLowerTierHold)
+	r.retryTrainingRoute, r.nextRouteCheck = time.Time{}, time.Time{}
+	r.training.gateRecheck, r.training.noPracticeUntil, r.training.nextAdvice = time.Time{}, time.Time{}, time.Time{}
+	const name = "改用低一档练级区"
+	if !slices.Contains(c.remedies, name) {
+		c.remedies = append(c.remedies, name)
+		w.residentWaitEscalations().Remedies++
+		w.recordResidentWaitEscalation(e, c, now, residentWaitRemedy.String(), name)
+	}
+}
+
 // continueResidentDecision asks the model, waits for its reply, or falls back.
 func (w *World) continueResidentDecision(e *entity, c *residentWaitCap, now time.Time) bool {
 	dp := &e.aiActor.resident.decision
 	pending := dp.pending
-	best, _ := residentRuleChoice(pending.options)
+	best := w.residentFallbackChoice(pending.options, pending.diag)
 	fallback := func(cause string) bool {
 		dp.pending = nil
 		stats := w.residentDecisionStats()
@@ -833,8 +971,14 @@ func (w *World) executeResidentDecision(e *entity, c *residentWaitCap, now time.
 		dp.active = &residentDecisionActive{kind: opt.Kind, id: opt.ID, at: now, measureAt: now.Add(residentDecisionOutcomeAfter),
 			trans: e.char.Trans, level: e.char.Level, exp: e.char.Exp, score: residentScoreTotal(r)}
 	} else {
-		// The option did not take effect now; decide again soon without it.
+		// The option did not take effect now; decide again soon without it,
+		// and do not offer it to this resident again for a while.
 		dp.next = now.Add(residentWaitRemedyGap)
+		if dp.unavailable == nil {
+			dp.unavailable = make(map[string]time.Time)
+		}
+		maps.DeleteFunc(dp.unavailable, func(_ string, until time.Time) bool { return !now.Before(until) })
+		dp.unavailable[opt.ID] = now.Add(residentDecisionUnavailableFor)
 	}
 	// Feed the ladder: the episode is escalated and the option counts as tried.
 	if c.stage < residentWaitRemedy {
