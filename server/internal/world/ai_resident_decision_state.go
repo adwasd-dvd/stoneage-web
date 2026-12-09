@@ -43,7 +43,7 @@ func (w *World) residentDecisionState(e *entity) residentDecisionState {
 	combat := fighter.EffectivePhysicalStats()
 	s := residentDecisionState{
 		Training: r.training.points, Aid: r.helpPoints, Trade: r.tradeMerit.Points,
-		Level: e.char.Level, Rebirth: e.char.Trans, Career: playerResidentCareer(e).Name,
+		Level: e.char.Level, Rebirth: e.char.Trans, Career: w.residentCareer(e).Name,
 		HP: decisionHP(e.char.HP, stats.MaxHP), MP: 100 * min(e.char.MP, stats.MaxMP) / max(1, stats.MaxMP),
 		Charm: stats.Charm, Attack: stats.Atk, Defense: stats.Def, Speed: stats.Quick, Unspent: e.char.Points,
 		CombatAttack: combat.Atk, CombatDefense: combat.Def, CombatSpeed: combat.Quick,
@@ -257,7 +257,7 @@ func (s residentDecisionState) factors(goal, quest string) []residentScoreFactor
 		}
 	case "quest":
 		if s.Career == "完成成人礼" && quest == "adult-rite" ||
-			s.Career == "解五兄弟之谜" && quest == "five-brothers" {
+			s.Career == fiveBrothersCareer && quest == "five-brothers" {
 			add("推进当前生涯目标", .85)
 		}
 		if s.HP < 70 || weakPet {

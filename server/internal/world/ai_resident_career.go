@@ -115,7 +115,7 @@ func playerResidentCareer(e *entity) residentCareer {
 	case e.char.Level >= 30 && !e.eventDone(4):
 		return residentCareer{"完成成人礼", "按任务日志找接引人，准备战宠和回复道具"}
 	case e.char.Level >= 30 && !e.eventDone(31):
-		return residentCareer{"解五兄弟之谜", "查吉鲁入口和谜题，清出背包，准备打守关战"}
+		return residentCareer{fiveBrothersCareer, "查吉鲁入口和谜题，清出背包，准备打守关战"}
 	case e.char.Level >= 30:
 		return residentCareer{"完成中期任务", "换合适的练级区，找队友打任务，并为转生准备"}
 	case e.char.Level >= 15:
@@ -132,4 +132,59 @@ func residentRebirthTarget(e *entity) int {
 		return transMinLevel
 	}
 	return [...]int{80, 120, 130}[e.aiActor.resident.index%3]
+}
+
+const (
+	fiveBrothersCareer        = "解五兄弟之谜"
+	fiveBrothersTrainingStage = "为五兄弟试炼练级"
+)
+
+// residentCareer refines the level-and-event plan with what the resident can
+// start now. The Five Brothers stage spans Lv.30–79, while its native trial is
+// a single Lv.67–68 guardian. Until a healthy resident could win that fight
+// the quest is not offered, so the plan names the training gap instead of a
+// quest step the resident cannot take (#553). A started puzzle keeps its stage.
+func (w *World) residentCareer(e *entity) residentCareer {
+	career := playerResidentCareer(e)
+	if career.Name != fiveBrothersCareer || e.eventNow(28) || e.eventDone(28) || e.eventNow(31) {
+		return career
+	}
+	if guardian := w.residentFiveBrothersTrialGap(e); guardian != "" {
+		return residentCareer{fiveBrothersTrainingStage, guardian +
+			" 暂时打不过：先换合适的练级区升级、练主力宠并保持忠诚，或先做转生前置任务；战力够了再去吉鲁解谜"}
+	}
+	return career
+}
+
+// residentFiveBrothersTrialGap names the guardian when the native trial
+// forecast fails even at full HP. Current HP decides departures, not the stage.
+func (w *World) residentFiveBrothersTrialGap(e *entity) string {
+	plan, ok := playerAssistPlan(playerQuestPrefix + "five-brothers")
+	if !ok {
+		return ""
+	}
+	for _, stage := range plan.Stage {
+		if stage.Target.Action != "battle" {
+			continue
+		}
+		npc := w.residentActivityGuard(stage.Target, true)
+		guardian, _ := w.residentBrudeTarget(npc)
+		if guardian == nil {
+			return ""
+		}
+		probe, bag := *e, *e.pets
+		probe.char.HP, probe.pets = -1, &bag
+		for slot, pet := range bag.Pets {
+			if pet != nil {
+				healthy := *pet
+				healthy.HP = w.petMaxHP(pet)
+				bag.Pets[slot] = &healthy
+			}
+		}
+		if _, block := w.residentBrudeTrial(&probe, npc); block != "" {
+			return fmt.Sprintf("%s Lv.%d", guardian.Name, guardian.Level)
+		}
+		return ""
+	}
+	return ""
 }
