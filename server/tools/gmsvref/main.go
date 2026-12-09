@@ -100,26 +100,34 @@ func main() {
 	}
 	opts := options{word: *word, fold: *fold, maxHits: *maxHits, goTests: *goTests, maxBytes: 16 << 20}
 	out := bufio.NewWriter(os.Stdout)
-	defer out.Flush()
+	incomplete := false
 	for _, kw := range flag.Args() {
 		if strings.TrimSpace(kw) == "" {
 			continue
 		}
 		results := make([][]hit, len(selected))
+		errs := make([]error, len(selected))
 		for i, s := range selected {
 			if s.root == "" {
-				continue
+				errs[i] = fmt.Errorf("未找到目录（设置 %s）", s.env)
+			} else {
+				results[i], errs[i] = search(s, kw, opts)
 			}
-			results[i], err = search(s, kw, opts)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "%s: %v\n", s.label, err)
+			if errs[i] != nil {
+				incomplete = true
+				fmt.Fprintf(os.Stderr, "%s 未扫描: %v\n", s.label, errs[i])
 			}
 		}
 		if *markdown {
-			writeMarkdown(out, kw, selected, results, opts.maxHits)
+			writeMarkdown(out, kw, selected, results, errs, opts.maxHits)
 		} else {
-			writeText(out, kw, selected, results, opts.maxHits)
+			writeText(out, kw, selected, results, errs, opts.maxHits)
 		}
+	}
+	out.Flush()
+	if incomplete {
+		// An unscanned source must not read as "GMSV has no counterpart".
+		os.Exit(1)
 	}
 }
 
@@ -192,7 +200,24 @@ func resolveSources(start string) []source {
 			}
 		}
 	}
+	for i := range sources {
+		sources[i].root = realDir(sources[i].root)
+	}
 	return sources
+}
+
+// realDir resolves symlinks so that filepath.WalkDir, which does not follow
+// a symlinked root, scans the directory itself. It returns "" when dir is
+// empty or cannot be resolved to a directory.
+func realDir(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil || !isDir(resolved) {
+		return ""
+	}
+	return resolved
 }
 
 func selectSources(all []source, list string) ([]source, error) {
@@ -312,13 +337,23 @@ func search(s source, kw string, opts options) ([]hit, error) {
 	if opts.fold {
 		want = asciiLower(kw)
 	}
+	root, err := filepath.EvalSymlinks(s.root)
+	if err != nil {
+		return nil, err
+	}
+	if !isDir(root) {
+		return nil, fmt.Errorf("%s 不是目录", s.root)
+	}
 	var hits []hit
-	err := filepath.WalkDir(s.root, func(path string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return nil // unreadable entries are skipped
+			if path == root {
+				return err // the source itself could not be read
+			}
+			return nil // unreadable entries below it are skipped
 		}
 		if d.IsDir() {
-			if path != s.root && skipDirs[d.Name()] {
+			if path != root && skipDirs[d.Name()] {
 				return filepath.SkipDir
 			}
 			return nil
@@ -337,7 +372,7 @@ func search(s source, kw string, opts options) ([]hit, error) {
 		if err != nil || isBinary(body) {
 			return nil
 		}
-		rel, _ := filepath.Rel(s.root, path)
+		rel, _ := filepath.Rel(root, path)
 		hits = append(hits, matchFile(filepath.ToSlash(rel), body, ns, want, word, opts.fold)...)
 		return nil
 	})
@@ -472,11 +507,11 @@ func snippet(text, kw string) string {
 	return s
 }
 
-func writeText(w io.Writer, kw string, sources []source, results [][]hit, max int) {
+func writeText(w io.Writer, kw string, sources []source, results [][]hit, errs []error, max int) {
 	fmt.Fprintf(w, "### %s\n", kw)
 	for i, s := range sources {
-		if s.root == "" {
-			fmt.Fprintf(w, "== %s：未找到目录（设置 %s）\n", s.label, s.env)
+		if errs[i] != nil {
+			fmt.Fprintf(w, "== %s：未扫描，%v\n", s.label, errs[i])
 			continue
 		}
 		hits := results[i]
@@ -492,11 +527,11 @@ func writeText(w io.Writer, kw string, sources []source, results [][]hit, max in
 	fmt.Fprintln(w)
 }
 
-func writeMarkdown(w io.Writer, kw string, sources []source, results [][]hit, max int) {
+func writeMarkdown(w io.Writer, kw string, sources []source, results [][]hit, errs []error, max int) {
 	fmt.Fprintf(w, "**`%s`**\n\n| 来源 | 位置 | 片段 |\n| --- | --- | --- |\n", kw)
 	for i, s := range sources {
-		if s.root == "" {
-			fmt.Fprintf(w, "| %s | 未找到目录 | 设置 `%s` |\n", s.label, s.env)
+		if errs[i] != nil {
+			fmt.Fprintf(w, "| %s | 未扫描 | %s |\n", s.label, mdCell(errs[i].Error()))
 			continue
 		}
 		hits := results[i]

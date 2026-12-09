@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -146,9 +147,45 @@ func TestResolveSourcesFromEnvAndParents(t *testing.T) {
 func TestMarkdownEscapesCells(t *testing.T) {
 	var buf bytes.Buffer
 	writeMarkdown(&buf, "x", []source{{label: "A", root: "/r"}, {label: "B", env: "GMSVREF_DATA"}},
-		[][]hit{{{file: "f.c", line: 3, text: "a | `b` x"}}, nil}, 10)
+		[][]hit{{{file: "f.c", line: 3, text: "a | `b` x"}}, nil},
+		[]error{nil, errors.New("未找到目录（设置 GMSVREF_DATA）")}, 10)
 	out := buf.String()
-	if !strings.Contains(out, "| A | `f.c:3` | `a \\| 'b' x` |") || !strings.Contains(out, "| B | 未找到目录 | 设置 `GMSVREF_DATA` |") {
+	if !strings.Contains(out, "| A | `f.c:3` | `a \\| 'b' x` |") || !strings.Contains(out, "| B | 未扫描 | `未找到目录（设置 GMSVREF_DATA）` |") {
 		t.Fatalf("markdown:\n%s", out)
+	}
+}
+
+// filepath.WalkDir does not follow a symlinked root. A symlinked reference
+// tree must still be scanned, and a missing one must fail instead of
+// reporting "no hits".
+func TestSymlinkedRootIsScanned(t *testing.T) {
+	base := t.TempDir()
+	target := filepath.Join(base, "real")
+	writeFile(t, filepath.Join(target, "battle", "x.c"), []byte("int PROFESSION_scapegoat(void);\n"))
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	hits, err := search(source{root: link}, "PROFESSION_scapegoat", options{maxBytes: 1 << 20})
+	if err != nil || len(hits) != 1 || hits[0].file != "battle/x.c" {
+		t.Fatalf("symlinked root: hits %+v, err %v", hits, err)
+	}
+
+	t.Setenv("GMSVREF_CODE", link)
+	for _, s := range resolveSources(base) {
+		if s.key == "code" && s.root != target {
+			t.Fatalf("resolved code root %q, want %q", s.root, target)
+		}
+	}
+
+	if _, err := search(source{root: filepath.Join(base, "missing")}, "x", options{maxBytes: 1 << 20}); err == nil {
+		t.Fatal("a missing root must be reported as unscanned")
+	}
+	broken := filepath.Join(base, "broken")
+	if err := os.Symlink(filepath.Join(base, "gone"), broken); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := search(source{root: broken}, "x", options{maxBytes: 1 << 20}); err == nil {
+		t.Fatal("a dangling symlink root must be reported as unscanned")
 	}
 }

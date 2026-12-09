@@ -23,7 +23,7 @@ go run ./tools/gmsvref 20613                       # 道具、技能、NPC 编�
 go run ./tools/gmsvref -md -src code,go 20613       # 输出 Markdown 表，贴进工单或 PR
 ```
 
-工具按来源分组列出 `文件:行号` 片段：GMSV C/Lua、GMSV 数据包、本服 `server/` 和本服游戏数据。参考数据的 GBK／Big5 编码自动识别并转成 UTF-8 显示。`-i` 忽略英文大小写，`-w` 强制整词，`-tests` 包含 Go 测试，`-max` 调整每个来源的显示条数，`-roots` 打印实际使用的目录。
+工具按来源分组列出 `文件:行号` 片段：GMSV C/Lua、GMSV 数据包、本服 `server/` 和本服游戏数据。参考数据的 GBK／Big5 编码自动识别并转成 UTF-8 显示。`-i` 忽略英文大小写，`-w` 强制整词，`-tests` 包含 Go 测试，`-max` 调整每个来源的显示条数，`-roots` 打印实际使用的目录。目录可以是符号链接。任一来源未找到或无法读取时，该来源标为「未扫描」，命令以状态 1 退出；这种结果不能当作“原版无对应”。
 
 参考源码和数据不进仓库。默认从当前目录向上查找 `docs/gmsv-code` 和 `docs/ok-gmsv-data`，本服数据默认取 `STONEAGE_TEST_DATA`，再退到仓库的 `gamedata/`。其他位置用环境变量指定：
 
