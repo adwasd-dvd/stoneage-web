@@ -70,6 +70,8 @@ type aiActorRoster struct {
 	fixedLevelingCampaign                                 bool
 	residentRescue                                        bool
 	nextPublicResidentChat                                time.Time
+	waitCap                                               residentWaitCapPolicy
+	waitEscalations                                       ResidentWaitEscalations
 }
 
 // EnableAIResidentExpeditions lets the regular world loop use proven training routes.
