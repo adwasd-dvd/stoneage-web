@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -37,9 +39,46 @@ func TestPetFusionFieldsSaveRoundTrip(t *testing.T) {
 	}
 }
 
+// repoFeatureNPCs 让融合测试也能在 STONEAGE_TEST_DATA 指向原版数据时跑：原版没有本服补的融合 NPC
+// （gamedata/npc/add80/sa50/petfusion、bone），就从仓库的 gamedata/npc 读出写了 feature= 的那几个放进世界。
+func repoFeatureNPCs(t *testing.T, w *World) {
+	t.Helper()
+	have := false
+	w.Do(func() { have = len(w.featureNPCs) > 0 })
+	if have {
+		return
+	}
+	dir := filepath.Join("..", "..", "..", "gamedata", "npc")
+	if _, err := os.Stat(filepath.Join(dir, "add80", "sa50", "petfusion", "petfusion.create")); err != nil {
+		t.Skip("repository gamedata/npc (pet fusion NPCs) is not checked out")
+	}
+	defs, err := data.LoadNPCs(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var extra []*data.NPC
+	for i := range defs {
+		if defs[i].Feature != "" {
+			extra = append(extra, &defs[i])
+		}
+	}
+	w.Do(func() {
+		for i, n := range extra {
+			if w.game.Floors[n.Floor] == nil {
+				continue
+			}
+			e := &entity{id: 3_000_000 + i, kind: "npc", name: n.Name, sprite: n.Sprite, floor: n.Floor, x: n.X, y: n.Y, dir: n.Dir, npc: n}
+			w.addToFloor(e)
+			w.featureNPCs = append(w.featureNPCs, e)
+		}
+		w.updateFeatureNPCs()
+	})
+}
+
 // enablePetFusion 打开 rules.petFusion 并显示融合的 NPC；clock 是假的时钟（之后用 advance 往前拨）。
 func enablePetFusion(t *testing.T, w *World) (advance func(time.Duration)) {
 	t.Helper()
+	repoFeatureNPCs(t, w)
 	clock := time.Unix(1_800_000_000, 0)
 	w.Do(func() {
 		w.Rules.PetFusion = true
@@ -52,6 +91,7 @@ func enablePetFusion(t *testing.T, w *World) (advance func(time.Duration)) {
 // 融合的 NPC（三个村的助手与博士弟子）和加加村的猎人、法师都写了 feature=petFusion：设定关着时看不到也不能说话。
 func TestPetFusionNPCsFollowTheFlag(t *testing.T) {
 	w, db, _ := setup(t)
+	repoFeatureNPCs(t, w)
 	var fusion, explain, bone []*entity
 	w.Do(func() {
 		for _, n := range w.featureNPCs {
@@ -325,6 +365,7 @@ func TestPetFusionThroughHatch(t *testing.T) {
 // 设定关着时营养剂没有作用，也不收走。
 func TestPetFusionFeedNeedsTheFlag(t *testing.T) {
 	w, db, g := setup(t)
+	repoFeatureNPCs(t, w)
 	n := findNPC(t, w, "PetFusion", "petfusion.arg")
 	c, cl := besideNPC(t, w, db, "feedoff", n)
 	id := int(c.ID)
