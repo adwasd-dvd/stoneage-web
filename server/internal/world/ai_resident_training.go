@@ -39,6 +39,9 @@ type residentTrainingSample struct {
 	MeasuredAt    time.Time                `json:"measuredAt,omitzero"`
 	Minutes       float64                  `json:"minutes,omitempty"`
 	AbuSolo       *residentAbuSoloProof    `json:"abuSolo,omitempty"`
+	// ExpRate is rules.expRate when the window was measured. Saves from
+	// before #547 lack it and were all measured at rate 1.
+	ExpRate float64 `json:"expRate,omitempty"`
 }
 
 type residentAbuSoloProof struct {
@@ -46,11 +49,18 @@ type residentAbuSoloProof struct {
 	At    time.Time
 }
 
-// minXP is the battle XP that proves a productive solo session; scale it with
-// expRate (Rules.scaledXP) so the proof still means the same number of kills.
-func (s residentTrainingSample) abuSoloProof(minXP float64) *residentAbuSoloProof {
+// rateOneXP converts XP measured in this sample back to expRate 1, so a
+// proof keeps meaning the same number of kills after the rate changes.
+func (s residentTrainingSample) rateOneXP(xp float64) float64 {
+	if s.ExpRate <= 0 {
+		return xp
+	}
+	return xp / s.ExpRate
+}
+
+func (s residentTrainingSample) abuSoloProof() *residentAbuSoloProof {
 	if s.Floor == 10006 && s.Spot != nil && s.Spot.PartySize == 1 && s.Score > 0 && !s.Avoid &&
-		!s.MeasuredAt.IsZero() && s.Spot.XPPerMinute*max(1, s.Minutes) >= minXP {
+		!s.MeasuredAt.IsZero() && s.rateOneXP(s.Spot.XPPerMinute*max(1, s.Minutes)) >= residentAbuSoloProofXP {
 		return &residentAbuSoloProof{Level: s.Level, At: s.MeasuredAt}
 	}
 	return s.AbuSolo
@@ -429,6 +439,7 @@ func (w *World) settleResidentTraining(e *entity, trial *residentTrainingTrial) 
 	sample := residentTrainingSample{
 		Level: e.char.Level, Score: score.PerMinute, Until: now.Add(12 * time.Minute), Avoid: trial.losses >= 2 || score.LowYieldCost > 0,
 		Team: e.party != nil, MaxHP: hp, Floor: trial.floor, MeasuredAt: now, Minutes: elapsed.Minutes(),
+		ExpRate: w.Rules.ExpRate,
 	}
 	if sample.Floor == 0 {
 		sample.Floor = e.floor
@@ -453,9 +464,9 @@ func (w *World) settleResidentTraining(e *entity, trial *residentTrainingTrial) 
 	sample.UnsafePetLoss = previous.UnsafePetLoss
 	sample.PetDownAt = previous.PetDownAt
 	if sample.Floor == 10006 && !sample.Avoid {
-		sample.AbuSolo = sample.abuSoloProof(w.Rules.scaledXP(residentAbuSoloProofXP))
+		sample.AbuSolo = sample.abuSoloProof()
 		if sample.AbuSolo == nil {
-			sample.AbuSolo = previous.abuSoloProof(w.Rules.scaledXP(residentAbuSoloProofXP))
+			sample.AbuSolo = previous.abuSoloProof()
 		}
 	}
 	sample.Shared = sample.Spot != nil && elapsed >= time.Minute && !score.Dry && !sample.Avoid && sample.Score > 0 &&
