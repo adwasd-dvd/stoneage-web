@@ -7,6 +7,7 @@
   <title>石器时代 · 训练监控</title>
   <link rel="stylesheet" href="style.css">
   <script src="resident-story.js" defer></script>
+  <script src="work.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -16,8 +17,7 @@
       <button type="button" data-page="simulation">居民档案</button>
       <button type="button" data-page="game" aria-current="page">在线游戏服</button>
       <button type="button" data-page="interactions">互动</button>
-      <button type="button" data-page="tests">测试结果</button>
-      <button type="button" data-page="development">开发与决策</button>
+      <button type="button" data-page="work">工作进展</button>
     </nav>
     <div class="connection" id="connection" role="status">连接中</div>
   </header>
@@ -139,6 +139,21 @@
         </div>
         <div id="interaction-list" class="list"></div>
       </div>
+    </section>
+    <section id="work" hidden aria-label="工作进展">
+      <section class="panel work-owner"><div class="panel-head"><div><h2>等你处理 <span id="work-owner-count" class="work-count"></span></h2><p>需要你批准或决定的事；在对话里回复即可</p></div></div><div id="work-owner" class="work-list"></div></section>
+      <section class="panel"><div class="panel-head"><div><h2>进行中</h2><p>两个 agent 各自认领的工单和 PR，以及 PR 卡在哪一步</p></div></div>
+        <div class="work-columns">
+          <div><h3 class="work-agent">Claude</h3><div id="work-claude" class="work-list"></div></div>
+          <div><h3 class="work-agent">Codex</h3><div id="work-codex" class="work-list"></div></div>
+        </div>
+        <p id="work-unclaimed" class="ov-note"></p>
+      </section>
+      <div class="top-grid">
+        <section class="panel"><div class="panel-head"><div><h2>最近完成</h2><p>近 7 天合并的 PR 和关闭的工单</p></div></div><div id="work-done" class="list"></div></section>
+        <section class="panel"><div class="panel-head"><div><h2>研究笔记</h2><p>四个研究工单最近一次更新</p></div></div><div id="work-research" class="work-list"></div></section>
+      </div>
+      <p id="work-updated" class="ov-note"></p>
     </section>
     <section id="tests" hidden aria-label="测试结果">
       <div class="panel"><div class="panel-head"><div><h2>近期功能验证</h2><p>在独立存档里检查任务、交易和客户端流程，按完成时间列出结果。</p></div></div><div id="test-runs" class="list"></div></div>

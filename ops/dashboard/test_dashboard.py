@@ -283,7 +283,7 @@ class DashboardTest(unittest.TestCase):
         self.assertTrue(snapshot["histories"])
 
     def test_routes_and_method_limits(self):
-        for path in ("/", "/app.js", "/style.css"):
+        for path in ("/", "/app.js", "/style.css", "/work.js", "/resident-story.js"):
             headers, body = self.request(path)
             self.assertIn(b"200 OK", headers)
             self.assertTrue(body)
@@ -305,9 +305,82 @@ class DashboardTest(unittest.TestCase):
         headers, _ = self.request("/api/snapshot", "POST")
         self.assertIn(b"501", headers)
 
+    def test_work_board_groups_owner_agents_and_pr_status(self):
+        label = lambda *names: [{"name": n} for n in names]
+        prs = [
+            {"number": 10, "title": "（Claude）A", "url": "u10", "isDraft": False, "labels": label("agent:claude", "needs-review:codex"), "reviews": []},
+            {"number": 11, "title": "B", "body": "（Codex）body", "url": "u11", "isDraft": True, "labels": [], "reviews": []},
+            {"number": 12, "title": "C", "url": "u12", "isDraft": False, "labels": label("agent:claude", "needs-owner"), "reviews": [{}]},
+            {"number": 13, "title": "D", "url": "u13", "isDraft": False, "labels": label("agent:codex"), "reviews": [],
+             "headRefOid": "abcdef1234567890"},
+            # An approval for an older head, or one quoted while review is pending, must not count.
+            {"number": 14, "title": "E", "url": "u14", "isDraft": False, "labels": label("agent:codex"), "reviews": [],
+             "headRefOid": "9999999999aaaa"},
+            {"number": 15, "title": "F", "url": "u15", "isDraft": False, "labels": label("agent:codex", "needs-review:claude"),
+             "reviews": [], "headRefOid": "1111111111bbbb"},
+            {"number": 16, "title": "G", "url": "u16", "isDraft": False, "labels": label("agent:codex"), "reviews": [],
+             "headRefOid": "90ec23d1c300665d"},
+            {"number": 17, "title": "H", "url": "u17", "isDraft": False, "labels": label("agent:codex"), "reviews": [],
+             "headRefOid": "90ec23d1c300665d"},
+        ]
+        issues = [
+            {"number": 6, "title": "overview", "url": "u6", "labels": label("needs-owner")},
+            {"number": 20, "title": "E", "url": "u20", "labels": label("needs-owner")},
+            {"number": 21, "title": "F", "url": "u21", "labels": []},
+        ]
+        comments = {13: {"body": "（Codex）审核意见", "createdAt": "2026-12-08T00:00:00Z"},
+                    "approvals:13": ["（Claude）所有者已批准合并此 PR（head `abcdef1234`）"],
+                    "approvals:14": ["（Claude）所有者已批准合并此 PR（head `0000000000`）"],
+                    "approvals:15": ["（Claude）所有者已批准合并此 PR（head `1111111111`）"],
+                    # Mentions the current head, but the approved object is the old one.
+                    "approvals:16": ["（Claude）所有者已批准旧版（head `5d404b1d63`）；新版 90ec23d1c3 仍待批准"],
+                    "approvals:17": ["（Claude）所有者已批准 5d404b1d63；新版 90ec23d1c3 仍待批准"],
+                    7: {"body": "（Codex）**研究** 更新", "createdAt": "2026-12-08T01:00:00Z"}, "title:7": "研究记录"}
+        board = dashboard.summarize_work(prs, issues, [{"number": 30, "title": "G", "url": "u30", "mergedAt": "2026-12-07T00:00:00Z"}],
+                                         [{"number": 31, "title": "H", "url": "u31", "closedAt": "2026-12-08T00:00:00Z"}], comments, 1)
+        status = {i["number"]: i["status"] for agent in board["active"].values() for i in agent if i["kind"] == "pr"}
+        self.assertEqual(status, {10: "等 Codex 审", 11: "草稿", 12: "审过了等你批准", 13: "已批准待合并",
+                                  14: "未请求审核", 15: "等 Claude 审", 16: "未请求审核", 17: "未请求审核"})
+        self.assertEqual([i["number"] for i in board["owner"]], [12, 20])
+        self.assertEqual([i["number"] for i in board["active"]["codex"]], [11, 13, 14, 15, 16, 17])
+        self.assertEqual(board["unclaimed"], 3)  # issues 6, 20 and 21 carry no agent label
+        self.assertEqual([d["number"] for d in board["done"]], [31, 30])
+        note = next(r for r in board["research"] if r["number"] == 7)
+        self.assertEqual((note["title"], note["text"]), ("研究记录", "（Codex） 研究 更新"))
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_work_endpoint_reports_gh_failure(self):
+        dashboard._work_cache.update(at=0.0, data=None)
+        with patch.object(dashboard.subprocess, "check_output", side_effect=OSError):
+            headers, body = self.request("/api/work")
+        self.assertIn(b"200 OK", headers)
+        self.assertIn("error", json.loads(body))
+        dashboard._work_cache.update(at=0.0, data=None)
+
+    def test_work_board_shares_one_refresh_and_keeps_last_good_data(self):
+        import threading
+        dashboard._work_cache.update(at=0.0, data=None)
+        calls, gate = [], threading.Event()
+
+        def slow_refresh():
+            calls.append(1)
+            gate.wait(2)
+            return {"updated": len(calls)}
+
+        results = []
+        with patch.object(dashboard, "refresh_work_board", side_effect=slow_refresh):
+            threads = [threading.Thread(target=lambda: results.append(dashboard.work_board())) for _ in range(4)]
+            for t in threads:
+                t.start()
+            gate.set()
+            for t in threads:
+                t.join(5)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(results, [{"updated": 1}] * 4)
+        # A failed refresh after expiry falls back to the last good board.
+        dashboard._work_cache["at"] = 0.0
+        with patch.object(dashboard, "refresh_work_board", side_effect=OSError):
+            self.assertEqual(dashboard.work_board(), {"updated": 1})
+        dashboard._work_cache.update(at=0.0, data=None)
 
 
 class ResidentStoryTest(unittest.TestCase):
@@ -324,3 +397,7 @@ class ResidentStoryTest(unittest.TestCase):
         events.append({"at": 400, "kind": "升级", "text": "Lv.1 → Lv.5"})
         curve = dashboard.resident_story(events)["curve"]
         self.assertEqual(curve[-2:], [[300, 1, 1], [400, 5, 1]])
+
+
+if __name__ == "__main__":
+    unittest.main()
