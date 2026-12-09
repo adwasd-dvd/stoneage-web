@@ -260,6 +260,8 @@ type ResidentWorldStatus struct {
 
 	// WaitEscalations counts wait-cap escalations for the dashboard (#523).
 	WaitEscalations ResidentWaitEscalations `json:"wait_escalations"`
+	// Decisions counts training decision points (#523, #530 phase 5).
+	Decisions ResidentDecisionStats `json:"decisions"`
 }
 
 // The dashboard uses character names and public game status for online humans.
@@ -356,6 +358,7 @@ func (w *World) ResidentStatus(hostLimit int) (status ResidentWorldStatus) {
 			WaitEscalations: w.aiActors.waitEscalations,
 		}
 		status.WaitEscalations.ByReason = maps.Clone(w.aiActors.waitEscalations.ByReason)
+		status.Decisions = w.aiActors.decisions.clone()
 		wall := time.Now()
 		if elapsed := wall.Sub(p.sampleAt).Seconds(); p.sampleMode == mode && elapsed > 0 {
 			status.ActionsPerSecond = float64(p.actions-p.sampleActions) / elapsed

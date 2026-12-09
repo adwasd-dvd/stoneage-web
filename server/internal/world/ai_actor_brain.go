@@ -138,6 +138,7 @@ type actorObservation struct {
 	Guide         []residentGuideExcerpt `json:"publicGuideExcerpts,omitempty"`
 	ActiveScript  *residentScriptBrief   `json:"activeScript,omitempty"`
 	NearbyScripts []residentScriptBrief  `json:"nearbyScripts,omitempty"`
+	Decision      *residentDecisionFacts `json:"decision,omitempty"`
 }
 
 func (w *World) actorObservation(e *entity) actorObservation {

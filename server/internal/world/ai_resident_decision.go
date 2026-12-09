@@ -1,0 +1,887 @@
+package world
+
+import (
+	"cmp"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Decision point "no suitable training spot" (#523, #530 roadmap phases 4
+// and 5). A resident that waits on one of the two training wait reasons gets
+// a structured diagnosis of why no spot qualifies, a list of options built
+// only from existing actions with measured or estimated gain per hour, and a
+// choice: the rules pick when one option clearly dominates, otherwise the
+// model picks through the existing planning budget. The choice is executed,
+// its outcome measured after residentDecisionOutcomeAfter and kept per option
+// kind, so later estimates use what actually happened.
+//
+// The decision point feeds the wait-cap ladder (#560): for these two reasons
+// it takes the remedy, alternative and model rungs while it still has untried
+// options, and hands the episode back to the ladder once they are exhausted.
+// It also fires early, before the remedy rung, when the diagnosis shows one
+// obvious fix.
+const (
+	residentDecisionObviousAfter = time.Minute
+	residentDecisionHold         = 10 * time.Minute
+	residentDecisionOutcomeAfter = 20 * time.Minute
+	residentDecisionModelTimeout = 30 * time.Second
+	residentDecisionModelRetry   = 15 * time.Second
+	// Before the remedy rung the diagnosis looks for an obvious fix at the
+	// gate layover's recheck cadence.
+	residentDecisionCheckGap = 45 * time.Second
+	// One option dominates when it beats the runner-up by both margins.
+	residentDecisionMarginRatio = 1.25
+	residentDecisionMarginGain  = 30.0 // score points per hour
+	// Without a measured sample, a spot's gain is estimated from its
+	// encounter table at this many fights per hour, then discounted.
+	residentDecisionFightsPerHour = 40
+	residentDecisionEstimateShare = 0.7
+	// The ranking's prior for untried training (residentLocalTrainingEstimate).
+	residentDecisionTrainingPrior = 2.0
+	residentDecisionSpotLimit     = 16
+	residentDecisionLocalRange    = 140
+)
+
+var residentDecisionReasons = map[string]bool{
+	residentTrainingRouteStall: true,
+	"在村内多次复查仍无安全练级路线":          true,
+}
+
+// Option kinds. Each reuses an existing action.
+const (
+	residentOptionTrainSpot  = "train_spot"
+	residentOptionLowerSpot  = "lower_spot"
+	residentOptionClinic     = "clinic"
+	residentOptionPetClinic  = "pet_clinic"
+	residentOptionPetLoyalty = "pet_loyalty"
+	residentOptionPetTrain   = "pet_train"
+	residentOptionPetCatch   = "pet_catch"
+	residentOptionBag        = "bag"
+	residentOptionGear       = "gear"
+	residentOptionParty      = "party"
+	residentOptionHubTravel  = "hub_travel"
+	residentOptionActivity   = "activity"
+)
+
+// residentOptionPrior is how likely an option restores training, how long it
+// takes, and which gap it fixes. The value of fixing a gap is the gain of the
+// best spot that only that gap blocks.
+var residentOptionPrior = map[string]struct {
+	fixes   string
+	success float64
+	setup   int
+}{
+	residentOptionClinic:     {residentGapSupplies, .9, 8},
+	residentOptionPetClinic:  {residentGapSupplies, .85, 8},
+	residentOptionPetLoyalty: {residentGapLoyalty, .6, 15},
+	residentOptionPetTrain:   {residentGapPet, .5, 30},
+	residentOptionPetCatch:   {residentGapPet, .4, 30},
+	residentOptionBag:        {residentGapBag, .9, 6},
+	residentOptionGear:       {residentGapGear, .6, 10},
+	residentOptionParty:      {residentGapChar, .5, 5},
+	residentOptionHubTravel:  {residentGapRoute, .7, 10},
+}
+
+// Options that aim to resume training learn from realized outcomes.
+var residentTrainingOptionKinds = map[string]bool{
+	residentOptionTrainSpot: true, residentOptionLowerSpot: true, residentOptionClinic: true, residentOptionPetClinic: true,
+	residentOptionPetLoyalty: true, residentOptionPetTrain: true, residentOptionPetCatch: true,
+	residentOptionBag: true, residentOptionGear: true, residentOptionParty: true, residentOptionHubTravel: true,
+}
+
+type residentDecisionOption struct {
+	ID          string  `json:"id"`
+	Kind        string  `json:"kind"`
+	Label       string  `json:"label"`
+	Fixes       string  `json:"fixes,omitempty"`
+	GainPerHour float64 `json:"gainPerHour"`
+	XPPerHour   int     `json:"xpPerHour,omitempty"`
+	Risk        string  `json:"risk"`
+	Source      string  `json:"source"`
+	Setup       int     `json:"setupMinutes,omitempty"`
+	// run executes the option and reports whether it took effect.
+	run func(w *World, e *entity, c *residentWaitCap, now time.Time) bool
+}
+
+// residentDecisionOptions builds the options from existing actions only.
+func (w *World) residentDecisionOptions(e *entity, d residentTrainingDiagnosis) []residentDecisionOption {
+	r := e.aiActor.resident
+	c := r.circuit
+	var opts []residentDecisionOption
+	free := !r.returning && e.party == nil && !residentHasFreight(e) && r.script == nil
+	fix := func(kind, label string, run func(w *World, e *entity, c *residentWaitCap, now time.Time) bool) {
+		prior := residentOptionPrior[kind]
+		if !d.hasGap(prior.fixes) {
+			return
+		}
+		unlock, ok := d.unlock[prior.fixes]
+		if !ok || unlock <= 0 {
+			unlock = residentDecisionTrainingPrior
+		}
+		gain := 60 * unlock * prior.success * float64(60-prior.setup) / 60
+		opt := residentDecisionOption{ID: kind, Kind: kind, Label: label, Fixes: prior.fixes, GainPerHour: gain,
+			Risk: "low", Source: "estimate", Setup: prior.setup, run: run}
+		w.applyResidentDecisionLearning(&opt)
+		opts = append(opts, opt)
+	}
+	for _, lower := range []bool{false, true} {
+		i := slices.IndexFunc(d.candidates, func(s residentLowerSpot) bool { return s.lower == lower })
+		if i < 0 {
+			continue
+		}
+		spot := d.candidates[i]
+		kind, label := residentOptionTrainSpot, "去适级练级区「"+spot.name+"」"
+		if lower {
+			kind, label = residentOptionLowerSpot, "改去低一档练级区「"+spot.name+"」慢慢练"
+		}
+		if spot.transport != nil {
+			label += "（找渔村练级传送员）"
+		}
+		opt := residentDecisionOption{ID: kind, Kind: kind, Label: label, GainPerHour: 60 * spot.rate,
+			XPPerHour: int(spot.xph), Risk: spot.risk, Source: spot.source,
+			run: func(w *World, e *entity, c *residentWaitCap, now time.Time) bool {
+				return w.runResidentTrainingCandidate(e, c, spot, now)
+			}}
+		w.applyResidentDecisionLearning(&opt)
+		opts = append(opts, opt)
+	}
+	hp, _ := w.maxHPMP(e)
+	if free && e.char.HP >= 0 && e.char.HP*5 < hp*4 {
+		if cost, found := w.residentHPTreatmentCost(e); found && e.char.Gold >= cost {
+			fix(residentOptionClinic, "回村治疗补给", func(w *World, e *entity, _ *residentWaitCap, _ time.Time) bool {
+				r := e.aiActor.resident
+				r.returning, r.clinicVisited, r.training.gateLayover = true, false, false
+				return true
+			})
+		}
+	}
+	if pet := w.petAt(e, e.pets.Battle); free && pet != nil && pet.HP*4 < w.petMaxHP(pet)*3 {
+		fix(residentOptionPetClinic, "回医院治疗战宠", func(w *World, e *entity, _ *residentWaitCap, _ time.Time) bool {
+			r := e.aiActor.resident
+			r.returning, r.clinicVisited, r.training.gateLayover = true, false, false
+			return true
+		})
+	}
+	if pet, _ := w.residentPetNeedingFood(e); pet != nil {
+		fix(residentOptionPetLoyalty, "喂养或购买宠物食品提高忠诚", func(w *World, e *entity, _ *residentWaitCap, _ time.Time) bool {
+			e.aiActor.resident.nextPetCare = time.Time{}
+			return w.stepResidentPetCare(e)
+		})
+	} else if route := w.residentCharmTrainingRoute(e); route != "" {
+		fix(residentOptionPetLoyalty, "恢复魅力提高宠物忠诚，再走"+route, func(w *World, e *entity, _ *residentWaitCap, _ time.Time) bool {
+			e.aiActor.resident.nextCharmCare = time.Time{}
+			return w.stepResidentCharmRecovery(e)
+		})
+	}
+	petBid := residentBid{Goal: "pet", Reason: "决策点：先培养或更换战宠"}
+	if w.residentAbuPetPractice(e).target > 0 || w.residentPetPracticeOffer(e) >= 0 {
+		fix(residentOptionPetTrain, "练宠：补练主力战宠", func(w *World, e *entity, _ *residentWaitCap, now time.Time) bool {
+			if !w.runResidentScoredAction(e, petBid) {
+				return false
+			}
+			w.commitResidentWaitIntent(e, petBid, now)
+			return true
+		})
+	}
+	if _, hunt := w.residentBabyHuntOffer(e, 1); hunt != "" || w.residentCanRecruitBackup(e) || w.residentCaptureScriptReady(e) {
+		label := "抓宠或找替补战宠（只抓 1 级，没有 1 级就逃跑）"
+		fix(residentOptionPetCatch, label, func(w *World, e *entity, _ *residentWaitCap, now time.Time) bool {
+			if w.startResidentCaptureScript(e) {
+				w.stepResidentScript(e)
+				return true
+			}
+			if !w.runResidentScoredAction(e, petBid) {
+				return false
+			}
+			w.commitResidentWaitIntent(e, petBid, now)
+			return true
+		})
+	}
+	if w.freeBagSlots(e) < 3 && (w.residentOverflowSlot(e, false) >= 0 || w.residentSalePetSlot(e) >= 0 ||
+		w.residentMeatOffer(e, c.marketFloor, false).shop != nil ||
+		w.residentGearOffer(e, c.gearShopFloor, false).shop != nil) {
+		fix(residentOptionBag, "整理背包：丢弃多余杂物或回村出售", func(w *World, e *entity, _ *residentWaitCap, now time.Time) bool {
+			if w.discardResidentOverflow(e, false) {
+				return true
+			}
+			bid := residentBid{Goal: "market", Reason: "决策点：出售闲置货物腾出背包"}
+			if !w.runResidentScoredAction(e, bid) {
+				return false
+			}
+			w.commitResidentWaitIntent(e, bid, now)
+			return true
+		})
+	}
+	if offer := w.residentSupplyAt(e, c.gearShopFloor, false); free && offer.shop != nil &&
+		offer.good.price <= w.residentDiscretionaryGold(e) {
+		fix(residentOptionGear, fmt.Sprintf("买%s（%d 石币）", offer.good.def.Name, offer.good.price),
+			func(w *World, e *entity, _ *residentWaitCap, _ time.Time) bool {
+				r := e.aiActor.resident
+				r.nextGearSupply = time.Time{}
+				if e.floor == r.circuit.villageFloor || e.floor == r.circuit.gearShopFloor {
+					return w.stepResidentSupplies(e)
+				}
+				r.returning, r.training.gateLayover = true, false
+				return true
+			})
+	}
+	if free && r.supportAssembly == nil && !noPartyFloor(e.floor) &&
+		(e.floor == c.villageFloor || e.floor == fishingOutskirts) {
+		fix(residentOptionParty, "召集同级队友带练", func(w *World, e *entity, _ *residentWaitCap, _ time.Time) bool {
+			r := e.aiActor.resident
+			next := r.nextSocial
+			r.nextSocial = time.Time{}
+			if w.startResidentSupportAssembly(e, w.residentDecisionProbe(e)) {
+				return true
+			}
+			r.nextSocial = next
+			return false
+		})
+	}
+	if d.Remote && w.residentHubTravelReady(e) {
+		label := "回枢纽村（返回记录点）去适级练级区"
+		if w.residentHubFeather(e) {
+			label = "用羽毛回枢纽村去适级练级区"
+		}
+		hubGain := w.residentHubTrainingGain(e)
+		prior := residentOptionPrior[residentOptionHubTravel]
+		opt := residentDecisionOption{ID: residentOptionHubTravel, Kind: residentOptionHubTravel, Label: label,
+			Fixes: residentGapRoute, GainPerHour: 60 * hubGain * prior.success * float64(60-prior.setup) / 60,
+			Risk: "low", Source: "estimate", Setup: prior.setup, run: runResidentHubTravel}
+		w.applyResidentDecisionLearning(&opt)
+		opts = append(opts, opt)
+	}
+	for _, bid := range w.residentWaitAlternatives(e) {
+		if bid.Goal == "pet" || bid.Goal == "market" {
+			continue // offered above as pet and bag remedies
+		}
+		bid := bid
+		opts = append(opts, residentDecisionOption{ID: residentOptionActivity + ":" + bid.Goal, Kind: residentOptionActivity,
+			Label: residentIntentName(bid.Goal) + " · " + bid.Reason, GainPerHour: 60 * max(0, bid.Rate), Risk: "low",
+			Source: "ranking", run: func(w *World, e *entity, _ *residentWaitCap, now time.Time) bool {
+				if !w.runResidentScoredAction(e, bid) {
+					return false
+				}
+				w.commitResidentWaitIntent(e, bid, now)
+				return true
+			}})
+		break
+	}
+	return opts
+}
+
+// residentHubTrainingGain is the best estimate among the training transport
+// stops the resident qualifies for, used for the trip back to a hub.
+func (w *World) residentHubTrainingGain(e *entity) float64 {
+	best := 0.0
+	if w.game.Battle == nil {
+		return residentDecisionTrainingPrior
+	}
+	for _, stop := range trainingTransportStops {
+		area := w.trainingTransportArea(stop)
+		if area == nil || e.char.Level < stop.level || stop.event > 0 && !e.eventDone(stop.event) ||
+			!w.residentTrainingAreaFitsStandard(e, area) {
+			continue
+		}
+		rate, _, _ := w.residentAreaGain(e, area)
+		best = max(best, rate)
+	}
+	if best <= 0 {
+		return residentDecisionTrainingPrior / 2
+	}
+	return best
+}
+
+func runResidentHubTravel(w *World, e *entity, _ *residentWaitCap, _ time.Time) bool {
+	r := e.aiActor.resident
+	r.nextTravel = time.Time{}
+	if w.residentHubFeather(e) && w.useResidentFeather(e, nil) {
+		return true
+	}
+	if w.residentRecordPointHub(e) {
+		floor := e.floor
+		w.resetResidentAtRecordPoint(e, "决策点：外地没有适级练级区，返回记录点去枢纽村练级")
+		return e.floor != floor
+	}
+	return false
+}
+
+// runResidentTrainingCandidate goes to a training candidate: through the
+// training transport, as the gate layover does, or on foot on the current
+// map. A lower-tier candidate reuses the wait cap's lower-tier rule.
+func (w *World) runResidentTrainingCandidate(e *entity, c *residentWaitCap, spot residentLowerSpot, now time.Time) bool {
+	r := e.aiActor.resident
+	t := &r.training
+	if spot.lower {
+		c.lowerTierUntil = now.Add(residentWaitLowerTierHold)
+	}
+	r.retryTrainingRoute, r.nextRouteCheck = time.Time{}, time.Time{}
+	t.gateRecheck, t.noPracticeUntil, t.nextAdvice = time.Time{}, time.Time{}, time.Time{}
+	if spot.transport != nil {
+		t.gateLayover, t.gateTransport = true, *spot.transport
+		return w.stepResidentGateTransport(e, w.fishingTrainingTransport())
+	}
+	if e.floor != spot.floor {
+		// From the village the gate recheck finds the area under the
+		// lower-tier rule just enabled.
+		return spot.lower
+	}
+	t.replacement, t.replacementFloor = spot.anchor, spot.floor
+	t.gateLayover = false
+	e.aiActor.goal = "换点练级 · " + spot.name
+	w.walkAIResident(e, spot.anchor)
+	return true
+}
+
+// Learning: realized outcomes per option kind.
+
+type ResidentDecisionOutcomeStat struct {
+	Count               uint64  `json:"count"`
+	XPPerHour           float64 `json:"xp_per_hour"`
+	LevelPercentPerHour float64 `json:"level_percent_per_hour"`
+	ScorePerHour        float64 `json:"score_per_hour"`
+}
+
+// ResidentDecisionStats is the aggregate marker for the dashboard. Counts only.
+type ResidentDecisionStats struct {
+	Decisions        uint64                                 `json:"decisions"`
+	Obvious          uint64                                 `json:"obvious"`
+	Rule             uint64                                 `json:"rule"`
+	Model            uint64                                 `json:"model"`
+	Fallback         uint64                                 `json:"fallback"`
+	ModelCalls       uint64                                 `json:"model_calls"`
+	ModelInvalid     uint64                                 `json:"model_invalid"`
+	ModelBudget      uint64                                 `json:"model_budget"`
+	ModelUnavailable uint64                                 `json:"model_unavailable"`
+	ModelTimeout     uint64                                 `json:"model_timeout"`
+	ModelMetered     uint64                                 `json:"model_metered"`
+	InputTokens      uint64                                 `json:"input_tokens"`
+	OutputTokens     uint64                                 `json:"output_tokens"`
+	Exhausted        uint64                                 `json:"exhausted"`
+	NotApplied       uint64                                 `json:"not_applied"`
+	ByKind           map[string]uint64                      `json:"by_kind,omitempty"`
+	Gaps             map[string]uint64                      `json:"gaps,omitempty"`
+	Outcomes         map[string]ResidentDecisionOutcomeStat `json:"outcomes,omitempty"`
+}
+
+func (s ResidentDecisionStats) clone() ResidentDecisionStats {
+	s.ByKind, s.Gaps, s.Outcomes = maps.Clone(s.ByKind), maps.Clone(s.Gaps), maps.Clone(s.Outcomes)
+	return s
+}
+
+// EnableResidentDecisionPoint turns on the decision point. Call before Run.
+func (w *World) EnableResidentDecisionPoint() {
+	if w.aiActors != nil {
+		w.aiActors.decisionPoint = true
+	}
+}
+
+func (w *World) residentDecisionStats() *ResidentDecisionStats {
+	return &w.aiActors.decisions
+}
+
+// applyResidentDecisionLearning blends the prior with realized outcomes of
+// the same kind, weighting each outcome like one prior.
+func (w *World) applyResidentDecisionLearning(opt *residentDecisionOption) {
+	if !residentTrainingOptionKinds[opt.Kind] {
+		return
+	}
+	stat, ok := w.aiActors.decisions.Outcomes[opt.Kind]
+	if !ok || stat.Count == 0 {
+		return
+	}
+	n := float64(stat.Count)
+	opt.GainPerHour = (opt.GainPerHour + n*stat.ScorePerHour) / (1 + n)
+	if stat.XPPerHour > 0 && opt.XPPerHour == 0 {
+		opt.XPPerHour = int(stat.XPPerHour)
+	}
+	opt.Source = "learned"
+}
+
+// Choice.
+
+// residentRuleChoice orders options by gain and reports whether the best one
+// dominates the runner-up by both margins.
+func residentRuleChoice(opts []residentDecisionOption) (best int, dominant bool) {
+	if len(opts) == 0 {
+		return -1, false
+	}
+	order := make([]int, len(opts))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(opts[b].GainPerHour, opts[a].GainPerHour) })
+	best = order[0]
+	if len(opts) == 1 {
+		return best, true
+	}
+	top, second := opts[best].GainPerHour, opts[order[1]].GainPerHour
+	if second <= 0 {
+		return best, top > 0
+	}
+	return best, top >= second*residentDecisionMarginRatio && top-second >= residentDecisionMarginGain
+}
+
+// residentObviousFix reports the single fix when every meaningful failure
+// points at one gap. Spots above the resident's level and spots that are only
+// too easy do not count: they are not what keeps it from training.
+func residentObviousFix(d residentTrainingDiagnosis, opts []residentDecisionOption) int {
+	gaps := map[string]bool{}
+	for _, f := range d.Resident {
+		gaps[f.Gap] = true
+	}
+	for _, spot := range d.Spots {
+		if spot.Level > d.Level || slices.ContainsFunc(spot.Failures, func(f residentCheckFailure) bool {
+			return f.Check == residentCheckXP && f.Gap == residentGapRoute
+		}) {
+			continue
+		}
+		for _, f := range spot.Failures {
+			if f.Check != residentCheckOK {
+				gaps[f.Gap] = true
+			}
+		}
+	}
+	if d.Remote {
+		gaps[residentGapRoute] = true
+	}
+	if len(gaps) != 1 {
+		return -1
+	}
+	for gap := range gaps {
+		found := -1
+		for i, opt := range opts {
+			if opt.Fixes == gap && (found < 0 || opt.GainPerHour > opts[found].GainPerHour) {
+				found = i
+			}
+		}
+		return found
+	}
+	return -1
+}
+
+// Records.
+
+type residentDecisionOptionBrief struct {
+	ID          string  `json:"id"`
+	Kind        string  `json:"kind"`
+	GainPerHour float64 `json:"gainPerHour"`
+	XPPerHour   int     `json:"xpPerHour,omitempty"`
+	Risk        string  `json:"risk,omitempty"`
+	Source      string  `json:"source,omitempty"`
+}
+
+type residentDecisionOutcome struct {
+	Minutes             int     `json:"minutes"`
+	XPPerHour           int     `json:"xpPerHour"`
+	LevelPercentPerHour float64 `json:"levelPercentPerHour"`
+	ScorePerHour        float64 `json:"scorePerHour"`
+}
+
+// residentDecisionMarker is the structured part of a "练级决策" history event.
+type residentDecisionMarker struct {
+	Reason   string                        `json:"reason"`
+	Minutes  int                           `json:"minutes,omitempty"`
+	Gaps     []residentGapCount            `json:"gaps,omitempty"`
+	Options  []residentDecisionOptionBrief `json:"options,omitempty"`
+	Chosen   string                        `json:"chosen"`
+	Kind     string                        `json:"kind"`
+	Source   string                        `json:"source"`
+	Fallback string                        `json:"fallback,omitempty"`
+	// NotApplied marks a choice that could not take effect when chosen.
+	NotApplied bool                     `json:"notApplied,omitempty"`
+	Outcome    *residentDecisionOutcome `json:"outcome,omitempty"`
+}
+
+// residentDecisionFacts is what the model sees.
+type residentDecisionFacts struct {
+	WaitMinutes int                       `json:"waitMinutes"`
+	Diagnosis   residentTrainingDiagnosis `json:"diagnosis"`
+	Options     []residentDecisionOption  `json:"options"`
+	Tried       []string                  `json:"tried,omitempty"`
+}
+
+const residentDecisionPrompt = "居民在等待练级路线，规则已经诊断原因并准备好选项。decision.diagnosis 是逐个练级点未通过的检查（route_level 等级、pet_level 战宠、loyalty 忠诚、hp_supplies 耐久补给、danger 危险战报、reachability 可达、bag_full 背包、gear 装备、xp 经验过低）和汇总缺口 gaps。decision.options 是可执行的选项：gainPerHour 是预计每小时居民评分，xpPerHour 是每小时经验，risk 是风险，source 说明数字来自自己实测、他人实测、估算、以往决策结果还是行动打分。只能从 options 的 id 中选一个填入 goal，不要编造新动作。收益接近时，可按 personality 和 playStyle 选更合性格的一项。reason 用一句简短中文说明。输出 JSON 对象，包含 goal 和 reason。"
+
+type residentDecisionPending struct {
+	started  time.Time
+	nextTry  time.Time
+	asked    bool
+	replied  bool
+	reply    actorDecision
+	options  []residentDecisionOption
+	diag     residentTrainingDiagnosis
+	obvious  bool
+	minutes  int
+	sequence uint64
+}
+
+type residentDecisionActive struct {
+	kind, id          string
+	at, measureAt     time.Time
+	trans, level, exp int
+	score             float64
+}
+
+// residentDecisionPoint is the per-resident state.
+type residentDecisionPoint struct {
+	episode time.Time
+	tried   []string
+	next    time.Time
+	// nextCheck spaces the early checks for an obvious fix.
+	nextCheck time.Time
+	pending   *residentDecisionPending
+	active    *residentDecisionActive
+	sequence  uint64
+	done      bool
+}
+
+func residentScoreTotal(r *aiResident) float64 {
+	total := r.training.points + float64(r.helpPoints+r.tradeMerit.Points)
+	for _, points := range r.milestones {
+		total += float64(points)
+	}
+	return total
+}
+
+// residentLevelProgress returns raw XP and level percent gained between two
+// (level, exp) points, counting full levels in between.
+func (w *World) residentLevelProgress(fromLevel, fromExp, toLevel, toExp int) (xp, percent float64) {
+	need := func(level int) float64 {
+		if w.game.Battle != nil {
+			if next := w.game.Battle.NextLevelExp(level); next > 0 {
+				return float64(next)
+			}
+		}
+		return 100
+	}
+	if toLevel < fromLevel {
+		return 0, 0
+	}
+	if toLevel == fromLevel {
+		gained := float64(max(0, toExp-fromExp))
+		return gained, 100 * gained / need(fromLevel)
+	}
+	xp = need(fromLevel) - float64(fromExp)
+	percent = 100 * xp / need(fromLevel)
+	for level := fromLevel + 1; level < toLevel; level++ {
+		xp += need(level)
+		percent += 100
+	}
+	xp += float64(toExp)
+	percent += 100 * float64(toExp) / need(toLevel)
+	return xp, percent
+}
+
+// settleResidentDecision measures an executed choice once its window ends, or
+// early when a new decision replaces it.
+func (w *World) settleResidentDecision(e *entity, now time.Time, early bool) {
+	dp := &e.aiActor.resident.decision
+	a := dp.active
+	if a == nil || !early && now.Before(a.measureAt) {
+		return
+	}
+	dp.active = nil
+	elapsed := now.Sub(a.at)
+	if elapsed < time.Minute {
+		return
+	}
+	hours := elapsed.Hours()
+	level, exp := e.char.Level, e.char.Exp
+	if e.char.Trans != a.trans {
+		level, exp = a.level, a.exp // a rebirth resets levels; count it as no measured XP
+	}
+	xp, percent := w.residentLevelProgress(a.level, a.exp, level, exp)
+	score := residentScoreTotal(e.aiActor.resident) - a.score
+	outcome := residentDecisionOutcome{Minutes: int(elapsed / time.Minute), XPPerHour: int(xp / hours),
+		LevelPercentPerHour: percent / hours, ScorePerHour: score / hours}
+	stats := w.residentDecisionStats()
+	if stats.Outcomes == nil {
+		stats.Outcomes = make(map[string]ResidentDecisionOutcomeStat)
+	}
+	stat := stats.Outcomes[a.kind]
+	n := float64(stat.Count)
+	stat.XPPerHour = (stat.XPPerHour*n + float64(outcome.XPPerHour)) / (n + 1)
+	stat.LevelPercentPerHour = (stat.LevelPercentPerHour*n + outcome.LevelPercentPerHour) / (n + 1)
+	stat.ScorePerHour = (stat.ScorePerHour*n + outcome.ScorePerHour) / (n + 1)
+	stat.Count++
+	stats.Outcomes[a.kind] = stat
+	if p := e.aiActor; p != nil && w.RecordAIHistory {
+		p.history = appendAIMilestone(p.history, aiActorMilestone{
+			At: now.Unix(), Kind: "练级决策结果",
+			Text: fmt.Sprintf("%s · %d 分钟 · 经验 %d/小时 · 等级进度 %.1f%%/小时 · 评分 %.1f/小时",
+				a.id, outcome.Minutes, outcome.XPPerHour, outcome.LevelPercentPerHour, outcome.ScorePerHour),
+			Decision: &residentDecisionMarker{Chosen: a.id, Kind: a.kind, Outcome: &outcome},
+		})
+		w.saveAIActor(e)
+	}
+}
+
+// stepResidentTrainingDecision runs the decision point inside the wait-cap
+// ladder. handled reports that the decision point owns this step of the
+// ladder; acted that it used the resident's step.
+func (w *World) stepResidentTrainingDecision(e *entity, c *residentWaitCap, now time.Time) (handled, acted bool) {
+	if !w.aiActors.decisionPoint || !residentDecisionReasons[c.reason] {
+		return false, false
+	}
+	dp := &e.aiActor.resident.decision
+	if !dp.episode.Equal(c.since) {
+		*dp = residentDecisionPoint{episode: c.since, active: dp.active, sequence: dp.sequence}
+	}
+	if dp.pending != nil {
+		return true, w.continueResidentDecision(e, c, now)
+	}
+	if dp.done {
+		return false, false
+	}
+	if now.Before(dp.next) {
+		return true, false
+	}
+	remedyAfter, _, _ := w.aiActors.waitCap.thresholds()
+	elapsed := now.Sub(c.since)
+	if elapsed < residentDecisionObviousAfter || elapsed < remedyAfter && now.Before(dp.nextCheck) {
+		return false, false
+	}
+	dp.nextCheck = now.Add(residentDecisionCheckGap)
+	diag := w.diagnoseResidentTraining(e, c.reason)
+	opts := slices.DeleteFunc(w.residentDecisionOptions(e, diag), func(o residentDecisionOption) bool {
+		return slices.Contains(dp.tried, o.ID)
+	})
+	obvious := residentObviousFix(diag, opts)
+	if elapsed < remedyAfter && obvious < 0 {
+		return false, false
+	}
+	if len(opts) == 0 {
+		// Nothing left to try: hand the episode back to the ladder.
+		dp.done = true
+		w.residentDecisionStats().Exhausted++
+		return false, false
+	}
+	return true, w.decideResidentTraining(e, c, now, diag, opts, obvious)
+}
+
+// decideResidentTraining chooses among the options: the obvious fix, a
+// dominant option, or the model when the options are close.
+func (w *World) decideResidentTraining(e *entity, c *residentWaitCap, now time.Time, diag residentTrainingDiagnosis,
+	opts []residentDecisionOption, obvious int) bool {
+	dp := &e.aiActor.resident.decision
+	pending := &residentDecisionPending{started: now, options: opts, diag: diag, minutes: int(now.Sub(c.since) / time.Minute)}
+	if obvious >= 0 {
+		pending.obvious = true
+		return w.executeResidentDecision(e, c, now, pending, obvious, "obvious", "")
+	}
+	best, dominant := residentRuleChoice(opts)
+	if dominant {
+		return w.executeResidentDecision(e, c, now, pending, best, "rule", "")
+	}
+	dp.sequence++
+	pending.sequence = dp.sequence
+	dp.pending = pending
+	return w.continueResidentDecision(e, c, now)
+}
+
+// continueResidentDecision asks the model, waits for its reply, or falls back.
+func (w *World) continueResidentDecision(e *entity, c *residentWaitCap, now time.Time) bool {
+	dp := &e.aiActor.resident.decision
+	pending := dp.pending
+	best, _ := residentRuleChoice(pending.options)
+	fallback := func(cause string) bool {
+		dp.pending = nil
+		stats := w.residentDecisionStats()
+		switch cause {
+		case "no_model":
+			stats.ModelUnavailable++
+		case "budget":
+			stats.ModelBudget++
+		case "invalid":
+			stats.ModelInvalid++
+		case "timeout":
+			stats.ModelTimeout++
+		}
+		return w.executeResidentDecision(e, c, now, pending, best, "fallback", cause)
+	}
+	if pending.replied {
+		i := slices.IndexFunc(pending.options, func(o residentDecisionOption) bool {
+			return o.ID == strings.TrimSpace(pending.reply.Goal)
+		})
+		if i < 0 {
+			return fallback("invalid")
+		}
+		dp.pending = nil
+		return w.executeResidentDecision(e, c, now, pending, i, "model", pending.reply.Reason)
+	}
+	if now.Sub(pending.started) >= residentDecisionModelTimeout {
+		return fallback("timeout")
+	}
+	if pending.asked || now.Before(pending.nextTry) {
+		return false
+	}
+	switch w.askResidentDecisionModel(e, pending, now) {
+	case "":
+		pending.asked = true
+	case "busy":
+		pending.nextTry = now.Add(residentDecisionModelRetry)
+	default:
+		cause := "budget"
+		if w.aiActors.brain == nil {
+			cause = "no_model"
+		}
+		return fallback(cause)
+	}
+	return false
+}
+
+// askResidentDecisionModel uses the shared planning budget of
+// planAIActorWithStall: one call in flight, six per ten minutes for the whole
+// server and three per resident. It returns "" when the call started, "busy"
+// when another call is in flight, or "budget" when the budget is spent.
+func (w *World) askResidentDecisionModel(e *entity, pending *residentDecisionPending, now time.Time) string {
+	p, brain := e.aiActor, w.aiActors.brain
+	if brain == nil {
+		return "budget"
+	}
+	if p.planning {
+		return "busy"
+	}
+	select {
+	case brain.decisions <- struct{}{}:
+	default:
+		return "busy"
+	}
+	if oldest := brain.planningCalls[0]; !oldest.IsZero() && now.Before(oldest.Add(aiModelWindow)) || !p.takeModelCall(now) {
+		<-brain.decisions
+		return "budget"
+	}
+	copy(brain.planningCalls[:], brain.planningCalls[1:])
+	brain.planningCalls[len(brain.planningCalls)-1] = now
+	w.residentDecisionStats().ModelCalls++
+	p.planning = true
+	input := w.actorObservation(e)
+	input.Reason = "练级决策｜" + pending.diag.Reason
+	for _, opt := range pending.options {
+		input.Options = append(input.Options, opt.ID)
+	}
+	input.Decision = &residentDecisionFacts{WaitMinutes: pending.minutes, Diagnosis: pending.diag,
+		Options: pending.options, Tried: slices.Clone(e.aiActor.resident.decision.tried)}
+	sequence := pending.sequence
+	go func() {
+		defer func() { <-brain.decisions }()
+		ctx, usage := WithDialogueTokenUsage(w.aiContext)
+		d := w.askAIActor(ctx, brain, residentDecisionPrompt, input)
+		if w.aiContext.Err() != nil {
+			return
+		}
+		w.post(func() {
+			stats := w.residentDecisionStats()
+			if usage.Reported {
+				stats.ModelMetered++
+				stats.InputTokens += usage.Input
+				stats.OutputTokens += usage.Output
+			}
+			if p.entity != e {
+				return
+			}
+			p.planning = false
+			if current := e.aiActor.resident.decision.pending; current != nil && current.sequence == sequence {
+				current.replied, current.reply = true, d
+			}
+		})
+	}()
+	return ""
+}
+
+// executeResidentDecision runs the chosen option and records the decision.
+func (w *World) executeResidentDecision(e *entity, c *residentWaitCap, now time.Time, pending *residentDecisionPending,
+	chosen int, source, detail string) bool {
+	dp := &e.aiActor.resident.decision
+	opt := pending.options[chosen]
+	w.settleResidentDecision(e, now, true)
+	applied := opt.run != nil && opt.run(w, e, c, now)
+	dp.tried = append(dp.tried, opt.ID)
+	r := e.aiActor.resident
+	if applied {
+		dp.next = now.Add(residentDecisionHold)
+		dp.active = &residentDecisionActive{kind: opt.Kind, id: opt.ID, at: now, measureAt: now.Add(residentDecisionOutcomeAfter),
+			trans: e.char.Trans, level: e.char.Level, exp: e.char.Exp, score: residentScoreTotal(r)}
+	} else {
+		// The option did not take effect now; decide again soon without it.
+		dp.next = now.Add(residentWaitRemedyGap)
+	}
+	// Feed the ladder: the episode is escalated and the option counts as tried.
+	if c.stage < residentWaitRemedy {
+		c.stage = residentWaitRemedy
+		counts := w.residentWaitEscalations()
+		counts.Episodes++
+		if counts.ByReason == nil {
+			counts.ByReason = make(map[string]uint64)
+		}
+		counts.ByReason[c.reason]++
+	}
+	c.remedies = append(c.remedies, "决策："+opt.Label)
+	stats := w.residentDecisionStats()
+	stats.Decisions++
+	if !applied {
+		stats.NotApplied++
+	}
+	switch source {
+	case "obvious":
+		stats.Obvious++
+	case "rule":
+		stats.Rule++
+	case "model":
+		stats.Model++
+	default:
+		stats.Fallback++
+	}
+	if stats.ByKind == nil {
+		stats.ByKind = make(map[string]uint64)
+	}
+	stats.ByKind[opt.Kind]++
+	if stats.Gaps == nil {
+		stats.Gaps = make(map[string]uint64)
+	}
+	for _, gap := range pending.diag.Gaps {
+		stats.Gaps[gap.Gap]++
+	}
+	if p := e.aiActor; p != nil && w.RecordAIHistory {
+		briefs := make([]residentDecisionOptionBrief, 0, len(pending.options))
+		for _, o := range pending.options {
+			briefs = append(briefs, residentDecisionOptionBrief{ID: o.ID, Kind: o.Kind, GainPerHour: float64(int(o.GainPerHour*10)) / 10,
+				XPPerHour: o.XPPerHour, Risk: o.Risk, Source: o.Source})
+		}
+		marker := &residentDecisionMarker{Reason: c.reason, Minutes: pending.minutes, Gaps: pending.diag.Gaps,
+			Options: briefs, Chosen: opt.ID, Kind: opt.Kind, Source: source}
+		text := fmt.Sprintf("%s · 已等 %d 分钟 · 缺口：%s · 选择：%s（%s）", c.reason, pending.minutes,
+			strings.Join(pending.diag.gapNames(), "、"), opt.Label, residentDecisionSourceName(source))
+		if !applied {
+			marker.NotApplied = true
+			text += " · 暂时无法执行，改选其他项"
+		}
+		switch {
+		case source == "fallback":
+			marker.Fallback = detail
+			text += " · 模型未用：" + detail
+		case detail != "":
+			reason := []rune(strings.Join(strings.Fields(detail), " "))
+			text += " · " + string(reason[:min(80, len(reason))])
+		}
+		p.history = appendAIMilestone(p.history, aiActorMilestone{At: now.Unix(), Kind: "练级决策", Text: text, Decision: marker})
+		w.saveAIActor(e)
+	}
+	return applied
+}
+
+func residentDecisionSourceName(source string) string {
+	switch source {
+	case "obvious":
+		return "唯一明显的补救"
+	case "rule":
+		return "规则：收益明显领先"
+	case "model":
+		return "模型选择"
+	}
+	return "规则兜底"
+}

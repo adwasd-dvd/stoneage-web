@@ -17,6 +17,7 @@ const (
 type aiResident struct {
 	stall                        residentStall
 	waitCap                      residentWaitCap
+	decision                     residentDecisionPoint
 	assistTravel                 residentAssistTravel
 	assistWorkflow               residentAssistWorkflow
 	doorOffset, trainingSteps    int

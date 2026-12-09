@@ -72,6 +72,8 @@ type aiActorRoster struct {
 	nextPublicResidentChat                                time.Time
 	waitCap                                               residentWaitCapPolicy
 	waitEscalations                                       ResidentWaitEscalations
+	decisionPoint                                         bool
+	decisions                                             ResidentDecisionStats
 }
 
 // EnableAIResidentExpeditions lets the regular world loop use proven training routes.

@@ -271,6 +271,11 @@ func main() {
 					}
 					w.SetResidentWaitCap(remedy, alternative, model)
 				}
+				// The training decision point (#523, #530 phase 5) is on by
+				// default; STONEAGE_AI_DECISION_POINT=off keeps the plain ladder.
+				if os.Getenv("STONEAGE_AI_DECISION_POINT") != "off" {
+					w.EnableResidentDecisionPoint()
+				}
 				if path := os.Getenv("STONEAGE_AI_RESIDENT_SCRIPT_CATALOG"); path != "" {
 					if entrances, err := w.LoadResidentScriptTravel(path); err != nil {
 						log.Warn("旧脚本的路线入口加载失败", "err", err)
