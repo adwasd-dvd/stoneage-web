@@ -60,9 +60,12 @@ type ResidentBBSPost struct {
 	Training   *ResidentBBSTraining  `json:"training,omitempty"`
 	Adoptions  []ResidentBBSAdoption `json:"adoptions,omitempty"`
 	Adopted    int                   `json:"adopted"`
-	Succeeded  int                   `json:"succeeded"`
-	Poor       int                   `json:"poor"`
-	Failed     int                   `json:"failed"`
+	// Readers holds every reader's latest result, so totals count each
+	// reader once even after its detail row has rolled out of Adoptions.
+	Readers   map[string]string `json:"readers,omitempty"`
+	Succeeded int               `json:"succeeded"`
+	Poor      int               `json:"poor"`
+	Failed    int               `json:"failed"`
 }
 
 // ResidentBBSTraining is a 练级情报 payload: one spot measured by its author.
@@ -224,13 +227,16 @@ func (w *World) noteResidentBBSTraining(e *entity, window residentBBSWindow) {
 		r.bbsTally = nil
 		return
 	}
+	rate := window.xp / window.minutes
 	if t == nil || t.floor != window.floor || t.area != window.area || t.party != window.party ||
-		window.level-t.levelMin >= 5 {
+		window.level-t.levelMin >= 5 ||
+		// A window that disagrees with the evidence so far starts it over, so
+		// one outlier cannot keep a stable spot from ever qualifying.
+		max(t.maxRate, rate) > min(t.minRate, rate)*residentBBSMaxSpread {
 		t = &residentBBSTally{floor: window.floor, area: window.area, x: window.x, y: window.y, party: window.party,
 			levelMin: window.level, levelMax: window.level, minRate: window.xp / window.minutes}
 		r.bbsTally = t
 	}
-	rate := window.xp / window.minutes
 	t.windows++
 	t.battles += window.battles
 	t.xp += window.xp
@@ -360,7 +366,8 @@ func residentBBSResult(post *ResidentBBSTraining, window residentBBSWindow) stri
 }
 
 // recordResidentBBSAdoption notes that e tried post id and how it went. One
-// reader counts once per post; a later result replaces its earlier record.
+// reader counts once per post, also after its detail row rolled off or a
+// reload; a later result replaces its earlier one in the totals.
 func (w *World) recordResidentBBSAdoption(e *entity, id int, window residentBBSWindow) bool {
 	post := w.residentBBSPost(id)
 	if post == nil || post.Training == nil || e.aiActor == nil || post.Author == e.aiActor.key {
@@ -372,13 +379,19 @@ func (w *World) recordResidentBBSAdoption(e *entity, id int, window residentBBSW
 	if window.minutes > 0 {
 		adoption.XPPerMinute = roundTenth(window.xp / window.minutes)
 	}
-	if i := slices.IndexFunc(post.Adoptions, func(a ResidentBBSAdoption) bool { return a.Reader == adoption.Reader }); i >= 0 {
-		post.countAdoption(post.Adoptions[i].Result, -1)
-		post.Adoptions = slices.Delete(post.Adoptions, i, i+1)
+	if post.Readers == nil {
+		post.Readers = make(map[string]string)
+	}
+	if previous, seen := post.Readers[adoption.Reader]; seen {
+		post.countAdoption(previous, -1)
 	} else {
 		post.Adopted++
 	}
+	post.Readers[adoption.Reader] = adoption.Result
 	post.countAdoption(adoption.Result, 1)
+	if i := slices.IndexFunc(post.Adoptions, func(a ResidentBBSAdoption) bool { return a.Reader == adoption.Reader }); i >= 0 {
+		post.Adoptions = slices.Delete(post.Adoptions, i, i+1)
+	}
 	post.Adoptions = append(post.Adoptions, adoption)
 	if len(post.Adoptions) > residentBBSMaxAdoption {
 		post.Adoptions = slices.Delete(post.Adoptions, 0, len(post.Adoptions)-residentBBSMaxAdoption)
