@@ -454,7 +454,11 @@ func (b *Battle) advanceProfessionCharge(f *Fighter, ev *[]Event) {
 
 // professionMagicRetarget replaces a fallen single target. An enemy target
 // keeps the existing pickTarget rule. For an ally target, BATTLE_MultiList
-// (battle/battle.c:265-300) draws another living fighter from that side.
+// (battle/battle.c:270-299) draws another living fighter from that side. Its
+// candidates come only from BATTLE_TargetCheck (battle.c:6740-6757), which
+// takes no attacker and does not skip it, so the caster can be drawn, also
+// when it is the only fighter left on its side. Only the direct command
+// refuses the caster (ValidProfessionTarget).
 func (b *Battle) professionMagicRetarget(f *Fighter, slot int) *Fighter {
 	if slot/SideOffset != f.Side() {
 		return b.pickTarget(f, slot)

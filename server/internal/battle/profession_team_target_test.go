@@ -152,3 +152,30 @@ func TestNeedleRecoilUsesUnroundedFlightThreshold(t *testing.T) {
 		}
 	}
 }
+
+// BATTLE_MultiList (battle/battle.c:270-299) does not exclude the attacker
+// when it redraws a fallen single target, so with the chosen ally down and no
+// one else standing on that side, the spell lands on the caster.
+func TestProfessionSingleMagicRetargetMayDrawLoneCaster(t *testing.T) {
+	b := New(rnd(17))
+	caster := player(0)
+	caster.HP, caster.MaxHP = 5000, 5000
+	fallen := player(1)
+	fallen.HP = 0
+	b.Add(caster)
+	b.Add(fallen)
+	b.Add(&Fighter{Slot: 10, HP: 5000, MaxHP: 5000, Level: 1})
+	skill := data.ProfessionSkill{ID: 6, Use: 1, MP: 10, Name: "thunder", AttackSprite: 1}
+	var ev []Event
+	b.useProfessionSkill(caster, Command{Kind: Profession, Target: fallen.Slot, ProfessionSkill: &skill, ProfessionRank: 1}, &ev)
+	hit := false
+	for _, e := range ev {
+		if e.Kind == Magic && e.Target >= SideOffset {
+			t.Fatalf("the redraw must stay on the selected side: %+v", ev)
+		}
+		hit = hit || e.Kind == Magic && e.Target == caster.Slot
+	}
+	if !hit {
+		t.Fatalf("the lone caster should be drawn as the new target: %+v", ev)
+	}
+}
