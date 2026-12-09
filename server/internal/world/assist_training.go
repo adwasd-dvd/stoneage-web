@@ -332,7 +332,8 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		}
 	}
 	if route := d.script; residentRouteNeedsPet(route) && !w.residentRoutePetReady(e, route, e.pets.Battle) {
-		w.pausePlayerAssistTask(e, "请准备符合这条路线等级、忠诚和体力要求的出战宠物")
+		w.pausePlayerAssistUntil(e, assistPausePetReady, "请准备符合这条路线等级、忠诚和体力要求的出战宠物",
+			assistResumeCondition{petRoute: route})
 		return
 	}
 	t.area, t.next = 0, time.Time{}
@@ -424,19 +425,23 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 
 func (w *World) checkPlayerTrainingVitals(e *entity, campaign bool) bool {
 	maxHP, _ := w.maxHPMP(e)
-	reason := ""
-	if e.char.HP >= 0 && e.char.HP*100 < maxHP*max(35, e.assist.healHP) {
-		reason = "人物体力不足，回复后继续"
-	} else if p := w.petAt(e, e.pets.Battle); p != nil && p.HP*100 < w.petMaxHP(p)*max(25, e.assist.petHP) {
-		reason = "战宠体力不足，回复或更换战宠后继续"
-	} else if p := w.petAt(e, e.pets.Ride); campaign && p != nil && p.HP*100 < w.petMaxHP(p)*max(25, e.assist.petHP) {
-		reason = "乘骑宠物体力不足，回复或解除乘骑后继续"
+	charBelow, petBelow := max(35, e.assist.healHP), max(25, e.assist.petHP)
+	pause := assistPause{}
+	if e.char.HP >= 0 && e.char.HP*100 < maxHP*charBelow {
+		pause = assistPause{kind: assistPauseCharHP, reason: "人物体力不足，回复后继续",
+			resume: assistResumeCondition{charHP: e.assistResumePercent(charBelow)}}
+	} else if p := w.petAt(e, e.pets.Battle); p != nil && p.HP*100 < w.petMaxHP(p)*petBelow {
+		pause = assistPause{kind: assistPausePetHP, reason: "战宠体力不足，回复或更换战宠后继续",
+			resume: assistResumeCondition{petHP: e.assistResumePercent(petBelow)}}
+	} else if p := w.petAt(e, e.pets.Ride); campaign && p != nil && p.HP*100 < w.petMaxHP(p)*petBelow {
+		pause = assistPause{kind: assistPauseRideHP, reason: "乘骑宠物体力不足，回复或解除乘骑后继续",
+			resume: assistResumeCondition{rideHP: e.assistResumePercent(petBelow)}}
 	}
-	if reason == "" {
+	if pause.kind == "" {
 		return false
 	}
 	if !w.tickAssistRecovery(e) {
-		w.pausePlayerAssistTask(e, reason)
+		w.pausePlayerAssist(e, pause)
 	}
 	return true
 }

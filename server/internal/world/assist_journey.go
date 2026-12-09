@@ -362,7 +362,7 @@ func (w *World) stepPlayerLearnedMove(e *entity, task *playerAssistTask, move as
 	}
 	_, portal := w.game.WarpAt(move.Through.Floor, move.Through.X, move.Through.Y)
 	if !portal && !w.aiWalkable(e.floor, move.Through.X, move.Through.Y) {
-		w.pausePlayerAssistTask(e, "前方暂时走不过去，障碍移开后可继续")
+		w.pausePlayerAssist(e, assistPause{kind: assistPauseUnreachable, reason: "前方暂时走不过去，障碍移开后可继续"})
 		return
 	}
 	task.sendStatus(e, "running", detail, false)

@@ -37,6 +37,7 @@ type playerAssistTask struct {
 	answering               bool
 	confirmCaveFeather      bool
 	confirmTravelTicket     bool
+	pause                   assistPause
 }
 
 func sameIntSet(got, want []int) bool {
@@ -98,6 +99,7 @@ func (task *playerAssistTask) sendStatus(e *entity, state, detail string, force 
 	task.state, task.detail = state, detail
 	if state != "paused" {
 		task.ticket = ""
+		task.pause = assistPause{}
 	}
 	id, title := playerQuestPrefix+task.plan.ID, task.plan.Title
 	if task.caveCampaign {
@@ -113,7 +115,14 @@ func (task *playerAssistTask) sendStatus(e *entity, state, detail string, force 
 	} else if task.journey != nil {
 		id, title = task.journey.ID, task.journey.Title
 	}
-	e.client.Send(&proto.AssistTaskStatus{ID: id, Title: title, State: state, Detail: detail, Ticket: task.ticket})
+	status := &proto.AssistTaskStatus{ID: id, Title: title, State: state, Detail: detail, Ticket: task.ticket}
+	if state == "paused" {
+		status.PauseKind = string(task.pause.kind)
+		if task.pause.resume.auto() {
+			status.Resume = "满足条件后自动继续：" + task.pause.resume.describe()
+		}
+	}
+	e.client.Send(status)
 }
 
 func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
@@ -245,7 +254,7 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 			e.assistTask = task
 			task.sendStatus(e, "running", "读取角色的任务进度", true)
 		case "pause":
-			w.pausePlayerAssistTask(e, "已暂停")
+			w.pausePlayerAssist(e, assistPause{kind: assistPauseUser, reason: "已暂停"})
 		case "resume":
 			if task != nil && task.state == "paused" {
 				if command.ConfirmTicket {
@@ -258,11 +267,7 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 				if !task.heroCampaign && (task.plan.ID == heroFireStonePlan || task.plan.ID == heroFourStonesPlan) && command.ConfirmGold {
 					task.goldRemaining = max(0, min(command.GoldLimit, w.playerAssistQuestGoldQuote(e, task.plan), e.char.Gold))
 				}
-				task.path, task.hasRoute = nil, false
-				if task.capture != nil {
-					task.capture.startedAt, task.nextEncounter = time.Time{}, time.Time{}
-				}
-				task.sendStatus(e, "running", "从当前地图和任务进度继续", true)
+				w.resumePlayerAssistTask(e, task, "从当前地图和任务进度继续")
 			}
 		case "stop":
 			w.finishPlayerAssistTask(e, "stopped", "已停止，已完成的任务步骤会保留")
@@ -277,11 +282,23 @@ func (w *World) pausePlayerAssistForFeather(e *entity, destination int, reason s
 func (w *World) pausePlayerAssistForTicket(e *entity, ticket, reason string) {
 	if task := e.assistTask; task != nil && task.state == "running" {
 		task.ticket = ticket
-		w.pausePlayerAssistTask(e, reason)
+		w.pausePlayerAssist(e, assistPause{kind: assistPauseConfirm, reason: reason})
 	}
 }
 
+// pausePlayerAssistTask pauses for a reason that needs a decision.
 func (w *World) pausePlayerAssistTask(e *entity, reason string) {
+	w.pausePlayerAssist(e, assistPause{kind: assistPauseManual, reason: reason})
+}
+
+// pausePlayerAssistUntil pauses until the condition holds, then the task
+// continues without a resume command.
+func (w *World) pausePlayerAssistUntil(e *entity, kind assistPauseKind, reason string, resume assistResumeCondition) {
+	w.pausePlayerAssist(e, assistPause{kind: kind, reason: reason, resume: resume})
+}
+
+func (w *World) pausePlayerAssist(e *entity, pause assistPause) {
+	reason := pause.reason
 	if task := e.assistTask; task != nil && task.state == "running" {
 		if !task.residentUntil.IsZero() {
 			if task.answering {
@@ -291,8 +308,17 @@ func (w *World) pausePlayerAssistTask(e *entity, reason string) {
 			return
 		}
 		task.path = nil
+		task.pause = pause
 		task.sendStatus(e, "paused", reason, false)
 	}
+}
+
+func (w *World) resumePlayerAssistTask(e *entity, task *playerAssistTask, detail string) {
+	task.path, task.hasRoute = nil, false
+	if task.capture != nil {
+		task.capture.startedAt, task.nextEncounter = time.Time{}, time.Time{}
+	}
+	task.sendStatus(e, "running", detail, true)
 }
 
 func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
@@ -312,6 +338,10 @@ func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
 
 func (w *World) tickPlayerAssistTasks() {
 	for _, e := range w.players {
+		if task := e.assistTask; task != nil && task.state == "paused" && w.assistResumeMet(e, task.pause.resume) {
+			w.resumePlayerAssistTask(e, task, "条件已满足，自动继续："+task.pause.resume.describe())
+			continue
+		}
 		if task := e.assistTask; task != nil && task.state == "running" && !w.now().Before(task.retryAt) {
 			if !task.residentUntil.IsZero() && !w.now().Before(task.residentUntil) {
 				w.finishPlayerAssistTask(e, "stopped", "超过两分钟仍未完成原生任务步骤")
@@ -339,7 +369,7 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 		return
 	}
 	if e.busy() || e.isFollower() || e.window != nil {
-		w.pausePlayerAssistTask(e, "请完成当前交互后继续")
+		w.pausePlayerAssistUntil(e, assistPauseBusy, "请完成当前交互后继续", assistResumeCondition{free: true})
 		return
 	}
 	if task.capture != nil {
@@ -384,9 +414,10 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 		step = w.playerCaveCampaignStep(e, plan)
 		if step.Blocked == "" {
 			maxHP, _ := w.maxHPMP(e)
-			if e.char.HP >= 0 && e.char.HP*100 < maxHP*max(35, e.assist.healHP) {
+			if below := max(35, e.assist.healHP); e.char.HP >= 0 && e.char.HP*100 < maxHP*below {
 				if !w.tickAssistRecovery(e) {
-					w.pausePlayerAssistTask(e, "人物体力不足，回复后继续四大洞窟")
+					w.pausePlayerAssistUntil(e, assistPauseCharHP, "人物体力不足，回复后继续四大洞窟",
+						assistResumeCondition{charHP: e.assistResumePercent(below)})
 				}
 				return
 			}
@@ -625,7 +656,7 @@ func (w *World) walkPlayerAssistRoute(e *entity, task *playerAssistTask, route a
 			}
 		}
 		if len(task.path) == 0 {
-			w.pausePlayerAssistTask(e, fmt.Sprintf("无法走到 (%d,%d)，可手动绕过障碍后继续", goal.x, goal.y))
+			w.pausePlayerAssist(e, assistPause{kind: assistPauseUnreachable, reason: fmt.Sprintf("无法走到 (%d,%d)，可手动绕过障碍后继续", goal.x, goal.y)})
 			return
 		}
 	}
