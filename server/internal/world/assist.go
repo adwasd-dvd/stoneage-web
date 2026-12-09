@@ -43,9 +43,12 @@ func (w *World) ConfigureAssist(charID int, config proto.AssistConfig) {
 			mp: max(0, min(95, config.KeepMP)), medicine: config.Medicine, spirits: config.Spirits,
 		}
 		a.fieldRecovery.setEncounterThresholds(config.PauseEncounterHP, config.ResumeEncounterHP)
-		if a.pauseBelow == 0 && a.encounterRecovery.paused {
-			a.encounterRecovery.paused = false
-			w.reportEncounterRecovery(e, &a.encounterRecovery, false)
+		if a.pauseBelow == 0 {
+			if a.encounterRecovery.paused {
+				a.encounterRecovery.paused = false
+				w.reportEncounterRecovery(e, &a.encounterRecovery, false)
+			}
+			a.encounterRecovery = encounterRecoveryState{}
 		}
 		if config.Hunt == a.hunt {
 			return
@@ -104,7 +107,7 @@ func (w *World) assistStationary(e *entity, next *time.Time) {
 	}
 	*next = now.Add(10 * time.Second)
 	if area := w.game.Battle.AreaAt(e.floor, e.x, e.y); area != nil && area.ProbMax > 0 && w.randEnemyPass(e) {
-		w.startWildBattle(e, area)
+		w.startWildBattle(e, area, wildEncounterStationary)
 	}
 }
 
@@ -114,14 +117,17 @@ func (w *World) tickAssistRecovery(e *entity) bool {
 
 func (w *World) tickFieldRecovery(e *entity) bool {
 	policy, state := e.fieldRecoveryPolicy()
-	if policy.pauseBelow > 0 {
-		threshold := policy.pauseBelow
-		if state.paused {
-			threshold = policy.resumeAt
-		}
-		state.paused = w.belowEncounterHP(e, threshold)
-	} else {
+	switch {
+	case policy.pauseBelow <= 0:
 		state.paused = false
+	case state.paused:
+		state.paused = w.belowEncounterHP(e, policy.resumeAt)
+	default:
+		state.pauseTrigger = w.encounterHPReason(e, policy.pauseBelow)
+		state.paused = state.pauseTrigger != ""
+	}
+	if !state.paused {
+		state.pauseTrigger = ""
 	}
 	if state.paused {
 		policy.healHP = max(policy.healHP, policy.resumeAt)

@@ -273,11 +273,12 @@ type ResidentStatus struct {
 	WaitingForTraining                                             bool                        `json:",omitempty"`
 	TrainingWait                                                   *residentTrainingWaitStatus `json:",omitempty"`
 	CashReserve, Debt, Spendable                                   int
-	LastMovedAt, LastBattleXPAt                                    int64                    `json:",omitempty"`
-	LastBattleXP, WaitSeconds                                      int                      `json:",omitempty"`
-	ActiveScript                                                   *residentScriptBrief     `json:",omitempty"`
-	Livelihood                                                     *residentLivelihood      `json:",omitempty"`
-	PetOffer                                                       *residentPetMarketStatus `json:",omitempty"`
+	LastMovedAt, LastBattleXPAt                                    int64                            `json:",omitempty"`
+	LastBattleXP, WaitSeconds                                      int                              `json:",omitempty"`
+	ActiveScript                                                   *residentScriptBrief             `json:",omitempty"`
+	Livelihood                                                     *residentLivelihood              `json:",omitempty"`
+	PetOffer                                                       *residentPetMarketStatus         `json:",omitempty"`
+	EncounterRecovery                                              *residentEncounterRecoveryStatus `json:",omitempty"`
 }
 
 type residentTrainingWaitStatus struct {
@@ -379,7 +380,8 @@ func (w *World) ResidentStatus(hostLimit int) (status ResidentWorldStatus) {
 				Goal: actor.goal, Decision: actor.resident.intent.Reason,
 				CashReserve: w.residentCashReserve(e), Debt: actor.resident.credit.Principal,
 				PlayStyle: actor.resident.disposition.Style, Personality: actor.resident.disposition.Personality, Contacts: len(actor.resident.contacts),
-				EconomyPoints: actor.resident.tradeMerit.Points,
+				EconomyPoints:     actor.resident.tradeMerit.Points,
+				EncounterRecovery: e.residentEncounterRecoveryStatus(),
 			}
 			s.Spendable = max(0, s.Gold-s.CashReserve-s.Debt)
 			if life := actor.resident.livelihood; life != nil {

@@ -138,7 +138,7 @@ func (w *World) rollEncounter(e *entity) {
 			return
 		}
 		e.cep = a.ProbMin
-		w.startWildBattle(e, a)
+		w.startWildBattle(e, a, wildEncounterWalking)
 	} else if e.cep < a.ProbMax {
 		e.cep++
 	}
@@ -151,11 +151,36 @@ func (w *World) encounterCharacter(e *entity) battle.EncounterCharacter {
 	}
 }
 
-func (w *World) startWildBattle(e *entity, a *data.EncountArea) {
-	if e.hasAngelEncounterProtection() || w.recoverBeforeWildEncounter(e) {
+func (w *World) startWildBattle(e *entity, a *data.EncountArea, mode wildEncounterMode) {
+	if e.hasAngelEncounterProtection() {
 		return
 	}
+	if w.recoverBeforeWildEncounter(e) {
+		if e.aiActor != nil && e.aiActor.resident != nil {
+			_, state := e.fieldRecoveryPolicy()
+			if state.paused {
+				state.cycle.BlockedAttempts++
+				state.cycle.LastBlockedMode = mode
+				if state.reason == "no_recovery" {
+					state.cycle.NoRecoveryAttempts++
+				}
+			}
+		}
+		return
+	}
+	before := e.fight
 	w.startBattle(e, a)
+	if e.aiActor == nil || e.aiActor.resident == nil || e.fight == nil || e.fight == before {
+		return
+	}
+	policy, state := e.fieldRecoveryPolicy()
+	if policy.pauseBelow == 0 || state.cycle.ResumedAtMS == 0 || state.cycle.FirstBattleAfterResume != nil {
+		return
+	}
+	room := e.fight.room
+	state.cycle.FirstBattleAfterResume = &residentRecoveryBattle{ID: room.no, AtMS: room.started.UnixMilli(), Mode: mode}
+	cycle := state.cycle
+	state.lastCompleted = &cycle
 }
 
 // startBattle 按遇敌区域生成敌人并开打（BATTLE_CreateVsEnemy）。
@@ -886,7 +911,11 @@ func (w *World) endMember(e *entity, win int) string {
 		res.Result = "win"
 	}
 	if res.Result == "lose" || res.Result == "escape" && ft.room.npc != nil {
-		w.pausePlayerAssistTask(e, "任务战斗未完成，请整备后继续")
+		reason := assistReasonAction
+		if res.Result == "lose" {
+			reason = assistReasonBattleLost
+		}
+		w.pausePlayerAssistTaskFor(e, reason, "任务战斗未完成，请整备后继续")
 	}
 	w.recordPlayerAssistTrainingBattle(e, ft, res.Result)
 	if task := e.assistTask; task != nil && task.capture != nil && task.capture.caught {
@@ -922,6 +951,7 @@ func (w *World) endMember(e *entity, win int) string {
 			r.lastXPAt, r.lastBattleXP = w.now(), res.Exp
 			if res.Result == "win" {
 				w.recordResidentSupportPractice(e, ft.room, res.Exp)
+				w.settleHumanRecruitmentPractice(e, ft.room, res.Exp)
 			}
 		}
 		if res.Result == "win" {

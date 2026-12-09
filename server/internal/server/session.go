@@ -526,6 +526,8 @@ func (s *session) handleWorld(m proto.Message) {
 		w.AssistTaskControl(id, *m)
 	case *proto.AssistConfig:
 		w.ConfigureAssist(id, *m)
+	case *proto.AssistPartyRecruit:
+		w.AssistPartyRecruit(id, *m)
 	case *proto.BattleCommand:
 		w.BattleCommand(id, m.Kind, m.Target, m.Item)
 	case *proto.BattlePetCommand:
@@ -714,7 +716,7 @@ func (s *session) createChar(ctx context.Context, m *proto.CharCreate) {
 	c := store.Character{AccountID: s.account.ID, Name: name, Sprite: m.Sprite, Level: 1,
 		Hometown: m.Hometown, Floor: h.Floor, X: h.X, Y: h.Y, Face: m.Face,
 		Vital: m.Vital, Str: m.Str, Tgh: m.Tgh, Dex: m.Dex, Earth: m.Earth, Water: m.Water, Fire: m.Fire, Wind: m.Wind,
-		Charm: data.InitialCharm}
+		Charm: data.InitialCharm, Items: s.line.World.StarterItems()}
 	var err error
 	if id := s.srv.StarterPets[m.Hometown]; id != 0 {
 		c, err = st.CreateCharacterWithPets(ctx, c, func(owner int64) string {

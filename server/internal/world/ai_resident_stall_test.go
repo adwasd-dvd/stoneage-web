@@ -26,8 +26,8 @@ func TestResidentStallReviewsRealAttemptsAndStoresProposal(t *testing.T) {
 	const failure = "找不到可达且适级的练级区"
 	var actor, peer *entity
 	var now time.Time
-	local := residentStallAttempt{"就近找练级点", "85 步搜索失败"}
-	native := residentStallAttempt{"评估原生跨图路线", "达那区域入口不连通"}
+	local := residentStallAttempt{Direction: "就近找练级点", Result: "85 步搜索失败"}
+	native := residentStallAttempt{Direction: "评估原生跨图路线", Result: "达那区域入口不连通"}
 	w.Do(func() {
 		ctx := t.Context()
 		w.UseAIDialogue(ctx)
@@ -52,7 +52,7 @@ func TestResidentStallReviewsRealAttemptsAndStoresProposal(t *testing.T) {
 			w.reviewResidentStall(actor, now)
 		}
 		for i := range residentStallAttempts {
-			w.noteResidentStall(actor, failure, residentStallAttempt{local.Direction, fmt.Sprintf("同一区域本次未通过条件%d", i)})
+			w.noteResidentStall(actor, failure, residentStallAttempt{Direction: local.Direction, Result: fmt.Sprintf("同一区域本次未通过条件%d", i)})
 		}
 		if w.aiActors.modelDecisions != 0 || actor.aiActor.resident.stall.count != 1 {
 			t.Error("repeating one direction with different results must still count as one attempt")
@@ -65,13 +65,13 @@ func TestResidentStallReviewsRealAttemptsAndStoresProposal(t *testing.T) {
 			t.Fatal("walking without experience erased the failure history")
 		}
 		for i := 2; i < residentStallAttempts-1; i++ {
-			w.noteResidentStall(actor, failure, residentStallAttempt{fmt.Sprintf("检查路线 %d", i), "入口不可达"})
+			w.noteResidentStall(actor, failure, residentStallAttempt{Direction: fmt.Sprintf("检查路线 %d", i), Result: "入口不可达"})
 		}
 		w.reviewResidentStall(actor, now)
 		if w.aiActors.modelDecisions != 0 {
 			t.Fatal("24 checks without an exhaustive sweep must keep the diagnosis local")
 		}
-		w.noteResidentStall(actor, failure, residentStallAttempt{"最后候选区域", "入口不可达"})
+		w.noteResidentStall(actor, failure, residentStallAttempt{Direction: "最后候选区域", Result: "入口不可达"})
 		training := &actor.aiActor.resident.training
 		training.fordePractice = &residentFordePractice{
 			door: aiWaypoint{exitFloor: actor.floor}, until: now.Add(time.Minute),
@@ -155,8 +155,8 @@ func TestResidentFordeGatherKeepsPendingStallEvidence(t *testing.T) {
 		key:         residentStallKey{Kind: residentTrainingRouteStall, Floor: 5000},
 		lastAttempt: now,
 		attempts: [residentStallAttempts]residentStallAttempt{
-			{"就近找练级点", "现役战力无法通过"},
-			{"核对现有安全替代", "等待队友会合"},
+			{Direction: "就近找练级点", Result: "现役战力无法通过"},
+			{Direction: "核对现有安全替代", Result: "等待队友会合"},
 		},
 		count: 2,
 	}
@@ -205,8 +205,8 @@ func TestResidentLowYieldUsesOnlyStructuredStallReview(t *testing.T) {
 				w.aiActors.ruleDecisions, w.aiActors.modelDecisions)
 			return
 		}
-		nearby := residentStallAttempt{"就近找练级点", "附近没有通过原生安全和收益检查的练级区"}
-		further := residentStallAttempt{"评估原生跨图路线", "没有可执行的原生续程"}
+		nearby := residentStallAttempt{Direction: "就近找练级点", Result: "附近没有通过原生安全和收益检查的练级区"}
+		further := residentStallAttempt{Direction: "评估原生跨图路线", Result: "没有可执行的原生续程"}
 		w.noteResidentStall(e, residentTrainingRouteStall, nearby, further)
 		w.reviewResidentStall(e, now)
 		if w.aiActors.modelDecisions != 0 {
@@ -253,7 +253,7 @@ func TestResidentKeepsNativeRecoveryWhenStallReplyArrivesLate(t *testing.T) {
 		actor = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 300, 498, 165)
 		for i := range residentStallAttempts {
 			w.noteResidentStall(actor, residentTrainingRouteStall,
-				residentStallAttempt{fmt.Sprintf("检查方向 %d", i), "无原生出口"})
+				residentStallAttempt{Direction: fmt.Sprintf("检查方向 %d", i), Result: "无原生出口"})
 		}
 		w.reviewResidentStall(actor, w.now())
 	})

@@ -698,3 +698,30 @@ func (w *World) ItemMoveLocked(e *entity, from int) {
 	w.equipChanged(e, off, it)
 	w.itemsChanged(e)
 }
+
+// NewcomerBeanItem is 新手豆 (EXP +1000% for 1000 h). Issue #531 gives one to
+// every newly created human character; it is never sold.
+const NewcomerBeanItem = 26143
+
+// StarterItems is the saved item bag of a newly created human character.
+// The gift is written into the character's row at creation, so it is granted
+// exactly once per character and later logins never add another. AI residents
+// are built elsewhere and do not receive it. It does not touch World state,
+// so the session goroutine can call it.
+func (w *World) StarterItems() string {
+	def := w.game.Items[NewcomerBeanItem]
+	if def == nil {
+		return ""
+	}
+	inv := &inventory{}
+	// 新手豆没有随机属性，直接按道具表建立，不用 World 的随机数。
+	it := &Item{ID: def.ID, Pile: 1, Dur: durStart(def)}
+	if def.CanPile {
+		it.Pile = max(1, def.InitialPile)
+	}
+	for i, r := range def.Mods {
+		it.Mods[i] = r[0]
+	}
+	inv[data.EquipSlots] = it
+	return inv.String()
+}

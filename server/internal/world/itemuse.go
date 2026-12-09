@@ -640,7 +640,7 @@ func (w *World) tickPlayers() {
 		if e.stay && e.fight == nil && w.game.Battle != nil {
 			if e.aiActor != nil {
 				if a := w.game.Battle.AreaAt(e.floor, e.x, e.y); a != nil {
-					w.startWildBattle(e, a)
+					w.startWildBattle(e, a, wildEncounterGem)
 					continue
 				}
 			}

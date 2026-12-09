@@ -35,6 +35,7 @@ const assist = new FieldAssist(canvas.parentElement, {
   configure: (config) => app.net?.send({ t: "AssistConfig", ...config }),
   requestCatalog: () => app.net?.send({ t: "AssistCatalogReq" }),
   controlTask: (command) => app.net?.send({ t: "AssistTaskControl", ...command }),
+  recruitParty: (command) => app.net?.send({ t: "AssistPartyRecruit", ...command }),
   details: () => ({ party, status: selfStatus, pets, inventory, battle }),
   openMap: () => {
     if (screen instanceof FieldScreen && !screen.menus.mapOpen) screen.menus.toggleMap();
@@ -61,6 +62,7 @@ let screen         = { frame() {} };`,
     c.on("AssistTaskStatus", (m) => assist.reportTask(m));
     c.on("AssistHuntState", (m) => { if (m.reason && assist.run && !assist.run.paused) assist.finish(m.reason); });
     c.on("AssistEncounterRecovery", (m) => assist.reportEncounterRecovery(m));
+    c.on("AssistPartyRecruitStatus", (m) => assist.reportPartyRecruitment(m));
     c.on("PartyMember", (m) => {`,
 		`    settingsChanged: () => {`, `    assistSettings: () => assist.openSettings(),
     settingsChanged: () => {`,

@@ -1,0 +1,403 @@
+from contextlib import closing
+import importlib.util
+import io
+import json
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+import time
+import unittest
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location("dashboard_server", Path(__file__).with_name("server.py"))
+dashboard = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(dashboard)
+
+
+class MemoryHandler(dashboard.Handler):
+    def setup(self):
+        self.rfile = io.BytesIO(self.request)
+        self.wfile = io.BytesIO()
+
+    def finish(self):
+        self.response = self.wfile.getvalue()
+
+    def log_message(self, fmt, *args):
+        pass
+
+
+class DashboardTest(unittest.TestCase):
+    def test_saved_profile_preserves_slots_and_omits_unrelated_save_data(self):
+        save = {"Vital": 10, "Str": 5, "Tgh": 4, "Dex": 7, "Points": 3,
+                "Charm": 50, "Luck": 0, "HP": -1, "AddressBook": "private",
+                "Items": json.dumps([{"id": 10}] + [None] * 8 + [{"id": 20, "n": 4, "name": "药",
+                                                                   "arg": "internal"}]),
+                "Pets": json.dumps({"pets": [None, {"name": "乌力", "free": "小乌", "lv": 2, "owner": 99}],
+                                    "battle": 1, "ride": -1, "standby": 2})}
+        profile = dashboard.resident_profile(save, {10: "头盔", 20: "药草"})
+        self.assertEqual(profile["BaseCombat"], (56, 6, 5, 7))
+        self.assertEqual((profile["Points"], profile["Luck"], profile["HP"]), (3, 0, -1))
+        self.assertEqual((profile["Equipment"][0]["Name"], profile["Equipment"][0]["Count"]), ("头盔", 1))
+        bag = profile["Backpack"][0]
+        self.assertEqual((bag["Slot"], bag["Name"], bag["Count"]), (9, "药", 4))
+        pet = profile["Pets"][0]
+        self.assertEqual((pet["Slot"], pet["Name"], pet["Species"]), (1, "小乌", "乌力"))
+        self.assertTrue(pet["Battle"] and pet["Standby"])
+        self.assertFalse(pet["Riding"])
+        self.assertNotIn("owner", pet)
+        self.assertNotIn("arg", bag)
+        self.assertNotIn("AddressBook", profile)
+
+    def test_saved_profile_distinguishes_empty_and_unavailable(self):
+        self.assertEqual(dashboard.resident_profile({"Items": "", "Pets": ""}, {}),
+                         {"Equipment": [], "Backpack": [], "Pets": []})
+        self.assertEqual(dashboard.resident_profile({"Items": "invalid", "Pets": []}, {}), {})
+
+    def test_unified_world_prefers_live_positions_and_ignores_stale_state(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "unified-world").touch()
+            status = {"updated": int(time.time()), "lines": [
+                {"humans": 1, "speed": 1, "residents": [
+                    {"Profile": "ai-player:v1:1:reef", "Name": "礁芽·AI", "X": 20, "Mount": "老虎"}
+                ]}
+            ]}
+            live = root / "resident-world.json"
+            live.write_text(json.dumps(status))
+            saved = {"residents": [{"Profile": "ai-player:v1:1:reef", "X": 10, "History": [{"kind": "升级"}]}]}
+            with patch.object(dashboard, "game_saves", return_value=saved):
+                game = dashboard.game_world(root / "saserver-ai.db")
+                self.assertEqual(game["live"]["lines"][0]["humans"], 1)
+                self.assertEqual(game["residents"][0]["X"], 20)
+                self.assertEqual(game["residents"][0]["History"], [{"kind": "升级"}])
+                status["updated"] -= 30
+                live.write_text(json.dumps(status))
+                game = dashboard.game_world(root / "saserver-ai.db")
+                self.assertNotIn("live", game)
+                self.assertEqual(game["residents"][0]["X"], 10)
+
+    def test_game_financial_interactions_keep_offline_freight_and_filter_event_kinds(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "unified-world").touch()
+            (root / "resident-world.json").write_text(json.dumps({
+                "updated": int(time.time()),
+                "lines": [{"residents": [{"Profile": "online", "Name": "在线", "Mount": ""}]}],
+            }))
+            saved = {"residents": [
+                {"Profile": "online", "Name": "在线", "History": [
+                    {"kind": "摊位买入", "peer": "卖家", "at": 12, "text": "买入宠物"},
+                    {"kind": "交易", "peer": "居民", "at": 13, "text": "交付装备", "points": 2},
+                    {"kind": "私信", "at": 14, "text": "不加入经济列表"},
+                ]},
+                {"Profile": "offline", "Name": "离线", "History": [
+                    {"kind": "摊位售出", "peer": "买家", "at": 11, "text": "售出宠物"},
+                    {"kind": "货运结算", "at": 15, "text": "净收益 +600 石币"},
+                    {"kind": "交货", "at": 15, "text": "交货入账"},
+                    {"kind": "石币流水", "at": 15, "text": "分件收款", "goldDelta": 600},
+                ]},
+            ]}
+            with patch.object(dashboard, "game_saves", return_value=saved):
+                world = dashboard.game_world(root / "saserver-ai.db")
+            self.assertEqual(len(world["residents"]), 1)
+            rows = world["financial_interactions"]
+            self.assertEqual([(row["Category"], row["Kind"]) for row in rows],
+                             [("交易", "交易"), ("交易", "摊位买入"),
+                              ("交易", "摊位售出"), ("经济", "货运结算")])
+            self.assertEqual(rows[-1]["Actor"], "离线")
+            self.assertEqual(rows[0]["Points"], 2)
+            self.assertEqual(rows[1]["Peer"], "卖家")
+
+    def test_game_financial_archive_recovers_rolled_off_current_life_without_duplicates(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "saserver-ai.db"
+            key = "ai-player:v1:1:test"
+            old = {"seq": 1, "kind": "货运结算", "at": 11, "text": "上一生涯"}
+            boundary = {"seq": 2, "kind": "新生涯", "at": 12, "text": "第 2 生涯"}
+            freight = {"seq": 3, "kind": "货运结算", "at": 13, "text": "当前货运"}
+            sale = {"seq": 4, "kind": "摊位售出", "at": 14, "text": "当前摆摊"}
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("CREATE TABLE ai_resident_history (profile TEXT, seq INTEGER, event TEXT)")
+                db.executemany("INSERT INTO ai_resident_history VALUES (?,?,?)",
+                               [(key, event["seq"], json.dumps(event)) for event in (old, boundary, freight, sale)])
+            actors = [{"Profile": key, "Name": "角色", "History": [sale], "aiLivelihood": {"generation": 2}}]
+            rows = dashboard.resident_financial_interactions(path, actors)
+            self.assertEqual([row["Text"] for row in rows], ["当前摆摊", "当前货运"])
+
+    def test_resident_history_exports_archive_and_falls_back_to_legacy_history(self):
+        profile = "ai-player:v1:1:reef"
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / ".local").mkdir()
+            db = sqlite3.connect(root / ".local" / "saserver-ai.db")
+            db.execute("CREATE TABLE kv (key TEXT, value TEXT)")
+            db.execute("INSERT INTO kv VALUES (?, ?)", (profile, json.dumps({"Name": "礁芽·AI",
+                "Items": "not part of export", "aiHistory": [{"seq": 2, "kind": "升级"}]})))
+            db.commit()
+            with patch.object(dashboard, "REPO", root):
+                route = "/api/resident-history?profile=" + profile
+                _, body = self.request(route)
+                self.assertEqual([row["seq"] for row in json.loads(body)["events"]], [2])
+                db.execute("CREATE TABLE ai_resident_history(profile TEXT, seq INTEGER, event TEXT)")
+                db.executemany("INSERT INTO ai_resident_history VALUES (?, ?, ?)", [
+                    (profile, 2, '{"seq":2,"kind":"升级"}'), (profile, 1, '{"seq":1,"kind":"创建"}'),
+                    ("ai-player:v1:1:other", 1, '{"seq":1,"kind":"其他居民"}'),
+                ])
+                db.commit()
+                headers, body = self.request(route)
+                self.assertIn(b"Content-Disposition: attachment", headers)
+                archive = json.loads(body)
+                self.assertTrue(archive["has_archive"])
+                self.assertEqual([row["seq"] for row in archive["events"]], [1, 2])
+                self.assertNotIn("Items", archive)
+                self.assertEqual(self.request("/8802" + route)[1], body)
+                self.assertIn(b"400", self.request("/api/resident-history?profile=private")[0])
+                db.executemany("INSERT INTO ai_resident_history VALUES (?, ?, ?)", [
+                    (profile, 3, '{"seq":3,"kind":"石币流水","goldDelta":20,"goldBalance":20}'),
+                    (profile, 4, '{"seq":4,"kind":"石币流水","goldDelta":-20,"goldBalance":0}'),
+                    ("ai-player:v1:1:other", 2, '{"seq":2,"kind":"石币流水","goldDelta":500,"goldBalance":500}'),
+                ])
+                db.commit()
+                headers, body = self.request(route + "&view=money")
+                self.assertNotIn(b"Content-Disposition", headers)
+                wallet = json.loads(body)
+                self.assertEqual((wallet["income"], wallet["spent"]), (20, 20))
+                self.assertEqual([event["goldBalance"] for event in wallet["events"]], [0, 20])
+                self.assertEqual(wallet["market"]["events"], [])
+                db.executemany("INSERT INTO ai_resident_history VALUES (?, ?, ?)", [
+                    (profile, 5, '{"seq":5,"kind":"摊位售出","text":"成交 100 石币，税 10","goldDelta":90}'),
+                    (profile, 6, '{"seq":6,"kind":"摊位买入","goldDelta":-42}'),
+                    (profile, 7, '{"seq":7,"kind":"交易","text":"互换可用的备用装备"}'),
+                    ("ai-player:v1:1:other", 3, '{"seq":3,"kind":"摊位售出","goldDelta":500}'),
+                    *((profile, seq, json.dumps({"seq": seq, "kind": "石币流水", "goldDelta": 1}))
+                      for seq in range(8, 32)),
+                ])
+                db.commit()
+                wallet = json.loads(self.request(route + "&view=money")[1])
+                market = wallet["market"]
+                self.assertEqual((wallet["income"], wallet["spent"]), (134, 62))
+                self.assertEqual((market["stall_sales"], market["stall_income"]), (1, 90))
+                self.assertEqual((market["stall_buys"], market["stall_spent"]), (1, 42))
+                self.assertEqual(market["direct_trades"], 1)
+                self.assertEqual([event["seq"] for event in market["events"]], [7, 6, 5])
+                self.assertTrue(all(event["kind"] == "石币流水" for event in wallet["events"]))
+            db.close()
+
+    def test_wallet_uses_life_markers_for_current_and_retired_money(self):
+        profile = "ai-player:v1:1:reef"
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "game.db"
+            with sqlite3.connect(path) as db:
+                db.execute("CREATE TABLE kv (key TEXT, value TEXT)")
+                db.execute("CREATE TABLE ai_resident_history(profile TEXT, seq INTEGER, event TEXT)")
+                db.executemany("INSERT INTO kv VALUES (?, ?)", [
+                    (profile, json.dumps({"Gold": 119, "aiLivelihood": {"generation": 2}})),
+                    (f"retired-resident:v1:{profile}:1", json.dumps({
+                        "Gold": 1490, "aiLivelihood": {"generation": 1},
+                        "aiHistory": [{"seq": 5, "kind": "新生涯", "text": "第 2 生涯"}],
+                    })),
+                ])
+                rows = [
+                    {"seq": 1, "kind": "石币流水", "goldDelta": 200},
+                    {"seq": 2, "kind": "摊位售出", "goldDelta": 90, "goldBalance": 1290},
+                    {"seq": 3, "kind": "石币流水", "goldDelta": 200, "goldBalance": 1490},
+                    {"seq": 4, "kind": "居民退役"},
+                    {"seq": 5, "kind": "新生涯", "text": "第 2 生涯以 Lv.1 出生"},
+                    {"seq": 6, "kind": "摊位售出", "goldDelta": 30, "goldBalance": 130},
+                    {"seq": 7, "kind": "摊位买入", "goldDelta": -11, "goldBalance": 119},
+                    {"seq": 8, "kind": "交易", "text": "以物易物"},
+                ]
+                db.executemany("INSERT INTO ai_resident_history VALUES (?, ?, ?)", [
+                    (profile, e["seq"], json.dumps(e, ensure_ascii=False)) for e in rows
+                ])
+            wallet = dashboard.game_history_archive(path, profile, money=True)
+            self.assertEqual((wallet["generation"], wallet["opening_balance"], wallet["balance"]), (2, 100, 119))
+            self.assertEqual((wallet["income"], wallet["spent"], wallet["unreconciled"]), (30, 11, 0))
+            self.assertEqual([e["seq"] for e in wallet["market"]["events"]], [8, 7, 6])
+            self.assertEqual(wallet["market"]["direct_trades"], 1)
+            prior = wallet["previous"]
+            self.assertEqual((prior["generation"], prior["opening_balance"], prior["balance"]), (1, 1000, 1490))
+            self.assertEqual((prior["income"], prior["spent"], prior["unreconciled"]), (490, 0, 0))
+            self.assertEqual(prior["market"]["stall_income"], 90)
+            self.assertNotIn("events", prior)
+
+    def test_wallet_does_not_label_missing_life_marker_as_current(self):
+        profile = "ai-player:v1:1:reef"
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "game.db"
+            with sqlite3.connect(path) as db:
+                db.execute("CREATE TABLE kv (key TEXT, value TEXT)")
+                db.execute("CREATE TABLE ai_resident_history(profile TEXT, seq INTEGER, event TEXT)")
+                db.execute("INSERT INTO kv VALUES (?, ?)", (profile, json.dumps({
+                    "Gold": 12030, "aiLivelihood": {"generation": 2},
+                })))
+                db.execute("INSERT INTO ai_resident_history VALUES (?, ?, ?)", (profile, 1, json.dumps({
+                    "seq": 1, "kind": "石币流水", "goldDelta": 30, "goldBalance": 12030,
+                })))
+            wallet = dashboard.game_history_archive(path, profile, money=True)
+            self.assertIsNone(wallet["generation"])
+            self.assertEqual((wallet["opening_balance"], wallet["income"]), (12000, 30))
+            self.assertNotIn("previous", wallet)
+
+    def test_real_game_data_contains_only_ai_profiles(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "game.db"
+            db = sqlite3.connect(path)
+            db.execute("CREATE TABLE kv (key TEXT, value TEXT)")
+            db.executemany("INSERT INTO kv VALUES (?, ?)", [
+                ("ai-player:v1:1:reef", json.dumps({"Name": "礁芽·AI", "aiMount": "老虎", "Level": 4,
+                    "Items": "private", "aiHistory": [{"kind": "升级", "text": "Lv.3 → Lv.4"}]})),
+                ("unrelated", json.dumps({"Name": "别的资料"})),
+            ])
+            db.commit()
+            db.close()
+            result = dashboard.game_saves(path)
+        self.assertIsNotNone(result["updated"])
+        self.assertEqual(len(result["residents"]), 1)
+        self.assertEqual(result["residents"][0]["aiMount"], "老虎")
+        self.assertEqual(result["residents"][0]["History"][0]["kind"], "升级")
+        self.assertNotIn("Items", result["residents"][0])
+
+    def request(self, path, method="GET"):
+        message = f"{method} {path} HTTP/1.1\r\nHost: localhost\r\n\r\n".encode()
+        response = MemoryHandler(message, ("127.0.0.1", 1), None).response
+        return response.split(b"\r\n\r\n", 1)
+
+    def test_snapshot_and_source_rules(self):
+        headers, body = self.request("/api/snapshot?campaign=residents-10000")
+        self.assertIn(b"200 OK", headers)
+        self.assertIn(b"Cache-Control: no-store", headers)
+        snapshot = json.loads(body)
+        self.assertEqual(snapshot["rules"]["max_level"], 140)
+        self.assertEqual(snapshot["rules"]["min_rebirth_level"], 80)
+        self.assertEqual(snapshot["rules"]["event_ids"], [39, 40, 42, 46])
+        if not snapshot["residents"]:
+            self.skipTest("needs local training-run data under STONEAGE_ROOT/.local/simulation")
+        names = {resident["Name"] for resident in snapshot["residents"]}
+        self.assertEqual(len(names), len(snapshot["residents"]))
+        self.assertIn(len(names), range(2, 17))
+        self.assertGreaterEqual(snapshot["series"][-1]["round"], 20000)
+        self.assertTrue(snapshot["development"])
+        self.assertTrue(snapshot["tests"])
+        self.assertTrue(any(r.get("Activity") for r in snapshot["residents"]))
+        self.assertTrue(snapshot["histories"])
+
+    def test_routes_and_method_limits(self):
+        for path in ("/", "/app.js", "/style.css", "/work.js", "/resident-story.js"):
+            headers, body = self.request(path)
+            self.assertIn(b"200 OK", headers)
+            self.assertTrue(body)
+        headers, body = self.request("/", "HEAD")
+        self.assertIn(b"200 OK", headers)
+        self.assertFalse(body)
+        headers, _ = self.request("/8802?campaign=residents-10000")
+        self.assertIn(b"308", headers)
+        self.assertIn(b"Location: /8802/?campaign=residents-10000", headers)
+        for path in ("/", "/app.js", "/style.css"):
+            self.assertEqual(self.request("/8802" + path)[1], self.request(path)[1])
+        headers, _ = self.request("/8802/api/snapshot?campaign=residents-10000", "HEAD")
+        self.assertIn(b"200 OK", headers)
+        self.assertIn(b"404", self.request("/88020/")[0])
+        headers, _ = self.request("/%2e%2e/server.py")
+        self.assertIn(b"404", headers)
+        headers, _ = self.request("/api/snapshot?campaign=../test")
+        self.assertIn(b"400", headers)
+        headers, _ = self.request("/api/snapshot", "POST")
+        self.assertIn(b"501", headers)
+
+    def test_work_board_groups_owner_agents_and_pr_status(self):
+        label = lambda *names: [{"name": n} for n in names]
+        prs = [
+            {"number": 10, "title": "（Claude）A", "url": "u10", "isDraft": False, "labels": label("agent:claude", "needs-review:codex"), "reviews": []},
+            {"number": 11, "title": "B", "body": "（Codex）body", "url": "u11", "isDraft": True, "labels": [], "reviews": []},
+            {"number": 12, "title": "C", "url": "u12", "isDraft": False, "labels": label("agent:claude", "needs-owner"), "reviews": [{}]},
+            {"number": 13, "title": "D", "url": "u13", "isDraft": False, "labels": label("agent:codex"), "reviews": [],
+             "headRefOid": "abcdef1234567890"},
+            # An approval for an older head, or one quoted while review is pending, must not count.
+            {"number": 14, "title": "E", "url": "u14", "isDraft": False, "labels": label("agent:codex"), "reviews": [],
+             "headRefOid": "9999999999aaaa"},
+            {"number": 15, "title": "F", "url": "u15", "isDraft": False, "labels": label("agent:codex", "needs-review:claude"),
+             "reviews": [], "headRefOid": "1111111111bbbb"},
+            {"number": 16, "title": "G", "url": "u16", "isDraft": False, "labels": label("agent:codex"), "reviews": [],
+             "headRefOid": "90ec23d1c300665d"},
+            {"number": 17, "title": "H", "url": "u17", "isDraft": False, "labels": label("agent:codex"), "reviews": [],
+             "headRefOid": "90ec23d1c300665d"},
+        ]
+        issues = [
+            {"number": 6, "title": "overview", "url": "u6", "labels": label("needs-owner")},
+            {"number": 20, "title": "E", "url": "u20", "labels": label("needs-owner")},
+            {"number": 21, "title": "F", "url": "u21", "labels": []},
+        ]
+        comments = {13: {"body": "（Codex）审核意见", "createdAt": "2026-12-08T00:00:00Z"},
+                    "approvals:13": ["（Claude）所有者已批准合并此 PR（head `abcdef1234`）"],
+                    "approvals:14": ["（Claude）所有者已批准合并此 PR（head `0000000000`）"],
+                    "approvals:15": ["（Claude）所有者已批准合并此 PR（head `1111111111`）"],
+                    # Mentions the current head, but the approved object is the old one.
+                    "approvals:16": ["（Claude）所有者已批准旧版（head `5d404b1d63`）；新版 90ec23d1c3 仍待批准"],
+                    "approvals:17": ["（Claude）所有者已批准 5d404b1d63；新版 90ec23d1c3 仍待批准"],
+                    7: {"body": "（Codex）**研究** 更新", "createdAt": "2026-12-08T01:00:00Z"}, "title:7": "研究记录"}
+        board = dashboard.summarize_work(prs, issues, [{"number": 30, "title": "G", "url": "u30", "mergedAt": "2026-12-07T00:00:00Z"}],
+                                         [{"number": 31, "title": "H", "url": "u31", "closedAt": "2026-12-08T00:00:00Z"}], comments, 1)
+        status = {i["number"]: i["status"] for agent in board["active"].values() for i in agent if i["kind"] == "pr"}
+        self.assertEqual(status, {10: "等 Codex 审", 11: "草稿", 12: "审过了等你批准", 13: "已批准待合并",
+                                  14: "未请求审核", 15: "等 Claude 审", 16: "未请求审核", 17: "未请求审核"})
+        self.assertEqual([i["number"] for i in board["owner"]], [12, 20])
+        self.assertEqual([i["number"] for i in board["active"]["codex"]], [11, 13, 14, 15, 16, 17])
+        self.assertEqual(board["unclaimed"], 3)  # issues 6, 20 and 21 carry no agent label
+        self.assertEqual([d["number"] for d in board["done"]], [31, 30])
+        note = next(r for r in board["research"] if r["number"] == 7)
+        self.assertEqual((note["title"], note["text"]), ("研究记录", "（Codex） 研究 更新"))
+
+    def test_work_endpoint_reports_gh_failure(self):
+        dashboard._work_cache.update(at=0.0, data=None)
+        with patch.object(dashboard.subprocess, "check_output", side_effect=OSError):
+            headers, body = self.request("/api/work")
+        self.assertIn(b"200 OK", headers)
+        self.assertIn("error", json.loads(body))
+        dashboard._work_cache.update(at=0.0, data=None)
+
+    def test_work_board_shares_one_refresh_and_keeps_last_good_data(self):
+        import threading
+        dashboard._work_cache.update(at=0.0, data=None)
+        calls, gate = [], threading.Event()
+
+        def slow_refresh():
+            calls.append(1)
+            gate.wait(2)
+            return {"updated": len(calls)}
+
+        results = []
+        with patch.object(dashboard, "refresh_work_board", side_effect=slow_refresh):
+            threads = [threading.Thread(target=lambda: results.append(dashboard.work_board())) for _ in range(4)]
+            for t in threads:
+                t.start()
+            gate.set()
+            for t in threads:
+                t.join(5)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(results, [{"updated": 1}] * 4)
+        # A failed refresh after expiry falls back to the last good board.
+        dashboard._work_cache["at"] = 0.0
+        with patch.object(dashboard, "refresh_work_board", side_effect=OSError):
+            self.assertEqual(dashboard.work_board(), {"updated": 1})
+        dashboard._work_cache.update(at=0.0, data=None)
+
+
+class ResidentStoryTest(unittest.TestCase):
+    def test_rebirth_drops_curve_at_rebirth_time(self):
+        events = [
+            {"at": 100, "kind": "存档基线", "text": "开始记录履历 · Lv.101 · 0 转 · 原存档宠物：甲"},
+            {"at": 200, "kind": "升级", "text": "Lv.101 → Lv.102"},
+            {"at": 300, "kind": "转生", "text": "Lv.102 完成第 1 次转生 · 回到 Lv.102，等六转满级核算用时与点数"},
+            {"at": 300, "kind": "转生", "text": "Lv.102 完成人物第 1 转 · +35 行为分"},
+        ]
+        story = dashboard.resident_story(events)
+        self.assertEqual(story["curve"][-1], [300, 1, 1])
+        self.assertEqual(story["days"][0]["rebirths"], 1)
+        events.append({"at": 400, "kind": "升级", "text": "Lv.1 → Lv.5"})
+        curve = dashboard.resident_story(events)["curve"]
+        self.assertEqual(curve[-2:], [[300, 1, 1], [400, 5, 1]])
+
+
+if __name__ == "__main__":
+    unittest.main()

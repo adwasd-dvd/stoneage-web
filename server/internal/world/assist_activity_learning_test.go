@@ -204,10 +204,10 @@ func TestResidentLearnsNativeAdultRiteHandoff(t *testing.T) {
 		w.UseAIDialogue(t.Context())
 		w.UseAIActorBrain(NewAIDialogue(model, 300, "", "").NewActorBrain())
 		w.RecordAIHistory = true
-		w.noteResidentStall(e, "成人礼交付前停滞", residentStallAttempt{"查看主线阶段", "成人礼尚未完成"})
+		w.noteResidentStall(e, "成人礼交付前停滞", residentStallAttempt{Direction: "查看主线阶段", Result: "成人礼尚未完成"})
 		for i := 1; i < residentStallAttempts; i++ {
 			w.noteResidentStall(e, "成人礼交付前停滞",
-				residentStallAttempt{fmt.Sprintf("检查备选路径%d", i), "没有相应任务进度"})
+				residentStallAttempt{Direction: fmt.Sprintf("检查备选路径%d", i), Result: "没有相应任务进度"})
 		}
 		if !w.prepareAIResident(e) {
 			t.Error("the resident did not take the known step from its normal preparation entry")

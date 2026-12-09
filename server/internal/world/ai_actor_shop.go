@@ -288,11 +288,27 @@ func (w *World) restockAIMedicine(e *entity, shops []*entity) bool {
 	if !e.aiActor.medic || w.recoveryItemSlot(e.inv) >= 0 {
 		return false
 	}
+	seller, best := w.aiMedicineOffer(e, shops)
+	if seller == nil || !w.shopBuyUnits(e, seller, best, 1, best.price, true) {
+		return false
+	}
+	if r := e.aiActor.resident; r != nil && r.recruitmentLeader != nil {
+		r.recruitmentAidBudget = max(0, r.recruitmentAidBudget-best.price)
+	}
+	w.face(e, seller)
+	w.itemsChanged(e)
+	return true
+}
+
+func (w *World) aiMedicineOffer(e *entity, shops []*entity) (*entity, shopGood) {
 	var seller *entity
 	var best shopGood
 	budget := e.char.Gold
-	if e.aiActor.resident != nil && w.aiActors.adaptiveTraining {
+	if r := e.aiActor.resident; r != nil && w.aiActors.adaptiveTraining {
 		budget = w.residentDiscretionaryGold(e)
+		if r.recruitmentLeader != nil {
+			budget = max(budget, min(r.recruitmentAidBudget, e.char.Gold))
+		}
 	}
 	for _, shop := range shops {
 		for _, good := range w.npcShopGoods(shop) {
@@ -305,12 +321,7 @@ func (w *World) restockAIMedicine(e *entity, shops []*entity) bool {
 			}
 		}
 	}
-	if seller == nil || !w.shopBuyUnits(e, seller, best, 1, best.price, true) {
-		return false
-	}
-	w.face(e, seller)
-	w.itemsChanged(e)
-	return true
+	return seller, best
 }
 
 // upgradeAIWeapon takes a shopping turn when the actor is beside a shop with an affordable upgrade.

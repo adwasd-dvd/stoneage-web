@@ -161,12 +161,8 @@ func (w *World) deathCounter(e *entity, slot int, def *data.ItemDef) {
 		w.itemsChanged(e)
 	}
 	if def.Argument != "" {
-		ok := false
-		for _, s := range strings.Split(def.Argument, "|") {
-			ok = ok || data.Atoi(s) == e.floor
-		}
 		spend(def.Name + "消失了。")
-		if !ok {
+		if !deathCounterActivatesOnFloor(def, e.floor) {
 			w.sysMsg(e, "没有发生任何事情！", colorYellow)
 			return
 		}
@@ -181,6 +177,18 @@ func (w *World) deathCounter(e *entity, slot int, def *data.ItemDef) {
 	spend("道具 " + def.Name + "消失了。")
 	w.startStayEncounter(e)
 	w.sysMsg(e, "你感受到周边突然充满杀气！", colorYellow)
+}
+
+func deathCounterActivatesOnFloor(def *data.ItemDef, floor int) bool {
+	if def.Argument == "" {
+		return def.Uses != -1
+	}
+	for _, allowed := range strings.Split(def.Argument, "|") {
+		if data.Atoi(allowed) == floor {
+			return true
+		}
+	}
+	return false
 }
 
 // redSocks 是 ITEM_useMaxRedSocks：参数是可以用的那一天（unix 时间，可用 24 小时），期间内随机给一样礼物。

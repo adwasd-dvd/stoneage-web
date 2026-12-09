@@ -74,11 +74,12 @@ func (w *World) finishResidentAssistTravel(e *entity, source string) {
 }
 
 func (w *World) observeResidentAssistMove(e *entity, from, through assistRoutePoint, fixed bool) {
+	move := assistRouteMove{From: from, Through: through, To: assistRoutePoint{e.floor, e.x, e.y}}
+	w.observeHumanRecruitmentMove(e, move, fixed)
 	if e.aiActor == nil || e.aiActor.owner != nil || e.aiActor.resident == nil || e.party != nil {
 		return
 	}
 	r := e.aiActor.resident
-	move := assistRouteMove{From: from, Through: through, To: assistRoutePoint{e.floor, e.x, e.y}}
 	if travel := &r.assistTravel; travel.observing {
 		trace := travel.trace
 		// Publish only the final contiguous walking leg after a relocation.

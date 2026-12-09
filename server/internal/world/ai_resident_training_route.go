@@ -538,7 +538,7 @@ func (w *World) seekResidentTraining(e *entity) bool {
 		if anchor, ok := w.residentWiderTrainingAnchor(e, 140); ok {
 			nearby = residentTrainingDestination{name: w.game.Floors[e.floor].Name + "较远的适级遇敌区", floor: e.floor, anchor: anchor}
 		} else {
-			wider = residentStallAttempt{"扩大同图搜索", "140 步内仍找不到可达且符合战力与经验要求的遇敌点"}
+			wider = residentStallAttempt{Direction: "扩大同图搜索", Result: "140 步内仍找不到可达且符合战力与经验要求的遇敌点"}
 		}
 	}
 	if nearby.floor == 0 && !canTravel && (w.startResidentFordePractice(e) || w.startResidentJiajiaCrystalRetreat(e)) {
@@ -606,7 +606,7 @@ func (w *World) seekResidentTraining(e *entity) bool {
 		if !canTravel {
 			w.noteResidentStall(e, residentTrainingRouteStall,
 				append([]residentStallAttempt{
-					{"就近找练级点", "以 85 步为上限，未找到同时通过可达、经验和安全检查的点"},
+					{Direction: "就近找练级点", Result: "以 85 步为上限，未找到同时通过可达、经验和安全检查的点"},
 					wider,
 				}, routeChecks...)...)
 		}
@@ -697,7 +697,7 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 					return false
 				}
 				checks = append(checks, residentStallAttempt{
-					"从村外落点找练级区", "已核实村口落点，附近没有可达且符合安全与经验条件的遇敌区",
+					Direction: "从村外落点找练级区", Result: "已核实村口落点，附近没有可达且符合安全与经验条件的遇敌区",
 				})
 			}
 			if w.stepResidentBuyTrainingReturn(e, &probe) || w.startResidentSupportAssembly(e, &probe) {
@@ -719,12 +719,12 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 				}
 				optionsExhausted, trialAvailable = teamReady, true
 				checks = append(checks, residentStallAttempt{
-					"询问渔村练级传送员", "没有可用落点或无法安全往返",
+					Direction: "询问渔村练级传送员", Result: "没有可用落点或无法安全往返",
 				})
 			}
 			if walkingReady {
 				checks = append(checks, residentStallAttempt{
-					"从主村步行前往练级洞窟", "没有符合当前状态的步行练级路线",
+					Direction: "从主村步行前往练级洞窟", Result: "没有符合当前状态的步行练级路线",
 				})
 			}
 		}
@@ -740,7 +740,7 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 			reason = "有常规补练方案，等待安排该行程"
 		}
 		checks = append(checks, residentStallAttempt{
-			"准备安全补练战宠", reason,
+			Direction: "准备安全补练战宠", Result: reason,
 		})
 	}
 	if w.residentSocialStep(e) {
@@ -901,7 +901,7 @@ func (w *World) returnResidentForTraining(e *entity) {
 			if pass := r.training.dannaPass; pass != nil && e.char.Trans == pass.rebirth &&
 				e.char.Level == pass.level && e.char.Exp == pass.exp && !w.residentTrainingLoadout(e).improvesOn(pass.loadout) {
 				w.noteResidentStall(e, residentTrainingRouteStall,
-					residentStallAttempt{"穿过达那村", "已从原生出口离村，当前角色经验与战力未提高，暂不重复同一趟穿村"})
+					residentStallAttempt{Direction: "穿过达那村", Result: "已从原生出口离村，当前角色经验与战力未提高，暂不重复同一趟穿村"})
 				return
 			}
 			if w.walkPublicResidentExit(e, aiWaypoint{x: 498, y: 167, exitFloor: dannaVillageFloor}, "穿过达那村，从另一道门继续找练级点") {

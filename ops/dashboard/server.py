@@ -1,0 +1,980 @@
+#!/usr/bin/env python3
+import argparse
+import os
+from contextlib import closing
+import fcntl
+import importlib.util
+from functools import lru_cache
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import re
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+from urllib.parse import parse_qs, urlsplit
+
+HERE = Path(__file__).resolve().parent
+
+
+def default_root():
+    """Return the checkout whose .local holds the game database and runs.
+
+    STONEAGE_ROOT wins. Otherwise a copy under <checkout>/.local/ops/dashboard
+    keeps its old layout, and the tracked copy under <repo>/ops/dashboard
+    uses the repository root.
+    """
+    configured = os.environ.get("STONEAGE_ROOT")
+    if configured:
+        return Path(configured).expanduser().resolve()
+    if HERE.parents[1].name == ".local":
+        return HERE.parents[2]
+    return HERE.parents[1]
+
+
+def set_root(root):
+    global REPO, SIM
+    REPO = Path(root).expanduser().resolve()
+    SIM = REPO / ".local" / "simulation"
+
+
+REPO = SIM = None
+set_root(default_root())
+
+
+@lru_cache(maxsize=4)
+def _host_resources_module(path):
+    spec = importlib.util.spec_from_file_location("host_resources", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def read_resources(path):
+    """Host capacity from the simulation's own host_resources.py, if present.
+
+    The module belongs to the untracked simulation runner, so load it from the
+    configured root at call time and report nothing when it is missing.
+    """
+    module_path = SIM / "host_resources.py"
+    if not module_path.is_file():
+        return {}
+    return _host_resources_module(str(module_path)).read_resources(path)
+VERSIONS = {
+    "guide": "https://99ds.com/guide",
+    "quest_index": "https://data.shiqi.club/tasks/index.html",
+    "pet_guide": "https://99ds.com/pets",
+}
+NAME = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+RESIDENT_PROFILE = re.compile(r"ai-player:v1:[0-9]+:[A-Za-z0-9_-]{1,80}")
+RESIDENT_TRADE_KINDS = ("摊位售出", "摊位买入", "交易")
+
+
+def read_json(path, default=None):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return default
+
+
+def read_lines(path, max_rows=30):
+    try:
+        with path.open("rb") as handle:
+            handle.seek(0, 2)
+            handle.seek(max(0, handle.tell() - 65536))
+            rows = handle.read().splitlines()[-max_rows:]
+    except OSError:
+        return []
+    values = []
+    for row in rows:
+        try:
+            values.append(json.loads(row))
+        except ValueError:
+            continue
+    return values
+
+
+def lock_held(path):
+    try:
+        with path.open() as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                return False
+            except BlockingIOError:
+                return True
+    except OSError:
+        return False
+
+
+def source_rules():
+    world = REPO / "server/internal/world"
+    fight = (world / "fight.go").read_text()
+    rebirth = (world / "transmigration.go").read_text()
+
+    def number(source, name):
+        match = re.search(rf"^\s*{name}\s*=\s*(\d+)", source, re.M)
+        return int(match.group(1)) if match else None
+
+    required = re.search(r"transNeedEvents\s*=\s*\[\]int\{([\d,\s]+)\}", rebirth)
+    return {
+        "max_level": number(fight, "MaxLevel"), "min_rebirth_level": number(rebirth, "transMinLevel"),
+        "max_rebirths": number(rebirth, "transMax"),
+        "event_ids": [int(x) for x in required.group(1).split(",") if x.strip()] if required else [],
+        "destination": "漆黑的洞窟地下 20 楼",
+        "first_guardian": "地守护兽", "rebirth_level": 1, "references": VERSIONS,
+    }
+
+
+def campaign_list():
+    items = []
+    for root in (SIM / "campaigns").glob("*"):
+        status_file = root / "status.json"
+        s = read_json(status_file, {})
+        if not s or s.get("target_rounds", 0) < 1000:
+            continue
+        s = dict(s)
+        s["id"] = root.name
+        s["updated"] = int(status_file.stat().st_mtime)
+        if s.get("status") == "running" and not lock_held(root / "campaign.lock"):
+            s["status"] = "interrupted"
+        items.append(s)
+    return sorted(items, key=lambda x: (x["status"] == "running", x["updated"]), reverse=True)
+
+
+def checkpoints(root):
+    dirs = sorted(root.glob("batch-*"), key=lambda p: int(p.name.removeprefix("batch-")))[-60:]
+    paths = [directory / "checkpoint.json" for directory in dirs]
+    series = []
+    recent_residents = []
+    histories = {}
+    previous = {}
+    for p in paths:
+        record = read_json(p, {})
+        sample = read_json(p.with_name("residents-1.json"), {})
+        if not record or not sample:
+            continue
+        recent_residents = sample.get("Residents", [])
+        for actor in recent_residents:
+            profile = actor.get("Profile") or actor["Name"]
+            history = histories.setdefault(profile, [])
+            prior = previous.get(profile, {})
+            at = {"round": record["end"]}
+            level_from, level_to = actor.get("LevelFrom", 0), actor.get("LevelTo", 0)
+            trans = actor.get("Transmigration", 0)
+            old_tasks = prior.get("tasks", set())
+            tasks = old_tasks | set(actor.get("CompletedQuests") or [])
+            if not prior:
+                text = f"最早保留的检查点 · Lv.{level_to} · {trans} 转"
+                if actor.get("Map"):
+                    text += " · " + actor["Map"]
+                history.append(dict(at, kind="检查点", text=text))
+            if prior and trans > prior["trans"]:
+                history.append(dict(at, kind="转生", text=f"达到 {trans} 转"))
+            elif level_to > level_from:
+                history.append(dict(at, kind="升级", text=f"Lv.{level_from} → Lv.{level_to}"))
+            if tasks - old_tasks:
+                ids = "、".join(map(str, sorted(tasks - old_tasks)))
+                history.append(dict(at, kind="任务", text=f"检查点记录完成编号 {ids}"))
+            previous[profile] = {"trans": trans, "tasks": tasks}
+        names = {actor["Name"]: actor.get("Profile") or actor["Name"] for actor in recent_residents}
+        for interaction in sample.get("Interactions") or []:
+            profile = names.get(interaction.get("Actor"))
+            category = interaction.get("Category")
+            if profile and category in {"经济", "交易", "组队", "互助", "NPC", "名片", "邮件", "仓库"}:
+                text = interaction.get("Text")
+                if text:
+                    histories[profile].append({"round": interaction.get("Round", record["end"]),
+                                               "kind": category, "text": text})
+        series.append({
+            "round": record["end"], "battles": sample.get("Battles", 0),
+            "pet_battles": sum(r.get("PetBattleAppearances", 0) for r in recent_residents),
+            "mounted_battles": sum(r.get("RiddenBattleAppearances", 0) for r in recent_residents),
+            "max_level": max((r.get("LevelTo", 0) for r in recent_residents), default=0),
+            "max_pet_level": max((r.get("PetLevelTo", 0) for r in recent_residents), default=0),
+            "time": int(p.stat().st_mtime),
+        })
+    return series, recent_residents, {
+        profile: sorted(history, key=lambda event: event["round"])[-40:]
+        for profile, history in histories.items()
+    }
+
+
+def recent_tests():
+    result = []
+    for root in sorted((SIM / "runs").glob("*"), key=lambda p: p.stat().st_mtime, reverse=True):
+        s = read_json(root / "summary.json")
+        if not s:
+            continue
+        recent = s.get("tests", {})
+        result.append({
+            "id": root.name, "updated": int((root / "summary.json").stat().st_mtime),
+            "passed": sum(x == "pass" for x in recent.values()),
+            "failed": sum(x == "fail" for x in recent.values()),
+            "skipped": sum(x == "skip" for x in recent.values()),
+            "gaps": s.get("gaps", []), "decisions": read_lines(root / "decision-trajectories.jsonl", 10),
+            "modelled": s.get("modeled_checkpoints", 0), "checkpoints": s.get("checkpoints", 0),
+        })
+        if len(result) == 8:
+            break
+    return result
+
+
+def development_log():
+    try:
+        lines = subprocess.check_output(
+            ["git", "log", "-6", "--format=%h%x09%ct%x09%s"],
+            cwd=REPO, timeout=2, text=True, stderr=subprocess.DEVNULL
+        ).splitlines()
+        return [{"commit": parts[0], "time": int(parts[1]), "summary": parts[2]}
+                for parts in (row.split("\t", 2) for row in lines) if len(parts) == 3]
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return []
+
+
+EQUIP_SLOTS = 9
+BAG_SLOTS = 45
+PET_SLOTS = 5
+PROFILE_FIELDS = (
+    "Vital", "Str", "Tgh", "Dex", "Points", "Earth", "Water", "Fire", "Wind",
+    "Charm", "Luck", "Profession", "ProfessionLevel", "ProfessionPoints",
+    "HP", "MP",
+)
+
+
+@lru_cache(maxsize=2)
+def item_names(path, revision):
+    names = {}
+    try:
+        lines = path.read_text(encoding="gbk", errors="replace").splitlines()
+    except OSError:
+        return names
+    for line in lines:
+        if line.lstrip().startswith("#"):
+            continue
+        columns = line.strip().split(",")
+        if len(columns) >= 94 and columns[16].strip().isdigit():
+            names.setdefault(int(columns[16]), columns[0])
+    return names
+
+
+def save_field(saved, key, kind):
+    value = saved.get(key)
+    if isinstance(value, str):
+        if not value:
+            return kind()
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return None
+    return value if isinstance(value, kind) else None
+
+
+def combat_stats(vit, strength, toughness, dex):
+    return (
+        int((vit * 4 + strength + toughness + dex) * .01),
+        int(strength * .01 + toughness * .01 * .1 + vit * .01 * .1 + dex * .01 * .05),
+        int(toughness * .01 + strength * .01 * .1 + vit * .01 * .1 + dex * .01 * .05),
+        int(dex * .01),
+    )
+
+
+def resident_profile(saved, names):
+    profile = {key: saved[key] for key in PROFILE_FIELDS if type(saved.get(key)) is int}
+    points = [profile.get(key) for key in ("Vital", "Str", "Tgh", "Dex")]
+    if all(point is not None for point in points):
+        vit, strength, toughness, dex = (point * 100 for point in points)
+        remainder = saved.get("ToughRemainder")
+        profile["BaseCombat"] = combat_stats(vit, strength, toughness + (remainder if type(remainder) is int else 0), dex)
+
+    items = save_field(saved, "Items", list)
+    if items is not None:
+        slots = []
+        for slot, item in enumerate(items[:EQUIP_SLOTS + BAG_SLOTS]):
+            if not isinstance(item, dict) or type(item.get("id")) is not int:
+                continue
+            ident = item["id"]
+            count = item.get("n")
+            slots.append({"Slot": slot, "ID": ident, "Name": item.get("name") or names.get(ident),
+                          "Count": max(1, count) if type(count) is int else 1, "Durability": item.get("dur")})
+        profile["Equipment"] = [item for item in slots if item["Slot"] < EQUIP_SLOTS]
+        profile["Backpack"] = [item for item in slots if item["Slot"] >= EQUIP_SLOTS]
+
+    pets = save_field(saved, "Pets", dict)
+    if pets is not None and isinstance(pets.get("pets", []), list):
+        profile["Pets"] = []
+        standby = pets.get("standby")
+        standby = standby if type(standby) is int else 0
+        for slot, pet in enumerate(pets.get("pets", [])[:PET_SLOTS]):
+            if not isinstance(pet, dict):
+                continue
+            row = {"Slot": slot, "Name": pet.get("free") or pet.get("name") or "未命名宠物", "Species": pet.get("name"),
+                   "Level": pet.get("lv"), "Transmigration": pet.get("trans", 0), "HP": pet.get("hp"),
+                   "Battle": pets.get("battle") == slot, "Riding": pets.get("ride") == slot,
+                   "Standby": bool(standby & (1 << slot)),
+                   "Element": pet["attr"] if isinstance(pet.get("attr"), list) else None}
+            base = [pet.get(key) for key in ("vit", "str", "tgh", "dex")]
+            if all(type(value) is int for value in base):
+                row["BaseCombat"] = combat_stats(*base)
+            profile["Pets"].append(row)
+    return profile
+
+
+def game_saves(path):
+    """Read only AI profiles from the 8801 game's SQLite database."""
+    if not path.is_file():
+        return {"updated": None, "residents": []}
+    fields = ("Name", "Floor", "X", "Y", "Level", "Trans", "Exp", "Gold", "Fame", "DP", "aiGoal", "aiMount",
+              "aiTrainingRate", "aiTrainingScore", "aiTrainingPoints", "aiHelpPoints", "aiCareer", "aiFamilyName",
+              "aiCareerProgress", "aiMarefiaPlan", "aiIntent", "aiDisposition", "aiLivelihood")
+    now = int(time.time())
+    table = REPO / ".local" / "gamedata" / "item" / "itemset6.txt"
+    try:
+        names = item_names(table, table.stat().st_mtime_ns)
+    except OSError:
+        names = {}
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.25)) as db:
+            residents = []
+            for key, raw in db.execute("SELECT key,value FROM kv WHERE key GLOB 'ai-player:v1:*' ORDER BY key"):
+                actor = json.loads(raw)
+                if not isinstance(actor, dict):
+                    continue
+                resident = {field: actor.get(field) for field in fields}
+                resident["MilestonePoints"] = sum((actor.get("aiMilestones") or {}).values())
+                resident["TradePoints"] = (actor.get("aiTradeMerit") or {}).get("points", 0)
+                resident["TotalPoints"] = ((resident["aiTrainingPoints"] or 0) + (resident["aiHelpPoints"] or 0)
+                                           + resident["MilestonePoints"] + resident["TradePoints"])
+                behavior = actor.get("aiBehaviorScore")
+                if behavior is not None:
+                    latest = behavior.get("latest") or {}
+                    resident["BehaviorChange"] = latest.get("delta")
+                    resident["BehaviorChangeAt"] = latest.get("at")
+                    resident["BehaviorRate"] = sum(
+                        entry["delta"] for entry in behavior.get("recent", []) if now - 300 < entry["at"] <= now
+                    ) / 5
+                resident["aiContactCount"] = len(actor.get("aiContacts") or {})
+                resident["Profile"] = key
+                resident["SavedProfile"] = resident_profile(actor, names)
+                resident["History"] = actor.get("aiHistory") or []
+                residents.append(resident)
+        timestamps = [path.stat().st_mtime]
+        try:
+            wal = path.with_name(path.name + "-wal").stat()
+            if wal.st_size > 0:
+                timestamps.append(wal.st_mtime)
+        except FileNotFoundError:
+            pass
+        return {"updated": int(max(timestamps)), "residents": residents}
+    except (OSError, ValueError, sqlite3.Error):
+        return {"updated": None, "residents": []}
+
+
+def resident_trade_summary(events):
+    summary = {"stall_sales": 0, "stall_income": 0, "stall_buys": 0, "stall_spent": 0,
+               "direct_trades": 0, "events": []}
+    for event in events:
+        kind = event.get("kind")
+        if kind not in RESIDENT_TRADE_KINDS:
+            continue
+        amount = event.get("goldDelta") or 0
+        if kind == "摊位售出":
+            summary["stall_sales"] += 1
+            summary["stall_income"] += max(0, amount)
+        elif kind == "摊位买入":
+            summary["stall_buys"] += 1
+            summary["stall_spent"] += max(0, -amount)
+        else:
+            summary["direct_trades"] += 1
+        if len(summary["events"]) < 30:
+            summary["events"].append(event)
+    return summary
+
+
+def life_marker(db, profile, generation):
+    return db.execute(
+        "SELECT MAX(seq) FROM ai_resident_history WHERE profile=? "
+        "AND json_extract(event,'$.kind')='新生涯' AND json_extract(event,'$.text') LIKE ?",
+        (profile, f"第 {generation} 生涯%"),
+    ).fetchone()[0]
+
+
+def resident_wallet(db, profile, actor, generation, lower=None, upper=None):
+    conditions = ["profile=?"]
+    args = [profile]
+    if lower is not None:
+        conditions.append("seq>=?")
+        args.append(lower)
+    if upper is not None:
+        conditions.append("seq<=?")
+        args.append(upper)
+    history = "FROM ai_resident_history WHERE " + " AND ".join(conditions)
+    delta = "CAST(json_extract(event, '$.goldDelta') AS INTEGER)"
+    money = history + f" AND {delta} != 0"
+    income, spent = db.execute(
+        f"SELECT COALESCE(SUM(MAX({delta},0)),0), COALESCE(SUM(MAX(-{delta},0)),0) {money}",
+        args,
+    ).fetchone()
+    first = db.execute(
+        f"SELECT seq, CAST(json_extract(event,'$.goldBalance') AS INTEGER) {money} "
+        "AND json_type(event,'$.goldBalance')='integer' ORDER BY seq LIMIT 1",
+        args,
+    ).fetchone()
+    opening = None
+    if first:
+        accounted = db.execute(f"SELECT COALESCE(SUM({delta}),0) {money} AND seq<=?", (*args, first[0])).fetchone()[0]
+        opening = first[1] - accounted
+    trades = db.execute(
+        f"SELECT event {history} AND json_extract(event,'$.kind') IN (?,?,?) ORDER BY seq DESC",
+        (*args, *RESIDENT_TRADE_KINDS),
+    )
+    market = resident_trade_summary(json.loads(event) for event, in trades)
+    if not market["events"] and upper is None:
+        saved = [
+            entry for entry in reversed(actor.get("aiHistory") or [])
+            if lower is None or isinstance(entry.get("seq"), int) and entry["seq"] >= lower
+        ]
+        market = resident_trade_summary(saved)
+    events = [json.loads(event) for event, in db.execute(
+        f"SELECT event {money} ORDER BY seq DESC LIMIT 20", args,
+    )]
+    balance = actor.get("Gold")
+    return {
+        "generation": generation,
+        "opening_balance": opening,
+        "balance": balance,
+        "unreconciled": balance - opening - income + spent if type(balance) is int and opening is not None else None,
+        "income": income, "spent": spent, "events": events, "market": market,
+    }
+
+
+def game_history_archive(path, profile, money=False):
+    if not path.is_file():
+        return None
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+        db.execute("BEGIN")
+        row = db.execute("SELECT value FROM kv WHERE key=?", (profile,)).fetchone()
+        if row is None:
+            return None
+        actor = json.loads(row[0])
+        exists = db.execute("SELECT 1 FROM sqlite_master WHERE name='ai_resident_history' AND type='table'").fetchone()
+        if money:
+            livelihood = actor.get("aiLivelihood") or {}
+            generation = livelihood.get("generation")
+            if type(generation) is not int or generation <= 0:
+                generation = None
+            if not exists:
+                market = resident_trade_summary(reversed(actor.get("aiHistory") or []))
+                return {"profile": profile, "generation": None, "balance": actor.get("Gold"),
+                        "opening_balance": None, "unreconciled": None, "income": 0, "spent": 0,
+                        "events": [], "market": market}
+            lower = life_marker(db, profile, generation) if generation and generation > 1 else None
+            confirmed = generation if generation == 1 or lower is not None else None
+            wallet = resident_wallet(db, profile, actor, confirmed, lower=lower)
+            wallet["profile"] = profile
+            if lower is not None:
+                previous = db.execute("SELECT value FROM kv WHERE key=?",
+                                      (f"retired-resident:v1:{profile}:{generation-1}",)).fetchone()
+                if previous:
+                    previous_actor = json.loads(previous[0])
+                    prev_lower = life_marker(db, profile, generation-1) if generation > 2 else None
+                    if generation == 2 or prev_lower is not None:
+                        past = resident_wallet(db, profile, previous_actor, generation-1,
+                                               lower=prev_lower, upper=lower-1)
+                        past.pop("events")
+                        past["market"].pop("events")
+                        wallet["previous"] = past
+            return wallet
+        saved = [json.loads(value) for value, in db.execute(
+            "SELECT event FROM ai_resident_history WHERE profile=? ORDER BY seq", (profile,)
+        )] if exists else []
+    return {"profile": profile, "name": actor.get("Name"), "source": "8801",
+            "has_archive": bool(saved), "events": saved or actor.get("aiHistory") or []}
+
+
+STORY_NOISE = {"打算", "补给", "治疗", "精灵续航", "整理背包", "路线补给", "练级开销", "石币流水", "练宠计划",
+               "练级效率", "练级建议", "脚本生成", "战斗扣分", "揽货", "交货", "摆摊", "收摊"}
+STORY_STUCK = {"脱困尝试", "脱困排查", "脚本卡关", "任务卡关", "危险练级点"}
+STORY_SOCIAL = {"私信", "公开喊话", "组队", "互助", "练级分享"}
+LEVEL_UP = re.compile(r"Lv\.(\d+)\s*→\s*Lv\.(\d+)")
+REBIRTH = re.compile(r"第\s*(\d+)\s*(?:次转生|转)")
+NET_GOLD = re.compile(r"净收益\s*([+-]?[\d,]+)\s*石币")
+
+
+def resident_story(events):
+    """Fold a resident's full history into a level curve and one summary per day."""
+    curve, days, order = [], {}, []
+    trans = level = None
+    pet = None
+    rebirth = False
+    for event in events:
+        at, kind, text = event.get("at") or 0, event.get("kind") or "", event.get("text") or ""
+        if kind == "存档基线":
+            m = re.search(r"Lv\.(\d+)\s*·\s*(\d+)\s*转", text)
+            if m:
+                level, trans = int(m[1]), int(m[2])
+                curve.append([at, level, trans])
+        elif kind == "升级":
+            m = LEVEL_UP.search(text)
+            if m:
+                if level is not None and int(m[1]) != level:
+                    curve.append([at, int(m[1]), trans or 0])
+                level = int(m[2])
+                curve.append([at, level, trans or 0])
+        elif kind == "转生":
+            m = REBIRTH.search(text)
+            if m and int(m[1]) != trans:
+                # Rebirth sends the character back to Lv.1: plot the drop at
+                # the rebirth time, even before the next level-up arrives.
+                trans, level = int(m[1]), 1
+                curve.append([at, level, trans])
+                rebirth = True
+            else:
+                rebirth = False
+        day = time.strftime("%Y-%m-%d", time.localtime(at))
+        if day not in days:
+            order.append(day)
+            days[day] = {"day": day, "levels": [], "rebirths": 0, "freight": 0, "freight_gold": 0, "sales": 0,
+                         "stuck": 0, "stuck_reasons": {}, "social": 0, "places": [], "highlights": [],
+                         "pet_swaps": 0, "pet": None}
+        d = days[day]
+        if kind == "升级" and curve:
+            d["levels"].append(level)
+        elif kind == "转生" and rebirth:
+            d["rebirths"] += 1
+            d["highlights"].append([at, kind, f"完成第 {trans} 次转生，等级从 Lv.1 重新开始"])
+        elif kind == "货运结算":
+            d["freight"] += 1
+            m = NET_GOLD.search(text)
+            if m:
+                d["freight_gold"] += int(m[1].replace(",", ""))
+        elif kind == "出售":
+            d["sales"] += 1
+        elif kind in STORY_STUCK:
+            d["stuck"] += 1
+            reason = re.sub(r"^脱困复查 \d+ 条不同结果 · ", "", text.split("｜")[-1].split("：")[-1])
+            reason = re.sub(r" · 地图 .*$", "", reason)[:40]
+            d["stuck_reasons"][reason] = d["stuck_reasons"].get(reason, 0) + 1
+        elif kind in STORY_SOCIAL:
+            d["social"] += 1
+        elif kind == "路线完成":
+            place = text.split(" · ")[0]
+            if place not in d["places"]:
+                d["places"].append(place)
+        elif kind == "战宠":
+            m = re.match(r"选\s*(\S+)\s*出战", text)
+            if m and m[1] != pet:
+                pet = m[1]
+                d["pet_swaps"] += 1
+                d["pet"] = re.split(r" · 实战估分|，按", text)[0]
+        elif kind in {"捕获", "加点", "装备", "迁入", "转生准备", "成人礼准备", "骑乘", "挑战", "脚本结束"}:
+            d["highlights"].append([at, kind, text])
+    summary = []
+    for day in order:
+        d = days[day]
+        d["stuck_reasons"] = sorted(d["stuck_reasons"].items(), key=lambda item: -item[1])[:3]
+        d["highlights"] = d["highlights"][-200:]
+        summary.append(d)
+    return {"curve": curve, "days": summary[::-1]}
+
+
+WORK_REPO = "adwasd-dvd/stoneage-web"
+WORK_RESEARCH = (6, 7, 8, 9)
+WORK_LABELS = {"agent:claude", "agent:codex", "needs-owner", "needs-review:claude", "needs-review:codex"}
+
+
+WORK_REFRESH_SECONDS = 180
+WORK_DEADLINE_SECONDS = 25
+WORK_APPROVAL = re.compile(r"^（(?:Claude|Codex)）所有者已批准")
+_work_lock = threading.Lock()
+_work_cache = {"at": 0.0, "data": None}
+
+
+def work_gh(*args, deadline=None):
+    remaining = 20 if deadline is None else deadline - time.monotonic()
+    if remaining <= 1:
+        raise subprocess.TimeoutExpired(["gh", *args], 0)
+    return json.loads(subprocess.check_output(
+        ["gh", *args], timeout=min(20, remaining), text=True, stderr=subprocess.DEVNULL,
+        env={**os.environ, "GH_PROMPT_DISABLED": "1"}
+    ) or "null")
+
+
+def work_excerpt(text, limit=200):
+    text = re.sub(r"\s+", " ", re.sub(r"[#*`>|_]+", " ", text or "")).strip()
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def work_author(text):
+    text = (text or "").lstrip()
+    if text.startswith("（Claude）"):
+        return "claude"
+    if text.startswith("（Codex）"):
+        return "codex"
+    return None
+
+
+# Approval comments name their object as: （Claude）所有者已批准……（head `<sha>`……
+WORK_APPROVED_HEAD = re.compile(r"^（(?:Claude|Codex)）所有者已批准[^\n]*?head\s*`([0-9a-f]{7,40})`")
+
+
+def work_pr_approved(pr, approvals):
+    """An owner approval counts only if its declared head is the PR's current head commit."""
+    head = pr.get("headRefOid") or ""
+    for body in approvals or ():
+        match = WORK_APPROVED_HEAD.match(body.lstrip())
+        if head and match and head.startswith(match[1]):
+            return True
+    return False
+
+
+def work_pr_status(pr, approvals):
+    labels = {label["name"] for label in pr.get("labels") or []}
+    if pr.get("isDraft"):
+        return "草稿"
+    if "needs-review:codex" in labels:
+        return "等 Codex 审"
+    if "needs-review:claude" in labels:
+        return "等 Claude 审"
+    if work_pr_approved(pr, approvals):
+        return "已批准待合并"
+    if "needs-owner" in labels:
+        return "审过了等你批准"
+    if pr.get("reviews"):
+        return "已审，待处理"
+    return "未请求审核"
+
+
+def summarize_work(prs, issues, merged, closed, comments, now):
+    """Turn raw gh results into the owner's work board. comments maps number -> latest comment."""
+    def item(entry, kind):
+        number = entry["number"]
+        labels = sorted(label["name"] for label in entry.get("labels") or [])
+        comment = comments.get(number)
+        agent = ("claude" if "agent:claude" in labels else "codex" if "agent:codex" in labels
+                 else work_author(entry.get("title")) or work_author(entry.get("body")))
+        out = {"number": number, "kind": kind, "title": entry.get("title", ""), "url": entry.get("url", ""),
+               "labels": labels, "agent": agent, "updated": entry.get("updatedAt")}
+        if comment:
+            out["latest"] = {"at": comment.get("createdAt"), "by": work_author(comment.get("body")),
+                             "text": work_excerpt(comment.get("body"))}
+        if kind == "pr":
+            out["status"] = work_pr_status(entry, comments.get(f"approvals:{number}"))
+            out["head"] = (entry.get("headRefOid") or "")[:10]
+        return out
+
+    items = [item(pr, "pr") for pr in prs] + [
+        item(issue, "issue") for issue in issues
+        if WORK_LABELS & {label["name"] for label in issue.get("labels") or []} and issue["number"] not in WORK_RESEARCH
+    ]
+    owner = [i for i in items if "needs-owner" in i["labels"]]
+    active = {"claude": [], "codex": []}
+    for i in items:
+        if i["agent"] in active:
+            active[i["agent"]].append(i)
+    # Same filter as unclaimed_url: open issues that neither agent has claimed.
+    unclaimed = sum(1 for issue in issues
+                    if not {label["name"] for label in issue.get("labels") or []} & {"agent:claude", "agent:codex"})
+    done = sorted(
+        [{"number": e["number"], "kind": "pr", "title": e.get("title", ""), "url": e.get("url", ""), "at": e.get("mergedAt")} for e in merged] +
+        [{"number": e["number"], "kind": "issue", "title": e.get("title", ""), "url": e.get("url", ""), "at": e.get("closedAt")} for e in closed],
+        key=lambda e: e["at"] or "", reverse=True)
+    research = []
+    for number in WORK_RESEARCH:
+        comment = comments.get(number) or {}
+        research.append({"number": number, "url": f"https://github.com/{WORK_REPO}/issues/{number}",
+                         "title": comments.get(f"title:{number}", ""), "at": comment.get("createdAt"),
+                         "text": work_excerpt(comment.get("body"), 240)})
+    return {"updated": now, "owner": owner, "active": active, "unclaimed": unclaimed,
+            "unclaimed_url": f"https://github.com/{WORK_REPO}/issues?q=is%3Aopen+-label%3Aagent%3Aclaude+-label%3Aagent%3Acodex",
+            "done": done[:30], "research": research}
+
+
+def work_latest_comments(numbers, deadline=None):
+    fields = []
+    for number in numbers:
+        fields.append(f"n{number}: issueOrPullRequest(number: {int(number)}) {{"
+                      " ... on Issue { title comments(last: 1) { nodes { body createdAt } } }"
+                      " ... on PullRequest { title comments(last: 30) { nodes { body createdAt } } } }")
+    owner, name = WORK_REPO.split("/")
+    query = f'query {{ repository(owner: "{owner}", name: "{name}") {{ {" ".join(fields)} }} }}'
+    result = work_gh("api", "graphql", "-f", "query=" + query, deadline=deadline)
+    comments = {}
+    for key, value in ((result or {}).get("data", {}).get("repository") or {}).items():
+        if not value:
+            continue
+        number = int(key[1:])
+        nodes = (value.get("comments") or {}).get("nodes") or []
+        if nodes:
+            comments[number] = nodes[-1]
+            comments[f"approvals:{number}"] = [n.get("body") or "" for n in nodes if WORK_APPROVAL.match((n.get("body") or "").lstrip())]
+        comments[f"title:{number}"] = value.get("title", "")
+    return comments
+
+
+def refresh_work_board():
+    deadline = time.monotonic() + WORK_DEADLINE_SECONDS
+    since = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 7 * 86400))
+    prs = work_gh("pr", "list", "-R", WORK_REPO, "--state", "open", "--limit", "100", "--json",
+                  "number,title,body,url,isDraft,labels,headRefOid,updatedAt,reviews", deadline=deadline)
+    issues = work_gh("issue", "list", "-R", WORK_REPO, "--state", "open", "--limit", "300", "--json",
+                     "number,title,url,labels,updatedAt", deadline=deadline)
+    merged = work_gh("pr", "list", "-R", WORK_REPO, "--state", "merged", "--search", f"merged:>={since}",
+                     "--limit", "50", "--json", "number,title,url,mergedAt", deadline=deadline)
+    closed = work_gh("issue", "list", "-R", WORK_REPO, "--state", "closed", "--search", f"closed:>={since}",
+                     "--limit", "50", "--json", "number,title,url,closedAt", deadline=deadline)
+    numbers = {*WORK_RESEARCH, *(pr["number"] for pr in prs)}
+    numbers |= {i["number"] for i in issues if WORK_LABELS & {label["name"] for label in i.get("labels") or []}}
+    comments = work_latest_comments(sorted(numbers), deadline=deadline)
+    return summarize_work(prs, issues, merged, closed, comments, int(time.time()))
+
+
+def work_board():
+    """Serve cached data; at most one refresh runs, and concurrent requests reuse it."""
+    now = time.monotonic()
+    cached = _work_cache["data"]
+    if cached is not None and now - _work_cache["at"] < WORK_REFRESH_SECONDS:
+        return cached
+    acquired = (_work_lock.acquire(timeout=WORK_DEADLINE_SECONDS + 2) if cached is None
+                else _work_lock.acquire(blocking=False))
+    if not acquired:
+        return cached or {"error": "暂时读不到 GitHub 工单，稍后会自动重试"}
+    try:
+        if _work_cache["data"] is not None and time.monotonic() - _work_cache["at"] < WORK_REFRESH_SECONDS:
+            return _work_cache["data"]
+        try:
+            data = refresh_work_board()
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+            return _work_cache["data"] or {"error": "暂时读不到 GitHub 工单，稍后会自动重试"}
+        _work_cache.update(at=time.monotonic(), data=data)
+        return data
+    finally:
+        _work_lock.release()
+
+
+@lru_cache(maxsize=4)
+def recent_financial_archive(path, version, profiles, period):
+    archived = {}
+    if not path.is_file():
+        return archived
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.25)) as db:
+            for key, generation in profiles:
+                lower = life_marker(db, key, generation) if generation > 1 else 0
+                # A reused profile must have a verified boundary before
+                # displaying archive entries as the current character.
+                if lower is None:
+                    continue
+                latest = db.execute("SELECT MAX(seq) FROM ai_resident_history WHERE profile=?", (key,)).fetchone()[0]
+                if latest is None:
+                    continue
+                rows = db.execute(
+                    "SELECT event FROM ai_resident_history WHERE profile=? AND seq>=? "
+                    "AND json_extract(event,'$.kind') IN (?,?,?,?) ORDER BY seq DESC",
+                    (key, max(lower, latest - 511), *RESIDENT_TRADE_KINDS, "货运结算"),
+                )
+                archived[key] = tuple(json.loads(event) for event, in rows)
+    except (OSError, ValueError, sqlite3.Error):
+        pass
+    return archived
+
+
+def resident_financial_interactions(path, residents):
+    profiles = tuple(sorted(
+        (actor["Profile"], (actor.get("aiLivelihood") or {}).get("generation") or 1) for actor in residents
+    ))
+    version = path.stat().st_ino if path.is_file() else 0
+    archived = recent_financial_archive(path, version, profiles, int(time.time()) // 30)
+    buckets = {"交易": [], "经济": []}
+    for actor in residents:
+        archive = archived.get(actor["Profile"], ())
+        archived_sequences = {event.get("seq") for event in archive if event.get("seq") is not None}
+        newer = [event for event in actor.get("History") or [] if event.get("seq") not in archived_sequences]
+        for event in (*archive, *newer):
+            kind = event.get("kind")
+            if kind in RESIDENT_TRADE_KINDS:
+                category = "交易"
+            elif kind == "货运结算":
+                category = "经济"
+            else:
+                continue
+            if not isinstance(event.get("at"), int) or not event.get("text"):
+                continue
+            buckets[category].append({
+                "Actor": actor["Name"], "Peer": event.get("peer") or "",
+                "Text": event["text"], "At": event["at"], "Kind": kind,
+                "Category": category, "Points": event.get("points") or 0,
+            })
+    return [row for rows in buckets.values()
+            for row in sorted(rows, key=lambda row: row["At"], reverse=True)[:150]]
+
+
+def game_world(path):
+    game = dict(game_saves(path))
+    game["financial_interactions"] = resident_financial_interactions(path, game["residents"])
+    game["behavior_score_version"] = 1
+    game["unified"] = path.with_name("unified-world").is_file()
+    if not game["unified"]:
+        return game
+    live = read_json(path.with_name("resident-world.json"), {})
+    if not 0 <= time.time() - live.get("updated", 0) < 10:
+        return game
+    profiles = {actor["Profile"]: actor for actor in game["residents"]}
+    game["live"] = {"updated": live["updated"], "lines": [
+        {**{k: v for k, v in line.items() if k != "residents"}, "resident_count": len(line["residents"])}
+        for line in live["lines"]
+    ]}
+    game["residents"] = [
+        {**profiles.get(actor["Profile"], {}), **actor, "aiMount": actor["Mount"]}
+        for line in live["lines"] for actor in line["residents"]
+    ]
+    return game
+
+
+def snapshot(campaign=None):
+    campaigns = campaign_list()
+    selected = next((s for s in campaigns if s["id"] == campaign), campaigns[0] if campaigns else None)
+    series, residents, histories, live_round = [], [], {}, None
+    if selected:
+        root = SIM / "campaigns" / selected["id"]
+        series, residents, histories = checkpoints(root)
+        if selected["status"] == "running":
+            live = read_json(root / "live.json", {})
+            if live.get("round", 0) > selected.get("completed_rounds", 0):
+                residents, live_round = live.get("residents", []), live["round"]
+    recent = recent_tests()
+    tasks = {}
+    for kind in ("simulation", "tests", "review"):
+        state = read_json(SIM / "tasks" / f"{kind}.json")
+        if state and state.get("status") == "running" and not lock_held(SIM / "tasks" / f"{kind}.lock"):
+            state["status"] = "interrupted"
+        tasks[kind] = state
+    training = tasks["simulation"] or {}
+    tracked = set(training.get("campaigns", []))
+    try:
+        review = (SIM / "reviews" / "latest.md").read_text()[:8000]
+    except OSError:
+        review = ""
+    return {
+        "updated": int(time.time()), "campaigns": campaigns, "selected": selected,
+        "training": {"target": training.get("target_rounds"),
+                     "completed": sum(s.get("completed_rounds", 0) for s in campaigns if s["id"] in tracked),
+                     "active_lanes": len(training.get("active_lanes", [])) if training.get("status") == "running" else 0,
+                     "resources": read_resources(REPO)},
+        "review": review,
+        "series": series, "residents": residents, "histories": histories, "live_round": live_round,
+        "tests": recent, "development": development_log(),
+        "game": game_world(REPO / ".local" / "saserver-ai.db"),
+        "tasks": tasks,
+        "decisions": read_json(HERE / "decisions.json", []),
+        "rules": source_rules(),
+    }
+
+
+class Handler(BaseHTTPRequestHandler):
+    SERVER_NAME = "Stoneage dashboard"
+    PREFIX = "/8802"
+    STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
+              "/style.css": ("style.css", "text/css"),
+              "/resident-story.js": ("resident-story.js", "text/javascript"),
+              "/work.js": ("work.js", "text/javascript")}
+
+    def respond(self, send_body):
+        url = urlsplit(self.path)
+        if url.path == self.PREFIX:
+            self.send_response(308)
+            self.send_header("Location", self.PREFIX + "/" + ("?" + url.query if url.query else ""))
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        path = url.path
+        if path.startswith(self.PREFIX + "/"):
+            path = path.removeprefix(self.PREFIX)
+        attachment = None
+        if path == "/api/snapshot":
+            campaign = parse_qs(url.query).get("campaign", [None])[0]
+            if campaign is not None and not NAME.fullmatch(campaign):
+                self.send_error(400)
+                return
+            data = json.dumps(snapshot(campaign), ensure_ascii=False).encode()
+            mime = "application/json"
+        elif path == "/api/work":
+            board = work_board()
+            data = json.dumps(board, ensure_ascii=False).encode()
+            mime = "application/json"
+        elif path == "/api/resident-history":
+            args = parse_qs(url.query)
+            profile = args.get("profile", [""])[0]
+            view = args.get("view", [""])[0]
+            money = view == "money"
+            if not RESIDENT_PROFILE.fullmatch(profile):
+                self.send_error(400)
+                return
+            try:
+                archive = game_history_archive(REPO / ".local" / "saserver-ai.db", profile, money)
+            except (OSError, ValueError, sqlite3.Error):
+                self.send_error(503)
+                return
+            if archive is None:
+                self.send_error(404)
+                return
+            if view == "story":
+                archive = {"profile": profile, **resident_story(archive.get("events") or [])}
+            data = json.dumps(archive, ensure_ascii=False, indent=2).encode()
+            mime = "application/json"
+            if not money and view != "story":
+                attachment = profile.replace(":", "-") + ".json"
+        elif path in self.STATIC:
+            file, mime = self.STATIC[path]
+            data = (HERE / file).read_bytes()
+        else:
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", mime + "; charset=utf-8")
+        if attachment:
+            self.send_header("Content-Disposition", f'attachment; filename="{attachment}"')
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy",
+                         "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+        self.end_headers()
+        if send_body:
+            self.wfile.write(data)
+
+    def do_GET(self):
+        self.respond(True)
+
+    def do_HEAD(self):
+        self.respond(False)
+
+    def log_message(self, fmt, *args):
+        if not self.path.startswith(("/api/", self.PREFIX + "/api/")):
+            super().log_message(fmt, *args)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=8802)
+    parser.add_argument("--dump", action="store_true")
+    parser.add_argument("--root", help="checkout whose .local holds the game database and runs "
+                        "(default: STONEAGE_ROOT, or inferred from this file's location)")
+    args = parser.parse_args()
+    if args.root:
+        set_root(args.root)
+    if args.dump:
+        json.dump(snapshot(), sys.stdout, ensure_ascii=False)
+        return
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    print(f"Stoneage dashboard listening on 127.0.0.1:{args.port}", flush=True)
+    try:
+        server.serve_forever()
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

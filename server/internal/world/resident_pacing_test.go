@@ -207,7 +207,7 @@ func TestResidentTrainingWaitReportsChecksAndDeadline(t *testing.T) {
 	resident.training.gateRecheck = now.Add(45 * time.Second)
 	resident.stall.lastAttempt = now
 	resident.stall.key.Kind = "没有安全可达的训练路线"
-	resident.stall.attempts[0] = residentStallAttempt{"查看练级入口", "当前战宠条件不足"}
+	resident.stall.attempts[0] = residentStallAttempt{Direction: "查看练级入口", Result: "当前战宠条件不足"}
 	resident.stall.count = 1
 	wait := trainingWaitStatus(actor, now)
 	if wait == nil || wait.Reason != resident.stall.key.Kind ||

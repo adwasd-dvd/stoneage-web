@@ -343,7 +343,7 @@ func (w *World) residentScriptUseItem(e *entity, args []string) bool {
 			return false
 		}
 		w.useWarpForNum(e, slot, def)
-	case "ITEM_useEncounter", "ITEM_useNoenemy":
+	case "ITEM_useEncounter", "ITEM_useDeathcounter", "ITEM_useNoenemy":
 		if pet != nil {
 			return false
 		}
@@ -439,13 +439,17 @@ func (w *World) featherOffer(e *entity, floor int, wanted string, budget int, ac
 
 // Automatic recovery accepts the switch followed by optional HP, pet HP, MP,
 // medicine and spirit settings. Percentages follow the player settings.
+func basicResidentFieldRecovery() fieldRecovery {
+	return fieldRecovery{healHP: 65, petHP: 70, mp: 25, medicine: true, spirits: true}
+}
+
 func residentScriptRecovery(args []string) (fieldRecovery, bool) {
 	switch scriptArg(args, 0) {
 	case "0":
 		return fieldRecovery{}, len(args) == 1
 	case "1":
 		if len(args) == 1 {
-			return fieldRecovery{healHP: 65, petHP: 70, mp: 25, medicine: true, spirits: true}, true
+			return basicResidentFieldRecovery(), true
 		}
 	default:
 		return fieldRecovery{}, false
@@ -799,8 +803,12 @@ func (w *World) residentScriptPatrol(e *entity, run *residentScriptRun) {
 	}
 	if run.fast && e.x == x && e.y == y {
 		for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
-			if def := w.itemDef(e.inv[slot]); def != nil && def.UseFunc == "ITEM_useEncounter" && def.Field != 1 {
-				w.residentScriptUseItem(e, []string{fmt.Sprint(slot - data.EquipSlots + 1)})
+			def := w.itemDef(e.inv[slot])
+			if def == nil || def.Field == 1 {
+				continue
+			}
+			if (def.UseFunc == "ITEM_useEncounter" || def.UseFunc == "ITEM_useDeathcounter" && deathCounterActivatesOnFloor(def, e.floor)) &&
+				w.residentScriptUseItem(e, []string{fmt.Sprint(slot - data.EquipSlots + 1)}) {
 				return
 			}
 		}

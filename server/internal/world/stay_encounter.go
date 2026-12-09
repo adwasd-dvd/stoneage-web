@@ -55,6 +55,6 @@ func (w *World) tryHumanStayEncounter(e *entity) {
 		return
 	}
 	if area := w.game.Battle.AreaAt(e.floor, e.x, e.y); area != nil {
-		w.startWildBattle(e, area)
+		w.startWildBattle(e, area, wildEncounterGem)
 	}
 }

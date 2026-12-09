@@ -218,6 +218,20 @@ func (w *World) stepResidentFordePractice(e *entity) bool {
 		w.releaseFordePracticePeer(e, step)
 		t.fordePractice = nil
 		r.stall = residentStall{}
+		if step.battles > 0 && step.xp > 0 && step.petXP > 0 && !step.unsafe && w.residentFordeMemberReady(e) {
+			// A safe, productive return can be reassessed after a short rest.
+			// The next departure still runs the ordinary route and risk checks.
+			next := w.now().Add(2 * time.Minute)
+			t.nextFordePractice = next
+			if peer != nil && w.players[peer.id] == peer && peer.party == nil && w.residentFordeMemberReady(peer) {
+				if r.nextSocial.After(next) {
+					r.nextSocial = next
+				}
+				if other := peer.aiActor.resident; other.nextSocial.After(next) {
+					other.nextSocial = next
+				}
+			}
+		}
 		w.recordAIProfile(e.aiActor, "福尔德村外短练", fmt.Sprintf("沿原生村门返村 · %d 场，人物经验 +%d，出战宠经验 +%d", step.battles, step.xp, step.petXP))
 		w.saveAIActor(e)
 	}
