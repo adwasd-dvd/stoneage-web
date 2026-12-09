@@ -1,0 +1,316 @@
+package world
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"sa/server/internal/data"
+)
+
+const residentVillageWait = "在村内多次复查仍无安全练级路线"
+
+// waitCapResident places one adaptive resident in the fishing village, waiting
+// at the gate for a training route, with a controllable clock.
+func waitCapResident(t *testing.T, w *World, brain bool) (*entity, *time.Time, residentStallModel) {
+	t.Helper()
+	var model residentStallModel
+	ctx := t.Context()
+	w.UseAIDialogue(ctx)
+	if err := w.LoadAIActors(ctx, 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	w.EnableAIResidentExpeditions()
+	if brain {
+		model = make(residentStallModel, 4)
+		w.UseAIActorBrain(NewAIDialogue(model, 300, "", "").NewActorBrain())
+	}
+	w.RecordAIHistory = true
+	w.Rules.EncounterRate = 12
+	now := w.now()
+	w.now = func() time.Time { return now }
+	w.aiActors.nextTick = now.Add(24 * time.Hour)
+	p := w.aiActors.profiles[aiCompanionProfiles]
+	e := w.placeAIActor(p, fishingVillage, 91, 90)
+	e.char.Level, e.char.HP = 50, -1
+	p.resident.training.gateLayover = true
+	return e, &now, model
+}
+
+func waitEvents(e *entity) []aiActorMilestone {
+	var events []aiActorMilestone
+	for _, event := range e.aiActor.history {
+		if event.Kind == "等待升级" {
+			events = append(events, event)
+		}
+	}
+	return events
+}
+
+func TestResidentWaitCapKeepsRetryingBeforeTheFirstThreshold(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := waitCapResident(t, w, false)
+		r := e.aiActor.resident
+		e.char.HP = 1 // a remedy would apply, but not yet
+		for range 9 {
+			if w.stepResidentWaitCap(e) {
+				t.Fatal("the ladder must not act before the remedy threshold")
+			}
+			*now = now.Add(time.Minute)
+		}
+		if r.waitCap.reason != residentVillageWait || r.waitCap.stage != residentWaitRetry ||
+			len(waitEvents(e)) != 0 || r.returning || w.residentLowYieldTrainingAllowed(e) {
+			t.Fatalf("expected a plain retry wait, got %+v", r.waitCap)
+		}
+	})
+}
+
+func TestResidentWaitCapTriesMatchingRemediesOnce(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := waitCapResident(t, w, false)
+		r := e.aiActor.resident
+		w.stepResidentWaitCap(e)
+		e.char.HP = 1
+		*now = now.Add(residentWaitRemedyAfter)
+		if !w.stepResidentWaitCap(e) {
+			t.Fatal("after the remedy threshold a matching remedy should take the step")
+		}
+		c := r.waitCap
+		if c.stage != residentWaitRemedy || !r.returning || !w.residentLowYieldTrainingAllowed(e) ||
+			len(c.remedies) != 2 || c.remedies[0] != "改用低一档练级区" || c.remedies[1] != "回村治疗补给" {
+			t.Fatalf("expected the lower-tier rule and a clinic trip, got stage %v remedies %v returning %v", c.stage, c.remedies, r.returning)
+		}
+		events := waitEvents(e)
+		if len(events) != 2 || events[1].Wait == nil || events[1].Wait.Stage != int(residentWaitRemedy) ||
+			events[1].Wait.Reason != residentVillageWait || events[1].Wait.Minutes != 10 ||
+			!strings.Contains(events[1].Text, "回村治疗补给") {
+			t.Fatalf("each remedy should leave a structured history event: %+v", events)
+		}
+		if got := w.aiActors.waitEscalations; got.Episodes != 1 || got.Remedies != 2 || got.ByReason[residentVillageWait] != 1 {
+			t.Fatalf("aggregate marker: %+v", got)
+		}
+		// Back at the gate and still hurt: within the gap nothing new, and a
+		// tried remedy is never repeated in the same episode.
+		r.returning, r.training.gateLayover = false, true
+		*now = now.Add(time.Minute)
+		w.stepResidentWaitCap(e)
+		*now = now.Add(residentWaitRemedyGap)
+		w.stepResidentWaitCap(e)
+		if r.returning || len(r.waitCap.remedies) < 2 || r.waitCap.remedies[1] != "回村治疗补给" {
+			t.Fatalf("the clinic remedy was repeated: %v", r.waitCap.remedies)
+		}
+		for i, name := range r.waitCap.remedies {
+			for _, other := range r.waitCap.remedies[i+1:] {
+				if name == other {
+					t.Fatalf("remedy %s tried twice", name)
+				}
+			}
+		}
+	})
+}
+
+func TestResidentWaitCapSwitchesToProductiveWork(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := waitCapResident(t, w, false)
+		r := e.aiActor.resident
+		w.stepResidentWaitCap(e)
+		*now = now.Add(residentWaitAlternativeAfter)
+		r.waitCap.remedies = []string{"改用低一档练级区", "回村治疗补给", "练宠、换宠或找替补", "找队友带练", "共享辅助执行器"}
+		if !w.stepResidentWaitCap(e) {
+			t.Fatal("after the alternative threshold the resident should do other productive work")
+		}
+		switch r.intent.Goal {
+		case "", "train", "explore", "rest", "team", "build":
+			t.Fatalf("the alternative must be productive work, got %q", r.intent.Goal)
+		}
+		if !r.intent.Until.Equal(now.Add(residentWaitAlternativeWindow)) || r.waitCap.stage != residentWaitAlternative ||
+			len(r.waitCap.alternatives) != 1 || w.aiActors.waitEscalations.Alternatives != 1 {
+			t.Fatalf("the alternative should be kept for its window and recorded: %+v %+v", r.intent, r.waitCap)
+		}
+		events := waitEvents(e)
+		if last := events[len(events)-1]; last.Wait == nil || last.Wait.Stage != int(residentWaitAlternative) {
+			t.Fatalf("missing the alternative marker: %+v", events)
+		}
+		if w.aiActors.waitEscalations.ModelAsks+w.aiActors.waitEscalations.ModelUnavailable != 0 {
+			t.Fatal("the model rung starts at its own threshold when an alternative exists")
+		}
+	})
+}
+
+func TestResidentWaitCapAsksTheModelOncePerEscalation(t *testing.T) {
+	w, _, _ := setup(t)
+	var model residentStallModel
+	var e *entity
+	w.Do(func() {
+		var now *time.Time
+		e, now, model = waitCapResident(t, w, true)
+		r := e.aiActor.resident
+		w.stepResidentWaitCap(e)
+		*now = now.Add(residentWaitModelAfter)
+		r.waitCap.stage = residentWaitAlternative
+		r.waitCap.remedies = []string{"改用低一档练级区", "回村治疗补给"}
+		r.waitCap.alternatives = []string{"村外打猎补给"}
+		w.stepResidentWaitCap(e)
+		if !r.waitCap.modelAsked || r.waitCap.stage != residentWaitModel || w.aiActors.waitEscalations.ModelAsks != 1 {
+			t.Fatalf("the model should be asked at the model threshold: %+v", r.waitCap)
+		}
+	})
+	select {
+	case request := <-model:
+		for _, want := range []string{residentVillageWait, "已等 40 分钟", "回村治疗补给", "村外打猎补给", `"waitCap"`, `"remediesTried"`} {
+			if !strings.Contains(request.input, want) {
+				t.Fatalf("model input misses %q", want)
+			}
+		}
+		if !strings.Contains(request.instructions, "waitCap") {
+			t.Fatal("the stall instructions should explain waitCap")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the model did not receive the wait")
+	}
+	waitActorCondition(t, w, func() bool { return !e.aiActor.planning && len(w.aiActors.brain.decisions) == 0 })
+	w.Do(func() {
+		r := e.aiActor.resident
+		base := w.now()
+		for i := range 6 {
+			now := base.Add(time.Duration(i+1) * residentWaitModelRetry)
+			w.now = func() time.Time { return now }
+			e.aiActor.nextPlan = time.Time{}
+			e.aiActor.modelCalls = [3]time.Time{}
+			w.aiActors.brain.planningCalls = [6]time.Time{}
+			w.aiActors.brain.stallReviews = nil
+			r.training.gateLayover = true
+			w.stepResidentWaitCap(e)
+		}
+		if w.aiActors.waitEscalations.ModelAsks != 1 || len(model) != 0 {
+			t.Fatal("the model must be asked at most once per escalation")
+		}
+	})
+}
+
+func TestResidentWaitCapAsksTheModelWhenNoAlternativeExists(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := waitCapResident(t, w, false)
+		r := e.aiActor.resident
+		e.char.Level = 70 // past the backup-capture range
+		w.stepResidentWaitCap(e)
+		// A full bag and a defeat rule out gathering; there is nothing to sell or carry.
+		e.inv = &inventory{}
+		for i := data.EquipSlots; i < data.ItemSlots; i++ {
+			e.inv[i] = w.newItem(w.game.Items[2517])
+		}
+		r.defeats = 1
+		*now = now.Add(residentWaitAlternativeAfter)
+		r.nextPetQuest = now.Add(time.Hour)
+		r.waitCap.remedies = []string{"改用低一档练级区", "回村治疗补给", "练宠、换宠或找替补", "找队友带练", "共享辅助执行器"}
+		if bids := w.residentWaitAlternatives(e); len(bids) != 0 {
+			t.Skipf("the fixture still offers %v", bids)
+		}
+		w.stepResidentWaitCap(e)
+		c := r.waitCap
+		if !c.noAlternative || c.stage != residentWaitModel || !c.modelUnavailable ||
+			w.aiActors.waitEscalations.NoAlternative != 1 || w.aiActors.waitEscalations.ModelUnavailable != 1 {
+			t.Fatalf("with no alternative the model rung should start before its threshold: %+v %+v", c, w.aiActors.waitEscalations)
+		}
+		*now = now.Add(time.Hour / 4)
+		w.stepResidentWaitCap(e)
+		if w.aiActors.waitEscalations.NoAlternative != 1 || w.aiActors.waitEscalations.ModelUnavailable != 1 {
+			t.Fatal("repeated checks must not repeat the markers")
+		}
+	})
+}
+
+func TestResidentWaitCapResetsOnNewReasonOrProgress(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := waitCapResident(t, w, false)
+		r := e.aiActor.resident
+		w.stepResidentWaitCap(e)
+		start := r.waitCap.since
+		// The gate's default reason and its stall describe one wait.
+		w.noteResidentStall(e, residentVillageWait, residentStallAttempt{Direction: "从主村步行前往练级洞窟", Result: "没有符合当前状态的步行练级路线"})
+		*now = now.Add(residentWaitRemedyAfter)
+		w.stepResidentWaitCap(e)
+		if !r.waitCap.since.Equal(start) || r.waitCap.stage != residentWaitRemedy {
+			t.Fatalf("aliases of one wait must share the episode: %+v", r.waitCap)
+		}
+
+		// A different reason starts over.
+		r.training.gateLayover = false
+		w.noteResidentStall(e, residentTrainingRouteStall, residentStallAttempt{Direction: "就近找练级点", Result: "85 步内没有适级遇敌区"})
+		*now = now.Add(time.Minute)
+		w.stepResidentWaitCap(e)
+		if r.waitCap.reason != residentTrainingRouteStall || !r.waitCap.since.Equal(*now) ||
+			r.waitCap.stage != residentWaitRetry || len(r.waitCap.remedies) != 0 || w.aiActors.waitEscalations.Resolved != 1 {
+			t.Fatalf("a new reason should start a new episode: %+v", r.waitCap)
+		}
+		if last := waitEvents(e)[len(waitEvents(e))-1]; !strings.Contains(last.Text, "结束") || last.Wait.Reason != residentVillageWait {
+			t.Fatalf("the closed escalation should be recorded: %+v", last)
+		}
+
+		// A few points of experience are not progress; 1% of the level is.
+		*now = now.Add(time.Minute)
+		e.char.Exp++
+		w.noteResidentStall(e, residentTrainingRouteStall, residentStallAttempt{Direction: "就近找练级点", Result: "85 步内没有适级遇敌区"})
+		w.stepResidentWaitCap(e)
+		if r.waitCap.since.Equal(*now) {
+			t.Fatal("one experience point must not reset the wait")
+		}
+		e.char.Exp += w.game.Battle.NextLevelExp(e.char.Level) / 100
+		*now = now.Add(time.Minute)
+		w.noteResidentStall(e, residentTrainingRouteStall, residentStallAttempt{Direction: "就近找练级点", Result: "85 步内没有适级遇敌区"})
+		w.stepResidentWaitCap(e)
+		if !r.waitCap.since.Equal(*now) || r.waitCap.exp != e.char.Exp {
+			t.Fatalf("experience progress should start a new episode: %+v", r.waitCap)
+		}
+	})
+}
+
+func TestResidentWaitCapLowerTierRemedyUsesTheCampaignRule(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := waitCapResident(t, w, false)
+		var area *data.EncountArea
+	search:
+		for level := 30; level <= 80; level++ {
+			e.char.Level = level
+			for _, areas := range w.aiActors.training {
+				for i := range areas {
+					if !w.residentTrainingAreaFitsStandard(e, &areas[i]) && w.residentTrainingAreaFitsWithin(e, &areas[i], 20, 1) &&
+						w.residentBattlePetFitsArea(e, &areas[i]) {
+						area = &areas[i]
+						break search
+					}
+				}
+			}
+		}
+		if area == nil {
+			t.Skip("no lower-tier encounter area in the test data")
+		}
+		if w.residentTrainingAreaFits(e, area) {
+			t.Fatal("the lower-tier area should not fit before the remedy")
+		}
+		w.stepResidentWaitCap(e)
+		*now = now.Add(residentWaitRemedyAfter)
+		w.stepResidentWaitCap(e)
+		if !w.residentTrainingAreaFits(e, area) {
+			t.Fatal("the lower-tier remedy should accept any positive XP within 20 levels")
+		}
+		*now = now.Add(residentWaitLowerTierHold)
+		e.aiActor.resident.training.gateLayover = false
+		if w.residentTrainingAreaFits(e, area) {
+			t.Fatal("the lower-tier rule should expire")
+		}
+	})
+}
+
+func TestResidentWaitReasonKeyFoldsGateAliases(t *testing.T) {
+	if residentWaitReasonKey("回村后从实际出口复查练级路线") != residentVillageWait ||
+		residentWaitReasonKey(residentTrainingRouteStall+" · 地图 300") != residentTrainingRouteStall {
+		t.Fatal("wait reasons should be normalized")
+	}
+}

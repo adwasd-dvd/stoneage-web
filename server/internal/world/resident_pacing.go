@@ -3,6 +3,7 @@ package world
 import (
 	"cmp"
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -255,6 +256,9 @@ type ResidentWorldStatus struct {
 	StallProposals    uint64              `json:"stall_proposals"`
 	Residents         []ResidentStatus    `json:"residents"`
 	HumanPlayers      []HumanPlayerStatus `json:"human_players,omitempty"`
+
+	// WaitEscalations counts wait-cap escalations for the dashboard (#523).
+	WaitEscalations ResidentWaitEscalations `json:"wait_escalations"`
 }
 
 // The dashboard uses character names and public game status for online humans.
@@ -272,6 +276,7 @@ type ResidentStatus struct {
 	Level, Trans, Exp, Gold, Floor, X, Y, HP, MaxHP, MP, MaxMP     int
 	WaitingForTraining                                             bool                        `json:",omitempty"`
 	TrainingWait                                                   *residentTrainingWaitStatus `json:",omitempty"`
+	WaitCap                                                        *residentWaitCapStatus      `json:",omitempty"`
 	CashReserve, Debt, Spendable                                   int
 	LastMovedAt, LastBattleXPAt                                    int64                            `json:",omitempty"`
 	LastBattleXP, WaitSeconds                                      int                              `json:",omitempty"`
@@ -347,7 +352,9 @@ func (w *World) ResidentStatus(hostLimit int) (status ResidentWorldStatus) {
 			AcceptedModels: w.aiActors.acceptedModelDecisions, StallModelCalls: w.aiActors.stallModelDecisions,
 			StallProposals: w.aiActors.stallProposals, StallModelMetered: w.aiActors.stallModelMetered,
 			StallInputTokens: w.aiActors.stallModelInput, StallOutputTokens: w.aiActors.stallModelOutput,
+			WaitEscalations: w.aiActors.waitEscalations,
 		}
+		status.WaitEscalations.ByReason = maps.Clone(w.aiActors.waitEscalations.ByReason)
 		wall := time.Now()
 		if elapsed := wall.Sub(p.sampleAt).Seconds(); p.sampleMode == mode && elapsed > 0 {
 			status.ActionsPerSecond = float64(p.actions-p.sampleActions) / elapsed
@@ -405,6 +412,7 @@ func (w *World) ResidentStatus(hostLimit int) (status ResidentWorldStatus) {
 				s.TrainingWait = trainingWaitStatus(e, now)
 				s.WaitingForTraining = s.TrainingWait != nil && actor.resident.training.gateLayover
 			}
+			s.WaitCap = actor.resident.waitCap.status(now)
 			if r := actor.resident; !r.lastMoved.IsZero() {
 				s.LastMovedAt = r.lastMoved.Unix()
 			}

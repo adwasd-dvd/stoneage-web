@@ -205,6 +205,7 @@ type residentStallFacts struct {
 	TrainingRetrySeconds int                     `json:"trainingRetrySeconds,omitempty"`
 
 	RecentTraining *residentStallTrainingResult `json:"recentTraining,omitempty"`
+	WaitCap        *residentWaitCapFacts        `json:"waitCap,omitempty"`
 }
 
 func (w *World) residentLearnedAssistCheck(e *entity, planID string) (proto.AssistScript, bool) {
@@ -266,6 +267,7 @@ func (w *World) startResidentStallAssist(e *entity, offered, chosen string) bool
 
 func (w *World) residentStallFacts(e *entity, stall residentStall) *residentStallFacts {
 	facts := &residentStallFacts{MapID: e.floor, Attempts: stall.attempts[:stall.count], OptionsExhausted: stall.exhausted}
+	facts.WaitCap = w.residentWaitCapFacts(e)
 	if e.eventNow(31) {
 		if plan, ok := playerAssistPlan(playerQuestPrefix + "five-brothers"); ok {
 			facts.TrialForecast = w.residentQuestTrialBlock(e, plan)
