@@ -205,6 +205,9 @@ func (w *World) adjustResidentAdmission() (total, paused int) {
 }
 
 func (w *World) residentCanPause(actor *aiActorProfile) bool {
+	if actor.resident != nil && actor.resident.recruitmentLeader != nil || w.summonWaking(actor) {
+		return false // summoned residents stay online until they arrive or are released
+	}
 	e := actor.entity
 	if e == nil {
 		return true
@@ -263,6 +266,11 @@ type ResidentWorldStatus struct {
 
 	// WaitEscalations counts wait-cap escalations for the dashboard (#523).
 	WaitEscalations ResidentWaitEscalations `json:"wait_escalations"`
+
+	// Summons are aggregate party-summon counters (#495). Sparring residents
+	// are reported only here and are excluded from Residents and RosterSize.
+	Summons           ResidentSummonStats `json:"summons"`
+	SparringResidents int                 `json:"sparring_residents"`
 }
 
 // The dashboard uses character names and public game status for online humans.
@@ -369,6 +377,7 @@ func (w *World) ResidentStatus(hostLimit int) (status ResidentWorldStatus) {
 			StallProposals: w.aiActors.stallProposals, StallModelMetered: w.aiActors.stallModelMetered,
 			StallInputTokens: w.aiActors.stallModelInput, StallOutputTokens: w.aiActors.stallModelOutput,
 			WaitEscalations: w.aiActors.waitEscalations,
+			Summons:         w.aiActors.summons, SparringResidents: len(w.aiActors.sparring),
 		}
 		if q := w.aiActors.exchangeQuota; q != nil {
 			status.ExchangeDay, status.ExchangesToday = q.snapshot()
