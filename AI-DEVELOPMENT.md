@@ -97,7 +97,7 @@
 
 ## 自由对话入口
 
-在宿主机的普通终端进入 `development/`，使用已编译的开发服执行以下命令。缺少二进制时省略 `--no-build`，并使用 Go 1.27.1。
+在运行开发服的机器上打开普通终端，进入仓库根目录，使用已编译的开发服执行以下命令。缺少二进制时省略 `--no-build`，并使用 Go 1.27.1。
 
 ```bash
 bash run-ai-dev.sh --no-build --ai-login
@@ -111,15 +111,15 @@ bash run-ai-dev.sh --no-build
 
 `--ai-models` 按账号的模型目录列出可选模型 ID。`--ai-probe` 会区分订阅不可用、达到用量限制和模型不受支持。刷新凭证确认失效时，请重新执行 `--ai-login`，它会沿用原注册。临时服务故障会保留现有授权。 [模型目录](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference) · [错误处理](https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery)
 
-如果 Mini PC 没有桌面浏览器，从你正在用的电脑开一个 SSH 会话，同时转发授权回调和游戏端口。将下面的主机名换成 Mini PC 可用的 SSH 地址。
+如果运行开发服的主机没有桌面浏览器，从你正在用的电脑开一个 SSH 会话，同时转发授权回调和游戏端口。将下面的 `<用户>@<主机>` 换成那台主机的 SSH 地址。
 
 ```bash
 ssh -o ExitOnForwardFailure=yes \
   -L 127.0.0.1:14550:127.0.0.1:14550 \
-  -L 127.0.0.1:8801:127.0.0.1:8801 happy@minipc-n5105-12g
+  -L 127.0.0.1:8801:127.0.0.1:8801 '<用户>@<主机>'
 ```
 
-在这条 SSH 会话的 Mini PC 终端进入 `development/`，运行 `STONEAGE_AI_CALLBACK_PORT=14550 bash run-ai-dev.sh --no-build --ai-login`。在发起 SSH 的电脑上打开终端输出的授权链接。保持 SSH 连接，授权后继续在 Mini PC 终端选择模型并启动开发服。浏览器用 `http://127.0.0.1:8801/` 进游戏。回调的两端都监听 `127.0.0.1`，授权凭证保存在 Mini PC。 [OpenAI 回调规范](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)
+在这条 SSH 会话里进入主机上的仓库根目录，运行 `STONEAGE_AI_CALLBACK_PORT=14550 bash run-ai-dev.sh --no-build --ai-login`。在发起 SSH 的电脑上打开终端输出的授权链接。保持 SSH 连接，授权后继续在这条会话里选择模型并启动开发服。浏览器用 `http://127.0.0.1:8801/` 进游戏。回调的两端都监听 `127.0.0.1`，授权凭证保存在运行开发服的主机上。 [OpenAI 回调规范](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)
 
 开发版默认关闭模型。配置模型后，服务只允许监听本机回环地址，供服主自用测试。进入游戏并站在配置的角色两格之内，点击 NPC 选择「自由交谈」即可在原生窗口输入，「原有选项」进入 NPC 原来的交互。聊天栏也接受 `/npc` 打开菜单，或用 `/npc 你想说的话` 直接发送。
 

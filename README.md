@@ -2,6 +2,18 @@
 
 根据《石器时代8.0》原客户端的美术资源重新实现的 **HTML5 客户端 + Go 服务端**，浏览器打开就能玩。完整代码完全开放，随意自定义！
 
+本仓库的集成分支是 `ai-game`，以上游 v0.2.3 为起点，在服务端加入 **AI 居民**（AI 玩家、陪玩、可自由交谈的 NPC、居民任务脚本），
+并配有只读的**研究看板**，用来观察居民、训练存档和开发记录。
+
+## 文档导航
+
+| 文档 | 内容 |
+|---|---|
+| [docs/手册.md](docs/手册.md) | 架设、`config.yaml` 设定、玩法、GM 指令 |
+| [AI-DEVELOPMENT.md](AI-DEVELOPMENT.md) | AI 开发服的启动、AI 玩家与陪玩、居民脚本、接入模型与自由交谈 |
+| [ops/dashboard/README.md](ops/dashboard/README.md) | 研究看板的运行、数据访问与测试 |
+| [AGENTS.md](AGENTS.md) | 开发与研究的协作规则（工单、分支、发布与重启、研究报告） |
+
 ## 项目介绍
 
 - **客户端**：TypeScript + WebGL2，不依赖 npm 与任何框架。8 位图用调色板纹理查色，所以昼夜调色板切换和原版一样平滑；
@@ -10,6 +22,8 @@
   存档用 SQLite（纯 Go 驱动，不需要 cgo），服务端权威：客户端只发意图，服务端校验后广播结果。
 - **数据**：`gamedata/` 是原版服务端的地图、NPC、道具、敌人、技能等数据；`assets/` 是从原客户端资源导出的 WebP 图集、动画与 Opus 音频。
 - **规模**：1370 张地图、2156 个 NPC、5618 个传送点，原版的战斗、宠物、道具、社交系统都已实现（见下面的"已实现功能"）。
+- **AI 居民**：服务端按地图、任务阶段、战力与物品选择行动，用原生规则走路、战斗、交易和做任务；接入模型（ChatGPT、Claude 或本机模型）后，
+  NPC 可以自由交谈、陪玩可以听队长的战术。没有模型时由规则驱动。详见 [AI-DEVELOPMENT.md](AI-DEVELOPMENT.md)。
 
 不兼容原版的线路协议，也不兼容原版 Windows 客户端。**本项目只用于学习与研究！！！**
 
@@ -26,15 +40,11 @@
 | ![世界地图](docs/screenshots/world-map.jpg) 世界地图：看过的区域、去过的楼层、缩放与拖动 | ![聊天](docs/screenshots/chat.jpg) 头顶聊天气泡与聊天栏 |
 | ![摆摊](docs/screenshots/vendor-sign.jpg) 摆摊：头上的招牌与地上的货摊 | ![看摊位](docs/screenshots/vendor-stall.jpg) 面向店家看清单、勾选购买 |
 
-使用手册（架设、设定、玩法、GM 指令）见 [docs/手册.md](docs/手册.md)。
-
 ## 快速开始
 
-在 `ai-game` 分支试玩 AI NPC、AI 玩家和陪玩，请参阅 [AI 开发服启动说明](AI-DEVELOPMENT.md)。
+### 方式一：直接用上游的发布包
 
-### 方式一：直接用构建好的发布包
-
-到 [Releases](https://github.com/OpenGameSys/stoneage-web/releases) 下载两个文件：
+上游 [Releases](https://github.com/OpenGameSys/stoneage-web/releases) 提供构建好的发布包（不含本仓库的 AI 功能）。下载两个文件：
 
 | 文件 | 内容 |
 |---|---|
@@ -55,65 +65,99 @@ Linux / macOS 是 `bin/saserver`（第一次要 `chmod +x bin/saserver`；macOS 
 
 ### 方式二：从源码构建
 
-需要 [Go 1.27+](https://go.dev/dl/)（服务端）和 [Node.js 22.13+](https://nodejs.org/)（客户端，只用来去掉 TypeScript 类型，不需要 `npm install`）。
+需要 [Go 1.27.1+](https://go.dev/dl/)（服务端，版本见 `server/go.mod`）和 [Node.js 22.13+](https://nodejs.org/)（客户端，只用来去掉 TypeScript 类型，不需要 `npm install`）。
 `assets/` 与 `gamedata/` 都在仓库里，clone 下来就齐了（约 1 GB）。
 
-在 `server` 目录编译服务端：
-
 ```bash
-go build -o ../bin/saserver.exe ./cmd/saserver
+cd server && go build -o ../bin/saserver ./cmd/saserver   # Windows 输出成 ../bin/saserver.exe
+cd .. && node client/build.mjs                            # 构建客户端到 client/dist/
+bin/saserver                                              # 设定在 config.yaml
 ```
 
-回到本目录构建客户端：
+然后同样打开 `http://127.0.0.1:8800/`。在 `server` 目录跑测试（用 `gamedata/` 的真实数据）：`go vet ./... && go test ./...`。
 
-```bash
-node client/build.mjs
-```
+### 方式三：AI 开发服
 
-启动服务端：
-
-```bash
-bin/saserver.exe
-```
-
-然后同样打开 `http://127.0.0.1:8800/`。在 `server` 目录跑测试（用 `gamedata/` 的真实数据）：
-
-```bash
-go test ./...
-```
+在仓库根目录执行 `bash run-ai-dev.sh`，脚本会构建客户端与服务端，用 `.local/` 下的独立设定与存档启动，浏览器打开 `http://127.0.0.1:8801/`。
+默认启用 AI 玩家；模型接入、环境变量与调试方法见 [AI-DEVELOPMENT.md](AI-DEVELOPMENT.md)。
 
 ### 设定
 
-设定档 `config.yaml`：监听地址 `addr`、数据与资源目录 `data` / `assets` / `client`、资料库 `db`、允许的页面来源 `origins`、
-大区与线路 `groups`、GM 账号 `gms`（可以多个，例如 `gms: [admin, tester1]`；GM 在系统窗口有"GM 指令"选单，也可以在聊天输入
-`/warp 楼层 x y`、`/item 编号`、`/gold 数量`、`/lv 等级`、`/pet 敌人编号 等级`、`/encount`、`/heal`、`/goto 名字`、`/fm …` 等）。
-另有日志等级 `log`、每个账号的角色位 `maxChars`、HTTPS / WSS 用的 `tlsCert` / `tlsKey`（对外开放时请一定设定，否则账号密码是明文），以及游戏规则 `rules`：经验倍率、经验共享、战利品倍率、遇敌倍率、每回合秒数、升级加点、
-地上东西消失的时间、成立家族的手续费、不能逃跑的楼层、世界频道的门槛（原版要 5 转 140 级、每句扣声望）（没写的项目用原版的值，说明见 `config.yaml` 里的注释）。
-相对路径以 `config.yaml` 所在的目录为准；同目录的 `config.local.yaml` 可以盖掉其中的项目，例如本机开发时写一行 `gms: [tester1]`。
+设定都在 `config.yaml`（每项都有注释，完整说明见[手册第 3 章](docs/手册.md#3-服务端设定-configyaml)）。相对路径以 `config.yaml` 所在的目录为准；
+同目录的 `config.local.yaml` 可以盖掉其中的项目，例如本机开发时写一行 `gms: [tester1]`，它不进 git。
+对外开放时一定要设定 `tlsCert` / `tlsKey`，否则账号密码是明文。
 网页参数：`?debug` 显示帧率、绘制次数与最近 2 分钟和服务端往来的消息数、流量，`?hits` 画出所有点击热区。
+
+## 开发流程
+
+协作规则以 [AGENTS.md](AGENTS.md) 为准，摘要如下：
+
+1. **先有工单**：在 [Issues](https://github.com/adwasd-dvd/stoneage-web/issues) 找到或新开一个，写清证据、范围和验收条件，开发与测试过程中持续更新。
+2. **主题分支**：从最新的 `origin/ai-game` 开独立的 worktree，分支名 `issue-<编号>/<主题>`。
+3. **PR 指向 `ai-game`**，在说明里链接工单；叠在别的 PR 上时写明父 PR。改 `main` 要单独说明。
+4. **标签**：`agent:claude` / `agent:codex` 表示谁认领；`needs-review:codex` / `needs-review:claude` 请另一方交叉评审；`needs-owner` 等所有者决定。
+5. **写明验证层级**：本地测试、隔离回放、候选二进制、已部署、实服验证要分开写。实服有真人在线时不重启。
+6. 提交前在 `server/` 下跑 `go vet ./...` 与 `go test ./...`，并运行 `bash scripts/check-secrets.sh`。
+
+CI：指向 `ai-game` / `main` 的 PR 会跑密钥检查（`.github/workflows/check-secrets.yml`）；推送 `v*` 标签会测试、构建并发布（`.github/workflows/release.yml`）。
+
+## 研究报告
+
+AI 居民的研究记录在工单里，只公开聚合数据：
+
+| 工单 | 内容 |
+|---|---|
+| [#6](https://github.com/adwasd-dvd/stoneage-web/issues/6) | 总览，每六小时更新 |
+| [#7](https://github.com/adwasd-dvd/stoneage-web/issues/7) | 方法与实验 |
+| [#8](https://github.com/adwasd-dvd/stoneage-web/issues/8) | 经济 |
+| [#9](https://github.com/adwasd-dvd/stoneage-web/issues/9) | 生态 |
+
+## 不要提交密钥
+
+仓库是公开的，提交前请确认没有密钥、令牌、私人对话、原始存档或主机信息。
+
+- **模型密钥只放在环境变量或仓库外的本机文件**：Claude 用环境变量 `ANTHROPIC_API_KEY`；ChatGPT 授权会话默认存在用户设定目录
+  （Linux 是 `~/.config/stoneage-ai/`），也可以用 `STONEAGE_AI_SESSION_FILE` / `STONEAGE_AI_TOKEN_FILE` 指向本机文件。
+- **本机设定写进 `config.local.yaml` 或 `.local/`**，TLS 证书与私钥放在仓库外，`config.yaml` 里只写路径。
+- `.gitignore` 已排除 `.env*`、`*.pem`、`*.key`、`secrets*`、`config.local.yaml`、`.local/` 与 SQLite 存档（`*.db` 等）。
+- `bash scripts/check-secrets.sh` 扫描已加入 git 的文件，找常见的密钥格式、私钥和本机绝对路径（如 `/home/<用户>/`），只报位置、不显示内容；
+  PR 上也会自动运行。确认是测试占位等误报时，在 `scripts/check-secrets.allow` 加一行允许规则并写明理由。
+- 文档、工单和 PR 里不写主机名、用户名和本机绝对路径，用 `<主机>` 之类的占位。
+- 万一提交了密钥：**先作废或轮换密钥**，再从仓库删除。删除提交不能消除公开历史里的副本。
 
 ## 文件目录说明
 
 ```
+AGENTS.md        开发与研究的协作规则
+AI-DEVELOPMENT.md AI 开发服与 AI 居民说明
+run-ai-dev.sh    启动 AI 开发服（数据与设定放在 .local/，不进 git）
 assets/          从原客户端导出的资源：WebP 图集页、图像清单、动画 JSON、地图图号表、调色板、Opus 音频（约 0.9 GB），
                  以及打包好的资源索引 index.bin.gz（server/tools/assetindex 产生）
 gamedata/        原版服务端数据：map/（LS2MAP 地图、通行、传送点）、npc/（NPC 摆放与参数）、item/、battle/、ride/、question.txt
 proto/           messages.json：唯一的协议定义
 server/          Go 服务端
-  cmd/saserver     入口：同一个端口提供 WebSocket（/ws）、资源（/assets/）与客户端页面
+  cmd/saserver     入口：同一个端口提供 WebSocket（/ws）、资源（/assets/）与客户端页面；AI 模型接入与 --ai-* 命令
+  internal/activities 原生任务流程、路线与居民任务脚本（flows.json 等）
   internal/data    读取 gamedata
   internal/store   SQLite 存储（Store 接口，可以换成别的数据库）
-  internal/world   世界：移动与视野、聊天、NPC、战斗流程、道具、宠物、组队、交易、邮件、家族、庄园……
+  internal/world   世界：移动与视野、聊天、NPC、战斗流程、道具、宠物、组队、交易、邮件、家族、庄园、AI 玩家与居民（ai_*.go、assist_*.go）
   internal/battle  回合制战斗规则（纯逻辑，可注入随机数）
   internal/server  WebSocket 会话：登录 → 选线路 → 角色 → 世界
+  internal/siwc    ChatGPT 账号授权（登录、会话保存与续期）
+  tests/           协议层的集成测试
   tools/protogen   由 messages.json 生成 Go 与 TypeScript 代码
   tools/assetindex 把图像清单与动画打包成 assets/index.bin.gz（资源重新导出后在 server 下 go run ./tools/assetindex）
+  tools/gmsvcheck  核对发布候选的原版回归测试是否都跑过并通过
+  tools/script2import, releaseaudit, replay  社区脚本导入、发布源码核对、存档回放的辅助工具
 client/          浏览器客户端
   src/             TypeScript 源码（proto.gen.ts 是生成的）
   build.mjs        去掉类型输出到 dist/
   index.html       只有画布，界面全部画在 WebGL 画布与 2D 覆盖层上
   test/            点击移动路线的单元测试（node client/test/route.test.ts）
-bin/             编译出的 saserver.exe 与运行时生成的 saserver.db
+ops/dashboard/   只读的研究看板（Python 标准库，默认监听本机 8802）
+docs/            使用手册与截图
+scripts/         仓库检查脚本（check-secrets.sh）
+bin/             编译出的 saserver 与运行时生成的 saserver.db（不进 git）
 config.yaml      服务端设定（config.local.yaml 是本机覆盖，不进 git）
 ```
 
