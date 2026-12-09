@@ -38,10 +38,17 @@ func (w *World) commitResidentVendorSale(buyer, seller, buyerAfter, sellerAfter 
 		s := w.aiActorSnapshot(e, c)
 		other := before[1-i]
 		kind, receipt := "摊位买入", fmt.Sprintf("摊位:%d:%d:%d", other.char.ID, entry.kind, entry.itemID)
+		goods := fmt.Sprintf("item:%d", entry.itemID)
 		if entry.pet != nil {
 			receipt = fmt.Sprintf("摊位宠物:%d:%d", other.char.ID, entry.pet.TempNo)
+			goods = fmt.Sprintf("pet:%d/%v", entry.pet.TempNo, entry.pet.Born)
 		}
 		points := 0
+		v2 := 3.0 // v2 (#552): a stall deal is +3 with a resident, +5 for selling to a human
+		if i == 1 && other.aiActor == nil {
+			v2 = 5
+		}
+		s.scoreSnapshot(w.now(), residentScoreEvent{Kind: scoreTrade, Points: v2, Peer: residentHumanPeer(other), Item: goods})
 		if i == 1 {
 			kind = "摊位售出"
 			if s.TradeMerit != nil && entry.price > fee {
@@ -90,6 +97,7 @@ func (w *World) commitResidentVendorSale(buyer, seller, buyerAfter, sellerAfter 
 			p.history, p.resident.behaviorScore = s.History, s.BehaviorScore
 			p.char.Gold = e.char.Gold // The settlement already records this exact delta.
 			p.resident.contributions = s.Contributions
+			p.resident.installScoreBook(s)
 			if s.TradeMerit != nil {
 				p.resident.tradeMerit = *s.TradeMerit
 			}

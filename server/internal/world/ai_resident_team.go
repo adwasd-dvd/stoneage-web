@@ -90,6 +90,17 @@ func (w *World) settleResidentTeam(e *entity, ft *fight, win bool) {
 	r := e.aiActor.resident
 	now := w.now()
 	points := ft.contribution.points(win, ft.room.npc != nil, ft.room.familyWar)
+	if win && points > 0 && e.party != nil {
+		// v2 (#552): a team win is +2 with residents, +3 with a human.
+		team, peer := 2.0, ft.contribution.peerKey
+		for _, member := range e.party.slots {
+			if member != nil && member != e && member.aiActor == nil {
+				team, peer = 3, residentHumanPeer(member)
+				break
+			}
+		}
+		w.scoreResident(e, residentScoreEvent{Kind: scoreTeam, Points: team, Peer: peer})
+	}
 	if points == 0 || now.Before(r.nextBattleReward) {
 		return
 	}

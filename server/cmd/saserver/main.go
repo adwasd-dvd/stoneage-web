@@ -234,6 +234,8 @@ func main() {
 	var lines []*server.Line
 	var wg sync.WaitGroup
 	var families *world.Families // 家族是所有线路共用的（原版放在帐号服务器 AC）
+	// 居民行为分兑换的全服每日上限（#531）由所有线路共用
+	exchangeQuota := world.NewResidentExchangeQuota()
 	gms := map[string]bool{}
 	for _, a := range cfg.GMs {
 		gms[strings.ToLower(strings.TrimSpace(a))] = true
@@ -264,7 +266,17 @@ func main() {
 					os.Exit(1)
 				}
 				w.UseAIActorBrain(actorBrain)
+				w.ShareResidentExchangeQuota(exchangeQuota)
 				w.EnableAIResidentExpeditions()
+				w.EnableResidentElimination()
+				w.EnableResidentScoreV2()
+				// Isolated-replay hooks (#531); never set on the live service.
+				if os.Getenv("STONEAGE_AI_REPLAY_FORCE_ELIMINATION") == "1" {
+					w.ForceResidentEliminationRound()
+				}
+				if os.Getenv("STONEAGE_AI_REPLAY_REINCARNATE_ALL") == "1" {
+					w.QueueAllResidentReincarnations()
+				}
 				if os.Getenv("STONEAGE_AI_FIXED_LEVELING_CAMPAIGN") == "1" {
 					w.EnableFixedResidentLevelingCampaign()
 				}

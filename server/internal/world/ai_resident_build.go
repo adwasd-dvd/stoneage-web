@@ -25,6 +25,9 @@ func (w *World) awardResidentMilestone(e *entity, key string, points int) bool {
 		r.milestones = make(map[string]int)
 	}
 	r.milestones[key] = points
+	if kind, v2 := residentMilestoneScore(key, points); v2 != 0 {
+		w.scoreResident(e, residentScoreEvent{Kind: kind, Points: v2})
+	}
 	return true
 }
 

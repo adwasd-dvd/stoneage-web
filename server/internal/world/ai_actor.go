@@ -70,6 +70,15 @@ type aiActorRoster struct {
 	fixedLevelingCampaign                                 bool
 	residentRescue                                        bool
 	nextPublicResidentChat                                time.Time
+	petCatalog                                            *residentExchangeCatalog
+	exchangeQuota                                         *ResidentExchangeQuota
+	elimination                                           residentEliminationState
+	eliminationZone                                       *time.Location
+	eliminationEnabled                                    bool
+	scoreV2                                               bool // behavior score v2 (#552)
+	eliminationWait                                       time.Time
+	reincarnateAll                                        map[string]bool
+	eliminationHours                                      []int
 	waitCap                                               residentWaitCapPolicy
 	waitEscalations                                       ResidentWaitEscalations
 }
@@ -99,6 +108,7 @@ type aiActorSave struct {
 	TrainingRate       *float64                            `json:"aiTrainingRate,omitempty"`
 	TrainingScore      *residentTrainingScore              `json:"aiTrainingScore,omitempty"`
 	BehaviorScore      *residentBehaviorScore              `json:"aiBehaviorScore,omitempty"`
+	BehaviorLedger     *residentBehaviorLedger             `json:"aiBehaviorLedger,omitempty"`
 	Livelihood         *residentLivelihood                 `json:"aiLivelihood,omitempty"`
 	ScriptExperience   map[string]residentScriptExperience `json:"aiScriptExperience,omitempty"`
 	AssistWorkflow     *residentAssistWorkflowCheckpoint   `json:"aiAssistWorkflow,omitempty"`
@@ -217,6 +227,16 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 	}
 	roster := &aiActorRoster{line: line, training: make(map[int][]data.EncountArea),
 		practiceReports: make(map[[2]int][]residentPracticeReport), verifiedPractice: make(map[string]bool)}
+	if residents > 0 || unified {
+		quota, err := w.loadResidentExchangeQuota(ctx)
+		if err != nil {
+			return err
+		}
+		roster.exchangeQuota = quota
+		if err := w.loadResidentElimination(ctx, roster); err != nil {
+			return err
+		}
+	}
 	if bd := w.game.Battle; bd != nil {
 		for _, area := range bd.Areas {
 			if area.ZOrder > 0 {
@@ -316,6 +336,9 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 				}
 				if state.TradeMerit != nil {
 					p.resident.tradeMerit = *state.TradeMerit
+				}
+				if state.BehaviorLedger != nil {
+					p.resident.ledger = *state.BehaviorLedger
 				}
 				if state.BehaviorScore == nil || state.BehaviorScore.Total != state.behaviorTotal() {
 					// Existing saves initialize at the existing total. Migration
@@ -419,6 +442,13 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 				bag = parsePets(w.StarterPetBag(template.pet, p.char.ID))
 				w.recordAIProfile(p, "初始配置", "发放模板出生宠 "+bag.Pets[0].Name)
 			}
+		}
+		if saved == "" && !imported && p.resident != nil && w.game.Battle != nil {
+			inv := parseInventory(p.char.Items)
+			if gifts := w.addResidentStarterGifts(w.residentPetCatalogFor(roster), &p.resident.ledger, inv, 0); len(gifts) > 0 {
+				w.recordAIProfile(p, "新手礼物", "获赠 "+strings.Join(gifts, "、"))
+			}
+			p.char.Items = inv.String()
 		}
 		if !p.petCareInitialized {
 			withMount := template.key == "reef" || template.key == "samugir-maple" || template.key == "flint"
@@ -543,6 +573,7 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 		state.TrainingScore, state.HelpPoints = p.resident.training.latest, p.resident.helpPoints
 		state.TrainingPoints = p.resident.training.points
 		state.BehaviorScore = p.resident.behaviorScore
+		state.BehaviorLedger = p.resident.ledger.clone()
 		state.ScriptExperience = maps.Clone(p.resident.scriptExperience)
 		state.AssistWorkflow = p.resident.assistWorkflow.checkpoint()
 		state.NativeRouteFees = maps.Clone(p.resident.nativeRouteFees)

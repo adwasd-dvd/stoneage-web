@@ -443,6 +443,11 @@ func (w *World) settleResidentCredit(lender, borrower *entity, amount int, relay
 			}
 			lenderSave.TradeMerit.Points += lenderPoints
 			borrowerSave.TradeMerit.Points += borrowerPoints
+			// v2 (#552): a loan repaid on time is +5 for each side.
+			lenderSave.scoreSnapshot(w.now(), residentScoreEvent{Kind: scoreLoan, Points: 5, Peer: bp.key})
+			if due := bp.resident.credit.Due; due.IsZero() || !w.now().After(due) {
+				borrowerSave.scoreSnapshot(w.now(), residentScoreEvent{Kind: scoreLoan, Points: 5, Peer: lp.key})
+			}
 		}
 	}
 	if w.RecordAIHistory {
@@ -476,6 +481,8 @@ func (w *World) settleResidentCredit(lender, borrower *entity, amount int, relay
 	lp.resident.contributions, bp.resident.contributions = lenderSave.Contributions, borrowerSave.Contributions
 	lp.resident.tradeMerit, bp.resident.tradeMerit = *lenderSave.TradeMerit, *borrowerSave.TradeMerit
 	lp.resident.behaviorScore, bp.resident.behaviorScore = lenderSave.BehaviorScore, borrowerSave.BehaviorScore
+	lp.resident.installScoreBook(lenderSave)
+	bp.resident.installScoreBook(borrowerSave)
 	w.sendStatus(lender)
 	w.sendStatus(borrower)
 	w.sysMsg(borrower, "经济："+lender.name+" · "+text, colorWhite)
