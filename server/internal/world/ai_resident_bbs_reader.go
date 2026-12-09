@@ -13,9 +13,19 @@ import "time"
 // choice; a measurement after that is no longer attributed to the post.
 const residentBBSAdoptWindow = 90 * time.Minute
 
+// residentBBSCandidate is one choice made from a post, with the context it
+// was made in. Only a window measured in that same context is attributed.
 type residentBBSCandidate struct {
-	post int
-	at   time.Time
+	post         int
+	at           time.Time // first actual execution; never refreshed
+	level, party int
+}
+
+func (w *World) residentBBSPartySize(e *entity) int {
+	if e.isLeader() {
+		return len(w.battleMembers(e))
+	}
+	return 1
 }
 
 // residentBBSEstimate returns the rule score per minute a fresh, comparable
@@ -28,7 +38,9 @@ func (w *World) residentBBSEstimate(e *entity, floor, area int) (float64, int, b
 	return min(6, max(-5, post.Training.Score)), post.ID, true
 }
 
-// markResidentBBSCandidate notes that e chose floor/area because of a post.
+// markResidentBBSCandidate notes that e acted on a post for floor/area. Call
+// it when the choice is first executed; repeated calls for the same post keep
+// the original time, so retries cannot extend the attribution window.
 func (w *World) markResidentBBSCandidate(e *entity, floor, area, post int) {
 	if post <= 0 || e.aiActor == nil || e.aiActor.resident == nil {
 		return
@@ -42,7 +54,11 @@ func (w *World) markResidentBBSCandidate(e *entity, floor, area, post int) {
 			delete(r.bbsCandidates, key)
 		}
 	}
-	r.bbsCandidates[[2]int{floor, area}] = residentBBSCandidate{post: post, at: now}
+	key := [2]int{floor, area}
+	if old, ok := r.bbsCandidates[key]; ok && old.post == post {
+		return
+	}
+	r.bbsCandidates[key] = residentBBSCandidate{post: post, at: now, level: e.char.Level, party: w.residentBBSPartySize(e)}
 }
 
 // adoptResidentBBSTraining records the first usable window a resident
@@ -61,10 +77,13 @@ func (w *World) adoptResidentBBSTraining(e *entity, window residentBBSWindow) {
 		delete(r.bbsCandidates, key)
 		return
 	}
-	if !window.unsafe && (window.party == 0 || window.minutes < 1) {
-		return // not a clean measurement yet; wait for the next window
+	if window.party == 0 || !window.unsafe && window.minutes < 1 {
+		return // no single measured spot yet, not even for a failure; wait
 	}
 	delete(r.bbsCandidates, key)
+	if window.party != c.party || abs(window.level-c.level) >= 3 {
+		return // the party or level changed since the choice; not this post's result
+	}
 	w.recordResidentBBSAdoption(e, c.post, window)
 }
 
@@ -72,4 +91,14 @@ func (w *World) adoptResidentBBSTraining(e *entity, window residentBBSWindow) {
 // route destination is fresh and comparable, so a post is not needed.
 func residentOwnRouteSample(e *entity, sample residentTrainingSample, now time.Time) bool {
 	return now.Before(sample.Until) && abs(sample.Level-e.char.Level) < 3 && sample.Team == (e.party != nil)
+}
+
+// noteResidentBBSRouteChoice links an executed native route to the post that
+// informed its utility, if the resident had no fresh sample of its own.
+func (w *World) noteResidentBBSRouteChoice(e *entity, d residentTrainingDestination) {
+	floor, area := d.script.Destination.Floor, d.script.Destination.Encounter
+	if _, post, ok := w.residentBBSEstimate(e, floor, area); ok &&
+		!residentOwnRouteSample(e, e.aiActor.resident.training.known[area], w.now()) {
+		w.markResidentBBSCandidate(e, floor, area, post)
+	}
 }

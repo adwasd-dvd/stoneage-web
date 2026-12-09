@@ -141,3 +141,58 @@ func TestResidentBBSSettledTrainingRecordsAdoption(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentBBSAttributionKeepsSelectionContext(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		residents, now := bbsResidents(t, w, 1, true)
+		e := residents[0]
+		post := bbsTrainingPost(w, e.floor, 7, e.x, e.y, 20, 3)
+		key := [2]int{e.floor, 7}
+		good := residentBBSWindow{floor: e.floor, area: 7, level: 20, minutes: 3, xp: 600, battles: 6, party: 1}
+
+		// A failure without a single measured spot is not written back.
+		w.markResidentBBSCandidate(e, e.floor, 7, post.ID)
+		mixed := residentBBSWindow{floor: e.floor, area: 7, level: 20, minutes: 3, unsafe: true}
+		w.adoptResidentBBSTraining(e, mixed)
+		if post.Adopted != 0 || e.aiActor.resident.bbsCandidates[key].post != post.ID {
+			t.Fatalf("a mixed failed window should neither count nor drop the choice: %+v", post)
+		}
+		// A window from a different party size is dropped without a result.
+		team := good
+		team.party = 2
+		w.adoptResidentBBSTraining(e, team)
+		if post.Adopted != 0 || len(e.aiActor.resident.bbsCandidates) != 0 {
+			t.Fatalf("a party change must not write back to the post: %+v", post)
+		}
+		// So is one measured several levels later.
+		w.markResidentBBSCandidate(e, e.floor, 7, post.ID)
+		later := good
+		later.level = 23
+		w.adoptResidentBBSTraining(e, later)
+		if post.Adopted != 0 || len(e.aiActor.resident.bbsCandidates) != 0 {
+			t.Fatalf("a level change must not write back to the post: %+v", post)
+		}
+
+		// Repeated scheduling keeps the first execution time.
+		w.markResidentBBSCandidate(e, e.floor, 7, post.ID)
+		first := e.aiActor.resident.bbsCandidates[key].at
+		*now = now.Add(time.Hour)
+		w.markResidentBBSCandidate(e, e.floor, 7, post.ID)
+		if got := e.aiActor.resident.bbsCandidates[key].at; !got.Equal(first) {
+			t.Fatalf("a retry refreshed the attribution time from %v to %v", first, got)
+		}
+		*now = first.Add(residentBBSAdoptWindow)
+		w.adoptResidentBBSTraining(e, good)
+		if post.Adopted != 0 || len(e.aiActor.resident.bbsCandidates) != 0 {
+			t.Fatal("the window runs from the first execution, not the last retry")
+		}
+
+		// In the same context the result is recorded.
+		w.markResidentBBSCandidate(e, e.floor, 7, post.ID)
+		w.adoptResidentBBSTraining(e, good)
+		if post.Adopted != 1 || post.Succeeded != 1 {
+			t.Fatalf("a matching window should be recorded: %+v", post)
+		}
+	})
+}

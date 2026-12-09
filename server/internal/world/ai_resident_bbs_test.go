@@ -121,10 +121,14 @@ func TestResidentBBSRejectsUnstableOrUnsafeEvidence(t *testing.T) {
 		e := residents[0]
 		w.noteResidentBBSTraining(e, bbsWindow(7, 20, 40))
 		w.noteResidentBBSTraining(e, bbsWindow(7, 20, 200))
-		w.noteResidentBBSTraining(e, bbsWindow(7, 20, 100))
+		w.noteResidentBBSTraining(e, bbsWindow(7, 20, 40))
 		if len(bbsTrainingPosts(w)) != 0 {
 			t.Fatal("rates five times apart are not a stable measurement")
 		}
+		if tally := e.aiActor.resident.bbsTally; tally == nil || tally.windows != 1 || tally.maxRate != 40 {
+			t.Fatalf("a disagreeing window should start the evidence over, got %+v", tally)
+		}
+		e.aiActor.resident.bbsTally = nil
 		unsafe := bbsWindow(7, 20, 100)
 		unsafe.unsafe = true
 		w.noteResidentBBSTraining(e, unsafe)
@@ -141,6 +145,25 @@ func TestResidentBBSRejectsUnstableOrUnsafeEvidence(t *testing.T) {
 		w.noteResidentBBSTraining(e, bbsWindow(9, 20, 100))
 		if tally := e.aiActor.resident.bbsTally; tally == nil || tally.area != 9 || tally.windows != 1 {
 			t.Fatalf("another spot starts a new tally, got %+v", tally)
+		}
+	})
+}
+
+func TestResidentBBSOutlierDoesNotBlockLaterStableWindows(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		residents, _ := bbsResidents(t, w, 1, true)
+		e := residents[0]
+		w.noteResidentBBSTraining(e, bbsWindow(7, 20, 100))
+		w.noteResidentBBSTraining(e, bbsWindow(7, 20, 400)) // one outlier
+		w.noteResidentBBSTraining(e, bbsWindow(7, 20, 100))
+		if len(bbsTrainingPosts(w)) != 0 {
+			t.Fatal("the window right after an outlier is not yet consistent evidence")
+		}
+		w.noteResidentBBSTraining(e, bbsWindow(7, 20, 110))
+		posts := bbsTrainingPosts(w)
+		if len(posts) != 1 || posts[0].Training.Windows != 2 || posts[0].Training.XPPerMinute != 105 {
+			t.Fatalf("stable windows after an outlier should post without it, got %d posts", len(posts))
 		}
 	})
 }
@@ -298,6 +321,15 @@ func TestResidentBBSAdoptionRecordsOutcomes(t *testing.T) {
 		if len(post.Adoptions) != residentBBSMaxAdoption || post.Adopted != 2+residentBBSMaxAdoption+5 {
 			t.Fatalf("records are bounded but totals keep counting: %d records, %d adopted", len(post.Adoptions), post.Adopted)
 		}
+		// The first reader's row has rolled off; a retry still counts once
+		// and replaces its earlier result in the totals.
+		if post.Succeeded != 1+residentBBSMaxAdoption+5 || post.Failed != 1 {
+			t.Fatalf("unexpected totals before the retry: %+v", post)
+		}
+		w.recordResidentBBSAdoption(other, id, bbsWindow(7, 20, 100))
+		if post.Adopted != 2+residentBBSMaxAdoption+5 || post.Failed != 0 || post.Succeeded != 2+residentBBSMaxAdoption+5 {
+			t.Fatalf("a retry after its row rolled off must not count a new reader: %+v", post)
+		}
 	})
 	w.Flush(5 * time.Second)
 	raw, _ := db.GetKV(context.Background(), residentBBSKey(1, residentBBSBoardTrain, seq))
@@ -305,4 +337,19 @@ func TestResidentBBSAdoptionRecordsOutcomes(t *testing.T) {
 	if json.Unmarshal([]byte(raw), &stored) != nil || stored.Adopted != 2+residentBBSMaxAdoption+5 {
 		t.Fatalf("adoptions should be stored, got %q", raw)
 	}
+	w.Do(func() {
+		// After a reload the earliest reader still counts once.
+		w.aiActors.bbs = nil
+		if err := w.EnableResidentBBS(); err != nil {
+			t.Fatal(err)
+		}
+		reader := w.aiActors.profiles[aiCompanionProfiles+1].entity
+		post := w.residentBBSPost(id)
+		failed := bbsWindow(7, 20, 90)
+		failed.unsafe = true
+		w.recordResidentBBSAdoption(reader, id, failed)
+		if post.Adopted != 2+residentBBSMaxAdoption+5 || post.Failed != 1 {
+			t.Fatalf("a reload must keep readers deduplicated: %+v", post)
+		}
+	})
 }
