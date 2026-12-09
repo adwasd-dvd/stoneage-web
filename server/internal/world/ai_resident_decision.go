@@ -26,7 +26,8 @@ import (
 // It also fires early, before the remedy rung, when the diagnosis shows one
 // obvious fix.
 const (
-	residentDecisionObviousAfter = time.Minute
+	// The obvious fix waits for a few of the gate layover's own rechecks.
+	residentDecisionObviousAfter = 3 * time.Minute
 	residentDecisionHold         = 10 * time.Minute
 	residentDecisionOutcomeAfter = 20 * time.Minute
 	residentDecisionModelTimeout = 30 * time.Second
@@ -754,6 +755,16 @@ func (w *World) settleResidentDecision(e *entity, now time.Time, early bool) {
 	}
 }
 
+// residentDecisionHasPlan reports that the resident has an active plan of its
+// own: a script, a trip home or to the clinic, a native route, a party or a
+// gathering, freight, an assist workflow, or pet practice.
+func (w *World) residentDecisionHasPlan(e *entity) bool {
+	r := e.aiActor.resident
+	return r.script != nil || r.returning || r.nativeRouteID != "" || e.party != nil || r.supportAssembly != nil ||
+		residentHasFreight(e) || len(r.assistWorkflow.legs) > 0 || e.assistTask != nil ||
+		r.practicePet != nil || r.abuPracticePet != nil
+}
+
 // stepResidentTrainingDecision runs the decision point inside the wait-cap
 // ladder. handled reports that the decision point owns this step of the
 // ladder; acted that it used the resident's step.
@@ -762,6 +773,13 @@ func (w *World) stepResidentTrainingDecision(e *entity, c *residentWaitCap, now 
 		return false, false
 	}
 	dp := &e.aiActor.resident.decision
+	if w.residentDecisionHasPlan(e) {
+		// The resident is already doing something: the decision point only
+		// helps a resident that is idle in the wait. A question still out to
+		// the model is dropped; its reply would be stale.
+		dp.pending = nil
+		return false, false
+	}
 	if !dp.episode.Equal(c.since) {
 		*dp = residentDecisionPoint{episode: c.since, active: dp.active, sequence: dp.sequence, unavailable: dp.unavailable}
 	}

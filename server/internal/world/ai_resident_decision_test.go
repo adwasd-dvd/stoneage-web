@@ -414,7 +414,10 @@ func TestResidentDecisionTakesARemoteResidentBackToTheHub(t *testing.T) {
 		if home.Floor == r.circuit.villageFloor || home.Floor == r.circuit.homeFloor {
 			e.char.Elder = -1
 			e.char.Hometown = -1
-			r.circuit.homeFloor = -2
+			// The circuit is shared package data: change a copy only.
+			circuit := *r.circuit
+			circuit.homeFloor = -2
+			r.circuit = &circuit
 		}
 		d := w.diagnoseResidentTraining(e, residentTrainingRouteStall)
 		if !d.Remote || !hasCheck(d, residentCheckReach, residentGapRoute) {
@@ -765,6 +768,42 @@ func TestResidentDecisionFallbackKeepsTheResidentFighting(t *testing.T) {
 		// With no combat option the best non-combat one is used.
 		if got := opts()[:1][w.residentFallbackChoice(opts()[:1], d)].ID; got != "activity:freight" {
 			t.Fatalf("without combat options the fallback should still act, got %s", got)
+		}
+	})
+}
+
+func TestResidentDecisionStaysOutWhileTheResidentHasAPlan(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := decisionResident(t, w, "")
+		r := e.aiActor.resident
+		w.stepResidentWaitCap(e)
+		*now = now.Add(residentWaitRemedyAfter)
+		r.decision.pending = &residentDecisionPending{started: *now, options: testOptions(100, 95, map[string]int{})}
+		for name, plan := range map[string]func(bool){
+			"clinic trip": func(on bool) { r.returning = on },
+			"native route": func(on bool) {
+				r.nativeRouteID = ""
+				if on {
+					r.nativeRouteID = "test-route"
+				}
+			},
+			"pet practice": func(on bool) {
+				r.practicePet = nil
+				if on {
+					r.practicePet = w.petAt(e, e.pets.Battle)
+				}
+			},
+		} {
+			plan(true)
+			if handled, _ := w.stepResidentTrainingDecision(e, &r.waitCap, *now); handled || r.decision.pending != nil ||
+				w.aiActors.decisions.Decisions != 0 {
+				t.Fatalf("the decision point must stay out during a %s: %+v", name, w.aiActors.decisions)
+			}
+			plan(false)
+		}
+		if w.residentDecisionHasPlan(e) {
+			t.Fatal("an idle waiting resident has no plan")
 		}
 	})
 }
