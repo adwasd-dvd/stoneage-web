@@ -2,6 +2,7 @@ package world
 
 import (
 	"testing"
+	"time"
 
 	"sa/server/internal/data"
 )
@@ -148,6 +149,53 @@ func TestResidentPetTrainingPurposeChoosesPetMatchedArea(t *testing.T) {
 		probe.char.Level = 60
 		if w.residentTrainingAreaFitsStandard(&probe, area) {
 			t.Log("note: the practice area also suits the character")
+		}
+	})
+}
+
+// One resident's loss in an area warns residents of no better strength for an
+// hour; a clearly stronger resident may still go (#523 replay 8: equally
+// strong residents kept losing at the Namida undersea one after another).
+func TestResidentsLearnFromAnotherResidentsTrainingLoss(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 2, 2); err != nil {
+			t.Fatal(err)
+		}
+		now := w.now()
+		w.now = func() time.Time { return now }
+		loser := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], fishingOutskirts, 114, 662)
+		other := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles+1], fishingOutskirts, 116, 662)
+		for _, e := range []*entity{loser, other} {
+			e.char.Level, e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 56, 300, 300, 300, 100
+			e.char.HP = -1
+		}
+		reef := residentNativeRouteByID("jaruga-namida-reef-training")
+		area := w.residentRouteArea(reef)
+		if area == nil {
+			t.Fatal("missing the reef encounter area")
+		}
+		if w.residentSharedTrainingDanger(other, area.Index) {
+			t.Fatal("no loss has been shared yet")
+		}
+		// The loser fought with the same strength the other resident has now.
+		loadout := w.residentTrainingLoadout(other)
+		w.markResidentTrainingDanger(loser, area, 1, &loadout)
+		if !w.residentSharedTrainingDanger(other, area.Index) {
+			t.Error("an equally strong resident should learn from the other resident's loss")
+		}
+		if _, why := w.inspectResidentTrainingAnchor(other, residentTrainingDestination{floor: area.Floor,
+			anchor: aiWaypoint{x: reef.Destination.At[0], y: reef.Destination.At[1]}, script: reef}); why == "" {
+			t.Error("the reef should not be chosen right after an equally strong resident lost there")
+		}
+		other.char.Str += 200
+		if w.residentSharedTrainingDanger(other, area.Index) {
+			t.Error("a clearly stronger resident may still try")
+		}
+		other.char.Str -= 200
+		now = now.Add(residentSharedLossWindow + time.Minute)
+		if w.residentSharedTrainingDanger(other, area.Index) {
+			t.Error("the warning should expire after the shared window")
 		}
 	})
 }

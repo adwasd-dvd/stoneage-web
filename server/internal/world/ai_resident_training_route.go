@@ -383,7 +383,7 @@ func (w *World) residentTrainingSpotAllowed(e *entity, area *data.EncountArea) b
 		return false
 	}
 	sample := e.aiActor.resident.training.known[area.Index]
-	if w.residentRecentTrainingDanger(e, sample) ||
+	if w.residentRecentTrainingDanger(e, sample) || w.residentSharedTrainingDanger(e, area.Index) ||
 		sample.Avoid && sample.Team == (e.party != nil) &&
 			abs(sample.Level-e.char.Level) < 3 && w.now().Before(sample.Until) {
 		return false
@@ -452,15 +452,7 @@ func (w *World) residentRecentTrainingDanger(e *entity, sample residentTrainingS
 	if !w.now().Before(sample.UnsafeUntil) || e.char.Level >= sample.UnsafeLevel+3 {
 		return false
 	}
-	partySize := 1
-	if e.party != nil {
-		for _, member := range e.party.slots {
-			if member != nil && member != e && member.char.Level+8 >= e.char.Level {
-				partySize++
-			}
-		}
-	}
-	return partySize <= sample.UnsafeParty
+	return residentTrainingPartySize(e) <= sample.UnsafeParty
 }
 
 func (w *World) monitorResidentTraining(e *entity, area *data.EncountArea, anchor aiWaypoint) (aiWaypoint, bool) {
@@ -1001,6 +993,9 @@ func (w *World) inspectResidentTrainingAnchor(e *entity, d residentTrainingDesti
 		sample := e.aiActor.resident.training.known[area.Index]
 		if w.residentRecentTrainingDanger(e, sample) {
 			return aiWaypoint{}, residentTrainingDangerReason
+		}
+		if w.residentSharedTrainingDanger(e, area.Index) {
+			return aiWaypoint{}, "近一小时有战力不弱于当前配置的居民在这个遇敌区战败"
 		}
 		if sample.Avoid && sample.Team == (e.party != nil) && abs(sample.Level-e.char.Level) < 3 && w.now().Before(sample.Until) {
 			return aiWaypoint{}, "近期实测收益不足，暂缓重试这个遇敌区"

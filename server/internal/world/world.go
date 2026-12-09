@@ -152,26 +152,29 @@ type World struct {
 
 	residentRecruitments map[*entity]*residentRecruitment
 
-	aiActors     *aiActorRoster
-	residentPace *residentPacing
-	aiContext    context.Context
-	aiDialogues  []*AIDialogue
-	aiWindowSeq  int
-	aiTrail      *aiTrail
-	angelReady   bool
-	angelNext    time.Time
-	angelSweepAt time.Time
-	Name         string // 线路名（大区 + 线路，星球频道的 [星球X] 用）
-	game         *data.Game
-	db           store.Store
-	log          *slog.Logger
-	cmds         chan func()
-	floors       map[int]map[int]*entity // 楼层 → 实体
-	players      map[int]*entity         // 角色 ID → 实体
-	mergeCache   []mergeTarget           // 能加工出来的道具（merge.go，第一次加工时建立）
-	towns        []gmTown                // GM /town2 的村庄清单（记录点 / 长老的位置，开机建）
-	now          func() time.Time
-	rnd          *rand.Rand
+	aiActors *aiActorRoster
+	// residentAreaLosses shares recent resident training losses by encounter
+	// area, so other residents of no better strength learn from them (#523).
+	residentAreaLosses map[int][]residentAreaLoss
+	residentPace       *residentPacing
+	aiContext          context.Context
+	aiDialogues        []*AIDialogue
+	aiWindowSeq        int
+	aiTrail            *aiTrail
+	angelReady         bool
+	angelNext          time.Time
+	angelSweepAt       time.Time
+	Name               string // 线路名（大区 + 线路，星球频道的 [星球X] 用）
+	game               *data.Game
+	db                 store.Store
+	log                *slog.Logger
+	cmds               chan func()
+	floors             map[int]map[int]*entity // 楼层 → 实体
+	players            map[int]*entity         // 角色 ID → 实体
+	mergeCache         []mergeTarget           // 能加工出来的道具（merge.go，第一次加工时建立）
+	towns              []gmTown                // GM /town2 的村庄清单（记录点 / 长老的位置，开机建）
+	now                func() time.Time
+	rnd                *rand.Rand
 	// groundSeq 编地上物的 id（groundIDBase 起）；ticks 是时钟跳了几次（5 秒一次）
 	groundSeq, ticks int
 	partyWarping     bool // 正在把队员跟着队长传送
