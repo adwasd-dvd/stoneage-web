@@ -358,8 +358,8 @@ func (w *World) residentTrainingSpotAllowed(e *entity, area *data.EncountArea) b
 		abs(sample.Level-e.char.Level) >= 3 || sample.Score <= 0 {
 		return false
 	}
-	earned := sample.Spot.XPPerMinute * sample.Minutes
-	return earned >= 50 && w.now().Before(sample.MeasuredAt.Add(2*time.Hour)) &&
+	earned := sample.rateOneXP(sample.Spot.XPPerMinute * sample.Minutes)
+	return earned >= residentSoloRouteProofXP && w.now().Before(sample.MeasuredAt.Add(2*time.Hour)) &&
 		w.residentTrainingAreaFitsWithin(e, area, 14, 40)
 }
 

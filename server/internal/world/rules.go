@@ -55,6 +55,13 @@ func DefaultRules() Rules {
 		WorldTrans:     5, WorldLevel: MaxLevel, WorldFame: 1, AllServTrans: 5, AllServLevel: MaxLevel, AllServFame: 1, BusStep: busLoopTime, AirplaneStep: airplaneLoopTime, WalkSpeed: 1, BattleSpeed: 1, EnemyGuardRate: 0.5, AngelPlayerTime: 1, AngelPlayerMin: 2}
 }
 
+// Resident yield proofs are written in battle XP at expRate 1. Samples record
+// their own rate and convert back before comparing (residentTrainingSample.rateOneXP).
+const (
+	residentAbuSoloProofXP   = 250 // a solo Abu window that proves the spot is productive
+	residentSoloRouteProofXP = 50  // a recent solo window that keeps a borderline route usable
+)
+
 // scaleExp 乘上经验倍率（至少 1，打倒了就有经验）。
 func (r Rules) scaleExp(exp int) int {
 	if exp <= 0 || r.ExpRate == 1 {

@@ -39,6 +39,9 @@ type residentTrainingSample struct {
 	MeasuredAt    time.Time                `json:"measuredAt,omitzero"`
 	Minutes       float64                  `json:"minutes,omitempty"`
 	AbuSolo       *residentAbuSoloProof    `json:"abuSolo,omitempty"`
+	// ExpRate is rules.expRate when the window was measured. Saves from
+	// before #547 lack it and were all measured at rate 1.
+	ExpRate float64 `json:"expRate,omitempty"`
 }
 
 type residentAbuSoloProof struct {
@@ -46,9 +49,18 @@ type residentAbuSoloProof struct {
 	At    time.Time
 }
 
+// rateOneXP converts XP measured in this sample back to expRate 1, so a
+// proof keeps meaning the same number of kills after the rate changes.
+func (s residentTrainingSample) rateOneXP(xp float64) float64 {
+	if s.ExpRate <= 0 {
+		return xp
+	}
+	return xp / s.ExpRate
+}
+
 func (s residentTrainingSample) abuSoloProof() *residentAbuSoloProof {
 	if s.Floor == 10006 && s.Spot != nil && s.Spot.PartySize == 1 && s.Score > 0 && !s.Avoid &&
-		!s.MeasuredAt.IsZero() && s.Spot.XPPerMinute*max(1, s.Minutes) >= 250 {
+		!s.MeasuredAt.IsZero() && s.rateOneXP(s.Spot.XPPerMinute*max(1, s.Minutes)) >= residentAbuSoloProofXP {
 		return &residentAbuSoloProof{Level: s.Level, At: s.MeasuredAt}
 	}
 	return s.AbuSolo
@@ -123,12 +135,13 @@ func (s residentTrainingScore) progressPoints() float64 {
 
 // A combat outside a grinding window still advances the career. Keep its
 // payout separate from measured route efficiency and the window's win bonus.
-func (w *World) creditResidentUnmeasuredBattle(e *entity, res *proto.BattleEnd, levelBefore int) {
+// rawExp is the award before expRate, so a minimum-XP win stays minimal at any rate.
+func (w *World) creditResidentUnmeasuredBattle(e *entity, res *proto.BattleEnd, rawExp, levelBefore int) {
 	if res.Result != "win" {
 		return
 	}
 	score := residentTrainingScore{Stage: w.residentCareer(e).Name}
-	if res.Exp > 1 || res.LevelUp > 0 {
+	if rawExp > 1 || res.LevelUp > 0 {
 		score.battle(res.Exp, w.game.Battle.NextLevelExp(levelBefore), res.LevelUp, res.Result, false)
 	}
 	for _, pet := range res.Pets {
@@ -426,6 +439,7 @@ func (w *World) settleResidentTraining(e *entity, trial *residentTrainingTrial) 
 	sample := residentTrainingSample{
 		Level: e.char.Level, Score: score.PerMinute, Until: now.Add(12 * time.Minute), Avoid: trial.losses >= 2 || score.LowYieldCost > 0,
 		Team: e.party != nil, MaxHP: hp, Floor: trial.floor, MeasuredAt: now, Minutes: elapsed.Minutes(),
+		ExpRate: w.Rules.ExpRate,
 	}
 	if sample.Floor == 0 {
 		sample.Floor = e.floor
@@ -549,6 +563,7 @@ func (w *World) markResidentTrainingRisk(e *entity, area *data.EncountArea, part
 
 // A repeatable 1-XP win is a signal from the native experience formula,
 // even if the static encounter estimate had recommended this spot.
+// xp is the raw award before expRate, so the minimum-award detector works at any rate.
 func (w *World) observeResidentOneXP(e *entity, area *data.EncountArea, xp int, result string) {
 	t := &e.aiActor.resident.training
 	if t.start.IsZero() || area == nil || area.Index != t.area || e.char.Level >= MaxLevel || result != "win" {
