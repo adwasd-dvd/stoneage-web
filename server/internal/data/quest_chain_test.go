@@ -42,7 +42,7 @@ func TestRestoreQuestChainSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := len(questChainNPCs) + len(questChainGroups) + len(questChainDrops); added != want {
+	if want := len(questChainNPCs) + len(questChainBig5NPCs) + len(questChainGroups) + len(questChainDrops); added != want {
 		t.Fatalf("restored %d entries, want %d", added, want)
 	}
 	again, err := g.RestoreQuestChainSources(pack)
@@ -70,12 +70,14 @@ func TestRestoreQuestChainSources(t *testing.T) {
 		{1000, "阿喇吉", "GetItem", "2020"},
 		{3100, "布鲁斯", "GetItem", "2023"},
 		{5543, "打工名人克拉克", "GetItem", "19696"},
+		{3300, "皮洛", "GetItem", "1837"},
+		{3000, "哈尔利", "GetItem", "1982"},
 	} {
 		if !gives(c.floor, c.name, c.field, c.item) {
 			t.Errorf("%s on %d does not hand out %s", c.name, c.floor, c.item)
 		}
 	}
-	for _, want := range questChainNPCs {
+	for _, want := range slices.Concat(questChainNPCs, questChainBig5NPCs) {
 		f, walkable := g.Floors[want.floor], 0
 		for dx := -1; dx <= 1; dx++ {
 			for dy := -1; dy <= 1; dy++ {
@@ -96,6 +98,30 @@ func TestRestoreQuestChainSources(t *testing.T) {
 	}
 	if e := g.Battle.Enemies[540]; e.ItemProbs[slices.Index(e.Items[:], 1571)] != 20 {
 		t.Errorf("enemy 540 must drop 麻黄藻 at 20 per mille: %v %v", e.Items, e.ItemProbs)
+	}
+}
+
+// The Big5 givers are read as simplified Chinese, not as mis-decoded GBK.
+func TestQuestChainBig5GiversReadAsSimplified(t *testing.T) {
+	g, pack := loadQuestChainGame(t)
+	if _, err := g.RestoreQuestChainSources(pack); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		floor      int
+		name, text string
+	}{
+		{3300, "皮洛", "我把家里钱箱的钥匙给弄断了"},
+		{3300, "皮洛", "因为钱箱和钥匙都很小"},
+		{3000, "哈尔利", "听说萨姆吉尔村的医生有特效药"},
+	} {
+		i := slices.IndexFunc(g.NPCs[c.floor], func(n NPC) bool { return n.Name == c.name })
+		if i < 0 {
+			t.Fatalf("no %s on %d", c.name, c.floor)
+		}
+		if n := g.NPCs[c.floor][i]; n.Function != "ExChangeMan" || !strings.Contains(n.Arg, c.text) {
+			t.Errorf("%s reads as %s %q", c.name, n.Function, n.Arg)
+		}
 	}
 }
 

@@ -4,7 +4,7 @@ import "fmt"
 
 func (b *Battle) useProfessionEnragePet(caster, pet *Fighter, c Command, ev *[]Event) {
 	skill, rank := c.ProfessionSkill, c.ProfessionRank
-	hit, _ := b.attackOnce(caster, pet, attackOpts{name: skill.Name, professionEnragePet: true}, false)
+	hit, _ := b.attackOnce(caster, pet, attackOpts{name: skill.Name, professionEnragePet: true, professionFirstHit: true, noStatus: true}, false)
 	hit.ActorMP = caster.MP
 	switch hit.Result {
 	case Reflected, Trapped:

@@ -150,6 +150,11 @@ func main() {
 		} else {
 			log.Info("原生捕捉点已核对", "restored", restored)
 		}
+		if restored, err := game.RestoreGemTrainer(cfg.FishingAreaData); err != nil {
+			log.Warn("未能从参考包补回镶宝石训练师", "err", err)
+		} else {
+			log.Info("镶宝石训练师已核对", "restored", restored)
+		}
 		if restored, err := game.RestoreQuestChainSources(cfg.FishingAreaData); err != nil {
 			log.Warn("未能从参考包补回任务链来源", "err", err)
 		} else {

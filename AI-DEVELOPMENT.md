@@ -12,6 +12,30 @@
 
 在 `server/` 下用候选二进制的同一份源码和构建标签运行全量测试，并将 `go test -json -count=1` 的输出交给 `go run ./tools/gmsvcheck`。测试时将 `STONEAGE_TEST_DATA` 指向候选实际使用的游戏数据。核验会报告缺失、跳过或失败的必测用例。用 `go run ./tools/gmsvcheck -pattern` 可生成定向复验的 `-run` 参数。
 
+### 对照 GMSV 原版
+
+服务端行为（战斗、经验、道具、NPC、任务、交通、宠物等）的修复和新增规则，动手前先对照 GMSV 参考源码与数据。在 `server/` 下运行：
+
+```bash
+go run ./tools/gmsvref PROFESSION_toxin_weapon      # C 函数名
+go run ./tools/gmsvref 舍已为友 舍已為友             # 中文名，繁体另搜一次
+go run ./tools/gmsvref 20613                       # 道具、技能、NPC 编号自动整词匹配
+go run ./tools/gmsvref -md -src code,go 20613       # 输出 Markdown 表，贴进工单或 PR
+```
+
+工具按来源分组列出 `文件:行号` 片段：GMSV C/Lua、GMSV 数据包、本服 `server/` 和本服游戏数据。参考数据的 GBK／Big5 编码自动识别并转成 UTF-8 显示。`-i` 忽略英文大小写，`-w` 强制整词，`-tests` 包含 Go 测试，`-max` 调整每个来源的显示条数，`-roots` 打印实际使用的目录。目录可以是符号链接。任一来源未找到或无法读取时，该来源标为「未扫描」，命令以状态 1 退出；这种结果不能当作“原版无对应”。
+
+参考源码和数据不进仓库。默认从当前目录向上查找 `docs/gmsv-code` 和 `docs/ok-gmsv-data`，本服数据默认取 `STONEAGE_TEST_DATA`，再退到仓库的 `gamedata/`。其他位置用环境变量指定：
+
+| 环境变量 | 内容 |
+| --- | --- |
+| `GMSVREF_CODE` | GMSV 参考 C/Lua 源码目录 |
+| `GMSVREF_DATA` | GMSV 参考数据包目录 |
+| `GMSVREF_GO` | 本服服务端目录，默认仓库的 `server/` |
+| `GMSVREF_GAMEDATA` | 本服实际使用的游戏数据目录 |
+
+服务端行为的 PR 和工单要写明对照过的 GMSV 位置，例如 `battle/profession_skill.c:1211`，以及本服对应的 Go 位置。原版没有对应实现时（如缺失的 Lua 回调），写明检索过的关键字和“原版无对应”，并说明本服采用的规则。文字搜索只用于定位，结论仍以读过的源码分支、编译开关和实际数据为准。
+
 ### 隔离构建的磁盘空间与产物留存
 
 大型回归开始前，用 `df -h` 和 `df -i` 分别检查构建目录、临时目录、缓存和实服存档所在的文件系统。遇到 `disk quota exceeded` 时也核对当前账号的配额。内存盘同样有容量和配额，`df` 显示还有剩余空间时，单次 Go 链接仍可能写入失败。为回归指定独立的 `TMPDIR` 和 `GOCACHE`，并尽量将它们放到实服存档所在文件系统以外。相同工具链可以复用有明确归属的隔离缓存。

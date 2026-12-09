@@ -66,6 +66,9 @@ func (g *Game) SpecialTrainingSkill(floor, id int) *Skill {
 	if IsFishingArea(floor) && g.FishingMarket != nil && g.FishingMarket.Training != nil {
 		return g.FishingMarket.Training.Skills[id]
 	}
+	if t := g.TrainingFloors[floor]; t != nil {
+		return t.Skills[id]
+	}
 	if g.Battle == nil {
 		return nil
 	}
@@ -75,6 +78,9 @@ func (g *Game) SpecialTrainingSkill(floor, id int) *Skill {
 func (g *Game) PetTrainingCode(floor, petID int) string {
 	if IsFishingArea(floor) && g.FishingMarket != nil && g.FishingMarket.Training != nil {
 		return g.FishingMarket.Training.Codes[petID]
+	}
+	if t := g.TrainingFloors[floor]; t != nil {
+		return t.Codes[petID]
 	}
 	return g.PetSkillCodes[petID]
 }
