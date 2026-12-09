@@ -109,7 +109,10 @@ func loadTemplates(dir string) map[string]string {
 
 // resolveArg 是 npc/npcutil.c NPC_Util_GetArgStr：参数里某段含 "file" 时，读取 npc 目录下 "file:" 之后的文件并把各行拼起来；
 // 否则参数本身就是内容。
-func resolveArg(npcDir string, args []string) string {
+func resolveArg(npcDir string, args []string) string { return resolveArgAs(npcDir, args, GBK) }
+
+// resolveArgAs is resolveArg for an argument file in another encoding.
+func resolveArgAs(npcDir string, args []string, decode func([]byte) string) string {
 	for _, a := range args {
 		if strings.Contains(a, "file") {
 			_, name, ok := strings.Cut(a, ":")
@@ -120,7 +123,7 @@ func resolveArg(npcDir string, args []string) string {
 			if err != nil {
 				return ""
 			}
-			return strings.NewReplacer("\r", "", "\n", "").Replace(GBK(b))
+			return strings.NewReplacer("\r", "", "\n", "").Replace(decode(b))
 		}
 	}
 	return strings.Join(args, "|")

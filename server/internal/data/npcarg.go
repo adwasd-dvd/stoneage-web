@@ -9,7 +9,10 @@ import (
 
 // argString 是 npc/npcutil.c NPC_Util_GetArgStr：参数里某段含 "file" 时，读取 npc 目录下 "file:" 之后的文件，
 // 各行去掉行尾换行后用 "|" 接起来（NPC_Util_MargeStrFromArgFile，上一段已以 "|" 结尾就不再加）；否则就是参数本身。
-func argString(npcDir string, args []string) string {
+func argString(npcDir string, args []string) string { return argStringAs(npcDir, args, GBK) }
+
+// argStringAs is argString for an argument file in another encoding.
+func argStringAs(npcDir string, args []string, decode func([]byte) string) string {
 	for _, a := range args {
 		if !strings.Contains(a, "file") {
 			continue
@@ -23,7 +26,7 @@ func argString(npcDir string, args []string) string {
 			return ""
 		}
 		var sb strings.Builder
-		for _, line := range strings.Split(GBK(b), "\n") {
+		for _, line := range strings.Split(decode(b), "\n") {
 			line = strings.TrimRight(line, "\r\n")
 			if s := sb.String(); s != "" && !strings.HasSuffix(s, "|") {
 				sb.WriteByte('|')

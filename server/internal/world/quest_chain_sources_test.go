@@ -375,3 +375,35 @@ func TestQuestChainMarinaCookingRequest(t *testing.T) {
 		t.Fatalf("the manager must pay 350 for request A, paid %d", paid)
 	}
 }
+
+// 皮洛给断掉的钥匙，造斧专家哈恩修好，皮洛收回修好的钥匙给玉。
+func TestQuestChainBrokenKey(t *testing.T) {
+	w, db := setupQuestChains(t)
+	piro := npcAt(t, w, 3300, 65, 68, "皮洛")
+	c, cl := besideNPC(t, w, db, "key-runner", piro)
+	id := int(c.ID)
+	exChar(w, id, func(e *entity) { e.char.Level = 20; e.setEventDone(4) })
+	talkThrough(w, cl, id, piro)
+	wantItems(t, w, id, "皮洛", map[int]int{1837: 1})
+	talkThrough(w, cl, id, npcAt(t, w, 20508, 12, 11, "造斧专家哈恩"))
+	wantItems(t, w, id, "哈恩", map[int]int{1837: 0, 1838: 1})
+	talkThrough(w, cl, id, piro)
+	wantItems(t, w, id, "皮洛 reward", map[int]int{1838: 0, 1839: 1})
+}
+
+// 哈尔利给委托信，萨姆吉尔的医生给爱困草，咍罗山的医生磨成药粉，哈尔利收下委托信和药粉。
+func TestQuestChainHarleyLetter(t *testing.T) {
+	w, db := setupQuestChains(t)
+	harley := npcAt(t, w, 3000, 112, 65, "哈尔利")
+	c, cl := besideNPC(t, w, db, "letter-runner", harley)
+	id := int(c.ID)
+	exChar(w, id, func(e *entity) { e.char.Level = 20 })
+	talkThrough(w, cl, id, harley)
+	wantItems(t, w, id, "哈尔利", map[int]int{1982: 1})
+	talkThrough(w, cl, id, npcAt(t, w, 1005, 11, 13, "萨姆吉尔的医生"))
+	wantItems(t, w, id, "萨姆吉尔的医生", map[int]int{1982: 1, 1983: 1})
+	talkThrough(w, cl, id, npcAt(t, w, 20105, 16, 20, "咍罗山的医生"))
+	wantItems(t, w, id, "咍罗山的医生", map[int]int{1982: 1, 1983: 0, 1984: 1})
+	talkThrough(w, cl, id, harley)
+	wantItems(t, w, id, "哈尔利 reward", map[int]int{1982: 0, 1984: 0, 1985: 1})
+}
