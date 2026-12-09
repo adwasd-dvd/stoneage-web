@@ -161,7 +161,9 @@ func resolveSources(start string) []source {
 	repo := findUp(start, func(dir string) bool { return isFile(filepath.Join(dir, "server", "go.mod")) })
 	if repo == "" {
 		// Running from inside server/ itself.
-		if dir := findUp(start, func(dir string) bool { return isFile(filepath.Join(dir, "go.mod")) && isDir(filepath.Join(dir, "internal", "battle")) }); dir != "" {
+		if dir := findUp(start, func(dir string) bool {
+			return isFile(filepath.Join(dir, "go.mod")) && isDir(filepath.Join(dir, "internal", "battle"))
+		}); dir != "" {
 			repo = filepath.Dir(dir)
 		}
 	}
