@@ -51,6 +51,7 @@ Claude and Codex both work on this repository through the same GitHub account. T
    - bulk deletion of data, directories, branches or worktrees,
    - releases, rollouts and service restarts,
    - schema migrations,
+   - changes to timers, scheduled tasks and their configuration (systemd units, timer schedules, scheduled-task prompts), even before they take effect,
    - changes to this file.
 
    Scheduled tasks may gather evidence and coordinate. They never perform these actions on their own. After approval, recheck live state and deletion leases as the rules above require.
