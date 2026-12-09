@@ -226,12 +226,20 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 				w.resumePlayerAssistTask(e, task, "从当前地图和任务进度继续")
 			}
 		case "stop":
-			if task != nil {
-				task.reason = assistReasonStopped
-			}
-			w.finishPlayerAssistTask(e, "stopped", "已停止，已完成的任务步骤会保留")
+			w.cancelAssistTask(e, task)
 		}
 	})
+}
+
+// cancelAssistTask runs on the world loop. The handle must still belong to
+// this entity so a delayed cancellation cannot stop a replacement task.
+func (w *World) cancelAssistTask(e *entity, task *playerAssistTask) bool {
+	if e == nil || task == nil || w.players[e.id] != e || e.assistTask != task {
+		return false
+	}
+	task.reason = assistReasonStopped
+	w.finishPlayerAssistTask(e, "stopped", "已停止，已完成的任务步骤会保留")
+	return true
 }
 
 // startAssistTask runs on the world loop. The caller authorizes the listed

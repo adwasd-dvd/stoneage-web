@@ -192,3 +192,66 @@ func TestSharedAssistResidentTrainingBudget(t *testing.T) {
 		t.Fatal("shared assist startup panicked")
 	}
 }
+
+func TestSharedAssistResidentCancellation(t *testing.T) {
+	for _, initial := range []assistTaskState{assistTaskRunning, assistTaskPaused} {
+		t.Run(string(initial), func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Error(err)
+					return
+				}
+				w.aiActors.nextTick = w.now().Add(time.Hour)
+				e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 10006, 25, 50)
+				if e == nil {
+					t.Error("could not place training resident")
+					return
+				}
+				e.char.Level, e.char.HP, e.char.MP = 30, -1, 0
+				e.pets.Battle, e.pets.Ride = -1, -1
+				e.inv = &inventory{}
+				command := proto.AssistTaskControl{ID: "abu-sixth-floor-training"}
+				task, result := w.startAssistTask(e, command)
+				if task == nil || result.State != assistTaskRunning {
+					t.Errorf("could not start shared training: %+v", result)
+					return
+				}
+				maxHP, _ := w.maxHPMP(e)
+				if initial == assistTaskPaused {
+					pauseBelow := task.residentFieldRecovery.pauseBelow
+					e.char.HP = (maxHP*pauseBelow+99)/100 - 1
+					w.tickPlayerAssistTasks()
+					if result := task.result(); result.State != initial || result.Reason != assistReasonPlayerHP || !task.resume.auto() {
+						t.Errorf("expected a recoverable low-HP pause: %+v", result)
+						return
+					}
+				}
+				if !w.cancelAssistTask(e, task) || e.assistTask != nil {
+					t.Error("cancellation did not release the task")
+					return
+				}
+				stopped := task.result()
+				if stopped.State != assistTaskFailed || stopped.Reason != assistReasonStopped || task.resume.auto() {
+					t.Errorf("old handle did not retain the stopped result: %+v", stopped)
+				}
+				e.char.HP = maxHP
+				w.tickPlayerAssistTasks()
+				if task.result() != stopped || e.assistTask != nil {
+					t.Error("recovery advanced or resumed the canceled task")
+				}
+				next, result := w.startAssistTask(e, command)
+				if next == nil || next == task || result.State != assistTaskRunning {
+					t.Errorf("could not start a new shared task: %+v", result)
+					return
+				}
+				if w.cancelAssistTask(e, task) || e.assistTask != next {
+					t.Error("canceling a stale handle affected the active task")
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("shared assist cancellation panicked")
+			}
+		})
+	}
+}

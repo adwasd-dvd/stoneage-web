@@ -42,7 +42,7 @@ func (w *World) residentPetFit(e *entity, pet *Pet) int {
 
 func (w *World) residentBattlePetAvailable(e *entity, slot int) bool {
 	pet := w.petAt(e, slot)
-	return pet != nil && pet.CommissionID == 0 && slot != e.pets.Ride && e.pets.Standby&(1<<slot) == 0 &&
+	return pet != nil && !pet.incubating() && pet.CommissionID == 0 && slot != e.pets.Ride && e.pets.Standby&(1<<slot) == 0 &&
 		!pet.Away && !pet.Guard && (!pet.EventPet || residentHumanDragon(pet.TempNo)) &&
 		!residentKeepsMarefia(pet) && pet.HP > 0
 }
