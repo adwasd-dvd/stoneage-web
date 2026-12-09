@@ -144,6 +144,11 @@ func TestCombineContractsMatchesMixedItemSpellings(t *testing.T) {
 		{"name, id, both", []*ScriptContract{uses(byName(1)), uses(byID(1)), needs(both(1))}, 3, -2, true, 1},
 		{"both, name, id", []*ScriptContract{produces(both(2)), uses(byName(1)), uses(byID(2))}, 1, -1, true, 1},
 		{"name, both, id", []*ScriptContract{needs(byName(1)), produces(both(1)), needs(byID(3))}, 2, 1, true, 1},
+		// The number and the name are tied together only by the last segment.
+		{"id, name, both", []*ScriptContract{produces(byID(1)), needs(byName(1)), needs(both(1))}, 0, 1, true, 1},
+		{"id, name, both needs more", []*ScriptContract{produces(byID(1)), needs(byName(2)), needs(both(2))}, 1, 1, true, 1},
+		{"id, name uses, both", []*ScriptContract{produces(byID(1)), uses(byName(1)), needs(both(1))}, 1, 0, true, 1},
+		{"name, id, both produce", []*ScriptContract{uses(byName(1)), produces(byID(1)), needs(both(1)), produces(both(1))}, 1, 1, true, 1},
 	} {
 		c := CombineContracts(tc.parts)
 		start, net := 0, 0

@@ -192,6 +192,13 @@ func CombineContracts(parts []*ScriptContract) *ScriptContract {
 		if p == nil {
 			return nil
 		}
+		// Learn every name's number up front: a segment may name an item
+		// before any segment gives its number.
+		for _, list := range [][]ContractItem{p.Requires.Items, p.Consumes.Items, p.Produces.Items} {
+			for _, item := range list {
+				items.alias(item)
+			}
+		}
 	}
 	for i, p := range parts {
 		r := p.Requires
@@ -275,6 +282,7 @@ type itemLedger struct {
 	order   []string
 	entries map[string]*itemLedgerEntry
 	names   map[string]string // item name → key of the entry that counts it
+	ids     map[string]int    // item name → its number, from any segment
 }
 
 type itemLedgerEntry struct {
@@ -284,9 +292,26 @@ type itemLedgerEntry struct {
 	balance int // in the bag now: start plus produced minus consumed
 }
 
+// alias records the number a named item has elsewhere in the chain. The
+// first number seen for a name wins.
+func (l *itemLedger) alias(item ContractItem) {
+	if item.ID == 0 || item.Name == "" {
+		return
+	}
+	if l.ids == nil {
+		l.ids = map[string]int{}
+	}
+	if l.ids[item.Name] == 0 {
+		l.ids[item.Name] = item.ID
+	}
+}
+
 func (l *itemLedger) entry(item ContractItem) *itemLedgerEntry {
 	if l.entries == nil {
 		l.entries, l.names = map[string]*itemLedgerEntry{}, map[string]string{}
+	}
+	if item.ID == 0 && l.ids[item.Name] > 0 {
+		item.ID = l.ids[item.Name]
 	}
 	idKey := ""
 	var byID, byName *itemLedgerEntry
