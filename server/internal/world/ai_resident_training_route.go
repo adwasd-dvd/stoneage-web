@@ -346,7 +346,7 @@ func (w *World) residentTrainingSpotAllowed(e *entity, area *data.EncountArea) b
 	// A recent personal result can keep a borderline spot usable, such as
 	// Abu B6 before the resident is ready to fight sea masters.
 	if area.Floor == 10006 && sample.Floor == area.Floor {
-		if proof := sample.abuSoloProof(); proof != nil && abs(proof.Level-e.char.Level) < 3 &&
+		if proof := sample.abuSoloProof(w.Rules.scaledXP(residentAbuSoloProofXP)); proof != nil && abs(proof.Level-e.char.Level) < 3 &&
 			w.now().Before(proof.At.Add(6*time.Hour)) && w.residentTrainingAreaFitsWithin(e, area, 18, 15) {
 			return true
 		}
@@ -359,7 +359,7 @@ func (w *World) residentTrainingSpotAllowed(e *entity, area *data.EncountArea) b
 		return false
 	}
 	earned := sample.Spot.XPPerMinute * sample.Minutes
-	return earned >= 50 && w.now().Before(sample.MeasuredAt.Add(2*time.Hour)) &&
+	return earned >= w.Rules.scaledXP(residentSoloRouteProofXP) && w.now().Before(sample.MeasuredAt.Add(2*time.Hour)) &&
 		w.residentTrainingAreaFitsWithin(e, area, 14, 40)
 }
 
@@ -384,7 +384,7 @@ func (w *World) residentAbuFallbackAllowed(e *entity, area *data.EncountArea, sa
 	// Native XP starts to fall sharply here. An already measured solo route
 	// can bridge the last levels before the resident is ready for the next
 	// expedition, provided the typical fights still earn more than one XP.
-	proof := sample.abuSoloProof()
+	proof := sample.abuSoloProof(w.Rules.scaledXP(residentAbuSoloProofXP))
 	return proof != nil && abs(proof.Level-e.char.Level) <= 4 &&
 		w.now().Before(proof.At.Add(6*time.Hour)) && w.residentTrainingAreaFitsWithin(e, area, 19, 6)
 }

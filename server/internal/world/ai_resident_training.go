@@ -46,9 +46,11 @@ type residentAbuSoloProof struct {
 	At    time.Time
 }
 
-func (s residentTrainingSample) abuSoloProof() *residentAbuSoloProof {
+// minXP is the battle XP that proves a productive solo session; scale it with
+// expRate (Rules.scaledXP) so the proof still means the same number of kills.
+func (s residentTrainingSample) abuSoloProof(minXP float64) *residentAbuSoloProof {
 	if s.Floor == 10006 && s.Spot != nil && s.Spot.PartySize == 1 && s.Score > 0 && !s.Avoid &&
-		!s.MeasuredAt.IsZero() && s.Spot.XPPerMinute*max(1, s.Minutes) >= 250 {
+		!s.MeasuredAt.IsZero() && s.Spot.XPPerMinute*max(1, s.Minutes) >= minXP {
 		return &residentAbuSoloProof{Level: s.Level, At: s.MeasuredAt}
 	}
 	return s.AbuSolo
@@ -123,12 +125,13 @@ func (s residentTrainingScore) progressPoints() float64 {
 
 // A combat outside a grinding window still advances the career. Keep its
 // payout separate from measured route efficiency and the window's win bonus.
-func (w *World) creditResidentUnmeasuredBattle(e *entity, res *proto.BattleEnd, levelBefore int) {
+// rawExp is the award before expRate, so a minimum-XP win stays minimal at any rate.
+func (w *World) creditResidentUnmeasuredBattle(e *entity, res *proto.BattleEnd, rawExp, levelBefore int) {
 	if res.Result != "win" {
 		return
 	}
 	score := residentTrainingScore{Stage: playerResidentCareer(e).Name}
-	if res.Exp > 1 || res.LevelUp > 0 {
+	if rawExp > 1 || res.LevelUp > 0 {
 		score.battle(res.Exp, w.game.Battle.NextLevelExp(levelBefore), res.LevelUp, res.Result, false)
 	}
 	for _, pet := range res.Pets {
@@ -450,9 +453,9 @@ func (w *World) settleResidentTraining(e *entity, trial *residentTrainingTrial) 
 	sample.UnsafePetLoss = previous.UnsafePetLoss
 	sample.PetDownAt = previous.PetDownAt
 	if sample.Floor == 10006 && !sample.Avoid {
-		sample.AbuSolo = sample.abuSoloProof()
+		sample.AbuSolo = sample.abuSoloProof(w.Rules.scaledXP(residentAbuSoloProofXP))
 		if sample.AbuSolo == nil {
-			sample.AbuSolo = previous.abuSoloProof()
+			sample.AbuSolo = previous.abuSoloProof(w.Rules.scaledXP(residentAbuSoloProofXP))
 		}
 	}
 	sample.Shared = sample.Spot != nil && elapsed >= time.Minute && !score.Dry && !sample.Avoid && sample.Score > 0 &&
@@ -549,6 +552,7 @@ func (w *World) markResidentTrainingRisk(e *entity, area *data.EncountArea, part
 
 // A repeatable 1-XP win is a signal from the native experience formula,
 // even if the static encounter estimate had recommended this spot.
+// xp is the raw award before expRate, so the minimum-award detector works at any rate.
 func (w *World) observeResidentOneXP(e *entity, area *data.EncountArea, xp int, result string) {
 	t := &e.aiActor.resident.training
 	if t.start.IsZero() || area == nil || area.Index != t.area || e.char.Level >= MaxLevel || result != "win" {
