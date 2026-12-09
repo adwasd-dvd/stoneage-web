@@ -180,6 +180,13 @@ func TestPetFusionThroughHatch(t *testing.T) {
 	if msgs := chatTexts(cl); !strings.Contains(msgs, "同一只宠物不能选两次") {
 		t.Fatalf("same slot twice: %q", msgs)
 	}
+	// 失败时父母、出战格都不动
+	w.Do(func() {
+		p := w.players[id]
+		if p.pets.Pets[0] != main || p.pets.Pets[1] != sub || p.pets.Battle != 1 {
+			t.Fatalf("a refused fusion changed the pets: %v battle %d", p.pets.Pets, p.pets.Battle)
+		}
+	})
 	win, _ = exTalk(w, cl, id, n) // 失败后窗口就关了，重新说话
 	win, _ = exReply(w, cl, id, n, win, BtnYes)
 	w.NpcWindowReply(id, n.id, win.Seq, BtnYes, "1|2|0")
