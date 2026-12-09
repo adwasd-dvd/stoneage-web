@@ -1,9 +1,14 @@
 {
   "issue": 531,
-  "note": "Owner-confirmed pet whitelist (version 3): IDs, grades and prices only. Pets: a box when box_item_id is set, otherwise the template directly at level 1 from enemy_id_lv1. Gifts use only entries with a level-1 enemy definition. item_entries, starter_items and rebirth_items are placeholders until the item whitelist is confirmed; residents only acquire items they know how to use.",
+  "note": "Owner-confirmed pet whitelist (version 3): IDs, grades and prices only. Pets: a box when box_item_id is set, otherwise the template directly at level 1 from enemy_id_lv1. Gifts: gift_ladder maps a life number (1 = first life) to draws sampled without replacement; the resident picks one pet. item_entries, starter_items and rebirth_items are placeholders until the item whitelist is confirmed; residents only acquire items they know how to use.",
   "prices": {"A": 600, "B+": 300, "B": 200, "B-": 150, "C+": 80, "C": 50, "C-": 30},
   "item_prices": {"A+": 450, "A": 300, "A-": 200, "B+": 120, "B": 80, "B-": 50, "B--": 25, "C+": 60, "C": 40, "D+": 120, "D": 40, "E": 10},
-  "gift_policy": {"new": ["C+", "C", "C-"], "candidates": 10, "reincarnation": [["B+", "B", "B-"], ["A"]]},
+  "gift_ladder": [
+    {"from": 1, "to": 1, "draws": [{"grades": ["C", "C-"], "count": 10}]},
+    {"from": 2, "to": 2, "draws": [{"grades": ["C", "C-"], "count": 10}, {"grades": ["C+"], "count": 10}]},
+    {"from": 3, "to": 10, "draws": [{"grades": ["C", "C-"], "count": 5}, {"grades": ["B+", "B", "B-"], "count": 5}]},
+    {"from": 11, "draws": [{"grades": ["A"], "count": 3}, {"grades": ["B+"], "count": 3}, {"grades": ["B"], "count": 3}, {"grades": ["B-"], "count": 3}, {"grades": ["C+"], "count": 3}, {"grades": ["C"], "count": 3}, {"grades": ["C-"], "count": 3}]}
+  ],
   "entries": [
     {"grade": "A", "price": 600, "box_item_id": 25802, "template_id": 777, "enemy_id_lv1": 1610},
     {"grade": "A", "price": 600, "box_item_id": 25804, "template_id": 918, "enemy_id_lv1": 1845},

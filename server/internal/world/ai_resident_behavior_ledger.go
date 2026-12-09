@@ -287,6 +287,22 @@ func (w *World) EnableResidentElimination() {
 	}
 }
 
+// ForceResidentEliminationRound makes the latest scheduled round due now.
+// For isolated replays only.
+func (w *World) ForceResidentEliminationRound() {
+	if w.aiActors != nil {
+		w.aiActors.elimination.Last = time.Time{}
+	}
+}
+
+// QueueAllResidentReincarnations reincarnates every resident once, as each
+// next reviews its livelihood. For isolated replays only.
+func (w *World) QueueAllResidentReincarnations() {
+	if w.aiActors != nil {
+		w.aiActors.reincarnateAll = map[string]bool{}
+	}
+}
+
 // SetResidentEliminationSchedule changes the round times. Call before Run.
 func (w *World) SetResidentEliminationSchedule(zone *time.Location, hours []int) {
 	if w.aiActors != nil && zone != nil && len(hours) > 0 {
@@ -476,9 +492,7 @@ func (w *World) markResidentElimination(p *aiActorProfile, cause, reason string,
 		return
 	}
 	stage := life.Generation
-	pool := slices.Clone(w.residentGiftPool(w.residentPetCatalog(), stage))
-	w.rnd.Shuffle(len(pool), func(i, j int) { pool[i], pool[j] = pool[j], pool[i] })
-	pool = pool[:min(len(pool), max(1, w.residentPetCatalog().gifts.Candidates))]
+	pool := w.residentGiftCandidates(w.residentPetCatalog(), stage)
 	candidates := make([]residentSpendCandidate, len(pool))
 	for i, offer := range pool {
 		candidates[i] = residentSpendCandidate{ID: fmt.Sprintf("pet:%d", offer.template), Kind: "pet", Grade: offer.grade,

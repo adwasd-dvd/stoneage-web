@@ -266,6 +266,11 @@ func (w *World) reviewResidentLivelihood(e *entity) bool {
 	shortfall := w.residentCashShortfall(e)
 	result := life.update(now, points, shortfall)
 	w.runResidentEliminationRound()
+	if all := w.aiActors.reincarnateAll; all != nil && !all[p.key] && life.Reincarnate == nil {
+		all[p.key] = true
+		life.Reincarnate = &residentReincarnation{Cause: "测试再投胎", Reason: "隔离回放：全部再投胎一次", At: now}
+		w.recordAIProfile(p, "测试再投胎", life.Reincarnate.Reason)
+	}
 	if w.reviewResidentReincarnation(e) {
 		return true
 	}

@@ -259,6 +259,13 @@ func main() {
 				w.ShareResidentExchangeQuota(exchangeQuota)
 				w.EnableAIResidentExpeditions()
 				w.EnableResidentElimination()
+				// Isolated-replay hooks (#531); never set on the live service.
+				if os.Getenv("STONEAGE_AI_REPLAY_FORCE_ELIMINATION") == "1" {
+					w.ForceResidentEliminationRound()
+				}
+				if os.Getenv("STONEAGE_AI_REPLAY_REINCARNATE_ALL") == "1" {
+					w.QueueAllResidentReincarnations()
+				}
 				if os.Getenv("STONEAGE_AI_FIXED_LEVELING_CAMPAIGN") == "1" {
 					w.EnableFixedResidentLevelingCampaign()
 				}

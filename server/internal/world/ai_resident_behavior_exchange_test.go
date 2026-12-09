@@ -410,12 +410,9 @@ func TestResidentGiftPetFollowsPolicy(t *testing.T) {
 				t.Fatalf("%s: the gift should come from %v", stage, grades)
 			}
 		}
-		give("new resident", catalog.gifts.New)
-		for _, generation := range []int{2, 3, 4} {
-			grades := []string{"A"}
-			if generation == 2 {
-				grades = []string{"B+", "B", "B-"}
-			}
+		give("new resident", []string{"C", "C-"})
+		for generation, grades := range map[int][]string{2: {"C", "C-", "C+"}, 3: {"C", "C-", "B+", "B", "B-"},
+			11: {"A", "B+", "B", "B-", "C+", "C", "C-"}} {
 			p.resident.livelihood = &residentLivelihood{Generation: generation - 1, Started: w.now().Add(-time.Hour),
 				Reincarnate: &residentReincarnation{Cause: "测试"}}
 			if !w.replaceResidentCareer(e, 0) {
@@ -455,14 +452,38 @@ func TestResidentPetCatalogValidatesEntries(t *testing.T) {
 		if want := len(file.Entries) + len(file.ItemEntries); len(catalog.offers) != want {
 			t.Fatalf("every whitelisted entry should pass validation against the game data: %d of %d", len(catalog.offers), want)
 		}
-		for stage := range 3 {
-			for _, offer := range w.residentGiftPool(catalog, stage) {
-				if !slices.Contains(catalog.gifts.grades(stage), offer.grade) || offer.giftEnemy.TempNo != offer.template {
-					t.Fatalf("gift stage %d offers %s template %d", stage, offer.grade, offer.template)
+		count := func(offers []*residentExchangeOffer, grades ...string) int {
+			n := 0
+			for _, offer := range offers {
+				if slices.Contains(grades, offer.grade) {
+					n++
 				}
 			}
-			if len(w.residentGiftPool(catalog, stage)) < catalog.gifts.Candidates/2 {
-				t.Fatalf("gift stage %d has too few candidates", stage)
+			return n
+		}
+		for stage, want := range map[int]map[string]int{
+			0:  {"C,C-": 10},
+			1:  {"C,C-": 10, "C+": 10},
+			2:  {"C,C-": 5, "B+,B,B-": 5},
+			9:  {"C,C-": 5, "B+,B,B-": 5},
+			10: {"A": 3, "B+": 3, "B": 3, "B-": 3, "C+": 3, "C": 3, "C-": 3},
+			40: {"A": 3, "B+": 3, "B": 3, "B-": 3, "C+": 3, "C": 3, "C-": 3},
+		} {
+			offers, total, seen := w.residentGiftCandidates(catalog, stage), 0, map[int]bool{}
+			for grades, n := range want {
+				if got := count(offers, strings.Split(grades, ",")...); got != n {
+					t.Fatalf("life %d should draw %d of %s, got %d", stage+1, n, grades, got)
+				}
+				total += n
+			}
+			for _, offer := range offers {
+				if seen[offer.template] || offer.giftEnemy == nil || offer.giftEnemy.TempNo != offer.template {
+					t.Fatalf("life %d: candidates must be distinct level-1 pets", stage+1)
+				}
+				seen[offer.template] = true
+			}
+			if len(offers) != total {
+				t.Fatalf("life %d: %d candidates, want %d", stage+1, len(offers), total)
 			}
 		}
 		// #2061 has no enemy definition; the exchange builds it from the template.

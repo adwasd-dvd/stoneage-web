@@ -103,25 +103,30 @@ type residentItemExchangeEntry struct {
 	Count int    `json:"count"`
 }
 
-// residentGiftPolicy: a new resident picks a pet from the New grades; each
-// reincarnation uses the next Reincarnation entry, the last one repeating.
-type residentGiftPolicy struct {
-	New           []string   `json:"new"`
-	Candidates    int        `json:"candidates"`
-	Reincarnation [][]string `json:"reincarnation"`
+// residentGiftRung lists the gift candidates for lives From..To (To 0: no
+// upper bound). Each draw samples Count pets of the given grades.
+type residentGiftRung struct {
+	From  int `json:"from"`
+	To    int `json:"to,omitempty"`
+	Draws []struct {
+		Grades []string `json:"grades"`
+		Count  int      `json:"count"`
+	} `json:"draws"`
 }
 
-func (g residentGiftPolicy) grades(stage int) []string {
-	if stage <= 0 || len(g.Reincarnation) == 0 {
-		return g.New
+func residentGiftRungFor(ladder []residentGiftRung, life int) *residentGiftRung {
+	for i := range ladder {
+		if rung := &ladder[i]; life >= rung.From && (rung.To == 0 || life <= rung.To) {
+			return rung
+		}
 	}
-	return g.Reincarnation[min(stage, len(g.Reincarnation))-1]
+	return nil
 }
 
 type residentPetExchangeFile struct {
 	Prices       map[string]int              `json:"prices"`
 	ItemPrices   map[string]int              `json:"item_prices"`
-	GiftPolicy   residentGiftPolicy          `json:"gift_policy"`
+	GiftLadder   []residentGiftRung          `json:"gift_ladder"`
 	Entries      []residentPetExchangeEntry  `json:"entries"`
 	ItemEntries  []residentItemExchangeEntry `json:"item_entries"`
 	StarterItems []residentItemExchangeEntry `json:"starter_items"`
@@ -157,7 +162,7 @@ func (o *residentExchangeOffer) name() string {
 
 type residentExchangeCatalog struct {
 	offers                     []*residentExchangeOffer
-	gifts                      residentGiftPolicy
+	gifts                      []residentGiftRung
 	starterItems, rebirthItems []*residentExchangeOffer
 }
 
@@ -214,7 +219,7 @@ func (w *World) residentPetCatalogFor(roster *aiActorRoster) *residentExchangeCa
 		return out
 	}
 	catalog.offers = append(pets(file.Entries), items(file.ItemEntries, false)...)
-	catalog.gifts = file.GiftPolicy
+	catalog.gifts = file.GiftLadder
 	catalog.starterItems, catalog.rebirthItems = items(file.StarterItems, true), items(file.RebirthItems, true)
 	return catalog
 }
@@ -310,23 +315,55 @@ func (w *World) addResidentStarterGifts(catalog *residentExchangeCatalog, ledger
 			names = append(names, fmt.Sprintf("%s×%d", offer.item.Name, given))
 		}
 	}
-	if len(w.residentGiftPool(catalog, stage)) > 0 {
+	if len(w.residentGiftEligible(catalog, stage)) > 0 {
 		ledger.GiftStage = &stage
 	}
 	return names
 }
 
-// residentGiftPool lists whitelisted pets of the stage's grades that have a
-// level-1 enemy definition.
-func (w *World) residentGiftPool(catalog *residentExchangeCatalog, stage int) []*residentExchangeOffer {
-	grades := catalog.gifts.grades(stage)
+// residentGiftEligible lists whitelisted pets with a level-1 enemy definition
+// in any grade of this life's gift rung. A stage is the number of past
+// reincarnations, so the life is stage+1.
+func (w *World) residentGiftEligible(catalog *residentExchangeCatalog, stage int) []*residentExchangeOffer {
+	rung := residentGiftRungFor(catalog.gifts, stage+1)
+	if rung == nil {
+		return nil
+	}
 	var pool []*residentExchangeOffer
 	for _, offer := range catalog.offers {
-		if offer.kind == "pet" && offer.giftEnemy != nil && slices.Contains(grades, offer.grade) {
-			pool = append(pool, offer)
+		if offer.kind != "pet" || offer.giftEnemy == nil {
+			continue
+		}
+		for _, draw := range rung.Draws {
+			if slices.Contains(draw.Grades, offer.grade) {
+				pool = append(pool, offer)
+				break
+			}
 		}
 	}
 	return pool
+}
+
+// residentGiftCandidates samples each draw of this life's rung without
+// replacement; a template appears once even if two draws could pick it.
+func (w *World) residentGiftCandidates(catalog *residentExchangeCatalog, stage int) []*residentExchangeOffer {
+	rung := residentGiftRungFor(catalog.gifts, stage+1)
+	if rung == nil {
+		return nil
+	}
+	var picked []*residentExchangeOffer
+	for _, draw := range rung.Draws {
+		var pool []*residentExchangeOffer
+		for _, offer := range catalog.offers {
+			if offer.kind == "pet" && offer.giftEnemy != nil && slices.Contains(draw.Grades, offer.grade) &&
+				!slices.ContainsFunc(picked, func(o *residentExchangeOffer) bool { return o.template == offer.template }) {
+				pool = append(pool, offer)
+			}
+		}
+		w.rnd.Shuffle(len(pool), func(i, j int) { pool[i], pool[j] = pool[j], pool[i] })
+		picked = append(picked, pool[:min(len(pool), draw.Count)]...)
+	}
+	return picked
 }
 
 const residentGiftPrompt = "你是石器村庄的居民，%s，服务器送你一只宠物，从 candidates 中选一只。按自己的性格、玩法和现有宠物挑选，比如缺战宠就挑能打的。输出 JSON 对象：choice 为候选的 id；reason 用一句简短中文说明。"
@@ -341,19 +378,17 @@ func (w *World) stepResidentGiftPet(e *entity) bool {
 		return false
 	}
 	catalog := w.residentPetCatalog()
-	pool := slices.Clone(w.residentGiftPool(catalog, *stage))
+	pool := w.residentGiftCandidates(catalog, *stage)
 	if len(pool) == 0 {
 		r.ledger.GiftStage = nil
 		return false
 	}
-	w.rnd.Shuffle(len(pool), func(i, j int) { pool[i], pool[j] = pool[j], pool[i] })
-	pool = pool[:min(len(pool), max(1, catalog.gifts.Candidates))]
 	occasion := "刚开始冒险"
 	if *stage > 0 {
 		occasion = fmt.Sprintf("第 %d 次再投胎", *stage)
 	}
 	if pick := r.ledger.GiftPick; pick != 0 {
-		for _, offer := range w.residentGiftPool(catalog, *stage) {
+		for _, offer := range w.residentGiftEligible(catalog, *stage) {
 			if offer.template == pick {
 				return w.giveResidentGiftPet(e, offer, occasion, "上一世的投胎计划", "")
 			}

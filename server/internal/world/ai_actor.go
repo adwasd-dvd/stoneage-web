@@ -75,6 +75,7 @@ type aiActorRoster struct {
 	elimination                                           residentEliminationState
 	eliminationZone                                       *time.Location
 	eliminationEnabled                                    bool
+	reincarnateAll                                        map[string]bool
 	eliminationHours                                      []int
 }
 
