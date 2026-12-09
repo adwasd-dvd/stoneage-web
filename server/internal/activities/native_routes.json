@@ -187,6 +187,7 @@
       "travelBudget": 200,
       "minFreeBag": 3,
       "minPetLoyalty": 80,
+      "minPetLevelPercent": 90,
       "wildBattles": "escape",
       "requiredEvent": 0,
       "destination": {"floor": 817, "at": [161, 88], "encounter": 1025},

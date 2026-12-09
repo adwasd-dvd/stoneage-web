@@ -210,3 +210,59 @@ func TestResidentKeepsSeaDeparturePetUntilTheSeaRoute(t *testing.T) {
 		}
 	})
 }
+
+// The reef declares its own pet level requirement (90% of the resident's
+// level). A pet short of it is remedied, by a practice stint toward the reef
+// or by a route the pet does meet, and the resident does not just wait (#523).
+func TestResidentRemediesReefPetLevelShortfall(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		w.Rules.ShareExp, w.Rules.EncounterRate = true, 1
+		w.rnd = rand.New(rand.NewPCG(15, 937))
+		now := w.now()
+		w.now = func() time.Time { return now }
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		r := p.resident
+		anchor := residentAbuSixthHunt
+		e := w.placeAIActor(p, 10006, anchor.x, anchor.y)
+		e.char.Level, e.char.HP, e.char.Charm, e.char.Gold = 53, -1, 100, 3000
+		e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 200, 200, 200, 80
+		reef := residentNativeRouteByID("jaruga-namida-reef-training")
+		if reef == nil || reef.MinPetLevelPercent != 90 {
+			t.Fatalf("the reef should declare its 90%% pet level requirement: %+v", reef)
+		}
+		need := (e.char.Level*reef.MinPetLevelPercent + 99) / 100
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.VariableAI = need-2, 10000
+		pet.Vital, pet.Str, pet.Tgh, pet.Dex = 8500, 8500, 8500, 6000
+		pet.HP = w.petMaxHP(pet)
+		r.training.known = map[int]residentTrainingSample{-31401: {
+			UnsafeUntil: now.Add(time.Hour), UnsafeLevel: e.char.Level, UnsafeParty: 1,
+		}}
+		if w.residentRoutePetReady(e, reef, e.pets.Battle) {
+			t.Fatal("scenario: the pet should be short of the reef's level requirement")
+		}
+		door := r.circuit.returnVillage[r.doorOffset]
+		probe := *e
+		probe.floor, probe.x, probe.y = fishingOutskirts, door.x, door.y
+		d, ready := w.residentNativeTrainingDestination(&probe)
+		plan := w.residentAbuPetPractice(e)
+		switch {
+		case ready && d.script != nil && d.script.ID == reef.ID:
+			t.Fatal("a pet short of the reef's own level requirement must not be taken to the reef")
+		case ready && d.script != nil:
+			// A route the pet meets: the resident trains there instead of waiting.
+			if !w.residentRoutePetReady(&probe, d.script, probe.pets.Battle) && residentRouteNeedsPet(d.script) {
+				t.Errorf("the fallback route %s must be one the pet meets", d.script.Title)
+			}
+		case plan.nextRoute != nil && plan.target >= need:
+			// Practice toward the reef's requirement.
+		default:
+			t.Fatalf("expected a lower route or practice toward pet Lv%d, got neither (plan %+v)", need, plan)
+		}
+	})
+}

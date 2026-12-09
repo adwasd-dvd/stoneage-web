@@ -1041,13 +1041,11 @@ func TestResidentCanReachNamidaReefAfterAdultRiteWithoutPass(t *testing.T) {
 		pet := w.petAt(e, e.pets.Battle)
 		pet.Level, pet.VariableAI = 48, 10000
 		pet.HP = w.petMaxHP(pet)
-		// The reef no longer asks for a pet at 90% of the resident's level
-		// (#530); only the battle loyalty floor and health remain.
-		pet.VariableAI = -100000
 		if d, ok := w.residentNativeTrainingDestination(e); ok && d.script.ID == "jaruga-namida-reef-training" {
-			t.Error("a pet below the battle loyalty floor should not qualify for the reef expedition")
+			t.Error("a lower-level pet should not qualify for the reef expedition")
 		}
-		pet.VariableAI = 10000
+		pet.Level = 58
+		pet.HP = w.petMaxHP(pet)
 		e.char.Gold = 199
 		if d, ok := w.residentNativeTrainingDestination(e); ok && d.script.ID == "jaruga-namida-reef-training" {
 			t.Error("a resident should not start the detour without money for the pass")
@@ -1717,10 +1715,6 @@ func TestResidentDoesNotRebuyFordeFeatherAfterPetClinicWithoutImprovement(t *tes
 }
 
 func TestResidentTakesNativeReefRouteFromSamugir(t *testing.T) {
-	// The shipped reef no longer declares pet requirements (#530). Declare
-	// the former ones here so reserve-pet selection for a route that does
-	// still gets covered.
-	withRouteRequirement(t, "jaruga-namida-reef-training", 80, 90)
 	w, _, game := setup(t)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
