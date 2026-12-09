@@ -87,6 +87,11 @@ func (w *World) superviseResidentCare(e *entity) bool {
 	if e.assistTask == task {
 		stuck := task.state == "paused" && !task.resume.auto()
 		if !stuck && w.now().Sub(task.care.started) < careMaxRun {
+			// The resident's paced step drives the shared executor.
+			w.advanceAssistTask(e, task)
+			if e.assistTask != task {
+				w.superviseResidentCare(e) // settle; the step is used
+			}
 			return true
 		}
 		if e.fight != nil || task.answering {

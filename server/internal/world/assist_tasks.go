@@ -462,25 +462,39 @@ func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
 
 func (w *World) tickPlayerAssistTasks() {
 	for _, e := range w.players {
-		if task := e.assistTask; task != nil && task.state == "paused" && w.assistResumeMet(e, task.resume) {
-			w.resumePlayerAssistTask(e, task, "条件已满足，自动继续："+task.resume.describe())
-			continue
-		}
-		if task := e.assistTask; task != nil && task.state == "running" && !w.now().Before(task.retryAt) {
-			if !task.residentUntil.IsZero() && !w.now().Before(task.residentUntil) {
-				w.finishPlayerAssistTask(e, "stopped", "超过两分钟仍未完成原生任务步骤")
-				continue
-			}
-			if e.aiActor != nil && e.aiActor.resident != nil && task.residentUntil.IsZero() {
-				spendable := w.residentDiscretionaryGold(e)
-				task.goldRemaining = min(task.goldRemaining, spendable)
-				if task.training != nil {
-					task.training.budget = min(task.training.budget, spendable)
-				}
-			}
-			w.stepPlayerAssistTask(e, task)
+		if task := e.assistTask; task != nil && !residentPacesTask(e, task) {
+			w.advanceAssistTask(e, task)
 		}
 	}
+}
+
+// residentPacesTask reports a task the resident advances on its own paced
+// step (a care script), so it walks at the resident's usual speed.
+func residentPacesTask(e *entity, task *playerAssistTask) bool {
+	return e.aiActor != nil && e.aiActor.resident != nil && e.aiActor.resident.careTask == task
+}
+
+// advanceAssistTask is one executor tick for one character.
+func (w *World) advanceAssistTask(e *entity, task *playerAssistTask) {
+	if task.state == "paused" && w.assistResumeMet(e, task.resume) {
+		w.resumePlayerAssistTask(e, task, "条件已满足，自动继续："+task.resume.describe())
+		return
+	}
+	if task.state != "running" || w.now().Before(task.retryAt) {
+		return
+	}
+	if !task.residentUntil.IsZero() && !w.now().Before(task.residentUntil) {
+		w.finishPlayerAssistTask(e, "stopped", "超过两分钟仍未完成原生任务步骤")
+		return
+	}
+	if e.aiActor != nil && e.aiActor.resident != nil && task.residentUntil.IsZero() {
+		spendable := w.residentDiscretionaryGold(e)
+		task.goldRemaining = min(task.goldRemaining, spendable)
+		if task.training != nil {
+			task.training.budget = min(task.training.budget, spendable)
+		}
+	}
+	w.stepPlayerAssistTask(e, task)
 }
 
 func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {

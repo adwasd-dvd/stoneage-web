@@ -44,7 +44,11 @@ func runCareTask(t *testing.T, w *World, e *entity, now *time.Time) {
 			return
 		}
 		*now = now.Add(time.Second)
-		w.tickPlayerAssistTasks()
+		if residentPacesTask(e, e.assistTask) {
+			w.superviseResidentCare(e)
+		} else {
+			w.tickPlayerAssistTasks()
+		}
 	}
 	t.Fatalf("care task did not end: state=%q detail=%q floor=%d (%d,%d)", e.assistTask.state, e.assistTask.detail, e.floor, e.x, e.y)
 }
