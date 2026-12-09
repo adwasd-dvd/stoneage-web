@@ -359,6 +359,8 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 		if f.Weapon == data.ItemFist {
 			opts.div = float64(b.playerHits(f)) // gDamageDiv from BATTLE_CommandExec
 		}
+		// CHAIN_ATK_2 strikes defNo once (battle_event.c:8062-8095); no bow list.
+		opts.singleTarget = true
 		b.attackSeq(f, c.Target, opts, ev)
 	case 38: // PROFESSION_SHIELD_ATTACK
 		if c.ProfessionRank != 10 {
