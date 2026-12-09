@@ -37,8 +37,13 @@ func startServer(t *testing.T) string { return startServerWith(t, nil) }
 // startServerWith 起一台测试服务端，configure 可以先改 Server 的设定（GM 名单等）。
 func startServerWith(t *testing.T, configure func(*server.Server)) string {
 	t.Helper()
-	const dir = "../../gamedata"
-	if _, err := os.Stat(dir); err != nil {
+	return startServerFrom(t, "../../gamedata", configure)
+}
+
+// startServerFrom 与 startServerWith 相同，但读取指定目录的游戏数据。
+func startServerFrom(t *testing.T, dir string, configure func(*server.Server)) string {
+	t.Helper()
+	if _, err := os.Stat(dir); dir == "" || err != nil {
 		t.Skip("没有原版数据")
 	}
 	game, err := data.Load(dir)
