@@ -13,6 +13,7 @@
 // （档次、成长率、预计 / 实际每级成长、1 级推算值、抗性等，算法见 server/internal/world/petext.go）。
 
 import type { PetInfo, PetSkill, S2CPets } from "./proto.gen.ts";
+import { eggElapsed, eggLines } from "./petfusion.ts";
 import { ANIM, findAction } from "./assets.ts";
 import { FONT, FONT_SIZE, SYS, InputBox, boxColor, measure, type Ui } from "./ui.ts";
 
@@ -133,7 +134,7 @@ export class PetWindow {
         // MOUSE_RIGHT_CRICK：丢出（_DROPPETWND 先问"确定要丢出你的宠物吗？"）
         if (ui.mouse.rightClicked && p.state !== "ride") this.host.drop(p.slot); // 骑着的不能丢
       }
-      ui.text(x + 122, y, `${p.trans}转`, color); // _SHOWPETTRN_
+      ui.text(x + 122, y, p.egg ? "蛋" : p.fused ? `${p.trans}转融` : `${p.trans}转`, color); // _SHOWPETTRN_；宠物蛋、融合宠另标（#584）
       y += 24;
       const icons = this.attrIcons(p);
       if (icons[0]) ui.image(icons[0], wx + 228, y - 16);
@@ -233,7 +234,7 @@ export class PetWindow {
     const num = (v: number, w: number) => String(v).padStart(w, " ");
     this.centerText(x - 7, y, p.freeName || p.name, FONT.WHITE);
     y += 24;
-    ui.text(x + 108, y - 24, `[${p.trans}转]`, FONT.GREEN); // _SHOWPETTRN_，FONT_PAL 5
+    ui.text(x + 108, y - 24, `[${p.trans}转${p.egg ? "·宠物蛋" : p.fused ? "·融合" : ""}]`, FONT.GREEN); // _SHOWPETTRN_，FONT_PAL 5
     // 改名钮：按着时换成按下的图（CG_NAME_CHANGE_BTN + petWndBtnFlag[3]）；不是自己捕获的不能改名（原版播错误音）
     if (ui.button(CG.NAME_CHANGE_BTN, x + 66, y + 7, "pet-rename", CG.NAME_CHANGE_BTN + 1)) {
       if (p.canRename) { if (this.renameBox) this.closeRename(); else this.openRename(); }
@@ -282,6 +283,8 @@ export class PetWindow {
     else if (ri === "ok") lines.push(["骑乘：可以骑乘", FONT.GREEN]);
     else if (ri.startsWith("need:")) { lines.push(["骑乘：可骑的宠物，还需要", FONT.YELLOW]); for (const c of ri.slice(5).split("、")) lines.push([`　· ${c}`, FONT.YELLOW]); }
     lines.push([`档次 ${ex.rank}　捕获 ${ex.getLevel} 级　编号 ${ex.enemyId}`, FONT.WHITE]);
+    if (p.egg) for (const l of eggLines(p.egg, eggElapsed(p.egg, performance.now()))) lines.push([l.text, l.ready ? FONT.GREEN : FONT.AQUA]);
+    else if (p.fused) lines.push(["融合宠：不能再融合，也不能转生", FONT.AQUA]);
     const bases = ["体", "腕", "耐", "敏"];
     lines.push([`成长率 ${bases.map((n, i) => `${n}${ex.alloc[i] ?? 0}`).join(" ")}`, FONT.WHITE]);
     if (ex.std.length === 4) lines.push([`标准　 ${bases.map((n, i) => `${n}${ex.std[i]}`).join(" ")}`, FONT.GRAY]);

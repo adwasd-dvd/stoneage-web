@@ -187,6 +187,7 @@ func (w *World) petDepotWithdraw(p, n *entity, idx int, raw string, pets []*Pet)
 		w.petDepotResult(p, n, "这只宠物无法取出公共仓库！")
 	default:
 		bag := *p.pets
+		w.resetEggTimer(pet) // 和宠物店一样：取出的宠物蛋重新计时（#584）
 		bag.Pets[slot] = pet
 		w.commitPetDepot(p, n, bag, p.char.Gold, raw, slices.Delete(pets, idx, idx+1))
 	}

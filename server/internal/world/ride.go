@@ -141,6 +141,10 @@ func (w *World) PetRide(charID, slot int) {
 		if p == nil || p.Away {
 			return
 		}
+		if p.Egg != nil {
+			w.sysMsg(e, "宠物蛋不能骑乘。", colorYellow) // #584
+			return
+		}
 		if lr := learnRide(e); lr < p.Level {
 			w.sysMsg(e, fmt.Sprintf("你目前只能骑乘等级小于%d级的宠。", lr), colorYellow)
 			return
@@ -190,7 +194,7 @@ func (w *World) rideInfo(e *entity, p *Pet) string {
 }
 
 func (w *World) rideRequirements(e *entity, p *Pet, checkLoyalty bool) string {
-	if !w.game.Ride.Rideable(p.Sprite) {
+	if !w.game.Ride.Rideable(p.Sprite) || p.Egg != nil {
 		return "no"
 	}
 	var need []string

@@ -425,6 +425,8 @@ func (w *World) petMailBlock(e *entity, index, petSlot, itemSlot int) (reason st
 		return "特殊宠物不能传递邮件喔！", colorYellow, true
 	case p.Guard:
 		return "家族守护兽无法传递邮件喔！", colorYellow, true
+	case p.Egg != nil:
+		return "宠物蛋无法传递宠物邮件！", colorYellow, true // #584
 	case e.petMails >= petMailMax:
 		return "邮件中宠物过多，暂时无法传递宠物邮件！", colorYellow, true
 	case w.now().Before(e.petMailAt):
