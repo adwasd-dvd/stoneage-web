@@ -303,8 +303,13 @@ func (w *World) transYesMsg(p, n *entity, tensei, k int) {
 
 // ---------------- 人物转生 ----------------
 
-// transmigrate 是 NPC_TransmigrationMain：先交出宠物（与第 6 转的碎片），再重算基本状态、清旗标、变回 1 级、送宠物。
+// transmigrate 是 NPC_TransmigrationMain：先交出宠物与碎片，再重算基本状态、清旗标、变回 1 级、送宠物。
 // 原版先改数值再收宠物，收不到时已经改了一半；这里先收（条件刚检查过），收不到就整个不做。
+//
+// 魔界之门的碎片（20613）：npc/npc_transmigration.c:844-858 的 _TRANS_6 段不看转生次数，每一次人物转生都把
+// 身上道具栏（CHAR_getItemIndex 0..CHAR_MAXITEMHAVE）里的碎片全部 CHAR_DelItem，不碰寄放仓库（CHAR_POOLITEM）；
+// 只有第 6 转的条件（同文件 686-694）才要求带 15 个。owner 12-09 决定照原版（#83），一至五转也收走。
+// GM 的 trans 指令（char/chatmagic.c:5418 CHAR_CHAT_DEBUG_Trans）不走这里，原版也不收碎片。
 func (w *World) transmigrate(p *entity, arg string, village int) bool {
 	c := &p.char
 	next := c.Trans + 1
@@ -319,9 +324,7 @@ func (w *World) transmigrate(p *entity, arg string, village int) bool {
 	if !w.transDelPets(p, c.Trans) {
 		return false
 	}
-	if next == transMax {
-		w.takeItems(p, []itemNeed{{ID: transShard, All: true}}, false)
-	}
+	w.takeItems(p, []itemNeed{{ID: transShard, All: true}}, false)
 	c.Trans = next
 	w.transReset(p)
 	if en := w.game.Battle.Enemies[present]; en != nil && p.pets.free() >= 0 {

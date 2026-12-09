@@ -205,7 +205,7 @@ func (w *World) playerAssistRebirthEntry(e *entity) proto.AssistScript {
 			names = append(names, fmt.Sprintf("%s Lv.%d（宠物栏第 %d 格）", pet.displayName(), pet.Level, slot+1))
 		}
 		entry.Rebirth = fmt.Sprintf("进行人物第 %d 转会交出「%s」，角色回到 1 级。", e.char.Trans+1, strings.Join(names, "、"))
-		if e.char.Trans+1 == transMax {
+		if w.countItem(e, transShard) > 0 { // 每一转都收（npc/npc_transmigration.c:844-858，#83）
 			entry.Rebirth += "原生流程还会收走背包中的全部魔界之门碎片。"
 		}
 		entry.Rebirth += "确认本次人物转生？"
