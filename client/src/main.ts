@@ -13,7 +13,7 @@ import { ACTION_KEYS } from "./actions.ts";
 import { ETC, FieldPanel } from "./fieldpanel.ts";
 import { BattleScreen } from "./battle.ts";
 import { Shop } from "./shop.ts";
-import { PetSkillShop, drawPetSelect } from "./petshop.ts";
+import { PetSkillShop, drawPetFusion, drawPetSelect } from "./petshop.ts";
 import { loadAi } from "./ai.ts";
 import { AiMemory } from "./aismart.ts";
 import type { AddressEntry, CharSummary, GmEntry, GmItem, PartyMember, QuestEntry, S2CBattleEnd, S2CFamilyStatus, S2CGmDetail, S2CInventory, S2CNpcWindow, S2CPets, S2CStatus, ServerGroup } from "./proto.gen.ts";
@@ -212,6 +212,14 @@ function drawNpcWindow(win: S2CNpcWindow, lines: string[]) {
   if (win.kind === "petselect") {
     // 宠物店选宠物（serverWindowType2）：Esc 关掉不回传
     drawPetSelect(ui, win, pets?.pets ?? [], (button, data) => {
+      modal = null;
+      if (button >= 0) app.net?.send({ t: "NpcWindowReply", id: win.id, seq: win.seq, button, data });
+    }, keyPressed.has("Escape"));
+    return;
+  }
+  if (win.kind === "petfusion") {
+    // 宠物融合选宠物（WINDOWS_MESSAGETYPE_PETFUSION，#584）：Esc 关掉不回传
+    drawPetFusion(ui, win, pets?.pets ?? [], (button, data) => {
       modal = null;
       if (button >= 0) app.net?.send({ t: "NpcWindowReply", id: win.id, seq: win.seq, button, data });
     }, keyPressed.has("Escape"));

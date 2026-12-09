@@ -17,7 +17,8 @@ export interface ProfessionBattleSkill { slot: number; name: string; mp: number;
 export interface BattleSelfState { mp: number; professionCharging?: boolean; petForgotten?: number; }
 export interface ShopItem { name: string; level: number; price: number; image: number; info: string; sealed: boolean; slot: number; pile: number; fame: number; }
 export interface PetSkill { slot: number; id: number; name: string; memo: string; field: number; target: number; func: string; option: string; }
-export interface PetInfo { slot: number; name: string; freeName: string; sprite: number; level: number; exp: number; nextExp: number; hp: number; maxHp: number; atk: number; def: number; agi: number; loyalty: number; attrs: number[]; trans: number; maxSkill: number; skills: PetSkill[]; state: string; canRename: boolean; rideable: boolean; items: InvItem[]; guard: boolean; ext: PetExt; rideInfo: string; }
+export interface PetInfo { slot: number; name: string; freeName: string; sprite: number; level: number; exp: number; nextExp: number; hp: number; maxHp: number; atk: number; def: number; agi: number; loyalty: number; attrs: number[]; trans: number; maxSkill: number; skills: PetSkill[]; state: string; canRename: boolean; rideable: boolean; items: InvItem[]; guard: boolean; ext: PetExt; rideInfo: string; fused?: boolean; egg?: PetEgg; }
+export interface PetEgg { feeds: number; wait: number; nutrient: number[]; }
 export interface PetExt { rank: number; getLevel: number; enemyId: number; alloc: number[]; std: number[]; grow: number[]; real: number[]; init: number[]; resist: number[]; critical: number; counter: number; rare: number; vai: number; magic: number[]; }
 export interface GmItem { cmd: string; name: string; group: string; args: string[]; kinds: string[]; defaults: string[]; hint: string; }
 export interface GmEntry { id: number; name: string; info: string; image: number; }
@@ -179,6 +180,7 @@ const SCHEMA: Record<string, [string, string][]> = {
   ShopItem: [["name","s"],["level","i"],["price","i"],["image","i"],["info","s"],["sealed","b"],["slot","i"],["pile","i"],["fame","i"]],
   PetSkill: [["slot","i"],["id","i"],["name","s"],["memo","s"],["field","i"],["target","i"],["func","s"],["option","s"]],
   PetInfo: [["slot","i"],["name","s"],["freeName","s"],["sprite","i"],["level","i"],["exp","i"],["nextExp","i"],["hp","i"],["maxHp","i"],["atk","i"],["def","i"],["agi","i"],["loyalty","i"],["attrs","a"],["trans","i"],["maxSkill","i"],["skills","A:PetSkill"],["state","s"],["canRename","b"],["rideable","b"],["items","A:InvItem"],["guard","b"],["ext","T:PetExt"],["rideInfo","s"]],
+  PetEgg: [["feeds","i"],["wait","i"],["nutrient","a"]],
   PetExt: [["rank","i"],["getLevel","i"],["enemyId","i"],["alloc","a"],["std","a"],["grow","a"],["real","a"],["init","a"],["resist","a"],["critical","i"],["counter","i"],["rare","i"],["vai","i"],["magic","a"]],
   GmItem: [["cmd","s"],["name","s"],["group","s"],["args","a"],["kinds","a"],["defaults","a"],["hint","s"]],
   GmEntry: [["id","i"],["name","s"],["info","s"],["image","i"]],

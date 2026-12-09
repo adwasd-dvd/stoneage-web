@@ -3,10 +3,12 @@ package world
 import (
 	"encoding/json"
 	"math/rand/v2"
+	"slices"
 	"strings"
 
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
+	"sa/server/internal/petfusion"
 	"sa/server/internal/proto"
 )
 
@@ -342,6 +344,13 @@ func (w *World) petInfo(e *entity, i int) proto.PetInfo {
 
 		// 骑乘钮：这个角色骑得上这只宠物才出现（原客户端按自己的人物与骑宠对照表决定；四色老虎要同色、证书骑宠要学过）
 		Rideable: e.pets.Ride == i || w.mountSprite(e, p.Sprite) != 0}
+	if p.Fused > 0 {
+		info.Fused = true // 融合宠与宠物蛋（#584）
+	}
+	if p.incubating() {
+		info.Egg = &proto.PetEgg{Feeds: p.Egg.Feeds, Wait: int(max(0, petfusion.FeedWait(p.Egg.Last, w.now().Unix()))),
+			Nutrient: slices.Clone(p.Egg.Nutrient[:])}
+	}
 	for k, id := range p.Skills {
 		if s := w.game.Battle.Skills[id]; id >= 0 && s != nil {
 			info.Skills = append(info.Skills, proto.PetSkill{Slot: k, ID: id, Name: s.Name, Memo: s.Comment, Field: s.Field, Target: s.Target, Func: s.Func, Option: s.Option})

@@ -6,6 +6,7 @@
 
 import { FONT, Ui, measure } from "./ui.ts";
 import type { PetInfo, S2CNpcWindow } from "./proto.gen.ts";
+import { FUSION_ROLES, fusionBlocked, fusionReply, togglePick } from "./petfusion.ts";
 
 const CG = {
   SKILLSHOP_WIN: 26139, EXIT_BTN: 26096, RETURN_BTN: 26043, YES_BTN: 26094, NO_BTN: 26095,
@@ -54,6 +55,37 @@ export function drawPetSelect(ui: Ui, win: S2CNpcWindow, pets: PetInfo[], reply:
   bits.forEach((bit, k) => {
     if (ui.text(x + bw * (k + 1) - 27, y + 196, PET_SELECT_BTN[bit], FONT.YELLOW, `psel-btn${bit}`)) reply(1 << bit, "0");
   });
+  if (esc) reply(-1, "");
+}
+
+const fusionPicks = new WeakMap<S2CNpcWindow, number[]>();
+
+/**
+ * 宠物融合的选宠物窗口（WINDOWS_MESSAGETYPE_PETFUSION，#584）：7×5 格，上面是 NPC 的话；
+ * 依序点主宠、副宠1、副宠2（副宠2 可不选），再点一次取消；宠物蛋、融合宠、邮件中、骑乘中的灰色不能选。
+ * “确定”（是）回传 "主宠|副宠1|副宠2"（从 1 起，没选是 0），“取消”（否）关掉。Esc 关掉不回传。
+ */
+export function drawPetFusion(ui: Ui, win: S2CNpcWindow, pets: PetInfo[], reply: (button: number, data: string) => void, esc: boolean) {
+  const W = 7, H = 5, x = (800 - W * 64) / 2, y = (600 - H * 48) / 2;
+  let picks = fusionPicks.get(win) ?? [];
+  picks = picks.filter((s) => pets.some((p) => p.slot === s));
+  ui.window(x, y, W, H, "npc-win");
+  ui.text(x + 42, y + 21, split(win.text, 48, 1)[0] ?? "", FONT.WHITE);
+  [...pets].sort((a, b) => a.slot - b.slot).forEach((p, k) => {
+    const ty = y + 21 + (k + 1) * 21, id = `pfus-${p.slot}`, blocked = fusionBlocked(p), role = picks.indexOf(p.slot);
+    const color = blocked ? FONT.GRAY : role >= 0 ? FONT.YELLOW : FONT.WHITE;
+    ui.hitBox(x + 41, ty - 3, x + 41 + 366, ty + 17, id);
+    ui.text(x + 42, ty, role >= 0 ? FUSION_ROLES[role] : blocked ? `(${blocked})` : "", color);
+    ui.text(x + 110, ty, petName(p), color);
+    ui.text(x + 260, ty, `LV.${p.level}`, color);
+    ui.text(x + 314, ty, `${p.trans}转`, color);
+    if (ui.clicked(id) && !blocked) picks = togglePick(picks, p.slot);
+  });
+  fusionPicks.set(win, picks);
+  const data = fusionReply(picks);
+  ui.text(x + 42, y + 21 + 7 * 21, data ? "副宠2 可不选；按确定开始融合" : "依序点选主宠、副宠1（副宠2 可不选）", FONT.AQUA);
+  if (ui.text(x + 448 / 3 - 27, y + 196, "确  定", data ? FONT.YELLOW : FONT.GRAY, "pfus-ok") && data) reply(4, data); // 是
+  if (ui.text(x + 448 * 2 / 3 - 27, y + 196, "取  消", FONT.YELLOW, "pfus-no")) reply(8, ""); // 否
   if (esc) reply(-1, "");
 }
 

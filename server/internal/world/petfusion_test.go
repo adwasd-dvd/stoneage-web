@@ -356,3 +356,37 @@ func TestParseFusionSlots(t *testing.T) {
 		}
 	}
 }
+
+// 宠物窗口的蛋状态（PetInfo.egg / fused）：还要喂几次、还要等几秒、营养值；一般宠物都没有。
+func TestPetInfoShowsEggStatus(t *testing.T) {
+	w, db, g := setup(t)
+	advance := enablePetFusion(t, w)
+	n := findNPC(t, w, "PetFusion", "petfusion.arg")
+	c, _ := besideNPC(t, w, db, "egginfo", n)
+	id := int(c.ID)
+	plain := enemyPet(t, w, petEnemy(t, g, 1).ID, 5, c.ID)
+	egg := enemyPet(t, w, petEnemy(t, g, 1).ID, 1, c.ID)
+	egg.Fused = 1
+	w.Do(func() {
+		egg.Egg = &PetEgg{Target: 1001, Feeds: 12, Last: w.now().Unix(), Nutrient: [4]int{0, 25, 50, 0}}
+		w.addPet(w.players[id], plain)
+		w.addPet(w.players[id], egg)
+	})
+	advance(20 * time.Minute)
+	w.Do(func() {
+		p := w.players[id]
+		if info := w.petInfo(p, 0); info.Egg != nil || info.Fused {
+			t.Errorf("ordinary pet shows egg status: %+v", info)
+		}
+		info := w.petInfo(p, 1)
+		if !info.Fused || info.Egg == nil || info.Egg.Feeds != 12 || info.Egg.Wait != 40*60 || !slices.Equal(info.Egg.Nutrient, []int{0, 25, 50, 0}) {
+			t.Errorf("egg status: %+v %+v", info, info.Egg)
+		}
+	})
+	advance(2 * time.Hour)
+	w.Do(func() {
+		if info := w.petInfo(w.players[id], 1); info.Egg == nil || info.Egg.Wait != 0 {
+			t.Errorf("feedable egg should wait 0: %+v", info.Egg)
+		}
+	})
+}

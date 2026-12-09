@@ -262,6 +262,14 @@ type PetInfo struct {
 	Guard     bool       `json:"guard,omitempty"`
 	Ext       PetExt     `json:"ext"`
 	RideInfo  string     `json:"rideInfo,omitempty"`
+	Fused     bool       `json:"fused,omitempty"`
+	Egg       *PetEgg    `json:"egg,omitempty"`
+}
+
+type PetEgg struct {
+	Feeds    int   `json:"feeds,omitempty"`
+	Wait     int   `json:"wait,omitempty"`
+	Nutrient []int `json:"nutrient,omitempty"`
 }
 
 type PetExt struct {
