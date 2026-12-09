@@ -631,6 +631,7 @@ func (w *World) BattleCommand(charID int, kind string, target, item int) {
 			c = battle.Command{Kind: battle.None}
 		}
 		e.fight.cmd = &c
+		w.observeHumanBattleCommand(e, string(c.Kind))
 		w.tryResolve(e.fight.room)
 	})
 }
