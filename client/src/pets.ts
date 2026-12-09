@@ -12,8 +12,8 @@
 // 扩展资料（额外新功能，extPanel）：一览页滑鼠停在名字上、或在详细资料页时，窗口右边列出服务端算好的 PetInfo.ext
 // （档次、成长率、预计 / 实际每级成长、1 级推算值、抗性等，算法见 server/internal/world/petext.go）。
 
-import type { PetEgg, PetInfo, PetSkill, S2CPets } from "./proto.gen.ts";
-import { eggLines } from "./petfusion.ts";
+import type { PetInfo, PetSkill, S2CPets } from "./proto.gen.ts";
+import { eggElapsed, eggLines } from "./petfusion.ts";
 import { ANIM, findAction } from "./assets.ts";
 import { FONT, FONT_SIZE, SYS, InputBox, boxColor, measure, type Ui } from "./ui.ts";
 
@@ -62,14 +62,6 @@ function splitBytes(s: string, max: number): string[] {
   }
   if (line) out.push(line);
   return out;
-}
-
-// 宠物蛋的状态是服务端送来时的“还要等几秒”；第一次画到时记下时间，之后在客户端倒数
-const eggTimes = new WeakMap<PetEgg, number>();
-function eggSeen(egg: PetEgg): number {
-  let t = eggTimes.get(egg);
-  if (t === undefined) { t = performance.now(); eggTimes.set(egg, t); }
-  return t;
 }
 
 export class PetWindow {
@@ -291,7 +283,7 @@ export class PetWindow {
     else if (ri === "ok") lines.push(["骑乘：可以骑乘", FONT.GREEN]);
     else if (ri.startsWith("need:")) { lines.push(["骑乘：可骑的宠物，还需要", FONT.YELLOW]); for (const c of ri.slice(5).split("、")) lines.push([`　· ${c}`, FONT.YELLOW]); }
     lines.push([`档次 ${ex.rank}　捕获 ${ex.getLevel} 级　编号 ${ex.enemyId}`, FONT.WHITE]);
-    if (p.egg) for (const l of eggLines(p.egg, performance.now() - eggSeen(p.egg))) lines.push([l.text, l.ready ? FONT.GREEN : FONT.AQUA]);
+    if (p.egg) for (const l of eggLines(p.egg, eggElapsed(p.egg, performance.now()))) lines.push([l.text, l.ready ? FONT.GREEN : FONT.AQUA]);
     else if (p.fused) lines.push(["融合宠：不能再融合，也不能转生", FONT.AQUA]);
     const bases = ["体", "腕", "耐", "敏"];
     lines.push([`成长率 ${bases.map((n, i) => `${n}${ex.alloc[i] ?? 0}`).join(" ")}`, FONT.WHITE]);
