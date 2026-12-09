@@ -15,10 +15,16 @@ const residentBBSAdoptWindow = 90 * time.Minute
 
 // residentBBSCandidate is one choice made from a post, with the context it
 // was made in. Only a window measured in that same context is attributed.
+//
+// An entry stays as a closed tombstone after it is settled, dropped or
+// expired, so a route that keeps running on the same post cannot register
+// it again and win a fresh window. Tombstones are pruned once the post can
+// no longer be read (residentBBSFresh), which bounds the map.
 type residentBBSCandidate struct {
 	post         int
 	at           time.Time // first actual execution; never refreshed
 	level, party int
+	closed       bool
 }
 
 func (w *World) residentBBSPartySize(e *entity) int {
@@ -39,8 +45,9 @@ func (w *World) residentBBSEstimate(e *entity, floor, area int) (float64, int, b
 }
 
 // markResidentBBSCandidate notes that e acted on a post for floor/area. Call
-// it when the choice is first executed; repeated calls for the same post keep
-// the original time, so retries cannot extend the attribution window.
+// it when the choice is first executed; repeated calls for the same post,
+// before or after its window ran out, keep the original entry, so retries
+// and continued scheduling cannot extend the attribution window.
 func (w *World) markResidentBBSCandidate(e *entity, floor, area, post int) {
 	if post <= 0 || e.aiActor == nil || e.aiActor.resident == nil {
 		return
@@ -49,14 +56,14 @@ func (w *World) markResidentBBSCandidate(e *entity, floor, area, post int) {
 	if r.bbsCandidates == nil {
 		r.bbsCandidates = make(map[[2]int]residentBBSCandidate)
 	}
-	for key, c := range r.bbsCandidates {
-		if now.Sub(c.at) >= residentBBSAdoptWindow {
-			delete(r.bbsCandidates, key)
-		}
-	}
 	key := [2]int{floor, area}
 	if old, ok := r.bbsCandidates[key]; ok && old.post == post {
-		return
+		return // checked before any pruning: same post, same entry
+	}
+	for other, c := range r.bbsCandidates {
+		if now.Sub(c.at) >= residentBBSFresh {
+			delete(r.bbsCandidates, other)
+		}
 	}
 	r.bbsCandidates[key] = residentBBSCandidate{post: post, at: now, level: e.char.Level, party: w.residentBBSPartySize(e)}
 }
@@ -70,17 +77,19 @@ func (w *World) adoptResidentBBSTraining(e *entity, window residentBBSWindow) {
 	r := e.aiActor.resident
 	key := [2]int{window.floor, window.area}
 	c, ok := r.bbsCandidates[key]
-	if !ok {
+	if !ok || c.closed {
 		return
 	}
 	if w.now().Sub(c.at) >= residentBBSAdoptWindow {
-		delete(r.bbsCandidates, key)
+		c.closed = true
+		r.bbsCandidates[key] = c
 		return
 	}
 	if window.party == 0 || !window.unsafe && window.minutes < 1 {
 		return // no single measured spot yet, not even for a failure; wait
 	}
-	delete(r.bbsCandidates, key)
+	c.closed = true
+	r.bbsCandidates[key] = c
 	if window.party != c.party || abs(window.level-c.level) >= 3 {
 		return // the party or level changed since the choice; not this post's result
 	}
