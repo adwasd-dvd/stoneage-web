@@ -1,0 +1,152 @@
+package world
+
+import (
+	"math/rand/v2"
+	"strings"
+	"testing"
+	"time"
+
+	"sa/server/internal/battle"
+)
+
+func remedyRecorded(p *aiActorProfile, prefix string) bool {
+	for _, m := range p.history {
+		if m.Kind == "脱困补救" && strings.HasPrefix(m.Text, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// Remedy (a): a carried pet that meets the route's loyalty replaces the
+// battle pet, and the history names the remedy (#523).
+func TestResidentSwapsInLoyalPetForRouteAndRecordsRemedy(t *testing.T) {
+	withRouteRequirement(t, "jaruga-namida-training", 70, 0)
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.RecordAIHistory = true
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingOutskirts, 114, 662)
+		e.char.Level, e.char.Charm = 53, 100
+		route := residentNativeRouteByID("jaruga-namida-training")
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.VariableAI = 45, -6000
+		pet.HP = w.petMaxHP(pet)
+		backup := *pet
+		backup.VariableAI = 10000
+		slot := e.pets.free()
+		if slot < 0 {
+			t.Fatal("scenario needs a free pet slot")
+		}
+		e.pets.Pets[slot] = &backup
+		if w.residentRoutePetReady(e, route, e.pets.Battle) || !w.residentRoutePetReady(e, route, slot) {
+			t.Fatalf("scenario: battle loyalty=%d backup loyalty=%d", w.petLoyalty(e, pet), w.petLoyalty(e, &backup))
+		}
+		if !w.equipResidentRoutePet(e, route) || e.pets.Battle != slot {
+			t.Fatal("the loyal pet should take the battle slot")
+		}
+		if !remedyRecorded(p, "换上符合") {
+			t.Errorf("the swap should be recorded as a remedy: %+v", p.history)
+		}
+	})
+}
+
+// Remedy (b): when loyalty several native levels away opens a route, the
+// resident plans a practice stint for it instead of waiting (#523).
+func TestResidentPlansMultiLevelPracticeForRouteLoyalty(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		w.RecordAIHistory = true
+		w.Rules.ShareExp, w.Rules.EncounterRate = true, 1
+		w.rnd = rand.New(rand.NewPCG(15, 937))
+		now := w.now()
+		w.now = func() time.Time { return now }
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		r := p.resident
+		anchor := residentAbuSixthHunt
+		e := w.placeAIActor(p, 10006, anchor.x, anchor.y)
+		e.char.Level, e.char.HP, e.char.Charm, e.char.Gold = 53, -1, 60, 3000
+		e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 200, 200, 200, 80
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.VariableAI = 39, 0
+		pet.Vital, pet.Str, pet.Tgh, pet.Dex = 8500, 8500, 8500, 6000
+		pet.HP = w.petMaxHP(pet)
+		// Keep the sea closed so the named route is what practice can open.
+		r.training.known = map[int]residentTrainingSample{-31401: {
+			UnsafeUntil: now.Add(time.Hour), UnsafeLevel: e.char.Level, UnsafeParty: 1,
+		}}
+		// Require the loyalty the pet reaches only after three native levels.
+		probe := *pet
+		loyalty := []int{w.petLoyalty(e, &probe)}
+		for range 3 {
+			probe.Level++
+			probe.addVariableAI(battle.AIFixPetLevelUp)
+			loyalty = append(loyalty, w.petLoyalty(e, &probe))
+		}
+		if loyalty[3] <= loyalty[2] || loyalty[3] > 100 {
+			t.Fatalf("scenario: loyalty does not grow per level: %v", loyalty)
+		}
+		for _, id := range []string{"giiru-forde-south-training", "giiru-danna-forde-return-training",
+			"giiru-danna-training", "giiru-forde-training", "jaruga-namida-shallows-training",
+			"jaruga-namida-reef-training", "jaruga-namida-deep-training"} {
+			if residentNativeRouteByID(id) != nil {
+				withRouteRequirement(t, id, 101, 0)
+			}
+		}
+		withRouteRequirement(t, "jaruga-namida-training", loyalty[3], 0)
+		plan := w.residentAbuPetPractice(e)
+		if plan.nextRoute == nil || plan.nextRoute.ID != "jaruga-namida-training" || plan.target != pet.Level+3 {
+			t.Fatalf("expected a three-level practice plan for Namida, got target %d route %+v (loyalty %v)", plan.target, plan.nextRoute, loyalty)
+		}
+		w.commitResidentAbuPractice(e, plan)
+		if !remedyRecorded(p, "去练宠") {
+			t.Errorf("the practice should be recorded as a remedy: %+v", p.history)
+		}
+		before := len(p.history)
+		w.commitResidentAbuPractice(e, plan)
+		if len(p.history) != before {
+			t.Error("renewing the same practice plan should not repeat the record")
+		}
+	})
+}
+
+// Remedy (c): a pet that misses one route's loyalty still trains on a route
+// whose requirement it meets, rather than waiting (#523).
+func TestResidentTakesLowerLoyaltyRouteWhenHigherOneIsShort(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		r := p.resident
+		door := r.circuit.returnVillage[r.doorOffset]
+		e := w.placeAIActor(p, fishingOutskirts, door.x, door.y)
+		e.char.Level, e.char.HP, e.char.Charm, e.char.Gold = 61, -1, 100, 200000
+		e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 300, 300, 300, 120
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.VariableAI = 55, 10000
+		pet.HP = w.petMaxHP(pet)
+		ready := func() (residentTrainingDestination, bool) { return w.residentNativeTrainingDestination(e) }
+		first, ok := ready()
+		if !ok || first.script == nil {
+			t.Skip("no native route opens for this resident in the test data")
+		}
+		withRouteRequirement(t, first.script.ID, 101, 0)
+		second, ok := ready()
+		if !ok || second.script == nil || second.script.ID == first.script.ID {
+			t.Fatalf("a route the pet still qualifies for should be chosen instead of waiting, got %+v ok=%v", second.script, ok)
+		}
+		if !w.residentRoutePetReady(e, second.script, e.pets.Battle) {
+			t.Error("the fallback route must be one the pet meets")
+		}
+	})
+}

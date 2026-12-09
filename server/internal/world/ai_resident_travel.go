@@ -934,6 +934,10 @@ func (w *World) equipResidentRoutePet(e *entity, route *activities.NativeRoute) 
 	}
 	if slot != e.pets.Battle {
 		pet := e.pets.Pets[slot]
+		if e.pets.Battle >= 0 && w.petAt(e, e.pets.Battle) != nil && !w.residentRoutePetReady(e, route, e.pets.Battle) {
+			w.recordAIProfile(e.aiActor, "脱困补救", fmt.Sprintf("换上符合%s条件的宠物：%s（忠诚 %d）",
+				route.Title, pet.displayName(), w.petLoyalty(e, pet)))
+		}
 		e.pets.Battle = slot
 		w.petsChanged(e)
 		w.recordAIProfile(e.aiActor, "战宠", fmt.Sprintf("为%s换上%s（Lv.%d，忠诚 %d）",
@@ -1514,10 +1518,9 @@ func (w *World) residentSeaPetReady(e *entity, pet *Pet) bool {
 		pet.HP*4 >= w.petMaxHP(pet)*3 && w.petLoyalty(e, pet) >= residentSeaMinPetLoyalty
 }
 
-// The sea route asks only for the general battle loyalty floor. Pet level and
-// higher loyalty were resident-only rules that human assist never had (#530);
-// danger reports from actual fights steer residents away from bad trips.
-const residentSeaMinPetLoyalty = residentSafeBattleLoyalty
+// Pet level is not a sea gate (#530), but loyalty is: replay showed disloyal
+// pets disobey, go down and lose more loyalty on the way (#523 run 2).
+const residentSeaMinPetLoyalty = 50
 
 func (w *World) prepareResidentSeaTeam(e *entity) bool {
 	if !w.residentReadyForSea(e) {

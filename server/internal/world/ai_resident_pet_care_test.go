@@ -219,9 +219,9 @@ func TestResidentStowsDangerousPetAndUsesVillageStylist(t *testing.T) {
 	})
 }
 
-// withRouteRequirement gives a native route a pet requirement for one test.
-// Route data carries no high loyalty or pet level floors any more (#530), but
-// the planning that reacts to a declared requirement must keep working.
+// withRouteRequirement gives a native route a pet requirement for one test,
+// so planning that reacts to a declared requirement keeps its coverage even
+// when the shipped data changes.
 func withRouteRequirement(t *testing.T, id string, loyalty, levelPercent int) {
 	t.Helper()
 	route := residentNativeRouteByID(id)
@@ -234,7 +234,6 @@ func withRouteRequirement(t *testing.T, id string, loyalty, levelPercent int) {
 }
 
 func TestResidentBudgetsNativeStylistToUnlockTraining(t *testing.T) {
-	withRouteRequirement(t, "jaruga-namida-reef-training", 80, 0)
 	w, _, _ := setup(t)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -304,11 +303,7 @@ func TestResidentBudgetsNativeStylistToUnlockTraining(t *testing.T) {
 	})
 }
 
-// The sea route used to need loyalty 50, so a Lv38 pet at charm 34 was sent
-// to practise first. It now needs only the general battle loyalty floor (#530):
-// the same pet goes to sea directly, with no charm course or loyalty practice.
-// A pet below the floor is still refused and the shortfall names loyalty.
-func TestResidentSeaRouteNeedsOnlyBattleLoyaltyFloor(t *testing.T) {
+func TestResidentPracticesPetToReachSeaLoyalty(t *testing.T) {
 	w, _, _ := setup(t)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -316,6 +311,9 @@ func TestResidentSeaRouteNeedsOnlyBattleLoyaltyFloor(t *testing.T) {
 			return
 		}
 		w.EnableAIResidentExpeditions()
+		w.rnd = rand.New(rand.NewPCG(15, 937))
+		now := w.now()
+		w.now = func() time.Time { return now }
 		p := w.aiActors.profiles[aiCompanionProfiles]
 		e := w.placeAIActor(p, fishingOutskirts, 114, 662)
 		e.char.Level, e.char.Charm = 48, 34
@@ -325,31 +323,44 @@ func TestResidentSeaRouteNeedsOnlyBattleLoyaltyFloor(t *testing.T) {
 		pet.Level, pet.ModAI, pet.VariableAI = 38, 100, 0
 		pet.Vital, pet.Str, pet.Tgh, pet.Dex = 7000, 7000, 7000, 6000
 		pet.HP = w.petMaxHP(pet)
-		loyalty := w.petLoyalty(e, pet)
-		if loyalty < residentSafeBattleLoyalty || loyalty >= 50 {
-			t.Fatalf("scenario needs loyalty between the floor and the old sea gate, got %d", loyalty)
-		}
-		if !w.residentReadyForSea(e) {
-			t.Errorf("a pet above the battle loyalty floor should be ready for sea: %s", w.residentSeaGateShortfall(e))
-		}
-		if plan := w.residentAbuPetPractice(e); plan.forSeaLoyalty {
-			t.Errorf("no loyalty practice should be planned for the sea any more: %+v", plan)
-		}
+		pet.Exp = w.game.Battle.NextLevelExp(pet.Level) - 1
 		e.char.Gold = w.residentCashReserve(e) + 4*charmCost(&e.char)
-		if route := w.residentCharmTrainingRoute(e); route != "" {
-			t.Errorf("no charm course is needed to open a route: %q", route)
+		if route := w.residentCharmTrainingRoute(e); route != residentDungeons[2].name {
+			t.Errorf("a full, affordable native treatment should also recognize the walking route: %q", route)
 		}
-		pet.VariableAI = -100000
-		if w.residentReadyForSea(e) {
-			t.Fatal("a pet below the battle loyalty floor must still be refused")
+		e.char.Gold = 120
+		plan := w.residentAbuPetPractice(e)
+		if !plan.forSeaLoyalty || plan.target != 39 || w.residentReadyForSea(e) {
+			t.Errorf("expected a single projected native level to unlock sea loyalty: %+v loyalty=%d", plan, w.petLoyalty(e, pet))
+			return
 		}
-		if got := w.residentSeaGateShortfall(e); !strings.Contains(got, "忠诚") {
-			t.Errorf("shortfall should name loyalty: %q", got)
+		p.resident.intent.Goal = "pet"
+		e.noenemy = 1
+		for range 2200 {
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			p.pacedStep, p.nextStep = now.Add(residentStepGap), now.Add(residentStepGap)
+			if e.fight != nil {
+				w.aiBattleCommands(e)
+				w.tryResolve(e.fight.room)
+			} else {
+				if e.floor == plan.floor {
+					e.noenemy = 0
+				}
+				w.travelAIResident(e)
+			}
+			if e.floor == plan.floor && pet.Level >= plan.target && w.residentReadyForSea(e) {
+				if w.residentAbuPetPractice(e).forSeaLoyalty {
+					t.Error("pet practice should stop after meeting the loyalty threshold")
+				}
+				return
+			}
 		}
+		t.Errorf("native pet practice failed: floor=%d level=%d loyalty=%d", e.floor, pet.Level, w.petLoyalty(e, pet))
 	})
 }
 
-func TestResidentDefersSmallSalesDuringAbuPractice(t *testing.T) {
+func TestResidentQuotesMultiLevelLoyaltyRecovery(t *testing.T) {
 	w, _, _ := setup(t)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -363,23 +374,13 @@ func TestResidentDefersSmallSalesDuringAbuPractice(t *testing.T) {
 		pet := w.petAt(e, e.pets.Battle)
 		pet.Level, pet.ModAI, pet.VariableAI = 35, 100, -7000
 		pet.HP = w.petMaxHP(pet)
-		// Loyalty 30 used to need a four-level sea loyalty plan; it now clears
-		// the battle floor, so the pet is ready without practice (#530).
 		plan := w.residentAbuPetPractice(e)
-		if plan.forSeaLoyalty || w.petLoyalty(e, pet) != 30 || !w.residentReadyForSea(e) {
-			t.Errorf("loyalty 30 should be ready for sea without a practice plan: %+v loyalty=%d", plan, w.petLoyalty(e, pet))
+		if !plan.forSeaLoyalty || plan.target != 39 || w.petLoyalty(e, pet) != 30 || w.residentReadyForSea(e) {
+			t.Errorf("expected a four-level plan without changing the pet: %+v loyalty=%d", plan, w.petLoyalty(e, pet))
 		}
-		// Sale deferral protects an active Abu practice plan. Give the pet a
-		// remembered plan toward a named route that still needs Lv39.
-		r := p.resident
-		r.abuPracticePet, r.abuPracticeTarget = pet, 39
-		r.abuPracticeRoute, r.abuPracticeRouteUntil = "jaruga-namida-training", w.now().Add(time.Hour)
 		e.char.Gold = 1000
-		r.intent.Goal = "pet"
+		p.resident.intent.Goal = "pet"
 		w.placeOnFloor(e, 10001, 34, 17, 0)
-		if plan := w.residentAbuPetPractice(e); plan.target != 39 {
-			t.Fatalf("expected the remembered Lv39 practice plan: %+v", plan)
-		}
 		if !w.residentDeferTrainingSale(e, 90) || w.residentDeferTrainingSale(e, 400) {
 			t.Error("should continue through Abu's stairs past a small sale while keeping a larger sale available")
 		}
@@ -388,8 +389,8 @@ func TestResidentDefersSmallSalesDuringAbuPractice(t *testing.T) {
 			t.Error("an actual cash shortfall should make the sale available")
 		}
 		pet.LimitLevel = 38
-		if plan := w.residentAbuPetPractice(e); plan.target > 0 {
-			t.Errorf("a capped pet cannot finish this practice plan: %+v", plan)
+		if plan := w.residentAbuPetPractice(e); plan.forSeaLoyalty {
+			t.Errorf("a capped pet cannot finish this recovery plan: %+v", plan)
 		}
 	})
 }

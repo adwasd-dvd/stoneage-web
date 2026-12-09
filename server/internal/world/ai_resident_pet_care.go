@@ -212,7 +212,7 @@ func (w *World) residentPetTreatmentOpensTraining(e *entity) bool {
 	for slot, pet := range e.pets.Pets {
 		// Only the injury differs from a ready pet; the route checks below
 		// decide everything else, with the same conditions as departure.
-		if pet == nil || w.petLoyalty(e, pet) < residentSafeBattleLoyalty || pet.HP*4 >= w.petMaxHP(pet)*3 {
+		if pet == nil || w.petLoyalty(e, pet) < residentSeaMinPetLoyalty || pet.HP*4 >= w.petMaxHP(pet)*3 {
 			continue
 		}
 		healed := *pet
