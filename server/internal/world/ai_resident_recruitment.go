@@ -102,6 +102,7 @@ func (w *World) startResidentRecruitment(e *entity, count int, purpose string) s
 	}
 	w.aiActors.summons.Requests++
 	w.reportResidentRecruitment(e, "searching", "等候同级居民自行响应")
+	w.rebindLingeringSparring(e, w.residentRecruitments[e])
 	return ""
 }
 

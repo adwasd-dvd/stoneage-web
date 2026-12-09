@@ -154,7 +154,8 @@ func (w *World) canRecruitResident(leader, e *entity) bool {
 		leader.hidden() || leader.isFollower() || leader.fs&fsParty == 0 ||
 		(leader.party != nil && leader.party.free() < 0) || noPartyFloor(e.floor) ||
 		e.party != nil || e.busy() || e.hidden() || e.aiActor.owner != nil ||
-		r.returning || r.script != nil || residentHasFreight(e) {
+		r.returning || r.script != nil || residentHasFreight(e) ||
+		e.aiActor.sparring && e.aiActor.sparringFor != leader {
 		return false
 	}
 	hp, _ := w.maxHPMP(e)

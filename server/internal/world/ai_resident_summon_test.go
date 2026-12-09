@@ -315,13 +315,18 @@ func TestPartySummonSparringFlagOnCreatesJoinsAndRecalls(t *testing.T) {
 		if w.aiActors.summons.SparringBattles != 1 || w.aiActors.summons.SparringXP != 7 {
 			t.Error("human-led sparring battles must be counted for research")
 		}
-		// Dismissing the party recalls the sparring residents.
+		// Dismissing the party starts the linger period; recall follows it.
 		for _, p := range append([]*aiActorProfile(nil), w.aiActors.sparring...) {
 			w.releaseCompanion(p)
 		}
-		w.tickSummonSparring()
+		w.tickSummonSparring(*now)
+		if len(w.aiActors.sparring) != summonSparringMax {
+			t.Fatal("released sparring residents must linger for their human first")
+		}
+		*now = now.Add(summonSparringLinger)
+		w.tickSummonSparring(*now)
 		if len(w.aiActors.sparring) != 0 || w.aiActors.summons.SparringRecalled != 2 {
-			t.Fatal("sparring residents must be recalled once released")
+			t.Fatal("sparring residents must be recalled once the linger period ends")
 		}
 		for i := range summonSparringMax {
 			if w.players[summonSparringBase+i] != nil {
@@ -346,6 +351,138 @@ func TestPartySummonSparringNotForResidentRequesters(t *testing.T) {
 		w.tickResidentRecruitments(*now)
 		if req.tier != summonTierExtreme || len(w.aiActors.sparring) != 0 {
 			t.Error("sparring residents are created only for human requesters")
+		}
+	})
+}
+
+// lingeringSparring creates one sparring resident for the human, lets it
+// join, then releases it so it lingers.
+func lingeringSparring(t *testing.T, w *World, leader *entity, now *time.Time) *aiActorProfile {
+	t.Helper()
+	req, reason := w.startPartySummon(leader, 2, "train")
+	if reason != "" {
+		t.Fatal(reason)
+	}
+	req.count = 2
+	req.started = now.Add(-3 * summonTierStep)
+	w.tickResidentRecruitments(*now)
+	if len(req.coming) == 0 {
+		t.Fatal("no sparring resident was created")
+	}
+	var p *aiActorProfile
+	for e := range req.coming {
+		p = e.aiActor
+	}
+	// Keep just one so the cap can be tested with a second human.
+	for e := range req.coming {
+		if e.aiActor != p {
+			w.dropSummonResponder(leader, req, e, "")
+		}
+	}
+	w.tickSummonSparring(*now)
+	*now = now.Add(summonSparringLinger)
+	w.tickSummonSparring(*now)
+	e := p.entity
+	for j := 0; j < 120 && e.party == nil; j++ {
+		*now = now.Add(time.Second)
+		e.stepTokens = StepBurst
+		w.stepResidentRecruitment(e)
+	}
+	if e.party == nil || p.owner != leader {
+		t.Fatal("sparring resident did not join")
+	}
+	w.finishResidentRecruitment(leader, "cancelled", "")
+	w.releaseCompanion(p)
+	w.tickSummonSparring(*now)
+	if p.entity == nil || p.lingerUntil.IsZero() || len(w.aiActors.sparring) != 1 {
+		t.Fatal("released sparring resident must linger")
+	}
+	return p
+}
+
+func TestPartySummonSparringLingerReuseRecallAndCap(t *testing.T) {
+	w, db, game := setup(t)
+	x, y := walkableAt(t, game, fishingVillage)
+	first := newChar(t, db, "陪练甲方", fishingVillage, x, y)
+	first.Level = 36
+	second := newChar(t, db, "陪练乙方", fishingVillage, x, y)
+	second.Level = 36
+	w.Enter(first, &fakeClient{})
+	w.Enter(second, &fakeClient{})
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.aiActors.adaptiveTraining = true
+		w.aiActors.nextTick = w.now().Add(24 * time.Hour)
+		w.EnableSummonSparring()
+		w.Rules.EncounterRate = 0
+		now, restore := freezeClock(w)
+		defer restore()
+		a, b := w.players[int(first.ID)], w.players[int(second.ID)]
+		a.fs |= fsParty | fsTell
+		b.fs |= fsParty | fsTell
+		w.aiActors.profiles[aiCompanionProfiles].suspended = true // no ordinary residents
+
+		p := lingeringSparring(t, w, a, now)
+		e := p.entity
+
+		// Another human cannot take a lingering sparring resident.
+		if w.canRecruitResident(b, e) || w.partyCandidate(b, e) != nil {
+			t.Error("a lingering sparring resident must wait only for its own human")
+		}
+		// The cap holds while one lingers: the second human gets one, not two.
+		reqB, _ := w.startPartySummon(b, 2, "train")
+		reqB.started = now.Add(-3 * summonTierStep)
+		w.tickResidentRecruitments(*now)
+		if reqB.sparring != 1 || len(w.aiActors.sparring) != summonSparringMax {
+			t.Fatalf("lingering resident must count against the cap: new=%d live=%d", reqB.sparring, len(w.aiActors.sparring))
+		}
+		w.finishResidentRecruitment(b, "cancelled", "")
+		w.tickSummonSparring(*now)
+
+		// Re-summon within the linger period reuses the same resident at once.
+		created := w.aiActors.summons.SparringCreated
+		*now = now.Add(summonSparringLinger / 2)
+		reqA, reason := w.startPartySummon(a, 2, "train")
+		if reason != "" {
+			t.Fatal(reason)
+		}
+		if _, ok := reqA.coming[e]; !ok || p.entity != e || !p.lingerUntil.IsZero() ||
+			w.aiActors.summons.SparringCreated != created {
+			t.Fatal("a re-summon within 90 s must reuse the lingering resident, not create one")
+		}
+		for j := 0; j < 30 && e.party == nil; j++ {
+			*now = now.Add(time.Second)
+			e.stepTokens = StepBurst
+			w.stepResidentRecruitment(e)
+		}
+		if e.party == nil || p.owner != a {
+			t.Fatal("the reused sparring resident must rejoin its human")
+		}
+		w.finishResidentRecruitment(a, "cancelled", "")
+
+		// A direct re-invite within the period also reuses it.
+		w.releaseCompanion(p)
+		w.tickSummonSparring(*now)
+		*now = now.Add(summonSparringLinger - time.Second)
+		w.tickSummonSparring(*now)
+		if p.entity != e || !w.canRecruitResident(a, e) {
+			t.Fatal("the human must be able to re-invite within 90 s")
+		}
+		w.recruitResident(a, e)
+		w.tickSummonSparring(*now)
+		if p.owner != a || !p.lingerUntil.IsZero() {
+			t.Fatal("re-invite must cancel the linger period")
+		}
+
+		// After 90 s without a re-invite the resident is recalled.
+		w.releaseCompanion(p)
+		w.tickSummonSparring(*now)
+		*now = now.Add(summonSparringLinger)
+		w.tickSummonSparring(*now)
+		if p.entity != nil || w.players[e.id] != nil {
+			t.Fatal("a sparring resident must be recalled 90 s after leaving the party")
 		}
 	})
 }

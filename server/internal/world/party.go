@@ -140,7 +140,8 @@ func (w *World) sendPartyRoster(e *entity) {
 // partyCandidate：o 是面前那一格的玩家时，回传可以加入的队长（CHAR_JoinParty 的检查）。
 func (w *World) partyCandidate(e, o *entity) *entity {
 	if o.aiActor != nil && o.party == nil {
-		if o.aiActor.owner != nil || e.busy() || o.busy() || o.hidden() || noPartyFloor(e.floor) || chebyshev(e, o) > 1 {
+		if o.aiActor.owner != nil || e.busy() || o.busy() || o.hidden() || noPartyFloor(e.floor) || chebyshev(e, o) > 1 ||
+			o.aiActor.sparring && o.aiActor.sparringFor != e {
 			return nil
 		}
 		for _, profile := range w.aiActors.profiles {

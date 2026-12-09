@@ -35,6 +35,9 @@ const (
 	summonArrivalWait  = 90 * time.Second
 	summonSparringMax  = 2
 	summonSparringBase = 2000000000
+	// A released sparring resident waits this long for its human to invite or
+	// summon it again before it is recalled (owner decision 12-09).
+	summonSparringLinger = 90 * time.Second
 )
 
 // ResidentSummonStats are aggregate research counters for party summons.
@@ -141,6 +144,7 @@ func (w *World) advanceSummon(leader *entity, req *residentRecruitment, now time
 			req.refused[p] = true
 		}
 	}
+	w.rebindLingeringSparring(leader, req)
 	if req.openFor(nil) <= 0 {
 		return
 	}
@@ -213,6 +217,7 @@ func (w *World) createSummonSparring(leader *entity, req *residentRecruitment, n
 			break
 		}
 		e := p.entity
+		p.sparringFor = leader
 		p.resident.recruitmentLeader = leader
 		w.bindSummonResponder(leader, req, e)
 		req.sparring++
@@ -326,9 +331,33 @@ func (w *World) cheapestResidentMedicine() *data.ItemDef {
 	return medicine
 }
 
-// tickSummonSparring recalls sparring residents as soon as they are neither
-// on their way to a summon nor in the requester's party.
-func (w *World) tickSummonSparring() {
+// rebindLingeringSparring lets a human's own released sparring residents
+// answer a new summon from that human at once, reusing them instead of
+// creating new ones.
+func (w *World) rebindLingeringSparring(leader *entity, req *residentRecruitment) {
+	if req == nil || leader.aiActor != nil {
+		return
+	}
+	for _, p := range w.aiActors.sparring {
+		e := p.entity
+		if req.openFor(nil) <= 0 || e == nil || p.sparringFor != leader || p.owner != nil ||
+			p.resident.recruitmentLeader != nil || p.lingerUntil.IsZero() {
+			continue
+		}
+		p.lingerUntil = time.Time{}
+		p.resident.recruitmentLeader = leader
+		w.bindSummonResponder(leader, req, e)
+		req.sparring++
+		w.recordAIProfile(p, "陪练回队", "原真人在等待期内再次召集，同一陪练回来会合")
+		w.reportResidentRecruitment(leader, "gathering", e.name+" 正在回来会合")
+	}
+}
+
+// tickSummonSparring keeps sparring residents while they are on their way to
+// a summon or in the requester's party. A released one waits
+// summonSparringLinger for its human, still counting against the cap, and is
+// then recalled.
+func (w *World) tickSummonSparring(now time.Time) {
 	roster := w.aiActors
 	if len(roster.sparring) == 0 {
 		return
@@ -337,11 +366,20 @@ func (w *World) tickSummonSparring() {
 	for _, p := range roster.sparring {
 		e := p.entity
 		if e != nil && (p.owner != nil || p.resident.recruitmentLeader != nil || e.busy()) {
+			p.lingerUntil = time.Time{}
+			kept = append(kept, p)
+			continue
+		}
+		if e != nil && p.lingerUntil.IsZero() {
+			p.lingerUntil = now.Add(summonSparringLinger)
+			e.aiActor.goal = "等待原队长再次邀请"
+		}
+		if e != nil && now.Before(p.lingerUntil) {
 			kept = append(kept, p)
 			continue
 		}
 		if e != nil {
-			w.recordAIProfile(p, "陪练收回", "召集结束或离队，陪练居民下线")
+			w.recordAIProfile(p, "陪练收回", "离队后等待期满，陪练居民下线")
 			w.removeAIActor(p)
 		}
 		roster.summons.SparringRecalled++

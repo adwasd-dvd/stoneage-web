@@ -39,7 +39,9 @@ type aiActorProfile struct {
 	nextPlan, nextChat time.Time
 	planning, chatting bool
 	suspended          bool
-	sparring           bool // temporary summon resident (#495): never saved, ranked or eliminated
+	sparring           bool      // temporary summon resident (#495): never saved, ranked or eliminated
+	sparringFor        *entity   // the human the sparring resident was created for
+	lingerUntil        time.Time // a released sparring resident waits for its human until then
 	modelCalls         [3]time.Time
 	resident           *aiResident
 	history            []aiActorMilestone
@@ -841,7 +843,7 @@ func (w *World) tickAIActors() {
 		return
 	}
 	w.tickResidentRecruitments(now)
-	w.tickSummonSparring()
+	w.tickSummonSparring(now)
 	sharedPace := w.sharedResidentPace()
 	battleInterval := w.residentBattleInterval(sharedPace)
 	battleTick := !now.Before(roster.nextBattleTick)
