@@ -474,18 +474,10 @@ func (w *World) residentScriptTripReady(e *entity, script *activities.Script) bo
 		quote, reason := w.playerCraftQuote(e, d)
 		return reason == "" && quote <= w.residentDiscretionaryGold(e)
 	}
-	for _, id := range script.RequiredItems {
-		if !w.hasItem(e, id) {
-			return false
-		}
-	}
+	// Required and start items are part of the program's requirements
+	// (scriptShortfalls), which a resident prepares before it starts.
 	if species := residentDepositSpecies(script); species != "" {
 		return w.residentDepositSlot(e, species) >= 0
-	}
-	if script.StartItem != "" && e.floor == script.Floor {
-		if _, item := w.residentScriptNamedItem(e, script.StartItem); item == nil {
-			return false
-		}
 	}
 	if script.StartFeather == 0 {
 		return true

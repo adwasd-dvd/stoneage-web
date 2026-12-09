@@ -390,8 +390,7 @@ func (w *world) validate(p *program) *report {
 				repair("朝%s没有 NPC，改为朝%s与相邻的「%s」(%d,%d) 对话", directionName(d), s[3], inRect.Name, inRect.X, inRect.Y)
 			}
 			if npc != nil && npc.Function == "WarpMan" {
-				free, _ := data.ArgField(npc.Arg, "FREE")
-				r.Gates = append(r.Gates, npc.Name+"："+free)
+				r.Gates = append(r.Gates, npc.Name+"："+gateCondition(npc.Arg))
 			}
 			if npc == nil {
 				// Across a counter the NPC stands two tiles away.
@@ -533,6 +532,27 @@ func (w *world) validate(p *program) *report {
 		r.Warnings = append(r.Warnings, finding{0, "warn", fmt.Sprintf("%d 次换图没有找到对应的传送、对话或道具", r.Unexplained)})
 	}
 	return r
+}
+
+// gateCondition is the native condition under which a warp NPC lets the
+// route through. A _NEW_WARPMAN NPC checks its TALKEVENT blocks in order and
+// warps on the first one that passes, so its condition is their union (the
+// "," alternative of the FREE syntax); its leading NOFREE block only talks.
+func gateCondition(arg string) string {
+	if !strings.Contains(arg, "NEWWARPMAN") {
+		free, _ := data.ArgField(arg, "FREE")
+		return free
+	}
+	var groups []string
+	for _, block := range strings.Split(arg, "OVER") {
+		if !strings.Contains(block, "TALKEVENT") {
+			continue
+		}
+		if free, ok := data.ArgField(block, "FREE"); ok && free != "" {
+			groups = append(groups, free)
+		}
+	}
+	return strings.Join(groups, ",")
 }
 
 // gateKeeper is a warp NPC standing on a warp tile.

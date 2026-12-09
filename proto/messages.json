@@ -2,7 +2,7 @@
   "comment": "唯一的协议定义。字段类型：int、string、bool、T、T[]，类型名后加 ? 表示可省略。修改后在 h5/server 下运行 go run ./tools/protogen 重新生成。",
   "types": {
     "AssistPetVitals": [["name", "string"], ["level", "int"], ["hp", "int"], ["maxHp", "int"]],
-    "AssistScript": [["id", "string"], ["title", "string"], ["category", "string"], ["purpose", "string"], ["reason", "string"], ["steps", "string[]"], ["native", "bool"], ["confirmPet", "bool"], ["materialIDs", "int[]"], ["materials", "string[]"], ["goldBudget", "int"], ["ticket", "string"], ["craft", "string"], ["rebirth", "string"]],
+    "AssistScript": [["id", "string"], ["title", "string"], ["category", "string"], ["purpose", "string"], ["reason", "string"], ["steps", "string[]"], ["native", "bool"], ["confirmPet", "bool"], ["materialIDs", "int[]"], ["materials", "string[]"], ["goldBudget", "int"], ["ticket", "string"], ["craft", "string"], ["rebirth", "string"], ["missing", "string[]"], ["contract", "string"]],
     "CharSummary": [["id", "int"], ["name", "string"], ["sprite", "int"], ["face", "int"], ["level", "int"],
       ["hp", "int"], ["atk", "int"], ["def", "int"], ["agi", "int"], ["charm", "int"], ["dp", "int"],
       ["attrs", "int[]"], ["logins", "int"], ["hometown", "int"]],

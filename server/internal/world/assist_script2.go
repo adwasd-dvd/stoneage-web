@@ -1,0 +1,209 @@
+package world
+
+import (
+	"fmt"
+	"slices"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/proto"
+)
+
+// Imported script programs that carry a contract open to the human assist
+// panel (#532): a program whose steps are walks, native exits, map waits and
+// the escape and fast-walk settings compiles to a native route that the
+// shared executor already runs; a composite compiles when its segments do.
+// Programs with NPC dialogue stay with residents for now.
+func (w *World) loadScript2AssistRoutes(programs []*activities.Script) {
+	byID := make(map[string]*activities.Script, len(programs))
+	for _, p := range programs {
+		byID[p.ID] = p
+	}
+	count := 0
+	for _, p := range programs {
+		if p.Contract == nil || p.Unavailable != "" {
+			continue
+		}
+		if _, reviewed := w.importedAssistRoutes[p.ID]; reviewed {
+			continue
+		}
+		route, err := w.compileScript2Route(p, byID)
+		if err != nil {
+			continue
+		}
+		w.importedAssistRoutes[p.ID] = residentTrainingDestination{name: p.Title, level: max(1, p.Requirements().CharLevel),
+			floor: route.Destination.Floor, anchor: aiWaypoint{x: route.Destination.At[0], y: route.Destination.At[1]},
+			script: route, program: p}
+		count++
+	}
+	if count > 0 {
+		w.log.Info("真人可用的导入脚本程序", "programs", count)
+	}
+}
+
+// script2Code expands a composite's segments in order. A segment's own end
+// returns to the composite, so only a final end remains.
+func script2Code(p *activities.Script, byID map[string]*activities.Script, depth int) ([][]string, error) {
+	if depth > 4 {
+		return nil, fmt.Errorf("组合层数过多")
+	}
+	var code [][]string
+	for _, line := range p.Code {
+		if len(line) == 0 {
+			continue
+		}
+		if line[0] != "run" {
+			code = append(code, line)
+			continue
+		}
+		child := byID[scriptArg(line, 1)]
+		if child == nil {
+			return nil, fmt.Errorf("缺少片段 %s", scriptArg(line, 1))
+		}
+		sub, err := script2Code(child, byID, depth+1)
+		if err != nil {
+			return nil, err
+		}
+		code = append(code, sub...)
+	}
+	if depth == 0 && p.Composite() {
+		for i := len(code) - 2; i >= 0; i-- {
+			if code[i][0] == "end" {
+				code = slices.Delete(code, i, i+1)
+			}
+		}
+	}
+	return code, nil
+}
+
+func (w *World) compileScript2Route(p *activities.Script, byID map[string]*activities.Script) (*activities.NativeRoute, error) {
+	code, err := script2Code(p, byID, 0)
+	if err != nil {
+		return nil, err
+	}
+	req := p.Requirements()
+	if req.At == nil {
+		return nil, fmt.Errorf("缺少起点")
+	}
+	route := &activities.NativeRoute{ID: p.ID, Title: p.Title, Purpose: p.Purpose, Level: max(1, req.CharLevel),
+		MinFreeBag: req.FreeBag}
+	floor, at := req.At.Floor, req.At.Anchor
+	ended := false
+	for i, line := range code {
+		if ended {
+			return nil, fmt.Errorf("结束后还有步骤")
+		}
+		switch line[0] {
+		case "label", "delay", "log":
+		case "set":
+			switch scriptArg(line, 1) {
+			case "自动逃跑":
+				if scriptArg(line, 2) != "0" {
+					route.WildBattles = activities.RouteEscapeWild
+				}
+			case "快速行走", "快速战斗", "走路步伐":
+			default:
+				return nil, fmt.Errorf("设置「%s」暂只供居民使用", scriptArg(line, 1))
+			}
+		case "waitmap":
+			if scriptNumber(scriptArg(line, 1)) != floor {
+				return nil, fmt.Errorf("地图确认和路线不一致")
+			}
+		case "walkpos", "chmap":
+			point, ok := scriptPoint(line[1:])
+			f := w.game.Floors[floor]
+			if !ok || f == nil || !f.In(point[0], point[1]) {
+				return nil, fmt.Errorf("地图 %d 坐标 %v 无法用于路线", floor, point)
+			}
+			step := activities.NativeRouteStep{Floor: floor, At: point, Action: activities.RouteWalk}
+			warp, isWarp := w.game.WarpAt(floor, point[0], point[1])
+			if !isWarp && (line[0] == "chmap" || !w.game.Tiles.Walkable(f, point[0], point[1])) {
+				return nil, fmt.Errorf("地图 %d 坐标 %v 不是可走格或固定出口", floor, point)
+			}
+			if isWarp {
+				next := i + 1
+				for next < len(code) && (code[next][0] == "delay" || code[next][0] == "label") {
+					next++
+				}
+				if warp.Free != "" || next == len(code) || code[next][0] != "waitmap" || scriptNumber(scriptArg(code[next], 1)) != warp.ToFloor {
+					return nil, fmt.Errorf("地图 %d 坐标 %v 缺少匹配的固定出口确认", floor, point)
+				}
+				step.Action, step.To = activities.RouteWarp, warp.ToFloor
+				floor, at = warp.ToFloor, activities.Point{warp.ToX, warp.ToY}
+			} else {
+				at = point
+			}
+			route.Steps = append(route.Steps, step)
+		case "end":
+			ended = true
+		default:
+			return nil, fmt.Errorf("含「%s」动作，暂只供居民使用", line[0])
+		}
+	}
+	if len(route.Steps) == 0 {
+		return nil, fmt.Errorf("路线没有步骤")
+	}
+	route.Destination = activities.RouteDestination{Floor: floor, At: at}
+	if !ended && w.game.Battle != nil {
+		// A program that stops at a spot without ending leaves the fighting
+		// to the helper: run it as training at that encounter area.
+		if area := w.game.Battle.AreaAt(floor, at[0], at[1]); area != nil && area.ProbMax > 0 {
+			route.Destination.Encounter = area.Index
+		}
+	}
+	return route, nil
+}
+
+// describeScript2Entry adds the contract check to a panel entry: what is
+// missing is listed before the player can start it.
+func (w *World) describeScript2Entry(e *entity, d residentTrainingDestination, entry *proto.AssistScript) {
+	p := d.program
+	entry.Category = p.Category
+	entry.Contract = "契约" + p.Contract.Status
+	missing := w.contractShortfalls(e, p.Requirements())
+	for _, s := range missing {
+		entry.Missing = append(entry.Missing, s.Detail)
+	}
+	if len(missing) > 0 && entry.Reason == "" {
+		entry.Reason = "缺少条件：" + describeShortfalls(missing)
+	}
+	if p.Composite() {
+		entry.Steps = append([]string{fmt.Sprintf("由 %d 个片段组成：%s", len(p.Segments), w.script2SegmentTitles(p))}, entry.Steps...)
+	}
+}
+
+func (w *World) script2SegmentTitles(p *activities.Script) string {
+	titles := ""
+	for i, id := range p.Segments {
+		if i > 0 {
+			titles += " → "
+		}
+		if seg := w.aiActorsScript(id); seg != nil {
+			titles += seg.Title
+		} else {
+			titles += id
+		}
+	}
+	return titles
+}
+
+func (w *World) aiActorsScript(id string) *activities.Script {
+	for _, p := range w.assistPrograms {
+		if p.ID == id {
+			return p
+		}
+	}
+	return nil
+}
+
+// script2StartBlock is the start-time contract check of the shared executor:
+// it refuses to start while something is missing and names all of it.
+func (w *World) script2StartBlock(e *entity, d residentTrainingDestination) (assistTaskReason, string) {
+	if d.program == nil {
+		return "", ""
+	}
+	missing := w.contractShortfalls(e, d.program.Requirements())
+	if len(missing) == 0 {
+		return "", ""
+	}
+	return missing[0].Reason, "缺少条件：" + describeShortfalls(missing)
+}

@@ -20,6 +20,10 @@ type playerAssistTraining struct {
 	next          time.Time
 	confirmTicket bool
 	boughtFeather bool
+	// What an imported program started with, to measure its contract.
+	entryAt    time.Time
+	entryGold  int
+	entryItems map[int]int
 }
 
 func playerTrainingID(d residentTrainingDestination) string {
@@ -92,6 +96,9 @@ func (w *World) playerTrainingEntry(e *entity, d residentTrainingDestination) pr
 				entry.GoldBudget = offer.good.price
 			}
 		}
+	}
+	if d.program != nil {
+		w.describeScript2Entry(e, d, &entry)
 	}
 	if d.craft != nil {
 		entry.GoldBudget, _ = w.playerCraftQuote(e, d)

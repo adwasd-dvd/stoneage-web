@@ -17,8 +17,8 @@ func TestPilotLibraryMatchesServerData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(programs) == 0 || len(programs) > 30 {
-		t.Fatalf("pilot has %d programs", len(programs))
+	if pilots := countPilots(programs); pilots == 0 || pilots > 30 {
+		t.Fatalf("pilot has %d programs", pilots)
 	}
 	base, pack := os.Getenv("STONEAGE_TEST_DATA"), os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
 	if base == "" || pack == "" {
@@ -33,6 +33,9 @@ func TestPilotLibraryMatchesServerData(t *testing.T) {
 	}
 	w := newWorld(g)
 	for _, script := range programs {
+		if script.Composite() {
+			continue // its segments are checked one by one
+		}
 		p := &program{lines: script.SourceLines}
 		for _, step := range script.Code {
 			p.steps = append(p.steps, append([]string{}, step...))
@@ -45,4 +48,15 @@ func TestPilotLibraryMatchesServerData(t *testing.T) {
 			t.Errorf("%s: entry floor %d or empty route", script.ID, script.Floor)
 		}
 	}
+}
+
+// countPilots counts the imported programs, not the segments cut out of them.
+func countPilots(programs []*activities.Script) int {
+	n := 0
+	for _, p := range programs {
+		if p.Category != activities.SegmentCategory {
+			n++
+		}
+	}
+	return n
 }
