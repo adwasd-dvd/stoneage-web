@@ -160,7 +160,7 @@ func (w *World) actorObservation(e *entity) actorObservation {
 		o.Defeats, o.Returning = r.defeats, r.returning
 		o.CashReserve, o.Debt = w.residentCashReserve(e), r.credit.Principal
 		o.Spendable = max(0, o.Gold-o.CashReserve-o.Debt)
-		career := playerResidentCareer(e)
+		career := w.residentCareer(e)
 		o.Career = &career
 		state := w.residentDecisionState(e)
 		o.ResidentState, o.ScoredOptions = &state, r.intent.Ranking
