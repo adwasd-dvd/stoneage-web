@@ -563,7 +563,10 @@ export class FieldAssist {
 
   reportTask(message) {
     if (message.state === "running" || message.state === "paused") {
-      this.serverTask = message;
+      // A recoverable pause names the condition that lets it continue by itself.
+      this.serverTask = message.state === "paused" && message.resume
+        ? { ...message, detail: `${message.detail} · ${message.resume}` }
+        : message;
     } else {
       this.serverTask = null;
       this.show(message.title ? `${message.title} · ${message.detail}` : message.detail);

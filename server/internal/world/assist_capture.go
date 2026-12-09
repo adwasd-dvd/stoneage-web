@@ -185,7 +185,8 @@ func (w *World) stepPlayerAssistCapture(e *entity, task *playerAssistTask) {
 	}
 	if hp, _ := w.maxHPMP(e); e.char.HP >= 0 && e.char.HP*2 < hp {
 		if !w.tickAssistRecovery(e) {
-			w.pausePlayerAssistTask(e, "体力不足，请恢复后继续抓宠")
+			w.pausePlayerAssistUntil(e, assistReasonPlayerHP, "体力不足，请恢复后继续抓宠",
+				assistResumeCondition{charHP: e.assistResumePercent(50)})
 		}
 		return
 	}

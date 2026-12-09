@@ -760,11 +760,13 @@ type AssistCatalog struct {
 func (*AssistCatalog) MsgType() string { return "AssistCatalog" }
 
 type AssistTaskStatus struct {
-	ID     string `json:"id,omitempty"`
-	Title  string `json:"title,omitempty"`
-	State  string `json:"state,omitempty"`
-	Detail string `json:"detail,omitempty"`
-	Ticket string `json:"ticket,omitempty"`
+	ID        string `json:"id,omitempty"`
+	Title     string `json:"title,omitempty"`
+	State     string `json:"state,omitempty"`
+	Detail    string `json:"detail,omitempty"`
+	Ticket    string `json:"ticket,omitempty"`
+	PauseKind string `json:"pauseKind,omitempty"`
+	Resume    string `json:"resume,omitempty"`
 }
 
 func (*AssistTaskStatus) MsgType() string { return "AssistTaskStatus" }

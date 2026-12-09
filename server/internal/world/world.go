@@ -575,7 +575,7 @@ func (w *World) Move(charID, x, y, dir int) {
 		if e == nil {
 			return
 		}
-		w.pausePlayerAssistTask(e, "已由玩家接管移动")
+		w.pausePlayerAssist(e, assistPause{kind: assistReasonUser, reason: "已由玩家接管移动"})
 		w.movePlayer(e, x, y, dir)
 	})
 }

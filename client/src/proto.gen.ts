@@ -90,7 +90,7 @@ export type C2S = C2SAssistConfig | C2SAssistCatalogReq | C2SAssistPartyRecruit 
 export type C2SType = C2S["t"];
 
 export interface S2CAssistCatalog { t: "AssistCatalog"; scripts: AssistScript[]; }
-export interface S2CAssistTaskStatus { t: "AssistTaskStatus"; id: string; title: string; state: string; detail: string; ticket: string; }
+export interface S2CAssistTaskStatus { t: "AssistTaskStatus"; id: string; title: string; state: string; detail: string; ticket: string; pauseKind: string; resume: string; }
 export interface S2CAssistHuntState { t: "AssistHuntState"; reason: string; }
 export interface S2CAssistEncounterRecovery { t: "AssistEncounterRecovery"; paused: boolean; reason: string; }
 export interface S2CAssistPartyRecruitStatus { t: "AssistPartyRecruitStatus"; state: string; purpose: string; requested: number; coming: number; joined: number; detail: string; aidResidentId: number; }
@@ -186,7 +186,7 @@ const SCHEMA: Record<string, [string, string][]> = {
   AddressEntry: [["slot","i"],["used","b"],["name","s"],["level","i"],["dp","i"],["online","i"],["face","i"],["trans","i"]],
   PetResult: [["slot","i"],["name","s"],["exp","i"],["levelUp","i"],["level","i"]],
   AssistCatalog: [["scripts","A:AssistScript"]],
-  AssistTaskStatus: [["id","s"],["title","s"],["state","s"],["detail","s"],["ticket","s"]],
+  AssistTaskStatus: [["id","s"],["title","s"],["state","s"],["detail","s"],["ticket","s"],["pauseKind","s"],["resume","s"]],
   AssistHuntState: [["reason","s"]],
   AssistEncounterRecovery: [["paused","b"],["reason","s"]],
   AssistPartyRecruitStatus: [["state","s"],["purpose","s"],["requested","i"],["coming","i"],["joined","i"],["detail","s"],["aidResidentId","i"]],
