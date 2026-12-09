@@ -8,6 +8,7 @@ import importlib.util
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import math
 from pathlib import Path
 import re
 import sqlite3
@@ -840,10 +841,14 @@ BBS_PAGE = 60
 
 
 def bbs_number(value, digits=0):
-    try:
-        return f"{float(value):,.{digits}f}"
-    except (TypeError, ValueError):
+    """Format a stored number; huge, infinite or invalid values show as 0."""
+    if isinstance(value, bool):
         return "0"
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return "0"
+    return f"{number:,.{digits}f}" if math.isfinite(number) and abs(number) < 1e15 else "0"
 
 
 def bbs_int(value):
@@ -924,8 +929,8 @@ def resident_forum(path, now=None):
                 post = json.loads(raw)
                 if isinstance(post, dict) and post.get("board") in posts and bbs_int(post.get("id")) > 0:
                     posts[post["board"]].append(bbs_view(post, now))
-            except (ValueError, TypeError, KeyError, AttributeError):
-                continue  # a malformed post is skipped, not fatal
+            except Exception:  # noqa: BLE001 - any malformed post is skipped, not fatal
+                continue
     boards, totals = [], {"posts": 0, "adopted": 0, "good": 0, "poor": 0, "fail": 0}
     for board, name, note in BBS_BOARDS:
         views = sorted(posts[board], key=lambda view: (view["created"], view["id"]), reverse=True)

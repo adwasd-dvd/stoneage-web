@@ -408,6 +408,38 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(normal["adoptions"][1]["at"], 0)
         self.assertEqual(train["count"], 4)
 
+    def test_resident_forum_survives_huge_and_non_finite_numbers(self):
+        now = 1_800_000_000
+        good = {"id": 2, "line": 1, "board": "train", "authorName": "甲", "created": now - 60,
+                "training": {"floorName": "渔村外", "x": 1, "y": 2, "levelMin": 9, "levelMax": 9, "party": 1,
+                             "xpPerMinute": 50, "minutes": 4, "battles": 8}}
+        huge = "1" + "0" * 400
+        raw = [
+            '{"id": 3, "board": "train", "created": 1, "training": {"xpPerMinute": %s, "minutes": %s}}' % (huge, huge),
+            '{"id": 4, "board": "train", "created": 1, "training": {"xpPerMinute": 1e999, "party": %s},'
+            ' "adoptions": [{"at": %s, "xpPerMinute": -1e999, "level": 9}]}' % (huge, huge),
+            '{"id": 5, "board": "train", "created": NaN, "adopted": Infinity,'
+            ' "training": {"xpPerMinute": NaN, "battles": Infinity}}',
+        ]
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / ".local").mkdir()
+            with closing(sqlite3.connect(root / ".local" / "saserver-ai.db")) as db, db:
+                db.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
+                db.execute("INSERT INTO kv VALUES (?, ?)", ("bbs:post:1:train:002", json.dumps(good, ensure_ascii=False)))
+                for i, value in enumerate(raw):
+                    db.execute("INSERT INTO kv VALUES (?, ?)", (f"bbs:post:1:train:9{i}", value))
+            with patch.object(dashboard, "REPO", root):
+                headers, body = self.request("/api/bbs")
+        self.assertIn(b"200 OK", headers)
+        for token in (b"NaN", b"Infinity"):
+            self.assertNotIn(token, body)
+        train = json.loads(body)["boards"][0]
+        normal = next(post for post in train["posts"] if post["id"] == 2)
+        self.assertEqual(normal["facts"][0], "每分钟约 50 经验")
+        self.assertEqual(dashboard.bbs_number(int(huge)), "0")
+        self.assertEqual(dashboard.bbs_number(float("nan")), "0")
+
     def test_resident_forum_without_database_is_empty(self):
         with TemporaryDirectory() as directory:
             forum = dashboard.resident_forum(Path(directory) / "missing.db", 100)
