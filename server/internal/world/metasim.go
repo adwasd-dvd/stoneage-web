@@ -258,7 +258,8 @@ func (m *MetaSimMember) Experience(win int) MetaSimXP {
 
 // EncounterSteps is the expected number of steps between wild battles in an
 // area under rollEncounter: the encounter value starts at the area minimum
-// after a battle and rises by one per quiet step up to the maximum.
+// after a battle and rises by one per quiet step up to the maximum. Zero
+// means the area never starts a battle under these rules.
 func (s *MetaSim) EncounterSteps(area *data.EncountArea) float64 {
 	if area == nil || area.ProbMax <= 0 || s.w.Rules.EncounterRate <= 0 {
 		return 0

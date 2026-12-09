@@ -5,6 +5,17 @@
 // policy and fixed seeds. It never starts a server or opens a database.
 //
 //	metasim -plan plan.json -config ../config.yaml -exprate 3 -out results.csv
+//
+// testdata/example-plan.json is a public plan (wild Lv1 pets and shop gear
+// at Lv30 and Lv60) that reviewers can rerun from the repository root:
+//
+//	go run ./server/tools/metasim -plan server/tools/metasim/testdata/example-plan.json \
+//	    -config config.yaml -exprate 3 -out example.csv
+//
+// with STONEAGE_TEST_DATA and STONEAGE_FISHING_AREA_TEST_DATA set. Against
+// the v0.2.3 gamedata and docs/ok-gmsv-data the output's SHA-256 is
+// 22f1447fffd85a9f9d382c1ce9de0489894ec26df84049a19a7d438ac1940659; for
+// example Lv30-wild-AGI wins 100% at abu6 with about 153,919 XP per hour.
 package main
 
 import (
@@ -283,6 +294,9 @@ func runPlan(game *data.Game, rules world.Rules, plan *Plan, only string, worker
 	probe := newSim(game, rules, plan.MaxRounds)
 	opps := map[string]*Opp{}
 	for _, o := range plan.Opponents {
+		if _, dup := opps[o.ID]; dup {
+			return fmt.Errorf("opponent id %s is defined twice", o.ID)
+		}
 		r, err := probe.resolve(o)
 		if err != nil {
 			return err
@@ -291,7 +305,12 @@ func runPlan(game *data.Game, rules world.Rules, plan *Plan, only string, worker
 	}
 	var pairs []pair
 	var errs []error
+	builds := map[string]bool{}
 	for _, b := range plan.Builds {
+		if builds[b.ID] {
+			return fmt.Errorf("build id %s is defined twice", b.ID)
+		}
+		builds[b.ID] = true
 		if only != "" && b.Band != only {
 			continue
 		}

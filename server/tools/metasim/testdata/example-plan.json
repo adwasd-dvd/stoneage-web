@@ -1,0 +1,643 @@
+{
+ "seed": 577,
+ "runs": 200,
+ "pilot": 30,
+ "max_rounds": 60,
+ "bands": [
+  {
+   "name": "Lv30",
+   "level": 30
+  },
+  {
+   "name": "Lv60",
+   "level": 60
+  }
+ ],
+ "builds": [
+  {
+   "id": "Lv30-wild-STR",
+   "band": "Lv30",
+   "stats": "STR",
+   "element": [
+    10,
+    0,
+    0,
+    0
+   ],
+   "equip": [
+    250,
+    850,
+    1050,
+    20541,
+    1254
+   ],
+   "pet": {
+    "enemy": 2248,
+    "name": "史卡皮顿",
+    "grade": "wild"
+   },
+   "mount": {
+    "enemy": 1682,
+    "name": "卡卡金宝",
+    "grade": "wild"
+   },
+   "loadout": "野生最优",
+   "heal": {
+    "item": 1501,
+    "self": 0.4,
+    "pet": 0.3,
+    "max_per_run": 20
+   },
+   "source": "public example: wild Lv1 captures and shop gear only",
+   "cost": 90750
+  },
+  {
+   "id": "Lv30-wild-VIT",
+   "band": "Lv30",
+   "stats": "VIT",
+   "element": [
+    10,
+    0,
+    0,
+    0
+   ],
+   "equip": [
+    250,
+    850,
+    1050,
+    20541,
+    1254
+   ],
+   "pet": {
+    "enemy": 2248,
+    "name": "史卡皮顿",
+    "grade": "wild"
+   },
+   "mount": {
+    "enemy": 1682,
+    "name": "卡卡金宝",
+    "grade": "wild"
+   },
+   "loadout": "野生最优",
+   "heal": {
+    "item": 1501,
+    "self": 0.4,
+    "pet": 0.3,
+    "max_per_run": 20
+   },
+   "source": "public example: wild Lv1 captures and shop gear only",
+   "cost": 90750
+  },
+  {
+   "id": "Lv30-wild-AGI",
+   "band": "Lv30",
+   "stats": "AGI",
+   "element": [
+    10,
+    0,
+    0,
+    0
+   ],
+   "equip": [
+    250,
+    850,
+    1050,
+    20541,
+    1254
+   ],
+   "pet": {
+    "enemy": 2248,
+    "name": "史卡皮顿",
+    "grade": "wild"
+   },
+   "mount": {
+    "enemy": 1682,
+    "name": "卡卡金宝",
+    "grade": "wild"
+   },
+   "loadout": "野生最优",
+   "heal": {
+    "item": 1501,
+    "self": 0.4,
+    "pet": 0.3,
+    "max_per_run": 20
+   },
+   "source": "public example: wild Lv1 captures and shop gear only",
+   "cost": 90750
+  },
+  {
+   "id": "Lv30-wild-BAL",
+   "band": "Lv30",
+   "stats": "BAL",
+   "element": [
+    10,
+    0,
+    0,
+    0
+   ],
+   "equip": [
+    250,
+    850,
+    1050,
+    20541,
+    1254
+   ],
+   "pet": {
+    "enemy": 2248,
+    "name": "史卡皮顿",
+    "grade": "wild"
+   },
+   "mount": {
+    "enemy": 1682,
+    "name": "卡卡金宝",
+    "grade": "wild"
+   },
+   "loadout": "野生最优",
+   "heal": {
+    "item": 1501,
+    "self": 0.4,
+    "pet": 0.3,
+    "max_per_run": 20
+   },
+   "source": "public example: wild Lv1 captures and shop gear only",
+   "cost": 90750
+  },
+  {
+   "id": "Lv30-nomount-STR",
+   "band": "Lv30",
+   "stats": "STR",
+   "element": [
+    10,
+    0,
+    0,
+    0
+   ],
+   "equip": [
+    250,
+    850,
+    1050,
+    20541,
+    1254
+   ],
+   "pet": {
+    "enemy": 2248,
+    "name": "史卡皮顿",
+    "grade": "wild"
+   },
+   "mount": null,
+   "loadout": "不骑宠",
+   "heal": {
+    "item": 1501,
+    "self": 0.4,
+    "pet": 0.3,
+    "max_per_run": 20
+   },
+   "source": "public example: wild Lv1 captures and shop gear only",
+   "cost": 90750
+  },
+  {
+   "id": "Lv30-nomount-VIT",
+   "band": "Lv30",
+   "stats": "VIT",
+   "element": [
+    10,
+    0,
+    0,
+    0
+   ],
+   "equip": [
+    250,
+    850,
+    1050,
+    20541,
+    1254
+   ],
+   "pet": {
+    "enemy": 2248,
+    "name": "史卡皮顿",
+    "grade": "wild"
+   },
+   "mount": null,
+   "loadout": "不骑宠",
+   "heal": {
+    "item": 1501,
+    "self": 0.4,
+    "pet": 0.3,
+    "max_per_run": 20
+   },
+   "source": "public example: wild Lv1 captures and shop gear only",
+   "cost": 90750
+  },
+  {
+   "id": "Lv30-nomount-AGI",
+   "band": "Lv30",
+   "stats": "AGI",
+   "element": [
+    10,
+    0,
+    0,
+    0
+   ],
+   "equip": [
+    250,
+    850,
+    1050,
+    20541,
+    1254
+   ],
+   "pet": {
+    "enemy": 2248,
+    "name": "史卡皮顿",
+    "grade": "wild"
+   },
+   "mount": null,
+   "loadout": "不骑宠",
+   "heal": {
+    "item": 1501,
+    "self": 0.4,
+    "pet": 0.3,
+    "max_per_run": 20
+   },
+   "source": "public example: wild Lv1 captures and shop gear only",
+   "cost": 90750
+  },
+  {
+   "id": "Lv30-nomount-BAL",
+   "band": "Lv30",
+   "stats": "BAL",
+   "element": [
+    10,
+    0,
+    0,
+    0
+   ],
+   "equip": [
+    250,
+    850,
+    1050,
+    20541,
+    1254
+   ],
+   "pet": {
+    "enemy": 2248,
+    "name": "史卡皮顿",
+    "grade": "wild"
+   },
+   "mount": null,
+   "loadout": "不骑宠",
+   "heal": {
+    "item": 1501,
+    "self": 0.4,
+    "pet": 0.3,
+    "max_per_run": 20
+   },
+   "source": "public example: wild Lv1 captures and shop gear only",
+   "cost": 90750
+  },
+  {
+   "id": "Lv60-wild-STR",
+   "band": "Lv60",
+   "stats": "STR",
+   "element": [
+    10,
+    0,
+    0,
+    0
+   ],
+   "equip": [
+    20423,
+    890,
+    20153,
+    20541,
+    1254
+   ],
+   "pet": {
+    "enemy": 2248,
+    "name": "史卡皮顿",
+    "grade": "wild"
+   },
+   "mount": {
+    "enemy": 1682,
+    "name": "卡卡金宝",
+    "grade": "wild"
+   },
+   "loadout": "野生最优",
+   "heal": {
+    "item": 1502,
+    "self": 0.4,
+    "pet": 0.3,
+    "max_per_run": 20
+   },
+   "source": "public example: wild Lv1 captures and shop gear only",
+   "cost": 266800
+  },
+  {
+   "id": "Lv60-wild-VIT",
+   "band": "Lv60",
+   "stats": "VIT",
+   "element": [
+    10,
+    0,
+    0,
+    0
+   ],
+   "equip": [
+    20423,
+    890,
+    20153,
+    20541,
+    1254
+   ],
+   "pet": {
+    "enemy": 2248,
+    "name": "史卡皮顿",
+    "grade": "wild"
+   },
+   "mount": {
+    "enemy": 1682,
+    "name": "卡卡金宝",
+    "grade": "wild"
+   },
+   "loadout": "野生最优",
+   "heal": {
+    "item": 1502,
+    "self": 0.4,
+    "pet": 0.3,
+    "max_per_run": 20
+   },
+   "source": "public example: wild Lv1 captures and shop gear only",
+   "cost": 266800
+  },
+  {
+   "id": "Lv60-wild-AGI",
+   "band": "Lv60",
+   "stats": "AGI",
+   "element": [
+    10,
+    0,
+    0,
+    0
+   ],
+   "equip": [
+    20423,
+    890,
+    20153,
+    20541,
+    1254
+   ],
+   "pet": {
+    "enemy": 2248,
+    "name": "史卡皮顿",
+    "grade": "wild"
+   },
+   "mount": {
+    "enemy": 1682,
+    "name": "卡卡金宝",
+    "grade": "wild"
+   },
+   "loadout": "野生最优",
+   "heal": {
+    "item": 1502,
+    "self": 0.4,
+    "pet": 0.3,
+    "max_per_run": 20
+   },
+   "source": "public example: wild Lv1 captures and shop gear only",
+   "cost": 266800
+  },
+  {
+   "id": "Lv60-wild-BAL",
+   "band": "Lv60",
+   "stats": "BAL",
+   "element": [
+    10,
+    0,
+    0,
+    0
+   ],
+   "equip": [
+    20423,
+    890,
+    20153,
+    20541,
+    1254
+   ],
+   "pet": {
+    "enemy": 2248,
+    "name": "史卡皮顿",
+    "grade": "wild"
+   },
+   "mount": {
+    "enemy": 1682,
+    "name": "卡卡金宝",
+    "grade": "wild"
+   },
+   "loadout": "野生最优",
+   "heal": {
+    "item": 1502,
+    "self": 0.4,
+    "pet": 0.3,
+    "max_per_run": 20
+   },
+   "source": "public example: wild Lv1 captures and shop gear only",
+   "cost": 266800
+  },
+  {
+   "id": "Lv60-nomount-STR",
+   "band": "Lv60",
+   "stats": "STR",
+   "element": [
+    10,
+    0,
+    0,
+    0
+   ],
+   "equip": [
+    20423,
+    890,
+    20153,
+    20541,
+    1254
+   ],
+   "pet": {
+    "enemy": 2248,
+    "name": "史卡皮顿",
+    "grade": "wild"
+   },
+   "mount": null,
+   "loadout": "不骑宠",
+   "heal": {
+    "item": 1502,
+    "self": 0.4,
+    "pet": 0.3,
+    "max_per_run": 20
+   },
+   "source": "public example: wild Lv1 captures and shop gear only",
+   "cost": 266800
+  },
+  {
+   "id": "Lv60-nomount-VIT",
+   "band": "Lv60",
+   "stats": "VIT",
+   "element": [
+    10,
+    0,
+    0,
+    0
+   ],
+   "equip": [
+    20423,
+    890,
+    20153,
+    20541,
+    1254
+   ],
+   "pet": {
+    "enemy": 2248,
+    "name": "史卡皮顿",
+    "grade": "wild"
+   },
+   "mount": null,
+   "loadout": "不骑宠",
+   "heal": {
+    "item": 1502,
+    "self": 0.4,
+    "pet": 0.3,
+    "max_per_run": 20
+   },
+   "source": "public example: wild Lv1 captures and shop gear only",
+   "cost": 266800
+  },
+  {
+   "id": "Lv60-nomount-AGI",
+   "band": "Lv60",
+   "stats": "AGI",
+   "element": [
+    10,
+    0,
+    0,
+    0
+   ],
+   "equip": [
+    20423,
+    890,
+    20153,
+    20541,
+    1254
+   ],
+   "pet": {
+    "enemy": 2248,
+    "name": "史卡皮顿",
+    "grade": "wild"
+   },
+   "mount": null,
+   "loadout": "不骑宠",
+   "heal": {
+    "item": 1502,
+    "self": 0.4,
+    "pet": 0.3,
+    "max_per_run": 20
+   },
+   "source": "public example: wild Lv1 captures and shop gear only",
+   "cost": 266800
+  },
+  {
+   "id": "Lv60-nomount-BAL",
+   "band": "Lv60",
+   "stats": "BAL",
+   "element": [
+    10,
+    0,
+    0,
+    0
+   ],
+   "equip": [
+    20423,
+    890,
+    20153,
+    20541,
+    1254
+   ],
+   "pet": {
+    "enemy": 2248,
+    "name": "史卡皮顿",
+    "grade": "wild"
+   },
+   "mount": null,
+   "loadout": "不骑宠",
+   "heal": {
+    "item": 1502,
+    "self": 0.4,
+    "pet": 0.3,
+    "max_per_run": 20
+   },
+   "source": "public example: wild Lv1 captures and shop gear only",
+   "cost": 266800
+  }
+ ],
+ "opponents": [
+  {
+   "id": "abu6",
+   "name": "阿布洞窟六楼",
+   "bands": [
+    "Lv30"
+   ],
+   "kind": "area",
+   "area": 78
+  },
+  {
+   "id": "kinui",
+   "name": "奇努伊海底通路",
+   "bands": [
+    "Lv30"
+   ],
+   "kind": "area",
+   "area": 337
+  },
+  {
+   "id": "dana",
+   "name": "达那外野",
+   "bands": [
+    "Lv60"
+   ],
+   "kind": "area",
+   "area": 478
+  },
+  {
+   "id": "galuka",
+   "name": "加鲁卡泪之海中层",
+   "bands": [
+    "Lv60"
+   ],
+   "kind": "area",
+   "area": 1025
+  },
+  {
+   "id": "nusu1",
+   "name": "怪力的小阵（Lv38）",
+   "bands": [
+    "Lv30"
+   ],
+   "kind": "npc",
+   "file": "100/sb_nusu1.arg"
+  },
+  {
+   "id": "go",
+   "name": "悟以见梦德（悟/唐，Lv61）",
+   "bands": [
+    "Lv60"
+   ],
+   "kind": "npc",
+   "file": "100/sb_go.arg"
+  },
+  {
+   "id": "brud",
+   "name": "五兄弟·布鲁德（Lv68）",
+   "bands": [
+    "Lv60"
+   ],
+   "kind": "npc",
+   "file": "300/sb_5b5.arg"
+  }
+ ]
+}

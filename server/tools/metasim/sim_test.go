@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"reflect"
 	"sync"
@@ -119,5 +120,38 @@ func TestStatPointsSpendEveryPoint(t *testing.T) {
 	}
 	if _, err := statPoints("MAGIC", 30, 3); err == nil {
 		t.Fatal("unknown direction accepted")
+	}
+}
+
+// An area nobody can meet must not report experience (Codex review on #579).
+func TestNoEncounterAreaIsRejected(t *testing.T) {
+	g := loadTestGame(t)
+	rules := world.DefaultRules()
+	rules.EncounterRate = 0
+	plan := testPlan(t, g)
+	if _, err := newSim(g, rules, plan.MaxRounds).resolve(plan.Opponents[0]); err == nil {
+		t.Fatal("an area at encounterRate 0 was accepted")
+	}
+	var out bytes.Buffer
+	if err := runPlan(g, rules, plan, "", 1, &out); err == nil || out.Len() != 0 {
+		t.Fatalf("runPlan wrote results for an unreachable area: %v", err)
+	}
+	if _, err := newSim(g, rules, plan.MaxRounds).resolve(plan.Opponents[1]); err != nil {
+		t.Fatalf("battle NPCs do not depend on the encounter rate: %v", err)
+	}
+}
+
+func TestDuplicateIDsAreRejected(t *testing.T) {
+	g := loadTestGame(t)
+	rules := world.DefaultRules()
+	plan := testPlan(t, g)
+	plan.Opponents = append(plan.Opponents, Opponent{ID: "abu6", Bands: []string{"Lv30"}, Kind: "npc", File: "100/sb_nusu2.arg"})
+	if err := runPlan(g, rules, plan, "", 1, io.Discard); err == nil {
+		t.Fatal("a duplicate opponent id was accepted")
+	}
+	plan = testPlan(t, g)
+	plan.Builds = append(plan.Builds, plan.Builds[0])
+	if err := runPlan(g, rules, plan, "", 1, io.Discard); err == nil {
+		t.Fatal("a duplicate build id was accepted")
 	}
 }

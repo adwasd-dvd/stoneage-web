@@ -74,7 +74,12 @@ func (s *Sim) resolve(o Opponent) (*Opp, error) {
 		if out.area == nil {
 			return nil, fmt.Errorf("opponent %s: no encounter area %d", o.ID, o.Area)
 		}
-		out.walk = s.ms.EncounterSteps(out.area) * s.ms.StepSeconds()
+		steps := s.ms.EncounterSteps(out.area)
+		if steps <= 0 {
+			// encounterRate 0 or an area whose encounter cap is 0: nobody meets these enemies.
+			return nil, fmt.Errorf("opponent %s: area %d has no encounters under these rules", o.ID, o.Area)
+		}
+		out.walk = steps * s.ms.StepSeconds()
 	case "npc":
 		floors := make([]int, 0, len(s.game.NPCs))
 		for f := range s.game.NPCs {
