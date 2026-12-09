@@ -64,6 +64,11 @@ func TestAssistRecoverablePauseResumesWhenConditionHolds(t *testing.T) {
 		if pause, _ := e.assistPauseState(); e.assistTask.state != "paused" || pause.kind != assistReasonConfirmation {
 			t.Errorf("a confirmation pause must not auto-resume: state=%q kind=%q", e.assistTask.state, pause.kind)
 		}
+		// A player pause or takeover leaves a confirmation pause and its reason alone.
+		w.pausePlayerAssist(e, assistPause{kind: assistReasonUser, reason: "已暂停"})
+		if pause, _ := e.assistPauseState(); pause.kind != assistReasonConfirmation || e.assistTask.detail != "请确认使用羽毛" || e.assistTask.ticket == "" {
+			t.Errorf("a player pause must not replace a confirmation: kind=%q detail=%q", pause.kind, e.assistTask.detail)
+		}
 		w.resumePlayerAssistTask(e, e.assistTask, "继续")
 
 		// A busy pause clears when the interaction ends.
