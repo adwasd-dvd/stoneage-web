@@ -9,6 +9,7 @@ import (
 
 type residentDecisionState struct {
 	Total                                    float64 `json:"total"`
+	Spent                                    float64 `json:"spent,omitempty"`
 	Training                                 float64 `json:"training"`
 	Aid, Trade, Milestones                   int
 	Level, Rebirth                           int
@@ -64,14 +65,15 @@ func (w *World) residentDecisionState(e *entity) residentDecisionState {
 	for _, points := range r.milestones {
 		s.Milestones += points
 	}
-	s.Total = s.Training + float64(s.Aid+s.Trade+s.Milestones)
+	s.Spent = r.ledger.Spent
+	s.Total = s.Training + float64(s.Aid+s.Trade+s.Milestones) - s.Spent
 	if !s.ProbationDue.IsZero() {
 		s.ReviewShortfall = max(0, w.residentCashShortfall(e))
 		if s.CashObservation && s.ReviewShortfall > 0 && s.Total <= residentCriticalPoints {
 			s.CriticalReviewsLeft = max(1, residentCriticalReviews-r.livelihood.StalledReviews)
 		}
 		if baseline := r.livelihood.ReviewPoints; baseline != nil {
-			change := s.Total - *baseline
+			change := s.Total + s.Spent - *baseline
 			s.ReviewPoints = &change
 		}
 	}
@@ -189,8 +191,8 @@ func (s residentDecisionState) factors(goal, quest string) []residentScoreFactor
 	case "quest", "pet", "craft", "script":
 		earned, share = float64(s.Milestones), .24
 	}
-	if share != 0 && s.Total >= 10 {
-		add("累计积分进度", min(.65, max(-.35, 1.8*(share-earned/s.Total))))
+	if gross := s.Total + s.Spent; share != 0 && gross >= 10 {
+		add("累计积分进度", min(.65, max(-.35, 1.8*(share-earned/gross))))
 	}
 	if s.Total < 0 {
 		switch goal {

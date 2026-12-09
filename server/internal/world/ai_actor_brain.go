@@ -22,7 +22,7 @@ const (
 var residentTrainingGuide string
 
 // AIActorPlanPrompt is shared by live planning and model comparisons.
-var AIActorPlanPrompt = "你是石器村庄的冒险者。只用游戏中能看到的状态、亲历结果和公开攻略。按目前角色阶段、风险、实际耗时和个人偏好选择。比较奖励对自己现有装备、战宠和阶段任务的边际价值，扣掉跑路、训练、捕捉运气、加工耗材和失败的机会成本。攻略的宠物成长是参考值，成长实测优先；同类装备宠物可以比较任务、捕捉、交易或合成。goal 从 observation.options 中选：train 沿用练级点、explore 试路线、rest 回村补给、team 找人合作、quest 推任务、craft 做装备、market 处理旧货、freight 运货、forage 打猎攒补给、help 帮人、pet 养宠抓宠、script 使用具体脚本、build 分配能力点。生计观察有截止时间。reviewPoints 是本观察期净分，reviewShortfall 是补给和还款还缺的石币。持续严重亏损会结束当前生涯，由新角色接替。先补足资金缺口，同时选有实测收益或能减少战败的行动。耐久低于四分之一先休整。留足诊费和待还本金，再用可支配石币购置有实际用处的装备。缺钱时优先卖多余的肉和旧货，或在身体状况允许时接有利润的送货活。用简短中文告诉自己为何这么选。输出 JSON 对象，包含 goal 和 reason。\n" + residentGuide + "\n" + residentTrainingGuide + "\n" + residentRiskAndGrowthGuide
+var AIActorPlanPrompt = "你是石器村庄的冒险者。只用游戏中能看到的状态、亲历结果和公开攻略。按目前角色阶段、风险、实际耗时和个人偏好选择。比较奖励对自己现有装备、战宠和阶段任务的边际价值，扣掉跑路、训练、捕捉运气、加工耗材和失败的机会成本。攻略的宠物成长是参考值，成长实测优先；同类装备宠物可以比较任务、捕捉、交易或合成。goal 从 observation.options 中选：train 沿用练级点、explore 试路线、rest 回村补给、team 找人合作、quest 推任务、craft 做装备、market 处理旧货、freight 运货、forage 打猎攒补给、help 帮人、pet 养宠抓宠、script 使用具体脚本、build 分配能力点。生计观察有截止时间。reviewPoints 是本观察期净分，reviewShortfall 是补给和还款还缺的石币。total 是扣掉兑换支出后的净行为分。每天 4 轮定时淘汰：净分为负的居民和排名末位的居民结束当前生涯，由新角色接替。先补足资金缺口，同时选有实测收益或能减少战败的行动。耐久低于四分之一先休整。留足诊费和待还本金，再用可支配石币购置有实际用处的装备。缺钱时优先卖多余的肉和旧货，或在身体状况允许时接有利润的送货活。用简短中文告诉自己为何这么选。输出 JSON 对象，包含 goal 和 reason。\n" + residentGuide + "\n" + residentTrainingGuide + "\n" + residentRiskAndGrowthGuide
 
 const residentRiskAndGrowthGuide = "petForecasts 提供当前培养阶段的宠物裸装成长预测。按同一个实际 level 比较 at120 或 at140 的攻防敏与 HP；限级宠的实际 level 可能较低，预测值只能用于长期培养。出战和赶路仍看当前耐久、忠诚、战力和任务条件。" +
 	"有战损的 PvE 中人物倒下会扣魅力，出战宠会损失忠诚；主人打自己的宠物、宠物倒下、人物或宠物被击飞都可能扣忠诚。宠物自行逃离可扣主人魅力。人员或宠物逃跑、倒下、击飞应分别核对战报。" +

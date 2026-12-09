@@ -56,6 +56,14 @@ func TestTransmigrationFirst(t *testing.T) {
 		}
 		p.setEventNow(70)
 		w.addPet(p, guardian)
+		// 第 1 转也收走身上全部魔界之门的碎片，仓库里的不动（npc/npc_transmigration.c:844-858，#83）
+		shard := w.game.Items[transShard]
+		if shard == nil {
+			t.Fatalf("没有道具 %d", transShard)
+		}
+		p.inv[data.EquipSlots+2] = w.newItem(shard)
+		p.inv[data.EquipSlots+5] = w.newItem(shard)
+		p.char.Pool = poolString([]*Item{w.newItem(shard)})
 	})
 	cl.take()
 
@@ -95,6 +103,12 @@ func TestTransmigrationFirst(t *testing.T) {
 		}
 		if len(temps) != 1 || temps[0] != w.game.Battle.Enemies[1377].TempNo {
 			t.Errorf("应交出守护兽、拿到萨姆吉尔第 1 转送的转生乌力斯坦（敌人 1377）：模板 %v", temps)
+		}
+		if got := w.countItem(p, transShard); got != 0 {
+			t.Errorf("第 1 转应收走身上全部魔界之门的碎片：还剩 %d", got)
+		}
+		if pool := parsePool(c.Pool); len(pool) != 1 || pool[0].ID != transShard {
+			t.Errorf("仓库里的碎片原版不收：%+v", pool)
 		}
 	})
 	w.NpcWindowReply(id, n.id, win.Seq, BtnNext, "")
