@@ -4,6 +4,7 @@ import "sa/server/internal/proto"
 
 type encounterRecoveryState struct {
 	paused        bool
+	pauseTrigger  assistTaskReason
 	reason        string
 	cycle         residentRecoveryCycle
 	lastCompleted *residentRecoveryCycle
@@ -81,16 +82,20 @@ func (e *entity) fieldRecoveryPolicy() (fieldRecovery, *encounterRecoveryState) 
 }
 
 func (w *World) belowEncounterHP(e *entity, threshold int) bool {
+	return w.encounterHPReason(e, threshold) != ""
+}
+
+func (w *World) encounterHPReason(e *entity, threshold int) assistTaskReason {
 	maxHP, _ := w.maxHPMP(e)
 	if e.char.HP >= 0 && e.char.HP*100 < threshold*maxHP {
-		return true
+		return assistReasonPlayerHP
 	}
 	for _, slot := range []int{e.pets.Battle, e.pets.Ride} {
 		if pet := w.petAt(e, slot); pet != nil && !pet.Away && pet.HP*100 < threshold*w.petMaxHP(pet) {
-			return true
+			return assistReasonPetHP
 		}
 	}
-	return false
+	return ""
 }
 
 func (w *World) reportEncounterRecovery(e *entity, state *encounterRecoveryState, recovered bool) {

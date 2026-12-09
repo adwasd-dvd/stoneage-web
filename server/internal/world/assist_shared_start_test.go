@@ -9,7 +9,7 @@ import (
 )
 
 func TestSharedAssistResidentTrainingResult(t *testing.T) {
-	w, _, _ := setup(t)
+	w, _, game := setup(t)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
@@ -70,10 +70,35 @@ func TestSharedAssistResidentTrainingResult(t *testing.T) {
 			t.Errorf("task resumed below the default resume threshold: %+v", result)
 		}
 		e.char.HP++
+		w.tickConfiguredFieldRecovery()
 		w.tickPlayerAssistTasks()
 		if result := handle.result(); result.State != assistTaskRunning || result.Reason != "" {
 			t.Errorf("recovered actor did not return to running: %+v", result)
 		}
+
+		pet := w.petFromEnemy(game.Battle.Enemies[1481])
+		pet.HP = 1
+		e.pets.Pets[0], e.pets.Battle = pet, 0
+		e.char.HP = (maxHP*60 + 99) / 100
+		w.tickPlayerAssistTasks()
+		if result := handle.result(); result.State != assistTaskPaused || result.Reason != assistReasonPetHP {
+			t.Errorf("expected the pet to trigger the pause while character HP is above 40%%: %+v", result)
+		}
+		if pause, ok := e.assistPauseState(); !ok || pause.kind != assistReasonPetHP || pause.resume.encounterHP != 80 {
+			t.Errorf("expected a pet HP pause with the shared recovery threshold: %+v", pause)
+		}
+		pet.HP = w.petMaxHP(pet)
+		w.tickPlayerAssistTasks()
+		if result := handle.result(); result.State != assistTaskPaused || result.Reason != assistReasonPetHP {
+			t.Errorf("expected the original pause reason until character HP also reaches 80%%: %+v", result)
+		}
+		e.char.HP = (maxHP*80 + 99) / 100
+		w.tickConfiguredFieldRecovery()
+		w.tickPlayerAssistTasks()
+		if result := handle.result(); result.State != assistTaskRunning || e.assistTask != handle {
+			t.Errorf("expected the same task to resume once both reach 80%%: %+v", result)
+		}
+		e.pets.Pets[0], e.pets.Battle = nil, -1
 
 		// A resident script may raise the thresholds for this activity.
 		override := fieldRecovery{pauseBelow: 85, resumeAt: 95}
