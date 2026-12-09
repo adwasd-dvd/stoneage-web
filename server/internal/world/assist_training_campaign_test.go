@@ -371,6 +371,9 @@ func TestWaitingResidentUsesSharedTrainingStop(t *testing.T) {
 }
 
 func TestResidentSharedTrainingStopKeepsNativeDestinationRequirements(t *testing.T) {
+	// The shipped reef declares no pet requirement (#530); declare the former
+	// one so NPC access is still checked against what a route asks for.
+	withRouteRequirement(t, "jaruga-namida-reef-training", 80, 90)
 	w, _, _ := trainingCampaignTestWorld(t)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {

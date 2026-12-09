@@ -1,6 +1,7 @@
 package world
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -35,7 +36,7 @@ func TestResidentPetGateShortfallNamesMissedConditions(t *testing.T) {
 
 		e.char.Charm, pet.VariableAI = 0, 0
 		got = w.residentPetGateShortfall(e, 30, 0, residentSeaMinPetLoyalty)
-		if !strings.Contains(got, "需≥50") || strings.Contains(got, "等级 40") {
+		if !strings.Contains(got, fmt.Sprintf("需≥%d", residentSeaMinPetLoyalty)) || strings.Contains(got, "等级 40") {
 			t.Errorf("sea shortfall should name loyalty, not the met level gate: %q", got)
 		}
 

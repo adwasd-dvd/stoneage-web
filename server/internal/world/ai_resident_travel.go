@@ -908,7 +908,7 @@ func (w *World) residentSeaGateShortfall(e *entity) string {
 					return "合格战宠有近期海路危险战报"
 				}
 			}
-			return w.residentPetGateShortfall(member, 30, 0, residentSeaMinPetLoyalty)
+			return w.residentPetGateShortfall(member, 0, 0, residentSeaMinPetLoyalty)
 		}
 		return ""
 	}
@@ -1510,11 +1510,14 @@ func (w *World) residentSeaPetRouteReady(e *entity, slot int) bool {
 }
 
 func (w *World) residentSeaPetReady(e *entity, pet *Pet) bool {
-	return pet != nil && !pet.Away && pet.Level >= 30 &&
+	return pet != nil && !pet.Away &&
 		pet.HP*4 >= w.petMaxHP(pet)*3 && w.petLoyalty(e, pet) >= residentSeaMinPetLoyalty
 }
 
-const residentSeaMinPetLoyalty = 50
+// The sea route asks only for the general battle loyalty floor. Pet level and
+// higher loyalty were resident-only rules that human assist never had (#530);
+// danger reports from actual fights steer residents away from bad trips.
+const residentSeaMinPetLoyalty = residentSafeBattleLoyalty
 
 func (w *World) prepareResidentSeaTeam(e *entity) bool {
 	if !w.residentReadyForSea(e) {

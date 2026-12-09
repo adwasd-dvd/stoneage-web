@@ -944,6 +944,12 @@ func TestResidentReachesNamidaThroughKoaoPass(t *testing.T) {
 }
 
 func TestResidentUsesNamidaShallowsBeforeDeeperRoute(t *testing.T) {
+	// Without the old sea loyalty gate, Giiru would also open at Lv47 (#530).
+	// Close it so this test keeps covering the Namida route choice and pass.
+	for _, id := range []string{"giiru-forde-south-training", "giiru-danna-forde-return-training",
+		"giiru-danna-training", "giiru-forde-training"} {
+		withRouteRequirement(t, id, 101, 0)
+	}
 	w, _, game := setup(t)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -1035,11 +1041,13 @@ func TestResidentCanReachNamidaReefAfterAdultRiteWithoutPass(t *testing.T) {
 		pet := w.petAt(e, e.pets.Battle)
 		pet.Level, pet.VariableAI = 48, 10000
 		pet.HP = w.petMaxHP(pet)
+		// The reef no longer asks for a pet at 90% of the resident's level
+		// (#530); only the battle loyalty floor and health remain.
+		pet.VariableAI = -100000
 		if d, ok := w.residentNativeTrainingDestination(e); ok && d.script.ID == "jaruga-namida-reef-training" {
-			t.Error("a lower-level pet should not qualify for the reef expedition")
+			t.Error("a pet below the battle loyalty floor should not qualify for the reef expedition")
 		}
-		pet.Level = 58
-		pet.HP = w.petMaxHP(pet)
+		pet.VariableAI = 10000
 		e.char.Gold = 199
 		if d, ok := w.residentNativeTrainingDestination(e); ok && d.script.ID == "jaruga-namida-reef-training" {
 			t.Error("a resident should not start the detour without money for the pass")
@@ -1374,8 +1382,9 @@ func TestResidentLeavesCrowdedGateUntilAnActualTrainingRouteOpens(t *testing.T) 
 		e := w.placeAIActor(p, fishingOutskirts, 114, 662)
 		e.char.Level, e.char.HP, e.char.Gold, e.char.Charm, e.noenemy = 52, -1, 120, 100, 1
 		pet := w.petAt(e, e.pets.Battle)
-		// A capped pet cannot use Abu practice while waiting for the sea route.
-		pet.Level, pet.LimitLevel = 25, 25
+		// A capped, disloyal pet keeps the sea closed and cannot use Abu
+		// practice while waiting. (Pet level alone no longer closes it, #530.)
+		pet.Level, pet.LimitLevel, pet.VariableAI = 25, 25, -100000
 		now := w.now()
 		w.now = func() time.Time { return now }
 		w.seekResidentTraining(e)
@@ -1503,8 +1512,10 @@ func TestResidentTrainingTeamStaysTogetherPastFiveMinutesOfRealTravel(t *testing
 		backup := *current
 		slot := ally.pets.free()
 		ally.pets.Pets[slot] = &backup
+		// The stronger current pet misses the sea gate on health (pet level
+		// is no longer a gate, #530), so the healthy backup must step in.
 		current.Level, current.Str = 29, 20000
-		current.HP = w.petMaxHP(current)
+		current.HP = w.petMaxHP(current) * 7 / 10
 		if !w.setResidentIntent(e, "team", "一起走到海洞") || !w.residentSocialStep(e) || ally.party != e.party {
 			t.Fatal("could not start an ordinary resident team")
 		}
@@ -1706,6 +1717,10 @@ func TestResidentDoesNotRebuyFordeFeatherAfterPetClinicWithoutImprovement(t *tes
 }
 
 func TestResidentTakesNativeReefRouteFromSamugir(t *testing.T) {
+	// The shipped reef no longer declares pet requirements (#530). Declare
+	// the former ones here so reserve-pet selection for a route that does
+	// still gets covered.
+	withRouteRequirement(t, "jaruga-namida-reef-training", 80, 90)
 	w, _, game := setup(t)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
