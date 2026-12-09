@@ -291,6 +291,9 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		if w.recoverBeforeWildEncounter(e) {
 			if state.paused {
 				reason := state.pauseTrigger
+				// Shared resident training exposes a pause when recovery is
+				// unavailable. The active policy supplies the resume threshold,
+				// including when a resident script overrides the task default.
 				if task.residentFieldRecovery.pauseBelow > 0 && state.reason == "no_recovery" {
 					w.pausePlayerAssistUntil(e, reason, "当前没有可用的野外回复手段，请补给后继续",
 						assistResumeCondition{encounterHP: policy.resumeAt})

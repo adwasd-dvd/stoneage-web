@@ -76,7 +76,9 @@ const (
 )
 
 type assistTaskResult struct {
-	State  assistTaskState
+	State assistTaskState
+	// An encounter recovery pause reports the low-HP trigger. The resume
+	// condition can still depend on the player or an active or ridden pet.
 	Reason assistTaskReason
 	Detail string
 }

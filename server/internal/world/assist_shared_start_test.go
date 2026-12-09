@@ -111,7 +111,15 @@ func TestSharedAssistResidentTrainingResult(t *testing.T) {
 		if result := handle.result(); result.State != assistTaskPaused || result.Reason != assistReasonPlayerHP {
 			t.Errorf("HP between the two pause thresholds did not trigger the script hold: %+v", result)
 		}
-		e.char.HP = (maxHP*95 + 99) / 100
+		if pause, ok := e.assistPauseState(); !ok || pause.kind != assistReasonPlayerHP || pause.resume.encounterHP != 95 {
+			t.Errorf("expected a queryable no-supply pause at the script threshold: %+v", pause)
+		}
+		e.char.HP = (maxHP*95+99)/100 - 1
+		w.tickPlayerAssistTasks()
+		if result := handle.result(); result.State != assistTaskPaused {
+			t.Errorf("task resumed below the script threshold: %+v", result)
+		}
+		e.char.HP++
 		w.tickPlayerAssistTasks()
 		if result := handle.result(); result.State != assistTaskRunning || e.assistTask != handle {
 			t.Errorf("the same task did not resume at the script threshold: %+v", result)
