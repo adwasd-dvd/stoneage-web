@@ -477,18 +477,20 @@ func (w *World) runResidentDangerRetry(e *entity, retry residentDangerRetry, now
 	if !ok || !current.reportAt.Equal(retry.reportAt) {
 		return false
 	}
-	sample := r.training.known[retry.area]
+	// Go by the entry checked now: the resident may have moved since, so
+	// the anchor, or local versus native route, can differ.
+	sample := r.training.known[current.area]
 	sample.UnsafeLoadout, sample.UnsafeUntil = nil, time.Time{}
-	r.training.known[retry.area] = sample
+	r.training.known[current.area] = sample
 	r.retryTrainingRoute, r.nextRouteCheck = time.Time{}, time.Time{}
 	t := &r.training
 	t.gateRecheck, t.noPracticeUntil, t.nextAdvice = time.Time{}, time.Time{}, time.Time{}
-	w.recordAIProfile(e.aiActor, "路线恢复", fmt.Sprintf("「%s」的危险战报已过 %d 小时，满状态谨慎重试", retry.name, int(retry.age.Hours())))
-	if retry.local {
-		t.replacement, t.replacementFloor = retry.anchor, retry.floor
+	w.recordAIProfile(e.aiActor, "路线恢复", fmt.Sprintf("「%s」的危险战报已过 %d 小时，满状态谨慎重试", current.name, int(current.age.Hours())))
+	if current.local {
+		t.replacement, t.replacementFloor = current.anchor, current.floor
 		t.gateLayover = false
-		e.aiActor.goal = "谨慎重试 · " + retry.name
-		w.walkAIResident(e, retry.anchor)
+		e.aiActor.goal = "谨慎重试 · " + current.name
+		w.walkAIResident(e, current.anchor)
 	}
 	return true
 }

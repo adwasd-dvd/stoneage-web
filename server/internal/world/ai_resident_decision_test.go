@@ -1010,9 +1010,31 @@ func TestResidentDecisionRetriesAStaleDangerReportOnlyWhenReady(t *testing.T) {
 			t.Fatal("a new loss there by someone as strong must refuse the retry")
 		}
 		w.residentAreaLosses = nil
+		// The resident moves while the reply is out: it now stands inside
+		// the area elsewhere, so the reachable entry differs from the one
+		// the option was built with. The retry goes by the entry now.
+		built := retry.anchor
+		moved := false
+		for x := built.x - 6; x <= built.x+6 && !moved; x++ {
+			for y := built.y - 6; y <= built.y+6 && !moved; y++ {
+				if at := w.game.Battle.AreaAt(area.Floor, x, y); (x != built.x || y != built.y) && at != nil &&
+					at.Index == area.Index && w.aiWalkable(area.Floor, x, y) {
+					w.placeOnFloor(e, area.Floor, x, y, e.dir)
+					moved = true
+				}
+			}
+		}
+		if !moved {
+			t.Skip("no second tile in the area")
+		}
+		now2, ok := w.residentDangerRetryAt(e, area)
+		if !ok || !now2.local || now2.anchor == built {
+			t.Fatalf("the moved resident should have a different local entry: %+v (built %+v)", now2, built)
+		}
 		if !opt.run(w, e, &r.waitCap, *now) || r.training.known[area.Index].UnsafeLoadout != nil ||
-			r.training.replacementFloor != area.Floor {
-			t.Fatalf("running the retry should clear the one report and head for the area: %+v", r.training.known[area.Index])
+			r.training.replacementFloor != area.Floor || r.training.replacement != now2.anchor {
+			t.Fatalf("running the retry should clear the one report and head for the current entry %+v: %+v", now2.anchor,
+				r.training.replacement)
 		}
 	})
 }
