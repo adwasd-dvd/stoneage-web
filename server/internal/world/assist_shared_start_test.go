@@ -1,0 +1,107 @@
+package world
+
+import (
+	"testing"
+	"time"
+
+	"sa/server/internal/data"
+	"sa/server/internal/proto"
+)
+
+func TestSharedAssistResidentTrainingResult(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.aiActors.nextTick = w.now().Add(time.Hour)
+		w.Rules.EncounterRate = 1
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 10006, 25, 50)
+		if e == nil {
+			t.Error("could not place training resident")
+			return
+		}
+		e.char.Level, e.char.HP = 30, -1
+		e.pets.Battle, e.pets.Ride = -1, -1
+
+		if handle, result := w.startAssistTask(e, proto.AssistTaskControl{ID: "missing"}); handle != nil ||
+			result.State != assistTaskFailed || result.Reason != assistReasonUnknownTask || e.assistTask != nil {
+			t.Errorf("invalid start must leave no active task: %+v", result)
+			return
+		}
+
+		command := proto.AssistTaskControl{ID: "abu-sixth-floor-training"}
+		handle, result := w.startAssistTask(e, command)
+		if handle == nil || e.assistTask != handle || result.State != assistTaskRunning || result.Reason != "" {
+			t.Errorf("resident did not start the shared executor: %+v", result)
+			return
+		}
+		if other, result := w.startAssistTask(e, command); other != nil || result.Reason != assistReasonTaskActive || e.assistTask != handle {
+			t.Errorf("duplicate start replaced the active task: %+v", result)
+		}
+
+		e.char.HP = 1
+		e.assist.setEncounterThresholds(40, 80)
+		w.tickPlayerAssistTasks()
+		if result := handle.result(); result.State != assistTaskPaused || result.Reason != assistReasonPlayerHP || e.assistTask != handle {
+			t.Errorf("expected a recoverable X/Y pause on the same task: %+v", result)
+		}
+		e.char.HP = -1
+		w.tickPlayerAssistTasks()
+		if result := handle.result(); result.State != assistTaskRunning || result.Reason != "" {
+			t.Errorf("recovered actor did not return to running: %+v", result)
+		}
+
+		e.assist.setEncounterThresholds(0, 0)
+		e.char.HP = 1
+		w.tickPlayerAssistTasks()
+		if result := handle.result(); result.State != assistTaskPaused || result.Reason != assistReasonPlayerHP || handle.state != "paused" {
+			t.Errorf("legacy health pause lost the typed reason: %+v", result)
+		}
+		e.char.HP = -1
+		handle.sendStatus(e, "running", "test resume", true)
+		handle.training.wins = assistTrainingWins
+		w.tickPlayerAssistTasks()
+		if result := handle.result(); result.State != assistTaskCompleted || result.Reason != "" || e.assistTask != nil {
+			t.Errorf("completion must release the entity and leave a terminal result: %+v", result)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("shared assist step panicked")
+	}
+}
+
+func TestSharedAssistResidentTrainingBudget(t *testing.T) {
+	w, _, _ := trainingCampaignTestWorld(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.aiActors.nextTick = w.now().Add(time.Hour)
+		profile := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(profile, 1100, 47, 38)
+		if e == nil {
+			t.Error("could not create resident for the travel budget")
+			return
+		}
+		e.char.Level, e.char.Gold, e.char.HP = 80, 1000, -1
+		e.inv = &inventory{}
+		profile.resident.credit.Principal = 930
+		command := proto.AssistTaskControl{ID: "jaruga-namida-training", ConfirmGold: true, GoldLimit: 1000}
+		handle, result := w.startAssistTask(e, command)
+		if handle == nil {
+			t.Errorf("start failed: %+v", result)
+			return
+		}
+		budget := w.residentDiscretionaryGold(e)
+		if handle.training.budget > budget || e.char.Gold != 1000 || e.inv[data.EquipSlots] != nil {
+			t.Errorf("authorization reached protected funds or spent on startup: approved=%d available=%d", handle.training.budget, budget)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("shared assist startup panicked")
+	}
+}
