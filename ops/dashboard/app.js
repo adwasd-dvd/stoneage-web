@@ -1261,12 +1261,20 @@ document.querySelectorAll("[data-metric]").forEach((button) => {
   });
 });
 
-async function refresh() {
+// A slow connection (phone via the public proxy) can take longer than the
+// refresh interval to load a snapshot. Skip ticks while a request is still in
+// flight instead of starting a new one that discards it, and only show the
+// stale banner after repeated failures.
+let refreshInFlight = false;
+let refreshFailures = 0;
+async function refresh(force = false) {
+  if (refreshInFlight && !force) return;
+  refreshInFlight = true;
   const request = ++lastRequest;
   try {
     const selected = el("campaign").value || liveArchiveSource;
     const endpoint = selected === liveArchiveSource ? "api/snapshot" : "api/snapshot?campaign=" + encodeURIComponent(selected);
-    const response = await fetch(endpoint, { signal: AbortSignal.timeout(3500) });
+    const response = await fetch(endpoint, { signal: AbortSignal.timeout(20000) });
     if (!response.ok) throw new Error("snapshot failed");
     const result = await response.json();
     if (request !== lastRequest) return;
@@ -1289,21 +1297,27 @@ async function refresh() {
     }
     options.value = selected === liveArchiveSource ? liveArchiveSource : data.selected?.id || liveArchiveSource;
     renderLiveMetrics(); renderTrainingMetrics(); renderGameSaves(); renderRules(); renderActors(); renderInteractions(); renderQueues(); draw();
+    refreshFailures = 0;
     el("connection").textContent = "自动刷新";
     el("connection").className = "connection";
     el("updated").textContent = "最后刷新 " + stamp(data.updated);
   } catch {
     if (request !== lastRequest) return;
-    el("connection").textContent = "暂时连不上看板";
-    el("connection").className = "connection is-stale";
+    refreshFailures++;
+    if (refreshFailures >= 3) {
+      el("connection").textContent = "暂时连不上看板";
+      el("connection").className = "connection is-stale";
+    }
+  } finally {
+    if (request === lastRequest) refreshInFlight = false;
   }
 }
 el("campaign").addEventListener("change", () => {
   filter = "全部";
   actorSelection = null;
-  refresh();
+  refresh(true);
 });
 el("game-profile").addEventListener("change", renderGameHistory);
-el("refresh").addEventListener("click", refresh);
+el("refresh").addEventListener("click", () => refresh(true));
 refresh();
-setInterval(refresh, 4000);
+setInterval(() => refresh(), 4000);

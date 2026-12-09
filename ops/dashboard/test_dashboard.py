@@ -263,6 +263,35 @@ class DashboardTest(unittest.TestCase):
         response = MemoryHandler(message, ("127.0.0.1", 1), None).response
         return response.split(b"\r\n\r\n", 1)
 
+    def test_large_responses_are_gzipped_only_when_accepted(self):
+        import gzip
+        plain = MemoryHandler(b"GET /app.js HTTP/1.1\r\nHost: localhost\r\n\r\n", ("127.0.0.1", 1), None).response
+        headers, body = plain.split(b"\r\n\r\n", 1)
+        self.assertNotIn(b"Content-Encoding", headers)
+        zipped = MemoryHandler(b"GET /app.js HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: gzip, br\r\n\r\n",
+                               ("127.0.0.1", 1), None).response
+        zheaders, zbody = zipped.split(b"\r\n\r\n", 1)
+        self.assertIn(b"Content-Encoding: gzip", zheaders)
+        self.assertIn(f"Content-Length: {len(zbody)}".encode(), zheaders)
+        self.assertEqual(gzip.decompress(zbody), body)
+        self.assertLess(len(zbody), len(body))
+        self.assertIn(b"Vary: Accept-Encoding", headers)
+        self.assertIn(b"Vary: Accept-Encoding", zheaders)
+
+    def test_gzip_negotiation_honours_q_values(self):
+        cases = {"gzip": True, "gzip, br": True, "GZIP;q=0.5": True, "br, *": True,
+                 "gzip;q=0, identity": False, "gzip; q=0.0": False, "identity": False,
+                 "*;q=0": False, "*, gzip;q=0": False, "gzip;q=0, *": False, "": False,
+                 "x-gzip": True, "gzip;q=bad": False}
+        for header, want in cases.items():
+            with self.subTest(header=header):
+                self.assertEqual(dashboard.accepts_gzip(header), want)
+        refused = MemoryHandler(b"GET /app.js HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: gzip;q=0, identity\r\n\r\n",
+                                ("127.0.0.1", 1), None).response
+        rheaders, _ = refused.split(b"\r\n\r\n", 1)
+        self.assertNotIn(b"Content-Encoding", rheaders)
+        self.assertIn(b"Vary: Accept-Encoding", rheaders)
+
     def test_snapshot_and_source_rules(self):
         headers, body = self.request("/api/snapshot?campaign=residents-10000")
         self.assertIn(b"200 OK", headers)
