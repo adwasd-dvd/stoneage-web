@@ -217,3 +217,37 @@ func TestResidentCareScriptStopsWhenStuck(t *testing.T) {
 		}
 	})
 }
+
+func TestPlayerStartsClinicFromOutskirtsDoorWithoutFeeBudget(t *testing.T) {
+	w, db, game := setup(t)
+	door := fishingCircuit.returnVillage[0]
+	c := newChar(t, db, "care-door", fishingOutskirts, door.x+4, door.y)
+	w.Enter(c, &fakeClient{})
+	exChar(w, int(c.ID), func(e *entity) {
+		now := w.now()
+		w.now = func() time.Time { return now }
+		e.char.Level, e.char.Gold = 30, 100000
+		maxHP, _ := w.maxHPMP(e)
+		e.char.HP = maxHP / 3
+		pet := w.petFromEnemy(game.Battle.Enemies[1481])
+		pet.HP = 1
+		e.pets.Pets[0], e.pets.Battle = pet, 0
+		if entry := w.playerCareEntry(e, careClinic); entry.Reason != "" || entry.GoldBudget <= 0 {
+			t.Fatalf("a player within 18 tiles of the outskirts door can start the clinic: %+v", entry)
+		}
+		// Fees not confirmed: the pets are healed for free, the character
+		// is not, and the run does not end as done.
+		task, result := w.startAssistTask(e, proto.AssistTaskControl{ID: clinicCareScript.ID})
+		if task == nil {
+			t.Fatalf("clinic script did not start from the outskirts door: %+v", result)
+		}
+		runCareTask(t, w, e, &now)
+		res := task.result()
+		if e.floor != fishingClinic || pet.HP != w.petMaxHP(pet) || e.char.HP != maxHP/3 || e.char.Gold != 100000 {
+			t.Fatalf("expected a free pet heal only: floor=%d pet=%d/%d hp=%d gold=%d", e.floor, pet.HP, w.petMaxHP(pet), e.char.HP, e.char.Gold)
+		}
+		if res.State != assistTaskFailed || res.Reason != assistReasonBudget || !strings.Contains(res.Detail, "宠物已回复") {
+			t.Errorf("an unpaid character treatment must not report the contract as done: %+v", res)
+		}
+	})
+}
