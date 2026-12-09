@@ -365,59 +365,72 @@ func cutBytes(s string, n int) string {
 func (w *World) PetMail(charID, index, petSlot, itemSlot int, text string) {
 	w.Do(func() {
 		e := w.players[charID]
-		if e == nil || index < 0 || index >= addressMax {
+		if e == nil {
 			return
 		}
-		var item *Item
-		if itemSlot >= 0 {
-			if itemSlot < 9 || itemSlot >= len(e.inv) || e.inv[itemSlot] == nil {
-				return
-			}
-			item = e.inv[itemSlot]
-			if def := w.game.Items[item.ID]; def == nil || !def.CanPetMail {
-				return
-			}
-		}
-		if petSlot < 0 || petSlot >= PetSlots || e.pets.Pets[petSlot] == nil || e.book[index] == nil {
-			return
-		}
-		p, x := e.pets.Pets[petSlot], e.book[index]
-		say := func(s string, c int) { w.sysMsg(e, s, c) }
-		switch {
-		case p.Away:
-			return
-		case e.trade != nil:
-			say("交易状态中无法传递宠物邮件。", colorYellow)
-		case petSlot == e.pets.Ride:
-			say("骑乘中的宠物无法传递宠物邮件！", colorYellow)
-		case e.fight != nil:
-			say("战斗状态中无法传递宠物邮件。", colorYellow)
-		case strings.HasPrefix(p.Name, "*"):
-			say("绑定宠物无法传递邮件！", colorYellow)
-		case item != nil && strings.HasPrefix(w.itemName(item), "*"):
-			say("绑定物品无法传递", colorYellow)
-		case w.players[int(x.ID)] == nil:
-			say("该玩家不在线上！", colorYellow)
-		case e.floor >= 30017 && e.floor <= 30021:
-			say("此地区不得寄送道具！", colorWhite)
-		case w.players[int(x.ID)].floor >= 30017 && w.players[int(x.ID)].floor <= 30021:
-			say("对方所在地区不得收寄送道具！", colorWhite)
-		case e.floor >= 8200 && e.floor <= 8213:
-			say("英雄战场不得寄送道具！", colorWhite)
-		case isFamilyWarFloor(w.players[int(x.ID)].floor):
-			say("对方在族战战场，不得寄送道具！", colorRed)
-		case p.LimitLevel > 0:
-			say("特殊宠物不能传递邮件喔！", colorYellow)
-		case p.Guard:
-			say("家族守护兽无法传递邮件喔！", colorYellow)
-		case e.petMails >= petMailMax:
-			say("邮件中宠物过多，暂时无法传递宠物邮件！", colorYellow)
-		case w.now().Before(e.petMailAt):
-			say(fmt.Sprintf("需等待%d秒才能再次寄送宠物邮件！", int(e.petMailAt.Sub(w.now()).Seconds())+1), colorYellow)
+		switch reason, color, valid := w.petMailBlock(e, index, petSlot, itemSlot); {
+		case !valid:
+		case reason != "":
+			w.sysMsg(e, reason, color)
 		default:
-			w.sendPetMail(e, petSlot, itemSlot, x, cutBytes(text, 140))
+			w.sendPetMail(e, petSlot, itemSlot, e.book[index], cutBytes(text, 140))
 		}
 	})
+}
+
+// petMailBlock 是 PETMAIL_sendPetMail 的检查：valid 为 false 是不合法的请求（原版不回话），
+// reason 不为空是要告诉寄件人的原因。
+func (w *World) petMailBlock(e *entity, index, petSlot, itemSlot int) (reason string, color int, valid bool) {
+	if index < 0 || index >= addressMax {
+		return "", 0, false
+	}
+	var item *Item
+	if itemSlot >= 0 {
+		if itemSlot < 9 || itemSlot >= len(e.inv) || e.inv[itemSlot] == nil {
+			return "", 0, false
+		}
+		item = e.inv[itemSlot]
+		if def := w.game.Items[item.ID]; def == nil || !def.CanPetMail {
+			return "", 0, false
+		}
+	}
+	if petSlot < 0 || petSlot >= PetSlots || e.pets.Pets[petSlot] == nil || e.book[index] == nil {
+		return "", 0, false
+	}
+	p, x := e.pets.Pets[petSlot], e.book[index]
+	switch {
+	case p.Away:
+		return "", 0, false
+	case e.trade != nil:
+		return "交易状态中无法传递宠物邮件。", colorYellow, true
+	case petSlot == e.pets.Ride:
+		return "骑乘中的宠物无法传递宠物邮件！", colorYellow, true
+	case e.fight != nil:
+		return "战斗状态中无法传递宠物邮件。", colorYellow, true
+	case strings.HasPrefix(p.Name, "*"):
+		return "绑定宠物无法传递邮件！", colorYellow, true
+	case item != nil && strings.HasPrefix(w.itemName(item), "*"):
+		return "绑定物品无法传递", colorYellow, true
+	case w.players[int(x.ID)] == nil:
+		return "该玩家不在线上！", colorYellow, true
+	case e.floor >= 30017 && e.floor <= 30021:
+		return "此地区不得寄送道具！", colorWhite, true
+	case w.players[int(x.ID)].floor >= 30017 && w.players[int(x.ID)].floor <= 30021:
+		return "对方所在地区不得收寄送道具！", colorWhite, true
+	case e.floor >= 8200 && e.floor <= 8213:
+		return "英雄战场不得寄送道具！", colorWhite, true
+	case isFamilyWarFloor(w.players[int(x.ID)].floor):
+		return "对方在族战战场，不得寄送道具！", colorRed, true
+	case p.LimitLevel > 0:
+		return "特殊宠物不能传递邮件喔！", colorYellow, true
+	case p.Guard:
+		return "家族守护兽无法传递邮件喔！", colorYellow, true
+	case e.petMails >= petMailMax:
+		return "邮件中宠物过多，暂时无法传递宠物邮件！", colorYellow, true
+	case w.now().Before(e.petMailAt):
+		return fmt.Sprintf("需等待%d秒才能再次寄送宠物邮件！", int(e.petMailAt.Sub(w.now()).Seconds())+1), colorYellow, true
+	}
+	return "", 0, true
 }
 
 // isFamilyWarFloor 是族战的场地（1042、2032、3032、4032）。

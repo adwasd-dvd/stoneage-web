@@ -303,6 +303,11 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 			return fail("当前没有匹配的原生商店或交易条件不足")
 		}
 		return native()
+	case "petmail":
+		if reason := w.residentScriptPetMail(e, a); reason != "" {
+			return fail(reason)
+		}
+		return native()
 	case "pickup":
 		if !w.residentScriptPickup(e, scriptArg(a, 0)) {
 			return fail("附近没有可拾取的指定道具")
@@ -501,15 +506,30 @@ func (w *World) residentScriptInventoryValue(e *entity, pet bool, subject, want 
 		}
 		return strconv.Itoa(w.freeBagSlots(e))
 	}
+	// A slot answers with its item's name; a travel feather asked for by its
+	// destination (feather:<floor>) answers with that reference.
+	slotValue := func(item *Item) string {
+		if strings.HasPrefix(want, "feather:") && scriptItemMatches(w.itemDef(item), w.itemName(item), want) {
+			return want
+		}
+		return w.itemName(item)
+	}
+	if lo, hi, ok := scriptSlotRange(subject); ok && !pet {
+		// A range answers with the first item in it that matches.
+		for n := lo; n <= hi; n++ {
+			if item, ok := scriptSlotItem(e, n); ok && item != nil && scriptItemMatches(w.itemDef(item), w.itemName(item), want) {
+				return slotValue(item)
+			}
+		}
+		return ""
+	}
 	if slot := scriptNumber(subject); slot > 0 {
 		if pet && slot <= len(e.pets.Pets) {
 			if p := e.pets.Pets[slot-1]; p != nil {
 				return p.Name
 			}
-		} else if !pet && data.EquipSlots+slot-1 < data.ItemSlots {
-			if item := e.inv[data.EquipSlots+slot-1]; item != nil {
-				return w.itemName(item)
-			}
+		} else if item, ok := scriptSlotItem(e, slot); !pet && ok && item != nil {
+			return slotValue(item)
 		}
 		return "空位"
 	}
@@ -540,6 +560,9 @@ func (w *World) residentScriptInventory(e *entity, pet bool, name string, equipm
 				if scriptItemMatches(w.itemDef(item), w.itemName(item), name) {
 					count += item.count()
 					matched = name
+					if strings.ContainsAny(name, "*?") {
+						matched = w.itemName(item)
+					}
 				}
 			}
 		}

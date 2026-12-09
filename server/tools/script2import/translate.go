@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strconv"
@@ -35,13 +36,14 @@ var commands = map[string]string{
 	"道具有": "check", "宠物有": "check", "道具数": "check", "宠物数": "check", "道具空": "check", "人物状态": "check",
 	"游戏状态": "check", "宠物状态": "check", "队员数": "check",
 	"使用道具": "useitem", "购买": "buy", "购买道具": "buy", "登出": "logout", "战宠": "pet",
+	"左按": "click", "二步": "twostep", "宠物邮件": "petmail",
 	// No verified native equivalent yet.
-	"左按": "unsupported", "右按": "unsupported", "鼠移": "unsupported", "双击": "unsupported", "点": "unsupported",
+	"右按": "unsupported", "鼠移": "unsupported", "双击": "unsupported", "点": "unsupported",
 	"银行": "unsupported", "丢弃道具": "unsupported", "动作": "unsupported", "移动道具": "unsupported",
 	"料理": "unsupported", "合成": "unsupported", "加入队伍": "unsupported", "脱离队伍": "unsupported",
 	"领取道具": "unsupported", "寄放道具": "unsupported", "寄放宠物": "unsupported", "领取宠物": "unsupported",
-	"宠物动作": "unsupported", "人物动作": "unsupported", "宠物邮件": "unsupported", "捡身边的道具": "unsupported",
-	"瞬移": "unsupported", "二步": "unsupported", "战斗": "unsupported", "出售道具": "unsupported", "出售": "unsupported",
+	"宠物动作": "unsupported", "人物动作": "unsupported", "捡身边的道具": "unsupported",
+	"瞬移": "unsupported", "战斗": "unsupported", "出售道具": "unsupported", "出售": "unsupported",
 	"丢弃宠物": "unsupported", "卖宠": "unsupported",
 }
 
@@ -190,8 +192,9 @@ type program struct {
 type startPoint struct{ floor, x, y int }
 
 // itemResolver turns a partial item name used by the pack into the server's
-// full item name. ok is false when the name is unknown or ambiguous.
-type itemResolver func(name string) (full string, ok bool)
+// full item name. matches counts the server items whose name contains it;
+// full is set only when exactly one does or the name is exact.
+type itemResolver func(name string) (full string, matches int)
 
 type translator struct {
 	p        *program
@@ -201,6 +204,7 @@ type translator struct {
 	face     string
 	faceLine int
 	lastSay  string
+	dialog   bool // the last action opened or answered an NPC window
 	capture  bool
 	items    itemResolver
 	labels   int
@@ -209,6 +213,12 @@ type translator struct {
 func (t *translator) emit(line int, step ...string) {
 	t.p.steps = append(t.p.steps, step)
 	t.p.lines = append(t.p.lines, line)
+	switch step[0] {
+	case "waitdlg", "button", "w", "~say":
+		t.dialog = true
+	case "walkpos", "chmap", "waitmap", "~click":
+		t.dialog = false
+	}
 }
 
 func (t *translator) note(line int, kind, detail string) {
@@ -438,8 +448,14 @@ func translate(lines []sourceLine, items itemResolver) *program {
 		case "button":
 			label := strings.TrimSpace(l.rest)
 			switch strings.ToUpper(label) {
-			case "确定", "OK", "下一页", "取消", "CANCEL":
-				t.emit(l.n, "button", strings.ToUpper(label))
+			case "确定", "OK":
+				// The helper's confirm is the left button: OK, or YES on a
+				// yes/no window such as a warp gate's.
+				t.emit(l.n, "button", "左键")
+			case "取消", "CANCEL":
+				t.emit(l.n, "button", "右键")
+			case "下一页":
+				t.emit(l.n, "button", "下一页")
 			default:
 				t.note(l.n, "unsupported", "点击按钮「"+label+"」没有原生按钮对应")
 				t.emit(l.n, "review", "点击按钮", label)
@@ -473,9 +489,9 @@ func translate(lines []sourceLine, items itemResolver) *program {
 			t.check(l)
 		case "useitem":
 			name := strings.TrimSpace(l.rest)
-			if full, ok := t.items(name); ok {
+			if full, n := t.items(name); n == 1 {
 				if full != name {
-					t.fix(l.n, "道具「"+name+"」按本服道具表补全为「"+full+"」")
+					t.fix(l.n, completed(name, full))
 				}
 				t.emit(l.n, "useitem", full)
 			} else {
@@ -509,15 +525,13 @@ func translate(lines []sourceLine, items itemResolver) *program {
 				continue
 			}
 			t.emit(l.n, "chpet", n)
+		case "click":
+			t.click(l)
+		case "twostep":
+			t.twoStep(l)
+		case "petmail":
+			t.petMail(l)
 		case "unsupported":
-			if l.cmd == "左按" {
-				if x, y, ok := point(l.rest); ok && x >= 300 && x <= 325 && y >= 300 && y <= 320 {
-					// The centred button of a one-button message window.
-					t.fix(l.n, fmt.Sprintf("左按 (%d,%d) 是单按钮对话框中间的确定键，改为原生「确定」", x, y))
-					t.emit(l.n, "button", "确定")
-					continue
-				}
-			}
 			t.note(l.n, "unsupported", l.cmd+" "+l.rest)
 			t.emit(l.n, "review", l.cmd, l.rest)
 		}
@@ -525,6 +539,97 @@ func translate(lines []sourceLine, items itemResolver) *program {
 	t.flushWait()
 	t.flushCond()
 	return t.p
+}
+
+// click translates a left click at a screen point of the 640x480 client.
+// Inside an NPC window the point names a button; on the map it is a move
+// toward a tile, resolved by the validator against the known position.
+func (t *translator) click(l sourceLine) {
+	x, y, ok := point(l.rest)
+	switch {
+	case !ok:
+		t.note(l.n, "unsupported", "左按 "+l.rest+"：坐标无法解析")
+		t.emit(l.n, "review", l.cmd, l.rest)
+	case x >= 300 && x <= 325 && y >= 300 && y <= 320:
+		// The centred button of a one-button message window.
+		t.fix(l.n, fmt.Sprintf("左按 (%d,%d) 是单按钮对话框中间的确定键，改为原生「左键」（确定或是）", x, y))
+		t.emit(l.n, "button", "左键")
+	case t.dialog && y >= 295 && y <= 325 && x >= 215 && x <= 265:
+		// The left button of a two-button window: OK or YES.
+		t.fix(l.n, fmt.Sprintf("左按 (%d,%d) 是双按钮窗口的左键，改为原生「左键」（确定或是）", x, y))
+		t.emit(l.n, "button", "左键")
+	case t.dialog && y >= 295 && y <= 325 && x >= 375 && x <= 425:
+		t.fix(l.n, fmt.Sprintf("左按 (%d,%d) 是双按钮窗口的右键，改为原生「右键」（取消或否）", x, y))
+		t.emit(l.n, "button", "右键")
+	case t.dialog:
+		t.note(l.n, "unsupported", fmt.Sprintf("左按 (%d,%d)：窗口里的选项位置没有原生对应", x, y))
+		t.emit(l.n, "review", l.cmd, l.rest)
+	default:
+		t.emit(l.n, "~click", strconv.Itoa(x), strconv.Itoa(y))
+	}
+}
+
+// screenTile converts a click on the 640x480 client into a tile offset from
+// the player, who stands at the screen centre. A tile is 64x48 pixels: one
+// step east moves (+32,-24) on screen and one step south (+32,+24).
+func screenTile(sx, sy int) (int, int) {
+	right, down := float64(sx-320)/32, float64(sy-240)/24
+	return int(math.Round((right - down) / 2)), int(math.Round((right + down) / 2))
+}
+
+// twoStep is `二步 x y 方向`: from (x,y) take two steps in the direction.
+func (t *translator) twoStep(l sourceLine) {
+	f := strings.Fields(strings.NewReplacer(",", " ", "，", " ").Replace(l.rest))
+	x, y, ok := point(l.rest)
+	var d [2]int
+	if ok && len(f) == 3 {
+		d, ok = directions[f[2]]
+	}
+	if !ok || len(f) != 3 {
+		t.note(l.n, "unsupported", "二步 "+l.rest+"：参数无法解析")
+		t.emit(l.n, "review", l.cmd, l.rest)
+		return
+	}
+	t.emit(l.n, "walkpos", strconv.Itoa(x), strconv.Itoa(y))
+	t.emit(l.n, "walkpos", strconv.Itoa(x+2*d[0]), strconv.Itoa(y+2*d[1]))
+}
+
+// petMail is `宠物邮件 宠物,道具,名片`: send an idle pet (0 picks any pet that
+// is neither fighting nor ridden) carrying one item to the n-th address card.
+func (t *translator) petMail(l sourceLine) {
+	a := splitArgs(l.rest)
+	if len(a) != 3 || !isNumber(a[0]) || !isNumber(a[2]) || scriptNumberOf(a[2]) < 1 {
+		t.note(l.n, "unsupported", "宠物邮件 "+l.rest+"：参数无法解析")
+		t.emit(l.n, "review", l.cmd, l.rest)
+		return
+	}
+	item := a[1]
+	if item != "" {
+		full, n := t.items(item)
+		if n != 1 {
+			t.note(l.n, "unsupported", "宠物邮件 道具「"+item+"」在本服道具表中不唯一或不存在")
+			t.emit(l.n, "review", l.cmd, l.rest)
+			return
+		}
+		if full != item {
+			t.fix(l.n, completed(item, full))
+		}
+		item = full
+	}
+	t.emit(l.n, "petmail", a[0], item, a[2])
+}
+
+// completed describes how a partial item name was resolved.
+func completed(name, full string) string {
+	if floor, ok := strings.CutPrefix(full, "feather:"); ok {
+		return "道具「" + name + "」是飞往地图 " + floor + " 的精灵的羽毛，按原生羽毛去向判断"
+	}
+	return "道具「" + name + "」按本服道具表补全为「" + full + "」"
+}
+
+func scriptNumberOf(s string) int {
+	n, _ := strconv.Atoi(s)
+	return n
 }
 
 func nextAction(lines []sourceLine, i int) string {
@@ -601,7 +706,10 @@ func (t *translator) check(l sourceLine) {
 	}
 	switch l.cmd {
 	case "道具有", "宠物有":
-		if len(a) != 2 {
+		if len(a) == 1 && l.cmd == "道具有" {
+			a = []string{"*", a[0]} // `道具有 名称` looks everywhere
+		}
+		if len(a) != 2 || a[1] == "" {
 			t.unsupportedCheck(l, "参数无法解析")
 			return
 		}
@@ -611,27 +719,32 @@ func (t *translator) check(l sourceLine) {
 		if pet {
 			op = "ifpet"
 		}
-		if strings.Contains(scope, "-") || (scope != "?" && scope != "*" && !isNumber(scope)) {
-			t.unsupportedCheck(l, "按栏位范围检查，原生条件只能查单个栏位或全身")
+		if pet && strings.Contains(scope, "-") || !pet && !itemScope(scope) || pet && scope != "?" && scope != "*" && !isNumber(scope) {
+			t.unsupportedCheck(l, "栏位写法无法解析")
 			return
 		}
+		pattern := "*" + name + "*"
 		if pet {
 			if scope == "?" {
 				scope = "*"
 			}
-			pattern := "*" + name + "*"
 			set(func(target string) []string { return []string{op, scope, "LIKE", pattern, target} }, nil)
 			return
 		}
-		full, ok := t.items(name)
-		if !ok {
-			t.unsupportedCheck(l, "道具名在本服道具表中不唯一或不存在")
-			return
+		full, n := t.items(name)
+		switch {
+		case n == 0:
+			t.unsupportedCheck(l, "道具名在本服道具表中不存在")
+		case n == 1:
+			if full != name {
+				t.fix(l.n, completed(name, full))
+			}
+			compare(op, []string{scope}, "=", full)
+		default:
+			// The helper matched any item whose name contains the text.
+			t.fix(l.n, fmt.Sprintf("道具「%s」在本服对应 %d 种道具，按名称包含判断", name, n))
+			set(func(target string) []string { return []string{op, scope, "LIKE", pattern, target} }, nil)
 		}
-		if full != name {
-			t.fix(l.n, "道具「"+name+"」按本服道具表补全为「"+full+"」")
-		}
-		compare(op, []string{scope}, "=", full)
 	case "道具数", "宠物数":
 		if len(a) != 3 {
 			t.unsupportedCheck(l, "参数无法解析")
@@ -658,8 +771,8 @@ func (t *translator) check(l sourceLine) {
 		default:
 			name := subject
 			if scope == "道具" {
-				full, ok := t.items(name)
-				if !ok {
+				full, n := t.items(name)
+				if n != 1 {
 					t.unsupportedCheck(l, "道具名在本服道具表中不唯一或不存在")
 					return
 				}
@@ -723,6 +836,22 @@ func (t *translator) check(l sourceLine) {
 	default:
 		t.unsupportedCheck(l, "原生条件没有对应项")
 	}
+}
+
+// itemScope accepts the helper's item locations: * (bag and equipment), ?
+// (bag), a bag slot 1..45, an equipment slot 101..109 or a range of either.
+func itemScope(s string) bool {
+	if s == "*" || s == "?" {
+		return true
+	}
+	lo, hi, ranged := strings.Cut(s, "-")
+	if !ranged {
+		hi = lo
+	}
+	a, ea := strconv.Atoi(lo)
+	b, eb := strconv.Atoi(hi)
+	slot := func(n int) bool { return n >= 1 && n <= 45 || n >= 101 && n <= 109 }
+	return ea == nil && eb == nil && slot(a) && slot(b) && a <= b && (a > 100) == (b > 100)
 }
 
 func isNumber(s string) bool {

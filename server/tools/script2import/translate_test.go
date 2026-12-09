@@ -11,10 +11,15 @@ import (
 	"sa/server/internal/data"
 )
 
-func exact(name string) (string, bool) {
-	known := map[string]string{"鱼鳃草": "鱼鳃草", "行至玛": "行至玛丽娜丝的羽毛"}
-	full, ok := known[name]
-	return full, ok
+func exact(name string) (string, int) {
+	known := map[string]string{"鱼鳃草": "鱼鳃草", "行至玛": "行至玛丽娜丝的羽毛", "不可思议的贝壳": "不可思议的贝壳"}
+	if full, ok := known[name]; ok {
+		return full, 1
+	}
+	if name == "羽毛" {
+		return "", 3
+	}
+	return "", 0
 }
 
 func TestParseSourceSplitsGluedCommandsAndAliases(t *testing.T) {
@@ -56,13 +61,13 @@ func TestTranslateJumpsAndTalks(t *testing.T) {
 		{"w", "0", "0", "东", "required"},
 		{"~say", "你好"},
 		{"waitdlg", "?", "0", "3", "重来"},
-		{"button", "确定"},
+		{"button", "左键"},
 		{"chmap", "12", "10"},
 		{"waitmap", "2001", "5", "~s2-1"},
 		{"goto", "到了"},
 		{"label", "~s2-1"},
 		{"ifitem", "?", "!=", "鱼鳃草", "买草"},
-		{"button", "确定"},
+		{"button", "左键"},
 		{"review", "左按", "440 94"},
 		{"label", "到了"},
 		{"end"},
@@ -154,7 +159,8 @@ func TestLibraryLoadsAsNativeScripts(t *testing.T) {
 	}
 	dir := t.TempDir()
 	out := filepath.Join(dir, "lib.json")
-	if err := writeLibrary(out, "../../internal/activities/script_commands.json", []*entry{e}); err != nil {
+	replay := map[string]replayResult{"s2-test": {ID: "s2-test", Passed: true, Minutes: 1.2, Floor: 2001, At: [2]int{3, 3}, GoldDelta: -300}}
+	if err := writeLibrary(out, "../../internal/activities/script_commands.json", []*entry{e}, &data.Game{}, replay); err != nil {
 		t.Fatal(err)
 	}
 	programs, err := activities.LoadScripts(out)
@@ -162,6 +168,10 @@ func TestLibraryLoadsAsNativeScripts(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := programs[0]
+	if c := got.Contract; c == nil || c.Status != activities.ContractPending || *c.Requires.At != (activities.ContractPlace{Floor: 2000, Anchor: activities.Point{10, 10}}) ||
+		*c.Produces.At != (activities.ContractPlace{Floor: 2001, Anchor: activities.Point{3, 3}}) || c.Consumes.Minutes != 2 || c.Consumes.Gold != 300 {
+		t.Fatalf("contract = %+v", got.Contract)
+	}
 	want := [][]string{{"waitmap", "2000", "3"}, {"walkpos", "10", "10"}, {"set", "自动逃跑", "1"}, {"npc_keyword", "开门"},
 		{"chmap", "12", "10"}, {"waitmap", "2001", "3"}, {"walkpos", "3", "3"}, {"end"}}
 	if got.ID != "s2-test" || got.Floor != 2000 || got.Anchor != (activities.Point{10, 10}) || !reflect.DeepEqual(got.Code, want) {
@@ -198,5 +208,113 @@ func TestUnknownLineBlocksPilot(t *testing.T) {
 	e := &entry{ID: "s2-x", Rel: "x.txt", Title: "x", Category: "交通", Program: p, Report: testWorld().validate(p)}
 	if e.status() != "unsupported" || e.Report.Unsupported[unknownCommand] != 1 || pilotReady(e) {
 		t.Fatalf("status %s unsupported %v ready %v", e.status(), e.Report.Unsupported, pilotReady(e))
+	}
+}
+
+func TestTranslateWindowClicksTwoStepsPetMailAndItemScopes(t *testing.T) {
+	src := strings.Join([]string{
+		"人物方向 东",
+		"对话 让开",
+		"左按 237 311",
+		"对话框 选择,1",
+		"左按 305 157",
+		"坐标 10 10",
+		"二步 10 10 西南",
+		"宠物邮件 0,不可思议的贝壳,2",
+		"道具有 *,羽毛",
+		"正确跳转 有",
+		"道具有 104-105,鱼鳃草",
+		"错误跳转 没有",
+		"道具有 启动石",
+		"左按 416 168",
+	}, "\n")
+	p := translate(parseSource(src), exact)
+	want := [][]string{
+		{"w", "0", "0", "东", "required"},
+		{"~say", "让开"},
+		{"button", "左键"},
+		{"waitdlg", "选择", "1", "3"},
+		{"review", "左按", "305 157"},
+		{"walkpos", "10", "10"},
+		{"walkpos", "10", "10"},
+		{"walkpos", "8", "12"},
+		{"petmail", "0", "不可思议的贝壳", "2"},
+		{"ifitem", "*", "LIKE", "*羽毛*", "有"},
+		{"ifitem", "104-105", "!=", "鱼鳃草", "没有"},
+		{"~click", "416", "168"},
+	}
+	if !reflect.DeepEqual(p.steps, want) {
+		t.Fatalf("steps:\n%q\nwant:\n%q", p.steps, want)
+	}
+	var unsupported []string
+	for _, n := range p.notes {
+		if n.Kind == "unsupported" {
+			unsupported = append(unsupported, n.Detail)
+		}
+	}
+	if len(unsupported) != 2 || !strings.HasPrefix(unsupported[0], "左按") || !strings.HasPrefix(unsupported[1], "道具有") {
+		t.Fatalf("unsupported = %q", unsupported)
+	}
+}
+
+func TestScreenTileMatchesClientProjection(t *testing.T) {
+	for _, test := range []struct{ sx, sy, dx, dy int }{
+		{320, 240, 0, 0}, {352, 216, 1, 0}, {352, 264, 0, 1}, {320, 192, 1, -1},
+		{485, 369, 0, 5}, {484, 158, 4, 1}, {316, 138, 2, -2}, {194, 140, 0, -4},
+	} {
+		if dx, dy := screenTile(test.sx, test.sy); dx != test.dx || dy != test.dy {
+			t.Errorf("(%d,%d) → (%d,%d), want (%d,%d)", test.sx, test.sy, dx, dy, test.dx, test.dy)
+		}
+	}
+}
+
+func TestValidateResolvesMapClicks(t *testing.T) {
+	// From (10,10) a click three tiles east crosses the warp at (12,10).
+	src := "地图 2000\n坐标 10 10\n左按 416 168\n地图 2001\n坐标 3 3\n左按 384 240\n左按 384 240"
+	p := translate(parseSource(src), exact)
+	r := testWorld().validate(p)
+	want := [][]string{{"waitmap", "2000", "3"}, {"walkpos", "10", "10"}, {"chmap", "12", "10"}, {"waitmap", "2001", "3"},
+		{"walkpos", "3", "3"}, {"walkpos", "4", "4"}, {"review", "左按", "384 240"}}
+	if !reflect.DeepEqual(p.steps, want) {
+		t.Fatalf("steps = %q", p.steps)
+	}
+	if r.Unsupported["左按"] != 1 || r.Warps != 1 || len(r.Repairs) != 2 || len(r.Errors) != 0 {
+		t.Fatalf("report = %+v", r)
+	}
+}
+
+func TestFeatherByDestination(t *testing.T) {
+	feathers := map[int]string{5000: "福尔德村|福尔德村", 5106: "长老房间|达那村", 3400: "奇喀喀村|奇喀喀村", 3300: "乌鲁力村|乌鲁力村"}
+	for name, want := range map[string]string{"飞行至福尔": "feather:5000", "至福": "feather:5000", "行至达那": "feather:5106",
+		"飞行至达": "feather:5106", "行至奇": "feather:3400", "福尔德村": "feather:5000", "村": "", "至伊甸": ""} {
+		got, n := featherByDestination(feathers, name)
+		if got != want || (n == 1) != (want != "") {
+			t.Errorf("%s → %q (%d), want %q", name, got, n, want)
+		}
+	}
+}
+
+func TestValidateTalksToGatekeeperOnWarp(t *testing.T) {
+	w := testWorld()
+	w.warps[2000][[2]int{15, 10}] = data.Warp{Floor: 2000, X: 15, Y: 10, ToFloor: 2001, ToX: 2, ToY: 2}
+	w.npcs[2000] = append(w.npcs[2000], data.NPC{Floor: 2000, X: 15, Y: 10, Name: "守门人", Function: "WarpMan",
+		Arg: "WARP:2001,2,2|FREE:LV>64&ENDEV=4|MONEY:-1"})
+	p := translate(parseSource("地图 2000\n坐标 14 10\n切换地图 15 10\n坐标 3 3"), exact)
+	r := w.validate(p)
+	want := [][]string{{"waitmap", "2000", "3"}, {"walkpos", "14", "10"}, {"talk", "15", "10"}, {"button", "左键"},
+		{"waitmap", "2001"}, {"walkpos", "3", "3"}}
+	if !reflect.DeepEqual(p.steps, want) || len(r.Errors) != 0 {
+		t.Fatalf("steps = %q errors %+v", p.steps, r.Errors)
+	}
+	if !reflect.DeepEqual(r.Gates, []string{"守门人：LV>64&ENDEV=4"}) || !reflect.DeepEqual(r.Floors, []int{2000, 2001}) {
+		t.Fatalf("gates %q floors %v", r.Gates, r.Floors)
+	}
+	// From two tiles away the route first steps next to the gatekeeper.
+	p = translate(parseSource("地图 2000\n坐标 13 10\n切换地图 15 10\n地图 2001"), exact)
+	r = w.validate(p)
+	want = [][]string{{"waitmap", "2000", "3"}, {"walkpos", "13", "10"}, {"walkpos", "14", "10"}, {"talk", "15", "10"},
+		{"button", "左键"}, {"waitmap", "2001", "3"}}
+	if !reflect.DeepEqual(p.steps, want) || len(r.Errors) != 0 {
+		t.Fatalf("steps = %q errors %+v", p.steps, r.Errors)
 	}
 }
