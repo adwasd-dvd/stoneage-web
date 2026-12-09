@@ -157,6 +157,35 @@ func TestDuplicateIDsAreRejected(t *testing.T) {
 	}
 }
 
+// Duel-only mode (-skip-pve: no PvE writer) must reject duplicate ids before
+// any duel runs, instead of letting the later build overwrite the earlier one.
+func TestDuelOnlyRejectsDuplicateIDs(t *testing.T) {
+	g := loadTestGame(t)
+	rules := world.DefaultRules()
+	plan := testPlan(t, g)
+	other := plan.Builds[0]
+	other.Stats = "AGI" // same id, different build
+	plan.Builds = append(plan.Builds, other)
+	plan.Duels = []Duel{{Band: "Lv30", Builds: []string{"t-STR"}, Runs: 2}}
+	var duels bytes.Buffer
+	if err := execute(g, rules, plan, "", 1, &duels, nil); err == nil || duels.Len() != 0 {
+		t.Fatalf("duel-only run accepted a duplicate build id (err %v, %d bytes written)", err, duels.Len())
+	}
+	if err := runDuels(g, rules, plan, 1, io.Discard); err == nil {
+		t.Fatal("runDuels accepted a duplicate build id")
+	}
+	plan = testPlan(t, g)
+	plan.Opponents = append(plan.Opponents, plan.Opponents[0])
+	if err := execute(g, rules, plan, "", 1, io.Discard, nil); err == nil {
+		t.Fatal("duel-only run accepted a duplicate opponent id")
+	}
+	plan = testPlan(t, g)
+	plan.Duels = []Duel{{Band: "Lv30", Builds: []string{"t-STR", "missing"}}}
+	if err := execute(g, rules, plan, "", 1, io.Discard, nil); err == nil {
+		t.Fatal("a duel naming an unknown build was accepted")
+	}
+}
+
 // Duels replay exactly for a seed and do not depend on the worker count; a
 // learned guard skill is written into the pet and used by name.
 func TestDuelsAreDeterministic(t *testing.T) {

@@ -7,17 +7,19 @@
 //	metasim -plan plan.json -config ../config.yaml -exprate 3 -out results.csv
 //
 // testdata/example-plan.json is a public plan (wild Lv1 pets and shop gear
-// at Lv30 and Lv60) that reviewers can rerun from the repository root:
+// at Lv30 and Lv60) that reviewers can rerun from the server module
+// directory (server/, where go.mod is):
 //
-//	go run ./server/tools/metasim -plan server/tools/metasim/testdata/example-plan.json \
-//	    -config config.yaml -exprate 3 -out example.csv
+//	cd server
+//	go run ./tools/metasim -plan tools/metasim/testdata/example-plan.json \
+//	    -config ../config.yaml -exprate 3 -out example.csv -duel-out example-duel.csv
 //
 // with STONEAGE_TEST_DATA and STONEAGE_FISHING_AREA_TEST_DATA set. Against
 // the v0.2.3 gamedata and docs/ok-gmsv-data the output's SHA-256 is
 // 22f1447fffd85a9f9d382c1ce9de0489894ec26df84049a19a7d438ac1940659; for
 // example Lv30-wild-AGI wins 100% at abu6 with about 153,919 XP per hour.
-// Adding -duel-out example-duel.csv also runs the plan's Lv60 round robin
-// under the duel rules; that file's SHA-256 is
+// -duel-out also runs the plan's Lv60 round robin under the duel rules;
+// example-duel.csv's SHA-256 is
 // 569ae2a454996e0ecb9258a67ce2327cf02962edddf278266e1d6e009f0d123d, and
 // Lv60-wild-BAL beats Lv60-wild-STR in 95% of 200 duels.
 package main
@@ -81,30 +83,27 @@ func main() {
 	}
 	log.Printf("game data loaded in %s; expRate %.2f shareExp %v enemyGuardRate %.2f battleSpeed %.2f",
 		time.Since(start).Round(time.Millisecond), rules.ExpRate, rules.ShareExp, rules.EnemyGuardRate, rules.BattleSpeed)
+	var duelW, pveW io.Writer
 	if *duelOut != "" {
 		f, err := os.Create(*duelOut)
 		if err != nil {
 			log.Fatal(err)
 		}
-		if err := runDuels(game, rules, plan, max(1, *workers), f); err != nil {
-			log.Fatal(err)
-		}
-		f.Close()
-		log.Printf("duels done in %s", time.Since(start).Round(time.Second))
-	}
-	if *skipPvE {
-		return
-	}
-	w := io.Writer(os.Stdout)
-	if *out != "" {
-		f, err := os.Create(*out)
-		if err != nil {
-			log.Fatal(err)
-		}
 		defer f.Close()
-		w = f
+		duelW = f
 	}
-	if err := runPlan(game, rules, plan, *only, max(1, *workers), w); err != nil {
+	if !*skipPvE {
+		pveW = os.Stdout
+		if *out != "" {
+			f, err := os.Create(*out)
+			if err != nil {
+				log.Fatal(err)
+			}
+			defer f.Close()
+			pveW = f
+		}
+	}
+	if err := execute(game, rules, plan, *only, max(1, *workers), duelW, pveW); err != nil {
 		log.Fatal(err)
 	}
 	log.Printf("done in %s", time.Since(start).Round(time.Second))
@@ -332,13 +331,31 @@ func (sim *Sim) evaluate(p pair, plan *Plan) (Summary, error) {
 	return sim.series(p, p.build.Heal, best, plan.Seed, "", plan.Runs)
 }
 
+// execute validates the plan once, then runs the duels (when duelW is set)
+// and the build-versus-opponent batch (when pveW is set, i.e. without -skip-pve).
+func execute(game *data.Game, rules world.Rules, plan *Plan, only string, workers int, duelW, pveW io.Writer) error {
+	if err := plan.validate(); err != nil {
+		return err
+	}
+	if duelW != nil {
+		if err := runDuels(game, rules, plan, workers, duelW); err != nil {
+			return err
+		}
+		log.Printf("duels done")
+	}
+	if pveW != nil {
+		return runPlan(game, rules, plan, only, workers, pveW)
+	}
+	return nil
+}
+
 func runPlan(game *data.Game, rules world.Rules, plan *Plan, only string, workers int, w io.Writer) error {
+	if err := plan.validate(); err != nil {
+		return err
+	}
 	probe := newSim(game, rules, plan.MaxRounds)
 	opps := map[string]*Opp{}
 	for _, o := range plan.Opponents {
-		if _, dup := opps[o.ID]; dup {
-			return fmt.Errorf("opponent id %s is defined twice", o.ID)
-		}
 		r, err := probe.resolve(o)
 		if err != nil {
 			return err
@@ -347,12 +364,7 @@ func runPlan(game *data.Game, rules world.Rules, plan *Plan, only string, worker
 	}
 	var pairs []pair
 	var errs []error
-	builds := map[string]bool{}
 	for _, b := range plan.Builds {
-		if builds[b.ID] {
-			return fmt.Errorf("build id %s is defined twice", b.ID)
-		}
-		builds[b.ID] = true
 		if only != "" && b.Band != only {
 			continue
 		}

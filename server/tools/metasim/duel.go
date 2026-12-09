@@ -82,6 +82,9 @@ type duelPair struct {
 }
 
 func runDuels(game *data.Game, rules world.Rules, plan *Plan, workers int, w io.Writer) error {
+	if err := plan.validate(); err != nil {
+		return err
+	}
 	byID := map[string]Build{}
 	for _, b := range plan.Builds {
 		byID[b.ID] = b

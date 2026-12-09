@@ -96,6 +96,46 @@ func loadPlan(path string) (*Plan, error) {
 	return &p, nil
 }
 
+// validate checks what both entries (runPlan and runDuels) rely on: unique
+// band, build and opponent ids, and duels that name known bands and builds.
+func (p *Plan) validate() error {
+	seen := map[string]bool{}
+	for _, b := range p.Bands {
+		if seen["band|"+b.Name] {
+			return fmt.Errorf("band %s is defined twice", b.Name)
+		}
+		seen["band|"+b.Name] = true
+	}
+	for _, b := range p.Builds {
+		if seen["build|"+b.ID] {
+			return fmt.Errorf("build id %s is defined twice", b.ID)
+		}
+		seen["build|"+b.ID] = true
+	}
+	for _, o := range p.Opponents {
+		if seen["opp|"+o.ID] {
+			return fmt.Errorf("opponent id %s is defined twice", o.ID)
+		}
+		seen["opp|"+o.ID] = true
+	}
+	for _, d := range p.Duels {
+		if !seen["band|"+d.Band] {
+			return fmt.Errorf("duel: unknown band %s", d.Band)
+		}
+		in := map[string]bool{}
+		for _, id := range d.Builds {
+			if !seen["build|"+id] {
+				return fmt.Errorf("duel: unknown build %s", id)
+			}
+			if in[id] {
+				return fmt.Errorf("duel in %s lists build %s twice", d.Band, id)
+			}
+			in[id] = true
+		}
+	}
+	return nil
+}
+
 func (p *Plan) band(name string) (Band, bool) {
 	for _, b := range p.Bands {
 		if b.Name == name {
