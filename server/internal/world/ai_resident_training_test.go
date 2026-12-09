@@ -692,7 +692,13 @@ func TestResidentRechecksSeaReadinessAfterLosingBattlePet(t *testing.T) {
 		backup.Level = 35
 		pet.Vital, pet.Str, pet.Tgh, pet.Dex = 8500, 9000, 8500, 8500
 		pet.HP = w.petMaxHP(pet)
+		// The strong pet fails the sea gate on health (with loyalty, the only
+		// pet gates left, #530), so the qualified reserve must take over.
+		pet.HP = w.petMaxHP(pet) * 7 / 10
 		e.pets.Pets[2] = &backup
+		if w.residentSeaPetReady(e, pet) || !w.residentSeaPetReady(e, &backup) {
+			t.Fatalf("scenario: main loyalty=%d backup loyalty=%d", w.petLoyalty(e, pet), w.petLoyalty(e, &backup))
+		}
 
 		if !w.travelAIResident(e) || e.pets.Battle != 2 || p.resident.returning {
 			t.Errorf("expected reserve: map=%d busy=%v type=%d loyalty=%d health=%d/%d ready=%v available=%v standby=%d mounted=%d returning=%v", e.floor, e.busy(), backup.TempNo, w.petLoyalty(e, &backup), backup.HP, w.petMaxHP(&backup), w.residentSeaPetReady(e, &backup), w.residentBattlePetAvailable(e, 2), e.pets.Standby, e.pets.Ride, p.resident.returning)
@@ -798,6 +804,13 @@ func TestResidentKeepsProductiveAbuFallback(t *testing.T) {
 		}
 		sample.Level = 44
 		p.resident.training.known[area.Index] = sample
+		// Keep the sea closed (pet below the battle loyalty floor) so Abu is
+		// the strongest option left; an open sea route correctly wins (#530).
+		pet := w.petAt(e, e.pets.Battle)
+		pet.VariableAI = -100000
+		if w.residentReadyForSea(e) {
+			t.Fatal("scenario: the sea should be closed")
+		}
 		for _, level := range []int{47, 48} {
 			e.char.Level = level
 			if !w.residentDungeonTrainingFits(e, &residentDungeons[1]) {
@@ -808,6 +821,16 @@ func TestResidentKeepsProductiveAbuFallback(t *testing.T) {
 		if w.residentDungeonTrainingFits(e, &residentDungeons[1]) {
 			t.Error("a safe route should not keep the resident fighting one-XP mobs")
 		}
+		pet.VariableAI, pet.Level = 10000, 40
+		pet.HP = w.petMaxHP(pet)
+		e.char.Level = 48
+		if !w.residentReadyForSea(e) {
+			t.Fatal("scenario: a loyal Lv40 pet should open the sea")
+		}
+		if w.residentDungeonTrainingFits(e, &residentDungeons[1]) {
+			t.Error("Abu should give way once the sea route opens")
+		}
+		pet.VariableAI = -100000
 		e.char.Level = 47
 		w.markResidentTrainingDanger(e, area, 1, nil)
 		if w.residentDungeonTrainingFits(e, &residentDungeons[1]) {

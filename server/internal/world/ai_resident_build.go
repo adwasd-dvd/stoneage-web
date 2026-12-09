@@ -92,7 +92,7 @@ func (w *World) improveResidentBattlePet(e *entity) {
 		return
 	}
 	current := e.pets.Battle
-	onSeaRoute := e.floor == 31401 || r.trainingRoute == &residentDungeons[2]
+	onSeaRoute := e.floor == 31401 || r.trainingRoute == &residentDungeons[2] || w.now().Before(r.seaPetPrepUntil)
 	preserveSeaReadiness := onSeaRoute && !r.returning && w.residentSeaPetRouteReady(e, current)
 	before, ownSpeed, beforeAffinity := 0, 0, 0
 	compareTempo := r.intent.Goal == "train" || r.intent.Goal == "team" || residentOwnTeam(e)

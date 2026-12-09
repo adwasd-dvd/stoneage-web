@@ -480,6 +480,74 @@ func (w *World) settleResidentTraining(e *entity, trial *residentTrainingTrial) 
 
 // A confirmed loss follows the encounter area even if return-to-town
 // interrupts a short training window before it can supply a useful sample.
+// residentAreaLoss is one resident's recent fight loss in an encounter area,
+// with the strength it fought with.
+type residentAreaLoss struct {
+	at      time.Time
+	loadout residentTrainingLoadout
+	party   int
+}
+
+// residentSharedLossWindow is how long one resident's loss warns the others.
+const residentSharedLossWindow = time.Hour
+
+func (w *World) shareResidentAreaLoss(area int, loss residentAreaLoss) {
+	if w.residentAreaLosses == nil {
+		w.residentAreaLosses = make(map[int][]residentAreaLoss)
+	}
+	kept := w.residentAreaLosses[area][:0]
+	for _, old := range w.residentAreaLosses[area] {
+		if loss.at.Sub(old.at) < residentSharedLossWindow {
+			kept = append(kept, old)
+		}
+	}
+	w.residentAreaLosses[area] = append(kept, loss)
+}
+
+// residentSharedTrainingDanger reports whether another resident lost a fight
+// in this area within the last hour with a strength this resident does not
+// clearly improve on, in a party no smaller. Each resident used to learn only
+// from its own loss, so a dangerous route such as the Namida undersea kept
+// drawing equally strong residents one after another (#523 replay 8).
+func (w *World) residentSharedTrainingDanger(e *entity, area int) bool {
+	losses := w.residentAreaLosses[area]
+	if len(losses) == 0 {
+		return false
+	}
+	now, party := w.now(), residentTrainingPartySize(e)
+	current := w.residentTrainingLoadout(e)
+	for _, loss := range losses {
+		if now.Sub(loss.at) < residentSharedLossWindow && party <= loss.party && !current.clearlyStrongerThan(loss.loadout) &&
+			!w.residentTrainingHasSupport(e, loss.loadout) {
+			return true
+		}
+	}
+	return false
+}
+
+// residentNativeDestinationFloor reports whether a native training route
+// ends on this floor.
+func residentNativeDestinationFloor(floor int) bool {
+	for _, d := range residentTrainingDestinations {
+		if d.script != nil && d.script.Destination.Floor == floor {
+			return true
+		}
+	}
+	return false
+}
+
+func residentTrainingPartySize(e *entity) int {
+	size := 1
+	if e.party != nil {
+		for _, member := range e.party.slots {
+			if member != nil && member != e && member.char.Level+8 >= e.char.Level {
+				size++
+			}
+		}
+	}
+	return size
+}
+
 func (w *World) markResidentTrainingDanger(e *entity, area *data.EncountArea, partySize int, loadout *residentTrainingLoadout) {
 	w.markResidentTrainingRisk(e, area, partySize, loadout, "战败")
 }
@@ -517,6 +585,13 @@ func (w *World) markResidentTrainingRisk(e *entity, area *data.EncountArea, part
 	if loadout != nil {
 		retryAfter = 0
 	}
+	if loadout != nil {
+		loss := residentAreaLoss{at: w.now(), loadout: *loadout, party: partySize}
+		w.shareResidentAreaLoss(area.Index, loss)
+		if route := residentNativeRouteByID(r.nativeRouteID); route != nil && route.Destination.Encounter != area.Index {
+			w.shareResidentAreaLoss(route.Destination.Encounter, loss)
+		}
+	}
 	sample := r.training.known[area.Index]
 	sample.UnsafeUntil = w.now().Add(retryAfter)
 	sample.UnsafeLevel, sample.UnsafeParty = e.char.Level, partySize
@@ -549,7 +624,11 @@ func (w *World) markResidentTrainingRisk(e *entity, area *data.EncountArea, part
 	}
 	if loadout != nil {
 		hp, _ := w.maxHPMP(e)
-		if reason == residentTrainingWithdrawal && e.floor == area.Floor && (e.char.HP < 0 || e.char.HP*5 >= hp*3) {
+		// On a native expedition's destination floor the neighbouring areas
+		// are as strong as the one just lost; replay 9 (#523) showed residents
+		// withdrawing and losing again at once. Resupply instead.
+		if reason == residentTrainingWithdrawal && e.floor == area.Floor && (e.char.HP < 0 || e.char.HP*5 >= hp*3) &&
+			!residentNativeDestinationFloor(area.Floor) {
 			if alternative, ok := w.residentNearbyTrainingAnchor(e); ok {
 				r.returning = false
 				r.training.replacement, r.training.replacementFloor = alternative, e.floor
