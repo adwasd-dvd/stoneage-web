@@ -263,6 +263,19 @@ class DashboardTest(unittest.TestCase):
         response = MemoryHandler(message, ("127.0.0.1", 1), None).response
         return response.split(b"\r\n\r\n", 1)
 
+    def test_large_responses_are_gzipped_only_when_accepted(self):
+        import gzip
+        plain = MemoryHandler(b"GET /app.js HTTP/1.1\r\nHost: localhost\r\n\r\n", ("127.0.0.1", 1), None).response
+        headers, body = plain.split(b"\r\n\r\n", 1)
+        self.assertNotIn(b"Content-Encoding", headers)
+        zipped = MemoryHandler(b"GET /app.js HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: gzip, br\r\n\r\n",
+                               ("127.0.0.1", 1), None).response
+        zheaders, zbody = zipped.split(b"\r\n\r\n", 1)
+        self.assertIn(b"Content-Encoding: gzip", zheaders)
+        self.assertIn(f"Content-Length: {len(zbody)}".encode(), zheaders)
+        self.assertEqual(gzip.decompress(zbody), body)
+        self.assertLess(len(zbody), len(body))
+
     def test_snapshot_and_source_rules(self):
         headers, body = self.request("/api/snapshot?campaign=residents-10000")
         self.assertIn(b"200 OK", headers)
