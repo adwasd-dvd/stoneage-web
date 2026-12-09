@@ -394,6 +394,10 @@ func (w *World) PetState(charID, slot int, state string) {
 			w.petsChanged(e)
 			return
 		}
+		if b.Pets[slot].Egg != nil && state != "rest" {
+			w.sysMsg(e, "宠物蛋不能出战或待命。", colorYellow) // #584：蛋只能休息
+			return
+		}
 		switch state {
 		case "rest":
 			b.Standby &^= bit

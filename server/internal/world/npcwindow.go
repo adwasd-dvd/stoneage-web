@@ -212,6 +212,10 @@ func (w *World) npcWindowReply(charID, npcID, seq, button int, data string) {
 		w.professionShopReply(p, n, win, button, data)
 	case "Transmigration":
 		w.transReply(p, n, win, button, data)
+	case "PetFusion":
+		if !p.busy() {
+			w.petFusionReply(p, n, win, button, data)
+		}
 	}
 }
 

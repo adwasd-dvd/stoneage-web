@@ -786,25 +786,30 @@ func (w *World) updateTimeMen() {
 	hour := w.saHour()
 	for _, n := range w.timeMen {
 		s, _ := w.timeManSprite(n, hour)
-		if s == n.sprite {
+		w.setNPCSprite(n, s)
+	}
+}
+
+// setNPCSprite 换 NPC 的形象并通知看得到的人；timeManHidden 是藏起来。
+func (w *World) setNPCSprite(n *entity, s int) {
+	if s == n.sprite {
+		return
+	}
+	wasHidden := n.hidden()
+	n.sprite = s
+	for _, o := range w.floors[n.floor] {
+		if o.client == nil {
 			continue
 		}
-		wasHidden := n.hidden()
-		n.sprite = s
-		for _, o := range w.floors[n.floor] {
-			if o.client == nil {
-				continue
-			}
-			switch {
-			case n.hidden() && o.visible[n.id]:
-				delete(o.visible, n.id)
-				o.client.Send(&proto.ObjDisappear{IDs: []int{n.id}})
-			case !n.hidden() && wasHidden && near(o, n):
-				o.visible[n.id] = true
-				o.client.Send(&proto.ObjAppear{Objs: []proto.ObjInfo{n.info()}})
-			case !n.hidden() && o.visible[n.id]:
-				o.client.Send(&proto.ObjSprite{ID: n.id, Sprite: s})
-			}
+		switch {
+		case n.hidden() && o.visible[n.id]:
+			delete(o.visible, n.id)
+			o.client.Send(&proto.ObjDisappear{IDs: []int{n.id}})
+		case !n.hidden() && wasHidden && near(o, n):
+			o.visible[n.id] = true
+			o.client.Send(&proto.ObjAppear{Objs: []proto.ObjInfo{n.info()}})
+		case !n.hidden() && o.visible[n.id]:
+			o.client.Send(&proto.ObjSprite{ID: n.id, Sprite: s})
 		}
 	}
 }
