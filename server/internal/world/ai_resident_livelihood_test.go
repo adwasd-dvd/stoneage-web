@@ -54,6 +54,7 @@ func TestResidentLivelihoodWarnsRecoversAndRenews(t *testing.T) {
 		p.resident.credit = residentCredit{Principal: 30}
 		w.EnableResidentElimination()
 		w.aiActors.elimination.Last = time.Time{} // a scheduled round is due
+		p.resident.ledger.NegativeSince = now.Add(-residentNegativeHold)
 		if w.reviewResidentLivelihood(e) || p.resident.livelihood.Reincarnate == nil {
 			t.Error("a new character must not erase an outstanding loan")
 		}
@@ -243,6 +244,7 @@ func TestResidentLivelihoodReviewsBothMembersOfAnAutonomousTeam(t *testing.T) {
 		now = now.Add(residentProbationPeriod)
 		w.EnableResidentElimination()
 		w.aiActors.elimination.Last = time.Time{} // a scheduled round is due
+		follower.resident.ledger.NegativeSince = now.Add(-residentNegativeHold)
 		w.stepAIActors(now, false, false, false)
 		if b.party != team || follower.resident.livelihood.Generation != 1 || b.char.ID != oldID ||
 			follower.resident.livelihood.Reincarnate == nil || leader.resident.livelihood.Reincarnate != nil {

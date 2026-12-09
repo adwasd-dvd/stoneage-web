@@ -42,20 +42,23 @@ type residentBehaviorSpend struct {
 // residentBehaviorLedger covers the current life only. Saves without it spent
 // nothing. Counts and Last are keyed by the cap tier, such as pet:A or item:B-.
 type residentBehaviorLedger struct {
-	Spent     float64                 `json:"spent"`
-	ItemSpent float64                 `json:"itemSpent,omitempty"`
-	Counts    map[string]int          `json:"counts,omitempty"`
-	Last      map[string]time.Time    `json:"last,omitempty"`
-	Items     []int                   `json:"items,omitempty"`
-	GiftStage *int                    `json:"giftStage,omitempty"` // a gift pet is pending: 0 new, n after n reincarnations
-	GiftPick  int                     `json:"giftPick,omitempty"`  // template chosen in the previous life's plan
-	Marks     []residentScoreMark     `json:"marks,omitempty"`     // net score at recent elimination rounds
-	Entries   []residentBehaviorSpend `json:"entries,omitempty"`
+	Spent     float64              `json:"spent"`
+	ItemSpent float64              `json:"itemSpent,omitempty"`
+	Counts    map[string]int       `json:"counts,omitempty"`
+	Last      map[string]time.Time `json:"last,omitempty"`
+	Items     []int                `json:"items,omitempty"`
+	GiftStage *int                 `json:"giftStage,omitempty"` // a gift pet is pending: 0 new, n after n reincarnations
+	GiftPick  int                  `json:"giftPick,omitempty"`  // template chosen in the previous life's plan
+	Marks     []residentScoreMark  `json:"marks,omitempty"`     // net score at recent elimination rounds
+	// NegativeSince is when the net score last dropped below zero; it clears
+	// when the score returns to zero or above.
+	NegativeSince time.Time               `json:"negativeSince,omitzero"`
+	Entries       []residentBehaviorSpend `json:"entries,omitempty"`
 }
 
 func (l residentBehaviorLedger) clone() *residentBehaviorLedger {
 	if l.Spent == 0 && len(l.Entries) == 0 && len(l.Counts) == 0 && len(l.Last) == 0 && l.GiftStage == nil &&
-		l.GiftPick == 0 && len(l.Marks) == 0 {
+		l.GiftPick == 0 && len(l.Marks) == 0 && l.NegativeSince.IsZero() {
 		return nil
 	}
 	l.Counts = cloneCounts(l.Counts)
@@ -107,6 +110,20 @@ func (r *aiResident) earnedPoints() float64 {
 
 func (r *aiResident) netPoints() float64 {
 	return r.earnedPoints() - r.ledger.Spent
+}
+
+// trackNegative updates when the net score went negative. It reports whether
+// the tracker changed.
+func (r *aiResident) trackNegative(now time.Time) bool {
+	switch negative := r.netPoints() < 0; {
+	case negative && r.ledger.NegativeSince.IsZero():
+		r.ledger.NegativeSince = now
+	case !negative && !r.ledger.NegativeSince.IsZero():
+		r.ledger.NegativeSince = time.Time{}
+	default:
+		return false
+	}
+	return true
 }
 
 // ResidentExchangeQuota counts exchanges per cap tier for the current local
@@ -245,6 +262,7 @@ func (w *World) askResidentModel(e *entity, instructions string, input any, deli
 // ranked eligible resident.
 const (
 	residentEliminationMinLife   = 24 * time.Hour
+	residentNegativeHold         = 2 * time.Hour // negative this long before a round eliminates
 	residentEliminationMinPool   = 8
 	residentEliminationWarnCount = 5
 	residentEliminationPlanWait  = 2 * time.Minute
@@ -270,6 +288,7 @@ type residentEliminationRound struct {
 	Bottom   int       `json:"bottom"`
 	Pool     int       `json:"pool"`
 	Reprieve bool      `json:"reprieve,omitempty"`
+	Recent   int       `json:"recentNegative,omitempty"` // negative for under 2 h, spared this round
 }
 
 type residentEliminationState struct {
@@ -415,12 +434,17 @@ func (w *World) runResidentEliminationRound() {
 			continue
 		}
 		life, net := r.livelihood, r.netPoints()
+		r.trackNegative(now)
 		gain := residentDayGain(r, now)
 		r.ledger.Marks = append(r.ledger.Marks, residentScoreMark{At: now, Net: net})
 		if extra := len(r.ledger.Marks) - residentScoreMarks; extra > 0 {
 			r.ledger.Marks = slices.Delete(r.ledger.Marks, 0, extra)
 		}
 		switch {
+		case net < 0 && now.Sub(life.Started) >= residentLifeGrace && now.Sub(r.ledger.NegativeSince) < residentNegativeHold:
+			round.Recent++
+			w.recordAIProfile(p, "负分淘汰", fmt.Sprintf("净分 %.1f，转负不到 2 小时，本轮暂不淘汰", net))
+			w.saveAIActor(p.entity)
 		case net < 0 && now.Sub(life.Started) >= residentLifeGrace:
 			round.Negative++
 			w.markResidentElimination(p, "负分淘汰", fmt.Sprintf("净分 %.1f", net), false)

@@ -318,9 +318,12 @@ func TestResidentEliminationScheduleSurvivesRestart(t *testing.T) {
 func TestResidentEliminationTakesEveryNegativeThenTheBottomOne(t *testing.T) {
 	w, profiles, _ := eliminationFixture(t, 11)
 	w.Do(func() {
+		held := w.now().Add(-residentNegativeHold)
 		profiles[0].resident.training.points = -5
+		profiles[0].resident.ledger.NegativeSince = held
 		profiles[1].resident.training.points = 100
 		profiles[1].resident.ledger.Spent = 150 // spending counts toward a negative score
+		profiles[1].resident.ledger.NegativeSince = held
 		profiles[2].resident.livelihood.Started = w.now().Add(-10 * time.Minute)
 		profiles[2].resident.training.points = -1 // a brand-new life keeps its grace period
 		w.aiActors.elimination.Last = time.Time{}
@@ -492,6 +495,53 @@ func TestResidentPetCatalogValidatesEntries(t *testing.T) {
 			if pet.TempNo != 2061 || pet.Level != 1 || pet.HP <= 0 {
 				t.Fatalf("a template without an enemy definition should still yield a level-1 pet: %+v", pet)
 			}
+		}
+	})
+}
+
+func TestResidentNegativeEliminationNeedsTwoHours(t *testing.T) {
+	w, profiles, now := eliminationFixture(t, 3)
+	w.Do(func() {
+		r := profiles[0].resident
+		e := profiles[0].entity
+		r.training.points = -20
+		*now = now.Add(time.Minute)
+		w.reviewResidentLivelihood(e)
+		since := r.ledger.NegativeSince
+		if since.IsZero() {
+			t.Fatal("the review should note when the score went negative")
+		}
+		if saved := w.aiActorSnapshot(e, e.char); saved.BehaviorLedger == nil || !saved.BehaviorLedger.NegativeSince.Equal(since) {
+			t.Fatal("the negative clock belongs in the save")
+		}
+		w.aiActors.elimination.Last = time.Time{}
+		w.runResidentEliminationRound()
+		if r.livelihood.Reincarnate != nil || w.aiActors.elimination.Rounds[0].Recent != 1 {
+			t.Fatal("a resident negative for under two hours is spared this round")
+		}
+		// Recovery resets the clock.
+		*now = now.Add(time.Hour)
+		r.training.points = 10
+		*now = now.Add(time.Minute)
+		w.reviewResidentLivelihood(e)
+		if !r.ledger.NegativeSince.IsZero() {
+			t.Fatal("returning to zero or above clears the negative clock")
+		}
+		r.training.points = -20
+		*now = now.Add(time.Minute)
+		w.reviewResidentLivelihood(e)
+		restarted := r.ledger.NegativeSince
+		*now = since.Add(residentNegativeHold + time.Minute)
+		w.aiActors.elimination.Last = time.Time{}
+		w.runResidentEliminationRound()
+		if r.livelihood.Reincarnate != nil {
+			t.Fatal("the clock restarts after a recovery")
+		}
+		*now = restarted.Add(residentNegativeHold)
+		w.aiActors.elimination.Last = time.Time{}
+		w.runResidentEliminationRound()
+		if why := r.livelihood.Reincarnate; why == nil || why.Cause != "负分淘汰" {
+			t.Fatal("two hours of continuous negative score is eliminated")
 		}
 	})
 }

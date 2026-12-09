@@ -265,6 +265,7 @@ func (w *World) reviewResidentLivelihood(e *entity) bool {
 	points := r.earnedPoints()
 	shortfall := w.residentCashShortfall(e)
 	result := life.update(now, points, shortfall)
+	negativeChanged := r.trackNegative(now)
 	w.runResidentEliminationRound()
 	if all := w.aiActors.reincarnateAll; all != nil && !all[p.key] && life.Reincarnate == nil {
 		all[p.key] = true
@@ -322,7 +323,7 @@ func (w *World) reviewResidentLivelihood(e *entity) bool {
 			w.recordAIProfile(p, "生计复核", fmt.Sprintf("本次观察未见改善，补给和还款还缺 %d 石币，继续优先挣补给钱。", max(0, shortfall)))
 		}
 	}
-	if before != *life {
+	if before != *life || negativeChanged {
 		w.saveAIActor(e)
 	}
 	return false
