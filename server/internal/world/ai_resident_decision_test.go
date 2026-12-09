@@ -484,3 +484,121 @@ func TestResidentDecisionRetriesSoonWhenTheChoiceCannotRun(t *testing.T) {
 		}
 	})
 }
+
+// heldDecisionModel answers only when released, so a test can move the game
+// clock between the request and the reply.
+type heldDecisionModel struct {
+	reply    string
+	requests chan struct{}
+	release  chan struct{}
+}
+
+func (m heldDecisionModel) Reply(ctx context.Context, _, _ string) (string, error) {
+	m.requests <- struct{}{}
+	<-m.release
+	ReportDialogueTokenUsage(ctx, 100, 10)
+	return m.reply, nil
+}
+
+func TestResidentDecisionJudgesTheModelDeadlineWhenTheReplyArrives(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// replyAfter is the game time between the request and the reply;
+		// resumeAfter when the resident next runs the ladder.
+		replyAfter, resumeAfter time.Duration
+		late                    bool
+	}{
+		{"on time, resident busy afterwards", 5 * time.Second, 5 * time.Minute, false},
+		{"late while the resident was busy", residentDecisionModelTimeout + time.Second, 5 * time.Minute, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, _ := setup(t)
+			model := heldDecisionModel{`{"goal":"pet_train","reason":"按时回复"}`, make(chan struct{}, 1), make(chan struct{})}
+			var e *entity
+			var now time.Time
+			runs := map[string]int{}
+			w.Do(func() {
+				var clock *time.Time
+				e, clock, _ = decisionResident(t, w, "")
+				w.UseAIActorBrain(NewAIDialogue(model, 300, "", "").NewActorBrain())
+				w.stepResidentWaitCap(e)
+				*clock = clock.Add(residentWaitRemedyAfter)
+				now = *clock
+				w.now = func() time.Time { return now }
+				w.decideResidentTraining(e, &e.aiActor.resident.waitCap, now, testDiagnosis(), testOptions(100, 95, runs), -1)
+			})
+			<-model.requests
+			w.Do(func() { now = now.Add(tc.replyAfter) })
+			close(model.release)
+			waitActorCondition(t, w, func() bool {
+				p := e.aiActor.resident.decision.pending
+				return p != nil && p.replied
+			})
+			w.Do(func() {
+				r := e.aiActor.resident
+				now = now.Add(tc.resumeAfter)
+				w.stepResidentTrainingDecision(e, &r.waitCap, now)
+				w.stepResidentTrainingDecision(e, &r.waitCap, now.Add(time.Second))
+				stats := w.aiActors.decisions
+				if tc.late {
+					if runs[residentOptionLowerSpot] != 1 || runs[residentOptionPetTrain] != 0 ||
+						stats.ModelTimeout != 1 || stats.Fallback != 1 || stats.Model != 0 {
+						t.Fatalf("a late reply must run the rule fallback exactly once: %v %+v", runs, stats)
+					}
+				} else if runs[residentOptionPetTrain] != 1 || runs[residentOptionLowerSpot] != 0 ||
+					stats.Model != 1 || stats.ModelTimeout != 0 {
+					t.Fatalf("an on-time reply should still run after the resident was busy: %v %+v", runs, stats)
+				}
+				if r.decision.pending != nil || stats.Decisions != 1 {
+					t.Fatalf("one decision per request: %+v", stats)
+				}
+			})
+		})
+	}
+}
+
+func TestResidentDecisionKeepsMeasuringWhenAReplacementCannotRun(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := decisionResident(t, w, "")
+		r := e.aiActor.resident
+		w.stepResidentWaitCap(e)
+		*now = now.Add(residentWaitRemedyAfter)
+		e.char.Exp = 0
+		runs := map[string]int{}
+		w.decideResidentTraining(e, &r.waitCap, *now, testDiagnosis(), testOptions(200, 60, runs), -1)
+		first := r.decision.active
+		// At minute 10 the hold ends and a replacement is chosen, but it
+		// cannot run: the first sample keeps going.
+		*now = now.Add(residentDecisionHold)
+		failing := testOptions(200, 60, runs)[1:]
+		failing[0].run = func(*World, *entity, *residentWaitCap, time.Time) bool { return false }
+		w.decideResidentTraining(e, &r.waitCap, *now, testDiagnosis(), failing, -1)
+		if r.decision.active != first || len(decisionEvents(e, "练级决策结果")) != 0 ||
+			len(w.aiActors.decisions.Outcomes) != 0 || w.aiActors.decisions.PartialOutcomes != 0 {
+			t.Fatalf("a replacement that cannot run must leave the running sample alone: %+v", w.aiActors.decisions)
+		}
+		e.char.Exp = 100
+		*now = now.Add(residentDecisionOutcomeAfter - residentDecisionHold)
+		w.settleResidentDecision(e, *now, false)
+		if stat := w.aiActors.decisions.Outcomes[residentOptionLowerSpot]; stat.Count != 1 || r.decision.active != nil {
+			t.Fatalf("the first sample should settle at its full window: %+v", w.aiActors.decisions.Outcomes)
+		}
+		if events := decisionEvents(e, "练级决策结果"); len(events) != 1 || events[0].Decision.Outcome.Minutes != 20 ||
+			events[0].Decision.Outcome.Partial {
+			t.Fatalf("one full 20-minute sample: %+v", events)
+		}
+
+		// A replacement that runs ends the current sample early: it is
+		// recorded as partial and kept out of the learning mean.
+		w.decideResidentTraining(e, &r.waitCap, *now, testDiagnosis(), testOptions(60, 200, runs)[1:], -1)
+		*now = now.Add(residentDecisionHold)
+		w.decideResidentTraining(e, &r.waitCap, *now, testDiagnosis(), testOptions(200, 60, runs)[:1], -1)
+		stats := w.aiActors.decisions
+		events := decisionEvents(e, "练级决策结果")
+		if stats.PartialOutcomes != 1 || stats.Outcomes[residentOptionPetTrain].Count != 0 ||
+			len(events) != 2 || !events[1].Decision.Outcome.Partial || events[1].Decision.Outcome.Minutes != 10 {
+			t.Fatalf("an early-ended sample must be marked partial and not learned: %+v %+v", stats, events)
+		}
+	})
+}

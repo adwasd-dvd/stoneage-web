@@ -362,6 +362,7 @@ type ResidentDecisionStats struct {
 	OutputTokens     uint64                                 `json:"output_tokens"`
 	Exhausted        uint64                                 `json:"exhausted"`
 	NotApplied       uint64                                 `json:"not_applied"`
+	PartialOutcomes  uint64                                 `json:"partial_outcomes"`
 	ByKind           map[string]uint64                      `json:"by_kind,omitempty"`
 	Gaps             map[string]uint64                      `json:"gaps,omitempty"`
 	Outcomes         map[string]ResidentDecisionOutcomeStat `json:"outcomes,omitempty"`
@@ -479,6 +480,9 @@ type residentDecisionOutcome struct {
 	XPPerHour           int     `json:"xpPerHour"`
 	LevelPercentPerHour float64 `json:"levelPercentPerHour"`
 	ScorePerHour        float64 `json:"scorePerHour"`
+	// Partial marks a sample a replacement decision ended before its
+	// window; it is recorded but not learned from.
+	Partial bool `json:"partial,omitempty"`
 }
 
 // residentDecisionMarker is the structured part of a "练级决策" history event.
@@ -507,16 +511,18 @@ type residentDecisionFacts struct {
 const residentDecisionPrompt = "居民在等待练级路线，规则已经诊断原因并准备好选项。decision.diagnosis 是逐个练级点未通过的检查（route_level 等级、pet_level 战宠、loyalty 忠诚、hp_supplies 耐久补给、danger 危险战报、reachability 可达、bag_full 背包、gear 装备、xp 经验过低）和汇总缺口 gaps。decision.options 是可执行的选项：gainPerHour 是预计每小时居民评分，xpPerHour 是每小时经验，risk 是风险，source 说明数字来自自己实测、他人实测、估算、以往决策结果还是行动打分。只能从 options 的 id 中选一个填入 goal，不要编造新动作。收益接近时，可按 personality 和 playStyle 选更合性格的一项。reason 用一句简短中文说明。输出 JSON 对象，包含 goal 和 reason。"
 
 type residentDecisionPending struct {
-	started  time.Time
-	nextTry  time.Time
-	asked    bool
-	replied  bool
-	reply    actorDecision
-	options  []residentDecisionOption
-	diag     residentTrainingDiagnosis
-	obvious  bool
-	minutes  int
-	sequence uint64
+	started time.Time
+	nextTry time.Time
+	asked   bool
+	replied bool
+	// repliedAt is the game time the reply was delivered to the world.
+	repliedAt time.Time
+	reply     actorDecision
+	options   []residentDecisionOption
+	diag      residentTrainingDiagnosis
+	obvious   bool
+	minutes   int
+	sequence  uint64
 }
 
 type residentDecisionActive struct {
@@ -597,23 +603,33 @@ func (w *World) settleResidentDecision(e *entity, now time.Time, early bool) {
 	xp, percent := w.residentLevelProgress(a.level, a.exp, level, exp)
 	score := residentScoreTotal(e.aiActor.resident) - a.score
 	outcome := residentDecisionOutcome{Minutes: int(elapsed / time.Minute), XPPerHour: int(xp / hours),
-		LevelPercentPerHour: percent / hours, ScorePerHour: score / hours}
+		LevelPercentPerHour: percent / hours, ScorePerHour: score / hours, Partial: now.Before(a.measureAt)}
 	stats := w.residentDecisionStats()
-	if stats.Outcomes == nil {
-		stats.Outcomes = make(map[string]ResidentDecisionOutcomeStat)
+	if outcome.Partial {
+		// Only full windows enter the learning mean: a replacement chosen
+		// after the hold would otherwise feed it 10-minute samples.
+		stats.PartialOutcomes++
+	} else {
+		if stats.Outcomes == nil {
+			stats.Outcomes = make(map[string]ResidentDecisionOutcomeStat)
+		}
+		stat := stats.Outcomes[a.kind]
+		n := float64(stat.Count)
+		stat.XPPerHour = (stat.XPPerHour*n + float64(outcome.XPPerHour)) / (n + 1)
+		stat.LevelPercentPerHour = (stat.LevelPercentPerHour*n + outcome.LevelPercentPerHour) / (n + 1)
+		stat.ScorePerHour = (stat.ScorePerHour*n + outcome.ScorePerHour) / (n + 1)
+		stat.Count++
+		stats.Outcomes[a.kind] = stat
 	}
-	stat := stats.Outcomes[a.kind]
-	n := float64(stat.Count)
-	stat.XPPerHour = (stat.XPPerHour*n + float64(outcome.XPPerHour)) / (n + 1)
-	stat.LevelPercentPerHour = (stat.LevelPercentPerHour*n + outcome.LevelPercentPerHour) / (n + 1)
-	stat.ScorePerHour = (stat.ScorePerHour*n + outcome.ScorePerHour) / (n + 1)
-	stat.Count++
-	stats.Outcomes[a.kind] = stat
 	if p := e.aiActor; p != nil && w.RecordAIHistory {
+		text := fmt.Sprintf("%s · %d 分钟 · 经验 %d/小时 · 等级进度 %.1f%%/小时 · 评分 %.1f/小时",
+			a.id, outcome.Minutes, outcome.XPPerHour, outcome.LevelPercentPerHour, outcome.ScorePerHour)
+		if outcome.Partial {
+			text += " · 被新决策提前结束，不计入学习"
+		}
 		p.history = appendAIMilestone(p.history, aiActorMilestone{
 			At: now.Unix(), Kind: "练级决策结果",
-			Text: fmt.Sprintf("%s · %d 分钟 · 经验 %d/小时 · 等级进度 %.1f%%/小时 · 评分 %.1f/小时",
-				a.id, outcome.Minutes, outcome.XPPerHour, outcome.LevelPercentPerHour, outcome.ScorePerHour),
+			Text:     text,
 			Decision: &residentDecisionMarker{Chosen: a.id, Kind: a.kind, Outcome: &outcome},
 		})
 		w.saveAIActor(e)
@@ -703,6 +719,13 @@ func (w *World) continueResidentDecision(e *entity, c *residentWaitCap, now time
 		}
 		return w.executeResidentDecision(e, c, now, pending, best, "fallback", cause)
 	}
+	// The deadline is judged on the game clock when the reply arrived, not
+	// when the resident next runs: the ladder pauses while the resident is
+	// busy or on an assist task, and a reply that came in late must not run
+	// a stale option on resume.
+	if pending.replied && pending.repliedAt.Sub(pending.started) >= residentDecisionModelTimeout {
+		return fallback("timeout")
+	}
 	if pending.replied {
 		i := slices.IndexFunc(pending.options, func(o residentDecisionOption) bool {
 			return o.ID == strings.TrimSpace(pending.reply.Goal)
@@ -713,7 +736,7 @@ func (w *World) continueResidentDecision(e *entity, c *residentWaitCap, now time
 		dp.pending = nil
 		return w.executeResidentDecision(e, c, now, pending, i, "model", pending.reply.Reason)
 	}
-	if now.Sub(pending.started) >= residentDecisionModelTimeout {
+	if !pending.replied && now.Sub(pending.started) >= residentDecisionModelTimeout {
 		return fallback("timeout")
 	}
 	if pending.asked || now.Before(pending.nextTry) {
@@ -786,7 +809,7 @@ func (w *World) askResidentDecisionModel(e *entity, pending *residentDecisionPen
 			}
 			p.planning = false
 			if current := e.aiActor.resident.decision.pending; current != nil && current.sequence == sequence {
-				current.replied, current.reply = true, d
+				current.replied, current.reply, current.repliedAt = true, d, w.now()
 			}
 		})
 	}()
@@ -798,11 +821,14 @@ func (w *World) executeResidentDecision(e *entity, c *residentWaitCap, now time.
 	chosen int, source, detail string) bool {
 	dp := &e.aiActor.resident.decision
 	opt := pending.options[chosen]
-	w.settleResidentDecision(e, now, true)
 	applied := opt.run != nil && opt.run(w, e, c, now)
 	dp.tried = append(dp.tried, opt.ID)
 	r := e.aiActor.resident
 	if applied {
+		// A replacement that took effect ends the previous measurement early.
+		// That short sample is recorded but kept out of the learning mean; a
+		// replacement that could not run leaves it to its full window.
+		w.settleResidentDecision(e, now, true)
 		dp.next = now.Add(residentDecisionHold)
 		dp.active = &residentDecisionActive{kind: opt.Kind, id: opt.ID, at: now, measureAt: now.Add(residentDecisionOutcomeAfter),
 			trans: e.char.Trans, level: e.char.Level, exp: e.char.Exp, score: residentScoreTotal(r)}
