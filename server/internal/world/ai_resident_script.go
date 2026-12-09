@@ -185,6 +185,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 		return 0, err
 	}
 	imported := len(programs)
+	programs = w.stitchAssistScripts(programs)
 	w.assistPrograms = programs
 	w.loadImportedAssistRoutes(programs)
 	w.loadScript2AssistRoutes(programs)

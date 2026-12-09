@@ -229,3 +229,17 @@
   .sa-assist { font-size: 14px; }
   .sa-assist :is(button, input, select, textarea) { min-height: 38px; }
 }
+
+/* Script contract and stitched chain (#540). */
+.sa-assist-missing li { color: #ffb08a; font-weight: 600; }
+.sa-assist-chain { display: grid; gap: 4px; }
+.sa-assist-chain ol { margin: 0; padding-inline-start: 20px; display: grid; gap: 4px; }
+.sa-assist-chain li { display: grid; gap: 1px; }
+.sa-assist-chain small { color: var(--assist-muted); overflow-wrap: anywhere; }
+.sa-assist-chain li[data-state="ready"]::marker { color: #9fd99a; }
+.sa-assist-chain li[data-state="supplied"]::marker { color: #9cc7ff; }
+.sa-assist-chain li[data-state="missing"]::marker, .sa-assist-chain li[data-state="missing"] small:last-child { color: #ffb08a; }
+.sa-assist-contract strong { display: block; margin-top: 4px; }
+.sa-assist-contract ul { margin: 2px 0; padding-inline-start: 18px; }
+.sa-assist-contract[data-status="pending"] summary { color: #ffd98a; }
+.sa-assist-contract[data-status="confirmed"] summary { color: #9fd99a; }

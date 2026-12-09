@@ -15,22 +15,34 @@ type AssistPetVitals struct {
 }
 
 type AssistScript struct {
-	ID          string   `json:"id,omitempty"`
-	Title       string   `json:"title,omitempty"`
-	Category    string   `json:"category,omitempty"`
-	Purpose     string   `json:"purpose,omitempty"`
-	Reason      string   `json:"reason,omitempty"`
-	Steps       []string `json:"steps,omitempty"`
-	Native      bool     `json:"native,omitempty"`
-	ConfirmPet  bool     `json:"confirmPet,omitempty"`
-	MaterialIDs []int    `json:"materialIDs,omitempty"`
-	Materials   []string `json:"materials,omitempty"`
-	GoldBudget  int      `json:"goldBudget,omitempty"`
-	Ticket      string   `json:"ticket,omitempty"`
-	Craft       string   `json:"craft,omitempty"`
-	Rebirth     string   `json:"rebirth,omitempty"`
-	Missing     []string `json:"missing,omitempty"`
-	Contract    string   `json:"contract,omitempty"`
+	ID          string            `json:"id,omitempty"`
+	Title       string            `json:"title,omitempty"`
+	Category    string            `json:"category,omitempty"`
+	Purpose     string            `json:"purpose,omitempty"`
+	Reason      string            `json:"reason,omitempty"`
+	Steps       []string          `json:"steps,omitempty"`
+	Native      bool              `json:"native,omitempty"`
+	ConfirmPet  bool              `json:"confirmPet,omitempty"`
+	MaterialIDs []int             `json:"materialIDs,omitempty"`
+	Materials   []string          `json:"materials,omitempty"`
+	GoldBudget  int               `json:"goldBudget,omitempty"`
+	Ticket      string            `json:"ticket,omitempty"`
+	Craft       string            `json:"craft,omitempty"`
+	Rebirth     string            `json:"rebirth,omitempty"`
+	Missing     []string          `json:"missing,omitempty"`
+	Contract    string            `json:"contract,omitempty"`
+	Needs       []string          `json:"needs,omitempty"`
+	Consumes    []string          `json:"consumes,omitempty"`
+	Produces    []string          `json:"produces,omitempty"`
+	Chain       []AssistChainStep `json:"chain,omitempty"`
+}
+
+type AssistChainStep struct {
+	ID     string `json:"id,omitempty"`
+	Title  string `json:"title,omitempty"`
+	Route  string `json:"route,omitempty"`
+	State  string `json:"state,omitempty"`
+	Detail string `json:"detail,omitempty"`
 }
 
 type CharSummary struct {

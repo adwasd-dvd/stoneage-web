@@ -80,6 +80,33 @@ export function parseRoute(source) {
   return steps;
 }
 
+const chainLabels = { ready: "已满足", supplied: "由前段提供", missing: "还缺条件" };
+
+// scriptContractView turns a catalog entry's contract (#540) into what the
+// panel shows: the status, the needs, consumes and produces, the items still
+// missing (highlighted), and for a stitched or imported composite each part
+// in run order with whether it is ready.
+export function scriptContractView(entry) {
+  if (!entry?.contract) return null;
+  const confirmed = entry.contract.endsWith("已确认");
+  const sections = [["需要", entry.needs], ["消耗", entry.consumes], ["产出", entry.produces]]
+    .filter(([, items]) => items?.length)
+    .map(([label, items]) => ({ label, items }));
+  const chain = (entry.chain ?? []).map((step, index) => ({
+    ...step,
+    index: index + 1,
+    label: chainLabels[step.state] ?? step.state,
+  }));
+  return {
+    status: confirmed ? "confirmed" : "pending",
+    statusText: confirmed ? "契约已确认（实测相符）" : "契约待确认（尚未实测确认）",
+    sections,
+    missing: entry.missing ?? [],
+    chain,
+    ready: chain.filter((step) => step.state !== "missing").length,
+  };
+}
+
 function element(tag, text, parent, attributes = {}) {
   const node = document.createElement(tag);
   node.textContent = text;
@@ -535,11 +562,32 @@ export class FieldAssist {
     this.catalogDetails.textContent = chosen
       ? [chosen.purpose, chosen.contract, chosen.missing?.length ? "" : chosen.reason || (chosen.native ? "从角色当前的任务进度继续" : `${chosen.steps?.length ?? 0} 个步骤`)].filter(Boolean).join(" · ")
       : "在地图页添加坐标，运行后到达选点并按当前路线遇敌。";
+    const contract = scriptContractView(chosen);
     if (chosen?.missing?.length) {
       // The shared contract check: everything still missing before the start.
       element("div", "开始前还缺：", this.catalogDetails);
-      const missing = element("ul", "", this.catalogDetails);
+      const missing = element("ul", "", this.catalogDetails, { class: "sa-assist-missing" });
       for (const item of chosen.missing) element("li", item, missing);
+    }
+    if (contract?.chain.length) {
+      const chain = element("div", "", this.catalogDetails, { class: "sa-assist-chain" });
+      element("strong", `拼接流程（${contract.ready}/${contract.chain.length} 段条件已具备）`, chain);
+      const parts = element("ol", "", chain);
+      for (const step of contract.chain) {
+        const item = element("li", "", parts, { "data-state": step.state });
+        element("span", step.title, item);
+        element("small", [step.route, step.label].filter(Boolean).join(" · "), item);
+        if (step.state !== "ready") element("small", step.detail, item);
+      }
+    }
+    if (contract) {
+      const details = element("details", "", this.catalogDetails, { class: "sa-assist-contract", "data-status": contract.status });
+      element("summary", contract.statusText, details);
+      for (const section of contract.sections) {
+        element("strong", section.label, details);
+        const list = element("ul", "", details);
+        for (const item of section.items) element("li", item, list);
+      }
     }
     if (chosen?.native && chosen.steps?.length) {
       const details = element("details", "", this.catalogDetails);

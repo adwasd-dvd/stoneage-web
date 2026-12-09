@@ -1,0 +1,119 @@
+package activities
+
+import (
+	_ "embed"
+	"encoding/json"
+	"fmt"
+)
+
+// StitchedCategory marks a big script stitched from whole programs or
+// segments of the library (#530 stage 4, #540). The human assist panel
+// offers it as one choice; residents call its parts on their own.
+const StitchedCategory = "拼接"
+
+// StitchSpec names a stitched script and its parts in run order.
+type StitchSpec struct {
+	ID      string   `json:"id"`
+	Title   string   `json:"title"`
+	Purpose string   `json:"purpose"`
+	Parts   []string `json:"parts"`
+}
+
+//go:embed stitched.json
+var stitchedJSON []byte
+
+// StitchSpecs returns the stitched scripts shipped with the server.
+func StitchSpecs() ([]StitchSpec, error) {
+	var file struct {
+		Version  int          `json:"version"`
+		Stitched []StitchSpec `json:"stitched"`
+	}
+	if err := json.Unmarshal(stitchedJSON, &file); err != nil {
+		return nil, err
+	}
+	if file.Version != 1 {
+		return nil, fmt.Errorf("unknown stitched script version %d", file.Version)
+	}
+	return file.Stitched, nil
+}
+
+// Stitch builds a composite program from library programs. Every part needs
+// a contract, and each part must start on the map where the one before it
+// ends, so what a part produces (its place, items, quest flags) feeds the
+// next part's requirements. The composite's contract is combined from the
+// parts' contracts and stays pending until it is measured.
+func Stitch(spec StitchSpec, byID map[string]*Script) (*Script, error) {
+	if spec.ID == "" || spec.Title == "" {
+		return nil, fmt.Errorf("stitched script without id or title")
+	}
+	if byID[spec.ID] != nil {
+		return nil, fmt.Errorf("stitched script %q reuses a library id", spec.ID)
+	}
+	if len(spec.Parts) < 2 {
+		return nil, fmt.Errorf("stitched script %q needs at least two parts", spec.ID)
+	}
+	contracts := make([]*ScriptContract, 0, len(spec.Parts))
+	var previous *Script
+	for _, id := range spec.Parts {
+		part := byID[id]
+		switch {
+		case part == nil:
+			return nil, fmt.Errorf("stitched script %q: unknown part %q", spec.ID, id)
+		case part.Contract == nil:
+			return nil, fmt.Errorf("stitched script %q: part %q has no contract", spec.ID, id)
+		case part.Unavailable != "":
+			return nil, fmt.Errorf("stitched script %q: part %q is unavailable", spec.ID, id)
+		}
+		start := part.Requirements().At
+		if start == nil {
+			return nil, fmt.Errorf("stitched script %q: part %q has no start place", spec.ID, id)
+		}
+		if previous != nil {
+			end := previous.Contract.Produces.At
+			if end == nil || end.Floor != start.Floor {
+				return nil, fmt.Errorf("stitched script %q: part %q does not start where %q ends", spec.ID, id, previous.ID)
+			}
+		}
+		contracts = append(contracts, part.Contract)
+		previous = part
+	}
+	first := byID[spec.Parts[0]].Requirements().At
+	s := &Script{ID: spec.ID, Title: spec.Title, Category: StitchedCategory, Purpose: spec.Purpose,
+		Floor: first.Floor, Anchor: first.Anchor, Entries: []ScriptEntry{{Floor: first.Floor, Anchor: first.Anchor}},
+		Segments: append([]string(nil), spec.Parts...), Contract: CombineContracts(contracts),
+		labels: map[string]int{}}
+	s.Contract.Evidence = "由脚本契约拼接"
+	// Like an imported composite, the stitched script only runs its parts:
+	// the last part's own end, or its lack of one, decides how it stops.
+	for _, id := range spec.Parts {
+		s.Code = append(s.Code, []string{"run", id})
+	}
+	return s, nil
+}
+
+// StitchLibrary stitches every spec whose parts the library holds. A spec
+// whose parts are missing is skipped: the library it was written for is not
+// loaded. A spec that does not chain is an error.
+func StitchLibrary(specs []StitchSpec, programs []*Script) ([]*Script, error) {
+	byID := make(map[string]*Script, len(programs))
+	for _, p := range programs {
+		byID[p.ID] = p
+	}
+	var out []*Script
+	for _, spec := range specs {
+		missing := false
+		for _, id := range spec.Parts {
+			missing = missing || byID[id] == nil
+		}
+		if missing {
+			continue
+		}
+		s, err := Stitch(spec, byID)
+		if err != nil {
+			return out, err
+		}
+		byID[s.ID] = s
+		out = append(out, s)
+	}
+	return out, nil
+}
