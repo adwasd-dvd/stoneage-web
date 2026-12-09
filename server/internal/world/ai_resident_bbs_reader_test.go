@@ -1,0 +1,143 @@
+package world
+
+import (
+	"testing"
+	"time"
+)
+
+// bbsTrainingPost publishes a 练级情报 by another resident for one area.
+func bbsTrainingPost(w *World, floor, area, x, y, level int, score float64) *ResidentBBSPost {
+	post := &ResidentBBSPost{Board: residentBBSBoardTrain, Author: "ai-player:v1:1:someone", AuthorName: "某居民",
+		Created: w.now().Unix(), Training: &ResidentBBSTraining{Floor: floor, Area: area, X: x, Y: y,
+			LevelMin: level - 1, LevelMax: level + 1, Party: 1, XPPerMinute: 200, Score: score, Minutes: 6, Battles: 10, Windows: 2}}
+	w.publishResidentBBS(post)
+	return post
+}
+
+func TestResidentBBSRaisesUntriedRouteUtility(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		residents, now := bbsResidents(t, w, 1, false)
+		w.EnableAIResidentExpeditions()
+		e := residents[0]
+		e.char.Level = 54
+		route := residentNativeRouteByID("giiru-danna-training")
+		d := residentTrainingDestination{name: route.Title, level: route.Level, floor: route.Destination.Floor, script: route}
+		prior, ok := w.residentNativeRouteUtility(e, d)
+		if !ok {
+			t.Fatal("the untried route should be eligible")
+		}
+		// Posts are ignored while the forum is off.
+		if err := w.EnableResidentBBS(); err != nil {
+			t.Fatal(err)
+		}
+		post := bbsTrainingPost(w, route.Destination.Floor, route.Destination.Encounter, 0, 0, 54, 5)
+		got, ok := w.residentNativeRouteUtility(e, d)
+		if !ok || got != (prior+5)/2 {
+			t.Fatalf("a post should blend into the untried prior: prior %.2f, got %.2f", prior, got)
+		}
+		// The resident's own fresh measurement takes precedence.
+		e.aiActor.resident.training.known = map[int]residentTrainingSample{route.Destination.Encounter: {
+			Level: 54, Score: 2, Minutes: 3, MeasuredAt: *now, Until: now.Add(10 * time.Minute)}}
+		if got, _ := w.residentNativeRouteUtility(e, d); got != 2 {
+			t.Fatalf("own sample should win over a post, got %.2f", got)
+		}
+		// A post most readers failed on is no longer an input.
+		e.aiActor.resident.training.known = nil
+		post.Failed = 2
+		if got, _ := w.residentNativeRouteUtility(e, d); got != prior {
+			t.Fatalf("a refuted post should not change utility, got %.2f want %.2f", got, prior)
+		}
+	})
+}
+
+func TestResidentBBSPostBecomesCandidateSpotAndRecordsAdoption(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		residents, now := bbsResidents(t, w, 1, false)
+		w.EnableAIResidentExpeditions()
+		e := residents[0]
+		e.char.Level = 13
+		here := game.Battle.AreaAt(e.floor, e.x, e.y)
+		target := aiWaypoint{x: 156, y: 628}
+		there := game.Battle.AreaAt(e.floor, target.x, target.y)
+		if here == nil || there == nil || here.Index == there.Index || !w.residentTrainingSpotAllowed(e, there) {
+			t.Fatal("expected two distinct usable encounter areas on the fishing outskirts")
+		}
+		trial := &e.aiActor.resident.training
+		trial.area, trial.floor, trial.anchor = here.Index, e.floor, aiWaypoint{x: e.x, y: e.y}
+		trial.latest = &residentTrainingScore{PerMinute: 1, Elapsed: 3}
+		if _, _, found := w.betterResidentTrainingSpot(e, trial); found {
+			t.Fatal("without a post the measured spot should stay")
+		}
+		if err := w.EnableResidentBBS(); err != nil {
+			t.Fatal(err)
+		}
+		post := bbsTrainingPost(w, e.floor, there.Index, target.x, target.y, 13, 6)
+		anchor, area, found := w.betterResidentTrainingSpot(e, trial)
+		if !found || area != there.Index || anchor != target {
+			t.Fatalf("a strong post should make its spot the candidate, got %v %d %+v", found, area, anchor)
+		}
+		candidate, marked := e.aiActor.resident.bbsCandidates[[2]int{e.floor, there.Index}]
+		if !marked || candidate.post != post.ID {
+			t.Fatal("choosing a posted spot should link the choice to the post")
+		}
+		// The rule layer's own avoid record still vetoes the post.
+		trial.known = map[int]residentTrainingSample{there.Index: {Level: 13, Avoid: true, Until: now.Add(10 * time.Minute)}}
+		if _, area, found := w.betterResidentTrainingSpot(e, trial); found && area == there.Index {
+			t.Fatal("a post must not bypass the resident's own avoid record")
+		}
+		trial.known = nil
+
+		// A mixed window at the spot does not settle the adoption yet.
+		window := residentBBSWindow{floor: e.floor, area: there.Index, level: 13, minutes: 3, xp: 450, battles: 6}
+		w.adoptResidentBBSTraining(e, window)
+		if post.Adopted != 0 {
+			t.Fatal("a window without a measured spot is not an adoption")
+		}
+		window.party = 1
+		w.adoptResidentBBSTraining(e, residentBBSWindow{floor: e.floor, area: here.Index, level: 13, minutes: 3, xp: 450, battles: 6, party: 1})
+		if post.Adopted != 0 {
+			t.Fatal("training elsewhere is not an adoption")
+		}
+		w.adoptResidentBBSTraining(e, window)
+		if post.Adopted != 1 || post.Succeeded != 1 || len(e.aiActor.resident.bbsCandidates) != 0 {
+			t.Fatalf("the first clean window should record one adoption: %+v", post)
+		}
+		w.adoptResidentBBSTraining(e, window)
+		if post.Adopted != 1 {
+			t.Fatal("an adoption is recorded once per choice")
+		}
+		// A choice too long ago is not attributed to the post.
+		w.markResidentBBSCandidate(e, e.floor, there.Index, post.ID)
+		*now = now.Add(residentBBSAdoptWindow)
+		w.adoptResidentBBSTraining(e, window)
+		if post.Adopted != 1 || len(e.aiActor.resident.bbsCandidates) != 0 {
+			t.Fatal("an expired choice should be dropped without an adoption")
+		}
+	})
+}
+
+func TestResidentBBSSettledTrainingRecordsAdoption(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		residents, now := bbsResidents(t, w, 1, true)
+		w.EnableAIResidentExpeditions()
+		e := residents[0]
+		e.char.Level = 13
+		area := game.Battle.AreaAt(e.floor, e.x, e.y)
+		post := bbsTrainingPost(w, e.floor, area.Index, e.x, e.y, 13, 3)
+		w.markResidentBBSCandidate(e, e.floor, area.Index, post.ID)
+		trial := &e.aiActor.resident.training
+		trial.area, trial.floor = area.Index, e.floor
+		trial.begin(now.Add(-3 * time.Minute))
+		trial.spot = &residentPracticeSpot{X: e.x, Y: e.y, PartySize: 1, Monsters: []string{"乌力"}}
+		trial.spotXP, trial.exp = 600, 600
+		trial.outcome = residentTrainingScore{Experience: 30, Wins: 6}
+		w.settleResidentTraining(e, trial)
+		if post.Adopted != 1 || post.Succeeded != 1 || post.Adoptions[0].Reader != e.aiActor.key ||
+			post.Adoptions[0].XPPerMinute != 200 || post.Adoptions[0].Battles != 6 {
+			t.Fatalf("a settled window at the posted spot should record a good adoption: %+v", post.Adoptions)
+		}
+	})
+}

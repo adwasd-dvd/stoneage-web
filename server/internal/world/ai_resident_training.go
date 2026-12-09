@@ -460,7 +460,9 @@ func (w *World) settleResidentTraining(e *entity, trial *residentTrainingTrial) 
 			sample.Team = trial.spot.PartySize > 1
 		}
 	}
-	w.noteResidentBBSTraining(e, residentBBSTrainingWindow(e, trial, score, sample, elapsed))
+	bbsWindow := residentBBSTrainingWindow(e, trial, score, sample, elapsed)
+	w.adoptResidentBBSTraining(e, bbsWindow)
+	w.noteResidentBBSTraining(e, bbsWindow)
 	previous := trial.known[trial.area]
 	if elapsed < time.Minute && !sample.Avoid && now.Before(previous.Until) &&
 		(previous.Spot != nil || previous.Minutes >= 2 || previous.Avoid) {
@@ -722,7 +724,7 @@ var residentPracticeSpots = []struct {
 }
 
 func (w *World) betterResidentTrainingSpot(e *entity, trial *residentTrainingTrial) (aiWaypoint, int, bool) {
-	best, bestArea := aiWaypoint{}, 0
+	best, bestArea, bestPost := aiWaypoint{}, 0, 0
 	found := false
 	now := w.now()
 	bestGain := 0.35 + 0.15*max(0, trial.latest.PerMinute)
@@ -738,6 +740,11 @@ func (w *World) betterResidentTrainingSpot(e *entity, trial *residentTrainingTri
 		}
 	}
 	current := w.residentPracticeConditions(e)
+	for _, post := range w.residentBBSTrainingPosts(e, e.floor) {
+		if post.Training.Area != trial.area {
+			goals = append(goals, aiWaypoint{x: post.Training.X, y: post.Training.Y})
+		}
+	}
 	for key, reports := range w.aiActors.practiceReports {
 		if key[0] != e.floor || key[1] == trial.area {
 			continue
@@ -763,6 +770,7 @@ func (w *World) betterResidentTrainingSpot(e *entity, trial *residentTrainingTri
 		if area == nil || area.Index == trial.area || !w.residentTrainingSpotAllowed(e, area) {
 			continue
 		}
+		post := 0
 		// An untried recommendation gets a small exploration allowance;
 		// actual past results take precedence when available.
 		estimate := 0.55 + 0.7*trial.latest.Experience/max(1, trial.latest.Elapsed)
@@ -774,9 +782,21 @@ func (w *World) betterResidentTrainingSpot(e *entity, trial *residentTrainingTri
 				continue
 			}
 			estimate = record.Score
-		} else if shared, ok := w.residentPracticeAdvice(e, area.Index); ok {
-			// Different builds may perform differently. Keep an exploration prior.
-			estimate = (estimate + shared) / 2
+		} else {
+			shared, ok := w.residentPracticeAdvice(e, area.Index)
+			if forum, id, posted := w.residentBBSEstimate(e, e.floor, area.Index); posted {
+				// A forum post is one more report, weighed like a peer's.
+				if ok {
+					shared = (shared + forum) / 2
+				} else {
+					shared, ok = forum, true
+				}
+				post = id
+			}
+			if ok {
+				// Different builds may perform differently. Keep an exploration prior.
+				estimate = (estimate + shared) / 2
+			}
 		}
 		if !w.aiWalkable(e.floor, goal.x, goal.y) {
 			continue
@@ -784,8 +804,11 @@ func (w *World) betterResidentTrainingSpot(e *entity, trial *residentTrainingTri
 		path := w.searchAIResidentPath(e, e.x, e.y, goal, 85)
 		gain := estimate - trial.latest.PerMinute - float64(len(path))*0.018
 		if len(path) != 0 && gain > bestGain {
-			best, bestArea, bestGain, found = goal, area.Index, gain, true
+			best, bestArea, bestGain, found, bestPost = goal, area.Index, gain, true, post
 		}
+	}
+	if found {
+		w.markResidentBBSCandidate(e, e.floor, bestArea, bestPost)
 	}
 	return best, bestArea, found
 }

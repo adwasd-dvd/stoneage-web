@@ -1,0 +1,75 @@
+package world
+
+import "time"
+
+// Residents read 练级情报 as candidate inputs (#525 step 4). A post only
+// adjusts the estimate for a spot the resident has not measured itself; the
+// spot or route still has to pass every rule gate (level, pet, safety,
+// path, fees, the resident's own avoid records) before anyone goes there.
+// When a resident then trains at a spot a post pointed to, its own result is
+// recorded on that post as an adoption.
+
+// residentBBSAdoptWindow is how long a post stays linked to a resident's
+// choice; a measurement after that is no longer attributed to the post.
+const residentBBSAdoptWindow = 90 * time.Minute
+
+type residentBBSCandidate struct {
+	post int
+	at   time.Time
+}
+
+// residentBBSEstimate returns the rule score per minute a fresh, comparable
+// post reports for one encounter area, bounded like a resident's own sample.
+func (w *World) residentBBSEstimate(e *entity, floor, area int) (float64, int, bool) {
+	post, ok := w.residentBBSTrainingIntel(e, floor, area)
+	if !ok {
+		return 0, 0, false
+	}
+	return min(6, max(-5, post.Training.Score)), post.ID, true
+}
+
+// markResidentBBSCandidate notes that e chose floor/area because of a post.
+func (w *World) markResidentBBSCandidate(e *entity, floor, area, post int) {
+	if post <= 0 || e.aiActor == nil || e.aiActor.resident == nil {
+		return
+	}
+	r, now := e.aiActor.resident, w.now()
+	if r.bbsCandidates == nil {
+		r.bbsCandidates = make(map[[2]int]residentBBSCandidate)
+	}
+	for key, c := range r.bbsCandidates {
+		if now.Sub(c.at) >= residentBBSAdoptWindow {
+			delete(r.bbsCandidates, key)
+		}
+	}
+	r.bbsCandidates[[2]int{floor, area}] = residentBBSCandidate{post: post, at: now}
+}
+
+// adoptResidentBBSTraining records the first usable window a resident
+// trained at a spot it chose from a post.
+func (w *World) adoptResidentBBSTraining(e *entity, window residentBBSWindow) {
+	if !w.residentBBSEnabled() || e.aiActor == nil || e.aiActor.resident == nil {
+		return
+	}
+	r := e.aiActor.resident
+	key := [2]int{window.floor, window.area}
+	c, ok := r.bbsCandidates[key]
+	if !ok {
+		return
+	}
+	if w.now().Sub(c.at) >= residentBBSAdoptWindow {
+		delete(r.bbsCandidates, key)
+		return
+	}
+	if !window.unsafe && (window.party == 0 || window.minutes < 1) {
+		return // not a clean measurement yet; wait for the next window
+	}
+	delete(r.bbsCandidates, key)
+	w.recordResidentBBSAdoption(e, c.post, window)
+}
+
+// residentOwnRouteSample reports whether the resident's own measurement of a
+// route destination is fresh and comparable, so a post is not needed.
+func residentOwnRouteSample(e *entity, sample residentTrainingSample, now time.Time) bool {
+	return now.Before(sample.Until) && abs(sample.Level-e.char.Level) < 3 && sample.Team == (e.party != nil)
+}
