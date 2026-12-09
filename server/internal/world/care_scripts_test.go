@@ -251,3 +251,33 @@ func TestPlayerStartsClinicFromOutskirtsDoorWithoutFeeBudget(t *testing.T) {
 		}
 	})
 }
+
+func TestPlayerClinicWithOnlyMPMissingAndNoBudgetIsNotDone(t *testing.T) {
+	w, db, _ := setup(t)
+	nurse := fishingCircuit.nurse
+	c := newChar(t, db, "care-mp", fishingClinic, nurse.x, nurse.y)
+	w.Enter(c, &fakeClient{})
+	exChar(w, int(c.ID), func(e *entity) {
+		now := w.now()
+		w.now = func() time.Time { return now }
+		e.char.Level, e.char.Gold = 30, 100000
+		e.char.HP = -1
+		_, maxMP := w.maxHPMP(e)
+		if maxMP == 0 {
+			t.Skip("test character has no MP")
+		}
+		e.char.MP = 0
+		task, result := w.startAssistTask(e, proto.AssistTaskControl{ID: clinicCareScript.ID})
+		if task == nil {
+			t.Fatalf("clinic script did not start: %+v", result)
+		}
+		runCareTask(t, w, e, &now)
+		res := task.result()
+		if e.char.MP != 0 || e.char.Gold != 100000 {
+			t.Fatalf("no fee was confirmed: mp=%d gold=%d", e.char.MP, e.char.Gold)
+		}
+		if res.State != assistTaskFailed || res.Reason != assistReasonBudget || !strings.Contains(res.Detail, "气力") {
+			t.Errorf("unpaid MP must end with the budget reason, not done: %+v", res)
+		}
+	})
+}

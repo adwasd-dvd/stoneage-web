@@ -27,11 +27,11 @@ const careMaxRun = 10 * time.Minute
 
 var clinicCareScript = activities.Script{
 	ID: "native-village-clinic", Title: "回村医院治疗", Category: "补给",
-	Purpose:    "从村里、医院或村外门口 18 格内走进本村医院，免费回复全部宠物，并在已确认的诊费内请护士回复耐久和气力。诊费不够时宠物仍会回复，但脚本以“额度不足”结束。",
+	Purpose:    "从村里、医院或村外门口 18 格内走进本村医院，免费回复全部宠物，并在已确认的诊费内请护士回复耐久和气力。诊费不够时宠物仍会回复，但只要人物耐久或气力没有回满，脚本就以“额度不足”结束。",
 	RunMinutes: 5, Code: [][]string{{"village_clinic"}},
 	Contract: &activities.ScriptContract{
 		Status:   activities.ContractPending,
-		Evidence: "诊费按护士的原生报价（等级 × 每级价钱），宠物回复免费；居民从治疗储备支付。人物耐久只有付了诊费才回满：额度不足时宠物照常回复，脚本以 insufficient_budget 结束，不算完成",
+		Evidence: "诊费按护士的原生报价（等级 × 每级价钱），宠物回复免费；居民从治疗储备支付。人物耐久和气力只有付了诊费才回满：额度不足时宠物照常回复，脚本以 insufficient_budget 结束并写明缺耐久还是气力，不算完成。居民按自己的预算规则只在值得时付气力，只核对耐久",
 		Consumes: activities.ContractConsumes{Minutes: 5},
 		Produces: activities.ContractProduces{CharHPPercent: 100, Pet: &activities.ContractPet{HPPercent: 100}},
 	},
@@ -206,7 +206,7 @@ func (w *World) playerCareEntry(e *entity, kind careKind) proto.AssistScript {
 		Native: true, Contract: "契约" + script.Contract.Status}
 	entry.Steps = []string{"从房子、村里或村外门口 18 格内走进本村医院"}
 	if kind == careClinic {
-		entry.Steps = append(entry.Steps, "免费回复全部宠物", "按原生报价请护士回复耐久和气力；未确认诊费或额度不够时，人物不回复，脚本以“额度不足”结束")
+		entry.Steps = append(entry.Steps, "免费回复全部宠物", "按原生报价请护士回复耐久和气力；未确认诊费或额度不够时，人物耐久或气力不回复，脚本以“额度不足”结束")
 	} else {
 		entry.Steps = append(entry.Steps, "向美容师支付原生费用，每次魅力 +5", "魅力满 100 或已确认的额度用完时结束")
 	}
@@ -279,12 +279,24 @@ func (w *World) stepCareClinic(e *entity, task *playerAssistTask) {
 	if task.care.spent > 0 {
 		detail += fmt.Sprintf("，实付 %d 石币", task.care.spent)
 	}
-	// The contract promises full character HP. A visit that could only
-	// heal the pets did not deliver it, so it does not end as done.
-	if maxHP, _ := w.maxHPMP(e); e.char.HP >= 0 && e.char.HP < maxHP {
+	// A player's run promises full HP and MP; a resident's own budget rule
+	// pays for MP only when spirits make it worthwhile, so only its HP
+	// counts. A visit that could not pay for what is still missing ends
+	// stopped with the reason, not done.
+	maxHP, maxMP := w.maxHPMP(e)
+	hpLeft := e.char.HP >= 0 && e.char.HP < maxHP
+	mpLeft := e.char.MP < maxMP && (e.aiActor == nil || e.aiActor.resident == nil)
+	if hpLeft || mpLeft {
+		missing := "耐久"
+		switch {
+		case hpLeft && mpLeft:
+			missing = "耐久和气力"
+		case mpLeft:
+			missing = "气力"
+		}
 		task.reason = assistReasonBudget
-		w.finishPlayerAssistTask(e, "stopped", fmt.Sprintf("宠物已回复；人物耐久诊费 %d 石币超出已确认的额度或现有石币，未回复",
-			healerCost(e, nurse, true, false)))
+		w.finishPlayerAssistTask(e, "stopped", fmt.Sprintf("宠物已回复；人物%s的诊费 %d 石币超出已确认的额度或现有石币，未回复",
+			missing, healerCost(e, nurse, hpLeft, mpLeft)))
 		return
 	}
 	w.finishPlayerAssistTask(e, "done", detail)
