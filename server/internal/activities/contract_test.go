@@ -116,3 +116,52 @@ func TestCombineContractsCountsItemsAlongTheChain(t *testing.T) {
 		t.Errorf("named then numbered: %+v", c.Requires.Items)
 	}
 }
+
+func TestCombineContractsMatchesMixedItemSpellings(t *testing.T) {
+	byID := func(n int) ContractItem { return ContractItem{ID: 2422, Count: n} }
+	both := func(n int) ContractItem { return ContractItem{ID: 2422, Name: "通行证", Count: n} }
+	byName := func(n int) ContractItem { return ContractItem{Name: "通行证", Count: n} }
+	needs := func(items ...ContractItem) *ScriptContract {
+		return &ScriptContract{Requires: ContractRequires{Items: items}}
+	}
+	produces := func(items ...ContractItem) *ScriptContract {
+		return &ScriptContract{Produces: ContractProduces{Items: items}}
+	}
+	uses := func(item ContractItem) *ScriptContract {
+		return &ScriptContract{Requires: ContractRequires{Items: []ContractItem{item}}, Consumes: ContractConsumes{Items: []ContractItem{item}}}
+	}
+	for _, tc := range []struct {
+		name          string
+		parts         []*ScriptContract
+		start, net    int // start requirement; net produced (+) or consumed (-)
+		wantID        bool
+		wantSpellings int
+	}{
+		// A produces by number, B needs number and name, C needs by name:
+		// one count throughout, nothing to bring.
+		{"id, both, name", []*ScriptContract{produces(byID(1)), needs(both(1)), needs(byName(1))}, 0, 1, true, 1},
+		{"id, both, name needs more", []*ScriptContract{produces(byID(1)), needs(both(1)), needs(byName(2))}, 1, 1, true, 1},
+		{"name, id, both", []*ScriptContract{uses(byName(1)), uses(byID(1)), needs(both(1))}, 3, -2, true, 1},
+		{"both, name, id", []*ScriptContract{produces(both(2)), uses(byName(1)), uses(byID(2))}, 1, -1, true, 1},
+		{"name, both, id", []*ScriptContract{needs(byName(1)), produces(both(1)), needs(byID(3))}, 2, 1, true, 1},
+	} {
+		c := CombineContracts(tc.parts)
+		start, net := 0, 0
+		for _, item := range c.Requires.Items {
+			start += item.Need()
+			if tc.wantID && item.ID != 2422 {
+				t.Errorf("%s: start requirement lost the number: %+v", tc.name, item)
+			}
+		}
+		for _, item := range c.Produces.Items {
+			net += item.Need()
+		}
+		for _, item := range c.Consumes.Items {
+			net -= item.Need()
+		}
+		if start != tc.start || net != tc.net || len(c.Requires.Items) > tc.wantSpellings ||
+			len(c.Produces.Items)+len(c.Consumes.Items) > tc.wantSpellings {
+			t.Errorf("%s: start %d net %d, want %d %d: %+v", tc.name, start, net, tc.start, tc.net, c)
+		}
+	}
+}

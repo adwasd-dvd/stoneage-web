@@ -269,14 +269,16 @@ func CombineContracts(parts []*ScriptContract) *ScriptContract {
 }
 
 // itemLedger follows one item kind's count through a chain of segments,
-// relative to what the character holds when the chain starts.
+// relative to what the character holds when the chain starts. A segment may
+// name an item, number it, or both; every spelling of one item shares a count.
 type itemLedger struct {
 	order   []string
 	entries map[string]*itemLedgerEntry
-	names   map[string]string // name → id key, once an item shows both
+	names   map[string]string // item name → key of the entry that counts it
 }
 
 type itemLedgerEntry struct {
+	key     string
 	item    ContractItem
 	start   int // must be in the bag at the start
 	balance int // in the bag now: start plus produced minus consumed
@@ -286,31 +288,71 @@ func (l *itemLedger) entry(item ContractItem) *itemLedgerEntry {
 	if l.entries == nil {
 		l.entries, l.names = map[string]*itemLedgerEntry{}, map[string]string{}
 	}
-	k := item.key()
-	if item.ID == 0 && l.names[item.Name] != "" {
-		k = l.names[item.Name]
+	idKey := ""
+	var byID, byName *itemLedgerEntry
+	if item.ID > 0 {
+		idKey = fmt.Sprintf("id:%d", item.ID)
+		byID = l.entries[idKey]
 	}
-	if e := l.entries[k]; e != nil {
-		if e.item.Name == "" {
-			e.item.Name = item.Name
+	if item.Name != "" {
+		byName = l.entries[l.names[item.Name]]
+	}
+	e := byID
+	switch {
+	case e == nil:
+		if byName != nil && (item.ID == 0 || byName.item.ID == 0) {
+			e = byName
 		}
-		return e
+	case byName != nil && byName != e && byName.item.ID == 0:
+		// Counted by name before the number was known: fold it in.
+		e.start += byName.start
+		e.balance += byName.balance
+		l.drop(byName)
 	}
-	if item.ID > 0 && item.Name != "" {
-		// An item first named and later numbered shares one count.
-		if e := l.entries[item.Name]; e != nil {
-			e.item.ID = item.ID
-			l.entries[k], l.names[item.Name] = e, k
-			delete(l.entries, item.Name)
-			l.order[slices.Index(l.order, item.Name)] = k
-			return e
+	if e == nil {
+		k := idKey
+		if k == "" {
+			k = "name:" + item.Name
 		}
-		l.names[item.Name] = k
+		e = &itemLedgerEntry{key: k, item: ContractItem{ID: item.ID, Name: item.Name}}
+		l.entries[k] = e
+		l.order = append(l.order, k)
 	}
-	e := &itemLedgerEntry{item: ContractItem{ID: item.ID, Name: item.Name}}
-	l.entries[k] = e
-	l.order = append(l.order, k)
+	if e.item.ID == 0 && item.ID > 0 {
+		l.rekey(e, idKey)
+		e.item.ID = item.ID
+	}
+	if e.item.Name == "" {
+		e.item.Name = item.Name
+	}
+	// Register the name with the entry it matched, so that a later segment
+	// naming the item without its number finds the same count.
+	if item.Name != "" && (l.names[item.Name] == "" || l.names[item.Name] == e.key || item.ID == e.item.ID) {
+		l.names[item.Name] = e.key
+	}
 	return e
+}
+
+func (l *itemLedger) drop(e *itemLedgerEntry) {
+	delete(l.entries, e.key)
+	l.order = slices.DeleteFunc(l.order, func(k string) bool { return k == e.key })
+	for name, k := range l.names {
+		if k == e.key {
+			delete(l.names, name)
+		}
+	}
+}
+
+func (l *itemLedger) rekey(e *itemLedgerEntry, k string) {
+	old := e.key
+	delete(l.entries, old)
+	e.key, l.entries[k] = k, e
+	l.order[slices.Index(l.order, old)] = k
+	for name, v := range l.names {
+		if v == old {
+			l.names[name] = k
+		}
+	}
 }
 
 // hold makes sure n are in the bag, adding the shortfall to the start.
