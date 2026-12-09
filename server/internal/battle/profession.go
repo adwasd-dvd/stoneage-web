@@ -140,6 +140,13 @@ func ProfessionUse(skill data.ProfessionSkill, proficiency int) (ProfessionSkill
 	return use, use.MP > 0 || skill.ID == 11
 }
 
+// ValidProfessionTarget follows the native command handlers in
+// battle/profession_skill.c:801-1261, which only remap out-of-range numbers
+// (toNo>19, toNo!=20&&toNo!=21, toNo<21) and never compare sides. The reference
+// build leaves _PREVENT_TEAMATTACK undefined, so the same-side refusals in
+// battle/battle.c:8922-8930, 8968-8974 and 9040-9049 are compiled out and
+// profession skills may target allies (owner decision 12-09, #567). The caster
+// itself stays excluded from attack targets as before.
 func (b *Battle) ValidProfessionTarget(f *Fighter, target int, use ProfessionSkillUse) bool {
 	switch use.TargetMode {
 	case ProfessionTargetBattlePet:
@@ -149,10 +156,10 @@ func (b *Battle) ValidProfessionTarget(f *Fighter, target int, use ProfessionSki
 	case data.MagicTargetOther:
 		return target == 20 || target == 21 || target >= 0 && target < Slots && b.F[target].Alive() && !b.F[target].hidden
 	case data.MagicTargetAllOtherSide:
-		return target == 20+1-f.Side() && len(b.magicTargets(target, false)) != 0
+		// PROFESSION_current / storm / doom accept either side (toNo 20 or 21).
+		return (target == 20 || target == 21) && len(b.magicTargets(target, false)) != 0
 	case data.MagicTargetOneRow:
-		firstRow := 23 + f.Side()*2
-		return (target == firstRow || target == firstRow+1) && len(b.magicTargets(target, false)) != 0
+		return target >= 23 && target <= 26 && len(b.magicTargets(target, false)) != 0
 	default:
 		if target < 0 || target >= Slots || !b.F[target].Alive() {
 			return false
@@ -160,7 +167,7 @@ func (b *Battle) ValidProfessionTarget(f *Fighter, target int, use ProfessionSki
 		if use.Self {
 			return target == f.Slot
 		}
-		return b.F[target].Side() != f.Side()
+		return target != f.Slot
 	}
 }
 
@@ -248,9 +255,9 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 	}
 	if skill.ID == 1 || skill.ID == 6 || skill.ID == 10 || skill.ID == 12 || skill.ID == 14 {
 		if !target.Alive() || skill.ID == 14 && target.hidden {
-			target = b.pickTarget(f, c.Target)
+			target = b.professionMagicRetarget(f, c.Target)
 		}
-		if target.Alive() && target.Side() != f.Side() {
+		if target.Alive() {
 			b.useProfessionAttackMagic(f, target, c, ev)
 		}
 		return
@@ -260,7 +267,7 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 		return
 	}
 	if skill.ID == 50 {
-		if target != nil && target.Side() != f.Side() && !target.hidden {
+		if target != nil && !target.hidden {
 			b.useProfessionToxinWeapon(f, c, ev)
 		}
 		return
@@ -302,9 +309,8 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 		b.useProfessionInstigate(f, target, c, ev)
 		return
 	}
-	if target.Side() == f.Side() {
-		return
-	}
+	// No same-side refusal: _PREVENT_TEAMATTACK is off in the reference build
+	// (battle/battle.c:8922-8930, 9040-9049).
 	switch skill.ID {
 	case 42:
 		b.useProfessionChaos(f, target, c, ev)
@@ -408,9 +414,9 @@ func (f *Fighter) validProfessionCharge(c Command) bool {
 	}
 	switch c.ProfessionSkill.ID {
 	case 3:
-		return c.Target == 21-f.Side()
+		return c.Target == 20 || c.Target == 21 // PROFESSION_doom
 	case 13:
-		return c.Target >= 0 && c.Target < Slots && c.Target/SideOffset != f.Side()
+		return c.Target >= 0 && c.Target < Slots && c.Target != f.Slot // PROFESSION_fire_spear
 	}
 	return false
 }
@@ -439,11 +445,24 @@ func (b *Battle) advanceProfessionCharge(f *Fighter, ev *[]Event) {
 	}
 	target := b.F[c.Target]
 	if !target.Alive() {
-		target = b.pickTarget(f, c.Target)
+		target = b.professionMagicRetarget(f, c.Target)
 	}
-	if target.Alive() && target.Side() != f.Side() {
+	if target.Alive() {
 		b.useProfessionAttackMagic(f, target, c, ev)
 	}
+}
+
+// professionMagicRetarget replaces a fallen single target. An enemy target
+// keeps the existing pickTarget rule. For an ally target, BATTLE_MultiList
+// (battle/battle.c:265-300) draws another living fighter from that side.
+func (b *Battle) professionMagicRetarget(f *Fighter, slot int) *Fighter {
+	if slot/SideOffset != f.Side() {
+		return b.pickTarget(f, slot)
+	}
+	if list := b.magicTargets(slot, false); len(list) > 0 {
+		return b.F[list[0]]
+	}
+	return nil
 }
 
 type professionModifier struct {
@@ -568,12 +587,12 @@ func springProfessionTrap(attacker, defender *Fighter, ev *Event) {
 	if attacker.HP == 0 {
 		attacker.KilledBy, attacker.KilledRide = defender.Slot, defender.riding()
 		if attacker.Sprite != 101813 && attacker.Sprite != 101814 {
-			threshold := int(float64(attacker.MaxHP)*1.2 + 20)
+			threshold := ultimateThreshold(attacker.MaxHP)
 			attacker.ultimate += overkill
 			switch {
-			case full >= threshold:
+			case float64(full) >= threshold:
 				ev.Fly = 2
-			case overkill > 0 && attacker.ultimate >= threshold:
+			case overkill > 0 && float64(attacker.ultimate) >= threshold:
 				ev.Fly = 1
 			}
 			if ev.Fly > 0 {

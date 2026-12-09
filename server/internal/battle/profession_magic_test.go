@@ -158,10 +158,12 @@ func TestProfessionAreaMagicTargetsAndNativeCosts(t *testing.T) {
 	}
 	row := ProfessionSkillUse{TargetMode: data.MagicTargetOneRow}
 	area := ProfessionSkillUse{TargetMode: data.MagicTargetAllOtherSide}
-	if !b.ValidProfessionTarget(caster, 26, row) || b.ValidProfessionTarget(caster, 23, row) ||
-		!b.ValidProfessionTarget(caster, 20, area) || b.ValidProfessionTarget(caster, 21, area) ||
+	// _PREVENT_TEAMATTACK is off, so the caster's own row and side are valid too (#567).
+	if !b.ValidProfessionTarget(caster, 26, row) || !b.ValidProfessionTarget(caster, 23, row) ||
+		b.ValidProfessionTarget(caster, 22, row) ||
+		!b.ValidProfessionTarget(caster, 20, area) || !b.ValidProfessionTarget(caster, 21, area) ||
 		b.ValidProfessionTarget(caster, 22, area) || b.ValidProfessionTarget(caster, 0, area) {
-		t.Fatal("the caster on side 1 must target only the opposing row or opposing side")
+		t.Fatal("the caster on side 1 may target any occupied row or either side")
 	}
 	c := Command{Kind: Profession, Target: 26, ProfessionRank: 10, ProfessionSkill: &data.ProfessionSkill{ID: 9}}
 	var ev []Event

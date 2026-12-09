@@ -140,12 +140,12 @@ func (c *comboImpact) apply(attacker, defender *Fighter, ev *Event) {
 	ev.Dead = true
 	defender.KilledBy, defender.KilledRide = attacker.Slot, attacker.riding()
 	if defender.Sprite != 101813 && defender.Sprite != 101814 {
-		threshold := int(float64(defender.MaxHP)*1.2 + 20)
+		threshold := ultimateThreshold(defender.MaxHP)
 		defender.ultimate += overkill
 		switch {
-		case c.player >= threshold:
+		case float64(c.player) >= threshold:
 			ev.Fly = 2
-		case overkill > 0 && defender.ultimate >= threshold:
+		case overkill > 0 && float64(defender.ultimate) >= threshold:
 			ev.Fly = 1
 		}
 		if ev.Fly > 0 {
