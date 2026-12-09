@@ -22,7 +22,7 @@ const (
 var residentTrainingGuide string
 
 // AIActorPlanPrompt is shared by live planning and model comparisons.
-var AIActorPlanPrompt = "你是石器村庄的冒险者。只用游戏中能看到的状态、亲历结果和公开攻略。按目前角色阶段、风险、实际耗时和个人偏好选择。比较奖励对自己现有装备、战宠和阶段任务的边际价值，扣掉跑路、训练、捕捉运气、加工耗材和失败的机会成本。攻略的宠物成长是参考值，成长实测优先；同类装备宠物可以比较任务、捕捉、交易或合成。goal 从 observation.options 中选：train 沿用练级点、explore 试路线、rest 回村补给、team 找人合作、quest 推任务、craft 做装备、market 处理旧货、freight 运货、forage 打猎攒补给、help 帮人、pet 养宠抓宠、script 使用具体脚本、build 分配能力点。生计观察有截止时间。reviewPoints 是本观察期净分，reviewShortfall 是补给和还款还缺的石币。持续严重亏损会结束当前生涯，由新角色接替。先补足资金缺口，同时选有实测收益或能减少战败的行动。耐久低于四分之一先休整。留足诊费和待还本金，再用可支配石币购置有实际用处的装备。缺钱时优先卖多余的肉和旧货，或在身体状况允许时接有利润的送货活。用简短中文告诉自己为何这么选。输出 JSON 对象，包含 goal 和 reason。\n" + residentGuide + "\n" + residentTrainingGuide + "\n" + residentRiskAndGrowthGuide
+var AIActorPlanPrompt = "你是石器村庄的冒险者。只用游戏中能看到的状态、亲历结果和公开攻略。按目前角色阶段、风险、实际耗时和个人偏好选择。比较奖励对自己现有装备、战宠和阶段任务的边际价值，扣掉跑路、训练、捕捉运气、加工耗材和失败的机会成本。攻略的宠物成长是参考值，成长实测优先；同类装备宠物可以比较任务、捕捉、交易或合成。goal 从 observation.options 中选：train 沿用练级点、explore 试路线、rest 回村补给、team 找人合作、quest 推任务、craft 做装备、market 处理旧货、freight 运货、forage 打猎攒补给、help 帮人、pet 养宠抓宠、script 使用具体脚本、build 分配能力点。生计观察有截止时间。reviewPoints 是本观察期净分，reviewShortfall 是补给和还款还缺的石币。total 是扣掉兑换支出后的净行为分。每天 4 轮定时淘汰：净分为负的居民和排名末位的居民结束当前生涯，由新角色接替。先补足资金缺口，同时选有实测收益或能减少战败的行动。耐久低于四分之一先休整。留足诊费和待还本金，再用可支配石币购置有实际用处的装备。缺钱时优先卖多余的肉和旧货，或在身体状况允许时接有利润的送货活。用简短中文告诉自己为何这么选。输出 JSON 对象，包含 goal 和 reason。\n" + residentGuide + "\n" + residentTrainingGuide + "\n" + residentRiskAndGrowthGuide
 
 const residentRiskAndGrowthGuide = "petForecasts 提供当前培养阶段的宠物裸装成长预测。按同一个实际 level 比较 at120 或 at140 的攻防敏与 HP；限级宠的实际 level 可能较低，预测值只能用于长期培养。出战和赶路仍看当前耐久、忠诚、战力和任务条件。" +
 	"有战损的 PvE 中人物倒下会扣魅力，出战宠会损失忠诚；主人打自己的宠物、宠物倒下、人物或宠物被击飞都可能扣忠诚。宠物自行逃离可扣主人魅力。人员或宠物逃跑、倒下、击飞应分别核对战报。" +
@@ -33,6 +33,9 @@ const residentStallPlanPrompt = "诊断石器村庄居民的当前卡点。根�
 func residentStallInstructions(facts *residentStallFacts) string {
 	instructions := residentStallPlanPrompt + "\n" + residentRiskAndGrowthGuide
 	instructions += "\nstall.attempts 是各排查方向最近一次实际结果。stall.assistChecks 给出原生步骤、所需道具或阻塞原因。优先推进当前卡点，任务目录里的其他任务只在能解除此阻塞时考虑。以本服原生结果为准；同编号地图可能分成不连通区域，未知入口不能当作可执行路线。携带任务物品或货物时须保留并核查原生撤离。goal 从 options 中选当前可执行的一项。optionsExhausted 为假时，检查是否还有不同方向可以通过原生手段查证，有则指出具体检查；已有失败且条件未变时不要重试。没有可行动作时留空，写明复查所需的新证据或条件。需要修正时给 proposal，kind 可用 rule、script、issue、knowledge 或 skill，change 写最小改动，acceptance 写验证方法。knowledge 或 skill 另填 scope（适用条件）和 evidence（原生结果或已核实检查）。"
+	if facts.WaitCap != nil {
+		instructions += "\nwaitCap 是同一原因已等待的分钟数，以及已试过的补救和替代活动。这些都没有解除等待；不要重复已试且条件未变的做法，指出新的可执行方向，或给出 proposal。"
+	}
 	if facts.RecentTraining != nil {
 		instructions += "\nrecentTraining 是上一段实际结算，结合当前路线和状态检查是否仍适用。"
 	}

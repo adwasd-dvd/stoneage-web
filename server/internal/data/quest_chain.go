@@ -1,19 +1,25 @@
 package data
 
 import (
+	"bytes"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"golang.org/x/text/encoding/traditionalchinese"
 )
 
-// questChainNPCs are reference-pack NPCs that hand out an item a live NPC asks
-// for. The running pack places the asking NPC but not the giver (#542).
-var questChainNPCs = []struct {
+type questChainNPC struct {
 	source      string
 	floor, x, y int
 	name        string
-}{
+}
+
+// questChainNPCs are reference-pack NPCs that hand out an item a live NPC asks
+// for. The running pack places the asking NPC but not the giver (#542).
+var questChainNPCs = []questChainNPC{
 	// 伊甸环岛 EOT：E-5 给 1489，E-6..E-8、E-10 换下一颗通过证明石，E-9、E-11 和终点要前一颗。
 	{"sa50/eot/oev2.create", 7300, 49, 111, "检查员(E-6)"},
 	{"sa50/eot/oev2.create", 7301, 79, 65, "检查人员(E-7)"},
@@ -37,6 +43,58 @@ var questChainNPCs = []struct {
 	{"eden1/init/eden81.create", 5543, 37, 31, "打工名人克拉克"},
 }
 
+// questChainBig5NPCs are givers whose reference files are written in Big5
+// traditional Chinese; they are read through big5Simplified.
+var questChainBig5NPCs = []questChainNPC{
+	// 断掉的钥匙 1837：皮洛给，造斧专家哈恩修成 1838，皮洛再拿它换 1839。
+	{"sa70/coin/coin.create", 3300, 65, 68, "皮洛"},
+	// 哈尔利的委托信 1982：萨姆吉尔的医生给爱困草 1983，咍罗山的医生磨成药粉 1984，哈尔利收下两样给 1985。
+	{"sa70/evening/evening.create", 3000, 112, 65, "哈尔利"},
+}
+
+// big5Simplify covers the characters of the Big5 files above. 錀 is the
+// files' misspelling of 鑰 and becomes 钥.
+var big5Simplify = func() *strings.Replacer {
+	pairs := []rune("來来個个們们別别動动務务啟启嗎吗囉啰實实將将專专對对師师帶带幫帮應应擔担斷断時时書书會会東东樣样沒没減减滿满為为" +
+		"煩烦爾尔獸兽產产發发給给經经聽听薩萨藥药虛虚術术裡里製制覺觉託托試试話话該该說说請请謝谢買买趕赶這这過过還还醫医錀钥錢钱鍛锻" +
+		"鎖锁鑰钥長长門门開开順顺頓顿飯饭餓饿麼么點点")
+	var args []string
+	for i := 0; i+1 < len(pairs); i += 2 {
+		args = append(args, string(pairs[i]), string(pairs[i+1]))
+	}
+	return strings.NewReplacer(args...)
+}()
+
+func big5Simplified(b []byte) string {
+	s, err := traditionalchinese.Big5.NewDecoder().Bytes(b)
+	if err != nil {
+		s = bytes.ToValidUTF8(b, []byte("?"))
+	}
+	return big5Simplify.Replace(string(s))
+}
+
+// loadBig5NPCs reads one Big5 placement file and its argument files the way
+// LoadNPCs reads GBK ones.
+func loadBig5NPCs(npcDir, source string, templates map[string]string) ([]NPC, error) {
+	b, err := os.ReadFile(filepath.Join(npcDir, filepath.FromSlash(source)))
+	if err != nil {
+		return nil, err
+	}
+	var out []NPC
+	for _, n := range parseCreate(big5Simplified(b), source) {
+		fn, ok := npcFunctions[n.Type]
+		if !ok && Implemented[templates[n.Type]] {
+			fn, ok = templates[n.Type], true
+		}
+		if ok {
+			n.Function = fn
+			n.Text, n.Arg = resolveArgAs(npcDir, n.Args, big5Simplified), argStringAs(npcDir, n.Args, big5Simplified)
+		}
+		out = append(out, n)
+	}
+	return out, nil
+}
+
 // questChainGroups are reference groups that appear only while the player
 // carries 绿珀石 3900. Their crystal-ore enemies drop the crystals that 火的使者
 // asks for; the running pack keeps the enemies and the areas but not the groups.
@@ -51,12 +109,21 @@ var questChainDrops = []struct{ enemy, item int }{
 // Every entry must match the reference and fit the running world; entries that
 // are already present are left alone, so repeated calls add nothing.
 func (g *Game) RestoreQuestChainSources(dir string) (int, error) {
-	npcs, err := LoadNPCs(filepath.Join(dir, "npc"))
+	npcDir := filepath.Join(dir, "npc")
+	npcs, err := LoadNPCs(npcDir)
 	if err != nil {
 		return 0, err
 	}
+	templates := loadTemplates(npcDir)
+	for _, want := range questChainBig5NPCs {
+		more, err := loadBig5NPCs(npcDir, want.source, templates)
+		if err != nil {
+			return 0, err
+		}
+		npcs = append(npcs, more...)
+	}
 	var added []NPC
-	for _, want := range questChainNPCs {
+	for _, want := range slices.Concat(questChainNPCs, questChainBig5NPCs) {
 		i := slices.IndexFunc(npcs, func(n NPC) bool {
 			return n.Source == want.source && n.Floor == want.floor && n.X == want.x && n.Y == want.y && n.Name == want.name
 		})

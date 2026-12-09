@@ -98,6 +98,11 @@ func (w *World) persistResidentGearTrade(a, b *tradeSide, invA, invB *inventory)
 		}
 		item := a.e.inv[a.items[0][0]]
 		receipt := fmt.Sprintf("装备:%d:%d", other.e.char.ID, item.ID)
+		v2 := 3.0 // v2 (#552): a resident trade or gift is +3; receiving a gift earns nothing
+		if len(b.items) == 0 && i == 1 {
+			v2 = 0
+		}
+		s.scoreSnapshot(now, residentScoreEvent{Kind: scoreTrade, Points: v2, Peer: other.e.aiActor.key, Item: fmt.Sprintf("item:%d", item.ID)})
 		points = s.settleContribution("经济", receipt, points, now)
 		s.TradeMerit.Points += points
 		s.rememberResidentExchange(other.e.aiActor.key, now)
@@ -126,6 +131,7 @@ func (w *World) persistResidentGearTrade(a, b *tradeSide, invA, invB *inventory)
 		p, state := side.e.aiActor, snapshots[i]
 		p.history = state.History
 		p.resident.tradeMerit = *state.TradeMerit
+		p.resident.installScoreBook(state)
 		p.resident.contacts, p.resident.contributions = state.Contacts, state.Contributions
 		p.resident.behaviorScore = state.BehaviorScore
 	}

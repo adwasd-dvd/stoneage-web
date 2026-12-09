@@ -12,13 +12,14 @@ func (b *Battle) useProfessionChaos(a, target *Fighter, c Command, ev *[]Event) 
 		strikes = 4
 	}
 
-	opts := attackOpts{name: skill.Name, noCounter: true}
+	opts := commandAttackOpts(a, skill.Name)
+	opts.noCounter = true
 	if a.Weapon == data.ItemFist {
 		opts.div = float64(b.playerHits(a))
 	}
 	a.professionChaos = true
 	a.Atk = a.Atk * 70 / 100
-	first, _ := b.attackOnce(a, target, attackOpts{name: skill.Name}, false)
+	first, _ := b.attackOnce(a, target, professionFirstHit(skill.Name), false)
 	first.ActorMP, first.Shoot, first.Effect = a.MP, 0, skill.ReadySprite
 
 	// The native command applies this second reduction after the first hit;

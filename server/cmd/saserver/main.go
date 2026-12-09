@@ -150,6 +150,11 @@ func main() {
 		} else {
 			log.Info("原生捕捉点已核对", "restored", restored)
 		}
+		if restored, err := game.RestoreGemTrainer(cfg.FishingAreaData); err != nil {
+			log.Warn("未能从参考包补回镶宝石训练师", "err", err)
+		} else {
+			log.Info("镶宝石训练师已核对", "restored", restored)
+		}
 		if restored, err := game.RestoreQuestChainSources(cfg.FishingAreaData); err != nil {
 			log.Warn("未能从参考包补回任务链来源", "err", err)
 		} else {
@@ -229,6 +234,8 @@ func main() {
 	var lines []*server.Line
 	var wg sync.WaitGroup
 	var families *world.Families // 家族是所有线路共用的（原版放在帐号服务器 AC）
+	// 居民行为分兑换的全服每日上限（#531）由所有线路共用
+	exchangeQuota := world.NewResidentExchangeQuota()
 	gms := map[string]bool{}
 	for _, a := range cfg.GMs {
 		gms[strings.ToLower(strings.TrimSpace(a))] = true
@@ -259,9 +266,27 @@ func main() {
 					os.Exit(1)
 				}
 				w.UseAIActorBrain(actorBrain)
+				w.ShareResidentExchangeQuota(exchangeQuota)
 				w.EnableAIResidentExpeditions()
+				w.EnableResidentElimination()
+				w.EnableResidentScoreV2()
+				// Isolated-replay hooks (#531); never set on the live service.
+				if os.Getenv("STONEAGE_AI_REPLAY_FORCE_ELIMINATION") == "1" {
+					w.ForceResidentEliminationRound()
+				}
+				if os.Getenv("STONEAGE_AI_REPLAY_REINCARNATE_ALL") == "1" {
+					w.QueueAllResidentReincarnations()
+				}
 				if os.Getenv("STONEAGE_AI_FIXED_LEVELING_CAMPAIGN") == "1" {
 					w.EnableFixedResidentLevelingCampaign()
+				}
+				if value := os.Getenv("STONEAGE_AI_WAIT_CAP_MINUTES"); value != "" {
+					remedy, alternative, model, err := parseResidentWaitCap(value)
+					if err != nil {
+						log.Error("等待上限配置无效", "value", value, "err", err)
+						os.Exit(1)
+					}
+					w.SetResidentWaitCap(remedy, alternative, model)
 				}
 				if path := os.Getenv("STONEAGE_AI_RESIDENT_SCRIPT_CATALOG"); path != "" {
 					if entrances, err := w.LoadResidentScriptTravel(path); err != nil {
@@ -363,4 +388,27 @@ func (n noListing) Open(name string) (http.File, error) {
 		}
 	}
 	return f, nil
+}
+
+// parseResidentWaitCap reads STONEAGE_AI_WAIT_CAP_MINUTES: "off", or three
+// increasing minute counts for remedy, alternative and model, such as
+// "10,20,40". Unset keeps the built-in defaults.
+func parseResidentWaitCap(value string) (remedy, alternative, model time.Duration, err error) {
+	if strings.TrimSpace(value) == "off" {
+		return -1, 0, 0, nil
+	}
+	parts := strings.Split(value, ",")
+	if len(parts) != 3 {
+		return 0, 0, 0, fmt.Errorf("需要三个分钟数或 off")
+	}
+	var minutes [3]int
+	for i, part := range parts {
+		n, err := strconv.Atoi(strings.TrimSpace(part))
+		if err != nil || n <= 0 || i > 0 && n <= minutes[i-1] {
+			return 0, 0, 0, fmt.Errorf("分钟数须为递增的正整数")
+		}
+		minutes[i] = n
+	}
+	return time.Duration(minutes[0]) * time.Minute, time.Duration(minutes[1]) * time.Minute,
+		time.Duration(minutes[2]) * time.Minute, nil
 }

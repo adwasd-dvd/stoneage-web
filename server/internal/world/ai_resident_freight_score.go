@@ -84,6 +84,15 @@ func (w *World) settleResidentFreightAccount(e *entity) {
 	points = state.settleContribution("运货", fmt.Sprintf("%d:%d", account.Cargo, account.Started), points, now)
 	r.contributions = state.Contributions
 	r.tradeMerit.Points += points
+	switch {
+	case net > 0:
+		w.scoreResident(e, residentScoreEvent{Kind: scoreFreight, Points: 10})
+	case account.Revenue == 0 && account.Deposit > 0:
+		// The cargo left the bag without any payment: lost or abandoned.
+		w.scoreResident(e, residentScoreEvent{Kind: scoreNoShow, Points: -30})
+	case net < 0:
+		w.scoreResident(e, residentScoreEvent{Kind: scoreFreight, Points: -5})
+	}
 	text := fmt.Sprintf("收款 %d、保证金 %d、交通成本 %d，净收益 %+d 石币",
 		account.Revenue, account.Deposit, account.Travel, net)
 	if elapsed > 0 {

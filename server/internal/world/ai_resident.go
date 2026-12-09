@@ -16,6 +16,7 @@ const (
 
 type aiResident struct {
 	stall                        residentStall
+	waitCap                      residentWaitCap
 	assistTravel                 residentAssistTravel
 	assistWorkflow               residentAssistWorkflow
 	doorOffset, trainingSteps    int
@@ -102,6 +103,9 @@ type aiResident struct {
 	routeIndex                                   int
 	routeStarted, routeReturning, routeComplete  bool
 	behaviorScore                                *residentBehaviorScore
+	ledger                                       residentBehaviorLedger
+	spendPending                                 bool
+	nextBehaviorSpend, nextGift                  time.Time
 	livelihood                                   *residentLivelihood
 	nextLifeReview                               time.Time
 	nextCashReturn                               time.Time
@@ -483,6 +487,13 @@ func (w *World) stepAIResident(e *entity) {
 	if w.aiActors.adaptiveTraining && (e.floor == r.circuit.homeFloor || e.floor == r.circuit.villageFloor) &&
 		w.clearResidentFishingOverflow(e) {
 		return
+	}
+	if w.aiActors.adaptiveTraining {
+		// Gifts, exchanges and experience boosts are instant and leave the
+		// step to the resident's ordinary plan (#531).
+		w.stepResidentGiftPet(e)
+		w.stepResidentBehaviorSpend(e)
+		w.useResidentExperienceItem(e)
 	}
 	if w.aiActors.adaptiveTraining && (w.stepResidentUsefulItems(e) || w.collectResidentLoot(e) || w.shopResidentVendors(e)) {
 		return
@@ -1005,6 +1016,9 @@ func (w *World) prepareAIResident(e *entity) bool {
 	r := e.aiActor.resident
 	now := w.now()
 	if w.reviewResidentStall(e, now) {
+		return true
+	}
+	if w.stepResidentWaitCap(e) {
 		return true
 	}
 	if r.review != "" && w.planAIActor(e, r.review) {

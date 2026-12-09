@@ -21,7 +21,8 @@ func (w *World) residentTrainingAreaFits(e *entity, area *data.EncountArea) bool
 	}
 	// The fixed leveling campaign may trade speed for any positive character
 	// XP, but only below level 70 and only when no danger record blocks the spot.
-	return w.fixedResidentLeveling(e) && w.residentTrainingAreaFitsWithin(e, area, 20, 1)
+	// A resident whose wait cap chose the lower-tier remedy uses the same rule.
+	return w.residentLowYieldTrainingAllowed(e) && w.residentTrainingAreaFitsWithin(e, area, 20, 1)
 }
 
 // residentPetMonsterGap is how far the usual monsters of an encounter area may
@@ -836,7 +837,7 @@ func (w *World) residentNearbyTrainingAnchor(e *entity) (aiWaypoint, bool) {
 
 func (w *World) residentNearbyTrainingAnchorWithin(e *entity, maxSteps int) (aiWaypoint, bool) {
 	bd := w.game.Battle
-	campaign := w.fixedResidentLeveling(e)
+	campaign := w.residentLowYieldTrainingAllowed(e)
 	passes := 1
 	if campaign {
 		passes = 2
@@ -890,7 +891,7 @@ func (w *World) residentWiderTrainingAnchor(e *entity, maxSteps int) (aiWaypoint
 		if max(abs(e.x-x), abs(e.y-y)) > maxSteps || area.ProbMax <= 0 || !w.residentTrainingSpotAllowed(e, &area) {
 			continue
 		}
-		if w.fixedResidentLeveling(e) && !w.residentTrainingAreaFitsStandard(e, &area) &&
+		if w.residentLowYieldTrainingAllowed(e) && !w.residentTrainingAreaFitsStandard(e, &area) &&
 			w.residentTrainingAreaFitsWithin(e, &area, 20, 1) {
 			reserve = append(reserve, area)
 		} else {

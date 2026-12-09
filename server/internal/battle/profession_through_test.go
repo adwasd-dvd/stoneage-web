@@ -100,3 +100,39 @@ func TestProfessionThroughSplitsMountedDamage(t *testing.T) {
 		t.Fatalf("wrong rider and mount split: %+v", events)
 	}
 }
+
+// GMSV battle_magic.c:3432-3437 reduces THROUGH and CONVOLUTE damage by the
+// defender's anti-wizard gear (CHAR_WORKUNMPOWER) before THROUGH's row rate.
+func TestProfessionPhysicalMagicAppliesAntiMagicGear(t *testing.T) {
+	cast := func(id, reduction int) Event {
+		b := New(rnd(11))
+		a := &Fighter{Slot: 0, Level: 1, Player: true, HP: 100, Atk: 500, Luck: 101, MP: 50}
+		target := &Fighter{Slot: 12, Level: 1, Player: true, HP: 5000, guard: true}
+		target.Suit.MagicReduction = reduction
+		b.Add(a)
+		b.Add(target)
+		clicked := 12
+		if id == 41 {
+			clicked = 23 // the row holding slot 12
+		}
+		var events []Event
+		b.useProfessionSkill(a, Command{Target: clicked, ProfessionSkill: &data.ProfessionSkill{ID: id}, ProfessionRank: 10}, &events)
+		if len(events) != 1 || events[0].Result != MagicDamage || target.HP != 5000-events[0].Damage {
+			t.Fatalf("skill %d, reduction %d: unexpected impact %+v", id, reduction, events)
+		}
+		return events[0]
+	}
+
+	// CONVOLUTE scales the working attack, so its damage is the physical
+	// result and the gear reduction is exact.
+	plain, reduced := cast(41, 0), cast(41, 40)
+	if want := int(float64(plain.Damage) - float64(plain.Damage)*0.4); plain.Damage < 300 || reduced.Damage != want {
+		t.Fatalf("convolute: plain %d, reduced %d, want %d", plain.Damage, reduced.Damage, want)
+	}
+
+	// THROUGH reduces first and then applies the 90% front rate at rank 10.
+	plain, reduced = cast(39, 0), cast(39, 40)
+	if want := plain.Damage * 60 / 100; plain.Damage < 300 || reduced.Damage < want-1 || reduced.Damage > want+1 {
+		t.Fatalf("through: plain %d, reduced %d, want about %d", plain.Damage, reduced.Damage, want)
+	}
+}

@@ -394,6 +394,8 @@ func (w *World) persistResidentPetTrade(t *trade, buyer, seller *tradeSide, buye
 			action = "售出"
 		}
 		points := 0
+		s.scoreSnapshot(w.now(), residentScoreEvent{Kind: scoreTrade, Points: 3, Peer: other.e.aiActor.key,
+			Item: fmt.Sprintf("pet:%d/%v", quote.pet.TempNo, quote.pet.Born)})
 		if s.TradeMerit != nil {
 			receipt := fmt.Sprintf("pet:%d/%v", quote.pet.TempNo, quote.pet.Born)
 			points = s.settleContribution("经济", receipt, 3, w.now())
@@ -429,6 +431,7 @@ func (w *World) persistResidentPetTrade(t *trade, buyer, seller *tradeSide, buye
 			p.resident.tradeMerit = *merit
 		}
 		p.resident.contacts, p.resident.contributions = snapshots[i].Contacts, snapshots[i].Contributions
+		p.resident.installScoreBook(snapshots[i])
 		p.resident.behaviorScore = snapshots[i].BehaviorScore
 	}
 	return true

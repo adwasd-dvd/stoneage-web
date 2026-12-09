@@ -72,6 +72,11 @@ func (b *Battle) castProfessionPhysicalMagic(f *Fighter, c Command, targets []in
 			case !b.duck(f, t, 0):
 				damage = b.damage(f, t)
 			}
+			if damage > 0 && t.Suit.MagicReduction > 0 {
+				// _SUIT_ADDPART4 applies anti-wizard gear to this physical
+				// damage too, before THROUGH's row rate (battle_magic.c:3433).
+				damage = int(float64(damage) - float64(damage)*(float64(t.Suit.MagicReduction)/100))
+			}
 			if skill.ID == 39 {
 				damage = damage * (70 - 20*i + 2*rank) / 100
 			}
