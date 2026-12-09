@@ -21,7 +21,8 @@ func residentScriptTrialReady(p *activities.Script) bool {
 	}
 	for _, instruction := range p.Code {
 		switch scriptArg(instruction, 0) {
-		case "review", "input":
+		case "review", "input", "petmail":
+			// Pet mail needs a chosen correspondent and risks the pet.
 			return false
 		case "buy":
 			if _, err := strconv.Atoi(scriptArg(instruction, 1)); err == nil {
@@ -256,7 +257,7 @@ func (w *World) residentDeferTrainingSale(e *entity, sale int) bool {
 	trial, now := &r.training, w.now()
 	sample := trial.known[area.Index]
 	training := trial.assigned && trial.floor == e.floor && trial.area == area.Index &&
-		!trial.start.IsZero() && (trial.exp > 1 || now.Sub(trial.start) < 90*time.Second)
+		!trial.start.IsZero() && (trial.exp > w.Rules.scaleExp(1) || now.Sub(trial.start) < 90*time.Second)
 	known := sample.Floor == e.floor && sample.Spot != nil && sample.Spot.XPPerMinute > 0 && sample.Score > 0 &&
 		sample.Team == (e.party != nil) && abs(sample.Level-e.char.Level) < 3 && now.Before(sample.Until)
 	if !training && !known {

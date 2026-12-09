@@ -15,20 +15,23 @@ const (
 )
 
 type aiResident struct {
-	stall                                        residentStall
-	assistTravel                                 residentAssistTravel
-	assistWorkflow                               residentAssistWorkflow
-	doorOffset, trainingSteps                    int
-	index                                        int
-	circuit                                      *aiResidentCircuit
-	nextPassCheck, nextCapture                   time.Time
-	nextSpiritNote, nextBabyHunt                 time.Time
-	nextCaptureOpportunity                       time.Time
-	deferredHunt                                 *residentDeferredHunt
-	nextPetCare                                  time.Time
-	nextMountReview                              time.Time
-	abuPracticeRoute                             string
-	abuPracticeRouteUntil                        time.Time
+	stall                        residentStall
+	assistTravel                 residentAssistTravel
+	assistWorkflow               residentAssistWorkflow
+	doorOffset, trainingSteps    int
+	index                        int
+	circuit                      *aiResidentCircuit
+	nextPassCheck, nextCapture   time.Time
+	nextSpiritNote, nextBabyHunt time.Time
+	nextCaptureOpportunity       time.Time
+	deferredHunt                 *residentDeferredHunt
+	nextPetCare                  time.Time
+	nextMountReview              time.Time
+	abuPracticeRoute             string
+	abuPracticeRouteUntil        time.Time
+	// seaPetPrepUntil keeps the battle pet picker from undoing a sea pet
+	// chosen for departure before the resident reaches the sea route (#523).
+	seaPetPrepUntil                              time.Time
 	abuPracticeTarget                            int
 	abuPracticePet                               *Pet
 	nextCharmCare                                time.Time

@@ -941,10 +941,14 @@ func (w *World) endMember(e *entity, win int) string {
 		c.HP = 1 // 原版：战斗结束时倒下的角色复活为 HP 1
 	}
 	res.Pets = []proto.PetResult{}
+	rawExp := 0 // the award before expRate and timed boosts, for resident yield checks
 	// BATTLE_GetExpGold skips a player still down at settlement, including their pets.
 	if p.HP > 0 && !pvp && !ft.b.DuelPointBattle && (res.Result == "win" || win >= 0 && ft.b.ShareExp) {
 		charExp, petExp, rideExp := w.battleExp(e, ft)
 		res.Exp = w.battleExperience(e, charExp, c.Level, MaxLevel, expCharacter)
+		if res.Exp > 0 {
+			rawExp = charExp
+		}
 		res.LevelUp = w.gainExp(e, res.Exp)
 		if res.Exp > 0 && e.aiActor != nil && e.aiActor.resident != nil {
 			r := e.aiActor.resident
@@ -1028,10 +1032,10 @@ func (w *World) endMember(e *entity, win int) string {
 				r.training.losses++
 			}
 		} else if w.aiActors.adaptiveTraining && !pvp {
-			w.creditResidentUnmeasuredBattle(e, res, levelBeforeFight)
+			w.creditResidentUnmeasuredBattle(e, res, rawExp, levelBeforeFight)
 		}
 		if w.aiActors.adaptiveTraining {
-			w.observeResidentOneXP(e, ft.room.practiceArea, res.Exp, res.Result)
+			w.observeResidentOneXP(e, ft.room.practiceArea, rawExp, res.Result)
 			if trial, area := r.training.abuTrial, ft.room.practiceArea; trial != nil && !trial.onWayHome &&
 				r.training.gateTransport.floor == 0 && area != nil && !pvp && ft.room.npc == nil &&
 				area.Floor == residentAbuTrialFloor && area.Index == residentAbuTrialArea {

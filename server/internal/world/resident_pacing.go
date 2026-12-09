@@ -231,6 +231,7 @@ type ResidentWorldStatus struct {
 	WalkSpeed         float64                    `json:"walk_speed"`
 	ResidentWalkSpeed float64                    `json:"resident_walk_speed"`
 	BattleSpeed       float64                    `json:"battle_speed"`
+	ExpRate           float64                    `json:"exp_rate"` // rules.expRate, so research data records the battle XP regime
 	HostLimit         int                        `json:"host_limit"`
 	ResumeAt          int64                      `json:"resume_at"`
 	Ticks             uint64                     `json:"ticks"`
@@ -353,7 +354,7 @@ func (w *World) ResidentStatus(hostLimit int) (status ResidentWorldStatus) {
 		}
 		status = ResidentWorldStatus{
 			Name: w.Name, Humans: humans, Speed: 1,
-			WalkSpeed: w.walkSpeed(), ResidentWalkSpeed: 1, BattleSpeed: float64(w.battleSpeedPct()) / 100,
+			WalkSpeed: w.walkSpeed(), ResidentWalkSpeed: 1, BattleSpeed: float64(w.battleSpeedPct()) / 100, ExpRate: w.Rules.ExpRate,
 			HostLimit: p.hostLimit, ResumeAt: p.resumeAt.Unix(), Ticks: p.ticks,
 			AcceleratedTicks: p.acceleratedTicks, Residents: []ResidentStatus{},
 			Mode: mode, Actions: p.actions, Moves: p.moves, BattleRounds: p.battleRounds,

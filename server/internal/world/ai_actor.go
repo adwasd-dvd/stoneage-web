@@ -584,7 +584,7 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 			livelihood := *p.resident.livelihood
 			state.Livelihood = &livelihood
 		}
-		career := playerResidentCareer(e)
+		career := w.residentCareer(e)
 		state.Career = &career
 		progress := p.resident.progress
 		progress.RebirthLevels = slices.Clone(progress.RebirthLevels)

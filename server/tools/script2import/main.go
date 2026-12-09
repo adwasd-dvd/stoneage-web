@@ -24,6 +24,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/data"
 )
 
@@ -46,6 +47,7 @@ func main() {
 	pilotMax := flag.Int("pilot-max", 30, "maximum number of pilot programs")
 	oldIndex := flag.String("old-index", "", "first pack index (脚本索引.json) for overlap reporting")
 	oldRoutes := flag.String("old-routes", "", "first pack route hints (旧路线线索.json) for overlap reporting")
+	replayPath := flag.String("replay", "", "isolated pilot replay results (JSON lines); passing programs get a pending contract")
 	flag.Parse()
 	if *src == "" || *dataDir == "" {
 		log.Fatal("需要 -src 和 -data")
@@ -79,8 +81,14 @@ func main() {
 			log.Fatal(err)
 		}
 	}
+	replay := map[string]replayResult{}
+	if *replayPath != "" {
+		if replay, err = loadReplay(*replayPath); err != nil {
+			log.Fatal(err)
+		}
+	}
 	if *library != "" {
-		if err := writeLibrary(*library, *commandsPath, pilot); err != nil {
+		if err := writeLibrary(*library, *commandsPath, pilot, g, replay); err != nil {
 			log.Fatal(err)
 		}
 	}
@@ -103,30 +111,79 @@ func (e *entry) status() string {
 
 func newItemResolver(g *data.Game) itemResolver {
 	names := map[string]bool{}
+	feathers := map[int]string{} // destination floor → village name
 	for _, def := range g.Items {
-		if def != nil && def.Name != "" {
-			names[def.Name] = true
+		if def == nil || def.Name == "" {
+			continue
+		}
+		names[def.Name] = true
+		args := strings.Fields(def.Argument)
+		if def.UseFunc != "ITEM_useWarp" || !strings.Contains(def.Name, "羽毛") || len(args) < 4 {
+			continue
+		}
+		if floor, err := strconv.Atoi(args[1]); err == nil && g.Floors[floor] != nil {
+			name := g.Floors[floor].Name
+			if village := g.Floors[floor/100*100]; village != nil {
+				name += "|" + village.Name
+			}
+			feathers[floor] = name
 		}
 	}
-	return func(name string) (string, bool) {
+	return func(name string) (string, int) {
 		name = strings.TrimSpace(name)
 		if name == "" {
-			return "", false
+			return "", 0
 		}
 		if names[name] {
-			return name, true
+			return name, 1
 		}
-		match := ""
+		match, n := "", 0
 		for full := range names {
 			if strings.Contains(full, name) {
-				if match != "" {
-					return "", false
-				}
-				match = full
+				match, n = full, n+1
 			}
 		}
-		return match, match != ""
+		if n == 0 {
+			return featherByDestination(feathers, name)
+		}
+		if n != 1 {
+			match = ""
+		}
+		return match, n
 	}
+}
+
+// featherByDestination reads the pack's travel feather names (`飞行至福尔德村的
+// 羽毛`, often shortened to `行至福尔` or `至福`). This server names them all
+// 精灵的羽毛 and keeps the destination in the item argument, which the native
+// runtime matches as feather:<floor>.
+func featherByDestination(feathers map[int]string, name string) (string, int) {
+	place := name
+	for _, prefix := range []string{"飞行至", "行至", "至"} {
+		if rest, ok := strings.CutPrefix(place, prefix); ok {
+			place = rest
+			break
+		}
+	}
+	for _, suffix := range []string{"的羽毛", "羽毛", "的", "村"} {
+		place = strings.TrimSuffix(place, suffix)
+	}
+	if place == "" {
+		return "", 0
+	}
+	match, villages := 0, map[string]bool{}
+	for floor, names := range feathers {
+		if strings.Contains(names, place) {
+			if match == 0 || floor < match {
+				match = floor
+			}
+			villages[names] = true
+		}
+	}
+	if len(villages) != 1 {
+		return "", 0
+	}
+	return "feather:" + strconv.Itoa(match), 1
 }
 
 func load(root string, items itemResolver, w *world) ([]*entry, error) {
@@ -582,7 +639,7 @@ func summary(entries []*entry, pilot []*entry) string {
 	return b.String()
 }
 
-func writeLibrary(path, commandsPath string, pilot []*entry) error {
+func writeLibrary(path, commandsPath string, pilot []*entry, g *data.Game, replay map[string]replayResult) error {
 	raw, err := os.ReadFile(commandsPath)
 	if err != nil {
 		return err
@@ -592,16 +649,17 @@ func writeLibrary(path, commandsPath string, pilot []*entry) error {
 		return err
 	}
 	type native struct {
-		ID          string     `json:"id"`
-		Title       string     `json:"title"`
-		Category    string     `json:"category"`
-		Purpose     string     `json:"purpose"`
-		Floor       int        `json:"floor"`
-		Anchor      [2]int     `json:"anchor"`
-		Entries     []any      `json:"entries"`
-		LegacyNotes []string   `json:"legacy_notes,omitempty"`
-		Steps       [][]string `json:"steps"`
-		SourceLines []int      `json:"source_lines"`
+		ID          string                     `json:"id"`
+		Title       string                     `json:"title"`
+		Category    string                     `json:"category"`
+		Purpose     string                     `json:"purpose"`
+		Floor       int                        `json:"floor"`
+		Anchor      [2]int                     `json:"anchor"`
+		Entries     []any                      `json:"entries"`
+		LegacyNotes []string                   `json:"legacy_notes,omitempty"`
+		Contract    *activities.ScriptContract `json:"contract,omitempty"`
+		Steps       [][]string                 `json:"steps"`
+		SourceLines []int                      `json:"source_lines"`
 	}
 	programs := []native{}
 	for _, e := range pilot {
@@ -609,6 +667,9 @@ func writeLibrary(path, commandsPath string, pilot []*entry) error {
 		n := native{ID: e.ID, Title: e.Title, Category: e.Category, Floor: start.floor, Anchor: [2]int{start.x, start.y},
 			Entries: []any{map[string]any{"floor": start.floor, "anchor": []int{start.x, start.y}}},
 			Purpose: purpose(e)}
+		if r, ok := replay[e.ID]; ok && r.Passed {
+			n.Contract = inferContract(g, e, r)
+		}
 		for _, f := range e.Report.Repairs {
 			n.LegacyNotes = append(n.LegacyNotes, fmt.Sprintf("第 %d 行：%s", f.Line, f.Detail))
 		}

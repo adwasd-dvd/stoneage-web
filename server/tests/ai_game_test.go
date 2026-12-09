@@ -230,8 +230,13 @@ func TestAIOverGameWebSocket(t *testing.T) {
 	if num(update, "gold") != price {
 		t.Fatalf("trade proceeds were not credited: %v", update)
 	}
+	// New characters also carry the 新手豆 gift (issue #531); only the sold supplies must be gone.
 	if items, _ := update["items"].([]any); len(items) != 0 {
-		t.Fatalf("sold supplies remained in the player's bag: %v", items)
+		for _, item := range items {
+			if num(item.(map[string]any), "id") != world.NewcomerBeanItem {
+				t.Fatalf("sold supplies remained in the player's bag: %v", items)
+			}
+		}
 	}
 	for _, c := range []*client{first, second} {
 		c.send(&proto.Logout{})

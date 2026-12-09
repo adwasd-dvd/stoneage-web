@@ -111,7 +111,7 @@ func TestResidentPacingSharesWorldWithJoiningHumans(t *testing.T) {
 	})
 	if status := w.ResidentStatus(ResidentMaxIdleSpeed); status.Speed != 1 || status.Humans != 0 || len(status.Residents) == 0 {
 		t.Fatalf("expected startup grace period with live residents, got %+v", status)
-	} else if status.WalkSpeed != 3 || status.ResidentWalkSpeed != 1 || status.BattleSpeed != 3 {
+	} else if status.WalkSpeed != 3 || status.ResidentWalkSpeed != 1 || status.BattleSpeed != 3 || status.ExpRate != 1 {
 		t.Fatalf("live game speed should be reported separately from resident pacing: %+v", status)
 	}
 	w.Do(func() {

@@ -26,6 +26,8 @@ type playerAssistTask struct {
 	state, detail           string
 	reason                  assistTaskReason
 	recoveryHold            assistTaskReason
+	residentFieldRecovery   fieldRecovery
+	encounterRecovery       encounterRecoveryState
 	ticket                  string
 	route                   activities.Route
 	hasRoute                bool
@@ -74,7 +76,9 @@ const (
 )
 
 type assistTaskResult struct {
-	State  assistTaskState
+	State assistTaskState
+	// An encounter recovery pause reports the low-HP trigger. The resume
+	// condition can still depend on the player or an active or ridden pet.
 	Reason assistTaskReason
 	Detail string
 }
@@ -337,6 +341,10 @@ func (w *World) startAssistTask(e *entity, command proto.AssistTaskControl) (*pl
 	}
 	if e.busy() || e.isFollower() || e.window != nil {
 		return nil, task.rejectStart(e, assistReasonBusy, "请结束当前交互并回到可自由活动的地图")
+	}
+	if e.aiActor != nil {
+		task.residentFieldRecovery = basicResidentFieldRecovery()
+		task.residentFieldRecovery.setEncounterThresholds(40, 80)
 	}
 	e.assist.stopStationary()
 	e.assistTask = task

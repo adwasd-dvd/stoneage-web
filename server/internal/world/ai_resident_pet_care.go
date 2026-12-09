@@ -210,8 +210,9 @@ func (w *World) residentPetTreatmentOpensTraining(e *entity) bool {
 	door := r.circuit.returnVillage[r.doorOffset]
 	probe.floor, probe.x, probe.y = fishingOutskirts, door.x, door.y
 	for slot, pet := range e.pets.Pets {
-		if pet == nil ||
-			pet.Level < 30 || w.petLoyalty(e, pet) < residentSeaMinPetLoyalty || pet.HP*4 >= w.petMaxHP(pet)*3 {
+		// Only the injury differs from a ready pet; the route checks below
+		// decide everything else, with the same conditions as departure.
+		if pet == nil || w.petLoyalty(e, pet) < residentSeaMinPetLoyalty || pet.HP*4 >= w.petMaxHP(pet)*3 {
 			continue
 		}
 		healed := *pet

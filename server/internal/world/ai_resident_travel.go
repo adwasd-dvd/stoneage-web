@@ -635,7 +635,7 @@ func (w *World) inspectResidentNativeTraining(e *entity, checks *[]residentStall
 				continue
 			case w.residentRoutePetSlot(e, script) < 0:
 				reject(script.Title, "没有满足这条原生路线条件的战宠", w.residentPetGateShortfall(e, 0,
-					max(75, script.MinPetLevelPercent), max(residentSafeBattleLoyalty, script.MinPetLoyalty)))
+					script.MinPetLevelPercent, max(residentSafeBattleLoyalty, script.MinPetLoyalty)))
 				continue
 			case sample.UnsafeLoadout == nil && !sample.UnsafeUntil.IsZero() && e.char.Level < sample.UnsafeLevel+3 &&
 				w.now().Before(sample.UnsafeUntil.Add(65*time.Minute)):
@@ -829,8 +829,18 @@ func (w *World) residentRoutePetReady(e *entity, route *activities.NativeRoute, 
 }
 
 func (w *World) residentRoutePetQualified(e *entity, route *activities.NativeRoute, pet *Pet) bool {
-	return pet.CommissionID == 0 && pet.Level*100 >= e.char.Level*max(75, route.MinPetLevelPercent) &&
-		w.petLoyalty(e, pet) >= max(residentSafeBattleLoyalty, route.MinPetLoyalty)
+	return pet.CommissionID == 0 && pet.Level*100 >= e.char.Level*route.MinPetLevelPercent &&
+		w.petLoyalty(e, pet) >= max(residentSafeBattleLoyalty, route.MinPetLoyalty) &&
+		w.residentPetFitsArea(e, pet, w.residentRouteArea(route))
+}
+
+// residentRouteArea is the encounter area a native route trains in.
+func (w *World) residentRouteArea(route *activities.NativeRoute) *data.EncountArea {
+	if route == nil || w.game.Battle == nil {
+		return nil
+	}
+	d := route.Destination
+	return w.game.Battle.AreaAt(d.Floor, d.At[0], d.At[1])
 }
 
 func (w *World) residentRoutePetSlot(e *entity, route *activities.NativeRoute) int {
@@ -839,7 +849,7 @@ func (w *World) residentRoutePetSlot(e *entity, route *activities.NativeRoute) i
 	}
 	bestSlot, bestValue := -1, 0
 	for slot, pet := range e.pets.Pets {
-		if w.residentRoutePetReady(e, route, slot) {
+		if w.residentRoutePetReady(e, route, slot) && w.residentReserveWorthy(e, pet) {
 			if value := w.residentBattlePetValue(e, pet); bestSlot < 0 || value > bestValue {
 				bestSlot, bestValue = slot, value
 			}
@@ -908,7 +918,7 @@ func (w *World) residentSeaGateShortfall(e *entity) string {
 					return "合格战宠有近期海路危险战报"
 				}
 			}
-			return w.residentPetGateShortfall(member, 30, 0, residentSeaMinPetLoyalty)
+			return w.residentPetGateShortfall(member, 0, 0, residentSeaMinPetLoyalty)
 		}
 		return ""
 	}
@@ -934,6 +944,10 @@ func (w *World) equipResidentRoutePet(e *entity, route *activities.NativeRoute) 
 	}
 	if slot != e.pets.Battle {
 		pet := e.pets.Pets[slot]
+		if e.pets.Battle >= 0 && w.petAt(e, e.pets.Battle) != nil && !w.residentRoutePetReady(e, route, e.pets.Battle) {
+			w.recordAIProfile(e.aiActor, "脱困补救", fmt.Sprintf("换上符合%s条件的宠物：%s（忠诚 %d）",
+				route.Title, pet.displayName(), w.petLoyalty(e, pet)))
+		}
 		e.pets.Battle = slot
 		w.petsChanged(e)
 		w.recordAIProfile(e.aiActor, "战宠", fmt.Sprintf("为%s换上%s（Lv.%d，忠诚 %d）",
@@ -1480,13 +1494,27 @@ func (w *World) residentSeaPetSlot(e *entity) int {
 	}
 	bestSlot, best := -1, 0
 	for slot, pet := range e.pets.Pets {
-		if w.residentSeaPetRouteReady(e, slot) {
+		if w.residentSeaPetRouteReady(e, slot) && w.residentReserveWorthy(e, pet) {
 			if value := w.residentBattlePetValue(e, pet); bestSlot < 0 || value > best {
 				bestSlot, best = slot, value
 			}
 		}
 	}
 	return bestSlot
+}
+
+// residentReserveWorthy keeps a reserve swapped in for a route or the sea a
+// real fighter, not just a loyal pet: the battle pet picker would swap a far
+// weaker one straight back, and it would be a liability on the trip (#523
+// replays 3 and 4). A lower-level reserve must be worth at least half of the
+// current battle pet; otherwise practice or another route remedies the gap.
+func (w *World) residentReserveWorthy(e *entity, pet *Pet) bool {
+	if !w.residentBattlePetAvailable(e, e.pets.Battle) {
+		return true
+	}
+	current := w.petAt(e, e.pets.Battle)
+	return pet == current || pet.Level >= current.Level ||
+		w.residentBattlePetValue(e, pet)*2 >= w.residentBattlePetValue(e, current)
 }
 
 func residentWithBattlePet(e *entity, slot int) *entity {
@@ -1510,10 +1538,16 @@ func (w *World) residentSeaPetRouteReady(e *entity, slot int) bool {
 }
 
 func (w *World) residentSeaPetReady(e *entity, pet *Pet) bool {
-	return pet != nil && !pet.Away && pet.Level >= 30 &&
-		pet.HP*4 >= w.petMaxHP(pet)*3 && w.petLoyalty(e, pet) >= residentSeaMinPetLoyalty
+	if pet == nil || pet.Away || pet.HP*4 < w.petMaxHP(pet)*3 || w.petLoyalty(e, pet) < residentSeaMinPetLoyalty {
+		return false
+	}
+	sea := &residentDungeons[2]
+	return w.game.Battle == nil || w.residentPetFitsArea(e, pet, w.game.Battle.AreaAt(sea.floor, sea.hunt.x, sea.hunt.y))
 }
 
+// Pet level relative to the character is not a sea gate (#530); the pet is
+// judged against the sea cave monsters instead. Loyalty is a gate: replay showed disloyal
+// pets disobey, go down and lose more loyalty on the way (#523 run 2).
 const residentSeaMinPetLoyalty = 50
 
 func (w *World) prepareResidentSeaTeam(e *entity) bool {
@@ -1532,7 +1566,11 @@ func (w *World) prepareResidentSeaTeam(e *entity) bool {
 }
 
 func (w *World) equipResidentSeaPet(e *entity) {
-	if slot := w.residentSeaPetSlot(e); slot >= 0 && slot != e.pets.Battle {
+	slot := w.residentSeaPetSlot(e)
+	if slot >= 0 && e.aiActor != nil && e.aiActor.resident != nil {
+		e.aiActor.resident.seaPetPrepUntil = w.now().Add(10 * time.Minute)
+	}
+	if slot >= 0 && slot != e.pets.Battle {
 		e.pets.Battle = slot
 		w.petsChanged(e)
 		w.recordAIProfile(e.aiActor, "战宠", "换上"+e.pets.Pets[slot].displayName()+"，准备海洞练级")

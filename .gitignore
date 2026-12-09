@@ -2,9 +2,24 @@
 bin/*
 client/dist/
 
-# 本机的设定
+# 本机的设定、密钥与存档（不进 git，见 README 的“不要提交密钥”）
 config.local.yaml
-/.local/
+.local/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+**/secrets*
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
 
 # 资源导出工具的编译产物
 tools/*
@@ -17,6 +32,3 @@ tools/*
 .DS_Store
 Thumbs.db
 CLAUDE.md
-
-# Runtime and test caches under the server module
-/server/.local/
