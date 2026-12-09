@@ -128,8 +128,16 @@ func (r *aiResident) trackNegative(now time.Time) bool {
 
 // ResidentExchangeQuota counts exchanges per cap tier for the current local
 // day across every line sharing it.
+//
+// Every line writes the same KV keys from its own save queue. The shared
+// state only grows (counts within a day, the day itself, the known maps), so
+// each writer snapshots it at commit time while holding saveMu: commits then
+// happen in snapshot order and the last one always carries the newest state.
+// A snapshot taken at enqueue time could commit after a newer one and roll
+// the saved count back (#549 review).
 type ResidentExchangeQuota struct {
 	mu     sync.Mutex
+	saveMu sync.Mutex
 	loaded bool
 	// Maps residents have reached, for the server-first exploration bonus.
 	Floors       map[int]bool   `json:"-"`
@@ -205,12 +213,15 @@ func (w *World) loadResidentExchangeQuota(ctx context.Context) (*ResidentExchang
 }
 
 func (w *World) saveResidentExchangeQuota() {
-	day, counts := w.aiActors.exchangeQuota.snapshot()
-	raw, _ := json.Marshal(struct {
-		Day    string         `json:"day"`
-		Counts map[string]int `json:"counts,omitempty"`
-	}{day, counts})
+	q := w.aiActors.exchangeQuota
 	w.enqueue(residentPetExchangeQuotaKV, func() {
+		q.saveMu.Lock()
+		defer q.saveMu.Unlock()
+		day, counts := q.snapshot()
+		raw, _ := json.Marshal(struct {
+			Day    string         `json:"day"`
+			Counts map[string]int `json:"counts,omitempty"`
+		}{day, counts})
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := w.db.PutKV(ctx, residentPetExchangeQuotaKV, string(raw)); err != nil {

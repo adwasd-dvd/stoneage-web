@@ -578,21 +578,25 @@ func (w *World) loadResidentExplore() {
 	q.mu.Unlock()
 }
 
+// saveResidentExplore snapshots the shared map set at commit time, like the
+// exchange quota, so a stale snapshot from another line never drops a map.
 func (w *World) saveResidentExplore() {
 	q := w.aiActors.exchangeQuota
-	q.mu.Lock()
-	floors := make([]int, 0, len(q.Floors))
-	for f := range q.Floors {
-		floors = append(floors, f)
-	}
-	since := q.ExploreSince
-	q.mu.Unlock()
-	slices.Sort(floors)
-	raw, _ := json.Marshal(struct {
-		Since  time.Time `json:"since"`
-		Floors []int     `json:"floors"`
-	}{since, floors})
 	w.enqueue(residentExploreKV, func() {
+		q.saveMu.Lock()
+		defer q.saveMu.Unlock()
+		q.mu.Lock()
+		floors := make([]int, 0, len(q.Floors))
+		for f := range q.Floors {
+			floors = append(floors, f)
+		}
+		since := q.ExploreSince
+		q.mu.Unlock()
+		slices.Sort(floors)
+		raw, _ := json.Marshal(struct {
+			Since  time.Time `json:"since"`
+			Floors []int     `json:"floors"`
+		}{since, floors})
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := w.db.PutKV(ctx, residentExploreKV, string(raw)); err != nil {

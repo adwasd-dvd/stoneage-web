@@ -1,8 +1,11 @@
 package world
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -182,6 +185,67 @@ func TestResidentExchangeQuotaIsSharedAcrossLines(t *testing.T) {
 	if !q.reserve("2026-12-10", "pet:A", 1) {
 		t.Fatal("the cap resets on a new day")
 	}
+}
+
+// Two lines share the quota but save through their own queues. Line 1
+// snapshots first and commits last; the reload must still see line 2's newer
+// count and map, or a restart releases extra exchanges and +30 firsts.
+func TestResidentSharedQuotaSurvivesReversedLineSaves(t *testing.T) {
+	w1, db, game := setup(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	line := func(id int) *World {
+		w := New(game, db, slog.New(slog.NewTextHandler(io.Discard, nil)), int64(id))
+		go w.Run(ctx)
+		return w
+	}
+	w2 := line(2)
+	q := NewResidentExchangeQuota()
+	for i, w := range []*World{w1, w2} {
+		w.Do(func() {
+			if err := w.LoadAIActors(t.Context(), i+1, 1); err != nil {
+				t.Fatal(err)
+			}
+			w.ShareResidentExchangeQuota(q)
+		})
+	}
+	const day, tier = "2026-12-09", "pet:A"
+	gate := make(chan struct{})
+	w1.saves <- func() { <-gate } // hold line 1's queue
+	w1.Do(func() {
+		q.reserve(day, tier, 0)
+		q.firstFloor(100, w1.now())
+		w1.saveResidentExchangeQuota()
+		w1.saveResidentExplore()
+	})
+	w2.Do(func() {
+		q.reserve(day, tier, 0)
+		q.firstFloor(200, w2.now())
+		w2.saveResidentExchangeQuota()
+		w2.saveResidentExplore()
+	})
+	if !w2.Flush(5 * time.Second) {
+		t.Fatal("line 2 did not save")
+	}
+	close(gate)
+	if !w1.Flush(5 * time.Second) {
+		t.Fatal("line 1 did not save")
+	}
+
+	restarted := line(3)
+	restarted.Do(func() {
+		if err := restarted.LoadAIActors(t.Context(), 3, 1); err != nil {
+			t.Fatal(err)
+		}
+		saved := restarted.aiActors.exchangeQuota
+		if saved.Day != day || saved.Counts[tier] != 2 {
+			t.Errorf("reloaded quota %s %v, want 2 exchanges on %s", saved.Day, saved.Counts, day)
+		}
+		restarted.loadResidentExplore()
+		if !saved.Floors[100] || !saved.Floors[200] {
+			t.Errorf("reloaded maps %v, want both lines' maps", saved.Floors)
+		}
+	})
 }
 
 func TestResidentExchangeOnlyOffersItemsItCanUse(t *testing.T) {
