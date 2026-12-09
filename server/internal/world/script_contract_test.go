@@ -586,3 +586,58 @@ func stepIsNPC(line []string) bool {
 	}
 	return false
 }
+
+func TestCompositePreCheckCountsItemsAcrossSegments(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		e := contractTestResident(t, w, 1000, 92, 99)
+		e.inv = &inventory{}
+		pass := game.Items[2422]
+		item := func(n int) activities.ContractItem {
+			return activities.ContractItem{ID: pass.ID, Name: pass.Name, Count: n}
+		}
+		give := func(n int) {
+			e.inv = &inventory{}
+			for i := range n {
+				e.inv[data.EquipSlots+i] = w.newItem(pass)
+			}
+		}
+		check := func(name string, c *activities.ScriptContract, have, need int) {
+			t.Helper()
+			p := contractProgram(e, c.Requires)
+			p.Contract = c
+			got := w.scriptShortfalls(e, p)
+			if need == 0 {
+				if len(got) != 0 {
+					t.Errorf("%s with %d: %s", name, have, describeShortfalls(got))
+				}
+				return
+			}
+			if len(got) != 1 || got[0].Kind != shortfallItem || got[0].Have != have || got[0].Need != need {
+				t.Errorf("%s with %d: want %d needed, got %+v", name, have, need, got)
+			}
+		}
+		at := &activities.ContractPlace{Floor: e.floor, Anchor: activities.Point{e.x, e.y}}
+
+		// The first segment produces one pass, the second needs two.
+		produce := &activities.ScriptContract{Requires: activities.ContractRequires{At: at},
+			Produces: activities.ContractProduces{Items: []activities.ContractItem{item(1)}}}
+		needTwo := &activities.ScriptContract{Requires: activities.ContractRequires{Items: []activities.ContractItem{item(2)}}}
+		c := activities.CombineContracts([]*activities.ScriptContract{produce, needTwo})
+		give(0)
+		check("produces 1, needs 2", c, 0, 1)
+		give(1)
+		check("produces 1, needs 2", c, 1, 0)
+
+		// Three segments each use up one pass.
+		use := &activities.ScriptContract{Requires: activities.ContractRequires{Items: []activities.ContractItem{item(1)}},
+			Consumes: activities.ContractConsumes{Items: []activities.ContractItem{item(1)}}}
+		first := *use
+		first.Requires.At = at
+		c = activities.CombineContracts([]*activities.ScriptContract{&first, use, use})
+		give(2)
+		check("three consecutive uses", c, 2, 3)
+		give(3)
+		check("three consecutive uses", c, 3, 0)
+	})
+}

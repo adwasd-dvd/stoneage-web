@@ -77,3 +77,42 @@ func TestGateConditionSplitsNameAndCondition(t *testing.T) {
 		t.Errorf("got %q %q", name, cond)
 	}
 }
+
+func TestCombineContractsCountsItemsAlongTheChain(t *testing.T) {
+	pass := func(n int) ContractItem { return ContractItem{ID: 2422, Name: "通行证", Count: n} }
+	// A produces one pass, B needs two: one must be brought from the start.
+	a := &ScriptContract{Produces: ContractProduces{Items: []ContractItem{pass(1)}}}
+	b := &ScriptContract{Requires: ContractRequires{Items: []ContractItem{pass(2)}}}
+	c := CombineContracts([]*ScriptContract{a, b})
+	if len(c.Requires.Items) != 1 || c.Requires.Items[0].Need() != 2-1 || c.Requires.Items[0].ID != 2422 {
+		t.Errorf("produces 1, needs 2: requires %+v", c.Requires.Items)
+	}
+	if len(c.Produces.Items) != 1 || c.Produces.Items[0].Need() != 1 || len(c.Consumes.Items) != 0 {
+		t.Errorf("nothing is consumed, the produced pass is left over: %+v %+v", c.Produces.Items, c.Consumes.Items)
+	}
+
+	// Consecutive consumption: each segment needs and uses up one of the same
+	// item, so the chain needs all of them at the start.
+	use := &ScriptContract{Requires: ContractRequires{Items: []ContractItem{pass(1)}}, Consumes: ContractConsumes{Items: []ContractItem{pass(1)}}}
+	c = CombineContracts([]*ScriptContract{use, use, use})
+	if len(c.Requires.Items) != 1 || c.Requires.Items[0].Need() != 3 || len(c.Consumes.Items) != 1 || c.Consumes.Items[0].Need() != 3 {
+		t.Errorf("three consecutive uses: requires %+v consumes %+v", c.Requires.Items, c.Consumes.Items)
+	}
+
+	// Consumption that a segment does not list among its requirements still
+	// has to be in the bag; a pass produced and used up later nets to nothing.
+	spend := &ScriptContract{Consumes: ContractConsumes{Items: []ContractItem{pass(2)}}}
+	c = CombineContracts([]*ScriptContract{a, spend})
+	if len(c.Requires.Items) != 1 || c.Requires.Items[0].Need() != 1 || len(c.Consumes.Items) != 1 || c.Consumes.Items[0].Need() != 1 ||
+		len(c.Produces.Items) != 0 {
+		t.Errorf("produce 1 then spend 2: %+v", c)
+	}
+
+	// The same item named in one segment and numbered in another shares one count.
+	named := &ScriptContract{Requires: ContractRequires{Items: []ContractItem{{Name: "通行证"}}}, Consumes: ContractConsumes{Items: []ContractItem{{Name: "通行证"}}}}
+	numbered := &ScriptContract{Requires: ContractRequires{Items: []ContractItem{{ID: 2422, Name: "通行证"}}}}
+	c = CombineContracts([]*ScriptContract{named, numbered})
+	if len(c.Requires.Items) != 1 || c.Requires.Items[0].Need() != 2 || c.Requires.Items[0].ID != 2422 {
+		t.Errorf("named then numbered: %+v", c.Requires.Items)
+	}
+}

@@ -174,20 +174,26 @@ const SegmentCategory = "片段"
 func (s *Script) Composite() bool { return len(s.Segments) > 0 }
 
 // CombineContracts derives a composite's contract from its segments in run
-// order: the first segment's start, every requirement that an earlier
-// segment does not itself produce, the summed consumption and the last
+// order: the first segment's start, the items each segment needs beyond what
+// earlier segments leave in the bag, every other requirement that an earlier
+// segment does not itself satisfy, the summed consumption and the last
 // segment's result. It stays pending until the composite itself is measured.
 func CombineContracts(parts []*ScriptContract) *ScriptContract {
 	if len(parts) == 0 {
 		return nil
 	}
 	c := &ScriptContract{Status: ContractPending, Evidence: "由片段契约合成"}
-	produced := map[string]bool{}
+	// Items are counted along the chain: what the character must bring at the
+	// start is whatever a segment needs beyond what is still in the bag from
+	// the start and from earlier segments' production, after their consumption.
+	items := itemLedger{}
 	events := map[int]bool{}
-	for i, p := range parts {
+	for _, p := range parts {
 		if p == nil {
 			return nil
 		}
+	}
+	for i, p := range parts {
 		r := p.Requires
 		if i == 0 {
 			c.Requires.At = r.At
@@ -206,9 +212,7 @@ func CombineContracts(parts []*ScriptContract) *ScriptContract {
 			c.Requires.Pet.HPPercent = max(c.Requires.Pet.HPPercent, r.Pet.HPPercent)
 		}
 		for _, item := range r.Items {
-			if !produced[item.key()] {
-				c.Requires.Items = mergeItem(c.Requires.Items, item, false)
-			}
+			items.hold(item, item.Need())
 		}
 		// Gold spent earlier must still leave enough for a later segment.
 		c.Requires.Gold = max(c.Requires.Gold, c.Consumes.Gold+r.Gold)
@@ -227,11 +231,11 @@ func CombineContracts(parts []*ScriptContract) *ScriptContract {
 		c.Consumes.Minutes += p.Consumes.Minutes
 		c.Consumes.Gold += p.Consumes.Gold
 		for _, item := range p.Consumes.Items {
-			c.Consumes.Items = mergeItem(c.Consumes.Items, item, true)
+			items.hold(item, item.Need())
+			items.add(item, -item.Need())
 		}
 		for _, item := range p.Produces.Items {
-			produced[item.key()] = true
-			c.Produces.Items = mergeItem(c.Produces.Items, item, true)
+			items.add(item, item.Need())
 		}
 		for _, ev := range p.Produces.Events {
 			events[ev] = true
@@ -247,7 +251,85 @@ func CombineContracts(parts []*ScriptContract) *ScriptContract {
 			c.Produces.At = p.Produces.At
 		}
 	}
+	// Net over the whole chain: what must be brought, what is left short of
+	// it at the end, and what is left over.
+	for _, k := range items.order {
+		e := items.entries[k]
+		if e.start > 0 {
+			c.Requires.Items = append(c.Requires.Items, e.item.withCount(e.start))
+		}
+		switch {
+		case e.balance < e.start:
+			c.Consumes.Items = append(c.Consumes.Items, e.item.withCount(e.start-e.balance))
+		case e.balance > e.start:
+			c.Produces.Items = append(c.Produces.Items, e.item.withCount(e.balance-e.start))
+		}
+	}
 	return c
+}
+
+// itemLedger follows one item kind's count through a chain of segments,
+// relative to what the character holds when the chain starts.
+type itemLedger struct {
+	order   []string
+	entries map[string]*itemLedgerEntry
+	names   map[string]string // name → id key, once an item shows both
+}
+
+type itemLedgerEntry struct {
+	item    ContractItem
+	start   int // must be in the bag at the start
+	balance int // in the bag now: start plus produced minus consumed
+}
+
+func (l *itemLedger) entry(item ContractItem) *itemLedgerEntry {
+	if l.entries == nil {
+		l.entries, l.names = map[string]*itemLedgerEntry{}, map[string]string{}
+	}
+	k := item.key()
+	if item.ID == 0 && l.names[item.Name] != "" {
+		k = l.names[item.Name]
+	}
+	if e := l.entries[k]; e != nil {
+		if e.item.Name == "" {
+			e.item.Name = item.Name
+		}
+		return e
+	}
+	if item.ID > 0 && item.Name != "" {
+		// An item first named and later numbered shares one count.
+		if e := l.entries[item.Name]; e != nil {
+			e.item.ID = item.ID
+			l.entries[k], l.names[item.Name] = e, k
+			delete(l.entries, item.Name)
+			l.order[slices.Index(l.order, item.Name)] = k
+			return e
+		}
+		l.names[item.Name] = k
+	}
+	e := &itemLedgerEntry{item: ContractItem{ID: item.ID, Name: item.Name}}
+	l.entries[k] = e
+	l.order = append(l.order, k)
+	return e
+}
+
+// hold makes sure n are in the bag, adding the shortfall to the start.
+func (l *itemLedger) hold(item ContractItem, n int) {
+	e := l.entry(item)
+	if e.balance < n {
+		e.start += n - e.balance
+		e.balance = n
+	}
+}
+
+func (l *itemLedger) add(item ContractItem, n int) { l.entry(item).balance += n }
+
+func (i ContractItem) withCount(n int) ContractItem {
+	i.Count = n
+	if n == 1 {
+		i.Count = 0
+	}
+	return i
 }
 
 func (i ContractItem) key() string {
@@ -255,23 +337,6 @@ func (i ContractItem) key() string {
 		return fmt.Sprint(i.ID)
 	}
 	return i.Name
-}
-
-func mergeItem(list []ContractItem, item ContractItem, add bool) []ContractItem {
-	for j := range list {
-		if list[j].key() == item.key() {
-			if add {
-				list[j].Count = list[j].Need() + item.Need()
-			} else {
-				list[j].Count = max(list[j].Need(), item.Need())
-			}
-			if list[j].Count == 1 {
-				list[j].Count = 0
-			}
-			return list
-		}
-	}
-	return append(list, item)
 }
 
 func mergeLevels(a, b [2]int) [2]int {
