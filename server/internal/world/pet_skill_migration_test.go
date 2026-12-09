@@ -3,6 +3,8 @@ package world
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -13,6 +15,23 @@ import (
 	"sa/server/internal/data"
 	"sa/server/internal/store"
 )
+
+// migrationBattleData is runtime data that already has the #581 skills.
+func migrationBattleData() *data.BattleData {
+	bd := &data.BattleData{Temps: map[int]*data.EnemyTemp{}, Skills: map[int]*data.Skill{}}
+	for id, skills := range petTemplateSkillsAdded {
+		t := &data.EnemyTemp{TempNo: id, Skills: [7]int{-1, -1, -1, -1, -1, -1, -1}}
+		copy(t.Skills[:], skills)
+		bd.Temps[id] = t
+		for _, s := range skills {
+			bd.Skills[s] = &data.Skill{ID: s, Name: fmt.Sprintf("skill%d", s), Func: "PETSKILL_None"}
+		}
+	}
+	for id, def := range petTemplateSkillDefs {
+		bd.Skills[id] = &data.Skill{ID: id, Name: def.name, Func: def.fn}
+	}
+	return bd
+}
 
 func migrationPet(temp, slot int, skills ...int) *Pet {
 	p := &Pet{TempNo: temp, Name: "test", Slot: slot, Level: 1}
@@ -92,7 +111,7 @@ func TestMigratePetTemplateSkillsOnceWithBackup(t *testing.T) {
 	}
 
 	backup := filepath.Join(dir, "migrate.db.pre-581.bak")
-	m, err := MigratePetTemplateSkills(ctx, db, backup, log)
+	m, err := MigratePetTemplateSkills(ctx, db, migrationBattleData(), backup, log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +174,7 @@ func TestMigratePetTemplateSkillsOnceWithBackup(t *testing.T) {
 	if err := db.SaveExpPets(ctx, c.ID, saved.Exp, got.String()); err != nil {
 		t.Fatal(err)
 	}
-	again, err := MigratePetTemplateSkills(ctx, db, filepath.Join(dir, "second.bak"), log)
+	again, err := MigratePetTemplateSkills(ctx, db, migrationBattleData(), filepath.Join(dir, "second.bak"), log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +199,7 @@ func TestMigratePetTemplateSkillsWithoutChangesSetsMarker(t *testing.T) {
 	}
 	defer db.Close()
 	backup := filepath.Join(dir, "empty.bak")
-	if _, err := MigratePetTemplateSkills(ctx, db, backup, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+	if _, err := MigratePetTemplateSkills(ctx, db, migrationBattleData(), backup, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
 		t.Fatal(err)
 	}
 	if v, _ := db.GetKV(ctx, PetTemplateSkillsMarker); v != "1" {
@@ -230,5 +249,86 @@ func TestPetTemplateSkillsAddedMatchesData(t *testing.T) {
 		if !slices.Equal(petTemplateSkillsAdded[id], want) {
 			t.Errorf("template %d: data adds %v, table has %v", id, want, petTemplateSkillsAdded[id])
 		}
+	}
+	// The startup check accepts the repository data and refuses the original.
+	runtime := func(dir string) *data.BattleData {
+		temps, err := data.LoadEnemyTemps(filepath.Join(dir, "enemybase1.txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		skills, err := data.LoadSkills(filepath.Join(dir, "petskill2.txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		bd := &data.BattleData{Temps: map[int]*data.EnemyTemp{}, Skills: skills}
+		for _, tp := range temps {
+			bd.Temps[tp.TempNo] = tp
+		}
+		return bd
+	}
+	if err := CheckPetTemplateSkillData(runtime(filepath.Dir(repo))); err != nil {
+		t.Errorf("repository data refused: %v", err)
+	}
+	if err := CheckPetTemplateSkillData(runtime(filepath.Join(orig, "battle"))); !errors.Is(err, ErrPetSkillDataMismatch) {
+		t.Errorf("original data accepted: %v", err)
+	}
+}
+
+// Old data (templates without the new skills, or 829 still 强化) is refused
+// before any backup or write and leaves no marker; the right data then runs.
+func TestMigratePetTemplateSkillsRefusesOldData(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	db, err := store.OpenSQLite(filepath.Join(dir, "old.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	acct, err := db.CreateAccount(ctx, "olddata", "0123456789abcdef0123456789abcdef", "0123456789abcdef0123456789abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bag := parsePets("")
+	bag.Pets[0] = migrationPet(35, 7, 1, 2)
+	c, err := db.CreateCharacterWithPets(ctx, store.Character{AccountID: acct.ID, Name: "旧数据", Sprite: 100000},
+		func(int64) string { return bag.String() })
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	missing := migrationBattleData()
+	missing.Temps[35].Skills = [7]int{1, 2, -1, -1, -1, -1, -1} // the v0.2.3 template
+	renamed := migrationBattleData()
+	renamed.Skills[829] = &data.Skill{ID: 829, Name: "强化", Func: "PETSKILL_Intensify"}
+	undefined := migrationBattleData()
+	delete(undefined.Skills, 828)
+	for name, bd := range map[string]*data.BattleData{"missing": missing, "renamed": renamed, "undefined": undefined, "nil": nil} {
+		backup := filepath.Join(dir, name+".bak")
+		m, err := MigratePetTemplateSkills(ctx, db, bd, backup, log)
+		if !errors.Is(err, ErrPetSkillDataMismatch) || m != (PetSkillMigration{}) {
+			t.Fatalf("%s data: err %v, counts %+v; want a refusal", name, err, m)
+		}
+		if v, _ := db.GetKV(ctx, PetTemplateSkillsMarker); v != "" {
+			t.Fatalf("%s data left the marker %q", name, v)
+		}
+		if _, err := os.Stat(backup); !os.IsNotExist(err) {
+			t.Fatalf("%s data made a backup: %v", name, err)
+		}
+		if saved, _ := db.GetCharacter(ctx, acct.ID, c.ID); parsePets(saved.Pets).Pets[0].Skills != [7]int{1, 2, -1, -1, -1, -1, -1} {
+			t.Fatalf("%s data changed pets", name)
+		}
+	}
+
+	backup := filepath.Join(dir, "good.bak")
+	m, err := MigratePetTemplateSkills(ctx, db, migrationBattleData(), backup, log)
+	if err != nil || m.Changed != 1 {
+		t.Fatalf("retry with the right data: %+v, %v", m, err)
+	}
+	if v, _ := db.GetKV(ctx, PetTemplateSkillsMarker); v != "1" {
+		t.Fatalf("marker = %q", v)
+	}
+	if saved, _ := db.GetCharacter(ctx, acct.ID, c.ID); parsePets(saved.Pets).Pets[0].Skills != [7]int{1, 2, 828, -1, -1, -1, -1} {
+		t.Fatalf("pets after retry = %s", saved.Pets)
 	}
 }

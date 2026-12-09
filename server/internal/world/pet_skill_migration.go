@@ -3,11 +3,14 @@ package world
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
+	"sort"
 	"strings"
 
+	"sa/server/internal/data"
 	"sa/server/internal/store"
 )
 
@@ -135,16 +138,68 @@ func (m *PetSkillMigration) depot(raw string) (string, bool) {
 	return string(out), true
 }
 
+// petTemplateSkillDefs 是 #581 新加进 petskill2.txt 的技能（参考包的 577 剧毒、650 狂猫乱抓改）。
+var petTemplateSkillDefs = map[int]struct{ name, fn string }{
+	828: {"剧毒", "PETSKILL_Deeppoison"},
+	829: {"狂猫乱抓改", "PETSKILL_BattleModel"},
+}
+
+// ErrPetSkillDataMismatch 表示运行时读到的数据不是 #581 修正后的版本，迁移拒绝执行。
+var ErrPetSkillDataMismatch = errors.New("运行时数据与 #581 迁移表不符")
+
+// CheckPetTemplateSkillData 核对运行时读到的模板与技能定义：迁移表里每个模板都已带上新增的技能，
+// 这些技能都有定义，828、829 是预期的技能。不符时回 ErrPetSkillDataMismatch 并说明原因。
+func CheckPetTemplateSkillData(bd *data.BattleData) error {
+	if bd == nil {
+		return fmt.Errorf("%w：没有战斗数据", ErrPetSkillDataMismatch)
+	}
+	var problems []string
+	for id, skills := range petTemplateSkillsAdded {
+		t := bd.Temps[id]
+		if t == nil {
+			problems = append(problems, fmt.Sprintf("模板 %d 不存在", id))
+			continue
+		}
+		for _, s := range skills {
+			if !slices.Contains(t.Skills[:], s) {
+				problems = append(problems, fmt.Sprintf("模板 %d 没有技能 %d", id, s))
+			}
+			if bd.Skills[s] == nil {
+				problems = append(problems, fmt.Sprintf("技能 %d 没有定义", s))
+			}
+		}
+	}
+	for id, want := range petTemplateSkillDefs {
+		if s := bd.Skills[id]; s != nil && (strings.TrimSpace(s.Name) != want.name || s.Func != want.fn) {
+			problems = append(problems, fmt.Sprintf("技能 %d 是 %s（%s），应为 %s（%s）", id, strings.TrimSpace(s.Name), s.Func, want.name, want.fn))
+		}
+	}
+	if len(problems) == 0 {
+		return nil
+	}
+	sort.Strings(problems)
+	problems = slices.Compact(problems)
+	n := len(problems)
+	if n > 5 {
+		problems = append(problems[:5], fmt.Sprintf("等共 %d 项", n))
+	}
+	return fmt.Errorf("%w：%s", ErrPetSkillDataMismatch, strings.Join(problems, "；"))
+}
+
 // MigratePetTemplateSkills 给已经在玩家、居民（在职与退休）手里和仓库里的宠物补上 #581 模板新增的技能。
+// 先用 CheckPetTemplateSkillData 核对运行时数据，不符就拒绝（不备份、不写标记）。
 // 只做一次（kv PetTemplateSkillsMarker）；有要改的资料时先把数据库备份成 backupPath，再在同一个交易里写回。
 // 开机时由设定 migratePetTemplateSkills 打开（默认关闭）。
-func MigratePetTemplateSkills(ctx context.Context, db store.Store, backupPath string, log *slog.Logger) (PetSkillMigration, error) {
+func MigratePetTemplateSkills(ctx context.Context, db store.Store, bd *data.BattleData, backupPath string, log *slog.Logger) (PetSkillMigration, error) {
 	var m PetSkillMigration
 	if v, err := db.GetKV(ctx, PetTemplateSkillsMarker); err != nil {
 		return m, err
 	} else if v != "" {
 		log.Info("存量宠物补模板技能（#581）已做过，略过")
 		return m, nil
+	}
+	if err := CheckPetTemplateSkillData(bd); err != nil {
+		return m, err
 	}
 	chars, err := db.AllCharacters(ctx)
 	if err != nil {

@@ -127,11 +127,14 @@ func run(out, summary io.Writer, o options) error {
 		if err != nil {
 			return err
 		}
-		patched, n := Apply(raw, rows)
+		patched, n, refused := Apply(raw, rows)
 		if err := os.WriteFile(o.apply, patched, 0o644); err != nil {
 			return err
 		}
-		fmt.Fprintf(summary, "wrote %s: %d rows changed\n", o.apply, n)
+		fmt.Fprintf(summary, "wrote %s: %d rows changed, %d refused\n", o.apply, n, len(refused))
+		for _, r := range refused {
+			fmt.Fprintf(summary, "  refused %s\n", r)
+		}
 	}
 	return nil
 }
@@ -504,46 +507,78 @@ func Plan(t *data.EnemyTemp, add []int, weighted [7]bool) ([7]int, string) {
 	return fixed, ""
 }
 
-// Apply rewrites the skill fields of the changed templates in a raw
-// enemybase1.txt. Only those fields change; the GBK names are kept byte for
-// byte (a GBK trail byte is never a comma).
-func Apply(raw []byte, rows []Row) ([]byte, int) {
-	fixed := map[int][7]int{}
+// Apply fills the planned new skills into a raw enemybase1.txt. Only the
+// fields that were empty in the plan's template and are still empty in the
+// row are written; the GBK names are kept byte for byte (a GBK trail byte is
+// never a comma). A template number on more than one row, or a planned field
+// that is no longer empty, is refused and listed instead of written.
+func Apply(raw []byte, rows []Row) ([]byte, int, []string) {
+	type edit struct{ fields map[int]int }
+	plans := map[int]edit{}
 	for _, r := range rows {
-		if r.Changed {
-			fixed[r.Temp.TempNo] = r.Fixed
+		if !r.Changed {
+			continue
 		}
+		e := edit{fields: map[int]int{}}
+		for k, s := range r.Fixed {
+			if r.Temp.Skills[k] < 0 && s >= 0 {
+				e.fields[k] = s
+			}
+		}
+		plans[r.Temp.TempNo] = e
 	}
 	lines := bytes.Split(raw, []byte("\n"))
-	changed := 0
-	for i, line := range lines {
+	rowNo := func(line []byte) (int, [][]byte, bool) {
 		body := bytes.TrimRight(line, "\r")
-		if len(bytes.TrimSpace(body)) == 0 || bytes.TrimSpace(body)[0] == '#' {
-			continue
+		if t := bytes.TrimSpace(body); len(t) == 0 || t[0] == '#' {
+			return 0, nil, false
 		}
 		c := bytes.Split(body, []byte(","))
 		if len(c) < 6+33 {
-			continue
+			return 0, nil, false
 		}
-		f, ok := fixed[data.Atoi(strings.TrimSpace(string(c[6])))]
-		if !ok {
-			continue
-		}
-		edited := false
-		for k, s := range f {
-			old := strings.TrimSpace(string(c[skillField+k]))
-			if s < 0 || old != "" && data.Atoi(old) == s {
-				continue
-			}
-			c[skillField+k] = []byte(strconv.Itoa(s))
-			edited = true
-		}
-		if edited {
-			lines[i] = append(bytes.Join(c, []byte(",")), line[len(body):]...)
-			changed++
+		return data.Atoi(strings.TrimSpace(string(c[6]))), c, true
+	}
+	seen := map[int]int{}
+	for _, line := range lines {
+		if id, _, ok := rowNo(line); ok {
+			seen[id]++
 		}
 	}
-	return bytes.Join(lines, []byte("\n")), changed
+	var refused []string
+	for id := range plans {
+		if seen[id] != 1 {
+			refused = append(refused, fmt.Sprintf("%d: on %d rows", id, seen[id]))
+			delete(plans, id)
+		}
+	}
+	changed := 0
+	for i, line := range lines {
+		id, c, ok := rowNo(line)
+		e, planned := plans[id]
+		if !ok || !planned {
+			continue
+		}
+		var busy []string
+		for k := range e.fields {
+			if old := strings.TrimSpace(string(c[skillField+k])); old != "" && data.Atoi(old) >= 0 {
+				busy = append(busy, fmt.Sprintf("field %d holds %s", k, old))
+			}
+		}
+		if len(busy) > 0 {
+			sort.Strings(busy)
+			refused = append(refused, fmt.Sprintf("%d: %s", id, strings.Join(busy, ", ")))
+			continue
+		}
+		for k, s := range e.fields {
+			c[skillField+k] = []byte(strconv.Itoa(s))
+		}
+		body := bytes.TrimRight(line, "\r")
+		lines[i] = append(bytes.Join(c, []byte(",")), line[len(body):]...)
+		changed++
+	}
+	sort.Strings(refused)
+	return bytes.Join(lines, []byte("\n")), changed, refused
 }
 
 // tactic reads one key of an enemy's tactics, as battle.tactic does.

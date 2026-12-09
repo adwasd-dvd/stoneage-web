@@ -49,9 +49,10 @@ func TestApplyRewritesOnlySkillFields(t *testing.T) {
 	tp := &data.EnemyTemp{TempNo: 1198}
 	fixed := emptySkills()
 	fixed[0], fixed[1] = 1, 2
-	out, n := Apply(raw, []Row{{Temp: tp, Fixed: fixed, Changed: true}})
-	if n != 1 {
-		t.Fatalf("changed %d rows, want 1", n)
+	tp.Skills = emptySkills()
+	out, n, refused := Apply(raw, []Row{{Temp: tp, Fixed: fixed, Changed: true}})
+	if n != 1 || refused != nil {
+		t.Fatalf("changed %d rows, refused %v; want 1 row", n, refused)
 	}
 	want := bytes.Replace(raw, []byte(",0,-1,-1,-1,-1,-1,-1,-1,0,"), []byte(",0,1,2,-1,-1,-1,-1,-1,0,"), 1)
 	if !bytes.Equal(out, want) {
@@ -110,5 +111,31 @@ func TestRepositoryPetTemplatesMatchReference(t *testing.T) {
 		if !slices.Contains(r.Temp.Skills[:], 1) || !slices.Contains(r.Temp.Skills[:], 2) {
 			t.Errorf("%d %s lacks attack or guard: %v", r.Temp.TempNo, name, r.Temp.Skills)
 		}
+	}
+}
+
+// A template number on two rows is refused, and so is a planned field that
+// the row already uses: Apply never overwrites a skill.
+func TestApplyRefusesDuplicateRowsAndBusyFields(t *testing.T) {
+	row := func(id string, skills string) []byte {
+		return []byte("name,,,,,," + id + ",17,4.50,25,23,38,13,250,0,90,10,0,0,0,0,0,0,0,0," + skills +
+			",0,1,1,7,101932,1,0,,700,700\r\n")
+	}
+	raw := slices.Concat(row("1198", "-1,-1,-1,-1,-1,-1,-1"), row("1198", "5,-1,-1,-1,-1,-1,-1"),
+		row("1199", "9,-1,-1,-1,-1,-1,-1"), row("1200", "-1,-1,-1,-1,-1,-1,-1"))
+	plan := func(id int) Row {
+		tp := &data.EnemyTemp{TempNo: id, Skills: emptySkills()}
+		fixed := emptySkills()
+		fixed[0], fixed[1] = 1, 2
+		return Row{Temp: tp, Fixed: fixed, Changed: true}
+	}
+	out, n, refused := Apply(raw, []Row{plan(1198), plan(1199), plan(1200)})
+	want := slices.Concat(row("1198", "-1,-1,-1,-1,-1,-1,-1"), row("1198", "5,-1,-1,-1,-1,-1,-1"),
+		row("1199", "9,-1,-1,-1,-1,-1,-1"), row("1200", "1,2,-1,-1,-1,-1,-1"))
+	if n != 1 || !bytes.Equal(out, want) {
+		t.Fatalf("apply changed %d rows:\n%s", n, out)
+	}
+	if len(refused) != 2 || !strings.HasPrefix(refused[0], "1198: on 2 rows") || !strings.HasPrefix(refused[1], "1199: field 0 holds 9") {
+		t.Fatalf("refused = %q", refused)
 	}
 }
