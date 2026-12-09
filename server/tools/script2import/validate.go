@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -53,7 +54,9 @@ type report struct {
 	Transitions, Unexplained  int
 	Unsupported               map[string]int
 	Errors, Warnings, Repairs []finding
-	Floors                    []int // ordered distinct floor sequence
+	Floors                    []int    // ordered distinct floor sequence
+	Gates                     []string // NPCs that let the route through on conditions
+	Points                    [][3]int // floor, x, y of the walked coordinates
 	Start                     *startPoint
 }
 
@@ -132,7 +135,7 @@ func (w *world) validate(p *program) *report {
 	var cause string // what may have changed the map since the last floor assertion
 	warpTo := 0
 	uncertain := false // a label may be reached from another map; the linear floor is a guess
-	insert := map[int][]string{}
+	insert := map[int][][]string{}
 	addFloor := func(f int) {
 		if len(r.Floors) == 0 || r.Floors[len(r.Floors)-1] != f {
 			r.Floors = append(r.Floors, f)
@@ -188,8 +191,72 @@ func (w *world) validate(p *program) *report {
 		case "walkpos", "chmap":
 			px, _ := strconv.Atoi(s[1])
 			py, _ := strconv.Atoi(s[2])
+			fromX, fromY, fromKnown := x, y, known
 			x, y, known = px, py, true
 			if f == nil {
+				continue
+			}
+			r.Points = append(r.Points, [3]int{floor, px, py})
+			if gate := w.gateKeeper(floor, px, py); gate != nil {
+				// A gatekeeper stands on the warp: the native way through is
+				// to talk to it and confirm, subject to its conditions.
+				warp, _ := data.ArgField(gate.Arg, "WARP")
+				to := strings.Split(warp, ",")
+				toFloor, toX, toY := atoi(to, 0), atoi(to, 1), atoi(to, 2)
+				want := nextFloor(p.steps, pc)
+				free, _ := data.ArgField(gate.Arg, "FREE")
+				switch {
+				case toFloor == 0 || want != 0 && want != toFloor:
+					r.BadWarps++
+					errf("(%d,%d) 的守门 NPC「%s」通往 %d，脚本随后确认的是 %d", px, py, gate.Name, toFloor, want)
+					continue
+				}
+				var extra [][]string
+				if !fromKnown || chebyshev(fromX, fromY, px, py) != 1 {
+					// Stand next to the gatekeeper first, on the side the route comes from.
+					best, bx, by := -1, 0, 0
+					for dy := -1; dy <= 1; dy++ {
+						for dx := -1; dx <= 1; dx++ {
+							nx, ny := px+dx, py+dy
+							if _, warp := w.warps[floor][[2]int{nx, ny}]; warp || dx == 0 && dy == 0 || !w.walkable(f, nx, ny) {
+								continue
+							}
+							d := abs(dx) + abs(dy)
+							if fromKnown {
+								d = 4*chebyshev(fromX, fromY, nx, ny) + abs(fromX-nx) + abs(fromY-ny)
+							}
+							if best < 0 || d < best {
+								best, bx, by = d, nx, ny
+							}
+						}
+					}
+					if best < 0 {
+						r.BadWarps++
+						errf("(%d,%d) 站着守门 NPC「%s」，旁边没有可站的格子", px, py, gate.Name)
+						continue
+					}
+					p.steps[pc] = []string{"walkpos", strconv.Itoa(bx), strconv.Itoa(by)}
+					extra = append(extra, []string{"talk", strconv.Itoa(px), strconv.Itoa(py)})
+					fromX, fromY = bx, by
+				} else {
+					p.steps[pc] = []string{"talk", strconv.Itoa(px), strconv.Itoa(py)}
+				}
+				r.Warps++
+				r.Gates = append(r.Gates, gate.Name+"："+free)
+				extra = append(extra, []string{"button", "左键"})
+				if want == 0 {
+					extra = append(extra, []string{"waitmap", strconv.Itoa(toFloor)})
+					floor, x, y, uncertain, warpTo = toFloor, toX, toY, false, 0
+					if !seen[floor] {
+						seen[floor] = true
+						r.Maps = append(r.Maps, floor)
+					}
+					addFloor(floor)
+				} else {
+					x, y, warpTo, cause = fromX, fromY, toFloor, "talk"
+				}
+				insert[pc] = extra
+				repair("(%d,%d) 的传送点上站着「%s」，改为对话并确认通行（本服条件 %s）", px, py, gate.Name, free)
 				continue
 			}
 			if s[0] == "chmap" {
@@ -204,7 +271,7 @@ func (w *world) validate(p *program) *report {
 					warpTo = warp.ToFloor
 					if want == 0 {
 						// The native runtime confirms every warp with the next map.
-						insert[pc] = []string{"waitmap", strconv.Itoa(warp.ToFloor)}
+						insert[pc] = [][]string{{"waitmap", strconv.Itoa(warp.ToFloor)}}
 						repair("切换地图 (%d,%d) 后补上本服传送去向「地图 %d」", px, py, warp.ToFloor)
 						floor, x, y, uncertain, warpTo = warp.ToFloor, warp.ToX, warp.ToY, false, 0
 						if !seen[floor] {
@@ -246,7 +313,7 @@ func (w *world) validate(p *program) *report {
 			}
 			if isWarp && warp.Free == "" {
 				// Stepping on a warp: the native runtime needs the next map confirmed.
-				insert[pc] = []string{"waitmap", strconv.Itoa(warp.ToFloor)}
+				insert[pc] = [][]string{{"waitmap", strconv.Itoa(warp.ToFloor)}}
 				repair("坐标 (%d,%d) 是本服通往 %d 的传送点，补上「地图 %d」", px, py, warp.ToFloor, warp.ToFloor)
 				floor, x, y, uncertain, warpTo = warp.ToFloor, warp.ToX, warp.ToY, false, 0
 				if !seen[floor] {
@@ -322,6 +389,10 @@ func (w *world) validate(p *program) *report {
 				s[3] = directionName(nd)
 				repair("朝%s没有 NPC，改为朝%s与相邻的「%s」(%d,%d) 对话", directionName(d), s[3], inRect.Name, inRect.X, inRect.Y)
 			}
+			if npc != nil && npc.Function == "WarpMan" {
+				free, _ := data.ArgField(npc.Arg, "FREE")
+				r.Gates = append(r.Gates, npc.Name+"："+free)
+			}
 			if npc == nil {
 				// Across a counter the NPC stands two tiles away.
 				for i := range w.npcs[floor] {
@@ -387,6 +458,56 @@ func (w *world) validate(p *program) *report {
 				r.DialogUnverified++
 				warnf("对话框「%s」未能在本服 NPC 数据里找到", s[1])
 			}
+		case "~click":
+			sx, _ := strconv.Atoi(s[1])
+			sy, _ := strconv.Atoi(s[2])
+			if f == nil || !known {
+				p.steps[pc] = []string{"review", "左按", s[1] + " " + s[2]}
+				r.Unsupported["左按"]++
+				continue
+			}
+			dx, dy := screenTile(sx, sy)
+			want := nextFloor(p.steps, pc)
+			// The client walks straight toward the clicked tile; the first
+			// fixed warp on that line is where the click really leads.
+			n := max(abs(dx), abs(dy))
+			resolved := false
+			for i := 1; i <= n && !resolved; i++ {
+				tx := x + int(math.Round(float64(i*dx)/float64(n)))
+				ty := y + int(math.Round(float64(i*dy)/float64(n)))
+				warp, ok := w.warps[floor][[2]int{tx, ty}]
+				if !ok || warp.Free != "" || want != 0 && warp.ToFloor != want {
+					continue
+				}
+				p.steps[pc] = []string{"chmap", strconv.Itoa(tx), strconv.Itoa(ty)}
+				r.Warps++
+				resolved = true
+				if want == 0 {
+					insert[pc] = [][]string{{"waitmap", strconv.Itoa(warp.ToFloor)}}
+					floor, x, y, uncertain, warpTo = warp.ToFloor, warp.ToX, warp.ToY, false, 0
+					if !seen[floor] {
+						seen[floor] = true
+						r.Maps = append(r.Maps, floor)
+					}
+					addFloor(floor)
+				} else {
+					warpTo = warp.ToFloor
+				}
+				repair("左按 (%d,%d) 朝 (%d,%d) 走上本服传送点 (%d,%d) → 地图 %d", sx, sy, x+dx, y+dy, tx, ty, warp.ToFloor)
+			}
+			if resolved {
+				continue
+			}
+			tx, ty := x+dx, y+dy
+			if n > 0 && f.In(tx, ty) && w.walkable(f, tx, ty) {
+				p.steps[pc] = []string{"walkpos", strconv.Itoa(tx), strconv.Itoa(ty)}
+				r.Coords++
+				repair("左按 (%d,%d) 是点地移动，改为走到 (%d,%d)", sx, sy, tx, ty)
+				x, y = tx, ty
+				continue
+			}
+			p.steps[pc] = []string{"review", "左按", s[1] + " " + s[2]}
+			r.Unsupported["左按"]++
 		case "useitem":
 			cause = "item"
 		case "log":
@@ -402,7 +523,7 @@ func (w *world) validate(p *program) *report {
 		var lines []int
 		for pc, s := range p.steps {
 			steps, lines = append(steps, s), append(lines, p.lines[pc])
-			if extra := insert[pc]; extra != nil {
+			for _, extra := range insert[pc] {
 				steps, lines = append(steps, extra), append(lines, p.lines[pc])
 			}
 		}
@@ -412,6 +533,27 @@ func (w *world) validate(p *program) *report {
 		r.Warnings = append(r.Warnings, finding{0, "warn", fmt.Sprintf("%d 次换图没有找到对应的传送、对话或道具", r.Unexplained)})
 	}
 	return r
+}
+
+// gateKeeper is a warp NPC standing on a warp tile.
+func (w *world) gateKeeper(floor, x, y int) *data.NPC {
+	if _, warp := w.warps[floor][[2]int{x, y}]; !warp {
+		return nil
+	}
+	for i := range w.npcs[floor] {
+		if n := &w.npcs[floor][i]; n.X == x && n.Y == y && n.Function == "WarpMan" && !strings.Contains(n.Arg, "NEWWARPMAN") {
+			return n
+		}
+	}
+	return nil
+}
+
+func atoi(parts []string, i int) int {
+	if i >= len(parts) {
+		return 0
+	}
+	n, _ := strconv.Atoi(strings.TrimSpace(parts[i]))
+	return n
 }
 
 func sign(v int) int {
