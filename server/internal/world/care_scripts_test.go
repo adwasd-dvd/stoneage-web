@@ -281,3 +281,35 @@ func TestPlayerClinicWithOnlyMPMissingAndNoBudgetIsNotDone(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentCareScriptCutOffByRespawnIsRetried(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.RecordAIHistory = true
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		r := p.resident
+		door := r.circuit.enterClinic[r.doorOffset]
+		e := w.placeAIActor(p, fishingVillage, door.x-2, door.y)
+		maxHP, _ := w.maxHPMP(e)
+		e.char.HP = maxHP / 2
+		r.returning, r.clinicVisited = true, false
+		if !w.startResidentClinicScript(e) || r.careTask == nil {
+			t.Fatal("clinic script did not start")
+		}
+		// A despawn and respawn leaves a new entity without the task.
+		e.assistTask = nil
+		history := len(p.history)
+		if w.superviseResidentCare(e) || r.careTask != nil || r.clinicVisited || len(p.history) != history {
+			t.Fatalf("a run cut off by a respawn must be retried, not counted as a visit: visited=%v history=%d->%d",
+				r.clinicVisited, history, len(p.history))
+		}
+		if !w.startResidentClinicScript(e) || e.assistTask == nil {
+			t.Error("the planner should start the clinic visit again")
+		}
+	})
+}

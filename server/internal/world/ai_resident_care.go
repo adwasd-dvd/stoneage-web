@@ -88,6 +88,14 @@ func (w *World) superviseResidentCare(e *entity) bool {
 	if task == nil {
 		return false
 	}
+	if e.assistTask != task && (task.state == "running" || task.state == "paused") {
+		// The resident left the world mid-run (admission pacing or a
+		// restart) and came back as a new entity without the task. The
+		// visit never happened: let the planner start it again rather
+		// than count the trip as visited.
+		r.careTask = nil
+		return false
+	}
 	if e.assistTask == task {
 		stuck := task.state == "paused" && !task.resume.auto()
 		if !stuck && w.now().Sub(task.care.started) < careMaxRun {
