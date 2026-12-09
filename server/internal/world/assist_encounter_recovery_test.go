@@ -56,8 +56,9 @@ func TestWildEncounterRecoveryUsesEachActorsPolicy(t *testing.T) {
 					}})
 					w.stepResidentScript(e)
 					run = profile.resident.script
-					if run == nil || run.recovery == nil || !run.fast || e.assist.fieldRecovery != (fieldRecovery{}) {
-						t.Error("expected only the resident script to provide recovery settings")
+					policy, state := e.fieldRecoveryPolicy()
+					if run == nil || run.recovery == nil || !run.fast || policy != *run.recovery || state != &run.encounterRecovery {
+						t.Error("expected the resident script recovery settings to override the default")
 						return
 					}
 					run.patrolFloor, run.patrolPoint = floor, activities.Point{x, y}

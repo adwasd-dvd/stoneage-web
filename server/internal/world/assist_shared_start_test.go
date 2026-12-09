@@ -25,6 +25,7 @@ func TestSharedAssistResidentTrainingResult(t *testing.T) {
 		}
 		e.char.Level, e.char.HP = 30, -1
 		e.pets.Battle, e.pets.Ride = -1, -1
+		e.inv = &inventory{}
 
 		if handle, result := w.startAssistTask(e, proto.AssistTaskControl{ID: "missing"}); handle != nil ||
 			result.State != assistTaskFailed || result.Reason != assistReasonUnknownTask || e.assistTask != nil {
@@ -42,17 +43,48 @@ func TestSharedAssistResidentTrainingResult(t *testing.T) {
 			t.Errorf("duplicate start replaced the active task: %+v", result)
 		}
 
-		e.char.HP = 1
-		e.assist.setEncounterThresholds(40, 80)
+		maxHP, _ := w.maxHPMP(e)
+		e.char.HP = (maxHP*40+99)/100 - 1
+		if policy, _ := e.fieldRecoveryPolicy(); policy != (fieldRecovery{
+			healHP: 65, petHP: 70, mp: 25, medicine: true, spirits: true, pauseBelow: 40, resumeAt: 80,
+		}) {
+			t.Errorf("resident did not inherit default recovery policy: %+v", policy)
+		}
+		if status := e.residentEncounterRecoveryStatus(); status == nil || status.Source != "assist" {
+			t.Errorf("expected the resident assist policy source, got %+v", status)
+		}
 		w.tickPlayerAssistTasks()
 		if result := handle.result(); result.State != assistTaskPaused || result.Reason != assistReasonPlayerHP || e.assistTask != handle {
 			t.Errorf("expected a recoverable X/Y pause on the same task: %+v", result)
 		}
-		e.char.HP = -1
+		e.char.HP = (maxHP*80+99)/100 - 1
+		w.tickPlayerAssistTasks()
+		if result := handle.result(); result.State != assistTaskPaused {
+			t.Errorf("task resumed below the default resume threshold: %+v", result)
+		}
+		e.char.HP++
 		w.tickPlayerAssistTasks()
 		if result := handle.result(); result.State != assistTaskRunning || result.Reason != "" {
 			t.Errorf("recovered actor did not return to running: %+v", result)
 		}
+
+		// A resident script may raise the thresholds for this activity.
+		override := fieldRecovery{pauseBelow: 85, resumeAt: 95}
+		p.resident.script = &residentScriptRun{recovery: &override}
+		if status := e.residentEncounterRecoveryStatus(); status == nil || status.Source != "script" ||
+			status.PauseBelow != 85 || status.ResumeAt != 95 {
+			t.Errorf("explicit script policy did not take precedence: %+v", status)
+		}
+		w.tickPlayerAssistTasks()
+		if result := handle.result(); result.State != assistTaskPaused || result.Reason != assistReasonPlayerHP {
+			t.Errorf("HP between the two pause thresholds did not trigger the script hold: %+v", result)
+		}
+		e.char.HP = (maxHP*95 + 99) / 100
+		w.tickPlayerAssistTasks()
+		if result := handle.result(); result.State != assistTaskRunning || e.assistTask != handle {
+			t.Errorf("the same task did not resume at the script threshold: %+v", result)
+		}
+		p.resident.script = nil
 
 		e.assist.setEncounterThresholds(0, 0)
 		e.char.HP = 1

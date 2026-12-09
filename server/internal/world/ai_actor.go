@@ -623,6 +623,11 @@ func (w *World) placeAIActor(p *aiActorProfile, floor, x, y int) *entity {
 		addExp: parseAddExp(c.AddExp), book: parseAddressBook(c.AddressBook), fs: fsTell | fsTrade,
 		stepTokens: StepBurst}
 	if p.resident != nil {
+		e.assist.fieldRecovery = fieldRecovery{
+			healHP: 65, petHP: 70, mp: 25,
+			medicine: true, spirits: true,
+			pauseBelow: 40, resumeAt: 80,
+		}
 		e.fs |= fsCard
 	}
 	e.sprite = w.equipSprite(e)
