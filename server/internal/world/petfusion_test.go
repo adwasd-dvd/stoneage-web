@@ -1,9 +1,12 @@
 package world
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -353,6 +356,99 @@ func TestParseFusionSlots(t *testing.T) {
 	for _, sel := range []string{"", "1", "0|1", "1|6", "a|2", "1|2|9"} {
 		if got, ok := parseFusionSlots(sel); ok {
 			t.Errorf("%q should be refused, got %v", sel, got)
+		}
+	}
+}
+
+// saveRecorder 记下每一笔 SaveProgress 的道具栏与宠物栏（存档队列的协程里呼叫）。
+type saveRecorder struct {
+	store.Store
+	mu    sync.Mutex
+	saves []store.Character
+}
+
+func (s *saveRecorder) SaveProgress(ctx context.Context, c store.Character) error {
+	s.mu.Lock()
+	s.saves = append(s.saves, c)
+	s.mu.Unlock()
+	return s.Store.SaveProgress(ctx, c)
+}
+
+// 喂食（一般喂食、最后一次孵化、消化药）的每一笔存档都是配对的：营养剂扣掉了，蛋的变化也一定在同一笔里（Codex #587）。
+func TestPetFusionFeedSavesItemsAndPetsTogether(t *testing.T) {
+	w, db, g := setup(t)
+	advance := enablePetFusion(t, w)
+	rec := &saveRecorder{Store: db}
+	w.Do(func() { w.db = rec })
+	n := findNPC(t, w, "PetFusion", "petfusion.arg")
+	c, cl := besideNPC(t, w, db, "pairsave", n)
+	id := int(c.ID)
+	egg := enemyPet(t, w, petEnemy(t, g, 1).ID, 1, c.ID)
+	egg.Fused = 1
+	w.Do(func() {
+		egg.Egg = &PetEgg{Target: 1001, Feeds: 2, Last: w.now().Unix()}
+		w.addPet(w.players[id], egg)
+		w.petsChanged(w.players[id])
+	})
+	digest := 0
+	for id, def := range g.Items {
+		if def.UseFunc == "ITEM_useFusionEditBase" && strings.HasPrefix(def.Argument, "消") {
+			digest = id
+			break
+		}
+	}
+	// use 用一个道具，回传之后每一笔“道具已经扣掉”的存档里的蛋
+	use := func(itemID int) []*Pet {
+		giveItem(w, id, itemID)
+		slot := -1
+		w.Do(func() {
+			for i := data.EquipSlots; i < data.ItemSlots; i++ {
+				if it := w.players[id].inv[i]; it != nil && it.ID == itemID {
+					slot = i
+				}
+			}
+		})
+		w.Flush(5 * time.Second)
+		rec.mu.Lock()
+		rec.saves = nil
+		rec.mu.Unlock()
+		w.ItemUse(id, slot, 1)
+		if !w.Flush(5 * time.Second) {
+			t.Fatal("save queue stuck")
+		}
+		cl.take()
+		rec.mu.Lock()
+		defer rec.mu.Unlock()
+		var out []*Pet
+		for _, s := range rec.saves {
+			if s.ID == c.ID && !strings.Contains(s.Items, fmt.Sprintf(`"id":%d,`, itemID)) {
+				out = append(out, parsePets(s.Pets).Pets[0])
+			}
+		}
+		if len(out) == 0 {
+			t.Fatalf("item %d: no save after use", itemID)
+		}
+		return out
+	}
+	if digest > 0 {
+		var last int64
+		w.Do(func() { last = egg.Egg.Last })
+		for _, p := range use(digest) {
+			if p == nil || p.Egg == nil || p.Egg.Last >= last {
+				t.Errorf("digestion: a save has the item used but the timer unchanged: %+v", p)
+			}
+		}
+	}
+	advance(time.Hour)
+	for _, p := range use(1548) {
+		if p == nil || p.Egg == nil || p.Egg.Feeds != 1 {
+			t.Errorf("feed: a save has the item used but the egg unchanged: %+v", p)
+		}
+	}
+	advance(time.Hour)
+	for _, p := range use(1548) {
+		if p == nil || p.Egg != nil || p.TempNo != 1001 {
+			t.Errorf("hatch: a save has the item used but no hatched pet: %+v", p)
 		}
 	}
 }

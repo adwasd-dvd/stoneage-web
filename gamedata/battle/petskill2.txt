@@ -237,4 +237,6 @@ T憾甲一击,使用时无视敌方装备防御攻击前后方敌人，使用时攻上升30%防御下降30%,PETSK
 天罗地网术,黑暗战士专署攻击技能 分身攻击后一定几率将对方网住,PETSKILL_BattleModel,5|5|罗|2|20|攻%-40|100795,,Dk,821,1,3,3,10000,PETSKILL_NONE
 天罗地网术,黑暗战士专署攻击技能 分身攻击后一定几率将对方网住,PETSKILL_BattleModel,5|5|罗|2|20|攻%-40|100805,,Dl,822,1,3,3,10000,PETSKILL_NONE
 天罗地网术,黑暗战士专署攻击技能 分身攻击后一定几率将对方网住,PETSKILL_BattleModel,5|5|罗|2|20|攻%-40|100815,,Dm,823,1,3,3,10000,PETSKILL_NONE
-G一击必杀改,攻击力上升20%并给予2倍的攻击伤害,PETSKILL_Mighty,攻%+20 倍2 回避-5,,Gt,827,1,6,2,50000,PETSKILL_MIGHTY2
+G一击必杀改,攻击力上升20%并给予2倍的攻击伤害,PETSKILL_Mighty,攻%+20 倍2 回避-5,,Gt,827,1,6,2,50000,PETSKILL_MIGHTY2
+剧毒,敌单体中毒5回合　　第六回合前未解则阵亡,PETSKILL_Deeppoison,剧 turn 5 成 50,,,828,1,6,2,0,PETSKILL_DEEPPOISON
+狂猫乱抓改,猫人专属技能，攻击力上升15% 全体麻痹1回合,PETSKILL_BattleModel,5|5|麻|1|30|攻%20|101885 101884,,Zx,829,1,3,3,10000,PETSKILL_NONE

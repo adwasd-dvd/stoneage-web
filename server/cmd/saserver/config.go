@@ -36,6 +36,9 @@ type Config struct {
 	Rules           RulesConfig `yaml:"rules"`    // 游戏规则（world.Rules）
 
 	StarterPets [4]int `yaml:"starterPets"` // 四个出生村的 1 级宠物，0 不发
+
+	// 开机时给存量宠物补上 #581 模板新增的技能（先备份数据库，只做一次）；默认关闭，由发布时打开
+	MigratePetTemplateSkills bool `yaml:"migratePetTemplateSkills"`
 }
 
 // RulesConfig 是 config.yaml 的 rules，对应 world.Rules（时间都以秒为单位）。没写的项目用原版的值。
