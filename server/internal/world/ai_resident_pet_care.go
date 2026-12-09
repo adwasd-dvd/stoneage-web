@@ -481,6 +481,13 @@ func (w *World) residentCharmTrainingRoute(e *entity) string {
 	return ""
 }
 
+func (w *World) stepResidentCharm(e *entity) bool {
+	if !w.aiActors.legacyCare {
+		return w.startResidentCharmScript(e)
+	}
+	return w.stepResidentCharmRecovery(e)
+}
+
 func (w *World) stepResidentCharmRecovery(e *entity) bool {
 	r, now := e.aiActor.resident, w.now()
 	c, side := r.circuit, r.doorOffset

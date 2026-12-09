@@ -36,6 +36,7 @@ type aiResident struct {
 	abuPracticeTarget                            int
 	abuPracticePet                               *Pet
 	nextCharmCare                                time.Time
+	careTask                                     *playerAssistTask // a running clinic or charm script
 	nextBackupStorage                            time.Time
 	practicePet, previousBattlePet               *Pet
 	mountHunt                                    residentMountHunt
@@ -260,7 +261,7 @@ func (w *World) startAIResident(p *aiActorProfile) {
 
 func (w *World) stepAIResident(e *entity) {
 	p, r := e.aiActor, e.aiActor.resident
-	if e.assistTask != nil {
+	if w.superviseResidentCare(e) || e.assistTask != nil {
 		return
 	}
 	if r.clinicVisited && w.walkResidentDannaClinicExit(e) {
@@ -306,7 +307,7 @@ func (w *World) stepAIResident(e *entity) {
 	if w.aiActors.adaptiveTraining && w.stepResidentBrudeRendezvous(e) {
 		return
 	}
-	if w.aiActors.adaptiveTraining && w.stepResidentCharmRecovery(e) {
+	if w.aiActors.adaptiveTraining && w.stepResidentCharm(e) {
 		return
 	}
 	if w.aiActors.residentRescue && (w.stepResidentRepayment(e) || w.repayResidentFreightCredit(e)) {
@@ -562,6 +563,9 @@ func (w *World) stepAIResident(e *entity) {
 		goal = circuit.leaveVillage[side]
 		if w.residentClinicBeforeMarket(e) {
 			p.goal = "rest"
+			if !w.aiActors.legacyCare && w.startResidentClinicScript(e) {
+				return
+			}
 			w.walkAIResident(e, circuit.enterClinic[side])
 			return
 		}
@@ -576,6 +580,9 @@ func (w *World) stepAIResident(e *entity) {
 		if r.returning {
 			goal = circuit.returnHome[side]
 			if w.residentNeedsClinic(e) && !r.clinicVisited {
+				if !w.aiActors.legacyCare && w.startResidentClinicScript(e) {
+					return
+				}
 				goal = circuit.enterClinic[side]
 			}
 		} else if !r.resupplied {
@@ -631,6 +638,9 @@ func (w *World) stepAIResident(e *entity) {
 		}
 	case circuit.clinicFloor:
 		goal = circuit.leaveClinic[side]
+		if !r.clinicVisited && !w.aiActors.legacyCare && w.startResidentClinicScript(e) {
+			return
+		}
 		if !r.clinicVisited {
 			goal = circuit.nurse
 			if goal.reached(e.x, e.y) {

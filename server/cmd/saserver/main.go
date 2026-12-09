@@ -289,6 +289,9 @@ func main() {
 				if os.Getenv("STONEAGE_AI_REPLAY_REINCARNATE_ALL") == "1" {
 					w.QueueAllResidentReincarnations()
 				}
+				if os.Getenv("STONEAGE_AI_LEGACY_CARE") == "1" {
+					w.UseLegacyResidentCare()
+				}
 				if os.Getenv("STONEAGE_AI_FIXED_LEVELING_CAMPAIGN") == "1" {
 					w.EnableFixedResidentLevelingCampaign()
 				}
