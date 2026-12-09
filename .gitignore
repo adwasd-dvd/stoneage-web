@@ -32,3 +32,5 @@ tools/*
 .DS_Store
 Thumbs.db
 CLAUDE.md
+__pycache__/
+*.pyc
