@@ -36,12 +36,12 @@ func TestAssistRecoverablePauseResumesWhenConditionHolds(t *testing.T) {
 			return
 		}
 		pause, paused := e.assistPauseState()
-		if !paused || pause.kind != assistPauseCharHP || !pause.resume.auto() {
+		if !paused || pause.kind != assistReasonPlayerHP || !pause.resume.auto() {
 			t.Errorf("expected a recoverable HP pause, got paused=%v %+v", paused, pause)
 			return
 		}
 		status := lastAssistStatus(client)
-		if status == nil || status.PauseKind != "char_hp" || !strings.Contains(status.Resume, "人物体力") {
+		if status == nil || status.PauseKind != string(assistReasonPlayerHP) || !strings.Contains(status.Resume, "人物体力") {
 			t.Errorf("the panel should name the resume condition: %+v", status)
 		}
 		w.tickPlayerAssistTasks()
@@ -54,14 +54,14 @@ func TestAssistRecoverablePauseResumesWhenConditionHolds(t *testing.T) {
 		if e.assistTask.state != "running" || !strings.Contains(e.assistTask.detail, "自动继续") {
 			t.Errorf("the task should continue by itself: state=%q detail=%q", e.assistTask.state, e.assistTask.detail)
 		}
-		if _, paused := e.assistPauseState(); paused || e.assistTask.pause.kind != "" {
+		if _, paused := e.assistPauseState(); paused || e.assistTask.reason != "" {
 			t.Error("a running task must not keep the old pause")
 		}
 
 		// Spending confirmations wait for the player even when everything else is fine.
 		w.pausePlayerAssistForTicket(e, "羽毛（消耗 1 张）", "请确认使用羽毛")
 		w.tickPlayerAssistTasks()
-		if pause, _ := e.assistPauseState(); e.assistTask.state != "paused" || pause.kind != assistPauseConfirm {
+		if pause, _ := e.assistPauseState(); e.assistTask.state != "paused" || pause.kind != assistReasonConfirmation {
 			t.Errorf("a confirmation pause must not auto-resume: state=%q kind=%q", e.assistTask.state, pause.kind)
 		}
 		w.resumePlayerAssistTask(e, e.assistTask, "继续")
@@ -69,7 +69,7 @@ func TestAssistRecoverablePauseResumesWhenConditionHolds(t *testing.T) {
 		// A busy pause clears when the interaction ends.
 		e.window = &npcWindow{}
 		w.stepPlayerAssistTask(e, e.assistTask)
-		if pause, _ := e.assistPauseState(); pause.kind != assistPauseBusy {
+		if pause, _ := e.assistPauseState(); pause.kind != assistReasonBusy {
 			t.Errorf("an open window should pause as busy, got %q", pause.kind)
 		}
 		w.tickPlayerAssistTasks()
@@ -91,7 +91,7 @@ func TestAssistRecoverablePauseResumesWhenConditionHolds(t *testing.T) {
 	w.Do(func() {
 		e := w.players[id]
 		w.tickPlayerAssistTasks()
-		if pause, paused := e.assistPauseState(); !paused || pause.kind != assistPauseUser || pause.resume.auto() {
+		if pause, paused := e.assistPauseState(); !paused || pause.kind != assistReasonUser || pause.resume.auto() {
 			t.Errorf("a player pause must stay paused: paused=%v %+v", paused, pause)
 		}
 	})

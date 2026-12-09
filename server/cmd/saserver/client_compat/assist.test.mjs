@@ -100,7 +100,7 @@ test("a paused native task requests its feather before continuing", (t) => {
 
 test("a recoverable pause shows the condition that resumes it by itself", () => {
   const { assist } = harness();
-  assist.reportTask({ state: "paused", detail: "人物体力不足，回复后继续", pauseKind: "char_hp", resume: "满足条件后自动继续：人物体力 ≥ 70%" });
+  assist.reportTask({ state: "paused", detail: "人物体力不足，回复后继续", pauseKind: "player_hp", resume: "满足条件后自动继续：人物体力 ≥ 70%" });
   assert.equal(assist.serverTask.detail, "人物体力不足，回复后继续 · 满足条件后自动继续：人物体力 ≥ 70%");
   assist.reportTask({ state: "paused", detail: "已暂停", pauseKind: "user" });
   assert.equal(assist.serverTask.detail, "已暂停");

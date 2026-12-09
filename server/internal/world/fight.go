@@ -911,7 +911,11 @@ func (w *World) endMember(e *entity, win int) string {
 		res.Result = "win"
 	}
 	if res.Result == "lose" || res.Result == "escape" && ft.room.npc != nil {
-		w.pausePlayerAssist(e, assistPause{kind: assistPauseDefeat, reason: "任务战斗未完成，请整备后继续"})
+		reason := assistReasonAction
+		if res.Result == "lose" {
+			reason = assistReasonBattleLost
+		}
+		w.pausePlayerAssistTaskFor(e, reason, "任务战斗未完成，请整备后继续")
 	}
 	w.recordPlayerAssistTrainingBattle(e, ft, res.Result)
 	if task := e.assistTask; task != nil && task.capture != nil && task.capture.caught {

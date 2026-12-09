@@ -119,53 +119,63 @@ func playerTrainingTicket(e *entity, d residentTrainingDestination) int {
 }
 
 func (w *World) playerTrainingBlock(e *entity, d residentTrainingDestination) string {
+	_, detail := w.playerTrainingObstruction(e, d)
+	return detail
+}
+
+func (w *World) playerTrainingObstruction(e *entity, d residentTrainingDestination) (assistTaskReason, string) {
 	if d.campaign {
-		return w.trainingCampaignBlock(e)
+		if detail := w.trainingCampaignBlock(e); detail != "" {
+			return assistReasonUnavailable, detail
+		}
+		return "", ""
 	}
 	if !playerAssistTransport(d) && (w.game.Battle == nil || w.Rules.EncounterRate <= 0) {
-		return "此线路未开启野怪遇敌"
+		return assistReasonUnavailable, "此线路未开启野怪遇敌"
 	}
 	if e.char.Level < d.level {
-		return fmt.Sprintf("建议 %d 级后使用", d.level)
+		return assistReasonUnavailable, fmt.Sprintf("建议 %d 级后使用", d.level)
 	}
 	if route := d.script; route != nil {
 		if startsFordeSouthTraining(e, d) && w.playerFordeSouthApproach(e, route).Floor == 0 {
-			return "找不到可步行到达并通往南岸练级区的福尔德村门"
+			return assistReasonPath, "找不到可步行到达并通往南岸练级区的福尔德村门"
 		}
 		if !route.IncludesFloor(e.floor) && w.playerTrainingApproach(e, d).Floor == 0 &&
 			(d.craft == nil || d.craft.remote == nil || !d.craft.remote.includes(e.floor)) {
-			return fmt.Sprintf("请先到路线入口（地图 %d）", route.Steps[0].Floor)
+			return assistReasonPath, fmt.Sprintf("请先到路线入口（地图 %d）", route.Steps[0].Floor)
 		}
 		if route.RequiredEvent > 0 && !e.eventDone(route.RequiredEvent) {
-			return "请先完成这条路线要求的原生任务"
+			return assistReasonUnavailable, "请先完成这条路线要求的原生任务"
 		}
 		if e.floor != d.floor && w.freeBagSlots(e) < route.MinFreeBag {
-			return fmt.Sprintf("出发前需要留 %d 格背包空位", route.MinFreeBag)
+			return assistReasonBagFull, fmt.Sprintf("出发前需要留 %d 格背包空位", route.MinFreeBag)
 		}
 	} else if e.floor != d.floor && w.playerTrainingApproach(e, d).Floor == 0 {
-		return fmt.Sprintf("请先到练级地图 %d", d.floor)
+		return assistReasonPath, fmt.Sprintf("请先到练级地图 %d", d.floor)
 	}
 	if ticket := playerTrainingTicket(e, d); ticket > 0 && !w.hasItem(e, ticket) {
-		return "缺少「" + w.game.Items[ticket].Name + "」"
+		return assistReasonMissingItem, "缺少「" + w.game.Items[ticket].Name + "」"
 	}
 	if destination := playerTrainingFeather(e, d); destination > 0 {
 		if _, item := w.playerHeldFeather(e, destination); item == nil {
 			offer := w.playerFeatherOffer(e, destination)
 			switch {
 			case offer.shop == nil:
-				return "请准备通往目的村庄的羽毛"
+				return assistReasonMissingItem, "请准备通往目的村庄的羽毛"
 			case w.freeBagSlots(e) == 0:
-				return "请留一格背包空位购买羽毛"
+				return assistReasonBagFull, "请留一格背包空位购买羽毛"
 			case e.char.Gold < offer.good.price:
-				return fmt.Sprintf("购买羽毛需要 %d 石币", offer.good.price)
+				return assistReasonBudget, fmt.Sprintf("购买羽毛需要 %d 石币", offer.good.price)
 			}
 		}
 	}
 	if d.craft != nil {
 		_, reason := w.playerCraftQuote(e, d)
-		return reason
+		if reason != "" {
+			return assistReasonAction, reason
+		}
 	}
-	return ""
+	return "", ""
 }
 
 func startsFordeSouthTraining(e *entity, d residentTrainingDestination) bool {
@@ -244,6 +254,7 @@ func (w *World) playerFordeSouthApproach(e *entity, route *activities.NativeRout
 
 func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	t := task.training
+	task.recoveryHold = ""
 	d := t.destination
 	transport := playerAssistTransport(d)
 	if transport && d.craft == nil && e.floor == d.floor && d.anchor.reached(e.x, e.y) {
@@ -258,13 +269,13 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		w.finishPlayerAssistTask(e, "done", "练级完成 · 10 场野怪胜利")
 		return
 	}
-	if reason := w.playerTrainingBlock(e, d); reason != "" {
-		w.pausePlayerAssistTask(e, reason)
+	if code, detail := w.playerTrainingObstruction(e, d); code != "" {
+		w.pausePlayerAssistTaskFor(e, code, detail)
 		return
 	}
 	if d.craft != nil {
 		if quote, _ := w.playerCraftQuote(e, d); quote > t.budget {
-			w.pausePlayerAssistTask(e, fmt.Sprintf("剩余采购需要 %d 石币，超出已确认的金额", quote))
+			w.pausePlayerAssistTaskFor(e, assistReasonBudget, fmt.Sprintf("剩余采购需要 %d 石币，超出已确认的金额", quote))
 			return
 		}
 		if w.craftNeedsExcursion(e, d) {
@@ -276,8 +287,15 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 			return
 		}
 	}
-	if e.assist.pauseBelow > 0 {
+	if policy, state := e.fieldRecoveryPolicy(); policy.pauseBelow > 0 {
 		if w.recoverBeforeWildEncounter(e) {
+			if state.paused {
+				task.recoveryHold = assistReasonPetHP
+				maxHP, _ := w.maxHPMP(e)
+				if e.char.HP >= 0 && e.char.HP*100 < maxHP*policy.resumeAt {
+					task.recoveryHold = assistReasonPlayerHP
+				}
+			}
 			return
 		}
 	} else if w.checkPlayerTrainingVitals(e, d.campaign) {
@@ -312,7 +330,7 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	if e.floor == d.floor && !transport {
 		target := w.game.Battle.AreaAt(d.floor, d.anchor.x, d.anchor.y)
 		if target == nil || target.ProbMax <= 0 || d.script != nil && target.Index != d.script.Destination.Encounter {
-			w.pausePlayerAssistTask(e, "原生遇敌点已变更，请换一条练级路线")
+			w.pausePlayerAssistTaskFor(e, assistReasonPath, "原生遇敌点已变更，请换一条练级路线")
 			return
 		}
 		if area := w.game.Battle.AreaAt(e.floor, e.x, e.y); area != nil && area.Index == target.Index {
@@ -332,14 +350,23 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		}
 	}
 	if route := d.script; residentRouteNeedsPet(route) && !w.residentRoutePetReady(e, route, e.pets.Battle) {
-		w.pausePlayerAssistUntil(e, assistPausePetReady, "请准备符合这条路线等级、忠诚和体力要求的出战宠物",
+		code := assistReasonPetRequired
+		if pet := w.petAt(e, e.pets.Battle); pet != nil && !pet.Away && pet.CommissionID == 0 {
+			switch {
+			case pet.HP*4 < w.petMaxHP(pet)*3:
+				code = assistReasonPetHP
+			case w.petLoyalty(e, pet) < max(residentSafeBattleLoyalty, route.MinPetLoyalty):
+				code = assistReasonPetLoyalty
+			}
+		}
+		w.pausePlayerAssistUntil(e, code, "请准备符合这条路线等级、忠诚和体力要求的出战宠物",
 			assistResumeCondition{petRoute: route})
 		return
 	}
 	t.area, t.next = 0, time.Time{}
 	if approach := w.playerTrainingApproach(e, d); approach.Floor != 0 {
 		if warp, ok := w.game.WarpAt(approach.Floor, approach.At[0], approach.At[1]); !ok || warp.Free != "" || warp.ToFloor != approach.To {
-			w.pausePlayerAssistTask(e, "通往练级点的原生入口已变更")
+			w.pausePlayerAssistTaskFor(e, assistReasonPath, "通往练级点的原生入口已变更")
 			return
 		}
 		task.sendStatus(e, "running", "前往练级路线的原生入口", false)
@@ -352,7 +379,7 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		var ok bool
 		step, index, ok = w.nativeTrainingRouteStep(e, d, t.step)
 		if !ok {
-			w.pausePlayerAssistTask(e, "当前坐标接不上原生路线，请靠近路线入口后继续")
+			w.pausePlayerAssistTaskFor(e, assistReasonPath, "当前坐标接不上原生路线，请靠近路线入口后继续")
 			return
 		}
 	}
@@ -406,7 +433,7 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	case activities.RouteWarp:
 		warp, ok := w.game.WarpAt(step.Floor, goal.x, goal.y)
 		if !ok || warp.ToFloor != step.To || warp.Free != "" {
-			w.pausePlayerAssistTask(e, "本服的原生入口已变更")
+			w.pausePlayerAssistTaskFor(e, assistReasonPath, "本服的原生入口已变更")
 			return
 		}
 		w.walkPlayerAssistRoute(e, task, route, goal)
@@ -428,13 +455,13 @@ func (w *World) checkPlayerTrainingVitals(e *entity, campaign bool) bool {
 	charBelow, petBelow := max(35, e.assist.healHP), max(25, e.assist.petHP)
 	pause := assistPause{}
 	if e.char.HP >= 0 && e.char.HP*100 < maxHP*charBelow {
-		pause = assistPause{kind: assistPauseCharHP, reason: "人物体力不足，回复后继续",
+		pause = assistPause{kind: assistReasonPlayerHP, reason: "人物体力不足，回复后继续",
 			resume: assistResumeCondition{charHP: e.assistResumePercent(charBelow)}}
 	} else if p := w.petAt(e, e.pets.Battle); p != nil && p.HP*100 < w.petMaxHP(p)*petBelow {
-		pause = assistPause{kind: assistPausePetHP, reason: "战宠体力不足，回复或更换战宠后继续",
+		pause = assistPause{kind: assistReasonPetHP, reason: "战宠体力不足，回复或更换战宠后继续",
 			resume: assistResumeCondition{petHP: e.assistResumePercent(petBelow)}}
 	} else if p := w.petAt(e, e.pets.Ride); campaign && p != nil && p.HP*100 < w.petMaxHP(p)*petBelow {
-		pause = assistPause{kind: assistPauseRideHP, reason: "乘骑宠物体力不足，回复或解除乘骑后继续",
+		pause = assistPause{kind: assistReasonPetHP, reason: "乘骑宠物体力不足，回复或解除乘骑后继续",
 			resume: assistResumeCondition{rideHP: e.assistResumePercent(petBelow)}}
 	}
 	if pause.kind == "" {
@@ -454,7 +481,7 @@ func (w *World) usePlayerTrainingTicket(e *entity, task *playerAssistTask, step 
 	}
 	slot := slices.IndexFunc(e.inv[:], func(item *Item) bool { return item != nil && item.ID == def.ID })
 	if slot < 0 {
-		w.pausePlayerAssistTask(e, "背包中的机票已变更")
+		w.pausePlayerAssistTaskFor(e, assistReasonMissingItem, "背包中的机票已变更")
 		return
 	}
 	if !task.training.confirmTicket {
@@ -481,7 +508,7 @@ func (w *World) buyPlayerTrainingPass(e *entity, task *playerAssistTask, route a
 				continue
 			}
 			if good.price > task.training.budget || good.fame > 0 {
-				w.pausePlayerAssistTask(e, "购买通行道具超出已确认的范围，请手动购买后继续")
+				w.pausePlayerAssistTaskFor(e, assistReasonBudget, "购买通行道具超出已确认的范围，请手动购买后继续")
 				return
 			}
 			if goal := residentCounter(shop); !goal.reached(e.x, e.y) {

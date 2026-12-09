@@ -7,33 +7,15 @@ import (
 	"sa/server/internal/activities"
 )
 
-// assistPauseKind says why the shared assist executor paused, so a caller —
-// the human panel or a resident planner — can tell a pause that clears by
-// itself from one that needs a decision (#532).
-type assistPauseKind string
-
-const (
-	// Needs a person or a planner: NPC handling, changed routes, shops, items.
-	assistPauseManual assistPauseKind = "manual"
-	// The player paused the script or took over movement. Never auto-resumes.
-	assistPauseUser assistPauseKind = "user"
-	// Spending a feather, ticket or gold waits for an explicit confirmation.
-	assistPauseConfirm assistPauseKind = "confirm"
-	// The task battle was lost or fled.
-	assistPauseDefeat assistPauseKind = "defeat"
-	// The next waypoint cannot be reached from here.
-	assistPauseUnreachable assistPauseKind = "unreachable"
-	// Recoverable: these carry a resume condition and continue by themselves.
-	assistPauseCharHP   assistPauseKind = "char_hp"
-	assistPausePetHP    assistPauseKind = "pet_hp"
-	assistPauseRideHP   assistPauseKind = "ride_hp"
-	assistPausePetReady assistPauseKind = "pet_ready"
-	assistPauseBusy     assistPauseKind = "busy"
-)
+// assistReasonUser marks a pause the player asked for or took over from; it
+// never resumes by itself. The other reason codes are defined with the shared
+// executor result (assistTaskReason); player_hp, pet_hp, pet_required and busy
+// pauses carry a resume condition and continue on their own (#532).
+const assistReasonUser assistTaskReason = "user"
 
 // assistPause is the structured state of a paused task.
 type assistPause struct {
-	kind   assistPauseKind
+	kind   assistTaskReason
 	reason string
 	resume assistResumeCondition
 }
@@ -111,7 +93,7 @@ func (w *World) assistResumeMet(e *entity, c assistResumeCondition) bool {
 // callers that act on the reason instead of reading text.
 func (e *entity) assistPauseState() (assistPause, bool) {
 	if task := e.assistTask; task != nil && task.state == "paused" {
-		return task.pause, true
+		return assistPause{kind: task.reason, reason: task.detail, resume: task.resume}, true
 	}
 	return assistPause{}, false
 }
