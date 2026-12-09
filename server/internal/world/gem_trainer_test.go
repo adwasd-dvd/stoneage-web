@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -113,5 +114,65 @@ func TestGemTrainerTeachesInslayToKekeerFamily(t *testing.T) {
 	})
 	if result, ok := find[*proto.PetSkillResult](client.take()); !ok || !result.OK {
 		t.Fatalf("socketing failed: %+v", result)
+	}
+}
+
+// The trainer and its 镶宝石 rules are restored independently: a pack that
+// already brings one of them must still get the other (#551).
+func TestGemTrainerRestoresTrainerAndRulesIndependently(t *testing.T) {
+	base, pack := os.Getenv("STONEAGE_TEST_DATA"), os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
+	if base == "" || pack == "" {
+		t.Skip("set live and reference game data")
+	}
+	game, err := data.Load(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := game.ApplyFishingArea(pack); err != nil {
+		t.Fatal(err)
+	}
+	if added, err := game.RestoreGemTrainer(pack); err != nil || !added {
+		t.Fatalf("restore: %v %v", added, err)
+	}
+	isTrainer := func(n data.NPC) bool {
+		return n.Floor == 7405 && n.X == 16 && n.Y == 16 && n.Function == "NPC_FreePetSkill"
+	}
+	trainers := func() int {
+		count := 0
+		for _, n := range game.NPCs[7405] {
+			if isTrainer(n) {
+				count++
+			}
+		}
+		return count
+	}
+	teaches := func() bool {
+		offer := game.SpecialTrainingSkill(7405, 572)
+		return offer != nil && offer.Name == "镶宝石" && offer.Price == 3000 && game.PetTrainingCode(7405, 102) != ""
+	}
+
+	// The base pack already has the trainer, but nothing registered its rules.
+	game.TrainingFloors = nil
+	if teaches() {
+		t.Fatal("without the rules 7405 must not teach 镶宝石")
+	}
+	if added, err := game.RestoreGemTrainer(pack); err != nil || !added {
+		t.Fatalf("an existing trainer without rules must get the rules: %v %v", added, err)
+	}
+	if !teaches() || trainers() != 1 {
+		t.Fatalf("rules installed %v, trainers %d (want 1)", teaches(), trainers())
+	}
+
+	// The rules are registered, but the trainer is missing.
+	rules := game.TrainingFloors[7405]
+	game.NPCs[7405] = slices.DeleteFunc(game.NPCs[7405], isTrainer)
+	if added, err := game.RestoreGemTrainer(pack); err != nil || !added {
+		t.Fatalf("existing rules without the trainer must get the trainer: %v %v", added, err)
+	}
+	if trainers() != 1 || game.TrainingFloors[7405] != rules || !teaches() {
+		t.Fatalf("trainers %d (want 1), rules kept %v", trainers(), game.TrainingFloors[7405] == rules)
+	}
+	if again, err := game.RestoreGemTrainer(pack); err != nil || again {
+		t.Fatalf("with both present a restore must change nothing: %v %v", again, err)
 	}
 }
