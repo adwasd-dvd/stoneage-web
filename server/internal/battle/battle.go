@@ -978,6 +978,7 @@ type attackOpts struct {
 	randomNext        bool    // 狂乱暴走：第二下起打对方随机的人
 	retrace           bool    // 追迹攻击：首次被闪避才可能追打原目标
 	shotTargets       []int   // Chestnut's preselected slots after the first shot.
+	singleTarget      bool    // Not a BATTLE_CommandExec attack: a bow does not scatter (profession strikes).
 	shootChestnuts    bool    // Render as a bow shot without changing the fighter's weapon.
 	lightTake         string  // 穿透术 / 破镜重圆：对方的光镜守正好是这一种时，自己也得到一次
 	noBarrier         bool    // 火线猎杀：不看光镜守（BATTLE_DamageSub_FIREKILL）
@@ -1034,6 +1035,10 @@ func statEvents(f *Fighter, opt string, ev *[]Event) {
 
 // attackSeq 是一次完整的攻击：可能连击几下，之后双方轮流反击。
 func (b *Battle) attackSeq(a *Fighter, target int, o attackOpts, ev *[]Event) {
+	if a.Weapon == data.ItemBow && !o.singleTarget && !o.randomNext && o.shotTargets == nil {
+		b.bowAttackSeq(a, target, o, ev)
+		return
+	}
 	hits := max(1, o.hits)
 	t := b.pickTarget(a, target)
 	if t == nil {
@@ -1089,6 +1094,62 @@ func (b *Battle) attackSeq(a *Fighter, target int, o attackOpts, ev *[]Event) {
 			break
 		}
 		*ev = append(*ev, e)
+	}
+}
+
+// bowAttackSeq is the bow branch of BATTLE_CommandExec's attack loop. The
+// list comes from BATTLE_TargetListSet (battle/battle.c:8863, 8222-8248).
+// With no live entry among the first ten the bow does nothing (9403-9414).
+// The loop starts at entry 0 and walks the list (9473-9518): a dead or
+// missing entry is skipped without a shot or a count, the run ends after
+// attack_max shots, when the attacker falls, at the first -1 (including the
+// attacker's own slot), or when either side has no one left. Bows have no
+// counter (CounterTbl row 5), so only the last struck fighter is kept.
+func (b *Battle) bowAttackSeq(a *Fighter, target int, o attackOpts, ev *[]Event) {
+	hits := max(1, o.hits)
+	list := b.bowTargetList(a, target)
+	found := false
+	for _, slot := range list[:2*SideOffset] {
+		if slot != a.Slot && b.bowTargetOK(slot) {
+			found = true
+			break
+		}
+	}
+	none := Event{Actor: a.Slot, Kind: None, Target: -1, HP: a.HP, Status: a.Status(), Guardian: -1}
+	if !found {
+		*ev = append(*ev, none)
+		return
+	}
+	first := len(*ev)
+	shots := 0
+	for k := 0; ; {
+		if slot := list[k]; b.bowTargetOK(slot) {
+			t := b.F[slot]
+			e, _ := b.attackOnce(a, t, o, false)
+			*ev = append(*ev, e)
+			if shots == 0 && o.retrace && e.Result == Dodge && b.randi(1, 100) < 80 {
+				a.Atk = a.FixAtk + a.FixAtk/5
+				followUp, _ := b.attackOnce(a, t, o, false)
+				*ev = append(*ev, followUp)
+			}
+			if shots++; shots >= hits || !a.Alive() {
+				break
+			}
+		}
+		k++
+		if list[k] < 0 {
+			break
+		}
+		if over, _ := b.Over(); over {
+			break
+		}
+	}
+	if len(*ev) == first {
+		*ev = append(*ev, none)
+		return
+	}
+	for i := first; i < len(*ev)-1; i++ {
+		(*ev)[i].Combo = true
 	}
 }
 
