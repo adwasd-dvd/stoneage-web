@@ -156,3 +156,29 @@ func TestProfessionToxinBowListStopsAtUser(t *testing.T) {
 		t.Fatalf("toxin bow list should stop at the archer's own entry: %v", got)
 	}
 }
+
+// _PETSKILL_RETRACE (battle/battle.c:9485-9499) sits inside the attack loop,
+// so a dodged second arrow can trigger the follow-up on its own entry.
+func TestBowRetraceFollowsUpAnyDodgedArrow(t *testing.T) {
+	for seed := uint64(1); seed <= 5000; seed++ {
+		b, a := bowBattle(seed, 0)
+		a.FixAtk, a.Atk = 50, 50
+		for slot := 10; slot < Slots; slot++ {
+			b.F[slot].Quick = 200
+		}
+		var ev []Event
+		b.attackSeq(a, 17, attackOpts{hits: 2, retrace: true}, &ev)
+		if len(ev) != 3 || ev[0].Result == Dodge || ev[1].Result != Dodge {
+			continue
+		}
+		second := ev[1].Target
+		if ev[0].Target != 17 || (second != 12) || ev[2].Target != second || ev[2].Kind != Attack {
+			t.Fatalf("the follow-up must strike the dodged second arrow's target: %+v", ev)
+		}
+		if a.Atk != 60 {
+			t.Fatalf("the follow-up sets the working attack to FIXSTR * 1.2: %d", a.Atk)
+		}
+		return
+	}
+	t.Fatal("no seed produced a dodged second arrow with a follow-up")
+}

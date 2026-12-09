@@ -1127,7 +1127,10 @@ func (b *Battle) bowAttackSeq(a *Fighter, target int, o attackOpts, ev *[]Event)
 			t := b.F[slot]
 			e, _ := b.attackOnce(a, t, o, false)
 			*ev = append(*ev, e)
-			if shots == 0 && o.retrace && e.Result == Dodge && b.randi(1, 100) < 80 {
+			// _PETSKILL_RETRACE (9485-9499) runs after every effective shot: a dodged
+			// arrow has an 80% follow-up on the same entry, with the working attack
+			// set to FIXSTR * 1.2 for the rest of the volley.
+			if o.retrace && e.Result == Dodge && b.randi(1, 100) < 80 {
 				a.Atk = a.FixAtk + a.FixAtk/5
 				followUp, _ := b.attackOnce(a, t, o, false)
 				*ev = append(*ev, followUp)
