@@ -615,10 +615,18 @@ def work_author(text):
     return None
 
 
+# Approval comments name their object as: （Claude）所有者已批准……（head `<sha>`……
+WORK_APPROVED_HEAD = re.compile(r"^（(?:Claude|Codex)）所有者已批准[^\n]*?head\s*`([0-9a-f]{7,40})`")
+
+
 def work_pr_approved(pr, approvals):
-    """An owner approval counts only if it names the PR's current head commit."""
-    head = (pr.get("headRefOid") or "")[:10]
-    return bool(head) and any(WORK_APPROVAL.match(body.lstrip()) and head in body for body in approvals or ())
+    """An owner approval counts only if its declared head is the PR's current head commit."""
+    head = pr.get("headRefOid") or ""
+    for body in approvals or ():
+        match = WORK_APPROVED_HEAD.match(body.lstrip())
+        if head and match and head.startswith(match[1]):
+            return True
+    return False
 
 
 def work_pr_status(pr, approvals):

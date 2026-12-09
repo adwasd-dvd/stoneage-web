@@ -318,6 +318,10 @@ class DashboardTest(unittest.TestCase):
              "headRefOid": "9999999999aaaa"},
             {"number": 15, "title": "F", "url": "u15", "isDraft": False, "labels": label("agent:codex", "needs-review:claude"),
              "reviews": [], "headRefOid": "1111111111bbbb"},
+            {"number": 16, "title": "G", "url": "u16", "isDraft": False, "labels": label("agent:codex"), "reviews": [],
+             "headRefOid": "90ec23d1c300665d"},
+            {"number": 17, "title": "H", "url": "u17", "isDraft": False, "labels": label("agent:codex"), "reviews": [],
+             "headRefOid": "90ec23d1c300665d"},
         ]
         issues = [
             {"number": 6, "title": "overview", "url": "u6", "labels": label("needs-owner")},
@@ -328,14 +332,17 @@ class DashboardTest(unittest.TestCase):
                     "approvals:13": ["（Claude）所有者已批准合并此 PR（head `abcdef1234`）"],
                     "approvals:14": ["（Claude）所有者已批准合并此 PR（head `0000000000`）"],
                     "approvals:15": ["（Claude）所有者已批准合并此 PR（head `1111111111`）"],
+                    # Mentions the current head, but the approved object is the old one.
+                    "approvals:16": ["（Claude）所有者已批准旧版（head `5d404b1d63`）；新版 90ec23d1c3 仍待批准"],
+                    "approvals:17": ["（Claude）所有者已批准 5d404b1d63；新版 90ec23d1c3 仍待批准"],
                     7: {"body": "（Codex）**研究** 更新", "createdAt": "2026-12-08T01:00:00Z"}, "title:7": "研究记录"}
         board = dashboard.summarize_work(prs, issues, [{"number": 30, "title": "G", "url": "u30", "mergedAt": "2026-12-07T00:00:00Z"}],
                                          [{"number": 31, "title": "H", "url": "u31", "closedAt": "2026-12-08T00:00:00Z"}], comments, 1)
         status = {i["number"]: i["status"] for agent in board["active"].values() for i in agent if i["kind"] == "pr"}
         self.assertEqual(status, {10: "等 Codex 审", 11: "草稿", 12: "审过了等你批准", 13: "已批准待合并",
-                                  14: "未请求审核", 15: "等 Claude 审"})
+                                  14: "未请求审核", 15: "等 Claude 审", 16: "未请求审核", 17: "未请求审核"})
         self.assertEqual([i["number"] for i in board["owner"]], [12, 20])
-        self.assertEqual([i["number"] for i in board["active"]["codex"]], [11, 13, 14, 15])
+        self.assertEqual([i["number"] for i in board["active"]["codex"]], [11, 13, 14, 15, 16, 17])
         self.assertEqual(board["unclaimed"], 3)  # issues 6, 20 and 21 carry no agent label
         self.assertEqual([d["number"] for d in board["done"]], [31, 30])
         note = next(r for r in board["research"] if r["number"] == 7)
