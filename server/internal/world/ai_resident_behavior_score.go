@@ -27,7 +27,12 @@ func (s aiActorSave) behaviorTotal() float64 {
 	for _, points := range s.Milestones {
 		total += points
 	}
-	return s.TrainingPoints + float64(total)
+	spent := 0.0
+	if s.BehaviorLedger != nil {
+		spent = s.BehaviorLedger.Spent
+	}
+	// Ranking and reincarnation use the net score after spending (#531).
+	return s.TrainingPoints + float64(total) - spent
 }
 
 // Snapshots are immutable once queued for saving. Transactional callers only

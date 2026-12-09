@@ -230,14 +230,15 @@ function residentPointLedger(actor) {
   const detailed = actor.TotalPoints != null || actor.aiTrainingPoints != null;
   if (!detailed && state) {
     return { total: state.total, train: state.training, aid: state.Aid, trade: state.Trade,
-      milestones: state.Milestones, fromDecision: true };
+      milestones: state.Milestones, spent: state.spent ?? 0, fromDecision: true };
   }
   const train = actor.aiTrainingPoints ?? 0;
   const aid = actor.aiHelpPoints ?? 0;
   const trade = actor.TradePoints ?? actor.EconomyPoints ?? 0;
   const milestones = actor.MilestonePoints ?? 0;
-  return { total: actor.TotalPoints ?? (detailed ? train + aid + trade + milestones : null),
-    train, aid, trade, milestones };
+  const spent = actor.BehaviorSpent ?? 0;
+  return { total: actor.TotalPoints ?? (detailed ? train + aid + trade + milestones - spent : null),
+    train, aid, trade, milestones, spent };
 }
 
 function signedBehaviorPoints(value) {
@@ -586,6 +587,9 @@ function renderGameHistory() {
       ["互助", number(ledger.aid)],
       ["交易", number(ledger.trade)],
       ["里程碑（任务、宠物、合成、知识等）", number(ledger.milestones)],
+      ["兑换支出", ledger.spent ? "−" + number(ledger.spent) : "0"],
+      ...(Object.keys(actor.BehaviorExchanges || {}).length ? [["本生涯兑换次数",
+        Object.entries(actor.BehaviorExchanges).map(([tier, count]) => tier + " × " + count).join("，")]] : []),
     ]));
   }
   if (actor?.CashReserve != null) rows.unshift(actorFields("石币预算", [

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"sa/server/internal/data"
@@ -43,6 +44,8 @@ type residentLivelihood struct {
 	CashWarning    bool               `json:"cashWarning,omitempty"`
 	StalledReviews int                `json:"stalledReviews,omitempty"`
 	FinalSaleUntil time.Time          `json:"finalSaleUntil,omitzero"`
+	// Reincarnation (#531): scheduled negative and bottom elimination.
+	Reincarnate *residentReincarnation `json:"reincarnate,omitempty"`
 }
 
 func (watch *residentCashWatch) improving(shortfall int) bool {
@@ -257,12 +260,15 @@ func (w *World) reviewResidentLivelihood(e *entity) bool {
 		life.CashWatch = nil
 	}
 	r.nextLifeReview = now.Add(30 * time.Second)
-	points := r.training.points + float64(r.helpPoints+r.tradeMerit.Points)
-	for _, earned := range r.milestones {
-		points += float64(earned)
-	}
+	// The cash review watches earned points, so spending at the exchange does
+	// not read as a loss. It guides recovery and no longer ends a career.
+	points := r.earnedPoints()
 	shortfall := w.residentCashShortfall(e)
 	result := life.update(now, points, shortfall)
+	w.runResidentEliminationRound()
+	if w.reviewResidentReincarnation(e) {
+		return true
+	}
 	switch result {
 	case "warn", "renewed", "cash-warn":
 		continuing := ""
@@ -278,8 +284,8 @@ func (w *World) reviewResidentLivelihood(e *entity) bool {
 				w.finishResidentScript(e, "进入生计观察，重新评估这趟行程", false)
 			}
 		}
-		w.recordAIProfile(p, "生计警告", fmt.Sprintf("现有 %.1f 行为分、%d 石币，补给和还款还缺 %d 石币。%s接下来 25 分钟优先做有把握的事。期满仍严重亏损可能结束本生涯，由新角色接替。",
-			points, e.char.Gold, max(0, shortfall), continuing))
+		w.recordAIProfile(p, "生计警告", fmt.Sprintf("现有 %.1f 行为分、%d 石币，补给和还款还缺 %d 石币。%s接下来 25 分钟优先做有把握的事。定时淘汰时行为分为负或排名末位会结束本生涯，由新角色接替。",
+			r.netPoints(), e.char.Gold, max(0, shortfall), continuing))
 	case "recovered":
 		w.recordAIProfile(p, "生计恢复", fmt.Sprintf("现有 %.1f 行为分和 %d 石币，结束生计观察", points, e.char.Gold))
 	case "stabilized":
@@ -303,8 +309,12 @@ func (w *World) reviewResidentLivelihood(e *entity) bool {
 			w.recordAIProfile(p, "生计复核", fmt.Sprintf("补给金还缺 %d 石币，继续安排挣钱和补给。", shortfall))
 		}
 	case "retire":
-		if !w.deferResidentRetirementForSale(e, shortfall) && w.replaceResidentCareer(e, points) {
-			return true
+		// The review ended without improvement. Only the reincarnation rules end
+		// a career now, so try a quoted sale or keep guiding recovery.
+		if !w.deferResidentRetirementForSale(e, shortfall) {
+			life.beginReview(now, points)
+			life.StalledReviews, life.FinalSaleUntil = 0, time.Time{}
+			w.recordAIProfile(p, "生计复核", fmt.Sprintf("本次观察未见改善，补给和还款还缺 %d 石币，继续优先挣补给钱。", max(0, shortfall)))
 		}
 	}
 	if before != *life {
@@ -339,7 +349,7 @@ func (w *World) deferResidentRetirementForSale(e *entity, shortfall int) bool {
 	if !r.returning && w.setResidentIntentRanking(e, "market", reason, ranking, &state) {
 		r.intent.Until = life.FinalSaleUntil
 	}
-	w.recordAIProfile(e.aiActor, "生计复核", fmt.Sprintf("%s，给 %d 分钟按实际到账结算；逾时仍未改善则结束生涯",
+	w.recordAIProfile(e.aiActor, "生计复核", fmt.Sprintf("%s，给 %d 分钟按实际到账结算",
 		reason, int(residentFinalSalePeriod.Minutes())))
 	return true
 }
@@ -372,8 +382,11 @@ func (w *World) replaceResidentCareer(e *entity, points float64) bool {
 	old.Floor, old.X, old.Y, old.Dir = e.floor, e.x, e.y, e.dir
 	old.Items, old.Pets = e.inv.String(), e.pets.String()
 	retired := w.aiActorSnapshot(e, old)
-	retired.History = appendAIMilestone(retired.History, aiActorMilestone{At: now.Unix(), Kind: "居民退役",
-		Text: fmt.Sprintf("第 %d 生涯结束 · Lv.%d／%d 转 · %.1f 行为分 · %d 石币", generation-1, old.Level, old.Trans, points, old.Gold)})
+	ending := fmt.Sprintf("第 %d 生涯结束 · Lv.%d／%d 转 · %.1f 行为分 · %d 石币", generation-1, old.Level, old.Trans, points, old.Gold)
+	if why := r.livelihood.Reincarnate; why != nil {
+		ending += " · " + why.Cause + "：" + why.Reason
+	}
+	retired.History = appendAIMilestone(retired.History, aiActorMilestone{At: now.Unix(), Kind: "居民退役", Text: ending})
 	retired.settleBehaviorScore(now)
 
 	id := residentGenerationID(w.aiActors.line, p.residentSlot, generation)
@@ -387,13 +400,13 @@ func (w *World) replaceResidentCareer(e *entity, points float64) bool {
 	if def := w.game.Items[0]; def != nil && def.Type <= data.ItemBow {
 		inv[data.SlotArm] = w.newItem(def)
 	}
-	fresh.Items = inv.String()
 	if bd := w.game.Battle; bd != nil {
 		if enemy := bd.Enemies[p.starterPet]; enemy != nil && bd.Temps[enemy.TempNo] != nil {
 			fresh.Pets = w.StarterPetBag(p.starterPet, id)
 		}
 	}
 	bag := parsePets(fresh.Pets)
+	fresh.Items = inv.String()
 	chooseAIActorBattlePet(bag, true)
 	fresh.Pets = bag.String()
 
@@ -402,10 +415,21 @@ func (w *World) replaceResidentCareer(e *entity, points float64) bool {
 	successor.disposition = newResidentDisposition(fmt.Sprintf("%s:career:%d", p.key, generation))
 	successor.livelihood = &residentLivelihood{Generation: generation, Started: now}
 	successor.behaviorScore = &residentBehaviorScore{}
-	history := appendAIMilestone(slices.Clone(retired.History), aiActorMilestone{At: now.Unix(), Kind: "新生涯",
-		Text: fmt.Sprintf("第 %d 生涯以 Lv.1 出生，重新挣钱、养宠和练级", generation)})
+	// The gift pet's grade rises with each reincarnation; the resident picks it
+	// after logging in.
+	gifts := w.addResidentStarterGifts(w.residentPetCatalog(), &successor.ledger, inv, generation-1)
+	if why := r.livelihood.Reincarnate; why != nil && why.Gift != 0 {
+		successor.ledger.GiftPick = why.Gift
+	}
+	fresh.Items = inv.String()
+	born := fmt.Sprintf("第 %d 生涯以 Lv.1 出生，重新挣钱、养宠和练级", generation)
+	if len(gifts) > 0 {
+		born += " · 新手礼物：" + strings.Join(gifts, "、")
+	}
+	history := appendAIMilestone(slices.Clone(retired.History), aiActorMilestone{At: now.Unix(), Kind: "新生涯", Text: born})
 	next := aiActorSave{Character: fresh, Goal: "开始新生涯", History: history, PetCareInitialized: true,
-		Disposition: &successor.disposition, Livelihood: successor.livelihood, BehaviorScore: successor.behaviorScore}
+		Disposition: &successor.disposition, Livelihood: successor.livelihood, BehaviorScore: successor.behaviorScore,
+		BehaviorLedger: successor.ledger.clone()}
 	archiveJSON, err := json.Marshal(retired)
 	if err != nil {
 		return false

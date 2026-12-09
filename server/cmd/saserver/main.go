@@ -224,6 +224,8 @@ func main() {
 	var lines []*server.Line
 	var wg sync.WaitGroup
 	var families *world.Families // 家族是所有线路共用的（原版放在帐号服务器 AC）
+	// 居民行为分兑换的全服每日上限（#531）由所有线路共用
+	exchangeQuota := world.NewResidentExchangeQuota()
 	gms := map[string]bool{}
 	for _, a := range cfg.GMs {
 		gms[strings.ToLower(strings.TrimSpace(a))] = true
@@ -254,7 +256,9 @@ func main() {
 					os.Exit(1)
 				}
 				w.UseAIActorBrain(actorBrain)
+				w.ShareResidentExchangeQuota(exchangeQuota)
 				w.EnableAIResidentExpeditions()
+				w.EnableResidentElimination()
 				if os.Getenv("STONEAGE_AI_FIXED_LEVELING_CAMPAIGN") == "1" {
 					w.EnableFixedResidentLevelingCampaign()
 				}

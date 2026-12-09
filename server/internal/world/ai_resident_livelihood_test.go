@@ -52,7 +52,9 @@ func TestResidentLivelihoodWarnsRecoversAndRenews(t *testing.T) {
 		w.reviewResidentLivelihood(e)
 		now = now.Add(residentProbationPeriod + time.Minute)
 		p.resident.credit = residentCredit{Principal: 30}
-		if w.reviewResidentLivelihood(e) {
+		w.EnableResidentElimination()
+		w.aiActors.elimination.Last = time.Time{} // a scheduled round is due
+		if w.reviewResidentLivelihood(e) || p.resident.livelihood.Reincarnate == nil {
 			t.Error("a new character must not erase an outstanding loan")
 		}
 		p.resident.credit = residentCredit{}
@@ -61,7 +63,7 @@ func TestResidentLivelihoodWarnsRecoversAndRenews(t *testing.T) {
 		}
 		now = now.Add(time.Minute)
 		if !w.reviewResidentLivelihood(e) || p.entity != nil || w.players[int(oldID)] != nil {
-			t.Error("exhausted recovery period should retire the old actor")
+			t.Error("a negative score confirmed once obligations clear should retire the old actor")
 			return
 		}
 		newID = p.char.ID
@@ -220,6 +222,8 @@ func TestResidentLivelihoodReviewsBothMembersOfAnAutonomousTeam(t *testing.T) {
 			member.aiActor.resident.livelihood = &residentLivelihood{Generation: 1, Started: now.Add(-time.Hour), Best: 100}
 			member.aiActor.resident.training.points = 40
 		}
+		// Only a negative net score ends a career (#531).
+		follower.resident.training.points = -10
 		w.attachCompanion(a, follower)
 		leader.resident.residentTeamUntil = now.Add(30 * time.Minute)
 		team := a.party
@@ -237,14 +241,17 @@ func TestResidentLivelihoodReviewsBothMembersOfAnAutonomousTeam(t *testing.T) {
 		}
 		oldID := b.char.ID
 		now = now.Add(residentProbationPeriod)
+		w.EnableResidentElimination()
+		w.aiActors.elimination.Last = time.Time{} // a scheduled round is due
 		w.stepAIActors(now, false, false, false)
-		if b.party != team || follower.resident.livelihood.Generation != 1 || b.char.ID != oldID {
+		if b.party != team || follower.resident.livelihood.Generation != 1 || b.char.ID != oldID ||
+			follower.resident.livelihood.Reincarnate == nil || leader.resident.livelihood.Reincarnate != nil {
 			t.Fatal("review may run while grouped, but retirement must wait for the team to end")
 		}
 		w.releaseCompanion(follower)
 		now = now.Add(30 * time.Second)
 		if !w.reviewResidentLivelihood(b) || follower.resident.livelihood.Generation != 2 || follower.char.ID == oldID {
-			t.Fatal("the same unresolved review should retire the resident safely after leaving")
+			t.Fatal("the pending reincarnation should replace the resident safely after leaving")
 		}
 	})
 }
@@ -306,57 +313,6 @@ func TestResidentLivelihoodMinorShortfallDoesNotTriggerRetirement(t *testing.T) 
 	}
 }
 
-func TestResidentLivelihoodRestartsOnlyAfterRepeatedCriticalShortfall(t *testing.T) {
-	w, db, _ := setup(t)
-	var key string
-	var oldID, newID int64
-	w.Do(func() {
-		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
-			t.Fatal(err)
-		}
-		w.EnableAIResidentExpeditions()
-		now := w.now()
-		w.now = func() time.Time { return now }
-		p := w.aiActors.profiles[aiCompanionProfiles]
-		e := w.placeAIActor(p, fishingVillage, 91, 90)
-		key, oldID = p.key, e.char.ID
-		e.char.Level, e.char.Gold, e.char.EndEvents = 52, 10, "4,17"
-		life := &residentLivelihood{Generation: 1, Started: now.Add(-time.Hour), Best: -370}
-		p.resident.livelihood, p.resident.training.points = life, -373
-		w.reviewResidentLivelihood(e)
-		for range int(residentCashStallPeriod / (30 * time.Second)) {
-			now = now.Add(30 * time.Second)
-			if w.reviewResidentLivelihood(e) {
-				t.Fatal("no retirement is allowed before the cash observation starts")
-			}
-		}
-		if !life.CashWarning || life.StalledReviews != 0 {
-			t.Fatal("the resident must be warned and given a new recovery interval")
-		}
-		for expected := 1; expected < residentCriticalReviews; expected++ {
-			now = life.Due
-			if w.reviewResidentLivelihood(e) || life.StalledReviews != expected {
-				t.Fatalf("expected a grace window at stalled review %d", expected)
-			}
-		}
-		if state := w.residentDecisionState(e); state.CriticalReviewsLeft != 1 || state.ReviewShortfall != 50 {
-			t.Fatalf("the resident must see its final chance and actual cash deficit: %+v", state)
-		}
-		now = life.Due
-		if !w.reviewResidentLivelihood(e) || p.char.Level != 1 || p.resident.livelihood.Generation != 2 {
-			t.Fatal("the resident should restart after three genuinely stalled recovery windows")
-		}
-		newID = p.char.ID
-	})
-	for storedKey, id := range map[string]int64{fmt.Sprintf("retired-resident:v1:%s:1", key): oldID, key: newID} {
-		raw, err := db.GetKV(t.Context(), storedKey)
-		var snap aiActorSave
-		if err != nil || json.Unmarshal([]byte(raw), &snap) != nil || snap.ID != id {
-			t.Fatal("the reset must retain the old character while giving the new character a distinct ID")
-		}
-	}
-}
-
 func TestResidentLivelihoodCriticalCountResetsWithRealProgress(t *testing.T) {
 	now := time.Now()
 	score := float64(residentCriticalPoints - 20)
@@ -403,8 +359,10 @@ func TestResidentLivelihoodAllowsOneVerifiedFinalSale(t *testing.T) {
 			t.Fatal("fixture requires a native buyer")
 		}
 		w.placeOnFloor(e, offer.shop.floor, offer.shop.x-1, offer.shop.y, 0)
-		r.training.points = residentCriticalPoints - 10
-		r.livelihood = &residentLivelihood{Generation: 1, Started: now.Add(-2 * time.Hour), Best: r.training.points, CashWarning: true,
+		// A positive score that fell well below its peak: the review guides a
+		// sale but no longer ends the career (#531).
+		r.training.points = 10
+		r.livelihood = &residentLivelihood{Generation: 1, Started: now.Add(-2 * time.Hour), Best: 100, CashWarning: true,
 			StalledReviews: residentCriticalReviews - 1, CashWatch: &residentCashWatch{Shortfall: shortfall}}
 		r.livelihood.beginReview(now.Add(-residentProbationPeriod), r.training.points)
 		if w.reviewResidentLivelihood(e) || r.intent.Goal != "market" ||

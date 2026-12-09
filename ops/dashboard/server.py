@@ -344,8 +344,13 @@ def game_saves(path):
                 resident = {field: actor.get(field) for field in fields}
                 resident["MilestonePoints"] = sum((actor.get("aiMilestones") or {}).values())
                 resident["TradePoints"] = (actor.get("aiTradeMerit") or {}).get("points", 0)
+                ledger = actor.get("aiBehaviorLedger") or {}
+                resident["BehaviorSpent"] = ledger.get("spent", 0)
+                resident["BehaviorExchanges"] = ledger.get("counts") or {}
+                # Net of exchange spending (#531), matching the game's ranking score.
                 resident["TotalPoints"] = ((resident["aiTrainingPoints"] or 0) + (resident["aiHelpPoints"] or 0)
-                                           + resident["MilestonePoints"] + resident["TradePoints"])
+                                           + resident["MilestonePoints"] + resident["TradePoints"]
+                                           - resident["BehaviorSpent"])
                 behavior = actor.get("aiBehaviorScore")
                 if behavior is not None:
                     latest = behavior.get("latest") or {}

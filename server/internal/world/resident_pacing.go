@@ -225,36 +225,39 @@ func (w *World) residentCanPause(actor *aiActorProfile) bool {
 }
 
 type ResidentWorldStatus struct {
-	Name              string              `json:"name"`
-	Humans            int                 `json:"humans"`
-	Speed             float64             `json:"speed"`
-	WalkSpeed         float64             `json:"walk_speed"`
-	ResidentWalkSpeed float64             `json:"resident_walk_speed"`
-	BattleSpeed       float64             `json:"battle_speed"`
-	HostLimit         int                 `json:"host_limit"`
-	ResumeAt          int64               `json:"resume_at"`
-	Ticks             uint64              `json:"ticks"`
-	AcceleratedTicks  uint64              `json:"accelerated_ticks"`
-	Mode              string              `json:"mode"`
-	Actions           uint64              `json:"actions"`
-	Moves             uint64              `json:"moves"`
-	BattleRounds      uint64              `json:"battle_rounds"`
-	ActionsPerSecond  float64             `json:"actions_per_second"`
-	MovesPerSecond    float64             `json:"moves_per_second"`
-	RoundsPerSecond   float64             `json:"rounds_per_second"`
-	RosterSize        int                 `json:"roster_size"`
-	AdmissionLimit    int                 `json:"admission_limit"`
-	PausedResidents   int                 `json:"paused_residents"`
-	RuleDecisions     uint64              `json:"rule_decisions"`
-	ModelDecisions    uint64              `json:"model_decisions"`
-	AcceptedModels    uint64              `json:"accepted_model_decisions"`
-	StallModelCalls   uint64              `json:"stall_model_calls"`
-	StallModelMetered uint64              `json:"stall_model_metered_calls"`
-	StallInputTokens  uint64              `json:"stall_model_input_tokens"`
-	StallOutputTokens uint64              `json:"stall_model_output_tokens"`
-	StallProposals    uint64              `json:"stall_proposals"`
-	Residents         []ResidentStatus    `json:"residents"`
-	HumanPlayers      []HumanPlayerStatus `json:"human_players,omitempty"`
+	Name              string                     `json:"name"`
+	Humans            int                        `json:"humans"`
+	Speed             float64                    `json:"speed"`
+	WalkSpeed         float64                    `json:"walk_speed"`
+	ResidentWalkSpeed float64                    `json:"resident_walk_speed"`
+	BattleSpeed       float64                    `json:"battle_speed"`
+	HostLimit         int                        `json:"host_limit"`
+	ResumeAt          int64                      `json:"resume_at"`
+	Ticks             uint64                     `json:"ticks"`
+	AcceleratedTicks  uint64                     `json:"accelerated_ticks"`
+	Mode              string                     `json:"mode"`
+	Actions           uint64                     `json:"actions"`
+	Moves             uint64                     `json:"moves"`
+	BattleRounds      uint64                     `json:"battle_rounds"`
+	ActionsPerSecond  float64                    `json:"actions_per_second"`
+	MovesPerSecond    float64                    `json:"moves_per_second"`
+	RoundsPerSecond   float64                    `json:"rounds_per_second"`
+	RosterSize        int                        `json:"roster_size"`
+	AdmissionLimit    int                        `json:"admission_limit"`
+	PausedResidents   int                        `json:"paused_residents"`
+	RuleDecisions     uint64                     `json:"rule_decisions"`
+	ModelDecisions    uint64                     `json:"model_decisions"`
+	AcceptedModels    uint64                     `json:"accepted_model_decisions"`
+	StallModelCalls   uint64                     `json:"stall_model_calls"`
+	StallModelMetered uint64                     `json:"stall_model_metered_calls"`
+	StallInputTokens  uint64                     `json:"stall_model_input_tokens"`
+	StallOutputTokens uint64                     `json:"stall_model_output_tokens"`
+	StallProposals    uint64                     `json:"stall_proposals"`
+	ExchangeDay       string                     `json:"exchange_day,omitempty"`
+	ExchangesToday    map[string]int             `json:"exchanges_today,omitempty"`
+	EliminationRounds []residentEliminationRound `json:"elimination_rounds,omitempty"`
+	Residents         []ResidentStatus           `json:"residents"`
+	HumanPlayers      []HumanPlayerStatus        `json:"human_players,omitempty"`
 }
 
 // The dashboard uses character names and public game status for online humans.
@@ -269,6 +272,8 @@ type ResidentStatus struct {
 	PlayStyle                                                      string
 	Personality                                                    residentPersonality
 	Contacts, EconomyPoints                                        int
+	BehaviorSpent                                                  float64        `json:",omitempty"`
+	BehaviorExchanges                                              map[string]int `json:",omitempty"`
 	Level, Trans, Exp, Gold, Floor, X, Y, HP, MaxHP, MP, MaxMP     int
 	WaitingForTraining                                             bool                        `json:",omitempty"`
 	TrainingWait                                                   *residentTrainingWaitStatus `json:",omitempty"`
@@ -348,6 +353,12 @@ func (w *World) ResidentStatus(hostLimit int) (status ResidentWorldStatus) {
 			StallProposals: w.aiActors.stallProposals, StallModelMetered: w.aiActors.stallModelMetered,
 			StallInputTokens: w.aiActors.stallModelInput, StallOutputTokens: w.aiActors.stallModelOutput,
 		}
+		if q := w.aiActors.exchangeQuota; q != nil {
+			status.ExchangeDay, status.ExchangesToday = q.snapshot()
+		}
+		if rounds := w.aiActors.elimination.Rounds; len(rounds) > 0 {
+			status.EliminationRounds = slices.Clone(rounds[max(0, len(rounds)-4):])
+		}
 		wall := time.Now()
 		if elapsed := wall.Sub(p.sampleAt).Seconds(); p.sampleMode == mode && elapsed > 0 {
 			status.ActionsPerSecond = float64(p.actions-p.sampleActions) / elapsed
@@ -381,6 +392,8 @@ func (w *World) ResidentStatus(hostLimit int) (status ResidentWorldStatus) {
 				CashReserve: w.residentCashReserve(e), Debt: actor.resident.credit.Principal,
 				PlayStyle: actor.resident.disposition.Style, Personality: actor.resident.disposition.Personality, Contacts: len(actor.resident.contacts),
 				EconomyPoints:     actor.resident.tradeMerit.Points,
+				BehaviorSpent:     actor.resident.ledger.Spent,
+				BehaviorExchanges: cloneCounts(actor.resident.ledger.Counts),
 				EncounterRecovery: e.residentEncounterRecoveryStatus(),
 			}
 			s.Spendable = max(0, s.Gold-s.CashReserve-s.Debt)
