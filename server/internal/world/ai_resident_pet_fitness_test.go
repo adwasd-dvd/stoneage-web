@@ -199,3 +199,63 @@ func TestResidentsLearnFromAnotherResidentsTrainingLoss(t *testing.T) {
 		}
 	})
 }
+
+// "Clearly stronger" for a shared loss is overall weighted strength at least
+// 12% above the loser's; one stat 1/8 higher is not enough (#523 replay 9).
+func TestSharedLossNeedsClearlyHigherOverallStrength(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], fishingOutskirts, 114, 662)
+		e.char.Level, e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 56, 300, 300, 300, 100
+		area := w.residentRouteArea(residentNativeRouteByID("jaruga-namida-reef-training"))
+		current := w.residentTrainingLoadout(e)
+		// The loser had less attack (so one stat of ours is 1/8+ higher) but
+		// as much of everything else: overall we are not 12% stronger.
+		loser := current
+		loser.Attack = current.Attack * 4 / 5
+		loser.Defense = current.Defense + current.Attack/10
+		if !current.improvesOn(loser) || current.clearlyStrongerThan(loser) {
+			t.Fatalf("scenario: improvesOn=%v strength %d vs %d", current.improvesOn(loser), current.strength(), loser.strength())
+		}
+		w.shareResidentAreaLoss(area.Index, residentAreaLoss{at: w.now(), loadout: loser, party: 1})
+		if !w.residentSharedTrainingDanger(e, area.Index) {
+			t.Error("one higher stat must not override another resident's recent loss")
+		}
+		weaker := current
+		weaker.Attack, weaker.Defense, weaker.Health = current.Attack*3/4, current.Defense*3/4, current.Health*3/4
+		w.residentAreaLosses = nil
+		w.shareResidentAreaLoss(area.Index, residentAreaLoss{at: w.now(), loadout: weaker, party: 1})
+		if w.residentSharedTrainingDanger(e, area.Index) {
+			t.Errorf("a resident clearly stronger overall (%d vs %d) may still try", current.strength(), weaker.strength())
+		}
+	})
+}
+
+// After withdrawing on a native expedition's destination floor, the resident
+// resupplies instead of trying a neighbouring spot on the same floor (#523).
+func TestResidentWithdrawalOnExpeditionFloorReturnsToResupply(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		reef := residentNativeRouteByID("jaruga-namida-reef-training")
+		at := reef.Destination.At
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, reef.Destination.Floor, at[0], at[1])
+		e.char.Level, e.char.HP = 56, -1
+		area := w.residentRouteArea(reef)
+		if _, ok := w.residentNearbyTrainingAnchor(e); !ok {
+			t.Skip("no nearby anchor on this floor in the test data; nothing to guard")
+		}
+		loadout := w.residentTrainingLoadout(e)
+		w.markResidentTrainingRisk(e, area, 1, &loadout, residentTrainingWithdrawal)
+		if !p.resident.returning || p.resident.training.replacementFloor == e.floor {
+			t.Error("a withdrawal on an expedition destination floor should go back to resupply")
+		}
+	})
+}

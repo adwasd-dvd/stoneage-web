@@ -400,6 +400,25 @@ func (l residentTrainingLoadout) improvesOn(previous residentTrainingLoadout) bo
 		gain(l.PetHealth, previous.PetHealth, 40) || gain(l.Sustain, previous.Sustain, 10)
 }
 
+// strength is one weighted figure for comparing residents' loadouts:
+// attack and defense of character and battle pet count in full, health in
+// quarters (it is several times larger in scale), speed and sustain at half.
+func (l residentTrainingLoadout) strength() int {
+	return l.Attack + l.Defense + l.Health/4 + l.Speed/2 +
+		l.PetAttack + l.PetDefense + l.PetHealth/4 + l.Sustain/2
+}
+
+// residentClearlyStrongerPercent is how much more overall strength another
+// resident needs before a shared loss no longer applies to it (#523).
+const residentClearlyStrongerPercent = 112
+
+// clearlyStrongerThan compares overall strength rather than single stats:
+// residents' builds differ, so one stat 1/8 higher (improvesOn) is not
+// evidence that another resident would survive where this one lost.
+func (l residentTrainingLoadout) clearlyStrongerThan(other residentTrainingLoadout) bool {
+	return l.strength()*100 >= other.strength()*residentClearlyStrongerPercent
+}
+
 func (w *World) residentTrainingHasSupport(e *entity, previous residentTrainingLoadout) bool {
 	if e.party == nil {
 		return false

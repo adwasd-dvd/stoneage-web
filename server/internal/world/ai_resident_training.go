@@ -503,8 +503,19 @@ func (w *World) residentSharedTrainingDanger(e *entity, area int) bool {
 	now, party := w.now(), residentTrainingPartySize(e)
 	current := w.residentTrainingLoadout(e)
 	for _, loss := range losses {
-		if now.Sub(loss.at) < residentSharedLossWindow && party <= loss.party && !current.improvesOn(loss.loadout) &&
+		if now.Sub(loss.at) < residentSharedLossWindow && party <= loss.party && !current.clearlyStrongerThan(loss.loadout) &&
 			!w.residentTrainingHasSupport(e, loss.loadout) {
+			return true
+		}
+	}
+	return false
+}
+
+// residentNativeDestinationFloor reports whether a native training route
+// ends on this floor.
+func residentNativeDestinationFloor(floor int) bool {
+	for _, d := range residentTrainingDestinations {
+		if d.script != nil && d.script.Destination.Floor == floor {
 			return true
 		}
 	}
@@ -599,7 +610,11 @@ func (w *World) markResidentTrainingRisk(e *entity, area *data.EncountArea, part
 	}
 	if loadout != nil {
 		hp, _ := w.maxHPMP(e)
-		if reason == residentTrainingWithdrawal && e.floor == area.Floor && (e.char.HP < 0 || e.char.HP*5 >= hp*3) {
+		// On a native expedition's destination floor the neighbouring areas
+		// are as strong as the one just lost; replay 9 (#523) showed residents
+		// withdrawing and losing again at once. Resupply instead.
+		if reason == residentTrainingWithdrawal && e.floor == area.Floor && (e.char.HP < 0 || e.char.HP*5 >= hp*3) &&
+			!residentNativeDestinationFloor(area.Floor) {
 			if alternative, ok := w.residentNearbyTrainingAnchor(e); ok {
 				r.returning = false
 				r.training.replacement, r.training.replacementFloor = alternative, e.floor
