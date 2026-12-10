@@ -7,6 +7,7 @@ import (
 
 	"sa/server/internal/activities"
 	"sa/server/internal/battle"
+	"sa/server/internal/proto"
 )
 
 func goalSegmentResident(t *testing.T, w *World, floor, x, y int) (*aiActorProfile, *entity) {
@@ -208,6 +209,47 @@ func TestResidentGoalSegmentRetryBoundaries(t *testing.T) {
 		now = r.sharedGoalRetry
 		if !w.residentGoalSegmentsReady(e, "y") {
 			t.Error("the refusal retry ends exactly at its deadline")
+		}
+	})
+}
+
+// A goal segment and a care script share the resident's single assist hold:
+// whichever holds first, the other is refused, and after a handback the hold
+// is free again.
+func TestResidentGoalSegmentAndCareScriptShareOneHold(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		p, e := goalSegmentResident(t, w, 10006, 25, 50)
+		r := p.resident
+		w.EnableResidentGoalSegments()
+		e.char.Gold = 100000
+		d := abuSixthFloorDestination(t, w)
+		if !w.startResidentGoalTraining(e, d) || r.sharedAssist == nil || e.assistTask.training.goal == nil {
+			t.Fatal("goal segment did not hold")
+		}
+		goalTask := e.assistTask
+		care := proto.AssistTaskControl{ID: charmCareScript.ID, ConfirmGold: true, GoldLimit: e.char.Gold}
+		if run, result := w.holdResidentAssist(e, care, charmCareScript.Title); run != nil || result.Reason != assistReasonTaskActive ||
+			e.assistTask != goalTask {
+			t.Fatalf("a care script must not start over a goal segment: %+v", result)
+		}
+		// Hand the goal back at its limit.
+		now, clock := w.now(), w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		now = now.Add(residentGoalMinutes * time.Minute)
+		w.tickPlayerAssistTasks()
+		if w.stepResidentSharedAssist(e) || r.sharedAssist != nil || e.assistTask != nil {
+			t.Fatalf("the goal limit must hand back and free the hold: %+v", r.sharedAssistHandback)
+		}
+		// Now a care script holds (as holdResidentAssist leaves it; the charm
+		// shop is not reachable from this floor); a goal segment is refused.
+		run := &residentSharedAssist{entity: e, task: &playerAssistTask{state: "running"}, id: charmCareScript.ID,
+			title: charmCareScript.Title, startedAt: w.now(), care: careCharm}
+		r.sharedAssist, e.assistTask = run, run.task
+		r.sharedAssistHandback = residentSharedAssistHandback{}
+		if w.startResidentGoalTraining(e, d) || r.sharedAssist != run || e.assistTask != run.task {
+			t.Fatal("a goal segment must not start over a care script")
 		}
 	})
 }
