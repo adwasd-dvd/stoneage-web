@@ -15,6 +15,9 @@ const (
 )
 
 type aiResident struct {
+	bbsTally                     *residentBBSTally // evidence toward a forum post (#525)
+	nextBBSPost                  time.Time
+	bbsCandidates                map[residentBBSCandidateKey]residentBBSCandidate // spots chosen from forum posts
 	stall                        residentStall
 	waitCap                      residentWaitCap
 	assistTravel                 residentAssistTravel
@@ -131,12 +134,18 @@ type aiResident struct {
 	activityTask                                 string
 	nextActivityReview                           time.Time
 	script                                       *residentScriptRun
+	sharedAssist                                 *residentSharedAssist
+	sharedAssistHandback                         residentSharedAssistHandback
 	scriptExperience                             map[string]residentScriptExperience
 	scriptSkipNotes                              map[string]time.Time
 	nextScriptTrial                              time.Time
 	lastScript                                   string
 	lastScriptUntil                              time.Time
 	activityDetour                               residentActivityDetour
+	fusion                                       residentFusionPlan
+	recordPoint                                  residentRecordPoint // 切换记录点 (#592)
+	fusionTrip                                   *residentFusionTrip
+	fusionWalkFails                              int // unreachable fusion walks in a row
 	lastMoved, lastXPAt                          time.Time
 	lastBattleXP                                 int
 }
@@ -260,7 +269,12 @@ func (w *World) startAIResident(p *aiActorProfile) {
 
 func (w *World) stepAIResident(e *entity) {
 	p, r := e.aiActor, e.aiActor.resident
-	if e.assistTask != nil {
+	if w.stepResidentSharedAssist(e) || e.assistTask != nil {
+		return
+	}
+	// Feeding the fusion egg comes first, mid-activity too: it is one item
+	// use and the 2.5-hour penalty does not wait (#584).
+	if w.feedResidentEgg(e) {
 		return
 	}
 	if r.clinicVisited && w.walkResidentDannaClinicExit(e) {
@@ -515,6 +529,9 @@ func (w *World) stepAIResident(e *entity) {
 			return
 		}
 		if w.tryResidentCaptureOpportunity(e) {
+			return
+		}
+		if w.stepResidentFusion(e) {
 			return
 		}
 		if (r.nativeRouteID != "" || r.trainingRoute != nil) &&
@@ -854,11 +871,19 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 				w.walkAIResident(e, start)
 				return true
 			}
+			if objective == "" && w.residentSharedAssistProgram(program) {
+				// One assist (#532): a program the shared executor runs
+				// goes through its internal entry, as on the human panel.
+				return w.startResidentSharedAssist(e, program.ID, program.Title)
+			}
 			w.startResidentScript(e, program)
 			e.aiActor.resident.script.travelQuest = objective
 			return w.stepResidentScript(e)
 		}
 	case "pet":
+		if bid.Script == residentFusionScript.ID {
+			return w.startResidentFusion(e, bid.Reason)
+		}
 		if (w.residentAbuPetPractice(e).target > 0 || w.residentCanRecruitBackup(e)) && w.travelAIResident(e) {
 			return true
 		}

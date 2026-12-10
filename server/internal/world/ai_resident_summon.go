@@ -171,8 +171,9 @@ func (w *World) advanceSummon(leader *entity, req *residentRecruitment, now time
 }
 
 // wakeSummonResidents brings paused fishing-circuit residents in the current
-// range back online, closest level first. The admission pass will pause
-// someone else if the host limit requires it; it never pauses a summoned one.
+// range back online, closest level first. A woken resident cannot be paused
+// until it answers, so it only comes online when the active roster has room or
+// a pausable resident yields its place first; otherwise the summon waits.
 func (w *World) wakeSummonResidents(leader *entity, req *residentRecruitment, now time.Time) {
 	open := req.openFor(nil)
 	if open <= 0 || w.residentPace == nil {
@@ -195,6 +196,14 @@ func (w *World) wakeSummonResidents(leader *entity, req *residentRecruitment, no
 		return cmp.Compare(a.key, b.key)
 	})
 	for _, p := range candidates[:min(open, len(candidates))] {
+		if !w.admitSummonWake() {
+			if !req.wakeBlocked {
+				req.wakeBlocked = true
+				w.reportResidentRecruitment(leader, "gathering", "在线名册已满且暂无可让位的居民，继续等候")
+			}
+			return
+		}
+		req.wakeBlocked = false
 		p.suspended = false
 		p.nextStep = now
 		req.waking[p] = now.Add(summonArrivalWait)
@@ -203,6 +212,47 @@ func (w *World) wakeSummonResidents(leader *entity, req *residentRecruitment, no
 		w.recordAIProfile(p, "召集上线", fmt.Sprintf("从暂停名册上线，响应 Lv.%d 的召集", leader.char.Level))
 		w.reportResidentRecruitment(leader, "gathering", "已从暂停名册请来一名等级相近的居民")
 	}
+}
+
+// admitSummonWake makes room for one woken resident within the admission
+// limit. When the active roster is full it pauses one resident the admission
+// pass could pause itself, lowest admission priority first. It reports false
+// when no resident can yield.
+func (w *World) admitSummonWake() bool {
+	pace := w.residentPace
+	var total, active int
+	var donor *aiActorProfile
+	for _, p := range w.aiActors.profiles {
+		if p.resident == nil {
+			continue
+		}
+		total++
+		if p.suspended {
+			continue
+		}
+		active++
+		if !w.residentCanPause(p) {
+			continue
+		}
+		if donor == nil || pace.admissionPriority[p.key] < pace.admissionPriority[donor.key] ||
+			pace.admissionPriority[p.key] == pace.admissionPriority[donor.key] && p.key < donor.key {
+			donor = p
+		}
+	}
+	limit := pace.admissionLimit
+	if limit == 0 {
+		limit = residentAdmissionTarget(pace.hostLimit, total)
+	}
+	if active < limit {
+		return true
+	}
+	if donor == nil || active > limit {
+		return false
+	}
+	donor.suspended = true
+	w.removeAIActor(donor)
+	w.recordAIProfile(donor, "让位暂停", "在线名册已满，为召集上线的居民让出名额")
+	return true
 }
 
 func (w *World) createSummonSparring(leader *entity, req *residentRecruitment, now time.Time) {
@@ -334,15 +384,17 @@ func (w *World) cheapestResidentMedicine() *data.ItemDef {
 
 // rebindLingeringSparring lets a human's own released sparring residents
 // answer a new summon from that human at once, reusing them instead of
-// creating new ones.
+// creating new ones. Only a resident still inside its linger window qualifies;
+// from lingerUntil on it is due for recall even if the reclaim tick has not
+// run yet.
 func (w *World) rebindLingeringSparring(leader *entity, req *residentRecruitment) {
 	if req == nil || leader.aiActor != nil {
 		return
 	}
 	for _, p := range w.aiActors.sparring {
 		e := p.entity
-		if req.openFor(nil) <= 0 || e == nil || p.sparringFor != leader || p.owner != nil ||
-			p.resident.recruitmentLeader != nil || p.lingerUntil.IsZero() {
+		if req.openFor(nil) <= 0 || e == nil || p.owner != nil || p.resident.recruitmentLeader != nil ||
+			p.lingerUntil.IsZero() || !w.sparringBindable(p, leader) {
 			continue
 		}
 		p.lingerUntil = time.Time{}
@@ -352,6 +404,16 @@ func (w *World) rebindLingeringSparring(leader *entity, req *residentRecruitment
 		w.recordAIProfile(p, "陪练回队", "原真人在等待期内再次召集，同一陪练回来会合")
 		w.reportResidentRecruitment(leader, "gathering", e.name+" 正在回来会合")
 	}
+}
+
+// sparringBindable reports whether leader may bind resident p. Ordinary
+// residents always qualify. A sparring resident qualifies only for the human
+// it was created for, and once released only strictly before lingerUntil:
+// from then on it is due for recall even if the reclaim tick has not run.
+// Every path that binds a sparring resident (re-summon, direct invite, party
+// join) goes through this check.
+func (w *World) sparringBindable(p *aiActorProfile, leader *entity) bool {
+	return !p.sparring || p.sparringFor == leader && (p.lingerUntil.IsZero() || w.now().Before(p.lingerUntil))
 }
 
 // tickSummonSparring keeps sparring residents while they are on their way to

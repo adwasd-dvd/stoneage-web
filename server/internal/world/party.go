@@ -141,7 +141,7 @@ func (w *World) sendPartyRoster(e *entity) {
 func (w *World) partyCandidate(e, o *entity) *entity {
 	if o.aiActor != nil && o.party == nil {
 		if o.aiActor.owner != nil || e.busy() || o.busy() || o.hidden() || noPartyFloor(e.floor) || chebyshev(e, o) > 1 ||
-			o.aiActor.sparring && o.aiActor.sparringFor != e {
+			!w.sparringBindable(o.aiActor, e) {
 			return nil
 		}
 		for _, profile := range w.aiActors.profiles {

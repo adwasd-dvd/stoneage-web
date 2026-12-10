@@ -134,15 +134,7 @@ func (w *World) adjustResidentAdmission() (total, paused int) {
 			candidates = append(candidates, actor)
 		}
 	}
-	target := total
-	switch {
-	case p.hostLimit <= 1:
-		target = min(total, 16)
-	case p.hostLimit <= 4:
-		target = min(total, 32)
-	case p.hostLimit <= 16:
-		target = min(total, 48)
-	}
+	target := residentAdmissionTarget(p.hostLimit, total)
 	if p.admissionLimit == 0 || target < p.admissionLimit {
 		p.admissionLimit, p.headroomSamples = target, 0
 	} else if target > p.admissionLimit {
@@ -202,6 +194,19 @@ func (w *World) adjustResidentAdmission() (total, paused int) {
 		}
 	}
 	return total, paused
+}
+
+// residentAdmissionTarget is the active-roster size the host limit allows.
+func residentAdmissionTarget(hostLimit, total int) int {
+	switch {
+	case hostLimit <= 1:
+		return min(total, 16)
+	case hostLimit <= 4:
+		return min(total, 32)
+	case hostLimit <= 16:
+		return min(total, 48)
+	}
+	return total
 }
 
 func (w *World) residentCanPause(actor *aiActorProfile) bool {
@@ -266,6 +271,8 @@ type ResidentWorldStatus struct {
 
 	// WaitEscalations counts wait-cap escalations for the dashboard (#523).
 	WaitEscalations ResidentWaitEscalations `json:"wait_escalations"`
+	// PetFusion counts residents' fusion events, aggregate only (#584).
+	PetFusion ResidentFusionMetrics `json:"pet_fusion"`
 
 	// Summons are aggregate party-summon counters (#495). Sparring residents
 	// are reported only here and are excluded from Residents and RosterSize.
@@ -308,6 +315,7 @@ type ResidentStatus struct {
 	Livelihood                                                     *residentLivelihood              `json:",omitempty"`
 	PetOffer                                                       *residentPetMarketStatus         `json:",omitempty"`
 	EncounterRecovery                                              *residentEncounterRecoveryStatus `json:",omitempty"`
+	PetFusion                                                      *residentFusionStatus            `json:",omitempty"`
 }
 
 type residentTrainingWaitStatus struct {
@@ -377,6 +385,7 @@ func (w *World) ResidentStatus(hostLimit int) (status ResidentWorldStatus) {
 			StallProposals: w.aiActors.stallProposals, StallModelMetered: w.aiActors.stallModelMetered,
 			StallInputTokens: w.aiActors.stallModelInput, StallOutputTokens: w.aiActors.stallModelOutput,
 			WaitEscalations: w.aiActors.waitEscalations,
+			PetFusion:       w.aiActors.fusion.snapshot(),
 			Summons:         w.aiActors.summons, SparringResidents: len(w.aiActors.sparring),
 		}
 		if q := w.aiActors.exchangeQuota; q != nil {
@@ -422,6 +431,9 @@ func (w *World) ResidentStatus(hostLimit int) (status ResidentWorldStatus) {
 				BehaviorSpent:     actor.resident.ledger.Spent,
 				BehaviorExchanges: cloneCounts(actor.resident.ledger.Counts),
 				EncounterRecovery: e.residentEncounterRecoveryStatus(),
+			}
+			if w.residentFusionOn() {
+				s.PetFusion = w.residentFusionStatusFor(e)
 			}
 			s.Spendable = max(0, s.Gold-s.CashReserve-s.Debt)
 			if b := actor.resident.ledger.Score; b != nil {

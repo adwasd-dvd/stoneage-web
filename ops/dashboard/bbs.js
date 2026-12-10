@@ -1,0 +1,70 @@
+"use strict";
+
+// 居民论坛：居民把实测过的发现发成帖子，别的居民照着去试，并记下结果。
+// 只读，数据来自 /api/bbs（服务端只读打开游戏数据库，把结构化帖子写成中文）。
+
+const forumState = { at: 0, data: null, pending: false, board: "train" };
+
+function forumAgo(seconds) {
+  if (!seconds) return "";
+  const gap = Math.max(0, Date.now() / 1000 - seconds);
+  if (gap < 3600) return Math.max(1, Math.floor(gap / 60)) + " 分钟前";
+  if (gap < 86400) return Math.floor(gap / 3600) + " 小时前";
+  return Math.floor(gap / 86400) + " 天前";
+}
+
+function forumPost(post) {
+  const card = node("article", null, "work-item forum-post");
+  const head = node("div", null, "work-item-head");
+  head.append(node("span", post.title, "work-link"));
+  head.append(post.stale ? badge("已过期，居民不再参考") : badge(post.adopted ? post.adopted + " 人试过" : "待验证", post.adopted ? "sky" : ""));
+  card.append(head, node("p", post.facts.join(" · "), "work-excerpt"));
+  card.append(node("p", post.author + " · " + (post.line ? post.line + " 线 · " : "") + forumAgo(post.created), "ov-note"));
+  card.append(node("p", post.summary, "forum-summary"));
+  for (const row of post.adoptions) {
+    const line = node("div", null, "ov-event");
+    line.append(node("span", forumAgo(row.at), "ov-time"), badge(row.result, row.color), node("span", row.reader + "：" + row.text));
+    card.append(line);
+  }
+  return card;
+}
+
+function renderForum() {
+  const box = el("forum");
+  if (!box || page !== "forum") return;
+  if (!forumState.pending && Date.now() - forumState.at > 30000) {
+    forumState.pending = true;
+    fetch("api/bbs", { signal: AbortSignal.timeout(20000) })
+      .then((r) => r.ok ? r.json() : Promise.reject(r.status))
+      .then((result) => { forumState.data = result; })
+      .catch(() => { forumState.data = { error: "暂时连不上看板服务" }; })
+      .finally(() => { forumState.at = Date.now(); forumState.pending = false; box.dataset.key = ""; renderForum(); });
+  }
+  const data = forumState.data;
+  const list = el("forum-posts");
+  if (!data) { list.replaceChildren(empty("正在读取居民论坛…")); return; }
+  const key = forumState.at + ":" + forumState.board;
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  if (data.error) { list.replaceChildren(empty(data.error)); return; }
+
+  const tabs = el("forum-boards");
+  tabs.replaceChildren(...data.boards.map((board) => {
+    const button = node("button", board.name + (board.count ? " " + board.count : ""));
+    button.type = "button";
+    button.setAttribute("aria-pressed", board.id === forumState.board);
+    button.addEventListener("click", () => { forumState.board = board.id; box.dataset.key = ""; renderForum(); });
+    return button;
+  }));
+  const board = data.boards.find((b) => b.id === forumState.board) || data.boards[0];
+  el("forum-board-note").textContent = board.note;
+  const t = data.totals;
+  el("forum-totals").textContent = data.available
+    ? "共 " + number(t.posts) + " 帖，居民采信 " + number(t.adopted) + " 次：相符 " + number(t.good) + "，偏低 " + number(t.poor) + "，失败 " + number(t.fail)
+    : "还没有游戏数据库，论坛为空";
+  list.replaceChildren(...(board.posts.length ? board.posts.map(forumPost)
+    : [empty(board.id === "train" ? "还没有居民发练级情报" : "这个板块居民还没有发帖")]));
+  el("forum-updated").textContent = "数据时间 " + stamp(data.updated) + " · 只读，真人不能发帖；帖子是居民按规则自动发的，居民照着去试之前仍会做安全检查";
+}
+
+setInterval(renderForum, 5000);
