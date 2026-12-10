@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -69,7 +70,12 @@ func TestBattleDoneSurvivesTheCleanupBurst(t *testing.T) {
 		}
 		return time.Now()
 	}
-	t.Cleanup(func() { sessionClock = time.Now })
+	var decodes atomic.Int64
+	decodeClient = func(b []byte) (proto.Message, error) {
+		decodes.Add(1)
+		return proto.DecodeClient(b)
+	}
+	t.Cleanup(func() { sessionClock, decodeClient = time.Now, proto.DecodeClient })
 
 	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
 	if err != nil {
@@ -258,5 +264,19 @@ func TestBattleDoneSurvivesTheCleanupBurst(t *testing.T) {
 	}
 	if removed == 0 || removed+groundFull != msgsPerSecond {
 		t.Fatalf("admitted cleanup: %d dropped + %d ground full, want %d", removed, groundFull, msgsPerSecond)
+	}
+
+	// With the shared bucket still empty (the clock is held), an ordinary
+	// message is refused before any decoding, even a large malformed one.
+	before = nil
+	rate = 0
+	n := decodes.Load()
+	junk := []byte(`{"t":"Walk","dir":` + strings.Repeat("9", 8000))
+	if err := conn.Write(context.Background(), websocket.MessageText, junk); err != nil {
+		t.Fatal(err)
+	}
+	drain(300 * time.Millisecond)
+	if rate != 1 || decodes.Load() != n {
+		t.Fatalf("over-quota message: %d rate errors, %d decodes", rate, decodes.Load()-n)
 	}
 }

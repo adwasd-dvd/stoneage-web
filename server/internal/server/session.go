@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -155,7 +156,17 @@ func (s *session) Kick(reason string) {
 // receiptBurst is the bucket for BattleDone/BattleDoneSupport; it refills one per second.
 const receiptBurst = 4
 
-var sessionClock = time.Now // the rate limiter's clock; tests pin it
+var (
+	sessionClock = time.Now           // the rate limiter's clock; tests pin it
+	decodeClient = proto.DecodeClient // tests count calls
+)
+
+// isBattleReceipt peeks at the type the client puts first
+// ({"t":"BattleDone",...} / {"t":"BattleDoneSupport"}) without decoding.
+func isBattleReceipt(b []byte) bool {
+	rest, ok := bytes.CutPrefix(b, []byte(`{"t":"BattleDone`))
+	return ok && (bytes.HasPrefix(rest, []byte(`"`)) || bytes.HasPrefix(rest, []byte(`Support"`)))
+}
 
 func (s *session) run(parent context.Context) {
 	ctx, cancel := context.WithCancel(parent)
@@ -186,27 +197,26 @@ func (s *session) run(parent context.Context) {
 		tokens = min(msgsPerSecond, tokens+now.Sub(last).Seconds()*msgsPerSecond)
 		receipts = min(receiptBurst, receipts+now.Sub(last).Seconds())
 		last = now
-		m, err := proto.DecodeClient(b)
 		// BattleDone (EO) follows the client's post-battle cleanup burst (up to a
 		// bag of auto-dropped meat), so receipts draw on a small bucket of their
-		// own instead of being dropped with the burst.
-		switch m.(type) {
-		case *proto.BattleDone, *proto.BattleDoneSupport:
-			if receipts >= 1 {
-				receipts--
-				break
-			}
-			if tokens < 1 {
-				s.Send(&proto.Error{Code: "rate", Message: "发送过快"})
-				continue
-			}
+		// own. Only the leading type is peeked; everything else is charged
+		// before it is decoded.
+		receipt := receipts >= 1 && isBattleReceipt(b)
+		if receipt {
+			receipts--
+		} else if tokens < 1 {
+			s.Send(&proto.Error{Code: "rate", Message: "发送过快"})
+			continue
+		} else {
 			tokens--
-		default:
-			if tokens < 1 {
-				s.Send(&proto.Error{Code: "rate", Message: "发送过快"})
-				continue
+		}
+		m, err := decodeClient(b)
+		if receipt && err == nil {
+			switch m.(type) {
+			case *proto.BattleDone, *proto.BattleDoneSupport:
+			default: // a later "t" key won; the receipt bucket is for receipts only
+				err = errors.New("not a battle receipt")
 			}
-			tokens--
 		}
 		if err != nil {
 			s.log.Debug("消息格式不对", "err", err)
