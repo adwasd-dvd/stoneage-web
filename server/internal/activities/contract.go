@@ -210,7 +210,7 @@ func CombineContracts(parts []*ScriptContract) *ScriptContract {
 			c.Requires.Pet.HPPercent = max(c.Requires.Pet.HPPercent, r.Pet.HPPercent)
 		}
 		// Gold spent earlier must still leave enough for a later segment.
-		c.Requires.Gold = max(c.Requires.Gold, c.Consumes.Gold+r.Gold)
+		c.Requires.Gold = max(c.Requires.Gold, c.Consumes.Gold+segmentGold(p))
 		for _, ev := range r.Events {
 			if !events[ev] && !slices.Contains(c.Requires.Events, ev) {
 				c.Requires.Events = append(c.Requires.Events, ev)
@@ -274,6 +274,10 @@ type itemLedgerEntry struct {
 	balance int // in the bag now: start plus produced minus consumed
 }
 
+// segmentGold is the gold a segment needs on hand when it starts: its own
+// requirement, or what it spends when that is more.
+func segmentGold(c *ScriptContract) int { return max(c.Requires.Gold, c.Consumes.Gold) }
+
 // newItemLedger starts a ledger for a chain of contracts. It learns every
 // name's number up front: a segment may name an item before any segment
 // gives its number.
@@ -296,17 +300,27 @@ func newItemLedger(parts []*ScriptContract) *itemLedger {
 // with the same ledger, item matching and per-segment aggregation as
 // CombineContracts, so a chain's per-segment status agrees with its
 // combined contract. Count gives what the character holds of an item when
-// the chain starts.
+// the chain starts, gold the gold on hand.
 type ItemFlow struct {
 	parts  []*ScriptContract
 	ledger *itemLedger // every segment's needs, consumption and production
 	bagged *itemLedger // the same without production: what the start bag alone covers
 	count  func(ContractItem) int
+	gold   int // on hand when the chain starts
+	spent  int // by the segments run so far
 }
 
-func NewItemFlow(parts []*ScriptContract, count func(ContractItem) int) *ItemFlow {
-	return &ItemFlow{parts: parts, ledger: newItemLedger(parts), bagged: newItemLedger(parts), count: count}
+func NewItemFlow(parts []*ScriptContract, count func(ContractItem) int, gold int) *ItemFlow {
+	return &ItemFlow{parts: parts, ledger: newItemLedger(parts), bagged: newItemLedger(parts), count: count, gold: gold}
 }
+
+// GoldCheck is a segment's gold, checked when the run reaches it.
+type GoldCheck struct {
+	Have int // on hand when the segment starts, after earlier spending
+	Need int // its requirement, or what it spends when that is more
+}
+
+func (c GoldCheck) Short() int { return max(0, c.Need-c.Have) }
 
 // ItemCheck is one item a segment needs or consumes, checked when the run
 // reaches the segment.
@@ -324,11 +338,14 @@ func (c ItemCheck) Short() int { return max(0, c.Item.Need()-c.Have) }
 func (c ItemCheck) Supplied() bool { return c.Short() == 0 && c.FromBag < c.Item.Need() }
 
 // Step checks a segment's items against the running count, then runs the
-// segment: its needs and consumption, then its production.
-func (f *ItemFlow) Step(c *ScriptContract) []ItemCheck {
+// segment: its needs and consumption, then its production. Gold is checked
+// and spent the same way.
+func (f *ItemFlow) Step(c *ScriptContract) ([]ItemCheck, GoldCheck) {
 	if c == nil {
-		return nil
+		return nil, GoldCheck{}
 	}
+	gold := GoldCheck{Have: max(0, f.gold-f.spent), Need: segmentGold(c)}
+	f.spent += c.Consumes.Gold
 	requires, consumes, produces := c.Requires.Items, c.Consumes.Items, c.Produces.Items
 	// What the segment needs on entry, aggregated as CombineContracts does:
 	// every need held at once, every consumption taken in turn.
@@ -347,7 +364,7 @@ func (f *ItemFlow) Step(c *ScriptContract) []ItemCheck {
 	}
 	f.ledger.run(requires, consumes, produces)
 	f.bagged.run(requires, consumes, nil)
-	return out
+	return out, gold
 }
 
 // alias records the number a named item has elsewhere in the chain. The

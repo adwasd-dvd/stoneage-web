@@ -264,6 +264,14 @@ func TestStitchedChainCountsItemQuantities(t *testing.T) {
 			states: []string{ready, missing}, detail: "石币（到这一段时有 20，需要 50）"},
 		{name: "gold left", gold: 200, parts: []part{{spendGold: 80}, {needGold: 50}},
 			states: []string{ready, supplied}},
+		{name: "gold spent with nothing needed", gold: 50, parts: []part{{spendGold: 80}, {}},
+			states: []string{missing, supplied}, detail: "石币（到这一段时有 50，需要 80）"},
+		{name: "gold spent by the last part", gold: 50, parts: []part{{}, {spendGold: 80}},
+			states: []string{ready, missing}, detail: "石币（到这一段时有 50，需要 80）"},
+		{name: "gold need below spending", gold: 70, parts: []part{{needGold: 30, spendGold: 80}, {}},
+			states: []string{missing, supplied}, detail: "石币（到这一段时有 70，需要 80）"},
+		{name: "gold need below spending covered", gold: 80, parts: []part{{needGold: 30, spendGold: 80}, {}},
+			states: []string{ready, supplied}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w.Do(func() {

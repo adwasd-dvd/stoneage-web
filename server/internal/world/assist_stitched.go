@@ -79,10 +79,9 @@ func (w *World) contractChain(e *entity, p *activities.Script) []proto.AssistCha
 			contracts = append(contracts, &c)
 		}
 	}
-	flow := activities.NewItemFlow(contracts, func(item activities.ContractItem) int { return w.contractItemCount(e, item) })
+	flow := activities.NewItemFlow(contracts, func(item activities.ContractItem) int { return w.contractItemCount(e, item) }, e.char.Gold)
 	var steps []proto.AssistChainStep
 	var producedEvents []int
-	spentGold := 0
 	for i, id := range p.Segments {
 		part := parts[i]
 		step := proto.AssistChainStep{ID: id, Title: id}
@@ -104,7 +103,8 @@ func (w *World) contractChain(e *entity, p *activities.Script) []proto.AssistCha
 		if i > 0 && req.At != nil {
 			supplied = append(supplied, "起点由上一段到达")
 		}
-		for _, check := range flow.Step(contract) {
+		items, gold := flow.Step(contract)
+		for _, check := range items {
 			item := check.Item
 			switch {
 			case check.Short() > 0:
@@ -115,11 +115,10 @@ func (w *World) contractChain(e *entity, p *activities.Script) []proto.AssistCha
 			}
 		}
 		// Gold, like CombineContracts: what earlier parts spend must still
-		// leave enough for this part.
-		if have := e.char.Gold - spentGold; req.Gold > 0 && have < req.Gold {
-			missing = append(missing, fmt.Sprintf("石币（到这一段时有 %d，需要 %d）", max(0, have), req.Gold))
+		// leave what this part needs or spends.
+		if gold.Short() > 0 {
+			missing = append(missing, fmt.Sprintf("石币（到这一段时有 %d，需要 %d）", gold.Have, gold.Need))
 		}
-		spentGold += contract.Consumes.Gold
 		req.Items, req.Gold = nil, 0
 		for _, s := range w.contractShortfalls(e, req) {
 			if s.Kind == shortfallEvent && slices.Contains(producedEvents, s.Event) {
