@@ -829,7 +829,10 @@ export class FieldAssist {
     this.recruitAid.hidden = !open || !status.aidResidentId;
     this.recruitAid.onclick = () => this.host.recruitParty?.({ action: "aid", residentId: status.aidResidentId });
     this.recruitStatus.textContent = (status.detail ?? "") + (status.requested
-      ? ` · 已入队 ${status.joined ?? 0}/${status.requested} · 会合中 ${status.coming ?? 0}` : "");
+      ? ` · 已入队 ${status.joined ?? 0}/${status.requested} · 会合中 ${status.coming ?? 0}` : "")
+      + (status.tier ? ` · 第 ${status.tier} 级 Lv.${status.levelMin}–${status.levelMax}` : "")
+      + (status.woken ? ` · 暂停名册上线 ${status.woken}` : "")
+      + (status.sparring ? ` · 陪练 ${status.sparring}` : "");
   }
 
   render() {

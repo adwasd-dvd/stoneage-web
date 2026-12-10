@@ -371,7 +371,7 @@ func (w *World) residentBabyForPractice(e *entity) int {
 			minHP = 50
 		}
 		issuedYearBeast := pet != nil && pet.Trans == 0 && pet.TempNo >= 901 && pet.TempNo <= 904
-		if pet == nil || pet.Level >= 16 && !issuedYearBeast || slot == e.pets.Ride || pet.Away || pet.EventPet || pet.Guard ||
+		if pet == nil || pet.incubating() || pet.Level >= 16 && !issuedYearBeast || slot == e.pets.Ride || pet.Away || pet.EventPet || pet.Guard ||
 			e.pets.Standby&(1<<slot) != 0 || !w.residentRaisedFromLevelOne(pet) ||
 			pet.HP*100 < w.petMaxHP(pet)*minHP || w.petLoyalty(e, pet) < 50 {
 			continue

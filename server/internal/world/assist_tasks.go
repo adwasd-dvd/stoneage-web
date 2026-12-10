@@ -437,16 +437,14 @@ func (w *World) pausePlayerAssist(e *entity, pause assistPause) {
 		}
 		task.path = nil
 		task.resume = pause.resume
+		w.pauseAssistGoal(task)
 		task.sendStatus(e, "paused", reason, false)
 	}
 }
 
 func (w *World) resumePlayerAssistTask(e *entity, task *playerAssistTask, detail string) {
 	task.path, task.hasRoute = nil, false
-	if t := task.training; t != nil && t.goal != nil && task.reason == assistReasonGoalLimit {
-		// Continuing after a limit starts another round of the same limits.
-		t.goal.startedAt, t.goal.startGold = w.now(), e.char.Gold
-	}
+	w.resumeAssistGoal(e, task)
 	if task.capture != nil {
 		task.capture.startedAt, task.nextEncounter = time.Time{}, time.Time{}
 	}

@@ -94,23 +94,27 @@ func (g GoalCondition) Describe() string {
 	return text
 }
 
-// applyGoal adds what a goal segment produces to a contract.
-func (c *ScriptContract) applyGoal(g *GoalCondition) {
-	if g == nil {
-		return
-	}
-	p := &c.Produces
-	p.Goal = g.Describe()
-	p.XP = p.XP || g.CharLevel > 0 || g.Gain > 0
+// Contract is the goal segment as one more part of a chain, so the chain's
+// combined contract and its per-segment item and gold checks
+// (CombineContracts, ItemFlow) count it with the same ledger as the route
+// parts. The gold limit is what the segment may spend, so the ledger asks for
+// it on hand when the segment starts (segmentGold). The segment starts where
+// the route ends; a goal with a free return ends at the record point, which
+// the contract does not know, so Stitch clears the combined end place.
+func (g GoalCondition) Contract() *ScriptContract {
+	c := &ScriptContract{Status: ContractPending, Evidence: "目标段"}
+	c.Produces.Goal = g.Describe()
+	c.Produces.XP = g.CharLevel > 0 || g.Gain > 0
 	if g.Catch != nil {
-		p.Pets = append(p.Pets, g.Catch.Name)
+		c.Requires.FreePetSlots = 1
+		c.Produces.Pets = []string{g.Catch.Name}
+	}
+	if g.PetLevel > 0 || g.PetBelowChar != 0 {
+		c.Requires.Pet = &ContractPet{}
 	}
 	if g.Item != nil {
-		p.Items = append(p.Items, *g.Item)
+		c.Produces.Items = []ContractItem{*g.Item}
 	}
-	c.Consumes.Minutes += g.Minutes
-	c.Consumes.Gold += g.Gold
-	if g.Return {
-		p.At = nil
-	}
+	c.Consumes.Minutes, c.Consumes.Gold = g.Minutes, g.Gold
+	return c
 }

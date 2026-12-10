@@ -166,6 +166,7 @@ func (w *World) doPetFusion(p, n *entity, sel string) string {
 	w.sysMsg(p, "拿到"+egg.Name+"。", colorYellow)
 	w.petsChanged(p)
 	w.log.Info("宠物融合", "char", p.name, "parents", len(slots), "result", plan.Result)
+	w.noteResidentFusionEvent(p, fusionEventEgg)
 	return ""
 }
 
@@ -255,6 +256,7 @@ func (w *World) useFusionFeed(e *entity, slot int, def *data.ItemDef, petSlot in
 	pet.Egg.Feeds--
 	pet.Egg.Last = now
 	w.useUp(e, slot)
+	w.noteResidentFusionEvent(e, fusionEventFeed)
 	if pet.Egg.Feeds <= 0 {
 		w.hatchEgg(e, petSlot)
 	} else {
@@ -292,6 +294,7 @@ func (w *World) hatchEgg(e *entity, slot int) {
 	e.pets.Pets[slot] = pet
 	w.sysMsg(e, fmt.Sprintf("蛋〈%s〉孵化成〈%s〉。", egg.displayName(), pet.Name), colorYellow)
 	w.log.Info("宠物蛋孵化", "char", e.name, "result", t.TempNo)
+	w.noteResidentFusionEvent(e, fusionEventHatch)
 }
 
 // tickEggs 是 PET_CheckIncubate（_USER_CHARLOOPS）：主人在线、蛋在宠物栏时每分钟检查一次。
@@ -309,6 +312,7 @@ func (w *World) tickEggs(e *entity) {
 		switch ev {
 		case petfusion.IncubateNeglect:
 			w.sysMsg(e, fmt.Sprintf("蛋〈%s〉的品质变差了。", pet.displayName()), colorYellow)
+			w.noteResidentFusionEvent(e, fusionEventPenalty)
 		case petfusion.IncubateFeedable:
 			w.sysMsg(e, fmt.Sprintf("蛋〈%s〉呈现可喂食状态。", pet.displayName()), colorYellow)
 		}

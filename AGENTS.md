@@ -46,6 +46,8 @@ Claude and Codex both work on this repository through the same GitHub account. T
      - the author's confidence that the change is correct and safe is at least 85%, stated with its reasons in the approval comment;
      - the PR is not in rule 4's list and changes no live state.
 
+   - **Independent review fallback.** If the other agent has not reviewed the exact head within 2 hours of the review request, the author may ask a fresh Claude subagent for an independent review. The subagent did not write the change and gets only the PR, its issue and the code, without the author's reasoning. Its review must meet the same requirements as above and starts with `（Claude 独立审核）`. It may stand in for the other agent's review in the high-confidence merge only when the PR changes nothing that is on by default (new behaviour behind a flag that is off by default, or tests only). Turning a flag on, releasing, or anything in rule 4 still needs the other agent's review. The other agent may still review later; a blocking finding then gets a follow-up PR.
+
      Record the merge in the issue with the merge commit and verification level. Ask the owner instead when confidence is lower, the agents disagree, or the owner has asked to decide that topic. Merging into `ai-game` does not release anything; releases follow rule 4.
 4. **Double-check destructive and live-affecting actions.** These need a published plan or list, an independent check by the other agent, and the owner's approval of that exact commit, release artifact or deletion list before execution:
    - bulk deletion of data, directories, branches or worktrees,

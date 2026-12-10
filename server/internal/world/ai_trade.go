@@ -384,5 +384,8 @@ func (w *World) persistAITrade(player, actor *tradeSide, playerInv, actorInv *in
 		actor.e.aiActor.resident.behaviorScore = state.BehaviorScore
 		actor.e.aiActor.resident.installScoreBook(state)
 	}
+	if t.aiPet != nil && t.aiPet.pet.Fused > 0 {
+		w.noteResidentFusionEvent(actor.e, fusionEventSold)
+	}
 	return true
 }

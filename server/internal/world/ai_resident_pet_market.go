@@ -80,7 +80,7 @@ func (w *World) residentPetRoleUsable(e *entity, p *Pet) int {
 
 func (w *World) residentPetSaleProtected(e *entity, slot int) bool {
 	p := e.pets.Pets[slot]
-	return p == nil || p.CommissionID != 0 || slot == 0 || slot == e.pets.Battle || slot == e.pets.Ride ||
+	return p == nil || p.incubating() || p.CommissionID != 0 || slot == 0 || slot == e.pets.Battle || slot == e.pets.Ride ||
 		e.pets.Standby&(1<<slot) != 0 || p.Owner != e.char.ID || p.HP <= 0 || p.Away || p.Guard ||
 		p.EventPet || p.MailItem != nil || len(p.Items) != 0 || p.FreeName != "" ||
 		strings.HasPrefix(p.Name, "*") || p.LimitLevel > 0 || p.TempNo == transPetRebel || p.TempNo == transPetRebl2 ||
@@ -292,16 +292,10 @@ func (w *World) stepResidentPetMarket(seller *entity) bool {
 	if buyer == nil {
 		return false
 	}
-	t := &trade{aiPet: o, sides: [2]*tradeSide{{e: buyer}, {e: seller}}}
-	a, b := t.sides[0], t.sides[1]
-	if !w.tradePut(a, b, "gold", 0, o.price) || !w.tradePut(b, a, "pet", o.slot, 0) || !w.tradeSwap(t) {
+	if !w.tradeResidentPetOffer(buyer, seller, o) {
 		return false
 	}
 	seller.aiActor.goal, buyer.aiActor.goal = "售出试养宠物", "买到更合适的战宠"
-	w.sendInventory(seller)
-	w.sendInventory(buyer)
-	w.petsChanged(seller)
-	w.petsChanged(buyer)
 	return true
 }
 
@@ -311,15 +305,20 @@ func (w *World) residentPetWorthBuying(e *entity, offer *residentPetOffer) bool 
 
 func (w *World) residentPetPurchaseBlock(e *entity, offer *residentPetOffer) string {
 	r := e.aiActor.resident
+	fusion := r != nil && w.residentFusionWantsParent(e, offer.pet)
 	switch {
 	case r == nil || r.returning || r.script != nil || e.aiActor.owner != nil:
 		return "角色正在返程、执行脚本或跟队"
-	case e.pets.freeCount() < 2:
+	case e.pets.freeCount() < 2 && !(fusion && e.pets.freeCount() >= 1):
 		return "自动买宠需要两格空位，成交后保留一格"
 	case w.residentDiscretionaryGold(e) < offer.price:
 		return "预留补给与债务后石币不足"
 	case !w.canCareForPet(e, offer.pet):
 		return "未满足原生照顾宠物条件"
+	}
+	if fusion {
+		// A fusion parent is worth the egg it makes, not its battle power (#584).
+		return ""
 	}
 	best := 0
 	var prospects []*Pet
@@ -433,6 +432,9 @@ func (w *World) persistResidentPetTrade(t *trade, buyer, seller *tradeSide, buye
 		p.resident.contacts, p.resident.contributions = snapshots[i].Contacts, snapshots[i].Contributions
 		p.resident.installScoreBook(snapshots[i])
 		p.resident.behaviorScore = snapshots[i].BehaviorScore
+	}
+	if quote.pet.Fused > 0 {
+		w.noteResidentFusionEvent(seller.e, fusionEventSold)
 	}
 	return true
 }

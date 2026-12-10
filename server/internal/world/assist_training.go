@@ -353,6 +353,7 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		}
 		if area := w.game.Battle.AreaAt(e.floor, e.x, e.y); area != nil && area.Index == target.Index {
 			t.area = target.Index
+			w.armAssistGoal(e, t.goal)
 			if d.campaign {
 				if w.encounterBlocked(e) {
 					t.next = time.Time{}
