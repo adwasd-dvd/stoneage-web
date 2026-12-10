@@ -20,6 +20,8 @@ type playerAssistTraining struct {
 	next          time.Time
 	confirmTicket bool
 	boughtFeather bool
+	// goal is set when the route ends in a goal segment.
+	goal *assistGoalRun
 	// What an imported program started with, to measure its contract.
 	entryAt    time.Time
 	entryGold  int
@@ -272,7 +274,11 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		w.finishPlayerAssistTask(e, "done", "已达到 140 级")
 		return
 	}
-	if !d.campaign && t.wins >= assistTrainingWins {
+	if t.goal != nil {
+		if w.stepAssistGoal(e, task) {
+			return
+		}
+	} else if !d.campaign && t.wins >= assistTrainingWins {
 		w.finishPlayerAssistTask(e, "done", "练级完成 · 10 场野怪胜利")
 		return
 	}
@@ -347,6 +353,7 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		}
 		if area := w.game.Battle.AreaAt(e.floor, e.x, e.y); area != nil && area.Index == target.Index {
 			t.area = target.Index
+			w.armAssistGoal(e, t.goal)
 			if d.campaign {
 				if w.encounterBlocked(e) {
 					t.next = time.Time{}
@@ -354,6 +361,8 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 					return
 				}
 				task.sendStatus(e, "running", fmt.Sprintf("%s · 当前 %d 级，目标 140 级", w.trainingCampaignStop(e).name, e.char.Level), false)
+			} else if t.goal != nil {
+				task.sendStatus(e, "running", w.assistGoalProgress(e, t.goal), false)
 			} else {
 				task.sendStatus(e, "running", fmt.Sprintf("已到达练级点 · 胜利 %d/%d", t.wins, assistTrainingWins), false)
 			}
@@ -548,10 +557,11 @@ func (w *World) usePlayerTrainingGate(e *entity, task *playerAssistTask, npc *en
 	w.face(e, npc)
 	w.talkNPC(e, npc)
 	if win := e.window; win != nil && win.npc == npc.id && win.seq == seqWarpMan && win.buttons&BtnYes != 0 &&
-		win.cost <= task.training.budget && win.cost <= e.char.Gold {
+		win.cost <= task.training.budget && win.cost <= e.char.Gold && w.assistGoalAllows(e, win.cost) {
 		w.npcWindowReply(e.id, npc.id, win.seq, BtnYes, "")
 	}
 	task.training.budget -= max(0, gold-e.char.Gold)
+	w.chargeAssistGoal(e, max(0, gold-e.char.Gold))
 	if e.floor == destination && before != (assistRoutePoint{e.floor, e.x, e.y}) {
 		task.training.step++
 		return

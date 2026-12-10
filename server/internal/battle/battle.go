@@ -110,6 +110,7 @@ type Fighter struct {
 	PhysicalEquipment
 	HitBonus                int    // 装备额外命中（WORKHITRIGHT）
 	Parry                   int    // 装备物理格挡（WORKARRANGEPOWER）
+	Sequence                int    // 装备的行动顺序加成（WORKSEQUENCEPOWER，_EQUIT_SEQUENCE）
 	ProfessionDodge         int    // 职业回避对最终闪避率的百分比修正
 	ProfessionRecoveryRank  int    // 状态回复的魔法技能阶，0 表示未学习
 	ProfessionWeaponBonus   int    // 已匹配的职业武器专精
@@ -376,7 +377,10 @@ type Event struct {
 	Status   int    // 目标（无目标时为本人）行动后的异常状态
 	Guardian int    // 替目标挡下攻击的守护者位置，-1 为无
 	Combo    bool   // 同一个人接下来还有一下（连击），不用走回原位
-	ActorHP  int    // 行动者行动后的 HP（吸血）
+	// Joint numbers the strikes of one multi-fighter combo (BATTLE_Combo's
+	// "BY" block). Events sharing it are played as one rush at the target.
+	Joint    int
+	ActorHP  int // 行动者行动后的 HP（吸血）
 	MPDamage int
 	Guarded  bool // 目标处于防御（客户端的命中特效用蓝色）
 	// 目标骑着宠物时：骑宠分到的伤害、骑宠剩下的 HP、骑宠因此倒下而退出战斗（落马）
@@ -412,7 +416,9 @@ type Event struct {
 type Battle struct {
 	F    [Slots]*Fighter
 	Turn int
-	Rnd  *rand.Rand
+	// jointSeq numbers the multi-fighter combos of this battle (Event.Joint).
+	jointSeq int
+	Rnd      *rand.Rand
 	// GuardScale 是敌人选"防御"的权重倍率（rules.enemyGuardRate；0 当作 1 = 原版），NoEnemyGuard 为真时敌人完全不防御
 	GuardScale   float64
 	NoEnemyGuard bool
@@ -683,7 +689,8 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 				dex = w * 1.2
 			}
 		}
-		order = append(order, turnAction{i, int(dex), b.F[i]})
+		// _EQUIT_SEQUENCE sorts on dex + WORKSEQUENCEPOWER (battle.c EsCmp).
+		order = append(order, turnAction{i, int(dex) + b.F[i].Sequence, b.F[i]})
 	}
 	sort.Slice(order, func(i, j int) bool {
 		if order[i].dex != order[j].dex {

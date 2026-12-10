@@ -121,6 +121,8 @@ type ContractProduces struct {
 	CharHPPercent int          `json:"charHpPercent,omitempty"`
 	Pet           *ContractPet `json:"pet,omitempty"`
 	Charm         int          `json:"charm,omitempty"`
+	// Goal is a goal segment's condition in words (goal.go).
+	Goal string `json:"goal,omitempty"`
 }
 
 // GateCondition splits a gate into the NPC name and its native condition.
@@ -246,6 +248,9 @@ func CombineContracts(parts []*ScriptContract) *ScriptContract {
 		c.Produces.Charm += p.Produces.Charm
 		if p.Produces.Pet != nil {
 			c.Produces.Pet = p.Produces.Pet
+		}
+		if p.Produces.Goal != "" {
+			c.Produces.Goal = p.Produces.Goal
 		}
 		if p.Produces.At != nil {
 			c.Produces.At = p.Produces.At
