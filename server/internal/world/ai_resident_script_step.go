@@ -246,10 +246,11 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 			case "陪任务":
 				purpose = "quest"
 			}
-			if reason := w.startResidentRecruitment(e, scriptNumber(scriptArg(a, 1)), purpose); reason != "" {
+			req, reason := w.startPartySummon(e, scriptNumber(scriptArg(a, 1)), purpose)
+			if reason != "" {
 				return fail(reason)
 			}
-			run.recruitment = w.residentRecruitments[e]
+			run.recruitment = req
 			return native()
 		}
 		if w.residentScriptSetting(e, run, a) {

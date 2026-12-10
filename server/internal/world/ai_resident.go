@@ -134,6 +134,8 @@ type aiResident struct {
 	activityTask                                 string
 	nextActivityReview                           time.Time
 	script                                       *residentScriptRun
+	sharedAssist                                 *residentSharedAssist
+	sharedAssistHandback                         residentSharedAssistHandback
 	scriptExperience                             map[string]residentScriptExperience
 	scriptSkipNotes                              map[string]time.Time
 	nextScriptTrial                              time.Time
@@ -267,7 +269,7 @@ func (w *World) startAIResident(p *aiActorProfile) {
 
 func (w *World) stepAIResident(e *entity) {
 	p, r := e.aiActor, e.aiActor.resident
-	if e.assistTask != nil {
+	if w.stepResidentSharedAssist(e) || e.assistTask != nil {
 		return
 	}
 	// Feeding the fusion egg comes first, mid-activity too: it is one item
@@ -874,6 +876,11 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 				e.aiActor.goal = "走去脚本入口 · " + program.Title
 				w.walkAIResident(e, start)
 				return true
+			}
+			if objective == "" && w.residentSharedAssistProgram(program) {
+				// One assist (#532): a program the shared executor runs
+				// goes through its internal entry, as on the human panel.
+				return w.startResidentSharedAssist(e, program.ID, program.Title)
 			}
 			w.startResidentScript(e, program)
 			e.aiActor.resident.script.travelQuest = objective

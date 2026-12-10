@@ -39,6 +39,9 @@ type aiActorProfile struct {
 	nextPlan, nextChat time.Time
 	planning, chatting bool
 	suspended          bool
+	sparring           bool      // temporary summon resident (#495): never saved, ranked or eliminated
+	sparringFor        *entity   // the human the sparring resident was created for
+	lingerUntil        time.Time // a released sparring resident waits for its human until then
 	modelCalls         [3]time.Time
 	resident           *aiResident
 	history            []aiActorMilestone
@@ -78,6 +81,9 @@ type aiActorRoster struct {
 	eliminationEnabled                                    bool
 	scoreV2                                               bool // behavior score v2 (#552)
 	eliminationWait                                       time.Time
+	sparring                                              []*aiActorProfile // temporary summon residents, outside profiles
+	summonSparring                                        bool
+	summons                                               ResidentSummonStats
 	reincarnateAll                                        map[string]bool
 	eliminationHours                                      []int
 	waitCap                                               residentWaitCapPolicy
@@ -503,7 +509,7 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 
 func (w *World) saveAIActor(e *entity) {
 	p := e.aiActor
-	if p.retiring {
+	if p.retiring || p.sparring {
 		return
 	}
 	w.settleResidentFreightAccount(e)
@@ -718,6 +724,9 @@ func (w *World) removeAIActor(p *aiActorProfile) {
 		if p.resident != nil && p.resident.script != nil {
 			w.finishResidentScript(e, "居民下线", false)
 		}
+		if p.resident != nil {
+			w.releaseResidentSharedAssist(p)
+		}
 		w.leave(e)
 	}
 	p.entity, p.owner = nil, nil
@@ -743,7 +752,7 @@ func (w *World) companionCommand(player *entity, dismiss bool) {
 		w.sysMsg(player, "陪玩功能尚未开启。", colorRed)
 		return
 	}
-	for _, p := range w.aiActors.profiles {
+	for _, p := range append(slices.Clip(w.aiActors.profiles), w.aiActors.sparring...) {
 		if p.owner == player {
 			if dismiss && !player.busy() && !p.entity.busy() {
 				w.releaseCompanion(p)
@@ -863,6 +872,7 @@ func (w *World) tickAIActors() {
 		return
 	}
 	w.tickResidentRecruitments(now)
+	w.tickSummonSparring(now)
 	sharedPace := w.sharedResidentPace()
 	battleInterval := w.residentBattleInterval(sharedPace)
 	battleTick := !now.Before(roster.nextBattleTick)
@@ -885,8 +895,12 @@ func (w *World) stepAIActors(now time.Time, battleTick, fast, sharedPace bool) {
 		}
 	}
 	rooms := map[*battleRoom]bool{}
-	for _, p := range roster.profiles {
-		if p.suspended {
+	profiles := roster.profiles
+	if len(roster.sparring) > 0 {
+		profiles = append(slices.Clip(profiles), roster.sparring...)
+	}
+	for _, p := range profiles {
+		if p.suspended || p.sparring && p.owner == nil && p.resident.recruitmentLeader == nil && (p.entity == nil || !p.entity.busy()) {
 			continue
 		}
 		e := p.entity

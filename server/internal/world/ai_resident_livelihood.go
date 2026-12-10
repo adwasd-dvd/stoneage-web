@@ -238,6 +238,9 @@ func (w *World) stepResidentCashReturn(e *entity) bool {
 func (w *World) reviewResidentLivelihood(e *entity) bool {
 	p, now := e.aiActor, w.now()
 	r := p.resident
+	if p.sparring {
+		return false // temporary summon residents stay out of scores and careers
+	}
 	w.settleResidentScore(e)
 	if now.Before(r.nextLifeReview) {
 		return false

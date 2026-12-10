@@ -12,12 +12,31 @@ const (
 	residentRecruitmentAidMax = 100
 )
 
+// residentRecruitment is one party summon (#495). The requester asks for
+// count slots; tiers widen the level range over time (see ai_resident_summon.go).
 type residentRecruitment struct {
 	purpose string
 	count   int
 	joined  int
+	started time.Time
 	until   time.Time
-	coming  map[*entity]bool
+	tier    int
+	// coming maps each responding resident to its arrival deadline.
+	coming map[*entity]time.Time
+	// waking reserves slots for paused residents brought online for this
+	// summon until they respond or their deadline passes.
+	waking map[*aiActorProfile]time.Time
+	// refused residents dropped out once and are not asked again.
+	refused  map[*aiActorProfile]bool
+	woken    int
+	sparring int
+	// wakeBlocked notes that a paused resident could not be woken because the
+	// active roster was full and nobody could yield; it limits panel updates.
+	wakeBlocked bool
+	joinedBy    [summonTierExtreme + 1]int
+	// status is the latest response sent to the requester. It stays readable
+	// on the handle after the summon has finished.
+	status proto.AssistPartyRecruitStatus
 }
 
 func (w *World) AssistPartyRecruit(charID int, command proto.AssistPartyRecruit) {
@@ -28,7 +47,7 @@ func (w *World) AssistPartyRecruit(charID int, command proto.AssistPartyRecruit)
 		}
 		switch command.Action {
 		case "start":
-			if reason := w.startResidentRecruitment(e, command.Count, command.Purpose); reason != "" {
+			if _, reason := w.startPartySummon(e, command.Count, command.Purpose); reason != "" {
 				if w.residentRecruitments[e] != nil {
 					w.reportResidentRecruitment(e, "gathering", reason)
 				} else {
@@ -49,6 +68,18 @@ func (w *World) AssistPartyRecruit(charID int, command proto.AssistPartyRecruit)
 	})
 }
 
+// startPartySummon is the shared summon entry (#495): the assist panel uses it
+// for humans, and resident scripts or planners use it for residents. The
+// request is (requester, purpose train|quest, slots 2–4); the level range and
+// tier follow from the requester's level and elapsed time. The returned handle
+// keeps its latest status after the summon ends.
+func (w *World) startPartySummon(e *entity, slots int, purpose string) (*residentRecruitment, string) {
+	if reason := w.startResidentRecruitment(e, slots, purpose); reason != "" {
+		return nil, reason
+	}
+	return w.residentRecruitments[e], ""
+}
+
 func (w *World) startResidentRecruitment(e *entity, count int, purpose string) string {
 	switch {
 	case w.aiActors == nil || !w.aiActors.adaptiveTraining:
@@ -67,10 +98,14 @@ func (w *World) startResidentRecruitment(e *entity, count int, purpose string) s
 	if w.residentRecruitments == nil {
 		w.residentRecruitments = make(map[*entity]*residentRecruitment)
 	}
+	now := w.now()
 	w.residentRecruitments[e] = &residentRecruitment{
-		purpose: purpose, count: count, until: w.now().Add(residentRecruitmentWindow), coming: make(map[*entity]bool),
+		purpose: purpose, count: count, started: now, until: now.Add(residentRecruitmentWindow), tier: summonTierSameLevel,
+		coming: make(map[*entity]time.Time), waking: make(map[*aiActorProfile]time.Time), refused: make(map[*aiActorProfile]bool),
 	}
-	w.reportResidentRecruitment(e, "searching", "等候居民自行响应")
+	w.aiActors.summons.Requests++
+	w.reportResidentRecruitment(e, "searching", "等候同级居民自行响应")
+	w.rebindLingeringSparring(e, w.residentRecruitments[e])
 	return ""
 }
 
@@ -102,14 +137,21 @@ func (w *World) reportResidentRecruitment(e *entity, state, detail string) {
 				aidResidentID = peer.id
 			}
 		}
-		e.client.Send(&proto.AssistPartyRecruitStatus{State: state, Purpose: req.purpose, Requested: req.count,
-			Coming: len(req.coming), Joined: req.joined, Detail: detail, AidResidentID: aidResidentID})
+		low, high := summonLevelRange(e, req.tier)
+		req.status = proto.AssistPartyRecruitStatus{State: state, Purpose: req.purpose, Requested: req.count,
+			Coming: len(req.coming) + len(req.waking), Joined: req.joined, Detail: detail, AidResidentID: aidResidentID,
+			Tier: req.tier, LevelMin: low, LevelMax: high, Woken: req.woken, Sparring: req.sparring}
+		status := req.status
+		e.client.Send(&status)
 	}
 }
 
 func (w *World) recruitmentAidAllowed(leader, peer *entity) bool {
 	req := w.residentRecruitments[leader]
-	if leader.aiActor != nil || req == nil || !req.coming[peer] || !w.now().Before(req.until) ||
+	if req == nil {
+		return false
+	}
+	if _, coming := req.coming[peer]; leader.aiActor != nil || !coming || !w.now().Before(req.until) ||
 		w.players[peer.id] != peer || peer.aiActor == nil || peer.aiActor.resident == nil ||
 		peer.aiActor.owner != nil || peer.party != nil || peer.hidden() || peer.floor != fishingVillage ||
 		!residentRecruiterPresent(leader) || w.recoveryItemSlot(peer.inv) >= 0 {
@@ -135,6 +177,16 @@ func (w *World) finishResidentRecruitment(e *entity, state, detail string) {
 		peer.aiActor.resident.recruitmentLeader = nil
 	}
 	clear(req.coming)
+	clear(req.waking)
+	switch state {
+	case "expired":
+		w.aiActors.summons.Expired++
+		if req.joined < req.count {
+			detail += " · " + w.summonShortfall(e, req)
+		}
+	case "ready":
+		w.aiActors.summons.Filled++
+	}
 	if w.players[e.id] == e {
 		w.reportResidentRecruitment(e, state, detail)
 		if e.aiActor != nil {
@@ -154,13 +206,18 @@ func (w *World) tickResidentRecruitments(now time.Time) {
 		case residentRecruitmentSlots(leader) == 0:
 			w.finishResidentRecruitment(leader, "ready", "队伍已满")
 		default:
-			for peer := range req.coming {
-				if w.players[peer.id] != peer || !peer.busy() && peer.window == nil && !w.availableResidentRecruit(leader, peer) {
-					delete(req.coming, peer)
-					peer.aiActor.resident.recruitmentLeader = nil
-					w.reportResidentRecruitment(leader, "gathering", "有居民无法继续会合")
+			for peer, deadline := range req.coming {
+				switch {
+				case w.players[peer.id] != peer || !peer.busy() && peer.window == nil && !w.availableResidentRecruit(leader, peer):
+					w.dropSummonResponder(leader, req, peer, "有居民无法继续会合")
+				case !now.Before(deadline):
+					// Release the slot even if the responder is still in a battle or
+					// another interaction; that interaction continues untouched and the
+					// responder is not asked again.
+					w.dropSummonResponder(leader, req, peer, peer.name+" 未能按时会合，空出名额继续召集")
 				}
 			}
+			w.advanceSummon(leader, req, now)
 		}
 	}
 }
@@ -178,6 +235,14 @@ func (w *World) availableResidentRecruit(leader, peer *entity) bool {
 	if peer.aiActor.commission.ID != 0 {
 		return false
 	}
+	req := w.residentRecruitments[leader]
+	if req != nil && req.refused[peer.aiActor] {
+		return false
+	}
+	if peer.aiActor.sparring {
+		// Sparring residents answer only the summon that created them.
+		return r.recruitmentLeader == leader
+	}
 	// Preserve accepted tasks and economic commitments. Human invitations are
 	// more attractive during ordinary discretionary training.
 	switch r.intent.Goal {
@@ -188,10 +253,11 @@ func (w *World) availableResidentRecruit(leader, peer *entity) bool {
 			return false
 		}
 	}
-	if abs(peer.char.Level-leader.char.Level) > max(5, min(15, leader.char.Level/10)) {
-		return false
+	tier := summonTierSameLevel
+	if req != nil {
+		tier = req.tier
 	}
-	return true
+	return summonLevelAccepts(leader, peer, tier, req != nil && req.purpose == "train")
 }
 
 func (w *World) recruitFishingExit(e *entity) (aiWaypoint, bool) {
@@ -226,9 +292,13 @@ func (w *World) residentRecruitExitPassable(e *entity, exit aiWaypoint) bool {
 func (w *World) chooseResidentRecruitment(peer *entity) *entity {
 	var best *entity
 	for leader, req := range w.residentRecruitments {
-		if req.count-req.joined <= len(req.coming) || residentRecruitmentSlots(leader) <= len(req.coming) ||
+		if req.openFor(peer.aiActor) <= 0 || residentRecruitmentSlots(leader) <= len(req.coming) ||
 			!residentRecruiterAvailable(leader) || !w.availableResidentRecruit(leader, peer) {
 			continue
+		}
+		if _, woke := req.waking[peer.aiActor]; woke {
+			// A paused resident brought online for this summon answers it first.
+			return leader
 		}
 		if best == nil || leader.aiActor == nil && best.aiActor != nil ||
 			(leader.aiActor == nil) == (best.aiActor == nil) && leader.id < best.id {
@@ -251,7 +321,7 @@ func (w *World) stepResidentRecruitment(peer *entity) bool {
 		}
 		r.recruitmentLeader, r.recruitmentFundsUntil = leader, time.Time{}
 		r.recruitmentAidBudget = 0
-		w.residentRecruitments[leader].coming[peer] = true
+		w.bindSummonResponder(leader, w.residentRecruitments[leader], peer)
 		w.reportResidentRecruitment(leader, "gathering", peer.name+" 已响应，正在准备会合")
 	}
 	req := w.residentRecruitments[leader]
@@ -274,9 +344,7 @@ func (w *World) stepResidentRecruitment(peer *entity) bool {
 			w.returnHome(peer)
 			return true
 		}
-		delete(req.coming, peer)
-		r.recruitmentLeader = nil
-		w.reportResidentRecruitment(leader, "gathering", "一名居民找不到合规的会合路线")
+		w.dropSummonResponder(leader, req, peer, "一名居民找不到合规的会合路线")
 		return false
 	}
 	if w.prepareResidentRecruitment(peer, leader) {
@@ -298,7 +366,9 @@ func (w *World) stepResidentRecruitment(peer *entity) bool {
 	r.recruitmentLeader = nil
 	delete(req.coming, peer)
 	req.joined++
-	w.recordAIProfile(peer.aiActor, "组队", "自主响应召集并在渔村入队")
+	req.joinedBy[req.tier]++
+	w.aiActors.summons.JoinedByTier[req.tier]++
+	w.recordAIProfile(peer.aiActor, "组队", fmt.Sprintf("响应第 %d 级召集并在渔村入队", req.tier))
 	w.saveAIActor(peer)
 	if req.joined >= req.count || residentRecruitmentSlots(leader) == 0 {
 		w.finishResidentRecruitment(leader, "ready", "已完成集合")
