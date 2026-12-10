@@ -275,6 +275,9 @@ type ResidentWorldStatus struct {
 	Decisions ResidentDecisionStats `json:"decisions"`
 	// PetFusion counts residents' fusion events, aggregate only (#584).
 	PetFusion ResidentFusionMetrics `json:"pet_fusion"`
+	// MeasuredSpots counts why settled training windows did or did not
+	// yield a measured spot, aggregate only (#525).
+	MeasuredSpots map[string]uint64 `json:"measured_spots,omitempty"`
 
 	// Summons are aggregate party-summon counters (#495). Sparring residents
 	// are reported only here and are excluded from Residents and RosterSize.
@@ -388,6 +391,7 @@ func (w *World) ResidentStatus(hostLimit int) (status ResidentWorldStatus) {
 			StallInputTokens: w.aiActors.stallModelInput, StallOutputTokens: w.aiActors.stallModelOutput,
 			WaitEscalations: w.aiActors.waitEscalations,
 			PetFusion:       w.aiActors.fusion.snapshot(),
+			MeasuredSpots:   w.aiActors.spotDiagSnapshot(),
 			Summons:         w.aiActors.summons, SparringResidents: len(w.aiActors.sparring),
 		}
 		if q := w.aiActors.exchangeQuota; q != nil {

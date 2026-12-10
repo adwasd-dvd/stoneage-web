@@ -594,6 +594,7 @@ func (w *World) stepResidentPetPractice(e *entity) bool {
 		w.pauseResidentTraining(e)
 	}
 	e.aiActor.goal = label
+	markResidentActivity(e, activityPetPractice)
 	circuit, side := r.circuit, r.doorOffset
 	switch e.floor {
 	case circuit.homeFloor:
@@ -969,6 +970,7 @@ func (w *World) stepCampaignYearBeastTransport(e *entity) bool {
 				return npc != nil && w.stepResidentTrainingTransport(e, npc, landing)
 			}
 			e.aiActor.goal = "在" + stop.name + "带练" + pet.displayName()
+			markResidentActivity(e, activityPetPractice)
 			if !w.useResidentYearBeastExperienceBean(e) {
 				w.walkResidentPracticeArea(e, aiWaypoint{x: landing.x, y: landing.y}, stop.encounter)
 			}

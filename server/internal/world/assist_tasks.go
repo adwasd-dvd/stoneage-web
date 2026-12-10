@@ -13,6 +13,7 @@ import (
 const playerQuestPrefix = "quest:"
 
 type playerAssistTask struct {
+	kind                    assistTaskKind // what the player or resident asked for; fixed at start
 	plan                    activities.Plan
 	caveCampaign            bool
 	heroCampaign            bool
@@ -263,7 +264,8 @@ func (w *World) startAssistTask(e *entity, command proto.AssistTaskControl) (*pl
 		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonUnknownTask, Detail: "没有这个原生脚本"}
 	}
 	task := &playerAssistTask{plan: plan, caveCampaign: caveCampaign, heroCampaign: heroCampaign,
-		confirmCaveFeather: command.ConfirmTicket, confirmTravelTicket: command.ConfirmTicket}
+		confirmCaveFeather: command.ConfirmTicket, confirmTravelTicket: command.ConfirmTicket,
+		kind: declaredAssistTaskKind(capture, rebirth, caveCampaign || heroCampaign, learned, quest, training)}
 	if heroCampaign {
 		entry := w.playerHeroCampaignEntry(e)
 		switch {
@@ -870,4 +872,38 @@ func countIntValue(values []int, value int) int {
 		}
 	}
 	return count
+}
+
+// assistTaskKind is the task's declared purpose. Helper fields can overlap:
+// a capture task also carries a training destination to approach its target
+// area, so diagnostics classify by this kind, not by which fields are set.
+type assistTaskKind string
+
+const (
+	assistKindCapture  assistTaskKind = "capture"
+	assistKindRebirth  assistTaskKind = "rebirth"
+	assistKindCampaign assistTaskKind = "campaign"
+	assistKindJourney  assistTaskKind = "journey"
+	assistKindQuest    assistTaskKind = "quest"
+	assistKindTraining assistTaskKind = "training"
+)
+
+// declaredAssistTaskKind picks one kind for a task ID. The most specific
+// purpose wins when an ID matches several catalogues.
+func declaredAssistTaskKind(capture, rebirth, campaign, journey, quest, training bool) assistTaskKind {
+	switch {
+	case capture:
+		return assistKindCapture
+	case rebirth:
+		return assistKindRebirth
+	case campaign:
+		return assistKindCampaign
+	case journey:
+		return assistKindJourney
+	case quest:
+		return assistKindQuest
+	case training:
+		return assistKindTraining
+	}
+	return ""
 }
