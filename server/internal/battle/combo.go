@@ -134,6 +134,13 @@ func (b *Battle) strikeTogether(participants []*Fighter, target int, ev *[]Event
 	b.jointSeq++
 	var impact comboImpact
 	for i, f := range participants {
+		// BATTLE_Combo returns before a strike once the defender or the
+		// striking member is down. No further entries are written and the
+		// summed damage, applied only on the last listed member, is lost.
+		if defender.HP <= 0 || !f.Alive() {
+			break
+		}
+		// attackOnce is called directly: a combo has no counter phase.
 		e, _ := b.attackOnce(f, defender, attackOpts{name: "合击", combined: &impact}, false)
 		if i == len(participants)-1 && (e.Result != Trapped || impact.player > 0) {
 			impact.apply(f, defender, &e)

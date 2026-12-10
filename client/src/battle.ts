@@ -17,6 +17,9 @@ import { sfx, setSfx } from "./audio.ts";
 import type { BattleEvent, BattleFighter, InvItem, PetInfo, S2CBattleEnd, S2CBattleJoin, S2CBattleStart, S2CBattleTurn, S2CInventory, S2CPets } from "./proto.gen.ts";
 import { fillDefaults } from "./proto.gen.ts";
 import { battleItems } from "./items.ts";
+import { jointRunner, jointTotals, type JointActor } from "./joint.ts";
+
+const NOT_SUMMED_RESULTS = new Set(["reflect", "trap", "absorb", "vanish"]);
 import { album } from "./album.ts";
 import type { AiSettings } from "./ai.ts";
 import { smartChoose, type AiMemory, type SmartFighter } from "./aismart.ts";
@@ -830,47 +833,84 @@ export class BattleScreen {
     return steps;
   }
 
-  /** 合击：参加的人并排一起走到目标面前，按出手顺序各打一下（伤害在最后一下结算），再一起走回原位 */
+  /**
+   * 合击（原版 ATT_SYNCHRONOUS）：全组同时走到目标面前，等最后一人到了才由第一人出手；
+   * 每一下的命中帧放出下一人，出手互相重叠；每人打完自己就走回去。
+   * 非最后一下只定住目标，最后一下带合计伤害，才有击退、倒下或击飞。
+   */
   private jointSteps(group: BattleEvent[]): Step[] {
     const t = this.fighters.get(group[0].target);
+    if (!t) return [];
+    const last = group[group.length - 1];
     const members = group.flatMap((e) => {
       const a = this.fighters.get(e.actor);
       return a && !a.gone ? [{ e, a }] : [];
     });
-    if (!t || members.length === 0) return [];
-    const n = members.length;
-    const spot = (a: Fighter, k: number): [number, number] => {
-      const dx = a.homeX - t.homeX, dy = a.homeY - t.homeY, len = Math.hypot(dx, dy) || 1;
-      const ux = dx / len, uy = dy / len, side = (k - (n - 1) / 2) * 40;
-      return [t.homeX + ux * 64 - uy * side, t.homeY + uy * 64 + ux * side];
-    };
-    const together = (list: Step[]): Step => {
-      const done = list.map(() => false);
-      return (now) => {
-        list.forEach((s, k) => { if (!done[k]) done[k] = s(now); });
-        return done.every(Boolean);
-      };
-    };
+    const { sum, petSum, final } = jointTotals(group, members.map(() => true));
+    // 合计这一下：目标的 HP、倒下、击飞、落马看整组最后一条事件（服务端在最后一人身上一次结算）
+    const total = (e: BattleEvent): BattleEvent => ({ ...e, result: e.result === "critical" ? "critical" : "normal",
+      damage: sum, petDamage: petSum, hp: last.hp, status: last.status, rideHp: last.rideHp,
+      dead: last.dead, fly: last.fly, fall: last.fall, guarded: false });
     const steps: Step[] = [this.waitStep(1, (now) => this.showSkill(group[0].skill, now))];
-    steps.push(together(members.map(({ a }, k) => this.walkStep(a, () => spot(a, k)))));
-    members.forEach(({ e, a }, k) => {
-      // attackSteps 是 [提示, 走过去, 出手…, 走回去, 转身]；这里只取出手
-      const one = this.attackSteps(a, [{ ...e, combo: k < n - 1 }]);
-      steps.push(...one.slice(2, -2));
-    });
-    // 被反射或陷阱打倒的人自己被击退、走回、倒下（motion），不能用走路盖掉
-    const back = (a: Fighter): Step => {
-      let walk: Step | null = null;
-      return (now) => {
-        if (!walk) {
-          if (a.dead || a.dying || a.motion) return true;
-          walk = this.walkStep(a, () => [a.homeX, a.homeY]);
-        }
-        return walk(now);
-      };
+    if (members.length === 0) {
+      // 参加者都不在画面上：仍要显示合计伤害并结算目标
+      steps.push(this.waitStep(1, (now) => {
+        t.hp = last.hp; t.status = last.status; t.rideHp = last.rideHp;
+        if (sum > 0) { this.popup(t, now, { text: String(sum), color: FONT.RED }); t.play(ANIM.DAMAGE, now); }
+        if (last.fly || last.dead) { t.dead = true; t.status = 0; this.die(t, now); }
+      }));
+      return steps;
+    }
+    const front = (a: Fighter): [number, number] => {
+      const dx = a.homeX - t.homeX, dy = a.homeY - t.homeY, len = Math.hypot(dx, dy) || 1;
+      return [t.homeX + dx / len * 64, t.homeY + dy / len * 64];
     };
-    steps.push(together(members.map(({ a }) => back(a))));
-    steps.push(this.waitStep(1, () => { for (const { a } of members) if (!a.dead && !a.motion) a.dir = a.homeDir(); }));
+    const actors: JointActor[] = members.map(({ e, a }) => {
+      const walk = this.walkStep(a, () => front(a));
+      let at = 0, hit = false, home: Step | null = null;
+      return {
+        walk,
+        swing: (now, impact) => {
+          if (at === 0) {
+            at = now;
+            a.dir = dirToward(t.x - a.x, t.y - a.y);
+            a.play(ANIM.ATTACK, now, false, (part, n) => { if (part === n && !hit) { hit = true; impact(this.vnow); } });
+          }
+          if (!hit && now - at > 2500) { hit = true; impact(now); } // 动画数据没到时也不能卡住
+          return hit && (a.idle(this.host.assets, now) || now - at > 4000);
+        },
+        // 被反射或陷阱打倒的人自己倒下（motion），不走回去
+        back: (now) => {
+          if (!home) {
+            if (a.dead || a.dying || a.motion) return true;
+            home = this.walkStep(a, () => [a.homeX, a.homeY]);
+          }
+          if (!home(now)) return false;
+          a.dir = a.homeDir();
+          return true;
+        },
+      };
+    });
+    steps.push(jointRunner(actors, (k, now) => {
+      const { e, a } = members[k];
+      const se = damageSe(a.hitMarker);
+      if (e.damage > 0 || e.result === "vanish" || e.result === "absorb") a.freeze(now, (e.result === "critical" ? 32 : 8) * FRAME);
+      const redirected = NOT_SUMMED_RESULTS.has(e.result);
+      if (k === final) {
+        if (redirected) this.applyHit(e, t, a, now, se);
+        if (!redirected || sum > 0) this.applyHit(total(redirected ? { ...e, actorHp: a.hp } : e), t, a, now, se);
+        else { t.hp = last.hp; t.status = last.status; }
+        return;
+      }
+      if (redirected) { this.applyHit({ ...e, hp: t.hp, status: t.status, rideHp: t.rideHp }, t, a, now, se); return; }
+      // 非最后一下：只有数字、火花与 HIT_STOP，不扣血、不击退
+      const crit = e.result === "critical";
+      sfx(se, t.x);
+      this.hitMark(t, now, false, crit);
+      this.popup(t, now, { text: String(e.damage), color: crit ? FONT.YELLOW : FONT.RED });
+      t.play(ANIM.DAMAGE, now);
+      t.shakeUntil = now + (crit ? 32 : 8) * FRAME;
+    }));
     return steps;
   }
 
