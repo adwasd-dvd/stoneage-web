@@ -368,6 +368,7 @@ func (w *World) startAssistTask(e *entity, command proto.AssistTaskControl) (*pl
 	}
 	e.assist.stopStationary()
 	e.assistTask = task
+	w.dropResidentDecisionQuestion(e)
 	task.sendStatus(e, "running", "读取角色的任务进度", true)
 	return task, task.result()
 }

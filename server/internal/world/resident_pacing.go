@@ -271,6 +271,8 @@ type ResidentWorldStatus struct {
 
 	// WaitEscalations counts wait-cap escalations for the dashboard (#523).
 	WaitEscalations ResidentWaitEscalations `json:"wait_escalations"`
+	// Decisions counts training decision points (#523, #530 phase 5).
+	Decisions ResidentDecisionStats `json:"decisions"`
 	// PetFusion counts residents' fusion events, aggregate only (#584).
 	PetFusion ResidentFusionMetrics `json:"pet_fusion"`
 
@@ -395,6 +397,7 @@ func (w *World) ResidentStatus(hostLimit int) (status ResidentWorldStatus) {
 			status.EliminationRounds = slices.Clone(rounds[max(0, len(rounds)-4):])
 		}
 		status.WaitEscalations.ByReason = maps.Clone(w.aiActors.waitEscalations.ByReason)
+		status.Decisions = w.aiActors.decisions.clone()
 		wall := time.Now()
 		if elapsed := wall.Sub(p.sampleAt).Seconds(); p.sampleMode == mode && elapsed > 0 {
 			status.ActionsPerSecond = float64(p.actions-p.sampleActions) / elapsed
