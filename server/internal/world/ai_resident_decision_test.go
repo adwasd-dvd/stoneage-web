@@ -1620,12 +1620,13 @@ func TestResidentDecisionRetryProbeBreaksOnEveryTakeover(t *testing.T) {
 			{"practice", func() { r.abuPracticeTarget = 1 }},
 			{"route to another target", func() { r.nativeRouteID = "giiru-danna-training" }},
 			{"another target", func() { r.training.replacement = aiWaypoint{x: 424, y: 147} }},
-			{"left the retry trip", func() { r.training.replacementFloor = 0 }},
+			{"left the target area", func() { r.training.replacementFloor = 0; w.placeOnFloor(e, 300, 424, 147, e.dir) }},
 			{"probe window over", func() { *now = now.Add(residentDangerRetryProbe) }},
 		}
 		for _, c := range takeovers {
 			*r = base
 			e.party, e.aiActor.meeting = nil, nil
+			w.placeOnFloor(e, 300, 527, 148, e.dir)
 			r.downGuard = residentDownGuard{}
 			r.downGuard.startRetry(r, east.Index, 300, *now)
 			r.decision.active = &residentDecisionActive{kind: residentOptionRetrySpot, at: *now}
@@ -1647,5 +1648,101 @@ func TestResidentDecisionRetryProbeBreaksOnEveryTakeover(t *testing.T) {
 			}
 		}
 		e.party = nil
+		// A retry that never sets off ends after the start allowance.
+		*r = base
+		w.placeOnFloor(e, 300, 424, 147, e.dir) // outside the target area
+		r.training.replacementFloor, r.nativeRouteID = 0, ""
+		r.downGuard = residentDownGuard{}
+		r.downGuard.startRetry(r, east.Index, 300, *now)
+		r.decision.active = &residentDecisionActive{kind: residentOptionRetrySpot, at: *now}
+		if got := w.residentRetryProbeBreak(e); got != "" {
+			t.Fatalf("a retry waiting to set off should be valid: %s", got)
+		}
+		*now = now.Add(residentRetryProbeStart)
+		if got := w.residentRetryProbeBreak(e); got != "trip did not start" {
+			t.Fatalf("got %q", got)
+		}
+	})
+}
+
+// Codex on db04071b0: the token must survive the normal transitions of a
+// retry trip. A cross-map retry chooses its native route on a later step,
+// and arriving in the target area zeroes the walk target.
+func TestResidentDecisionRetryProbeSurvivesTheTrip(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := decisionResident(t, w, "")
+		r := e.aiActor.resident
+		east, west := w.residentEncounterArea(312), w.residentEncounterArea(470)
+		if east == nil || west == nil || east.Floor != 300 {
+			t.Skip("no Jiru fields")
+		}
+
+		// 1. Cross-map: the retry executes away from the target, the native
+		// route starts a few steps later, and a down on the route blocks.
+		if route := residentNativeRouteByID("giiru-danna-training"); route != nil && e.floor != route.Destination.Floor {
+			r.downGuard = residentDownGuard{}
+			r.nativeRouteID, r.training.replacementFloor = "", 0
+			r.downGuard.startRetry(r, route.Destination.Encounter, route.Destination.Floor, *now) // as runResidentDangerRetry does
+			r.decision.active = &residentDecisionActive{kind: residentOptionRetrySpot, id: residentOptionRetrySpot, at: *now}
+			for range 3 { // steps before the route is chosen
+				*now = now.Add(time.Minute)
+				if !w.checkResidentRetryProbe(e) {
+					t.Fatalf("the token must wait for the route: %s", w.residentRetryProbeBreak(e))
+				}
+			}
+			w.startResidentNativeRoute(e, route, 0)
+			*now = now.Add(time.Minute)
+			if !w.checkResidentRetryProbe(e) {
+				t.Fatalf("the token should hold on the route: %s", w.residentRetryProbeBreak(e))
+			}
+			w.noteResidentCharacterDown(e, nil) // a loss on the way has no practice area
+			if !w.residentDownBlocked(e, route.Destination.Encounter) {
+				t.Fatal("a down on the retry route should block the retried area")
+			}
+		}
+
+		// 2. Local: the real retry executor walks to the west field from the
+		// replay tile, the resident arrives, normal training zeroes the walk
+		// target, and a first down there blocks.
+		r.downGuard, r.nativeRouteID = residentDownGuard{}, ""
+		w.placeOnFloor(e, 300, 527, 148, e.dir)
+		monster := w.residentAreaMonsterLevel(e, west)
+		if monster <= 0 {
+			t.Skip("no monsters in the west field")
+		}
+		e.char.Level, e.char.HP, e.char.Charm = monster+3, -1, 100
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.VariableAI = e.char.Level, 10000
+		pet.HP = w.petMaxHP(pet)
+		loadout := w.residentTrainingLoadout(e)
+		r.training.known = map[int]residentTrainingSample{west.Index: {UnsafeLoadout: &loadout,
+			UnsafeUntil: now.Add(-3 * time.Hour), UnsafeLevel: e.char.Level, UnsafeParty: 1}}
+		retry, ok := w.residentDangerRetryAt(e, west)
+		if !ok || !retry.local {
+			t.Skip("the west field is not a local retry here")
+		}
+		if !w.runResidentDangerRetry(e, retry, *now) {
+			t.Fatal("the retry should run")
+		}
+		r.decision.active = &residentDecisionActive{kind: residentOptionRetrySpot, id: residentOptionRetrySpot, at: *now}
+		*now = now.Add(time.Minute)
+		if !w.checkResidentRetryProbe(e) {
+			t.Fatalf("the token should hold on the walk: %s", w.residentRetryProbeBreak(e))
+		}
+		anchor := r.training.replacement
+		w.placeOnFloor(e, 300, anchor.x, anchor.y, e.dir) // arrived
+		w.grindAIResident(e, anchor)
+		if r.training.replacementFloor != 0 {
+			t.Skip("the trainer did not settle in the west field")
+		}
+		*now = now.Add(time.Minute)
+		if !w.checkResidentRetryProbe(e) {
+			t.Fatalf("the token should hold while training in the target area: %s", w.residentRetryProbeBreak(e))
+		}
+		w.noteResidentCharacterDown(e, west)
+		if !w.residentDownBlocked(e, west.Index) {
+			t.Fatal("a first down while training in the retried area should block it")
+		}
 	})
 }

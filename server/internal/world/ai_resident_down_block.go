@@ -39,12 +39,23 @@ const (
 // checks it again. Only a down while the token is valid is a probe down.
 const residentDangerRetryProbe = 30 * time.Minute
 
+// residentRetryProbeStart is how long a retry may take to set off: a
+// cross-map retry chooses its native route on a later step.
+const residentRetryProbeStart = 5 * time.Minute
+
 type residentRetryProbe struct {
 	area, floor    int
 	started, until time.Time // started is the decision's start: its identity
 	// clinic is the resident's clinic flag when the retry started: only a
 	// clinic visit after that ends the probe.
 	clinic bool
+	// staleFloor and stale are the training target left from before the
+	// retry; it is no sign of another target while unchanged.
+	staleFloor int
+	stale      aiWaypoint
+	// set off once the route or walk to the target began; arrived once the
+	// resident stood in the target area.
+	setOff, arrived bool
 }
 
 type residentDownGuard struct {
@@ -54,7 +65,8 @@ type residentDownGuard struct {
 }
 
 func (g *residentDownGuard) startRetry(r *aiResident, area, floor int, now time.Time) {
-	g.probe = &residentRetryProbe{area: area, floor: floor, started: now, until: now.Add(residentDangerRetryProbe), clinic: r.clinicVisited}
+	g.probe = &residentRetryProbe{area: area, floor: floor, started: now, until: now.Add(residentDangerRetryProbe),
+		clinic: r.clinicVisited, staleFloor: r.training.replacementFloor, stale: r.training.replacement}
 }
 
 // residentRetryProbeBreak names what ended the retry trip, or "" while the
@@ -100,19 +112,51 @@ func (w *World) residentRetryProbeBreak(e *entity) string {
 	case t.fordePractice != nil || r.fordeGather != nil || t.abuTrial != nil || r.abuPracticeTarget != 0:
 		return "practice"
 	}
-	// The trip itself: a native route to the target, or a walk to a spot in
-	// it on its map.
+	// The trip itself, independent of the transient route and target
+	// fields: setting off (the route is chosen on a later step), on a
+	// native route to the target or a walk to a spot in it, or training
+	// inside the target area (arrival zeroes the walk target).
 	if route := residentNativeRouteByID(r.nativeRouteID); route != nil {
 		if route.Destination.Encounter != probe.area {
 			return "route to another target"
 		}
+		probe.setOff = true
 		return ""
 	}
-	if t.replacementFloor != probe.floor || e.floor != probe.floor || w.game.Battle == nil {
+	bd := w.game.Battle
+	if bd == nil {
 		return "left the retry trip"
 	}
-	if target := w.game.Battle.AreaAt(probe.floor, t.replacement.x, t.replacement.y); target == nil || target.Index != probe.area {
-		return "another target"
+	here := bd.AreaAt(e.floor, e.x, e.y)
+	inArea := here != nil && here.Index == probe.area
+	if inArea {
+		probe.setOff, probe.arrived = true, true
+	}
+	if t.replacementFloor != 0 && (t.replacementFloor != probe.staleFloor || t.replacement != probe.stale) {
+		if target := bd.AreaAt(t.replacementFloor, t.replacement.x, t.replacement.y); target == nil || target.Index != probe.area {
+			return "another target"
+		}
+		probe.setOff = true
+		return ""
+	}
+	if inArea {
+		return ""
+	}
+	if t.assigned && t.floor == probe.floor {
+		if target := bd.AreaAt(t.floor, t.anchor.x, t.anchor.y); target != nil && target.Index == probe.area {
+			probe.setOff = true
+			return ""
+		}
+	}
+	switch {
+	case probe.arrived:
+		return "left the target area"
+	case probe.setOff && e.floor == probe.floor:
+		return "" // the last leg after the route, on the target's map
+	case probe.setOff:
+		return "left the retry trip"
+	case !w.now().Before(probe.started.Add(residentRetryProbeStart)):
+		return "trip did not start"
 	}
 	return ""
 }
