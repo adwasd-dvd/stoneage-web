@@ -21,6 +21,8 @@ type aiResident struct {
 	bbsCandidates                map[residentBBSCandidateKey]residentBBSCandidate // spots chosen from forum posts
 	stall                        residentStall
 	waitCap                      residentWaitCap
+	decision                     residentDecisionPoint
+	downGuard                    residentDownGuard
 	assistTravel                 residentAssistTravel
 	assistWorkflow               residentAssistWorkflow
 	doorOffset, trainingSteps    int
@@ -271,6 +273,8 @@ func (w *World) startAIResident(p *aiActorProfile) {
 func (w *World) stepAIResident(e *entity) {
 	p, r := e.aiActor, e.aiActor.resident
 	r.activity = ""
+	// The retry probe is checked before any controller can take over.
+	w.checkResidentRetryProbe(e)
 	if w.stepResidentSharedAssist(e) || e.assistTask != nil {
 		return
 	}

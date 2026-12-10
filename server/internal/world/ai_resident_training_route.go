@@ -385,7 +385,8 @@ func (w *World) residentTrainingSpotAllowed(e *entity, area *data.EncountArea) b
 		return false
 	}
 	sample := e.aiActor.resident.training.known[area.Index]
-	if w.residentRecentTrainingDanger(e, sample) || w.residentSharedTrainingDanger(e, area.Index) ||
+	if w.residentDownBlocked(e, area.Index) ||
+		w.residentRecentTrainingDanger(e, sample) || w.residentSharedTrainingDanger(e, area.Index) ||
 		sample.Avoid && sample.Team == (e.party != nil) &&
 			abs(sample.Level-e.char.Level) < 3 && w.now().Before(sample.Until) {
 		return false
@@ -561,8 +562,14 @@ func (w *World) seekResidentTraining(e *entity) bool {
 			continue
 		}
 		d.anchor = anchor
-		local := d.floor == e.floor &&
-			(d.anchor.x == e.x && d.anchor.y == e.y || len(w.searchAIResidentPath(e, e.x, e.y, d.anchor, 85)) != 0)
+		local := d.floor == e.floor && d.anchor.x == e.x && d.anchor.y == e.y
+		if d.floor == e.floor && !local {
+			path := w.searchAIResidentPath(e, e.x, e.y, d.anchor, 85)
+			if w.residentPathCrossesDownBlock(e, e.x, e.y, path) {
+				continue
+			}
+			local = len(path) != 0
+		}
 		if !local && d.script != nil && (!canTravel || preferred.script != d.script) {
 			continue
 		}
@@ -581,7 +588,7 @@ func (w *World) seekResidentTraining(e *entity) bool {
 			d := residentTrainingDestination{name: clue.name, level: clue.level, floor: e.floor, anchor: aiWaypoint{x: clue.x, y: clue.y}}
 			if e.char.Level >= d.level && w.aiWalkable(d.floor, d.anchor.x, d.anchor.y) &&
 				w.residentTrainingSpotAllowed(e, w.game.Battle.AreaAt(d.floor, d.anchor.x, d.anchor.y)) &&
-				len(w.searchAIResidentPath(e, e.x, e.y, d.anchor, 85)) != 0 {
+				w.residentPathReaches(e, d.anchor, 85) {
 				nearby = d
 			}
 		}
@@ -872,7 +879,7 @@ func (w *World) residentNearbyTrainingAnchorWithin(e *entity, maxSteps int) (aiW
 					if actual == nil || actual.Index != area.Index {
 						continue
 					}
-					if d == 0 || len(w.searchAIResidentPath(e, e.x, e.y, at, maxSteps)) > 0 {
+					if w.residentPathReaches(e, at, maxSteps) {
 						best, distance = at, d
 					}
 				}
@@ -923,7 +930,7 @@ func (w *World) residentWiderTrainingAnchor(e *entity, maxSteps int) (aiWaypoint
 			}
 			return false
 		})
-		if found {
+		if found && w.residentPathReaches(e, at, maxSteps) {
 			return at, true
 		}
 	}
