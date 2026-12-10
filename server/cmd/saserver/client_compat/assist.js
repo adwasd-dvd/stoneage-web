@@ -312,6 +312,8 @@ export class FieldAssist {
           const purchase = chosen.ticket && chosen.goldBudget > 0 && !heroCampaign;
           const confirmGold = chosen.goldBudget > 0 && (confirmCraft || confirm(purchase
             ? `同意最多花 ${chosen.goldBudget} 石币购买并使用一件「${chosen.ticket}」？已有可用道具时直接使用。`
+            : chosen.id === "native-village-clinic" || chosen.id === "native-charm-recovery"
+              ? `这个脚本会按原生报价向${chosen.id === "native-village-clinic" ? "护士支付诊费" : "美容师支付美容费"}，合计最多 ${chosen.goldBudget} 石币。允许自动支付？`
             : chosen.id === "quest:hero-water-stone"
               ? `训练迪欧可能需要向美容师支付最多 ${chosen.goldBudget} 石币提高魅力。允许自动支付？\n取消后仍可运行，遇到需要美容的步骤会暂停。`
               : `这条路线可能需要购买通行道具或支付通行费，合计最多 ${chosen.goldBudget} 石币。允许自动支付？\n取消后仍可运行，遇到需要付费的步骤会暂停。`));

@@ -115,6 +115,12 @@ type ContractProduces struct {
 	Items  []ContractItem `json:"items,omitempty"`
 	Events []int          `json:"events,omitempty"`
 	XP     bool           `json:"xp,omitempty"` // a training loop: experience is measured, not declared
+	// Recovery a care program yields: the character's HP and MP, the
+	// pets' HP (HPPercent) and charm (Charm, the points one visit adds),
+	// which raises every pet's loyalty through the native formula.
+	CharHPPercent int          `json:"charHpPercent,omitempty"`
+	Pet           *ContractPet `json:"pet,omitempty"`
+	Charm         int          `json:"charm,omitempty"`
 	// Goal is a goal segment's condition in words (goal.go).
 	Goal string `json:"goal,omitempty"`
 }
@@ -238,6 +244,11 @@ func CombineContracts(parts []*ScriptContract) *ScriptContract {
 			}
 		}
 		c.Produces.XP = c.Produces.XP || p.Produces.XP
+		c.Produces.CharHPPercent = max(c.Produces.CharHPPercent, p.Produces.CharHPPercent)
+		c.Produces.Charm += p.Produces.Charm
+		if p.Produces.Pet != nil {
+			c.Produces.Pet = p.Produces.Pet
+		}
 		if p.Produces.Goal != "" {
 			c.Produces.Goal = p.Produces.Goal
 		}
