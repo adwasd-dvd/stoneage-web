@@ -1038,3 +1038,85 @@ func TestResidentDecisionRetriesAStaleDangerReportOnlyWhenReady(t *testing.T) {
 		}
 	})
 }
+
+// TestResidentDecisionStopsTheJiruDownLoop reproduces #315: a Lv.53 resident
+// fresh on Jiru Island goes down there, heals at the Danna clinic and goes
+// straight back. Three downs within two hours close the destination; the
+// clinic visit does not reopen it, the native route and spot choice refuse
+// it, and the decision point's diagnosis names it, until the cooldown ends.
+func TestResidentDecisionStopsTheJiruDownLoop(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := decisionResident(t, w, "")
+		r := e.aiActor.resident
+		route := residentNativeRouteByID("giiru-danna-training")
+		if route == nil || len(route.Steps) == 0 {
+			t.Skip("no Jiru route from Danna")
+		}
+		jiru := w.residentEncounterArea(route.Destination.Encounter)
+		if jiru == nil {
+			t.Skip("no Jiru encounter area")
+		}
+		e.char.Level = 53
+		hp, _ := w.maxHPMP(e)
+		heal := func() { // the Danna clinic: full health and a fresh defeat count
+			e.char.HP, r.defeats, r.clinicVisited, r.returning = hp, 0, true, false
+		}
+		down := func(onRoute bool) {
+			*now = now.Add(20 * time.Minute)
+			if onRoute { // a loss on the way has no practice area
+				r.nativeRouteID = route.ID
+				w.noteResidentCharacterDown(e, nil)
+			} else {
+				w.noteResidentCharacterDown(e, jiru)
+			}
+			heal()
+		}
+		down(true)
+		down(false)
+		if w.residentDownBlocked(e, jiru.Index) {
+			t.Fatal("two downs must not close the area yet")
+		}
+		down(false)
+		if !w.residentDownBlocked(e, jiru.Index) || w.aiActors.decisions.DownBlocks != 1 {
+			t.Fatalf("the third down within two hours should close Jiru: %+v", r.downGuard)
+		}
+		// Healed and rested, the resident still may not go back.
+		heal()
+		if w.residentTrainingSpotAllowed(e, jiru) {
+			t.Fatal("spot choice must refuse the closed area after the clinic")
+		}
+		w.placeOnFloor(e, route.Steps[0].Floor, e.x, e.y, e.dir)
+		var checks []residentStallAttempt
+		w.inspectResidentNativeTraining(e, &checks)
+		if !slices.ContainsFunc(checks, func(c residentStallAttempt) bool {
+			return c.Direction == route.Title && c.Result == residentDownBlockReason
+		}) {
+			t.Fatalf("the native route to the closed area must be refused: %+v", checks)
+		}
+		probe := w.residentDecisionProbe(e)
+		spot := w.residentCheckTrainingArea(e, probe, "吉鲁岛", 0, 0, jiru, nil)
+		if !slices.ContainsFunc(spot.Failures, func(f residentCheckFailure) bool { return f.Detail == residentDownBlockReason }) {
+			t.Fatalf("the diagnosis should name the repeated downs: %+v", spot.Failures)
+		}
+		if _, ok := w.residentDangerRetryAt(e, jiru); ok {
+			t.Fatal("the danger retry must not reopen a closed area")
+		}
+		if events := slices.ContainsFunc(e.aiActor.history, func(m aiActorMilestone) bool { return m.Kind == "连续倒下" }); !events && w.RecordAIHistory {
+			t.Fatal("the block should be recorded")
+		}
+		// The cooldown ends the block.
+		*now = now.Add(residentDownBlockCooldown)
+		if w.residentDownBlocked(e, jiru.Index) {
+			t.Fatal("the block should end after its cooldown")
+		}
+		// Downs spread wider than the window do not close it.
+		for range 3 {
+			*now = now.Add(residentDownBlockWindow)
+			w.noteResidentCharacterDown(e, jiru)
+		}
+		if w.residentDownBlocked(e, jiru.Index) {
+			t.Fatal("downs hours apart are not a loop")
+		}
+	})
+}

@@ -385,7 +385,8 @@ func (w *World) residentTrainingSpotAllowed(e *entity, area *data.EncountArea) b
 		return false
 	}
 	sample := e.aiActor.resident.training.known[area.Index]
-	if w.residentRecentTrainingDanger(e, sample) || w.residentSharedTrainingDanger(e, area.Index) ||
+	if w.residentDownBlocked(e, area.Index) ||
+		w.residentRecentTrainingDanger(e, sample) || w.residentSharedTrainingDanger(e, area.Index) ||
 		sample.Avoid && sample.Team == (e.party != nil) &&
 			abs(sample.Level-e.char.Level) < 3 && w.now().Before(sample.Until) {
 		return false

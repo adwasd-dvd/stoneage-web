@@ -394,6 +394,9 @@ func (w *World) residentCheckTrainingArea(e, probe *entity, name string, level, 
 	if event > 0 && !e.eventDone(event) {
 		fail(residentCheckReach, residentGapRoute, "未完成前置任务")
 	}
+	if w.residentDownBlocked(e, area.Index) {
+		fail(residentCheckDanger, residentGapChar, residentDownBlockReason)
+	}
 	switch {
 	case w.residentRecentTrainingDanger(e, sample):
 		gap := residentGapChar

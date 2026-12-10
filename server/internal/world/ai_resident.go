@@ -21,6 +21,7 @@ type aiResident struct {
 	stall                        residentStall
 	waitCap                      residentWaitCap
 	decision                     residentDecisionPoint
+	downGuard                    residentDownGuard
 	assistTravel                 residentAssistTravel
 	assistWorkflow               residentAssistWorkflow
 	doorOffset, trainingSteps    int

@@ -422,7 +422,7 @@ func (w *World) residentReadyForDangerRetry(e *entity) bool {
 func (w *World) residentDangerRetryAt(e *entity, area *data.EncountArea) (residentDangerRetry, bool) {
 	r, now := e.aiActor.resident, w.now()
 	sample, known := r.training.known[area.Index]
-	if !known || sample.UnsafeLoadout == nil || now.Sub(sample.UnsafeUntil) < residentDecisionDangerRetryAge ||
+	if !known || w.residentDownBlocked(e, area.Index) || sample.UnsafeLoadout == nil || now.Sub(sample.UnsafeUntil) < residentDecisionDangerRetryAge ||
 		!w.residentRecentTrainingDanger(e, sample) || w.residentSharedTrainingDanger(e, area.Index) {
 		return residentDangerRetry{}, false
 	}
@@ -569,26 +569,28 @@ type ResidentDecisionOutcomeStat struct {
 
 // ResidentDecisionStats is the aggregate marker for the dashboard. Counts only.
 type ResidentDecisionStats struct {
-	Decisions        uint64                                 `json:"decisions"`
-	Obvious          uint64                                 `json:"obvious"`
-	Rule             uint64                                 `json:"rule"`
-	Model            uint64                                 `json:"model"`
-	Fallback         uint64                                 `json:"fallback"`
-	ModelCalls       uint64                                 `json:"model_calls"`
-	ModelInvalid     uint64                                 `json:"model_invalid"`
-	ModelBudget      uint64                                 `json:"model_budget"`
-	ModelUnavailable uint64                                 `json:"model_unavailable"`
-	ModelTimeout     uint64                                 `json:"model_timeout"`
-	ModelMetered     uint64                                 `json:"model_metered"`
-	InputTokens      uint64                                 `json:"input_tokens"`
-	OutputTokens     uint64                                 `json:"output_tokens"`
-	Exhausted        uint64                                 `json:"exhausted"`
-	NotApplied       uint64                                 `json:"not_applied"`
-	PartialOutcomes  uint64                                 `json:"partial_outcomes"`
-	OutlierOutcomes  uint64                                 `json:"outlier_outcomes"`
-	ByKind           map[string]uint64                      `json:"by_kind,omitempty"`
-	Gaps             map[string]uint64                      `json:"gaps,omitempty"`
-	Outcomes         map[string]ResidentDecisionOutcomeStat `json:"outcomes,omitempty"`
+	Decisions        uint64 `json:"decisions"`
+	Obvious          uint64 `json:"obvious"`
+	Rule             uint64 `json:"rule"`
+	Model            uint64 `json:"model"`
+	Fallback         uint64 `json:"fallback"`
+	ModelCalls       uint64 `json:"model_calls"`
+	ModelInvalid     uint64 `json:"model_invalid"`
+	ModelBudget      uint64 `json:"model_budget"`
+	ModelUnavailable uint64 `json:"model_unavailable"`
+	ModelTimeout     uint64 `json:"model_timeout"`
+	ModelMetered     uint64 `json:"model_metered"`
+	InputTokens      uint64 `json:"input_tokens"`
+	OutputTokens     uint64 `json:"output_tokens"`
+	Exhausted        uint64 `json:"exhausted"`
+	NotApplied       uint64 `json:"not_applied"`
+	PartialOutcomes  uint64 `json:"partial_outcomes"`
+	OutlierOutcomes  uint64 `json:"outlier_outcomes"`
+	// DownBlocks counts areas closed to a resident by repeated downs.
+	DownBlocks uint64                                 `json:"down_blocks"`
+	ByKind     map[string]uint64                      `json:"by_kind,omitempty"`
+	Gaps       map[string]uint64                      `json:"gaps,omitempty"`
+	Outcomes   map[string]ResidentDecisionOutcomeStat `json:"outcomes,omitempty"`
 }
 
 func (s ResidentDecisionStats) clone() ResidentDecisionStats {
