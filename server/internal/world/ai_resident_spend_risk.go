@@ -108,8 +108,11 @@ type residentSpendRisk struct {
 	BottomCull bool `json:"bottomCullCoversYou"`
 	// CullPool counts the residents the next round ranks for last place;
 	// AbovePoolLast is the gap to the lowest of them, when you are one.
-	CullPool      int     `json:"lastPlaceCandidates"`
-	LastPlaceCull bool    `json:"lastPlaceCullNextRound"`
+	CullPool      int  `json:"lastPlaceCandidates"`
+	LastPlaceCull bool `json:"lastPlaceCullNextRound"`
+	// CullWarmup: the next round is within the first day of score v2, when
+	// no last-place cull runs whatever the pool size.
+	CullWarmup    bool    `json:"lastPlaceCullWarmup,omitempty"`
 	AbovePoolLast float64 `json:"pointsAboveLastCandidate,omitempty"`
 	residentScoreTrend
 	Life     int    `json:"life"` // 1 is the first life
@@ -181,6 +184,7 @@ func (w *World) residentSpendRisk(e *entity) residentSpendRisk {
 			}
 		}
 		risk.CullPool = pool
+		risk.CullWarmup = waiting
 		risk.LastPlaceCull = !waiting && pool >= residentEliminationMinPool
 		if residentBottomCullCandidate(p, next) {
 			risk.BottomCull = !waiting && pool >= residentEliminationMinPool
@@ -404,7 +408,11 @@ func residentSpendPrompt(risk residentSpendRisk) string {
 	case risk.CullOn && risk.LastPlaceCull:
 		cull = "每天 4 轮定时淘汰：净分为负满 2 小时的居民结束本生涯，投胎成新角色；下一轮还会淘汰末位候选中分数最低的 1 名居民。不花分而继续卡住，每小时会被扣卡住分，可能掉到末位被淘汰。"
 	case risk.CullOn:
-		cull = "每天 4 轮定时淘汰：净分为负满 2 小时的居民结束本生涯，投胎成新角色；下一轮末位候选不到 8 人，不做末位淘汰。不花分而继续卡住，每小时会被扣卡住分，可能变成负分。"
+		why := "下一轮末位候选不到 8 人"
+		if risk.CullWarmup {
+			why = "新计分规则启用还不满一天"
+		}
+		cull = "每天 4 轮定时淘汰：净分为负满 2 小时的居民结束本生涯，投胎成新角色；" + why + "，下一轮不做末位淘汰。不花分而继续卡住，每小时会被扣卡住分，可能变成负分。"
 	}
 	return "你是石器村庄的居民，正在考虑用行为分在服务器柜台兑换宠物、宠物盒或道具。" + cull +
 		"两边都有风险：花分会马上降低净分和排名；不花分而继续卡住也会掉分。risk 是你的处境：排名、比末位高多少分、离下一轮淘汰还有几分钟、下一轮是否做末位淘汰以及是否算上你、最近 24 小时的得分和卡住扣分、其他扣分，以及你是第几世、下一世投胎能挑的礼物宠物。trigger 是这次考虑的原因，budget 是允许花的上限，candidates 是现在能换、而且你会用的条目，use 说明道具怎么用。权衡：换来的东西能不能让你重新加分、离开末位；花掉之后离末位还有多远，会不会变成负分。下一世礼物更好时，可以多冒一点险。输出 JSON 对象：choice 为候选的 id，或 \"none\" 表示这次不换；不换时 noneReason 取 rank_risk（怕掉排名或变负分）、not_needed（现在不缺）、save（留分以后用）、no_fit（候选都不合适）、other 之一；reason 用一句简短中文说明。"
