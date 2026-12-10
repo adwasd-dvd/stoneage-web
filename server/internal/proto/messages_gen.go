@@ -802,6 +802,11 @@ type AssistPartyRecruitStatus struct {
 	Joined        int    `json:"joined,omitempty"`
 	Detail        string `json:"detail,omitempty"`
 	AidResidentID int    `json:"aidResidentId,omitempty"`
+	Tier          int    `json:"tier,omitempty"`
+	LevelMin      int    `json:"levelMin,omitempty"`
+	LevelMax      int    `json:"levelMax,omitempty"`
+	Woken         int    `json:"woken,omitempty"`
+	Sparring      int    `json:"sparring,omitempty"`
 }
 
 func (*AssistPartyRecruitStatus) MsgType() string { return "AssistPartyRecruitStatus" }

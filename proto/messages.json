@@ -119,7 +119,7 @@
     "AssistTaskStatus": [["id", "string"], ["title", "string"], ["state", "string"], ["detail", "string"], ["ticket", "string"], ["pauseKind", "string"], ["resume", "string"]],
     "AssistHuntState": [["reason", "string"]],
     "AssistEncounterRecovery": [["paused", "bool"], ["reason", "string"]],
-    "AssistPartyRecruitStatus": [["state", "string"], ["purpose", "string"], ["requested", "int"], ["coming", "int"], ["joined", "int"], ["detail", "string"], ["aidResidentId", "int"]],
+    "AssistPartyRecruitStatus": [["state", "string"], ["purpose", "string"], ["requested", "int"], ["coming", "int"], ["joined", "int"], ["detail", "string"], ["aidResidentId", "int"], ["tier", "int"], ["levelMin", "int"], ["levelMax", "int"], ["woken", "int"], ["sparring", "int"]],
     "Flags": [["flags", "int"]],
     "GmMenu": [["items", "GmItem[]"]],
     "GmList": [["kind", "string"], ["entries", "GmEntry[]"]],
