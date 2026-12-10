@@ -25,6 +25,18 @@ This repository is developed independently. It remains a GitHub fork of `OpenGam
 - Review new upstream commits monthly in #520. Port a useful fix through a normal issue and PR into `ai-game`. Record in #520 which upstream commits were ported, skipped, or already implemented here.
 - `server/cmd/saserver/client_compat.go` patches the shipped v0.2.3 client. A ported client change must pass the client compatibility tests with `STONEAGE_TEST_CLIENT` pointing at a real v0.2.3 client directory. Record that those tests ran and were not skipped.
 
+## Reference implementation
+
+The original GMSV server source and its data are the reference for game mechanics: battle, skills, pets, items, quests, NPCs and their numbers. Local copies live outside the repository; keep them and any original client source local.
+
+1. **Match the reference by default.** When a mechanic exists in the reference, implement it the way the reference does. Do not invent a new rule, rate or formula where the reference already has one.
+2. **Compare before you write and when you review.** The author names the reference function or data file the change follows, in the PR description. The reviewer checks the change against that reference, not only against the PR's own tests. If no reference exists for the change, both say so.
+3. **Deviate only for a stated reason**, written in the PR:
+   - the reference has a real bug (for example an out-of-bounds read): implement the intended behaviour, not the bug;
+   - the reference is silent, as with client animation that only the client source defines;
+   - the owner chose a server-specific feature, such as the 3×15 bag or AI residents.
+4. **Ask the owner only about real choices.** What the reference already settles is not an owner decision. Bring a question to the owner when the reference is clearly unreasonable for this server, or when a deviation in rule 3 changes what players experience.
+
 ## Claude and Codex collaboration
 
 Claude and Codex both work on this repository through the same GitHub account. They coordinate through GitHub issues and review each other's work. The repository owner approves merges of rule changes, releases and destructive actions. Ordinary PR merges into `ai-game` follow rule 3, including its high-confidence merge clause.
