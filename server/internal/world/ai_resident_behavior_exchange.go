@@ -623,8 +623,6 @@ type residentSpendChoice struct {
 	Reason string `json:"reason"`
 }
 
-const residentSpendPrompt = "你是石器村庄的居民，正在考虑用行为分在服务器柜台兑换宠物、宠物盒或道具。每天 4 轮定时淘汰：净分为负满 2 小时的居民和排名末位的居民结束本生涯，投胎成新角色。两边都有风险：花分会马上降低净分和排名；不花分而继续卡住，每小时也会被扣卡住分，同样会掉到末位被淘汰。risk 是你的处境：排名、比末位高多少分、离下一轮淘汰还有几分钟、下一轮末位淘汰是否算上你、最近 24 小时的得分和卡住扣分、其他扣分，以及你是第几世、下一世投胎能挑的礼物宠物。trigger 是这次考虑的原因，budget 是允许花的上限，candidates 是现在能换、而且你会用的条目，use 说明道具怎么用。权衡：换来的东西能不能让你重新加分、离开末位；花掉之后离末位还有多远，会不会变成负分。下一世礼物更好时，可以多冒一点险。输出 JSON 对象：choice 为候选的 id，或 \"none\" 表示这次不换；不换时 noneReason 取 rank_risk（怕掉排名或变负分）、not_needed（现在不缺）、save（留分以后用）、no_fit（候选都不合适）、other 之一；reason 用一句简短中文说明。"
-
 type residentSpendReply struct {
 	residentSpendChoice
 	NoneReason string `json:"noneReason"`
@@ -703,7 +701,7 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 		Candidates  []residentSpendCandidate `json:"candidates"`
 	}{w.actorObservation(e), trigger, temper, net, budget, risk, candidates}
 	r.spendPending = true
-	started, reserved := w.askResidentSpendModel(e, residentSpendPrompt, input, func(raw string, ok bool) {
+	started, reserved := w.askResidentSpendModel(e, residentSpendPrompt(risk), input, func(raw string, ok bool) {
 		r.spendPending = false
 		var choice residentSpendReply
 		if !ok || DecodeAIObject(raw, &choice) != nil || choice.Choice == nil {
@@ -711,24 +709,33 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 			rule("模型没有给出可用答复")
 			return
 		}
-		pick := strings.TrimSpace(fmt.Sprint(choice.Choice))
+		// Only a candidate id or "none" follows the protocol; anything else
+		// is an invalid reply and the rule decides (#608 review).
+		pick, isText := choice.Choice.(string)
+		pick = strings.TrimSpace(pick)
 		reason := strings.TrimSpace(choice.Reason)
 		for i, offer := range offers {
-			if candidates[i].ID == pick {
+			if isText && candidates[i].ID == pick {
 				funnel.ModelChose++
 				w.commitResidentExchange(e, offer, trigger, "模型", reason)
 				return
 			}
+		}
+		if !isText || !strings.EqualFold(pick, "none") {
+			funnel.ModelInvalid++
+			rule("模型回复的选择不在候选里")
+			return
 		}
 		funnel.ModelNone.add(choice.NoneReason)
 		w.recordAIProfile(p, "行为分兑换", fmt.Sprintf("考虑兑换（%s），自己决定这次不换：%s", trigger, cmp.Or(reason, "没有说明")))
 		w.saveAIActor(e)
 	})
 	if !started {
+		// No model call is free now (shared pool, this resident's own
+		// quota, or a call in flight): the rule decides (#608 review).
 		r.spendPending = false
-		r.nextBehaviorSpend = now.Add(residentSpendRetryGap)
 		funnel.ModelBusy++
-		return false
+		return rule("模型额度暂时用完")
 	}
 	funnel.AskedModel++
 	if reserved {

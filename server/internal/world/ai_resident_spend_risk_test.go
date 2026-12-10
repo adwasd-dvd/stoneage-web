@@ -160,8 +160,8 @@ func TestResidentSpendBudgetLoosensOneStepUnderRankRisk(t *testing.T) {
 }
 
 func TestResidentSpendPromptCarriesBothRisksWithoutNames(t *testing.T) {
-	if !strings.Contains(residentSpendPrompt, "卡住") || !strings.Contains(residentSpendPrompt, "noneReason") ||
-		!strings.Contains(residentSpendPrompt, "下一世") {
+	if prompt := residentSpendPrompt(residentSpendRisk{}); !strings.Contains(prompt, "卡住") || !strings.Contains(prompt, "noneReason") ||
+		!strings.Contains(prompt, "下一世") {
 		t.Fatal("the prompt must weigh staying stuck, the next life and a fixed none code")
 	}
 	w, profiles, _ := spendRiskFixture(t, 8)
@@ -231,8 +231,8 @@ type spendModel struct {
 	seen  chan string
 }
 
-func (m spendModel) Reply(_ context.Context, _, input string) (string, error) {
-	m.seen <- input
+func (m spendModel) Reply(_ context.Context, instructions, input string) (string, error) {
+	m.seen <- instructions + "\n" + input
 	return m.reply, nil
 }
 
@@ -244,6 +244,13 @@ func TestResidentSpendModelNoneIsCountedByFixedReason(t *testing.T) {
 		{`{"choice":"none","noneReason":"save","reason":"留着"}`, func(f ResidentSpendFunnel) bool { return f.ModelNone.Save == 1 }},
 		{`{"choice":"none","noneReason":"随便写的","reason":"x"}`, func(f ResidentSpendFunnel) bool { return f.ModelNone.Other == 1 }},
 		{`not json`, func(f ResidentSpendFunnel) bool { return f.ModelInvalid == 1 && f.Fallback == 1 && f.Exchanged == 1 }},
+		{`{"choice":"pet:999999","noneReason":"rank_risk"}`, func(f ResidentSpendFunnel) bool {
+			return f.ModelInvalid == 1 && f.Fallback == 1 && f.Exchanged == 1 && f.ModelNone == (ResidentSpendNone{})
+		}},
+		{`{"choice":{"id":"none"},"noneReason":"save"}`, func(f ResidentSpendFunnel) bool {
+			return f.ModelInvalid == 1 && f.Fallback == 1 && f.ModelNone == (ResidentSpendNone{})
+		}},
+		{`{"choice":" NONE ","noneReason":"no_fit"}`, func(f ResidentSpendFunnel) bool { return f.ModelNone.NoFit == 1 && f.ModelInvalid == 0 }},
 	} {
 		w, profiles, _ := spendRiskFixture(t, 8)
 		model := spendModel{c.reply, make(chan string, 4)}
@@ -295,6 +302,101 @@ func TestResidentSpendModelNoneIsCountedByFixedReason(t *testing.T) {
 		w.Do(func() { w.EnableResidentPacing() })
 		if status := w.ResidentStatus(1); status.SpendFunnel != f {
 			t.Errorf("the world status carries the funnel: %+v", status.SpendFunnel)
+		}
+	}
+}
+
+// spendAskFixture puts profile 0 at its counter with a battle pet that is
+// fine, so only the rank trigger fires, and installs model.
+func spendAskFixture(t *testing.T, w *World, p *aiActorProfile, model DialogueModel) *entity {
+	w.UseAIDialogue(t.Context())
+	w.UseAIActorBrain(NewAIDialogue(model, 300, "", "").NewActorBrain())
+	e := p.entity
+	w.placeOnFloor(e, p.resident.circuit.villageFloor, 91, 90, 0)
+	e.char.Level = 20
+	e.pets = parsePets("")
+	e.pets.Pets[0] = w.residentLevelOnePet(w.residentTemplateEnemy(161), e.char.ID)
+	e.pets.Pets[0].Level = 18
+	e.pets.Battle = 0
+	e.inv = &inventory{}
+	p.resident.disposition.Risk = 1
+	return e
+}
+
+func TestResidentSpendRuleRunsWhenTheModelHasNoCall(t *testing.T) {
+	w, profiles, _ := spendRiskFixture(t, 8)
+	model := spendModel{`{"choice":"none"}`, make(chan string, 4)}
+	w.Do(func() {
+		p := profiles[0]
+		e := spendAskFixture(t, w, p, model)
+		brain := w.aiActors.brain
+		for i := range brain.planningCalls {
+			brain.planningCalls[i] = w.now() // the shared pool is full
+		}
+		w.stepResidentBehaviorSpend(e)
+		f := w.aiActors.spendFunnel
+		last := p.resident.ledger.Entries
+		if f.ModelBusy != 1 || f.AskedModel != 0 || f.Fallback != 1 || f.Exchanged != 1 || len(last) != 1 ||
+			last[0].ID != placeholderExperienceItem || last[0].Decider != "规则" || last[0].Price > 50 {
+			t.Fatalf("a full pool runs the rule within the loosened budget: %+v %+v", f, last)
+		}
+		// No direct fit: nothing is spent.
+		*e.inv = inventory{}
+		for slot := range residentSpendHeldExp {
+			e.inv[data.EquipSlots+slot] = w.newItem(w.game.Items[placeholderExperienceItem])
+		}
+		p.resident.ledger.Items, p.resident.ledger.ItemSpent = nil, 0
+		p.resident.nextBehaviorSpend = time.Time{}
+		spent := p.resident.ledger.Spent
+		w.stepResidentBehaviorSpend(e)
+		f = w.aiActors.spendFunnel
+		if f.ModelBusy != 2 || f.FallbackNone != 1 || p.resident.ledger.Spent != spent {
+			t.Fatalf("without a direct fit the rule spends nothing: %+v", f)
+		}
+		// This resident's own quota full, shared pool free: the rule runs too.
+		brain.planningCalls = [6]time.Time{}
+		for i := range p.modelCalls {
+			p.modelCalls[i] = w.now()
+		}
+		p.resident.nextBehaviorSpend = time.Time{}
+		w.stepResidentBehaviorSpend(e)
+		if f = w.aiActors.spendFunnel; f.ModelBusy != 3 || f.AskedModel != 0 || f.FallbackNone != 2 {
+			t.Fatalf("a full personal quota runs the rule: %+v", f)
+		}
+	})
+	select {
+	case <-model.seen:
+		t.Fatal("no model request while the quota is full")
+	default:
+	}
+}
+
+func TestResidentSpendPromptFollowsTheLiveCullRules(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		setup func(w *World, profiles []*aiActorProfile)
+		want  string
+		not   string
+	}{
+		{"off", func(w *World, _ []*aiActorProfile) { w.aiActors.eliminationEnabled = false }, "没有定时淘汰", "每天 4 轮"},
+		{"7 of 8", func(_ *World, profiles []*aiActorProfile) { profiles[5].owner = profiles[6].entity }, "不做末位淘汰", "淘汰末位候选"},
+		{"enough", func(*World, []*aiActorProfile) {}, "淘汰末位候选", "不做末位淘汰"},
+	} {
+		w, profiles, _ := spendRiskFixture(t, 8)
+		model := spendModel{`{"choice":"none","noneReason":"save"}`, make(chan string, 4)}
+		w.Do(func() {
+			e := spendAskFixture(t, w, profiles[0], model)
+			c.setup(w, profiles)
+			w.stepResidentBehaviorSpend(e)
+		})
+		select {
+		case got := <-model.seen:
+			prompt, _, _ := strings.Cut(got, "\n")
+			if !strings.Contains(prompt, c.want) || strings.Contains(prompt, c.not) {
+				t.Errorf("%s: prompt %s", c.name, prompt)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s: the model was not asked", c.name)
 		}
 	}
 }

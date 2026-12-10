@@ -25,11 +25,12 @@ const (
 	// score book keeps; the 24 h trend sums the current hour and the 23
 	// before it.
 	residentScoreHourKeep = 24
-	// aiModelSpendReserve keeps this many of the shared model calls in each
-	// window for spend decisions (#608), in the style of the decision-point
-	// reserve of #570. Planning and stall reviews leave it free; the total is
-	// unchanged. Rare one-off asks (gift pick, last words) are not held back.
-	aiModelSpendReserve = 1
+	// aiModelSpendReserve: spend decisions may use the reserved shared call
+	// that #570 keeps free of planning and stall reviews (aiModelDecisionReserve).
+	// Release choice: the decision point and spend decisions share that one
+	// call; whoever asks first in a window takes it. Rare one-off asks (gift
+	// pick, last words) are not held back.
+	aiModelSpendReserve = aiModelDecisionReserve
 )
 
 // residentScoreHour is the points booked in one clock hour.
@@ -108,6 +109,7 @@ type residentSpendRisk struct {
 	// CullPool counts the residents the next round ranks for last place;
 	// AbovePoolLast is the gap to the lowest of them, when you are one.
 	CullPool      int     `json:"lastPlaceCandidates"`
+	LastPlaceCull bool    `json:"lastPlaceCullNextRound"`
 	AbovePoolLast float64 `json:"pointsAboveLastCandidate,omitempty"`
 	residentScoreTrend
 	Life     int    `json:"life"` // 1 is the first life
@@ -179,6 +181,7 @@ func (w *World) residentSpendRisk(e *entity) residentSpendRisk {
 			}
 		}
 		risk.CullPool = pool
+		risk.LastPlaceCull = !waiting && pool >= residentEliminationMinPool
 		if residentBottomCullCandidate(p, next) {
 			risk.BottomCull = !waiting && pool >= residentEliminationMinPool
 			risk.AbovePoolLast = net - lowestPool
@@ -353,13 +356,6 @@ func (f *ResidentSpendFunnel) consider(kind int, risk residentSpendRisk) {
 	f.ConsideredByLife.add(risk.Life)
 }
 
-// sharedCallsFull reports that the shared model calls in the window are used
-// up for a caller that leaves reserve of them free.
-func (b *AIActorBrain) sharedCallsFull(now time.Time, reserve int) (time.Time, bool) {
-	at := b.planningCalls[reserve]
-	return at, !at.IsZero() && now.Before(at.Add(aiModelWindow))
-}
-
 // askResidentSpendModel is askResidentModel for spend decisions: it may use
 // the reserved call. It reports whether the call started and whether it
 // took the reserved call.
@@ -373,11 +369,11 @@ func (w *World) askResidentSpendModel(e *entity, instructions string, input any,
 	default:
 		return false, false
 	}
-	if _, full := brain.sharedCallsFull(now, 0); full || !p.takeModelCall(now) {
+	if _, full := brain.planningBudgetFull(now, 0); full || !p.takeModelCall(now) {
 		<-brain.decisions
 		return false, false
 	}
-	_, reserved := brain.sharedCallsFull(now, aiModelSpendReserve)
+	_, reserved := brain.planningBudgetFull(now, aiModelSpendReserve)
 	copy(brain.planningCalls[:], brain.planningCalls[1:])
 	brain.planningCalls[len(brain.planningCalls)-1] = now
 	raw, _ := json.Marshal(input)
@@ -397,4 +393,19 @@ func (w *World) askResidentSpendModel(e *entity, instructions string, input any,
 		})
 	}()
 	return true, reserved
+}
+
+// residentSpendPrompt states the cull rules as they apply on this line now:
+// no rounds when culls are off, and no last-place cull when the next round
+// has too few candidates (#608 review).
+func residentSpendPrompt(risk residentSpendRisk) string {
+	cull := "这条线目前没有定时淘汰。"
+	switch {
+	case risk.CullOn && risk.LastPlaceCull:
+		cull = "每天 4 轮定时淘汰：净分为负满 2 小时的居民结束本生涯，投胎成新角色；下一轮还会淘汰末位候选中分数最低的 1 名居民。不花分而继续卡住，每小时会被扣卡住分，可能掉到末位被淘汰。"
+	case risk.CullOn:
+		cull = "每天 4 轮定时淘汰：净分为负满 2 小时的居民结束本生涯，投胎成新角色；下一轮末位候选不到 8 人，不做末位淘汰。不花分而继续卡住，每小时会被扣卡住分，可能变成负分。"
+	}
+	return "你是石器村庄的居民，正在考虑用行为分在服务器柜台兑换宠物、宠物盒或道具。" + cull +
+		"两边都有风险：花分会马上降低净分和排名；不花分而继续卡住也会掉分。risk 是你的处境：排名、比末位高多少分、离下一轮淘汰还有几分钟、下一轮是否做末位淘汰以及是否算上你、最近 24 小时的得分和卡住扣分、其他扣分，以及你是第几世、下一世投胎能挑的礼物宠物。trigger 是这次考虑的原因，budget 是允许花的上限，candidates 是现在能换、而且你会用的条目，use 说明道具怎么用。权衡：换来的东西能不能让你重新加分、离开末位；花掉之后离末位还有多远，会不会变成负分。下一世礼物更好时，可以多冒一点险。输出 JSON 对象：choice 为候选的 id，或 \"none\" 表示这次不换；不换时 noneReason 取 rank_risk（怕掉排名或变负分）、not_needed（现在不缺）、save（留分以后用）、no_fit（候选都不合适）、other 之一；reason 用一句简短中文说明。"
 }
