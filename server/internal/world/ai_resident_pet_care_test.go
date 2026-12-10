@@ -10,6 +10,7 @@ import (
 	"sa/server/internal/activities"
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
+	"sa/server/internal/store"
 )
 
 func TestResidentHealsWoundedPetToResumeSeaTraining(t *testing.T) {
@@ -203,10 +204,12 @@ func TestResidentStowsDangerousPetAndUsesVillageStylist(t *testing.T) {
 			}
 			front := MOVE[n.dir]
 			w.placeOnFloor(e, n.floor, n.x+front[0], n.y+front[1], 0)
-			cost := charmCost(&e.char)
-			if !w.stepResidentCharmRecovery(e) || e.char.Charm != 5 || e.char.Gold != 2500-cost ||
-				w.petLoyalty(e, pet) != 0 {
-				t.Error("the native paid dialogue should improve charm without directly changing existing pet loyalty")
+			now := w.now()
+			w.now = func() time.Time { return now }
+			if !runResidentCharmScript(t, w, e, &now) || e.char.Charm < 5 || e.char.Charm%5 != 0 ||
+				e.char.Gold != 2500-charmCourseCost(e.char, 0) || w.petLoyalty(e, pet) != 0 {
+				t.Errorf("the native paid dialogue should improve charm without directly changing existing pet loyalty: charm=%d gold=%d",
+					e.char.Charm, e.char.Gold)
 			}
 			room := &battleRoom{b: battle.New(w.rnd)}
 			w.joinRoom(room, e, 0)
@@ -272,21 +275,42 @@ func TestResidentBudgetsNativeStylistToUnlockTraining(t *testing.T) {
 		reserve := w.residentCashReserve(e)
 		budgeted := 4*(first+second) + reserve
 		e.char.Gold = budgeted - 1
-		if w.stepResidentCharmRecovery(e) || e.char.Charm != 66 {
+		if w.startResidentCharmScript(e) || e.char.Charm != 66 {
 			t.Fatal("should not buy the first treatment when the full course exceeds the discretionary care budget")
 		}
 		now = now.Add(time.Minute)
 		e.char.Gold++
-		if !w.stepResidentCharmRecovery(e) || e.char.Charm != 71 ||
-			e.char.Gold != budgeted-first {
-			t.Fatalf("first native payment failed: charm=%d, gold=%d, goal=%s", e.char.Charm, e.char.Gold, p.goal)
+		// The decision point's low-loyalty option (#570) starts the same
+		// charm script through the resident's one hold; the script then
+		// runs to its end and hands the resident back.
+		opts := w.residentDecisionOptions(e, residentTrainingDiagnosis{Level: e.char.Level,
+			Gaps: []residentGapCount{{Gap: residentGapLoyalty, Spots: 3}}})
+		oi := slices.IndexFunc(opts, func(o residentDecisionOption) bool { return o.ID == residentOptionPetLoyalty })
+		if oi < 0 || !strings.Contains(opts[oi].Label, "恢复魅力") {
+			t.Fatalf("the decision point should offer the charm treatment: %+v", opts)
 		}
-		if !w.stepResidentCharmRecovery(e) || e.char.Charm != 76 ||
+		p.resident.nextCharmCare = now.Add(time.Hour) // the option clears the planner's retry timer
+		if !opts[oi].run(w, e, nil, now) {
+			t.Fatal("the decision option did not start the charm script")
+		}
+		hold := p.resident.sharedAssist
+		if hold == nil || hold.care != careCharm || e.assistTask != hold.task || !residentPacesTask(e, hold.task) {
+			t.Fatalf("the decision option must take the resident's hold with the charm script: %+v", hold)
+		}
+		if opts[oi].run(w, e, nil, now) || p.resident.sharedAssist != hold || e.assistTask != hold.task {
+			t.Fatal("running the option again must not start a second task")
+		}
+		runCareTask(t, w, e, &now)
+		w.stepResidentSharedAssist(e)
+		if p.resident.sharedAssist != nil || e.assistTask != nil || !hold.closed || hold.task.result().State != assistTaskCompleted {
+			t.Fatalf("the charm script must finish and hand back: hold=%v result=%+v", p.resident.sharedAssist, hold.task.result())
+		}
+		if e.char.Charm != 76 ||
 			e.char.Gold != budgeted-first-second || w.petLoyalty(e, pet) < 80 {
 			t.Fatalf("second native payment did not unlock the reef: charm=%d gold=%d loyalty=%d",
 				e.char.Charm, e.char.Gold, w.petLoyalty(e, pet))
 		}
-		if w.stepResidentCharmRecovery(e) {
+		if w.startResidentCharmScript(e) {
 			t.Error("should stop buying charm when ready to leave")
 		}
 		if !slices.ContainsFunc(p.history, func(event aiActorMilestone) bool {
@@ -933,8 +957,31 @@ func TestResidentRoutePetGateHasNoBuiltInLevelFloor(t *testing.T) {
 	})
 }
 
-// With goal segments on, a capture stop on a training route still runs the
-// resident capture script: its stay deadline holds and the route resumes.
+// runResidentCharmScript lets the resident planner start the charm script
+// and runs it on the shared executor until it ends.
+func runResidentCharmScript(t *testing.T, w *World, e *entity, now *time.Time) bool {
+	t.Helper()
+	if !w.startResidentCharmScript(e) {
+		return false
+	}
+	if e.assistTask == nil || e.assistTask.care == nil || e.assistTask.care.kind != careCharm {
+		t.Fatal("the resident should run the shared charm script")
+	}
+	runCareTask(t, w, e, now)
+	w.stepResidentSharedAssist(e)
+	return true
+}
+
+// charmCourseCost is the native price of raising charm from `from` to the
+// character's current charm.
+func charmCourseCost(c store.Character, from int) int {
+	total, probe := 0, c
+	for probe.Charm = from; probe.Charm < c.Charm; probe.Charm += 5 {
+		total += charmCost(&probe)
+	}
+	return total
+}
+
 // readyCaptureResident places a pet-raising resident at the 贝鲁卡 hunt with
 // a build that passes the capture trip checks.
 func readyCaptureResident(t *testing.T, w *World, goalSegments bool) (*aiActorProfile, *entity) {

@@ -330,7 +330,7 @@ func (w *World) stepAIResident(e *entity) {
 	if w.aiActors.adaptiveTraining && w.stepResidentBrudeRendezvous(e) {
 		return
 	}
-	if w.aiActors.adaptiveTraining && w.stepResidentCharmRecovery(e) {
+	if w.aiActors.adaptiveTraining && w.startResidentCharmScript(e) {
 		return
 	}
 	if w.aiActors.residentRescue && (w.stepResidentRepayment(e) || w.repayResidentFreightCredit(e)) {
@@ -589,8 +589,9 @@ func (w *World) stepAIResident(e *entity) {
 		goal = circuit.leaveVillage[side]
 		if w.residentClinicBeforeMarket(e) {
 			p.goal = "rest"
-			w.walkAIResident(e, circuit.enterClinic[side])
-			return
+			if w.startResidentClinicScript(e) {
+				return
+			}
 		}
 		if (!w.aiActors.adaptiveTraining || r.returning) && w.walkResidentTownMarket(e, 0) {
 			return
@@ -602,8 +603,8 @@ func (w *World) stepAIResident(e *entity) {
 		}
 		if r.returning {
 			goal = circuit.returnHome[side]
-			if w.residentNeedsClinic(e) && !r.clinicVisited {
-				goal = circuit.enterClinic[side]
+			if w.residentNeedsClinic(e) && !r.clinicVisited && w.startResidentClinicScript(e) {
+				return
 			}
 		} else if !r.resupplied {
 			if w.aiActors.adaptiveTraining {
@@ -658,14 +659,8 @@ func (w *World) stepAIResident(e *entity) {
 		}
 	case circuit.clinicFloor:
 		goal = circuit.leaveClinic[side]
-		if !r.clinicVisited {
-			goal = circuit.nurse
-			if goal.reached(e.x, e.y) {
-				w.residentClinic(e)
-				r.clinicVisited = true
-				w.saveAIActor(e)
-				return
-			}
+		if !r.clinicVisited && w.startResidentClinicScript(e) {
+			return
 		}
 	case fishingOutskirts:
 		adaptive := w.aiActors.adaptiveTraining && w.game.Battle != nil && w.Rules.EncounterRate > 0
@@ -1196,12 +1191,23 @@ func (w *World) residentNeedsClinic(e *entity) bool {
 	return (e.char.HP >= 0 && e.char.HP < hp) || e.char.MP < mp || w.petsHurt(e)
 }
 
-func (w *World) residentClinicTreatment(e, nurse *entity) (health, energy bool) {
+// residentClinicNeeds is what the resident's own rule wants treated at the
+// nurse, before asking what it can pay for. HP always counts. MP counts for
+// a plain resident whenever it is short; an adaptive resident only needs MP
+// when it is under 40% and a healing spirit would use it.
+func (w *World) residentClinicNeeds(e *entity) (health, energy bool) {
 	hp, mp := w.maxHPMP(e)
 	health, energy = e.char.HP >= 0 && e.char.HP < hp, e.char.MP < mp
 	if w.aiActors.adaptiveTraining {
-		energy = energy && e.char.MP*5 < mp*2 && w.residentHasHealingSpirit(e) &&
-			w.residentDiscretionaryGold(e) >= 2*healerCost(e, nurse, false, true)
+		energy = energy && e.char.MP*5 < mp*2 && w.residentHasHealingSpirit(e)
+	}
+	return health, energy
+}
+
+func (w *World) residentClinicTreatment(e, nurse *entity) (health, energy bool) {
+	health, energy = w.residentClinicNeeds(e)
+	if w.aiActors.adaptiveTraining {
+		energy = energy && w.residentDiscretionaryGold(e) >= 2*healerCost(e, nurse, false, true)
 	}
 	if (health || energy) && e.char.Gold >= healerCost(e, nurse, health, energy) {
 		return health, energy

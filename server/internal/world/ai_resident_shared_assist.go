@@ -20,9 +20,15 @@ const residentSharedAssistBusyPatience = 2 * time.Minute
 // shared assist executor (#532). The handle belongs to one entity: a resident
 // that leaves and comes back gets a new entity, and the old handle can no
 // longer stop anything.
+//
+// A resident has one hold at a time. The planner's script bid and the care
+// scripts (#530, ai_resident_care.go) both take it through holdResidentAssist;
+// care marks a clinic or charm run, which the resident paces on its own step
+// and settles by the care rules instead of the script-trial ones.
 type residentSharedAssist struct {
 	entity     *entity
 	task       *playerAssistTask
+	care       careKind
 	id, title  string
 	startedAt  time.Time
 	pausedAt   time.Time
@@ -49,9 +55,35 @@ func (w *World) residentSharedAssistProgram(program *activities.Script) bool {
 	return ok && d.program != nil && d.script != nil && d.craft == nil
 }
 
-// startResidentSharedAssist starts a task through the shared executor's
-// internal entry. The resident authorizes spending up to its discretionary
-// gold; the executor clamps the limit again on every step.
+// holdResidentAssist is the one way a resident's plan layer starts a task in
+// the shared executor. It refuses while another hold is open, so the planner
+// script and a care script never run for one resident at the same time.
+func (w *World) holdResidentAssist(e *entity, command proto.AssistTaskControl, title string) (*residentSharedAssist, assistTaskResult) {
+	return w.holdResidentAssistGoal(e, command, title, nil)
+}
+
+// holdResidentAssistGoal is holdResidentAssist that may run a training
+// destination as a goal segment (#532).
+func (w *World) holdResidentAssistGoal(e *entity, command proto.AssistTaskControl, title string, goal *activities.GoalCondition) (*residentSharedAssist, assistTaskResult) {
+	r := e.aiActor.resident
+	if r.sharedAssist != nil {
+		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonTaskActive, Detail: "已有脚本在执行"}
+	}
+	task, result := w.startAssistTaskGoal(e, command, goal)
+	if task == nil {
+		return nil, result
+	}
+	run := &residentSharedAssist{entity: e, task: task, id: command.ID, title: title, startedAt: w.now(), lastResult: result}
+	if task.care != nil {
+		run.care = task.care.kind
+	}
+	r.sharedAssist = run
+	return run, result
+}
+
+// startResidentSharedAssist starts a planner script through the shared
+// executor's internal entry. The resident authorizes spending up to its
+// discretionary gold; the executor clamps the limit again on every step.
 func (w *World) startResidentSharedAssist(e *entity, id, title string) bool {
 	return w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: id}, title, nil)
 }
@@ -65,13 +97,12 @@ func (w *World) startResidentSharedGoal(e *entity, command proto.AssistTaskContr
 		return false
 	}
 	command.ConfirmGold, command.GoldLimit = true, w.residentDiscretionaryGold(e)
-	task, result := w.startAssistTaskGoal(e, command, goal)
-	if task == nil {
+	run, result := w.holdResidentAssistGoal(e, command, title, goal)
+	if run == nil {
 		r.lastScript, r.lastScriptUntil = id, w.now().Add(20*time.Minute)
 		w.recordAIProfile(e.aiActor, "辅助未启动", title+" · "+result.Detail)
 		return false
 	}
-	r.sharedAssist = &residentSharedAssist{entity: e, task: task, id: id, title: title, startedAt: w.now(), lastResult: result}
 	r.lastScript = id
 	e.aiActor.goal = "辅助 · " + title
 	return true
@@ -90,6 +121,9 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 	if run.entity != e || w.players[e.id] != e {
 		w.closeResidentSharedAssist(e.aiActor, run, "居民已离场，辅助任务结束")
 		return false
+	}
+	if run.care != 0 {
+		return w.stepResidentCare(e, run)
 	}
 	result := run.task.result()
 	run.lastResult = result
@@ -182,6 +216,11 @@ func (w *World) closeResidentSharedAssist(p *aiActorProfile, run *residentShared
 	run.closed = true
 	if r.sharedAssist == run {
 		r.sharedAssist = nil
+	}
+	if run.care != 0 {
+		// A care run cut off by leaving was not a visit: no history, no
+		// script-trial delay, and the planner may start it again.
+		return
 	}
 	kind := "辅助结束"
 	switch run.lastResult.State {
