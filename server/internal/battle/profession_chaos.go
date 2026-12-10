@@ -73,8 +73,10 @@ func (b *Battle) validProfessionChaosTarget(f *Fighter) bool {
 	if f.Slot%SideOffset < SideOffset/2 {
 		return false
 	}
-	// CHAR_WORKULTIMATE stores accumulated damage. The pet's own
-	// owner slot supplies the eligibility check on each strike.
+	// CHAR_WORKULTIMATE stores accumulated damage. We check the pet's owner
+	// both when drawing candidates and before each strike. The strike-time
+	// check intentionally differs from GMSV: its i-5 lookup does not
+	// effectively recheck the owner (issue #567).
 	owner := b.F[f.Slot-SideOffset/2]
 	return owner != nil && owner.ultimate != 0
 }
