@@ -94,7 +94,9 @@ func TestResidentBBSPostsAfterConsistentEvidence(t *testing.T) {
 		}
 		key = residentBBSKey(1, residentBBSBoardTrain, post.Seq)
 	})
-	w.Flush(5 * time.Second)
+	if !w.Flush(time.Minute) {
+		t.Fatal("saves did not flush")
+	}
 	raw, err := db.GetKV(context.Background(), key)
 	if err != nil || raw == "" {
 		t.Fatalf("post not stored under %s: %v", key, err)
@@ -233,7 +235,9 @@ func TestResidentBBSRingKeepsBoundedPosts(t *testing.T) {
 			t.Fatalf("ring should keep the newest %d posts, got %d from seq %d", residentBBSRing, len(posts), posts[0].Seq)
 		}
 	})
-	w.Flush(5 * time.Second)
+	if !w.Flush(time.Minute) {
+		t.Fatal("saves did not flush")
+	}
 	raw, err := db.KVWithPrefix(context.Background(), residentBBSKeyPrefix+"1:"+residentBBSBoardTrain+":")
 	if err != nil || len(raw) != residentBBSRing {
 		t.Fatalf("storage should hold %d training keys, got %d (%v)", residentBBSRing, len(raw), err)
@@ -331,7 +335,9 @@ func TestResidentBBSAdoptionRecordsOutcomes(t *testing.T) {
 			t.Fatalf("a retry after its row rolled off must not count a new reader: %+v", post)
 		}
 	})
-	w.Flush(5 * time.Second)
+	if !w.Flush(time.Minute) {
+		t.Fatal("saves did not flush")
+	}
 	raw, _ := db.GetKV(context.Background(), residentBBSKey(1, residentBBSBoardTrain, seq))
 	var stored ResidentBBSPost
 	if json.Unmarshal([]byte(raw), &stored) != nil || stored.Adopted != 2+residentBBSMaxAdoption+5 {
