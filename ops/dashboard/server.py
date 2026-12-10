@@ -987,22 +987,6 @@ def model_usage_total(lines):
     }
 
 
-# Approved monthly model budget for the whole project (#608), in US dollars.
-MODEL_MONTHLY_ALERT_USD = 40.0
-
-
-def model_usage_total(lines):
-    """Cross-line model cost: the $40 budget applies to the project total."""
-    usages = [line.get("model_usage") or {} for line in lines]
-    cost = sum(u.get("cost_today_usd", 0) for u in usages)
-    month = sum(u.get("projected_month_usd", 0) for u in usages)
-    return {
-        "cost_today_usd": cost,
-        "projected_month_usd": month,
-        "usage_spike": month > MODEL_MONTHLY_ALERT_USD or any(u.get("usage_spike") for u in usages),
-    }
-
-
 def game_world(path):
     game = dict(game_saves(path))
     game["financial_interactions"] = resident_financial_interactions(path, game["residents"])
