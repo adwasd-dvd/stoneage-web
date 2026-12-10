@@ -34,8 +34,9 @@ func (b *Battle) useProfessionChaos(a, target *Fighter, c Command, ev *[]Event) 
 			break
 		}
 		// Draw the whole remaining sequence before rolling any of its attacks.
-		// As in battle_event.c:8351–8402, a stale target replaces the
-		// remaining sequence, including the strike it would have received.
+		// As in battle_event.c:8351–8402, redraw the remaining sequence
+		// when a target becomes stale. See validProfessionChaosTarget
+		// for the eligibility checks and the difference from GMSV.
 		if !b.validProfessionChaosTarget(followUps[i]) {
 			options := b.professionChaosTargets(side)
 			if len(options) == 0 {
