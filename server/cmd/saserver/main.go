@@ -289,6 +289,10 @@ func main() {
 				if os.Getenv("STONEAGE_AI_REPLAY_REINCARNATE_ALL") == "1" {
 					w.QueueAllResidentReincarnations()
 				}
+				// Residents train and capture through the shared assist (#532).
+				if os.Getenv("STONEAGE_AI_RESIDENT_GOAL_SEGMENTS") == "1" {
+					w.EnableResidentGoalSegments()
+				}
 				// Party summon tier 4 may create up to two temporary,
 				// level-matched residents for a human (#495). Off by default.
 				if os.Getenv("STONEAGE_AI_SUMMON_SPARRING") == "1" {

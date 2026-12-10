@@ -247,6 +247,12 @@ func (w *World) cancelAssistTask(e *entity, task *playerAssistTask) bool {
 // resources in command. Action is unused. The resident's cash reserve and
 // debt are protected even if the caller provides a larger gold limit.
 func (w *World) startAssistTask(e *entity, command proto.AssistTaskControl) (*playerAssistTask, assistTaskResult) {
+	return w.startAssistTaskGoal(e, command, nil)
+}
+
+// startAssistTaskGoal also runs a training destination as a goal segment
+// (assist_goal.go). A program's own goal takes precedence.
+func (w *World) startAssistTaskGoal(e *entity, command proto.AssistTaskControl, goal *activities.GoalCondition) (*playerAssistTask, assistTaskResult) {
 	if e == nil || w.players[e.id] != e || e.aiActor != nil && e.aiActor.resident == nil {
 		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonUnavailable, Detail: "角色无法启动辅助"}
 	}
@@ -343,10 +349,16 @@ func (w *World) startAssistTask(e *entity, command proto.AssistTaskControl) (*pl
 			return nil, task.rejectStart(e, code, detail)
 		}
 		if destination.program != nil && destination.program.Goal != nil {
-			if code, detail := w.assistGoalStartBlock(e, destination); code != "" {
+			goal = destination.program.Goal
+		}
+		if goal != nil {
+			if err := goal.Validate(); err != nil {
+				return nil, task.rejectStart(e, assistReasonUnavailable, "目标段无效："+err.Error())
+			}
+			if code, detail := w.assistGoalStartBlock(e, destination, *goal); code != "" {
 				return nil, task.rejectStart(e, code, detail)
 			}
-			task.training.goal = w.newAssistGoal(e, *destination.program.Goal)
+			task.training.goal = w.newAssistGoal(e, *goal)
 		}
 		if destination.program != nil {
 			task.training.entryAt, task.training.entryGold, task.training.entryItems = w.now(), e.char.Gold, residentScriptItemCounts(e)

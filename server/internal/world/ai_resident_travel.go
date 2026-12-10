@@ -743,6 +743,9 @@ func (w *World) travelResidentNativeRoute(e *entity, d residentTrainingDestinati
 	}
 	r := e.aiActor.resident
 	script := d.script
+	if r.nativeRouteID != script.ID && w.startResidentGoalTraining(e, d) {
+		return true
+	}
 	if e.floor == d.floor {
 		if area := w.game.Battle.AreaAt(e.floor, e.x, e.y); area != nil && area.Index == script.Destination.Encounter {
 			if r.nativeRouteID == script.ID {

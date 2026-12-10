@@ -42,7 +42,7 @@ func TestStitchedScriptsChainOnServerMaps(t *testing.T) {
 		walker := w.players[int(c.ID)]
 		for _, spec := range specs {
 			s := byID[spec.ID]
-			if s == nil || s.Category != activities.StitchedCategory || residentScriptTrialReady(s) {
+			if s == nil || s.Category != activities.StitchedCategory || residentScriptTrialReady(s) != (s.Goal != nil) {
 				t.Errorf("%s: stitched script missing, or offered to residents' automatic choice", spec.ID)
 				continue
 			}

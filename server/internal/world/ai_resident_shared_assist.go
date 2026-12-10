@@ -59,11 +59,17 @@ func (w *World) residentSharedAssistProgram(program *activities.Script) bool {
 // the shared executor. It refuses while another hold is open, so the planner
 // script and a care script never run for one resident at the same time.
 func (w *World) holdResidentAssist(e *entity, command proto.AssistTaskControl, title string) (*residentSharedAssist, assistTaskResult) {
+	return w.holdResidentAssistGoal(e, command, title, nil)
+}
+
+// holdResidentAssistGoal is holdResidentAssist that may run a training
+// destination as a goal segment (#532).
+func (w *World) holdResidentAssistGoal(e *entity, command proto.AssistTaskControl, title string, goal *activities.GoalCondition) (*residentSharedAssist, assistTaskResult) {
 	r := e.aiActor.resident
 	if r.sharedAssist != nil {
 		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonTaskActive, Detail: "已有脚本在执行"}
 	}
-	task, result := w.startAssistTask(e, command)
+	task, result := w.startAssistTaskGoal(e, command, goal)
 	if task == nil {
 		return nil, result
 	}
@@ -79,12 +85,19 @@ func (w *World) holdResidentAssist(e *entity, command proto.AssistTaskControl, t
 // executor's internal entry. The resident authorizes spending up to its
 // discretionary gold; the executor clamps the limit again on every step.
 func (w *World) startResidentSharedAssist(e *entity, id, title string) bool {
+	return w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: id}, title, nil)
+}
+
+// startResidentSharedGoal starts a task, optionally as a goal segment. The
+// command names the task and any items the resident authorizes.
+func (w *World) startResidentSharedGoal(e *entity, command proto.AssistTaskControl, title string, goal *activities.GoalCondition) bool {
 	r := e.aiActor.resident
+	id := command.ID
 	if r.sharedAssist != nil {
 		return false
 	}
-	command := proto.AssistTaskControl{ID: id, ConfirmGold: true, GoldLimit: w.residentDiscretionaryGold(e)}
-	run, result := w.holdResidentAssist(e, command, title)
+	command.ConfirmGold, command.GoldLimit = true, w.residentDiscretionaryGold(e)
+	run, result := w.holdResidentAssistGoal(e, command, title, goal)
 	if run == nil {
 		r.lastScript, r.lastScriptUntil = id, w.now().Add(20*time.Minute)
 		w.recordAIProfile(e.aiActor, "辅助未启动", title+" · "+result.Detail)
