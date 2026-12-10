@@ -858,8 +858,19 @@ export class BattleScreen {
       const one = this.attackSteps(a, [{ ...e, combo: k < n - 1 }]);
       steps.push(...one.slice(2, -2));
     });
-    steps.push(together(members.map(({ a }) => this.walkStep(a, () => [a.homeX, a.homeY]))));
-    steps.push(this.waitStep(1, () => { for (const { a } of members) a.dir = a.homeDir(); }));
+    // 被反射或陷阱打倒的人自己被击退、走回、倒下（motion），不能用走路盖掉
+    const back = (a: Fighter): Step => {
+      let walk: Step | null = null;
+      return (now) => {
+        if (!walk) {
+          if (a.dead || a.dying || a.motion) return true;
+          walk = this.walkStep(a, () => [a.homeX, a.homeY]);
+        }
+        return walk(now);
+      };
+    };
+    steps.push(together(members.map(({ a }) => back(a))));
+    steps.push(this.waitStep(1, () => { for (const { a } of members) if (!a.dead && !a.motion) a.dir = a.homeDir(); }));
     return steps;
   }
 

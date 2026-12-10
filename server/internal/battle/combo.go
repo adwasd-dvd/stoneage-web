@@ -69,6 +69,11 @@ func (b *Battle) prepareTurnAction(action turnAction, command Command, ev *[]Eve
 func (b *Battle) executeCombo(group []turnAction, cmds map[int]Command, ev *[]Event) []*Fighter {
 	target := cmds[group[0].slot].Target
 	for len(group) > 0 {
+		// BATTLE_Battling stops taking entries once one side is gone; a
+		// member left after a solo strike ended the battle must not tick.
+		if over, _ := b.Over(); over {
+			return nil
+		}
 		lead := group[0]
 		c, ok := b.prepareTurnAction(lead, cmds[lead.slot], ev)
 		rest := group[1:]

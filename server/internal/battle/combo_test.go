@@ -288,3 +288,56 @@ func TestEquipmentSequenceMovesTurnOrder(t *testing.T) {
 		}
 	}
 }
+
+// A solo strike from the opener that ends the battle stops the group: the
+// next member's status sequence must not run (no posthumous poison death).
+func TestComboSoloOpenerEndingBattleStopsTheRest(t *testing.T) {
+	opener := &Fighter{Slot: 0, Player: true, Level: 20, HP: 100, MaxHP: 100, Atk: 300, Quick: 500}
+	poisoned := &Fighter{Slot: 1, Player: true, Level: 20, HP: 100, MaxHP: 100, Atk: 30, Quick: 200}
+	poisoned.status[StParalysis], poisoned.status[StDeepPoison] = 3, 2
+	foe := &Fighter{Slot: EnemySlot(0), Level: 20, HP: 1, MaxHP: 100}
+	b := comboTestBattle(7, opener, poisoned, foe)
+	attack := Command{Kind: Attack, Target: foe.Slot}
+	var ev []Event
+	got := b.executeCombo([]turnAction{{0, 9, opener}, {1, 8, poisoned}}, map[int]Command{0: attack, 1: attack}, &ev)
+	if over, _ := b.Over(); !over || got != nil {
+		t.Fatalf("opener should end the battle alone: over=%v got=%v events %+v", over, got, ev)
+	}
+	if poisoned.HP != 100 {
+		t.Fatalf("status ticked after the battle ended: HP %d, events %+v", poisoned.HP, ev)
+	}
+	for _, e := range ev {
+		if e.Actor == poisoned.Slot {
+			t.Fatalf("event after the battle ended: %+v", ev)
+		}
+	}
+}
+
+// A planned member downed and revived in place before the combo's turn keeps
+// its combo slot: the BATTLE_COM_COMBO loop (battle.c:10397-10420) only checks
+// the combo number, battle mode, BATTLE_CanMoveCheck and HP, not the command
+// the knockout cleared, so it strikes and takes the combo share.
+func TestComboRevivedMemberStillStrikes(t *testing.T) {
+	first := &Fighter{Slot: 0, Player: true, Level: 20, HP: 100, MaxHP: 100, Atk: 30, Quick: 500}
+	revived := &Fighter{Slot: 1, Player: true, Level: 20, HP: 0, MaxHP: 100, Atk: 30, Quick: 300}
+	third := &Fighter{Slot: 2, Player: true, Level: 20, HP: 100, MaxHP: 100, Atk: 30, Quick: 200}
+	foe := &Fighter{Slot: EnemySlot(0), Level: 20, HP: 5, MaxHP: 100, Exp: 100}
+	b := comboTestBattle(9, first, revived, third, foe)
+	b.ShareExp = true
+	attack := Command{Kind: Attack, Target: foe.Slot}
+	cmds := map[int]Command{0: attack, 1: attack, 2: attack}
+	b.OnKnockout = func(f *Fighter) (int, string) { return 50, "复活" }
+	var ev []Event
+	b.reviveKnockedOutPlayers(cmds, &ev)
+	if revived.HP != 50 || cmds[1].Kind != None {
+		t.Fatalf("revive: HP %d command %v", revived.HP, cmds[1].Kind)
+	}
+	got := b.executeCombo([]turnAction{{0, 9, first}, {1, 8, revived}, {2, 7, third}}, cmds, &ev)
+	if len(got) != 3 || got[1] != revived {
+		t.Fatalf("participants = %v, events %+v", got, ev)
+	}
+	b.settleActionRewards(nil, got)
+	if foe.HP != 0 || revived.SharedExp != 200 || first.SharedExp != 200 || third.SharedExp != 200 {
+		t.Fatalf("foe HP %d, experience %d/%d/%d", foe.HP, first.SharedExp, revived.SharedExp, third.SharedExp)
+	}
+}
