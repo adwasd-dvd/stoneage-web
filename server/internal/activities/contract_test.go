@@ -170,3 +170,25 @@ func TestCombineContractsMatchesMixedItemSpellings(t *testing.T) {
 		}
 	}
 }
+
+// A segment must have on hand what it spends even when it requires less,
+// the last segment included (#596).
+func TestCombineContractsHoldsGoldEachSegmentSpends(t *testing.T) {
+	spend := func(need, spent int) *ScriptContract {
+		return &ScriptContract{Requires: ContractRequires{Gold: need}, Consumes: ContractConsumes{Gold: spent}}
+	}
+	for _, tc := range []struct {
+		name  string
+		parts []*ScriptContract
+		want  int
+	}{
+		{"spends first, nothing later", []*ScriptContract{spend(0, 80), spend(0, 0)}, 80},
+		{"spends last", []*ScriptContract{spend(0, 0), spend(0, 80)}, 80},
+		{"needs less than it spends", []*ScriptContract{spend(30, 80), spend(0, 0)}, 80},
+		{"needs more than it spends", []*ScriptContract{spend(100, 80), spend(50, 0)}, 130},
+	} {
+		if c := CombineContracts(tc.parts); c.Requires.Gold != tc.want {
+			t.Errorf("%s: requires gold %d, want %d", tc.name, c.Requires.Gold, tc.want)
+		}
+	}
+}

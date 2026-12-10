@@ -943,7 +943,7 @@ func runResidentCharmScript(t *testing.T, w *World, e *entity, now *time.Time) b
 		t.Fatal("the resident should run the shared charm script")
 	}
 	runCareTask(t, w, e, now)
-	w.superviseResidentCare(e)
+	w.stepResidentSharedAssist(e)
 	return true
 }
 

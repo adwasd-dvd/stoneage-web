@@ -48,6 +48,7 @@ func (w *World) AssistCatalog(charID int) {
 			w.describeAssistQuestStep(e, plan, &entry)
 			entries = append(entries, entry)
 		}
+		var byID map[string]*activities.Script
 		for _, script := range w.assistPrograms {
 			ref := script.ID
 			if ref == residentRebirthScript.ID {
@@ -66,10 +67,19 @@ func (w *World) AssistCatalog(charID int) {
 			entry.Steps, entry.Reason = w.playerScriptSteps(e, script)
 			if script.Contract != nil {
 				// Not yet runnable by the panel (NPC dialogue): still show the
-				// contract check the residents use.
-				entry.Contract = "契约" + script.Contract.Status
-				for _, s := range w.contractShortfalls(e, script.Requirements()) {
-					entry.Missing = append(entry.Missing, s.Detail)
+				// contract check the residents use, and why the panel does
+				// not run it.
+				w.describeScriptContract(e, script, &entry)
+				if script.Composite() {
+					if byID == nil {
+						byID = make(map[string]*activities.Script, len(w.assistPrograms))
+						for _, p := range w.assistPrograms {
+							byID[p.ID] = p
+						}
+					}
+					if _, err := w.compileScript2Route(script, byID); err != nil {
+						entry.Reason = "真人面板暂不运行（" + err.Error() + "），居民可以运行"
+					}
 				}
 			}
 			entries = append(entries, entry)

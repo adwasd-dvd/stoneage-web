@@ -479,7 +479,11 @@ func (w *World) tickPlayerAssistTasks() {
 // residentPacesTask reports a task the resident advances on its own paced
 // step (a care script), so it walks at the resident's usual speed.
 func residentPacesTask(e *entity, task *playerAssistTask) bool {
-	return e.aiActor != nil && e.aiActor.resident != nil && e.aiActor.resident.careTask == task
+	if e.aiActor == nil || e.aiActor.resident == nil {
+		return false
+	}
+	run := e.aiActor.resident.sharedAssist
+	return run != nil && run.care != 0 && run.task == task
 }
 
 // advanceAssistTask is one executor tick for one character.

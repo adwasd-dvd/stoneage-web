@@ -45,7 +45,7 @@ func runCareTask(t *testing.T, w *World, e *entity, now *time.Time) {
 		}
 		*now = now.Add(time.Second)
 		if residentPacesTask(e, e.assistTask) {
-			w.superviseResidentCare(e)
+			w.stepResidentSharedAssist(e)
 		} else {
 			w.tickPlayerAssistTasks()
 		}
@@ -167,7 +167,7 @@ func TestResidentReturnUsesClinicScript(t *testing.T) {
 			}
 			w.tickPlayerAssistTasks()
 		}
-		if !sawScript || !r.clinicVisited || r.careTask != nil || e.char.HP >= 0 && e.char.HP < maxHP || e.char.Gold >= 5000 {
+		if !sawScript || !r.clinicVisited || r.sharedAssist != nil || e.char.HP >= 0 && e.char.HP < maxHP || e.char.Gold >= 5000 {
 			t.Fatalf("returning resident should be treated by the clinic script: script=%v visited=%v hp=%d/%d gold=%d floor=%d",
 				sawScript, r.clinicVisited, e.char.HP, maxHP, e.char.Gold, e.floor)
 		}
@@ -192,28 +192,39 @@ func TestResidentCareScriptStopsWhenStuck(t *testing.T) {
 		e := w.placeAIActor(p, fishingClinic, 11, 10)
 		maxHP, _ := w.maxHPMP(e)
 		e.char.HP = maxHP / 2
-		if !w.startResidentClinicScript(e) || r.careTask == nil {
+		if !w.startResidentClinicScript(e) || r.sharedAssist == nil {
 			t.Fatal("clinic script did not start")
 		}
 		w.pausePlayerAssistTaskFor(e, assistReasonPath, "测试：路被挡住")
-		if w.superviseResidentCare(e) || e.assistTask != nil || r.careTask != nil || !r.clinicVisited {
+		if w.stepResidentSharedAssist(e) || e.assistTask != nil || r.sharedAssist != nil || !r.clinicVisited {
 			t.Fatal("a paused care script waiting for a decision must end and hand back to the planner")
 		}
 
 		e.char.Charm = 10
 		r.clinicVisited = false
-		task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: charmCareScript.ID, ConfirmGold: true, GoldLimit: e.char.Gold})
-		if task == nil {
+		command := proto.AssistTaskControl{ID: charmCareScript.ID, ConfirmGold: true, GoldLimit: e.char.Gold}
+		run, _ := w.holdResidentAssist(e, command, charmCareScript.Title)
+		if run == nil {
 			e.char.Gold = 100000
-			task, _ = w.startAssistTask(e, proto.AssistTaskControl{ID: charmCareScript.ID, ConfirmGold: true, GoldLimit: e.char.Gold})
+			command.GoldLimit = e.char.Gold
+			run, _ = w.holdResidentAssist(e, command, charmCareScript.Title)
 		}
-		if task == nil {
+		if run == nil || run.care != careCharm {
 			t.Fatal("charm script did not start")
 		}
-		r.careTask = task
-		now = now.Add(careMaxRun + time.Second)
-		if w.superviseResidentCare(e) || e.assistTask != nil || !r.nextCharmCare.After(now) {
-			t.Error("an overlong charm script must end with a retry delay")
+		// The limit is exact: one nanosecond short the script still runs,
+		// at careMaxRun it ends.
+		now = run.task.care.started.Add(careMaxRun - time.Nanosecond)
+		run.task.retryAt = now.Add(time.Hour) // hold the executor still
+		if !w.stepResidentSharedAssist(e) || r.sharedAssist != run || e.assistTask != run.task {
+			t.Fatal("a charm script short of careMaxRun must keep running")
+		}
+		now = run.task.care.started.Add(careMaxRun)
+		if w.stepResidentSharedAssist(e) || e.assistTask != nil || r.sharedAssist != nil || !r.nextCharmCare.Equal(now.Add(3*time.Minute)) {
+			t.Error("a charm script at careMaxRun must end with a retry delay")
+		}
+		if got := run.task.result(); got.State != assistTaskFailed || !run.closed {
+			t.Errorf("overlong charm script kept a live result: %+v closed=%v", got, run.closed)
 		}
 	})
 }
@@ -298,18 +309,147 @@ func TestResidentCareScriptCutOffByRespawnIsRetried(t *testing.T) {
 		maxHP, _ := w.maxHPMP(e)
 		e.char.HP = maxHP / 2
 		r.returning, r.clinicVisited = true, false
-		if !w.startResidentClinicScript(e) || r.careTask == nil {
+		if !w.startResidentClinicScript(e) || r.sharedAssist == nil {
 			t.Fatal("clinic script did not start")
 		}
 		// A despawn and respawn leaves a new entity without the task.
 		e.assistTask = nil
 		history := len(p.history)
-		if w.superviseResidentCare(e) || r.careTask != nil || r.clinicVisited || len(p.history) != history {
+		if w.stepResidentSharedAssist(e) || r.sharedAssist != nil || r.clinicVisited || len(p.history) != history {
 			t.Fatalf("a run cut off by a respawn must be retried, not counted as a visit: visited=%v history=%d->%d",
 				r.clinicVisited, history, len(p.history))
 		}
 		if !w.startResidentClinicScript(e) || e.assistTask == nil {
 			t.Error("the planner should start the clinic visit again")
+		}
+	})
+}
+
+// #530 + #594: the planner script and the care scripts share one hold. A
+// resident training in the shared executor that comes to need the clinic
+// does not get a second task; the clinic starts only after the plan layer
+// has taken the resident back, and the old hold can no longer stop anything.
+func TestResidentClinicWaitsForPlannerAssistHold(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		p, e, program := sharedAssistResidentFixture(t, w)
+		r := p.resident
+		if !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: program.ID}) {
+			t.Fatal("plan layer did not start the program")
+		}
+		plan := r.sharedAssist
+		if plan == nil || plan.care != 0 || residentPacesTask(e, plan.task) {
+			t.Fatalf("a planner script is not a care run: %+v", plan)
+		}
+		maxHP, _ := w.maxHPMP(e)
+		e.char.HP, e.char.MP = maxHP/5, 0
+		if !w.residentNeedsClinic(e) {
+			t.Fatal("fixture resident must need the clinic")
+		}
+		r.returning, r.clinicVisited = true, false
+		history, charmAt := len(p.history), r.nextCharmCare
+		e.char.Charm = 10
+		if w.startResidentClinicScript(e) || w.startResidentCharmScript(e) {
+			t.Fatal("a care script must not start while the planner script holds the resident")
+		}
+		if r.sharedAssist != plan || e.assistTask != plan.task || r.clinicVisited || len(p.history) != history || !r.nextCharmCare.Equal(charmAt) {
+			t.Fatalf("a refused care start must leave no trace: visited=%v history=%d->%d", r.clinicVisited, history, len(p.history))
+		}
+		if _, result := w.holdResidentAssist(e, proto.AssistTaskControl{ID: clinicCareScript.ID}, clinicCareScript.Title); result.Reason != assistReasonTaskActive {
+			t.Errorf("second hold must be refused as task active: %+v", result)
+		}
+
+		// The low-HP pause without supplies goes back to the plan layer.
+		w.tickPlayerAssistTasks()
+		if w.stepResidentSharedAssist(e) || r.sharedAssist != nil || e.assistTask != nil || !plan.closed {
+			t.Fatal("plan layer did not take the resident back")
+		}
+		if got := plan.task.result(); got.Reason != assistReasonStopped {
+			t.Fatalf("handed back planner task must be stopped: %+v", got)
+		}
+		trial := r.nextScriptTrial
+
+		// Now the clinic can take the hold.
+		door := r.circuit.enterClinic[r.doorOffset]
+		if !w.warpForAny(e, fishingVillage, door.x-2, door.y, false) {
+			t.Fatal("could not move the resident to its village")
+		}
+		if !w.startResidentClinicScript(e) {
+			t.Fatal("clinic script did not start after the handback")
+		}
+		care := r.sharedAssist
+		if care == nil || care == plan || care.care != careClinic || e.assistTask != care.task || !residentPacesTask(e, care.task) {
+			t.Fatalf("clinic must hold the resident alone: %+v", care)
+		}
+		// A late cancel of the old hold stops nothing.
+		if w.cancelResidentSharedAssist(e, plan, "迟到的取消") || r.sharedAssist != care || e.assistTask != care.task || care.task.result().State != assistTaskRunning {
+			t.Fatal("stale planner hold touched the clinic task")
+		}
+		// The planner cannot start a script under the clinic either.
+		if w.startResidentSharedAssist(e, program.ID, program.Title) || r.sharedAssist != care || e.assistTask != care.task {
+			t.Fatal("planner script started under a care run")
+		}
+		assistEntries := residentHistoryCount(p, program.Title)
+		now, clock := w.now(), w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		for range 600 {
+			if r.sharedAssist == nil {
+				break
+			}
+			now = now.Add(time.Second)
+			w.tickPlayerAssistTasks() // must not drive a resident-paced task
+			w.stepResidentSharedAssist(e)
+		}
+		if r.sharedAssist != nil || e.assistTask != nil || !care.closed || !r.clinicVisited {
+			t.Fatalf("clinic run did not settle: hold=%v task=%v visited=%v", r.sharedAssist, e.assistTask, r.clinicVisited)
+		}
+		// Care settles by its own rules: no script-trial delay, no assist
+		// history entry, no handback record of its own.
+		if !r.nextScriptTrial.Equal(trial) || residentHistoryCount(p, program.Title) != assistEntries ||
+			residentHistoryCount(p, clinicCareScript.Title) != 0 || r.sharedAssistHandback.id != program.ID {
+			t.Errorf("care run leaked into the planner script accounting: trial %v->%v handback=%+v", trial, r.nextScriptTrial, r.sharedAssistHandback)
+		}
+	})
+}
+
+// A resident that leaves mid-clinic ends the task with it. The trip is not
+// counted, and the old hold cannot stop the visit the next entity starts.
+func TestResidentCareHoldReleasedOnLeave(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		w.RecordAIHistory = true
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		r := p.resident
+		door := r.circuit.enterClinic[r.doorOffset]
+		e := w.placeAIActor(p, fishingVillage, door.x-2, door.y)
+		maxHP, _ := w.maxHPMP(e)
+		e.char.HP = maxHP / 2
+		r.returning, r.clinicVisited = true, false
+		if !w.startResidentClinicScript(e) {
+			t.Fatal("clinic script did not start")
+		}
+		old, history := r.sharedAssist, len(p.history)
+		w.removeAIActor(p)
+		if r.sharedAssist != nil || !old.closed || e.assistTask != nil || old.task.result().Reason != assistReasonStopped {
+			t.Fatalf("leaving must end the care task: hold=%v result=%+v", r.sharedAssist, old.task.result())
+		}
+		if r.clinicVisited || len(p.history) != history {
+			t.Fatalf("a visit cut off by leaving is not a visit: visited=%v history=%d->%d", r.clinicVisited, history, len(p.history))
+		}
+		next := w.placeAIActor(p, fishingVillage, door.x-2, door.y)
+		next.char.HP = maxHP / 2
+		if !w.startResidentClinicScript(next) {
+			t.Fatal("the next entity should start the clinic visit again")
+		}
+		current := r.sharedAssist
+		if w.cancelResidentSharedAssist(e, old, "迟到的取消") || w.cancelResidentSharedAssist(next, old, "迟到的取消") ||
+			r.sharedAssist != current || next.assistTask != current.task || current.task.result().State != assistTaskRunning {
+			t.Fatal("stale care hold touched the new visit")
 		}
 	})
 }

@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="style.css">
   <script src="resident-story.js" defer></script>
   <script src="work.js" defer></script>
+  <script src="bbs.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -17,6 +18,7 @@
       <button type="button" data-page="simulation">居民档案</button>
       <button type="button" data-page="game" aria-current="page">在线游戏服</button>
       <button type="button" data-page="interactions">互动</button>
+      <button type="button" data-page="forum">居民论坛</button>
       <button type="button" data-page="work">工作进展</button>
     </nav>
     <div class="connection" id="connection" role="status">连接中</div>
@@ -139,6 +141,14 @@
         </div>
         <div id="interaction-list" class="list"></div>
       </div>
+    </section>
+    <section id="forum" hidden aria-label="居民论坛">
+      <section class="panel"><div class="panel-head"><div><h2>板块</h2><p id="forum-board-note"></p></div>
+        <div class="toggle" id="forum-boards" aria-label="论坛板块"></div></div>
+        <p id="forum-totals" class="ov-note"></p>
+        <div id="forum-posts" class="work-list"></div>
+      </section>
+      <p id="forum-updated" class="ov-note"></p>
     </section>
     <section id="work" hidden aria-label="工作进展">
       <section class="panel work-owner"><div class="panel-head"><div><h2>等你处理 <span id="work-owner-count" class="work-count"></span></h2><p>需要你批准或决定的事；在对话里回复即可</p></div></div><div id="work-owner" class="work-list"></div></section>
