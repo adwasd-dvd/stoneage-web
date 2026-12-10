@@ -42,3 +42,46 @@ func TestResidentModelUsageCostAndSpike(t *testing.T) {
 		t.Fatalf("history = %d days", len(u.pastCosts))
 	}
 }
+
+// #608 after #616: the exchange and decision reserves are independent, and
+// each falls back to the shared calls once its own are used.
+func TestResidentModelReservesAreIndependent(t *testing.T) {
+	b := &AIActorBrain{}
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	for range aiModelReservedCalls {
+		b.spendModelBudget(now, aiModelPoolExchange)
+	}
+	if !aiModelWindowOpen(b.planningCalls[:], now) || aiModelWindowOpen(b.exchangeCalls[:], now) {
+		t.Fatal("the exchange calls should come from its own reserve")
+	}
+	if _, full := b.modelBudgetFull(now, aiModelPoolStall); full || !aiModelWindowOpen(b.stallCalls[:], now) {
+		t.Fatal("a used exchange reserve must not block the decision reserve")
+	}
+	for range aiModelReservedCalls {
+		b.spendModelBudget(now, aiModelPoolStall)
+	}
+	// Both reserves used: each falls back to the shared calls.
+	for i, pool := range []aiModelPool{aiModelPoolExchange, aiModelPoolStall} {
+		if _, full := b.modelBudgetFull(now, pool); full {
+			t.Fatalf("pool %d should fall back to the shared calls", pool)
+		}
+		b.spendModelBudget(now, pool)
+		used := 0
+		for _, at := range b.planningCalls {
+			if !at.IsZero() {
+				used++
+			}
+		}
+		if used != i+1 {
+			t.Fatalf("pool %d fallback took %d shared calls in total, want %d", pool, used, i+1)
+		}
+	}
+	for range aiModelSharedCalls - 2 {
+		b.spendModelBudget(now, aiModelPoolShared)
+	}
+	for _, pool := range []aiModelPool{aiModelPoolShared, aiModelPoolExchange, aiModelPoolStall} {
+		if _, full := b.modelBudgetFull(now, pool); !full {
+			t.Fatalf("pool %d should be full with all twelve calls used", pool)
+		}
+	}
+}

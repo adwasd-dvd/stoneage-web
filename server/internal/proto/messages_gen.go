@@ -482,6 +482,17 @@ type StopStayEncounter struct {
 
 func (*StopStayEncounter) MsgType() string { return "StopStayEncounter" }
 
+type BattleDone struct {
+	Seq int `json:"seq,omitempty"`
+}
+
+func (*BattleDone) MsgType() string { return "BattleDone" }
+
+type BattleDoneSupport struct {
+}
+
+func (*BattleDoneSupport) MsgType() string { return "BattleDoneSupport" }
+
 type JoinBattle struct {
 }
 
@@ -1335,6 +1346,7 @@ type BattleEnd struct {
 	Level   int         `json:"level,omitempty"`
 	Items   []string    `json:"items,omitempty"`
 	Pets    []PetResult `json:"pets,omitempty"`
+	Seq     int         `json:"seq,omitempty"`
 }
 
 func (*BattleEnd) MsgType() string { return "BattleEnd" }
@@ -1403,6 +1415,10 @@ func DecodeClient(data []byte) (Message, error) {
 		m = &BattleHelp{}
 	case "StopStayEncounter":
 		m = &StopStayEncounter{}
+	case "BattleDone":
+		m = &BattleDone{}
+	case "BattleDoneSupport":
+		m = &BattleDoneSupport{}
 	case "JoinBattle":
 		m = &JoinBattle{}
 	case "Duel":

@@ -70,6 +70,8 @@
     "Vendor": [["cmd", "string"], ["title", "string"], ["kinds", "int[]"], ["slots", "int[]"], ["prices", "int[]"]],
     "BattleHelp": [["on", "bool"]],
     "StopStayEncounter": [],
+    "BattleDone": [["seq", "int"]],
+    "BattleDoneSupport": [],
     "JoinBattle": [],
     "Duel": [],
     "Register": [["account", "string"], ["password", "string"], ["secret", "string"]],
@@ -190,7 +192,7 @@
     "BattleStart": [["field", "int"], ["mySlot", "int"], ["turnTime", "int"], ["surprise", "int"], ["fighters", "BattleFighter[]"], ["pvp", "bool"], ["event", "bool"], ["watch", "bool"], ["speed", "int"], ["battleMode", "int"], ["professionSkills", "ProfessionBattleSkill[]?"], ["wild", "bool"], ["assistEscape", "bool"], ["assistTraining", "bool"], ["assistCapture", "string"], ["stayEncounter", "bool?"]],
     "BattleTurn": [["turn", "int"], ["events", "BattleEvent[]"], ["self", "BattleSelfState?"]],
     "BattleEnd": [["result", "string"], ["exp", "int"], ["levelUp", "int"], ["level", "int"], ["items", "string[]"],
-      ["pets", "PetResult[]"]],
+      ["pets", "PetResult[]"], ["seq", "int"]],
     "Pets": [["battle", "int"], ["ride", "int"], ["pets", "PetInfo[]"]],
     "Inventory": [["gold", "int"], ["items", "InvItem[]"]]
   }

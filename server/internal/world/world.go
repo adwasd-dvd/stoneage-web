@@ -103,6 +103,10 @@ type entity struct {
 	residentConversation nearbyResidentConversation
 	residentGoldReason   string
 	dbAt                 time.Time // 上次在世界协程里替它同步查库（传言板、强者表）的时间：刷太快就不理，免得卡住所有人
+	// battleScreenUntil 是 BATTLE_CHARMODE_FINAL：结果已送出，客户端还在播最后一回合；收到 BattleDone（EO）或到时为止。
+	battleScreenUntil time.Time
+	battleScreenSeq   int  // BattleEnd.seq of the fight battleScreenUntil waits for
+	battleDoneSeen    bool // this session's client has sent BattleDone, so it supports EO
 
 	fight       *fight             // 战斗中
 	window      *npcWindow         // 打开中的 NPC 窗口

@@ -533,7 +533,7 @@ func (w *World) advanceAssistTask(e *entity, task *playerAssistTask) {
 }
 
 func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
-	if e.fight != nil {
+	if e.fight != nil || w.battleScreenOpen(e) {
 		task.sendStatus(e, "running", "等待战斗结束", false)
 		return
 	}

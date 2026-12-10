@@ -268,6 +268,7 @@ type ResidentWorldStatus struct {
 	ModelUsage        ResidentModelUsageStatus   `json:"model_usage"`
 	ExchangeDay       string                     `json:"exchange_day,omitempty"`
 	ExchangesToday    map[string]int             `json:"exchanges_today,omitempty"`
+	SpendFunnel       ResidentSpendFunnel        `json:"spend_funnel"` // #608, aggregate only
 	EliminationRounds []residentEliminationRound `json:"elimination_rounds,omitempty"`
 	Residents         []ResidentStatus           `json:"residents"`
 	HumanPlayers      []HumanPlayerStatus        `json:"human_players,omitempty"`
@@ -397,6 +398,7 @@ func (w *World) ResidentStatus(hostLimit int) (status ResidentWorldStatus) {
 			MeasuredSpots: w.aiActors.spotDiagSnapshot(),
 			Summons:       w.aiActors.summons, SparringResidents: len(w.aiActors.sparring),
 		}
+		status.SpendFunnel = w.aiActors.spendFunnel
 		if q := w.aiActors.exchangeQuota; q != nil {
 			status.ExchangeDay, status.ExchangesToday = q.snapshot()
 		}

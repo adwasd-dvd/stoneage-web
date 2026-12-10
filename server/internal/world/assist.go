@@ -101,7 +101,7 @@ func (w *World) assistStationary(e *entity, next *time.Time) {
 		*next = now.Add(10 * time.Second)
 		return
 	}
-	if now.Before(*next) || e.busy() || e.window != nil || e.party != nil && e.party.slots[0] != e ||
+	if now.Before(*next) || e.busy() || e.window != nil || e.party != nil && e.party.slots[0] != e || w.battleScreenOpen(e) ||
 		w.game.Battle == nil || w.Rules.EncounterRate <= 0 || w.encounterBlocked(e) {
 		return
 	}

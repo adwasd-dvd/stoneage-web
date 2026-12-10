@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -152,6 +153,21 @@ func (s *session) Kick(reason string) {
 	})
 }
 
+// receiptBurst is the bucket for BattleDone/BattleDoneSupport; it refills one per second.
+const receiptBurst = 4
+
+var (
+	sessionClock = time.Now           // the rate limiter's clock; tests pin it
+	decodeClient = proto.DecodeClient // tests count calls
+)
+
+// isBattleReceipt peeks at the type the client puts first
+// ({"t":"BattleDone",...} / {"t":"BattleDoneSupport"}) without decoding.
+func isBattleReceipt(b []byte) bool {
+	rest, ok := bytes.CutPrefix(b, []byte(`{"t":"BattleDone`))
+	return ok && (bytes.HasPrefix(rest, []byte(`"`)) || bytes.HasPrefix(rest, []byte(`Support"`)))
+}
+
 func (s *session) run(parent context.Context) {
 	ctx, cancel := context.WithCancel(parent)
 	s.cancel = cancel
@@ -159,7 +175,8 @@ func (s *session) run(parent context.Context) {
 	go s.writeLoop(ctx)
 	s.Send(&proto.Hello{Version: Version, ServerTime: int(time.Now().Unix())})
 
-	tokens, last := float64(msgsPerSecond), time.Now()
+	tokens, last := float64(msgsPerSecond), sessionClock()
+	receipts := float64(receiptBurst)
 	for {
 		// 还没登录的连线只给 loginTimeout 完成登录，免得空连线挂一堆
 		wait := idleTimeout
@@ -176,15 +193,31 @@ func (s *session) run(parent context.Context) {
 			s.Kick("只接受文本消息")
 			break
 		}
-		now := time.Now()
+		now := sessionClock()
 		tokens = min(msgsPerSecond, tokens+now.Sub(last).Seconds()*msgsPerSecond)
+		receipts = min(receiptBurst, receipts+now.Sub(last).Seconds())
 		last = now
-		if tokens < 1 {
+		// BattleDone (EO) follows the client's post-battle cleanup burst (up to a
+		// bag of auto-dropped meat), so receipts draw on a small bucket of their
+		// own. Only the leading type is peeked; everything else is charged
+		// before it is decoded.
+		receipt := receipts >= 1 && isBattleReceipt(b)
+		if receipt {
+			receipts--
+		} else if tokens < 1 {
 			s.Send(&proto.Error{Code: "rate", Message: "发送过快"})
 			continue
+		} else {
+			tokens--
 		}
-		tokens--
-		m, err := proto.DecodeClient(b)
+		m, err := decodeClient(b)
+		if receipt && err == nil {
+			switch m.(type) {
+			case *proto.BattleDone, *proto.BattleDoneSupport:
+			default: // a later "t" key won; the receipt bucket is for receipts only
+				err = errors.New("not a battle receipt")
+			}
+		}
 		if err != nil {
 			s.log.Debug("消息格式不对", "err", err)
 			s.Send(&proto.Error{Code: "bad_message", Message: "消息格式不对"})
@@ -570,6 +603,10 @@ func (s *session) handleWorld(m proto.Message) {
 		w.Vendor(id, m.Cmd, m.Title, m.Kinds, m.Slots, m.Prices)
 	case *proto.StopStayEncounter:
 		w.StopStayEncounter(id)
+	case *proto.BattleDoneSupport:
+		w.BattleDoneSupport(id)
+	case *proto.BattleDone:
+		w.BattleDone(id, m.Seq)
 	case *proto.BattleHelp:
 		w.BattleHelp(id, m.On)
 	case *proto.JoinBattle:

@@ -144,6 +144,7 @@ func TestTrainingCampaignAdvancesFromFishingRecordPoint(t *testing.T) {
 				t.Errorf("level %d did not advance via native battle settlement: %+v", level, result)
 				return
 			}
+			e.closeBattleScreen() // the client's BattleDone
 			wins++
 			if result.Exp == 0 || e.char.Level <= level {
 				dryWins++

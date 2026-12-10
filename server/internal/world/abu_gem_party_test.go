@@ -177,6 +177,7 @@ func TestAbuDevilGemPartyContinuesAfterRiderFalls(t *testing.T) {
 	}
 	var next *battleRoom
 	w.Do(func() {
+		leader.closeBattleScreen() // the client's BattleDone
 		now = now.Add(stayEncounterInterval - time.Millisecond)
 		w.tickHumanStayEncounters()
 		if leader.fight != nil || resident.fight != nil {

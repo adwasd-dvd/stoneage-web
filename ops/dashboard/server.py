@@ -943,6 +943,34 @@ def resident_forum(path, now=None):
     return {"updated": now, "available": available, "boards": boards, "totals": totals}
 
 
+# Behavior-point spend funnel (#608). Only these fixed keys are summed across
+# lines; anything else in the status is ignored, so no free text reaches the page.
+SPEND_FUNNEL_GROUPS = {
+    "considered": ("total", "no_pet", "weak_pet", "stall", "surplus", "rank_risk"),
+    "considered_by_life": ("life_1", "life_2", "life_3_10", "life_11_plus"),
+    "model_none": ("rank_risk", "not_needed", "save", "no_fit", "other"),
+    "exchanged_by_life": ("life_1", "life_2", "life_3_10", "life_11_plus"),
+}
+SPEND_FUNNEL_COUNTS = ("no_candidates", "asked_model", "reserved_calls", "model_busy", "model_chose",
+                       "model_invalid", "fallback", "fallback_none", "commit_blocked", "exchanged")
+
+
+def funnel_count(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+
+def spend_funnel(lines):
+    """Sums the per-line spend funnels; None when no line reports one."""
+    reported = [line["spend_funnel"] for line in lines if isinstance(line.get("spend_funnel"), dict)]
+    if not reported:
+        return None
+    total = {key: sum(funnel_count(f.get(key)) for f in reported) for key in SPEND_FUNNEL_COUNTS}
+    for group, keys in SPEND_FUNNEL_GROUPS.items():
+        parts = [f.get(group) if isinstance(f.get(group), dict) else {} for f in reported]
+        total[group] = {key: sum(funnel_count(part.get(key)) for part in parts) for key in keys}
+    return total
+
+
 def game_world(path):
     game = dict(game_saves(path))
     game["financial_interactions"] = resident_financial_interactions(path, game["residents"])
@@ -955,9 +983,10 @@ def game_world(path):
         return game
     profiles = {actor["Profile"]: actor for actor in game["residents"]}
     game["live"] = {"updated": live["updated"], "lines": [
-        {**{k: v for k, v in line.items() if k != "residents"}, "resident_count": len(line["residents"])}
+        {**{k: v for k, v in line.items() if k not in ("residents", "spend_funnel")},
+         "resident_count": len(line["residents"])}
         for line in live["lines"]
-    ]}
+    ], "spend_funnel": spend_funnel(live["lines"])}
     game["residents"] = [
         {**profiles.get(actor["Profile"], {}), **actor, "aiMount": actor["Mount"]}
         for line in live["lines"] for actor in line["residents"]
