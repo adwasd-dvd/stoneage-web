@@ -266,6 +266,8 @@ type ResidentWorldStatus struct {
 
 	// WaitEscalations counts wait-cap escalations for the dashboard (#523).
 	WaitEscalations ResidentWaitEscalations `json:"wait_escalations"`
+	// PetFusion counts residents' fusion events, aggregate only (#584).
+	PetFusion ResidentFusionMetrics `json:"pet_fusion"`
 
 	// Summons are aggregate party-summon counters (#495). Sparring residents
 	// are reported only here and are excluded from Residents and RosterSize.
@@ -308,6 +310,7 @@ type ResidentStatus struct {
 	Livelihood                                                     *residentLivelihood              `json:",omitempty"`
 	PetOffer                                                       *residentPetMarketStatus         `json:",omitempty"`
 	EncounterRecovery                                              *residentEncounterRecoveryStatus `json:",omitempty"`
+	PetFusion                                                      *residentFusionStatus            `json:",omitempty"`
 }
 
 type residentTrainingWaitStatus struct {
@@ -377,6 +380,7 @@ func (w *World) ResidentStatus(hostLimit int) (status ResidentWorldStatus) {
 			StallProposals: w.aiActors.stallProposals, StallModelMetered: w.aiActors.stallModelMetered,
 			StallInputTokens: w.aiActors.stallModelInput, StallOutputTokens: w.aiActors.stallModelOutput,
 			WaitEscalations: w.aiActors.waitEscalations,
+			PetFusion:       w.aiActors.fusion.snapshot(),
 			Summons:         w.aiActors.summons, SparringResidents: len(w.aiActors.sparring),
 		}
 		if q := w.aiActors.exchangeQuota; q != nil {
@@ -422,6 +426,9 @@ func (w *World) ResidentStatus(hostLimit int) (status ResidentWorldStatus) {
 				BehaviorSpent:     actor.resident.ledger.Spent,
 				BehaviorExchanges: cloneCounts(actor.resident.ledger.Counts),
 				EncounterRecovery: e.residentEncounterRecoveryStatus(),
+			}
+			if w.residentFusionOn() {
+				s.PetFusion = w.residentFusionStatusFor(e)
 			}
 			s.Spendable = max(0, s.Gold-s.CashReserve-s.Debt)
 			if b := actor.resident.ledger.Score; b != nil {

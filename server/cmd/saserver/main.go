@@ -312,6 +312,13 @@ func main() {
 						log.Info("旧脚本的原生入口已核对", "entrances", entrances)
 					}
 				}
+				if os.Getenv("STONEAGE_AI_RESIDENT_BBS") == "1" {
+					// Resident forum (#525); off unless explicitly enabled.
+					if err := w.EnableResidentBBS(); err != nil {
+						log.Error("居民论坛加载失败", "line", id, "err", err)
+						os.Exit(1)
+					}
+				}
 				if unifiedWorld {
 					w.EnableResidentPacing(strings.Split(os.Getenv("STONEAGE_AI_PRIORITY_RESIDENTS"), ",")...)
 				}

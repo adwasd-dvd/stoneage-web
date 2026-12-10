@@ -247,3 +247,4 @@ footer { color: var(--faint); margin-top: 17px; font-size: 11px; }
 #work .top-grid { margin-top: 14px; }
 #work-done .ov-event { align-items: center; }
 @media (max-width: 860px) { .work-columns { grid-template-columns: 1fr; } }
+.forum-summary { font-size: 12px; color: var(--muted); margin-top: 2px; }

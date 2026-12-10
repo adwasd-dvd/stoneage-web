@@ -308,6 +308,7 @@ func (w *World) travelAIResident(e *entity) bool {
 		return true
 	}
 	if toGiiru && w.travelResidentNativeRoute(e, giiru) {
+		w.noteResidentBBSRouteChoice(e, giiru)
 		return true
 	}
 	if !toGiiru {
@@ -696,8 +697,12 @@ func (w *World) residentNativeRouteUtility(e *entity, d residentTrainingDestinat
 		utility -= .45
 	}
 	sample := r.training.known[script.Destination.Encounter]
-	if now.Before(sample.Until) && abs(sample.Level-e.char.Level) < 3 && sample.Team == (e.party != nil) {
+	if residentOwnRouteSample(e, sample, now) {
 		utility = min(6, max(-5, sample.Score))
+	} else if forum, _, ok := w.residentBBSEstimate(e, script.Destination.Floor, script.Destination.Encounter); ok {
+		// Another resident's measured post is a candidate input, weighed
+		// against the untried prior; the gates above already passed.
+		utility = (utility + forum) / 2
 	}
 	if r.nativeRouteID == script.ID || e.floor == d.floor {
 		return utility + .3, true
