@@ -365,7 +365,11 @@ func TestResidentDecisionWaitsForTheLadderUnlessAFixIsObvious(t *testing.T) {
 		e.char.Gold = 5000
 		equipBasicGear(t, w, e)
 		pet := e.pets.Pets[e.pets.Battle]
-		pet.Level, pet.HP = 60, w.petMaxHP(pet)
+		pet.Level = 60
+		// A Lv.60 pet with Lv.60 stats: the fixture pet's own stats are
+		// from a low level, which the pet quality check (#610) flags.
+		pet.Vital, pet.Str, pet.Tgh, pet.Dex = 1_000_000, 1_000_000, 1_000_000, 1_000_000
+		pet.HP = w.petMaxHP(pet)
 		r.nextPetQuest = now.Add(time.Hour)
 		// Hurt: every spot the transport reaches needs HP first.
 		e.char.HP = 1

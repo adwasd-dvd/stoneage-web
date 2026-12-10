@@ -54,6 +54,9 @@ type residentSpotCheck struct {
 	Failures []residentCheckFailure `json:"failures"`
 	rate     float64
 	lower    *residentLowerSpot
+	// qualityArea is set when the battle pet's level fits but its stats
+	// do not (#610): another owned pet may fit it.
+	qualityArea *data.EncountArea
 }
 
 type residentGapCount struct {
@@ -85,6 +88,8 @@ type residentTrainingDiagnosis struct {
 	Gaps       []residentGapCount     `json:"gaps"`
 	candidates []residentLowerSpot
 	unlock     map[string]float64
+	// qualityAreas are the areas that named the pet quality gap.
+	qualityAreas []*data.EncountArea
 }
 
 func (d residentTrainingDiagnosis) gapNames() []string {
@@ -156,6 +161,9 @@ func (w *World) diagnoseResidentTraining(e *entity, reason string) residentTrain
 		}
 		if spot.lower != nil {
 			d.candidates = append(d.candidates, *spot.lower)
+		}
+		if spot.qualityArea != nil {
+			d.qualityAreas = append(d.qualityAreas, spot.qualityArea)
 		}
 		d.Spots = append(d.Spots, spot)
 	}
@@ -394,7 +402,9 @@ func (w *World) residentCheckTrainingArea(e, probe *entity, name string, level, 
 	if event > 0 && !e.eventDone(event) {
 		fail(residentCheckReach, residentGapRoute, "未完成前置任务")
 	}
-	if w.residentDownBlocked(e, area.Index) {
+	if w.residentPetDownBlocked(e, area.Index) {
+		fail(residentCheckDanger, residentGapPetQuality, residentPetQualityName+"：战宠在此连续倒下，暂停前往")
+	} else if w.residentDownBlocked(e, area.Index) {
 		fail(residentCheckDanger, residentGapChar, residentDownBlockReason)
 	}
 	switch {
@@ -414,6 +424,13 @@ func (w *World) residentCheckTrainingArea(e, probe *entity, name string, level, 
 	if !petFits {
 		fail(residentCheckPetLevel, residentGapPet, "战宠等级应付不了此区怪物")
 	}
+	quality := ""
+	if petFits {
+		if quality = w.residentBattlePetQualityGap(e, area); quality != "" {
+			fail(residentCheckPetQuality, residentGapPetQuality, quality)
+			spot.qualityArea = area
+		}
+	}
 	lowerCandidate := false
 	if !w.residentTrainingAreaFitsStandard(e, area) {
 		monster := w.residentAreaMonsterLevel(e, area)
@@ -432,7 +449,7 @@ func (w *World) residentCheckTrainingArea(e, probe *entity, name string, level, 
 	// a training candidate: an ordinary spot when it passed, or a lower-tier
 	// one. Local areas do not gate on the pet, which only raises the risk.
 	failures := len(spot.Failures)
-	if !petFits {
+	if !petFits || quality != "" {
 		failures--
 	}
 	if lowerCandidate {
@@ -441,7 +458,7 @@ func (w *World) residentCheckTrainingArea(e, probe *entity, name string, level, 
 	if failures > 0 {
 		return spot
 	}
-	if !petFits && stop != nil {
+	if (!petFits || quality != "") && stop != nil {
 		return spot // the transport checks the route pet as a gate
 	}
 	candidate := residentLowerSpot{name: name, floor: area.Floor, area: area.Index}
@@ -465,7 +482,7 @@ func (w *World) residentCheckTrainingArea(e, probe *entity, name string, level, 
 	}
 	candidate.rate, candidate.xph, candidate.source = w.residentAreaGain(e, area)
 	candidate.risk = "low"
-	if !petFits || !sample.PetDownAt.IsZero() && now.Sub(sample.PetDownAt) < residentPetLossWindow {
+	if !petFits || quality != "" || !sample.PetDownAt.IsZero() && now.Sub(sample.PetDownAt) < residentPetLossWindow {
 		candidate.risk = "medium"
 		candidate.rate *= .8
 	}

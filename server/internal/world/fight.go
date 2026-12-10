@@ -1011,6 +1011,13 @@ func (w *World) endMember(e *entity, win int) string {
 					w.recordAIProfile(e.aiActor, "宠物战况", fmt.Sprintf("骑宠%s倒下", p.Ride.Name))
 				}
 			}
+			if battlePetDown && ft.room.npc == nil {
+				area := ft.room.practiceArea
+				if area == nil {
+					area = w.game.Battle.AreaAt(e.floor, e.x, e.y)
+				}
+				w.noteResidentPetDown(e, area)
+			}
 			if dead && ft.room.npc == nil {
 				area := ft.room.practiceArea
 				if area == nil {

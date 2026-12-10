@@ -1,0 +1,188 @@
+package world
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"sa/server/internal/battle"
+)
+
+// TestResidentPetDownsCloseTheSpot reproduces the #601 run 4 loop (#610): a
+// resident's battle pet keeps going down at one spot while the character
+// wins. Three pet downs within the window, through the real battle end,
+// make the resident leave and close the spot; ordinary spot choice and the
+// decision point avoid it until the cooldown ends.
+func TestResidentPetDownsCloseTheSpot(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		now := w.now()
+		w.now = func() time.Time { return now }
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 300, 356, 178)
+		e.char.Level, e.char.HP, e.char.Charm = 52, -1, 100
+		r := e.aiActor.resident
+		slot := e.pets.Battle
+		pet := w.petAt(e, slot)
+		area := game.Battle.AreaAt(e.floor, e.x, e.y)
+		if pet == nil || area == nil {
+			t.Skip("fixture requires a pet and the native Danna encounter")
+		}
+		petDown := func() {
+			pet.HP, pet.VariableAI = w.petMaxHP(pet), 10000
+			e.pets.Battle = slot
+			r.returning = false
+			foe := &battle.Fighter{Slot: battle.EnemySlot(0), Level: 20, HP: 100, MaxHP: 100, Atk: 1}
+			w.startBattleEncounter(e, []*battle.Fighter{foe}, nil, nil, area)
+			ft := e.fight
+			if ft == nil || !ft.b.F[ft.slot+5].Alive() {
+				t.Fatal("fixture requires the pet in the native battle")
+			}
+			foe.HP, ft.b.F[ft.slot+5].HP = 0, 0
+			w.endBattle(ft.room, 0)
+			now = now.Add(5 * time.Minute)
+		}
+		petDown()
+		petDown()
+		if w.residentDownBlocked(e, area.Index) {
+			t.Fatal("two pet downs must not close the spot yet")
+		}
+		petDown()
+		if !w.residentPetDownBlocked(e, area.Index) || w.aiActors.decisions.PetDownBlocks != 1 {
+			t.Fatalf("the third pet down within the window should close the spot: %+v", r.downGuard)
+		}
+		if !r.returning || r.training.assigned {
+			t.Fatal("the resident should leave the spot")
+		}
+		// Healed, with a different loadout, it still may not go back.
+		pet.HP = w.petMaxHP(pet)
+		e.char.Tgh += 30
+		if w.residentTrainingSpotAllowed(e, area) {
+			t.Fatal("ordinary spot choice must avoid the spot in cooldown")
+		}
+		spot := w.residentCheckTrainingArea(e, e, "但丁遇敌区", 0, 0, area, nil)
+		if !slices.ContainsFunc(spot.Failures, func(f residentCheckFailure) bool {
+			return f.Check == residentCheckDanger && f.Gap == residentGapPetQuality && strings.Contains(f.Detail, residentPetQualityName)
+		}) || spot.lower != nil {
+			t.Fatalf("the decision point should name the pet quality gap and drop the spot: %+v", spot)
+		}
+		now = now.Add(residentDownBlockCooldown + time.Minute)
+		if w.residentDownBlocked(e, area.Index) {
+			t.Fatal("the block should end after its cooldown")
+		}
+	})
+}
+
+// TestResidentPetDownsOutsideTheWindowDoNotClose keeps the count to downs
+// close together.
+func TestResidentPetDownsOutsideTheWindowDoNotClose(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		now := w.now()
+		w.now = func() time.Time { return now }
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 300, 356, 178)
+		area := game.Battle.AreaAt(e.floor, e.x, e.y)
+		if area == nil {
+			t.Skip("fixture requires the native Danna encounter")
+		}
+		for range 3 {
+			w.noteResidentPetDown(e, area)
+			now = now.Add(residentPetDownBlockWindow/2 + time.Minute)
+		}
+		if w.residentDownBlocked(e, area.Index) {
+			t.Fatal("pet downs spread over more than the window must not close the spot")
+		}
+	})
+}
+
+// TestResidentDiagnosisNamesPetQuality: a high-level pet with weak stats
+// passes the level check but not the stats one; the decision point names
+// "宠物素质不足" and offers an owned pet that holds the area. A strong pet of
+// the same level gets no such gap.
+func TestResidentDiagnosisNamesPetQuality(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, _, _ := decisionResident(t, w, "")
+		equipBasicGear(t, w, e)
+		slot := e.pets.Battle
+		pet := w.petAt(e, slot)
+		if pet == nil {
+			t.Skip("the fixture resident has no battle pet")
+		}
+		set := func(p *Pet, raw int) {
+			p.Level, p.Vital, p.Str, p.Tgh, p.Dex = 120, raw, raw, raw, raw
+			p.HP, p.VariableAI = w.petMaxHP(p), 10000
+		}
+		qualityGap := func(d residentTrainingDiagnosis) string {
+			for _, spot := range d.Spots {
+				for _, f := range spot.Failures {
+					if f.Check == residentCheckPetQuality && f.Gap == residentGapPetQuality {
+						return f.Detail
+					}
+				}
+			}
+			return ""
+		}
+		set(pet, 100)
+		d := w.diagnoseResidentTraining(e, residentVillageWait)
+		if detail := qualityGap(d); !d.hasGap(residentGapPetQuality) || !strings.HasPrefix(detail, residentPetQualityName) ||
+			len(d.qualityAreas) == 0 {
+			t.Fatalf("a high-level weak pet should name the pet quality gap: gaps %v detail %q", d.Gaps, detail)
+		}
+		if d.hasGap(residentGapPet) && hasCheck(d, residentCheckPetLevel, residentGapPet) {
+			t.Fatalf("the pet's level fits, so no level gap: %v", d.Gaps)
+		}
+		// A strong pet already owned is the remedy.
+		spare := -1
+		for i := range e.pets.Pets {
+			if e.pets.Pets[i] == nil && i != e.pets.Ride {
+				spare = i
+				break
+			}
+		}
+		if spare < 0 {
+			t.Skip("no free pet slot")
+		}
+		strong := *pet
+		strong.Items = nil
+		e.pets.Pets[spare] = &strong
+		e.pets.Standby &^= 1 << spare
+		set(&strong, 1_000_000)
+		opts := w.residentDecisionOptions(e, d)
+		i := slices.IndexFunc(opts, func(o residentDecisionOption) bool { return o.Kind == residentOptionPetSwap })
+		if i < 0 || opts[i].Fixes != residentGapPetQuality {
+			t.Fatalf("expected a pet swap option for the quality gap: %+v", opts)
+		}
+		if j := slices.IndexFunc(opts, func(o residentDecisionOption) bool { return o.Kind == residentOptionPetCatch }); j >= 0 &&
+			opts[j].Fixes != residentGapPetQuality && !d.hasGap(residentGapPet) {
+			t.Fatalf("pet catch should fix the quality gap: %+v", opts[j])
+		}
+		if !opts[i].run(w, e, &e.aiActor.resident.waitCap, w.now()) || e.pets.Battle != spare {
+			t.Fatalf("the swap should put the strong pet out: battle %d", e.pets.Battle)
+		}
+		if d := w.diagnoseResidentTraining(e, residentVillageWait); d.hasGap(residentGapPetQuality) {
+			t.Fatalf("a strong pet of the same level should not name the quality gap: %q", qualityGap(d))
+		}
+	})
+}
+
+func TestResidentPetDuelFollowsTheDamageFormula(t *testing.T) {
+	strong := residentCombatStats{atk: 200, def: 150, quick: 80, hp: 900}
+	weak := residentCombatStats{atk: 20, def: 15, quick: 10, hp: 90}
+	if !residentPetWinsDuel(strong, weak) || residentPetWinsDuel(weak, strong) {
+		t.Fatal("the stronger side should win a one-on-one exchange")
+	}
+	if hit := residentExpectedHit(100, 200); hit != .5 {
+		t.Fatalf("defense above attack leaves 0..1 damage, got %v", hit)
+	}
+	if hit := residentExpectedHit(100, 50); hit != 2*(100-35) {
+		t.Fatalf("a clear hit is 2×(attack − 70%% defense), got %v", hit)
+	}
+}
