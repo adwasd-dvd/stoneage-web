@@ -330,6 +330,12 @@ func (w *World) startAssistTask(e *entity, command proto.AssistTaskControl) (*pl
 		if code, detail := w.script2StartBlock(e, destination); code != "" {
 			return nil, task.rejectStart(e, code, detail)
 		}
+		if destination.program != nil && destination.program.Goal != nil {
+			if code, detail := w.assistGoalStartBlock(e, destination); code != "" {
+				return nil, task.rejectStart(e, code, detail)
+			}
+			task.training.goal = w.newAssistGoal(e, *destination.program.Goal)
+		}
 		if destination.program != nil {
 			task.training.entryAt, task.training.entryGold, task.training.entryItems = w.now(), e.char.Gold, residentScriptItemCounts(e)
 		}
@@ -362,6 +368,7 @@ func (w *World) startAssistTask(e *entity, command proto.AssistTaskControl) (*pl
 	}
 	e.assist.stopStationary()
 	e.assistTask = task
+	w.dropResidentDecisionQuestion(e)
 	task.sendStatus(e, "running", "读取角色的任务进度", true)
 	return task, task.result()
 }
@@ -419,12 +426,14 @@ func (w *World) pausePlayerAssist(e *entity, pause assistPause) {
 		}
 		task.path = nil
 		task.resume = pause.resume
+		w.pauseAssistGoal(task)
 		task.sendStatus(e, "paused", reason, false)
 	}
 }
 
 func (w *World) resumePlayerAssistTask(e *entity, task *playerAssistTask, detail string) {
 	task.path, task.hasRoute = nil, false
+	w.resumeAssistGoal(e, task)
 	if task.capture != nil {
 		task.capture.startedAt, task.nextEncounter = time.Time{}, time.Time{}
 	}

@@ -83,6 +83,7 @@ type ItemDef struct {
 	Mods          [ModCount][2]int // 各项加减的最小、最大值
 	HitBonus      int              // ITEM_HITRIGHT：固定额外命中
 	Parry         int              // ITEM_MODIFYARRANGE：固定格挡值（千分比）
+	Sequence      int              // ITEM_MODIFYSEQUENCE（seqce）：加到行动顺序的敏捷上（_EQUIT_SEQUENCE）
 	OtherDamage   int              // ITEM_OTHERDAMAGE
 	OtherDefense  int              // ITEM_OTHERDEFC
 	SuitCode      int              // ITEM_SUITCODE
@@ -162,7 +163,7 @@ func loadItemTable(path string) (map[int]*ItemDef, error) {
 			ID: v(17), Image: v(18), Cost: v(19), Type: v(20), Field: v(21), Target: v(22), Level: v(23),
 			InitialPile: v(25), CanPile: v(26) == 1, AttachPile: v(61), Durability: v(32), AttackMin: v(36), AttackMax: v(37),
 			OtherDamage: v(33), OtherDefense: v(34), SuitCode: v(35), NeglectGuard: v(63),
-			Attrib: v(54), AttribValue: v(55), MagicID: num(c[55], -1), MagicMP: v(58), Parry: v(59), HitBonus: v(62),
+			Attrib: v(54), AttribValue: v(55), MagicID: num(c[55], -1), MagicMP: v(58), Parry: v(59), Sequence: v(60), HitBonus: v(62),
 			VanishDrop: tailFlag(90), Uses: v(24), DurInit: v(31),
 			DropAtLogout: tailFlag(89), CanPetMail: tailFlag(92),
 			NeedStr: v(27), NeedDex: v(28), NeedTrans: v(29), NeedProfession: v(30)}

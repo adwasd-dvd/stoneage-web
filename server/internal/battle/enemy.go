@@ -219,6 +219,7 @@ func NewEnemy(s EnemySpec, slot int, skills map[int]*data.Skill, rnd *rand.Rand)
 type Stats struct {
 	PhysicalEquipment
 	HP, Atk, Def, Quick, Parry int
+	Sequence                   int // equipment WORKSEQUENCEPOWER
 	Resist                     [6]int
 }
 

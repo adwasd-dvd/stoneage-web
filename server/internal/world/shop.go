@@ -525,6 +525,9 @@ func (w *World) shopBuyUnits(p, n *entity, g shopGood, count, unitPrice int, exa
 	if count == 0 || p.char.Gold < total || p.char.Fame < fame {
 		return false
 	}
+	if budget, limited := w.assistGoalBudget(p); limited && total > budget {
+		return false // a goal segment's gold limit refuses the purchase before any charge
+	}
 	added := 0
 	for range count {
 		if w.addItem(p.inv, w.newItem(g.def)) < 0 {
@@ -536,6 +539,7 @@ func (w *World) shopBuyUnits(p, n *entity, g shopGood, count, unitPrice int, exa
 	if total != 0 {
 		p.noteResidentGold(fmt.Sprintf("向%s购买%s ×%d", n.name, g.def.Name, count))
 		p.char.Gold -= total
+		w.chargeAssistGoal(p, total)
 	}
 	w.manorTax(n, total) // addNpcFamilyTax：庄园的家族另外得到 10%
 	if fame > 0 {
