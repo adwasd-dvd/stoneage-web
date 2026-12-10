@@ -170,3 +170,44 @@ func TestResidentPlanRunsGoalScript(t *testing.T) {
 		}
 	})
 }
+
+// The flag is off by default, and both retry windows end exactly at their
+// deadline: a second before it the resident's own loop keeps the work.
+func TestResidentGoalSegmentRetryBoundaries(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		p, e := goalSegmentResident(t, w, 10006, 25, 50)
+		r := p.resident
+		if w.residentGoalSegmentsReady(e, "x") {
+			t.Fatal("goal segments must be off by default")
+		}
+		w.EnableResidentGoalSegments()
+		now, clock := w.now(), w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		start := now
+
+		r.sharedAssistHandback = residentSharedAssistHandback{id: "x", reason: assistReasonGoalLimit, at: start}
+		now = start.Add(residentGoalRetry - time.Second)
+		if w.residentGoalSegmentsReady(e, "x") {
+			t.Error("a handed-back route must wait out the retry window")
+		}
+		if !w.residentGoalSegmentsReady(e, "y") {
+			t.Error("a handback holds only its own route")
+		}
+		now = start.Add(residentGoalRetry)
+		if !w.residentGoalSegmentsReady(e, "x") {
+			t.Error("the handback window ends exactly at its deadline")
+		}
+
+		r.sharedGoalRetry = now.Add(time.Minute)
+		now = r.sharedGoalRetry.Add(-time.Second)
+		if w.residentGoalSegmentsReady(e, "y") {
+			t.Error("a refused start must wait out its retry")
+		}
+		now = r.sharedGoalRetry
+		if !w.residentGoalSegmentsReady(e, "y") {
+			t.Error("the refusal retry ends exactly at its deadline")
+		}
+	})
+}
