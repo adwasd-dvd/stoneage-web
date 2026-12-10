@@ -1223,7 +1223,7 @@ func TestResidentDecisionRetryEndsAtTheFirstDown(t *testing.T) {
 		// The retry decision runs: a walk to a spot in the east field.
 		retry := func() {
 			reset()
-			r.downGuard.startRetry(east.Index, 300, *now)
+			r.downGuard.startRetry(r, east.Index, 300, *now)
 			r.decision.active = &residentDecisionActive{kind: residentOptionRetrySpot, id: residentOptionRetrySpot, at: *now}
 			r.training.replacement, r.training.replacementFloor = aiWaypoint{x: 527, y: 148}, 300
 			*now = now.Add(5 * time.Minute)
@@ -1244,7 +1244,7 @@ func TestResidentDecisionRetryEndsAtTheFirstDown(t *testing.T) {
 		// A down on a native route to the retried area does too.
 		if route := residentNativeRouteByID("giiru-danna-training"); route != nil {
 			reset()
-			r.downGuard.startRetry(route.Destination.Encounter, route.Destination.Floor, *now)
+			r.downGuard.startRetry(r, route.Destination.Encounter, route.Destination.Floor, *now)
 			r.decision.active = &residentDecisionActive{kind: residentOptionRetrySpot, at: *now}
 			r.training.replacementFloor = 0
 			r.nativeRouteID = route.ID
@@ -1412,6 +1412,82 @@ func TestResidentDecisionOptionsDoNotWalkThroughABlockedArea(t *testing.T) {
 		w.placeOnFloor(e, 300, 527, 148, e.dir)
 		if !w.runResidentTrainingCandidate(e, &r.waitCap, spot, *now) {
 			t.Fatal("the training candidate should run again after the cooldown")
+		}
+	})
+}
+
+// Codex on 8944278aa: a resident that turns back to resupply keeps its old
+// training target and its retry decision, but the retry trip is over. Downs
+// from then on count only under the normal rule, against the area where
+// they happened.
+func TestResidentDecisionRetryProbeEndsWhenTheResidentTurnsBack(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := decisionResident(t, w, "")
+		r := e.aiActor.resident
+		east, west := w.residentEncounterArea(312), w.residentEncounterArea(470)
+		if east == nil || west == nil || east.Floor != 300 {
+			t.Skip("no Jiru fields")
+		}
+		start := func() {
+			r.downGuard = residentDownGuard{}
+			r.returning, r.clinicVisited, r.defeats, r.nativeRouteID = false, false, 0, ""
+			w.placeOnFloor(e, 300, 527, 148, e.dir) // inside the retried east field
+			r.downGuard.startRetry(r, east.Index, 300, *now)
+			r.decision.active = &residentDecisionActive{kind: residentOptionRetrySpot, id: residentOptionRetrySpot, at: *now}
+			r.training.replacement, r.training.replacementFloor = aiWaypoint{x: 527, y: 148}, 300
+			*now = now.Add(5 * time.Minute)
+		}
+		ordinary := func(name string) {
+			t.Helper()
+			w.noteResidentCharacterDown(e, east) // in the old area
+			w.noteResidentCharacterDown(e, west) // in the adjacent one
+			g := r.downGuard
+			if w.residentDownBlocked(e, east.Index) || w.residentDownBlocked(e, west.Index) || g.probe != nil ||
+				len(g.downs[east.Index]) != 1 || len(g.downs[west.Index]) != 1 {
+				t.Fatalf("%s: downs after turning back must count once each under the normal rule: %+v", name, g)
+			}
+		}
+
+		// The normal resupply switch: two defeats in the field turn it back.
+		start()
+		r.defeats = 2
+		hp, _ := w.maxHPMP(e)
+		e.char.HP = hp
+		w.prepareAIResident(e)
+		if !r.returning {
+			t.Fatal("two defeats in the field should send the resident back to resupply")
+		}
+		w.stepAIResident(e)
+		if r.downGuard.probe != nil {
+			t.Fatal("turning back should end the probe")
+		}
+		ordinary("after the resupply switch")
+
+		// Going down right as it turns back, before its next step, inside
+		// the old area: still not the probe.
+		start()
+		r.returning = true
+		ordinary("while turning back")
+
+		// A new clinic visit ends it too; an old clinic flag does not.
+		start()
+		r.clinicVisited = true
+		ordinary("after a clinic visit")
+		r.downGuard = residentDownGuard{}
+		r.clinicVisited = true
+		r.downGuard.startRetry(r, east.Index, 300, *now)
+		r.decision.active = &residentDecisionActive{kind: residentOptionRetrySpot, at: *now}
+		r.downGuard.endProbeOnRetreat(r)
+		if r.downGuard.probe == nil {
+			t.Fatal("a clinic flag left from before the retry must not end it")
+		}
+
+		// Still heading to the retried area: one down there closes it.
+		start()
+		w.noteResidentCharacterDown(e, east)
+		if !w.residentDownBlocked(e, east.Index) {
+			t.Fatal("a down on the retry trip should close the retried area")
 		}
 	})
 }

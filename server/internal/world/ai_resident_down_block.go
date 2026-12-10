@@ -37,6 +37,9 @@ const residentDangerRetryProbe = 30 * time.Minute
 type residentRetryProbe struct {
 	area, floor    int
 	started, until time.Time
+	// clinic is the resident's clinic flag when the retry started: only a
+	// clinic visit after that ends the probe.
+	clinic bool
 }
 
 type residentDownGuard struct {
@@ -45,8 +48,18 @@ type residentDownGuard struct {
 	probe   *residentRetryProbe // the running danger retry, if any
 }
 
-func (g *residentDownGuard) startRetry(area, floor int, now time.Time) {
-	g.probe = &residentRetryProbe{area: area, floor: floor, started: now, until: now.Add(residentDangerRetryProbe)}
+func (g *residentDownGuard) startRetry(r *aiResident, area, floor int, now time.Time) {
+	g.probe = &residentRetryProbe{area: area, floor: floor, started: now, until: now.Add(residentDangerRetryProbe), clinic: r.clinicVisited}
+}
+
+// endProbeOnRetreat ends the probe once the resident turns back to resupply
+// or retreats (Codex on 8944278aa): the leftover training target still
+// points at the retried area, but the trip is over, and later downs count
+// under the normal rule against where they happened.
+func (g *residentDownGuard) endProbeOnRetreat(r *aiResident) {
+	if g.probe != nil && (r.returning || r.clinicVisited && !g.probe.clinic) {
+		g.probe = nil
+	}
 }
 
 // residentRetryProbeTrip reports that a down at area happened on the running
@@ -55,6 +68,7 @@ func (g *residentDownGuard) startRetry(area, floor int, now time.Time) {
 // native route to it.
 func (w *World) residentRetryProbeTrip(e *entity, area *data.EncountArea) bool {
 	r := e.aiActor.resident
+	r.downGuard.endProbeOnRetreat(r)
 	probe := r.downGuard.probe
 	if probe == nil || !w.now().Before(probe.until) {
 		return false

@@ -271,6 +271,7 @@ func (w *World) startAIResident(p *aiActorProfile) {
 
 func (w *World) stepAIResident(e *entity) {
 	p, r := e.aiActor, e.aiActor.resident
+	r.downGuard.endProbeOnRetreat(r)
 	if w.stepResidentSharedAssist(e) || e.assistTask != nil {
 		return
 	}
