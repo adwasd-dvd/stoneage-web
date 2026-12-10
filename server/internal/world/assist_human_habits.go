@@ -69,32 +69,44 @@ func (w *World) humanHabitKey() string {
 	return fmt.Sprintf("assist-learned-human-habits:v1:%d", w.aiActors.line)
 }
 
-func (w *World) humanHabitBook() map[string]*humanHabitBand {
+// humanHabitBook returns the line's saved book, loading it once. When the
+// store cannot be read it returns false and keeps nothing cached, so a later
+// call retries instead of an empty book overwriting the saved samples.
+func (w *World) humanHabitBook() (map[string]*humanHabitBand, bool) {
 	roster := w.aiActors
 	if roster.humanHabits != nil {
-		return roster.humanHabits
+		return roster.humanHabits, true
 	}
-	roster.humanHabits = make(map[string]*humanHabitBand)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if raw, err := w.db.GetKV(ctx, w.humanHabitKey()); err == nil && raw != "" {
+	raw, err := w.db.GetKV(ctx, w.humanHabitKey())
+	if err != nil {
+		w.log.Warn("读取真人玩法样本失败", "error", err)
+		return nil, false
+	}
+	book := make(map[string]*humanHabitBand)
+	if raw != "" {
 		var saved map[string]*humanHabitBand
-		if json.Unmarshal([]byte(raw), &saved) == nil {
-			for key, band := range saved {
-				if band != nil {
-					roster.humanHabits[key] = band
-				}
+		if err := json.Unmarshal([]byte(raw), &saved); err != nil {
+			w.log.Warn("真人玩法样本无法解析，重新累计", "error", err)
+		}
+		for key, band := range saved {
+			if band != nil {
+				book[key] = band
 			}
 		}
 	}
-	return roster.humanHabits
+	roster.humanHabits = book
+	return book, true
 }
 
+// countRecoveryItems counts carried battle recovery items by quantity, so a
+// stack of five potions is five, not one slot.
 func (w *World) countRecoveryItems(e *entity) int {
 	n := 0
 	for i := range e.inv {
 		if e.inv[i] != nil && isBattleRecovery(w.itemDef(e.inv[i])) {
-			n++
+			n += e.inv[i].count()
 		}
 	}
 	return n
@@ -134,17 +146,23 @@ func (w *World) observeHumanHabits() {
 			s.room = human.fight.room
 			s.battles++
 		}
-		n := w.countRecoveryItems(human)
-		if n < s.last {
-			s.used += s.last - n
-		} else {
-			s.added += n - s.last
-		}
-		s.last = n
-		if s.last == 0 && s.carried > 0 {
-			s.ranOut = true
-		}
+		s.observeSupply(w.countRecoveryItems(human))
 	}
+}
+
+// observeSupply folds the current carried recovery quantity into the
+// session: drops are use, rises are restock, and reaching zero from a
+// positive count is running out, also after a mid-session restock.
+func (s *humanHabitSession) observeSupply(n int) {
+	if n < s.last {
+		s.used += s.last - n
+	} else {
+		s.added += n - s.last
+	}
+	if n == 0 && s.last > 0 {
+		s.ranOut = true
+	}
+	s.last = n
 }
 
 // observeHumanBattleCommand records the kind of command a human chose while a
@@ -159,7 +177,10 @@ func (w *World) observeHumanBattleCommand(e *entity, kind string) {
 }
 
 func (w *World) finishHumanHabitSession(human *entity, s *humanHabitSession) {
-	book := w.humanHabitBook()
+	book, ok := w.humanHabitBook()
+	if !ok {
+		return // the saved book is unreadable; drop this sample rather than overwrite it
+	}
 	key := humanHabitBandKey(s.band)
 	band := book[key]
 	if band == nil {
@@ -231,7 +252,11 @@ func (w *World) finishHumanHabitSession(human *entity, s *humanHabitSession) {
 // level band used, for residents planning their own settings. It needs at
 // least three sessions.
 func (w *World) learnedHumanRecovery(level int) (fieldRecovery, bool) {
-	band := w.humanHabitBook()[humanHabitBandKey(max(0, level-1)/humanHabitBandWidth)]
+	book, ok := w.humanHabitBook()
+	if !ok {
+		return fieldRecovery{}, false
+	}
+	band := book[humanHabitBandKey(max(0, level-1)/humanHabitBandWidth)]
 	if band == nil || band.Sessions < 3 {
 		return fieldRecovery{}, false
 	}

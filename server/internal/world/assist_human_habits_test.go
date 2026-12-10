@@ -1,9 +1,13 @@
 package world
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
+
+	"sa/server/internal/store"
 )
 
 func TestSparringResidentsLearnHumanBattleAndSupplyHabits(t *testing.T) {
@@ -121,6 +125,88 @@ func TestSparringResidentsLearnHumanBattleAndSupplyHabits(t *testing.T) {
 		w.aiActors.humanHabits = nil
 		if r, ok := w.learnedHumanRecovery(40); !ok || r.healHP != 80 {
 			t.Error("saved human habit samples must reload")
+		}
+	})
+}
+
+type habitReadFailStore struct {
+	store.Store
+	puts int
+}
+
+func (s *habitReadFailStore) GetKV(context.Context, string) (string, error) {
+	return "", errors.New("store unavailable")
+}
+
+func (s *habitReadFailStore) PutKV(context.Context, string, string) error {
+	s.puts++
+	return nil
+}
+
+// Supplies are counted by quantity, a run-out after a restock still counts,
+// and an unreadable saved book is neither cached empty nor overwritten.
+func TestHumanHabitSupplyQuantityAndUnreadableBook(t *testing.T) {
+	w, db, game := setup(t)
+	x, y := walkableAt(t, game, fishingVillage)
+	char := newChar(t, db, "玩法堆叠", fishingVillage, x, y)
+	char.Level = 12
+	w.Enter(char, &fakeClient{})
+	id := int(char.ID)
+	saved := `{"Lv.11-20":{"sessions":4,"healHPSum":200}}`
+	if err := db.PutKV(t.Context(), "assist-learned-human-habits:v1:1", saved); err != nil {
+		t.Fatal(err)
+	}
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		human := w.players[id]
+		medicine := w.cheapestResidentMedicine()
+		if medicine == nil {
+			t.Fatal("no recovery item in data")
+		}
+		stack := w.newItem(medicine)
+		stack.Pile = 4
+		slot := w.addItem(human.inv, stack)
+		if n := w.countRecoveryItems(human); n != 4 {
+			t.Fatalf("a stack of four potions should count as four, got %d", n)
+		}
+		human.inv[slot] = nil
+
+		finish := func() {
+			// Starts empty, restocks two, then uses them up.
+			s := &humanHabitSession{band: 1, started: w.now(), commands: map[string]int{}}
+			w.aiActors.habitSessions = map[*entity]*humanHabitSession{human: s}
+			observe := func() { s.observeSupply(w.countRecoveryItems(human)) }
+			two := w.newItem(medicine)
+			two.Pile = 2
+			slot := w.addItem(human.inv, two)
+			observe()
+			human.inv[slot] = nil
+			observe()
+			if s.added != 2 || s.used != 2 || !s.ranOut {
+				t.Fatalf("restocked-then-emptied session: %+v", s)
+			}
+			w.finishHumanHabitSession(human, s)
+			delete(w.aiActors.habitSessions, human)
+		}
+
+		failing := &habitReadFailStore{Store: db}
+		w.db = failing
+		finish()
+		if w.aiActors.humanHabits != nil || failing.puts != 0 || w.aiActors.summons.HabitSessions != 0 {
+			t.Fatalf("an unreadable book must not be cached or overwritten: book=%v puts=%d",
+				w.aiActors.humanHabits, failing.puts)
+		}
+		if _, ok := w.learnedHumanRecovery(12); ok {
+			t.Error("no learned setting while the book cannot be read")
+		}
+		w.db = db
+		finish()
+		band := w.aiActors.humanHabits["Lv.11-20"]
+		if band == nil || band.Sessions != 5 || band.HealHPSum != 200 || band.RanOutSessions != 1 ||
+			band.RestockedSum != 2 || band.CarriedNoneStart != 1 {
+			t.Fatalf("saved samples should be kept and the new one added: %+v", band)
 		}
 	})
 }
