@@ -96,3 +96,31 @@ func spotDiagCaller() string {
 	name := runtime.FuncForPC(pc).Name()
 	return name[strings.LastIndex(name, ".")+1:]
 }
+
+// residentBattleActivity names, coarsely, what a resident was doing when it
+// fought outside a training window.
+func residentBattleActivity(e *entity) string {
+	r := e.aiActor.resident
+	switch task := e.assistTask; {
+	case task != nil && task.training != nil:
+		return "assist_training"
+	case task != nil && task.capture != nil:
+		return "assist_capture"
+	case task != nil:
+		return "assist_other"
+	case r.script != nil:
+		return "script"
+	case r.nativeRouteID != "":
+		return "native_route"
+	case r.training.assigned:
+		return "assigned_not_started"
+	}
+	goal := e.aiActor.goal
+	if i := strings.IndexAny(goal, " ·(（0123456789"); i > 0 {
+		goal = goal[:i]
+	}
+	if goal == "" {
+		return "other"
+	}
+	return "goal:" + goal
+}
