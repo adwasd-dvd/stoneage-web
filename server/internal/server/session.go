@@ -152,6 +152,11 @@ func (s *session) Kick(reason string) {
 	})
 }
 
+// receiptBurst is the bucket for BattleDone/BattleDoneSupport; it refills one per second.
+const receiptBurst = 4
+
+var sessionClock = time.Now // the rate limiter's clock; tests pin it
+
 func (s *session) run(parent context.Context) {
 	ctx, cancel := context.WithCancel(parent)
 	s.cancel = cancel
@@ -159,7 +164,8 @@ func (s *session) run(parent context.Context) {
 	go s.writeLoop(ctx)
 	s.Send(&proto.Hello{Version: Version, ServerTime: int(time.Now().Unix())})
 
-	tokens, last := float64(msgsPerSecond), time.Now()
+	tokens, last := float64(msgsPerSecond), sessionClock()
+	receipts := float64(receiptBurst)
 	for {
 		// 还没登录的连线只给 loginTimeout 完成登录，免得空连线挂一堆
 		wait := idleTimeout
@@ -176,15 +182,32 @@ func (s *session) run(parent context.Context) {
 			s.Kick("只接受文本消息")
 			break
 		}
-		now := time.Now()
+		now := sessionClock()
 		tokens = min(msgsPerSecond, tokens+now.Sub(last).Seconds()*msgsPerSecond)
+		receipts = min(receiptBurst, receipts+now.Sub(last).Seconds())
 		last = now
-		if tokens < 1 {
-			s.Send(&proto.Error{Code: "rate", Message: "发送过快"})
-			continue
-		}
-		tokens--
 		m, err := proto.DecodeClient(b)
+		// BattleDone (EO) follows the client's post-battle cleanup burst (up to a
+		// bag of auto-dropped meat), so receipts draw on a small bucket of their
+		// own instead of being dropped with the burst.
+		switch m.(type) {
+		case *proto.BattleDone, *proto.BattleDoneSupport:
+			if receipts >= 1 {
+				receipts--
+				break
+			}
+			if tokens < 1 {
+				s.Send(&proto.Error{Code: "rate", Message: "发送过快"})
+				continue
+			}
+			tokens--
+		default:
+			if tokens < 1 {
+				s.Send(&proto.Error{Code: "rate", Message: "发送过快"})
+				continue
+			}
+			tokens--
+		}
 		if err != nil {
 			s.log.Debug("消息格式不对", "err", err)
 			s.Send(&proto.Error{Code: "bad_message", Message: "消息格式不对"})

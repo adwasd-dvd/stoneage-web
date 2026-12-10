@@ -92,3 +92,15 @@ func (w *World) battleScreenOpen(e *entity) bool {
 	}
 	return false
 }
+
+// BattleScreenOpen reports whether the character is still held on its final
+// battle screen (BATTLE_CHARMODE_FINAL), waiting for BattleDone.
+func (w *World) BattleScreenOpen(charID int) bool {
+	open := false
+	w.Do(func() {
+		if e := w.players[charID]; e != nil {
+			open = !e.battleScreenUntil.IsZero()
+		}
+	})
+	return open
+}
