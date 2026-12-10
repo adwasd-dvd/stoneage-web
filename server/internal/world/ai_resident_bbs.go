@@ -418,7 +418,7 @@ func (post *ResidentBBSPost) countAdoption(result string, delta int) {
 // forum. A window without a single measured spot is marked unusable.
 func residentBBSTrainingWindow(e *entity, trial *residentTrainingTrial, score residentTrainingScore,
 	sample residentTrainingSample, elapsed time.Duration) residentBBSWindow {
-	window := residentBBSWindow{floor: e.floor, area: trial.area, level: e.char.Level, minutes: elapsed.Minutes(),
+	window := residentBBSWindow{floor: residentTrialFloor(e, trial), area: trial.area, level: e.char.Level, minutes: elapsed.Minutes(),
 		score: score.PerMinute, battles: score.Wins + score.Escapes, petDowns: score.PetDowns,
 		unsafe: sample.Avoid || score.Deaths > 0 || score.Defeats > 0}
 	if spot := sample.Spot; spot != nil {

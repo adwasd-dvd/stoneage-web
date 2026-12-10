@@ -528,11 +528,14 @@ func (w *World) shopBuyUnits(p, n *entity, g shopGood, count, unitPrice int, exa
 	if budget, limited := w.assistGoalBudget(p); limited && total > budget {
 		return false // a goal segment's gold limit refuses the purchase before any charge
 	}
+	added := 0
 	for range count {
 		if w.addItem(p.inv, w.newItem(g.def)) < 0 {
 			break
 		}
+		added++
 	}
+	w.observeHumanSupplyBought(p, g.def, added)
 	if total != 0 {
 		p.noteResidentGold(fmt.Sprintf("向%s购买%s ×%d", n.name, g.def.Name, count))
 		p.char.Gold -= total

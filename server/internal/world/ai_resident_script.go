@@ -543,6 +543,16 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 			run.huntTravelBattles, run.huntBattles, run.huntSightings, run.huntAttempts)
 	}
 	w.recordAIProfile(e.aiActor, kind, run.script.Title+" · "+reason)
+	if !complete {
+		// A paused quest or script is not offered again by the decision
+		// point for a while: in the #570 replay one native quest that could
+		// not continue was chosen again and again.
+		id := residentOptionActivity + ":script"
+		if len(run.script.Code) > 0 && scriptArg(run.script.Code[0], 0) == "activity" {
+			id = residentOptionActivity + ":quest"
+		}
+		r.decision.markUnavailable(id, w.now())
+	}
 	run.practice.restore(w, e)
 	r.script = nil
 	e.aiActor.goal = ""

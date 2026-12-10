@@ -586,6 +586,9 @@ func (w *World) inspectResidentNativeTraining(e *entity, checks *[]residentStall
 		case script.RequiredEvent != 0 && !e.eventDone(script.RequiredEvent):
 			reject(script.Title, "尚未完成原生前置任务")
 			continue
+		case w.residentDownBlocked(e, script.Destination.Encounter):
+			reject(script.Title, residentDownBlockReason)
+			continue
 		}
 		if d.floor == 10006 && residentDungeonAt(e.floor) == &residentDungeons[1] {
 			// Inside Abu the normal training policy evaluates every floor and

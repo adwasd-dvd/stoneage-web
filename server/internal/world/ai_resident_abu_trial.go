@@ -167,6 +167,7 @@ func (w *World) stepResidentAbuTrial(e *entity) bool {
 		reason = "需要返程或养护"
 	default:
 		e.aiActor.goal = "阿布六楼短试练"
+		markResidentActivity(e, activityTraining)
 		w.walkResidentPracticeArea(e, trial.anchor, residentAbuTrialArea)
 		return true
 	}

@@ -489,6 +489,7 @@ func (w *World) walkResidentForage(e *entity, spot aiWaypoint) bool {
 	r := e.aiActor.resident
 	w.pauseResidentTraining(e)
 	e.aiActor.goal = "打猎攒口粮和补给钱"
+	markResidentActivity(e, activityForage)
 	switch e.floor {
 	case r.circuit.homeFloor:
 		w.walkAIResident(e, r.circuit.leaveHome[r.doorOffset])

@@ -58,49 +58,90 @@ func (b *Battle) prepareTurnAction(action turnAction, command Command, ev *[]Eve
 	return c, true
 }
 
+// executeCombo is the BATTLE_COM_COMBO branch of BATTLE_Battling for one
+// planned group (battle.c:8798-8802, 10387-10434).
+//
+// Only the entry that opens the group goes through BATTLE_PetLoyalCheck.
+// ComboCheck2 then asks whether a later member can still act; if none can,
+// the opener attacks alone. Members absorbed into the combo only run their
+// status sequence and must still be able to move. When the opener cannot
+// combine, the next member opens the rest of the group without a new roll.
 func (b *Battle) executeCombo(group []turnAction, cmds map[int]Command, ev *[]Event) []*Fighter {
-	var participants []*Fighter
-	var commands []Command
-	canCombine := true
 	target := cmds[group[0].slot].Target
-	for _, action := range group {
-		c, ok := b.prepareTurnAction(action, cmds[action.slot], ev)
-		if ok {
-			participants = append(participants, action.f)
-			commands = append(commands, c)
-			canCombine = canCombine && basicMelee(action.f, c) && c.Target == target
+	for len(group) > 0 {
+		// BATTLE_Battling stops taking entries once one side is gone; a
+		// member left after a solo strike ended the battle must not tick.
+		if over, _ := b.Over(); over {
+			return nil
 		}
-	}
-	if len(participants) < 2 || !canCombine {
-		for i, f := range participants {
-			if over, _ := b.Over(); over {
-				break
-			}
-			if !f.Alive() {
+		lead := group[0]
+		c, ok := b.prepareTurnAction(lead, cmds[lead.slot], ev)
+		rest := group[1:]
+		if !ok || !basicMelee(lead.f, c) || c.Target != target || !comboFollowerReady(rest) {
+			b.soloComboMember(lead.f, c, ok, cmds, ev)
+			group = rest
+			continue
+		}
+		participants := []*Fighter{lead.f}
+		for _, action := range rest {
+			f := action.f
+			if b.F[action.slot] != f || !f.Alive() {
 				continue
 			}
-			b.act(f, commands[i], ev)
-			b.afterAct(f, ev)
-			f.tickProfessionBoundary(ev)
-			b.withdrawPetsOfFlownPlayers(ev)
-			b.reviveKnockedOutPlayers(cmds, ev)
-			b.settleActionRewards(f, nil)
+			if _, ok := b.statusSeq(f, cmds[action.slot], ev); !ok || !f.Alive() || !f.canMove() {
+				continue
+			}
+			participants = append(participants, f)
 		}
-		return nil
+		return b.strikeTogether(participants, target, ev)
 	}
+	return nil
+}
 
+// comboFollowerReady is ComboCheck2: a later member of the group is alive
+// and able to move before its own status sequence runs.
+func comboFollowerReady(rest []turnAction) bool {
+	for _, action := range rest {
+		if action.f.Alive() && action.f.canMove() {
+			return true
+		}
+	}
+	return false
+}
+
+func (b *Battle) soloComboMember(f *Fighter, c Command, ok bool, cmds map[int]Command, ev *[]Event) {
+	if over, _ := b.Over(); over || !ok || !f.Alive() {
+		return
+	}
+	b.act(f, c, ev)
+	b.afterAct(f, ev)
+	f.tickProfessionBoundary(ev)
+	b.withdrawPetsOfFlownPlayers(ev)
+	b.reviveKnockedOutPlayers(cmds, ev)
+	b.settleActionRewards(f, nil)
+}
+
+// strikeTogether is BATTLE_Combo (battle_event.c:5336). Every member strikes
+// without the dodge or guardian checks and the summed damage lands on the
+// last strike. The events of one combo share a Joint number so the client
+// can bring the attackers in together, as the single "BY" block does.
+func (b *Battle) strikeTogether(participants []*Fighter, target int, ev *[]Event) []*Fighter {
 	defender := b.pickTarget(participants[0], target)
 	if defender == nil {
 		participants[0].tickProfessionBoundary(ev)
 		return nil
 	}
+	b.jointSeq++
 	var impact comboImpact
 	for i, f := range participants {
 		e, _ := b.attackOnce(f, defender, attackOpts{name: "合击", combined: &impact}, false)
 		if i == len(participants)-1 && (e.Result != Trapped || impact.player > 0) {
 			impact.apply(f, defender, &e)
 		}
+		e.Joint = b.jointSeq
 		*ev = append(*ev, e)
+	}
+	for _, f := range participants {
 		b.afterAct(f, ev)
 	}
 	// GMSV resolves an actual combo as the lead entry's command.

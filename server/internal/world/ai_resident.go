@@ -16,10 +16,13 @@ const (
 
 type aiResident struct {
 	bbsTally                     *residentBBSTally // evidence toward a forum post (#525)
+	activity                     residentActivity  // this step's activity category, diagnostics only
 	nextBBSPost                  time.Time
 	bbsCandidates                map[residentBBSCandidateKey]residentBBSCandidate // spots chosen from forum posts
 	stall                        residentStall
 	waitCap                      residentWaitCap
+	decision                     residentDecisionPoint
+	downGuard                    residentDownGuard
 	assistTravel                 residentAssistTravel
 	assistWorkflow               residentAssistWorkflow
 	doorOffset, trainingSteps    int
@@ -270,6 +273,9 @@ func (w *World) startAIResident(p *aiActorProfile) {
 
 func (w *World) stepAIResident(e *entity) {
 	p, r := e.aiActor, e.aiActor.resident
+	r.activity = ""
+	// The retry probe is checked before any controller can take over.
+	w.checkResidentRetryProbe(e)
 	if w.stepResidentSharedAssist(e) || e.assistTask != nil {
 		return
 	}
@@ -293,6 +299,9 @@ func (w *World) stepAIResident(e *entity) {
 	if w.aiActors.adaptiveTraining && !r.training.start.IsZero() {
 		defer func() {
 			if p.goal != "train" {
+				if !r.training.start.IsZero() {
+					w.bumpSpotDiag("left_for:" + string(residentActivityOf(e)))
+				}
 				w.pauseResidentTraining(e)
 			}
 		}()
@@ -668,6 +677,9 @@ func (w *World) stepAIResident(e *entity) {
 				w.advanceResidentFishingRoute(e)
 			}
 			if r.circuit != circuit && adaptive {
+				if !r.training.start.IsZero() {
+					w.bumpSpotDiag("reset:circuit_change")
+				}
 				r.training.start = time.Time{}
 				r.training.assigned = false
 			}
@@ -678,6 +690,7 @@ func (w *World) stepAIResident(e *entity) {
 		}
 		if waypoint, moving := residentExpeditionWaypoint(e); moving {
 			p.goal = "explore"
+			markResidentActivity(e, activityExplore)
 			w.walkAIResident(e, waypoint)
 			return
 		}
@@ -718,6 +731,7 @@ func (w *World) stepAIResident(e *entity) {
 		return
 	}
 	p.goal = "explore"
+	markResidentActivity(e, activityExplore)
 	w.walkAIResident(e, goal)
 }
 
