@@ -134,15 +134,7 @@ func (w *World) adjustResidentAdmission() (total, paused int) {
 			candidates = append(candidates, actor)
 		}
 	}
-	target := total
-	switch {
-	case p.hostLimit <= 1:
-		target = min(total, 16)
-	case p.hostLimit <= 4:
-		target = min(total, 32)
-	case p.hostLimit <= 16:
-		target = min(total, 48)
-	}
+	target := residentAdmissionTarget(p.hostLimit, total)
 	if p.admissionLimit == 0 || target < p.admissionLimit {
 		p.admissionLimit, p.headroomSamples = target, 0
 	} else if target > p.admissionLimit {
@@ -202,6 +194,19 @@ func (w *World) adjustResidentAdmission() (total, paused int) {
 		}
 	}
 	return total, paused
+}
+
+// residentAdmissionTarget is the active-roster size the host limit allows.
+func residentAdmissionTarget(hostLimit, total int) int {
+	switch {
+	case hostLimit <= 1:
+		return min(total, 16)
+	case hostLimit <= 4:
+		return min(total, 32)
+	case hostLimit <= 16:
+		return min(total, 48)
+	}
+	return total
 }
 
 func (w *World) residentCanPause(actor *aiActorProfile) bool {

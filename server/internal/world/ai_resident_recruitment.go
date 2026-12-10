@@ -30,7 +30,10 @@ type residentRecruitment struct {
 	refused  map[*aiActorProfile]bool
 	woken    int
 	sparring int
-	joinedBy [summonTierExtreme + 1]int
+	// wakeBlocked notes that a paused resident could not be woken because the
+	// active roster was full and nobody could yield; it limits panel updates.
+	wakeBlocked bool
+	joinedBy    [summonTierExtreme + 1]int
 	// status is the latest response sent to the requester. It stays readable
 	// on the handle after the summon has finished.
 	status proto.AssistPartyRecruitStatus
@@ -207,7 +210,10 @@ func (w *World) tickResidentRecruitments(now time.Time) {
 				switch {
 				case w.players[peer.id] != peer || !peer.busy() && peer.window == nil && !w.availableResidentRecruit(leader, peer):
 					w.dropSummonResponder(leader, req, peer, "有居民无法继续会合")
-				case !now.Before(deadline) && !peer.busy():
+				case !now.Before(deadline):
+					// Release the slot even if the responder is still in a battle or
+					// another interaction; that interaction continues untouched and the
+					// responder is not asked again.
 					w.dropSummonResponder(leader, req, peer, peer.name+" 未能按时会合，空出名额继续召集")
 				}
 			}

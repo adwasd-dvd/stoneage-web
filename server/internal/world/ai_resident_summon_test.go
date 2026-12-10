@@ -486,3 +486,196 @@ func TestPartySummonSparringLingerReuseRecallAndCap(t *testing.T) {
 		}
 	})
 }
+
+// activeResidents counts roster residents that are not paused, the quantity
+// the admission limit caps.
+func activeResidents(w *World) int {
+	active := 0
+	for _, p := range w.aiActors.profiles {
+		if p.resident != nil && !p.suspended {
+			active++
+		}
+	}
+	return active
+}
+
+func TestPartySummonWakeRespectsAdmissionLimit(t *testing.T) {
+	// Resident 0 (Lv.80) is online but cannot be paused; resident 1 (Lv.44)
+	// is paused and in the tier-2 range of a Lv.30 summon.
+	w, id, client := newSummonFixture(t, 30, 80, 44)
+	w.Do(func() {
+		w.EnableResidentPacing()
+		sleeper := w.aiActors.profiles[aiCompanionProfiles+1]
+		w.removeAIActor(sleeper)
+		sleeper.suspended = true
+		w.residentPace.admissionLimit = activeResidents(w)
+	})
+	w.AssistPartyRecruit(id, proto.AssistPartyRecruit{Action: "start", Count: 2, Purpose: "quest"})
+	w.Do(func() {
+		now, restore := freezeClock(w)
+		defer restore()
+		leader := w.players[id]
+		req := w.residentRecruitments[leader]
+		busy, sleeper := w.aiActors.profiles[aiCompanionProfiles], w.aiActors.profiles[aiCompanionProfiles+1]
+		busy.planning = true // working on a decision, like a battle, party or task
+		limit := w.residentPace.admissionLimit
+		if w.residentCanPause(busy) {
+			t.Fatal("fixture: the online resident must be unpausable")
+		}
+
+		req.started = now.Add(-summonTierStep)
+		w.tickResidentRecruitments(*now)
+		if !sleeper.suspended || len(req.waking) != 0 || req.woken != 0 {
+			t.Error("a full roster with nobody to yield must not wake a paused resident")
+		}
+		if active := activeResidents(w); active > limit {
+			t.Errorf("active roster %d exceeds admission limit %d", active, limit)
+		}
+		if w.residentRecruitments[leader] != req {
+			t.Fatal("the summon must keep waiting")
+		}
+		if status := lastSummonStatus(client); status == nil || !strings.Contains(status.Detail, "暂无可让位") {
+			t.Errorf("panel must explain the wait, got %+v", status)
+		}
+		// The admission pass cannot fix an overshoot either: it still finds
+		// nobody to pause, so the roster must not have been overfilled.
+		w.residentPace.hostLimit = 1
+		w.adjustResidentAdmission()
+		if active := activeResidents(w); active > w.residentPace.admissionLimit {
+			t.Errorf("active roster %d exceeds admission limit %d after admission", active, w.residentPace.admissionLimit)
+		}
+		w.residentPace.admissionLimit = limit
+
+		// Once a resident can yield, it is paused and the summon fills the slot.
+		busy.planning = false
+		w.removeAIActor(busy) // offline between steps: the admission pass may pause it
+		if !w.residentCanPause(busy) {
+			t.Fatal("fixture: the resident must now be pausable")
+		}
+		*now = now.Add(time.Second)
+		w.tickResidentRecruitments(*now)
+		if sleeper.suspended || len(req.waking) != 1 || req.woken != 1 {
+			t.Fatalf("a yieldable resident must make room for the summon, woken=%d", req.woken)
+		}
+		if !busy.suspended {
+			t.Error("the yielding resident must be paused")
+		}
+		if active := activeResidents(w); active > limit {
+			t.Errorf("active roster %d exceeds admission limit %d after yielding", active, limit)
+		}
+	})
+}
+
+func TestPartySummonExpiryReleasesBusyResponder(t *testing.T) {
+	w, id, _ := newSummonFixture(t, 30, 31, 30)
+	w.AssistPartyRecruit(id, proto.AssistPartyRecruit{Action: "start", Count: 2, Purpose: "quest"})
+	w.Do(func() {
+		now, restore := freezeClock(w)
+		defer restore()
+		leader := w.players[id]
+		req := w.residentRecruitments[leader]
+		if req == nil {
+			t.Fatal("summon did not start")
+		}
+		req.count = 1 // one open slot makes the hand-over visible
+		stuck, other := residentAt(w, 0), residentAt(w, 1)
+		if w.chooseResidentRecruitment(stuck) != leader {
+			t.Fatal("same-level resident did not respond")
+		}
+		respondWithoutMoving(w, leader, req, stuck)
+		if w.chooseResidentRecruitment(other) != nil {
+			t.Fatal("the only slot must be held by the first responder")
+		}
+		interaction := &trade{}
+		stuck.trade = interaction // still in an interaction at the deadline
+
+		*now = now.Add(summonArrivalWait)
+		req.started = *now // keep tier 1 so only the timeout is under test
+		w.tickResidentRecruitments(*now)
+		if _, ok := req.coming[stuck]; ok || stuck.aiActor.resident.recruitmentLeader != nil || !req.refused[stuck.aiActor] {
+			t.Fatal("a responder still busy at its deadline must release the slot")
+		}
+		if stuck.trade != interaction || w.players[stuck.id] != stuck {
+			t.Error("releasing the slot must not end the responder's interaction")
+		}
+		if w.chooseResidentRecruitment(other) != leader {
+			t.Error("another resident must be able to take the released slot")
+		}
+		stuck.trade = nil
+		if w.chooseResidentRecruitment(stuck) != nil {
+			t.Error("the released responder must not answer the same summon again")
+		}
+		w.stepResidentRecruitment(stuck)
+		if _, ok := req.coming[stuck]; ok {
+			t.Error("the released responder must not rebind after its interaction ends")
+		}
+	})
+}
+
+func TestPartySummonExpiredSparringIsNotRebound(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		offset time.Duration // relative to lingerUntil
+		reuse  bool
+	}{
+		{"inside window", -time.Second, true},
+		{"exactly 90 s", 0, false},
+		{"past 90 s", time.Second, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, db, game := setup(t)
+			x, y := walkableAt(t, game, fishingVillage)
+			char := newChar(t, db, "陪练过期", fishingVillage, x, y)
+			char.Level = 36
+			w.Enter(char, &fakeClient{})
+			w.Do(func() {
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Fatal(err)
+				}
+				w.aiActors.adaptiveTraining = true
+				w.aiActors.nextTick = w.now().Add(24 * time.Hour)
+				w.EnableSummonSparring()
+				w.Rules.EncounterRate = 0
+				now, restore := freezeClock(w)
+				defer restore()
+				leader := w.players[int(char.ID)]
+				leader.fs |= fsParty | fsTell
+				w.aiActors.profiles[aiCompanionProfiles].suspended = true
+
+				p := lingeringSparring(t, w, leader, now)
+				e := p.entity
+				lingerUntil := p.lingerUntil
+				*now = lingerUntil.Add(tc.offset)
+				// The summon arrives before the reclaim tick runs.
+				req, reason := w.startPartySummon(leader, 2, "train")
+				if reason != "" {
+					t.Fatal(reason)
+				}
+				_, bound := req.coming[e]
+				if bound != tc.reuse {
+					t.Fatalf("rebound=%v, want %v", bound, tc.reuse)
+				}
+				if !tc.reuse {
+					// A same-tick summon advance at tier 4 also runs before the reclaim.
+					req.started = now.Add(-3 * summonTierStep)
+					w.tickResidentRecruitments(*now)
+					if _, ok := req.coming[e]; ok || p.resident.recruitmentLeader != nil || !p.lingerUntil.Equal(lingerUntil) {
+						t.Fatal("an expired sparring resident must not be rebound before its recall")
+					}
+					w.tickSummonSparring(*now)
+					if p.entity != nil || w.players[e.id] != nil {
+						t.Error("the expired sparring resident must be recalled")
+					}
+					return
+				}
+				if p.resident.recruitmentLeader != leader || !p.lingerUntil.IsZero() {
+					t.Error("a re-summon inside the window must reuse the original sparring resident")
+				}
+				w.tickSummonSparring(*now)
+				if p.entity != e {
+					t.Error("the reused sparring resident must stay online")
+				}
+			})
+		})
+	}
+}
