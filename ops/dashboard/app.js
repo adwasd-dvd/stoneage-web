@@ -68,7 +68,7 @@ function metricCard(label, value, detail, progress) {
 }
 
 // Today's resident model calls and tokens per kind (#608), summed over lines.
-function modelUsageCard(lines) {
+function modelUsageCard(lines, total) {
   const names = { planning: "规划", stall: "卡住求助", decision: "练级决策", exchange: "兑换", behavior: "淘汰应对", chat: "聊天", dialogue: "NPC 对话" };
   const today = {};
   let day = "", cost = 0, month = 0, spike = false;
@@ -87,6 +87,11 @@ function modelUsageCard(lines) {
     }
   }
   if (!day) return null;
+  if (total) { // the $40 budget applies to all lines together (server.py)
+    cost = total.cost_today_usd;
+    month = total.projected_month_usd;
+    spike = total.usage_spike;
+  }
   const kinds = Object.keys(today);
   const calls = kinds.reduce((n, k) => n + today[k].calls, 0);
   const input = kinds.reduce((n, k) => n + today[k].input, 0);
@@ -146,7 +151,7 @@ function renderLiveMetrics() {
     metricCard("居民战斗", number(fighting) + " 人正在打",
       hasRates ? "最近每秒结算 " + displayRate("rounds_per_second") + " 个回合" : "等待回合统计")
   );
-  const usage = modelUsageCard(lines);
+  const usage = modelUsageCard(lines, live?.model_usage_total);
   detail.replaceChildren(
     ...(host ? [host] : []),
     ...(usage ? [usage] : []),

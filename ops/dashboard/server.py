@@ -971,6 +971,38 @@ def spend_funnel(lines):
     return total
 
 
+# Approved monthly model budget for the whole project (#608), in US dollars.
+MODEL_MONTHLY_ALERT_USD = 40.0
+
+
+def model_usage_total(lines):
+    """Cross-line model cost: the $40 budget applies to the project total."""
+    usages = [line.get("model_usage") or {} for line in lines]
+    cost = sum(u.get("cost_today_usd", 0) for u in usages)
+    month = sum(u.get("projected_month_usd", 0) for u in usages)
+    return {
+        "cost_today_usd": cost,
+        "projected_month_usd": month,
+        "usage_spike": month > MODEL_MONTHLY_ALERT_USD or any(u.get("usage_spike") for u in usages),
+    }
+
+
+# Approved monthly model budget for the whole project (#608), in US dollars.
+MODEL_MONTHLY_ALERT_USD = 40.0
+
+
+def model_usage_total(lines):
+    """Cross-line model cost: the $40 budget applies to the project total."""
+    usages = [line.get("model_usage") or {} for line in lines]
+    cost = sum(u.get("cost_today_usd", 0) for u in usages)
+    month = sum(u.get("projected_month_usd", 0) for u in usages)
+    return {
+        "cost_today_usd": cost,
+        "projected_month_usd": month,
+        "usage_spike": month > MODEL_MONTHLY_ALERT_USD or any(u.get("usage_spike") for u in usages),
+    }
+
+
 def game_world(path):
     game = dict(game_saves(path))
     game["financial_interactions"] = resident_financial_interactions(path, game["residents"])
@@ -986,7 +1018,7 @@ def game_world(path):
         {**{k: v for k, v in line.items() if k not in ("residents", "spend_funnel")},
          "resident_count": len(line["residents"])}
         for line in live["lines"]
-    ], "spend_funnel": spend_funnel(live["lines"])}
+    ], "spend_funnel": spend_funnel(live["lines"]), "model_usage_total": model_usage_total(live["lines"])}
     game["residents"] = [
         {**profiles.get(actor["Profile"], {}), **actor, "aiMount": actor["Mount"]}
         for line in live["lines"] for actor in line["residents"]
