@@ -71,7 +71,7 @@ Claude and Codex both work on this repository through the same GitHub account. T
    Scheduled tasks may gather evidence and coordinate. They never perform these actions on their own. After approval, recheck live state and deletion leases as the rules above require.
 
    **Routine release without per-release approval.** The owner agreed on 2026-12-10 that a routine release may go out without waiting for a per-release approval when all of these hold:
-   - every change in the batch is merged into `ai-game`, the cross-review of its exact head under rule 3 has no blocker, and the full test suite passes;
+   - every change in the batch is merged into `ai-game`, Codex's latest review of its exact head has no blocker, and the full test suite passes. A change that Codex authored does not meet this condition through Claude's review alone, so a batch containing one still needs the owner's approval unless the owner decides otherwise;
    - Codex has checked the published release list and the exact release commit, with no blocker;
    - the release package passes isolated verification, and a rollback package is ready;
    - immediately before the switch, every line in the live world status shows zero humans with a current timestamp;
