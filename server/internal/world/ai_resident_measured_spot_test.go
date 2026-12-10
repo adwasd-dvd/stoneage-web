@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"sa/server/internal/battle"
+	"sa/server/internal/proto"
 )
 
 // spotTrial puts one resident in training at its current encounter area on
@@ -168,4 +169,76 @@ func TestResidentActivityOfUsesStateNotLabels(t *testing.T) {
 			t.Fatalf("a native route should win, got %q", got)
 		}
 	})
+}
+
+// A capture task carries a training destination to approach its target, so
+// encounters on the way must count by the task's declared kind (capture),
+// while a plain training task still counts as training (#525 review).
+func TestResidentAssistBattlesCountByDeclaredTaskKind(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.aiActors.nextTick = w.now().Add(time.Hour)
+		w.Rules.EncounterRate = 1
+		w.EnableResidentPacing()
+		start := func(floor, x, y int, id string) *entity {
+			t.Helper()
+			for _, offset := range MOVE {
+				if _, warp := game.WarpAt(floor, x+offset[0], y+offset[1]); !warp &&
+					game.Tiles.Walkable(game.Floors[floor], x+offset[0], y+offset[1]) {
+					x, y = x+offset[0], y+offset[1]
+					break
+				}
+			}
+			e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], floor, x, y)
+			e.char.Level, e.char.HP = 120, -1
+			e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex, e.char.Charm = 350, 100, 200, 100, 100
+			if handle, result := w.startAssistTask(e, proto.AssistTaskControl{ID: id}); handle == nil || e.assistTask != handle {
+				t.Fatalf("%s did not start: %+v", id, result)
+			}
+			return e
+		}
+		battleOnTheWay := func(e *entity) {
+			area := game.Battle.AreaAt(e.floor, e.x, e.y)
+			index := -1
+			if area != nil {
+				index = area.Index
+			}
+			e.fight = &fight{room: &battleRoom{members: []*entity{e}}}
+			w.observeResidentPracticeBattle(e, index, []*battle.Fighter{{Name: "乌力"}})
+			e.fight = nil
+		}
+
+		capture := start(3300, 43, 67, "capture:191")
+		// The gold-cave capture approaches its target with a training
+		// destination (assist_capture.go stepPlayerAssistCapture). That needs
+		// the imported route catalogue, so attach the same approach here.
+		capture.assistTask.training = &playerAssistTraining{destination: residentTrainingDestination{floor: 3300}, step: -1}
+		if task := capture.assistTask; task.capture == nil || task.training == nil || task.kind != assistKindCapture {
+			t.Fatalf("expected a capture task that approaches with a training destination, got kind %q capture %v training %v",
+				task.kind, task.capture != nil, task.training != nil)
+		}
+		battleOnTheWay(capture)
+		// A task built without a declared kind still puts capture first.
+		kind := capture.assistTask.kind
+		capture.assistTask.kind = ""
+		if got := assistTaskActivity(capture.assistTask); got != activityAssistCapture {
+			t.Errorf("both fields set without a kind should be capture, got %q", got)
+		}
+		capture.assistTask.kind = kind
+		w.cancelAssistTask(capture, capture.assistTask)
+		w.removeAIActor(capture.aiActor)
+
+		training := start(10006, 25, 50, "abu-sixth-floor-training")
+		if task := training.assistTask; task.capture != nil || task.training == nil || task.kind != assistKindTraining {
+			t.Fatalf("expected a plain training task, got kind %q", task.kind)
+		}
+		battleOnTheWay(training)
+	})
+	spots := w.ResidentStatus(1).MeasuredSpots
+	if spots["no_window:assist_capture"] != 1 || spots["no_window:assist_training"] != 1 {
+		t.Fatalf("expected one capture and one training encounter, got %v", spots)
+	}
 }

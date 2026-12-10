@@ -158,12 +158,8 @@ func markResidentActivity(e *entity, activity residentActivity) {
 func residentActivityOf(e *entity) residentActivity {
 	r := e.aiActor.resident
 	switch task := e.assistTask; {
-	case task != nil && task.training != nil:
-		return activityAssistTraining
-	case task != nil && task.capture != nil:
-		return activityAssistCapture
 	case task != nil:
-		return activityAssistOther
+		return assistTaskActivity(task)
 	case r.script != nil:
 		return activityScript
 	case r.nativeRouteID != "":
@@ -181,4 +177,24 @@ func residentActivityOf(e *entity) residentActivity {
 		return activity
 	}
 	return activityOther
+}
+
+// assistTaskActivity classifies a shared-executor task by its declared kind.
+// Tasks built without one fall back to their fields, capture first, because
+// a capture approaches its target with a training destination.
+func assistTaskActivity(task *playerAssistTask) residentActivity {
+	switch task.kind {
+	case assistKindCapture:
+		return activityAssistCapture
+	case assistKindTraining:
+		return activityAssistTraining
+	case "":
+		switch {
+		case task.capture != nil:
+			return activityAssistCapture
+		case task.training != nil:
+			return activityAssistTraining
+		}
+	}
+	return activityAssistOther
 }
