@@ -945,11 +945,20 @@ func (b *Battle) drainAll(f *Fighter, s *data.Skill, ev *[]Event) {
 			dmg = max(1, t.HP/rideDiv)
 			pd := max(1, t.Ride.HP/rideDiv)
 			t.Ride.HP -= pd
+			t.Ride.Sync()
 			if t.Ride.HP <= 0 {
 				t.Ride.HP, t.Ride.Fell, e.Fall = 0, true, true
 			}
 			e.PetDamage = pd
 			total += pd
+		} else if t.unseatDeadMount() {
+			// The mount already went down as the battle pet (#623). Both
+			// routines still treat the owner as riding: the owner loses the
+			// riding share, the ride pet "loses" its minimum of 1, and with
+			// no HP left it drops the owner.
+			dmg = max(1, t.HP/rideDiv)
+			e.PetDamage, e.Fall = 1, true
+			total++
 		} else {
 			dmg = max(1, t.HP/div)
 		}

@@ -1,6 +1,10 @@
 package battle
 
-import "sa/server/internal/data"
+import (
+	"slices"
+
+	"sa/server/internal/data"
+)
 
 // 骑宠在战斗中的规则（battle_event.c）：
 //   BATTLE_adjustRidePet3A  攻击力：近战 人×0.8 + 宠×0.8，投掷（弓、回力镖、投掷类）人 + 宠×0.4；防御力 人×0.7 + 宠×0.7；
@@ -75,6 +79,20 @@ func (f *Fighter) mounted() bool {
 	return f.Ride != nil && f.Ride.Fighter != nil && !f.Ride.Fell
 }
 
+// unseatDeadMount throws the owner off a mount that already went down as the
+// battle pet (#623) and reports whether it did. The original does this in
+// the physical damage routines (BATTLE_DamageSub and its variants), which
+// drop the rider whenever the ride pet has no HP left, and in the skills
+// that unseat by the ride slot alone. Spell damage does not: there a ride
+// pet without HP is treated as no ride pet, and the owner stays up.
+func (f *Fighter) unseatDeadMount() bool {
+	if f.riding() || !f.mounted() {
+		return false
+	}
+	f.Ride.Fell = true
+	return true
+}
+
 func (f *Fighter) rideHP() int {
 	if f.Ride == nil {
 		return 0
@@ -100,6 +118,9 @@ func (b *Battle) syncSharedMounts(ev *[]Event) {
 		if lost <= 0 || b.F[slot+5] != pet || pet.Escaped {
 			continue
 		}
+		if pet.HP <= 0 && slices.ContainsFunc(*ev, func(e Event) bool { return e.Target == pet.Slot && e.Dead }) {
+			continue // a hit later in the same action already showed it down
+		}
 		*ev = append(*ev, Event{Actor: pet.Slot, Kind: Poison, Target: -1, Damage: lost, HP: pet.HP,
 			Dead: pet.HP <= 0, Status: pet.Status(), Guardian: -1})
 	}
@@ -117,6 +138,7 @@ func (f *Fighter) heal(amount int) (ch, pet int) {
 		ch = amount * cm / max(1, cm+pm)
 		pet = min(pm, amount-ch)
 		f.Ride.HP += pet
+		f.Ride.Sync()
 	}
 	ch = min(ch, f.MaxHP-f.HP)
 	f.HP += ch
@@ -182,19 +204,16 @@ func (f *Fighter) RiderDamageShare() (int, int) {
 // rideSplit 是 BATTLE_DamageSub 的分摊：*dmg 改成人分到的伤害，回传骑宠分到的伤害与是否因此落马。
 func (f *Fighter) rideSplit(dmg *int) (int, bool) {
 	if !f.riding() {
-		if f.mounted() {
-			// The mount already went down as the battle pet (#623): the
-			// owner takes this blow whole and is thrown off by it.
-			f.Ride.Fell = true
-			return 0, true
-		}
-		return 0, false
+		// A mount that already went down as the battle pet (#623): the
+		// owner takes this blow whole and is thrown off by it.
+		return 0, f.unseatDeadMount()
 	}
 	numerator, denominator := f.RiderDamageShare()
 	player := *dmg*numerator/denominator + 1
 	pet := *dmg - player + 1
 	*dmg = player
 	f.Ride.HP -= pet
+	f.Ride.Sync()
 	if f.Ride.HP <= 0 {
 		f.Ride.HP, f.Ride.Fell = 0, true
 		return pet, true

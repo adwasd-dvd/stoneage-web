@@ -40,6 +40,7 @@ func (b *Battle) tickSars(f *Fighter, ev *[]Event) {
 	if f.riding() {
 		pet = poisonDown(f.Ride.Base, f.Ride.HP)
 		f.Ride.HP -= pet
+		f.Ride.Sync()
 	}
 	*ev = append(*ev, Event{Actor: f.Slot, Kind: Poison, Skill: "毒煞", Target: -1, Guardian: -1,
 		Damage: hp, MPDamage: mp, PetDamage: pet, HP: f.HP, ActorMP: f.MP, RideHP: f.rideHP(), Status: f.Status()})

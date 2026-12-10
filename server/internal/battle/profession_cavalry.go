@@ -25,6 +25,7 @@ func (b *Battle) finishProfessionCavalry(a, d *Fighter, full, petPercent int, e 
 	case d.Vanish > 0:
 		d.Vanish--
 		e.Result = Vanished
+		e.Fall = d.unseatDeadMount()
 		return e
 	case d.Absorb > 0:
 		d.Absorb--
@@ -32,6 +33,7 @@ func (b *Battle) finishProfessionCavalry(a, d *Fighter, full, petPercent int, e 
 		d.HP = min(d.MaxHP, d.HP+player)
 		if d.riding() {
 			d.Ride.HP = min(d.Ride.MaxHP, d.Ride.HP+pet)
+			d.Ride.Sync()
 		}
 		e.Result, e.Damage, e.PetDamage, e.HP, e.RideHP = Absorbed, max(0, player), max(0, pet), d.HP, d.rideHP()
 		return e
@@ -78,8 +80,11 @@ func (b *Battle) applyCavalryDamage(target, source *Fighter, player, pet, full i
 	e.Damage, e.PetDamage = max(0, player), max(0, pet)
 	if target.riding() {
 		target.Ride.HP = max(0, min(target.Ride.MaxHP, target.Ride.HP-pet))
+		target.Ride.Sync()
 		e.Fall = target.Ride.HP == 0
 		target.Ride.Fell = e.Fall
+	} else if target.unseatDeadMount() {
+		e.Fall = true
 	}
 	overkill := max(0, player-target.HP)
 	target.HP = max(0, min(target.MaxHP, target.HP-player))

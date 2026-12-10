@@ -274,6 +274,7 @@ func (b *Battle) tickImprecate(f *Fighter, ev *[]Event) {
 		f.HP = max(1, min(f.MaxHP, f.HP+hp))
 		if f.riding() {
 			f.Ride.HP = max(1, min(f.Ride.MaxHP, f.Ride.HP+hp))
+			f.Ride.Sync()
 		}
 	}
 	if mp != 0 {

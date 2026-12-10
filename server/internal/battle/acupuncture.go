@@ -16,6 +16,7 @@ func (f *Fighter) needleDamageSplit(damage int) (int, int) {
 
 func (f *Fighter) applyNeedleMountDamage(damage int) bool {
 	f.Ride.HP = max(0, f.Ride.HP-damage)
+	f.Ride.Sync()
 	f.Ride.Fell = f.Ride.HP == 0
 	return f.Ride.Fell
 }
@@ -33,6 +34,8 @@ func (f *Fighter) needleRecoil(source *Fighter, full int) *NeedleRecoil {
 		recoil.Damage, recoil.PetDamage = player/2, pet/2
 		recoil.Fall = f.applyNeedleMountDamage(recoil.PetDamage)
 		recoil.RideHP = f.Ride.HP
+	} else if f.unseatDeadMount() {
+		recoil.Fall = true
 	}
 	overkill := max(0, recoil.Damage-f.HP)
 	f.HP = max(0, f.HP-recoil.Damage)

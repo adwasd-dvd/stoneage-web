@@ -259,6 +259,7 @@ func (b *Battle) applyProfessionMagicDamage(f, t *Fighter, damage int, e *Event)
 		player := min(t.HP, damage*ratio/10)
 		e.PetDamage, damage = damage-player, player
 		t.Ride.HP = max(0, t.Ride.HP-e.PetDamage)
+		t.Ride.Sync()
 		e.Fall = t.Ride.HP == 0
 		t.Ride.Fell = e.Fall
 	}
@@ -336,6 +337,7 @@ func (b *Battle) useProfessionCallNature(f *Fighter, c Command, ev *[]Event) {
 		if target.riding() {
 			mountHealed = max(0, min(perTarget, target.Ride.MaxHP-target.Ride.HP))
 			target.Ride.HP += mountHealed
+			target.Ride.Sync()
 		}
 		if !b.NoRisk && target.Pet && !target.recovered {
 			target.recovered = true
@@ -367,8 +369,14 @@ func (b *Battle) tickProfessionWorms(f *Fighter, ev *[]Event) {
 	if f.riding() {
 		damage, petDamage = 20, 20
 		f.Ride.HP = max(0, f.Ride.HP-petDamage)
+		f.Ride.Sync()
 		fall = f.Ride.HP == 0
 		f.Ride.Fell = fall
+	} else if f.mounted() {
+		// A mount that already went down as the battle pet (#623): the tick
+		// is still halved for the owner and reported for the ride pet, and
+		// it does not throw the owner off.
+		damage, petDamage = 20, 20
 	}
 	f.HP = max(0, f.HP-damage)
 	caster := f.professionWormCaster
