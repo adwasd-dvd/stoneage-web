@@ -492,7 +492,11 @@ func (w *World) settleResidentTraining(e *entity, trial *residentTrainingTrial) 
 	sample.UnsafeLoadout = previous.UnsafeLoadout
 	sample.UnsafePetLoss = previous.UnsafePetLoss
 	sample.PetDownAt = previous.PetDownAt
-	if sample.Floor == 10006 && !sample.Avoid && !offFloorLoss {
+	// A single defeat carried home neither creates nor refreshes the Abu
+	// solo credential (the sample has no Spot), but like a single defeat on
+	// the floor it keeps a credential earned earlier; only an Avoid result
+	// (two losses or low yield) drops it, as before (#525).
+	if sample.Floor == 10006 && !sample.Avoid {
 		sample.AbuSolo = sample.abuSoloProof()
 		if sample.AbuSolo == nil {
 			sample.AbuSolo = previous.abuSoloProof()

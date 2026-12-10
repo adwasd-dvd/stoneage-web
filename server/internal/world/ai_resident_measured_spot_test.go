@@ -350,3 +350,42 @@ func TestResidentRemovalClosesTheWindowBeforeOfflineTime(t *testing.T) {
 		}
 	})
 }
+
+// A credential earned earlier survives a single defeat that carries the
+// resident home, without being refreshed, and the failed window stays
+// unpublished (#525 review).
+func TestResidentDefeatCarriedHomeKeepsTheEarlierAbuCredential(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, trial, now := spotTrialAt(t, w, 10006, 25, 50)
+		area := trial.area
+		e.aiActor.resident.disposition.Sociability = 2
+		for range 4 {
+			spotBattle(w, e, trial, 400)
+			*now = now.Add(time.Minute)
+		}
+		w.pauseResidentTraining(e)
+		earned := trial.known[area].AbuSolo
+		if earned == nil {
+			t.Fatalf("the productive solo window should earn the credential: %+v", trial.known[area])
+		}
+		reports := len(w.aiActors.practiceReports[[2]int{10006, area}])
+
+		*now = now.Add(5 * time.Minute)
+		trial.begin(*now)
+		for range 3 {
+			spotBattle(w, e, trial, 400)
+			*now = now.Add(time.Minute)
+		}
+		trial.losses, trial.outcome.Defeats = 1, 1
+		e.floor = e.aiActor.resident.circuit.villageFloor
+		w.pauseResidentTraining(e)
+		sample := trial.known[area]
+		if sample.AbuSolo == nil || *sample.AbuSolo != *earned {
+			t.Fatalf("the earlier credential should be kept unchanged, got %+v want %+v", sample.AbuSolo, earned)
+		}
+		if sample.Shared || sample.Spot != nil || len(w.aiActors.practiceReports[[2]int{10006, area}]) != reports {
+			t.Fatalf("the failed window must not be published: %+v", sample)
+		}
+	})
+}
