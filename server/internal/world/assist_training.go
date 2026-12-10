@@ -557,10 +557,11 @@ func (w *World) usePlayerTrainingGate(e *entity, task *playerAssistTask, npc *en
 	w.face(e, npc)
 	w.talkNPC(e, npc)
 	if win := e.window; win != nil && win.npc == npc.id && win.seq == seqWarpMan && win.buttons&BtnYes != 0 &&
-		win.cost <= task.training.budget && win.cost <= e.char.Gold {
+		win.cost <= task.training.budget && win.cost <= e.char.Gold && w.assistGoalAllows(e, win.cost) {
 		w.npcWindowReply(e.id, npc.id, win.seq, BtnYes, "")
 	}
 	task.training.budget -= max(0, gold-e.char.Gold)
+	w.chargeAssistGoal(e, max(0, gold-e.char.Gold))
 	if e.floor == destination && before != (assistRoutePoint{e.floor, e.x, e.y}) {
 		task.training.step++
 		return

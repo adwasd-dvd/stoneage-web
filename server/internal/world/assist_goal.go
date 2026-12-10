@@ -22,30 +22,72 @@ const assistReasonGoalLimit assistTaskReason = "goal_limit"
 // are the parts' contracts. Until arrival the time limit still bounds the
 // route, so a route that never arrives pauses for a decision too. Time spent
 // paused for anything but the limit itself does not count.
+//
+// Spending and captures are counted as they happen, not as differences in
+// gold or the pet bag: income does not offset spending, and a trade, a
+// withdrawal or a captured pet levelling up does not change capture progress.
 type assistGoalRun struct {
 	cond       activities.GoalCondition
 	armed      bool      // reached the encounter area; the gold limit runs
 	startedAt  time.Time // when the current round of the time limit began
 	pausedAt   time.Time // set while the task is paused, to leave the pause out
 	startLevel int
-	startGold  int
-	startCatch int
+	spent      int // gold charged in this round, gross
+	caught     int // Lv.1 targets captured in the goal's encounter area
 	returned   bool
 }
 
 func (w *World) newAssistGoal(e *entity, cond activities.GoalCondition) *assistGoalRun {
-	g := &assistGoalRun{cond: cond, startedAt: w.now(), startLevel: e.char.Level, startGold: e.char.Gold}
-	if c := cond.Catch; c != nil {
-		g.startCatch = assistGoalCatchCount(e, c.Template)
+	return &assistGoalRun{cond: cond, startedAt: w.now(), startLevel: e.char.Level}
+}
+
+// assistGoalBudget is the gold the running goal segment may still spend, and
+// whether it has a gold limit at all. Charges check it before taking gold.
+func (w *World) assistGoalBudget(e *entity) (int, bool) {
+	task := e.assistTask
+	if task == nil || task.state != "running" || task.training == nil || task.training.goal == nil {
+		return 0, false
 	}
-	return g
+	g := task.training.goal
+	if !g.armed || g.cond.Gold <= 0 {
+		return 0, false
+	}
+	return max(0, g.cond.Gold-g.spent), true
+}
+
+// assistGoalAllows reports whether a charge fits the goal's remaining gold.
+func (w *World) assistGoalAllows(e *entity, cost int) bool {
+	budget, limited := w.assistGoalBudget(e)
+	return !limited || cost <= budget
+}
+
+// chargeAssistGoal records gold the character paid while its goal segment
+// runs at the encounter area.
+func (w *World) chargeAssistGoal(e *entity, gold int) {
+	if task := e.assistTask; gold > 0 && task != nil && task.state == "running" && task.training != nil &&
+		task.training.goal != nil && task.training.goal.armed {
+		task.training.goal.spent += gold
+	}
+}
+
+// recordAssistGoalCapture counts a capture that succeeded in battle when it
+// is the goal's Lv.1 target in the goal's encounter area.
+func (w *World) recordAssistGoalCapture(e *entity, target *battle.Fighter) {
+	task := e.assistTask
+	if task == nil || task.capture != nil || task.training == nil || task.training.goal == nil || target == nil ||
+		target.Seed == nil || target.Level != 1 {
+		return
+	}
+	if _, template := task.assistCaptureTarget(e.fight); template != 0 && target.Seed.TempNo == template {
+		task.training.goal.caught++
+	}
 }
 
 // armAssistGoal starts the limits when the character first reaches the goal's
 // encounter area.
 func (w *World) armAssistGoal(e *entity, g *assistGoalRun) {
 	if g != nil && !g.armed {
-		g.armed, g.startedAt, g.startGold, g.pausedAt = true, w.now(), e.char.Gold, time.Time{}
+		g.armed, g.startedAt, g.spent, g.pausedAt = true, w.now(), 0, time.Time{}
 	}
 }
 
@@ -67,21 +109,11 @@ func (w *World) resumeAssistGoal(e *entity, task *playerAssistTask) {
 	g := t.goal
 	switch {
 	case task.reason == assistReasonGoalLimit:
-		g.startedAt, g.startGold = w.now(), e.char.Gold
+		g.startedAt, g.spent = w.now(), 0
 	case !g.pausedAt.IsZero():
 		g.startedAt = g.startedAt.Add(w.now().Sub(g.pausedAt))
 	}
 	g.pausedAt = time.Time{}
-}
-
-func assistGoalCatchCount(e *entity, template int) int {
-	count := 0
-	for _, pet := range e.pets.Pets {
-		if pet != nil && pet.TempNo == template && pet.Level == 1 {
-			count++
-		}
-	}
-	return count
 }
 
 // assistGoalStartBlock is why a goal cannot be reached from here at all:
@@ -148,7 +180,7 @@ func (w *World) assistGoalMet(e *entity, g *assistGoalRun) bool {
 			return false
 		}
 	}
-	if c.Catch != nil && assistGoalCatchCount(e, c.Catch.Template)-g.startCatch < c.Catch.Need() {
+	if c.Catch != nil && g.caught < c.Catch.Need() {
 		return false
 	}
 	if c.Item != nil && w.contractItemCount(e, *c.Item) < c.Item.Need() {
@@ -163,7 +195,7 @@ func (w *World) assistGoalProgress(e *entity, g *assistGoalRun) string {
 	text := "目标段 · "
 	switch {
 	case c.Catch != nil:
-		text += fmt.Sprintf("已捕获 Lv.1 %s %d/%d", c.Catch.Name, assistGoalCatchCount(e, c.Catch.Template)-g.startCatch, c.Catch.Need())
+		text += fmt.Sprintf("已捕获 Lv.1 %s %d/%d", c.Catch.Name, g.caught, c.Catch.Need())
 	case c.PetTarget(e.char.Level) > 0:
 		level := 0
 		if pet := w.petAt(e, e.pets.Battle); pet != nil {
@@ -185,9 +217,24 @@ func (w *World) assistGoalProgress(e *entity, g *assistGoalRun) string {
 // segment finished or paused on this step.
 func (w *World) stepAssistGoal(e *entity, task *playerAssistTask) bool {
 	g := task.training.goal
+	c := g.cond
+	// The limits come first: a round that went over them pauses for a
+	// decision even if the goal also holds on the same step.
+	if g.armed && c.Gold > 0 && g.spent > c.Gold {
+		w.pausePlayerAssistTaskFor(e, assistReasonGoalLimit, fmt.Sprintf("已花 %d 石币，超过目标段上限 %d，未达成：%s", g.spent, c.Gold, c.Describe()))
+		return true
+	}
+	if w.now().Sub(g.startedAt) >= time.Duration(c.Minutes)*time.Minute {
+		where := "未达成"
+		if !g.armed {
+			where = "仍未到达目标遇敌区"
+		}
+		w.pausePlayerAssistTaskFor(e, assistReasonGoalLimit, fmt.Sprintf("已用满 %d 分钟，%s：%s", c.Minutes, where, c.Describe()))
+		return true
+	}
 	if w.assistGoalMet(e, g) {
-		done := "目标达成：" + g.cond.Describe()
-		if g.cond.Return && !g.returned {
+		done := "目标达成：" + c.Describe()
+		if c.Return && !g.returned {
 			g.returned = true
 			if block := w.tryReturnHome(e); block != returnHomeAllowed {
 				done += " · 未能回记录点：" + block.message()
@@ -198,25 +245,12 @@ func (w *World) stepAssistGoal(e *entity, task *playerAssistTask) bool {
 		w.finishPlayerAssistTask(e, "done", done)
 		return true
 	}
-	c := g.cond
 	if c.Catch != nil && e.pets.freeCount() == 0 {
 		w.pausePlayerAssistTaskFor(e, assistReasonAction, "宠物栏已满，空出一格后继续抓宠")
 		return true
 	}
 	if c.PetTarget(e.char.Level) > 0 && w.petAt(e, e.pets.Battle) == nil {
 		w.pausePlayerAssistTaskFor(e, assistReasonPetRequired, "练宠目标需要一只出战宠物")
-		return true
-	}
-	if spent := g.startGold - e.char.Gold; g.armed && c.Gold > 0 && spent > c.Gold {
-		w.pausePlayerAssistTaskFor(e, assistReasonGoalLimit, fmt.Sprintf("已花 %d 石币，超过目标段上限 %d，未达成：%s", spent, c.Gold, c.Describe()))
-		return true
-	}
-	if w.now().Sub(g.startedAt) >= time.Duration(c.Minutes)*time.Minute {
-		where := "未达成"
-		if !g.armed {
-			where = "仍未到达目标遇敌区"
-		}
-		w.pausePlayerAssistTaskFor(e, assistReasonGoalLimit, fmt.Sprintf("已用满 %d 分钟，%s：%s", c.Minutes, where, c.Describe()))
 		return true
 	}
 	return false

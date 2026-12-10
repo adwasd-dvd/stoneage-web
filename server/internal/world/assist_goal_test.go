@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/battle"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -130,6 +132,9 @@ func TestGoalSegmentCapturesTemplate(t *testing.T) {
 		}
 		lv1.Level = 1
 		w.addPet(player, lv1)
+		player.fight = ft
+		w.recordAssistGoalCapture(player, &battle.Fighter{Level: 1, Seed: &battle.PetSeed{TempNo: 755}})
+		player.fight = nil
 		w.tickPlayerAssistTasks()
 		if got := task.result(); got.State != assistTaskCompleted {
 			t.Errorf("caught target must finish the goal: %+v", got)
@@ -206,7 +211,7 @@ func TestGoalSegmentLimitBoundariesAndPauses(t *testing.T) {
 	w.Do(func() {
 		player := w.players[id]
 		g := task.training.goal
-		if !g.armed || g.startGold != player.char.Gold {
+		if !g.armed || g.spent != 0 {
 			t.Fatalf("arrival must start the limits: %+v", g)
 		}
 		now, clock := w.now(), w.now
@@ -249,20 +254,29 @@ func TestGoalSegmentLimitBoundariesAndPauses(t *testing.T) {
 		now = now.Add(time.Minute)
 		w.resumePlayerAssistTask(player, task, "再来一轮")
 
-		// Gold: exactly the limit is allowed, one more pauses.
+		// Gold is charged by event: exactly the limit is allowed, a charge
+		// past it pauses, and income in between does not offset spending.
 		g.cond.Gold = 100
-		g.startGold = player.char.Gold
-		player.char.Gold -= 100
-		if paused() {
-			t.Fatalf("spending exactly the gold limit must still run: %+v", task.result())
+		w.chargeAssistGoal(player, 60)
+		player.char.Gold += 1000 // income: a sale or battle gold
+		w.chargeAssistGoal(player, 40)
+		if paused() || g.spent != 100 {
+			t.Fatalf("spending exactly the gold limit must still run: spent %d %+v", g.spent, task.result())
 		}
-		player.char.Gold--
+		w.chargeAssistGoal(player, 1)
 		if !paused() || task.reason != assistReasonGoalLimit || !strings.Contains(task.detail, "101") {
 			t.Fatalf("spending past the gold limit must pause: %+v", task.result())
 		}
 		w.resumePlayerAssistTask(player, task, "再来一轮")
-		if g.startGold != player.char.Gold {
+		if g.spent != 0 {
 			t.Error("continuing after the gold limit counts spending from now")
+		}
+		// Over the limit and the goal reached on the same step: the limit
+		// wins and asks for a decision.
+		w.chargeAssistGoal(player, 101)
+		player.char.Level = 80
+		if !paused() || task.reason != assistReasonGoalLimit {
+			t.Fatalf("an over-limit round must pause even when the goal holds: %+v", task.result())
 		}
 	})
 }
@@ -296,6 +310,7 @@ func TestGoalSegmentBeforeArrival(t *testing.T) {
 		g.startedAt = now
 		player.stepTokens = 0
 		player.char.Gold -= 500 // a fare on the way
+		w.chargeAssistGoal(player, 500)
 		if w.stepAssistGoal(player, task) {
 			t.Fatalf("route spending before arrival must not hit the goal's gold limit: %+v", task.result())
 		}
@@ -305,7 +320,7 @@ func TestGoalSegmentBeforeArrival(t *testing.T) {
 		}
 		w.resumePlayerAssistTask(player, task, "再来一轮")
 		w.armAssistGoal(player, g)
-		if !g.armed || g.startedAt != now || g.startGold != player.char.Gold {
+		if !g.armed || g.startedAt != now || g.spent != 0 {
 			t.Fatalf("arrival starts the limits afresh: %+v", g)
 		}
 	})
@@ -347,4 +362,105 @@ func TestGoalSegmentIsTheLastChainStep(t *testing.T) {
 	if !slices.ContainsFunc(catalog.Scripts[i].Produces, func(s string) bool { return strings.HasPrefix(s, "目标：") }) {
 		t.Errorf("produces must name the goal: %v", catalog.Scripts[i].Produces)
 	}
+}
+
+// A purchase that would exceed the goal's remaining gold is refused before
+// anything is charged; one that fits is charged to the goal.
+func TestGoalSegmentBudgetRefusesPurchaseBeforeCharge(t *testing.T) {
+	w, db, game := setup(t)
+	c := newChar(t, db, "goal-budget", 2000, 61, 59)
+	client := &fakeClient{}
+	w.Enter(c, client)
+	id := int(c.ID)
+	w.Do(func() {
+		w.players[id].char.Level = 70
+		w.players[id].char.Gold = 5000
+	})
+	task := runGoalTask(t, w, client, id, "goal-fishing-turtle-lv80")
+	w.Do(func() {
+		player := w.players[id]
+		g := task.training.goal
+		g.cond.Gold = 100
+		var def *data.ItemDef
+		for _, d := range game.Items {
+			if d != nil && isBattleRecovery(d) && (def == nil || d.ID < def.ID) {
+				def = d
+			}
+		}
+		if def == nil {
+			t.Fatal("no item")
+		}
+		shop := &entity{name: "店"}
+		gold := player.char.Gold
+		if w.shopBuyUnits(player, shop, shopGood{def: def, price: 70, fame: -1}, 2, 70, false) {
+			t.Fatal("a purchase over the remaining goal gold must be refused")
+		}
+		if player.char.Gold != gold || g.spent != 0 {
+			t.Fatalf("a refused purchase must charge nothing: gold %d→%d spent %d", gold, player.char.Gold, g.spent)
+		}
+		if !w.shopBuyUnits(player, shop, shopGood{def: def, price: 70, fame: -1}, 1, 70, false) || g.spent != 70 {
+			t.Fatalf("a purchase that fits is charged to the goal: spent %d", g.spent)
+		}
+		if w.shopBuyUnits(player, shop, shopGood{def: def, price: 70, fame: -1}, 1, 70, false) || g.spent != 70 {
+			t.Fatal("the remaining 30 gold does not cover another 70")
+		}
+	})
+}
+
+// Capture progress counts captures of the goal's Lv.1 target in its
+// encounter area as they succeed: a traded or withdrawn Lv.1 pet does not
+// count, and a captured pet levelling up keeps its progress.
+func TestGoalSegmentCountsCaptureEvents(t *testing.T) {
+	w, db, game := setup(t)
+	c := newChar(t, db, "goal-catch-ev", 7203, 10, 15)
+	client := &fakeClient{}
+	w.Enter(c, client)
+	id := int(c.ID)
+	w.Do(func() { w.players[id].char.Level = 90 })
+	task := runGoalTask(t, w, client, id, "stitch-water-city-yanggesi")
+	w.Do(func() {
+		player := w.players[id]
+		g := task.training.goal
+		g.cond.Catch.Count = 2
+		var lv1 *Pet
+		for _, en := range game.Battle.Enemies {
+			if en != nil && en.TempNo == 755 && en.LvMin == 1 {
+				lv1 = w.petFromEnemy(en)
+				break
+			}
+		}
+		if lv1 == nil {
+			t.Fatal("no Lv.1 杨格斯 in the data")
+		}
+		// Traded or withdrawn: a Lv.1 杨格斯 appears in the bag.
+		lv1.Level = 1
+		w.addPet(player, lv1)
+		w.tickPlayerAssistTasks()
+		if g.caught != 0 || task.state != "running" {
+			t.Fatalf("a pet that was not captured must not count: caught %d %+v", g.caught, task.result())
+		}
+		area := w.game.Battle.AreaAt(player.floor, player.x, player.y)
+		player.fight = &fight{room: &battleRoom{practiceArea: area, members: []*entity{player}}}
+		target := &battle.Fighter{Level: 1, Seed: &battle.PetSeed{TempNo: 755}}
+		w.recordAssistGoalCapture(player, target)
+		w.recordAssistGoalCapture(player, &battle.Fighter{Level: 3, Seed: &battle.PetSeed{TempNo: 755}})
+		w.recordAssistGoalCapture(player, &battle.Fighter{Level: 1, Seed: &battle.PetSeed{TempNo: 754}})
+		player.fight = nil
+		if g.caught != 1 {
+			t.Fatalf("only the Lv.1 target counts: caught %d", g.caught)
+		}
+		// The captured pet levels up; progress stays.
+		lv1.Level = 4
+		w.tickPlayerAssistTasks()
+		if g.caught != 1 || task.state != "running" || !strings.Contains(task.detail, "1/2") {
+			t.Fatalf("levelling up must keep capture progress: %d %q", g.caught, task.detail)
+		}
+		player.fight = &fight{room: &battleRoom{practiceArea: area, members: []*entity{player}}}
+		w.recordAssistGoalCapture(player, target)
+		player.fight = nil
+		w.tickPlayerAssistTasks()
+		if got := task.result(); got.State != assistTaskCompleted {
+			t.Fatalf("two captures finish the goal: %+v", got)
+		}
+	})
 }
