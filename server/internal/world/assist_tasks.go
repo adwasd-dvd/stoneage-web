@@ -21,6 +21,7 @@ type playerAssistTask struct {
 	capture                 *playerAssistCapture
 	journey                 *learnedAssistRoute
 	rebirth                 *playerAssistRebirth
+	care                    *playerAssistCare
 	practice                activityPracticeSelection
 	goldRemaining           int
 	transitVehicle          *entity
@@ -177,6 +178,9 @@ func (task *playerAssistTask) sendStatus(e *entity, state, detail string, force 
 		id, title = playerTrainingID(task.training.destination), task.training.destination.name
 	} else if task.rebirth != nil {
 		id, title = residentRebirthScript.ID, residentRebirthScript.Title
+	} else if task.care != nil {
+		script := careScriptFor(task.care.kind)
+		id, title = script.ID, script.Title
 	} else if task.journey != nil {
 		id, title = task.journey.ID, task.journey.Title
 	}
@@ -260,7 +264,8 @@ func (w *World) startAssistTask(e *entity, command proto.AssistTaskControl) (*pl
 	rebirth := command.ID == residentRebirthScript.ID
 	caveCampaign := command.ID == caveCampaignID
 	heroCampaign := command.ID == heroCampaignID
-	if !quest && !training && !rebirth && !capture && !learned && !caveCampaign && !heroCampaign {
+	care := careScriptKind(command.ID)
+	if !quest && !training && !rebirth && !capture && !learned && !caveCampaign && !heroCampaign && care == 0 {
 		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonUnknownTask, Detail: "没有这个原生脚本"}
 	}
 	task := &playerAssistTask{plan: plan, caveCampaign: caveCampaign, heroCampaign: heroCampaign,
@@ -281,6 +286,11 @@ func (w *World) startAssistTask(e *entity, command proto.AssistTaskControl) (*pl
 		}
 		if min(task.goldRemaining, e.char.Gold) < w.heroCampaignFareQuote(e) {
 			return nil, task.rejectStart(e, assistReasonBudget, "请先确认并备足剩余原生航线的石币费用")
+		}
+	}
+	if care != 0 {
+		if outcome := w.startCareTask(e, task, care, command); outcome.State != "" {
+			return nil, outcome
 		}
 	}
 	if caveCampaign {
@@ -471,25 +481,43 @@ func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
 
 func (w *World) tickPlayerAssistTasks() {
 	for _, e := range w.players {
-		if task := e.assistTask; task != nil && task.state == "paused" && w.assistResumeMet(e, task.resume) {
-			w.resumePlayerAssistTask(e, task, "条件已满足，自动继续："+task.resume.describe())
-			continue
-		}
-		if task := e.assistTask; task != nil && task.state == "running" && !w.now().Before(task.retryAt) {
-			if !task.residentUntil.IsZero() && !w.now().Before(task.residentUntil) {
-				w.finishPlayerAssistTask(e, "stopped", "超过两分钟仍未完成原生任务步骤")
-				continue
-			}
-			if e.aiActor != nil && e.aiActor.resident != nil && task.residentUntil.IsZero() {
-				spendable := w.residentDiscretionaryGold(e)
-				task.goldRemaining = min(task.goldRemaining, spendable)
-				if task.training != nil {
-					task.training.budget = min(task.training.budget, spendable)
-				}
-			}
-			w.stepPlayerAssistTask(e, task)
+		if task := e.assistTask; task != nil && !residentPacesTask(e, task) {
+			w.advanceAssistTask(e, task)
 		}
 	}
+}
+
+// residentPacesTask reports a task the resident advances on its own paced
+// step (a care script), so it walks at the resident's usual speed.
+func residentPacesTask(e *entity, task *playerAssistTask) bool {
+	if e.aiActor == nil || e.aiActor.resident == nil {
+		return false
+	}
+	run := e.aiActor.resident.sharedAssist
+	return run != nil && run.care != 0 && run.task == task
+}
+
+// advanceAssistTask is one executor tick for one character.
+func (w *World) advanceAssistTask(e *entity, task *playerAssistTask) {
+	if task.state == "paused" && w.assistResumeMet(e, task.resume) {
+		w.resumePlayerAssistTask(e, task, "条件已满足，自动继续："+task.resume.describe())
+		return
+	}
+	if task.state != "running" || w.now().Before(task.retryAt) {
+		return
+	}
+	if !task.residentUntil.IsZero() && !w.now().Before(task.residentUntil) {
+		w.finishPlayerAssistTask(e, "stopped", "超过两分钟仍未完成原生任务步骤")
+		return
+	}
+	if e.aiActor != nil && e.aiActor.resident != nil && task.residentUntil.IsZero() {
+		spendable := w.residentDiscretionaryGold(e)
+		task.goldRemaining = min(task.goldRemaining, spendable)
+		if task.training != nil {
+			task.training.budget = min(task.training.budget, spendable)
+		}
+	}
+	w.stepPlayerAssistTask(e, task)
 }
 
 func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
@@ -504,7 +532,7 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 		}
 		task.transitVehicle = nil
 	}
-	if !task.caveCampaign && !task.heroCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && w.nativeActivityComplete(e, task.plan) {
+	if !task.caveCampaign && !task.heroCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && task.care == nil && w.nativeActivityComplete(e, task.plan) {
 		w.finishPlayerAssistTask(e, "done", "原生任务已完成")
 		return
 	}
@@ -526,6 +554,10 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 	}
 	if task.rebirth != nil {
 		w.stepPlayerAssistRebirth(e, task)
+		return
+	}
+	if task.care != nil {
+		w.stepPlayerAssistCare(e, task)
 		return
 	}
 	var step activities.Step

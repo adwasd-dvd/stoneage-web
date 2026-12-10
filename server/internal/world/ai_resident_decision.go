@@ -209,7 +209,7 @@ func (w *World) residentDecisionOptions(e *entity, d residentTrainingDiagnosis) 
 	} else if route := w.residentCharmTrainingRoute(e); route != "" && w.residentCharmRecoveryReady(e) {
 		fix(residentOptionPetLoyalty, "恢复魅力提高宠物忠诚，再走"+route, func(w *World, e *entity, _ *residentWaitCap, _ time.Time) bool {
 			e.aiActor.resident.nextCharmCare = time.Time{}
-			return w.stepResidentCharmRecovery(e)
+			return w.startResidentCharmScript(e)
 		})
 	}
 	petBid := residentBid{Goal: "pet", Reason: "决策点：先培养或更换战宠"}
@@ -348,7 +348,7 @@ func (w *World) residentPetCatchReady(e *entity) bool {
 }
 
 // residentCharmRecoveryReady mirrors the preconditions of
-// stepResidentCharmRecovery, apart from its own retry timer.
+// startResidentCharmScript, apart from its own retry timer.
 func (w *World) residentCharmRecoveryReady(e *entity) bool {
 	r := e.aiActor.resident
 	if e.char.Charm >= 100 || e.party != nil || e.busy() || r.returning || r.script != nil || r.nativeRouteID != "" ||
