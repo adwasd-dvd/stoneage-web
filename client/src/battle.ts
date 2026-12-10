@@ -366,6 +366,13 @@ export class BattleScreen {
       }
       // 同一个人的连击合成一组：只在第一下前走过去、最后一下后走回来
       let j = i;
+      if (ev[i].joint > 0 && ev[i].kind === "attack") {
+        // 合击（BATTLE_Combo 的 BY 段）：几个人一起冲到同一个目标面前，依次出手，再一起走回去
+        while (j < ev.length - 1 && ev[j + 1].joint === ev[i].joint) j++;
+        this.queue.push(...this.jointSteps(ev.slice(i, j + 1)));
+        i = j;
+        continue;
+      }
       while (j < ev.length - 1 && ev[j].combo && ev[j + 1].actor === ev[i].actor) j++;
       this.queue.push(...this.eventSteps(ev.slice(i, j + 1)));
       i = j;
@@ -820,6 +827,39 @@ export class BattleScreen {
       steps.push(this.moveStep(a, () => [a.homeX, a.homeY], 300, false));
       steps.push(this.waitStep(80, () => { a.dir = a.homeDir(); t.dir = t.homeDir(); }));
     }
+    return steps;
+  }
+
+  /** 合击：参加的人并排一起走到目标面前，按出手顺序各打一下（伤害在最后一下结算），再一起走回原位 */
+  private jointSteps(group: BattleEvent[]): Step[] {
+    const t = this.fighters.get(group[0].target);
+    const members = group.flatMap((e) => {
+      const a = this.fighters.get(e.actor);
+      return a && !a.gone ? [{ e, a }] : [];
+    });
+    if (!t || members.length === 0) return [];
+    const n = members.length;
+    const spot = (a: Fighter, k: number): [number, number] => {
+      const dx = a.homeX - t.homeX, dy = a.homeY - t.homeY, len = Math.hypot(dx, dy) || 1;
+      const ux = dx / len, uy = dy / len, side = (k - (n - 1) / 2) * 40;
+      return [t.homeX + ux * 64 - uy * side, t.homeY + uy * 64 + ux * side];
+    };
+    const together = (list: Step[]): Step => {
+      const done = list.map(() => false);
+      return (now) => {
+        list.forEach((s, k) => { if (!done[k]) done[k] = s(now); });
+        return done.every(Boolean);
+      };
+    };
+    const steps: Step[] = [this.waitStep(1, (now) => this.showSkill(group[0].skill, now))];
+    steps.push(together(members.map(({ a }, k) => this.walkStep(a, () => spot(a, k)))));
+    members.forEach(({ e, a }, k) => {
+      // attackSteps 是 [提示, 走过去, 出手…, 走回去, 转身]；这里只取出手
+      const one = this.attackSteps(a, [{ ...e, combo: k < n - 1 }]);
+      steps.push(...one.slice(2, -2));
+    });
+    steps.push(together(members.map(({ a }) => this.walkStep(a, () => [a.homeX, a.homeY]))));
+    steps.push(this.waitStep(1, () => { for (const { a } of members) a.dir = a.homeDir(); }));
     return steps;
   }
 

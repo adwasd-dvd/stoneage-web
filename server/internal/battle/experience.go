@@ -25,8 +25,10 @@ func (b *Battle) settleEnemyRewards(combined []*Fighter) {
 			}
 			continue
 		}
+		// BATTLE_AddComboExp needs a second entry in the attack list
+		// (battle.c:6708-6711); a combo left with only its opener has none.
 		for _, attacker := range combined {
-			if attacker.Side() == 0 {
+			if len(combined) > 1 && attacker.Side() == 0 {
 				addSharedExperience(attacker, enemy)
 			}
 		}

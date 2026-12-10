@@ -117,3 +117,174 @@ func TestSingleAttackerMultiHitIsNotGroupCombo(t *testing.T) {
 		t.Fatalf("expected multiple attacks from one fighter, got %d", attempts)
 	}
 }
+
+func comboTestBattle(seed uint64, fighters ...*Fighter) *Battle {
+	b := New(rand.New(rand.NewPCG(seed, 24)))
+	for _, f := range fighters {
+		b.Add(f)
+	}
+	return b
+}
+
+// ComboCheck walks the sorted entries: only neighbours on the same side that
+// make a plain melee attack on the same target join, and the opener rolls
+// 50% for players and pets, 20% for enemies (battle.c:5436-5523).
+func TestComboPlanFollowsComboCheck(t *testing.T) {
+	foe := func() *Fighter { return &Fighter{Slot: EnemySlot(0), HP: 100, MaxHP: 100} }
+	attack := Command{Kind: Attack, Target: EnemySlot(0)}
+	t.Run("rates", func(t *testing.T) {
+		const trials = 4000
+		players, enemies := 0, 0
+		for seed := uint64(0); seed < trials; seed++ {
+			p0 := &Fighter{Slot: 0, Player: true, HP: 10, MaxHP: 10}
+			p5 := &Fighter{Slot: 5, Pet: true, HP: 10, MaxHP: 10}
+			e0 := &Fighter{Slot: EnemySlot(0), HP: 10, MaxHP: 10}
+			e1 := &Fighter{Slot: EnemySlot(1), HP: 10, MaxHP: 10}
+			b := comboTestBattle(seed, p0, p5, e0, e1)
+			ends := b.planCombos([]turnAction{{0, 9, p0}, {5, 8, p5}, {10, 7, e0}, {11, 6, e1}},
+				map[int]Command{0: attack, 5: attack, 10: {Kind: Attack, Target: 0}, 11: {Kind: Attack, Target: 0}})
+			if ends[0] == 2 {
+				players++
+			}
+			if ends[2] == 4 {
+				enemies++
+			}
+		}
+		if players < trials*46/100 || players > trials*54/100 || enemies < trials*17/100 || enemies > trials*23/100 {
+			t.Fatalf("combo rates: allies %d/%d, enemies %d/%d", players, trials, enemies, trials)
+		}
+	})
+	t.Run("breaks", func(t *testing.T) {
+		for seed := uint64(0); seed < 64; seed++ {
+			p0 := &Fighter{Slot: 0, Player: true, HP: 10, MaxHP: 10}
+			p1 := &Fighter{Slot: 1, Player: true, HP: 10, MaxHP: 10}
+			archer := &Fighter{Slot: 2, Player: true, HP: 10, MaxHP: 10, Weapon: data.ItemBow}
+			e0, e1 := foe(), &Fighter{Slot: EnemySlot(1), HP: 10, MaxHP: 10}
+			b := comboTestBattle(seed, p0, p1, archer, e0, e1)
+			for name, c := range map[string]struct {
+				order []turnAction
+				cmds  map[int]Command
+			}{
+				"enemy between": {[]turnAction{{0, 9, p0}, {11, 8, e1}, {1, 7, p1}},
+					map[int]Command{0: attack, 11: {Kind: Guard}, 1: attack}},
+				"other target": {[]turnAction{{0, 9, p0}, {1, 8, p1}},
+					map[int]Command{0: attack, 1: {Kind: Attack, Target: EnemySlot(1)}}},
+				"thrown weapon": {[]turnAction{{2, 9, archer}, {0, 8, p0}},
+					map[int]Command{2: attack, 0: attack}},
+				"skill": {[]turnAction{{0, 9, p0}, {1, 8, p1}},
+					map[int]Command{0: attack, 1: {Kind: Attack, Target: EnemySlot(0), Skill: &data.Skill{Func: "PETSKILL_Mighty"}}}},
+			} {
+				if ends := b.planCombos(c.order, c.cmds); ends != [Slots]int{} {
+					t.Fatalf("%s formed a combo: %v", name, ends)
+				}
+			}
+		}
+	})
+}
+
+// Each strike of one combo carries the same Joint number, the strikes are
+// adjacent in the event list and a later combo gets a new number.
+func TestComboStrikesShareJointNumber(t *testing.T) {
+	var seen []int
+	for seed := uint64(1); seed <= 64 && len(seen) < 2; seed++ {
+		first := &Fighter{Slot: 0, Player: true, Level: 20, HP: 100, MaxHP: 100, Atk: 30, Quick: 500}
+		second := &Fighter{Slot: 1, Player: true, Level: 20, HP: 100, MaxHP: 100, Atk: 30, Quick: 200}
+		foe := &Fighter{Slot: EnemySlot(0), Level: 20, HP: 5000, MaxHP: 5000, Exp: 10, Tactics: "gu:1"}
+		b := comboTestBattle(seed, first, second, foe)
+		b.jointSeq = len(seen) * 10
+		events := b.Resolve(map[int]Command{0: {Kind: Attack, Target: foe.Slot}, 1: {Kind: Attack, Target: foe.Slot}})
+		var joint []Event
+		for _, e := range events {
+			if e.Joint > 0 {
+				joint = append(joint, e)
+			}
+		}
+		if len(joint) == 0 {
+			continue
+		}
+		if len(joint) != 2 || events[0].Joint != joint[0].Joint || events[1].Joint != joint[0].Joint ||
+			joint[0].Actor != 0 || joint[1].Actor != 1 || joint[0].Skill != "合击" {
+			t.Fatalf("combo strikes are not one adjacent group: %+v", events)
+		}
+		if len(seen) > 0 && seen[0] == joint[0].Joint {
+			t.Fatalf("two combos reused joint %d", joint[0].Joint)
+		}
+		seen = append(seen, joint[0].Joint)
+	}
+	if len(seen) < 2 {
+		t.Fatal("too few seeded rounds formed a combo")
+	}
+}
+
+// Only the opener's command goes through BATTLE_PetLoyalCheck; a pet that
+// is absorbed into the combo strikes even with no loyalty.
+func TestComboFollowerPetSkipsLoyaltyCheck(t *testing.T) {
+	player := &Fighter{Slot: 0, Player: true, Level: 20, HP: 100, MaxHP: 100, Atk: 30, Quick: 300}
+	pet := &Fighter{Slot: 5, Pet: true, Level: 20, HP: 100, MaxHP: 100, Atk: 30, Quick: 200}
+	foe := &Fighter{Slot: EnemySlot(0), Level: 20, HP: 5000, MaxHP: 5000}
+	b := comboTestBattle(3, player, pet, foe)
+	attack := Command{Kind: Attack, Target: foe.Slot}
+	var ev []Event
+	got := b.executeCombo([]turnAction{{0, 9, player}, {5, 8, pet}}, map[int]Command{0: attack, 5: attack}, &ev)
+	if len(got) != 2 || got[0] != player || got[1] != pet {
+		t.Fatalf("participants = %v, events %+v", got, ev)
+	}
+	for _, e := range ev {
+		if e.Kind == Disobey {
+			t.Fatalf("follower loyalty was checked: %+v", ev)
+		}
+	}
+}
+
+// When the opener cannot combine (here a pet with no loyalty and no skills
+// does nothing), the next member opens the rest of the group.
+func TestComboOpenerDisobeyingLeavesTheRestToCombine(t *testing.T) {
+	pet := &Fighter{Slot: 5, Pet: true, Level: 20, HP: 100, MaxHP: 100, Atk: 30, Quick: 900}
+	first := &Fighter{Slot: 0, Player: true, Level: 20, HP: 100, MaxHP: 100, Atk: 30, Quick: 500}
+	second := &Fighter{Slot: 1, Player: true, Level: 20, HP: 100, MaxHP: 100, Atk: 30, Quick: 200}
+	foe := &Fighter{Slot: EnemySlot(0), Level: 20, HP: 5000, MaxHP: 5000}
+	b := comboTestBattle(5, pet, first, second, foe)
+	attack := Command{Kind: Attack, Target: foe.Slot}
+	var ev []Event
+	got := b.executeCombo([]turnAction{{5, 9, pet}, {0, 8, first}, {1, 7, second}},
+		map[int]Command{5: attack, 0: attack, 1: attack}, &ev)
+	if len(got) != 2 || got[0] != first || got[1] != second {
+		t.Fatalf("participants = %v, events %+v", got, ev)
+	}
+	if len(ev) < 3 || ev[0].Kind != Disobey || ev[0].Actor != pet.Slot || ev[len(ev)-1].Joint == 0 || ev[len(ev)-2].Joint != ev[len(ev)-1].Joint {
+		t.Fatalf("events %+v", ev)
+	}
+}
+
+// When only the opener is left, BATTLE_Combo still runs (the "一人combo"
+// path) but BATTLE_AddComboExp needs a second attacker.
+func TestSingleMemberComboHasNoComboBonus(t *testing.T) {
+	lead := &Fighter{Slot: 0, Player: true, Level: 20, HP: 100, MaxHP: 100}
+	foe := &Fighter{Slot: EnemySlot(0), Level: 20, HP: 0, MaxHP: 100, Exp: 100}
+	b := comboTestBattle(1, lead, foe)
+	b.ShareExp = true
+	foe.KilledBy = lead.Slot
+	b.settleEnemyRewards([]*Fighter{lead})
+	if lead.SharedExp != 100 {
+		t.Fatalf("shared experience = %d, want 100 without a combo bonus", lead.SharedExp)
+	}
+}
+
+// With _EQUIT_SEQUENCE the entries sort on dex plus equipment sequence.
+func TestEquipmentSequenceMovesTurnOrder(t *testing.T) {
+	for seed := uint64(0); seed < 32; seed++ {
+		quick := &Fighter{Slot: 0, Player: true, Level: 20, HP: 100, MaxHP: 100, Atk: 30, Quick: 150}
+		belted := &Fighter{Slot: 1, Player: true, Level: 20, HP: 100, MaxHP: 100, Atk: 30, Quick: 100, Sequence: 100}
+		foe := &Fighter{Slot: EnemySlot(0), Level: 20, HP: 5000, MaxHP: 5000, Tactics: "gu:1"}
+		b := comboTestBattle(seed, quick, belted, foe)
+		events := b.Resolve(map[int]Command{0: {Kind: Attack, Target: foe.Slot}, 1: {Kind: Attack, Target: EnemySlot(0) + 1}})
+		for _, e := range events {
+			if e.Kind == Attack {
+				if e.Actor != belted.Slot {
+					t.Fatalf("seed %d: %d acted before the belted fighter: %+v", seed, e.Actor, events)
+				}
+				break
+			}
+		}
+	}
+}
