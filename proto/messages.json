@@ -70,6 +70,7 @@
     "Vendor": [["cmd", "string"], ["title", "string"], ["kinds", "int[]"], ["slots", "int[]"], ["prices", "int[]"]],
     "BattleHelp": [["on", "bool"]],
     "StopStayEncounter": [],
+    "BattleDone": [],
     "JoinBattle": [],
     "Duel": [],
     "Register": [["account", "string"], ["password", "string"], ["secret", "string"]],

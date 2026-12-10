@@ -55,6 +55,7 @@ func TestNativeDevilGemCadenceInAbuB6(t *testing.T) {
 			return
 		}
 		w.endBattle(first.room, 0)
+		e.closeBattleScreen() // the client's BattleDone
 		messages := client.take()
 		if msg, ok := find[*proto.BattleEnd](messages); !ok || msg.Result != "win" || e.fight != nil {
 			t.Error("a battle must fully settle before another attempt")
@@ -70,6 +71,7 @@ func TestNativeDevilGemCadenceInAbuB6(t *testing.T) {
 			return
 		}
 		w.endBattle(e.fight.room, 0)
+		e.closeBattleScreen()
 		for slot := 0; slot < data.EquipSlots; slot++ {
 			if e.inv[slot] == nil {
 				e.inv[slot] = &Item{ID: angelTokenID}
@@ -164,6 +166,7 @@ func TestNativeDevilGemCadenceInAbuB6(t *testing.T) {
 			return
 		}
 		w.endBattle(current.room, 0)
+		e.closeBattleScreen()
 		now = now.Add(2 * stayEncounterInterval)
 		w.tickHumanStayEncounters()
 		if e.fight != nil {

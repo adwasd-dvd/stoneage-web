@@ -48,6 +48,7 @@ type battleRoom struct {
 	// pvp 是玩家对玩家（BATTLE_TYPE_P_vs_P，duel.go）；charaLost：已经有玩家倒下（BATTLE_FLG_CHARALOST，之后逃跑就要扣 DP）
 	pvp, charaLost bool
 	familyWar      bool
+	lastEvents     int       // events in the last BattleTurn; sizes the final movie for battleScreenUntil
 	watchers       []*entity // 观战的人（watch.go）：收 BattleStart / BattleTurn / BattleJoin / BattleEnd，不在场上
 }
 
@@ -739,6 +740,7 @@ func (w *World) resolveTurn(room *battleRoom) {
 		}
 	}
 	ev := room.b.Resolve(cmds, waitingRescueSlots...)
+	room.lastEvents = len(ev)
 	w.observeResidentTeamRound(room, ev)
 	for _, m := range room.members {
 		w.afterMemberTurn(m, ev)
@@ -1109,6 +1111,7 @@ func (w *World) endMember(e *entity, win int) string {
 		w.updateSprite(e)
 	}
 	res.Level = c.Level
+	w.holdBattleScreen(e, ft.room)
 	e.client.Send(res)
 	if ft.b.DuelPointBattle && !p.Escaped && (win >= 0 || p.Flown) {
 		w.sendDuelPoints(e, p.DuelDelta)

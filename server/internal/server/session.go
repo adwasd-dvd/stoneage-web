@@ -570,6 +570,8 @@ func (s *session) handleWorld(m proto.Message) {
 		w.Vendor(id, m.Cmd, m.Title, m.Kinds, m.Slots, m.Prices)
 	case *proto.StopStayEncounter:
 		w.StopStayEncounter(id)
+	case *proto.BattleDone:
+		w.BattleDone(id)
 	case *proto.BattleHelp:
 		w.BattleHelp(id, m.On)
 	case *proto.JoinBattle:

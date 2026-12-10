@@ -64,7 +64,7 @@ func testClientTransportAndDayPhase(t *testing.T, dir string) {
 		version = revision[1]
 	}
 	for path, want := range map[string][]string{
-		"/dist/main.js":       {"dayClock: () => {", "Math.ceil((next - hour) * SA_DAY / 1024)", "field.js?v=" + version, "fieldpanel.js?v=" + version},
+		"/dist/main.js":       {`app.net?.send({ t: "BattleDone" });`, "dayClock: () => {", "Math.ceil((next - hour) * SA_DAY / 1024)", "field.js?v=" + version, "fieldpanel.js?v=" + version},
 		"/dist/fieldpanel.js": {"h.party(!inParty)", `"白昼", "日落", "夜晚", "日出"`, "RX + 81, 5, RX + 131, 37", "leftPanelWidth = 204"},
 		"/dist/field.js":      {"actor.transport = !!obj.transport", "field-upstream.js?v=" + version},
 		"/dist/battle.js": {"else this.openPetMenu(now, this.myPet())", "this.menuAt = 0; this.petMenuAt = 0", "aismart.js?v=" + version,
@@ -118,5 +118,23 @@ func testClientAssistBattlePolicy(t *testing.T, dir string) {
 	cmd.Env = append(os.Environ(), "STONEAGE_ASSIST_MODULES="+temporary)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("client assist: %v\n%s", err, output)
+	}
+}
+
+func TestPatchBattleDoneSendsWhenTheBattleScreenCloses(t *testing.T) {
+	main := []byte(`      battle = new BattleScreen({
+        finish: (end) => {
+          battle = null;
+          if (!quick) app.go(back);
+        },
+      }, m);`)
+	got := string(patchBattleDone(main))
+	want := "          battle = null;\n          app.net?.send({ t: \"BattleDone\" });\n          if (!quick) app.go(back);"
+	if !strings.Contains(got, want) {
+		t.Fatalf("finish did not send BattleDone:\n%s", got)
+	}
+	other := []byte("export const ready = true;")
+	if string(patchBattleDone(other)) != string(other) {
+		t.Fatal("a client without the finish hook must be served unchanged")
 	}
 }

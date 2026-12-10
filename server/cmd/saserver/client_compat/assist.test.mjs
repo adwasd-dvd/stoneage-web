@@ -408,3 +408,15 @@ test("the script contract view lists needs, highlights what is missing and shows
   assert.deepEqual(confirmed.sections.map((s) => s.label), ["产出"]);
   assert.deepEqual(confirmed.chain, []);
 });
+
+test("quick battle log catches up once the fight has ended", () => {
+  const { assist } = harness();
+  const entry = () => ({ roster: new Map(), turn: 1, action: { text: "行动" } });
+  assist.combat = { roster: new Map(), latest: new Map(), mySlot: 0, turn: 0, pending: [entry(), entry()], next: 0 };
+  assist.tickBattleLog(1000);
+  assert.equal(assist.combat.next - 1000, 180, "a running fight replays at battle pace");
+  assist.combat.settlement = "胜利";
+  assist.tickBattleLog(1180);
+  assert.equal(assist.combat.next - 1180, 45, "an ended fight drains its backlog quickly");
+  assert.equal(assist.combat.pending.length, 0);
+});

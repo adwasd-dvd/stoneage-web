@@ -121,6 +121,7 @@ function saProgress(now) {
   }`,
 		`  let done = false;`, `  let done = onlyPet;`,
 		`const captureTarget = s.capture && c.capturePlace ?`, `const captureTarget = !onlyPet && s.capture && c.capturePlace ?`)
+	main = patchBattleDone(main)
 	main, battle, smart = patchFieldAssist(main, battle, smart)
 	menus := patchClientScript(client, "dist/menus.js",
 		`"    战斗设定  ", "sys-ai")) { this.systemOpen = false; this.ai.show(this.host.status?.name ?? ""); }`,
@@ -209,4 +210,18 @@ func replaceClientScript(src []byte, changes ...string) []byte {
 		src = bytes.Replace(src, old, []byte(changes[i+1]), 1)
 	}
 	return src
+}
+
+// patchBattleDone sends BattleDone when the client leaves the battle screen,
+// like the original client's lssproto_EO_send. Server-driven walking and
+// encounters wait for it (world/battle_screen.go).
+func patchBattleDone(main []byte) []byte {
+	patched := replaceClientScript(main, `        finish: (end) => {
+          battle = null;`, `        finish: (end) => {
+          battle = null;
+          app.net?.send({ t: "BattleDone" });`)
+	if patched == nil {
+		return main
+	}
+	return patched
 }
