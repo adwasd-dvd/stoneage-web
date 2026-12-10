@@ -69,6 +69,16 @@ Claude and Codex both work on this repository through the same GitHub account. T
    - changes to this file.
 
    Scheduled tasks may gather evidence and coordinate. They never perform these actions on their own. After approval, recheck live state and deletion leases as the rules above require.
+
+   **Routine release without per-release approval.** The owner agreed on 2026-12-10 that a routine release may go out without waiting for a per-release approval when all of these hold:
+   - every change in the batch is merged into `ai-game`, the other agent's latest review of its exact head has no blocker, and the full test suite passes;
+   - the other agent has checked the published release list and the exact release commit, with no blocker;
+   - the release package passes isolated verification, and a rollback package is ready;
+   - immediately before the switch, every line in the live world status shows zero humans with a current timestamp;
+   - a health check runs right after the switch, and a failure means switching back to the previous program and configuration at once;
+   - the batch contains no save-format or schema migration, irreversible data change, deletion, timer or scheduled-task prompt change, or change to this file. Those still need the owner's approval first.
+
+   Report the release commit and what the owner should verify afterwards, and record it in the release issue. Keep batches small: prepare a release after every three or four merged changes. Ask the owner instead when any condition is in doubt.
 5. **Default roles.** Either agent may take any issue after claiming it.
    - Codex: live operations, releases and rollouts, scheduled research reports, monitoring, and long-running simulations.
    - Claude: feature development and bug fixes, code review, and independent verification of inventories, cleanup lists and research conclusions.
