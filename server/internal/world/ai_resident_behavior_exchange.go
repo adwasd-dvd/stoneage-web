@@ -669,19 +669,19 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 	}
 	// The rule takes the offer that fixes the shortfall. A base trigger
 	// without one keeps the old rule: the most valuable offer.
-	rule := func(why string) bool {
+	rule := func(why string, needOnly bool) bool {
 		funnel.Fallback++
 		if fix != nil {
 			return w.commitResidentExchange(e, fix, trigger, "规则", why+"，选能直接补上短板的条目")
 		}
-		if kind != spendTriggerNone {
+		if kind != spendTriggerNone && !needOnly {
 			return w.commitResidentExchange(e, offers[0], trigger, "规则", why+"，选能换的最高价条目")
 		}
 		funnel.FallbackNone++
 		return false
 	}
 	if w.aiActors.brain == nil {
-		return rule("没有模型")
+		return rule("没有模型", false)
 	}
 	candidates := make([]residentSpendCandidate, len(offers))
 	for i, offer := range offers {
@@ -706,7 +706,7 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 		var choice residentSpendReply
 		if !ok || DecodeAIObject(raw, &choice) != nil || choice.Choice == nil {
 			funnel.ModelInvalid++
-			rule("模型没有给出可用答复")
+			rule("模型没有给出可用答复", false)
 			return
 		}
 		// Only a candidate id or "none" follows the protocol; anything else
@@ -723,7 +723,7 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 		}
 		if !isText || !strings.EqualFold(pick, "none") {
 			funnel.ModelInvalid++
-			rule("模型回复的选择不在候选里")
+			rule("模型回复的选择不在候选里", false)
 			return
 		}
 		funnel.ModelNone.add(choice.NoneReason)
@@ -732,10 +732,15 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 	})
 	if !started {
 		// No model call is free now (shared pool, this resident's own
-		// quota, or a call in flight): the rule decides (#608 review).
+		// quota, or a call in flight). The rule covers a real need only: a
+		// discretionary spend, such as one from surplus points, waits for
+		// the model (owner, #616).
 		r.spendPending = false
 		funnel.ModelBusy++
-		return rule("模型额度暂时用完")
+		if fix == nil {
+			r.nextBehaviorSpend = now.Add(residentSpendRetryGap)
+		}
+		return rule("模型额度暂时用完", true)
 	}
 	funnel.AskedModel++
 	if reserved {

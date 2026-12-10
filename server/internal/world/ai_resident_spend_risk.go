@@ -25,11 +25,12 @@ const (
 	// score book keeps; the 24 h trend sums the current hour and the 23
 	// before it.
 	residentScoreHourKeep = 24
-	// aiModelSpendReserve: spend decisions may use the reserved shared call
-	// that #570 keeps free of planning and stall reviews (aiModelDecisionReserve).
-	// Release choice: the decision point and spend decisions share that one
-	// call; whoever asks first in a window takes it. Rare one-off asks (gift
-	// pick, last words) are not held back.
+	// aiModelSpendReserve is how many reserved shared calls spend decisions
+	// may use. For now it is the single reserved call #570 keeps free of
+	// planning and stall reviews (aiModelDecisionReserve), shared with the
+	// decision point: whoever asks first in a window takes it. The quota PR
+	// (issue-608/model-quota) splits it into 2 for spending plus 2 for the
+	// decision point. Rare one-off asks (gift pick, last words) are not held back.
 	aiModelSpendReserve = aiModelDecisionReserve
 )
 

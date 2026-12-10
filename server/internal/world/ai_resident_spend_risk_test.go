@@ -413,3 +413,42 @@ func TestResidentSpendPromptFollowsTheLiveCullRules(t *testing.T) {
 		}
 	}
 }
+
+// With the quota full, a surplus-only trigger without a need waits for the
+// model instead of buying the most valuable offer (owner, #616).
+func TestResidentSpendSurplusWaitsForTheModelWhenTheQuotaIsFull(t *testing.T) {
+	w, profiles, _ := spendRiskFixture(t, 8)
+	model := spendModel{`{"choice":"none"}`, make(chan string, 4)}
+	w.Do(func() {
+		p := profiles[7] // top of the line: no rank risk
+		e := spendAskFixture(t, w, p, model)
+		p.resident.disposition.Risk = 4
+		p.resident.ledger.Score.Points = 2000 // surplus
+		for slot := range residentSpendHeldExp {
+			e.inv[data.EquipSlots+slot] = w.newItem(w.game.Items[placeholderExperienceItem])
+		}
+		if _, kind := w.residentSpendTrigger(e); kind != spendTriggerSurplus {
+			t.Fatalf("fixture should trigger on surplus only, got %d", kind)
+		}
+		brain := w.aiActors.brain
+		for i := range brain.planningCalls {
+			brain.planningCalls[i] = w.now()
+		}
+		spent := p.resident.ledger.Spent
+		w.stepResidentBehaviorSpend(e)
+		f := w.aiActors.spendFunnel
+		if p.resident.ledger.Spent != spent || f.Exchanged != 0 || f.FallbackNone != 1 || f.ModelBusy != 1 {
+			t.Fatalf("a discretionary spend must wait for the model: %+v", f)
+		}
+		if !p.resident.nextBehaviorSpend.Equal(w.now().Add(residentSpendRetryGap)) {
+			t.Fatal("it retries soon for a model call")
+		}
+		// Without a model configured the old rule still applies.
+		w.aiActors.brain = nil
+		p.resident.nextBehaviorSpend = time.Time{}
+		w.stepResidentBehaviorSpend(e)
+		if f = w.aiActors.spendFunnel; f.Exchanged != 1 {
+			t.Fatalf("without a model the rule picks the most valuable offer: %+v", f)
+		}
+	})
+}
