@@ -76,6 +76,36 @@ class DashboardTest(unittest.TestCase):
                 self.assertNotIn("live", game)
                 self.assertEqual(game["residents"][0]["X"], 10)
 
+    def test_spend_funnel_sums_fixed_keys_across_lines(self):
+        lines = [
+            {"spend_funnel": {"asked_model": 3, "exchanged": 1, "fallback": True, "free text": 9,
+                              "considered": {"total": 5, "rank_risk": 2, "某人": 7},
+                              "model_none": {"rank_risk": 1, "other": 1, "raw reply": 4},
+                              "exchanged_by_life": {"life_3_10": 1}}},
+            {"spend_funnel": {"asked_model": 2, "exchanged": -4, "considered": "bad",
+                              "model_none": {"save": 2}}},
+            {"humans": 0},
+        ]
+        funnel = dashboard.spend_funnel(lines)
+        self.assertEqual(funnel["asked_model"], 5)
+        self.assertEqual(funnel["exchanged"], 1)
+        self.assertEqual(funnel["fallback"], 0)
+        self.assertNotIn("free text", funnel)
+        self.assertEqual(funnel["considered"], {"total": 5, "no_pet": 0, "weak_pet": 0, "stall": 0,
+                                                "surplus": 0, "rank_risk": 2})
+        self.assertEqual(funnel["model_none"], {"rank_risk": 1, "not_needed": 0, "save": 2, "no_fit": 0, "other": 1})
+        self.assertEqual(funnel["exchanged_by_life"]["life_3_10"], 1)
+        self.assertIsNone(dashboard.spend_funnel([{"humans": 1}]))
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "unified-world").touch()
+            (root / "resident-world.json").write_text(json.dumps({"updated": int(time.time()), "lines": [
+                {"humans": 0, "residents": [], "spend_funnel": {"exchanged": 2}}]}))
+            with patch.object(dashboard, "game_saves", return_value={"residents": []}):
+                game = dashboard.game_world(root / "saserver-ai.db")
+            self.assertEqual(game["live"]["spend_funnel"]["exchanged"], 2)
+            self.assertNotIn("spend_funnel", game["live"]["lines"][0])
+
     def test_game_financial_interactions_keep_offline_freight_and_filter_event_kinds(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

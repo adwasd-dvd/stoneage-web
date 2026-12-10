@@ -469,20 +469,22 @@ func (w *World) residentAtExchangeCounter(e *entity) bool {
 		(e.floor == r.circuit.villageFloor || e.floor == r.circuit.homeFloor)
 }
 
-func (w *World) residentSpendTrigger(e *entity) string {
+// residentSpendTrigger is the base reason to consider spending and its
+// funnel kind; the rank trigger (#608) is checked separately.
+func (w *World) residentSpendTrigger(e *entity) (string, int) {
 	r := e.aiActor.resident
 	pet := w.petAt(e, e.pets.Battle)
 	switch {
 	case pet == nil:
-		return "没有战宠"
+		return "没有战宠", spendTriggerNoPet
 	case pet.Level+residentSpendWeakPetGap < e.char.Level:
-		return fmt.Sprintf("战宠 Lv.%d 跟不上人物 Lv.%d", pet.Level, e.char.Level)
+		return fmt.Sprintf("战宠 Lv.%d 跟不上人物 Lv.%d", pet.Level, e.char.Level), spendTriggerWeakPet
 	case r.stall.count >= residentSpendStalls:
-		return fmt.Sprintf("练级卡住（已排查 %d 次）", r.stall.count)
+		return fmt.Sprintf("练级卡住（已排查 %d 次）", r.stall.count), spendTriggerStall
 	case r.netPoints() >= residentSpendSurplus:
-		return "行为分有富余"
+		return "行为分有富余", spendTriggerSurplus
 	}
-	return ""
+	return "", spendTriggerNone
 }
 
 func (w *World) residentHeldExchangeBoxes(e *entity) int {
@@ -576,7 +578,8 @@ func (w *World) residentSpendBlock(e *entity, offer *residentExchangeOffer, budg
 }
 
 // residentSpendCandidates orders by price, then grade, then offers not yet
-// taken this life, then the owner's list order.
+// taken this life, then the owner's list order. It returns every offer that
+// is open now; the model sees the first residentSpendCandidates.
 func (w *World) residentSpendCandidates(e *entity, budget float64) []*residentExchangeOffer {
 	r := e.aiActor.resident
 	taken := map[string]bool{}
@@ -595,7 +598,7 @@ func (w *World) residentSpendCandidates(e *entity, budget float64) []*residentEx
 			cmp.Compare(boolInt(taken[fmt.Sprint(a.kind, a.id())]), boolInt(taken[fmt.Sprint(b.kind, b.id())])),
 			cmp.Compare(a.kind, b.kind), cmp.Compare(a.order, b.order))
 	})
-	return offers[:min(len(offers), residentSpendCandidates)]
+	return offers
 }
 
 func boolInt(b bool) int {
@@ -620,11 +623,13 @@ type residentSpendChoice struct {
 	Reason string `json:"reason"`
 }
 
-const residentSpendPrompt = "你是石器村庄的居民，正在考虑用行为分在服务器柜台兑换宠物、宠物盒或道具。行为分是你的生涯成绩，花掉会降低净分和排名；每天 4 轮定时淘汰：净分为负的居民和排名末位的居民结束本生涯，由新角色接替。trigger 是这次考虑兑换的原因，budget 是按你的性格允许花的上限，candidates 是现在能换、而且你会用的条目，use 说明道具换来后怎么用。比较战宠是否真的跟不上、练级是否因为战宠卡住，以及花分后的排名风险。输出 JSON 对象：choice 为候选的 id，或 \"none\" 表示这次不换；reason 用一句简短中文说明。"
+type residentSpendReply struct {
+	residentSpendChoice
+	NoneReason string `json:"noneReason"`
+}
 
 // stepResidentBehaviorSpend lets a resident exchange behavior points at the
-// virtual counter. The model decides when available; otherwise a rule picks
-// the most valuable affordable offer.
+// virtual counter. The model decides when available; otherwise a rule does.
 func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 	p, now := e.aiActor, w.now()
 	r := p.resident
@@ -636,18 +641,47 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 		r.nextBehaviorSpend = now.Add(residentSpendRetryGap)
 		return false
 	}
-	trigger := w.residentSpendTrigger(e)
-	if trigger == "" {
+	trigger, kind := w.residentSpendTrigger(e)
+	risk := w.residentSpendRisk(e)
+	switch {
+	case risk.Trigger && trigger != "":
+		trigger += "；" + risk.text()
+	case risk.Trigger:
+		trigger = risk.text()
+	case trigger == "":
 		return false
 	}
+	funnel := &w.aiActors.spendFunnel
+	funnel.consider(kind, risk)
 	net := r.netPoints()
-	budget, temper := residentSpendBudget(r.disposition, net)
-	offers := w.residentSpendCandidates(e, budget)
-	if len(offers) == 0 {
+	budget, temper := w.residentSpendBudgetFor(e, risk)
+	open := w.residentSpendCandidates(e, budget)
+	if len(open) == 0 {
+		funnel.NoCandidates++
+		return false
+	}
+	// The model sees the most valuable offers; an offer that directly fixes
+	// the diagnosed shortfall always stays among them.
+	fix := residentSpendFix(open, w.residentSpendShortfall(e, kind, risk))
+	offers := open[:min(len(open), residentSpendCandidates)]
+	if fix != nil && !slices.Contains(offers, fix) {
+		offers = append(slices.Clone(offers[:len(offers)-1]), fix)
+	}
+	// The rule takes the offer that fixes the shortfall. A base trigger
+	// without one keeps the old rule: the most valuable offer.
+	rule := func(why string, needOnly bool) bool {
+		funnel.Fallback++
+		if fix != nil {
+			return w.commitResidentExchange(e, fix, trigger, "规则", why+"，选能直接补上短板的条目")
+		}
+		if kind != spendTriggerNone && !needOnly {
+			return w.commitResidentExchange(e, offers[0], trigger, "规则", why+"，选能换的最高价条目")
+		}
+		funnel.FallbackNone++
 		return false
 	}
 	if w.aiActors.brain == nil {
-		return w.commitResidentExchange(e, offers[0], trigger, "规则", "选能换的最高价条目")
+		return rule("没有模型", false)
 	}
 	candidates := make([]residentSpendCandidate, len(offers))
 	for i, offer := range offers {
@@ -663,42 +697,76 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 		Temper      string                   `json:"spendingTemper"`
 		Net         float64                  `json:"netBehaviorPoints"`
 		Budget      float64                  `json:"budget"`
-		Rank        string                   `json:"rank,omitempty"`
+		Risk        residentSpendRisk        `json:"risk"`
 		Candidates  []residentSpendCandidate `json:"candidates"`
-	}{w.actorObservation(e), trigger, temper, net, budget, w.residentRankText(e), candidates}
+	}{w.actorObservation(e), trigger, temper, net, budget, risk, candidates}
 	r.spendPending = true
-	started := w.askResidentModel(e, residentSpendPrompt, input, func(raw string, ok bool) {
+	started, reserved := w.askResidentSpendModel(e, residentSpendPrompt(risk), input, func(raw string, ok bool) {
 		r.spendPending = false
-		var choice residentSpendChoice
+		var choice residentSpendReply
 		if !ok || DecodeAIObject(raw, &choice) != nil || choice.Choice == nil {
-			w.commitResidentExchange(e, offers[0], trigger, "规则", "模型没有给出可用答复，选能换的最高价条目")
+			funnel.ModelInvalid++
+			rule("模型没有给出可用答复", false)
 			return
 		}
-		pick := strings.TrimSpace(fmt.Sprint(choice.Choice))
+		// Only a candidate id or "none" follows the protocol; anything else
+		// is an invalid reply and the rule decides (#608 review).
+		pick, isText := choice.Choice.(string)
+		pick = strings.TrimSpace(pick)
 		reason := strings.TrimSpace(choice.Reason)
 		for i, offer := range offers {
-			if candidates[i].ID == pick {
+			if isText && candidates[i].ID == pick {
+				funnel.ModelChose++
 				w.commitResidentExchange(e, offer, trigger, "模型", reason)
 				return
 			}
 		}
+		if !isText || !strings.EqualFold(pick, "none") {
+			funnel.ModelInvalid++
+			rule("模型回复的选择不在候选里", false)
+			return
+		}
+		funnel.ModelNone.add(choice.NoneReason)
 		w.recordAIProfile(p, "行为分兑换", fmt.Sprintf("考虑兑换（%s），自己决定这次不换：%s", trigger, cmp.Or(reason, "没有说明")))
 		w.saveAIActor(e)
 	})
 	if !started {
+		// No model call is free now (shared pool, this resident's own
+		// quota, or a call in flight). The rule covers a real need only: a
+		// discretionary spend, such as one from surplus points, waits for
+		// the model (owner, #616).
 		r.spendPending = false
-		r.nextBehaviorSpend = now.Add(residentSpendRetryGap)
+		funnel.ModelBusy++
+		if fix == nil {
+			r.nextBehaviorSpend = now.Add(residentSpendRetryGap)
+		}
+		return rule("模型额度暂时用完", true)
+	}
+	funnel.AskedModel++
+	if reserved {
+		funnel.ReservedCalls++
 	}
 	return false
 }
 
+// commitResidentExchange checks the offer again and exchanges it. A refusal
+// at this point counts as blocked in the funnel.
 func (w *World) commitResidentExchange(e *entity, offer *residentExchangeOffer, trigger, decider, reason string) bool {
+	if w.exchangeResidentOffer(e, offer, trigger, decider, reason) {
+		return true
+	}
+	w.aiActors.spendFunnel.CommitBlocked++
+	return false
+}
+
+func (w *World) exchangeResidentOffer(e *entity, offer *residentExchangeOffer, trigger, decider, reason string) bool {
 	p, now := e.aiActor, w.now()
 	r := p.resident
 	if p.entity != e || !w.residentAtExchangeCounter(e) {
 		return false
 	}
-	budget, _ := residentSpendBudget(r.disposition, r.netPoints())
+	risk := w.residentSpendRisk(e)
+	budget, _ := w.residentSpendBudgetFor(e, risk)
 	if w.residentSpendBlock(e, offer, budget) != "" {
 		return false
 	}
@@ -753,6 +821,8 @@ func (w *World) commitResidentExchange(e *entity, offer *residentExchangeOffer, 
 		text += "：" + reason
 	}
 	w.recordAIProfile(p, "行为分兑换", text)
+	w.aiActors.spendFunnel.Exchanged++
+	w.aiActors.spendFunnel.ExchangedByLife.add(risk.Life)
 	p.goal = "兑换" + map[string]string{"pet": "宠物", "item": "道具"}[offer.kind]
 	w.saveAIActor(e)
 	if w.aiActors.exchangeQuota != nil {

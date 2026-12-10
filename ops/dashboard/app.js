@@ -117,6 +117,7 @@ function renderLiveMetrics() {
   );
   detail.replaceChildren(
     ...(host ? [host] : []),
+    ...spendFunnelCards(live.spend_funnel),
     ...(hasRates ? [
       metricCard("居民走步", displayRate("moves_per_second") + " 步/秒", "所有居民合计，每走一格计一步。"),
       metricCard("居民战斗回合", displayRate("rounds_per_second") + " 回合/秒", "纯居民队伍合计，一场战斗通常有多个回合。"),
@@ -124,6 +125,31 @@ function renderLiveMetrics() {
       metricCard("居民行为调度", displayRate("actions_per_second") + " 次/秒", "派发走路、补给等行动的次数，部分行动会等待或没有进展。"),
     ] : [])
   );
+}
+
+// Behavior-point spend funnel (#608): aggregate counts summed over lines.
+function spendFunnelCards(f) {
+  if (!f) return [];
+  const c = f.considered || {};
+  const none = f.model_none || {};
+  const lives = (group) => ["life_1", "life_2", "life_3_10", "life_11_plus"]
+    .map((key, i) => ["第 1 世", "第 2 世", "第 3–10 世", "11 世以后"][i] + " " + number(group?.[key] || 0)).join(" · ");
+  const noneTotal = ["rank_risk", "not_needed", "save", "no_fit", "other"].reduce((t, k) => t + (none[k] || 0), 0);
+  return [
+    metricCard("行为分兑换", number(f.exchanged || 0) + " 次",
+      "考虑 " + number(c.total || 0) + " 次 · 问模型 " + number(f.asked_model || 0) + "（用预留额度 " + number(f.reserved_calls || 0) +
+      "）· 模型选兑换 " + number(f.model_chose || 0) + " · 模型不换 " + number(noneTotal) + " · 规则兜底 " + number(f.fallback || 0) +
+      "（无对症条目 " + number(f.fallback_none || 0) + "）· 没有候选 " + number(f.no_candidates || 0) +
+      " · 额度不够 " + number(f.model_busy || 0) + " · 提交时被拦 " + number(f.commit_blocked || 0)),
+    metricCard("兑换触发原因", number(c.rank_risk || 0) + " 次排名风险",
+      "没有战宠 " + number(c.no_pet || 0) + " · 战宠落后 " + number(c.weak_pet || 0) + " · 练级卡住 " + number(c.stall || 0) +
+      " · 分数富余 " + number(c.surplus || 0) + "；排名风险可与前四类重叠"),
+    metricCard("模型不换的原因", number(noneTotal) + " 次",
+      "怕掉排名 " + number(none.rank_risk || 0) + " · 现在不缺 " + number(none.not_needed || 0) + " · 留分 " + number(none.save || 0) +
+      " · 候选不合适 " + number(none.no_fit || 0) + " · 其他 " + number(none.other || 0)),
+    metricCard("按第几世", "兑换 " + number(f.exchanged || 0) + " 次",
+      "考虑：" + lives(f.considered_by_life) + "；兑换：" + lives(f.exchanged_by_life)),
+  ];
 }
 
 function renderTrainingMetrics() {
