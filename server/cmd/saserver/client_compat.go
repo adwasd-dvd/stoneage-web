@@ -121,6 +121,7 @@ function saProgress(now) {
   }`,
 		`  let done = false;`, `  let done = onlyPet;`,
 		`const captureTarget = s.capture && c.capturePlace ?`, `const captureTarget = !onlyPet && s.capture && c.capturePlace ?`)
+	main = patchBattleDone(main)
 	main, battle, smart = patchFieldAssist(main, battle, smart)
 	menus := patchClientScript(client, "dist/menus.js",
 		`"    战斗设定  ", "sys-ai")) { this.systemOpen = false; this.ai.show(this.host.status?.name ?? ""); }`,
@@ -212,4 +213,25 @@ func replaceClientScript(src []byte, changes ...string) []byte {
 		src = bytes.Replace(src, old, []byte(changes[i+1]), 1)
 	}
 	return src
+}
+
+// patchBattleDone sends BattleDone when the client leaves the battle screen,
+// like the original client's lssproto_EO_send. It goes last in finish, after
+// the auto-drop-meat requests, so that cleanup reaches the server first. Server-driven walking and
+// encounters wait for it (world/battle_screen.go).
+func patchBattleDone(main []byte) []byte {
+	patched := replaceClientScript(main,
+		"back.showResult(end); // 原版：回到地图后显示战斗结果窗口（快速战斗只写在聊天栏）\n        },",
+		"back.showResult(end); // 原版：回到地图后显示战斗结果窗口（快速战斗只写在聊天栏）\n"+
+			"          app.net?.send({ t: \"BattleDone\", seq: end?.seq ?? 0 }); // after the post-battle cleanup requests\n        },")
+	if patched == nil {
+		return main
+	}
+	// Announce support before the first settlement of this connection.
+	if hello := replaceClientScript(patched, `    app.net.send({ t: "CharEnter", id });`,
+		`    app.net.send({ t: "CharEnter", id });
+    app.net.send({ t: "BattleDoneSupport" });`); hello != nil {
+		return hello
+	}
+	return patched
 }

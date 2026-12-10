@@ -1012,7 +1012,9 @@ export class FieldAssist {
       c.roster = snapshot.roster;
       c.turn = snapshot.turn || c.turn;
       if (snapshot.action) c.action = snapshot.action;
-      c.next = now + (this.policy.combatLog ? Math.max(45, Math.min(180, 1300 / (c.pending.length + 1))) : 0);
+      // After the result arrives the fight is over: catch up quickly instead of replaying at battle pace.
+      const pace = c.settlement ? 45 : Math.max(45, Math.min(180, 1300 / (c.pending.length + 1)));
+      c.next = now + (this.policy.combatLog ? pace : 0);
       this.updateBattleLog();
     } else if (c.settlement && !c.expires && !c.pending.length && now >= c.next) {
       c.expires = now + 5000;

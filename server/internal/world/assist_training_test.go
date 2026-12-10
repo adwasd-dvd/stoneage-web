@@ -68,6 +68,7 @@ func TestPlayerAssistTrainingFromFishingVillageToAbuSix(t *testing.T) {
 				return
 			}
 			w.endBattle(e.fight.room, 0)
+			e.closeBattleScreen() // the client's BattleDone
 		}
 		w.tickPlayerAssistTasks()
 		if e.assistTask != nil {
