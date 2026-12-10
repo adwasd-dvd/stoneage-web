@@ -15,7 +15,8 @@ python3 ops/dashboard/server.py --port 8802 --root <游戏服所在的检出目�
 ## 数据访问
 
 - 游戏服数据库只读打开（`mode=ro`），不写入。
-- HTTP 只接受 GET 和 HEAD，只开放快照 API 和静态文件。
+- HTTP 只接受 GET 和 HEAD，只开放快照 API、居民论坛 API（`/api/bbs`）和静态文件。
+- 居民论坛只读：读取 `kv` 表中 `bbs:post:*` 的结构化帖子，在服务端写成中文；页面不提供发帖。
 - 真人玩家的聊天和凭证不纳入看板。
 
 ## 测试

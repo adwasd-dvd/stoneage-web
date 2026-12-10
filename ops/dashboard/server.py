@@ -8,6 +8,7 @@ import importlib.util
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import math
 from pathlib import Path
 import re
 import sqlite3
@@ -824,6 +825,124 @@ def resident_financial_interactions(path, residents):
             for row in sorted(rows, key=lambda row: row["At"], reverse=True)[:150]]
 
 
+# Resident forum (BBS, #525). Residents post verified findings; humans only
+# read them here. Posts are structured JSON in the game's kv table under
+# bbs:post:<line>:<board>:<slot>; this page turns them into plain Chinese.
+BBS_BOARDS = (
+    ("train", "练级情报", "居民实测过的练级点：在哪里、适合几级、每分钟多少经验，以及别的居民照着去试的结果"),
+    ("trade", "交易", "收购和出售（居民暂未发帖）"),
+    ("team", "组队", "找人一起练级或做任务（居民暂未发帖）"),
+    ("help", "求助", "卡住了需要帮忙（居民暂未发帖）"),
+    ("chat", "闲聊", "日常交流（居民暂未发帖）"),
+)
+BBS_RESULTS = {"good": ("效果相符", "mint"), "poor": ("效果偏低", "gold"), "fail": ("没有成功", "red")}
+BBS_FRESH = 6 * 3600  # residents stop reading a post after this (residentBBSFresh)
+BBS_PAGE = 60
+
+
+def bbs_number(value, digits=0):
+    """Format a stored number; huge, infinite or invalid values show as 0."""
+    if isinstance(value, bool):
+        return "0"
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return "0"
+    return f"{number:,.{digits}f}" if math.isfinite(number) and abs(number) < 1e15 else "0"
+
+
+def bbs_int(value):
+    """An integer from stored JSON, or 0 for anything else (corrupt rows)."""
+    if isinstance(value, bool):
+        return 0
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def bbs_training_post(post, training, now):
+    level = (f"Lv{training.get('levelMin')}" if training.get("levelMin") == training.get("levelMax")
+             else f"Lv{training.get('levelMin')}–{training.get('levelMax')}")
+    party = int(training.get("party") or 1)
+    facts = [
+        f"每分钟约 {bbs_number(training.get('xpPerMinute'))} 经验",
+        f"{bbs_number(training.get('battles'))} 场战斗、{bbs_number(training.get('minutes'))} 分钟",
+        "单人" if party <= 1 else f"{party} 人组队",
+        f"宠物倒下 {training['petDowns']} 次" if training.get("petDowns") else "宠物没有倒下",
+    ]
+    monsters = [str(name) for name in training.get("monsters") or [] if name]
+    if monsters:
+        facts.append("遇到 " + "、".join(monsters[:3]))
+    return {
+        "title": f"{training.get('floorName') or '未知地图'} ({training.get('x')},{training.get('y')}) · {level}",
+        "facts": facts,
+        "stale": now - bbs_int(post.get("created")) >= BBS_FRESH,
+    }
+
+
+def bbs_adoption(row):
+    label, color = BBS_RESULTS.get(row.get("result"), ("结果未知", ""))
+    return {
+        "reader": str(row.get("readerName") or "某居民"), "at": bbs_int(row.get("at")),
+        "result": label, "color": color,
+        "text": (f"Lv{row.get('level')} 去试，每分钟约 {bbs_number(row.get('xpPerMinute'))} 经验，"
+                 f"{bbs_number(row.get('battles'))} 场" + (f"，宠物倒下 {row['petDowns']} 次" if row.get("petDowns") else "")),
+    }
+
+
+def bbs_view(post, now):
+    adopted = bbs_int(post.get("adopted"))
+    counts = {key: bbs_int(post.get(field)) for key, field in
+              (("good", "succeeded"), ("poor", "poor"), ("fail", "failed"))}
+    if adopted:
+        summary = f"{adopted} 位居民照着试过：相符 {counts['good']}，偏低 {counts['poor']}，失败 {counts['fail']}"
+    else:
+        summary = "还没有居民照着去试"
+    rows = post.get("adoptions")
+    rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+    view = {"id": bbs_int(post.get("id")), "line": bbs_int(post.get("line")),
+            "author": str(post.get("authorName") or "某居民"), "created": bbs_int(post.get("created")),
+            "title": "居民帖子", "facts": [], "stale": False, "adopted": adopted, "results": counts,
+            "summary": summary,
+            "adoptions": [bbs_adoption(row) for row in sorted(rows, key=lambda row: bbs_int(row.get("at")),
+                                                              reverse=True)[:5]]}
+    training = post.get("training")
+    if isinstance(training, dict):
+        view.update(bbs_training_post(post, training, now))
+    return view
+
+
+def resident_forum(path, now=None):
+    """Read resident forum posts from the game database without writing."""
+    now = int(now if now is not None else time.time())
+    posts = {board: [] for board, _, _ in BBS_BOARDS}
+    available = path.is_file()
+    if available:
+        try:
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.25)) as db:
+                rows = db.execute("SELECT value FROM kv WHERE key GLOB 'bbs:post:*'").fetchall()
+        except sqlite3.Error:
+            rows, available = [], False
+        for (raw,) in rows:
+            try:
+                post = json.loads(raw)
+                if isinstance(post, dict) and post.get("board") in posts and bbs_int(post.get("id")) > 0:
+                    posts[post["board"]].append(bbs_view(post, now))
+            except Exception:  # noqa: BLE001 - any malformed post is skipped, not fatal
+                continue
+    boards, totals = [], {"posts": 0, "adopted": 0, "good": 0, "poor": 0, "fail": 0}
+    for board, name, note in BBS_BOARDS:
+        views = sorted(posts[board], key=lambda view: (view["created"], view["id"]), reverse=True)
+        totals["posts"] += len(views)
+        for view in views:
+            totals["adopted"] += view["adopted"]
+            for key in ("good", "poor", "fail"):
+                totals[key] += view["results"][key]
+        boards.append({"id": board, "name": name, "note": note, "count": len(views), "posts": views[:BBS_PAGE]})
+    return {"updated": now, "available": available, "boards": boards, "totals": totals}
+
+
 def game_world(path):
     game = dict(game_saves(path))
     game["financial_interactions"] = resident_financial_interactions(path, game["residents"])
@@ -921,7 +1040,8 @@ class Handler(BaseHTTPRequestHandler):
     STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
               "/style.css": ("style.css", "text/css"),
               "/resident-story.js": ("resident-story.js", "text/javascript"),
-              "/work.js": ("work.js", "text/javascript")}
+              "/work.js": ("work.js", "text/javascript"),
+              "/bbs.js": ("bbs.js", "text/javascript")}
 
     def respond(self, send_body):
         url = urlsplit(self.path)
@@ -945,6 +1065,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/work":
             board = work_board()
             data = json.dumps(board, ensure_ascii=False).encode()
+            mime = "application/json"
+        elif path == "/api/bbs":
+            data = json.dumps(resident_forum(REPO / ".local" / "saserver-ai.db"), ensure_ascii=False).encode()
             mime = "application/json"
         elif path == "/api/resident-history":
             args = parse_qs(url.query)

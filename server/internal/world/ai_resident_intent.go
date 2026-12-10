@@ -433,6 +433,19 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		}
 		choices = append(choices, residentChoice{"pet", reason, rate})
 	}
+	// Fusion is another way to get a pet (#584): it takes the pet goal when
+	// it is worth more than catching or practice right now.
+	fusionBid := false
+	if value, reason := w.residentFusionOpportunity(e, state); value > 0 {
+		i := slices.IndexFunc(choices, func(c residentChoice) bool { return c.goal == "pet" })
+		if i < 0 {
+			choices = append(choices, residentChoice{"pet", reason, value})
+			fusionBid = true
+		} else if value > choices[i].value {
+			choices[i] = residentChoice{"pet", reason, value}
+			fusionBid = true
+		}
+	}
 	if state.Unspent >= 6 {
 		buildRate := 3 + min(3.5, float64(state.Unspent)/4)
 		if needsSupport {
@@ -459,7 +472,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		if choice.goal == "freight" {
 			bid.Script = freightScriptID
 		}
-		if choice.goal == "pet" && hunt != "" && captureScriptReady {
+		if choice.goal == "pet" && fusionBid {
+			bid.Script = residentFusionScript.ID
+		} else if choice.goal == "pet" && hunt != "" && captureScriptReady {
 			bid.Script = residentCaptureScript.ID
 			bid.Reason += "，附近可寻找 Lv.1 " + hunt
 		}

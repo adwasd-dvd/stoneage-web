@@ -312,7 +312,7 @@ class DashboardTest(unittest.TestCase):
         self.assertTrue(snapshot["histories"])
 
     def test_routes_and_method_limits(self):
-        for path in ("/", "/app.js", "/style.css", "/work.js", "/resident-story.js"):
+        for path in ("/", "/app.js", "/style.css", "/work.js", "/resident-story.js", "/bbs.js"):
             headers, body = self.request(path)
             self.assertIn(b"200 OK", headers)
             self.assertTrue(body)
@@ -333,6 +333,127 @@ class DashboardTest(unittest.TestCase):
         self.assertIn(b"400", headers)
         headers, _ = self.request("/api/snapshot", "POST")
         self.assertIn(b"501", headers)
+
+    def test_resident_forum_renders_boards_posts_and_adoptions(self):
+        now = 1_800_000_000
+        post = {"v": 1, "id": 3, "line": 1, "board": "train", "author": "ai-player:v1:1:reef", "authorName": "礁芽·AI",
+                "created": now - 600, "adopted": 2, "succeeded": 1, "poor": 0, "failed": 1,
+                "training": {"floor": 100, "floorName": "<b>渔村外</b>", "area": 7, "x": 150, "y": 620,
+                             "levelMin": 20, "levelMax": 22, "party": 1, "xpPerMinute": 120.4, "score": 1.5,
+                             "minutes": 6, "battles": 10, "windows": 2, "petDowns": 1, "monsters": ["乌力", "布伊"]},
+                "adoptions": [
+                    {"reader": "ai-player:v1:1:a", "readerName": "甲", "at": now - 300, "level": 21,
+                     "xpPerMinute": 110, "minutes": 3, "battles": 5, "result": "good"},
+                    {"reader": "ai-player:v1:1:b", "readerName": "乙", "at": now - 200, "level": 20,
+                     "xpPerMinute": 0, "minutes": 2, "battles": 1, "petDowns": 2, "result": "fail"}]}
+        old = {"v": 1, "id": 1, "line": 1, "board": "train", "authorName": "旧帖", "created": now - 7 * 3600,
+               "training": {"floorName": "萨村", "x": 1, "y": 2, "levelMin": 5, "levelMax": 5, "party": 2,
+                            "xpPerMinute": 30, "minutes": 4, "battles": 8}}
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "saserver-ai.db"
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
+                db.executemany("INSERT INTO kv VALUES (?, ?)", [
+                    ("bbs:post:1:train:003", json.dumps(post, ensure_ascii=False)),
+                    ("bbs:post:1:train:001", json.dumps(old, ensure_ascii=False)),
+                    ("bbs:post:1:train:002", "not json"),
+                    ("bbs:post:1:train:004", json.dumps({"board": "train", "adopted": "many"})),
+                    ("bbs:post:1:other:001", json.dumps({"board": "secret", "id": 9})),
+                    ("ai-player:v1:1:reef", json.dumps({"Name": "礁芽·AI"})),
+                ])
+            forum = dashboard.resident_forum(path, now)
+        self.assertTrue(forum["available"])
+        self.assertEqual([b["name"] for b in forum["boards"]], ["练级情报", "交易", "组队", "求助", "闲聊"])
+        train = forum["boards"][0]
+        self.assertEqual((train["count"], [p["id"] for p in train["posts"]]), (2, [3, 1]))
+        first, second = train["posts"]
+        self.assertEqual(first["title"], "<b>渔村外</b> (150,620) · Lv20–22")  # escaped by the page, not here
+        self.assertEqual(first["facts"], ["每分钟约 120 经验", "10 场战斗、6 分钟", "单人", "宠物倒下 1 次", "遇到 乌力、布伊"])
+        self.assertEqual(first["summary"], "2 位居民照着试过：相符 1，偏低 0，失败 1")
+        self.assertFalse(first["stale"])
+        self.assertEqual([(a["reader"], a["result"], a["color"]) for a in first["adoptions"]],
+                         [("乙", "没有成功", "red"), ("甲", "效果相符", "mint")])
+        self.assertEqual(first["adoptions"][0]["text"], "Lv20 去试，每分钟约 0 经验，1 场，宠物倒下 2 次")
+        self.assertNotIn("ai-player:", json.dumps(forum))  # names only, no profile keys
+        self.assertEqual((second["title"], second["stale"], second["summary"]),
+                         ("萨村 (1,2) · Lv5", True, "还没有居民照着去试"))
+        self.assertIn("2 人组队", second["facts"])
+        self.assertEqual(forum["totals"], {"posts": 2, "adopted": 2, "good": 1, "poor": 0, "fail": 1})
+        self.assertTrue(all(b["count"] == 0 for b in forum["boards"][1:]))
+
+    def test_resident_forum_tolerates_corrupt_adoption_rows(self):
+        now = 1_800_000_000
+        good = {"id": 2, "line": 1, "board": "train", "authorName": "甲", "created": now - 60, "adopted": 1,
+                "succeeded": 1, "training": {"floorName": "渔村外", "x": 1, "y": 2, "levelMin": 9, "levelMax": 9,
+                                             "party": 1, "xpPerMinute": 50, "minutes": 4, "battles": 8},
+                "adoptions": [None, "x", {"readerName": "乙", "at": "soon", "level": 9, "result": "good"},
+                              {"readerName": "丙", "at": now - 30, "level": 9, "result": "good"}]}
+        broken = [{"id": 3, "board": "train", "created": now, "adoptions": [None], "training": {"floorName": "坏"}},
+                  {"id": 4, "board": "train", "created": "later", "adoptions": {"a": 1}, "training": "x"},
+                  {"id": 5, "board": "train", "created": [1], "adopted": {"n": 1}}]
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / ".local").mkdir()
+            with closing(sqlite3.connect(root / ".local" / "saserver-ai.db")) as db, db:
+                db.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
+                db.execute("INSERT INTO kv VALUES (?, ?)", ("bbs:post:1:train:002", json.dumps(good, ensure_ascii=False)))
+                for i, post in enumerate(broken):
+                    db.execute("INSERT INTO kv VALUES (?, ?)", (f"bbs:post:1:train:9{i}", json.dumps(post, ensure_ascii=False)))
+            with patch.object(dashboard, "REPO", root):
+                headers, body = self.request("/api/bbs")
+        self.assertIn(b"200 OK", headers)
+        train = json.loads(body)["boards"][0]
+        normal = next(post for post in train["posts"] if post["id"] == 2)
+        self.assertEqual([row["reader"] for row in normal["adoptions"]], ["丙", "乙"])
+        self.assertEqual(normal["adoptions"][1]["at"], 0)
+        self.assertEqual(train["count"], 4)
+
+    def test_resident_forum_survives_huge_and_non_finite_numbers(self):
+        now = 1_800_000_000
+        good = {"id": 2, "line": 1, "board": "train", "authorName": "甲", "created": now - 60,
+                "training": {"floorName": "渔村外", "x": 1, "y": 2, "levelMin": 9, "levelMax": 9, "party": 1,
+                             "xpPerMinute": 50, "minutes": 4, "battles": 8}}
+        huge = "1" + "0" * 400
+        raw = [
+            '{"id": 3, "board": "train", "created": 1, "training": {"xpPerMinute": %s, "minutes": %s}}' % (huge, huge),
+            '{"id": 4, "board": "train", "created": 1, "training": {"xpPerMinute": 1e999, "party": %s},'
+            ' "adoptions": [{"at": %s, "xpPerMinute": -1e999, "level": 9}]}' % (huge, huge),
+            '{"id": 5, "board": "train", "created": NaN, "adopted": Infinity,'
+            ' "training": {"xpPerMinute": NaN, "battles": Infinity}}',
+        ]
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / ".local").mkdir()
+            with closing(sqlite3.connect(root / ".local" / "saserver-ai.db")) as db, db:
+                db.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
+                db.execute("INSERT INTO kv VALUES (?, ?)", ("bbs:post:1:train:002", json.dumps(good, ensure_ascii=False)))
+                for i, value in enumerate(raw):
+                    db.execute("INSERT INTO kv VALUES (?, ?)", (f"bbs:post:1:train:9{i}", value))
+            with patch.object(dashboard, "REPO", root):
+                headers, body = self.request("/api/bbs")
+        self.assertIn(b"200 OK", headers)
+        for token in (b"NaN", b"Infinity"):
+            self.assertNotIn(token, body)
+        train = json.loads(body)["boards"][0]
+        normal = next(post for post in train["posts"] if post["id"] == 2)
+        self.assertEqual(normal["facts"][0], "每分钟约 50 经验")
+        self.assertEqual(dashboard.bbs_number(int(huge)), "0")
+        self.assertEqual(dashboard.bbs_number(float("nan")), "0")
+
+    def test_resident_forum_without_database_is_empty(self):
+        with TemporaryDirectory() as directory:
+            forum = dashboard.resident_forum(Path(directory) / "missing.db", 100)
+            self.assertFalse(forum["available"])
+            self.assertEqual(forum["totals"]["posts"], 0)
+            root = Path(directory)
+            (root / ".local").mkdir()
+            with closing(sqlite3.connect(root / ".local" / "saserver-ai.db")) as db, db:
+                db.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
+            with patch.object(dashboard, "REPO", root):
+                headers, body = self.request("/api/bbs")
+                self.assertIn(b"200 OK", headers)
+                self.assertEqual(json.loads(body)["totals"]["posts"], 0)
+                self.assertIn(b"501", self.request("/api/bbs", "POST")[0])
 
     def test_work_board_groups_owner_agents_and_pr_status(self):
         label = lambda *names: [{"name": n} for n in names]
