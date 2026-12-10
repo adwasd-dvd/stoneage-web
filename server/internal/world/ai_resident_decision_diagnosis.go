@@ -449,7 +449,10 @@ func (w *World) residentCheckTrainingArea(e, probe *entity, name string, level, 
 	// a training candidate: an ordinary spot when it passed, or a lower-tier
 	// one. Local areas do not gate on the pet, which only raises the risk.
 	failures := len(spot.Failures)
-	if !petFits || quality != "" {
+	if !petFits {
+		failures--
+	}
+	if quality != "" {
 		failures--
 	}
 	if lowerCandidate {
@@ -458,7 +461,7 @@ func (w *World) residentCheckTrainingArea(e, probe *entity, name string, level, 
 	if failures > 0 {
 		return spot
 	}
-	if (!petFits || quality != "") && stop != nil {
+	if !petFits && stop != nil {
 		return spot // the transport checks the route pet as a gate
 	}
 	candidate := residentLowerSpot{name: name, floor: area.Floor, area: area.Index}
@@ -482,7 +485,9 @@ func (w *World) residentCheckTrainingArea(e, probe *entity, name string, level, 
 	}
 	candidate.rate, candidate.xph, candidate.source = w.residentAreaGain(e, area)
 	candidate.risk = "low"
-	if !petFits || quality != "" || !sample.PetDownAt.IsZero() && now.Sub(sample.PetDownAt) < residentPetLossWindow {
+	// The pet quality gap is diagnosis only in phase 1 (#617): it names the
+	// gap and its remedies but neither drops nor discounts a spot.
+	if !petFits || !sample.PetDownAt.IsZero() && now.Sub(sample.PetDownAt) < residentPetLossWindow {
 		candidate.risk = "medium"
 		candidate.rate *= .8
 	}

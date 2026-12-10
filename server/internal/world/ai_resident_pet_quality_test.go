@@ -140,6 +140,20 @@ func TestResidentDiagnosisNamesPetQuality(t *testing.T) {
 		if d.hasGap(residentGapPet) && hasCheck(d, residentCheckPetLevel, residentGapPet) {
 			t.Fatalf("the pet's level fits, so no level gap: %v", d.Gaps)
 		}
+		// Diagnosis only (#617): a local spot whose only problem is the
+		// pet's quality stays a candidate, at its normal risk.
+		home := *e
+		w.placeOnFloor(e, 300, 356, 178, e.dir)
+		if area := w.game.Battle.AreaAt(e.floor, e.x, e.y); area != nil {
+			spot := w.residentCheckTrainingArea(e, e, "达那", 0, 0, area, nil)
+			if !slices.ContainsFunc(spot.Failures, func(f residentCheckFailure) bool { return f.Check == residentCheckPetQuality }) {
+				t.Fatalf("the weak pet should name the quality gap at Danna: %+v", spot)
+			}
+			if spot.lower == nil || spot.lower.risk != "low" {
+				t.Fatalf("the quality gap must neither drop nor discount the spot: %+v %+v", spot, spot.lower)
+			}
+		}
+		w.placeOnFloor(e, home.floor, home.x, home.y, e.dir)
 		// A strong pet already owned is the remedy.
 		spare := -1
 		for i := range e.pets.Pets {
