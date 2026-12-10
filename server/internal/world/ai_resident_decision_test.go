@@ -282,9 +282,7 @@ func TestResidentDecisionFallsBackWhenTheBudgetIsSpent(t *testing.T) {
 		e, now, requests := decisionResident(t, w, `{"goal":"pet_train","reason":"x"}`)
 		w.stepResidentWaitCap(e)
 		*now = now.Add(residentWaitRemedyAfter)
-		for i := range w.aiActors.brain.planningCalls {
-			w.aiActors.brain.planningCalls[i] = *now
-		}
+		fillModelBudget(w.aiActors.brain, *now)
 		runs := map[string]int{}
 		w.decideResidentTraining(e, &e.aiActor.resident.waitCap, *now, testDiagnosis(), testOptions(100, 95, runs), -1)
 		stats := w.aiActors.decisions
@@ -733,9 +731,7 @@ func TestResidentDecisionFallbackKeepsTheResidentFighting(t *testing.T) {
 		e, now, requests := decisionResident(t, w, `{"goal":"activity:freight","reason":"x"}`)
 		w.stepResidentWaitCap(e)
 		*now = now.Add(residentWaitRemedyAfter)
-		for i := range w.aiActors.brain.planningCalls {
-			w.aiActors.brain.planningCalls[i] = *now
-		}
+		fillModelBudget(w.aiActors.brain, *now)
 		runs := map[string]int{}
 		run := func(id string) func(*World, *entity, *residentWaitCap, time.Time) bool {
 			return func(*World, *entity, *residentWaitCap, time.Time) bool { runs[id]++; return true }
@@ -1313,30 +1309,100 @@ func TestResidentDecisionSkipsAQuestThatJustPaused(t *testing.T) {
 	})
 }
 
-// One shared model call in each window stays free for the decision point:
-// stall reviews and planning may use the others.
-func TestResidentDecisionHasAReservedModelCall(t *testing.T) {
+// #608: twelve calls per window. Routine planning gets the eight shared
+// calls; the stall/decision point and the exchange decisions keep two each and
+// can then fall back to the shared calls.
+func TestResidentModelBudgetReservesStallAndExchangeCalls(t *testing.T) {
 	w, _, _ := setup(t)
 	w.Do(func() {
 		_, now, _ := decisionResident(t, w, "")
 		b := w.aiActors.brain
-		b.planningCalls = [6]time.Time{}
-		for i := 1; i < len(b.planningCalls); i++ { // five calls this window
-			b.planningCalls[i] = *now
+		resetModelBudget(b)
+		if got := len(b.planningCalls) + len(b.stallCalls) + len(b.exchangeCalls); got != 12 {
+			t.Fatalf("budget = %d calls, want 12", got)
 		}
-		if _, full := b.planningBudgetFull(*now, aiModelDecisionReserve); !full {
-			t.Fatal("other callers must leave the reserved call free")
+		for i := range aiModelSharedCalls {
+			if _, full := b.modelBudgetFull(*now, aiModelPoolShared); full {
+				t.Fatalf("planning call %d should be allowed", i+1)
+			}
+			b.spendModelBudget(*now, aiModelPoolShared)
 		}
-		if _, full := b.planningBudgetFull(*now, 0); full {
-			t.Fatal("the decision point should still have its call")
+		if _, full := b.modelBudgetFull(*now, aiModelPoolShared); !full {
+			t.Fatal("routine planning must stop after eight calls")
 		}
-		b.planningCalls[0] = *now
-		if _, full := b.planningBudgetFull(*now, 0); !full {
-			t.Fatal("six calls use up the window for everyone")
+		for _, pool := range []aiModelPool{aiModelPoolStall, aiModelPoolExchange} {
+			for i := range aiModelReservedCalls {
+				if _, full := b.modelBudgetFull(*now, pool); full {
+					t.Fatalf("pool %d reserved call %d should be free", pool, i+1)
+				}
+				b.spendModelBudget(*now, pool)
+			}
+			if _, full := b.modelBudgetFull(*now, pool); !full {
+				t.Fatalf("pool %d should be full once its reserve and the shared calls are used", pool)
+			}
 		}
 		*now = now.Add(aiModelWindow)
-		if _, full := b.planningBudgetFull(*now, aiModelDecisionReserve); full {
+		if _, full := b.modelBudgetFull(*now, aiModelPoolShared); full {
 			t.Fatal("the window should reopen")
+		}
+		// A reserved caller falls back to the shared calls.
+		resetModelBudget(b)
+		for range aiModelReservedCalls + 1 {
+			b.spendModelBudget(*now, aiModelPoolStall)
+		}
+		if b.planningCalls[len(b.planningCalls)-1] != *now || !aiModelWindowOpen(b.planningCalls[:], *now) {
+			t.Fatal("the third stall call should take one shared call")
+		}
+	})
+}
+
+func fillModelBudget(b *AIActorBrain, now time.Time) {
+	for _, ring := range [][]time.Time{b.planningCalls[:], b.stallCalls[:], b.exchangeCalls[:]} {
+		for i := range ring {
+			ring[i] = now
+		}
+	}
+}
+
+func resetModelBudget(b *AIActorBrain) {
+	b.planningCalls, b.stallCalls, b.exchangeCalls = [aiModelSharedCalls]time.Time{}, [aiModelReservedCalls]time.Time{}, [aiModelReservedCalls]time.Time{}
+}
+
+func TestResidentModelUsageRollsOverByUTCDay(t *testing.T) {
+	var u aiModelUsage
+	day := time.Date(2026, 12, 10, 23, 59, 0, 0, time.UTC)
+	u.call(day, aiModelKindPlanning)
+	u.tokens(day, aiModelKindPlanning, &DialogueTokenUsage{Input: 100, Output: 20, Reported: true})
+	u.tokens(day, aiModelKindPlanning, &DialogueTokenUsage{Input: 5})
+	u.call(day, aiModelKindExchange)
+	s := u.snapshot(day)
+	if got := s.Today[aiModelKindPlanning]; s.Day != "2026-12-10" ||
+		got != (ResidentModelUsage{Calls: 1, Metered: 1, InputTokens: 100, OutputTokens: 20}) ||
+		s.Today[aiModelKindExchange].Calls != 1 {
+		t.Fatalf("today = %+v", s)
+	}
+	next := day.Add(2 * time.Minute)
+	if s := u.snapshot(next); s.Day != "2026-12-11" || len(s.Today) != 0 || s.Total[aiModelKindPlanning].InputTokens != 100 {
+		t.Fatalf("a new UTC day should start empty: %+v", s)
+	}
+	u.call(next, aiModelKindStall)
+	s = u.snapshot(next)
+	if len(s.Today) != 1 || s.Today[aiModelKindStall].Calls != 1 || s.Total[aiModelKindPlanning].Calls != 1 {
+		t.Fatalf("after rollover = %+v", s)
+	}
+}
+
+// The decision point's model call is counted and metered (#608).
+func TestResidentDecisionModelCallIsMetered(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := decisionResident(t, w, `{"goal":"pet_train","reason":"x"}`)
+		w.stepResidentWaitCap(e)
+		*now = now.Add(residentWaitRemedyAfter)
+		runs := map[string]int{}
+		w.decideResidentTraining(e, &e.aiActor.resident.waitCap, *now, testDiagnosis(), testOptions(100, 95, runs), -1)
+		if got := w.aiActors.modelUsage.snapshot(*now).Today[aiModelKindDecision].Calls; got != 1 {
+			t.Fatalf("decision calls today = %d, want 1 (stats %+v)", got, w.aiActors.decisions)
 		}
 	})
 }

@@ -234,35 +234,38 @@ func (w *World) residentCanPause(actor *aiActorProfile) bool {
 }
 
 type ResidentWorldStatus struct {
-	Name              string                     `json:"name"`
-	Humans            int                        `json:"humans"`
-	Speed             float64                    `json:"speed"`
-	WalkSpeed         float64                    `json:"walk_speed"`
-	ResidentWalkSpeed float64                    `json:"resident_walk_speed"`
-	BattleSpeed       float64                    `json:"battle_speed"`
-	ExpRate           float64                    `json:"exp_rate"` // rules.expRate, so research data records the battle XP regime
-	HostLimit         int                        `json:"host_limit"`
-	ResumeAt          int64                      `json:"resume_at"`
-	Ticks             uint64                     `json:"ticks"`
-	AcceleratedTicks  uint64                     `json:"accelerated_ticks"`
-	Mode              string                     `json:"mode"`
-	Actions           uint64                     `json:"actions"`
-	Moves             uint64                     `json:"moves"`
-	BattleRounds      uint64                     `json:"battle_rounds"`
-	ActionsPerSecond  float64                    `json:"actions_per_second"`
-	MovesPerSecond    float64                    `json:"moves_per_second"`
-	RoundsPerSecond   float64                    `json:"rounds_per_second"`
-	RosterSize        int                        `json:"roster_size"`
-	AdmissionLimit    int                        `json:"admission_limit"`
-	PausedResidents   int                        `json:"paused_residents"`
-	RuleDecisions     uint64                     `json:"rule_decisions"`
-	ModelDecisions    uint64                     `json:"model_decisions"`
-	AcceptedModels    uint64                     `json:"accepted_model_decisions"`
-	StallModelCalls   uint64                     `json:"stall_model_calls"`
-	StallModelMetered uint64                     `json:"stall_model_metered_calls"`
-	StallInputTokens  uint64                     `json:"stall_model_input_tokens"`
-	StallOutputTokens uint64                     `json:"stall_model_output_tokens"`
-	StallProposals    uint64                     `json:"stall_proposals"`
+	Name              string  `json:"name"`
+	Humans            int     `json:"humans"`
+	Speed             float64 `json:"speed"`
+	WalkSpeed         float64 `json:"walk_speed"`
+	ResidentWalkSpeed float64 `json:"resident_walk_speed"`
+	BattleSpeed       float64 `json:"battle_speed"`
+	ExpRate           float64 `json:"exp_rate"` // rules.expRate, so research data records the battle XP regime
+	HostLimit         int     `json:"host_limit"`
+	ResumeAt          int64   `json:"resume_at"`
+	Ticks             uint64  `json:"ticks"`
+	AcceleratedTicks  uint64  `json:"accelerated_ticks"`
+	Mode              string  `json:"mode"`
+	Actions           uint64  `json:"actions"`
+	Moves             uint64  `json:"moves"`
+	BattleRounds      uint64  `json:"battle_rounds"`
+	ActionsPerSecond  float64 `json:"actions_per_second"`
+	MovesPerSecond    float64 `json:"moves_per_second"`
+	RoundsPerSecond   float64 `json:"rounds_per_second"`
+	RosterSize        int     `json:"roster_size"`
+	AdmissionLimit    int     `json:"admission_limit"`
+	PausedResidents   int     `json:"paused_residents"`
+	RuleDecisions     uint64  `json:"rule_decisions"`
+	ModelDecisions    uint64  `json:"model_decisions"`
+	AcceptedModels    uint64  `json:"accepted_model_decisions"`
+	StallModelCalls   uint64  `json:"stall_model_calls"`
+	StallModelMetered uint64  `json:"stall_model_metered_calls"`
+	StallInputTokens  uint64  `json:"stall_model_input_tokens"`
+	StallOutputTokens uint64  `json:"stall_model_output_tokens"`
+	StallProposals    uint64  `json:"stall_proposals"`
+	// ModelUsage counts model calls and tokens per kind, in total and for
+	// the current UTC day (#608).
+	ModelUsage        ResidentModelUsageStatus   `json:"model_usage"`
 	ExchangeDay       string                     `json:"exchange_day,omitempty"`
 	ExchangesToday    map[string]int             `json:"exchanges_today,omitempty"`
 	SpendFunnel       ResidentSpendFunnel        `json:"spend_funnel"` // #608, aggregate only
@@ -390,10 +393,10 @@ func (w *World) ResidentStatus(hostLimit int) (status ResidentWorldStatus) {
 			AcceptedModels: w.aiActors.acceptedModelDecisions, StallModelCalls: w.aiActors.stallModelDecisions,
 			StallProposals: w.aiActors.stallProposals, StallModelMetered: w.aiActors.stallModelMetered,
 			StallInputTokens: w.aiActors.stallModelInput, StallOutputTokens: w.aiActors.stallModelOutput,
-			WaitEscalations: w.aiActors.waitEscalations,
-			PetFusion:       w.aiActors.fusion.snapshot(),
-			MeasuredSpots:   w.aiActors.spotDiagSnapshot(),
-			Summons:         w.aiActors.summons, SparringResidents: len(w.aiActors.sparring),
+			WaitEscalations: w.aiActors.waitEscalations, ModelUsage: w.aiActors.modelUsage.snapshot(now),
+			PetFusion:     w.aiActors.fusion.snapshot(),
+			MeasuredSpots: w.aiActors.spotDiagSnapshot(),
+			Summons:       w.aiActors.summons, SparringResidents: len(w.aiActors.sparring),
 		}
 		status.SpendFunnel = w.aiActors.spendFunnel
 		if q := w.aiActors.exchangeQuota; q != nil {

@@ -181,7 +181,7 @@ func TestResidentWaitCapAsksTheModelOncePerEscalation(t *testing.T) {
 			w.now = func() time.Time { return now }
 			e.aiActor.nextPlan = time.Time{}
 			e.aiActor.modelCalls = [3]time.Time{}
-			w.aiActors.brain.planningCalls = [6]time.Time{}
+			resetModelBudget(w.aiActors.brain)
 			w.aiActors.brain.stallReviews = nil
 			r.training.gateLayover = true
 			w.stepResidentWaitCap(e)

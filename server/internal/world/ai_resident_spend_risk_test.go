@@ -264,8 +264,8 @@ func TestResidentSpendModelNoneIsCountedByFixedReason(t *testing.T) {
 			e.char.Level = 20
 			e.pets = parsePets("")
 			e.inv = &inventory{}
-			// Five of the six shared calls are in use: only the reserved one is left.
-			for i := 1; i < len(w.aiActors.brain.planningCalls); i++ {
+			// The shared calls are used up: only the exchange reserve is left.
+			for i := range w.aiActors.brain.planningCalls {
 				w.aiActors.brain.planningCalls[i] = w.now()
 			}
 			if w.planAIActor(profiles[1].entity, "测试") {
@@ -330,9 +330,7 @@ func TestResidentSpendRuleRunsWhenTheModelHasNoCall(t *testing.T) {
 		p := profiles[0]
 		e := spendAskFixture(t, w, p, model)
 		brain := w.aiActors.brain
-		for i := range brain.planningCalls {
-			brain.planningCalls[i] = w.now() // the shared pool is full
-		}
+		fillModelBudget(brain, w.now()) // shared and reserved calls are all used
 		w.stepResidentBehaviorSpend(e)
 		f := w.aiActors.spendFunnel
 		last := p.resident.ledger.Entries
@@ -354,7 +352,7 @@ func TestResidentSpendRuleRunsWhenTheModelHasNoCall(t *testing.T) {
 			t.Fatalf("without a direct fit the rule spends nothing: %+v", f)
 		}
 		// This resident's own quota full, shared pool free: the rule runs too.
-		brain.planningCalls = [6]time.Time{}
+		resetModelBudget(brain)
 		for i := range p.modelCalls {
 			p.modelCalls[i] = w.now()
 		}
@@ -431,9 +429,7 @@ func TestResidentSpendSurplusWaitsForTheModelWhenTheQuotaIsFull(t *testing.T) {
 			t.Fatalf("fixture should trigger on surplus only, got %d", kind)
 		}
 		brain := w.aiActors.brain
-		for i := range brain.planningCalls {
-			brain.planningCalls[i] = w.now()
-		}
+		fillModelBudget(brain, w.now())
 		spent := p.resident.ledger.Spent
 		w.stepResidentBehaviorSpend(e)
 		f := w.aiActors.spendFunnel

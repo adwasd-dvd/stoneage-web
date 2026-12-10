@@ -27,6 +27,18 @@ class MemoryHandler(dashboard.Handler):
 
 
 class DashboardTest(unittest.TestCase):
+    def test_model_budget_alert_uses_the_cross_line_total(self):
+        # #622 review: two lines at $25 each are $50 a month, over the $40 budget.
+        lines = [{"model_usage": {"cost_today_usd": 0.8, "projected_month_usd": 25.0, "usage_spike": False}}
+                 for _ in range(2)]
+        total = dashboard.model_usage_total(lines)
+        self.assertEqual(total["projected_month_usd"], 50.0)
+        self.assertTrue(total["usage_spike"])
+        self.assertFalse(dashboard.model_usage_total(lines[:1])["usage_spike"])
+        lines[0]["model_usage"]["usage_spike"] = True  # a per-line 2x spike still flags
+        self.assertTrue(dashboard.model_usage_total(lines[:1])["usage_spike"])
+        self.assertFalse(dashboard.model_usage_total([{}])["usage_spike"])
+
     def test_saved_profile_preserves_slots_and_omits_unrelated_save_data(self):
         save = {"Vital": 10, "Str": 5, "Tgh": 4, "Dex": 7, "Points": 3,
                 "Charm": 50, "Luck": 0, "HP": -1, "AddressBook": "private",

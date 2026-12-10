@@ -236,7 +236,8 @@ func (w *World) residentExchangeDay() string {
 
 // askResidentModel shares the planning budget and per-resident model spacing.
 // It returns false without calling when the model is unavailable or busy.
-func (w *World) askResidentModel(e *entity, instructions string, input any, deliver func(string, bool)) bool {
+// pool and kind pick the budget share and the usage counter (#608).
+func (w *World) askResidentModel(e *entity, pool aiModelPool, kind, instructions string, input any, deliver func(string, bool)) bool {
 	p, brain, now := e.aiActor, w.aiActors.brain, w.now()
 	if brain == nil || p.planning {
 		return false
@@ -246,16 +247,17 @@ func (w *World) askResidentModel(e *entity, instructions string, input any, deli
 	default:
 		return false
 	}
-	if _, full := brain.planningBudgetFull(now, aiModelDecisionReserve); full || !p.takeModelCall(now) {
+	if _, full := brain.modelBudgetFull(now, pool); full || !p.takeModelCall(now) {
 		<-brain.decisions
 		return false
 	}
-	copy(brain.planningCalls[:], brain.planningCalls[1:])
-	brain.planningCalls[len(brain.planningCalls)-1] = now
+	brain.spendModelBudget(now, pool)
+	w.aiActors.modelUsage.call(now, kind)
 	raw, _ := json.Marshal(input)
 	go func() {
 		defer func() { <-brain.decisions }()
-		ctx, cancel := context.WithTimeout(w.aiContext, 10*time.Second)
+		metered, usage := WithDialogueTokenUsage(w.aiContext)
+		ctx, cancel := context.WithTimeout(metered, 10*time.Second)
 		reply, err := brain.model.Reply(ctx, instructions, string(raw))
 		ok := err == nil && ctx.Err() == nil
 		cancel()
@@ -263,6 +265,7 @@ func (w *World) askResidentModel(e *entity, instructions string, input any, deli
 			return
 		}
 		w.post(func() {
+			w.aiActors.modelUsage.tokens(w.now(), kind, usage)
 			if p.entity == e {
 				deliver(reply, ok)
 			}
@@ -572,7 +575,7 @@ func (w *World) markResidentElimination(p *aiActorProfile, cause, reason string,
 		Candidates  []residentSpendCandidate `json:"giftCandidates"`
 	}{w.actorObservation(e), reason, candidates}
 	queued := life.Reincarnate
-	if w.askResidentModel(e, residentEliminationPrompt, input, func(raw string, ok bool) {
+	if w.askResidentModel(e, aiModelPoolShared, aiModelKindBehavior, residentEliminationPrompt, input, func(raw string, ok bool) {
 		if life.Reincarnate != queued {
 			return
 		}

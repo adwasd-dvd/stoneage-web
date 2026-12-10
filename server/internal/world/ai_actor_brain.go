@@ -16,19 +16,7 @@ const (
 	aiPlanInterval = 90 * time.Second
 	aiTalkInterval = 3 * time.Second
 	aiModelWindow  = 10 * time.Minute
-	// aiModelDecisionReserve keeps this many of the shared calls in each
-	// window for the training decision point (#523): in the #570 replay
-	// stall reviews and planning took every call, and the one close decision
-	// that needed the model fell back to the rules. The total is unchanged.
-	aiModelDecisionReserve = 1
 )
-
-// planningBudgetFull reports that the shared calls in the window are used up
-// for a caller that leaves reserve of them free.
-func (b *AIActorBrain) planningBudgetFull(now time.Time, reserve int) (time.Time, bool) {
-	at := b.planningCalls[reserve]
-	return at, !at.IsZero() && now.Before(at.Add(aiModelWindow))
-}
 
 //go:embed resident_training_guide.txt
 var residentTrainingGuide string
@@ -73,12 +61,14 @@ func AIActorTellPrompt(leader bool) string {
 }
 
 type AIActorBrain struct {
-	model         DialogueModel
-	decisions     chan struct{}
-	chats         chan struct{}
-	planningCalls [6]time.Time // Access is serialized by decisions across all lines.
-	stallReviews  map[residentStallKey]time.Time
-	guide         []residentGuideExcerpt
+	model     DialogueModel
+	decisions chan struct{}
+	chats     chan struct{}
+	// Model budget (#608); access is serialized by decisions across all lines.
+	planningCalls             [aiModelSharedCalls]time.Time
+	stallCalls, exchangeCalls [aiModelReservedCalls]time.Time
+	stallReviews              map[residentStallKey]time.Time
+	guide                     []residentGuideExcerpt
 }
 
 // NewActorBrain shares the configured model while giving background planning a
@@ -224,7 +214,11 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 		<-brain.decisions
 		return false
 	}
-	if oldest, full := brain.planningBudgetFull(now, aiModelDecisionReserve); full {
+	pool, kind := aiModelPoolShared, aiModelKindPlanning
+	if stall.count > 0 {
+		pool, kind = aiModelPoolStall, aiModelKindStall
+	}
+	if oldest, full := brain.modelBudgetFull(now, pool); full {
 		p.nextPlan = oldest.Add(aiModelWindow)
 		<-brain.decisions
 		return false
@@ -233,8 +227,8 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 		<-brain.decisions
 		return false
 	}
-	copy(brain.planningCalls[:], brain.planningCalls[1:])
-	brain.planningCalls[len(brain.planningCalls)-1] = now
+	brain.spendModelBudget(now, pool)
+	w.aiActors.modelUsage.call(now, kind)
 	if stall.count > 0 {
 		if brain.stallReviews == nil {
 			brain.stallReviews = make(map[residentStallKey]time.Time)
@@ -290,17 +284,14 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 	}
 	go func() {
 		defer func() { <-brain.decisions }()
-		ctx := w.aiContext
-		var usage *DialogueTokenUsage
-		if stall.count > 0 {
-			ctx, usage = WithDialogueTokenUsage(ctx)
-		}
+		ctx, usage := WithDialogueTokenUsage(w.aiContext)
 		d := w.askAIActor(ctx, brain, instructions, input)
 		if w.aiContext.Err() != nil {
 			return
 		}
 		w.post(func() {
-			if usage != nil && usage.Reported {
+			w.aiActors.modelUsage.tokens(w.now(), kind, usage)
+			if stall.count > 0 && usage.Reported {
 				w.aiActors.stallModelMetered++
 				w.aiActors.stallModelInput += usage.Input
 				w.aiActors.stallModelOutput += usage.Output
@@ -412,14 +403,17 @@ func (w *World) startActorChat(player, actor *entity, input actorObservation, pr
 	}
 	p.chatting = true
 	p.nextChat = w.now().Add(aiTalkInterval)
+	w.aiActors.modelUsage.call(w.now(), aiModelKindChat)
 	owner := p.owner
 	go func() {
 		defer func() { <-brain.chats }()
-		d := w.askAIActor(w.aiContext, brain, prompt, input)
+		ctx, usage := WithDialogueTokenUsage(w.aiContext)
+		d := w.askAIActor(ctx, brain, prompt, input)
 		if w.aiContext.Err() != nil {
 			return
 		}
 		w.post(func() {
+			w.aiActors.modelUsage.tokens(w.now(), aiModelKindChat, usage)
 			if p.entity != actor {
 				return
 			}

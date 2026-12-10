@@ -366,7 +366,7 @@ func (w *World) residentGiftCandidates(catalog *residentExchangeCatalog, stage i
 	return picked
 }
 
-const residentGiftPrompt = "你是石器村庄的居民，%s，服务器送你一只宠物，从 candidates 中选一只。按自己的性格、玩法和现有宠物挑选，比如缺战宠就挑能打的。输出 JSON 对象：choice 为候选的 id；reason 用一句简短中文说明。"
+const residentGiftPrompt = "你是石器村庄的居民，服务器按 occasion（开始冒险或再投胎）送你一只宠物，从 candidates 中选一只。按自己的性格、玩法和现有宠物挑选，比如缺战宠就挑能打的。输出 JSON 对象：choice 为候选的 id；reason 用一句简短中文说明。"
 
 // stepResidentGiftPet delivers this life's gift pet at the town counter. The resident chooses
 // from up to Candidates random pets; without a model the pick is random.
@@ -403,11 +403,12 @@ func (w *World) stepResidentGiftPet(e *entity) bool {
 			Name: offer.giftEnemy.Name}
 	}
 	input := struct {
+		Occasion    string                   `json:"occasion"`
 		Observation actorObservation         `json:"observation"`
 		Candidates  []residentSpendCandidate `json:"candidates"`
-	}{w.actorObservation(e), candidates}
+	}{occasion, w.actorObservation(e), candidates}
 	r.spendPending = true
-	if !w.askResidentModel(e, fmt.Sprintf(residentGiftPrompt, occasion), input, func(raw string, ok bool) {
+	if !w.askResidentModel(e, aiModelPoolExchange, aiModelKindExchange, residentGiftPrompt, input, func(raw string, ok bool) {
 		r.spendPending = false
 		var choice residentSpendChoice
 		if ok && DecodeAIObject(raw, &choice) == nil && choice.Choice != nil {
