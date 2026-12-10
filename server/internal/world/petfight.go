@@ -207,7 +207,7 @@ func (w *World) settlePet(e *entity, ft *fight) {
 	if ft.b.F[ft.slot].HP <= 0 && !ft.room.pvp && !ft.b.NoRisk && !ft.b.F[ft.slot].Flown {
 		p.addVariableAI(battle.AIFixPlayerDead / div)
 	}
-	p.HP = ft.petFighterHP(p, pf)
+	p.HP = max(1, pf.HP)
 	if pf.HP <= 0 {
 		e.assist.petSwap.fallen = p // the assist may send another pet before the next battle (#623)
 	}
@@ -245,11 +245,6 @@ func (w *World) settleRecalled(e *entity, ft *fight, pf *battle.Fighter) {
 	}
 	if pf.HP <= 0 {
 		e.assist.petSwap.fallen = p
-	}
-	if ft.pet == e.pets.Ride {
-		// Still the mount (#623): settleRide writes the one HP at the end.
-		ft.mountFighterLoss += min(p.HP, pf.MaxHP) - pf.HP
-		return
 	}
 	p.HP = max(1, pf.HP)
 }

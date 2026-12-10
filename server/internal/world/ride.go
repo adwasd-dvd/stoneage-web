@@ -289,17 +289,6 @@ func (w *World) learnRideItem(e *entity, slot int, def *data.ItemDef) {
 	w.petsChanged(e)
 }
 
-// petFighterHP is the HP a pet leaves battle with (BATTLE_Exit: at least 1).
-// When the same pet was also the mount, what it lost in that role comes off
-// too, because the original keeps one HP for both roles.
-func (ft *fight) petFighterHP(p *Pet, pf *battle.Fighter) int {
-	hp := pf.HP
-	if p == ft.mountPet {
-		hp -= ft.mountLoss
-	}
-	return max(1, hp)
-}
-
 // mount 把骑着的宠物换成战斗数值（BATTLE_getRidePet）。
 func (w *World) mount(e *entity) *battle.Mount {
 	if e.pets.Ride < 0 {
@@ -335,12 +324,9 @@ func (w *World) settleRide(e *entity, ft *fight) {
 	if f.Ride == nil || e.pets.Ride < 0 {
 		return
 	}
+	f.Ride.Sync() // a mount that is also the battle pet has one HP (#623)
 	if p := e.pets.Pets[e.pets.Ride]; p != nil {
-		if e.pets.Ride == ft.pet {
-			// Also out as the battle pet: settlePet writes the one HP.
-			ft.mountPet, ft.mountLoss = p, min(p.HP, f.Ride.MaxHP)-f.Ride.HP
-		}
-		p.HP = max(1, f.Ride.HP-ft.mountFighterLoss)
+		p.HP = max(1, f.Ride.HP)
 	}
 	if f.Ride.Fell {
 		w.dismount(e)

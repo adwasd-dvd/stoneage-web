@@ -701,6 +701,7 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 
 	var ev []Event
 	b.withdrawPetsOfFlownPlayers(&ev)
+	b.syncSharedMounts(&ev)
 	b.settleActionRewards(nil, nil)
 	combos := b.planCombos(order, all)
 	for i := 0; i < len(order); {
@@ -732,9 +733,11 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 			i++
 		}
 		b.withdrawPetsOfFlownPlayers(&ev)
+		b.syncSharedMounts(&ev)
 		b.reviveKnockedOutPlayers(all, &ev)
 		b.settleActionRewards(actor, combined)
 	}
+	b.syncSharedMounts(&ev)
 	b.tickMagicStatus()
 	// 战场属性的回合数：到了就回到无属性（"BV|15|0|"）
 	if b.fieldTurns > 0 {

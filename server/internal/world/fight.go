@@ -94,16 +94,9 @@ type fight struct {
 	slot int            // 玩家在战斗中的位置
 	cmd  *battle.Command
 	// pet 是出战的宠物在宠物栏的格位（-1 没带），站在 slot+5；petCmd 是它这回合的指令
-	pet            int
-	petCmd         *battle.Command
-	recalledPetExp [PetSlots]int
-	// One pet as both mount and battle pet (#623) has a single HP in the
-	// original. The battle keeps the two roles apart, so settlement adds the
-	// losses: mountPet / mountLoss are what it lost as the mount, and
-	// mountFighterLoss what it lost as a fighter before being recalled.
-	mountPet                *Pet
-	mountLoss               int
-	mountFighterLoss        int
+	pet                     int
+	petCmd                  *battle.Command
+	recalledPetExp          [PetSlots]int
 	rescuePending           bool // BATTLE_CHARMODE_RESCUE until the next round.
 	swapTo                  int  // 这回合要叫出的宠物格位（换宠物的指令）
 	babyCaptureAttempts     int
@@ -318,7 +311,11 @@ func (w *World) joinRoom(room *battleRoom, m *entity, slot int) {
 	pet := -1
 	if i := m.pets.Battle; i >= 0 && m.pets.Pets[i] != nil && m.pets.Pets[i].HP > 0 && m.pets.Pets[i].Egg == nil { // 宠物蛋不出战（#584）
 		pet = i
-		b.Add(w.petFighter(m, i, slot+5))
+		pf := w.petFighter(m, i, slot+5)
+		b.Add(pf)
+		if i == m.pets.Ride && p.Ride != nil {
+			p.Ride.ShareHP(pf) // one pet in both roles has one HP (#623)
+		}
 	}
 	m.fight = &fight{room: room, b: b, slot: slot, pet: pet}
 	room.members = append(room.members, m)
@@ -1394,7 +1391,7 @@ func (w *World) abandonBattle(e *entity) {
 	e.char.Magic = magicString(e.magic)
 	w.settleRide(e, ft)
 	if pf := ft.b.F[ft.slot+5]; ft.pet >= 0 && pf != nil && e.pets.Pets[ft.pet] != nil {
-		e.pets.Pets[ft.pet].HP = ft.petFighterHP(e.pets.Pets[ft.pet], pf)
+		e.pets.Pets[ft.pet].HP = max(1, pf.HP)
 		e.char.Pets = e.pets.String()
 	}
 	e.fight = nil

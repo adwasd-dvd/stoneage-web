@@ -117,6 +117,7 @@ func (b *Battle) soloComboMember(f *Fighter, c Command, ok bool, cmds map[int]Co
 	b.afterAct(f, ev)
 	f.tickProfessionBoundary(ev)
 	b.withdrawPetsOfFlownPlayers(ev)
+	b.syncSharedMounts(ev)
 	b.reviveKnockedOutPlayers(cmds, ev)
 	b.settleActionRewards(f, nil)
 }
