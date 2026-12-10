@@ -280,7 +280,32 @@ func TestResidentBudgetsNativeStylistToUnlockTraining(t *testing.T) {
 		}
 		now = now.Add(time.Minute)
 		e.char.Gold++
-		if !runResidentCharmScript(t, w, e, &now) || e.char.Charm != 76 ||
+		// The decision point's low-loyalty option (#570) starts the same
+		// charm script through the resident's one hold; the script then
+		// runs to its end and hands the resident back.
+		opts := w.residentDecisionOptions(e, residentTrainingDiagnosis{Level: e.char.Level,
+			Gaps: []residentGapCount{{Gap: residentGapLoyalty, Spots: 3}}})
+		oi := slices.IndexFunc(opts, func(o residentDecisionOption) bool { return o.ID == residentOptionPetLoyalty })
+		if oi < 0 || !strings.Contains(opts[oi].Label, "恢复魅力") {
+			t.Fatalf("the decision point should offer the charm treatment: %+v", opts)
+		}
+		p.resident.nextCharmCare = now.Add(time.Hour) // the option clears the planner's retry timer
+		if !opts[oi].run(w, e, nil, now) {
+			t.Fatal("the decision option did not start the charm script")
+		}
+		hold := p.resident.sharedAssist
+		if hold == nil || hold.care != careCharm || e.assistTask != hold.task || !residentPacesTask(e, hold.task) {
+			t.Fatalf("the decision option must take the resident's hold with the charm script: %+v", hold)
+		}
+		if opts[oi].run(w, e, nil, now) || p.resident.sharedAssist != hold || e.assistTask != hold.task {
+			t.Fatal("running the option again must not start a second task")
+		}
+		runCareTask(t, w, e, &now)
+		w.stepResidentSharedAssist(e)
+		if p.resident.sharedAssist != nil || e.assistTask != nil || !hold.closed || hold.task.result().State != assistTaskCompleted {
+			t.Fatalf("the charm script must finish and hand back: hold=%v result=%+v", p.resident.sharedAssist, hold.task.result())
+		}
+		if e.char.Charm != 76 ||
 			e.char.Gold != budgeted-first-second || w.petLoyalty(e, pet) < 80 {
 			t.Fatalf("second native payment did not unlock the reef: charm=%d gold=%d loyalty=%d",
 				e.char.Charm, e.char.Gold, w.petLoyalty(e, pet))
