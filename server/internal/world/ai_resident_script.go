@@ -427,7 +427,7 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 	if !w.aiActors.adaptiveTraining || p.owner != nil || r.returning || e.busy() || e.party != nil {
 		return "居民正忙，等他行动结束后再安排脚本。"
 	}
-	if r.script != nil || w.aiActors.activeScriptTrials >= 6 {
+	if r.script != nil || r.sharedAssist != nil || e.assistTask != nil || w.aiActors.activeScriptTrials >= 6 {
 		return "居民已有脚本，或同时试跑的名额已满。"
 	}
 	program := w.aiActors.scripts[name]
@@ -469,8 +469,8 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 		}
 	}
 	if program == &residentCaptureScript {
-		if w.startResidentCaptureScript(e) {
-			return "已安排附近的原生捕宠：" + e.aiActor.resident.script.catchNames
+		if name, ok := w.startResidentCapture(e, true); ok {
+			return "已安排附近的原生捕宠：" + name
 		}
 		return "居民须有附近已核实的捕宠点、所需道具、合适状态和宠物栏空位。"
 	}

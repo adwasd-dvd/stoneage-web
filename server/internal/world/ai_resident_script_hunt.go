@@ -35,18 +35,29 @@ func residentCaptureMinimumSlots(r *aiResident) int {
 func (w *World) residentCaptureScriptReady(e *entity) bool {
 	r, now := e.aiActor.resident, w.now()
 	return w.aiActors.scripts[residentCaptureScript.ID] != nil && !e.busy() &&
-		e.aiActor.owner == nil && e.bus == nil && r.script == nil && r.practicePet == nil &&
+		e.aiActor.owner == nil && e.bus == nil && r.script == nil && r.sharedAssist == nil && e.assistTask == nil &&
+		r.practicePet == nil &&
 		!residentHasFreight(e) && w.aiActors.activeScriptTrials < 6 && !now.Before(r.nextScriptTrial) &&
 		(r.lastScript != residentCaptureScript.ID || !now.Before(r.lastScriptUntil))
 }
 
 func (w *World) startResidentCaptureScript(e *entity) bool {
+	_, ok := w.startResidentCapture(e, true)
+	return ok
+}
+
+// startResidentCapture starts a Lv.1 capture and names its target. With
+// shared set and goal segments on, it runs as the shared capture task and
+// r.script stays nil; otherwise it is the resident capture script. A capture
+// stop on a training route needs the script, for its stay deadline and the
+// route it returns to, so it passes shared false.
+func (w *World) startResidentCapture(e *entity, shared bool) (string, bool) {
 	if !w.residentCaptureScriptReady(e) {
-		return false
+		return "", false
 	}
 	anchor, name := w.residentBabyHuntOffer(e, 1)
 	if name == "" {
-		return false
+		return "", false
 	}
 	r := e.aiActor.resident
 	build := w.residentCaptureSnapshot(e, anchor, name)
@@ -59,14 +70,14 @@ func (w *World) startResidentCaptureScript(e *entity) bool {
 			w.recordAIProfile(e.aiActor, "抓宠改期", name+" · 当前出战配置应付不了沿途或目标区，等实际补强后重新比较")
 			w.saveAIActor(e)
 		}
-		return false
+		return "", false
 	}
 	if previous != nil && previous.Floor == e.floor && previous.TargetArea == build.TargetArea && previous.Name == name {
 		r.deferredHunt = nil
 		w.recordAIProfile(e.aiActor, "抓宠重试", name+" · 当前配置已通过沿途和目标区战力评估")
 	}
-	if w.startResidentGoalCapture(e, anchor, name) {
-		return true
+	if shared && w.startResidentGoalCapture(e, anchor, name) {
+		return name, true
 	}
 	w.pauseResidentTraining(e)
 	w.startResidentScript(e, &residentCaptureScript)
@@ -74,7 +85,7 @@ func (w *World) startResidentCaptureScript(e *entity) bool {
 	run.huntAnchor, run.catchNames, run.catchLevel, run.catch = anchor, name, 1, true
 	run.battleChosen = true
 	w.recordAIProfile(e.aiActor, "抓宠计划", "寻找 Lv.1 "+name)
-	return true
+	return name, true
 }
 
 func (w *World) residentCaptureSnapshot(e *entity, anchor aiWaypoint, name string) residentDeferredHunt {
@@ -268,7 +279,12 @@ func (w *World) tryResidentCaptureOpportunity(e *entity) bool {
 	state := w.residentDecisionState(e)
 	ranking := w.rankResidentActions(e, state)
 	best := ranking[0]
-	if best.Script != residentCaptureScript.ID || !w.startResidentCaptureScript(e) {
+	if best.Script != residentCaptureScript.ID {
+		return false
+	}
+	// A stop on a training route keeps the resident script: it carries the
+	// stay deadline and hands back to the route afterwards.
+	if _, ok := w.startResidentCapture(e, !onRoute); !ok {
 		return false
 	}
 	if onRoute {

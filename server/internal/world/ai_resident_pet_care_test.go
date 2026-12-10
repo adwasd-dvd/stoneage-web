@@ -932,3 +932,92 @@ func TestResidentRoutePetGateHasNoBuiltInLevelFloor(t *testing.T) {
 		}
 	})
 }
+
+// With goal segments on, a capture stop on a training route still runs the
+// resident capture script: its stay deadline holds and the route resumes.
+// readyCaptureResident places a pet-raising resident at the 贝鲁卡 hunt with
+// a build that passes the capture trip checks.
+func readyCaptureResident(t *testing.T, w *World, goalSegments bool) (*aiActorProfile, *entity) {
+	t.Helper()
+	if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	w.EnableAIResidentExpeditions()
+	if goalSegments {
+		w.EnableResidentGoalSegments()
+	}
+	w.aiActors.scripts = map[string]*activities.Script{residentCaptureScript.ID: &residentCaptureScript}
+	w.rnd = rand.New(rand.NewPCG(84, 12))
+	p := w.aiActors.profiles[aiCompanionProfiles]
+	p.resident.disposition.Style = "养宠"
+	e := w.placeAIActor(p, 200, 432, 630)
+	e.char.Sprite, e.char.Level, e.char.Charm, e.char.HP = 100005, 30, 100, -1
+	e.char.Dex, e.char.Tgh, e.char.Vital, e.char.Str = 180, 130, 80, 150
+	starter := w.petAt(e, e.pets.Battle)
+	e.pets = &petBag{Pets: [PetSlots]*Pet{starter}, Battle: 0, Ride: -1}
+	for slot := 1; slot < PetSlots-1; slot++ {
+		spare := *starter
+		spare.GetLevel = 2
+		e.pets.Pets[slot] = &spare
+	}
+	spare := e.pets.Pets[1]
+	spare.Level, spare.Tgh, spare.Vital, spare.Str, spare.VariableAI = 30, 15000, 10000, 12000, 10000
+	spare.HP = w.petMaxHP(spare)
+	starter.HP = 1
+	return p, e
+}
+
+// With goal segments on, a capture stop on a training route still runs the
+// resident capture script: its stay deadline holds and the route resumes.
+func TestResidentRouteCaptureStopKeepsScriptWithGoalSegments(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		p, e := readyCaptureResident(t, w, true)
+		p.resident.intent = residentIntent{Goal: "train", Until: w.now().Add(4 * time.Minute)}
+		p.resident.nativeRouteID, p.resident.nativeRouteStep = "giiru-danna-training", 2
+		e.noenemy = 1
+		if !w.tryResidentCaptureOpportunity(e) {
+			t.Fatal("the route capture stop did not start")
+		}
+		r := p.resident
+		if r.script == nil || r.sharedAssist != nil || e.assistTask != nil || !r.nativeRouteCaptureStop {
+			t.Fatalf("a route stop must run the resident script alone: script=%v shared=%v", r.script != nil, r.sharedAssist != nil)
+		}
+		if remaining := r.script.expires.Sub(w.now()); remaining > 75*time.Second || remaining < 74*time.Second {
+			t.Fatalf("stay deadline %s", remaining)
+		}
+		r.script.expires = w.now()
+		w.stepResidentScript(e)
+		if r.script != nil || r.nativeRouteID != "giiru-danna-training" || r.nativeRouteStep != 2 {
+			t.Fatalf("the route must resume after the stop: script=%v route=%q step=%d", r.script != nil, r.nativeRouteID, r.nativeRouteStep)
+		}
+	})
+}
+
+// A manual capture assignment names its target and starts exactly one task:
+// the shared capture task with goal segments on, the resident script without.
+func TestResidentManualCaptureNamesTargetAndStartsOneTask(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		w, _, _ := setup(t)
+		w.Do(func() {
+			p, e := readyCaptureResident(t, w, on)
+			w.aiActors.adaptiveTraining = true
+			r := p.resident
+			_, name := w.residentBabyHuntOffer(e, 1)
+			if name == "" {
+				t.Fatal("fixture offers no hunt")
+			}
+			reply := w.assignResidentScript(e, residentCaptureScript.ID)
+			if !strings.Contains(reply, "已安排附近的原生捕宠："+name) {
+				t.Fatalf("flag %v: reply must name the target %q: %q", on, name, reply)
+			}
+			shared := r.sharedAssist != nil && e.assistTask != nil && e.assistTask.capture != nil
+			if on && (!shared || r.script != nil) || !on && (shared || e.assistTask != nil || r.script == nil) {
+				t.Fatalf("flag %v: exactly one task: shared=%v script=%v", on, r.sharedAssist != nil, r.script != nil)
+			}
+			if again := w.assignResidentScript(e, residentCaptureScript.ID); !strings.Contains(again, "已有脚本") {
+				t.Fatalf("flag %v: a second assignment must be refused: %q", on, again)
+			}
+		})
+	}
+}
