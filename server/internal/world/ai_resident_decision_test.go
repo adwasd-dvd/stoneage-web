@@ -1478,7 +1478,7 @@ func TestResidentDecisionRetryProbeEndsWhenTheResidentTurnsBack(t *testing.T) {
 		r.clinicVisited = true
 		r.downGuard.startRetry(r, east.Index, 300, *now)
 		r.decision.active = &residentDecisionActive{kind: residentOptionRetrySpot, at: *now}
-		r.downGuard.endProbeOnRetreat(r)
+		w.checkResidentRetryProbe(e)
 		if r.downGuard.probe == nil {
 			t.Fatal("a clinic flag left from before the retry must not end it")
 		}
@@ -1489,5 +1489,163 @@ func TestResidentDecisionRetryProbeEndsWhenTheResidentTurnsBack(t *testing.T) {
 		if !w.residentDownBlocked(e, east.Index) {
 			t.Fatal("a down on the retry trip should close the retried area")
 		}
+	})
+}
+
+// Codex on e286514c6: a shared assist takes the resident over without ending
+// its retry decision. The retry token is cleared the moment anything else
+// takes control, so a later down elsewhere counts under the normal rule.
+func TestResidentDecisionRetryProbeEndsWhenASharedAssistTakesOver(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		_, e, _ := sharedAssistResidentFixture(t, w)
+		r := e.aiActor.resident
+		east, west := w.residentEncounterArea(312), w.residentEncounterArea(470)
+		if east == nil || west == nil || east.Floor != 300 {
+			t.Skip("no Jiru fields")
+		}
+		now := w.now()
+		w.now = func() time.Time { return now }
+		// The same walk-only shared program, from the retry's starting tile
+		// in Jiru's east field.
+		w.placeOnFloor(e, 300, 527, 148, e.dir)
+		f := w.game.Floors[e.floor]
+		var to activities.Point
+		for d := 3; d <= 8 && to == (activities.Point{}); d++ {
+			for _, c := range []activities.Point{{e.x + d, e.y}, {e.x - d, e.y}, {e.x, e.y + d}, {e.x, e.y - d}} {
+				if _, warp := w.game.WarpAt(e.floor, c[0], c[1]); !warp && w.game.Tiles.Walkable(f, c[0], c[1]) &&
+					len(w.searchAIResidentPath(e, e.x, e.y, aiWaypoint{x: c[0], y: c[1]}, 20)) > 0 {
+					to = c
+					break
+				}
+			}
+		}
+		if to == (activities.Point{}) {
+			t.Skip("no walkable target near the retry tile")
+		}
+		from := activities.Point{e.x, e.y}
+		program := &activities.Script{ID: "s2-retry-shared", Title: "重试中的共用辅助", Category: "练级", Floor: e.floor,
+			Anchor: from, Entries: []activities.ScriptEntry{{Floor: e.floor, Anchor: from}},
+			Code: [][]string{{"waitmap", itoa(e.floor), "3"}, {"walkpos", itoa(from[0]), itoa(from[1])},
+				{"set", "自动逃跑", "1"}, {"walkpos", itoa(to[0]), itoa(to[1])}, {"end"}},
+			Contract: &activities.ScriptContract{Status: activities.ContractPending, Requires: activities.ContractRequires{
+				At: &activities.ContractPlace{Floor: e.floor, Anchor: from}},
+				Produces: activities.ContractProduces{At: &activities.ContractPlace{Floor: e.floor, Anchor: to}}}}
+		w.importedAssistRoutes = map[string]residentTrainingDestination{}
+		w.assistPrograms = []*activities.Script{program}
+		w.loadScript2AssistRoutes(w.assistPrograms)
+		if !w.residentSharedAssistProgram(program) {
+			t.Fatal("walk-only program did not open to the shared executor")
+		}
+		w.aiActors.scripts = map[string]*activities.Script{program.ID: program}
+
+		retry := func() {
+			r.downGuard = residentDownGuard{}
+			r.downGuard.startRetry(r, east.Index, 300, now)
+			r.decision.active = &residentDecisionActive{kind: residentOptionRetrySpot, id: residentOptionRetrySpot, at: now}
+			r.training.replacement, r.training.replacementFloor = aiWaypoint{x: 527, y: 148}, 300
+			now = now.Add(time.Minute)
+			if !w.checkResidentRetryProbe(e) {
+				t.Fatalf("the retry should be valid before the takeover: %s", w.residentRetryProbeBreak(e))
+			}
+		}
+		ordinary := func(name string) {
+			t.Helper()
+			w.noteResidentCharacterDown(e, west) // an unrelated field on the same map
+			w.noteResidentCharacterDown(e, east)
+			g := r.downGuard
+			if w.residentDownBlocked(e, east.Index) || w.residentDownBlocked(e, west.Index) || g.probe != nil ||
+				len(g.downs[east.Index]) != 1 || len(g.downs[west.Index]) != 1 {
+				t.Fatalf("%s: downs during a shared assist count only under the normal rule: %+v", name, g)
+			}
+		}
+
+		// A real shared-assist task takes over, then a step runs.
+		retry()
+		if !w.startResidentSharedAssist(e, program.ID, program.Title) || r.sharedAssist == nil {
+			t.Fatal("the shared assist should start")
+		}
+		if r.decision.active == nil {
+			t.Fatal("the fixture keeps the retry decision active, as the assist start does")
+		}
+		w.stepAIResident(e)
+		if r.downGuard.probe != nil {
+			t.Fatal("the step should clear the retry token once the assist holds the resident")
+		}
+		ordinary("after the assist step")
+
+		// Going down right after the assist starts, before any step.
+		if run := r.sharedAssist; run != nil {
+			w.cancelResidentSharedAssist(e, run, "test")
+		}
+		r.sharedAssist, e.assistTask = nil, nil
+		w.placeOnFloor(e, 300, 527, 148, e.dir)
+		retry()
+		if !w.startResidentSharedAssist(e, program.ID, program.Title) {
+			t.Fatal("the shared assist should start again")
+		}
+		ordinary("before the next step")
+	})
+}
+
+// Every controller that can take a resident over ends the retry token.
+func TestResidentDecisionRetryProbeBreaksOnEveryTakeover(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := decisionResident(t, w, "")
+		r := e.aiActor.resident
+		east := w.residentEncounterArea(312)
+		if east == nil || east.Floor != 300 {
+			t.Skip("no Jiru fields")
+		}
+		w.placeOnFloor(e, 300, 527, 148, e.dir)
+		base := *r
+		takeovers := []struct {
+			want string
+			set  func()
+		}{
+			{"retry decision ended", func() { r.decision.active = nil }},
+			{"shared assist", func() { r.sharedAssist = &residentSharedAssist{entity: e} }},
+			{"script", func() { r.script = &residentScriptRun{} }},
+			{"returning", func() { r.returning = true }},
+			{"clinic", func() { r.clinicVisited = true }},
+			{"party", func() { e.party = &party{} }},
+			{"summon or recruitment", func() { r.recruitmentLeader = e }},
+			{"support assembly", func() { r.supportAssembly = &residentSupportAssembly{} }},
+			{"commission", func() { e.aiActor.meeting = &commissionMeeting{} }},
+			{"rendezvous", func() { r.brudeHelpTarget = 1 }},
+			{"repayment", func() { r.repaymentMeeting = &residentRepaymentMeeting{} }},
+			{"freight", func() { r.freightWalkHome = true }},
+			{"crystal retreat", func() { r.jiajiaCrystalRetreat = &residentJiajiaCrystalRetreat{} }},
+			{"practice", func() { r.abuPracticeTarget = 1 }},
+			{"route to another target", func() { r.nativeRouteID = "giiru-danna-training" }},
+			{"another target", func() { r.training.replacement = aiWaypoint{x: 424, y: 147} }},
+			{"left the retry trip", func() { r.training.replacementFloor = 0 }},
+			{"probe window over", func() { *now = now.Add(residentDangerRetryProbe) }},
+		}
+		for _, c := range takeovers {
+			*r = base
+			e.party, e.aiActor.meeting = nil, nil
+			r.downGuard = residentDownGuard{}
+			r.downGuard.startRetry(r, east.Index, 300, *now)
+			r.decision.active = &residentDecisionActive{kind: residentOptionRetrySpot, at: *now}
+			r.training.replacement, r.training.replacementFloor = aiWaypoint{x: 527, y: 148}, 300
+			if got := w.residentRetryProbeBreak(e); got != "" {
+				t.Fatalf("the retry should be valid before %q: %s", c.want, got)
+			}
+			c.set()
+			if c.want == "route to another target" {
+				if route := residentNativeRouteByID(r.nativeRouteID); route == nil || route.Destination.Encounter == east.Index {
+					continue
+				}
+			}
+			if got := w.residentRetryProbeBreak(e); got != c.want {
+				t.Errorf("%s: got %q", c.want, got)
+			}
+			if w.checkResidentRetryProbe(e) || r.downGuard.probe != nil {
+				t.Errorf("%s: the token should be cleared", c.want)
+			}
+		}
+		e.party = nil
 	})
 }

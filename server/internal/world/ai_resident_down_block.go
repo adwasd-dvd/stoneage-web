@@ -28,15 +28,20 @@ const (
 // A careful retry of a stale danger report is a probe: in the #570 replay
 // one sent a resident that had idled in its village all hour in the control
 // arm to Jiru Island, where it went down 11 times. A character down on the
-// retry trip closes the retried area at once. The probe lives only as long
-// as the retry decision and its trip: once the decision ends, the resident
-// takes up something else, or it heads for another place, a later down is
-// an ordinary one.
+// retry trip closes the retried area at once.
+//
+// The probe is a token created when the retry option starts to execute
+// (resident, target area, decision). It is valid only while the resident is
+// still doing exactly that retry: the decision is still the active one, it
+// is on its way to or in the target area, and nothing else has taken
+// control of it. Every step checks the token first, before any other
+// controller runs, and the first failed check clears it for good; a down
+// checks it again. Only a down while the token is valid is a probe down.
 const residentDangerRetryProbe = 30 * time.Minute
 
 type residentRetryProbe struct {
 	area, floor    int
-	started, until time.Time
+	started, until time.Time // started is the decision's start: its identity
 	// clinic is the resident's clinic flag when the retry started: only a
 	// clinic visit after that ends the probe.
 	clinic bool
@@ -52,43 +57,74 @@ func (g *residentDownGuard) startRetry(r *aiResident, area, floor int, now time.
 	g.probe = &residentRetryProbe{area: area, floor: floor, started: now, until: now.Add(residentDangerRetryProbe), clinic: r.clinicVisited}
 }
 
-// endProbeOnRetreat ends the probe once the resident turns back to resupply
-// or retreats (Codex on 8944278aa): the leftover training target still
-// points at the retried area, but the trip is over, and later downs count
-// under the normal rule against where they happened.
-func (g *residentDownGuard) endProbeOnRetreat(r *aiResident) {
-	if g.probe != nil && (r.returning || r.clinicVisited && !g.probe.clinic) {
-		g.probe = nil
+// residentRetryProbeBreak names what ended the retry trip, or "" while the
+// resident is still on it. Assist travel (public approach guidance on the
+// way, such as through Danna) and pet food or an egg feed do not take
+// control and are not listed.
+func (w *World) residentRetryProbeBreak(e *entity) string {
+	p := e.aiActor
+	r := p.resident
+	probe := r.downGuard.probe
+	t := &r.training
+	switch active := r.decision.active; {
+	case probe == nil:
+		return "no retry"
+	case !w.now().Before(probe.until):
+		return "probe window over"
+	case active == nil || active.kind != residentOptionRetrySpot || !active.at.Equal(probe.started):
+		return "retry decision ended"
+	case r.sharedAssist != nil || e.assistTask != nil:
+		return "shared assist"
+	case r.script != nil:
+		return "script"
+	case r.returning:
+		return "returning"
+	case r.clinicVisited && !probe.clinic:
+		return "clinic"
+	case e.party != nil:
+		return "party"
+	case r.recruitmentLeader != nil || w.residentRecruitments[e] != nil:
+		return "summon or recruitment"
+	case r.supportAssembly != nil || r.supportGate != nil:
+		return "support assembly"
+	case p.meeting != nil || p.commission.Kind == "capture" && p.commission.State == "accepted":
+		return "commission"
+	case r.brudeHelpTarget != 0:
+		return "rendezvous"
+	case r.repaymentMeeting != nil:
+		return "repayment"
+	case residentHasFreight(e) || r.freightWalkHome || r.credit.FreightStake > 0:
+		return "freight"
+	case r.jiajiaCrystalRetreat != nil:
+		return "crystal retreat"
+	case t.fordePractice != nil || r.fordeGather != nil || t.abuTrial != nil || r.abuPracticeTarget != 0:
+		return "practice"
 	}
+	// The trip itself: a native route to the target, or a walk to a spot in
+	// it on its map.
+	if route := residentNativeRouteByID(r.nativeRouteID); route != nil {
+		if route.Destination.Encounter != probe.area {
+			return "route to another target"
+		}
+		return ""
+	}
+	if t.replacementFloor != probe.floor || e.floor != probe.floor || w.game.Battle == nil {
+		return "left the retry trip"
+	}
+	if target := w.game.Battle.AreaAt(probe.floor, t.replacement.x, t.replacement.y); target == nil || target.Index != probe.area {
+		return "another target"
+	}
+	return ""
 }
 
-// residentRetryProbeTrip reports that a down at area happened on the running
-// retry's trip: the retry is still the active decision, and the resident
-// went down in the retried area, is walking to a spot in it, or is on a
-// native route to it.
-func (w *World) residentRetryProbeTrip(e *entity, area *data.EncountArea) bool {
-	r := e.aiActor.resident
-	r.downGuard.endProbeOnRetreat(r)
-	probe := r.downGuard.probe
-	if probe == nil || !w.now().Before(probe.until) {
-		return false
+// checkResidentRetryProbe clears the token once the retry trip is over and
+// reports whether it is still valid.
+func (w *World) checkResidentRetryProbe(e *entity) bool {
+	g := &e.aiActor.resident.downGuard
+	if g.probe != nil && w.residentRetryProbeBreak(e) != "" {
+		g.probe = nil
 	}
-	active := r.decision.active
-	if active == nil || active.kind != residentOptionRetrySpot || !active.at.Equal(probe.started) {
-		return false
-	}
-	if area != nil && area.Index == probe.area {
-		return true
-	}
-	if route := residentNativeRouteByID(r.nativeRouteID); route != nil {
-		return route.Destination.Encounter == probe.area
-	}
-	t := &r.training
-	if t.replacementFloor != probe.floor || e.floor != probe.floor || w.game.Battle == nil {
-		return false
-	}
-	target := w.game.Battle.AreaAt(probe.floor, t.replacement.x, t.replacement.y)
-	return target != nil && target.Index == probe.area
+	return g.probe != nil
 }
 
 // noteResidentCharacterDown records a character down at an area, and at the
@@ -113,15 +149,13 @@ func (w *World) noteResidentCharacterDown(e *entity, area *data.EncountArea) {
 	// Only the retried area closes after one down on the retry trip; the
 	// probe ends at the first down either way.
 	probeArea := 0
-	if g.probe != nil {
-		if w.residentRetryProbeTrip(e, area) {
-			probeArea = g.probe.area
-			if !slices.Contains(areas, probeArea) {
-				areas = append(areas, probeArea)
-			}
+	if w.checkResidentRetryProbe(e) {
+		probeArea = g.probe.area
+		if !slices.Contains(areas, probeArea) {
+			areas = append(areas, probeArea)
 		}
-		g.probe = nil
 	}
+	g.probe = nil
 	for _, index := range areas {
 		need := residentDownBlockCount
 		if index == probeArea {

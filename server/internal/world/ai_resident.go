@@ -271,7 +271,8 @@ func (w *World) startAIResident(p *aiActorProfile) {
 
 func (w *World) stepAIResident(e *entity) {
 	p, r := e.aiActor, e.aiActor.resident
-	r.downGuard.endProbeOnRetreat(r)
+	// The retry probe is checked before any controller can take over.
+	w.checkResidentRetryProbe(e)
 	if w.stepResidentSharedAssist(e) || e.assistTask != nil {
 		return
 	}
