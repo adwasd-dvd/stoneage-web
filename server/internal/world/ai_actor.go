@@ -719,7 +719,11 @@ func (w *World) aiWalkable(floor, x, y int) bool {
 func (w *World) removeAIActor(p *aiActorProfile) {
 	if e := p.entity; e != nil {
 		if p.resident != nil && !p.resident.training.start.IsZero() {
+			// Close the window at the moment of leaving, so offline time
+			// and battles after a return never join it (#525).
 			p.resident.training.despawned = true
+			w.pauseResidentTraining(e)
+			p.resident.training.despawned = false
 		}
 		if p.resident != nil && p.resident.script != nil {
 			w.finishResidentScript(e, "居民下线", false)

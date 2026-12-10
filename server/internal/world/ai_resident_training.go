@@ -469,7 +469,11 @@ func (w *World) settleResidentTraining(e *entity, trial *residentTrainingTrial) 
 	}
 	outcome := w.residentSpotOutcome(e, trial)
 	w.countResidentSpotOutcome(outcome, trial, elapsed, e.floor)
-	if outcome == spotMeasured {
+	// A window that ended with a defeat and settled off its floor (carried
+	// home) stays a diagnostic measurement only: it is not shared as a
+	// normal practice spot and earns no solo credential (#525).
+	offFloorLoss := sample.Floor != e.floor && (trial.losses > 0 || score.Defeats > 0 || score.Deaths > 0)
+	if outcome == spotMeasured && !offFloorLoss {
 		trial.spot.XPPerMinute = float64(trial.spotXP) / max(1, elapsed.Minutes())
 		sample.Spot = trial.spot
 		sample.Team = trial.spot.PartySize > 1
@@ -488,7 +492,7 @@ func (w *World) settleResidentTraining(e *entity, trial *residentTrainingTrial) 
 	sample.UnsafeLoadout = previous.UnsafeLoadout
 	sample.UnsafePetLoss = previous.UnsafePetLoss
 	sample.PetDownAt = previous.PetDownAt
-	if sample.Floor == 10006 && !sample.Avoid {
+	if sample.Floor == 10006 && !sample.Avoid && !offFloorLoss {
 		sample.AbuSolo = sample.abuSoloProof()
 		if sample.AbuSolo == nil {
 			sample.AbuSolo = previous.abuSoloProof()

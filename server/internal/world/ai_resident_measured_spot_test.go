@@ -2,6 +2,7 @@ package world
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -14,14 +15,19 @@ import (
 // the fishing outskirts, with a controllable clock.
 func spotTrial(t *testing.T, w *World) (*entity, *residentTrainingTrial, *time.Time) {
 	t.Helper()
-	if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+	return spotTrialAt(t, w, fishingOutskirts, 118, 663)
+}
+
+func spotTrialAt(t *testing.T, w *World, floor, x, y int) (*entity, *residentTrainingTrial, *time.Time) {
+	t.Helper()
+	if err := w.LoadAIActors(t.Context(), 1, 2); err != nil {
 		t.Fatal(err)
 	}
 	w.EnableAIResidentExpeditions()
 	now := w.now()
 	w.now = func() time.Time { return now }
 	w.aiActors.nextTick = now.Add(24 * time.Hour)
-	e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], fishingOutskirts, 118, 663)
+	e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], floor, x, y)
 	e.char.Level = 13
 	area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
 	if area == nil {
@@ -39,6 +45,7 @@ func spotBattle(w *World, e *entity, trial *residentTrainingTrial, xp int) {
 	e.fight = nil
 	trial.spotXP += xp
 	trial.exp += xp
+	trial.outcome.Experience += float64(xp)
 	trial.outcome.Wins++
 }
 
@@ -241,4 +248,105 @@ func TestResidentAssistBattlesCountByDeclaredTaskKind(t *testing.T) {
 	if spots["no_window:assist_capture"] != 1 || spots["no_window:assist_training"] != 1 {
 		t.Fatalf("expected one capture and one training encounter, got %v", spots)
 	}
+}
+
+// A share-eligible window settled after walking home is indexed under the
+// floor it was measured on, so residents there can use it (#525 review).
+func TestResidentCrossFloorShareUsesTheSampleFloor(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, trial, now := spotTrial(t, w)
+		floor, area := trial.floor, trial.area
+		e.aiActor.resident.disposition.Sociability = 2
+		spotBattle(w, e, trial, 300)
+		*now = now.Add(2 * time.Minute)
+		spotBattle(w, e, trial, 300)
+		home := e.aiActor.resident.circuit.villageFloor
+		e.floor = home
+		w.pauseResidentTraining(e)
+		if sample := trial.known[area]; !sample.Shared || sample.Floor != floor {
+			t.Fatalf("expected a shared sample on floor %d, got %+v", floor, sample)
+		}
+		if len(w.aiActors.practiceReports[[2]int{floor, area}]) != 1 || len(w.aiActors.practiceReports[[2]int{home, area}]) != 0 {
+			t.Fatalf("share should be indexed under the sample floor only: %v", w.aiActors.practiceReports)
+		}
+		reader := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles+1], floor, 118, 663)
+		reader.char.Level = e.char.Level
+		if _, ok := w.residentPracticeAdvice(reader, area); !ok {
+			t.Fatal("a resident on the original floor should find the share")
+		}
+		// A comparable re-test by the reader earns the receipt keyed by the
+		// sample floor.
+		retest := trial.known[area]
+		retest.MaxHP, _ = w.maxHPMP(reader)
+		w.shareResidentPractice(reader, area, retest)
+		for receipt := range w.aiActors.verifiedPractice {
+			if !strings.HasPrefix(receipt, fmt.Sprintf("练级:%d:%d:", floor, area)) {
+				t.Fatalf("receipt %q is not keyed by the sample floor", receipt)
+			}
+		}
+		if len(w.aiActors.verifiedPractice) != 1 {
+			t.Fatalf("expected one re-test receipt, got %v", w.aiActors.verifiedPractice)
+		}
+	})
+}
+
+// One defeat that carries the resident home ends the window as a
+// diagnostic measurement only: no practice share and no Abu solo credential.
+func TestResidentDefeatCarriedHomeIsNotSharedOrCredited(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, trial, now := spotTrialAt(t, w, 10006, 25, 50)
+		area := trial.area
+		e.aiActor.resident.disposition.Sociability = 2
+		for range 4 {
+			spotBattle(w, e, trial, 400)
+			*now = now.Add(time.Minute)
+		}
+		trial.losses, trial.outcome.Defeats = 1, 1
+		e.floor = e.aiActor.resident.circuit.villageFloor
+		w.pauseResidentTraining(e)
+		sample := trial.known[area]
+		if sample.Shared || sample.Spot != nil || sample.AbuSolo != nil {
+			t.Fatalf("a defeat carried home must not be shared or credited: %+v", sample)
+		}
+		if len(w.aiActors.practiceReports[[2]int{10006, area}]) != 0 {
+			t.Fatal("no practice report expected")
+		}
+		if w.aiActors.spotDiag[spotMeasured] != 1 || w.aiActors.spotDiag[spotFloorMoved] != 1 {
+			t.Fatalf("the measurement diagnostics should remain, got %v", w.aiActors.spotDiag)
+		}
+	})
+}
+
+// Leaving the world closes the open window at that moment; a return opens a
+// new one, so offline time and later battles never join the old window.
+func TestResidentRemovalClosesTheWindowBeforeOfflineTime(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, trial, now := spotTrial(t, w)
+		p, area := e.aiActor, trial.area
+		spotBattle(w, e, trial, 300)
+		*now = now.Add(2 * time.Minute)
+		spotBattle(w, e, trial, 300)
+		w.removeAIActor(p)
+		if !trial.start.IsZero() || w.aiActors.spotDiag[spotWindowsTotal] != 1 || w.aiActors.spotDiag[spotDespawned] != 1 {
+			t.Fatalf("leaving should settle the window once, got start %v diag %v", trial.start, w.aiActors.spotDiag)
+		}
+		if minutes := trial.known[area].Minutes; minutes != 2 {
+			t.Fatalf("the old window should cover only the 2 minutes before leaving, got %v", minutes)
+		}
+		*now = now.Add(30 * time.Minute)
+		e = w.placeAIActor(p, fishingOutskirts, 118, 663)
+		if !trial.start.IsZero() {
+			t.Fatal("the return must not resume the old window")
+		}
+		w.residentTrainingGoal(e, aiWaypoint{x: 118, y: 663, radius: 1})
+		if trial.start != *now || trial.spotXP != 0 || trial.spot != nil {
+			t.Fatalf("the return should open a fresh window: start %v xp %d", trial.start, trial.spotXP)
+		}
+		if w.aiActors.spotDiag[spotWindowsTotal] != 1 {
+			t.Fatalf("the leave summary should be recorded once, got %v", w.aiActors.spotDiag)
+		}
+	})
 }
