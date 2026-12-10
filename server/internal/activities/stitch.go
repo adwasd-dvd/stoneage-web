@@ -92,16 +92,22 @@ func Stitch(spec StitchSpec, byID map[string]*Script) (*Script, error) {
 		contracts = append(contracts, &contract)
 		previous = part
 	}
+	var goal *GoalCondition
+	if spec.Goal != nil {
+		g := *spec.Goal
+		goal = &g
+		// The goal segment runs after the last part, counted with the
+		// same ledger as the parts.
+		contracts = append(contracts, goal.Contract())
+	}
 	first := byID[spec.Parts[0]].Requirements().At
 	s := &Script{ID: spec.ID, Title: spec.Title, Category: StitchedCategory, Purpose: spec.Purpose,
 		Floor: first.Floor, Anchor: first.Anchor, Entries: []ScriptEntry{{Floor: first.Floor, Anchor: first.Anchor}},
-		Segments: append([]string(nil), spec.Parts...), Contract: CombineContracts(contracts),
+		Segments: append([]string(nil), spec.Parts...), Contract: CombineContracts(contracts), Goal: goal,
 		labels: map[string]int{}}
 	s.Contract.Evidence = "由脚本契约拼接"
-	if spec.Goal != nil {
-		goal := *spec.Goal
-		s.Goal = &goal
-		s.Contract.applyGoal(s.Goal)
+	if goal != nil && goal.Return {
+		s.Contract.Produces.At = nil
 	}
 	// Like an imported composite, the stitched script only runs its parts:
 	// the last part's own end, or its lack of one, decides how it stops.

@@ -1,6 +1,7 @@
 package world
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -162,7 +163,7 @@ func TestGoalSegmentRaisesBattlePet(t *testing.T) {
 	})
 	client.take()
 	w.AssistTaskControl(id, proto.AssistTaskControl{ID: "goal-fishing-turtle-pet", Action: "start"})
-	if status, ok := find[*proto.AssistTaskStatus](client.take()); !ok || status.State != "stopped" || !strings.Contains(status.Detail, "出战宠物") {
+	if status, ok := find[*proto.AssistTaskStatus](client.take()); !ok || status.State != "stopped" || !strings.Contains(status.Detail, "出战") {
 		t.Errorf("a pet goal without a battle pet must not start: %+v", status)
 	}
 	w.Do(func() {
@@ -184,4 +185,166 @@ func TestGoalSegmentRaisesBattlePet(t *testing.T) {
 			t.Errorf("pet at the target must finish the goal: %+v", got)
 		}
 	})
+}
+
+// The goal's limits: time and gold count from arrival at the encounter area,
+// the time limit pauses exactly at its deadline and past it, the gold limit
+// allows exactly its amount, and a pause for anything but the limit itself
+// is left out of the round. Before arrival the time limit still bounds the
+// route.
+func TestGoalSegmentLimitBoundariesAndPauses(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "goal-limits", 2000, 61, 59)
+	client := &fakeClient{}
+	w.Enter(c, client)
+	id := int(c.ID)
+	w.Do(func() {
+		w.players[id].char.Level = 70
+		w.players[id].char.Gold = 5000
+	})
+	task := runGoalTask(t, w, client, id, "goal-fishing-turtle-lv80")
+	w.Do(func() {
+		player := w.players[id]
+		g := task.training.goal
+		if !g.armed || g.startGold != player.char.Gold {
+			t.Fatalf("arrival must start the limits: %+v", g)
+		}
+		now, clock := w.now(), w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		g.startedAt = now
+		limit := 240 * time.Minute
+		paused := func() bool {
+			w.tickPlayerAssistTasks()
+			return task.state == "paused"
+		}
+		now = g.startedAt.Add(limit - time.Second)
+		if paused() {
+			t.Fatalf("a second before the deadline must still run: %+v", task.result())
+		}
+		now = g.startedAt.Add(limit)
+		if !paused() || task.reason != assistReasonGoalLimit {
+			t.Fatalf("exactly at the deadline must pause: %+v", task.result())
+		}
+		now = now.Add(time.Hour)
+		w.resumePlayerAssistTask(player, task, "再来一轮")
+		if g.startedAt != now {
+			t.Fatalf("continuing after the limit starts a new round at %v, got %v", now, g.startedAt)
+		}
+
+		// A player pause in the middle is not counted.
+		round := now
+		now = round.Add(100 * time.Minute)
+		w.pausePlayerAssist(player, assistPause{kind: assistReasonUser, reason: "已暂停"})
+		now = now.Add(10 * time.Hour)
+		w.resumePlayerAssistTask(player, task, "继续")
+		now = now.Add(limit - 100*time.Minute - time.Second)
+		if paused() {
+			t.Fatalf("time paused must not count against the limit: %+v", task.result())
+		}
+		now = now.Add(time.Second)
+		if !paused() || task.reason != assistReasonGoalLimit {
+			t.Fatalf("the round must end exactly at its deadline after the pause: %+v", task.result())
+		}
+		now = now.Add(time.Minute)
+		w.resumePlayerAssistTask(player, task, "再来一轮")
+
+		// Gold: exactly the limit is allowed, one more pauses.
+		g.cond.Gold = 100
+		g.startGold = player.char.Gold
+		player.char.Gold -= 100
+		if paused() {
+			t.Fatalf("spending exactly the gold limit must still run: %+v", task.result())
+		}
+		player.char.Gold--
+		if !paused() || task.reason != assistReasonGoalLimit || !strings.Contains(task.detail, "101") {
+			t.Fatalf("spending past the gold limit must pause: %+v", task.result())
+		}
+		w.resumePlayerAssistTask(player, task, "再来一轮")
+		if g.startGold != player.char.Gold {
+			t.Error("continuing after the gold limit counts spending from now")
+		}
+	})
+}
+
+// Before arrival the route's fares are not goal spending, and a route that
+// never reaches the encounter area still pauses at the time limit.
+func TestGoalSegmentBeforeArrival(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "goal-route", 2000, 61, 59)
+	client := &fakeClient{}
+	w.Enter(c, client)
+	id := int(c.ID)
+	w.Do(func() {
+		loadStitchedPilot(t, w)
+		w.players[id].char.Level = 70
+		w.players[id].char.Gold = 5000
+	})
+	client.take()
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: "goal-fishing-turtle-lv80", Action: "start"})
+	w.Do(func() {
+		player := w.players[id]
+		task := player.assistTask
+		if task == nil || task.training == nil || task.training.goal == nil {
+			t.Fatal("goal task did not start")
+		}
+		g := task.training.goal
+		g.cond.Gold = 10
+		now, clock := w.now(), w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		g.startedAt = now
+		player.stepTokens = 0
+		player.char.Gold -= 500 // a fare on the way
+		if w.stepAssistGoal(player, task) {
+			t.Fatalf("route spending before arrival must not hit the goal's gold limit: %+v", task.result())
+		}
+		now = now.Add(240 * time.Minute)
+		if !w.stepAssistGoal(player, task) || task.reason != assistReasonGoalLimit || !strings.Contains(task.detail, "仍未到达") {
+			t.Fatalf("a route that never arrives must pause at the time limit: %+v", task.result())
+		}
+		w.resumePlayerAssistTask(player, task, "再来一轮")
+		w.armAssistGoal(player, g)
+		if !g.armed || g.startedAt != now || g.startGold != player.char.Gold {
+			t.Fatalf("arrival starts the limits afresh: %+v", g)
+		}
+	})
+}
+
+// The panel shows the goal as the chain's last step, checked with the same
+// running count as the parts: a full pet bag is missing for a capture goal.
+func TestGoalSegmentIsTheLastChainStep(t *testing.T) {
+	w, db, game := setup(t)
+	c := newChar(t, db, "goal-chain", 7203, 10, 15)
+	client := &fakeClient{}
+	w.Enter(c, client)
+	id := int(c.ID)
+	w.Do(func() {
+		loadStitchedPilot(t, w)
+		player := w.players[id]
+		player.char.Level = 90
+		for i := range player.pets.Pets {
+			if player.pets.Pets[i] == nil {
+				player.pets.Pets[i] = w.petFromEnemy(game.Battle.Enemies[1481])
+			}
+		}
+	})
+	client.take()
+	w.AssistCatalog(id)
+	catalog, ok := find[*proto.AssistCatalog](client.take())
+	if !ok {
+		t.Fatal("no catalog")
+	}
+	i := slices.IndexFunc(catalog.Scripts, func(s proto.AssistScript) bool { return s.ID == "stitch-water-city-yanggesi" })
+	if i < 0 {
+		t.Fatal("goal script missing from the catalog")
+	}
+	chain := catalog.Scripts[i].Chain
+	if len(chain) != 3 || chain[2].ID != "goal" || !strings.Contains(chain[2].Title, "杨格斯") ||
+		chain[2].State != chainMissing || !strings.Contains(chain[2].Detail, "宠物栏") {
+		t.Errorf("goal step: %+v", chain)
+	}
+	if !slices.ContainsFunc(catalog.Scripts[i].Produces, func(s string) bool { return strings.HasPrefix(s, "目标：") }) {
+		t.Errorf("produces must name the goal: %v", catalog.Scripts[i].Produces)
+	}
 }

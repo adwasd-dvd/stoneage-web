@@ -238,6 +238,9 @@ func CombineContracts(parts []*ScriptContract) *ScriptContract {
 			}
 		}
 		c.Produces.XP = c.Produces.XP || p.Produces.XP
+		if p.Produces.Goal != "" {
+			c.Produces.Goal = p.Produces.Goal
+		}
 		if p.Produces.At != nil {
 			c.Produces.At = p.Produces.At
 		}

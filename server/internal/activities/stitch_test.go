@@ -127,3 +127,33 @@ func TestGoalSegmentProducesItsConditionAndNeedsALimit(t *testing.T) {
 		t.Errorf("pet target %d, want 35", got)
 	}
 }
+
+// A goal segment is one more part of the chain's ledger: its gold limit is
+// spending the ledger asks to have on hand after the parts' own spending,
+// and a free return leaves the end place unknown.
+func TestGoalSegmentJoinsTheChainLedger(t *testing.T) {
+	a := stitchPart("a", 100, 200, ContractRequires{Gold: 30}, ContractProduces{})
+	a.Contract.Consumes.Gold = 20
+	byID := map[string]*Script{"a": a}
+	goal := &GoalCondition{PetBelowChar: 5, Gold: 50, Minutes: 30, Return: true,
+		Item: &ContractItem{Name: "苹果", Count: 2}}
+	s, err := Stitch(StitchSpec{ID: "g", Title: "练宠", Parts: []string{"a"}, Goal: goal}, byID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := s.Contract
+	if c.Requires.Gold != 70 || c.Consumes.Gold != 70 || c.Requires.Pet == nil || c.Produces.At != nil ||
+		c.Produces.Goal == "" || len(c.Produces.Items) != 1 || c.Produces.Items[0].Count != 2 {
+		t.Errorf("goal in the ledger: requires %+v consumes %+v produces %+v", c.Requires, c.Consumes, c.Produces)
+	}
+	// The per-segment flow agrees: the goal segment starts with what the
+	// part left.
+	flow := NewItemFlow([]*ScriptContract{a.Contract, goal.Contract()}, func(ContractItem) int { return 0 }, 60)
+	flow.Step(a.Contract)
+	if _, gold := flow.Step(goal.Contract()); gold.Have != 40 || gold.Need != 50 || gold.Short() != 10 {
+		t.Errorf("goal gold check %+v", gold)
+	}
+	if goal.Contract().Produces.XP {
+		t.Error("a pet goal does not declare character experience")
+	}
+}
