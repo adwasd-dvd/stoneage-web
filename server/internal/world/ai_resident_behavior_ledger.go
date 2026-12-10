@@ -246,7 +246,7 @@ func (w *World) askResidentModel(e *entity, instructions string, input any, deli
 	default:
 		return false
 	}
-	if oldest := brain.planningCalls[0]; !oldest.IsZero() && now.Before(oldest.Add(aiModelWindow)) || !p.takeModelCall(now) {
+	if _, full := brain.planningBudgetFull(now, aiModelDecisionReserve); full || !p.takeModelCall(now) {
 		<-brain.decisions
 		return false
 	}

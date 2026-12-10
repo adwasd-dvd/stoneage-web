@@ -267,27 +267,7 @@ func (w *World) stepResidentPetCare(e *entity) bool {
 	if e.floor != r.circuit.villageFloor && e.floor != r.circuit.petShopFloor {
 		return false
 	}
-	budget := w.residentDiscretionaryGold(e) / 6
-	if budget <= 0 || w.freeBagSlots(e) < 3 {
-		return false
-	}
-	var offer residentSupplyPurchase
-	for _, shop := range w.floors[r.circuit.petShopFloor] {
-		if shop.npc == nil || shop.hidden() || !ordinaryAIShop(shop) {
-			continue
-		}
-		for _, good := range w.npcShopGoods(shop) {
-			boost := residentPetFoodLoyalty(good.def)
-			if boost <= 0 || good.price <= 0 || good.price > budget || good.fame > e.char.Fame {
-				continue
-			}
-			score := 100 * boost / good.price
-			if offer.shop == nil || score > best {
-				offer = residentSupplyPurchase{shop, good, 1}
-				best = score
-			}
-		}
-	}
+	offer := w.residentPetFoodOffer(e)
 	if offer.shop == nil {
 		return false
 	}
@@ -304,6 +284,34 @@ func (w *World) stepResidentPetCare(e *entity) bool {
 		w.saveAIActor(e)
 	}
 	return true
+}
+
+// residentPetFoodOffer is the best pet food the village pet shop stocks within
+// the resident's food budget, or no shop when there is none it can buy.
+func (w *World) residentPetFoodOffer(e *entity) residentSupplyPurchase {
+	var offer residentSupplyPurchase
+	budget := w.residentDiscretionaryGold(e) / 6
+	if budget <= 0 || w.freeBagSlots(e) < 3 {
+		return offer
+	}
+	best := 0
+	for _, shop := range w.floors[e.aiActor.resident.circuit.petShopFloor] {
+		if shop.npc == nil || shop.hidden() || !ordinaryAIShop(shop) {
+			continue
+		}
+		for _, good := range w.npcShopGoods(shop) {
+			boost := residentPetFoodLoyalty(good.def)
+			if boost <= 0 || good.price <= 0 || good.price > budget || good.fame > e.char.Fame {
+				continue
+			}
+			score := 100 * boost / good.price
+			if offer.shop == nil || score > best {
+				offer = residentSupplyPurchase{shop, good, 1}
+				best = score
+			}
+		}
+	}
+	return offer
 }
 
 // Restore enough charm to make replacement captures and weaker reserve pets

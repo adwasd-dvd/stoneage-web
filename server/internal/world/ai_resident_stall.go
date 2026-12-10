@@ -258,8 +258,9 @@ func (w *World) startResidentStallAssist(e *entity, offered, chosen string) bool
 		return false
 	}
 	w.pauseResidentTraining(e)
-	task := &playerAssistTask{journey: &route, residentUntil: w.now().Add(2 * time.Minute)}
+	task := &playerAssistTask{kind: assistKindJourney, journey: &route, residentUntil: w.now().Add(2 * time.Minute)}
 	e.assistTask = task
+	w.dropResidentDecisionQuestion(e)
 	e.aiActor.goal = "按助手路线继续 · " + route.Title
 	task.sendStatus(e, "running", "沿已核实的路线执行一个原生任务步骤", true)
 	return true

@@ -260,14 +260,24 @@ func (w *World) residentLowYieldTrainingAllowed(e *entity) bool {
 
 // stepResidentWaitCap runs the ladder. It returns true when it used the step.
 func (w *World) stepResidentWaitCap(e *entity) bool {
+	if e.assistTask != nil {
+		// An assist replaces the decision point's open question.
+		w.dropResidentDecisionQuestion(e)
+	}
 	if w.aiActors == nil || !w.aiActors.adaptiveTraining || w.aiActors.waitCap.disabled ||
 		e.aiActor.owner != nil || e.busy() || e.assistTask != nil {
 		return false
 	}
 	now := w.now()
+	w.settleResidentDecision(e, now, false)
 	c, waiting := w.observeResidentWait(e, now)
 	if !waiting {
 		return false
+	}
+	// The training decision point takes the ladder for its two reasons while
+	// it has untried options (ai_resident_decision.go).
+	if handled, acted := w.stepResidentTrainingDecision(e, c, now); handled {
+		return acted
 	}
 	remedyAfter, alternativeAfter, modelAfter := w.aiActors.waitCap.thresholds()
 	elapsed := now.Sub(c.since)

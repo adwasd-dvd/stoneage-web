@@ -267,6 +267,9 @@ type residentTrainingTrial struct {
 	spot             *residentPracticeSpot
 	spotXP           int
 	mixed            bool
+	mixedPace        bool // idle acceleration changed during the window
+	mixedParty       bool // party size changed during the window
+	despawned        bool // the resident left the world during the window
 	latestShare      *residentTrainingSample
 	lowYield         time.Duration
 	lowArea          int
@@ -293,6 +296,7 @@ func (trial *residentTrainingTrial) begin(now time.Time) {
 	trial.start, trial.exp, trial.losses = now, 0, 0
 	trial.outcome = residentTrainingScore{}
 	trial.spot, trial.spotXP, trial.mixed = nil, 0, false
+	trial.mixedPace, trial.mixedParty, trial.despawned = false, false, false
 }
 
 func (w *World) observeResidentPracticeBattle(e *entity, area int, enemies []*battle.Fighter) {
@@ -315,16 +319,26 @@ func (w *World) observeResidentPracticeBattle(e *entity, area int, enemies []*ba
 		}
 	}
 	trial := &r.training
-	if trial.start.IsZero() || trial.area != area {
+	switch {
+	case trial.start.IsZero():
+		w.bumpSpotDiag("battles_no_window")
+		w.bumpSpotDiag("no_window:" + string(residentActivityOf(e)))
+		return
+	case trial.area != area:
+		w.bumpSpotDiag("battles_other_area")
 		return
 	}
+	w.bumpSpotDiag("battles_in_window")
 	size := len(e.fight.room.members)
 	fast := w.residentIdleSpeed(w.now()) > 1
 	if trial.spot == nil {
 		trial.spot = &residentPracticeSpot{X: e.x, Y: e.y, PartySize: size, Fast: fast}
 	}
-	if trial.spot.PartySize != size || trial.spot.Fast != fast {
-		trial.mixed = true
+	if trial.spot.PartySize != size {
+		trial.mixed, trial.mixedParty = true, true
+	}
+	if trial.spot.Fast != fast {
+		trial.mixed, trial.mixedPace = true, true
 	}
 	for _, enemy := range enemies {
 		if len(trial.spot.Monsters) >= 3 {
@@ -383,6 +397,7 @@ func (w *World) residentTrainingGoal(e *entity, fallback aiWaypoint) aiWaypoint 
 		(trial.lowArea != trial.area || trial.lowYield+elapsed < residentLowYieldLimit) {
 		return trial.anchor
 	}
+	w.bumpSpotDiag("settle:window_end")
 	w.settleResidentTraining(e, trial)
 	if trial.latest.LowYieldCost > 0 {
 		trial.assigned = false
@@ -452,13 +467,16 @@ func (w *World) settleResidentTraining(e *entity, trial *residentTrainingTrial) 
 	if sample.Floor == 0 {
 		sample.Floor = e.floor
 	}
-	if (trial.floor == 0 || trial.floor == e.floor) && trial.spot != nil && !trial.mixed &&
-		trial.spotXP > 0 && len(trial.spot.Monsters) > 0 {
-		if area := w.game.Battle.AreaAt(e.floor, trial.spot.X, trial.spot.Y); area != nil && area.Index == trial.area {
-			trial.spot.XPPerMinute = float64(trial.spotXP) / max(1, elapsed.Minutes())
-			sample.Spot = trial.spot
-			sample.Team = trial.spot.PartySize > 1
-		}
+	outcome := w.residentSpotOutcome(e, trial)
+	w.countResidentSpotOutcome(outcome, trial, elapsed, e.floor)
+	// A window that ended with a defeat and settled off its floor (carried
+	// home) stays a diagnostic measurement only: it is not shared as a
+	// normal practice spot and earns no solo credential (#525).
+	offFloorLoss := sample.Floor != e.floor && (trial.losses > 0 || score.Defeats > 0 || score.Deaths > 0)
+	if outcome == spotMeasured && !offFloorLoss {
+		trial.spot.XPPerMinute = float64(trial.spotXP) / max(1, elapsed.Minutes())
+		sample.Spot = trial.spot
+		sample.Team = trial.spot.PartySize > 1
 	}
 	bbsWindow := residentBBSTrainingWindow(e, trial, score, sample, elapsed)
 	w.adoptResidentBBSTraining(e, bbsWindow)
@@ -474,6 +492,10 @@ func (w *World) settleResidentTraining(e *entity, trial *residentTrainingTrial) 
 	sample.UnsafeLoadout = previous.UnsafeLoadout
 	sample.UnsafePetLoss = previous.UnsafePetLoss
 	sample.PetDownAt = previous.PetDownAt
+	// A single defeat carried home neither creates nor refreshes the Abu
+	// solo credential (the sample has no Spot), but like a single defeat on
+	// the floor it keeps a credential earned earlier; only an Avoid result
+	// (two losses or low yield) drops it, as before (#525).
 	if sample.Floor == 10006 && !sample.Avoid {
 		sample.AbuSolo = sample.abuSoloProof()
 		if sample.AbuSolo == nil {
@@ -701,6 +723,7 @@ func (w *World) pauseResidentTraining(e *entity) {
 	if trial.start.IsZero() {
 		return
 	}
+	w.bumpSpotDiag("pause:" + spotDiagCaller())
 	if trial.losses > 0 || trial.exp > 0 || trial.outcome.Escapes > 0 || trial.outcome.PetLevels > 0 || trial.outcome.PetDowns > 0 || trial.outcome.SupplyValue > 0 || w.now().Sub(trial.start) >= residentTrainingWindow {
 		w.settleResidentTraining(e, trial)
 	}
