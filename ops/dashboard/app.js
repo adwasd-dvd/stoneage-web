@@ -261,8 +261,8 @@ function residentTableRow(actor) {
   const { total } = residentPointLedger(actor);
   const livelihood = actor.Livelihood || actor.aiLivelihood;
   const generation = Number.isInteger(livelihood?.generation) && livelihood.generation > 0 ? livelihood.generation : null;
-  // Compact risk marker (#525): a negative balance, or a career under livelihood review (the cull path).
-  const marks = [total != null && total < 0 ? "负分" : null, Date.parse(livelihood?.due || "") > 0 ? "观察" : null]
+  // Compact markers (#525): a negative balance, or a career under 生计观察 (recovery guidance, not a cull).
+  const marks = [total != null && total < 0 ? "负分" : null, Date.parse(livelihood?.due || "") > 0 ? "生计观察" : null]
     .filter(Boolean);
   const totalText = total?.toFixed(1) ?? (actor.Human ? null : "待更新");
   const values = [actor.Name, actor.Level, actor.Trans, generation, rate, total, actor.BehaviorRate, actor.BehaviorChange, actor.Gold,

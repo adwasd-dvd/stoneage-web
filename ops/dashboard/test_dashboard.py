@@ -569,6 +569,7 @@ const rows = [
   {Name: "a", TotalPoints: -3, aiLivelihood: {generation: 3, due: "2026-01-01T00:00:00Z"}},
   {Name: "b", TotalPoints: 520, aiLivelihood: {generation: 1}},
   {Name: "c", Human: true},
+  {Name: "d", TotalPoints: 640, aiLivelihood: {generation: 2, due: "2026-01-01T00:00:00Z"}},
 ].map(residentTableRow);
 console.log(JSON.stringify(rows.map((row) => ({values: row.values, cells: row.cells}))));
 """
@@ -579,9 +580,11 @@ console.log(JSON.stringify(rows.map((row) => ({values: row.values, cells: row.ce
             self.assertEqual(len(row["cells"]), columns - 1)
         self.assertEqual(out[0]["values"][3], 3)
         self.assertEqual(out[0]["cells"][2], "第 3 世")
-        self.assertEqual(out[0]["cells"][4], "-3.0 · 负分 · 观察")
+        self.assertEqual(out[0]["cells"][4], "-3.0 · 负分 · 生计观察")
         self.assertEqual(out[1]["cells"][4], "520.0")
         self.assertIsNone(out[2]["values"][3])
+        # A positive balance can still be under 生计观察; no cull wording, no 负分.
+        self.assertEqual(out[3]["cells"][4], "640.0 · 生计观察")
 
 
 if __name__ == "__main__":
