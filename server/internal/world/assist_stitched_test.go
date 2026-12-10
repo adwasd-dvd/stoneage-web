@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -202,10 +203,12 @@ func TestAssistPanelRunsStitchedScriptAcrossParts(t *testing.T) {
 	})
 }
 
-// The chain counts items along the run, as CombineContracts does (#596):
-// an earlier part must produce enough, what an earlier part consumes is no
-// longer there, and an item numbered in one part and named in another is one
-// count. Each case goes through the panel entry the catalog sends.
+// The chain counts items and gold along the run, as CombineContracts does
+// (#596): an earlier part must produce enough, what an earlier part consumes
+// is no longer there, an item numbered in one part and named in another is
+// one count, and a part's consumption adds up while its needs are held at
+// once. Each case goes through the panel entry the catalog sends, and a part
+// is missing exactly when the combined contract is.
 func TestStitchedChainCountsItemQuantities(t *testing.T) {
 	w, db, game := setup(t)
 	c := newChar(t, db, "stitch-ledger", 1000, 92, 99)
@@ -216,86 +219,107 @@ func TestStitchedChainCountsItemQuantities(t *testing.T) {
 	both := func(n int) activities.ContractItem {
 		return activities.ContractItem{ID: pass.ID, Name: pass.Name, Count: n}
 	}
-	type part struct{ needs, consumes, produces []activities.ContractItem }
-	w.Do(func() {
-		e := w.players[int(c.ID)]
-		e.char.Level = 20
-		chain := func(t *testing.T, parts ...part) proto.AssistScript {
-			t.Helper()
-			byKey := map[string]*activities.Script{}
-			var ids []string
-			for i, p := range parts {
-				id := fmt.Sprintf("q%d", i+1)
-				place := &activities.ContractPlace{Floor: 1000, Anchor: activities.Point{1, 1}}
-				byKey[id] = &activities.Script{ID: id, Title: id, Code: [][]string{{"end"}}, Contract: &activities.ScriptContract{
-					Status:   activities.ContractConfirmed,
-					Requires: activities.ContractRequires{At: place, Items: p.needs},
-					Consumes: activities.ContractConsumes{Items: p.consumes},
-					Produces: activities.ContractProduces{At: place, Items: p.produces}}}
-				ids = append(ids, id)
-			}
-			big, err := activities.Stitch(activities.StitchSpec{ID: "ledger", Title: "ledger", Parts: ids}, byKey)
-			if err != nil {
-				t.Fatal(err)
-			}
-			w.assistPrograms = []*activities.Script{big}
-			for _, id := range ids {
-				w.assistPrograms = append(w.assistPrograms, byKey[id])
-			}
-			var entry proto.AssistScript
-			w.describeScriptContract(e, big, &entry)
-			return entry
-		}
-		states := func(entry proto.AssistScript) []string {
-			var out []string
-			for _, s := range entry.Chain {
-				out = append(out, s.State)
-			}
-			return out
-		}
-		t.Run("partial supply", func(t *testing.T) {
-			entry := chain(t, part{produces: []activities.ContractItem{both(1)}}, part{needs: []activities.ContractItem{both(2)}})
-			if got := states(entry); !slices.Equal(got, []string{chainReady, chainMissing}) ||
-				!strings.Contains(entry.Chain[1].Detail, "有 1，需要 2，还差 1") {
-				t.Errorf("states %v: %+v", got, entry.Chain)
-			}
-			if len(entry.Missing) != 1 {
-				t.Errorf("combined contract must miss the same item: %v", entry.Missing)
-			}
+	items := func(list ...activities.ContractItem) []activities.ContractItem { return list }
+	type part struct {
+		needs, consumes, produces []activities.ContractItem
+		needGold, spendGold       int
+	}
+	const ready, supplied, missing = chainReady, chainSupplied, chainMissing
+	for _, tc := range []struct {
+		name   string
+		bag    int
+		gold   int
+		parts  []part
+		states []string
+		detail string // in the detail of the first missing part
+		// The bag covers every item: no part names the pass as supplied
+		// (a later part is still supplied with its start place).
+		fromBag bool
+	}{
+		{name: "partial supply", parts: []part{{produces: items(both(1))}, {needs: items(both(2))}},
+			states: []string{ready, missing}, detail: "有 1，需要 2，还差 1"},
+		{name: "produced then consumed", parts: []part{{produces: items(both(1))},
+			{needs: items(both(1)), consumes: items(both(1))}, {needs: items(both(1))}},
+			states: []string{ready, supplied, missing}, detail: "有 0，需要 1，还差 1"},
+		{name: "numbered then named", parts: []part{{produces: items(byID(1))}, {needs: items(byName(1))}, {needs: items(both(1))}},
+			states: []string{ready, supplied, supplied}},
+		{name: "enough", parts: []part{{produces: items(both(3))},
+			{needs: items(byName(1)), consumes: items(byName(1))}, {needs: items(byID(2))}},
+			states: []string{ready, supplied, supplied}},
+		{name: "start bag used up", bag: 1, parts: []part{{consumes: items(both(1))}, {needs: items(both(1))}},
+			states: []string{ready, missing}, detail: "有 0，需要 1，还差 1"},
+		{name: "start bag kept", bag: 2, parts: []part{{consumes: items(both(1))}, {needs: items(both(1))}},
+			states: []string{ready, supplied}, fromBag: true},
+		{name: "two consumptions of one item", bag: 1, parts: []part{{consumes: items(byName(1), byID(1))}, {needs: items(both(1))}},
+			states: []string{missing, missing}, detail: "有 1，需要 2，还差 1"},
+		{name: "two consumptions covered", bag: 2, parts: []part{{consumes: items(both(1), byID(1))}, {}},
+			states: []string{ready, supplied}, fromBag: true},
+		{name: "need above consumption", bag: 2, parts: []part{{needs: items(byID(3)), consumes: items(byName(1), both(1))}, {}},
+			states: []string{missing, supplied}, detail: "有 2，需要 3，还差 1"},
+		{name: "consumption above need", bag: 1, parts: []part{{needs: items(both(1)), consumes: items(both(1), byID(1))}, {}},
+			states: []string{missing, supplied}, detail: "有 1，需要 2，还差 1"},
+		{name: "needs held at once", bag: 1, parts: []part{{needs: items(both(1), byID(1))}, {}},
+			states: []string{ready, supplied}, fromBag: true},
+		{name: "gold spent earlier", gold: 100, parts: []part{{spendGold: 80}, {needGold: 50}},
+			states: []string{ready, missing}, detail: "石币（到这一段时有 20，需要 50）"},
+		{name: "gold left", gold: 200, parts: []part{{spendGold: 80}, {needGold: 50}},
+			states: []string{ready, supplied}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w.Do(func() {
+				e := w.players[int(c.ID)]
+				e.char.Level, e.char.Gold = 20, tc.gold
+				e.inv = &inventory{}
+				for i := range tc.bag {
+					e.inv[data.EquipSlots+i] = w.newItem(pass)
+				}
+				byKey := map[string]*activities.Script{}
+				var ids []string
+				for i, p := range tc.parts {
+					id := fmt.Sprintf("q%d", i+1)
+					place := &activities.ContractPlace{Floor: 1000, Anchor: activities.Point{1, 1}}
+					byKey[id] = &activities.Script{ID: id, Title: id, Code: [][]string{{"end"}}, Contract: &activities.ScriptContract{
+						Status:   activities.ContractConfirmed,
+						Requires: activities.ContractRequires{At: place, Items: p.needs, Gold: p.needGold},
+						Consumes: activities.ContractConsumes{Items: p.consumes, Gold: p.spendGold},
+						Produces: activities.ContractProduces{At: place, Items: p.produces}}}
+					ids = append(ids, id)
+				}
+				big, err := activities.Stitch(activities.StitchSpec{ID: "ledger", Title: "ledger", Parts: ids}, byKey)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				w.assistPrograms = []*activities.Script{big}
+				for _, id := range ids {
+					w.assistPrograms = append(w.assistPrograms, byKey[id])
+				}
+				var entry proto.AssistScript
+				w.describeScriptContract(e, big, &entry)
+				var states []string
+				firstMissing := -1
+				for i, s := range entry.Chain {
+					states = append(states, s.State)
+					if s.State == chainMissing && firstMissing < 0 {
+						firstMissing = i
+					}
+				}
+				if !slices.Equal(states, tc.states) {
+					t.Errorf("states %v, want %v: %+v", states, tc.states, entry.Chain)
+				}
+				if tc.detail != "" && (firstMissing < 0 || !strings.Contains(entry.Chain[firstMissing].Detail, tc.detail)) {
+					t.Errorf("first missing part must say %q: %+v", tc.detail, entry.Chain)
+				}
+				if tc.fromBag && slices.ContainsFunc(entry.Chain, func(s proto.AssistChainStep) bool { return strings.Contains(s.Detail, pass.Name) }) {
+					t.Errorf("the start bag covers the pass: %+v", entry.Chain)
+				}
+				if (firstMissing >= 0) != (len(entry.Missing) > 0) {
+					t.Errorf("chain and combined contract disagree: chain %+v, combined missing %v", entry.Chain, entry.Missing)
+				}
+				if tc.detail != "" && strings.Contains(tc.detail, "还差") && len(entry.Missing) != 1 {
+					t.Errorf("combined contract must miss the one item: %v", entry.Missing)
+				}
+			})
 		})
-		t.Run("produced then consumed", func(t *testing.T) {
-			entry := chain(t, part{produces: []activities.ContractItem{both(1)}},
-				part{needs: []activities.ContractItem{both(1)}, consumes: []activities.ContractItem{both(1)}},
-				part{needs: []activities.ContractItem{both(1)}})
-			if got := states(entry); !slices.Equal(got, []string{chainReady, chainSupplied, chainMissing}) ||
-				!strings.Contains(entry.Chain[2].Detail, "有 0，需要 1，还差 1") {
-				t.Errorf("states %v: %+v", got, entry.Chain)
-			}
-			if len(entry.Missing) != 1 {
-				t.Errorf("combined contract must miss the same item: %v", entry.Missing)
-			}
-		})
-		t.Run("numbered then named", func(t *testing.T) {
-			entry := chain(t, part{produces: []activities.ContractItem{byID(1)}},
-				part{needs: []activities.ContractItem{byName(1)}}, part{needs: []activities.ContractItem{both(1)}})
-			if got := states(entry); !slices.Equal(got, []string{chainReady, chainSupplied, chainSupplied}) ||
-				!strings.Contains(entry.Chain[1].Detail, pass.Name) {
-				t.Errorf("states %v: %+v", got, entry.Chain)
-			}
-			if len(entry.Missing) != 0 {
-				t.Errorf("combined contract must need nothing: %v", entry.Missing)
-			}
-		})
-		t.Run("enough", func(t *testing.T) {
-			entry := chain(t, part{produces: []activities.ContractItem{both(3)}},
-				part{needs: []activities.ContractItem{byName(1)}, consumes: []activities.ContractItem{byName(1)}},
-				part{needs: []activities.ContractItem{byID(2)}})
-			if got := states(entry); !slices.Equal(got, []string{chainReady, chainSupplied, chainSupplied}) {
-				t.Errorf("states %v: %+v", got, entry.Chain)
-			}
-			if len(entry.Missing) != 0 {
-				t.Errorf("combined contract must need nothing: %v", entry.Missing)
-			}
-		})
-	})
+	}
 }

@@ -209,9 +209,6 @@ func CombineContracts(parts []*ScriptContract) *ScriptContract {
 			c.Requires.Pet.Loyalty = max(c.Requires.Pet.Loyalty, r.Pet.Loyalty)
 			c.Requires.Pet.HPPercent = max(c.Requires.Pet.HPPercent, r.Pet.HPPercent)
 		}
-		for _, item := range r.Items {
-			items.hold(item, item.Need())
-		}
 		// Gold spent earlier must still leave enough for a later segment.
 		c.Requires.Gold = max(c.Requires.Gold, c.Consumes.Gold+r.Gold)
 		for _, ev := range r.Events {
@@ -228,13 +225,7 @@ func CombineContracts(parts []*ScriptContract) *ScriptContract {
 		}
 		c.Consumes.Minutes += p.Consumes.Minutes
 		c.Consumes.Gold += p.Consumes.Gold
-		for _, item := range p.Consumes.Items {
-			items.hold(item, item.Need())
-			items.add(item, -item.Need())
-		}
-		for _, item := range p.Produces.Items {
-			items.add(item, item.Need())
-		}
+		items.run(r.Items, p.Consumes.Items, p.Produces.Items)
 		for _, ev := range p.Produces.Events {
 			events[ev] = true
 			c.Produces.Events = append(c.Produces.Events, ev)
@@ -302,41 +293,61 @@ func newItemLedger(parts []*ScriptContract) *itemLedger {
 }
 
 // ItemFlow follows item counts through a chain of segments in run order,
-// with the same item matching as CombineContracts, so a chain's per-segment
-// status agrees with its combined contract. Count gives what the character
-// holds of an item when the chain starts.
+// with the same ledger, item matching and per-segment aggregation as
+// CombineContracts, so a chain's per-segment status agrees with its
+// combined contract. Count gives what the character holds of an item when
+// the chain starts.
 type ItemFlow struct {
-	ledger *itemLedger
+	parts  []*ScriptContract
+	ledger *itemLedger // every segment's needs, consumption and production
+	bagged *itemLedger // the same without production: what the start bag alone covers
 	count  func(ContractItem) int
 }
 
 func NewItemFlow(parts []*ScriptContract, count func(ContractItem) int) *ItemFlow {
-	return &ItemFlow{ledger: newItemLedger(parts), count: count}
+	return &ItemFlow{parts: parts, ledger: newItemLedger(parts), bagged: newItemLedger(parts), count: count}
 }
 
-// Have reports, for the segment about to run, how many of an item the bag
-// held at the start and how many it holds now after earlier segments'
-// consumption and production. Item is returned as the ledger knows it: with
-// its number when any segment gives one.
-func (f *ItemFlow) Have(item ContractItem) (known ContractItem, bag, now int) {
-	e := f.ledger.entry(item)
-	known = e.item.withCount(item.Need())
-	bag = f.count(e.item)
-	return known, bag, max(0, bag+e.balance)
+// ItemCheck is one item a segment needs or consumes, checked when the run
+// reaches the segment.
+type ItemCheck struct {
+	Item    ContractItem // as the ledger knows it, Count set to what the segment needs
+	Have    int          // in the bag when the segment starts
+	FromBag int          // of Have, what earlier segments' production does not account for
 }
 
-// Run applies a segment once its needs are checked: its consumption leaves
-// the bag, then its production enters it.
-func (f *ItemFlow) Run(c *ScriptContract) {
+// Short is how many the segment lacks.
+func (c ItemCheck) Short() int { return max(0, c.Item.Need()-c.Have) }
+
+// Supplied reports whether the segment has enough only because an earlier
+// segment produced some.
+func (c ItemCheck) Supplied() bool { return c.Short() == 0 && c.FromBag < c.Item.Need() }
+
+// Step checks a segment's items against the running count, then runs the
+// segment: its needs and consumption, then its production.
+func (f *ItemFlow) Step(c *ScriptContract) []ItemCheck {
 	if c == nil {
-		return
+		return nil
 	}
-	for _, item := range c.Consumes.Items {
-		f.ledger.add(item, -item.Need())
+	requires, consumes, produces := c.Requires.Items, c.Consumes.Items, c.Produces.Items
+	// What the segment needs on entry, aggregated as CombineContracts does:
+	// every need held at once, every consumption taken in turn.
+	need := newItemLedger(f.parts)
+	need.run(requires, consumes, nil)
+	var out []ItemCheck
+	for _, k := range need.order {
+		e := need.entries[k]
+		full, bagged := f.ledger.entry(e.item), f.bagged.entry(e.item)
+		bag := f.count(full.item)
+		out = append(out, ItemCheck{
+			Item:    full.item.withCount(e.start),
+			Have:    max(0, bag+full.balance-full.start),
+			FromBag: max(0, bag+bagged.balance-bagged.start),
+		})
 	}
-	for _, item := range c.Produces.Items {
-		f.ledger.add(item, item.Need())
-	}
+	f.ledger.run(requires, consumes, produces)
+	f.bagged.run(requires, consumes, nil)
+	return out
 }
 
 // alias records the number a named item has elsewhere in the chain. The
@@ -424,6 +435,21 @@ func (l *itemLedger) rekey(e *itemLedgerEntry, k string) {
 		if v == old {
 			l.names[name] = k
 		}
+	}
+}
+
+// run applies one segment: every need held, then each consumption taken
+// in turn, then the production added.
+func (l *itemLedger) run(requires, consumes, produces []ContractItem) {
+	for _, item := range requires {
+		l.hold(item, item.Need())
+	}
+	for _, item := range consumes {
+		l.hold(item, item.Need())
+		l.add(item, -item.Need())
+	}
+	for _, item := range produces {
+		l.add(item, item.Need())
 	}
 }
 
