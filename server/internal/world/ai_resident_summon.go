@@ -53,6 +53,7 @@ type ResidentSummonStats struct {
 	SparringRecalled int                        `json:"sparring_recalled"`
 	SparringBattles  int                        `json:"sparring_battles"`
 	SparringXP       int                        `json:"sparring_xp"`
+	HabitSessions    int                        `json:"habit_sessions"` // human play samples recorded
 }
 
 // EnableSummonSparring allows tier 4 to create temporary residents for a human
