@@ -76,6 +76,7 @@ type aiActorRoster struct {
 	nextPublicResidentChat                                time.Time
 	petCatalog                                            *residentExchangeCatalog
 	exchangeQuota                                         *ResidentExchangeQuota
+	spendFunnel                                           ResidentSpendFunnel // #608, aggregate only
 	elimination                                           residentEliminationState
 	eliminationZone                                       *time.Location
 	eliminationEnabled                                    bool

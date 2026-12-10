@@ -216,6 +216,12 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 		<-brain.decisions
 		return false
 	}
+	// Planning leaves the spend decisions' reserved call free (#608).
+	if at, full := brain.sharedCallsFull(now, aiModelSpendReserve); full {
+		p.nextPlan = at.Add(aiModelWindow)
+		<-brain.decisions
+		return false
+	}
 	if !p.takeModelCall(now) {
 		<-brain.decisions
 		return false

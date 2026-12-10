@@ -107,6 +107,9 @@ type residentScoreBook struct {
 	Kinds map[string]int          `json:"kinds,omitempty"`
 	Peers map[string]int          `json:"peers,omitempty"`
 	Flips map[string]residentFlip `json:"flips,omitempty"`
+	// Hours splits the last 24 hours of booked points by clock hour, for
+	// the spend decision's score trend (#608).
+	Hours []residentScoreHour `json:"hours,omitempty"`
 }
 
 type residentPetLevel struct {
@@ -143,6 +146,7 @@ func (b *residentScoreBook) clone() *residentScoreBook {
 	}
 	c.Maps, c.Raised, c.Deaths = slices.Clone(b.Maps), slices.Clone(b.Raised), slices.Clone(b.Deaths)
 	c.PetLevels = slices.Clone(b.PetLevels)
+	c.Hours = slices.Clone(b.Hours)
 	c.Kinds, c.Peers = cloneCounts(b.Kinds), cloneCounts(b.Peers)
 	if b.ByKind != nil {
 		c.ByKind = make(map[string]float64, len(b.ByKind))
@@ -234,6 +238,7 @@ func (b *residentScoreBook) book(now time.Time, kind string, points float64) flo
 		b.ByKind[kind] += points
 	}
 	b.Points += points
+	b.noteHour(now, kind, points)
 	if points > 0 {
 		b.Earned += points
 		b.LastEarn, b.StallHours = now, 0

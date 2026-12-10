@@ -1,0 +1,281 @@
+package world
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"sa/server/internal/data"
+)
+
+func TestResidentScoreTrendSplitsTheLastDay(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 30, 0, 0, time.UTC)
+	b := newResidentScoreBook(now.Add(-48*time.Hour), 1, 0, 0)
+	b.book(now.Add(-24*time.Hour), scoreLevel, 40)  // 11:00 bucket yesterday, a day old: out
+	b.book(now.Add(-23*time.Hour), scoreStall, -5)  // 13:00 bucket yesterday: the oldest hour still in
+	b.book(now.Add(-23*time.Hour), scoreDeath, -10) // same hour, other loss
+	b.book(now.Add(-time.Minute), scoreLevel, 5)
+	b.book(now, scoreStall, -10)
+	got := b.trend(now)
+	if got != (residentScoreTrend{Earned: 5, Stall: 15, Other: 10}) {
+		t.Fatalf("the trend covers the current hour and the 23 before it: %+v", got)
+	}
+	if len(b.Hours) != 2 {
+		t.Fatalf("hours older than the window are dropped when booking: %+v", b.Hours)
+	}
+	if c := b.clone(); &c.Hours[0] == &b.Hours[0] {
+		t.Fatal("a cloned book must not share its hours")
+	}
+	for _, c := range []struct {
+		trend residentScoreTrend
+		want  bool
+	}{
+		{residentScoreTrend{Stall: 15, Earned: 14}, true},
+		{residentScoreTrend{Stall: 14.9}, false},
+		{residentScoreTrend{Stall: 15, Earned: 15}, false},
+	} {
+		if c.trend.netStalled() != c.want {
+			t.Errorf("netStalled(%+v) = %v", c.trend, !c.want)
+		}
+	}
+	var none *residentScoreBook
+	if none.trend(now) != (residentScoreTrend{}) {
+		t.Fatal("a resident without a v2 book has no trend")
+	}
+}
+
+// spendRiskFixture ranks n residents: profile i has a balance of 500+10i.
+// Profile 0 lost 20 to the stall charge in the last day and earned nothing.
+func spendRiskFixture(t *testing.T, n int) (*World, []*aiActorProfile, *time.Time) {
+	w, profiles, now := eliminationFixture(t, n)
+	w.Do(func() {
+		w.aiActors.nextTick = now.Add(time.Hour) // no background steps
+		for i, p := range profiles {
+			b := newResidentScoreBook(now.Add(-48*time.Hour), 20, 0, 0)
+			b.Points = float64(10 * i)
+			p.resident.ledger.Score = b
+		}
+		b := profiles[0].resident.ledger.Score
+		b.book(now.Add(-3*time.Hour), scoreStall, -5)
+		b.book(now.Add(-2*time.Hour), scoreStall, -5)
+		b.book(now.Add(-time.Hour), scoreStall, -10)
+		b.Points = 0
+	})
+	return w, profiles, now
+}
+
+func TestResidentSpendRiskRanksAndTriggers(t *testing.T) {
+	w, profiles, _ := spendRiskFixture(t, 8)
+	w.Do(func() {
+		risk := w.residentSpendRisk(profiles[0].entity)
+		if risk.Rank != 8 || risk.Ranked != 8 || risk.AboveLast != 0 || !risk.Bottom || !risk.Trigger {
+			t.Fatalf("the last resident with stall losses should trigger: %+v", risk)
+		}
+		if risk.Stall != 20 || risk.Earned != 0 || risk.Life != 1 || risk.Rebirths != 0 {
+			t.Fatalf("trend and life: %+v", risk)
+		}
+		// 06:30 Phoenix: the next round is 12:00, 330 minutes away.
+		if !risk.CullOn || risk.NextCull != 330 || !risk.BottomCull {
+			t.Fatalf("cull timing: %+v", risk)
+		}
+		if !strings.Contains(risk.NextGift, "C/C- 共 10 只 + C+ 共 10 只") {
+			t.Fatalf("the next life's gift comes from the ladder: %q", risk.NextGift)
+		}
+		// With 8 ranked the bottom quarter is 2 places: 7th is in, 6th is not.
+		second := w.residentSpendRisk(profiles[1].entity)
+		if second.Rank != 7 || second.AboveLast != 10 || !second.Bottom || second.Trigger {
+			t.Fatalf("7th of 8 is in the bottom quarter but has no stall losses: %+v", second)
+		}
+		if third := w.residentSpendRisk(profiles[2].entity); third.Bottom {
+			t.Fatalf("6th of 8 is outside the bottom quarter: %+v", third)
+		}
+		// A tie at the bottom shares the better place and stays in the bottom.
+		profiles[1].resident.ledger.Score.Points = 0
+		if tied := w.residentSpendRisk(profiles[0].entity); tied.Rank != 7 || !tied.Bottom {
+			t.Fatalf("tied bottom: %+v", tied)
+		}
+		profiles[1].resident.ledger.Score.Points = 10
+		// A resident whose life ends is not ranked; below 8 nothing triggers.
+		profiles[7].resident.livelihood.Reincarnate = &residentReincarnation{Cause: "测试"}
+		if small := w.residentSpendRisk(profiles[0].entity); small.Ranked != 7 || small.Bottom || small.Trigger || small.BottomCull {
+			t.Fatalf("a line below the cull pool minimum has no bottom quarter: %+v", small)
+		}
+		profiles[7].resident.livelihood.Reincarnate = nil
+		// A life younger than a day at the next round is not in the bottom cull.
+		profiles[0].resident.livelihood.Started = w.now().Add(-15 * time.Hour) // 20.5 h old at the next round
+		if young := w.residentSpendRisk(profiles[0].entity); young.BottomCull || !young.Trigger {
+			t.Fatalf("young life: %+v", young)
+		}
+		profiles[0].resident.livelihood.Generation = 11
+		if late := w.residentSpendRisk(profiles[0].entity); late.Life != 11 || late.Rebirths != 10 ||
+			!strings.Contains(late.NextGift, "A 共 3 只") {
+			t.Fatalf("life 11 and its next gift: %+v", late)
+		}
+	})
+}
+
+func TestResidentSpendBudgetLoosensOneStepUnderRankRisk(t *testing.T) {
+	w, profiles, _ := spendRiskFixture(t, 8)
+	w.Do(func() {
+		e := profiles[0].entity
+		r := profiles[0].resident
+		risk := w.residentSpendRisk(e)
+		for _, c := range []struct {
+			disposition int
+			plain, loose float64
+		}{{0, 25, 50}, {1, 25, 50}, {2, 50, 100}, {3, 500, 500}, {4, 500, 500}} {
+			r.disposition.Risk = c.disposition
+			plain, _ := w.residentSpendBudgetFor(e, residentSpendRisk{})
+			loose, temper := w.residentSpendBudgetFor(e, risk)
+			if plain != c.plain || loose != c.loose {
+				t.Errorf("risk %d: budget %v/%v, want %v/%v (%s)", c.disposition, plain, loose, c.plain, c.loose, temper)
+			}
+		}
+		r.ledger.Spent = 600 // negative balance: nothing to spend
+		if budget, _ := w.residentSpendBudgetFor(e, risk); budget != 0 {
+			t.Fatalf("a negative balance has no budget: %v", budget)
+		}
+	})
+}
+
+func TestResidentSpendPromptCarriesBothRisksWithoutNames(t *testing.T) {
+	if !strings.Contains(residentSpendPrompt, "卡住") || !strings.Contains(residentSpendPrompt, "noneReason") ||
+		!strings.Contains(residentSpendPrompt, "下一世") {
+		t.Fatal("the prompt must weigh staying stuck, the next life and a fixed none code")
+	}
+	w, profiles, _ := spendRiskFixture(t, 8)
+	w.Do(func() {
+		raw, _ := json.Marshal(w.residentSpendRisk(profiles[0].entity))
+		var fields map[string]any
+		_ = json.Unmarshal(raw, &fields)
+		for _, key := range []string{"rank", "rankedResidents", "pointsAboveLast", "minutesToNextCullRound",
+			"earned24h", "stallLost24h", "otherLost24h", "life", "reincarnations", "nextLifeGift", "bottomCullCoversYou"} {
+			if _, ok := fields[key]; !ok {
+				t.Errorf("risk field %s missing: %s", key, raw)
+			}
+		}
+		for _, p := range profiles {
+			if name := p.char.Name; name != "" && strings.Contains(string(raw), name) {
+				t.Fatalf("the risk block names a resident: %s", raw)
+			}
+		}
+	})
+}
+
+func TestResidentSpendRuleFixesTheShortfallUnderRankRisk(t *testing.T) {
+	w, profiles, _ := spendRiskFixture(t, 8)
+	w.Do(func() {
+		p, e := profiles[0], profiles[0].entity
+		r := p.resident
+		w.placeOnFloor(e, r.circuit.villageFloor, 91, 90, 0)
+		e.char.Level = 20
+		e.pets = parsePets("")
+		e.pets.Pets[0] = w.residentLevelOnePet(w.residentTemplateEnemy(161), e.char.ID)
+		e.pets.Pets[0].Level = 18
+		e.pets.Battle = 0
+		e.inv = &inventory{}
+		r.disposition.Risk = 1 // cautious: 25 plain, 50 loosened
+		if kind := func() int { _, k := w.residentSpendTrigger(e); return k }(); kind != spendTriggerNone {
+			t.Fatalf("fixture should have no base trigger, got %d", kind)
+		}
+		w.stepResidentBehaviorSpend(e)
+		f := w.aiActors.spendFunnel
+		if f.Considered.Total != 1 || f.Considered.RankRisk != 1 || f.ConsideredByLife.Life1 != 1 || f.Fallback != 1 ||
+			f.Exchanged != 1 || f.ExchangedByLife.Life1 != 1 || f.FallbackNone != 0 {
+			t.Fatalf("funnel after a rule exchange: %+v", f)
+		}
+		last := r.ledger.Entries[len(r.ledger.Entries)-1]
+		if last.Kind != "item" || last.ID != placeholderExperienceItem || last.Decider != "规则" || !strings.Contains(last.Trigger, "排名靠后") {
+			t.Fatalf("stalled earning is fixed by an experience item within the loosened budget: %+v", last)
+		}
+		// With experience items already held there is no direct fix: no exchange.
+		*e.inv = inventory{}
+		for slot := 0; slot < residentSpendHeldExp; slot++ {
+			e.inv[data.EquipSlots+slot] = w.newItem(w.game.Items[placeholderExperienceItem])
+		}
+		r.ledger.Items, r.ledger.ItemSpent = nil, 0
+		r.nextBehaviorSpend = time.Time{}
+		before := len(r.ledger.Entries)
+		w.stepResidentBehaviorSpend(e)
+		f = w.aiActors.spendFunnel
+		if len(r.ledger.Entries) != before || f.FallbackNone != 1 || f.Fallback != 2 || f.Exchanged != 1 {
+			t.Fatalf("a risk trigger without a direct fix spends nothing: %+v", f)
+		}
+	})
+}
+
+// spendModel answers every spend prompt with reply.
+type spendModel struct {
+	reply string
+	seen  chan string
+}
+
+func (m spendModel) Reply(_ context.Context, _, input string) (string, error) {
+	m.seen <- input
+	return m.reply, nil
+}
+
+func TestResidentSpendModelNoneIsCountedByFixedReason(t *testing.T) {
+	for _, c := range []struct {
+		reply string
+		check func(ResidentSpendFunnel) bool
+	}{
+		{`{"choice":"none","noneReason":"save","reason":"留着"}`, func(f ResidentSpendFunnel) bool { return f.ModelNone.Save == 1 }},
+		{`{"choice":"none","noneReason":"随便写的","reason":"x"}`, func(f ResidentSpendFunnel) bool { return f.ModelNone.Other == 1 }},
+		{`not json`, func(f ResidentSpendFunnel) bool { return f.ModelInvalid == 1 && f.Fallback == 1 && f.Exchanged == 1 }},
+	} {
+		w, profiles, _ := spendRiskFixture(t, 8)
+		model := spendModel{c.reply, make(chan string, 4)}
+		var e *entity
+		w.Do(func() {
+			w.UseAIDialogue(t.Context())
+			w.UseAIActorBrain(NewAIDialogue(model, 300, "", "").NewActorBrain())
+			p := profiles[0]
+			e = p.entity
+			w.placeOnFloor(e, p.resident.circuit.villageFloor, 91, 90, 0)
+			e.char.Level = 20
+			e.pets = parsePets("")
+			e.inv = &inventory{}
+			// Five of the six shared calls are in use: only the reserved one is left.
+			for i := 1; i < len(w.aiActors.brain.planningCalls); i++ {
+				w.aiActors.brain.planningCalls[i] = w.now()
+			}
+			if w.planAIActor(profiles[1].entity, "测试") {
+				t.Error("planning must leave the reserved call to spend decisions")
+			}
+			w.stepResidentBehaviorSpend(e)
+			f := w.aiActors.spendFunnel
+			if f.AskedModel != 1 || f.ReservedCalls != 1 || f.ModelBusy != 0 {
+				t.Errorf("the spend decision should take the reserved call: %+v", f)
+			}
+		})
+		select {
+		case input := <-model.seen:
+			if !strings.Contains(input, `"risk"`) || !strings.Contains(input, `"stallLost24h":20`) {
+				t.Errorf("the model input lacks the risk block: %s", input)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("the model was not asked")
+		}
+		var f ResidentSpendFunnel
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			w.Do(func() {
+				if !e.aiActor.resident.spendPending {
+					f = w.aiActors.spendFunnel
+				}
+			})
+			if f.AskedModel != 0 {
+				break
+			}
+		}
+		if !c.check(f) {
+			t.Errorf("reply %s: funnel %+v", c.reply, f)
+		}
+		w.Do(func() { w.EnableResidentPacing() })
+		if status := w.ResidentStatus(1); status.SpendFunnel != f {
+			t.Errorf("the world status carries the funnel: %+v", status.SpendFunnel)
+		}
+	}
+}

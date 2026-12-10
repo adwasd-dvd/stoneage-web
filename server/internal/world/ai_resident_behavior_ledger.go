@@ -422,23 +422,6 @@ type residentRankEntry struct {
 	stall   time.Duration
 }
 
-func (w *World) residentRankText(e *entity) string {
-	var below, field int
-	net := e.aiActor.resident.netPoints()
-	for _, p := range w.aiActors.profiles {
-		if p.resident != nil && p.entity != nil && p.resident.livelihood != nil {
-			field++
-			if p.resident.netPoints() < net {
-				below++
-			}
-		}
-	}
-	if field == 0 {
-		return ""
-	}
-	return fmt.Sprintf("净分本线第 %d／%d 名", field-below, field)
-}
-
 // runResidentEliminationRound runs the latest scheduled round once. A restart
 // neither repeats a finished round nor skips the most recent missed one.
 func (w *World) runResidentEliminationRound() {
