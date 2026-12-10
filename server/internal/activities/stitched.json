@@ -5,19 +5,79 @@
       "id": "stitch-danna-qinuyi-pet55",
       "title": "从达那去奇努伊练宠（55 级）",
       "purpose": "达那 → 福村 → 奇努伊练宠点。到达后按自己的遇敌设置练宠。",
-      "parts": ["s2-4eb6388c38ef", "s2-4345f718b24f"]
+      "parts": [
+        "s2-4eb6388c38ef",
+        "s2-4345f718b24f"
+      ]
     },
     {
       "id": "stitch-water-city-yanggesi",
-      "title": "从水城出发去抓杨格斯",
-      "purpose": "水城 → 火城 → 杨格斯出没地。到达后按自己的捕捉设置抓宠。",
-      "parts": ["s2-2cc41078f457", "s2-0d7ac79d6dd0"]
+      "title": "从水城出发抓 Lv.1 杨格斯 ×1",
+      "purpose": "水城 → 火城 → 杨格斯出没地，原地遇敌直到捕获 1 只 Lv.1 杨格斯。",
+      "parts": [
+        "s2-2cc41078f457",
+        "s2-0d7ac79d6dd0"
+      ],
+      "goal": {
+        "catch": {
+          "template": 755,
+          "name": "杨格斯",
+          "count": 1
+        },
+        "minutes": 60
+      }
     },
     {
       "id": "stitch-eden-water-dragon-cave",
       "title": "从伊甸园去水龙蜥洞",
       "purpose": "伊甸园 → 水城 → 水龙蜥洞。途中有守门 NPC 的对话段，真人面板暂不运行，居民可以跑。",
-      "parts": ["s2-8435b20d0ee5", "s2-36b04297da5e"]
+      "parts": [
+        "s2-8435b20d0ee5",
+        "s2-36b04297da5e"
+      ]
+    },
+    {
+      "id": "goal-fishing-turtle-lv80",
+      "title": "从渔村去乌龟洞练到 80 级再回村",
+      "purpose": "渔村 → 乌龟洞练级点，按自己的战斗和补给设置练到 80 级，然后免费回记录点。",
+      "parts": [
+        "s2-181cc7eef5e7"
+      ],
+      "goal": {
+        "charLevel": 80,
+        "minutes": 240,
+        "return": true
+      }
+    },
+    {
+      "id": "goal-eden-yanggesi",
+      "title": "从伊甸园出发抓 Lv.1 杨格斯 ×1",
+      "purpose": "伊甸园 → 火城 → 杨格斯出没地，原地遇敌直到捕获 1 只 Lv.1 杨格斯。",
+      "parts": [
+        "s2-f69120f869c8",
+        "s2-0d7ac79d6dd0"
+      ],
+      "goal": {
+        "catch": {
+          "template": 755,
+          "name": "杨格斯",
+          "count": 1
+        },
+        "minutes": 60
+      }
+    },
+    {
+      "id": "goal-fishing-turtle-pet",
+      "title": "在乌龟洞把出战宠物练到人物等级 −5",
+      "purpose": "渔村 → 乌龟洞练级点，练到出战宠物达到人物等级减 5，然后回记录点。",
+      "parts": [
+        "s2-181cc7eef5e7"
+      ],
+      "goal": {
+        "petBelowChar": 5,
+        "minutes": 180,
+        "return": true
+      }
     }
   ]
 }

@@ -83,12 +83,77 @@ func TestShippedStitchedScriptsChainInThePilotLibrary(t *testing.T) {
 		t.Error(err)
 	}
 	for _, s := range stitched {
-		if s.Contract == nil || s.Contract.Requires.At == nil || s.Contract.Produces.At == nil {
+		if s.Contract == nil || s.Contract.Requires.At == nil || s.Contract.Produces.At == nil && (s.Goal == nil || !s.Goal.Return) {
 			t.Errorf("%s: combined contract lacks its places", s.ID)
 		}
 	}
 	// A library without the parts simply has no stitched scripts.
 	if none, err := StitchLibrary(specs, nil); err != nil || len(none) != 0 {
 		t.Errorf("empty library stitched %d scripts: %v", len(none), err)
+	}
+}
+
+func TestGoalSegmentProducesItsConditionAndNeedsALimit(t *testing.T) {
+	a := stitchPart("a", 100, 200, ContractRequires{}, ContractProduces{})
+	byID := map[string]*Script{"a": a}
+	catch := &GoalCondition{Catch: &GoalCatch{Template: 755, Name: "杨格斯"}, Minutes: 60}
+	s, err := Stitch(StitchSpec{ID: "g", Title: "抓", Parts: []string{"a"}, Goal: catch}, byID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := s.Contract.Produces
+	if s.Goal == nil || !slices.Contains(p.Pets, "杨格斯") || !strings.Contains(p.Goal, "捕获 Lv.1 杨格斯 ×1") ||
+		p.At == nil || s.Contract.Consumes.Minutes != 3+60 {
+		t.Errorf("goal produces: %+v consumes %+v", p, s.Contract.Consumes)
+	}
+	level, err := Stitch(StitchSpec{ID: "l", Title: "练", Parts: []string{"a"},
+		Goal: &GoalCondition{CharLevel: 80, Minutes: 120, Return: true}}, byID)
+	if err != nil || !level.Contract.Produces.XP || level.Contract.Produces.At != nil {
+		t.Errorf("level goal with a return: %v %+v", err, level)
+	}
+	for name, goal := range map[string]*GoalCondition{
+		"no condition": {Minutes: 10},
+		"no limit":     {CharLevel: 10},
+		"bad catch":    {Catch: &GoalCatch{Name: "x"}, Minutes: 10},
+	} {
+		if _, err := Stitch(StitchSpec{ID: "x", Title: "x", Parts: []string{"a"}, Goal: goal}, byID); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+	if _, err := Stitch(StitchSpec{ID: "x", Title: "x", Parts: []string{"a"}}, byID); err == nil {
+		t.Error("a single part without a goal is not a stitched script")
+	}
+	if got := (GoalCondition{PetBelowChar: 5}).PetTarget(40); got != 35 {
+		t.Errorf("pet target %d, want 35", got)
+	}
+}
+
+// A goal segment is one more part of the chain's ledger: its gold limit is
+// spending the ledger asks to have on hand after the parts' own spending,
+// and a free return leaves the end place unknown.
+func TestGoalSegmentJoinsTheChainLedger(t *testing.T) {
+	a := stitchPart("a", 100, 200, ContractRequires{Gold: 30}, ContractProduces{})
+	a.Contract.Consumes.Gold = 20
+	byID := map[string]*Script{"a": a}
+	goal := &GoalCondition{PetBelowChar: 5, Gold: 50, Minutes: 30, Return: true,
+		Item: &ContractItem{Name: "苹果", Count: 2}}
+	s, err := Stitch(StitchSpec{ID: "g", Title: "练宠", Parts: []string{"a"}, Goal: goal}, byID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := s.Contract
+	if c.Requires.Gold != 70 || c.Consumes.Gold != 70 || c.Requires.Pet == nil || c.Produces.At != nil ||
+		c.Produces.Goal == "" || len(c.Produces.Items) != 1 || c.Produces.Items[0].Count != 2 {
+		t.Errorf("goal in the ledger: requires %+v consumes %+v produces %+v", c.Requires, c.Consumes, c.Produces)
+	}
+	// The per-segment flow agrees: the goal segment starts with what the
+	// part left.
+	flow := NewItemFlow([]*ScriptContract{a.Contract, goal.Contract()}, func(ContractItem) int { return 0 }, 60)
+	flow.Step(a.Contract)
+	if _, gold := flow.Step(goal.Contract()); gold.Have != 40 || gold.Need != 50 || gold.Short() != 10 {
+		t.Errorf("goal gold check %+v", gold)
+	}
+	if goal.Contract().Produces.XP {
+		t.Error("a pet goal does not declare character experience")
 	}
 }
