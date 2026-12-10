@@ -33,8 +33,10 @@ type Script struct {
 	Contract            *ScriptContract `json:"contract,omitempty"`
 	// Segments lists the programs a composite runs in order (flow.run).
 	Segments []string `json:"segments,omitempty"`
-	labels   map[string]int
-	offsets  map[int]int
+	// Goal makes the program's end a goal segment (goal.go).
+	Goal    *GoalCondition `json:"goal,omitempty"`
+	labels  map[string]int
+	offsets map[int]int
 }
 
 type ScriptEntry struct {

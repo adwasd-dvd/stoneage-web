@@ -322,13 +322,11 @@ func (w *World) sendBattleStart(m *entity, field, surprise, mode int) {
 		Event: m.fight.room.npc != nil, // eventEnemyFlag：NPC 开的任务或道场战斗。
 		Speed: w.battleSpeedPct(), BattleMode: mode}
 	msg.Wild = !msg.Pvp && !msg.Event && m.fight.room.practiceArea != nil
+	captureTemplate := 0
 	if msg.Wild {
 		msg.StayEncounter = m.stay && !m.isFollower()
 		msg.AssistEscape, msg.AssistTraining = w.playerAssistWildPolicy(m, m.fight.room.practiceArea)
-		if task := m.assistTask; task != nil && task.state == "running" && task.capture != nil &&
-			task.capture.spot.matchesBattle(m.fight) {
-			msg.AssistCapture = task.capture.name
-		}
+		msg.AssistCapture, captureTemplate = m.assistTask.assistCaptureTarget(m.fight)
 	}
 	msg.ProfessionSkills = w.professionBattleOptions(m)
 	for _, f := range b.F {
@@ -337,7 +335,7 @@ func (w *World) sendBattleStart(m *entity, field, surprise, mode int) {
 			if f.Enemy() {
 				player := b.F[m.fight.slot]
 				info.CaptureDenied = f.Seed == nil || !f.Seed.Capture || player.Level+5 < f.Level || !w.canCapture(m, f)
-				if msg.AssistCapture != "" && f.Seed != nil && f.Seed.TempNo != m.assistTask.capture.spot.temp {
+				if msg.AssistCapture != "" && f.Seed != nil && f.Seed.TempNo != captureTemplate {
 					info.CaptureDenied = true
 				}
 			}
