@@ -1010,6 +1010,27 @@ func TestResidentDecisionRetriesAStaleDangerReportOnlyWhenReady(t *testing.T) {
 			t.Fatal("a new loss there by someone as strong must refuse the retry")
 		}
 		w.residentAreaLosses = nil
+		// Repeated downs there close the area: the retry is refused even with
+		// a qualifying old report, and allowed again after the cooldown.
+		if _, ok := w.residentDangerRetryAt(e, area); !ok {
+			t.Fatal("the fixture should be retryable before the downs")
+		}
+		for range residentDownBlockCount {
+			w.noteResidentCharacterDown(e, area)
+		}
+		if _, ok := w.residentDangerRetryAt(e, area); ok || opt.run(w, e, &r.waitCap, *now) ||
+			r.training.known[area.Index].UnsafeLoadout == nil {
+			t.Fatal("a blocked area must not be retried")
+		}
+		*now = now.Add(residentDownBlockCooldown)
+		report(3 * time.Hour)
+		retry, _ = w.residentStaleDangerRetry(e)
+		opt.run = func(w *World, e *entity, c *residentWaitCap, now time.Time) bool {
+			return w.runResidentDangerRetry(e, retry, now)
+		}
+		if _, ok := w.residentDangerRetryAt(e, area); !ok {
+			t.Fatal("the retry should be allowed again after the cooldown")
+		}
 		// The resident moves while the reply is out: it now stands inside
 		// the area elsewhere, so the reachable entry differs from the one
 		// the option was built with. The retry goes by the entry now.
@@ -1098,9 +1119,6 @@ func TestResidentDecisionStopsTheJiruDownLoop(t *testing.T) {
 		spot := w.residentCheckTrainingArea(e, probe, "吉鲁岛", 0, 0, jiru, nil)
 		if !slices.ContainsFunc(spot.Failures, func(f residentCheckFailure) bool { return f.Detail == residentDownBlockReason }) {
 			t.Fatalf("the diagnosis should name the repeated downs: %+v", spot.Failures)
-		}
-		if _, ok := w.residentDangerRetryAt(e, jiru); ok {
-			t.Fatal("the danger retry must not reopen a closed area")
 		}
 		if events := slices.ContainsFunc(e.aiActor.history, func(m aiActorMilestone) bool { return m.Kind == "连续倒下" }); !events && w.RecordAIHistory {
 			t.Fatal("the block should be recorded")
