@@ -1138,3 +1138,65 @@ func TestResidentDecisionStopsTheJiruDownLoop(t *testing.T) {
 		}
 	})
 }
+
+// In the #570 replay a resident blocked on Jiru Island's east field (312)
+// kept walking from the Danna exit through it to the field west of it and
+// went down on the way eight more times. A spot behind a closed area is not
+// an escape.
+func TestResidentDecisionDoesNotWalkThroughABlockedArea(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := decisionResident(t, w, "")
+		const floor = 300
+		east, west := w.residentEncounterArea(312), w.residentEncounterArea(470)
+		if east == nil || west == nil || east.Floor != floor || west.Floor != floor {
+			t.Skip("no Jiru Island fields")
+		}
+		// The replay's waypoints: east of the Danna exit, and the far spot
+		// in the west field that the resident kept walking to.
+		goal := aiWaypoint{x: 424, y: 147}
+		if a := w.game.Battle.AreaAt(floor, goal.x, goal.y); a == nil || a.Index != west.Index {
+			t.Skip("the far spot is not in the west field")
+		}
+		const steps = 250
+		var path []int
+		for _, from := range []aiWaypoint{{x: 527, y: 148}, {x: 498, y: 167}, {x: 521, y: 190}} {
+			if a := w.game.Battle.AreaAt(floor, from.x, from.y); a == nil || a.Index != east.Index {
+				continue
+			}
+			w.placeOnFloor(e, floor, from.x, from.y, e.dir)
+			if path = w.searchAIResidentPath(e, e.x, e.y, goal, steps); len(path) != 0 {
+				break
+			}
+		}
+		if len(path) == 0 {
+			t.Skip("no walk between the Jiru fields")
+		}
+		if w.residentPathCrossesDownBlock(e, e.x, e.y, path) || !w.residentPathReaches(e, goal, steps) {
+			t.Fatal("an open area must not block the walk")
+		}
+		for range residentDownBlockCount {
+			w.noteResidentCharacterDown(e, east)
+		}
+		if !w.residentDownBlocked(e, east.Index) || w.residentDownBlocked(e, west.Index) {
+			t.Fatal("only the east field should be closed")
+		}
+		if !w.residentPathCrossesDownBlock(e, e.x, e.y, path) || w.residentPathReaches(e, goal, steps) {
+			t.Fatal("the walk through the closed east field must be refused")
+		}
+		for _, search := range []func() (aiWaypoint, bool){
+			func() (aiWaypoint, bool) { return w.residentNearbyTrainingAnchorWithin(e, 140) },
+			func() (aiWaypoint, bool) { return w.residentWiderTrainingAnchor(e, 140) },
+		} {
+			if at, ok := search(); ok {
+				if p := w.searchAIResidentPath(e, e.x, e.y, at, 140); len(p) != 0 && w.residentPathCrossesDownBlock(e, e.x, e.y, p) {
+					t.Fatalf("a training anchor at (%d,%d) lies behind the closed field", at.x, at.y)
+				}
+			}
+		}
+		*now = now.Add(residentDownBlockCooldown)
+		if w.residentPathCrossesDownBlock(e, e.x, e.y, path) || !w.residentPathReaches(e, goal, steps) {
+			t.Fatal("the walk should open again after the cooldown")
+		}
+	})
+}

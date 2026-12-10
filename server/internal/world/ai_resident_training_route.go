@@ -556,8 +556,14 @@ func (w *World) seekResidentTraining(e *entity) bool {
 			continue
 		}
 		d.anchor = anchor
-		local := d.floor == e.floor &&
-			(d.anchor.x == e.x && d.anchor.y == e.y || len(w.searchAIResidentPath(e, e.x, e.y, d.anchor, 85)) != 0)
+		local := d.floor == e.floor && d.anchor.x == e.x && d.anchor.y == e.y
+		if d.floor == e.floor && !local {
+			path := w.searchAIResidentPath(e, e.x, e.y, d.anchor, 85)
+			if w.residentPathCrossesDownBlock(e, e.x, e.y, path) {
+				continue
+			}
+			local = len(path) != 0
+		}
 		if !local && d.script != nil && (!canTravel || preferred.script != d.script) {
 			continue
 		}
@@ -576,7 +582,7 @@ func (w *World) seekResidentTraining(e *entity) bool {
 			d := residentTrainingDestination{name: clue.name, level: clue.level, floor: e.floor, anchor: aiWaypoint{x: clue.x, y: clue.y}}
 			if e.char.Level >= d.level && w.aiWalkable(d.floor, d.anchor.x, d.anchor.y) &&
 				w.residentTrainingSpotAllowed(e, w.game.Battle.AreaAt(d.floor, d.anchor.x, d.anchor.y)) &&
-				len(w.searchAIResidentPath(e, e.x, e.y, d.anchor, 85)) != 0 {
+				w.residentPathReaches(e, d.anchor, 85) {
 				nearby = d
 			}
 		}
@@ -867,7 +873,10 @@ func (w *World) residentNearbyTrainingAnchorWithin(e *entity, maxSteps int) (aiW
 					if actual == nil || actual.Index != area.Index {
 						continue
 					}
-					if d == 0 || len(w.searchAIResidentPath(e, e.x, e.y, at, maxSteps)) > 0 {
+					if d == 0 {
+						best, distance = at, d
+					} else if path := w.searchAIResidentPath(e, e.x, e.y, at, maxSteps); len(path) > 0 &&
+						!w.residentPathCrossesDownBlock(e, e.x, e.y, path) {
 						best, distance = at, d
 					}
 				}
@@ -918,7 +927,7 @@ func (w *World) residentWiderTrainingAnchor(e *entity, maxSteps int) (aiWaypoint
 			}
 			return false
 		})
-		if found {
+		if found && !w.residentPathCrossesDownBlock(e, e.x, e.y, w.searchAIResidentPath(e, e.x, e.y, at, maxSteps)) {
 			return at, true
 		}
 	}

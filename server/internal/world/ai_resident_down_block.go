@@ -95,3 +95,34 @@ func (w *World) residentEncounterArea(index int) *data.EncountArea {
 	}
 	return nil
 }
+
+// residentPathCrossesDownBlock reports a walk from (x, y) along path that
+// passes through an area closed by repeated downs. A spot that is itself
+// allowed but lies behind the closed area is no escape: in the replay of
+// #570 a resident blocked on Jiru Island's east field kept walking from the
+// Danna exit through it to the next field west and went down on the way.
+func (w *World) residentPathCrossesDownBlock(e *entity, x, y int, path []int) bool {
+	if e.aiActor == nil || e.aiActor.resident == nil || w.game.Battle == nil {
+		return false
+	}
+	now, active := w.now(), false
+	for _, until := range e.aiActor.resident.downGuard.blocked {
+		active = active || now.Before(until)
+	}
+	if !active {
+		return false
+	}
+	for _, dir := range path {
+		x, y = x+MOVE[dir][0], y+MOVE[dir][1]
+		if area := w.game.Battle.AreaAt(e.floor, x, y); area != nil && w.residentDownBlocked(e, area.Index) {
+			return true
+		}
+	}
+	return false
+}
+
+// residentPathReaches finds a walk to goal that avoids closed areas.
+func (w *World) residentPathReaches(e *entity, goal aiWaypoint, maxSteps int) bool {
+	path := w.searchAIResidentPath(e, e.x, e.y, goal, maxSteps)
+	return len(path) != 0 && !w.residentPathCrossesDownBlock(e, e.x, e.y, path)
+}
