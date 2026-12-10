@@ -2,6 +2,8 @@ package world
 
 import (
 	"maps"
+	"runtime"
+	"strings"
 	"time"
 )
 
@@ -72,4 +74,25 @@ func (roster *aiActorRoster) spotDiagSnapshot() map[string]uint64 {
 		return nil
 	}
 	return maps.Clone(roster.spotDiag)
+}
+
+func (w *World) bumpSpotDiag(key string) {
+	if w.aiActors == nil {
+		return
+	}
+	if w.aiActors.spotDiag == nil {
+		w.aiActors.spotDiag = make(map[string]uint64)
+	}
+	w.aiActors.spotDiag[key]++
+}
+
+// spotDiagCaller names the function that called the caller, for counting
+// which paths close training windows early.
+func spotDiagCaller() string {
+	pc, _, _, ok := runtime.Caller(2)
+	if !ok {
+		return "unknown"
+	}
+	name := runtime.FuncForPC(pc).Name()
+	return name[strings.LastIndex(name, ".")+1:]
 }

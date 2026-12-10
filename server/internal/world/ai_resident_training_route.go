@@ -506,6 +506,9 @@ func (w *World) grindAIResident(e *entity, anchor aiWaypoint) bool {
 		return w.seekResidentTraining(e)
 	}
 	if bd.AreaAt(e.floor, e.x, e.y) != bd.AreaAt(e.floor, goal.x, goal.y) {
+		if !trial.start.IsZero() {
+			w.bumpSpotDiag("reset:outside_goal_area")
+		}
 		trial.start = time.Time{}
 		goal.radius = 0
 		e.aiActor.goal = fmt.Sprintf("前往练级点 (%d,%d)", goal.x, goal.y)

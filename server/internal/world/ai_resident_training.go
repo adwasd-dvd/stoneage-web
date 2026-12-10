@@ -319,9 +319,15 @@ func (w *World) observeResidentPracticeBattle(e *entity, area int, enemies []*ba
 		}
 	}
 	trial := &r.training
-	if trial.start.IsZero() || trial.area != area {
+	switch {
+	case trial.start.IsZero():
+		w.bumpSpotDiag("battles_no_window")
+		return
+	case trial.area != area:
+		w.bumpSpotDiag("battles_other_area")
 		return
 	}
+	w.bumpSpotDiag("battles_in_window")
 	size := len(e.fight.room.members)
 	fast := w.residentIdleSpeed(w.now()) > 1
 	if trial.spot == nil {
@@ -390,6 +396,7 @@ func (w *World) residentTrainingGoal(e *entity, fallback aiWaypoint) aiWaypoint 
 		(trial.lowArea != trial.area || trial.lowYield+elapsed < residentLowYieldLimit) {
 		return trial.anchor
 	}
+	w.bumpSpotDiag("settle:window_end")
 	w.settleResidentTraining(e, trial)
 	if trial.latest.LowYieldCost > 0 {
 		trial.assigned = false
@@ -707,6 +714,7 @@ func (w *World) pauseResidentTraining(e *entity) {
 	if trial.start.IsZero() {
 		return
 	}
+	w.bumpSpotDiag("pause:" + spotDiagCaller())
 	if trial.losses > 0 || trial.exp > 0 || trial.outcome.Escapes > 0 || trial.outcome.PetLevels > 0 || trial.outcome.PetDowns > 0 || trial.outcome.SupplyValue > 0 || w.now().Sub(trial.start) >= residentTrainingWindow {
 		w.settleResidentTraining(e, trial)
 	}

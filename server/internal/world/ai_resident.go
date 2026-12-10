@@ -665,6 +665,9 @@ func (w *World) stepAIResident(e *entity) {
 				w.advanceResidentFishingRoute(e)
 			}
 			if r.circuit != circuit && adaptive {
+				if !r.training.start.IsZero() {
+					w.bumpSpotDiag("reset:circuit_change")
+				}
 				r.training.start = time.Time{}
 				r.training.assigned = false
 			}
