@@ -44,7 +44,7 @@ func (c supplyCategory) label() string {
 }
 
 var villageSupplyScript = activities.Script{
-	ID: "native-village-supply", Title: "回村补给", Category: "补给",
+	ID: "native-village-supply", Title: "到村内商店补给", Category: "补给",
 	Purpose:    "从村里、村里的商店或村外门口附近走到本村商店，按原生报价补齐缺少的装备、气力药、宠物食品和本村回村羽毛。开始时按现状列出清单和总价，只在已确认的石币额度内购买，不多买。",
 	RunMinutes: 5, Code: [][]string{{"village_supply"}},
 	Contract: &activities.ScriptContract{
