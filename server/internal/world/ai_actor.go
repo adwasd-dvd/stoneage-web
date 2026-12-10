@@ -84,10 +84,16 @@ type aiActorRoster struct {
 	sparring                                              []*aiActorProfile // temporary summon residents, outside profiles
 	summonSparring                                        bool
 	summons                                               ResidentSummonStats
+	humanHabits                                           map[string]*humanHabitBand // aggregate human play samples (#495)
+	habitSessions                                         map[*entity]*humanHabitSession
 	reincarnateAll                                        map[string]bool
 	eliminationHours                                      []int
 	waitCap                                               residentWaitCapPolicy
 	waitEscalations                                       ResidentWaitEscalations
+	spotDiag                                              map[string]uint64 // measured-spot outcomes of settled training windows (#525)
+	decisionPoint                                         bool
+	dangerRetry                                           bool
+	decisions                                             ResidentDecisionStats
 	fusion                                                ResidentFusionMetrics // #584, aggregate only
 	warpTiles                                             map[[2]int][]aiWaypoint
 }
@@ -717,6 +723,13 @@ func (w *World) aiWalkable(floor, x, y int) bool {
 
 func (w *World) removeAIActor(p *aiActorProfile) {
 	if e := p.entity; e != nil {
+		if p.resident != nil && !p.resident.training.start.IsZero() {
+			// Close the window at the moment of leaving, so offline time
+			// and battles after a return never join it (#525).
+			p.resident.training.despawned = true
+			w.pauseResidentTraining(e)
+			p.resident.training.despawned = false
+		}
 		if p.resident != nil && p.resident.script != nil {
 			w.finishResidentScript(e, "居民下线", false)
 		}
@@ -869,6 +882,7 @@ func (w *World) tickAIActors() {
 	}
 	w.tickResidentRecruitments(now)
 	w.tickSummonSparring(now)
+	w.observeHumanHabits()
 	sharedPace := w.sharedResidentPace()
 	battleInterval := w.residentBattleInterval(sharedPace)
 	battleTick := !now.Before(roster.nextBattleTick)

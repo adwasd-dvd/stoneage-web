@@ -143,6 +143,11 @@ func (w *World) compileScript2Route(p *activities.Script, byID map[string]*activ
 		return nil, fmt.Errorf("路线没有步骤")
 	}
 	route.Destination = activities.RouteDestination{Floor: floor, At: at}
+	if p.Goal != nil {
+		// A goal segment trains or captures at the route's end until its
+		// condition holds, whatever the last part's own end says.
+		ended = false
+	}
 	if !ended && w.game.Battle != nil {
 		// A program that stops at a spot without ending leaves the fighting
 		// to the helper: run it as training at that encounter area.

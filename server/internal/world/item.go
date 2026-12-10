@@ -158,10 +158,10 @@ func (w *World) playerEquipSlot(e *entity, def *data.ItemDef) int {
 }
 
 type equipmentCombatBonuses struct {
-	hit, parry, attachPile int
-	magic                  battle.EquippedMagic
-	resist                 [6]int
-	physical               battle.PhysicalEquipment
+	hit, parry, attachPile, sequence int
+	magic                            battle.EquippedMagic
+	resist                           [6]int
+	physical                         battle.PhysicalEquipment
 }
 
 // equipMods 是 ITEM_equipEffect：所有装备的能力加总。参数里写了"攻""防""敏""体""气""运""魅""回"的，那一项是百分比。
@@ -194,10 +194,12 @@ func (w *World) equipMods(items []*Item, base [5]int, profession int, pet bool, 
 			combat.hit += def.HitBonus * offhandScale / 100
 			combat.parry += def.Parry * offhandScale / 100
 			combat.attachPile += def.AttachPile * offhandScale / 100
+			combat.sequence += def.Sequence * offhandScale / 100
 		} else if pet || slot != data.SlotShield || def.Type == data.ItemWShield {
 			combat.hit += def.HitBonus
 			combat.parry += def.Parry
 			combat.attachPile += def.AttachPile
+			combat.sequence += def.Sequence
 		}
 		scale := 100
 		if offhand {
@@ -221,6 +223,7 @@ func (w *World) equipMods(items []*Item, base [5]int, profession int, pet bool, 
 		}
 	}
 	combat.parry = min(1000, max(0, combat.parry))
+	combat.sequence = min(100, max(0, combat.sequence)) // ITEM_equipEffect: ITEM_MODIFYSEQUENCE 0..100
 	combat.physical.OtherDamage = max(-100, min(100, combat.physical.OtherDamage))
 	combat.physical.OtherDefense = max(-100, min(100, combat.physical.OtherDefense))
 	return

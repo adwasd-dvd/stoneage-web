@@ -273,6 +273,7 @@ func (w *World) startBattleEncounter(e *entity, enemies []*battle.Fighter, npc *
 	for _, m := range room.members {
 		w.sendBattleStart(m, field, surprise, room.encounterMode(m.fight.slot))
 		w.broadcastMark(m) // CHAR_sendBattleEffect(ON)
+		w.observeHumanBattleStart(m)
 	}
 	if surprise == 2 {
 		w.resolveTurn(room) // 被偷袭：第一回合不能下指令，直接结算
@@ -323,13 +324,11 @@ func (w *World) sendBattleStart(m *entity, field, surprise, mode int) {
 		Event: m.fight.room.npc != nil, // eventEnemyFlag：NPC 开的任务或道场战斗。
 		Speed: w.battleSpeedPct(), BattleMode: mode}
 	msg.Wild = !msg.Pvp && !msg.Event && m.fight.room.practiceArea != nil
+	captureTemplate := 0
 	if msg.Wild {
 		msg.StayEncounter = m.stay && !m.isFollower()
 		msg.AssistEscape, msg.AssistTraining = w.playerAssistWildPolicy(m, m.fight.room.practiceArea)
-		if task := m.assistTask; task != nil && task.state == "running" && task.capture != nil &&
-			task.capture.spot.matchesBattle(m.fight) {
-			msg.AssistCapture = task.capture.name
-		}
+		msg.AssistCapture, captureTemplate = m.assistTask.assistCaptureTarget(m.fight)
 	}
 	msg.ProfessionSkills = w.professionBattleOptions(m)
 	for _, f := range b.F {
@@ -338,7 +337,7 @@ func (w *World) sendBattleStart(m *entity, field, surprise, mode int) {
 			if f.Enemy() {
 				player := b.F[m.fight.slot]
 				info.CaptureDenied = f.Seed == nil || !f.Seed.Capture || player.Level+5 < f.Level || !w.canCapture(m, f)
-				if msg.AssistCapture != "" && f.Seed != nil && f.Seed.TempNo != m.assistTask.capture.spot.temp {
+				if msg.AssistCapture != "" && f.Seed != nil && f.Seed.TempNo != captureTemplate {
 					info.CaptureDenied = true
 				}
 			}
@@ -379,7 +378,7 @@ type workStats struct {
 	Suit                                                        battle.EquipmentSuit
 	Atk, Def, Quick, MaxHP, MaxMP, Charm, Luck, Avoid, Critical int
 	Attr                                                        [4]int
-	HitBonus, Parry, AttachPile                                 int
+	HitBonus, Parry, AttachPile, Sequence                       int
 	EquippedMagic                                               battle.EquippedMagic
 	Resist                                                      [6]int
 }
@@ -416,7 +415,7 @@ func (w *World) stats(e *entity) workStats {
 	s.Avoid, s.Critical = mods[data.ModAvoid], mods[data.ModCritical]
 	s.HitBonus, s.Parry, s.EquippedMagic = combat.hit, combat.parry, combat.magic
 	s.PhysicalEquipment = combat.physical
-	s.AttachPile = combat.attachPile
+	s.AttachPile, s.Sequence = combat.attachPile, combat.sequence
 	for i, resist := range combat.resist {
 		s.Resist[i] = max(-100, min(100, resist))
 	}
@@ -443,7 +442,7 @@ func (w *World) playerFighter(e *entity, slot int) *battle.Fighter {
 	f := &battle.Fighter{Slot: slot, Name: c.Name, Sprite: e.sprite, Level: c.Level, HP: hp, MaxHP: s.MaxHP,
 		MP: min(c.MP, s.MaxMP), MaxMP: s.MaxMP, Atk: s.Atk, Def: s.Def, Quick: s.Quick, Charm: s.Charm,
 		Base: [4]float64{float64(c.Vital * 100), float64(c.Str * 100), float64(rawToughness(&c)), float64(c.Dex * 100)},
-		Attr: s.Attr, Luck: s.Luck, HitBonus: s.HitBonus, Parry: s.Parry, EquippedMagic: s.EquippedMagic,
+		Attr: s.Attr, Luck: s.Luck, HitBonus: s.HitBonus, Parry: s.Parry, Sequence: s.Sequence, EquippedMagic: s.EquippedMagic,
 		PhysicalEquipment: s.PhysicalEquipment, Suit: s.Suit,
 		Player: true, Toxicated: e.toxicated, CharID: int(c.ID), Weapon: -1, DuelPoints: c.DP, PickAllPets: w.pickAllPets(e)}
 	copy(f.Resist[battle.StPoison:battle.StConfusion+1], s.Resist[:])
@@ -632,6 +631,7 @@ func (w *World) BattleCommand(charID int, kind string, target, item int) {
 			c = battle.Command{Kind: battle.None}
 		}
 		e.fight.cmd = &c
+		w.observeHumanBattleCommand(e, string(c.Kind))
 		w.tryResolve(e.fight.room)
 	})
 }
@@ -693,15 +693,17 @@ func battleTurnEvents(ev []battle.Event) []proto.BattleEvent {
 		}
 		messages = append(messages, proto.BattleEvent{Actor: x.Actor, Kind: string(x.Kind), Target: x.Target,
 			Result: string(x.Result), Damage: x.Damage, HP: x.HP, Dead: x.Dead, OK: x.OK, Skill: x.Skill,
-			Status: x.Status, Guardian: x.Guardian, Combo: x.Combo, ActorHp: x.ActorHP, MpDamage: x.MPDamage, Guarded: x.Guarded,
+			Status: x.Status, Guardian: x.Guardian, Combo: x.Combo, Joint: x.Joint, ActorHp: x.ActorHP, MpDamage: x.MPDamage, Guarded: x.Guarded,
 			PetDamage: x.PetDamage, RideHp: x.RideHP, Fall: x.Fall, Effect: x.Effect, ActorMp: x.ActorMP, Shoot: x.Shoot, Fly: x.Fly,
 			Name: x.Name, Sprite: x.Sprite, Level: x.Level, MaxHp: x.MaxHP, Att: x.Att, Stat: x.Stat, StatVal: x.StatVal, Recoil: recoil})
 		if x.ActorWakeStatus != nil && x.ActorHP > 0 {
 			wakeAfterGroup = append(wakeAfterGroup, proto.BattleEvent{Actor: x.Actor, Kind: string(battle.Cure),
 				Target: -1, Guardian: -1, HP: x.ActorHP, Status: *x.ActorWakeStatus})
 		}
-		// Older H5 groups consecutive events from one actor while Combo is set.
-		if len(wakeAfterGroup) > 0 && (!x.Combo || i+1 == len(ev) || ev[i+1].Actor != x.Actor) {
+		// Older H5 groups consecutive events from one actor while Combo is set;
+		// the strikes of one multi-fighter combo play as one group as well.
+		sameGroup := i+1 < len(ev) && (x.Combo && ev[i+1].Actor == x.Actor || x.Joint > 0 && ev[i+1].Joint == x.Joint)
+		if len(wakeAfterGroup) > 0 && !sameGroup {
 			messages = append(messages, wakeAfterGroup...)
 			wakeAfterGroup = wakeAfterGroup[:0]
 		}
@@ -828,7 +830,7 @@ func (w *World) afterMemberTurn(e *entity, ev []battle.Event) {
 	if ft.itemsDirty {
 		ft.itemsDirty = false
 		f, stats := ft.b.F[ft.slot], w.stats(e)
-		f.HitBonus, f.Parry, f.EquippedMagic = stats.HitBonus, stats.Parry, stats.EquippedMagic
+		f.HitBonus, f.Parry, f.Sequence, f.EquippedMagic = stats.HitBonus, stats.Parry, stats.Sequence, stats.EquippedMagic
 		copy(f.Resist[battle.StPoison:battle.StConfusion+1], stats.Resist[:])
 		if f.ProfessionWeaponBonus > 0 && w.weapon(e) == nil {
 			f.FixAtk, f.ProfessionWeaponBonus = stats.Atk, 0
@@ -841,7 +843,7 @@ func (w *World) afterMemberTurn(e *entity, ev []battle.Event) {
 		if ft.pet >= 0 {
 			if f, p := ft.b.F[ft.slot+5], e.pets.Pets[ft.pet]; f != nil && p != nil {
 				stats, _ := w.petDerive(p)
-				f.Parry = stats.Parry
+				f.Parry, f.Sequence = stats.Parry, stats.Sequence
 				copy(f.Resist[battle.StPoison:battle.StConfusion+1], stats.Resist[:])
 			}
 		}
@@ -865,6 +867,7 @@ func (w *World) afterMemberTurn(e *entity, ev []battle.Event) {
 						if it.Pile = it.count() - 1; it.Pile <= 0 || x.ConsumeAll {
 							e.inv[ft.cmd.ItemSlot] = nil
 						}
+						w.observeHumanSupplyUsed(e, def, count)
 					}
 					e.char.Items = e.inv.String()
 					w.sendInventory(e)
@@ -1012,6 +1015,13 @@ func (w *World) endMember(e *entity, win int) string {
 				case mountDown:
 					w.recordAIProfile(e.aiActor, "宠物战况", fmt.Sprintf("骑宠%s倒下", p.Ride.Name))
 				}
+			}
+			if dead && ft.room.npc == nil {
+				area := ft.room.practiceArea
+				if area == nil {
+					area = w.game.Battle.AreaAt(e.floor, e.x, e.y)
+				}
+				w.noteResidentCharacterDown(e, area)
 			}
 			if dead || res.Result == "lose" {
 				w.markResidentTrainingDanger(e, ft.room.practiceArea, len(ft.room.members), ft.initialTrainingLoadout)

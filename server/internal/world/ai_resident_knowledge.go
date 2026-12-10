@@ -125,7 +125,13 @@ func (w *World) awardResidentKnowledgeWithPeer(e *entity, key, detail, peer stri
 }
 
 func (w *World) shareResidentPractice(e *entity, area int, sample residentTrainingSample) {
-	key := [2]int{e.floor, area}
+	// Key by the floor the sample was measured on: a window can settle
+	// after the resident has left it (#525).
+	floor := sample.Floor
+	if floor == 0 {
+		floor = e.floor
+	}
+	key := [2]int{floor, area}
 	reports := w.aiActors.practiceReports[key]
 	now := w.now()
 	text := w.residentPracticeMessage(sample)
@@ -144,7 +150,7 @@ func (w *World) shareResidentPractice(e *entity, area int, sample residentTraini
 			min(sample.Score, report.Sample.Score)*2 < max(sample.Score, report.Sample.Score) {
 			continue
 		}
-		receipt := fmt.Sprintf("练级:%d:%d:%t", e.floor, area, sample.Team)
+		receipt := fmt.Sprintf("练级:%d:%d:%t", floor, area, sample.Team)
 		if !w.aiActors.verifiedPractice[receipt] {
 			for _, author := range w.aiActors.profiles {
 				if author.key == report.Author && author.entity != nil {

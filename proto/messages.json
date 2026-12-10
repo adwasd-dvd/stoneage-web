@@ -26,7 +26,7 @@
       ["fall", "bool"], ["dead", "bool"], ["fly", "int"]],
     "BattleEvent": [["actor", "int"], ["kind", "string"], ["target", "int"], ["result", "string"],
       ["damage", "int"], ["hp", "int"], ["dead", "bool"], ["ok", "bool"], ["skill", "string"], ["status", "int"],
-      ["guardian", "int"], ["combo", "bool"], ["actorHp", "int"], ["mpDamage", "int"], ["guarded", "bool"],
+      ["guardian", "int"], ["combo", "bool"], ["joint", "int"], ["actorHp", "int"], ["mpDamage", "int"], ["guarded", "bool"],
       ["petDamage", "int"], ["rideHp", "int"], ["fall", "bool"], ["effect", "int"], ["actorMp", "int"], ["shoot", "int"], ["fly", "int"],
       ["name", "string"], ["sprite", "int"], ["level", "int"], ["maxHp", "int"], ["att", "string"], ["stat", "int"], ["statVal", "int"],
       ["recoil", "NeedleRecoil?"]],
