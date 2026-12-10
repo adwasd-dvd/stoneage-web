@@ -956,6 +956,7 @@ func (w *World) endMember(e *entity, win int) string {
 			if res.Result == "win" {
 				w.recordResidentSupportPractice(e, ft.room, res.Exp)
 				w.settleHumanRecruitmentPractice(e, ft.room, res.Exp)
+				w.noteSparringPractice(e, res.Exp)
 			}
 		}
 		if res.Result == "win" {
