@@ -123,7 +123,7 @@ func TestResidentSpendBudgetLoosensOneStepUnderRankRisk(t *testing.T) {
 		r := profiles[0].resident
 		risk := w.residentSpendRisk(e)
 		for _, c := range []struct {
-			disposition int
+			disposition  int
 			plain, loose float64
 		}{{0, 25, 50}, {1, 25, 50}, {2, 50, 100}, {3, 500, 500}, {4, 500, 500}} {
 			r.disposition.Risk = c.disposition
