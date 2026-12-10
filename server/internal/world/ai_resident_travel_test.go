@@ -1650,7 +1650,11 @@ func TestResidentBuysFordeFeatherAndResumesNativeTrainingRoute(t *testing.T) {
 			now = now.Add(500 * time.Millisecond)
 			e.stepTokens = 2
 			p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
-			w.travelAIResident(e)
+			// The feather purchase is the shared resupply script, which the
+			// resident steps before the rest of its plan.
+			if !w.stepResidentSharedAssist(e) {
+				w.travelAIResident(e)
+			}
 			if e.floor == 300 && r.training.assigned {
 				if area := game.Battle.AreaAt(e.floor, e.x, e.y); area == nil || area.Index != r.training.area ||
 					r.training.area != 478 || e.char.Gold != 22500 || w.hasItem(e, offer.good.def.ID) {

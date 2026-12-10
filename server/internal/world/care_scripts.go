@@ -20,6 +20,7 @@ type careKind int
 const (
 	careClinic careKind = iota + 1
 	careCharm
+	careSupply // the village resupply script (supply_scripts.go)
 )
 
 // careMaxRun ends a care script that has not finished in this time. A
@@ -51,7 +52,7 @@ var charmCareScript = activities.Script{
 	},
 }
 
-var careScripts = []*activities.Script{&clinicCareScript, &charmCareScript}
+var careScripts = []*activities.Script{&clinicCareScript, &charmCareScript, &villageSupplyScript}
 
 type playerAssistCare struct {
 	kind    careKind
@@ -63,6 +64,7 @@ type playerAssistCare struct {
 	spent   int
 	treated bool
 	purpose string // resident: why the charm is worth buying
+	supply  *playerAssistSupply
 }
 
 func careScriptKind(id string) careKind {
@@ -71,13 +73,18 @@ func careScriptKind(id string) careKind {
 		return careClinic
 	case charmCareScript.ID:
 		return careCharm
+	case villageSupplyScript.ID:
+		return careSupply
 	}
 	return 0
 }
 
 func careScriptFor(kind careKind) *activities.Script {
-	if kind == careCharm {
+	switch kind {
+	case careCharm:
 		return &charmCareScript
+	case careSupply:
+		return &villageSupplyScript
 	}
 	return &clinicCareScript
 }
@@ -220,6 +227,9 @@ func (w *World) playerCareEntry(e *entity, kind careKind) proto.AssistScript {
 }
 
 func (w *World) startCareTask(e *entity, task *playerAssistTask, kind careKind, command proto.AssistTaskControl) assistTaskResult {
+	if kind == careSupply {
+		return w.startSupplyTask(e, task, command)
+	}
 	if reason := w.careStartBlock(e, kind); reason != "" {
 		return task.rejectStart(e, assistReasonUnavailable, reason)
 	}
@@ -236,6 +246,10 @@ func (w *World) startCareTask(e *entity, task *playerAssistTask, kind careKind, 
 
 func (w *World) stepPlayerAssistCare(e *entity, task *playerAssistTask) {
 	care := task.care
+	if care.kind == careSupply {
+		w.stepCareSupply(e, task)
+		return
+	}
 	c := care.circuit
 	if e.floor != c.clinicFloor {
 		goal, reason := careApproach(e, c, care.side)

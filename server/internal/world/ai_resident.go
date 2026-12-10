@@ -39,15 +39,19 @@ type aiResident struct {
 	abuPracticeRouteUntil        time.Time
 	// seaPetPrepUntil keeps the battle pet picker from undoing a sea pet
 	// chosen for departure before the resident reaches the sea route (#523).
-	seaPetPrepUntil                              time.Time
-	abuPracticeTarget                            int
-	abuPracticePet                               *Pet
-	nextCharmCare                                time.Time
-	nextBackupStorage                            time.Time
-	practicePet, previousBattlePet               *Pet
-	mountHunt                                    residentMountHunt
-	nextPetMarket                                time.Time
-	nextGearSupply, nextEnergySupply             time.Time
+	seaPetPrepUntil                  time.Time
+	abuPracticeTarget                int
+	abuPracticePet                   *Pet
+	nextCharmCare                    time.Time
+	nextBackupStorage                time.Time
+	practicePet, previousBattlePet   *Pet
+	mountHunt                        residentMountHunt
+	nextPetMarket                    time.Time
+	nextGearSupply, nextEnergySupply time.Time
+	// pendingSupply hands the planner's order to the resupply script as it
+	// starts; nextSupplyRetry spaces out runs after one that did not finish.
+	pendingSupply                                *playerAssistSupply
+	nextSupplyRetry                              time.Time
 	nextGearExchange                             time.Time
 	nextCraftCredit                              time.Time
 	nextFreightCredit                            time.Time
@@ -523,7 +527,7 @@ func (w *World) stepAIResident(e *entity) {
 	if w.aiActors.adaptiveTraining && (w.stepResidentUsefulItems(e) || w.collectResidentLoot(e) || w.shopResidentVendors(e)) {
 		return
 	}
-	if w.aiActors.adaptiveTraining && w.stepResidentSupplies(e) {
+	if w.aiActors.adaptiveTraining && w.startResidentSupplyScript(e) {
 		return
 	}
 	if w.aiActors.residentRescue && (w.residentCreditStep(e) || w.stepResidentEmergencyForage(e)) {

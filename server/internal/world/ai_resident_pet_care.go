@@ -264,6 +264,7 @@ func (w *World) stepResidentPetCare(e *entity) bool {
 	r.nextPetCare = now.Add(30 * time.Second)
 	// Purchase only existing stock in the resident's village, within the
 	// normal shop rules and after reserving the character's treatment funds.
+	// The trip to the pet shop is the shared resupply script.
 	if e.floor != r.circuit.villageFloor && e.floor != r.circuit.petShopFloor {
 		return false
 	}
@@ -271,47 +272,22 @@ func (w *World) stepResidentPetCare(e *entity) bool {
 	if offer.shop == nil {
 		return false
 	}
-	e.aiActor.goal = "购买宠物食品"
-	if e.floor == r.circuit.villageFloor {
-		r.nextPetCare = now
-		w.walkAIResident(e, r.circuit.enterPetShop[r.doorOffset])
-	} else if counter := residentCounter(offer.shop); !counter.reached(e.x, e.y) {
-		r.nextPetCare = now
-		w.walkAIResident(e, counter)
-	} else if w.shopBuyUnits(e, offer.shop, offer.good, offer.count, offer.good.price, true) {
-		r.nextPetCare = now
-		w.recordAIProfile(e.aiActor, "养宠", "购买"+offer.good.def.Name)
-		w.saveAIActor(e)
+	line := supplyLine{category: supplyPetFood, shop: offer.shop, good: offer.good, count: offer.count}
+	if !w.holdResidentSupply(e, []supplyLine{line}, "购买宠物食品", nil, nil) {
+		return false
 	}
+	r.nextPetCare = now
 	return true
 }
 
 // residentPetFoodOffer is the best pet food the village pet shop stocks within
 // the resident's food budget, or no shop when there is none it can buy.
 func (w *World) residentPetFoodOffer(e *entity) residentSupplyPurchase {
-	var offer residentSupplyPurchase
 	budget := w.residentDiscretionaryGold(e) / 6
 	if budget <= 0 || w.freeBagSlots(e) < 3 {
-		return offer
+		return residentSupplyPurchase{}
 	}
-	best := 0
-	for _, shop := range w.floors[e.aiActor.resident.circuit.petShopFloor] {
-		if shop.npc == nil || shop.hidden() || !ordinaryAIShop(shop) {
-			continue
-		}
-		for _, good := range w.npcShopGoods(shop) {
-			boost := residentPetFoodLoyalty(good.def)
-			if boost <= 0 || good.price <= 0 || good.price > budget || good.fame > e.char.Fame {
-				continue
-			}
-			score := 100 * boost / good.price
-			if offer.shop == nil || score > best {
-				offer = residentSupplyPurchase{shop, good, 1}
-				best = score
-			}
-		}
-	}
-	return offer
+	return w.petFoodOfferAt(e, e.aiActor.resident.circuit.petShopFloor, budget)
 }
 
 // Restore enough charm to make replacement captures and weaker reserve pets
