@@ -422,6 +422,21 @@ type residentRankEntry struct {
 	stall   time.Duration
 }
 
+// residentBottomCullCandidate reports whether a round at `at` ranks this
+// resident for the last-place cull: in the world with a started life that
+// is not ending, not on the negative-score path, not playing with a human,
+// and at least a day into its life. The spend risk (#608) uses the same test.
+func residentBottomCullCandidate(p *aiActorProfile, at time.Time) bool {
+	if !residentRanked(p) {
+		return false
+	}
+	life := p.resident.livelihood
+	if p.resident.netPoints() < 0 && at.Sub(life.Started) >= residentLifeGrace {
+		return false
+	}
+	return p.owner == nil && at.Sub(life.Started) >= residentEliminationMinLife
+}
+
 // runResidentEliminationRound runs the latest scheduled round once. A restart
 // neither repeats a finished round nor skips the most recent missed one.
 func (w *World) runResidentEliminationRound() {
@@ -469,7 +484,7 @@ func (w *World) runResidentEliminationRound() {
 		case net < 0 && now.Sub(life.Started) >= residentLifeGrace:
 			round.Negative++
 			w.markResidentElimination(p, "负分淘汰", fmt.Sprintf("净分 %.1f", net), false)
-		case p.owner == nil && now.Sub(life.Started) >= residentEliminationMinLife:
+		case residentBottomCullCandidate(p, now):
 			var stall time.Duration
 			if b := r.ledger.Score; b != nil {
 				stall = now.Sub(b.LastEarn)

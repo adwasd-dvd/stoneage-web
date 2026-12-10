@@ -97,6 +97,25 @@ func TestResidentSpendRiskRanksAndTriggers(t *testing.T) {
 			t.Fatalf("tied bottom: %+v", tied)
 		}
 		profiles[1].resident.ledger.Score.Points = 10
+		// 8 ranked but 7 cull candidates: no last-place cull next round.
+		profiles[5].owner = profiles[6].entity
+		if owned := w.residentSpendRisk(profiles[0].entity); owned.Ranked != 8 || !owned.Bottom || owned.CullPool != 7 || owned.BottomCull {
+			t.Fatalf("an owned resident is ranked but not a cull candidate: %+v", owned)
+		}
+		profiles[5].owner = nil
+		profiles[6].resident.livelihood.Started = w.now().Add(-time.Hour)
+		if young := w.residentSpendRisk(profiles[0].entity); young.CullPool != 7 || young.BottomCull {
+			t.Fatalf("a young life is not a cull candidate: %+v", young)
+		}
+		profiles[6].resident.livelihood.Started = w.now().Add(-48 * time.Hour)
+		profiles[6].resident.ledger.Spent = 1000 // on the negative-score path
+		if neg := w.residentSpendRisk(profiles[0].entity); neg.CullPool != 7 || neg.BottomCull {
+			t.Fatalf("a negative resident is not a last-place candidate: %+v", neg)
+		}
+		profiles[6].resident.ledger.Spent = 0
+		if full := w.residentSpendRisk(profiles[0].entity); full.CullPool != 8 || !full.BottomCull || full.AbovePoolLast != 0 {
+			t.Fatalf("restored pool: %+v", full)
+		}
 		// A resident whose life ends is not ranked; below 8 nothing triggers.
 		profiles[7].resident.livelihood.Reincarnate = &residentReincarnation{Cause: "测试"}
 		if small := w.residentSpendRisk(profiles[0].entity); small.Ranked != 7 || small.Bottom || small.Trigger || small.BottomCull {

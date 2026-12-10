@@ -105,6 +105,10 @@ type residentSpendRisk struct {
 	NextCull  int     `json:"minutesToNextCullRound,omitempty"`
 	// BottomCull: the next round's last-place cull can include this resident.
 	BottomCull bool `json:"bottomCullCoversYou"`
+	// CullPool counts the residents the next round ranks for last place;
+	// AbovePoolLast is the gap to the lowest of them, when you are one.
+	CullPool      int     `json:"lastPlaceCandidates"`
+	AbovePoolLast float64 `json:"pointsAboveLastCandidate,omitempty"`
 	residentScoreTrend
 	Life     int    `json:"life"` // 1 is the first life
 	Rebirths int    `json:"reincarnations"`
@@ -166,9 +170,19 @@ func (w *World) residentSpendRisk(e *entity) residentSpendRisk {
 		risk.NextCull = int(next.Sub(now).Minutes())
 		since := roster.elimination.ScoreSince
 		waiting := roster.scoreV2 && !since.IsZero() && next.Sub(since) < residentEliminationMinLife
-		life := r.livelihood
-		risk.BottomCull = !waiting && p.owner == nil && risk.Ranked >= residentEliminationMinPool &&
-			life != nil && !life.Started.IsZero() && next.Sub(life.Started) >= residentEliminationMinLife
+		// The same candidate set the round itself ranks (#608 review).
+		pool, lowestPool := 0, net
+		for _, other := range roster.profiles {
+			if residentBottomCullCandidate(other, next) {
+				pool++
+				lowestPool = min(lowestPool, other.resident.netPoints())
+			}
+		}
+		risk.CullPool = pool
+		if residentBottomCullCandidate(p, next) {
+			risk.BottomCull = !waiting && pool >= residentEliminationMinPool
+			risk.AbovePoolLast = net - lowestPool
+		}
 	}
 	risk.residentScoreTrend = r.ledger.Score.trend(now)
 	risk.Trigger = risk.Bottom && risk.netStalled()
