@@ -165,6 +165,7 @@ func (w *World) stepResidentFreightWork(e *entity, compare bool) bool {
 		}
 	}
 	e.aiActor.goal = "送货"
+	markResidentActivity(e, activityDelivery)
 	if backhaul {
 		e.aiActor.goal = "揽货返程"
 	}
@@ -234,6 +235,7 @@ func (w *World) residentFreightBetween(e *entity, source, target *residentFreigh
 			}
 		}
 		e.aiActor.goal = "送货"
+		markResidentActivity(e, activityDelivery)
 		w.walkResidentFreightRoad(e, target)
 		return true
 	case target.circuit.villageFloor:

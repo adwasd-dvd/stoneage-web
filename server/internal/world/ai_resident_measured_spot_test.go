@@ -1,6 +1,8 @@
 package world
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -86,16 +88,84 @@ func TestResidentWindowSettledAfterDefeatStaysUnsafe(t *testing.T) {
 	})
 }
 
-func TestResidentGoalKindIsAggregate(t *testing.T) {
-	for goal, want := range map[string]string{
-		"前往练级点 (12,34)": "前往练级点",
-		"送货":            "送货",
-		"培养佩露夏到 20 级":   "培养佩露夏到",
-		"":              "none",
-		"沿原生山路回渔村补给 · 第3步": "沿原生山路回渔村补给",
-	} {
-		if got := residentGoalKind(goal); got != want {
-			t.Errorf("residentGoalKind(%q) = %q, want %q", goal, got, want)
+// Diagnostic keys are a closed set of activity categories. Goal labels can
+// carry a pet's custom name, so the same activity under different names must
+// bump one counter and no name may reach the status (#525 review).
+func TestResidentSpotDiagKeysIgnoreDisplayNames(t *testing.T) {
+	w, _, _ := setup(t)
+	names := []string{"小白龙", "Mochi", "阿布之王"}
+	w.Do(func() {
+		e, trial, _ := spotTrial(t, w)
+		area := trial.area
+		trial.start = time.Time{} // no window open
+		trial.assigned = false
+		w.EnableResidentPacing()
+		for _, name := range names {
+			e.aiActor.resident.activity = ""
+			e.aiActor.goal = "村外带练" + name
+			markResidentActivity(e, activityPetPractice)
+			e.fight = &fight{room: &battleRoom{members: []*entity{e}}}
+			w.observeResidentPracticeBattle(e, area, []*battle.Fighter{{Name: "乌力"}})
+			e.fight = nil
+		}
+		// A label without a tag falls back to state, never to its text.
+		e.aiActor.resident.activity = ""
+		e.aiActor.goal = "培养" + names[0] + "到 Lv.20"
+		e.fight = &fight{room: &battleRoom{members: []*entity{e}}}
+		w.observeResidentPracticeBattle(e, area, nil)
+		e.fight = nil
+	})
+	status := w.ResidentStatus(1)
+	spots := status.MeasuredSpots
+	if spots["no_window:pet_practice"] != 3 || spots["no_window:other"] != 1 || spots["battles_no_window"] != 4 {
+		t.Fatalf("expected one pet_practice counter for every name, got %v", spots)
+	}
+	allowed := map[residentActivity]bool{}
+	for _, a := range []residentActivity{activityAssistTraining, activityAssistCapture, activityAssistOther,
+		activityScript, activityNativeRoute, activityDelivery, activityForage, activityPetPractice, activityExplore,
+		activityTraining, activityTrainingTravel, activityResupply, activitySocial, activityQuest, activityEconomy, activityOther} {
+		allowed[a] = true
+	}
+	for key := range spots {
+		for _, prefix := range []string{"no_window:", "left_for:"} {
+			if rest, ok := strings.CutPrefix(key, prefix); ok && !allowed[residentActivity(rest)] {
+				t.Errorf("key %q is not an activity category", key)
+			}
 		}
 	}
+	// The aggregate block, as published in the status JSON.
+	raw, err := json.Marshal(map[string]any{"measured_spots": status.MeasuredSpots})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range append(names, "村外带练", "培养") {
+		if strings.Contains(string(raw), name) {
+			t.Errorf("measured_spots leaks display text %q", name)
+		}
+	}
+}
+
+func TestResidentActivityOfUsesStateNotLabels(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, trial, _ := spotTrial(t, w)
+		trial.start, trial.assigned = time.Time{}, false
+		r := e.aiActor.resident
+		e.aiActor.goal = "前往练级点 (1,2)"
+		if got := residentActivityOf(e); got != activityOther {
+			t.Fatalf("an untagged label should be other, got %q", got)
+		}
+		r.intent.Goal = "forage"
+		if got := residentActivityOf(e); got != activityForage {
+			t.Fatalf("the planner intent should map to forage, got %q", got)
+		}
+		r.intent.Goal = "某个新名字"
+		if got := residentActivityOf(e); got != activityOther {
+			t.Fatalf("an unknown intent should be other, got %q", got)
+		}
+		r.nativeRouteID = "route"
+		if got := residentActivityOf(e); got != activityNativeRoute {
+			t.Fatalf("a native route should win, got %q", got)
+		}
+	})
 }

@@ -16,6 +16,7 @@ const (
 
 type aiResident struct {
 	bbsTally                     *residentBBSTally // evidence toward a forum post (#525)
+	activity                     residentActivity  // this step's activity category, diagnostics only
 	nextBBSPost                  time.Time
 	bbsCandidates                map[residentBBSCandidateKey]residentBBSCandidate // spots chosen from forum posts
 	stall                        residentStall
@@ -269,6 +270,7 @@ func (w *World) startAIResident(p *aiActorProfile) {
 
 func (w *World) stepAIResident(e *entity) {
 	p, r := e.aiActor, e.aiActor.resident
+	r.activity = ""
 	if w.stepResidentSharedAssist(e) || e.assistTask != nil {
 		return
 	}
@@ -293,7 +295,7 @@ func (w *World) stepAIResident(e *entity) {
 		defer func() {
 			if p.goal != "train" {
 				if !r.training.start.IsZero() {
-					w.bumpSpotDiag("left_for:" + residentGoalKind(p.goal))
+					w.bumpSpotDiag("left_for:" + string(residentActivityOf(e)))
 				}
 				w.pauseResidentTraining(e)
 			}
@@ -683,6 +685,7 @@ func (w *World) stepAIResident(e *entity) {
 		}
 		if waypoint, moving := residentExpeditionWaypoint(e); moving {
 			p.goal = "explore"
+			markResidentActivity(e, activityExplore)
 			w.walkAIResident(e, waypoint)
 			return
 		}
@@ -723,6 +726,7 @@ func (w *World) stepAIResident(e *entity) {
 		return
 	}
 	p.goal = "explore"
+	markResidentActivity(e, activityExplore)
 	w.walkAIResident(e, goal)
 }
 

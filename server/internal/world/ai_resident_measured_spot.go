@@ -110,45 +110,75 @@ func spotDiagCaller() string {
 	return name[strings.LastIndex(name, ".")+1:]
 }
 
-// residentBattleActivity names, coarsely, what a resident was doing when it
-// fought outside a training window.
-func residentBattleActivity(e *entity) string {
+// residentActivity is a stable, finite activity category for aggregate
+// diagnostics. Goal labels are display text that may carry pet, player or
+// place names, so counters never derive keys from them (#525).
+type residentActivity string
+
+const (
+	activityAssistTraining residentActivity = "assist_training"
+	activityAssistCapture  residentActivity = "assist_capture"
+	activityAssistOther    residentActivity = "assist_other"
+	activityScript         residentActivity = "script"
+	activityNativeRoute    residentActivity = "native_route"
+	activityDelivery       residentActivity = "delivery"
+	activityForage         residentActivity = "forage"
+	activityPetPractice    residentActivity = "pet_practice"
+	activityExplore        residentActivity = "explore"
+	activityTraining       residentActivity = "training"
+	activityTrainingTravel residentActivity = "training_travel"
+	activityResupply       residentActivity = "resupply"
+	activitySocial         residentActivity = "social"
+	activityQuest          residentActivity = "quest"
+	activityEconomy        residentActivity = "economy"
+	activityOther          residentActivity = "other"
+)
+
+// residentIntentActivity maps the planner's intent identifiers (a closed
+// vocabulary, see residentIntentName) to activity categories.
+var residentIntentActivity = map[string]residentActivity{
+	"train": activityTraining, "explore": activityExplore, "rest": activityResupply,
+	"supply": activityResupply, "team": activitySocial, "help": activitySocial,
+	"quest": activityQuest, "craft": activityEconomy, "market": activityEconomy,
+	"build": activityEconomy, "freight": activityDelivery, "forage": activityForage,
+	"pet": activityPetPractice, "script": activityScript,
+}
+
+// markResidentActivity tags what the resident is doing this step. Step
+// functions call it next to the goal label they set; stepAIResident clears
+// it at the start of every step.
+func markResidentActivity(e *entity, activity residentActivity) {
+	if e.aiActor != nil && e.aiActor.resident != nil {
+		e.aiActor.resident.activity = activity
+	}
+}
+
+// residentActivityOf names, from resident state only, what the resident is
+// doing. The result is always one of the constants above.
+func residentActivityOf(e *entity) residentActivity {
 	r := e.aiActor.resident
 	switch task := e.assistTask; {
 	case task != nil && task.training != nil:
-		return "assist_training"
+		return activityAssistTraining
 	case task != nil && task.capture != nil:
-		return "assist_capture"
+		return activityAssistCapture
 	case task != nil:
-		return "assist_other"
+		return activityAssistOther
 	case r.script != nil:
-		return "script"
+		return activityScript
 	case r.nativeRouteID != "":
-		return "native_route"
+		return activityNativeRoute
+	case r.activity != "":
+		return r.activity
+	case e.aiActor.goal == "train":
+		return activityTraining
+	case residentHasFreight(e):
+		return activityDelivery
 	case r.training.assigned:
-		return "assigned_not_started"
+		return activityTrainingTravel
 	}
-	goal := e.aiActor.goal
-	if i := strings.IndexAny(goal, " ·(（0123456789"); i > 0 {
-		goal = goal[:i]
+	if activity, ok := residentIntentActivity[r.intent.Goal]; ok {
+		return activity
 	}
-	if goal == "" {
-		return "other"
-	}
-	return "goal:" + goal
-}
-
-// residentGoalKind shortens a goal label to an aggregate category: the
-// text before any coordinates, separator or count.
-func residentGoalKind(goal string) string {
-	if i := strings.IndexAny(goal, " ·(（0123456789"); i > 0 {
-		goal = goal[:i]
-	}
-	if r := []rune(goal); len(r) > 12 {
-		goal = string(r[:12])
-	}
-	if goal == "" {
-		return "none"
-	}
-	return goal
+	return activityOther
 }
