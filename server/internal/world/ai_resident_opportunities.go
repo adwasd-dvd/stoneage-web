@@ -16,8 +16,10 @@ const residentScriptStartRadius = 12
 // Automatic trials need self-contained instructions. Keep scripts with
 // unresolved client menu positions available for explicit playtesting.
 func residentScriptTrialReady(p *activities.Script) bool {
-	if p.Unavailable != "" || p.Category == activities.SegmentCategory {
+	if p.Unavailable != "" || p.Category == activities.SegmentCategory || p.Category == activities.StitchedCategory {
 		// A segment runs inside its composite, or when assigned or planned.
+		// A stitched script is a choice for the human panel: residents
+		// pick its parts on their own.
 		return false
 	}
 	for _, instruction := range p.Code {

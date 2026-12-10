@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 const modules = process.env.STONEAGE_ASSIST_MODULES;
-const { FieldAssist, parseRoute, quickBattleAction } = await import(pathToFileURL(join(modules, "assist.js")));
+const { FieldAssist, parseRoute, quickBattleAction, scriptContractView } = await import(pathToFileURL(join(modules, "assist.js")));
 const { smartChoose } = await import(pathToFileURL(join(modules, "aismart.js")));
 
 test("quick battle uses the resolved target and HP, including a guard and a heal", () => {
@@ -383,4 +383,28 @@ test("field recovery hold preserves the selected encounter mode", () => {
   assist.reportEncounterRecovery({});
   assert.equal(assist.encounterRecovery, null);
   assert.equal(assist.run.mode, "train");
+});
+
+test("the script contract view lists needs, highlights what is missing and shows the stitched chain", () => {
+  assert.equal(scriptContractView({ id: "quest:x", title: "原生任务" }), null);
+  const view = scriptContractView({
+    id: "stitch-danna-qinuyi-pet55", contract: "契约待确认",
+    needs: ["起点：达那", "人物等级 ≥ 30"], consumes: ["约 4 分钟"], produces: ["到达：奇努伊"],
+    missing: ["人物等级 20，需要 30"],
+    chain: [
+      { id: "a", title: "达那到福村", route: "达那 → 福村", state: "ready", detail: "条件已满足" },
+      { id: "b", title: "55级（福村--奇努伊）", route: "福村 → 奇努伊", state: "supplied", detail: "由前面的片段提供：起点由上一段到达" },
+      { id: "c", title: "高级区", route: "奇努伊 → 洞窟", state: "missing", detail: "还缺：人物等级 20，需要 30" },
+    ],
+  });
+  assert.equal(view.status, "pending");
+  assert.match(view.statusText, /待确认/);
+  assert.deepEqual(view.sections.map((s) => s.label), ["需要", "消耗", "产出"]);
+  assert.deepEqual(view.missing, ["人物等级 20，需要 30"]);
+  assert.deepEqual(view.chain.map((s) => [s.index, s.label]), [[1, "已满足"], [2, "由前段提供"], [3, "还缺条件"]]);
+  assert.equal(view.ready, 2);
+  const confirmed = scriptContractView({ contract: "契约已确认", needs: [], produces: ["到达：火城"] });
+  assert.equal(confirmed.status, "confirmed");
+  assert.deepEqual(confirmed.sections.map((s) => s.label), ["产出"]);
+  assert.deepEqual(confirmed.chain, []);
 });
