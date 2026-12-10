@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"sa/server/internal/data"
@@ -24,9 +25,22 @@ const (
 	residentDownBlockReason   = "近两小时在此倒下多次，暂停前往，先换地方或补强"
 )
 
+// A careful retry of a stale danger report is a probe: in the #570 replay
+// one sent a resident that had idled in its village all hour in the control
+// arm to Jiru Island, where it went down 11 times. A character down while
+// the probe runs closes the retried area at once.
+const residentDangerRetryProbe = 30 * time.Minute
+
 type residentDownGuard struct {
 	downs   map[int][]time.Time // encounter area -> recent character downs
 	blocked map[int]time.Time   // encounter area -> blocked until
+	// retryArea is the area of a running danger retry, until retryUntil.
+	retryArea  int
+	retryUntil time.Time
+}
+
+func (g *residentDownGuard) startRetry(area int, now time.Time) {
+	g.retryArea, g.retryUntil = area, now.Add(residentDangerRetryProbe)
 }
 
 // noteResidentCharacterDown records a character down at an area, and at the
@@ -48,6 +62,13 @@ func (w *World) noteResidentCharacterDown(e *entity, area *data.EncountArea) {
 	if g.downs == nil {
 		g.downs, g.blocked = make(map[int][]time.Time), make(map[int]time.Time)
 	}
+	need := residentDownBlockCount
+	if probe := g.retryArea != 0 && now.Before(g.retryUntil); probe {
+		if !slices.Contains(areas, g.retryArea) {
+			areas = append(areas, g.retryArea)
+		}
+		need, g.retryArea, g.retryUntil = 1, 0, time.Time{}
+	}
 	for _, index := range areas {
 		kept := g.downs[index][:0]
 		for _, at := range g.downs[index] {
@@ -57,7 +78,7 @@ func (w *World) noteResidentCharacterDown(e *entity, area *data.EncountArea) {
 		}
 		kept = append(kept, now)
 		g.downs[index] = kept
-		if len(kept) < residentDownBlockCount || now.Before(g.blocked[index]) {
+		if len(kept) < need || now.Before(g.blocked[index]) {
 			continue
 		}
 		g.blocked[index] = now.Add(residentDownBlockCooldown)
@@ -70,6 +91,11 @@ func (w *World) noteResidentCharacterDown(e *entity, area *data.EncountArea) {
 		name := fmt.Sprintf("%s遇敌区 %d", w.floorName(e.floor), index)
 		if a := w.residentEncounterArea(index); a != nil {
 			name = fmt.Sprintf("%s遇敌区 %d", w.floorName(a.Floor), index)
+		}
+		if need == 1 {
+			w.recordAIProfile(e.aiActor, "连续倒下", fmt.Sprintf("%s · 谨慎重试时倒下，%d 小时内不再前往，改选低一档、补强宠物装备或组队",
+				name, int(residentDownBlockCooldown.Hours())))
+			continue
 		}
 		w.recordAIProfile(e.aiActor, "连续倒下", fmt.Sprintf("%s · %d 小时内倒下 %d 次，%d 小时内不再前往，改选低一档、补强宠物装备或组队",
 			name, int(residentDownBlockWindow.Hours()), len(kept), int(residentDownBlockCooldown.Hours())))

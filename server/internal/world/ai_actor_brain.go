@@ -16,7 +16,19 @@ const (
 	aiPlanInterval = 90 * time.Second
 	aiTalkInterval = 3 * time.Second
 	aiModelWindow  = 10 * time.Minute
+	// aiModelDecisionReserve keeps this many of the shared calls in each
+	// window for the training decision point (#523): in the #570 replay
+	// stall reviews and planning took every call, and the one close decision
+	// that needed the model fell back to the rules. The total is unchanged.
+	aiModelDecisionReserve = 1
 )
+
+// planningBudgetFull reports that the shared calls in the window are used up
+// for a caller that leaves reserve of them free.
+func (b *AIActorBrain) planningBudgetFull(now time.Time, reserve int) (time.Time, bool) {
+	at := b.planningCalls[reserve]
+	return at, !at.IsZero() && now.Before(at.Add(aiModelWindow))
+}
 
 //go:embed resident_training_guide.txt
 var residentTrainingGuide string
@@ -212,7 +224,7 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 		<-brain.decisions
 		return false
 	}
-	if oldest := brain.planningCalls[0]; !oldest.IsZero() && now.Before(oldest.Add(aiModelWindow)) {
+	if oldest, full := brain.planningBudgetFull(now, aiModelDecisionReserve); full {
 		p.nextPlan = oldest.Add(aiModelWindow)
 		<-brain.decisions
 		return false

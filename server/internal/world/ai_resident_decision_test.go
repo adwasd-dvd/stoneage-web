@@ -1200,3 +1200,98 @@ func TestResidentDecisionDoesNotWalkThroughABlockedArea(t *testing.T) {
 		}
 	})
 }
+
+// A careful retry is a probe: one character down while it runs closes the
+// retried area at once (#570 replay: a retry led to 11 downs on Jiru).
+func TestResidentDecisionRetryEndsAtTheFirstDown(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := decisionResident(t, w, "")
+		r := e.aiActor.resident
+		area := w.residentEncounterArea(312)
+		other := w.residentEncounterArea(470)
+		if area == nil || other == nil {
+			t.Skip("no Jiru fields")
+		}
+		// Outside a retry, one down does not close an area.
+		w.noteResidentCharacterDown(e, other)
+		if w.residentDownBlocked(e, other.Index) {
+			t.Fatal("a single ordinary down must not close the area")
+		}
+		r.downGuard.startRetry(area.Index, *now)
+		*now = now.Add(10 * time.Minute)
+		w.noteResidentCharacterDown(e, other) // went down on the way there
+		if !w.residentDownBlocked(e, area.Index) || !w.residentDownBlocked(e, other.Index) {
+			t.Fatalf("a down during the retry should close the retried area and where it happened: %+v", r.downGuard)
+		}
+		if w.aiActors.decisions.DownBlocks != 2 || r.downGuard.retryArea != 0 {
+			t.Fatalf("both blocks counted and the probe ended: %d %+v", w.aiActors.decisions.DownBlocks, r.downGuard)
+		}
+		if w.RecordAIHistory && !slices.ContainsFunc(e.aiActor.history, func(m aiActorMilestone) bool {
+			return m.Kind == "连续倒下" && strings.Contains(m.Text, "谨慎重试时倒下")
+		}) {
+			t.Fatal("the probe block should be recorded")
+		}
+		// After the probe window, a down counts normally again.
+		*now = now.Add(residentDownBlockCooldown)
+		r.downGuard.startRetry(area.Index, *now)
+		*now = now.Add(residentDangerRetryProbe)
+		w.noteResidentCharacterDown(e, area)
+		if w.residentDownBlocked(e, area.Index) {
+			t.Fatal("a down after the probe window is an ordinary down")
+		}
+	})
+}
+
+// A quest that paused without finishing is not offered by the decision point
+// again for a while (#570 replay: a native quest that could not continue was
+// chosen again and again).
+func TestResidentDecisionSkipsAQuestThatJustPaused(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := decisionResident(t, w, "")
+		r := e.aiActor.resident
+		quest := &activities.Script{ID: "paused-quest", Title: "暂停的任务", Category: "任务", Code: [][]string{{"activity", "hero-water-stone"}}}
+		w.startResidentScript(e, quest)
+		w.finishResidentScript(e, "原生任务无法在当前地点或条件下接续", false)
+		unavailable := func(id string) bool { return now.Before(r.decision.unavailable[id]) }
+		if !unavailable("activity:quest") || unavailable("activity:script") {
+			t.Fatalf("the paused quest should be held back: %+v", r.decision.unavailable)
+		}
+		// A finished quest holds nothing back.
+		r.decision.unavailable = nil
+		w.startResidentScript(e, quest)
+		w.finishResidentScript(e, "完成", true)
+		if unavailable("activity:quest") {
+			t.Fatal("a finished quest must not be held back")
+		}
+	})
+}
+
+// One shared model call in each window stays free for the decision point:
+// stall reviews and planning may use the others.
+func TestResidentDecisionHasAReservedModelCall(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		_, now, _ := decisionResident(t, w, "")
+		b := w.aiActors.brain
+		b.planningCalls = [6]time.Time{}
+		for i := 1; i < len(b.planningCalls); i++ { // five calls this window
+			b.planningCalls[i] = *now
+		}
+		if _, full := b.planningBudgetFull(*now, aiModelDecisionReserve); !full {
+			t.Fatal("other callers must leave the reserved call free")
+		}
+		if _, full := b.planningBudgetFull(*now, 0); full {
+			t.Fatal("the decision point should still have its call")
+		}
+		b.planningCalls[0] = *now
+		if _, full := b.planningBudgetFull(*now, 0); !full {
+			t.Fatal("six calls use up the window for everyone")
+		}
+		*now = now.Add(aiModelWindow)
+		if _, full := b.planningBudgetFull(*now, aiModelDecisionReserve); full {
+			t.Fatal("the window should reopen")
+		}
+	})
+}
