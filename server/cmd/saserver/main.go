@@ -310,6 +310,11 @@ func main() {
 				if os.Getenv("STONEAGE_AI_DECISION_POINT") != "off" {
 					w.EnableResidentDecisionPoint()
 				}
+				// Its careful retry of an old danger report stays off until pet
+				// downs count in the retry probe (#570 replays).
+				if os.Getenv("STONEAGE_AI_DANGER_RETRY") == "1" {
+					w.EnableResidentDangerRetry()
+				}
 				if path := os.Getenv("STONEAGE_AI_RESIDENT_SCRIPT_CATALOG"); path != "" {
 					if entrances, err := w.LoadResidentScriptTravel(path); err != nil {
 						log.Warn("旧脚本的路线入口加载失败", "err", err)

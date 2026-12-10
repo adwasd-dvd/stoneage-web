@@ -53,9 +53,9 @@ type residentRetryProbe struct {
 	// retry; it is no sign of another target while unchanged.
 	staleFloor int
 	stale      aiWaypoint
-	// set off once the route or walk to the target began; arrived once the
-	// resident stood in the target area.
-	setOff, arrived bool
+	// set off once the route or walk to the target began, by native route
+	// when viaRoute; arrived once the resident stood in the target area.
+	setOff, viaRoute, arrived bool
 }
 
 type residentDownGuard struct {
@@ -120,7 +120,7 @@ func (w *World) residentRetryProbeBreak(e *entity) string {
 		if route.Destination.Encounter != probe.area {
 			return "route to another target"
 		}
-		probe.setOff = true
+		probe.setOff, probe.viaRoute = true, true
 		return ""
 	}
 	bd := w.game.Battle
@@ -131,34 +131,79 @@ func (w *World) residentRetryProbeBreak(e *entity) string {
 	inArea := here != nil && here.Index == probe.area
 	if inArea {
 		probe.setOff, probe.arrived = true, true
+	} else if probe.arrived {
+		// Leaving the area ends the trip before any leftover target or
+		// anchor in it could keep the token.
+		return "left the target area"
 	}
-	if t.replacementFloor != 0 && (t.replacementFloor != probe.staleFloor || t.replacement != probe.stale) {
-		if target := bd.AreaAt(t.replacementFloor, t.replacement.x, t.replacement.y); target == nil || target.Index != probe.area {
+	// A new walk target or training anchor elsewhere ends it, in the area too.
+	changed := t.replacementFloor != 0 && (t.replacementFloor != probe.staleFloor || t.replacement != probe.stale)
+	toTarget := false
+	if changed {
+		target := bd.AreaAt(t.replacementFloor, t.replacement.x, t.replacement.y)
+		if target == nil || target.Index != probe.area {
 			return "another target"
 		}
+		toTarget = true
+	}
+	if t.assigned && t.floor == probe.floor {
+		target := bd.AreaAt(t.floor, t.anchor.x, t.anchor.y)
+		if target == nil || target.Index != probe.area {
+			return "another target" // training reassigned elsewhere on the map
+		}
+		toTarget = true
+	}
+	if inArea || toTarget {
 		probe.setOff = true
 		return ""
 	}
-	if inArea {
-		return ""
-	}
-	if t.assigned && t.floor == probe.floor {
-		if target := bd.AreaAt(t.floor, t.anchor.x, t.anchor.y); target != nil && target.Index == probe.area {
-			probe.setOff = true
-			return ""
-		}
-	}
 	switch {
-	case probe.arrived:
-		return "left the target area"
-	case probe.setOff && e.floor == probe.floor:
-		return "" // the last leg after the route, on the target's map
+	case probe.viaRoute && e.floor == probe.floor:
+		// The last leg after the native route, before a spot is chosen:
+		// alive, but no down is a probe down until it heads for the area.
+		return ""
 	case probe.setOff:
-		return "left the retry trip"
+		return "left the retry trip" // the route ended elsewhere, or the walk target was dropped
 	case !w.now().Before(probe.started.Add(residentRetryProbeStart)):
 		return "trip did not start"
 	}
 	return ""
+}
+
+// residentRetryDownIsProbe reports that a down while the token is alive is
+// physically on the retry trip: on a native route to the target, walking to
+// a target or anchor inside the target area, or inside the area itself.
+// Before departure, or on the last leg before a spot is chosen, the token
+// stays alive but no down is a probe down. Codex on 91d9cad26.
+func (w *World) residentRetryDownIsProbe(e *entity, area *data.EncountArea) bool {
+	r := e.aiActor.resident
+	probe, t, bd := r.downGuard.probe, &r.training, w.game.Battle
+	if probe == nil || bd == nil {
+		return false
+	}
+	if route := residentNativeRouteByID(r.nativeRouteID); route != nil {
+		return route.Destination.Encounter == probe.area
+	}
+	if area != nil && area.Index == probe.area {
+		return true
+	}
+	if here := bd.AreaAt(e.floor, e.x, e.y); here != nil && here.Index == probe.area {
+		return true
+	}
+	if e.floor != probe.floor {
+		return false
+	}
+	if t.replacementFloor == probe.floor && (t.replacementFloor != probe.staleFloor || t.replacement != probe.stale) {
+		if target := bd.AreaAt(t.replacementFloor, t.replacement.x, t.replacement.y); target != nil && target.Index == probe.area {
+			return true
+		}
+	}
+	if t.assigned && t.floor == probe.floor {
+		if target := bd.AreaAt(t.floor, t.anchor.x, t.anchor.y); target != nil && target.Index == probe.area {
+			return true
+		}
+	}
+	return false
 }
 
 // checkResidentRetryProbe clears the token once the retry trip is over and
@@ -190,16 +235,17 @@ func (w *World) noteResidentCharacterDown(e *entity, area *data.EncountArea) {
 	if g.downs == nil {
 		g.downs, g.blocked = make(map[int][]time.Time), make(map[int]time.Time)
 	}
-	// Only the retried area closes after one down on the retry trip; the
-	// probe ends at the first down either way.
+	// Only the retried area closes after one down on the retry trip, and
+	// that ends the probe. A down that is not on the trip (before it sets
+	// off) counts normally and leaves the token alive.
 	probeArea := 0
-	if w.checkResidentRetryProbe(e) {
+	if w.checkResidentRetryProbe(e) && w.residentRetryDownIsProbe(e, area) {
 		probeArea = g.probe.area
 		if !slices.Contains(areas, probeArea) {
 			areas = append(areas, probeArea)
 		}
+		g.probe = nil
 	}
-	g.probe = nil
 	for _, index := range areas {
 		need := residentDownBlockCount
 		if index == probeArea {

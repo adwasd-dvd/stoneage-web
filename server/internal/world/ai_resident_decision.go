@@ -169,7 +169,7 @@ func (w *World) residentDecisionOptions(e *entity, d residentTrainingDiagnosis) 
 		w.applyResidentDecisionLearning(&opt)
 		opts = append(opts, opt)
 	}
-	if retry, ok := w.residentStaleDangerRetry(e); ok && free {
+	if retry, ok := w.residentStaleDangerRetry(e); ok && free && w.aiActors.dangerRetry {
 		label := fmt.Sprintf("满状态谨慎重试「%s」（旧危险战报已过 %d 小时）", retry.name, int(retry.age.Hours()))
 		opt := residentDecisionOption{ID: residentOptionRetrySpot, Kind: residentOptionRetrySpot, Label: label, Fixes: residentGapRoute,
 			GainPerHour: 60 * retry.rate * residentDecisionRetryShare, XPPerHour: int(retry.xph * residentDecisionRetryShare),
@@ -610,6 +610,16 @@ func (s ResidentDecisionStats) clone() ResidentDecisionStats {
 func (w *World) EnableResidentDecisionPoint() {
 	if w.aiActors != nil {
 		w.aiActors.decisionPoint = true
+	}
+}
+
+// EnableResidentDangerRetry offers the careful retry of an old danger
+// report. Off by default: in the #570 replays it sent a waiting resident to
+// Jiru Island, where its pets kept going down (the probe counts only
+// character downs).
+func (w *World) EnableResidentDangerRetry() {
+	if w.aiActors != nil {
+		w.aiActors.dangerRetry = true
 	}
 }
 

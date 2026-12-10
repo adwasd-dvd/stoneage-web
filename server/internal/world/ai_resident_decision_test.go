@@ -35,6 +35,7 @@ func decisionResident(t *testing.T, w *World, reply string) (*entity, *time.Time
 		w.UseAIActorBrain(NewAIDialogue(residentDecisionModel{reply, requests}, 300, "", "").NewActorBrain())
 	}
 	w.EnableResidentDecisionPoint()
+	w.EnableResidentDangerRetry() // off in production; its tests keep running
 	e.char.Level = 60
 	return e, now, requests
 }
@@ -985,6 +986,11 @@ func TestResidentDecisionRetriesAStaleDangerReportOnlyWhenReady(t *testing.T) {
 		if i < 0 {
 			t.Fatal("the retry should be an option")
 		}
+		w.aiActors.dangerRetry = false
+		if slices.ContainsFunc(w.residentDecisionOptions(e, d), func(o residentDecisionOption) bool { return o.Kind == residentOptionRetrySpot }) {
+			t.Fatal("the retry is not offered while its flag is off (the default)")
+		}
+		w.aiActors.dangerRetry = true
 		opt := w.residentDecisionOptions(e, d)[i]
 		if !residentCombatOption(opt) || opt.Risk != "medium" {
 			t.Fatalf("the retry is a medium-risk combat option: %+v", opt)
@@ -1744,5 +1750,169 @@ func TestResidentDecisionRetryProbeSurvivesTheTrip(t *testing.T) {
 		if !w.residentDownBlocked(e, west.Index) {
 			t.Fatal("a first down while training in the retried area should block it")
 		}
+	})
+}
+
+// Codex on 91d9cad26: a live token is not enough; a probe down must be
+// physically on the trip. Before departure, or on the target's map with
+// training reassigned elsewhere or before a spot is chosen, a down counts
+// only under the normal rule.
+func TestResidentDecisionRetryProbeCountsOnlyDownsOnTheTrip(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := decisionResident(t, w, "")
+		r := e.aiActor.resident
+		east, west := w.residentEncounterArea(312), w.residentEncounterArea(470)
+		if east == nil || west == nil || east.Floor != 300 {
+			t.Skip("no Jiru fields")
+		}
+		start := func() {
+			r.downGuard, r.nativeRouteID = residentDownGuard{}, ""
+			r.training.replacementFloor, r.training.assigned = 0, false
+			w.placeOnFloor(e, 300, 424, 147, e.dir) // in the west field, outside the target
+			r.downGuard.startRetry(r, east.Index, 300, *now)
+			r.decision.active = &residentDecisionActive{kind: residentOptionRetrySpot, id: residentOptionRetrySpot, at: *now}
+			*now = now.Add(time.Minute)
+		}
+		normal := func(name string, alive bool) {
+			t.Helper()
+			w.noteResidentCharacterDown(e, west)
+			if w.residentDownBlocked(e, east.Index) || w.residentDownBlocked(e, west.Index) || len(r.downGuard.downs[west.Index]) != 1 {
+				t.Fatalf("%s: the down should count once, normally, where it happened: %+v", name, r.downGuard)
+			}
+			if got := w.checkResidentRetryProbe(e); got != alive {
+				t.Fatalf("%s: token alive %v, want %v (%s)", name, got, alive, w.residentRetryProbeBreak(e))
+			}
+		}
+
+		// Before departure: no route or spot chosen yet.
+		start()
+		normal("before departure", true)
+
+		// On the target's map after setting off, with training reassigned
+		// to an anchor in another field.
+		start()
+		r.training.replacement, r.training.replacementFloor = aiWaypoint{x: 527, y: 148}, 300
+		if !w.checkResidentRetryProbe(e) { // set off toward the east field
+			t.Fatal("the walk to the east field should be on the trip")
+		}
+		r.training.replacementFloor = 0
+		r.training.assigned, r.training.floor, r.training.anchor = true, 300, aiWaypoint{x: 424, y: 147}
+		normal("reassigned anchor", false)
+
+		// The last leg after a route, before a spot is chosen.
+		if route := residentNativeRouteByID("giiru-danna-training"); route != nil && route.Destination.Floor == 300 {
+			start()
+			r.downGuard.startRetry(r, route.Destination.Encounter, 300, *now)
+			r.decision.active = &residentDecisionActive{kind: residentOptionRetrySpot, at: *now}
+			r.nativeRouteID = route.ID
+			if !w.checkResidentRetryProbe(e) {
+				t.Fatal("the route should be on the trip")
+			}
+			r.nativeRouteID = ""
+			if dest := w.residentEncounterArea(route.Destination.Encounter); dest != nil && dest.Index != west.Index {
+				w.noteResidentCharacterDown(e, west)
+				if w.residentDownBlocked(e, dest.Index) || !w.checkResidentRetryProbe(e) {
+					t.Fatal("a down on the last leg before a spot is chosen is no probe down, and the token stays")
+				}
+			}
+		}
+
+		// Heading for a spot in the target field: a down on the way is.
+		start()
+		r.training.replacement, r.training.replacementFloor = aiWaypoint{x: 527, y: 148}, 300
+		w.noteResidentCharacterDown(e, west)
+		if !w.residentDownBlocked(e, east.Index) || w.residentDownBlocked(e, west.Index) || r.downGuard.probe != nil {
+			t.Fatalf("a down walking to the target field should block it and end the probe: %+v", r.downGuard)
+		}
+	})
+}
+
+// Codex's three checks on 91d9cad26: an ordinary down never blocks the old
+// target. Each counts once, normally, in the area where it happened.
+func TestResidentDecisionRetryProbeNeverBlocksTheOldTargetOffTheTrip(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := decisionResident(t, w, "")
+		r := e.aiActor.resident
+		east, west := w.residentEncounterArea(312), w.residentEncounterArea(470)
+		if east == nil || west == nil || east.Floor != 300 {
+			t.Skip("no Jiru fields")
+		}
+		ordinary := func(name string, down *data.EncountArea, target int) {
+			t.Helper()
+			w.noteResidentCharacterDown(e, down)
+			if w.residentDownBlocked(e, target) || (down != nil && w.residentDownBlocked(e, down.Index)) {
+				t.Fatalf("%s: an ordinary down must not block: %+v", name, r.downGuard)
+			}
+			if down != nil && len(r.downGuard.downs[down.Index]) != 1 {
+				t.Fatalf("%s: the down should count once where it happened: %+v", name, r.downGuard)
+			}
+		}
+
+		// 1. Cross-map: waiting for the route, an ordinary down off the map.
+		if route := residentNativeRouteByID("giiru-danna-training"); route != nil && e.floor != route.Destination.Floor {
+			r.downGuard, r.nativeRouteID = residentDownGuard{}, ""
+			r.downGuard.startRetry(r, route.Destination.Encounter, route.Destination.Floor, *now)
+			r.decision.active = &residentDecisionActive{kind: residentOptionRetrySpot, at: *now}
+			*now = now.Add(time.Minute)
+			local := w.game.Battle.AreaAt(e.floor, e.x, e.y)
+			ordinary("before the route starts", local, route.Destination.Encounter)
+			if !w.checkResidentRetryProbe(e) {
+				t.Fatal("the token stays alive while the route is still to be chosen")
+			}
+		}
+
+		// The real local retry toward the west field, as in the replay.
+		setupRetry := func() {
+			r.downGuard, r.nativeRouteID = residentDownGuard{}, ""
+			r.training.replacementFloor, r.training.assigned = 0, false
+			w.placeOnFloor(e, 300, 527, 148, e.dir)
+			monster := w.residentAreaMonsterLevel(e, west)
+			if monster <= 0 {
+				t.Skip("no monsters in the west field")
+			}
+			e.char.Level, e.char.HP, e.char.Charm = monster+3, -1, 100
+			pet := w.petAt(e, e.pets.Battle)
+			pet.Level, pet.VariableAI = e.char.Level, 10000
+			pet.HP = w.petMaxHP(pet)
+			loadout := w.residentTrainingLoadout(e)
+			r.training.known = map[int]residentTrainingSample{west.Index: {UnsafeLoadout: &loadout,
+				UnsafeUntil: now.Add(-3 * time.Hour), UnsafeLevel: e.char.Level, UnsafeParty: 1}}
+			retry, ok := w.residentDangerRetryAt(e, west)
+			if !ok || !retry.local {
+				t.Skip("the west field is not a local retry here")
+			}
+			if !w.runResidentDangerRetry(e, retry, *now) {
+				t.Fatal("the retry should run")
+			}
+			r.decision.active = &residentDecisionActive{kind: residentOptionRetrySpot, at: *now}
+			*now = now.Add(time.Minute)
+			if !w.checkResidentRetryProbe(e) {
+				t.Fatalf("the walk should be on the trip: %s", w.residentRetryProbeBreak(e))
+			}
+		}
+
+		// 2. Arrived and training, with the anchor still in the target
+		// field, the resident steps out and goes down in the next field.
+		setupRetry()
+		anchor := r.training.replacement
+		w.placeOnFloor(e, 300, anchor.x, anchor.y, e.dir)
+		w.grindAIResident(e, anchor)
+		if !w.checkResidentRetryProbe(e) {
+			t.Fatalf("training in the target field is on the trip: %s", w.residentRetryProbeBreak(e))
+		}
+		r.training.assigned, r.training.floor, r.training.anchor = true, 300, anchor
+		w.placeOnFloor(e, 300, 527, 148, e.dir) // the east field
+		ordinary("left the area with its anchor kept", east, west.Index)
+
+		// 3. A same-map walk whose target is dropped, no new one chosen; the
+		// resident stays on the map and goes down in the next field.
+		setupRetry()
+		r.training.replacementFloor, r.training.assigned = 0, false
+		if got := w.residentRetryProbeBreak(e); got != "left the retry trip" {
+			t.Fatalf("a dropped walk target should end the token, got %q", got)
+		}
+		ordinary("target dropped on the same map", east, west.Index)
 	})
 }

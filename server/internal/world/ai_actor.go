@@ -89,6 +89,7 @@ type aiActorRoster struct {
 	waitCap                                               residentWaitCapPolicy
 	waitEscalations                                       ResidentWaitEscalations
 	decisionPoint                                         bool
+	dangerRetry                                           bool
 	decisions                                             ResidentDecisionStats
 	fusion                                                ResidentFusionMetrics // #584, aggregate only
 	warpTiles                                             map[[2]int][]aiWaypoint
