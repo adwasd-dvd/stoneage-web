@@ -356,3 +356,81 @@ func TestAreaSpellSeesSharedMountDownWithinTheSameAction(t *testing.T) {
 		t.Fatalf("the fall should be reported once: %+v", events[n:])
 	}
 }
+
+// downReports counts how often the events show the slot going down, by a hit
+// aimed at it or by the notice for what it lost as the mount.
+func downReports(events []Event, slot int) (n int) {
+	for _, e := range events {
+		if e.Dead && e.HP == 0 && (e.Target == slot || e.Actor == slot && e.Kind == Poison) {
+			n++
+		}
+	}
+	return n
+}
+
+// Within one turn the pet can be struck down, revived, and brought down
+// again by its share as the mount. Each fall is its own report: the notice
+// for the second one is not hidden by the first.
+func TestSharedMountSecondFallInOneTurnIsReportedAgain(t *testing.T) {
+	b, owner, pet, enemy := sharedMount(23)
+	var events []Event
+	b.syncSharedMounts(&events)
+
+	// First action: a direct hit downs the pet and says so itself.
+	pet.HP = 0
+	events = append(events, Event{Actor: enemy.Slot, Kind: Attack, Target: pet.Slot, Damage: 100, Dead: true, Guardian: -1})
+	b.syncSharedMounts(&events)
+	if n := downReports(events, pet.Slot); n != 1 {
+		t.Fatalf("one action, one fall, one report: got %d in %+v", n, events)
+	}
+
+	// Second action: it is revived as a fighter, which stands it up in both roles.
+	pet.HP = 50
+	events = append(events, Event{Actor: owner.Slot, Kind: Revive, Target: pet.Slot, Damage: 50, HP: 50, Guardian: -1})
+	b.syncSharedMounts(&events)
+	if owner.rideHP() != 50 || !owner.riding() || downReports(events, pet.Slot) != 1 {
+		t.Fatalf("revived in both roles, nothing new reported: ride=%d %+v", owner.rideHP(), events)
+	}
+
+	// Third action: a blow on the owner takes the rest as the mount's share.
+	// No event of this action is aimed at the pet, so the notice must come.
+	dmg := 400
+	if _, fall := owner.rideSplit(&dmg); !fall {
+		t.Fatal("the share should down the mount and unseat the owner")
+	}
+	events = append(events, Event{Actor: enemy.Slot, Kind: Attack, Target: owner.Slot, Damage: dmg, HP: owner.HP, Fall: true, Guardian: -1})
+	b.syncSharedMounts(&events)
+	if n := downReports(events, pet.Slot); n != 2 {
+		t.Fatalf("the second fall of the turn must be reported too: got %d in %+v", n, events)
+	}
+	last := events[len(events)-1]
+	if last.Actor != pet.Slot || last.Kind != Poison || !last.Dead || last.HP != 0 || pet.Alive() {
+		t.Fatalf("the notice should show the pet down: %+v", last)
+	}
+	// Still once per fall: syncing again adds nothing.
+	n := len(events)
+	b.syncSharedMounts(&events)
+	if len(events) != n {
+		t.Fatalf("no repeat of the same fall: %+v", events[n:])
+	}
+}
+
+// The dedupe looks at where the action left the pet, not at whether it fell
+// at some point: down, revived and down again by the mount's share inside
+// one action still ends with a report of the last fall.
+func TestSharedMountFallAfterReviveInsideOneActionIsReported(t *testing.T) {
+	b, owner, pet, enemy := sharedMount(25)
+	var events []Event
+	b.syncSharedMounts(&events)
+	pet.HP = 0
+	events = append(events, Event{Actor: enemy.Slot, Kind: Attack, Target: pet.Slot, Damage: 100, Dead: true, Guardian: -1})
+	owner.Ride.Sync()
+	pet.HP = 50
+	events = append(events, Event{Actor: owner.Slot, Kind: Revive, Target: pet.Slot, Damage: 50, HP: 50, Guardian: -1})
+	dmg := 400
+	owner.rideSplit(&dmg)
+	b.syncSharedMounts(&events)
+	if n := downReports(events, pet.Slot); n != 2 || pet.Alive() {
+		t.Fatalf("both falls should be shown: got %d in %+v", n, events)
+	}
+}

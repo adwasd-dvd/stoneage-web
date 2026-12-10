@@ -418,7 +418,10 @@ type Battle struct {
 	Turn int
 	// jointSeq numbers the multi-fighter combos of this battle (Event.Joint).
 	jointSeq int
-	Rnd      *rand.Rand
+	// sharedSeen is how many of this turn's events syncSharedMounts has
+	// already looked at: the ones after it belong to the current action.
+	sharedSeen int
+	Rnd        *rand.Rand
 	// GuardScale 是敌人选"防御"的权重倍率（rules.enemyGuardRate；0 当作 1 = 原版），NoEnemyGuard 为真时敌人完全不防御
 	GuardScale   float64
 	NoEnemyGuard bool
@@ -700,6 +703,7 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 	})
 
 	var ev []Event
+	b.sharedSeen = 0
 	b.withdrawPetsOfFlownPlayers(&ev)
 	b.syncSharedMounts(&ev)
 	b.settleActionRewards(nil, nil)

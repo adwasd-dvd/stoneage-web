@@ -1,8 +1,6 @@
 package battle
 
 import (
-	"slices"
-
 	"sa/server/internal/data"
 )
 
@@ -106,6 +104,11 @@ func (f *Fighter) rideHP() int {
 // as the mount changed the HP of the fighter they see, including when that
 // brought it down.
 func (b *Battle) syncSharedMounts(ev *[]Event) {
+	// Only the events of the action that just ended can already have shown
+	// this fall. An earlier action of the same turn may have shown an earlier
+	// one, before the pet was revived, and that must not hide this one.
+	action := (*ev)[min(b.sharedSeen, len(*ev)):]
+	defer func() { b.sharedSeen = len(*ev) }()
 	for slot, owner := range b.F {
 		if owner == nil || owner.Ride == nil || owner.Ride.Fighter == nil || slot%SideOffset >= 5 {
 			continue
@@ -118,12 +121,23 @@ func (b *Battle) syncSharedMounts(ev *[]Event) {
 		if lost <= 0 || b.F[slot+5] != pet || pet.Escaped {
 			continue
 		}
-		if pet.HP <= 0 && slices.ContainsFunc(*ev, func(e Event) bool { return e.Target == pet.Slot && e.Dead }) {
-			continue // a hit later in the same action already showed it down
+		if pet.HP <= 0 && shownDown(action, pet.Slot) {
+			continue // a hit in this same action already showed it down
 		}
 		*ev = append(*ev, Event{Actor: pet.Slot, Kind: Poison, Target: -1, Damage: lost, HP: pet.HP,
 			Dead: pet.HP <= 0, Status: pet.Status(), Guardian: -1})
 	}
+}
+
+// shownDown reports whether the last of these events aimed at the slot left
+// it down. A fall followed by a revive inside the same action does not count.
+func shownDown(action []Event, slot int) bool {
+	for i := len(action) - 1; i >= 0; i-- {
+		if action[i].Target == slot {
+			return action[i].Dead
+		}
+	}
+	return false
 }
 
 // heal 是 battle_magic.c Magic_RideGetHP（_MAGIC_REHPAI）：骑着时回复量按人与骑宠各缺多少的比例分给两边（都不超过上限），
