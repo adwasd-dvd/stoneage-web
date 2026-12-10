@@ -50,6 +50,7 @@ type aiActorProfile struct {
 type aiActorRoster struct {
 	stallModelDecisions, stallProposals                   uint64
 	stallModelMetered, stallModelInput, stallModelOutput  uint64
+	modelUsage                                            aiModelUsage
 	profiles                                              []*aiActorProfile
 	nextTick                                              time.Time
 	nextBattleTick                                        time.Time

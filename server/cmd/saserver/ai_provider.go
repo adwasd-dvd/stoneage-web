@@ -156,6 +156,12 @@ func reportProviderTokenUsage(ctx context.Context, raw json.RawMessage) {
 		Completion    *uint64 `json:"completion_tokens"`
 		CacheCreation uint64  `json:"cache_creation_input_tokens"`
 		CacheRead     uint64  `json:"cache_read_input_tokens"`
+		InputDetails  struct {
+			Cached uint64 `json:"cached_tokens"`
+		} `json:"input_tokens_details"`
+		PromptDetails struct {
+			Cached uint64 `json:"cached_tokens"`
+		} `json:"prompt_tokens_details"`
 	}
 	if json.Unmarshal(raw, &usage) != nil {
 		return
@@ -164,8 +170,10 @@ func reportProviderTokenUsage(ctx context.Context, raw json.RawMessage) {
 	case usage.Input != nil && usage.Output != nil:
 		// Claude reports cached input separately. OpenAI includes it in input_tokens.
 		world.ReportDialogueTokenUsage(ctx, *usage.Input+usage.CacheCreation+usage.CacheRead, *usage.Output)
+		world.ReportDialogueCachedTokens(ctx, usage.CacheRead+usage.InputDetails.Cached)
 	case usage.Prompt != nil && usage.Completion != nil:
 		world.ReportDialogueTokenUsage(ctx, *usage.Prompt, *usage.Completion)
+		world.ReportDialogueCachedTokens(ctx, usage.PromptDetails.Cached)
 	}
 }
 

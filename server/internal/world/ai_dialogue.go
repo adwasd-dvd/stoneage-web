@@ -73,9 +73,10 @@ type DialogueModel interface {
 }
 
 // DialogueTokenUsage contains only token counts returned by the provider.
+// Cached is the part of Input the provider served from its prompt cache.
 type DialogueTokenUsage struct {
-	Input, Output uint64
-	Reported      bool
+	Input, Output, Cached uint64
+	Reported              bool
 }
 
 type dialogueTokenUsageKey struct{}
@@ -90,6 +91,13 @@ func WithDialogueTokenUsage(ctx context.Context) (context.Context, *DialogueToke
 func ReportDialogueTokenUsage(ctx context.Context, input, output uint64) {
 	if usage, ok := ctx.Value(dialogueTokenUsageKey{}).(*DialogueTokenUsage); ok {
 		*usage = DialogueTokenUsage{Input: input, Output: output, Reported: true}
+	}
+}
+
+// ReportDialogueCachedTokens records the cached part of the reported input.
+func ReportDialogueCachedTokens(ctx context.Context, cached uint64) {
+	if usage, ok := ctx.Value(dialogueTokenUsageKey{}).(*DialogueTokenUsage); ok {
+		usage.Cached = min(cached, usage.Input)
 	}
 }
 
@@ -248,6 +256,10 @@ func (w *World) startAIDialogue(p, target *entity, question string, modal bool) 
 	}
 	parent := w.aiContext
 	ctx, cancel := context.WithTimeout(parent, 25*time.Second)
+	ctx, usage := WithDialogueTokenUsage(ctx)
+	if w.aiActors != nil {
+		w.aiActors.modelUsage.call(w.now(), aiModelKindDialogue)
+	}
 	request := &aiDialogueRequest{cancel: cancel}
 	p.aiPending = request
 	if modal {
@@ -309,6 +321,9 @@ func (w *World) startAIDialogue(p, target *entity, question string, modal bool) 
 			return
 		}
 		w.post(func() {
+			if w.aiActors != nil {
+				w.aiActors.modelUsage.tokens(w.now(), aiModelKindDialogue, usage)
+			}
 			if w.players[playerID] != p || p.aiPending != request {
 				return
 			}

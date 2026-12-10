@@ -1148,12 +1148,12 @@ func (w *World) askResidentDecisionModel(e *entity, pending *residentDecisionPen
 	default:
 		return "busy"
 	}
-	if _, full := brain.planningBudgetFull(now, 0); full || !p.takeModelCall(now) {
+	if _, full := brain.modelBudgetFull(now, aiModelPoolStall); full || !p.takeModelCall(now) {
 		<-brain.decisions
 		return "budget"
 	}
-	copy(brain.planningCalls[:], brain.planningCalls[1:])
-	brain.planningCalls[len(brain.planningCalls)-1] = now
+	brain.spendModelBudget(now, aiModelPoolStall)
+	w.aiActors.modelUsage.call(now, aiModelKindDecision)
 	w.residentDecisionStats().ModelCalls++
 	p.planning = true
 	input := w.actorObservation(e)
@@ -1173,6 +1173,7 @@ func (w *World) askResidentDecisionModel(e *entity, pending *residentDecisionPen
 		}
 		w.post(func() {
 			stats := w.residentDecisionStats()
+			w.aiActors.modelUsage.tokens(w.now(), aiModelKindDecision, usage)
 			if usage.Reported {
 				stats.ModelMetered++
 				stats.InputTokens += usage.Input

@@ -158,7 +158,9 @@ func TestAIProviderHTTPContracts(t *testing.T) {
 			}
 			ctx, usage := world.WithDialogueTokenUsage(t.Context())
 			out, err := provider.Reply(ctx, "role", "player")
-			if *usage != (world.DialogueTokenUsage{Input: tc.input, Output: tc.output, Reported: true}) {
+			got := *usage
+			got.Cached = 0 // covered by TestProviderTokenUsageRecordsCachedInput
+			if got != (world.DialogueTokenUsage{Input: tc.input, Output: tc.output, Reported: true}) {
 				t.Fatalf("%s usage = %+v", tc.name, usage)
 			}
 			if err != nil || out != "你好，旅行者。" {
@@ -227,5 +229,23 @@ func TestAIEvalReportsInvalidProposals(t *testing.T) {
 	}
 	if !slices.Equal(got, []bool{true, true, false, true, true, true, true, true}) {
 		t.Fatalf("wrong evaluation results: %v", got)
+	}
+}
+
+// #608: cached input tokens are recorded separately for cost estimates.
+func TestProviderTokenUsageRecordsCachedInput(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw string
+		want      world.DialogueTokenUsage
+	}{
+		{"responses", `{"input_tokens":100,"output_tokens":9,"input_tokens_details":{"cached_tokens":64}}`, world.DialogueTokenUsage{Input: 100, Output: 9, Cached: 64, Reported: true}},
+		{"chat", `{"prompt_tokens":50,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":32}}`, world.DialogueTokenUsage{Input: 50, Output: 5, Cached: 32, Reported: true}},
+		{"claude", `{"input_tokens":10,"output_tokens":3,"cache_creation_input_tokens":20,"cache_read_input_tokens":70}`, world.DialogueTokenUsage{Input: 100, Output: 3, Cached: 70, Reported: true}},
+	} {
+		ctx, usage := world.WithDialogueTokenUsage(t.Context())
+		reportProviderTokenUsage(ctx, json.RawMessage(tc.raw))
+		if *usage != tc.want {
+			t.Fatalf("%s usage = %+v, want %+v", tc.name, *usage, tc.want)
+		}
 	}
 }

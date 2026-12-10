@@ -67,6 +67,37 @@ function metricCard(label, value, detail, progress) {
   return card;
 }
 
+// Today's resident model calls and tokens per kind (#608), summed over lines.
+function modelUsageCard(lines) {
+  const names = { planning: "规划", stall: "卡住求助", decision: "练级决策", exchange: "兑换", behavior: "淘汰应对", chat: "聊天", dialogue: "NPC 对话" };
+  const today = {};
+  let day = "", cost = 0, month = 0, spike = false;
+  for (const line of lines) {
+    const usage = line.model_usage;
+    if (!usage) continue;
+    day = usage.day || day;
+    cost += usage.cost_today_usd || 0;
+    month += usage.projected_month_usd || 0;
+    spike = spike || !!usage.usage_spike;
+    for (const [kind, v] of Object.entries(usage.today || {})) {
+      const t = today[kind] || (today[kind] = { calls: 0, input: 0, output: 0 });
+      t.calls += v.calls || 0;
+      t.input += v.input_tokens || 0;
+      t.output += v.output_tokens || 0;
+    }
+  }
+  if (!day) return null;
+  const kinds = Object.keys(today);
+  const calls = kinds.reduce((n, k) => n + today[k].calls, 0);
+  const input = kinds.reduce((n, k) => n + today[k].input, 0);
+  const output = kinds.reduce((n, k) => n + today[k].output, 0);
+  const detail = kinds.map((k) => (names[k] || k) + " " + number(today[k].calls) + " 次 · 输入 " +
+    number(today[k].input) + " / 输出 " + number(today[k].output)).join("；");
+  return metricCard("模型用量（" + day + " UTC）", number(calls) + " 次",
+    "估算 $" + cost.toFixed(2) + "，按月 $" + month.toFixed(0) + (spike ? "（用量偏高）" : "") +
+    " · token 输入 " + number(input) + " / 输出 " + number(output) + (detail ? "。" + detail : ""));
+}
+
 function renderLiveMetrics() {
   const live = data.game?.live;
   const lines = live?.lines || [];
@@ -115,8 +146,10 @@ function renderLiveMetrics() {
     metricCard("居民战斗", number(fighting) + " 人正在打",
       hasRates ? "最近每秒结算 " + displayRate("rounds_per_second") + " 个回合" : "等待回合统计")
   );
+  const usage = modelUsageCard(lines);
   detail.replaceChildren(
     ...(host ? [host] : []),
+    ...(usage ? [usage] : []),
     ...(hasRates ? [
       metricCard("居民走步", displayRate("moves_per_second") + " 步/秒", "所有居民合计，每走一格计一步。"),
       metricCard("居民战斗回合", displayRate("rounds_per_second") + " 回合/秒", "纯居民队伍合计，一场战斗通常有多个回合。"),
