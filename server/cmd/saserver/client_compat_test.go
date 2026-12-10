@@ -64,7 +64,7 @@ func testClientTransportAndDayPhase(t *testing.T, dir string) {
 		version = revision[1]
 	}
 	for path, want := range map[string][]string{
-		"/dist/main.js":       {`app.net?.send({ t: "BattleDone", seq: end?.seq ?? 0 });`, "dayClock: () => {", "Math.ceil((next - hour) * SA_DAY / 1024)", "field.js?v=" + version, "fieldpanel.js?v=" + version},
+		"/dist/main.js":       {`app.net?.send({ t: "BattleDone", seq: end?.seq ?? 0 });`, "app.net.send({ t: \"CharEnter\", id });\n    app.net.send({ t: \"BattleDoneSupport\" });", "dayClock: () => {", "Math.ceil((next - hour) * SA_DAY / 1024)", "field.js?v=" + version, "fieldpanel.js?v=" + version},
 		"/dist/fieldpanel.js": {"h.party(!inParty)", `"白昼", "日落", "夜晚", "日出"`, "RX + 81, 5, RX + 131, 37", "leftPanelWidth = 204"},
 		"/dist/field.js":      {"actor.transport = !!obj.transport", "field-upstream.js?v=" + version},
 		"/dist/battle.js": {"else this.openPetMenu(now, this.myPet())", "this.menuAt = 0; this.petMenuAt = 0", "aismart.js?v=" + version,

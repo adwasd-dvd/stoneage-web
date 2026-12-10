@@ -227,5 +227,11 @@ func patchBattleDone(main []byte) []byte {
 	if patched == nil {
 		return main
 	}
+	// Announce support before the first settlement of this connection.
+	if hello := replaceClientScript(patched, `    app.net.send({ t: "CharEnter", id });`,
+		`    app.net.send({ t: "CharEnter", id });
+    app.net.send({ t: "BattleDoneSupport" });`); hello != nil {
+		return hello
+	}
 	return patched
 }

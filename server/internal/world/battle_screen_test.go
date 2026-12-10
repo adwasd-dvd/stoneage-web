@@ -253,3 +253,64 @@ func TestPostBattleCleanupLandsBeforeTheNextFight(t *testing.T) {
 		}
 	})
 }
+
+// A patched client announces support after CharEnter, so even the first fight
+// of a new connection is held until its own receipt. Invalid receipts never
+// enable the long limit.
+func TestFirstFightOfANewConnectionWaitsForBattleDone(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "first fight", 10006, 25, 50)
+	w.Enter(c, &fakeClient{})
+	id := int(c.ID)
+	var now time.Time
+	w.Do(func() {
+		now = w.now()
+		w.now = func() time.Time { return now }
+	})
+	// An older patch's receipt has no seq; zero and stray numbers are invalid too.
+	for _, seq := range []int{0, -1, 7} {
+		w.BattleDone(id, seq)
+	}
+	w.Do(func() {
+		if w.players[id].battleDoneSeen {
+			t.Error("an invalid receipt enabled the long limit")
+		}
+	})
+	w.BattleDoneSupport(id)
+	var seq int
+	w.Do(func() {
+		e := w.players[id]
+		w.startStayEncounter(e)
+		now = now.Add(stayEncounterInterval)
+		w.tickHumanStayEncounters()
+		if e.fight == nil {
+			t.Error("first fight did not start")
+			return
+		}
+		e.fight.room.lastEvents = 2
+		w.endBattle(e.fight.room, 0)
+		seq = e.battleScreenSeq
+		if got := e.battleScreenUntil.Sub(now); got != battleScreenSafety {
+			t.Errorf("first fight on a new connection got %v, want %v", got, battleScreenSafety)
+		}
+		now = now.Add(battleScreenWait(2) + stayEncounterInterval) // a slow first movie
+		w.tickHumanStayEncounters()
+		if e.fight != nil {
+			t.Error("the slow first battle screen was cut by the short deadline")
+		}
+	})
+	w.BattleDone(id, seq+1)
+	w.Do(func() {
+		if !w.battleScreenOpen(w.players[id]) {
+			t.Error("a wrong seq released the first fight")
+		}
+	})
+	w.BattleDone(id, seq)
+	w.Do(func() {
+		e := w.players[id]
+		w.tickHumanStayEncounters()
+		if e.fight == nil {
+			t.Error("the matching receipt did not release the next fight")
+		}
+	})
+}

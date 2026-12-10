@@ -488,6 +488,11 @@ type BattleDone struct {
 
 func (*BattleDone) MsgType() string { return "BattleDone" }
 
+type BattleDoneSupport struct {
+}
+
+func (*BattleDoneSupport) MsgType() string { return "BattleDoneSupport" }
+
 type JoinBattle struct {
 }
 
@@ -1412,6 +1417,8 @@ func DecodeClient(data []byte) (Message, error) {
 		m = &StopStayEncounter{}
 	case "BattleDone":
 		m = &BattleDone{}
+	case "BattleDoneSupport":
+		m = &BattleDoneSupport{}
 	case "JoinBattle":
 		m = &JoinBattle{}
 	case "Duel":

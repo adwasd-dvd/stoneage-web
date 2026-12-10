@@ -8,9 +8,9 @@ import "time"
 // returns the player to NONE. Walking, EN and CHAR_BattleStayLoop all wait for
 // NONE. BattleDone is that EO message, tied to the BattleEnd it answers.
 //
-// GMSV has no timeout. A client that has already sent BattleDone this session
-// supports it, so only a long safety cap applies. A client that has never sent
-// it gets a deadline sized from the last round.
+// GMSV has no timeout. A client that announced BattleDoneSupport after
+// CharEnter, or answered a fight with the matching seq, gets only a long safety
+// cap. Any other client gets a deadline sized from the last round.
 const (
 	battleScreenPerEvent = 4 * time.Second // the client's own per-action fallback
 	battleScreenSlack    = 5 * time.Second // 600 ms idle before finish, the fade and the network
@@ -52,11 +52,25 @@ func (w *World) BattleDone(charID, seq int) {
 	})
 }
 
+// battleDone accepts only the receipt for the awaited fight. A receipt
+// without a sequence (an older patch), zero, or any other number changes
+// nothing, so it cannot enable the long limit either.
 func (w *World) battleDone(e *entity, seq int) {
-	e.battleDoneSeen = true
-	if seq == e.battleScreenSeq {
-		e.closeBattleScreen()
+	if seq <= 0 || seq != e.battleScreenSeq || e.battleScreenUntil.IsZero() {
+		return
 	}
+	e.battleDoneSeen = true
+	e.closeBattleScreen()
+}
+
+// BattleDoneSupport is sent by the patched client right after CharEnter, so
+// the first settlement on a new connection already uses the long limit.
+func (w *World) BattleDoneSupport(charID int) {
+	w.Do(func() {
+		if e := w.players[charID]; e != nil {
+			e.battleDoneSeen = true
+		}
+	})
 }
 
 func (e *entity) closeBattleScreen() {

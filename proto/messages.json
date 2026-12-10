@@ -71,6 +71,7 @@
     "BattleHelp": [["on", "bool"]],
     "StopStayEncounter": [],
     "BattleDone": [["seq", "int"]],
+    "BattleDoneSupport": [],
     "JoinBattle": [],
     "Duel": [],
     "Register": [["account", "string"], ["password", "string"], ["secret", "string"]],
