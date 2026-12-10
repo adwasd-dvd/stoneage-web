@@ -158,12 +158,8 @@ func (w *World) compileScript2Route(p *activities.Script, byID map[string]*activ
 func (w *World) describeScript2Entry(e *entity, d residentTrainingDestination, entry *proto.AssistScript) {
 	p := d.program
 	entry.Category = p.Category
-	entry.Contract = "契约" + p.Contract.Status
-	missing := w.contractShortfalls(e, p.Requirements())
-	for _, s := range missing {
-		entry.Missing = append(entry.Missing, s.Detail)
-	}
-	if len(missing) > 0 && entry.Reason == "" {
+	w.describeScriptContract(e, p, entry)
+	if missing := w.contractShortfalls(e, p.Requirements()); len(missing) > 0 && entry.Reason == "" {
 		entry.Reason = "缺少条件：" + describeShortfalls(missing)
 	}
 	if p.Composite() {
