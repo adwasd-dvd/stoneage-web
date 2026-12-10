@@ -45,7 +45,8 @@ func TestSecondServerRejectsLockedSave(t *testing.T) {
 	output, err := cmd.CombinedOutput()
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 ||
-		!bytes.Contains(output, []byte("无法独占游戏存档")) {
+		!bytes.Contains(output, []byte("无法独占游戏存档")) ||
+		!bytes.Contains(output, []byte(errSaveInUse.Error())) {
 		t.Fatalf("competing startup did not exit on the lock: %v\n%s", err, output)
 	}
 	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {

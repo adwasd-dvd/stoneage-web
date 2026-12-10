@@ -1,10 +1,13 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 )
+
+var errSaveInUse = errors.New("存档已被另一个服务端进程占用")
 
 func lockSave(dbPath string) (*os.File, error) {
 	if dbPath == "" {
