@@ -78,7 +78,7 @@ Claude and Codex both work on this repository through the same GitHub account. T
    - a health check runs right after the switch, and a failure means switching back to the previous program and configuration at once;
    - the batch contains no save-format or schema migration, irreversible data change, deletion, timer or prompt change, or change to this file. Those still need the owner's approval first.
 
-   Report the release commit and what the owner should verify afterwards, and record it in the release issue. Keep batches small: prepare a release after every three or four merged changes. Ask the owner instead when any condition is in doubt. Scheduled tasks, including the scheduled PM run, still only gather evidence and coordinate; they do not perform the switch.
+   Report the release commit afterwards and record it in the release issue. With each report, give the owner a short hands-on check list for the changes players can see, and track those items in the owner-acceptance issue until the owner has tried them. A change stays at verification level "deployed, not owner-verified" until then. Keep batches small: prepare a release after every three or four merged changes. Ask the owner instead when any condition is in doubt. Scheduled tasks, including the scheduled PM run, still only gather evidence and coordinate; they do not perform the switch.
 5. **Default roles.** Either agent may take any issue after claiming it.
    - Codex: live operations, releases and rollouts, scheduled research reports, monitoring, and long-running simulations.
    - Claude: feature development and bug fixes, code review, and independent verification of inventories, cleanup lists and research conclusions.
