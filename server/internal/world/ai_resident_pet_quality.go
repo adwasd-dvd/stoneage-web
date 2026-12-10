@@ -181,6 +181,36 @@ func (w *World) residentPetSwapFor(e *entity, area *data.EncountArea) (int, bool
 	return best, best >= 0
 }
 
+// residentPetSwapHold keeps a pet_swap choice against the normal pet choice
+// (improveResidentBattlePet), which ranks pets without the target area and
+// would otherwise swap straight back. It holds while the swapped pet is still
+// out, healthy and loyal, and the resident's training target has not moved to
+// another area; the first failed check ends it for good.
+type residentPetSwapHold struct {
+	pet   *Pet
+	area  int
+	until time.Time
+}
+
+const residentPetSwapHoldFor = 2 * time.Hour
+
+func (w *World) residentPetSwapHolds(e *entity) bool {
+	r := e.aiActor.resident
+	h := r.petSwap
+	if h == nil {
+		return false
+	}
+	pet := w.petAt(e, e.pets.Battle)
+	t := &r.training
+	if pet != h.pet || !w.now().Before(h.until) || !w.residentBattlePetAvailable(e, e.pets.Battle) ||
+		pet.HP*2 < w.petMaxHP(pet) || w.petLoyalty(e, pet) < residentSafeBattleLoyalty ||
+		(t.assigned || !t.start.IsZero()) && t.area != h.area {
+		r.petSwap = nil
+		return false
+	}
+	return true
+}
+
 // Pet exchange (#608) and fusion (#584) also fix a pet quality gap. They are
 // not offered at the decision point yet; residentPetQualityHooks is where
 // they will add their options.

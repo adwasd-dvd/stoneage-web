@@ -94,6 +94,9 @@ func (w *World) improveResidentBattlePet(e *entity) {
 		w.equipResidentRoutePet(e, route) {
 		return
 	}
+	if w.residentPetSwapHolds(e) {
+		return // a recent pet_swap for this target area stands (#610)
+	}
 	current := e.pets.Battle
 	onSeaRoute := e.floor == 31401 || r.trainingRoute == &residentDungeons[2] || w.now().Before(r.seaPetPrepUntil)
 	preserveSeaReadiness := onSeaRoute && !r.returning && w.residentSeaPetRouteReady(e, current)

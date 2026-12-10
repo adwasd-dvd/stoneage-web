@@ -241,6 +241,7 @@ func (w *World) residentDecisionOptions(e *entity, d residentTrainingDiagnosis) 
 				return false
 			}
 			e.pets.Battle = slot
+			e.aiActor.resident.petSwap = &residentPetSwapHold{pet: pet, area: area.Index, until: w.now().Add(residentPetSwapHoldFor)}
 			w.petsChanged(e)
 			w.recordAIProfile(e.aiActor, "战宠", residentPetQualityName+"，换上"+pet.displayName())
 			return true

@@ -173,6 +173,65 @@ func TestResidentDiagnosisNamesPetQuality(t *testing.T) {
 	})
 }
 
+// TestResidentPetSwapSticks: the normal pet choice ranks pets without the
+// target area. After a pet_swap it must not swap back on the next ticks while
+// the target area is unchanged, even when it ranks the old pet higher; once
+// the target moves elsewhere the normal choice resumes.
+func TestResidentPetSwapSticks(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := decisionResident(t, w, "")
+		equipBasicGear(t, w, e)
+		r := e.aiActor.resident
+		slot := e.pets.Battle
+		pet := w.petAt(e, slot)
+		if pet == nil {
+			t.Skip("the fixture resident has no battle pet")
+		}
+		set := func(p *Pet, raw int) {
+			p.Level, p.Vital, p.Str, p.Tgh, p.Dex = 120, raw, raw, raw, raw
+			p.HP, p.VariableAI = w.petMaxHP(p), 10000
+		}
+		set(pet, 100)
+		spare := -1
+		for i := range e.pets.Pets {
+			if e.pets.Pets[i] == nil && i != e.pets.Ride {
+				spare = i
+				break
+			}
+		}
+		if spare < 0 {
+			t.Skip("no free pet slot")
+		}
+		strong := *pet
+		strong.Items = nil
+		e.pets.Pets[spare] = &strong
+		e.pets.Standby &^= 1 << spare
+		set(&strong, 1_000_000)
+		d := w.diagnoseResidentTraining(e, residentVillageWait)
+		opts := w.residentDecisionOptions(e, d)
+		i := slices.IndexFunc(opts, func(o residentDecisionOption) bool { return o.Kind == residentOptionPetSwap })
+		if i < 0 || !opts[i].run(w, e, &r.waitCap, *now) || e.pets.Battle != spare || r.petSwap == nil {
+			t.Fatalf("expected the pet swap to run: %+v", opts)
+		}
+		// The normal choice now ranks the old pet clearly higher.
+		set(pet, 5_000_000)
+		for range 3 {
+			*now = now.Add(time.Minute)
+			w.improveResidentBattlePet(e)
+			if e.pets.Battle != spare {
+				t.Fatalf("the normal pet choice swapped back while the target was the same: battle %d", e.pets.Battle)
+			}
+		}
+		// A new target elsewhere ends the hold.
+		r.training.assigned, r.training.area = true, r.petSwap.area+1
+		w.improveResidentBattlePet(e)
+		if e.pets.Battle != slot || r.petSwap != nil {
+			t.Fatalf("with a new target the normal choice should resume: battle %d", e.pets.Battle)
+		}
+	})
+}
+
 func TestResidentPetDuelFollowsTheDamageFormula(t *testing.T) {
 	strong := residentCombatStats{atk: 200, def: 150, quick: 80, hp: 900}
 	weak := residentCombatStats{atk: 20, def: 15, quick: 10, hp: 90}
