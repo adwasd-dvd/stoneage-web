@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"sa/server/internal/battle"
+	"sa/server/internal/data"
 )
 
 // TestResidentPetDownsCloseTheSpot reproduces the #601 run 4 loop (#610): a
@@ -244,4 +245,83 @@ func TestResidentPetDuelFollowsTheDamageFormula(t *testing.T) {
 	if hit := residentExpectedHit(100, 50); hit != 2*(100-35) {
 		t.Fatalf("a clear hit is 2×(attack − 70%% defense), got %v", hit)
 	}
+}
+
+// TestResidentPetSwapEndsWhenTheMoveTargetChanges (Codex on #617): the move
+// entry writes the new target before the resident sets off. A move to
+// another area ends a pet_swap hold at once, before departure; a move within
+// the same area keeps it.
+func TestResidentPetSwapEndsWhenTheMoveTargetChanges(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		e, now, _ := decisionResident(t, w, "")
+		r := e.aiActor.resident
+		w.placeOnFloor(e, 300, 356, 178, e.dir)
+		here := game.Battle.AreaAt(e.floor, e.x, e.y)
+		slot := e.pets.Battle
+		pet := w.petAt(e, slot)
+		if here == nil || pet == nil {
+			t.Skip("fixture requires the Danna encounter and a battle pet")
+		}
+		var other *data.EncountArea
+		var otherAnchor aiWaypoint
+		for _, area := range w.aiActors.training[e.floor] {
+			if area.Index == here.Index {
+				continue
+			}
+			if anchor, ok := w.residentAreaAnchor(e, &area, residentDecisionLocalRange); ok {
+				a := area
+				other, otherAnchor = &a, anchor
+				break
+			}
+		}
+		hereAnchor, ok := w.residentAreaAnchor(e, here, residentDecisionLocalRange)
+		if other == nil || !ok {
+			t.Skip("no second reachable area near Danna")
+		}
+		set := func(p *Pet, raw int) {
+			p.Level, p.Vital, p.Str, p.Tgh, p.Dex = 120, raw, raw, raw, raw
+			p.HP, p.VariableAI = w.petMaxHP(p), 10000
+		}
+		spare := -1
+		for i := range e.pets.Pets {
+			if e.pets.Pets[i] == nil && i != e.pets.Ride {
+				spare = i
+				break
+			}
+		}
+		if spare < 0 {
+			t.Skip("no free pet slot")
+		}
+		swapped := *pet
+		swapped.Items = nil
+		e.pets.Pets[spare] = &swapped
+		e.pets.Standby &^= 1 << spare
+		set(&swapped, 1_000_000)
+		set(pet, 5_000_000) // the normal choice ranks the old pet higher
+		hold := func() {
+			e.pets.Battle = spare
+			r.petSwap = &residentPetSwapHold{pet: &swapped, area: here.Index, until: now.Add(residentPetSwapHoldFor)}
+			r.training.assigned, r.training.start, r.training.replacementFloor = false, time.Time{}, 0
+			r.returning = false
+		}
+		move := func(area *data.EncountArea, anchor aiWaypoint) {
+			spot := residentLowerSpot{name: "test", floor: e.floor, area: area.Index, anchor: anchor}
+			if !w.runResidentTrainingCandidate(e, &r.waitCap, spot, *now) {
+				t.Fatal("the move entry should accept a reachable local spot")
+			}
+		}
+		hold()
+		move(here, hereAnchor)
+		w.improveResidentBattlePet(e)
+		if e.pets.Battle != spare || r.petSwap == nil {
+			t.Fatalf("a move within the target area keeps the hold: battle %d", e.pets.Battle)
+		}
+		hold()
+		move(other, otherAnchor)
+		w.improveResidentBattlePet(e)
+		if e.pets.Battle != slot || r.petSwap != nil {
+			t.Fatalf("a move to another area should end the hold before departure: battle %d", e.pets.Battle)
+		}
+	})
 }

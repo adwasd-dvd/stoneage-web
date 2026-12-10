@@ -204,11 +204,31 @@ func (w *World) residentPetSwapHolds(e *entity) bool {
 	t := &r.training
 	if pet != h.pet || !w.now().Before(h.until) || !w.residentBattlePetAvailable(e, e.pets.Battle) ||
 		pet.HP*2 < w.petMaxHP(pet) || w.petLoyalty(e, pet) < residentSafeBattleLoyalty ||
-		(t.assigned || !t.start.IsZero()) && t.area != h.area {
+		(t.assigned || !t.start.IsZero()) && t.area != h.area || w.residentHeadsElsewhere(e, h.area) {
 		r.petSwap = nil
 		return false
 	}
 	return true
+}
+
+// residentHeadsElsewhere reports a move already under way to another area:
+// a replacement anchor, a training transport stop or a native route. The
+// move entries write these before the resident sets off (Codex on #617).
+func (w *World) residentHeadsElsewhere(e *entity, area int) bool {
+	r := e.aiActor.resident
+	t := &r.training
+	other := func(a *data.EncountArea) bool { return a != nil && a.Index != area }
+	if t.replacementFloor != 0 && w.game.Battle != nil &&
+		other(w.game.Battle.AreaAt(t.replacementFloor, t.replacement.x, t.replacement.y)) {
+		return true
+	}
+	if t.gateLayover && t.gateTransport.floor != 0 && other(w.trainingTransportArea(t.gateTransport)) {
+		return true
+	}
+	if route := residentNativeRouteByID(r.nativeRouteID); route != nil && route.Destination.Encounter != area {
+		return true
+	}
+	return false
 }
 
 // Pet exchange (#608) and fusion (#584) also fix a pet quality gap. They are
