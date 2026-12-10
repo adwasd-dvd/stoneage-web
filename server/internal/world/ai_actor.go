@@ -84,6 +84,8 @@ type aiActorRoster struct {
 	sparring                                              []*aiActorProfile // temporary summon residents, outside profiles
 	summonSparring                                        bool
 	summons                                               ResidentSummonStats
+	humanHabits                                           map[string]*humanHabitBand // aggregate human play samples (#495)
+	habitSessions                                         map[*entity]*humanHabitSession
 	reincarnateAll                                        map[string]bool
 	eliminationHours                                      []int
 	waitCap                                               residentWaitCapPolicy
@@ -872,6 +874,7 @@ func (w *World) tickAIActors() {
 	}
 	w.tickResidentRecruitments(now)
 	w.tickSummonSparring(now)
+	w.observeHumanHabits()
 	sharedPace := w.sharedResidentPace()
 	battleInterval := w.residentBattleInterval(sharedPace)
 	battleTick := !now.Before(roster.nextBattleTick)
