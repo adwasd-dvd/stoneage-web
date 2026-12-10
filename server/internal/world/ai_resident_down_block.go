@@ -71,7 +71,12 @@ type residentRetryProbe struct {
 type residentDownGuard struct {
 	downs   map[int][]time.Time // encounter area -> recent character downs
 	blocked map[int]time.Time   // encounter area -> blocked until
-	probe   *residentRetryProbe // the running danger retry, if any
+	// petDowns are recent battle-pet downs per encounter area; petBlocked
+	// marks a block that pet downs closed (#610), which the diagnosis names
+	// as a pet quality gap rather than a character one.
+	petDowns   map[int][]time.Time
+	petBlocked map[int]bool
+	probe      *residentRetryProbe // the running danger retry, if any
 }
 
 func (g *residentDownGuard) startRetry(r *aiResident, area, floor int, now time.Time) {
@@ -310,6 +315,7 @@ func (w *World) noteResidentCharacterDown(e *entity, area *data.EncountArea) {
 		}
 		g.blocked[index] = now.Add(residentDownBlockCooldown)
 		g.downs[index] = nil
+		delete(g.petBlocked, index)
 		if w.aiActors != nil {
 			w.aiActors.decisions.DownBlocks++
 		}
@@ -327,6 +333,57 @@ func (w *World) noteResidentCharacterDown(e *entity, area *data.EncountArea) {
 		w.recordAIProfile(e.aiActor, "连续倒下", fmt.Sprintf("%s · %d 小时内倒下 %d 次，%d 小时内不再前往，改选低一档、补强宠物装备或组队",
 			name, int(residentDownBlockWindow.Hours()), len(kept), int(residentDownBlockCooldown.Hours())))
 	}
+}
+
+// noteResidentPetDown records a battle-pet down in a wild fight at an area
+// (#610). In the #601 run 4 replay one resident's pet went down 17 times in
+// one session at the Namida undersea before the spot was marked: the older
+// pet-loss memory only counts solo wins and clears with any stat upgrade.
+// residentPetDownBlockCount downs within residentPetDownBlockWindow close the
+// area like character downs do, and the resident leaves it.
+func (w *World) noteResidentPetDown(e *entity, area *data.EncountArea) {
+	if e.aiActor == nil || e.aiActor.resident == nil || area == nil {
+		return
+	}
+	r := e.aiActor.resident
+	now := w.now()
+	g := &r.downGuard
+	if g.downs == nil {
+		g.downs, g.blocked = make(map[int][]time.Time), make(map[int]time.Time)
+	}
+	if g.petDowns == nil {
+		g.petDowns, g.petBlocked = make(map[int][]time.Time), make(map[int]bool)
+	}
+	index := area.Index
+	kept := g.petDowns[index][:0]
+	for _, at := range g.petDowns[index] {
+		if now.Sub(at) < residentPetDownBlockWindow {
+			kept = append(kept, at)
+		}
+	}
+	kept = append(kept, now)
+	g.petDowns[index] = kept
+	if len(kept) < residentPetDownBlockCount || now.Before(g.blocked[index]) {
+		return
+	}
+	g.blocked[index] = now.Add(residentDownBlockCooldown)
+	g.petBlocked[index] = true
+	g.petDowns[index] = nil
+	if w.aiActors != nil {
+		w.aiActors.decisions.PetDownBlocks++
+	}
+	r.training.assigned = false
+	r.training.replacementFloor = 0
+	r.nativeRouteID, r.trainingRoute = "", nil
+	r.returning = true
+	w.recordAIProfile(e.aiActor, "连续倒下", fmt.Sprintf("%s遇敌区 %d · 战宠 %d 分钟内倒下 %d 次，撤离，%d 小时内不再前往，先换战宠或改去低一档",
+		w.floorName(area.Floor), index, int(residentPetDownBlockWindow.Minutes()), len(kept), int(residentDownBlockCooldown.Hours())))
+}
+
+// residentPetDownBlocked reports that the area's current block came from
+// battle-pet downs.
+func (w *World) residentPetDownBlocked(e *entity, area int) bool {
+	return w.residentDownBlocked(e, area) && e.aiActor.resident.downGuard.petBlocked[area]
 }
 
 // residentDownBlocked reports that repeated downs closed an area for now.

@@ -85,6 +85,8 @@ const (
 	residentOptionParty     = "party"
 	residentOptionHubTravel = "hub_travel"
 	residentOptionActivity  = "activity"
+	// pet_swap puts an owned pet that holds the area out to fight (#610).
+	residentOptionPetSwap = "pet_swap"
 )
 
 // residentOptionPrior is how likely an option restores training, how long it
@@ -94,23 +96,26 @@ var residentOptionPrior = map[string]struct {
 	fixes   string
 	success float64
 	setup   int
+	// also is a second gap the option fixes when the first is absent.
+	also string
 }{
-	residentOptionClinic:     {residentGapSupplies, .9, 8},
-	residentOptionPetClinic:  {residentGapSupplies, .85, 8},
-	residentOptionPetLoyalty: {residentGapLoyalty, .6, 15},
-	residentOptionPetTrain:   {residentGapPet, .5, 30},
-	residentOptionPetCatch:   {residentGapPet, .4, 30},
-	residentOptionBag:        {residentGapBag, .9, 6},
-	residentOptionGear:       {residentGapGear, .6, 10},
-	residentOptionParty:      {residentGapChar, .5, 5},
-	residentOptionHubTravel:  {residentGapRoute, .7, 10},
+	residentOptionClinic:     {residentGapSupplies, .9, 8, ""},
+	residentOptionPetClinic:  {residentGapSupplies, .85, 8, ""},
+	residentOptionPetLoyalty: {residentGapLoyalty, .6, 15, ""},
+	residentOptionPetTrain:   {residentGapPet, .5, 30, ""},
+	residentOptionPetCatch:   {residentGapPet, .4, 30, residentGapPetQuality},
+	residentOptionPetSwap:    {residentGapPetQuality, .7, 3, ""},
+	residentOptionBag:        {residentGapBag, .9, 6, ""},
+	residentOptionGear:       {residentGapGear, .6, 10, ""},
+	residentOptionParty:      {residentGapChar, .5, 5, ""},
+	residentOptionHubTravel:  {residentGapRoute, .7, 10, ""},
 }
 
 // Options that aim to resume training learn from realized outcomes.
 var residentTrainingOptionKinds = map[string]bool{
 	residentOptionTrainSpot: true, residentOptionRetrySpot: true, residentOptionLowerSpot: true, residentOptionClinic: true, residentOptionPetClinic: true,
 	residentOptionPetLoyalty: true, residentOptionPetTrain: true, residentOptionPetCatch: true,
-	residentOptionBag: true, residentOptionGear: true, residentOptionParty: true, residentOptionHubTravel: true,
+	residentOptionBag: true, residentOptionGear: true, residentOptionPetSwap: true, residentOptionParty: true, residentOptionHubTravel: true,
 }
 
 type residentDecisionOption struct {
@@ -136,7 +141,10 @@ func (w *World) residentDecisionOptions(e *entity, d residentTrainingDiagnosis) 
 	fix := func(kind, label string, run func(w *World, e *entity, c *residentWaitCap, now time.Time) bool) {
 		prior := residentOptionPrior[kind]
 		if !d.hasGap(prior.fixes) {
-			return
+			if prior.also == "" || !d.hasGap(prior.also) {
+				return
+			}
+			prior.fixes = prior.also
 		}
 		unlock, ok := d.unlock[prior.fixes]
 		if !ok || unlock <= 0 {
@@ -222,6 +230,24 @@ func (w *World) residentDecisionOptions(e *entity, d residentTrainingDiagnosis) 
 			return true
 		})
 	}
+	for _, area := range d.qualityAreas {
+		slot, ok := w.residentPetSwapFor(e, area)
+		if !ok {
+			continue
+		}
+		pet := e.pets.Pets[slot]
+		fix(residentOptionPetSwap, "换上素质更合适的"+pet.displayName()+"出战", func(w *World, e *entity, _ *residentWaitCap, _ time.Time) bool {
+			if e.pets.Pets[slot] != pet || !w.residentBattlePetAvailable(e, slot) {
+				return false
+			}
+			e.pets.Battle = slot
+			e.aiActor.resident.petSwap = &residentPetSwapHold{pet: pet, area: area.Index, until: w.now().Add(residentPetSwapHoldFor)}
+			w.petsChanged(e)
+			w.recordAIProfile(e.aiActor, "战宠", residentPetQualityName+"，换上"+pet.displayName())
+			return true
+		})
+		break
+	}
 	if w.residentPetCatchReady(e) {
 		label := "抓宠或找替补战宠（只抓 1 级，没有 1 级就逃跑）"
 		fix(residentOptionPetCatch, label, func(w *World, e *entity, _ *residentWaitCap, now time.Time) bool {
@@ -289,6 +315,11 @@ func (w *World) residentDecisionOptions(e *entity, d residentTrainingDiagnosis) 
 			Risk: "low", Source: "estimate", Setup: prior.setup, run: runResidentHubTravel}
 		w.applyResidentDecisionLearning(&opt)
 		opts = append(opts, opt)
+	}
+	for _, hook := range residentPetQualityHooks {
+		if d.hasGap(residentGapPetQuality) {
+			opts = append(opts, hook(w, e, d)...)
+		}
 	}
 	for _, bid := range w.residentWaitAlternatives(e) {
 		if bid.Goal == "pet" || bid.Goal == "market" {
@@ -598,10 +629,12 @@ type ResidentDecisionStats struct {
 	PartialOutcomes  uint64 `json:"partial_outcomes"`
 	OutlierOutcomes  uint64 `json:"outlier_outcomes"`
 	// DownBlocks counts areas closed to a resident by repeated downs.
-	DownBlocks uint64                                 `json:"down_blocks"`
-	ByKind     map[string]uint64                      `json:"by_kind,omitempty"`
-	Gaps       map[string]uint64                      `json:"gaps,omitempty"`
-	Outcomes   map[string]ResidentDecisionOutcomeStat `json:"outcomes,omitempty"`
+	DownBlocks uint64 `json:"down_blocks"`
+	// PetDownBlocks counts areas closed by repeated battle-pet downs (#610).
+	PetDownBlocks uint64                                 `json:"pet_down_blocks"`
+	ByKind        map[string]uint64                      `json:"by_kind,omitempty"`
+	Gaps          map[string]uint64                      `json:"gaps,omitempty"`
+	Outcomes      map[string]ResidentDecisionOutcomeStat `json:"outcomes,omitempty"`
 }
 
 func (s ResidentDecisionStats) clone() ResidentDecisionStats {
