@@ -17,9 +17,7 @@ import { sfx, setSfx } from "./audio.ts";
 import type { BattleEvent, BattleFighter, InvItem, PetInfo, S2CBattleEnd, S2CBattleJoin, S2CBattleStart, S2CBattleTurn, S2CInventory, S2CPets } from "./proto.gen.ts";
 import { fillDefaults } from "./proto.gen.ts";
 import { battleItems } from "./items.ts";
-import { jointRunner, jointTotals, type JointActor } from "./joint.ts";
-
-const NOT_SUMMED_RESULTS = new Set(["reflect", "trap", "absorb", "vanish"]);
+import { NOT_SUMMED, jointRunner, jointTotals, type JointActor } from "./joint.ts";
 import { album } from "./album.ts";
 import type { AiSettings } from "./ai.ts";
 import { smartChoose, type AiMemory, type SmartFighter } from "./aismart.ts";
@@ -895,7 +893,7 @@ export class BattleScreen {
       const { e, a } = members[k];
       const se = damageSe(a.hitMarker);
       if (e.damage > 0 || e.result === "vanish" || e.result === "absorb") a.freeze(now, (e.result === "critical" ? 32 : 8) * FRAME);
-      const redirected = NOT_SUMMED_RESULTS.has(e.result);
+      const redirected = NOT_SUMMED.has(e.result);
       if (k === final) {
         if (redirected) this.applyHit(e, t, a, now, se);
         if (!redirected || sum > 0) this.applyHit(total(redirected ? { ...e, actorHp: a.hp } : e), t, a, now, se);

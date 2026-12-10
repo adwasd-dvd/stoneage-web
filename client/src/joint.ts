@@ -48,7 +48,7 @@ export function jointRunner(actors: JointActor[], onImpact: (k: number, now: num
 export interface JointEvent { damage: number; petDamage: number; result: string }
 
 /** 反射、陷阱、吸收、无效那几下不算进合计（BATTLE_Combo 的 react 分支） */
-const NOT_SUMMED = new Set(["reflect", "trap", "absorb", "vanish"]);
+export const NOT_SUMMED = new Set(["reflect", "trap", "absorb", "vanish"]);
 
 /**
  * 合计伤害与由谁结算：present[k] 是第 k 位能在画面上演出的参加者。
