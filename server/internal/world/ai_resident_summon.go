@@ -390,11 +390,10 @@ func (w *World) rebindLingeringSparring(leader *entity, req *residentRecruitment
 	if req == nil || leader.aiActor != nil {
 		return
 	}
-	now := w.now()
 	for _, p := range w.aiActors.sparring {
 		e := p.entity
-		if req.openFor(nil) <= 0 || e == nil || p.sparringFor != leader || p.owner != nil ||
-			p.resident.recruitmentLeader != nil || p.lingerUntil.IsZero() || !now.Before(p.lingerUntil) {
+		if req.openFor(nil) <= 0 || e == nil || p.owner != nil || p.resident.recruitmentLeader != nil ||
+			p.lingerUntil.IsZero() || !w.sparringBindable(p, leader) {
 			continue
 		}
 		p.lingerUntil = time.Time{}
@@ -404,6 +403,16 @@ func (w *World) rebindLingeringSparring(leader *entity, req *residentRecruitment
 		w.recordAIProfile(p, "陪练回队", "原真人在等待期内再次召集，同一陪练回来会合")
 		w.reportResidentRecruitment(leader, "gathering", e.name+" 正在回来会合")
 	}
+}
+
+// sparringBindable reports whether leader may bind resident p. Ordinary
+// residents always qualify. A sparring resident qualifies only for the human
+// it was created for, and once released only strictly before lingerUntil:
+// from then on it is due for recall even if the reclaim tick has not run.
+// Every path that binds a sparring resident (re-summon, direct invite, party
+// join) goes through this check.
+func (w *World) sparringBindable(p *aiActorProfile, leader *entity) bool {
+	return !p.sparring || p.sparringFor == leader && (p.lingerUntil.IsZero() || w.now().Before(p.lingerUntil))
 }
 
 // tickSummonSparring keeps sparring residents while they are on their way to

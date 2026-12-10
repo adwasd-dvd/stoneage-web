@@ -679,3 +679,101 @@ func TestPartySummonExpiredSparringIsNotRebound(t *testing.T) {
 		})
 	}
 }
+
+func TestPartySummonExpiredSparringRefusesInviteAndPartyJoin(t *testing.T) {
+	for _, path := range []string{"direct invite", "party join"} {
+		for _, tc := range []struct {
+			name   string
+			offset time.Duration // relative to lingerUntil
+			bind   bool
+		}{
+			{"inside window", -time.Second, true},
+			{"exactly 90 s", 0, false},
+			{"past 90 s", time.Second, false},
+		} {
+			t.Run(path+"/"+tc.name, func(t *testing.T) {
+				w, db, game := setup(t)
+				x, y := walkableAt(t, game, fishingVillage)
+				char := newChar(t, db, "陪练邀请", fishingVillage, x, y)
+				char.Level = 36
+				w.Enter(char, &fakeClient{})
+				w.Do(func() {
+					if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+						t.Fatal(err)
+					}
+					w.aiActors.adaptiveTraining = true
+					w.aiActors.nextTick = w.now().Add(24 * time.Hour)
+					w.EnableSummonSparring()
+					w.Rules.EncounterRate = 0
+					now, restore := freezeClock(w)
+					defer restore()
+					leader := w.players[int(char.ID)]
+					leader.fs |= fsParty | fsTell
+					w.aiActors.profiles[aiCompanionProfiles].suspended = true
+
+					p := lingeringSparring(t, w, leader, now)
+					e := p.entity
+					if e.floor != leader.floor {
+						t.Fatal("fixture: the sparring resident must stay on the human's floor")
+					}
+					e.x, e.y = leader.x, leader.y // adjacent for the party entry
+					*now = p.lingerUntil.Add(tc.offset)
+
+					// The human acts before the reclaim tick runs.
+					var allowed bool
+					if path == "direct invite" {
+						allowed = w.canRecruitResident(leader, e)
+						if allowed {
+							w.recruitResident(leader, e)
+						}
+					} else {
+						allowed = w.partyCandidate(leader, e) == e
+						if allowed {
+							w.joinPartyCandidate(leader, e)
+						}
+					}
+					if allowed != tc.bind {
+						t.Fatalf("bind allowed=%v, want %v", allowed, tc.bind)
+					}
+					w.tickSummonSparring(*now)
+					if tc.bind {
+						if p.owner != leader || p.entity != e || !p.lingerUntil.IsZero() {
+							t.Error("inside the window the human must get the original sparring resident back")
+						}
+						return
+					}
+					if p.owner != nil || p.entity != nil || w.players[e.id] != nil {
+						t.Error("an expired sparring resident must not be bound and must be recalled")
+					}
+				})
+			})
+		}
+	}
+}
+
+func TestPartySummonSparringIsNotAResidentSupportPeer(t *testing.T) {
+	w, id, _ := newSummonFixture(t, 36, 36)
+	w.Do(func() {
+		w.EnableSummonSparring()
+		now, restore := freezeClock(w)
+		defer restore()
+		w.Rules.EncounterRate = 0
+		leader := w.players[id]
+		resident := residentAt(w, 0)
+		req, reason := w.startPartySummon(leader, 2, "train")
+		if reason != "" {
+			t.Fatal(reason)
+		}
+		req.started = now.Add(-3 * summonTierStep)
+		w.tickResidentRecruitments(*now)
+		if len(w.aiActors.sparring) == 0 {
+			t.Fatal("no sparring resident was created")
+		}
+		e := w.aiActors.sparring[0].entity
+		w.finishResidentRecruitment(leader, "cancelled", "")
+		w.tickSummonSparring(*now) // released: now lingering for its human
+		if residentSupportPeerAvailable(resident, e) || w.canRecruitResident(resident, e) || w.partyCandidate(resident, e) != nil {
+			t.Error("another resident must not recruit a sparring resident")
+		}
+	})
+}
