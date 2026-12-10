@@ -169,7 +169,9 @@ func (w *World) residentDecisionOptions(e *entity, d residentTrainingDiagnosis) 
 		w.applyResidentDecisionLearning(&opt)
 		opts = append(opts, opt)
 	}
-	if retry, ok := w.residentStaleDangerRetry(e); ok && free && w.aiActors.dangerRetry {
+	if !w.aiActors.dangerRetry {
+		// off by default (#610): nothing on the retry path runs
+	} else if retry, ok := w.residentStaleDangerRetry(e); ok && free {
 		label := fmt.Sprintf("满状态谨慎重试「%s」（旧危险战报已过 %d 小时）", retry.name, int(retry.age.Hours()))
 		opt := residentDecisionOption{ID: residentOptionRetrySpot, Kind: residentOptionRetrySpot, Label: label, Fixes: residentGapRoute,
 			GainPerHour: 60 * retry.rate * residentDecisionRetryShare, XPPerHour: int(retry.xph * residentDecisionRetryShare),
@@ -481,10 +483,11 @@ func (w *World) runResidentDangerRetry(e *entity, retry residentDangerRetry, now
 	// Go by the entry checked now: the resident may have moved since, so
 	// the anchor, or local versus native route, can differ.
 	sample := r.training.known[current.area]
+	r.downGuard.startRetry(r, current.area, current.floor, now)
+	r.downGuard.setAsideReport(sample)
 	sample.UnsafeLoadout, sample.UnsafeUntil = nil, time.Time{}
 	r.training.known[current.area] = sample
 	r.retryTrainingRoute, r.nextRouteCheck = time.Time{}, time.Time{}
-	r.downGuard.startRetry(r, current.area, current.floor, now)
 	t := &r.training
 	t.gateRecheck, t.noPracticeUntil, t.nextAdvice = time.Time{}, time.Time{}, time.Time{}
 	w.recordAIProfile(e.aiActor, "路线恢复", fmt.Sprintf("「%s」的危险战报已过 %d 小时，满状态谨慎重试", current.name, int(current.age.Hours())))

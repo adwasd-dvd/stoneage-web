@@ -1916,3 +1916,175 @@ func TestResidentDecisionRetryProbeNeverBlocksTheOldTargetOffTheTrip(t *testing.
 		ordinary("target dropped on the same map", east, west.Index)
 	})
 }
+
+// retryFixtureWest readies the replay resident at (527,148) for a careful
+// retry of an old report on Jiru's west field, like the real executor sees it.
+func retryFixtureWest(t *testing.T, w *World, e *entity, now *time.Time) (*data.EncountArea, residentDangerRetry) {
+	t.Helper()
+	r := e.aiActor.resident
+	east, west := w.residentEncounterArea(312), w.residentEncounterArea(470)
+	if east == nil || west == nil || east.Floor != 300 {
+		t.Skip("no Jiru fields")
+	}
+	r.downGuard, r.nativeRouteID = residentDownGuard{}, ""
+	r.training.replacementFloor, r.training.assigned = 0, false
+	w.placeOnFloor(e, 300, 527, 148, e.dir)
+	monster := w.residentAreaMonsterLevel(e, west)
+	if monster <= 0 {
+		t.Skip("no monsters in the west field")
+	}
+	e.char.Level, e.char.HP, e.char.Charm = monster+3, -1, 100
+	pet := w.petAt(e, e.pets.Battle)
+	pet.Level, pet.VariableAI = e.char.Level, 10000
+	pet.HP = w.petMaxHP(pet)
+	loadout := w.residentTrainingLoadout(e)
+	r.training.known = map[int]residentTrainingSample{west.Index: {UnsafeLoadout: &loadout,
+		UnsafeUntil: now.Add(-3 * time.Hour), UnsafeLevel: e.char.Level, UnsafeParty: 1}}
+	retry, ok := w.residentDangerRetryAt(e, west)
+	if !ok || !retry.local {
+		t.Skip("the west field is not a local retry here")
+	}
+	return west, retry
+}
+
+// With STONEAGE_AI_DANGER_RETRY unset (the default) nothing on the retry
+// path runs through the real decision entry: no option, no token, the
+// danger evidence stays, and downs block only by the ordinary rule.
+func TestResidentDecisionDangerRetryOffByDefault(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := decisionResident(t, w, "")
+		r := e.aiActor.resident
+		west, _ := retryFixtureWest(t, w, e, now)
+		before := r.training.known[west.Index]
+		d := residentTrainingDiagnosis{Level: e.char.Level, Gaps: []residentGapCount{{Gap: residentGapRoute, Spots: 3}}}
+		if !slices.ContainsFunc(w.residentDecisionOptions(e, d), func(o residentDecisionOption) bool { return o.Kind == residentOptionRetrySpot }) {
+			t.Skip("the fixture offers no retry even with the flag on")
+		}
+		w.aiActors.dangerRetry = false // the production default
+		for round := range 12 {
+			w.stepResidentWaitCap(e)
+			*now = now.Add(5 * time.Minute)
+			if r.downGuard.probe != nil {
+				t.Fatalf("round %d: no retry token may exist with the flag off", round)
+			}
+			after := r.training.known[west.Index]
+			if after.UnsafeLoadout == nil || !after.UnsafeUntil.Equal(before.UnsafeUntil) {
+				t.Fatalf("round %d: the danger evidence must stay: %+v", round, after)
+			}
+		}
+		if slices.ContainsFunc(w.residentDecisionOptions(e, d), func(o residentDecisionOption) bool { return o.Kind == residentOptionRetrySpot }) ||
+			w.aiActors.decisions.ByKind[residentOptionRetrySpot] != 0 {
+			t.Fatal("the retry is never offered or chosen with the flag off")
+		}
+		// Downs block only by the ordinary three-down rule.
+		w.noteResidentCharacterDown(e, west)
+		w.noteResidentCharacterDown(e, west)
+		if w.residentDownBlocked(e, west.Index) {
+			t.Fatal("two downs must not block")
+		}
+		w.noteResidentCharacterDown(e, west)
+		if !w.residentDownBlocked(e, west.Index) {
+			t.Fatal("the third down blocks as on ai-game")
+		}
+	})
+}
+
+// Codex blocker 2 on 2bff1f683: the evidence the retry set aside comes back
+// when the token ends before the probe succeeds; a newer record wins; a
+// probe that ran its course keeps it cleared.
+func TestResidentDecisionRetryRestoresTheEvidenceWhenItEndsEarly(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := decisionResident(t, w, "")
+		r := e.aiActor.resident
+		run := func() (*data.EncountArea, residentTrainingSample) {
+			west, retry := retryFixtureWest(t, w, e, now)
+			old := r.training.known[west.Index]
+			if !w.runResidentDangerRetry(e, retry, *now) || r.training.known[west.Index].UnsafeLoadout != nil {
+				t.Fatal("the retry should run and set the report aside")
+			}
+			r.decision.active = &residentDecisionActive{kind: residentOptionRetrySpot, at: *now}
+			return west, old
+		}
+		restored := func(name string, west *data.EncountArea, old residentTrainingSample) {
+			t.Helper()
+			got := r.training.known[west.Index]
+			if r.downGuard.probe != nil || got.UnsafeLoadout == nil || !got.UnsafeUntil.Equal(old.UnsafeUntil) ||
+				w.residentTrainingSpotAllowed(e, west) {
+				t.Fatalf("%s: the old evidence should hold ordinary spot choice again: %+v", name, got)
+			}
+		}
+		// A shared assist takes over before departure.
+		west, old := run()
+		r.sharedAssist = &residentSharedAssist{entity: e}
+		w.checkResidentRetryProbe(e)
+		restored("takeover", west, old)
+		r.sharedAssist = nil
+		// The trip never sets off.
+		west, old = run()
+		r.training.replacementFloor = 0
+		w.placeOnFloor(e, 300, 600, 600, e.dir)
+		*now = now.Add(residentRetryProbeStart)
+		w.checkResidentRetryProbe(e)
+		if r.downGuard.probe == nil {
+			restored("never set off", west, old)
+		}
+		// Reassigned elsewhere before departure.
+		west, old = run()
+		r.training.replacement = aiWaypoint{x: 527, y: 150}
+		w.checkResidentRetryProbe(e)
+		restored("reassigned", west, old)
+		// A newer record at the same place is kept.
+		west, _ = run()
+		newer := residentTrainingSample{UnsafeUntil: now.Add(time.Hour), UnsafeLevel: e.char.Level, UnsafeParty: 1}
+		r.training.known[west.Index] = newer
+		r.returning = true
+		w.checkResidentRetryProbe(e)
+		r.returning = false
+		if got := r.training.known[west.Index]; !got.UnsafeUntil.Equal(newer.UnsafeUntil) || got.UnsafeLoadout != nil {
+			t.Fatalf("the newer record should win: %+v", got)
+		}
+		// The probe ran its course in the area: the evidence stays cleared.
+		west, _ = run()
+		anchor := r.training.replacement
+		w.placeOnFloor(e, 300, anchor.x, anchor.y, e.dir)
+		w.checkResidentRetryProbe(e)
+		*now = now.Add(residentDangerRetryProbe)
+		w.checkResidentRetryProbe(e)
+		if r.downGuard.probe != nil || r.training.known[west.Index].UnsafeLoadout != nil {
+			t.Fatal("a probe that ran its course in the area keeps the report cleared")
+		}
+	})
+}
+
+// Codex blocker 1 on 2bff1f683: an old training anchor left in another field
+// is no reassignment; a down on the way still blocks, and a real
+// reassignment still does not.
+func TestResidentDecisionRetryKeepsAnOldAnchorFromBefore(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := decisionResident(t, w, "")
+		r := e.aiActor.resident
+		east := w.residentEncounterArea(312)
+		for _, reassign := range []bool{false, true} {
+			west, retry := retryFixtureWest(t, w, e, now)
+			r.training.assigned, r.training.floor, r.training.anchor = true, 300, aiWaypoint{x: 527, y: 148} // east field
+			if !w.runResidentDangerRetry(e, retry, *now) {
+				t.Fatal("the retry should run")
+			}
+			r.decision.active = &residentDecisionActive{kind: residentOptionRetrySpot, at: *now}
+			*now = now.Add(time.Minute)
+			if !w.checkResidentRetryProbe(e) {
+				t.Fatalf("the old anchor must not end the token: %s", w.residentRetryProbeBreak(e))
+			}
+			if reassign {
+				r.training.anchor = aiWaypoint{x: 530, y: 150}
+			}
+			w.noteResidentCharacterDown(e, east)
+			if blocked := w.residentDownBlocked(e, west.Index); blocked == reassign {
+				t.Fatalf("reassigned=%v: blocked=%v", reassign, blocked)
+			}
+		}
+	})
+}

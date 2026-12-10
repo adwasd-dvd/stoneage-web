@@ -53,6 +53,16 @@ type residentRetryProbe struct {
 	// retry; it is no sign of another target while unchanged.
 	staleFloor int
 	stale      aiWaypoint
+	// The training anchor from before the retry, likewise (Codex blocker 1
+	// on 2bff1f683): an unchanged old anchor elsewhere is no reassignment.
+	staleAssigned    bool
+	staleAnchorFloor int
+	staleAnchor      aiWaypoint
+	// report is the danger evidence the retry set aside. It is restored
+	// when the token ends without the probe succeeding, unless a newer
+	// record took its place (Codex blocker 2 on 2bff1f683).
+	report    residentTrainingSample
+	hasReport bool
 	// set off once the route or walk to the target began, by native route
 	// when viaRoute; arrived once the resident stood in the target area.
 	setOff, viaRoute, arrived bool
@@ -65,8 +75,40 @@ type residentDownGuard struct {
 }
 
 func (g *residentDownGuard) startRetry(r *aiResident, area, floor int, now time.Time) {
+	t := &r.training
 	g.probe = &residentRetryProbe{area: area, floor: floor, started: now, until: now.Add(residentDangerRetryProbe),
-		clinic: r.clinicVisited, staleFloor: r.training.replacementFloor, stale: r.training.replacement}
+		clinic: r.clinicVisited, staleFloor: t.replacementFloor, stale: t.replacement,
+		staleAssigned: t.assigned, staleAnchorFloor: t.floor, staleAnchor: t.anchor}
+}
+
+// setAsideReport keeps the evidence the retry clears, to restore it if the
+// probe does not succeed.
+func (g *residentDownGuard) setAsideReport(sample residentTrainingSample) {
+	if g.probe != nil {
+		g.probe.report, g.probe.hasReport = sample, true
+	}
+}
+
+// endResidentRetryProbe clears the token. Unless the probe succeeded (the
+// window ran out with the resident arrived and no probe down), the danger
+// evidence the retry set aside goes back, unless a newer record is there.
+func (w *World) endResidentRetryProbe(e *entity, succeeded bool) {
+	r := e.aiActor.resident
+	probe := r.downGuard.probe
+	r.downGuard.probe = nil
+	if probe == nil || succeeded || !probe.hasReport {
+		return
+	}
+	current := r.training.known[probe.area]
+	if current.UnsafeLoadout != nil || current.UnsafeUntil.After(probe.report.UnsafeUntil) {
+		return // a newer record at the same place wins
+	}
+	current.UnsafeLoadout, current.UnsafeUntil = probe.report.UnsafeLoadout, probe.report.UnsafeUntil
+	current.UnsafeLevel, current.UnsafeParty = probe.report.UnsafeLevel, probe.report.UnsafeParty
+	if r.training.known == nil {
+		r.training.known = make(map[int]residentTrainingSample)
+	}
+	r.training.known[probe.area] = current
 }
 
 // residentRetryProbeBreak names what ended the retry trip, or "" while the
@@ -146,7 +188,8 @@ func (w *World) residentRetryProbeBreak(e *entity) string {
 		}
 		toTarget = true
 	}
-	if t.assigned && t.floor == probe.floor {
+	if t.assigned && t.floor == probe.floor &&
+		(!probe.staleAssigned || t.floor != probe.staleAnchorFloor || t.anchor != probe.staleAnchor) {
 		target := bd.AreaAt(t.floor, t.anchor.x, t.anchor.y)
 		if target == nil || target.Index != probe.area {
 			return "another target" // training reassigned elsewhere on the map
@@ -198,7 +241,8 @@ func (w *World) residentRetryDownIsProbe(e *entity, area *data.EncountArea) bool
 			return true
 		}
 	}
-	if t.assigned && t.floor == probe.floor {
+	if t.assigned && t.floor == probe.floor &&
+		(!probe.staleAssigned || t.floor != probe.staleAnchorFloor || t.anchor != probe.staleAnchor) {
 		if target := bd.AreaAt(t.floor, t.anchor.x, t.anchor.y); target != nil && target.Index == probe.area {
 			return true
 		}
@@ -210,8 +254,10 @@ func (w *World) residentRetryDownIsProbe(e *entity, area *data.EncountArea) bool
 // reports whether it is still valid.
 func (w *World) checkResidentRetryProbe(e *entity) bool {
 	g := &e.aiActor.resident.downGuard
-	if g.probe != nil && w.residentRetryProbeBreak(e) != "" {
-		g.probe = nil
+	if g.probe != nil {
+		if why := w.residentRetryProbeBreak(e); why != "" {
+			w.endResidentRetryProbe(e, why == "probe window over" && g.probe.arrived)
+		}
 	}
 	return g.probe != nil
 }
@@ -244,7 +290,7 @@ func (w *World) noteResidentCharacterDown(e *entity, area *data.EncountArea) {
 		if !slices.Contains(areas, probeArea) {
 			areas = append(areas, probeArea)
 		}
-		g.probe = nil
+		w.endResidentRetryProbe(e, false)
 	}
 	for _, index := range areas {
 		need := residentDownBlockCount
