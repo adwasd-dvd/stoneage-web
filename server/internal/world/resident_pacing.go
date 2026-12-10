@@ -265,6 +265,9 @@ type ResidentWorldStatus struct {
 	WaitEscalations ResidentWaitEscalations `json:"wait_escalations"`
 	// PetFusion counts residents' fusion events, aggregate only (#584).
 	PetFusion ResidentFusionMetrics `json:"pet_fusion"`
+	// MeasuredSpots counts why settled training windows did or did not
+	// yield a measured spot, aggregate only (#525).
+	MeasuredSpots map[string]uint64 `json:"measured_spots,omitempty"`
 }
 
 // The dashboard uses character names and public game status for online humans.
@@ -373,6 +376,7 @@ func (w *World) ResidentStatus(hostLimit int) (status ResidentWorldStatus) {
 			StallInputTokens: w.aiActors.stallModelInput, StallOutputTokens: w.aiActors.stallModelOutput,
 			WaitEscalations: w.aiActors.waitEscalations,
 			PetFusion:       w.aiActors.fusion.snapshot(),
+			MeasuredSpots:   w.aiActors.spotDiagSnapshot(),
 		}
 		if q := w.aiActors.exchangeQuota; q != nil {
 			status.ExchangeDay, status.ExchangesToday = q.snapshot()

@@ -82,6 +82,7 @@ type aiActorRoster struct {
 	eliminationHours                                      []int
 	waitCap                                               residentWaitCapPolicy
 	waitEscalations                                       ResidentWaitEscalations
+	spotDiag                                              map[string]uint64     // measured-spot outcomes of settled training windows (#525)
 	fusion                                                ResidentFusionMetrics // #584, aggregate only
 	warpTiles                                             map[[2]int][]aiWaypoint
 }
@@ -711,6 +712,9 @@ func (w *World) aiWalkable(floor, x, y int) bool {
 
 func (w *World) removeAIActor(p *aiActorProfile) {
 	if e := p.entity; e != nil {
+		if p.resident != nil && !p.resident.training.start.IsZero() {
+			p.resident.training.despawned = true
+		}
 		if p.resident != nil && p.resident.script != nil {
 			w.finishResidentScript(e, "居民下线", false)
 		}

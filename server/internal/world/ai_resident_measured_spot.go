@@ -1,0 +1,75 @@
+package world
+
+import (
+	"maps"
+	"time"
+)
+
+// Measured-spot diagnostics (#525). A training window only yields a
+// measured spot (sample.Spot) when its battles all came from one encounter
+// area at one party size and pace. 练级分享, the resident forum and the
+// decision point's measured options all depend on such windows, so the
+// world status counts, in aggregate, why each settled window did or did not
+// produce one.
+const (
+	spotMeasured     = "measured"
+	spotNoBattle     = "no_battle"    // no battle in the window's area
+	spotFloorMoved   = "floor_moved"  // settled on another floor
+	spotMixedPace    = "mixed_pace"   // idle acceleration changed mid-window
+	spotMixedParty   = "mixed_party"  // party size changed mid-window
+	spotNoXP         = "no_xp"        // battles in the area earned no XP
+	spotNoMonsters   = "no_monsters"  // no named enemy recorded
+	spotOutsideArea  = "outside_area" // first battle position is outside the area
+	spotShortWindow  = "short_window" // under a minute; counted in addition
+	spotDespawned    = "despawned"    // resident left the world mid-window; counted in addition
+	spotPaceSplit    = "pace_split"   // window closed early at a pace change; counted in addition
+	spotWindowsTotal = "windows"
+)
+
+// residentSpotOutcome names why trial would or would not yield a measured
+// spot if it were settled now on e's floor.
+func (w *World) residentSpotOutcome(e *entity, trial *residentTrainingTrial) string {
+	switch {
+	case trial.floor != 0 && trial.floor != e.floor:
+		return spotFloorMoved
+	case trial.spot == nil:
+		return spotNoBattle
+	case trial.mixedPace:
+		return spotMixedPace
+	case trial.mixedParty:
+		return spotMixedParty
+	case trial.spotXP <= 0:
+		return spotNoXP
+	case len(trial.spot.Monsters) == 0:
+		return spotNoMonsters
+	}
+	if area := w.game.Battle.AreaAt(e.floor, trial.spot.X, trial.spot.Y); area == nil || area.Index != trial.area {
+		return spotOutsideArea
+	}
+	return spotMeasured
+}
+
+func (w *World) countResidentSpotOutcome(outcome string, trial *residentTrainingTrial, elapsed time.Duration) {
+	roster := w.aiActors
+	if roster == nil {
+		return
+	}
+	if roster.spotDiag == nil {
+		roster.spotDiag = make(map[string]uint64)
+	}
+	roster.spotDiag[spotWindowsTotal]++
+	roster.spotDiag[outcome]++
+	if elapsed < time.Minute {
+		roster.spotDiag[spotShortWindow]++
+	}
+	if trial.despawned {
+		roster.spotDiag[spotDespawned]++
+	}
+}
+
+func (roster *aiActorRoster) spotDiagSnapshot() map[string]uint64 {
+	if roster == nil || len(roster.spotDiag) == 0 {
+		return nil
+	}
+	return maps.Clone(roster.spotDiag)
+}

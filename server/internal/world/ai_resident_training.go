@@ -267,6 +267,9 @@ type residentTrainingTrial struct {
 	spot             *residentPracticeSpot
 	spotXP           int
 	mixed            bool
+	mixedPace        bool // idle acceleration changed during the window
+	mixedParty       bool // party size changed during the window
+	despawned        bool // the resident left the world during the window
 	latestShare      *residentTrainingSample
 	lowYield         time.Duration
 	lowArea          int
@@ -293,6 +296,7 @@ func (trial *residentTrainingTrial) begin(now time.Time) {
 	trial.start, trial.exp, trial.losses = now, 0, 0
 	trial.outcome = residentTrainingScore{}
 	trial.spot, trial.spotXP, trial.mixed = nil, 0, false
+	trial.mixedPace, trial.mixedParty, trial.despawned = false, false, false
 }
 
 func (w *World) observeResidentPracticeBattle(e *entity, area int, enemies []*battle.Fighter) {
@@ -323,8 +327,11 @@ func (w *World) observeResidentPracticeBattle(e *entity, area int, enemies []*ba
 	if trial.spot == nil {
 		trial.spot = &residentPracticeSpot{X: e.x, Y: e.y, PartySize: size, Fast: fast}
 	}
-	if trial.spot.PartySize != size || trial.spot.Fast != fast {
-		trial.mixed = true
+	if trial.spot.PartySize != size {
+		trial.mixed, trial.mixedParty = true, true
+	}
+	if trial.spot.Fast != fast {
+		trial.mixed, trial.mixedPace = true, true
 	}
 	for _, enemy := range enemies {
 		if len(trial.spot.Monsters) >= 3 {
@@ -452,13 +459,12 @@ func (w *World) settleResidentTraining(e *entity, trial *residentTrainingTrial) 
 	if sample.Floor == 0 {
 		sample.Floor = e.floor
 	}
-	if (trial.floor == 0 || trial.floor == e.floor) && trial.spot != nil && !trial.mixed &&
-		trial.spotXP > 0 && len(trial.spot.Monsters) > 0 {
-		if area := w.game.Battle.AreaAt(e.floor, trial.spot.X, trial.spot.Y); area != nil && area.Index == trial.area {
-			trial.spot.XPPerMinute = float64(trial.spotXP) / max(1, elapsed.Minutes())
-			sample.Spot = trial.spot
-			sample.Team = trial.spot.PartySize > 1
-		}
+	outcome := w.residentSpotOutcome(e, trial)
+	w.countResidentSpotOutcome(outcome, trial, elapsed)
+	if outcome == spotMeasured {
+		trial.spot.XPPerMinute = float64(trial.spotXP) / max(1, elapsed.Minutes())
+		sample.Spot = trial.spot
+		sample.Team = trial.spot.PartySize > 1
 	}
 	bbsWindow := residentBBSTrainingWindow(e, trial, score, sample, elapsed)
 	w.adoptResidentBBSTraining(e, bbsWindow)
