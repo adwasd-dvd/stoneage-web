@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -61,10 +62,11 @@ func TestServerEncountersWaitForTheBattleScreen(t *testing.T) {
 			t.Error("a held attempt must stay due so it runs right after BattleDone")
 		}
 	})
-	if end, ok := find[*proto.BattleEnd](client.take()); !ok || end.Result != "win" {
-		t.Fatalf("battle result was not sent: %+v", end)
+	end, ok := find[*proto.BattleEnd](client.take())
+	if !ok || end.Result != "win" || end.Seq == 0 {
+		t.Fatalf("battle result was not sent with its sequence: %+v", end)
 	}
-	w.BattleDone(id)
+	w.BattleDone(id, end.Seq)
 	w.Do(func() {
 		e := w.players[id]
 		if !e.battleScreenUntil.IsZero() {
@@ -76,11 +78,11 @@ func TestServerEncountersWaitForTheBattleScreen(t *testing.T) {
 			t.Error("gem did not resume once the client closed the battle screen")
 			return
 		}
-		second := e.fight
-		w.endBattle(second.room, 0)
 		w.clearStayEncounter(e)
 
 		// A client that never sends BattleDone is released by the deadline.
+		e.battleDoneSeen = false
+		w.endBattle(e.fight.room, 0)
 		e.assist.hunt = "stationary"
 		next := now.Add(-time.Second)
 		w.assistStationary(e, &next)
@@ -118,4 +120,136 @@ func TestBattleScreenSkipsActorsWithoutClients(t *testing.T) {
 	if !e.battleScreenUntil.IsZero() || w.battleScreenOpen(e) {
 		t.Fatal("AI actors have no battle screen to wait for")
 	}
+}
+
+// A confirming client is never cut off by the short deadline, and a late
+// BattleDone for an earlier fight does not release a newer one.
+func TestBattleDoneIsTiedToItsFight(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "battle seq", 10006, 25, 50)
+	client := &fakeClient{}
+	w.Enter(c, client)
+	id := int(c.ID)
+	var now time.Time
+	var seqA, seqB int
+	w.Do(func() {
+		now = w.now()
+		w.now = func() time.Time { return now }
+		e := w.players[id]
+		// Old client (never confirmed): fight A ends and its short deadline passes.
+		w.startStayEncounter(e)
+		now = now.Add(stayEncounterInterval)
+		w.tickHumanStayEncounters()
+		if e.fight == nil {
+			t.Error("fight A did not start")
+			return
+		}
+		e.fight.room.lastEvents = 2
+		w.endBattle(e.fight.room, 0)
+		seqA = e.battleScreenSeq
+		now = e.battleScreenUntil
+		w.tickHumanStayEncounters()
+		if e.fight == nil {
+			t.Error("fight B did not start after A's deadline")
+			return
+		}
+		w.endBattle(e.fight.room, 0)
+		seqB = e.battleScreenSeq
+		if seqB == seqA {
+			t.Error("fights share a sequence")
+		}
+	})
+	client.take()
+	w.BattleDone(id, seqA) // A's late answer, sent while B's screen is open
+	w.Do(func() {
+		e := w.players[id]
+		if !w.battleScreenOpen(e) {
+			t.Error("a late BattleDone for fight A released fight B")
+			return
+		}
+		w.battleDone(e, seqA) // a duplicate changes nothing either
+		if !w.battleScreenOpen(e) {
+			t.Error("a duplicate BattleDone for fight A released fight B")
+			return
+		}
+		w.battleDone(e, seqB)
+		if w.battleScreenOpen(e) {
+			t.Error("fight B's own BattleDone did not release it")
+			return
+		}
+		// Now known to confirm: the next hold waits for BattleDone, not the short deadline.
+		now = now.Add(stayEncounterInterval)
+		w.tickHumanStayEncounters()
+		if e.fight == nil {
+			t.Error("fight C did not start")
+			return
+		}
+		e.fight.room.lastEvents = 2
+		w.endBattle(e.fight.room, 0)
+		if got := e.battleScreenUntil.Sub(now); got != battleScreenSafety {
+			t.Errorf("a confirming client got a %v wait, want the %v safety cap", got, battleScreenSafety)
+			return
+		}
+		now = now.Add(battleScreenWait(2) + stayEncounterInterval)
+		w.tickHumanStayEncounters()
+		if e.fight != nil {
+			t.Error("a slow confirming client was cut off by the short deadline")
+		}
+	})
+}
+
+// The client sends its post-battle cleanup (auto-drop meat) before BattleDone.
+// With the next gem encounter already due, the drop must land before the next fight.
+func TestPostBattleCleanupLandsBeforeTheNextFight(t *testing.T) {
+	w, db, game := setup(t)
+	c := newChar(t, db, "battle cleanup", 10006, 25, 50)
+	client := &fakeClient{}
+	w.Enter(c, client)
+	id := int(c.ID)
+	var meat *data.ItemDef
+	for _, def := range game.Items {
+		if def != nil && def.Image >= 24000 && def.Image <= 24044 {
+			meat = def
+			break
+		}
+	}
+	if meat == nil {
+		t.Skip("no meat item in the game data")
+	}
+	slot := bagSlot(w, id, meat)
+	var now time.Time
+	var seq int
+	w.Do(func() {
+		now = w.now()
+		w.now = func() time.Time { return now }
+		e := w.players[id]
+		w.startStayEncounter(e)
+		now = now.Add(stayEncounterInterval)
+		w.tickHumanStayEncounters()
+		if e.fight == nil {
+			t.Error("gem fight did not start")
+			return
+		}
+		w.endBattle(e.fight.room, 0)
+		seq = e.battleScreenSeq
+		now = now.Add(stayEncounterInterval) // the next encounter is due
+		w.tickHumanStayEncounters()
+		if e.fight != nil {
+			t.Error("the next fight started before the client finished")
+		}
+	})
+	// The client's finish callback, in order: ItemDrop, then BattleDone.
+	w.ItemDrop(id, slot)
+	w.BattleDone(id, seq)
+	w.Do(func() {
+		e := w.players[id]
+		if e.inv[slot] != nil {
+			t.Error("the auto-drop request was refused before the next fight")
+			return
+		}
+		w.tickHumanStayEncounters()
+		if e.fight == nil {
+			t.Error("the next fight did not start after BattleDone")
+		}
+	})
 }

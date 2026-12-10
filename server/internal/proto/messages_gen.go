@@ -482,6 +482,7 @@ type StopStayEncounter struct {
 func (*StopStayEncounter) MsgType() string { return "StopStayEncounter" }
 
 type BattleDone struct {
+	Seq int `json:"seq,omitempty"`
 }
 
 func (*BattleDone) MsgType() string { return "BattleDone" }
@@ -1339,6 +1340,7 @@ type BattleEnd struct {
 	Level   int         `json:"level,omitempty"`
 	Items   []string    `json:"items,omitempty"`
 	Pets    []PetResult `json:"pets,omitempty"`
+	Seq     int         `json:"seq,omitempty"`
 }
 
 func (*BattleEnd) MsgType() string { return "BattleEnd" }

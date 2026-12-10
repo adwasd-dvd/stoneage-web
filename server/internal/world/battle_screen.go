@@ -3,41 +3,60 @@ package world
 import "time"
 
 // The original server leaves a player in BATTLE_CHARMODE_FINAL after
-// BATTLE_Exit. The client plays the last round and the result window, then
-// sends lssproto_EO_recv (BattleEncountOut), which returns the player to
-// BATTLE_CHARMODE_NONE. Walking, EN and CHAR_BattleStayLoop all wait for
-// NONE. BattleDone is that EO message. GMSV has no timeout; the deadline here
-// only covers a client that never sends it. It allows the client's own
-// per-action fallback (4 s in BattleScreen) so a slow client is not cut short.
+// BATTLE_Exit (battle.c _BATTLE_Exit). The client plays the last round and
+// then sends lssproto_EO_recv, whose BattleEncountOut (battle_command.c)
+// returns the player to NONE. Walking, EN and CHAR_BattleStayLoop all wait for
+// NONE. BattleDone is that EO message, tied to the BattleEnd it answers.
+//
+// GMSV has no timeout. A client that has already sent BattleDone this session
+// supports it, so only a long safety cap applies. A client that has never sent
+// it gets a deadline sized from the last round.
 const (
-	battleScreenPerEvent = 4 * time.Second
+	battleScreenPerEvent = 4 * time.Second // the client's own per-action fallback
 	battleScreenSlack    = 5 * time.Second // 600 ms idle before finish, the fade and the network
 	battleScreenMax      = 60 * time.Second
+	battleScreenSafety   = 5 * time.Minute // a confirming client that went silent
 )
 
 func battleScreenWait(events int) time.Duration {
 	return min(time.Duration(max(0, events))*battleScreenPerEvent+battleScreenSlack, battleScreenMax)
 }
 
-// holdBattleScreen starts the FINAL period for a player with a real client.
-func (w *World) holdBattleScreen(e *entity, room *battleRoom) {
+// holdBattleScreen starts the FINAL period for a player with a real client and
+// returns the sequence number the client must echo in BattleDone.
+func (w *World) holdBattleScreen(e *entity, room *battleRoom) int {
 	if e.aiActor != nil {
-		return
+		return 0
 	}
-	events := 0
-	if room != nil {
-		events = room.lastEvents
+	wait := battleScreenSafety
+	if !e.battleDoneSeen {
+		events := 0
+		if room != nil {
+			events = room.lastEvents
+		}
+		wait = battleScreenWait(events)
 	}
-	e.battleScreenUntil = w.now().Add(battleScreenWait(events))
+	e.battleScreenSeq++
+	e.battleScreenUntil = w.now().Add(wait)
+	return e.battleScreenSeq
 }
 
-// BattleDone is lssproto_EO_recv: the client has closed the battle screen.
-func (w *World) BattleDone(charID int) {
+// BattleDone is lssproto_EO_recv: the client has closed the battle screen of
+// the fight whose BattleEnd carried seq. A late answer for an earlier fight
+// leaves a newer fight's wait alone.
+func (w *World) BattleDone(charID, seq int) {
 	w.Do(func() {
 		if e := w.players[charID]; e != nil {
-			e.closeBattleScreen()
+			w.battleDone(e, seq)
 		}
 	})
+}
+
+func (w *World) battleDone(e *entity, seq int) {
+	e.battleDoneSeen = true
+	if seq == e.battleScreenSeq {
+		e.closeBattleScreen()
+	}
 }
 
 func (e *entity) closeBattleScreen() {

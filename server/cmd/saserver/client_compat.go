@@ -213,13 +213,14 @@ func replaceClientScript(src []byte, changes ...string) []byte {
 }
 
 // patchBattleDone sends BattleDone when the client leaves the battle screen,
-// like the original client's lssproto_EO_send. Server-driven walking and
+// like the original client's lssproto_EO_send. It goes last in finish, after
+// the auto-drop-meat requests, so that cleanup reaches the server first. Server-driven walking and
 // encounters wait for it (world/battle_screen.go).
 func patchBattleDone(main []byte) []byte {
-	patched := replaceClientScript(main, `        finish: (end) => {
-          battle = null;`, `        finish: (end) => {
-          battle = null;
-          app.net?.send({ t: "BattleDone" });`)
+	patched := replaceClientScript(main,
+		"back.showResult(end); // 原版：回到地图后显示战斗结果窗口（快速战斗只写在聊天栏）\n        },",
+		"back.showResult(end); // 原版：回到地图后显示战斗结果窗口（快速战斗只写在聊天栏）\n"+
+			"          app.net?.send({ t: \"BattleDone\", seq: end?.seq ?? 0 }); // after the post-battle cleanup requests\n        },")
 	if patched == nil {
 		return main
 	}

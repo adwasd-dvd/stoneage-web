@@ -1111,7 +1111,7 @@ func (w *World) endMember(e *entity, win int) string {
 		w.updateSprite(e)
 	}
 	res.Level = c.Level
-	w.holdBattleScreen(e, ft.room)
+	res.Seq = w.holdBattleScreen(e, ft.room)
 	e.client.Send(res)
 	if ft.b.DuelPointBattle && !p.Escaped && (win >= 0 || p.Flown) {
 		w.sendDuelPoints(e, p.DuelDelta)

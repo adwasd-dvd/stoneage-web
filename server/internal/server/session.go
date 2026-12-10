@@ -571,7 +571,7 @@ func (s *session) handleWorld(m proto.Message) {
 	case *proto.StopStayEncounter:
 		w.StopStayEncounter(id)
 	case *proto.BattleDone:
-		w.BattleDone(id)
+		w.BattleDone(id, m.Seq)
 	case *proto.BattleHelp:
 		w.BattleHelp(id, m.On)
 	case *proto.JoinBattle:
