@@ -1295,3 +1295,88 @@ func TestResidentDecisionHasAReservedModelCall(t *testing.T) {
 		}
 	})
 }
+
+// Codex on b7cb4ca7d: the decision point's own candidates and its careful
+// retry must not walk through a closed area either, checked both when the
+// option is built and when it runs (a model reply can arrive after the area
+// on the way closed). Replay coordinates: from (527,148) in Jiru's east field
+// 312 to the west field 470 at (424,147).
+func TestResidentDecisionOptionsDoNotWalkThroughABlockedArea(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := decisionResident(t, w, "")
+		r := e.aiActor.resident
+		east, west := w.residentEncounterArea(312), w.residentEncounterArea(470)
+		if east == nil || west == nil || east.Floor != 300 || west.Floor != 300 {
+			t.Skip("no Jiru Island fields")
+		}
+		w.placeOnFloor(e, 300, 527, 148, e.dir)
+		goal := aiWaypoint{x: 424, y: 147}
+		if !w.residentPathReaches(e, goal, residentDecisionLocalRange) {
+			t.Skip("no walk between the Jiru fields within the local range")
+		}
+		block := func() {
+			for range residentDownBlockCount {
+				w.noteResidentCharacterDown(e, east)
+			}
+		}
+		// Generation: the local anchor of the west field.
+		if _, ok := w.residentAreaAnchor(e, west, residentDecisionLocalRange); !ok {
+			t.Fatal("the west field should be a local candidate while the east field is open")
+		}
+		spot := residentLowerSpot{name: "吉鲁岛遇敌区 470", floor: 300, area: west.Index, anchor: goal}
+		// The east field closes while the model is asked.
+		block()
+		if _, ok := w.residentAreaAnchor(e, west, residentDecisionLocalRange); ok {
+			t.Fatal("a candidate behind the closed east field must not be built")
+		}
+		// Execution: the option built before the block is refused.
+		if w.runResidentTrainingCandidate(e, &r.waitCap, spot, *now) || r.training.replacement == goal {
+			t.Fatal("the training candidate must not walk through the closed field")
+		}
+
+		// The careful retry of an old report on the west field.
+		monster := w.residentAreaMonsterLevel(e, west)
+		if monster <= 0 {
+			t.Skip("no monsters in the west field")
+		}
+		e.char.Level, e.char.HP, e.char.Charm = monster+3, -1, 100
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.VariableAI = e.char.Level, 10000
+		pet.HP = w.petMaxHP(pet)
+		loadout := w.residentTrainingLoadout(e)
+		report := func() {
+			r.training.known = map[int]residentTrainingSample{west.Index: {UnsafeLoadout: &loadout,
+				UnsafeUntil: now.Add(-3 * time.Hour), UnsafeLevel: e.char.Level, UnsafeParty: 1}}
+		}
+		report()
+		if _, ok := w.residentDangerRetryAt(e, west); ok {
+			t.Fatal("no retry behind the closed east field")
+		}
+		// Built before the block, run after it: refused, report kept.
+		*now = now.Add(residentDownBlockCooldown)
+		report()
+		retry, ok := w.residentDangerRetryAt(e, west)
+		if !ok || !retry.local {
+			t.Skip("the west field is not a local retry for this resident")
+		}
+		block()
+		if w.runResidentDangerRetry(e, retry, *now) || r.training.known[west.Index].UnsafeLoadout == nil {
+			t.Fatal("the retry must be refused and keep the report when the way is closed")
+		}
+		// After the cooldown both are allowed again.
+		*now = now.Add(residentDownBlockCooldown)
+		report()
+		if _, ok := w.residentAreaAnchor(e, west, residentDecisionLocalRange); !ok {
+			t.Fatal("the candidate should be built again after the cooldown")
+		}
+		retry, ok = w.residentDangerRetryAt(e, west)
+		if !ok || !w.runResidentDangerRetry(e, retry, *now) || r.training.known[west.Index].UnsafeLoadout != nil {
+			t.Fatal("the retry should run again after the cooldown")
+		}
+		w.placeOnFloor(e, 300, 527, 148, e.dir)
+		if !w.runResidentTrainingCandidate(e, &r.waitCap, spot, *now) {
+			t.Fatal("the training candidate should run again after the cooldown")
+		}
+	})
+}

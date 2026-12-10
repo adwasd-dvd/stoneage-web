@@ -873,10 +873,7 @@ func (w *World) residentNearbyTrainingAnchorWithin(e *entity, maxSteps int) (aiW
 					if actual == nil || actual.Index != area.Index {
 						continue
 					}
-					if d == 0 {
-						best, distance = at, d
-					} else if path := w.searchAIResidentPath(e, e.x, e.y, at, maxSteps); len(path) > 0 &&
-						!w.residentPathCrossesDownBlock(e, e.x, e.y, path) {
+					if w.residentPathReaches(e, at, maxSteps) {
 						best, distance = at, d
 					}
 				}
@@ -927,7 +924,7 @@ func (w *World) residentWiderTrainingAnchor(e *entity, maxSteps int) (aiWaypoint
 			}
 			return false
 		})
-		if found && !w.residentPathCrossesDownBlock(e, e.x, e.y, w.searchAIResidentPath(e, e.x, e.y, at, maxSteps)) {
+		if found && w.residentPathReaches(e, at, maxSteps) {
 			return at, true
 		}
 	}

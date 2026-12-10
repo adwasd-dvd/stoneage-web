@@ -474,8 +474,9 @@ func (w *World) runResidentDangerRetry(e *entity, retry residentDangerRetry, now
 		return false
 	}
 	current, ok := w.residentDangerRetryAt(e, &w.game.Battle.Areas[area])
-	if !ok || !current.reportAt.Equal(retry.reportAt) {
-		return false
+	if !ok || !current.reportAt.Equal(retry.reportAt) ||
+		current.local && current.floor == e.floor && !w.residentPathReaches(e, current.anchor, residentDecisionLocalRange) {
+		return false // the report is kept
 	}
 	// Go by the entry checked now: the resident may have moved since, so
 	// the anchor, or local versus native route, can differ.
@@ -538,6 +539,12 @@ func runResidentHubTravel(w *World, e *entity, _ *residentWaitCap, _ time.Time) 
 func (w *World) runResidentTrainingCandidate(e *entity, c *residentWaitCap, spot residentLowerSpot, now time.Time) bool {
 	r := e.aiActor.resident
 	t := &r.training
+	// The walk is checked again at execution: an area on the way may have
+	// closed since the candidate was built (a model reply).
+	if w.residentDownBlocked(e, spot.area) ||
+		spot.transport == nil && e.floor == spot.floor && !w.residentPathReaches(e, spot.anchor, residentDecisionLocalRange) {
+		return false
+	}
 	if spot.lower {
 		c.lowerTierUntil = now.Add(residentWaitLowerTierHold)
 	}

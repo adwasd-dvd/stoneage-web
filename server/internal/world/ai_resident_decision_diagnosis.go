@@ -509,7 +509,8 @@ func (w *World) residentTransportCandidate(e *entity, stop trainingTransportStop
 	return landing, "", "", ""
 }
 
-// residentAreaAnchor finds the nearest reachable walkable tile of an area.
+// residentAreaAnchor finds the nearest walkable tile of an area that the
+// resident can reach without crossing an area closed by repeated downs.
 func (w *World) residentAreaAnchor(e *entity, area *data.EncountArea, maxSteps int) (aiWaypoint, bool) {
 	x, y := clamp(e.x, area.X1, area.X2), clamp(e.y, area.Y1, area.Y2)
 	for distance := 0; distance <= 2; distance++ {
@@ -523,7 +524,7 @@ func (w *World) residentAreaAnchor(e *entity, area *data.EncountArea, maxSteps i
 				if actual == nil || actual.Index != area.Index || !w.residentWalkable(e, at.x, at.y) {
 					continue
 				}
-				if at.reached(e.x, e.y) || len(w.searchAIResidentPath(e, e.x, e.y, at, maxSteps)) > 0 {
+				if w.residentPathReaches(e, at, maxSteps) {
 					return at, true
 				}
 			}

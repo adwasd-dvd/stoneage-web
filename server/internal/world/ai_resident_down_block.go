@@ -147,8 +147,14 @@ func (w *World) residentPathCrossesDownBlock(e *entity, x, y int, path []int) bo
 	return false
 }
 
-// residentPathReaches finds a walk to goal that avoids closed areas.
+// residentPathReaches is the one check for a training target on the current
+// map: the resident stands on it, or finds a walk there within maxSteps that
+// does not cross an area closed by repeated downs. Spot search, the decision
+// point's candidates and their execution all use it.
 func (w *World) residentPathReaches(e *entity, goal aiWaypoint, maxSteps int) bool {
+	if goal.reached(e.x, e.y) {
+		return true
+	}
 	path := w.searchAIResidentPath(e, e.x, e.y, goal, maxSteps)
 	return len(path) != 0 && !w.residentPathCrossesDownBlock(e, e.x, e.y, path)
 }
