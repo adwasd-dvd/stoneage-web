@@ -136,6 +136,13 @@ func (w *World) hasSparringCompany(human *entity) bool {
 // started when sparring company is in the party, closed as soon as any
 // event or tick finds it gone, so nothing after the company left counts.
 func (w *World) humanHabitSessionNow(human *entity) *humanHabitSession {
+	return w.humanHabitSessionAfter(human, 0)
+}
+
+// humanHabitSessionAfter is humanHabitSessionNow for an event that already
+// changed the bag by changed recovery items (bought +n, used −n). A session
+// the event opens counts what was carried before it.
+func (w *World) humanHabitSessionAfter(human *entity, changed int) *humanHabitSession {
 	roster := w.aiActors
 	if roster == nil || human == nil || human.aiActor != nil {
 		return nil
@@ -153,7 +160,7 @@ func (w *World) humanHabitSessionNow(human *entity) *humanHabitSession {
 			roster.habitSessions = make(map[*entity]*humanHabitSession)
 		}
 		s = &humanHabitSession{band: max(0, human.char.Level-1) / humanHabitBandWidth, started: w.now(),
-			commands: map[string]int{}, carried: w.countRecoveryItems(human)}
+			commands: map[string]int{}, carried: max(0, w.countRecoveryItems(human)-changed)}
 		roster.habitSessions[human] = s
 	}
 	return s
@@ -203,7 +210,7 @@ func (w *World) observeHumanSupplyUsed(e *entity, def *data.ItemDef, count int) 
 	if e == nil || e.aiActor != nil || count <= 0 || !isBattleRecovery(def) {
 		return
 	}
-	if s := w.humanHabitSessionNow(e); s != nil {
+	if s := w.humanHabitSessionAfter(e, -count); s != nil {
 		s.used += count
 		if w.countRecoveryItems(e) == 0 {
 			s.ranOut = true
@@ -216,7 +223,7 @@ func (w *World) observeHumanSupplyBought(e *entity, def *data.ItemDef, count int
 	if e == nil || e.aiActor != nil || count <= 0 || !isBattleRecovery(def) {
 		return
 	}
-	if s := w.humanHabitSessionNow(e); s != nil {
+	if s := w.humanHabitSessionAfter(e, count); s != nil {
 		s.bought += count
 	}
 }

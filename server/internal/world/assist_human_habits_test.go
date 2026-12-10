@@ -308,3 +308,39 @@ func TestHumanHabitUnreadableBookIsNotOverwritten(t *testing.T) {
 		}
 	})
 }
+
+// A session opened by a supply event counts what was carried before it: a
+// purchase is not carried in, and using the last potion was.
+func TestHumanHabitFirstEventCountsStockBeforeIt(t *testing.T) {
+	w, id, company, _ := habitWorld(t, "玩法首事件", 1)
+	w.Do(func() {
+		human := w.players[id]
+		medicine := w.cheapestResidentMedicine()
+		if medicine == nil {
+			t.Fatal("no recovery item in data")
+		}
+		// Buy before the first AI tick.
+		if !w.shopBuyUnits(human, &entity{name: "店"}, shopGood{def: medicine, fame: -1}, 2, 0, false) {
+			t.Fatal("shop purchase failed")
+		}
+		s := w.aiActors.habitSessions[human]
+		if s == nil || s.carried != 0 || s.bought != 2 {
+			t.Fatalf("bought items are not carried in: %+v", s)
+		}
+		w.releaseCompanion(company[0])
+		w.observeHumanHabits()
+		for i := range human.inv {
+			if human.inv[i] != nil && isBattleRecovery(w.itemDef(human.inv[i])) {
+				human.inv[i] = nil
+			}
+		}
+		// Use the last potion before the first AI tick of a new session.
+		slot := w.addItem(human.inv, w.newItem(medicine))
+		w.attachCompanion(human, company[0])
+		w.useUp(human, slot)
+		s = w.aiActors.habitSessions[human]
+		if s == nil || s.carried != 1 || s.used != 1 || !s.ranOut {
+			t.Fatalf("the last potion used was carried in: %+v", s)
+		}
+	})
+}
