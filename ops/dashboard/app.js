@@ -259,10 +259,17 @@ function residentTableRow(actor) {
   const health = actor.HP == null ? null : actor.HP + "/" + actor.MaxHP + " · " + actor.MP + "/" + actor.MaxMP;
   const rate = actor.aiTrainingRate;
   const { total } = residentPointLedger(actor);
-  const values = [actor.Name, actor.Level, actor.Trans, rate, total, actor.BehaviorRate, actor.BehaviorChange, actor.Gold,
+  const livelihood = actor.Livelihood || actor.aiLivelihood;
+  const generation = Number.isInteger(livelihood?.generation) && livelihood.generation > 0 ? livelihood.generation : null;
+  // Compact risk marker (#525): a negative balance, or a career under livelihood review (the cull path).
+  const marks = [total != null && total < 0 ? "负分" : null, Date.parse(livelihood?.due || "") > 0 ? "观察" : null]
+    .filter(Boolean);
+  const totalText = total?.toFixed(1) ?? (actor.Human ? null : "待更新");
+  const values = [actor.Name, actor.Level, actor.Trans, generation, rate, total, actor.BehaviorRate, actor.BehaviorChange, actor.Gold,
     map == null ? null : [String(map), actor.X, actor.Y], action || null,
     health == null ? null : [actor.HP, actor.MP], actor.BattlePet || null, actor.aiMount || null];
-  const cells = [actor.Level, actor.Trans, rate?.toFixed(1), total?.toFixed(1) ?? (actor.Human ? null : "待更新"),
+  const cells = [actor.Level, actor.Trans, generation == null ? null : "第 " + generation + " 世", rate?.toFixed(1),
+    marks.length && totalText ? totalText + " · " + marks.join(" · ") : totalText,
     signedBehaviorPoints(actor.BehaviorRate),
     actor.BehaviorChange == null && actor.BehaviorRate != null ? "尚无变动" : signedBehaviorPoints(actor.BehaviorChange),
     actor.Gold,
@@ -323,8 +330,8 @@ function renderGameSaves() {
     row.append(nameCell);
     for (const [index, value] of cells.entries()) {
       const cell = node("td", value ?? "—");
-      if (index === 5 && actor.BehaviorChangeAt) cell.title = stamp(actor.BehaviorChangeAt);
-      if (index === 8 && actor.Decision) cell.title = actor.Decision;
+      if (index === 6 && actor.BehaviorChangeAt) cell.title = stamp(actor.BehaviorChangeAt);
+      if (index === 9 && actor.Decision) cell.title = actor.Decision;
       row.append(cell);
     }
     return row;

@@ -549,5 +549,40 @@ class ResidentStoryTest(unittest.TestCase):
         self.assertEqual(curve[-2:], [[300, 1, 1], [400, 5, 1]])
 
 
+class RosterColumnsTest(unittest.TestCase):
+    def test_generation_and_balance_markers(self):
+        import re
+        import shutil
+        import subprocess
+        here = Path(__file__).parent
+        html = (here / "index.html").read_text()
+        head = html.split('id="game-sort-headers"')[1].split("</thead>")[0]
+        self.assertIn("第几世", head)
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node unavailable")
+        source = (here / "app.js").read_text()
+        pieces = [re.search(r"\nfunction %s\(.*?\n}\n" % name, source, re.S).group(0)
+                  for name in ("residentPointLedger", "signedBehaviorPoints", "residentTableRow")]
+        script = "const activityLabels = {};\n" + "".join(pieces) + """
+const rows = [
+  {Name: "a", TotalPoints: -3, aiLivelihood: {generation: 3, due: "2026-01-01T00:00:00Z"}},
+  {Name: "b", TotalPoints: 520, aiLivelihood: {generation: 1}},
+  {Name: "c", Human: true},
+].map(residentTableRow);
+console.log(JSON.stringify(rows.map((row) => ({values: row.values, cells: row.cells}))));
+"""
+        out = json.loads(subprocess.check_output([node, "-e", script], text=True))
+        columns = head.count("<th ")
+        for row in out:
+            self.assertEqual(len(row["values"]), columns)
+            self.assertEqual(len(row["cells"]), columns - 1)
+        self.assertEqual(out[0]["values"][3], 3)
+        self.assertEqual(out[0]["cells"][2], "第 3 世")
+        self.assertEqual(out[0]["cells"][4], "-3.0 · 负分 · 观察")
+        self.assertEqual(out[1]["cells"][4], "520.0")
+        self.assertIsNone(out[2]["values"][3])
+
+
 if __name__ == "__main__":
     unittest.main()
