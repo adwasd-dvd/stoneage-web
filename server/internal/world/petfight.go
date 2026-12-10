@@ -207,7 +207,10 @@ func (w *World) settlePet(e *entity, ft *fight) {
 	if ft.b.F[ft.slot].HP <= 0 && !ft.room.pvp && !ft.b.NoRisk && !ft.b.F[ft.slot].Flown {
 		p.addVariableAI(battle.AIFixPlayerDead / div)
 	}
-	p.HP = max(1, pf.HP)
+	p.HP = ft.petFighterHP(p, pf)
+	if pf.HP <= 0 {
+		e.assist.petSwap.fallen = p // the assist may send another pet before the next battle (#623)
+	}
 }
 
 // settleRecalled 是收回宠物时的 BATTLE_Exit：HP 写回（倒下的回到 1）、累计的忠诚度变动与倒下的惩罚；
@@ -239,6 +242,14 @@ func (w *World) settleRecalled(e *entity, ft *fight, pf *battle.Fighter) {
 		if !ft.room.pvp {
 			w.petDeathLoss(e, p)
 		}
+	}
+	if pf.HP <= 0 {
+		e.assist.petSwap.fallen = p
+	}
+	if ft.pet == e.pets.Ride {
+		// Still the mount (#623): settleRide writes the one HP at the end.
+		ft.mountFighterLoss += min(p.HP, pf.MaxHP) - pf.HP
+		return
 	}
 	p.HP = max(1, pf.HP)
 }
@@ -313,7 +324,30 @@ func (w *World) battlePetResults(e *entity, ft *fight, active, mount int) []prot
 	raw := ft.recalledPetExp
 	results := make([]proto.PetResult, 0, 2)
 	activeSlot, mountSlot := ft.pet, e.pets.Ride
-	if !ft.b.ShareExp {
+	if activeSlot >= 0 && activeSlot == mountSlot {
+		// The same pet is the mount and the battle pet. This is deliberate
+		// (owner decision 2026-12-10, #623): the original "卡骑战" trick stays
+		// as a server feature. BATTLE_AddExp adds both shares, the fighter's
+		// and 60% for the mount, to the pet's one pending total, and
+		// BATTLE_GetExpGold settles that total once. It skips a pet that is
+		// down, so a fallen fighter loses the mount's share as well.
+		total := raw[activeSlot]
+		raw[activeSlot] = 0
+		f := ft.b.F[ft.slot]
+		if pf := ft.b.F[ft.slot+5]; pf == nil || pf.HP <= 0 {
+			total = 0
+		} else {
+			if pf.Alive() {
+				total += active
+			}
+			if f.Ride != nil {
+				total += mount
+			}
+		}
+		if total > 0 && e.pets.Pets[activeSlot] != nil {
+			results = append(results, w.battlePetResult(e, ft, activeSlot, total))
+		}
+	} else if !ft.b.ShareExp {
 		if activeSlot >= 0 {
 			active += raw[activeSlot]
 			raw[activeSlot] = 0

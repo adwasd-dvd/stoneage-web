@@ -18,7 +18,7 @@ export interface ProfessionBattleSkill { slot: number; name: string; mp: number;
 export interface BattleSelfState { mp: number; professionCharging?: boolean; petForgotten?: number; }
 export interface ShopItem { name: string; level: number; price: number; image: number; info: string; sealed: boolean; slot: number; pile: number; fame: number; }
 export interface PetSkill { slot: number; id: number; name: string; memo: string; field: number; target: number; func: string; option: string; }
-export interface PetInfo { slot: number; name: string; freeName: string; sprite: number; level: number; exp: number; nextExp: number; hp: number; maxHp: number; atk: number; def: number; agi: number; loyalty: number; attrs: number[]; trans: number; maxSkill: number; skills: PetSkill[]; state: string; canRename: boolean; rideable: boolean; items: InvItem[]; guard: boolean; ext: PetExt; rideInfo: string; fused?: boolean; egg?: PetEgg; }
+export interface PetInfo { slot: number; name: string; freeName: string; sprite: number; level: number; exp: number; nextExp: number; hp: number; maxHp: number; atk: number; def: number; agi: number; loyalty: number; attrs: number[]; trans: number; maxSkill: number; skills: PetSkill[]; state: string; canRename: boolean; rideable: boolean; items: InvItem[]; guard: boolean; ext: PetExt; rideInfo: string; fused?: boolean; egg?: PetEgg; autoSwap?: boolean; }
 export interface PetEgg { feeds: number; wait: number; nutrient: number[]; }
 export interface PetExt { rank: number; getLevel: number; enemyId: number; alloc: number[]; std: number[]; grow: number[]; real: number[]; init: number[]; resist: number[]; critical: number; counter: number; rare: number; vai: number; magic: number[]; }
 export interface GmItem { cmd: string; name: string; group: string; args: string[]; kinds: string[]; defaults: string[]; hint: string; }
@@ -27,7 +27,7 @@ export interface QuestEntry { id: number; name: string; state: string; hint: str
 export interface AddressEntry { slot: number; used: boolean; name: string; level: number; dp: number; online: number; face: number; trans: number; }
 export interface PetResult { slot: number; name: string; exp: number; levelUp: number; level: number; }
 
-export interface C2SAssistConfig { t: "AssistConfig"; regularEncounters: boolean; hunt: string; healHP: number; petHP: number; keepMP: number; medicine: boolean; spirits: boolean; waterBreath: boolean; pauseEncounterHP: number; resumeEncounterHP: number; }
+export interface C2SAssistConfig { t: "AssistConfig"; regularEncounters: boolean; hunt: string; healHP: number; petHP: number; keepMP: number; medicine: boolean; spirits: boolean; waterBreath: boolean; pauseEncounterHP: number; resumeEncounterHP: number; petSwap?: boolean; petSwapHP?: number; petSwapLoyalty?: number; petSwapDown?: boolean; petSwapQuality?: boolean; petSwapRide?: boolean; petSwapOrder?: number[]; }
 export interface C2SAssistCatalogReq { t: "AssistCatalogReq"; }
 export interface C2SAssistPartyRecruit { t: "AssistPartyRecruit"; action: string; count: number; purpose: string; residentId: number; }
 export interface C2SAssistTaskControl { t: "AssistTaskControl"; id: string; action: string; confirmPet: boolean; confirmGold: boolean; confirmTicket: boolean; goldLimit: number; confirmCraft: boolean; confirmRebirth: string; confirmItems: number[]; }
@@ -73,6 +73,7 @@ export interface C2SPetState { t: "PetState"; slot: number; state: string; }
 export interface C2SPetRename { t: "PetRename"; slot: number; name: string; }
 export interface C2SPetDrop { t: "PetDrop"; slot: number; }
 export interface C2SPetRide { t: "PetRide"; slot: number; }
+export interface C2SPetAutoSwap { t: "PetAutoSwap"; slot: number; allow: boolean; }
 export interface C2SItemMove { t: "ItemMove"; from: number; to: number; }
 export interface C2SPetItemEquip { t: "PetItemEquip"; pet: number; from: number; to: number; }
 export interface C2SPetSkillUse { t: "PetSkillUse"; pet: number; skill: number; data: string; }
@@ -90,7 +91,7 @@ export interface C2SGmListReq { t: "GmListReq"; kind: string; }
 export interface C2SQuestReq { t: "QuestReq"; }
 export interface C2SGmDetailReq { t: "GmDetailReq"; kind: string; id: number; }
 export interface C2SLogout { t: "Logout"; }
-export type C2S = C2SAssistConfig | C2SAssistCatalogReq | C2SAssistPartyRecruit | C2SAssistTaskControl | C2SSetFlags | C2SCardExchange | C2SCardDelete | C2SMailSend | C2SPetMail | C2SFamily | C2SAction | C2SMind | C2STrade | C2SParty | C2SPartyKick | C2SVendor | C2SBattleHelp | C2SStopStayEncounter | C2SBattleDone | C2SBattleDoneSupport | C2SJoinBattle | C2SDuel | C2SRegister | C2SResetPassword | C2SAccountInfoReq | C2SChangePassword | C2SChangeSecret | C2SLogin | C2SSelectLine | C2SCharList | C2SCharCreate | C2SCharDelete | C2SCharEnter | C2SMapReq | C2SNpcListReq | C2SMove | C2STurn | C2STalk | C2SChat | C2SReturnHome | C2SBattleCommand | C2SBattlePetCommand | C2SPetState | C2SPetRename | C2SPetDrop | C2SPetRide | C2SItemMove | C2SPetItemEquip | C2SPetSkillUse | C2SItemUse | C2SProfessionFieldUse | C2SMagicUse | C2SItemDrop | C2SGoldDrop | C2SPickUp | C2SStatUp | C2SNpcWindowReply | C2SPing | C2SGmCommand | C2SGmListReq | C2SQuestReq | C2SGmDetailReq | C2SLogout;
+export type C2S = C2SAssistConfig | C2SAssistCatalogReq | C2SAssistPartyRecruit | C2SAssistTaskControl | C2SSetFlags | C2SCardExchange | C2SCardDelete | C2SMailSend | C2SPetMail | C2SFamily | C2SAction | C2SMind | C2STrade | C2SParty | C2SPartyKick | C2SVendor | C2SBattleHelp | C2SStopStayEncounter | C2SBattleDone | C2SBattleDoneSupport | C2SJoinBattle | C2SDuel | C2SRegister | C2SResetPassword | C2SAccountInfoReq | C2SChangePassword | C2SChangeSecret | C2SLogin | C2SSelectLine | C2SCharList | C2SCharCreate | C2SCharDelete | C2SCharEnter | C2SMapReq | C2SNpcListReq | C2SMove | C2STurn | C2STalk | C2SChat | C2SReturnHome | C2SBattleCommand | C2SBattlePetCommand | C2SPetState | C2SPetRename | C2SPetDrop | C2SPetRide | C2SPetAutoSwap | C2SItemMove | C2SPetItemEquip | C2SPetSkillUse | C2SItemUse | C2SProfessionFieldUse | C2SMagicUse | C2SItemDrop | C2SGoldDrop | C2SPickUp | C2SStatUp | C2SNpcWindowReply | C2SPing | C2SGmCommand | C2SGmListReq | C2SQuestReq | C2SGmDetailReq | C2SLogout;
 export type C2SType = C2S["t"];
 
 export interface S2CAssistCatalog { t: "AssistCatalog"; scripts: AssistScript[]; }

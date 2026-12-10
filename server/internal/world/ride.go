@@ -112,76 +112,94 @@ func (w *World) refreshManorRide(e *entity, old famView) {
 }
 
 // PetRide 是 FAMILY_RidePet：slot 为 -1 或已经骑着时下来；否则依次检查后骑上第 slot 格的宠物。
-// 原版没挡骑出战中的宠物（那行注释掉了），这里骑上去时把它从出战改掉，免得同一只既出战又被骑。
 func (w *World) PetRide(charID, slot int) {
 	w.Do(func() {
-		e := w.players[charID]
-		if e == nil {
-			return
+		if e := w.players[charID]; e != nil {
+			w.requestPetRide(e, slot)
 		}
-		if e.trade != nil || e.stall != nil || e.buying != nil {
-			return // 放在交易桌 / 摊位上的宠物不能骑（骑着的也不能放上去）
-		}
-		if e.fight != nil {
-			w.sysMsg(e, "战斗中不可骑宠！", colorYellow)
-			return
-		}
-		if e.char.Pig > 0 && slot >= 0 && e.pets.Ride < 0 {
-			w.sysMsg(e, "目前你处于乌力化状态，不能骑乘宠物。", colorYellow) // family.c FAMILY_RidePet
-			return
-		}
-		if slot < 0 || e.pets.Ride >= 0 {
-			if e.pets.Ride >= 0 {
-				w.dismount(e)
-				w.petsChanged(e)
-			}
-			return
-		}
-		p := w.petAt(e, slot)
-		if p == nil || p.Away {
-			return
-		}
-		if p.Egg != nil {
-			w.sysMsg(e, "宠物蛋不能骑乘。", colorYellow) // #584
-			return
-		}
-		if lr := learnRide(e); lr < p.Level {
-			w.sysMsg(e, fmt.Sprintf("你目前只能骑乘等级小于%d级的宠。", lr), colorYellow)
-			return
-		}
-		if w.petLoyalty(e, p) < 100 {
-			w.sysMsg(e, "该骑宠的忠小于100", colorYellow)
-			return
-		}
-		if e.char.Level+RideLevel < p.Level {
-			w.sysMsg(e, fmt.Sprintf("你最高只能骑宠等级比你大%d级的宠。", RideLevel), colorYellow)
-			return
-		}
-		if p.Trans > RideTrans {
-			return
-		}
-		if p.Trans > 0 { // FamilyRideFunction：转生过的宠物不能骑
-			w.sysMsg(e, "【系统提示】由于["+p.displayName()+"]已经转生，所以无法骑乘。", colorRed)
-			return
-		}
-		if w.mountSprite(e, p.Sprite) == 0 {
-			if w.game.Ride.ManorIndex(p.Sprite) >= 0 {
-				w.sysMsg(e, "需要加入符合条件的庄园家族，或学习这只宠物的骑乘书。", colorYellow)
-			} else if _, sprite := w.game.Ride.EquipmentRide(e.char.Sprite, p.Sprite); sprite > 0 {
-				w.sysMsg(e, "需要穿戴镶有对应宝石的精工装备。", colorYellow)
-			}
-			return
-		}
-		w.setMountedPet(e, slot)
 	})
 }
 
+// requestPetRide is the ride request itself, shared by the pet window, the
+// assist and residents. It reports whether the character now rides slot (or
+// is on foot when slot is -1).
+//
+// FAMILY_RidePet does not refuse the pet that is out to fight (the original
+// check is disabled), so mounting the battle pet leaves it as both the ride
+// pet and the battle pet. That is the original "卡骑战" trick and is kept on
+// purpose as a server feature (owner decision 2026-12-10, #623). The other
+// order stays closed as in the original: lssproto_KS refuses the ride pet.
+func (w *World) requestPetRide(e *entity, slot int) bool {
+	if e.trade != nil || e.stall != nil || e.buying != nil {
+		return false // 放在交易桌 / 摊位上的宠物不能骑（骑着的也不能放上去）
+	}
+	if e.fight != nil {
+		w.sysMsg(e, "战斗中不可骑宠！", colorYellow)
+		return false
+	}
+	if e.char.Pig > 0 && slot >= 0 && e.pets.Ride < 0 {
+		w.sysMsg(e, "目前你处于乌力化状态，不能骑乘宠物。", colorYellow) // family.c FAMILY_RidePet
+		return false
+	}
+	if slot < 0 || e.pets.Ride >= 0 {
+		if e.pets.Ride >= 0 {
+			w.dismount(e)
+			w.petsChanged(e)
+		}
+		return slot < 0
+	}
+	p := w.petAt(e, slot)
+	if p == nil || p.Away {
+		return false
+	}
+	if p.Egg != nil {
+		w.sysMsg(e, "宠物蛋不能骑乘。", colorYellow) // #584
+		return false
+	}
+	if lr := learnRide(e); lr < p.Level {
+		w.sysMsg(e, fmt.Sprintf("你目前只能骑乘等级小于%d级的宠。", lr), colorYellow)
+		return false
+	}
+	if w.petLoyalty(e, p) < 100 {
+		w.sysMsg(e, "该骑宠的忠小于100", colorYellow)
+		return false
+	}
+	if e.char.Level+RideLevel < p.Level {
+		w.sysMsg(e, fmt.Sprintf("你最高只能骑宠等级比你大%d级的宠。", RideLevel), colorYellow)
+		return false
+	}
+	if p.Trans > RideTrans {
+		return false
+	}
+	if p.Trans > 0 { // FamilyRideFunction：转生过的宠物不能骑
+		w.sysMsg(e, "【系统提示】由于["+p.displayName()+"]已经转生，所以无法骑乘。", colorRed)
+		return false
+	}
+	if w.mountSprite(e, p.Sprite) == 0 {
+		if w.game.Ride.ManorIndex(p.Sprite) >= 0 {
+			w.sysMsg(e, "需要加入符合条件的庄园家族，或学习这只宠物的骑乘书。", colorYellow)
+		} else if _, sprite := w.game.Ride.EquipmentRide(e.char.Sprite, p.Sprite); sprite > 0 {
+			w.sysMsg(e, "需要穿戴镶有对应宝石的精工装备。", colorYellow)
+		}
+		return false
+	}
+	w.mountPetKeepingBattle(e, slot)
+	return true
+}
+
+// setMountedPet is the residents' own mount choice: their planner picks a
+// separate battle pet, so the mounted pet stops fighting here. A ride request
+// (requestPetRide) keeps the battle pet instead.
 func (w *World) setMountedPet(e *entity, slot int) {
-	e.pets.Ride = slot
-	e.pets.RideInlaySprite = w.inlayMountSprite(e, e.pets.Pets[slot].Sprite)
 	if e.pets.Battle == slot {
 		e.pets.Battle = -1
 	}
+	w.mountPetKeepingBattle(e, slot)
+}
+
+func (w *World) mountPetKeepingBattle(e *entity, slot int) {
+	e.pets.Ride = slot
+	e.pets.RideInlaySprite = w.inlayMountSprite(e, e.pets.Pets[slot].Sprite)
 	e.pets.Standby &^= 1 << slot // lssproto_SPET：骑着的宠物不待命
 	w.updateSprite(e)
 	w.petsChanged(e)
@@ -271,6 +289,17 @@ func (w *World) learnRideItem(e *entity, slot int, def *data.ItemDef) {
 	w.petsChanged(e)
 }
 
+// petFighterHP is the HP a pet leaves battle with (BATTLE_Exit: at least 1).
+// When the same pet was also the mount, what it lost in that role comes off
+// too, because the original keeps one HP for both roles.
+func (ft *fight) petFighterHP(p *Pet, pf *battle.Fighter) int {
+	hp := pf.HP
+	if p == ft.mountPet {
+		hp -= ft.mountLoss
+	}
+	return max(1, hp)
+}
+
 // mount 把骑着的宠物换成战斗数值（BATTLE_getRidePet）。
 func (w *World) mount(e *entity) *battle.Mount {
 	if e.pets.Ride < 0 {
@@ -307,7 +336,11 @@ func (w *World) settleRide(e *entity, ft *fight) {
 		return
 	}
 	if p := e.pets.Pets[e.pets.Ride]; p != nil {
-		p.HP = max(1, f.Ride.HP)
+		if e.pets.Ride == ft.pet {
+			// Also out as the battle pet: settlePet writes the one HP.
+			ft.mountPet, ft.mountLoss = p, min(p.HP, f.Ride.MaxHP)-f.Ride.HP
+		}
+		p.HP = max(1, f.Ride.HP-ft.mountFighterLoss)
 	}
 	if f.Ride.Fell {
 		w.dismount(e)

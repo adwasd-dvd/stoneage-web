@@ -74,6 +74,7 @@ type aiActorRoster struct {
 	adaptiveTraining                                      bool
 	fixedLevelingCampaign                                 bool
 	goalSegments                                          bool
+	petSwap                                               bool // residents use the assist's automatic pet swap (#623)
 	residentRescue                                        bool
 	nextPublicResidentChat                                time.Time
 	petCatalog                                            *residentExchangeCatalog

@@ -94,9 +94,16 @@ type fight struct {
 	slot int            // 玩家在战斗中的位置
 	cmd  *battle.Command
 	// pet 是出战的宠物在宠物栏的格位（-1 没带），站在 slot+5；petCmd 是它这回合的指令
-	pet                     int
-	petCmd                  *battle.Command
-	recalledPetExp          [PetSlots]int
+	pet            int
+	petCmd         *battle.Command
+	recalledPetExp [PetSlots]int
+	// One pet as both mount and battle pet (#623) has a single HP in the
+	// original. The battle keeps the two roles apart, so settlement adds the
+	// losses: mountPet / mountLoss are what it lost as the mount, and
+	// mountFighterLoss what it lost as a fighter before being recalled.
+	mountPet                *Pet
+	mountLoss               int
+	mountFighterLoss        int
 	rescuePending           bool // BATTLE_CHARMODE_RESCUE until the next round.
 	swapTo                  int  // 这回合要叫出的宠物格位（换宠物的指令）
 	babyCaptureAttempts     int
@@ -1387,7 +1394,7 @@ func (w *World) abandonBattle(e *entity) {
 	e.char.Magic = magicString(e.magic)
 	w.settleRide(e, ft)
 	if pf := ft.b.F[ft.slot+5]; ft.pet >= 0 && pf != nil && e.pets.Pets[ft.pet] != nil {
-		e.pets.Pets[ft.pet].HP = max(1, pf.HP)
+		e.pets.Pets[ft.pet].HP = ft.petFighterHP(e.pets.Pets[ft.pet], pf)
 		e.char.Pets = e.pets.String()
 	}
 	e.fight = nil

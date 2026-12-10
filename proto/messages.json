@@ -40,7 +40,7 @@
       ["exp", "int"], ["nextExp", "int"], ["hp", "int"], ["maxHp", "int"], ["atk", "int"], ["def", "int"], ["agi", "int"],
       ["loyalty", "int"], ["attrs", "int[]"], ["trans", "int"], ["maxSkill", "int"], ["skills", "PetSkill[]"],
       ["state", "string"], ["canRename", "bool"], ["rideable", "bool"], ["items", "InvItem[]"], ["guard", "bool"], ["ext", "PetExt"], ["rideInfo", "string"],
-      ["fused", "bool?"], ["egg", "PetEgg?"]],
+      ["fused", "bool?"], ["egg", "PetEgg?"], ["autoSwap", "bool?"]],
     "PetEgg": [["feeds", "int"], ["wait", "int"], ["nutrient", "int[]"]],
     "PetExt": [["rank", "int"], ["getLevel", "int"], ["enemyId", "int"], ["alloc", "int[]"], ["std", "int[]"],
       ["grow", "int[]"], ["real", "int[]"], ["init", "int[]"], ["resist", "int[]"], ["critical", "int"], ["counter", "int"],
@@ -52,7 +52,8 @@
     "PetResult": [["slot", "int"], ["name", "string"], ["exp", "int"], ["levelUp", "int"], ["level", "int"]]
   },
   "c2s": {
-    "AssistConfig": [["regularEncounters", "bool"], ["hunt", "string"], ["healHP", "int"], ["petHP", "int"], ["keepMP", "int"], ["medicine", "bool"], ["spirits", "bool"], ["waterBreath", "bool"], ["pauseEncounterHP", "int"], ["resumeEncounterHP", "int"]],
+    "AssistConfig": [["regularEncounters", "bool"], ["hunt", "string"], ["healHP", "int"], ["petHP", "int"], ["keepMP", "int"], ["medicine", "bool"], ["spirits", "bool"], ["waterBreath", "bool"], ["pauseEncounterHP", "int"], ["resumeEncounterHP", "int"],
+      ["petSwap", "bool?"], ["petSwapHP", "int?"], ["petSwapLoyalty", "int?"], ["petSwapDown", "bool?"], ["petSwapQuality", "bool?"], ["petSwapRide", "bool?"], ["petSwapOrder", "int[]?"]],
     "AssistCatalogReq": [],
     "AssistPartyRecruit": [["action", "string"], ["count", "int"], ["purpose", "string"], ["residentId", "int"]],
     "AssistTaskControl": [["id", "string"], ["action", "string"], ["confirmPet", "bool"], ["confirmGold", "bool"], ["confirmTicket", "bool"], ["goldLimit", "int"], ["confirmCraft", "bool"], ["confirmRebirth", "string"], ["confirmItems", "int[]"]],
@@ -100,6 +101,7 @@
     "PetRename": [["slot", "int"], ["name", "string"]],
     "PetDrop": [["slot", "int"]],
     "PetRide": [["slot", "int"]],
+    "PetAutoSwap": [["slot", "int"], ["allow", "bool"]],
     "ItemMove": [["from", "int"], ["to", "int"]],
     "PetItemEquip": [["pet", "int"], ["from", "int"], ["to", "int"]],
     "PetSkillUse": [["pet", "int"], ["skill", "int"], ["data", "string"]],

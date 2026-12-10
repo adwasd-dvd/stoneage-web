@@ -240,9 +240,10 @@ func (w *World) residentDecisionOptions(e *entity, d residentTrainingDiagnosis) 
 			if e.pets.Pets[slot] != pet || !w.residentBattlePetAvailable(e, slot) {
 				return false
 			}
-			e.pets.Battle = slot
+			if !w.requestPetState(e, slot, "battle") { // the ordinary swap request (#623)
+				return false
+			}
 			e.aiActor.resident.petSwap = &residentPetSwapHold{pet: pet, area: area.Index, until: w.now().Add(residentPetSwapHoldFor)}
-			w.petsChanged(e)
 			w.recordAIProfile(e.aiActor, "战宠", residentPetQualityName+"，换上"+pet.displayName())
 			return true
 		})
