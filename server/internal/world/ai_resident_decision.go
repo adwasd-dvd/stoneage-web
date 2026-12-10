@@ -484,7 +484,7 @@ func (w *World) runResidentDangerRetry(e *entity, retry residentDangerRetry, now
 	sample.UnsafeLoadout, sample.UnsafeUntil = nil, time.Time{}
 	r.training.known[current.area] = sample
 	r.retryTrainingRoute, r.nextRouteCheck = time.Time{}, time.Time{}
-	r.downGuard.startRetry(current.area, now)
+	r.downGuard.startRetry(current.area, current.floor, now)
 	t := &r.training
 	t.gateRecheck, t.noPracticeUntil, t.nextAdvice = time.Time{}, time.Time{}, time.Time{}
 	w.recordAIProfile(e.aiActor, "路线恢复", fmt.Sprintf("「%s」的危险战报已过 %d 小时，满状态谨慎重试", current.name, int(current.age.Hours())))

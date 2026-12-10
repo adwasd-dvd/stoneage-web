@@ -1201,44 +1201,79 @@ func TestResidentDecisionDoesNotWalkThroughABlockedArea(t *testing.T) {
 	})
 }
 
-// A careful retry is a probe: one character down while it runs closes the
-// retried area at once (#570 replay: a retry led to 11 downs on Jiru).
+// A careful retry is a probe: one character down on the retry trip closes
+// the retried area at once (#570 replay: a retry led to 11 downs on Jiru).
+// The probe ends with the retry decision and its trip (Codex on 1111b5c4f):
+// later downs elsewhere are ordinary ones.
 func TestResidentDecisionRetryEndsAtTheFirstDown(t *testing.T) {
 	w, _, _ := setup(t)
 	w.Do(func() {
 		e, now, _ := decisionResident(t, w, "")
 		r := e.aiActor.resident
-		area := w.residentEncounterArea(312)
-		other := w.residentEncounterArea(470)
-		if area == nil || other == nil {
+		east, west := w.residentEncounterArea(312), w.residentEncounterArea(470)
+		if east == nil || west == nil || east.Floor != 300 {
 			t.Skip("no Jiru fields")
 		}
-		// Outside a retry, one down does not close an area.
-		w.noteResidentCharacterDown(e, other)
-		if w.residentDownBlocked(e, other.Index) {
-			t.Fatal("a single ordinary down must not close the area")
+		w.placeOnFloor(e, 300, 527, 148, e.dir)
+		reset := func() {
+			r.downGuard = residentDownGuard{}
+			r.nativeRouteID, r.decision.active = "", nil
+			w.aiActors.decisions.DownBlocks = 0
 		}
-		r.downGuard.startRetry(area.Index, *now)
-		*now = now.Add(10 * time.Minute)
-		w.noteResidentCharacterDown(e, other) // went down on the way there
-		if !w.residentDownBlocked(e, area.Index) || !w.residentDownBlocked(e, other.Index) {
-			t.Fatalf("a down during the retry should close the retried area and where it happened: %+v", r.downGuard)
+		// The retry decision runs: a walk to a spot in the east field.
+		retry := func() {
+			reset()
+			r.downGuard.startRetry(east.Index, 300, *now)
+			r.decision.active = &residentDecisionActive{kind: residentOptionRetrySpot, id: residentOptionRetrySpot, at: *now}
+			r.training.replacement, r.training.replacementFloor = aiWaypoint{x: 527, y: 148}, 300
+			*now = now.Add(5 * time.Minute)
 		}
-		if w.aiActors.decisions.DownBlocks != 2 || r.downGuard.retryArea != 0 {
-			t.Fatalf("both blocks counted and the probe ended: %d %+v", w.aiActors.decisions.DownBlocks, r.downGuard)
+
+		// A down on the way there closes the retried area, and only it.
+		retry()
+		w.noteResidentCharacterDown(e, west)
+		if !w.residentDownBlocked(e, east.Index) || w.residentDownBlocked(e, west.Index) ||
+			w.aiActors.decisions.DownBlocks != 1 || r.downGuard.probe != nil {
+			t.Fatalf("a down on the retry trip should close just the retried area: %+v", r.downGuard)
 		}
 		if w.RecordAIHistory && !slices.ContainsFunc(e.aiActor.history, func(m aiActorMilestone) bool {
 			return m.Kind == "连续倒下" && strings.Contains(m.Text, "谨慎重试时倒下")
 		}) {
 			t.Fatal("the probe block should be recorded")
 		}
-		// After the probe window, a down counts normally again.
-		*now = now.Add(residentDownBlockCooldown)
-		r.downGuard.startRetry(area.Index, *now)
-		*now = now.Add(residentDangerRetryProbe)
-		w.noteResidentCharacterDown(e, area)
-		if w.residentDownBlocked(e, area.Index) {
-			t.Fatal("a down after the probe window is an ordinary down")
+		// A down on a native route to the retried area does too.
+		if route := residentNativeRouteByID("giiru-danna-training"); route != nil {
+			reset()
+			r.downGuard.startRetry(route.Destination.Encounter, route.Destination.Floor, *now)
+			r.decision.active = &residentDecisionActive{kind: residentOptionRetrySpot, at: *now}
+			r.training.replacementFloor = 0
+			r.nativeRouteID = route.ID
+			w.noteResidentCharacterDown(e, nil)
+			if !w.residentDownBlocked(e, route.Destination.Encounter) {
+				t.Fatal("a down on the route to the retried area should close it")
+			}
+		}
+
+		// Aborted probes: the decision ended, the resident took up another
+		// activity, or it heads somewhere else. Downs are ordinary then.
+		for name, abort := range map[string]func(){
+			"cancelled":      func() { r.decision.active = nil },
+			"another option": func() { r.decision.active = &residentDecisionActive{kind: residentOptionActivity, at: *now} },
+			"another target": func() { r.training.replacement = aiWaypoint{x: 424, y: 147} },
+			"another route":  func() { r.training.replacementFloor, r.nativeRouteID = 0, "giiru-danna-training" },
+			"window over":    func() { *now = now.Add(residentDangerRetryProbe) },
+		} {
+			retry()
+			if name == "another route" {
+				if route := residentNativeRouteByID("giiru-danna-training"); route == nil || route.Destination.Encounter == east.Index {
+					continue
+				}
+			}
+			abort()
+			w.noteResidentCharacterDown(e, west)
+			if w.residentDownBlocked(e, east.Index) || w.residentDownBlocked(e, west.Index) || r.downGuard.probe != nil {
+				t.Fatalf("%s: a down after the probe ended must not block: %+v", name, r.downGuard)
+			}
 		}
 	})
 }

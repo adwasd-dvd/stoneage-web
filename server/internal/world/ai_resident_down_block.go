@@ -27,20 +27,54 @@ const (
 
 // A careful retry of a stale danger report is a probe: in the #570 replay
 // one sent a resident that had idled in its village all hour in the control
-// arm to Jiru Island, where it went down 11 times. A character down while
-// the probe runs closes the retried area at once.
+// arm to Jiru Island, where it went down 11 times. A character down on the
+// retry trip closes the retried area at once. The probe lives only as long
+// as the retry decision and its trip: once the decision ends, the resident
+// takes up something else, or it heads for another place, a later down is
+// an ordinary one.
 const residentDangerRetryProbe = 30 * time.Minute
+
+type residentRetryProbe struct {
+	area, floor    int
+	started, until time.Time
+}
 
 type residentDownGuard struct {
 	downs   map[int][]time.Time // encounter area -> recent character downs
 	blocked map[int]time.Time   // encounter area -> blocked until
-	// retryArea is the area of a running danger retry, until retryUntil.
-	retryArea  int
-	retryUntil time.Time
+	probe   *residentRetryProbe // the running danger retry, if any
 }
 
-func (g *residentDownGuard) startRetry(area int, now time.Time) {
-	g.retryArea, g.retryUntil = area, now.Add(residentDangerRetryProbe)
+func (g *residentDownGuard) startRetry(area, floor int, now time.Time) {
+	g.probe = &residentRetryProbe{area: area, floor: floor, started: now, until: now.Add(residentDangerRetryProbe)}
+}
+
+// residentRetryProbeTrip reports that a down at area happened on the running
+// retry's trip: the retry is still the active decision, and the resident
+// went down in the retried area, is walking to a spot in it, or is on a
+// native route to it.
+func (w *World) residentRetryProbeTrip(e *entity, area *data.EncountArea) bool {
+	r := e.aiActor.resident
+	probe := r.downGuard.probe
+	if probe == nil || !w.now().Before(probe.until) {
+		return false
+	}
+	active := r.decision.active
+	if active == nil || active.kind != residentOptionRetrySpot || !active.at.Equal(probe.started) {
+		return false
+	}
+	if area != nil && area.Index == probe.area {
+		return true
+	}
+	if route := residentNativeRouteByID(r.nativeRouteID); route != nil {
+		return route.Destination.Encounter == probe.area
+	}
+	t := &r.training
+	if t.replacementFloor != probe.floor || e.floor != probe.floor || w.game.Battle == nil {
+		return false
+	}
+	target := w.game.Battle.AreaAt(probe.floor, t.replacement.x, t.replacement.y)
+	return target != nil && target.Index == probe.area
 }
 
 // noteResidentCharacterDown records a character down at an area, and at the
@@ -62,14 +96,23 @@ func (w *World) noteResidentCharacterDown(e *entity, area *data.EncountArea) {
 	if g.downs == nil {
 		g.downs, g.blocked = make(map[int][]time.Time), make(map[int]time.Time)
 	}
-	need := residentDownBlockCount
-	if probe := g.retryArea != 0 && now.Before(g.retryUntil); probe {
-		if !slices.Contains(areas, g.retryArea) {
-			areas = append(areas, g.retryArea)
+	// Only the retried area closes after one down on the retry trip; the
+	// probe ends at the first down either way.
+	probeArea := 0
+	if g.probe != nil {
+		if w.residentRetryProbeTrip(e, area) {
+			probeArea = g.probe.area
+			if !slices.Contains(areas, probeArea) {
+				areas = append(areas, probeArea)
+			}
 		}
-		need, g.retryArea, g.retryUntil = 1, 0, time.Time{}
+		g.probe = nil
 	}
 	for _, index := range areas {
+		need := residentDownBlockCount
+		if index == probeArea {
+			need = 1
+		}
 		kept := g.downs[index][:0]
 		for _, at := range g.downs[index] {
 			if now.Sub(at) < residentDownBlockWindow {
