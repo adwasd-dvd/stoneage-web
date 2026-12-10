@@ -2,29 +2,18 @@ package battle
 
 import "sa/server/internal/data"
 
-// BATTLE_TargetListSet uses the selected column and one of the two native
-// traversal orders, alternating the selected row with its opposite row.
-var toxinBowOrder = [5][2][5]int{
-	{{0, 2, 1, 4, 3}, {0, 1, 2, 3, 4}},
-	{{1, 0, 3, 2, 4}, {1, 3, 0, 2, 4}},
-	{{2, 4, 0, 1, 3}, {2, 0, 4, 1, 3}},
-	{{3, 1, 0, 2, 4}, {3, 1, 0, 2, 4}},
-	{{4, 2, 0, 1, 3}, {4, 2, 0, 1, 3}},
-}
-
 func (b *Battle) professionToxinTargets(a *Fighter, slot int) []int {
 	row := slot - slot%5
 	switch a.Weapon {
 	case data.ItemBow:
-		other := row
-		if row%SideOffset == 0 {
-			other += 5
-		} else {
-			other -= 5
-		}
-		targets := make([]int, 0, SideOffset)
-		for _, col := range toxinBowOrder[slot%5][b.randi(0, 1)] {
-			targets = append(targets, row+col, other+col)
+		// The toxin loop takes BATTLE_TargetListSet's list (battle_event.c:9371-9375)
+		// and walks it while ToList[i] != -1 (9391), so it stops at the attacker's slot.
+		var targets []int
+		for _, s := range b.bowTargetList(a, slot) {
+			if s < 0 {
+				break
+			}
+			targets = append(targets, s)
 		}
 		return targets
 	case data.ItemBoomerang:

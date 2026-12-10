@@ -192,6 +192,18 @@ func main() {
 		log.Error("换算经验存档失败", "err", err)
 		os.Exit(1)
 	}
+	if cfg.MigratePetTemplateSkills {
+		backup := fmt.Sprintf("%s.pre-581-%s.bak", cfg.DB, time.Now().Format("20060102-150405"))
+		_, err := world.MigratePetTemplateSkills(context.Background(), db, game.Battle, backup, log)
+		switch {
+		case errors.Is(err, world.ErrPetSkillDataMismatch):
+			// 存档没动、也没写完成标记：换上正确的数据后再开机就会执行
+			log.Error("拒绝给存量宠物补模板技能：数据不是 #581 修正后的版本", "err", err)
+		case err != nil:
+			log.Error("存量宠物补模板技能失败", "err", err)
+			os.Exit(1)
+		}
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -298,6 +310,13 @@ func main() {
 						log.Warn("旧脚本的路线入口加载失败", "err", err)
 					} else {
 						log.Info("旧脚本的原生入口已核对", "entrances", entrances)
+					}
+				}
+				if os.Getenv("STONEAGE_AI_RESIDENT_BBS") == "1" {
+					// Resident forum (#525); off unless explicitly enabled.
+					if err := w.EnableResidentBBS(); err != nil {
+						log.Error("居民论坛加载失败", "line", id, "err", err)
+						os.Exit(1)
 					}
 				}
 				if unifiedWorld {

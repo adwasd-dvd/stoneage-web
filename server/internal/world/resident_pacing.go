@@ -265,6 +265,8 @@ type ResidentWorldStatus struct {
 	WaitEscalations ResidentWaitEscalations `json:"wait_escalations"`
 	// Decisions counts training decision points (#523, #530 phase 5).
 	Decisions ResidentDecisionStats `json:"decisions"`
+	// PetFusion counts residents' fusion events, aggregate only (#584).
+	PetFusion ResidentFusionMetrics `json:"pet_fusion"`
 }
 
 // The dashboard uses character names and public game status for online humans.
@@ -302,6 +304,7 @@ type ResidentStatus struct {
 	Livelihood                                                     *residentLivelihood              `json:",omitempty"`
 	PetOffer                                                       *residentPetMarketStatus         `json:",omitempty"`
 	EncounterRecovery                                              *residentEncounterRecoveryStatus `json:",omitempty"`
+	PetFusion                                                      *residentFusionStatus            `json:",omitempty"`
 }
 
 type residentTrainingWaitStatus struct {
@@ -371,6 +374,7 @@ func (w *World) ResidentStatus(hostLimit int) (status ResidentWorldStatus) {
 			StallProposals: w.aiActors.stallProposals, StallModelMetered: w.aiActors.stallModelMetered,
 			StallInputTokens: w.aiActors.stallModelInput, StallOutputTokens: w.aiActors.stallModelOutput,
 			WaitEscalations: w.aiActors.waitEscalations,
+			PetFusion:       w.aiActors.fusion.snapshot(),
 		}
 		if q := w.aiActors.exchangeQuota; q != nil {
 			status.ExchangeDay, status.ExchangesToday = q.snapshot()
@@ -416,6 +420,9 @@ func (w *World) ResidentStatus(hostLimit int) (status ResidentWorldStatus) {
 				BehaviorSpent:     actor.resident.ledger.Spent,
 				BehaviorExchanges: cloneCounts(actor.resident.ledger.Counts),
 				EncounterRecovery: e.residentEncounterRecoveryStatus(),
+			}
+			if w.residentFusionOn() {
+				s.PetFusion = w.residentFusionStatusFor(e)
 			}
 			s.Spendable = max(0, s.Gold-s.CashReserve-s.Debt)
 			if b := actor.resident.ledger.Score; b != nil {

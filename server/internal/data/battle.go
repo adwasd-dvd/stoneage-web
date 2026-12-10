@@ -69,6 +69,9 @@ type EnemyTemp struct {
 	ModAI      int    // 忠诚度修正（E_T_MODAI，算宠物忠诚度的分母）
 	Slot       int    // 宠物的技能栏数（E_T_SLOT）
 	LimitLevel int    // 宠物的等级上限（E_T_LIMITLEVEL，0 为不限）
+	// FusionCode 是融合种族码（E_T_FUSIONCODE，enemybase1.txt 第 56 栏）：-1 不能融合，0..28 查 PetTable（petfusion 包）。
+	// 本服这份数据比原版多两栏（第 57 栏一律 0、第 58 栏与第 56 栏相同），都不读。
+	FusionCode int
 	Attr       [4]int // 地水火风 0..100
 	Status     [6]int // 毒、麻痹、睡眠、石化、酒醉、混乱抗性
 	Skills     [7]int // 宠物技能栏（petskill 编号，-1 为空），敌人按行动方针的 wa 权重选用
@@ -158,16 +161,14 @@ func num(s string, def int) int {
 	return v
 }
 
-// LoadBattle 读取战斗数据；dataDir 是 gamedata 目录。
-func LoadBattle(dataDir string) (*BattleData, error) {
-	d := &BattleData{Groups: map[int]*Group{}, Enemies: map[int]*Enemy{}, Temps: map[int]*EnemyTemp{}, BattleMap: map[int][3]int{}}
-	dir := filepath.Join(dataDir, "battle")
-
-	// enemybase1.txt：前 6 个字段是名字和 5 个素材名，之后是 ENEMYTEMP 整数（原版不足的行整行丢弃，这里取到形象为止即可）
-	lines, err := readLines(filepath.Join(dir, "enemybase1.txt"))
+// LoadEnemyTemps 按文件顺序读一份 enemybase 表（本服的或参考数据包的）。
+// 前 6 个字段是名字和 5 个素材名，之后是 ENEMYTEMP 整数（原版不足的行整行丢弃，这里取到形象为止即可）。
+func LoadEnemyTemps(path string) ([]*EnemyTemp, error) {
+	lines, err := readLines(path)
 	if err != nil {
 		return nil, err
 	}
+	var out []*EnemyTemp
 	for _, l := range lines {
 		c := cols(l)
 		if len(c) < 6+33 {
@@ -189,17 +190,40 @@ func LoadBattle(dataDir string) (*BattleData, error) {
 		if 6+48 < len(c) {
 			t.LimitLevel = max(0, v(48))
 		}
+		t.FusionCode = -1 // ENEMYTEMP_initEnemy 先把整数栏填 -1，空的或缺的栏不改
+		if 6+49 < len(c) {
+			t.FusionCode = v(49)
+		}
 		for i := 0; i < 5; i++ { // 素材名在第 2..6 栏，数值在 ENEMYTEMP 整数的 33..47（空的当 0，同 atoi）
 			if name := strings.TrimSpace(c[1+i]); name != "" && 6+35+i*3 < len(c) {
 				n := func(k int) int { return num(c[6+33+i*3+k], 0) }
 				t.AtomFix = append(t.AtomFix, AtomFix{name, n(0), n(1), n(2)})
 			}
 		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+// LoadSkills 读一份 petskill 表（本服的 petskill2.txt 或参考数据包的）。
+func LoadSkills(path string) (map[int]*Skill, error) { return loadSkills(path) }
+
+// LoadBattle 读取战斗数据；dataDir 是 gamedata 目录。
+func LoadBattle(dataDir string) (*BattleData, error) {
+	d := &BattleData{Groups: map[int]*Group{}, Enemies: map[int]*Enemy{}, Temps: map[int]*EnemyTemp{}, BattleMap: map[int][3]int{}}
+	dir := filepath.Join(dataDir, "battle")
+
+	temps, err := LoadEnemyTemps(filepath.Join(dir, "enemybase1.txt"))
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range temps {
 		d.Temps[t.TempNo] = t
 	}
 
 	// enemy1.txt：名字、行动方针、行动条件（_BATTLENPC_WARP_PLAYER），之后是 ENEMY 整数
-	if lines, err = readLines(filepath.Join(dir, "enemy1.txt")); err != nil {
+	lines, err := readLines(filepath.Join(dir, "enemy1.txt"))
+	if err != nil {
 		return nil, err
 	}
 	for _, l := range lines {

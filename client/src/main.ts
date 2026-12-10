@@ -13,7 +13,8 @@ import { ACTION_KEYS } from "./actions.ts";
 import { ETC, FieldPanel } from "./fieldpanel.ts";
 import { BattleScreen } from "./battle.ts";
 import { Shop } from "./shop.ts";
-import { PetSkillShop, drawPetSelect } from "./petshop.ts";
+import { PetSkillShop, drawPetFusion, drawPetSelect } from "./petshop.ts";
+import { noteEggs } from "./petfusion.ts";
 import { loadAi } from "./ai.ts";
 import { AiMemory } from "./aismart.ts";
 import type { AddressEntry, CharSummary, GmEntry, GmItem, PartyMember, QuestEntry, S2CBattleEnd, S2CFamilyStatus, S2CGmDetail, S2CInventory, S2CNpcWindow, S2CPets, S2CStatus, ServerGroup } from "./proto.gen.ts";
@@ -217,6 +218,14 @@ function drawNpcWindow(win: S2CNpcWindow, lines: string[]) {
     }, keyPressed.has("Escape"));
     return;
   }
+  if (win.kind === "petfusion") {
+    // 宠物融合选宠物（WINDOWS_MESSAGETYPE_PETFUSION，#584）：Esc 关掉不回传
+    drawPetFusion(ui, win, pets?.pets ?? [], (button, data) => {
+      modal = null;
+      if (button >= 0) app.net?.send({ t: "NpcWindowReply", id: win.id, seq: win.seq, button, data });
+    }, keyPressed.has("Escape"));
+    return;
+  }
   const W = 7, H = 5, x = (800 - W * 64) / 2, y = (600 - H * 48) / 2;
   ui.window(x, y, W, H, "npc-win");
   const reply = (button: number, data = "") => { modal = null; app.net?.send({ t: "NpcWindowReply", id: win.id, seq: win.seq, button, data }); };
@@ -291,7 +300,7 @@ const app: App = {
     c.on("FamilyStatus", (m) => { familyStatus = m; const w = familyWnd(); if (w) w.status = m; });
     c.on("Status", (m) => { selfStatus = m; });
     c.on("Inventory", (m) => { inventory = m; if (screen instanceof FieldScreen) screen.setInventory(m); });
-    c.on("Pets", (m) => { pets = m; if (screen instanceof FieldScreen) screen.setPets(m); });
+    c.on("Pets", (m) => { noteEggs(m.pets ?? [], performance.now()); pets = m; if (screen instanceof FieldScreen) screen.setPets(m); });
     c.on("PetSkillResult", (m) => { if (screen instanceof FieldScreen) screen.menus.items.mixResult(m.ok); });
     c.on("Flags", (m) => { etcFlag = m.flags; });
     // lssproto_PR_recv：离开（或被解散）时清掉队伍

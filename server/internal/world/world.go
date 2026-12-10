@@ -211,6 +211,9 @@ type World struct {
 	inboxMu sync.Mutex
 	inbox   []func()
 	wake    chan struct{}
+
+	// featureNPCs 是 .create 写了 feature= 的 NPC（data.NPC.Feature）：对应的设定关着时藏起来（petfusion.go）
+	featureNPCs []*entity
 }
 
 // New 创建一条线路的世界。seed 决定 NPC 的随机出生位置（不同线路的 NPC 站位可以不同）。
@@ -248,9 +251,13 @@ func New(game *data.Game, db store.Store, log *slog.Logger, seed int64) *World {
 			if n.Function == "TimeMan" {
 				w.timeMen = append(w.timeMen, e)
 			}
+			if n.Feature != "" {
+				w.featureNPCs = append(w.featureNPCs, e)
+			}
 		}
 	}
 	w.updateTimeMen()
+	w.updateFeatureNPCs()
 	w.towns = gmTowns(game)
 	return w
 }
@@ -293,6 +300,7 @@ func (w *World) Run(ctx context.Context) {
 		defer ticker.Stop()
 		residentTicks = ticker.C
 	}
+	w.updateFeatureNPCs() // 设定（Rules）在 New 之后才套上
 	for {
 		if transportTimer != nil {
 			next := w.nextBusLoop()
@@ -442,6 +450,9 @@ func (w *World) Enter(c store.Character, cl Client) {
 		}
 
 		e.pets = parsePets(c.Pets)
+		for _, pet := range e.pets.Pets {
+			w.resetEggTimer(pet) // CHAR_ResetPetEggFusionTime：上线时宠物栏里的蛋重新计时（离线不算）
+		}
 		e.magic = parseMagic(c.Magic)
 		e.addExp = parseAddExp(c.AddExp)
 		e.book = parseAddressBook(c.AddressBook)
@@ -855,6 +866,13 @@ func (w *World) talkNPC(p, n *entity) {
 		w.ridermanTalk(p, n)
 	case "Bus", "Airplane":
 		w.busTalk(p, n)
+	case "PetFusion":
+		// NPC_PetFusionManTalked：2 格内面对面（服务端替玩家转身，同精灵王）
+		if dist > 2 {
+			return
+		}
+		w.face(p, n)
+		w.petFusionTalk(p, n)
 	case "Transmigration":
 		// NPC_TransmigrationTalked：2 格内面对面（服务端替玩家转身）
 		if dist > 2 {

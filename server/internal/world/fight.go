@@ -307,7 +307,7 @@ func (w *World) joinRoom(room *battleRoom, m *entity, slot int) {
 	p := w.playerFighter(m, slot)
 	b.Add(p)
 	pet := -1
-	if i := m.pets.Battle; i >= 0 && m.pets.Pets[i] != nil && m.pets.Pets[i].HP > 0 {
+	if i := m.pets.Battle; i >= 0 && m.pets.Pets[i] != nil && m.pets.Pets[i].HP > 0 && m.pets.Pets[i].Egg == nil { // 宠物蛋不出战（#584）
 		pet = i
 		b.Add(w.petFighter(m, i, slot+5))
 	}
@@ -610,7 +610,7 @@ func (w *World) BattleCommand(charID int, kind string, target, item int) {
 			// lssproto_B 的 "S|n"：-1 收回，其余叫出第 n 格（骑着的不行，原版改为收回）；倒下的叫不出来（BATTLE_PetDefaultEntry）
 			c.Target = -1
 			e.fight.swapTo = -1
-			if item >= 0 && item < PetSlots && item != e.pets.Ride && e.pets.Pets[item] != nil {
+			if item >= 0 && item < PetSlots && item != e.pets.Ride && e.pets.Pets[item] != nil && e.pets.Pets[item].Egg == nil {
 				e.fight.swapTo = item
 				if e.pets.Pets[item].HP > 0 {
 					c.Swap = w.petFighter(e, item, e.fight.slot+5)

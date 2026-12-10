@@ -36,6 +36,9 @@ type Config struct {
 	Rules           RulesConfig `yaml:"rules"`    // 游戏规则（world.Rules）
 
 	StarterPets [4]int `yaml:"starterPets"` // 四个出生村的 1 级宠物，0 不发
+
+	// 开机时给存量宠物补上 #581 模板新增的技能（先备份数据库，只做一次）；默认关闭，由发布时打开
+	MigratePetTemplateSkills bool `yaml:"migratePetTemplateSkills"`
 }
 
 // RulesConfig 是 config.yaml 的 rules，对应 world.Rules（时间都以秒为单位）。没写的项目用原版的值。
@@ -70,6 +73,9 @@ type RulesConfig struct {
 	EnemyGuard       float64 `yaml:"enemyGuardRate"` // 敌人选防御的机会倍率（0..1；1 原版，0 不防御）
 	AngelPlayerTime  int     `yaml:"angelPlayerTime"`
 	AngelPlayerMin   int     `yaml:"angelPlayerMin"`
+	PetFusion        bool    `yaml:"petFusion"` // 开放宠物融合（融合 NPC、宠物蛋喂养与孵化）；预设关闭
+	// 居民也用融合（#584）；预设关闭，要 petFusion 也开着才有作用
+	ResidentPetFusion bool `yaml:"residentPetFusion"`
 
 	WatchOnly       bool  `yaml:"watchOnly"`       // WATCHFLOOR：参战只进入观战
 	WatchOnlyFloors []int `yaml:"watchOnlyFloors"` // WATCHFLOOR1–5
@@ -80,7 +86,7 @@ func rulesConfig(r world.Rules) RulesConfig {
 	return RulesConfig{EquipmentExpRate: r.EquipmentExpRate, ExpRate: r.ExpRate, ShareExp: r.ShareExp, BattleGold: r.BattleGold, DropRate: r.DropRate, EncounterRate: r.EncounterRate,
 		TurnTime: int(r.TurnTime / time.Second), LevelUpPoints: r.LevelUpPoints, GroundItem: int(r.GroundItem / time.Second),
 		GroundPet: int(r.GroundPet / time.Second), SharedGroundPets: r.SharedGroundPets, GroundGold: int(r.GroundGold / time.Second), FamilyFee: r.FamilyFee,
-		WatchOnly: r.WatchOnly, WatchOnlyFloors: r.WatchOnlyFloors, NoHelpFloors: r.NoHelpFloors, NoEscape: r.NoEscapeFloors, WorldTrans: r.WorldTrans, WorldLevel: r.WorldLevel, WorldFame: r.WorldFame, AllServTrans: r.AllServTrans, AllServLevel: r.AllServLevel, AllServFame: r.AllServFame, BusStep: int(r.BusStep / time.Millisecond), AirplaneStep: int(r.AirplaneStep / time.Millisecond), VendorTax: r.VendorTax, WalkSpeed: r.WalkSpeed, BattleSpeed: r.BattleSpeed, PetDeathLoss: r.PetDeathLoss, EnemyGuard: r.EnemyGuardRate, AngelPlayerTime: r.AngelPlayerTime, AngelPlayerMin: r.AngelPlayerMin}
+		WatchOnly: r.WatchOnly, WatchOnlyFloors: r.WatchOnlyFloors, NoHelpFloors: r.NoHelpFloors, NoEscape: r.NoEscapeFloors, WorldTrans: r.WorldTrans, WorldLevel: r.WorldLevel, WorldFame: r.WorldFame, AllServTrans: r.AllServTrans, AllServLevel: r.AllServLevel, AllServFame: r.AllServFame, BusStep: int(r.BusStep / time.Millisecond), AirplaneStep: int(r.AirplaneStep / time.Millisecond), VendorTax: r.VendorTax, WalkSpeed: r.WalkSpeed, BattleSpeed: r.BattleSpeed, PetDeathLoss: r.PetDeathLoss, EnemyGuard: r.EnemyGuardRate, AngelPlayerTime: r.AngelPlayerTime, AngelPlayerMin: r.AngelPlayerMin, PetFusion: r.PetFusion, ResidentPetFusion: r.ResidentPetFusion}
 }
 
 // world 检查数值的范围，换成 world.Rules。
@@ -119,7 +125,7 @@ func (c RulesConfig) world() (world.Rules, error) {
 	return world.Rules{EquipmentExpRate: c.EquipmentExpRate, ExpRate: c.ExpRate, ShareExp: c.ShareExp, BattleGold: max(0, min(100, c.BattleGold)), DropRate: c.DropRate, EncounterRate: c.EncounterRate,
 		TurnTime: sec(c.TurnTime), LevelUpPoints: c.LevelUpPoints, GroundItem: sec(c.GroundItem), GroundPet: sec(c.GroundPet), SharedGroundPets: c.SharedGroundPets,
 		GroundGold: sec(c.GroundGold), FamilyFee: c.FamilyFee,
-		WatchOnly: c.WatchOnly, WatchOnlyFloors: c.WatchOnlyFloors, NoHelpFloors: c.NoHelpFloors, NoEscapeFloors: c.NoEscape, WorldTrans: c.WorldTrans, WorldLevel: c.WorldLevel, WorldFame: c.WorldFame, AllServTrans: c.AllServTrans, AllServLevel: c.AllServLevel, AllServFame: c.AllServFame, BusStep: time.Duration(c.BusStep) * time.Millisecond, AirplaneStep: time.Duration(c.AirplaneStep) * time.Millisecond, VendorTax: c.VendorTax, WalkSpeed: c.WalkSpeed, BattleSpeed: c.BattleSpeed, PetDeathLoss: c.PetDeathLoss, EnemyGuardRate: c.EnemyGuard, AngelPlayerTime: c.AngelPlayerTime, AngelPlayerMin: c.AngelPlayerMin}, nil
+		WatchOnly: c.WatchOnly, WatchOnlyFloors: c.WatchOnlyFloors, NoHelpFloors: c.NoHelpFloors, NoEscapeFloors: c.NoEscape, WorldTrans: c.WorldTrans, WorldLevel: c.WorldLevel, WorldFame: c.WorldFame, AllServTrans: c.AllServTrans, AllServLevel: c.AllServLevel, AllServFame: c.AllServFame, BusStep: time.Duration(c.BusStep) * time.Millisecond, AirplaneStep: time.Duration(c.AirplaneStep) * time.Millisecond, VendorTax: c.VendorTax, WalkSpeed: c.WalkSpeed, BattleSpeed: c.BattleSpeed, PetDeathLoss: c.PetDeathLoss, EnemyGuardRate: c.EnemyGuard, AngelPlayerTime: c.AngelPlayerTime, AngelPlayerMin: c.AngelPlayerMin, PetFusion: c.PetFusion, ResidentPetFusion: c.ResidentPetFusion}, nil
 
 }
 
@@ -231,6 +237,9 @@ func loadConfig() (Config, string, error) {
 	}
 	if cfg.MaxChars < 1 || cfg.MaxChars > 8 {
 		return cfg, path, errors.New("maxChars 要在 1..8")
+	}
+	if cfg.Rules.ResidentPetFusion && !cfg.Rules.PetFusion {
+		cfg.Warnings = append(cfg.Warnings, "rules.residentPetFusion 要 rules.petFusion 也开着才有作用，这次居民不会用融合")
 	}
 	if _, err := cfg.Rules.world(); err != nil {
 		return cfg, path, err
