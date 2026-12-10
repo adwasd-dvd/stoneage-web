@@ -341,3 +341,68 @@ func TestComboRevivedMemberStillStrikes(t *testing.T) {
 		t.Fatalf("foe HP %d, experience %d/%d/%d", foe.HP, first.SharedExp, revived.SharedExp, third.SharedExp)
 	}
 }
+
+// BATTLE_Combo stops listing strikes once the defender or the next member is
+// down before its strike; the summed damage is then never applied.
+func TestComboStopsAtFallenDefenderOrMember(t *testing.T) {
+	newGroup := func() (*Battle, []*Fighter, *Fighter) {
+		a := &Fighter{Slot: 0, Player: true, Level: 20, HP: 100, MaxHP: 100, Atk: 30}
+		m := &Fighter{Slot: 1, Player: true, Level: 20, HP: 100, MaxHP: 100, Atk: 30}
+		c := &Fighter{Slot: 2, Player: true, Level: 20, HP: 100, MaxHP: 100, Atk: 30}
+		foe := &Fighter{Slot: EnemySlot(0), Level: 20, HP: 5000, MaxHP: 5000}
+		return comboTestBattle(5, a, m, c, foe), []*Fighter{a, m, c}, foe
+	}
+	b, group, foe := newGroup()
+	group[1].HP = 0
+	var ev []Event
+	b.strikeTogether(group, foe.Slot, &ev)
+	if n := countJoint(ev); n != 1 || foe.HP != 5000 {
+		t.Fatalf("dead member: %d joint strikes, foe HP %d: %+v", n, foe.HP, ev)
+	}
+	b, group, foe = newGroup()
+	foe.HP = 0
+	ev = nil
+	b.strikeTogether(group, foe.Slot, &ev)
+	if n := countJoint(ev); n != 0 {
+		t.Fatalf("dead defender: %d joint strikes: %+v", n, ev)
+	}
+}
+
+// A combo has no counter phase and lands the summed damage once, on the
+// last member's event; revives are not part of the joint group.
+func TestComboSumsDamageOnLastStrikeWithoutCounter(t *testing.T) {
+	for seed := uint64(1); seed <= 32; seed++ {
+		a := &Fighter{Slot: 0, Player: true, Level: 20, HP: 100, MaxHP: 100, Atk: 30}
+		m := &Fighter{Slot: 1, Player: true, Level: 20, HP: 100, MaxHP: 100, Atk: 30}
+		foe := &Fighter{Slot: EnemySlot(0), Level: 20, HP: 5000, MaxHP: 5000, Atk: 300, Quick: 5000}
+		b := comboTestBattle(seed, a, m, foe)
+		var ev []Event
+		b.strikeTogether([]*Fighter{a, m}, foe.Slot, &ev)
+		var joint []Event
+		for _, e := range ev {
+			if e.Kind == Counter || e.Kind == Revive {
+				t.Fatalf("seed %d: %s event inside combo: %+v", seed, e.Kind, ev)
+			}
+			if e.Joint > 0 {
+				joint = append(joint, e)
+			}
+		}
+		if len(joint) != 2 {
+			t.Fatalf("seed %d: joint strikes %+v", seed, ev)
+		}
+		sum := joint[0].Damage + joint[1].Damage
+		if joint[0].HP != 5000 || joint[1].HP != 5000-sum || foe.HP != 5000-sum {
+			t.Fatalf("seed %d: HP %d/%d foe %d sum %d", seed, joint[0].HP, joint[1].HP, foe.HP, sum)
+		}
+	}
+}
+
+func countJoint(ev []Event) int {
+	n := 0
+	for _, e := range ev {
+		if e.Joint > 0 {
+			n++
+		}
+	}
+	return n
+}

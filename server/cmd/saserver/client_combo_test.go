@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -73,5 +75,48 @@ func runJointComboHarness(t *testing.T, node, dir string) {
 func TestJointComboPatchLeavesUnknownClientsAlone(t *testing.T) {
 	if patchJointCombo([]byte("export class BattleScreen {}")) != nil {
 		t.Fatal("a client without the native grouping must keep its own playback")
+	}
+}
+
+// The v0.2.3 compatibility patch must schedule a combo exactly like the H5
+// build: client_compat/joint.js is client/src/joint.ts without types, and the
+// patched jointSteps is the type-stripped method from client/src/battle.ts.
+func TestClientJointScriptMatchesSource(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node is needed for the client check")
+	}
+	source := filepath.Join("..", "..", "..", "client", "src")
+	if _, err := os.Stat(filepath.Join(source, "joint.ts")); os.IsNotExist(err) {
+		t.Skip("client source is not in this checkout")
+	}
+	strip := func(name string) string {
+		out, err := exec.Command(node, "--no-warnings", "-e",
+			`process.stdout.write(require("node:module").stripTypeScriptTypes(require("fs").readFileSync(process.argv[1], "utf8")))`,
+			filepath.Join(source, name)).Output()
+		if err != nil {
+			t.Skipf("Node cannot strip TypeScript: %v", err)
+		}
+		return string(out)
+	}
+	if got := strip("joint.ts"); got != string(clientJointJS) {
+		t.Fatal("client_compat/joint.js is out of date: regenerate it from client/src/joint.ts")
+	}
+	section := func(src string) string {
+		start := strings.Index(src, "合击（原版 ATT_SYNCHRONOUS）")
+		end := strings.Index(src, "/** 攻击（含连击、反击、守护）")
+		if start < 0 || end < start {
+			t.Fatal("jointSteps not found")
+		}
+		body := strings.Replace(src[start:end], "private jointSteps", "jointSteps", 1)
+		return regexp.MustCompile(`\s+`).ReplaceAllString(body, "")
+	}
+	anchors := "      let j = i;\n      while (j < ev.length - 1 && ev[j].combo && ev[j + 1].actor === ev[i].actor) j++;\n  /** 攻击（含连击、反击、守护）："
+	patched := patchJointCombo([]byte(anchors))
+	if patched == nil {
+		t.Fatal("the patch no longer applies to its own anchors")
+	}
+	if a, b := section(strip("battle.ts")), section(string(patched)); a != b {
+		t.Fatalf("patched jointSteps differs from client/src/battle.ts:\nsource:  %s\npatched: %s", a, b)
 	}
 }

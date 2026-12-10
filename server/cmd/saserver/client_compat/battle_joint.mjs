@@ -1,8 +1,11 @@
-// A multi-fighter combo (events sharing "joint") plays as one rush on a real
-// BattleScreen driven by its own frame clock: every member is at the target
-// before the first strike lands, the strikes land in server order through the
-// real applyHit, and the members walk home together. A member knocked down by
-// a reflected strike finishes its own knockback and fall instead of walking.
+// A multi-fighter combo (events sharing "joint") plays like the original
+// ATT_SYNCHRONOUS on a real BattleScreen driven by its own frame clock: every
+// member is at the target before the first strike lands, a non-final strike
+// only freezes the target, each member walks home after its own swing, and
+// the final strike lands the summed damage, also when the last member is not
+// on screen. A member knocked down by a reflected strike finishes its own
+// knockback and fall instead of walking. Both the H5 build and the patched
+// v0.2.3 client run this.
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 
@@ -28,41 +31,68 @@ function play(events) {
   const at = (slot) => screen.fighters.get(slot);
   const home = (a) => Math.hypot(a.x - a.homeX, a.y - a.homeY) < 1;
   const near = (a, t) => Math.hypot(a.x - t.homeX, a.y - t.homeY) < 120;
-  const hits = [];
-  const applyHit = screen.applyHit;
-  screen.applyHit = function (e, ...rest) {
-    hits.push({ actor: e.actor, together: e.joint > 0 ? [0, 5].every((slot) => near(at(slot), at(e.target))) : null });
-    return applyHit.call(this, e, ...rest);
+  const hits = [], popups = [];
+  const snapshot = (actor, final) => {
+    const t = at(10);
+    return { actor, final, now, hp: t.hp, knocked: !!t.motion,
+      near: Object.fromEntries([0, 5].map((slot) => [slot, near(at(slot), t)])) };
   };
+  const applyHit = screen.applyHit, hitMark = screen.hitMark, popup = screen.popup;
+  screen.applyHit = function (e, ...rest) {
+    const r = applyHit.call(this, e, ...rest);
+    if (e.joint > 0) hits.push(snapshot(e.actor, true));
+    return r;
+  };
+  screen.hitMark = function (...args) {
+    // A non-final joint strike draws its spark without applyHit.
+    if (!this.__inApply) hits.push(snapshot(null, false));
+    return hitMark.apply(this, args);
+  };
+  const wrappedApply = screen.applyHit;
+  screen.applyHit = function (...args) { this.__inApply = true; try { return wrappedApply.apply(this, args); } finally { this.__inApply = false; } };
+  screen.popup = function (f, at0, o) { if (o?.text) popups.push({ slot: f.f.slot, text: o.text }); return popup.call(this, f, at0, o); };
   screen.onTurn({ turn: 1, events });
   for (let guard = 0; screen.queue.length > 0; guard++) {
     assert.ok(guard < 20000, "the turn must finish playing");
     tick(1);
   }
-  tick(400); // let knockback, walk-back and falls settle
-  return { hits, at, home, banner: screen.banner };
+  tick(1200); // let knockback, walk-back and falls settle
+  return { hits, popups, at, home };
 }
 
 const joint = { kind: "attack", target: 10, guardian: -1, result: "normal", skill: "合击", joint: 1 };
 {
-  const { hits, at, home } = play([
+  const { hits, popups, at, home } = play([
     { ...joint, actor: 0, damage: 5, hp: 100 },
     { ...joint, actor: 5, damage: 6, hp: 89 },
     { actor: 1, kind: "attack", target: 10, guardian: -1, result: "normal", damage: 3, hp: 86 },
   ]);
-  assert.deepEqual(hits.map((h) => h.actor), [0, 5, 1], "strikes keep the server order");
-  assert.deepEqual(hits.slice(0, 2).map((h) => h.together), [true, true], "both members stand at the target for each joint strike");
+  const [first, last] = hits.filter((h) => h.final !== undefined && (h.actor === null || h.actor === 5));
+  assert.ok(first && !first.final && first.near[0] && first.near[5], "everyone stands at the target before the first strike lands");
+  assert.ok(first.hp === 100 && !first.knocked, "a non-final strike only freezes the target");
+  assert.ok(last && last.final && last.hp === 89, "the final strike lands the summed damage");
+  assert.ok(!last.near[0], "the first member walks home after its own swing, before the final strike");
+  assert.ok(popups.some((p) => p.slot === 10 && p.text === "5") && popups.some((p) => p.slot === 10 && p.text === "11"),
+    `the first strike shows its own damage and the final one the sum: ${JSON.stringify(popups)}`);
   for (const slot of [0, 1, 5, 10]) assert.ok(home(at(slot)) && !at(slot).dead, `fighter ${slot} is home and standing`);
 }
 {
-  const { hits, at, home } = play([
+  // The last member is not on this screen: the last one present carries the sum.
+  const { popups, at } = play([
     { ...joint, actor: 0, damage: 5, hp: 100 },
-    { ...joint, actor: 5, result: "reflect", damage: 150, hp: 100, actorHp: 0 },
+    { ...joint, actor: 7, damage: 6, hp: 89 },
   ]);
-  assert.deepEqual(hits.map((h) => h.actor), [0, 5]);
+  assert.equal(at(10).hp, 89, "the summed damage still lands");
+  assert.ok(popups.some((p) => p.slot === 10 && p.text === "11"), `the sum is shown: ${JSON.stringify(popups)}`);
+}
+{
+  const { at, home } = play([
+    { ...joint, actor: 0, damage: 5, hp: 100 },
+    { ...joint, actor: 5, result: "reflect", damage: 150, hp: 95, actorHp: 0 },
+  ]);
   const fallen = at(5);
   assert.ok(fallen.dead && !fallen.dying && fallen.deadAt > 0 && fallen.motion === null,
     `the reflected striker finishes its fall: dead=${fallen.dead} dying=${fallen.dying} deadAt=${fallen.deadAt}`);
   assert.ok(home(fallen), "the knockback carries the fallen striker home");
-  assert.ok(home(at(0)) && !at(0).dead, "the other member walks home normally");
+  assert.ok(home(at(0)) && !at(0).dead && at(10).hp === 95, "the other member walks home and the sum lands");
 }
