@@ -380,7 +380,10 @@ func TestResidentSpendPromptFollowsTheLiveCullRules(t *testing.T) {
 	}{
 		{"off", func(w *World, _ []*aiActorProfile) { w.aiActors.eliminationEnabled = false }, "没有定时淘汰", "每天 4 轮"},
 		{"7 of 8", func(_ *World, profiles []*aiActorProfile) { profiles[5].owner = profiles[6].entity }, "不做末位淘汰", "淘汰末位候选"},
-		{"enough", func(*World, []*aiActorProfile) {}, "淘汰末位候选", "不做末位淘汰"},
+		{"enough", func(*World, []*aiActorProfile) {}, "每天 4 轮", "不做末位淘汰"},
+		{"two rounds", func(w *World, _ []*aiActorProfile) {
+			w.SetResidentEliminationSchedule(residentEliminationZone, []int{0, 12})
+		}, "每天 2 轮", "每天 4 轮"},
 		// Eight candidates, but the next round (12:00 Phoenix, 19:00 UTC) is
 		// still within the first day of score v2.
 		{"warmup", func(w *World, _ []*aiActorProfile) {
