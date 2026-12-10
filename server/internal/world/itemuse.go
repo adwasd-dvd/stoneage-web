@@ -51,6 +51,7 @@ func (w *World) useUp(e *entity, slot int) {
 		if it.Pile = it.count() - 1; it.Pile <= 0 {
 			e.inv[slot] = nil
 		}
+		w.observeHumanSupplyUsed(e, w.game.Items[it.ID], 1)
 	}
 }
 

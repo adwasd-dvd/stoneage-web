@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"maps"
 	"time"
+
+	"sa/server/internal/data"
 )
 
 // Sparring residents learn how humans play while partied with them (#495).
@@ -35,28 +37,32 @@ type humanHabitBand struct {
 	// Battle commands the human chose, by native command kind.
 	Commands map[string]int `json:"commands,omitempty"`
 
-	// Supply pattern: recovery items carried at the start, used and restocked.
+	// Supply pattern: recovery items carried at the start, used up and
+	// bought at shops (events, not bag differences).
 	CarriedSum       int `json:"carriedSum"`
 	UsedSum          int `json:"usedSum"`
-	RestockedSum     int `json:"restockedSum"`
-	RestockSessions  int `json:"restockSessions"`
+	BoughtSum        int `json:"boughtSum"`
+	RestockSessions  int `json:"restockSessions"` // sessions with a shop purchase
 	RanOutSessions   int `json:"ranOutSessions"`
 	CarriedNoneStart int `json:"carriedNoneStart"`
 }
 
 // humanHabitSession is one observation of a human with sparring company.
+// Everything in it is recorded when it happens: battles when the human's
+// battle starts, commands when issued, supplies when used or bought, each
+// checked against the party at that moment.
 type humanHabitSession struct {
-	band          int
-	started       time.Time
-	recovery      fieldRecovery
-	hunt          string
-	regular       bool
-	commands      map[string]int
-	battles       int
-	room          *battleRoom
-	carried, last int
-	used, added   int
-	ranOut        bool
+	band    int
+	started time.Time
+	// Battles the human started with company; commands count only in one.
+	battles  int
+	room     *battleRoom
+	commands map[string]int
+	// Recovery items: carried at the start (quantity), used up (field or
+	// battle), bought from shops. Selling, dropping, trading and loot change
+	// the bag but are neither use nor restock.
+	carried, used, bought int
+	ranOut                bool
 }
 
 const humanHabitBandWidth = 10
@@ -66,7 +72,7 @@ func humanHabitBandKey(band int) string {
 }
 
 func (w *World) humanHabitKey() string {
-	return fmt.Sprintf("assist-learned-human-habits:v1:%d", w.aiActors.line)
+	return fmt.Sprintf("assist-learned-human-habits:v2:%d", w.aiActors.line)
 }
 
 // humanHabitBook returns the line's saved book, loading it once. When the
@@ -112,67 +118,106 @@ func (w *World) countRecoveryItems(e *entity) int {
 	return n
 }
 
-// observeHumanHabits runs every AI tick for each human with a sparring
-// resident in their party, and closes sessions whose company has left.
-func (w *World) observeHumanHabits() {
-	roster := w.aiActors
-	partied := map[*entity]bool{}
-	for _, p := range roster.sparring {
-		human := p.owner
-		if human == nil || human.aiActor != nil || p.entity == nil || w.players[human.id] != human ||
-			human.party == nil || p.entity.party != human.party {
-			continue
-		}
-		partied[human] = true
-		s := roster.habitSessions[human]
-		if s == nil {
-			if roster.habitSessions == nil {
-				roster.habitSessions = make(map[*entity]*humanHabitSession)
-			}
-			n := w.countRecoveryItems(human)
-			s = &humanHabitSession{band: max(0, human.char.Level-1) / humanHabitBandWidth, started: w.now(),
-				commands: map[string]int{}, carried: n, last: n}
-			roster.habitSessions[human] = s
+// hasSparringCompany reports whether a sparring resident created for this
+// human is in their party right now.
+func (w *World) hasSparringCompany(human *entity) bool {
+	if human == nil || human.aiActor != nil || w.players[human.id] != human || human.party == nil {
+		return false
+	}
+	for _, p := range w.aiActors.sparring {
+		if p.owner == human && p.entity != nil && p.entity.party == human.party {
+			return true
 		}
 	}
-	for human, s := range roster.habitSessions {
-		if !partied[human] {
+	return false
+}
+
+// humanHabitSessionNow is the human's observation session at this moment:
+// started when sparring company is in the party, closed as soon as any
+// event or tick finds it gone, so nothing after the company left counts.
+func (w *World) humanHabitSessionNow(human *entity) *humanHabitSession {
+	roster := w.aiActors
+	if roster == nil || human == nil || human.aiActor != nil {
+		return nil
+	}
+	s := roster.habitSessions[human]
+	if !w.hasSparringCompany(human) {
+		if s != nil {
 			w.finishHumanHabitSession(human, s)
 			delete(roster.habitSessions, human)
-			continue
 		}
-		s.recovery, s.hunt, s.regular = human.assist.fieldRecovery, human.assist.hunt, human.assist.regularEncounters
-		if human.fight != nil && human.fight.room != s.room {
-			s.room = human.fight.room
-			s.battles++
+		return nil
+	}
+	if s == nil {
+		if roster.habitSessions == nil {
+			roster.habitSessions = make(map[*entity]*humanHabitSession)
 		}
-		s.observeSupply(w.countRecoveryItems(human))
+		s = &humanHabitSession{band: max(0, human.char.Level-1) / humanHabitBandWidth, started: w.now(),
+			commands: map[string]int{}, carried: w.countRecoveryItems(human)}
+		roster.habitSessions[human] = s
+	}
+	return s
+}
+
+// observeHumanHabits runs every AI tick: it starts sessions for humans who
+// gained sparring company and closes those whose company has left. It only
+// opens and closes sessions; what happens in them is recorded by event.
+func (w *World) observeHumanHabits() {
+	roster := w.aiActors
+	for _, p := range roster.sparring {
+		if p.owner != nil {
+			w.humanHabitSessionNow(p.owner)
+		}
+	}
+	for human := range roster.habitSessions {
+		w.humanHabitSessionNow(human)
 	}
 }
 
-// observeSupply folds the current carried recovery quantity into the
-// session: drops are use, rises are restock, and reaching zero from a
-// positive count is running out, also after a mid-session restock.
-func (s *humanHabitSession) observeSupply(n int) {
-	if n < s.last {
-		s.used += s.last - n
-	} else {
-		s.added += n - s.last
-	}
-	if n == 0 && s.last > 0 {
-		s.ranOut = true
-	}
-	s.last = n
-}
-
-// observeHumanBattleCommand records the kind of command a human chose while a
-// sparring resident is watching.
-func (w *World) observeHumanBattleCommand(e *entity, kind string) {
-	if e.aiActor != nil || w.aiActors == nil {
+// observeHumanBattleStart counts a battle the human starts or joins while
+// sparring company is in their party.
+func (w *World) observeHumanBattleStart(e *entity) {
+	if e == nil || e.fight == nil || e.aiActor != nil {
 		return
 	}
-	if s := w.aiActors.habitSessions[e]; s != nil {
+	if s := w.humanHabitSessionNow(e); s != nil && s.room != e.fight.room {
+		s.room = e.fight.room
+		s.battles++
+	}
+}
+
+// observeHumanBattleCommand records the kind of command a human chose, in a
+// battle counted for the session, with sparring company in the party now.
+func (w *World) observeHumanBattleCommand(e *entity, kind string) {
+	if e == nil || e.fight == nil || e.aiActor != nil {
+		return
+	}
+	if s := w.humanHabitSessionNow(e); s != nil && s.room == e.fight.room {
 		s.commands[kind]++
+	}
+}
+
+// observeHumanSupplyUsed records recovery items a human used up, after they
+// left the bag.
+func (w *World) observeHumanSupplyUsed(e *entity, def *data.ItemDef, count int) {
+	if e == nil || e.aiActor != nil || count <= 0 || !isBattleRecovery(def) {
+		return
+	}
+	if s := w.humanHabitSessionNow(e); s != nil {
+		s.used += count
+		if w.countRecoveryItems(e) == 0 {
+			s.ranOut = true
+		}
+	}
+}
+
+// observeHumanSupplyBought records recovery items a human bought at a shop.
+func (w *World) observeHumanSupplyBought(e *entity, def *data.ItemDef, count int) {
+	if e == nil || e.aiActor != nil || count <= 0 || !isBattleRecovery(def) {
+		return
+	}
+	if s := w.humanHabitSessionNow(e); s != nil {
+		s.bought += count
 	}
 }
 
@@ -190,7 +235,8 @@ func (w *World) finishHumanHabitSession(human *entity, s *humanHabitSession) {
 	band.Sessions++
 	band.Minutes += w.now().Sub(s.started).Minutes()
 	band.Battles += s.battles
-	r := s.recovery
+	// The human's assist settings as they stand when the session closes.
+	r, hunt, regular := human.assist.fieldRecovery, human.assist.hunt, human.assist.regularEncounters
 	band.HealHPSum += r.healHP
 	band.PetHPSum += r.petHP
 	band.KeepMPSum += r.mp
@@ -205,10 +251,10 @@ func (w *World) finishHumanHabitSession(human *entity, s *humanHabitSession) {
 		band.PauseHPSum += r.pauseBelow
 		band.ResumeHPSum += r.resumeAt
 	}
-	if s.hunt == "stationary" {
+	if hunt == "stationary" {
 		band.Stationary++
 	}
-	if s.regular {
+	if regular {
 		band.Regular++
 	}
 	if len(s.commands) > 0 && band.Commands == nil {
@@ -219,8 +265,8 @@ func (w *World) finishHumanHabitSession(human *entity, s *humanHabitSession) {
 	}
 	band.CarriedSum += s.carried
 	band.UsedSum += s.used
-	band.RestockedSum += s.added
-	if s.added > 0 {
+	band.BoughtSum += s.bought
+	if s.bought > 0 {
 		band.RestockSessions++
 	}
 	if s.ranOut {

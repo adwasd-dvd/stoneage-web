@@ -272,6 +272,7 @@ func (w *World) startBattleEncounter(e *entity, enemies []*battle.Fighter, npc *
 	for _, m := range room.members {
 		w.sendBattleStart(m, field, surprise, room.encounterMode(m.fight.slot))
 		w.broadcastMark(m) // CHAR_sendBattleEffect(ON)
+		w.observeHumanBattleStart(m)
 	}
 	if surprise == 2 {
 		w.resolveTurn(room) // 被偷袭：第一回合不能下指令，直接结算
@@ -864,6 +865,7 @@ func (w *World) afterMemberTurn(e *entity, ev []battle.Event) {
 						if it.Pile = it.count() - 1; it.Pile <= 0 || x.ConsumeAll {
 							e.inv[ft.cmd.ItemSlot] = nil
 						}
+						w.observeHumanSupplyUsed(e, def, count)
 					}
 					e.char.Items = e.inv.String()
 					w.sendInventory(e)
