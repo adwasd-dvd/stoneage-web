@@ -468,7 +468,7 @@ func (w *World) settleResidentTraining(e *entity, trial *residentTrainingTrial) 
 		sample.Floor = e.floor
 	}
 	outcome := w.residentSpotOutcome(e, trial)
-	w.countResidentSpotOutcome(outcome, trial, elapsed)
+	w.countResidentSpotOutcome(outcome, trial, elapsed, e.floor)
 	if outcome == spotMeasured {
 		trial.spot.XPPerMinute = float64(trial.spotXP) / max(1, elapsed.Minutes())
 		sample.Spot = trial.spot

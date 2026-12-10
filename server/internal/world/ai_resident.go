@@ -290,6 +290,9 @@ func (w *World) stepAIResident(e *entity) {
 	if w.aiActors.adaptiveTraining && !r.training.start.IsZero() {
 		defer func() {
 			if p.goal != "train" {
+				if !r.training.start.IsZero() {
+					w.bumpSpotDiag("left_for:" + residentGoalKind(p.goal))
+				}
 				w.pauseResidentTraining(e)
 			}
 		}()

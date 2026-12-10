@@ -16,7 +16,7 @@ import (
 const (
 	spotMeasured     = "measured"
 	spotNoBattle     = "no_battle"    // no battle in the window's area
-	spotFloorMoved   = "floor_moved"  // settled on another floor
+	spotFloorMoved   = "floor_moved"  // settled on another floor; counted in addition
 	spotMixedPace    = "mixed_pace"   // idle acceleration changed mid-window
 	spotMixedParty   = "mixed_party"  // party size changed mid-window
 	spotNoXP         = "no_xp"        // battles in the area earned no XP
@@ -29,11 +29,13 @@ const (
 )
 
 // residentSpotOutcome names why trial would or would not yield a measured
-// spot if it were settled now on e's floor.
+// spot. The spot is judged on the floor where the window's battles were
+// fought: a resident who was downed, fled or walked home before the window
+// settled still measured that spot. Safety comes from the sample itself
+// (losses mark it Avoid and reset the forum tally), not from where the
+// resident stands at settle time.
 func (w *World) residentSpotOutcome(e *entity, trial *residentTrainingTrial) string {
 	switch {
-	case trial.floor != 0 && trial.floor != e.floor:
-		return spotFloorMoved
 	case trial.spot == nil:
 		return spotNoBattle
 	case trial.mixedPace:
@@ -45,13 +47,13 @@ func (w *World) residentSpotOutcome(e *entity, trial *residentTrainingTrial) str
 	case len(trial.spot.Monsters) == 0:
 		return spotNoMonsters
 	}
-	if area := w.game.Battle.AreaAt(e.floor, trial.spot.X, trial.spot.Y); area == nil || area.Index != trial.area {
+	if area := w.game.Battle.AreaAt(residentTrialFloor(e, trial), trial.spot.X, trial.spot.Y); area == nil || area.Index != trial.area {
 		return spotOutsideArea
 	}
 	return spotMeasured
 }
 
-func (w *World) countResidentSpotOutcome(outcome string, trial *residentTrainingTrial, elapsed time.Duration) {
+func (w *World) countResidentSpotOutcome(outcome string, trial *residentTrainingTrial, elapsed time.Duration, settleFloor int) {
 	roster := w.aiActors
 	if roster == nil {
 		return
@@ -67,6 +69,17 @@ func (w *World) countResidentSpotOutcome(outcome string, trial *residentTraining
 	if trial.despawned {
 		roster.spotDiag[spotDespawned]++
 	}
+	if trial.floor != 0 && trial.floor != settleFloor {
+		roster.spotDiag[spotFloorMoved]++
+	}
+}
+
+// residentTrialFloor is the floor of the window's encounter area.
+func residentTrialFloor(e *entity, trial *residentTrainingTrial) int {
+	if trial.floor != 0 {
+		return trial.floor
+	}
+	return e.floor
 }
 
 func (roster *aiActorRoster) spotDiagSnapshot() map[string]uint64 {
@@ -123,4 +136,19 @@ func residentBattleActivity(e *entity) string {
 		return "other"
 	}
 	return "goal:" + goal
+}
+
+// residentGoalKind shortens a goal label to an aggregate category: the
+// text before any coordinates, separator or count.
+func residentGoalKind(goal string) string {
+	if i := strings.IndexAny(goal, " ·(（0123456789"); i > 0 {
+		goal = goal[:i]
+	}
+	if r := []rune(goal); len(r) > 12 {
+		goal = string(r[:12])
+	}
+	if goal == "" {
+		return "none"
+	}
+	return goal
 }
