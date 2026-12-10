@@ -1,6 +1,7 @@
 package world
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -198,5 +199,103 @@ func TestAssistPanelRunsStitchedScriptAcrossParts(t *testing.T) {
 			}
 			t.Errorf("run did not pass through both parts: maps %v, now %d(%d,%d), task %+v", seen, player.floor, player.x, player.y, state)
 		}
+	})
+}
+
+// The chain counts items along the run, as CombineContracts does (#596):
+// an earlier part must produce enough, what an earlier part consumes is no
+// longer there, and an item numbered in one part and named in another is one
+// count. Each case goes through the panel entry the catalog sends.
+func TestStitchedChainCountsItemQuantities(t *testing.T) {
+	w, db, game := setup(t)
+	c := newChar(t, db, "stitch-ledger", 1000, 92, 99)
+	w.Enter(c, &fakeClient{})
+	pass := game.Items[2422]
+	byID := func(n int) activities.ContractItem { return activities.ContractItem{ID: pass.ID, Count: n} }
+	byName := func(n int) activities.ContractItem { return activities.ContractItem{Name: pass.Name, Count: n} }
+	both := func(n int) activities.ContractItem {
+		return activities.ContractItem{ID: pass.ID, Name: pass.Name, Count: n}
+	}
+	type part struct{ needs, consumes, produces []activities.ContractItem }
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		e.char.Level = 20
+		chain := func(t *testing.T, parts ...part) proto.AssistScript {
+			t.Helper()
+			byKey := map[string]*activities.Script{}
+			var ids []string
+			for i, p := range parts {
+				id := fmt.Sprintf("q%d", i+1)
+				place := &activities.ContractPlace{Floor: 1000, Anchor: activities.Point{1, 1}}
+				byKey[id] = &activities.Script{ID: id, Title: id, Code: [][]string{{"end"}}, Contract: &activities.ScriptContract{
+					Status:   activities.ContractConfirmed,
+					Requires: activities.ContractRequires{At: place, Items: p.needs},
+					Consumes: activities.ContractConsumes{Items: p.consumes},
+					Produces: activities.ContractProduces{At: place, Items: p.produces}}}
+				ids = append(ids, id)
+			}
+			big, err := activities.Stitch(activities.StitchSpec{ID: "ledger", Title: "ledger", Parts: ids}, byKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.assistPrograms = []*activities.Script{big}
+			for _, id := range ids {
+				w.assistPrograms = append(w.assistPrograms, byKey[id])
+			}
+			var entry proto.AssistScript
+			w.describeScriptContract(e, big, &entry)
+			return entry
+		}
+		states := func(entry proto.AssistScript) []string {
+			var out []string
+			for _, s := range entry.Chain {
+				out = append(out, s.State)
+			}
+			return out
+		}
+		t.Run("partial supply", func(t *testing.T) {
+			entry := chain(t, part{produces: []activities.ContractItem{both(1)}}, part{needs: []activities.ContractItem{both(2)}})
+			if got := states(entry); !slices.Equal(got, []string{chainReady, chainMissing}) ||
+				!strings.Contains(entry.Chain[1].Detail, "有 1，需要 2，还差 1") {
+				t.Errorf("states %v: %+v", got, entry.Chain)
+			}
+			if len(entry.Missing) != 1 {
+				t.Errorf("combined contract must miss the same item: %v", entry.Missing)
+			}
+		})
+		t.Run("produced then consumed", func(t *testing.T) {
+			entry := chain(t, part{produces: []activities.ContractItem{both(1)}},
+				part{needs: []activities.ContractItem{both(1)}, consumes: []activities.ContractItem{both(1)}},
+				part{needs: []activities.ContractItem{both(1)}})
+			if got := states(entry); !slices.Equal(got, []string{chainReady, chainSupplied, chainMissing}) ||
+				!strings.Contains(entry.Chain[2].Detail, "有 0，需要 1，还差 1") {
+				t.Errorf("states %v: %+v", got, entry.Chain)
+			}
+			if len(entry.Missing) != 1 {
+				t.Errorf("combined contract must miss the same item: %v", entry.Missing)
+			}
+		})
+		t.Run("numbered then named", func(t *testing.T) {
+			entry := chain(t, part{produces: []activities.ContractItem{byID(1)}},
+				part{needs: []activities.ContractItem{byName(1)}}, part{needs: []activities.ContractItem{both(1)}})
+			if got := states(entry); !slices.Equal(got, []string{chainReady, chainSupplied, chainSupplied}) ||
+				!strings.Contains(entry.Chain[1].Detail, pass.Name) {
+				t.Errorf("states %v: %+v", got, entry.Chain)
+			}
+			if len(entry.Missing) != 0 {
+				t.Errorf("combined contract must need nothing: %v", entry.Missing)
+			}
+		})
+		t.Run("enough", func(t *testing.T) {
+			entry := chain(t, part{produces: []activities.ContractItem{both(3)}},
+				part{needs: []activities.ContractItem{byName(1)}, consumes: []activities.ContractItem{byName(1)}},
+				part{needs: []activities.ContractItem{byID(2)}})
+			if got := states(entry); !slices.Equal(got, []string{chainReady, chainSupplied, chainSupplied}) {
+				t.Errorf("states %v: %+v", got, entry.Chain)
+			}
+			if len(entry.Missing) != 0 {
+				t.Errorf("combined contract must need nothing: %v", entry.Missing)
+			}
+		})
 	})
 }

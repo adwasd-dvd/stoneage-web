@@ -186,20 +186,11 @@ func CombineContracts(parts []*ScriptContract) *ScriptContract {
 	// Items are counted along the chain: what the character must bring at the
 	// start is whatever a segment needs beyond what is still in the bag from
 	// the start and from earlier segments' production, after their consumption.
-	items := itemLedger{}
-	events := map[int]bool{}
-	for _, p := range parts {
-		if p == nil {
-			return nil
-		}
-		// Learn every name's number up front: a segment may name an item
-		// before any segment gives its number.
-		for _, list := range [][]ContractItem{p.Requires.Items, p.Consumes.Items, p.Produces.Items} {
-			for _, item := range list {
-				items.alias(item)
-			}
-		}
+	if slices.Contains(parts, nil) {
+		return nil
 	}
+	items := newItemLedger(parts)
+	events := map[int]bool{}
 	for i, p := range parts {
 		r := p.Requires
 		if i == 0 {
@@ -290,6 +281,62 @@ type itemLedgerEntry struct {
 	item    ContractItem
 	start   int // must be in the bag at the start
 	balance int // in the bag now: start plus produced minus consumed
+}
+
+// newItemLedger starts a ledger for a chain of contracts. It learns every
+// name's number up front: a segment may name an item before any segment
+// gives its number.
+func newItemLedger(parts []*ScriptContract) *itemLedger {
+	l := &itemLedger{}
+	for _, p := range parts {
+		if p == nil {
+			continue
+		}
+		for _, list := range [][]ContractItem{p.Requires.Items, p.Consumes.Items, p.Produces.Items} {
+			for _, item := range list {
+				l.alias(item)
+			}
+		}
+	}
+	return l
+}
+
+// ItemFlow follows item counts through a chain of segments in run order,
+// with the same item matching as CombineContracts, so a chain's per-segment
+// status agrees with its combined contract. Count gives what the character
+// holds of an item when the chain starts.
+type ItemFlow struct {
+	ledger *itemLedger
+	count  func(ContractItem) int
+}
+
+func NewItemFlow(parts []*ScriptContract, count func(ContractItem) int) *ItemFlow {
+	return &ItemFlow{ledger: newItemLedger(parts), count: count}
+}
+
+// Have reports, for the segment about to run, how many of an item the bag
+// held at the start and how many it holds now after earlier segments'
+// consumption and production. Item is returned as the ledger knows it: with
+// its number when any segment gives one.
+func (f *ItemFlow) Have(item ContractItem) (known ContractItem, bag, now int) {
+	e := f.ledger.entry(item)
+	known = e.item.withCount(item.Need())
+	bag = f.count(e.item)
+	return known, bag, max(0, bag+e.balance)
+}
+
+// Run applies a segment once its needs are checked: its consumption leaves
+// the bag, then its production enters it.
+func (f *ItemFlow) Run(c *ScriptContract) {
+	if c == nil {
+		return
+	}
+	for _, item := range c.Consumes.Items {
+		f.ledger.add(item, -item.Need())
+	}
+	for _, item := range c.Produces.Items {
+		f.ledger.add(item, item.Need())
+	}
 }
 
 // alias records the number a named item has elsewhere in the chain. The
