@@ -209,7 +209,7 @@ func TestResidentChoosesAndExecutesCharacterRebirthScript(t *testing.T) {
 			t.Error("missing native arrival near the spirit king")
 			return
 		}
-		e.char.Level, e.char.Points, e.char.HP, e.char.MP, e.char.Gold = 80, 8, -1, 0, 5000
+		e.char.Level, e.char.Points, e.char.HP, e.char.MP, e.char.Gold = 80, 0, -1, 0, 5000
 		if _, ok := w.residentScriptStart(e, &residentRebirthScript); ok {
 			t.Error("the script should require the real rebirth prerequisites")
 		}
@@ -234,7 +234,7 @@ func TestResidentChoosesAndExecutesCharacterRebirthScript(t *testing.T) {
 			e.char.Level = level
 			assertTrainingFallback()
 		}
-		e.char.Level = 80
+		e.char.Level, e.char.Points = 80, 8
 		slot := e.pets.free()
 		e.pets.Pets[slot] = &Pet{TempNo: transPetRebel, Level: 79}
 		if _, ok := w.residentScriptStart(e, &residentRebirthScript); ok {
