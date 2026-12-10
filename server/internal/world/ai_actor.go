@@ -716,6 +716,9 @@ func (w *World) removeAIActor(p *aiActorProfile) {
 		if p.resident != nil && p.resident.script != nil {
 			w.finishResidentScript(e, "居民下线", false)
 		}
+		if p.resident != nil {
+			w.releaseResidentSharedAssist(p)
+		}
 		w.leave(e)
 	}
 	p.entity, p.owner = nil, nil
