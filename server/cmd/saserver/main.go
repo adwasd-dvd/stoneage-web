@@ -289,6 +289,11 @@ func main() {
 				if os.Getenv("STONEAGE_AI_REPLAY_REINCARNATE_ALL") == "1" {
 					w.QueueAllResidentReincarnations()
 				}
+				// Party summon tier 4 may create up to two temporary,
+				// level-matched residents for a human (#495). Off by default.
+				if os.Getenv("STONEAGE_AI_SUMMON_SPARRING") == "1" {
+					w.EnableSummonSparring()
+				}
 				if os.Getenv("STONEAGE_AI_FIXED_LEVELING_CAMPAIGN") == "1" {
 					w.EnableFixedResidentLevelingCampaign()
 				}
@@ -305,6 +310,13 @@ func main() {
 						log.Warn("旧脚本的路线入口加载失败", "err", err)
 					} else {
 						log.Info("旧脚本的原生入口已核对", "entrances", entrances)
+					}
+				}
+				if os.Getenv("STONEAGE_AI_RESIDENT_BBS") == "1" {
+					// Resident forum (#525); off unless explicitly enabled.
+					if err := w.EnableResidentBBS(); err != nil {
+						log.Error("居民论坛加载失败", "line", id, "err", err)
+						os.Exit(1)
 					}
 				}
 				if unifiedWorld {

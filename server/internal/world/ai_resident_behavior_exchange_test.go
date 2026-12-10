@@ -164,6 +164,7 @@ func TestResidentExchangeEnforcesCooldownAndCaps(t *testing.T) {
 			t.Fatalf("expected the per-life cap, got %q", why)
 		}
 		r.ledger.Counts = nil
+		w.aiActors.exchangeQuota.Day = w.residentExchangeDay()
 		w.aiActors.exchangeQuota.Counts = map[string]int{"pet:A": residentSpendLimits["pet:A"].daily}
 		if why := w.residentSpendBlock(e, offer, budget); why != "全服今日此档已满" {
 			t.Fatalf("expected the daily server cap, got %q", why)

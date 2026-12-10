@@ -85,7 +85,11 @@ func Stitch(spec StitchSpec, byID map[string]*Script) (*Script, error) {
 				return nil, fmt.Errorf("stitched script %q: part %q does not start where %q ends", spec.ID, id, previous.ID)
 			}
 		}
-		contracts = append(contracts, part.Contract)
+		// Combine what the part really needs to start: its contract with the
+		// older per-program requirements merged in, as the panel checks it.
+		contract := *part.Contract
+		contract.Requires = part.Requirements()
+		contracts = append(contracts, &contract)
 		previous = part
 	}
 	first := byID[spec.Parts[0]].Requirements().At

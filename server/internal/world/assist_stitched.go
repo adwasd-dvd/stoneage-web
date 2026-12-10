@@ -57,23 +57,42 @@ func (w *World) describeScriptContract(e *entity, p *activities.Script, entry *p
 	}
 }
 
-// contractChain checks each part as the run reaches it: a requirement that
-// an earlier part produces (an item, a quest flag, the start place) is
-// supplied by the chain; anything else is checked against the character now.
+// contractChain checks each part as the run reaches it. Items follow the
+// running count CombineContracts keeps (activities.ItemFlow): the bag now,
+// minus what earlier parts consume, plus what they produce, with each
+// part's needs and consumption aggregated the same way. A part short of an
+// item at that point is missing, with how many; one with enough only because
+// an earlier part produced some is supplied; otherwise the bag covers it.
+// Quest flags an earlier part produces and the start place an earlier part
+// reaches are supplied too; anything else is checked against the character.
 func (w *World) contractChain(e *entity, p *activities.Script) []proto.AssistChainStep {
+	// Each part as Stitch combines it: its contract with the older
+	// per-program requirements merged in.
+	parts := make([]*activities.Script, len(p.Segments))
+	partContracts := make([]*activities.ScriptContract, len(p.Segments))
+	var contracts []*activities.ScriptContract
+	for i, id := range p.Segments {
+		if part := w.aiActorsScript(id); part != nil && part.Contract != nil {
+			c := *part.Contract
+			c.Requires = part.Requirements()
+			parts[i], partContracts[i] = part, &c
+			contracts = append(contracts, &c)
+		}
+	}
+	flow := activities.NewItemFlow(contracts, func(item activities.ContractItem) int { return w.contractItemCount(e, item) }, e.char.Gold)
 	var steps []proto.AssistChainStep
-	var producedItems []activities.ContractItem
 	var producedEvents []int
 	for i, id := range p.Segments {
-		part := w.aiActorsScript(id)
+		part := parts[i]
 		step := proto.AssistChainStep{ID: id, Title: id}
-		if part == nil || part.Contract == nil {
+		if part == nil {
 			step.State, step.Detail = chainMissing, "脚本库里没有这一段的契约"
 			steps = append(steps, step)
 			continue
 		}
 		step.Title = part.Title
-		req := part.Requirements()
+		contract := partContracts[i]
+		req := contract.Requires
 		if req.At != nil {
 			step.Route = w.assistFloorName(req.At.Floor)
 		}
@@ -84,13 +103,27 @@ func (w *World) contractChain(e *entity, p *activities.Script) []proto.AssistCha
 		if i > 0 && req.At != nil {
 			supplied = append(supplied, "起点由上一段到达")
 		}
-		for _, s := range w.contractShortfalls(e, req) {
+		items, gold := flow.Step(contract)
+		for _, check := range items {
+			item := check.Item
 			switch {
-			case s.Kind == shortfallItem && slices.ContainsFunc(producedItems, func(it activities.ContractItem) bool { return sameContractItem(it, s.Item) }):
-				supplied = append(supplied, s.Item.Label())
-			case s.Kind == shortfallEvent && slices.Contains(producedEvents, s.Event):
+			case check.Short() > 0:
+				name := strings.TrimSuffix(w.contractItemText(item), fmt.Sprintf(" ×%d", item.Need()))
+				missing = append(missing, fmt.Sprintf("缺少「%s」（到这一段时有 %d，需要 %d，还差 %d）", name, check.Have, item.Need(), check.Short()))
+			case check.Supplied():
+				supplied = append(supplied, w.contractItemText(item))
+			}
+		}
+		// Gold, like CombineContracts: what earlier parts spend must still
+		// leave what this part needs or spends.
+		if gold.Short() > 0 {
+			missing = append(missing, fmt.Sprintf("石币（到这一段时有 %d，需要 %d）", gold.Have, gold.Need))
+		}
+		req.Items, req.Gold = nil, 0
+		for _, s := range w.contractShortfalls(e, req) {
+			if s.Kind == shortfallEvent && slices.Contains(producedEvents, s.Event) {
 				supplied = append(supplied, fmt.Sprintf("任务进度 #%d", s.Event))
-			default:
+			} else {
 				missing = append(missing, s.Detail)
 			}
 		}
@@ -103,14 +136,9 @@ func (w *World) contractChain(e *entity, p *activities.Script) []proto.AssistCha
 			step.State, step.Detail = chainReady, "条件已满足"
 		}
 		steps = append(steps, step)
-		producedItems = append(producedItems, part.Contract.Produces.Items...)
 		producedEvents = append(producedEvents, part.Contract.Produces.Events...)
 	}
 	return steps
-}
-
-func sameContractItem(a, b activities.ContractItem) bool {
-	return a.ID > 0 && a.ID == b.ID || a.Name != "" && a.Name == b.Name
 }
 
 func (w *World) contractNeedsText(req activities.ContractRequires) []string {

@@ -56,97 +56,99 @@ func (w *World) useUp(e *entity, slot int) {
 
 // ItemUse 在地图上使用道具栏 slot 的道具，对象见文件开头。
 func (w *World) ItemUse(charID, slot, target int) {
-	w.Do(func() {
-		e := w.players[charID]
-		if e == nil || e.busy() || slot < data.EquipSlots || slot >= data.ItemSlots || e.inv[slot] == nil {
+	w.Do(func() { w.itemUse(w.players[charID], slot, target) })
+}
+
+// itemUse 是 ItemUse 在世界循环里的本体；居民喂宠物蛋（#584）也走这里，规则和玩家一样。
+func (w *World) itemUse(e *entity, slot, target int) {
+	if e == nil || e.busy() || slot < data.EquipSlots || slot >= data.ItemSlots || e.inv[slot] == nil {
+		return
+	}
+	def := w.game.Items[e.inv[slot].ID]
+	if def == nil {
+		return
+	}
+	if def.UseFunc == "ITEM_AngelToken" || def.UseFunc == "ITEM_HeroToken" {
+		if target == 0 {
+			w.useAngelMissionToken(e, e.inv[slot])
+		}
+		return
+	}
+	if def.UseFunc == "ITEM_useLearnRideCode" {
+		w.learnRideItem(e, slot, def)
+		return
+	}
+	if def.Type != data.ItemOther && def.Type != data.ItemDish {
+		if data.EquipSlot(def.Type) >= 0 {
+			w.ItemMoveLocked(e, slot) // 装备品：双击就装上（CHAR_moveEquipItem）
+		}
+		return
+	}
+	if def.UseFunc == "ITEM_Jigsaw" && def.Image >= jigsawBigBoard && def.Image <= jigsawLastPiece {
+		w.jigsaw(e, target, slot) // lssproto_ID_recv：拼图的 toindex 是底板的格位，不换成对象
+		return
+	}
+	var pet *Pet
+	who := e // 用在哪个玩家身上（6..10 是队伍的第几格，Callfromcli_Util_getTargetCharaindex）
+	switch {
+	case target == 0:
+	case target >= 1 && target <= PetSlots:
+		if pet = e.pets.Pets[target-1]; pet == nil {
 			return
 		}
-		def := w.game.Items[e.inv[slot].ID]
-		if def == nil {
+	case target >= 6 && target < 6+partyMax:
+		if who = w.partyAt(e, target-6); who == nil || who.fight != nil || def.UseFunc != "ITEM_useRecovery" {
 			return
 		}
-		if def.UseFunc == "ITEM_AngelToken" || def.UseFunc == "ITEM_HeroToken" {
-			if target == 0 {
-				w.useAngelMissionToken(e, e.inv[slot])
-			}
+	default:
+		return
+	}
+	if action := def.UseAction; action != nil && *action >= 0 && *action < actCount && pet == nil {
+		w.doAction(who, *action, true)
+	}
+	switch def.UseFunc {
+	case "ITEM_useFusionEditBase":
+		w.useFusionFeed(e, slot, def, target-1, pet)
+	case "ITEM_useRecovery":
+		w.useRecoveryField(e, who, slot, def, pet)
+	case "ITEM_useSkillCanned":
+		if pet == nil {
+			w.sysMsg(e, "道具 "+def.Name+"仅限宠物使用。", colorYellow)
 			return
 		}
-		if def.UseFunc == "ITEM_useLearnRideCode" {
-			w.learnRideItem(e, slot, def)
+		e.window = &npcWindow{npc: 0, seq: itemWindowSkillCanned, kind: "petskillslot", slot: slot, pet: target - 1}
+		e.client.Send(&proto.NpcWindow{ID: 0, Kind: "petskillslot", Seq: itemWindowSkillCanned, Text: strconv.Itoa(target - 1)})
+	case "ITEM_Addexp":
+		w.useAddExp(e, slot, def, pet)
+	case "ITEM_useWarp":
+		w.useWarp(e, slot, def)
+	case "ITEM_petFollow":
+		if pet != nil { // 对自己用：原版找不到那只宠物，什么都不做
+			w.usePetFollow(e, def, target-1)
+		}
+	case "ITEM_useWarpForNum":
+		w.useWarpForNum(e, slot, def)
+	case "ITEM_Constitution":
+		w.useConstitution(e, slot, def)
+	case "ITEM_metamo":
+		if e.char.Pig > 0 {
+			w.sysMsg(e, "无法变身，乌力化中不能变身！", colorYellow)
 			return
 		}
-		if def.Type != data.ItemOther && def.Type != data.ItemDish {
-			if data.EquipSlot(def.Type) >= 0 {
-				w.ItemMoveLocked(e, slot) // 装备品：双击就装上（CHAR_moveEquipItem）
-			}
-			return
+		if w.metamo(e, pet, argNum(" "+def.Argument, " ", 0)) {
+			w.useUp(e, slot)
+			w.itemsChanged(e)
 		}
-		if def.UseFunc == "ITEM_Jigsaw" && def.Image >= jigsawBigBoard && def.Image <= jigsawLastPiece {
-			w.jigsaw(e, target, slot) // lssproto_ID_recv：拼图的 toindex 是底板的格位，不换成对象
-			return
-		}
-		var pet *Pet
-		who := e // 用在哪个玩家身上（6..10 是队伍的第几格，Callfromcli_Util_getTargetCharaindex）
-		switch {
-		case target == 0:
-		case target >= 1 && target <= PetSlots:
-			if pet = e.pets.Pets[target-1]; pet == nil {
-				return
-			}
-		case target >= 6 && target < 6+partyMax:
-			if who = w.partyAt(e, target-6); who == nil || who.fight != nil || def.UseFunc != "ITEM_useRecovery" {
-				return
-			}
-		default:
-			return
-		}
-		if action := def.UseAction; action != nil && *action >= 0 && *action < actCount && pet == nil {
-			w.doAction(who, *action, true)
-		}
-		switch def.UseFunc {
-		case "ITEM_useFusionEditBase":
-			w.useFusionFeed(e, slot, def, target-1, pet)
-		case "ITEM_useRecovery":
-			w.useRecoveryField(e, who, slot, def, pet)
-		case "ITEM_useSkillCanned":
-			if pet == nil {
-				w.sysMsg(e, "道具 "+def.Name+"仅限宠物使用。", colorYellow)
-				return
-			}
-			e.window = &npcWindow{npc: 0, seq: itemWindowSkillCanned, kind: "petskillslot", slot: slot, pet: target - 1}
-			e.client.Send(&proto.NpcWindow{ID: 0, Kind: "petskillslot", Seq: itemWindowSkillCanned, Text: strconv.Itoa(target - 1)})
-		case "ITEM_Addexp":
-			w.useAddExp(e, slot, def, pet)
-		case "ITEM_useWarp":
-			w.useWarp(e, slot, def)
-		case "ITEM_petFollow":
-			if pet != nil { // 对自己用：原版找不到那只宠物，什么都不做
-				w.usePetFollow(e, def, target-1)
-			}
-		case "ITEM_useWarpForNum":
-			w.useWarpForNum(e, slot, def)
-		case "ITEM_Constitution":
-			w.useConstitution(e, slot, def)
-		case "ITEM_metamo":
-			if e.char.Pig > 0 {
-				w.sysMsg(e, "无法变身，乌力化中不能变身！", colorYellow)
-				return
-			}
-			if w.metamo(e, pet, argNum(" "+def.Argument, " ", 0)) {
-				w.useUp(e, slot)
-				w.itemsChanged(e)
-			}
-		case "ITEM_MysteriousGift", "ITEM_Refresh", "ITEM_Luck", "ITEM_Gold", "ITEM_AddFame", "ITEM_useSkup", "ITEM_useNoenemy",
-			"ITEM_useEncounter", "ITEM_useDeathcounter", "ITEM_useMaxRedSocks", "ITEM_useMaxRedSocksNew", "ITEM_changePetOwner",
-			"ITEM_useRenameItem", "ITEM_WaterWordStatus", "ITEM_randEnemyEquipOne":
-			w.useItem2(e, slot, def, pet)
-		case "ITEM_useStatusChange", "ITEM_useStatusRecovery", "ITEM_useCaptureUp", "ITEM_useMRecovery",
-			"ITEM_useImprecate", "ITEM_useRessurect", "ITEM_useFieldChange", "ITEM_firecracker", "ITEM_ResAndDef", "ITEM_useMagic":
-			// 地图上的分支是空的：不说话、不用掉
-		default:
-			w.sysMsg(e, "什麽也没有发生。", colorWhite)
-		}
-	})
+	case "ITEM_MysteriousGift", "ITEM_Refresh", "ITEM_Luck", "ITEM_Gold", "ITEM_AddFame", "ITEM_useSkup", "ITEM_useNoenemy",
+		"ITEM_useEncounter", "ITEM_useDeathcounter", "ITEM_useMaxRedSocks", "ITEM_useMaxRedSocksNew", "ITEM_changePetOwner",
+		"ITEM_useRenameItem", "ITEM_WaterWordStatus", "ITEM_randEnemyEquipOne":
+		w.useItem2(e, slot, def, pet)
+	case "ITEM_useStatusChange", "ITEM_useStatusRecovery", "ITEM_useCaptureUp", "ITEM_useMRecovery",
+		"ITEM_useImprecate", "ITEM_useRessurect", "ITEM_useFieldChange", "ITEM_firecracker", "ITEM_ResAndDef", "ITEM_useMagic":
+		// 地图上的分支是空的：不说话、不用掉
+	default:
+		w.sysMsg(e, "什麽也没有发生。", colorWhite)
+	}
 }
 
 // useRecoveryField 是 ITEM_useRecovery_Field：各关键字独立判定（体 / 气 / 魅 / 忠 / 全），数值 RAND(0.9n, 1.1n)，没写数字时 1。

@@ -39,6 +39,9 @@ type aiActorProfile struct {
 	nextPlan, nextChat time.Time
 	planning, chatting bool
 	suspended          bool
+	sparring           bool      // temporary summon resident (#495): never saved, ranked or eliminated
+	sparringFor        *entity   // the human the sparring resident was created for
+	lingerUntil        time.Time // a released sparring resident waits for its human until then
 	modelCalls         [3]time.Time
 	resident           *aiResident
 	history            []aiActorMilestone
@@ -63,6 +66,7 @@ type aiActorRoster struct {
 	scriptEvidence                                        map[string]residentScriptEvidence
 	practiceReports                                       map[[2]int][]residentPracticeReport
 	verifiedPractice                                      map[string]bool
+	bbs                                                   *residentBBS // resident forum (#525); nil when off
 	ruleDecisions, modelDecisions, acceptedModelDecisions uint64
 	activeScriptTrials                                    int
 	expeditions                                           bool
@@ -77,10 +81,15 @@ type aiActorRoster struct {
 	eliminationEnabled                                    bool
 	scoreV2                                               bool // behavior score v2 (#552)
 	eliminationWait                                       time.Time
+	sparring                                              []*aiActorProfile // temporary summon residents, outside profiles
+	summonSparring                                        bool
+	summons                                               ResidentSummonStats
 	reincarnateAll                                        map[string]bool
 	eliminationHours                                      []int
 	waitCap                                               residentWaitCapPolicy
 	waitEscalations                                       ResidentWaitEscalations
+	fusion                                                ResidentFusionMetrics // #584, aggregate only
+	warpTiles                                             map[[2]int][]aiWaypoint
 }
 
 // EnableAIResidentExpeditions lets the regular world loop use proven training routes.
@@ -115,6 +124,8 @@ type aiActorSave struct {
 	NativeRouteFees    map[string]time.Time                `json:"aiNativeRouteFees,omitempty"`
 	NextBackupStorage  time.Time                           `json:"aiNextBackupStorage,omitzero"`
 	DeferredHunt       *residentDeferredHunt               `json:"aiDeferredHunt,omitempty"`
+	Fusion             *residentFusionPlan                 `json:"aiFusion,omitempty"`
+	RecordPoint        *residentRecordPoint                `json:"aiRecordPoint,omitempty"`
 	CraftExperience    map[string]residentCraftExperience  `json:"aiCraftExperience,omitempty"`
 	RestorePetHealth   bool                                `json:"aiRestorePetHealth,omitempty"`
 	TrainingPoints     float64                             `json:"aiTrainingPoints,omitempty"`
@@ -355,6 +366,12 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 				p.resident.nativeRouteFees = state.NativeRouteFees
 				p.resident.nextBackupStorage = state.NextBackupStorage
 				p.resident.deferredHunt = state.DeferredHunt
+				if state.Fusion != nil {
+					p.resident.fusion = *state.Fusion
+				}
+				if state.RecordPoint != nil {
+					p.resident.recordPoint = *state.RecordPoint
+				}
 				p.resident.craftExperience = state.CraftExperience
 				p.resident.training.known = state.PracticeSpots
 				for area, sample := range state.PracticeSpots {
@@ -413,6 +430,12 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 			p.resident.circuit = &samugirCircuit
 		} else if p.resident != nil {
 			p.resident.circuit = fishing
+		}
+		if p.resident != nil && p.resident.recordPoint.Village != 0 {
+			// Moved its record point at a totem (切换记录点, #592).
+			if c := w.residentRecordPointCircuit(p.resident.recordPoint.Village); c != nil {
+				p.resident.circuit = c
+			}
 		}
 		if p.resident != nil && p.resident.livelihood != nil && p.resident.livelihood.Generation > 1 {
 			gen := p.resident.livelihood.Generation
@@ -485,7 +508,7 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 
 func (w *World) saveAIActor(e *entity) {
 	p := e.aiActor
-	if p.retiring {
+	if p.retiring || p.sparring {
 		return
 	}
 	w.settleResidentFreightAccount(e)
@@ -581,6 +604,8 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 		if note := p.resident.deferredHunt; note != nil && w.now().Before(note.Until) {
 			state.DeferredHunt = note
 		}
+		state.Fusion = p.resident.fusion.saved(w.now())
+		state.RecordPoint = p.resident.recordPoint.saved()
 		state.CraftExperience = maps.Clone(p.resident.craftExperience)
 		if p.resident.livelihood != nil {
 			livelihood := *p.resident.livelihood
@@ -658,6 +683,9 @@ func (w *World) placeAIActor(p *aiActorProfile, floor, x, y int) *entity {
 	if p.resident != nil {
 		e.fs |= fsCard
 	}
+	for _, pet := range e.pets.Pets {
+		w.resetEggTimer(pet) // 和玩家上线一样：离线（含居民暂停）的时间不算喂食计时（#584）
+	}
 	e.sprite = w.equipSprite(e)
 	if e.char.MP < 0 {
 		_, e.char.MP = w.maxHPMP(e)
@@ -692,6 +720,9 @@ func (w *World) removeAIActor(p *aiActorProfile) {
 		if p.resident != nil && p.resident.script != nil {
 			w.finishResidentScript(e, "居民下线", false)
 		}
+		if p.resident != nil {
+			w.releaseResidentSharedAssist(p)
+		}
 		w.leave(e)
 	}
 	p.entity, p.owner = nil, nil
@@ -717,7 +748,7 @@ func (w *World) companionCommand(player *entity, dismiss bool) {
 		w.sysMsg(player, "陪玩功能尚未开启。", colorRed)
 		return
 	}
-	for _, p := range w.aiActors.profiles {
+	for _, p := range append(slices.Clip(w.aiActors.profiles), w.aiActors.sparring...) {
 		if p.owner == player {
 			if dismiss && !player.busy() && !p.entity.busy() {
 				w.releaseCompanion(p)
@@ -837,6 +868,7 @@ func (w *World) tickAIActors() {
 		return
 	}
 	w.tickResidentRecruitments(now)
+	w.tickSummonSparring(now)
 	sharedPace := w.sharedResidentPace()
 	battleInterval := w.residentBattleInterval(sharedPace)
 	battleTick := !now.Before(roster.nextBattleTick)
@@ -859,8 +891,12 @@ func (w *World) stepAIActors(now time.Time, battleTick, fast, sharedPace bool) {
 		}
 	}
 	rooms := map[*battleRoom]bool{}
-	for _, p := range roster.profiles {
-		if p.suspended {
+	profiles := roster.profiles
+	if len(roster.sparring) > 0 {
+		profiles = append(slices.Clip(profiles), roster.sparring...)
+	}
+	for _, p := range profiles {
+		if p.suspended || p.sparring && p.owner == nil && p.resident.recruitmentLeader == nil && (p.entity == nil || !p.entity.busy()) {
 			continue
 		}
 		e := p.entity

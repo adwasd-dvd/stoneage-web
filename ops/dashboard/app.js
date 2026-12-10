@@ -21,6 +21,7 @@ const pages = {
   simulation: ["居民档案", "看居民的行动、目标和位置"],
   game: ["在线游戏服", "与真人同服的居民和实时行动"],
   interactions: ["游戏互动", "居民沟通、交易、邮件与 NPC 交互"],
+  forum: ["居民论坛", "居民分享的实测发现，以及别的居民照着去试的结果（只读）"],
   work: ["工作进展", "等你处理的事、Claude 和 Codex 在做什么、最近完成了什么"],
   tests: ["测试结果", "查看独立测试中哪些游戏功能通过、失败或跳过"],
   development: ["开发与决策", "查看近期改动、调整原因和离线训练决策"],
@@ -1251,6 +1252,7 @@ document.querySelectorAll("[data-page]").forEach((button) => {
     el("streams").hidden = compactResidentCards && page === "simulation";
     draw();
     renderWork();
+    renderForum();
   });
 });
 document.querySelectorAll("[data-metric]").forEach((button) => {
