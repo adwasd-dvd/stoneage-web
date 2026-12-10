@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"sa/server/internal/activities"
@@ -266,26 +267,54 @@ func (w *World) stepCareClinic(e *entity, task *playerAssistTask) {
 		w.walkPlayerAssistRoute(e, task, activities.Route{Floor: e.floor, At: activities.Point{goal.x, goal.y}, Action: "care"}, goal)
 		return
 	}
-	gold := e.char.Gold
-	if e.aiActor != nil && e.aiActor.resident != nil {
-		// The resident's own budget rule: fees come from the treatment
-		// reserve, and MP only when spirits make it worth paying for.
+	// What the visit owes. A player's run promises full HP and MP. A
+	// resident keeps its own rule for what is worth treating
+	// (residentClinicNeeds); MP it does not need is left alone by choice.
+	// Hurt pets are always owed: the nurse heals them for free.
+	maxHP, maxMP := w.maxHPMP(e)
+	resident := e.aiActor != nil && e.aiActor.resident != nil
+	needHP, needMP := e.char.HP >= 0 && e.char.HP < maxHP, e.char.MP < maxMP
+	mpShort := needMP
+	if resident {
+		needHP, needMP = w.residentClinicNeeds(e)
+	}
+	petsWereHurt := w.petsHurt(e)
+	gold, mp := e.char.Gold, e.char.MP
+	if resident {
+		// Fees follow the resident's own budget rule and come from the
+		// treatment reserve.
 		w.residentClinic(e)
+		if w.petsHurt(e) && nearDialogueNPC(e, nurse) && chebyshev(e, nurse) <= healerRange(nurse) {
+			// The free pet recovery (menu line 6) costs nothing, so the
+			// script takes it for every resident, as it does for a player.
+			w.face(e, nurse)
+			w.healerReply(e, nurse, healStart, 0, "6")
+			e.window = nil
+			w.recordAIProfile(e.aiActor, "补给", "在医院使用免费宠物回复")
+		}
 	} else {
 		task.goldRemaining -= w.playerClinicTreatment(e, nurse, task.goldRemaining)
 	}
 	task.care.treated, task.care.spent = true, gold-e.char.Gold
-	detail := "已在医院治疗"
-	if task.care.spent > 0 {
-		detail += fmt.Sprintf("，实付 %d 石币", task.care.spent)
+	// The end state says what was actually restored, and the run is done
+	// only when nothing owed is left.
+	hpLeft := needHP && e.char.HP >= 0 && e.char.HP < maxHP
+	mpLeft := needMP && e.char.MP < maxMP
+	petsLeft := w.petsHurt(e)
+	var restored []string
+	if needHP && !hpLeft {
+		restored = append(restored, "耐久")
 	}
-	// A player's run promises full HP and MP; a resident's own budget rule
-	// pays for MP only when spirits make it worthwhile, so only its HP
-	// counts. A visit that could not pay for what is still missing ends
-	// stopped with the reason, not done.
-	maxHP, maxMP := w.maxHPMP(e)
-	hpLeft := e.char.HP >= 0 && e.char.HP < maxHP
-	mpLeft := e.char.MP < maxMP && (e.aiActor == nil || e.aiActor.resident == nil)
+	if e.char.MP > mp {
+		restored = append(restored, "气力")
+	}
+	pets := ""
+	switch {
+	case petsLeft:
+		pets = "宠物未回复"
+	case petsWereHurt:
+		pets = "宠物已回复"
+	}
 	if hpLeft || mpLeft {
 		missing := "耐久"
 		switch {
@@ -294,10 +323,34 @@ func (w *World) stepCareClinic(e *entity, task *playerAssistTask) {
 		case mpLeft:
 			missing = "气力"
 		}
+		if pets != "" {
+			pets += "；"
+		}
+		if len(restored) > 0 {
+			pets += "人物" + strings.Join(restored, "和") + "已回复；"
+		}
 		task.reason = assistReasonBudget
-		w.finishPlayerAssistTask(e, "stopped", fmt.Sprintf("宠物已回复；人物%s的诊费 %d 石币超出已确认的额度或现有石币，未回复",
-			missing, healerCost(e, nurse, hpLeft, mpLeft)))
+		w.finishPlayerAssistTask(e, "stopped", fmt.Sprintf("%s人物%s的诊费 %d 石币超出已确认的额度或现有石币，未回复",
+			pets, missing, healerCost(e, nurse, hpLeft, mpLeft)))
 		return
+	}
+	if petsLeft {
+		task.reason = assistReasonFailed
+		w.finishPlayerAssistTask(e, "stopped", "护士没有回复宠物")
+		return
+	}
+	if pets != "" {
+		restored = append(restored, "宠物")
+	}
+	detail := "已到医院，没有需要回复的项目"
+	if len(restored) > 0 {
+		detail = "已在医院回复" + strings.Join(restored, "、")
+	}
+	if task.care.spent > 0 {
+		detail += fmt.Sprintf("，实付 %d 石币", task.care.spent)
+	}
+	if mpShort && e.char.MP < maxMP {
+		detail += "；气力未满，按居民的预算规则不补"
 	}
 	w.finishPlayerAssistTask(e, "done", detail)
 }

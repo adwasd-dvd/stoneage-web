@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -450,6 +451,211 @@ func TestResidentCareHoldReleasedOnLeave(t *testing.T) {
 		if w.cancelResidentSharedAssist(e, old, "迟到的取消") || w.cancelResidentSharedAssist(next, old, "迟到的取消") ||
 			r.sharedAssist != current || next.assistTask != current.task || current.task.result().State != assistTaskRunning {
 			t.Fatal("stale care hold touched the new visit")
+		}
+	})
+}
+
+// clinicResidentAtNurse places a resident at its village nurse and starts
+// the clinic through the resident's real hold entry after prepare has set
+// its condition. It returns the task once the hold has settled.
+func clinicResidentAtNurse(t *testing.T, w *World, adaptive bool, prepare func(e, nurse *entity)) (*aiActorProfile, *entity, *playerAssistTask) {
+	t.Helper()
+	if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	if adaptive {
+		w.EnableAIResidentExpeditions()
+	}
+	w.RecordAIHistory = true
+	now := w.now()
+	w.now = func() time.Time { return now }
+	p := w.aiActors.profiles[aiCompanionProfiles]
+	r := p.resident
+	e := w.placeAIActor(p, r.circuit.clinicFloor, r.circuit.nurse.x, r.circuit.nurse.y)
+	if e == nil {
+		t.Fatal("could not place resident")
+	}
+	nurse := w.careNurse(r.circuit)
+	if nurse == nil {
+		t.Fatal("village clinic has no nurse")
+	}
+	e.char.Level, e.char.HP = 30, -1
+	_, maxMP := w.maxHPMP(e)
+	e.char.MP = maxMP
+	for i := range e.pets.Pets {
+		e.pets.Pets[i] = nil
+	}
+	prepare(e, nurse)
+	r.returning, r.clinicVisited = true, false
+	if !w.startResidentClinicScript(e) {
+		t.Fatal("clinic script did not start through the resident hold")
+	}
+	task := r.sharedAssist.task
+	for range 120 {
+		if r.sharedAssist == nil {
+			break
+		}
+		now = now.Add(time.Second)
+		w.stepResidentSharedAssist(e)
+	}
+	if r.sharedAssist != nil || e.assistTask != nil || !r.clinicVisited {
+		t.Fatalf("clinic hold did not settle: hold=%v visited=%v", r.sharedAssist, r.clinicVisited)
+	}
+	return p, e, task
+}
+
+// A plain (non-adaptive) resident wants its MP back. When the fee is out of
+// reach nothing is paid or restored, and the run does not report done.
+func TestPlainResidentClinicUnpaidMPIsNotDone(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		var gold int
+		p, e, task := clinicResidentAtNurse(t, w, false, func(e, nurse *entity) {
+			e.char.MP = 0
+			cost := healerCost(e, nurse, false, true)
+			if cost < 2 {
+				t.Fatalf("fixture needs a paid MP treatment, cost=%d", cost)
+			}
+			gold = cost - 1 // one stone short: the exact boundary
+			e.char.Gold = gold
+		})
+		res := task.result()
+		if e.char.Gold != gold || e.char.MP != 0 {
+			t.Fatalf("nothing may be paid or restored: gold=%d (was %d) mp=%d", e.char.Gold, gold, e.char.MP)
+		}
+		if res.State != assistTaskFailed || res.Reason != assistReasonBudget || !strings.Contains(res.Detail, "气力") || strings.Contains(res.Detail, "宠物") {
+			t.Errorf("unpaid MP must end with the budget reason and name MP only: %+v", res)
+		}
+		if !slices.ContainsFunc(p.history, func(m aiActorMilestone) bool {
+			return m.Kind == "脚本未完成" && strings.Contains(m.Text, clinicCareScript.Title)
+		}) {
+			t.Error("the unfinished visit should be in the resident's history")
+		}
+	})
+}
+
+// With exactly the fee in hand the same resident is treated and done.
+func TestPlainResidentClinicPaysMPAtExactFee(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		_, e, task := clinicResidentAtNurse(t, w, false, func(e, nurse *entity) {
+			e.char.MP = 0
+			e.char.Gold = healerCost(e, nurse, false, true)
+		})
+		_, maxMP := w.maxHPMP(e)
+		res := task.result()
+		if e.char.Gold != 0 || e.char.MP != maxMP || res.State != assistTaskCompleted || !strings.Contains(res.Detail, "气力") {
+			t.Fatalf("exact fee must buy the MP: gold=%d mp=%d/%d %+v", e.char.Gold, e.char.MP, maxMP, res)
+		}
+	})
+}
+
+// A plain resident whose only problem is a hurt pet gets the nurse's free
+// pet recovery: no fee, pet at full HP, and the end state says so.
+func TestPlainResidentClinicHealsOnlyPetForFree(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		var pet *Pet
+		p, e, task := clinicResidentAtNurse(t, w, false, func(e, nurse *entity) {
+			pet = w.petFromEnemy(game.Battle.Enemies[1481])
+			pet.HP = 1
+			e.pets.Pets[0], e.pets.Battle = pet, 0
+			e.char.Gold = 0
+		})
+		_, maxMP := w.maxHPMP(e)
+		res := task.result()
+		if pet.HP != w.petMaxHP(pet) || e.char.Gold != 0 || e.char.MP != maxMP || e.char.HP != -1 {
+			t.Fatalf("expected a free pet heal only: pet=%d/%d gold=%d mp=%d hp=%d", pet.HP, w.petMaxHP(pet), e.char.Gold, e.char.MP, e.char.HP)
+		}
+		if res.State != assistTaskCompleted || !strings.Contains(res.Detail, "宠物") || strings.Contains(res.Detail, "耐久") || strings.Contains(res.Detail, "实付") {
+			t.Errorf("end state must report the pet recovery and nothing else: %+v", res)
+		}
+		if slices.ContainsFunc(p.history, func(m aiActorMilestone) bool { return m.Kind == "脚本未完成" }) {
+			t.Error("a completed free pet recovery is not an unfinished script")
+		}
+	})
+}
+
+// A pet hurt and MP out of reach: the pet is still healed for free, the
+// run is not done, and the end state names both facts.
+func TestPlainResidentClinicHealsPetButNotUnpaidMP(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		var pet *Pet
+		_, e, task := clinicResidentAtNurse(t, w, false, func(e, nurse *entity) {
+			pet = w.petFromEnemy(game.Battle.Enemies[1481])
+			pet.HP = 1
+			e.pets.Pets[0], e.pets.Battle = pet, 0
+			e.char.MP, e.char.Gold = 0, 0
+		})
+		res := task.result()
+		if pet.HP != w.petMaxHP(pet) || e.char.Gold != 0 || e.char.MP != 0 {
+			t.Fatalf("pet healed for free, MP untouched: pet=%d/%d gold=%d mp=%d", pet.HP, w.petMaxHP(pet), e.char.Gold, e.char.MP)
+		}
+		if res.State != assistTaskFailed || res.Reason != assistReasonBudget || !strings.Contains(res.Detail, "宠物已回复") || !strings.Contains(res.Detail, "气力") {
+			t.Errorf("end state must name the healed pet and the unpaid MP: %+v", res)
+		}
+	})
+}
+
+// An adaptive resident leaves MP alone when its rule does not need it, and
+// that is a completed visit which says the MP was left by choice.
+func TestAdaptiveResidentClinicLeavesUnneededMP(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		var mp int
+		_, e, task := clinicResidentAtNurse(t, w, true, func(e, nurse *entity) {
+			maxHP, maxMP := w.maxHPMP(e)
+			e.char.HP, e.char.Gold = maxHP/2, 100000
+			mp = maxMP / 2 // above the 40% line: not worth buying
+			e.char.MP = mp
+		})
+		res := task.result()
+		if e.char.HP != -1 || e.char.MP != mp || e.char.Gold >= 100000 {
+			t.Fatalf("HP bought, MP left: hp=%d mp=%d gold=%d", e.char.HP, e.char.MP, e.char.Gold)
+		}
+		if res.State != assistTaskCompleted || !strings.Contains(res.Detail, "耐久") || !strings.Contains(res.Detail, "气力未满") {
+			t.Errorf("end state must say HP was restored and MP left by rule: %+v", res)
+		}
+	})
+}
+
+// An adaptive resident with a healing spirit and MP under 40% buys the MP;
+// when it needs the MP but cannot spare the fee, the visit is not done.
+func TestAdaptiveResidentClinicBuysNeededMP(t *testing.T) {
+	equipSpirit := func(w *World, g *data.Game, e *entity) {
+		for _, def := range g.Items {
+			if m := g.Battle.Magics[def.MagicID]; recoverySpirit(m) && data.EquipSlot(def.Type) >= 0 {
+				e.inv[data.EquipSlot(def.Type)] = w.newItem(def)
+				return
+			}
+		}
+		t.Fatal("no native healing spirit")
+	}
+	w, _, game := setup(t)
+	w.Do(func() {
+		_, e, task := clinicResidentAtNurse(t, w, true, func(e, nurse *entity) {
+			equipSpirit(w, game, e)
+			e.char.MP, e.char.Gold = 0, 100000
+			if !w.residentHasHealingSpirit(e) {
+				t.Fatal("fixture resident must hold a healing spirit")
+			}
+		})
+		_, maxMP := w.maxHPMP(e)
+		res := task.result()
+		if e.char.MP != maxMP || e.char.Gold >= 100000 || res.State != assistTaskCompleted || !strings.Contains(res.Detail, "气力") || strings.Contains(res.Detail, "气力未满") {
+			t.Fatalf("needed MP must be bought: mp=%d/%d gold=%d %+v", e.char.MP, maxMP, e.char.Gold, res)
+		}
+	})
+	w, _, game = setup(t)
+	w.Do(func() {
+		_, e, task := clinicResidentAtNurse(t, w, true, func(e, nurse *entity) {
+			equipSpirit(w, game, e)
+			e.char.MP, e.char.Gold = 0, 0
+		})
+		res := task.result()
+		if e.char.MP != 0 || e.char.Gold != 0 || res.State != assistTaskFailed || res.Reason != assistReasonBudget || !strings.Contains(res.Detail, "气力") {
+			t.Fatalf("needed but unpaid MP must not be done: mp=%d gold=%d %+v", e.char.MP, e.char.Gold, res)
 		}
 	})
 }

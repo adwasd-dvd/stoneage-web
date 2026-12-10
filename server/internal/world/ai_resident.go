@@ -1176,12 +1176,23 @@ func (w *World) residentNeedsClinic(e *entity) bool {
 	return (e.char.HP >= 0 && e.char.HP < hp) || e.char.MP < mp || w.petsHurt(e)
 }
 
-func (w *World) residentClinicTreatment(e, nurse *entity) (health, energy bool) {
+// residentClinicNeeds is what the resident's own rule wants treated at the
+// nurse, before asking what it can pay for. HP always counts. MP counts for
+// a plain resident whenever it is short; an adaptive resident only needs MP
+// when it is under 40% and a healing spirit would use it.
+func (w *World) residentClinicNeeds(e *entity) (health, energy bool) {
 	hp, mp := w.maxHPMP(e)
 	health, energy = e.char.HP >= 0 && e.char.HP < hp, e.char.MP < mp
 	if w.aiActors.adaptiveTraining {
-		energy = energy && e.char.MP*5 < mp*2 && w.residentHasHealingSpirit(e) &&
-			w.residentDiscretionaryGold(e) >= 2*healerCost(e, nurse, false, true)
+		energy = energy && e.char.MP*5 < mp*2 && w.residentHasHealingSpirit(e)
+	}
+	return health, energy
+}
+
+func (w *World) residentClinicTreatment(e, nurse *entity) (health, energy bool) {
+	health, energy = w.residentClinicNeeds(e)
+	if w.aiActors.adaptiveTraining {
+		energy = energy && w.residentDiscretionaryGold(e) >= 2*healerCost(e, nurse, false, true)
 	}
 	if (health || energy) && e.char.Gold >= healerCost(e, nurse, health, energy) {
 		return health, energy
