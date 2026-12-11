@@ -7,7 +7,7 @@ import { Connection, trafficRates } from "./net.ts";
 import { Field, MIND_KEEP, MOVE, dirTo, type Label } from "./field.ts";
 import { Renderer } from "./renderer.ts";
 import { LineScreen, CharSelectScreen, LoginScreen, type App, type Screen, CG } from "./screens.ts";
-import { FONT, FONT_FAMILY, FONT_SIZE, InputBox, Mouse, Ui, drawOverlay, fitOverlay, fitView, measure } from "./ui.ts";
+import { FONT, FONT_FAMILY, FONT_SIZE, InputBox, Mouse, Ui, drawOverlay, fitOverlay, fitView, measure, nameColorOf } from "./ui.ts";
 import { FONT_PAL, Menus, saveSettings, settings } from "./menus.ts";
 import { ACTION_KEYS } from "./actions.ts";
 import { ETC, FieldPanel } from "./fieldpanel.ts";
@@ -819,6 +819,7 @@ class FieldScreen implements Screen {
     if (hov && (hov.kind === "item" || hov.kind === "gold")) ui.bottomLine = hov.name;
     else if (hov && hov.kind === "pet") ui.bottomLine = `${hov.name}  Lv：${hov.level}`;
     else if (hov && hov.kind === "player") ui.bottomLine = `${hov.family ? `{${hov.family}} ` : ""}${hov.name}  Lv：${hov.level}`; // mouse.cpp _MOUSE_SHOW_INFO_FOR_HEAD：别人看不到 HP / MP
+    if (hov && (hov.kind === "player" || hov.kind === "pet") && ui.bottomLine) ui.bottomTint = { text: ui.bottomLine, color: nameColorOf(hov.nameColor) }; // 说明文字用它的名字颜色（itemNameColor）
     // 右键：点身边一格有地上的东西时捡起来（pc.cpp getItem → lssproto_PI_send），否则朝那格转身；0.5 秒内不重复发送（FIELD_BTN_PUSH_WAIT）
     const groundAt = (x: number, y: number) => [...f.actors.values()].some((a) => a.x === x && a.y === y && (a.kind === "item" || a.kind === "gold" || a.kind === "pet"));
     if (mouse.rightClicked && grid && f.self && !f.self.moving(now) && f.target === null && now - this.turnAt >= 500

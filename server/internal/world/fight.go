@@ -1302,7 +1302,7 @@ func (w *World) statusOf(e *entity) *proto.Status {
 	return &proto.Status{Name: c.Name, Face: c.Face, Level: c.Level, Exp: c.Exp, NextExp: next,
 		HP: hp, MaxHp: s.MaxHP, Mp: min(c.MP, s.MaxMP), MaxMp: s.MaxMP, Atk: s.Atk, Def: s.Def, Agi: s.Quick,
 		Charm: s.Charm, DP: c.DP, Vital: c.Vital, Str: c.Str, Tgh: c.Tgh, Dex: c.Dex,
-		Attrs: s.Attr[:], Hometown: c.Hometown, Trans: c.Trans,
+		Attrs: s.Attr[:], Hometown: c.Hometown, Trans: c.Trans, NameColor: transNameColor(c.Trans),
 		Points: c.Points, Detail: w.charDetail(e, s), ProfessionFieldSkills: w.professionFieldOptions(e)}
 }
 
