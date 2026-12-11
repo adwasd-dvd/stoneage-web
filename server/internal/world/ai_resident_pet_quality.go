@@ -136,7 +136,7 @@ func (w *World) residentPetQualityAgainst(e *entity, pet *Pet, area *data.Encoun
 	out.known = true
 	out.winPercent = int(100 * won / total)
 	out.level = int(levels / total)
-	out.typical = residentCombatStats{sum.atk / total, sum.def / total, sum.quick / total, sum.hp / total}
+	out.typical = residentCombatStats{atk: sum.atk / total, def: sum.def / total, quick: sum.quick / total, hp: sum.hp / total}
 	return out
 }
 
