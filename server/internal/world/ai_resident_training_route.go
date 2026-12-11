@@ -478,9 +478,17 @@ const residentDangerReportLifetime = 6 * time.Hour
 // to obey. A spot with stronger monsters keeps the loadout rule. A new loss
 // writes a fresh report, so a spot is risked again at most once per
 // lifetime; the character and pet down blocks and shared losses still apply.
+//
+// A fresh loss anywhere on the same floor keeps the floor's old reports in
+// force: after a withdrawal the resident looks for a nearby area on the same
+// floor, whose neighbours are usually as strong. In the first #633 replay a
+// resident lost at one Ruri Cave area and then walked into the next one
+// whose old report had lifted, 31 downs in an hour (#523 replay 9 saw the
+// same pattern).
 func (w *World) residentStaleDangerReport(e *entity, area *data.EncountArea, sample residentTrainingSample) bool {
 	if area == nil || sample.UnsafeLoadout == nil || sample.UnsafeUntil.IsZero() ||
-		w.now().Sub(sample.UnsafeUntil) < residentDangerReportLifetime || w.game.Battle == nil {
+		w.now().Sub(sample.UnsafeUntil) < residentDangerReportLifetime || w.game.Battle == nil ||
+		w.residentFreshLossOnFloor(e, area.Floor) {
 		return false
 	}
 	if pet := w.petAt(e, e.pets.Battle); pet != nil && w.petLoyalty(e, pet) < residentSafeBattleLoyalty {
@@ -488,6 +496,28 @@ func (w *World) residentStaleDangerReport(e *entity, area *data.EncountArea, sam
 	}
 	monster := w.residentAreaMonsterLevel(e, area)
 	return monster > 0 && monster <= e.char.Level
+}
+
+// residentFreshLossOnFloor reports a loadout-tagged danger report younger
+// than residentDangerReportLifetime for any area of the floor, or for the
+// floor's dungeon entrance.
+func (w *World) residentFreshLossOnFloor(e *entity, floor int) bool {
+	now := w.now()
+	for index, sample := range e.aiActor.resident.training.known {
+		if sample.UnsafeLoadout == nil || sample.UnsafeUntil.IsZero() ||
+			now.Sub(sample.UnsafeUntil) >= residentDangerReportLifetime {
+			continue
+		}
+		if index == -floor || sample.Floor == floor {
+			return true
+		}
+		if index > 0 && sample.Floor == 0 {
+			if other := w.residentEncounterArea(index); other != nil && other.Floor == floor {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // residentTrainingAreaDanger is residentRecentTrainingDanger for a known

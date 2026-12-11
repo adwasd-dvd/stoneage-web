@@ -141,3 +141,38 @@ func hasDangerFailure(spot residentSpotCheck) bool {
 	}
 	return false
 }
+
+func TestResidentStaleDangerReportHoldsAfterAFreshLossOnTheFloor(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := waitCapResident(t, w, false)
+		e.char.Level = 60
+		lower, _ := staleDangerAreas(t, w, e)
+		var neighbour *data.EncountArea
+		for i := range w.game.Battle.Areas {
+			if area := &w.game.Battle.Areas[i]; area.Floor == lower.Floor && area.Index != lower.Index {
+				neighbour = area
+				break
+			}
+		}
+		if neighbour == nil {
+			t.Skip("the lower area has no neighbour on its floor")
+		}
+		loadout := w.residentTrainingLoadout(e)
+		stale := residentTrainingSample{UnsafeLoadout: &loadout, UnsafeUntil: now.Add(-24 * time.Hour), UnsafeLevel: 60, UnsafeParty: 1}
+		r := e.aiActor.resident
+		r.training.known = map[int]residentTrainingSample{lower.Index: stale}
+		if w.residentTrainingAreaDanger(e, lower, stale) {
+			t.Fatal("a stale report alone should lift")
+		}
+		r.training.known[neighbour.Index] = residentTrainingSample{UnsafeLoadout: &loadout, UnsafeUntil: now.Add(-time.Minute), UnsafeLevel: 60, UnsafeParty: 1}
+		if !w.residentTrainingAreaDanger(e, lower, stale) {
+			t.Error("a fresh loss elsewhere on the floor should keep the old report in force")
+		}
+		delete(r.training.known, neighbour.Index)
+		r.training.known[-lower.Floor] = residentTrainingSample{UnsafeLoadout: &loadout, UnsafeUntil: now.Add(-time.Minute)}
+		if !w.residentTrainingAreaDanger(e, lower, stale) {
+			t.Error("a fresh loss at the floor's entrance should keep the old report in force")
+		}
+	})
+}
