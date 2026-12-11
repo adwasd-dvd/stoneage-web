@@ -222,3 +222,60 @@ func TestResidentBBSLoadsPostsSavedBeforeScoring(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentBBSVotesForAnAbsentAuthorSurviveARestart(t *testing.T) {
+	w, _, _ := setup(t)
+	var id int
+	var author *entity
+	w.Do(func() {
+		residents, _ := bbsResidents(t, w, 1, true)
+		w.EnableResidentScoreV2()
+		author = residents[0]
+		post := bbsScoredPost(t, w, author, 7)
+		id = post.ID
+		author.aiActor.entity = nil
+		bbsVote(w, bbsVoter(0), post, ResidentBBSResultGood)
+		if post.Support != 1 || post.Points != 10 {
+			t.Fatalf("the vote waits while the author is away: %+v", post)
+		}
+	})
+	if !w.Flush(time.Minute) {
+		t.Fatal("saves did not flush")
+	}
+	w.Do(func() {
+		// A restart loses the in-memory marker; loading the forum finds
+		// the unbooked vote again.
+		w.aiActors.bbs = nil
+		if err := w.EnableResidentBBS(); err != nil {
+			t.Fatal(err)
+		}
+		p := author.aiActor
+		p.entity = author
+		w.settleResidentBBSScore(author)
+		post, b := w.residentBBSPost(id), p.resident.ledger.Score
+		if post.Points != 11 || b.ByKind[scorePost] != 11 {
+			t.Fatalf("the restart catch-up books the waiting vote: %+v, booked %v", post, b.ByKind[scorePost])
+		}
+		w.settleResidentBBSScore(author)
+		if b.ByKind[scorePost] != 11 {
+			t.Fatal("a settled post books nothing more")
+		}
+	})
+}
+
+func TestResidentBBSPostWithoutScoreBookSaysNothingAboutTheCap(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		residents, _ := bbsResidents(t, w, 1, true)
+		author := residents[0]
+		if author.aiActor.resident.ledger.Score != nil {
+			t.Skip("fixture starts with a v2 score book")
+		}
+		post := bbsScoredPost(t, w, author, 7)
+		history := author.aiActor.history
+		text := history[len(history)-1].Text
+		if post.Scored || strings.Contains(text, "不计分") || strings.Contains(text, "行为分") {
+			t.Fatalf("with score v2 off the post is unscored and the history says nothing about points: %q", text)
+		}
+	})
+}

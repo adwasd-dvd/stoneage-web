@@ -174,6 +174,7 @@ func (w *World) EnableResidentBBS() error {
 		bbs.nextSeq[post.Board] = max(bbs.nextSeq[post.Board], post.Seq+1)
 	}
 	slices.SortFunc(bbs.posts, func(a, b *ResidentBBSPost) int { return cmp.Compare(a.ID, b.ID) })
+	bbs.markUnsettled()
 	roster.bbs = bbs
 	return nil
 }
@@ -279,11 +280,14 @@ func (w *World) noteResidentBBSTraining(e *entity, window residentBBSWindow) {
 	r.nextBBSPost = now.Add(residentBBSAuthorGap)
 	post := &ResidentBBSPost{Board: residentBBSBoardTrain, Author: e.aiActor.key, AuthorName: e.name,
 		Created: now.Unix(), Training: intel}
-	w.scoreResidentBBSPost(e, post)
+	capped := w.scoreResidentBBSPost(e, post)
 	w.publishResidentBBS(post)
-	score := " · 今天已发满 3 帖，本帖不计分"
-	if post.Scored {
+	score := ""
+	switch {
+	case post.Scored:
 		score = fmt.Sprintf(" · 行为分 %+.0f", post.Points)
+	case capped:
+		score = " · 今天已发满 3 帖，本帖不计分"
 	}
 	w.recordAIProfile(e.aiActor, "论坛发帖", fmt.Sprintf("练级情报：%s (%d,%d) 实测 %.0f 经验/分，%d 场%s",
 		intel.FloorName, intel.X, intel.Y, intel.XPPerMinute, intel.Battles, score))

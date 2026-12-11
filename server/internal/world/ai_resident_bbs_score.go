@@ -87,19 +87,20 @@ func (post *ResidentBBSPost) scoreText() string {
 
 // scoreResidentBBSPost books a new post's base points for its author, if
 // the board scores and the author has not used its three posts today. Call
-// before publishing so the stored post carries the result.
-func (w *World) scoreResidentBBSPost(e *entity, post *ResidentBBSPost) {
+// before publishing so the stored post carries the result. It reports
+// whether the daily cap kept the post from scoring.
+func (w *World) scoreResidentBBSPost(e *entity, post *ResidentBBSPost) (capped bool) {
 	if !residentBBSScoredBoard(post.Board) || e.aiActor == nil || e.aiActor.resident == nil {
-		return
+		return false
 	}
 	b := e.aiActor.resident.ledger.Score
 	if b == nil {
-		return
+		return false // behavior score v2 is off
 	}
 	now := w.now()
 	b.roll(now)
 	if b.Kinds[scorePost] >= residentBBSPostDaily {
-		return
+		return true
 	}
 	if b.Kinds == nil {
 		b.Kinds = map[string]int{}
@@ -107,6 +108,7 @@ func (w *World) scoreResidentBBSPost(e *entity, post *ResidentBBSPost) {
 	b.Kinds[scorePost]++
 	post.Scored = true
 	post.Points = b.book(now, scorePost, residentBBSPostBase)
+	return false
 }
 
 func (w *World) residentBBSProfile(key string) *aiActorProfile {
@@ -167,10 +169,7 @@ func (w *World) settleResidentBBSPostScore(author *aiActorProfile, post *Residen
 		return
 	}
 	if author.entity == nil {
-		if w.aiActors.bbs.pending == nil {
-			w.aiActors.bbs.pending = map[string]bool{}
-		}
-		w.aiActors.bbs.pending[author.key] = true
+		w.aiActors.bbs.markPending(author.key)
 		return
 	}
 	post.Points += b.book(w.now(), scorePost, delta)
@@ -178,7 +177,26 @@ func (w *World) settleResidentBBSPostScore(author *aiActorProfile, post *Residen
 	w.saveAIActor(author.entity)
 }
 
-// settleResidentBBSScore books votes that arrived while e was away.
+func (bbs *residentBBS) markPending(author string) {
+	if bbs.pending == nil {
+		bbs.pending = map[string]bool{}
+	}
+	bbs.pending[author] = true
+}
+
+// markUnsettledResidentBBS marks every author with a scored post whose
+// booked points lag its votes, so a restart that happened while votes
+// waited still books them (settleResidentBBSScore).
+func (bbs *residentBBS) markUnsettled() {
+	for _, post := range bbs.posts {
+		if post.Scored && post.target() != post.Points {
+			bbs.markPending(post.Author)
+		}
+	}
+}
+
+// settleResidentBBSScore books votes that arrived while e was away or
+// before a restart. A post from an earlier life stays unbooked.
 func (w *World) settleResidentBBSScore(e *entity) {
 	if !w.residentBBSEnabled() || e.aiActor == nil || !w.aiActors.bbs.pending[e.aiActor.key] {
 		return
