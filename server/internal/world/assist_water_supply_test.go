@@ -90,7 +90,7 @@ func TestResidentTearSeaRouteCollectsNativeHerbForParty(t *testing.T) {
 	}
 	pilot := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles+2], 200, 100, 1019)
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
-		pilot.inv[slot] = w.newItem(game.Items[waterBreathHerb+1])
+		pilot.inv[slot] = w.newItem(game.Items[1568]) // not a breathing item
 	}
 	w.collectResidentRouteHerb(pilot, route.Title, step)
 	if !pilot.aiActor.resident.returning || w.countItem(pilot, waterBreathHerb) != 0 {

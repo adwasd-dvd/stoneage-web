@@ -286,6 +286,9 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		w.pausePlayerAssistTaskFor(e, code, detail)
 		return
 	}
+	if w.stepPlayerWaterBreath(e, task) {
+		return
+	}
 	if d.craft != nil {
 		if quote, _ := w.playerCraftQuote(e, d); quote > t.budget {
 			w.pausePlayerAssistTaskFor(e, assistReasonBudget, fmt.Sprintf("剩余采购需要 %d 石币，超出已确认的金额", quote))

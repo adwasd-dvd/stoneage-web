@@ -70,6 +70,8 @@ type aiResident struct {
 	trainingWaypoints                            []aiWaypoint
 	fishingRetreatWaypoints                      []aiWaypoint
 	namidaRetreatStep                            int
+	waterResupply                                bool      // 水中呼吸将尽：正在上岸向老渔民补鱼鳃草（#633）
+	waterResupplyUntil                           time.Time // 上岸补给的期限，过期就按原生规则回村
 	jiajiaCrystalRetreat                         *residentJiajiaCrystalRetreat
 	nativeRouteID                                string
 	nativeRouteCaptureStop                       bool
@@ -312,6 +314,9 @@ func (w *World) stepAIResident(e *entity) {
 		}()
 	}
 	if w.prepareAIResident(e) {
+		return
+	}
+	if w.stepResidentWaterBreath(e) {
 		return
 	}
 	if w.residentRecruitments[e] != nil || w.stepResidentRecruitment(e) {
