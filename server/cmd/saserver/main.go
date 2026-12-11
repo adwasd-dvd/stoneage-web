@@ -120,6 +120,13 @@ func main() {
 		log.Error("log 要是 debug / info / warn / error", "log", cfg.Log)
 		os.Exit(1)
 	}
+	saveLock, err := lockSave(cfg.DB)
+	if err != nil {
+		log.Error("无法独占游戏存档", "err", err)
+		os.Exit(1)
+	}
+	defer saveLock.Close()
+
 	rules, _ := cfg.Rules.world() // loadConfig 检查过了
 	log.Info("设定", "file", cfgPath, "addr", cfg.Addr, "gms", cfg.GMs, "maxChars", cfg.MaxChars, "rules", fmt.Sprintf("%+v", cfg.Rules))
 	start := time.Now()

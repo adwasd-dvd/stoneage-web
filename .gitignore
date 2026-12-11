@@ -18,6 +18,7 @@ id_ed25519*
 *.db
 *.db-wal
 *.db-shm
+*.saserver.lock
 *.sqlite
 *.sqlite3
 
