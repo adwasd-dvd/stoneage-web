@@ -129,7 +129,8 @@ func TestPlayerRunsSupplyScriptFromAssistPanel(t *testing.T) {
 			t.Fatalf("an unconfirmed order must be refused: %+v", result)
 		}
 		gold := e.char.Gold
-		task, result := w.startAssistTask(e, proto.AssistTaskControl{ID: villageSupplyScript.ID, ConfirmGold: true, GoldLimit: entry.GoldBudget})
+		task, result := w.startAssistTask(e, proto.AssistTaskControl{ID: villageSupplyScript.ID, ConfirmGold: true,
+			GoldLimit: entry.GoldBudget, ConfirmItems: entry.MaterialIDs})
 		if task == nil || task.care == nil || task.care.supply == nil || len(task.care.supply.lines) == 0 {
 			t.Fatalf("resupply script did not start: %+v", result)
 		}
@@ -288,6 +289,141 @@ func TestResidentGapFillBuysFeatherThroughSupplyScript(t *testing.T) {
 		}
 		if !found {
 			t.Error("the preparation belongs in the resident's history")
+		}
+	})
+}
+
+// supplyPanelEntry asks the panel for the resupply entry, as the client does.
+func supplyPanelEntry(t *testing.T, w *World, client *fakeClient, id int) proto.AssistScript {
+	t.Helper()
+	client.take()
+	w.AssistCatalog(id)
+	for _, message := range client.take() {
+		if catalog, ok := message.(*proto.AssistCatalog); ok {
+			for _, s := range catalog.Scripts {
+				if s.ID == villageSupplyScript.ID {
+					return s
+				}
+			}
+		}
+	}
+	t.Fatal("no resupply entry in the panel")
+	return proto.AssistScript{}
+}
+
+// supplyPlayer is a fishing-village player short of a little energy, with
+// no return feather and basic gear: the panel quotes one bottle, one feather
+// and a gear upgrade.
+func supplyPlayer(t *testing.T, name string) (*World, *fakeClient, int, *time.Time) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, name, fishingVillage, 91, 90)
+	client := &fakeClient{}
+	w.Enter(c, client)
+	id := int(c.ID)
+	now := new(time.Time)
+	exChar(w, id, func(e *entity) {
+		*now = w.now()
+		w.now = func() time.Time { return *now }
+		_, maxMP := w.maxHPMP(e)
+		e.char.Level, e.char.Gold, e.char.MP = 30, 100000, maxMP-1
+		e.inv = &inventory{data.SlotArm: &Item{ID: 140}, data.SlotBody: &Item{ID: 1011}}
+	})
+	return w, client, id, now
+}
+
+func supplyLineOf(task *playerAssistTask, category supplyCategory) *supplyLine {
+	for i := range task.care.supply.lines {
+		if task.care.supply.lines[i].category == category {
+			return &task.care.supply.lines[i]
+		}
+	}
+	return nil
+}
+
+func TestSupplyStartRefusesChangedOrder(t *testing.T) {
+	w, client, id, _ := supplyPlayer(t, "supply-changed")
+	entry := supplyPanelEntry(t, w, client, id)
+	exChar(w, id, func(e *entity) {
+		e.char.MP = 0 // the need grew after the panel quoted
+		task, result := w.startAssistTask(e, proto.AssistTaskControl{ID: villageSupplyScript.ID, ConfirmGold: true,
+			GoldLimit: entry.GoldBudget, ConfirmItems: entry.MaterialIDs})
+		if task != nil || result.Reason != assistReasonConfirmation {
+			t.Fatalf("a changed order needs a new confirmation: %+v", result)
+		}
+	})
+}
+
+// The need grows on the way (energy drops after the start): the line still
+// buys only the confirmed bottle, the later line keeps its own budget, and
+// every line is charged exactly its confirmed price per unit bought.
+func TestSupplyLinesStayLockedWhenNeedGrows(t *testing.T) {
+	w, client, id, now := supplyPlayer(t, "supply-locked")
+	entry := supplyPanelEntry(t, w, client, id)
+	exChar(w, id, func(e *entity) {
+		task, result := w.startAssistTask(e, proto.AssistTaskControl{ID: villageSupplyScript.ID, ConfirmGold: true,
+			GoldLimit: entry.GoldBudget, ConfirmItems: entry.MaterialIDs})
+		if task == nil {
+			t.Fatalf("start: %+v", result)
+		}
+		energy, feather := supplyLineOf(task, supplyEnergy), supplyLineOf(task, supplyFeather)
+		if energy == nil || feather == nil || energy.count != 1 || len(task.care.supply.lines) < 2 {
+			t.Fatalf("expected one bottle and one feather: %+v", task.care.supply.lines)
+		}
+		e.char.MP = 0
+		gold := e.char.Gold
+		runCareTask(t, w, e, now)
+		energy, feather = supplyLineOf(task, supplyEnergy), supplyLineOf(task, supplyFeather)
+		if res := task.result(); res.State != assistTaskCompleted {
+			t.Fatalf("resupply: %+v", res)
+		}
+		paid := 0
+		for _, line := range task.care.supply.lines {
+			if line.bought != line.count {
+				t.Errorf("%s: bought %d, confirmed %d", line.good.def.Name, line.bought, line.count)
+			}
+			paid += line.good.price * line.bought
+		}
+		if gold-e.char.Gold != paid || paid != entry.GoldBudget || task.care.supply.spent != paid {
+			t.Fatalf("charged %d, lines %d, confirmed %d", gold-e.char.Gold, paid, entry.GoldBudget)
+		}
+	})
+}
+
+// A need that now wants another item fails that line with a reason; the
+// other lines are still bought and the run does not report done.
+func TestSupplyLineSwapNeedsReconfirmation(t *testing.T) {
+	w, client, id, now := supplyPlayer(t, "supply-swap")
+	entry := supplyPanelEntry(t, w, client, id)
+	exChar(w, id, func(e *entity) {
+		task, result := w.startAssistTask(e, proto.AssistTaskControl{ID: villageSupplyScript.ID, ConfirmGold: true,
+			GoldLimit: entry.GoldBudget, ConfirmItems: entry.MaterialIDs})
+		if task == nil {
+			t.Fatalf("start: %+v", result)
+		}
+		// The confirmed bottle is no longer what the shop would sell for
+		// this need: stand in another item at the same price.
+		energy := supplyLineOf(task, supplyEnergy)
+		other := *energy.good.def
+		other.ID, other.Name = 999999, "别的药"
+		energy.good.def = &other
+		gold := e.char.Gold
+		runCareTask(t, w, e, now)
+		res := task.result()
+		feather := supplyLineOf(task, supplyFeather)
+		if res.State == assistTaskCompleted || res.Reason != assistReasonConfirmation || !strings.Contains(res.Detail, "重新确认") {
+			t.Fatalf("a swapped line must not be bought or reported done: %+v", res)
+		}
+		others := 0
+		for _, line := range task.care.supply.lines {
+			if line.category != supplyEnergy {
+				others += line.good.price * line.count
+				if line.bought != line.count {
+					t.Errorf("%s: the other lines are still bought", line.good.def.Name)
+				}
+			}
+		}
+		if energy.bought != 0 || feather.bought != 1 || gold-e.char.Gold != others {
+			t.Fatalf("the swapped line is not bought: energy %d paid %d, other lines %d", energy.bought, gold-e.char.Gold, others)
 		}
 	})
 }

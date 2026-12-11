@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -69,6 +70,7 @@ type supplyLine struct {
 	count    int
 	item     activities.ContractItem // supplyItem: what is asked for
 	need     int                     // supplyItem: how many must be held
+	bought   int                     // units bought on this line so far
 }
 
 // playerAssistSupply is the supply part of a care task: the order and what
@@ -77,6 +79,7 @@ type playerAssistSupply struct {
 	lines  []supplyLine
 	next   int
 	bought []string
+	failed []string // lines not bought because they would need a new confirmation
 	spent  int
 	// Resident callbacks: a line bought, the run not completed.
 	onBought func(w *World, e *entity, line supplyLine, spent int)
@@ -365,6 +368,7 @@ func (w *World) playerSupplyEntry(e *entity) proto.AssistScript {
 		lines = w.supplyOrder(e, c, playerSupplyCategories, e.char.Gold)
 	}
 	entry.GoldBudget = supplyOrderTotal(lines)
+	entry.MaterialIDs = supplyConfirmItems(lines)
 	for _, line := range lines {
 		entry.Produces = append(entry.Produces, fmt.Sprintf("%s ×%d（%s，%d 石币）", line.good.def.Name, line.count, line.category.label(), line.good.price*line.count))
 	}
@@ -379,9 +383,24 @@ func (w *World) playerSupplyEntry(e *entity) proto.AssistScript {
 	return entry
 }
 
+// supplyConfirmItems is the order as the panel confirms it: one item ID per
+// unit, in order. With the gold limit (the order's total) it locks every
+// line's item, count and price.
+func supplyConfirmItems(lines []supplyLine) []int {
+	var ids []int
+	for _, line := range lines {
+		for range line.count {
+			ids = append(ids, line.good.def.ID)
+		}
+	}
+	return ids
+}
+
 // startSupplyTask builds the order. A resident's order was decided by its
-// planner (pendingSupply); a player's is quoted now within the confirmed
-// gold. Either way the order's own contract is checked before it starts.
+// planner (pendingSupply); a player's is quoted again now and must be the
+// order the panel showed and the player confirmed (items, counts and total),
+// or the start asks for a new confirmation. Either way the order's own
+// contract is checked before it starts, and each line is then locked.
 func (w *World) startSupplyTask(e *entity, task *playerAssistTask, command proto.AssistTaskControl) assistTaskResult {
 	c, side := w.supplyCircuit(e)
 	supply := &playerAssistSupply{}
@@ -389,11 +408,17 @@ func (w *World) startSupplyTask(e *entity, task *playerAssistTask, command proto
 		if pending := e.aiActor.resident.pendingSupply; pending != nil {
 			supply = pending
 		}
-	} else if c != nil && command.ConfirmGold {
-		supply.lines = w.supplyOrder(e, c, playerSupplyCategories, max(0, min(command.GoldLimit, e.char.Gold)))
-	}
-	if !command.ConfirmGold && !isResident(e) {
-		return task.rejectStart(e, assistReasonBudget, "请先确认补给清单的石币费用")
+	} else {
+		if !command.ConfirmGold {
+			return task.rejectStart(e, assistReasonBudget, "请先确认补给清单的石币费用")
+		}
+		if c != nil {
+			supply.lines = w.supplyOrder(e, c, playerSupplyCategories, e.char.Gold)
+		}
+		if len(supply.lines) > 0 && (!slices.Equal(command.ConfirmItems, supplyConfirmItems(supply.lines)) ||
+			command.GoldLimit != supplyOrderTotal(supply.lines)) {
+			return task.rejectStart(e, assistReasonConfirmation, "补给清单或报价已变化，请重新查看并确认")
+		}
 	}
 	if reason := w.supplyStartBlock(e, c, side, supply.lines); reason != "" {
 		return task.rejectStart(e, assistReasonUnavailable, reason)
@@ -406,6 +431,30 @@ func (w *World) startSupplyTask(e *entity, task *playerAssistTask, command proto
 	return assistTaskResult{}
 }
 
+// supplyLineCount is how many of the line's own item to buy now: what is
+// still needed, never more than the line's locked count minus what it has
+// already bought. A need that now wants another item, or a price that has
+// changed, is not bought: it needs a new confirmation (why says so). Zero
+// with no reason means the need is gone.
+func (w *World) supplyLineCount(e *entity, c *aiResidentCircuit, line supplyLine) (count int, why string) {
+	left := line.count - line.bought
+	if left <= 0 {
+		return 0, ""
+	}
+	if line.category == supplyItem {
+		return min(left, line.need-w.contractItemCount(e, line.item)), ""
+	}
+	// Each line spends only its own confirmed amount, never a later line's.
+	offer := w.supplyQuote(e, c, line.category, line.good.price*left)
+	switch {
+	case offer.shop == nil:
+		return 0, ""
+	case offer.good.def.ID != line.good.def.ID:
+		return 0, fmt.Sprintf("%s：现在需要的是%s，与确认的%s不同，需要重新确认", line.category.label(), offer.good.def.Name, line.good.def.Name)
+	}
+	return min(left, offer.count), ""
+}
+
 func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 	care := task.care
 	s, c := care.supply, care.circuit
@@ -413,7 +462,11 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 		w.finishSupply(e, task)
 		return
 	}
-	line := s.lines[s.next]
+	line := &s.lines[s.next]
+	advance := func() {
+		s.next++
+		task.path, task.hasRoute = nil, false
+	}
 	if floor := line.shop.floor; e.floor != floor {
 		goal, reason := supplyLeg(e, c, care.side, floor)
 		if reason != "" {
@@ -424,65 +477,82 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 		w.walkPlayerAssistRoute(e, task, activities.Route{Floor: e.floor, At: activities.Point{goal.x, goal.y}, Action: "buy"}, goal)
 		return
 	}
-	// Quote again at the shop: the need and the budget are those of now.
-	budget := min(task.goldRemaining, e.char.Gold)
-	offer := residentSupplyPurchase{shop: line.shop, good: line.good, count: line.count}
-	if line.category == supplyItem {
-		offer.count = min(line.need-w.contractItemCount(e, line.item), budget/max(1, line.good.price))
-		if line.good.price == 0 {
-			offer.count = line.need - w.contractItemCount(e, line.item)
+	// Check the line again at the shop. Only the confirmed item, at the
+	// confirmed price and at most the confirmed count, is bought; the need
+	// of now may lower the count or drop the line.
+	count, why := w.supplyLineCount(e, c, *line)
+	if why == "" && count > 0 {
+		if price := w.supplyShopPrice(line.shop, line.good.def.ID); price != line.good.price {
+			why = fmt.Sprintf("%s的报价从 %d 变为 %d 石币，需要重新确认", line.good.def.Name, line.good.price, price)
 		}
-	} else {
-		offer = w.supplyQuote(e, c, line.category, budget)
 	}
-	if offer.shop == nil || offer.count <= 0 || offer.shop.floor != e.floor {
-		s.next++
-		task.path, task.hasRoute = nil, false
+	if why != "" {
+		s.failed = append(s.failed, why)
+		advance()
 		return
 	}
-	counter := residentCounter(offer.shop)
+	if count <= 0 {
+		advance()
+		return
+	}
+	counter := residentCounter(line.shop)
 	if !counter.reached(e.x, e.y) {
-		task.sendStatus(e, "running", "走到"+offer.shop.name+"的柜台", false)
-		w.walkPlayerAssistRoute(e, task, activities.Route{Floor: e.floor, At: activities.Point{offer.shop.x, offer.shop.y}, Action: "buy"}, counter)
+		task.sendStatus(e, "running", "走到"+line.shop.name+"的柜台", false)
+		w.walkPlayerAssistRoute(e, task, activities.Route{Floor: e.floor, At: activities.Point{line.shop.x, line.shop.y}, Action: "buy"}, counter)
 		return
 	}
-	w.face(e, offer.shop)
+	w.face(e, line.shop)
 	gold := e.char.Gold
-	if !w.shopBuyUnits(e, offer.shop, offer.good, offer.count, offer.good.price, true) {
+	if line.good.price*count > min(task.goldRemaining, e.char.Gold) ||
+		!w.shopBuyUnits(e, line.shop, line.good, count, line.good.price, true) {
 		task.reason = assistReasonBudget
 		w.finishPlayerAssistTask(e, "stopped", w.supplySummary(s, fmt.Sprintf("无法向%s买到%s ×%d，请检查石币和背包空位",
-			offer.shop.name, offer.good.def.Name, offer.count)))
+			line.shop.name, line.good.def.Name, count)))
 		return
 	}
 	spent := gold - e.char.Gold
+	line.bought += count
 	task.goldRemaining -= spent
 	s.spent += spent
-	s.bought = append(s.bought, fmt.Sprintf("%s ×%d", offer.good.def.Name, offer.count))
+	s.bought = append(s.bought, fmt.Sprintf("%s ×%d", line.good.def.Name, count))
 	w.itemsChanged(e)
-	task.sendStatus(e, "running", fmt.Sprintf("向%s买了%s ×%d，%d 石币", offer.shop.name, offer.good.def.Name, offer.count, spent), false)
-	bought := supplyLine{category: line.category, shop: offer.shop, good: offer.good, count: offer.count, item: line.item, need: line.need}
-	again := w.supplyBuysAgain(e, bought)
+	task.sendStatus(e, "running", fmt.Sprintf("向%s买了%s ×%d，%d 石币", line.shop.name, line.good.def.Name, count, spent), false)
+	bought := *line
+	bought.count = count
+	// A resident's own next purchase in the trip (the second basic piece)
+	// is a new line of its own order, locked like the others.
+	var next *supplyLine
+	if isResident(e) && w.supplyBuysAgain(e, bought) {
+		if offer := w.supplyQuote(e, c, line.category, min(task.goldRemaining, e.char.Gold)); offer.shop != nil {
+			next = &supplyLine{category: line.category, shop: offer.shop, good: offer.good, count: offer.count}
+		}
+	}
 	if s.onBought != nil {
 		s.onBought(w, e, bought, spent)
 	}
-	if !again {
-		s.next++
-		task.path, task.hasRoute = nil, false
+	if line.category != supplyItem || line.bought >= line.count {
+		advance()
+	}
+	if next != nil {
+		s.lines = slices.Insert(s.lines, s.next, *next)
 	}
 	task.retryAt = w.now().Add(700 * time.Millisecond)
 }
 
-// supplyBuysAgain reports a line that is quoted again after a purchase: an
-// item line short of its count, and a resident's first basic weapon or
-// armour while the other is still missing (one trip fills both, as before).
-func (w *World) supplyBuysAgain(e *entity, line supplyLine) bool {
-	switch line.category {
-	case supplyItem:
-		return w.contractItemCount(e, line.item) < line.need
-	case supplyGear:
-		return isResident(e) && residentGearFillsBoth(e, line.good.def)
+// supplyShopPrice is the shop's current price for the item, or -1.
+func (w *World) supplyShopPrice(shop *entity, id int) int {
+	for _, good := range w.npcShopGoods(shop) {
+		if good.def != nil && good.def.ID == id {
+			return good.price
+		}
 	}
-	return false
+	return -1
+}
+
+// supplyBuysAgain reports a resident's first basic weapon or armour while
+// the other is still missing: one trip fills both, as before.
+func (w *World) supplyBuysAgain(e *entity, line supplyLine) bool {
+	return line.category == supplyGear && residentGearFillsBoth(e, line.good.def)
 }
 
 // residentGearFillsBoth is the case where a resident at expedition level has
@@ -494,6 +564,11 @@ func residentGearFillsBoth(e *entity, def *data.ItemDef) bool {
 
 func (w *World) finishSupply(e *entity, task *playerAssistTask) {
 	s := task.care.supply
+	if len(s.failed) > 0 {
+		task.reason = assistReasonConfirmation
+		w.finishPlayerAssistTask(e, "stopped", w.supplySummary(s, "部分补给未买："+strings.Join(s.failed, "；")))
+		return
+	}
 	if len(s.bought) == 0 {
 		w.finishPlayerAssistTask(e, "done", "到店核对后已不需要补给")
 		return
