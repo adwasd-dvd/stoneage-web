@@ -143,6 +143,9 @@ export function saveSettings() {`,
 	if joint := patchJointCombo(battle); joint != nil {
 		battle = joint
 	}
+	if capture := patchCaptureShow(battle); capture != nil {
+		battle = capture
+	}
 	main = patchBattleSelectMenus(main)
 	index, _ := fs.ReadFile(client, "index.html")
 	if bytes.Contains(main, []byte("import { FieldAssist }")) {
