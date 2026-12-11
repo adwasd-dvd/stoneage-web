@@ -97,6 +97,14 @@ func (w *World) improveResidentBattlePet(e *entity) {
 	if w.residentPetSwapHolds(e) || w.assistPetSwapHolds(e) {
 		return // a recent pet_swap for this target area (#610) or by the assist (#623) stands
 	}
+	// With the assist's pet swap on, this choice sends out only a pet the
+	// assist itself may send: ticked for the area it fights in and clear of
+	// the swap lines. The two then share one judgement and do not undo each
+	// other (#652).
+	var swap *petSwapState
+	if w.aiActors != nil && w.aiActors.petSwap && w.residentPetSwapArea(e) != nil {
+		swap = w.assistPetSwap(e)
+	}
 	current := e.pets.Battle
 	onSeaRoute := e.floor == 31401 || r.trainingRoute == &residentDungeons[2] || w.now().Before(r.seaPetPrepUntil)
 	preserveSeaReadiness := onSeaRoute && !r.returning && w.residentSeaPetRouteReady(e, current)
@@ -124,7 +132,8 @@ func (w *World) improveResidentBattlePet(e *entity) {
 		}
 		stronger := fit*100 >= before*115
 		matchesTempo := compareTempo && fit*100 >= before*95 && affinity >= beforeAffinity+30
-		if score := fit * (1000 + affinity) / 1000; (stronger || matchesTempo) && score > bestFit {
+		if score := fit * (1000 + affinity) / 1000; (stronger || matchesTempo) && score > bestFit &&
+			(swap == nil || w.petSwapEligible(e, swap, index)) {
 			slot, best, bestFit, bestAffinity = index, fit, score, affinity
 		}
 	}

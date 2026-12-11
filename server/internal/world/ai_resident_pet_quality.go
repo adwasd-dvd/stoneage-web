@@ -35,11 +35,15 @@ const (
 
 type residentCombatStats struct {
 	atk, def, quick, hp float64
+	attr                [4]int // 地水火风, as the fighter enters battle (#652)
 }
 
 func (w *World) residentPetCombatStats(pet *Pet) residentCombatStats {
-	d, _ := w.petDerive(pet)
-	return residentCombatStats{float64(d.Atk), float64(d.Def), float64(d.Quick), float64(d.HP)}
+	d, attr := w.petDerive(pet)
+	for i := range attr {
+		attr[i] = max(0, min(100, pet.Attr[i]+attr[i])) // as petFighter
+	}
+	return residentCombatStats{atk: float64(d.Atk), def: float64(d.Def), quick: float64(d.Quick), hp: float64(d.HP), attr: attr}
 }
 
 // residentTypicalEnemyStats are a monster's stats at a level with the
@@ -52,7 +56,7 @@ func residentTypicalEnemyStats(t *data.EnemyTemp, level int) residentCombatStats
 		b[k] = grow * (float64(t.Base[k]) + 2.5)
 	}
 	d := battle.Derive(b[0], b[1], b[2], b[3])
-	return residentCombatStats{float64(d.Atk), float64(d.Def), float64(d.Quick), float64(d.HP)}
+	return residentCombatStats{atk: float64(d.Atk), def: float64(d.Def), quick: float64(d.Quick), hp: float64(d.HP), attr: t.Attr}
 }
 
 // residentExpectedHit is the mean normal-attack damage of BATTLE_DamageCalc
@@ -71,10 +75,11 @@ func residentExpectedHit(atk, def float64) float64 {
 
 // residentPetWinsDuel reports whether the pet knocks the monster out before
 // it is knocked out, trading normal attacks one-on-one; the faster side
-// strikes first on a tie.
+// strikes first on a tie. Each hit carries BATTLE_AttrCalc's element
+// factor (#652).
 func residentPetWinsDuel(pet, monster residentCombatStats) bool {
-	need := math.Ceil(monster.hp / residentExpectedHit(pet.atk, monster.def))
-	last := math.Ceil(pet.hp / residentExpectedHit(monster.atk, pet.def))
+	need := math.Ceil(monster.hp / (residentExpectedHit(pet.atk, monster.def) * battle.AttrFactor(pet.attr, monster.attr)))
+	last := math.Ceil(pet.hp / (residentExpectedHit(monster.atk, pet.def) * battle.AttrFactor(monster.attr, pet.attr)))
 	return need < last || need == last && pet.quick >= monster.quick
 }
 
