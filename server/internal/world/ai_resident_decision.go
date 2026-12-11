@@ -125,8 +125,10 @@ func residentResumesTraining(o residentDecisionOption) bool {
 // (#633). In the #634 replays residents whose spots had just been freed took
 // freight, quests or the trip back to the hub instead, and kept waiting. With
 // a training option in the list the trip to the hub is left out, and other
-// work stays only when it beats the best training option by the rule's
-// dominance margins. Remedies for other gaps compete as before.
+// work that the best training option beats by the rule's dominance margins.
+// Work of about equal worth stays, so the model can choose by personality;
+// the fallback still takes training first. Remedies for other gaps compete
+// as before.
 func residentPreferTraining(opts []residentDecisionOption) []residentDecisionOption {
 	best := -1
 	for i, o := range opts {
@@ -146,7 +148,7 @@ func residentPreferTraining(opts []residentDecisionOption) []residentDecisionOpt
 		case residentOptionHubTravel:
 			return true
 		case residentOptionActivity:
-			return !residentDominates(o.GainPerHour, top)
+			return residentDominates(top, o.GainPerHour)
 		}
 		return false
 	})
@@ -166,6 +168,30 @@ func residentDominatesTraining(opts []residentDecisionOption, i int) bool {
 		}
 	}
 	return !found || residentDominates(opts[i].GainPerHour, top)
+}
+
+// residentUrgentFix reports a remedy that comes before any fight: recovery
+// when fighting is unsafe, or loyalty for a battle pet that would turn on its
+// owner. The fallback ranks them first too.
+func residentUrgentFix(d residentTrainingDiagnosis, o residentDecisionOption) bool {
+	switch o.Kind {
+	case residentOptionClinic, residentOptionPetClinic:
+		return residentCombatUnsafe(d)
+	case residentOptionPetLoyalty:
+		return d.disobedient
+	}
+	return false
+}
+
+// residentUrgentChoice is the best urgent remedy among the options, or -1.
+func residentUrgentChoice(d residentTrainingDiagnosis, opts []residentDecisionOption) int {
+	best := -1
+	for i, o := range opts {
+		if residentUrgentFix(d, o) && (best < 0 || o.GainPerHour > opts[best].GainPerHour) {
+			best = i
+		}
+	}
+	return best
 }
 
 // residentDominates reports whether a gain beats another by both margins.
@@ -809,17 +835,14 @@ func (w *World) residentExpectedXP(o residentDecisionOption) float64 {
 }
 
 // residentFallbackChoice picks without the model. A usable training option
-// goes first, then other options that keep the resident fighting, unless
-// combat is unsafe, when recovery goes first; within a tier, the higher
-// learned or expected XP per hour wins, and the gain breaks ties.
+// goes first, then other options that keep the resident fighting, unless an
+// urgent remedy is open (residentUrgentFix), which goes before all; within a
+// tier, the higher learned or expected XP per hour wins, and the gain breaks
+// ties.
 func (w *World) residentFallbackChoice(opts []residentDecisionOption, d residentTrainingDiagnosis) int {
-	unsafe := residentCombatUnsafe(d)
 	tier := func(o residentDecisionOption) int {
-		if unsafe && (o.Kind == residentOptionClinic || o.Kind == residentOptionPetClinic) {
+		if residentUrgentFix(d, o) {
 			return 3
-		}
-		if d.disobedient && o.Kind == residentOptionPetLoyalty {
-			return 3 // a pet that would turn on its owner is fixed before any fight (#633)
 		}
 		if residentResumesTraining(o) {
 			return 2 // a usable training option before other fights (#633)
@@ -1149,19 +1172,26 @@ func (w *World) stepResidentTrainingDecision(e *entity, c *residentWaitCap, now 
 	return true, w.decideResidentTraining(e, c, now, diag, opts, obvious)
 }
 
-// decideResidentTraining chooses among the options: the obvious fix, a
-// dominant option, or the model when the options are close.
+// decideResidentTraining chooses among the options: the obvious fix, an
+// urgent remedy, a dominant option, or the model when the options are close,
+// including a usable training option against other work of about equal worth
+// (#633).
 func (w *World) decideResidentTraining(e *entity, c *residentWaitCap, now time.Time, diag residentTrainingDiagnosis,
 	opts []residentDecisionOption, obvious int) bool {
 	dp := &e.aiActor.resident.decision
 	w.keepResidentLowerTier(e, c, now)
 	pending := &residentDecisionPending{started: now, options: opts, diag: diag, minutes: int(now.Sub(c.since) / time.Minute)}
-	if obvious >= 0 && !residentDominatesTraining(opts, obvious) {
-		obvious = -1 // a usable training option comes before a fix of equal worth (#633)
+	if obvious >= 0 && !residentUrgentFix(diag, opts[obvious]) && !residentDominatesTraining(opts, obvious) {
+		// A fix of about equal worth to a usable training option is not
+		// obvious: the rule or the model weighs the two (#633).
+		obvious = -1
 	}
 	if obvious >= 0 {
 		pending.obvious = true
 		return w.executeResidentDecision(e, c, now, pending, obvious, "obvious", "")
+	}
+	if u := residentUrgentChoice(diag, opts); u >= 0 {
+		return w.executeResidentDecision(e, c, now, pending, u, "rule", "")
 	}
 	best, dominant := residentRuleChoice(opts)
 	if dominant {

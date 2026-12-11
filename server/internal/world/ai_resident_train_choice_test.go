@@ -9,6 +9,7 @@ import (
 
 // #633: a waiting resident with a usable training option takes it, unless
 // other work clearly beats it; the trip back to the hub never wins over it.
+// Work of about equal worth goes to the model, which chooses by personality.
 
 func TestResidentDecisionKeepsAUsableTrainingOption(t *testing.T) {
 	opt := func(id, kind string, gain float64) residentDecisionOption {
@@ -23,30 +24,32 @@ func TestResidentDecisionKeepsAUsableTrainingOption(t *testing.T) {
 	}
 	all := func() []residentDecisionOption {
 		return []residentDecisionOption{
-			opt("activity:freight", residentOptionActivity, 70),  // better, but not clearly
-			opt("activity:quest", residentOptionActivity, 200),   // clearly better
+			opt("activity:freight", residentOptionActivity, 70), // better, but not clearly
+			opt("activity:quest", residentOptionActivity, 200),  // clearly better
+			opt("activity:shop", residentOptionActivity, 10),    // clearly worse
 			opt(residentOptionHubTravel, residentOptionHubTravel, 400),
 			opt(residentOptionPetTrain, residentOptionPetTrain, 60),
 			opt(residentOptionTrainSpot, residentOptionTrainSpot, 50),
 		}
 	}
 	got := residentPreferTraining(all())
-	if want := []string{"activity:quest", residentOptionPetTrain, residentOptionTrainSpot}; !slices.Equal(ids(got), want) {
-		t.Fatalf("with a training option only clearly better work and remedies stay: got %v want %v", ids(got), want)
+	if want := []string{"activity:freight", "activity:quest", residentOptionPetTrain, residentOptionTrainSpot}; !slices.Equal(ids(got), want) {
+		t.Fatalf("with a training option the hub trip and clearly worse work leave: got %v want %v", ids(got), want)
 	}
 	if i := slices.IndexFunc(got, residentResumesTraining); i < 0 || !got[i].Training || got[0].Training {
 		t.Fatalf("the training option should be marked for the model: %+v", got)
 	}
 	// Without a training option nothing is removed: the hub trip is how a
 	// remote resident gets back to training (#570).
-	noTraining := all()[:4]
-	if got := residentPreferTraining(slices.Clone(noTraining)); len(got) != 4 || got[2].Training {
+	noTraining := all()[:5]
+	if got := residentPreferTraining(slices.Clone(noTraining)); len(got) != 5 || got[3].Training {
 		t.Fatalf("without a training option the list stays as it is: %v", ids(got))
 	}
 	// A lower-tier spot counts as training too.
-	lower := append(all()[:4], opt(residentOptionLowerSpot, residentOptionLowerSpot, 50))
-	if got := ids(residentPreferTraining(lower)); slices.Contains(got, residentOptionHubTravel) || slices.Contains(got, "activity:freight") {
-		t.Fatalf("a lower-tier spot also keeps the hub trip and weaker work out: %v", got)
+	lower := append(all()[:5], opt(residentOptionLowerSpot, residentOptionLowerSpot, 50))
+	if got := ids(residentPreferTraining(lower)); slices.Contains(got, residentOptionHubTravel) || slices.Contains(got, "activity:shop") ||
+		!slices.Contains(got, "activity:freight") {
+		t.Fatalf("a lower-tier spot also keeps the hub trip and clearly worse work out: %v", got)
 	}
 
 	// The fallback puts training before other fights and remedies, but
@@ -89,6 +92,105 @@ func TestResidentDecisionKeepsAUsableTrainingOption(t *testing.T) {
 	if !residentDominatesTraining(fixes, 0) || !residentDominatesTraining(fixes[:1], 0) {
 		t.Fatal("a clearly better fix, or one without a training option, still runs")
 	}
+}
+
+// trainChoiceOptions are a usable training spot and freight work, whose
+// actions only count their runs; the list passes through the training filter
+// like the decision point's candidates.
+func trainChoiceOptions(train, freight float64, runs map[string]int) []residentDecisionOption {
+	run := func(id string) func(*World, *entity, *residentWaitCap, time.Time) bool {
+		return func(*World, *entity, *residentWaitCap, time.Time) bool { runs[id]++; return true }
+	}
+	return residentPreferTraining([]residentDecisionOption{
+		{ID: "activity:freight", Kind: residentOptionActivity, Label: "运货", GainPerHour: freight, Risk: "low", Source: "estimate", run: run("activity:freight")},
+		{ID: residentOptionHubTravel, Kind: residentOptionHubTravel, Label: "回枢纽村", GainPerHour: 400, Risk: "low", Source: "estimate", run: run(residentOptionHubTravel)},
+		{ID: residentOptionTrainSpot, Kind: residentOptionTrainSpot, Label: "练级点", GainPerHour: train, Risk: "low", Source: "measured", run: run(residentOptionTrainSpot)},
+	})
+}
+
+func TestResidentDecisionAsksTheModelBetweenTrainingAndCloseWork(t *testing.T) {
+	w, _, _ := setup(t)
+	var requests chan loreRequest
+	runs := map[string]int{}
+	w.Do(func() {
+		var e *entity
+		var now *time.Time
+		e, now, requests = decisionResident(t, w, `{"goal":"activity:freight","reason":"性格偏好跑商，两者收益接近"}`)
+		w.stepResidentWaitCap(e)
+		*now = now.Add(residentWaitRemedyAfter)
+		opts := trainChoiceOptions(100, 110, runs)
+		if len(opts) != 2 || slices.ContainsFunc(opts, func(o residentDecisionOption) bool { return o.Kind == residentOptionHubTravel }) {
+			t.Fatalf("close work stays and the hub trip leaves: %+v", opts)
+		}
+		// The single obvious fix, only about as good as the training option,
+		// does not run by itself either.
+		opts = append(opts, residentDecisionOption{ID: residentOptionPetTrain, Kind: residentOptionPetTrain, Fixes: residentGapPet,
+			GainPerHour: 95, run: func(*World, *entity, *residentWaitCap, time.Time) bool { runs[residentOptionPetTrain]++; return true }})
+		w.decideResidentTraining(e, &e.aiActor.resident.waitCap, *now, testDiagnosis(), opts, len(opts)-1)
+		if e.aiActor.resident.decision.pending == nil || len(runs) != 0 || w.aiActors.decisions.ModelCalls != 1 {
+			t.Fatalf("training against close work should go to the model: %v %+v", runs, w.aiActors.decisions)
+		}
+	})
+	select {
+	case request := <-requests:
+		for _, want := range []string{`"activity:freight"`, `"training":true`} {
+			if !strings.Contains(request.input, want) {
+				t.Fatalf("model input misses %s", want)
+			}
+		}
+		if !strings.Contains(request.instructions, "training 为 true") {
+			t.Fatal("the model should be told to prefer training when close")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the model was not asked")
+	}
+}
+
+func TestResidentDecisionTrainingChoiceWithoutTheModel(t *testing.T) {
+	// Training that clearly beats the work is taken by the rule.
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, requests := decisionResident(t, w, `{"goal":"activity:freight","reason":"x"}`)
+		w.stepResidentWaitCap(e)
+		*now = now.Add(residentWaitRemedyAfter)
+		runs := map[string]int{}
+		w.decideResidentTraining(e, &e.aiActor.resident.waitCap, *now, testDiagnosis(), trainChoiceOptions(200, 60, runs), -1)
+		stats := w.aiActors.decisions
+		if runs[residentOptionTrainSpot] != 1 || len(runs) != 1 || stats.Rule != 1 || stats.ModelCalls != 0 || len(requests) != 0 ||
+			e.aiActor.resident.decision.pending != nil {
+			t.Fatalf("dominant training should run without the model: %v %+v", runs, stats)
+		}
+	})
+	// Close work without any model: the fallback takes training first.
+	w2, _, _ := setup(t)
+	w2.Do(func() {
+		e, now, _ := decisionResident(t, w2, "")
+		w2.stepResidentWaitCap(e)
+		*now = now.Add(residentWaitRemedyAfter)
+		runs := map[string]int{}
+		w2.decideResidentTraining(e, &e.aiActor.resident.waitCap, *now, testDiagnosis(), trainChoiceOptions(100, 110, runs), -1)
+		stats := w2.aiActors.decisions
+		if runs[residentOptionTrainSpot] != 1 || len(runs) != 1 || stats.ModelUnavailable != 1 || stats.ModelCalls != 0 {
+			t.Fatalf("without a model the fallback should take training: %v %+v", runs, stats)
+		}
+	})
+	// An urgent remedy is taken by the rule even when training is about as
+	// good: recovery when fighting is unsafe.
+	w3, _, _ := setup(t)
+	w3.Do(func() {
+		e, now, requests := decisionResident(t, w3, `{"goal":"train_spot","reason":"x"}`)
+		w3.stepResidentWaitCap(e)
+		*now = now.Add(residentWaitRemedyAfter)
+		runs := map[string]int{}
+		opts := append(trainChoiceOptions(100, 10, runs), residentDecisionOption{ID: residentOptionClinic, Kind: residentOptionClinic,
+			Fixes: residentGapSupplies, GainPerHour: 90, run: func(*World, *entity, *residentWaitCap, time.Time) bool { runs[residentOptionClinic]++; return true }})
+		unsafe := testDiagnosis()
+		unsafe.Gaps = append(unsafe.Gaps, residentGapCount{Gap: residentGapSupplies, Spots: 1})
+		w3.decideResidentTraining(e, &e.aiActor.resident.waitCap, *now, unsafe, opts, -1)
+		if runs[residentOptionClinic] != 1 || len(runs) != 1 || w3.aiActors.decisions.ModelCalls != 0 || len(requests) != 0 {
+			t.Fatalf("unsafe fighting should be treated first by the rule: %v %+v", runs, w3.aiActors.decisions)
+		}
+	})
 }
 
 func TestResidentDecisionTakesAFreedTrainingSpotEarly(t *testing.T) {
