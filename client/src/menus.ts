@@ -6,7 +6,7 @@
 //   聊天设定（2）、音效设定（3）、背景音乐（4）、滑鼠设定（6）
 // 坐标都是原版 800×600 模式下的值（这些窗口原版用 lpDraw->xSize 居中或固定在左上角，不再平移）。
 
-import type { PartyMember, S2CAccountInfo, S2CNpcWindow, S2CPets, S2CStatus, S2CVendorList, VendorEntry } from "./proto.gen.ts";
+import type { DepotPet, PartyMember, S2CAccountInfo, S2CNpcWindow, S2CPets, S2CStatus, S2CVendorList, VendorEntry } from "./proto.gen.ts";
 import { FONT, SYS, measure, type Ui, InputBox } from "./ui.ts";
 import { ItemWindow } from "./items.ts";
 import { TradeWindow } from "./trade.ts";
@@ -14,6 +14,7 @@ import { ActionWindow } from "./actions.ts";
 import { MailWindow } from "./mail.ts";
 import { FamilyWindow } from "./family.ts";
 import { PetWindow } from "./pets.ts";
+import type { PetSwapSettings } from "./petstate.ts";
 import { MapWindow } from "./worldmap.ts";
 import { md5 } from "./md5.ts";
 import { VendorWindow } from "./vendor.ts";
@@ -108,6 +109,11 @@ export interface MenuHost {
   petState(slot: number, state: string): void;  // 宠物窗口的状态钮（rest / standby / battle）
   petRename(slot: number, name: string): void;
   petDrop(slot: number): void;                  // 由主程序弹确认框
+  petAutoSwap(slot: number, allow: boolean): void; // 宠物页的"自动换宠"勾选（PetAutoSwap，#623）
+  petDepotReq(): void;                          // 请求仓库宠物列表（只读）
+  depot(): DepotPet[] | null;
+  swap: PetSwapSettings;                        // 自动换宠设定（辅助）
+  sendSwap(): void;
   petRide(slot: number): void;                  // 骑乘钮（lssproto_FM "R|P|格位"，骑着时再按就下来）
   canvas: HTMLCanvasElement;                    // 宠物改名的输入框叠在画布上
   logout(): void;                             // 原地登出 → 角色选择
@@ -220,6 +226,9 @@ export class Menus {
       ui, canvas: host.canvas, pets: () => this.pets,
       setState: (s, st) => host.petState(s, st), rename: (s, n) => host.petRename(s, n), drop: (s) => host.petDrop(s),
       ride: (s) => host.petRide(s),
+      autoSwap: (s, a) => host.petAutoSwap(s, a), depot: () => host.depot(), requestDepot: () => host.petDepotReq(),
+      notice: (t) => host.chat(t, FONT.YELLOW), name: () => host.status?.name ?? "",
+      get swap() { return host.swap; }, sendSwap: () => host.sendSwap(),
       todo: (name) => host.chat(`${name}功能尚未开放。`, FONT.RED),
       snap: (p) => { const msg = album.snap(p); if (msg) host.chat(msg, FONT.WHITE); },
       mailPet: () => host.mailPet(), setMailPet: (s) => host.setMailPet(s),

@@ -12,7 +12,9 @@
 // 扩展资料（额外新功能，extPanel）：一览页滑鼠停在名字上、或在详细资料页时，窗口右边列出服务端算好的 PetInfo.ext
 // （档次、成长率、预计 / 实际每级成长、1 级推算值、抗性等，算法见 server/internal/world/petext.go）。
 
-import type { PetInfo, PetSkill, S2CPets } from "./proto.gen.ts";
+import type { DepotPet, PetInfo, PetSkill, S2CPets } from "./proto.gen.ts";
+import { PetManage } from "./petmanage.ts";
+import type { PetSwapSettings } from "./petstate.ts";
 import { eggElapsed, eggLines } from "./petfusion.ts";
 import { ANIM, findAction } from "./assets.ts";
 import { FONT, FONT_SIZE, SYS, InputBox, boxColor, measure, type Ui } from "./ui.ts";
@@ -45,6 +47,13 @@ export interface PetHost {
   snap(p: PetInfo): void;                      // 照相（相簿）
   mailPet(): number;                           // 邮件宠物的格位（-1 没有）
   setMailPet(slot: number): void;
+  autoSwap(slot: number, allow: boolean): void; // PetAutoSwap：这只宠物可以被辅助的自动换宠换上场（#623）
+  depot(): DepotPet[] | null;                   // 仓库宠物（只读，PetDepot）；还没收到为 null
+  requestDepot(): void;                         // PetDepotReq
+  notice(text: string): void;                   // 黄字提示（拒绝原因）
+  name(): string;                               // 角色名（自动换宠设定按角色存）
+  swap: PetSwapSettings;
+  sendSwap(): void;                             // 自动换宠设定 → AssistConfig
   fieldSkill(p: PetInfo, sk: PetSkill): void;  // 技能页点了地图技能（加工等，道具窗口 items.ts 的 startMix）
 }
 
@@ -77,12 +86,14 @@ export class PetWindow {
   readonly wx = 4;
   readonly wy = 4;
 
-  constructor(host: PetHost) { this.host = host; }
+  private manage: PetManage;
 
-  /** Ctrl+P / 任务栏：开关窗口，打开时回到一览（petWndNo = 0） */
-  toggle() { if (this.open) this.close(); else { this.open = true; this.page = 0; } }
+  constructor(host: PetHost) { this.host = host; this.manage = new PetManage(host); }
 
-  close() { this.open = false; this.page = 0; this.closeRename(); }
+  /** Ctrl+P / 任务栏：开关窗口，打开时回到一览（petWndNo = 0），同时刷新仓库宠物列表 */
+  toggle() { if (this.open) this.close(); else { this.open = true; this.page = 0; this.host.requestDepot(); } }
+
+  close() { this.open = false; this.page = 0; this.closeRename(); this.manage.settingsOpen = false; }
 
   /** 离开地图画面（进战斗等）时拿掉 DOM 输入框 */
   leave() { this.closeRename(); }
@@ -101,6 +112,7 @@ export class PetWindow {
       if (first) this.sel = first.slot; else { this.page = 0; this.closeRename(); }
     }
     if (this.page !== 1) this.closeRename();
+    if (this.page !== 0) { this.ext.x = 280; this.manage.settingsOpen = false; }
     if (this.page === 0) this.viewPage(rects);
     else if (this.page === 1) this.detailPage(rects);
     else this.skillPage(rects);
@@ -117,6 +129,8 @@ export class PetWindow {
     rects.push([wx, wy, wx + 272, wy + 320]);
     ui.image(CG.PET_WND_VIEW, mx, wy + 160);
     const pets = this.list();
+    this.ext.x = 540; // 右边是宠物管理窗口（petmanage.ts），悬停的扩展资料放在它再右边
+    this.manage.frame(rects);
     const selected = pets.filter((p) => p.state === "standby" || p.state === "battle").length; // BattlePetStMenCnt
     const x = wx + 16 + 50;
     let y = wy + 31;
@@ -130,7 +144,7 @@ export class PetWindow {
       if (this.centerText(x + 3, y, p.freeName || p.name, color, nameId)) { this.sel = p.slot; this.page = 1; this.dir = 1; }
       if (ui.hovered(nameId)) {
         ui.bottomLine = "点名字看详细资料，按右键丢出宠物。";
-        this.extPanel(p, rects);
+        if (!this.manage.settingsOpen) this.extPanel(p, rects); // 自动换宠设定窗口占着那个位置
         // MOUSE_RIGHT_CRICK：丢出（_DROPPETWND 先问"确定要丢出你的宠物吗？"）
         if (ui.mouse.rightClicked && p.state !== "ride") this.host.drop(p.slot); // 骑着的不能丢
       }

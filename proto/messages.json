@@ -41,6 +41,7 @@
       ["loyalty", "int"], ["attrs", "int[]"], ["trans", "int"], ["maxSkill", "int"], ["skills", "PetSkill[]"],
       ["state", "string"], ["canRename", "bool"], ["rideable", "bool"], ["items", "InvItem[]"], ["guard", "bool"], ["ext", "PetExt"], ["rideInfo", "string"],
       ["fused", "bool?"], ["egg", "PetEgg?"], ["autoSwap", "bool?"]],
+    "DepotPet": [["kind", "string"], ["name", "string"], ["sprite", "int"], ["level", "int"], ["hp", "int"], ["maxHp", "int"], ["trans", "int"]],
     "PetEgg": [["feeds", "int"], ["wait", "int"], ["nutrient", "int[]"]],
     "PetExt": [["rank", "int"], ["getLevel", "int"], ["enemyId", "int"], ["alloc", "int[]"], ["std", "int[]"],
       ["grow", "int[]"], ["real", "int[]"], ["init", "int[]"], ["resist", "int[]"], ["critical", "int"], ["counter", "int"],
@@ -102,6 +103,7 @@
     "PetDrop": [["slot", "int"]],
     "PetRide": [["slot", "int"]],
     "PetAutoSwap": [["slot", "int"], ["allow", "bool"]],
+    "PetDepotReq": [],
     "ItemMove": [["from", "int"], ["to", "int"]],
     "PetItemEquip": [["pet", "int"], ["from", "int"], ["to", "int"]],
     "PetSkillUse": [["pet", "int"], ["skill", "int"], ["data", "string"]],
@@ -121,6 +123,7 @@
     "Logout": []
   },
   "s2c": {
+    "PetDepot": [["pets", "DepotPet[]"]],
     "AssistCatalog": [["scripts", "AssistScript[]"]],
     "AssistTaskStatus": [["id", "string"], ["title", "string"], ["state", "string"], ["detail", "string"], ["ticket", "string"], ["pauseKind", "string"], ["resume", "string"]],
     "AssistHuntState": [["reason", "string"]],

@@ -573,6 +573,8 @@ func (s *session) handleWorld(m proto.Message) {
 		w.PetDrop(id, m.Slot)
 	case *proto.PetRide:
 		w.PetRide(id, m.Slot)
+	case *proto.PetDepotReq:
+		w.PetDepotView(id)
 	case *proto.PetAutoSwap:
 		w.PetAutoSwap(id, m.Slot, m.Allow)
 	case *proto.ItemMove:
