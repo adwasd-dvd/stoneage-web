@@ -257,3 +257,140 @@ func TestPriorityResidentsKeepAdmissionUnderHostLimit(t *testing.T) {
 		}
 	})
 }
+
+// A host limit that flickers around a load threshold must not log residents
+// out and back in every few seconds (#635).
+func TestResidentAdmissionIgnoresFlickeringHostLimit(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		now, restore := freezeClock(w)
+		defer restore()
+		for range 64 {
+			w.aiActors.profiles = append(w.aiActors.profiles, &aiActorProfile{resident: &aiResident{}})
+		}
+		w.EnableResidentPacing()
+		p := w.residentPace
+		sample := func(hostLimit int) int {
+			*now = now.Add(2 * time.Second)
+			p.hostLimit = hostLimit
+			total, paused := w.adjustResidentAdmission()
+			return total - paused
+		}
+		if active := sample(16); active != 48 {
+			t.Fatalf("initial admission: active=%d, want 48", active)
+		}
+		for i := range 200 {
+			limit := 16
+			if i%5 < 2 {
+				limit = 4
+			}
+			if active := sample(limit); active != 48 {
+				t.Fatalf("sample %d: flickering host limit changed the roster to %d", i, active)
+			}
+		}
+
+		// Sustained pressure lowers the roster four at a time.
+		for range residentAdmissionShrinkSamples - 1 {
+			if active := sample(4); active != 48 {
+				t.Fatalf("roster shrank before sustained pressure: %d", active)
+			}
+		}
+		if active := sample(4); active != 44 {
+			t.Fatalf("sustained pressure: active=%d, want 44", active)
+		}
+		for range residentAdmissionShrinkSamples {
+			sample(4)
+		}
+		if p.admissionLimit != 40 {
+			t.Fatalf("second step: limit=%d, want 40", p.admissionLimit)
+		}
+
+		// Headroom right after a shrink does not readmit at once.
+		for range 20 {
+			if active := sample(16); active != 40 {
+				t.Fatalf("readmitted during cooldown: active=%d", active)
+			}
+		}
+		*now = now.Add(residentAdmissionGrowCooldown)
+		for range residentAdmissionGrowSamples {
+			sample(16)
+		}
+		if p.admissionLimit != 44 {
+			t.Fatalf("after cooldown: limit=%d, want 44", p.admissionLimit)
+		}
+	})
+}
+
+// Real emergencies still shrink the roster fast (#635 review).
+func TestResidentAdmissionShrinksFastInEmergencies(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		now, restore := freezeClock(w)
+		defer restore()
+		for range 64 {
+			w.aiActors.profiles = append(w.aiActors.profiles, &aiActorProfile{resident: &aiResident{}})
+		}
+		w.EnableResidentPacing()
+		p := w.residentPace
+		sample := func(hostLimit int, memory bool) int {
+			*now = now.Add(2 * time.Second)
+			p.hostLimit, p.memoryPressure = hostLimit, memory
+			total, paused := w.adjustResidentAdmission()
+			return total - paused
+		}
+		reset := func(hostLimit, want int) {
+			for _, actor := range w.aiActors.profiles {
+				actor.suspended = false
+			}
+			p.admissionLimit = 0
+			if active := sample(hostLimit, false); active != want {
+				t.Fatalf("reset: active=%d, want %d", active, want)
+			}
+		}
+
+		// A single lowest-tier sample is a blip; a sustained one is not.
+		reset(16, 48)
+		if active := sample(1, false); active != 48 {
+			t.Fatalf("one lowest-tier sample shrank the roster to %d", active)
+		}
+		sample(16, false)
+		for range residentAdmissionEmergencySamples - 1 {
+			sample(1, false)
+		}
+		if active := sample(1, false); active != 16 {
+			t.Fatalf("sustained lowest tier: active=%d, want 16", active)
+		}
+
+		// Low memory shrinks on the first sample, even at a middle tier.
+		reset(16, 48)
+		if active := sample(4, true); active != 32 {
+			t.Fatalf("memory pressure: active=%d, want 32", active)
+		}
+		reset(16, 48)
+		if active := sample(1, true); active != 16 {
+			t.Fatalf("memory pressure at lowest tier: active=%d, want 16", active)
+		}
+
+		// A sustained fall of two tiers goes straight to the target.
+		reset(ResidentMaxIdleSpeed, 64)
+		for range residentAdmissionEmergencySamples - 1 {
+			if active := sample(4, false); active != 64 {
+				t.Fatalf("two-tier fall shrank before it was sustained: %d", active)
+			}
+		}
+		if active := sample(4, false); active != 32 {
+			t.Fatalf("sustained two-tier fall: active=%d, want 32", active)
+		}
+
+		// A one-tier fall is still the debounced soft path.
+		reset(ResidentMaxIdleSpeed, 64)
+		for range residentAdmissionShrinkSamples - 1 {
+			if active := sample(16, false); active != 64 {
+				t.Fatalf("one-tier fall shrank early: %d", active)
+			}
+		}
+		if active := sample(16, false); active != 60 {
+			t.Fatalf("sustained one-tier fall: active=%d, want 60", active)
+		}
+	})
+}
