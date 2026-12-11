@@ -521,14 +521,16 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 	bought.count = count
 	// A resident's own next purchase in the trip (the second basic piece)
 	// is a new line of its own order, locked like the others.
+	// It is quoted after the resident has equipped the first piece.
+	again := isResident(e) && w.supplyBuysAgain(e, bought)
+	if s.onBought != nil {
+		s.onBought(w, e, bought, spent)
+	}
 	var next *supplyLine
-	if isResident(e) && w.supplyBuysAgain(e, bought) {
+	if again {
 		if offer := w.supplyQuote(e, c, line.category, min(task.goldRemaining, e.char.Gold)); offer.shop != nil {
 			next = &supplyLine{category: line.category, shop: offer.shop, good: offer.good, count: offer.count}
 		}
-	}
-	if s.onBought != nil {
-		s.onBought(w, e, bought, spent)
 	}
 	if line.category != supplyItem || line.bought >= line.count {
 		advance()
