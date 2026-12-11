@@ -90,6 +90,9 @@ type residentTrainingDiagnosis struct {
 	unlock     map[string]float64
 	// qualityAreas are the areas that named the pet quality gap.
 	qualityAreas []*data.EncountArea
+	// disobedient marks a battle pet below the safe loyalty line of 20,
+	// which attacks its owner or runs in most turns (BATTLE_PetLoyalCheck).
+	disobedient bool
 }
 
 func (d residentTrainingDiagnosis) gapNames() []string {
@@ -141,6 +144,9 @@ func (w *World) diagnoseResidentTraining(e *entity, reason string) residentTrain
 	d := residentTrainingDiagnosis{Reason: reason, Level: e.char.Level, unlock: map[string]float64{}}
 	d.Remote = w.residentRemoteFromHub(e)
 	d.Resident = w.residentGlobalTrainingChecks(e, d.Remote)
+	if pet := w.petAt(e, e.pets.Battle); pet != nil && w.residentBattlePetAvailable(e, e.pets.Battle) {
+		d.disobedient = w.petLoyalty(e, pet) < residentSafeBattleLoyalty
+	}
 	probe := w.residentDecisionProbe(e)
 	counts := map[string]int{}
 	add := func(spot residentSpotCheck) {
