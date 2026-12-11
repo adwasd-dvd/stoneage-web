@@ -175,6 +175,7 @@ type World struct {
 	log                *slog.Logger
 	cmds               chan func()
 	floors             map[int]map[int]*entity // 楼层 → 实体
+	gapShops           []*entity               // ordinary item shops, for where a missing item is sold (script_gaps.go)
 	players            map[int]*entity         // 角色 ID → 实体
 	mergeCache         []mergeTarget           // 能加工出来的道具（merge.go，第一次加工时建立）
 	towns              []gmTown                // GM /town2 的村庄清单（记录点 / 长老的位置，开机建）

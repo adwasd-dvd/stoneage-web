@@ -110,7 +110,7 @@ func (w *World) contractShortfalls(e *entity, req activities.ContractRequires) [
 	}
 	if free := w.freeBagSlots(e); req.FreeBag > 0 && free < req.FreeBag {
 		add(scriptShortfall{Kind: shortfallBag, Reason: assistReasonBagFull, Have: free, Need: req.FreeBag,
-			Detail: fmt.Sprintf("背包空位 %d，需要 %d", free, req.FreeBag)})
+			Detail: fmt.Sprintf("背包空位不足：需要 %d 格，现有 %d 格", req.FreeBag, free)})
 	}
 	if free := e.pets.freeCount(); req.FreePetSlots > 0 && free < req.FreePetSlots {
 		add(scriptShortfall{Kind: shortfallPetSlot, Reason: assistReasonAction, Have: free, Need: req.FreePetSlots,

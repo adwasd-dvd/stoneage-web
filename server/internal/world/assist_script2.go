@@ -197,12 +197,17 @@ func (w *World) aiActorsScript(id string) *activities.Script {
 }
 
 // script2StartBlock is the start-time contract check of the shared executor:
-// it refuses to start while something is missing and names all of it.
-func (w *World) script2StartBlock(e *entity, d residentTrainingDestination) (assistTaskReason, string) {
+// it refuses to start while something is missing and names all of it. A
+// player who chose to start anyway is refused only for a fatal shortfall
+// (nonFatalShortfall); the run pauses later if the rest is really needed.
+func (w *World) script2StartBlock(e *entity, d residentTrainingDestination, anyway bool) (assistTaskReason, string) {
 	if d.program == nil {
 		return "", ""
 	}
 	missing := w.contractShortfalls(e, d.program.Requirements())
+	if anyway {
+		missing = slices.DeleteFunc(missing, func(s scriptShortfall) bool { return nonFatalShortfall(s.Kind) })
+	}
 	if len(missing) == 0 {
 		return "", ""
 	}

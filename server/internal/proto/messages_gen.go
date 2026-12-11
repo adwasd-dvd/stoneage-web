@@ -35,6 +35,21 @@ type AssistScript struct {
 	Consumes    []string          `json:"consumes,omitempty"`
 	Produces    []string          `json:"produces,omitempty"`
 	Chain       []AssistChainStep `json:"chain,omitempty"`
+	Gaps        []AssistGap       `json:"gaps,omitempty"`
+	FillItems   []int             `json:"fillItems,omitempty"`
+	FillGold    int               `json:"fillGold,omitempty"`
+	FillOrder   []string          `json:"fillOrder,omitempty"`
+	StartAnyway bool              `json:"startAnyway,omitempty"`
+}
+
+type AssistGap struct {
+	Kind    string `json:"kind,omitempty"`
+	Name    string `json:"name,omitempty"`
+	Need    int    `json:"need,omitempty"`
+	Have    int    `json:"have,omitempty"`
+	Remedy  string `json:"remedy,omitempty"`
+	Buyable bool   `json:"buyable,omitempty"`
+	Fatal   bool   `json:"fatal,omitempty"`
 }
 
 type AssistChainStep struct {
@@ -392,6 +407,9 @@ type AssistTaskControl struct {
 	ConfirmCraft   bool   `json:"confirmCraft,omitempty"`
 	ConfirmRebirth string `json:"confirmRebirth,omitempty"`
 	ConfirmItems   []int  `json:"confirmItems,omitempty"`
+	FillItems      []int  `json:"fillItems,omitempty"`
+	FillGold       int    `json:"fillGold,omitempty"`
+	StartAnyway    bool   `json:"startAnyway,omitempty"`
 }
 
 func (*AssistTaskControl) MsgType() string { return "AssistTaskControl" }
@@ -809,13 +827,17 @@ type AssistCatalog struct {
 func (*AssistCatalog) MsgType() string { return "AssistCatalog" }
 
 type AssistTaskStatus struct {
-	ID        string `json:"id,omitempty"`
-	Title     string `json:"title,omitempty"`
-	State     string `json:"state,omitempty"`
-	Detail    string `json:"detail,omitempty"`
-	Ticket    string `json:"ticket,omitempty"`
-	PauseKind string `json:"pauseKind,omitempty"`
-	Resume    string `json:"resume,omitempty"`
+	ID        string      `json:"id,omitempty"`
+	Title     string      `json:"title,omitempty"`
+	State     string      `json:"state,omitempty"`
+	Detail    string      `json:"detail,omitempty"`
+	Ticket    string      `json:"ticket,omitempty"`
+	PauseKind string      `json:"pauseKind,omitempty"`
+	Resume    string      `json:"resume,omitempty"`
+	Gaps      []AssistGap `json:"gaps,omitempty"`
+	FillItems []int       `json:"fillItems,omitempty"`
+	FillGold  int         `json:"fillGold,omitempty"`
+	FillOrder []string    `json:"fillOrder,omitempty"`
 }
 
 func (*AssistTaskStatus) MsgType() string { return "AssistTaskStatus" }

@@ -327,6 +327,21 @@ var residentWaitRemedies = []residentWaitRemedyKind{
 			r.training.gateRecheck, r.training.noPracticeUntil, r.training.nextAdvice = time.Time{}, time.Time{}, time.Time{}
 			return true, false
 		}},
+	{name: "卖杂物腾出背包", evidence: []string{"背包", "练级", "路线"},
+		// Land routes keep 1–3 free bag slots (native_routes.json). When bag
+		// space alone keeps every one out, the shared planner's sale clears it.
+		try: func(w *World, e *entity, c *residentWaitCap, now time.Time) (bool, bool) {
+			r := e.aiActor.resident
+			if r.returning || e.party != nil || residentHasFreight(e) || r.script != nil {
+				return false, false
+			}
+			need := w.residentRouteBagNeed(e)
+			if need == 0 || !w.startResidentBagRemedy(e, need, "等待上限：练级路线需要背包空位") {
+				return false, false
+			}
+			r.retryTrainingRoute, r.nextRouteCheck = time.Time{}, time.Time{}
+			return true, true
+		}},
 	{name: "回村治疗补给", evidence: []string{"体力", "治疗", "HP", "倒下", "背包", "补给", "海路安全"},
 		try: func(w *World, e *entity, c *residentWaitCap, now time.Time) (bool, bool) {
 			r := e.aiActor.resident

@@ -90,6 +90,9 @@ func (w *World) AssistCatalog(charID int) {
 		if campaign, ok := w.playerTrainingDestination(trainingCampaignID); ok {
 			entries = append(entries, w.playerTrainingEntry(e, campaign))
 		}
+		for i := range entries {
+			w.describeEntryGaps(e, &entries[i])
+		}
 		slices.SortFunc(entries, func(a, b proto.AssistScript) int {
 			if (a.Reason == "") != (b.Reason == "") {
 				if a.Reason == "" {
