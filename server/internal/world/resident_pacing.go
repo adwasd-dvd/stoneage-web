@@ -20,12 +20,16 @@ const (
 	// The host limit is sampled from the 1-minute load average every 2 s.
 	// Load near a threshold flips it between levels, and every drop used to
 	// log out up to 16 residents at once, who were readmitted 10 s later
-	// (#635). Lowering now needs sustained pressure and moves 4 at a time;
-	// raising waits until the roster has been stable for a while.
-	residentAdmissionStep          = 4
-	residentAdmissionShrinkSamples = 15
-	residentAdmissionGrowSamples   = 5
-	residentAdmissionGrowCooldown  = 10 * time.Minute
+	// (#635). A soft drop now needs sustained pressure and moves 4 at a time.
+	// Emergencies still shrink fast: low memory goes straight to the target,
+	// and the lowest tier or a fall of two tiers does so after a few samples.
+	// Raising waits until the roster has been stable for a while.
+	residentAdmissionStep             = 4
+	residentAdmissionShrinkSamples    = 15
+	residentAdmissionEmergencySamples = 3
+	residentAdmissionEmergencyDrop    = 32 // two 16-resident tiers
+	residentAdmissionGrowSamples      = 5
+	residentAdmissionGrowCooldown     = 10 * time.Minute
 )
 
 type residentPacing struct {
@@ -46,6 +50,8 @@ type residentPacing struct {
 	admissionPriority map[string]int
 	headroomSamples   int
 	pressureSamples   int
+	emergencySamples  int
+	memoryPressure    bool
 	admissionShrunk   time.Time
 }
 
@@ -149,16 +155,28 @@ func (w *World) adjustResidentAdmission() (total, paused int) {
 	target := residentAdmissionTarget(p.hostLimit, total)
 	switch {
 	case p.admissionLimit == 0:
-		p.admissionLimit, p.headroomSamples, p.pressureSamples = target, 0, 0
+		p.admissionLimit, p.headroomSamples, p.pressureSamples, p.emergencySamples = target, 0, 0, 0
 	case target < p.admissionLimit:
 		p.headroomSamples = 0
 		p.pressureSamples++
-		if p.pressureSamples >= residentAdmissionShrinkSamples {
-			p.admissionLimit = max(target, p.admissionLimit-residentAdmissionStep)
-			p.pressureSamples, p.admissionShrunk = 0, w.now()
+		if p.memoryPressure || p.hostLimit <= 1 || p.admissionLimit-target >= residentAdmissionEmergencyDrop {
+			p.emergencySamples++
+		} else {
+			p.emergencySamples = 0
+		}
+		limit := p.admissionLimit
+		switch {
+		case p.memoryPressure || p.emergencySamples >= residentAdmissionEmergencySamples:
+			limit = target
+		case p.pressureSamples >= residentAdmissionShrinkSamples:
+			limit = max(target, limit-residentAdmissionStep)
+		}
+		if limit != p.admissionLimit {
+			p.admissionLimit, p.admissionShrunk = limit, w.now()
+			p.pressureSamples, p.emergencySamples = 0, 0
 		}
 	case target > p.admissionLimit:
-		p.pressureSamples = 0
+		p.pressureSamples, p.emergencySamples = 0, 0
 		p.headroomSamples++
 		if p.headroomSamples >= residentAdmissionGrowSamples &&
 			(p.admissionShrunk.IsZero() || !w.now().Before(p.admissionShrunk.Add(residentAdmissionGrowCooldown))) {
@@ -166,7 +184,7 @@ func (w *World) adjustResidentAdmission() (total, paused int) {
 			p.headroomSamples = 0
 		}
 	default:
-		p.headroomSamples, p.pressureSamples = 0, 0
+		p.headroomSamples, p.pressureSamples, p.emergencySamples = 0, 0, 0
 	}
 	paused = len(resting)
 	active := total - paused
@@ -385,13 +403,20 @@ type residentPetMarketStatus struct {
 	Price int    `json:"price"`
 }
 
-func (w *World) ResidentStatus(hostLimit int) (status ResidentWorldStatus) {
+func (w *World) ResidentStatus(hostLimit int) ResidentWorldStatus {
+	return w.ResidentStatusUnder(hostLimit, false)
+}
+
+// ResidentStatusUnder also takes whether the host is short of memory, which
+// shrinks the resident roster at once instead of after sustained load.
+func (w *World) ResidentStatusUnder(hostLimit int, memoryPressure bool) (status ResidentWorldStatus) {
 	w.Do(func() {
 		p := w.residentPace
 		if p == nil {
 			return
 		}
 		p.hostLimit = min(ResidentMaxIdleSpeed, max(1, hostLimit))
+		p.memoryPressure = memoryPressure
 		total, paused := w.adjustResidentAdmission()
 		now := w.now()
 		humans := w.humanPlayers()
