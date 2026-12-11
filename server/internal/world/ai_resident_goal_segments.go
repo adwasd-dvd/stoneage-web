@@ -39,7 +39,69 @@ func (w *World) residentGoalSegmentsReady(e *entity, id string) bool {
 	r, now := e.aiActor.resident, w.now()
 	return w.aiActors.goalSegments && r.sharedAssist == nil && e.assistTask == nil && e.party == nil &&
 		r.script == nil && r.supportRoute == "" && !now.Before(r.sharedGoalRetry) &&
-		!(r.sharedAssistHandback.id == id && now.Sub(r.sharedAssistHandback.at) < residentGoalRetry)
+		!(r.sharedAssistHandback.id == id && now.Sub(r.sharedAssistHandback.at) < residentGoalRetry &&
+			!w.residentGoalRecovered(e))
+}
+
+// residentGoalRecovered reports that the cause of the last handback can be
+// restored before the next segment (#532): a bag handback is cleaned by the
+// departure check itself (prepareResidentGoalTraining), and a supplies
+// handback waits until the resident's own loop has field supplies again
+// and is healthy enough to start. The goal segment then runs again at once
+// instead of waiting out the retry window.
+func (w *World) residentGoalRecovered(e *entity) bool {
+	g := e.aiActor.resident.sharedAssistHandback.recover
+	if !g.set() {
+		return false
+	}
+	if g.supplies {
+		policy, _ := e.fieldRecoveryPolicy()
+		return w.residentCanFieldRecover(e) && !w.belowEncounterHP(e, max(policy.resumeAt, 80))
+	}
+	return true
+}
+
+// prepareResidentGoalTraining runs the executor's departure checks before
+// the segment starts (#653), so it does not start only to pause at once:
+//   - the route's battle pet is equipped first, as the resident's own route
+//     loop does;
+//   - a bag short of the route's free slots is cleaned first: the junk is
+//     sold through the resupply script when a shop buys it, else dropped;
+//   - a resident too hurt to start and without field supplies, or a route
+//     the executor would pause on for another reason, stays with the
+//     resident's own loop.
+//
+// ready reports that the segment may start now; busy that the resident is
+// acting on a remedy this tick.
+func (w *World) prepareResidentGoalTraining(e *entity, d residentTrainingDestination) (ready, busy bool) {
+	route := d.script
+	if residentRouteNeedsPet(route) && e.floor != d.floor {
+		w.equipResidentRoutePet(e, route)
+	}
+	code, detail := w.playerTrainingObstruction(e, d)
+	switch code {
+	case "":
+	case assistReasonBagFull:
+		need := w.playerTrainingBagNeed(e, d)
+		why := d.name + " · " + detail + "，先腾出背包"
+		if w.startResidentBagRemedy(e, need, "目标段准备："+detail) {
+			w.recordAIProfile(e.aiActor, "目标段准备", why)
+			return false, true
+		}
+		if w.dropResidentBagJunk(e, nil) {
+			return false, true
+		}
+		e.aiActor.resident.sharedGoalRetry = w.now().Add(residentGoalRetry)
+		w.recordAIProfile(e.aiActor, "辅助未启动", d.name+" · "+detail+"，没有可卖或可丢的杂物")
+		return false, false
+	default:
+		return false, false
+	}
+	policy, _ := e.fieldRecoveryPolicy()
+	if w.belowEncounterHP(e, max(policy.pauseBelow, 40)) && !w.residentCanFieldRecover(e) {
+		return false, false
+	}
+	return true, false
 }
 
 // startResidentGoalTraining hands a training route the resident chose to the
@@ -52,14 +114,25 @@ func (w *World) startResidentGoalTraining(e *entity, d residentTrainingDestinati
 	if _, ok := w.playerTrainingDestination(d.script.ID); !ok {
 		return false
 	}
+	if ready, busy := w.prepareResidentGoalTraining(e, d); !ready {
+		return busy
+	}
+	r := e.aiActor.resident
+	resumed := r.sharedAssistHandback.id == d.script.ID && r.sharedAssistHandback.recover.set() && w.residentGoalRecovered(e)
 	goal := w.residentGoalCondition(e)
 	command := proto.AssistTaskControl{ID: d.script.ID, ConfirmTicket: true}
 	if !w.startResidentSharedGoal(e, command, d.name, &goal) {
-		e.aiActor.resident.sharedGoalRetry = w.now().Add(residentGoalRetry)
+		r.sharedGoalRetry = w.now().Add(residentGoalRetry)
 		return false
 	}
 	w.pauseResidentTraining(e)
-	w.recordAIProfile(e.aiActor, "目标段开始", d.name+" · "+goal.Describe())
+	note := d.name + " · " + goal.Describe()
+	if resumed {
+		// The handback is used up: the next one is judged on its own.
+		r.sharedAssistHandback.recover = residentGoalRecovery{}
+		note += " · 补救后继续"
+	}
+	w.recordAIProfile(e.aiActor, "目标段开始", note)
 	return true
 }
 

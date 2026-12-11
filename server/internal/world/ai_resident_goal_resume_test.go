@@ -1,0 +1,303 @@
+package world
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"sa/server/internal/data"
+)
+
+// fillResidentBagWithJunk fills every bag slot but free with one junk item
+// the shared planner would sell (bagJunk), and returns its definition.
+func fillResidentBagWithJunk(t *testing.T, w *World, e *entity, free int) *data.ItemDef {
+	t.Helper()
+	probe := data.EquipSlots
+	var junk *data.ItemDef
+	for id := range w.game.Items {
+		def := w.game.Items[id]
+		if def == nil || def.Cost <= 0 {
+			continue
+		}
+		e.inv[probe] = w.newItem(def)
+		if w.bagJunk(e, probe, nil) != nil && residentSupplyReserve(def) == 0 && !def.VanishDrop {
+			junk = def
+			break
+		}
+		e.inv[probe] = nil
+	}
+	if junk == nil {
+		t.Fatal("no junk item in the game data")
+	}
+	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+		e.inv[slot] = w.newItem(junk)
+	}
+	for slot := data.EquipSlots; slot < data.EquipSlots+free; slot++ {
+		e.inv[slot] = nil
+	}
+	if got := w.freeBagSlots(e); got != free {
+		t.Fatalf("free bag slots %d, want %d", got, free)
+	}
+	return junk
+}
+
+// putResidentFieldMedicine places one medicine the task's default field
+// recovery can use.
+func putResidentFieldMedicine(t *testing.T, w *World, e *entity, slot int) {
+	t.Helper()
+	for id := range w.game.Items {
+		if d := w.game.Items[id]; d != nil && d.UseFunc == "ITEM_useRecovery" {
+			e.inv[slot] = w.newItem(d)
+			if w.residentRecoverySlotFor(e, true, false, 1) == slot {
+				return
+			}
+			e.inv[slot] = nil
+		}
+	}
+	t.Fatal("no field recovery item usable by the default policy")
+}
+
+// #653: a goal segment checks the executor's departure rule first. A bag
+// short of the route's free slots is cleaned before the segment starts, so
+// it does not start, pause on bag_full and hand back at once.
+func TestResidentGoalSegmentCleansBagBeforeStart(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		p, e := goalSegmentResident(t, w, 10001, 25, 42)
+		r := p.resident
+		d := abuSixthFloorDestination(t, w)
+		w.EnableResidentGoalSegments()
+		if e.floor == d.floor || d.script.MinFreeBag < 2 {
+			t.Fatalf("scenario: floor %d dest %d bag %d", e.floor, d.floor, d.script.MinFreeBag)
+		}
+		fillResidentBagWithJunk(t, w, e, d.script.MinFreeBag-1)
+		r.nextSupplyRetry = w.now().Add(time.Hour) // no shop trip in this test: drop in place
+		if !w.startResidentGoalTraining(e, d) {
+			t.Fatal("bag cleanup must keep the resident busy")
+		}
+		if e.assistTask != nil || r.sharedAssist != nil {
+			t.Fatal("the segment must not start with a short bag")
+		}
+		if got := w.freeBagSlots(e); got != d.script.MinFreeBag {
+			t.Fatalf("free slots after cleanup %d, want %d", got, d.script.MinFreeBag)
+		}
+		if last := p.history[len(p.history)-1]; last.Kind != "整理背包" {
+			t.Errorf("cleanup entry: %+v", last)
+		}
+		if !w.startResidentGoalTraining(e, d) || r.sharedAssist == nil || e.assistTask == nil {
+			t.Fatal("the segment must start once the bag has room")
+		}
+		w.tickPlayerAssistTasks()
+		if got := e.assistTask.result(); got.Reason == assistReasonBagFull {
+			t.Fatalf("segment paused on the bag after the check: %+v", got)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("resident goal segment panicked")
+	}
+}
+
+// Without anything to sell or drop, the segment is not started and the
+// resident keeps its own loop for the retry window.
+func TestResidentGoalSegmentSkipsWhenBagCannotBeCleaned(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		p, e := goalSegmentResident(t, w, 10001, 25, 42)
+		r := p.resident
+		d := abuSixthFloorDestination(t, w)
+		w.EnableResidentGoalSegments()
+		quest := w.newItem(fillResidentBagWithJunk(t, w, e, 0))
+		quest.QuestReward = true
+		for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+			item := *quest
+			e.inv[slot] = &item
+		}
+		if w.startResidentGoalTraining(e, d) || e.assistTask != nil || r.sharedAssist != nil {
+			t.Fatal("a bag that cannot be cleaned must not start the segment")
+		}
+		if !w.now().Before(r.sharedGoalRetry) {
+			t.Error("the refusal must hold goal segments for the retry window")
+		}
+	})
+}
+
+// A bag that fills during a segment pauses with a resume condition; the
+// resident drops junk while it waits and the executor continues by itself.
+func TestResidentBagPauseResumesAfterDroppingJunk(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		p, e := goalSegmentResident(t, w, 10006, 25, 50)
+		r := p.resident
+		d := abuSixthFloorDestination(t, w)
+		w.EnableResidentGoalSegments()
+		if !w.startResidentGoalTraining(e, d) {
+			t.Fatal("segment did not start")
+		}
+		run := r.sharedAssist
+		fillResidentBagWithJunk(t, w, e, 0)
+		w.pausePlayerAssistUntil(e, assistReasonBagFull, "出发前需要留 2 格背包空位", assistResumeCondition{bag: 2})
+		if !run.task.resume.auto() {
+			t.Fatal("bag pause must carry a resume condition")
+		}
+		for range 2 {
+			if !w.stepResidentSharedAssist(e) || r.sharedAssist != run {
+				t.Fatal("a bag pause with junk to drop must stay with the executor")
+			}
+		}
+		if got := w.freeBagSlots(e); got != 2 {
+			t.Fatalf("free slots %d after two steps, want 2", got)
+		}
+		w.tickPlayerAssistTasks()
+		if got := run.task.result(); got.State != assistTaskRunning {
+			t.Fatalf("executor did not continue once the bag had room: %+v", got)
+		}
+		if !w.stepResidentSharedAssist(e) || residentHistoryCount(p, d.name) != 0 {
+			t.Error("a resumed segment must keep the resident without a handback")
+		}
+	})
+}
+
+// A route pet pause is the resident's to fix: a carried pet that meets the
+// route takes the battle slot, and the executor continues by itself.
+func TestResidentRoutePetPauseSwapsAndResumes(t *testing.T) {
+	withRouteRequirement(t, "jaruga-namida-training", 70, 0)
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.aiActors.nextTick = w.now().Add(time.Hour)
+		w.RecordAIHistory = true
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingOutskirts, 114, 662)
+		e.char.Level, e.char.Charm = 53, 100
+		route := residentNativeRouteByID("jaruga-namida-training")
+		mainSlot := e.pets.Battle
+		pet := w.petAt(e, mainSlot)
+		pet.Level, pet.VariableAI = 45, -6000
+		pet.HP = w.petMaxHP(pet)
+		backup := *pet
+		backup.VariableAI = 10000
+		slot := e.pets.free()
+		e.pets.Pets[slot] = &backup
+		if w.residentRoutePetReady(e, route, mainSlot) || !w.residentRoutePetReady(e, route, slot) {
+			t.Fatal("scenario: the backup pet alone must meet the route")
+		}
+		task := &playerAssistTask{state: "paused", reason: assistReasonPetLoyalty, resume: assistResumeCondition{petRoute: route}}
+		e.assistTask = task
+		run := &residentSharedAssist{entity: e, task: task, id: route.ID, title: route.Title, startedAt: w.now()}
+		p.resident.sharedAssist = run
+		if !w.stepResidentSharedAssist(e) || p.resident.sharedAssist != run || e.pets.Battle != slot {
+			t.Fatalf("the resident must swap in the loyal pet and keep the task: battle=%d", e.pets.Battle)
+		}
+		w.advanceAssistTask(e, task)
+		if task.state != "running" {
+			t.Fatalf("executor did not continue after the swap: %s %s", task.state, task.detail)
+		}
+	})
+}
+
+// A route pet pause on HP alone is healed with field supplies above the
+// route's HP line, then the executor continues.
+func TestResidentRoutePetPauseHealsPet(t *testing.T) {
+	withRouteRequirement(t, "jaruga-namida-training", 0, 50)
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.aiActors.nextTick = w.now().Add(time.Hour)
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingOutskirts, 114, 662)
+		e.char.Level, e.char.Charm = 53, 100
+		route := residentNativeRouteByID("jaruga-namida-training")
+		for slot := range e.pets.Pets {
+			if slot != e.pets.Battle {
+				e.pets.Pets[slot] = nil
+			}
+		}
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.VariableAI = 50, 10000
+		pet.HP = w.petMaxHP(pet) * 72 / 100
+		if w.residentRoutePetReady(e, route, e.pets.Battle) || !w.residentRoutePetQualified(e, route, pet) {
+			t.Fatal("scenario: the battle pet must lack HP only")
+		}
+		e.inv = &inventory{}
+		putResidentFieldMedicine(t, w, e, data.EquipSlots)
+		task := &playerAssistTask{state: "paused", reason: assistReasonPetHP, resume: assistResumeCondition{petRoute: route}}
+		task.residentFieldRecovery = basicResidentFieldRecovery()
+		task.residentFieldRecovery.setEncounterThresholds(40, 80)
+		e.assistTask = task
+		run := &residentSharedAssist{entity: e, task: task, id: route.ID, title: route.Title, startedAt: w.now()}
+		p.resident.sharedAssist = run
+		before := pet.HP
+		if !w.stepResidentSharedAssist(e) || pet.HP <= before {
+			t.Fatalf("the resident must heal the battle pet: %d -> %d", before, pet.HP)
+		}
+		if !w.residentRoutePetReady(e, route, e.pets.Battle) {
+			t.Skipf("one medicine did not reach the route line (%d/%d)", pet.HP, w.petMaxHP(pet))
+		}
+		w.advanceAssistTask(e, task)
+		if task.state != "running" {
+			t.Fatalf("executor did not continue after the heal: %s %s", task.state, task.detail)
+		}
+	})
+}
+
+// A health pause without field supplies hands back, marked recoverable:
+// the route stays held only until the resident's own loop has restocked
+// and recovered, then the segment runs again at once (#532).
+func TestResidentSuppliesHandbackRunsAgainAfterRestock(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		p, e := goalSegmentResident(t, w, 10006, 25, 50)
+		r := p.resident
+		d := abuSixthFloorDestination(t, w)
+		w.EnableResidentGoalSegments()
+		maxHP, _ := w.maxHPMP(e)
+		e.char.HP = maxHP
+		if !w.startResidentGoalTraining(e, d) {
+			t.Fatal("segment did not start")
+		}
+		run := r.sharedAssist
+		e.char.HP = maxHP / 5
+		w.pausePlayerAssistUntil(e, assistReasonPlayerHP, "当前没有可用的野外回复手段，请补给后继续",
+			assistResumeCondition{encounterHP: 80})
+		if w.stepResidentSharedAssist(e) || r.sharedAssist != nil {
+			t.Fatal("a health pause without supplies must hand back")
+		}
+		if h := r.sharedAssistHandback; !h.recover.supplies || h.id != d.script.ID {
+			t.Fatalf("handback must be marked recoverable: %+v", h)
+		}
+		if last := p.history[len(p.history)-1]; last.Kind != "辅助交回" || !strings.Contains(last.Text, "缺少补给") {
+			t.Errorf("handback entry: %+v", last)
+		}
+		if w.residentGoalSegmentsReady(e, d.script.ID) {
+			t.Fatal("the route must stay held while the resident has no supplies")
+		}
+		putResidentFieldMedicine(t, w, e, data.EquipSlots)
+		if w.residentGoalSegmentsReady(e, d.script.ID) {
+			t.Fatal("the route must stay held until the resident has recovered")
+		}
+		e.char.HP = maxHP
+		if !w.residentGoalSegmentsReady(e, d.script.ID) {
+			t.Fatal("a restocked, recovered resident must run the route again within the retry window")
+		}
+		if !w.startResidentGoalTraining(e, d) || r.sharedAssist == nil || r.sharedAssist == run {
+			t.Fatal("the segment must run again")
+		}
+		if last := p.history[len(p.history)-1]; last.Kind != "目标段开始" || !strings.Contains(last.Text, "补救后继续") {
+			t.Errorf("restart entry: %+v", last)
+		}
+		if r.sharedAssistHandback.recover.set() {
+			t.Error("the recovery mark must be used up by the restart")
+		}
+
+		// An ordinary handback still holds the route for the window.
+		w.pausePlayerAssistTaskFor(e, assistReasonPath, "本服的原生入口已变更")
+		w.stepResidentSharedAssist(e)
+		if r.sharedAssist != nil || r.sharedAssistHandback.recover.set() || w.residentGoalSegmentsReady(e, d.script.ID) {
+			t.Fatalf("a decision pause must hold the route: %+v", r.sharedAssistHandback)
+		}
+	})
+}
