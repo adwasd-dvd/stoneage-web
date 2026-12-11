@@ -992,6 +992,12 @@ export class FieldAssist {
     c.pending.push({ action, roster, turn });
   }
 
+  // The quick combat log is still showing this fight's actions: the battle
+  // presentation is not over yet, so finish (result, BattleDone) waits.
+  quickReplaying() {
+    return !!(this.combat && this.policy.combatLog && this.combat.pending.length);
+  }
+
   reportBattleEnd(result) {
     if (!this.combat || !this.battleLog) return;
     if (!result) { this.combat = null; this.updateBattleLog(); return; }

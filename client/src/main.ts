@@ -378,6 +378,13 @@ const app: App = {
             for (const it of inventory.items) if (it.slot >= 9 && it.image >= 24000 && it.image <= 24044) app.net?.send({ t: "ItemDrop", slot: it.slot });
           }
           if (!quick) app.go(back);
+          // 原版开着"经验显示"时，回到地图、结果窗口出来时在聊天栏写：得到经验：[自己：N LvUp!]（menu.cpp 的结果窗口；决斗没有经验，只有 DP 的结果窗口）
+          if (end?.result === "win" && !m.pvp && settings.showExp) {
+            let s = `得到经验：[自己：${end.exp}${end.levelUp > 0 ? " LvUp!" : ""}] `;
+            for (const p of end.pets ?? []) s += `[${p.name}：${p.exp}${p.levelUp > 0 ? " LvUp!" : ""}] `;
+            if (end.items?.length) s += `得到物品：[${end.items.map((n) => ` ${n} `).join("")}]`;
+            chat(s.trim(), FONT.YELLOW);
+          }
           if (pendingDuel) { back.showDuelResult(pendingDuel.delta, pendingDuel.dp); pendingDuel = null; }
           else if (end?.result === "win" && !quick) back.showResult(end); // 原版：回到地图后显示战斗结果窗口（快速战斗只写在聊天栏）
         },
@@ -390,17 +397,7 @@ const app: App = {
       });
     });
     c.on("BattleTurn", (m) => battle?.onTurn(m));
-    c.on("BattleEnd", (m) => {
-      const pvp = battle?.pvp ?? false;
-      battle?.onEnd(m);
-      // 原版开着"经验显示"时在聊天栏写：得到经验：[自己：N LvUp!]（决斗没有经验，只有 DP 的结果窗口）
-      if (m.result === "win" && !pvp && settings.showExp) {
-        let s = `得到经验：[自己：${m.exp}${m.levelUp > 0 ? " LvUp!" : ""}] `;
-        for (const p of m.pets ?? []) s += `[${p.name}：${p.exp}${p.levelUp > 0 ? " LvUp!" : ""}] `;
-        if (m.items?.length) s += `得到物品：[${m.items.map((n) => ` ${n} `).join("")}]`;
-        chat(s.trim(), FONT.YELLOW);
-      }
-    });
+    c.on("BattleEnd", (m) => battle?.onEnd(m)); // 结果等最后一回合播完、离开战斗画面（finish）才显示
     // 村民：说一句话（原版 CHAR_talkToCli，显示在聊天栏并冒头顶气泡）；告示牌：弹窗显示全文
     c.on("NpcWindow", (m) => {
       shop.close();

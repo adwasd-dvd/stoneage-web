@@ -85,6 +85,7 @@ let screen         = { frame() {} };`,
 		`        pets: () => pets,`, `        quickAction: (turn, event, fighters, target) => assist.reportBattleAction(turn, event, fighters, target),
         quickRoster: (fighters) => assist.reportBattleRoster(fighters),
         showQuickReport: () => assist.policy.combatLog,
+        quickReplaying: () => assist.quickReplaying(),
         pets: () => pets,`,
 		`    c.on("BattleJoin", (m) => battle?.join(m));`, `    c.on("BattleJoin", (m) => {
       battle?.join(m);

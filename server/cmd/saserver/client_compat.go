@@ -121,8 +121,10 @@ function saProgress(now) {
   }`,
 		`  let done = false;`, `  let done = onlyPet;`,
 		`const captureTarget = s.capture && c.capturePlace ?`, `const captureTarget = !onlyPet && s.capture && c.capturePlace ?`)
+	main = patchBattleReport(main)
 	main = patchBattleDone(main)
 	main, battle, smart = patchFieldAssist(main, battle, smart)
+	battle = patchQuickReplay(battle)
 	menus := patchClientScript(client, "dist/menus.js",
 		`"    战斗设定  ", "sys-ai")) { this.systemOpen = false; this.ai.show(this.host.status?.name ?? ""); }`,
 		`"    辅助设置  ", "sys-ai")) { this.systemOpen = false; this.host.assistSettings(); }`,
