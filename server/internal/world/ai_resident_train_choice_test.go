@@ -111,9 +111,9 @@ func trainChoiceOptions(train, freight float64, runs map[string]int) []residentD
 func TestResidentDecisionAsksTheModelBetweenTrainingAndCloseWork(t *testing.T) {
 	w, _, _ := setup(t)
 	var requests chan loreRequest
+	var e *entity
 	runs := map[string]int{}
 	w.Do(func() {
-		var e *entity
 		var now *time.Time
 		e, now, requests = decisionResident(t, w, `{"goal":"activity:freight","reason":"性格偏好跑商，两者收益接近"}`)
 		w.stepResidentWaitCap(e)
@@ -138,12 +138,31 @@ func TestResidentDecisionAsksTheModelBetweenTrainingAndCloseWork(t *testing.T) {
 				t.Fatalf("model input misses %s", want)
 			}
 		}
-		if !strings.Contains(request.instructions, "training 为 true") {
-			t.Fatal("the model should be told to prefer training when close")
+		// training is information only; a close choice follows personality.
+		if !strings.Contains(request.instructions, "training 为 true") || strings.Contains(request.instructions, "优先选") ||
+			!strings.Contains(request.instructions, "personality") {
+			t.Fatalf("the model should choose close options by personality, not be told to prefer training: %s", request.instructions)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("the model was not asked")
 	}
+	// The model's non-training choice is honored.
+	waitActorCondition(t, w, func() bool {
+		p := e.aiActor.resident.decision.pending
+		return p != nil && p.replied
+	})
+	w.Do(func() {
+		r := e.aiActor.resident
+		w.stepResidentTrainingDecision(e, &r.waitCap, w.now())
+		stats := w.aiActors.decisions
+		if runs["activity:freight"] != 1 || len(runs) != 1 || stats.Model != 1 || stats.Fallback != 0 || r.decision.pending != nil {
+			t.Fatalf("the model's choice of close work should run: %v %+v", runs, stats)
+		}
+		if events := decisionEvents(e, "练级决策"); len(events) != 1 || events[0].Decision.Source != "model" ||
+			!strings.Contains(events[0].Text, "性格偏好跑商") {
+			t.Fatalf("the model's reason should be recorded: %+v", events)
+		}
+	})
 }
 
 func TestResidentDecisionTrainingChoiceWithoutTheModel(t *testing.T) {

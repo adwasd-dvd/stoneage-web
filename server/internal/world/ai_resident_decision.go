@@ -952,7 +952,7 @@ type residentDecisionFacts struct {
 	Tried       []string                  `json:"tried,omitempty"`
 }
 
-const residentDecisionPrompt = "居民在等待练级路线，规则已经诊断原因并准备好选项。decision.diagnosis 是逐个练级点未通过的检查（route_level 等级、pet_level 战宠、loyalty 忠诚、hp_supplies 耐久补给、danger 危险战报、reachability 可达、bag_full 背包、gear 装备、xp 经验过低）和汇总缺口 gaps。decision.options 是可执行的选项：gainPerHour 是预计每小时居民评分，xpPerHour 是每小时经验，risk 是风险，source 说明数字来自自己实测、他人实测、估算、以往决策结果还是行动打分；training 为 true 的选项直接去能用的练级区，收益接近时优先选它。只能从 options 的 id 中选一个填入 goal，不要编造新动作。收益接近时，可按 personality 和 playStyle 选更合性格的一项。reason 用一句简短中文说明。输出 JSON 对象，包含 goal 和 reason。"
+const residentDecisionPrompt = "居民在等待练级路线，规则已经诊断原因并准备好选项。decision.diagnosis 是逐个练级点未通过的检查（route_level 等级、pet_level 战宠、loyalty 忠诚、hp_supplies 耐久补给、danger 危险战报、reachability 可达、bag_full 背包、gear 装备、xp 经验过低）和汇总缺口 gaps。decision.options 是可执行的选项：gainPerHour 是预计每小时居民评分，xpPerHour 是每小时经验，risk 是风险，source 说明数字来自自己实测、他人实测、估算、以往决策结果还是行动打分；training 为 true 的选项直接去能用的练级区，用来提升等级，其他选项带来石币、任务进度等，这只是说明，不代表优先。只能从 options 的 id 中选一个填入 goal，不要编造新动作。到这一步的选项收益接近，按 personality、playStyle 和 career 中的当前目标选更合这个居民的一项。reason 用一句简短中文说明。输出 JSON 对象，包含 goal 和 reason。"
 
 type residentDecisionPending struct {
 	started time.Time
