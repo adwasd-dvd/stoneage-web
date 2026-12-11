@@ -427,3 +427,40 @@ func TestSupplyLineSwapNeedsReconfirmation(t *testing.T) {
 		}
 	})
 }
+
+// Only the medicine's price rises after the order is confirmed: that line is
+// refused (not read as "no longer needed"), the later lines still buy at
+// their confirmed prices, and the run asks for a new confirmation.
+func TestSupplyLinePriceRiseNeedsReconfirmation(t *testing.T) {
+	w, client, id, now := supplyPlayer(t, "supply-price")
+	entry := supplyPanelEntry(t, w, client, id)
+	exChar(w, id, func(e *entity) {
+		task, result := w.startAssistTask(e, proto.AssistTaskControl{ID: villageSupplyScript.ID, ConfirmGold: true,
+			GoldLimit: entry.GoldBudget, ConfirmItems: entry.MaterialIDs})
+		if task == nil {
+			t.Fatalf("start: %+v", result)
+		}
+		// The shop now asks one coin more than the confirmed price.
+		energy := supplyLineOf(task, supplyEnergy)
+		energy.good.price--
+		gold := e.char.Gold
+		runCareTask(t, w, e, now)
+		res := task.result()
+		if res.State == assistTaskCompleted || res.Reason != assistReasonConfirmation || !strings.Contains(res.Detail, "报价从") {
+			t.Fatalf("a price rise must be refused and reconfirmed: %+v", res)
+		}
+		others := 0
+		for _, line := range task.care.supply.lines {
+			if line.category == supplyEnergy {
+				continue
+			}
+			others += line.good.price * line.count
+			if line.bought != line.count {
+				t.Errorf("%s: later lines still buy", line.good.def.Name)
+			}
+		}
+		if energy.bought != 0 || gold-e.char.Gold != others || task.care.supply.spent != others {
+			t.Fatalf("medicine bought %d, charged %d, other lines %d", energy.bought, gold-e.char.Gold, others)
+		}
+	})
+}

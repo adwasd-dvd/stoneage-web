@@ -433,24 +433,33 @@ func (w *World) startSupplyTask(e *entity, task *playerAssistTask, command proto
 
 // supplyLineCount is how many of the line's own item to buy now: what is
 // still needed, never more than the line's locked count minus what it has
-// already bought. A need that now wants another item, or a price that has
-// changed, is not bought: it needs a new confirmation (why says so). Zero
-// with no reason means the need is gone.
+// already bought. The confirmed item's current price and stock are checked
+// first: a price that changed, or an item no longer sold, refuses the line
+// (why says so) and needs a new confirmation. A need that now wants another
+// item is refused the same way. Zero with no reason means the need is gone.
 func (w *World) supplyLineCount(e *entity, c *aiResidentCircuit, line supplyLine) (count int, why string) {
 	left := line.count - line.bought
 	if left <= 0 {
 		return 0, ""
 	}
+	name := line.good.def.Name
+	switch price := w.supplyShopPrice(line.shop, line.good.def.ID); {
+	case price < 0:
+		return 0, fmt.Sprintf("%s已不再出售%s，需要重新确认", line.shop.name, name)
+	case price != line.good.price:
+		return 0, fmt.Sprintf("%s的报价从 %d 变为 %d 石币，需要重新确认", name, line.good.price, price)
+	}
 	if line.category == supplyItem {
 		return min(left, line.need-w.contractItemCount(e, line.item)), ""
 	}
-	// Each line spends only its own confirmed amount, never a later line's.
+	// Each line spends only its own confirmed amount, never a later line's;
+	// the price was just checked, so the confirmed item is still within it.
 	offer := w.supplyQuote(e, c, line.category, line.good.price*left)
 	switch {
 	case offer.shop == nil:
 		return 0, ""
 	case offer.good.def.ID != line.good.def.ID:
-		return 0, fmt.Sprintf("%s：现在需要的是%s，与确认的%s不同，需要重新确认", line.category.label(), offer.good.def.Name, line.good.def.Name)
+		return 0, fmt.Sprintf("%s：现在需要的是%s，与确认的%s不同，需要重新确认", line.category.label(), offer.good.def.Name, name)
 	}
 	return min(left, offer.count), ""
 }
@@ -481,11 +490,6 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 	// confirmed price and at most the confirmed count, is bought; the need
 	// of now may lower the count or drop the line.
 	count, why := w.supplyLineCount(e, c, *line)
-	if why == "" && count > 0 {
-		if price := w.supplyShopPrice(line.shop, line.good.def.ID); price != line.good.price {
-			why = fmt.Sprintf("%s的报价从 %d 变为 %d 石币，需要重新确认", line.good.def.Name, line.good.price, price)
-		}
-	}
 	if why != "" {
 		s.failed = append(s.failed, why)
 		advance()
