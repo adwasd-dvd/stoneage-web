@@ -408,7 +408,7 @@ func (w *World) residentCheckTrainingArea(e, probe *entity, name string, level, 
 		fail(residentCheckDanger, residentGapChar, residentDownBlockReason)
 	}
 	switch {
-	case w.residentRecentTrainingDanger(e, sample):
+	case w.residentTrainingAreaDanger(e, area, sample):
 		gap := residentGapChar
 		if sample.UnsafePetLoss {
 			gap = residentGapPet

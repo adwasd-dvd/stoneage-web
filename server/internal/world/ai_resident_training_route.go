@@ -386,7 +386,7 @@ func (w *World) residentTrainingSpotAllowed(e *entity, area *data.EncountArea) b
 	}
 	sample := e.aiActor.resident.training.known[area.Index]
 	if w.residentDownBlocked(e, area.Index) ||
-		w.residentRecentTrainingDanger(e, sample) || w.residentSharedTrainingDanger(e, area.Index) ||
+		w.residentTrainingAreaDanger(e, area, sample) || w.residentSharedTrainingDanger(e, area.Index) ||
 		sample.Avoid && sample.Team == (e.party != nil) &&
 			abs(sample.Level-e.char.Level) < 3 && w.now().Before(sample.Until) {
 		return false
@@ -456,6 +456,74 @@ func (w *World) residentRecentTrainingDanger(e *entity, sample residentTrainingS
 		return false
 	}
 	return residentTrainingPartySize(e) <= sample.UnsafeParty
+}
+
+// residentDangerReportLifetime is how long a danger report tagged with the
+// losing loadout closes a lower-level spot on its own (#633). Such a report
+// used to close the spot until the loadout improved by an eighth in some
+// stat. In the live save of 12-11 every unreborn Lv.50-70 resident carried
+// such reports (632 still closing spots, median age about 60 hours) while
+// its strength had mostly fallen since the loss (median 0.73 of the losing
+// loadout), so the reports never lifted. They closed the transport stops and
+// the lower-tier spots of that level band, and with the village fields
+// giving almost no experience, the residents waited in the village. Only 5
+// of 57 had any spot left; without reports older than six hours, 21 did.
+const residentDangerReportLifetime = 6 * time.Hour
+
+// residentStaleDangerReport reports a loadout-tagged danger report that no
+// longer closes this area by itself: it is at least residentDangerReportLifetime
+// old, the area's usual monsters are not above the character's level (an
+// even or lower-tier spot, the fallback the owner asked for in #633: any
+// steady experience is fine), and a battle pet in the slot is loyal enough
+// to obey. A spot with stronger monsters keeps the loadout rule. A new loss
+// writes a fresh report, so a spot is risked again at most once per
+// lifetime; the character and pet down blocks and shared losses still apply.
+//
+// A fresh loss anywhere on the same floor keeps the floor's old reports in
+// force: after a withdrawal the resident looks for a nearby area on the same
+// floor, whose neighbours are usually as strong. In the first #633 replay a
+// resident lost at one Ruri Cave area and then walked into the next one
+// whose old report had lifted, 31 downs in an hour (#523 replay 9 saw the
+// same pattern).
+func (w *World) residentStaleDangerReport(e *entity, area *data.EncountArea, sample residentTrainingSample) bool {
+	if area == nil || sample.UnsafeLoadout == nil || sample.UnsafeUntil.IsZero() ||
+		w.now().Sub(sample.UnsafeUntil) < residentDangerReportLifetime || w.game.Battle == nil ||
+		w.residentFreshLossOnFloor(e, area.Floor) {
+		return false
+	}
+	if pet := w.petAt(e, e.pets.Battle); pet != nil && w.petLoyalty(e, pet) < residentSafeBattleLoyalty {
+		return false
+	}
+	monster := w.residentAreaMonsterLevel(e, area)
+	return monster > 0 && monster <= e.char.Level
+}
+
+// residentFreshLossOnFloor reports a loadout-tagged danger report younger
+// than residentDangerReportLifetime for any area of the floor, or for the
+// floor's dungeon entrance.
+func (w *World) residentFreshLossOnFloor(e *entity, floor int) bool {
+	now := w.now()
+	for index, sample := range e.aiActor.resident.training.known {
+		if sample.UnsafeLoadout == nil || sample.UnsafeUntil.IsZero() ||
+			now.Sub(sample.UnsafeUntil) >= residentDangerReportLifetime {
+			continue
+		}
+		if index == -floor || sample.Floor == floor {
+			return true
+		}
+		if index > 0 && sample.Floor == 0 {
+			if other := w.residentEncounterArea(index); other != nil && other.Floor == floor {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// residentTrainingAreaDanger is residentRecentTrainingDanger for a known
+// area, with stale reports at lower-level spots lifted (#633).
+func (w *World) residentTrainingAreaDanger(e *entity, area *data.EncountArea, sample residentTrainingSample) bool {
+	return w.residentRecentTrainingDanger(e, sample) && !w.residentStaleDangerReport(e, area, sample)
 }
 
 func (w *World) monitorResidentTraining(e *entity, area *data.EncountArea, anchor aiWaypoint) (aiWaypoint, bool) {
@@ -1006,7 +1074,7 @@ func (w *World) inspectResidentTrainingAnchor(e *entity, d residentTrainingDesti
 	}
 	if !w.residentTrainingSpotAllowed(e, area) {
 		sample := e.aiActor.resident.training.known[area.Index]
-		if w.residentRecentTrainingDanger(e, sample) {
+		if w.residentTrainingAreaDanger(e, area, sample) {
 			return aiWaypoint{}, residentTrainingDangerReason
 		}
 		if w.residentSharedTrainingDanger(e, area.Index) {
