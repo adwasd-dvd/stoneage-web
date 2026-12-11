@@ -209,14 +209,32 @@ func TestResidentChoosesAndExecutesCharacterRebirthScript(t *testing.T) {
 			t.Error("missing native arrival near the spirit king")
 			return
 		}
-		e.char.Level, e.char.Points, e.char.HP, e.char.MP, e.char.Gold = 80, 8, -1, 0, 5000
+		e.char.Level, e.char.Points, e.char.HP, e.char.MP, e.char.Gold = 80, 0, -1, 0, 5000
 		if _, ok := w.residentScriptStart(e, &residentRebirthScript); ok {
 			t.Error("the script should require the real rebirth prerequisites")
 		}
+		assertTrainingFallback := func() {
+			t.Helper()
+			ranking := w.rankResidentActions(e, w.residentDecisionState(e))
+			for _, bid := range ranking {
+				if bid.Script == residentRebirthScript.ID {
+					t.Errorf("Lv.%d: ineligible resident offered rebirth", e.char.Level)
+				}
+			}
+			if best := ranking[0]; best.Goal != "train" && best.Goal != "explore" {
+				t.Errorf("Lv.%d: expected a training or exploration intent, got %+v", e.char.Level, best)
+			}
+		}
+		assertTrainingFallback()
 		for _, event := range transNeedEvents {
 			e.setEventDone(event)
 		}
 		w.addPet(e, w.petFromEnemy(game.Battle.Enemies[1373]))
+		for _, level := range []int{69, 70, 79} {
+			e.char.Level = level
+			assertTrainingFallback()
+		}
+		e.char.Level, e.char.Points = 80, 8
 		slot := e.pets.free()
 		e.pets.Pets[slot] = &Pet{TempNo: transPetRebel, Level: 79}
 		if _, ok := w.residentScriptStart(e, &residentRebirthScript); ok {
