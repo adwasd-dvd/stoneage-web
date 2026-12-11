@@ -66,6 +66,15 @@ type ResidentBBSPost struct {
 	Succeeded int               `json:"succeeded"`
 	Poor      int               `json:"poor"`
 	Failed    int               `json:"failed"`
+	// Behavior score (#525). Scored marks a post that earned its base;
+	// Votes holds each counted voter's latest vote, Support and Oppose
+	// count them, and Points is what the author has booked for the post.
+	// Posts saved before scoring load unscored.
+	Scored  bool           `json:"scored,omitempty"`
+	Votes   map[string]int `json:"votes,omitempty"`
+	Support int            `json:"support,omitempty"`
+	Oppose  int            `json:"oppose,omitempty"`
+	Points  float64        `json:"points,omitempty"`
 }
 
 // ResidentBBSTraining is a 练级情报 payload: one spot measured by its author.
@@ -112,6 +121,7 @@ type residentBBS struct {
 	posts   []*ResidentBBSPost
 	nextID  int
 	nextSeq map[string]int
+	pending map[string]bool // authors with votes to book once back in the world
 }
 
 // residentBBSTally accumulates one resident's windows at one spot until the
@@ -267,10 +277,19 @@ func (w *World) noteResidentBBSTraining(e *entity, window residentBBSWindow) {
 		return
 	}
 	r.nextBBSPost = now.Add(residentBBSAuthorGap)
-	w.publishResidentBBS(&ResidentBBSPost{Board: residentBBSBoardTrain, Author: e.aiActor.key, AuthorName: e.name,
-		Created: now.Unix(), Training: intel})
-	w.recordAIProfile(e.aiActor, "论坛发帖", fmt.Sprintf("练级情报：%s (%d,%d) 实测 %.0f 经验/分，%d 场",
-		intel.FloorName, intel.X, intel.Y, intel.XPPerMinute, intel.Battles))
+	post := &ResidentBBSPost{Board: residentBBSBoardTrain, Author: e.aiActor.key, AuthorName: e.name,
+		Created: now.Unix(), Training: intel}
+	w.scoreResidentBBSPost(e, post)
+	w.publishResidentBBS(post)
+	score := " · 今天已发满 3 帖，本帖不计分"
+	if post.Scored {
+		score = fmt.Sprintf(" · 行为分 %+.0f", post.Points)
+	}
+	w.recordAIProfile(e.aiActor, "论坛发帖", fmt.Sprintf("练级情报：%s (%d,%d) 实测 %.0f 经验/分，%d 场%s",
+		intel.FloorName, intel.X, intel.Y, intel.XPPerMinute, intel.Battles, score))
+	if post.Scored {
+		w.saveAIActor(e)
+	}
 }
 
 func roundTenth(v float64) float64 { return float64(int(v*10+0.5)) / 10 }
@@ -396,6 +415,7 @@ func (w *World) recordResidentBBSAdoption(e *entity, id int, window residentBBSW
 	if len(post.Adoptions) > residentBBSMaxAdoption {
 		post.Adoptions = slices.Delete(post.Adoptions, 0, len(post.Adoptions)-residentBBSMaxAdoption)
 	}
+	w.voteResidentBBSPost(e, post, residentBBSOutcomeVote(post.Board, adoption.Result))
 	w.saveResidentBBSPost(post)
 	verb := map[string]string{ResidentBBSResultGood: "效果相符", ResidentBBSResultPoor: "效果偏低", ResidentBBSResultFail: "没有成功"}[adoption.Result]
 	w.recordAIProfile(e.aiActor, "论坛采信", fmt.Sprintf("试了%s的练级情报（%s），%s，实测 %.0f 经验/分",

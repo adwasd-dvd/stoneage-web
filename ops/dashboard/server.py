@@ -901,10 +901,16 @@ def bbs_view(post, now):
         summary = "还没有居民照着去试"
     rows = post.get("adoptions")
     rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+    support, oppose = bbs_int(post.get("support")), bbs_int(post.get("oppose"))
+    if post.get("scored") is True:
+        score = f"支持 {support}，反对 {oppose}，本帖 {bbs_number(post.get('points'))} 分"
+    else:
+        score = f"支持 {support}，反对 {oppose}，本帖不计分"
     view = {"id": bbs_int(post.get("id")), "line": bbs_int(post.get("line")),
             "author": str(post.get("authorName") or "某居民"), "created": bbs_int(post.get("created")),
             "title": "居民帖子", "facts": [], "stale": False, "adopted": adopted, "results": counts,
-            "summary": summary,
+            "summary": summary, "support": support, "oppose": oppose,
+            "points": bbs_int(post.get("points")) if post.get("scored") is True else 0, "score": score,
             "adoptions": [bbs_adoption(row) for row in sorted(rows, key=lambda row: bbs_int(row.get("at")),
                                                               reverse=True)[:5]]}
     training = post.get("training")
