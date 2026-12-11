@@ -1,0 +1,236 @@
+package world
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	"sa/server/internal/data"
+)
+
+// residentTestJunk finds two ordinary drops: one a home shop buys for at
+// least the field keep value, and one no shop takes (no price, or gone when
+// dropped).
+func residentTestJunk(t *testing.T, w *World, e *entity) (worthless, valuable *data.ItemDef) {
+	t.Helper()
+	ids := make([]int, 0, len(w.game.Items))
+	for id := range w.game.Items {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	saved := e.inv[data.EquipSlots]
+	defer func() { e.inv[data.EquipSlots] = saved }()
+	for _, id := range ids {
+		def := w.game.Items[id]
+		if def == nil || def.Type != data.ItemOther {
+			continue
+		}
+		e.inv[data.EquipSlots] = w.newItem(def)
+		if w.residentJunk(e, data.EquipSlots) == nil {
+			continue
+		}
+		price := w.residentHomeJunkPrice(e, def)
+		switch {
+		case worthless == nil && price == 0 && def.Cost < residentFieldKeepValue && (def.Cost <= 0 || def.VanishDrop):
+			worthless = def
+		case valuable == nil && price >= residentFieldKeepValue && !def.VanishDrop:
+			valuable = def
+		}
+		if worthless != nil && valuable != nil {
+			return worthless, valuable
+		}
+	}
+	t.Fatalf("no ordinary drops (worthless %v, valuable %v)", worthless != nil, valuable != nil)
+	return nil, nil
+}
+
+func TestResidentSellsJunkAtHomeShopOnResupplyTrip(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		c := p.resident.circuit
+		e := w.placeAIActor(p, c.villageFloor, 92, 77)
+		e.char.Level, e.char.Gold = 45, 5000
+		e.inv = &inventory{}
+		_, valuable := residentTestJunk(t, w, e)
+		const bag = data.EquipSlots
+		for i := range 4 {
+			e.inv[bag+i] = w.newItem(valuable)
+		}
+		reward := w.newItem(valuable)
+		reward.QuestReward = true
+		e.inv[bag+4] = reward
+		p.resident.returning = true
+
+		offer, door := w.residentBestTownSale(e)
+		if offer.shop == nil || door.exitFloor != offer.shop.floor {
+			t.Fatal("the resupply trip should include a shop sale for the junk")
+		}
+		if !w.walkResidentTownMarket(e, 0) {
+			t.Fatal("a resident in the village on its resupply trip should head to the buyer")
+		}
+		w.placeOnFloor(e, offer.shop.floor, offer.shop.x, offer.shop.y+1, 0)
+		if !residentCounter(offer.shop).reached(e.x, e.y) {
+			w.placeOnFloor(e, offer.shop.floor, offer.shop.x-1, offer.shop.y, 0)
+		}
+		gold, price := e.char.Gold, w.residentHomeJunkPrice(e, valuable)
+		sold := 0
+		for range 10 {
+			if !w.sellResidentJunk(e) {
+				break
+			}
+			sold++
+		}
+		if sold != 4 || e.char.Gold != gold+4*price {
+			t.Errorf("expected four native sales at %d, sold %d for %d", price, sold, e.char.Gold-gold)
+		}
+		if e.inv[bag+4] != reward {
+			t.Error("a quest reward is never sold as junk")
+		}
+		if offer, _ := w.residentHomeJunkOffer(e); offer.shop != nil {
+			t.Error("no junk offer should remain")
+		}
+	})
+}
+
+func TestResidentDropsCheapJunkInFieldAndKeepsValuableForResupply(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingOutskirts, 111, 660)
+		e.char.Level = 45
+		e.inv = &inventory{}
+		cheap, valuable := residentTestJunk(t, w, e)
+		const bag = data.EquipSlots
+		for slot := bag; slot < data.ItemSlots; slot++ {
+			e.inv[slot] = w.newItem(valuable)
+		}
+		e.inv[bag], e.inv[bag+1] = w.newItem(cheap), w.newItem(cheap)
+		reward := w.newItem(cheap)
+		reward.QuestReward = true
+		e.inv[bag+2] = reward
+		if !w.dropResidentFieldJunk(e) {
+			t.Fatal("a resident with a full bag in the field should drop worthless junk")
+		}
+		if w.countItem(e, cheap.ID) != 1 || e.inv[bag+2] != reward || w.countItem(e, valuable.ID) != data.BagSlots-3 {
+			t.Errorf("expected only the worthless junk dropped: worthless %d, valuable %d",
+				w.countItem(e, cheap.ID), w.countItem(e, valuable.ID))
+		}
+		if w.dropResidentFieldJunk(e) {
+			t.Error("junk worth carrying home stays for the resupply trip")
+		}
+
+		// In town the shop takes the sellable junk; only what no shop
+		// takes is thrown away, until ten slots are free.
+		w.placeOnFloor(e, p.resident.circuit.villageFloor, 92, 77, 0)
+		if w.dropResidentFieldJunk(e) {
+			t.Error("the field rule does not apply in town")
+		}
+		for slot := bag + 3; slot < bag+8; slot++ {
+			e.inv[slot] = w.newItem(cheap)
+		}
+		dropped := 0
+		for range 5 {
+			if !w.dropResidentTownJunk(e) {
+				break
+			}
+			dropped++
+		}
+		if w.countItem(e, cheap.ID) != 1 || dropped == 0 || w.countItem(e, valuable.ID) != data.BagSlots-8 {
+			t.Errorf("in town only the worthless junk goes: worthless %d left, valuable %d",
+				w.countItem(e, cheap.ID), w.countItem(e, valuable.ID))
+		}
+	})
+}
+
+func TestResidentDropStopsWhenGroundIsFull(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingOutskirts, 111, 660)
+		e.inv = &inventory{}
+		_, goods := residentTestJunk(t, w, e)
+		var slots []int
+		for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+			e.inv[slot] = w.newItem(goods)
+			slots = append(slots, slot)
+		}
+		dropped := w.dropResidentItems(e, slots)
+		if len(dropped) == 0 || len(dropped) >= len(slots) {
+			t.Fatalf("expected the drop to stop once the ground is full, dropped %d of %d", len(dropped), len(slots))
+		}
+		if w.countItem(e, goods.ID) != len(slots)-len(dropped) {
+			t.Error("items that found no ground stay in the bag")
+		}
+	})
+}
+
+func TestResidentListsOnlyValuableGearUntilDeadlineThenSellsToShop(t *testing.T) {
+	w, _, g := setup(t)
+	now := time.Unix(1_800_000_000, 0)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.now = func() time.Time { return now }
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 2002, 15, 21)
+		e.char.Gold = 5000
+		e.inv = &inventory{}
+		for _, slot := range []int{data.SlotDeco1, data.SlotDeco2} {
+			e.inv[slot] = w.newItem(g.Items[1206])
+			e.inv[slot].Mods[data.ModDef] += 60
+		}
+		const bag = data.EquipSlots
+		spare := w.newItem(g.Items[1206])
+		spare.Mods[data.ModDef] += 30
+		e.inv[bag] = spare
+		if _, _, ok := w.residentListable(e, bag); !ok {
+			t.Fatal("well-rolled spare gear should be worth listing")
+		}
+		stock := w.residentVendorStock(e)
+		if !slices.ContainsFunc(stock, func(v vendorEntry) bool { return v.kind == 0 && v.slot == bag }) {
+			t.Error("valuable spare gear should be listed at the stall")
+		}
+		if offer := w.residentGearOffer(e, 2002, false); offer.shop != nil {
+			t.Error("gear inside its listing window should not go to the shop")
+		}
+		now = now.Add(residentListingDeadline + time.Minute)
+		stock = w.residentVendorStock(e)
+		if slices.ContainsFunc(stock, func(v vendorEntry) bool { return v.kind == 0 && v.slot == bag }) {
+			t.Error("gear past its listing deadline should leave the stall")
+		}
+		offer := w.residentGearOffer(e, 2002, false)
+		if offer.shop == nil || offer.slot != bag {
+			t.Fatal("gear past its listing deadline should go to the shop")
+		}
+
+		// Plain spare gear the shop pays nearly as much for is never listed.
+		e.inv[bag] = w.newItem(g.Items[1206])
+		if _, price, ok := w.residentListable(e, bag); ok {
+			npc := w.residentListingNPCPrice(e, g.Items[1206])
+			if price*2 < npc*3 || price-npc < residentListingMinPremium {
+				t.Errorf("listed at %d against a shop price of %d", price, npc)
+			}
+		} else if slices.ContainsFunc(w.residentVendorStock(e), func(v vendorEntry) bool { return v.kind == 0 }) {
+			t.Error("gear without a real market value should not be listed")
+		}
+	})
+}
