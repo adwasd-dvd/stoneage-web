@@ -1030,6 +1030,11 @@ func TestResidentDecisionRetriesAStaleDangerReportOnlyWhenReady(t *testing.T) {
 		}
 		*now = now.Add(residentDownBlockCooldown)
 		report(3 * time.Hour)
+		if _, ok := w.residentDangerRetryAt(e, area); ok {
+			t.Fatal("the downs are still fresh own downs on the floor after the block (#633)")
+		}
+		*now = now.Add(residentDangerReportLifetime - residentDownBlockCooldown)
+		report(3 * time.Hour)
 		retry, _ = w.residentStaleDangerRetry(e)
 		opt.run = func(w *World, e *entity, c *residentWaitCap, now time.Time) bool {
 			return w.runResidentDangerRetry(e, retry, now)

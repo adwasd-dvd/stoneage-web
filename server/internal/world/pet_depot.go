@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"sa/server/internal/proto"
 	"sa/server/internal/store"
 )
 
@@ -221,4 +222,34 @@ func (w *World) commitPetDepot(p, n *entity, bag petBag, gold int, before string
 	w.sendPets(p)
 	w.sendInventory(p)
 	w.petDepotResult(p, n, petShopMsg(n, "pooltanks_msg"))
+}
+
+// PetDepotView answers the pet window's read-only warehouse list (#623): the
+// account's public pet depot and the pets left at the pet shop. Nothing is
+// changed; taking a pet out still happens at the NPC as in the original.
+func (w *World) PetDepotView(charID int) {
+	w.Do(func() {
+		e := w.players[charID]
+		if e == nil {
+			return
+		}
+		msg := &proto.PetDepot{Pets: []proto.DepotPet{}}
+		add := func(kind string, p *Pet) {
+			hp := max(0, p.HP)
+			maxHP := w.petMaxHP(p)
+			msg.Pets = append(msg.Pets, proto.DepotPet{Kind: kind, Name: p.displayName(), Sprite: p.Sprite, Level: p.Level,
+				HP: min(hp, maxHP), MaxHp: maxHP, Trans: p.Trans})
+		}
+		if _, pets, err := w.loadPetDepot(e); err == nil {
+			for _, p := range pets {
+				add("depot", p)
+			}
+		}
+		for _, p := range e.pets.Pool {
+			if p != nil {
+				add("pool", p)
+			}
+		}
+		e.client.Send(msg)
+	})
 }

@@ -559,7 +559,9 @@ func (w *World) residentDangerRetryAt(e *entity, area *data.EncountArea) (reside
 	r, now := e.aiActor.resident, w.now()
 	sample, known := r.training.known[area.Index]
 	if !known || w.residentDownBlocked(e, area.Index) || sample.UnsafeLoadout == nil || now.Sub(sample.UnsafeUntil) < residentDecisionDangerRetryAge ||
-		!w.residentTrainingAreaDanger(e, area, sample) || w.residentSharedTrainingDanger(e, area.Index) {
+		!w.residentTrainingAreaDanger(e, area, sample) || w.residentSharedTrainingDanger(e, area.Index) ||
+		w.residentFreshOwnDownOnFloor(e, area.Floor) {
+		// A floor where the resident itself just went down is no retry (#633).
 		return residentDangerRetry{}, false
 	}
 	monster := w.residentAreaMonsterLevel(e, area)

@@ -76,7 +76,38 @@ type residentDownGuard struct {
 	// as a pet quality gap rather than a character one.
 	petDowns   map[int][]time.Time
 	petBlocked map[int]bool
+	// floorDowns is the latest own character or battle-pet down per floor,
+	// in any wild fight: solo or party, win or loss (#633). The per-area
+	// lists above are pruned to their short block windows and cleared by a
+	// block, so they cannot say whether the resident went down on a floor
+	// within residentDangerReportLifetime.
+	floorDowns map[int]time.Time
 	probe      *residentRetryProbe // the running danger retry, if any
+}
+
+// noteFloorDown records an own down on a floor.
+func (g *residentDownGuard) noteFloorDown(floor int, now time.Time) {
+	if floor == 0 {
+		return
+	}
+	if g.floorDowns == nil {
+		g.floorDowns = make(map[int]time.Time)
+	}
+	g.floorDowns[floor] = now
+}
+
+// residentFreshOwnDownOnFloor reports that this resident's character or
+// battle pet went down on the floor within residentDangerReportLifetime
+// (#633). In the #633 replay 9 of 36 downs followed an earlier one on the
+// same floor: pet downs wrote no danger report, so the floor's other old
+// reports still lifted, and a party's support let one resident walk
+// straight back to where it had just lost.
+func (w *World) residentFreshOwnDownOnFloor(e *entity, floor int) bool {
+	if e.aiActor == nil || e.aiActor.resident == nil {
+		return false
+	}
+	at, ok := e.aiActor.resident.downGuard.floorDowns[floor]
+	return ok && w.now().Sub(at) < residentDangerReportLifetime
 }
 
 func (g *residentDownGuard) startRetry(r *aiResident, area, floor int, now time.Time) {
@@ -286,6 +317,18 @@ func (w *World) noteResidentCharacterDown(e *entity, area *data.EncountArea) {
 	if g.downs == nil {
 		g.downs, g.blocked = make(map[int][]time.Time), make(map[int]time.Time)
 	}
+	// The floor of the down, and that of the route destination it counts
+	// against, are fresh own downs (#633).
+	if area != nil {
+		g.noteFloorDown(area.Floor, now)
+	} else {
+		g.noteFloorDown(e.floor, now)
+	}
+	for _, index := range areas {
+		if a := w.residentEncounterArea(index); a != nil {
+			g.noteFloorDown(a.Floor, now)
+		}
+	}
 	// Only the retried area closes after one down on the retry trip, and
 	// that ends the probe. A down that is not on the trip (before it sets
 	// off) counts normally and leaves the token alive.
@@ -341,13 +384,21 @@ func (w *World) noteResidentCharacterDown(e *entity, area *data.EncountArea) {
 // pet-loss memory only counts solo wins and clears with any stat upgrade.
 // residentPetDownBlockCount downs within residentPetDownBlockWindow close the
 // area like character downs do, and the resident leaves it.
+//
+// Every pet down also marks its floor as a fresh own down, so the floor's
+// old danger reports stay in force (#633).
 func (w *World) noteResidentPetDown(e *entity, area *data.EncountArea) {
-	if e.aiActor == nil || e.aiActor.resident == nil || area == nil {
+	if e.aiActor == nil || e.aiActor.resident == nil {
 		return
 	}
 	r := e.aiActor.resident
 	now := w.now()
 	g := &r.downGuard
+	if area == nil {
+		g.noteFloorDown(e.floor, now)
+		return
+	}
+	g.noteFloorDown(area.Floor, now)
 	if g.downs == nil {
 		g.downs, g.blocked = make(map[int][]time.Time), make(map[int]time.Time)
 	}

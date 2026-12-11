@@ -500,8 +500,12 @@ func (w *World) residentStaleDangerReport(e *entity, area *data.EncountArea, sam
 
 // residentFreshLossOnFloor reports a loadout-tagged danger report younger
 // than residentDangerReportLifetime for any area of the floor, or for the
-// floor's dungeon entrance.
+// floor's dungeon entrance, or an own character or battle-pet down on the
+// floor within that lifetime (#633).
 func (w *World) residentFreshLossOnFloor(e *entity, floor int) bool {
+	if w.residentFreshOwnDownOnFloor(e, floor) {
+		return true
+	}
 	now := w.now()
 	for index, sample := range e.aiActor.resident.training.known {
 		if sample.UnsafeLoadout == nil || sample.UnsafeUntil.IsZero() ||
@@ -521,9 +525,18 @@ func (w *World) residentFreshLossOnFloor(e *entity, floor int) bool {
 }
 
 // residentTrainingAreaDanger is residentRecentTrainingDanger for a known
-// area, with stale reports at lower-level spots lifted (#633).
+// area, with stale reports at lower-level spots lifted (#633). A party's
+// support does not lift a report on a floor where this resident itself just
+// went down: in the #633 replay a resident whose pet and character had gone
+// down at the Namida undersea joined a party, went back to the same floor
+// and went down twice more.
 func (w *World) residentTrainingAreaDanger(e *entity, area *data.EncountArea, sample residentTrainingSample) bool {
-	return w.residentRecentTrainingDanger(e, sample) && !w.residentStaleDangerReport(e, area, sample)
+	if w.residentRecentTrainingDanger(e, sample) {
+		return !w.residentStaleDangerReport(e, area, sample)
+	}
+	previous := sample.UnsafeLoadout
+	return area != nil && previous != nil && e.party != nil &&
+		!w.residentTrainingLoadout(e).improvesOn(*previous) && w.residentFreshOwnDownOnFloor(e, area.Floor)
 }
 
 func (w *World) monitorResidentTraining(e *entity, area *data.EncountArea, anchor aiWaypoint) (aiWaypoint, bool) {
