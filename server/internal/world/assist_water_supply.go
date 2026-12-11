@@ -129,8 +129,6 @@ const (
 	// residentDrownLeavePercent: drowning with no item and HP below this
 	// share of max HP after field recovery, the resident leaves.
 	residentDrownLeavePercent = 40
-	// residentDrownPatience: drowning this long without a drop, it leaves.
-	residentDrownPatience = 20 * time.Minute
 	// residentDrownComeBack: after leaving, water routes wait this long.
 	residentDrownComeBack = 30 * time.Minute
 )
@@ -156,32 +154,29 @@ func residentWaterParty(e *entity) []*entity {
 
 // residentDrownRisk is why a drowning party should leave the water, or "".
 // Field recovery (prepareAIResident) has already had its turn this step.
+// A drowning resident keeps fighting for a drop; only low HP sends it out.
 func (w *World) residentDrownRisk(e *entity) string {
 	r := e.aiActor.resident
-	var drowning *entity
+	reason, found := "", false
 	for _, member := range residentWaterParty(e) {
-		if w.drowning(member) {
-			drowning = member
-			break
+		if !w.drowning(member) {
+			continue
+		}
+		found = true
+		maxHP, _ := w.maxHPMP(member)
+		if hp := member.char.HP; hp >= 0 && hp*100 < maxHP*residentDrownLeavePercent {
+			reason = fmt.Sprintf("%s没有鱼鳃草，缺氧扣血后耐久低于%d%%且补不回来", member.name, residentDrownLeavePercent)
 		}
 	}
-	if drowning == nil {
+	if !found {
 		r.drownSince = time.Time{}
 		return ""
 	}
-	now := w.now()
 	if r.drownSince.IsZero() {
-		r.drownSince = now
+		r.drownSince = w.now()
 		w.recordAIProfile(e.aiActor, "水下呼吸", "水中呼吸用完且身上没有鱼鳃草，继续打怪等掉落，耐久见低就离开")
 	}
-	maxHP, _ := w.maxHPMP(drowning)
-	if hp := drowning.char.HP; hp >= 0 && hp*100 < maxHP*residentDrownLeavePercent {
-		return fmt.Sprintf("没有鱼鳃草，缺氧扣血后耐久低于%d%%且补不回来", residentDrownLeavePercent)
-	}
-	if now.Sub(r.drownSince) >= residentDrownPatience {
-		return fmt.Sprintf("缺氧 %d 分钟仍没打到鱼鳃草", int(residentDrownPatience/time.Minute))
-	}
-	return ""
+	return reason
 }
 
 // stepResidentWaterBreath: underwater without breath or grass, a resident
@@ -214,21 +209,13 @@ func (w *World) residentWaterRouteWait(e *entity, destinationFloor int) bool {
 	return waterFloors[destinationFloor] && w.now().Before(e.aiActor.resident.waterComeBack)
 }
 
-// residentWaterTransportBlocked keeps the training transport from dropping
-// residents straight into the water without a breathing item or during the
-// hold after a drowning retreat. Without one the native route goes by the
-// old fisher on the shore instead.
+// residentWaterTransportBlocked: the training transport into the water
+// waits out the hold after a drowning exit. A resident without grass may go
+// in; the fish drop it within a few fights (owner, 12-11).
 func (w *World) residentWaterTransportBlocked(e *entity, stop trainingTransportStop) bool {
-	if !waterFloors[stop.floor] {
-		return false
-	}
 	if w.residentWaterRouteWait(e, stop.floor) {
+		w.bumpSpotDiag("water_hold:transport")
 		return true
-	}
-	for _, member := range residentWaterParty(e) {
-		if waterBreathAssistEnabled(member) && member.water <= 0 && w.waterBreathSlot(member) < 0 {
-			return true
-		}
 	}
 	return false
 }

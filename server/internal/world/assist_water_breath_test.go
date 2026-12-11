@@ -140,59 +140,114 @@ func TestResidentDrowningKeepsFightingThenLeaves(t *testing.T) {
 		if w.residentWaterRouteWait(e, tearSeaFloor) {
 			t.Error("the hold should expire")
 		}
-		// Patience: HP held up by healing, but no drop for too long.
-		r.returning = false
+		// Already leaving: the hold is not armed again.
+		until := r.waterComeBack
+		now = now.Add(time.Minute)
+		w.stepResidentWaterBreath(e)
+		if r.waterComeBack != until {
+			t.Error("a resident already returning must not re-arm the hold")
+		}
+		// No timer: with HP held up, drowning for a long time does not send it out.
+		r.returning, r.waterComeBack = false, time.Time{}
 		e.char.HP = maxHP
 		w.stepResidentWaterBreath(e)
-		now = now.Add(residentDrownPatience)
+		now = now.Add(2 * time.Hour)
 		w.stepResidentWaterBreath(e)
-		if !r.returning {
-			t.Error("drowning past the patience should also leave")
+		if r.returning {
+			t.Error("only low HP should end a drowning stay")
+		}
+		// WAST:-1 (a water suit) never drowns: GMSV CHAR_CheckWaterStatus returns at once.
+		e.water, e.char.HP = -1, maxHP*10/100
+		if w.drowning(e) || w.stepResidentWaterBreath(e) || r.returning {
+			t.Error("a WAST:-1 wearer is never drowning")
+		}
+		before := e.char.HP
+		w.tickWater(e)
+		if e.char.HP != before {
+			t.Error("a WAST:-1 wearer takes no drain")
 		}
 	})
 }
 
-// The training transport straight to the Tear Sea middle is only taken with
-// a breathing item in every resident's bag and outside the drowning hold;
-// otherwise the native route goes by the old fisher.
-func TestResidentWaterTransportNeedsBreathingItem(t *testing.T) {
-	w, _, _ := setup(t)
+// A party member drowning at low HP sends the leader out, though the leader breathes.
+func TestResidentLeaderLeavesForDrowningMember(t *testing.T) {
+	w, _, game := setup(t)
+	if game.Floors[tearSeaFloor] == nil {
+		t.Fatal("missing the Tear Sea floor")
+	}
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 2); err != nil {
+			t.Error(err)
+			return
+		}
+		route := residentNativeRouteByID("jaruga-namida-reef-training")
+		x, y := route.Destination.At[0], route.Destination.At[1]
+		lead := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], tearSeaFloor, x, y)
+		ally := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles+1], tearSeaFloor, x, y+1)
+		ally.aiActor.owner = lead
+		w.joinPartyMain(ally, lead)
+		if !lead.isLeader() {
+			t.Fatal("test residents must form a party")
+		}
+		lead.water = 30
+		ally.water = 0
+		maxHP, _ := w.maxHPMP(ally)
+		ally.char.HP = maxHP
+		w.stepResidentWaterBreath(lead)
+		if lead.aiActor.resident.returning || lead.aiActor.resident.drownSince.IsZero() {
+			t.Fatal("a drowning member with HP to spare keeps the party fighting")
+		}
+		ally.char.HP = maxHP * 20 / 100
+		w.stepResidentWaterBreath(lead)
+		if !lead.aiActor.resident.returning || !w.residentWaterRouteWait(lead, tearSeaFloor) {
+			t.Error("the leader should take the party out for a drowning member at low HP")
+		}
+	})
+}
+
+// A herb-less resident may take the transport straight into the Tear Sea
+// (the fish drop 鱼鳃草); only the hold after a drowning exit stops it.
+func TestHerblessResidentReachesTearSeaByTransport(t *testing.T) {
+	w, _, _ := trainingCampaignTestWorld(t)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
 			return
 		}
-		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], fishingVillage, 91, 90)
-		if e == nil {
-			t.Error("failed to place the resident")
-			return
+		npc := w.fishingTrainingTransport()
+		if npc == nil {
+			t.Fatal("missing the fishing village training transport")
 		}
-		var sea, land trainingTransportStop
+		var sea trainingTransportStop
 		for _, stop := range trainingTransportStops {
 			if stop.floor == tearSeaFloor {
 				sea = stop
 			}
-			if stop.floor == 100 && land.floor == 0 {
-				land = stop
-			}
 		}
-		if sea.floor == 0 {
-			t.Fatal("missing the Tear Sea transport stop")
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], npc.floor, npc.x+1, npc.y)
+		if e == nil {
+			t.Fatal("failed to place the resident by the transport")
 		}
-		e.char.Level = sea.level + 5
-		if !w.residentWaterTransportBlocked(e, sea) || w.residentWaterTransportBlocked(e, land) {
-			t.Fatal("without a breathing item only the water stop is blocked")
-		}
-		if _, ok := w.residentTrainingFallbackLanding(e, sea); ok {
-			t.Error("the fallback must not pick the water stop without a breathing item")
-		}
-		w.giveDrops(e, []int{waterBreathHerb}, nil)
-		if w.residentWaterTransportBlocked(e, sea) {
-			t.Error("a resident carrying 鱼鳃草 may take the water stop")
+		e.char.Level, e.char.HP = sea.level+5, -1
+		landing, ok := w.trainingTransportLanding(sea)
+		if !ok || w.waterBreathSlot(e) >= 0 {
+			t.Fatal("expected an available water stop and no grass")
 		}
 		e.aiActor.resident.waterComeBack = w.now().Add(time.Minute)
-		if !w.residentWaterTransportBlocked(e, sea) {
-			t.Error("the drowning hold also blocks the water stop")
+		if !w.residentWaterTransportBlocked(e, landing) {
+			t.Error("the drowning hold blocks the water stop")
+		}
+		e.aiActor.resident.waterComeBack = time.Time{}
+		if w.residentWaterTransportBlocked(e, landing) {
+			t.Fatal("no grass alone must not block the water stop")
+		}
+		if !w.stepResidentTrainingTransport(e, npc, landing) || e.floor != tearSeaFloor {
+			t.Fatalf("expected to land in the Tear Sea, at %d (%d,%d)", e.floor, e.x, e.y)
+		}
+		maxHP, _ := w.maxHPMP(e)
+		e.char.HP = maxHP
+		if w.stepResidentWaterBreath(e) || e.aiActor.resident.returning {
+			t.Error("arriving without grass, the resident stays to fight for a drop")
 		}
 	})
 }

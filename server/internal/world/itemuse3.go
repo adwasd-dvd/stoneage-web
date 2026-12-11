@@ -189,8 +189,10 @@ func (w *World) waterBreathSlot(e *entity) int {
 
 // useWaterBreathAssist applies the same native item action for a player's
 // enabled recovery option or a resident's field routine. The native item
-// refuses to add time while some is left, so the earliest it can be eaten
-// again is the minute the old dose runs out, before that minute's drain.
+// refuses to add time while some is left. GMSV counts the last minute down
+// and drains in the same CHAR_CheckWaterStatus call, so a player eating by
+// hand takes one drain at expiry unless in battle; this assist (not in
+// GMSV) eats inside tickWater between the two and spares that one drain.
 func (w *World) useWaterBreathAssist(e *entity) bool {
 	if e.water != 0 || !waterFloors[e.floor] || e.inv == nil || e.busy() || e.window != nil {
 		return false

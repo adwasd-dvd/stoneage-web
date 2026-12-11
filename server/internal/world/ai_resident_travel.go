@@ -593,6 +593,7 @@ func (w *World) inspectResidentNativeTraining(e *entity, checks *[]residentStall
 			reject(script.Title, residentDownBlockReason)
 			continue
 		case w.residentWaterRouteWait(e, script.Destination.Floor):
+			w.bumpSpotDiag("water_hold:route")
 			reject(script.Title, "刚因缺氧扣血离开水下，稍后再来")
 			continue
 		}
