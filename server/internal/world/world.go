@@ -137,13 +137,24 @@ func (e *entity) hidden() bool { return e.npc != nil && e.sprite == timeManHidde
 
 func (e *entity) info() proto.ObjInfo {
 	m := e.mark() // 头上的队长 / 战斗记号（CHAR_sendCharaAtWalk 补送的 CA）
-	level := e.level
+	level, trans := e.level, 0
 	if e.kind == "player" {
-		level = e.char.Level
+		level, trans = e.char.Level, e.char.Trans
+	} else if e.ground != nil && e.ground.pet != nil {
+		trans = e.ground.pet.Trans // 地上 / 溜着的宠物：宠物自己的转生次数
 	}
 	return proto.ObjInfo{ID: e.id, Kind: e.kind, Name: e.name, Sprite: e.sprite, X: e.x, Y: e.y, Dir: e.dir, Level: level, Mind: e.mind,
 		Leader: m.Leader, Battle: m.Battle, Help: m.Help, Action: e.act - 1, Family: e.fm.Name, Trade: m.Trade, Vendor: m.Vendor,
-		Transport: e.bus != nil, BlocksWalk: e.ground != nil && e.ground.blocksWalk}
+		Transport: e.bus != nil, BlocksWalk: e.ground != nil && e.ground.blocksWalk, NameColor: transNameColor(trans)}
+}
+
+// transNameColors 是名字颜色按转生次数的对照（GMSV char/char.c 的 _CHAR_makeObjectCString，C 字串第 9 段；_TRANS_6 开着、_TRANS_7_SHOW 没开）。
+// 值是客户端的文字调色下标（CHAR_COLOR 与客户端 FONT_PAL 同序）：0 转白、1 黄、2 绿、3 青、4 红、5 紫、6 转以上淡蓝（BLUE2）。
+// NPC 与没转生的都是 0（白）；GM、队友、自己没有例外。客户端滑鼠停在人物上时头上的名字与下方说明都用这个颜色（mouse.cpp itemNameColor）。
+var transNameColors = [...]int{0, 4, 5, 1, 6, 2, 8}
+
+func transNameColor(trans int) int {
+	return transNameColors[min(max(trans, 0), len(transNameColors)-1)]
 }
 
 type World struct {
