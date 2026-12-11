@@ -164,6 +164,10 @@ func (w *World) openResidentVendor(e *entity) bool {
 	r.vendorUntil = now.Add(90 * time.Second)
 	e.aiActor.goal = "摆摊出售闲置宠物和装备"
 	w.recordAIProfile(e.aiActor, "摆摊", fmt.Sprintf("开张，挂出 %d 项商品", len(e.stall.entries)))
+	if event := w.residentBBSStallEvent(e); event != nil {
+		event.Until = r.vendorUntil.Unix()
+		w.postResidentBBSEvent(e, residentBBSBoardTrade, event)
+	}
 	w.saveAIActor(e)
 	return true
 }

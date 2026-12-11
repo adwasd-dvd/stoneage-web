@@ -41,6 +41,12 @@ const (
 	residentBBSAuthorGap  = 30 * time.Minute // one post per resident in this time
 	residentBBSLineHourly = 12               // posts per line and hour
 	residentBBSDedupe     = 2 * time.Hour    // a matching recent post suppresses a new one
+
+	// Evidence is kept per spot for a day, for a few spots per resident
+	// (#651). A spot is a floor, encounter area, party size and level band.
+	residentBBSTallyWindow = 24 * time.Hour
+	residentBBSTallyKeep   = 8
+	residentBBSLevelBand   = 5
 )
 
 // ResidentBBSBoards lists the boards in display order. Only the training
@@ -58,6 +64,7 @@ type ResidentBBSPost struct {
 	AuthorName string                `json:"authorName"`
 	Created    int64                 `json:"created"` // Unix seconds
 	Training   *ResidentBBSTraining  `json:"training,omitempty"`
+	Event      *ResidentBBSEvent     `json:"event,omitempty"` // help, team and trade posts (#651)
 	Adoptions  []ResidentBBSAdoption `json:"adoptions,omitempty"`
 	Adopted    int                   `json:"adopted"`
 	// Readers holds every reader's latest result, so totals count each
@@ -92,6 +99,7 @@ type ResidentBBSTraining struct {
 	Minutes     float64  `json:"minutes"`
 	Battles     int      `json:"battles"`
 	Windows     int      `json:"windows"`
+	FieldRuns   int      `json:"fieldRuns,omitempty"` // field runs outside formal windows (#651)
 	PetDowns    int      `json:"petDowns"`
 	Monsters    []string `json:"monsters,omitempty"`
 }
@@ -124,11 +132,18 @@ type residentBBS struct {
 	pending map[string]bool // authors with votes to book once back in the world
 }
 
-// residentBBSTally accumulates one resident's windows at one spot until the
-// evidence is enough to post.
+// residentBBSSpotKey names the spot a tally collects evidence for.
+type residentBBSSpotKey struct {
+	floor, area, party, band int
+}
+
+// residentBBSTally accumulates one resident's windows and field runs at one
+// spot until the evidence is enough to post.
 type residentBBSTally struct {
 	floor, area, x, y, party int
-	windows, battles         int
+	windows, fieldRuns       int
+	battles                  int
+	since, updated           time.Time
 	xp, minutes              float64
 	score                    float64 // minute-weighted sum of window scores
 	petDowns                 int
@@ -143,6 +158,7 @@ type residentBBSWindow struct {
 	xp, minutes, score       float64
 	battles, petDowns        int
 	unsafe                   bool
+	field                    bool // a field run outside a formal training window
 	monsters                 []string
 }
 
@@ -221,33 +237,56 @@ func (w *World) publishResidentBBS(post *ResidentBBSPost) {
 }
 
 // noteResidentBBSTraining folds one settled training window into the
-// resident's tally and posts a 练级情报 once the evidence is consistent.
+// resident's tally for that spot and posts a 练级情报 once the evidence is
+// consistent. Evidence accumulates per spot (floor, encounter area, party
+// size and level band) over residentBBSTallyWindow, so windows at a spot
+// need not be consecutive: a resident may train elsewhere in between and
+// come back (#651). Field runs outside formal windows arrive here too (see
+// noteResidentBBSFieldBattle).
 func (w *World) noteResidentBBSTraining(e *entity, window residentBBSWindow) {
 	if !w.residentBBSEnabled() || e.aiActor == nil || e.aiActor.resident == nil {
 		return
 	}
 	r := e.aiActor.resident
-	t := r.bbsTally
-	if !window.unsafe && window.party == 0 {
-		return // no single measured spot in this window; keep the tally
+	now := w.now()
+	r.pruneBBSTallies(now)
+	if window.unsafe {
+		// A defeat or an unsafe mark resets the evidence for that area: the
+		// spot is not one to recommend at this strength.
+		for key := range r.bbsTallies {
+			if key.floor == window.floor && key.area == window.area {
+				delete(r.bbsTallies, key)
+			}
+		}
+		return
 	}
-	if window.unsafe || window.minutes < 1 || window.battles == 0 || window.xp <= 0 {
-		// A defeat or an unsafe mark resets the evidence: the spot is not
-		// one to recommend at this strength.
-		r.bbsTally = nil
+	if window.party == 0 || window.minutes < 1 || window.battles == 0 || window.xp <= 0 {
+		// No single measured spot, too short to measure a rate, or nothing
+		// earned: the window does not count, and keeps the evidence (#651).
 		return
 	}
 	rate := window.xp / window.minutes
-	if t == nil || t.floor != window.floor || t.area != window.area || t.party != window.party ||
-		window.level-t.levelMin >= 5 ||
-		// A window that disagrees with the evidence so far starts it over, so
-		// one outlier cannot keep a stable spot from ever qualifying.
-		max(t.maxRate, rate) > min(t.minRate, rate)*residentBBSMaxSpread {
+	key := residentBBSSpotKey{floor: window.floor, area: window.area, party: window.party, band: window.level / residentBBSLevelBand}
+	t := r.bbsTallies[key]
+	// A window that disagrees with the evidence so far starts it over, so
+	// one outlier cannot keep a stable spot from ever qualifying.
+	if t == nil || max(t.maxRate, rate) > min(t.minRate, rate)*residentBBSMaxSpread {
+		if t == nil && len(r.bbsTallies) >= residentBBSTallyKeep {
+			r.dropOldestBBSTally()
+		}
 		t = &residentBBSTally{floor: window.floor, area: window.area, x: window.x, y: window.y, party: window.party,
-			levelMin: window.level, levelMax: window.level, minRate: window.xp / window.minutes}
-		r.bbsTally = t
+			levelMin: window.level, levelMax: window.level, minRate: rate, since: now}
+		if r.bbsTallies == nil {
+			r.bbsTallies = make(map[residentBBSSpotKey]*residentBBSTally)
+		}
+		r.bbsTallies[key] = t
 	}
-	t.windows++
+	t.updated = now
+	if window.field {
+		t.fieldRuns++
+	} else {
+		t.windows++
+	}
 	t.battles += window.battles
 	t.xp += window.xp
 	t.minutes += window.minutes
@@ -260,19 +299,18 @@ func (w *World) noteResidentBBSTraining(e *entity, window residentBBSWindow) {
 			t.monsters = append(t.monsters, name)
 		}
 	}
-	if t.windows < residentBBSMinWindows || t.battles < residentBBSMinBattles || t.minutes < residentBBSMinMinutes ||
+	if t.windows+t.fieldRuns < residentBBSMinWindows || t.battles < residentBBSMinBattles || t.minutes < residentBBSMinMinutes ||
 		t.minRate <= 0 || t.maxRate > t.minRate*residentBBSMaxSpread {
 		return
 	}
-	now := w.now()
 	if now.Before(r.nextBBSPost) || w.residentBBSLineBusy(now) {
 		return // keep the tally; a later window may still post
 	}
-	r.bbsTally = nil
+	delete(r.bbsTallies, key)
 	intel := &ResidentBBSTraining{Floor: t.floor, FloorName: w.assistFloorName(t.floor), Area: t.area, X: t.x, Y: t.y,
 		LevelMin: t.levelMin, LevelMax: t.levelMax, Party: t.party,
 		XPPerMinute: roundTenth(t.xp / t.minutes), Score: roundTenth(t.score / t.minutes), Minutes: roundTenth(t.minutes),
-		Battles: t.battles, Windows: t.windows, PetDowns: t.petDowns, Monsters: t.monsters}
+		Battles: t.battles, Windows: t.windows, FieldRuns: t.fieldRuns, PetDowns: t.petDowns, Monsters: t.monsters}
 	if w.residentBBSDuplicate(e.aiActor.key, intel, now) {
 		return
 	}
@@ -289,6 +327,30 @@ func (w *World) noteResidentBBSTraining(e *entity, window residentBBSWindow) {
 		intel.FloorName, intel.X, intel.Y, intel.XPPerMinute, intel.Battles, score))
 	if post.Scored {
 		w.saveAIActor(e)
+	}
+}
+
+// pruneBBSTallies drops evidence first gathered more than
+// residentBBSTallyWindow ago.
+func (r *aiResident) pruneBBSTallies(now time.Time) {
+	for key, t := range r.bbsTallies {
+		if now.Sub(t.since) >= residentBBSTallyWindow {
+			delete(r.bbsTallies, key)
+		}
+	}
+}
+
+func (r *aiResident) dropOldestBBSTally() {
+	var oldest residentBBSSpotKey
+	var at time.Time
+	found := false
+	for key, t := range r.bbsTallies {
+		if !found || t.updated.Before(at) {
+			oldest, at, found = key, t.updated, true
+		}
+	}
+	if found {
+		delete(r.bbsTallies, oldest)
 	}
 }
 

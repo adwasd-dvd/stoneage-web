@@ -264,6 +264,8 @@ func (w *World) waitForResidentBrudeHelp(e, npc *entity) bool {
 			rh.brudeHelpUntil = r.brudeWaitUntil
 			w.residentTell(e, helper, "能到我身边帮打布鲁德吗？我开求救再参战。")
 		}
+		w.postResidentBBSEvent(e, residentBBSBoardHelp, &ResidentBBSEvent{Kind: ResidentBBSEventBossHelp, Floor: e.floor,
+			X: e.x, Y: e.y, Target: strings.TrimSpace(npc.name), Until: r.brudeWaitUntil.Unix()})
 	}
 	if !now.Before(r.brudeWaitUntil) {
 		return false

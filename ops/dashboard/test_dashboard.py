@@ -428,6 +428,35 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(forum["totals"], {"posts": 2, "adopted": 2, "good": 1, "poor": 0, "fail": 1})
         self.assertTrue(all(b["count"] == 0 for b in forum["boards"][1:]))
 
+    def test_resident_forum_shows_event_posts(self):
+        now = 1_800_000_000
+        stall = {"v": 1, "id": 7, "line": 1, "board": "trade", "author": "ai-player:v1:1:reef", "authorName": "礁芽·AI",
+                 "created": now - 600, "event": {"kind": "stall", "floor": 2000, "floorName": "渔村", "x": 50, "y": 60,
+                                                 "level": 21, "until": now - 500, "items": [
+                                                     {"name": "石斧", "price": 120}, {"name": "乌力", "price": 300, "pet": True},
+                                                     "bad", {"price": 1}]}}
+        team = {"v": 1, "id": 8, "line": 1, "board": "team", "authorName": "甲", "created": now - 60,
+                "event": {"kind": "pair", "floorName": "渔村外", "x": 1, "y": 2, "level": 20, "levelMin": 19,
+                          "levelMax": 20, "party": 2, "until": "never"}}
+        odd = {"id": 9, "board": "help", "created": now, "event": {"kind": ["x"], "target": "<b>", "items": {"a": 1}}}
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "saserver-ai.db"
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
+                for key, post in (("trade:000", stall), ("team:000", team), ("help:000", odd)):
+                    db.execute("INSERT INTO kv VALUES (?, ?)", ("bbs:post:1:" + key, json.dumps(post, ensure_ascii=False)))
+            forum = dashboard.resident_forum(path, now)
+        boards = {board["id"]: board for board in forum["boards"]}
+        trade, = boards["trade"]["posts"]
+        self.assertEqual((trade["title"], trade["stale"], trade["event"], trade["summary"]),
+                         ("渔村 (50,60) · 摆摊出售", True, True, ""))
+        self.assertEqual(trade["facts"], ["发帖时 Lv21", "石斧 120 石币", "宠物 乌力 300 石币"])
+        pair, = boards["team"]["posts"]
+        self.assertEqual((pair["title"], pair["facts"], pair["stale"]),
+                         ("渔村外 (1,2) · 组成 2 人练级队", ["发帖时 Lv20", "队员 Lv19–20"], False))
+        self.assertEqual(boards["help"]["posts"][0]["title"], "未知地图 (0,0) · 居民帖子")
+        self.assertNotIn("ai-player:", json.dumps(forum))
+
     def test_resident_forum_tolerates_corrupt_adoption_rows(self):
         now = 1_800_000_000
         good = {"id": 2, "line": 1, "board": "train", "authorName": "甲", "created": now - 60, "adopted": 1,

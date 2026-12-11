@@ -323,6 +323,7 @@ func (w *World) observeResidentPracticeBattle(e *entity, area int, enemies []*ba
 	case trial.start.IsZero():
 		w.bumpSpotDiag("battles_no_window")
 		w.bumpSpotDiag("no_window:" + string(residentActivityOf(e)))
+		w.observeResidentBBSFieldBattle(e, area, enemies)
 		return
 	case trial.area != area:
 		w.bumpSpotDiag("battles_other_area")

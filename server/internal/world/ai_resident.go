@@ -15,9 +15,12 @@ const (
 )
 
 type aiResident struct {
-	bbsTally                     *residentBBSTally // evidence toward a forum post (#525)
-	activity                     residentActivity  // this step's activity category, diagnostics only
+	bbsTallies                   map[residentBBSSpotKey]*residentBBSTally // evidence toward forum posts (#525, #651)
+	bbsField                     *residentBBSFieldRun                     // field battles outside training windows (#651)
+	bbsFieldStart                residentBBSFieldStart
+	activity                     residentActivity // this step's activity category, diagnostics only
 	nextBBSPost                  time.Time
+	nextBBSEvent                 time.Time                                        // help, team and trade posts (#651)
 	bbsCandidates                map[residentBBSCandidateKey]residentBBSCandidate // spots chosen from forum posts
 	stall                        residentStall
 	waitCap                      residentWaitCap

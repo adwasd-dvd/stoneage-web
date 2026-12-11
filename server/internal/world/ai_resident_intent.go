@@ -645,6 +645,9 @@ func (w *World) residentSocialStep(e *entity) bool {
 	peer.aiActor.resident.nextSocial = now.Add(8 * time.Minute)
 	w.attachCompanion(e, peer.aiActor)
 	e.fs |= fsParty
+	if e.party != nil && slices.Contains(e.party.slots[:], peer) {
+		w.postResidentBBSEvent(e, residentBBSBoardTeam, residentBBSPartyEvent(ResidentBBSEventPair, e, peer))
+	}
 	r.residentTeamUntil = now.Add(5 * time.Minute)
 	r.residentTeamTravelUntil = now.Add(30 * time.Minute)
 	if fordePractice != nil {

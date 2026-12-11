@@ -1058,6 +1058,9 @@ func (w *World) endMember(e *entity, win int) string {
 		} else if w.aiActors.adaptiveTraining && !pvp {
 			w.creditResidentUnmeasuredBattle(e, res, rawExp, levelBeforeFight)
 		}
+		if r.training.start.IsZero() {
+			w.noteResidentBBSFieldBattle(e, ft.room, res, levelBeforeFight, dead, loss.PetDowns)
+		}
 		if w.aiActors.adaptiveTraining {
 			w.observeResidentOneXP(e, ft.room.practiceArea, rawExp, res.Result)
 			if trial, area := r.training.abuTrial, ft.room.practiceArea; trial != nil && !trial.onWayHome &&
