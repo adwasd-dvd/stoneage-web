@@ -132,7 +132,7 @@ func (w *World) carriedPetMeeting(e *entity, want activities.ContractPet) int {
 // supplyLine is the remedy as a line of the resupply script's order.
 func (r residentScriptRemedy) supplyLine() supplyLine {
 	if r.kind == remedySell {
-		return supplyLine{category: supplySell, shop: r.npc, count: r.count, need: r.shortfall.Need}
+		return supplyLine{category: supplySell, shop: r.npc, count: r.count, need: r.shortfall.Need, sell: r.sell, keep: r.keep}
 	}
 	return supplyLine{category: supplyItem, shop: r.npc, good: r.good, count: r.count,
 		item: r.shortfall.Item, need: r.shortfall.Need}
@@ -184,6 +184,16 @@ func (g scriptGap) view(w *World) proto.AssistGap {
 	return view
 }
 
+// goalItems is what the shortfalls ask for: a bag-space remedy keeps them.
+func goalItems(missing []scriptShortfall) (items []activities.ContractItem) {
+	for _, s := range missing {
+		if s.Kind == shortfallItem {
+			items = append(items, s.Item)
+		}
+	}
+	return items
+}
+
 // playerGaps runs each shortfall through the shared planner with the
 // player's gold. Gold already given to an earlier gap's purchase is not
 // offered again. order is the resupply order that fills every gap, or nil
@@ -208,7 +218,7 @@ func (w *World) playerGaps(e *entity, missing []scriptShortfall, pet *activities
 				gap.remedy = w.itemSourceHint(e, s, src.budget)
 			}
 		} else if s.Kind == shortfallBag {
-			gap.remedy = w.bagHint(e, s, src)
+			gap.remedy = w.bagHint(e, s, src, goalItems(missing))
 		} else {
 			gap.remedy = w.shortfallHint(e, s, pet)
 		}
@@ -575,15 +585,21 @@ func (w *World) bagJunkAt(e, shop *entity, keep []activities.ContractItem) []int
 	return slots
 }
 
-// sellBagJunk sells whole junk piles to the shop until the given number of
-// slots is freed. It returns what was sold and the gold received.
-func (w *World) sellBagJunk(e, shop *entity, slots int) (sold []string, earned int) {
+// sellBagJunk sells the line's planned piles, whole, to the shop until the
+// line's free bag slots are reached. A pile is sold only while it is still
+// planned and still junk under the line's keep list; anything else stays.
+// It returns what was sold and the gold received.
+func (w *World) sellBagJunk(e *entity, line supplyLine) (sold []string, earned int) {
 	gold := e.char.Gold
-	for _, slot := range w.bagJunkAt(e, shop, nil) {
-		if len(sold) >= slots {
+	for _, slot := range w.bagJunkAt(e, line.shop, line.keep) {
+		if w.freeBagSlots(e) >= line.need {
 			break
 		}
 		item := e.inv[slot]
+		if !slices.Contains(line.sell, item) {
+			continue
+		}
+		shop := line.shop
 		name := w.itemDef(item).Name
 		if count := item.count(); w.shopSell(e, shop, fmt.Sprintf("%d|%d", slot, count)) {
 			sold = append(sold, fmt.Sprintf("%s ×%d", name, count))
@@ -612,11 +628,21 @@ func (w *World) bagRemedy(e *entity, need int, src remedySource, keep []activiti
 		best, bestJunk = residentScriptRemedy{kind: remedySell, npc: n, count: lacking,
 			shortfall: scriptShortfall{Kind: shortfallBag, Reason: assistReasonBagFull, Have: w.freeBagSlots(e), Need: need}}, junk
 	}
+	planned := func() (residentScriptRemedy, bool) {
+		if best.npc == nil {
+			return best, false
+		}
+		for _, slot := range w.bagJunkAt(e, best.npc, keep)[:lacking] {
+			best.sell = append(best.sell, e.inv[slot])
+		}
+		best.keep = keep
+		return best, true
+	}
 	for _, n := range w.floors[e.floor] {
 		consider(n, func() bool { return w.residentScriptStartDistance(e, residentCounter(n)) >= 0 })
 	}
 	if best.npc != nil || src.circuit == nil {
-		return best, best.npc != nil
+		return planned()
 	}
 	c := src.circuit
 	for _, floor := range []int{c.villageFloor, c.gearShopFloor, c.accessoryShopFloor, c.clinicFloor, c.petShopFloor, c.marketFloor} {
@@ -630,19 +656,19 @@ func (w *World) bagRemedy(e *entity, need int, src remedySource, keep []activiti
 			consider(n, func() bool { return true })
 		}
 	}
-	return best, best.npc != nil
+	return planned()
 }
 
 // bagHint is a player's guidance for a bag-space gap: where the junk sells
 // and what it is. Nothing is sold for a player.
-func (w *World) bagHint(e *entity, s scriptShortfall, src remedySource) string {
-	remedy, ok := w.bagRemedy(e, s.Need, src, nil)
+func (w *World) bagHint(e *entity, s scriptShortfall, src remedySource, keep []activities.ContractItem) string {
+	remedy, ok := w.bagRemedy(e, s.Need, src, keep)
 	if !ok {
 		return fmt.Sprintf("整理背包：卖掉、寄存或丢弃 %d 件不需要的道具", s.Need-s.Have)
 	}
 	var names []string
-	for _, slot := range w.bagJunkAt(e, remedy.npc, nil)[:remedy.count] {
-		names = append(names, w.itemDef(e.inv[slot]).Name)
+	for _, item := range remedy.sell {
+		names = append(names, w.itemDef(item).Name)
 	}
 	return fmt.Sprintf("可到%s的「%s」卖掉%s，或存到仓库", w.assistFloorName(remedy.npc.floor), remedy.npc.name, strings.Join(names, "、"))
 }

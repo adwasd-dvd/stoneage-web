@@ -33,6 +33,9 @@ type residentScriptRemedy struct {
 	count     int
 	petSlot   int
 	practice  residentAbuPractice
+	// remedySell: the piles planned for sale and what the goal keeps.
+	sell []*Item
+	keep []activities.ContractItem
 }
 
 func (r residentScriptRemedy) describe() string {

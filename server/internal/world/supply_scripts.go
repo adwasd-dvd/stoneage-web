@@ -74,6 +74,10 @@ type supplyLine struct {
 	item     activities.ContractItem // supplyItem: what is asked for
 	need     int                     // supplyItem: how many must be held; supplySell: free bag slots wanted
 	bought   int                     // units bought on this line so far
+	// supplySell: the piles planned for sale (nothing else is sold) and the
+	// items the goal keeps.
+	sell []*Item
+	keep []activities.ContractItem
 }
 
 // playerAssistSupply is the supply part of a care task: the order and what
@@ -529,13 +533,18 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 	}
 	w.face(e, line.shop)
 	if line.category == supplySell {
-		sold, earned := w.sellBagJunk(e, line.shop, count)
-		if len(sold) == 0 {
+		sold, earned := w.sellBagJunk(e, *line)
+		s.sold = append(s.sold, sold...)
+		if free := w.freeBagSlots(e); free < line.need {
+			// The line is done only when the slots are free: a sale refused
+			// part way (gold cap, a pile no longer there) stops the script,
+			// and what waits on it does not go on.
+			w.itemsChanged(e)
 			task.reason = assistReasonBagFull
-			w.finishPlayerAssistTask(e, "stopped", w.supplySummary(s, line.shop.name+"不收背包里可卖的杂物"))
+			w.finishPlayerAssistTask(e, "stopped", w.supplySummary(s, fmt.Sprintf("在%s卖出计划内的杂物后背包空位仍不足：需要 %d 格，现有 %d 格",
+				line.shop.name, line.need, free)))
 			return
 		}
-		s.sold = append(s.sold, sold...)
 		if isResident(e) {
 			w.recordAIProfile(e.aiActor, "补给", fmt.Sprintf("向%s卖出%s，腾出背包，得 %d 石币", line.shop.name, strings.Join(sold, "、"), earned))
 		}

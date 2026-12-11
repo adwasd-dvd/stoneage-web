@@ -476,3 +476,101 @@ func TestPanelBagGapIsGuidanceOnly(t *testing.T) {
 		t.Errorf("bag gap: %+v fill=%v", gap, entry.FillItems)
 	}
 }
+
+// bagSaleShop is the shop a bag remedy for one slot would sell at.
+func bagSaleShop(t *testing.T, w *World, e *entity) *entity {
+	t.Helper()
+	remedy, ok := w.bagRemedy(e, w.freeBagSlots(e)+1, w.residentRemedySource(e), nil)
+	if !ok {
+		t.Fatal("no shop buys the junk")
+	}
+	return remedy.npc
+}
+
+// A goal item the shop would buy for less than the junk is kept: the plan
+// leaves it out, and the sale sells only what was planned (#639 review).
+func TestBagRemedyKeepsCheaperGoalItem(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		_, e, _, junk := bagFullResident(t, w)
+		shop := bagSaleShop(t, w, e)
+		junkPrice, _ := w.npcSellPrice(shop, w.game.Items[junk])
+		goal := 0
+		for _, id := range slices.Sorted(maps.Keys(w.game.Items)) {
+			e.inv[data.EquipSlots] = w.newItem(w.game.Items[id])
+			price, ok := w.npcSellPrice(shop, w.game.Items[id])
+			if id != junk && ok && price >= 0 && price < junkPrice && w.bagJunk(e, data.EquipSlots, nil) != nil &&
+				e.inv[data.EquipSlots].count() == 1 {
+				goal = id
+				break
+			}
+		}
+		if goal == 0 {
+			t.Skip("no item the shop buys for less than the junk")
+		}
+		program := &activities.Script{ID: "test-keeps-goal", Title: "保留目标道具的程序",
+			Contract: &activities.ScriptContract{Status: activities.ContractPending,
+				Requires: activities.ContractRequires{FreeBag: 1, Items: []activities.ContractItem{{ID: goal}}}}}
+		remedies, blocked := w.residentScriptPreparation(e, program)
+		if blocked != nil || len(remedies) != 1 || remedies[0].kind != remedySell {
+			t.Fatalf("a bag gap is prepared by selling junk: %+v %+v", remedies, blocked)
+		}
+		if slices.ContainsFunc(remedies[0].sell, func(item *Item) bool { return item.ID == goal }) {
+			t.Fatal("the plan must not sell the goal's item")
+		}
+		if !w.prepareResidentScript(e, program, remedies[0]) {
+			t.Fatal("the sale should start")
+		}
+		runResidentSupply(t, w, e)
+		if w.exBagEntries(e, goal) != 1 || w.freeBagSlots(e) < 1 {
+			t.Errorf("goal item kept=%d free=%d", w.exBagEntries(e, goal), w.freeBagSlots(e))
+		}
+	})
+}
+
+// A sale that frees fewer slots than the line needs does not complete,
+// and the program waiting on it does not go on (#639 review).
+func TestBagSaleShortOfSlotsStopsTheProgram(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		p, e, _, junk := bagFullResident(t, w)
+		program := &activities.Script{ID: "test-short-bag", Title: "需要三格背包的程序",
+			Contract: &activities.ScriptContract{Status: activities.ContractPending,
+				Requires: activities.ContractRequires{FreeBag: 3}}}
+		remedies, blocked := w.residentScriptPreparation(e, program)
+		if blocked != nil || len(remedies) != 1 || len(remedies[0].sell) != 3 {
+			t.Fatalf("three piles planned for sale: %+v %+v", remedies, blocked)
+		}
+		if !w.prepareResidentScript(e, program, remedies[0]) {
+			t.Fatal("the sale should start")
+		}
+		// Two planned piles are replaced before the sale: same item, but not
+		// the planned piles, so they are not sold.
+		replaced := 0
+		for slot := data.EquipSlots; slot < data.ItemSlots && replaced < 2; slot++ {
+			if slices.Contains(remedies[0].sell, e.inv[slot]) {
+				e.inv[slot] = w.newItem(w.game.Items[junk])
+				replaced++
+			}
+		}
+		start := w.now()
+		runResidentSupply(t, w, e)
+		if free := w.freeBagSlots(e); free != 1 {
+			t.Errorf("only the one planned pile left is sold: free=%d", free)
+		}
+		r := p.resident
+		stopped := false
+		for _, h := range p.history {
+			stopped = stopped || h.Kind == "脚本未完成" && strings.Contains(h.Text, "背包空位仍不足：需要 3 格，现有 1 格")
+		}
+		if !stopped {
+			t.Error("a sale short of the slots must not complete")
+		}
+		if !r.nextScriptTrial.After(start) {
+			t.Error("the program waits after the failed preparation")
+		}
+		if remedies, _ := w.residentScriptPreparation(e, program); len(remedies) == 0 {
+			t.Error("the bag gap is still open, so the program cannot start")
+		}
+	})
+}
