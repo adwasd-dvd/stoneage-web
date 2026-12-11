@@ -22,6 +22,7 @@ const (
 	remedySwapPet  residentScriptRemedyKind = "swap_pet" // a carried pet that meets the requirement
 	remedyClinic   residentScriptRemedyKind = "clinic"   // return to town for treatment and supplies
 	remedyPractice residentScriptRemedyKind = "practice" // a short Abu stint for pet level or loyalty
+	remedySell     residentScriptRemedyKind = "sell"     // sell bag junk at a shop for free bag slots
 )
 
 type residentScriptRemedy struct {
@@ -32,6 +33,9 @@ type residentScriptRemedy struct {
 	count     int
 	petSlot   int
 	practice  residentAbuPractice
+	// remedySell: the piles planned for sale and what the goal keeps.
+	sell []*Item
+	keep []activities.ContractItem
 }
 
 func (r residentScriptRemedy) describe() string {
@@ -46,6 +50,8 @@ func (r residentScriptRemedy) describe() string {
 		return "回村治疗宠物并补给"
 	case remedyPractice:
 		return fmt.Sprintf("在阿布补练宠物到 Lv.%d", r.practice.target)
+	case remedySell:
+		return fmt.Sprintf("到「%s」卖杂物，腾出 %d 格背包", r.npc.name, r.count)
 	}
 	return string(r.kind)
 }
@@ -62,9 +68,15 @@ func (w *World) residentScriptPreparation(e *entity, p *activities.Script) ([]re
 	for _, s := range missing {
 		switch s.Kind {
 		case shortfallItem:
-			remedy, ok := w.residentItemRemedy(e, s)
+			remedy, ok := w.itemRemedy(e, s, w.residentRemedySource(e))
 			if !ok {
 				return nil, w.explainBlocked(s, "附近没有可取回或买得起的来源")
+			}
+			remedies = append(remedies, remedy)
+		case shortfallBag:
+			remedy, ok := w.bagRemedy(e, s.Need, w.residentRemedySource(e), p.Requirements().Items)
+			if !ok {
+				return nil, w.explainBlocked(s, "附近没有收购背包杂物的商店")
 			}
 			remedies = append(remedies, remedy)
 		case shortfallPet, shortfallPetLevel, shortfallPetLoyalty, shortfallPetHP:
@@ -91,81 +103,6 @@ func (w *World) residentScriptPreparation(e *entity, p *activities.Script) ([]re
 func (w *World) explainBlocked(s scriptShortfall, why string) *scriptShortfall {
 	s.Detail += "，" + why
 	return &s
-}
-
-// residentItemRemedy finds the item in the resident's storage on this map
-// first, then the cheapest shop on this map that sells it within the
-// discretionary budget.
-func (w *World) residentItemRemedy(e *entity, s scriptShortfall) (residentScriptRemedy, bool) {
-	need := s.Need - s.Have
-	remedy := residentScriptRemedy{shortfall: s, count: need}
-	if stored := w.poolItemCount(e, s.Item); stored > 0 && w.freeBagSlots(e) > 0 {
-		for _, n := range w.floors[e.floor] {
-			if n.npc != nil && !n.hidden() && n.npc.Function == "PoolItemShop" &&
-				w.residentScriptStartDistance(e, residentCounter(n)) >= 0 {
-				remedy.kind, remedy.npc = remedyWithdraw, n
-				return remedy, true
-			}
-		}
-	}
-	budget := w.residentDiscretionaryGold(e)
-	if w.freeBagSlots(e) < need {
-		return remedy, false
-	}
-	best := residentScriptRemedy{}
-	for _, n := range w.floors[e.floor] {
-		if n.npc == nil || n.hidden() || !ordinaryAIShop(n) {
-			continue
-		}
-		for _, good := range w.npcShopGoods(n) {
-			if good.price < 0 || good.price*need > budget || good.fame > e.char.Fame ||
-				!contractItemMatches(good.def, s.Item) {
-				continue
-			}
-			if best.npc != nil && good.price >= best.good.price {
-				continue
-			}
-			if w.residentScriptStartDistance(e, residentCounter(n)) < 0 {
-				continue
-			}
-			best = residentScriptRemedy{kind: remedyBuy, shortfall: s, npc: n, good: good, count: need}
-		}
-	}
-	if best.npc == nil {
-		best = w.residentVillageItemRemedy(e, s, need, budget)
-	}
-	return best, best.npc != nil
-}
-
-// residentVillageItemRemedy is the cheapest shop in the resident's own
-// village that sells the item, when the resupply script can walk there from
-// here. Every village sells its own return feather, so a program that needs
-// one can be prepared from the village or its outskirts.
-func (w *World) residentVillageItemRemedy(e *entity, s scriptShortfall, need, budget int) residentScriptRemedy {
-	r := e.aiActor.resident
-	c := r.circuit
-	best := residentScriptRemedy{}
-	for _, floor := range []int{c.villageFloor, c.gearShopFloor, c.accessoryShopFloor, c.clinicFloor, c.petShopFloor, c.marketFloor} {
-		if floor == e.floor {
-			continue
-		}
-		if _, reason := supplyLeg(e, c, r.doorOffset, floor); reason != "" {
-			continue
-		}
-		for _, n := range w.floors[floor] {
-			if n.npc == nil || n.hidden() || !ordinaryAIShop(n) {
-				continue
-			}
-			for _, good := range w.npcShopGoods(n) {
-				if good.price < 0 || good.price*need > budget || good.fame > e.char.Fame ||
-					!contractItemMatches(good.def, s.Item) || best.npc != nil && good.price >= best.good.price {
-					continue
-				}
-				best = residentScriptRemedy{kind: remedyBuy, shortfall: s, npc: n, good: good, count: need}
-			}
-		}
-	}
-	return best
 }
 
 func contractItemMatches(def *data.ItemDef, item activities.ContractItem) bool {
@@ -199,11 +136,8 @@ func (w *World) residentPetRemedy(e *entity, want activities.ContractPet, missin
 			break
 		}
 	}
-	for slot := range e.pets.Pets {
-		if slot != e.pets.Battle && w.residentBattlePetAvailable(e, slot) &&
-			len(w.petShortfalls(e, want, w.petAt(e, slot))) == 0 {
-			return residentScriptRemedy{kind: remedySwapPet, shortfall: first, petSlot: slot}, ""
-		}
+	if slot := w.carriedPetMeeting(e, want); slot >= 0 {
+		return residentScriptRemedy{kind: remedySwapPet, shortfall: first, petSlot: slot}, ""
 	}
 	pet := w.petAt(e, e.pets.Battle)
 	gaps := w.petShortfalls(e, want, pet)
@@ -251,11 +185,10 @@ func (w *World) residentContractPracticeTarget(e *entity, pet *Pet, want activit
 func (w *World) prepareResidentScript(e *entity, p *activities.Script, remedy residentScriptRemedy) bool {
 	r := e.aiActor.resident
 	switch remedy.kind {
-	case remedyBuy:
-		// The purchase is the shared resupply script with the missing item
-		// as its order; the next trial checks the program again.
-		line := supplyLine{category: supplyItem, shop: remedy.npc, good: remedy.good, count: remedy.count,
-			item: remedy.shortfall.Item, need: remedy.shortfall.Need}
+	case remedyBuy, remedySell:
+		// The purchase (or the junk sale) is the shared resupply script with
+		// the gap as its order; the next trial checks the program again.
+		line := remedy.supplyLine()
 		bought := func(w *World, e *entity, _ supplyLine, _ int) {
 			w.recordAIProfile(e.aiActor, "脚本准备", p.Title+" · "+remedy.describe())
 		}

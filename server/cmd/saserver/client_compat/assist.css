@@ -243,3 +243,12 @@
 .sa-assist-contract ul { margin: 2px 0; padding-inline-start: 18px; }
 .sa-assist-contract[data-status="pending"] summary { color: #ffd98a; }
 .sa-assist-contract[data-status="confirmed"] summary { color: #9fd99a; }
+
+/* Gaps before a start and the fill order (#636). */
+.sa-assist-gaps { margin: 2px 0; padding-inline-start: 18px; display: grid; gap: 4px; }
+.sa-assist-gaps li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.sa-assist-gaps span { color: inherit; font-weight: 400; }
+.sa-assist-gaps em { font-style: normal; font-size: 0.85em; padding: 0 5px; border-radius: 3px; background: rgb(255 176 138 / 0.18); }
+.sa-assist-gaps li[data-buyable="true"] em { color: #9fd99a; background: rgb(159 217 154 / 0.16); }
+.sa-assist-gaps small { flex-basis: 100%; color: var(--assist-muted); font-weight: 400; overflow-wrap: anywhere; }
+.sa-assist-fill { color: #9cc7ff; margin-top: 2px; }

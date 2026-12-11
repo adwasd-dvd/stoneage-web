@@ -1,7 +1,8 @@
 // 由 server/tools/protogen 根据 proto/messages.json 生成，请勿手改。
 
 export interface AssistPetVitals { name: string; level: number; hp: number; maxHp: number; }
-export interface AssistScript { id: string; title: string; category: string; purpose: string; reason: string; steps: string[]; native: boolean; confirmPet: boolean; materialIDs: number[]; materials: string[]; goldBudget: number; ticket: string; craft: string; rebirth: string; missing: string[]; contract: string; needs: string[]; consumes: string[]; produces: string[]; chain: AssistChainStep[]; }
+export interface AssistScript { id: string; title: string; category: string; purpose: string; reason: string; steps: string[]; native: boolean; confirmPet: boolean; materialIDs: number[]; materials: string[]; goldBudget: number; ticket: string; craft: string; rebirth: string; missing: string[]; contract: string; needs: string[]; consumes: string[]; produces: string[]; chain: AssistChainStep[]; gaps: AssistGap[]; fillItems: number[]; fillGold: number; fillOrder: string[]; startAnyway: boolean; }
+export interface AssistGap { kind: string; name: string; need: number; have: number; remedy: string; buyable: boolean; fatal: boolean; }
 export interface AssistChainStep { id: string; title: string; route: string; state: string; detail: string; }
 export interface CharSummary { id: number; name: string; sprite: number; face: number; level: number; hp: number; atk: number; def: number; agi: number; charm: number; dp: number; attrs: number[]; logins: number; hometown: number; }
 export interface LineInfo { id: number; name: string; online: number; }
@@ -30,7 +31,7 @@ export interface PetResult { slot: number; name: string; exp: number; levelUp: n
 export interface C2SAssistConfig { t: "AssistConfig"; regularEncounters: boolean; hunt: string; healHP: number; petHP: number; keepMP: number; medicine: boolean; spirits: boolean; waterBreath: boolean; pauseEncounterHP: number; resumeEncounterHP: number; petSwap?: boolean; petSwapHP?: number; petSwapLoyalty?: number; petSwapDown?: boolean; petSwapQuality?: boolean; petSwapRide?: boolean; petSwapOrder?: number[]; }
 export interface C2SAssistCatalogReq { t: "AssistCatalogReq"; }
 export interface C2SAssistPartyRecruit { t: "AssistPartyRecruit"; action: string; count: number; purpose: string; residentId: number; }
-export interface C2SAssistTaskControl { t: "AssistTaskControl"; id: string; action: string; confirmPet: boolean; confirmGold: boolean; confirmTicket: boolean; goldLimit: number; confirmCraft: boolean; confirmRebirth: string; confirmItems: number[]; }
+export interface C2SAssistTaskControl { t: "AssistTaskControl"; id: string; action: string; confirmPet: boolean; confirmGold: boolean; confirmTicket: boolean; goldLimit: number; confirmCraft: boolean; confirmRebirth: string; confirmItems: number[]; fillItems: number[]; fillGold: number; startAnyway: boolean; }
 export interface C2SSetFlags { t: "SetFlags"; flags: number; }
 export interface C2SCardExchange { t: "CardExchange"; }
 export interface C2SCardDelete { t: "CardDelete"; index: number; }
@@ -95,7 +96,7 @@ export type C2S = C2SAssistConfig | C2SAssistCatalogReq | C2SAssistPartyRecruit 
 export type C2SType = C2S["t"];
 
 export interface S2CAssistCatalog { t: "AssistCatalog"; scripts: AssistScript[]; }
-export interface S2CAssistTaskStatus { t: "AssistTaskStatus"; id: string; title: string; state: string; detail: string; ticket: string; pauseKind: string; resume: string; }
+export interface S2CAssistTaskStatus { t: "AssistTaskStatus"; id: string; title: string; state: string; detail: string; ticket: string; pauseKind: string; resume: string; gaps: AssistGap[]; fillItems: number[]; fillGold: number; fillOrder: string[]; }
 export interface S2CAssistHuntState { t: "AssistHuntState"; reason: string; }
 export interface S2CAssistEncounterRecovery { t: "AssistEncounterRecovery"; paused: boolean; reason: string; }
 export interface S2CAssistPartyRecruitStatus { t: "AssistPartyRecruitStatus"; state: string; purpose: string; requested: number; coming: number; joined: number; detail: string; aidResidentId: number; tier: number; levelMin: number; levelMax: number; woken: number; sparring: number; }
@@ -167,7 +168,8 @@ export type S2CType = S2C["t"];
 // 栏位的预设值表（fillDefaults 用）：i 数字、s 字串、b 布林、a 阵列、T:型别、A:型别阵列
 const SCHEMA: Record<string, [string, string][]> = {
   AssistPetVitals: [["name","s"],["level","i"],["hp","i"],["maxHp","i"]],
-  AssistScript: [["id","s"],["title","s"],["category","s"],["purpose","s"],["reason","s"],["steps","a"],["native","b"],["confirmPet","b"],["materialIDs","a"],["materials","a"],["goldBudget","i"],["ticket","s"],["craft","s"],["rebirth","s"],["missing","a"],["contract","s"],["needs","a"],["consumes","a"],["produces","a"],["chain","A:AssistChainStep"]],
+  AssistScript: [["id","s"],["title","s"],["category","s"],["purpose","s"],["reason","s"],["steps","a"],["native","b"],["confirmPet","b"],["materialIDs","a"],["materials","a"],["goldBudget","i"],["ticket","s"],["craft","s"],["rebirth","s"],["missing","a"],["contract","s"],["needs","a"],["consumes","a"],["produces","a"],["chain","A:AssistChainStep"],["gaps","A:AssistGap"],["fillItems","a"],["fillGold","i"],["fillOrder","a"],["startAnyway","b"]],
+  AssistGap: [["kind","s"],["name","s"],["need","i"],["have","i"],["remedy","s"],["buyable","b"],["fatal","b"]],
   AssistChainStep: [["id","s"],["title","s"],["route","s"],["state","s"],["detail","s"]],
   CharSummary: [["id","i"],["name","s"],["sprite","i"],["face","i"],["level","i"],["hp","i"],["atk","i"],["def","i"],["agi","i"],["charm","i"],["dp","i"],["attrs","a"],["logins","i"],["hometown","i"]],
   LineInfo: [["id","i"],["name","s"],["online","i"]],
@@ -193,7 +195,7 @@ const SCHEMA: Record<string, [string, string][]> = {
   AddressEntry: [["slot","i"],["used","b"],["name","s"],["level","i"],["dp","i"],["online","i"],["face","i"],["trans","i"]],
   PetResult: [["slot","i"],["name","s"],["exp","i"],["levelUp","i"],["level","i"]],
   AssistCatalog: [["scripts","A:AssistScript"]],
-  AssistTaskStatus: [["id","s"],["title","s"],["state","s"],["detail","s"],["ticket","s"],["pauseKind","s"],["resume","s"]],
+  AssistTaskStatus: [["id","s"],["title","s"],["state","s"],["detail","s"],["ticket","s"],["pauseKind","s"],["resume","s"],["gaps","A:AssistGap"],["fillItems","a"],["fillGold","i"],["fillOrder","a"]],
   AssistHuntState: [["reason","s"]],
   AssistEncounterRecovery: [["paused","b"],["reason","s"]],
   AssistPartyRecruitStatus: [["state","s"],["purpose","s"],["requested","i"],["coming","i"],["joined","i"],["detail","s"],["aidResidentId","i"],["tier","i"],["levelMin","i"],["levelMax","i"],["woken","i"],["sparring","i"]],

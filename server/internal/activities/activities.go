@@ -121,6 +121,9 @@ type Step struct {
 	CleanEvent                         bool
 	RecordFrom                         []int
 	Target                             Route
+	// Lack is the item a blocked step is short of, when that is why it is
+	// blocked; the panel names it and where to get it (#636).
+	Lack *ContractItem
 }
 
 // Plans decodes the bundled, reviewed procedures. It returns a fresh copy so

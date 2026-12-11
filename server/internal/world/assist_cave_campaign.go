@@ -117,7 +117,7 @@ func (w *World) playerCaveCampaignStep(e *entity, plan activities.Plan) activiti
 	}
 	if (plan.ID == "ruri-cave" || plan.ID == "hekisei-cave") && w.playerAtCaveDeparture(e) && e.floor != 3400 {
 		if _, item := w.playerHeldFeather(e, 3400); item == nil {
-			return activities.Step{Blocked: "请先准备前往奇喀喀村的精灵羽毛"}
+			return activities.Step{Blocked: "请先准备前往奇喀喀村的精灵羽毛", Lack: &activities.ContractItem{Name: "feather:3400"}}
 		}
 		return w.protectPlayerQuestFeather(e, activities.Step{Task: "使用背包里的羽毛前往奇喀喀村",
 			Target: activities.Route{Floor: e.floor, To: 3400, Action: caveDepartureFeather}})

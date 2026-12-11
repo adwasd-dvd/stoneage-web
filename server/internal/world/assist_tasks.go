@@ -44,6 +44,9 @@ type playerAssistTask struct {
 	confirmCaveFeather      bool
 	confirmTravelTicket     bool
 	resume                  assistResumeCondition // set while paused; zero waits for a decision
+	gap                     *scriptShortfall      // set while paused on a missing item (script_gaps.go)
+	gapView                 gapView
+	after                   *gapFollowUp // a fill order: what continues when it ends
 }
 
 type assistTaskState string
@@ -166,6 +169,7 @@ func (task *playerAssistTask) sendStatus(e *entity, state, detail string, force 
 	if state != "paused" {
 		task.ticket = ""
 		task.resume = assistResumeCondition{}
+		task.gap, task.gapView = nil, gapView{}
 	}
 	id, title := playerQuestPrefix+task.plan.ID, task.plan.Title
 	if task.caveCampaign {
@@ -190,6 +194,10 @@ func (task *playerAssistTask) sendStatus(e *entity, state, detail string, force 
 		if task.resume.auto() {
 			status.Resume = "满足条件后自动继续：" + task.resume.describe()
 		}
+		if task.gap != nil {
+			v := task.gapView
+			status.Gaps, status.FillItems, status.FillGold, status.FillOrder = v.gaps, v.fillItems, v.fillGold, v.fillOrder
+		}
 	}
 	e.client.Send(status)
 }
@@ -209,6 +217,17 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 			}
 			if _, outcome := w.startAssistTask(e, command); outcome.Reason == assistReasonUnknownTask {
 				e.client.Send(&proto.AssistTaskStatus{ID: command.ID, State: "stopped", Detail: outcome.Detail})
+			}
+		case "fill":
+			// Buy what is missing through the resupply script, then start
+			// the entry, or continue the task paused on the gap.
+			switch {
+			case task == nil:
+				w.fillThenStart(e, command)
+			case task.state == "paused" && task.gap != nil:
+				w.fillPausedGap(e, task, command)
+			default:
+				task.sendStatus(e, task.state, task.detail, true)
 			}
 		case "pause":
 			w.pausePlayerAssist(e, assistPause{kind: assistReasonUser, reason: "已暂停"})
@@ -345,7 +364,7 @@ func (w *World) startAssistTaskGoal(e *entity, command proto.AssistTaskControl, 
 			budget = min(budget, command.GoldLimit)
 		}
 		task.training = &playerAssistTraining{destination: destination, step: -1, budget: budget, confirmTicket: command.ConfirmTicket}
-		if code, detail := w.script2StartBlock(e, destination); code != "" {
+		if code, detail := w.script2StartBlock(e, destination, command.StartAnyway && e.aiActor == nil); code != "" {
 			return nil, task.rejectStart(e, code, detail)
 		}
 		if destination.program != nil && destination.program.Goal != nil {
@@ -481,6 +500,9 @@ func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
 		}
 		task.sendStatus(e, state, reason, true)
 		e.assistTask = nil
+		if task.after != nil {
+			w.afterGapFill(e, task.after, state, reason)
+		}
 		if !task.residentUntil.IsZero() {
 			if state == "done" {
 				e.aiActor.resident.stall = residentStall{}
@@ -626,6 +648,10 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 			return
 		}
 
+		if step.Lack != nil {
+			w.pausePlayerAssistForItem(e, *step.Lack, step.Blocked)
+			return
+		}
 		w.pausePlayerAssistTask(e, step.Blocked)
 		return
 	}
@@ -661,7 +687,7 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 		}
 		slot, item := w.residentScriptNamedItem(e, fmt.Sprintf("feather:%d", route.To))
 		if item == nil {
-			w.pausePlayerAssistTask(e, "缺少到目的地的羽毛")
+			w.pausePlayerAssistForItem(e, activities.ContractItem{Name: fmt.Sprintf("feather:%d", route.To)}, "缺少到目的地的羽毛")
 			return
 		}
 		w.useWarp(e, slot, w.itemDef(item))

@@ -546,6 +546,9 @@ func (w *World) walkResidentKoaoRetreat(e *entity) bool {
 	return true
 }
 
+// residentRouteBagRejection is a route turned down for bag space alone.
+const residentRouteBagRejection = "达不到路线要求的背包空位"
+
 func (w *World) residentNativeTrainingDestination(e *entity) (residentTrainingDestination, bool) {
 	return w.inspectResidentNativeTraining(e, nil)
 }
@@ -614,7 +617,7 @@ func (w *World) inspectResidentNativeTraining(e *entity, checks *[]residentStall
 			reject(script.Title, "携带限制安全返程的任务物品或货物，暂不开始海路")
 			continue
 		case r.nativeRouteID == "" && w.freeBagSlots(e) < script.MinFreeBag:
-			reject(script.Title, "达不到路线要求的背包空位")
+			reject(script.Title, residentRouteBagRejection)
 			continue
 		}
 		if !seaApproach && e.floor == fishingOutskirts {

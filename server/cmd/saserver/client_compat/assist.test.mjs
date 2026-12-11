@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 const modules = process.env.STONEAGE_ASSIST_MODULES;
-const { FieldAssist, parseRoute, quickBattleAction, scriptContractView } = await import(pathToFileURL(join(modules, "assist.js")));
+const { FieldAssist, fillPrompt, parseRoute, quickBattleAction, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
 const { smartChoose } = await import(pathToFileURL(join(modules, "aismart.js")));
 
 test("quick battle uses the resolved target and HP, including a guard and a heal", () => {
@@ -432,4 +432,91 @@ test("a quick battle is still on screen while its combat log replays", () => {
   assist.policy.combatLog = true;
   assist.tickBattleLog(1000);
   assert.equal(assist.quickReplaying(), false, "the last action is on screen");
+});
+
+function withConfirm(t, answer) {
+  const prompts = [];
+  const before = globalThis.confirm;
+  t.after(() => {
+    if (before === undefined) delete globalThis.confirm;
+    else globalThis.confirm = before;
+  });
+  globalThis.confirm = (prompt) => { prompts.push(prompt); return answer(prompt); };
+  return prompts;
+}
+
+const gapEntry = {
+  id: "s2-gap", title: "缺项测试", native: true, reason: "缺少条件：缺少「精灵羽毛」（有 0，需要 1）",
+  gaps: [
+    { kind: "item", name: "前往渔村的精灵羽毛", need: 1, remedy: "到渔村的「羽毛商人」购买，单价 100 石币，共 100 石币", buyable: true },
+    { kind: "item", name: "通行证", need: 2, have: 1, remedy: "没有商店出售，只能从任务、捕捉或打怪掉落获得" },
+    { kind: "level_low", name: "人物等级 10，需要 20", need: 20, have: 10, remedy: "人物等级不够，需要先练级", fatal: true },
+  ],
+  fillItems: [13062], fillGold: 100, fillOrder: ["前往渔村的精灵羽毛 ×1（渔村的「羽毛商人」，100 石币）"],
+};
+
+test("the gap view lists each missing thing with counts, source and the fill order", () => {
+  const view = scriptGapView(gapEntry);
+  assert.deepEqual(view.gaps.map((gap) => [gap.name, gap.count, gap.source]), [
+    ["前往渔村的精灵羽毛", "需要 1，现有 0", "可自动补齐"],
+    ["通行证", "需要 2，现有 1", "需自行获取"],
+    ["人物等级 10，需要 20", "", ""],
+  ]);
+  assert.deepEqual(view.fill, { items: [13062], gold: 100, order: gapEntry.fillOrder });
+  assert.equal(view.startAnyway, false);
+  assert.equal(scriptGapView({ id: "x" }).fill, null);
+  assert.match(fillPrompt(view.fill, "开始「缺项测试」"), /羽毛商人.*合计最多 100 石币[\s\S]*买齐后开始「缺项测试」/);
+});
+
+test("fill first sends the confirmed order and the start's own confirmations", (t) => {
+  const { assist } = harness();
+  const commands = [];
+  assist.host.controlTask = (command) => commands.push(command);
+  let answer = false;
+  const prompts = withConfirm(t, () => answer);
+  assert.equal(assist.startNative(gapEntry, true), null, "a declined fill sends nothing");
+  assert.equal(commands.length, 0);
+  assert.match(prompts.pop(), /合计最多 100 石币/);
+  answer = true;
+  const command = assist.startNative(gapEntry, true);
+  assert.deepEqual(commands.pop(), command);
+  assert.equal(command.action, "fill");
+  assert.deepEqual([command.id, command.fillItems, command.fillGold, command.startAnyway], ["s2-gap", [13062], 100, undefined]);
+  assert.equal(assist.serverTask.detail, "请求先补齐再开始");
+});
+
+test("a blocked entry starts anyway only when its gaps allow it and the player agrees", (t) => {
+  const { assist } = harness();
+  const commands = [];
+  assist.host.controlTask = (command) => commands.push(command);
+  let answer = true;
+  const prompts = withConfirm(t, () => answer);
+  assert.throws(() => assist.startNative({ ...gapEntry, fillItems: undefined }), /缺少条件/);
+  const soft = { ...gapEntry, gaps: gapEntry.gaps.slice(0, 2), startAnyway: true };
+  answer = false;
+  assert.equal(assist.startNative(soft), null);
+  assert.match(prompts.pop(), /还缺：前往渔村的精灵羽毛、通行证[\s\S]*仍然开始/);
+  answer = true;
+  assist.serverTask = null;
+  const command = assist.startNative(soft);
+  assert.equal(command.action, "start");
+  assert.equal(command.startAnyway, true);
+  assert.equal(command.fillItems, undefined);
+});
+
+test("a pause on a missing item offers to fill it and continue", (t) => {
+  const { assist } = harness();
+  const commands = [];
+  assist.host.controlTask = (command) => commands.push(command);
+  let answer = false;
+  const prompts = withConfirm(t, () => answer);
+  assist.reportTask({ id: "quest:x", title: "洞窟", state: "paused", detail: "缺少羽毛。到渔村购买", pauseKind: "missing_item",
+    gaps: gapEntry.gaps.slice(0, 1), fillItems: [13062], fillGold: 100, fillOrder: gapEntry.fillOrder });
+  assert.equal(assist.fillPausedTask(), null);
+  assert.match(prompts.pop(), /买齐后继续「洞窟」/);
+  answer = true;
+  assert.deepEqual(assist.fillPausedTask(), { action: "fill", fillItems: [13062], fillGold: 100 });
+  assert.deepEqual(commands.pop(), { action: "fill", fillItems: [13062], fillGold: 100 });
+  assist.reportTask({ id: "quest:x", title: "洞窟", state: "paused", detail: "已暂停", pauseKind: "user" });
+  assert.equal(assist.fillPausedTask(), null, "a pause without a fill order offers none");
 });

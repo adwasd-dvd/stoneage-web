@@ -107,6 +107,29 @@ export function scriptContractView(entry) {
   };
 }
 
+// scriptGapView turns the gaps of a catalog entry or a paused task (#636)
+// into what the panel shows: each missing thing with how many are needed
+// and held and where to get it (the server's shared remedy planner), the
+// fill order when the resupply script can buy all of it, and whether the
+// entry may start anyway.
+export function scriptGapView(entry) {
+  const gaps = (entry?.gaps ?? []).map((gap) => ({
+    ...gap,
+    count: gap.kind === "item" && gap.need > 0 ? `需要 ${gap.need}，现有 ${gap.have ?? 0}` : "",
+    source: gap.buyable ? "可自动补齐" : gap.kind === "item" ? "需自行获取" : "",
+  }));
+  const fill = entry?.fillItems?.length
+    ? { items: entry.fillItems, gold: entry.fillGold ?? 0, order: entry.fillOrder ?? [] }
+    : null;
+  return { gaps, fill, startAnyway: !!entry?.startAnyway };
+}
+
+// fillPrompt asks for the fill order's purchases and gold limit before
+// anything is bought.
+export function fillPrompt(fill, then) {
+  return `先按原生商店报价购买：${fill.order.join("、")}，合计最多 ${fill.gold} 石币。允许自动支付？\n买齐后${then}。`;
+}
+
 function element(tag, text, parent, attributes = {}) {
   const node = document.createElement(tag);
   node.textContent = text;
@@ -283,6 +306,16 @@ export class FieldAssist {
     const controls = element("div", "", actions, { class: "sa-assist-checks" });
     this.panelStatus = element("output", "", actions);
     this.startButton = element("button", "开始遇敌", controls, { type: "submit" });
+    this.fillButton = element("button", "先补齐再开始", controls, { type: "button" });
+    this.fillButton.hidden = true;
+    this.fillButton.onclick = () => {
+      try {
+        if (this.serverTask) this.fillPausedTask();
+        else this.startNative(this.catalog?.find((entry) => entry.id === this.catalogID), true);
+      } catch (error) {
+        this.message.textContent = error.message;
+      }
+    };
     this.panelPause = element("button", "暂停", controls, { type: "button" });
     this.panelPause.onclick = this.pauseButton.onclick;
     this.panelStop = element("button", "停止", controls, { type: "button" });
@@ -296,39 +329,7 @@ export class FieldAssist {
         if (this.run || this.serverTask || !["general", "script"].includes(this.page)) return;
         const chosen = this.catalog?.find((entry) => entry.id === this.catalogID);
         if (this.page === "script" && chosen?.native) {
-          if (chosen.reason) throw new Error(chosen.reason);
-          const confirmRebirth = chosen.rebirth && confirm(chosen.rebirth) ? chosen.rebirth : "";
-          if (chosen.rebirth && !confirmRebirth) return;
-          const confirmPet = !!chosen.confirmPet;
-          if (confirmPet && !confirm("这个任务会向 NPC 交付指定宠物。继续运行？")) return;
-          const heroCampaign = chosen.id === "quest:hero-island-campaign";
-          const confirmItems = chosen.materialIDs ?? [];
-          const materialNames = chosen.materials?.length ? chosen.materials.join("、") : confirmItems.map((id) => `道具 ${id}`).join("、");
-          const supplyOrder = chosen.id === "native-village-supply"; // confirmItems lock the listed purchases; the gold prompt shows them
-          if (confirmItems.length && !supplyOrder && !confirm(`按原生任务条件，这条脚本${heroCampaign ? "可能" : "会"}消耗：${materialNames}。确认继续？`)) return;
-          const craftTravel = chosen.ticket ? `路线会使用：${chosen.ticket}。` : "";
-          const craftBudget = chosen.goldBudget > 0 ? `采购最多 ${chosen.goldBudget} 石币。` : "";
-          const confirmCraft = !!chosen.craft && confirm(`${craftTravel}${craftBudget}会消耗 ${chosen.craft} 并加工一次。继续？`);
-          if (chosen.craft && !confirmCraft) return;
-          const purchase = chosen.ticket && chosen.goldBudget > 0 && !heroCampaign;
-          const confirmGold = chosen.goldBudget > 0 && (confirmCraft || confirm(purchase
-            ? `同意最多花 ${chosen.goldBudget} 石币购买并使用一件「${chosen.ticket}」？已有可用道具时直接使用。`
-            : chosen.id === "native-village-supply"
-              ? `这个脚本会按原生商店报价购买：${(chosen.produces ?? []).join("、")}，合计最多 ${chosen.goldBudget} 石币。允许自动支付？`
-            : chosen.id === "native-village-clinic" || chosen.id === "native-charm-recovery"
-              ? `这个脚本会按原生报价向${chosen.id === "native-village-clinic" ? "护士支付诊费" : "美容师支付美容费"}，合计最多 ${chosen.goldBudget} 石币。允许自动支付？`
-            : chosen.id === "quest:hero-water-stone"
-              ? `训练迪欧可能需要向美容师支付最多 ${chosen.goldBudget} 石币提高魅力。允许自动支付？\n取消后仍可运行，遇到需要美容的步骤会暂停。`
-              : `这条路线可能需要购买通行道具或支付通行费，合计最多 ${chosen.goldBudget} 石币。允许自动支付？\n取消后仍可运行，遇到需要付费的步骤会暂停。`));
-          const ticketPrompt = chosen.id.startsWith("quest:") || chosen.category === "居民任务"
-            ? `任务出发或续跑时可能使用背包里的「${chosen.ticket}」。允许脚本按实际进度使用？`
-            : `从这里出发会使用一件「${chosen.ticket}」。确认使用？`;
-          const confirmTicket = !!chosen.ticket && (confirmCraft || (purchase ? confirmGold : confirm(ticketPrompt)));
-          if (chosen.ticket && !confirmTicket) return;
-          this.host.takeMovement();
-          this.serverTask = { id: chosen.id, title: chosen.title, state: "running", detail: "请求启动任务" };
-          this.host.controlTask({ action: "start", id: chosen.id, confirmPet, confirmItems, confirmGold, confirmTicket, confirmCraft, confirmRebirth, goldLimit: confirmGold ? chosen.goldBudget : 0 });
-          this.render();
+          this.startNative(chosen);
           return;
         }
         this.start(performance.now(), this.page === "script" ? "route" : this.mode.value,
@@ -541,6 +542,66 @@ export class FieldAssist {
     if (id === "party" || id === "player") this.renderDetails();
   }
 
+  // startNative starts a server-run entry after the confirmations it needs.
+  // With fill, the confirmed fill order (#636) runs first and the entry
+  // starts once it has bought everything; an entry whose gaps are not fatal
+  // may start anyway after the player confirms. Returns the command sent.
+  startNative(chosen, fill = false) {
+    if (!chosen) return null;
+    const gaps = scriptGapView(chosen);
+    const order = fill ? gaps.fill : null;
+    if (chosen.reason && !order && !gaps.startAnyway) throw new Error(chosen.reason);
+    if (order && !confirm(fillPrompt(order, `开始「${chosen.title}」`))) return null;
+    if (chosen.reason && !order && !confirm(`还缺：${gaps.gaps.map((gap) => gap.name).join("、")}。\n途中需要时会暂停并说明怎么补。仍然开始？`)) return null;
+    const confirmRebirth = chosen.rebirth && confirm(chosen.rebirth) ? chosen.rebirth : "";
+    if (chosen.rebirth && !confirmRebirth) return null;
+    const confirmPet = !!chosen.confirmPet;
+    if (confirmPet && !confirm("这个任务会向 NPC 交付指定宠物。继续运行？")) return null;
+    const heroCampaign = chosen.id === "quest:hero-island-campaign";
+    const confirmItems = chosen.materialIDs ?? [];
+    const materialNames = chosen.materials?.length ? chosen.materials.join("、") : confirmItems.map((id) => `道具 ${id}`).join("、");
+    const supplyOrder = chosen.id === "native-village-supply"; // confirmItems lock the listed purchases; the gold prompt shows them
+    if (confirmItems.length && !supplyOrder && !confirm(`按原生任务条件，这条脚本${heroCampaign ? "可能" : "会"}消耗：${materialNames}。确认继续？`)) return null;
+    const craftTravel = chosen.ticket ? `路线会使用：${chosen.ticket}。` : "";
+    const craftBudget = chosen.goldBudget > 0 ? `采购最多 ${chosen.goldBudget} 石币。` : "";
+    const confirmCraft = !!chosen.craft && confirm(`${craftTravel}${craftBudget}会消耗 ${chosen.craft} 并加工一次。继续？`);
+    if (chosen.craft && !confirmCraft) return null;
+    const purchase = chosen.ticket && chosen.goldBudget > 0 && !heroCampaign;
+    const confirmGold = chosen.goldBudget > 0 && (confirmCraft || confirm(purchase
+      ? `同意最多花 ${chosen.goldBudget} 石币购买并使用一件「${chosen.ticket}」？已有可用道具时直接使用。`
+      : chosen.id === "native-village-supply"
+        ? `这个脚本会按原生商店报价购买：${(chosen.produces ?? []).join("、")}，合计最多 ${chosen.goldBudget} 石币。允许自动支付？`
+      : chosen.id === "native-village-clinic" || chosen.id === "native-charm-recovery"
+        ? `这个脚本会按原生报价向${chosen.id === "native-village-clinic" ? "护士支付诊费" : "美容师支付美容费"}，合计最多 ${chosen.goldBudget} 石币。允许自动支付？`
+      : chosen.id === "quest:hero-water-stone"
+        ? `训练迪欧可能需要向美容师支付最多 ${chosen.goldBudget} 石币提高魅力。允许自动支付？\n取消后仍可运行，遇到需要美容的步骤会暂停。`
+        : `这条路线可能需要购买通行道具或支付通行费，合计最多 ${chosen.goldBudget} 石币。允许自动支付？\n取消后仍可运行，遇到需要付费的步骤会暂停。`));
+    const ticketPrompt = chosen.id.startsWith("quest:") || chosen.category === "居民任务"
+      ? `任务出发或续跑时可能使用背包里的「${chosen.ticket}」。允许脚本按实际进度使用？`
+      : `从这里出发会使用一件「${chosen.ticket}」。确认使用？`;
+    const confirmTicket = !!chosen.ticket && (confirmCraft || (purchase ? confirmGold : confirm(ticketPrompt)));
+    if (chosen.ticket && !confirmTicket) return null;
+    this.host.takeMovement();
+    this.serverTask = { id: chosen.id, title: chosen.title, state: "running", detail: order ? "请求先补齐再开始" : "请求启动任务" };
+    const command = { action: order ? "fill" : "start", id: chosen.id, confirmPet, confirmItems, confirmGold, confirmTicket, confirmCraft, confirmRebirth, goldLimit: confirmGold ? chosen.goldBudget : 0 };
+    if (order) Object.assign(command, { fillItems: order.items, fillGold: order.gold });
+    else if (chosen.reason) command.startAnyway = true;
+    this.host.controlTask(command);
+    this.render();
+    return command;
+  }
+
+  // fillPausedTask answers a pause on a missing item: the confirmed fill
+  // order runs, then the task continues.
+  fillPausedTask() {
+    const task = this.serverTask;
+    const order = task?.state === "paused" ? scriptGapView(task).fill : null;
+    if (!order || !confirm(fillPrompt(order, `继续「${task.title}」`))) return null;
+    const command = { action: "fill", fillItems: order.items, fillGold: order.gold };
+    this.host.controlTask(command);
+    return command;
+  }
+
   setCatalog(entries) {
     this.catalog = entries;
     this.catalogSelect.replaceChildren();
@@ -552,7 +613,9 @@ export class FieldAssist {
       this.catalogSelected = true;
     }
     for (const entry of entries) {
-      if (entry.reason && !this.showUnavailable.checked) continue;
+      // An entry blocked only by gaps the panel can fill, or may start
+      // without, stays in the list.
+      if (entry.reason && !entry.fillItems?.length && !entry.startAnyway && !this.showUnavailable.checked) continue;
       const category = entry.category || "其他";
       if (!groups.has(category)) groups.set(category, element("optgroup", "", this.catalogSelect, { label: category }));
       const option = element("option", entry.title, groups.get(category), { value: entry.id });
@@ -568,7 +631,26 @@ export class FieldAssist {
       ? [chosen.purpose, chosen.contract, chosen.missing?.length ? "" : chosen.reason || (chosen.native ? "从角色当前的任务进度继续" : `${chosen.steps?.length ?? 0} 个步骤`)].filter(Boolean).join(" · ")
       : "在地图页添加坐标，运行后到达选点并按当前路线遇敌。";
     const contract = scriptContractView(chosen);
-    if (chosen?.missing?.length) {
+    const gapView = scriptGapView(chosen);
+    if (gapView.gaps.length) {
+      // The shared contract check with the shared remedy planner: each gap,
+      // how many are needed and held, and where to get it.
+      element("div", "开始前还缺：", this.catalogDetails);
+      const list = element("ul", "", this.catalogDetails, { class: "sa-assist-missing sa-assist-gaps" });
+      for (const gap of gapView.gaps) {
+        const item = element("li", "", list, { "data-buyable": gap.buyable ? "true" : "false" });
+        element("strong", gap.name, item);
+        if (gap.count) element("span", gap.count, item);
+        if (gap.source) element("em", gap.source, item);
+        if (gap.remedy) element("small", gap.remedy, item);
+      }
+      if (gapView.fill) {
+        element("div", `可先补齐：${gapView.fill.order.join("、")}，合计 ${gapView.fill.gold} 石币。买齐后自动开始。`, this.catalogDetails, { class: "sa-assist-fill" });
+      } else if (gapView.gaps.some((gap) => !gap.buyable)) {
+        element("div", "不能自动购买的缺项请按提示自行准备。", this.catalogDetails, { class: "sa-assist-fill" });
+      }
+      if (gapView.startAnyway) element("div", "这些缺项不妨碍出发，可以仍然开始；途中需要时会暂停并说明怎么补。", this.catalogDetails, { class: "sa-assist-fill" });
+    } else if (chosen?.missing?.length) {
       // The shared contract check: everything still missing before the start.
       element("div", "开始前还缺：", this.catalogDetails);
       const missing = element("ul", "", this.catalogDetails, { class: "sa-assist-missing" });
@@ -858,8 +940,12 @@ export class FieldAssist {
     this.panelPause.textContent = this.pauseButton.textContent;
     this.panelStop.hidden = this.stopButton.hidden;
     this.startButton.hidden = !!mode || !["general", "script"].includes(this.page);
-    this.startButton.disabled = this.page === "script" && !!this.catalog?.find((entry) => entry.id === this.catalogID)?.reason;
-    this.startButton.textContent = this.page === "script" ? "运行脚本" : "开始遇敌";
+    const chosen = this.page === "script" ? this.catalog?.find((entry) => entry.id === this.catalogID) : null;
+    this.startButton.disabled = !!chosen?.reason && !chosen.startAnyway;
+    this.startButton.textContent = this.page !== "script" ? "开始遇敌" : chosen?.reason && chosen.startAnyway ? "仍然开始" : "运行脚本";
+    const pausedFill = this.serverTask?.state === "paused" && !!this.serverTask.fillItems?.length;
+    this.fillButton.hidden = !pausedFill && (!!mode || !chosen?.fillItems?.length);
+    this.fillButton.textContent = pausedFill ? "补齐后继续" : "先补齐再开始";
     this.pickPoint.disabled = !!mode || this.selectingPoint;
     this.setPoint.disabled = this.appendPoint.disabled = !this.selected || !!mode;
     this.clearPoint.disabled = !this.profile.destination || !!mode;

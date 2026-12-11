@@ -79,11 +79,13 @@ func (w *World) playerActivityStep(e *entity, plan activities.Plan) (activities.
 	}
 	if departures < required {
 		step.Blocked = fmt.Sprintf("请先准备 %d 枚前往%s的精灵羽毛", required, destination)
+		step.Lack = &activities.ContractItem{Name: fmt.Sprintf("feather:%d", plan.StartFeather), Count: required}
 		return step, true
 	}
 	for _, floor := range plan.EntryFeathers {
 		if _, item := w.playerHeldFeather(e, floor); item == nil {
 			step.Blocked = "请先准备前往" + w.assistFloorName(floor) + "的精灵羽毛"
+			step.Lack = &activities.ContractItem{Name: fmt.Sprintf("feather:%d", floor)}
 			break
 		}
 	}
@@ -97,7 +99,8 @@ func (w *World) usePlayerCaveDeparture(e *entity, task *playerAssistTask, destin
 	}
 	slot, item := w.playerHeldFeather(e, destination)
 	if item == nil {
-		w.pausePlayerAssistTask(e, "缺少前往"+w.assistFloorName(destination)+"的精灵羽毛")
+		w.pausePlayerAssistForItem(e, activities.ContractItem{Name: fmt.Sprintf("feather:%d", destination)},
+			"缺少前往"+w.assistFloorName(destination)+"的精灵羽毛")
 		return
 	}
 	w.useWarp(e, slot, w.itemDef(item))

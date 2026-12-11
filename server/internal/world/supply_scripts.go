@@ -28,6 +28,7 @@ const (
 	supplyPetFood                           // pet food: the village pet shop
 	supplyFeather                           // the village's own return feather
 	supplyItem                              // one named item asked for by the gap-fill path
+	supplySell                              // sell bag junk at the shop until enough bag slots are free (#636, #635)
 )
 
 func (c supplyCategory) label() string {
@@ -40,6 +41,8 @@ func (c supplyCategory) label() string {
 		return "宠物食品"
 	case supplyFeather:
 		return "回村羽毛"
+	case supplySell:
+		return "腾背包"
 	}
 	return "指定道具"
 }
@@ -69,8 +72,12 @@ type supplyLine struct {
 	good     shopGood
 	count    int
 	item     activities.ContractItem // supplyItem: what is asked for
-	need     int                     // supplyItem: how many must be held
+	need     int                     // supplyItem: how many must be held; supplySell: free bag slots wanted
 	bought   int                     // units bought on this line so far
+	// supplySell: the piles planned for sale (nothing else is sold) and the
+	// items the goal keeps.
+	sell []*Item
+	keep []activities.ContractItem
 }
 
 // playerAssistSupply is the supply part of a care task: the order and what
@@ -79,6 +86,7 @@ type playerAssistSupply struct {
 	lines  []supplyLine
 	next   int
 	bought []string
+	sold   []string // supplySell: what was sold to free bag space
 	failed []string // lines not bought because they would need a new confirmation
 	spent  int
 	// Resident callbacks: a line bought, the run not completed.
@@ -319,6 +327,9 @@ func supplyOrderContract(lines []supplyLine) *activities.ScriptContract {
 	c := &activities.ScriptContract{Status: activities.ContractPending, Evidence: "本次补给清单的原生报价",
 		Consumes: activities.ContractConsumes{Minutes: villageSupplyScript.RunMinutes}}
 	for _, line := range lines {
+		if line.category == supplySell {
+			continue // a sale spends nothing and needs no bag space
+		}
 		total := line.good.price * line.count
 		c.Requires.Gold += total
 		c.Requires.FreeBag += line.count
@@ -344,6 +355,11 @@ var playerSupplyCategories = []supplyCategory{supplyGear, supplyEnergy, supplyPe
 // supplyStartBlock is why the order cannot start here now, or "".
 func (w *World) supplyStartBlock(e *entity, c *aiResidentCircuit, side int, lines []supplyLine) string {
 	if c == nil {
+		// Away from a village, an order whose every shop is on this map
+		// (a gap's remedy found here) needs no village walk.
+		if len(lines) > 0 && !slices.ContainsFunc(lines, func(line supplyLine) bool { return line.shop.floor != e.floor }) {
+			return ""
+		}
 		return "请先回到渔村或萨姆吉尔村，再运行这个脚本"
 	}
 	if len(lines) == 0 {
@@ -389,6 +405,9 @@ func (w *World) playerSupplyEntry(e *entity) proto.AssistScript {
 func supplyConfirmItems(lines []supplyLine) []int {
 	var ids []int
 	for _, line := range lines {
+		if line.category == supplySell {
+			continue
+		}
 		for range line.count {
 			ids = append(ids, line.good.def.ID)
 		}
@@ -438,6 +457,9 @@ func (w *World) startSupplyTask(e *entity, task *playerAssistTask, command proto
 // (why says so) and needs a new confirmation. A need that now wants another
 // item is refused the same way. Zero with no reason means the need is gone.
 func (w *World) supplyLineCount(e *entity, c *aiResidentCircuit, line supplyLine) (count int, why string) {
+	if line.category == supplySell {
+		return max(0, line.need-w.freeBagSlots(e)), ""
+	}
 	left := line.count - line.bought
 	if left <= 0 {
 		return 0, ""
@@ -477,6 +499,10 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 		task.path, task.hasRoute = nil, false
 	}
 	if floor := line.shop.floor; e.floor != floor {
+		if c == nil {
+			w.pausePlayerAssistTaskFor(e, assistReasonPath, "请回到"+w.assistFloorName(floor)+"继续补给")
+			return
+		}
 		goal, reason := supplyLeg(e, c, care.side, floor)
 		if reason != "" {
 			w.pausePlayerAssistTaskFor(e, assistReasonPath, reason)
@@ -506,6 +532,27 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 		return
 	}
 	w.face(e, line.shop)
+	if line.category == supplySell {
+		sold, earned := w.sellBagJunk(e, *line)
+		s.sold = append(s.sold, sold...)
+		if free := w.freeBagSlots(e); free < line.need {
+			// The line is done only when the slots are free: a sale refused
+			// part way (gold cap, a pile no longer there) stops the script,
+			// and what waits on it does not go on.
+			w.itemsChanged(e)
+			task.reason = assistReasonBagFull
+			w.finishPlayerAssistTask(e, "stopped", w.supplySummary(s, fmt.Sprintf("在%s卖出计划内的杂物后背包空位仍不足：需要 %d 格，现有 %d 格",
+				line.shop.name, line.need, free)))
+			return
+		}
+		if isResident(e) {
+			w.recordAIProfile(e.aiActor, "补给", fmt.Sprintf("向%s卖出%s，腾出背包，得 %d 石币", line.shop.name, strings.Join(sold, "、"), earned))
+		}
+		task.sendStatus(e, "running", fmt.Sprintf("向%s卖出%s，得 %d 石币", line.shop.name, strings.Join(sold, "、"), earned), false)
+		advance()
+		task.retryAt = w.now().Add(700 * time.Millisecond)
+		return
+	}
 	gold := e.char.Gold
 	if line.good.price*count > min(task.goldRemaining, e.char.Gold) ||
 		!w.shopBuyUnits(e, line.shop, line.good, count, line.good.price, true) {
@@ -575,7 +622,7 @@ func (w *World) finishSupply(e *entity, task *playerAssistTask) {
 		w.finishPlayerAssistTask(e, "stopped", w.supplySummary(s, "部分补给未买："+strings.Join(s.failed, "；")))
 		return
 	}
-	if len(s.bought) == 0 {
+	if len(s.bought) == 0 && len(s.sold) == 0 {
 		w.finishPlayerAssistTask(e, "done", "到店核对后已不需要补给")
 		return
 	}
@@ -583,6 +630,9 @@ func (w *World) finishSupply(e *entity, task *playerAssistTask) {
 }
 
 func (w *World) supplySummary(s *playerAssistSupply, why string) string {
+	if len(s.sold) > 0 {
+		why += " · 卖出" + strings.Join(s.sold, "、")
+	}
 	if len(s.bought) == 0 {
 		return why
 	}
