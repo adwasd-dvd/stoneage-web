@@ -128,15 +128,10 @@ func TestPatchBattleDoneSendsAfterPostBattleCleanup(t *testing.T) {
             for (const it of inventory.items) if (it.slot >= 9 && it.image >= 24000 && it.image <= 24044) app.net?.send({ t: "ItemDrop", slot: it.slot });
           }
           if (!quick) app.go(back);
-          if (pendingDuel) { back.showDuelResult(pendingDuel.delta, pendingDuel.dp); pendingDuel = null; }
-          else if (end?.result === "win" && !quick) back.showResult(end); // 原版：回到地图后显示战斗结果窗口（快速战斗只写在聊天栏）
-        },
+` + finishReport + `
       }, m);`)
 	got := string(patchBattleDone(main))
-	drop, done := strings.Index(got, `t: "ItemDrop"`), strings.Index(got, `app.net?.send({ t: "BattleDone", seq: end?.seq ?? 0 });`)
-	if drop < 0 || done < 0 || done < drop || !strings.Contains(got[done:], "\n        },\n      }, m);") {
-		t.Fatalf("BattleDone must be the last request in finish:\n%s", got)
-	}
+	assertBattleEndOrder(t, got)
 	other := []byte("export const ready = true;")
 	if string(patchBattleDone(other)) != string(other) {
 		t.Fatal("a client without the finish hook must be served unchanged")

@@ -378,6 +378,8 @@ const app: App = {
             for (const it of inventory.items) if (it.slot >= 9 && it.image >= 24000 && it.image <= 24044) app.net?.send({ t: "ItemDrop", slot: it.slot });
           }
           if (!quick) app.go(back);
+          if (pendingDuel) { back.showDuelResult(pendingDuel.delta, pendingDuel.dp); pendingDuel = null; }
+          else if (end?.result === "win" && !quick) back.showResult(end); // 原版：回到地图后显示战斗结果窗口（快速战斗只写在聊天栏）
           // 原版开着"经验显示"时，回到地图、结果窗口出来时在聊天栏写：得到经验：[自己：N LvUp!]（menu.cpp 的结果窗口；决斗没有经验，只有 DP 的结果窗口）
           if (end?.result === "win" && !m.pvp && settings.showExp) {
             let s = `得到经验：[自己：${end.exp}${end.levelUp > 0 ? " LvUp!" : ""}] `;
@@ -385,8 +387,6 @@ const app: App = {
             if (end.items?.length) s += `得到物品：[${end.items.map((n) => ` ${n} `).join("")}]`;
             chat(s.trim(), FONT.YELLOW);
           }
-          if (pendingDuel) { back.showDuelResult(pendingDuel.delta, pendingDuel.dp); pendingDuel = null; }
-          else if (end?.result === "win" && !quick) back.showResult(end); // 原版：回到地图后显示战斗结果窗口（快速战斗只写在聊天栏）
         },
       }, m);
       const b = battle;

@@ -37,11 +37,10 @@ func TestClientShowsResultAfterBattlePresentation(t *testing.T) {
 		if !strings.Contains(main, battleEndReport) || strings.Contains(main, shippedBattleEndReport) {
 			t.Error("BattleEnd must only record the result")
 		}
-		report, done := strings.Index(main, "得到经验：[自己："), strings.Index(main, `t: "BattleDone"`)
-		finish := strings.Index(main, "        finish: (end) => {")
-		if !strings.Contains(main, finishReport) || finish < 0 || report < finish || done < report {
-			t.Error("the experience line must be written in finish, before BattleDone")
+		if !strings.Contains(main, finishReport) {
+			t.Error("the experience line must be written at the end of finish")
 		}
+		assertBattleEndOrder(t, main)
 		if !strings.Contains(main, "quickReplaying: () => assist.quickReplaying(),") {
 			t.Error("the quick battle must ask the assist whether its combat log is still replaying")
 		}
@@ -50,6 +49,32 @@ func TestClientShowsResultAfterBattlePresentation(t *testing.T) {
 			t.Fatalf("quick battle end: %v\n%s", err, output)
 		}
 	})
+}
+
+// assertBattleEndOrder checks finish in a served main.js: the panel's
+// settlement, the auto-drop cleanup, BattleDone (EO), then the result window
+// and the experience line, as the original shows the result after EO.
+func assertBattleEndOrder(t *testing.T, main string) {
+	t.Helper()
+	start := strings.Index(main, "        finish: (end) => {")
+	if start < 0 {
+		t.Fatal("finish not found")
+	}
+	body := main[start:]
+	body = body[:strings.Index(body, "\n      }, m);")]
+	at := func(s string) int { return strings.Index(body, s) }
+	order := []string{`t: "ItemDrop"`, `t: "BattleDone", seq: end?.seq ?? 0`, "back.showResult(end)", "得到经验：[自己："}
+	if strings.Contains(main, "import { FieldAssist }") {
+		order = append([]string{"assist.reportBattleEnd(end);"}, order...)
+	}
+	for i := 1; i < len(order); i++ {
+		if at(order[i-1]) < 0 || at(order[i]) <= at(order[i-1]) {
+			t.Fatalf("finish must run %q before %q:\n%s", order[i-1], order[i], body)
+		}
+	}
+	if strings.Count(body, `t: "BattleDone"`) != 1 {
+		t.Fatal("finish sends BattleDone exactly once")
+	}
 }
 
 // client/src/main.ts already has the order the patch gives the shipped client.
