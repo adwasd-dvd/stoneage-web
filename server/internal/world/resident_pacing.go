@@ -16,6 +16,16 @@ const (
 	residentBatchBudget  = 2 * time.Millisecond
 	residentMaxBatch     = 16
 	ResidentMaxIdleSpeed = 128
+
+	// The host limit is sampled from the 1-minute load average every 2 s.
+	// Load near a threshold flips it between levels, and every drop used to
+	// log out up to 16 residents at once, who were readmitted 10 s later
+	// (#635). Lowering now needs sustained pressure and moves 4 at a time;
+	// raising waits until the roster has been stable for a while.
+	residentAdmissionStep          = 4
+	residentAdmissionShrinkSamples = 15
+	residentAdmissionGrowSamples   = 5
+	residentAdmissionGrowCooldown  = 10 * time.Minute
 )
 
 type residentPacing struct {
@@ -35,6 +45,8 @@ type residentPacing struct {
 	admissionLimit    int
 	admissionPriority map[string]int
 	headroomSamples   int
+	pressureSamples   int
+	admissionShrunk   time.Time
 }
 
 // EnableResidentPacing is configured after loading residents and before Run.
@@ -135,16 +147,26 @@ func (w *World) adjustResidentAdmission() (total, paused int) {
 		}
 	}
 	target := residentAdmissionTarget(p.hostLimit, total)
-	if p.admissionLimit == 0 || target < p.admissionLimit {
-		p.admissionLimit, p.headroomSamples = target, 0
-	} else if target > p.admissionLimit {
+	switch {
+	case p.admissionLimit == 0:
+		p.admissionLimit, p.headroomSamples, p.pressureSamples = target, 0, 0
+	case target < p.admissionLimit:
+		p.headroomSamples = 0
+		p.pressureSamples++
+		if p.pressureSamples >= residentAdmissionShrinkSamples {
+			p.admissionLimit = max(target, p.admissionLimit-residentAdmissionStep)
+			p.pressureSamples, p.admissionShrunk = 0, w.now()
+		}
+	case target > p.admissionLimit:
+		p.pressureSamples = 0
 		p.headroomSamples++
-		if p.headroomSamples >= 5 {
-			p.admissionLimit = min(target, p.admissionLimit+4)
+		if p.headroomSamples >= residentAdmissionGrowSamples &&
+			(p.admissionShrunk.IsZero() || !w.now().Before(p.admissionShrunk.Add(residentAdmissionGrowCooldown))) {
+			p.admissionLimit = min(target, p.admissionLimit+residentAdmissionStep)
 			p.headroomSamples = 0
 		}
-	} else {
-		p.headroomSamples = 0
+	default:
+		p.headroomSamples, p.pressureSamples = 0, 0
 	}
 	paused = len(resting)
 	active := total - paused

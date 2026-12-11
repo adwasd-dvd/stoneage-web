@@ -257,3 +257,66 @@ func TestPriorityResidentsKeepAdmissionUnderHostLimit(t *testing.T) {
 		}
 	})
 }
+
+// A host limit that flickers around a load threshold must not log residents
+// out and back in every few seconds (#635).
+func TestResidentAdmissionIgnoresFlickeringHostLimit(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		now, restore := freezeClock(w)
+		defer restore()
+		for range 64 {
+			w.aiActors.profiles = append(w.aiActors.profiles, &aiActorProfile{resident: &aiResident{}})
+		}
+		w.EnableResidentPacing()
+		p := w.residentPace
+		sample := func(hostLimit int) int {
+			*now = now.Add(2 * time.Second)
+			p.hostLimit = hostLimit
+			total, paused := w.adjustResidentAdmission()
+			return total - paused
+		}
+		if active := sample(16); active != 48 {
+			t.Fatalf("initial admission: active=%d, want 48", active)
+		}
+		for i := range 200 {
+			limit := 16
+			if i%5 < 2 {
+				limit = 4
+			}
+			if active := sample(limit); active != 48 {
+				t.Fatalf("sample %d: flickering host limit changed the roster to %d", i, active)
+			}
+		}
+
+		// Sustained pressure lowers the roster four at a time.
+		for range residentAdmissionShrinkSamples - 1 {
+			if active := sample(4); active != 48 {
+				t.Fatalf("roster shrank before sustained pressure: %d", active)
+			}
+		}
+		if active := sample(4); active != 44 {
+			t.Fatalf("sustained pressure: active=%d, want 44", active)
+		}
+		for range residentAdmissionShrinkSamples {
+			sample(4)
+		}
+		if p.admissionLimit != 40 {
+			t.Fatalf("second step: limit=%d, want 40", p.admissionLimit)
+		}
+
+		// Headroom right after a shrink does not readmit at once.
+		for range 20 {
+			if active := sample(16); active != 40 {
+				t.Fatalf("readmitted during cooldown: active=%d", active)
+			}
+		}
+		*now = now.Add(residentAdmissionGrowCooldown)
+		for range residentAdmissionGrowSamples {
+			sample(16)
+		}
+		if p.admissionLimit != 44 {
+			t.Fatalf("after cooldown: limit=%d, want 44", p.admissionLimit)
+		}
+	})
+}
