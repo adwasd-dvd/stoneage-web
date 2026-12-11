@@ -1,5 +1,5 @@
 // 宠物页状态选择与自动换宠设定的单元测试（#623）。运行：node client/test/petstate.test.ts
-import { clampSwap, defaultPetSwap, flagsLabel, petFlags, planChange, restNote, swapConfig } from "../src/petstate.ts";
+import { flagsLabel, petFlags, planChange, restNote } from "../src/petstate.ts";
 import type { PetInfo } from "../src/proto.gen.ts";
 
 let fail = 0;
@@ -60,17 +60,6 @@ const ctx = (pets: PetInfo[], battle = -1, ride = -1) => ({ pets, battle, ride }
   ok(planChange(egg, "battle", ctx([egg])).kind === "notice" && planChange(egg, "rest", ctx([egg])).kind === "none", "宠物蛋只能休息");
   const away = pet(0, { state: "mail" });
   ok(planChange(away, "rest", ctx([away])).kind === "notice", "邮件宠物不能改");
-}
-
-// 设定：夹值与 AssistConfig
-{
-  const s = clampSwap({ enabled: true, hp: 500, loyalty: -3, ride: true, byOrder: true });
-  ok(s.hp === 95 && s.loyalty === 0 && s.enabled && s.ride && s.byOrder && s.down, "设定夹在服务端接受的范围内");
-  const cfg = swapConfig(s);
-  ok(cfg.t === "AssistConfig" && cfg.petSwap === true && cfg.petSwapHP === 95 && cfg.petSwapRide === true, "AssistConfig 带上自动换宠字段");
-  ok(cfg.hunt === "" && !cfg.regularEncounters && cfg.petSwapOrder?.join() === "0,1,2,3,4", "其他辅助字段都关，按格位排");
-  ok(swapConfig(defaultPetSwap()).petSwap === false && swapConfig(defaultPetSwap()).petSwapOrder?.length === 0, "预设关闭，自动排序时不带顺序");
-  ok(clampSwap({}).hp === 30 && clampSwap({ hp: NaN }).hp === 30, "缺值和非数字回到预设");
 }
 
 if (fail) { console.log(`${fail} 个失败`); process.exit(1); }

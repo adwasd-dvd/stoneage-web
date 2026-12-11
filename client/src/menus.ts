@@ -14,7 +14,6 @@ import { ActionWindow } from "./actions.ts";
 import { MailWindow } from "./mail.ts";
 import { FamilyWindow } from "./family.ts";
 import { PetWindow } from "./pets.ts";
-import type { PetSwapSettings } from "./petstate.ts";
 import { MapWindow } from "./worldmap.ts";
 import { md5 } from "./md5.ts";
 import { VendorWindow } from "./vendor.ts";
@@ -112,8 +111,6 @@ export interface MenuHost {
   petAutoSwap(slot: number, allow: boolean): void; // 宠物页的"自动换宠"勾选（PetAutoSwap，#623）
   petDepotReq(): void;                          // 请求仓库宠物列表（只读）
   depot(): DepotPet[] | null;
-  swap: PetSwapSettings;                        // 自动换宠设定（辅助）
-  sendSwap(): void;
   petRide(slot: number): void;                  // 骑乘钮（lssproto_FM "R|P|格位"，骑着时再按就下来）
   canvas: HTMLCanvasElement;                    // 宠物改名的输入框叠在画布上
   logout(): void;                             // 原地登出 → 角色选择
@@ -227,8 +224,7 @@ export class Menus {
       setState: (s, st) => host.petState(s, st), rename: (s, n) => host.petRename(s, n), drop: (s) => host.petDrop(s),
       ride: (s) => host.petRide(s),
       autoSwap: (s, a) => host.petAutoSwap(s, a), depot: () => host.depot(), requestDepot: () => host.petDepotReq(),
-      notice: (t) => host.chat(t, FONT.YELLOW), name: () => host.status?.name ?? "",
-      get swap() { return host.swap; }, sendSwap: () => host.sendSwap(),
+      notice: (t) => host.chat(t, FONT.YELLOW),
       todo: (name) => host.chat(`${name}功能尚未开放。`, FONT.RED),
       snap: (p) => { const msg = album.snap(p); if (msg) host.chat(msg, FONT.WHITE); },
       mailPet: () => host.mailPet(), setMailPet: (s) => host.setMailPet(s),

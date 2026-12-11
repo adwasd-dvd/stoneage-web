@@ -367,6 +367,20 @@ test("water breathing item use requires the recovery switch and its own option",
   assert.equal(configs.at(-1).waterBreath, false);
 });
 
+test("pet auto swap settings go out with the assist config and survive a reload", () => {
+  const { assist } = harness();
+  const configs = [];
+  assist.host.configure = config => configs.push(config);
+  assist.key = "pet-swap-fixture";
+  assist.syncPolicy();
+  assert.deepEqual([configs.at(-1).petSwap, configs.at(-1).petSwapHP, configs.at(-1).petSwapLoyalty, configs.at(-1).petSwapDown, configs.at(-1).petSwapRide],
+    [false, 30, 60, true, false]);
+  Object.assign(assist.policy, { petSwap: true, petSwapHP: 40, petSwapLoyalty: 0, petSwapRide: true });
+  assist.syncPolicy();
+  assert.deepEqual([configs.at(-1).petSwap, configs.at(-1).petSwapHP, configs.at(-1).petSwapLoyalty, configs.at(-1).petSwapRide], [true, 40, 0, true]);
+  assert.equal(configs.at(-1).regularEncounters, !assist.policy.reduce);
+});
+
 test("field recovery hold preserves the selected encounter mode", () => {
   const { assist } = harness();
   const configs = [];
