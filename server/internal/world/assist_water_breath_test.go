@@ -151,3 +151,48 @@ func TestResidentDrowningKeepsFightingThenLeaves(t *testing.T) {
 		}
 	})
 }
+
+// The training transport straight to the Tear Sea middle is only taken with
+// a breathing item in every resident's bag and outside the drowning hold;
+// otherwise the native route goes by the old fisher.
+func TestResidentWaterTransportNeedsBreathingItem(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], fishingVillage, 91, 90)
+		if e == nil {
+			t.Error("failed to place the resident")
+			return
+		}
+		var sea, land trainingTransportStop
+		for _, stop := range trainingTransportStops {
+			if stop.floor == tearSeaFloor {
+				sea = stop
+			}
+			if stop.floor == 100 && land.floor == 0 {
+				land = stop
+			}
+		}
+		if sea.floor == 0 {
+			t.Fatal("missing the Tear Sea transport stop")
+		}
+		e.char.Level = sea.level + 5
+		if !w.residentWaterTransportBlocked(e, sea) || w.residentWaterTransportBlocked(e, land) {
+			t.Fatal("without a breathing item only the water stop is blocked")
+		}
+		if _, ok := w.residentTrainingFallbackLanding(e, sea); ok {
+			t.Error("the fallback must not pick the water stop without a breathing item")
+		}
+		w.giveDrops(e, []int{waterBreathHerb}, nil)
+		if w.residentWaterTransportBlocked(e, sea) {
+			t.Error("a resident carrying 鱼鳃草 may take the water stop")
+		}
+		e.aiActor.resident.waterComeBack = w.now().Add(time.Minute)
+		if !w.residentWaterTransportBlocked(e, sea) {
+			t.Error("the drowning hold also blocks the water stop")
+		}
+	})
+}

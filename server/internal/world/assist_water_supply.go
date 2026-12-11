@@ -214,6 +214,25 @@ func (w *World) residentWaterRouteWait(e *entity, destinationFloor int) bool {
 	return waterFloors[destinationFloor] && w.now().Before(e.aiActor.resident.waterComeBack)
 }
 
+// residentWaterTransportBlocked keeps the training transport from dropping
+// residents straight into the water without a breathing item or during the
+// hold after a drowning retreat. Without one the native route goes by the
+// old fisher on the shore instead.
+func (w *World) residentWaterTransportBlocked(e *entity, stop trainingTransportStop) bool {
+	if !waterFloors[stop.floor] {
+		return false
+	}
+	if w.residentWaterRouteWait(e, stop.floor) {
+		return true
+	}
+	for _, member := range residentWaterParty(e) {
+		if waterBreathAssistEnabled(member) && member.water <= 0 && w.waterBreathSlot(member) < 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // stepPlayerWaterBreath is the same rule inside an assist training task.
 func (w *World) stepPlayerWaterBreath(e *entity, task *playerAssistTask) bool {
 	if !w.drowning(e) {
