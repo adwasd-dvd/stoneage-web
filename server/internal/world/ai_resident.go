@@ -70,8 +70,8 @@ type aiResident struct {
 	trainingWaypoints                            []aiWaypoint
 	fishingRetreatWaypoints                      []aiWaypoint
 	namidaRetreatStep                            int
-	waterResupply                                bool      // 水中呼吸将尽：正在上岸向老渔民补鱼鳃草（#633）
-	waterResupplyUntil                           time.Time // 上岸补给的期限，过期就按原生规则回村
+	drownSince                                   time.Time // 水下没有呼吸也没有鱼鳃草的开始时间（#633）
+	waterComeBack                                time.Time // 因缺氧离开水下后，这之前不再选水下路线
 	jiajiaCrystalRetreat                         *residentJiajiaCrystalRetreat
 	nativeRouteID                                string
 	nativeRouteCaptureStop                       bool

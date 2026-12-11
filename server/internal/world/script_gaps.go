@@ -271,9 +271,8 @@ func (w *World) itemSourceHint(e *entity, s scriptShortfall, budget int) string 
 	}
 	if shop == nil {
 		if def := w.game.Items[s.Item.ID]; def != nil && def.UseFunc == "ITEM_WaterWordStatus" {
-			// The original sells no breathing item; the fisher on the Tear
-			// Sea shore (npc sa60/newbie/breath) gives one, and the sea fish drop them.
-			return "没有商店出售；加鲁卡泪之海入口的老渔民会给身上没有鱼鳃草的人一株，泪之海的部分鱼类也会掉落"
+			// The original sells no breathing item: the Tear Sea fish drop it.
+			return "没有商店出售，不用事先准备；进入后打怪会掉落，记得及时吃"
 		}
 		return "没有商店出售，只能从任务、捕捉或打怪掉落获得"
 	}

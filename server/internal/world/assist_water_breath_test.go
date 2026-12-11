@@ -1,17 +1,11 @@
 package world
 
 import (
-	"io"
-	"log/slog"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"sa/server/internal/activities"
-	"sa/server/internal/data"
-	"sa/server/internal/store"
 )
 
 // The original breathing items (itemset6: 鱼鳃草 1721 60 min, 水肺草 1722 120,
@@ -37,8 +31,8 @@ func TestWaterBreathAssistEatsAnyNativeBreathingItem(t *testing.T) {
 			return
 		}
 		w.giveDrops(e, []int{waterBreathHerb, waterBreathHerb + 1}, nil)
-		if w.waterBreathShort(e) {
-			t.Error("a resident carrying breathing items is not short")
+		if w.drowning(e) {
+			t.Error("a resident carrying breathing items is not drowning")
 		}
 		e.water = 0
 		e.char.HP, _ = w.maxHPMP(e)
@@ -55,9 +49,6 @@ func TestWaterBreathAssistEatsAnyNativeBreathingItem(t *testing.T) {
 		w.tickWater(e)
 		if e.water != 60 || w.countItem(e, waterBreathHerb) != 0 || e.char.HP != before {
 			t.Error("the herb should replace the expiring dose before the drain")
-		}
-		if !w.waterBreathShort(&entity{floor: sea, water: waterBreathMargin, inv: e.inv, aiActor: e.aiActor}) {
-			t.Error("ten minutes left and nothing to eat is short")
 		}
 		// With nothing left the native drain applies and is recorded apart from battle downs.
 		e.water = 1
@@ -77,90 +68,86 @@ func TestWaterBreathAssistEatsAnyNativeBreathingItem(t *testing.T) {
 	})
 }
 
-func TestBreathingItemSourceNamesTheFisher(t *testing.T) {
-	w, _, _ := setup(t)
+func TestBreathingItemSourceIsSeaDrops(t *testing.T) {
+	w, _, game := setup(t)
+	if def := game.Items[waterBreathHerb]; def == nil || def.Name != "鱼鳃草" || waterBreathMinutes(def) != 60 {
+		t.Fatalf("鱼鳃草 should last 60 minutes as in itemset6: %+v", def)
+	}
+	// enemy1.txt: the Tear Sea fish carry 鱼鳃草 at per-mille rates.
+	for enemy, prob := range map[int]int{2149: 50, 2154: 30, 2156: 30, 2158: 30} {
+		e := game.Battle.Enemies[enemy]
+		found := false
+		for i, item := range e.Items {
+			found = found || item == waterBreathHerb && e.ItemProbs[i] == prob
+		}
+		if !found {
+			t.Errorf("enemy %d should drop 鱼鳃草 at %d/1000: %v %v", enemy, prob, e.Items, e.ItemProbs)
+		}
+	}
 	w.Do(func() {
 		e := &entity{inv: &inventory{}}
 		hint := w.itemSourceHint(e, itemShortfall(activities.ContractItem{ID: waterBreathHerb}, 0), 0)
-		if !strings.Contains(hint, "老渔民") {
-			t.Errorf("hint should name the native source, got %q", hint)
+		if !strings.Contains(hint, "打怪会掉落") || strings.Contains(hint, "有售") {
+			t.Errorf("hint should name the sea drops, got %q", hint)
 		}
 	})
 }
 
-// A resident whose breath is running out at the deep Tear Sea spot, with no
-// herb left, walks out through the original exits, takes a herb from the
-// fisher on the shore, and keeps its plan (no return home).
-func TestResidentShortOfBreathResuppliesAtFisher(t *testing.T) {
-	base, pack := os.Getenv("STONEAGE_TEST_DATA"), os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
-	if base == "" || pack == "" {
-		t.Skip("set live and reference game data")
+// Without breath or grass underwater, a resident keeps fighting for a drop
+// while HP holds, leaves when the drain wins, and waits before coming back.
+func TestResidentDrowningKeepsFightingThenLeaves(t *testing.T) {
+	w, _, game := setup(t)
+	if game.Floors[tearSeaFloor] == nil {
+		t.Fatal("missing the Tear Sea floor")
 	}
-	game, err := data.Load(base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := game.RestoreTearSeaFisher(pack); err != nil {
-		t.Fatal(err)
-	}
-	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "world.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	w := New(game, db, slog.New(slog.NewTextHandler(io.Discard, nil)), 1)
-	w.Rules.EncounterRate = 0
-	w.RecordAIHistory = true
-	if err := w.LoadAIActors(t.Context(), 1, 2); err != nil {
-		t.Fatal(err)
-	}
-	w.EnableAIResidentExpeditions()
-	route := residentNativeRouteByID("jaruga-namida-reef-training")
-	dest := route.Destination
-	e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], dest.Floor, dest.At[0], dest.At[1])
-	if e == nil || e.floor != tearSeaFloor {
-		t.Fatal("failed to place the resident at the deep spot")
-	}
-	r := e.aiActor.resident
-	e.water = 4
-	if !w.waterBreathShort(e) {
-		t.Fatal("expected the resident to be short of breath")
-	}
-	now := w.now()
-	w.now = func() time.Time { return now }
-	landed := false
-	for i := 0; i < 3000 && (e.floor != 200 || r.waterResupply); i++ {
-		now = now.Add(time.Second)
-		e.stepTokens = 2
-		if !w.stepResidentWaterBreath(e) && e.floor == tearSeaFloor {
-			t.Fatalf("the resident stopped walking out at (%d,%d), returning=%t", e.x, e.y, r.returning)
+	w.Do(func() {
+		w.RecordAIHistory = true
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
 		}
-		landed = landed || e.floor == 200
-	}
-	if !landed || e.floor != 200 || r.waterResupply || r.returning {
-		t.Fatalf("expected a shore resupply: floor=%d (%d,%d) resupply=%t returning=%t", e.floor, e.x, e.y, r.waterResupply, r.returning)
-	}
-	if w.countItem(e, waterBreathHerb) != 1 {
-		t.Fatalf("expected one herb from the fisher, got %d", w.countItem(e, waterBreathHerb))
-	}
-	kinds := map[string]bool{}
-	for _, m := range e.aiActor.history {
-		kinds[m.Kind] = true
-	}
-	if !kinds["水下补给"] || !kinds["路线补给"] {
-		t.Errorf("history should show the resupply, got %v", kinds)
-	}
-
-	// An assist training task landing at the same shore resumes the route at
-	// the fisher: the route's collect step comes before the entrance.
-	other := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles+1], 200, e.x, e.y)
-	for _, d := range residentTrainingDestinations {
-		if d.script == nil || d.script.ID != route.ID {
-			continue
+		route := residentNativeRouteByID("jaruga-namida-reef-training")
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], tearSeaFloor, route.Destination.At[0], route.Destination.At[1])
+		if e == nil {
+			t.Error("failed to place the resident")
+			return
 		}
-		step, _, ok := w.nativeTrainingRouteStep(other, d, len(d.script.Steps))
-		if !ok || step.Action != activities.RouteCollect {
-			t.Errorf("a herbless character on the shore should visit the fisher first, got %+v ok=%t", step, ok)
+		r := e.aiActor.resident
+		now := w.now()
+		w.now = func() time.Time { return now }
+		maxHP, _ := w.maxHPMP(e)
+		e.water, e.char.HP = 0, maxHP
+		if w.stepResidentWaterBreath(e) || r.returning || r.drownSince.IsZero() {
+			t.Fatal("with HP to spare the resident should keep fighting for a drop")
 		}
-	}
+		w.giveDrops(e, []int{waterBreathHerb}, nil)
+		w.stepResidentWaterBreath(e)
+		if !r.drownSince.IsZero() || r.returning {
+			t.Fatal("a dropped herb ends the drowning watch")
+		}
+		w.tickWater(e)
+		if e.water != 60 {
+			t.Fatalf("the dropped herb should be eaten at once, water=%d", e.water)
+		}
+		e.water = 0
+		w.stepResidentWaterBreath(e)
+		e.char.HP = maxHP * 30 / 100
+		w.stepResidentWaterBreath(e)
+		if !r.returning || !w.residentWaterRouteWait(e, tearSeaFloor) || w.residentWaterRouteWait(e, 100) {
+			t.Fatal("low HP while drowning should send the resident out and hold water routes")
+		}
+		now = now.Add(residentDrownComeBack + time.Second)
+		if w.residentWaterRouteWait(e, tearSeaFloor) {
+			t.Error("the hold should expire")
+		}
+		// Patience: HP held up by healing, but no drop for too long.
+		r.returning = false
+		e.char.HP = maxHP
+		w.stepResidentWaterBreath(e)
+		now = now.Add(residentDrownPatience)
+		w.stepResidentWaterBreath(e)
+		if !r.returning {
+			t.Error("drowning past the patience should also leave")
+		}
+	})
 }
