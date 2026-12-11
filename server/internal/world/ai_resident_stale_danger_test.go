@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/battle"
 	"sa/server/internal/data"
 )
 
@@ -173,6 +174,181 @@ func TestResidentStaleDangerReportHoldsAfterAFreshLossOnTheFloor(t *testing.T) {
 		r.training.known[-lower.Floor] = residentTrainingSample{UnsafeLoadout: &loadout, UnsafeUntil: now.Add(-time.Minute)}
 		if !w.residentTrainingAreaDanger(e, lower, stale) {
 			t.Error("a fresh loss at the floor's entrance should keep the old report in force")
+		}
+	})
+}
+
+// otherFloorArea finds an encounter area on another floor than area.
+func otherFloorArea(t *testing.T, w *World, area *data.EncountArea) *data.EncountArea {
+	t.Helper()
+	for i := range w.game.Battle.Areas {
+		if other := &w.game.Battle.Areas[i]; other.Floor != area.Floor && other.Floor != 0 {
+			return other
+		}
+	}
+	t.Skip("the test data has no area on another floor")
+	return nil
+}
+
+// TestResidentStaleDangerReportHoldsAfterAFreshOwnDown: in the #633 replay
+// 9 of 36 downs followed an earlier one on the same floor. A pet down, or a
+// character down, of this resident on the floor within the report lifetime
+// keeps the floor's old reports in force; a down elsewhere or an older one
+// does not.
+func TestResidentStaleDangerReportHoldsAfterAFreshOwnDown(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := waitCapResident(t, w, false)
+		e.char.Level = 60
+		lower, _ := staleDangerAreas(t, w, e)
+		elsewhere := otherFloorArea(t, w, lower)
+		loadout := w.residentTrainingLoadout(e)
+		stale := residentTrainingSample{UnsafeLoadout: &loadout, UnsafeUntil: now.Add(-24 * time.Hour), UnsafeLevel: 60, UnsafeParty: 1}
+		r := e.aiActor.resident
+		r.training.known = map[int]residentTrainingSample{lower.Index: stale}
+		if w.residentTrainingAreaDanger(e, lower, stale) {
+			t.Fatal("a stale report alone should lift")
+		}
+		cases := []struct {
+			name string
+			down func()
+			age  time.Duration
+			want bool
+		}{
+			{"fresh pet down on the floor", func() { w.noteResidentPetDown(e, lower) }, time.Minute, true},
+			{"fresh character down on the floor", func() { w.noteResidentCharacterDown(e, lower) }, time.Minute, true},
+			{"pet down just under the lifetime", func() { w.noteResidentPetDown(e, lower) }, residentDangerReportLifetime - time.Minute, true},
+			{"fresh pet down on another floor", func() { w.noteResidentPetDown(e, elsewhere) }, time.Minute, false},
+			{"fresh character down on another floor", func() { w.noteResidentCharacterDown(e, elsewhere) }, time.Minute, false},
+			{"pet down older than the lifetime", func() { w.noteResidentPetDown(e, lower) }, residentDangerReportLifetime + time.Minute, false},
+			{"character down older than the lifetime", func() { w.noteResidentCharacterDown(e, lower) }, residentDangerReportLifetime + time.Minute, false},
+		}
+		start := *now
+		for _, tc := range cases {
+			r.downGuard = residentDownGuard{}
+			*now = start
+			tc.down()
+			*now = start.Add(tc.age)
+			if got := w.residentTrainingAreaDanger(e, lower, stale); got != tc.want {
+				t.Errorf("%s: danger = %v, want %v", tc.name, got, tc.want)
+			}
+			if !tc.want {
+				continue
+			}
+			// Spot choice and the decision point's diagnosis agree, and the
+			// careful retry does not send the resident back either.
+			if w.residentTrainingSpotAllowed(e, lower) {
+				t.Errorf("%s: spot choice should keep the area closed", tc.name)
+			}
+			if spot := w.residentCheckTrainingArea(e, e, "lower", 0, 0, lower, nil); !hasDangerFailure(spot) {
+				t.Errorf("%s: diagnosis should name the report: %+v", tc.name, spot.Failures)
+			}
+			if _, ok := w.residentDangerRetryAt(e, lower); ok {
+				t.Errorf("%s: no careful retry on a floor of a fresh own down", tc.name)
+			}
+		}
+	})
+}
+
+// TestResidentPartySupportDoesNotOverrideAFreshOwnDown: a party's support
+// lifts a fresh report, but not on a floor where this resident itself just
+// went down (#633).
+func TestResidentPartySupportDoesNotOverrideAFreshOwnDown(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := waitCapResident(t, w, false)
+		e.char.Level = 60
+		lower, _ := staleDangerAreas(t, w, e)
+		elsewhere := otherFloorArea(t, w, lower)
+		loadout := w.residentTrainingLoadout(e)
+		fresh := residentTrainingSample{UnsafeLoadout: &loadout, UnsafeUntil: now.Add(-time.Hour), UnsafeLevel: 60, UnsafeParty: 1}
+		r := e.aiActor.resident
+		r.training.known = map[int]residentTrainingSample{lower.Index: fresh}
+		peer := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles+1], e.floor, e.x+1, e.y)
+		peer.char.Level, peer.char.HP = e.char.Level, -1
+		peer.char.Vital, peer.char.Str, peer.char.Tgh, peer.char.Dex = e.char.Vital+50, e.char.Str+200, e.char.Tgh+50, e.char.Dex
+		e.party = &party{slots: [partyMax]*entity{e, peer}}
+		peer.party = e.party
+		if !w.residentTrainingHasSupport(e, loadout) {
+			t.Fatal("the fixture teammate should give enough support")
+		}
+		if w.residentTrainingAreaDanger(e, lower, fresh) {
+			t.Fatal("without an own down the party's support should lift the report")
+		}
+		w.noteResidentPetDown(e, elsewhere)
+		if w.residentTrainingAreaDanger(e, lower, fresh) {
+			t.Error("a down on another floor should not cancel the party's support")
+		}
+		w.noteResidentPetDown(e, lower)
+		if !w.residentTrainingAreaDanger(e, lower, fresh) {
+			t.Error("a fresh own pet down should keep the report in force despite the party")
+		}
+		if w.residentTrainingSpotAllowed(e, lower) {
+			t.Error("spot choice should not send the party resident back to the floor")
+		}
+		r.downGuard = residentDownGuard{}
+		w.noteResidentCharacterDown(e, lower)
+		if !w.residentTrainingAreaDanger(e, lower, fresh) {
+			t.Error("a fresh own character down should keep the report in force despite the party")
+		}
+		*now = now.Add(residentDangerReportLifetime + time.Minute)
+		if w.residentTrainingAreaDanger(e, lower, fresh) {
+			t.Error("after the lifetime the party's support should lift the report again")
+		}
+		// The rule judges this resident's own downs only.
+		r.downGuard = residentDownGuard{}
+		w.noteResidentPetDown(peer, lower)
+		if w.residentTrainingAreaDanger(e, lower, fresh) {
+			t.Error("a teammate's down is not this resident's own")
+		}
+	})
+}
+
+// TestResidentPartyWinPetDownMarksTheFloor: a battle-pet down in a party
+// win, through the real battle end, is recorded as a fresh own down on the
+// floor (#633), though it writes no danger report.
+func TestResidentPartyWinPetDownMarksTheFloor(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		now := w.now()
+		w.now = func() time.Time { return now }
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 300, 356, 178)
+		e.char.Level, e.char.HP, e.char.Charm = 52, -1, 100
+		peer := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles+1], 300, 355, 178)
+		peer.char.Level, peer.char.HP = 52, -1
+		e.party = &party{slots: [partyMax]*entity{e, peer}}
+		peer.party = e.party
+		r := e.aiActor.resident
+		slot := e.pets.Battle
+		pet := w.petAt(e, slot)
+		area := game.Battle.AreaAt(e.floor, e.x, e.y)
+		if pet == nil || area == nil {
+			t.Skip("fixture requires a pet and the native Danna encounter")
+		}
+		pet.HP, pet.VariableAI = w.petMaxHP(pet), 10000
+		foe := &battle.Fighter{Slot: battle.EnemySlot(0), Level: 20, HP: 100, MaxHP: 100, Atk: 1}
+		w.startBattleEncounter(e, []*battle.Fighter{foe}, nil, nil, area)
+		ft := e.fight
+		if ft == nil || !ft.b.F[ft.slot+5].Alive() {
+			t.Fatal("fixture requires the pet in the native battle")
+		}
+		if len(ft.room.members) < 2 {
+			t.Skip("the party did not enter the battle together")
+		}
+		foe.HP, ft.b.F[ft.slot+5].HP = 0, 0
+		w.endBattle(ft.room, 0)
+		if at, ok := r.downGuard.floorDowns[area.Floor]; !ok || !at.Equal(now) {
+			t.Fatalf("a pet down in a party win should mark the floor: %+v", r.downGuard.floorDowns)
+		}
+		if sample := r.training.known[area.Index]; sample.UnsafeLoadout != nil {
+			t.Error("a pet down in a party win writes no danger report")
+		}
+		if !w.residentFreshOwnDownOnFloor(e, area.Floor) {
+			t.Error("the floor should count as a fresh own down")
 		}
 	})
 }
