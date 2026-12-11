@@ -50,7 +50,7 @@ func (b *Battle) useProfessionToxinWeapon(a *Fighter, c Command, ev *[]Event) {
 	for _, slot := range b.professionToxinTargets(a, c.Target) {
 		d := b.F[slot]
 		// The native toxin volley checks only for a living fighter in
-		// each listed slot (battle_event.c:9391-9403). Single-target
+		// each listed slot (battle_event.c:9391-9404). Single-target
 		// attacks have already gone through pickTarget.
 		if !d.Alive() {
 			continue
