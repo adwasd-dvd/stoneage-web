@@ -69,7 +69,8 @@ export function parseRoute(source) {
     const [word, ...args] = text.split(/[\s,]+/);
     const name = Object.hasOwn(aliases, word) ? aliases[word] : word.toLowerCase();
     if (name === "dropitem") {
-      // dropitem 名称[|名称…]：把道具栏里名字含这些字的道具都丢掉（与面板共用丢弃队列，不再确认）
+      // dropitem 名称[|名称…]（别名 丢弃道具）：把道具栏里名字与其中一个名称完全相同的道具整格丢掉，
+      // 不做部分匹配（「石」不会丢「石斧」）。与面板共用丢弃队列，不再确认；队列被停止或服务端不接受时脚本报失败。
       const names = text.slice(word.length).trim().split("|").map((part) => part.trim()).filter(Boolean);
       if (!names.length || names.some((part) => /[\s,]/.test(part))) throw new Error(`第 ${line} 行：「${name}」参数有误`);
       steps.push({ op: "drop", args: [], names, line, text });
@@ -860,7 +861,16 @@ export class FieldAssist {
       swap.prepend(box);
       box.checked = !!pet.autoSwap;
       box.disabled = locked;
-      box.onchange = () => this.petAction(pet.slot, "autoSwap", box.checked);
+      box.onchange = () => {
+        this.petAction(pet.slot, "autoSwap", box.checked);
+        // Show the server's answer: if PetAutoSwap is refused the Pets data
+        // stays the same, so drop the fingerprint and redraw from it shortly.
+        setTimeout(() => {
+          if (body.dataset.content !== fingerprint) return;
+          delete body.dataset.content;
+          if (this.page === "player" && this.panel && !this.panel.hidden) this.renderDetails();
+        }, 1500);
+      };
     }
 
     const itemGroup = (title, list, bag) => {
@@ -924,8 +934,9 @@ export class FieldAssist {
 
   // dropItems is the one drop queue (#623, #619): the panel's single and
   // batch drops, the after-battle meat drop and route scripts all go
-  // through it. One item drops without asking; several ask once for the
-  // whole batch unless confirm is false (automation). Each ItemDrop puts one
+  // through it. One piece drops without asking; several pieces (several
+  // items, or one stack of more than one) ask once for the whole batch
+  // unless confirm is false (automation). Each ItemDrop puts one
   // piece on a free tile around the character, so the queue sends at most
   // as many requests as there are free tiles, then waits for the ground or
   // the character's position to change and continues until done.
@@ -934,25 +945,41 @@ export class FieldAssist {
     const picked = [...new Set(slots)].map((slot) => inventory.find((item) => item.slot === slot)).filter(Boolean);
     if (!picked.length) return false;
     if (this.drops) {
-      const known = new Set(this.drops.entries.map((entry) => entry.slot));
-      const added = picked.filter((item) => !known.has(item.slot));
-      for (const item of added) this.drops.entries.push({ slot: item.slot, id: item.id, name: item.name });
-      this.drops.total += added.reduce((sum, item) => sum + (item.pile || 1), 0);
+      // Merge into the running queue. A slot already queued counts only the
+      // pieces it does not track yet: a drained entry whose slot got new
+      // pieces (same id or not) adds them all, so the progress stays right.
+      for (const item of picked) {
+        const pile = item.pile || 1;
+        const entry = this.drops.entries.find((it) => it.slot === item.slot);
+        if (!entry) {
+          this.drops.entries.push({ slot: item.slot, id: item.id, name: item.name, left: pile });
+          this.drops.total += pile;
+          continue;
+        }
+        this.drops.total += Math.max(0, pile - (entry.id === item.id ? entry.left ?? 0 : 0));
+        Object.assign(entry, { id: item.id, name: item.name, left: pile });
+      }
       this.tickDrops(now);
       return true;
     }
-    if (ask && picked.length > 1) {
-      const total = picked.reduce((sum, item) => sum + (item.pile || 1), 0);
-      if (!confirm(`要丢掉这 ${picked.length} 样道具（共 ${total} 个）吗？\n${picked.map((item) => item.name).join("、")}`)) return false;
+    const total = picked.reduce((sum, item) => sum + (item.pile || 1), 0);
+    if (ask && total > 1) {
+      const prompt = picked.length > 1 ? `要丢掉这 ${picked.length} 样道具（共 ${total} 个）吗？\n${picked.map((item) => item.name).join("、")}`
+        : `要丢掉 ${picked[0].name}（共 ${total} 个）吗？`;
+      if (!confirm(prompt)) return false;
     }
     this.drops = { entries: picked.map((item) => ({ slot: item.slot, id: item.id, name: item.name })),
-      total: picked.reduce((sum, item) => sum + (item.pile || 1), 0), done: 0, waitUntil: -Infinity, sent: 0, stalls: 0, note: "" };
+      total, done: 0, waitUntil: -Infinity, sent: 0, stalls: 0, note: "" };
     for (const item of picked) this.dropSelection.delete(item.slot);
     this.tickDrops(now);
     return true;
   }
 
-  stopDrops(status) {
+  // stopDrops ends the queue; outcome is "done" when every piece left the
+  // bag, "stopped" by hand or timeout, "refused" when the server kept
+  // refusing. A route script's dropitem step fails unless it is "done".
+  stopDrops(status, outcome = "stopped") {
+    if (this.drops) this.drops.outcome = outcome;
     this.drops = null;
     this.dropStatus = status;
     if (this.page === "player" && this.panel && !this.panel.hidden) this.renderDetails();
@@ -988,14 +1015,14 @@ export class FieldAssist {
       this.dropStatus = status;
       if (this.page === "player" && this.panel && !this.panel.hidden) this.renderDetails();
     };
-    if (!left) return this.stopDrops(progress);
+    if (!left) return this.stopDrops(progress, "done");
     const { field, battle, blocked } = this.host.state();
     if (battle || blocked || !field?.self) return show(`${progress} · 等待回到地图`);
     if (now < queue.waitUntil) return show(progress + queue.note);
     if (queue.sent && queue.done === queue.sentAt) {
       // The last chunk changed nothing although tiles looked free: the server
       // refused it (locked item, busy). Stop instead of resending forever.
-      if (++queue.stalls >= 3) return this.stopDrops(`${progress} · 服务端没有接受，已停止`);
+      if (++queue.stalls >= 3) return this.stopDrops(`${progress} · 服务端没有接受，已停止`, "refused");
     }
     const free = this.freeDropTiles(field);
     if (!free) {
@@ -1502,6 +1529,7 @@ export class FieldAssist {
       run.mapSequence = this.mapSequence;
       run.walkIssued = false;
       run.dropIssued = false;
+      run.dropQueue = null;
     }
     const next = () => {
       this.clearTarget();
@@ -1509,7 +1537,10 @@ export class FieldAssist {
       run.entered = false;
     };
     this.show(`第 ${step.line} 行 · ${step.text}`);
-    if (now >= run.deadline) return this.finish(`第 ${step.line} 行等待超时`);
+    if (now >= run.deadline) {
+      if (step.op === "drop" && run.dropQueue && this.drops === run.dropQueue) this.stopDrops("丢弃超时，已停止");
+      return this.finish(`第 ${step.line} 行等待超时`);
+    }
     const changedMap = field.floor !== run.floor || run.mapSequence !== this.mapSequence;
     if (step.op === "floor") {
       if (field.floor === step.args[0]) next();
@@ -1529,10 +1560,13 @@ export class FieldAssist {
         run.dropIssued = true;
         run.deadline = now + 600000; // the ground clears only as dropped items vanish
         const items = this.host.details?.().inventory?.items ?? [];
-        const slots = items.filter((item) => item.slot >= 9 && step.names.some((part) => item.name.includes(part))).map((item) => item.slot);
+        const slots = items.filter((item) => item.slot >= 9 && step.names.includes(item.name)).map((item) => item.slot);
         if (!slots.length || !this.dropItems(slots, { confirm: false, now })) return next();
+        run.dropQueue = this.drops;
       }
-      if (!this.drops) next();
+      if (this.drops === run.dropQueue) return;
+      if (run.dropQueue?.outcome !== "done") return this.finish(`第 ${step.line} 行丢弃未完成：${this.dropStatus || "队列已停止"}`);
+      next();
     } else if (step.op === "walk" || step.op === "exit") {
       const [x, y] = step.args;
       const expected = run.steps[run.cursor + 1];

@@ -570,7 +570,7 @@ function dropHarness(items, t) {
       putGround(...tile);
     }
   };
-  return { assist, field, sent, prompts, serve, putGround, deny: () => { approve = false; } };
+  return { assist, field, state, sent, prompts, serve, putGround, deny: () => { approve = false; } };
 }
 
 test("dropping one item sends ItemDrop without asking", (t) => {
@@ -650,6 +650,95 @@ test("route scripts drop matching items through the same queue", (t) => {
   h.assist.tick(1310);
   assert.equal(h.assist.run, null);
   assert.equal(h.assist.status, "路线已完成");
+});
+
+test("the single drop button asks once for a stack of more than one piece", (t) => {
+  const denied = dropHarness([{ slot: 12, id: 7, name: "肉", pile: 20 }], t);
+  denied.deny();
+  assert.equal(denied.assist.dropItems([12], { now: 0 }), false);
+  assert.deepEqual(denied.prompts, ["要丢掉 肉（共 20 个）吗？"]);
+  assert.deepEqual(denied.sent, []);
+  const h = dropHarness([{ slot: 12, id: 7, name: "肉", pile: 20 }], t);
+  assert.equal(h.assist.dropItems([12], { now: 0 }), true);
+  assert.equal(h.prompts.length, 1);
+  assert.equal(h.sent.length, 8, "the whole stack goes through the queue");
+  assert.equal(h.assist.drops.total, 20);
+});
+
+test("route dropitem matches whole item names only", (t) => {
+  const h = dropHarness([{ slot: 10, id: 1, name: "石", pile: 1 }, { slot: 11, id: 2, name: "石斧", pile: 1 },
+    { slot: 12, id: 3, name: "宝石", pile: 1 }], t);
+  h.assist.start(0, "route", "丢弃道具 石\nend");
+  h.assist.tick(10);
+  assert.deepEqual(h.sent, [10]);
+  const none = dropHarness([{ slot: 11, id: 2, name: "石斧", pile: 1 }], t);
+  none.assist.start(0, "route", "dropitem 石\nend");
+  none.assist.tick(10);
+  assert.deepEqual(none.sent, [], "a partial name drops nothing");
+});
+
+test("a route dropitem fails when its queue is stopped, refused or times out", (t) => {
+  const stopped = dropHarness([{ slot: 10, id: 1, name: "肉", pile: 9 }], t);
+  stopped.assist.start(0, "route", "dropitem 肉\nend");
+  stopped.assist.tick(10);
+  stopped.assist.stopDrops("已停止丢弃");
+  stopped.assist.tick(20);
+  assert.equal(stopped.assist.run, null);
+  assert.match(stopped.assist.status, /第 1 行丢弃未完成/);
+
+  const refused = dropHarness([{ slot: 10, id: 1, name: "肉", pile: 1 }], t);
+  refused.assist.start(0, "route", "dropitem 肉\nend");
+  refused.assist.tick(10);
+  for (let k = 1; k <= 4; k++) { refused.sent.length = 0; refused.assist.tick(k * 1300); }
+  assert.equal(refused.assist.run, null);
+  assert.match(refused.assist.status, /第 1 行丢弃未完成.*服务端没有接受/);
+
+  const slow = dropHarness([{ slot: 10, id: 1, name: "肉", pile: 9 }], t);
+  slow.assist.start(0, "route", "dropitem 肉\nend");
+  slow.assist.tick(10);
+  slow.state.battle = {};
+  slow.assist.tick(600020);
+  slow.state.battle = null;
+  slow.assist.tick(600030);
+  assert.equal(slow.assist.run, null);
+  assert.match(slow.assist.status, /第 1 行等待超时/);
+  assert.equal(slow.assist.drops, null, "the timeout stops the drop queue too");
+  assert.equal(slow.assist.dropStatus, "丢弃超时，已停止");
+});
+
+test("new items merge into a running drop queue and count once", (t) => {
+  const items = [{ slot: 10, id: 1, name: "肉", pile: 1 }, { slot: 11, id: 2, name: "花", pile: 9 }];
+  const h = dropHarness(items, t);
+  h.assist.dropItems([10, 11], { confirm: false, now: 0 });
+  assert.equal(h.assist.drops.total, 10);
+  h.serve();
+  h.assist.tickDrops(1300);
+  assert.equal(h.assist.dropStatus, "已丢 8/10 · 周围地面已满，移动或等地上的东西消失后继续");
+  // After battle new meat lands in slot 10 (same id) while the queue still runs.
+  h.state.field.actors.clear();
+  items.push({ slot: 10, id: 1, name: "肉", pile: 2 });
+  h.assist.dropItems([10, 11], { confirm: false, now: 1400 });
+  assert.equal(h.assist.drops.total, 12, "the drained slot adds its new pieces, the running one adds nothing");
+  assert.equal(h.prompts.length, 0);
+  h.assist.tickDrops(2400);
+  assert.deepEqual(h.sent, [10, 10, 11, 11]);
+  h.serve();
+  h.assist.tickDrops(3700);
+  assert.equal(h.assist.drops, null);
+  assert.equal(h.assist.dropStatus, "已丢 12/12");
+});
+
+test("the drop queue waits during battle and resumes after it", (t) => {
+  const h = dropHarness([{ slot: 10, id: 1, name: "肉", pile: 3 }], t);
+  h.state.battle = {};
+  h.assist.dropItems([10], { confirm: false, now: 0 });
+  assert.deepEqual(h.sent, []);
+  assert.equal(h.assist.dropStatus, "已丢 0/3 · 等待回到地图");
+  h.assist.tickDrops(5000);
+  assert.deepEqual(h.sent, [], "nothing is sent in battle");
+  h.state.battle = null;
+  h.assist.tickDrops(6000);
+  assert.deepEqual(h.sent, [10, 10, 10]);
 });
 
 test("player tab buttons send the native pet and item requests", () => {
