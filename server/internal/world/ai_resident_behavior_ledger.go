@@ -192,6 +192,16 @@ func (q *ResidentExchangeQuota) reserve(day, tier string, limit int) bool {
 	return true
 }
 
+// release returns a slot reserve took when the exchange did not go through
+// (#618). A slot from an earlier day is already gone with that day's count.
+func (q *ResidentExchangeQuota) release(day, tier string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.Day == day && q.Counts[tier] > 0 {
+		q.Counts[tier]--
+	}
+}
+
 func (q *ResidentExchangeQuota) snapshot() (string, map[string]int) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
