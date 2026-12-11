@@ -5,7 +5,8 @@ const initial = {
   route: "# walkpos X Y\n# waitmap 楼层号\nencounter 1\nwaitbattle\nend",
 };
 const defaultPolicy = { reduce: true, stationary: true, recovery: false, autoFlee: false, medicine: true, spirits: true, waterBreath: false,
-  healHP: 65, petHP: 70, keepMP: 25, pauseEncounterHP: 0, resumeEncounterHP: 85, combatLog: true };
+  healHP: 65, petHP: 70, keepMP: 25, pauseEncounterHP: 0, resumeEncounterHP: 85, combatLog: true,
+  petSwap: false, petSwapHP: 30, petSwapLoyalty: 60, petSwapDown: true, petSwapRide: false };
 const battleModes = { manual: "手动战斗", auto: "自动战斗", quick: "快速战斗" };
 const actionLabels = {
   attack: "攻击", counter: "反击", heal: "治疗", revive: "复活", magic: "施法", item: "使用道具",
@@ -360,7 +361,7 @@ export class FieldAssist {
     const tabs = element("nav", "", dialog, { class: "sa-assist-tabs", "aria-label": "设置分类" });
     const body = element("div", "", dialog, { class: "sa-assist-settings-body" });
     const pages = new Map();
-    for (const [id, label] of [["battle", "战斗"], ["player", "人物出招"], ["pet", "战宠出招"], ["recovery", "战外恢复"], ["display", "显示"]]) {
+    for (const [id, label] of [["battle", "战斗"], ["player", "人物出招"], ["pet", "战宠出招"], ["recovery", "战外恢复"], ["petswap", "自动换宠"], ["display", "显示"]]) {
       const button = element("button", label, tabs, { type: "button" });
       const section = element("section", "", body, { class: "sa-assist-page", "aria-label": label });
       pages.set(id, { button, section });
@@ -388,11 +389,15 @@ export class FieldAssist {
         ["healHP", "人物体力低于 (%)", "number"], ["petHP", "战宠或骑宠体力低于 (%)", "number"], ["keepMP", "保留气力 (%)", "number"],
         ["pauseEncounterHP", "暂停遇敌体力 (%)，0 为关闭", "number", 99],
         ["resumeEncounterHP", "恢复遇敌体力 (%)", "number", 100]]],
+      ["petswap", [["petSwap", "战斗外自动换宠"], ["petSwapHP", "出战宠物体力低于 (%) 就换，0 为不看", "number"],
+        ["petSwapLoyalty", "出战宠物忠诚度低于就换，0 为不看", "number", 100], ["petSwapDown", "上一场倒下的，下一场前换一只能战斗的"],
+        ["petSwapRide", "允许动骑乘的宠物（下骑去战斗，或换掉同时出战的那一份）"]]],
       ["display", [["combatLog", "快速战斗时显示战况"]]],
     ]) {
       for (const args of fields) option(pages.get(id).section, ...args);
     }
     element("small", "在右侧「常用」开启自动恢复后使用这些规则。", pages.get("recovery").section);
+    element("small", "只在战斗外换，只会把人物窗口宠物页里勾了「自动换宠」的宠物换上场，间隔至少 1 分钟。", pages.get("petswap").section);
     dialog.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -515,7 +520,8 @@ export class FieldAssist {
     const config = { regularEncounters: !p.reduce, hunt, healHP: p.recovery ? p.healHP : 0,
       petHP: p.recovery ? p.petHP : 0, keepMP: p.recovery ? p.keepMP : 0,
       medicine: p.recovery && p.medicine, spirits: p.recovery && p.spirits, waterBreath: p.recovery && p.waterBreath,
-      pauseEncounterHP: p.pauseEncounterHP, resumeEncounterHP: Math.max(p.pauseEncounterHP + 1, p.resumeEncounterHP) };
+      pauseEncounterHP: p.pauseEncounterHP, resumeEncounterHP: Math.max(p.pauseEncounterHP + 1, p.resumeEncounterHP),
+      petSwap: p.petSwap, petSwapHP: p.petSwapHP, petSwapLoyalty: p.petSwapLoyalty, petSwapDown: p.petSwapDown, petSwapRide: p.petSwapRide };
     const fingerprint = JSON.stringify(config);
     if (fingerprint === this.sentPolicy) return;
     this.sentPolicy = fingerprint;
