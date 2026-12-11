@@ -353,6 +353,18 @@ func (w *World) releaseResidentSharedAssist(p *aiActorProfile) {
 // the MP reserve.
 func (w *World) residentCanFieldRecover(e *entity) bool {
 	policy, _ := e.fieldRecoveryPolicy()
+	return w.residentCanFieldRecoverWith(e, policy)
+}
+
+// residentGoalFieldRecovery is the field recovery a resident's goal segment
+// runs with (startAssistTask): the assist defaults with the 40/80 hold.
+func residentGoalFieldRecovery() fieldRecovery {
+	policy := basicResidentFieldRecovery()
+	policy.setEncounterThresholds(40, 80)
+	return policy
+}
+
+func (w *World) residentCanFieldRecoverWith(e *entity, policy fieldRecovery) bool {
 	if policy.medicine && w.residentRecoverySlotFor(e, true, false, 1) >= 0 {
 		return true
 	}

@@ -55,8 +55,10 @@ func (w *World) residentGoalRecovered(e *entity) bool {
 		return false
 	}
 	if g.supplies {
-		policy, _ := e.fieldRecoveryPolicy()
-		return w.residentCanFieldRecover(e) && !w.belowEncounterHP(e, max(policy.resumeAt, 80))
+		// Judged by the policy the next segment will run with, not the
+		// resident's idle one.
+		policy := residentGoalFieldRecovery()
+		return w.residentCanFieldRecoverWith(e, policy) && !w.belowEncounterHP(e, policy.resumeAt)
 	}
 	return true
 }
@@ -97,8 +99,8 @@ func (w *World) prepareResidentGoalTraining(e *entity, d residentTrainingDestina
 	default:
 		return false, false
 	}
-	policy, _ := e.fieldRecoveryPolicy()
-	if w.belowEncounterHP(e, max(policy.pauseBelow, 40)) && !w.residentCanFieldRecover(e) {
+	policy := residentGoalFieldRecovery()
+	if w.belowEncounterHP(e, policy.pauseBelow) && !w.residentCanFieldRecoverWith(e, policy) {
 		return false, false
 	}
 	return true, false
