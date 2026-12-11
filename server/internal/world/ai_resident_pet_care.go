@@ -1,7 +1,9 @@
 package world
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -444,6 +446,58 @@ func (w *World) residentUsefulCharmTreatment(e *entity) bool {
 		}
 	}
 	return false
+}
+
+// residentLoyaltyCharmPet is the pet a charm treatment would make obey
+// (#633, #610 phase 2): the battle pet, or another carried pet in order of
+// its combat role, whose loyalty is below the safe line of 20 and reaches it
+// once the stylist has raised the resident's charm within a quarter of its
+// discretionary cash, as residentCharmTrainingRoute budgets. Loyalty follows
+// the native formula (CHAR_complianceParameter): it rises with the owner's
+// charm. Below 20 a pet attacks its owner or runs away in most turns
+// (BATTLE_PetLoyalCheck), so the danger rules and the sea routes stop it. It
+// returns nil when a carried pet already obeys (the ordinary pet choice puts
+// it out) or when no affordable treatment helps. No level ratio is involved.
+func (w *World) residentLoyaltyCharmPet(e *entity) *Pet {
+	if e.char.Charm >= 100 || e.pets == nil {
+		return nil
+	}
+	var pets []*Pet
+	for slot, pet := range e.pets.Pets {
+		if !w.residentBattlePetAvailable(e, slot) {
+			continue
+		}
+		if w.petLoyalty(e, pet) >= residentSafeBattleLoyalty {
+			return nil
+		}
+		pets = append(pets, pet)
+	}
+	battle := w.petAt(e, e.pets.Battle)
+	slices.SortStableFunc(pets, func(a, b *Pet) int {
+		return cmp.Or(cmp.Compare(b2i(b == battle), b2i(a == battle)),
+			cmp.Compare(w.scoreResidentPetRole(e, b, true), w.scoreResidentPetRole(e, a, true)))
+	})
+	budget := w.residentDiscretionaryGold(e) / 4
+	for _, pet := range pets {
+		probe, spent := *e, 0
+		for probe.char.Charm < 100 {
+			cost := charmCost(&probe.char)
+			if spent+cost > budget {
+				break
+			}
+			spent += cost
+			probe.char.Charm = min(100, probe.char.Charm+5)
+			if w.petLoyalty(&probe, pet) >= residentSafeBattleLoyalty {
+				return pet
+			}
+		}
+	}
+	return nil
+}
+
+// residentLoyaltyCharmPurpose names the charm treatment for that pet.
+func residentLoyaltyCharmPurpose(pet *Pet) string {
+	return fmt.Sprintf("恢复魅力，让%s的忠诚回到 %d 以上", pet.displayName(), residentSafeBattleLoyalty)
 }
 
 // Price the full course at native rates. This optional investment may use

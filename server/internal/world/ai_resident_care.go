@@ -12,7 +12,8 @@ import (
 
 // residentCharmPurpose is why more charm is worth buying now, or "".
 // Charm makes replacement captures and weaker reserve pets practical, or
-// lifts the loyalty a training route requires. Once the roster has a
+// lifts the loyalty a training route requires, or brings a pet that would
+// turn on its owner back to the safe line (#633). Once the roster has a
 // reliable pet, stop spending on charm.
 func (w *World) residentCharmPurpose(e *entity) string {
 	if e.char.Charm < 25 && w.residentNeedsReplacementPet(e) && w.residentUsefulCharmTreatment(e) {
@@ -20,6 +21,9 @@ func (w *World) residentCharmPurpose(e *entity) string {
 	}
 	if route := w.residentCharmTrainingRoute(e); route != "" {
 		return "恢复魅力准备走" + route
+	}
+	if pet := w.residentLoyaltyCharmPet(e); pet != nil {
+		return residentLoyaltyCharmPurpose(pet)
 	}
 	return ""
 }

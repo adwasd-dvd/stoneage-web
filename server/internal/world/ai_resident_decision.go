@@ -101,7 +101,7 @@ var residentOptionPrior = map[string]struct {
 }{
 	residentOptionClinic:     {residentGapSupplies, .9, 8, ""},
 	residentOptionPetClinic:  {residentGapSupplies, .85, 8, ""},
-	residentOptionPetLoyalty: {residentGapLoyalty, .6, 15, ""},
+	residentOptionPetLoyalty: {residentGapLoyalty, .6, 15, residentGapPet},
 	residentOptionPetTrain:   {residentGapPet, .5, 30, ""},
 	residentOptionPetCatch:   {residentGapPet, .4, 30, residentGapPetQuality},
 	residentOptionPetSwap:    {residentGapPetQuality, .7, 3, ""},
@@ -109,6 +109,71 @@ var residentOptionPrior = map[string]struct {
 	residentOptionGear:       {residentGapGear, .6, 10, ""},
 	residentOptionParty:      {residentGapChar, .5, 5, ""},
 	residentOptionHubTravel:  {residentGapRoute, .7, 10, ""},
+}
+
+// residentResumesTraining marks the options that go straight to a training
+// area: a usable spot the diagnosis found, or the careful retry (#633).
+func residentResumesTraining(o residentDecisionOption) bool {
+	switch o.Kind {
+	case residentOptionTrainSpot, residentOptionLowerSpot, residentOptionRetrySpot:
+		return true
+	}
+	return false
+}
+
+// residentPreferTraining keeps a waiting resident on a usable training option
+// (#633). In the #634 replays residents whose spots had just been freed took
+// freight, quests or the trip back to the hub instead, and kept waiting. With
+// a training option in the list the trip to the hub is left out, and other
+// work stays only when it beats the best training option by the rule's
+// dominance margins. Remedies for other gaps compete as before.
+func residentPreferTraining(opts []residentDecisionOption) []residentDecisionOption {
+	best := -1
+	for i, o := range opts {
+		if residentResumesTraining(o) && (best < 0 || o.GainPerHour > opts[best].GainPerHour) {
+			best = i
+		}
+	}
+	if best < 0 {
+		return opts
+	}
+	for i := range opts {
+		opts[i].Training = residentResumesTraining(opts[i])
+	}
+	top := opts[best].GainPerHour
+	return slices.DeleteFunc(opts, func(o residentDecisionOption) bool {
+		switch o.Kind {
+		case residentOptionHubTravel:
+			return true
+		case residentOptionActivity:
+			return !residentDominates(o.GainPerHour, top)
+		}
+		return false
+	})
+}
+
+// residentDominatesTraining reports that option i is a training option, or
+// that no training option is open, or that it beats the best one by the
+// dominance margins.
+func residentDominatesTraining(opts []residentDecisionOption, i int) bool {
+	if residentResumesTraining(opts[i]) {
+		return true
+	}
+	top, found := 0.0, false
+	for _, o := range opts {
+		if residentResumesTraining(o) {
+			top, found = max(top, o.GainPerHour), true
+		}
+	}
+	return !found || residentDominates(opts[i].GainPerHour, top)
+}
+
+// residentDominates reports whether a gain beats another by both margins.
+func residentDominates(gain, other float64) bool {
+	if other <= 0 {
+		return gain > 0
+	}
+	return gain >= other*residentDecisionMarginRatio && gain-other >= residentDecisionMarginGain
 }
 
 // Options that aim to resume training learn from realized outcomes.
@@ -128,6 +193,8 @@ type residentDecisionOption struct {
 	Risk        string  `json:"risk"`
 	Source      string  `json:"source"`
 	Setup       int     `json:"setupMinutes,omitempty"`
+	// Training marks an option that goes straight to a training area (#633).
+	Training bool `json:"training,omitempty"`
 	// run executes the option and reports whether it took effect.
 	run func(w *World, e *entity, c *residentWaitCap, now time.Time) bool
 }
@@ -207,18 +274,26 @@ func (w *World) residentDecisionOptions(e *entity, d residentTrainingDiagnosis) 
 			return true
 		})
 	}
-	if pet, _ := w.residentPetNeedingFood(e); pet != nil {
-		if w.residentPetFoodReady(e) {
-			fix(residentOptionPetLoyalty, "喂养或购买宠物食品提高忠诚", func(w *World, e *entity, _ *residentWaitCap, _ time.Time) bool {
-				e.aiActor.resident.nextPetCare = time.Time{}
-				return w.stepResidentPetCare(e)
-			})
-		}
-	} else if route := w.residentCharmTrainingRoute(e); route != "" && w.residentCharmRecoveryReady(e) {
-		fix(residentOptionPetLoyalty, "恢复魅力提高宠物忠诚，再走"+route, func(w *World, e *entity, _ *residentWaitCap, _ time.Time) bool {
+	charm := func(label string) {
+		fix(residentOptionPetLoyalty, label, func(w *World, e *entity, _ *residentWaitCap, _ time.Time) bool {
 			e.aiActor.resident.nextCharmCare = time.Time{}
 			return w.startResidentCharmScript(e)
 		})
+	}
+	// Food first when there is some; otherwise the stylist, also for a
+	// battle pet that would turn on its owner (#633: a resident without pet
+	// food was offered no loyalty remedy at all).
+	if pet, _ := w.residentPetNeedingFood(e); pet != nil && w.residentPetFoodReady(e) {
+		fix(residentOptionPetLoyalty, "喂养或购买宠物食品提高忠诚", func(w *World, e *entity, _ *residentWaitCap, _ time.Time) bool {
+			e.aiActor.resident.nextPetCare = time.Time{}
+			return w.stepResidentPetCare(e)
+		})
+	} else if !w.residentCharmRecoveryReady(e) {
+		// no stylist trip now
+	} else if pet := w.residentLoyaltyCharmPet(e); pet != nil {
+		charm(residentLoyaltyCharmPurpose(pet))
+	} else if route := w.residentCharmTrainingRoute(e); route != "" {
+		charm("恢复魅力提高宠物忠诚，再走" + route)
 	}
 	petBid := residentBid{Goal: "pet", Reason: "决策点：先培养或更换战宠"}
 	if w.residentAbuPetPractice(e).target > 0 || w.residentPetPracticeOffer(e) >= 0 {
@@ -396,12 +471,13 @@ func (w *World) residentCharmRecoveryReady(e *entity) bool {
 }
 
 // residentDecisionCandidates are the options still open to the resident: not
-// tried in this episode, and not recently found unable to run.
+// tried in this episode, and not recently found unable to run. A training
+// option still open keeps the hub trip and weaker work out of the list.
 func (w *World) residentDecisionCandidates(e *entity, diag residentTrainingDiagnosis, now time.Time) []residentDecisionOption {
 	dp := &e.aiActor.resident.decision
-	return slices.DeleteFunc(w.residentDecisionOptions(e, diag), func(o residentDecisionOption) bool {
+	return residentPreferTraining(slices.DeleteFunc(w.residentDecisionOptions(e, diag), func(o residentDecisionOption) bool {
 		return slices.Contains(dp.tried, o.ID) || now.Before(dp.unavailable[o.ID])
-	})
+	}))
 }
 
 // residentDangerRetry is an area closed only by the resident's own old
@@ -699,11 +775,7 @@ func residentRuleChoice(opts []residentDecisionOption) (best int, dominant bool)
 	if len(opts) == 1 {
 		return best, true
 	}
-	top, second := opts[best].GainPerHour, opts[order[1]].GainPerHour
-	if second <= 0 {
-		return best, top > 0
-	}
-	return best, top >= second*residentDecisionMarginRatio && top-second >= residentDecisionMarginGain
+	return best, residentDominates(opts[best].GainPerHour, opts[order[1]].GainPerHour)
 }
 
 // residentCombatOption reports whether an option keeps the resident in fights.
@@ -736,15 +808,21 @@ func (w *World) residentExpectedXP(o residentDecisionOption) float64 {
 	return xp
 }
 
-// residentFallbackChoice picks without the model. Options that keep the
-// resident fighting go first, unless combat is unsafe, when recovery goes
-// first; within a tier, the higher learned or expected XP per hour wins, and
-// the gain breaks ties.
+// residentFallbackChoice picks without the model. A usable training option
+// goes first, then other options that keep the resident fighting, unless
+// combat is unsafe, when recovery goes first; within a tier, the higher
+// learned or expected XP per hour wins, and the gain breaks ties.
 func (w *World) residentFallbackChoice(opts []residentDecisionOption, d residentTrainingDiagnosis) int {
 	unsafe := residentCombatUnsafe(d)
 	tier := func(o residentDecisionOption) int {
 		if unsafe && (o.Kind == residentOptionClinic || o.Kind == residentOptionPetClinic) {
-			return 2
+			return 3
+		}
+		if d.disobedient && o.Kind == residentOptionPetLoyalty {
+			return 3 // a pet that would turn on its owner is fixed before any fight (#633)
+		}
+		if residentResumesTraining(o) {
+			return 2 // a usable training option before other fights (#633)
 		}
 		if residentCombatOption(o) {
 			return 1
@@ -851,7 +929,7 @@ type residentDecisionFacts struct {
 	Tried       []string                  `json:"tried,omitempty"`
 }
 
-const residentDecisionPrompt = "居民在等待练级路线，规则已经诊断原因并准备好选项。decision.diagnosis 是逐个练级点未通过的检查（route_level 等级、pet_level 战宠、loyalty 忠诚、hp_supplies 耐久补给、danger 危险战报、reachability 可达、bag_full 背包、gear 装备、xp 经验过低）和汇总缺口 gaps。decision.options 是可执行的选项：gainPerHour 是预计每小时居民评分，xpPerHour 是每小时经验，risk 是风险，source 说明数字来自自己实测、他人实测、估算、以往决策结果还是行动打分。只能从 options 的 id 中选一个填入 goal，不要编造新动作。收益接近时，可按 personality 和 playStyle 选更合性格的一项。reason 用一句简短中文说明。输出 JSON 对象，包含 goal 和 reason。"
+const residentDecisionPrompt = "居民在等待练级路线，规则已经诊断原因并准备好选项。decision.diagnosis 是逐个练级点未通过的检查（route_level 等级、pet_level 战宠、loyalty 忠诚、hp_supplies 耐久补给、danger 危险战报、reachability 可达、bag_full 背包、gear 装备、xp 经验过低）和汇总缺口 gaps。decision.options 是可执行的选项：gainPerHour 是预计每小时居民评分，xpPerHour 是每小时经验，risk 是风险，source 说明数字来自自己实测、他人实测、估算、以往决策结果还是行动打分；training 为 true 的选项直接去能用的练级区，收益接近时优先选它。只能从 options 的 id 中选一个填入 goal，不要编造新动作。收益接近时，可按 personality 和 playStyle 选更合性格的一项。reason 用一句简短中文说明。输出 JSON 对象，包含 goal 和 reason。"
 
 type residentDecisionPending struct {
 	started time.Time
@@ -1053,7 +1131,13 @@ func (w *World) stepResidentTrainingDecision(e *entity, c *residentWaitCap, now 
 	diag := w.diagnoseResidentTraining(e, c.reason)
 	opts := w.residentDecisionCandidates(e, diag, now)
 	obvious := residentObviousFix(diag, opts)
-	if elapsed < remedyAfter && obvious < 0 {
+	// A usable standard training spot is taken as early as an obvious fix
+	// (#633): a resident whose spot has just opened should not sit out the
+	// remedy threshold first. Lower-tier spots keep waiting for the remedy
+	// rung, where the ladder enables them.
+	if elapsed < remedyAfter && obvious < 0 && !slices.ContainsFunc(opts, func(o residentDecisionOption) bool {
+		return o.Kind == residentOptionTrainSpot
+	}) {
 		return false, false
 	}
 	if len(opts) == 0 {
@@ -1072,6 +1156,9 @@ func (w *World) decideResidentTraining(e *entity, c *residentWaitCap, now time.T
 	dp := &e.aiActor.resident.decision
 	w.keepResidentLowerTier(e, c, now)
 	pending := &residentDecisionPending{started: now, options: opts, diag: diag, minutes: int(now.Sub(c.since) / time.Minute)}
+	if obvious >= 0 && !residentDominatesTraining(opts, obvious) {
+		obvious = -1 // a usable training option comes before a fix of equal worth (#633)
+	}
 	if obvious >= 0 {
 		pending.obvious = true
 		return w.executeResidentDecision(e, c, now, pending, obvious, "obvious", "")

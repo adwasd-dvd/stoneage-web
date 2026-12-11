@@ -389,7 +389,7 @@ func TestResidentDecisionWaitsForTheLadderUnlessAFixIsObvious(t *testing.T) {
 			t.Fatalf("the obvious fix should fire before the remedy rung: %+v", stats)
 		}
 		// Healthy again, the resident can ride the transport to a fitting
-		// spot: an ordinary option, which waits for the remedy rung.
+		// spot (taken early too: TestResidentDecisionTakesAFreedTrainingSpotEarly).
 		e.char.HP, r.returning = -1, false
 		d = w.diagnoseResidentTraining(e, residentVillageWait)
 		opts = w.residentDecisionOptions(e, d)
