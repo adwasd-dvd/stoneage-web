@@ -70,6 +70,8 @@ type Pet struct {
 	// 宠物融合（petfusion 包，#584）：Fused 是 CHAR_FUSIONBEIT（1 = 宠物蛋或融合宠）；Egg 是还没孵化的蛋，旧存档都没有
 	Fused int     `json:"fused,omitempty"`
 	Egg   *PetEgg `json:"egg,omitempty"`
+	// AutoSwap 是宠物窗口的"自动换宠"勾选（#623）：辅助只会派出勾选了的宠物
+	AutoSwap bool `json:"autoSwap,omitempty"`
 }
 
 // PetEgg 是宠物蛋要记的东西（PETFUSION_AddEgg / SetNewEgg）。
@@ -347,6 +349,7 @@ func (w *World) petInfo(e *entity, i int) proto.PetInfo {
 	if p.Fused > 0 {
 		info.Fused = true // 融合宠与宠物蛋（#584）
 	}
+	info.AutoSwap = p.AutoSwap
 	if p.incubating() {
 		info.Egg = &proto.PetEgg{Feeds: p.Egg.Feeds, Wait: int(max(0, petfusion.FeedWait(p.Egg.Last, w.now().Unix()))),
 			Nutrient: slices.Clone(p.Egg.Nutrient[:])}
@@ -391,50 +394,85 @@ func (w *World) addPet(e *entity, p *Pet) int {
 // 战斗中不能改。
 func (w *World) PetState(charID, slot int, state string) {
 	w.Do(func() {
-		e := w.players[charID]
-		if e == nil || e.fight != nil || slot < 0 || slot >= PetSlots || e.pets.Pets[slot] == nil || e.pets.Pets[slot].Away {
-			return
+		if e := w.players[charID]; e != nil {
+			w.requestPetState(e, slot, state)
 		}
-		b := e.pets
-		bit := 1 << slot
-		if slot == b.Ride {
-			// 原客户端点骑着的宠物的状态钮：先下来（"R|P|-1"）再改成休息
-			w.dismount(e)
-			w.petsChanged(e)
-			return
+	})
+}
+
+// requestPetState is the one path that changes a pet's state outside battle:
+// the pet window, the shared assist's automatic swap and residents all go
+// through it (#623). It reports whether the pet now has the requested state.
+//
+// The ride pet follows lssproto_KS / lssproto_SPET: it cannot be picked as
+// the battle pet or put on standby. A pet that already fights can be mounted
+// afterwards (requestPetRide), which is how one pet ends up as both.
+func (w *World) requestPetState(e *entity, slot int, state string) bool {
+	if e.fight != nil || slot < 0 || slot >= PetSlots || e.pets.Pets[slot] == nil || e.pets.Pets[slot].Away {
+		return false
+	}
+	b := e.pets
+	bit := 1 << slot
+	if slot == b.Ride {
+		if state != "rest" {
+			return state == "battle" && b.Battle == slot
 		}
-		if b.Pets[slot].Egg != nil && state != "rest" {
-			w.sysMsg(e, "宠物蛋不能出战或待命。", colorYellow) // #584：蛋只能休息
-			return
-		}
-		switch state {
-		case "rest":
-			b.Standby &^= bit
-			if b.Battle == slot {
-				b.Battle = -1
-			}
-		case "standby":
-			n := 0
-			for i := 0; i < PetSlots; i++ {
-				if b.Standby&(1<<i) != 0 && i != slot {
-					n++
-				}
-			}
-			if n >= maxStandby {
-				break
-			}
-			b.Standby |= bit
-			if b.Battle == slot {
-				b.Battle = -1
-			}
-		case "battle":
-			if b.Pets[slot].HP <= 0 {
-				break
-			}
-			b.Battle = slot
-			b.Standby &^= bit
-		}
+		// 原客户端点骑着的宠物的状态钮：先下来（"R|P|-1"）再改成休息
+		w.dismount(e)
 		w.petsChanged(e)
+		return true
+	}
+	if b.Pets[slot].Egg != nil && state != "rest" {
+		w.sysMsg(e, "宠物蛋不能出战或待命。", colorYellow) // #584：蛋只能休息
+		return false
+	}
+	ok := false
+	switch state {
+	case "rest":
+		b.Standby &^= bit
+		if b.Battle == slot {
+			b.Battle = -1
+		}
+		ok = true
+	case "standby":
+		n := 0
+		for i := 0; i < PetSlots; i++ {
+			if b.Standby&(1<<i) != 0 && i != slot {
+				n++
+			}
+		}
+		if n >= maxStandby {
+			break
+		}
+		b.Standby |= bit
+		if b.Battle == slot {
+			b.Battle = -1
+		}
+		ok = true
+	case "battle":
+		if b.Pets[slot].HP <= 0 {
+			break
+		}
+		b.Battle = slot
+		b.Standby &^= bit
+		ok = true
+	}
+	w.petsChanged(e)
+	return ok
+}
+
+// PetAutoSwap is the pet window's "自动换宠" checkbox (#623): only pets ticked
+// here may be sent out by the shared assist. The flag stays with the pet.
+func (w *World) PetAutoSwap(charID, slot int, allow bool) {
+	w.Do(func() {
+		e := w.players[charID]
+		if e == nil {
+			return
+		}
+		if p := w.petAt(e, slot); p != nil && p.AutoSwap != allow {
+			p.AutoSwap = allow
+			w.petsChanged(e)
+		}
 	})
 }
 

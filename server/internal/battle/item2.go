@@ -233,7 +233,7 @@ func (b *Battle) transformAfter(f *Fighter, s *data.Skill, first int, ev *[]Even
 		if !t.Player || t.Side() == f.Side() || b.Rnd.IntN(100) >= 30 {
 			return
 		}
-		if t.riding() {
+		if t.mounted() {
 			t.Ride.Fell = true
 		}
 		if t.Pig <= 0 {
@@ -337,6 +337,7 @@ func (b *Battle) firekill(f *Fighter, c Command, ev *[]Event) {
 			ch := dmg * b.charaRatio(x, 2) / 10
 			pet := dmg - ch
 			x.Ride.HP -= pet
+			x.Ride.Sync()
 			if x.Ride.HP <= 0 {
 				x.Ride.HP, x.Ride.Fell, me.Fall = 0, true, true
 			}
@@ -378,6 +379,7 @@ func (b *Battle) toCallDragon(f *Fighter, c Command, ev *[]Event) {
 		if t.riding() {
 			pet := dmg / 2
 			t.Ride.HP -= pet
+			t.Ride.Sync()
 			if t.Ride.HP <= 0 {
 				t.Ride.HP, t.Ride.Fell, e.Fall = 0, true, true
 			}

@@ -583,9 +583,12 @@ func springProfessionTrap(attacker, defender *Fighter, ev *Event) {
 		var pet int
 		damage, pet = attacker.professionDefenceSplit(full)
 		attacker.Ride.HP = max(0, min(attacker.Ride.MaxHP, attacker.Ride.HP-pet))
+		attacker.Ride.Sync()
 		ev.PetDamage = max(0, pet)
 		ev.Fall = attacker.Ride.HP == 0
 		attacker.Ride.Fell = ev.Fall
+	} else if attacker.unseatDeadMount() {
+		ev.Fall = true
 	}
 	overkill := max(0, damage-attacker.HP)
 	attacker.HP = max(0, min(attacker.MaxHP, attacker.HP-damage))

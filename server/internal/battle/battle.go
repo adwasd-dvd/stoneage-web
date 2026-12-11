@@ -418,7 +418,10 @@ type Battle struct {
 	Turn int
 	// jointSeq numbers the multi-fighter combos of this battle (Event.Joint).
 	jointSeq int
-	Rnd      *rand.Rand
+	// sharedSeen is how many of this turn's events syncSharedMounts has
+	// already looked at: the ones after it belong to the current action.
+	sharedSeen int
+	Rnd        *rand.Rand
 	// GuardScale 是敌人选"防御"的权重倍率（rules.enemyGuardRate；0 当作 1 = 原版），NoEnemyGuard 为真时敌人完全不防御
 	GuardScale   float64
 	NoEnemyGuard bool
@@ -700,7 +703,9 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 	})
 
 	var ev []Event
+	b.sharedSeen = 0
 	b.withdrawPetsOfFlownPlayers(&ev)
+	b.syncSharedMounts(&ev)
 	b.settleActionRewards(nil, nil)
 	combos := b.planCombos(order, all)
 	for i := 0; i < len(order); {
@@ -732,9 +737,11 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 			i++
 		}
 		b.withdrawPetsOfFlownPlayers(&ev)
+		b.syncSharedMounts(&ev)
 		b.reviveKnockedOutPlayers(all, &ev)
 		b.settleActionRewards(actor, combined)
 	}
+	b.syncSharedMounts(&ev)
 	b.tickMagicStatus()
 	// 战场属性的回合数：到了就回到无属性（"BV|15|0|"）
 	if b.fieldTurns > 0 {
@@ -860,6 +867,7 @@ func (b *Battle) statusSeq(f *Fighter, c Command, ev *[]Event) (Command, bool) {
 			if f.riding() {
 				pet = poisonDown(f.Ride.Base, f.Ride.HP)
 				f.Ride.HP -= pet
+				f.Ride.Sync()
 			}
 			if down > 0 || pet > 0 {
 				f.HP -= down
@@ -1333,6 +1341,8 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	case dmg > 0 && d.Vanish > 0:
 		d.Vanish--
 		dmg, e.Result = 0, Vanished
+		// BATTLE_DamageSub still drops the rider of a ride pet with no HP.
+		e.Fall = d.unseatDeadMount()
 	case dmg > 0 && d.Absorb > 0:
 		d.Absorb--
 		d.HP = min(d.MaxHP, d.HP+dmg)
@@ -1345,6 +1355,7 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 		if a.HP <= 0 {
 			a.HP, a.KilledBy = 0, d.Slot
 		}
+		e.Fall = a.unseatDeadMount() // the reflected blow lands on the attacker
 		e.Result, e.Damage, e.HP, e.Status, e.ActorHP = Reflected, dmg, d.HP, d.Status(), a.HP
 		return e, false
 	case dmg > 0 && trapsHit:
@@ -1375,7 +1386,7 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 		dmg = max(1, d.HP/2)
 		a.HP = 1
 		e.ActorHP = a.HP
-		if d.riding() && 100 > 50+d.EquippedMagic.Dismount {
+		if d.mounted() && 100 > 50+d.EquippedMagic.Dismount {
 			d.Ride.Fell, e.Fall = true, true
 		}
 	}
@@ -1391,7 +1402,7 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 		e.PetDamage, e.Fall = d.rideSplit(&dmg)
 	}
 	// 落马术（BATTLE_S_FallGround）：打中、没有光镜守、不是自己人时 RAND(0,100) > 50 就落马
-	if o.fallRide && dmg > 0 && d.Side() != a.Side() && d.riding() && b.randi(0, 100) > 50+d.EquippedMagic.Dismount {
+	if o.fallRide && dmg > 0 && d.Side() != a.Side() && d.mounted() && b.randi(0, 100) > 50+d.EquippedMagic.Dismount {
 		d.Ride.Fell, e.Fall = true, true
 	}
 	d.HP -= dmg

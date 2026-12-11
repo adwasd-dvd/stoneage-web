@@ -13,6 +13,7 @@ type fieldAssist struct {
 	nextEncounter     time.Time
 	fieldRecovery
 	encounterRecovery encounterRecoveryState
+	petSwap           petSwapState
 }
 
 type fieldRecovery struct {
@@ -43,6 +44,7 @@ func (w *World) ConfigureAssist(charID int, config proto.AssistConfig) {
 			mp: max(0, min(95, config.KeepMP)), medicine: config.Medicine, spirits: config.Spirits,
 		}
 		a.fieldRecovery.setEncounterThresholds(config.PauseEncounterHP, config.ResumeEncounterHP)
+		a.petSwap.petSwapPolicy = petSwapPolicyFrom(config)
 		if a.pauseBelow == 0 {
 			if a.encounterRecovery.paused {
 				a.encounterRecovery.paused = false
@@ -112,7 +114,7 @@ func (w *World) assistStationary(e *entity, next *time.Time) {
 }
 
 func (w *World) tickAssistRecovery(e *entity) bool {
-	return w.useWaterBreathAssist(e) || w.tickFieldRecovery(e)
+	return w.useWaterBreathAssist(e) || w.tickAssistPetSwap(e) || w.tickFieldRecovery(e)
 }
 
 func (w *World) tickFieldRecovery(e *entity) bool {

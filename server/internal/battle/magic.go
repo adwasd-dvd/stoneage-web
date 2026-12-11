@@ -602,6 +602,7 @@ func (b *Battle) attackMagic(f *Fighter, c Command, ev *[]Event) {
 				ch = t.HP
 			}
 			t.Ride.HP -= pet
+			t.Ride.Sync()
 			if t.Ride.HP <= 0 {
 				t.Ride.HP, t.Ride.Fell, e.Fall = 0, true, true
 			}

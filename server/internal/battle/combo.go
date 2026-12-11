@@ -117,6 +117,7 @@ func (b *Battle) soloComboMember(f *Fighter, c Command, ok bool, cmds map[int]Co
 	b.afterAct(f, ev)
 	f.tickProfessionBoundary(ev)
 	b.withdrawPetsOfFlownPlayers(ev)
+	b.syncSharedMounts(ev)
 	b.reviveKnockedOutPlayers(cmds, ev)
 	b.settleActionRewards(f, nil)
 }
@@ -176,8 +177,11 @@ func (c *comboImpact) add(defender *Fighter, damage int, ev *Event) {
 func (c *comboImpact) apply(attacker, defender *Fighter, ev *Event) {
 	if defender.riding() && c.pet > 0 {
 		defender.Ride.HP = max(0, defender.Ride.HP-c.pet)
+		defender.Ride.Sync()
 		ev.Fall = defender.Ride.HP == 0
 		defender.Ride.Fell = ev.Fall
+	} else if c.player > 0 && defender.unseatDeadMount() {
+		ev.Fall = true
 	}
 	overkill := max(0, c.player-defender.HP)
 	defender.HP = max(0, defender.HP-c.player)

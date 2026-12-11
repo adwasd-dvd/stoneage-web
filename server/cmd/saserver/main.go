@@ -293,6 +293,11 @@ func main() {
 				if os.Getenv("STONEAGE_AI_RESIDENT_GOAL_SEGMENTS") == "1" {
 					w.EnableResidentGoalSegments()
 				}
+				// Residents use the assist's automatic pet swap (#623). Off
+				// by default until a paired isolated replay has been read.
+				if os.Getenv("STONEAGE_AI_RESIDENT_PET_SWAP") == "1" {
+					w.EnableResidentPetSwap()
+				}
 				// Party summon tier 4 may create up to two temporary,
 				// level-matched residents for a human (#495). Off by default.
 				if os.Getenv("STONEAGE_AI_SUMMON_SPARRING") == "1" {

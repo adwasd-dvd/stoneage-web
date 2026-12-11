@@ -311,7 +311,11 @@ func (w *World) joinRoom(room *battleRoom, m *entity, slot int) {
 	pet := -1
 	if i := m.pets.Battle; i >= 0 && m.pets.Pets[i] != nil && m.pets.Pets[i].HP > 0 && m.pets.Pets[i].Egg == nil { // 宠物蛋不出战（#584）
 		pet = i
-		b.Add(w.petFighter(m, i, slot+5))
+		pf := w.petFighter(m, i, slot+5)
+		b.Add(pf)
+		if i == m.pets.Ride && p.Ride != nil {
+			p.Ride.ShareHP(pf) // one pet in both roles has one HP (#623)
+		}
 	}
 	m.fight = &fight{room: room, b: b, slot: slot, pet: pet}
 	room.members = append(room.members, m)
