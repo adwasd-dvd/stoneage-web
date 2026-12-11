@@ -55,7 +55,7 @@ const instructions = {
   encounter: ["hunt", 1, 100], waitbattle: ["battle", 0, 0], end: ["stop", 0, 0],
 };
 const aliases = {
-  "走到": "walkpos", "等待地图": "waitmap", "遇敌": "encounter", "等待战斗": "waitbattle", "停止": "end",
+  "走到": "walkpos", "等待地图": "waitmap", "遇敌": "encounter", "等待战斗": "waitbattle", "停止": "end", "丢弃道具": "dropitem",
   "movement.walk_to": "walkpos", "movement.take_exit": "chmap", "movement.wait_map": "waitmap",
   "movement.wait_position": "waitpos", "combat.encounter_rounds": "encounter", "combat.wait_end": "waitbattle", "flow.finish": "end",
 };
@@ -68,6 +68,13 @@ export function parseRoute(source) {
     if (!text) continue;
     const [word, ...args] = text.split(/[\s,]+/);
     const name = Object.hasOwn(aliases, word) ? aliases[word] : word.toLowerCase();
+    if (name === "dropitem") {
+      // dropitem 名称[|名称…]：把道具栏里名字含这些字的道具都丢掉（与面板共用丢弃队列，不再确认）
+      const names = text.slice(word.length).trim().split("|").map((part) => part.trim()).filter(Boolean);
+      if (!names.length || names.some((part) => /[\s,]/.test(part))) throw new Error(`第 ${line} 行：「${name}」参数有误`);
+      steps.push({ op: "drop", args: [], names, line, text });
+      continue;
+    }
     const spec = Object.hasOwn(instructions, name) && instructions[name];
     if (!spec) throw new Error(`第 ${line} 行：未知指令「${name}」`);
     const [op, count, max] = spec;
@@ -139,6 +146,20 @@ function element(tag, text, parent, attributes = {}) {
   return node;
 }
 
+// itemActionKind mirrors the item window's double click (items.ts click /
+// useItem): an equipped item comes off, a bag equipment piece goes on, a
+// usable item is used on the character or, for "self or pet" items, on a
+// chosen target. Battle-only items, pet equipment (it needs a pet picked in
+// the item window) and jigsaw pieces get no button.
+export function itemActionKind(item) {
+  if (item.slot < 9) return "unequip";
+  if (item.type >= 29 && item.type <= 37) return "";
+  if (item.equip >= 0) return "equip";
+  if (!item.usable || item.field === 1 || item.image >= 25150 && item.image <= 25240) return "";
+  const target = item.target % 100;
+  return target === 0 ? "use" : target === 1 ? "useOn" : "";
+}
+
 export class FieldAssist {
   profile = { ...initial };
   policy = { ...defaultPolicy };
@@ -149,6 +170,10 @@ export class FieldAssist {
   battleSequence = 0;
   mapSequence = 0;
   selectingPoint = false;
+  drops = null;
+  dropStatus = "";
+  dropSelection = new Set();
+  itemTargets = new Map();
 
   constructor(stage, host) {
     this.host = host;
@@ -397,7 +422,7 @@ export class FieldAssist {
       for (const args of fields) option(pages.get(id).section, ...args);
     }
     element("small", "在右侧「常用」开启自动恢复后使用这些规则。", pages.get("recovery").section);
-    element("small", "只在战斗外换，只会把人物窗口宠物页里勾了「自动换宠」的宠物换上场，间隔至少 1 分钟。", pages.get("petswap").section);
+    element("small", "只在战斗外换，只会把辅助面板「人物」页里勾了「自动换宠」的宠物换上场，间隔至少 1 分钟。", pages.get("petswap").section);
     dialog.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -770,15 +795,7 @@ export class FieldAssist {
         ]];
       });
     } else {
-      const active = inventory?.items?.filter((item) => item.slot < 9) ?? [];
-      const bag = inventory?.items?.filter((item) => item.slot >= 9) ?? [];
-      details = [
-        [`${own?.name ?? ""} Lv.${own?.level ?? 0}`, [`HP ${fmt(own?.hp, own?.maxHp)} · 气 ${fmt(own?.mp, own?.maxMp)}`,
-          `攻 ${own?.atk ?? 0} · 防 ${own?.def ?? 0} · 敏 ${own?.agi ?? 0}`, `石币 ${(inventory?.gold ?? 0).toLocaleString()}`]],
-        ["装备", active.map((item) => item.name)],
-        ["宠物", (pets?.pets ?? []).map(petStats)],
-        [`道具 · ${bag.length} 格`, bag.map((item) => `${item.name} ×${item.pile || 1}`)],
-      ];
+      return this.renderPlayer(body, own, pets, inventory, battle, fmt, petStats);
     }
     const fingerprint = JSON.stringify(details);
     if (body.dataset.content === fingerprint) return;
@@ -789,6 +806,214 @@ export class FieldAssist {
       element("strong", name, group);
       for (const value of values.filter(Boolean)) element("div", value, group);
     }
+  }
+
+  // renderPlayer is the 人物 tab (#623): the character, the five carried pets
+  // with their state buttons and the 自动换宠 flag, and the items with use,
+  // equip / unequip and drop. Every button sends the request the native
+  // windows send (PetState, PetRide, PetAutoSwap, ItemUse, ItemMove,
+  // ItemDrop), so the server applies the same rules as manual play.
+  renderPlayer(body, own, pets, inventory, battle, fmt, petStats) {
+    const items = inventory?.items ?? [];
+    const petList = pets?.pets ?? [];
+    for (const slot of this.dropSelection) if (!items.some((item) => item.slot === slot)) this.dropSelection.delete(slot);
+    const fingerprint = JSON.stringify(["player", own?.name, own?.level, own?.hp, own?.maxHp, own?.mp, own?.maxMp, own?.atk, own?.def, own?.agi,
+      inventory?.gold, items, petList, pets?.battle, pets?.ride, !!battle, [...this.dropSelection], this.dropStatus, [...this.itemTargets]]);
+    if (body.dataset.content === fingerprint) return;
+    body.dataset.content = fingerprint;
+    body.replaceChildren();
+    const locked = !!battle;
+    const button = (parent, label, onclick, { pressed, disabled, title } = {}) => {
+      const node = element("button", label, parent, { type: "button" });
+      if (pressed !== undefined) node.setAttribute("aria-pressed", String(pressed));
+      if (title) node.title = title;
+      node.disabled = !!disabled || locked;
+      node.onclick = () => { node.blur(); onclick(); };
+      return node;
+    };
+    const head = element("section", "", body, { class: "sa-assist-details" });
+    element("strong", `${own?.name ?? ""} Lv.${own?.level ?? 0}`, head);
+    for (const line of [`HP ${fmt(own?.hp, own?.maxHp)} · 气 ${fmt(own?.mp, own?.maxMp)}`,
+      `攻 ${own?.atk ?? 0} · 防 ${own?.def ?? 0} · 敏 ${own?.agi ?? 0}`, `石币 ${(inventory?.gold ?? 0).toLocaleString()}`]) element("div", line, head);
+    if (locked) element("small", "战斗中不能操作，战斗结束后再用。", head);
+
+    const petGroup = element("section", "", body, { class: "sa-assist-details", "aria-label": "宠物" });
+    element("strong", "宠物", petGroup);
+    if (!petList.length) element("div", "没有携带宠物", petGroup);
+    const ride = pets?.ride ?? -1;
+    for (const pet of petList) {
+      const row = element("div", "", petGroup, { class: "sa-assist-row" });
+      const away = pet.state === "mail";
+      const roles = [pets?.battle === pet.slot && "出战", ride === pet.slot && "乘骑", pet.state === "standby" && "待机",
+        pet.state === "rest" && pets?.battle !== pet.slot && "休息", away && "邮件中"].filter(Boolean).join("+");
+      element("span", `${petStats(pet)} · ${roles}`, row);
+      const actions = element("div", "", row, { class: "sa-assist-buttons" });
+      button(actions, "战斗", () => this.petAction(pet.slot, "battle"), { pressed: pets?.battle === pet.slot, disabled: away });
+      const canRide = ride === pet.slot || pet.rideable && pet.loyalty === 100 && ride < 0;
+      button(actions, ride === pet.slot ? "下骑" : "乘骑", () => this.petAction(pet.slot, "ride"),
+        { pressed: ride === pet.slot, disabled: away || !canRide, title: canRide ? "" : "需要能骑乘、忠诚 100，且没有骑着别的宠物" });
+      button(actions, "待机", () => this.petAction(pet.slot, "standby"), { pressed: pet.state === "standby", disabled: away });
+      button(actions, "休息", () => this.petAction(pet.slot, "rest"),
+        { pressed: pet.state === "rest" && pets?.battle !== pet.slot, disabled: away });
+      const swap = element("label", "自动换宠", actions, { class: "sa-assist-check" });
+      const box = element("input", "", swap, { type: "checkbox" });
+      swap.prepend(box);
+      box.checked = !!pet.autoSwap;
+      box.disabled = locked;
+      box.onchange = () => this.petAction(pet.slot, "autoSwap", box.checked);
+    }
+
+    const itemGroup = (title, list, bag) => {
+      const group = element("section", "", body, { class: "sa-assist-details", "aria-label": title });
+      element("strong", title, group);
+      if (!list.length) element("div", bag ? "道具栏是空的" : "没有装备", group);
+      for (const item of list) {
+        const row = element("div", "", group, { class: "sa-assist-row" });
+        const pick = element("label", `${item.name}${(item.pile || 1) > 1 ? ` ×${item.pile}` : ""}`, row, { class: "sa-assist-check" });
+        const box = element("input", "", pick, { type: "checkbox", "aria-label": `选中${item.name}` });
+        pick.prepend(box);
+        box.checked = this.dropSelection.has(item.slot);
+        box.onchange = () => {
+          if (box.checked) this.dropSelection.add(item.slot); else this.dropSelection.delete(item.slot);
+          this.renderDetails();
+        };
+        const actions = element("div", "", row, { class: "sa-assist-buttons" });
+        const kind = itemActionKind(item);
+        if (kind === "unequip") button(actions, "卸下", () => this.itemAction(item.slot, "unequip"));
+        else if (kind === "equip") button(actions, "穿上", () => this.itemAction(item.slot, "equip"));
+        else if (kind === "use" || kind === "useOn") {
+          let target = 0;
+          if (kind === "useOn") {
+            const select = element("select", "", actions, { "aria-label": `${item.name}的使用对象` });
+            element("option", own?.name || "自己", select, { value: "0" });
+            for (const pet of petList) element("option", pet.freeName || pet.name, select, { value: String(pet.slot + 1) });
+            select.value = String(this.itemTargets.get(item.slot) ?? 0);
+            if (select.value === "") select.value = "0";
+            select.disabled = locked;
+            select.onchange = () => this.itemTargets.set(item.slot, Number(select.value));
+            target = () => Number(select.value);
+          }
+          button(actions, "使用", () => this.itemAction(item.slot, "use", typeof target === "function" ? target() : target));
+        }
+        button(actions, "丢弃", () => this.dropItems([item.slot]), { disabled: !!this.drops });
+      }
+    };
+    itemGroup("装备", items.filter((item) => item.slot < 9), false);
+    itemGroup(`道具 · ${items.filter((item) => item.slot >= 9).length} 格`, items.filter((item) => item.slot >= 9), true);
+
+    const batch = element("section", "", body, { class: "sa-assist-details", "aria-label": "批量丢弃" });
+    const bar = element("div", "", batch, { class: "sa-assist-buttons" });
+    button(bar, `丢弃所选（${this.dropSelection.size}）`, () => this.dropItems([...this.dropSelection]),
+      { disabled: !this.dropSelection.size || !!this.drops });
+    if (this.dropSelection.size) button(bar, "清除选择", () => { this.dropSelection.clear(); this.renderDetails(); });
+    if (this.drops) button(bar, "停止丢弃", () => this.stopDrops("已停止丢弃"));
+    if (this.dropStatus) element("output", this.dropStatus, batch, { role: "status" });
+  }
+
+  petAction(slot, action, allow) {
+    if (action === "ride") this.host.petRide?.(slot);
+    else if (action === "autoSwap") this.host.petAutoSwap?.(slot, !!allow);
+    else if (["battle", "standby", "rest"].includes(action)) this.host.petState?.(slot, action);
+  }
+
+  itemAction(slot, action, target = 0) {
+    if (action === "unequip") this.host.itemMove?.(slot, -1);       // 双击装备栏：卸到道具栏的空格
+    else if (action === "equip") this.host.itemUse?.(slot, 0);      // 双击装备品：服务端 ItemUse 装上（CHAR_moveEquipItem）
+    else if (action === "use") this.host.itemUse?.(slot, target);   // lssproto_ID_send：0 自己，1..5 第几只宠物
+  }
+
+  // dropItems is the one drop queue (#623, #619): the panel's single and
+  // batch drops, the after-battle meat drop and route scripts all go
+  // through it. One item drops without asking; several ask once for the
+  // whole batch unless confirm is false (automation). Each ItemDrop puts one
+  // piece on a free tile around the character, so the queue sends at most
+  // as many requests as there are free tiles, then waits for the ground or
+  // the character's position to change and continues until done.
+  dropItems(slots, { confirm: ask = true, now = performance.now() } = {}) {
+    const inventory = this.host.details?.().inventory?.items ?? [];
+    const picked = [...new Set(slots)].map((slot) => inventory.find((item) => item.slot === slot)).filter(Boolean);
+    if (!picked.length) return false;
+    if (this.drops) {
+      const known = new Set(this.drops.entries.map((entry) => entry.slot));
+      const added = picked.filter((item) => !known.has(item.slot));
+      for (const item of added) this.drops.entries.push({ slot: item.slot, id: item.id, name: item.name });
+      this.drops.total += added.reduce((sum, item) => sum + (item.pile || 1), 0);
+      this.tickDrops(now);
+      return true;
+    }
+    if (ask && picked.length > 1) {
+      const total = picked.reduce((sum, item) => sum + (item.pile || 1), 0);
+      if (!confirm(`要丢掉这 ${picked.length} 样道具（共 ${total} 个）吗？\n${picked.map((item) => item.name).join("、")}`)) return false;
+    }
+    this.drops = { entries: picked.map((item) => ({ slot: item.slot, id: item.id, name: item.name })),
+      total: picked.reduce((sum, item) => sum + (item.pile || 1), 0), done: 0, waitUntil: -Infinity, sent: 0, stalls: 0, note: "" };
+    for (const item of picked) this.dropSelection.delete(item.slot);
+    this.tickDrops(now);
+    return true;
+  }
+
+  stopDrops(status) {
+    this.drops = null;
+    this.dropStatus = status;
+    if (this.page === "player" && this.panel && !this.panel.hidden) this.renderDetails();
+  }
+
+  // freeDropTiles counts the tiles around the character where the server's
+  // dropTile would put an item: walkable and without an item or gold on it.
+  freeDropTiles(field) {
+    const { x, y } = field.self;
+    const ground = [...(field.actors?.values?.() ?? [])].filter((actor) => actor.kind === "item" || actor.kind === "gold");
+    return (this.host.directions ?? []).filter(([dx, dy]) => {
+      const nx = x + dx, ny = y + dy;
+      return field.canEnter(nx, ny) && !ground.some((actor) => actor.x === nx && actor.y === ny);
+    }).length;
+  }
+
+  tickDrops(now) {
+    const queue = this.drops;
+    if (!queue) return;
+    const inventory = this.host.details?.().inventory?.items ?? [];
+    let left = 0;
+    for (const entry of queue.entries) {
+      const item = inventory.find((it) => it.slot === entry.slot && it.id === entry.id);
+      entry.left = item ? item.pile || 1 : 0;
+      left += entry.left;
+    }
+    const done = queue.total - left;
+    if (done > queue.done) queue.stalls = 0;
+    queue.done = done;
+    const progress = `已丢 ${done}/${queue.total}`;
+    const show = (status) => {
+      if (this.dropStatus === status) return;
+      this.dropStatus = status;
+      if (this.page === "player" && this.panel && !this.panel.hidden) this.renderDetails();
+    };
+    if (!left) return this.stopDrops(progress);
+    const { field, battle, blocked } = this.host.state();
+    if (battle || blocked || !field?.self) return show(`${progress} · 等待回到地图`);
+    if (now < queue.waitUntil) return show(progress + queue.note);
+    if (queue.sent && queue.done === queue.sentAt) {
+      // The last chunk changed nothing although tiles looked free: the server
+      // refused it (locked item, busy). Stop instead of resending forever.
+      if (++queue.stalls >= 3) return this.stopDrops(`${progress} · 服务端没有接受，已停止`);
+    }
+    const free = this.freeDropTiles(field);
+    if (!free) {
+      queue.waitUntil = now + 1000;
+      queue.sent = 0;
+      queue.note = " · 周围地面已满，移动或等地上的东西消失后继续";
+      return show(progress + queue.note);
+    }
+    queue.note = "";
+    let budget = Math.min(free, left);
+    queue.sent = budget;
+    queue.sentAt = queue.done;
+    for (const entry of queue.entries) {
+      for (let k = 0; k < entry.left && budget > 0; k++, budget--) this.host.dropItem?.(entry.slot);
+      if (!budget) break;
+    }
+    queue.waitUntil = now + 1200; // let ObjAppear and Inventory arrive before counting free tiles again
+    show(progress);
   }
 
   readProfile() {
@@ -828,6 +1053,10 @@ export class FieldAssist {
     this.finish("待命");
     this.key = key;
     this.serverTask = null;
+    this.drops = null;
+    this.dropStatus = "";
+    this.dropSelection.clear();
+    this.itemTargets.clear();
     this.encounterRecovery = null;
     if (this.recruitStatus) this.reportPartyRecruitment({});
     this.catalogSelected = false;
@@ -1234,6 +1463,7 @@ export class FieldAssist {
   }
 
   tick(now) {
+    this.tickDrops(now);
     const run = this.run;
     if (!run) return;
     this.syncPolicy();
@@ -1271,6 +1501,7 @@ export class FieldAssist {
       run.floor = field.floor;
       run.mapSequence = this.mapSequence;
       run.walkIssued = false;
+      run.dropIssued = false;
     }
     const next = () => {
       this.clearTarget();
@@ -1293,6 +1524,15 @@ export class FieldAssist {
       if (this.battleSequence - run.startBattle >= step.args[0]) next();
       else if (changedMap) this.finish(`第 ${step.line} 行遇敌时地图已变更`);
       else this.walkForEncounter(field, run, now);
+    } else if (step.op === "drop") {
+      if (!run.dropIssued) {
+        run.dropIssued = true;
+        run.deadline = now + 600000; // the ground clears only as dropped items vanish
+        const items = this.host.details?.().inventory?.items ?? [];
+        const slots = items.filter((item) => item.slot >= 9 && step.names.some((part) => item.name.includes(part))).map((item) => item.slot);
+        if (!slots.length || !this.dropItems(slots, { confirm: false, now })) return next();
+      }
+      if (!this.drops) next();
     } else if (step.op === "walk" || step.op === "exit") {
       const [x, y] = step.args;
       const expected = run.steps[run.cursor + 1];

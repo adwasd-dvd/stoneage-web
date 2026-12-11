@@ -12,8 +12,7 @@
 // 扩展资料（额外新功能，extPanel）：一览页滑鼠停在名字上、或在详细资料页时，窗口右边列出服务端算好的 PetInfo.ext
 // （档次、成长率、预计 / 实际每级成长、1 级推算值、抗性等，算法见 server/internal/world/petext.go）。
 
-import type { DepotPet, PetInfo, PetSkill, S2CPets } from "./proto.gen.ts";
-import { PetManage } from "./petmanage.ts";
+import type { PetInfo, PetSkill, S2CPets } from "./proto.gen.ts";
 import { eggElapsed, eggLines } from "./petfusion.ts";
 import { ANIM, findAction } from "./assets.ts";
 import { FONT, FONT_SIZE, SYS, InputBox, boxColor, measure, type Ui } from "./ui.ts";
@@ -46,10 +45,6 @@ export interface PetHost {
   snap(p: PetInfo): void;                      // 照相（相簿）
   mailPet(): number;                           // 邮件宠物的格位（-1 没有）
   setMailPet(slot: number): void;
-  autoSwap(slot: number, allow: boolean): void; // PetAutoSwap：这只宠物可以被辅助的自动换宠换上场（#623）
-  depot(): DepotPet[] | null;                   // 仓库宠物（只读，PetDepot）；还没收到为 null
-  requestDepot(): void;                         // PetDepotReq
-  notice(text: string): void;                   // 黄字提示（拒绝原因）
   fieldSkill(p: PetInfo, sk: PetSkill): void;  // 技能页点了地图技能（加工等，道具窗口 items.ts 的 startMix）
 }
 
@@ -82,12 +77,10 @@ export class PetWindow {
   readonly wx = 4;
   readonly wy = 4;
 
-  private manage: PetManage;
+  constructor(host: PetHost) { this.host = host; }
 
-  constructor(host: PetHost) { this.host = host; this.manage = new PetManage(host); }
-
-  /** Ctrl+P / 任务栏：开关窗口，打开时回到一览（petWndNo = 0），同时刷新仓库宠物列表 */
-  toggle() { if (this.open) this.close(); else { this.open = true; this.page = 0; this.host.requestDepot(); } }
+  /** Ctrl+P / 任务栏：开关窗口，打开时回到一览（petWndNo = 0） */
+  toggle() { if (this.open) this.close(); else { this.open = true; this.page = 0; } }
 
   close() { this.open = false; this.page = 0; this.closeRename(); }
 
@@ -108,7 +101,6 @@ export class PetWindow {
       if (first) this.sel = first.slot; else { this.page = 0; this.closeRename(); }
     }
     if (this.page !== 1) this.closeRename();
-    if (this.page !== 0) this.ext.x = 280;
     if (this.page === 0) this.viewPage(rects);
     else if (this.page === 1) this.detailPage(rects);
     else this.skillPage(rects);
@@ -125,8 +117,6 @@ export class PetWindow {
     rects.push([wx, wy, wx + 272, wy + 320]);
     ui.image(CG.PET_WND_VIEW, mx, wy + 160);
     const pets = this.list();
-    this.ext.x = 540; // 右边是宠物管理窗口（petmanage.ts），悬停的扩展资料放在它再右边
-    this.manage.frame(rects);
     const selected = pets.filter((p) => p.state === "standby" || p.state === "battle").length; // BattlePetStMenCnt
     const x = wx + 16 + 50;
     let y = wy + 31;

@@ -252,3 +252,14 @@
 .sa-assist-gaps li[data-buyable="true"] em { color: #9fd99a; background: rgb(159 217 154 / 0.16); }
 .sa-assist-gaps small { flex-basis: 100%; color: var(--assist-muted); font-weight: 400; overflow-wrap: anywhere; }
 .sa-assist-fill { color: #9cc7ff; margin-top: 2px; }
+.sa-assist-row {
+  display: grid;
+  gap: 3px;
+  padding: 3px 0;
+}
+.sa-assist-row > span, .sa-assist-row > label { color: var(--assist-ink); }
+.sa-assist-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.sa-assist-buttons button, .sa-assist-buttons select { min-height: 24px; padding: 1px 6px; }
+.sa-assist-buttons button[aria-pressed="true"] { background: #83592f; border-color: #f4cd7a; }
+.sa-assist-buttons label.sa-assist-check { gap: 3px; }
+.sa-assist-details output[role="status"] { display: block; color: #ffce93; }

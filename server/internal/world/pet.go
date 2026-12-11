@@ -70,7 +70,7 @@ type Pet struct {
 	// 宠物融合（petfusion 包，#584）：Fused 是 CHAR_FUSIONBEIT（1 = 宠物蛋或融合宠）；Egg 是还没孵化的蛋，旧存档都没有
 	Fused int     `json:"fused,omitempty"`
 	Egg   *PetEgg `json:"egg,omitempty"`
-	// AutoSwap 是宠物窗口的"自动换宠"勾选（#623）：辅助只会派出勾选了的宠物
+	// AutoSwap 是辅助面板「人物」页的"自动换宠"勾选（#623）：辅助只会派出勾选了的宠物
 	AutoSwap bool `json:"autoSwap,omitempty"`
 }
 
@@ -461,7 +461,7 @@ func (w *World) requestPetState(e *entity, slot int, state string) bool {
 	return ok
 }
 
-// PetAutoSwap is the pet window's "自动换宠" checkbox (#623): only pets ticked
+// PetAutoSwap is the "自动换宠" checkbox on the assist panel's 人物 tab (#623): only pets ticked
 // here may be sent out by the shared assist. The flag stays with the pet.
 func (w *World) PetAutoSwap(charID, slot int, allow bool) {
 	w.Do(func() {

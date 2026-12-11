@@ -37,6 +37,12 @@ const assist = new FieldAssist(canvas.parentElement, {
   controlTask: (command) => app.net?.send({ t: "AssistTaskControl", ...command }),
   recruitParty: (command) => app.net?.send({ t: "AssistPartyRecruit", ...command }),
   details: () => ({ party, status: selfStatus, pets, inventory, battle }),
+  petState: (slot, state) => app.net?.send({ t: "PetState", slot, state }),
+  petRide: (slot) => app.net?.send({ t: "PetRide", slot }),
+  petAutoSwap: (slot, allow) => app.net?.send({ t: "PetAutoSwap", slot, allow }),
+  itemUse: (slot, target) => app.net?.send({ t: "ItemUse", slot, target }),
+  itemMove: (from, to) => app.net?.send({ t: "ItemMove", from, to }),
+  dropItem: (slot) => app.net?.send({ t: "ItemDrop", slot }),
   openMap: () => {
     if (screen instanceof FieldScreen && !screen.menus.mapOpen) screen.menus.toggleMap();
   },
@@ -260,5 +266,20 @@ let screen         = { frame() {} };`,
 	if len(updatedMain) == 0 || len(updatedBattle) == 0 || len(updatedSmart) == 0 {
 		return main, battle, smart
 	}
-	return updatedMain, updatedBattle, updatedSmart
+	return patchMeatDrop(updatedMain), updatedBattle, updatedSmart
+}
+
+// patchMeatDrop routes the assist's after-battle meat drop through the
+// assist's drop queue (#619, #623) instead of one ItemDrop per meat at once:
+// it sends at most one request per free tile around the character, then
+// continues as the ground clears. The first chunk still goes out here,
+// before BattleDone (#613). Left alone if the shipped client changed.
+func patchMeatDrop(main []byte) []byte {
+	patched := replaceClientScript(main,
+		`for (const it of inventory.items) if (it.slot >= 9 && it.image >= 24000 && it.image <= 24044) app.net?.send({ t: "ItemDrop", slot: it.slot });`,
+		`assist.dropItems(inventory.items.filter((it) => it.slot >= 9 && it.image >= 24000 && it.image <= 24044).map((it) => it.slot), { confirm: false });`)
+	if patched == nil {
+		return main
+	}
+	return patched
 }

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 const modules = process.env.STONEAGE_ASSIST_MODULES;
-const { FieldAssist, fillPrompt, parseRoute, quickBattleAction, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
+const { FieldAssist, fillPrompt, itemActionKind, parseRoute, quickBattleAction, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
 const { smartChoose } = await import(pathToFileURL(join(modules, "aismart.js")));
 
 test("quick battle uses the resolved target and HP, including a guard and a heal", () => {
@@ -533,4 +533,144 @@ test("a pause on a missing item offers to fill it and continue", (t) => {
   assert.deepEqual(commands.pop(), { action: "fill", fillItems: [13062], fillGold: 100 });
   assist.reportTask({ id: "quest:x", title: "洞窟", state: "paused", detail: "已暂停", pauseKind: "user" });
   assert.equal(assist.fillPausedTask(), null, "a pause without a fill order offers none");
+});
+
+const AROUND = [[-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1]];
+
+// dropHarness: a character at (10, 10) with eight walkable tiles around it,
+// the inventory the server reports, and the ItemDrop requests sent.
+function dropHarness(items, t) {
+  const actors = new Map();
+  const field = { floor: 1, self: { x: 10, y: 10, moving: () => false }, target: null, actors,
+    plainWalkable: () => true, canEnter: () => true };
+  const state = { field, battle: null, blocked: false, status: { hp: 100, maxHp: 100 }, slots: true };
+  const inventory = { gold: 0, items };
+  const sent = [];
+  const prompts = [];
+  let approve = true;
+  const confirmBefore = globalThis.confirm;
+  t.after(() => {
+    if (confirmBefore === undefined) delete globalThis.confirm;
+    else globalThis.confirm = confirmBefore;
+  });
+  globalThis.confirm = (prompt) => { prompts.push(prompt); return approve; };
+  const assist = new FieldAssist(null, { state: () => state, takeMovement() {}, directions: AROUND,
+    details: () => ({ inventory }), dropItem: (slot) => sent.push(slot) });
+  let ground = 0;
+  const putGround = (x, y) => actors.set(++ground, { kind: "item", x, y });
+  // serve applies the requests like the server: one piece per request on a free tile.
+  const serve = () => {
+    for (const slot of sent.splice(0)) {
+      const tile = AROUND.map(([dx, dy]) => [field.self.x + dx, field.self.y + dy])
+        .find(([x, y]) => ![...actors.values()].some((a) => a.x === x && a.y === y));
+      if (!tile) continue;
+      const item = inventory.items.find((it) => it.slot === slot);
+      if (!item) continue;
+      if ((item.pile || 1) > 1) item.pile--; else inventory.items.splice(inventory.items.indexOf(item), 1);
+      putGround(...tile);
+    }
+  };
+  return { assist, field, sent, prompts, serve, putGround, deny: () => { approve = false; } };
+}
+
+test("dropping one item sends ItemDrop without asking", (t) => {
+  const { assist, sent, prompts } = dropHarness([{ slot: 12, id: 7, name: "肉", pile: 1 }], t);
+  assert.equal(assist.dropItems([12], { now: 0 }), true);
+  assert.deepEqual(sent, [12]);
+  assert.equal(prompts.length, 0);
+});
+
+test("dropping several items asks once for the whole batch", (t) => {
+  const items = [{ slot: 10, id: 1, name: "肉", pile: 1 }, { slot: 11, id: 2, name: "花", pile: 2 }, { slot: 12, id: 3, name: "石", pile: 1 }];
+  const denied = dropHarness(items.map((it) => ({ ...it })), t);
+  denied.deny();
+  assert.equal(denied.assist.dropItems([10, 11, 12], { now: 0 }), false);
+  assert.equal(denied.prompts.length, 1);
+  assert.deepEqual(denied.sent, []);
+
+  const { assist, sent, prompts } = dropHarness(items.map((it) => ({ ...it })), t);
+  assert.equal(assist.dropItems([10, 11, 12], { now: 0 }), true);
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /3 样道具（共 4 个）/);
+  assert.deepEqual(sent, [10, 11, 11, 12]);
+  // Automation drops the same way without asking.
+  const auto = dropHarness(items.map((it) => ({ ...it })), t);
+  auto.assist.dropItems([10, 11, 12], { confirm: false, now: 0 });
+  assert.equal(auto.prompts.length, 0);
+  assert.equal(auto.sent.length, 4);
+});
+
+test("a batch drops only as many pieces as free tiles and resumes as the ground clears or the character moves", (t) => {
+  const items = [1, 2, 3, 4].map((n) => ({ slot: 9 + n, id: n, name: `道具${n}`, pile: 3 }));
+  const h = dropHarness(items, t);
+  for (const [dx, dy] of AROUND.slice(0, 5)) h.putGround(10 + dx, 10 + dy);
+  h.assist.dropItems([10, 11, 12, 13], { confirm: false, now: 0 });
+  assert.equal(h.sent.length, 3, "three free tiles, three requests");
+  h.serve();
+  h.assist.tickDrops(500);
+  assert.equal(h.sent.length, 0, "waits for the ground to update");
+  h.assist.tickDrops(1300);
+  assert.equal(h.sent.length, 0, "the ground is full");
+  assert.match(h.assist.dropStatus, /已丢 3\/12 · 周围地面已满/);
+  h.assist.tickDrops(1800);
+  assert.match(h.assist.dropStatus, /已丢 3\/12 · 周围地面已满/, "the note stays while waiting");
+  h.field.self.x = 20;
+  h.assist.tickDrops(2400);
+  assert.equal(h.sent.length, 8, "a new spot has eight free tiles");
+  h.serve();
+  h.assist.tickDrops(3700);
+  assert.equal(h.assist.dropStatus, "已丢 11/12 · 周围地面已满，移动或等地上的东西消失后继续");
+  for (const [id, a] of h.field.actors) if (a.x >= 19) h.field.actors.delete(id); // the dropped items vanish
+  h.assist.tickDrops(4800);
+  assert.deepEqual(h.sent, [13]);
+  h.serve();
+  h.assist.tickDrops(6100);
+  assert.equal(h.assist.drops, null);
+  assert.equal(h.assist.dropStatus, "已丢 12/12");
+});
+
+test("a drop the server keeps refusing stops instead of resending forever", (t) => {
+  const h = dropHarness([{ slot: 10, id: 1, name: "锁住的", pile: 1 }, { slot: 11, id: 2, name: "锁住的", pile: 1 }], t);
+  h.assist.dropItems([10, 11], { confirm: false, now: 0 });
+  for (let k = 1; k <= 4; k++) { h.sent.length = 0; h.assist.tickDrops(k * 1300); }
+  assert.equal(h.assist.drops, null);
+  assert.match(h.assist.dropStatus, /服务端没有接受/);
+});
+
+test("route scripts drop matching items through the same queue", (t) => {
+  assert.deepEqual(parseRoute("丢弃道具 肉|花\nend").map((step) => [step.op, step.names]), [["drop", ["肉", "花"]], ["stop", undefined]]);
+  assert.throws(() => parseRoute("dropitem\nend"), /参数有误/);
+  const h = dropHarness([{ slot: 10, id: 1, name: "肉", pile: 2 }, { slot: 11, id: 2, name: "石斧", pile: 1 }, { slot: 3, id: 3, name: "肉干护符", pile: 1 }], t);
+  h.assist.start(0, "route", "dropitem 肉\nend");
+  h.assist.tick(10);
+  assert.deepEqual(h.sent, [10, 10], "only the bag item named 肉, no confirmation");
+  assert.equal(h.prompts.length, 0);
+  h.serve();
+  h.assist.tick(1300);
+  h.assist.tick(1310);
+  assert.equal(h.assist.run, null);
+  assert.equal(h.assist.status, "路线已完成");
+});
+
+test("player tab buttons send the native pet and item requests", () => {
+  const calls = [];
+  const record = (name) => (...args) => calls.push([name, ...args]);
+  const assist = new FieldAssist(null, { petState: record("PetState"), petRide: record("PetRide"), petAutoSwap: record("PetAutoSwap"),
+    itemUse: record("ItemUse"), itemMove: record("ItemMove") });
+  assist.petAction(2, "battle");
+  assist.petAction(2, "ride");
+  assist.petAction(1, "standby");
+  assist.petAction(1, "rest");
+  assist.petAction(3, "autoSwap", true);
+  assist.itemAction(4, "unequip");
+  assist.itemAction(12, "equip");
+  assist.itemAction(13, "use", 2);
+  assert.deepEqual(calls, [["PetState", 2, "battle"], ["PetRide", 2], ["PetState", 1, "standby"], ["PetState", 1, "rest"],
+    ["PetAutoSwap", 3, true], ["ItemMove", 4, -1], ["ItemUse", 12, 0], ["ItemUse", 13, 2]]);
+  assert.equal(itemActionKind({ slot: 2 }), "unequip");
+  assert.equal(itemActionKind({ slot: 12, type: 0, equip: 2 }), "equip");
+  assert.equal(itemActionKind({ slot: 12, type: 30, equip: -1 }), "", "pet equipment needs the item window");
+  assert.equal(itemActionKind({ slot: 12, type: 16, equip: -1, usable: true, field: 0, target: 0, image: 1 }), "use");
+  assert.equal(itemActionKind({ slot: 12, type: 16, equip: -1, usable: true, field: 0, target: 101, image: 1 }), "useOn");
+  assert.equal(itemActionKind({ slot: 12, type: 16, equip: -1, usable: true, field: 1, target: 0, image: 1 }), "", "battle only");
 });

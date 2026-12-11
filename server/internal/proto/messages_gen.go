@@ -296,16 +296,6 @@ type PetInfo struct {
 	AutoSwap  bool       `json:"autoSwap,omitempty"`
 }
 
-type DepotPet struct {
-	Kind   string `json:"kind,omitempty"`
-	Name   string `json:"name,omitempty"`
-	Sprite int    `json:"sprite,omitempty"`
-	Level  int    `json:"level,omitempty"`
-	HP     int    `json:"hp,omitempty"`
-	MaxHp  int    `json:"maxHp,omitempty"`
-	Trans  int    `json:"trans,omitempty"`
-}
-
 type PetEgg struct {
 	Feeds    int   `json:"feeds,omitempty"`
 	Wait     int   `json:"wait,omitempty"`
@@ -720,11 +710,6 @@ type PetAutoSwap struct {
 
 func (*PetAutoSwap) MsgType() string { return "PetAutoSwap" }
 
-type PetDepotReq struct {
-}
-
-func (*PetDepotReq) MsgType() string { return "PetDepotReq" }
-
 type ItemMove struct {
 	From int `json:"from,omitempty"`
 	To   int `json:"to,omitempty"`
@@ -835,12 +820,6 @@ type Logout struct {
 }
 
 func (*Logout) MsgType() string { return "Logout" }
-
-type PetDepot struct {
-	Pets []DepotPet `json:"pets,omitempty"`
-}
-
-func (*PetDepot) MsgType() string { return "PetDepot" }
 
 type AssistCatalog struct {
 	Scripts []AssistScript `json:"scripts,omitempty"`
@@ -1533,8 +1512,6 @@ func DecodeClient(data []byte) (Message, error) {
 		m = &PetRide{}
 	case "PetAutoSwap":
 		m = &PetAutoSwap{}
-	case "PetDepotReq":
-		m = &PetDepotReq{}
 	case "ItemMove":
 		m = &ItemMove{}
 	case "PetItemEquip":
