@@ -121,8 +121,10 @@ function saProgress(now) {
   }`,
 		`  let done = false;`, `  let done = onlyPet;`,
 		`const captureTarget = s.capture && c.capturePlace ?`, `const captureTarget = !onlyPet && s.capture && c.capturePlace ?`)
+	main = patchBattleReport(main)
 	main = patchBattleDone(main)
 	main, battle, smart = patchFieldAssist(main, battle, smart)
+	battle = patchQuickReplay(battle)
 	menus := patchClientScript(client, "dist/menus.js",
 		`"    战斗设定  ", "sys-ai")) { this.systemOpen = false; this.ai.show(this.host.status?.name ?? ""); }`,
 		`"    辅助设置  ", "sys-ai")) { this.systemOpen = false; this.host.assistSettings(); }`,
@@ -142,6 +144,9 @@ export function saveSettings() {`,
 	battle = patchProfessionBattle(battle)
 	if joint := patchJointCombo(battle); joint != nil {
 		battle = joint
+	}
+	if capture := patchCaptureShow(battle); capture != nil {
+		battle = capture
 	}
 	main = patchBattleSelectMenus(main)
 	index, _ := fs.ReadFile(client, "index.html")
@@ -216,14 +221,18 @@ func replaceClientScript(src []byte, changes ...string) []byte {
 }
 
 // patchBattleDone sends BattleDone when the client leaves the battle screen,
-// like the original client's lssproto_EO_send. It goes last in finish, after
-// the auto-drop-meat requests, so that cleanup reaches the server first. Server-driven walking and
-// encounters wait for it (world/battle_screen.go).
+// like the original client's lssproto_EO_send: after the switch back to the
+// field and before the result window and the "得到经验" chat line, as in the
+// original (fade-out, EO, then the result). One deliberate difference: the
+// original client's AI drops meat after EO, but here the auto-drop requests
+// stay before BattleDone so that they reach the server before it may start
+// the next fight and would refuse them as busy (#613).
+// Server-driven walking and encounters wait for it (world/battle_screen.go).
 func patchBattleDone(main []byte) []byte {
 	patched := replaceClientScript(main,
-		"back.showResult(end); // 原版：回到地图后显示战斗结果窗口（快速战斗只写在聊天栏）\n        },",
-		"back.showResult(end); // 原版：回到地图后显示战斗结果窗口（快速战斗只写在聊天栏）\n"+
-			"          app.net?.send({ t: \"BattleDone\", seq: end?.seq ?? 0 }); // after the post-battle cleanup requests\n        },")
+		"          if (!quick) app.go(back);\n",
+		"          if (!quick) app.go(back);\n"+
+			"          app.net?.send({ t: \"BattleDone\", seq: end?.seq ?? 0 }); // EO: after the post-battle cleanup requests, before the result\n")
 	if patched == nil {
 		return main
 	}

@@ -12,12 +12,27 @@ import (
 )
 
 func TestClientPlaysJointComboTogether(t *testing.T) {
+	runServedBattleScript(t, "client_compat/battle_joint.mjs")
+}
+
+// runServedBattleScript runs a battle-screen harness against both client
+// entries, each served through the compatibility layer.
+func runServedBattleScript(t *testing.T, script string) {
+	t.Helper()
+	forEachClientEntry(t, func(t *testing.T, node, dir string) { runJointComboHarness(t, node, dir, script) })
+}
+
+// forEachClientEntry runs check on both client entries: the shipped v0.2.3
+// client named by STONEAGE_TEST_CLIENT ("shipped") and the H5 build of
+// client/src ("generated").
+func forEachClientEntry(t *testing.T, check func(t *testing.T, node, dir string)) {
+	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("Node is needed for the client check")
 	}
 	if shipped := os.Getenv("STONEAGE_TEST_CLIENT"); shipped != "" {
-		t.Run("shipped", func(t *testing.T) { runJointComboHarness(t, node, shipped) })
+		t.Run("shipped", func(t *testing.T) { check(t, node, shipped) })
 	}
 	if err := exec.Command(node, "-e", `if (!require("node:module").stripTypeScriptTypes) process.exit(1)`).Run(); err != nil {
 		t.Skip("Node does not support the client build")
@@ -42,13 +57,13 @@ func TestClientPlaysJointComboTogether(t *testing.T) {
 	if output, err := exec.Command(node, filepath.Join(dir, "build.mjs")).CombinedOutput(); err != nil {
 		t.Fatalf("client build failed: %v\n%s", err, output)
 	}
-	t.Run("generated", func(t *testing.T) { runJointComboHarness(t, node, dir) })
+	t.Run("generated", func(t *testing.T) { check(t, node, dir) })
 }
 
 // runJointComboHarness serves the client through the compatibility layer,
 // writes the served modules next to the rest of its dist files and plays a
 // combo turn with the served battle screen.
-func runJointComboHarness(t *testing.T, node, dir string) {
+func runJointComboHarness(t *testing.T, node, dir, script string) {
 	t.Helper()
 	files := os.DirFS(dir)
 	handler := clientFieldCompatibility(http.FileServerFS(files), files)
@@ -66,9 +81,9 @@ func runJointComboHarness(t *testing.T, node, dir string) {
 			t.Fatal(err)
 		}
 	}
-	cmd := exec.Command(node, "client_compat/battle_joint.mjs", filepath.Join(served, "battle.js"))
+	cmd := exec.Command(node, script, filepath.Join(served, "battle.js"))
 	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("joint combo playback: %v\n%s", err, output)
+		t.Fatalf("%s: %v\n%s", script, err, output)
 	}
 }
 

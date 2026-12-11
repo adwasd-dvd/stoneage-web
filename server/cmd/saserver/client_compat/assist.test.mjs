@@ -420,3 +420,16 @@ test("quick battle log catches up once the fight has ended", () => {
   assert.equal(assist.combat.next - 1180, 45, "an ended fight drains its backlog quickly");
   assert.equal(assist.combat.pending.length, 0);
 });
+
+test("a quick battle is still on screen while its combat log replays", () => {
+  const { assist } = harness();
+  assert.equal(assist.quickReplaying(), false, "no quick battle");
+  const entry = () => ({ roster: new Map(), turn: 1, action: { text: "行动" } });
+  assist.combat = { roster: new Map(), latest: new Map(), mySlot: 0, turn: 0, pending: [entry()], next: 0 };
+  assert.equal(assist.quickReplaying(), true, "an action is still waiting to be shown");
+  assist.policy.combatLog = false;
+  assert.equal(assist.quickReplaying(), false, "nothing to wait for with the combat log off");
+  assist.policy.combatLog = true;
+  assist.tickBattleLog(1000);
+  assert.equal(assist.quickReplaying(), false, "the last action is on screen");
+});
