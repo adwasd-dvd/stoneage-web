@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/data"
 )
 
@@ -92,20 +93,10 @@ func (w *World) stepResidentBuyTrainingReturn(e, departure *entity) bool {
 	if !ok || destination.script.Approach != "giiru-sea" {
 		return false
 	}
-	goal := residentCounter(offer.shop)
-	e.aiActor.goal = "购买回村羽毛，保留任务道具后前往" + destination.name
-	if !goal.reached(e.x, e.y) {
-		if (r.destination != goal || len(r.path) == 0) && len(w.aiResidentPath(e, goal)) == 0 {
-			return false
-		}
-		w.walkAIResident(e, goal)
-		return true
+	line := supplyLine{category: supplyItem, shop: offer.shop, good: offer.good, count: 1,
+		item: activities.ContractItem{ID: offer.good.def.ID, Name: offer.good.def.Name}, need: w.contractItemCount(e, activities.ContractItem{ID: offer.good.def.ID}) + 1}
+	bought := func(w *World, e *entity, _ supplyLine, spent int) {
+		w.recordAIProfile(e.aiActor, "路线补给", fmt.Sprintf("实付 %d 石币预留练级返程羽毛", spent))
 	}
-	w.face(e, offer.shop)
-	if !w.shopBuyUnits(e, offer.shop, offer.good, 1, offer.good.price, true) {
-		return false
-	}
-	w.recordAIProfile(e.aiActor, "路线补给", fmt.Sprintf("实付 %d 石币预留练级返程羽毛", offer.good.price))
-	w.itemsChanged(e)
-	return true
+	return w.holdResidentSupply(e, []supplyLine{line}, "购买回村羽毛，保留任务道具后前往"+destination.name, bought, nil)
 }

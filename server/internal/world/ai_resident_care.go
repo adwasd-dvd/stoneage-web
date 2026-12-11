@@ -1,8 +1,10 @@
 package world
 
 import (
+	"fmt"
 	"time"
 
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -128,10 +130,182 @@ func (w *World) stepResidentCare(e *entity, run *residentSharedAssist) bool {
 		if result.State != assistTaskCompleted {
 			r.nextCharmCare = w.now().Add(3 * time.Minute)
 		}
+	case careSupply:
+		if result.State != assistTaskCompleted {
+			r.nextSupplyRetry = w.now().Add(2 * time.Minute)
+			if s := task.care.supply; s != nil && s.onFail != nil {
+				s.onFail(w, e, result.Detail)
+			}
+		}
 	}
 	if result.State != assistTaskCompleted {
 		w.recordAIProfile(e.aiActor, "脚本未完成", script.Title+" · "+result.Detail)
 	}
 	w.saveAIActor(e)
 	return used
+}
+
+// holdResidentSupply runs the shared resupply script (supply_scripts.go) for
+// an order the resident's planner decided. onBought follows each purchase
+// and onFail a run that did not finish, after the resident's own notes.
+func (w *World) holdResidentSupply(e *entity, lines []supplyLine, goal string,
+	onBought func(w *World, e *entity, line supplyLine, spent int), onFail func(w *World, e *entity, detail string)) bool {
+	r, now := e.aiActor.resident, w.now()
+	if r.sharedAssist != nil || len(lines) == 0 || now.Before(r.nextSupplyRetry) {
+		return false
+	}
+	r.pendingSupply = &playerAssistSupply{lines: lines, onFail: onFail,
+		onBought: func(w *World, e *entity, line supplyLine, spent int) {
+			w.noteResidentSupplyBought(e, line, spent)
+			if onBought != nil {
+				onBought(w, e, line, spent)
+			}
+		}}
+	run, result := w.holdResidentAssist(e, proto.AssistTaskControl{ID: villageSupplyScript.ID, ConfirmGold: true,
+		GoldLimit: w.residentDiscretionaryGold(e)}, villageSupplyScript.Title)
+	r.pendingSupply = nil
+	if run == nil {
+		r.nextSupplyRetry = now.Add(2 * time.Minute)
+		w.recordAIProfile(e.aiActor, "脚本未完成", villageSupplyScript.Title+" · "+result.Detail)
+		if onFail != nil {
+			onFail(w, e, result.Detail)
+		}
+		w.saveAIActor(e)
+		return false
+	}
+	e.aiActor.goal = goal
+	return true
+}
+
+// noteResidentSupplyBought keeps the resident's history and spacing rules
+// for a purchase: the energy medicine waits five minutes; gear ten, unless
+// the trip is filling both basic slots.
+func (w *World) noteResidentSupplyBought(e *entity, line supplyLine, spent int) {
+	r, now := e.aiActor.resident, w.now()
+	name := line.good.def.Name
+	switch line.category {
+	case supplyPetFood:
+		w.recordAIProfile(e.aiActor, "养宠", "购买"+name)
+	case supplyGear, supplyEnergy:
+		w.recordAIProfile(e.aiActor, "补给", fmt.Sprintf("向%s买%s ×%d，花 %d 石币", line.shop.name, name, line.count, spent))
+	}
+	switch line.category {
+	case supplyEnergy:
+		r.nextEnergySupply = now.Add(5 * time.Minute)
+	case supplyGear:
+		if !residentGearFillsBoth(e, line.good.def) {
+			r.nextGearSupply = now.Add(10 * time.Minute)
+		}
+		w.equipResidentLoot(e)
+	}
+	w.saveAIActor(e)
+}
+
+// startResidentSupplyScript is the resident's own resupply decision: gear
+// when it is missing a basic piece before an expedition or an upgrade would
+// fix a failed training build, and energy medicine below half energy with a
+// recovery spirit to use it (residentSupplyAt). The trip itself is the
+// shared script.
+func (w *World) startResidentSupplyScript(e *entity) bool {
+	r, p, now := e.aiActor.resident, e.aiActor, w.now()
+	if r.sharedAssist != nil || r.script != nil || r.returning || e.party != nil || e.char.Level < 10 {
+		return false
+	}
+	c := r.circuit
+	gearDue, energyDue := !now.Before(r.nextGearSupply), !now.Before(r.nextEnergySupply)
+	var categories []supplyCategory
+	goal := ""
+	switch e.floor {
+	case fishingOutskirts:
+		goal = w.residentOutskirtsGearTrip(e)
+		if goal == "" {
+			return false
+		}
+		categories = []supplyCategory{supplyGear}
+		if energyDue {
+			categories = append(categories, supplyEnergy)
+		}
+	case c.villageFloor, c.gearShopFloor, c.clinicFloor:
+		if gearDue {
+			categories = append(categories, supplyGear)
+		}
+		if energyDue {
+			categories = append(categories, supplyEnergy)
+		}
+		if e.floor == c.clinicFloor && len(categories) == 2 {
+			categories = []supplyCategory{supplyEnergy, supplyGear}
+		}
+	default:
+		return false
+	}
+	lines := w.supplyOrder(e, c, categories, w.residentDiscretionaryGold(e))
+	if len(lines) == 0 {
+		return false
+	}
+	if goal == "" {
+		switch {
+		case len(lines) > 1:
+			goal = "回村补给：装备和气力药"
+		case lines[0].category == supplyGear:
+			goal = "进店比较武器、防具和精灵"
+		default:
+			goal = "去医院补气力药"
+		}
+	}
+	if goal == "回村升级装备，再试原练级路线" && p.goal != goal {
+		def := lines[0].good.def
+		w.recordAIProfile(p, "战力准备", fmt.Sprintf("比较%s · 报价 %d 石币，能补足失败配置，先回店查看", def.Name, lines[0].good.price))
+	}
+	return w.holdResidentSupply(e, lines, goal, nil, func(w *World, e *entity, _ string) {
+		// As before, a trip that could not reach or buy waits two minutes.
+		r := e.aiActor.resident
+		retry := w.now().Add(2 * time.Minute)
+		for _, line := range lines {
+			if line.category == supplyGear {
+				r.nextGearSupply = retry
+			} else {
+				r.nextEnergySupply = retry
+			}
+		}
+	})
+}
+
+// residentOutskirtsGearTrip is why a resident near the village door should
+// turn back for gear, or "": an upgrade in stock would fix the build that
+// just failed to train here, or a basic weapon or armour is missing before a
+// native expedition.
+func (w *World) residentOutskirtsGearTrip(e *entity) string {
+	r, now := e.aiActor.resident, w.now()
+	c := r.circuit
+	if e.char.Level < residentGearPreparationLevel || now.Before(r.nextGearSupply) ||
+		r.nativeRouteID != "" || r.trainingRoute != nil || residentHasFreight(e) {
+		return ""
+	}
+	door := c.returnVillage[r.doorOffset]
+	if max(abs(e.x-door.x), abs(e.y-door.y)) > supplyApproachRange {
+		return ""
+	}
+	if r.training.noPracticeFloor == e.floor && now.Before(r.training.noPracticeUntil) &&
+		max(abs(e.x-r.training.noPracticeAt.x), abs(e.y-r.training.noPracticeAt.y)) < 12 {
+		if need := w.residentTrainingSupportNeed(e); need != nil {
+			offer := w.residentSupplyAt(e, c.gearShopFloor, false)
+			if offer.shop != nil {
+				def := offer.good.def
+				slot := residentGearSlot(e, def, w.residentItemValue)
+				if slot >= 0 && w.residentGearBuildInvestment(e, def, slot, *need) {
+					return "回村升级装备，再试原练级路线"
+				}
+			}
+		}
+	}
+	if e.inv[data.SlotArm] != nil && e.inv[data.SlotBody] != nil {
+		return ""
+	}
+	if _, ready := w.residentNativeTrainingDestination(e); !ready {
+		return ""
+	}
+	if offer := w.residentSupplyAt(e, c.gearShopFloor, false); offer.shop != nil && fillsResidentBasicGear(e, offer.good.def) {
+		return "远行前回村补齐武器或护甲"
+	}
+	return ""
 }

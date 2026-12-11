@@ -304,7 +304,8 @@ export class FieldAssist {
           const heroCampaign = chosen.id === "quest:hero-island-campaign";
           const confirmItems = chosen.materialIDs ?? [];
           const materialNames = chosen.materials?.length ? chosen.materials.join("、") : confirmItems.map((id) => `道具 ${id}`).join("、");
-          if (confirmItems.length && !confirm(`按原生任务条件，这条脚本${heroCampaign ? "可能" : "会"}消耗：${materialNames}。确认继续？`)) return;
+          const supplyOrder = chosen.id === "native-village-supply"; // confirmItems lock the listed purchases; the gold prompt shows them
+          if (confirmItems.length && !supplyOrder && !confirm(`按原生任务条件，这条脚本${heroCampaign ? "可能" : "会"}消耗：${materialNames}。确认继续？`)) return;
           const craftTravel = chosen.ticket ? `路线会使用：${chosen.ticket}。` : "";
           const craftBudget = chosen.goldBudget > 0 ? `采购最多 ${chosen.goldBudget} 石币。` : "";
           const confirmCraft = !!chosen.craft && confirm(`${craftTravel}${craftBudget}会消耗 ${chosen.craft} 并加工一次。继续？`);
@@ -312,6 +313,8 @@ export class FieldAssist {
           const purchase = chosen.ticket && chosen.goldBudget > 0 && !heroCampaign;
           const confirmGold = chosen.goldBudget > 0 && (confirmCraft || confirm(purchase
             ? `同意最多花 ${chosen.goldBudget} 石币购买并使用一件「${chosen.ticket}」？已有可用道具时直接使用。`
+            : chosen.id === "native-village-supply"
+              ? `这个脚本会按原生商店报价购买：${(chosen.produces ?? []).join("、")}，合计最多 ${chosen.goldBudget} 石币。允许自动支付？`
             : chosen.id === "native-village-clinic" || chosen.id === "native-charm-recovery"
               ? `这个脚本会按原生报价向${chosen.id === "native-village-clinic" ? "护士支付诊费" : "美容师支付美容费"}，合计最多 ${chosen.goldBudget} 石币。允许自动支付？`
             : chosen.id === "quest:hero-water-stone"

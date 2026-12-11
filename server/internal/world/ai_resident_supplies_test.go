@@ -268,7 +268,12 @@ func TestResidentBuysNativeHealingEquipmentAndUsesEnergyLoop(t *testing.T) {
 			return
 		}
 		w.placeOnFloor(e, offer.shop.floor, offer.shop.x-1, offer.shop.y, 0)
-		if !w.stepResidentSupplies(e) || !w.equipResidentLoot(e) || !w.residentHasHealingSpirit(e) {
+		if !w.startResidentSupplyScript(e) {
+			t.Error("resident did not start the resupply script beside the spirit vendor")
+			return
+		}
+		runResidentSupply(t, w, e)
+		if !w.residentHasHealingSpirit(e) {
 			t.Error("resident did not buy and equip a native healing spirit")
 			return
 		}
@@ -283,16 +288,25 @@ func TestResidentBuysNativeHealingEquipmentAndUsesEnergyLoop(t *testing.T) {
 		}
 		w.placeOnFloor(e, offer.shop.floor, offer.shop.x-1, offer.shop.y, 0)
 		gold := e.char.Gold
-		if !w.stepResidentSupplies(e) || gold-e.char.Gold != offer.good.price*offer.count {
+		if !w.startResidentSupplyScript(e) {
+			t.Error("resident did not start the resupply script for energy medicine")
+			return
+		}
+		runResidentSupply(t, w, e)
+		if gold-e.char.Gold != offer.good.price*offer.count {
 			t.Error("resident did not buy energy medicine using native stone coins")
 			return
 		}
-		if w.stepResidentSupplies(e) {
+		if w.startResidentSupplyScript(e) {
 			t.Error("resident skipped the cooldown and immediately bought more medicine")
 		}
-		if txn := p.history[len(p.history)-1]; txn.Kind != "石币流水" || txn.GoldDelta != e.char.Gold-gold ||
-			txn.GoldBalance == nil || *txn.GoldBalance != e.char.Gold {
-			t.Errorf("missing verified purchase in wallet history: %+v", txn)
+		verified := false
+		for _, txn := range p.history {
+			verified = verified || txn.Kind == "石币流水" && txn.GoldDelta == e.char.Gold-gold &&
+				txn.GoldBalance != nil && *txn.GoldBalance == e.char.Gold
+		}
+		if !verified {
+			t.Errorf("missing verified purchase in wallet history: %+v", p.history)
 		}
 		maxHP, _ := w.maxHPMP(e)
 		e.char.HP, e.char.MP = maxHP/3, 80
@@ -383,9 +397,13 @@ func TestResidentWithHealingSpiritBuysAndEquipsWeapon(t *testing.T) {
 		goal := residentCounter(offer.shop)
 		w.placeOnFloor(e, e.floor, goal.x, goal.y, 0)
 		gold := e.char.Gold
-		if !w.stepResidentSupplies(e) || !w.equipResidentLoot(e) || e.inv[data.SlotArm] == nil ||
+		if !w.startResidentSupplyScript(e) {
+			t.Fatal("resident did not start the resupply script for the empty weapon slot")
+		}
+		runResidentSupply(t, w, e)
+		if e.inv[data.SlotArm] == nil ||
 			e.inv[data.SlotArm].ID != offer.good.def.ID || e.char.Gold != gold-offer.good.price ||
-			e.inv[data.SlotBody] != armor || w.stepResidentSupplies(e) {
+			e.inv[data.SlotBody] != armor || w.startResidentSupplyScript(e) {
 			t.Errorf("native purchase did not equip the weapon, preserve healing, and leave a spending cooldown")
 		}
 	})

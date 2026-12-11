@@ -80,7 +80,9 @@ func TestResidentTrainsAcrossSeaAndReturnsWithWisdomCrystal(t *testing.T) {
 		beforeGold := e.char.Gold
 		for range 300 {
 			now = now.Add(2 * time.Second)
-			if !w.stepResidentGateLayover(e) {
+			// The purchase runs in the shared resupply script, stepped
+			// before the resident's plan.
+			if !w.stepResidentSharedAssist(e) && !w.stepResidentGateLayover(e) {
 				break
 			}
 		}

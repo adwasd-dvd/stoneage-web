@@ -121,6 +121,9 @@ type ContractProduces struct {
 	CharHPPercent int          `json:"charHpPercent,omitempty"`
 	Pet           *ContractPet `json:"pet,omitempty"`
 	Charm         int          `json:"charm,omitempty"`
+	// Supplies are the kinds of goods a resupply program restocks (装备,
+	// 气力药, 宠物食品, 回村羽毛); one run's own items are listed in Items.
+	Supplies []string `json:"supplies,omitempty"`
 	// Goal is a goal segment's condition in words (goal.go).
 	Goal string `json:"goal,omitempty"`
 }
@@ -246,6 +249,11 @@ func CombineContracts(parts []*ScriptContract) *ScriptContract {
 		c.Produces.XP = c.Produces.XP || p.Produces.XP
 		c.Produces.CharHPPercent = max(c.Produces.CharHPPercent, p.Produces.CharHPPercent)
 		c.Produces.Charm += p.Produces.Charm
+		for _, kind := range p.Produces.Supplies {
+			if !slices.Contains(c.Produces.Supplies, kind) {
+				c.Produces.Supplies = append(c.Produces.Supplies, kind)
+			}
+		}
 		if p.Produces.Pet != nil {
 			c.Produces.Pet = p.Produces.Pet
 		}

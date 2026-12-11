@@ -27,7 +27,7 @@ func TestResidentBuysMissingGearBeforeTakingNativeExpedition(t *testing.T) {
 		now := w.now()
 		w.now = func() time.Time { return now }
 
-		if !w.stepResidentSupplies(e) || p.goal != "远行前回村补齐武器或护甲" {
+		if !w.startResidentSupplyScript(e) || p.goal != "远行前回村补齐武器或护甲" {
 			t.Error("the ready resident should visit a village store before committing to the expedition")
 			return
 		}
@@ -65,7 +65,7 @@ func TestResidentBuysUpgradeWhenTrainingIsBlocked(t *testing.T) {
 		r.training.known = map[int]residentTrainingSample{478: {UnsafeLoadout: &before, UnsafeUntil: now}}
 		r.training.noPracticeFloor, r.training.noPracticeAt = e.floor, aiWaypoint{x: e.x, y: e.y}
 		r.training.noPracticeUntil = now.Add(2 * time.Minute)
-		if !w.stepResidentSupplies(e) || p.goal != "回村升级装备，再试原练级路线" {
+		if !w.startResidentSupplyScript(e) || p.goal != "回村升级装备，再试原练级路线" {
 			t.Fatalf("the resident should invest savings in existing village stock, goal=%q", p.goal)
 		}
 		for range 200 {
@@ -225,7 +225,7 @@ func TestResidentLeavesWhenSupplyCounterIsBlocked(t *testing.T) {
 			p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
 			w.stepAIResident(e)
 		}
-		if e.floor != fishingVillage || !now.Before(p.resident.nextGearSupply) || w.stepResidentSupplies(e) {
+		if e.floor != fishingVillage || !now.Before(p.resident.nextGearSupply) || w.startResidentSupplyScript(e) {
 			t.Errorf("blocked counter must trigger a temporary delay and native exit, got floor %d and retry %v", e.floor, p.resident.nextGearSupply)
 		}
 	})

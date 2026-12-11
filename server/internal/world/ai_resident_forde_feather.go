@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/data"
 )
 
@@ -88,27 +89,23 @@ func (w *World) takeResidentFordeFeather(e *entity) bool {
 	}
 	p.goal = "用福尔德羽毛前往" + destination.name
 	if offer.shop != nil {
-		p.goal = "购买前往福尔德的羽毛，准备去" + destination.name
-		goal := residentCounter(offer.shop)
-		if e.floor == fishingOutskirts {
-			goal = c.returnVillage[r.doorOffset]
-		}
-		if !goal.reached(e.x, e.y) {
-			if (r.destination != goal || len(r.path) == 0) && len(w.aiResidentPath(e, goal)) == 0 {
-				r.nextTravel = now.Add(2 * time.Minute)
-				return false
-			}
-			w.walkAIResident(e, goal)
-			return true
-		}
-		if e.floor == c.villageFloor && w.shopBuyUnits(e, offer.shop, offer.good, 1, offer.good.price, true) {
-			w.recordAIProfile(p, "路线补给", fmt.Sprintf("实付 %d 石币购买福尔德羽毛，计划前往%s", offer.good.price, destination.name))
+		// The purchase is the shared resupply script; the next step finds
+		// the feather in the bag and uses it.
+		line := supplyLine{category: supplyItem, shop: offer.shop, good: offer.good, count: 1,
+			item: activities.ContractItem{Name: fordeFeather}, need: 1}
+		bought := func(w *World, e *entity, line supplyLine, spent int) {
+			w.recordAIProfile(e.aiActor, "路线补给", fmt.Sprintf("实付 %d 石币购买福尔德羽毛，计划前往%s", spent, destination.name))
 			w.rememberResidentRouteFee(e, fordeFeather)
 			w.saveAIActor(e)
-			return true
 		}
-		r.nextTravel = now.Add(2 * time.Minute)
-		return false
+		failed := func(w *World, e *entity, _ string) {
+			e.aiActor.resident.nextTravel = w.now().Add(2 * time.Minute)
+		}
+		if !w.holdResidentSupply(e, []supplyLine{line}, "购买前往福尔德的羽毛，准备去"+destination.name, bought, failed) {
+			r.nextTravel = now.Add(2 * time.Minute)
+			return false
+		}
+		return true
 	}
 	w.useWarp(e, slot, def)
 	if e.floor != landing.floor {
