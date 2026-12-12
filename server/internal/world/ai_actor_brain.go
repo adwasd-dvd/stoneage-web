@@ -141,6 +141,8 @@ type actorObservation struct {
 	ActiveScript  *residentScriptBrief   `json:"activeScript,omitempty"`
 	NearbyScripts []residentScriptBrief  `json:"nearbyScripts,omitempty"`
 	Decision      *residentDecisionFacts `json:"decision,omitempty"`
+	// Ledger is the resident's work ledger (#615), sent only when it is on.
+	Ledger *residentWorkLedgerBrief `json:"ledger,omitempty"`
 }
 
 func (w *World) actorObservation(e *entity) actorObservation {

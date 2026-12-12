@@ -1109,7 +1109,7 @@ func (w *World) residentDecisionHasPlan(e *entity) bool {
 	r := e.aiActor.resident
 	return r.script != nil || r.returning || r.nativeRouteID != "" || e.party != nil || r.supportAssembly != nil ||
 		residentHasFreight(e) || len(r.assistWorkflow.legs) > 0 || e.assistTask != nil ||
-		r.practicePet != nil || r.abuPracticePet != nil
+		r.practicePet != nil || r.abuPracticePet != nil || w.residentWorkResumePending(e)
 }
 
 // dropResidentDecisionQuestion discards a question still out to the model,
@@ -1317,11 +1317,17 @@ func (w *World) askResidentDecisionModel(e *entity, pending *residentDecisionPen
 	}
 	input.Decision = &residentDecisionFacts{WaitMinutes: pending.minutes, Diagnosis: pending.diag,
 		Options: pending.options, Tried: slices.Clone(e.aiActor.resident.decision.tried)}
+	prompt := residentDecisionPrompt
+	if w.residentLedgerMode() == residentLedgerOn {
+		if input.Ledger = w.residentWorkLedgerBrief(e); input.Ledger != nil {
+			prompt += residentLedgerPromptNote
+		}
+	}
 	sequence := pending.sequence
 	go func() {
 		defer func() { <-brain.decisions }()
 		ctx, usage := WithDialogueTokenUsage(w.aiContext)
-		d := w.askAIActor(ctx, brain, residentDecisionPrompt, input)
+		d := w.askAIActor(ctx, brain, prompt, input)
 		if w.aiContext.Err() != nil {
 			return
 		}
