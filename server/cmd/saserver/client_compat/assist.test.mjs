@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 const modules = process.env.STONEAGE_ASSIST_MODULES;
-const { FieldAssist, fillPrompt, itemActionKind, parseRoute, quickBattleAction, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
+const { FieldAssist, fillPrompt, itemActionKind, nextPetStatus, parseRoute, petCycle, petStatus, petTransition, quickBattleAction, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
 const { smartChoose } = await import(pathToFileURL(join(modules, "aismart.js")));
 
 test("quick battle uses the resolved target and HP, including a guard and a heal", () => {
@@ -573,11 +573,15 @@ function dropHarness(items, t) {
   return { assist, field, state, sent, prompts, serve, putGround, deny: () => { approve = false; } };
 }
 
-test("dropping one item sends ItemDrop without asking", (t) => {
+test("dropping one item asks once from the panel and never from automation", (t) => {
   const { assist, sent, prompts } = dropHarness([{ slot: 12, id: 7, name: "肉", pile: 1 }], t);
   assert.equal(assist.dropItems([12], { now: 0 }), true);
   assert.deepEqual(sent, [12]);
-  assert.equal(prompts.length, 0);
+  assert.deepEqual(prompts, ["要丢掉 肉（共 1 个）吗？"]);
+  const auto = dropHarness([{ slot: 12, id: 7, name: "肉", pile: 1 }], t);
+  assert.equal(auto.assist.dropItems([12], { confirm: false, now: 0 }), true);
+  assert.deepEqual(auto.sent, [12]);
+  assert.equal(auto.prompts.length, 0);
 });
 
 test("dropping several items asks once for the whole batch", (t) => {
@@ -741,25 +745,134 @@ test("the drop queue waits during battle and resumes after it", (t) => {
   assert.deepEqual(h.sent, [10, 10, 10]);
 });
 
-test("player tab buttons send the native pet and item requests", () => {
+test("item double-click uses, equips and unequips like the item window", () => {
   const calls = [];
   const record = (name) => (...args) => calls.push([name, ...args]);
-  const assist = new FieldAssist(null, { petState: record("PetState"), petRide: record("PetRide"), petAutoSwap: record("PetAutoSwap"),
+  const state = { field: null, battle: null, blocked: false };
+  const inventory = { items: [
+    { slot: 3, id: 30, name: "布衣" },
+    { slot: 12, id: 1, name: "斧", type: 0, equip: 0 },
+    { slot: 13, id: 2, name: "衣", type: 8, equip: 3 },
+    { slot: 14, id: 3, name: "肉", type: 16, equip: -1, usable: true, field: 0, target: 0, image: 1 },
+    { slot: 15, id: 4, name: "药", type: 16, equip: -1, usable: true, field: 0, target: 1, image: 1 },
+  ] };
+  const assist = new FieldAssist(null, { state: () => state, details: () => ({ inventory }),
     itemUse: record("ItemUse"), itemMove: record("ItemMove") });
-  assist.petAction(2, "battle");
-  assist.petAction(2, "ride");
-  assist.petAction(1, "standby");
-  assist.petAction(1, "rest");
-  assist.petAction(3, "autoSwap", true);
-  assist.itemAction(4, "unequip");
-  assist.itemAction(12, "equip");
-  assist.itemAction(13, "use", 2);
-  assert.deepEqual(calls, [["PetState", 2, "battle"], ["PetRide", 2], ["PetState", 1, "standby"], ["PetState", 1, "rest"],
-    ["PetAutoSwap", 3, true], ["ItemMove", 4, -1], ["ItemUse", 12, 0], ["ItemUse", 13, 2]]);
+  assist.itemDoubleClick(14);
+  assist.itemDoubleClick(15);
+  assert.equal(assist.useChooser, 15, "a self-or-pet item asks for the target first");
+  assist.useOn(15, 2);
+  assist.itemDoubleClick(3);
+  assist.itemDoubleClick(12);
+  assert.deepEqual(calls, [["ItemUse", 14, 0], ["ItemUse", 15, 2], ["ItemMove", 3, -1], ["ItemUse", 12, 0]]);
+  assert.deepEqual(assist.pendingEquip, []);
+  // In battle the change waits as 处理中 and goes out once the battle is over.
+  calls.length = 0;
+  state.battle = {};
+  assist.itemDoubleClick(13);
+  assist.itemDoubleClick(3);
+  assert.deepEqual(assist.pendingEquip.map((job) => job.label), ["替换", "卸下"]);
+  assist.tickEquip();
+  assert.deepEqual(calls, []);
+  state.battle = null;
+  assist.tickEquip();
+  assert.deepEqual(calls, [["ItemUse", 13, 0], ["ItemMove", 3, -1]]);
+  assert.deepEqual(assist.pendingEquip, []);
   assert.equal(itemActionKind({ slot: 2 }), "unequip");
   assert.equal(itemActionKind({ slot: 12, type: 0, equip: 2 }), "equip");
   assert.equal(itemActionKind({ slot: 12, type: 30, equip: -1 }), "", "pet equipment needs the item window");
   assert.equal(itemActionKind({ slot: 12, type: 16, equip: -1, usable: true, field: 0, target: 0, image: 1 }), "use");
   assert.equal(itemActionKind({ slot: 12, type: 16, equip: -1, usable: true, field: 0, target: 101, image: 1 }), "useOn");
   assert.equal(itemActionKind({ slot: 12, type: 16, equip: -1, usable: true, field: 1, target: 0, image: 1 }), "", "battle only");
+});
+
+test("right-click drops after one confirmation and a second right-click cancels", (t) => {
+  const h = dropHarness([{ slot: 10, id: 1, name: "肉", pile: 12 }, { slot: 11, id: 2, name: "花", pile: 1 }], t);
+  h.assist.itemRightClick(10);
+  assert.deepEqual(h.prompts, ["要丢掉 肉（共 12 个）吗？"]);
+  assert.equal(h.sent.length, 8);
+  assert.deepEqual([...h.assist.dropping()], [10], "丢弃中 shows on the item");
+  h.serve();
+  h.assist.itemRightClick(10);
+  assert.equal(h.prompts.length, 1, "cancelling does not ask");
+  assert.equal(h.assist.drops, null);
+  assert.equal(h.assist.dropStatus, "已取消丢弃 肉");
+  assert.equal(h.assist.drops?.outcome, undefined);
+});
+
+test("batch drop: 确认 is the one confirmation for the ticked items", (t) => {
+  const h = dropHarness([{ slot: 10, id: 1, name: "肉", pile: 1 }, { slot: 11, id: 2, name: "花", pile: 2 }, { slot: 12, id: 3, name: "石", pile: 1 }], t);
+  h.assist.batchDrop = true;
+  h.assist.dropSelection.add(10);
+  h.assist.dropSelection.add(11);
+  h.assist.confirmBatchDrop();
+  assert.equal(h.prompts.length, 0);
+  assert.deepEqual(h.sent, [10, 11, 11]);
+  assert.equal(h.assist.batchDrop, false);
+  assert.equal(h.assist.dropSelection.size, 0);
+  h.assist.batchDrop = true;
+  h.assist.dropSelection.add(12);
+  h.assist.cancelBatchDrop();
+  assert.equal(h.assist.batchDrop, false);
+  assert.equal(h.assist.dropSelection.size, 0);
+});
+
+const S = { rest: "rest", standby: "standby" };
+const tiger = (slot, extra = {}) => ({ slot, name: `虎${slot}`, state: S.rest, hp: 10, rideInfo: "ok", ...extra });
+
+test("pet status squares cycle as the owner set out", () => {
+  const free = { battle: -1, ride: -1, pets: [tiger(0), tiger(1, { rideInfo: "no" })] };
+  assert.deepEqual(petCycle(free.pets[0], free), ["rest", "standby", "battle", "ride", "battleRide"]);
+  assert.deepEqual(petCycle(free.pets[1], free), ["rest", "standby", "battle"]);
+  const fighting = { battle: 0, ride: -1, pets: [tiger(0), tiger(1), tiger(2, { rideInfo: "need:" })] };
+  assert.deepEqual(petCycle(fighting.pets[1], fighting), ["rest", "standby", "ride"]);
+  assert.deepEqual(petCycle(fighting.pets[2], fighting), ["rest", "standby"]);
+  assert.equal(petStatus(fighting.pets[0], fighting), "battle");
+  assert.equal(nextPetStatus(fighting.pets[0], fighting), "ride", "the battle pet itself still has the full cycle");
+  const riding = { battle: -1, ride: 0, pets: [tiger(0), tiger(1)] };
+  assert.deepEqual(petCycle(riding.pets[1], riding), ["rest", "standby", "battle"]);
+  const both = { battle: 0, ride: 1, pets: [tiger(0), tiger(1), tiger(2)] };
+  assert.deepEqual(petCycle(both.pets[2], both), ["rest", "standby"]);
+  assert.equal(nextPetStatus(both.pets[2], both), "standby");
+  both.pets[2].state = S.standby;
+  assert.equal(nextPetStatus(both.pets[2], both), "rest");
+  const fused = { battle: 0, ride: 0, pets: [tiger(0)] };
+  assert.equal(petStatus(fused.pets[0], fused), "battleRide");
+  assert.equal(nextPetStatus(fused.pets[0], fused), "rest");
+  // Statuses the pet cannot take are skipped.
+  assert.deepEqual(petCycle(tiger(3, { egg: {} }), free), ["rest"]);
+  assert.deepEqual(petCycle(tiger(3, { hp: 0, rideInfo: "no" }), free), ["rest", "standby"]);
+  const crowded = { battle: -1, ride: -1, pets: [0, 1, 2, 3, 4].map((slot) => tiger(slot, { state: slot < 4 ? S.standby : S.rest, rideInfo: "no" })) };
+  assert.deepEqual(petCycle(crowded.pets[4], crowded), ["rest", "battle"], "at most four pets wait");
+  assert.equal(petStatus({ slot: 0, state: "mail" }, free), "mail");
+});
+
+test("a status change sends the native requests in an order the server accepts", () => {
+  const free = { battle: -1, ride: -1, pets: [tiger(0)] };
+  assert.deepEqual(petTransition(free.pets[0], free, "standby"), [["PetState", 0, "standby"]]);
+  assert.deepEqual(petTransition(tiger(0, { state: S.standby }), free, "battle"), [["PetState", 0, "battle"]]);
+  const fights = { battle: 0, ride: -1, pets: [tiger(0)] };
+  assert.deepEqual(petTransition(fights.pets[0], fights, "ride"), [["PetState", 0, "rest"], ["PetRide", 0]]);
+  const rides = { battle: -1, ride: 0, pets: [tiger(0)] };
+  assert.deepEqual(petTransition(rides.pets[0], rides, "battleRide"), [["PetRide", -1], ["PetState", 0, "battle"], ["PetRide", 0]],
+    "the ride pet cannot be picked to fight, so fight first and mount after");
+  const both = { battle: 0, ride: 0, pets: [tiger(0)] };
+  assert.deepEqual(petTransition(both.pets[0], both, "rest"), [["PetRide", -1], ["PetState", 0, "rest"]]);
+  const other = { battle: 1, ride: -1, pets: [tiger(0, { state: S.standby }), tiger(1)] };
+  assert.deepEqual(petTransition(other.pets[0], other, "ride"), [["PetState", 0, "rest"], ["PetRide", 0]]);
+  // A pet pushed out of its role goes to 待.
+  assert.deepEqual(petTransition(other.pets[0], other, "battle"), [["PetState", 0, "battle"], ["PetState", 1, "standby"]]);
+  const mounted = { battle: -1, ride: 1, pets: [tiger(0), tiger(1)] };
+  assert.deepEqual(petTransition(mounted.pets[0], mounted, "ride"), [["PetRide", -1], ["PetRide", 0], ["PetState", 1, "standby"]]);
+
+  const calls = [];
+  const record = (name) => (...args) => calls.push([name, ...args]);
+  const state = { battle: null };
+  const assist = new FieldAssist(null, { state: () => state, details: () => ({ pets: rides }), petState: record("PetState"), petRide: record("PetRide") });
+  assist.cyclePet(0);
+  assert.deepEqual(calls, [["PetRide", -1], ["PetState", 0, "battle"], ["PetRide", 0]]);
+  calls.length = 0;
+  state.battle = {};
+  assist.cyclePet(0);
+  assert.deepEqual(calls, [], "nothing changes in battle");
 });

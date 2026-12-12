@@ -293,7 +293,6 @@ type PetInfo struct {
 	RideInfo  string     `json:"rideInfo,omitempty"`
 	Fused     bool       `json:"fused,omitempty"`
 	Egg       *PetEgg    `json:"egg,omitempty"`
-	AutoSwap  bool       `json:"autoSwap,omitempty"`
 }
 
 type PetEgg struct {
@@ -702,13 +701,6 @@ type PetRide struct {
 }
 
 func (*PetRide) MsgType() string { return "PetRide" }
-
-type PetAutoSwap struct {
-	Slot  int  `json:"slot,omitempty"`
-	Allow bool `json:"allow,omitempty"`
-}
-
-func (*PetAutoSwap) MsgType() string { return "PetAutoSwap" }
 
 type ItemMove struct {
 	From int `json:"from,omitempty"`
@@ -1510,8 +1502,6 @@ func DecodeClient(data []byte) (Message, error) {
 		m = &PetDrop{}
 	case "PetRide":
 		m = &PetRide{}
-	case "PetAutoSwap":
-		m = &PetAutoSwap{}
 	case "ItemMove":
 		m = &ItemMove{}
 	case "PetItemEquip":

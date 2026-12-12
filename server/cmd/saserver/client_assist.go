@@ -39,7 +39,6 @@ const assist = new FieldAssist(canvas.parentElement, {
   details: () => ({ party, status: selfStatus, pets, inventory, battle }),
   petState: (slot, state) => app.net?.send({ t: "PetState", slot, state }),
   petRide: (slot) => app.net?.send({ t: "PetRide", slot }),
-  petAutoSwap: (slot, allow) => app.net?.send({ t: "PetAutoSwap", slot, allow }),
   itemUse: (slot, target) => app.net?.send({ t: "ItemUse", slot, target }),
   itemMove: (from, to) => app.net?.send({ t: "ItemMove", from, to }),
   dropItem: (slot) => app.net?.send({ t: "ItemDrop", slot }),
