@@ -193,6 +193,84 @@ func TestResidentWithCashChoosesAndSettlesFreight(t *testing.T) {
 	}
 }
 
+func TestResidentFreightFastOverlandSettlement(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.RecordAIHistory = true
+		w.EnableAIResidentExpeditions()
+		w.EnableResidentPacing()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.resident.circuit = &samugirCircuit
+		clerk := w.freightClerk(&samugirFreight)
+		if clerk == nil {
+			t.Error("missing source freight clerk")
+			return
+		}
+		e := w.placeAIActor(p, clerk.floor, clerk.x-1, clerk.y)
+		const startingGold = 1400
+		e.char.Level, e.char.Gold, e.char.HP, e.noenemy = 25, startingGold, -1, 1
+		p.char.Gold = startingGold
+		now := w.now()
+		w.now = func() time.Time { return now }
+		if !w.residentFreight(e, &fishingFreight, -1) || !residentHasFreight(e) {
+			t.Error("the source clerk did not sell the resident its cargo")
+			return
+		}
+		started := now
+		deposit := startingGold - e.char.Gold
+		if deposit <= 0 || p.resident.freightAccount.Deposit != deposit {
+			t.Errorf("the cargo purchase did not debit its deposit: %d", deposit)
+			return
+		}
+		p.nextStep, p.pacedStep = now, now
+		crossedOutskirts := false
+		// Drive the four fast slots used at 32x per simulated pulse without
+		// depending on the real-time CPU budget of runResidentBatch.
+		for pulse := 0; pulse < 240 && residentHasFreight(e); pulse++ {
+			now = now.Add(2 * residentPulse)
+			for slot := 0; slot < 4 && residentHasFreight(e); slot++ {
+				w.stepAIActors(now, true, true, false)
+				crossedOutskirts = crossedOutskirts || e.floor == fishingOutskirts
+			}
+		}
+		if !crossedOutskirts || e.floor != fishingFreight.floor || residentHasFreight(e) {
+			t.Errorf("fast delivery did not walk via the outskirts and sell its cargo: outskirts=%v map=%d cargo=%v", crossedOutskirts, e.floor, residentHasFreight(e))
+			return
+		}
+		if elapsed := now.Sub(started); elapsed < time.Second || elapsed >= 3*time.Second {
+			t.Errorf("fixture delivered in %s, want 1 to under 3 seconds", elapsed)
+		}
+		settledGold := e.char.Gold
+		w.saveAIActor(e)
+		w.saveAIActor(e)
+		receipts, debits, settlements := 0, 0, 0
+		for _, event := range p.history {
+			switch event.Kind {
+			case "石币流水":
+				switch {
+				case strings.HasPrefix(event.Text, "向长毛象快递购买"):
+					debits -= event.GoldDelta
+				case strings.HasPrefix(event.Text, "向长毛象快递出售"):
+					receipts += event.GoldDelta
+				}
+			case "货运结算":
+				settlements++
+				if !strings.Contains(event.Text, " · 耗时 0.0 分钟 · ") {
+					t.Errorf("fast settlement history did not show 0.0 minutes: %q", event.Text)
+				}
+			}
+		}
+		if settlements != 1 || debits != deposit || receipts <= deposit || settledGold != startingGold-debits+receipts || e.char.Gold != settledGold {
+			t.Errorf("fast delivery did not settle exactly once: settlements=%d deposit=%d debits=%d receipts=%d balance=%d after saves=%d",
+				settlements, deposit, debits, receipts, settledGold, e.char.Gold)
+		}
+	})
+}
+
 func TestResidentFreightReservesCapacityBeforeCargoPickup(t *testing.T) {
 	w, _, _ := setup(t)
 	w.Do(func() {
