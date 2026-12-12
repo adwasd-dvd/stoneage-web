@@ -110,6 +110,8 @@ type entity struct {
 
 	fight       *fight             // 战斗中
 	window      *npcWindow         // 打开中的 NPC 窗口
+	windowFrom  assistRoutePoint   // 窗口打开时人物所在格（原版 wnOpenX/wnOpenY）
+	windowSeen  *npcWindow         // windowFrom 对应的窗口
 	residentNPC *residentNPCResult // Set only while a resident invokes a native NPC action.
 	inv         *inventory         // 道具与装备
 	pets        *petBag            // 宠物栏（pet.go）
@@ -641,6 +643,8 @@ func (w *World) movePlayer(e *entity, x, y, dir int) {
 		e.client.Send(&proto.PosCorrect{X: e.x, Y: e.y, Dir: e.dir})
 		return
 	}
+	noteWindowSpot(e)
+	defer leaveWindowBehind(e, e.window)
 	ox, oy := e.x, e.y
 	e.x, e.y, e.dir = nx, ny, dir
 	if e.aiActor != nil && e.aiActor.resident != nil {

@@ -61,6 +61,7 @@ type aiActorRoster struct {
 	scripts                                               map[string]*activities.Script
 	activityScripts                                       map[string]*activities.Script
 	scriptStarts                                          map[int][]residentScriptEntry
+	bagKeep                                               *residentItemKeep // items programs and plans need (#646)
 	scriptReviews                                         map[residentScriptFrame]time.Time
 	line                                                  int
 	evidenceKey                                           string

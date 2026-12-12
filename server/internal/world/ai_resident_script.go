@@ -106,6 +106,11 @@ type residentScriptExperience struct {
 	ItemIDs                   []int
 	Pets                      []string
 	QuestChanged              bool
+	// FailLine and FailStreak count runs that ended on the same program line
+	// for the same reason, one after another (#660). Each repeat keeps the
+	// program off the resident's choices longer; a useful run clears them.
+	FailLine   string `json:",omitempty"`
+	FailStreak int    `json:",omitempty"`
 }
 
 type residentScriptRun struct {
@@ -617,7 +622,9 @@ func (w *World) retryResidentScript(e *entity, reason, branch string) {
 		run.script.Title, run.script.ID, run.script.Line(run.pc), instruction, e.floor, e.x, e.y, reason)
 	w.recordAIProfile(e.aiActor, "脚本卡关", label)
 	w.shareResidentScriptFailure(e, run, reason)
+	previous := r.scriptExperience[run.entryID]
 	w.rememberResidentScriptOutcome(e, false)
+	w.holdRepeatedResidentScriptFailure(e, run, reason, previous)
 	if !now.Before(w.aiActors.scriptReviews[run.retryFrame]) {
 		if w.aiActors.scriptReviews == nil {
 			w.aiActors.scriptReviews = make(map[residentScriptFrame]time.Time)
@@ -643,7 +650,13 @@ func (w *World) rememberResidentScriptOutcome(e *entity, useful bool) {
 		r.scriptExperience = make(map[string]residentScriptExperience)
 	}
 	maps.DeleteFunc(r.scriptExperience, func(_ string, outcome residentScriptExperience) bool {
-		return !now.Before(outcome.Until)
+		// A failure streak outlives its hold by a day, so the next failure
+		// on the same line is still counted as a repeat.
+		keep := outcome.Until
+		if outcome.FailStreak > 0 {
+			keep = keep.Add(residentScriptFailMemory)
+		}
+		return !now.Before(keep)
 	})
 	if _, known := r.scriptExperience[id]; !known && len(r.scriptExperience) >= 24 {
 		return
@@ -658,6 +671,48 @@ func (w *World) rememberResidentScriptOutcome(e *entity, useful bool) {
 	}
 	outcome.Until, outcome.Useful = now.Add(duration), useful
 	r.scriptExperience[id] = outcome
+}
+
+const (
+	residentScriptFailMemory  = 24 * time.Hour
+	residentScriptFailHoldMax = 24 * time.Hour
+)
+
+// holdRepeatedResidentScriptFailure stops a resident from going back to a
+// program that keeps failing on the same line for the same reason (#660):
+// the hold after a used-up retry grows from one hour to three, nine and at
+// most a day while the failures repeat, the reason is kept in the history,
+// and the decision layer chooses something else meanwhile.
+func (w *World) holdRepeatedResidentScriptFailure(e *entity, run *residentScriptRun, reason string, previous residentScriptExperience) {
+	r, now := e.aiActor.resident, w.now()
+	outcome, ok := r.scriptExperience[run.entryID]
+	if !ok || run.entryID == "" {
+		return
+	}
+	line := fmt.Sprintf("%s:%d|%s", run.script.ID, run.script.Line(run.pc), reason)
+	streak := 1
+	if previous.FailLine == line && !previous.Useful {
+		streak = previous.FailStreak + 1
+	}
+	outcome.FailLine, outcome.FailStreak = line, streak
+	if streak > 1 {
+		hold := time.Hour
+		for range streak - 1 {
+			hold *= 3
+		}
+		hold = min(hold, residentScriptFailHoldMax)
+		outcome.Until = now.Add(hold)
+		w.recordAIProfile(e.aiActor, "脚本搁置", fmt.Sprintf("%s 第 %d 行连续 %d 次因同一原因失败（%s），%s 内不再选它，交回决策层另选",
+			run.script.Title, run.script.Line(run.pc), streak, reason, formatResidentHold(hold)))
+	}
+	r.scriptExperience[run.entryID] = outcome
+}
+
+func formatResidentHold(d time.Duration) string {
+	if d >= time.Hour {
+		return fmt.Sprintf("%d 小时", int(d/time.Hour))
+	}
+	return fmt.Sprintf("%d 分钟", int(d/time.Minute))
 }
 
 func (r *residentScriptRun) jump(target string) bool {

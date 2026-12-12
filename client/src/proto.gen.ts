@@ -1,7 +1,7 @@
 // 由 server/tools/protogen 根据 proto/messages.json 生成，请勿手改。
 
 export interface AssistPetVitals { name: string; level: number; hp: number; maxHp: number; }
-export interface AssistScript { id: string; title: string; category: string; purpose: string; reason: string; steps: string[]; native: boolean; confirmPet: boolean; materialIDs: number[]; materials: string[]; goldBudget: number; ticket: string; craft: string; rebirth: string; missing: string[]; contract: string; needs: string[]; consumes: string[]; produces: string[]; chain: AssistChainStep[]; gaps: AssistGap[]; fillItems: number[]; fillGold: number; fillOrder: string[]; startAnyway: boolean; }
+export interface AssistScript { id: string; title: string; category: string; purpose: string; reason: string; steps: string[]; native: boolean; confirmPet: boolean; materialIDs: number[]; materials: string[]; goldBudget: number; ticket: string; craft: string; rebirth: string; missing: string[]; contract: string; needs: string[]; consumes: string[]; produces: string[]; chain: AssistChainStep[]; gaps: AssistGap[]; fillItems: number[]; fillGold: number; fillOrder: string[]; startAnyway: boolean; progress: string; }
 export interface AssistGap { kind: string; name: string; need: number; have: number; remedy: string; buyable: boolean; fatal: boolean; }
 export interface AssistChainStep { id: string; title: string; route: string; state: string; detail: string; }
 export interface CharSummary { id: number; name: string; sprite: number; face: number; level: number; hp: number; atk: number; def: number; agi: number; charm: number; dp: number; attrs: number[]; logins: number; hometown: number; }
@@ -171,7 +171,7 @@ export type S2CType = S2C["t"];
 // 栏位的预设值表（fillDefaults 用）：i 数字、s 字串、b 布林、a 阵列、T:型别、A:型别阵列
 const SCHEMA: Record<string, [string, string][]> = {
   AssistPetVitals: [["name","s"],["level","i"],["hp","i"],["maxHp","i"]],
-  AssistScript: [["id","s"],["title","s"],["category","s"],["purpose","s"],["reason","s"],["steps","a"],["native","b"],["confirmPet","b"],["materialIDs","a"],["materials","a"],["goldBudget","i"],["ticket","s"],["craft","s"],["rebirth","s"],["missing","a"],["contract","s"],["needs","a"],["consumes","a"],["produces","a"],["chain","A:AssistChainStep"],["gaps","A:AssistGap"],["fillItems","a"],["fillGold","i"],["fillOrder","a"],["startAnyway","b"]],
+  AssistScript: [["id","s"],["title","s"],["category","s"],["purpose","s"],["reason","s"],["steps","a"],["native","b"],["confirmPet","b"],["materialIDs","a"],["materials","a"],["goldBudget","i"],["ticket","s"],["craft","s"],["rebirth","s"],["missing","a"],["contract","s"],["needs","a"],["consumes","a"],["produces","a"],["chain","A:AssistChainStep"],["gaps","A:AssistGap"],["fillItems","a"],["fillGold","i"],["fillOrder","a"],["startAnyway","b"],["progress","s"]],
   AssistGap: [["kind","s"],["name","s"],["need","i"],["have","i"],["remedy","s"],["buyable","b"],["fatal","b"]],
   AssistChainStep: [["id","s"],["title","s"],["route","s"],["state","s"],["detail","s"]],
   CharSummary: [["id","i"],["name","s"],["sprite","i"],["face","i"],["level","i"],["hp","i"],["atk","i"],["def","i"],["agi","i"],["charm","i"],["dp","i"],["attrs","a"],["logins","i"],["hometown","i"]],

@@ -1,0 +1,84 @@
+package world
+
+import (
+	"fmt"
+	"slices"
+
+	"sa/server/internal/activities"
+)
+
+// Before a native quest starts (#660), the shared planner follows the quest's
+// native route from where the character stands, without moving, to the next
+// place where the quest itself acts: the far side of every door on the way
+// must still have a step. The first step alone is not enough: a resident in
+// a village house saw "walk to the street" and started 英雄岛入岛, then found
+// no feather to the next village on the street; another left the fishing
+// village for 涛之圣石, whose prerequisite has no route from the outskirts.
+
+// activityLookaheadHops bounds the doors followed before the quest's own
+// action is reached; native routes in the plans use far fewer.
+const activityLookaheadHops = 12
+
+// activityStartGaps lists what the native route ahead is short of, as
+// shortfalls the shared planner can try to fill: a travel feather for a
+// later leg, free bag slots a later stage needs, and the gold for the
+// quest's native fares when budget does not cover them. blocked is set when
+// the route ahead cannot be continued at all; nothing can fill that.
+// step is the plan's current step, which must not itself be blocked.
+func (w *World) activityStartGaps(e *entity, plan activities.Plan, step activities.Step, budget int) (missing []scriptShortfall, blocked string) {
+	add := func(s scriptShortfall) {
+		if !slices.ContainsFunc(missing, func(o scriptShortfall) bool { return o.key() == s.key() }) {
+			missing = append(missing, s)
+		}
+	}
+	if quote := w.playerAssistQuestGoldQuote(e, plan); quote > budget {
+		add(scriptShortfall{Kind: shortfallGold, Reason: assistReasonBudget, Have: max(0, budget), Need: quote,
+			Detail: fmt.Sprintf("原生航线费用 %d 石币，可用 %d", quote, max(0, budget))})
+	}
+	probe := *e
+	seen := map[assistRoutePoint]bool{{e.floor, e.x, e.y}: true}
+	for range activityLookaheadHops {
+		route := step.Target
+		if route.Action != "walk" || route.Floor != probe.floor || route.To == 0 || route.To == route.Floor {
+			break // the quest acts here, or the landing is not given by the map
+		}
+		warp, ok := w.game.WarpAt(route.Floor, route.At[0], route.At[1])
+		landing := assistRoutePoint{warp.ToFloor, warp.ToX, warp.ToY}
+		if !ok || warp.Free != "" || warp.ToFloor != route.To || seen[landing] {
+			break
+		}
+		seen[landing] = true
+		probe.floor, probe.x, probe.y = landing.Floor, landing.X, landing.Y
+		next, ok := w.nativeActivityStep(&probe, plan)
+		if !ok {
+			return missing, fmt.Sprintf("走到%s后，「%s」无法从那里接续", w.assistFloorName(landing.Floor), plan.Title)
+		}
+		if next.Blocked != "" {
+			switch {
+			case next.Lack != nil:
+				add(itemShortfall(*next.Lack, w.contractItemCount(e, *next.Lack)))
+			case next.BagNeed > 0:
+				free := w.freeBagSlots(e)
+				add(scriptShortfall{Kind: shortfallBag, Reason: assistReasonBagFull, Have: free, Need: next.BagNeed,
+					Detail: fmt.Sprintf("背包空位不足：需要 %d 格，现有 %d 格", next.BagNeed, free)})
+			default:
+				return missing, w.assistFloorName(landing.Floor) + "：" + next.Blocked
+			}
+			break
+		}
+		step = next
+	}
+	return missing, ""
+}
+
+// residentActivityStartCheck is the resident side of the shared planner for
+// a native quest whose current step is ready: the remedies that fill the
+// route's gaps, in order, or the first gap nothing fills (with blocked set
+// when the route cannot be continued at all).
+func (w *World) residentActivityStartCheck(e *entity, plan activities.Plan, step activities.Step) ([]residentScriptRemedy, *scriptShortfall) {
+	missing, blocked := w.activityStartGaps(e, plan, step, w.residentDiscretionaryGold(e))
+	if blocked != "" {
+		return nil, &scriptShortfall{Kind: shortfallGate, Reason: assistReasonUnavailable, Detail: blocked}
+	}
+	return w.residentShortfallRemedies(e, missing, nil, nil)
+}
