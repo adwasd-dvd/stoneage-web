@@ -349,8 +349,9 @@ func (w *World) endResidentWorkBlock(e *entity, l *residentWorkLedger, b *reside
 	}
 	stats.FillersClosed++
 	frame := f.Frame
-	x := l.entry(frame.Entry)
-	if !frame.Resumable || x == nil || residentWorkClosed(x.Status) {
+	// The line may have left the short slots meanwhile (fillers take slots
+	// too); the frame still names the goal.
+	if x := l.entry(frame.Entry); !frame.Resumable || x != nil && residentWorkClosed(x.Status) {
 		return
 	}
 	// Pop the 补缺 frame: the original goal is resumed like an interrupted one.
@@ -382,7 +383,7 @@ func (w *World) endResidentWorkBlock(e *entity, l *residentWorkLedger, b *reside
 func (w *World) promoteResidentWorkResume(e *entity, l *residentWorkLedger, now time.Time) {
 	res := l.ResumeNext[0]
 	l.ResumeNext = slices.Delete(l.ResumeNext, 0, 1)
-	if x := l.entry(res.Entry); x == nil || residentWorkClosed(x.Status) {
+	if x := l.entry(res.Entry); x != nil && residentWorkClosed(x.Status) {
 		w.aiActors.workLedgerStats.ResumeFailed++
 		return
 	}

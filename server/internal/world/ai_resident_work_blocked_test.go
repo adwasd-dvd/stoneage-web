@@ -446,7 +446,7 @@ func TestResidentWorkBlockResumeRunsBeforeFillersInTheSameRound(t *testing.T) {
 			if b := l.block("script:" + third.ID); b.Filler != nil || b.Fill {
 				t.Fatalf("retry=%v: the third filler waits for the second: %+v", retry, b)
 			}
-			*now = second.Filler.Until
+			second.Filler.Until = *now // the second filler's window is over
 			w.observeResidentWorkLedger(e)
 			if b := l.block("script:" + third.ID); b.Filler == nil || !strings.Contains(r.intent.Reason, third.Title) {
 				t.Fatalf("retry=%v: the third filler runs after the second's window: %+v", retry, b)
