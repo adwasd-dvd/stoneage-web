@@ -296,6 +296,8 @@ type residentTrainingTrial struct {
 	gateBounces   int
 	gateHoldState residentGateState
 	gateProbe     time.Time
+	// gateScriptLeft: a script took the held resident out of the village.
+	gateScriptLeft bool
 }
 
 func (trial *residentTrainingTrial) begin(now time.Time) {

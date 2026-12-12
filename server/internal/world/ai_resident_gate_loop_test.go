@@ -133,6 +133,7 @@ func newGateBounceFixture(t *testing.T, w *World) *gateBounceFixture {
 func (f *gateBounceFixture) walkIn(t *testing.T) {
 	t.Helper()
 	f.trial.nextAdvice = time.Time{}
+	f.e.stepTokens = 2
 	f.w.seekResidentTraining(f.e)
 	for range 20 {
 		if f.e.floor == fishingVillage {
@@ -142,7 +143,12 @@ func (f *gateBounceFixture) walkIn(t *testing.T) {
 		f.e.stepTokens = 2
 		f.w.stepResidentGateLayover(f.e)
 	}
-	t.Fatalf("resident did not walk back in: map %d (%d,%d) %q", f.e.floor, f.e.x, f.e.y, f.p.goal)
+	r := f.p.resident
+	var checks []residentStallAttempt
+	_, canTravel := f.w.inspectResidentNativeTraining(f.e, &checks)
+	t.Fatalf("resident did not walk back in: map %d (%d,%d) %q returning=%v layover=%v travel=%v party=%v freight=%v level=%d route=%v native=%q script=%v path=%d",
+		f.e.floor, f.e.x, f.e.y, f.p.goal, r.returning, f.trial.gateLayover, canTravel, f.e.party != nil, residentHasFreight(f.e), f.e.char.Level,
+		r.trainingRoute != nil, r.nativeRouteID, r.script != nil, len(f.w.searchAIResidentPath(f.e, f.e.x, f.e.y, r.circuit.returnVillage[r.doorOffset], 16)))
 }
 
 // sendOut stands for a plan that walks the resident straight back out to
@@ -375,4 +381,104 @@ func TestCampaignResidentDoesNotBounceAtVillageGate(t *testing.T) {
 			})
 		})
 	}
+}
+
+// gateScriptCycle runs a held resident for the given time. A script that
+// walks out through the east gate is picked again whenever the resident is
+// in the village without one, and the layover walks it back in when the
+// script has ended outside. outside runs on each step spent outside with
+// the script active. It returns the gate crossings.
+func (f *gateBounceFixture) gateScriptCycle(t *testing.T, d time.Duration, outside func()) int {
+	t.Helper()
+	w, e, r := f.w, f.e, f.p.resident
+	gate := r.circuit.leaveVillage[r.doorOffset]
+	program := &activities.Script{ID: "gate-out-quest", Title: "出村任务", Category: "任务", Code: [][]string{
+		{"walkpos", strconv.Itoa(gate.x), strconv.Itoa(gate.y)}, {"waitmap", strconv.Itoa(fishingOutskirts)},
+		{"delay", "3000"}, {"end"},
+	}}
+	crossings, floor, end := 0, e.floor, f.now.Add(d)
+	for f.now.Before(end) {
+		switch {
+		case e.floor == fishingVillage && r.script == nil:
+			w.startResidentScript(e, program)
+		case e.floor == fishingOutskirts && r.script == nil:
+			// Nothing outside for it: this fixture's planner picks the Abu
+			// pet trip once the script ends; drop it so the layover walks
+			// the resident back, as for residents with no route.
+			r.trainingRoute, r.trainingRouteStep = nil, 0
+			f.walkIn(t)
+		case e.floor == fishingOutskirts && outside != nil:
+			outside()
+		}
+		f.step()
+		if e.floor != floor {
+			// Shops and houses off the village square are not the gate.
+			if (floor == fishingVillage || floor == fishingOutskirts) && (e.floor == fishingVillage || e.floor == fishingOutskirts) {
+				crossings++
+			}
+			floor = e.floor
+		}
+	}
+	return crossings
+}
+
+func gateHistoryCount(p *aiActorProfile, kind, text string) int {
+	n := 0
+	for _, h := range p.history {
+		if h.Kind == kind && strings.Contains(h.Text, text) {
+			n++
+		}
+	}
+	return n
+}
+
+// #672 review: a script that walks a held resident out through the east
+// gate and makes no quest progress outside must not keep trading it
+// through that gate: once it is back, the next script is paused until the
+// wait ends, and the wait keeps doubling.
+func TestResidentGateHoldStopsScriptBouncingWithoutProgress(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		f := newGateBounceFixture(t, w)
+		f.bounce(t)
+		crossings := f.gateScriptCycle(t, 10*time.Minute, nil)
+		paused := gateHistoryCount(f.p, "脚本暂停", "出村后没有任务进展")
+		t.Logf("crossings=%d paused=%d bounces=%d", crossings, paused, f.trial.gateBounces)
+		if crossings > 8 || paused == 0 || f.trial.gateBounces < 2 {
+			t.Fatalf("script kept bouncing through the gate: crossings=%d in 10 min, paused=%d, bounces=%d",
+				crossings, paused, f.trial.gateBounces)
+		}
+	})
+}
+
+// #672 review: a script that crosses the gate for a quest and makes
+// progress outside keeps running through the wait, every trip.
+func TestResidentGateHoldLetsProgressingScriptCross(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		f := newGateBounceFixture(t, w)
+		f.bounce(t)
+		e, r := f.e, f.p.resident
+		bit, trips := 1, 0
+		var run *residentScriptRun
+		progress := func() {
+			// A native quest step outside: one new quest flag per trip.
+			if r.script != run {
+				run = r.script
+				for e.eventNow(bit) || e.eventDone(bit) {
+					bit++
+				}
+				e.setEventNow(bit)
+				trips++
+			}
+		}
+		crossings := f.gateScriptCycle(t, 5*time.Minute, progress)
+		done := gateHistoryCount(f.p, "脚本结束", "出村任务")
+		paused := gateHistoryCount(f.p, "脚本暂停", "出村后没有任务进展")
+		t.Logf("crossings=%d trips=%d done=%d bounces=%d", crossings, trips, done, f.trial.gateBounces)
+		if paused != 0 || trips < 3 || done < 3 {
+			t.Fatalf("a progressing quest script should keep crossing: trips=%d done=%d paused=%d bounces=%d",
+				trips, done, paused, f.trial.gateBounces)
+		}
+	})
 }

@@ -798,11 +798,11 @@ const (
 // without a trip outside.
 type residentGateState struct {
 	level, trans, battle, petLevel, petLimit int
-	events                                   string
+	events, active                           string
 }
 
 func residentGateStateOf(e *entity) residentGateState {
-	s := residentGateState{level: e.char.Level, trans: e.char.Trans, battle: e.pets.Battle, events: e.char.EndEvents}
+	s := residentGateState{level: e.char.Level, trans: e.char.Trans, battle: e.pets.Battle, events: e.char.EndEvents, active: e.char.NowEvents}
 	if e.pets.Battle >= 0 && e.pets.Battle < len(e.pets.Pets) {
 		if pet := e.pets.Pets[e.pets.Battle]; pet != nil {
 			s.petLevel, s.petLimit = pet.Level, pet.LimitLevel
@@ -819,6 +819,11 @@ func (t *residentTrainingTrial) noteResidentGateReturn(e *entity, now time.Time)
 	} else {
 		t.gateBounces = 0
 	}
+	if state := residentGateStateOf(e); state != t.gateHoldState {
+		// The trip out changed something, quest flags included: it was
+		// not a bounce off an empty map.
+		t.gateBounces, t.gateScriptLeft = 0, false
+	}
 	t.gateEnteredAt = now
 	t.gateRecheck = now.Add(residentGateRecheck << t.gateBounces)
 	t.gateHoldState = residentGateStateOf(e)
@@ -829,20 +834,34 @@ func (t *residentTrainingTrial) noteResidentGateReturn(e *entity, now time.Time)
 func (w *World) residentGateHeld(e *entity) bool {
 	r := e.aiActor.resident
 	t, now := &r.training, w.now()
-	if t.gateBounces == 0 || e.floor != fishingVillage || r.circuit.villageFloor != fishingVillage ||
-		!now.Before(t.gateRecheck) {
+	if t.gateBounces == 0 || r.circuit.villageFloor != fishingVillage {
+		return false
+	}
+	if !now.Before(t.gateRecheck) {
+		t.gateScriptLeft = false
+		return false
+	}
+	if e.floor != fishingVillage {
+		// A script that runs through the hold has taken the resident out.
+		t.gateScriptLeft = t.gateScriptLeft || r.script != nil
 		return false
 	}
 	if r.returning || e.party != nil || r.trainingRoute != nil || r.nativeRouteID != "" ||
 		residentHasFreight(e) || residentGateStateOf(e) != t.gateHoldState {
-		t.gateBounces, t.gateRecheck = 0, time.Time{}
+		t.gateBounces, t.gateRecheck, t.gateScriptLeft = 0, time.Time{}, false
 		return false
+	}
+	// A script took the resident out through the gate during this wait and
+	// it is back with no quest progress: another script would only trade it
+	// through the same gate again. Pause it until the wait ends.
+	if r.script != nil && t.gateScriptLeft {
+		w.finishResidentScript(e, "出村后没有任务进展，村口等待结束前先暂停", false)
 	}
 	// An active script, a committed pet practice, or an accepted capture
 	// commission whose meadow offers the target runs through the hold, so
 	// the quest, practice or commission keeps moving, but does not end it:
-	// the wait resumes when that work stops. Quest progress changes
-	// EndEvents and ends the hold above.
+	// the wait resumes when that work stops. Quest progress changes the
+	// quest flags and ends the hold above.
 	if r.script != nil || r.abuPracticeTarget > 0 || w.commissionHuntAdvances(e) {
 		return false
 	}
