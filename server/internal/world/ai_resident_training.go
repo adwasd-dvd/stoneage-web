@@ -290,6 +290,14 @@ type residentTrainingTrial struct {
 	nextAbuTrial     time.Time
 	gateRecheck      time.Time
 	gateRest         aiWaypoint
+	// Gate hysteresis (#647): the last walk back through the village gate
+	// and how many came soon after the one before.
+	gateEnteredAt time.Time
+	gateBounces   int
+	gateHoldState residentGateState
+	gateProbe     time.Time
+	// gateScriptLeft: a script took the held resident out of the village.
+	gateScriptLeft bool
 }
 
 func (trial *residentTrainingTrial) begin(now time.Time) {

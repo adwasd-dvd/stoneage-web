@@ -250,14 +250,34 @@ func (w *World) residentRequestTerms(actor *entity) *residentRequestQuote {
 	return nil
 }
 
-// Reach the fishing meadow through the village gate and roll ordinary walking encounters.
-func (w *World) stepCommissionHunt(actor *entity) bool {
+// commissionHuntOpen reports an accepted capture commission the resident
+// is fit to pursue now.
+func (w *World) commissionHuntOpen(actor *entity) bool {
 	c, r := actor.aiActor.commission, actor.aiActor.resident
 	if c.Kind != "capture" || c.State != "accepted" || actor.pets.hasCommissionPet(c.ID) || actor.busy() || actor.party != nil || r.returning || r.script != nil || actor.pets.freeCount() < residentCaptureMinimumSlots(r) || w.Rules.EncounterRate <= 0 || w.game.Battle == nil {
 		return false
 	}
 	maxHP, _ := w.maxHPMP(actor)
-	if actor.char.HP >= 0 && actor.char.HP*2 < maxHP {
+	return actor.char.HP < 0 || actor.char.HP*2 >= maxHP
+}
+
+// commissionHuntAdvances reports an accepted capture commission whose
+// meadow area outside the village gate offers the target now, so a walk out
+// for it is not a trip to an empty map (#647).
+func (w *World) commissionHuntAdvances(actor *entity) bool {
+	if !w.commissionHuntOpen(actor) {
+		return false
+	}
+	area := w.game.Battle.AreaAt(fishingOutskirts, residentCommissionHuntAnchor.x, residentCommissionHuntAnchor.y)
+	return area != nil && w.residentAreaOffersCapture(actor, *area, actor.aiActor.commission.Target, false) && w.residentCaptureAreaReady(actor, *area)
+}
+
+var residentCommissionHuntAnchor = aiWaypoint{x: 145, y: 632, radius: 1}
+
+// Reach the fishing meadow through the village gate and roll ordinary walking encounters.
+func (w *World) stepCommissionHunt(actor *entity) bool {
+	c, r := actor.aiActor.commission, actor.aiActor.resident
+	if !w.commissionHuntOpen(actor) {
 		return false
 	}
 	if actor.floor == fishingVillage {
@@ -270,7 +290,7 @@ func (w *World) stepCommissionHunt(actor *entity) bool {
 	if here := w.game.Battle.AreaAt(actor.floor, actor.x, actor.y); here != nil && w.residentAreaOffersCapture(actor, *here, c.Target, false) && w.residentCaptureAreaReady(actor, *here) {
 		return w.walkResidentEncounterArea(actor, aiWaypoint{x: actor.x, y: actor.y}, here.Index)
 	}
-	anchor := aiWaypoint{x: 145, y: 632, radius: 1}
+	anchor := residentCommissionHuntAnchor
 	area := w.game.Battle.AreaAt(actor.floor, anchor.x, anchor.y)
 	if area == nil || !w.residentAreaOffersCapture(actor, *area, c.Target, false) || !w.residentCaptureAreaReady(actor, *area) {
 		return false
