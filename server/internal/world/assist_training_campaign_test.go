@@ -508,7 +508,9 @@ func TestCampaignRebirthRecallDoesNotLoopTrainingTransport(t *testing.T) {
 			r.campaignRecallRetry = time.Time{}
 			ride()
 			if !recall() || resident.floor == 60049 {
-				t.Fatalf("%s: the first recall from Kutai did not happen (floor %d)", name, resident.floor)
+				_, step, reason := w.playerRebirthApproach(resident)
+				t.Fatalf("%s: the first recall from Kutai did not happen (floor %d, action %q, reason %q)",
+					name, resident.floor, step.Target.Action, reason)
 			}
 			ride()
 			if recall() || resident.floor != 60049 {
@@ -536,6 +538,13 @@ func TestCampaignRebirthRecallDoesNotLoopTrainingTransport(t *testing.T) {
 			resident.setEventDone(event)
 		}
 		w.addPet(resident, w.petFromEnemy(game.Battle.Enemies[1373]))
+		// The rebirth trip travels with a battle pet near the character's level.
+		pet := w.petAt(resident, resident.pets.Battle)
+		pet.Level, pet.VariableAI = 123, 10000
+		pet.HP = w.petMaxHP(pet)
+		if w.residentQuestTravelPet(resident) < 0 {
+			t.Fatal("resident has no pet for the rebirth trip")
+		}
 		if reason := w.characterRebirthQualification(resident); reason != "" {
 			t.Fatalf("resident is not qualified for the first rebirth: %s", reason)
 		}
