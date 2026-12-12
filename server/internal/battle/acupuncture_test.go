@@ -177,6 +177,9 @@ func TestAcupunctureHitSettlesOutsideComboDamage(t *testing.T) {
 				events[1].Damage <= 0 || defender.HP != lead.HP-events[1].Damage {
 				t.Fatalf("final settlement must apply only the deferred hits: %+v", events)
 			}
+			if first.HP != lead.ActorHP {
+				t.Fatalf("first attacker's HP after the combo = %d, want %d after recoil", first.HP, lead.ActorHP)
+			}
 		})
 	}
 }
