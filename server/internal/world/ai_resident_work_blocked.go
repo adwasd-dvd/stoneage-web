@@ -1,0 +1,732 @@
+package world
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"sa/server/internal/activities"
+)
+
+// Blocked goals (台账第二步, #615; owner 12-12). When a goal cannot go on, the
+// ledger records why and when to try again, the wait doubling on each new
+// failure. Until then the resident does other goals; a gap the resident can
+// close itself (gold, an item, a weak pet, no training spot) gets a short
+// filler goal, and once the gap closes the resident returns to the original
+// goal through the ledger's resume.
+//
+// shadow books the blocks and their statistics only; on also keeps the
+// resident away from blocked goals, starts fillers, resumes the original goal
+// and shows the blocked list to the decision-point model.
+
+// Block reasons: a closed set.
+const (
+	residentBlockNoSpot        = "no_spot"
+	residentBlockPetWeak       = "pet_weak"
+	residentBlockGold          = "gold"
+	residentBlockItem          = "item"
+	residentBlockQuestLocation = "quest_location"
+	residentBlockRoute         = "route"
+)
+
+var residentBlockReasonNames = map[string]string{
+	residentBlockNoSpot:        "没有合适的练级点",
+	residentBlockPetWeak:       "宠物素质不够",
+	residentBlockGold:          "缺钱",
+	residentBlockItem:          "缺道具",
+	residentBlockQuestLocation: "任务在当前地点或条件下接不上",
+	residentBlockRoute:         "路线走不通",
+}
+
+const (
+	residentBlockFirstRetry = 10 * time.Minute
+	residentBlockMaxRetry   = 6 * time.Hour
+	// A released block that does not come back within this time is
+	// forgotten, so the next failure starts from the first wait again.
+	residentBlockForget = 6 * time.Hour
+	residentBlockLimit  = 8
+	// A filler holds the decision point off and may set its intent again for
+	// this long; after that the ordinary scoring takes over.
+	residentBlockFillerWindow = 10 * time.Minute
+	residentBlockFillerTries  = 3
+	residentBlockFillerGap    = 3 * time.Minute
+	residentBlockFillPrefix   = "fill:"
+	residentBlockFillerFrame  = "补缺"
+	residentBlockPausePrefix  = "受阻："
+)
+
+// residentWorkBlock is one blocked goal.
+type residentWorkBlock struct {
+	Key    string      `json:"key"`
+	Title  string      `json:"title"`
+	Reason string      `json:"reason"`
+	Detail string      `json:"detail,omitempty"`
+	Bid    residentBid `json:"bid"`
+	// Since is the first block of this episode, At the start of the current
+	// block, RetryAfter its end. Released is set when the wait ended without
+	// the gap closing; the record stays so a new failure waits longer.
+	Since      time.Time `json:"since"`
+	At         time.Time `json:"at"`
+	RetryAfter time.Time `json:"retryAfter"`
+	Released   time.Time `json:"released,omitzero"`
+	Failures   int       `json:"failures"`
+	Switched   bool      `json:"switched,omitempty"`
+	Fill       bool      `json:"fillTried,omitempty"`
+	// What closes the gap, and the marks taken when it was blocked.
+	NeedGold  int                     `json:"needGold,omitempty"`
+	NeedItem  activities.ContractItem `json:"needItem,omitzero"`
+	NeedCount int                     `json:"needCount,omitempty"`
+	Trans     int                     `json:"trans"`
+	Level     int                     `json:"level"`
+	Exp       int                     `json:"exp"`
+	PetLevel  int                     `json:"petLevel,omitempty"`
+	Filler    *residentWorkFiller     `json:"filler,omitempty"`
+}
+
+// residentWorkFiller is the short goal that closes a block's gap. Frame is
+// the 补缺 frame: the original goal the resident returns to.
+type residentWorkFiller struct {
+	Entry   int               `json:"entry"`
+	Key     string            `json:"key"`
+	Bid     residentBid       `json:"bid"`
+	Frame   residentWorkFrame `json:"frame"`
+	Until   time.Time         `json:"until"`
+	Tries   int               `json:"tries,omitempty"`
+	NextTry time.Time         `json:"nextTry,omitzero"`
+}
+
+// residentWorkNeed is what closes a gold or item gap.
+type residentWorkNeed struct {
+	Gold  int
+	Item  activities.ContractItem
+	Count int
+}
+
+// ResidentWorkBlockReasons counts blocks by reason (aggregate only).
+type ResidentWorkBlockReasons struct {
+	NoSpot        uint64 `json:"no_spot"`
+	PetWeak       uint64 `json:"pet_weak"`
+	Gold          uint64 `json:"gold"`
+	Item          uint64 `json:"item"`
+	QuestLocation uint64 `json:"quest_location"`
+	Route         uint64 `json:"route"`
+}
+
+func (c *ResidentWorkBlockReasons) add(reason string) {
+	switch reason {
+	case residentBlockNoSpot:
+		c.NoSpot++
+	case residentBlockPetWeak:
+		c.PetWeak++
+	case residentBlockGold:
+		c.Gold++
+	case residentBlockItem:
+		c.Item++
+	case residentBlockQuestLocation:
+		c.QuestLocation++
+	case residentBlockRoute:
+		c.Route++
+	}
+}
+
+func (b *residentWorkBlock) blocked(now time.Time) bool {
+	return b.Released.IsZero() && now.Before(b.RetryAfter)
+}
+
+func (b *residentWorkBlock) filling(now time.Time) bool {
+	return b.Filler != nil && now.Before(b.Filler.Until)
+}
+
+// residentBlockRetry is the wait after the n-th failure: 10 minutes,
+// doubling, at most 6 hours.
+func residentBlockRetry(failures int) time.Duration {
+	wait := residentBlockFirstRetry
+	for i := 1; i < failures && wait < residentBlockMaxRetry; i++ {
+		wait *= 2
+	}
+	return min(wait, residentBlockMaxRetry)
+}
+
+// residentBidWorkKey names a bid the way the ledger names work.
+func residentBidWorkKey(bid residentBid) string {
+	switch {
+	case bid.Quest != "":
+		return "quest:" + bid.Quest
+	case bid.Script != "":
+		return "script:" + bid.Script
+	case bid.Goal != "":
+		return "goal:" + bid.Goal
+	}
+	return ""
+}
+
+func residentWorkKeyBid(key string) residentBid {
+	kind, id, _ := strings.Cut(key, ":")
+	switch kind {
+	case "quest":
+		return residentBid{Goal: "quest", Quest: id}
+	case "script":
+		return residentBid{Goal: "script", Script: id}
+	case "goal":
+		return residentBid{Goal: id}
+	}
+	return residentBid{}
+}
+
+// residentBlockReasonFor classifies a script pause. Unclassified pauses (a
+// time slice ending, a script the server cannot map) are not blocks.
+func residentBlockReasonFor(reason string) string {
+	reason, _, _ = strings.Cut(reason, " · ")
+	switch {
+	case strings.Contains(reason, "原生任务无法在当前地点或条件下接续"), strings.Contains(reason, "前置未满足"):
+		return residentBlockQuestLocation
+	case strings.Contains(reason, "石币"), strings.Contains(reason, "预算不足"):
+		return residentBlockGold
+	case strings.Contains(reason, "找不到道具"), strings.Contains(reason, "交易条件不足"), strings.Contains(reason, "拾取"):
+		return residentBlockItem
+	case strings.Contains(reason, "宠物"), strings.Contains(reason, "战宠"), strings.Contains(reason, "战力"):
+		return residentBlockPetWeak
+	case strings.Contains(reason, "练级点"), strings.Contains(reason, "练级经验"), strings.Contains(reason, "采猎的点"),
+		strings.Contains(reason, "不能走动遇敌"):
+		return residentBlockNoSpot
+	case strings.Contains(reason, "路线"), strings.Contains(reason, "位置"), strings.Contains(reason, "地点"):
+		return residentBlockRoute
+	}
+	return ""
+}
+
+// residentShortfallBlock maps a contract shortfall to a block.
+func residentShortfallBlock(s *scriptShortfall) (string, residentWorkNeed) {
+	switch s.Kind {
+	case shortfallGold:
+		return residentBlockGold, residentWorkNeed{Gold: s.Need}
+	case shortfallItem:
+		return residentBlockItem, residentWorkNeed{Item: s.Item, Count: s.Need}
+	case shortfallBag:
+		return residentBlockItem, residentWorkNeed{}
+	case shortfallPet, shortfallPetLevel, shortfallPetLoyalty, shortfallPetHP, shortfallPetSlot:
+		return residentBlockPetWeak, residentWorkNeed{}
+	}
+	return "", residentWorkNeed{}
+}
+
+func (l *residentWorkLedger) block(key string) *residentWorkBlock {
+	for i := range l.Blocked {
+		if l.Blocked[i].Key == key {
+			return &l.Blocked[i]
+		}
+	}
+	return nil
+}
+
+func (w *World) residentWorkTitle(l *residentWorkLedger, key string) string {
+	if x := l.find(residentTierShort, key); x != nil && x.Title != "" {
+		return x.Title
+	}
+	bid := residentWorkKeyBid(key)
+	switch {
+	case bid.Quest != "":
+		return residentLedgerQuestTitle(bid.Quest)
+	case bid.Script != "":
+		if program := w.aiActors.scripts[bid.Script]; program != nil {
+			return program.Title
+		}
+		return bid.Script
+	}
+	return residentIntentName(bid.Goal)
+}
+
+func (w *World) residentBattlePetLevel(e *entity) int {
+	if pet := w.petAt(e, e.pets.Battle); pet != nil {
+		return pet.Level
+	}
+	return 0
+}
+
+// blockResidentWork records that a goal is blocked. While the block holds, a
+// repeated report only refreshes the detail; a report after the release is a
+// new failure and waits twice as long.
+func (w *World) blockResidentWork(e *entity, key, reason, detail string, need residentWorkNeed) *residentWorkBlock {
+	if w.residentLedgerMode() == residentLedgerOff || key == "" || residentBlockReasonNames[reason] == "" ||
+		e.aiActor == nil || e.aiActor.resident == nil || e.aiActor.retiring || e.aiActor.entity != e {
+		return nil
+	}
+	l := w.ensureResidentWorkLedger(e)
+	now, stats := w.now(), &w.aiActors.workLedgerStats
+	detail = residentLedgerShort(detail)
+	b := l.block(key)
+	if b != nil && b.blocked(now) {
+		b.Detail = detail
+		return b
+	}
+	if b != nil && b.Released.IsZero() {
+		// Its time came but no observation settled it yet (the goal was
+		// reported again first in the same round): settle it once now.
+		w.endResidentWorkBlock(e, l, b, now, false)
+	}
+	if b == nil {
+		if len(l.Blocked) >= residentBlockLimit {
+			// Forget the oldest released block first, else the oldest.
+			victim := 0
+			for i := range l.Blocked {
+				ri, rv := !l.Blocked[i].Released.IsZero(), !l.Blocked[victim].Released.IsZero()
+				if ri && !rv || ri == rv && l.Blocked[i].At.Before(l.Blocked[victim].At) {
+					victim = i
+				}
+			}
+			if l.Blocked[victim].Released.IsZero() {
+				w.endResidentWorkBlock(e, l, &l.Blocked[victim], now, false)
+			}
+			l.Blocked = slices.Delete(l.Blocked, victim, victim+1)
+		}
+		l.Blocked = append(l.Blocked, residentWorkBlock{Key: key, Since: now})
+		b = &l.Blocked[len(l.Blocked)-1]
+	}
+	b.Failures++
+	wait := residentBlockRetry(b.Failures)
+	b.Reason, b.Detail, b.At, b.RetryAfter, b.Released = reason, detail, now, now.Add(wait), time.Time{}
+	b.Switched, b.Fill, b.Filler = false, false, nil
+	b.Title = w.residentWorkTitle(l, key)
+	b.Bid = residentWorkKeyBid(key)
+	if x := l.find(residentTierShort, key); x != nil && x.Bid != nil {
+		b.Bid = *x.Bid
+	}
+	b.NeedGold, b.NeedItem, b.NeedCount = need.Gold, need.Item, need.Count
+	b.Trans, b.Level, b.Exp, b.PetLevel = e.char.Trans, e.char.Level, e.char.Exp, w.residentBattlePetLevel(e)
+	stats.Blocks++
+	stats.BlockedByReason.add(reason)
+	minutes := int(wait / time.Minute)
+	if x := l.find(residentTierShort, key); x != nil && !residentWorkClosed(x.Status) && x.Status != residentWorkDrop {
+		x.Status, x.Pause = residentWorkWaiting, fmt.Sprintf("%s%s，%d 分钟后再试", residentBlockPausePrefix, residentBlockReasonNames[reason], minutes)
+	}
+	if res := l.Resume; res != nil && res.Key == key {
+		// The work came back blocked; it is not waiting to be resumed.
+		stats.ResumeFailed++
+		l.Resume = nil
+	}
+	if i := slices.IndexFunc(l.ResumeNext, func(q residentWorkResume) bool { return q.Key == key }); i >= 0 {
+		stats.ResumeFailed++
+		l.ResumeNext = slices.Delete(l.ResumeNext, i, i+1)
+	}
+	text := fmt.Sprintf("%s · %s", b.Title, residentBlockReasonNames[reason])
+	if detail != "" {
+		text += "（" + detail + "）"
+	}
+	w.recordAIProfile(e.aiActor, "受阻", fmt.Sprintf("%s · 第 %d 次，%d 分钟后再试", text, b.Failures, minutes))
+	return b
+}
+
+// endResidentWorkBlock ends the current block: by its retry time, or because
+// the gap closed. A closed gap returns to the original goal.
+func (w *World) endResidentWorkBlock(e *entity, l *residentWorkLedger, b *residentWorkBlock, now time.Time, closed bool) {
+	stats := &w.aiActors.workLedgerStats
+	end := now
+	if b.RetryAfter.Before(end) {
+		end = b.RetryAfter
+	}
+	stats.BlockReleases++
+	stats.BlockedSeconds += uint64(max(0, end.Sub(b.At)) / time.Second)
+	b.Released = now
+	if x := l.find(residentTierShort, b.Key); x != nil && x.Status == residentWorkWaiting && strings.HasPrefix(x.Pause, residentBlockPausePrefix) {
+		x.Status, x.Pause = residentWorkPaused, "受阻结束，可以再试"
+	}
+	f := b.Filler
+	b.Filler = nil
+	if f == nil {
+		return
+	}
+	if y := l.entry(f.Entry); y != nil && !residentWorkClosed(y.Status) {
+		if closed {
+			y.Status, y.Pause, y.Touched = residentWorkDone, "", now
+			y.Successes++
+		} else {
+			y.Status, y.Pause = residentWorkWaiting, "到期没有补上"
+		}
+	}
+	if !closed {
+		return
+	}
+	stats.FillersClosed++
+	frame := f.Frame
+	// The line may have left the short slots meanwhile (fillers take slots
+	// too); the frame still names the goal.
+	if x := l.entry(frame.Entry); !frame.Resumable || x != nil && residentWorkClosed(x.Status) {
+		return
+	}
+	// Pop the 补缺 frame: the original goal is resumed like an interrupted one.
+	// A resume already pending (a detour's, or another gap closed in the
+	// same observation) is not overwritten: this one waits its turn.
+	res := residentWorkResume{Entry: frame.Entry, Key: frame.Key, Title: frame.Title, Bid: frame.Bid, Since: now,
+		Deadline: now.Add(residentLedgerResumeWindow), Away: int(now.Sub(frame.At).Seconds())}
+	if l.Resume != nil && l.Resume.Key == res.Key || slices.ContainsFunc(l.ResumeNext, func(q residentWorkResume) bool { return q.Key == res.Key }) {
+		return // the same goal is already waiting to be resumed
+	}
+	stats.ResumeQueued++
+	w.recordAIProfile(e.aiActor, "台账", fmt.Sprintf("缺口已补上，回到%s", frame.Title))
+	if l.Resume != nil {
+		if len(l.ResumeNext) >= residentLedgerStackDepth {
+			w.failResidentWorkResume(l, l.ResumeNext[0], "接回排队过多")
+			l.ResumeNext = slices.Delete(l.ResumeNext, 0, 1)
+		}
+		l.ResumeNext = append(l.ResumeNext, res)
+		return
+	}
+	l.Resume = &res
+	if w.residentLedgerMode() == residentLedgerOn {
+		w.applyResidentWorkResume(e, l, now)
+	}
+}
+
+// promoteResidentWorkResume picks up the next queued goal once the pending
+// resume is settled; its window starts now.
+func (w *World) promoteResidentWorkResume(e *entity, l *residentWorkLedger, now time.Time) {
+	res := l.ResumeNext[0]
+	l.ResumeNext = slices.Delete(l.ResumeNext, 0, 1)
+	if x := l.entry(res.Entry); x != nil && residentWorkClosed(x.Status) {
+		w.aiActors.workLedgerStats.ResumeFailed++
+		return
+	}
+	res.Since, res.Deadline, res.Tries, res.NextTry = now, now.Add(residentLedgerResumeWindow), 0, time.Time{}
+	l.Resume = &res
+	if w.residentLedgerMode() == residentLedgerOn {
+		w.applyResidentWorkResume(e, l, now)
+	}
+}
+
+// failResidentWorkResume settles a queued resume that will not be tried.
+func (w *World) failResidentWorkResume(l *residentWorkLedger, res residentWorkResume, why string) {
+	w.aiActors.workLedgerStats.ResumeFailed++
+	if x := l.entry(res.Entry); x != nil && !residentWorkClosed(x.Status) {
+		x.Status, x.Pause = residentWorkWaiting, why
+	}
+}
+
+// clearResidentWorkBlock forgets a key's block after the work succeeded.
+func (w *World) clearResidentWorkBlock(e *entity, l *residentWorkLedger, key string, now time.Time) {
+	i := slices.IndexFunc(l.Blocked, func(b residentWorkBlock) bool { return b.Key == key })
+	if i < 0 {
+		return
+	}
+	if b := &l.Blocked[i]; b.Released.IsZero() {
+		if b.Filler != nil {
+			b.Filler.Frame.Resumable = false // the work itself just succeeded
+		}
+		w.endResidentWorkBlock(e, l, b, now, true)
+	}
+	l.Blocked = slices.Delete(l.Blocked, i, i+1)
+}
+
+// residentWorkGapClosed reports that what blocked the goal is no longer
+// missing.
+func (w *World) residentWorkGapClosed(e *entity, b *residentWorkBlock) bool {
+	levelUp := e.char.Trans != b.Trans || e.char.Level > b.Level
+	switch b.Reason {
+	case residentBlockGold:
+		return b.NeedGold > 0 && e.char.Gold >= b.NeedGold
+	case residentBlockItem:
+		return b.NeedCount > 0 && w.contractItemCount(e, b.NeedItem) >= b.NeedCount
+	case residentBlockPetWeak:
+		return w.residentBattlePetLevel(e) > b.PetLevel
+	case residentBlockQuestLocation:
+		return levelUp
+	case residentBlockNoSpot:
+		if levelUp {
+			return true
+		}
+		need := 100
+		if w.game != nil && w.game.Battle != nil {
+			if next := w.game.Battle.NextLevelExp(e.char.Level); next > 0 {
+				need = next
+			}
+		}
+		return e.char.Exp-b.Exp >= max(1, need/100)
+	}
+	return false
+}
+
+// releaseResidentWorkBlocks runs from observeResidentWorkLedger: it ends
+// blocks whose retry time came or whose gap closed, forgets old ones, notes a
+// switch to other work, and starts or keeps up fillers (mode on).
+func (w *World) releaseResidentWorkBlocks(e *entity, l *residentWorkLedger, work residentWorkItem) {
+	if len(l.Blocked) == 0 {
+		return
+	}
+	r, now, stats := e.aiActor.resident, w.now(), &w.aiActors.workLedgerStats
+	// First settle every block whose time came or whose gap closed, so a
+	// resume queued here is known before any filler is considered.
+	for i := 0; i < len(l.Blocked); {
+		b := &l.Blocked[i]
+		if !b.Released.IsZero() {
+			if now.Sub(b.Released) >= residentBlockForget {
+				l.Blocked = slices.Delete(l.Blocked, i, i+1)
+				continue
+			}
+			i++
+			continue
+		}
+		if closed := w.residentWorkGapClosed(e, b); closed || !now.Before(b.RetryAfter) {
+			w.endResidentWorkBlock(e, l, b, now, closed)
+			if closed {
+				l.Blocked = slices.Delete(l.Blocked, i, i+1)
+				continue
+			}
+		}
+		i++
+	}
+	var pending []string
+	var active *residentWorkBlock
+	for i := range l.Blocked {
+		b := &l.Blocked[i]
+		if !b.blocked(now) {
+			continue
+		}
+		if !b.Switched && !r.returning {
+			other := work.Key
+			if other == "" && r.intent.Goal != "" && now.Before(r.intent.Until) {
+				other = residentBidWorkKey(residentSelectedBid(r.intent))
+			}
+			if other != "" && other != b.Key {
+				b.Switched = true
+				stats.SwitchedAfterBlock++
+			}
+		}
+		switch {
+		case b.filling(now):
+			if active == nil {
+				active = b
+			}
+		case !b.Fill && !residentLedgerSelfResuming(b.Key):
+			pending = append(pending, b.Key)
+		}
+	}
+	// Fillers (mode on) run one at a time, in the order the blocks were
+	// booked, and never over a resume that is waiting: the resumed goal
+	// goes first (Codex review of #677).
+	if w.residentLedgerMode() != residentLedgerOn || r.returning || r.script != nil || r.sharedAssist != nil ||
+		l.Resume != nil && now.Before(l.Resume.Deadline) || len(l.ResumeNext) > 0 {
+		return
+	}
+	if f := active.fillerDue(r, now); f {
+		w.applyResidentWorkFiller(e, active, now)
+		return
+	}
+	if active != nil {
+		return
+	}
+	// Filling scores the actions, which may book new blocks and move
+	// l.Blocked; each block is found again by key.
+	for _, key := range pending {
+		if b := l.block(key); b != nil && b.blocked(now) && !b.Fill {
+			b.Fill = true
+			if w.fillResidentWorkGap(e, l, b, now) {
+				return
+			}
+		}
+	}
+}
+
+// fillerDue reports an active filler whose intent should be set again.
+func (b *residentWorkBlock) fillerDue(r *aiResident, now time.Time) bool {
+	if b == nil || b.Filler == nil {
+		return false
+	}
+	f := b.Filler
+	return f.Tries < residentBlockFillerTries && !now.Before(f.NextTry) &&
+		!(r.intent.Goal == f.Bid.Goal && now.Before(r.intent.Until) && residentBidWorkKey(residentSelectedBid(r.intent)) == f.Key)
+}
+
+// fillResidentWorkGap opens a short filler goal for a gap the resident can
+// close itself (缺什么补什么) under a 补缺 frame for the original goal.
+func (w *World) fillResidentWorkGap(e *entity, l *residentWorkLedger, b *residentWorkBlock, now time.Time) bool {
+	r, blockKey := e.aiActor.resident, b.Key
+	var bid residentBid
+	pick := func(goals ...string) {
+		for _, c := range w.rankResidentActions(e, w.residentDecisionState(e)) {
+			if slices.Contains(goals, c.Goal) && !w.residentWorkBlocked(e, c) {
+				bid = c
+				return
+			}
+		}
+	}
+	switch b.Reason {
+	case residentBlockGold:
+		pick("forage", "freight", "market")
+		if bid.Goal == "" && w.residentForageAvailable(e, w.residentDecisionState(e).HP) {
+			bid = residentBid{Goal: "forage"}
+			if w.residentForageScriptReady(e) {
+				bid.Script = residentForageScript.ID
+			}
+		}
+	case residentBlockItem:
+		// The program's own preparation (prepareResidentScript) buys or
+		// withdraws what is missing when a source is now in reach.
+		if b.Bid.Goal == "script" {
+			if program := w.aiActors.scripts[b.Bid.Script]; program != nil {
+				if remedies, blocked := w.residentScriptPreparation(e, program); blocked == nil && len(remedies) > 0 {
+					bid = residentBid{Goal: "script", Script: program.ID}
+				}
+			}
+		}
+	case residentBlockPetWeak:
+		pick("pet")
+	case residentBlockNoSpot:
+		// The lower-tier training fallback (the wait cap's existing remedy).
+		if !now.Before(r.waitCap.lowerTierUntil) {
+			r.waitCap.lowerTierUntil = now.Add(residentWaitLowerTierHold)
+			r.retryTrainingRoute, r.nextRouteCheck = time.Time{}, time.Time{}
+			r.training.gateRecheck, r.training.noPracticeUntil, r.training.nextAdvice = time.Time{}, time.Time{}, time.Time{}
+			bid = residentBid{Goal: "train"}
+		}
+	}
+	// Scoring may have booked other blocks and moved l.Blocked.
+	if b = l.block(blockKey); b == nil || bid.Goal == "" {
+		return false
+	}
+	bid.Reason = fmt.Sprintf("补缺：%s，补上后回到%s", residentBlockReasonNames[b.Reason], b.Title)
+	bid.Rate = 1
+	key := residentBidWorkKey(bid)
+	parent := 0
+	frame := residentWorkFrame{Kind: residentBlockFillerFrame, Key: b.Key, Title: b.Title, Bid: b.Bid, At: now}
+	if x := l.find(residentTierShort, b.Key); x != nil && !residentWorkClosed(x.Status) {
+		parent, frame.Entry = x.ID, x.ID
+		frame.Resumable = !strings.HasPrefix(b.Key, "goal:")
+	}
+	stats := &w.aiActors.workLedgerStats
+	fillKey := residentBlockFillPrefix + b.Reason + ":" + b.Key
+	if old := l.find(residentTierShort, fillKey); old != nil {
+		l.Entries = slices.DeleteFunc(l.Entries, func(y residentWorkEntry) bool { return y.ID == old.ID })
+	}
+	if parent == 0 {
+		parent = l.parentFor(residentWorkWishes(bid.Goal, false, ""))
+	}
+	fillBid := bid
+	y := l.add(residentWorkEntry{Tier: residentTierShort, Key: fillKey,
+		Title:  fmt.Sprintf("补缺：%s（为了%s）", residentBlockReasonNames[b.Reason], b.Title),
+		Wishes: residentWorkWishes(bid.Goal, false, ""), Parent: parent, Bid: &fillBid,
+		Status: residentWorkActive, Created: now, Touched: now}, stats)
+	b.Filler = &residentWorkFiller{Entry: y.ID, Key: key, Bid: bid, Frame: frame, Until: now.Add(residentBlockFillerWindow)}
+	stats.Fillers++
+	w.recordAIProfile(e.aiActor, "台账", bid.Reason)
+	w.applyResidentWorkFiller(e, b, now)
+	return true
+}
+
+func (w *World) applyResidentWorkFiller(e *entity, b *residentWorkBlock, now time.Time) {
+	f := b.Filler
+	f.Tries++
+	f.NextTry = now.Add(residentBlockFillerGap)
+	ranking := &[13]residentBid{f.Bid}
+	if w.setResidentIntentRanking(e, f.Bid.Goal, f.Bid.Reason, ranking, nil) {
+		e.aiActor.resident.intent.Until = now.Add(residentLedgerResumeIntent)
+	}
+}
+
+// residentWorkBlocked reports a bid the ledger keeps the resident away from
+// (mode on). A filler's own bid is not held back while it runs.
+func (w *World) residentWorkBlocked(e *entity, bid residentBid) bool {
+	if w.residentLedgerMode() != residentLedgerOn || bid.Goal == "" || e.aiActor == nil || e.aiActor.resident == nil {
+		return false
+	}
+	l := e.aiActor.resident.workLedger
+	if l == nil || len(l.Blocked) == 0 {
+		return false
+	}
+	key, now := residentBidWorkKey(bid), w.now()
+	if residentLedgerSelfResuming(key) {
+		return false // booked only, like its resume (#615 plan)
+	}
+	for i := range l.Blocked {
+		b := &l.Blocked[i]
+		if b.Key != key || !b.blocked(now) {
+			continue
+		}
+		return !(b.filling(now) && b.Filler.Key == key)
+	}
+	return false
+}
+
+// residentWorkFillerPending reports a filler the decision point should leave
+// alone (mode on).
+func (w *World) residentWorkFillerPending(e *entity) bool {
+	l := e.aiActor.resident.workLedger
+	if l == nil {
+		return false
+	}
+	now := w.now()
+	for i := range l.Blocked {
+		if l.Blocked[i].blocked(now) && l.Blocked[i].filling(now) {
+			return true
+		}
+	}
+	return false
+}
+
+// deferBlockedResidentBids moves blocked bids behind the others, keeping
+// their order, so the resident does other goals while they wait.
+func (w *World) deferBlockedResidentBids(e *entity, ranking *[13]residentBid) {
+	if w.residentLedgerMode() != residentLedgerOn {
+		return
+	}
+	n := slices.IndexFunc(ranking[:], func(b residentBid) bool { return b.Goal == "" })
+	if n < 0 {
+		n = len(ranking)
+	}
+	var open, held []residentBid
+	for _, bid := range ranking[:n] {
+		if w.residentWorkBlocked(e, bid) {
+			if b := e.aiActor.resident.workLedger.block(residentBidWorkKey(bid)); b != nil {
+				bid.Reason += " · 受阻：" + residentBlockReasonNames[b.Reason]
+			}
+			held = append(held, bid)
+		} else {
+			open = append(open, bid)
+		}
+	}
+	if len(held) == 0 {
+		return
+	}
+	copy(ranking[:n], append(open, held...))
+}
+
+// noteResidentWorkSkip books a program skipped for a shortfall the resident
+// cannot prepare now (noteResidentScriptSkip).
+func (w *World) noteResidentWorkSkip(e *entity, p *activities.Script, s *scriptShortfall) {
+	if w.residentLedgerMode() == residentLedgerOff || p == nil || s == nil || e.aiActor.resident.workLedger == nil {
+		return
+	}
+	if reason, need := residentShortfallBlock(s); reason != "" {
+		w.blockResidentWork(e, "script:"+p.ID, reason, s.Detail, need)
+	}
+}
+
+// Model view.
+
+type residentWorkBlockBrief struct {
+	Title   string `json:"title"`
+	Reason  string `json:"reason"`
+	RetryIn int    `json:"retryInMinutes"`
+	Filling string `json:"filling,omitempty"`
+}
+
+func (w *World) residentWorkBlockBriefs(l *residentWorkLedger) []residentWorkBlockBrief {
+	now := w.now()
+	var out []residentWorkBlockBrief
+	for i := range l.Blocked {
+		b := &l.Blocked[i]
+		if !b.blocked(now) {
+			continue
+		}
+		brief := residentWorkBlockBrief{Title: b.Title, Reason: residentBlockReasonNames[b.Reason],
+			RetryIn: int((b.RetryAfter.Sub(now) + time.Minute - 1) / time.Minute)}
+		if b.filling(now) {
+			brief.Filling = b.Filler.Bid.Reason
+		}
+		out = append(out, brief)
+	}
+	return out
+}
+
+// residentLedgerBlockedPromptNote is added to the decision-point prompt when
+// the ledger is on and a goal is blocked.
+const residentLedgerBlockedPromptNote = "blocked 是暂时受阻的目标：reason 是受阻原因，retryInMinutes 分钟内不要再选同一件事，filling 是正在补的缺口；请按居民的性格从其他能推进的目标里挑，能补上缺口的选项优先。"

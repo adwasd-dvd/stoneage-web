@@ -763,7 +763,7 @@ func (w *World) stepResidentSelectedSkill(e *entity) bool {
 	if r.returning || r.script != nil || !w.now().Before(r.intent.Until) {
 		return false
 	}
-	if w.runResidentScoredAction(e, residentSelectedBid(r.intent)) {
+	if selected := residentSelectedBid(r.intent); !w.residentWorkBlocked(e, selected) && w.runResidentScoredAction(e, selected) {
 		return true
 	}
 	if r.intent.Goal == "train" || r.intent.Goal == "explore" || r.intent.Ranking == nil {
@@ -773,7 +773,8 @@ func (w *World) stepResidentSelectedSkill(e *entity) bool {
 		if candidate.Goal == "train" || candidate.Goal == "explore" {
 			break
 		}
-		if candidate.Goal != "" && candidate.Goal != r.intent.Goal && w.runResidentScoredAction(e, candidate) {
+		if candidate.Goal != "" && candidate.Goal != r.intent.Goal && !w.residentWorkBlocked(e, candidate) &&
+			w.runResidentScoredAction(e, candidate) {
 			return true
 		}
 	}

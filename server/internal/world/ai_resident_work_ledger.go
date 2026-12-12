@@ -184,14 +184,19 @@ type residentWorkLedger struct {
 	Entries     []residentWorkEntry `json:"entries,omitempty"`
 	Stack       []residentWorkFrame `json:"stack,omitempty"`
 	Resume      *residentWorkResume `json:"resume,omitempty"`
-	NextID      int                 `json:"nextId"`
-	RecordedMix string              `json:"recordedMix,omitempty"`
+	// ResumeNext holds goals whose gap closed while another resume was
+	// pending (phase 2); they are picked up one at a time, in order.
+	ResumeNext  []residentWorkResume `json:"resumeNext,omitempty"`
+	NextID      int                  `json:"nextId"`
+	RecordedMix string               `json:"recordedMix,omitempty"`
 	// Life is the character the ledger belongs to (its ID, distinct for
 	// every life even at the same rebirth count). Ended is set when that
 	// life ended while the switch was off; the review of the ended life then
 	// runs when the switch is on again.
 	Life  int64                `json:"life,omitempty"`
 	Ended *residentWorkLifeEnd `json:"ended,omitempty"`
+	// Blocked goals and their retry times (phase 2, ai_resident_work_blocked.go).
+	Blocked []residentWorkBlock `json:"blocked,omitempty"`
 
 	// Per-session observation state; not saved.
 	observed     bool
@@ -225,6 +230,14 @@ func (l *residentWorkLedger) clone() *residentWorkLedger {
 		resume := *l.Resume
 		c.Resume = &resume
 	}
+	c.ResumeNext = slices.Clone(l.ResumeNext)
+	c.Blocked = slices.Clone(l.Blocked)
+	for i := range c.Blocked {
+		if f := c.Blocked[i].Filler; f != nil {
+			filler := *f
+			c.Blocked[i].Filler = &filler
+		}
+	}
 	c.current = residentWorkItem{}
 	return &c
 }
@@ -246,6 +259,16 @@ type ResidentWorkLedgerStats struct {
 	Dropped       uint64 `json:"dropped"`
 	WishChanges   uint64 `json:"wish_changes"`
 	Reviews       uint64 `json:"reviews"`
+	// Blocked goals (phase 2). Blocks counts blocks begun; the average
+	// blocked time is BlockedSeconds / BlockReleases; SwitchedAfterBlock
+	// counts blocks during which the resident went on with another goal.
+	Blocks             uint64                   `json:"blocks"`
+	BlockedByReason    ResidentWorkBlockReasons `json:"blocked_by_reason"`
+	BlockReleases      uint64                   `json:"block_releases"`
+	BlockedSeconds     uint64                   `json:"blocked_seconds"`
+	SwitchedAfterBlock uint64                   `json:"switched_after_block"`
+	Fillers            uint64                   `json:"fillers"`        // short filler goals opened (mode on)
+	FillersClosed      uint64                   `json:"fillers_closed"` // fillers whose gap closed in time
 }
 
 // Wishes: a fixed list (owner, #615). Each one is judged from game state.
@@ -579,9 +602,16 @@ func (w *World) residentCurrentWork(e *entity) residentWorkItem {
 // and Danna retreats come back to the quest's own native checkpoint.
 var residentLedgerSelfResumingQuests = map[string]bool{"five-brothers": true}
 
+// residentLedgerSelfResuming takes a bare quest ID, a ledger work key
+// ("quest:five-brothers") or a shared assist ID with the player quest prefix.
 func residentLedgerSelfResuming(id string) bool {
-	return residentLedgerSelfResumingQuests[strings.TrimPrefix(id, playerQuestPrefix)]
+	id = strings.TrimPrefix(id, residentLedgerQuestKey)
+	id = strings.TrimPrefix(id, playerQuestPrefix)
+	return residentLedgerSelfResumingQuests[id]
 }
+
+// residentLedgerQuestKey prefixes a quest's ledger work key.
+const residentLedgerQuestKey = "quest:"
 
 func programCategory(w *World, id string) string {
 	if program := w.aiActors.scripts[id]; program != nil {
@@ -873,7 +903,8 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 			stats.Started++
 		}
 		for i := range l.Entries {
-			if y := &l.Entries[i]; y.Tier == residentTierShort && y.Status == residentWorkActive && y.ID != x.ID {
+			if y := &l.Entries[i]; y.Tier == residentTierShort && y.Status == residentWorkActive && y.ID != x.ID &&
+				!strings.HasPrefix(y.Key, residentBlockFillPrefix) {
 				y.Status, y.Pause = residentWorkPaused, "换做别的事"
 			}
 		}
@@ -885,6 +916,7 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 		}
 	}
 	l.current = work
+	w.releaseResidentWorkBlocks(e, l, work)
 	if res := l.Resume; res != nil {
 		switch {
 		case !now.Before(res.Deadline):
@@ -900,6 +932,9 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 				residentSelectedBid(r.intent).Script == res.Bid.Script):
 			w.applyResidentWorkResume(e, l, now)
 		}
+	}
+	if l.Resume == nil && len(l.ResumeNext) > 0 && !r.returning && r.script == nil && r.sharedAssist == nil {
+		w.promoteResidentWorkResume(e, l, now)
 	}
 	// Upward influence from windfalls: a new kind of pet, a large income.
 	if kinds := residentLedgerPetKinds(e); kinds > l.lastPets {
@@ -1018,7 +1053,7 @@ func (w *World) residentWorkResumePending(e *entity) bool {
 		return false
 	}
 	l := e.aiActor.resident.workLedger
-	return l != nil && l.Resume != nil && w.now().Before(l.Resume.Deadline)
+	return l != nil && (l.Resume != nil && w.now().Before(l.Resume.Deadline) || w.residentWorkFillerPending(e))
 }
 
 // noteResidentWorkScriptEnd books a script's end on its short line.
@@ -1036,10 +1071,26 @@ func (w *World) noteResidentWorkScriptEnd(e *entity, run *residentScriptRun, rea
 		key = "quest:" + quest
 	}
 	x := l.find(residentTierShort, key)
-	if x == nil || residentWorkClosed(x.Status) {
+	now := w.now()
+	// Blocked goals (phase 2): success clears a block; a classified pause or
+	// a defeat blocks the work with a growing retry time.
+	work := strings.HasPrefix(key, "quest:") || x != nil || w.aiActors.scripts[run.entryID] != nil
+	switch {
+	case complete && useful:
+		w.clearResidentWorkBlock(e, l, key, now)
+	case !work || strings.HasPrefix(reason, "先处理补给"):
+	case run.deaths > 0:
+		w.blockResidentWork(e, key, residentBlockPetWeak, "战斗倒下", residentWorkNeed{})
+	case !complete:
+		if why := residentBlockReasonFor(reason); why != "" {
+			detail, _, _ := strings.Cut(reason, " · ")
+			w.blockResidentWork(e, key, why, detail, residentWorkNeed{})
+		}
+	}
+	if x = l.find(residentTierShort, key); x == nil || residentWorkClosed(x.Status) {
 		return
 	}
-	stats, now := &w.aiActors.workLedgerStats, w.now()
+	stats := &w.aiActors.workLedgerStats
 	switch {
 	case complete && useful:
 		x.Status, x.Pause, x.Touched = residentWorkDone, "", now
@@ -1057,7 +1108,9 @@ func (w *World) noteResidentWorkScriptEnd(e *entity, run *residentScriptRun, rea
 	default:
 		x.Failures++
 		stats.Failed++
-		x.Status, x.Pause = residentWorkPaused, residentLedgerShort(reason)
+		if x.Status != residentWorkWaiting || !strings.HasPrefix(x.Pause, residentBlockPausePrefix) {
+			x.Status, x.Pause = residentWorkPaused, residentLedgerShort(reason)
+		}
 		if run.deaths > 0 {
 			x.Status, x.Pause = residentWorkWaiting, "战斗倒下"
 			for _, id := range x.Wishes {
@@ -1367,6 +1420,8 @@ type residentWorkLedgerBrief struct {
 	Lines       []residentWorkLineBrief `json:"lines,omitempty"`
 	Interrupted string                  `json:"interrupted,omitempty"`
 	Lesson      string                  `json:"lastLifeLesson,omitempty"`
+	// Blocked lists the goals waiting out a block (phase 2).
+	Blocked []residentWorkBlockBrief `json:"blocked,omitempty"`
 }
 
 var residentTierNames = map[string]string{residentTierLong: "长线", residentTierMid: "中线", residentTierShort: "短线"}
@@ -1410,6 +1465,7 @@ func (w *World) residentWorkLedgerBrief(e *entity) *residentWorkLedgerBrief {
 		top := l.Stack[len(l.Stack)-1]
 		b.Interrupted = top.Title + "（因" + top.Kind + "暂停）"
 	}
+	b.Blocked = w.residentWorkBlockBriefs(l)
 	return b
 }
 

@@ -115,6 +115,9 @@ func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*ac
 			continue
 		}
 		p := entry.program
+		if w.residentWorkBlocked(e, residentBid{Goal: "script", Script: p.ID}) {
+			continue // #615: blocked, waiting for its retry time
+		}
 		value := 0.0
 		transport := residentScriptIsTransport(p)
 		if transport {

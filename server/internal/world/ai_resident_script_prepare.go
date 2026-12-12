@@ -264,6 +264,7 @@ func (w *World) noteResidentScriptSkip(e *entity, p *activities.Script, s *scrip
 	if s == nil || s.Kind == shortfallStart {
 		return
 	}
+	w.noteResidentWorkSkip(e, p, s) // #615: gold, item and pet gaps block the program
 	key := p.ID + "|" + s.key()
 	now := w.now()
 	if until, ok := r.scriptSkipNotes[key]; ok && now.Before(until) {
