@@ -72,6 +72,12 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 		}
 		offer := w.residentFeatherOffer(e, e.floor, wanted, budget-quote.cost)
 		if offer.shop == nil {
+			// Sold here but not affordable: earning the fare becomes the
+			// quest's prerequisite goal instead of waiting (#683).
+			if full := w.residentFeatherOffer(e, e.floor, wanted, maxGold(e.char.Trans)); full.shop != nil {
+				short := quote.cost + full.good.price - max(0, budget)
+				w.noteResidentEarnGoal(e, plan.Title, e.char.Gold+short, prepEarnMinutes(e, short))
+			}
 			return residentQuestFare{}, false
 		}
 		if quote.offer.shop == nil {

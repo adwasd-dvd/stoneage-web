@@ -187,11 +187,12 @@ type World struct {
 	db                 store.Store
 	log                *slog.Logger
 	cmds               chan func()
-	floors             map[int]map[int]*entity // 楼层 → 实体
-	gapShops           []*entity               // ordinary item shops, for where a missing item is sold (script_gaps.go)
-	players            map[int]*entity         // 角色 ID → 实体
-	mergeCache         []mergeTarget           // 能加工出来的道具（merge.go，第一次加工时建立）
-	towns              []gmTown                // GM /town2 的村庄清单（记录点 / 长老的位置，开机建）
+	floors             map[int]map[int]*entity  // 楼层 → 实体
+	gapShops           []*entity                // ordinary item shops, for where a missing item is sold (script_gaps.go)
+	featherLandings    map[int]assistRoutePoint // where a travel feather to each floor lands (prep_planner.go)
+	players            map[int]*entity          // 角色 ID → 实体
+	mergeCache         []mergeTarget            // 能加工出来的道具（merge.go，第一次加工时建立）
+	towns              []gmTown                 // GM /town2 的村庄清单（记录点 / 长老的位置，开机建）
 	now                func() time.Time
 	rnd                *rand.Rand
 	// groundSeq 编地上物的 id（groundIDBase 起）；ticks 是时钟跳了几次（5 秒一次）

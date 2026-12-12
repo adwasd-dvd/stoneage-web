@@ -102,6 +102,9 @@ func isResident(e *entity) bool { return e.aiActor != nil && e.aiActor.resident 
 func (w *World) supplyCircuit(e *entity) (*aiResidentCircuit, int) {
 	if isResident(e) {
 		r := e.aiActor.resident
+		if t := r.prepTrip; t != nil && onCircuit(t.village, e.floor) {
+			return t.village, 0 // buying in another village (#683)
+		}
 		return r.circuit, r.doorOffset
 	}
 	for _, c := range []*aiResidentCircuit{w.fishingResidentCircuit(), &samugirCircuit} {

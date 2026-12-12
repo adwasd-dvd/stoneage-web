@@ -380,11 +380,36 @@ func (w *World) residentScriptNamedItem(e *entity, name string) (int, *Item) {
 		return slot, e.inv[slot]
 	}
 	for i := data.EquipSlots; i < data.ItemSlots; i++ {
-		if item := e.inv[i]; item != nil && scriptItemMatches(w.itemDef(item), w.itemName(item), name) {
+		if item := e.inv[i]; item != nil && w.heldItemMatches(item, name) {
 			return i, item
 		}
 	}
 	return 0, nil
+}
+
+// heldItemMatches is scriptItemMatches for a carried item (#683). A travel
+// feather asked for by its destination (feather:<floor>) is matched by what
+// it does, not by its item number: the single and the party feather to the
+// same place both count, and so does a memory feather (ITEM_useWarpForNum)
+// whose recorded point is that place on its last charge. A memory feather
+// with more charges flies only from the field maps it can record
+// (gmsv item/item_event.c:2054-2062), so it does not stand in for a village
+// feather.
+func (w *World) heldItemMatches(item *Item, wanted string) bool {
+	def := w.itemDef(item)
+	if scriptItemMatches(def, w.itemName(item), wanted) {
+		return true
+	}
+	floor, ok := strings.CutPrefix(wanted, "feather:")
+	if !ok || def == nil || def.UseFunc != "ITEM_useWarpForNum" || !residentTravelFeather(def) {
+		return false
+	}
+	arg, uses := def.Argument, def.Uses
+	if item.Arg != "" {
+		arg, uses = item.Arg, item.Uses
+	}
+	args := strings.Fields(arg)
+	return uses <= 1 && len(args) >= 4 && args[1] == floor
 }
 
 // residentScriptPetMail sends `petmail 宠物 道具 名片`: the pet counts from 1

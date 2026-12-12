@@ -20,10 +20,13 @@ import (
 
 // remedySource is what a gap may be filled from: the gold the character may
 // spend on it and the village whose shops the resupply script walks to.
+// transport, when set, offers the training transport for a feather (#683).
 type remedySource struct {
-	budget  int
-	circuit *aiResidentCircuit
-	side    int
+	budget    int
+	circuit   *aiResidentCircuit
+	side      int
+	transport func(to int) (residentScriptRemedy, bool)
+	noTrip    bool // already in another village: buy there or not at all
 }
 
 // residentRemedySource is a resident's own village and discretionary gold.
@@ -39,82 +42,14 @@ func (w *World) playerRemedySource(e *entity) remedySource {
 	return remedySource{budget: e.char.Gold, circuit: c, side: side}
 }
 
-// itemRemedy finds a missing item in the character's storage on this map
-// first, then the cheapest shop on this map that sells it within the budget,
-// then the cheapest shop in the source's village that the resupply script
-// can walk to from here.
+// itemRemedy is the shared planner's choice for a missing item (#683): of
+// every way to come by it (prep_planner.go itemOptions: the storage counter,
+// a shop on this map or elsewhere in the village, a trip to another
+// village, the training transport for a feather), the one with the best
+// time and gold trade-off the budget covers.
 func (w *World) itemRemedy(e *entity, s scriptShortfall, src remedySource) (residentScriptRemedy, bool) {
-	need := s.Need - s.Have
-	remedy := residentScriptRemedy{shortfall: s, count: need}
-	if stored := w.poolItemCount(e, s.Item); stored > 0 && w.freeBagSlots(e) > 0 {
-		for _, n := range w.floors[e.floor] {
-			if n.npc != nil && !n.hidden() && n.npc.Function == "PoolItemShop" &&
-				w.residentScriptStartDistance(e, residentCounter(n)) >= 0 {
-				remedy.kind, remedy.npc = remedyWithdraw, n
-				return remedy, true
-			}
-		}
-	}
-	budget := src.budget
-	if w.freeBagSlots(e) < need {
-		return remedy, false
-	}
-	best := residentScriptRemedy{}
-	for _, n := range w.floors[e.floor] {
-		if n.npc == nil || n.hidden() || !ordinaryAIShop(n) {
-			continue
-		}
-		for _, good := range w.npcShopGoods(n) {
-			if good.price < 0 || good.price*need > budget || good.fame > e.char.Fame ||
-				!contractItemMatches(good.def, s.Item) {
-				continue
-			}
-			if best.npc != nil && good.price >= best.good.price {
-				continue
-			}
-			if w.residentScriptStartDistance(e, residentCounter(n)) < 0 {
-				continue
-			}
-			best = residentScriptRemedy{kind: remedyBuy, shortfall: s, npc: n, good: good, count: need}
-		}
-	}
-	if best.npc == nil {
-		best = w.villageItemRemedy(e, s, need, src)
-	}
-	return best, best.npc != nil
-}
-
-// villageItemRemedy is the cheapest shop in the source's village that sells
-// the item, when the resupply script can walk there from here. Every
-// village sells its own return feather, so a program that needs one can be
-// prepared from the village or its outskirts.
-func (w *World) villageItemRemedy(e *entity, s scriptShortfall, need int, src remedySource) residentScriptRemedy {
-	c := src.circuit
-	best := residentScriptRemedy{}
-	if c == nil {
-		return best
-	}
-	for _, floor := range []int{c.villageFloor, c.gearShopFloor, c.accessoryShopFloor, c.clinicFloor, c.petShopFloor, c.marketFloor} {
-		if floor == e.floor {
-			continue
-		}
-		if _, reason := supplyLeg(e, c, src.side, floor); reason != "" {
-			continue
-		}
-		for _, n := range w.floors[floor] {
-			if n.npc == nil || n.hidden() || !ordinaryAIShop(n) {
-				continue
-			}
-			for _, good := range w.npcShopGoods(n) {
-				if good.price < 0 || good.price*need > src.budget || good.fame > e.char.Fame ||
-					!contractItemMatches(good.def, s.Item) || best.npc != nil && good.price >= best.good.price {
-					continue
-				}
-				best = residentScriptRemedy{kind: remedyBuy, shortfall: s, npc: n, good: good, count: need}
-			}
-		}
-	}
-	return best
+	best, _, ok := choosePrep(w.itemOptions(e, s, src), src.budget)
+	return best, ok
 }
 
 // carriedPetMeeting is a carried pet, other than the battle pet, that meets
@@ -214,8 +149,19 @@ func (w *World) playerGaps(e *entity, missing []scriptShortfall, pet *activities
 					w.assistFloorName(remedy.npc.floor), remedy.npc.name, line.good.price, line.good.price*line.count)
 			case ok && remedy.kind == remedyWithdraw:
 				gap.remedy = fmt.Sprintf("寄放在%s的「%s」，请先取回", w.assistFloorName(remedy.npc.floor), remedy.npc.name)
+			case ok && remedy.kind == remedyTrip:
+				// The resupply script does not fly: the trip is guidance (#683).
+				src.budget -= remedy.gold
+				gap.remedy = w.tripHint(remedy)
 			default:
 				gap.remedy = w.itemSourceHint(e, s, src.budget)
+				if _, cheapest, _ := choosePrep(w.itemOptions(e, s, src), src.budget); cheapest.kind == remedyBuy {
+					// Sold within reach but beyond the gold on hand (#683).
+					gap.remedy = fmt.Sprintf("%s的「%s」有售，共 %d 石币；%s", w.assistFloorName(cheapest.npc.floor),
+						cheapest.npc.name, cheapest.gold, w.earnHint(e, cheapest.gold-max(0, src.budget)))
+				} else if cheapest.kind == remedyTrip {
+					gap.remedy = w.tripHint(cheapest) + "；" + w.earnHint(e, cheapest.gold-max(0, src.budget))
+				}
 			}
 		} else if s.Kind == shortfallBag {
 			gap.remedy = w.bagHint(e, s, src, goalItems(missing))
@@ -275,7 +221,7 @@ func (w *World) itemSourceHint(e *entity, s scriptShortfall, budget int) string 
 	hint := fmt.Sprintf("%s的「%s」有售，单价 %d 石币", w.assistFloorName(shop.floor), shop.name, price)
 	switch {
 	case price*need > budget:
-		return hint + fmt.Sprintf("；共需 %d 石币，现有石币不够", price*need)
+		return hint + fmt.Sprintf("；共需 %d 石币，%s", price*need, w.earnHint(e, price*need-max(0, budget)))
 	case w.freeBagSlots(e) < need:
 		return hint + fmt.Sprintf("；需要先空出 %d 格背包", need)
 	}
@@ -306,7 +252,7 @@ func (w *World) shortfallHint(e *entity, s scriptShortfall, pet *activities.Cont
 	case shortfallPetHP:
 		return "运行「" + clinicCareScript.Title + "」或使用回复道具" + swap
 	case shortfallGold:
-		return fmt.Sprintf("还差 %d 石币", s.Need-s.Have)
+		return w.earnHint(e, s.Need-s.Have)
 	case shortfallEvent:
 		return "需要先完成对应的原生任务"
 	case shortfallBag:

@@ -558,7 +558,7 @@ func (w *World) residentScriptInventory(e *entity, pet bool, name string, equipm
 	} else {
 		for slot, item := range e.inv {
 			if item != nil && (equipment || slot >= data.EquipSlots) {
-				if scriptItemMatches(w.itemDef(item), w.itemName(item), name) {
+				if w.heldItemMatches(item, name) {
 					count += item.count()
 					matched = name
 					if strings.ContainsAny(name, "*?") {
