@@ -26,6 +26,7 @@ const (
 	residentSpendCandidates = 6
 	residentSpendHeldBoxes  = 3
 	residentSpendHeldExp    = 3
+	residentSpendHeldHeal   = 3
 	residentItemLifeBudget  = 1000
 )
 
@@ -101,6 +102,9 @@ type residentItemExchangeEntry struct {
 	Price int    `json:"price"`
 	Item  int    `json:"item_id"`
 	Count int    `json:"count"`
+	// OwnerPrice marks a price the owner set for this item in place of its
+	// grade price, such as #26373 at 600 (#531).
+	OwnerPrice bool `json:"owner_price,omitempty"`
 }
 
 // residentGiftRung lists the gift candidates for lives From..To (To 0: no
@@ -162,6 +166,8 @@ func (o *residentExchangeOffer) name() string {
 
 type residentExchangeCatalog struct {
 	offers                     []*residentExchangeOffer
+	boxes                      map[int]bool // box items among the offers
+	cheapestPet                int          // lowest pet price, for the budget floor
 	gifts                      []residentGiftRung
 	starterItems, rebirthItems []*residentExchangeOffer
 }
@@ -209,8 +215,11 @@ func (w *World) residentPetCatalogFor(roster *aiActorRoster) *residentExchangeCa
 			case def == nil:
 				w.log.Warn("居民兑换道具未上架", "item", entry.Item, "reason", "道具不存在")
 				continue
-			case !gift && (!known || price != entry.Price || tier == ""):
+			case !gift && (!known || price != entry.Price && !entry.OwnerPrice || tier == ""):
 				w.log.Warn("居民兑换道具未上架", "item", entry.Item, "reason", "等级或价格不符")
+				continue
+			case !gift && w.residentItemUseKind(def) == "":
+				w.log.Warn("居民兑换道具未上架", "item", entry.Item, "reason", "居民不会用")
 				continue
 			}
 			out = append(out, &residentExchangeOffer{kind: "item", grade: entry.Grade, tier: tier, price: entry.Price,
@@ -219,6 +228,15 @@ func (w *World) residentPetCatalogFor(roster *aiActorRoster) *residentExchangeCa
 		return out
 	}
 	catalog.offers = append(pets(file.Entries), items(file.ItemEntries, false)...)
+	catalog.boxes = map[int]bool{}
+	for _, offer := range catalog.offers {
+		if offer.box != nil {
+			catalog.boxes[offer.box.ID] = true
+		}
+		if offer.kind == "pet" && (catalog.cheapestPet == 0 || offer.price < catalog.cheapestPet) {
+			catalog.cheapestPet = offer.price
+		}
+	}
 	catalog.gifts = file.GiftLadder
 	catalog.starterItems, catalog.rebirthItems = items(file.StarterItems, true), items(file.RebirthItems, true)
 	return catalog
@@ -489,10 +507,10 @@ func (w *World) residentSpendTrigger(e *entity) (string, int) {
 }
 
 func (w *World) residentHeldExchangeBoxes(e *entity) int {
-	held := 0
-	for _, offer := range w.residentPetCatalog().offers {
-		if offer.box != nil {
-			held += w.countItem(e, offer.box.ID)
+	boxes, held := w.residentPetCatalog().boxes, 0
+	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+		if item := e.inv[slot]; item != nil && boxes[item.ID] {
+			held += item.count()
 		}
 	}
 	return held
@@ -509,88 +527,220 @@ func residentExperienceItem(def *data.ItemDef) (power, minutes int) {
 	return power, minutes
 }
 
-// residentItemUse says how the resident would use an item, or why it cannot.
-// Only items with an implemented use step may be acquired. Gems, other skill
-// books, riding permits, respec items and equipment are follow-ups (#531).
-func (w *World) residentItemUse(e *entity, def *data.ItemDef) (string, string) {
-	if power, _ := residentExperienceItem(def); power > 0 {
-		held := 0
-		for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
-			if power, _ := residentExperienceItem(w.itemDef(e.inv[slot])); power > 0 {
-				held++
-			}
-		}
-		if held >= residentSpendHeldExp {
-			return "", "经验道具已经够用"
-		}
-		return "练级时使用，提高经验", ""
-	}
-	if power := w.residentPetHealingManual(def); power > 0 {
-		if slot, _ := w.residentHealingStudent(e, power, def, nil); slot >= 0 {
-			return "教给 " + e.pets.Pets[slot].displayName(), ""
-		}
-		return "", "没有能学的宠物"
-	}
-	return "", "还不会用"
-}
-
-// residentSpendBlock explains why this offer cannot be exchanged now, or "".
-func (w *World) residentSpendBlock(e *entity, offer *residentExchangeOffer, budget float64) string {
-	r, now := e.aiActor.resident, w.now()
-	limit, known := residentSpendLimits[offer.tier]
-	price := float64(offer.price)
+// residentItemUseKind names the resident step that uses an item: "exp"
+// (experience boost while training), "manual" (healing skill book), "ride"
+// (riding permit), "petfood" (pet loyalty food), "recovery" (health or
+// energy item) or "equip" (worn gear). Gems, other skill books, respec items and pet gear have no step
+// yet and return "", so they are not offered (#531).
+func (w *World) residentItemUseKind(def *data.ItemDef) string {
 	switch {
-	case !known:
-		return "不可兑换"
-	case price > r.netPoints():
-		return "行为分不够"
-	case price > budget:
-		return "超出预算"
-	case !r.ledger.Last[residentCooldownKey(offer.tier)].IsZero() &&
-		now.Sub(r.ledger.Last[residentCooldownKey(offer.tier)]) < limit.cooldown:
-		return "冷却中"
-	case r.ledger.Counts[offer.tier] >= limit.life:
-		return "本生涯此档已满"
-	case w.aiActors.exchangeQuota != nil && !w.aiActors.exchangeQuota.available(w.residentExchangeDay(), offer.tier, limit.daily):
-		return "全服今日此档已满"
-	}
-	if offer.kind == "item" {
-		if slices.Contains(r.ledger.Items, offer.item.ID) {
-			return "本生涯已换过"
-		}
-		if r.ledger.ItemSpent+price > residentItemLifeBudget {
-			return "本生涯道具支出已满"
-		}
-		if w.freeBagSlots(e) == 0 {
-			return "道具栏已满"
-		}
-		if _, why := w.residentItemUse(e, offer.item); why != "" {
-			return why
-		}
+	case def == nil:
 		return ""
+	case residentExperienceKind(def):
+		return "exp"
+	case w.residentPetHealingManual(def) > 0:
+		return "manual"
+	case residentPetFoodLoyalty(def) > 0:
+		return "petfood"
+	case residentRecoveryItem(def):
+		return "recovery"
+	case data.EquipSlot(def.Type) >= 0 && !def.DropAtLogout:
+		return "equip"
 	}
-	if e.pets.free() < 0 {
-		return "宠物栏已满"
-	}
-	if offer.box != nil && (w.freeBagSlots(e) == 0 || w.residentHeldExchangeBoxes(e) >= residentSpendHeldBoxes) {
-		return "道具栏或待开盒子已满"
+	if _, ok := residentRideLicenceItem(def); ok {
+		return "ride"
 	}
 	return ""
 }
 
+func residentExperienceKind(def *data.ItemDef) bool {
+	power, _ := residentExperienceItem(def)
+	return power > 0
+}
+
+// residentRecoveryItem matches the items residentRecoverySlotFor can pick.
+func residentRecoveryItem(def *data.ItemDef) bool {
+	return def != nil && def.UseFunc == "ITEM_useRecovery" &&
+		(strings.Contains(def.Argument, "体") || strings.Contains(def.Argument, "气") || strings.Contains(def.Argument, "全"))
+}
+
+func (w *World) residentHeldItems(e *entity, match func(*data.ItemDef) bool) int {
+	held := 0
+	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+		if def := w.itemDef(e.inv[slot]); def != nil && match(def) {
+			held++
+		}
+	}
+	return held
+}
+
+// residentItemUse says how the resident would use an item, or why it cannot.
+// Only items with an implemented use step may be acquired.
+func (w *World) residentItemUse(e *entity, def *data.ItemDef) (string, string) {
+	switch w.residentItemUseKind(def) {
+	case "exp":
+		if w.residentHeldItems(e, residentExperienceKind) >= residentSpendHeldExp {
+			return "", "经验道具已经够用"
+		}
+		return "练级时使用，提高经验", ""
+	case "manual":
+		if slot, _ := w.residentHealingStudent(e, w.residentPetHealingManual(def), def, nil); slot >= 0 {
+			return "教给 " + e.pets.Pets[slot].displayName(), ""
+		}
+		return "", "没有能学的宠物"
+	case "ride":
+		if pet := w.residentRideLicencePet(e, def); pet != nil {
+			return "学会骑乘，可以骑 " + pet.displayName(), ""
+		}
+		return "", "没有能骑的宠物"
+	case "petfood":
+		pet, _ := w.residentPetNeedingFood(e)
+		switch {
+		case pet == nil:
+			return "", "宠物不缺忠诚"
+		case w.residentHeldItems(e, func(d *data.ItemDef) bool { return residentPetFoodLoyalty(d) > 0 }) >= residentSpendHeldHeal:
+			return "", "宠物食物已经够用"
+		}
+		return "喂给 " + pet.displayName() + "，提高忠诚", ""
+	case "recovery":
+		if e.char.Trans == 0 && e.char.Level < def.Level {
+			return "", "等级不够"
+		}
+		if w.residentHeldItems(e, residentRecoveryItem) >= residentSpendHeldHeal {
+			return "", "回复道具已经够用"
+		}
+		return "战斗中或路上回复体力、气力", ""
+	case "equip":
+		return w.residentEquipUse(e, def)
+	}
+	return "", "还不会用"
+}
+
+// residentEquipUse follows equipResidentLoot: the resident would put the
+// item on at once because it fits and scores at least 5 above what is worn.
+// The probe takes each stat's lowest roll and draws no random numbers.
+func (w *World) residentEquipUse(e *entity, def *data.ItemDef) (string, string) {
+	if !w.aiActors.adaptiveTraining || residentReservesQuestItem(e, def.ID) {
+		return "", "还不会用"
+	}
+	item := &Item{ID: def.ID, Pile: 1, Dur: durStart(def)}
+	for i, r := range def.Mods {
+		item.Mods[i] = r[0]
+	}
+	target := residentGearSlot(e, def, w.residentItemValue)
+	if target < 0 || w.canEquip(e, item, target) != nil {
+		return "", "穿不上"
+	}
+	gain := w.residentItemValue(item) - w.residentItemValue(e.inv[target])
+	if gain < 5 || w.residentKeepsRecoverySpirit(e, target, def, item) {
+		return "", "不比身上的好"
+	}
+	if _, closes := w.residentAbuEquipmentImpact(e, target, item); closes {
+		return "", "换上后练级更危险"
+	}
+	return fmt.Sprintf("换上，实装评分提高 %d", gain), ""
+}
+
+// Spend block reasons for the funnel (#531). Every exchange check maps to
+// one of these fixed codes.
+const (
+	spendBlockOther = iota
+	spendBlockBudget
+	spendBlockCooldown
+	spendBlockLifeCap
+	spendBlockTaken
+	spendBlockBagFull
+	spendBlockPetsFull
+	spendBlockUnusable
+	spendBlockNone
+)
+
+// residentSpendBlock explains why this offer cannot be exchanged now, or "".
+func (w *World) residentSpendBlock(e *entity, offer *residentExchangeOffer, budget float64) string {
+	_, _, why := w.residentSpendBlockReason(e, offer, budget)
+	return why
+}
+
+// residentSpendBlockReason returns the first failed check: its funnel code,
+// how many checks passed before it, and its text. An open offer returns
+// spendBlockNone and "".
+func (w *World) residentSpendBlockReason(e *entity, offer *residentExchangeOffer, budget float64) (code, passed int, why string) {
+	r, now := e.aiActor.resident, w.now()
+	limit, known := residentSpendLimits[offer.tier]
+	price := float64(offer.price)
+	last := r.ledger.Last[residentCooldownKey(offer.tier)]
+	checks := []struct {
+		blocked bool
+		code    int
+		why     string
+	}{
+		{!known, spendBlockOther, "不可兑换"},
+		{price > r.netPoints(), spendBlockBudget, "行为分不够"},
+		{price > budget, spendBlockBudget, "超出预算"},
+		{!last.IsZero() && now.Sub(last) < limit.cooldown, spendBlockCooldown, "冷却中"},
+		{r.ledger.Counts[offer.tier] >= limit.life, spendBlockLifeCap, "本生涯此档已满"},
+		{w.aiActors.exchangeQuota != nil && !w.aiActors.exchangeQuota.available(w.residentExchangeDay(), offer.tier, limit.daily),
+			spendBlockOther, "全服今日此档已满"},
+	}
+	for i, check := range checks {
+		if check.blocked {
+			return check.code, i, check.why
+		}
+	}
+	passed = len(checks)
+	if offer.kind == "item" {
+		switch {
+		case slices.Contains(r.ledger.Items, offer.item.ID):
+			return spendBlockTaken, passed, "本生涯已换过"
+		case r.ledger.ItemSpent+price > residentItemLifeBudget:
+			return spendBlockLifeCap, passed + 1, "本生涯道具支出已满"
+		case w.freeBagSlots(e) == 0:
+			return spendBlockBagFull, passed + 2, "道具栏已满"
+		}
+		if _, why := w.residentItemUse(e, offer.item); why != "" {
+			return spendBlockUnusable, passed + 3, why
+		}
+		return spendBlockNone, passed + 4, ""
+	}
+	switch {
+	case e.pets.free() < 0 && w.residentSpendRoomSlot(e) < 0:
+		return spendBlockPetsFull, passed, "宠物栏已满"
+	case offer.box != nil && (w.freeBagSlots(e) == 0 || w.residentHeldExchangeBoxes(e) >= residentSpendHeldBoxes):
+		return spendBlockBagFull, passed + 1, "道具栏或待开盒子已满"
+	}
+	return spendBlockNone, passed + 2, ""
+}
+
+// residentSpendBlocked is, per kind, the block code of the offer that
+// passed the most checks; spendBlockNone when the kind has no offers.
+type residentSpendBlocked struct{ pet, item int }
+
 // residentSpendCandidates orders by price, then grade, then offers not yet
 // taken this life, then the owner's list order. It returns every offer that
-// is open now; the model sees the first residentSpendCandidates.
-func (w *World) residentSpendCandidates(e *entity, budget float64) []*residentExchangeOffer {
+// is open now; the model sees the first residentSpendCandidates. It also
+// reports what stopped the nearest offer of each kind.
+func (w *World) residentSpendCandidates(e *entity, budget float64) ([]*residentExchangeOffer, residentSpendBlocked) {
 	r := e.aiActor.resident
 	taken := map[string]bool{}
 	for _, entry := range r.ledger.Entries {
 		taken[fmt.Sprint(entry.Kind, entry.ID)] = true
 	}
 	var offers []*residentExchangeOffer
+	blocked := residentSpendBlocked{spendBlockNone, spendBlockNone}
+	nearest := map[string]int{"pet": -1, "item": -1}
 	for _, offer := range w.residentPetCatalog().offers {
-		if w.residentSpendBlock(e, offer, budget) == "" {
+		code, passed, _ := w.residentSpendBlockReason(e, offer, budget)
+		if code == spendBlockNone {
 			offers = append(offers, offer)
+			continue
+		}
+		if passed > nearest[offer.kind] {
+			nearest[offer.kind] = passed
+			if offer.kind == "pet" {
+				blocked.pet = code
+			} else {
+				blocked.item = code
+			}
 		}
 	}
 	slices.SortStableFunc(offers, func(a, b *residentExchangeOffer) int {
@@ -599,7 +749,7 @@ func (w *World) residentSpendCandidates(e *entity, budget float64) []*residentEx
 			cmp.Compare(boolInt(taken[fmt.Sprint(a.kind, a.id())]), boolInt(taken[fmt.Sprint(b.kind, b.id())])),
 			cmp.Compare(a.kind, b.kind), cmp.Compare(a.order, b.order))
 	})
-	return offers
+	return offers, blocked
 }
 
 func boolInt(b bool) int {
@@ -634,7 +784,7 @@ type residentSpendReply struct {
 func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 	p, now := e.aiActor, w.now()
 	r := p.resident
-	if r.spendPending || now.Before(r.nextBehaviorSpend) {
+	if r.spendPending || r.spendRoom != nil || now.Before(r.nextBehaviorSpend) {
 		return false
 	}
 	r.nextBehaviorSpend = now.Add(residentSpendCheckGap)
@@ -656,9 +806,14 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 	funnel.consider(kind, risk)
 	net := r.netPoints()
 	budget, temper := w.residentSpendBudgetFor(e, risk)
-	open := w.residentSpendCandidates(e, budget)
+	if base, _ := w.residentSpendBudgetBase(e, risk); budget > base {
+		funnel.FloorRaised++
+	}
+	open, blocked := w.residentSpendCandidates(e, budget)
 	if len(open) == 0 {
 		funnel.NoCandidates++
+		funnel.NoCandidatesPet.add(blocked.pet)
+		funnel.NoCandidatesItem.add(blocked.item)
 		return false
 	}
 	// The model sees the most valuable offers; an offer that directly fixes
@@ -690,6 +845,8 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 			Grade: offer.grade, Price: offer.price, Name: offer.name(), Box: offer.box != nil}
 		if offer.item != nil {
 			candidates[i].Use, _ = w.residentItemUse(e, offer.item)
+		} else if e.pets.free() < 0 {
+			candidates[i].Use = "宠物栏满了，要先去宠物店寄放一只闲置宠物腾位置"
 		}
 	}
 	input := struct {
@@ -753,6 +910,9 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 // commitResidentExchange checks the offer again and exchanges it. A refusal
 // at this point counts as blocked in the funnel.
 func (w *World) commitResidentExchange(e *entity, offer *residentExchangeOffer, trigger, decider, reason string) bool {
+	if offer.kind == "pet" && e.pets.free() < 0 && w.queueResidentSpendRoom(e, offer, trigger, decider, reason) {
+		return true
+	}
 	if w.exchangeResidentOffer(e, offer, trigger, decider, reason) {
 		return true
 	}
@@ -811,6 +971,9 @@ func (w *World) deliverResidentExchange(e *entity, offer *residentExchangeOffer,
 		return false
 	}
 	before := r.netPoints()
+	if base, _ := w.residentSpendBudgetBase(e, risk); float64(offer.price) > base {
+		w.aiActors.spendFunnel.FloorExchanged++
+	}
 	r.ledger.Spent += float64(offer.price)
 	if r.ledger.Counts == nil {
 		r.ledger.Counts = map[string]int{}
@@ -866,5 +1029,111 @@ func (w *World) useResidentExperienceItem(e *entity) bool {
 	w.useAddExp(e, best, def, nil)
 	w.recordAIProfile(e.aiActor, "道具使用", "练级前使用"+def.Name)
 	w.saveAIActor(e)
+	return true
+}
+
+// A pet exchange with every pet slot taken first stores the weakest idle pet
+// at the village pet shop (owner, #531 option A). The battle pet, the ride
+// pet, the pet in practice and the other pets residentPetSaleProtected keeps
+// are never stored. The exchange itself happens back at the counter, with
+// every check run again.
+type residentSpendRoom struct {
+	offer                    *residentExchangeOffer
+	trigger, decider, reason string
+	until                    time.Time
+}
+
+const residentSpendRoomWindow = 20 * time.Minute
+
+// residentSpendRoomSlot is the idle pet the resident would store to make
+// room, or -1 when it cannot: no pool space, no money for the fee, no
+// storage clerk, or no pet that may be stored.
+func (w *World) residentSpendRoomSlot(e *entity) int {
+	r := e.aiActor.resident
+	if poolFree(e) < 0 || w.residentDiscretionaryGold(e) < petPoolCost(e) || w.residentPetStorageClerk(e) == nil {
+		return -1
+	}
+	chosen, weakest := -1, 0
+	for i, pet := range e.pets.Pets {
+		if pet == nil || w.residentPetSaleProtected(e, i) || pet == r.practicePet {
+			continue
+		}
+		if fit := w.residentPetFit(e, pet); chosen < 0 || fit < weakest {
+			chosen, weakest = i, fit
+		}
+	}
+	return chosen
+}
+
+func (w *World) queueResidentSpendRoom(e *entity, offer *residentExchangeOffer, trigger, decider, reason string) bool {
+	r := e.aiActor.resident
+	slot := w.residentSpendRoomSlot(e)
+	if slot < 0 || r.spendRoom != nil {
+		return false
+	}
+	r.spendRoom = &residentSpendRoom{offer: offer, trigger: trigger, decider: decider, reason: reason,
+		until: w.now().Add(residentSpendRoomWindow)}
+	w.aiActors.spendFunnel.RoomQueued++
+	w.recordAIProfile(e.aiActor, "行为分兑换", fmt.Sprintf("想换%s，宠物栏满了，先去宠物店寄放%s腾位置",
+		offer.name(), e.pets.Pets[slot].displayName()))
+	return true
+}
+
+// stepResidentSpendRoom walks to the pet shop, stores the pet, walks back
+// and exchanges. It reports whether it used the turn.
+func (w *World) stepResidentSpendRoom(e *entity) bool {
+	r, now := e.aiActor.resident, w.now()
+	room := r.spendRoom
+	if room == nil || e.party != nil || e.busy() || r.script != nil {
+		return false
+	}
+	c, side := r.circuit, r.doorOffset
+	drop := func(why string) bool {
+		r.spendRoom = nil
+		w.aiActors.spendFunnel.RoomDropped++
+		w.recordAIProfile(e.aiActor, "行为分兑换", "放弃腾位置兑换："+why)
+		w.saveAIActor(e)
+		return false
+	}
+	if now.After(room.until) {
+		return drop("超时")
+	}
+	if e.pets.free() >= 0 {
+		switch {
+		case e.floor == c.petShopFloor:
+			e.aiActor.goal = "寄放完宠物，回兑换柜台"
+			w.walkAIResident(e, c.leavePetShop[side])
+			return true
+		case w.residentAtExchangeCounter(e):
+			r.spendRoom = nil
+			w.commitResidentExchange(e, room.offer, room.trigger, room.decider, room.reason)
+			return true
+		}
+		return drop("离开了村子")
+	}
+	slot := w.residentSpendRoomSlot(e)
+	if slot < 0 {
+		return drop("没有可以寄放的闲置宠物或付不起寄放费")
+	}
+	switch e.floor {
+	case c.homeFloor:
+		e.aiActor.goal = "去宠物店寄放闲置宠物，给兑换的宠物腾位置"
+		w.walkAIResident(e, c.leaveHome[side])
+		return true
+	case c.villageFloor, c.petShopFloor:
+	default:
+		return drop("不在村子里")
+	}
+	e.aiActor.goal = "去宠物店寄放闲置宠物，给兑换的宠物腾位置"
+	pet, gold := e.pets.Pets[slot], e.char.Gold
+	stored, why := w.residentPetPoolStep(e, slot)
+	if why != "" {
+		return drop(why)
+	}
+	if stored {
+		w.aiActors.spendFunnel.RoomStored++
+		w.recordAIProfile(e.aiActor, "行为分兑换", fmt.Sprintf("实付 %d 石币寄放%s，给兑换的宠物腾出一格", gold-e.char.Gold, pet.displayName()))
+		w.saveAIActor(e)
+	}
 	return true
 }

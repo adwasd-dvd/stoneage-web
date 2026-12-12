@@ -64,33 +64,53 @@ func (w *World) useResidentRideLicence(e *entity) bool {
 	}
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		def := w.itemDef(e.inv[slot])
-		if def == nil || def.UseFunc != "ITEM_useLearnRideCode" || def.Field == 1 {
-			continue
-		}
-		args := strings.Split(def.Argument, "|")
-		code, ok := strings.CutPrefix(args[0], "RIDE_PET")
-		licence := data.Atoi(code)
-		if !ok || code == "" || len(args) < 2 || args[1] == "" || licence < 0 || licence >= 96 ||
-			len(args) > 2 && e.char.Trans < data.Atoi(args[2]) {
-			continue
-		}
-		mask := uint32(1) << (licence % 32)
-		if e.pets.Licence[licence/32]&mask != 0 {
-			continue
-		}
-		bag := *e.pets
-		bag.Licence[licence/32] |= mask
-		probe := *e
-		probe.pets = &bag
-		for _, pet := range e.pets.Pets {
-			if pet != nil && pet.Trans == 0 && !pet.Away &&
-				w.mountSprite(e, pet.Sprite) == 0 && w.mountSprite(&probe, pet.Sprite) != 0 {
-				w.learnRideItem(e, slot, def)
-				return true
-			}
+		if w.residentRideLicencePet(e, def) != nil {
+			w.learnRideItem(e, slot, def)
+			return true
 		}
 	}
 	return false
+}
+
+// residentRideLicenceItem reports the licence bit a riding permit teaches.
+func residentRideLicenceItem(def *data.ItemDef) (licence int, ok bool) {
+	if def == nil || def.UseFunc != "ITEM_useLearnRideCode" || def.Field == 1 {
+		return 0, false
+	}
+	args := strings.Split(def.Argument, "|")
+	code, ok := strings.CutPrefix(args[0], "RIDE_PET")
+	licence = data.Atoi(code)
+	if !ok || code == "" || len(args) < 2 || args[1] == "" || licence < 0 || licence >= 96 {
+		return 0, false
+	}
+	return licence, true
+}
+
+// residentRideLicencePet returns a held pet that this permit would make
+// mountable, or nil when the resident could not use the permit now.
+func (w *World) residentRideLicencePet(e *entity, def *data.ItemDef) *Pet {
+	licence, ok := residentRideLicenceItem(def)
+	if !ok || w.game.Ride == nil {
+		return nil
+	}
+	if args := strings.Split(def.Argument, "|"); len(args) > 2 && e.char.Trans < data.Atoi(args[2]) {
+		return nil
+	}
+	mask := uint32(1) << (licence % 32)
+	if e.pets.Licence[licence/32]&mask != 0 {
+		return nil
+	}
+	bag := *e.pets
+	bag.Licence[licence/32] |= mask
+	probe := *e
+	probe.pets = &bag
+	for _, pet := range e.pets.Pets {
+		if pet != nil && pet.Trans == 0 && !pet.Away &&
+			w.mountSprite(e, pet.Sprite) == 0 && w.mountSprite(&probe, pet.Sprite) != 0 {
+			return pet
+		}
+	}
+	return nil
 }
 
 // A weak temporary substitute should not keep a resident hunting trivial
