@@ -8,27 +8,9 @@ import (
 	"sa/server/internal/data"
 )
 
-// fillResidentBagWithJunk fills every bag slot but free with one junk item
-// the shared planner would sell (bagJunk), and returns its definition.
 func fillResidentBagWithJunk(t *testing.T, w *World, e *entity, free int) *data.ItemDef {
 	t.Helper()
-	probe := data.EquipSlots
-	var junk *data.ItemDef
-	for id := range w.game.Items {
-		def := w.game.Items[id]
-		if def == nil || def.Cost <= 0 {
-			continue
-		}
-		e.inv[probe] = w.newItem(def)
-		if w.bagJunk(e, probe, nil) != nil && residentSupplyReserve(def) == 0 && !def.VanishDrop {
-			junk = def
-			break
-		}
-		e.inv[probe] = nil
-	}
-	if junk == nil {
-		t.Fatal("no junk item in the game data")
-	}
+	junk, _ := residentTestJunk(t, w, e)
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		e.inv[slot] = w.newItem(junk)
 	}
@@ -327,4 +309,85 @@ func TestResidentSuppliesHandbackRunsAgainAfterRestock(t *testing.T) {
 			t.Fatalf("a decision pause must hold the route: %+v", r.sharedAssistHandback)
 		}
 	})
+}
+
+func TestResidentGoalBagNativeDeparture(t *testing.T) {
+	for _, id := range []string{"giiru-forde-south-training", "giiru-danna-forde-return-training",
+		"giiru-danna-training", "giiru-forde-training"} {
+		withRouteRequirement(t, id, 101, 0)
+	}
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingOutskirts, 114, 662)
+		e.char.Level, e.char.HP, e.char.Gold, e.char.Charm = 47, -1, 1000, 0
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.VariableAI = 38, 6000
+		pet.HP = w.petMaxHP(pet)
+		p.resident.nextSupplyRetry = w.now().Add(time.Hour)
+		junk := fillResidentBagWithJunk(t, w, e, 2)
+		const first = data.EquipSlots + 2
+		for i := first; i < data.ItemSlots; i++ {
+			e.inv[i].QuestReward = true
+		}
+		stack := w.newItem(junk)
+		stack.Pile = 3
+		e.inv[first] = stack
+		single := w.newItem(junk)
+		e.inv[first+1] = single
+		if _, ok := w.residentNativeTrainingDestination(e); ok {
+			t.Error("short bag accepted with goal segments disabled")
+		}
+		w.EnableResidentGoalSegments()
+		d, ok := w.residentNativeTrainingDestination(e)
+		if !ok || d.script.ID != "jaruga-namida-shallows-training" || e.inv[first+1] != single {
+			t.Error("route selection should plan one free slot without dropping anything")
+			return
+		}
+		if !w.travelResidentNativeRoute(e, d) || e.inv[first+1] != nil || w.freeBagSlots(e) != 3 ||
+			e.inv[first] != stack || stack.count() != 3 || p.resident.nativeRouteID != "" {
+			t.Error("departure should drop only the singleton before starting travel")
+		}
+		if w.dropResidentBagJunk(e) || stack.count() != 3 || w.freeBagSlots(e) != 3 {
+			t.Error("protected items and stacks must stay")
+		}
+		e.inv[first+1] = single
+		for range 8 {
+			x, y, ok := w.dropTile(e, false, "item", "gold")
+			if !ok {
+				break
+			}
+			w.putGround(e.floor, x, y, "gold", "gold", 0, &ground{gold: 1})
+		}
+		if w.dropResidentBagJunk(e) || e.inv[first+1] != single || stack.count() != 3 ||
+			w.travelResidentNativeRoute(e, d) || p.resident.nativeRouteID != "" {
+			t.Error("full ground must preserve items and block departure")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("native departure panicked")
+	}
+}
+
+func TestResidentGoalSaleKeepsProgramItems(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		_, e, _, id := bagFullResident(t, w)
+		if _, ok := w.bagRemedy(e, 1, w.residentRemedySource(e), nil); !ok {
+			t.Error("fixture needs a buyer")
+			return
+		}
+		w.residentProgramItems().ids[id] = true
+		if _, ok := w.residentGoalSale(e, 1); ok {
+			t.Error("resident program items offered for sale")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("sale planning panicked")
+	}
 }

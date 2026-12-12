@@ -616,7 +616,7 @@ func (w *World) inspectResidentNativeTraining(e *entity, checks *[]residentStall
 		case seaApproach && !w.residentSeaReturnReady(e):
 			reject(script.Title, "携带限制安全返程的任务物品或货物，暂不开始海路")
 			continue
-		case r.nativeRouteID == "" && w.freeBagSlots(e) < script.MinFreeBag:
+		case r.nativeRouteID == "" && w.freeBagSlots(e) < script.MinFreeBag && !w.residentGoalCanClearBag(e, d):
 			reject(script.Title, residentRouteBagRejection)
 			continue
 		}
@@ -748,6 +748,10 @@ func (w *World) travelResidentNativeRoute(e *entity, d residentTrainingDestinati
 	script := d.script
 	if r.nativeRouteID != script.ID && w.startResidentGoalTraining(e, d) {
 		return true
+	}
+	// A failed cleanup must not fall through to native travel.
+	if r.nativeRouteID == "" && w.freeBagSlots(e) < script.MinFreeBag {
+		return false
 	}
 	if e.floor == d.floor {
 		if area := w.game.Battle.AreaAt(e.floor, e.x, e.y); area != nil && area.Index == script.Destination.Encounter {

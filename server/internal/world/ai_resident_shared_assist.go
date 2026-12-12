@@ -1,10 +1,10 @@
 package world
 
 import (
+	"slices"
 	"time"
 
 	"sa/server/internal/activities"
-	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -194,7 +194,7 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 //     patience limit; a downed battle pet is swapped for a ready one;
 //   - a pet condition swaps in a carried pet that meets the route, or heals
 //     the battle pet to the route's HP line with field supplies;
-//   - a bag pause drops surplus supplies, then the cheapest junk;
+//   - a bag pause drops a single cheap, unprotected item;
 //   - a busy pause only waits for an interaction to end, up to its own limit;
 //   - a pause that needs a decision goes back to the plan layer at once.
 //
@@ -216,7 +216,7 @@ func (w *World) residentSharedAssistWait(e *entity, run *residentSharedAssist, p
 	case c.charHP > 0 || c.petHP > 0 || c.rideHP > 0 || c.encounterHP > 0:
 		return w.residentHealthPauseWait(e, run, paused)
 	case c.bag > 0:
-		if w.freeBagSlots(e) >= c.bag || paused < residentSharedAssistPatience && w.dropResidentBagJunk(e, nil) {
+		if w.freeBagSlots(e) >= c.bag || paused < residentSharedAssistPatience && w.dropResidentBagJunk(e) {
 			return true, "", residentGoalRecovery{}
 		}
 		return false, "背包空位不足", residentGoalRecovery{bag: c.bag}
@@ -274,37 +274,19 @@ func (w *World) residentRoutePetRemedy(e *entity, route *activities.NativeRoute)
 	return w.recoverWithAssist(e, policy)
 }
 
-// dropResidentBagJunk frees one bag slot where the resident stands: a
-// supply above its working reserve first, else the junk pile with the
-// lowest shop value. Items in keep, quest items, equipment and supplies
-// stay (bagJunk). Selling is the village remedy (startResidentBagRemedy);
-// this is for a bag that fills in the field.
-func (w *World) dropResidentBagJunk(e *entity, keep []activities.ContractItem) bool {
-	if w.discardResidentOverflow(e, false) {
-		return true
+// A drop takes one item. Only singletons can free a slot without
+// partially consuming a stack. In town keep everything a shop buys.
+func (w *World) residentGoalJunk(e *entity) []int {
+	if residentHasFreight(e) || e.busy() {
+		return nil
 	}
-	slot, value := -1, 0
-	for i := data.EquipSlots; i < data.ItemSlots; i++ {
-		def := w.bagJunk(e, i, keep)
-		if def == nil || e.inv[i].Merged {
-			continue
-		}
-		if v := def.Cost * e.inv[i].count(); slot < 0 || v < value {
-			slot, value = i, v
-		}
-	}
-	if slot < 0 {
-		return false
-	}
-	name := w.itemName(e.inv[slot])
-	w.dropItem(e, slot)
-	if e.inv[slot] != nil {
-		return false
-	}
-	e.aiActor.goal = "整理背包"
-	w.recordAIProfile(e.aiActor, "整理背包", "丢弃"+name+"，腾出背包空位继续练级")
-	w.saveAIActor(e)
-	return true
+	slots := w.residentFieldJunk(e, residentInTown(e))
+	return slices.DeleteFunc(slots, func(slot int) bool { return e.inv[slot].count() != 1 })
+}
+
+func (w *World) dropResidentBagJunk(e *entity) bool {
+	slots := w.residentGoalJunk(e)
+	return len(slots) > 0 && w.recordResidentJunkDrop(e, slots[:1], "丢弃%s，腾出背包空位继续练级")
 }
 
 // cancelResidentSharedAssist is the plan layer's cancel. It acts once on the

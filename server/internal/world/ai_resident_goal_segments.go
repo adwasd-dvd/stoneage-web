@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -63,6 +64,40 @@ func (w *World) residentGoalRecovered(e *entity) bool {
 	return true
 }
 
+// The shared shop planner also serves players. For a resident goal,
+// carry the resident's additional protections into the sale plan.
+func (w *World) residentGoalSale(e *entity, need int) (residentScriptRemedy, bool) {
+	if residentHasFreight(e) || w.now().Before(e.aiActor.resident.nextSupplyRetry) {
+		return residentScriptRemedy{}, false
+	}
+	var keep []activities.ContractItem
+	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+		if item := e.inv[slot]; item != nil && w.residentJunk(e, slot) == nil {
+			keep = append(keep, activities.ContractItem{ID: item.ID})
+		}
+	}
+	return w.bagRemedy(e, need, w.residentRemedySource(e), keep)
+}
+
+// Check the same remedies as departure without changing the inventory.
+func (w *World) residentGoalCanClearBag(e *entity, d residentTrainingDestination) bool {
+	if !w.residentGoalSegmentsReady(e, d.script.ID) || d.campaign || playerAssistTransport(d) ||
+		e.floor == d.floor || e.floor == fishingOutskirts && d.script.Approach == "giiru-sea" {
+		return false
+	}
+	if _, ok := w.playerTrainingDestination(d.script.ID); !ok {
+		return false
+	}
+	need := d.script.MinFreeBag
+	if len(w.residentGoalJunk(e)) >= need-w.freeBagSlots(e) {
+		if _, _, ok := w.dropTile(e, false, "item", "gold"); ok {
+			return true
+		}
+	}
+	_, ok := w.residentGoalSale(e, need)
+	return ok
+}
+
 // prepareResidentGoalTraining runs the executor's departure checks before
 // the segment starts (#653), so it does not start only to pause at once:
 //   - the route's battle pet is equipped first, as the resident's own route
@@ -86,11 +121,11 @@ func (w *World) prepareResidentGoalTraining(e *entity, d residentTrainingDestina
 	case assistReasonBagFull:
 		need := w.playerTrainingBagNeed(e, d)
 		why := d.name + " · " + detail + "，先腾出背包"
-		if w.startResidentBagRemedy(e, need, "目标段准备："+detail) {
+		if sale, ok := w.residentGoalSale(e, need); ok && w.holdResidentSupply(e, []supplyLine{sale.supplyLine()}, "目标段准备："+detail+" · "+sale.describe(), nil, nil) {
 			w.recordAIProfile(e.aiActor, "目标段准备", why)
 			return false, true
 		}
-		if w.dropResidentBagJunk(e, nil) {
+		if w.dropResidentBagJunk(e) {
 			return false, true
 		}
 		e.aiActor.resident.sharedGoalRetry = w.now().Add(residentGoalRetry)
