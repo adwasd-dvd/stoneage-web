@@ -117,6 +117,32 @@ func TestResidentGateSkipsJunkTripThatCannotOpenTheRoute(t *testing.T) {
 		if !w.residentJunkSaleOpensRoute(probe) {
 			t.Skip("no native route opens for this resident in the test data once the bag is cleared")
 		}
+		// Codex re-review: near the gold cap only one of the two piles sells
+		// (residentJunkOffer keeps each sale under the cap), so the bag stays
+		// one slot short and the route does not open.
+		var pile *Item
+		for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+			if w.residentJunk(e, slot) != nil {
+				pile = e.inv[slot]
+				break
+			}
+		}
+		total := w.residentHomeJunkPrice(e, w.itemDef(pile)) * pile.count()
+		if total <= 0 {
+			t.Fatal("scenario: the junk pile must have a home buyer")
+		}
+		gold := e.char.Gold
+		e.char.Gold = maxGold(e.char.Trans) - 1 - total - total/2
+		if w.residentJunkSaleOpensRoute(w.residentDecisionProbe(e)) {
+			t.Error("near the gold cap only one pile sells; the route must not count as opening")
+		}
+		if offer, _ := w.residentHomeJunkOffer(e); offer.shop == nil {
+			t.Error("scenario: one pile should still sell under the cap")
+		}
+		e.char.Gold = gold
+		if !w.residentJunkSaleOpensRoute(w.residentDecisionProbe(e)) {
+			t.Error("with room under the cap both piles sell and the route opens")
+		}
 		clearBag()
 		fillResidentBag(t, w, e, 1)
 		if w.residentJunkSaleOpensRoute(w.residentDecisionProbe(e)) {

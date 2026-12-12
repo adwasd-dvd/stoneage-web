@@ -812,14 +812,28 @@ func (w *World) seekResidentTraining(e *entity) bool {
 }
 
 // residentJunkSaleOpensRoute reports that a native training route opens for
-// probe once its junk is gone (#633): the sale frees enough slots and the
-// route has no other block.
+// probe once the town trip has cleared its junk (#633): the sale frees enough
+// slots and the route has no other block. It plays the trip on a copy with
+// the real rules: piles a home shop buys go one at a time while the gold
+// stays under the cap (residentJunkOffer), then the town drop clears the
+// worthless junk no shop takes (dropResidentTownJunk). A pile no shop can buy
+// under the cap stays in the bag.
 func (w *World) residentJunkSaleOpensRoute(probe *entity) bool {
 	sold, bag := *probe, *probe.inv
 	sold.inv = &bag
 	cleared := false
-	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
-		if sold.inv[slot] != nil && w.residentJunk(probe, slot) != nil {
+	for range data.ItemSlots {
+		offer, _ := w.residentHomeJunkOffer(&sold)
+		if offer.shop == nil {
+			break
+		}
+		sold.inv[offer.slot] = nil
+		sold.char.Gold += offer.total
+		cleared = true
+	}
+	if free := w.freeBagSlots(&sold); free < residentTownJunkFree {
+		slots := w.residentFieldJunk(&sold, true)
+		for _, slot := range slots[:min(len(slots), residentTownJunkFree-free)] {
 			sold.inv[slot] = nil
 			cleared = true
 		}
