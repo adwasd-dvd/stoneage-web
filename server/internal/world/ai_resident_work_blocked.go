@@ -260,6 +260,11 @@ func (w *World) blockResidentWork(e *entity, key, reason, detail string, need re
 		b.Detail = detail
 		return b
 	}
+	if b != nil && b.Released.IsZero() {
+		// Its time came but no observation settled it yet (the goal was
+		// reported again first in the same round): settle it once now.
+		w.endResidentWorkBlock(e, l, b, now, false)
+	}
 	if b == nil {
 		if len(l.Blocked) >= residentBlockLimit {
 			// Forget the oldest released block first, else the oldest.
@@ -447,8 +452,8 @@ func (w *World) releaseResidentWorkBlocks(e *entity, l *residentWorkLedger, work
 		return
 	}
 	r, now, stats := e.aiActor.resident, w.now(), &w.aiActors.workLedgerStats
-	on := w.residentLedgerMode() == residentLedgerOn
-	var fill []string
+	// First settle every block whose time came or whose gap closed, so a
+	// resume queued here is known before any filler is considered.
 	for i := 0; i < len(l.Blocked); {
 		b := &l.Blocked[i]
 		if !b.Released.IsZero() {
@@ -465,7 +470,14 @@ func (w *World) releaseResidentWorkBlocks(e *entity, l *residentWorkLedger, work
 				l.Blocked = slices.Delete(l.Blocked, i, i+1)
 				continue
 			}
-			i++
+		}
+		i++
+	}
+	var pending []string
+	var active *residentWorkBlock
+	for i := range l.Blocked {
+		b := &l.Blocked[i]
+		if !b.blocked(now) {
 			continue
 		}
 		if !b.Switched && !r.returning {
@@ -478,24 +490,49 @@ func (w *World) releaseResidentWorkBlocks(e *entity, l *residentWorkLedger, work
 				stats.SwitchedAfterBlock++
 			}
 		}
-		if on && !r.returning && r.script == nil && r.sharedAssist == nil {
-			if !b.Fill {
-				b.Fill = true
-				fill = append(fill, b.Key)
-			} else if f := b.Filler; f != nil && b.filling(now) && f.Tries < residentBlockFillerTries && !now.Before(f.NextTry) &&
-				!(r.intent.Goal == f.Bid.Goal && now.Before(r.intent.Until) && residentBidWorkKey(residentSelectedBid(r.intent)) == f.Key) {
-				w.applyResidentWorkFiller(e, b, now)
+		switch {
+		case b.filling(now):
+			if active == nil {
+				active = b
+			}
+		case !b.Fill && !residentLedgerSelfResuming(b.Key):
+			pending = append(pending, b.Key)
+		}
+	}
+	// Fillers (mode on) run one at a time, in the order the blocks were
+	// booked, and never over a resume that is waiting: the resumed goal
+	// goes first (Codex review of #677).
+	if w.residentLedgerMode() != residentLedgerOn || r.returning || r.script != nil || r.sharedAssist != nil ||
+		l.Resume != nil && now.Before(l.Resume.Deadline) || len(l.ResumeNext) > 0 {
+		return
+	}
+	if f := active.fillerDue(r, now); f {
+		w.applyResidentWorkFiller(e, active, now)
+		return
+	}
+	if active != nil {
+		return
+	}
+	// Filling scores the actions, which may book new blocks and move
+	// l.Blocked; each block is found again by key.
+	for _, key := range pending {
+		if b := l.block(key); b != nil && b.blocked(now) && !b.Fill {
+			b.Fill = true
+			if w.fillResidentWorkGap(e, l, b, now) {
+				return
 			}
 		}
-		i++
 	}
-	// Fillers score the actions, which may book new blocks and move
-	// l.Blocked; they run after the loop and find their block by key.
-	for _, key := range fill {
-		if b := l.block(key); b != nil && b.blocked(now) && b.Filler == nil {
-			w.fillResidentWorkGap(e, l, b, now)
-		}
+}
+
+// fillerDue reports an active filler whose intent should be set again.
+func (b *residentWorkBlock) fillerDue(r *aiResident, now time.Time) bool {
+	if b == nil || b.Filler == nil {
+		return false
 	}
+	f := b.Filler
+	return f.Tries < residentBlockFillerTries && !now.Before(f.NextTry) &&
+		!(r.intent.Goal == f.Bid.Goal && now.Before(r.intent.Until) && residentBidWorkKey(residentSelectedBid(r.intent)) == f.Key)
 }
 
 // fillResidentWorkGap opens a short filler goal for a gap the resident can
@@ -595,6 +632,9 @@ func (w *World) residentWorkBlocked(e *entity, bid residentBid) bool {
 		return false
 	}
 	key, now := residentBidWorkKey(bid), w.now()
+	if residentLedgerSelfResuming(key) {
+		return false // booked only, like its resume (#615 plan)
+	}
 	for i := range l.Blocked {
 		b := &l.Blocked[i]
 		if b.Key != key || !b.blocked(now) {

@@ -284,6 +284,7 @@ func TestResidentWorkBlockTwoGapsClosingTogetherResumeBoth(t *testing.T) {
 		e.char.Gold = 0
 		w.observeResidentWorkLedger(e)
 		ledgerGoldBlock(t, w, e, first, 200)
+		r.workLedger.block("script:" + first.ID).Filler.Until = w.now() // fillers run one at a time
 		ledgerGoldBlock(t, w, e, second, 300)
 		l := r.workLedger
 		e.char.Gold = 300 // both gaps close in the same observation
@@ -364,6 +365,132 @@ func TestResidentWorkBlockGapClosingKeepsAPendingResume(t *testing.T) {
 		s := w.aiActors.workLedgerStats
 		if s.ResumeQueued != 2 || s.Resumed != 1 || s.ResumeFailed != 1 || l.Resume != nil || len(l.ResumeNext) != 0 {
 			t.Fatalf("queued = resumed + failed: %+v", s)
+		}
+	})
+}
+
+// Codex review of #677: in the round a gap closes, another block's filler
+// neither starts nor retries over the resume. The resumed goal runs first;
+// the fillers follow, one at a time, in booking order.
+func TestResidentWorkBlockResumeRunsBeforeFillersInTheSameRound(t *testing.T) {
+	for _, retry := range []bool{false, true} {
+		w, _, _ := setup(t)
+		w.Do(func() {
+			e, now, closing := ledgerResident(t, w, "on")
+			waiting := &activities.Script{ID: "ledger-test-2", Title: "测试练级二", Category: "练级", Code: [][]string{{"end"}}}
+			third := &activities.Script{ID: "ledger-test-3", Title: "测试练级三", Category: "练级", Code: [][]string{{"end"}}}
+			w.aiActors.scripts[waiting.ID], w.aiActors.scripts[third.ID] = waiting, third
+			r := e.aiActor.resident
+			e.char.Gold = 0
+			w.observeResidentWorkLedger(e)
+			l := e.aiActor.resident.workLedger
+			ledgerGoldBlock(t, w, e, closing, 200)
+			if retry {
+				// The other block already has a filler that is due to be set again.
+				*now = now.Add(residentBlockFillerGap)
+				l.block("script:"+closing.ID).Filler.Until = *now // the closing gap's filler window is over
+				w.startResidentScript(e, waiting)
+				w.observeResidentWorkLedger(e)
+				w.finishResidentScript(e, "先处理补给或队伍活动", false)
+				w.noteResidentScriptSkip(e, waiting, &scriptShortfall{Kind: shortfallGold, Need: 900, Detail: "缺石币"})
+				w.observeResidentWorkLedger(e)
+				if b := l.block("script:" + waiting.ID); b == nil || b.Filler == nil {
+					t.Fatalf("the second block fills once the first filler window is over: %+v", b)
+				}
+				*now = now.Add(residentBlockFillerGap)
+				r.intent = residentIntent{Goal: "train", Until: w.now().Add(time.Minute)}
+			} else {
+				// The other block is booked in the same round, its filler not yet started.
+				w.startResidentScript(e, waiting)
+				w.observeResidentWorkLedger(e)
+				w.finishResidentScript(e, "先处理补给或队伍活动", false)
+				w.noteResidentScriptSkip(e, waiting, &scriptShortfall{Kind: shortfallGold, Need: 900, Detail: "缺石币"})
+			}
+			*now = now.Add(time.Minute)
+			w.startResidentScript(e, third)
+			w.observeResidentWorkLedger(e)
+			w.finishResidentScript(e, "先处理补给或队伍活动", false)
+			w.noteResidentScriptSkip(e, third, &scriptShortfall{Kind: shortfallGold, Need: 1000, Detail: "缺石币"})
+			before := w.aiActors.workLedgerStats
+			e.char.Gold = 200 // the first gap closes
+			w.observeResidentWorkLedger(e)
+			if l.Resume == nil || l.Resume.Key != "script:"+closing.ID || residentSelectedBid(r.intent).Script != closing.ID {
+				t.Fatalf("retry=%v: the resumed goal is the intent: %+v %+v", retry, l.Resume, r.intent)
+			}
+			after := w.aiActors.workLedgerStats
+			if after.ResumeApplied != before.ResumeApplied+1 || after.Fillers != before.Fillers {
+				t.Fatalf("retry=%v: one resume applied and no filler started: %+v -> %+v", retry, before, after)
+			}
+			if b := l.block("script:" + waiting.ID); retry && b.Filler.Tries != 1 || !retry && (b.Filler != nil || b.Fill) {
+				t.Fatalf("retry=%v: the other filler waits: %+v", retry, b)
+			}
+			// The next ordinary step runs the resumed goal: it is not held back.
+			if w.residentWorkBlocked(e, residentSelectedBid(r.intent)) {
+				t.Fatalf("retry=%v: the resumed goal is free to run", retry)
+			}
+			w.startResidentScript(e, closing)
+			w.observeResidentWorkLedger(e)
+			if w.aiActors.workLedgerStats.Resumed != before.Resumed+1 {
+				t.Fatalf("retry=%v: the resumed goal ran: %+v", retry, w.aiActors.workLedgerStats)
+			}
+			w.finishResidentScript(e, "先处理补给或队伍活动", false)
+			if l.Resume != nil {
+				t.Fatalf("retry=%v: the resume is settled: %+v", retry, l.Resume)
+			}
+			// Then the fillers, in booking order and one at a time.
+			w.observeResidentWorkLedger(e)
+			second := l.block("script:" + waiting.ID)
+			if second.Filler == nil || !strings.Contains(r.intent.Reason, waiting.Title) {
+				t.Fatalf("retry=%v: the second block's filler follows: %+v %+v", retry, second.Filler, r.intent)
+			}
+			if b := l.block("script:" + third.ID); b.Filler != nil || b.Fill {
+				t.Fatalf("retry=%v: the third filler waits for the second: %+v", retry, b)
+			}
+			*now = second.Filler.Until
+			w.observeResidentWorkLedger(e)
+			if b := l.block("script:" + third.ID); b.Filler == nil || !strings.Contains(r.intent.Reason, third.Title) {
+				t.Fatalf("retry=%v: the third filler runs after the second's window: %+v", retry, b)
+			}
+		})
+	}
+}
+
+// Codex review of #677: when a block's time is up and the goal is reported
+// again before any observation, the old block is settled exactly once, its
+// filler closed, and the next wait doubles; the totals reconcile.
+func TestResidentWorkBlockExpiredAndReReportedSettlesOnce(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, program := ledgerResident(t, w, "on")
+		r := e.aiActor.resident
+		e.char.Gold = 0
+		w.observeResidentWorkLedger(e)
+		ledgerGoldBlock(t, w, e, program, 300)
+		l := r.workLedger
+		key := "script:" + program.ID
+		filler := l.block(key).Filler.Entry
+		*now = now.Add(residentBlockFirstRetry + time.Minute)
+		// The normal order: the action re-reports first, the observation after.
+		w.noteResidentScriptSkip(e, program, &scriptShortfall{Kind: shortfallGold, Need: 300, Detail: "缺石币"})
+		if y := l.entry(filler); y == nil || y.Status != residentWorkWaiting {
+			t.Fatalf("the old filler line is settled: %+v", y)
+		}
+		w.observeResidentWorkLedger(e)
+		b := l.block(key)
+		if b.Failures != 2 || b.RetryAfter.Sub(*now) != 2*residentBlockFirstRetry || !b.Released.IsZero() {
+			t.Fatalf("the new round waits 20 minutes: %+v", b)
+		}
+		s := w.aiActors.workLedgerStats
+		if s.Blocks != 2 || s.BlockReleases != 1 || s.BlockedSeconds != uint64(residentBlockFirstRetry/time.Second) {
+			t.Fatalf("the old block is settled once: %+v", s)
+		}
+		// Running the round to its end settles it once more, not twice.
+		*now = b.RetryAfter
+		w.observeResidentWorkLedger(e)
+		w.observeResidentWorkLedger(e)
+		s = w.aiActors.workLedgerStats
+		if s.BlockReleases != 2 || s.BlockedSeconds != uint64(3*residentBlockFirstRetry/time.Second) {
+			t.Fatalf("totals reconcile: %+v", s)
 		}
 	})
 }
