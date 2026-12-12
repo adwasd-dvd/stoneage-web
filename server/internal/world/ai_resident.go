@@ -247,6 +247,7 @@ func (w *World) startAIResident(p *aiActorProfile) {
 
 func (w *World) stepAIResident(e *entity) {
 	p, r := e.aiActor, e.aiActor.resident
+	p.angelCombat = angelOrdinaryCombat
 	if e.assistTask != nil {
 		return
 	}
@@ -269,7 +270,7 @@ func (w *World) stepAIResident(e *entity) {
 			}
 		}()
 	}
-	if w.prepareAIResident(e) {
+	if w.prepareAIResident(e) || w.stepResidentAngelClinic(e) || w.stepResidentAngelHandoff(e) || w.stepResidentAngelJourney(e) {
 		return
 	}
 	if r.jiajiaCrystalRetreat != nil && w.travelAIResident(e) {
@@ -940,6 +941,7 @@ func residentExpeditionWaypoint(e *entity) (aiWaypoint, bool) {
 // level separately so a multi-level win respects the level breakpoints.
 func (w *World) distributeResidentPoints(e *entity, points, level int) {
 	c := &e.char
+	before := c.Points
 	style := ""
 	if e.aiActor != nil && e.aiActor.resident != nil {
 		style = e.aiActor.resident.disposition.Style
@@ -960,6 +962,9 @@ func (w *World) distributeResidentPoints(e *entity, points, level int) {
 			spendStatPoint(e, 0)
 		}
 	}
+	if before > 0 && c.Points == 0 && isAngelResident(e) {
+		w.selectAngel(e)
+	}
 }
 
 func (w *World) prepareAIResident(e *entity) bool {
@@ -976,7 +981,8 @@ func (w *World) prepareAIResident(e *entity) bool {
 	traveling := !r.returning && (r.nativeRouteID != "" || r.trainingRoute != nil &&
 		(e.floor == fishingOutskirts || residentDungeonAt(e.floor) == r.trainingRoute))
 	inField := e.floor == fishingOutskirts || e.floor == 300 || residentDungeonAt(e.floor) != nil
-	preparing := w.aiActors.adaptiveTraining && (inField || traveling || r.script != nil && r.script.activityID != "" ||
+	angelHunt := e.aiActor.angelJourney && e.eventNow(earthHunt)
+	preparing := w.aiActors.adaptiveTraining && (inField || traveling || angelHunt || r.script != nil && r.script.activityID != "" ||
 		e.floor == r.circuit.villageFloor || e.floor == r.circuit.homeFloor)
 	recoverHP := hurt || preparing && e.char.HP >= 0 && e.char.HP*5 < hp*4
 	if run := r.script; run != nil && run.recovery != nil {
@@ -1353,6 +1359,14 @@ func (w *World) findAIResidentPath(e *entity, startX, startY int, goal aiWaypoin
 }
 
 func (w *World) findAIPath(e *entity, startX, startY int, goal aiWaypoint, maxSteps int, avoidOccupants bool, match func(int, int) bool) []int {
+	return w.findAIPathBounded(e, startX, startY, goal, maxSteps, avoidOccupants, match, 22000)
+}
+
+func (w *World) searchAIResidentPathBounded(e *entity, startX, startY int, goal aiWaypoint, maxSteps, maxVisited int) []int {
+	return w.findAIPathBounded(e, startX, startY, goal, maxSteps, true, nil, maxVisited)
+}
+
+func (w *World) findAIPathBounded(e *entity, startX, startY int, goal aiWaypoint, maxSteps int, avoidOccupants bool, match func(int, int) bool, maxVisited int) []int {
 	f := w.game.Floors[e.floor]
 	if f == nil || !f.In(startX, startY) {
 		return nil
@@ -1393,7 +1407,6 @@ func (w *World) findAIPath(e *entity, startX, startY int, goal aiWaypoint, maxSt
 			}
 		}
 	}
-	const maxVisited = 22000
 	// A blocked tile near the shore should never make a short route search the island.
 	local := match == nil && e.floor == fishingOutskirts && max(abs(startX-goal.x), abs(startY-goal.y)) <= 24
 	xMin, xMax := min(startX, goal.x)-8, max(startX, goal.x)+8

@@ -39,17 +39,17 @@ func TestAngelMissionOfferAndAtomicAcceptance(t *testing.T) {
 			t.Fatalf("angel items %q, want %q: %v", saved.Items, want, err)
 		}
 	}
-	if err := db.AcceptAngelMission(ctx, offer.ID, hero.ID, 400, 900, "wrong owner"); !errors.Is(err, ErrAngelMissionUnavailable) {
+	if err := db.AcceptAngelMission(ctx, offer.ID, AngelMissionActor{ID: hero.ID}, 400, 900, "wrong owner"); !errors.Is(err, ErrAngelMissionUnavailable) {
 		t.Fatalf("hero must not accept in the angel's place: %v", err)
 	}
 	checkInventory("original")
-	if err := db.AcceptAngelMission(ctx, offer.ID, angel.ID, 599, 900, "both tokens"); err != nil {
+	if err := db.AcceptAngelMission(ctx, offer.ID, AngelMissionActor{ID: angel.ID}, 599, 900, "both tokens"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AcceptAngelMission(ctx, offer.ID, angel.ID, 599, 901, "duplicate tokens"); !errors.Is(err, ErrAngelMissionUnavailable) {
+	if err := db.AcceptAngelMission(ctx, offer.ID, AngelMissionActor{ID: angel.ID}, 599, 901, "duplicate tokens"); !errors.Is(err, ErrAngelMissionUnavailable) {
 		t.Fatalf("repeat acceptance could duplicate tokens: %v", err)
 	}
-	if err := db.DeclineAngelMission(ctx, offer.ID, angel.ID); err != nil {
+	if err := db.DeclineAngelMission(ctx, offer.ID, AngelMissionActor{ID: angel.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -60,7 +60,7 @@ func TestAngelMissionOfferAndAtomicAcceptance(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	found, err := db.FindAngelMission(ctx, hero.ID)
+	found, err := db.FindAngelMission(ctx, AngelMissionActor{ID: hero.ID})
 	if err != nil || found.ID != offer.ID || found.State != AngelMissionActive || found.Deadline != 900 {
 		t.Fatalf("reloaded hero mission %+v, %v", found, err)
 	}
@@ -101,17 +101,17 @@ func TestAngelMissionAccountServerTiming(t *testing.T) {
 	active := offer("active-angel", "active-hero")
 	completed := offer("finish-angel", "finish-hero")
 	for _, m := range []AngelMission{active, completed} {
-		if err := db.AcceptAngelMission(ctx, m.ID, m.AngelID, start, start+7200, "tokens"); err != nil {
+		if err := db.AcceptAngelMission(ctx, m.ID, AngelMissionActor{ID: m.AngelID}, start, start+7200, "tokens"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := db.CompleteAngelMission(ctx, completed.ID, completed.HeroID, start+7000, 1,
+	if err := db.CompleteAngelMission(ctx, completed.ID, AngelMissionActor{ID: completed.HeroID}, start+7000, 1,
 		"hero inventory", AngelMissionEvents{Done: "226"}); err != nil {
 		t.Fatal(err)
 	}
 	check := func(m AngelMission, state AngelMissionState, deadline int64) {
 		t.Helper()
-		got, err := db.FindAngelMission(ctx, m.HeroID)
+		got, err := db.FindAngelMission(ctx, AngelMissionActor{ID: m.HeroID})
 		if err != nil || got.State != state || got.Deadline != deadline {
 			t.Fatalf("mission %d is %+v (%v), want state %d deadline %d", m.ID, got, err, state, deadline)
 		}
@@ -129,18 +129,18 @@ func TestAngelMissionAccountServerTiming(t *testing.T) {
 	check(waiting, AngelMissionOffered, start+3600)
 	sweep(3900)
 	check(waiting, 0, 0)
-	if err := db.AcceptAngelMission(ctx, waiting.ID, waiting.AngelID, start+3900, start+11100, "tokens"); !errors.Is(err, ErrAngelMissionUnavailable) {
+	if err := db.AcceptAngelMission(ctx, waiting.ID, AngelMissionActor{ID: waiting.AngelID}, start+3900, start+11100, "tokens"); !errors.Is(err, ErrAngelMissionUnavailable) {
 		t.Fatalf("a removed offer must reject stale replies: %v", err)
 	}
 	sweep(7500)
 	check(active, AngelMissionExpired, start+7500+86400)
 	check(completed, AngelMissionHeroComplete, start+14200)
-	if err := db.ClaimAngelMissionReward(ctx, completed.ID, completed.HeroID, "reward"); err != nil {
+	if err := db.ClaimAngelMissionReward(ctx, completed.ID, AngelMissionActor{ID: completed.HeroID}, "reward"); err != nil {
 		t.Fatalf("the new reward period must remain open after the original task deadline: %v", err)
 	}
 	sweep(14400)
 	check(completed, AngelMissionExpired, start+14400+86400)
-	if err := db.ClaimAngelMissionReward(ctx, completed.ID, completed.AngelID, "late reward"); !errors.Is(err, ErrAngelMissionUnavailable) {
+	if err := db.ClaimAngelMissionReward(ctx, completed.ID, AngelMissionActor{ID: completed.AngelID}, "late reward"); !errors.Is(err, ErrAngelMissionUnavailable) {
 		t.Fatalf("expired mission must reject rewards: %v", err)
 	}
 	sweep(7500 + 86400)
@@ -159,7 +159,7 @@ func TestAngelMissionAccountServerTiming(t *testing.T) {
 	check(completed, AngelMissionExpired, start+14400+86400)
 	sweep(14700 + 86400)
 	check(completed, 0, 0)
-	if count, err := db.AngelHeroCompletions(ctx, completed.HeroID); err != nil || count != 1 {
+	if count, err := db.AngelHeroCompletions(ctx, AngelMissionActor{ID: completed.HeroID}); err != nil || count != 1 {
 		t.Fatalf("cleaning up an expired mission removed its completion count: %d, %v", count, err)
 	}
 }
