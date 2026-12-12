@@ -578,3 +578,23 @@ func TestResidentWorkBlockBooksOnlySelfResumingQuests(t *testing.T) {
 		})
 	}
 }
+
+func TestResidentWorkBlockFillerOnlyHoldsCurrentLife(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := ledgerResident(t, w, "on")
+		l := w.ensureResidentWorkLedger(e)
+		until := now.Add(time.Minute)
+		l.Blocked = []residentWorkBlock{{
+			RetryAfter: until,
+			Filler:     &residentWorkFiller{Until: until},
+		}}
+		if !w.residentWorkResumePending(e) {
+			t.Fatal("active filler should keep the current plan")
+		}
+		l.Life = e.char.ID + 1
+		if w.residentWorkResumePending(e) {
+			t.Fatal("a previous life's filler should not delay the first decision")
+		}
+	})
+}

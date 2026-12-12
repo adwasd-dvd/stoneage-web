@@ -665,13 +665,17 @@ func residentWorkWishes(goal string, scripted bool, category string) []string {
 
 // Ledger lifecycle.
 
+func (l *residentWorkLedger) fromPreviousLife(e *entity) bool {
+	return l.Ended != nil || l.Life != 0 && l.Life != e.char.ID
+}
+
 // ensureResidentWorkLedger returns the resident's ledger, creating it from
 // the personality, career and current work when missing (old saves too).
 func (w *World) ensureResidentWorkLedger(e *entity) *residentWorkLedger {
 	r := e.aiActor.resident
 	if l := r.workLedger; l != nil {
 		switch {
-		case l.Ended != nil || l.Life != 0 && l.Life != e.char.ID:
+		case l.fromPreviousLife(e):
 			// A ledger from an earlier life (it ended while the switch was
 			// off): review that life now; nothing of its stack carries over.
 			return w.settleResidentWorkLife(e, l)
@@ -963,15 +967,15 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 func (w *World) pushResidentWork(e *entity, l *residentWorkLedger, now time.Time) {
 	r, stats := e.aiActor.resident, &w.aiActors.workLedgerStats
 	item := l.current
+	requeue := l.Resume != nil && item.Key == ""
 	if l.Resume != nil {
 		// Interrupted again before the earlier work was picked up: that
-		// resume failed. When nothing else is running it goes back on the
+		// resume failed. If still eligible and idle, it goes back on the
 		// stack and is queued again when this detour ends, so the counters
 		// reconcile: resume_queued = resumed + resume_failed + pending.
 		stats.ResumeFailed++
-		if item.Key == "" {
+		if requeue {
 			item = residentWorkItem{Key: l.Resume.Key, Title: l.Resume.Title, Bid: l.Resume.Bid, Resumable: true}
-			stats.ResumeRequeued++
 		}
 	}
 	l.Resume = nil
@@ -1009,6 +1013,9 @@ func (w *World) pushResidentWork(e *entity, l *residentWorkLedger, now time.Time
 		}
 	}
 	l.Stack = append(l.Stack, frame)
+	if requeue && frame.Resumable {
+		stats.ResumeRequeued++
+	}
 }
 
 // popResidentWork ends the top detour and queues the interrupted work.
@@ -1063,7 +1070,7 @@ func (w *World) residentWorkResumePending(e *entity) bool {
 		return false
 	}
 	l := e.aiActor.resident.workLedger
-	return l != nil && (l.Resume != nil && w.now().Before(l.Resume.Deadline) || w.residentWorkFillerPending(e))
+	return l != nil && !l.fromPreviousLife(e) && (l.Resume != nil && w.now().Before(l.Resume.Deadline) || w.residentWorkFillerPending(e))
 }
 
 // noteResidentWorkScriptEnd books a script's end on its short line.

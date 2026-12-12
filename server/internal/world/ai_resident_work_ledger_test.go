@@ -498,6 +498,9 @@ func TestResidentWorkLedgerSurvivesARebirthWhileOff(t *testing.T) {
 			w.EnableResidentWorkLedger("on")
 			e = w.placeAIActor(p, fishingVillage, 91, 90)
 			r.intent = residentIntent{}
+			if w.residentDecisionHasPlan(e) {
+				t.Fatal("old life blocked the successor's first decision")
+			}
 			for range 3 {
 				w.observeResidentWorkLedger(e)
 				*now = now.Add(time.Minute)
@@ -673,5 +676,33 @@ func TestResidentWorkLedgerResumeCountersReconcile(t *testing.T) {
 		w.observeResidentWorkLedger(e)
 		w.observeResidentWorkLedger(e)
 		check("window over")
+	})
+}
+
+func TestResidentWorkLedgerDefeatDoesNotRequeue(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, program := ledgerResident(t, w, "on")
+		r := e.aiActor.resident
+		w.observeResidentWorkLedger(e)
+		w.startResidentScript(e, program)
+		w.observeResidentWorkLedger(e)
+		r.returning = true
+		w.finishResidentScript(e, "先处理补给或队伍活动", false)
+		w.observeResidentWorkLedger(e)
+		*now = now.Add(time.Minute)
+		r.returning = false
+		w.observeResidentWorkLedger(e)
+		l := r.workLedger
+		if l.Resume == nil || l.current.Key != "" || !w.residentDecisionHasPlan(e) {
+			t.Fatal("expected pending work before defeat")
+		}
+		r.defeats = 1
+		r.returning = true
+		w.observeResidentWorkLedger(e)
+		s := w.aiActors.workLedgerStats
+		if s.ResumeFailed != 1 || s.ResumeRequeued != 0 || l.Resume != nil || len(l.Stack) != 1 || l.Stack[0].Resumable {
+			t.Fatalf("defeat should fail the resume without requeueing: %+v", s)
+		}
 	})
 }
