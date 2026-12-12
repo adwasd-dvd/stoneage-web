@@ -84,8 +84,8 @@ func TestResidentPetSwapSkipsAPetThatCannotHoldTheArea(t *testing.T) {
 		if w.tickAssistPetSwap(e) || e.pets.Battle != slot {
 			t.Fatalf("a Lv.6 pet must not replace the fallen main pet here: battle=%d", e.pets.Battle)
 		}
-		if reserve.AutoSwap || st.declined.IsZero() {
-			t.Fatalf("the resident should untick the weak pet and note the handback: autoSwap=%v", reserve.AutoSwap)
+		if w.residentSwapCandidate(e, spare) || st.declined.IsZero() {
+			t.Fatal("the weak pet must not be a candidate, and the handback should be noted")
 		}
 		w.improveResidentBattlePet(e)
 		if e.pets.Battle == spare {
@@ -95,7 +95,7 @@ func TestResidentPetSwapSkipsAPetThatCannotHoldTheArea(t *testing.T) {
 		// Levelling that pet on purpose: a low pet is the point.
 		e.pets.Battle = slot
 		r.abuPracticePet, r.abuPracticeTarget, r.abuPracticeRouteUntil = reserve, 20, now.Add(time.Hour)
-		if !w.tickAssistPetSwap(e) || e.pets.Battle != spare || !reserve.AutoSwap {
+		if !w.tickAssistPetSwap(e) || e.pets.Battle != spare {
 			t.Fatalf("a pet the resident is levelling may go out: battle=%d", e.pets.Battle)
 		}
 		// And then the assist leaves it out, even at low HP.
@@ -129,7 +129,7 @@ func TestResidentPetChoiceSharesTheSwapJudgement(t *testing.T) {
 		w.EnableResidentPetSwap()
 		*now = now.Add(time.Hour)
 		w.improveResidentBattlePet(e)
-		if e.pets.Battle != slot || reserve.AutoSwap {
+		if e.pets.Battle != slot || w.residentSwapCandidate(e, spare) {
 			t.Fatalf("with the assist on the normal choice keeps to pets that hold the area: battle=%d", e.pets.Battle)
 		}
 
@@ -241,7 +241,7 @@ func TestResidentPetChoiceKeepsThePetWhereTheAssistWould(t *testing.T) {
 			t.Fatalf("with no known area the normal choice must keep the pet: battle=%d", e.pets.Battle)
 		}
 		setPetHP(w, main, 5)
-		if w.tickAssistPetSwap(e) || e.pets.Battle != slot || reserve.AutoSwap {
+		if w.tickAssistPetSwap(e) || e.pets.Battle != slot || w.residentSwapCandidate(e, spare) {
 			t.Fatal("with no known area the assist must not swap either")
 		}
 		// Back in the area, both send out the pet that holds it.
@@ -253,4 +253,158 @@ func TestResidentPetChoiceKeepsThePetWhereTheAssistWould(t *testing.T) {
 			t.Fatalf("in a known area the stronger pet that holds it goes out: battle=%d", e.pets.Battle)
 		}
 	})
+}
+
+// petSwapAreaNear finds an encounter area whose usual monster level is within
+// [lo, hi] and that the resident can stand in, with a centre tile for it.
+func petSwapAreaNear(w *World, e *entity, pet *Pet, lo, hi int) (*data.EncountArea, int, int) {
+	bd := w.game.Battle
+	for i := range bd.Areas {
+		a := &bd.Areas[i]
+		if a.ProbMax <= 0 || w.game.Floors[a.Floor] == nil {
+			continue
+		}
+		x, y := (a.X1+a.X2)/2, (a.Y1+a.Y2)/2
+		if bd.AreaAt(a.Floor, x, y) != a {
+			continue
+		}
+		if q := w.residentPetQualityAgainst(e, pet, a); q.known && q.level >= lo && q.level <= hi {
+			return a, x, y
+		}
+	}
+	return nil, 0, 0
+}
+
+// Codex on #661: a resident joining a battle chooses its pet for that
+// battle's area, not for the tile it joins from.
+func TestResidentJoiningABattleChoosesThePetForItsArea(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		e, now, high, slot, spare, main, reserve := petSwapFitResident(t, w)
+		// main: Lv.60, holds the battle's area. reserve: Lv.1 with huge
+		// stats, the higher value, holding only a low area.
+		setSwapPet(w, main, 60, 200_000)
+		setSwapPet(w, reserve, 1, 5_000_000)
+		low, x, y := petSwapAreaNear(w, e, reserve, 1, 15)
+		if low == nil || !w.residentPetFightsAt(e, reserve, low) || w.residentPetFightsAt(e, reserve, high) ||
+			!w.residentPetFightsAt(e, main, high) {
+			t.Skip("no pair of areas with opposite pet fit")
+		}
+		w.EnableResidentPetSwap()
+		// Standing in the low area, the normal choice takes the reserve.
+		w.placeOnFloor(e, low.Floor, x, y, e.dir)
+		*now = now.Add(time.Hour)
+		w.improveResidentBattlePet(e)
+		if e.pets.Battle != spare {
+			t.Skip("the normal choice keeps the main pet even in the low area")
+		}
+		// Joining a battle of the high area from the same tile: the pet is
+		// chosen for the high area.
+		e.pets.Battle = slot
+		*now = now.Add(time.Hour)
+		foe := enemyFighter(w, petByTemp(t, g, 193), 1, battle.EnemySlot(0))
+		w.startBattleEncounter(e, []*battle.Fighter{foe}, nil, nil, high)
+		if e.fight == nil {
+			t.Fatal("expected a battle")
+		}
+		if e.fight.pet != slot || e.pets.Battle != slot {
+			t.Fatalf("the pet must suit the battle's area: fight pet=%d battle=%d main=%d", e.fight.pet, e.pets.Battle, slot)
+		}
+		if e.aiActor.resident.petChoiceRoom != nil {
+			t.Fatal("the battle area must only apply while joining")
+		}
+	})
+}
+
+// Codex on #661: after a low-HP or downed swap the normal choice keeps the
+// assist's pick, also when battle value and speed affinity rank the two
+// replacements in opposite order.
+func TestResidentPetSwapStaysWhenValueAndTempoDisagree(t *testing.T) {
+	for _, down := range []bool{false, true} {
+		w, _, _ := setup(t)
+		w.Do(func() {
+			e, now, here, slot, spare, main, x := petSwapFitResident(t, w)
+			r := e.aiActor.resident
+			second := -1
+			for i := range e.pets.Pets {
+				if e.pets.Pets[i] == nil && i != e.pets.Ride && i != spare {
+					second = i
+					break
+				}
+			}
+			if second < 0 {
+				t.Skip("no second free pet slot")
+			}
+			yPet := *x
+			y := &yPet
+			e.pets.Pets[second] = y
+			e.pets.Standby &^= 1 << second
+			r.intent.Goal = "train" // speed affinity counts
+			setSwapPet(w, main, 60, 1_000_000)
+			// Build a pair: y matches the character's speed, x is slower but a
+			// little stronger, so ranking by value alone and the normal choice
+			// (value plus speed affinity) disagree.
+			const base = 400_000
+			setSwapPet(w, y, 60, base)
+			y.Dex = base * 2
+			y.HP = w.petMaxHP(y)
+			dy, _ := w.petDerive(y)
+			own := 0
+			for step := 1 << 16; step > 0; step /= 2 { // raise the character's speed to y's
+				for own < dy.Quick+20 && e.char.Dex < 1<<24 {
+					e.char.Dex += step
+					own, _ = w.residentMeleeSpeeds(e)
+					if own >= dy.Quick+20 {
+						e.char.Dex -= step
+						own, _ = w.residentMeleeSpeeds(e)
+						break
+					}
+				}
+			}
+			if own <= 0 {
+				t.Skip("the fixture character has no melee initiative")
+			}
+			score, _ := w.residentPetChoiceScore(e)
+			found := false
+			for raw := base; raw <= base*4 && !found; raw += base / 100 {
+				setSwapPet(w, x, 60, raw)
+				x.Dex = 0
+				x.HP = w.petMaxHP(x)
+				fx, ax, sx := score(x)
+				fy, ay, sy := score(y)
+				if fx > fy {
+					found = fy*100 >= fx*95 && ay >= ax+30 && sy > sx &&
+						w.residentPetFightsAt(e, x, here) && w.residentPetFightsAt(e, y, here)
+					if !found {
+						t.Logf("first stronger x: fx=%d ax=%d sx=%d fy=%d ay=%d sy=%d own=%d", fx, ax, sx, fy, ay, sy, own)
+						break
+					}
+				}
+			}
+			if !found {
+				t.Skip("no pet pair with opposite value and speed ranking")
+			}
+			w.EnableResidentPetSwap()
+			*now = now.Add(time.Hour)
+			if down {
+				e.assist.petSwap.fallen, main.HP = main, 1
+			} else {
+				setPetHP(w, main, 5)
+			}
+			if w.assistPetSwap(e) == nil || !w.tickAssistPetSwap(e) || e.pets.Battle == slot {
+				t.Fatalf("down=%v: the assist should relieve the main pet", down)
+			}
+			picked := e.pets.Battle
+			if picked != second {
+				t.Fatalf("down=%v: the assist should pick by the normal choice's score: picked=%d want=%d", down, picked, second)
+			}
+			for range 3 {
+				*now = now.Add(petSwapCooldown + time.Second)
+				w.improveResidentBattlePet(e)
+				if e.pets.Battle != picked {
+					t.Fatalf("down=%v: the normal choice reversed the swap: battle=%d", down, e.pets.Battle)
+				}
+			}
+		})
+	}
 }

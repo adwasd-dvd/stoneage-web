@@ -128,8 +128,12 @@ func (w *World) residentLevelsPet(e *entity, pet *Pet) bool {
 }
 
 // residentPetSwapArea is the encounter area the resident fights in next: the
-// one it stands in, else its training target. Nil when neither is known.
+// area of the battle it is joining, else the one it stands in, else its
+// training target. Nil when none is known.
 func (w *World) residentPetSwapArea(e *entity) *data.EncountArea {
+	if room := e.aiActor.resident.petChoiceRoom; room != nil {
+		return room.practiceArea
+	}
 	if w.game.Battle == nil {
 		return nil
 	}
@@ -161,16 +165,44 @@ func (w *World) residentPetFightsAt(e *entity, pet *Pet, area *data.EncountArea)
 	return w.residentPetFitsArea(e, pet, area) && w.residentPetQualityAgainst(e, pet, area).fits()
 }
 
-// residentTickAutoSwap is the resident ticking the pet window's "自动换宠"
-// box for the pet in slot, the setting that guards a human's pets (#623):
-// it ticks a pet that may fight and holds the area it fights in next.
-func (w *World) residentTickAutoSwap(e *entity, slot int) bool {
+// residentSwapCandidate is the resident's own answer to which pets the
+// assist may send out, in place of a player's pet window setting: a pet its
+// rules let fight that holds the area it fights in next (#652).
+func (w *World) residentSwapCandidate(e *entity, slot int) bool {
 	p := w.petAt(e, slot)
-	if p == nil {
-		return false
+	return p != nil && w.residentBattlePetAvailable(e, slot) && !w.residentSeaReadinessBlocks(e, slot) &&
+		w.residentPetFightsAt(e, p, w.residentPetSwapArea(e))
+}
+
+// residentSeaReadinessBlocks reports that on a sea route the current pet is
+// ready for it and the pet in slot is not, so neither the assist nor the
+// normal pet choice sends it out.
+func (w *World) residentSeaReadinessBlocks(e *entity, slot int) bool {
+	r := e.aiActor.resident
+	onSeaRoute := e.floor == 31401 || r.trainingRoute == &residentDungeons[2] || w.now().Before(r.seaPetPrepUntil)
+	return onSeaRoute && !r.returning && w.residentSeaPetRouteReady(e, e.pets.Battle) && !w.residentSeaPetRouteReady(e, slot)
+}
+
+// residentPetChoiceScore is what the resident's normal pet choice ranks a
+// pet by: its battle value, raised by speed affinity with the resident and
+// its team while it trains or fights as a team. The assist ranks residents'
+// replacements by the same score, so the normal choice finds nothing better
+// to swap to afterwards (#652).
+// It returns the scorer and whether speed counts.
+func (w *World) residentPetChoiceScore(e *entity) (func(pet *Pet) (fit, affinity, score int), bool) {
+	r := e.aiActor.resident
+	tempo := r.intent.Goal == "train" || r.intent.Goal == "team" || residentOwnTeam(e)
+	own := 0
+	if tempo {
+		own, _ = w.residentMeleeSpeeds(e)
 	}
-	p.AutoSwap = w.residentBattlePetAvailable(e, slot) && w.residentPetFightsAt(e, p, w.residentPetSwapArea(e))
-	return p.AutoSwap
+	return func(pet *Pet) (fit, affinity, score int) {
+		fit = w.residentBattlePetValue(e, pet)
+		if tempo {
+			affinity = w.residentMeleePetAffinity(e, pet, own)
+		}
+		return fit, affinity, fit * (1000 + affinity) / 1000
+	}, tempo
 }
 
 // tickAssistPetSwap swaps the battle pet when one of the enabled checks says
@@ -296,12 +328,13 @@ func (w *World) petSwapEligible(e *entity, st *petSwapState, slot int) bool {
 		return false
 	}
 	if e.aiActor != nil {
-		// Residents tick the box themselves: their own rules say which pets
-		// may fight (never the mount, a standby or a kept pet) and which
-		// hold the area (#652).
-		w.residentTickAutoSwap(e, slot)
-	}
-	if !p.AutoSwap {
+		// Residents have no pet window; their own rules say which pets may
+		// fight (never the mount, a standby or a kept pet) and which hold
+		// the area they fight in next (#652).
+		if !w.residentSwapCandidate(e, slot) {
+			return false
+		}
+	} else if !p.AutoSwap {
 		return false
 	}
 	needHP := petSwapRecoveredHP
@@ -315,9 +348,8 @@ func (w *World) petSwapEligible(e *entity, st *petSwapState, slot int) bool {
 }
 
 // petSwapCandidate picks the pet to send out: the player's order first, then
-// level, HP share and loyalty. A resident ranks by its own battle value, the
-// measure its normal pet choice uses, so that choice does not swap straight
-// back (#652). It returns -1 when no carried pet is eligible.
+// level, HP share and loyalty. A resident ranks by the score its normal pet
+// choice uses, so that choice does not swap straight back (#652). It returns -1 when no carried pet is eligible.
 func (w *World) petSwapCandidate(e *entity, st *petSwapState) int {
 	var slots []int
 	for slot := range e.pets.Pets {
@@ -336,7 +368,13 @@ func (w *World) petSwapCandidate(e *entity, st *petSwapState) int {
 	}
 	value := func(p *Pet) int { return 0 }
 	if e.aiActor != nil {
-		value = func(p *Pet) int { return w.residentBattlePetValue(e, p) }
+		score, _ := w.residentPetChoiceScore(e)
+		scores := map[*Pet]int{}
+		for _, slot := range slots {
+			p := e.pets.Pets[slot]
+			_, _, scores[p] = score(p)
+		}
+		value = func(p *Pet) int { return scores[p] }
 	}
 	return slices.MinFunc(slots, func(a, b int) int {
 		pa, pb := e.pets.Pets[a], e.pets.Pets[b]
