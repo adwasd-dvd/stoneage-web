@@ -1,0 +1,259 @@
+package world
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"sa/server/internal/activities"
+)
+
+func TestResidentBlockRetryDoublesToTheCap(t *testing.T) {
+	want := []time.Duration{10 * time.Minute, 20 * time.Minute, 40 * time.Minute, 80 * time.Minute, 160 * time.Minute,
+		320 * time.Minute, 6 * time.Hour, 6 * time.Hour}
+	for i, d := range want {
+		if got := residentBlockRetry(i + 1); got != d {
+			t.Fatalf("failure %d: wait %v, want %v", i+1, got, d)
+		}
+	}
+	if got := residentBlockRetry(1000); got != residentBlockMaxRetry {
+		t.Fatalf("a long run of failures stays at the cap, got %v", got)
+	}
+}
+
+func TestResidentBlockReasonsAreClassified(t *testing.T) {
+	for reason, want := range map[string]string{
+		"原生任务无法在当前地点或条件下接续":         residentBlockQuestLocation,
+		"没有可寄放的同名闲置宠物，或仓库、预算不足":     residentBlockGold,
+		"找不到道具，或其用途需要单独核对":          residentBlockItem,
+		"抓宠条件或当前战力已变化，重新选择目标":       residentBlockPetWeak,
+		"当前怪群的练级经验不合适，开始换点":         residentBlockNoSpot,
+		"当前位置接不上村内收购路线":             residentBlockRoute,
+		"本次脚本时段结束 · 经验 +3":          "",
+		"脚本重试用尽":                    "",
+		"原生任务无法在当前地点或条件下接续 · 25 分钟": residentBlockQuestLocation,
+	} {
+		if got := residentBlockReasonFor(reason); got != want {
+			t.Fatalf("%q: got %q, want %q", reason, got, want)
+		}
+	}
+}
+
+// A repeated report while blocked is the same block; after the retry time a
+// new failure waits twice as long. The wait ends on time, not earlier.
+func TestResidentWorkBlockBacksOffOnEachNewFailure(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, program := ledgerResident(t, w, "on")
+		r := e.aiActor.resident
+		w.observeResidentWorkLedger(e)
+		w.startResidentScript(e, program)
+		w.observeResidentWorkLedger(e)
+		w.finishResidentScript(e, "原生任务无法在当前地点或条件下接续", false)
+		w.observeResidentWorkLedger(e)
+		l := r.workLedger
+		key := "script:" + program.ID
+		b := l.block(key)
+		if b == nil || b.Reason != residentBlockQuestLocation || b.Failures != 1 || b.RetryAfter.Sub(*now) != residentBlockFirstRetry {
+			t.Fatalf("the pause books a 10-minute quest_location block: %+v", b)
+		}
+		if x := l.find(residentTierShort, key); x.Status != residentWorkWaiting || !strings.HasPrefix(x.Pause, residentBlockPausePrefix) {
+			t.Fatalf("the line waits with the block as its pause: %+v", x)
+		}
+		w.blockResidentWork(e, key, residentBlockQuestLocation, "again", residentWorkNeed{})
+		if b := l.block(key); b.Failures != 1 || w.aiActors.workLedgerStats.Blocks != 1 {
+			t.Fatalf("a report while blocked is not a new failure: %+v", b)
+		}
+		*now = now.Add(residentBlockFirstRetry - time.Second)
+		w.observeResidentWorkLedger(e)
+		if !l.block(key).blocked(*now) {
+			t.Fatal("released before the retry time")
+		}
+		*now = now.Add(time.Second)
+		w.observeResidentWorkLedger(e)
+		if b := l.block(key); b == nil || b.blocked(*now) || b.Released.IsZero() {
+			t.Fatalf("released at the retry time and kept for the next wait: %+v", b)
+		}
+		w.blockResidentWork(e, key, residentBlockQuestLocation, "", residentWorkNeed{})
+		if b := l.block(key); b.Failures != 2 || b.RetryAfter.Sub(*now) != 2*residentBlockFirstRetry {
+			t.Fatalf("the second failure waits 20 minutes: %+v", b)
+		}
+		s := w.aiActors.workLedgerStats
+		if s.Blocks != 2 || s.BlockedByReason.QuestLocation != 2 || s.BlockReleases != 1 ||
+			s.BlockedSeconds != uint64(residentBlockFirstRetry/time.Second) {
+			t.Fatalf("stats: %+v", s)
+		}
+		// A useful run forgets the block, so the next failure starts over.
+		w.startResidentScript(e, program)
+		w.observeResidentWorkLedger(e)
+		w.noteResidentWorkScriptEnd(e, r.script, "完成", true, true)
+		if l.block(key) != nil {
+			t.Fatalf("success clears the block: %+v", l.block(key))
+		}
+	})
+}
+
+// Mode on keeps the resident away from a blocked goal; shadow only books it.
+func TestResidentWorkBlockSkipsTheGoalOnlyWhenOn(t *testing.T) {
+	for _, mode := range []string{"shadow", "on"} {
+		w, _, _ := setup(t)
+		w.Do(func() {
+			e, _, program := ledgerResident(t, w, mode)
+			w.observeResidentWorkLedger(e)
+			bid := residentBid{Goal: "script", Script: program.ID, Rate: 5}
+			other := residentBid{Goal: "market", Rate: 1}
+			w.blockResidentWork(e, residentBidWorkKey(bid), residentBlockRoute, "路不通", residentWorkNeed{})
+			ranking := &[13]residentBid{bid, other}
+			w.deferBlockedResidentBids(e, ranking)
+			blocked := w.residentWorkBlocked(e, bid)
+			if mode == "shadow" {
+				if blocked || ranking[0].Script != program.ID || w.aiActors.workLedgerStats.Blocks != 1 {
+					t.Fatalf("shadow books the block without acting on it: %v %+v", blocked, ranking[:2])
+				}
+				return
+			}
+			if !blocked || ranking[0].Goal != "market" || ranking[1].Script != program.ID ||
+				!strings.Contains(ranking[1].Reason, "受阻") {
+				t.Fatalf("on moves the blocked bid behind the others: %v %+v", blocked, ranking[:2])
+			}
+			if w.residentWorkBlocked(e, other) {
+				t.Fatal("other goals are not blocked")
+			}
+			brief := w.residentWorkLedgerBrief(e)
+			if brief == nil || len(brief.Blocked) != 1 || brief.Blocked[0].Reason != residentBlockReasonNames[residentBlockRoute] ||
+				brief.Blocked[0].RetryIn != 10 {
+				t.Fatalf("the model view lists the block: %+v", brief)
+			}
+			// The resident goes on with another goal: counted once.
+			e.aiActor.resident.intent = residentIntent{Goal: "market", Until: w.now().Add(time.Minute)}
+			w.observeResidentWorkLedger(e)
+			w.observeResidentWorkLedger(e)
+			if got := w.aiActors.workLedgerStats.SwitchedAfterBlock; got != 1 {
+				t.Fatalf("switched after block = %d", got)
+			}
+		})
+	}
+}
+
+// A gold gap gets a filler goal under a 补缺 frame; when the gold is there,
+// the block ends early and the original goal is resumed.
+func TestResidentWorkBlockFillsTheGapAndReturns(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, _, program := ledgerResident(t, w, "on")
+		r := e.aiActor.resident
+		w.observeResidentWorkLedger(e)
+		w.startResidentScript(e, program)
+		w.observeResidentWorkLedger(e)
+		w.finishResidentScript(e, "先处理补给或队伍活动", false)
+		e.char.Gold = 0
+		w.noteResidentScriptSkip(e, program, &scriptShortfall{Kind: shortfallGold, Have: 0, Need: 300, Detail: "需要 300 石币"})
+		l := r.workLedger
+		key := "script:" + program.ID
+		b := l.block(key)
+		if b == nil || b.Reason != residentBlockGold || b.NeedGold != 300 {
+			t.Fatalf("a gold shortfall blocks the program: %+v", b)
+		}
+		w.observeResidentWorkLedger(e)
+		b = l.block(key)
+		if b.Filler == nil {
+			t.Fatalf("a gold gap gets a filler: %+v", b)
+		}
+		if g := b.Filler.Bid.Goal; g != "forage" && g != "freight" && g != "market" {
+			t.Fatalf("the gold filler earns money, got %q", g)
+		}
+		if r.intent.Goal != b.Filler.Bid.Goal || !strings.HasPrefix(r.intent.Reason, "补缺") {
+			t.Fatalf("the filler is the intent: %+v", r.intent)
+		}
+		y := l.entry(b.Filler.Entry)
+		if y == nil || y.Tier != residentTierShort || y.Parent != l.find(residentTierShort, key).ID ||
+			b.Filler.Frame.Kind != residentBlockFillerFrame || !b.Filler.Frame.Resumable {
+			t.Fatalf("the filler is a short line under the blocked one with a 补缺 frame: %+v %+v", y, b.Filler)
+		}
+		if !w.residentDecisionHasPlan(e) {
+			t.Fatal("the decision point leaves a running filler alone")
+		}
+		e.char.Gold = 300
+		w.observeResidentWorkLedger(e)
+		if l.block(key) != nil {
+			t.Fatalf("the closed gap ends the block: %+v", l.block(key))
+		}
+		if l.Resume == nil || l.Resume.Key != key || r.intent.Goal != "script" || residentSelectedBid(r.intent).Script != program.ID {
+			t.Fatalf("the original goal is resumed: %+v %+v", l.Resume, r.intent)
+		}
+		if y := l.entry(y.ID); y.Status != residentWorkDone {
+			t.Fatalf("the filler line is done: %+v", y)
+		}
+		s := w.aiActors.workLedgerStats
+		if s.Fillers != 1 || s.FillersClosed != 1 || s.BlockReleases != 1 || s.ResumeApplied != 1 {
+			t.Fatalf("stats: %+v", s)
+		}
+	})
+}
+
+// No training spot: the wait cap books the block and the filler is the
+// lower-tier fallback; experience gained closes the gap.
+func TestResidentWorkBlockNoSpotUsesTheLowerTier(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := ledgerResident(t, w, "on")
+		r := e.aiActor.resident
+		w.observeResidentWorkLedger(e)
+		w.blockResidentWork(e, "goal:train", residentBlockNoSpot, "没有安全练级路线", residentWorkNeed{})
+		w.observeResidentWorkLedger(e)
+		b := r.workLedger.block("goal:train")
+		if b == nil || b.Filler == nil || !now.Before(r.waitCap.lowerTierUntil) {
+			t.Fatalf("no_spot fills with the lower tier: %+v", b)
+		}
+		if w.residentWorkBlocked(e, residentBid{Goal: "train"}) {
+			t.Fatal("training at the lower tier is the filler and is not held back")
+		}
+		e.char.Level++
+		w.observeResidentWorkLedger(e)
+		if r.workLedger.block("goal:train") != nil || r.workLedger.Resume != nil {
+			t.Fatal("a level closes the gap; a goal is not a resumable line")
+		}
+	})
+}
+
+func TestResidentWorkBlockSaveRoundTrip(t *testing.T) {
+	at := time.Date(2026, 12, 12, 8, 0, 0, 0, time.UTC)
+	l := &residentWorkLedger{Wishes: []residentWish{{ID: "rebirth", Weight: 100}}, NextID: 2,
+		Blocked: []residentWorkBlock{{Key: "script:x", Title: "X", Reason: residentBlockItem, Bid: residentBid{Goal: "script", Script: "x"},
+			Since: at, At: at, RetryAfter: at.Add(time.Hour), Failures: 3, NeedItem: activities.ContractItem{ID: 7, Count: 2}, NeedCount: 2,
+			Filler: &residentWorkFiller{Entry: 1, Key: "script:x", Bid: residentBid{Goal: "script", Script: "x"},
+				Frame: residentWorkFrame{Kind: residentBlockFillerFrame, Entry: 1, Key: "script:x", Resumable: true}, Until: at.Add(10 * time.Minute)}}}}
+	c := l.clone()
+	c.Blocked[0].Filler.Tries = 9
+	if l.Blocked[0].Filler.Tries != 0 {
+		t.Fatal("clone shares the filler")
+	}
+	raw, err := json.Marshal(aiActorSave{WorkLedger: l})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back aiActorSave
+	if err := json.Unmarshal(raw, &back); err != nil {
+		t.Fatal(err)
+	}
+	got := back.WorkLedger.Blocked
+	if len(got) != 1 || got[0].Failures != 3 || !got[0].RetryAfter.Equal(at.Add(time.Hour)) || got[0].NeedItem.ID != 7 ||
+		got[0].Filler == nil || !got[0].Filler.Frame.Resumable || got[0].Bid.Script != "x" {
+		t.Fatalf("round trip lost the block: %s", raw)
+	}
+	if raw, _ := json.Marshal(&residentWorkLedger{}); strings.Contains(string(raw), "blocked") {
+		t.Fatal("no blocks, no key")
+	}
+}
+
+func TestResidentWorkBlockOffBooksNothing(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, _, program := ledgerResident(t, w, "")
+		if w.blockResidentWork(e, "script:"+program.ID, residentBlockRoute, "", residentWorkNeed{}) != nil ||
+			e.aiActor.resident.workLedger != nil || w.residentWorkBlocked(e, residentBid{Goal: "script", Script: program.ID}) {
+			t.Fatal("off books no block")
+		}
+	})
+}

@@ -118,6 +118,33 @@ class DashboardTest(unittest.TestCase):
             self.assertEqual(game["live"]["spend_funnel"]["exchanged"], 2)
             self.assertNotIn("spend_funnel", game["live"]["lines"][0])
 
+    def test_work_blocks_sum_across_lines(self):
+        lines = [
+            {"work_ledger": {"mode": "on", "blocks": 4, "block_releases": 2, "blocked_seconds": 1500,
+                             "switched_after_block": 3, "fillers": 1, "fillers_closed": 1,
+                             "blocked_by_reason": {"quest_location": 3, "gold": 1, "某人": 9}}},
+            {"work_ledger": {"mode": "on", "blocks": 0, "block_releases": 1, "blocked_seconds": "bad"}},
+            {"humans": 0},
+        ]
+        total = dashboard.work_blocks(lines)
+        self.assertEqual(total["blocks"], 4)
+        self.assertEqual(total["blocked_seconds"], 1500)
+        self.assertEqual(total["by_reason"], {"no_spot": 0, "pet_weak": 0, "gold": 1, "item": 0,
+                                              "quest_location": 3, "route": 0})
+        self.assertEqual(total["average_blocked_minutes"], round(1500 / 60 / 3, 1))
+        self.assertEqual(total["switched_share"], 0.75)
+        self.assertEqual(total["mode"], "on")
+        self.assertIsNone(dashboard.work_blocks([{"humans": 1}]))
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "unified-world").touch()
+            (root / "resident-world.json").write_text(json.dumps({"updated": int(time.time()), "lines": [
+                {"humans": 0, "residents": [], "work_ledger": {"blocks": 2}}]}))
+            with patch.object(dashboard, "game_saves", return_value={"residents": []}):
+                game = dashboard.game_world(root / "saserver-ai.db")
+            self.assertEqual(game["live"]["work_blocks"]["blocks"], 2)
+            self.assertNotIn("work_ledger", game["live"]["lines"][0])
+
     def test_game_financial_interactions_keep_offline_freight_and_filter_event_kinds(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

@@ -1320,6 +1320,9 @@ func (w *World) askResidentDecisionModel(e *entity, pending *residentDecisionPen
 	if w.residentLedgerMode() == residentLedgerOn {
 		if input.Ledger = w.residentWorkLedgerBrief(e); input.Ledger != nil {
 			prompt += residentLedgerPromptNote
+			if len(input.Ledger.Blocked) > 0 {
+				prompt += residentLedgerBlockedPromptNote
+			}
 		}
 	}
 	sequence := pending.sequence

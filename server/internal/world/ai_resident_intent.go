@@ -273,7 +273,8 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			if rebirthReady && !residentRebirthCavePlan(plan.ID) {
 				continue
 			}
-			if !residentCanRunActivityWithParty(e, plan.ID) || e.eventDone(plan.Event) {
+			if !residentCanRunActivityWithParty(e, plan.ID) || e.eventDone(plan.Event) ||
+				w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: plan.ID}) {
 				continue
 			}
 			if program := w.aiActors.activityScripts[plan.ID]; program != nil {
@@ -501,6 +502,7 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		ranking[i] = bid
 	}
 	slices.SortStableFunc(ranking[:len(choices)], func(a, b residentBid) int { return cmp.Compare(b.Rate, a.Rate) })
+	w.deferBlockedResidentBids(e, ranking) // #615
 	if w.fixedResidentLeveling(e) {
 		needsSupport := w.residentTrainingSupportNeed(e) != nil
 		count := 0
