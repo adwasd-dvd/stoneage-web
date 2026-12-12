@@ -305,17 +305,19 @@ func (w *World) blockResidentWork(e *entity, key, reason, detail string, need re
 	stats.Blocks++
 	stats.BlockedByReason.add(reason)
 	minutes := int(wait / time.Minute)
-	if x := l.find(residentTierShort, key); x != nil && !residentWorkClosed(x.Status) && x.Status != residentWorkDrop {
-		x.Status, x.Pause = residentWorkWaiting, fmt.Sprintf("%s%s，%d 分钟后再试", residentBlockPausePrefix, residentBlockReasonNames[reason], minutes)
-	}
-	if res := l.Resume; res != nil && res.Key == key {
-		// The work came back blocked; it is not waiting to be resumed.
-		stats.ResumeFailed++
-		l.Resume = nil
-	}
-	if i := slices.IndexFunc(l.ResumeNext, func(q residentWorkResume) bool { return q.Key == key }); i >= 0 {
-		stats.ResumeFailed++
-		l.ResumeNext = slices.Delete(l.ResumeNext, i, i+1)
+	if !residentBlockRecordOnly(reason) {
+		if x := l.find(residentTierShort, key); x != nil && !residentWorkClosed(x.Status) && x.Status != residentWorkDrop {
+			x.Status, x.Pause = residentWorkWaiting, fmt.Sprintf("%s%s，%d 分钟后再试", residentBlockPausePrefix, residentBlockReasonNames[reason], minutes)
+		}
+		if res := l.Resume; res != nil && res.Key == key {
+			// The work came back blocked; it is not waiting to be resumed.
+			stats.ResumeFailed++
+			l.Resume = nil
+		}
+		if i := slices.IndexFunc(l.ResumeNext, func(q residentWorkResume) bool { return q.Key == key }); i >= 0 {
+			stats.ResumeFailed++
+			l.ResumeNext = slices.Delete(l.ResumeNext, i, i+1)
+		}
 	}
 	text := fmt.Sprintf("%s · %s", b.Title, residentBlockReasonNames[reason])
 	if detail != "" {
@@ -336,6 +338,9 @@ func (w *World) endResidentWorkBlock(e *entity, l *residentWorkLedger, b *reside
 	stats.BlockReleases++
 	stats.BlockedSeconds += uint64(max(0, end.Sub(b.At)) / time.Second)
 	b.Released = now
+	if residentBlockRecordOnly(b.Reason) {
+		return
+	}
 	if x := l.find(residentTierShort, b.Key); x != nil && x.Status == residentWorkWaiting && strings.HasPrefix(x.Pause, residentBlockPausePrefix) {
 		x.Status, x.Pause = residentWorkPaused, "受阻结束，可以再试"
 	}

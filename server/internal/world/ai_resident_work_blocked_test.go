@@ -289,6 +289,11 @@ func ledgerGoldBlock(t *testing.T, w *World, e *entity, program *activities.Scri
 // Codex review of #677: two gaps closing in one observation must not
 // overwrite each other's resume; the second waits its turn.
 func TestResidentWorkBlockTwoGapsClosingTogetherResumeBoth(t *testing.T) {
+	t.Run("ordinary", func(t *testing.T) { checkTwoGapResumes(t, false) })
+	t.Run("no_spot", func(t *testing.T) { checkTwoGapResumes(t, true) })
+}
+
+func checkTwoGapResumes(t *testing.T, reportNoSpot bool) {
 	w, _, _ := setup(t)
 	w.Do(func() {
 		e, _, first := ledgerResident(t, w, "on")
@@ -316,6 +321,23 @@ func TestResidentWorkBlockTwoGapsClosingTogetherResumeBoth(t *testing.T) {
 		if s.ResumeQueued != 2 || s.ResumeApplied != 1 || s.FillersClosed != 2 {
 			t.Fatalf("stats after the gaps close: %+v", s)
 		}
+		if reportNoSpot {
+			for _, key := range []string{l.Resume.Key, l.ResumeNext[0].Key} {
+				x := l.find(residentTierShort, key)
+				if x == nil {
+					t.Fatalf("missing short entry for %s", key)
+				}
+				status, pause := x.Status, x.Pause
+				w.blockResidentWork(e, key, residentBlockNoSpot, "", residentWorkNeed{})
+				if x.Status != status || x.Pause != pause {
+					t.Errorf("no_spot changed %s: %s %s", key, x.Status, x.Pause)
+				}
+			}
+			if l.Resume == nil || len(l.ResumeNext) != 1 || w.aiActors.workLedgerStats.ResumeFailed != 0 ||
+				w.aiActors.workLedgerStats.BlockedByReason.NoSpot != 2 {
+				t.Fatal("no_spot must count both reports and preserve both resumes")
+			}
+		}
 		// The first goal runs again; the second is picked up once it stops.
 		w.startResidentScript(e, first)
 		w.observeResidentWorkLedger(e)
@@ -333,6 +355,14 @@ func TestResidentWorkBlockTwoGapsClosingTogetherResumeBoth(t *testing.T) {
 		s = w.aiActors.workLedgerStats
 		if s.Resumed != 2 || s.ResumeFailed != 0 || s.ResumeApplied != 2 || l.Resume != nil {
 			t.Fatalf("both goals resumed once: %+v", s)
+		}
+		if reportNoSpot {
+			e.char.Level++
+			w.observeResidentWorkLedger(e)
+			if l.block("script:"+first.ID) != nil || l.block("script:"+second.ID) != nil ||
+				w.aiActors.workLedgerStats.BlockReleases != s.BlockReleases+2 {
+				t.Fatal("level gain should release both no_spot records")
+			}
 		}
 	})
 }
