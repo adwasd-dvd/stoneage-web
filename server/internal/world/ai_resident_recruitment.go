@@ -397,6 +397,8 @@ func (w *World) prepareResidentRecruitment(peer, leader *entity) bool {
 			r.recruitmentFundsUntil = w.now().Add(30 * time.Second)
 			w.residentTell(peer, leader, "我的回复药用完了。能在辅助的队伍页支援一点补给吗？")
 			w.reportResidentRecruitment(leader, "gathering", peer.name+" 请求补给支援")
+			w.postResidentBBSEvent(peer, residentBBSBoardHelp, &ResidentBBSEvent{Kind: ResidentBBSEventSupplies, Floor: peer.floor,
+				X: peer.x, Y: peer.y, Target: "回复药", Until: r.recruitmentFundsUntil.Unix()})
 		}
 		return w.now().Before(r.recruitmentFundsUntil)
 	}
