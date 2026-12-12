@@ -136,6 +136,7 @@ type aiResident struct {
 	nextLootCheck, nextPublicReply               time.Time
 	nextPetResourceCheck                         time.Time
 	nextVendorOpen, nextVendorBuy, vendorUntil   time.Time
+	stallWalk                                    int // 为找摆摊位置已走的步数（#658）
 	helpApproachUntil                            time.Time
 	activityFloor, activityWaypoint              int
 	activityRouteAt                              [2]int
