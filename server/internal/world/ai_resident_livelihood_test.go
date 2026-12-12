@@ -59,8 +59,9 @@ func TestResidentLivelihoodWarnsRecoversAndRenews(t *testing.T) {
 			t.Error("a new character must not erase an outstanding loan")
 		}
 		p.resident.credit = residentCredit{}
-		for range aiHistoryLimit {
-			w.recordAIProfile(p, "石币流水", "旧生涯测试记录")
+		for i := range aiHistoryLimit {
+			// Distinct lines: identical recent lines are kept once (#647).
+			w.recordAIProfile(p, "石币流水", fmt.Sprintf("旧生涯测试记录 %d", i))
 		}
 		now = now.Add(time.Minute)
 		if !w.reviewResidentLivelihood(e) || p.entity != nil || w.players[int(oldID)] != nil {
