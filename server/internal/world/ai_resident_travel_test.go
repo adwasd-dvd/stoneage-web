@@ -1762,7 +1762,7 @@ func TestResidentTakesNativeReefRouteFromSamugir(t *testing.T) {
 			t.Error("a mounted pet cannot qualify")
 		}
 		e.pets.Ride = -1
-		backup.VariableAI = 5000
+		backup.VariableAI = -9500 // below the safe battle line of 20 (#633)
 		if w.residentRoutePetSlot(e, reef) >= 0 {
 			t.Error("a pet below route loyalty cannot qualify")
 		}

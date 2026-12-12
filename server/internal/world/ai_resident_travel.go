@@ -1375,7 +1375,7 @@ func (w *World) residentDungeonTrainingFits(e *entity, route *residentDungeonRou
 			return false
 		}
 		e = residentWithBattlePet(e, slot)
-	} else if w.residentRecentTrainingDanger(e, e.aiActor.resident.training.known[-route.floor]) {
+	} else if w.residentDungeonDanger(e, route) {
 		return false
 	}
 	if route == &residentDungeons[1] {
@@ -1387,6 +1387,23 @@ func (w *World) residentDungeonTrainingFits(e *entity, route *residentDungeonRou
 		return false
 	}
 	return w.residentTrainingSpotAllowed(e, w.game.Battle.AreaAt(route.floor, route.hunt.x, route.hunt.y))
+}
+
+// residentDungeonDanger is the danger report a dungeon route keeps under its
+// entrance key (-floor), judged like an area report at the route's hunting
+// area: an old report at a spot whose monsters are not above the character
+// stops closing the route after residentDangerReportLifetime (#633). The sea
+// passage report used to close the Giiru routes for good.
+func (w *World) residentDungeonDanger(e *entity, route *residentDungeonRoute) bool {
+	sample := e.aiActor.resident.training.known[-route.floor]
+	var area *data.EncountArea
+	if w.game.Battle != nil {
+		area = w.game.Battle.AreaAt(route.floor, route.hunt.x, route.hunt.y)
+	}
+	if area == nil {
+		return w.residentRecentTrainingDanger(e, sample)
+	}
+	return w.residentRecentTrainingDanger(e, sample) && !w.residentStaleDangerReport(e, area, sample)
 }
 
 func (w *World) residentAbuFloorFits(e *entity, floor int) bool {
@@ -1548,21 +1565,23 @@ func (w *World) residentSeaPetRouteReady(e *entity, slot int) bool {
 	if sample.UnsafeUntil.IsZero() && sample.UnsafeLoadout == nil {
 		return true
 	}
-	return !w.residentRecentTrainingDanger(residentWithBattlePet(e, slot), sample)
+	return !w.residentDungeonDanger(residentWithBattlePet(e, slot), &residentDungeons[2])
 }
 
+// residentSeaPetReady is a healthy, obedient battle pet for the sea passage.
+// Its level is not checked against the sea cave (#633); a route that trains
+// at the far end judges the pet against its own destination area.
 func (w *World) residentSeaPetReady(e *entity, pet *Pet) bool {
-	if pet == nil || pet.Away || pet.HP*4 < w.petMaxHP(pet)*3 || w.petLoyalty(e, pet) < residentSeaMinPetLoyalty {
-		return false
-	}
-	sea := &residentDungeons[2]
-	return w.game.Battle == nil || w.residentPetFitsArea(e, pet, w.game.Battle.AreaAt(sea.floor, sea.hunt.x, sea.hunt.y))
+	return pet != nil && !pet.Away && pet.HP*4 >= w.petMaxHP(pet)*3 && w.petLoyalty(e, pet) >= residentSeaMinPetLoyalty
 }
 
-// Pet level relative to the character is not a sea gate (#530); the pet is
-// judged against the sea cave monsters instead. Loyalty is a gate: replay showed disloyal
-// pets disobey, go down and lose more loyalty on the way (#523 run 2).
-const residentSeaMinPetLoyalty = 50
+// Pet level is not a sea gate (#530, #633: the owner removed the sea-route
+// pet level check). Loyalty only needs the safe battle line: from 20 up a pet
+// at worst picks a random target or acts randomly (BATTLE_PetLoyalCheck in
+// GMSV); below it the pet attacks its owner or runs. The original sea passage
+// asks nothing of the pet, so the former line of 50 was a resident-only rule
+// that kept most of the fishing village waiting (#633).
+const residentSeaMinPetLoyalty = residentSafeBattleLoyalty
 
 func (w *World) prepareResidentSeaTeam(e *entity) bool {
 	if !w.residentReadyForSea(e) {

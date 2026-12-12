@@ -282,12 +282,30 @@ func (w *World) residentTrainingTransportFallback(e *entity) (trainingTransportS
 	if home.Floor != r.circuit.homeFloor && home.Floor != r.circuit.villageFloor {
 		return trainingTransportStop{}, false
 	}
+	return w.residentBestTransportLanding(e)
+}
+
+// residentBestTransportLanding is the training transport stop with the best
+// expected yield for this resident: its own recent measurement first, then
+// other residents' reports, then the native estimate (residentAreaGain).
+// Equal yields keep the higher stop.
+func (w *World) residentBestTransportLanding(e *entity) (trainingTransportStop, bool) {
+	var best trainingTransportStop
+	found, bestRate := false, 0.0
 	for i := len(trainingTransportStops) - 1; i >= 0; i-- {
-		if landing, ok := w.residentTrainingFallbackLanding(e, trainingTransportStops[i]); ok {
-			return landing, true
+		landing, ok := w.residentTrainingFallbackLanding(e, trainingTransportStops[i])
+		if !ok {
+			continue
+		}
+		rate := 0.0
+		if area := w.trainingTransportArea(landing); area != nil && w.game.Battle != nil {
+			rate, _, _ = w.residentAreaGain(e, area)
+		}
+		if !found || rate > bestRate {
+			best, bestRate, found = landing, rate, true
 		}
 	}
-	return trainingTransportStop{}, false
+	return best, found
 }
 
 func (w *World) residentTrainingFallbackLanding(e *entity, stop trainingTransportStop) (trainingTransportStop, bool) {
@@ -306,8 +324,7 @@ func (w *World) residentTrainingFallbackLanding(e *entity, stop trainingTranspor
 		}
 		break
 	}
-	if route := residentDungeonAt(stop.floor); route != nil &&
-		w.residentRecentTrainingDanger(e, e.aiActor.resident.training.known[-route.floor]) {
+	if route := residentDungeonAt(stop.floor); route != nil && w.residentDungeonDanger(e, route) {
 		return trainingTransportStop{}, false
 	}
 	landing, available := w.trainingTransportLanding(stop)
@@ -484,11 +501,13 @@ const residentDangerReportLifetime = 6 * time.Hour
 // floor, whose neighbours are usually as strong. In the first #633 replay a
 // resident lost at one Ruri Cave area and then walked into the next one
 // whose old report had lifted, 31 downs in an hour (#523 replay 9 saw the
-// same pattern).
+// same pattern). An area clearly weaker than the one just lost at stays
+// open (residentFreshLossNear): retreating to lower monsters on the same
+// floor is the lower spot the owner asked for (#633).
 func (w *World) residentStaleDangerReport(e *entity, area *data.EncountArea, sample residentTrainingSample) bool {
 	if area == nil || sample.UnsafeLoadout == nil || sample.UnsafeUntil.IsZero() ||
 		w.now().Sub(sample.UnsafeUntil) < residentDangerReportLifetime || w.game.Battle == nil ||
-		w.residentFreshLossOnFloor(e, area.Floor) {
+		w.residentFreshLossNear(e, area) {
 		return false
 	}
 	if pet := w.petAt(e, e.pets.Battle); pet != nil && w.petLoyalty(e, pet) < residentSafeBattleLoyalty {
@@ -498,27 +517,38 @@ func (w *World) residentStaleDangerReport(e *entity, area *data.EncountArea, sam
 	return monster > 0 && monster <= e.char.Level
 }
 
-// residentFreshLossOnFloor reports a loadout-tagged danger report younger
-// than residentDangerReportLifetime for any area of the floor, or for the
-// floor's dungeon entrance, or an own character or battle-pet down on the
-// floor within that lifetime (#633).
-func (w *World) residentFreshLossOnFloor(e *entity, floor int) bool {
-	if w.residentFreshOwnDownOnFloor(e, floor) {
+// residentFreshLossWeakerMargin is how many levels below the monsters of a
+// freshly lost area another area of the same floor must be to stay open.
+const residentFreshLossWeakerMargin = 5
+
+// residentFreshLossNear reports a loadout-tagged danger report younger than
+// residentDangerReportLifetime at this area, at another area of its floor or
+// at the floor's dungeon entrance, or an own character or battle-pet down on
+// the floor within that lifetime. A fresh loss at another area of the floor
+// keeps this one closed unless its usual
+// monsters are at least residentFreshLossWeakerMargin levels weaker than
+// there. A loss without a known area (a dungeon entrance report, an own down
+// on the floor) still closes the whole floor.
+func (w *World) residentFreshLossNear(e *entity, area *data.EncountArea) bool {
+	if w.residentFreshOwnDownOnFloor(e, area.Floor) {
 		return true
 	}
-	now := w.now()
+	now, monster := w.now(), w.residentAreaMonsterLevel(e, area)
 	for index, sample := range e.aiActor.resident.training.known {
 		if sample.UnsafeLoadout == nil || sample.UnsafeUntil.IsZero() ||
 			now.Sub(sample.UnsafeUntil) >= residentDangerReportLifetime {
 			continue
 		}
-		if index == -floor || sample.Floor == floor {
-			return true
+		var lost *data.EncountArea
+		if index > 0 {
+			lost = w.residentEncounterArea(index)
 		}
-		if index > 0 && sample.Floor == 0 {
-			if other := w.residentEncounterArea(index); other != nil && other.Floor == floor {
-				return true
-			}
+		if index != -area.Floor && sample.Floor != area.Floor && (lost == nil || lost.Floor != area.Floor) {
+			continue
+		}
+		if lost == nil || index == area.Index || monster <= 0 ||
+			monster+residentFreshLossWeakerMargin > w.residentAreaMonsterLevel(e, lost) {
+			return true
 		}
 	}
 	return false
@@ -781,6 +811,40 @@ func (w *World) seekResidentTraining(e *entity) bool {
 	return true
 }
 
+// residentJunkSaleOpensRoute reports that a native training route opens for
+// probe once the town trip has cleared its junk (#633): the sale frees enough
+// slots and the route has no other block. It plays the trip on a copy with
+// the real rules: piles a home shop buys go one at a time while the gold
+// stays under the cap (residentJunkOffer), then the town drop clears the
+// worthless junk no shop takes (dropResidentTownJunk). A pile no shop can buy
+// under the cap stays in the bag.
+func (w *World) residentJunkSaleOpensRoute(probe *entity) bool {
+	sold, bag := *probe, *probe.inv
+	sold.inv = &bag
+	cleared := false
+	for range data.ItemSlots {
+		offer, _ := w.residentHomeJunkOffer(&sold)
+		if offer.shop == nil {
+			break
+		}
+		sold.inv[offer.slot] = nil
+		sold.char.Gold += offer.total
+		cleared = true
+	}
+	if free := w.freeBagSlots(&sold); free < residentTownJunkFree {
+		slots := w.residentFieldJunk(&sold, true)
+		for _, slot := range slots[:min(len(slots), residentTownJunkFree-free)] {
+			sold.inv[slot] = nil
+			cleared = true
+		}
+	}
+	if !cleared {
+		return false
+	}
+	_, ok := w.inspectResidentNativeTraining(&sold, nil)
+	return ok
+}
+
 func (w *World) stepResidentGateLayover(e *entity) bool {
 	r := e.aiActor.resident
 	t, c, now := &r.training, r.circuit, w.now()
@@ -819,13 +883,16 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 		return true
 	}
 	var checks []residentStallAttempt
-	optionsExhausted, trialAvailable := false, false
+	optionsExhausted, trialAvailable, saleOpensRoute := false, false, false
 	if !now.Before(t.gateRecheck) {
 		exit := c.leaveVillage[r.doorOffset]
 		if landing, ok := w.game.WarpAt(e.floor, exit.x, exit.y); ok && landing.ToFloor == fishingOutskirts {
 			probe := *e
 			probe.floor, probe.x, probe.y = landing.ToFloor, landing.ToX, landing.ToY
 			_, native := w.inspectResidentNativeTraining(&probe, &checks)
+			if !native && slices.ContainsFunc(checks, func(c residentStallAttempt) bool { return c.Result == residentRouteBagRejection }) {
+				saleOpensRoute = w.residentJunkSaleOpensRoute(&probe)
+			}
 			if native || !now.Before(r.retryTrainingRoute) && w.residentWalkingTrainingRoute(&probe, false, false) != nil {
 				t.gateLayover = false
 				r.stall = residentStall{}
@@ -885,6 +952,30 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 		checks = append(checks, residentStallAttempt{
 			Direction: "准备安全补练战宠", Result: reason,
 		})
+	}
+	// A route turned down for bag space is a preparation gap, not a reason to
+	// wait (#633): when selling the junk alone would open a route, the
+	// resupply round sells it at the village shop (#646) and the resident
+	// leaves again. Otherwise the lower tier below is checked instead, so a
+	// sale that cannot open the route does not send the resident round again.
+	if saleOpensRoute && w.residentHasHomeJunkSale(e) {
+		r.returning, r.clinicVisited = true, false
+		t.gateLayover, t.gateTransport, t.abuTrial = false, trainingTransportStop{}, nil
+		r.stall = residentStall{}
+		w.recordAIProfile(e.aiActor, "补给", "练级路线需要背包空位，先回商店卖掉杂物")
+		w.saveAIActor(e)
+		return true
+	}
+	// Lower spot fallback (#633): when the recheck finds no level-appropriate
+	// spot, widen the yield rule at once to the lower tier the wait cap would
+	// grant after ten minutes (any steady character XP within 20 levels, the
+	// GMSV experience falloff) and check again. Danger reports, down blocks
+	// and the route checks are unchanged.
+	if len(checks) > 0 && w.Rules.EncounterRate > 0 && !w.residentLowYieldTrainingAllowed(e) {
+		r.waitCap.lowerTierUntil = now.Add(residentWaitLowerTierHold)
+		t.gateRecheck = now
+		w.recordAIProfile(e.aiActor, "换练级点", "没有适级且安全的练级点，放宽到经验较少但稳定的低一档练级区再查一次")
+		return true
 	}
 	if w.residentSocialStep(e) {
 		r.stall = residentStall{}
