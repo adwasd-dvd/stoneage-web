@@ -193,7 +193,8 @@ function spendFunnelCards(f) {
     metricCard("没有候选的原因", number(f.no_candidates || 0) + " 次",
       "宠物：" + blocks(f.no_candidates_pet) + "；道具：" + blocks(f.no_candidates_item) +
       "。按离兑换最近的那一条被哪项检查拦下统计。宠物栏满时先寄放闲置宠物：" + number(f.room_queued || 0) +
-      " 次，寄放成功 " + number(f.room_stored || 0) + " · 放弃 " + number(f.room_dropped || 0)),
+      " 次，寄放成功 " + number(f.room_stored || 0) + " · 放弃 " + number(f.room_dropped || 0) +
+      "。预算保底：抬高预算 " + number(f.floor_raised || 0) + " 次，靠保底换到 " + number(f.floor_exchanged || 0) + " 次"),
   ];
 }
 

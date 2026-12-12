@@ -963,7 +963,7 @@ SPEND_FUNNEL_GROUPS = {
 }
 SPEND_FUNNEL_COUNTS = ("no_candidates", "asked_model", "reserved_calls", "model_busy", "model_chose",
                        "model_invalid", "fallback", "fallback_none", "commit_blocked", "exchanged",
-                       "room_queued", "room_stored", "room_dropped")
+                       "room_queued", "room_stored", "room_dropped", "floor_raised", "floor_exchanged")
 
 
 def funnel_count(value):

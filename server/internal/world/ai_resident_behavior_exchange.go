@@ -806,6 +806,9 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 	funnel.consider(kind, risk)
 	net := r.netPoints()
 	budget, temper := w.residentSpendBudgetFor(e, risk)
+	if base, _ := w.residentSpendBudgetBase(e, risk); budget > base {
+		funnel.FloorRaised++
+	}
 	open, blocked := w.residentSpendCandidates(e, budget)
 	if len(open) == 0 {
 		funnel.NoCandidates++
@@ -968,6 +971,9 @@ func (w *World) deliverResidentExchange(e *entity, offer *residentExchangeOffer,
 		return false
 	}
 	before := r.netPoints()
+	if base, _ := w.residentSpendBudgetBase(e, risk); float64(offer.price) > base {
+		w.aiActors.spendFunnel.FloorExchanged++
+	}
 	r.ledger.Spent += float64(offer.price)
 	if r.ledger.Counts == nil {
 		r.ledger.Counts = map[string]int{}

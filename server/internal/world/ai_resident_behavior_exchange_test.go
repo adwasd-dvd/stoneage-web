@@ -899,5 +899,15 @@ func TestResidentSpendBudgetFloorCoversTheCheapestPet(t *testing.T) {
 		if budget, _ := w.residentSpendBudgetFor(e, residentSpendRisk{}); budget != 50 {
 			t.Fatalf("the floor never lowers a budget: %v", budget)
 		}
+		// Counted in the funnel: a cautious resident with 300 points and no
+		// pet raises its budget to 30 and buys the 30-point pet.
+		r.training.points = 300
+		funnel := &w.aiActors.spendFunnel
+		if !w.stepResidentBehaviorSpend(e) || funnel.FloorRaised != 1 || funnel.FloorExchanged != 1 {
+			t.Fatalf("the floor should be counted when it raises the budget and when it pays: %+v %+v", funnel, r.ledger.Entries)
+		}
+		if last := r.ledger.Entries[len(r.ledger.Entries)-1]; last.Price != cheapest {
+			t.Fatalf("the floor buys the cheapest tier: %+v", last)
+		}
 	})
 }

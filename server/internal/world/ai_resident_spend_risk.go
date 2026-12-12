@@ -302,9 +302,11 @@ type ResidentSpendFunnel struct {
 	Fallback         uint64                `json:"fallback"`      // rule decisions, with or without a model
 	FallbackNone     uint64                `json:"fallback_none"` // the rule found no direct fix
 	CommitBlocked    uint64                `json:"commit_blocked"`
-	RoomQueued       uint64                `json:"room_queued"`  // #531 option A: went to store a pet first
-	RoomStored       uint64                `json:"room_stored"`  // a pet was stored to make room
-	RoomDropped      uint64                `json:"room_dropped"` // gave up making room
+	RoomQueued       uint64                `json:"room_queued"`     // #531 option A: went to store a pet first
+	RoomStored       uint64                `json:"room_stored"`     // a pet was stored to make room
+	RoomDropped      uint64                `json:"room_dropped"`    // gave up making room
+	FloorRaised      uint64                `json:"floor_raised"`    // #531 option C: checks where the floor raised the budget
+	FloorExchanged   uint64                `json:"floor_exchanged"` // exchanges only the floor made affordable
 	Exchanged        uint64                `json:"exchanged"`
 	ExchangedByLife  ResidentSpendLives    `json:"exchanged_by_life"`
 }
