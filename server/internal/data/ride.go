@@ -224,10 +224,19 @@ func (r *Ride) Rideable(petSprite int) bool {
 	return r.ManorIndex(petSprite) >= 0 || r.equipment[petSprite].code != ""
 }
 
+// LicenceBits 是证书位元能用到的上限：存档里每个角色存 3 组 32 位（Pets.Licence），共 96 位。
+// 原版的 FamilyRideFunction 只读第一组（CHAR_LOWRIDEPETS），第 32 位起是本服的新功能（主人 12-12 批准，#687）。
+const LicenceBits = 96
+
+// HasLicence：证书位元组里第 bit 位是否打开。
+func HasLicence(licence []uint32, bit int) bool {
+	return bit >= 0 && bit/32 < len(licence) && licence[bit/32]&(1<<(bit%32)) != 0
+}
+
 // LicenceIndex：这种宠物（原形象）是不是要骑乘书的证书骑宠（FamilyRideFunction 的 petlist），是的话回传证书位元的下标，不是回 -1。
 func (r *Ride) LicenceIndex(petSprite int) int {
 	for i, n := range r.PetList {
-		if n == petSprite && i < 32 {
+		if n == petSprite && i < LicenceBits {
 			return i
 		}
 	}
@@ -248,8 +257,8 @@ func playerNo(base int) int {
 }
 
 // Sprite 是 FamilyRideFunction 的形象部分：base 是人物原形象（CHAR_BASEBASEIMAGENUMBER），cur 是现在的形象，
-// pet 是宠物原形象，licence 是证书位元（CHAR_LOWRIDEPETS）。骑不了时回 0。
-func (r *Ride) Sprite(base, cur, pet int, licence uint32) int {
+// pet 是宠物原形象，licence 是证书位元组（第一组是原版的 CHAR_LOWRIDEPETS，后面的组是本服延伸的第 32 位起）。骑不了时回 0。
+func (r *Ride) Sprite(base, cur, pet int, licence []uint32) int {
 	switch {
 	case cur == 101178 && pet == 101177, cur == 101177 && pet == 101178:
 		return 101179
@@ -265,7 +274,7 @@ func (r *Ride) Sprite(base, cur, pet int, licence uint32) int {
 		return 0
 	}
 	for i, n := range r.PetList {
-		if n == pet && i < 32 && licence&(1<<i) != 0 {
+		if n == pet && i < LicenceBits && HasLicence(licence, i) {
 			if s := row(r.NewRideNo, i); s > 0 {
 				return s
 			}

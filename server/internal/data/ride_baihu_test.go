@@ -30,12 +30,12 @@ func TestBaihuRideHasArtForEveryBaseModel(t *testing.T) {
 	seen := map[int]bool{}
 	for model := 1; model <= 12; model++ {
 		for _, base := range []int{100000 + 20*(model-1), 100000 + 20*(model-1) + 15, 100700 + 10*(model-1), 100700 + 10*(model-1) + 5} {
-			got := r.Sprite(base, base, baihu, 1<<bit)
+			got := r.Sprite(base, base, baihu, []uint32{1 << bit})
 			if got != want[model] {
 				t.Errorf("造型 %d（%d）骑白虎 = %d, want %d", model, base, got, want[model])
 				continue
 			}
-			if r.Sprite(base, base, baihu, 0) != 0 {
+			if r.Sprite(base, base, baihu, nil) != 0 {
 				t.Errorf("造型 %d 没有证书也能骑白虎", model)
 			}
 			if _, err := os.Stat(filepath.Join(assets, "anim", fmt.Sprintf("%d.json", got))); err != nil {

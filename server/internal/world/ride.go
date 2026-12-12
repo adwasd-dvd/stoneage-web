@@ -49,7 +49,7 @@ func (w *World) rideSprite(e *entity) int {
 
 // mountSprite resolves FamilyRideFunction in Lua table order.
 func (w *World) mountSprite(e *entity, petSprite int) int {
-	if s := w.game.Ride.Sprite(e.char.Sprite, w.weaponSprite(e), petSprite, e.pets.Licence[0]); s != 0 {
+	if s := w.game.Ride.Sprite(e.char.Sprite, w.weaponSprite(e), petSprite, e.pets.Licence[:]); s != 0 {
 		return s
 	}
 	if i := w.game.Ride.ManorIndex(petSprite); i >= 0 && w.canRideManorPet(e, i) {
@@ -237,7 +237,7 @@ func (w *World) rideRequirements(e *entity, p *Pet, checkLoyalty bool) string {
 			}
 		} else if _, sprite := w.game.Ride.EquipmentRide(e.char.Sprite, p.Sprite); sprite > 0 {
 			need = append(need, "穿戴镶有对应宝石的精工装备")
-		} else if i := w.game.Ride.LicenceIndex(p.Sprite); i >= 0 && e.pets.Licence[0]&(1<<i) == 0 {
+		} else if i := w.game.Ride.LicenceIndex(p.Sprite); i >= 0 && !data.HasLicence(e.pets.Licence[:], i) {
 			need = append(need, "先用这种宠物的骑乘书学会")
 		} else {
 			need = append(need, "你的人物形象骑不了这只（颜色不合）")
