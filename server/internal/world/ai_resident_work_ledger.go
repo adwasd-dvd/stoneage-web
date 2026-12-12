@@ -251,14 +251,17 @@ type ResidentWorkLedgerStats struct {
 	ResumeApplied uint64 `json:"resume_applied"` // intents set by the ledger (mode on)
 	Resumed       uint64 `json:"resumed"`        // the same work seen running again within the window
 	ResumeFailed  uint64 `json:"resume_failed"`
-	Expired       uint64 `json:"expired"`  // detours longer than the limit
-	Overflow      uint64 `json:"overflow"` // frames dropped at the depth limit
-	Started       uint64 `json:"started"`  // short lines opened
-	Completed     uint64 `json:"completed"`
-	Failed        uint64 `json:"failed"`
-	Dropped       uint64 `json:"dropped"`
-	WishChanges   uint64 `json:"wish_changes"`
-	Reviews       uint64 `json:"reviews"`
+	// ResumeRequeued counts failed resumes put back on the stack by a new
+	// detour; each is queued again when that detour ends.
+	ResumeRequeued uint64 `json:"resume_requeued"`
+	Expired        uint64 `json:"expired"`  // detours longer than the limit
+	Overflow       uint64 `json:"overflow"` // frames dropped at the depth limit
+	Started        uint64 `json:"started"`  // short lines opened
+	Completed      uint64 `json:"completed"`
+	Failed         uint64 `json:"failed"`
+	Dropped        uint64 `json:"dropped"`
+	WishChanges    uint64 `json:"wish_changes"`
+	Reviews        uint64 `json:"reviews"`
 	// Blocked goals (phase 2). Blocks counts blocks begun; the average
 	// blocked time is BlockedSeconds / BlockReleases; SwitchedAfterBlock
 	// counts blocks during which the resident went on with another goal.
@@ -960,9 +963,16 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 func (w *World) pushResidentWork(e *entity, l *residentWorkLedger, now time.Time) {
 	r, stats := e.aiActor.resident, &w.aiActors.workLedgerStats
 	item := l.current
-	if item.Key == "" && l.Resume != nil {
-		// Interrupted again before the earlier work was picked up.
-		item = residentWorkItem{Key: l.Resume.Key, Title: l.Resume.Title, Bid: l.Resume.Bid, Resumable: true}
+	if l.Resume != nil {
+		// Interrupted again before the earlier work was picked up: that
+		// resume failed. When nothing else is running it goes back on the
+		// stack and is queued again when this detour ends, so the counters
+		// reconcile: resume_queued = resumed + resume_failed + pending.
+		stats.ResumeFailed++
+		if item.Key == "" {
+			item = residentWorkItem{Key: l.Resume.Key, Title: l.Resume.Title, Bid: l.Resume.Bid, Resumable: true}
+			stats.ResumeRequeued++
+		}
 	}
 	l.Resume = nil
 	if item.Key == "" {
