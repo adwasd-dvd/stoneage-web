@@ -16,6 +16,11 @@ func (w *World) residentStallSpotOK(floor, x, y int) bool {
 	if f == nil || !w.game.Tiles.Walkable(f, x, y) {
 		return false
 	}
+	for _, o := range w.floors[floor] {
+		if o.stall != nil && o.x == x && o.y == y {
+			return false // 已有人在这格摆摊，原版也拒绝同格开摊
+		}
+	}
 	for dy := -residentStallWarpClear; dy <= residentStallWarpClear; dy++ {
 		for dx := -residentStallWarpClear; dx <= residentStallWarpClear; dx++ {
 			if _, warp := w.game.WarpAt(floor, x+dx, y+dy); warp {
@@ -45,6 +50,17 @@ func (w *World) residentStallSpotOK(floor, x, y int) bool {
 		}
 	}
 	return open >= 6
+}
+
+// residentStallCapReached 数当前楼层居民摊位，达到四个就不再开新摊（走路之前先看，满了就不必走）。
+func (w *World) residentStallCapReached(e *entity) bool {
+	active := 0
+	for _, other := range w.floors[e.floor] {
+		if other.stall != nil && isResidentVendorActor(other) {
+			active++
+		}
+	}
+	return active >= 4
 }
 
 // stepResidentToStallSpot 在当前位置不适合摆摊时走向附近合适的空地。返回 ok=true 表示这里可以摆；

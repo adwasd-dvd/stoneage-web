@@ -355,3 +355,95 @@ func nearestResidentStallSpot(w *World, floor, x, y int) (int, int) {
 	}
 	return -1, -1
 }
+
+// 只有一格宽的可走通道不能摆摊（#658）：南北通、东西堵。
+func TestResidentStallSpotRejectsOneTileLane(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		f := w.game.Floors[fishingVillage]
+		walk := func(x, y int) bool { return w.game.Tiles.Walkable(f, x, y) }
+		found := false
+		for y := 1; y < f.H-1 && !found; y++ {
+			for x := 1; x < f.W-1 && !found; x++ {
+				if walk(x, y) && walk(x, y-1) && walk(x, y+1) && !walk(x-1, y) && !walk(x+1, y) {
+					found = true
+					if w.residentStallSpotOK(fishingVillage, x, y) {
+						t.Errorf("one-tile lane at %d,%d was accepted", x, y)
+					}
+				}
+			}
+		}
+		if !found {
+			t.Skip("no one-tile lane on the test floor")
+		}
+	})
+}
+
+// 最近的合格格已有居民摊位时，居民走到旁边另一个空格开张，不是走过去再被拒绝进冷却（#658）。
+func TestResidentStallSkipsOccupiedSpot(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.aiActors.nextTick = w.now().Add(time.Hour)
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		sx, sy := nearestResidentStallSpot(w, fishingVillage, 68, 61)
+		if sx < 0 {
+			t.Skip("no open stall spot near the fixture")
+		}
+		// 摊主站在最近的合格格上；居民从不合格的 68,61 出发。
+		other := &entity{id: 9100001, kind: "player", floor: fishingVillage, x: sx, y: sy, stall: &vendorStall{}}
+		w.floors[fishingVillage][other.id] = other
+		if w.residentStallSpotOK(fishingVillage, sx, sy) {
+			t.Fatalf("tile %d,%d already holds a stall but was accepted", sx, sy)
+		}
+		seller := w.placeAIActor(p, fishingVillage, 68, 61)
+		seller.char.Gold, seller.char.Level, seller.pets = 1000, 35, marketPets(seller.char.ID)
+		for i := 0; i < 120 && seller.stall == nil; i++ {
+			seller.aiActor.resident.nextVendorOpen = time.Time{}
+			if !w.openResidentVendor(seller) {
+				break
+			}
+		}
+		if seller.stall == nil {
+			t.Fatalf("resident never opened a stall; ended at %d,%d", seller.x, seller.y)
+		}
+		if seller.x == sx && seller.y == sy {
+			t.Errorf("resident opened on the tile %d,%d that already holds a stall", sx, sy)
+		}
+	})
+}
+
+// 四个居民摊位已满时，站在不合格格子的居民不该为摆摊走动（#658）。
+func TestResidentStallDoesNotWalkWhenCapReached(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.aiActors.nextTick = w.now().Add(time.Hour)
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		for i := range 4 {
+			w.floors[fishingVillage][9100010+i] = &entity{id: 9100010 + i, kind: "player", floor: fishingVillage,
+				x: 20 + i, y: 20, stall: &vendorStall{}, aiActor: &aiActorProfile{resident: &aiResident{}}}
+		}
+		seller := w.placeAIActor(p, fishingVillage, 68, 61)
+		seller.char.Gold, seller.char.Level, seller.pets = 1000, 35, marketPets(seller.char.ID)
+		if w.residentStallSpotOK(fishingVillage, seller.x, seller.y) {
+			t.Skip("fixture tile is already a valid spot")
+		}
+		x0, y0 := seller.x, seller.y
+		for range 10 {
+			seller.aiActor.resident.nextVendorOpen = time.Time{}
+			w.openResidentVendor(seller)
+		}
+		if seller.x != x0 || seller.y != y0 || seller.stall != nil {
+			t.Errorf("resident moved or opened with the cap reached: %d,%d stall=%v", seller.x, seller.y, seller.stall != nil)
+		}
+	})
+}
