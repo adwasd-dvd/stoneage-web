@@ -609,6 +609,9 @@ func TestResidentEarthFangPartyPatrol(t *testing.T) {
 				t.Errorf("the party leader did not choose a command against enemy %d", enemyID)
 				return
 			}
+			if enemyID == 1932 && hero.fight.cmd.Kind == battle.Escape {
+				t.Error("the managed party leader should fight a Gusto-only encounter")
+			}
 			if wantHelp := enemyID == earthFangEnemy; hero.fight.room.help != wantHelp {
 				t.Errorf("enemy %d: native battle help = %t, want %t", enemyID, hero.fight.room.help, wantHelp)
 			}
