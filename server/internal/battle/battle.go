@@ -1857,6 +1857,14 @@ func counterAttributes(other [4]int) [4]int {
 	return [4]int{other[1], other[2], other[3], other[0]}
 }
 
+// AttrFactor is BATTLE_AttrCalc's multiplier for a normal hit from a side
+// with attack elements on a side with defense elements (地水火风 0..100),
+// without battle properties or field elements. Planning estimates use it.
+func AttrFactor(attack, defense [4]int) float64 {
+	const scale = 10000
+	return float64(attrAdjustN(attack, max(0, attrRemainder(attack)), defense, max(0, attrRemainder(defense)), scale)) / scale
+}
+
 // attrAdjustN applies BATTLE_AttrCalc. The physical property callback may
 // pass a negative neutral remainder when the other side's elements exceed 100.
 func attrAdjustN(at [4]int, atNone int, df [4]int, dfNone int, dmg int) int {

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -29,10 +30,12 @@ type petSwapPolicy struct {
 
 type petSwapState struct {
 	petSwapPolicy
-	fallen   *Pet      // the battle pet that fell in the last battle, until it is replaced or recovers
-	last     time.Time // when the assist last swapped
-	judged   time.Time // when a resident's pet was last compared with the area
-	defaults bool      // a resident's starting values have been filled in
+	fallen      *Pet      // the battle pet that fell in the last battle, until it is replaced or recovers
+	last        time.Time // when the assist last swapped
+	declined    time.Time // when a resident's swap last found no pet fit for the area (#652)
+	declinedFor string    // the pet and reason of that note, so a long wait notes once
+	judged      time.Time // when a resident's pet was last compared with the area
+	defaults    bool      // a resident's starting values have been filled in
 }
 
 const (
@@ -46,6 +49,9 @@ const (
 	// With the HP line off a replacement still needs half its HP, the level
 	// below which a fallen pet counts as not yet recovered.
 	petSwapRecoveredHP = 50
+	// petSwapDeclineNote is how often a resident notes again that the same
+	// pet still has no replacement that holds the area (#652).
+	petSwapDeclineNote = 30 * time.Minute
 )
 
 func petSwapPolicyFrom(c proto.AssistConfig) petSwapPolicy {
@@ -105,10 +111,98 @@ func (w *World) assistPetSwap(e *entity) *petSwapState {
 	// A pet the resident put out on purpose stays out: one it is training
 	// up, one a script chose, or one a native route needs.
 	if !st.enabled || r.practicePet != nil || r.script != nil && r.script.battleChosen ||
-		residentRouteNeedsPet(residentNativeRouteByID(r.nativeRouteID)) {
+		residentRouteNeedsPet(residentNativeRouteByID(r.nativeRouteID)) ||
+		w.residentLevelsPet(e, w.petAt(e, e.pets.Battle)) {
 		return nil
 	}
 	return st
+}
+
+// residentLevelsPet reports a pet the resident is levelling on purpose: its
+// practice pet, or the pet its Abu practice plan is still raising. Such a
+// pet may fight an area well above it; that is the point (#652).
+func (w *World) residentLevelsPet(e *entity, pet *Pet) bool {
+	r := e.aiActor.resident
+	return pet != nil && (pet == r.practicePet ||
+		pet == r.abuPracticePet && r.abuPracticeTarget > pet.Level && w.now().Before(r.abuPracticeRouteUntil))
+}
+
+// residentPetSwapArea is the encounter area the resident fights in next: the
+// area of the battle it is joining, else the one it stands in, else its
+// training target. Nil when none is known.
+func (w *World) residentPetSwapArea(e *entity) *data.EncountArea {
+	if room := e.aiActor.resident.petChoiceRoom; room != nil {
+		return room.practiceArea
+	}
+	if w.game.Battle == nil {
+		return nil
+	}
+	if area := w.game.Battle.AreaAt(e.floor, e.x, e.y); area != nil && area.ProbMax > 0 {
+		return area
+	}
+	if t := &e.aiActor.resident.training; t.assigned || !t.start.IsZero() {
+		if area := w.residentEncounterArea(t.area); area != nil && area.ProbMax > 0 {
+			return area
+		}
+	}
+	return nil
+}
+
+// residentPetFightsAt is the residents' one judgement of whether a pet can
+// fight at an area (#652). The assist's swap and the resident's own pet
+// choice both use it, so neither undoes the other. It compares the pet with
+// the area's monsters, never with the character: the level check
+// (residentPetFitsArea) and the stat duel (#610) that the decision point
+// already uses. A pet the resident is levelling on purpose always fits; an
+// unknown area fits nothing else.
+func (w *World) residentPetFightsAt(e *entity, pet *Pet, area *data.EncountArea) bool {
+	if w.residentLevelsPet(e, pet) {
+		return true
+	}
+	if pet == nil || area == nil {
+		return false
+	}
+	return w.residentPetFitsArea(e, pet, area) && w.residentPetQualityAgainst(e, pet, area).fits()
+}
+
+// residentSwapCandidate is the resident's own answer to which pets the
+// assist may send out, in place of a player's pet window setting: a pet its
+// rules let fight that holds the area it fights in next (#652).
+func (w *World) residentSwapCandidate(e *entity, slot int) bool {
+	p := w.petAt(e, slot)
+	return p != nil && w.residentBattlePetAvailable(e, slot) && !w.residentSeaReadinessBlocks(e, slot) &&
+		w.residentPetFightsAt(e, p, w.residentPetSwapArea(e))
+}
+
+// residentSeaReadinessBlocks reports that on a sea route the current pet is
+// ready for it and the pet in slot is not, so neither the assist nor the
+// normal pet choice sends it out.
+func (w *World) residentSeaReadinessBlocks(e *entity, slot int) bool {
+	r := e.aiActor.resident
+	onSeaRoute := e.floor == 31401 || r.trainingRoute == &residentDungeons[2] || w.now().Before(r.seaPetPrepUntil)
+	return onSeaRoute && !r.returning && w.residentSeaPetRouteReady(e, e.pets.Battle) && !w.residentSeaPetRouteReady(e, slot)
+}
+
+// residentPetChoiceScore is what the resident's normal pet choice ranks a
+// pet by: its battle value, raised by speed affinity with the resident and
+// its team while it trains or fights as a team. The assist ranks residents'
+// replacements by the same score, so the normal choice finds nothing better
+// to swap to afterwards (#652).
+// It returns the scorer and whether speed counts.
+func (w *World) residentPetChoiceScore(e *entity) (func(pet *Pet) (fit, affinity, score int), bool) {
+	r := e.aiActor.resident
+	tempo := r.intent.Goal == "train" || r.intent.Goal == "team" || residentOwnTeam(e)
+	own := 0
+	if tempo {
+		own, _ = w.residentMeleeSpeeds(e)
+	}
+	return func(pet *Pet) (fit, affinity, score int) {
+		fit = w.residentBattlePetValue(e, pet)
+		if tempo {
+			affinity = w.residentMeleePetAffinity(e, pet, own)
+		}
+		return fit, affinity, fit * (1000 + affinity) / 1000
+	}, tempo
 }
 
 // tickAssistPetSwap swaps the battle pet when one of the enabled checks says
@@ -138,6 +232,17 @@ func (w *World) tickAssistPetSwap(e *entity) bool {
 	}
 	if slot < 0 {
 		if slot = w.petSwapCandidate(e, st); slot < 0 {
+			// No pet holds the area: no swap. The resident's own plan decides
+			// what to do instead (heal, retreat or move). The note is written
+			// once per pet and reason, again after petSwapDeclineNote.
+			name := "战宠"
+			if current != nil {
+				name = current.displayName()
+			}
+			if why := name + reason; e.aiActor != nil && (why != st.declinedFor || now.Sub(st.declined) >= petSwapDeclineNote) {
+				st.declined, st.declinedFor = now, why
+				w.recordAIProfile(e.aiActor, "战宠", fmt.Sprintf("自动换宠：%s%s，但没有能打此区的替补，不换，交回自己决定", name, reason))
+			}
 			return false
 		}
 	}
@@ -223,9 +328,10 @@ func (w *World) petSwapEligible(e *entity, st *petSwapState, slot int) bool {
 		return false
 	}
 	if e.aiActor != nil {
-		// Residents have no pet window to tick; their own rules say which
-		// pets may fight (never the mount, a standby or a kept pet).
-		if !w.residentBattlePetAvailable(e, slot) {
+		// Residents have no pet window; their own rules say which pets may
+		// fight (never the mount, a standby or a kept pet) and which hold
+		// the area they fight in next (#652).
+		if !w.residentSwapCandidate(e, slot) {
 			return false
 		}
 	} else if !p.AutoSwap {
@@ -242,7 +348,8 @@ func (w *World) petSwapEligible(e *entity, st *petSwapState, slot int) bool {
 }
 
 // petSwapCandidate picks the pet to send out: the player's order first, then
-// level, HP share and loyalty. It returns -1 when no carried pet is eligible.
+// level, HP share and loyalty. A resident ranks by the score its normal pet
+// choice uses, so that choice does not swap straight back (#652). It returns -1 when no carried pet is eligible.
 func (w *World) petSwapCandidate(e *entity, st *petSwapState) int {
 	var slots []int
 	for slot := range e.pets.Pets {
@@ -259,10 +366,21 @@ func (w *World) petSwapCandidate(e *entity, st *petSwapState) int {
 		}
 		return len(st.order)
 	}
+	value := func(p *Pet) int { return 0 }
+	if e.aiActor != nil {
+		score, _ := w.residentPetChoiceScore(e)
+		scores := map[*Pet]int{}
+		for _, slot := range slots {
+			p := e.pets.Pets[slot]
+			_, _, scores[p] = score(p)
+		}
+		value = func(p *Pet) int { return scores[p] }
+	}
 	return slices.MinFunc(slots, func(a, b int) int {
 		pa, pb := e.pets.Pets[a], e.pets.Pets[b]
 		return cmp.Or(
 			cmp.Compare(rank(a), rank(b)),
+			cmp.Compare(value(pb), value(pa)),
 			cmp.Compare(pb.Level, pa.Level),
 			cmp.Compare(pb.HP*w.petMaxHP(pa), pa.HP*w.petMaxHP(pb)),
 			cmp.Compare(w.petLoyalty(e, pb), w.petLoyalty(e, pa)),

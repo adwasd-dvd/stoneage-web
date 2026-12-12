@@ -45,6 +45,7 @@ type aiResident struct {
 	nextCharmCare                    time.Time
 	nextBackupStorage                time.Time
 	practicePet, previousBattlePet   *Pet
+	petChoiceRoom                    *battleRoom // the battle a pet is being chosen for while joining it (#652)
 	mountHunt                        residentMountHunt
 	nextPetMarket                    time.Time
 	nextGearSupply, nextEnergySupply time.Time
