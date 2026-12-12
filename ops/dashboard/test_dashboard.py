@@ -380,6 +380,8 @@ class DashboardTest(unittest.TestCase):
         now = 1_800_000_000
         post = {"v": 1, "id": 3, "line": 1, "board": "train", "author": "ai-player:v1:1:reef", "authorName": "礁芽·AI",
                 "created": now - 600, "adopted": 2, "succeeded": 1, "poor": 0, "failed": 1,
+                "scored": True, "support": 1, "oppose": 1, "points": 9,
+                "votes": {"ai-player:v1:1:a": 1, "ai-player:v1:1:b": -1},
                 "training": {"floor": 100, "floorName": "<b>渔村外</b>", "area": 7, "x": 150, "y": 620,
                              "levelMin": 20, "levelMax": 22, "party": 1, "xpPerMinute": 120.4, "score": 1.5,
                              "minutes": 6, "battles": 10, "windows": 2, "petDowns": 1, "monsters": ["乌力", "布伊"]},
@@ -420,6 +422,9 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual((second["title"], second["stale"], second["summary"]),
                          ("萨村 (1,2) · Lv5", True, "还没有居民照着去试"))
         self.assertIn("2 人组队", second["facts"])
+        self.assertEqual((first["support"], first["oppose"], first["points"], first["score"]),
+                         (1, 1, 9, "支持 1，反对 1，本帖 9 分"))
+        self.assertEqual((second["points"], second["score"]), (0, "支持 0，反对 0，本帖不计分"))
         self.assertEqual(forum["totals"], {"posts": 2, "adopted": 2, "good": 1, "poor": 0, "fail": 1})
         self.assertTrue(all(b["count"] == 0 for b in forum["boards"][1:]))
 
