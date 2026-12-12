@@ -24,6 +24,9 @@ type assistTaskResume struct {
 	Command      proto.AssistTaskControl `json:"command"`
 	TrainingStep int                     `json:"trainingStep"`    // -1 when the task has no route step
 	Route        bool                    `json:"route,omitempty"` // a panel route: the panel continues it at Step
+	// RouteHash fingerprints the route's steps as the panel ran them, so an
+	// edited route with the same ID is not resumed at an old line (#659).
+	RouteHash string `json:"routeHash,omitempty"`
 }
 
 func assistCheckpointKey(charID int) string { return fmt.Sprintf("assist-checkpoint:v1:%d", charID) }
@@ -60,7 +63,7 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 
 // routeCheckpoint records a panel route at its current line (step is
 // 1-based). The panel keeps the route text; the server keeps the place.
-func (w *World) routeCheckpoint(e *entity, id string, step int) *scriptCheckpoint {
+func (w *World) routeCheckpoint(e *entity, id string, step int, hash string) *scriptCheckpoint {
 	title := "地图选点路线"
 	for _, program := range w.assistPrograms {
 		if program.ID == id && id != "" {
@@ -69,7 +72,7 @@ func (w *World) routeCheckpoint(e *entity, id string, step int) *scriptCheckpoin
 		}
 	}
 	cp := w.newScriptCheckpoint(e, id, title, step)
-	cp.Assist = &assistTaskResume{TrainingStep: -1, Route: true}
+	cp.Assist = &assistTaskResume{TrainingStep: -1, Route: true, RouteHash: hash}
 	return cp
 }
 
@@ -159,7 +162,7 @@ func (w *World) presentAssistCheckpoint(e *entity, cp *scriptCheckpoint) {
 		detail += "离线期间任务进度有变化，继续时按当前进度接着做。"
 	}
 	e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "checkpoint", Detail: detail,
-		Step: cp.Step, Route: cp.Assist.Route})
+		Step: cp.Step, Route: cp.Assist.Route, RouteHash: cp.Assist.RouteHash})
 }
 
 // resumeAssistCheckpoint answers the panel's "继续". A server task starts
@@ -225,7 +228,7 @@ func (w *World) discardAssistCheckpoint(e *entity) {
 
 // noteAssistRoute keeps the panel route's current line (step 1-based; 0
 // when the route ended).
-func (w *World) noteAssistRoute(e *entity, id string, step int) {
+func (w *World) noteAssistRoute(e *entity, id string, step int, hash string) {
 	if step <= 0 {
 		e.assistRoute, e.assistRouteResumed = nil, nil
 		return
@@ -233,5 +236,5 @@ func (w *World) noteAssistRoute(e *entity, id string, step int) {
 	if offer := e.assistOffer; offer != nil && !(offer.Assist.Route && offer.Program == id) {
 		e.assistOffer = nil // the player started something else
 	}
-	e.assistRoute = w.routeCheckpoint(e, id, step)
+	e.assistRoute = w.routeCheckpoint(e, id, step, hash)
 }

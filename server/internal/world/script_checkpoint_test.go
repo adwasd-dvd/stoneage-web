@@ -390,7 +390,7 @@ func TestPlayerRouteCheckpointAndStaleOffer(t *testing.T) {
 	id := int(c.ID)
 	client := &fakeClient{}
 	w.Enter(c, client)
-	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "checkpoint", ID: "", Step: 3})
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "checkpoint", ID: "", Step: 3, RouteHash: "4:0badf00d"})
 	<-w.Leave(id, client)
 	w.Flush(5 * time.Second)
 	waitStatus := func(client *fakeClient) *proto.AssistTaskStatus {
@@ -408,7 +408,8 @@ func TestPlayerRouteCheckpointAndStaleOffer(t *testing.T) {
 	again := &fakeClient{}
 	w.Enter(c, again)
 	status := waitStatus(again)
-	if status == nil || status.State != "checkpoint" || !status.Route || status.Step != 3 || status.Title != "地图选点路线" {
+	if status == nil || status.State != "checkpoint" || !status.Route || status.Step != 3 || status.Title != "地图选点路线" ||
+		status.RouteHash != "4:0badf00d" {
 		t.Fatalf("the route must be offered at its line: %+v", status)
 	}
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "checkpoint", ID: "", Step: 3})

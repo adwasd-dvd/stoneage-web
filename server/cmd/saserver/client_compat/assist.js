@@ -87,6 +87,19 @@ export function parseRoute(source) {
   return steps;
 }
 
+// routeFingerprint identifies a route by what its steps do (instruction,
+// arguments and map), so a checkpoint is never resumed on a route whose
+// steps were rewritten under the same ID (#659). FNV-1a, 32 bits.
+export function routeFingerprint(steps) {
+  const text = steps.map((step) => [step.op, ...step.args, step.floor ?? ""].join(" ")).join("\n");
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return `${steps.length}:${hash.toString(16).padStart(8, "0")}`;
+}
+
 // floorLabel names a floor for the player: the current map's name, a map
 // the client has visited, the name saved with the point, or its number.
 export function floorLabel(field, floor, saved = "") {
@@ -862,6 +875,14 @@ export class FieldAssist {
       throw new Error("正在读取脚本列表，请稍后再点「继续」");
     }
     const source = entry ? entry.steps?.join("\n") ?? "" : this.profile.route;
+    let current = "";
+    try { current = routeFingerprint(parseRoute(source)); } catch { /* an unreadable route cannot match */ }
+    if (!offer.routeHash || offer.routeHash !== current) {
+      // The route changed since the checkpoint: its line would now name a
+      // different step, so the checkpoint is dropped instead of resumed.
+      this.discardCheckpoint();
+      throw new Error("脚本已改动，断点不再对应原来的步骤，请从头开始");
+    }
     this.start(now, "route", source, offer.id, Math.max(0, offer.step - 1));
     this.checkpointOffer = null;
     this.host.controlTask({ action: "resume_checkpoint" });
@@ -881,7 +902,7 @@ export class FieldAssist {
   reportRoute(run) {
     if (run?.mode !== "route" || run.reported === run.cursor) return;
     run.reported = run.cursor;
-    this.host.controlTask?.({ action: "checkpoint", id: run.routeID ?? "", step: run.cursor + 1 });
+    this.host.controlTask?.({ action: "checkpoint", id: run.routeID ?? "", step: run.cursor + 1, routeHash: run.routeHash });
   }
 
   syncView() {
@@ -1225,6 +1246,7 @@ export class FieldAssist {
     this.host.takeMovement();
     this.run = {
       mode, hp, name, level, captureHp, steps, cursor, entered: false, floor: field.floor, routeID,
+      routeHash: mode === "route" ? routeFingerprint(steps) : "",
       mapSequence: this.mapSequence,
       paused: false, caught: false, captureAttempts: 0, lastBattleWait: this.battleSequence,
     };

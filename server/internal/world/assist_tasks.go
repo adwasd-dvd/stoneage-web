@@ -260,7 +260,7 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 		case "discard_checkpoint":
 			w.discardAssistCheckpoint(e)
 		case "checkpoint":
-			w.noteAssistRoute(e, command.ID, command.Step)
+			w.noteAssistRoute(e, command.ID, command.Step, command.RouteHash)
 		}
 	})
 }

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 const modules = process.env.STONEAGE_ASSIST_MODULES;
-const { FieldAssist, catalogListed, fillPrompt, parseRoute, quickBattleAction, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
+const { FieldAssist, catalogListed, fillPrompt, parseRoute, quickBattleAction, routeFingerprint, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
 const { smartChoose } = await import(pathToFileURL(join(modules, "aismart.js")));
 
 test("quick battle uses the resolved target and HP, including a guard and a heal", () => {
@@ -436,15 +436,16 @@ test("a checkpoint offer resumes a server task or a panel route at its saved ste
   assist.serverTask = null;
   field.plainWalkable = () => true;
   assist.profile.route = "walkpos 5 5\nwalkpos 6 5\nwalkpos 7 5\nend";
-  assist.reportTask({ state: "checkpoint", id: "", title: "地图选点路线", step: 2, route: true, detail: "停在第 2 步" });
+  const routeHash = routeFingerprint(parseRoute(assist.profile.route));
+  assist.reportTask({ state: "checkpoint", id: "", title: "地图选点路线", step: 2, route: true, routeHash, detail: "停在第 2 步" });
   assist.resumeCheckpoint(0);
   assert.equal(assist.run.cursor, 1);
   assert.deepEqual(field.target, [6, 5]);
-  assert.deepEqual(commands.slice(-2), [{ action: "checkpoint", id: "", step: 2 }, { action: "resume_checkpoint" }]);
+  assert.deepEqual(commands.slice(-2), [{ action: "checkpoint", id: "", step: 2, routeHash }, { action: "resume_checkpoint" }]);
   field.self.x = 6;
   field.target = null;
   assist.tick(10);
-  assert.deepEqual(commands.at(-1), { action: "checkpoint", id: "", step: 3 });
+  assert.deepEqual(commands.at(-1), { action: "checkpoint", id: "", step: 3, routeHash });
   // Stopping by hand clears the server's copy; changing character keeps it.
   assist.finish("已手动停止");
   assert.deepEqual(commands.at(-1), { action: "checkpoint", step: 0 });
@@ -464,11 +465,45 @@ test("a declined or stale checkpoint offer is cleared", () => {
   assert.throws(() => assist.resumeCheckpoint(0), /正在读取脚本列表/);
   assert.deepEqual(commands.pop(), { catalog: true });
   assist.catalog = [{ id: "imported-route", title: "导入路线", steps: ["walkpos 5 5", "end"] }];
-  assert.throws(() => assist.resumeCheckpoint(0), /断点超出脚本范围/);
+  assert.throws(() => assist.resumeCheckpoint(0), /脚本已改动/);
   assert.equal(assist.run, null);
+  assert.deepEqual(commands.pop(), { action: "discard_checkpoint" });
+  assert.equal(assist.checkpointOffer, null);
+  assist.reportTask({ state: "checkpoint", id: "imported-route", title: "导入路线", step: 3, route: true });
   assist.discardCheckpoint();
   assert.deepEqual(commands.pop(), { action: "discard_checkpoint" });
   assert.equal(assist.checkpointOffer, null);
+});
+
+// #659 review: a route rewritten under the same ID and with the same number
+// of steps is not resumed at the old line; the unchanged route still is.
+test("a checkpoint on a rewritten route with the same ID and length is not resumed", () => {
+  const { assist, field } = harness();
+  const commands = [];
+  assist.host.controlTask = (command) => commands.push(command);
+  field.plainWalkable = () => true;
+  const original = ["walkpos 5 5", "walkpos 6 5", "walkpos 7 5", "end"];
+  const rewritten = ["walkpos 5 5", "walkpos 9 9", "walkpos 6 5", "end"];
+  const routeHash = routeFingerprint(parseRoute(original.join("\n")));
+  assert.notEqual(routeFingerprint(parseRoute(rewritten.join("\n"))), routeHash);
+  assert.equal(parseRoute(rewritten.join("\n")).length, parseRoute(original.join("\n")).length);
+
+  assist.catalog = [{ id: "imported-route", title: "导入路线", steps: rewritten }];
+  assist.reportTask({ state: "checkpoint", id: "imported-route", title: "导入路线", step: 3, route: true, routeHash });
+  assert.throws(() => assist.resumeCheckpoint(0), /脚本已改动/);
+  assert.equal(assist.run, null);
+  assert.equal(field.target, null);
+  assert.deepEqual(commands.pop(), { action: "discard_checkpoint" });
+  assert.equal(assist.checkpointOffer, null);
+
+  // The same route unchanged continues at the saved line.
+  assist.catalog = [{ id: "imported-route", title: "导入路线", steps: original }];
+  assist.reportTask({ state: "checkpoint", id: "imported-route", title: "导入路线", step: 3, route: true, routeHash });
+  assist.resumeCheckpoint(0);
+  assert.equal(assist.run.cursor, 2);
+  assert.deepEqual(field.target, [7, 5]);
+  assert.deepEqual(commands.slice(-2), [{ action: "checkpoint", id: "imported-route", step: 3, routeHash },
+    { action: "resume_checkpoint" }]);
 });
 
 const fighter = (slot, name, hp = 100, props = {}) => ({
