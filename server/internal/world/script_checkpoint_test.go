@@ -605,3 +605,99 @@ func TestResidentCheckpointWaitsForAFeather(t *testing.T) {
 		}
 	})
 }
+
+// #659 (from the #660/#678 check): a relog with the hero campaign at step 3
+// and no feather to map 1000. 继续 is refused for the feather and the
+// checkpoint survives; with the feather bought, 继续 resumes it.
+func TestPlayerHeroCampaignCheckpointSurvivesAMissingFeather(t *testing.T) {
+	w, db, game := setup(t)
+	c := newChar(t, db, "hero-checkpoint-feather", 2000, 54, 92)
+	c.Hometown = 1
+	client := &fakeClient{}
+	w.Enter(c, client)
+	id := int(c.ID)
+	w.Do(func() {
+		e := w.players[id]
+		cp := w.newScriptCheckpoint(e, heroCampaignID, heroCampaignTitle, 3)
+		cp.Assist = &assistTaskResume{TrainingStep: -1, Command: proto.AssistTaskControl{Action: "start", ID: heroCampaignID,
+			ConfirmTicket: true, ConfirmPet: true, ConfirmGold: true, GoldLimit: 50000}}
+		w.storeAssistCheckpoint(id, cp)
+	})
+	<-w.Leave(id, client)
+	key := assistCheckpointKey(id)
+	stored := func() string {
+		w.Flush(5 * time.Second)
+		raw, err := db.GetKV(context.Background(), key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	again := &fakeClient{}
+	w.Enter(c, again)
+	deadline := time.Now().Add(5 * time.Second)
+	for offered := false; !offered; {
+		if time.Now().After(deadline) {
+			t.Fatal("the login must offer the checkpoint")
+		}
+		w.Flush(time.Second)
+		w.Do(func() {})
+		offered = slices.ContainsFunc(again.take(), func(m proto.Message) bool {
+			s, ok := m.(*proto.AssistTaskStatus)
+			return ok && s.State == "checkpoint" && s.Step == 3
+		})
+	}
+	var confirm proto.AssistTaskControl
+	w.Do(func() {
+		e := w.players[id]
+		w.Rules.EncounterRate = 0
+		e.char.Level, e.char.Gold, e.char.Hometown, e.char.Charm = 80, 80000, 1, 100
+		for _, event := range []int{4, 63} {
+			e.setEventDone(event)
+		}
+		w.addItem(e.inv, w.newItem(game.Items[2414]))
+		entry := w.playerHeroCampaignEntry(e)
+		if !strings.Contains(entry.Reason, "羽毛") {
+			t.Errorf("setup: the campaign must wait for the feather to map 1000: %+v", entry)
+		}
+		confirm = proto.AssistTaskControl{Action: "start", ID: heroCampaignID, ConfirmItems: entry.MaterialIDs,
+			ConfirmTicket: true, ConfirmPet: true, ConfirmGold: true, GoldLimit: entry.GoldBudget}
+		e.assistOffer.Assist.Command = confirm // the confirmations the player gave before the logout
+	})
+	if t.Failed() {
+		return
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
+	exChar(w, id, func(e *entity) {
+		if e.assistTask != nil || e.assistOffer == nil || e.assistOffer.Program != heroCampaignID {
+			t.Fatalf("the refused resume must keep the checkpoint: task=%v offer=%v", e.assistTask, e.assistOffer)
+		}
+	})
+	if raw := stored(); !strings.Contains(raw, heroCampaignID) {
+		t.Fatalf("the stored checkpoint must survive: %q", raw)
+	}
+	w.Do(func() {
+		e := w.players[id]
+		for _, def := range game.Items {
+			if playerFeatherFits(e, def, 1000) {
+				w.addItem(e.inv, w.newItem(def))
+				break
+			}
+		}
+		if entry := w.playerHeroCampaignEntry(e); entry.Reason != "" {
+			t.Errorf("setup: the feather must clear the entry: %q", entry.Reason)
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
+	exChar(w, id, func(e *entity) {
+		if e.assistTask == nil || !e.assistTask.heroCampaign || e.assistTask.resumed == nil || e.assistTask.resumed.Step != 3 {
+			t.Fatalf("with the feather the campaign must resume: %+v", e.assistTask)
+		}
+	})
+	if raw := stored(); raw != "" {
+		t.Fatalf("the resumed checkpoint must be cleared: %q", raw)
+	}
+}
