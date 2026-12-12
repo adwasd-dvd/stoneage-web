@@ -188,6 +188,49 @@ func TestResidentExchangeQuotaIsSharedAcrossLines(t *testing.T) {
 	}
 }
 
+// A delivery that fails after the daily slot is taken returns the slot (#618).
+func TestResidentExchangeFailedDeliveryReturnsDailySlot(t *testing.T) {
+	w, p, e, _ := residentExchangeFixture(t)
+	w.Do(func() {
+		p.resident.training.points = 2000
+		direct, box := residentOffer(w, "pet", 55), residentOffer(w, "pet", 933)
+		day, q := w.residentExchangeDay(), w.aiActors.exchangeQuota
+		q.Day, q.Counts = day, map[string]int{direct.tier: 1}
+		for i := range e.pets.Pets {
+			e.pets.Pets[i] = &Pet{Name: "占位"}
+		}
+		for i := data.EquipSlots; i < data.ItemSlots; i++ {
+			e.inv[i] = w.newItem(box.box)
+		}
+		risk := w.residentSpendRisk(e)
+		before := w.aiActors.spendFunnel.Exchanged
+		if w.deliverResidentExchange(e, direct, risk, "测试", "规则", "") ||
+			w.deliverResidentExchange(e, box, risk, "测试", "规则", "") {
+			t.Fatal("full pet and bag slots cannot take the exchange")
+		}
+		if _, counts := q.snapshot(); counts[direct.tier] != 1 || counts[box.tier] != 0 {
+			t.Fatalf("a failed delivery must return the daily slot: %v", counts)
+		}
+		if p.resident.netPoints() != 2000 || len(p.resident.ledger.Entries) != 0 || w.aiActors.spendFunnel.Exchanged != before {
+			t.Fatal("a failed delivery spends nothing")
+		}
+		e.pets.Pets[0] = nil
+		if !w.deliverResidentExchange(e, direct, risk, "测试", "规则", "") {
+			t.Fatal("a free slot takes the exchange")
+		}
+		if _, counts := q.snapshot(); counts[direct.tier] != 2 {
+			t.Fatalf("a delivered exchange keeps its slot: %v", counts)
+		}
+	})
+	q := NewResidentExchangeQuota()
+	q.reserve("2026-12-09", "pet:A", 1)
+	q.reserve("2026-12-10", "pet:A", 1)
+	q.release("2026-12-09", "pet:A")
+	if _, counts := q.snapshot(); counts["pet:A"] != 1 {
+		t.Fatal("a slot from an earlier day is not returned into today's count")
+	}
+}
+
 // Two lines share the quota but save through their own queues. Line 1
 // snapshots first and commits last; the reload must still see line 2's newer
 // count and map, or a restart releases extra exchanges and +30 firsts.
