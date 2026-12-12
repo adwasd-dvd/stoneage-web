@@ -10,7 +10,9 @@ import (
 // danger check) backs off that stop instead of riding again every few seconds
 // (#681). The limit counts consecutive rides to the same stop with no
 // encounter battle on its floor; each further miss doubles the wait, so a
-// resident that never fights there rides at most five times an hour.
+// resident that never fights there rides at most five times an hour. The count
+// is kept per stop: riding elsewhere in between neither clears nor shortens a
+// stop's backoff.
 const (
 	residentTrainingRideMissLimit  = 3
 	residentTrainingRideBackoff    = 10 * time.Minute
@@ -18,17 +20,21 @@ const (
 )
 
 type residentTrainingRide struct {
-	stop   string // name of the last stop ridden to
-	floor  int
-	at     time.Time
-	fought bool // an encounter battle on floor since the ride
-	misses int  // earlier consecutive rides to stop without a battle
-	noted  bool // the current backoff is already in the history
+	last  string // stop of the latest ride; battles on its floor count for it
+	stops map[string]*residentTrainingRideStop
 }
 
-func (ride *residentTrainingRide) backoff() time.Duration {
-	streak := ride.misses + 1
-	if ride.fought || streak < residentTrainingRideMissLimit {
+type residentTrainingRideStop struct {
+	floor  int
+	at     time.Time // latest ride to this stop
+	fought bool      // an encounter battle on floor after that ride
+	misses int       // earlier consecutive rides to this stop without a battle
+	noted  bool      // the current backoff is already in the history
+}
+
+func (s *residentTrainingRideStop) backoff() time.Duration {
+	streak := s.misses + 1
+	if s.fought || streak < residentTrainingRideMissLimit {
 		return 0
 	}
 	return min(residentTrainingRideBackoffMax, residentTrainingRideBackoff<<min(streak-residentTrainingRideMissLimit, 2))
@@ -41,38 +47,51 @@ func (w *World) residentTrainingRideBlocked(e *entity, stop trainingTransportSto
 	if e.floor == stop.floor {
 		return true
 	}
-	ride := &e.aiActor.resident.trainingRide
-	wait := ride.backoff()
-	if ride.stop != stop.name || wait == 0 || !w.now().Before(ride.at.Add(wait)) {
+	s := e.aiActor.resident.trainingRide.stops[stop.name]
+	if s == nil {
 		return false
 	}
-	if !ride.noted {
-		ride.noted = true
+	wait := s.backoff()
+	if wait == 0 || !w.now().Before(s.at.Add(wait)) {
+		return false
+	}
+	if !s.noted {
+		s.noted = true
 		w.recordAIProfile(e.aiActor, "练级传送", fmt.Sprintf("连续 %d 次搭乘练级传送前往%s都没在那里打上仗，%d 分钟内先不去",
-			ride.misses+1, stop.name, int(wait/time.Minute)))
+			s.misses+1, stop.name, int(wait/time.Minute)))
 	}
 	return true
 }
 
 func (w *World) noteResidentTrainingRide(e *entity, stop trainingTransportStop) {
 	ride := &e.aiActor.resident.trainingRide
-	if ride.stop == stop.name && !ride.fought {
-		ride.misses++
-	} else {
-		ride.misses = 0
+	if ride.stops == nil {
+		ride.stops = make(map[string]*residentTrainingRideStop)
 	}
-	*ride = residentTrainingRide{stop: stop.name, floor: stop.floor, at: w.now(), misses: ride.misses}
+	s := ride.stops[stop.name]
+	if s == nil {
+		s = &residentTrainingRideStop{}
+		ride.stops[stop.name] = s
+	} else if s.fought {
+		s.misses = 0
+	} else {
+		s.misses++
+	}
+	s.floor, s.at, s.fought, s.noted = stop.floor, w.now(), false, false
+	ride.last = stop.name
 }
 
 // noteResidentTrainingRideBattle marks an encounter battle on the floor a
-// resident last rode the training transport to.
+// resident last rode the training transport to. It counts only for that
+// latest stop.
 func noteResidentTrainingRideBattle(members []*entity) {
 	for _, m := range members {
 		if m.aiActor == nil || m.aiActor.resident == nil {
 			continue
 		}
-		if ride := &m.aiActor.resident.trainingRide; ride.stop != "" && ride.floor == m.floor {
-			ride.fought = true
+		ride := &m.aiActor.resident.trainingRide
+		if s := ride.stops[ride.last]; s != nil && s.floor == m.floor {
+			s.fought = true
 		}
 	}
 }

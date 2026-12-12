@@ -530,7 +530,7 @@ func (w *World) residentTransportCandidate(e *entity, stop trainingTransportStop
 		r.waitCap.lowerTierUntil = w.now().Add(time.Minute)
 		defer func() { r.waitCap.lowerTierUntil = saved }()
 	}
-	if r.trainingRide.stop == stop.name && w.residentTrainingRideBlocked(e, stop) {
+	if e.floor != stop.floor && w.residentTrainingRideBlocked(e, stop) {
 		return stop, residentCheckReach, residentGapRoute, "最近连续几次传送过去都没打上仗，暂缓再去"
 	}
 	landing, ok := w.residentTrainingFallbackLanding(e, stop)

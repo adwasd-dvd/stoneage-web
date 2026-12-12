@@ -837,7 +837,7 @@ func TestResidentTrainingRideBacksOffRepeatedFailedRides(t *testing.T) {
 				rides++
 				floors[floor]++
 				if floor == 60049 {
-					stop := trainingTransportStop{name: r.trainingRide.stop, floor: floor}
+					stop := trainingTransportStop{name: r.trainingRide.last, floor: floor}
 					if !w.residentTrainingRideBlocked(resident, stop) {
 						t.Fatal("resident may board the transport to the floor it is on")
 					}
@@ -867,9 +867,75 @@ func TestResidentTrainingRideBacksOffRepeatedFailedRides(t *testing.T) {
 		for i := range 6 {
 			floor := ride()
 			if floor == 0 {
-				t.Fatalf("ride %d after battles was refused: %+v", i+1, r.trainingRide)
+				t.Fatalf("ride %d after battles was refused: %+v", i+1, r.trainingRide.stops[r.trainingRide.last])
 			}
 			noteResidentTrainingRideBattle([]*entity{resident})
+		}
+	})
+}
+
+// The failed-ride backoff is kept per stop (#681 review): riding to stop B,
+// and fighting there, must neither clear nor shorten stop A's backoff, and
+// switching between A and B must not get around it.
+func TestResidentTrainingRideBackoffIsPerStop(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], fishingVillage, 60, 50)
+		if e == nil {
+			t.Fatal("could not place the resident")
+		}
+		now := w.now()
+		clock := w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		a := trainingTransportStop{name: "A", floor: 60049}
+		b := trainingTransportStop{name: "B", floor: 60050}
+		// ride lands on stop, optionally fights there, and returns to the village.
+		ride := func(stop trainingTransportStop, fight bool) {
+			t.Helper()
+			if w.residentTrainingRideBlocked(e, stop) {
+				t.Fatalf("ride to %s refused at %v", stop.name, now)
+			}
+			w.noteResidentTrainingRide(e, stop)
+			e.floor = stop.floor
+			if fight {
+				noteResidentTrainingRideBattle([]*entity{e})
+			}
+			e.floor = fishingVillage
+			now = now.Add(time.Minute)
+		}
+		for range residentTrainingRideMissLimit {
+			ride(a, false)
+		}
+		if !w.residentTrainingRideBlocked(e, a) {
+			t.Fatal("three failed rides to A did not block it")
+		}
+		ride(b, true) // a ride elsewhere, with a battle there
+		if !w.residentTrainingRideBlocked(e, a) {
+			t.Fatal("a ride and a battle at B cleared A's backoff")
+		}
+		ride(b, false)
+		if !w.residentTrainingRideBlocked(e, a) {
+			t.Fatal("a failed ride to B cleared A's backoff")
+		}
+		// A's third ride was at minute 2; the backoff runs out at minute 12.
+		now = now.Add(residentTrainingRideBackoff - 3*time.Minute - time.Second)
+		if !w.residentTrainingRideBlocked(e, a) {
+			t.Fatal("A unblocked before its backoff ran out")
+		}
+		now = now.Add(time.Second)
+		ride(a, false) // allowed again once expired; this fourth miss doubles the wait
+		if !w.residentTrainingRideBlocked(e, a) {
+			t.Fatal("a fourth failed ride to A did not block it again")
+		}
+		now = now.Add(2*residentTrainingRideBackoff - time.Minute)
+		ride(a, true) // a battle at A resets its count
+		if w.residentTrainingRideBlocked(e, a) {
+			t.Fatal("a battle at A did not reset its backoff")
 		}
 	})
 }
