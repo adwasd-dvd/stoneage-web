@@ -608,3 +608,70 @@ func TestResidentWorkLedgerOnlyBooksSelfResumingQuests(t *testing.T) {
 		})
 	}
 }
+
+// Replay run2 (#677): a pending resume interrupted again was queued twice but
+// settled once. It now counts as failed (and requeued when it goes back on
+// the stack), so queued = resumed + failed + pending at every step.
+func TestResidentWorkLedgerResumeCountersReconcile(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, program := ledgerResident(t, w, "on")
+		r := e.aiActor.resident
+		check := func(step string) {
+			t.Helper()
+			s, pending := w.aiActors.workLedgerStats, uint64(0)
+			if r.workLedger.Resume != nil {
+				pending = 1
+			}
+			if s.ResumeQueued != s.Resumed+s.ResumeFailed+pending {
+				t.Fatalf("%s: queued %d != resumed %d + failed %d + pending %d", step, s.ResumeQueued, s.Resumed, s.ResumeFailed, pending)
+			}
+		}
+		detour := func() {
+			r.returning = true
+			w.observeResidentWorkLedger(e)
+			*now = now.Add(time.Minute)
+			r.returning = false
+			w.observeResidentWorkLedger(e)
+		}
+		w.observeResidentWorkLedger(e)
+		w.startResidentScript(e, program)
+		w.observeResidentWorkLedger(e)
+		r.returning = true
+		w.finishResidentScript(e, "先处理补给或队伍活动", false)
+		w.observeResidentWorkLedger(e)
+		*now = now.Add(time.Minute)
+		r.returning = false
+		w.observeResidentWorkLedger(e)
+		check("first detour ends")
+		// Interrupted again before the script runs: failed, back on the stack, queued again.
+		detour()
+		check("second detour ends")
+		if s := w.aiActors.workLedgerStats; s.ResumeQueued != 2 || s.ResumeFailed != 1 || s.ResumeRequeued != 1 || r.workLedger.Resume == nil {
+			t.Fatalf("the re-interrupted resume is failed once and queued again: %+v", s)
+		}
+		w.startResidentScript(e, program)
+		w.observeResidentWorkLedger(e)
+		check("resumed")
+		// Other work runs when the next detour starts: the pending resume fails, not requeued.
+		w.finishResidentScript(e, "先处理补给或队伍活动", false)
+		r.returning = true
+		w.observeResidentWorkLedger(e)
+		*now = now.Add(time.Minute)
+		r.returning = false
+		w.observeResidentWorkLedger(e)
+		other := &activities.Script{ID: "ledger-other", Title: "别的事", Category: "练级", Code: [][]string{{"end"}}}
+		w.aiActors.scripts[other.ID] = other
+		w.startResidentScript(e, other)
+		w.observeResidentWorkLedger(e)
+		r.returning = true
+		w.finishResidentScript(e, "先处理补给或队伍活动", false)
+		w.observeResidentWorkLedger(e)
+		check("pending resume dropped for other work")
+		*now = now.Add(residentLedgerResumeWindow)
+		r.returning = false
+		w.observeResidentWorkLedger(e)
+		w.observeResidentWorkLedger(e)
+		check("window over")
+	})
+}
