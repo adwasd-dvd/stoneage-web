@@ -17,10 +17,6 @@ var importedRiders = map[int]int{
 	104115: 104077, // 拉鲁鲁（蓝鸟），第 31 位
 }
 
-// gmsvPlaceholders 是 GMSV 原表里就接着、但网页素材里没有对应骑乘图的精工骑乘（表里的编号在导入素材里是别的坐骑）。
-// 按原版行为保留，不改也不新接；补上骑乘图后从这里删掉。
-var gmsvPlaceholders = map[int]string{100307: "格尔顿（石猩猩）", 100348: "姆伊（海主人）", 100360: "洛卡伦恩（红飞）"}
-
 // 骑乘表里每一条能用上的骑乘（宠物在骑乘按钮名单、庄园或精工名单里），都必须是“完整”的一行：
 // 骑乘图、宠物图都在网页资源里，有用这张宠物图的宠物模板，证书骑宠还要有对应的骑乘书。
 func TestRideTablesOnlyWireCompleteMounts(t *testing.T) {
@@ -58,9 +54,6 @@ func TestRideTablesOnlyWireCompleteMounts(t *testing.T) {
 	}
 	inImported := func(id int) bool { return id >= 104026 && id < 104180 }
 	check := func(what string, pet int, rides []int, bit int) {
-		if _, ok := gmsvPlaceholders[pet]; ok {
-			return
-		}
 		if !hasAnim(pet) {
 			t.Errorf("%s：宠物 %d 没有宠物图", what, pet)
 		}
@@ -134,6 +127,44 @@ func TestRideTablesOnlyWireCompleteMounts(t *testing.T) {
 			t.Errorf("宠物 %d：12 种造型应当各用一个骑乘图，实际 %d 个", pet, len(seen))
 		}
 	}
+	// 不管能不能用上：表里任何一格都不能指着别的宠物那套导入的骑乘图（停用的一律填 -1）。
+	owner := func(id int) int {
+		for pet, first := range importedRiders {
+			if id >= first && id < first+12 {
+				return pet
+			}
+		}
+		return 0
+	}
+	equipPet := map[int]int{}
+	for pet, e := range r.equipment {
+		equipPet[e.column] = pet
+	}
+	for name, tbl := range map[string]struct {
+		rows [][]int
+		pet  func(int) int
+	}{
+		"NewRideNoList":      {r.NewRideNo, func(i int) int { return at(r.PetList, i) }},
+		"CommonRideNoList":   {r.CommonRideNo, func(i int) int { return at(r.CommonPets, i) }},
+		"PointRideNoList":    {r.ManorRideNo, func(i int) int { return at(r.ManorPets, i) }},
+		"EquipageRideNoList": {r.equipRideNo, func(i int) int { return equipPet[i] }},
+	} {
+		for _, row := range tbl.rows {
+			for i, id := range row {
+				if inImported(id) && owner(id) != tbl.pet(i) {
+					t.Errorf("%s 第 %d 列的 %d 是别的宠物那套导入骑乘图（这一列的宠物是 %d）", name, i, id, tbl.pet(i))
+				}
+			}
+		}
+	}
+	for _, pet := range []int{100307, 100348, 100360} {
+		if r.Rideable(pet) {
+			t.Errorf("宠物 %d 没有自己的骑乘图，已停用，不应有骑乘按钮", pet)
+		}
+		if _, s := r.EquipmentRide(100000, pet); s != 0 {
+			t.Errorf("宠物 %d 已停用精工骑乘，却选出 %d", pet, s)
+		}
+	}
 	if !r.Rideable(104052) || r.Rideable(104124) {
 		t.Error("蓝狗的宠物形象改为 104052 后，骑乘按钮应跟着它")
 	}
@@ -176,4 +207,11 @@ func TestPetTemplatesDoNotUseRiderAnims(t *testing.T) {
 			t.Errorf("%s（%d）已不再指着骑乘图，从 pendingPetSprites 删掉", name, id)
 		}
 	}
+}
+
+func at(s []int, i int) int {
+	if i < len(s) {
+		return s[i]
+	}
+	return 0
 }
