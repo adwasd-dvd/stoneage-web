@@ -34,6 +34,8 @@ func TestHeroWaterStoneStartsAtMarinaAndReturnsBothDispatches(t *testing.T) {
 					}
 					w.EnableAIResidentExpeditions()
 					e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], floor, x, y)
+					// The start check counts the quest's native purchases (#660).
+					e.char.Gold = 50000
 				}
 				e.char.Level = 80
 				e.setEventDone(4)

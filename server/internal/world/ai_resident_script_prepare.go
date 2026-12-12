@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -59,7 +60,17 @@ func (r residentScriptRemedy) describe() string {
 // residentScriptPreparation lists the remedies for a program's shortfalls in
 // order, or the first shortfall that has none.
 func (w *World) residentScriptPreparation(e *entity, p *activities.Script) ([]residentScriptRemedy, *scriptShortfall) {
-	missing := w.scriptShortfalls(e, p)
+	req := p.Requirements()
+	return w.residentShortfallRemedies(e, w.scriptShortfalls(e, p), req.Items, req.Pet)
+}
+
+// residentShortfallRemedies is the shared remedy planner for a resident: a
+// contract program's shortfalls and a native quest's route gaps (#660) go
+// through it alike. keep is what the goal itself needs (a bag remedy never
+// sells it); pet is the contract's pet requirement, if any. Gold, the start
+// map, level, quest progress and gates have no remedy: the resident leaves
+// the program to the decision layer instead of starting it.
+func (w *World) residentShortfallRemedies(e *entity, missing []scriptShortfall, keep []activities.ContractItem, pet *activities.ContractPet) ([]residentScriptRemedy, *scriptShortfall) {
 	if len(missing) == 0 {
 		return nil, nil
 	}
@@ -74,7 +85,7 @@ func (w *World) residentScriptPreparation(e *entity, p *activities.Script) ([]re
 			}
 			remedies = append(remedies, remedy)
 		case shortfallBag:
-			remedy, ok := w.bagRemedy(e, s.Need, w.residentRemedySource(e), p.Requirements().Items)
+			remedy, ok := w.bagRemedy(e, s.Need, w.residentRemedySource(e), append(slices.Clone(keep), goalItems(missing)...))
 			if !ok {
 				return nil, w.explainBlocked(s, "附近没有收购背包杂物的商店")
 			}
@@ -84,7 +95,11 @@ func (w *World) residentScriptPreparation(e *entity, p *activities.Script) ([]re
 				continue
 			}
 			petHandled = true
-			remedy, why := w.residentPetRemedy(e, *p.Requirements().Pet, missing)
+			if pet == nil {
+				blocked := s
+				return nil, &blocked
+			}
+			remedy, why := w.residentPetRemedy(e, *pet, missing)
 			if why != "" {
 				return nil, w.explainBlocked(s, why)
 			}

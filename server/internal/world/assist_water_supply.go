@@ -38,7 +38,7 @@ func (w *World) collectRouteHerb(e, npc *entity) bool {
 	w.talkNPC(e, npc)
 	defer func() {
 		if e.window != nil && e.window.npc == npc.id {
-			e.window = nil
+			w.dismissWindow(e)
 		}
 	}()
 	for range 8 {
