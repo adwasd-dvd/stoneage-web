@@ -811,6 +811,26 @@ func (w *World) seekResidentTraining(e *entity) bool {
 	return true
 }
 
+// residentJunkSaleOpensRoute reports that a native training route opens for
+// probe once its junk is gone (#633): the sale frees enough slots and the
+// route has no other block.
+func (w *World) residentJunkSaleOpensRoute(probe *entity) bool {
+	sold, bag := *probe, *probe.inv
+	sold.inv = &bag
+	cleared := false
+	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+		if sold.inv[slot] != nil && w.residentJunk(probe, slot) != nil {
+			sold.inv[slot] = nil
+			cleared = true
+		}
+	}
+	if !cleared {
+		return false
+	}
+	_, ok := w.inspectResidentNativeTraining(&sold, nil)
+	return ok
+}
+
 func (w *World) stepResidentGateLayover(e *entity) bool {
 	r := e.aiActor.resident
 	t, c, now := &r.training, r.circuit, w.now()
@@ -849,13 +869,16 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 		return true
 	}
 	var checks []residentStallAttempt
-	optionsExhausted, trialAvailable := false, false
+	optionsExhausted, trialAvailable, saleOpensRoute := false, false, false
 	if !now.Before(t.gateRecheck) {
 		exit := c.leaveVillage[r.doorOffset]
 		if landing, ok := w.game.WarpAt(e.floor, exit.x, exit.y); ok && landing.ToFloor == fishingOutskirts {
 			probe := *e
 			probe.floor, probe.x, probe.y = landing.ToFloor, landing.ToX, landing.ToY
 			_, native := w.inspectResidentNativeTraining(&probe, &checks)
+			if !native && slices.ContainsFunc(checks, func(c residentStallAttempt) bool { return c.Result == residentRouteBagRejection }) {
+				saleOpensRoute = w.residentJunkSaleOpensRoute(&probe)
+			}
 			if native || !now.Before(r.retryTrainingRoute) && w.residentWalkingTrainingRoute(&probe, false, false) != nil {
 				t.gateLayover = false
 				r.stall = residentStall{}
@@ -916,11 +939,12 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 			Direction: "准备安全补练战宠", Result: reason,
 		})
 	}
-	// A route turned down for bag space alone is a preparation gap, not a
-	// reason to wait (#633): the resupply round sells the junk at the village
-	// shop (#646), then the resident leaves again.
-	if slices.ContainsFunc(checks, func(c residentStallAttempt) bool { return c.Result == residentRouteBagRejection }) &&
-		w.residentHasHomeJunkSale(e) {
+	// A route turned down for bag space is a preparation gap, not a reason to
+	// wait (#633): when selling the junk alone would open a route, the
+	// resupply round sells it at the village shop (#646) and the resident
+	// leaves again. Otherwise the lower tier below is checked instead, so a
+	// sale that cannot open the route does not send the resident round again.
+	if saleOpensRoute && w.residentHasHomeJunkSale(e) {
 		r.returning, r.clinicVisited = true, false
 		t.gateLayover, t.gateTransport, t.abuTrial = false, trainingTransportStop{}, nil
 		r.stall = residentStall{}
