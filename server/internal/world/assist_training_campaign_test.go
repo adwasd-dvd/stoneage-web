@@ -501,6 +501,9 @@ func TestCampaignRebirthRecallDoesNotLoopTrainingTransport(t *testing.T) {
 			if resident.floor != 60049 {
 				t.Fatalf("resident did not ride to Kutai: floor=%d goal=%q", resident.floor, resident.aiActor.goal)
 			}
+			// Encounters are off here; count the landing as one that trained,
+			// so the failed-ride backoff (tested separately) stays out of this.
+			noteResidentTrainingRideBattle([]*entity{resident})
 			r.returning, r.script = false, nil
 		}
 		check := func(name string, recall func() bool) {
