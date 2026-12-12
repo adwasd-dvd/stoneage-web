@@ -230,6 +230,17 @@ func (w *World) pursueResidentActivity(e *entity, id string) bool {
 			}
 		}
 		step, ok := w.residentActivityStep(e, p)
+		if ok && p.ID == "hero-island-entry" && (e.floor == fishingVillage || e.floor == fishingOutskirts) &&
+			step.Target.Action == "walk" && step.Blocked != "" {
+			// Readiness can recover. Keep the current task without consuming
+			// an entry-block attempt or offering a paid fallback.
+			if run := r.script; run != nil && run.activityID == p.ID {
+				run.stagnant = 0
+				e.aiActor.goal = step.Plan + " · " + step.Blocked
+				return true
+			}
+			continue
+		}
 		prepareAzureDeparture := p.ID == "hekisei-cave" && !e.eventNow(p.Event) && e.floor == fishingVillage && step.Target.Action == "feather"
 		if (!ok || step.Blocked != "" || prepareAzureDeparture) && w.stepResidentQuestTravel(e, p) {
 			return true
@@ -261,6 +272,11 @@ func (w *World) residentActivityCoolingAfterDeath(e *entity, program *activities
 
 func (w *World) residentActivityStep(e *entity, plan activities.Plan) (activities.Step, bool) {
 	step, ok := w.nativeActivityStep(e, plan)
+	if plan.ID == "hero-island-entry" && e.aiActor != nil && e.aiActor.resident != nil {
+		if walk, ready := w.residentHeroEntryWalk(e, plan, step); ready {
+			return walk, true
+		}
+	}
 	if ok && step.Blocked == "" && residentRebirthCavePlan(plan.ID) {
 		step.Blocked = w.characterRebirthQualification(e)
 		if step.Blocked == "" && plan.ID == "dark-cave-entry" && e.char.Level < residentRebirthTarget(e) {

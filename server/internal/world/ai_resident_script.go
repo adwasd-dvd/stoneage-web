@@ -108,12 +108,21 @@ type residentScriptExperience struct {
 	QuestChanged              bool
 }
 
+type residentActivityBlockStreak struct {
+	frame  residentScriptFrame
+	reason string
+	count  int
+}
+
 type residentScriptRun struct {
 	residentScriptFrame
 	entryID                    string
 	recruitment                *residentRecruitment
 	travelQuest                string
 	activityID                 string
+	activityBlock              string
+	heroEntryBlock             residentActivityBlockStreak
+	heroEntryResupplying       bool
 	activityGrace              bool
 	entryFloor                 int
 	observedFloor              int
@@ -265,6 +274,31 @@ func (w *World) stepResidentScript(e *entity) bool {
 			return false
 		}
 	}
+	if run.activityID == "hero-island-entry" && w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) {
+		onPublicRoute := e.floor == fishingVillage || e.floor == fishingOutskirts
+		if r.returning && onPublicRoute && !run.heroEntryResupplying {
+			if plan, ok := playerAssistPlan("quest:" + run.activityID); ok {
+				step, _ := w.nativeActivityStep(e, plan)
+				_, run.heroEntryResupplying = w.residentHeroEntryWalk(e, plan, step)
+			}
+		}
+		if run.heroEntryResupplying && !now.Before(run.expires) {
+			return w.expireResidentScript(e, run)
+		}
+		if r.returning && run.heroEntryResupplying {
+			run.heroEntryBlock = residentActivityBlockStreak{}
+			return false // Let the normal resident scheduler handle the return.
+		}
+		if run.heroEntryResupplying {
+			if e.floor == r.circuit.homeFloor || e.floor == r.circuit.clinicFloor || e.floor == r.circuit.marketFloor {
+				return false
+			}
+			run.heroEntryResupplying = false
+			if onPublicRoute {
+				run.observedFloor = e.floor
+			}
+		}
+	}
 	if r.returning || run.recruitment == nil && !residentCanRunActivityWithParty(e, run.activityID) {
 		w.finishResidentScript(e, "先处理补给或队伍活动", false)
 		return false
@@ -293,30 +327,7 @@ func (w *World) stepResidentScript(e *entity) bool {
 		return true
 	}
 	if !now.Before(run.expires) {
-		if w.resolveResidentActivityDeadline(e, run) {
-			return r.script != nil
-		}
-		outcome := w.observeResidentScriptOutcome(e)
-		useful := outcome.QuestChanged
-		if run.activityID == "" {
-			useful = useful || len(outcome.Pets) > 0 || len(outcome.ItemIDs) > 0 ||
-				outcome.StoredPets > 0 || outcome.Levels > 0 || outcome.XP > 0 || outcome.Gold > 0
-		}
-		if run.entryID == residentForageScript.ID {
-			useful = outcome.Gold > 0
-		}
-		if residentFreightProgram(run.entryID) {
-			useful = run.freightResult != nil && *run.freightResult > 0
-		}
-		if run.entryID == residentCaptureScript.ID {
-			useful = run.huntCaught
-		}
-		w.rememberResidentScriptOutcome(e, useful)
-		if useful {
-			w.publishResidentAssistRoute(e, run, false)
-		}
-		w.finishResidentScript(e, "本次脚本时段结束 · "+w.residentScriptOutcomeText(outcome), false)
-		return false
+		return w.expireResidentScript(e, run)
 	}
 	p.goal = fmt.Sprintf("%s · 脚本第 %d 行", run.script.Title, run.script.Line(run.pc))
 	if now.Before(run.retry) {
@@ -497,6 +508,33 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 	}
 	w.startResidentScript(e, program)
 	return "已安排在当前位置试跑：" + program.Title
+}
+
+func (w *World) expireResidentScript(e *entity, run *residentScriptRun) bool {
+	if w.resolveResidentActivityDeadline(e, run) {
+		return e.aiActor.resident.script != nil
+	}
+	outcome := w.observeResidentScriptOutcome(e)
+	useful := outcome.QuestChanged
+	if run.activityID == "" {
+		useful = useful || len(outcome.Pets) > 0 || len(outcome.ItemIDs) > 0 ||
+			outcome.StoredPets > 0 || outcome.Levels > 0 || outcome.XP > 0 || outcome.Gold > 0
+	}
+	if run.entryID == residentForageScript.ID {
+		useful = outcome.Gold > 0
+	}
+	if residentFreightProgram(run.entryID) {
+		useful = run.freightResult != nil && *run.freightResult > 0
+	}
+	if run.entryID == residentCaptureScript.ID {
+		useful = run.huntCaught
+	}
+	w.rememberResidentScriptOutcome(e, useful)
+	if useful {
+		w.publishResidentAssistRoute(e, run, false)
+	}
+	w.finishResidentScript(e, "本次脚本时段结束 · "+w.residentScriptOutcomeText(outcome), false)
+	return false
 }
 
 func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
