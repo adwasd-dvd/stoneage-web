@@ -566,6 +566,14 @@ func (w *World) buyResidentAngelItem(e, shop *entity, good shopGood, title strin
 	return true
 }
 
+func (w *World) residentPatrolsEarthFangArea(e *entity) bool {
+	if e.floor != earthIsland || !e.eventNow(earthHunt) || e.aiActor.resident.returning || w.game.Battle == nil {
+		return false
+	}
+	area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
+	return area != nil && area.Index == earthFangArea
+}
+
 func (w *World) huntResidentEarthFangs(e *entity) bool {
 	if e.floor == earthCity && w.game.Battle != nil && !w.residentEarthNeedsTreatment(e) && w.recruitResidentEarthFangPeer(e) {
 		return true

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/store"
 )
@@ -547,5 +548,68 @@ func TestResidentAngelMissionHuntsWithOwnParty(t *testing.T) {
 	})
 	if w.Panics() != 0 {
 		t.Fatal("the party hunt caught a world panic")
+	}
+}
+
+func TestResidentEarthFangPartyPatrol(t *testing.T) {
+	w, _ := residentEarthTestWorld(t)
+	w.Do(func() {
+		now := w.now()
+		if err := w.LoadAIActors(t.Context(), 1, 2); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		profiles := w.aiActors.profiles[aiCompanionProfiles:]
+		profiles[0].char.Level, profiles[0].char.HP = 140, -1
+		profiles[1].char.Level, profiles[1].char.HP = 140, -1
+		hero := w.placeAIActor(profiles[0], earthIsland, 24, 20)
+		member := w.placeAIActor(profiles[1], earthIsland, 24, 19)
+		hero.setEventNow(earthHunt)
+		profiles[0].angelJourney, profiles[0].angelCombat = true, angelFangHunt
+		bd := w.game.Battle
+		area := bd.AreaAt(hero.floor, hero.x, hero.y)
+		if area == nil || area.Index != earthFangArea {
+			t.Error("fixture did not find the original fang encounter")
+			return
+		}
+		w.attachCompanion(hero, member.aiActor)
+		r := hero.aiActor.resident
+		r.lastMoved, r.residentTeamUntil = now, now
+		limit := now.Add(time.Minute)
+		r.residentTeamTravelUntil = limit
+		w.expireResidentTrainingTeam(hero, now)
+		if r.residentTeamUntil != limit || member.party != hero.party || !residentOwnTeam(hero) {
+			t.Error("cave patrol should retain the managed party up to its existing travel limit")
+			return
+		}
+
+		ghost := bd.Enemies[1932]
+		spec := battle.EnemySpec{Enemy: ghost, Temp: bd.Temps[ghost.TempNo], Level: ghost.LvMin}
+		w.startBattleEncounter(hero, []*battle.Fighter{battle.NewEnemy(spec, battle.EnemySlot(0), bd.Skills, w.rnd)}, nil, nil, area)
+		if hero.fight == nil || member.fight == nil || w.residentEscapesWildEncounter(hero, hero.fight) {
+			t.Error("the managed party should keep ordinary combat decisions in a ghost-only encounter")
+			return
+		}
+		w.aiBattleCommands(hero)
+		if cmd := hero.fight.cmd; cmd == nil || cmd.Kind == battle.Escape {
+			t.Errorf("the party leader should retain its ordinary command against ghosts: %+v", cmd)
+			return
+		}
+		w.endBattle(hero.fight.room, 0)
+
+		r.lastMoved = limit
+		w.expireResidentTrainingTeam(hero, limit)
+		if hero.party != nil || member.party != nil {
+			t.Error("recent movement cannot renew the patrol past its travel limit")
+			return
+		}
+		w.startBattleEncounter(hero, []*battle.Fighter{battle.NewEnemy(spec, battle.EnemySlot(0), bd.Skills, w.rnd)}, nil, nil, area)
+		if hero.fight == nil || !w.residentEscapesWildEncounter(hero, hero.fight) {
+			t.Error("the solo resident should still skip ghost-only encounters")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("the cave patrol caught a world panic")
 	}
 }

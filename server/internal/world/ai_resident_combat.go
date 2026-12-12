@@ -194,6 +194,11 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 			e.aiActor.resident.returning || !residentOwnTeam(e)
 	}
 	if e.aiActor.angelCombat == angelFangHunt {
+		if w.residentPatrolsEarthFangArea(e) && residentOwnTeam(e) {
+			// Let the expedition use ordinary danger checks. A forced escape
+			// from a ghost-only encounter would disband the leader's party.
+			return false
+		}
 		for _, enemy := range room.b.F {
 			// 魔兽帖尼布 is the source named by the quest. Ghost-only
 			// encounters consume supplies without advancing this objective.
