@@ -602,9 +602,16 @@ func (w *World) residentCurrentWork(e *entity) residentWorkItem {
 // and Danna retreats come back to the quest's own native checkpoint.
 var residentLedgerSelfResumingQuests = map[string]bool{"five-brothers": true}
 
+// residentLedgerSelfResuming takes a bare quest ID, a ledger work key
+// ("quest:five-brothers") or a shared assist ID with the player quest prefix.
 func residentLedgerSelfResuming(id string) bool {
-	return residentLedgerSelfResumingQuests[strings.TrimPrefix(id, playerQuestPrefix)]
+	id = strings.TrimPrefix(id, residentLedgerQuestKey)
+	id = strings.TrimPrefix(id, playerQuestPrefix)
+	return residentLedgerSelfResumingQuests[id]
 }
+
+// residentLedgerQuestKey prefixes a quest's ledger work key.
+const residentLedgerQuestKey = "quest:"
 
 func programCategory(w *World, id string) string {
 	if program := w.aiActors.scripts[id]; program != nil {

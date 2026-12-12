@@ -494,3 +494,43 @@ func TestResidentWorkBlockExpiredAndReReportedSettlesOnce(t *testing.T) {
 		}
 	})
 }
+
+// Codex review of #677: a five brothers quest bid, keyed "quest:five-brothers"
+// like any quest, is booked when blocked but neither held back nor given a
+// filler; an ordinary quest with the same gap gets both (the control).
+func TestResidentWorkBlockBooksOnlySelfResumingQuests(t *testing.T) {
+	for _, quest := range []string{"five-brothers", "adult-rite"} {
+		w, _, _ := setup(t)
+		w.Do(func() {
+			e, _, _ := ledgerResident(t, w, "on")
+			r := e.aiActor.resident
+			e.char.Gold = 0
+			w.observeResidentWorkLedger(e)
+			bid := residentBid{Goal: "quest", Quest: quest, Rate: 5}
+			key := residentBidWorkKey(bid)
+			if key != "quest:"+quest || residentLedgerSelfResuming(key) != (quest == "five-brothers") {
+				t.Fatalf("%s: key %q", quest, key)
+			}
+			r.intent = residentIntent{Goal: "quest", Reason: "原有逻辑", Until: w.now().Add(time.Minute), Ranking: &[13]residentBid{bid}}
+			w.blockResidentWork(e, key, residentBlockGold, "缺石币", residentWorkNeed{Gold: 300})
+			w.observeResidentWorkLedger(e)
+			b := r.workLedger.block(key)
+			if b == nil || w.aiActors.workLedgerStats.Blocks != 1 {
+				t.Fatalf("%s: the block is booked: %+v", quest, b)
+			}
+			ranking := &[13]residentBid{bid, {Goal: "market", Rate: 1}}
+			w.deferBlockedResidentBids(e, ranking)
+			if quest == "five-brothers" {
+				if w.residentWorkBlocked(e, bid) || ranking[0].Quest != quest || b.Filler != nil || b.Fill ||
+					w.aiActors.workLedgerStats.Fillers != 0 || r.intent.Reason != "原有逻辑" || w.residentWorkFillerPending(e) {
+					t.Fatalf("five brothers is booked only: blocked=%v filler=%+v intent=%+v", w.residentWorkBlocked(e, bid), b.Filler, r.intent)
+				}
+				return
+			}
+			if !w.residentWorkBlocked(e, bid) || ranking[0].Goal != "market" || b.Filler == nil ||
+				!strings.HasPrefix(r.intent.Reason, "补缺") {
+				t.Fatalf("an ordinary quest is held back and filled: blocked=%v filler=%+v intent=%+v", w.residentWorkBlocked(e, bid), b.Filler, r.intent)
+			}
+		})
+	}
+}
