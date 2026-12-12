@@ -185,24 +185,46 @@ test("old points without a map are unknown: checked here, never ended at once on
   assert.equal(assist.status, "第 1 行无法到达 109, 51");
 });
 
+// panel gives the route-point controls plain objects so the panel state can
+// be read without a page.
+function panel(assist) {
+  Object.assign(assist, { routePoints: {}, routePointsText: {}, clearRouteButton: {}, resetRouteButton: {} });
+  return () => {
+    assist.renderRoutePoints(false);
+    return { hidden: assist.routePoints.hidden, text: assist.routePointsText.textContent,
+      clear: !assist.clearRouteButton.hidden, reset: !assist.resetRouteButton.hidden };
+  };
+}
+
 test("clear removes only the map-page points (#670)", (t) => {
-  // A mixed route: hand-written walks and old points without a map stay.
-  const mixed = "walkpos 1 2 # 地图 3 凯菈村\nwalkpos 7 8\n走到 4 5\nmovement.walk_to 6 6\nwalkpos 3 3 # 手写\nencounter 2\nwaitbattle\nend";
-  assert.equal(clearRoutePoints(mixed), "walkpos 7 8\n走到 4 5\nmovement.walk_to 6 6\nwalkpos 3 3 # 手写\nencounter 2\nwaitbattle\nend");
+  // The map page records the lines it wrote; a hand-written line with the
+  // same map comment, other walks and comments all stay.
+  const point = "walkpos 1 2 # 地图 3 凯菈村";
+  const mixed = `${point}\nwalkpos 1 2 # 地图 3 凯菈村\nwalkpos 7 8\n走到 4 5\nmovement.walk_to 6 6\nwalkpos 3 3 # 手写\nencounter 2\nwaitbattle\nend`;
+  assert.equal(clearRoutePoints(mixed, [point]),
+    "walkpos 1 2 # 地图 3 凯菈村\nwalkpos 7 8\n走到 4 5\nmovement.walk_to 6 6\nwalkpos 3 3 # 手写\nencounter 2\nwaitbattle\nend");
+  assert.equal(clearRoutePoints(mixed), mixed, "without a record nothing is taken for a map-page point");
   const old = "walkpos 109 51\nencounter 1\nwaitbattle\nend";
-  assert.equal(clearRoutePoints(old), old, "old points without a map are not taken for map-page points");
-  assert.equal(clearRoutePoints("walkpos 1 2 # 地图 3"), "# walkpos X Y\n# waitmap 楼层号\nencounter 1\nwaitbattle\nend");
+  assert.equal(clearRoutePoints(old, []), old, "old points without a map are not taken for map-page points");
+  // Only comments left: the text stays, not the default encounter script.
+  assert.equal(clearRoutePoints(`# 我的笔记\n${point}`, [point]), "# 我的笔记");
+  assert.equal(clearRoutePoints(point, [point]), "# walkpos X Y\n# waitmap 楼层号\nencounter 1\nwaitbattle\nend");
   const { assist, field } = harness();
+  const view = panel(assist);
   assist.profile.mode = "route";
   assist.profile.route = "walkpos 9 9 # 地图 2000\nencounter 1\nend";
-  assert.throws(() => assist.start(0), /清除选点/);
+  assist.profile.points = ["walkpos 9 9 # 地图 2000"];
+  assert.deepEqual(view(), { hidden: false, text: "已选 1 个点 · 地图 2000", clear: true, reset: false });
+  assert.throws(() => assist.start(0), /点「清除选点」后/);
   assist.clearRoute();
   assert.equal(assist.profile.route, "encounter 1\nend");
+  assert.deepEqual(assist.profile.points, []);
   assist.start(0);
   assert.ok(assist.run);
   // While a route is paused on the wrong map, clearing ends it.
   assist.finish("待命");
   assist.profile.route = "walkpos 6 5 # 地图 1\nend";
+  assist.profile.points = ["walkpos 6 5 # 地图 1"];
   assist.start(0);
   assist.pause();
   field.floor = 2000;
@@ -221,10 +243,75 @@ test("clear removes only the map-page points (#670)", (t) => {
   const answers = [false, true];
   globalThis.confirm = () => answers.shift();
   assist.profile.route = old;
+  assert.deepEqual(view(), { hidden: false, text: "另有 1 行移动指令不是地图页选点", clear: false, reset: true });
   assist.clearRoute(true);
   assert.equal(assist.profile.route, old);
   assist.clearRoute(true);
   assert.equal(assist.profile.route, "# walkpos X Y\n# waitmap 楼层号\nencounter 1\nwaitbattle\nend");
+});
+
+test("each map mismatch names a recovery the panel shows and that works (#670)", (t) => {
+  const confirmBefore = globalThis.confirm;
+  t.after(() => {
+    if (confirmBefore === undefined) delete globalThis.confirm;
+    else globalThis.confirm = confirmBefore;
+  });
+  globalThis.confirm = () => true;
+  for (const line of ["chmap 5 5 # 地图 2000", "waitpos 5 5 # 地图 2000", "走到 5 5 # 地图 2000", "movement.walk_to 5 5 # 地图 2000", "walkpos 5 5 # 地图 2000"]) {
+    const { assist } = harness();
+    const view = panel(assist);
+    assist.profile.mode = "route";
+    assist.profile.route = `${line}\nwaitmap 2000\nend`;
+    assert.throws(() => assist.start(0), /点「重置路线」后/, line);
+    assert.equal(view().reset, true, line);
+    assert.equal(view().clear, false, line);
+    assist.clearRoute(true);
+    assert.doesNotThrow(() => assist.start(0), line);
+  }
+  // A map-page point beside a hand-written line: each gets its own action.
+  const { assist } = harness();
+  const view = panel(assist);
+  const point = "walkpos 9 9 # 地图 2000";
+  assist.profile.mode = "route";
+  assist.profile.route = `${point}\nwaitpos 4 5 # 地图 1\nend`;
+  assist.profile.points = [point];
+  assert.throws(() => assist.start(0), /点「清除选点」后/);
+  assert.deepEqual([view().clear, view().reset], [true, true]);
+  assist.clearRoute();
+  assert.equal(assist.profile.route, "waitpos 4 5 # 地图 1\nend", "the hand-written line stays");
+  assert.doesNotThrow(() => assist.start(0));
+});
+
+test("lines after end do not block the start (#670)", () => {
+  const { assist, field } = harness();
+  assist.profile.mode = "route";
+  assist.profile.route = "walkpos 6 5 # 地图 1\nend\nwalkpos 9 9 # 地图 2000";
+  assist.start(0);
+  assert.deepEqual(field.target, [6, 5]);
+  assert.equal(routeFloorProblem(parseRoute("end\nwalkpos 9 9 # 地图 2000"), field), null);
+});
+
+test("a pause after a sent map change confirms the new map on resume (#670)", () => {
+  for (const route of ["chmap 5 5 # 地图 1\nwaitmap 2\nencounter 1\nend", "chmap 5 5\nwaitmap 2\nencounter 1\nend"]) {
+    const { assist, field } = harness();
+    let moves = 0;
+    assist.move = (f, point) => { moves++; f.target = point; assist.target = { field: f, point }; };
+    field.plainWalkable = (x) => x !== 5;
+    assist.profile.mode = "route";
+    assist.profile.route = route;
+    assist.start(0);
+    assert.equal(moves, 1, route);
+    // Paused before the route tick sees the new map.
+    assist.pause();
+    field.floor = 2;
+    assist.floorEntered();
+    assist.resume(10);
+    assert.equal(assist.run.paused, false, route);
+    assert.ok(assist.run.cursor >= 1, route);
+    assist.tick(20);
+    assert.equal(assist.run.cursor, 2, route);
+    assert.equal(moves, 1, `${route}: no second move`);
+  }
 });
 
 test("route confirms floor then counts a real battle result", () => {

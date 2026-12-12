@@ -2,6 +2,7 @@ const labels = { train: "练级", capture: "抓宠", route: "路线" };
 const initial = {
   mode: "train", hp: 30, name: "", level: 1, captureHp: 45,
   destination: null,
+  points: [],
   route: "# walkpos X Y\n# waitmap 楼层号\nencounter 1\nwaitbattle\nend",
 };
 const defaultPolicy = { reduce: true, stationary: true, recovery: false, autoFlee: false, medicine: true, spirits: true, waterBreath: false,
@@ -99,7 +100,7 @@ export function floorLabel(field, floor, saved = "") {
 // point without its map is unknown when it cannot be reached here (#670).
 export function routeFloorProblem(steps, field, { cursor = 0, local = false } = {}) {
   for (const step of steps.slice(cursor)) {
-    if (step.op === "floor") return null;
+    if (step.op === "floor" || step.op === "stop") return null; // lines after end never run
     if (!["walk", "exit", "position"].includes(step.op)) continue;
     if (step.floor !== undefined) {
       if (step.floor !== field.floor) {
@@ -118,16 +119,27 @@ export function routeFloorProblem(steps, field, { cursor = 0, local = false } = 
   return null;
 }
 
-// mapPointLine matches a point the map page added: a walk line carrying its
-// map. A hand-written walk line, or an old point without its map, has no
-// such mark and is never taken for one.
-const mapPointLine = /^\s*walkpos\s+\d+\s+\d+\s*#\s*地图\s+\d+/i;
+// mapPointLines lists the route lines that are map-page points: the lines
+// the map page wrote and recorded in the profile's points. A hand-written
+// line, even one with the same map comment, is not among them.
+export function mapPointLines(route, points = []) {
+  const left = [...points];
+  const found = new Set();
+  route.split(/\r?\n/).forEach((line, index) => {
+    const at = left.indexOf(line.trim());
+    if (at < 0) return;
+    left.splice(at, 1);
+    found.add(index + 1);
+  });
+  return found;
+}
 
 // clearRoutePoints removes the map-page points from a route and keeps every
-// other line, hand-written walks included.
-export function clearRoutePoints(route) {
-  const kept = route.split(/\r?\n/).filter((line) => !mapPointLine.test(line));
-  return kept.some((line) => line.split("#", 1)[0].trim()) ? kept.join("\n") : initial.route;
+// other line, hand-written lines and comments included.
+export function clearRoutePoints(route, points = []) {
+  const marked = mapPointLines(route, points);
+  const kept = route.split(/\r?\n/).filter((_, index) => !marked.has(index + 1));
+  return kept.some((line) => line.trim()) ? kept.join("\n") : initial.route;
 }
 
 const chainLabels = { ready: "已满足", supplied: "由前段提供", missing: "还缺条件" };
@@ -852,6 +864,7 @@ export class FieldAssist {
       level: Number(this.level.value), captureHp: Number(this.captureHp.value),
       route: this.routeText.value,
       destination: this.profile.destination,
+      points: this.profile.points ?? [],
     };
     this.syncFields();
     this.render();
@@ -951,6 +964,7 @@ export class FieldAssist {
       !/^(?:#|(?:walkpos|走到|chmap|waitpos|waitmap|等待地图)(?:[\s,]|$))/i.test(line.trim()));
     lines.splice(firstAction < 0 ? lines.length : firstAction, 0, command);
     this.routeText.value = lines.join("\n");
+    this.profile.points = [...(this.profile.points ?? []), command];
     this.readProfile();
     this.catalogID = "";
     this.catalogSelect.value = "";
@@ -1029,16 +1043,22 @@ export class FieldAssist {
   // them (#670).
   renderRoutePoints(busy) {
     let steps = [];
-    try { steps = parseRoute(this.profile.route).filter((step) => step.op === "walk"); } catch { /* nothing to show */ }
+    try { steps = parseRoute(this.profile.route).filter((step) => ["walk", "exit", "position"].includes(step.op)); } catch { /* nothing to show */ }
+    const marked = mapPointLines(this.profile.route, this.profile.points);
+    const points = steps.filter((step) => marked.has(step.line));
+    const others = steps.filter((step) => !marked.has(step.line));
     this.routePoints.hidden = !!this.catalogID || !steps.length;
     if (this.routePoints.hidden) return;
     const { field } = this.host.state();
-    const names = [...new Set(steps.map((step) => step.floor === undefined ? "未记录地图" : floorLabel(field, step.floor, step.floorName)))];
-    this.routePointsText.textContent = `已选 ${steps.length} 个点 · ${names.join("、")}`;
-    this.clearRouteButton.hidden = !steps.some((step) => step.floor !== undefined);
-    // Walks without a map (old points or hand-written lines) cannot be told
-    // apart, so they go only with the whole route, after a confirmation.
-    this.resetRouteButton.hidden = !steps.some((step) => step.floor === undefined);
+    const names = [...new Set(points.map((step) => floorLabel(field, step.floor, step.floorName)))];
+    this.routePointsText.textContent = [
+      points.length ? `已选 ${points.length} 个点 · ${names.join("、")}` : "",
+      others.length ? `另有 ${others.length} 行移动指令不是地图页选点` : "",
+    ].filter(Boolean).join(" · ");
+    this.clearRouteButton.hidden = !points.length;
+    // Other movement lines (hand-written, or old points saved without their
+    // map) cannot be told apart, so they go only with the whole route.
+    this.resetRouteButton.hidden = !others.length;
     this.clearRouteButton.disabled = this.resetRouteButton.disabled = busy && !this.run?.paused;
   }
 
@@ -1046,13 +1066,20 @@ export class FieldAssist {
   // once the player confirms.
   clearRoute(reset = false) {
     if (this.serverTask || this.run && !this.run.paused) return;
-    if (reset && !confirm("这条路线里有没有记录地图的走位（旧选点或手写），无法单独清除。要把整条路线重置为默认吗？")) return;
+    if (reset && !confirm("这条路线里有不是地图页选点的移动指令（手写或旧选点），无法单独清除。要把整条路线重置为默认吗？")) return;
     const label = reset ? "已重置路线" : "已清除选点";
     if (this.run) this.finish(label);
-    this.profile.route = reset ? initial.route : clearRoutePoints(this.profile.route);
+    this.profile.route = reset ? initial.route : clearRoutePoints(this.profile.route, this.profile.points);
+    this.profile.points = [];
     if (this.routeText) this.routeText.value = this.profile.route;
     if (this.message) this.message.textContent = `${label}，请在地图页重新选点`;
     if (this.hud) this.readProfile();
+  }
+
+  // routeRemedy names the panel action that removes a route line: 清除选点
+  // for a map-page point, otherwise 重置路线 (#670).
+  routeRemedy(step) {
+    return mapPointLines(this.profile.route, this.profile.points).has(step.line) ? "清除选点" : "重置路线";
   }
 
   // checkRouteFloor refuses to start a route whose first points are on
@@ -1060,7 +1087,8 @@ export class FieldAssist {
   checkRouteFloor(steps, field, local, cursor = 0) {
     const problem = routeFloorProblem(steps, field, { cursor, local });
     if (!problem) return;
-    throw new Error(`${problem.message}。请先前往该地图，或点「${problem.kind === "unknown" ? "重置路线" : "清除选点"}」后重新选点`);
+    if (!local) throw new Error(`第 ${problem.step.line} 行的${problem.message}，请先前往该地图`);
+    throw new Error(`${problem.message}。请先前往该地图，或点「${this.routeRemedy(problem.step)}」后重新选点`);
   }
 
   // routeFloorPause pauses a running route whose next point is on another
@@ -1370,8 +1398,13 @@ export class FieldAssist {
 
   // reenterRouteStep starts a movement line afresh after a pause, so a
   // player who moved meanwhile is checked from where they now are (#670).
+  // A move already sent towards a map change stays pending: the next tick
+  // confirms the new map against the following waitmap line.
   reenterRouteStep(run) {
-    if (run.mode === "route" && ["walk", "exit", "position"].includes(run.steps[run.cursor]?.op)) run.entered = false;
+    const step = run.steps[run.cursor];
+    if (run.mode !== "route" || !["walk", "exit", "position"].includes(step?.op)) return;
+    if (run.walkIssued && run.steps[run.cursor + 1]?.op === "floor") return;
+    run.entered = false;
   }
 
   // unknownFloorPause pauses, instead of ending, a map-page route whose first
