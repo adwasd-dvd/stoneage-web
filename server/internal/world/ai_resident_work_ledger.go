@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"hash/fnv"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -164,6 +165,15 @@ type residentWorkResume struct {
 	NextTry  time.Time   `json:"nextTry,omitzero"`
 }
 
+// residentWorkLifeEnd is the ended life's wish progress, kept for a review
+// that runs later.
+type residentWorkLifeEnd struct {
+	Life     int64              `json:"life"`
+	At       time.Time          `json:"at"`
+	Progress map[string]float64 `json:"progress"`
+	Gaps     map[string]string  `json:"gaps,omitempty"`
+}
+
 type residentWorkLedger struct {
 	Wishes      []residentWish      `json:"wishes"`
 	WishChanged time.Time           `json:"wishChanged,omitzero"`
@@ -176,6 +186,12 @@ type residentWorkLedger struct {
 	Resume      *residentWorkResume `json:"resume,omitempty"`
 	NextID      int                 `json:"nextId"`
 	RecordedMix string              `json:"recordedMix,omitempty"`
+	// Life is the character the ledger belongs to (its ID, distinct for
+	// every life even at the same rebirth count). Ended is set when that
+	// life ended while the switch was off; the review of the ended life then
+	// runs when the switch is on again.
+	Life  int64                `json:"life,omitempty"`
+	Ended *residentWorkLifeEnd `json:"ended,omitempty"`
 
 	// Per-session observation state; not saved.
 	observed     bool
@@ -200,6 +216,11 @@ func (l *residentWorkLedger) clone() *residentWorkLedger {
 		}
 	}
 	c.Stack = slices.Clone(l.Stack)
+	if l.Ended != nil {
+		ended := *l.Ended
+		ended.Progress, ended.Gaps = maps.Clone(l.Ended.Progress), maps.Clone(l.Ended.Gaps)
+		c.Ended = &ended
+	}
 	if l.Resume != nil {
 		resume := *l.Resume
 		c.Resume = &resume
@@ -519,7 +540,7 @@ func (w *World) residentCurrentWork(e *entity) residentWorkItem {
 		program := w.aiActors.scripts[run.id]
 		item := residentWorkItem{Key: "script:" + run.id, Title: run.title, Bid: residentBid{Goal: "script", Script: run.id}}
 		item.Wishes = residentWorkWishes(item.Bid.Goal, program != nil && program.Category != "", programCategory(w, run.id))
-		item.Resumable = program != nil && w.residentSharedAssistProgram(program)
+		item.Resumable = program != nil && w.residentSharedAssistProgram(program) && !residentLedgerSelfResuming(run.id)
 		return item
 	}
 	if run := r.script; run != nil {
@@ -528,7 +549,7 @@ func (w *World) residentCurrentWork(e *entity) residentWorkItem {
 		if quest != "" {
 			bid := residentBid{Goal: "quest", Quest: quest}
 			return residentWorkItem{Key: "quest:" + quest, Title: title, Bid: bid,
-				Wishes: residentWorkWishes("quest", false, ""), Resumable: true}
+				Wishes: residentWorkWishes("quest", false, ""), Resumable: !residentLedgerSelfResuming(quest)}
 		}
 		var bid residentBid
 		switch {
@@ -547,9 +568,19 @@ func (w *World) residentCurrentWork(e *entity) residentWorkItem {
 	}
 	if intentLive && r.intent.Goal == "quest" && selected.Quest != "" && r.activity == activityQuest {
 		return residentWorkItem{Key: "quest:" + selected.Quest, Title: residentLedgerQuestTitle(selected.Quest),
-			Bid: residentBid{Goal: "quest", Quest: selected.Quest}, Wishes: residentWorkWishes("quest", false, ""), Resumable: true}
+			Bid: residentBid{Goal: "quest", Quest: selected.Quest}, Wishes: residentWorkWishes("quest", false, ""),
+			Resumable: !residentLedgerSelfResuming(selected.Quest)}
 	}
 	return residentWorkItem{}
+}
+
+// residentLedgerSelfResumingQuests are booked but never resumed by the
+// ledger (#615 plan): the five brothers chain, whose Jiajia crystal, Tear Sea
+// and Danna retreats come back to the quest's own native checkpoint.
+var residentLedgerSelfResumingQuests = map[string]bool{"five-brothers": true}
+
+func residentLedgerSelfResuming(id string) bool {
+	return residentLedgerSelfResumingQuests[strings.TrimPrefix(id, playerQuestPrefix)]
 }
 
 func programCategory(w *World, id string) string {
@@ -605,11 +636,20 @@ func residentWorkWishes(goal string, scripted bool, category string) []string {
 // the personality, career and current work when missing (old saves too).
 func (w *World) ensureResidentWorkLedger(e *entity) *residentWorkLedger {
 	r := e.aiActor.resident
-	if r.workLedger != nil {
-		return r.workLedger
+	if l := r.workLedger; l != nil {
+		switch {
+		case l.Ended != nil || l.Life != 0 && l.Life != e.char.ID:
+			// A ledger from an earlier life (it ended while the switch was
+			// off): review that life now; nothing of its stack carries over.
+			return w.settleResidentWorkLife(e, l)
+		case l.Life == 0:
+			l.Life = e.char.ID // a ledger saved before lives were recorded
+		}
+		return l
 	}
 	now := w.now()
-	l := &residentWorkLedger{Wishes: chooseResidentWishes(r.disposition, e.aiActor.key, nil, 0), Trans: e.char.Trans, NextID: 1}
+	l := &residentWorkLedger{Wishes: chooseResidentWishes(r.disposition, e.aiActor.key, nil, 0), Trans: e.char.Trans, NextID: 1,
+		Life: e.char.ID}
 	for i := range l.Wishes {
 		l.Wishes[i].Since = now
 	}
@@ -1168,17 +1208,72 @@ func (l *residentWorkLedger) wishStuck(id string) bool {
 // stalled, weights moved halfway toward an even split, lines cleared. The
 // 24-hour wish cooldown does not apply here; nothing here triggers a
 // reincarnation.
-func (w *World) reincarnateResidentWorkLedger(e *entity, successor residentDisposition, key string) (*residentWorkLedger, string) {
+func (w *World) reincarnateResidentWorkLedger(e *entity, successor residentDisposition, key string, life int64) (*residentWorkLedger, string) {
 	old := e.aiActor.resident.workLedger
 	if old == nil {
 		return nil, ""
 	}
 	if w.residentLedgerMode() == residentLedgerOff {
 		// Off keeps an existing ledger as it is (Codex review of #663): the
-		// successor carries it unreviewed, and the review runs once the
-		// switch is on again (a changed rebirth count triggers it).
-		return old.clone(), ""
+		// successor carries it unreviewed with the ended life's progress,
+		// and the review runs once the switch is on again.
+		kept := old.clone()
+		if kept.Ended == nil {
+			if kept.Life == 0 {
+				kept.Life = e.char.ID
+			}
+			end := &residentWorkLifeEnd{Life: kept.Life, At: w.now(), Progress: map[string]float64{}, Gaps: map[string]string{}}
+			for _, wish := range old.Wishes {
+				if t := residentWishTemplateByID(wish.ID); t != nil {
+					end.Progress[wish.ID], end.Gaps[wish.ID] = t.progress(w, e)
+				}
+			}
+			kept.Ended = end
+		}
+		return kept, ""
 	}
+	next, lesson := w.reviewResidentWorkLife(old, func(t *residentWishTemplate) (float64, string) { return t.progress(w, e) }, successor, key)
+	next.Life = life
+	return next, lesson
+}
+
+// settleResidentWorkLife reviews a life that ended while the switch was off,
+// from the progress recorded at its end, and starts the current life's
+// ledger. The old stack, resume and blocks stay with the old life.
+func (w *World) settleResidentWorkLife(e *entity, old *residentWorkLedger) *residentWorkLedger {
+	r := e.aiActor.resident
+	progress := func(t *residentWishTemplate) (float64, string) {
+		if old.Ended != nil {
+			if v, ok := old.Ended.Progress[t.ID]; ok {
+				return v, old.Ended.Gaps[t.ID]
+			}
+		}
+		for _, wish := range old.Wishes { // no end record: the last review
+			if wish.ID == t.ID {
+				return max(wish.Last, wish.Start, 0), ""
+			}
+		}
+		return 0, ""
+	}
+	generation := 0
+	if r.livelihood != nil {
+		generation = r.livelihood.Generation
+	}
+	next, lesson := w.reviewResidentWorkLife(old, progress, r.disposition, fmt.Sprintf("%s:career:%d", e.aiActor.key, generation))
+	next.Life, next.Trans = e.char.ID, e.char.Trans
+	r.workLedger = next
+	now := w.now()
+	w.measureResidentWishes(e, next)
+	w.rebuildResidentWorkPlan(e, next, now)
+	next.Reviewed, next.Tidied = now, now
+	w.recordAIProfile(e.aiActor, "台账", lesson)
+	return next
+}
+
+// reviewResidentWorkLife reviews an ended life (progress gives each wish's
+// final progress) and returns the next life's ledger and the lesson.
+func (w *World) reviewResidentWorkLife(old *residentWorkLedger, progress func(*residentWishTemplate) (float64, string),
+	successor residentDisposition, key string) (*residentWorkLedger, string) {
 	var notes []string
 	var keep []residentWish
 	var stalled []string
@@ -1188,7 +1283,7 @@ func (w *World) reincarnateResidentWorkLedger(e *entity, successor residentDispo
 		if t == nil {
 			continue
 		}
-		v, gap := t.progress(w, e)
+		v, gap := progress(t)
 		start := max(0, wish.Start)
 		if v-start < 0.02 {
 			stalled = append(stalled, wish.ID)

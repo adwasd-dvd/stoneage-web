@@ -441,7 +441,7 @@ func (w *World) replaceResidentCareer(e *entity, points float64) bool {
 	}
 	history := appendAIMilestone(slices.Clone(retired.History), aiActorMilestone{At: now.Unix(), Kind: "新生涯", Text: born})
 	// The work ledger reviews the ended life before the wishes carry over (#615).
-	if ledger, lesson := w.reincarnateResidentWorkLedger(e, successor.disposition, fmt.Sprintf("%s:career:%d", p.key, generation)); ledger != nil {
+	if ledger, lesson := w.reincarnateResidentWorkLedger(e, successor.disposition, fmt.Sprintf("%s:career:%d", p.key, generation), fresh.ID); ledger != nil {
 		successor.workLedger = ledger
 		if lesson != "" {
 			history = appendAIMilestone(history, aiActorMilestone{At: now.Unix(), Kind: "台账", Text: lesson})
