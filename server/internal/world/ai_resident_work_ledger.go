@@ -1170,8 +1170,14 @@ func (l *residentWorkLedger) wishStuck(id string) bool {
 // reincarnation.
 func (w *World) reincarnateResidentWorkLedger(e *entity, successor residentDisposition, key string) (*residentWorkLedger, string) {
 	old := e.aiActor.resident.workLedger
-	if w.residentLedgerMode() == residentLedgerOff || old == nil {
+	if old == nil {
 		return nil, ""
+	}
+	if w.residentLedgerMode() == residentLedgerOff {
+		// Off keeps an existing ledger as it is (Codex review of #663): the
+		// successor carries it unreviewed, and the review runs once the
+		// switch is on again (a changed rebirth count triggers it).
+		return old.clone(), ""
 	}
 	var notes []string
 	var keep []residentWish

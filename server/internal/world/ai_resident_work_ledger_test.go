@@ -366,8 +366,9 @@ func TestResidentWorkLedgerReincarnationReviewsTheLife(t *testing.T) {
 			t.Fatalf("weights move toward even and sum to 100: %+v", next.Wishes)
 		}
 		w.EnableResidentWorkLedger("off")
-		if next, _ := w.reincarnateResidentWorkLedger(e, newResidentDisposition("other"), "other"); next != nil {
-			t.Fatal("off mode hands no ledger to the successor")
+		if next, lesson := w.reincarnateResidentWorkLedger(e, newResidentDisposition("other"), "other"); next == nil || lesson != "" ||
+			len(next.Wishes) != 2 || next.Wishes[0].Weight != 70 {
+			t.Fatalf("off mode hands the ledger over unchanged and unreviewed: %+v %q", next, lesson)
 		}
 	})
 }
@@ -430,4 +431,55 @@ func lowFirst(l *residentWorkLedger) {
 		l.Wishes[i].Weight = rest / (len(l.Wishes) - 1)
 	}
 	normalizeResidentWishes(l.Wishes)
+}
+
+// Codex review of #663: a rebirth while the switch is off keeps the ledger;
+// the save carries it, and turning the switch on again picks it up.
+func TestResidentWorkLedgerSurvivesARebirthWhileOff(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, _, program := ledgerResident(t, w, "on")
+		p := e.aiActor
+		w.observeResidentWorkLedger(e)
+		w.startResidentScript(e, program)
+		w.observeResidentWorkLedger(e)
+		w.finishResidentScript(e, "先处理补给或队伍活动", false)
+		before := p.resident.workLedger.clone()
+		if before == nil || len(before.Entries) == 0 {
+			t.Fatal("the ledger has lines before the rebirth")
+		}
+		w.EnableResidentWorkLedger("off")
+		p.resident.livelihood = &residentLivelihood{Generation: 1, Started: w.now().Add(-time.Hour),
+			Reincarnate: &residentReincarnation{Cause: "测试"}}
+		if !w.replaceResidentCareer(e, 0) {
+			t.Fatal("the rebirth failed")
+		}
+		raw, err := w.db.GetKV(t.Context(), p.key)
+		if err != nil || raw == "" {
+			t.Fatalf("no successor save: %v", err)
+		}
+		var saved aiActorSave
+		if err := json.Unmarshal([]byte(raw), &saved); err != nil {
+			t.Fatal(err)
+		}
+		if saved.WorkLedger == nil || saved.WorkLedger.wishMix() != before.wishMix() || len(saved.WorkLedger.Entries) != len(before.Entries) {
+			t.Fatalf("the successor save keeps the ledger unchanged: %+v", saved.WorkLedger)
+		}
+		for _, event := range p.history {
+			if event.Kind == "台账" && strings.Contains(event.Text, "上一世") {
+				t.Fatal("no review while off")
+			}
+		}
+		if p.resident.workLedger == nil || p.resident.workLedger.wishMix() != before.wishMix() {
+			t.Fatal("the live successor keeps the ledger too")
+		}
+		// On again: the same ledger is used, not a new one.
+		w.EnableResidentWorkLedger("on")
+		e = w.placeAIActor(p, fishingVillage, 91, 90)
+		w.observeResidentWorkLedger(e)
+		w.observeResidentWorkLedger(e)
+		if l := p.resident.workLedger; l == nil || l.wishMix() != before.wishMix() || l.NextID < before.NextID {
+			t.Fatalf("turning the switch on again continues the kept ledger: %+v", l)
+		}
+	})
 }
