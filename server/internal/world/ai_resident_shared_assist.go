@@ -17,6 +17,14 @@ const residentSharedAssistPatience = 3 * time.Minute
 // interaction (a window, a follower state) to end.
 const residentSharedAssistBusyPatience = 2 * time.Minute
 
+// residentSharedAssistQuickPauses pauses in a row, each within
+// residentSharedAssistQuickPause of the last automatic resume, hand the
+// task back: the remedy is being undone as fast as it is made.
+const (
+	residentSharedAssistQuickPause  = 30 * time.Second
+	residentSharedAssistQuickPauses = 6
+)
+
 // residentSharedAssist is the plan layer's hold on a task it started in the
 // shared assist executor (#532). The handle belongs to one entity: a resident
 // that leaves and comes back gets a new entity, and the old handle can no
@@ -27,14 +35,18 @@ const residentSharedAssistBusyPatience = 2 * time.Minute
 // care marks a clinic or charm run, which the resident paces on its own step
 // and settles by the care rules instead of the script-trial ones.
 type residentSharedAssist struct {
-	entity     *entity
-	task       *playerAssistTask
-	care       careKind
-	id, title  string
-	startedAt  time.Time
-	pausedAt   time.Time
-	closed     bool
-	lastResult assistTaskResult
+	entity    *entity
+	task      *playerAssistTask
+	care      careKind
+	id, title string
+	startedAt time.Time
+	pausedAt  time.Time
+	resumedAt time.Time
+	// quickPauses counts pauses that came soon after the last resume; a
+	// remedy that keeps being undone hands back instead of cycling.
+	quickPauses int
+	closed      bool
+	lastResult  assistTaskResult
 }
 
 // residentSharedAssistHandback is what the plan layer learns when a task is
@@ -143,7 +155,9 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 	run.lastResult = result
 	switch result.State {
 	case assistTaskRunning:
-		run.pausedAt = time.Time{}
+		if !run.pausedAt.IsZero() {
+			run.pausedAt, run.resumedAt = time.Time{}, w.now()
+		}
 		return true
 	case assistTaskCompleted:
 		w.closeResidentSharedAssist(e.aiActor, run, "已完成")
@@ -155,8 +169,16 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 	now := w.now()
 	if run.pausedAt.IsZero() {
 		run.pausedAt = now
+		if !run.resumedAt.IsZero() && now.Sub(run.resumedAt) < residentSharedAssistQuickPause {
+			run.quickPauses++
+		} else {
+			run.quickPauses = 0
+		}
 	}
 	wait, why, recover := w.residentSharedAssistWait(e, run, now.Sub(run.pausedAt))
+	if wait && run.quickPauses >= residentSharedAssistQuickPauses {
+		wait, why, recover = false, "反复暂停", residentGoalRecovery{}
+	}
 	if wait {
 		return true
 	}

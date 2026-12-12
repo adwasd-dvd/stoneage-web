@@ -194,6 +194,33 @@ func TestResidentRoutePetPauseSwapsAndResumes(t *testing.T) {
 		if task.state != "running" {
 			t.Fatalf("executor did not continue after the swap: %s %s", task.state, task.detail)
 		}
+		w.stepResidentSharedAssist(e)
+
+		// The resident's own battle pet choice keeps the held route's pet.
+		task.training = &playerAssistTraining{destination: residentTrainingDestination{script: route}}
+		e.pets.Battle = mainSlot
+		w.improveResidentBattlePet(e)
+		if e.pets.Battle != slot {
+			t.Fatalf("battle pet choice must keep the goal segment's route pet: battle=%d", e.pets.Battle)
+		}
+
+		// A remedy that keeps being undone hands back instead of cycling.
+		for i := 0; ; i++ {
+			if i > 2*residentSharedAssistQuickPauses {
+				t.Fatal("quick pause cycle never handed back")
+			}
+			e.pets.Battle = mainSlot
+			w.pausePlayerAssistUntil(e, assistReasonPetLoyalty, "请准备符合这条路线等级、忠诚和体力要求的出战宠物",
+				assistResumeCondition{petRoute: route})
+			if !w.stepResidentSharedAssist(e) {
+				break
+			}
+			w.advanceAssistTask(e, task)
+			w.stepResidentSharedAssist(e)
+		}
+		if last := p.history[len(p.history)-1]; last.Kind != "辅助交回" || !strings.Contains(last.Text, "反复暂停") {
+			t.Errorf("cycle handback entry: %+v", last)
+		}
 	})
 }
 
