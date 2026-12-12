@@ -143,7 +143,7 @@ func (b *Battle) strikeTogether(participants []*Fighter, target int, ev *[]Event
 		}
 		// attackOnce is called directly: a combo has no counter phase.
 		e, _ := b.attackOnce(f, defender, attackOpts{name: "合击", combined: &impact}, false)
-		if i == len(participants)-1 && (e.Result != Trapped || impact.player > 0) {
+		if i == len(participants)-1 && !e.Dead && (e.Result != Trapped || impact.player > 0) {
 			impact.apply(f, defender, &e)
 		}
 		e.Joint = b.jointSeq

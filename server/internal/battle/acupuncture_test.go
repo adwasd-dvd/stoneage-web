@@ -137,3 +137,46 @@ func TestNativeAcupunctureSummonDoesNotHurtSummoner(t *testing.T) {
 		}
 	}
 }
+
+func TestAcupunctureHitSettlesOutsideComboDamage(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		hp   int
+	}{
+		{name: "survives until final strike", hp: 1000},
+		{name: "dies before final strike", hp: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := New(rnd(17))
+			first := &Fighter{Slot: 0, HP: 1000, MaxHP: 1000, Atk: 200, Level: 50}
+			last := &Fighter{Slot: 1, HP: 1000, MaxHP: 1000, Atk: 200, Level: 50}
+			defender := &Fighter{Slot: SideOffset, HP: tc.hp, MaxHP: 1000, Level: 50}
+			for _, f := range []*Fighter{first, last, defender} {
+				b.Add(f)
+			}
+			defender.acupuncture = true
+
+			var events []Event
+			b.strikeTogether([]*Fighter{first, last}, defender.Slot, &events)
+			if len(events) == 0 {
+				t.Fatal("combo produced no strikes")
+			}
+			lead := events[0]
+			if lead.Joint == 0 || lead.Recoil == nil || lead.Damage <= 0 ||
+				lead.ActorHP != first.MaxHP-lead.Recoil.Damage ||
+				lead.HP != max(0, tc.hp-lead.Damage) {
+				t.Fatalf("first combo hit and recoil must settle immediately: %+v", lead)
+			}
+			if lead.Dead {
+				if len(events) != 1 || defender.KilledBy != first.Slot || defender.HP != 0 {
+					t.Fatalf("defeat must end the combo on the first hit: %+v", events)
+				}
+				return
+			}
+			if len(events) != 2 || events[1].Joint != lead.Joint || events[1].Recoil != nil ||
+				events[1].Damage <= 0 || defender.HP != lead.HP-events[1].Damage {
+				t.Fatalf("final settlement must apply only the deferred hits: %+v", events)
+			}
+		})
+	}
+}
