@@ -344,8 +344,11 @@ func (w *World) petInfo(e *entity, i int) proto.PetInfo {
 		State: e.pets.state(i), CanRename: (p.Owner == 0 || p.Owner == e.char.ID) && !p.Guard, Items: w.petItems(p), Guard: p.Guard,
 		Ext: w.petExt(p), RideInfo: w.rideInfo(e, p),
 
-		// 骑乘钮：这个角色骑得上这只宠物才出现（原客户端按自己的人物与骑宠对照表决定；四色老虎要同色、证书骑宠要学过）
-		Rideable: e.pets.Ride == i || w.mountSprite(e, p.Sprite) != 0}
+		// 骑乘钮：原客户端只看伺服器送的 rideflg（char.c 宠物状态里的 FamilyRideCheck，宠物在 ridepet 名单里）与忠诚度
+		// （menu.cpp 宠物窗口）；本服再要求这个角色现在骑得上（四色老虎要同色、证书骑宠要学过）。
+		// 佩露夏（白虎 100872）有证书位与骑乘图号 104025..104036，但不在 ridepet 里，原版没有骑乘钮；
+		// 这套客户端也没有那些图，骑上会看不见人物（#664）。正骑着的那只照样显示，好下来。
+		Rideable: e.pets.Ride == i || w.game.Ride.Rideable(p.Sprite) && w.mountSprite(e, p.Sprite) != 0}
 	if p.Fused > 0 {
 		info.Fused = true // 融合宠与宠物蛋（#584）
 	}
