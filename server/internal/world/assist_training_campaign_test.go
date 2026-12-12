@@ -778,3 +778,95 @@ func TestTrainingCampaignPausesAfterNativeDefeat(t *testing.T) {
 		}
 	})
 }
+
+// A resident that boards the training transport to one stop and leaves again
+// before any battle there (recalled on landing, bag full on arrival) rode it
+// every few seconds in the #681 replays. Failed rides to the same stop back off,
+// so a resident that never fights there rides it a single-digit number of times
+// an hour; a ride that reaches a battle resets the count.
+func TestResidentTrainingRideBacksOffRepeatedFailedRides(t *testing.T) {
+	w, _, _ := trainingCampaignTestWorld(t)
+	w.Do(func() {
+		w.rnd = rand.New(rand.NewPCG(681, 2))
+		w.RecordAIHistory = true
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		profile := w.aiActors.profiles[aiCompanionProfiles]
+		profile.key = "ai-player:v1:1:reef"
+		resident := w.placeAIActor(profile, fishingVillage, 61, 56)
+		if resident == nil {
+			t.Fatal("could not place the resident in the fishing village")
+		}
+		r := profile.resident
+		r.circuit, r.doorOffset, r.resupplied = &fishingCircuit, 0, true
+		resident.char.Level, resident.char.HP, resident.char.Gold, resident.noenemy = 124, -1, 0, 1
+		resident.setEventDone(4)
+		start := w.now()
+		now := start
+		clock := w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		// ride tries to board from the village for up to four minutes and
+		// reports the floor it landed on, or 0.
+		ride := func() int {
+			t.Helper()
+			w.warpTo(resident, fishingVillage, 61, 56)
+			r.returning, r.script = false, nil
+			for tick := 0; tick < 240 && resident.floor == fishingVillage; tick++ {
+				now = now.Add(time.Second)
+				resident.stepTokens = 2
+				profile.pacedStep, profile.nextStep = now.Add(residentStepGap), now.Add(residentStepGap)
+				w.takeResidentNativeTrainingTransport(resident)
+			}
+			if resident.floor == fishingVillage {
+				return 0
+			}
+			return resident.floor
+		}
+
+		// Never fights on landing: sent straight back each time.
+		rides, floors := 0, map[int]int{}
+		for now.Sub(start) < time.Hour {
+			if floor := ride(); floor != 0 {
+				rides++
+				floors[floor]++
+				if floor == 60049 {
+					stop := trainingTransportStop{name: r.trainingRide.stop, floor: floor}
+					if !w.residentTrainingRideBlocked(resident, stop) {
+						t.Fatal("resident may board the transport to the floor it is on")
+					}
+				}
+			}
+		}
+		if floors[60049] < residentTrainingRideMissLimit {
+			t.Fatalf("rides to Kutai 1F in an hour = %d (floors %v), want at least %d", floors[60049], floors, residentTrainingRideMissLimit)
+		}
+		for floor, n := range floors {
+			if n > 5 {
+				t.Errorf("rode to floor %d %d times in an hour without a battle", floor, n)
+			}
+		}
+		noted := 0
+		for _, entry := range profile.history {
+			if entry.Kind == "练级传送" {
+				noted++
+			}
+		}
+		if noted == 0 {
+			t.Error("the backoff was not recorded in the resident's history")
+		}
+
+		// Rides that reach a battle are not failures.
+		r.trainingRide = residentTrainingRide{}
+		for i := range 6 {
+			floor := ride()
+			if floor == 0 {
+				t.Fatalf("ride %d after battles was refused: %+v", i+1, r.trainingRide)
+			}
+			noteResidentTrainingRideBattle([]*entity{resident})
+		}
+	})
+}

@@ -65,7 +65,8 @@ type aiResident struct {
 	nextRepaymentMeeting                         time.Time
 	repaymentMeeting                             *residentRepaymentMeeting
 	nextTravel, retryTrainingRoute               time.Time
-	campaignRecallRetry                          time.Time // see residentCampaignRecallRetry
+	campaignRecallRetry                          time.Time            // see residentCampaignRecallRetry
+	trainingRide                                 residentTrainingRide // see residentTrainingRideBlocked
 	trainingRouteStep                            int
 	trainingRoute                                *residentDungeonRoute
 	trainingWaypoints                            []aiWaypoint
