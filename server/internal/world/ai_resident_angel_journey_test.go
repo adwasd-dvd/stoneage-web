@@ -552,7 +552,7 @@ func TestResidentAngelMissionHuntsWithOwnParty(t *testing.T) {
 }
 
 func TestResidentEarthFangPartyPatrol(t *testing.T) {
-	w, _ := residentEarthTestWorld(t)
+	w, _, _ := setup(t)
 	w.Do(func() {
 		now := w.now()
 		if err := w.LoadAIActors(t.Context(), 1, 2); err != nil {
@@ -586,17 +586,34 @@ func TestResidentEarthFangPartyPatrol(t *testing.T) {
 
 		ghost := bd.Enemies[1932]
 		spec := battle.EnemySpec{Enemy: ghost, Temp: bd.Temps[ghost.TempNo], Level: ghost.LvMin}
-		w.startBattleEncounter(hero, []*battle.Fighter{battle.NewEnemy(spec, battle.EnemySlot(0), bd.Skills, w.rnd)}, nil, nil, area)
-		if hero.fight == nil || member.fight == nil || w.residentEscapesWildEncounter(hero, hero.fight) {
-			t.Error("the managed party should keep ordinary combat decisions in a ghost-only encounter")
-			return
+		// Keep the encounter at turn zero even if the residents win surprise.
+		hero.char.Luck = 5
+		for _, enemyID := range []int{1932, earthFangEnemy} {
+			enemy := bd.Enemies[enemyID]
+			encounter := battle.EnemySpec{Enemy: enemy, Temp: bd.Temps[enemy.TempNo], Level: enemy.LvMin}
+			foe := battle.NewEnemy(encounter, battle.EnemySlot(0), bd.Skills, w.rnd)
+			foe.HP, foe.MaxHP, foe.Atk = 100000, 100000, 10000
+			w.startBattleEncounter(hero, []*battle.Fighter{foe}, nil, nil, area)
+			if hero.fight == nil || member.fight == nil || w.residentEscapesWildEncounter(hero, hero.fight) {
+				t.Errorf("the managed party should keep ordinary combat decisions against enemy %d", enemyID)
+				return
+			}
+			player := hero.fight.b.F[hero.fight.slot]
+			_, incoming, _, canFinish, _ := w.residentCombatTarget(hero, player, -1)
+			if incoming*3 < player.HP*2 || canFinish {
+				t.Errorf("enemy %d did not create a high-pressure encounter: incoming=%d hp=%d canFinish=%t", enemyID, incoming, player.HP, canFinish)
+				return
+			}
+			w.aiBattleCommands(hero)
+			if hero.fight.cmd == nil {
+				t.Errorf("the party leader did not choose a command against enemy %d", enemyID)
+				return
+			}
+			if wantHelp := enemyID == earthFangEnemy; hero.fight.room.help != wantHelp {
+				t.Errorf("enemy %d: native battle help = %t, want %t", enemyID, hero.fight.room.help, wantHelp)
+			}
+			w.endBattle(hero.fight.room, 0)
 		}
-		w.aiBattleCommands(hero)
-		if cmd := hero.fight.cmd; cmd == nil || cmd.Kind == battle.Escape {
-			t.Errorf("the party leader should retain its ordinary command against ghosts: %+v", cmd)
-			return
-		}
-		w.endBattle(hero.fight.room, 0)
 
 		r.lastMoved = limit
 		w.expireResidentTrainingTeam(hero, limit)

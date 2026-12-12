@@ -1048,8 +1048,9 @@ func (w *World) aiBattleCommands(e *entity) {
 	}
 	if adaptivePvE && p.angelCombat == angelFangHunt && ft.b.Turn == 0 && !ft.room.help &&
 		incoming*3 >= player.HP*2 && !canFinish && !w.residentEscapesWildEncounter(e, ft) &&
+		slices.ContainsFunc(ft.b.F[:], earthFangEnemyInBattle) &&
 		w.setBattleHelp(e, true) {
-		w.recordAIProfile(p, "战斗求援", "地龙蜥与古斯特的攻势太强，已开启原生求援")
+		w.recordAIProfile(p, "战斗求援", "地龙蜥遭遇的攻势太强，已开启原生求援")
 	}
 	defend := p.owner != nil && p.tactic == "defend"
 	var plannedPetHeal, plannedMercy *battle.Command
