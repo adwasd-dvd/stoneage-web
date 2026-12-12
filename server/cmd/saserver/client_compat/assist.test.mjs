@@ -172,7 +172,7 @@ test("old points without a map are unknown: checked here, never ended at once on
   assist.profile.mode = "route";
   assist.profile.route = "walkpos 109 51\nencounter 1\nend";
   field.plainWalkable = (x) => x !== 109;
-  assert.throws(() => assist.start(0), /选点 \(109, 51\) 没有记录地图，在当前地图 凯菈村 走不到/);
+  assert.throws(() => assist.start(0), /选点 \(109, 51\) 没有记录地图，在当前地图 凯菈村 走不到.*重置路线/);
   // Walkable but out of reach: the route pauses with the same hint.
   field.plainWalkable = () => true;
   field.canEnter = (x) => x !== 109;
@@ -185,8 +185,12 @@ test("old points without a map are unknown: checked here, never ended at once on
   assert.equal(assist.status, "第 1 行无法到达 109, 51");
 });
 
-test("clear removes only the map-page points (#670)", () => {
-  assert.equal(clearRoutePoints("walkpos 1 2 # 地图 3\n走到 4 5\nencounter 2\nwaitbattle\nend"), "encounter 2\nwaitbattle\nend");
+test("clear removes only the map-page points (#670)", (t) => {
+  // A mixed route: hand-written walks and old points without a map stay.
+  const mixed = "walkpos 1 2 # 地图 3 凯菈村\nwalkpos 7 8\n走到 4 5\nmovement.walk_to 6 6\nwalkpos 3 3 # 手写\nencounter 2\nwaitbattle\nend";
+  assert.equal(clearRoutePoints(mixed), "walkpos 7 8\n走到 4 5\nmovement.walk_to 6 6\nwalkpos 3 3 # 手写\nencounter 2\nwaitbattle\nend");
+  const old = "walkpos 109 51\nencounter 1\nwaitbattle\nend";
+  assert.equal(clearRoutePoints(old), old, "old points without a map are not taken for map-page points");
   assert.equal(clearRoutePoints("walkpos 1 2 # 地图 3"), "# walkpos X Y\n# waitmap 楼层号\nencounter 1\nwaitbattle\nend");
   const { assist, field } = harness();
   assist.profile.mode = "route";
@@ -208,6 +212,19 @@ test("clear removes only the map-page points (#670)", () => {
   assist.clearRoute();
   assert.equal(assist.run, null);
   assert.equal(assist.status, "已清除选点");
+  // Old points go only with the whole route, after the player confirms.
+  const confirmBefore = globalThis.confirm;
+  t.after(() => {
+    if (confirmBefore === undefined) delete globalThis.confirm;
+    else globalThis.confirm = confirmBefore;
+  });
+  const answers = [false, true];
+  globalThis.confirm = () => answers.shift();
+  assist.profile.route = old;
+  assist.clearRoute(true);
+  assert.equal(assist.profile.route, old);
+  assist.clearRoute(true);
+  assert.equal(assist.profile.route, "# walkpos X Y\n# waitmap 楼层号\nencounter 1\nwaitbattle\nend");
 });
 
 test("route confirms floor then counts a real battle result", () => {

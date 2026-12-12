@@ -118,10 +118,15 @@ export function routeFloorProblem(steps, field, { cursor = 0, local = false } = 
   return null;
 }
 
-// clearRoutePoints removes the map-page points from a route and keeps its
-// other lines.
+// mapPointLine matches a point the map page added: a walk line carrying its
+// map. A hand-written walk line, or an old point without its map, has no
+// such mark and is never taken for one.
+const mapPointLine = /^\s*walkpos\s+\d+\s+\d+\s*#\s*地图\s+\d+/i;
+
+// clearRoutePoints removes the map-page points from a route and keeps every
+// other line, hand-written walks included.
 export function clearRoutePoints(route) {
-  const kept = route.split(/\r?\n/).filter((line) => !/^\s*(?:walkpos|走到|movement\.walk_to)(?:[\s,]|$)/i.test(line));
+  const kept = route.split(/\r?\n/).filter((line) => !mapPointLine.test(line));
   return kept.some((line) => line.split("#", 1)[0].trim()) ? kept.join("\n") : initial.route;
 }
 
@@ -321,6 +326,8 @@ export class FieldAssist {
     this.routePointsText = element("output", "", points);
     this.clearRouteButton = element("button", "清除选点", points, { type: "button" });
     this.clearRouteButton.onclick = () => this.clearRoute();
+    this.resetRouteButton = element("button", "重置路线", points, { type: "button" });
+    this.resetRouteButton.onclick = () => this.clearRoute(true);
     const partyRecruit = element("fieldset", "", this.pages.get("party").section);
     element("legend", "召集居民", partyRecruit);
     const purpose = element("select", "", element("label", "目标", partyRecruit));
@@ -1028,15 +1035,23 @@ export class FieldAssist {
     const { field } = this.host.state();
     const names = [...new Set(steps.map((step) => step.floor === undefined ? "未记录地图" : floorLabel(field, step.floor, step.floorName)))];
     this.routePointsText.textContent = `已选 ${steps.length} 个点 · ${names.join("、")}`;
-    this.clearRouteButton.disabled = busy && !this.run?.paused;
+    this.clearRouteButton.hidden = !steps.some((step) => step.floor !== undefined);
+    // Walks without a map (old points or hand-written lines) cannot be told
+    // apart, so they go only with the whole route, after a confirmation.
+    this.resetRouteButton.hidden = !steps.some((step) => step.floor === undefined);
+    this.clearRouteButton.disabled = this.resetRouteButton.disabled = busy && !this.run?.paused;
   }
 
-  clearRoute() {
+  // clearRoute removes the map-page points, or with reset the whole route
+  // once the player confirms.
+  clearRoute(reset = false) {
     if (this.serverTask || this.run && !this.run.paused) return;
-    if (this.run) this.finish("已清除选点");
-    this.profile.route = clearRoutePoints(this.profile.route);
+    if (reset && !confirm("这条路线里有没有记录地图的走位（旧选点或手写），无法单独清除。要把整条路线重置为默认吗？")) return;
+    const label = reset ? "已重置路线" : "已清除选点";
+    if (this.run) this.finish(label);
+    this.profile.route = reset ? initial.route : clearRoutePoints(this.profile.route);
     if (this.routeText) this.routeText.value = this.profile.route;
-    if (this.message) this.message.textContent = "已清除选点，请在地图页重新选点";
+    if (this.message) this.message.textContent = `${label}，请在地图页重新选点`;
     if (this.hud) this.readProfile();
   }
 
@@ -1045,7 +1060,7 @@ export class FieldAssist {
   checkRouteFloor(steps, field, local, cursor = 0) {
     const problem = routeFloorProblem(steps, field, { cursor, local });
     if (!problem) return;
-    throw new Error(`${problem.message}。请先前往该地图，或点「清除选点」后重新选点`);
+    throw new Error(`${problem.message}。请先前往该地图，或点「${problem.kind === "unknown" ? "重置路线" : "清除选点"}」后重新选点`);
   }
 
   // routeFloorPause pauses a running route whose next point is on another
@@ -1366,7 +1381,7 @@ export class FieldAssist {
     const first = run.steps.find((item) => ["walk", "exit", "position", "floor"].includes(item.op));
     if (first !== step) return false;
     this.pause();
-    this.show(`第 ${step.line} 行 · 选点 (${step.args[0]}, ${step.args[1]}) 没有记录地图，在 ${floorLabel(field, field.floor)} 走不到 · 已暂停，可点「清除选点」后重新选点`);
+    this.show(`第 ${step.line} 行 · 选点 (${step.args[0]}, ${step.args[1]}) 没有记录地图，在 ${floorLabel(field, field.floor)} 走不到 · 已暂停，可点「重置路线」后重新选点`);
     return true;
   }
 
