@@ -137,3 +137,125 @@ func TestNativeAcupunctureSummonDoesNotHurtSummoner(t *testing.T) {
 		}
 	}
 }
+
+func TestAcupunctureHitSettlesOutsideComboDamage(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		hp   int
+	}{
+		{name: "survives until final strike", hp: 1000},
+		{name: "dies before final strike", hp: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := New(rnd(17))
+			first := &Fighter{Slot: 0, HP: 1000, MaxHP: 1000, Atk: 200, Level: 50}
+			last := &Fighter{Slot: 1, HP: 1000, MaxHP: 1000, Atk: 200, Level: 50}
+			defender := &Fighter{Slot: SideOffset, HP: tc.hp, MaxHP: 1000, Level: 50}
+			for _, f := range []*Fighter{first, last, defender} {
+				b.Add(f)
+			}
+			defender.acupuncture = true
+
+			var events []Event
+			b.strikeTogether([]*Fighter{first, last}, defender.Slot, &events)
+			if len(events) == 0 {
+				t.Fatal("combo produced no strikes")
+			}
+			lead := events[0]
+			if lead.Joint == 0 || lead.Recoil == nil || lead.Damage <= 0 ||
+				lead.ActorHP != first.MaxHP-lead.Recoil.Damage ||
+				lead.HP != max(0, tc.hp-lead.Damage) {
+				t.Fatalf("first combo hit and recoil must settle immediately: %+v", lead)
+			}
+			if lead.Dead {
+				if len(events) != 1 || defender.KilledBy != first.Slot || defender.HP != 0 {
+					t.Fatalf("defeat must end the combo on the first hit: %+v", events)
+				}
+				return
+			}
+			if len(events) != 2 || events[1].Joint != lead.Joint || events[1].Recoil != nil ||
+				events[1].Damage <= 0 || defender.HP != lead.HP-events[1].Damage {
+				t.Fatalf("final settlement must apply only the deferred hits: %+v", events)
+			}
+			if first.HP != lead.ActorHP {
+				t.Fatalf("first attacker's HP after the combo = %d, want %d after recoil", first.HP, lead.ActorHP)
+			}
+		})
+	}
+}
+
+func TestFinalAcupunctureHitSettlesDeferredComboDamage(t *testing.T) {
+	b := New(rnd(17))
+	first := &Fighter{Slot: 0, HP: 1000, MaxHP: 1000, Atk: 200, Level: 50}
+	last := &Fighter{Slot: 1, HP: 1000, MaxHP: 1000, Atk: 200, Level: 50}
+	mount := &Mount{HP: 1000, MaxHP: 1000, Def: 10}
+	defender := &Fighter{Slot: SideOffset, HP: 1, MaxHP: 1000, Def: 10, Level: 50, Player: true, Ride: mount}
+	for _, f := range []*Fighter{first, last, defender} {
+		b.Add(f)
+	}
+	// Enable needle skin after reaction selection on the first hit so
+	// the opening damage is deferred and the last strike triggers recoil.
+	b.OnHit = func(attacker, target *Fighter, damage int) {
+		if attacker == first && target == defender {
+			target.acupuncture = true
+		}
+	}
+
+	var events []Event
+	b.strikeTogether([]*Fighter{first, last}, defender.Slot, &events)
+	if len(events) != 2 {
+		t.Fatalf("expected two combo strikes: %+v", events)
+	}
+	lead, final := events[0], events[1]
+	if lead.Dead || lead.Recoil != nil || lead.PetDamage <= 0 || !final.Dead ||
+		final.Recoil == nil || defender.KilledBy != last.Slot || defender.KilledRide {
+		t.Fatalf("expected the final needle hit to record the only defeat: %+v", events)
+	}
+	if want := mount.MaxHP - lead.PetDamage; mount.HP != want || final.RideHP != want {
+		t.Fatalf("mount HP after settlement = %d (event %d), want %d", mount.HP, final.RideHP, want)
+	}
+	if want := final.Damage - 1 + lead.Damage; defender.ultimate != want {
+		t.Fatalf("combined overkill = %d, want %d", defender.ultimate, want)
+	}
+}
+
+func TestFinalAcupunctureHitDropsDeferredDamageToFallenMount(t *testing.T) {
+	b := New(rnd(17))
+	first := &Fighter{Slot: 0, HP: 1000, MaxHP: 1000, Atk: 200, Level: 50}
+	last := &Fighter{
+		Slot: 1, HP: 1000, MaxHP: 1000, Atk: 200, Level: 50, Player: true,
+		Ride: &Mount{HP: 1000, MaxHP: 1000, Def: 10},
+	}
+	mount := &Mount{HP: 1, MaxHP: 1000, Def: 10}
+	defender := &Fighter{Slot: SideOffset, HP: 1000, MaxHP: 1000, Def: 10, Level: 50, Player: true, Ride: mount}
+	for _, f := range []*Fighter{first, last, defender} {
+		b.Add(f)
+	}
+	// The opening strike queues damage to the mount. The mounted finisher
+	// triggers needle skin, which can damage the defender's mount immediately.
+	b.OnHit = func(attacker, target *Fighter, damage int) {
+		if attacker == first && target == defender {
+			target.acupuncture = true
+		}
+	}
+
+	var events []Event
+	b.strikeTogether([]*Fighter{first, last}, defender.Slot, &events)
+	if len(events) != 2 {
+		t.Fatalf("expected two combo strikes: %+v", events)
+	}
+	lead, final := events[0], events[1]
+	if lead.PetDamage <= 0 || lead.RideHP != 1 || lead.Fall || lead.Recoil != nil {
+		t.Fatalf("opening strike must defer damage to the mount: %+v", lead)
+	}
+	if final.Recoil == nil || final.PetDamage <= 0 || !final.Fall || !mount.Fell ||
+		mount.HP != 0 || final.RideHP != 0 {
+		t.Fatalf("final needle hit must defeat the mount: HP %d, event %+v", mount.HP, final)
+	}
+	// BATTLE_DamageSub2 finds no active mount after the fall and deducts
+	// only the accumulated player share from the defender's remaining HP.
+	if want := defender.MaxHP - final.Damage - lead.Damage; want <= 0 ||
+		defender.HP != want || final.HP != want || final.Dead {
+		t.Fatalf("defender HP = %d (event %d), want %d and alive", defender.HP, final.HP, want)
+	}
+}

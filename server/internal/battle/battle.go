@@ -1375,7 +1375,9 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	if dmg > 0 && b.OnHit != nil && !o.skipItemWear {
 		b.OnHit(a, d, dmg)
 	}
-	if o.combined != nil {
+	// GMSV BATTLE_Combo settles needle skin immediately via BATTLE_DamageSub
+	// (battle_event.c:5383-5395), outside the deferred combo damage.
+	if o.combined != nil && !needleHit {
 		o.combined.add(d, dmg, &e)
 		e.HP, e.Status, e.ActorHP, e.RideHP = d.HP, d.Status(), a.HP, d.rideHP()
 		return e, false
@@ -1435,7 +1437,7 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	if status == StNone && a.Suit.Poison > 0 {
 		status, turns, statusOffset = StPoison, 3, a.Suit.Poison
 	}
-	if dmg > 0 && status > StNone && d.HP > 0 && !o.noStatus && b.statusChance(a, d, status, statusOffset, 40, 2) {
+	if dmg > 0 && status > StNone && d.HP > 0 && !o.noStatus && o.combined == nil && b.statusChance(a, d, status, statusOffset, 40, 2) {
 		d.status[status] = turns + 1
 		if status == StSars {
 			d.sarsSource = true
