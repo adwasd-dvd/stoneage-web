@@ -174,6 +174,7 @@ type residentScriptRun struct {
 	catchLevel, catchHP        int
 	resumed                    *scriptCheckpoint // the checkpoint this run continues (#657)
 	pauseAsked                 time.Time         // when the roster first wanted this resident's slot
+	blockedAt                  time.Time         // last task block or retry, so a stuck run is not held (#657)
 }
 
 func (r *residentScriptRun) isPatrolEncounter(area *data.EncountArea) bool {
@@ -597,6 +598,7 @@ func (w *World) retryResidentScript(e *entity, reason, branch string) {
 	}
 	run.retries++
 	run.retryReason = reason
+	run.blockedAt = now
 	run.waitPC, run.stagnant = -1, 0
 	if run.retries < residentScriptRetries {
 		if branch != "" && run.jump(branch) {

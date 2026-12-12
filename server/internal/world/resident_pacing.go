@@ -195,7 +195,7 @@ func (w *World) adjustResidentAdmission() (total, paused int) {
 		// only after its segment had a while to finish (#657).
 		slices.SortStableFunc(candidates, func(a, b *aiActorProfile) int {
 			return cmp.Or(cmp.Compare(p.admissionPriority[a.key], p.admissionPriority[b.key]),
-				cmp.Compare(residentRunsScript(a), residentRunsScript(b)))
+				cmp.Compare(w.residentRunsScript(a), w.residentRunsScript(b)))
 		})
 		need := active - p.admissionLimit
 		for _, actor := range candidates {
@@ -246,9 +246,10 @@ func (w *World) adjustResidentAdmission() (total, paused int) {
 }
 
 // residentRunsScript is 1 for a resident whose running script would be
-// interrupted by a pause, for ordering pause candidates.
-func residentRunsScript(actor *aiActorProfile) int {
-	if actor.resident != nil && actor.entity != nil && residentScriptCheckpointable(actor.resident.script) {
+// interrupted by a pause, for ordering pause candidates. A blocked run is
+// not protected: it would only sit out its segment (#657).
+func (w *World) residentRunsScript(actor *aiActorProfile) int {
+	if actor.resident != nil && actor.entity != nil && w.residentScriptProgressing(actor.resident.script) {
 		return 1
 	}
 	return 0

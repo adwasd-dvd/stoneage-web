@@ -297,6 +297,55 @@ func TestRosterLetsARunningScriptSegmentFinish(t *testing.T) {
 	})
 }
 
+// #657 replay: a resident whose script is blocked is not held in its slot,
+// yields before an idle resident, and is ended rather than checkpointed, so
+// it neither sits out the segment nor comes back to the same block.
+func TestRosterDoesNotHoldABlockedScript(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		now := w.now()
+		w.now = func() time.Time { return now }
+		if err := w.LoadAIActors(t.Context(), 1, 3); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableResidentPacing()
+		w.aiActors.adaptiveTraining = true
+		w.aiActors.nextTick = now.Add(24 * time.Hour)
+		program := checkpointScript(w)
+		profiles := w.aiActors.profiles[aiCompanionProfiles : aiCompanionProfiles+3]
+		for i, p := range profiles {
+			e := w.placeAIActor(p, fishingVillage, 91+3*i, 90)
+			if i < 2 {
+				w.startResidentScript(e, program)
+			}
+		}
+		running, blocked, idle := profiles[0], profiles[1], profiles[2]
+		w.residentActivityBlocked(blocked.entity, activities.Step{Plan: "断点测试", Task: "卡住"}, "测试阻塞")
+		if w.residentRunsScript(blocked) != 0 || w.residentRunsScript(running) != 1 {
+			t.Fatal("a blocked run must not count as a script worth protecting")
+		}
+		pace := w.residentPace
+		pace.admissionLimit, pace.hostLimit = 1, 1
+		w.adjustResidentAdmission()
+		if running.suspended || !blocked.suspended || !idle.suspended {
+			t.Fatalf("the blocked and idle residents yield, the running one is held: %v %v %v",
+				running.suspended, blocked.suspended, idle.suspended)
+		}
+		if blocked.resident.script != nil || blocked.resident.scriptCheckpoint != nil {
+			t.Fatal("a blocked run is ended at the pause, not kept as a checkpoint")
+		}
+		if w.aiActors.scriptResume.Suspended != 0 {
+			t.Fatalf("aggregate counts: %+v", w.aiActors.scriptResume)
+		}
+		// The block ages out: the run counts as progressing again.
+		now = now.Add(residentScriptBlockedWindow + time.Second)
+		run := &residentScriptRun{residentScriptFrame: residentScriptFrame{script: program}, entryID: program.ID, blockedAt: now.Add(-residentScriptBlockedWindow - time.Second)}
+		if !w.residentScriptProgressing(run) {
+			t.Fatal("an old block must not keep a run unprotected")
+		}
+	})
+}
+
 // #659: a human's task interrupted by going offline is offered again at
 // login; on confirmation it continues, and the stored copy is cleared.
 func TestPlayerAssistTaskOffersCheckpointAfterReconnect(t *testing.T) {

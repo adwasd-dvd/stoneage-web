@@ -235,7 +235,7 @@ func (w *World) admitSummonWake() bool {
 			continue
 		}
 		if donor == nil || cmp.Or(cmp.Compare(pace.admissionPriority[p.key], pace.admissionPriority[donor.key]),
-			cmp.Compare(residentRunsScript(p), residentRunsScript(donor)), cmp.Compare(p.key, donor.key)) < 0 {
+			cmp.Compare(w.residentRunsScript(p), w.residentRunsScript(donor)), cmp.Compare(p.key, donor.key)) < 0 {
 			donor = p
 		}
 	}

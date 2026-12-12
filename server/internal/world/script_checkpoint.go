@@ -28,6 +28,9 @@ const (
 	// The roster lets a running script segment finish for up to this long
 	// before it pauses the resident (#657).
 	residentScriptPauseGrace = 5 * time.Minute
+	// A run blocked or retrying within this window counts as stuck: the
+	// roster neither holds it nor keeps its checkpoint.
+	residentScriptBlockedWindow = 5 * time.Minute
 )
 
 type scriptCheckpointFrame struct {
@@ -209,6 +212,9 @@ func (w *World) residentScriptCheckpoint(e *entity, run *residentScriptRun, desc
 func (w *World) suspendResidentScript(e *entity, reason string) bool {
 	r := e.aiActor.resident
 	run := r.script
+	if !w.residentScriptProgressing(run) {
+		return false // a stuck run ends as before instead of coming back stuck
+	}
 	cp := w.residentScriptCheckpoint(e, run, true)
 	if cp == nil {
 		return false
@@ -377,6 +383,14 @@ type residentScriptResumeStats struct {
 	Deferred   uint64 `json:"deferred_pauses"`
 }
 
+// residentScriptProgressing reports a checkpointable run that was not
+// blocked or retrying lately. Only such a run is worth a held slot or a
+// checkpoint; a stuck one is paused and ended as before (#657).
+func (w *World) residentScriptProgressing(run *residentScriptRun) bool {
+	return residentScriptCheckpointable(run) &&
+		(run.blockedAt.IsZero() || !w.now().Before(run.blockedAt.Add(residentScriptBlockedWindow)))
+}
+
 // residentScriptHold reports a resident the roster should not pause yet
 // because its script segment is still running (#657). The hold lasts at most
 // residentScriptPauseGrace from the first time the roster wanted the slot;
@@ -386,7 +400,7 @@ func (w *World) residentScriptHold(actor *aiActorProfile) bool {
 		return false
 	}
 	run := actor.resident.script
-	if !residentScriptCheckpointable(run) {
+	if !w.residentScriptProgressing(run) {
 		return false
 	}
 	now := w.now()
