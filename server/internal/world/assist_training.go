@@ -187,6 +187,16 @@ func (w *World) playerTrainingObstruction(e *entity, d residentTrainingDestinati
 	return "", ""
 }
 
+// playerTrainingBagNeed is the free bag space the bag_full obstruction asks
+// for: the route's departure rule off the training floor, else one slot for
+// a feather purchase.
+func (w *World) playerTrainingBagNeed(e *entity, d residentTrainingDestination) int {
+	if route := d.script; route != nil && e.floor != d.floor && w.freeBagSlots(e) < route.MinFreeBag {
+		return route.MinFreeBag
+	}
+	return 1
+}
+
 func startsFordeSouthTraining(e *entity, d residentTrainingDestination) bool {
 	return e.floor == 5000 && d.script != nil && d.script.ID == fordeSouthTrainingRoute
 }
@@ -282,7 +292,12 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		w.finishPlayerAssistTask(e, "done", "练级完成 · 10 场野怪胜利")
 		return
 	}
-	if code, detail := w.playerTrainingObstruction(e, d); code != "" {
+	if code, detail := w.playerTrainingObstruction(e, d); code == assistReasonBagFull {
+		// Freeing the slots is all it takes: the task continues once they
+		// are free, whoever frees them (#653).
+		w.pausePlayerAssistUntil(e, code, detail, assistResumeCondition{bag: w.playerTrainingBagNeed(e, d)})
+		return
+	} else if code != "" {
 		w.pausePlayerAssistTaskFor(e, code, detail)
 		return
 	}

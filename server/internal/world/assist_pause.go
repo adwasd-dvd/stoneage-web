@@ -9,8 +9,9 @@ import (
 
 // assistReasonUser marks a pause the player asked for or took over from; it
 // never resumes by itself. The other reason codes are defined with the shared
-// executor result (assistTaskReason); player_hp, pet_hp, pet_required and busy
-// pauses carry a resume condition and continue on their own (#532).
+// executor result (assistTaskReason); player_hp, pet_hp, pet_required, busy
+// and bag_full pauses carry a resume condition and continue on their own
+// (#532, #653).
 const assistReasonUser assistTaskReason = "user"
 
 // assistPause is the structured state of a paused task.
@@ -26,11 +27,12 @@ type assistResumeCondition struct {
 	charHP, petHP, rideHP int // minimum percent of max HP
 	encounterHP           int // minimum HP percent for the character and active pets
 	free                  bool
+	bag                   int                     // minimum free bag slots
 	petRoute              *activities.NativeRoute // battle pet must meet this route again
 }
 
 func (c assistResumeCondition) auto() bool {
-	return c.charHP > 0 || c.petHP > 0 || c.rideHP > 0 || c.encounterHP > 0 || c.free || c.petRoute != nil
+	return c.charHP > 0 || c.petHP > 0 || c.rideHP > 0 || c.encounterHP > 0 || c.free || c.bag > 0 || c.petRoute != nil
 }
 
 func (c assistResumeCondition) describe() string {
@@ -49,6 +51,9 @@ func (c assistResumeCondition) describe() string {
 	}
 	if c.petRoute != nil {
 		parts = append(parts, "出战宠物符合路线要求")
+	}
+	if c.bag > 0 {
+		parts = append(parts, fmt.Sprintf("背包空位 ≥ %d", c.bag))
 	}
 	if c.free {
 		parts = append(parts, "结束当前交互")
@@ -88,6 +93,9 @@ func (w *World) assistResumeMet(e *entity, c assistResumeCondition) bool {
 		}
 	}
 	if c.petRoute != nil && !w.residentRoutePetReady(e, c.petRoute, e.pets.Battle) {
+		return false
+	}
+	if c.bag > 0 && w.freeBagSlots(e) < c.bag {
 		return false
 	}
 	if c.free && (e.busy() || e.isFollower() || e.window != nil || e.fight != nil) {
