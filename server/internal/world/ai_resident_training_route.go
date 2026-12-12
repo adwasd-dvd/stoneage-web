@@ -781,6 +781,75 @@ func (w *World) seekResidentTraining(e *entity) bool {
 	return true
 }
 
+// Village gate hysteresis (#647). The layover walks a resident back into the
+// village when the map outside has nothing for it; the first recheck comes
+// after residentGateRecheck. A return within residentGateBounceWindow after
+// the previous wait ended is a bounce: the resident was sent out again,
+// found nothing again and came back. Each bounce doubles the wait, up to
+// 45s<<4 = 12 minutes, and holds the resident inside for that time, unless
+// its own state changes (residentGateState).
+const (
+	residentGateRecheck        = 45 * time.Second
+	residentGateBounceWindow   = 5 * time.Minute
+	residentGateBounceMaxShift = 4
+)
+
+// residentGateState is what can change the outcome of the next route check
+// without a trip outside.
+type residentGateState struct {
+	level, trans, battle, petLevel, petLimit int
+	events                                   string
+}
+
+func residentGateStateOf(e *entity) residentGateState {
+	s := residentGateState{level: e.char.Level, trans: e.char.Trans, battle: e.pets.Battle, events: e.char.EndEvents}
+	if e.pets.Battle >= 0 && e.pets.Battle < len(e.pets.Pets) {
+		if pet := e.pets.Pets[e.pets.Battle]; pet != nil {
+			s.petLevel, s.petLimit = pet.Level, pet.LimitLevel
+		}
+	}
+	return s
+}
+
+// noteResidentGateReturn runs when the layover brings the resident inside.
+func (t *residentTrainingTrial) noteResidentGateReturn(e *entity, now time.Time) {
+	previousEnd := t.gateEnteredAt.Add(residentGateRecheck << t.gateBounces)
+	if !t.gateEnteredAt.IsZero() && now.Sub(previousEnd) < residentGateBounceWindow {
+		t.gateBounces = min(t.gateBounces+1, residentGateBounceMaxShift)
+	} else {
+		t.gateBounces = 0
+	}
+	t.gateEnteredAt = now
+	t.gateRecheck = now.Add(residentGateRecheck << t.gateBounces)
+	t.gateHoldState = residentGateStateOf(e)
+}
+
+// residentGateHeld reports a resident that bounced through the village gate
+// and must wait inside until the recheck, or until its state changes.
+func (w *World) residentGateHeld(e *entity) bool {
+	r := e.aiActor.resident
+	t := &r.training
+	if t.gateBounces == 0 || e.floor != fishingVillage || r.circuit.villageFloor != fishingVillage ||
+		!w.now().Before(t.gateRecheck) {
+		return false
+	}
+	if r.returning || e.party != nil || r.script != nil || r.trainingRoute != nil || r.nativeRouteID != "" ||
+		residentHasFreight(e) || residentGateStateOf(e) != t.gateHoldState {
+		t.gateBounces, t.gateRecheck = 0, time.Time{}
+		return false
+	}
+	return true
+}
+
+// stepResidentGateHold keeps a held resident on the village layover (#647).
+func (w *World) stepResidentGateHold(e *entity) bool {
+	if !w.residentGateHeld(e) {
+		return false
+	}
+	e.aiActor.resident.training.gateLayover = true
+	return w.stepResidentGateLayover(e)
+}
+
 func (w *World) stepResidentGateLayover(e *entity) bool {
 	r := e.aiActor.resident
 	t, c, now := &r.training, r.circuit, w.now()
@@ -802,7 +871,11 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 			return false
 		}
 		if e.floor == c.villageFloor {
-			t.gateRecheck = now.Add(45 * time.Second)
+			// A return soon after the previous wait means the village
+			// check sent the resident out to a map that had nothing for
+			// it. Wait longer each time, so the two checks cannot trade
+			// the resident through the gate every step (#647).
+			t.noteResidentGateReturn(e, now)
 			t.gateRest = aiWaypoint{}
 			w.recordAIProfile(e.aiActor, "补给", "村外没有适级且安全的练级点，先回村准备")
 		}

@@ -324,6 +324,12 @@ func (w *World) stepAIResident(e *entity) {
 	if r.jiajiaCrystalRetreat != nil && w.travelAIResident(e) {
 		return
 	}
+	// A resident that bounced through the village gate waits inside until
+	// its recheck or a change of its own state, before any other plan can
+	// walk it out to the same empty map again (#647).
+	if w.aiActors.adaptiveTraining && w.stepResidentGateHold(e) {
+		return
+	}
 	if w.aiActors.adaptiveTraining && (w.stepResidentAbuTrial(e) || w.stepResidentFordePractice(e) || w.stepResidentFordeGather(e)) {
 		return
 	}

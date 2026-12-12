@@ -57,9 +57,34 @@ func appendAIMilestone(history []aiActorMilestone, event aiActorMilestone) []aiA
 	return append(history, event)
 }
 
+// A plain line identical to one of the last few, within this window, repeats
+// a fact already on record. It is not archived again (#647: a gate loop wrote
+// the same supply line about two million times a day).
+const (
+	aiHistoryRepeatWindow = 10 * 60 // seconds
+	aiHistoryRepeatScan   = 8
+)
+
+func aiHistoryRepeats(history []aiActorMilestone, at int64, kind, text string) bool {
+	for i := len(history) - 1; i >= 0 && i >= len(history)-aiHistoryRepeatScan; i-- {
+		h := history[i]
+		if at-h.At > aiHistoryRepeatWindow {
+			return false
+		}
+		if h.Kind == kind && h.Text == text && h.Peer == "" && h.Points == 0 && h.Wait == nil && h.Decision == nil {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *World) recordAIProfile(p *aiActorProfile, kind, text string) {
 	if p != nil && w.RecordAIHistory {
-		p.history = appendAIMilestone(p.history, aiActorMilestone{At: w.now().Unix(), Kind: kind, Text: text})
+		at := w.now().Unix()
+		if aiHistoryRepeats(p.history, at, kind, text) {
+			return
+		}
+		p.history = appendAIMilestone(p.history, aiActorMilestone{At: at, Kind: kind, Text: text})
 	}
 }
 
