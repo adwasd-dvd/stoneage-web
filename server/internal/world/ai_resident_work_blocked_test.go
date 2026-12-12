@@ -194,20 +194,34 @@ func TestResidentWorkBlockFillsTheGapAndReturns(t *testing.T) {
 
 // No training spot: the wait cap books the block and the filler is the
 // lower-tier fallback; experience gained closes the gap.
-func TestResidentWorkBlockNoSpotUsesTheLowerTier(t *testing.T) {
+// No training spot is record-only (replay run2, #677): it is booked and
+// released, but never holds training back, fills a gap or reaches the model.
+func TestResidentWorkBlockNoSpotIsRecordOnly(t *testing.T) {
 	w, _, _ := setup(t)
 	w.Do(func() {
-		e, now, _ := ledgerResident(t, w, "on")
+		e, _, _ := ledgerResident(t, w, "on")
 		r := e.aiActor.resident
 		w.observeResidentWorkLedger(e)
+		lowerTier := r.waitCap.lowerTierUntil
 		w.blockResidentWork(e, "goal:train", residentBlockNoSpot, "没有安全练级路线", residentWorkNeed{})
 		w.observeResidentWorkLedger(e)
 		b := r.workLedger.block("goal:train")
-		if b == nil || b.Filler == nil || !now.Before(r.waitCap.lowerTierUntil) {
-			t.Fatalf("no_spot fills with the lower tier: %+v", b)
+		if b == nil || b.Filler != nil || b.Fill || r.waitCap.lowerTierUntil != lowerTier {
+			t.Fatalf("no_spot is booked without a filler: %+v", b)
 		}
-		if w.residentWorkBlocked(e, residentBid{Goal: "train"}) {
-			t.Fatal("training at the lower tier is the filler and is not held back")
+		if s := w.aiActors.workLedgerStats; s.Blocks != 1 || s.BlockedByReason.NoSpot != 1 || s.Fillers != 0 {
+			t.Fatalf("no_spot is counted: %+v", s)
+		}
+		if w.residentWorkBlocked(e, residentBid{Goal: "train"}) || w.residentWorkFillerPending(e) {
+			t.Fatal("no_spot never holds training back")
+		}
+		ranking := [13]residentBid{{Goal: "train"}, {Goal: "forage"}}
+		w.deferBlockedResidentBids(e, &ranking)
+		if ranking[0].Goal != "train" || strings.Contains(ranking[0].Reason, "受阻") {
+			t.Fatalf("training keeps its rank: %+v", ranking[:2])
+		}
+		if briefs := w.residentWorkBlockBriefs(r.workLedger); len(briefs) != 0 {
+			t.Fatalf("no_spot is not shown to the model: %+v", briefs)
 		}
 		e.char.Level++
 		w.observeResidentWorkLedger(e)

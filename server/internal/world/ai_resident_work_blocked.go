@@ -113,6 +113,14 @@ type ResidentWorkBlockReasons struct {
 	Route         uint64 `json:"route"`
 }
 
+// residentBlockRecordOnly reports a reason that is booked (stats, backoff,
+// release) but never holds a goal back, fills a gap or reaches the model.
+// No training spot is record-only: holding training back cost EXP in
+// replay run2 while the wait cap already handles the gate (#677).
+func residentBlockRecordOnly(reason string) bool {
+	return reason == residentBlockNoSpot
+}
+
 func (c *ResidentWorkBlockReasons) add(reason string) {
 	switch reason {
 	case residentBlockNoSpot:
@@ -496,7 +504,7 @@ func (w *World) releaseResidentWorkBlocks(e *entity, l *residentWorkLedger, work
 			if active == nil {
 				active = b
 			}
-		case !b.Fill && !residentLedgerSelfResuming(b.Key):
+		case !b.Fill && !residentLedgerSelfResuming(b.Key) && !residentBlockRecordOnly(b.Reason):
 			pending = append(pending, b.Key)
 		}
 	}
@@ -539,7 +547,7 @@ func (b *residentWorkBlock) fillerDue(r *aiResident, now time.Time) bool {
 // fillResidentWorkGap opens a short filler goal for a gap the resident can
 // close itself (缺什么补什么) under a 补缺 frame for the original goal.
 func (w *World) fillResidentWorkGap(e *entity, l *residentWorkLedger, b *residentWorkBlock, now time.Time) bool {
-	r, blockKey := e.aiActor.resident, b.Key
+	blockKey := b.Key
 	var bid residentBid
 	pick := func(goals ...string) {
 		for _, c := range w.rankResidentActions(e, w.residentDecisionState(e)) {
@@ -570,14 +578,6 @@ func (w *World) fillResidentWorkGap(e *entity, l *residentWorkLedger, b *residen
 		}
 	case residentBlockPetWeak:
 		pick("pet")
-	case residentBlockNoSpot:
-		// The lower-tier training fallback (the wait cap's existing remedy).
-		if !now.Before(r.waitCap.lowerTierUntil) {
-			r.waitCap.lowerTierUntil = now.Add(residentWaitLowerTierHold)
-			r.retryTrainingRoute, r.nextRouteCheck = time.Time{}, time.Time{}
-			r.training.gateRecheck, r.training.noPracticeUntil, r.training.nextAdvice = time.Time{}, time.Time{}, time.Time{}
-			bid = residentBid{Goal: "train"}
-		}
 	}
 	// Scoring may have booked other blocks and moved l.Blocked.
 	if b = l.block(blockKey); b == nil || bid.Goal == "" {
@@ -638,7 +638,7 @@ func (w *World) residentWorkBlocked(e *entity, bid residentBid) bool {
 	}
 	for i := range l.Blocked {
 		b := &l.Blocked[i]
-		if b.Key != key || !b.blocked(now) {
+		if b.Key != key || !b.blocked(now) || residentBlockRecordOnly(b.Reason) {
 			continue
 		}
 		return !(b.filling(now) && b.Filler.Key == key)
@@ -714,7 +714,7 @@ func (w *World) residentWorkBlockBriefs(l *residentWorkLedger) []residentWorkBlo
 	var out []residentWorkBlockBrief
 	for i := range l.Blocked {
 		b := &l.Blocked[i]
-		if !b.blocked(now) {
+		if !b.blocked(now) || residentBlockRecordOnly(b.Reason) {
 			continue
 		}
 		brief := residentWorkBlockBrief{Title: b.Title, Reason: residentBlockReasonNames[b.Reason],
