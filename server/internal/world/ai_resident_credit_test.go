@@ -3,6 +3,7 @@ package world
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -218,6 +219,7 @@ func TestResidentFreightReservesCapacityBeforeCargoPickup(t *testing.T) {
 
 func testResidentFreightSettlement(t *testing.T, scripted, expire, warn bool) {
 	w, _, _ := setup(t)
+	w.RecordAIHistory = true
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
@@ -321,6 +323,34 @@ func testResidentFreightSettlement(t *testing.T, scripted, expire, warn bool) {
 		}
 		if r.freightRoadSeconds == 0 || w.aiActorSnapshot(e, e.char).FreightRoadSeconds != r.freightRoadSeconds {
 			t.Error("expected the completed route time to be retained in the resident save")
+		}
+		// Saving again after delivery must neither pay nor log the same load again.
+		w.saveAIActor(e)
+		w.saveAIActor(e)
+		if e.char.Gold != startingGold+count*margin {
+			t.Errorf("repeated saves changed the settled balance: got %d, want %d", e.char.Gold, startingGold+count*margin)
+		}
+		deposit, receipts, settlements := 0, 0, 0
+		for _, event := range p.history {
+			switch event.Kind {
+			case "石币流水":
+				if event.GoldDelta < 0 {
+					deposit -= event.GoldDelta
+				} else {
+					receipts += event.GoldDelta
+				}
+			case "货运结算":
+				settlements++
+				want := fmt.Sprintf("收款 %d、保证金 %d、交通成本 0，净收益 %+d 石币 · 耗时 %.1f 分钟",
+					count*(good.price+margin), count*good.price, count*margin, float64(r.freightRoadSeconds)/60)
+				if !strings.HasPrefix(event.Text, want+" · 行为分 ") {
+					t.Errorf("settlement history = %q, want prefix %q", event.Text, want)
+				}
+			}
+		}
+		if settlements != 1 || deposit != count*good.price || receipts != count*(good.price+margin) {
+			t.Errorf("freight history: got %d settlements, deposit %d, receipts %d; want one settlement, deposit %d, receipts %d",
+				settlements, deposit, receipts, count*good.price, count*(good.price+margin))
 		}
 		if scripted {
 			outcome := r.scriptExperience[residentFreightScript.ID]
