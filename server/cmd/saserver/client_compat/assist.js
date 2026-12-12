@@ -64,7 +64,8 @@ export function parseRoute(source) {
   const steps = [];
   for (const [index, original] of source.split(/\r?\n/).entries()) {
     const line = index + 1;
-    const text = original.split("#", 1)[0].trim();
+    const [code, ...comment] = original.split("#");
+    const text = code.trim();
     if (!text) continue;
     const [word, ...args] = text.split(/[\s,]+/);
     const name = Object.hasOwn(aliases, word) ? aliases[word] : word.toLowerCase();
@@ -75,10 +76,53 @@ export function parseRoute(source) {
         op === "hunt" && Number(args[0]) === 0) {
       throw new Error(`第 ${line} 行：「${name}」参数有误`);
     }
-    steps.push({ op, args: args.map(Number), line, text });
+    const step = { op, args: args.map(Number), line, text };
+    // A point picked on the map page carries its map: "walkpos X Y # 地图 N 名称" (#670).
+    const floor = ["walk", "exit", "position"].includes(op) && /^\s*地图\s+(\d+)\s*(.*)$/.exec(comment.join("#"));
+    if (floor) Object.assign(step, { floor: Number(floor[1]), floorName: floor[2].trim() });
+    steps.push(step);
   }
   if (!steps.length || steps.length > 50) throw new Error("请输入 1 至 50 条路线指令");
   return steps;
+}
+
+// floorLabel names a floor for the player: the current map's name, a map
+// the client has visited, the name saved with the point, or its number.
+export function floorLabel(field, floor, saved = "") {
+  if (floor === field?.floor && field.floorName) return field.floorName;
+  try { field?.loadMeta?.(); } catch { /* the visited-map list is optional */ }
+  return field?.meta?.get?.(floor)?.name || saved || `地图 ${floor}`;
+}
+
+// routeFloorProblem checks the points a route reaches from its starting line
+// before any map change: a point saved on another map is a mismatch; an old
+// point without its map is unknown when it cannot be reached here (#670).
+export function routeFloorProblem(steps, field, { cursor = 0, local = false } = {}) {
+  for (const step of steps.slice(cursor)) {
+    if (step.op === "floor") return null;
+    if (!["walk", "exit", "position"].includes(step.op)) continue;
+    if (step.floor !== undefined) {
+      if (step.floor !== field.floor) {
+        return { kind: "mismatch", step, message: `选点在 ${floorLabel(field, step.floor, step.floorName)}（当前在 ${floorLabel(field, field.floor)}）` };
+      }
+    } else if (local) {
+      const [x, y] = step.args;
+      if (!(step.op === "walk" ? field.plainWalkable(x, y) : field.canEnter(x, y))) {
+        return { kind: "unknown", step, message: `选点 (${x}, ${y}) 没有记录地图，在当前地图 ${floorLabel(field, field.floor)} 走不到，可能在别的地图` };
+      }
+      // Only the first old point can be checked here.
+      local = false;
+    }
+    if (step.op === "exit") return null;
+  }
+  return null;
+}
+
+// clearRoutePoints removes the map-page points from a route and keeps its
+// other lines.
+export function clearRoutePoints(route) {
+  const kept = route.split(/\r?\n/).filter((line) => !/^\s*(?:walkpos|走到|movement\.walk_to)(?:[\s,]|$)/i.test(line));
+  return kept.some((line) => line.split("#", 1)[0].trim()) ? kept.join("\n") : initial.route;
 }
 
 const chainLabels = { ready: "已满足", supplied: "由前段提供", missing: "还缺条件" };
@@ -273,6 +317,10 @@ export class FieldAssist {
       this.describeCatalog();
     };
     this.scriptProgress = element("output", "", route);
+    const points = this.routePoints = element("div", "", route, { class: "sa-assist-checks" });
+    this.routePointsText = element("output", "", points);
+    this.clearRouteButton = element("button", "清除选点", points, { type: "button" });
+    this.clearRouteButton.onclick = () => this.clearRoute();
     const partyRecruit = element("fieldset", "", this.pages.get("party").section);
     element("legend", "召集居民", partyRecruit);
     const purpose = element("select", "", element("label", "目标", partyRecruit));
@@ -883,15 +931,15 @@ export class FieldAssist {
       this.mapPreview.textContent = "当前已探索区域内没有到这个格子的路线。";
       return;
     }
-    this.selected = { floor: field.floor, x, y, steps: path.length };
+    this.selected = { floor: field.floor, name: field.floorName ?? "", x, y, steps: path.length };
     this.cancelPoint();
     this.setPoint.focus();
   }
 
   appendSelectedPoint() {
-    const { x, y } = this.selected;
+    const { x, y, floor, name } = this.selected;
     const lines = this.routeText.value.trim().split("\n").filter(Boolean);
-    const command = `walkpos ${x} ${y}`;
+    const command = `walkpos ${x} ${y} # 地图 ${floor}${name ? ` ${name}` : ""}`;
     const firstAction = lines.findIndex((line) =>
       !/^(?:#|(?:walkpos|走到|chmap|waitpos|waitmap|等待地图)(?:[\s,]|$))/i.test(line.trim()));
     lines.splice(firstAction < 0 ? lines.length : firstAction, 0, command);
@@ -967,6 +1015,47 @@ export class FieldAssist {
     const step = run?.steps[run.cursor];
     this.scriptProgress.textContent = this.serverTask?.detail || (run?.mode === "route" && step
       ? `步骤 ${run.cursor + 1} / ${run.steps.length} · ${step.text}` : "");
+    this.renderRoutePoints(!!mode);
+  }
+
+  // renderRoutePoints shows where the map-page points are and offers to clear
+  // them (#670).
+  renderRoutePoints(busy) {
+    let steps = [];
+    try { steps = parseRoute(this.profile.route).filter((step) => step.op === "walk"); } catch { /* nothing to show */ }
+    this.routePoints.hidden = !!this.catalogID || !steps.length;
+    if (this.routePoints.hidden) return;
+    const { field } = this.host.state();
+    const names = [...new Set(steps.map((step) => step.floor === undefined ? "未记录地图" : floorLabel(field, step.floor, step.floorName)))];
+    this.routePointsText.textContent = `已选 ${steps.length} 个点 · ${names.join("、")}`;
+    this.clearRouteButton.disabled = busy && !this.run?.paused;
+  }
+
+  clearRoute() {
+    if (this.serverTask || this.run && !this.run.paused) return;
+    if (this.run) this.finish("已清除选点");
+    this.profile.route = clearRoutePoints(this.profile.route);
+    if (this.routeText) this.routeText.value = this.profile.route;
+    if (this.message) this.message.textContent = "已清除选点，请在地图页重新选点";
+    if (this.hud) this.readProfile();
+  }
+
+  // checkRouteFloor refuses to start a route whose first points are on
+  // another map, instead of failing at once on line 1 (#670).
+  checkRouteFloor(steps, field, local, cursor = 0) {
+    const problem = routeFloorProblem(steps, field, { cursor, local });
+    if (!problem) return;
+    throw new Error(`${problem.message}。请先前往该地图，或点「清除选点」后重新选点`);
+  }
+
+  // routeFloorPause pauses a running route whose next point is on another
+  // map, e.g. after the player moved during a pause (#670).
+  routeFloorPause(run, step, field) {
+    if (step.floor === undefined || step.floor === field.floor) return false;
+    const problem = routeFloorProblem([step], field);
+    this.pause();
+    this.show(`第 ${step.line} 行 · ${problem.message} · 已暂停`);
+    return true;
   }
 
   start(now, mode = this.profile.mode, route = this.profile.route) {
@@ -984,12 +1073,15 @@ export class FieldAssist {
       if (field.floor !== floor || !field.plainWalkable(x, y)) throw new Error("遇敌地点不在当前可通行区域，请在地图页重新选择");
       steps.push({ op: "walk", args: [x, y], line: 1, text: `前往遇敌地点 (${x}, ${y})` });
     }
+    const local = mode === "route" && route === this.profile.route;
+    if (mode === "route") this.checkRouteFloor(steps, field, local);
     this.host.takeMovement();
     this.run = {
       mode, hp, name, level, captureHp, steps, cursor: 0, entered: false, floor: field.floor,
       mapSequence: this.mapSequence,
       paused: false, caught: false, captureAttempts: 0, lastBattleWait: this.battleSequence,
     };
+    this.run.local = local;
     this.clearTarget();
     this.show("准备出发");
     this.render();
@@ -1007,6 +1099,7 @@ export class FieldAssist {
   resume(now) {
     if (!this.run?.paused) return;
     this.run.paused = false;
+    this.reenterRouteStep(this.run);
     this.syncPolicy();
     this.run.deadline = now + (this.run.steps[this.run.cursor]?.op === "hunt" ? 300000 : 90000);
     this.show("继续运行");
@@ -1260,6 +1353,23 @@ export class FieldAssist {
     this.walkForEncounter(field, run, now);
   }
 
+  // reenterRouteStep starts a movement line afresh after a pause, so a
+  // player who moved meanwhile is checked from where they now are (#670).
+  reenterRouteStep(run) {
+    if (run.mode === "route" && ["walk", "exit", "position"].includes(run.steps[run.cursor]?.op)) run.entered = false;
+  }
+
+  // unknownFloorPause pauses, instead of ending, a map-page route whose first
+  // old point (saved without its map) cannot be reached here (#670).
+  unknownFloorPause(run, step, field) {
+    if (!run.local || step.floor !== undefined) return false;
+    const first = run.steps.find((item) => ["walk", "exit", "position", "floor"].includes(item.op));
+    if (first !== step) return false;
+    this.pause();
+    this.show(`第 ${step.line} 行 · 选点 (${step.args[0]}, ${step.args[1]}) 没有记录地图，在 ${floorLabel(field, field.floor)} 走不到 · 已暂停，可点「清除选点」后重新选点`);
+    return true;
+  }
+
   routeStep(run, field, now) {
     const step = run.steps[run.cursor];
     if (!step || step.op === "stop") return this.finish("路线已完成");
@@ -1280,6 +1390,7 @@ export class FieldAssist {
     this.show(`第 ${step.line} 行 · ${step.text}`);
     if (now >= run.deadline) return this.finish(`第 ${step.line} 行等待超时`);
     const changedMap = field.floor !== run.floor || run.mapSequence !== this.mapSequence;
+    if (!changedMap && this.routeFloorPause(run, step, field)) return;
     if (step.op === "floor") {
       if (field.floor === step.args[0]) next();
     } else if (step.op === "position") {
@@ -1307,7 +1418,10 @@ export class FieldAssist {
         const walkable = field.canEnter(x, y);
         const warp = walkable && !field.plainWalkable(x, y);
         if (warp && expected?.op !== "floor") return this.finish(`第 ${step.line} 行传送后须确认目标地图`);
-        if (this.target?.field === field || !walkable || step.op === "exit" && !warp) return this.finish(`第 ${step.line} 行无法到达 ${x}, ${y}`);
+        if (this.target?.field === field || !walkable || step.op === "exit" && !warp) {
+          if (this.unknownFloorPause(run, step, field)) return;
+          return this.finish(`第 ${step.line} 行无法到达 ${x}, ${y}`);
+        }
         run.walkIssued = true;
         this.move(field, [x, y]);
       }
