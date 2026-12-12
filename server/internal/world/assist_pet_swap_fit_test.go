@@ -408,3 +408,63 @@ func TestResidentPetSwapStaysWhenValueAndTempoDisagree(t *testing.T) {
 		})
 	}
 }
+
+// Codex on #661: a resident rescuing into a battle from another area, whose
+// current pet has the higher general score but does not hold the battle's
+// area, sends out a lower-scored reserve that does.
+func TestResidentRescueSendsThePetThatHoldsTheRoomArea(t *testing.T) {
+	w, db, g := setup(t)
+	char, _ := petOwner(t, w, db, "rescued652", 30, 100)
+	w.Do(func() {
+		e, now, high, slot, spare, current, reserve := petSwapFitResident(t, w)
+		setSwapPet(w, current, 1, 5_000_000) // huge stats, far below the battle's monsters
+		setSwapPet(w, reserve, 60, 200_000)
+		var low *data.EncountArea
+		var lx, ly int
+		bd := w.game.Battle
+		for i := range bd.Areas { // prefer a low area on the battle's floor
+			a := &bd.Areas[i]
+			x, y := (a.X1+a.X2)/2, (a.Y1+a.Y2)/2
+			if a.ProbMax <= 0 || a.Floor != high.Floor || bd.AreaAt(a.Floor, x, y) != a {
+				continue
+			}
+			if w.residentPetFightsAt(e, current, a) {
+				low, lx, ly = a, x, y
+				break
+			}
+		}
+		if low == nil {
+			low, lx, ly = petSwapAreaNear(w, e, current, 1, 15)
+		}
+		if low == nil || !w.residentPetFightsAt(e, current, low) || w.residentPetFightsAt(e, current, high) ||
+			!w.residentPetFightsAt(e, reserve, high) {
+			t.Skip("no pair of areas with opposite pet fit")
+		}
+		score, _ := w.residentPetChoiceScore(e)
+		if _, _, sc := score(current); func() bool { _, _, sr := score(reserve); return sc <= sr }() {
+			t.Skip("the current pet does not have the higher general score")
+		}
+		w.EnableResidentPetSwap()
+		*now = now.Add(time.Hour)
+		w.placeOnFloor(e, low.Floor, lx, ly, e.dir)
+		w.improveResidentBattlePet(e)
+		if e.pets.Battle != slot {
+			t.Fatalf("in its own area the high-score pet stays out: battle=%d", e.pets.Battle)
+		}
+
+		// A player fights in the high area; the resident rescues from the low one.
+		target := w.players[int(char.ID)]
+		w.placeOnFloor(target, high.Floor, (high.X1+high.X2)/2, (high.Y1+high.Y2)/2, target.dir)
+		foe := enemyFighter(w, petByTemp(t, g, 193), 1, battle.EnemySlot(0))
+		w.startBattleEncounter(target, []*battle.Fighter{foe}, nil, nil, high)
+		if target.fight == nil {
+			t.Fatal("expected the player's battle")
+		}
+		if !w.rescueEntry(e, target) || e.fight == nil {
+			t.Fatal("the resident should join the battle")
+		}
+		if e.fight.pet != spare {
+			t.Fatalf("the pet sent into the room must hold its area: sent=%d reserve=%d current=%d", e.fight.pet, spare, slot)
+		}
+	})
+}

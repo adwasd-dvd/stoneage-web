@@ -124,6 +124,12 @@ func (w *World) improveResidentBattlePet(e *entity) {
 		before, beforeAffinity, bestFit = score(pet)
 	}
 	slot, best, bestAffinity := current, before, beforeAffinity
+	// A current pet that does not hold the area (or the battle being joined)
+	// is no baseline: any pet the assist may send replaces it, even one with
+	// a lower general score. With none, it stays (#652).
+	if swap != nil && current >= 0 && !w.residentSwapCandidate(e, current) {
+		before, beforeAffinity, bestFit = 0, 0, 0
+	}
 	for index, pet := range e.pets.Pets {
 		if keep || index == current || !w.residentBattlePetAvailable(e, index) || pet.HP*2 < w.petMaxHP(pet) ||
 			w.residentSeaReadinessBlocks(e, index) {
