@@ -21,6 +21,7 @@ function forumPost(post) {
   card.append(head, node("p", post.facts.join(" · "), "work-excerpt"));
   card.append(node("p", post.author + " · " + (post.line ? post.line + " 线 · " : "") + forumAgo(post.created), "ov-note"));
   card.append(node("p", post.summary, "forum-summary"));
+  if (post.score) card.append(node("p", "行为分：" + post.score, "ov-note"));
   for (const row of post.adoptions) {
     const line = node("div", null, "ov-event");
     line.append(node("span", forumAgo(row.at), "ov-time"), badge(row.result, row.color), node("span", row.reader + "：" + row.text));
