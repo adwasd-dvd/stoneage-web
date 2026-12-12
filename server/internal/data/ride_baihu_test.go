@@ -24,6 +24,9 @@ func TestBaihuRideHasArtForEveryBaseModel(t *testing.T) {
 	if r.PetList[bit] != baihu {
 		t.Fatalf("petlist[%d] = %d, want 白虎 %d", bit, r.PetList[bit], baihu)
 	}
+	if !r.Rideable(baihu) {
+		t.Fatal("白虎不在 ridepet 里，宠物窗口没有骑乘按钮（FamilyRideCheck）")
+	}
 	seen := map[int]bool{}
 	for model := 1; model <= 12; model++ {
 		for _, base := range []int{100000 + 20*(model-1), 100000 + 20*(model-1) + 15, 100700 + 10*(model-1), 100700 + 10*(model-1) + 5} {
