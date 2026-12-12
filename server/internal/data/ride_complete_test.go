@@ -15,6 +15,7 @@ var importedRiders = map[int]int{
 	100871: 104168, // 蓝虎 普鲁夏，第 15 位
 	104052: 104053, // 蓝狗 拉鲁拉哥（蓝色迅猛龙），第 22 位与精工宝石 Cd
 	104115: 104077, // 拉鲁鲁（蓝鸟），第 31 位
+	104118: 104131, // 阿尼朵（白豹），第 32 位（本服延伸的第二组证书位，#687）
 }
 
 // 骑乘表里每一条能用上的骑乘（宠物在骑乘按钮名单、庄园或精工名单里），都必须是“完整”的一行：
@@ -93,7 +94,7 @@ func TestRideTablesOnlyWireCompleteMounts(t *testing.T) {
 		ridePet[p] = true
 	}
 	for i, pet := range r.PetList {
-		if pet > 0 && ridePet[pet] && i < 32 {
+		if pet > 0 && ridePet[pet] && i < LicenceBits {
 			check(fmt.Sprintf("证书第 %d 位", i), pet, col(r.NewRideNo, i), i)
 		}
 	}
@@ -117,7 +118,7 @@ func TestRideTablesOnlyWireCompleteMounts(t *testing.T) {
 		}
 		seen := map[int]bool{}
 		for model := 1; model <= 12; model++ {
-			s := r.Sprite(100000+20*(model-1), 0, pet, ^uint32(0))
+			s := r.Sprite(100000+20*(model-1), 0, pet, []uint32{^uint32(0), ^uint32(0), ^uint32(0)})
 			if s < first || s >= first+12 {
 				t.Errorf("宠物 %d：造型 %d 选出 %d，不在 %d–%d", pet, model, s, first, first+11)
 			}
