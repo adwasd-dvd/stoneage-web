@@ -388,7 +388,7 @@ func TestResidentWorkBlockResumeRunsBeforeFillersInTheSameRound(t *testing.T) {
 			if retry {
 				// The other block already has a filler that is due to be set again.
 				*now = now.Add(residentBlockFillerGap)
-				l.block("script:"+closing.ID).Filler.Until = *now // the closing gap's filler window is over
+				l.block("script:" + closing.ID).Filler.Until = *now // the closing gap's filler window is over
 				w.startResidentScript(e, waiting)
 				w.observeResidentWorkLedger(e)
 				w.finishResidentScript(e, "先处理补给或队伍活动", false)
