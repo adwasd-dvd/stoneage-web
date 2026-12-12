@@ -295,6 +295,7 @@ type residentTrainingTrial struct {
 	gateEnteredAt time.Time
 	gateBounces   int
 	gateHoldState residentGateState
+	gateProbe     time.Time
 }
 
 func (trial *residentTrainingTrial) begin(now time.Time) {

@@ -828,17 +828,60 @@ func (t *residentTrainingTrial) noteResidentGateReturn(e *entity, now time.Time)
 // and must wait inside until the recheck, or until its state changes.
 func (w *World) residentGateHeld(e *entity) bool {
 	r := e.aiActor.resident
-	t := &r.training
+	t, now := &r.training, w.now()
 	if t.gateBounces == 0 || e.floor != fishingVillage || r.circuit.villageFloor != fishingVillage ||
-		!w.now().Before(t.gateRecheck) {
+		!now.Before(t.gateRecheck) {
 		return false
 	}
-	if r.returning || e.party != nil || r.script != nil || r.trainingRoute != nil || r.nativeRouteID != "" ||
+	if r.returning || e.party != nil || r.trainingRoute != nil || r.nativeRouteID != "" ||
 		residentHasFreight(e) || residentGateStateOf(e) != t.gateHoldState {
 		t.gateBounces, t.gateRecheck = 0, time.Time{}
 		return false
 	}
+	// An active script, a committed pet practice, or an accepted capture
+	// commission whose meadow offers the target runs through the hold, so
+	// the quest, practice or commission keeps moving, but does not end it:
+	// the wait resumes when that work stops. Quest progress changes
+	// EndEvents and ends the hold above.
+	if r.script != nil || r.abuPracticeTarget > 0 || w.commissionHuntAdvances(e) {
+		return false
+	}
+	// The bounce shows the meadow outside has nothing; a training route
+	// that leads past it does not depend on that. Look for one at the
+	// usual recheck pace and end the wait when one opens.
+	if !now.Before(t.gateProbe) {
+		t.gateProbe = now.Add(residentGateRecheck)
+		if probe, ok := w.residentGateLanding(e); ok && w.residentGateRouteOpen(e, probe, nil) {
+			t.gateRecheck = now
+			return false
+		}
+	}
 	return true
+}
+
+// residentGateLanding is the resident as it would stand outside the village
+// gate it would leave by.
+func (w *World) residentGateLanding(e *entity) (*entity, bool) {
+	r := e.aiActor.resident
+	exit := r.circuit.leaveVillage[r.doorOffset]
+	landing, ok := w.game.WarpAt(e.floor, exit.x, exit.y)
+	if !ok || landing.ToFloor != fishingOutskirts {
+		return nil, false
+	}
+	probe := *e
+	probe.floor, probe.x, probe.y = landing.ToFloor, landing.ToX, landing.ToY
+	return &probe, true
+}
+
+// residentGateRouteOpen reports a native or walking training route from
+// the gate landing.
+func (w *World) residentGateRouteOpen(e, probe *entity, checks *[]residentStallAttempt) bool {
+	if checks == nil {
+		checks = new([]residentStallAttempt)
+	}
+	r := e.aiActor.resident
+	_, native := w.inspectResidentNativeTraining(probe, checks)
+	return native || !w.now().Before(r.retryTrainingRoute) && w.residentWalkingTrainingRoute(probe, false, false) != nil
 }
 
 // stepResidentGateHold keeps a held resident on the village layover (#647).
@@ -877,7 +920,7 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 			// the resident through the gate every step (#647).
 			t.noteResidentGateReturn(e, now)
 			t.gateRest = aiWaypoint{}
-			w.recordAIProfile(e.aiActor, "补给", "村外没有适级且安全的练级点，先回村准备")
+			w.recordAIProfileState(e.aiActor, "补给", "村外没有适级且安全的练级点，先回村准备")
 		}
 		return true
 	}
@@ -894,18 +937,14 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 	var checks []residentStallAttempt
 	optionsExhausted, trialAvailable := false, false
 	if !now.Before(t.gateRecheck) {
-		exit := c.leaveVillage[r.doorOffset]
-		if landing, ok := w.game.WarpAt(e.floor, exit.x, exit.y); ok && landing.ToFloor == fishingOutskirts {
-			probe := *e
-			probe.floor, probe.x, probe.y = landing.ToFloor, landing.ToX, landing.ToY
-			_, native := w.inspectResidentNativeTraining(&probe, &checks)
-			if native || !now.Before(r.retryTrainingRoute) && w.residentWalkingTrainingRoute(&probe, false, false) != nil {
+		if probe, ok := w.residentGateLanding(e); ok {
+			if w.residentGateRouteOpen(e, probe, &checks) {
 				t.gateLayover = false
 				r.stall = residentStall{}
 				return false
 			}
 			if w.Rules.EncounterRate > 0 && w.game.Battle != nil {
-				if anchor, ok := w.residentNearbyTrainingAnchor(&probe); ok {
+				if anchor, ok := w.residentNearbyTrainingAnchor(probe); ok {
 					t.replacement, t.replacementFloor = anchor, probe.floor
 					t.noPracticeUntil = time.Time{}
 					t.gateLayover = false
@@ -916,7 +955,7 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 					Direction: "从村外落点找练级区", Result: "已核实村口落点，附近没有可达且符合安全与经验条件的遇敌区",
 				})
 			}
-			if w.stepResidentBuyTrainingReturn(e, &probe) || w.startResidentSupportAssembly(e, &probe) {
+			if w.stepResidentBuyTrainingReturn(e, probe) || w.startResidentSupportAssembly(e, probe) {
 				return true
 			}
 			walkingReady := !now.Before(r.retryTrainingRoute)
