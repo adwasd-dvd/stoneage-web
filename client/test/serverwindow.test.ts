@@ -1,6 +1,6 @@
 // 服务端窗口自动关闭（#660）的单元测试：照原版 login.cpp 的两格规则与服务端替人物按按钮后的关闭。
 // 运行：node client/test/serverwindow.test.ts
-import { closesWindow, leftWindowSpot } from "../src/serverwindow.ts";
+import { closesWindow, leftWindowSpot, openServerWindow } from "../src/serverwindow.ts";
 
 let fail = 0;
 const ok = (cond: boolean, what: string) => { console.log(`${cond ? "✓" : "✗"} ${what}`); if (!cond) fail++; };
@@ -16,6 +16,19 @@ ok(closesWindow({ id: 7, seq: 3 }, { id: 7, seq: 3 }), "服务端替人物回答
 ok(!closesWindow({ id: 7, seq: 4 }, { id: 7, seq: 3 }), "NPC 已经换了下一个窗口：不关");
 ok(!closesWindow({ id: 8, seq: 3 }, { id: 7, seq: 3 }), "别的 NPC 的窗口：不关");
 ok(!closesWindow(null, { id: 7, seq: 3 }), "没开窗口：什么也不做");
+
+// 当前开着的窗口：商店也要算进来（Codex 审核 #678）
+const shopMenu = { id: 9, seq: 280 }, shopBuy = { id: 9, seq: 281 }, talk = { id: 7, seq: 3 }, skill = { id: 5, seq: 400 };
+ok(closesWindow(openServerWindow("shop", { shop: shopMenu }), { id: 9, seq: 280 }), "辅助替人物关了商店：画面上的商店关闭");
+ok(openServerWindow("shop", { npc: talk, shop: shopBuy }) === shopBuy, "开着商店时比对商店的窗口，不是旧的 NPC 窗口");
+ok(openServerWindow("petskill", { petskill: skill }) === skill, "宠物技能店比对它自己的窗口");
+ok(openServerWindow("npc", { npc: talk, shop: shopMenu }) === talk, "开着 NPC 对话时比对对话窗口");
+ok(openServerWindow("msg", { npc: talk, shop: shopMenu }) === null, "普通提示框不是服务端窗口");
+ok(openServerWindow(undefined, { shop: shopMenu }) === null, "没开窗口");
+// 迟到的关闭消息：同一家商店已经换成买东西的窗口，旧选单的关闭不能把新窗口关掉
+ok(!closesWindow(openServerWindow("shop", { shop: shopBuy }), { id: 9, seq: 280 }), "迟到的关闭（旧 seq）不关同一 NPC 的新窗口");
+ok(!closesWindow(openServerWindow("npc", { npc: { id: 7, seq: 4 } }), talk), "迟到的关闭不关 NPC 的下一个对话窗口");
+ok(!closesWindow(openServerWindow("shop", { shop: { id: 11, seq: 280 } }), { id: 9, seq: 280 }), "迟到的关闭不关另一家商店的同类窗口");
 
 if (fail) { console.log(`${fail} 项失败`); process.exit(1); }
 console.log("全部通过");

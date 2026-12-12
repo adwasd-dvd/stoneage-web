@@ -15,7 +15,7 @@ import { BattleScreen } from "./battle.ts";
 import { Shop } from "./shop.ts";
 import { PetSkillShop, drawPetFusion, drawPetSelect } from "./petshop.ts";
 import { noteEggs } from "./petfusion.ts";
-import { closesWindow, leftWindowSpot, type WindowSpot } from "./serverwindow.ts";
+import { closesWindow, leftWindowSpot, openServerWindow, type WindowSpot } from "./serverwindow.ts";
 import { loadAi } from "./ai.ts";
 import { AiMemory } from "./aismart.ts";
 import type { AddressEntry, DepotPet, CharSummary, GmEntry, GmItem, PartyMember, QuestEntry, S2CBattleEnd, S2CFamilyStatus, S2CGmDetail, S2CInventory, S2CNpcWindow, S2CPets, S2CStatus, ServerGroup } from "./proto.gen.ts";
@@ -422,7 +422,7 @@ const app: App = {
     c.on("NpcWindow", (m) => {
       if (m.kind === "close") {
         // 服务端替人物按了按钮（辅助脚本）：原版点了按钮窗口就关
-        const open = modal?.kind === "npc" ? modal.win : modal?.kind === "petskill" ? petSkillShop.win : null;
+        const open = openServerWindow(modal?.kind, { npc: modal?.kind === "npc" ? modal.win : null, shop: shop.win, petskill: petSkillShop.win });
         if (closesWindow(open, m)) closeServerWindow();
         return;
       }

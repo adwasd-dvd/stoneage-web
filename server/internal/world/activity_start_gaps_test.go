@@ -1,6 +1,8 @@
 package world
 
 import (
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -246,6 +248,48 @@ func TestHeroCampaignRecoversFromAVillageRecordPoint(t *testing.T) {
 		entry = w.playerHeroCampaignEntry(e)
 		if entry.Reason == "" || entry.Progress == "" {
 			t.Errorf("a blocked campaign with progress keeps its reason and progress: %+v", entry)
+		}
+		// The panel shows what is needed to continue: the feather (#660 12-12).
+		w.describeEntryGaps(e, &entry)
+		if !slices.ContainsFunc(entry.Gaps, func(g proto.AssistGap) bool { return strings.Contains(g.Name, "羽毛") }) {
+			t.Errorf("the campaign entry should list the missing feather as a gap: %+v", entry.Gaps)
+		}
+	})
+}
+
+// Codex review of #678: an assist script finishing with a shop closes the
+// shop on the player's screen, matched by the shop's own id and seq.
+func TestAssistClosesTheShopWindowOnThePlayersScreen(t *testing.T) {
+	w, db, _ := setup(t)
+	h := data.Hometowns[0]
+	c := newChar(t, db, "window-shop-660", h.Floor, h.X, h.Y)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		npc := &entity{id: 990661, name: "测试商店"}
+		w.sendShop(e, npc, &proto.ShopWindow{Seq: seqShopStart, Mode: "menu", Title: npc.name})
+		if e.window == nil || e.window.kind != "shop" {
+			t.Fatalf("the shop should be the open window: %+v", e.window)
+		}
+		cl.take()
+		w.dismissWindow(e)
+		var closed *proto.NpcWindow
+		for _, m := range cl.take() {
+			if win, ok := m.(*proto.NpcWindow); ok {
+				closed = win
+			}
+		}
+		if e.window != nil || closed == nil || closed.Kind != windowClosed || closed.ID != npc.id || closed.Seq != seqShopStart {
+			t.Errorf("dismissing the shop should close it on screen with its id and seq: %+v", closed)
+		}
+		// Nothing is open now: a second dismiss sends no stray close that
+		// could close a window opened later.
+		w.dismissWindow(e)
+		for _, m := range cl.take() {
+			if _, ok := m.(*proto.NpcWindow); ok {
+				t.Errorf("no window is open, so no close should be sent: %+v", m)
+			}
 		}
 	})
 }

@@ -16,3 +16,16 @@ export function leftWindowSpot(at: WindowSpot, now: WindowSpot): boolean {
 export function closesWindow(open: { id: number; seq: number } | null, close: { id: number; seq: number }): boolean {
   return !!open && open.id === close.id && open.seq === close.seq;
 }
+
+type WindowRef = { id: number; seq: number } | null | undefined;
+
+/**
+ * 画面上开着的服务端窗口：NPC 对话、商店、宠物技能店各自保存窗口，
+ * 关闭消息要跟当前开着的那一个比 id 与 seq（#660：商店也算）。
+ */
+export function openServerWindow(kind: string | null | undefined, wins: { npc?: WindowRef; shop?: WindowRef; petskill?: WindowRef }): { id: number; seq: number } | null {
+  if (kind === "npc") return wins.npc ?? null;
+  if (kind === "shop") return wins.shop ?? null;
+  if (kind === "petskill") return wins.petskill ?? null;
+  return null;
+}
