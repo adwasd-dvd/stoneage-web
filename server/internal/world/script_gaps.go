@@ -349,9 +349,35 @@ func (w *World) playerEntryGaps(e *entity, id string) entryGaps {
 		return g
 	}
 	if plan, ok := playerAssistPlan(id); ok {
-		if step, ok := w.playerActivityStep(e, plan); ok && step.Lack != nil && !w.nativeActivityComplete(e, plan) {
+		step, ok := w.playerActivityStep(e, plan)
+		if !ok || w.nativeActivityComplete(e, plan) {
+			return entryGaps{}
+		}
+		if step.Lack != nil {
 			s := itemShortfall(*step.Lack, w.contractItemCount(e, *step.Lack))
 			return entryGaps{missing: []scriptShortfall{s}, fillable: true}
+		}
+		if step.Blocked == "" {
+			// The same route check a resident makes before it starts (#660).
+			if missing, blocked := w.activityStartGaps(e, plan, step, e.char.Gold); blocked == "" && len(missing) > 0 {
+				return entryGaps{missing: missing, fillable: true}
+			}
+		}
+		return entryGaps{}
+	}
+	if id == heroCampaignID {
+		// The campaign's current quest, checked like a single quest (#660).
+		if plan, found := w.nextHeroCampaignPlan(e); found {
+			step := w.playerHeroCampaignStep(e, plan)
+			if step.Lack != nil {
+				s := itemShortfall(*step.Lack, w.contractItemCount(e, *step.Lack))
+				return entryGaps{missing: []scriptShortfall{s}, fillable: true}
+			}
+			if step.Blocked == "" && step.Target.Action != "" {
+				if missing, blocked := w.activityStartGaps(e, plan, step, e.char.Gold); blocked == "" && len(missing) > 0 {
+					return entryGaps{missing: missing, fillable: true}
+				}
+			}
 		}
 		return entryGaps{}
 	}

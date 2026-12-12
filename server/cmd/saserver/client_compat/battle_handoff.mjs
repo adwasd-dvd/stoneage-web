@@ -26,6 +26,7 @@ for (const quick of [false, true]) {
     app: { go(screen) { env.screen = screen; } },
     assist: { battleStarted() {} },
     ui: {}, assets: {}, ASSETS: "", chat() {},
+    closeServerWindow() {}, // #660: a fight closes any open server window
   };
 
   let finishes = 0;
