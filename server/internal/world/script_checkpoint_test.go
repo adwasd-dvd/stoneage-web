@@ -234,114 +234,48 @@ func TestResidentScriptRepeatedInterruptionsHandBack(t *testing.T) {
 	})
 }
 
-// #657: the roster pauses idle residents first and lets a running script
-// segment finish for a while; memory pressure still pauses it at once.
-func TestRosterLetsARunningScriptSegmentFinish(t *testing.T) {
+// #657: the roster picks whom to pause exactly as before, so a running
+// script gets no extra slot time; a progressing run keeps its checkpoint,
+// while a blocked one is ended at the pause rather than coming back to the
+// same block.
+func TestRosterPauseKeepsOnlyAProgressingScript(t *testing.T) {
 	w, _, _ := setup(t)
 	w.Do(func() {
 		now := w.now()
 		w.now = func() time.Time { return now }
-		if err := w.LoadAIActors(t.Context(), 1, 3); err != nil {
+		if err := w.LoadAIActors(t.Context(), 1, 2); err != nil {
 			t.Fatal(err)
 		}
-		w.EnableResidentPacing()
 		w.aiActors.adaptiveTraining = true
 		w.aiActors.nextTick = now.Add(24 * time.Hour)
 		program := checkpointScript(w)
-		profiles := w.aiActors.profiles[aiCompanionProfiles : aiCompanionProfiles+3]
+		profiles := w.aiActors.profiles[aiCompanionProfiles : aiCompanionProfiles+2]
 		for i, p := range profiles {
-			e := w.placeAIActor(p, fishingVillage, 91+3*i, 90)
-			if i < 2 {
-				w.startResidentScript(e, program)
-			}
+			w.startResidentScript(w.placeAIActor(p, fishingVillage, 91+3*i, 90), program)
 		}
-		a, b, idle := profiles[0], profiles[1], profiles[2]
-		pace := w.residentPace
-		pace.admissionLimit, pace.hostLimit = 2, 1
-		w.adjustResidentAdmission()
-		if a.suspended || b.suspended || !idle.suspended {
-			t.Fatalf("the idle resident must yield first: %v %v %v", a.suspended, b.suspended, idle.suspended)
-		}
-		// Only script runners are left above the limit: they are held.
-		pace.admissionLimit = 1
-		w.adjustResidentAdmission()
-		if a.suspended || b.suspended {
-			t.Fatal("a running script must get time to finish its segment")
-		}
-		now = now.Add(residentScriptPauseGrace + time.Second)
-		pace.admissionLimit = 1
-		w.adjustResidentAdmission()
-		paused := a
-		if !a.suspended {
-			paused = b
-		}
-		if a.suspended == b.suspended || paused.resident.scriptCheckpoint == nil {
-			t.Fatalf("after the grace one runner is paused with its checkpoint: %v %v", a.suspended, b.suspended)
-		}
-		if w.aiActors.scriptResume.Deferred == 0 {
-			t.Fatal("the deferral must be counted")
-		}
-
-		// Memory pressure does not wait.
-		paused.suspended = false
-		back := w.placeAIActor(paused, paused.char.Floor, paused.char.X, paused.char.Y)
-		w.resumeResidentScript(back)
-		if paused.resident.script == nil {
-			t.Fatalf("setup: the runner must be back in its script: %+v", historyKinds(back, "断点失效"))
-		}
-		pace.memoryPressure, pace.admissionLimit = true, 1
-		w.adjustResidentAdmission()
-		if !a.suspended && !b.suspended {
-			t.Fatal("memory pressure must pause a script runner at once")
-		}
-	})
-}
-
-// #657 replay: a resident whose script is blocked is not held in its slot,
-// yields before an idle resident, and is ended rather than checkpointed, so
-// it neither sits out the segment nor comes back to the same block.
-func TestRosterDoesNotHoldABlockedScript(t *testing.T) {
-	w, _, _ := setup(t)
-	w.Do(func() {
-		now := w.now()
-		w.now = func() time.Time { return now }
-		if err := w.LoadAIActors(t.Context(), 1, 3); err != nil {
-			t.Fatal(err)
-		}
-		w.EnableResidentPacing()
-		w.aiActors.adaptiveTraining = true
-		w.aiActors.nextTick = now.Add(24 * time.Hour)
-		program := checkpointScript(w)
-		profiles := w.aiActors.profiles[aiCompanionProfiles : aiCompanionProfiles+3]
-		for i, p := range profiles {
-			e := w.placeAIActor(p, fishingVillage, 91+3*i, 90)
-			if i < 2 {
-				w.startResidentScript(e, program)
-			}
-		}
-		running, blocked, idle := profiles[0], profiles[1], profiles[2]
+		running, blocked := profiles[0], profiles[1]
 		w.residentActivityBlocked(blocked.entity, activities.Step{Plan: "断点测试", Task: "卡住"}, "测试阻塞")
-		if w.residentRunsScript(blocked) != 0 || w.residentRunsScript(running) != 1 {
-			t.Fatal("a blocked run must not count as a script worth protecting")
+		if !w.residentScriptProgressing(running.resident.script) || w.residentScriptProgressing(blocked.resident.script) {
+			t.Fatal("a fresh task block must mark the run as stuck")
 		}
-		pace := w.residentPace
-		pace.admissionLimit, pace.hostLimit = 1, 1
-		w.adjustResidentAdmission()
-		if running.suspended || !blocked.suspended || !idle.suspended {
-			t.Fatalf("the blocked and idle residents yield, the running one is held: %v %v %v",
-				running.suspended, blocked.suspended, idle.suspended)
+		for _, p := range profiles { // the roster's pause path
+			p.suspended = true
+			w.removeAIActor(p)
+		}
+		if running.resident.scriptCheckpoint == nil || running.resident.script != nil {
+			t.Fatal("a progressing run keeps its checkpoint at the pause")
 		}
 		if blocked.resident.script != nil || blocked.resident.scriptCheckpoint != nil {
 			t.Fatal("a blocked run is ended at the pause, not kept as a checkpoint")
 		}
-		if w.aiActors.scriptResume.Suspended != 0 {
+		if w.aiActors.scriptResume.Suspended != 1 {
 			t.Fatalf("aggregate counts: %+v", w.aiActors.scriptResume)
 		}
 		// The block ages out: the run counts as progressing again.
-		now = now.Add(residentScriptBlockedWindow + time.Second)
-		run := &residentScriptRun{residentScriptFrame: residentScriptFrame{script: program}, entryID: program.ID, blockedAt: now.Add(-residentScriptBlockedWindow - time.Second)}
+		run := &residentScriptRun{residentScriptFrame: residentScriptFrame{script: program}, entryID: program.ID,
+			blockedAt: now.Add(-residentScriptBlockedWindow - time.Second)}
 		if !w.residentScriptProgressing(run) {
-			t.Fatal("an old block must not keep a run unprotected")
+			t.Fatal("an old block must not keep a run from its checkpoint")
 		}
 	})
 }

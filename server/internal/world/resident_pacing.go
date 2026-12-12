@@ -191,24 +191,15 @@ func (w *World) adjustResidentAdmission() (total, paused int) {
 	switch {
 	case active > p.admissionLimit:
 		w.rnd.Shuffle(len(candidates), func(i, j int) { candidates[i], candidates[j] = candidates[j], candidates[i] })
-		// Residents in the middle of a script go last, and one is paused
-		// only after its segment had a while to finish (#657).
-		slices.SortStableFunc(candidates, func(a, b *aiActorProfile) int {
-			return cmp.Or(cmp.Compare(p.admissionPriority[a.key], p.admissionPriority[b.key]),
-				cmp.Compare(w.residentRunsScript(a), w.residentRunsScript(b)))
-		})
-		need := active - p.admissionLimit
-		for _, actor := range candidates {
-			if need == 0 {
-				break
-			}
-			if w.residentScriptHold(actor) {
-				continue
-			}
+		if len(p.admissionPriority) > 0 {
+			slices.SortStableFunc(candidates, func(a, b *aiActorProfile) int {
+				return cmp.Compare(p.admissionPriority[a.key], p.admissionPriority[b.key])
+			})
+		}
+		for _, actor := range candidates[:min(len(candidates), active-p.admissionLimit)] {
 			actor.suspended = true
 			w.removeAIActor(actor)
 			paused++
-			need--
 		}
 	case active == p.admissionLimit && len(p.admissionPriority) > 0:
 		for _, waiting := range resting {
@@ -219,7 +210,7 @@ func (w *World) adjustResidentAdmission() (total, paused int) {
 				last := len(candidates) - 1
 				donor := candidates[last]
 				candidates = candidates[:last]
-				if p.admissionPriority[donor.key] != 0 || w.residentScriptHold(donor) {
+				if p.admissionPriority[donor.key] != 0 {
 					continue
 				}
 				donor.suspended = true
@@ -243,16 +234,6 @@ func (w *World) adjustResidentAdmission() (total, paused int) {
 		}
 	}
 	return total, paused
-}
-
-// residentRunsScript is 1 for a resident whose running script would be
-// interrupted by a pause, for ordering pause candidates. A blocked run is
-// not protected: it would only sit out its segment (#657).
-func (w *World) residentRunsScript(actor *aiActorProfile) int {
-	if actor.resident != nil && actor.entity != nil && w.residentScriptProgressing(actor.resident.script) {
-		return 1
-	}
-	return 0
 }
 
 // residentAdmissionTarget is the active-roster size the host limit allows.
@@ -333,7 +314,7 @@ type ResidentWorldStatus struct {
 	HumanPlayers      []HumanPlayerStatus        `json:"human_players,omitempty"`
 
 	// ScriptResume counts script checkpoints kept, resumed, dropped and
-	// handed back, and roster pauses deferred for a running script (#657).
+	// handed back (#657).
 	ScriptResume residentScriptResumeStats `json:"script_resume"`
 	// WaitEscalations counts wait-cap escalations for the dashboard (#523).
 	WaitEscalations ResidentWaitEscalations `json:"wait_escalations"`

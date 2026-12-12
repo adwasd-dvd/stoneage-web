@@ -173,8 +173,7 @@ type residentScriptRun struct {
 	catchNames                 string
 	catchLevel, catchHP        int
 	resumed                    *scriptCheckpoint // the checkpoint this run continues (#657)
-	pauseAsked                 time.Time         // when the roster first wanted this resident's slot
-	blockedAt                  time.Time         // last task block or retry, so a stuck run is not held (#657)
+	blockedAt                  time.Time         // last task block or retry: a stuck run keeps no checkpoint (#657)
 }
 
 func (r *residentScriptRun) isPatrolEncounter(area *data.EncountArea) bool {

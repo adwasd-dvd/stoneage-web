@@ -234,8 +234,8 @@ func (w *World) admitSummonWake() bool {
 		if !w.residentCanPause(p) {
 			continue
 		}
-		if donor == nil || cmp.Or(cmp.Compare(pace.admissionPriority[p.key], pace.admissionPriority[donor.key]),
-			cmp.Compare(w.residentRunsScript(p), w.residentRunsScript(donor)), cmp.Compare(p.key, donor.key)) < 0 {
+		if donor == nil || pace.admissionPriority[p.key] < pace.admissionPriority[donor.key] ||
+			pace.admissionPriority[p.key] == pace.admissionPriority[donor.key] && p.key < donor.key {
 			donor = p
 		}
 	}
@@ -246,8 +246,8 @@ func (w *World) admitSummonWake() bool {
 	if active < limit {
 		return true
 	}
-	if donor == nil || active > limit || w.residentScriptHold(donor) {
-		return false // a script segment still running keeps its slot for a while (#657)
+	if donor == nil || active > limit {
+		return false
 	}
 	donor.suspended = true
 	w.removeAIActor(donor)

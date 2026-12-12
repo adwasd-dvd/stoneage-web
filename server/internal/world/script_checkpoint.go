@@ -25,11 +25,8 @@ const (
 	// After this many interruptions in a row without progress the script
 	// goes back to the decision layer.
 	scriptCheckpointHandback = 3
-	// The roster lets a running script segment finish for up to this long
-	// before it pauses the resident (#657).
-	residentScriptPauseGrace = 5 * time.Minute
-	// A run blocked or retrying within this window counts as stuck: the
-	// roster neither holds it nor keeps its checkpoint.
+	// A run blocked or retrying within this window counts as stuck: a
+	// roster pause ends it instead of keeping its checkpoint.
 	residentScriptBlockedWindow = 5 * time.Minute
 )
 
@@ -380,33 +377,12 @@ type residentScriptResumeStats struct {
 	Resumed    uint64 `json:"resumed"`
 	Dropped    uint64 `json:"dropped"`
 	HandedBack uint64 `json:"handed_back"`
-	Deferred   uint64 `json:"deferred_pauses"`
 }
 
 // residentScriptProgressing reports a checkpointable run that was not
-// blocked or retrying lately. Only such a run is worth a held slot or a
-// checkpoint; a stuck one is paused and ended as before (#657).
+// blocked or retrying lately. Only such a run keeps a checkpoint; a stuck
+// one is ended at the pause as before (#657).
 func (w *World) residentScriptProgressing(run *residentScriptRun) bool {
 	return residentScriptCheckpointable(run) &&
 		(run.blockedAt.IsZero() || !w.now().Before(run.blockedAt.Add(residentScriptBlockedWindow)))
-}
-
-// residentScriptHold reports a resident the roster should not pause yet
-// because its script segment is still running (#657). The hold lasts at most
-// residentScriptPauseGrace from the first time the roster wanted the slot;
-// memory pressure ends it at once.
-func (w *World) residentScriptHold(actor *aiActorProfile) bool {
-	if actor.resident == nil || actor.entity == nil || w.residentPace != nil && w.residentPace.memoryPressure {
-		return false
-	}
-	run := actor.resident.script
-	if !w.residentScriptProgressing(run) {
-		return false
-	}
-	now := w.now()
-	if run.pauseAsked.IsZero() || now.Sub(run.pauseAsked) > 2*residentScriptPauseGrace {
-		run.pauseAsked = now
-		w.aiActors.scriptResume.Deferred++
-	}
-	return now.Before(run.pauseAsked.Add(residentScriptPauseGrace))
 }
