@@ -1,0 +1,268 @@
+package world
+
+import (
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/data"
+)
+
+// #683: the planner weighs time against gold. Rich, it pays for the quick
+// way; short of gold, it takes the slow free way; when nothing is
+// affordable it reports the cheapest way so the gold to earn is known.
+func TestChoosePrepWeighsTimeAgainstGold(t *testing.T) {
+	feather := residentScriptRemedy{kind: remedyBuy, gold: 7500, minutes: 1}
+	walk := residentScriptRemedy{kind: remedyTransport, gold: 0, minutes: 15}
+	options := []residentScriptRemedy{feather, walk}
+	if best, _, ok := choosePrep(options, 1_000_000); !ok || best.kind != remedyBuy {
+		t.Errorf("with gold to spare the feather saves the time: %+v", best)
+	}
+	if best, _, ok := choosePrep(options, 10_000); !ok || best.kind != remedyTransport {
+		t.Errorf("with 10000 gold the free way is worth fourteen minutes: %+v", best)
+	}
+	if best, _, ok := choosePrep(options, 5000); !ok || best.kind != remedyTransport {
+		t.Errorf("a feather beyond the budget is not chosen: %+v", best)
+	}
+	if _, cheapest, ok := choosePrep([]residentScriptRemedy{feather}, 3000); ok || cheapest.gold != 7500 {
+		t.Errorf("nothing affordable: the cheapest way names the gold, ok=%v cheapest=%+v", ok, cheapest)
+	}
+}
+
+func testFeatherItem(t *testing.T, game *data.Game, id int) *data.ItemDef {
+	t.Helper()
+	def := game.Items[id]
+	if def == nil || !residentTravelFeather(def) {
+		t.Skipf("item %d is not a travel feather in this data", id)
+	}
+	return def
+}
+
+// #683 (owner 12-12): a feather is matched by what it does and where it
+// goes. The party feather to Samugir (13041) counts for feather:1000; a
+// memory feather (1345) counts on its last charge, which flies from any map,
+// and not with two charges, which fly only from the recordable field maps.
+func TestHeldFeatherMatchesByFunctionAndDestination(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		party := w.newItem(testFeatherItem(t, game, 13041))
+		if !w.heldItemMatches(party, "feather:1000") || w.heldItemMatches(party, "feather:2000") {
+			t.Error("the party feather to Samugir is a feather:1000")
+		}
+		memory := w.newItem(testFeatherItem(t, game, 1345))
+		if w.heldItemMatches(memory, "feather:1000") {
+			t.Error("a memory feather with two charges cannot fly from a village")
+		}
+		memory.Arg, memory.Uses = "0 1000 92 99", 1
+		if !w.heldItemMatches(memory, "feather:1000") {
+			t.Error("a memory feather on its last charge flies to its recorded point")
+		}
+	})
+}
+
+// #683: the shrine maiden (巫女) in the fishing village sells the party
+// feather to Samugir. A resident short of it for a program buys it there,
+// together with the village's own return feather, on one resupply run.
+func TestResidentBuysEveryFeatherOnOneTripFromTheShrineMaiden(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		w.RecordAIHistory = true
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.char.Level, p.char.Gold = 40, 100000
+		c := p.resident.circuit
+		if c.villageFloor != fishingVillage {
+			t.Skip("the companion profile does not live in the fishing village")
+		}
+		e := w.placeAIActor(p, c.homeFloor, c.home.x, c.home.y)
+		e.inv = &inventory{}
+		samugir := activities.ContractItem{Name: "feather:1000"}
+		home := activities.ContractItem{Name: "feather:2000"}
+		program := &activities.Script{ID: "t683-two-feathers", Title: "需要两种羽毛的程序",
+			Contract: &activities.ScriptContract{Status: activities.ContractPending,
+				Requires: activities.ContractRequires{Items: []activities.ContractItem{samugir, home}}}}
+		remedies, blocked := w.residentScriptPreparation(e, program)
+		if blocked != nil || len(remedies) != 2 {
+			t.Fatalf("both feathers are sold in the village: remedies=%+v blocked=%+v", remedies, blocked)
+		}
+		if r := remedies[0]; r.kind != remedyBuy || r.npc.name != "巫女" || r.good.price != 7500 {
+			t.Fatalf("the shrine maiden sells the feather to Samugir at 7500: %s %+v", r.npc.name, r.good)
+		}
+		if !w.prepareResidentScriptRemedies(e, program, remedies) || p.resident.sharedAssist == nil {
+			t.Fatal("the preparation must run the shared resupply script")
+		}
+		runResidentSupply(t, w, e)
+		if w.contractItemCount(e, samugir) != 1 || w.contractItemCount(e, home) != 1 {
+			t.Fatalf("one run should buy both feathers: samugir=%d home=%d", w.contractItemCount(e, samugir), w.contractItemCount(e, home))
+		}
+	})
+}
+
+// #683: a resident that cannot afford a missing feather and has nothing to
+// sell sets the gold as a goal: the program is left, the history names the
+// target, and earning gains weight in the decision layer until the target
+// is held. With junk in the bag it sells the junk first.
+func TestResidentShortOfGoldEarnsItInsteadOfWaiting(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		w.RecordAIHistory = true
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.char.Level, p.char.Gold = 40, 0
+		c := p.resident.circuit
+		e := w.placeAIActor(p, c.villageFloor, c.counter.x, c.counter.y)
+		e.inv = &inventory{}
+		want := activities.ContractItem{Name: "feather:1000"}
+		program := &activities.Script{ID: "t683-earn", Title: "攒钱测试",
+			Contract: &activities.ScriptContract{Status: activities.ContractPending,
+				Requires: activities.ContractRequires{Items: []activities.ContractItem{want}}}}
+		remedies, blocked := w.residentScriptPreparation(e, program)
+		if len(remedies) != 0 || blocked == nil || blocked.Kind != shortfallGold {
+			t.Fatalf("no gold and nothing to sell: the gap is gold, remedies=%+v blocked=%+v", remedies, blocked)
+		}
+		goal := p.resident.earnGoal
+		if goal == nil || goal.For != program.Title || goal.Target <= e.char.Gold || goal.Minutes <= 0 {
+			t.Fatalf("the gold to earn should be the program's goal: %+v", goal)
+		}
+		if !historyHas(e, "攒钱目标", program.Title) {
+			t.Errorf("the earn goal belongs in the history: %+v", p.history)
+		}
+		if f, ok := w.residentEarnFactor(e, "freight"); !ok || f.Delta <= 0 {
+			t.Error("freight should gain weight while gold is earned")
+		}
+		if _, ok := w.residentEarnFactor(e, "quest"); ok {
+			t.Error("the quest itself gains nothing")
+		}
+
+		// Junk in the bag: the resident sells it before anything else.
+		var junk *data.ItemDef
+		for _, id := range slices.Sorted(maps.Keys(game.Items)) {
+			def := game.Items[id]
+			if def == nil || def.Cost < 100 {
+				continue
+			}
+			e.inv[data.EquipSlots] = w.newItem(def)
+			if w.bagJunk(e, data.EquipSlots, nil) != nil {
+				if _, value := w.junkSaleRemedy(e, nil); value > 0 {
+					junk = def
+					break
+				}
+			}
+			e.inv[data.EquipSlots] = nil
+		}
+		if junk == nil {
+			t.Skip("no junk item a village shop buys in this data")
+		}
+		remedies, blocked = w.residentScriptPreparation(e, program)
+		if blocked != nil || len(remedies) != 1 || remedies[0].kind != remedySell || remedies[0].earn <= 0 {
+			t.Fatalf("the junk sale comes first: remedies=%+v blocked=%+v", remedies, blocked)
+		}
+		if !strings.Contains(remedies[0].describe(), "石币") {
+			t.Errorf("the sale names the gold it brings: %s", remedies[0].describe())
+		}
+
+		e.char.Gold = goal.Target
+		if _, ok := w.residentEarnFactor(e, "freight"); ok || p.resident.earnGoal != nil {
+			t.Error("a reached goal is closed")
+		}
+		if !historyHas(e, "攒钱达成", program.Title) {
+			t.Error("the reached goal belongs in the history")
+		}
+	})
+}
+
+// #683: a human's gaps come from the same planner. Short of gold, the panel
+// names what to earn and how.
+func TestPlayerGoldGapNamesHowToEarnIt(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "earn-683", fishingVillage, 67, 64)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		e.char.Gold = 100
+		s := scriptShortfall{Kind: shortfallGold, Reason: assistReasonBudget, Have: 100, Need: 2100}
+		gaps, order := w.playerGaps(e, []scriptShortfall{s}, nil)
+		if order != nil || len(gaps) != 1 || !strings.Contains(gaps[0].remedy, "还差 2000 石币") ||
+			!strings.Contains(gaps[0].remedy, "货运") {
+			t.Fatalf("the gold gap should say how to earn it: %+v", gaps)
+		}
+		item := itemShortfall(activities.ContractItem{Name: "feather:1000"}, 0)
+		gaps, _ = w.playerGaps(e, []scriptShortfall{item}, nil)
+		if len(gaps) != 1 || gaps[0].buy != nil || !strings.Contains(gaps[0].remedy, "巫女") || !strings.Contains(gaps[0].remedy, "攒钱") {
+			t.Fatalf("an unaffordable feather names the shop and the gold to earn: %+v", gaps)
+		}
+	})
+}
+
+// #683: an item the home village does not sell is bought in another
+// village. A fishing resident needs Samugir's red earring (1402, sold only
+// at Samugir's item shop): it buys the fares at home (the party feather to
+// Samugir and its own return feather), flies, buys with the shared
+// resupply script in Samugir, and flies home with the return feather.
+func TestResidentBuysInAnotherVillageAndFliesBack(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		w.RecordAIHistory = true
+		w.Rules.EncounterRate = 0
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.char.Level, p.char.Gold = 40, 100000
+		c := p.resident.circuit
+		if c.villageFloor != fishingVillage || game.Items[1402] == nil {
+			t.Skip("needs a fishing resident and the Samugir earring")
+		}
+		e := w.placeAIActor(p, c.villageFloor, c.counter.x, c.counter.y)
+		e.inv = &inventory{}
+		want := activities.ContractItem{ID: 1402, Name: game.Items[1402].Name}
+		program := &activities.Script{ID: "t683-trip", Title: "跨村采购测试",
+			Contract: &activities.ScriptContract{Status: activities.ContractPending,
+				Requires: activities.ContractRequires{Items: []activities.ContractItem{want}}}}
+		remedies, blocked := w.residentScriptPreparation(e, program)
+		if blocked != nil || len(remedies) != 1 || remedies[0].kind != remedyTrip {
+			t.Fatalf("the earring is sold only in Samugir: remedies=%+v blocked=%+v", remedies, blocked)
+		}
+		trip := remedies[0]
+		if trip.trip.village.villageFloor != 1000 || len(trip.trip.feathers) != 2 || trip.gold != trip.good.price+7500+2000 {
+			t.Fatalf("the trip counts both fares: gold=%d feathers=%d", trip.gold, len(trip.trip.feathers))
+		}
+		if !w.prepareResidentScriptRemedies(e, program, remedies) {
+			t.Fatal("the fares are bought first")
+		}
+		runResidentSupply(t, w, e)
+		if w.contractItemCount(e, activities.ContractItem{Name: "feather:1000"}) != 1 ||
+			w.contractItemCount(e, activities.ContractItem{Name: "feather:2000"}) != 1 {
+			t.Fatal("both fares should be held")
+		}
+		remedies, _ = w.residentScriptPreparation(e, program)
+		if len(remedies) != 1 || remedies[0].kind != remedyTrip || len(remedies[0].trip.feathers) != 0 {
+			t.Fatalf("with the fares held the trip flies: %+v", remedies)
+		}
+		if !w.prepareResidentScriptRemedies(e, program, remedies) || e.floor != 1000 || p.resident.prepTrip == nil {
+			t.Fatalf("the resident should be in Samugir on its trip: floor=%d", e.floor)
+		}
+		if !w.stepResidentPrepTrip(e) {
+			t.Fatal("in Samugir the resupply script buys the earring")
+		}
+		runResidentSupply(t, w, e)
+		if w.contractItemCount(e, want) != 1 {
+			t.Fatalf("the earring should be held: floor=%d", e.floor)
+		}
+		if !w.stepResidentPrepTrip(e) || e.floor != fishingVillage || p.resident.prepTrip != nil {
+			t.Fatalf("the resident flies home with the return feather: floor=%d", e.floor)
+		}
+		if !historyHas(e, "跨村采购", program.Title) {
+			t.Error("the trip belongs in the history")
+		}
+	})
+}

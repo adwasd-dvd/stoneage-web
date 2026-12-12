@@ -495,6 +495,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			}
 			bid.Factors = append(bid.Factors, residentScoreFactor{label, delta})
 		}
+		if factor, ok := w.residentEarnFactor(e, choice.goal); ok {
+			bid.Factors = append(bid.Factors, factor)
+		}
 		if preference := r.disposition.scoreAdjustment(choice.goal); preference != 0 {
 			bid.Factors = append(bid.Factors, residentScoreFactor{"性格偏好", preference})
 		}
