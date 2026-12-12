@@ -328,6 +328,13 @@ func TestResidentFusionBoneSegmentFallsBackToShop(t *testing.T) {
 	giveResidentEgg(t, w, g, weak)
 	w.Do(func() {
 		weak.char.Gold = 200_000
+		// The sea passage asks only for an obedient pet (#633): one below
+		// the safe battle line keeps this resident from the bridge guard.
+		for _, pet := range weak.pets.Pets {
+			if pet != nil {
+				pet.VariableAI = -9500
+			}
+		}
 		if w.residentReadyForSea(weak) {
 			t.Skip("the default resident is already ready for the bridge")
 		}

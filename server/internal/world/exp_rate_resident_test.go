@@ -93,6 +93,9 @@ func TestResidentOldSaveSampleKeepsProofAtExpRate3(t *testing.T) {
 		p := w.aiActors.profiles[aiCompanionProfiles]
 		e := w.placeAIActor(p, 10006, 25, 50)
 		e.char.Level = 47 // past the plain Abu fallback: only a solo proof keeps the spot
+		// Keep the sea passage closed, which now needs only an obedient pet
+		// (#633): an open sea route would take precedence over Abu.
+		w.petAt(e, e.pets.Battle).VariableAI = -9500
 		area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
 		if area == nil || w.residentTrainingAreaFitsWithin(e, area, 18, 15) {
 			t.Error("expected the real Abu spot to require a solo proof at this level")
