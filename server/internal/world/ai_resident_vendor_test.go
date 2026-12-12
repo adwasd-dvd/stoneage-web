@@ -42,6 +42,7 @@ func TestHumanBuysFromResidentStall(t *testing.T) {
 		// 摆摊前居民可能先走到合适的空地（#658），所以等它开张后再让买家站到旁边。
 		for i := 0; i < 80 && seller.stall == nil; i++ {
 			seller.aiActor.resident.nextVendorOpen = time.Time{}
+			seller.stepTokens = StepBurst // 每次迈步消耗一个步数配额，测试里不走时钟，要自己补满
 			if !w.openResidentVendor(seller) {
 				break
 			}
@@ -293,6 +294,7 @@ func TestResidentStallAvoidsWarpAndWalksToOpenSpot(t *testing.T) {
 		opened := false
 		for i := 0; i < 80; i++ {
 			seller.aiActor.resident.nextVendorOpen = time.Time{}
+			seller.stepTokens = StepBurst // 每次迈步消耗一个步数配额，测试里不走时钟，要自己补满
 			if !w.openResidentVendor(seller) {
 				break
 			}
@@ -304,9 +306,13 @@ func TestResidentStallAvoidsWarpAndWalksToOpenSpot(t *testing.T) {
 		if !opened {
 			t.Fatalf("resident never opened a stall; ended at %d,%d", seller.x, seller.y)
 		}
+		// 自己的摊位占着这格，先摘下来再按规则判断。
+		st := seller.stall
+		seller.stall = nil
 		if !w.residentStallSpotOK(seller.floor, seller.x, seller.y) {
 			t.Errorf("stall opened at %d,%d, which is not an allowed spot", seller.x, seller.y)
 		}
+		seller.stall = st
 		if _, warp := w.game.WarpAt(seller.floor, seller.x, seller.y); warp {
 			t.Errorf("stall opened on a warp")
 		}
@@ -404,6 +410,7 @@ func TestResidentStallSkipsOccupiedSpot(t *testing.T) {
 		seller.char.Gold, seller.char.Level, seller.pets = 1000, 35, marketPets(seller.char.ID)
 		for i := 0; i < 120 && seller.stall == nil; i++ {
 			seller.aiActor.resident.nextVendorOpen = time.Time{}
+			seller.stepTokens = StepBurst // 每次迈步消耗一个步数配额，测试里不走时钟，要自己补满
 			if !w.openResidentVendor(seller) {
 				break
 			}
@@ -440,6 +447,7 @@ func TestResidentStallDoesNotWalkWhenCapReached(t *testing.T) {
 		x0, y0 := seller.x, seller.y
 		for range 10 {
 			seller.aiActor.resident.nextVendorOpen = time.Time{}
+			seller.stepTokens = StepBurst // 每次迈步消耗一个步数配额，测试里不走时钟，要自己补满
 			w.openResidentVendor(seller)
 		}
 		if seller.x != x0 || seller.y != y0 || seller.stall != nil {
