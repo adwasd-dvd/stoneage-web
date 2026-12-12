@@ -951,11 +951,15 @@ def resident_forum(path, now=None):
 
 # Behavior-point spend funnel (#608). Only these fixed keys are summed across
 # lines; anything else in the status is ignored, so no free text reaches the page.
+SPEND_BLOCK_KEYS = ("pets_full", "bag_full", "budget", "cooldown", "life_cap", "taken", "unusable", "other", "none")
 SPEND_FUNNEL_GROUPS = {
     "considered": ("total", "no_pet", "weak_pet", "stall", "surplus", "rank_risk"),
     "considered_by_life": ("life_1", "life_2", "life_3_10", "life_11_plus"),
     "model_none": ("rank_risk", "not_needed", "save", "no_fit", "other"),
     "exchanged_by_life": ("life_1", "life_2", "life_3_10", "life_11_plus"),
+    # #531: what stopped the nearest pet / item offer when nothing was open.
+    "no_candidates_pet": SPEND_BLOCK_KEYS,
+    "no_candidates_item": SPEND_BLOCK_KEYS,
 }
 SPEND_FUNNEL_COUNTS = ("no_candidates", "asked_model", "reserved_calls", "model_busy", "model_chose",
                        "model_invalid", "fallback", "fallback_none", "commit_blocked", "exchanged")

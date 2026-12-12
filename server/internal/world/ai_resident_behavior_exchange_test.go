@@ -262,13 +262,13 @@ func TestResidentExchangeOnlyOffersItemsItCanUse(t *testing.T) {
 		}
 		var gear *data.ItemDef
 		for _, def := range w.game.Items {
-			if def != nil && def.Type <= data.ItemBow && def.UseFunc == "" {
+			if def != nil && def.Type >= data.ItemPetHead && def.Type <= data.ItemPetFin && def.UseFunc == "" {
 				gear = def
 				break
 			}
 		}
-		if _, why := w.residentItemUse(e, gear); why == "" {
-			t.Fatal("items without an implemented use step must not be acquired")
+		if _, why := w.residentItemUse(e, gear); why == "" || w.residentItemUseKind(gear) != "" {
+			t.Fatal("items without an implemented use step, such as pet gear, must not be acquired")
 		}
 		if !w.commitResidentExchange(e, exp, "测试", "规则", "") {
 			t.Fatal("expected the experience item exchange")
@@ -615,6 +615,147 @@ func TestResidentNegativeEliminationNeedsTwoHours(t *testing.T) {
 		w.runResidentEliminationRound()
 		if why := r.livelihood.Reincarnate; why == nil || why.Cause != "负分淘汰" {
 			t.Fatal("two hours of continuous negative score is eliminated")
+		}
+	})
+}
+
+func TestResidentItemCatalogFollowsOwnerGrades(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		var file residentPetExchangeFile
+		if err := json.Unmarshal(residentPetExchangeJSON, &file); err != nil {
+			t.Fatal(err)
+		}
+		seen, grades := map[int]bool{}, map[string]int{}
+		for _, entry := range file.ItemEntries {
+			if seen[entry.Item] {
+				t.Fatalf("item %d is listed twice", entry.Item)
+			}
+			seen[entry.Item] = true
+			grades[entry.Grade]++
+			if entry.OwnerPrice != (entry.Item == 26373) || !entry.OwnerPrice && entry.Price != file.ItemPrices[entry.Grade] {
+				t.Fatalf("item %d: grade %s should cost %d, not %d", entry.Item, entry.Grade, file.ItemPrices[entry.Grade], entry.Price)
+			}
+		}
+		for _, grade := range []string{"A+", "A", "A-", "B+", "B", "B-", "B--", "C", "D+", "D", "E"} {
+			if grades[grade] == 0 {
+				t.Fatalf("grade %s should have item offers: %v", grade, grades)
+			}
+		}
+		items, kinds := 0, map[string]int{}
+		for _, offer := range w.residentPetCatalog().offers {
+			if offer.kind != "item" {
+				continue
+			}
+			items++
+			def, kind := offer.item, w.residentItemUseKind(offer.item)
+			kinds[kind]++
+			switch {
+			case kind == "":
+				t.Fatalf("item %d has no resident use step", def.ID)
+			case def.Type == data.ItemJewel || def.Type >= data.ItemPetHead && def.Type <= data.ItemPetFin:
+				t.Fatalf("gems and pet gear have no resident use step: %d", def.ID)
+			case strings.Contains(def.Name, "LV") && slices.ContainsFunc([]string{"碧华", "褐那", "洛炎", "温特"},
+				func(set string) bool { return strings.HasPrefix(def.Name, set) }):
+				t.Fatalf("the LV1–5 sets are excluded: %d %s", def.ID, def.Name)
+			}
+		}
+		if items != len(file.ItemEntries) {
+			t.Fatalf("every listed item should load: %d of %d", items, len(file.ItemEntries))
+		}
+		for _, kind := range []string{"equip", "exp", "manual", "ride", "recovery"} {
+			if kinds[kind] == 0 {
+				t.Fatalf("expected %s items in the catalog: %v", kind, kinds)
+			}
+		}
+		if ring := residentOffer(w, "item", 26373); ring == nil || ring.price != 600 || ring.tier != "item:A+" {
+			t.Fatalf("the owner priced #26373 at 600, once per life: %+v", ring)
+		}
+	})
+}
+
+func TestResidentItemOfferIsCandidateWhenUsableAndAffordable(t *testing.T) {
+	w, p, e, _ := residentExchangeFixture(t)
+	w.Do(func() {
+		r := p.resident
+		r.training.points = 2000
+		var gear *residentExchangeOffer
+		for _, offer := range w.residentPetCatalog().offers {
+			if offer.kind == "item" && w.residentItemUseKind(offer.item) == "equip" && offer.price <= 100 {
+				if _, why := w.residentItemUse(e, offer.item); why == "" {
+					gear = offer
+					break
+				}
+			}
+		}
+		if gear == nil {
+			t.Fatal("a level-20 resident with nothing worn should be able to wear some listed gear")
+		}
+		open, _ := w.residentSpendCandidates(e, 2000)
+		if !slices.Contains(open, gear) {
+			t.Fatalf("usable, affordable gear %d should be a candidate", gear.id())
+		}
+		if use, _ := w.residentItemUse(e, gear.item); !strings.Contains(use, "换上") {
+			t.Fatalf("the candidate should say how it is used: %q", use)
+		}
+		// Over budget: blocked by budget.
+		if code, _, _ := w.residentSpendBlockReason(e, gear, float64(gear.price-1)); code != spendBlockBudget {
+			t.Fatalf("gear over budget should be blocked by budget, got %d", code)
+		}
+		// Already wearing the same piece: nothing to gain, so not usable.
+		target := residentGearSlot(e, gear.item, w.residentItemValue)
+		e.inv[target] = w.newItem(gear.item)
+		for i := range e.inv[target].Mods {
+			e.inv[target].Mods[i] = gear.item.Mods[i][1]
+		}
+		if code, _, _ := w.residentSpendBlockReason(e, gear, 2000); code != spendBlockUnusable {
+			t.Fatalf("gear no better than what is worn should be unusable, got %d", code)
+		}
+		e.inv[target] = nil
+		if !w.commitResidentExchange(e, gear, "测试", "规则", "") || w.countItem(e, gear.item.ID) != 1 {
+			t.Fatal("expected the gear exchange")
+		}
+		if code, _, _ := w.residentSpendBlockReason(e, gear, 2000); code != spendBlockTaken && code != spendBlockCooldown {
+			t.Fatalf("an exchanged item should not be offered again this life, got %d", code)
+		}
+	})
+}
+
+func TestResidentSpendFunnelSplitsNoCandidates(t *testing.T) {
+	w, p, e, _ := residentExchangeFixture(t)
+	w.Do(func() {
+		r := p.resident
+		funnel := &w.aiActors.spendFunnel
+		// Full pet slots and a full bag with points to spare.
+		r.training.points = 2000
+		for i := range e.pets.Pets {
+			e.pets.Pets[i] = w.residentLevelOnePet(w.residentTemplateEnemy(161), e.char.ID)
+		}
+		e.pets.Battle = 0
+		filler := w.game.Items[placeholderExperienceItem]
+		for w.addItem(e.inv, w.newItem(filler)) >= 0 {
+		}
+		if w.stepResidentBehaviorSpend(e) || funnel.NoCandidates != 1 {
+			t.Fatalf("nothing should be open: %+v", funnel)
+		}
+		if funnel.NoCandidatesPet.PetsFull != 1 || funnel.NoCandidatesItem.BagFull != 1 {
+			t.Fatalf("full pet slots and a full bag should be recorded: pet %+v item %+v",
+				funnel.NoCandidatesPet, funnel.NoCandidatesItem)
+		}
+		// Room everywhere but too few points.
+		e.pets = parsePets("")
+		e.inv = &inventory{}
+		r.training.points = 5
+		r.nextBehaviorSpend = time.Time{}
+		if w.stepResidentBehaviorSpend(e) || funnel.NoCandidates != 2 {
+			t.Fatalf("nothing should be affordable: %+v", funnel)
+		}
+		if funnel.NoCandidatesPet.Budget != 1 || funnel.NoCandidatesItem.Budget != 1 {
+			t.Fatalf("too few points should be recorded as budget: pet %+v item %+v",
+				funnel.NoCandidatesPet, funnel.NoCandidatesItem)
 		}
 	})
 }

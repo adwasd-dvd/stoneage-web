@@ -270,6 +270,8 @@ type ResidentSpendFunnel struct {
 	Considered       ResidentSpendTriggers `json:"considered"`
 	ConsideredByLife ResidentSpendLives    `json:"considered_by_life"`
 	NoCandidates     uint64                `json:"no_candidates"`
+	NoCandidatesPet  ResidentSpendBlocks   `json:"no_candidates_pet"`  // #531: what stopped the nearest pet offer
+	NoCandidatesItem ResidentSpendBlocks   `json:"no_candidates_item"` // #531: what stopped the nearest item offer
 	AskedModel       uint64                `json:"asked_model"`
 	ReservedCalls    uint64                `json:"reserved_calls"` // asks that used the reserved call
 	ModelBusy        uint64                `json:"model_busy"`     // the model was configured but no call was free
@@ -312,6 +314,44 @@ func (l *ResidentSpendLives) add(life int) {
 		l.Life3To10++
 	default:
 		l.Life11Plus++
+	}
+}
+
+// ResidentSpendBlocks splits checks that found no open offer by the first
+// failed check of the offer that got furthest (#531). None counts checks
+// where the catalog had no offer of that kind.
+type ResidentSpendBlocks struct {
+	PetsFull uint64 `json:"pets_full"`
+	BagFull  uint64 `json:"bag_full"`
+	Budget   uint64 `json:"budget"`
+	Cooldown uint64 `json:"cooldown"`
+	LifeCap  uint64 `json:"life_cap"`
+	Taken    uint64 `json:"taken"`
+	Unusable uint64 `json:"unusable"`
+	Other    uint64 `json:"other"`
+	None     uint64 `json:"none"`
+}
+
+func (b *ResidentSpendBlocks) add(code int) {
+	switch code {
+	case spendBlockPetsFull:
+		b.PetsFull++
+	case spendBlockBagFull:
+		b.BagFull++
+	case spendBlockBudget:
+		b.Budget++
+	case spendBlockCooldown:
+		b.Cooldown++
+	case spendBlockLifeCap:
+		b.LifeCap++
+	case spendBlockTaken:
+		b.Taken++
+	case spendBlockUnusable:
+		b.Unusable++
+	case spendBlockNone:
+		b.None++
+	default:
+		b.Other++
 	}
 }
 

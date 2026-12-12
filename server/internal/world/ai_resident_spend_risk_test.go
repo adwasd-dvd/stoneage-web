@@ -206,7 +206,8 @@ func TestResidentSpendRuleFixesTheShortfallUnderRankRisk(t *testing.T) {
 			t.Fatalf("funnel after a rule exchange: %+v", f)
 		}
 		last := r.ledger.Entries[len(r.ledger.Entries)-1]
-		if last.Kind != "item" || last.ID != placeholderExperienceItem || last.Decider != "规则" || !strings.Contains(last.Trigger, "排名靠后") {
+		if power, _ := residentExperienceItem(w.game.Items[last.ID]); last.Kind != "item" || power <= 0 || last.Price > 50 ||
+			last.Decider != "规则" || !strings.Contains(last.Trigger, "排名靠后") {
 			t.Fatalf("stalled earning is fixed by an experience item within the loosened budget: %+v", last)
 		}
 		// With experience items already held there is no direct fix: no exchange.
@@ -335,7 +336,7 @@ func TestResidentSpendRuleRunsWhenTheModelHasNoCall(t *testing.T) {
 		f := w.aiActors.spendFunnel
 		last := p.resident.ledger.Entries
 		if f.ModelBusy != 1 || f.AskedModel != 0 || f.Fallback != 1 || f.Exchanged != 1 || len(last) != 1 ||
-			last[0].ID != placeholderExperienceItem || last[0].Decider != "规则" || last[0].Price > 50 {
+			!residentExperienceKind(w.game.Items[last[0].ID]) || last[0].Decider != "规则" || last[0].Price > 50 {
 			t.Fatalf("a full pool runs the rule within the loosened budget: %+v %+v", f, last)
 		}
 		// No direct fit: nothing is spent.

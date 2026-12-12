@@ -172,6 +172,9 @@ function spendFunnelCards(f) {
   const none = f.model_none || {};
   const lives = (group) => ["life_1", "life_2", "life_3_10", "life_11_plus"]
     .map((key, i) => ["第 1 世", "第 2 世", "第 3–10 世", "11 世以后"][i] + " " + number(group?.[key] || 0)).join(" · ");
+  const blocks = (group) => [["pets_full", "宠物栏满"], ["bag_full", "背包满"], ["budget", "分数或预算不够"],
+    ["cooldown", "冷却中"], ["life_cap", "本世已满"], ["taken", "本世换过"], ["unusable", "用不上"], ["other", "其他"]]
+    .filter(([key]) => group?.[key]).map(([key, label]) => label + " " + number(group[key])).join(" · ") || "无";
   const noneTotal = ["rank_risk", "not_needed", "save", "no_fit", "other"].reduce((t, k) => t + (none[k] || 0), 0);
   return [
     metricCard("行为分兑换", number(f.exchanged || 0) + " 次",
@@ -187,6 +190,9 @@ function spendFunnelCards(f) {
       " · 候选不合适 " + number(none.no_fit || 0) + " · 其他 " + number(none.other || 0)),
     metricCard("按第几世", "兑换 " + number(f.exchanged || 0) + " 次",
       "考虑：" + lives(f.considered_by_life) + "；兑换：" + lives(f.exchanged_by_life)),
+    metricCard("没有候选的原因", number(f.no_candidates || 0) + " 次",
+      "宠物：" + blocks(f.no_candidates_pet) + "；道具：" + blocks(f.no_candidates_item) +
+      "。按离兑换最近的那一条被哪项检查拦下统计"),
   ];
 }
 

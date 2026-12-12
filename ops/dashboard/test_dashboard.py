@@ -93,9 +93,12 @@ class DashboardTest(unittest.TestCase):
             {"spend_funnel": {"asked_model": 3, "exchanged": 1, "fallback": True, "free text": 9,
                               "considered": {"total": 5, "rank_risk": 2, "某人": 7},
                               "model_none": {"rank_risk": 1, "other": 1, "raw reply": 4},
-                              "exchanged_by_life": {"life_3_10": 1}}},
+                              "exchanged_by_life": {"life_3_10": 1},
+                              "no_candidates_pet": {"pets_full": 4, "budget": 1, "a name": 3},
+                              "no_candidates_item": {"bag_full": 2, "unusable": True}}},
             {"spend_funnel": {"asked_model": 2, "exchanged": -4, "considered": "bad",
-                              "model_none": {"save": 2}}},
+                              "model_none": {"save": 2}, "no_candidates_pet": {"pets_full": 1},
+                              "no_candidates_item": "bad"}},
             {"humans": 0},
         ]
         funnel = dashboard.spend_funnel(lines)
@@ -107,6 +110,10 @@ class DashboardTest(unittest.TestCase):
                                                 "surplus": 0, "rank_risk": 2})
         self.assertEqual(funnel["model_none"], {"rank_risk": 1, "not_needed": 0, "save": 2, "no_fit": 0, "other": 1})
         self.assertEqual(funnel["exchanged_by_life"]["life_3_10"], 1)
+        self.assertEqual(funnel["no_candidates_pet"], {"pets_full": 5, "bag_full": 0, "budget": 1, "cooldown": 0,
+                                                       "life_cap": 0, "taken": 0, "unusable": 0, "other": 0, "none": 0})
+        self.assertEqual(funnel["no_candidates_item"]["bag_full"], 2)
+        self.assertEqual(funnel["no_candidates_item"]["unusable"], 0)
         self.assertIsNone(dashboard.spend_funnel([{"humans": 1}]))
         with TemporaryDirectory() as directory:
             root = Path(directory)
