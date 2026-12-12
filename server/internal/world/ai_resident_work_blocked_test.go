@@ -257,3 +257,113 @@ func TestResidentWorkBlockOffBooksNothing(t *testing.T) {
 		}
 	})
 }
+
+// ledgerGoldBlock books a gold block on a program the resident has run, so
+// its short line exists, and lets the next observation open the filler.
+func ledgerGoldBlock(t *testing.T, w *World, e *entity, program *activities.Script, need int) {
+	t.Helper()
+	w.startResidentScript(e, program)
+	w.observeResidentWorkLedger(e)
+	w.finishResidentScript(e, "先处理补给或队伍活动", false)
+	w.noteResidentScriptSkip(e, program, &scriptShortfall{Kind: shortfallGold, Need: need, Detail: "缺石币"})
+	w.observeResidentWorkLedger(e)
+	if b := e.aiActor.resident.workLedger.block("script:" + program.ID); b == nil || b.Filler == nil {
+		t.Fatalf("%s: expected a gold block with a filler: %+v", program.ID, b)
+	}
+}
+
+// Codex review of #677: two gaps closing in one observation must not
+// overwrite each other's resume; the second waits its turn.
+func TestResidentWorkBlockTwoGapsClosingTogetherResumeBoth(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, _, first := ledgerResident(t, w, "on")
+		second := &activities.Script{ID: "ledger-test-2", Title: "测试练级二", Category: "练级", Code: [][]string{{"end"}}}
+		w.aiActors.scripts[second.ID] = second
+		r := e.aiActor.resident
+		e.char.Gold = 0
+		w.observeResidentWorkLedger(e)
+		ledgerGoldBlock(t, w, e, first, 200)
+		ledgerGoldBlock(t, w, e, second, 300)
+		l := r.workLedger
+		e.char.Gold = 300 // both gaps close in the same observation
+		w.observeResidentWorkLedger(e)
+		if l.block("script:"+first.ID) != nil || l.block("script:"+second.ID) != nil {
+			t.Fatalf("both blocks end: %+v", l.Blocked)
+		}
+		if l.Resume == nil || l.Resume.Key != "script:"+first.ID || len(l.ResumeNext) != 1 || l.ResumeNext[0].Key != "script:"+second.ID {
+			t.Fatalf("the first goal is resumed, the second waits: %+v %+v", l.Resume, l.ResumeNext)
+		}
+		if residentSelectedBid(r.intent).Script != first.ID {
+			t.Fatalf("the intent is the first goal: %+v", r.intent)
+		}
+		s := w.aiActors.workLedgerStats
+		if s.ResumeQueued != 2 || s.ResumeApplied != 1 || s.FillersClosed != 2 {
+			t.Fatalf("stats after the gaps close: %+v", s)
+		}
+		// The first goal runs again; the second is picked up once it stops.
+		w.startResidentScript(e, first)
+		w.observeResidentWorkLedger(e)
+		if l.Resume != nil || len(l.ResumeNext) != 1 {
+			t.Fatalf("while the first runs the second still waits: %+v %+v", l.Resume, l.ResumeNext)
+		}
+		w.finishResidentScript(e, "先处理补给或队伍活动", false)
+		w.observeResidentWorkLedger(e)
+		if l.Resume == nil || l.Resume.Key != "script:"+second.ID || len(l.ResumeNext) != 0 ||
+			residentSelectedBid(r.intent).Script != second.ID {
+			t.Fatalf("the intent is the second goal: %+v", r.intent)
+		}
+		w.startResidentScript(e, second)
+		w.observeResidentWorkLedger(e)
+		s = w.aiActors.workLedgerStats
+		if s.Resumed != 2 || s.ResumeFailed != 0 || s.ResumeApplied != 2 || l.Resume != nil {
+			t.Fatalf("both goals resumed once: %+v", s)
+		}
+	})
+}
+
+// A detour's resume already pending is kept when a gap closes; the filled
+// goal waits behind it, and an unresumed one counts as failed once.
+func TestResidentWorkBlockGapClosingKeepsAPendingResume(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, detoured := ledgerResident(t, w, "on")
+		blocked := &activities.Script{ID: "ledger-test-2", Title: "测试练级二", Category: "练级", Code: [][]string{{"end"}}}
+		w.aiActors.scripts[blocked.ID] = blocked
+		r := e.aiActor.resident
+		e.char.Gold = 0
+		w.observeResidentWorkLedger(e)
+		ledgerGoldBlock(t, w, e, blocked, 300)
+		// A supply detour interrupts the other script, then ends.
+		w.startResidentScript(e, detoured)
+		w.observeResidentWorkLedger(e)
+		r.returning = true
+		w.finishResidentScript(e, "先处理补给或队伍活动", false)
+		w.observeResidentWorkLedger(e)
+		*now = now.Add(time.Minute)
+		r.returning = false
+		w.observeResidentWorkLedger(e)
+		l := r.workLedger
+		if l.Resume == nil || l.Resume.Key != "script:"+detoured.ID {
+			t.Fatalf("the detour queues its resume: %+v", l.Resume)
+		}
+		e.char.Gold = 300
+		w.observeResidentWorkLedger(e)
+		if l.Resume == nil || l.Resume.Key != "script:"+detoured.ID || len(l.ResumeNext) != 1 || l.ResumeNext[0].Key != "script:"+blocked.ID {
+			t.Fatalf("the pending resume is kept and the filled goal queued: %+v %+v", l.Resume, l.ResumeNext)
+		}
+		// The detoured work is never picked up: it fails at its deadline and
+		// the queued goal takes its turn with a fresh window.
+		*now = now.Add(residentLedgerResumeWindow)
+		w.observeResidentWorkLedger(e)
+		if l.Resume == nil || l.Resume.Key != "script:"+blocked.ID || !l.Resume.Deadline.Equal(now.Add(residentLedgerResumeWindow)) {
+			t.Fatalf("the queued goal is promoted: %+v", l.Resume)
+		}
+		w.startResidentScript(e, blocked)
+		w.observeResidentWorkLedger(e)
+		s := w.aiActors.workLedgerStats
+		if s.ResumeQueued != 2 || s.Resumed != 1 || s.ResumeFailed != 1 || l.Resume != nil || len(l.ResumeNext) != 0 {
+			t.Fatalf("queued = resumed + failed: %+v", s)
+		}
+	})
+}

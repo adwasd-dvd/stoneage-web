@@ -174,8 +174,11 @@ type residentWorkLedger struct {
 	Entries     []residentWorkEntry `json:"entries,omitempty"`
 	Stack       []residentWorkFrame `json:"stack,omitempty"`
 	Resume      *residentWorkResume `json:"resume,omitempty"`
-	NextID      int                 `json:"nextId"`
-	RecordedMix string              `json:"recordedMix,omitempty"`
+	// ResumeNext holds goals whose gap closed while another resume was
+	// pending (phase 2); they are picked up one at a time, in order.
+	ResumeNext  []residentWorkResume `json:"resumeNext,omitempty"`
+	NextID      int                  `json:"nextId"`
+	RecordedMix string               `json:"recordedMix,omitempty"`
 	// Blocked goals and their retry times (phase 2, ai_resident_work_blocked.go).
 	Blocked []residentWorkBlock `json:"blocked,omitempty"`
 
@@ -206,6 +209,7 @@ func (l *residentWorkLedger) clone() *residentWorkLedger {
 		resume := *l.Resume
 		c.Resume = &resume
 	}
+	c.ResumeNext = slices.Clone(l.ResumeNext)
 	c.Blocked = slices.Clone(l.Blocked)
 	for i := range c.Blocked {
 		if f := c.Blocked[i].Filler; f != nil {
@@ -881,6 +885,9 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 				residentSelectedBid(r.intent).Script == res.Bid.Script):
 			w.applyResidentWorkResume(e, l, now)
 		}
+	}
+	if l.Resume == nil && len(l.ResumeNext) > 0 && !r.returning && r.script == nil && r.sharedAssist == nil {
+		w.promoteResidentWorkResume(e, l, now)
 	}
 	// Upward influence from windfalls: a new kind of pet, a large income.
 	if kinds := residentLedgerPetKinds(e); kinds > l.lastPets {

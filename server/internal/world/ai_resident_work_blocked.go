@@ -300,6 +300,10 @@ func (w *World) blockResidentWork(e *entity, key, reason, detail string, need re
 		stats.ResumeFailed++
 		l.Resume = nil
 	}
+	if i := slices.IndexFunc(l.ResumeNext, func(q residentWorkResume) bool { return q.Key == key }); i >= 0 {
+		stats.ResumeFailed++
+		l.ResumeNext = slices.Delete(l.ResumeNext, i, i+1)
+	}
 	text := fmt.Sprintf("%s · %s", b.Title, residentBlockReasonNames[reason])
 	if detail != "" {
 		text += "（" + detail + "）"
@@ -345,12 +349,50 @@ func (w *World) endResidentWorkBlock(e *entity, l *residentWorkLedger, b *reside
 		return
 	}
 	// Pop the 补缺 frame: the original goal is resumed like an interrupted one.
-	l.Resume = &residentWorkResume{Entry: frame.Entry, Key: frame.Key, Title: frame.Title, Bid: frame.Bid, Since: now,
+	// A resume already pending (a detour's, or another gap closed in the
+	// same observation) is not overwritten: this one waits its turn.
+	res := residentWorkResume{Entry: frame.Entry, Key: frame.Key, Title: frame.Title, Bid: frame.Bid, Since: now,
 		Deadline: now.Add(residentLedgerResumeWindow), Away: int(now.Sub(frame.At).Seconds())}
+	if l.Resume != nil && l.Resume.Key == res.Key || slices.ContainsFunc(l.ResumeNext, func(q residentWorkResume) bool { return q.Key == res.Key }) {
+		return // the same goal is already waiting to be resumed
+	}
 	stats.ResumeQueued++
 	w.recordAIProfile(e.aiActor, "台账", fmt.Sprintf("缺口已补上，回到%s", frame.Title))
+	if l.Resume != nil {
+		if len(l.ResumeNext) >= residentLedgerStackDepth {
+			w.failResidentWorkResume(l, l.ResumeNext[0], "接回排队过多")
+			l.ResumeNext = slices.Delete(l.ResumeNext, 0, 1)
+		}
+		l.ResumeNext = append(l.ResumeNext, res)
+		return
+	}
+	l.Resume = &res
 	if w.residentLedgerMode() == residentLedgerOn {
 		w.applyResidentWorkResume(e, l, now)
+	}
+}
+
+// promoteResidentWorkResume picks up the next queued goal once the pending
+// resume is settled; its window starts now.
+func (w *World) promoteResidentWorkResume(e *entity, l *residentWorkLedger, now time.Time) {
+	res := l.ResumeNext[0]
+	l.ResumeNext = slices.Delete(l.ResumeNext, 0, 1)
+	if x := l.entry(res.Entry); x == nil || residentWorkClosed(x.Status) {
+		w.aiActors.workLedgerStats.ResumeFailed++
+		return
+	}
+	res.Since, res.Deadline, res.Tries, res.NextTry = now, now.Add(residentLedgerResumeWindow), 0, time.Time{}
+	l.Resume = &res
+	if w.residentLedgerMode() == residentLedgerOn {
+		w.applyResidentWorkResume(e, l, now)
+	}
+}
+
+// failResidentWorkResume settles a queued resume that will not be tried.
+func (w *World) failResidentWorkResume(l *residentWorkLedger, res residentWorkResume, why string) {
+	w.aiActors.workLedgerStats.ResumeFailed++
+	if x := l.entry(res.Entry); x != nil && !residentWorkClosed(x.Status) {
+		x.Status, x.Pause = residentWorkWaiting, why
 	}
 }
 
