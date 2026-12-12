@@ -378,3 +378,35 @@ func TestResidentWaitCapKeepsTheEpisodeAcrossAShortBusyGap(t *testing.T) {
 		}
 	})
 }
+
+// TestResidentGateLayoverWidensToTheLowerTierAtOnce: when the village recheck
+// finds no level-appropriate spot, the resident widens to the lower tier
+// right away instead of after the wait cap's first threshold (#633).
+func TestResidentGateLayoverWidensToTheLowerTierAtOnce(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := waitCapResident(t, w, false)
+		r := e.aiActor.resident
+		// Native and walking routes are on their failure cooldown.
+		r.retryTrainingRoute = now.Add(time.Hour)
+		if w.residentLowYieldTrainingAllowed(e) {
+			t.Fatal("scenario: the lower tier should start closed")
+		}
+		for range 3 {
+			w.stepResidentGateLayover(e)
+			if w.residentLowYieldTrainingAllowed(e) {
+				break
+			}
+		}
+		if !w.residentLowYieldTrainingAllowed(e) || !r.training.gateLayover && !r.returning && r.training.replacementFloor == 0 {
+			t.Fatalf("the layover should open the lower tier: allowed=%v layover=%v returning=%v goal=%q hist=%v", w.residentLowYieldTrainingAllowed(e), r.training.gateLayover, r.returning, e.aiActor.goal, e.aiActor.history)
+		}
+		found := false
+		for _, h := range e.aiActor.history {
+			found = found || strings.Contains(h.Text, "低一档练级区")
+		}
+		if !found {
+			t.Error("the widening should leave a history record")
+		}
+	})
+}
