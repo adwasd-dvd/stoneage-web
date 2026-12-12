@@ -80,7 +80,7 @@ export function parseRoute(source) {
     const step = { op, args: args.map(Number), line, text };
     // A point picked on the map page carries its map: "walkpos X Y # 地图 N 名称" (#670).
     const floor = ["walk", "exit", "position"].includes(op) && /^\s*地图\s+(\d+)\s*(.*)$/.exec(comment.join("#"));
-    if (floor) Object.assign(step, { floor: Number(floor[1]), floorName: floor[2].trim() });
+    if (floor) Object.assign(step, { floor: Number(floor[1]), floorName: floor[2].replace(pointMark, "").trim() });
     steps.push(step);
   }
   if (!steps.length || steps.length > 50) throw new Error("请输入 1 至 50 条路线指令");
@@ -119,19 +119,43 @@ export function routeFloorProblem(steps, field, { cursor = 0, local = false } = 
   return null;
 }
 
-// mapPointLines lists the route lines that are map-page points: the lines
-// the map page wrote and recorded in the profile's points. A hand-written
-// line, even one with the same map comment, is not among them.
+// A map-page point carries its own id at the end of the line's comment
+// ("选点:<id>"), and the profile's points record the ids the map page
+// issued. A line is a map-page point only by that id, never by its text, so
+// a hand-written line with the same words is never taken for one.
+const pointMark = /\s*选点:([0-9a-z]+)\s*$/;
+
+export function routePointID(line) {
+  const comment = line.split("#").slice(1).join("#");
+  return pointMark.exec(comment)?.[1] ?? "";
+}
+
+export function newPointID(points = []) {
+  let id;
+  do id = (Date.now() % 1679616).toString(36) + Math.floor(Math.random() * 1296).toString(36);
+  while (points.includes(id));
+  return id;
+}
+
+// mapPointLines lists the line numbers of the route's map-page points.
 export function mapPointLines(route, points = []) {
-  const left = [...points];
+  const issued = new Set(points);
   const found = new Set();
   route.split(/\r?\n/).forEach((line, index) => {
-    const at = left.indexOf(line.trim());
-    if (at < 0) return;
-    left.splice(at, 1);
-    found.add(index + 1);
+    const id = routePointID(line);
+    if (id && issued.has(id)) {
+      issued.delete(id); // a pasted copy of the same id stays hand-written
+      found.add(index + 1);
+    }
   });
   return found;
+}
+
+// livePoints keeps only the ids still present in the route, so a point the
+// player deleted by hand is forgotten.
+export function livePoints(route, points = []) {
+  const present = new Set(route.split(/\r?\n/).map(routePointID).filter(Boolean));
+  return points.filter((id) => present.has(id));
 }
 
 // clearRoutePoints removes the map-page points from a route and keeps every
@@ -864,7 +888,7 @@ export class FieldAssist {
       level: Number(this.level.value), captureHp: Number(this.captureHp.value),
       route: this.routeText.value,
       destination: this.profile.destination,
-      points: this.profile.points ?? [],
+      points: livePoints(this.routeText.value, this.profile.points),
     };
     this.syncFields();
     this.render();
@@ -959,12 +983,13 @@ export class FieldAssist {
   appendSelectedPoint() {
     const { x, y, floor, name } = this.selected;
     const lines = this.routeText.value.trim().split("\n").filter(Boolean);
-    const command = `walkpos ${x} ${y} # 地图 ${floor}${name ? ` ${name}` : ""}`;
+    const id = newPointID([...(this.profile.points ?? []), ...lines.map(routePointID)]); // never an id already in the text
+    const command = `walkpos ${x} ${y} # 地图 ${floor}${name ? ` ${name}` : ""} 选点:${id}`;
     const firstAction = lines.findIndex((line) =>
       !/^(?:#|(?:walkpos|走到|chmap|waitpos|waitmap|等待地图)(?:[\s,]|$))/i.test(line.trim()));
     lines.splice(firstAction < 0 ? lines.length : firstAction, 0, command);
     this.routeText.value = lines.join("\n");
-    this.profile.points = [...(this.profile.points ?? []), command];
+    this.profile.points = [...(this.profile.points ?? []), id];
     this.readProfile();
     this.catalogID = "";
     this.catalogSelect.value = "";

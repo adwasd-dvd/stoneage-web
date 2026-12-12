@@ -197,23 +197,25 @@ function panel(assist) {
 }
 
 test("clear removes only the map-page points (#670)", (t) => {
-  // The map page records the lines it wrote; a hand-written line with the
-  // same map comment, other walks and comments all stay.
-  const point = "walkpos 1 2 # 地图 3 凯菈村";
-  const mixed = `${point}\nwalkpos 1 2 # 地图 3 凯菈村\nwalkpos 7 8\n走到 4 5\nmovement.walk_to 6 6\nwalkpos 3 3 # 手写\nencounter 2\nwaitbattle\nend`;
-  assert.equal(clearRoutePoints(mixed, [point]),
-    "walkpos 1 2 # 地图 3 凯菈村\nwalkpos 7 8\n走到 4 5\nmovement.walk_to 6 6\nwalkpos 3 3 # 手写\nencounter 2\nwaitbattle\nend");
-  assert.equal(clearRoutePoints(mixed), mixed, "without a record nothing is taken for a map-page point");
+  // A map-page point is known by the id the map page issued, never by its
+  // text: hand-written lines with the same words, other walks and comments
+  // all stay, in their order.
+  const point = "walkpos 1 2 # 地图 3 凯菈村 选点:a1";
+  const mixed = `walkpos 1 2 # 地图 3 凯菈村\nencounter 1\n${point}\nwalkpos 1 2 # 地图 3 凯菈村\nwalkpos 7 8\n走到 4 5\nmovement.walk_to 6 6\nwalkpos 3 3 # 手写\nwaitbattle\nend`;
+  assert.equal(clearRoutePoints(mixed, ["a1"]),
+    "walkpos 1 2 # 地图 3 凯菈村\nencounter 1\nwalkpos 1 2 # 地图 3 凯菈村\nwalkpos 7 8\n走到 4 5\nmovement.walk_to 6 6\nwalkpos 3 3 # 手写\nwaitbattle\nend");
+  assert.equal(clearRoutePoints(mixed), mixed, "an id the map page did not issue is not a map-page point");
+  assert.equal(parseRoute(point)[0].floorName, "凯菈村");
   const old = "walkpos 109 51\nencounter 1\nwaitbattle\nend";
   assert.equal(clearRoutePoints(old, []), old, "old points without a map are not taken for map-page points");
   // Only comments left: the text stays, not the default encounter script.
-  assert.equal(clearRoutePoints(`# 我的笔记\n${point}`, [point]), "# 我的笔记");
-  assert.equal(clearRoutePoints(point, [point]), "# walkpos X Y\n# waitmap 楼层号\nencounter 1\nwaitbattle\nend");
+  assert.equal(clearRoutePoints(`# 我的笔记\n${point}`, ["a1"]), "# 我的笔记");
+  assert.equal(clearRoutePoints(point, ["a1"]), "# walkpos X Y\n# waitmap 楼层号\nencounter 1\nwaitbattle\nend");
   const { assist, field } = harness();
   const view = panel(assist);
   assist.profile.mode = "route";
-  assist.profile.route = "walkpos 9 9 # 地图 2000\nencounter 1\nend";
-  assist.profile.points = ["walkpos 9 9 # 地图 2000"];
+  assist.profile.route = "walkpos 9 9 # 地图 2000 选点:b2\nencounter 1\nend";
+  assist.profile.points = ["b2"];
   assert.deepEqual(view(), { hidden: false, text: "已选 1 个点 · 地图 2000", clear: true, reset: false });
   assert.throws(() => assist.start(0), /点「清除选点」后/);
   assist.clearRoute();
@@ -223,8 +225,8 @@ test("clear removes only the map-page points (#670)", (t) => {
   assert.ok(assist.run);
   // While a route is paused on the wrong map, clearing ends it.
   assist.finish("待命");
-  assist.profile.route = "walkpos 6 5 # 地图 1\nend";
-  assist.profile.points = ["walkpos 6 5 # 地图 1"];
+  assist.profile.route = "walkpos 6 5 # 地图 1 选点:c3\nend";
+  assist.profile.points = ["c3"];
   assist.start(0);
   assist.pause();
   field.floor = 2000;
@@ -271,15 +273,57 @@ test("each map mismatch names a recovery the panel shows and that works (#670)",
   // A map-page point beside a hand-written line: each gets its own action.
   const { assist } = harness();
   const view = panel(assist);
-  const point = "walkpos 9 9 # 地图 2000";
+  const point = "walkpos 9 9 # 地图 2000 选点:d4";
   assist.profile.mode = "route";
   assist.profile.route = `${point}\nwaitpos 4 5 # 地图 1\nend`;
-  assist.profile.points = [point];
+  assist.profile.points = ["d4"];
   assert.throws(() => assist.start(0), /点「清除选点」后/);
   assert.deepEqual([view().clear, view().reset], [true, true]);
   assist.clearRoute();
   assert.equal(assist.profile.route, "waitpos 4 5 # 地图 1\nend", "the hand-written line stays");
   assert.doesNotThrow(() => assist.start(0));
+});
+
+// editor gives the profile fields plain objects so readProfile and the map
+// page's 添加到脚本 run without a page; edit saves the route text like the
+// panel does.
+function editor(assist) {
+  const value = (v) => ({ value: String(v) });
+  Object.assign(assist, {
+    mode: value("train"), hp: value(30), name: value(""), level: value(1), captureHp: value(45),
+    routeText: value(assist.profile.route), captureFields: {}, catalogSelect: { focus() {} },
+  });
+  assist.selectPage = () => {};
+  return (route) => {
+    assist.routeText.value = route;
+    assist.readProfile();
+  };
+}
+
+test("a deleted map-page point is forgotten, so a hand-written copy stays (#670)", () => {
+  const { assist, field } = harness();
+  field.floorName = "玛丽娜丝渔村";
+  const edit = editor(assist);
+  edit("encounter 1\nend");
+  assist.selected = { floor: 1, name: "玛丽娜丝渔村", x: 9, y: 9 };
+  assist.appendSelectedPoint();
+  const [id] = assist.profile.points;
+  const added = assist.profile.route.split("\n")[0];
+  assert.equal(added, `walkpos 9 9 # 地图 1 玛丽娜丝渔村 选点:${id}`);
+  // The player deletes the line and saves; the record goes with it.
+  edit("encounter 1\nend");
+  assert.deepEqual(assist.profile.points, []);
+  // Then writes the same line by hand, even with the old id, and saves.
+  edit(`${added}\nwalkpos 9 9 # 地图 1 玛丽娜丝渔村\nencounter 1\nend`);
+  assist.clearRoute();
+  assert.equal(assist.profile.route, `${added}\nwalkpos 9 9 # 地图 1 玛丽娜丝渔村\nencounter 1\nend`);
+  // A new map-page point after a hand-written copy: only it goes, the order stays.
+  edit("walkpos 9 9 # 地图 1 玛丽娜丝渔村\nencounter 1\nend");
+  assist.selected = { floor: 1, name: "玛丽娜丝渔村", x: 9, y: 9 };
+  assist.appendSelectedPoint();
+  assert.equal(assist.profile.points.length, 1);
+  assist.clearRoute();
+  assert.equal(assist.profile.route, "walkpos 9 9 # 地图 1 玛丽娜丝渔村\nencounter 1\nend");
 });
 
 test("lines after end do not block the start (#670)", () => {
