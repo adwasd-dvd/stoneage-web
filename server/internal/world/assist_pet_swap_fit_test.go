@@ -186,3 +186,71 @@ func TestResidentPetDuelCountsElements(t *testing.T) {
 		t.Fatal("a fire pet should lose to an otherwise equal water monster")
 	}
 }
+
+// Codex on #661: where the assist keeps the current pet, so does the
+// resident's normal choice, even when a carried pet scores far higher.
+func TestResidentPetChoiceKeepsThePetWhereTheAssistWould(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, here, slot, spare, main, reserve := petSwapFitResident(t, w)
+		r := e.aiActor.resident
+		setSwapPet(w, main, 60, 200_000)
+		setSwapPet(w, reserve, 60, 5_000_000)
+		if !w.residentPetFightsAt(e, reserve, here) {
+			t.Skip("the strong reserve does not hold the area")
+		}
+		// Baseline without the assist: the reserve goes out.
+		w.improveResidentBattlePet(e)
+		if e.pets.Battle != spare {
+			t.Skip("the normal choice keeps the main pet anyway")
+		}
+		e.pets.Battle = slot
+		w.EnableResidentPetSwap()
+
+		// 1. An Abu practice plan is raising the current pet: both keep it.
+		*now = now.Add(time.Hour)
+		r.abuPracticePet, r.abuPracticeTarget, r.abuPracticeRouteUntil = main, 70, now.Add(time.Hour)
+		w.improveResidentBattlePet(e)
+		if e.pets.Battle != slot {
+			t.Fatalf("the normal choice must keep a pet being levelled: battle=%d", e.pets.Battle)
+		}
+		setPetHP(w, main, 5)
+		if w.tickAssistPetSwap(e) || e.pets.Battle != slot {
+			t.Fatal("the assist must keep a pet being levelled")
+		}
+		setPetHP(w, main, 100)
+		r.abuPracticePet, r.abuPracticeTarget, r.abuPracticeRouteUntil = nil, 0, time.Time{}
+
+		// 2. The area it fights in next is unknown: both keep the pet.
+		bd := w.game.Battle
+		moved := false
+		for floor := range w.game.Floors {
+			if bd.AreaAt(floor, 1, 1) == nil {
+				w.placeOnFloor(e, floor, 1, 1, e.dir)
+				moved = true
+				break
+			}
+		}
+		r.training.assigned, r.training.start = false, time.Time{}
+		if !moved || w.residentPetSwapArea(e) != nil {
+			t.Skip("no spot outside every encounter area")
+		}
+		*now = now.Add(time.Hour)
+		w.improveResidentBattlePet(e)
+		if e.pets.Battle != slot {
+			t.Fatalf("with no known area the normal choice must keep the pet: battle=%d", e.pets.Battle)
+		}
+		setPetHP(w, main, 5)
+		if w.tickAssistPetSwap(e) || e.pets.Battle != slot || reserve.AutoSwap {
+			t.Fatal("with no known area the assist must not swap either")
+		}
+		// Back in the area, both send out the pet that holds it.
+		setPetHP(w, main, 100)
+		w.placeOnFloor(e, here.Floor, (here.X1+here.X2)/2, (here.Y1+here.Y2)/2, e.dir)
+		*now = now.Add(time.Hour)
+		w.improveResidentBattlePet(e)
+		if e.pets.Battle != spare {
+			t.Fatalf("in a known area the stronger pet that holds it goes out: battle=%d", e.pets.Battle)
+		}
+	})
+}

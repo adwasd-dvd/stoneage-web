@@ -97,15 +97,25 @@ func (w *World) improveResidentBattlePet(e *entity) {
 	if w.residentPetSwapHolds(e) || w.assistPetSwapHolds(e) {
 		return // a recent pet_swap for this target area (#610) or by the assist (#623) stands
 	}
-	// With the assist's pet swap on, this choice sends out only a pet the
-	// assist itself may send: ticked for the area it fights in and clear of
-	// the swap lines. The two then share one judgement and do not undo each
-	// other (#652).
+	current := e.pets.Battle
+	// With the assist's pet swap on, this choice and the assist share one
+	// judgement and do not undo each other (#652). It sends out only a pet
+	// the assist itself may send: ticked for the area it fights in and clear
+	// of the swap lines. Where the assist keeps the current pet, so does
+	// this choice: a pet the resident is levelling on purpose, and any pet
+	// while the area it fights in next is unknown (the choice is made once
+	// it gets there). Only a pet that may attack its owner is still put
+	// away below.
 	var swap *petSwapState
-	if w.aiActors != nil && w.aiActors.petSwap && w.residentPetSwapArea(e) != nil {
+	keep := false
+	if w.aiActors != nil && w.aiActors.petSwap {
+		pet := w.petAt(e, current)
+		if keep = w.residentLevelsPet(e, pet) || w.residentPetSwapArea(e) == nil; keep &&
+			(pet == nil || w.petLoyalty(e, pet) >= residentSafeBattleLoyalty) {
+			return
+		}
 		swap = w.assistPetSwap(e)
 	}
-	current := e.pets.Battle
 	onSeaRoute := e.floor == 31401 || r.trainingRoute == &residentDungeons[2] || w.now().Before(r.seaPetPrepUntil)
 	preserveSeaReadiness := onSeaRoute && !r.returning && w.residentSeaPetRouteReady(e, current)
 	before, ownSpeed, beforeAffinity := 0, 0, 0
@@ -122,7 +132,7 @@ func (w *World) improveResidentBattlePet(e *entity) {
 	slot, best := current, before
 	bestFit, bestAffinity := before*(1000+beforeAffinity)/1000, beforeAffinity
 	for index, pet := range e.pets.Pets {
-		if index == current || !w.residentBattlePetAvailable(e, index) || pet.HP*2 < w.petMaxHP(pet) ||
+		if keep || index == current || !w.residentBattlePetAvailable(e, index) || pet.HP*2 < w.petMaxHP(pet) ||
 			preserveSeaReadiness && !w.residentSeaPetRouteReady(e, index) {
 			continue
 		}
