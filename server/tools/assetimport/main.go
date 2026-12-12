@@ -1,7 +1,9 @@
 // assetimport 把原版格式客户端（adrn/real/spr/spradrn）里的动画导入网页客户端的资源目录：
 // 解出 RD 游程编码的 8 位图，裁掉四周透明边，追加新的图集页（assets/pages/i8/NNNNN.webp），
 // 从一个新的图号分块开始分配图号（assets/images/CCCC.json），写入动画（assets/anim/<编号>.json），
-// 最后更新 manifest.json。已有的图集页、图号与动画一个都不改；目标动画已经存在就停下。
+// 最后更新 manifest.json。已有的图集页、图号与动画一个都不改；任何目标文件已经存在就停下。
+// 所有文件先在内存里备齐再落盘，中途出错会撤回这次写下的文件，可以直接重试。
+// 帧引用的图在包里找不到时（原版显式空帧除外）报错，不写任何文件。
 //
 // 导入以后再运行 go run ./tools/assetindex 重建 index.bin.gz。
 //
@@ -24,7 +26,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -317,7 +321,7 @@ func importAnims(assets string, ps []*pack, want []uint32, base int, dry bool) e
 	newID := map[srcKey]int{}
 	byContent := map[[32]byte]int{}
 	var images []*cropped // 新图号 base+i
-	missing := 0
+	var missing []string
 	anims := make([]animFile, 0, len(want))
 	for _, no := range want {
 		p, acts := findAnim(ps, no)
@@ -334,7 +338,7 @@ func importAnims(assets string, ps []*pack, want []uint32, base int, dry bool) e
 					if v, ok := newID[srcKey{p, f.Bmp}]; ok {
 						id = v
 					} else if _, ok := p.images[f.Bmp]; !ok {
-						missing++
+						missing = append(missing, fmt.Sprintf("动画 %d 方向 %d 动作 %d 第 %d 帧：图 %d", no, a.Dir, a.Type, k, f.Bmp))
 					} else {
 						raw, err := p.image(f.Bmp)
 						if err != nil {
@@ -359,6 +363,12 @@ func importAnims(assets string, ps []*pack, want []uint32, base int, dry bool) e
 		anims = append(anims, af)
 	}
 
+	if len(missing) > 0 {
+		if len(missing) > 20 {
+			missing = append(missing[:20], fmt.Sprintf("……共 %d 帧", len(missing)))
+		}
+		return fmt.Errorf("这些帧引用的图在包里找不到（原版的空帧不算），什么都没写：\n%s", strings.Join(missing, "\n"))
+	}
 	if last := base + len(images) - 1; last >= m.HiColorBase {
 		return fmt.Errorf("新图号会排到 %d，进到了高彩图号段", last)
 	}
@@ -404,15 +414,50 @@ func importAnims(assets string, ps []*pack, want []uint32, base int, dry bool) e
 		}
 	}
 	nPages := lastPage - firstPage + 1
-	fmt.Printf("%d 个动画，%d 张新图（图号 %d–%d），%d 张新图集页（%05d–%05d）；%d 帧的图在包里找不到，记作空帧；RD 多出的 %d 个像素已截掉\n",
-		len(anims), len(images), base, base+len(images)-1, nPages, firstPage, lastPage, missing, overrun)
+	fmt.Printf("%d 个动画，%d 张新图（图号 %d–%d），%d 张新图集页（%05d–%05d）；RD 多出的 %d 个像素已截掉\n",
+		len(anims), len(images), base, base+len(images)-1, nPages, firstPage, lastPage, overrun)
 	if dry {
 		return nil
 	}
 
-	// 写图集页
-	total := 0
+	// 先在内存里备齐所有要写的文件，再一次性落盘；任何一步出错都不留半成品。
+	var out []outFile
 	for pg := firstPage; pg <= lastPage; pg++ {
+		out = append(out, outFile{rel: filepath.Join("pages", "i8", fmt.Sprintf("%05d.webp", pg)), page: pg})
+	}
+	chunks := map[int][]json.RawMessage{}
+	for i, pi := range placed {
+		n := base + i
+		c := n >> chunkShift
+		for len(chunks[c]) < n-c<<chunkShift {
+			chunks[c] = append(chunks[c], json.RawMessage("0"))
+		}
+		e := imageEntry{0, pi.page, pi.x, pi.y, pi.c.W, pi.c.H, pi.c.AX, pi.c.AY, pi.c.OW, pi.c.OH}
+		b, _ := json.Marshal(e)
+		chunks[c] = append(chunks[c], b)
+	}
+	for _, c := range slices.Sorted(maps.Keys(chunks)) {
+		b, _ := json.Marshal(imageChunk{Base: c << chunkShift, Img: chunks[c]})
+		out = append(out, outFile{rel: filepath.Join("images", fmt.Sprintf("%04d.json", c)), data: b})
+		m.ImageChunks = append(m.ImageChunks, c)
+	}
+	slices.Sort(m.ImageChunks)
+	for _, af := range anims {
+		b, _ := json.Marshal(af)
+		out = append(out, outFile{rel: filepath.Join("anim", fmt.Sprintf("%d.json", af.ID)), data: b})
+	}
+	// 所有目标文件都必须还不存在（包括没登记进 manifest 的分块和图集页）。
+	for _, f := range out {
+		if _, err := os.Lstat(filepath.Join(assets, f.rel)); !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("%s 已经存在（或无法确认），不覆盖，什么都没写", f.rel)
+		}
+	}
+	total := 0
+	for i := range out {
+		if out[i].data != nil { // 只有图集页还没编码
+			continue
+		}
+		pg := out[i].page
 		idx := make([]byte, pageSize*pageSize)
 		used := 1 // 和已有的页一样，页高只到最下面一张图的下边（多留 1 像素空白）
 		for _, pi := range placed {
@@ -426,60 +471,76 @@ func importAnims(assets string, ps []*pack, want []uint32, base int, dry bool) e
 		}
 		b, err := encodePage(idx[:used*pageSize])
 		if err != nil {
-			return fmt.Errorf("第 %d 页：%w", pg, err)
+			return fmt.Errorf("第 %d 页：%w（什么都没写）", pg, err)
 		}
-		path := filepath.Join(assets, "pages", "i8", fmt.Sprintf("%05d.webp", pg))
-		if _, err := os.Stat(path); err == nil {
-			return fmt.Errorf("%s 已经存在，不覆盖", path)
-		}
-		if err := os.WriteFile(path, b, 0o644); err != nil {
-			return err
-		}
+		out[i].data = b
 		total += len(b)
 	}
-
-	// 写图号清单
-	chunks := map[int][]json.RawMessage{}
-	for i, pi := range placed {
-		n := base + i
-		c := n >> chunkShift
-		for len(chunks[c]) < n-c<<chunkShift {
-			chunks[c] = append(chunks[c], json.RawMessage("0"))
-		}
-		e := imageEntry{0, pi.page, pi.x, pi.y, pi.c.W, pi.c.H, pi.c.AX, pi.c.AY, pi.c.OW, pi.c.OH}
-		b, _ := json.Marshal(e)
-		chunks[c] = append(chunks[c], b)
-	}
-	for c, img := range chunks {
-		path := filepath.Join(assets, "images", fmt.Sprintf("%04d.json", c))
-		if _, err := os.Stat(path); err == nil {
-			return fmt.Errorf("%s 已经存在，不覆盖", path)
-		}
-		b, _ := json.Marshal(imageChunk{Base: c << chunkShift, Img: img})
-		if err := os.WriteFile(path, b, 0o644); err != nil {
-			return err
-		}
-		m.ImageChunks = append(m.ImageChunks, c)
-	}
-	slices.Sort(m.ImageChunks)
-
-	// 写动画
-	for _, af := range anims {
-		b, _ := json.Marshal(af)
-		if err := os.WriteFile(filepath.Join(assets, "anim", fmt.Sprintf("%d.json", af.ID)), b, 0o644); err != nil {
-			return err
-		}
-	}
-
-	// 更新 manifest
 	m.Pages.I8 = lastPage + 1
-	b, _ := json.Marshal(m)
-	if err := os.WriteFile(filepath.Join(assets, "manifest.json"), b, 0o644); err != nil {
+	mb, _ := json.Marshal(m)
+	if err := commitFiles(assets, out, mb); err != nil {
 		return err
 	}
 	fmt.Printf("写入 %d 张图集页共 %.1f MB、%d 个图号分块、%d 个动画；接着运行 go run ./tools/assetindex\n",
 		nPages, float64(total)/1e6, len(chunks), len(anims))
 	return nil
+}
+
+type outFile struct {
+	rel  string
+	page int // 图集页号；其他文件为 0
+	data []byte
+}
+
+// beforeWrite 只给测试用：在写每个文件之前调用，返回错误就模拟写盘失败。
+var beforeWrite = func(rel string) error { return nil }
+
+// commitFiles 把新文件逐个以“临时文件 + 不覆盖的硬链接”放到位，最后替换 manifest。
+// 中途任何失败都会删掉这次放下的全部文件，原目录回到导入前的样子，可以直接重试。
+func commitFiles(assets string, out []outFile, manifestJSON []byte) (err error) {
+	var placed []string
+	defer func() {
+		if err != nil {
+			for _, p := range placed {
+				os.Remove(p)
+			}
+			err = fmt.Errorf("%w（已撤回这次写下的 %d 个文件，原目录没有改动）", err, len(placed))
+		}
+	}()
+	put := func(rel string, data []byte, replace bool) error {
+		if err := beforeWrite(rel); err != nil {
+			return err
+		}
+		path := filepath.Join(assets, rel)
+		tmp, err := os.CreateTemp(filepath.Dir(path), ".assetimport-*")
+		if err != nil {
+			return err
+		}
+		name := tmp.Name()
+		defer os.Remove(name)
+		_, werr := tmp.Write(data)
+		cerr := tmp.Close()
+		if werr != nil || cerr != nil {
+			return fmt.Errorf("写 %s：%w", rel, errors.Join(werr, cerr))
+		}
+		if err := os.Chmod(name, 0o644); err != nil {
+			return err
+		}
+		if replace {
+			return os.Rename(name, path)
+		}
+		if err := os.Link(name, path); err != nil { // 目标已存在时失败，不会覆盖
+			return fmt.Errorf("放置 %s：%w", rel, err)
+		}
+		placed = append(placed, path)
+		return nil
+	}
+	for _, f := range out {
+		if err := put(f.rel, f.data, false); err != nil {
+			return err
+		}
+	}
+	return put("manifest.json", manifestJSON, true)
 }
 
 // encodePage 把一页调色板序号（宽 pageSize，高 len/pageSize）编码成 WebP，并解回来核对。
