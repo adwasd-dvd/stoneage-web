@@ -236,6 +236,7 @@ func testResidentFreightSettlement(t *testing.T, scripted, expire, warn bool) {
 		e := w.placeAIActor(p, samugirFreight.circuit.villageFloor, 63, 116)
 		const startingGold = 1800
 		e.char.Level, e.char.Gold, e.char.HP, e.noenemy = 25, startingGold, -1, 1
+		p.char.Gold = startingGold
 		now := w.now()
 		w.now = func() time.Time { return now }
 
@@ -334,9 +335,10 @@ func testResidentFreightSettlement(t *testing.T, scripted, expire, warn bool) {
 		for _, event := range p.history {
 			switch event.Kind {
 			case "石币流水":
-				if event.GoldDelta < 0 {
+				switch {
+				case strings.HasPrefix(event.Text, "向长毛象快递购买"):
 					deposit -= event.GoldDelta
-				} else {
+				case strings.HasPrefix(event.Text, "向长毛象快递出售"):
 					receipts += event.GoldDelta
 				}
 			case "货运结算":
