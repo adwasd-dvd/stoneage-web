@@ -177,6 +177,8 @@ type residentScriptRun struct {
 	encounterPausedAt          time.Time
 	catchNames                 string
 	catchLevel, catchHP        int
+	resumed                    *scriptCheckpoint // the checkpoint this run continues (#657)
+	blockedAt                  time.Time         // last task block or retry: a stuck run keeps no checkpoint (#657)
 }
 
 func (r *residentScriptRun) isPatrolEncounter(area *data.EncountArea) bool {
@@ -383,16 +385,9 @@ func (w *World) startResidentScript(e *entity, p *activities.Script) {
 			duration = max(duration, time.Duration(travel+plan.legs*residentFreightFlightSeconds+5*60)*time.Second)
 		}
 	}
-	r.script = &residentScriptRun{residentScriptFrame: residentScriptFrame{script: p}, vars: make(map[string]string),
-		entryID: p.ID, entryFloor: e.floor, observedFloor: e.floor, waitPC: -1,
-		assistEntry: assistRoutePoint{e.floor, e.x, e.y},
-		entryGold:   e.char.Gold, entryRebirth: e.char.Trans,
-		entryEvents: e.char.EndEvents, entryActive: e.char.NowEvents, entryAt: w.now(),
-		entryItems: residentScriptItemCounts(e), entryPetNames: residentScriptPetCounts(e),
-		entryBattlePet: w.petAt(e, e.pets.Battle), entryMount: w.petAt(e, e.pets.Ride),
-		expires: w.now().Add(duration)}
-	if len(p.Code) == 1 && len(p.Code[0]) == 2 && p.Code[0][0] == "activity" {
-		r.script.activityID = p.Code[0][1]
+	r.script = w.newResidentScriptRun(e, p, duration)
+	if cp := r.scriptCheckpoint; cp != nil && cp.Program == p.ID {
+		r.scriptCheckpoint = nil // a fresh start of the same program replaces its checkpoint
 	}
 	r.lastScript = p.ID
 	w.aiActors.activeScriptTrials++
@@ -401,6 +396,21 @@ func (w *World) startResidentScript(e *entity, p *activities.Script) {
 		text += " · " + p.Purpose
 	}
 	w.recordAIProfile(e.aiActor, "脚本开始", text)
+}
+
+func (w *World) newResidentScriptRun(e *entity, p *activities.Script, duration time.Duration) *residentScriptRun {
+	run := &residentScriptRun{residentScriptFrame: residentScriptFrame{script: p}, vars: make(map[string]string),
+		entryID: p.ID, entryFloor: e.floor, observedFloor: e.floor, waitPC: -1,
+		assistEntry: assistRoutePoint{e.floor, e.x, e.y},
+		entryGold:   e.char.Gold, entryRebirth: e.char.Trans,
+		entryEvents: e.char.EndEvents, entryActive: e.char.NowEvents, entryAt: w.now(),
+		entryItems: residentScriptItemCounts(e), entryPetNames: residentScriptPetCounts(e),
+		entryBattlePet: w.petAt(e, e.pets.Battle), entryMount: w.petAt(e, e.pets.Ride),
+		expires: w.now().Add(duration)}
+	if len(p.Code) == 1 && len(p.Code[0]) == 2 && p.Code[0][0] == "activity" {
+		run.activityID = p.Code[0][1]
+	}
+	return run
 }
 
 func (r *residentScriptRun) expectsArrival(e *entity) bool {
@@ -592,6 +602,7 @@ func (w *World) retryResidentScript(e *entity, reason, branch string) {
 	}
 	run.retries++
 	run.retryReason = reason
+	run.blockedAt = now
 	run.waitPC, run.stagnant = -1, 0
 	if run.retries < residentScriptRetries {
 		if branch != "" && run.jump(branch) {

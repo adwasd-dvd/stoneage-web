@@ -422,6 +422,7 @@ type AssistTaskControl struct {
 	FillItems      []int  `json:"fillItems,omitempty"`
 	FillGold       int    `json:"fillGold,omitempty"`
 	StartAnyway    bool   `json:"startAnyway,omitempty"`
+	Step           int    `json:"step,omitempty"`
 }
 
 func (*AssistTaskControl) MsgType() string { return "AssistTaskControl" }
@@ -861,6 +862,8 @@ type AssistTaskStatus struct {
 	FillItems []int       `json:"fillItems,omitempty"`
 	FillGold  int         `json:"fillGold,omitempty"`
 	FillOrder []string    `json:"fillOrder,omitempty"`
+	Step      int         `json:"step,omitempty"`
+	Route     bool        `json:"route,omitempty"`
 }
 
 func (*AssistTaskStatus) MsgType() string { return "AssistTaskStatus" }

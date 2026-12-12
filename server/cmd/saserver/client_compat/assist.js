@@ -275,6 +275,21 @@ export class FieldAssist {
       if (this.serverTask) this.host.controlTask({ action: "stop" });
       else this.finish("已手动停止");
     };
+    // #659: a script interrupted by going offline is offered again at login.
+    const resume = this.resumeBox = element("div", "", hud, { class: "sa-assist-resume", role: "group", "aria-label": "脚本断点" });
+    resume.hidden = true;
+    this.resumeText = element("output", "", resume, { "aria-live": "polite" });
+    const resumeActions = element("div", "", resume, { class: "sa-assist-checks" });
+    this.resumeButton = element("button", "继续", resumeActions, { type: "button" });
+    this.resumeButton.onclick = () => {
+      try {
+        this.resumeCheckpoint(performance.now());
+      } catch (error) {
+        this.resumeText.textContent = error.message;
+      }
+    };
+    this.discardButton = element("button", "放弃", resumeActions, { type: "button" });
+    this.discardButton.onclick = () => this.discardCheckpoint();
     const panel = this.panel = element("form", "", hud, { id: "sa-assist-panel", class: "sa-assist-panel", novalidate: "" });
     panel.hidden = true;
     const heading = element("div", "", panel, { class: "sa-assist-heading" });
@@ -433,7 +448,7 @@ export class FieldAssist {
           return;
         }
         this.start(performance.now(), this.page === "script" ? "route" : this.mode.value,
-          this.page === "script" && chosen ? chosen.steps?.join("\n") : undefined);
+          this.page === "script" && chosen ? chosen.steps?.join("\n") : undefined, this.page === "script" ? chosen?.id ?? "" : "");
       } catch (error) {
         this.message.textContent = error.message;
       }
@@ -687,6 +702,7 @@ export class FieldAssist {
     const confirmTicket = !!chosen.ticket && (confirmCraft || (purchase ? confirmGold : confirm(ticketPrompt)));
     if (chosen.ticket && !confirmTicket) return null;
     this.host.takeMovement();
+    if (this.checkpointOffer?.id !== chosen.id) this.checkpointOffer = null; // the server drops the offer for another task
     this.serverTask = { id: chosen.id, title: chosen.title, state: "running", detail: order ? "请求先补齐再开始" : "请求启动任务" };
     const command = { action: order ? "fill" : "start", id: chosen.id, confirmPet, confirmItems, confirmGold, confirmTicket, confirmCraft, confirmRebirth, goldLimit: confirmGold ? chosen.goldBudget : 0 };
     if (order) Object.assign(command, { fillItems: order.items, fillGold: order.gold });
@@ -808,6 +824,12 @@ export class FieldAssist {
   }
 
   reportTask(message) {
+    if (message.state === "checkpoint") {
+      // Offered once after login; the player answers on the bar (#659).
+      this.checkpointOffer = message;
+      this.render();
+      return;
+    }
     if (message.state === "running" || message.state === "paused") {
       // A recoverable pause names the condition that lets it continue by itself.
       this.serverTask = message.state === "paused" && message.resume
@@ -819,6 +841,47 @@ export class FieldAssist {
       if (this.page === "script") this.host.requestCatalog?.();
     }
     this.render();
+  }
+
+  // resumeCheckpoint continues the offered checkpoint: a server task resumes
+  // on the server; a panel route starts again at the saved line.
+  resumeCheckpoint(now) {
+    const offer = this.checkpointOffer;
+    if (!offer || this.run || this.serverTask) return null;
+    if (!offer.route) {
+      this.host.takeMovement();
+      this.checkpointOffer = null;
+      this.serverTask = { id: offer.id, title: offer.title, state: "running", detail: `从第 ${offer.step} 步继续` };
+      this.host.controlTask({ action: "resume_checkpoint" });
+      this.render();
+      return offer;
+    }
+    const entry = offer.id ? this.catalog?.find((item) => item.id === offer.id) : null;
+    if (offer.id && !entry) {
+      this.host.requestCatalog?.();
+      throw new Error("正在读取脚本列表，请稍后再点「继续」");
+    }
+    const source = entry ? entry.steps?.join("\n") ?? "" : this.profile.route;
+    this.start(now, "route", source, offer.id, Math.max(0, offer.step - 1));
+    this.checkpointOffer = null;
+    this.host.controlTask({ action: "resume_checkpoint" });
+    this.render();
+    return offer;
+  }
+
+  discardCheckpoint() {
+    if (!this.checkpointOffer) return;
+    this.checkpointOffer = null;
+    this.host.controlTask({ action: "discard_checkpoint" });
+    this.render();
+  }
+
+  // reportRoute keeps the server's copy of the panel route's line, so an
+  // interrupted route can be offered again after login (#659).
+  reportRoute(run) {
+    if (run?.mode !== "route" || run.reported === run.cursor) return;
+    run.reported = run.cursor;
+    this.host.controlTask?.({ action: "checkpoint", id: run.routeID ?? "", step: run.cursor + 1 });
   }
 
   syncView() {
@@ -925,7 +988,8 @@ export class FieldAssist {
   character(name) {
     const key = name ? `sa.assist.${name}` : "";
     if (key === this.key) return;
-    this.finish("待命");
+    this.finish("待命", true);
+    this.checkpointOffer = null;
     this.key = key;
     this.serverTask = null;
     this.encounterRecovery = null;
@@ -1032,6 +1096,12 @@ export class FieldAssist {
 
   render() {
     if (!this.hud) return;
+    const offer = this.checkpointOffer;
+    this.resumeBox.hidden = !offer;
+    if (offer) {
+      this.resumeText.textContent = offer.detail || `上次的脚本停在第 ${offer.step} 步，是否继续？`;
+      this.resumeButton.disabled = !!(this.run || this.serverTask);
+    }
     const mode = this.run?.mode || (this.serverTask ? "route" : "");
     this.summary.textContent = this.selectingPoint ? "点击游戏画面选点"
       : this.serverTask ? `${this.serverTask.title} · ${this.serverTask.detail}`
@@ -1134,7 +1204,7 @@ export class FieldAssist {
     return true;
   }
 
-  start(now, mode = this.profile.mode, route = this.profile.route) {
+  start(now, mode = this.profile.mode, route = this.profile.route, routeID = "", cursor = 0) {
     const { field, battle, blocked, slots, status } = this.host.state();
     if (!field?.self || !status || battle || blocked || field.locked || field.follower) throw new Error("请在可自由移动的地图上开始");
     const { hp, name, level, captureHp, destination } = this.profile;
@@ -1144,6 +1214,7 @@ export class FieldAssist {
       throw new Error(slots === false ? "宠物栏已满" : "请填写宠物名称、等级，并确保宠物栏有空位");
     }
     const steps = mode === "route" ? parseRoute(route) : [];
+    if (mode === "route" && cursor >= steps.length) throw new Error("脚本已改动，断点超出脚本范围，请从头开始");
     if (mode !== "route" && destination) {
       const { floor, x, y } = destination;
       if (field.floor !== floor || !field.plainWalkable(x, y)) throw new Error("遇敌地点不在当前可通行区域，请在地图页重新选择");
@@ -1153,13 +1224,15 @@ export class FieldAssist {
     if (mode === "route") this.checkRouteFloor(steps, field, local);
     this.host.takeMovement();
     this.run = {
-      mode, hp, name, level, captureHp, steps, cursor: 0, entered: false, floor: field.floor,
+      mode, hp, name, level, captureHp, steps, cursor, entered: false, floor: field.floor, routeID,
       mapSequence: this.mapSequence,
       paused: false, caught: false, captureAttempts: 0, lastBattleWait: this.battleSequence,
     };
     this.run.local = local;
     this.clearTarget();
-    this.show("准备出发");
+    this.checkpointOffer = null; // starting something else answers the offer
+    this.reportRoute(this.run);
+    this.show(cursor ? `从第 ${cursor + 1} 步继续` : "准备出发");
     this.render();
     this.tick(now);
   }
@@ -1182,8 +1255,13 @@ export class FieldAssist {
     this.tick(now);
   }
 
-  finish(reason) {
+  finish(reason, keepCheckpoint = false) {
     this.clearTarget();
+    // A finished or stopped route clears the server's copy; changing
+    // character keeps it for the next login.
+    if (this.run?.mode === "route" && this.run.reported !== undefined && !keepCheckpoint) {
+      this.host.controlTask?.({ action: "checkpoint", step: 0 });
+    }
     this.run = null;
     this.syncPolicy();
     this.show(reason);
@@ -1467,6 +1545,7 @@ export class FieldAssist {
       this.clearTarget();
       run.cursor++;
       run.entered = false;
+      this.reportRoute(run);
     };
     this.show(`第 ${step.line} 行 · ${step.text}`);
     if (now >= run.deadline) return this.finish(`第 ${step.line} 行等待超时`);

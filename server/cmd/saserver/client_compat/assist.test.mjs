@@ -418,6 +418,59 @@ test("route can confirm a native teleport within the same numbered map", () => {
   assert.equal(assist.status, "路线已完成");
 });
 
+// #659: an interrupted script is offered again after login.
+test("a checkpoint offer resumes a server task or a panel route at its saved step", () => {
+  const { assist, field } = harness();
+  const commands = [];
+  assist.host.controlTask = (command) => commands.push(command);
+  assist.reportTask({ state: "checkpoint", id: "quest:hero-water-stone", title: "涛之圣石", step: 7,
+    detail: "上次的脚本「涛之圣石」停在第 7 步（让迪欧随队练到 8 级），是否继续？" });
+  assert.equal(assist.serverTask, undefined);
+  assert.equal(assist.checkpointOffer.step, 7);
+  assist.resumeCheckpoint(0);
+  assert.deepEqual(commands.pop(), { action: "resume_checkpoint" });
+  assert.equal(assist.checkpointOffer, null);
+  assert.equal(assist.serverTask.detail, "从第 7 步继续");
+
+  // A panel route starts at the saved line and keeps reporting its line.
+  assist.serverTask = null;
+  field.plainWalkable = () => true;
+  assist.profile.route = "walkpos 5 5\nwalkpos 6 5\nwalkpos 7 5\nend";
+  assist.reportTask({ state: "checkpoint", id: "", title: "地图选点路线", step: 2, route: true, detail: "停在第 2 步" });
+  assist.resumeCheckpoint(0);
+  assert.equal(assist.run.cursor, 1);
+  assert.deepEqual(field.target, [6, 5]);
+  assert.deepEqual(commands.slice(-2), [{ action: "checkpoint", id: "", step: 2 }, { action: "resume_checkpoint" }]);
+  field.self.x = 6;
+  field.target = null;
+  assist.tick(10);
+  assert.deepEqual(commands.at(-1), { action: "checkpoint", id: "", step: 3 });
+  // Stopping by hand clears the server's copy; changing character keeps it.
+  assist.finish("已手动停止");
+  assert.deepEqual(commands.at(-1), { action: "checkpoint", step: 0 });
+  assist.start(20, "route", "walkpos 5 5\nend", "");
+  const before = commands.length;
+  assist.character("另一个角色");
+  assert.equal(commands.length, before);
+});
+
+test("a declined or stale checkpoint offer is cleared", () => {
+  const { assist } = harness();
+  const commands = [];
+  assist.host.controlTask = (command) => commands.push(command);
+  assist.catalog = [];
+  assist.host.requestCatalog = () => commands.push({ catalog: true });
+  assist.reportTask({ state: "checkpoint", id: "imported-route", title: "导入路线", step: 3, route: true });
+  assert.throws(() => assist.resumeCheckpoint(0), /正在读取脚本列表/);
+  assert.deepEqual(commands.pop(), { catalog: true });
+  assist.catalog = [{ id: "imported-route", title: "导入路线", steps: ["walkpos 5 5", "end"] }];
+  assert.throws(() => assist.resumeCheckpoint(0), /断点超出脚本范围/);
+  assert.equal(assist.run, null);
+  assist.discardCheckpoint();
+  assert.deepEqual(commands.pop(), { action: "discard_checkpoint" });
+  assert.equal(assist.checkpointOffer, null);
+});
+
 const fighter = (slot, name, hp = 100, props = {}) => ({
   slot, name, hp, maxHp: 100, mp: 50, level: 1, status: 0, ...props,
 });

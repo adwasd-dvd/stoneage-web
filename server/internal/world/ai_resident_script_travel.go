@@ -85,6 +85,9 @@ func (w *World) residentScriptApproach(e *entity, target int, routes []activitie
 func (w *World) residentActivityBlocked(e *entity, step activities.Step, reason string) {
 	p, r := e.aiActor, e.aiActor.resident
 	r.nextPetQuest = w.now().Add(time.Minute)
+	if r.script != nil {
+		r.script.blockedAt = w.now()
+	}
 	p.goal = step.Plan + " · " + reason
 	if w.now().Before(r.nextActivityReview) {
 		return
