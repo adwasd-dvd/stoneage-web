@@ -252,3 +252,21 @@
 .sa-assist-gaps li[data-buyable="true"] em { color: #9fd99a; background: rgb(159 217 154 / 0.16); }
 .sa-assist-gaps small { flex-basis: 100%; color: var(--assist-muted); font-weight: 400; overflow-wrap: anywhere; }
 .sa-assist-fill { color: #9cc7ff; margin-top: 2px; }
+/* #659: the checkpoint offer after login, below the bar. */
+.sa-assist-resume {
+  pointer-events: auto;
+  position: absolute;
+  top: calc(0.7% + clamp(24px, 4.6vw, 40px));
+  right: 20%;
+  z-index: 2;
+  display: grid;
+  gap: 6px;
+  max-width: 300px;
+  padding: 8px 10px;
+  border: 1px solid #d8a85c;
+  border-radius: 5px;
+  background: var(--assist-surface);
+  box-shadow: 0 3px 12px #0008;
+}
+.sa-assist-resume output { color: #ffce93; overflow-wrap: anywhere; }
+.sa-assist-resume .sa-assist-checks { justify-content: flex-end; }

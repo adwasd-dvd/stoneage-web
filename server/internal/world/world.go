@@ -118,14 +118,19 @@ type entity struct {
 	eqRand      int                // 月亮首饰 / 星星之守护的 eqrandenemy（noenemy.go），不存档
 	assist      fieldAssist
 	assistTask  *playerAssistTask
-	stay        bool         // 原地遇敌（ITEM_useEncounter / UseDeathCounter），走动或传送就取消
-	stayAt      time.Time    // 真人下次执行 CHAR_BattleStayLoop 的时间
-	water       int          // 水中呼吸剩下的分钟数（鱼鳃草，CHAR_WORKSTATUSWATER，不存档）
-	lastMerge   int64        // 上次加工 / 料理的时间（CHAR_WORKLASTMERGETIME，unix 秒）
-	ground      *ground      // 地上的道具 / 石币 / 宠物才有（ground.go）
-	addExp      addExp       // 智慧之果（itemuse.go）
-	metamo      *metamoState // 变身中（itemuse.go）
-	level       int          // 地上的宠物的等级（滑鼠停着时显示）
+	// Script checkpoints for a human (#659, assist_checkpoint.go): the
+	// offer read at login, the panel route in progress and the one it
+	// continues, and whether the store holds one for this character.
+	assistOffer, assistRoute, assistRouteResumed *scriptCheckpoint
+	assistCheckpointStored                       bool
+	stay                                         bool         // 原地遇敌（ITEM_useEncounter / UseDeathCounter），走动或传送就取消
+	stayAt                                       time.Time    // 真人下次执行 CHAR_BattleStayLoop 的时间
+	water                                        int          // 水中呼吸剩下的分钟数（鱼鳃草，CHAR_WORKSTATUSWATER，不存档）
+	lastMerge                                    int64        // 上次加工 / 料理的时间（CHAR_WORKLASTMERGETIME，unix 秒）
+	ground                                       *ground      // 地上的道具 / 石币 / 宠物才有（ground.go）
+	addExp                                       addExp       // 智慧之果（itemuse.go）
+	metamo                                       *metamoState // 变身中（itemuse.go）
+	level                                        int          // 地上的宠物的等级（滑鼠停着时显示）
 
 	equipmentSuit   equipmentSuit // suit work values are refreshed by equipment callbacks
 	toxicated       bool          // GMSV connection state, cleared on relogin
@@ -488,6 +493,7 @@ func (w *World) Enter(c store.Character, cl Client) {
 		w.deliverStoredMails(e)      // MessageFlush
 		w.returnAwayPets(e)
 		w.resumeAngelOffer(e)
+		w.offerAssistCheckpoint(e) // #659
 		if e.gm {
 			cl.Send(&proto.GmMenu{Items: w.gmMenuItems()})
 		}
@@ -573,6 +579,9 @@ func (w *World) Leave(charID int, cl Client) <-chan struct{} {
 }
 
 func (w *World) leave(e *entity) {
+	if e.aiActor == nil {
+		w.keepAssistCheckpoint(e) // before leaving the battle or party can end the task (#659)
+	}
 	if e.aiPending != nil {
 		e.aiPending.cancel()
 		e.aiPending = nil

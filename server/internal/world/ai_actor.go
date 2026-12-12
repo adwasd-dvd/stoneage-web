@@ -70,6 +70,7 @@ type aiActorRoster struct {
 	bbs                                                   *residentBBS // resident forum (#525); nil when off
 	ruleDecisions, modelDecisions, acceptedModelDecisions uint64
 	activeScriptTrials                                    int
+	scriptResume                                          residentScriptResumeStats // #657
 	expeditions                                           bool
 	adaptiveTraining                                      bool
 	fixedLevelingCampaign                                 bool
@@ -131,6 +132,7 @@ type aiActorSave struct {
 	Livelihood         *residentLivelihood                 `json:"aiLivelihood,omitempty"`
 	ScriptExperience   map[string]residentScriptExperience `json:"aiScriptExperience,omitempty"`
 	AssistWorkflow     *residentAssistWorkflowCheckpoint   `json:"aiAssistWorkflow,omitempty"`
+	ScriptCheckpoint   *scriptCheckpoint                   `json:"aiScriptCheckpoint,omitempty"` // #657
 	NativeRouteFees    map[string]time.Time                `json:"aiNativeRouteFees,omitempty"`
 	NextBackupStorage  time.Time                           `json:"aiNextBackupStorage,omitzero"`
 	DeferredHunt       *residentDeferredHunt               `json:"aiDeferredHunt,omitempty"`
@@ -373,6 +375,7 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 				p.resident.livelihood = state.Livelihood
 				p.resident.scriptExperience = state.ScriptExperience
 				p.resident.assistWorkflow = w.restoreResidentAssistWorkflow(state.AssistWorkflow)
+				p.resident.scriptCheckpoint = state.ScriptCheckpoint
 				p.resident.nativeRouteFees = state.NativeRouteFees
 				p.resident.nextBackupStorage = state.NextBackupStorage
 				p.resident.deferredHunt = state.DeferredHunt
@@ -609,6 +612,12 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 		state.BehaviorLedger = p.resident.ledger.clone()
 		state.ScriptExperience = maps.Clone(p.resident.scriptExperience)
 		state.AssistWorkflow = p.resident.assistWorkflow.checkpoint()
+		// A running script is saved as a checkpoint too, so a server restart
+		// continues it like a roster pause does (#657).
+		state.ScriptCheckpoint = p.resident.scriptCheckpoint
+		if cp := w.residentScriptCheckpoint(e, p.resident.script, false); cp != nil {
+			state.ScriptCheckpoint = cp
+		}
 		state.NativeRouteFees = maps.Clone(p.resident.nativeRouteFees)
 		state.NextBackupStorage = p.resident.nextBackupStorage
 		if note := p.resident.deferredHunt; note != nil && w.now().Before(note.Until) {
@@ -734,7 +743,7 @@ func (w *World) removeAIActor(p *aiActorProfile) {
 			w.pauseResidentTraining(e)
 			p.resident.training.despawned = false
 		}
-		if p.resident != nil && p.resident.script != nil {
+		if p.resident != nil && p.resident.script != nil && (p.retiring || !w.suspendResidentScript(e, "居民下线")) {
 			w.finishResidentScript(e, "居民下线", false)
 		}
 		if p.resident != nil {

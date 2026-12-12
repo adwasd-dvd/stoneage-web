@@ -1,0 +1,227 @@
+package world
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"sa/server/internal/proto"
+)
+
+// A human's assist checkpoint (#659). When the player goes offline with a
+// running or paused task, or in the middle of a panel route, the store keeps
+// where it stopped under its own key. On the next login the panel asks
+// "上次的脚本停在第 N 步，是否继续"; on confirmation the server task starts
+// again with the same confirmations and continues from the saved step, and a
+// panel route continues at its saved line. The checkpoint, its checks and
+// the interruption count are the ones residents use (script_checkpoint.go).
+
+// assistTaskResume is what a human's task needs to start again where it
+// stopped. Command repeats the player's confirmations; its gold limit is what
+// was left of the confirmed budget.
+type assistTaskResume struct {
+	Command      proto.AssistTaskControl `json:"command"`
+	TrainingStep int                     `json:"trainingStep"`    // -1 when the task has no route step
+	Route        bool                    `json:"route,omitempty"` // a panel route: the panel continues it at Step
+}
+
+func assistCheckpointKey(charID int) string { return fmt.Sprintf("assist-checkpoint:v1:%d", charID) }
+
+// assistTaskCheckpoint records a human's running or paused task, or nil.
+func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptCheckpoint {
+	if task == nil || task.state != "running" && task.state != "paused" || task.start.ID == "" || task.after != nil {
+		return nil
+	}
+	id, title := task.identity()
+	resume := &assistTaskResume{Command: task.start, TrainingStep: -1}
+	resume.Command.Action, resume.Command.FillItems, resume.Command.FillGold = "start", nil, 0
+	step, stepTitle := 1, ""
+	switch {
+	case task.training != nil:
+		step, resume.TrainingStep = task.training.step+1, task.training.step
+		if resume.Command.ConfirmGold {
+			resume.Command.GoldLimit = max(0, min(resume.Command.GoldLimit, task.training.budget))
+		}
+	case task.plan.ID != "":
+		if current, ok := w.playerActivityStep(e, task.plan); ok {
+			step, stepTitle = activityStepNumber(task.plan, current), current.Task
+		}
+	}
+	if task.training == nil && resume.Command.ConfirmGold {
+		resume.Command.GoldLimit = max(0, min(resume.Command.GoldLimit, task.goldRemaining))
+	}
+	cp := w.newScriptCheckpoint(e, id, title, step)
+	cp.StepTitle = stepTitle
+	cp.countInterruption(task.resumed)
+	cp.Assist = resume
+	return cp
+}
+
+// routeCheckpoint records a panel route at its current line (step is
+// 1-based). The panel keeps the route text; the server keeps the place.
+func (w *World) routeCheckpoint(e *entity, id string, step int) *scriptCheckpoint {
+	title := "地图选点路线"
+	for _, program := range w.assistPrograms {
+		if program.ID == id && id != "" {
+			title = program.Title
+			break
+		}
+	}
+	cp := w.newScriptCheckpoint(e, id, title, step)
+	cp.Assist = &assistTaskResume{TrainingStep: -1, Route: true}
+	return cp
+}
+
+// keepAssistCheckpoint runs when a human goes offline. It stores the task
+// or route in progress, keeps an offer the player has not answered yet, and
+// clears a checkpoint that was offered at login and is now answered.
+func (w *World) keepAssistCheckpoint(e *entity) {
+	cp := w.assistTaskCheckpoint(e, e.assistTask)
+	if cp == nil && e.assistRoute != nil {
+		cp = e.assistRoute
+		cp.countInterruption(e.assistRouteResumed)
+	}
+	if cp == nil {
+		cp = e.assistOffer
+	}
+	if cp == nil && !e.assistCheckpointStored {
+		return
+	}
+	w.storeAssistCheckpoint(e.id, cp)
+}
+
+func (w *World) storeAssistCheckpoint(charID int, cp *scriptCheckpoint) {
+	value := ""
+	if cp != nil {
+		raw, err := json.Marshal(cp)
+		if err != nil {
+			return
+		}
+		value = string(raw)
+	}
+	key := assistCheckpointKey(charID)
+	w.enqueue(key, func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := w.db.PutKV(ctx, key, value); err != nil {
+			w.log.Warn("保存辅助脚本断点失败", "char", charID, "error", err)
+		}
+	})
+}
+
+// offerAssistCheckpoint reads the character's checkpoint after its earlier
+// logout writes and offers it on the panel.
+func (w *World) offerAssistCheckpoint(e *entity) {
+	key := assistCheckpointKey(e.id)
+	w.saves <- func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		raw, err := w.db.GetKV(ctx, key)
+		if err != nil || raw == "" {
+			return
+		}
+		var cp scriptCheckpoint
+		if json.Unmarshal([]byte(raw), &cp) != nil || cp.Assist == nil {
+			return
+		}
+		w.post(func() { w.presentAssistCheckpoint(e, &cp) })
+	}
+}
+
+func (w *World) presentAssistCheckpoint(e *entity, cp *scriptCheckpoint) {
+	if w.players[e.id] != e {
+		return
+	}
+	e.assistCheckpointStored = true
+	if e.assistTask != nil || e.assistRoute != nil {
+		return // already running something; the next logout replaces the checkpoint
+	}
+	stopped := func(detail string) {
+		w.storeAssistCheckpoint(e.id, nil)
+		e.assistCheckpointStored = false
+		e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: detail})
+	}
+	switch {
+	case cp.expired(w.now(), assistCheckpointMaxAge):
+		stopped(fmt.Sprintf("上次的脚本「%s」停在第 %d 步，已超过一天，需要时请从头开始", cp.Title, cp.Step))
+		return
+	case cp.Assist.Route && (e.floor != cp.Floor || max(abs(e.x-cp.X), abs(e.y-cp.Y)) > 20):
+		stopped(fmt.Sprintf("上次的脚本「%s」停在第 %d 步，但角色已不在原处，需要时请从头开始", cp.Title, cp.Step))
+		return
+	}
+	e.assistOffer = cp
+	detail := cp.prompt()
+	if cp.stalled() {
+		detail += fmt.Sprintf("（已连续中断 %d 次没有进展）", cp.Interruptions)
+	}
+	if !cp.Assist.Route && cp.questChanged(e) {
+		detail += "离线期间任务进度有变化，继续时按当前进度接着做。"
+	}
+	e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "checkpoint", Detail: detail,
+		Step: cp.Step, Route: cp.Assist.Route})
+}
+
+// resumeAssistCheckpoint answers the panel's "继续". A server task starts
+// again with the saved confirmations and continues from the saved step; a
+// panel route continues on the panel, so the server only clears its copy.
+func (w *World) resumeAssistCheckpoint(e *entity) {
+	cp := e.assistOffer
+	if cp == nil || cp.Assist == nil {
+		e.client.Send(&proto.AssistTaskStatus{State: "stopped", Detail: "没有可以继续的脚本断点"})
+		return
+	}
+	if task := e.assistTask; task != nil {
+		task.sendStatus(e, task.state, task.detail, true)
+		return
+	}
+	e.assistOffer = nil
+	w.storeAssistCheckpoint(e.id, nil)
+	e.assistCheckpointStored = false
+	if cp.Assist.Route {
+		e.assistRouteResumed = cp
+		return
+	}
+	command := cp.Assist.Command
+	task, outcome := w.startAssistTask(e, command)
+	if task == nil {
+		if outcome.Reason == assistReasonUnknownTask {
+			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "无法从断点继续：" + outcome.Detail})
+		}
+		return
+	}
+	task.resumed = cp
+	detail := fmt.Sprintf("从断点第 %d 步继续", cp.Step)
+	if t := task.training; t != nil {
+		// The route step is checked against the current map on the next
+		// executor tick (nativeTrainingRouteStep), so a wrong place
+		// falls back to the nearest step of the route.
+		t.step = cp.Assist.TrainingStep
+	} else if cp.questChanged(e) {
+		detail = "离线期间任务进度有变化，按当前进度继续"
+	}
+	task.sendStatus(e, "running", detail, true)
+}
+
+// discardAssistCheckpoint answers the panel's "放弃".
+func (w *World) discardAssistCheckpoint(e *entity) {
+	if e.assistOffer == nil && !e.assistCheckpointStored {
+		return
+	}
+	e.assistOffer = nil
+	e.assistCheckpointStored = false
+	w.storeAssistCheckpoint(e.id, nil)
+}
+
+// noteAssistRoute keeps the panel route's current line (step 1-based; 0
+// when the route ended).
+func (w *World) noteAssistRoute(e *entity, id string, step int) {
+	if step <= 0 {
+		e.assistRoute, e.assistRouteResumed = nil, nil
+		return
+	}
+	if offer := e.assistOffer; offer != nil && !(offer.Assist.Route && offer.Program == id) {
+		e.assistOffer = nil // the player started something else
+	}
+	e.assistRoute = w.routeCheckpoint(e, id, step)
+}
