@@ -1,0 +1,109 @@
+package world
+
+import (
+	"context"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"sa/server/internal/data"
+	"sa/server/internal/store"
+)
+
+// With every pet slot taken, a pet exchange first walks to the pet shop and
+// stores the weakest idle pet, then exchanges back at the counter (owner,
+// #531 option A). The battle, ride and practice pets stay.
+func TestResidentPetExchangeStoresTheWeakestIdlePetFirst(t *testing.T) {
+	base, pack := os.Getenv("STONEAGE_TEST_DATA"), os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
+	if base == "" || pack == "" {
+		t.Skip("set original data and fishing area data")
+	}
+	game, err := data.Load(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := game.ApplyFishingArea(pack); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "resident.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	w := New(game, db, slog.New(slog.DiscardHandler), 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); w.Run(ctx) }()
+	defer func() { cancel(); <-done }()
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.RecordAIHistory = true
+		now := w.now()
+		w.now = func() time.Time { return now }
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		r := p.resident
+		e := w.placeAIActor(p, r.circuit.villageFloor, 75, 56)
+		e.char.Level, e.char.Gold = 30, 50000
+		e.inv = &inventory{}
+		r.training.points = 2000
+		r.disposition.Risk = 4
+		r.livelihood = &residentLivelihood{Generation: 1, Started: now.Add(-time.Hour)}
+		e.pets = parsePets("")
+		for i := range e.pets.Pets {
+			pet := w.residentLevelOnePet(w.residentTemplateEnemy(161), e.char.ID)
+			pet.Level = 5 + 3*i
+			e.pets.Pets[i] = pet
+		}
+		e.pets.Battle, e.pets.Ride = 1, 2
+		r.practicePet = e.pets.Pets[3]
+		battle, ride, practice := e.pets.Pets[1], e.pets.Pets[2], e.pets.Pets[3]
+		want := w.residentSpendRoomSlot(e)
+		if want < 0 {
+			t.Error("an idle pet, pool space and the fee should allow making room")
+			return
+		}
+		if want <= 3 {
+			t.Errorf("slot 0 and the battle, ride and practice pets are never stored, got slot %d", want)
+			return
+		}
+		stored := e.pets.Pets[want]
+		var box *residentExchangeOffer
+		for _, offer := range w.residentPetCatalog().offers {
+			if offer.kind == "pet" && offer.box != nil && offer.price <= 300 {
+				box = offer
+				break
+			}
+		}
+		if why := w.residentSpendBlock(e, box, 2000); why != "" {
+			t.Errorf("a full pet list that can make room should not block the offer: %s", why)
+			return
+		}
+		if !w.commitResidentExchange(e, box, "测试", "规则", "") || r.spendRoom == nil || len(r.ledger.Entries) != 0 {
+			t.Error("the exchange should first go to make room")
+			return
+		}
+		for i := 0; i < 400 && r.spendRoom != nil; i++ {
+			now = now.Add(time.Second)
+			w.stepResidentSpendRoom(e)
+		}
+		f := w.aiActors.spendFunnel
+		if r.spendRoom != nil || len(e.pets.Pool) != 1 || e.pets.Pool[0] != stored || f.RoomQueued != 1 || f.RoomStored != 1 {
+			t.Errorf("floor=%d (%d,%d) pool=%d funnel=%+v goal=%q", e.floor, e.x, e.y, len(e.pets.Pool), f, p.goal)
+			t.Log(p.history)
+			return
+		}
+		if !slices.Contains(e.pets.Pets[:], battle) || !slices.Contains(e.pets.Pets[:], ride) || !slices.Contains(e.pets.Pets[:], practice) {
+			t.Error("the battle, ride and practice pets must stay")
+		}
+		if len(r.ledger.Entries) != 1 || r.ledger.Entries[0].Box != box.box.ID || w.countItem(e, box.box.ID) != 1 {
+			t.Errorf("the box should be exchanged after making room: %+v", r.ledger.Entries)
+		}
+	})
+}

@@ -144,7 +144,7 @@ func TestResidentSpendBudgetLoosensOneStepUnderRankRisk(t *testing.T) {
 		for _, c := range []struct {
 			disposition  int
 			plain, loose float64
-		}{{0, 25, 50}, {1, 25, 50}, {2, 50, 100}, {3, 500, 500}, {4, 500, 500}} {
+		}{{0, 30, 50}, {1, 30, 50}, {2, 50, 100}, {3, 500, 500}, {4, 500, 500}} { // 5% of 500 is 25, raised to the 30-point floor (#531)
 			r.disposition.Risk = c.disposition
 			plain, _ := w.residentSpendBudgetFor(e, residentSpendRisk{})
 			loose, temper := w.residentSpendBudgetFor(e, risk)

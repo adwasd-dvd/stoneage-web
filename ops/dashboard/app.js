@@ -192,7 +192,8 @@ function spendFunnelCards(f) {
       "考虑：" + lives(f.considered_by_life) + "；兑换：" + lives(f.exchanged_by_life)),
     metricCard("没有候选的原因", number(f.no_candidates || 0) + " 次",
       "宠物：" + blocks(f.no_candidates_pet) + "；道具：" + blocks(f.no_candidates_item) +
-      "。按离兑换最近的那一条被哪项检查拦下统计"),
+      "。按离兑换最近的那一条被哪项检查拦下统计。宠物栏满时先寄放闲置宠物：" + number(f.room_queued || 0) +
+      " 次，寄放成功 " + number(f.room_stored || 0) + " · 放弃 " + number(f.room_dropped || 0)),
   ];
 }
 

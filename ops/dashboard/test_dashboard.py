@@ -125,6 +125,28 @@ class DashboardTest(unittest.TestCase):
             self.assertEqual(game["live"]["spend_funnel"]["exchanged"], 2)
             self.assertNotIn("spend_funnel", game["live"]["lines"][0])
 
+    def test_spend_funnel_block_split_and_room_sum_across_lines(self):
+        lines = [
+            {"spend_funnel": {"no_candidates": 3, "room_queued": 2, "room_stored": 1,
+                              "no_candidates_pet": {"pets_full": 2, "budget": 1},
+                              "no_candidates_item": {"bag_full": 1, "unusable": 2}}},
+            {"spend_funnel": {"no_candidates": 2, "room_queued": 1, "room_dropped": 1,
+                              "no_candidates_pet": {"pets_full": 1, "none": 1},
+                              "no_candidates_item": {"budget": 2}}},
+            {"spend_funnel": {"no_candidates": 1, "no_candidates_pet": {"cooldown": 1},
+                              "no_candidates_item": {"taken": 1, "free text": 5}}},
+        ]
+        funnel = dashboard.spend_funnel(lines)
+        self.assertEqual(funnel["no_candidates"], 6)
+        self.assertEqual((funnel["room_queued"], funnel["room_stored"], funnel["room_dropped"]), (3, 1, 1))
+        self.assertEqual(funnel["no_candidates_pet"], {"pets_full": 3, "bag_full": 0, "budget": 1, "cooldown": 1,
+                                                       "life_cap": 0, "taken": 0, "unusable": 0, "other": 0, "none": 1})
+        self.assertEqual(funnel["no_candidates_item"], {"pets_full": 0, "bag_full": 1, "budget": 2, "cooldown": 0,
+                                                        "life_cap": 0, "taken": 1, "unusable": 2, "other": 0, "none": 0})
+        # Each line's reasons add up to that line's no_candidates, and so do the sums.
+        self.assertEqual(sum(funnel["no_candidates_pet"].values()), funnel["no_candidates"])
+        self.assertEqual(sum(funnel["no_candidates_item"].values()), funnel["no_candidates"])
+
     def test_game_financial_interactions_keep_offline_freight_and_filter_event_kinds(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

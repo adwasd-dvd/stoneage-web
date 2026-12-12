@@ -212,6 +212,11 @@ func (roster *aiActorRoster) residentNextEliminationSlot(now time.Time) time.Tim
 // loosens the disposition's cap by one step: cautious 5% to 10%, normal 10%
 // to 20%; bold already spends the whole positive balance.
 func (w *World) residentSpendBudgetFor(e *entity, risk residentSpendRisk) (float64, string) {
+	budget, temper := w.residentSpendBudgetBase(e, risk)
+	return w.residentSpendFloor(e, budget, temper)
+}
+
+func (w *World) residentSpendBudgetBase(e *entity, risk residentSpendRisk) (float64, string) {
 	r := e.aiActor.resident
 	net := r.netPoints()
 	budget, temper := residentSpendBudget(r.disposition, net)
@@ -225,6 +230,22 @@ func (w *World) residentSpendBudgetFor(e *entity, risk residentSpendRisk) (float
 		return net * .20, temper + "（排名靠后，放宽一档）"
 	}
 	return budget, temper
+}
+
+// residentSpendFloorShare: the floor applies only while the cheapest pet
+// costs at most this share of the net score (owner, #531 option C).
+const residentSpendFloorShare = 5
+
+// residentSpendFloor raises a budget below the cheapest pet price to that
+// price, so a cautious resident can still afford the lowest tier. It needs a
+// net score of at least five times the price, so one floor purchase spends
+// at most a fifth of the score and cannot make it negative.
+func (w *World) residentSpendFloor(e *entity, budget float64, temper string) (float64, string) {
+	floor := float64(w.residentPetCatalog().cheapestPet)
+	if floor <= 0 || budget >= floor || e.aiActor.resident.netPoints() < floor*residentSpendFloorShare {
+		return budget, temper
+	}
+	return floor, temper + fmt.Sprintf("（保底 %.0f 分）", floor)
 }
 
 // Trigger kinds of the spend funnel; a fixed set.
@@ -281,6 +302,9 @@ type ResidentSpendFunnel struct {
 	Fallback         uint64                `json:"fallback"`      // rule decisions, with or without a model
 	FallbackNone     uint64                `json:"fallback_none"` // the rule found no direct fix
 	CommitBlocked    uint64                `json:"commit_blocked"`
+	RoomQueued       uint64                `json:"room_queued"`  // #531 option A: went to store a pet first
+	RoomStored       uint64                `json:"room_stored"`  // a pet was stored to make room
+	RoomDropped      uint64                `json:"room_dropped"` // gave up making room
 	Exchanged        uint64                `json:"exchanged"`
 	ExchangedByLife  ResidentSpendLives    `json:"exchanged_by_life"`
 }

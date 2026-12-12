@@ -167,6 +167,7 @@ func (o *residentExchangeOffer) name() string {
 type residentExchangeCatalog struct {
 	offers                     []*residentExchangeOffer
 	boxes                      map[int]bool // box items among the offers
+	cheapestPet                int          // lowest pet price, for the budget floor
 	gifts                      []residentGiftRung
 	starterItems, rebirthItems []*residentExchangeOffer
 }
@@ -231,6 +232,9 @@ func (w *World) residentPetCatalogFor(roster *aiActorRoster) *residentExchangeCa
 	for _, offer := range catalog.offers {
 		if offer.box != nil {
 			catalog.boxes[offer.box.ID] = true
+		}
+		if offer.kind == "pet" && (catalog.cheapestPet == 0 || offer.price < catalog.cheapestPet) {
+			catalog.cheapestPet = offer.price
 		}
 	}
 	catalog.gifts = file.GiftLadder
@@ -699,7 +703,7 @@ func (w *World) residentSpendBlockReason(e *entity, offer *residentExchangeOffer
 		return spendBlockNone, passed + 4, ""
 	}
 	switch {
-	case e.pets.free() < 0:
+	case e.pets.free() < 0 && w.residentSpendRoomSlot(e) < 0:
 		return spendBlockPetsFull, passed, "宠物栏已满"
 	case offer.box != nil && (w.freeBagSlots(e) == 0 || w.residentHeldExchangeBoxes(e) >= residentSpendHeldBoxes):
 		return spendBlockBagFull, passed + 1, "道具栏或待开盒子已满"
@@ -780,7 +784,7 @@ type residentSpendReply struct {
 func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 	p, now := e.aiActor, w.now()
 	r := p.resident
-	if r.spendPending || now.Before(r.nextBehaviorSpend) {
+	if r.spendPending || r.spendRoom != nil || now.Before(r.nextBehaviorSpend) {
 		return false
 	}
 	r.nextBehaviorSpend = now.Add(residentSpendCheckGap)
@@ -838,6 +842,8 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 			Grade: offer.grade, Price: offer.price, Name: offer.name(), Box: offer.box != nil}
 		if offer.item != nil {
 			candidates[i].Use, _ = w.residentItemUse(e, offer.item)
+		} else if e.pets.free() < 0 {
+			candidates[i].Use = "宠物栏满了，要先去宠物店寄放一只闲置宠物腾位置"
 		}
 	}
 	input := struct {
@@ -901,6 +907,9 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 // commitResidentExchange checks the offer again and exchanges it. A refusal
 // at this point counts as blocked in the funnel.
 func (w *World) commitResidentExchange(e *entity, offer *residentExchangeOffer, trigger, decider, reason string) bool {
+	if offer.kind == "pet" && e.pets.free() < 0 && w.queueResidentSpendRoom(e, offer, trigger, decider, reason) {
+		return true
+	}
 	if w.exchangeResidentOffer(e, offer, trigger, decider, reason) {
 		return true
 	}
@@ -1014,5 +1023,111 @@ func (w *World) useResidentExperienceItem(e *entity) bool {
 	w.useAddExp(e, best, def, nil)
 	w.recordAIProfile(e.aiActor, "道具使用", "练级前使用"+def.Name)
 	w.saveAIActor(e)
+	return true
+}
+
+// A pet exchange with every pet slot taken first stores the weakest idle pet
+// at the village pet shop (owner, #531 option A). The battle pet, the ride
+// pet, the pet in practice and the other pets residentPetSaleProtected keeps
+// are never stored. The exchange itself happens back at the counter, with
+// every check run again.
+type residentSpendRoom struct {
+	offer                    *residentExchangeOffer
+	trigger, decider, reason string
+	until                    time.Time
+}
+
+const residentSpendRoomWindow = 20 * time.Minute
+
+// residentSpendRoomSlot is the idle pet the resident would store to make
+// room, or -1 when it cannot: no pool space, no money for the fee, no
+// storage clerk, or no pet that may be stored.
+func (w *World) residentSpendRoomSlot(e *entity) int {
+	r := e.aiActor.resident
+	if poolFree(e) < 0 || w.residentDiscretionaryGold(e) < petPoolCost(e) || w.residentPetStorageClerk(e) == nil {
+		return -1
+	}
+	chosen, weakest := -1, 0
+	for i, pet := range e.pets.Pets {
+		if pet == nil || w.residentPetSaleProtected(e, i) || pet == r.practicePet {
+			continue
+		}
+		if fit := w.residentPetFit(e, pet); chosen < 0 || fit < weakest {
+			chosen, weakest = i, fit
+		}
+	}
+	return chosen
+}
+
+func (w *World) queueResidentSpendRoom(e *entity, offer *residentExchangeOffer, trigger, decider, reason string) bool {
+	r := e.aiActor.resident
+	slot := w.residentSpendRoomSlot(e)
+	if slot < 0 || r.spendRoom != nil {
+		return false
+	}
+	r.spendRoom = &residentSpendRoom{offer: offer, trigger: trigger, decider: decider, reason: reason,
+		until: w.now().Add(residentSpendRoomWindow)}
+	w.aiActors.spendFunnel.RoomQueued++
+	w.recordAIProfile(e.aiActor, "行为分兑换", fmt.Sprintf("想换%s，宠物栏满了，先去宠物店寄放%s腾位置",
+		offer.name(), e.pets.Pets[slot].displayName()))
+	return true
+}
+
+// stepResidentSpendRoom walks to the pet shop, stores the pet, walks back
+// and exchanges. It reports whether it used the turn.
+func (w *World) stepResidentSpendRoom(e *entity) bool {
+	r, now := e.aiActor.resident, w.now()
+	room := r.spendRoom
+	if room == nil || e.party != nil || e.busy() || r.script != nil {
+		return false
+	}
+	c, side := r.circuit, r.doorOffset
+	drop := func(why string) bool {
+		r.spendRoom = nil
+		w.aiActors.spendFunnel.RoomDropped++
+		w.recordAIProfile(e.aiActor, "行为分兑换", "放弃腾位置兑换："+why)
+		w.saveAIActor(e)
+		return false
+	}
+	if now.After(room.until) {
+		return drop("超时")
+	}
+	if e.pets.free() >= 0 {
+		switch {
+		case e.floor == c.petShopFloor:
+			e.aiActor.goal = "寄放完宠物，回兑换柜台"
+			w.walkAIResident(e, c.leavePetShop[side])
+			return true
+		case w.residentAtExchangeCounter(e):
+			r.spendRoom = nil
+			w.commitResidentExchange(e, room.offer, room.trigger, room.decider, room.reason)
+			return true
+		}
+		return drop("离开了村子")
+	}
+	slot := w.residentSpendRoomSlot(e)
+	if slot < 0 {
+		return drop("没有可以寄放的闲置宠物或付不起寄放费")
+	}
+	switch e.floor {
+	case c.homeFloor:
+		e.aiActor.goal = "去宠物店寄放闲置宠物，给兑换的宠物腾位置"
+		w.walkAIResident(e, c.leaveHome[side])
+		return true
+	case c.villageFloor, c.petShopFloor:
+	default:
+		return drop("不在村子里")
+	}
+	e.aiActor.goal = "去宠物店寄放闲置宠物，给兑换的宠物腾位置"
+	pet, gold := e.pets.Pets[slot], e.char.Gold
+	stored, why := w.residentPetPoolStep(e, slot)
+	if why != "" {
+		return drop(why)
+	}
+	if stored {
+		w.aiActors.spendFunnel.RoomStored++
+		w.recordAIProfile(e.aiActor, "行为分兑换", fmt.Sprintf("实付 %d 石币寄放%s，给兑换的宠物腾出一格", gold-e.char.Gold, pet.displayName()))
+		w.saveAIActor(e)
+	}
 	return true
 }

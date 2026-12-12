@@ -688,7 +688,7 @@ func TestResidentItemCatalogFollowsOwnerGrades(t *testing.T) {
 				t.Fatalf("grade %s should have item offers: %v", grade, grades)
 			}
 		}
-		items, kinds := 0, map[string]int{}
+		items, sets, kinds := 0, 0, map[string]int{}
 		for _, offer := range w.residentPetCatalog().offers {
 			if offer.kind != "item" {
 				continue
@@ -701,10 +701,15 @@ func TestResidentItemCatalogFollowsOwnerGrades(t *testing.T) {
 				t.Fatalf("item %d has no resident use step", def.ID)
 			case def.Type == data.ItemJewel || def.Type >= data.ItemPetHead && def.Type <= data.ItemPetFin:
 				t.Fatalf("gems and pet gear have no resident use step: %d", def.ID)
-			case strings.Contains(def.Name, "LV") && slices.ContainsFunc([]string{"碧华", "褐那", "洛炎", "温特"},
-				func(set string) bool { return strings.HasPrefix(def.Name, set) }):
-				t.Fatalf("the LV1–5 sets are excluded: %d %s", def.ID, def.Name)
 			}
+			if strings.Contains(def.Name, "LV") && slices.ContainsFunc([]string{"碧华", "褐那", "洛炎", "温特"},
+				func(set string) bool { return strings.HasPrefix(def.Name, set) }) {
+				sets++
+			}
+		}
+		// The owner included the LV1–5 sets at their own grades (#531).
+		if sets != 100 {
+			t.Fatalf("the 100 LV1–5 set pieces should be listed, got %d", sets)
 		}
 		if items != len(file.ItemEntries) {
 			t.Fatalf("every listed item should load: %d of %d", items, len(file.ItemEntries))
@@ -799,6 +804,100 @@ func TestResidentSpendFunnelSplitsNoCandidates(t *testing.T) {
 		if funnel.NoCandidatesPet.Budget != 1 || funnel.NoCandidatesItem.Budget != 1 {
 			t.Fatalf("too few points should be recorded as budget: pet %+v item %+v",
 				funnel.NoCandidatesPet, funnel.NoCandidatesItem)
+		}
+	})
+}
+
+// A delivery that fails returns its daily slot, so the next offer in the same
+// tier can still take the last slot of the day (#618, #649 review). One case
+// each for an ordinary item, a pet box and a direct pet.
+func TestResidentFailedDeliveryLeavesTheTierSlotForTheNextOffer(t *testing.T) {
+	w, p, e, _ := residentExchangeFixture(t)
+	w.Do(func() {
+		p.resident.training.points = 5000
+		pair := func(match func(*residentExchangeOffer) bool) (a, b *residentExchangeOffer) {
+			seen := map[string]*residentExchangeOffer{}
+			for _, offer := range w.residentPetCatalog().offers {
+				if !match(offer) {
+					continue
+				}
+				if first := seen[offer.tier]; first != nil && first.id() != offer.id() && (offer.box == nil || offer.box != first.box) {
+					return first, offer
+				}
+				if seen[offer.tier] == nil {
+					seen[offer.tier] = offer
+				}
+			}
+			t.Fatal("the catalog needs two offers of one tier")
+			return nil, nil
+		}
+		fillBag := func() {
+			for i := data.EquipSlots; i < data.ItemSlots; i++ {
+				e.inv[i] = w.newItem(w.game.Items[placeholderExperienceItem])
+			}
+		}
+		fillPets := func() {
+			for i := range e.pets.Pets {
+				e.pets.Pets[i] = &Pet{Name: "占位"}
+			}
+		}
+		cases := []struct {
+			name       string
+			match      func(*residentExchangeOffer) bool
+			block, fix func()
+		}{
+			{"item", func(o *residentExchangeOffer) bool { return o.kind == "item" && o.tier == "item:B-" }, fillBag,
+				func() { e.inv[data.EquipSlots] = nil }},
+			{"box", func(o *residentExchangeOffer) bool { return o.kind == "pet" && o.box != nil }, fillBag,
+				func() { e.inv[data.EquipSlots] = nil }},
+			{"pet", func(o *residentExchangeOffer) bool { return o.kind == "pet" && o.box == nil }, fillPets,
+				func() { e.pets.Pets[0] = nil }},
+		}
+		for _, c := range cases {
+			first, next := pair(c.match)
+			e.inv, e.pets = &inventory{}, parsePets("")
+			day, q := w.residentExchangeDay(), w.aiActors.exchangeQuota
+			daily := residentSpendLimits[first.tier].daily
+			q.Day, q.Counts = day, map[string]int{first.tier: daily - 1}
+			risk := w.residentSpendRisk(e)
+			c.block()
+			if w.deliverResidentExchange(e, first, risk, "测试", "规则", "") {
+				t.Fatalf("%s: a full bag or pet list cannot take the exchange", c.name)
+			}
+			if _, counts := q.snapshot(); counts[first.tier] != daily-1 {
+				t.Fatalf("%s: the failed delivery must return its slot: %v", c.name, counts)
+			}
+			c.fix()
+			if !w.deliverResidentExchange(e, next, risk, "测试", "规则", "") {
+				t.Fatalf("%s: the next offer in the tier should take the last daily slot", c.name)
+			}
+			if _, counts := q.snapshot(); counts[first.tier] != daily {
+				t.Fatalf("%s: the delivered exchange keeps its slot: %v", c.name, counts)
+			}
+		}
+	})
+}
+
+func TestResidentSpendBudgetFloorCoversTheCheapestPet(t *testing.T) {
+	w, p, e, _ := residentExchangeFixture(t)
+	w.Do(func() {
+		r := p.resident
+		r.disposition.Risk = 0 // cautious: 5%
+		cheapest := float64(w.residentPetCatalog().cheapestPet)
+		if cheapest != 30 {
+			t.Fatalf("the cheapest pet costs 30 (C-), got %v", cheapest)
+		}
+		r.training.points = 300 // 5% is 15
+		if budget, temper := w.residentSpendBudgetFor(e, residentSpendRisk{}); budget != cheapest || !strings.Contains(temper, "保底") {
+			t.Fatalf("a cautious resident with 300 points should afford the cheapest pet: %v %q", budget, temper)
+		}
+		r.training.points = 140 // below five times the price
+		if budget, _ := w.residentSpendBudgetFor(e, residentSpendRisk{}); budget >= cheapest {
+			t.Fatalf("the floor needs five times the price in points: %v", budget)
+		}
+		r.training.points = 1000 // 5% is already above the floor
+		if budget, _ := w.residentSpendBudgetFor(e, residentSpendRisk{}); budget != 50 {
+			t.Fatalf("the floor never lowers a budget: %v", budget)
 		}
 	})
 }
