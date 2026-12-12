@@ -291,12 +291,16 @@ func testResidentFreightSettlement(t *testing.T, scripted, expire, warn bool) {
 			}
 		}
 		expired := false
+		var cargoStarted time.Time
 		for range 950 {
-			now = now.Add(2 * time.Second)
-			e.stepTokens = 2
 			if e.floor == fishingFreight.floor && !residentHasFreight(e) && e.char.Gold > startingGold {
 				break
 			}
+			if cargoStarted.IsZero() && r.freightAccount.Started != 0 {
+				cargoStarted = time.Unix(0, r.freightAccount.Started)
+			}
+			now = now.Add(2 * time.Second)
+			e.stepTokens = 2
 			if scripted {
 				if expire && !expired && residentHasFreight(e) && r.script != nil {
 					cargo := r.freightAccount
@@ -326,6 +330,11 @@ func testResidentFreightSettlement(t *testing.T, scripted, expire, warn bool) {
 		if r.freightRoadSeconds == 0 || w.aiActorSnapshot(e, e.char).FreightRoadSeconds != r.freightRoadSeconds {
 			t.Error("expected the completed route time to be retained in the resident save")
 		}
+		if cargoStarted.IsZero() || !now.After(cargoStarted) {
+			t.Error("expected to observe the cargo purchase before delivery")
+			return
+		}
+		deliverySeconds := int(now.Sub(cargoStarted).Seconds())
 		// Saving again after delivery must neither pay nor log the same load again.
 		w.saveAIActor(e)
 		w.saveAIActor(e)
@@ -344,9 +353,8 @@ func testResidentFreightSettlement(t *testing.T, scripted, expire, warn bool) {
 				}
 			case "货运结算":
 				settlements++
-				// The first eligible road sample after the reset is this trip's elapsed time.
 				want := fmt.Sprintf("收款 %d、保证金 %d、交通成本 0，净收益 %+d 石币 · 耗时 %.1f 分钟",
-					count*(good.price+margin), count*good.price, count*margin, float64(r.freightRoadSeconds)/60)
+					count*(good.price+margin), count*good.price, count*margin, float64(deliverySeconds)/60)
 				if !strings.HasPrefix(event.Text, want+" · 行为分 ") {
 					t.Errorf("settlement history = %q, want prefix %q", event.Text, want)
 				}
