@@ -2,10 +2,31 @@ package world
 
 import (
 	"fmt"
+	"time"
+
 	"sa/server/internal/activities"
 )
 
 const spiritKingFloor = 32021
+
+// residentCampaignRecallRetry spaces out the fixed campaign's recalls for
+// rebirth work. When the step waiting in the village cannot go ahead yet (a
+// quest feather it cannot get, the fare for the Forde feather), the resident
+// goes straight back to training. Recalling it again on arrival made it ride
+// the training transport every few seconds (#681); it now trains this long
+// before the campaign recalls it to check again.
+const residentCampaignRecallRetry = 20 * time.Minute
+
+// recallResidentForRebirthWork returns the resident to its record point for
+// the campaign's rebirth work, at most once per residentCampaignRecallRetry.
+func (w *World) recallResidentForRebirthWork(e *entity) bool {
+	r := e.aiActor.resident
+	if w.now().Before(r.campaignRecallRetry) || !w.returnHome(e) {
+		return false
+	}
+	r.campaignRecallRetry = w.now().Add(residentCampaignRecallRetry)
+	return true
+}
 
 var residentRebirthScript = activities.Script{
 	ID: "native-character-rebirth", Title: "精灵王人物转生",
@@ -136,7 +157,8 @@ func (w *World) prepareResidentGuardianSlot(e *entity) bool {
 		return true
 	}
 	if e.floor != r.circuit.villageFloor && e.floor != r.circuit.petShopFloor {
-		return w.canRecallForActivity(e, activities.Plan{RecordFloors: []int{r.circuit.villageFloor, r.circuit.homeFloor}}) && w.returnHome(e)
+		return w.canRecallForActivity(e, activities.Plan{RecordFloors: []int{r.circuit.villageFloor, r.circuit.homeFloor}}) &&
+			w.recallResidentForRebirthWork(e)
 	}
 	name, before := e.pets.Pets[slot].displayName(), e.char.Gold
 	stored, reason := w.residentPetPoolStep(e, slot)
@@ -245,7 +267,7 @@ func (w *World) approachResidentRebirth(e *entity) bool {
 	}
 	if reason != "" {
 		if !seeking && step.Target.Action == "" && w.residentQuestRecordInVillage(e) && !w.playerAtCaveDeparture(e) {
-			return w.returnHome(e)
+			return w.recallResidentForRebirthWork(e)
 		}
 		return false
 	}
