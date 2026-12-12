@@ -1,0 +1,503 @@
+// assetimport 把原版格式客户端（adrn/real/spr/spradrn）里的动画导入网页客户端的资源目录：
+// 解出 RD 游程编码的 8 位图，裁掉四周透明边，追加新的图集页（assets/pages/i8/NNNNN.webp），
+// 从一个新的图号分块开始分配图号（assets/images/CCCC.json），写入动画（assets/anim/<编号>.json），
+// 最后更新 manifest.json。已有的图集页、图号与动画一个都不改；目标动画已经存在就停下。
+//
+// 导入以后再运行 go run ./tools/assetindex 重建 index.bin.gz。
+//
+// 在 server 目录下运行：
+//
+//	go run ./tools/assetimport -pack ~/ax/sbin:_2 -pack ~/ax/sbin:_3 -ids 104026-104036,104100-104111
+//
+// -pack 目录:后缀 指 目录/adrn后缀.bin、real后缀.bin、spr后缀.bin、spradrn后缀.bin；
+// 同一个动画号出现在多个包里时，用先列出的包。
+//
+// 回归核对（不写任何文件）：-verify 原版号=网页号，逐帧比较帧偏移、事件、节拍、锚点、尺寸和像素。
+//
+// 原版素材文件只在本地使用，不进仓库。
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+type packFlag []string
+
+func (p *packFlag) String() string     { return strings.Join(*p, " ") }
+func (p *packFlag) Set(v string) error { *p = append(*p, v); return nil }
+
+func main() {
+	assets := flag.String("assets", "../assets", "网页客户端资源目录")
+	var packs packFlag
+	flag.Var(&packs, "pack", "原版素材：目录:后缀（可重复，先列出的优先）")
+	ids := flag.String("ids", "", "要导入的动画号，如 104026-104036,104100")
+	base := flag.Int("base", 128<<12, "新图号从这里开始（要在一个没用过的分块里）")
+	verify := flag.String("verify", "", "回归核对：原版号=网页号[,...]，不写文件")
+	dry := flag.Bool("dry", false, "只统计，不写文件")
+	flag.BoolVar(&flipRows, "flip", true, "RD 的行自下而上（换算约定，只在核对时调整）")
+	flag.BoolVar(&trimLeftTop, "trimlt", true, "也裁掉左边和上边的透明边（换算约定，只在核对时调整）")
+	flag.Parse()
+	log.SetFlags(0)
+
+	var ps []*pack
+	for _, spec := range packs {
+		dir, suffix, ok := strings.Cut(spec, ":")
+		if !ok {
+			log.Fatalf("-pack %q：要写成 目录:后缀", spec)
+		}
+		f := func(kind string) string { return filepath.Join(dir, kind+suffix+".bin") }
+		p, err := openPack(spec, f("adrn"), f("real"), f("spr"), f("spradrn"))
+		if err != nil {
+			log.Fatal(err)
+		}
+		ps = append(ps, p)
+	}
+	if len(ps) == 0 {
+		log.Fatal("至少要一个 -pack")
+	}
+	if *verify != "" {
+		bad := 0
+		for _, pair := range strings.Split(*verify, ",") {
+			a, b, ok := strings.Cut(pair, "=")
+			src, err1 := strconv.Atoi(a)
+			dst, err2 := strconv.Atoi(b)
+			if !ok || err1 != nil || err2 != nil {
+				log.Fatalf("-verify %q：要写成 原版号=网页号", pair)
+			}
+			n, err := verifyAnim(*assets, ps, uint32(src), dst)
+			if err != nil {
+				log.Fatal(err)
+			}
+			bad += n
+		}
+		if bad > 0 {
+			log.Fatalf("回归核对：%d 处不一致", bad)
+		}
+		fmt.Println("回归核对：全部一致")
+		return
+	}
+	want, err := parseIDs(*ids)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := importAnims(*assets, ps, want, *base, *dry); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func parseIDs(s string) ([]uint32, error) {
+	var out []uint32
+	for _, part := range strings.Split(s, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		lo, hi, isRange := strings.Cut(part, "-")
+		a, err := strconv.Atoi(lo)
+		if err != nil {
+			return nil, fmt.Errorf("动画号 %q 不对", part)
+		}
+		b := a
+		if isRange {
+			if b, err = strconv.Atoi(hi); err != nil || b < a {
+				return nil, fmt.Errorf("动画号 %q 不对", part)
+			}
+		}
+		for n := a; n <= b; n++ {
+			if !slices.Contains(out, uint32(n)) {
+				out = append(out, uint32(n))
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("没有给出要导入的动画号（-ids）")
+	}
+	return out, nil
+}
+
+// ---------------------------------------------------------------- 网页客户端的资源格式
+
+// manifest 与 assets/manifest.json 的字段和顺序一致；读入后先核对原样写回是否不变。
+type manifest struct {
+	Format      int      `json:"format"`
+	PageSize    int      `json:"pageSize"`
+	ChunkShift  uint     `json:"chunkShift"`
+	HiColorBase int      `json:"hiColorBase"`
+	Sets        []string `json:"sets"`
+	Pages       struct {
+		I8   int `json:"i8"`
+		RGBA int `json:"rgba"`
+	} `json:"pages"`
+	Palettes    int    `json:"palettes"`
+	PageFormat  string `json:"pageFormat"`
+	ImageChunks []int  `json:"imageChunks"`
+}
+
+func readManifest(assets string) (*manifest, error) {
+	path := filepath.Join(assets, "manifest.json")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var m manifest
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, fmt.Errorf("%s：%w", path, err)
+	}
+	again, _ := json.Marshal(&m)
+	if string(again) != strings.TrimSpace(string(b)) {
+		return nil, fmt.Errorf("%s 里有本工具不认识的字段，先更新工具", path)
+	}
+	if m.PageSize != pageSize || m.ChunkShift != chunkShift || m.PageFormat != "webp" {
+		return nil, fmt.Errorf("%s：页大小 %d、分块 %d、格式 %s 与本工具不符", path, m.PageSize, m.ChunkShift, m.PageFormat)
+	}
+	return &m, nil
+}
+
+const (
+	pageSize   = 1024
+	chunkShift = 12
+	pageBorder = 1 // 每张图四周留 1 像素空白
+)
+
+// imageEntry 是 images/CCCC.json 的一项：[集合, 页, x, y, 宽, 高, 锚点x, 锚点y, 原宽, 原高]；
+// 宽高是裁掉透明边以后的，锚点是裁后左上角相对于站立点的偏移；整张透明时页为 −1。
+type imageEntry [10]int
+
+type imageChunk struct {
+	Base int               `json:"base"`
+	Img  []json.RawMessage `json:"img"`
+}
+
+type animAction struct {
+	Dir    int      `json:"dir"`
+	Type   int      `json:"type"`
+	Ticks  int      `json:"ticks"`
+	Freeze int      `json:"freeze,omitempty"`
+	Frames [][4]int `json:"frames"`
+}
+
+type animFile struct {
+	ID      int          `json:"id"`
+	Actions []animAction `json:"actions"`
+	Pages   []string     `json:"pages"`
+}
+
+// ---------------------------------------------------------------- 图像处理
+
+// cropped 是裁掉透明边的一张图。
+type cropped struct {
+	W, H   int // 裁后宽高（全透明时为 0）
+	AX, AY int // 裁后左上角的绘制偏移
+	OW, OH int // 原宽高
+	Pix    []byte
+}
+
+// trimLeftTop 为 false 时只裁右边和下边。
+var trimLeftTop = true
+
+func crop(im *rawImage) cropped {
+	x0, y0, x1, y1 := im.W, im.H, -1, -1
+	for y := 0; y < im.H; y++ {
+		row := im.Pix[y*im.W : (y+1)*im.W]
+		for x, v := range row {
+			if v != 0 {
+				x0, x1 = min(x0, x), max(x1, x)
+				y0, y1 = min(y0, y), max(y1, y)
+			}
+		}
+	}
+	c := cropped{OW: im.W, OH: im.H, AX: im.X, AY: im.Y}
+	if x1 < 0 {
+		return c
+	}
+	if !trimLeftTop {
+		x0, y0 = 0, 0
+	}
+	c.W, c.H = x1-x0+1, y1-y0+1
+	c.AX, c.AY = im.X+x0, im.Y+y0
+	c.Pix = make([]byte, c.W*c.H)
+	for y := range c.H {
+		copy(c.Pix[y*c.W:(y+1)*c.W], im.Pix[(y0+y)*im.W+x0:])
+	}
+	return c
+}
+
+func (c *cropped) key() [32]byte {
+	h := sha256.New()
+	binary.Write(h, binary.LittleEndian, [6]int32{int32(c.W), int32(c.H), int32(c.AX), int32(c.AY), int32(c.OW), int32(c.OH)})
+	h.Write(c.Pix)
+	var k [32]byte
+	copy(k[:], h.Sum(nil))
+	return k
+}
+
+// shelfPacker 按行把图排进 1024×1024 的页，图与图之间隔 2 像素（每边 1 像素）。
+type shelfPacker struct {
+	page, x, y, rowH int
+	started          bool
+}
+
+func (s *shelfPacker) place(w, h int, firstPage int) (page, x, y int, err error) {
+	if w+2*pageBorder > pageSize || h+2*pageBorder > pageSize {
+		return 0, 0, 0, fmt.Errorf("图 %d×%d 放不进一页", w, h)
+	}
+	if !s.started {
+		s.started, s.page, s.x, s.y = true, firstPage, pageBorder, pageBorder
+	}
+	if s.x+w+pageBorder > pageSize {
+		s.x, s.y, s.rowH = pageBorder, s.y+s.rowH+2*pageBorder, 0
+	}
+	if s.y+h+pageBorder > pageSize {
+		s.page++
+		s.x, s.y, s.rowH = pageBorder, pageBorder, 0
+	}
+	page, x, y = s.page, s.x, s.y
+	s.x += w + 2*pageBorder
+	s.rowH = max(s.rowH, h)
+	return page, x, y, nil
+}
+
+// pagePixel 是图集页里一个调色板序号对应的像素（0xAARRGGBB）。与已有的页一样写成不透明的灰度（R=G=B=序号），
+// 客户端只取红色通道当序号，0 为透明。
+func pagePixel(idx byte) uint32 {
+	return 0xff000000 | uint32(idx)*0x010101
+}
+
+// ---------------------------------------------------------------- 导入
+
+type pageImage struct {
+	page, x, y int
+	c          *cropped
+}
+
+func findAnim(ps []*pack, no uint32) (*pack, []sprAction) {
+	var hit *pack
+	var acts []sprAction
+	for _, p := range ps {
+		if a, ok := p.anims[no]; ok {
+			if hit == nil {
+				hit, acts = p, a
+			} else {
+				log.Printf("动画 %d 在 %s 和 %s 里都有，用 %s", no, hit.Name, p.Name, hit.Name)
+			}
+		}
+	}
+	return hit, acts
+}
+
+func importAnims(assets string, ps []*pack, want []uint32, base int, dry bool) error {
+	m, err := readManifest(assets)
+	if err != nil {
+		return err
+	}
+	if base < 0 || base%(1<<chunkShift) != 0 || slices.Contains(m.ImageChunks, base>>chunkShift) {
+		return fmt.Errorf("新图号 %d 要从一个没用过的分块开头开始，换一个 -base", base)
+	}
+	for _, no := range want {
+		if _, err := os.Stat(filepath.Join(assets, "anim", fmt.Sprintf("%d.json", no))); err == nil {
+			return fmt.Errorf("动画 %d 已经存在，不覆盖", no)
+		}
+	}
+
+	type srcKey struct {
+		p   *pack
+		bmp uint32
+	}
+	newID := map[srcKey]int{}
+	byContent := map[[32]byte]int{}
+	var images []*cropped // 新图号 base+i
+	missing := 0
+	anims := make([]animFile, 0, len(want))
+	for _, no := range want {
+		p, acts := findAnim(ps, no)
+		if p == nil {
+			return fmt.Errorf("动画 %d 不在任何一个 -pack 里", no)
+		}
+		af := animFile{ID: int(no)}
+		for _, a := range acts {
+			t, fz := ticks(a.Dt, len(a.Frames))
+			act := animAction{Dir: int(a.Dir), Type: int(a.Type), Ticks: t, Freeze: fz, Frames: make([][4]int, len(a.Frames))}
+			for k, f := range a.Frames {
+				id := -1
+				if f.Bmp != emptyFrame {
+					if v, ok := newID[srcKey{p, f.Bmp}]; ok {
+						id = v
+					} else if _, ok := p.images[f.Bmp]; !ok {
+						missing++
+					} else {
+						raw, err := p.image(f.Bmp)
+						if err != nil {
+							return fmt.Errorf("动画 %d：%w", no, err)
+						}
+						c := crop(raw)
+						k := c.key()
+						if v, ok := byContent[k]; ok {
+							id = v
+						} else {
+							id = base + len(images)
+							images = append(images, &c)
+							byContent[k] = id
+						}
+						newID[srcKey{p, f.Bmp}] = id
+					}
+				}
+				act.Frames[k] = [4]int{id, int(f.X), int(f.Y), int(f.Event)}
+			}
+			af.Actions = append(af.Actions, act)
+		}
+		anims = append(anims, af)
+	}
+
+	if last := base + len(images) - 1; last >= m.HiColorBase {
+		return fmt.Errorf("新图号会排到 %d，进到了高彩图号段", last)
+	}
+	for c := base >> chunkShift; c <= (base+len(images)-1)>>chunkShift; c++ {
+		if slices.Contains(m.ImageChunks, c) {
+			return fmt.Errorf("新图号会用到已有的分块 %d，换一个 -base", c)
+		}
+	}
+
+	// 排页
+	firstPage := m.Pages.I8
+	var sp shelfPacker
+	placed := make([]pageImage, len(images))
+	lastPage := firstPage - 1
+	for i, c := range images {
+		if c.W == 0 {
+			placed[i] = pageImage{page: -1, c: c}
+			continue
+		}
+		pg, x, y, err := sp.place(c.W, c.H, firstPage)
+		if err != nil {
+			return err
+		}
+		placed[i] = pageImage{pg, x, y, c}
+		lastPage = pg
+	}
+	for i := range anims {
+		seen := map[int]bool{}
+		for _, a := range anims[i].Actions {
+			for _, f := range a.Frames {
+				if f[0] >= 0 && placed[f[0]-base].page >= 0 {
+					seen[placed[f[0]-base].page] = true
+				}
+			}
+		}
+		pages := make([]int, 0, len(seen))
+		for pg := range seen {
+			pages = append(pages, pg)
+		}
+		slices.Sort(pages)
+		for _, pg := range pages {
+			anims[i].Pages = append(anims[i].Pages, fmt.Sprintf("i8/%d", pg))
+		}
+	}
+	nPages := lastPage - firstPage + 1
+	fmt.Printf("%d 个动画，%d 张新图（图号 %d–%d），%d 张新图集页（%05d–%05d）；%d 帧的图在包里找不到，记作空帧；RD 多出的 %d 个像素已截掉\n",
+		len(anims), len(images), base, base+len(images)-1, nPages, firstPage, lastPage, missing, overrun)
+	if dry {
+		return nil
+	}
+
+	// 写图集页
+	total := 0
+	for pg := firstPage; pg <= lastPage; pg++ {
+		idx := make([]byte, pageSize*pageSize)
+		used := 1 // 和已有的页一样，页高只到最下面一张图的下边（多留 1 像素空白）
+		for _, pi := range placed {
+			if pi.page != pg {
+				continue
+			}
+			used = max(used, min(pageSize, pi.y+pi.c.H+pageBorder))
+			for y := range pi.c.H {
+				copy(idx[(pi.y+y)*pageSize+pi.x:], pi.c.Pix[y*pi.c.W:(y+1)*pi.c.W])
+			}
+		}
+		b, err := encodePage(idx[:used*pageSize])
+		if err != nil {
+			return fmt.Errorf("第 %d 页：%w", pg, err)
+		}
+		path := filepath.Join(assets, "pages", "i8", fmt.Sprintf("%05d.webp", pg))
+		if _, err := os.Stat(path); err == nil {
+			return fmt.Errorf("%s 已经存在，不覆盖", path)
+		}
+		if err := os.WriteFile(path, b, 0o644); err != nil {
+			return err
+		}
+		total += len(b)
+	}
+
+	// 写图号清单
+	chunks := map[int][]json.RawMessage{}
+	for i, pi := range placed {
+		n := base + i
+		c := n >> chunkShift
+		for len(chunks[c]) < n-c<<chunkShift {
+			chunks[c] = append(chunks[c], json.RawMessage("0"))
+		}
+		e := imageEntry{0, pi.page, pi.x, pi.y, pi.c.W, pi.c.H, pi.c.AX, pi.c.AY, pi.c.OW, pi.c.OH}
+		b, _ := json.Marshal(e)
+		chunks[c] = append(chunks[c], b)
+	}
+	for c, img := range chunks {
+		path := filepath.Join(assets, "images", fmt.Sprintf("%04d.json", c))
+		if _, err := os.Stat(path); err == nil {
+			return fmt.Errorf("%s 已经存在，不覆盖", path)
+		}
+		b, _ := json.Marshal(imageChunk{Base: c << chunkShift, Img: img})
+		if err := os.WriteFile(path, b, 0o644); err != nil {
+			return err
+		}
+		m.ImageChunks = append(m.ImageChunks, c)
+	}
+	slices.Sort(m.ImageChunks)
+
+	// 写动画
+	for _, af := range anims {
+		b, _ := json.Marshal(af)
+		if err := os.WriteFile(filepath.Join(assets, "anim", fmt.Sprintf("%d.json", af.ID)), b, 0o644); err != nil {
+			return err
+		}
+	}
+
+	// 更新 manifest
+	m.Pages.I8 = lastPage + 1
+	b, _ := json.Marshal(m)
+	if err := os.WriteFile(filepath.Join(assets, "manifest.json"), b, 0o644); err != nil {
+		return err
+	}
+	fmt.Printf("写入 %d 张图集页共 %.1f MB、%d 个图号分块、%d 个动画；接着运行 go run ./tools/assetindex\n",
+		nPages, float64(total)/1e6, len(chunks), len(anims))
+	return nil
+}
+
+// encodePage 把一页调色板序号（宽 pageSize，高 len/pageSize）编码成 WebP，并解回来核对。
+func encodePage(idx []byte) ([]byte, error) {
+	argb := make([]uint32, len(idx))
+	for i, v := range idx {
+		argb[i] = pagePixel(v)
+	}
+	b, err := encodeWebP(pageSize, len(idx)/pageSize, argb)
+	if err != nil {
+		return nil, err
+	}
+	back, _, err := decodePage(b)
+	if err != nil {
+		return nil, fmt.Errorf("编码后解不回来：%w", err)
+	}
+	if !slices.Equal(back, idx) {
+		return nil, errors.New("编码后解回来的像素不一致")
+	}
+	return b, nil
+}
