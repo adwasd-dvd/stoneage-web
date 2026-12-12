@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 const modules = process.env.STONEAGE_ASSIST_MODULES;
-const { FieldAssist, clearRoutePoints, fillPrompt, floorLabel, parseRoute, routeFloorProblem, quickBattleAction, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
+const { FieldAssist, fillPrompt, parseRoute, quickBattleAction, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
 const { smartChoose } = await import(pathToFileURL(join(modules, "aismart.js")));
 
 test("quick battle uses the resolved target and HP, including a guard and a heal", () => {
@@ -120,6 +120,94 @@ test("a saved encounter point uses the route walker before starting the encounte
   assist.tick(30);
   assert.deepEqual(field.target, [8, 5]);
   assert.equal(assist.status, "正在遇敌");
+});
+
+// #670: map-page points keep their map.
+const { clearRoutePoints, floorLabel, routeFloorProblem } = await import(pathToFileURL(join(modules, "assist.js")));
+
+test("map-page points keep their map and a route on another map does not end on line 1 (#670)", () => {
+  const steps = parseRoute("walkpos 109 51 # 地图 2000 玛丽娜丝渔村\nencounter 1\nend");
+  assert.deepEqual([steps[0].floor, steps[0].floorName, steps[0].text], [2000, "玛丽娜丝渔村", "walkpos 109 51"]);
+  assert.equal(parseRoute("encounter 1 # 地图 3").at(0).floor, undefined);
+  const { assist, field } = harness();
+  field.floorName = "凯菈村";
+  field.meta = new Map([[2000, { name: "玛丽娜丝渔村" }]]);
+  assert.equal(floorLabel(field, 2000), "玛丽娜丝渔村");
+  assert.equal(floorLabel(field, 1), "凯菈村");
+  assert.equal(floorLabel(field, 7, "旧名"), "旧名");
+  assert.equal(floorLabel(field, 8), "地图 8");
+  assist.profile.mode = "route";
+  assist.profile.route = "walkpos 109 51 # 地图 2000 玛丽娜丝渔村\nencounter 1\nend";
+  assert.throws(() => assist.start(0), /选点在 玛丽娜丝渔村（当前在 凯菈村）/);
+  assert.equal(assist.run, null);
+  assert.notEqual(assist.status, "第 1 行无法到达 109, 51");
+  // A point after a map change is checked on that map, not at the start.
+  assert.equal(routeFloorProblem(parseRoute("chmap 3 3\nwaitmap 2000\nwalkpos 109 51 # 地图 2000\nend"), field), null);
+  field.floor = 2000;
+  assist.start(0);
+  assert.deepEqual(field.target, [109, 51]);
+});
+
+test("a paused route resumed on another map pauses again with the map names (#670)", () => {
+  const { assist, field } = harness();
+  field.floorName = "玛丽娜丝渔村";
+  field.floor = 2000;
+  assist.profile.mode = "route";
+  assist.profile.route = "walkpos 6 5 # 地图 2000 玛丽娜丝渔村\nwalkpos 7 5 # 地图 2000 玛丽娜丝渔村\nend";
+  assist.start(0);
+  assist.pause();
+  field.floor = 1000;
+  field.floorName = "凯菈村";
+  assist.floorEntered();
+  assist.resume(10);
+  assert.ok(assist.run, "the route is kept, not ended");
+  assert.equal(assist.run.paused, true);
+  assert.match(assist.status, /第 1 行 · 选点在 玛丽娜丝渔村（当前在 凯菈村） · 已暂停/);
+  assert.equal(field.target, null);
+});
+
+test("old points without a map are unknown: checked here, never ended at once on line 1 (#670)", () => {
+  const { assist, field } = harness();
+  field.floorName = "凯菈村";
+  assist.profile.mode = "route";
+  assist.profile.route = "walkpos 109 51\nencounter 1\nend";
+  field.plainWalkable = (x) => x !== 109;
+  assert.throws(() => assist.start(0), /选点 \(109, 51\) 没有记录地图，在当前地图 凯菈村 走不到/);
+  // Walkable but out of reach: the route pauses with the same hint.
+  field.plainWalkable = () => true;
+  field.canEnter = (x) => x !== 109;
+  assist.start(0);
+  assert.ok(assist.run?.paused);
+  assert.match(assist.status, /第 1 行 · 选点 \(109, 51\) 没有记录地图/);
+  // A catalog script keeps its own result.
+  assist.finish("待命");
+  assist.start(0, "route", "walkpos 109 51\nend");
+  assert.equal(assist.status, "第 1 行无法到达 109, 51");
+});
+
+test("clear removes only the map-page points (#670)", () => {
+  assert.equal(clearRoutePoints("walkpos 1 2 # 地图 3\n走到 4 5\nencounter 2\nwaitbattle\nend"), "encounter 2\nwaitbattle\nend");
+  assert.equal(clearRoutePoints("walkpos 1 2 # 地图 3"), "# walkpos X Y\n# waitmap 楼层号\nencounter 1\nwaitbattle\nend");
+  const { assist, field } = harness();
+  assist.profile.mode = "route";
+  assist.profile.route = "walkpos 9 9 # 地图 2000\nencounter 1\nend";
+  assert.throws(() => assist.start(0), /清除选点/);
+  assist.clearRoute();
+  assert.equal(assist.profile.route, "encounter 1\nend");
+  assist.start(0);
+  assert.ok(assist.run);
+  // While a route is paused on the wrong map, clearing ends it.
+  assist.finish("待命");
+  assist.profile.route = "walkpos 6 5 # 地图 1\nend";
+  assist.start(0);
+  assist.pause();
+  field.floor = 2000;
+  assist.floorEntered();
+  assist.resume(10);
+  assert.ok(assist.run.paused);
+  assist.clearRoute();
+  assert.equal(assist.run, null);
+  assert.equal(assist.status, "已清除选点");
 });
 
 test("route confirms floor then counts a real battle result", () => {
@@ -533,89 +621,4 @@ test("a pause on a missing item offers to fill it and continue", (t) => {
   assert.deepEqual(commands.pop(), { action: "fill", fillItems: [13062], fillGold: 100 });
   assist.reportTask({ id: "quest:x", title: "洞窟", state: "paused", detail: "已暂停", pauseKind: "user" });
   assert.equal(assist.fillPausedTask(), null, "a pause without a fill order offers none");
-});
-
-test("map-page points keep their map and a route on another map does not end on line 1 (#670)", () => {
-  const steps = parseRoute("walkpos 109 51 # 地图 2000 玛丽娜丝渔村\nencounter 1\nend");
-  assert.deepEqual([steps[0].floor, steps[0].floorName, steps[0].text], [2000, "玛丽娜丝渔村", "walkpos 109 51"]);
-  assert.equal(parseRoute("encounter 1 # 地图 3").at(0).floor, undefined);
-  const { assist, field } = harness();
-  field.floorName = "凯菈村";
-  field.meta = new Map([[2000, { name: "玛丽娜丝渔村" }]]);
-  assert.equal(floorLabel(field, 2000), "玛丽娜丝渔村");
-  assert.equal(floorLabel(field, 1), "凯菈村");
-  assert.equal(floorLabel(field, 7, "旧名"), "旧名");
-  assert.equal(floorLabel(field, 8), "地图 8");
-  assist.profile.mode = "route";
-  assist.profile.route = "walkpos 109 51 # 地图 2000 玛丽娜丝渔村\nencounter 1\nend";
-  assert.throws(() => assist.start(0), /选点在 玛丽娜丝渔村（当前在 凯菈村）/);
-  assert.equal(assist.run, null);
-  assert.notEqual(assist.status, "第 1 行无法到达 109, 51");
-  // A point after a map change is checked on that map, not at the start.
-  assert.equal(routeFloorProblem(parseRoute("chmap 3 3\nwaitmap 2000\nwalkpos 109 51 # 地图 2000\nend"), field), null);
-  field.floor = 2000;
-  assist.start(0);
-  assert.deepEqual(field.target, [109, 51]);
-});
-
-test("a paused route resumed on another map pauses again with the map names (#670)", () => {
-  const { assist, field } = harness();
-  field.floorName = "玛丽娜丝渔村";
-  field.floor = 2000;
-  assist.profile.mode = "route";
-  assist.profile.route = "walkpos 6 5 # 地图 2000 玛丽娜丝渔村\nwalkpos 7 5 # 地图 2000 玛丽娜丝渔村\nend";
-  assist.start(0);
-  assist.pause();
-  field.floor = 1000;
-  field.floorName = "凯菈村";
-  assist.floorEntered();
-  assist.resume(10);
-  assert.ok(assist.run, "the route is kept, not ended");
-  assert.equal(assist.run.paused, true);
-  assert.match(assist.status, /第 1 行 · 选点在 玛丽娜丝渔村（当前在 凯菈村） · 已暂停/);
-  assert.equal(field.target, null);
-});
-
-test("old points without a map are unknown: checked here, never ended at once on line 1 (#670)", () => {
-  const { assist, field } = harness();
-  field.floorName = "凯菈村";
-  assist.profile.mode = "route";
-  assist.profile.route = "walkpos 109 51\nencounter 1\nend";
-  field.plainWalkable = (x) => x !== 109;
-  assert.throws(() => assist.start(0), /选点 \(109, 51\) 没有记录地图，在当前地图 凯菈村 走不到/);
-  // Walkable but out of reach: the route pauses with the same hint.
-  field.plainWalkable = () => true;
-  field.canEnter = (x) => x !== 109;
-  assist.start(0);
-  assert.ok(assist.run?.paused);
-  assert.match(assist.status, /第 1 行 · 选点 \(109, 51\) 没有记录地图/);
-  // A catalog script keeps its own result.
-  assist.finish("待命");
-  assist.start(0, "route", "walkpos 109 51\nend");
-  assert.equal(assist.status, "第 1 行无法到达 109, 51");
-});
-
-test("clear removes only the map-page points (#670)", () => {
-  assert.equal(clearRoutePoints("walkpos 1 2 # 地图 3\n走到 4 5\nencounter 2\nwaitbattle\nend"), "encounter 2\nwaitbattle\nend");
-  assert.equal(clearRoutePoints("walkpos 1 2 # 地图 3"), "# walkpos X Y\n# waitmap 楼层号\nencounter 1\nwaitbattle\nend");
-  const { assist, field } = harness();
-  assist.profile.mode = "route";
-  assist.profile.route = "walkpos 9 9 # 地图 2000\nencounter 1\nend";
-  assert.throws(() => assist.start(0), /清除选点/);
-  assist.clearRoute();
-  assert.equal(assist.profile.route, "encounter 1\nend");
-  assist.start(0);
-  assert.ok(assist.run);
-  // While a route is paused on the wrong map, clearing ends it.
-  assist.finish("待命");
-  assist.profile.route = "walkpos 6 5 # 地图 1\nend";
-  assist.start(0);
-  assist.pause();
-  field.floor = 2000;
-  assist.floorEntered();
-  assist.resume(10);
-  assert.ok(assist.run.paused);
-  assist.clearRoute();
-  assert.equal(assist.run, null);
-  assert.equal(assist.status, "已清除选点");
 });
