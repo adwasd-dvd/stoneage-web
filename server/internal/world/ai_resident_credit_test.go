@@ -236,6 +236,7 @@ func testResidentFreightSettlement(t *testing.T, scripted, expire, warn bool) {
 		e := w.placeAIActor(p, samugirFreight.circuit.villageFloor, 63, 116)
 		const startingGold = 1800
 		e.char.Level, e.char.Gold, e.char.HP, e.noenemy = 25, startingGold, -1, 1
+		// Match the saved balance so the first shop entry excludes the fixture funding.
 		p.char.Gold = startingGold
 		now := w.now()
 		w.now = func() time.Time { return now }
@@ -343,6 +344,7 @@ func testResidentFreightSettlement(t *testing.T, scripted, expire, warn bool) {
 				}
 			case "货运结算":
 				settlements++
+				// The first eligible road sample after the reset is this trip's elapsed time.
 				want := fmt.Sprintf("收款 %d、保证金 %d、交通成本 0，净收益 %+d 石币 · 耗时 %.1f 分钟",
 					count*(good.price+margin), count*good.price, count*margin, float64(r.freightRoadSeconds)/60)
 				if !strings.HasPrefix(event.Text, want+" · 行为分 ") {
