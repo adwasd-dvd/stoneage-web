@@ -761,9 +761,7 @@ func (w *World) commitResidentExchange(e *entity, offer *residentExchangeOffer, 
 }
 
 func (w *World) exchangeResidentOffer(e *entity, offer *residentExchangeOffer, trigger, decider, reason string) bool {
-	p, now := e.aiActor, w.now()
-	r := p.resident
-	if p.entity != e || !w.residentAtExchangeCounter(e) {
+	if p := e.aiActor; p.entity != e || !w.residentAtExchangeCounter(e) {
 		return false
 	}
 	risk := w.residentSpendRisk(e)
@@ -771,34 +769,46 @@ func (w *World) exchangeResidentOffer(e *entity, offer *residentExchangeOffer, t
 	if w.residentSpendBlock(e, offer, budget) != "" {
 		return false
 	}
-	limit := residentSpendLimits[offer.tier]
-	if q := w.aiActors.exchangeQuota; q != nil && !q.reserve(w.residentExchangeDay(), offer.tier, limit.daily) {
+	return w.deliverResidentExchange(e, offer, risk, trigger, decider, reason)
+}
+
+// deliverResidentExchange takes the server-wide daily slot, then hands over
+// the offer. A failed delivery returns the slot (#618). The caller has
+// already checked residentSpendBlock.
+func (w *World) deliverResidentExchange(e *entity, offer *residentExchangeOffer, risk residentSpendRisk, trigger, decider, reason string) bool {
+	p, now := e.aiActor, w.now()
+	r := p.resident
+	day, limit, q := w.residentExchangeDay(), residentSpendLimits[offer.tier], w.aiActors.exchangeQuota
+	if q != nil && !q.reserve(day, offer.tier, limit.daily) {
 		return false
 	}
-	what, box := "", 0
+	what, box, ok := "", 0, false
 	switch {
 	case offer.item != nil:
 		use, _ := w.residentItemUse(e, offer.item)
-		if w.addItem(e.inv, w.newItem(offer.item)) < 0 {
-			return false
+		if ok = w.addItem(e.inv, w.newItem(offer.item)) >= 0; ok {
+			what = "道具「" + offer.item.Name + "」，用途：" + use
+			r.ledger.ItemSpent += float64(offer.price)
+			r.ledger.Items = append(r.ledger.Items, offer.item.ID)
+			w.itemsChanged(e)
 		}
-		what = "道具「" + offer.item.Name + "」，用途：" + use
-		r.ledger.ItemSpent += float64(offer.price)
-		r.ledger.Items = append(r.ledger.Items, offer.item.ID)
-		w.itemsChanged(e)
 	case offer.box != nil:
-		if w.addItem(e.inv, w.newItem(offer.box)) < 0 {
-			return false
+		if ok = w.addItem(e.inv, w.newItem(offer.box)) >= 0; ok {
+			box, what = offer.box.ID, "宠物盒「"+offer.box.Name+"」"
+			w.itemsChanged(e)
 		}
-		box, what = offer.box.ID, "宠物盒「"+offer.box.Name+"」"
-		w.itemsChanged(e)
 	default:
 		pet := w.residentLevelOnePet(offer.enemy, 0)
-		if w.addPet(e, pet) < 0 {
-			return false
+		if ok = w.addPet(e, pet) >= 0; ok {
+			what = "1 级宠物「" + pet.Name + "」"
+			w.petsChanged(e)
 		}
-		what = "1 级宠物「" + pet.Name + "」"
-		w.petsChanged(e)
+	}
+	if !ok {
+		if q != nil {
+			q.release(day, offer.tier)
+		}
+		return false
 	}
 	before := r.netPoints()
 	r.ledger.Spent += float64(offer.price)
