@@ -205,18 +205,23 @@ func TestResidentFreightFastOverlandSettlement(t *testing.T) {
 		w.EnableResidentPacing()
 		p := w.aiActors.profiles[aiCompanionProfiles]
 		p.resident.circuit = &samugirCircuit
-		clerk := w.freightClerk(&samugirFreight)
-		if clerk == nil {
+		if w.freightClerk(&samugirFreight) == nil {
 			t.Error("missing source freight clerk")
 			return
 		}
-		e := w.placeAIActor(p, clerk.floor, clerk.x-1, clerk.y)
+		// Approach through the public door so pathfinding picks a reachable
+		// counter tile. The tile west of the clerk has no path to the exit.
+		e := w.placeAIActor(p, samugirCircuit.villageFloor, 63, 116)
 		const startingGold = 1400
 		e.char.Level, e.char.Gold, e.char.HP, e.noenemy = 25, startingGold, -1, 1
 		p.char.Gold = startingGold
 		now := w.now()
 		w.now = func() time.Time { return now }
-		if !w.residentFreight(e, &fishingFreight, -1) || !residentHasFreight(e) {
+		for step := 0; step < 50 && !residentHasFreight(e); step++ {
+			e.stepTokens = 2
+			w.residentFreight(e, &fishingFreight, -1)
+		}
+		if !residentHasFreight(e) {
 			t.Error("the source clerk did not sell the resident its cargo")
 			return
 		}
@@ -228,8 +233,9 @@ func TestResidentFreightFastOverlandSettlement(t *testing.T) {
 		}
 		p.nextStep, p.pacedStep = now, now
 		crossedOutskirts := false
-		// Drive the four fast slots used at 32x per simulated pulse without
-		// depending on the real-time CPU budget of runResidentBatch.
+		// Model four fast slots per two pulses at the 32x setting without
+		// depending on the real-time CPU budget of runResidentBatch. Both
+		// loops stop on sale so now is still the settlement timestamp.
 		for pulse := 0; pulse < 240 && residentHasFreight(e); pulse++ {
 			now = now.Add(2 * residentPulse)
 			for slot := 0; slot < 4 && residentHasFreight(e); slot++ {
