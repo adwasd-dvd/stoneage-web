@@ -148,6 +148,11 @@ func (w *World) tickAssistPetSwap(e *entity) bool {
 	if !w.requestPetState(e, slot, "battle") {
 		return false
 	}
+	if current != nil && e.aiActor == nil {
+		// The pet taken out waits again (待), so it comes back into the
+		// rotation once it has recovered (#623: a displaced pet becomes 待).
+		w.requestPetState(e, slices.Index(e.pets.Pets[:], current), "standby")
+	}
 	st.last, st.fallen = now, nil
 	if area >= 0 {
 		// Kept against the residents' normal pet choice the same way the
@@ -228,7 +233,9 @@ func (w *World) petSwapEligible(e *entity, st *petSwapState, slot int) bool {
 		if !w.residentBattlePetAvailable(e, slot) {
 			return false
 		}
-	} else if !p.AutoSwap {
+	} else if e.pets.Standby&(1<<slot) == 0 {
+		// A player's candidates are the pets set to 待 (standby): the 人物
+		// tab's 等待状态智能上战 switch (#623, owner layout 2026-12-11).
 		return false
 	}
 	needHP := petSwapRecoveredHP

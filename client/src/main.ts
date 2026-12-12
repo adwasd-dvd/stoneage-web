@@ -17,7 +17,7 @@ import { PetSkillShop, drawPetFusion, drawPetSelect } from "./petshop.ts";
 import { noteEggs } from "./petfusion.ts";
 import { loadAi } from "./ai.ts";
 import { AiMemory } from "./aismart.ts";
-import type { AddressEntry, DepotPet, CharSummary, GmEntry, GmItem, PartyMember, QuestEntry, S2CBattleEnd, S2CFamilyStatus, S2CGmDetail, S2CInventory, S2CNpcWindow, S2CPets, S2CStatus, ServerGroup } from "./proto.gen.ts";
+import type { AddressEntry, CharSummary, GmEntry, GmItem, PartyMember, QuestEntry, S2CBattleEnd, S2CFamilyStatus, S2CGmDetail, S2CInventory, S2CNpcWindow, S2CPets, S2CStatus, ServerGroup } from "./proto.gen.ts";
 
 const params = new URLSearchParams(location.search);
 const ASSETS = params.get("assets") ?? "/assets/";
@@ -299,7 +299,6 @@ const app: App = {
     c.on("FamilyMsg", (m) => familyWnd()?.onMsg(m.text));
     c.on("FamilyStatus", (m) => { familyStatus = m; const w = familyWnd(); if (w) w.status = m; });
     c.on("Status", (m) => { selfStatus = m; });
-    c.on("PetDepot", (m) => { petDepot = m.pets ?? []; });
     c.on("Inventory", (m) => { inventory = m; if (screen instanceof FieldScreen) screen.setInventory(m); });
     c.on("Pets", (m) => { noteEggs(m.pets ?? [], performance.now()); pets = m; if (screen instanceof FieldScreen) screen.setPets(m); });
     c.on("PetSkillResult", (m) => { if (screen instanceof FieldScreen) screen.menus.items.mixResult(m.ok); });
@@ -458,7 +457,6 @@ function stopStayEncounter() {
 }
 let selfStatus: S2CStatus | null = null;
 let inventory: S2CInventory = { t: "Inventory", gold: 0, items: [] };
-let petDepot: DepotPet[] | null = null; // 仓库宠物（只读，PetDepot）
 let pets: S2CPets | null = null; // 宠物栏（原版 pet[5] 与 pc.battlePetNo）
 // 组队（原版 party[5] 与 partyModeFlag）：0 是队长，空位是 null；etcFlag 是 FS 开关
 const party: (PartyMember | null)[] = [null, null, null, null, null];
@@ -599,9 +597,6 @@ class FieldScreen implements Screen {
     petState: (slot, state) => app.net?.send({ t: "PetState", slot, state }),
     petRename: (slot, name) => app.net?.send({ t: "PetRename", slot, name }),
     petRide: (slot) => app.net?.send({ t: "PetRide", slot }),
-    petAutoSwap: (slot, allow) => app.net?.send({ t: "PetAutoSwap", slot, allow }),
-    petDepotReq: () => { petDepot = null; app.net?.send({ t: "PetDepotReq" }); }, // 换角色后不留上一个角色的仓库
-    depot: () => petDepot,
     // _DROPPETWND：丢出前先问（原版 CG_DROPWND 上的"确定要丢出你的宠物吗？"），骑着的、绑定的由服务端拒绝；丢出的宠物放在地上
     petDrop: (slot) => app.confirm("确定要丢出你的宠物吗？", (yes) => { if (yes) app.net?.send({ t: "PetDrop", slot }); }),
     canvas,

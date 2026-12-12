@@ -252,3 +252,30 @@
 .sa-assist-gaps li[data-buyable="true"] em { color: #9fd99a; background: rgb(159 217 154 / 0.16); }
 .sa-assist-gaps small { flex-basis: 100%; color: var(--assist-muted); font-weight: 400; overflow-wrap: anywhere; }
 .sa-assist-fill { color: #9cc7ff; margin-top: 2px; }
+/* 人物 tab (#623, owner layout 2026-12-11). */
+.sa-assist-details .sa-assist-titlebar { color: var(--assist-ink); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sa-assist-details .sa-assist-titletools { display: flex; align-items: center; gap: 6px; font-size: 0.85em; }
+.sa-assist-titletools label.sa-assist-check { gap: 4px; color: var(--assist-ink); }
+.sa-assist-titletools button.sa-assist-link { min-height: 22px; padding: 1px 6px; }
+.sa-assist-details .sa-assist-pet, .sa-assist-details .sa-assist-item { display: flex; align-items: center; gap: 4px; color: var(--assist-ink); min-height: 24px; }
+.sa-assist-item { cursor: default; user-select: none; }
+.sa-assist-item:hover { background: rgb(255 255 255 / 0.06); }
+.sa-assist .sa-assist-item input[type="checkbox"] { min-height: 0; margin: 0 2px 0 0; }
+.sa-assist .sa-assist-pet-state {
+  flex: none; width: 20px; height: 20px; min-height: 0; padding: 0; border: 0; border-radius: 2px;
+  color: #fff; font-size: 13px; line-height: 20px; text-align: center; cursor: pointer;
+}
+.sa-assist .sa-assist-pet-state:disabled { cursor: default; opacity: 1; }
+.sa-assist .sa-assist-pet-state[data-state="battleRide"] { background: #c0392b; font-size: 8px; line-height: 9px; padding: 1px; word-break: break-all; }
+.sa-assist .sa-assist-pet-state[data-state="standby"] { background: #e08a2c; }
+.sa-assist .sa-assist-pet-state[data-state="rest"] { background: #5d6470; }
+.sa-assist .sa-assist-pet-state[data-state="battle"] { background: #2e7d32; }
+.sa-assist .sa-assist-pet-state[data-state="ride"] { background: #1e9a6a; }
+.sa-assist .sa-assist-pet-state[data-state="mail"] { background: #3d5a80; }
+.sa-assist-dropping { color: #ffb08a; animation: sa-assist-blink 1s steps(2, start) infinite; }
+.sa-assist-pending { color: #9cc7ff; }
+@keyframes sa-assist-blink { to { visibility: hidden; } }
+.sa-assist-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.sa-assist-buttons button, .sa-assist-buttons select { min-height: 24px; padding: 1px 6px; }
+.sa-assist-target { padding-inline-start: 12px; }
+.sa-assist-details output[role="status"] { display: block; color: #ffce93; }
