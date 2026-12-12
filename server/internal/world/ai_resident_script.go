@@ -503,11 +503,12 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 	r := e.aiActor.resident
 	run := r.script
 	kind := "脚本暂停"
+	useful := false
 	if complete {
 		kind = "脚本结束"
 		outcome := w.observeResidentScriptOutcome(e)
 		travel := residentScriptIsTransport(run.script)
-		useful := outcome.XP > 0 || outcome.Levels > 0 || outcome.Rebirths > 0 || outcome.Gold > 0 || len(outcome.Pets) > 0 ||
+		useful = outcome.XP > 0 || outcome.Levels > 0 || outcome.Rebirths > 0 || outcome.Gold > 0 || len(outcome.Pets) > 0 ||
 			len(outcome.ItemIDs) > 0 || outcome.StoredPets > 0 || outcome.QuestChanged || travel && e.floor != run.entryFloor
 		if run.entryID == residentForageScript.ID {
 			useful = outcome.Gold > 0
@@ -553,6 +554,7 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 		}
 		r.decision.markUnavailable(id, w.now())
 	}
+	w.noteResidentWorkScriptEnd(e, run, reason, complete, useful)
 	run.practice.restore(w, e)
 	r.script = nil
 	e.aiActor.goal = ""
