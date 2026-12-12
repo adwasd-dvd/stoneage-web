@@ -350,7 +350,7 @@ func TestResidentWorkLedgerReincarnationReviewsTheLife(t *testing.T) {
 		l.Wishes = []residentWish{{ID: "rebirth", Weight: 70, Start: 0}, {ID: "crafter", Weight: 30, Start: 0}}
 		l.WishChanged = w.now() // a cooldown does not hold back reincarnation
 		e.char.Level = 60
-		next, lesson := w.reincarnateResidentWorkLedger(e, newResidentDisposition("other"), "other")
+		next, lesson := w.reincarnateResidentWorkLedger(e, newResidentDisposition("other"), "other", e.char.ID+1)
 		if next == nil || len(next.Entries) != 0 || len(next.Stack) != 0 || !strings.Contains(lesson, "上一世") {
 			t.Fatalf("expected a fresh ledger with a lesson, got %+v %q", next, lesson)
 		}
@@ -366,9 +366,9 @@ func TestResidentWorkLedgerReincarnationReviewsTheLife(t *testing.T) {
 			t.Fatalf("weights move toward even and sum to 100: %+v", next.Wishes)
 		}
 		w.EnableResidentWorkLedger("off")
-		if next, lesson := w.reincarnateResidentWorkLedger(e, newResidentDisposition("other"), "other"); next == nil || lesson != "" ||
-			len(next.Wishes) != 2 || next.Wishes[0].Weight != 70 {
-			t.Fatalf("off mode hands the ledger over unchanged and unreviewed: %+v %q", next, lesson)
+		if next, lesson := w.reincarnateResidentWorkLedger(e, newResidentDisposition("other"), "other", e.char.ID+1); next == nil || lesson != "" ||
+			len(next.Wishes) != 2 || next.Wishes[0].Weight != 70 || next.Ended == nil || next.Ended.Life != e.char.ID {
+			t.Fatalf("off mode hands the ledger over unchanged and unreviewed, with the life's end: %+v %q", next, lesson)
 		}
 	})
 }
@@ -433,53 +433,178 @@ func lowFirst(l *residentWorkLedger) {
 	normalizeResidentWishes(l.Wishes)
 }
 
-// Codex review of #663: a rebirth while the switch is off keeps the ledger;
-// the save carries it, and turning the switch on again picks it up.
+// Codex review of #663 (two rounds): a rebirth while the switch is off
+// keeps the ledger in the save; when the switch is on again the ended life
+// is reviewed, and its interrupted or queued work never becomes the new
+// character's intent. Both lives are at rebirth 0: the life is told apart by
+// the character, not the rebirth count.
 func TestResidentWorkLedgerSurvivesARebirthWhileOff(t *testing.T) {
-	w, _, _ := setup(t)
-	w.Do(func() {
-		e, _, program := ledgerResident(t, w, "on")
-		p := e.aiActor
-		w.observeResidentWorkLedger(e)
-		w.startResidentScript(e, program)
-		w.observeResidentWorkLedger(e)
-		w.finishResidentScript(e, "先处理补给或队伍活动", false)
-		before := p.resident.workLedger.clone()
-		if before == nil || len(before.Entries) == 0 {
-			t.Fatal("the ledger has lines before the rebirth")
-		}
-		w.EnableResidentWorkLedger("off")
-		p.resident.livelihood = &residentLivelihood{Generation: 1, Started: w.now().Add(-time.Hour),
-			Reincarnate: &residentReincarnation{Cause: "测试"}}
-		if !w.replaceResidentCareer(e, 0) {
-			t.Fatal("the rebirth failed")
-		}
-		raw, err := w.db.GetKV(t.Context(), p.key)
-		if err != nil || raw == "" {
-			t.Fatalf("no successor save: %v", err)
-		}
-		var saved aiActorSave
-		if err := json.Unmarshal([]byte(raw), &saved); err != nil {
-			t.Fatal(err)
-		}
-		if saved.WorkLedger == nil || saved.WorkLedger.wishMix() != before.wishMix() || len(saved.WorkLedger.Entries) != len(before.Entries) {
-			t.Fatalf("the successor save keeps the ledger unchanged: %+v", saved.WorkLedger)
-		}
-		for _, event := range p.history {
-			if event.Kind == "台账" && strings.Contains(event.Text, "上一世") {
-				t.Fatal("no review while off")
+	for _, queued := range []bool{false, true} {
+		w, _, _ := setup(t)
+		w.Do(func() {
+			e, now, program := ledgerResident(t, w, "on")
+			p := e.aiActor
+			r := p.resident
+			w.observeResidentWorkLedger(e)
+			w.startResidentScript(e, program)
+			w.observeResidentWorkLedger(e)
+			r.returning = true
+			w.finishResidentScript(e, "先处理补给或队伍活动", false)
+			w.observeResidentWorkLedger(e) // the detour pushes the script
+			if queued {
+				*now = now.Add(time.Minute)
+				r.returning = false
+				w.observeResidentWorkLedger(e) // the detour ends: a resume is queued
 			}
-		}
-		if p.resident.workLedger == nil || p.resident.workLedger.wishMix() != before.wishMix() {
-			t.Fatal("the live successor keeps the ledger too")
-		}
-		// On again: the same ledger is used, not a new one.
-		w.EnableResidentWorkLedger("on")
-		e = w.placeAIActor(p, fishingVillage, 91, 90)
-		w.observeResidentWorkLedger(e)
-		w.observeResidentWorkLedger(e)
-		if l := p.resident.workLedger; l == nil || l.wishMix() != before.wishMix() || l.NextID < before.NextID {
-			t.Fatalf("turning the switch on again continues the kept ledger: %+v", l)
-		}
-	})
+			before := r.workLedger.clone()
+			if queued && before.Resume == nil || !queued && len(before.Stack) != 1 {
+				t.Fatalf("queued=%v: expected an interruption on the books: %+v", queued, before)
+			}
+			oldLife := e.char.ID
+			applied := w.aiActors.workLedgerStats.ResumeApplied
+			w.EnableResidentWorkLedger("off")
+			r.returning = false
+			r.livelihood = &residentLivelihood{Generation: 1, Started: w.now().Add(-time.Hour),
+				Reincarnate: &residentReincarnation{Cause: "测试"}}
+			if !w.replaceResidentCareer(e, 0) {
+				t.Fatal("the rebirth failed")
+			}
+			// Reload the successor's save, as a restart would.
+			raw, err := w.db.GetKV(t.Context(), p.key)
+			if err != nil || raw == "" {
+				t.Fatalf("no successor save: %v", err)
+			}
+			var saved aiActorSave
+			if err := json.Unmarshal([]byte(raw), &saved); err != nil {
+				t.Fatal(err)
+			}
+			kept := saved.WorkLedger
+			if kept == nil || kept.wishMix() != before.wishMix() || len(kept.Entries) != len(before.Entries) ||
+				len(kept.Stack) != len(before.Stack) || (kept.Resume != nil) != (before.Resume != nil) ||
+				kept.Ended == nil || kept.Ended.Life != oldLife {
+				t.Fatalf("off keeps the ledger as it was, with the ended life recorded: %+v", kept)
+			}
+			for _, event := range p.history {
+				if event.Kind == "台账" && strings.Contains(event.Text, "上一世") {
+					t.Fatal("no review while off")
+				}
+			}
+			p.resident.workLedger = kept
+			r = p.resident
+			if p.char.ID == oldLife || p.char.Trans != 0 {
+				t.Fatalf("a new character at rebirth 0: id %d trans %d", p.char.ID, p.char.Trans)
+			}
+			// On again.
+			w.EnableResidentWorkLedger("on")
+			e = w.placeAIActor(p, fishingVillage, 91, 90)
+			r.intent = residentIntent{}
+			for range 3 {
+				w.observeResidentWorkLedger(e)
+				*now = now.Add(time.Minute)
+			}
+			l := r.workLedger
+			if l == nil || l.Life != e.char.ID || l.Ended != nil || len(l.Stack) != 0 || l.Resume != nil {
+				t.Fatalf("the new life's ledger carries no old interruption: %+v", l)
+			}
+			if r.intent.Goal == "script" && residentSelectedBid(r.intent).Script == program.ID || w.residentWorkResumePending(e) {
+				t.Fatalf("the old life's work must not become the new character's intent: %+v", r.intent)
+			}
+			if s := w.aiActors.workLedgerStats; s.ResumeApplied != applied {
+				t.Fatalf("nothing is resumed across lives: %+v", s)
+			}
+			reviewed := false
+			for _, event := range p.history {
+				reviewed = reviewed || event.Kind == "台账" && strings.Contains(event.Text, "上一世")
+			}
+			if !reviewed {
+				t.Fatal("the ended life is reviewed when the switch is on again")
+			}
+		})
+	}
+}
+
+// The five brothers chain resumes at its own native checkpoint after a
+// supply trip or one of its retreats (#615 plan: booked only). The ledger
+// books the interruption but never sets the intent; an ordinary quest is
+// resumed by the ledger, as the control.
+func TestResidentWorkLedgerOnlyBooksSelfResumingQuests(t *testing.T) {
+	for _, tc := range []struct {
+		name, quest string
+		entry       string // supply, jiajia, tear, intent
+		resumed     bool
+	}{
+		{"five brothers via supply", "five-brothers", "supply", false},
+		{"five brothers via Jiajia crystal retreat", "five-brothers", "jiajia", false},
+		{"five brothers via Tear Sea retreat", "five-brothers", "tear", false},
+		{"five brothers pursued by intent", "five-brothers", "intent", false},
+		{"ordinary quest via supply (control)", "adult-rite", "supply", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				e, now, _ := ledgerResident(t, w, "on")
+				r := e.aiActor.resident
+				program := &activities.Script{ID: "ledger-quest-" + tc.quest, Title: residentLedgerQuestTitle(tc.quest),
+					Category: "任务", Code: [][]string{{"activity", tc.quest}}}
+				w.aiActors.scripts[program.ID] = program
+				w.observeResidentWorkLedger(e)
+				if tc.entry == "intent" {
+					r.intent = residentIntent{Goal: "quest", Until: w.now().Add(time.Minute),
+						Ranking: &[13]residentBid{{Goal: "quest", Quest: tc.quest, Rate: 3}}}
+					r.activity = activityQuest
+				} else {
+					w.startResidentScript(e, program)
+					if r.script.activityID != tc.quest {
+						t.Fatalf("the program runs the quest: %+v", r.script.activityID)
+					}
+				}
+				w.observeResidentWorkLedger(e)
+				key := "quest:" + tc.quest
+				l := r.workLedger
+				if x := l.find(residentTierShort, key); x == nil || x.Status != residentWorkActive {
+					t.Fatalf("the quest is booked: %+v", l.Entries)
+				}
+				events := e.char.EndEvents + "|" + e.char.NowEvents
+				switch tc.entry {
+				case "jiajia":
+					r.jiajiaCrystalRetreat = &residentJiajiaCrystalRetreat{Step: 2, Until: w.now().Add(30 * time.Minute)}
+				case "tear":
+					r.namidaRetreatStep = 3
+				}
+				r.returning = true
+				if r.script != nil {
+					w.finishResidentScript(e, "先处理补给或队伍活动", false)
+				}
+				w.observeResidentWorkLedger(e)
+				if len(l.Stack) != 1 || l.Stack[0].Key != key || l.Stack[0].Resumable != tc.resumed {
+					t.Fatalf("the interruption is booked (resumable=%v): %+v", tc.resumed, l.Stack)
+				}
+				*now = now.Add(2 * time.Minute)
+				r.returning = false
+				r.intent = residentIntent{Goal: "train", Reason: "原有逻辑", Until: w.now().Add(time.Minute)}
+				w.observeResidentWorkLedger(e)
+				s := w.aiActors.workLedgerStats
+				if !tc.resumed {
+					if l.Resume != nil || s.ResumeQueued != 0 || s.ResumeApplied != 0 || r.intent.Reason != "原有逻辑" {
+						t.Fatalf("the ledger leaves a self-resuming quest alone: resume %+v stats %+v intent %+v", l.Resume, s, r.intent)
+					}
+					// The quest's own checkpoint is untouched.
+					if got := e.char.EndEvents + "|" + e.char.NowEvents; got != events {
+						t.Fatal("the ledger must not touch quest progress")
+					}
+					if tc.entry == "jiajia" && (r.jiajiaCrystalRetreat == nil || r.jiajiaCrystalRetreat.Step != 2) ||
+						tc.entry == "tear" && r.namidaRetreatStep != 3 {
+						t.Fatal("the retreat keeps its own step")
+					}
+					if x := l.find(residentTierShort, key); x == nil || residentWorkClosed(x.Status) || x.Status == residentWorkWaiting {
+						t.Fatalf("the line stays open for the quest's own resume: %+v", x)
+					}
+					return
+				}
+				if l.Resume == nil || s.ResumeApplied != 1 || r.intent.Goal != "quest" || residentSelectedBid(r.intent).Quest != tc.quest {
+					t.Fatalf("an ordinary quest is resumed by the ledger: %+v %+v", s, r.intent)
+				}
+			})
+		})
+	}
 }
