@@ -438,3 +438,170 @@ func TestPlayerRouteCheckpointAndStaleOffer(t *testing.T) {
 		t.Fatalf("an old checkpoint must not be offered: %+v", status)
 	}
 }
+
+// #659 (from the #660/#678 check): pressing 继续 while the campaign cannot
+// start yet, here for a missing feather, keeps the checkpoint; once the
+// feather is in the bag 继续 starts the campaign from the saved step.
+func TestPlayerCheckpointSurvivesARefusedResume(t *testing.T) {
+	w, db, game := setup(t)
+	c := newChar(t, db, "assist-checkpoint-refused", 2000, 91, 90)
+	c.Hometown, c.Elder = 1, -1
+	client := &fakeClient{}
+	w.Enter(c, client)
+	id := int(c.ID)
+	var cp *scriptCheckpoint
+	w.Do(func() {
+		e := w.players[id]
+		cp = w.newScriptCheckpoint(e, caveCampaignID, caveCampaignTitle, 3)
+		cp.Assist = &assistTaskResume{TrainingStep: -1,
+			Command: proto.AssistTaskControl{Action: "start", ID: caveCampaignID, ConfirmTicket: true}}
+		w.storeAssistCheckpoint(id, cp)
+	})
+	if t.Failed() {
+		return
+	}
+	<-w.Leave(id, client)
+	key := assistCheckpointKey(id)
+	stored := func() string {
+		w.Flush(5 * time.Second)
+		raw, err := db.GetKV(context.Background(), key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	again := &fakeClient{}
+	w.Enter(c, again)
+	offered := func() *proto.AssistTaskStatus {
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			w.Flush(time.Second)
+			w.Do(func() {})
+			for _, message := range again.take() {
+				if status, ok := message.(*proto.AssistTaskStatus); ok && status.State == "checkpoint" {
+					return status
+				}
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		return nil
+	}
+	if status := offered(); status == nil || status.ID != caveCampaignID || status.Step != 3 {
+		t.Fatalf("the login must offer the checkpoint: %+v", status)
+	}
+	w.Do(func() {
+		e := w.players[id]
+		w.Rules.EncounterRate = 0
+		e.char.Level = 100
+		e.setEventDone(4)
+		if entry := w.playerCaveCampaignEntry(e); entry.Reason == "" || !strings.Contains(entry.Reason, "羽毛") {
+			t.Errorf("setup: the campaign must wait for a feather: %+v", entry)
+		}
+	})
+	if t.Failed() {
+		return
+	}
+
+	// No feather: the start is refused and the checkpoint stays.
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
+	exChar(w, id, func(e *entity) {
+		if e.assistTask != nil || e.assistOffer == nil || e.assistOffer.Program != caveCampaignID || !e.assistCheckpointStored {
+			t.Fatalf("a refused resume must keep the offer: task=%v offer=%+v", e.assistTask, e.assistOffer)
+		}
+	})
+	messages := again.take()
+	if !slices.ContainsFunc(messages, func(message proto.Message) bool {
+		status, ok := message.(*proto.AssistTaskStatus)
+		return ok && status.State == "stopped" && strings.Contains(status.Detail, "羽毛")
+	}) || !slices.ContainsFunc(messages, func(message proto.Message) bool {
+		status, ok := message.(*proto.AssistTaskStatus)
+		return ok && status.State == "checkpoint" && status.Step == 3
+	}) {
+		for _, message := range messages {
+			t.Logf("%T %+v", message, message)
+		}
+		t.Fatal("the panel must name the feather and offer 继续 again")
+	}
+	if raw := stored(); !strings.Contains(raw, caveCampaignID) {
+		t.Fatalf("a refused resume must keep the stored checkpoint: %q", raw)
+	}
+
+	// With the feathers bought, 继续 starts the campaign from the checkpoint.
+	w.Do(func() {
+		e := w.players[id]
+		for _, floor := range []int{1400, 1400} {
+			for _, def := range game.Items {
+				if playerFeatherFits(e, def, floor) {
+					w.addItem(e.inv, w.newItem(def))
+					break
+				}
+			}
+		}
+		if entry := w.playerCaveCampaignEntry(e); entry.Reason != "" {
+			t.Errorf("setup: the feathers must clear the campaign entry: %q", entry.Reason)
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
+	exChar(w, id, func(e *entity) {
+		if e.assistTask == nil || e.assistTask.resumed == nil || e.assistTask.resumed.Step != 3 || e.assistOffer != nil {
+			t.Fatalf("the checkpoint must resume once the feather is there: %+v", e.assistTask)
+		}
+		if got, _ := e.assistTask.identity(); got != caveCampaignID {
+			t.Fatalf("the resumed task: %q", got)
+		}
+	})
+	if raw := stored(); raw != "" {
+		t.Fatalf("the resumed checkpoint must be cleared: %q", raw)
+	}
+}
+
+// #659 (from the #660/#678 check): a resident whose quest step is short of a
+// feather keeps its checkpoint and waits; with the feather it continues.
+func TestResidentCheckpointWaitsForAFeather(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		e, _, _ := decisionResident(t, w, "")
+		w.aiActors.adaptiveTraining = true
+		r := e.aiActor.resident
+		e.char.Level = 110
+		for _, event := range []int{4, 63} {
+			e.setEventDone(event)
+		}
+		quest := &activities.Script{ID: "checkpoint-water-stone", Title: "断点涛之圣石", Category: "任务",
+			Code: [][]string{{"activity", heroWaterStonePlan}}}
+		w.aiActors.scripts[quest.ID] = quest
+		w.startResidentScript(e, quest)
+		e = pauseByRoster(w, e)
+		if r.scriptCheckpoint == nil {
+			t.Fatal("setup: the quest run must keep a checkpoint")
+		}
+		e.floor = 3000 // back at a village without the feather to map 1000
+		var plan activities.Plan
+		for _, p := range residentActivities {
+			if p.ID == heroWaterStonePlan {
+				plan = p
+			}
+		}
+		if step, ok := w.residentActivityStep(e, plan); !ok || step.Lack == nil {
+			t.Fatalf("setup: the step must be short of a feather: %+v", step)
+		}
+		if w.resumeResidentScript(e) || r.script != nil || r.scriptCheckpoint == nil {
+			t.Fatal("a step short of a feather must keep the checkpoint and wait")
+		}
+		if len(historyKinds(e, "断点失效")) != 0 {
+			t.Fatal("waiting for a feather is not a dropped checkpoint")
+		}
+		for _, def := range game.Items {
+			if playerFeatherFits(e, def, 1000) {
+				w.addItem(e.inv, w.newItem(def))
+				break
+			}
+		}
+		if !w.resumeResidentScript(e) || r.script == nil || r.scriptCheckpoint != nil {
+			t.Fatalf("with the feather the quest must continue: %+v", historyKinds(e, "断点失效"))
+		}
+	})
+}

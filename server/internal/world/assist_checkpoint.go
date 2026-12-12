@@ -175,21 +175,31 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 		task.sendStatus(e, task.state, task.detail, true)
 		return
 	}
-	e.assistOffer = nil
-	w.storeAssistCheckpoint(e.id, nil)
-	e.assistCheckpointStored = false
+	clear := func() {
+		e.assistOffer = nil
+		w.storeAssistCheckpoint(e.id, nil)
+		e.assistCheckpointStored = false
+	}
 	if cp.Assist.Route {
+		clear()
 		e.assistRouteResumed = cp
 		return
 	}
 	command := cp.Assist.Command
 	task, outcome := w.startAssistTask(e, command)
 	if task == nil {
+		// Only a task that no longer exists loses its checkpoint. A refused
+		// start (a missing feather, the budget, a confirmation) keeps it, so
+		// the player can prepare and press 继续 again (#659).
 		if outcome.Reason == assistReasonUnknownTask {
+			clear()
 			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "无法从断点继续：" + outcome.Detail})
+			return
 		}
+		w.presentAssistCheckpoint(e, cp) // the refusal named what to prepare; offer 继续 again
 		return
 	}
+	clear()
 	task.resumed = cp
 	detail := fmt.Sprintf("从断点第 %d 步继续", cp.Step)
 	if t := task.training; t != nil {

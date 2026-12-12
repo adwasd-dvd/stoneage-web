@@ -264,7 +264,13 @@ func (w *World) residentCheckpointProblem(e *entity, cp *scriptCheckpoint) (prob
 			if w.nativeActivityComplete(e, plan) {
 				return "原生任务已完成", false
 			}
-			if step, ok := w.residentActivityStep(e, plan); !ok || step.Blocked != "" {
+			step, ok := w.residentActivityStep(e, plan)
+			switch {
+			case ok && step.Blocked != "" && step.Lack != nil:
+				// Short of something the resident can fetch (a feather, an
+				// item): keep the checkpoint until it is ready (#659).
+				return "", true
+			case !ok || step.Blocked != "":
 				return "原生任务当前无法接续", false
 			}
 			return "", false

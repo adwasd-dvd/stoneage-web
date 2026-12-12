@@ -209,6 +209,7 @@ func (p Plan) Next(s State) (Step, bool) {
 		}
 		if step.Blocked == "" && route.Action == "feather" && (s.HasFeather == nil || !s.HasFeather(route.To)) {
 			step.Blocked = fmt.Sprintf("需要飞往地图 %d 的羽毛", route.To)
+			step.Lack = &ContractItem{Name: fmt.Sprintf("feather:%d", route.To)}
 		}
 		return step, true
 	}
