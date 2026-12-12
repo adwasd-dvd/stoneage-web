@@ -461,6 +461,88 @@ func TestResidentUsesTrainingTransportForKutaiLeveling(t *testing.T) {
 	})
 }
 
+// The fixed campaign recalls a resident from training for rebirth work. When
+// that work cannot go ahead in the village, the resident rides the training
+// transport straight back; the campaign must not recall it again on every
+// arrival (#681: about 600 Kutai rides an hour in a replay).
+func TestCampaignRebirthRecallDoesNotLoopTrainingTransport(t *testing.T) {
+	w, _, game := trainingCampaignTestWorld(t)
+	w.Do(func() {
+		w.rnd = rand.New(rand.NewPCG(681, 1))
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.EnableFixedResidentLevelingCampaign()
+		profile := w.aiActors.profiles[aiCompanionProfiles]
+		profile.key = "ai-player:v1:1:reef"
+		resident := w.placeAIActor(profile, fishingVillage, 61, 56)
+		if resident == nil {
+			t.Fatal("could not place the resident in the fishing village")
+		}
+		r := profile.resident
+		r.circuit, r.doorOffset, r.resupplied = &fishingCircuit, 0, true
+		resident.char.Level, resident.char.HP, resident.char.Gold, resident.noenemy = 124, -1, 0, 1
+		resident.setEventDone(4)
+		now := w.now()
+		clock := w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		ride := func() {
+			t.Helper()
+			w.warpTo(resident, fishingVillage, 61, 56)
+			for tick := 0; tick < 240 && resident.floor == fishingVillage; tick++ {
+				now = now.Add(time.Second)
+				resident.stepTokens = 2
+				profile.pacedStep, profile.nextStep = now.Add(residentStepGap), now.Add(residentStepGap)
+				w.takeResidentNativeTrainingTransport(resident)
+			}
+			if resident.floor != 60049 {
+				t.Fatalf("resident did not ride to Kutai: floor=%d goal=%q", resident.floor, resident.aiActor.goal)
+			}
+			r.returning, r.script = false, nil
+		}
+		check := func(name string, recall func() bool) {
+			t.Helper()
+			r.campaignRecallRetry = time.Time{}
+			ride()
+			if !recall() || resident.floor == 60049 {
+				t.Fatalf("%s: the first recall from Kutai did not happen (floor %d)", name, resident.floor)
+			}
+			ride()
+			if recall() || resident.floor != 60049 {
+				t.Errorf("%s: recalled again on the next arrival (floor %d); the transport loops", name, resident.floor)
+			}
+			now = now.Add(residentCampaignRecallRetry)
+			if !recall() || resident.floor == 60049 {
+				t.Errorf("%s: no recall after the retry interval (floor %d)", name, resident.floor)
+			}
+		}
+
+		// Guardian caves still pending after a rebirth (the replay's Lv.124 case).
+		resident.char.Trans = 3
+		resident.setEventDone(40)
+		check("guardian caves", func() bool {
+			before := resident.floor
+			w.stepAIResident(resident)
+			return resident.floor != before && !residentKutaiTrainingFloor(resident.floor)
+		})
+
+		// Qualified for the first rebirth but unable to buy the Forde feather
+		// (the replay's Lv.123 case).
+		resident.char.Trans, resident.char.Level = 0, 123
+		for _, event := range transNeedEvents {
+			resident.setEventDone(event)
+		}
+		w.addPet(resident, w.petFromEnemy(game.Battle.Enemies[1373]))
+		if reason := w.characterRebirthQualification(resident); reason != "" {
+			t.Fatalf("resident is not qualified for the first rebirth: %s", reason)
+		}
+		check("rebirth approach", func() bool { return w.approachResidentRebirth(resident) })
+	})
+}
+
 func TestTrainingCampaignPausesForNativeRecallRestriction(t *testing.T) {
 	w, db, game := trainingCampaignTestWorld(t)
 	c := newChar(t, db, "training-recall-test", 100, 459, 490)
