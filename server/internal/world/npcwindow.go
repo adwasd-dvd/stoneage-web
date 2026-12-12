@@ -54,6 +54,7 @@ type npcWindow struct {
 
 func (w *World) sendWindow(p, n *entity, kind string, buttons, seq int, text string) {
 	p.window = &npcWindow{npc: n.id, seq: seq, kind: kind, buttons: buttons, text: text}
+	noteWindowSpot(p)
 	p.rememberResidentNPC(n, text)
 	p.client.Send(&proto.NpcWindow{ID: n.id, Kind: kind, Buttons: buttons, Seq: seq, Text: text})
 }
@@ -102,11 +103,60 @@ func residentNPCDialogue(reason, npc, dialogue string) string {
 }
 
 // NpcWindowReply 处理窗口的回传（NPC_WindowHealerWindowTalked、NPC_WarpManWindowTalked 等）。离 NPC 超过 范围+4 格不处理。
+// 这是客户端自己点的按钮：原版客户端点下去就关掉窗口（login.cpp serverWindowType0 送出 WN 后 windowTypeWN = -1）。
 func (w *World) NpcWindowReply(charID, npcID, seq, button int, data string) {
-	w.Do(func() { w.npcWindowReply(charID, npcID, seq, button, data) })
+	w.Do(func() { w.answerNpcWindow(charID, npcID, seq, button, data) })
 }
 
+// windowClosed is the NpcWindow kind that tells a client the window it shows
+// was answered for it (#660).
+const windowClosed = "close"
+
+// npcWindowReply is a button the server presses for the character: an
+// assist script or a resident answering the NPC. A player's client still
+// shows the window, so it is told to close it, as the click would have done
+// in the original client, unless the NPC answered with another window.
 func (w *World) npcWindowReply(charID, npcID, seq, button int, data string) {
+	w.answerNpcWindow(charID, npcID, seq, button, data)
+	if p := w.players[charID]; p != nil && p.window == nil && p.aiActor == nil {
+		p.client.Send(&proto.NpcWindow{ID: npcID, Seq: seq, Kind: windowClosed})
+	}
+}
+
+// dismissWindow drops the window an assist script has finished with and
+// closes it on the player's screen.
+func (w *World) dismissWindow(e *entity) {
+	win := e.window
+	e.window = nil
+	if win != nil && e.aiActor == nil {
+		e.client.Send(&proto.NpcWindow{ID: win.npc, Seq: win.seq, Kind: windowClosed})
+	}
+}
+
+// noteWindowSpot remembers where the character stood when the window it has
+// open was opened (original client: wnOpenX/wnOpenY in openServerWindow).
+func noteWindowSpot(e *entity) {
+	if e.window != nil && e.windowSeen != e.window {
+		e.windowSeen, e.windowFrom = e.window, assistRoutePoint{e.floor, e.x, e.y}
+	}
+}
+
+// leaveWindowBehind drops a window the character has walked away from. The
+// original client closes a server window without replying once the
+// character is two tiles from where it opened (login.cpp: wnCloseFlag when
+// ABS(wnOpenX - nowGx) >= 2 || ABS(wnOpenY - nowGy) >= 2); the H5 client does
+// the same, so the server stops waiting for that reply.
+func leaveWindowBehind(e *entity, win *npcWindow) {
+	if win == nil || e.window != win || e.windowSeen != win {
+		return
+	}
+	at := e.windowFrom
+	if e.floor != at.Floor || abs(e.x-at.X) >= 2 || abs(e.y-at.Y) >= 2 {
+		e.window, e.windowSeen = nil, nil
+	}
+}
+
+func (w *World) answerNpcWindow(charID, npcID, seq, button int, data string) {
 	p := w.players[charID]
 	if p != nil && p.window != nil && p.window.npc == 0 && npcID == 0 && seq == battleSelectSeq &&
 		p.window.seq == watchSelectSeq && p.window.rescueIDs != nil && p.fight == nil && p.trade == nil && p.stall == nil {

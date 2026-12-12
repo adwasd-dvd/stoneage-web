@@ -15,6 +15,7 @@ import { BattleScreen } from "./battle.ts";
 import { Shop } from "./shop.ts";
 import { PetSkillShop, drawPetFusion, drawPetSelect } from "./petshop.ts";
 import { noteEggs } from "./petfusion.ts";
+import { closesWindow, leftWindowSpot, type WindowSpot } from "./serverwindow.ts";
 import { loadAi } from "./ai.ts";
 import { AiMemory } from "./aismart.ts";
 import type { AddressEntry, DepotPet, CharSummary, GmEntry, GmItem, PartyMember, QuestEntry, S2CBattleEnd, S2CFamilyStatus, S2CGmDetail, S2CInventory, S2CNpcWindow, S2CPets, S2CStatus, ServerGroup } from "./proto.gen.ts";
@@ -83,6 +84,22 @@ function updatePalette(now: number, floorPalette: number) {
 type Modal = { kind: "msg"; lines: string[]; then?: () => void } | { kind: "yesno"; text: string; then: (yes: boolean) => void }
   | { kind: "npc"; win: S2CNpcWindow; lines: string[] } | { kind: "shop" } | { kind: "petskill" };
 let modal: Modal | null = null;
+// 服务端窗口打开时人物所在格；走开两格、换地图、进战斗就关（照原版，见 serverwindow.ts）
+let modalAt: WindowSpot | null = null;
+function serverWindowOpen(): boolean { return modal?.kind === "npc" || modal?.kind === "shop" || modal?.kind === "petskill"; }
+function noteServerWindowSpot() {
+  const s = field?.self;
+  modalAt = field && s ? { floor: field.floor, x: s.x, y: s.y } : null;
+}
+function closeServerWindow() {
+  if (!serverWindowOpen()) return;
+  shop.close(); petSkillShop.close(); modal = null; modalAt = null;
+}
+function closeServerWindowIfLeft() {
+  const s = field?.self;
+  if (!serverWindowOpen() || !modalAt || !field || !s) return;
+  if (leftWindowSpot(modalAt, { floor: field.floor, x: s.x, y: s.y })) closeServerWindow();
+}
 
 // 道具店（shop.ts）：回传照 NPC 窗口的 NpcWindowReply，data 是原版的字串
 const BAG_SLOTS = 45, EQUIP_SLOTS = 9;
@@ -109,6 +126,7 @@ function wrap(text: string, max = 36): string[] {
 }
 
 function drawModal() {
+  closeServerWindowIfLeft();
   // 输入框是 DOM 元素：窗口关掉（或换成别的窗口）就拿掉
   if (npcInput && !(modal?.kind === "npc" && (modal.win.kind === "wideinput" || modal.win.kind === "input"))) { npcInput.remove(); npcInput = null; }
   if (!modal) return;
@@ -337,6 +355,7 @@ const app: App = {
     c.on("BattleJoin", (m) => battle?.join(m));
     // 战斗：遇敌时切到战斗画面，打完回到原来的地图画面
     c.on("BattleStart", (m) => {
+      closeServerWindow(); // 原版回到地图画面时 initOpenServerWindow 清掉窗口；进战斗前就关，战斗中不留着
       // 恶魔宝石可能在上一场的动画播完前开启下一场。
       // 已收到服务端战斗结果时，先结束旧画面，接住新场次的指令与回合。
       if (battle && !battle.finishIfEnded()) return;
@@ -401,15 +420,22 @@ const app: App = {
     c.on("BattleEnd", (m) => battle?.onEnd(m)); // 结果等最后一回合播完、离开战斗画面（finish）才显示
     // 村民：说一句话（原版 CHAR_talkToCli，显示在聊天栏并冒头顶气泡）；告示牌：弹窗显示全文
     c.on("NpcWindow", (m) => {
+      if (m.kind === "close") {
+        // 服务端替人物按了按钮（辅助脚本）：原版点了按钮窗口就关
+        const open = modal?.kind === "npc" ? modal.win : modal?.kind === "petskill" ? petSkillShop.win : null;
+        if (closesWindow(open, m)) closeServerWindow();
+        return;
+      }
       shop.close();
       if (familyWnd()?.onWindow(m)) { modal = null; return; }
-      if (m.kind === "petskillshop") { petSkillShop.show(m); if (petSkillShop.open) modal = { kind: "petskill" }; return; }
-      if (m.kind === "petskillslot") { petSkillShop.showSlots(m); modal = { kind: "petskill" }; return; }
+      if (m.kind === "petskillshop") { petSkillShop.show(m); if (petSkillShop.open) { modal = { kind: "petskill" }; noteServerWindowSpot(); } return; }
+      if (m.kind === "petskillslot") { petSkillShop.showSlots(m); modal = { kind: "petskill" }; noteServerWindowSpot(); return; }
       petSkillShop.close();
       npcInput?.remove(); npcInput = null; // 传言板翻页、留言后重发的窗口重新建输入框
+      noteServerWindowSpot();
       modal = { kind: "npc", win: m, lines: npcWindowLines(m.text) };
     });
-    c.on("ShopWindow", (m) => { shop.show(m); modal = { kind: "shop" }; });
+    c.on("ShopWindow", (m) => { shop.show(m); modal = { kind: "shop" }; noteServerWindowSpot(); });
     c.on("NpcTalk", (m) => {
       if (m.window) { app.message(m.text); return; }
       chat(`${m.name}：${m.text}`, FONT.AQUA);

@@ -27,6 +27,8 @@ function harness() {
     NPC_BTN: ["确  定", "取  消", "确  定", "取  消", "上一页", "下一页"],
     shop: { close() {} }, petSkillShop: { close() {} }, familyWnd: () => null,
     npcWindowLines: (text) => text.split("\n"),
+    // #660: closing a server window when the character walks away is covered by client/test/serverwindow.test.ts.
+    noteServerWindowSpot() {}, closeServerWindowIfLeft() {}, closeServerWindow() {}, closesWindow: () => false,
     app: { net: { send: (m) => sent.push(m) } },
     ui: {
       window() {}, hitBox: () => true, clicked: (id) => id === click,

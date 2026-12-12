@@ -806,6 +806,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			w.aiActors.activeScriptTrials < 6 && w.startResidentActivityScript(e, program, bid.Quest) {
 			return true
 		}
+		if w.residentActivityRouteGap(e, bid.Quest) {
+			return false
+		}
 		return w.pursueResidentActivity(e, bid.Quest)
 	case "help":
 		return w.helpNearbyResident(e)

@@ -139,6 +139,14 @@ function element(tag, text, parent, attributes = {}) {
   return node;
 }
 
+// catalogListed decides whether the panel lists a catalogue entry. An entry
+// blocked only by gaps the panel can fill, or may start without, stays in
+// the list; so does a script with progress (a quest taken, a campaign partly
+// done), with why it is blocked and what it needs (#660).
+export function catalogListed(entry, showUnavailable) {
+  return !entry.reason || !!entry.progress || !!entry.fillItems?.length || !!entry.startAnyway || !!showUnavailable;
+}
+
 export class FieldAssist {
   profile = { ...initial };
   policy = { ...defaultPolicy };
@@ -621,7 +629,7 @@ export class FieldAssist {
     for (const entry of entries) {
       // An entry blocked only by gaps the panel can fill, or may start
       // without, stays in the list.
-      if (entry.reason && !entry.fillItems?.length && !entry.startAnyway && !this.showUnavailable.checked) continue;
+      if (!catalogListed(entry, this.showUnavailable.checked)) continue;
       const category = entry.category || "其他";
       if (!groups.has(category)) groups.set(category, element("optgroup", "", this.catalogSelect, { label: category }));
       const option = element("option", entry.title, groups.get(category), { value: entry.id });
@@ -634,7 +642,7 @@ export class FieldAssist {
   describeCatalog() {
     const chosen = this.catalog.find((entry) => entry.id === this.catalogID);
     this.catalogDetails.textContent = chosen
-      ? [chosen.purpose, chosen.contract, chosen.missing?.length ? "" : chosen.reason || (chosen.native ? "从角色当前的任务进度继续" : `${chosen.steps?.length ?? 0} 个步骤`)].filter(Boolean).join(" · ")
+      ? [chosen.progress, chosen.purpose, chosen.contract, chosen.missing?.length ? "" : (chosen.reason && chosen.progress ? "现在接不上：" + chosen.reason : chosen.reason) || (chosen.native ? "从角色当前的任务进度继续" : `${chosen.steps?.length ?? 0} 个步骤`)].filter(Boolean).join(" · ")
       : "在地图页添加坐标，运行后到达选点并按当前路线遇敌。";
     const contract = scriptContractView(chosen);
     const gapView = scriptGapView(chosen);
