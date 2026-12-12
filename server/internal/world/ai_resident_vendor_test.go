@@ -28,7 +28,13 @@ func TestHumanBuysFromResidentStall(t *testing.T) {
 		w.RecordAIHistory = true
 		w.aiActors.nextTick = w.now().Add(time.Hour)
 		p := w.aiActors.profiles[aiCompanionProfiles]
-		seller := w.placeAIActor(p, fishingVillage, 68, 61)
+		// 夹具要站在 residentStallSpotOK 认可的空地上（#658）；68,61 离传送点或 NPC 太近。
+		sx, sy := nearestResidentStallSpot(w, fishingVillage, 68, 61)
+		if sx < 0 {
+			t.Error("no open stall spot near the fixture")
+			return
+		}
+		seller := w.placeAIActor(p, fishingVillage, sx, sy)
 		seller.char.Gold, seller.char.Level, seller.pets = 1000, 35, marketPets(seller.char.ID)
 		player := w.players[buyerID]
 		player.char.Gold = funds
@@ -334,4 +340,18 @@ func TestResidentStallSpotRejectsNPCAndNarrowTiles(t *testing.T) {
 			t.Error("a tile outside the map was accepted")
 		}
 	})
+}
+
+// nearestResidentStallSpot 返回离 (x,y) 最近、居民允许摆摊的格子；找不到返回 -1,-1。
+func nearestResidentStallSpot(w *World, floor, x, y int) (int, int) {
+	for r := 0; r <= 20; r++ {
+		for dy := -r; dy <= r; dy++ {
+			for dx := -r; dx <= r; dx++ {
+				if max(abs(dx), abs(dy)) == r && w.residentStallSpotOK(floor, x+dx, y+dy) && w.aiWalkable(floor, x+dx, y+dy) {
+					return x + dx, y + dy
+				}
+			}
+		}
+	}
+	return -1, -1
 }
