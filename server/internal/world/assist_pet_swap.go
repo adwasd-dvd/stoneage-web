@@ -30,11 +30,12 @@ type petSwapPolicy struct {
 
 type petSwapState struct {
 	petSwapPolicy
-	fallen   *Pet      // the battle pet that fell in the last battle, until it is replaced or recovers
-	last     time.Time // when the assist last swapped
-	declined time.Time // when a resident's swap last found no pet fit for the area (#652)
-	judged   time.Time // when a resident's pet was last compared with the area
-	defaults bool      // a resident's starting values have been filled in
+	fallen      *Pet      // the battle pet that fell in the last battle, until it is replaced or recovers
+	last        time.Time // when the assist last swapped
+	declined    time.Time // when a resident's swap last found no pet fit for the area (#652)
+	declinedFor string    // the pet and reason of that note, so a long wait notes once
+	judged      time.Time // when a resident's pet was last compared with the area
+	defaults    bool      // a resident's starting values have been filled in
 }
 
 const (
@@ -48,6 +49,9 @@ const (
 	// With the HP line off a replacement still needs half its HP, the level
 	// below which a fallen pet counts as not yet recovered.
 	petSwapRecoveredHP = 50
+	// petSwapDeclineNote is how often a resident notes again that the same
+	// pet still has no replacement that holds the area (#652).
+	petSwapDeclineNote = 30 * time.Minute
 )
 
 func petSwapPolicyFrom(c proto.AssistConfig) petSwapPolicy {
@@ -196,14 +200,15 @@ func (w *World) tickAssistPetSwap(e *entity) bool {
 	}
 	if slot < 0 {
 		if slot = w.petSwapCandidate(e, st); slot < 0 {
-			if e.aiActor != nil && (st.declined.IsZero() || now.Sub(st.declined) >= petSwapCooldown) {
-				// No pet holds the area: no swap. The resident's own plan
-				// decides what to do instead (heal, retreat or move).
-				st.declined = now
-				name := "战宠"
-				if current != nil {
-					name = current.displayName()
-				}
+			// No pet holds the area: no swap. The resident's own plan decides
+			// what to do instead (heal, retreat or move). The note is written
+			// once per pet and reason, again after petSwapDeclineNote.
+			name := "战宠"
+			if current != nil {
+				name = current.displayName()
+			}
+			if why := name + reason; e.aiActor != nil && (why != st.declinedFor || now.Sub(st.declined) >= petSwapDeclineNote) {
+				st.declined, st.declinedFor = now, why
 				w.recordAIProfile(e.aiActor, "战宠", fmt.Sprintf("自动换宠：%s%s，但没有能打此区的替补，不换，交回自己决定", name, reason))
 			}
 			return false
