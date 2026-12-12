@@ -137,6 +137,7 @@ type aiResident struct {
 	nextPetResourceCheck                         time.Time
 	nextVendorOpen, nextVendorBuy, vendorUntil   time.Time
 	stallWalk                                    int // 为找摆摊位置已走的步数（#658）
+	listedSince                                  map[*Item]time.Time // stall listing clocks (#646)
 	helpApproachUntil                            time.Time
 	activityFloor, activityWaypoint              int
 	activityRouteAt                              [2]int
@@ -627,7 +628,11 @@ func (w *World) stepAIResident(e *entity) {
 		}
 	case circuit.marketFloor:
 		goal = circuit.leaveMarket[side]
-		if shop := w.residentMeatOffer(e, e.floor, false).shop; shop != nil && !w.residentClinicBeforeMarket(e) {
+		shop := w.residentMeatOffer(e, e.floor, false).shop
+		if shop == nil {
+			shop = w.residentJunkOffer(e, e.floor, false).shop // #646
+		}
+		if shop != nil && !w.residentClinicBeforeMarket(e) {
 			p.goal = "market"
 			w.walkAIResident(e, residentCounter(shop))
 			return
@@ -637,7 +642,11 @@ func (w *World) stepAIResident(e *entity) {
 		if e.floor == circuit.accessoryShopFloor {
 			goal = circuit.leaveAccessoryShop
 		}
-		if shop := w.residentGearOffer(e, e.floor, false).shop; shop != nil && !w.residentClinicBeforeMarket(e) {
+		shop := w.residentGearOffer(e, e.floor, false).shop
+		if shop == nil {
+			shop = w.residentJunkOffer(e, e.floor, false).shop // #646
+		}
+		if shop != nil && !w.residentClinicBeforeMarket(e) {
 			p.goal = "gear_shop"
 			w.walkAIResident(e, residentCounter(shop))
 			return
@@ -818,7 +827,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		if sale, _ := w.residentBestTownSale(e); w.residentDeferTrainingSale(e, max(sale.total, sale.batchTotal)) {
 			return false
 		}
-		if w.openResidentVendor(e) || w.stepResidentPetMarket(e) || w.stepResidentGearExchange(e) || w.walkResidentTownMarket(e, 0) {
+		// A shop sale comes first: junk, and gear past its listing deadline,
+		// go to the NPC; the stall is only for gear with a real market (#646).
+		if w.walkResidentTownMarket(e, 0) || w.openResidentVendor(e) || w.stepResidentPetMarket(e) || w.stepResidentGearExchange(e) {
 			return true
 		}
 		c := e.aiActor.resident.circuit
@@ -1084,7 +1095,7 @@ func (w *World) prepareAIResident(e *entity) bool {
 		// Make room for the next route's supplies before deciding to turn
 		// back with a bag full of unsellable duplicates from encounters.
 		if w.aiActors.adaptiveTraining && !r.returning && r.script == nil && !residentHasFreight(e) &&
-			w.freeBagSlots(e) < 3 && w.discardResidentOverflow(e, true) {
+			w.freeBagSlots(e) < 3 && (w.discardResidentOverflow(e, true) || w.dropResidentFieldJunk(e)) {
 			return true
 		}
 		// Ordinary attacks still work at zero MP. Keep HP, defeats and a full bag as independent reasons to retreat.
@@ -1097,7 +1108,8 @@ func (w *World) prepareAIResident(e *entity) bool {
 		canUnload := residentFullBag(e) && !residentHasFreight(e) && (!w.aiActors.adaptiveTraining ||
 			w.residentOverflowSlot(e, false) >= 0 || w.residentMeatOffer(e, r.circuit.marketFloor, false).shop != nil ||
 			w.residentGearOffer(e, r.circuit.gearShopFloor, false).shop != nil ||
-			w.residentGearOffer(e, r.circuit.accessoryShopFloor, false).shop != nil)
+			w.residentGearOffer(e, r.circuit.accessoryShopFloor, false).shop != nil ||
+			w.residentHasHomeJunkSale(e))
 		withoutRecovery := false
 		if w.aiActors.adaptiveTraining && hurt {
 			cost, clinic := w.residentHPTreatmentCost(e)
@@ -1154,6 +1166,9 @@ func (w *World) prepareAIResident(e *entity) bool {
 	}
 	if (e.floor == r.circuit.marketFloor && w.sellResidentMeat(e)) ||
 		((e.floor == r.circuit.gearShopFloor || e.floor == r.circuit.accessoryShopFloor) && w.sellResidentGear(e)) {
+		return true
+	}
+	if residentShopInterior(e) && e.floor != r.circuit.petShopFloor && w.sellResidentJunk(e) || w.dropResidentTownJunk(e) {
 		return true
 	}
 	if e.floor == r.circuit.petShopFloor && w.sellResidentPet(e) {

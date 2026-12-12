@@ -62,7 +62,7 @@ func (w *World) residentGearOffer(e *entity, floor int, nearby bool) residentSho
 	}
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		def := w.residentSpareGear(e, slot)
-		if def == nil {
+		if def == nil || w.residentListingHeld(e, slot) {
 			continue
 		}
 		for _, n := range w.floors[floor] {

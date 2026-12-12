@@ -349,16 +349,24 @@ func TestResidentChoosesImmediateNativeSaleForCashShortfall(t *testing.T) {
 			t.Errorf("resident should take the guaranteed native quote before opening a stall: floor=%d goal=%s", e.floor, p.goal)
 			return
 		}
-		// 回村后要站在居民允许摆摊的空地上（#658）。
+		// With reserves covered the shop still comes first (#646): the meat
+		// has no player market. With nothing left for the shop, the pet
+		// goes on the stall.
+		w.placeOnFloor(e, c.villageFloor, 68, 61, 0)
+		e.char.Gold = reserve
+		if !w.runResidentScoredAction(e, residentBid{Goal: "market"}) || e.stall != nil || p.goal != "market" {
+			t.Errorf("with meat to sell the resident should head to the shop first: goal=%s", p.goal)
+		}
+		// 摆摊要站在居民允许摆摊的空地上（#658）。
 		sx, sy := nearestResidentStallSpot(w, c.villageFloor, 68, 61)
 		if sx < 0 {
 			t.Error("no open stall spot near the fixture")
 			return
 		}
 		w.placeOnFloor(e, c.villageFloor, sx, sy, 0)
-		e.char.Gold = reserve
+		clear(e.inv[data.EquipSlots+residentMeatReserve:])
 		if !w.runResidentScoredAction(e, residentBid{Goal: "market"}) || e.stall == nil {
-			t.Error("with reserves covered the resident should still be able to choose the stall")
+			t.Error("with nothing for the shop the resident should still be able to choose the stall")
 		}
 	})
 }
