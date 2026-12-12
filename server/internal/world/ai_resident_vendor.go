@@ -117,9 +117,10 @@ func (w *World) residentVendorStock(e *entity) []vendorEntry {
 	if offer := w.residentPetMarketOffer(e); offer != nil {
 		entries = append(entries, vendorEntry{kind: 1, slot: offer.slot, price: offer.price})
 	}
+	// Only gear a player would pay clearly more for than the shop, and only
+	// until its listing deadline; the rest goes to the shop (#646).
 	for slot := data.EquipSlots; slot < data.ItemSlots && len(entries) < 3; slot++ {
-		if def := w.residentSpareGear(e, slot); def != nil && !def.VanishDrop && !e.inv[slot].QuestReward {
-			price := clamp(max(def.Cost/2, 25+4*w.residentItemValue(e.inv[slot])), 30, vendorPriceMax)
+		if _, price, ok := w.residentListable(e, slot); ok && w.residentListingOpen(e, slot) {
 			entries = append(entries, vendorEntry{kind: 0, slot: slot, price: price})
 		}
 	}

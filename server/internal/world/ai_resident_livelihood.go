@@ -242,6 +242,7 @@ func (w *World) reviewResidentLivelihood(e *entity) bool {
 		return false // temporary summon residents stay out of scores and careers
 	}
 	w.settleResidentScore(e)
+	w.settleResidentBBSScore(e)
 	if now.Before(r.nextLifeReview) {
 		return false
 	}

@@ -121,6 +121,11 @@ func (w *World) describeAssistQuestStep(e *entity, plan activities.Plan, entry *
 		plan.RepeatTripAfter > 0 && w.playerCaveCanDepart(e, plan)) {
 		entry.Ticket = "前往" + w.assistFloorName(plan.StartFeather) + "的精灵羽毛"
 	}
+	if plan.Event > 0 && e.eventNow(plan.Event) && !w.nativeActivityComplete(e, plan) {
+		// A quest the character has taken stays on the panel even while it
+		// cannot continue from here (#660).
+		entry.Progress = "已接下任务，进度保存在角色身上"
+	}
 	switch {
 	case w.nativeActivityComplete(e, plan):
 		entry.Reason = "这个角色已经完成任务"
@@ -130,6 +135,9 @@ func (w *World) describeAssistQuestStep(e *entity, plan activities.Plan, entry *
 		entry.Reason = step.Blocked
 	default:
 		entry.Purpose = step.Task
+		if _, blocked := w.activityStartGaps(e, plan, step, e.char.Gold); blocked != "" {
+			entry.Reason = blocked // the route ahead cannot be continued (#660)
+		}
 	}
 }
 

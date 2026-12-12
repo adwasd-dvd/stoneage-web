@@ -115,3 +115,33 @@ func TestProfessionToxinVolleyHasNoCountersAndTicksEachTarget(t *testing.T) {
 		}
 	}
 }
+
+func TestProfessionToxinVolleyHitsHiddenLivingTargets(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		weapon int
+	}{
+		{name: "bow", weapon: data.ItemBow},
+		{name: "boomerang", weapon: data.ItemBoomerang},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := New(rnd(9))
+			a := &Fighter{Slot: 0, Player: true, HP: 500, MaxHP: 500, Atk: 500, Quick: 200, Weapon: tc.weapon}
+			primary := &Fighter{Slot: 14, Player: true, HP: 5000, MaxHP: 5000, guard: true}
+			hidden := &Fighter{Slot: 12, Player: true, HP: 5000, MaxHP: 5000, guard: true, hidden: true}
+			down := &Fighter{Slot: 10, Player: true, MaxHP: 5000, hidden: true}
+			for _, f := range []*Fighter{a, primary, hidden, down} {
+				b.Add(f)
+			}
+			var events []Event
+			b.useProfessionSkill(a, Command{Kind: Profession, Target: primary.Slot, ProfessionRank: 10,
+				ProfessionSkill: &data.ProfessionSkill{ID: 50, Options: "毒|成%100|回%5"}}, &events)
+			if len(events) != 2 || events[0].Target != primary.Slot || events[1].Target != hidden.Slot {
+				t.Fatalf("expected the selected target and the living hidden target: %+v", events)
+			}
+			if hidden.HP >= hidden.MaxHP || hidden.Status() != StPoison || events[1].Damage <= 0 || events[1].Status != StPoison {
+				t.Fatalf("hidden target did not take toxin damage and poison: %+v", events[1])
+			}
+		})
+	}
+}

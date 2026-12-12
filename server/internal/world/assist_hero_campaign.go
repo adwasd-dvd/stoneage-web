@@ -37,6 +37,24 @@ func heroCampaignStoneRecovery(item, event, floor int, at activities.Point, npc,
 }
 
 func (w *World) nextHeroCampaignPlan(e *entity) (activities.Plan, bool) {
+	plan, ok := w.nextHeroCampaignStage(e)
+	if !ok || plan.ID == "hero-shell" || plan.ID == "hero-island-entry" {
+		return plan, ok
+	}
+	if _, here := w.playerActivityStep(e, plan); here {
+		return plan, true
+	}
+	// After a disconnect the character logs in at its record point, often a
+	// village house far from Hero Island (#660, owner report 12-12). The
+	// quest in progress has no route from there; the island entry's native
+	// way back (house door, village feather to Samugir) leads to the place
+	// where the quest's own travel starts again.
+	entry, _ := playerAssistPlan("quest:hero-island-entry")
+	plan.Travel = slices.Concat(plan.Travel, entry.Travel)
+	return plan, true
+}
+
+func (w *World) nextHeroCampaignStage(e *entity) (activities.Plan, bool) {
 	switch {
 	case e.eventDone(64):
 		return activities.Plan{}, false
@@ -70,6 +88,25 @@ func (w *World) playerHeroCampaignStep(e *entity, plan activities.Plan) activiti
 	return activities.Step{Blocked: w.playerAssistUnavailable(e, plan)}
 }
 
+// heroCampaignProgress describes how far the campaign is, or "" before it
+// starts. A campaign with progress stays on the panel while a step is
+// blocked, with the reason and what is needed to continue (#660).
+func heroCampaignProgress(w *World, e *entity) string {
+	if !e.eventDone(63) && !e.eventNow(63) {
+		return ""
+	}
+	stones := 0
+	for _, item := range []int{18556, 18557, 18558, 18559} {
+		if w.hasItem(e, item) {
+			stones++
+		}
+	}
+	if !e.eventDone(63) {
+		return "已接下英雄岛前传"
+	}
+	return fmt.Sprintf("已完成英雄岛前传，四圣石已有 %d 颗", stones)
+}
+
 func (w *World) heroCampaignFareQuote(e *entity) int {
 	handoff, _ := playerAssistPlan(playerQuestPrefix + heroFourStonesPlan)
 	if w.hasItem(e, 18558) {
@@ -88,6 +125,7 @@ func (w *World) playerHeroCampaignEntry(e *entity) proto.AssistScript {
 	}
 	step := w.playerHeroCampaignStep(e, plan)
 	entry.Reason = step.Blocked
+	entry.Progress = heroCampaignProgress(w, e)
 	entry.Purpose = plan.Title
 	if step.Task != "" {
 		entry.Purpose += " · " + step.Task
