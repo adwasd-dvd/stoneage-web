@@ -70,6 +70,8 @@ type aiResident struct {
 	trainingWaypoints                            []aiWaypoint
 	fishingRetreatWaypoints                      []aiWaypoint
 	namidaRetreatStep                            int
+	drownSince                                   time.Time // 水下没有呼吸也没有鱼鳃草的开始时间（#633）
+	waterComeBack                                time.Time // 因缺氧离开水下后，这之前不再选水下路线
 	jiajiaCrystalRetreat                         *residentJiajiaCrystalRetreat
 	nativeRouteID                                string
 	nativeRouteCaptureStop                       bool
@@ -313,6 +315,9 @@ func (w *World) stepAIResident(e *entity) {
 		}()
 	}
 	if w.prepareAIResident(e) {
+		return
+	}
+	if w.stepResidentWaterBreath(e) {
 		return
 	}
 	if w.residentRecruitments[e] != nil || w.stepResidentRecruitment(e) {

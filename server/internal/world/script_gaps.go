@@ -270,6 +270,10 @@ func (w *World) itemSourceHint(e *entity, s scriptShortfall, budget int) string 
 		}
 	}
 	if shop == nil {
+		if def := w.game.Items[s.Item.ID]; def != nil && def.UseFunc == "ITEM_WaterWordStatus" {
+			// The original sells no breathing item: the Tear Sea fish drop it.
+			return "没有商店出售，不用事先准备；进入后打怪会掉落，记得及时吃"
+		}
 		return "没有商店出售，只能从任务、捕捉或打怪掉落获得"
 	}
 	hint := fmt.Sprintf("%s的「%s」有售，单价 %d 石币", w.assistFloorName(shop.floor), shop.name, price)

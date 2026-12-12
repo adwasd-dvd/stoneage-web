@@ -167,8 +167,32 @@ func (w *World) useWaterBreath(e *entity, slot int, def *data.ItemDef) {
 	w.itemsChanged(e)
 }
 
+// waterBreathSlot is the bag slot of the breathing item an assist eats
+// next: any ITEM_WaterWordStatus item (鱼鳃草 60, 水肺草 120, 氧气草 180,
+// 碧绿海藻 240 minutes), the longest first, or -1.
+func (w *World) waterBreathSlot(e *entity) int {
+	best, bestMinutes := -1, 0
+	if e.inv == nil {
+		return best
+	}
+	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+		def := w.itemDef(e.inv[slot])
+		if def == nil || def.UseFunc != "ITEM_WaterWordStatus" {
+			continue
+		}
+		if minutes := waterBreathMinutes(def); minutes > bestMinutes {
+			best, bestMinutes = slot, minutes
+		}
+	}
+	return best
+}
+
 // useWaterBreathAssist applies the same native item action for a player's
-// enabled recovery option or a resident's field routine.
+// enabled recovery option or a resident's field routine. The native item
+// refuses to add time while some is left. GMSV counts the last minute down
+// and drains in the same CHAR_CheckWaterStatus call, so a player eating by
+// hand takes one drain at expiry unless in battle; this assist (not in
+// GMSV) eats inside tickWater between the two and spares that one drain.
 func (w *World) useWaterBreathAssist(e *entity) bool {
 	if e.water != 0 || !waterFloors[e.floor] || e.inv == nil || e.busy() || e.window != nil {
 		return false
@@ -176,20 +200,16 @@ func (w *World) useWaterBreathAssist(e *entity) bool {
 	if !waterBreathAssistEnabled(e) {
 		return false
 	}
-	def := w.game.Items[waterBreathHerb]
-	if def == nil || def.UseFunc != "ITEM_WaterWordStatus" || waterBreathMinutes(def) <= 0 {
+	slot := w.waterBreathSlot(e)
+	if slot < 0 {
 		return false
 	}
-	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
-		if item := e.inv[slot]; item != nil && item.ID == waterBreathHerb {
-			if e.aiActor != nil && e.aiActor.resident != nil {
-				w.recordAIProfile(e.aiActor, "补给", "在水下使用鱼鳃草")
-			}
-			w.useWaterBreath(e, slot, def)
-			return true
-		}
+	def := w.itemDef(e.inv[slot])
+	if e.aiActor != nil && e.aiActor.resident != nil {
+		w.recordAIProfile(e.aiActor, "补给", "在水下使用"+def.Name)
 	}
-	return false
+	w.useWaterBreath(e, slot, def)
+	return true
 }
 
 // tickWater 是 CHAR_CheckWaterStatus（每分钟）：水中呼吸减一（每 10 分钟提醒）；在水中的地图上没有水中呼吸时扣 3.3% HP，
@@ -213,6 +233,8 @@ func (w *World) tickWater(e *entity) {
 		hp = maxHP
 	}
 	down := max(1, int(float64(maxHP)*0.033))
+	w.sysMsg(e, fmt.Sprintf("因无法呼吸，扣%d HP。", down), colorYellow)
+	floor := e.floor
 	if hp-down <= 0 {
 		c.HP = 1
 		if e.floor == 151 || e.floor == 160 || e.floor == 161 {
@@ -222,10 +244,23 @@ func (w *World) tickWater(e *entity) {
 		}
 	} else {
 		c.HP = hp - down
-		w.sysMsg(e, fmt.Sprintf("因无法呼吸，扣%d HP。", down), colorYellow)
 	}
+	w.noteResidentWaterDrain(e, floor, hp-c.HP, c.HP == 1 && e.floor != floor)
 	w.sendStatus(e)
 	w.saveProgress(e)
+}
+
+// noteResidentWaterDrain records drowning damage in a resident's history,
+// apart from battle downs, so the history and the dashboard can count it.
+func (w *World) noteResidentWaterDrain(e *entity, floor, lost int, carried bool) {
+	if e.aiActor == nil || e.aiActor.resident == nil {
+		return
+	}
+	text := fmt.Sprintf("%s没有水中呼吸，扣 %d HP", w.assistFloorName(floor), lost)
+	if carried {
+		text += "，耐久剩 1，被送上岸"
+	}
+	w.recordAIProfile(e.aiActor, residentWaterDrainKind, text)
 }
 
 // ---------------- 拼图 ----------------

@@ -1,6 +1,7 @@
 package world
 
 import (
+	"fmt"
 	"time"
 
 	"sa/server/internal/activities"
@@ -17,8 +18,10 @@ func waterBreathAssistEnabled(e *entity) bool {
 	return run == nil || !run.suppressWaterBreath
 }
 
+// needsRouteHerb: the route's free herb is taken when no breathing item of
+// any length is in the bag.
 func (w *World) needsRouteHerb(e *entity, step activities.NativeRouteStep) bool {
-	return step.Item == waterBreathHerb && e.water >= 0 && waterBreathAssistEnabled(e) && w.countItem(e, step.Item) == 0
+	return step.Item == waterBreathHerb && e.water >= 0 && waterBreathAssistEnabled(e) && w.waterBreathSlot(e) < 0
 }
 
 func (w *World) routeHerbFisher(step activities.NativeRouteStep) *entity {
@@ -111,4 +114,122 @@ func (w *World) collectResidentRouteHerb(leader *entity, title string, step acti
 		}
 	}
 	return w.retryResidentNativeRoute(leader, title, "等队员到老渔民面前完成鱼鳃草对话")
+}
+
+// residentWaterDrainKind is the history kind of a drowning tick.
+const residentWaterDrainKind = "缺氧扣血"
+
+// The original sells no breathing item and keeps no stock for later: the
+// fish of the Tear Sea drop 鱼鳃草 (30多格斯 5%, 40史比特 / 50奥特普 /
+// 50伊克多 3%, 50史菲洛 1%, enemy1.txt, per mille as in ENEMY_createEnemy)
+// and a dose lasts 60 minutes. A resident that arrives without one keeps
+// fighting for a drop; the native drain (3.3% of max HP a minute, out of
+// battle only) is weighed as part of that choice (#633).
+const (
+	// residentDrownLeavePercent: drowning with no item and HP below this
+	// share of max HP after field recovery, the resident leaves.
+	residentDrownLeavePercent = 40
+	// residentDrownComeBack: after leaving, water routes wait this long.
+	residentDrownComeBack = 30 * time.Minute
+)
+
+// drowning reports a character on a water floor with no breath left and
+// nothing to eat, whose HP the native drain is taking.
+func (w *World) drowning(e *entity) bool {
+	return waterFloors[e.floor] && e.water == 0 && waterBreathAssistEnabled(e) && w.waterBreathSlot(e) < 0
+}
+
+// residentWaterParty is the resident and every resident in its party.
+func residentWaterParty(e *entity) []*entity {
+	members := []*entity{e}
+	if e.isLeader() {
+		for _, member := range e.party.slots[1:] {
+			if member != nil && member.aiActor != nil && member.aiActor.resident != nil {
+				members = append(members, member)
+			}
+		}
+	}
+	return members
+}
+
+// residentDrownRisk is why a drowning party should leave the water, or "".
+// Field recovery (prepareAIResident) has already had its turn this step.
+// A drowning resident keeps fighting for a drop; only low HP sends it out.
+func (w *World) residentDrownRisk(e *entity) string {
+	r := e.aiActor.resident
+	reason, found := "", false
+	for _, member := range residentWaterParty(e) {
+		if !w.drowning(member) {
+			continue
+		}
+		found = true
+		maxHP, _ := w.maxHPMP(member)
+		if hp := member.char.HP; hp >= 0 && hp*100 < maxHP*residentDrownLeavePercent {
+			reason = fmt.Sprintf("%s没有鱼鳃草，缺氧扣血后耐久低于%d%%且补不回来", member.name, residentDrownLeavePercent)
+		}
+	}
+	if !found {
+		r.drownSince = time.Time{}
+		return ""
+	}
+	if r.drownSince.IsZero() {
+		r.drownSince = w.now()
+		w.recordAIProfile(e.aiActor, "水下呼吸", "水中呼吸用完且身上没有鱼鳃草，继续打怪等掉落，耐久见低就离开")
+	}
+	return reason
+}
+
+// stepResidentWaterBreath: underwater without breath or grass, a resident
+// keeps training for a drop while its HP holds; when the drain wins it
+// leaves by the native return and water routes wait a while.
+func (w *World) stepResidentWaterBreath(e *entity) bool {
+	r := e.aiActor.resident
+	if e.isFollower() || e.busy() || r.returning || !waterFloors[e.floor] {
+		if !waterFloors[e.floor] {
+			r.drownSince = time.Time{}
+		}
+		return false
+	}
+	reason := w.residentDrownRisk(e)
+	if reason == "" {
+		return false
+	}
+	r.drownSince = time.Time{}
+	r.waterComeBack = w.now().Add(residentDrownComeBack)
+	r.returning, r.clinicVisited = true, false
+	w.pauseResidentTraining(e)
+	r.training.assigned = false
+	w.recordAIProfile(e.aiActor, "水下呼吸", reason+fmt.Sprintf("，先离开水下，%d 分钟后再考虑回来", int(residentDrownComeBack/time.Minute)))
+	return false
+}
+
+// residentWaterRouteWait reports a water route the resident left for lack
+// of breath a short while ago.
+func (w *World) residentWaterRouteWait(e *entity, destinationFloor int) bool {
+	return waterFloors[destinationFloor] && w.now().Before(e.aiActor.resident.waterComeBack)
+}
+
+// residentWaterTransportBlocked: the training transport into the water
+// waits out the hold after a drowning exit. A resident without grass may go
+// in; the fish drop it within a few fights (owner, 12-11).
+func (w *World) residentWaterTransportBlocked(e *entity, stop trainingTransportStop) bool {
+	if w.residentWaterRouteWait(e, stop.floor) {
+		w.bumpSpotDiag("water_hold:transport")
+		return true
+	}
+	return false
+}
+
+// stepPlayerWaterBreath is the same rule inside an assist training task.
+func (w *World) stepPlayerWaterBreath(e *entity, task *playerAssistTask) bool {
+	if !w.drowning(e) {
+		return false
+	}
+	maxHP, _ := w.maxHPMP(e)
+	if hp := e.char.HP; hp < 0 || hp*100 >= maxHP*residentDrownLeavePercent {
+		task.sendStatus(e, "running", "水中呼吸已用完：鱼鳃草进入后打怪会掉落，记得及时吃", false)
+		return false
+	}
+	w.pausePlayerAssistTask(e, "没有鱼鳃草，缺氧扣血后耐久过低，请先离开水下；鱼鳃草进入后打怪会掉落，记得及时吃")
+	return true
 }
