@@ -22,6 +22,7 @@ type aiResident struct {
 	stall                        residentStall
 	waitCap                      residentWaitCap
 	decision                     residentDecisionPoint
+	workLedger                   *residentWorkLedger // #615
 	downGuard                    residentDownGuard
 	petSwap                      *residentPetSwapHold // #610: a pet_swap the normal pet choice keeps
 	assistTravel                 residentAssistTravel
