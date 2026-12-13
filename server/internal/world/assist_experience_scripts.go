@@ -79,7 +79,7 @@ func (w *World) experienceScriptOrder(s experienceScriptSpec) (supplyLine, bool)
 			continue
 		}
 		for _, good := range w.npcShopGoods(shop) {
-			if good.def == nil || good.def.ID != s.Item || good.price != s.Price || good.fame != 0 ||
+			if good.def == nil || good.def.ID != s.Item || good.price != s.Price || good.fame > 0 ||
 				!contractItemMatches(good.def, item) {
 				continue
 			}
