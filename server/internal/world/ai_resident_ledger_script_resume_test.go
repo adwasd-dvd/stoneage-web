@@ -152,6 +152,24 @@ func runResidentLedgerFlight(t *testing.T, w *World, e *entity, now *time.Time, 
 	if stats.ResumeQueued != 0 || stats.Resumed != 0 {
 		t.Fatal("the ledger queued or resumed work before the purchase")
 	}
+	if w.residentSupplySharingEnabled() {
+		// Refused starts must leave the same checkpoint available for a real purchase.
+		bank := r.decision.experienceFor(e)
+		remedy := residentScriptRemedy{kind: remedyBuy, count: 1, npc: e, good: shopGood{def: awayDef, price: price}}
+		retry := r.nextSupplyRetry
+		for _, busy := range []bool{false, true} {
+			if busy {
+				r.sharedAssist = &residentSharedAssist{}
+			} else {
+				r.nextSupplyRetry = now.Add(time.Minute)
+			}
+			if w.prepareResidentScript(e, program, remedy) || bank.supply != nil || bank.supplyTries != 0 {
+				t.Fatalf("refused supply counted as a trial (busy=%t)", busy)
+			}
+			r.sharedAssist = nil
+			r.nextSupplyRetry = retry
+		}
+	}
 	var fillersClosed uint64 = 1
 	if len(throughPlanner) > 0 && throughPlanner[0] {
 		w.EnableResidentLedgerModel()

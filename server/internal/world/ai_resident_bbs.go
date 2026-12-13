@@ -189,6 +189,7 @@ func (w *World) EnableResidentBBS() error {
 		}
 		if post.Experience != nil {
 			// Independent witnesses are intentionally kept in memory.
+			post.Experience.loadedGood, post.Experience.loadedFailed = post.Succeeded, post.Failed
 			post.Experience.Reliable = false
 		}
 		bbs.posts = append(bbs.posts, &post)

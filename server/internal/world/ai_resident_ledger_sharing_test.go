@@ -112,3 +112,28 @@ func TestResidentSupplyExperienceRequiresCurrentAffordableMissingItem(t *testing
 		}
 	})
 }
+
+func TestResidentSupplyWithdrawalSurvivesReload(t *testing.T) {
+	w, _, _ := setup(t)
+	var residents []*entity
+	w.Do(func() {
+		var now *time.Time
+		residents, now = bbsResidents(t, w, 2, true)
+		w.publishResidentBBS(&ResidentBBSPost{Board: residentExperienceBoard, Created: now.Unix(), Succeeded: 3, Failed: 2, Experience: &residentSupplyExperiencePost{}})
+	})
+	if !w.Flush(time.Minute) {
+		t.Fatal("post was not saved")
+	}
+	w.Do(func() {
+		if err := w.EnableResidentBBS(); err != nil {
+			t.Fatal(err)
+		}
+		post := w.aiActors.bbs.posts[0]
+		for _, e := range residents {
+			w.recordResidentSupplyWitness(e, post, ResidentBBSResultGood, 1)
+			if post.Failed != 2 || post.Succeeded != 3 || post.Experience.Reliable {
+				t.Fatalf("withdrawn guide changed after reload: good=%d failed=%d reliable=%t", post.Succeeded, post.Failed, post.Experience.Reliable)
+			}
+		}
+	})
+}

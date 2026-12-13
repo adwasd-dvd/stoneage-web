@@ -30,13 +30,15 @@ type residentSupplyExperienceKey struct {
 }
 
 type residentSupplyExperiencePost struct {
-	Key           residentSupplyExperienceKey `json:"key"`
-	FloorName     string                      `json:"floorName"`
-	ShopFloorName string                      `json:"shopFloorName"`
-	ItemName      string                      `json:"itemName"`
-	MinCost       int                         `json:"minCost"`
-	MaxCost       int                         `json:"maxCost"`
-	Reliable      bool                        `json:"reliable"`
+	// Anonymous totals at load time. Witness identities stay in memory only.
+	loadedGood, loadedFailed int
+	Key                      residentSupplyExperienceKey `json:"key"`
+	FloorName                string                      `json:"floorName"`
+	ShopFloorName            string                      `json:"shopFloorName"`
+	ItemName                 string                      `json:"itemName"`
+	MinCost                  int                         `json:"minCost"`
+	MaxCost                  int                         `json:"maxCost"`
+	Reliable                 bool                        `json:"reliable"`
 }
 
 type residentSupplyExperienceAttempt struct {
@@ -66,7 +68,7 @@ func (w *World) residentSupplySharingEnabled() bool {
 }
 
 func (w *World) beginResidentSupplyExperience(e *entity, p *activities.Script, r residentScriptRemedy) *residentSupplyExperienceAttempt {
-	if !w.residentSupplySharingEnabled() || r.kind != remedyBuy || r.good.def == nil || r.npc == nil ||
+	if !w.residentSupplySharingEnabled() || !e.aiActor.resident.canStartSupply(w.now()) || r.kind != remedyBuy || r.good.def == nil || r.npc == nil ||
 		r.count != 1 || r.good.price < 0 || r.good.price > residentSupplyExperienceBudget ||
 		r.good.price > w.residentDiscretionaryGold(e)/10 || w.aiActors.scripts[p.ID] != p {
 		return nil
@@ -236,8 +238,11 @@ func (w *World) recordResidentSupplyWitness(e *entity, post *ResidentBBSPost, re
 			failed++
 		}
 	}
-	post.Succeeded, post.Failed = good, failed
-	post.Experience.Reliable = good >= 2 && failed < 2
+	// Witnesses may overlap across restarts. Keep the previous totals as
+	// floors, but require fresh independent successes before trusting a guide.
+	post.Succeeded = max(post.Experience.loadedGood, good)
+	post.Failed = max(post.Experience.loadedFailed, failed)
+	post.Experience.Reliable = good >= 2 && post.Failed < 2
 	w.saveResidentBBSPost(post)
 }
 
