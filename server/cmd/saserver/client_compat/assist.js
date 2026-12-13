@@ -321,9 +321,9 @@ export class FieldAssist {
     this.resumeButton.onclick = () => {
       try {
         this.resumeCheckpoint(performance.now());
+      } catch (error) {
         if (this.checkpointOffer) this.resumeText.textContent = error.message;
         else this.show(error.message);
-        this.resumeText.textContent = error.message;
       }
     };
     this.discardButton = element("button", "放弃", resumeActions, { type: "button" });
