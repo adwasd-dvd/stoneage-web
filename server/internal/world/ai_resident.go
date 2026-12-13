@@ -49,6 +49,7 @@ type aiResident struct {
 	seaPetPrepUntil                  time.Time
 	abuPracticeTarget                int
 	abuPracticePet                   *Pet
+	abuPracticeInvestment            bool
 	nextCharmCare                    time.Time
 	nextBackupStorage                time.Time
 	practicePet, previousBattlePet   *Pet

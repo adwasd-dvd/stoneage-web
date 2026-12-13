@@ -561,6 +561,10 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 			return
 		}
 		if isResident(e) {
+			if x := w.ledgerTrainingReceipt(e, ledgerSellJunk); x != nil && x.task == task && x.quote.shop == line.shop && len(sold) == x.quote.fact.Recoverable && earned == x.quote.revenue {
+				x.sold = true
+				x.task = nil
+			}
 			w.recordAIProfile(e.aiActor, "补给", fmt.Sprintf("向%s卖出%s，腾出背包，得 %d 石币", line.shop.name, strings.Join(sold, "、"), earned))
 		}
 		task.sendStatus(e, "running", fmt.Sprintf("向%s卖出%s，得 %d 石币", line.shop.name, strings.Join(sold, "、"), earned), false)

@@ -10,6 +10,7 @@ import (
 // These are current-world quotes. An empty option means the gap is evidence
 // for planning or script revision only. Contract outputs describe expectations.
 type residentLedgerPlanningFacts struct {
+	Training   *residentTrainingFact      `json:"trainingPreparation,omitempty"`
 	Encounters bool                       `json:"encountersEnabled"`
 	DropRate   float64                    `json:"dropRate"`
 	ExpRate    float64                    `json:"expRate"`
