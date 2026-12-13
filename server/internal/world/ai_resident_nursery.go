@@ -696,6 +696,7 @@ func (w *World) stepResidentCommittedAbuPractice(e *entity) bool {
 	if !active || pet.Level >= r.abuPracticeTarget {
 		r.abuPracticeRoute, r.abuPracticeRouteUntil, r.abuPracticeTarget = "", time.Time{}, 0
 		r.abuPracticePet = nil
+		r.clearLedgerPetPractice()
 		if r.intent.Goal == "pet" {
 			r.intent, r.nextIntent = residentIntent{}, time.Time{}
 		}
@@ -720,7 +721,7 @@ func (w *World) commitResidentAbuPractice(e *entity, plan residentAbuPractice) {
 	pet := w.petAt(e, e.pets.Battle)
 	renewed := r.abuPracticeTarget == plan.target && r.abuPracticePet == pet &&
 		(plan.nextRoute == nil || r.abuPracticeRoute == plan.nextRoute.ID)
-	r.abuPracticeInvestment = false
+	r.clearLedgerPetPractice()
 	r.abuPracticeTarget, r.abuPracticePet = plan.target, pet
 	r.abuPracticeRouteUntil = w.now().Add(35 * time.Minute)
 	switch {

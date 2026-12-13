@@ -125,6 +125,18 @@ func TestResidentLedgerTrainingPet(t *testing.T) {
 			t.Errorf("practice not committed: %+v", stats)
 			return
 		}
+		// Recommitting the same plan cannot inherit the original receipt.
+		w.commitResidentAbuPractice(e, q.training.practice)
+		if l.planner.training != nil {
+			t.Error("replacement inherited stale receipt")
+			return
+		}
+		r.abuPracticeTarget, r.abuPracticePet, r.abuPracticeRoute = 0, nil, ""
+		r.abuPracticeRouteUntil = time.Time{}
+		if !w.applyResidentLedgerPlan(e, l, q) {
+			t.Error("fresh commitment rejected")
+			return
+		}
 		e.noenemy = 1
 		start := now
 		for range 600 {
@@ -183,7 +195,7 @@ func TestResidentLedgerTrainingModelRequest(t *testing.T) {
 	}
 	select {
 	case input := <-model.input:
-		if input.LedgerPlanFacts == nil || input.LedgerPlanFacts.Training == nil || input.LedgerPlanFacts.Training.Option != ledgerSellJunk || !slices.Contains(input.Options, ledgerSellJunk) || slices.Contains(input.Options, "wish/collector") {
+		if input.LedgerPlanFacts == nil || input.LedgerPlanFacts.Training == nil || input.LedgerPlanFacts.Training.Option != ledgerSellJunk || !slices.Equal(input.Options, []string{"keep", ledgerSellJunk}) {
 			t.Fatalf("training options %+v", input.Options)
 		}
 	case <-time.After(3 * time.Second):

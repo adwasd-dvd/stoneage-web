@@ -199,3 +199,12 @@ func (w *World) quoteTrainingSale(e, probe *entity, q *residentTrainingQuote) bo
 	}
 	return false
 }
+
+// A replacement commitment, even for the same pet in the same tick, no
+// longer belongs to the previous model decision.
+func (r *aiResident) clearLedgerPetPractice() {
+	r.abuPracticeInvestment = false
+	if l := r.workLedger; l != nil && l.planner.training != nil && l.planner.training.quote.fact.Option == ledgerRaisePet {
+		l.planner.training = nil
+	}
+}
