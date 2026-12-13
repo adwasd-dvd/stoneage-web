@@ -65,11 +65,15 @@ func (w *World) holdResidentAssist(e *entity, command proto.AssistTaskControl, t
 // holdResidentAssistGoal is holdResidentAssist that may run a training
 // destination as a goal segment (#532).
 func (w *World) holdResidentAssistGoal(e *entity, command proto.AssistTaskControl, title string, goal *activities.GoalCondition) (*residentSharedAssist, assistTaskResult) {
+	return w.holdResidentAssistDestination(e, command, title, goal, nil)
+}
+
+func (w *World) holdResidentAssistDestination(e *entity, command proto.AssistTaskControl, title string, goal *activities.GoalCondition, planned *residentTrainingDestination) (*residentSharedAssist, assistTaskResult) {
 	r := e.aiActor.resident
 	if r.sharedAssist != nil {
 		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonTaskActive, Detail: "已有脚本在执行"}
 	}
-	task, result := w.startAssistTaskGoal(e, command, goal)
+	task, result := w.startAssistTaskDestination(e, command, goal, planned)
 	if task == nil {
 		return nil, result
 	}

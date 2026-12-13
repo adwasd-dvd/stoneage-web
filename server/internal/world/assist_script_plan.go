@@ -1,0 +1,315 @@
+package world
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/proto"
+)
+
+const maxAssistPlanParts = 8
+
+// AssistScriptPlanPreview exposes ordered catalog IDs, choices per clause,
+// and the same contract information as the assist selector.
+type AssistScriptPlanPreview struct {
+	Parts      []string
+	Candidates [][]string
+	Preview    proto.AssistScript
+	Gap        string
+}
+
+type assistScriptPlan struct {
+	AssistScriptPlanPreview
+	destination residentTrainingDestination
+}
+
+// PreviewAssistScriptPlan reads either a goal or a selector's ordered IDs.
+func (w *World) PreviewAssistScriptPlan(charID int, goal string, parts []string) AssistScriptPlanPreview {
+	result := AssistScriptPlanPreview{Gap: "角色无法预览辅助"}
+	w.Do(func() {
+		e := w.players[charID]
+		if e == nil || e.aiActor != nil {
+			return
+		}
+		if len(parts) > 0 {
+			result = w.previewAssistScriptParts(e, parts).AssistScriptPlanPreview
+			return
+		}
+		result = w.planAssistScripts(e, goal).AssistScriptPlanPreview
+	})
+	return result
+}
+
+// ConfirmAssistScriptPlan starts the order explicitly selected by a player.
+// Status and ordinary assist controls belong to the same task executor.
+func (w *World) ConfirmAssistScriptPlan(charID int, parts []string) (started bool, detail string) {
+	detail = "角色无法启动辅助"
+	w.Do(func() {
+		e := w.players[charID]
+		if e == nil || e.aiActor != nil {
+			return
+		}
+		task, result := w.startAssistScriptPlan(e, parts, true, nil, 0)
+		started, detail = task != nil, result.Detail
+	})
+	return
+}
+
+// planAssistScripts accepts ordered Chinese goal clauses or exact catalog
+// IDs (including IDs supplied by the ledger). Unresolved clauses leave the
+// entire plan unexecutable.
+func (w *World) planAssistScripts(e *entity, request string) assistScriptPlan {
+	var plan assistScriptPlan
+	if utf8.RuneCountInString(request) > 256 {
+		plan.Gap = "目标过长"
+		return plan
+	}
+	request = strings.TrimSpace(request)
+	if p := w.aiActorsScript(request); p != nil {
+		return w.previewAssistScriptParts(e, []string{p.ID})
+	}
+	if rest, ok := strings.CutPrefix(request, "从"); ok {
+		if place, goal, found := strings.Cut(rest, "出发"); found {
+			if strings.TrimSpace(place) != w.assistFloorName(e.floor) {
+				plan.Gap = "角色当前地图与指定出发地不同"
+				return plan
+			}
+			request = strings.TrimLeft(goal, "，, ")
+		}
+	}
+	clauses := strings.Split(strings.NewReplacer("，", "\n", ",", "\n", "；", "\n", "然后", "\n", "再去", "\n去", "再", "\n").Replace(request), "\n")
+	if len(clauses) > maxAssistPlanParts {
+		plan.Gap = "连做段数过多"
+		return plan
+	}
+	var parts []string
+	for _, clause := range clauses {
+		query := strings.TrimSpace(clause)
+		if query == "" {
+			continue
+		}
+		for _, prefix := range []string{"先", "去", "补齐", "补充", "补", "到"} {
+			query = strings.TrimSpace(strings.TrimPrefix(query, prefix))
+		}
+		if query == "" {
+			continue
+		}
+		ids := w.assistGoalMatches(query)
+		plan.Candidates = append(plan.Candidates, ids)
+		switch len(ids) {
+		case 0:
+			plan.Gap = "脚本库缺少目标：" + query
+		case 1:
+			parts = append(parts, ids[0])
+		default:
+			if plan.Gap == "" {
+				plan.Gap = "请选择目标对应的脚本：" + query
+			}
+		}
+	}
+	if plan.Gap != "" {
+		return plan
+	}
+	resolved := w.previewAssistScriptParts(e, parts)
+	resolved.Candidates = plan.Candidates
+	return resolved
+}
+
+func (w *World) assistGoalMatches(query string) []string {
+	var exact, partial []string
+	lowerQuery := strings.ToLower(query)
+	for _, p := range w.assistPrograms {
+		if strings.EqualFold(p.ID, query) {
+			return []string{p.ID}
+		}
+		if strings.EqualFold(p.Title, query) {
+			exact = append(exact, p.ID)
+			continue
+		}
+		if p.Contract == nil {
+			continue
+		}
+		fields := append([]string{p.Title}, w.contractProducesText(p.Contract.Produces)...)
+		if slices.ContainsFunc(fields, func(field string) bool {
+			return strings.Contains(strings.ToLower(field), lowerQuery)
+		}) {
+			partial = append(partial, p.ID)
+		}
+	}
+	if len(exact) > 0 {
+		partial = exact
+	}
+	slices.Sort(partial)
+	return slices.Compact(partial)
+}
+
+func (w *World) previewAssistScriptParts(e *entity, parts []string) (plan assistScriptPlan) {
+	plan.Parts = slices.Clone(parts)
+	if len(parts) == 0 || len(parts) > maxAssistPlanParts {
+		plan.Gap = "请选择一至八段脚本"
+		return
+	}
+	byID := make(map[string]*activities.Script, len(w.assistPrograms))
+	for _, p := range w.assistPrograms {
+		byID[p.ID] = p
+	}
+	for _, id := range parts {
+		if p := byID[id]; p == nil || p.Contract == nil || p.Unavailable != "" {
+			plan.Gap = "目录缺少可校验的脚本：" + id
+			return
+		}
+	}
+	p := byID[parts[0]]
+	if len(parts) > 1 {
+		id := "assist-planned-chain"
+		for byID[id] != nil {
+			id += "-"
+		}
+		var err error
+		p, err = activities.Stitch(activities.StitchSpec{ID: id, Title: "脚本连做", Parts: parts}, byID)
+		if err != nil {
+			plan.Gap = err.Error()
+			return
+		}
+	}
+	plan.Preview = proto.AssistScript{ID: p.ID, Title: p.Title, Category: p.Category}
+	w.describeScriptContract(e, p, &plan.Preview)
+	plan.Preview.GoldBudget = p.Contract.Consumes.Gold
+	if start := p.Requirements().At; start != nil && e.floor != start.Floor {
+		plan.Preview.Missing = append(plan.Preview.Missing, "请先到起点："+w.assistFloorName(start.Floor))
+	}
+	seen := make(map[string]bool)
+	for i, id := range parts {
+		part := byID[id]
+		if gap := validateAssistPlanScript(id, byID, seen, 0); gap != "" {
+			plan.Gap = gap
+			return
+		}
+		route, err := w.compileScript2Route(part, byID)
+		if err != nil {
+			plan.Gap = fmt.Sprintf("%s：%s", part.Title, err)
+			return
+		}
+		if len(parts) > 1 && part.Goal != nil {
+			plan.Gap = part.Title + "：独立目标段暂不能嵌入连做"
+			return
+		}
+		if i < len(parts)-1 {
+			if route.Destination.Encounter > 0 || part.Contract.Produces.XP {
+				plan.Gap = part.Title + "：训练或目标段只能排在末尾"
+				return
+			}
+			start := byID[parts[i+1]].Requirements().At
+			end := route.Destination
+			if end.Floor != start.Floor || !w.assistPlanJoinReachable(e, end, start.Anchor) {
+				plan.Gap = part.Title + "：实际终点无法步行接到下一段起点"
+				return
+			}
+		}
+	}
+	route, err := w.compileScript2Route(p, byID)
+	if err != nil {
+		plan.Gap = err.Error()
+		return
+	}
+	plan.destination = residentTrainingDestination{name: p.Title, level: max(1, p.Requirements().CharLevel),
+		floor: route.Destination.Floor, anchor: aiWaypoint{x: route.Destination.At[0], y: route.Destination.At[1]},
+		script: route, program: p}
+	plan.Preview.Native = true
+	plan.Preview.Reason = w.playerTrainingBlock(e, plan.destination)
+	return
+}
+
+// Validate the actual calls as well as each top-level ID. A composite
+// can otherwise hide an unavailable or repeated child from the preview.
+func validateAssistPlanScript(id string, byID map[string]*activities.Script, seen map[string]bool, depth int) string {
+	if seen[id] {
+		return "连做重复使用脚本或存在循环：" + id
+	}
+	if depth > 4 || len(seen) >= 64 {
+		return "连做组合超过执行限制"
+	}
+	p := byID[id]
+	if p == nil || p.Contract == nil || p.Unavailable != "" {
+		return "目录缺少可校验的脚本：" + id
+	}
+	seen[id] = true
+	c := p.Contract
+	if c.Consumes.Gold != 0 || len(c.Consumes.Items) > 0 || len(c.Produces.Items) > 0 ||
+		len(c.Produces.Events) > 0 || len(c.Produces.Supplies) > 0 || len(c.Produces.Pets) > 0 {
+		return p.Title + "：共用路线执行器缺少该段资源动作"
+	}
+	if depth > 0 && p.Goal != nil {
+		return p.Title + "：组合内的独立目标段暂不能连做"
+	}
+	for _, line := range p.Code {
+		if len(line) > 0 && line[0] == "run" {
+			if gap := validateAssistPlanScript(scriptArg(line, 1), byID, seen, depth+1); gap != "" {
+				return gap
+			}
+		}
+	}
+	return ""
+}
+
+func (w *World) assistPlanJoinReachable(e *entity, end activities.RouteDestination, next activities.Point) bool {
+	if end.At == next {
+		return true
+	}
+	walker := *e
+	walker.floor = end.Floor
+	return len(w.findAIResidentPath(&walker, end.At[0], end.At[1], aiWaypoint{x: next[0], y: next[1]}, 400, false)) > 0
+}
+
+// startAssistScriptPlan rechecks the confirmed order against current world
+// state. The resident caller supplies its ledger authorization for each
+// part and the current spending limit.
+func (w *World) startAssistScriptPlan(e *entity, parts []string, confirmed bool, authorized func(string) bool, goldLimit int) (*playerAssistTask, assistTaskResult) {
+	fail := func(reason assistTaskReason, detail string) (*playerAssistTask, assistTaskResult) {
+		return nil, assistTaskResult{State: assistTaskFailed, Reason: reason, Detail: detail}
+	}
+	if e == nil || w.players[e.id] != e || e.aiActor != nil && e.aiActor.resident == nil {
+		return fail(assistReasonUnavailable, "角色无法启动辅助")
+	}
+	if len(parts) == 0 || len(parts) > maxAssistPlanParts {
+		return fail(assistReasonUnavailable, "请选择一至八段脚本")
+	}
+	if e.aiActor == nil {
+		if !confirmed {
+			return fail(assistReasonConfirmation, "请先确认连做顺序及费用")
+		}
+	} else {
+		for _, id := range parts {
+			if authorized == nil || !authorized(id) {
+				return fail(assistReasonUnavailable, "台账任务未授权脚本："+id)
+			}
+		}
+		goldLimit = min(goldLimit, w.residentDiscretionaryGold(e))
+	}
+	plan := w.previewAssistScriptParts(e, parts)
+	if plan.Gap != "" {
+		return fail(assistReasonUnavailable, plan.Gap)
+	}
+	if d := plan.destination; e.floor != d.program.Requirements().At.Floor {
+		return fail(assistReasonPath, "请先到连做脚本的起始地图")
+	}
+	if plan.Preview.GoldBudget > goldLimit {
+		return fail(assistReasonBudget, "连做超出石币预算")
+	}
+	d := plan.destination
+	if code, detail := w.playerTrainingObstruction(e, d); code != "" {
+		return fail(code, detail)
+	}
+	command := proto.AssistTaskControl{ID: d.program.ID, GoldLimit: goldLimit}
+	if e.aiActor == nil {
+		return w.startAssistTaskDestination(e, command, nil, &d)
+	}
+	run, result := w.holdResidentAssistDestination(e, command, d.name, nil, &d)
+	if run == nil {
+		return nil, result
+	}
+	return run.task, result
+}

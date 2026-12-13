@@ -1,0 +1,139 @@
+package world
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"sa/server/internal/activities"
+)
+
+func TestAssistScriptPlanRunsOrderedCatalogParts(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "plan-human", 5106, 16, 16)
+	w.Enter(c, &fakeClient{})
+	id := int(c.ID)
+	w.Do(func() {
+		loadStitchedPilot(t, w)
+		w.players[id].noenemy = 1 << 30
+	})
+	plan := w.PreviewAssistScriptPlan(id, "先达那到福村，再去55级（福村--奇努伊）", nil)
+	want := []string{"s2-4eb6388c38ef", "s2-4345f718b24f"}
+	if plan.Gap != "" || !slices.Equal(plan.Parts, want) || len(plan.Preview.Chain) != 2 {
+		t.Fatalf("unexpected plan: %+v", plan)
+	}
+	w.Do(func() {
+		if _, result := w.startAssistScriptPlan(w.players[id], plan.Parts, false, nil, 0); result.Reason != assistReasonConfirmation {
+			t.Fatalf("unconfirmed plan: %+v", result)
+		}
+	})
+	if started, detail := w.ConfirmAssistScriptPlan(id, plan.Parts); !started {
+		t.Fatalf("plan did not start: %s", detail)
+	}
+	w.Do(func() {
+		e := w.players[id]
+		task := e.assistTask
+		now, clock := w.now(), w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		seenFuku := false
+		for range 3000 {
+			if e.floor == 6000 || e.assistTask != task {
+				break
+			}
+			now = now.Add(500 * time.Millisecond)
+			e.stepTokens = StepBurst
+			w.tickPlayerAssistTasks()
+			seenFuku = seenFuku || e.floor == 5000
+		}
+		if !seenFuku || e.floor != 6000 {
+			t.Fatalf("chain did not pass through both maps: floor=%d, outcome=%+v", e.floor, task.result())
+		}
+	})
+}
+
+func TestAssistScriptPlanRejectsAmbiguityMissingAndCycles(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "plan-gaps", 5106, 16, 16)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		loadStitchedPilot(t, w)
+		e := w.players[int(c.ID)]
+		first := w.aiActorsScript("s2-4eb6388c38ef")
+		other := *first
+		other.ID = "similar"
+		w.assistPrograms = append(w.assistPrograms, &other)
+		if plan := w.planAssistScripts(e, first.Title); len(plan.Candidates) != 1 || len(plan.Candidates[0]) != 2 || plan.Gap == "" || len(plan.Parts) != 0 {
+			t.Fatalf("ambiguity: %+v", plan)
+		}
+		if plan := w.planAssistScripts(e, "先补羽毛，再去英雄岛做任务"); plan.Gap == "" || len(plan.Parts) != 0 {
+			t.Fatalf("invented a chain: %+v", plan)
+		}
+		for _, parts := range [][]string{{first.ID, first.ID}, {first.ID, other.ID}, {first.ID, "absent"}} {
+			if plan := w.previewAssistScriptParts(e, parts); plan.Gap == "" {
+				t.Fatalf("accepted invalid order %v", parts)
+			}
+		}
+		loop := other
+		loop.ID, loop.Code = "loop", [][]string{{"run", "loop"}}
+		w.assistPrograms = append(w.assistPrograms, &loop)
+		if plan := w.previewAssistScriptParts(e, []string{loop.ID}); !strings.Contains(plan.Gap, "循环") {
+			t.Fatalf("accepted recursive script: %+v", plan)
+		}
+	})
+}
+
+func TestAssistScriptPlanResidentAuthorizationAndFailure(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		_, e, first := sharedAssistResidentFixture(t, w)
+		second := *first
+		second.ID = "plan-return"
+		c := *first.Contract
+		c.Requires.At, c.Produces.At = first.Contract.Produces.At, first.Contract.Requires.At
+		second.Contract = &c
+		second.Floor, second.Anchor = e.floor, c.Requires.At.Anchor
+		second.Entries = []activities.ScriptEntry{{Floor: e.floor, Anchor: second.Anchor}}
+		second.Code = [][]string{first.Code[0], first.Code[3], first.Code[1], {"end"}}
+		w.assistPrograms = append(w.assistPrograms, &second)
+		parts := []string{first.ID, second.ID}
+		if _, result := w.startAssistScriptPlan(e, parts, false, func(id string) bool { return id == first.ID }, 0); result.Reason != assistReasonUnavailable {
+			t.Fatalf("missing authorization: %+v", result)
+		}
+		task, result := w.startAssistScriptPlan(e, parts, false, func(string) bool { return true }, 0)
+		if task == nil || e.aiActor.resident.sharedAssist == nil {
+			t.Fatalf("resident could not start: %+v", result)
+		}
+		originalFloor := e.floor
+		e.floor = -1
+		w.stepPlayerAssistTraining(e, task)
+		e.floor = originalFloor
+		if task.result().Reason != assistReasonPath || task.training.step != 0 {
+			t.Fatalf("blocked route advanced: %+v", task.result())
+		}
+		if w.stepResidentSharedAssist(e) || e.aiActor.resident.sharedAssist != nil {
+			t.Fatal("blocked chain failed to return control to resident planning")
+		}
+		task, result = w.startAssistScriptPlan(e, parts, false, func(string) bool { return true }, 0)
+		if task == nil {
+			t.Fatalf("resident could not retry: %+v", result)
+		}
+		now, clock := w.now(), w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		visited := false
+		for range 100 {
+			now = now.Add(time.Second)
+			e.stepTokens = StepBurst
+			w.tickPlayerAssistTasks()
+			visited = visited || (activities.Point{e.x, e.y}) == first.Contract.Produces.At.Anchor
+			if e.assistTask == nil {
+				break
+			}
+		}
+		if !visited || task.result().State != assistTaskCompleted {
+			t.Fatalf("resident did not finish both parts: visited=%v, outcome=%+v", visited, task.result())
+		}
+	})
+}
