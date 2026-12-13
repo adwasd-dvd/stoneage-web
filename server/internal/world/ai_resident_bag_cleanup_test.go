@@ -90,6 +90,23 @@ func TestResidentSellsJunkAtHomeShopOnResupplyTrip(t *testing.T) {
 		if offer.shop == nil || door.exitFloor != offer.shop.floor {
 			t.Fatal("the resupply trip should include a shop sale for the junk")
 		}
+		recipe := fmt.Sprintf(`["craft_process","100","100|101","%d","%d"]`, valuable.ID, valuable.ID)
+		before, balance := *e.inv, e.char.Gold
+		if !loadCleanupProgram(t, w, path, recipe) {
+			return
+		}
+		if protected, _ := w.residentBestTownSale(e); protected.shop != nil {
+			t.Error("protected ingredients alone should not trigger a shop trip")
+		}
+		if !loadCleanupProgram(t, w, path, `["end"]`) {
+			return
+		}
+		if restored, entry := w.residentBestTownSale(e); restored.shop != offer.shop || entry.exitFloor != door.exitFloor {
+			t.Error("removing the recipe should restore the original shop route")
+		}
+		if *e.inv != before || e.char.Gold != balance {
+			t.Error("planning a sale changed inventory slots or gold")
+		}
 		if !w.walkResidentTownMarket(e, 0) {
 			t.Fatal("a resident in the village on its resupply trip should head to the buyer")
 		}
@@ -106,7 +123,7 @@ func TestResidentSellsJunkAtHomeShopOnResupplyTrip(t *testing.T) {
 
 		// A recipe loaded after choosing the shop must still protect its inputs.
 		first := e.inv[bag]
-		if !loadCleanupProgram(t, w, path, fmt.Sprintf(`["craft_process","100","100|101","%d","%d"]`, valuable.ID, valuable.ID)) {
+		if !loadCleanupProgram(t, w, path, recipe) {
 			return
 		}
 		if w.sellResidentJunk(e) || e.inv[bag] != first || e.char.Gold != gold {
