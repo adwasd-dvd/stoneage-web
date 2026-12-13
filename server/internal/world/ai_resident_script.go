@@ -114,8 +114,10 @@ type residentScriptExperience struct {
 }
 
 type residentScriptRun struct {
+	experienceDraft *experienceScriptDraft
 	residentScriptFrame
 	entryID                    string
+	ledgerPlanNoted            bool
 	recruitment                *residentRecruitment
 	travelQuest                string
 	activityID                 string
@@ -363,7 +365,19 @@ func (w *World) stepResidentScript(e *entity) bool {
 			w.retryResidentScript(e, "分支循环没有原生动作或等待", "")
 			return r.script != nil
 		}
-		if w.executeResidentScriptLine(e, run, line[0], line[1:]) {
+		var feather *Item
+		before, floor := 0, e.floor
+		if d := r.experienceDraft; d != nil && line[0] == "useitem" && d.spec.Source == run.entryID {
+			_, feather = w.residentScriptNamedItem(e, scriptArg(run.args(e, line[1:]), 0))
+			if feather != nil && feather.ID == d.spec.Item {
+				before = w.countItem(e, feather.ID)
+			}
+		}
+		acted := w.executeResidentScriptLine(e, run, line[0], line[1:])
+		if before > 0 && r.script == run {
+			w.experienceFeatherUse(e, run, feather, before, floor)
+		}
+		if acted {
 			return r.script != nil
 		}
 	}
@@ -518,11 +532,12 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 	r := e.aiActor.resident
 	run := r.script
 	kind := "脚本暂停"
+	useful := false
 	if complete {
 		kind = "脚本结束"
 		outcome := w.observeResidentScriptOutcome(e)
 		travel := residentScriptIsTransport(run.script)
-		useful := outcome.XP > 0 || outcome.Levels > 0 || outcome.Rebirths > 0 || outcome.Gold > 0 || len(outcome.Pets) > 0 ||
+		useful = outcome.XP > 0 || outcome.Levels > 0 || outcome.Rebirths > 0 || outcome.Gold > 0 || len(outcome.Pets) > 0 ||
 			len(outcome.ItemIDs) > 0 || outcome.StoredPets > 0 || outcome.QuestChanged || travel && e.floor != run.entryFloor
 		if run.entryID == residentForageScript.ID {
 			useful = outcome.Gold > 0
@@ -538,6 +553,7 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 			useful = true
 		}
 		w.rememberResidentScriptOutcome(e, useful)
+		w.settleExperienceDraft(e, run)
 		reason += " · " + w.residentScriptOutcomeText(outcome)
 		if program := w.aiActors.scripts[run.entryID]; program != nil && program.Contract != nil {
 			measure := measureScriptRun(e, run.entryGold, run.entryItems, w.now().Sub(run.entryAt).Minutes())
@@ -568,6 +584,8 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 		}
 		r.decision.markUnavailable(id, w.now())
 	}
+	w.failResidentSupplyRun(e, run)
+	w.noteResidentWorkScriptEnd(e, run, reason, complete, useful)
 	run.practice.restore(w, e)
 	r.script = nil
 	e.aiActor.goal = ""
@@ -611,6 +629,15 @@ func (w *World) retryResidentScript(e *entity, reason, branch string) {
 		}
 		run.backtrack = true
 		run.retry = now.Add(time.Duration(run.retries) * time.Second)
+		return
+	}
+	// Keep a recoverable item shortage in the ledger's normal supply path.
+	// A route failure hold would prevent both the filler and its queued resume.
+	if w.residentScriptCanHandBackMissingItem(e, run, reason) {
+		w.finishResidentScript(e, reason, false)
+		if b := r.workLedger.block("script:" + run.entryID); b != nil && b.Reason == residentBlockItem && b.At.Equal(now) {
+			b.checkpoint = &residentItemCheckpoint{run: run, floor: e.floor}
+		}
 		return
 	}
 	var instruction string

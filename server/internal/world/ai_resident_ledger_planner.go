@@ -1,0 +1,539 @@
+package world
+
+import (
+	"cmp"
+	"context"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+)
+
+const (
+	residentLedgerPlanDeadline    = 30 * time.Second
+	residentLedgerPlanRetry       = 15 * time.Second
+	residentLedgerPlanGap         = time.Minute
+	residentLedgerPlanEventWindow = 10 * time.Minute
+	residentLedgerPlanMargin      = .5
+)
+
+const residentLedgerPlannerPrompt = "台账规划：根据 ledger 里的目标和暂停、ledgerPlanGaps 缺项、ledgerPlanFailure 最近失败与 ledgerPlanFacts 当前游戏事实，选择 options 里的一个完整 ID。action/ 是规则已筛过的下一步，action/supply/ 是按原生来源核对的补给报价；expectedProduces 是脚本声明的预期产物，未知来源或能力缺失仅作诊断。愿望可以选 wish/ 提高已有愿望的优先级。缺项未解决时只能选其他已提供的动作，不得自行指定交易、价格、步骤或新愿望。keep 表示保留规则计划。只输出含 goal 的 JSON。"
+
+type residentLedgerPlanEvents uint8
+
+const (
+	ledgerPlanLife residentLedgerPlanEvents = 1 << iota
+	ledgerPlanCompleted
+	ledgerPlanChanged
+	ledgerPlanBlocked
+	ledgerPlanReview
+)
+
+func (events residentLedgerPlanEvents) label() string {
+	var labels []string
+	for i, label := range []string{"本世开始", "目标完成", "重要状态变化", "持续受阻", "定期复盘"} {
+		if events&(1<<i) != 0 {
+			labels = append(labels, label)
+		}
+	}
+	return strings.Join(labels, "、")
+}
+
+type residentLedgerPlanStats struct {
+	TrainingOffers       uint64 `json:"training_offers"`
+	TrainingPreparations uint64 `json:"training_preparations"`
+	TrainingRouteStarts  uint64 `json:"training_route_starts"`
+	TrainingPetLevels    uint64 `json:"training_pet_levels"`
+
+	SupplyGold            uint64  `json:"supply_gold"`
+	SuppliesBought        uint64  `json:"supplies_bought"`
+	SuppliesWithdrawn     uint64  `json:"supplies_withdrawn"`
+	SupplyFailed          uint64  `json:"supply_failed"`
+	Enabled               bool    `json:"enabled"`
+	Calls                 uint64  `json:"calls"`
+	Life                  uint64  `json:"life"`
+	Completed             uint64  `json:"completed"`
+	Changed               uint64  `json:"changed"`
+	Blocked               uint64  `json:"blocked"`
+	Reviews               uint64  `json:"reviews"`
+	Budget                uint64  `json:"budget"`
+	Timeout               uint64  `json:"timeout"`
+	Stale                 uint64  `json:"stale"`
+	Invalid               uint64  `json:"invalid"`
+	Kept                  uint64  `json:"kept"`
+	Wishes                uint64  `json:"wishes"`
+	Dispatched            uint64  `json:"dispatched"`
+	DispatchFailed        uint64  `json:"dispatch_failed"`
+	ScriptCompleted       uint64  `json:"script_completed"`
+	ScriptFailed          uint64  `json:"script_failed"`
+	AssistCompleted       uint64  `json:"assist_completed"`
+	AssistFailed          uint64  `json:"assist_failed"`
+	PartiesFormed         uint64  `json:"parties_formed"`
+	AidSettled            uint64  `json:"aid_settled"`
+	QuestsCompleted       uint64  `json:"quests_completed"`
+	ScriptNetGold         int64   `json:"script_net_gold"`
+	GoldSpentAtDispatch   uint64  `json:"gold_spent_at_dispatch"`
+	PointsSpentAtDispatch float64 `json:"points_spent_at_dispatch"`
+}
+
+type residentLedgerPlanState struct {
+	training                   *residentTrainingReceipt
+	events                     residentLedgerPlanEvents
+	until, next                time.Time
+	pending                    *residentLedgerPlanRequest
+	observed                   bool
+	trans, level, pets, quests int
+	cashReady                  bool
+	blocks                     map[string]residentLedgerPlanBlock
+	recentFailure              string
+	wish                       string
+	assist                     *residentSharedAssist
+	dispatching                residentLedgerBidID
+	script                     *residentScriptRun
+}
+
+type residentLedgerPlanGapBrief struct {
+	Goal     string `json:"goal"`
+	Reason   string `json:"reason"`
+	Gold     int    `json:"requiredGold,omitempty"`
+	Item     string `json:"item,omitempty"`
+	Count    int    `json:"requiredCount,omitempty"`
+	Failures int    `json:"failures"`
+}
+
+type residentLedgerPlanBlock struct {
+	since       time.Time
+	reason      string
+	gold, count int
+}
+
+type residentLedgerPlanRequest struct {
+	blocked                     bool
+	training                    *residentTrainingQuote
+	deadline                    time.Time
+	floor, lifeLevel, lifeTrans int
+	goal                        residentLedgerBidID
+	intentUntil                 time.Time
+	options                     []string
+	supply                      map[string]residentLedgerSupplyQuote
+	reply                       string
+	replied, timedOut           bool
+}
+
+type residentLedgerBidID struct{ Goal, Quest, Script string }
+
+func residentLedgerBid(bid residentBid) residentLedgerBidID {
+	return residentLedgerBidID{bid.Goal, bid.Quest, bid.Script}
+}
+
+func (id residentLedgerBidID) option() string {
+	return "action/" + id.Goal + "/" + id.Quest + "/" + id.Script
+}
+
+// EnableResidentLedgerModel opts in before Run. The planner also requires
+// ledger on and the adaptive resident scheduler.
+func (w *World) EnableResidentLedgerModel() {
+	if w.aiActors != nil {
+		w.aiActors.ledgerPlanner = true
+	}
+}
+
+func (w *World) residentLedgerPlannerEnabled() bool {
+	return w.residentLedgerMode() == residentLedgerOn && w.aiActors.adaptiveTraining && w.aiActors.ledgerPlanner
+}
+
+func (p *residentLedgerPlanState) queue(events residentLedgerPlanEvents, now time.Time) {
+	p.events |= events
+	p.until = now.Add(residentLedgerPlanEventWindow)
+}
+
+func (w *World) observeResidentLedgerPlanner(e *entity, l *residentWorkLedger, now time.Time) {
+	if !w.residentLedgerPlannerEnabled() {
+		return
+	}
+	r := e.aiActor.resident
+	p := &l.planner
+	w.aiActors.workLedgerStats.Model.Enabled = true
+	pets, quests := residentLedgerPetKinds(e), residentLedgerQuestsDone(e)
+	cashReady := e.char.Gold >= w.residentCashReserve(e)+r.credit.Principal
+	var events residentLedgerPlanEvents
+	if !p.observed {
+		p.observed = true
+		events |= ledgerPlanLife
+	} else {
+		if e.char.Trans != p.trans || e.char.Level/5 != p.level/5 || pets != p.pets || cashReady != p.cashReady ||
+			e.char.Gold-l.lastGold >= residentLedgerGoldWindfall {
+			events |= ledgerPlanChanged
+		}
+		if quests > p.quests {
+			events |= ledgerPlanCompleted
+		}
+	}
+	p.trans, p.level, p.pets, p.quests, p.cashReady = e.char.Trans, e.char.Level, pets, quests, cashReady
+
+	// The training ladder records no_spot only after its own wait threshold.
+	// Other blocks qualify after persisting for a minute. Repeated reports of
+	// the same gap in one episode do not produce another request.
+	for _, block := range l.Blocked {
+		if !block.blocked(now) || block.Reason != residentBlockNoSpot && now.Sub(block.Since) < time.Minute {
+			continue
+		}
+		key := residentLedgerPlanBlock{block.Since, block.Reason, block.NeedGold, block.NeedCount}
+		if p.blocks[block.Key] != key {
+			if p.blocks == nil {
+				p.blocks = make(map[string]residentLedgerPlanBlock)
+			}
+			p.blocks[block.Key] = key
+			events |= ledgerPlanBlocked
+		}
+	}
+	for key := range p.blocks {
+		if l.block(key) == nil {
+			delete(p.blocks, key)
+		}
+	}
+	if events != 0 {
+		p.queue(events, now)
+	}
+}
+
+func (w *World) residentLedgerPlanReady(e *entity, l *residentWorkLedger) bool {
+	r := e.aiActor.resident
+	return !e.aiActor.retiring && e.aiActor.owner == nil && e.aiActor.entity == e && !e.busy() &&
+		!r.returning && r.defeats == 0 && e.assistTask == nil && r.sharedAssist == nil &&
+		r.script == nil && r.nativeRouteID == "" && r.trainingRoute == nil &&
+		l.Resume == nil && len(l.ResumeNext) == 0 && !w.residentWorkFillerPending(e)
+}
+
+func residentLedgerPlanSafe(best residentBid, state residentDecisionState) bool {
+	return best.Goal != "rest" && best.Goal != "build" && state.HP >= 75
+}
+
+// Allow a wider range of scored alternatives when a real goal is blocked.
+// In particular it cannot set a training destination, suppress rest or
+// emergency earnings, spend behavior points, or authorize an exchange.
+func (w *World) residentLedgerPlanBidAllowed(e *entity, bid, best residentBid, state residentDecisionState) bool {
+	if !residentLedgerPlanSafe(best, state) || bid.Rate <= 0 ||
+		w.residentWorkBlocked(e, bid) {
+		return false
+	}
+	if state.Gold < state.Reserve+state.Debt || state.ReviewShortfall > 0 {
+		return bid.Goal == "forage" && w.residentLedgerForageAvailable(e, state)
+	}
+	if bid.Goal == "forage" && w.residentLedgerActiveBlock(e, residentBlockGold) {
+		return w.residentLedgerForageAvailable(e, state)
+	}
+	if bid.Rate < best.Rate-residentLedgerPlanMargin && !w.residentLedgerActiveBlock(e, "") {
+		return false
+	}
+	switch bid.Goal {
+	case "team":
+		return e.party == nil && !noPartyFloor(e.floor) && !residentHasFreight(e) && w.residentSocialPeer(e) != nil
+	case "help", "craft":
+		return true
+	case "quest":
+		return bid.Quest != "" && !w.residentActivityRouteGap(e, bid.Quest)
+	case "script":
+		program := w.aiActors.scripts[bid.Script]
+		if program == nil || program.ID == residentRebirthScript.ID || residentScriptIsTransport(program) ||
+			residentFreightProgram(bid.Script) || residentDepositSpecies(program) != "" {
+			return false
+		}
+		remedies, blocked := w.residentScriptPreparation(e, program)
+		return blocked == nil && len(remedies) == 0
+	}
+	return false
+}
+
+func (l *residentWorkLedger) residentLedgerPlanWishAllowed(id string) bool {
+	x := l.find(residentTierLong, "wish:"+id)
+	return l.wishWeight(id) > 0 && residentWishTemplateByID(id) != nil && (x == nil || !residentWorkClosed(x.Status))
+}
+
+func (l *residentWorkLedger) residentLedgerPlanPreferredWish() string {
+	id := l.planner.wish
+	if id == "" {
+		return ""
+	}
+	weight := l.wishWeight(id)
+	if !l.residentLedgerPlanWishAllowed(id) {
+		id, weight = "", 0
+	}
+	for _, wish := range l.Wishes {
+		if wish.Weight > weight && l.residentLedgerPlanWishAllowed(wish.ID) {
+			id, weight = wish.ID, wish.Weight
+		}
+	}
+	return id
+}
+
+func (w *World) residentLedgerPlanWishBid(e *entity, l *residentWorkLedger, id string, ranking *[13]residentBid, state residentDecisionState) int {
+	if !l.residentLedgerPlanWishAllowed(id) {
+		return -1
+	}
+	return slices.IndexFunc(ranking[:], func(bid residentBid) bool {
+		return w.residentLedgerPlanBidAllowed(e, bid, ranking[0], state) &&
+			slices.Contains(residentWorkWishes(bid.Goal, bid.Script != "", programCategory(w, bid.Script)), id)
+	})
+}
+
+func promoteResidentLedgerBid(ranking *[13]residentBid, i int) {
+	bid := ranking[i]
+	copy(ranking[1:i+1], ranking[:i])
+	ranking[0] = bid
+}
+
+func (w *World) stepResidentLedgerPlanner(e *entity) bool {
+	if !w.residentLedgerPlannerEnabled() {
+		return false
+	}
+	r, now := e.aiActor.resident, w.now()
+	l := r.workLedger
+	if l == nil || l.fromPreviousLife(e) {
+		return false
+	}
+	p := &l.planner
+	stats := &w.aiActors.workLedgerStats.Model
+	if q := p.pending; q != nil {
+		switch {
+		case !now.Before(q.deadline) || q.timedOut:
+			p.pending = nil
+			stats.Timeout++
+		case p.events != 0 || q.floor != e.floor || q.lifeLevel != e.char.Level || q.lifeTrans != e.char.Trans ||
+			q.goal != residentLedgerBid(residentSelectedBid(r.intent)) || !q.intentUntil.Equal(r.intent.Until) || !w.residentLedgerPlanReady(e, l):
+			p.pending = nil
+			stats.Stale++
+		case q.replied:
+			p.pending = nil
+			return w.applyResidentLedgerPlan(e, l, q)
+		}
+		return false
+	}
+	if p.events == 0 || now.Before(p.next) || !w.residentLedgerPlanReady(e, l) {
+		return false
+	}
+	if !now.Before(p.until) {
+		p.events = 0
+		return false
+	}
+	w.askResidentLedgerPlanner(e, l, now)
+	return false
+}
+
+func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now time.Time) {
+	actor, brain := e.aiActor, w.aiActors.brain
+	p := &l.planner
+	p.next = now.Add(residentLedgerPlanRetry)
+	if brain == nil {
+		p.events = 0
+		return
+	}
+	if actor.planning {
+		return
+	}
+	select {
+	case brain.decisions <- struct{}{}:
+	default:
+		return
+	}
+	stats := &w.aiActors.workLedgerStats.Model
+	pool := aiModelPoolShared
+	if p.events&ledgerPlanBlocked != 0 {
+		pool = aiModelPoolStall
+	}
+	if _, full := brain.modelBudgetFull(now, pool); full || !actor.takeModelCall(now) {
+		<-brain.decisions
+		p.events = 0
+		stats.Budget++
+		return
+	}
+	brain.spendModelBudget(now, pool)
+	actor.planning = true
+	events := p.events
+	p.events, p.next = 0, now.Add(residentLedgerPlanGap)
+	state := w.residentDecisionState(e)
+	ranking := w.residentLedgerPlanRanking(e, state)
+	q := &residentLedgerPlanRequest{
+		blocked: events&ledgerPlanBlocked != 0, deadline: now.Add(residentLedgerPlanDeadline), floor: e.floor, lifeLevel: e.char.Level, lifeTrans: e.char.Trans,
+		goal: residentLedgerBid(residentSelectedBid(actor.resident.intent)), intentUntil: actor.resident.intent.Until, options: []string{"keep"},
+	}
+	input := w.actorObservation(e)
+	input.Name, input.Position, input.ActiveScript, input.NearbyScripts = "", [2]int{}, nil, nil
+	input.LedgerPlanFacts, q.supply = w.residentLedgerPlanFacts(e, l, ranking, state)
+	q.options = append(q.options, slices.Sorted(maps.Keys(q.supply))...)
+	if q.training = w.ledgerTrainingQuote(e, l, ranking[0], state); q.training != nil {
+		input.LedgerPlanFacts.Training = &q.training.fact
+		if option := q.training.fact.Option; option != "" {
+			q.options = append(q.options, option)
+			stats.TrainingOffers++
+		}
+	}
+	input.Reason, input.Ledger = events.label(), w.residentWorkLedgerBrief(e)
+	input.Goal = cmp.Or(l.current.Title, residentIntentName(actor.resident.intent.Goal))
+	input.ScoredOptions = new([13]residentBid)
+	// A training block with a verified remedy is a preparation decision.
+	// Keep native fallback and any confirmed supply offers, without diverting
+	// this request to unrelated quests or long-term wish changes.
+	if !q.blocked || q.training == nil || q.training.fact.Option == "" {
+		n := 0
+		for _, bid := range ranking {
+			if w.residentLedgerPlanBidAllowed(e, bid, ranking[0], state) {
+				q.options = append(q.options, residentLedgerBid(bid).option())
+				input.ScoredOptions[n] = bid
+				n++
+			}
+		}
+		for _, wish := range l.Wishes {
+			if l.residentLedgerPlanWishAllowed(wish.ID) && (!q.blocked || w.residentLedgerPlanWishBid(e, l, wish.ID, ranking, state) >= 0) {
+				q.options = append(q.options, "wish/"+wish.ID)
+			}
+		}
+	}
+	p.pending = q
+	input.Options = q.options
+	input.LedgerPlanFailure = p.recentFailure
+	for _, b := range l.Blocked {
+		if !b.blocked(now) {
+			continue
+		}
+		item := ""
+		if b.NeedCount > 0 {
+			item = b.NeedItem.Label()
+		}
+		input.LedgerPlanGaps = append(input.LedgerPlanGaps, residentLedgerPlanGapBrief{
+			Goal: b.Title, Reason: residentBlockReasonNames[b.Reason], Gold: b.NeedGold,
+			Item: item, Count: b.NeedCount, Failures: b.Failures,
+		})
+	}
+	stats.Calls++
+	if events&ledgerPlanLife != 0 {
+		stats.Life++
+	}
+	if events&ledgerPlanCompleted != 0 {
+		stats.Completed++
+	}
+	if events&ledgerPlanChanged != 0 {
+		stats.Changed++
+	}
+	if events&ledgerPlanBlocked != 0 {
+		stats.Blocked++
+	}
+	if events&ledgerPlanReview != 0 {
+		stats.Reviews++
+	}
+	w.aiActors.modelUsage.call(now, aiModelKindLedgerPlanner)
+	go func() {
+		defer func() { <-brain.decisions }()
+		deadline, cancel := context.WithTimeout(w.aiContext, 8*time.Second)
+		defer cancel()
+		ctx, usage := WithDialogueTokenUsage(deadline)
+		reply := w.askAIActor(ctx, brain, residentLedgerPlannerPrompt, input)
+		timedOut := deadline.Err() == context.DeadlineExceeded
+		if w.aiContext.Err() != nil {
+			return
+		}
+		w.post(func() {
+			w.aiActors.modelUsage.tokens(w.now(), aiModelKindLedgerPlanner, usage)
+			if actor.entity != e {
+				return
+			}
+			actor.planning = false
+			if actor.resident.workLedger == l && p.pending == q {
+				q.reply, q.replied, q.timedOut = strings.TrimSpace(reply.Goal), true, timedOut
+			}
+		})
+	}()
+}
+
+func (w *World) applyResidentLedgerPlan(e *entity, l *residentWorkLedger, q *residentLedgerPlanRequest) bool {
+	stats := &w.aiActors.workLedgerStats.Model
+	switch {
+	case !slices.Contains(q.options, q.reply):
+		stats.Invalid++
+		return false
+	case q.reply == "keep":
+		stats.Kept++
+		return false
+	}
+	state := w.residentDecisionState(e)
+	ranking := w.residentLedgerPlanRanking(e, state)
+	if q.training != nil && q.reply == q.training.fact.Option && q.reply != "" {
+		return w.applyLedgerTraining(e, l, q.training, ranking[0], state)
+	}
+	if offered, ok := q.supply[q.reply]; ok {
+		return w.applyResidentLedgerSupply(e, l, offered, ranking[0], state)
+	}
+	i := -1
+	if id, wish := strings.CutPrefix(q.reply, "wish/"); wish {
+		at := slices.IndexFunc(l.Wishes, func(w residentWish) bool { return w.ID == id && w.Weight > 0 })
+		if at < 0 || !l.residentLedgerPlanWishAllowed(id) || q.blocked && w.residentLedgerPlanWishBid(e, l, id, ranking, state) < 0 {
+			stats.Stale++
+			return false
+		}
+		best := 0
+		for j := range l.Wishes {
+			if l.Wishes[j].Weight > l.Wishes[best].Weight {
+				best = j
+			}
+		}
+		l.Wishes[best].Weight, l.Wishes[at].Weight = l.Wishes[at].Weight, l.Wishes[best].Weight
+		l.planner.wish = id
+		w.recordAIProfile(e.aiActor, "台账", "规划优先愿望："+residentWishTitle(id))
+		w.rebuildResidentWorkPlan(e, l, w.now())
+		w.saveAIActor(e)
+		stats.Wishes++
+		i = w.residentLedgerPlanWishBid(e, l, id, ranking, state)
+		if i < 0 {
+			return false
+		}
+	} else {
+		i = slices.IndexFunc(ranking[:], func(bid residentBid) bool {
+			return residentLedgerBid(bid).option() == q.reply && w.residentLedgerPlanBidAllowed(e, bid, ranking[0], state)
+		})
+		if i < 0 {
+			stats.Stale++
+			return false
+		}
+	}
+
+	r := e.aiActor.resident
+	oldIntent, oldAlternate := r.intent, r.alternateSpot
+	promoteResidentLedgerBid(ranking, i)
+	bid := ranking[0]
+	if !w.setResidentIntentRanking(e, bid.Goal, "台账规划 · "+bid.Reason, ranking, &state) {
+		stats.DispatchFailed++
+		return false
+	}
+	gold, points := e.char.Gold, r.ledger.Spent
+	party, aid, quests := e.party, r.helpPoints, residentLedgerQuestsDone(e)
+	l.planner.dispatching = residentLedgerBid(bid)
+	acted := w.runResidentScoredAction(e, bid)
+	l.planner.dispatching = residentLedgerBidID{}
+	stats.GoldSpentAtDispatch += uint64(max(0, gold-e.char.Gold))
+	stats.PointsSpentAtDispatch += max(0, r.ledger.Spent-points)
+	if acted {
+		stats.Dispatched++
+		if bid.Goal == "team" && party == nil && residentOwnTeam(e) {
+			stats.PartiesFormed++
+		}
+		if bid.Goal == "help" && r.helpPoints > aid {
+			stats.AidSettled++
+		}
+		if bid.Goal == "quest" && residentLedgerQuestsDone(e) > quests {
+			stats.QuestsCompleted++
+		}
+		if r.script != nil && residentBidWorkKey(bid) == w.residentCurrentWork(e).Key {
+			l.planner.script = r.script
+		}
+		if r.sharedAssist != nil && r.sharedAssist.id == bid.Script {
+			l.planner.assist = r.sharedAssist
+		}
+		return true
+	}
+	stats.DispatchFailed++
+	l.planner.recentFailure = residentIntentName(bid.Goal) + "：执行器当前未受理"
+	r.intent, r.alternateSpot = oldIntent, oldAlternate
+	w.saveAIActor(e)
+	// This action was already attempted in this scheduling slot.
+	return true
+}

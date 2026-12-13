@@ -65,6 +65,14 @@ func TestFamily(t *testing.T) {
 	if !strings.Contains(fmtMsgs(clm.take()), "你不是族长") {
 		t.Error("申请中的人不能改别人")
 	}
+	w.Family(l, "L|F|1")
+	if win, ok := find[*proto.NpcWindow](cll.take()); !ok || win.Seq != seqFmMessage2 || win.Buttons&BtnOK == 0 {
+		t.Fatalf("缺少族长需知：%+v", win)
+	}
+	w.NpcWindowReply(l, 0, seqFmMessage2, BtnOK, "")
+	if win, ok := find[*proto.NpcWindow](cll.take()); !ok || win.Kind != "fmmembers" || !strings.HasPrefix(win.Text, "0|族长甲|") || !strings.Contains(win.Text, "\n1|族员乙|") {
+		t.Fatalf("成员列表缺少族长或申请人：%+v", win)
+	}
 	w.Family(l, "M|族员乙|1|1")
 	msgs = clm.take()
 	if !strings.Contains(fmtMsgs(msgs), "恭喜你！族长甲已经审核完毕您的加入申请！") {
@@ -152,6 +160,12 @@ func TestFamily(t *testing.T) {
 	if !strings.Contains(fmtMsgs(cll.take()), "成功") {
 		t.Error("应做出邀请函")
 	}
+	w.Family(l, "L|L|2")
+	w.Do(func() {
+		if !w.hasItem(w.players[l], 19005) {
+			t.Error("应做出萨姆吉尔庄园骑乘证明")
+		}
+	})
 	w.Do(func() {
 		w.manorTax(&entity{floor: 1046}, 1000)
 		if w.fam.list[1].Gold != 300 {

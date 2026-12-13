@@ -181,7 +181,8 @@ func TestResidentKeepsSeaDeparturePetUntilTheSeaRoute(t *testing.T) {
 		e.char.Level, e.char.Charm = 54, 100
 		mainSlot := e.pets.Battle
 		strong := w.petAt(e, mainSlot)
-		strong.Level, strong.VariableAI = 40, -6000
+		// Below the safe battle line of 20: the sea gate needs only that (#633).
+		strong.Level, strong.VariableAI = 40, -9000
 		strong.Vital, strong.Str, strong.Tgh, strong.Dex = 9000, 14000, 9000, 7000
 		strong.HP = w.petMaxHP(strong)
 		loyal := *strong
@@ -192,9 +193,6 @@ func TestResidentKeepsSeaDeparturePetUntilTheSeaRoute(t *testing.T) {
 		e.pets.Pets[slot] = &loyal
 		if w.residentSeaPetRouteReady(e, mainSlot) || !w.residentSeaPetRouteReady(e, slot) {
 			t.Fatalf("scenario: strong loyalty %d, loyal loyalty %d", w.petLoyalty(e, strong), w.petLoyalty(e, &loyal))
-		}
-		if v, s := w.residentBattlePetValue(e, &loyal), w.residentBattlePetValue(e, strong); v*2 < s || v*115 > s*100 {
-			t.Fatalf("scenario: the reserve must be worthy but clearly weaker (reserve %d, strong %d)", v, s)
 		}
 		w.equipResidentSeaPet(e)
 		if e.pets.Battle != slot {

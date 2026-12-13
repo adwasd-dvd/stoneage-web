@@ -405,6 +405,19 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		}
 	}
 	t.step = index
+	// Route selection can jump to a nearer step. Only the executor advancing
+	// the exact blocked cursor is evidence of progress.
+	if q := task.help.progress; q != nil && q.plan.Checkpoint.Step >= 0 {
+		if index < 0 || q.plan.Checkpoint != w.assistHelpCheckpoint(e, task) {
+			task.help.progress = nil
+		} else {
+			defer func() {
+				if t.step == index+1 {
+					task.help.trainingAdvanced(q, step.Action)
+				}
+			}()
+		}
+	}
 	label := nativeRouteStepLabel(step, index)
 	if label == "" {
 		label = "前往练级点"
@@ -445,7 +458,7 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	case activities.RouteGate:
 		npc := w.residentActivityNPC(route)
 		if npc == nil {
-			w.pausePlayerAssistTask(e, "找不到路线指定的原生通关员")
+			w.pausePlayerAssistTaskFor(e, assistReasonNPC, "找不到路线指定的原生通关员")
 		} else if !goal.reached(e.x, e.y) {
 			w.walkPlayerAssistRoute(e, task, route, goal)
 		} else {
@@ -457,10 +470,11 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 			w.pausePlayerAssistTaskFor(e, assistReasonPath, "本服的原生入口已变更")
 			return
 		}
-		w.walkPlayerAssistRoute(e, task, route, goal)
-		if after := (assistRoutePoint{e.floor, e.x, e.y}); after != before && after == (assistRoutePoint{step.To, warp.ToX, warp.ToY}) {
-			t.step++
-		}
+		w.walkPlayerAssistRouteStep(e, task, route, goal, func() {
+			if after := (assistRoutePoint{e.floor, e.x, e.y}); after != before && after == (assistRoutePoint{step.To, warp.ToX, warp.ToY}) {
+				t.step++
+			}
+		})
 	case activities.RouteWalk:
 		if !goal.reached(e.x, e.y) {
 			w.walkPlayerAssistRoute(e, task, route, goal)
@@ -566,12 +580,12 @@ func (w *World) usePlayerTrainingGate(e *entity, task *playerAssistTask, npc *en
 		task.training.step++
 		return
 	}
-	// If the player handles a door themselves, reconnect from the actual position.
-	task.training.step = -1
 	if win := e.window; win != nil {
 		e.client.Send(&proto.NpcWindow{ID: win.npc, Seq: win.seq, Kind: win.kind, Text: win.text, Buttons: win.buttons})
 	}
-	w.pausePlayerAssistTask(e, result.describe("请手动处理通行窗口，再继续脚本"))
+	w.pausePlayerAssistTaskFor(e, assistReasonNPC, result.describe("请手动处理通行窗口，再继续脚本"))
+	// If the player handles a door themselves, reconnect from the actual position.
+	task.training.step = -1
 }
 
 func (w *World) recordPlayerAssistTrainingBattle(e *entity, ft *fight, result string) {

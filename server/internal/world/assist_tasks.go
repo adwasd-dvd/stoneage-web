@@ -13,6 +13,7 @@ import (
 const playerQuestPrefix = "quest:"
 
 type playerAssistTask struct {
+	experienceScript        *experienceScript
 	kind                    assistTaskKind // what the player or resident asked for; fixed at start
 	plan                    activities.Plan
 	caveCampaign            bool
@@ -49,6 +50,7 @@ type playerAssistTask struct {
 	after                   *gapFollowUp            // a fill order: what continues when it ends
 	start                   proto.AssistTaskControl // the start request, kept for a checkpoint (#659)
 	resumed                 *scriptCheckpoint       // the checkpoint this task continues
+	help                    assistHelpState
 }
 
 type assistTaskState string
@@ -77,6 +79,7 @@ const (
 	assistReasonBagFull      assistTaskReason = "bag_full"
 	assistReasonPath         assistTaskReason = "path_unreachable"
 	assistReasonBattleLost   assistTaskReason = "battle_lost"
+	assistReasonNPC          assistTaskReason = "npc_condition"
 	assistReasonAction       assistTaskReason = "action_required"
 	assistReasonStopped      assistTaskReason = "stopped"
 	assistReasonFailed       assistTaskReason = "execution_failed"
@@ -177,6 +180,7 @@ func (task *playerAssistTask) sendStatus(e *entity, state, detail string, force 
 	status := &proto.AssistTaskStatus{ID: id, Title: title, State: state, Detail: detail, Ticket: task.ticket}
 	if state == "paused" {
 		status.PauseKind = string(task.reason)
+		status.HelpID = task.help.pauseID
 		if task.resume.auto() {
 			status.Resume = "满足条件后自动继续：" + task.resume.describe()
 		}
@@ -201,6 +205,8 @@ func (task *playerAssistTask) identity() (id, title string) {
 		id, title = playerTrainingID(task.training.destination), task.training.destination.name
 	} else if task.rebirth != nil {
 		id, title = residentRebirthScript.ID, residentRebirthScript.Title
+	} else if task.experienceScript != nil {
+		id, title = task.experienceScript.program.ID, task.experienceScript.program.Title
 	} else if task.care != nil {
 		script := careScriptFor(task.care.kind)
 		id, title = script.ID, script.Title
@@ -304,10 +310,11 @@ func (w *World) startAssistTaskGoal(e *entity, command proto.AssistTaskControl, 
 	caveCampaign := command.ID == caveCampaignID
 	heroCampaign := command.ID == heroCampaignID
 	care := careScriptKind(command.ID)
-	if !quest && !training && !rebirth && !capture && !learned && !caveCampaign && !heroCampaign && care == 0 {
+	experience := w.experienceScriptByID(command.ID)
+	if !quest && !training && !rebirth && !capture && !learned && !caveCampaign && !heroCampaign && care == 0 && experience == nil {
 		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonUnknownTask, Detail: "没有这个原生脚本"}
 	}
-	task := &playerAssistTask{plan: plan, caveCampaign: caveCampaign, heroCampaign: heroCampaign,
+	task := &playerAssistTask{plan: plan, caveCampaign: caveCampaign, heroCampaign: heroCampaign, experienceScript: experience,
 		confirmCaveFeather: command.ConfirmTicket, confirmTravelTicket: command.ConfirmTicket,
 		kind: declaredAssistTaskKind(capture, rebirth, caveCampaign || heroCampaign, learned, quest, training)}
 	if heroCampaign {
@@ -325,6 +332,11 @@ func (w *World) startAssistTaskGoal(e *entity, command proto.AssistTaskControl, 
 		}
 		if min(task.goldRemaining, e.char.Gold) < w.heroCampaignFareQuote(e) {
 			return nil, task.rejectStart(e, assistReasonBudget, "请先确认并备足剩余原生航线的石币费用")
+		}
+	}
+	if experience != nil {
+		if outcome := w.startExperienceSupply(e, task, command); outcome.State != "" {
+			return nil, outcome
 		}
 	}
 	if care != 0 {
@@ -480,6 +492,7 @@ func (w *World) pausePlayerAssist(e *entity, pause assistPause) {
 	if task := e.assistTask; task != nil && task.state == "paused" && code == assistReasonUser && task.resume.auto() {
 		// The player's own pause takes over an automatic one, so the task no
 		// longer continues by itself when the old condition clears.
+		task.help.clearPause()
 		task.reason, task.resume = code, assistResumeCondition{}
 		task.sendStatus(e, "paused", reason, true)
 		return
@@ -493,14 +506,17 @@ func (w *World) pausePlayerAssist(e *entity, pause assistPause) {
 			w.finishPlayerAssistTask(e, "stopped", reason)
 			return
 		}
+		delete(w.assistWalks, e)
 		task.path = nil
 		task.resume = pause.resume
 		w.pauseAssistGoal(task)
+		w.noteAssistHelpPause(e, task)
 		task.sendStatus(e, "paused", reason, false)
 	}
 }
 
 func (w *World) resumePlayerAssistTask(e *entity, task *playerAssistTask, detail string) {
+	task.help.clearPause()
 	task.path, task.hasRoute = nil, false
 	w.resumeAssistGoal(e, task)
 	if task.capture != nil {
@@ -510,7 +526,9 @@ func (w *World) resumePlayerAssistTask(e *entity, task *playerAssistTask, detail
 }
 
 func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
+	delete(w.assistWalks, e)
 	if task := e.assistTask; task != nil {
+		task.help.clearPause()
 		task.practice.restore(w, e)
 		if state == "stopped" && task.reason == "" {
 			task.reason = assistReasonFailed
@@ -524,10 +542,29 @@ func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
 				reason += " · " + note
 			}
 		}
+		noteExperienceScriptResult(e, task, state)
 		task.sendStatus(e, state, reason, true)
 		e.assistTask = nil
 		if task.after != nil {
+			if original := task.after.resume; isResident(e) && original != nil {
+				spent := task.care.supply.spent
+				if t := original.training; t != nil {
+					t.budget = max(0, t.budget-spent)
+					if t.goal != nil && t.goal.cond.Gold > 0 {
+						t.goal.spent += spent
+					}
+				} else {
+					original.goldRemaining = max(0, original.goldRemaining-spent)
+				}
+				w.recordAIProfile(e.aiActor, "脚本求助补给回执", reason)
+			}
 			w.afterGapFill(e, task.after, state, reason)
+			if q := task.after.help; q != nil && q.stats != nil && task.care.supply.spent == q.plan.FillGold {
+				q.stats.Executed++
+				if original := task.after.resume; state == "done" && e.assistTask == original && original.state == "running" {
+					original.help.progress = q
+				}
+			}
 		}
 		if !task.residentUntil.IsZero() {
 			if state == "done" {
@@ -542,6 +579,7 @@ func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
 func (w *World) tickPlayerAssistTasks() {
 	for _, e := range w.players {
 		if task := e.assistTask; task != nil && !residentPacesTask(e, task) {
+			delete(w.assistWalks, e)
 			w.advanceAssistTask(e, task)
 		}
 	}
@@ -667,6 +705,7 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 
 func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step activities.Step) {
 	step = w.protectPlayerQuestFeather(e, step)
+	task.help.target = step.Target
 	if step.Blocked != "" {
 		if step.Blocked == activities.WaitForDaylightReason {
 			task.retryAt = w.now().Add(10 * time.Second)
@@ -716,7 +755,7 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 			w.pausePlayerAssistForItem(e, activities.ContractItem{Name: fmt.Sprintf("feather:%d", route.To)}, "缺少到目的地的羽毛")
 			return
 		}
-		w.useWarp(e, slot, w.itemDef(item))
+		w.useAssistHelpFeather(e, task, slot, item, route.To)
 		if e.floor != route.To {
 			w.pausePlayerAssistTask(e, "原生羽毛未能到达预定地点")
 		}
@@ -797,7 +836,7 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 	case "exchange", "gate", "battle", "heal-pets", "charm-pet":
 		npc := w.residentActivityNPC(route)
 		if npc == nil {
-			w.pausePlayerAssistTask(e, "当前地图找不到该步骤的原生 NPC")
+			w.pausePlayerAssistTaskFor(e, assistReasonNPC, "当前地图找不到该步骤的原生 NPC")
 			return
 		}
 		goal := aiWaypoint{x: npc.x, y: npc.y, radius: 1}
@@ -855,6 +894,18 @@ func (w *World) playerAssistUnavailable(e *entity, plan activities.Plan) string 
 }
 
 func (w *World) walkPlayerAssistRoute(e *entity, task *playerAssistTask, route activities.Route, goal aiWaypoint) {
+	w.walkPlayerAssistRouteStep(e, task, route, goal, nil)
+}
+
+func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, route activities.Route, end aiWaypoint, onWarp func()) {
+	nextStep := func() { w.walkPlayerAssistRouteStep(e, task, route, end, onWarp) }
+	paced := humanAssistWalk(e, task)
+	if paced {
+		if at := e.lastStep.Add(w.assistWalkGap()); w.now().Before(at) {
+			w.queueAssistWalk(e, task, at, nextStep)
+			return
+		}
+	}
 	if route.Floor != e.floor {
 		w.pausePlayerAssistTaskFor(e, assistReasonPath, "角色所在地图与路线不符")
 		return
@@ -867,7 +918,7 @@ func (w *World) walkPlayerAssistRoute(e *entity, task *playerAssistTask, route a
 		}
 		points = append(points, aiWaypoint{x: point[0], y: point[1], radius: radius})
 	}
-	points = append(points, goal)
+	points = append(points, end)
 	if !task.hasRoute || !samePlayerAssistRoute(route, task.route) {
 		task.hasRoute, task.route = true, route
 		task.waypoint = nearestResidentWaypoint(points, e.x, e.y)
@@ -875,7 +926,7 @@ func (w *World) walkPlayerAssistRoute(e *entity, task *playerAssistTask, route a
 	for task.waypoint < len(points)-1 && points[task.waypoint].reached(e.x, e.y) {
 		task.waypoint++
 	}
-	goal = points[task.waypoint]
+	goal := points[task.waypoint]
 	if task.goal != goal || task.pathFloor != e.floor || task.pathX != e.x || task.pathY != e.y || len(task.path) == 0 {
 		task.goal = goal
 		task.path = w.aiResidentPath(e, goal)
@@ -898,13 +949,33 @@ func (w *World) walkPlayerAssistRoute(e *entity, task *playerAssistTask, route a
 	}
 	floor, x, y := e.floor, e.x, e.y
 	dir := task.path[0]
+	nx, ny := x+MOVE[dir][0], y+MOVE[dir][1]
+	warp, portal := w.game.WarpAt(floor, nx, ny)
 	w.movePlayer(e, x, y, dir)
-	if e.floor == floor && (e.x != x || e.y != y) {
-		e.client.Send(&proto.ObjMove{ID: e.id, X: e.x, Y: e.y, Dir: e.dir})
-	}
 	if e.floor != floor || e.x != x || e.y != y {
-		task.path = task.path[1:]
-		task.pathFloor, task.pathX, task.pathY = e.floor, e.x, e.y
+		landed := portal && goal.x == nx && goal.y == ny && warp.ToFloor == e.floor && warp.ToX == e.x && warp.ToY == e.y
+		task.helpMoved(e, route, goal, assistRoutePoint{floor, x, y}, landed)
+		if portal && paced {
+			task.path = nil
+		} else {
+			task.path = task.path[1:]
+			task.pathFloor, task.pathX, task.pathY = e.floor, e.x, e.y
+		}
+		if e.floor == floor && !(portal && paced) {
+			e.client.Send(&proto.ObjMove{ID: e.id, X: e.x, Y: e.y, Dir: e.dir})
+		}
+		if portal && onWarp != nil {
+			onWarp()
+		}
+		if paced && !portal && (task.waypoint < len(points)-1 || !end.reached(e.x, e.y)) && e.fight == nil &&
+			(task.training == nil || w.game.Battle == nil ||
+				w.game.Battle.AreaAt(floor, x, y) == w.game.Battle.AreaAt(e.floor, e.x, e.y)) {
+			w.queueAssistWalk(e, task, e.lastStep.Add(w.assistWalkGap()), nextStep)
+		}
+	} else if paced {
+		// A newly blocked step is corrected by movePlayer. Replan on the
+		// regular actor tick instead of retrying the same step at walk speed.
+		task.path = nil
 	}
 }
 
@@ -947,14 +1018,14 @@ func (w *World) answerPlayerAssistNPC(e *entity, task *playerAssistTask, step ac
 	if win := e.window; win != nil {
 		// Let the player read or handle a reply which is outside the reviewed task path.
 		e.client.Send(&proto.NpcWindow{ID: win.npc, Seq: win.seq, Kind: win.kind, Text: win.text, Buttons: win.buttons})
-		w.pausePlayerAssistTask(e, result.describe("请手动处理 NPC 对话后继续"))
+		w.pausePlayerAssistTaskFor(e, assistReasonNPC, result.describe("请手动处理 NPC 对话后继续"))
 		return
 	}
 	if e.fight != nil || w.nativeActivityComplete(e, task.plan) {
 		return
 	}
 	if result.refused != "" || ok && next.Task == step.Task && samePlayerAssistRoute(next.Target, step.Target) {
-		w.pausePlayerAssistTask(e, result.describe("NPC 对话结束，任务仍在同一步"))
+		w.pausePlayerAssistTaskFor(e, assistReasonNPC, result.describe("NPC 对话结束，任务仍在同一步"))
 		return
 	}
 	task.retryAt = w.now().Add(700 * time.Millisecond)

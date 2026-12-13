@@ -125,6 +125,13 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 	if run.care != 0 {
 		return w.stepResidentCare(e, run)
 	}
+	if fill := e.assistTask; fill != nil && fill.after != nil && fill.after.resume == run.task {
+		if fill.state == "running" && w.residentLedgerMode() == residentLedgerOn &&
+			w.now().Sub(fill.care.started) < residentSharedAssistPatience {
+			return true
+		}
+		w.cancelResidentAssistHelpFill(e, run.task)
+	}
 	result := run.task.result()
 	run.lastResult = result
 	switch result.State {
@@ -145,6 +152,13 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 	wait, why := w.residentSharedAssistWait(e, run, now.Sub(run.pausedAt))
 	if wait {
 		return true
+	}
+	if w.stepResidentAssistHelp(e, run.task) {
+		return true
+	}
+	if stats := run.task.help.unresolved; stats != nil {
+		stats.Handback++
+		run.task.help.unresolved = nil
 	}
 	r.sharedAssistHandback = residentSharedAssistHandback{id: run.id, reason: result.Reason, at: now}
 	w.cancelResidentSharedAssist(e, run, why+"，交回计划层："+result.Detail)
@@ -198,6 +212,9 @@ func (w *World) cancelResidentSharedAssist(e *entity, run *residentSharedAssist,
 		e.aiActor.resident.sharedAssist != run {
 		return false
 	}
+	if run.entity == e {
+		w.cancelResidentAssistHelpFill(e, run.task)
+	}
 	if run.entity != e || !w.cancelAssistTask(e, run.task) {
 		w.closeResidentSharedAssist(e.aiActor, run, "居民已离场，辅助任务结束")
 		return false
@@ -231,6 +248,22 @@ func (w *World) closeResidentSharedAssist(p *aiActorProfile, run *residentShared
 	}
 	w.recordAIProfile(p, kind, run.title+" · "+why)
 	now := w.now()
+	if l := r.workLedger; w.residentLedgerPlannerEnabled() && l != nil && p.entity == run.entity && !l.fromPreviousLife(run.entity) {
+		completed := run.lastResult.State == assistTaskCompleted
+		if completed {
+			l.planner.queue(ledgerPlanCompleted, now)
+		} else {
+			l.planner.recentFailure = residentLedgerShort(why)
+		}
+		if l.planner.assist == run {
+			l.planner.assist = nil
+			if completed {
+				w.aiActors.workLedgerStats.Model.AssistCompleted++
+			} else {
+				w.aiActors.workLedgerStats.Model.AssistFailed++
+			}
+		}
+	}
 	r.nextScriptTrial = now.Add(4 * time.Minute)
 	r.lastScript, r.lastScriptUntil = run.id, now.Add(20*time.Minute)
 	if p.entity == run.entity && p.goal == "辅助 · "+run.title {
@@ -245,8 +278,11 @@ func (w *World) releaseResidentSharedAssist(p *aiActorProfile) {
 	if run == nil {
 		return
 	}
-	if e := run.entity; e != nil && e.assistTask == run.task {
-		w.cancelAssistTask(e, run.task)
+	if e := run.entity; e != nil {
+		w.cancelResidentAssistHelpFill(e, run.task)
+		if e.assistTask == run.task {
+			w.cancelAssistTask(e, run.task)
+		}
 	}
 	run.lastResult = run.task.result()
 	w.closeResidentSharedAssist(p, run, "居民下线，辅助任务结束")

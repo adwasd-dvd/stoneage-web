@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 const modules = process.env.STONEAGE_ASSIST_MODULES;
-const { FieldAssist, catalogListed, fillPrompt, parseRoute, quickBattleAction, routeFingerprint, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
+const { FieldAssist, catalogListed, filterScriptCatalog, fillPrompt, parseRoute, quickBattleAction, routeFingerprint, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
 const { smartChoose } = await import(pathToFileURL(join(modules, "aismart.js")));
 
 test("quick battle uses the resolved target and HP, including a guard and a heal", () => {
@@ -188,7 +188,7 @@ test("old points without a map are unknown: checked here, never ended at once on
 // panel gives the route-point controls plain objects so the panel state can
 // be read without a page.
 function panel(assist) {
-  Object.assign(assist, { routePoints: {}, routePointsText: {}, clearRouteButton: {}, resetRouteButton: {} });
+  Object.assign(assist, { catalogID: "", routePoints: {}, routePointsText: {}, clearRouteButton: {}, resetRouteButton: {} });
   return () => {
     assist.renderRoutePoints(false);
     return { hidden: assist.routePoints.hidden, text: assist.routePointsText.textContent,
@@ -291,9 +291,9 @@ function editor(assist) {
   const value = (v) => ({ value: String(v) });
   Object.assign(assist, {
     mode: value("train"), hp: value(30), name: value(""), level: value(1), captureHp: value(45),
-    routeText: value(assist.profile.route), captureFields: {}, catalogSelect: { focus() {} },
+    routeText: value(assist.profile.route), captureFields: {}, catalogSelect: value(""),
   });
-  assist.selectPage = () => {};
+  assist.selectPage = assist.describeCatalog = () => {};
   return (route) => {
     assist.routeText.value = route;
     assist.readProfile();
@@ -865,4 +865,20 @@ test("a blocked script with progress stays listed (#660)", () => {
   assert.equal(catalogListed({ id: "b", reason: "需要飞往地图 1000 的羽毛" }, true), true);
   assert.equal(catalogListed({ id: "c", reason: "需要飞往地图 1000 的羽毛", progress: "已完成英雄岛前传，四圣石已有 1 颗" }, false), true);
   assert.equal(catalogListed({ id: "d", reason: "还缺羽毛", fillItems: [1] }, false), true);
+});
+
+test("script catalog searches map and output across categories, with runnable matches first", () => {
+  const entries = [
+    { id: "blocked", title: "补给", category: "交通", maps: ["渔村"], produces: ["精灵羽毛"], reason: "缺少条件" },
+    { id: "route", title: "补给", category: "交通", produces: ["精灵羽毛"], chain: [{ route: "渔村 → 达那" }] },
+    { id: "buy", title: "补给", category: "商店", steps: ["去渔村"], produces: ["精灵羽毛"], reason: "缺物", fillItems: [1] },
+  ];
+  const ids = (query, category, show = false) =>
+    filterScriptCatalog(entries, query, category, show).map((entry) => entry.id);
+  assert.deepEqual(ids(" 渔村　羽毛 ", "", true), ["route", "buy", "blocked"]);
+  assert.deepEqual(ids("渔村 羽毛", "交通"), ["route"]);
+  assert.deepEqual(ids("ＢＵＹ", ""), ["buy"]);
+  assert.deepEqual(ids("", "交通"), ["route"]);
+  assert.deepEqual(ids("", "交通", true), ["route", "blocked"]);
+  assert.deepEqual(ids("不存在", ""), []);
 });

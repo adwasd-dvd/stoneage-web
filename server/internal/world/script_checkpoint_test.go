@@ -150,6 +150,14 @@ func TestResidentScriptCheckpointIsValidatedBeforeResuming(t *testing.T) {
 		program.Code = program.Code[:5]
 
 		suspendAt(2)
+		original := program.Code[2]
+		program.Code[2] = []string{"delay", "999"}
+		if w.resumeResidentScript(e) || r.script != nil || r.scriptCheckpoint != nil {
+			t.Fatal("same ID and line count must not allow changed instructions to resume")
+		}
+		program.Code[2] = original
+
+		suspendAt(2)
 		*now = now.Add(3 * time.Hour)
 		if w.resumeResidentScript(e) || r.scriptCheckpoint != nil {
 			t.Fatal("an old checkpoint must start over")

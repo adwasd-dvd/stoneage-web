@@ -14,7 +14,7 @@ import (
 //go:embed client_compat/field.js
 var clientFieldFix []byte
 
-var clientModuleURL = regexp.MustCompile(`(main\.js|menus\.js|field\.js|fieldpanel\.js|field-upstream\.js|profession_battle\.js|battle\.js|aismart\.js|assist\.js|assist\.css|battle_recovery\.js)(\?v=[A-Za-z0-9]+)?(["'])`)
+var clientModuleURL = regexp.MustCompile(`(main\.js|menus\.js|field\.js|fieldpanel\.js|field-upstream\.js|profession_battle\.js|battle\.js|aismart\.js|assist\.js|assist_help\.js|assist\.css|battle_recovery\.js)(\?v=[A-Za-z0-9]+)?(["'])`)
 
 // Keep the shipped client assets intact and serve the field compatibility changes from the server.
 func clientFieldCompatibility(files http.Handler, client fs.FS) http.Handler {
@@ -155,7 +155,7 @@ export function saveSettings() {`,
 			[]byte("<link rel=\"stylesheet\" href=\"dist/assist.css\">\n</head>"), 1)
 	}
 	h := sha256.New()
-	for _, body := range [][]byte{index, main, panel, menus, clientFieldFix, battle, smart, clientAssistJS, clientAssistCSS, clientBattleRecovery, clientProfessionBattle} {
+	for _, body := range [][]byte{index, main, panel, menus, clientFieldFix, battle, smart, clientAssistJS, clientAssistHelpJS, clientAssistCSS, clientBattleRecovery, clientProfessionBattle} {
 		h.Write(body)
 	}
 	version := hex.EncodeToString(h.Sum(nil)[:8])
@@ -169,7 +169,8 @@ export function saveSettings() {`,
 		"/dist/fieldpanel.js":        stamp(panel),
 		"/dist/battle.js":            stamp(battle),
 		"/dist/aismart.js":           stamp(smart),
-		"/dist/assist.js":            clientAssistJS,
+		"/dist/assist.js":            stamp(clientAssistJS),
+		"/dist/assist_help.js":       clientAssistHelpJS,
 		"/dist/battle_recovery.js":   clientBattleRecovery,
 		"/dist/profession_battle.js": clientProfessionBattle,
 	}

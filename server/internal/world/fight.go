@@ -156,6 +156,11 @@ func (w *World) startWildBattle(e *entity, a *data.EncountArea, mode wildEncount
 	if e.hasAngelEncounterProtection() {
 		return
 	}
+	// Route selection cannot protect a resident already inside a closed area.
+	// Check here so walking out and stationary encounter modes share the block.
+	if e.aiActor != nil && e.aiActor.owner == nil && w.residentDownBlocked(e, a.Index) {
+		return
+	}
 	if w.recoverBeforeWildEncounter(e) {
 		if e.aiActor != nil && e.aiActor.resident != nil {
 			_, state := e.fieldRecoveryPolicy()
@@ -242,6 +247,7 @@ func (w *World) startBattleEncounter(e *entity, enemies []*battle.Fighter, npc *
 			}
 		}
 		w.observeResidentPracticeBattle(e, area.Index, enemies)
+		noteResidentTrainingRideBattle(room.members)
 	}
 	b.CanCapture = func(a, d *battle.Fighter) bool { m := room.member(a.Slot); return m != nil && w.canCapture(m, d) }
 	b.NoAbduct = npc != nil || onEnd != nil         // BATTLE_Abduct：有 WinFunc 的战斗带不走人
@@ -291,7 +297,9 @@ func (w *World) joinRoom(room *battleRoom, m *entity, slot int) {
 		if r == nil || !w.aiActors.adaptiveTraining {
 			chooseAIActorBattlePet(m.pets, r != nil)
 		} else if (r.script == nil || !r.script.battleChosen) && !w.selectResidentBrudePet(m, room.npc) {
+			r.petChoiceRoom = room // choose for this battle's area, not the tile the resident joins from (#652)
 			w.improveResidentBattlePet(m)
+			r.petChoiceRoom = nil
 		}
 		w.removeAIActorPet(m)
 	}
@@ -1058,6 +1066,9 @@ func (w *World) endMember(e *entity, win int) string {
 		} else if w.aiActors.adaptiveTraining && !pvp {
 			w.creditResidentUnmeasuredBattle(e, res, rawExp, levelBeforeFight)
 		}
+		if r.training.start.IsZero() {
+			w.noteResidentBBSFieldBattle(e, ft.room, res, levelBeforeFight, dead, loss.PetDowns)
+		}
 		if w.aiActors.adaptiveTraining {
 			w.observeResidentOneXP(e, ft.room.practiceArea, rawExp, res.Result)
 			if trial, area := r.training.abuTrial, ft.room.practiceArea; trial != nil && !trial.onWayHome &&
@@ -1088,6 +1099,9 @@ func (w *World) endMember(e *entity, win int) string {
 			(area.Index == 72 || area.Index == 78) {
 			for _, pet := range res.Pets {
 				if pet.Slot == ft.pet && pet.LevelUp > 0 {
+					if res.Result == "win" && pet.Exp > 0 {
+						w.noteLedgerTrainingPet(e, pet.Slot, area.Index)
+					}
 					w.recordAIProfile(e.aiActor, "战宠补练", fmt.Sprintf("%s获得 %d 经验，升到 Lv.%d", pet.Name, pet.Exp, pet.Level))
 					if route := residentNativeRouteByID(r.abuPracticeRoute); route != nil && r.abuPracticeTarget > 0 &&
 						w.now().Before(r.abuPracticeRouteUntil) && w.residentBattlePetAvailable(e, pet.Slot) &&

@@ -76,8 +76,9 @@ type supplyLine struct {
 	bought   int                     // units bought on this line so far
 	// supplySell: the piles planned for sale (nothing else is sold) and the
 	// items the goal keeps.
-	sell []*Item
-	keep []activities.ContractItem
+	sellAll bool // earning requires every planned pile, regardless of earlier purchases
+	sell    []*Item
+	keep    []activities.ContractItem
 }
 
 // playerAssistSupply is the supply part of a care task: the order and what
@@ -102,6 +103,9 @@ func isResident(e *entity) bool { return e.aiActor != nil && e.aiActor.resident 
 func (w *World) supplyCircuit(e *entity) (*aiResidentCircuit, int) {
 	if isResident(e) {
 		r := e.aiActor.resident
+		if t := r.prepTrip; t != nil && onCircuit(t.village, e.floor) {
+			return t.village, 0 // buying in another village (#683)
+		}
 		return r.circuit, r.doorOffset
 	}
 	for _, c := range []*aiResidentCircuit{w.fishingResidentCircuit(), &samugirCircuit} {
@@ -490,10 +494,21 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 	care := task.care
 	s, c := care.supply, care.circuit
 	if s.next >= len(s.lines) {
+		if w.stepAssistHelpReturn(e, task) {
+			return
+		}
 		w.finishSupply(e, task)
 		return
 	}
 	line := &s.lines[s.next]
+	if lesson := task.experienceScript; lesson != nil {
+		current, ok := w.experienceScriptOrder(lesson.spec)
+		if !w.experienceScriptUsable(lesson) || !ok || current.shop != line.shop ||
+			isResident(e) && lesson.spec.Price > w.residentDiscretionaryGold(e) {
+			w.finishPlayerAssistTask(e, "stopped", "经验、商店报价或可用预算已变化，请重新核对")
+			return
+		}
+	}
 	advance := func() {
 		s.next++
 		task.path, task.hasRoute = nil, false
@@ -515,6 +530,9 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 	// Check the line again at the shop. Only the confirmed item, at the
 	// confirmed price and at most the confirmed count, is bought; the need
 	// of now may lower the count or drop the line.
+	if line.sellAll {
+		line.need = w.freeBagSlots(e) + len(line.sell)
+	}
 	count, why := w.supplyLineCount(e, c, *line)
 	if why != "" {
 		s.failed = append(s.failed, why)
@@ -546,6 +564,10 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 			return
 		}
 		if isResident(e) {
+			if x := w.ledgerTrainingReceipt(e, ledgerSellJunk); x != nil && x.task == task && x.quote.shop == line.shop && len(sold) == x.quote.fact.Recoverable && earned == x.quote.revenue {
+				x.sold = true
+				x.task = nil
+			}
 			w.recordAIProfile(e.aiActor, "补给", fmt.Sprintf("向%s卖出%s，腾出背包，得 %d 石币", line.shop.name, strings.Join(sold, "、"), earned))
 		}
 		task.sendStatus(e, "running", fmt.Sprintf("向%s卖出%s，得 %d 石币", line.shop.name, strings.Join(sold, "、"), earned), false)

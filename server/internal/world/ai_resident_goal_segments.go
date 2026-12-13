@@ -58,6 +58,7 @@ func (w *World) startResidentGoalTraining(e *entity, d residentTrainingDestinati
 		e.aiActor.resident.sharedGoalRetry = w.now().Add(residentGoalRetry)
 		return false
 	}
+	w.noteLedgerTrainingRoute(e, d.script.ID)
 	w.pauseResidentTraining(e)
 	w.recordAIProfile(e.aiActor, "目标段开始", d.name+" · "+goal.Describe())
 	return true

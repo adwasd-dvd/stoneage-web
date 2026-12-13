@@ -15,13 +15,20 @@ const (
 )
 
 type aiResident struct {
-	bbsTally                     *residentBBSTally // evidence toward a forum post (#525)
-	activity                     residentActivity  // this step's activity category, diagnostics only
+	experienceDraft *experienceScriptDraft
+
+	bbsTallies                   map[residentBBSSpotKey]*residentBBSTally // evidence toward forum posts (#525, #651)
+	bbsField                     *residentBBSFieldRun                     // field battles outside training windows (#651)
+	bbsFieldStart                residentBBSFieldStart
+	bbsFieldPool                 map[residentBBSSpotKey]*residentBBSFieldRun // short field runs pooled per spot (#651)
+	activity                     residentActivity                            // this step's activity category, diagnostics only
 	nextBBSPost                  time.Time
+	nextBBSEvent                 time.Time                                        // help, team and trade posts (#651)
 	bbsCandidates                map[residentBBSCandidateKey]residentBBSCandidate // spots chosen from forum posts
 	stall                        residentStall
 	waitCap                      residentWaitCap
 	decision                     residentDecisionPoint
+	workLedger                   *residentWorkLedger // #615
 	downGuard                    residentDownGuard
 	petSwap                      *residentPetSwapHold // #610: a pet_swap the normal pet choice keeps
 	assistTravel                 residentAssistTravel
@@ -42,9 +49,11 @@ type aiResident struct {
 	seaPetPrepUntil                  time.Time
 	abuPracticeTarget                int
 	abuPracticePet                   *Pet
+	abuPracticeInvestment            bool
 	nextCharmCare                    time.Time
 	nextBackupStorage                time.Time
 	practicePet, previousBattlePet   *Pet
+	petChoiceRoom                    *battleRoom // the battle a pet is being chosen for while joining it (#652)
 	mountHunt                        residentMountHunt
 	nextPetMarket                    time.Time
 	nextGearSupply, nextEnergySupply time.Time
@@ -65,6 +74,8 @@ type aiResident struct {
 	nextRepaymentMeeting                         time.Time
 	repaymentMeeting                             *residentRepaymentMeeting
 	nextTravel, retryTrainingRoute               time.Time
+	campaignRecallRetry                          time.Time            // see residentCampaignRecallRetry
+	trainingRide                                 residentTrainingRide // see residentTrainingRideBlocked
 	trainingRouteStep                            int
 	trainingRoute                                *residentDungeonRoute
 	trainingWaypoints                            []aiWaypoint
@@ -116,6 +127,7 @@ type aiResident struct {
 	behaviorScore                                *residentBehaviorScore
 	ledger                                       residentBehaviorLedger
 	spendPending                                 bool
+	spendRoom                                    *residentSpendRoom // #531: pet exchange waiting for a free pet slot
 	nextBehaviorSpend, nextGift                  time.Time
 	livelihood                                   *residentLivelihood
 	nextLifeReview                               time.Time
@@ -136,6 +148,7 @@ type aiResident struct {
 	nextLootCheck, nextPublicReply               time.Time
 	nextPetResourceCheck                         time.Time
 	nextVendorOpen, nextVendorBuy, vendorUntil   time.Time
+	stallWalk                                    int                 // 为找摆摊位置已走的步数（#658）
 	listedSince                                  map[*Item]time.Time // stall listing clocks (#646)
 	helpApproachUntil                            time.Time
 	activityFloor, activityWaypoint              int
@@ -145,10 +158,13 @@ type aiResident struct {
 	script                                       *residentScriptRun
 	scriptCheckpoint                             *scriptCheckpoint // a paused script to continue (#657)
 	sharedAssist                                 *residentSharedAssist
+	nextScriptHelp                               time.Time
 	sharedAssistHandback                         residentSharedAssistHandback
 	sharedGoalRetry                              time.Time
 	scriptExperience                             map[string]residentScriptExperience
 	scriptSkipNotes                              map[string]time.Time
+	prepTrip                                     *residentPrepTrip // a purchase in another village (#683)
+	earnGoal                                     *residentEarnGoal // gold to earn before a quest (#683)
 	nextScriptTrial                              time.Time
 	lastScript                                   string
 	lastScriptUntil                              time.Time
@@ -279,6 +295,7 @@ func (w *World) startAIResident(p *aiActorProfile) {
 }
 
 func (w *World) stepAIResident(e *entity) {
+	w.expireResidentSupplyExperience(e)
 	p, r := e.aiActor, e.aiActor.resident
 	r.activity = ""
 	// The retry probe is checked before any controller can take over.
@@ -325,6 +342,9 @@ func (w *World) stepAIResident(e *entity) {
 	if r.jiajiaCrystalRetreat != nil && w.travelAIResident(e) {
 		return
 	}
+	if r.prepTrip != nil && w.stepResidentPrepTrip(e) {
+		return
+	}
 	if w.aiActors.adaptiveTraining && (w.stepResidentAbuTrial(e) || w.stepResidentFordePractice(e) || w.stepResidentFordeGather(e)) {
 		return
 	}
@@ -366,7 +386,7 @@ func (w *World) stepAIResident(e *entity) {
 		(e.char.Trans == 0 || e.char.Trans > 0 && e.char.Trans < len(transGuardians) && e.char.Level >= 100) && !(e.eventDone(40) && e.eventDone(39) && e.eventDone(46) && e.eventDone(42)) && r.script == nil && e.party == nil &&
 		!residentHasFreight(e) {
 		if e.char.Trans > 0 && (e.floor == 7402 || residentKutaiTrainingFloor(e.floor)) && !e.busy() && !r.returning &&
-			w.residentQuestRecordInVillage(e) && w.returnHome(e) {
+			w.residentQuestRecordInVillage(e) && w.recallResidentForRebirthWork(e) {
 			return
 		}
 		quest, event := "shinku-cave", 40
@@ -519,6 +539,9 @@ func (w *World) stepAIResident(e *entity) {
 		w.clearResidentFishingOverflow(e) {
 		return
 	}
+	if w.aiActors.adaptiveTraining && w.stepResidentSpendRoom(e) {
+		return
+	}
 	if w.aiActors.adaptiveTraining {
 		// Gifts, exchanges and experience boosts are instant and leave the
 		// step to the resident's ordinary plan (#531).
@@ -558,6 +581,9 @@ func (w *World) stepAIResident(e *entity) {
 			return
 		}
 		w.chooseResidentIntent(e)
+		if w.stepResidentLedgerPlanner(e) {
+			return
+		}
 		if w.stepResidentSelectedSkill(e) {
 			return
 		}
@@ -774,7 +800,7 @@ func (w *World) stepResidentSelectedSkill(e *entity) bool {
 	if r.returning || r.script != nil || !w.now().Before(r.intent.Until) {
 		return false
 	}
-	if w.runResidentScoredAction(e, residentSelectedBid(r.intent)) {
+	if selected := residentSelectedBid(r.intent); !w.residentWorkBlocked(e, selected) && w.runResidentScoredAction(e, selected) {
 		return true
 	}
 	if r.intent.Goal == "train" || r.intent.Goal == "explore" || r.intent.Ranking == nil {
@@ -784,7 +810,8 @@ func (w *World) stepResidentSelectedSkill(e *entity) bool {
 		if candidate.Goal == "train" || candidate.Goal == "explore" {
 			break
 		}
-		if candidate.Goal != "" && candidate.Goal != r.intent.Goal && w.runResidentScoredAction(e, candidate) {
+		if candidate.Goal != "" && candidate.Goal != r.intent.Goal && !w.residentWorkBlocked(e, candidate) &&
+			w.runResidentScoredAction(e, candidate) {
 			return true
 		}
 	}
@@ -890,13 +917,30 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			}
 			// Check the requirements before the program starts: prepare
 			// what can be prepared, skip the program otherwise.
-			remedies, blocked := w.residentScriptPreparation(e, program)
+			checkpoint := w.residentItemContinuation(e, program)
+			prepare := w.residentScriptPreparation
+			if checkpoint != nil {
+				prepare = w.residentInterruptedPreparation
+			}
+			remedies, blocked := prepare(e, program)
 			if blocked != nil {
+				w.commitResidentGoldGap(e, program.Title, blocked)
 				w.noteResidentScriptSkip(e, program, blocked)
 				return false
 			}
 			if len(remedies) > 0 {
-				return w.prepareResidentScript(e, program, remedies[0])
+				return w.prepareResidentScriptRemedies(e, program, remedies)
+			}
+			if checkpoint != nil {
+				if w.residentGapScript(e) != program {
+					return false
+				}
+				run := checkpoint.run
+				e.aiActor.resident.workLedger.Resume.checkpoint = nil
+				run.retries, run.retryReason, run.backtrack = 0, "", true
+				e.aiActor.resident.script = run
+				w.aiActors.activeScriptTrials++
+				return w.stepResidentScript(e)
 			}
 			if !start.reached(e.x, e.y) {
 				e.aiActor.goal = "走去脚本入口 · " + program.Title

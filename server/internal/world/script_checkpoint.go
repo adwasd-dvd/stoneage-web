@@ -31,9 +31,10 @@ const (
 )
 
 type scriptCheckpointFrame struct {
-	Script string `json:"script"`
-	PC     int    `json:"pc"`
-	Lines  int    `json:"lines"` // the program's length, so an edited program is not resumed mid-way
+	Script  string `json:"script"`
+	PC      int    `json:"pc"`
+	Lines   int    `json:"lines"` // the program's length, so an edited program is not resumed mid-way
+	Version string `json:"version"`
 }
 
 type scriptCheckpoint struct {
@@ -169,7 +170,7 @@ func (w *World) residentScriptCheckpoint(e *entity, run *residentScriptRun, desc
 		if frame.script == nil || frame.script.ID == "" {
 			return nil
 		}
-		frames = append(frames, scriptCheckpointFrame{Script: frame.script.ID, PC: frame.pc, Lines: len(frame.script.Code)})
+		frames = append(frames, scriptCheckpointFrame{Script: frame.script.ID, PC: frame.pc, Lines: len(frame.script.Code), Version: fmt.Sprintf("%x", experienceSourceVersion(frame.script))})
 	}
 	title := run.script.Title
 	if program := w.aiActors.scripts[run.entryID]; program != nil {
@@ -247,7 +248,7 @@ func (w *World) residentCheckpointProblem(e *entity, cp *scriptCheckpoint) (prob
 	}
 	for _, frame := range resume.Frames {
 		program := w.aiActors.scripts[frame.Script]
-		if program == nil || len(program.Code) != frame.Lines || frame.PC < 0 || frame.PC > len(program.Code) {
+		if program == nil || len(program.Code) != frame.Lines || frame.Version != fmt.Sprintf("%x", experienceSourceVersion(program)) || frame.PC < 0 || frame.PC > len(program.Code) {
 			return "脚本已更新或不再可用", false
 		}
 	}

@@ -19,6 +19,11 @@ func (w *World) AssistCatalog(charID int) {
 		entries := []proto.AssistScript{w.playerAssistRebirthEntry(e)}
 		entries = append(entries, w.playerCaveCampaignEntry(e), w.playerHeroCampaignEntry(e))
 		entries = append(entries, w.playerCareEntry(e, careClinic), w.playerCareEntry(e, careCharm), w.playerSupplyEntry(e))
+		if w.experienceLearningEnabled() {
+			for _, script := range w.experienceScripts {
+				entries = append(entries, w.experienceScriptEntry(e, script))
+			}
+		}
 		for _, journey := range w.learnedJourneys {
 			if journey.Practice == nil {
 				entries = append(entries, w.playerJourneyEntry(e, journey))
@@ -55,7 +60,9 @@ func (w *World) AssistCatalog(charID int) {
 				continue
 			}
 			if route, ok := w.importedAssistRoutes[ref]; ok {
-				entries = append(entries, w.playerTrainingEntry(e, route))
+				entry := w.playerTrainingEntry(e, route)
+				entry.Maps = w.playerScriptMapNames(script)
+				entries = append(entries, entry)
 				continue
 			}
 			if len(script.Code) == 1 && len(script.Code[0]) == 2 && script.Code[0][0] == "activity" {
@@ -64,6 +71,7 @@ func (w *World) AssistCatalog(charID int) {
 				}
 			}
 			entry := proto.AssistScript{ID: ref, Title: script.Title, Category: script.Category, Purpose: script.Purpose}
+			entry.Maps = w.playerScriptMapNames(script)
 			entry.Steps, entry.Reason = w.playerScriptSteps(e, script)
 			if script.Contract != nil {
 				// Not yet runnable by the panel (NPC dialogue): still show the
@@ -171,6 +179,32 @@ func playerAssistPlanDisplayStepsNested(plan activities.Plan, ancestors map[stri
 		}
 	}
 	return steps
+}
+
+// playerScriptMapNames indexes maps even when the client cannot run a program
+// from its current location and therefore receives no executable steps.
+func (w *World) playerScriptMapNames(script *activities.Script) []string {
+	var names []string
+	add := func(floor int) {
+		if floor <= 0 {
+			return
+		}
+		name := w.assistFloorName(floor)
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	add(script.Floor)
+	for _, entry := range script.Entries {
+		add(entry.Floor)
+	}
+	for _, command := range script.Code {
+		if len(command) >= 2 && command[0] == "waitmap" {
+			floor, _ := strconv.Atoi(command[1])
+			add(floor)
+		}
+	}
+	return names
 }
 
 func (w *World) playerScriptSteps(e *entity, script *activities.Script) ([]string, string) {

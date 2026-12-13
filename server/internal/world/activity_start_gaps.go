@@ -39,12 +39,26 @@ func (w *World) activityStartGaps(e *entity, plan activities.Plan, step activiti
 	seen := map[assistRoutePoint]bool{{e.floor, e.x, e.y}: true}
 	for range activityLookaheadHops {
 		route := step.Target
-		if route.Action != "walk" || route.Floor != probe.floor || route.To == 0 || route.To == route.Floor {
-			break // the quest acts here, or the landing is not given by the map
+		var landing assistRoutePoint
+		switch {
+		case route.Action == "walk" && route.Floor == probe.floor && route.To != 0 && route.To != route.Floor:
+			warp, ok := w.game.WarpAt(route.Floor, route.At[0], route.At[1])
+			if !ok || warp.Free != "" || warp.ToFloor != route.To {
+				return missing, ""
+			}
+			landing = assistRoutePoint{warp.ToFloor, warp.ToX, warp.ToY}
+		case route.Action == "feather" && route.To != 0 && route.To != probe.floor:
+			// A feather the route lacks is already listed; follow its flight
+			// so the legs after it are prepared on the same trip (#683).
+			at, ok := w.featherLanding(route.To)
+			if !ok {
+				return missing, ""
+			}
+			landing = at
+		default:
+			return missing, "" // the quest acts here, or the landing is not given by the map
 		}
-		warp, ok := w.game.WarpAt(route.Floor, route.At[0], route.At[1])
-		landing := assistRoutePoint{warp.ToFloor, warp.ToX, warp.ToY}
-		if !ok || warp.Free != "" || warp.ToFloor != route.To || seen[landing] {
+		if seen[landing] {
 			break
 		}
 		seen[landing] = true
@@ -57,6 +71,10 @@ func (w *World) activityStartGaps(e *entity, plan activities.Plan, step activiti
 			switch {
 			case next.Lack != nil:
 				add(itemShortfall(*next.Lack, w.contractItemCount(e, *next.Lack)))
+				if next.Target.Action == "feather" {
+					step = next // look past the flight too
+					continue
+				}
 			case next.BagNeed > 0:
 				free := w.freeBagSlots(e)
 				add(scriptShortfall{Kind: shortfallBag, Reason: assistReasonBagFull, Have: free, Need: next.BagNeed,
@@ -80,5 +98,7 @@ func (w *World) residentActivityStartCheck(e *entity, plan activities.Plan, step
 	if blocked != "" {
 		return nil, &scriptShortfall{Kind: shortfallGate, Reason: assistReasonUnavailable, Detail: blocked}
 	}
-	return w.residentShortfallRemedies(e, missing, nil, nil)
+	src := w.residentRemedySource(e)
+	src.transport = func(to int) (residentScriptRemedy, bool) { return w.residentTransportOption(e, plan, to) }
+	return w.residentShortfallRemedies(e, src, plan.Title, missing, nil, nil)
 }

@@ -1150,6 +1150,79 @@ func TestResidentDecisionStopsTheJiruDownLoop(t *testing.T) {
 	})
 }
 
+// Replay the South Eden landing with a synthetic resident and clock.
+func TestResidentSouthEdenDownBlockReplay(t *testing.T) {
+	for _, segments := range []bool{false, true} {
+		name := "legacy"
+		if segments {
+			name = "goal_segments"
+		}
+		t.Run(name, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				e, now, _ := decisionResident(t, w, "")
+				if segments {
+					w.EnableResidentGoalSegments()
+				}
+				e.char.Level = 65
+				stopIndex := slices.IndexFunc(trainingTransportStops, func(stop trainingTransportStop) bool {
+					return stop.floor == 703 && stop.encounter == 835
+				})
+				if stopIndex < 0 {
+					t.Fatal("missing South Eden training stop")
+				}
+				stop, ok := w.trainingTransportLanding(trainingTransportStops[stopIndex])
+				if !ok {
+					t.Fatal("South Eden training stop has no landing")
+				}
+				w.warpTo(e, stop.floor, stop.x, stop.y)
+				area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
+				if area == nil || area.Index != stop.encounter {
+					t.Fatal("training stop did not land in the expected encounter area")
+				}
+				hp, _ := w.maxHPMP(e)
+				lose := func() {
+					e.fight.b.F[e.fight.slot].HP = 0
+					w.endBattle(e.fight.room, 1)
+					e.char.HP = hp
+				}
+				for range residentDownBlockCount {
+					w.startWildBattle(e, area, wildEncounterWalking)
+					if e.fight == nil {
+						t.Fatal("ordinary battle must open before the down block")
+					}
+					lose()
+					*now = now.Add(time.Minute)
+				}
+				if !w.residentDownBlocked(e, area.Index) {
+					t.Fatal("repeated battle losses did not close the area")
+				}
+				battles, downs := 0, 0
+				for range 20 {
+					for _, mode := range []wildEncounterMode{wildEncounterWalking, wildEncounterStationary, wildEncounterGem} {
+						w.startWildBattle(e, area, mode)
+						if e.fight != nil {
+							battles++
+							lose()
+							downs++
+						}
+					}
+					*now = now.Add(3 * time.Minute)
+				}
+				if battles != 0 || downs != 0 {
+					t.Fatalf("during the hour after the block: battles=%d downs=%d", battles, downs)
+				}
+				*now = now.Add(residentDownBlockCooldown)
+				w.startWildBattle(e, area, wildEncounterWalking)
+				if e.fight == nil {
+					t.Fatal("the same area must reopen after cooldown")
+				}
+				w.endBattle(e.fight.room, 1)
+			})
+		})
+	}
+}
+
 // In the #570 replay a resident blocked on Jiru Island's east field (312)
 // kept walking from the Danna exit through it to the field west of it and
 // went down on the way eight more times. A spot behind a closed area is not

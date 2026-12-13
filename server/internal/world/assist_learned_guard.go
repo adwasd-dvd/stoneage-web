@@ -57,7 +57,7 @@ func (w *World) stepPlayerLearnedApproachGuard(e *entity, task *playerAssistTask
 			continue
 		}
 		if at := assistTracePosition(e, leg.Trace); at >= 0 && at < len(leg.Trace) {
-			w.stepPlayerLearnedMove(e, task, leg.Trace[at], step.Task)
+			w.stepPlayerLearnedTrace(e, task, leg.Trace[at:], step.Task)
 			return true
 		}
 	}
