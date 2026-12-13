@@ -35,6 +35,11 @@ func TestResidentLedgerItemFillerRequiresContractShortfall(t *testing.T) {
 }
 
 func TestResidentLedgerBuysMissingFeatherAndContinuesScript(t *testing.T) {
+	t.Run("same map", func(t *testing.T) { testResidentLedgerFlight(t, false) })
+	t.Run("away from start", func(t *testing.T) { testResidentLedgerFlight(t, true) })
+}
+
+func testResidentLedgerFlight(t *testing.T, away bool) {
 	w, _, _ := setup(t)
 	w.Do(func() {
 		e, now, program := ledgerResident(t, w, "on")
@@ -53,6 +58,9 @@ func TestResidentLedgerBuysMissingFeatherAndContinuesScript(t *testing.T) {
 		}
 		w.addItem(e.inv, w.newItem(homeDef))
 		w.addItem(e.inv, w.newItem(awayDef))
+		if away && !w.warpForAny(e, 3000, 94, 97, false) {
+			t.Fatal("cannot reach departure village")
+		}
 		// The consumed first feather is the checkpoint. Re-entering the script
 		// must skip that action and proceed with the flight that was blocked.
 		program.Floor = e.floor
@@ -64,6 +72,9 @@ func TestResidentLedgerBuysMissingFeatherAndContinuesScript(t *testing.T) {
 			{"end"},
 		}
 		program.Contract = contractProgram(e, activities.ContractRequires{Items: []activities.ContractItem{missing}}).Contract
+		w.aiActors.scriptStarts = map[int][]residentScriptEntry{
+			e.floor: {{program: program, anchor: activities.Point{e.x, e.y}, trial: true}},
+		}
 		start := *now
 		stats := &w.aiActors.workLedgerStats
 		var queued, resumed time.Time
@@ -90,7 +101,7 @@ func TestResidentLedgerBuysMissingFeatherAndContinuesScript(t *testing.T) {
 			t.Fatal("the original program was not booked")
 		}
 		entryID := entry.ID
-		if r.script == nil || r.script.pc != 2 || w.contractItemCount(e, home) != 0 {
+		if e.floor != 2000 || program.Starts(e.floor) == away || r.script == nil || r.script.pc != 2 || w.contractItemCount(e, home) != 0 {
 			t.Fatal("the first flight did not consume its feather and reach the second flight")
 		}
 
@@ -100,9 +111,6 @@ func TestResidentLedgerBuysMissingFeatherAndContinuesScript(t *testing.T) {
 			t.Fatal("the second feather was missing before the interruption")
 		}
 		e.inv[slot] = nil
-		w.aiActors.scriptStarts = map[int][]residentScriptEntry{
-			e.floor: {{program: program, anchor: activities.Point{e.x, e.y}, trial: true}},
-		}
 		gold := e.char.Gold
 		step()
 		if r.script == nil || r.script.pc != 2 || r.script.retryReason == "" {
@@ -137,6 +145,29 @@ func TestResidentLedgerBuysMissingFeatherAndContinuesScript(t *testing.T) {
 			stats.FillersClosed != 1 || stats.ResumeQueued != 1 || stats.Resumed != 0 {
 			t.Fatalf("expected one completed filler and one pending resume for the original entry: resume=%+v stats=%+v", l.Resume, stats)
 		}
+		if away {
+			if !program.Starts(e.floor) && len(w.aiActors.scriptStarts[e.floor]) != 0 {
+				t.Fatal("unexpected script entrance")
+			}
+			if _, blocked := w.residentScriptPreparation(e, program); blocked == nil || blocked.Kind != shortfallStart {
+				t.Fatal("fresh start should still require its entry map")
+			}
+			c := l.Resume.checkpoint
+			if c == nil || c.run != interrupted {
+				t.Fatal("lost interrupted run")
+			}
+			c.floor = program.Floor
+			if w.residentScriptReady(e, program) {
+				t.Fatal("checkpoint allowed on wrong map")
+			}
+			c.floor = e.floor
+			expires := interrupted.expires
+			interrupted.expires = *now
+			if w.residentScriptReady(e, program) {
+				t.Fatal("expired checkpoint was ready")
+			}
+			interrupted.expires = expires
+		}
 		current := l.Resume.Since
 		if queued.IsZero() || current.Before(queued) || current.After(*now) || len(l.ResumeNext) != 0 {
 			t.Fatalf("invalid queue/current times: queued=%v current=%v now=%v", queued, current, *now)
@@ -147,7 +178,7 @@ func TestResidentLedgerBuysMissingFeatherAndContinuesScript(t *testing.T) {
 			}
 			step()
 		}
-		if r.script == nil || r.script.entryID != program.ID || r.script.pc != 3 || e.floor != 3000 {
+		if r.script != interrupted || r.script.entryID != program.ID || r.script.pc != 3 || e.floor != 3000 {
 			t.Fatalf("the original script did not advance past the blocked flight: floor=%d run=%+v", e.floor, r.script)
 		}
 		for range 3 {

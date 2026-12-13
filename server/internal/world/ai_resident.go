@@ -901,13 +901,29 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			}
 			// Check the requirements before the program starts: prepare
 			// what can be prepared, skip the program otherwise.
-			remedies, blocked := w.residentScriptPreparation(e, program)
+			checkpoint := w.residentItemContinuation(e, program)
+			prepare := w.residentScriptPreparation
+			if checkpoint != nil {
+				prepare = w.residentInterruptedPreparation
+			}
+			remedies, blocked := prepare(e, program)
 			if blocked != nil {
 				w.noteResidentScriptSkip(e, program, blocked)
 				return false
 			}
 			if len(remedies) > 0 {
 				return w.prepareResidentScript(e, program, remedies[0])
+			}
+			if checkpoint != nil {
+				if w.residentGapScript(e) != program {
+					return false
+				}
+				run := checkpoint.run
+				e.aiActor.resident.workLedger.Resume.checkpoint = nil
+				run.retries, run.retryReason, run.backtrack = 0, "", false
+				e.aiActor.resident.script = run
+				w.aiActors.activeScriptTrials++
+				return w.stepResidentScript(e)
 			}
 			if !start.reached(e.x, e.y) {
 				e.aiActor.goal = "走去脚本入口 · " + program.Title

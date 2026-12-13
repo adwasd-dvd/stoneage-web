@@ -56,13 +56,30 @@ const (
 	residentBlockPausePrefix  = "受阻："
 )
 
+// In-memory only. A paused useitem can continue on its interruption map
+// without making that map a valid start for a new script.
+type residentItemCheckpoint struct {
+	run   *residentScriptRun
+	floor int
+}
+
+func (c *residentItemCheckpoint) valid(e *entity, p *activities.Script, now time.Time) bool {
+	return c != nil && c.floor == e.floor && c.run.script == p && now.Before(c.run.expires)
+}
+
+func (w *World) residentInterruptedPreparation(e *entity, p *activities.Script) ([]residentScriptRemedy, *scriptShortfall) {
+	req := p.Requirements()
+	return w.residentShortfallRemedies(e, w.contractShortfalls(e, req), req.Items, req.Pet)
+}
+
 // residentWorkBlock is one blocked goal.
 type residentWorkBlock struct {
-	Key    string      `json:"key"`
-	Title  string      `json:"title"`
-	Reason string      `json:"reason"`
-	Detail string      `json:"detail,omitempty"`
-	Bid    residentBid `json:"bid"`
+	checkpoint *residentItemCheckpoint
+	Key        string      `json:"key"`
+	Title      string      `json:"title"`
+	Reason     string      `json:"reason"`
+	Detail     string      `json:"detail,omitempty"`
+	Bid        residentBid `json:"bid"`
 	// Since is the first block of this episode, At the start of the current
 	// block, RetryAfter its end. Released is set when the wait ended without
 	// the gap closing; the record stays so a new failure waits longer.
@@ -227,11 +244,11 @@ func (w *World) residentScriptCanHandBackMissingItem(e *entity, run *residentScr
 	if _, item := w.residentScriptNamedItem(e, name); name == "" || item != nil {
 		return false
 	}
-	remedies, blocked := w.residentScriptPreparation(e, run.script)
+	remedies, _ := w.residentInterruptedPreparation(e, run.script)
 	for _, remedy := range remedies {
 		if remedy.shortfall.Kind == shortfallItem {
 			// The ledger records the first missing contract item.
-			return blocked == nil && remedy.shortfall.Item.Name == name
+			return remedy.shortfall.Item.Name == name
 		}
 	}
 	return false
@@ -338,6 +355,7 @@ func (w *World) blockResidentWork(e *entity, key, reason, detail string, need re
 		l.Blocked = append(l.Blocked, residentWorkBlock{Key: key, Since: now})
 		b = &l.Blocked[len(l.Blocked)-1]
 	}
+	b.checkpoint = nil
 	b.Failures++
 	wait := residentBlockRetry(b.Failures)
 	b.Reason, b.Detail, b.At, b.RetryAfter, b.Released = reason, detail, now, now.Add(wait), time.Time{}
@@ -425,6 +443,9 @@ func (w *World) queueResidentGapResume(e *entity, l *residentWorkLedger, frame r
 		Deadline: now.Add(residentLedgerResumeWindow), Away: int(now.Sub(frame.At).Seconds())}
 	if reason == residentBlockGold || reason == residentBlockItem {
 		r := e.aiActor.resident
+		if b := l.block(frame.Key); b != nil {
+			res.checkpoint = b.checkpoint
+		}
 		res.gapCooldown, res.gapTrial = r.lastScriptUntil, r.nextScriptTrial
 	}
 	if l.Resume != nil && l.Resume.Key == res.Key || slices.ContainsFunc(l.ResumeNext, func(q residentWorkResume) bool { return q.Key == res.Key }) {
@@ -646,7 +667,11 @@ func (w *World) fillResidentWorkGap(e *entity, l *residentWorkLedger, b *residen
 		// withdraws what is missing when a source is now in reach.
 		if b.Bid.Goal == "script" {
 			if program := w.aiActors.scripts[b.Bid.Script]; program != nil {
-				if remedies, blocked := w.residentScriptPreparation(e, program); blocked == nil && len(remedies) > 0 {
+				prepare := w.residentScriptPreparation
+				if b.checkpoint.valid(e, program, now) {
+					prepare = w.residentInterruptedPreparation
+				}
+				if remedies, blocked := prepare(e, program); blocked == nil && len(remedies) > 0 {
 					bid = residentBid{Goal: "script", Script: program.ID}
 				}
 			}
