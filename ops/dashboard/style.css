@@ -283,3 +283,6 @@ footer { color: var(--faint); margin-top: 17px; font-size: 11px; }
   .career-book { padding: 12px; }
   #game-history-panel .panel-head, #game-history-panel .interaction-filters { flex-wrap: wrap; }
 }
+.cooperation { margin-bottom: 20px; }
+.cooperation .book-tags:not(:empty), .cooperation > p { margin-bottom: 6px; }
+.cooperation .book-line strong { color: var(--muted); font-weight: 400; font-size: 12px; }

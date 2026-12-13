@@ -323,6 +323,17 @@ def resident_profile(saved, names):
     return profile
 
 
+def human_interactions(score):
+    """The daily peer counter covers trade and team events before scoring caps."""
+    peers = score.get("peers")
+    day = score.get("day")
+    if not isinstance(peers, dict) or not isinstance(day, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day):
+        return None
+    counts = [n for key, n in peers.items() if re.fullmatch(r"human:[1-9][0-9]*", key)
+              and type(n) is int and 0 < n < 2**31]
+    return {"day": day, "characters": len(counts), "events": sum(counts)}
+
+
 def exchange_receipts(ledger, names):
     """Last five settled exchanges, independent of offers and refusals in the event log."""
     entries = ledger.get("entries")
@@ -383,6 +394,7 @@ def game_saves(path):
                                            - resident["BehaviorSpent"])
                 score = ledger.get("score")
                 if score:
+                    resident["HumanInteractions"] = human_interactions(score)
                     # Score v2 (#552): the balance starts at 500 each life.
                     resident["TotalPoints"] = (score.get("start", 0) + score.get("points", 0)
                                                - resident["BehaviorSpent"])
@@ -546,14 +558,33 @@ REBIRTH = re.compile(r"第\s*(\d+)\s*(?:次转生|转)")
 NET_GOLD = re.compile(r"净收益\s*([+-]?[\d,]+)\s*石币")
 
 
+# Match only game-generated milestones. Generic summons, help and companion
+# scoring can also be triggered by other residents. Never copy peer or chat text.
+HUMAN_MILESTONES = {
+    ("组队", "响应玩家邀请，加入练级队"): "joined",
+    ("学习", "跟随真人走过原生公共路线，获胜并得到经验后记入共用路线"): "learned",
+    ("陪练回队", "原真人在等待期内再次召集，同一陪练回来会合"): "returned",
+}
+
+
 def resident_story(events):
     """Fold a resident's full history into a level curve and one summary per day."""
     curve, days, order = [], {}, []
+    cooperation = {"counts": {}, "recent": []}
     trans = level = None
     pet = None
     rebirth = False
     for event in events:
         at, kind, text = event.get("at") or 0, event.get("kind") or "", event.get("text") or ""
+        action = HUMAN_MILESTONES.get((kind, text))
+        if kind == "陪练生成" and re.fullmatch(r"为 Lv\.[0-9]+ 真人召集临时生成，用完收回", text):
+            action = "created"
+        if action:
+            counts = cooperation["counts"]
+            counts[action] = counts.get(action, 0) + 1
+            cooperation["recent"].append({"at": at, "action": action})
+            if len(cooperation["recent"]) > 10:
+                cooperation["recent"].pop(0)
         if kind == "存档基线":
             m = re.search(r"Lv\.(\d+)\s*·\s*(\d+)\s*转", text)
             if m:
@@ -620,7 +651,8 @@ def resident_story(events):
         d["stuck_reasons"] = sorted(d["stuck_reasons"].items(), key=lambda item: -item[1])[:3]
         d["highlights"] = d["highlights"][-200:]
         summary.append(d)
-    return {"curve": curve, "days": summary[::-1]}
+    cooperation["recent"].reverse()
+    return {"curve": curve, "days": summary[::-1], "cooperation": cooperation}
 
 
 WORK_REPO = "adwasd-dvd/stoneage-web"
@@ -1279,7 +1311,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error(404)
                 return
             if view == "story":
-                archive = {"profile": profile, **resident_story(archive.get("events") or [])}
+                archive = {"profile": profile, "has_archive": archive.get("has_archive", False),
+                           **resident_story(archive.get("events") or [])}
             data = json.dumps(archive, ensure_ascii=False, indent=2).encode()
             mime = "application/json"
             if not money and view != "story":

@@ -207,7 +207,7 @@ function storyDay(day) {
 function renderStory(profile) {
   const box = el("game-story");
   if (!box) return;
-  if (!profile) { box.replaceChildren(); return; }
+  if (!profile) { box.replaceChildren(); box.dataset.key = ""; return; }
   if (storyCache.profile !== profile || Date.now() - storyCache.at > 60000) {
     if (storyCache.pending !== profile) {
       storyCache.pending = profile;
@@ -217,12 +217,17 @@ function renderStory(profile) {
         .catch(() => { Object.assign(storyCache, { profile, at: Date.now(), data: null }); })
         .finally(() => { storyCache.pending = null; if (el("game-profile").value === profile) renderStory(profile); });
     }
-    if (storyCache.profile !== profile) { box.replaceChildren(empty("正在读取完整履历…")); return; }
+    if (storyCache.profile !== profile) {
+      box.dataset.key = "";
+      box.replaceChildren(empty("正在读取完整履历…"));
+      return;
+    }
   }
   const key = profile + "@" + storyCache.at;
   if (box.dataset.key === key && box.children.length) return;
   box.dataset.key = key;
   const story = storyCache.data;
+  renderCooperation(story);
   if (!story) { box.replaceChildren(empty("暂时读不到完整履历")); return; }
   if (storyDaysShown.profile !== profile) Object.assign(storyDaysShown, { profile, count: 3 });
   const curveHead = node("div", null, "story-section-head");
@@ -245,8 +250,14 @@ function renderStory(profile) {
 function renderCareerBooks(actor) {
   const books = el("career-books");
   books.hidden = !actor;
+  el("career-cooperation").hidden = !actor;
+  const daily = actor?.HumanInteractions;
+  el("coop-day").replaceChildren(...(daily?.events ? [bookNote(daily.day + " · 与 " + number(daily.characters) +
+    " 个真人角色产生 " + number(daily.events) + " 次组队或交易互动（计分前统计，不等于加分次数）。")] : []));
   if (books.dataset.profile !== actor?.Profile) {
     books.dataset.profile = actor?.Profile || "";
+    el("coop-details").open = false;
+    renderCooperation(null, true);
     books.querySelectorAll("details").forEach((details) => { details.open = false; });
   }
   if (!actor) {
@@ -270,7 +281,9 @@ function bookLine(label, detail, cls = "") {
 }
 
 function careerEvents(actor, kinds) {
-  return (actor.History || []).filter((event) => kinds.includes(event.kind)).slice(-5).reverse()
+  const history = actor.History || [];
+  const start = history.map((event) => event.kind).lastIndexOf("新生涯") + 1;
+  return history.slice(start).filter((event) => kinds.includes(event.kind)).slice(-5).reverse()
     .map((event) => {
       const entry = node("div", null, "book-entry");
       entry.append(bookNote(event.kind + " · " + stamp(event.at)), node("div", event.text));
@@ -376,4 +389,30 @@ function renderPointBook(actor) {
   el("career-exchanges").replaceChildren(
     ...(entries.length ? [node("h4", "最近成交 · " + entries.length + " 笔"), ...entries] : [bookNote(actor.BehaviorSource === "live" ? "成交明细将在存档后显示。" : "暂无成交明细。")]),
     ...(events.length ? [node("h4", "最近决策（含未兑换）"), ...events] : []));
+}
+
+const cooperationActions = {
+  joined: ["应邀入队", "响应真人玩家邀请，加入练级队。"],
+  learned: ["共享路线", "跟随真人走过公共路线，获胜并获得经验，已记入共用路线。"],
+  created: ["陪练生成", "为真人召集生成临时陪练，尚不能确认已入队。"],
+  returned: ["再次召集", "原玩家在等待期内再次召集，陪练正在返回。"],
+};
+
+function renderCooperation(story, loading = false) {
+  const records = story?.cooperation;
+  el("coop-source").textContent = records ? (story.has_archive ? "历次生涯 · 已归档" : "近期履历") : "";
+  const tags = Object.entries(cooperationActions).filter(([key]) => records?.counts[key])
+    .map(([key, [title]]) => node("span", title + " × " + number(records.counts[key]), "book-tag"));
+  el("coop-counts").replaceChildren(...tags);
+  const entries = (records?.recent || []).map(({ at, action }) => {
+    const [title, text] = cooperationActions[action];
+    const item = node("div", null, "book-entry");
+    item.append(bookLine(title, at ? stamp(at) : "时间未记录"), bookNote(text));
+    return item;
+  });
+  const emptyText = loading ? "正在核对合作记录…" : !records ? "暂时读不到合作记录。" :
+    "暂无可确认的真人合作明细。无法区分队友身份的组队和互助不计入。";
+  el("coop-latest").replaceChildren(entries.shift() || bookNote(emptyText));
+  el("coop-details").hidden = !entries.length;
+  el("coop-log").replaceChildren(...entries);
 }

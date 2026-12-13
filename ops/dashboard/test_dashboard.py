@@ -744,6 +744,29 @@ class DashboardTest(unittest.TestCase):
 
 
 class ResidentStoryTest(unittest.TestCase):
+    def test_cooperation_matches_exact_milestones_without_peer_or_private_text(self):
+        events = [{"at": 1, "kind": "组队", "text": "响应第 1 级召集并在渔村入队"},
+                  {"at": 2, "kind": "私信", "text": "响应玩家邀请，加入练级队"},
+                  {"at": 3, "kind": "陪玩", "text": "陪真人玩满 30 分钟 · 行为分 +20"},
+                  {"at": 4, "kind": "组队", "text": "响应玩家邀请，加入练级队", "peer": "private"},
+                  {"at": 5, "kind": "学习", "text": "跟随真人走过原生公共路线，获胜并得到经验后记入共用路线"},
+                  {"at": 6, "kind": "陪练生成", "text": "为 Lv.12 真人召集临时生成，用完收回"},
+                  {"at": 7, "kind": "陪练回队", "text": "原真人在等待期内再次召集，同一陪练回来会合"}]
+        data = dashboard.resident_story(events)["cooperation"]
+        self.assertEqual(data["counts"], dict(joined=1, learned=1, created=1, returned=1))
+        self.assertEqual(data["recent"][-1], {"at": 4, "action": "joined"})
+        self.assertNotIn("private", json.dumps(data))
+        many = dashboard.resident_story([dict(events[3], at=i) for i in range(18)])["cooperation"]
+        self.assertEqual(many["counts"], {"joined": 18})
+        self.assertEqual([e["at"] for e in many["recent"]], list(range(17, 7, -1)))
+
+    def test_human_interactions_exposes_only_daily_totals(self):
+        score = {"day": "2026-12-13", "peers": {"human:3": 5, "human:9": 2, "human:0": 7,
+                 "human:19": True, "human:90": -1, "human:private": 3, "ai-player:v1:x": 98}}
+        self.assertEqual(dashboard.human_interactions(score),
+                         {"day": "2026-12-13", "characters": 2, "events": 7})
+        self.assertIsNone(dashboard.human_interactions({}))
+
     def test_rebirth_drops_curve_at_rebirth_time(self):
         events = [
             {"at": 100, "kind": "存档基线", "text": "开始记录履历 · Lv.101 · 0 转 · 原存档宠物：甲"},
