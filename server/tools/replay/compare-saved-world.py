@@ -68,7 +68,7 @@ def main():
 
         def saves(db):
             profiles = {}
-            with sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.6) as conn:
+            with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=0.6)) as conn:
                 for key in fixed:
                     row = conn.execute("SELECT value FROM kv WHERE key=?", (key,)).fetchone()
                     if row:
