@@ -135,6 +135,11 @@ func (f *gateBounceFixture) walkIn(t *testing.T) {
 	f.trial.nextAdvice = time.Time{}
 	f.e.stepTokens = 2
 	f.w.seekResidentTraining(f.e)
+	f.finishWalkIn(t)
+}
+
+func (f *gateBounceFixture) finishWalkIn(t *testing.T) {
+	t.Helper()
 	for range 20 {
 		if f.e.floor == fishingVillage {
 			return
@@ -402,11 +407,11 @@ func (f *gateBounceFixture) gateScriptCycle(t *testing.T, d time.Duration, outsi
 		case e.floor == fishingVillage && r.script == nil:
 			w.startResidentScript(e, program)
 		case e.floor == fishingOutskirts && r.script == nil:
-			// Nothing outside for it: this fixture's planner picks the Abu
-			// pet trip once the script ends; drop it so the layover walks
-			// the resident back, as for residents with no route.
+			// Exercise the return after each script independently of the
+			// training planner, which can now find a lower-tier route.
 			r.trainingRoute, r.trainingRouteStep = nil, 0
-			f.walkIn(t)
+			f.trial.gateLayover = true
+			f.finishWalkIn(t)
 		case e.floor == fishingOutskirts && outside != nil:
 			outside()
 		}

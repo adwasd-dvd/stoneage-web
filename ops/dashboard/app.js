@@ -156,6 +156,7 @@ function renderLiveMetrics() {
     ...(host ? [host] : []),
     ...(usage ? [usage] : []),
     ...spendFunnelCards(live.spend_funnel),
+    ...workBlockCards(live.work_blocks),
     ...(hasRates ? [
       metricCard("居民走步", displayRate("moves_per_second") + " 步/秒", "所有居民合计，每走一格计一步。"),
       metricCard("居民战斗回合", displayRate("rounds_per_second") + " 回合/秒", "纯居民队伍合计，一场战斗通常有多个回合。"),
@@ -172,6 +173,9 @@ function spendFunnelCards(f) {
   const none = f.model_none || {};
   const lives = (group) => ["life_1", "life_2", "life_3_10", "life_11_plus"]
     .map((key, i) => ["第 1 世", "第 2 世", "第 3–10 世", "11 世以后"][i] + " " + number(group?.[key] || 0)).join(" · ");
+  const blocks = (group) => [["pets_full", "宠物栏满"], ["bag_full", "背包满"], ["budget", "分数或预算不够"],
+    ["cooldown", "冷却中"], ["life_cap", "本世已满"], ["taken", "本世换过"], ["unusable", "用不上"], ["other", "其他"]]
+    .filter(([key]) => group?.[key]).map(([key, label]) => label + " " + number(group[key])).join(" · ") || "无";
   const noneTotal = ["rank_risk", "not_needed", "save", "no_fit", "other"].reduce((t, k) => t + (none[k] || 0), 0);
   return [
     metricCard("行为分兑换", number(f.exchanged || 0) + " 次",
@@ -187,6 +191,28 @@ function spendFunnelCards(f) {
       " · 候选不合适 " + number(none.no_fit || 0) + " · 其他 " + number(none.other || 0)),
     metricCard("按第几世", "兑换 " + number(f.exchanged || 0) + " 次",
       "考虑：" + lives(f.considered_by_life) + "；兑换：" + lives(f.exchanged_by_life)),
+    metricCard("没有候选的原因", number(f.no_candidates || 0) + " 次",
+      "宠物：" + blocks(f.no_candidates_pet) + "；道具：" + blocks(f.no_candidates_item) +
+      "。按离兑换最近的那一条被哪项检查拦下统计。宠物栏满时先寄放闲置宠物：" + number(f.room_queued || 0) +
+      " 次，寄放成功 " + number(f.room_stored || 0) + " · 放弃 " + number(f.room_dropped || 0) +
+      "。预算保底：抬高预算 " + number(f.floor_raised || 0) + " 次，靠保底换到 " + number(f.floor_exchanged || 0) + " 次"),
+  ];
+}
+
+// Residents' blocked goals (#615 ledger phase 2): aggregate counts summed over lines.
+function workBlockCards(b) {
+  if (!b) return [];
+  const r = b.by_reason || {};
+  const names = [["no_spot", "没有合适的练级点"], ["pet_weak", "宠物素质不够"], ["gold", "缺钱"], ["item", "缺道具"],
+    ["quest_location", "任务接不上"], ["route", "路线走不通"]];
+  const share = b.switched_share == null ? "—" : Math.round(b.switched_share * 100) + "%";
+  const average = b.average_blocked_minutes == null ? "—" : b.average_blocked_minutes + " 分钟";
+  return [
+    metricCard("居民受阻目标", number(b.blocks || 0) + " 次",
+      names.map(([key, label]) => label + " " + number(r[key] || 0)).join(" · ") + "（台账 " + (b.mode || "—") + "）"),
+    metricCard("受阻后的去向", "改做别的 " + share,
+      "平均受阻 " + average + "（已结束 " + number(b.block_releases || 0) + " 次）· 补缺目标 " + number(b.fillers || 0) +
+      " 个，按时补上 " + number(b.fillers_closed || 0) + " 个"),
   ];
 }
 
