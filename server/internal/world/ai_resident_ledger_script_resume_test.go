@@ -64,9 +64,19 @@ func TestResidentLedgerBuysMissingFeatherAndContinuesScript(t *testing.T) {
 			{"end"},
 		}
 		program.Contract = contractProgram(e, activities.ContractRequires{Items: []activities.ContractItem{missing}}).Contract
+		start := *now
+		stats := &w.aiActors.workLedgerStats
+		var queued, resumed time.Time
 		step := func() {
 			*now = now.Add(time.Second)
 			w.stepAIActors(*now, true, true, false)
+			// Sample the first counter transitions on the simulation clock.
+			if stats.ResumeQueued != 0 && queued.IsZero() {
+				queued = *now
+			}
+			if stats.Resumed != 0 && resumed.IsZero() {
+				resumed = *now
+			}
 		}
 		// Initialize observation, then arrange for the fixture program to be
 		// the work in progress before the inventory interruption.
@@ -111,7 +121,6 @@ func TestResidentLedgerBuysMissingFeatherAndContinuesScript(t *testing.T) {
 		if b := l.block(key); b == nil || b.NeedItem.Name != missing.Name || b.NeedCount != 1 {
 			t.Fatalf("the original goal did not retain its item gap: %+v", b)
 		}
-		stats := &w.aiActors.workLedgerStats
 		if stats.ResumeQueued != 0 || stats.Resumed != 0 {
 			t.Fatal("the ledger queued or resumed work before the purchase")
 		}
@@ -127,6 +136,10 @@ func TestResidentLedgerBuysMissingFeatherAndContinuesScript(t *testing.T) {
 		if l.Resume == nil || l.Resume.Entry != entryID || l.Resume.Key != key ||
 			stats.FillersClosed != 1 || stats.ResumeQueued != 1 || stats.Resumed != 0 {
 			t.Fatalf("expected one completed filler and one pending resume for the original entry: resume=%+v stats=%+v", l.Resume, stats)
+		}
+		current := l.Resume.Since
+		if queued.IsZero() || current.Before(queued) || current.After(*now) || len(l.ResumeNext) != 0 {
+			t.Fatalf("invalid queue/current times: queued=%v current=%v now=%v", queued, current, *now)
 		}
 		for range 120 {
 			if r.script != nil {
@@ -145,5 +158,12 @@ func TestResidentLedgerBuysMissingFeatherAndContinuesScript(t *testing.T) {
 			stats.ResumeQueued != 1 || stats.Resumed != 1 || stats.ResumeFailed != 0 || l.Resume != nil || len(l.ResumeNext) != 0 {
 			t.Fatalf("expected one debit, one consumption and one resume of the original entry: stats=%+v", stats)
 		}
+		fromQueue, fromCurrent := resumed.Sub(queued), resumed.Sub(current)
+		const window = 600 * time.Second // Both #689 windows include the deadline.
+		if resumed.IsZero() || resumed.Before(current) || fromQueue > window || fromCurrent > window {
+			t.Fatalf("resume outside simulation windows: queue=%v current=%v", fromQueue, fromCurrent)
+		}
+		t.Logf("controlled simulation offsets: queued=%v current=%v resumed=%v queue-to-resume=%v current-to-resume=%v",
+			queued.Sub(start), current.Sub(start), resumed.Sub(start), fromQueue, fromCurrent)
 	})
 }
