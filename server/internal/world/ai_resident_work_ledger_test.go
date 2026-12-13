@@ -512,7 +512,7 @@ func TestResidentWorkLedgerSurvivesARebirthWhileOff(t *testing.T) {
 			if r.intent.Goal == "script" && residentSelectedBid(r.intent).Script == program.ID || w.residentWorkResumePending(e) {
 				t.Fatalf("the old life's work must not become the new character's intent: %+v", r.intent)
 			}
-			if s := w.aiActors.workLedgerStats; s.ResumeApplied != applied {
+			if s := w.aiActors.workLedgerStats; s.ResumeApplied != applied || s.ResumeFailed != before.pendingResumes() {
 				t.Fatalf("nothing is resumed across lives: %+v", s)
 			}
 			reviewed := false
@@ -650,7 +650,7 @@ func TestResidentWorkLedgerResumeCountersReconcile(t *testing.T) {
 		// Interrupted again before the script runs: failed, back on the stack, queued again.
 		detour()
 		check("second detour ends")
-		if s := w.aiActors.workLedgerStats; s.ResumeQueued != 2 || s.ResumeFailed != 1 || s.ResumeRequeued != 1 || r.workLedger.Resume == nil {
+		if s := w.aiActors.workLedgerStats; s.ResumeQueued != 2 || s.ResumeFailed != 1 || s.ResumeRequeued != 1 || s.Resumed != 0 || r.workLedger.Resume == nil {
 			t.Fatalf("the re-interrupted resume is failed once and queued again: %+v", s)
 		}
 		w.startResidentScript(e, program)
@@ -705,4 +705,81 @@ func TestResidentWorkLedgerDefeatDoesNotRequeue(t *testing.T) {
 			t.Fatalf("defeat should fail the resume without requeueing: %+v", s)
 		}
 	})
+}
+
+func TestResidentWorkLedgerRestartAccounting(t *testing.T) {
+	w, db, _ := setup(t)
+	ctx := t.Context()
+	program := &activities.Script{ID: "ledger-test", Title: "测试练级", Category: "练级", Code: [][]string{{"end"}}}
+	w.Do(func() {
+		if err := w.LoadAIActors(ctx, 1, 2); err != nil {
+			t.Fatal(err)
+		}
+		for i, p := range w.aiActors.profiles[aiCompanionProfiles:] {
+			l := &residentWorkLedger{NextID: 1}
+			if i == 0 {
+				// The restored detour supersedes an older pending attempt.
+				l.Resume = &residentWorkResume{Key: "old"}
+				l.NextID = 2
+				key := "script:" + program.ID
+				l.Entries = []residentWorkEntry{{ID: 1, Key: key, Tier: residentTierShort, Status: residentWorkPaused}}
+				l.Stack = []residentWorkFrame{{Entry: 1, Key: key, At: w.now(), Resumable: true, Bid: residentBid{Goal: "script", Script: program.ID}}}
+			} else {
+				l.ResumeNext = []residentWorkResume{{Key: "waiting"}}
+			}
+			raw, err := json.Marshal(aiActorSave{Character: p.char, WorkLedger: l})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := db.PutKV(ctx, p.key, string(raw)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := w.LoadAIActors(ctx, 1, 2); err != nil {
+			t.Fatal(err)
+		}
+		w.aiActors.nextTick = w.now().Add(time.Hour)
+		w.EnableResidentPacing()
+		w.aiActors.scripts = map[string]*activities.Script{program.ID: program}
+		if err := w.EnableResidentWorkLedger("on"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	check := func(pending, failed, queued, resumed uint64) {
+		t.Helper()
+		s := w.ResidentStatus(1).WorkLedger
+		if s == nil || s.ResumeInherited != 2 || s.ResumePending != pending || s.ResumeFailed != failed || s.ResumeQueued != queued || s.Resumed != resumed ||
+			s.ResumeInherited+s.ResumeQueued != s.Resumed+s.ResumeFailed+s.ResumePending {
+			t.Fatalf("unexpected resume accounting: %+v", s)
+		}
+	}
+	check(2, 0, 0, 0)
+	for range 2 {
+		w.Do(func() {
+			for i, p := range w.aiActors.profiles[aiCompanionProfiles:] {
+				if w.placeAIActor(p, 31706, 15+i, 64) == nil {
+					t.Fatal("resident did not return")
+				}
+				w.removeAIActor(p)
+			}
+		})
+		check(2, 0, 0, 0)
+	}
+	w.Do(func() {
+		for i, p := range w.aiActors.profiles[aiCompanionProfiles:] {
+			e := w.placeAIActor(p, 31706, 15+i, 64)
+			w.observeResidentWorkLedger(e)
+			if i == 0 {
+				w.startResidentScript(e, program)
+			}
+			w.observeResidentWorkLedger(e)
+		}
+	})
+	check(1, 1, 1, 1)
+	w.Do(func() {
+		p := w.aiActors.profiles[aiCompanionProfiles+1]
+		p.resident.workLedger.Resume.Deadline = w.now()
+		w.observeResidentWorkLedger(p.entity)
+	})
+	check(0, 2, 1, 1)
 }

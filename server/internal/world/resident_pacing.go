@@ -459,6 +459,7 @@ func (w *World) ResidentStatusUnder(hostLimit int, memoryPressure bool) (status 
 		status.Decisions = w.aiActors.decisions.clone()
 		if w.residentLedgerMode() != residentLedgerOff {
 			stats := w.aiActors.workLedgerStats
+			stats.ResumePending = w.aiActors.pendingResumes()
 			status.WorkLedger = &stats
 		}
 		wall := time.Now()

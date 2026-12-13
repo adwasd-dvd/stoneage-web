@@ -248,16 +248,42 @@ func (l *residentWorkLedger) clone() *residentWorkLedger {
 	return &c
 }
 
+func (l *residentWorkLedger) pendingResumes() uint64 {
+	if l == nil {
+		return 0
+	}
+	n := uint64(len(l.ResumeNext))
+	if l.Resume != nil {
+		n++
+	}
+	return n
+}
+
+// Count the full roster, including offline residents. Stack frames have not
+// been queued yet. Read actual queues independently of the event counters.
+func (a *aiActorRoster) pendingResumes() uint64 {
+	var n uint64
+	for _, p := range a.profiles {
+		if p.resident != nil {
+			n += p.resident.workLedger.pendingResumes()
+		}
+	}
+	return n
+}
+
 // ResidentWorkLedgerStats are aggregate ledger counters for the status file.
 type ResidentWorkLedgerStats struct {
-	Model         residentLedgerPlanStats `json:"model,omitzero"`
-	Mode          string                  `json:"mode"`
-	Interrupts    uint64                  `json:"interrupts"`     // work pushed on the stack by a detour
-	Resumable     uint64                  `json:"resumable"`      // of those, work the ledger may pick up again
-	ResumeQueued  uint64                  `json:"resume_queued"`  // detours that ended within the limit with work to resume
-	ResumeApplied uint64                  `json:"resume_applied"` // intents set by the ledger (mode on)
-	Resumed       uint64                  `json:"resumed"`        // the same work seen running again within the window
-	ResumeFailed  uint64                  `json:"resume_failed"`
+	Model      residentLedgerPlanStats `json:"model,omitzero"`
+	Mode       string                  `json:"mode"`
+	Interrupts uint64                  `json:"interrupts"` // work pushed on the stack by a detour
+	Resumable  uint64                  `json:"resumable"`  // of those, work the ledger may pick up again
+	// Attempts, not distinct tasks: inherited + queued = resumed + failed + pending.
+	ResumeInherited uint64 `json:"resume_inherited"`
+	ResumePending   uint64 `json:"resume_pending"`
+	ResumeQueued    uint64 `json:"resume_queued"`  // detours that ended within the limit with work to resume
+	ResumeApplied   uint64 `json:"resume_applied"` // intents set by the ledger (mode on)
+	Resumed         uint64 `json:"resumed"`        // the same work seen running again within the window
+	ResumeFailed    uint64 `json:"resume_failed"`
 	// ResumeRequeued counts failed resumes put back on the stack by a new
 	// detour; each is queued again when that detour ends.
 	ResumeRequeued uint64 `json:"resume_requeued"`
@@ -984,7 +1010,7 @@ func (w *World) pushResidentWork(e *entity, l *residentWorkLedger, now time.Time
 		// Interrupted again before the earlier work was picked up: that
 		// resume failed. If still eligible and idle, it goes back on the
 		// stack and is queued again when this detour ends, so the counters
-		// reconcile: resume_queued = resumed + resume_failed + pending.
+		// reconcile even if the earlier attempt was inherited.
 		stats.ResumeFailed++
 		if requeue {
 			item = residentWorkItem{Key: l.Resume.Key, Title: l.Resume.Title, Bid: l.Resume.Bid, Resumable: true}
@@ -1048,6 +1074,10 @@ func (w *World) popResidentWork(e *entity, l *residentWorkLedger, now time.Time)
 			x.Status, x.Pause = residentWorkWaiting, "打断超过 30 分钟"
 		}
 		return
+	}
+	// A restored detour can supersede an attempt saved alongside it.
+	if l.Resume != nil {
+		stats.ResumeFailed++
 	}
 	l.Resume = &residentWorkResume{Entry: frame.Entry, Key: frame.Key, Title: frame.Title, Bid: frame.Bid, Since: now,
 		Deadline: now.Add(residentLedgerResumeWindow), Away: int(now.Sub(frame.At).Seconds())}
@@ -1379,6 +1409,7 @@ func (w *World) settleResidentWorkLife(e *entity, old *residentWorkLedger) *resi
 	}
 	next, lesson := w.reviewResidentWorkLife(old, progress, r.disposition, fmt.Sprintf("%s:career:%d", e.aiActor.key, generation))
 	next.Life, next.Trans = e.char.ID, e.char.Trans
+	w.aiActors.workLedgerStats.ResumeFailed += old.pendingResumes()
 	r.workLedger = next
 	now := w.now()
 	w.measureResidentWishes(e, next)
