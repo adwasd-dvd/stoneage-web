@@ -604,6 +604,15 @@ func (w *World) retryResidentScript(e *entity, reason, branch string) {
 		run.retry = now.Add(time.Duration(run.retries) * time.Second)
 		return
 	}
+	// Keep a recoverable item shortage in the ledger's normal supply path.
+	// A route failure hold would prevent both the filler and its queued resume.
+	if w.residentScriptCanHandBackMissingItem(e, run, reason) {
+		w.finishResidentScript(e, reason, false)
+		if b := r.workLedger.block("script:" + run.entryID); b != nil && b.Reason == residentBlockItem && b.At.Equal(now) {
+			b.checkpoint = &residentItemCheckpoint{run: run, floor: e.floor}
+		}
+		return
+	}
 	var instruction string
 	if run.pc >= 0 && run.pc < len(run.script.Code) {
 		line := run.script.Code[run.pc]

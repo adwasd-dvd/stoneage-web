@@ -75,6 +75,24 @@ func (w *World) residentScriptItemFiller(e *entity, program *activities.Script, 
 		len(w.scriptShortfalls(e, program)) != 0
 }
 
+func (w *World) residentItemContinuation(e *entity, p *activities.Script) *residentItemCheckpoint {
+	if w.residentLedgerMode() != residentLedgerOn {
+		return nil
+	}
+	l := e.aiActor.resident.workLedger
+	if l == nil || l.fromPreviousLife(e) {
+		return nil
+	}
+	now := w.now()
+	if b := l.block("script:" + p.ID); b != nil && b.checkpoint.valid(e, p, now) && w.residentScriptItemFiller(e, p, now) {
+		return b.checkpoint
+	}
+	if w.residentGapScript(e) == p && l.Resume.checkpoint.valid(e, p, now) {
+		return l.Resume.checkpoint
+	}
+	return nil
+}
+
 func (w *World) residentScriptReady(e *entity, program *activities.Script) bool {
 	r, now := e.aiActor.resident, w.now()
 	if program == &residentRebirthScript && w.residentRebirthNPC(e) == nil {
@@ -97,7 +115,14 @@ func (w *World) residentScriptReady(e *entity, program *activities.Script) bool 
 	}
 	same := program.ID == r.lastScript && now.Before(r.lastScriptUntil)
 	if same || now.Before(r.nextScriptTrial) {
-		if !same || !w.residentScriptItemFiller(e, program, now) &&
+		if !same {
+			return false
+		}
+		if c := w.residentItemContinuation(e, program); c != nil {
+			if w.residentGapScript(e) == program && len(w.contractShortfalls(e, program.Requirements())) != 0 {
+				return false
+			}
+		} else if !w.residentScriptItemFiller(e, program, now) &&
 			(w.residentGapScript(e) != program || len(w.scriptShortfalls(e, program)) != 0) {
 			return false
 		}
@@ -116,6 +141,9 @@ func (w *World) residentScriptStart(e *entity, program *activities.Script) (aiWa
 	best, distance := aiWaypoint{}, -1
 	if !w.residentScriptReady(e, program) {
 		return best, false
+	}
+	if w.residentItemContinuation(e, program) != nil {
+		return aiWaypoint{x: e.x, y: e.y}, true
 	}
 	for _, entry := range w.aiActors.scriptStarts[e.floor] {
 		if entry.program != program || !entry.trial {

@@ -157,6 +157,7 @@ type residentWorkResume struct {
 	// Only the cooldown in force when the gap closed can be bypassed.
 	// Like lastScriptUntil, this is local to the running world.
 	gapCooldown, gapTrial time.Time
+	checkpoint            *residentItemCheckpoint
 	Entry                 int         `json:"entry"`
 	Key                   string      `json:"key"`
 	Title                 string      `json:"title"`
