@@ -3,6 +3,7 @@ package world
 import (
 	"crypto/sha256"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -443,6 +444,8 @@ func (w *World) AssistPlan(charID int, req proto.AssistPlanReq) {
 			return
 		}
 		reply := &proto.AssistPlanResult{}
+		previous := e.pendingPlan
+		e.pendingPlan = nil
 		defer e.client.Send(reply)
 		if len(req.Parts) != 2 {
 			reply.Gap = "请选择两段脚本"
@@ -455,9 +458,10 @@ func (w *World) AssistPlan(charID int, req proto.AssistPlanReq) {
 		}
 		switch req.Action {
 		case "preview":
+			e.pendingPlan = &plan.Preview
 			return
 		case "confirm":
-			if req.PlanID == "" || req.PlanID != plan.Preview.ID {
+			if previous == nil || req.PlanID != plan.Preview.ID || !reflect.DeepEqual(*previous, plan.Preview) {
 				reply.Gap = "连做顺序已变化，请重新预览"
 				return
 			}

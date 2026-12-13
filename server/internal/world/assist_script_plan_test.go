@@ -267,6 +267,14 @@ func TestAssistPlanProtocol(t *testing.T) {
 		}
 	})
 	req.PlanID = preview.Preview.ID
+	if got := send(); got.Started || got.Gap == "" {
+		t.Fatal("accepted predictable ID without pending preview")
+	}
+	req.Action = "preview"
+	if got := send(); got.Gap != "" {
+		t.Fatal(got.Gap)
+	}
+	req.Action = "confirm"
 	if got := send(); !got.Started || got.Gap != "" {
 		t.Fatalf("confirm: %+v", got)
 	}
