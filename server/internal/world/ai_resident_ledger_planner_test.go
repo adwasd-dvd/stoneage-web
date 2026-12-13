@@ -61,11 +61,14 @@ func TestResidentLedgerPlannerEvents(t *testing.T) {
 		run := &residentScriptRun{entryID: program.ID}
 		l.planner.script = run
 		w.noteResidentWorkScriptEnd(e, run, "native completion", true, true)
-		w.noteResidentWorkScriptEnd(e, run, "duplicate receipt", true, true)
 		if l.planner.events != ledgerPlanCompleted || w.aiActors.workLedgerStats.Model.ScriptCompleted != 1 {
-			t.Error("native completion did not queue and settle once")
+			t.Error("native completion did not queue and settle")
 		}
 		l.planner.events = 0
+		w.noteResidentWorkScriptEnd(e, run, "duplicate receipt", true, true)
+		if l.planner.events != 0 || w.aiActors.workLedgerStats.Model.ScriptCompleted != 1 {
+			t.Error("duplicate completion requeued or settled")
+		}
 		e.char.Level += 5
 		w.observeResidentWorkLedger(e)
 		w.blockResidentWork(e, "goal:train", residentBlockNoSpot, "没有安全练级点", residentWorkNeed{})

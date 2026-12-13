@@ -56,6 +56,8 @@ type residentLedgerPlanStats struct {
 	DispatchFailed        uint64  `json:"dispatch_failed"`
 	ScriptCompleted       uint64  `json:"script_completed"`
 	ScriptFailed          uint64  `json:"script_failed"`
+	AssistCompleted       uint64  `json:"assist_completed"`
+	AssistFailed          uint64  `json:"assist_failed"`
 	PartiesFormed         uint64  `json:"parties_formed"`
 	AidSettled            uint64  `json:"aid_settled"`
 	QuestsCompleted       uint64  `json:"quests_completed"`
@@ -74,6 +76,8 @@ type residentLedgerPlanState struct {
 	blocks                     map[string]residentLedgerPlanBlock
 	recentFailure              string
 	wish                       string
+	assist                     *residentSharedAssist
+	dispatching                residentLedgerBidID
 	script                     *residentScriptRun
 }
 
@@ -456,7 +460,9 @@ func (w *World) applyResidentLedgerPlan(e *entity, l *residentWorkLedger, q *res
 	}
 	gold, points := e.char.Gold, r.ledger.Spent
 	party, aid, quests := e.party, r.helpPoints, residentLedgerQuestsDone(e)
+	l.planner.dispatching = residentLedgerBid(bid)
 	acted := w.runResidentScoredAction(e, bid)
+	l.planner.dispatching = residentLedgerBidID{}
 	stats.GoldSpentAtDispatch += uint64(max(0, gold-e.char.Gold))
 	stats.PointsSpentAtDispatch += max(0, r.ledger.Spent-points)
 	if acted {
@@ -472,6 +478,9 @@ func (w *World) applyResidentLedgerPlan(e *entity, l *residentWorkLedger, q *res
 		}
 		if r.script != nil && residentBidWorkKey(bid) == w.residentCurrentWork(e).Key {
 			l.planner.script = r.script
+		}
+		if r.sharedAssist != nil && r.sharedAssist.id == bid.Script {
+			l.planner.assist = r.sharedAssist
 		}
 		return true
 	}

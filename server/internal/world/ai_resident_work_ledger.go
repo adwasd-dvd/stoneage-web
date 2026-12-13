@@ -1101,13 +1101,15 @@ func (w *World) noteResidentWorkScriptEnd(e *entity, run *residentScriptRun, rea
 	}
 	x := l.find(residentTierShort, key)
 	now := w.now()
-	if w.residentLedgerPlannerEnabled() {
+	if w.residentLedgerPlannerEnabled() && !run.ledgerPlanNoted {
+		run.ledgerPlanNoted = complete
 		if complete && useful {
 			l.planner.queue(ledgerPlanCompleted, now)
 		} else if !complete && !strings.HasPrefix(reason, "先处理补给") {
 			l.planner.recentFailure = residentLedgerShort(reason)
 		}
-		if l.planner.script == run {
+		if l.planner.script == run || l.planner.dispatching.Goal != "" &&
+			residentBidWorkKey(residentBid{Goal: l.planner.dispatching.Goal, Quest: l.planner.dispatching.Quest, Script: l.planner.dispatching.Script}) == key {
 			l.planner.script = nil
 			w.aiActors.workLedgerStats.Model.ScriptNetGold += int64(e.char.Gold - run.entryGold)
 			if complete && useful {
