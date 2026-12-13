@@ -494,6 +494,14 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 		return
 	}
 	line := &s.lines[s.next]
+	if lesson := task.experienceScript; lesson != nil {
+		current, ok := w.experienceScriptOrder(lesson.spec)
+		if !w.experienceScriptUsable(lesson) || !ok || current.shop != line.shop ||
+			isResident(e) && lesson.spec.Price > w.residentDiscretionaryGold(e) {
+			w.finishPlayerAssistTask(e, "stopped", "经验、商店报价或可用预算已变化，请重新核对")
+			return
+		}
+	}
 	advance := func() {
 		s.next++
 		task.path, task.hasRoute = nil, false

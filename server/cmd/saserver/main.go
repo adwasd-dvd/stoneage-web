@@ -361,6 +361,9 @@ func main() {
 			}
 
 			loadResidentScripts(w, log)
+			if os.Getenv("STONEAGE_AI_EXPERIENCE_SCRIPTS") == "1" {
+				w.EnableExperienceScripts()
+			}
 			w.LoadAssistJourneys(id)
 
 			if families == nil {

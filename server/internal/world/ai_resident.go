@@ -15,6 +15,8 @@ const (
 )
 
 type aiResident struct {
+	experienceDraft *experienceScriptDraft
+
 	bbsTallies                   map[residentBBSSpotKey]*residentBBSTally // evidence toward forum posts (#525, #651)
 	bbsField                     *residentBBSFieldRun                     // field battles outside training windows (#651)
 	bbsFieldStart                residentBBSFieldStart
