@@ -114,12 +114,24 @@ class Preflight(unittest.TestCase):
                 self.assertEqual(gate.main(), 0)
             with self.assertRaisesRegex(ValueError, "source"):
                 gate.verify(self.root, same_version=True)
+            for arm, binary in (("control", self.control), ("candidate", self.candidate)):
+                with self.subTest(arm=arm):
+                    binary.write_bytes(b"one")
+                    with self.assertRaisesRegex(ValueError, f"{arm} binary"):
+                        gate.verify(self.root, batch7=True)
+                    binary.write_bytes(b"two")
             self.control.write_bytes(b"one")
-            with self.assertRaisesRegex(ValueError, "control binary"):
-                gate.verify(self.root, batch7=True)
             self.rehash()
             with self.assertRaisesRegex(ValueError, "manifest"):
                 gate.verify(self.root, batch7=True)
+
+    def test_batch7_and_same_version_are_mutually_exclusive(self):
+        with self.assertRaisesRegex(ValueError, "conflicting replay modes"):
+            gate.verify(self.root, same_version=True, batch7=True)
+        args = ["ledger_preflight.py", str(self.root), "--batch7", "--same-version"]
+        with patch("sys.argv", args), patch("sys.stderr"), self.assertRaises(SystemExit) as exc:
+            gate.main()
+        self.assertEqual(exc.exception.code, 2)
 
     def test_batch7_rejects_old_and_mixed_sources(self):
         for left, right in (("b", "b"), ("b", gate.BATCH7[0]), (gate.BATCH7[0], "b")):

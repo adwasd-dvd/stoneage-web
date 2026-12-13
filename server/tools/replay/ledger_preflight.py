@@ -1,4 +1,4 @@
-"""Check the #615 replay bin directory before taking a snapshot.
+r"""Check the #615 replay bin directory before taking a snapshot.
 
 By default the two arms use different builds. With --same-version both must
 use the pinned #699 candidate. --batch7 requires the #709 merge on both arms.
@@ -9,11 +9,20 @@ Run python3 ledger_preflight.py BIN under the caller's build/replay lock.
 Keep that lock through the replay and propagate failures at both entry points.
 This read-only check cannot prevent a subsequent replacement of the files.
 
-sources.txt must contain control SHA candidate SHA (whitespace separated).
-The original hashes pin the #700 ledger_windows.py overlay at 112102088,
-while batch 7 uses its own in-tree overlay. Both use Go 1.27.1 linux/amd64,
-git archive of each server tree, built from server with
-go build -p 1 -trimpath -buildvcs=false -overlay=DIR/overlay.json ./cmd/saserver.
+sources.txt lists the control and candidate source SHAs in that order,
+with each SHA preceded by its arm name. The legacy hashes use the #700
+ledger_windows.py overlay at 112102088.
+
+To reproduce the batch 7 hash with Go 1.27.1, run:
+
+    git archive 87fe182fdde76cea601d42e9b6560f842e5dae7f server | tar -x -C BUILD_ROOT
+    cd BUILD_ROOT/server
+    python3 -B tools/replay/ledger_windows.py overlay DIR
+    CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=mod GOOS=linux GOARCH=amd64 GOAMD64=v1 \
+        go build -p 1 -trimpath -buildvcs=false -overlay=DIR/overlay.json ./cmd/saserver
+
+Use absolute paths for BUILD_ROOT (an empty directory) and DIR (a new directory). Build directly from the
+generated overlay without running gofmt on it.
 """
 import argparse
 import hashlib
@@ -31,7 +40,7 @@ ARMS = {
 
 
 BATCH7 = ("87fe182fdde76cea601d42e9b6560f842e5dae7f",
-          "6b996d24dd9a15f25e091664052656df1c895cbe2cf620f96967db74f3a6fda5")
+          "9f6b0726c90f8b10c320d908ec4dd526cb8726a98dda31c0333fdb8a927cc7e2")
 
 
 def verify(directory, *, same_version=False, batch7=False):
