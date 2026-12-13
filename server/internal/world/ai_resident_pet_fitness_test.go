@@ -136,6 +136,10 @@ func TestResidentPetTrainingPurposeChoosesPetMatchedArea(t *testing.T) {
 		pet := w.petAt(e, e.pets.Battle)
 		pet.Level, pet.VariableAI = 20, 10000
 		pet.HP = w.petMaxHP(pet)
+		// The sea passage no longer checks the pet's level (#633), so close
+		// it with a fresh loss to keep the resident without a regular route.
+		p.resident.training.known = map[int]residentTrainingSample{
+			-31401: {UnsafeUntil: w.now().Add(time.Hour), UnsafeLevel: e.char.Level, UnsafeParty: 1}}
 		plan := w.residentAbuPetPractice(e)
 		if plan.target == 0 {
 			_, why := w.inspectResidentAbuPetPractice(e, false)

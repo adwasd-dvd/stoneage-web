@@ -403,7 +403,7 @@ func TestResidentSharedTrainingStopKeepsNativeDestinationRequirements(t *testing
 		if _, ok := w.residentTrainingFallbackLanding(e, stop); ok {
 			t.Fatal("NPC access bypassed the route's battle pet requirement")
 		}
-		pet.Level, pet.VariableAI = 51, -3500
+		pet.Level, pet.VariableAI = 51, -9500 // below the safe battle line of 20 (#633)
 		if _, ok := w.residentTrainingFallbackLanding(e, stop); ok {
 			t.Fatal("NPC access bypassed the route's battle pet loyalty requirement")
 		}
@@ -458,6 +458,100 @@ func TestResidentUsesTrainingTransportForKutaiLeveling(t *testing.T) {
 			t.Errorf("resident did not use the safe second-floor transfer: floor=%d area=%v gold=%d goal=%q",
 				resident.floor, area, resident.char.Gold, resident.aiActor.goal)
 		}
+	})
+}
+
+// The fixed campaign recalls a resident from training for rebirth work. When
+// that work cannot go ahead in the village, the resident rides the training
+// transport straight back; the campaign must not recall it again on every
+// arrival (#681: about 600 Kutai rides an hour in a replay).
+func TestCampaignRebirthRecallDoesNotLoopTrainingTransport(t *testing.T) {
+	w, _, game := trainingCampaignTestWorld(t)
+	w.Do(func() {
+		w.rnd = rand.New(rand.NewPCG(681, 1))
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.EnableFixedResidentLevelingCampaign()
+		profile := w.aiActors.profiles[aiCompanionProfiles]
+		profile.key = "ai-player:v1:1:reef"
+		resident := w.placeAIActor(profile, fishingVillage, 61, 56)
+		if resident == nil {
+			t.Fatal("could not place the resident in the fishing village")
+		}
+		r := profile.resident
+		r.circuit, r.doorOffset, r.resupplied = &fishingCircuit, 0, true
+		resident.char.Level, resident.char.HP, resident.char.Gold, resident.noenemy = 124, -1, 0, 1
+		resident.setEventDone(4)
+		now := w.now()
+		clock := w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		ride := func() {
+			t.Helper()
+			w.warpTo(resident, fishingVillage, 61, 56)
+			for tick := 0; tick < 240 && resident.floor == fishingVillage; tick++ {
+				now = now.Add(time.Second)
+				resident.stepTokens = 2
+				profile.pacedStep, profile.nextStep = now.Add(residentStepGap), now.Add(residentStepGap)
+				w.takeResidentNativeTrainingTransport(resident)
+			}
+			if resident.floor != 60049 {
+				t.Fatalf("resident did not ride to Kutai: floor=%d goal=%q", resident.floor, resident.aiActor.goal)
+			}
+			// Encounters are off here; count the landing as one that trained,
+			// so the failed-ride backoff (tested separately) stays out of this.
+			noteResidentTrainingRideBattle([]*entity{resident})
+			r.returning, r.script = false, nil
+		}
+		check := func(name string, recall func() bool) {
+			t.Helper()
+			r.campaignRecallRetry = time.Time{}
+			ride()
+			if !recall() || resident.floor == 60049 {
+				_, step, reason := w.playerRebirthApproach(resident)
+				t.Fatalf("%s: the first recall from Kutai did not happen (floor %d, action %q, reason %q)",
+					name, resident.floor, step.Target.Action, reason)
+			}
+			ride()
+			if recall() || resident.floor != 60049 {
+				t.Errorf("%s: recalled again on the next arrival (floor %d); the transport loops", name, resident.floor)
+			}
+			now = now.Add(residentCampaignRecallRetry)
+			if !recall() || resident.floor == 60049 {
+				t.Errorf("%s: no recall after the retry interval (floor %d)", name, resident.floor)
+			}
+		}
+
+		// Guardian caves still pending after a rebirth (the replay's Lv.124 case).
+		resident.char.Trans = 3
+		resident.setEventDone(40)
+		check("guardian caves", func() bool {
+			before := resident.floor
+			w.stepAIResident(resident)
+			return resident.floor != before && !residentKutaiTrainingFloor(resident.floor)
+		})
+
+		// Qualified for the first rebirth but unable to buy the Forde feather
+		// (the replay's Lv.123 case).
+		resident.char.Trans, resident.char.Level = 0, 123
+		for _, event := range transNeedEvents {
+			resident.setEventDone(event)
+		}
+		w.addPet(resident, w.petFromEnemy(game.Battle.Enemies[1373]))
+		// The rebirth trip travels with a battle pet near the character's level.
+		pet := w.petAt(resident, resident.pets.Battle)
+		pet.Level, pet.VariableAI = 123, 10000
+		pet.HP = w.petMaxHP(pet)
+		if w.residentQuestTravelPet(resident) < 0 {
+			t.Fatal("resident has no pet for the rebirth trip")
+		}
+		if reason := w.characterRebirthQualification(resident); reason != "" {
+			t.Fatalf("resident is not qualified for the first rebirth: %s", reason)
+		}
+		check("rebirth approach", func() bool { return w.approachResidentRebirth(resident) })
 	})
 }
 
@@ -684,6 +778,164 @@ func TestTrainingCampaignPausesAfterNativeDefeat(t *testing.T) {
 		result, ok := find[*proto.BattleEnd](client.take())
 		if !ok || result.Result != "lose" || result.Exp != 0 {
 			t.Errorf("unexpected defeat settlement: %+v", result)
+		}
+	})
+}
+
+// A resident that boards the training transport to one stop and leaves again
+// before any battle there (recalled on landing, bag full on arrival) rode it
+// every few seconds in the #681 replays. Failed rides to the same stop back off,
+// so a resident that never fights there rides it a single-digit number of times
+// an hour; a ride that reaches a battle resets the count.
+func TestResidentTrainingRideBacksOffRepeatedFailedRides(t *testing.T) {
+	w, _, _ := trainingCampaignTestWorld(t)
+	w.Do(func() {
+		w.rnd = rand.New(rand.NewPCG(681, 2))
+		w.RecordAIHistory = true
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		profile := w.aiActors.profiles[aiCompanionProfiles]
+		profile.key = "ai-player:v1:1:reef"
+		resident := w.placeAIActor(profile, fishingVillage, 61, 56)
+		if resident == nil {
+			t.Fatal("could not place the resident in the fishing village")
+		}
+		r := profile.resident
+		r.circuit, r.doorOffset, r.resupplied = &fishingCircuit, 0, true
+		resident.char.Level, resident.char.HP, resident.char.Gold, resident.noenemy = 124, -1, 0, 1
+		resident.setEventDone(4)
+		start := w.now()
+		now := start
+		clock := w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		// ride tries to board from the village for up to four minutes and
+		// reports the floor it landed on, or 0.
+		ride := func() int {
+			t.Helper()
+			w.warpTo(resident, fishingVillage, 61, 56)
+			r.returning, r.script = false, nil
+			for tick := 0; tick < 240 && resident.floor == fishingVillage; tick++ {
+				now = now.Add(time.Second)
+				resident.stepTokens = 2
+				profile.pacedStep, profile.nextStep = now.Add(residentStepGap), now.Add(residentStepGap)
+				w.takeResidentNativeTrainingTransport(resident)
+			}
+			if resident.floor == fishingVillage {
+				return 0
+			}
+			return resident.floor
+		}
+
+		// Never fights on landing: sent straight back each time.
+		rides, floors := 0, map[int]int{}
+		for now.Sub(start) < time.Hour {
+			if floor := ride(); floor != 0 {
+				rides++
+				floors[floor]++
+				if floor == 60049 {
+					stop := trainingTransportStop{name: r.trainingRide.last, floor: floor}
+					if !w.residentTrainingRideBlocked(resident, stop) {
+						t.Fatal("resident may board the transport to the floor it is on")
+					}
+				}
+			}
+		}
+		if floors[60049] < residentTrainingRideMissLimit {
+			t.Fatalf("rides to Kutai 1F in an hour = %d (floors %v), want at least %d", floors[60049], floors, residentTrainingRideMissLimit)
+		}
+		for floor, n := range floors {
+			if n > 5 {
+				t.Errorf("rode to floor %d %d times in an hour without a battle", floor, n)
+			}
+		}
+		noted := 0
+		for _, entry := range profile.history {
+			if entry.Kind == "练级传送" {
+				noted++
+			}
+		}
+		if noted == 0 {
+			t.Error("the backoff was not recorded in the resident's history")
+		}
+
+		// Rides that reach a battle are not failures.
+		r.trainingRide = residentTrainingRide{}
+		for i := range 6 {
+			floor := ride()
+			if floor == 0 {
+				t.Fatalf("ride %d after battles was refused: %+v", i+1, r.trainingRide.stops[r.trainingRide.last])
+			}
+			noteResidentTrainingRideBattle([]*entity{resident})
+		}
+	})
+}
+
+// The failed-ride backoff is kept per stop (#681 review): riding to stop B,
+// and fighting there, must neither clear nor shorten stop A's backoff, and
+// switching between A and B must not get around it.
+func TestResidentTrainingRideBackoffIsPerStop(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], fishingVillage, 60, 50)
+		if e == nil {
+			t.Fatal("could not place the resident")
+		}
+		now := w.now()
+		clock := w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		a := trainingTransportStop{name: "A", floor: 60049}
+		b := trainingTransportStop{name: "B", floor: 60050}
+		// ride lands on stop, optionally fights there, and returns to the village.
+		ride := func(stop trainingTransportStop, fight bool) {
+			t.Helper()
+			if w.residentTrainingRideBlocked(e, stop) {
+				t.Fatalf("ride to %s refused at %v", stop.name, now)
+			}
+			w.noteResidentTrainingRide(e, stop)
+			e.floor = stop.floor
+			if fight {
+				noteResidentTrainingRideBattle([]*entity{e})
+			}
+			e.floor = fishingVillage
+			now = now.Add(time.Minute)
+		}
+		for range residentTrainingRideMissLimit {
+			ride(a, false)
+		}
+		if !w.residentTrainingRideBlocked(e, a) {
+			t.Fatal("three failed rides to A did not block it")
+		}
+		ride(b, true) // a ride elsewhere, with a battle there
+		if !w.residentTrainingRideBlocked(e, a) {
+			t.Fatal("a ride and a battle at B cleared A's backoff")
+		}
+		ride(b, false)
+		if !w.residentTrainingRideBlocked(e, a) {
+			t.Fatal("a failed ride to B cleared A's backoff")
+		}
+		// A's third ride was at minute 2; the backoff runs out at minute 12.
+		now = now.Add(residentTrainingRideBackoff - 3*time.Minute - time.Second)
+		if !w.residentTrainingRideBlocked(e, a) {
+			t.Fatal("A unblocked before its backoff ran out")
+		}
+		now = now.Add(time.Second)
+		ride(a, false) // allowed again once expired; this fourth miss doubles the wait
+		if !w.residentTrainingRideBlocked(e, a) {
+			t.Fatal("a fourth failed ride to A did not block it again")
+		}
+		now = now.Add(2*residentTrainingRideBackoff - time.Minute)
+		ride(a, true) // a battle at A resets its count
+		if w.residentTrainingRideBlocked(e, a) {
+			t.Fatal("a battle at A did not reset its backoff")
 		}
 	})
 }

@@ -103,13 +103,15 @@ func (w *World) dropResidentTrainingMeat(e *entity) {
 	if heal == nil || cost != 0 {
 		return
 	}
+	var slots []int
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		item := e.inv[slot]
 		def := w.itemDef(item)
 		if residentMeat(def) && def.Image >= 24000 && def.Image <= 24044 && !item.QuestReward && !item.Merged {
-			w.dropItem(e, slot)
+			slots = append(slots, slot)
 		}
 	}
+	w.dropResidentItems(e, slots)
 }
 
 // Shop windows accept facing the NPC two tiles away, including across a counter.
@@ -139,6 +141,13 @@ func (w *World) residentBestTownSale(e *entity) (residentShopOffer, aiWaypoint) 
 	shortfall := w.residentCashShortfall(e)
 	for _, entry := range []aiWaypoint{c.enterGearShop, c.enterAccessoryShop} {
 		if offer := w.residentGearOffer(e, entry.exitFloor, false); offer.total > best.cashValue(shortfall) {
+			best, door = offer, entry
+		}
+	}
+	// Junk rides along on a trip to town; on its own it justifies a trip
+	// only when the bag is nearly full or cash is short (#646).
+	if residentInTown(e) || r.returning || shortfall > 0 || w.freeBagSlots(e) < 5 {
+		if offer, entry := w.residentHomeJunkOffer(e); offer.total > best.cashValue(shortfall) {
 			best, door = offer, entry
 		}
 	}

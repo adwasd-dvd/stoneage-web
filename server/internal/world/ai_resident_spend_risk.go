@@ -212,6 +212,11 @@ func (roster *aiActorRoster) residentNextEliminationSlot(now time.Time) time.Tim
 // loosens the disposition's cap by one step: cautious 5% to 10%, normal 10%
 // to 20%; bold already spends the whole positive balance.
 func (w *World) residentSpendBudgetFor(e *entity, risk residentSpendRisk) (float64, string) {
+	budget, temper := w.residentSpendBudgetBase(e, risk)
+	return w.residentSpendFloor(e, budget, temper)
+}
+
+func (w *World) residentSpendBudgetBase(e *entity, risk residentSpendRisk) (float64, string) {
 	r := e.aiActor.resident
 	net := r.netPoints()
 	budget, temper := residentSpendBudget(r.disposition, net)
@@ -225,6 +230,22 @@ func (w *World) residentSpendBudgetFor(e *entity, risk residentSpendRisk) (float
 		return net * .20, temper + "（排名靠后，放宽一档）"
 	}
 	return budget, temper
+}
+
+// residentSpendFloorShare: the floor applies only while the cheapest pet
+// costs at most this share of the net score (owner, #531 option C).
+const residentSpendFloorShare = 5
+
+// residentSpendFloor raises a budget below the cheapest pet price to that
+// price, so a cautious resident can still afford the lowest tier. It needs a
+// net score of at least five times the price, so one floor purchase spends
+// at most a fifth of the score and cannot make it negative.
+func (w *World) residentSpendFloor(e *entity, budget float64, temper string) (float64, string) {
+	floor := float64(w.residentPetCatalog().cheapestPet)
+	if floor <= 0 || budget >= floor || e.aiActor.resident.netPoints() < floor*residentSpendFloorShare {
+		return budget, temper
+	}
+	return floor, temper + fmt.Sprintf("（保底 %.0f 分）", floor)
 }
 
 // Trigger kinds of the spend funnel; a fixed set.
@@ -270,6 +291,8 @@ type ResidentSpendFunnel struct {
 	Considered       ResidentSpendTriggers `json:"considered"`
 	ConsideredByLife ResidentSpendLives    `json:"considered_by_life"`
 	NoCandidates     uint64                `json:"no_candidates"`
+	NoCandidatesPet  ResidentSpendBlocks   `json:"no_candidates_pet"`  // #531: what stopped the nearest pet offer
+	NoCandidatesItem ResidentSpendBlocks   `json:"no_candidates_item"` // #531: what stopped the nearest item offer
 	AskedModel       uint64                `json:"asked_model"`
 	ReservedCalls    uint64                `json:"reserved_calls"` // asks that used the reserved call
 	ModelBusy        uint64                `json:"model_busy"`     // the model was configured but no call was free
@@ -279,6 +302,11 @@ type ResidentSpendFunnel struct {
 	Fallback         uint64                `json:"fallback"`      // rule decisions, with or without a model
 	FallbackNone     uint64                `json:"fallback_none"` // the rule found no direct fix
 	CommitBlocked    uint64                `json:"commit_blocked"`
+	RoomQueued       uint64                `json:"room_queued"`     // #531 option A: went to store a pet first
+	RoomStored       uint64                `json:"room_stored"`     // a pet was stored to make room
+	RoomDropped      uint64                `json:"room_dropped"`    // gave up making room
+	FloorRaised      uint64                `json:"floor_raised"`    // #531 option C: checks where the floor raised the budget
+	FloorExchanged   uint64                `json:"floor_exchanged"` // exchanges only the floor made affordable
 	Exchanged        uint64                `json:"exchanged"`
 	ExchangedByLife  ResidentSpendLives    `json:"exchanged_by_life"`
 }
@@ -312,6 +340,44 @@ func (l *ResidentSpendLives) add(life int) {
 		l.Life3To10++
 	default:
 		l.Life11Plus++
+	}
+}
+
+// ResidentSpendBlocks splits checks that found no open offer by the first
+// failed check of the offer that got furthest (#531). None counts checks
+// where the catalog had no offer of that kind.
+type ResidentSpendBlocks struct {
+	PetsFull uint64 `json:"pets_full"`
+	BagFull  uint64 `json:"bag_full"`
+	Budget   uint64 `json:"budget"`
+	Cooldown uint64 `json:"cooldown"`
+	LifeCap  uint64 `json:"life_cap"`
+	Taken    uint64 `json:"taken"`
+	Unusable uint64 `json:"unusable"`
+	Other    uint64 `json:"other"`
+	None     uint64 `json:"none"`
+}
+
+func (b *ResidentSpendBlocks) add(code int) {
+	switch code {
+	case spendBlockPetsFull:
+		b.PetsFull++
+	case spendBlockBagFull:
+		b.BagFull++
+	case spendBlockBudget:
+		b.Budget++
+	case spendBlockCooldown:
+		b.Cooldown++
+	case spendBlockLifeCap:
+		b.LifeCap++
+	case spendBlockTaken:
+		b.Taken++
+	case spendBlockUnusable:
+		b.Unusable++
+	case spendBlockNone:
+		b.None++
+	default:
+		b.Other++
 	}
 }
 

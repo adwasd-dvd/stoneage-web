@@ -284,6 +284,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			}
 			var bid residentChoice
 			if step, ok := w.residentActivityStep(e, plan); ok && step.Blocked == "" {
+				if _, blocked := w.residentActivityStartCheck(e, plan, step); blocked != nil {
+					continue // the route ahead has a gap nothing fills (#660)
+				}
 				bid = w.residentQuestOpportunity(e, plan, step, state)
 			} else if quote, ok := w.residentQuestTravelQuote(e, plan); ok {
 				bid = w.residentQuestOpportunity(e, plan, activities.Step{Phase: "accept", Target: activities.Route{
@@ -647,6 +650,9 @@ func (w *World) residentSocialStep(e *entity) bool {
 	peer.aiActor.resident.nextSocial = now.Add(8 * time.Minute)
 	w.attachCompanion(e, peer.aiActor)
 	e.fs |= fsParty
+	if e.party != nil && slices.Contains(e.party.slots[:], peer) {
+		w.postResidentBBSEvent(e, residentBBSBoardTeam, residentBBSPartyEvent(ResidentBBSEventPair, e, peer))
+	}
 	r.residentTeamUntil = now.Add(5 * time.Minute)
 	r.residentTeamTravelUntil = now.Add(30 * time.Minute)
 	if fordePractice != nil {

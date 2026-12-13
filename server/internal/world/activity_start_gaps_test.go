@@ -1,0 +1,295 @@
+package world
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/data"
+	"sa/server/internal/proto"
+)
+
+func activityPlanByID(t *testing.T, id string) activities.Plan {
+	t.Helper()
+	for _, plan := range residentActivities {
+		if plan.ID == id {
+			return plan
+		}
+	}
+	t.Fatalf("missing activity %s", id)
+	return activities.Plan{}
+}
+
+// #660: in a village house the first step of 英雄岛入岛 is the street door.
+// The feather to Samugir is needed on the street, so the start check follows
+// the door and finds it missing. With no gold the planner cannot buy it, and
+// the resident does not start; with the feather in the bag it does.
+func TestResidentHeroIslandEntryChecksTheFeatherBeyondTheHouseDoor(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.Rules.EncounterRate = 0
+		w.RecordAIHistory = true
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.char.Level, p.char.Gold = 85, 0
+		e := w.placeAIActor(p, 2006, 20, 16)
+		e.inv = &inventory{}
+		e.inv[data.EquipSlots] = w.newItem(game.Items[2414])
+		plan := activityPlanByID(t, "hero-island-entry")
+		step, ok := w.residentActivityStep(e, plan)
+		if !ok || step.Blocked != "" || step.Target.Action != "walk" || step.Target.To != 2000 {
+			t.Fatalf("premise: the first step should be the house door, ok=%v step=%+v", ok, step)
+		}
+		if w.startResidentActivityScript(e, &residentHeroIslandEntryScript, plan.ID) || p.resident.script != nil {
+			t.Fatal("started without the feather the street leg needs")
+		}
+		if !historyHas(e, "脚本跳过", "羽毛") {
+			t.Errorf("the skipped start should name the missing feather: %+v", p.history)
+		}
+		if !w.residentActivityRouteGap(e, plan.ID) {
+			t.Error("the decision layer should see the route gap and not walk the quest")
+		}
+		var feather *data.ItemDef
+		for _, def := range game.Items {
+			if def != nil && scriptItemMatches(def, def.Name, "feather:1000") {
+				feather = def
+				break
+			}
+		}
+		if feather == nil {
+			t.Fatal("no native feather to Samugir")
+		}
+		e.inv[data.EquipSlots+1] = w.newItem(feather)
+		if w.residentActivityRouteGap(e, plan.ID) {
+			t.Fatal("with the feather carried the route has no gap")
+		}
+		if !w.startResidentActivityScript(e, &residentHeroIslandEntryScript, plan.ID) || p.resident.script == nil {
+			t.Fatal("should start once the feather is carried")
+		}
+	})
+}
+
+// #660: a human's start is checked the same way. The panel names the gap and
+// the shared planner lists it.
+func TestPlayerHeroIslandEntryShowsTheFeatherGapBeyondTheDoor(t *testing.T) {
+	w, db, game := setup(t)
+	c := newChar(t, db, "entry-feather-660", 2006, 20, 16)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		e.char.Level, e.char.Gold = 85, 0
+		e.inv[data.EquipSlots] = w.newItem(game.Items[2414])
+		plan := activityPlanByID(t, "hero-island-entry")
+		step, ok := w.playerActivityStep(e, plan)
+		if !ok || step.Blocked != "" {
+			t.Fatalf("premise: the house door is the first step, ok=%v step=%+v", ok, step)
+		}
+		missing, blocked := w.activityStartGaps(e, plan, step, e.char.Gold)
+		if blocked != "" || len(missing) != 1 || missing[0].Kind != shortfallItem || missing[0].Item.Name != "feather:1000" {
+			t.Fatalf("the street leg's feather should be the one gap: blocked=%q missing=%+v", blocked, missing)
+		}
+		g := w.playerEntryGaps(e, playerQuestPrefix+plan.ID)
+		if len(g.missing) != 1 || g.missing[0].Item.Name != "feather:1000" {
+			t.Errorf("the panel should list the same gap: %+v", g.missing)
+		}
+	})
+}
+
+// #660: a run that ends on the same line for the same reason again is held
+// longer each time, and the history says so; a different line starts over.
+func TestResidentScriptRepeatedSameLineFailureIsHeldLonger(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.Rules.EncounterRate = 0
+		w.RecordAIHistory = true
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingVillage, 93, 79)
+		now := w.now()
+		w.now = func() time.Time { return now }
+		program := &activities.Script{ID: "t660-goto", Title: "测试脚本", Code: [][]string{{"goto", "nowhere"}}}
+		run := func() {
+			w.startResidentScript(e, program)
+			for range 60 {
+				if p.resident.script == nil {
+					return
+				}
+				now = now.Add(10 * time.Second)
+				w.stepResidentScript(e)
+			}
+			t.Fatal("the failing script did not end")
+		}
+		run()
+		first := p.resident.scriptExperience[program.ID]
+		if first.FailStreak != 1 || first.Until.Sub(now) > time.Hour {
+			t.Fatalf("first used-up retry: streak=%d hold=%v", first.FailStreak, first.Until.Sub(now))
+		}
+		now = first.Until.Add(time.Minute) // the hold has passed; the resident tries again
+		run()
+		second := p.resident.scriptExperience[program.ID]
+		if second.FailStreak != 2 || second.Until.Sub(now) < 2*time.Hour {
+			t.Fatalf("second same-line failure should be held longer: streak=%d hold=%v", second.FailStreak, second.Until.Sub(now))
+		}
+		if !historyHas(e, "脚本搁置", "连续 2 次") {
+			t.Errorf("the hold should be recorded: %+v", p.history)
+		}
+		if !now.Before(second.Until) || second.Useful {
+			t.Error("a held program should stay off the resident's choices")
+		}
+		other := &activities.Script{ID: program.ID, Title: "测试脚本", Code: [][]string{{"label", "a"}, {"goto", "nowhere"}}}
+		now = second.Until.Add(time.Minute)
+		program = other
+		run()
+		if third := p.resident.scriptExperience[program.ID]; third.FailStreak != 1 {
+			t.Errorf("a failure on another line starts a new streak, got %d", third.FailStreak)
+		}
+	})
+}
+
+// #660: like the original client, a window the character walks two tiles
+// away from is closed without a reply, so an assist script no longer waits on
+// it; one tile is not enough.
+func TestWindowIsDroppedTwoTilesAway(t *testing.T) {
+	w, db, g := setup(t)
+	h := data.Hometowns[0]
+	c := newChar(t, db, "window-walk-660", h.Floor, h.X, h.Y)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		f := g.Floors[e.floor]
+		dir := -1
+		for d := range 8 {
+			x1, y1 := e.x+MOVE[d][0], e.y+MOVE[d][1]
+			x2, y2 := x1+MOVE[d][0], y1+MOVE[d][1]
+			_, warp1 := g.WarpAt(f.ID, x1, y1)
+			_, warp2 := g.WarpAt(f.ID, x2, y2)
+			if g.Tiles.Walkable(f, x1, y1) && g.Tiles.Walkable(f, x2, y2) && !warp1 && !warp2 {
+				dir = d
+				break
+			}
+		}
+		if dir < 0 {
+			t.Skip("no straight walk from the hometown spot")
+		}
+		npc := &entity{id: 990660, name: "测试 NPC"}
+		w.sendWindow(e, npc, "message", BtnOK, 1, "你好")
+		e.stepTokens, e.lastStep = StepBurst, time.Time{}
+		w.movePlayer(e, e.x, e.y, dir)
+		if e.window == nil {
+			t.Fatal("one tile away the window is still open")
+		}
+		w.movePlayer(e, e.x, e.y, dir)
+		if e.window != nil {
+			t.Fatal("two tiles away the window should be closed")
+		}
+		cl.take()
+		w.sendWindow(e, npc, "yesno", BtnYesNo, 66060, "要吗？")
+		w.npcWindowReply(e.id, npc.id, 66060, BtnYes, "")
+		var last *proto.NpcWindow
+		for _, m := range cl.take() {
+			if win, ok := m.(*proto.NpcWindow); ok {
+				last = win
+			}
+		}
+		if last == nil || last.Kind != windowClosed || last.ID != npc.id || last.Seq != 66060 {
+			t.Errorf("a reply made for the player should close the window on the player's screen: %+v", last)
+		}
+	})
+}
+
+// #660 owner report: after a disconnect a player in the middle of the Hero
+// Island campaign logs in at a village record point. The campaign stays on
+// the panel with its progress, and its step leads back towards the island:
+// out of the house, then the native feather to Samugir.
+func TestHeroCampaignRecoversFromAVillageRecordPoint(t *testing.T) {
+	w, db, game := setup(t)
+	c := newChar(t, db, "campaign-relog-660", 2006, 20, 17)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		e.char.Level, e.char.Gold = 115, 0
+		for _, ev := range []int{4, 55, 63, 65, 66, 67} {
+			e.setEventDone(ev)
+		}
+		e.setEventNow(64)
+		e.setEventNow(56)
+		// The Dio from the captain, part-trained, and the quest item.
+		e.inv[data.EquipSlots] = w.newItem(game.Items[18554])
+		dio := w.petFromEnemy(game.Battle.Enemies[1481])
+		dio.Owner, dio.Level = e.char.ID, 12
+		e.pets.Pets[e.pets.free()] = dio
+		entry := w.playerHeroCampaignEntry(e)
+		if entry.Progress == "" {
+			t.Fatalf("a campaign in progress should say so: %+v", entry)
+		}
+		plan, ok := w.nextHeroCampaignPlan(e)
+		if !ok || plan.ID != heroWaterStonePlan {
+			t.Fatalf("the campaign should still be on the Water Stone, got %q", plan.ID)
+		}
+		step := w.playerHeroCampaignStep(e, plan)
+		if step.Blocked != "" || step.Target.Action != "walk" || step.Target.To != 2000 {
+			t.Fatalf("from the house the step should be the door: %+v", step)
+		}
+		w.placeOnFloor(e, 2000, 56, 48, 0)
+		plan, _ = w.nextHeroCampaignPlan(e)
+		step = w.playerHeroCampaignStep(e, plan)
+		if step.Lack == nil || step.Lack.Name != "feather:1000" {
+			t.Fatalf("in the village the step should ask for the feather to Samugir: %+v", step)
+		}
+		entry = w.playerHeroCampaignEntry(e)
+		if entry.Reason == "" || entry.Progress == "" {
+			t.Errorf("a blocked campaign with progress keeps its reason and progress: %+v", entry)
+		}
+		// The panel shows what is needed to continue: the feather (#660 12-12).
+		w.describeEntryGaps(e, &entry)
+		if !slices.ContainsFunc(entry.Gaps, func(g proto.AssistGap) bool { return strings.Contains(g.Name, "羽毛") }) {
+			t.Errorf("the campaign entry should list the missing feather as a gap: %+v", entry.Gaps)
+		}
+	})
+}
+
+// Codex review of #678: an assist script finishing with a shop closes the
+// shop on the player's screen, matched by the shop's own id and seq.
+func TestAssistClosesTheShopWindowOnThePlayersScreen(t *testing.T) {
+	w, db, _ := setup(t)
+	h := data.Hometowns[0]
+	c := newChar(t, db, "window-shop-660", h.Floor, h.X, h.Y)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		npc := &entity{id: 990661, name: "测试商店"}
+		w.sendShop(e, npc, &proto.ShopWindow{Seq: seqShopStart, Mode: "menu", Title: npc.name})
+		if e.window == nil || e.window.kind != "shop" {
+			t.Fatalf("the shop should be the open window: %+v", e.window)
+		}
+		cl.take()
+		w.dismissWindow(e)
+		var closed *proto.NpcWindow
+		for _, m := range cl.take() {
+			if win, ok := m.(*proto.NpcWindow); ok {
+				closed = win
+			}
+		}
+		if e.window != nil || closed == nil || closed.Kind != windowClosed || closed.ID != npc.id || closed.Seq != seqShopStart {
+			t.Errorf("dismissing the shop should close it on screen with its id and seq: %+v", closed)
+		}
+		// Nothing is open now: a second dismiss sends no stray close that
+		// could close a window opened later.
+		w.dismissWindow(e)
+		for _, m := range cl.take() {
+			if _, ok := m.(*proto.NpcWindow); ok {
+				t.Errorf("no window is open, so no close should be sent: %+v", m)
+			}
+		}
+	})
+}

@@ -366,9 +366,10 @@ func (w *World) residentDecisionOptions(e *entity, d residentTrainingDiagnosis) 
 	}
 	if w.freeBagSlots(e) < 3 && (w.residentOverflowSlot(e, false) >= 0 || w.residentSalePetSlot(e) >= 0 ||
 		w.residentMeatOffer(e, c.marketFloor, false).shop != nil ||
-		w.residentGearOffer(e, c.gearShopFloor, false).shop != nil) {
+		w.residentGearOffer(e, c.gearShopFloor, false).shop != nil ||
+		w.residentHasHomeJunkSale(e) || !residentInTown(e) && len(w.residentFieldJunk(e, false)) > 0) {
 		fix(residentOptionBag, "整理背包：丢弃多余杂物或回村出售", func(w *World, e *entity, _ *residentWaitCap, now time.Time) bool {
-			if w.discardResidentOverflow(e, false) {
+			if w.discardResidentOverflow(e, false) || w.dropResidentFieldJunk(e) {
 				return true
 			}
 			bid := residentBid{Goal: "market", Reason: "决策点：出售闲置货物腾出背包"}

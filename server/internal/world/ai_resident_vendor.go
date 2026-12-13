@@ -117,9 +117,10 @@ func (w *World) residentVendorStock(e *entity) []vendorEntry {
 	if offer := w.residentPetMarketOffer(e); offer != nil {
 		entries = append(entries, vendorEntry{kind: 1, slot: offer.slot, price: offer.price})
 	}
+	// Only gear a player would pay clearly more for than the shop, and only
+	// until its listing deadline; the rest goes to the shop (#646).
 	for slot := data.EquipSlots; slot < data.ItemSlots && len(entries) < 3; slot++ {
-		if def := w.residentSpareGear(e, slot); def != nil && !def.VanishDrop && !e.inv[slot].QuestReward {
-			price := clamp(max(def.Cost/2, 25+4*w.residentItemValue(e.inv[slot])), 30, vendorPriceMax)
+		if _, price, ok := w.residentListable(e, slot); ok && w.residentListingOpen(e, slot) {
 			entries = append(entries, vendorEntry{kind: 0, slot: slot, price: price})
 		}
 	}
@@ -131,6 +132,19 @@ func (w *World) openResidentVendor(e *entity) bool {
 		return false
 	}
 	r, now := e.aiActor.resident, w.now()
+	if len(w.residentVendorStock(e)) == 0 {
+		r.nextVendorOpen = now.Add(8 * time.Minute)
+		return false
+	}
+	if w.residentStallCapReached(e) {
+		return false // 摊位已满，不为摆摊白跑
+	}
+	if ok, walking := w.stepResidentToStallSpot(e); walking {
+		return true // 先走到离传送点、NPC 和窄道远一点的空地（#658）
+	} else if !ok {
+		r.nextVendorOpen = now.Add(2 * time.Minute)
+		return false
+	}
 	r.nextVendorOpen = now.Add(8 * time.Minute)
 	active := 0
 	for _, other := range w.floors[e.floor] {
@@ -164,6 +178,10 @@ func (w *World) openResidentVendor(e *entity) bool {
 	r.vendorUntil = now.Add(90 * time.Second)
 	e.aiActor.goal = "摆摊出售闲置宠物和装备"
 	w.recordAIProfile(e.aiActor, "摆摊", fmt.Sprintf("开张，挂出 %d 项商品", len(e.stall.entries)))
+	if event := w.residentBBSStallEvent(e); event != nil {
+		event.Until = r.vendorUntil.Unix()
+		w.postResidentBBSEvent(e, residentBBSBoardTrade, event)
+	}
 	w.saveAIActor(e)
 	return true
 }
