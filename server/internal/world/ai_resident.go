@@ -160,6 +160,8 @@ type aiResident struct {
 	sharedGoalRetry                              time.Time
 	scriptExperience                             map[string]residentScriptExperience
 	scriptSkipNotes                              map[string]time.Time
+	prepTrip                                     *residentPrepTrip // a purchase in another village (#683)
+	earnGoal                                     *residentEarnGoal // gold to earn before a quest (#683)
 	nextScriptTrial                              time.Time
 	lastScript                                   string
 	lastScriptUntil                              time.Time
@@ -335,6 +337,9 @@ func (w *World) stepAIResident(e *entity) {
 		return
 	}
 	if r.jiajiaCrystalRetreat != nil && w.travelAIResident(e) {
+		return
+	}
+	if r.prepTrip != nil && w.stepResidentPrepTrip(e) {
 		return
 	}
 	if w.aiActors.adaptiveTraining && (w.stepResidentAbuTrial(e) || w.stepResidentFordePractice(e) || w.stepResidentFordeGather(e)) {
@@ -914,11 +919,12 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			}
 			remedies, blocked := prepare(e, program)
 			if blocked != nil {
+				w.commitResidentGoldGap(e, program.Title, blocked)
 				w.noteResidentScriptSkip(e, program, blocked)
 				return false
 			}
 			if len(remedies) > 0 {
-				return w.prepareResidentScript(e, program, remedies[0])
+				return w.prepareResidentScriptRemedies(e, program, remedies)
 			}
 			if checkpoint != nil {
 				if w.residentGapScript(e) != program {

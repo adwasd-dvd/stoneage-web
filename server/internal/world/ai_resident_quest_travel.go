@@ -13,6 +13,7 @@ type residentQuestFare struct {
 	offer         residentSupplyPurchase
 	cost          int
 	needsBagSpace bool
+	goldGap       *scriptShortfall
 }
 
 // Quote every missing feather before committing to the first purchase.
@@ -72,6 +73,12 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 		}
 		offer := w.residentFeatherOffer(e, e.floor, wanted, budget-quote.cost)
 		if offer.shop == nil {
+			// Sold here but not affordable: earning the fare becomes the
+			// quest's prerequisite goal instead of waiting (#683).
+			if full := w.residentFeatherOffer(e, e.floor, wanted, maxGold(e.char.Trans)); full.shop != nil {
+				short := quote.cost + full.good.price - max(0, budget)
+				return residentQuestFare{cost: quote.cost + full.good.price, goldGap: &scriptShortfall{Kind: shortfallGold, Have: e.char.Gold, Need: e.char.Gold + short}}, false
+			}
 			return residentQuestFare{}, false
 		}
 		if quote.offer.shop == nil {
@@ -153,6 +160,10 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 		return true
 	}
 	quote, ok := w.residentQuestTravelQuote(e, plan)
+	if quote.goldGap != nil {
+		w.commitResidentGoldGap(e, plan.Title, quote.goldGap)
+		return false
+	}
 	if !ok && quote.needsBagSpace && w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && (e.char.Trans > 0 || plan.ID == "genou-cave" && e.eventNow(plan.Event)) && e.floor == fishingVillage {
 		slot := w.residentSpareRiteSupply(e)
 		if slot < 0 {
