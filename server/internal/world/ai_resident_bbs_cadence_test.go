@@ -152,8 +152,33 @@ func TestResidentBBSFieldRunsSplitAndReset(t *testing.T) {
 			t.Fatalf("a timed run should count once, got %+v", tally)
 		}
 		fieldBattle(w, e, now, 21, 0, "lose")
-		if len(r.bbsTallies) != 0 || r.bbsField != nil {
+		if len(r.bbsTallies) != 0 || r.bbsField != nil || len(r.bbsFieldPool) != 0 {
 			t.Fatal("a field defeat resets the evidence for the area")
+		}
+	})
+}
+
+func TestResidentBBSPoolsShortFieldRuns(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		residents, now := bbsResidents(t, w, 1, true)
+		e := residents[0]
+		r := e.aiActor.resident
+		// Lone 20-second battles at one spot, too far apart to form a run.
+		for i := range 3 {
+			fieldBattle(w, e, now, 1+i, 100, "win")
+			*now = now.Add(residentBBSFieldGap + time.Minute)
+		}
+		if len(r.bbsTallies) != 0 || r.bbsFieldPool[r.bbsField.key] == nil || r.bbsFieldPool[r.bbsField.key].extra != 40*time.Second {
+			t.Fatalf("two short runs should wait in the pool, tallies %d pool %+v", len(r.bbsTallies), r.bbsFieldPool)
+		}
+		fieldBattle(w, e, now, 4, 100, "win") // folds the third short run: the pool covers a minute
+		tally := bbsTallyAt(e, 7, 20)
+		if tally == nil || tally.fieldRuns != 1 || tally.battles != 3 || tally.minutes != 1 || tally.xp != 300 {
+			t.Fatalf("a pool of a minute should count once, got %+v", tally)
+		}
+		if len(r.bbsFieldPool) != 0 {
+			t.Fatal("a counted pool is emptied")
 		}
 	})
 }

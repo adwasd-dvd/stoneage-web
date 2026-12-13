@@ -258,11 +258,13 @@ func (w *World) noteResidentBBSTraining(e *entity, window residentBBSWindow) {
 				delete(r.bbsTallies, key)
 			}
 		}
+		w.bumpSpotDiag("bbs:unsafe_reset")
 		return
 	}
 	if window.party == 0 || window.minutes < 1 || window.battles == 0 || window.xp <= 0 {
 		// No single measured spot, too short to measure a rate, or nothing
 		// earned: the window does not count, and keeps the evidence (#651).
+		w.bumpSpotDiag("bbs:not_counted")
 		return
 	}
 	rate := window.xp / window.minutes
@@ -271,6 +273,9 @@ func (w *World) noteResidentBBSTraining(e *entity, window residentBBSWindow) {
 	// A window that disagrees with the evidence so far starts it over, so
 	// one outlier cannot keep a stable spot from ever qualifying.
 	if t == nil || max(t.maxRate, rate) > min(t.minRate, rate)*residentBBSMaxSpread {
+		if t != nil {
+			w.bumpSpotDiag("bbs:spread_reset")
+		}
 		if t == nil && len(r.bbsTallies) >= residentBBSTallyKeep {
 			r.dropOldestBBSTally()
 		}
@@ -301,9 +306,11 @@ func (w *World) noteResidentBBSTraining(e *entity, window residentBBSWindow) {
 	}
 	if t.windows+t.fieldRuns < residentBBSMinWindows || t.battles < residentBBSMinBattles || t.minutes < residentBBSMinMinutes ||
 		t.minRate <= 0 || t.maxRate > t.minRate*residentBBSMaxSpread {
+		w.bumpSpotDiag("bbs:below_min")
 		return
 	}
 	if now.Before(r.nextBBSPost) || w.residentBBSLineBusy(now) {
+		w.bumpSpotDiag("bbs:held")
 		return // keep the tally; a later window may still post
 	}
 	delete(r.bbsTallies, key)
@@ -312,8 +319,10 @@ func (w *World) noteResidentBBSTraining(e *entity, window residentBBSWindow) {
 		XPPerMinute: roundTenth(t.xp / t.minutes), Score: roundTenth(t.score / t.minutes), Minutes: roundTenth(t.minutes),
 		Battles: t.battles, Windows: t.windows, FieldRuns: t.fieldRuns, PetDowns: t.petDowns, Monsters: t.monsters}
 	if w.residentBBSDuplicate(e.aiActor.key, intel, now) {
+		w.bumpSpotDiag("bbs:duplicate")
 		return
 	}
+	w.bumpSpotDiag("bbs:posted")
 	r.nextBBSPost = now.Add(residentBBSAuthorGap)
 	post := &ResidentBBSPost{Board: residentBBSBoardTrain, Author: e.aiActor.key, AuthorName: e.name,
 		Created: now.Unix(), Training: intel}

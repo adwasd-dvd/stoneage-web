@@ -18,7 +18,8 @@ type aiResident struct {
 	bbsTallies                   map[residentBBSSpotKey]*residentBBSTally // evidence toward forum posts (#525, #651)
 	bbsField                     *residentBBSFieldRun                     // field battles outside training windows (#651)
 	bbsFieldStart                residentBBSFieldStart
-	activity                     residentActivity // this step's activity category, diagnostics only
+	bbsFieldPool                 map[residentBBSSpotKey]*residentBBSFieldRun // short field runs pooled per spot (#651)
+	activity                     residentActivity                            // this step's activity category, diagnostics only
 	nextBBSPost                  time.Time
 	nextBBSEvent                 time.Time                                        // help, team and trade posts (#651)
 	bbsCandidates                map[residentBBSCandidateKey]residentBBSCandidate // spots chosen from forum posts

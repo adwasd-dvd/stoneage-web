@@ -15,7 +15,10 @@ import (
 // end, so walking between encounters counts as it does in a window. A run
 // that reaches residentBBSFieldRunMax, or ends because the next battle is
 // elsewhere or too late, is folded into the forum tally for that spot like
-// a training window. A run shorter than a minute does not count.
+// a training window. Residents on a route often cross an area in under a
+// minute; such short runs at one spot are pooled (their battle time only,
+// not the time away) until the pool covers a minute, and the pool then
+// counts as one sample.
 const (
 	residentBBSFieldGap    = 3 * time.Minute // a later battle starts a new run
 	residentBBSFieldRunMax = 5 * time.Minute // fold a long run as one sample
@@ -41,6 +44,7 @@ type residentBBSFieldRun struct {
 	petDowns int
 	score    residentTrainingScore
 	monsters []string
+	extra    time.Duration // pooled time of earlier short runs at this spot
 }
 
 // observeResidentBBSFieldBattle notes a field encounter that began outside
@@ -72,17 +76,34 @@ func (w *World) noteResidentBBSFieldBattle(e *entity, room *battleRoom, res *pro
 	start := r.bbsFieldStart
 	r.bbsFieldStart = residentBBSFieldStart{}
 	if start.room == 0 || start.room != room.no || room.npc != nil || room.onEnd != nil || room.pvp {
+		if start.room != 0 {
+			w.bumpSpotDiag("bbs:field_unobserved")
+		}
 		return
 	}
 	if dead || res.Result == "lose" {
 		r.bbsField = nil
+		for key := range r.bbsFieldPool {
+			if key.floor == start.floor && key.area == start.area {
+				delete(r.bbsFieldPool, key)
+			}
+		}
 		w.noteResidentBBSTraining(e, residentBBSWindow{floor: start.floor, area: start.area, unsafe: true, field: true})
 		return
 	}
+	w.bumpSpotDiag("bbs:field_battle")
 	now := w.now()
 	key := residentBBSSpotKey{floor: start.floor, area: start.area, party: start.party, band: levelBefore / residentBBSLevelBand}
 	run := r.bbsField
 	if run != nil && (run.key != key || run.fast != start.fast || room.started.Sub(run.last) > residentBBSFieldGap) {
+		switch {
+		case run.key != key:
+			w.bumpSpotDiag("bbs:field_split_spot")
+		case run.fast != start.fast:
+			w.bumpSpotDiag("bbs:field_split_pace")
+		default:
+			w.bumpSpotDiag("bbs:field_split_gap")
+		}
 		w.foldResidentBBSFieldRun(e)
 		run = nil
 	}
@@ -118,9 +139,73 @@ func (w *World) foldResidentBBSFieldRun(e *entity) {
 	if run == nil {
 		return
 	}
-	elapsed := run.last.Sub(run.start)
+	if run.last.Sub(run.start)+run.extra < time.Minute {
+		run = r.poolResidentBBSFieldRun(run, w.now())
+		if run == nil {
+			w.bumpSpotDiag("bbs:field_pooled")
+			return
+		}
+		w.bumpSpotDiag("bbs:field_pool_run")
+	} else {
+		w.bumpSpotDiag("bbs:field_run")
+	}
+	elapsed := run.last.Sub(run.start) + run.extra
 	score := run.score.settle(elapsed)
 	w.noteResidentBBSTraining(e, residentBBSWindow{floor: run.key.floor, area: run.key.area, x: run.x, y: run.y,
 		party: run.key.party, level: run.level, xp: run.xp, minutes: elapsed.Minutes(), score: score.PerMinute,
 		battles: score.Wins + score.Escapes, petDowns: run.petDowns, field: true, monsters: run.monsters})
+}
+
+// poolResidentBBSFieldRun adds a short run to the pool for its spot and
+// returns the pool once it covers a minute of battle time.
+func (r *aiResident) poolResidentBBSFieldRun(run *residentBBSFieldRun, now time.Time) *residentBBSFieldRun {
+	for key, p := range r.bbsFieldPool {
+		if now.Sub(p.start) >= residentBBSTallyWindow {
+			delete(r.bbsFieldPool, key)
+		}
+	}
+	p := r.bbsFieldPool[run.key]
+	if p == nil {
+		if len(r.bbsFieldPool) >= residentBBSTallyKeep {
+			var oldest residentBBSSpotKey
+			var at time.Time
+			found := false
+			for key, q := range r.bbsFieldPool {
+				if !found || q.last.Before(at) {
+					oldest, at, found = key, q.last, true
+				}
+			}
+			delete(r.bbsFieldPool, oldest)
+		}
+		if r.bbsFieldPool == nil {
+			r.bbsFieldPool = make(map[residentBBSSpotKey]*residentBBSFieldRun)
+		}
+		// A pool keeps all its time in extra; start is when it opened and
+		// last when it was last fed.
+		p = &residentBBSFieldRun{key: run.key, x: run.x, y: run.y, fast: run.fast, level: run.level,
+			start: run.start, score: residentTrainingScore{Stage: run.score.Stage}}
+		r.bbsFieldPool[run.key] = p
+	}
+	p.extra += run.last.Sub(run.start) + run.extra
+	p.last = run.last
+	p.xp += run.xp
+	p.petDowns += run.petDowns
+	p.score.Experience += run.score.Experience
+	p.score.Wins += run.score.Wins
+	p.score.Escapes += run.score.Escapes
+	p.score.Levels += run.score.Levels
+	p.score.PetLevels += run.score.PetLevels
+	p.score.PetDowns += run.score.PetDowns
+	for _, name := range run.monsters {
+		if len(p.monsters) < 3 && !slices.Contains(p.monsters, name) {
+			p.monsters = append(p.monsters, name)
+		}
+	}
+	if p.extra < time.Minute {
+		return nil
+	}
+	delete(r.bbsFieldPool, run.key)
+	pooled := *p
+	pooled.last = pooled.start // all of its time is in extra
+	return &pooled
 }
