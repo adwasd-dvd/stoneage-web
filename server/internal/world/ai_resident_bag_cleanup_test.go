@@ -48,7 +48,22 @@ func residentTestJunk(t *testing.T, w *World, e *entity) (worthless, valuable *d
 	return nil, nil
 }
 
+func loadCleanupProgram(t *testing.T, w *World, path, code string) bool {
+	t.Helper()
+	body := fmt.Sprintf(`{"version":1,"programs":[{"ID":"field-test","Code":[%s]}]}`, code)
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Error(err)
+		return false
+	}
+	if _, err := w.LoadAIResidentScripts(path); err != nil {
+		t.Error(err)
+		return false
+	}
+	return true
+}
+
 func TestResidentSellsJunkAtHomeShopOnResupplyTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "programs.json")
 	w, _, _ := setup(t)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -88,6 +103,19 @@ func TestResidentSellsJunkAtHomeShopOnResupplyTrip(t *testing.T) {
 			t.Fatal("automatic junk sale during a resident script")
 		}
 		p.resident.script = nil
+
+		// A recipe loaded after choosing the shop must still protect its inputs.
+		first := e.inv[bag]
+		if !loadCleanupProgram(t, w, path, fmt.Sprintf(`["craft_process","100","100|101","%d","%d"]`, valuable.ID, valuable.ID)) {
+			return
+		}
+		if w.sellResidentJunk(e) || e.inv[bag] != first || e.char.Gold != gold {
+			t.Error("shop sold a material required by a newly loaded recipe")
+			return
+		}
+		if !loadCleanupProgram(t, w, path, `["end"]`) {
+			return
+		}
 		sold := 0
 		for range 10 {
 			if !w.sellResidentJunk(e) {
@@ -379,19 +407,7 @@ func TestResidentProgramItemsFieldDropAfterReload(t *testing.T) {
 		e.char.Level = 45
 		e.inv = &inventory{}
 		material, valuable := residentTestJunk(t, w, e)
-		load := func(code string) bool {
-			body := fmt.Sprintf(`{"version":1,"programs":[{"ID":"field-test","Code":[%s]}]}`, code)
-			if err := os.WriteFile(path, []byte(body), 0600); err != nil {
-				t.Error(err)
-				return false
-			}
-			if _, err := w.LoadAIResidentScripts(path); err != nil {
-				t.Error(err)
-				return false
-			}
-			return true
-		}
-		if !load(fmt.Sprintf(`["craft_process","%d","100|101","%d","%d"]`, valuable.ID, material.ID, material.ID)) {
+		if !loadCleanupProgram(t, w, path, fmt.Sprintf(`["craft_process","%d","100|101","%d","%d"]`, valuable.ID, material.ID, material.ID)) {
 			return
 		}
 		// Find another discardable item while the recipe is loaded.
@@ -406,7 +422,7 @@ func TestResidentProgramItemsFieldDropAfterReload(t *testing.T) {
 			t.Error("field cleanup should discard only the non-recipe junk")
 			return
 		}
-		if !load(`["end"]`) {
+		if !loadCleanupProgram(t, w, path, `["end"]`) {
 			return
 		}
 		e.inv[bag+1] = w.newItem(filler)
