@@ -286,12 +286,13 @@ func (w *World) dropResidentItems(e *entity, slots []int) []string {
 // the home shops pay less than that for. Costly goods no home shop buys stay:
 // they are worth something elsewhere. With unsold set, only the junk no home
 // shop buys at all.
+// Town cleanup and its resupply forecast must leave paths open.
 func (w *World) residentFieldJunk(e *entity, unsold bool) []int {
 	type pile struct{ slot, value int }
 	var piles []pile
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		def := w.residentJunk(e, slot)
-		if def == nil || def.Cost >= residentFieldKeepValue {
+		if def == nil || def.Cost >= residentFieldKeepValue || (unsold && def.BlocksWalk && !def.VanishDrop) {
 			continue
 		}
 		value := w.residentHomeJunkPrice(e, def) * e.inv[slot].count()

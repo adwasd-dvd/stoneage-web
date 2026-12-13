@@ -333,3 +333,34 @@ func TestResidentProgramItemsCraftIDs(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentTownJunkKeepsBlockingItem(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, p.resident.circuit.villageFloor, 92, 77)
+		e.char.Level = 45
+		e.inv = &inventory{}
+		cheap, valuable := residentTestJunk(t, w, e)
+		const bag = data.EquipSlots
+		for slot := bag; slot < data.ItemSlots; slot++ {
+			e.inv[slot] = w.newItem(valuable)
+		}
+		def := w.game.Items[2844]
+		if def == nil || !def.BlocksWalk || def.VanishDrop {
+			t.Fatal("expected persistent blocking item 2844")
+		}
+		blocker := w.newItem(def)
+		e.inv[bag], e.inv[bag+1] = blocker, w.newItem(cheap)
+		if !slices.Contains(w.residentFieldJunk(e, false), bag) || w.residentHomeJunkPrice(e, def) != 0 {
+			t.Fatal("expected cheap unsold field junk")
+		}
+		if !w.dropResidentTownJunk(e) || e.inv[bag] != blocker || e.inv[bag+1] != nil {
+			t.Error("town cleanup should keep 2844 and drop ordinary junk")
+		}
+	})
+}
