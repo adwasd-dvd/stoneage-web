@@ -35,9 +35,15 @@ func TestResidentLedgerBuysMissingFeatherAndContinuesScript(t *testing.T) {
 			{"end"},
 		}
 		program.Contract = contractProgram(e, activities.ContractRequires{Items: []activities.ContractItem{missing}}).Contract
+		step := func() {
+			*now = now.Add(time.Second)
+			w.stepAIActors(*now, true, true, false)
+		}
+		// Initialize observation, then arrange for the fixture program to be
+		// the work in progress before the inventory interruption.
 		w.observeResidentWorkLedger(e)
 		w.startResidentScript(e, program)
-		w.observeResidentWorkLedger(e)
+		step()
 		key := "script:" + program.ID
 		l := r.workLedger
 		entry := l.find(residentTierShort, key)
@@ -45,63 +51,69 @@ func TestResidentLedgerBuysMissingFeatherAndContinuesScript(t *testing.T) {
 			t.Fatal("the original program was not booked")
 		}
 		entryID := entry.ID
-		w.stepResidentScript(e)
 		if r.script == nil || r.script.pc != 2 || w.contractItemCount(e, home) != 0 {
 			t.Fatal("the first flight did not consume its feather and reach the second flight")
 		}
 
-		// Simulate an intervening inventory change and hand back at the
-		// interpreter's actual missing-item failure.
+		// Remove the second feather after the first native action.
 		slot, item := w.residentScriptNamedItem(e, missing.Name)
 		if item == nil {
 			t.Fatal("the second feather was missing before the interruption")
 		}
 		e.inv[slot] = nil
-		w.stepResidentScript(e)
-		if r.script == nil || r.script.pc != 2 || r.script.retryReason == "" {
-			t.Fatal("the second flight did not stop on the missing item")
-		}
-		w.finishResidentScript(e, r.script.retryReason, false)
-		if b := l.block(key); b == nil || b.NeedItem.Name != missing.Name || b.NeedCount != 1 {
-			t.Fatalf("the original goal did not retain its item gap: %+v", b)
-		}
 		w.aiActors.scriptStarts = map[int][]residentScriptEntry{
 			e.floor: {{program: program, anchor: activities.Point{e.x, e.y}, trial: true}},
 		}
-		w.observeResidentWorkLedger(e)
-		bid := residentSelectedBid(r.intent)
-		if bid.Script != program.ID || !w.stepResidentSelectedSkill(e) || r.sharedAssist == nil {
-			t.Fatal("the ledger filler could not run the original script's supply order")
-		}
 		gold := e.char.Gold
-		runResidentSupply(t, w, e)
-		if count := w.contractItemCount(e, missing); count != 1 || e.char.Gold != gold-price {
-			t.Fatalf("expected one purchased feather and a debit of %d, got count=%d debit=%d", price, count, gold-e.char.Gold)
+		step()
+		if r.script == nil || r.script.pc != 2 || r.script.retryReason == "" {
+			t.Fatal("the interpreter did not stop on the missing feather")
 		}
-		paid := e.char.Gold
-		*now = w.now()
-		w.now = func() time.Time { return *now }
-
-		w.observeResidentWorkLedger(e)
-		if l.Resume == nil || l.Resume.Entry != entryID || l.Resume.Key != key {
-			t.Fatalf("the purchase did not queue the original ledger entry: %+v", l.Resume)
+		for range 30 {
+			if r.script == nil {
+				break
+			}
+			step()
+		}
+		if r.script != nil {
+			t.Fatal("the interpreter did not hand back after exhausting its retries")
+		}
+		if b := l.block(key); b == nil || b.NeedItem.Name != missing.Name || b.NeedCount != 1 {
+			t.Fatalf("the original goal did not retain its item gap: %+v", b)
+		}
+		stats := &w.aiActors.workLedgerStats
+		if stats.ResumeQueued != 0 || stats.Resumed != 0 {
+			t.Fatal("the ledger queued or resumed work before the purchase")
+		}
+		for range 120 {
+			if l.Resume != nil {
+				break
+			}
+			step()
+		}
+		if count := w.contractItemCount(e, missing); count != 1 || e.char.Gold != gold-price {
+			t.Fatalf("expected one purchased feather and a debit of %d, got count=%d debit=%d (fillers=%d, queued=%d)", price, count, gold-e.char.Gold, stats.Fillers, stats.ResumeQueued)
+		}
+		if l.Resume == nil || l.Resume.Entry != entryID || l.Resume.Key != key ||
+			stats.FillersClosed != 1 || stats.ResumeQueued != 1 || stats.Resumed != 0 {
+			t.Fatalf("expected one completed filler and one pending resume for the original entry: resume=%+v stats=%+v", l.Resume, stats)
 		}
 		for range 120 {
 			if r.script != nil {
 				break
 			}
-			*now = now.Add(time.Second)
-			e.stepTokens = 2
-			w.stepResidentSelectedSkill(e)
+			step()
 		}
-		w.observeResidentWorkLedger(e)
 		if r.script == nil || r.script.entryID != program.ID || r.script.pc != 3 || e.floor != 3000 {
 			t.Fatalf("the original script did not advance past the blocked flight: floor=%d run=%+v", e.floor, r.script)
 		}
-		w.stepResidentScript(e)
-		if w.contractItemCount(e, missing) != 0 || w.contractItemCount(e, home) != 0 ||
-			e.char.Gold != paid || w.aiActors.workLedgerStats.Resumed != 1 {
-			t.Fatal("the original flight must consume exactly one feather, with no repeat purchase or resume")
+		for range 3 {
+			step()
+		}
+		if x := l.find(residentTierShort, key); x == nil || x.ID != entryID || x.Status != residentWorkActive ||
+			w.contractItemCount(e, missing) != 0 || w.contractItemCount(e, home) != 0 || e.char.Gold != gold-price ||
+			stats.ResumeQueued != 1 || stats.Resumed != 1 || stats.ResumeFailed != 0 || l.Resume != nil || len(l.ResumeNext) != 0 {
+			t.Fatalf("expected one debit, one consumption and one resume of the original entry: stats=%+v", stats)
 		}
 	})
 }

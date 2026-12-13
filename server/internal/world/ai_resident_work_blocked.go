@@ -204,6 +204,39 @@ func residentBlockReasonFor(reason string) string {
 	return ""
 }
 
+// Only hand off a missing useitem operand that the ledger can actually
+// replenish. Native quest and freight controllers retain their own recovery.
+func (w *World) residentScriptCanHandBackMissingItem(e *entity, run *residentScriptRun, reason string) bool {
+	if w.residentLedgerMode() != residentLedgerOn || run.pc < 0 || run.pc >= len(run.script.Code) ||
+		w.aiActors.scripts[run.entryID] != run.script || residentBlockReasonFor(reason) != residentBlockItem {
+		return false
+	}
+	line := run.script.Code[run.pc]
+	if scriptArg(line, 0) != "useitem" {
+		return false
+	}
+	work := w.residentCurrentWork(e)
+	l := e.aiActor.resident.workLedger
+	if !work.Resumable || work.Bid.Goal != "script" || l == nil || l.fromPreviousLife(e) {
+		return false
+	}
+	if entry := l.find(residentTierShort, work.Key); entry == nil || residentWorkClosed(entry.Status) {
+		return false
+	}
+	name := scriptArg(run.args(e, line[1:]), 0)
+	if _, item := w.residentScriptNamedItem(e, name); name == "" || item != nil {
+		return false
+	}
+	remedies, blocked := w.residentScriptPreparation(e, run.script)
+	for _, remedy := range remedies {
+		if remedy.shortfall.Kind == shortfallItem {
+			// The ledger records the first missing contract item.
+			return blocked == nil && remedy.shortfall.Item.Name == name
+		}
+	}
+	return false
+}
+
 // residentShortfallBlock maps a contract shortfall to a block.
 func residentShortfallBlock(s *scriptShortfall) (string, residentWorkNeed) {
 	switch s.Kind {
