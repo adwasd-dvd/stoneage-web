@@ -67,6 +67,7 @@ type assistHelpState struct {
 	failure         assistTaskReason
 	attempts, calls int
 	request         *assistHelpRequest
+	residentAsked   map[assistHelpCheckpoint]bool // retained across retries and resupply for this task
 }
 
 func (s *assistHelpState) clearPause() {
@@ -223,6 +224,10 @@ func (w *World) askAssistHelp(e *entity, task *playerAssistTask) bool {
 	if actor == nil {
 		sendAssistHelp(e, s.pauseID, "pending", "正在诊断当前步骤…", "")
 	} else {
+		if s.residentAsked == nil {
+			s.residentAsked = make(map[assistHelpCheckpoint]bool)
+		}
+		s.residentAsked[s.checkpoint] = true
 		q.ledger = actor.resident.workLedger
 		actor.resident.nextScriptHelp = now.Add(4 * time.Minute)
 	}
@@ -307,7 +312,11 @@ func (w *World) applyAssistHelp(e *entity, task *playerAssistTask, q *assistHelp
 	}
 	switch q.choice {
 	case "retry":
+		// Recompute the path while keeping the cursor on the blocked route.
+		// The native executor still selects a new cursor if the route changes.
+		keepRoute := task.reason == assistReasonPath && task.hasRoute
 		w.resumePlayerAssistTask(e, task, "条件复核通过，继续原步骤")
+		task.hasRoute = keepRoute
 	case "fill":
 		s := *task.gap
 		s.Have = q.plan.Have
@@ -341,7 +350,8 @@ func (w *World) stepResidentAssistHelp(e *entity, task *playerAssistTask) bool {
 		w.recordAIProfile(e.aiActor, "脚本求助回执", "诊断超时，交回台账处理。")
 		return false
 	}
-	return !w.now().Before(e.aiActor.resident.nextScriptHelp) && w.askAssistHelp(e, task)
+	return !task.help.residentAsked[task.help.checkpoint] &&
+		!w.now().Before(e.aiActor.resident.nextScriptHelp) && w.askAssistHelp(e, task)
 }
 
 func (w *World) cancelResidentAssistHelpFill(e *entity, original *playerAssistTask) {

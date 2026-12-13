@@ -180,9 +180,11 @@ func TestScriptHelpResidentRetriesNativeStepAndDeduplicates(t *testing.T) {
 	var e *entity
 	var task *playerAssistTask
 	var now time.Time
+	var gold int
 	w.Do(func() {
 		p, actor, program := sharedAssistResidentFixture(t, w)
 		e = actor
+		gold = e.char.Gold
 		now = w.now()
 		w.now = func() time.Time { return now }
 		w.aiActors.workLedger = residentLedgerOn
@@ -211,8 +213,26 @@ func TestScriptHelpResidentRetriesNativeStepAndDeduplicates(t *testing.T) {
 		// Repeating the same failure before the checkpoint advances goes
 		// back through the normal handback and never gets a second call.
 		w.pausePlayerAssistTaskFor(e, assistReasonPath, "same step")
-		if task.help.attempts != 2 || w.stepResidentSharedAssist(e) || e.assistTask != nil {
-			t.Fatal("repeated failure should hand back to the resident planner")
+		if task.help.attempts != 2 {
+			t.Errorf("repeated failure attempts = %d, want 2", task.help.attempts)
+		}
+		// Expire the resident-wide cooldown so it cannot mask duplicate calls.
+		now = now.Add(5 * time.Minute)
+		if w.stepResidentSharedAssist(e) {
+			t.Error("repeated failure kept control from the resident planner")
+		}
+		r := e.aiActor.resident
+		if e.assistTask != nil || r.sharedAssist != nil {
+			t.Error("repeated failure did not clear the task and planner hold")
+		}
+		if r.sharedAssistHandback.reason != assistReasonPath || r.sharedAssistHandback.id != task.training.destination.program.ID {
+			t.Error("planner did not receive the original route failure")
+		}
+		if task.help.calls != 1 {
+			t.Errorf("calls after retry = %d, want 1", task.help.calls)
+		}
+		if e.char.Gold != gold {
+			t.Error("repeated failure changed the balance")
 		}
 	})
 	select {
@@ -220,6 +240,74 @@ func TestScriptHelpResidentRetriesNativeStepAndDeduplicates(t *testing.T) {
 		t.Fatal("duplicate resident diagnostic")
 	default:
 	}
+}
+
+func TestScriptHelpResidentBuysOnceForRepeatedGap(t *testing.T) {
+	w, client, id, program, now := gapPlayer(t, "resident-help-supply")
+	<-w.Leave(id, client)
+	var m scriptHelpModel
+	var e *entity
+	var task *playerAssistTask
+	const startingGold = 100000
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.aiActors.nextTick = now.Add(time.Hour)
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.resident.circuit, p.resident.doorOffset = w.fishingResidentCircuit(), 0
+		w.importedAssistRoutes[program.ID].script.TravelBudget = 10000
+		e = w.placeAIActor(p, program.Floor, program.Anchor[0], program.Anchor[1])
+		if e == nil {
+			t.Fatal("could not place resident")
+		}
+		prepareSharedAssistResident(w, e)
+		e.char.Gold = startingGold
+		w.aiActors.workLedger = residentLedgerOn
+		p.resident.workLedger = &residentWorkLedger{Life: e.char.ID}
+		m = useTestScriptHelp(w, t.Context())
+		if !w.startResidentSharedAssist(e, program.ID, program.Title) {
+			t.Fatal("resident script did not start")
+		}
+		task = e.assistTask
+		w.pausePlayerAssistForItem(e, villageFeather, "first missing item")
+		if !w.stepResidentSharedAssist(e) {
+			t.Fatal("resident did not wait for its diagnosis")
+		}
+	})
+	facts := nextScriptHelpFacts(t, m)
+	if facts.FillGold <= 0 {
+		t.Fatal("no native supply quote")
+	}
+	m.reply <- `{"goal":"fill"}`
+	waitActorCondition(t, w, func() bool {
+		fill := e.assistTask
+		return fill != nil && fill.after != nil && fill.after.resume == task
+	})
+	w.Do(func() {
+		for range 600 {
+			if e.assistTask == task {
+				break
+			}
+			*now = now.Add(time.Second)
+			e.stepTokens = StepBurst
+			w.tickPlayerAssistTasks()
+		}
+		if e.assistTask != task || task.state != "running" || e.char.Gold != startingGold-facts.FillGold ||
+			w.contractItemCount(e, villageFeather) != 1 {
+			t.Fatal("one native purchase should resume the same task")
+		}
+		// Model a consumable used by the step before it fails again.
+		*e.inv = inventory{}
+		w.pausePlayerAssistForItem(e, villageFeather, "same missing item")
+		*now = now.Add(5 * time.Minute)
+		if w.stepResidentSharedAssist(e) || e.assistTask != nil || e.aiActor.resident.sharedAssist != nil {
+			t.Error("the repeated gap should return to the resident planner")
+		}
+		if task.help.calls != 1 || e.char.Gold != startingGold-facts.FillGold {
+			t.Error("the repeated gap should leave one diagnosis and one purchase")
+		}
+	})
 }
 
 func TestScriptHelpResidentDoesNotBypassMissingItemsOrNPCConditions(t *testing.T) {
