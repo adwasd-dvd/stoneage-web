@@ -490,7 +490,15 @@ test("a checkpoint on a rewritten route with the same ID and length is not resum
 
   assist.catalog = [{ id: "imported-route", title: "导入路线", steps: rewritten }];
   assist.reportTask({ state: "checkpoint", id: "imported-route", title: "导入路线", step: 3, route: true, routeHash });
-  assert.throws(() => assist.resumeCheckpoint(0), /脚本已改动/);
+  assist.resumeBox = {}; assist.resumeText = {}; assist.resumeButton = {}; assist.discardButton = {};
+  assist.bindCheckpointButtons();
+  assist.resumeButton.onclick();
+  assert.match(assist.resumeText.textContent, /脚本已改动/);
+  assert.equal(assist.resumeBox.hidden, false);
+  assert.equal(assist.resumeButton.hidden, true);
+  assert.equal(assist.discardButton.textContent, "关闭");
+  assist.discardButton.onclick();
+  assert.equal(assist.resumeBox.hidden, true);
   assert.equal(assist.run, null);
   assert.equal(field.target, null);
   assert.deepEqual(commands.pop(), { action: "discard_checkpoint" });

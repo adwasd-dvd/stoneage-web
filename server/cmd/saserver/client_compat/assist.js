@@ -318,16 +318,8 @@ export class FieldAssist {
     this.resumeText = element("output", "", resume, { "aria-live": "polite" });
     const resumeActions = element("div", "", resume, { class: "sa-assist-checks" });
     this.resumeButton = element("button", "继续", resumeActions, { type: "button" });
-    this.resumeButton.onclick = () => {
-      try {
-        this.resumeCheckpoint(performance.now());
-      } catch (error) {
-        if (this.checkpointOffer) this.resumeText.textContent = error.message;
-        else this.show(error.message);
-      }
-    };
     this.discardButton = element("button", "放弃", resumeActions, { type: "button" });
-    this.discardButton.onclick = () => this.discardCheckpoint();
+    this.bindCheckpointButtons();
     const panel = this.panel = element("form", "", hud, { id: "sa-assist-panel", class: "sa-assist-panel", novalidate: "" });
     panel.hidden = true;
     const heading = element("div", "", panel, { class: "sa-assist-heading" });
@@ -924,6 +916,7 @@ export class FieldAssist {
   reportTask(message) {
     if (message.state === "checkpoint") {
       // Offered once after login; the player answers on the bar (#659).
+      this.resumeError = "";
       this.checkpointOffer = message;
       this.render();
       return;
@@ -1095,6 +1088,7 @@ export class FieldAssist {
     const key = name ? `sa.assist.${name}` : "";
     if (key === this.key) return;
     this.finish("待命", true);
+    this.resumeError = "";
     this.checkpointOffer = null;
     this.key = key;
     this.serverTask = null;
@@ -1204,14 +1198,36 @@ export class FieldAssist {
       + (status.sparring ? ` · 陪练 ${status.sparring}` : "");
   }
 
+  bindCheckpointButtons() {
+    this.resumeButton.onclick = () => {
+      try {
+        this.resumeError = "";
+        this.resumeCheckpoint(performance.now());
+      } catch (error) {
+        this.resumeError = error.message;
+        this.renderCheckpoint();
+      }
+    };
+    this.discardButton.onclick = () => {
+      this.resumeError = "";
+      this.discardCheckpoint();
+      this.renderCheckpoint();
+    };
+  }
+
+  renderCheckpoint() {
+    const offer = this.checkpointOffer;
+    this.resumeBox.hidden = !offer && !this.resumeError;
+    this.resumeButton.hidden = !offer;
+    this.discardButton.textContent = offer ? "放弃" : "关闭";
+    this.resumeButton.disabled = !!(this.run || this.serverTask);
+    this.resumeText.textContent = this.resumeError || offer?.detail ||
+      (offer ? `上次的脚本停在第 ${offer.step} 步，是否继续？` : "");
+  }
+
   render() {
     if (!this.hud) return;
-    const offer = this.checkpointOffer;
-    this.resumeBox.hidden = !offer;
-    if (offer) {
-      this.resumeText.textContent = offer.detail || `上次的脚本停在第 ${offer.step} 步，是否继续？`;
-      this.resumeButton.disabled = !!(this.run || this.serverTask);
-    }
+    this.renderCheckpoint();
     const mode = this.run?.mode || (this.serverTask ? "route" : "");
     this.summary.textContent = this.selectingPoint ? "点击游戏画面选点"
       : this.serverTask ? `${this.serverTask.title} · ${this.serverTask.detail}`
@@ -1344,6 +1360,7 @@ export class FieldAssist {
     };
     this.run.local = local;
     this.clearTarget();
+    this.resumeError = "";
     this.checkpointOffer = null; // starting something else answers the offer
     this.reportRoute(this.run);
     this.show(cursor ? `从第 ${cursor + 1} 步继续` : "准备出发");
