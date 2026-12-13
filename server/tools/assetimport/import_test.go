@@ -204,3 +204,112 @@ func TestImportAnims(t *testing.T) {
 		t.Error("已有分块应当拒绝")
 	}
 }
+
+func TestConcurrentImportsKeepManifestRegistrations(t *testing.T) {
+	assets, visible := testAssets(t)
+	_, transparent := testAssets(t)
+	transparent.anims[104998] = []sprAction{{Frames: []sprFrame{{Bmp: 900002}}}}
+
+	atPublish := make(chan struct{})
+	resume := make(chan struct{})
+	firstDone := make(chan error, 1)
+	originalWrite := beforeWrite
+	defer func() { beforeWrite = originalWrite }()
+	beforeWrite = func(rel string) error {
+		if rel == "manifest.json" {
+			select {
+			case <-atPublish:
+			default:
+				close(atPublish)
+				<-resume
+			}
+		}
+		return nil
+	}
+	go func() {
+		firstDone <- importAnims(assets, []*pack{visible}, []uint32{104999}, 128<<12, false)
+	}()
+	select {
+	case <-atPublish:
+	case err := <-firstDone:
+		t.Fatalf("首批未到达 manifest 发布：%v", err)
+	}
+	secondErr := importAnims(assets, []*pack{transparent}, []uint32{104998}, 129<<12, false)
+	close(resume)
+	if err := <-firstDone; err != nil {
+		t.Fatalf("首批导入：%v", err)
+	}
+	if secondErr != nil {
+		if !strings.Contains(secondErr.Error(), "另一个导入") {
+			t.Fatalf("第二批应明确报告并发冲突：%v", secondErr)
+		}
+		if err := importAnims(assets, []*pack{transparent}, []uint32{104998}, 129<<12, false); err != nil {
+			t.Fatalf("并发冲突后直接重试：%v", err)
+		}
+	}
+	m, err := readManifest(assets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Pages.I8 != 6 || !slices.Equal(m.ImageChunks, []int{0, 1, 128, 129, 244}) {
+		t.Fatalf("manifest 丢失登记：页数 %d，分块 %v", m.Pages.I8, m.ImageChunks)
+	}
+}
+
+func TestImportReportsRollbackRemovalFailure(t *testing.T) {
+	for _, temporary := range []bool{false, true} {
+		name := "分块"
+		if temporary {
+			name = "临时文件"
+		}
+		t.Run(name, func(t *testing.T) {
+			assets, p := testAssets(t)
+			before := snapshot(t, assets)
+			chunk := filepath.Join(assets, "images", "0128.json")
+			residual := chunk
+			publishErr := errors.New("模拟发布失败")
+			removeErr := errors.New("模拟删除失败")
+			defer func(write func(string) error, remove func(string) error) {
+				beforeWrite, removeImportFile = write, remove
+			}(beforeWrite, removeImportFile)
+			beforeWrite = func(rel string) error {
+				if !temporary && rel == "manifest.json" {
+					return publishErr
+				}
+				return nil
+			}
+			removeImportFile = func(path string) error {
+				if (!temporary && path == chunk) ||
+					(temporary && filepath.Dir(path) == filepath.Dir(chunk) &&
+						strings.HasPrefix(filepath.Base(path), ".assetimport-")) {
+					residual = path
+					return &os.PathError{Op: "remove", Path: path, Err: removeErr}
+				}
+				return os.Remove(path)
+			}
+
+			err := importAnims(assets, []*pack{p}, []uint32{104999}, 128<<12, false)
+			if !errors.Is(err, removeErr) || (!temporary && !errors.Is(err, publishErr)) ||
+				!strings.Contains(err.Error(), residual) || !strings.Contains(err.Error(), "重试") ||
+				strings.Contains(err.Error(), "原目录没有改动") {
+				t.Errorf("应报告残留路径、删除失败原因和恢复方式：%v", err)
+			}
+			if _, err := readManifest(assets); err != nil {
+				t.Fatalf("旧 manifest 读不了：%v", err)
+			}
+			if _, err := os.Stat(residual); err != nil {
+				t.Fatalf("夹具应留下 %s：%v", residual, err)
+			}
+			if err := os.Remove(residual); err != nil {
+				t.Fatal(err)
+			}
+			if !maps.Equal(before, snapshot(t, assets)) {
+				t.Fatal("移走报告的残留后，目录应与导入前一致")
+			}
+			beforeWrite, removeImportFile = func(string) error { return nil }, os.Remove
+			if err := importAnims(assets, []*pack{p}, []uint32{104999}, 128<<12, false); err != nil {
+				t.Fatalf("清理后重试：%v", err)
+			}
+		})
+	}
+}

@@ -494,6 +494,7 @@ type outFile struct {
 
 // beforeWrite 只给测试用：在写每个文件之前调用，返回错误就模拟写盘失败。
 var beforeWrite = func(rel string) error { return nil }
+var removeImportFile = os.Remove
 
 // commitFiles 把新文件逐个以“临时文件 + 不覆盖的硬链接”放到位，最后替换 manifest。
 // 中途任何失败都会删掉这次放下的全部文件，原目录回到导入前的样子，可以直接重试。
@@ -502,7 +503,7 @@ func commitFiles(assets string, out []outFile, manifestJSON []byte) (err error) 
 	defer func() {
 		if err != nil {
 			for _, p := range placed {
-				os.Remove(p)
+				removeImportFile(p)
 			}
 			err = fmt.Errorf("%w（已撤回这次写下的 %d 个文件，原目录没有改动）", err, len(placed))
 		}
@@ -517,7 +518,7 @@ func commitFiles(assets string, out []outFile, manifestJSON []byte) (err error) 
 			return err
 		}
 		name := tmp.Name()
-		defer os.Remove(name)
+		defer removeImportFile(name)
 		_, werr := tmp.Write(data)
 		cerr := tmp.Close()
 		if werr != nil || cerr != nil {
