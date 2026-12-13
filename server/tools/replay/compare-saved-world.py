@@ -1,4 +1,5 @@
 import collections
+from contextlib import closing
 import datetime
 import hashlib
 import json
@@ -32,13 +33,18 @@ def main():
     signal.signal(signal.SIGTERM, stop_on_signal)
     with tempfile.TemporaryDirectory(prefix="saved-world-db-", dir=replica) as directory:
         scratch = pathlib.Path(directory)
-        fixed = set(json.loads(reference.open().readline())["fixed"])
+        with reference.open() as stream:
+            fixed = set(json.loads(stream.readline())["fixed"])
         priority = (release / "observation-priority").read_text().strip()
         base = scratch / "initial.db"
-        with sqlite3.connect(live.as_uri() + "?mode=ro", uri=True, timeout=2) as source, sqlite3.connect(base) as dest:
+        with (
+            closing(sqlite3.connect(live.as_uri() + "?mode=ro", uri=True, timeout=2)) as source,
+            closing(sqlite3.connect(base)) as dest,
+        ):
             source.backup(dest, pages=-1)
             assert dest.execute("pragma quick_check(1)").fetchone() == ("ok",)
-        recorded = hashlib.file_digest(base.open("rb"), "sha256").hexdigest()
+        with base.open("rb") as stream:
+            recorded = hashlib.file_digest(stream, "sha256").hexdigest()
         (replica / "initial.sha256").write_text(recorded + "\n")
         children = []
         cfg = yaml.safe_load(template.read_text())
