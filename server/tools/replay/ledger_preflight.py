@@ -1,5 +1,9 @@
 """Check the #615 replay bin directory before taking a snapshot.
 
+By default the two arms use different builds. With --same-version both must
+use the pinned #699 candidate. For an off/on comparison, verify STONEAGE_AI_LEDGER
+separately at runtime for each arm.
+
 Run python3 ledger_preflight.py BIN under the caller's build/replay lock.
 Keep that lock through the replay and propagate failures at both entry points.
 This read-only check cannot prevent a subsequent replacement of the files.
