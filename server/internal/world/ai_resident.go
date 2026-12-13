@@ -156,6 +156,7 @@ type aiResident struct {
 	activityTask                                 string
 	nextActivityReview                           time.Time
 	script                                       *residentScriptRun
+	scriptCheckpoint                             *scriptCheckpoint // a paused script to continue (#657)
 	sharedAssist                                 *residentSharedAssist
 	nextScriptHelp                               time.Time
 	sharedAssistHandback                         residentSharedAssistHandback
@@ -561,6 +562,8 @@ func (w *World) stepAIResident(e *entity) {
 		return
 	}
 	if w.aiActors.adaptiveTraining {
+		// A script the roster paused continues from its checkpoint (#657).
+		w.resumeResidentScript(e)
 		if r.script != nil && w.stepResidentScript(e) {
 			return
 		}

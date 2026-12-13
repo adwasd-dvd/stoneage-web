@@ -47,8 +47,10 @@ type playerAssistTask struct {
 	resume                  assistResumeCondition // set while paused; zero waits for a decision
 	gap                     *scriptShortfall      // set while paused on a missing item (script_gaps.go)
 	gapView                 gapView
+	after                   *gapFollowUp            // a fill order: what continues when it ends
+	start                   proto.AssistTaskControl // the start request, kept for a checkpoint (#659)
+	resumed                 *scriptCheckpoint       // the checkpoint this task continues
 	help                    assistHelpState
-	after                   *gapFollowUp // a fill order: what continues when it ends
 }
 
 type assistTaskState string
@@ -174,7 +176,25 @@ func (task *playerAssistTask) sendStatus(e *entity, state, detail string, force 
 		task.resume = assistResumeCondition{}
 		task.gap, task.gapView = nil, gapView{}
 	}
-	id, title := playerQuestPrefix+task.plan.ID, task.plan.Title
+	id, title := task.identity()
+	status := &proto.AssistTaskStatus{ID: id, Title: title, State: state, Detail: detail, Ticket: task.ticket}
+	if state == "paused" {
+		status.PauseKind = string(task.reason)
+		status.HelpID = task.help.pauseID
+		if task.resume.auto() {
+			status.Resume = "满足条件后自动继续：" + task.resume.describe()
+		}
+		if task.gap != nil {
+			v := task.gapView
+			status.Gaps, status.FillItems, status.FillGold, status.FillOrder = v.gaps, v.fillItems, v.fillGold, v.fillOrder
+		}
+	}
+	e.client.Send(status)
+}
+
+// identity is the catalog id and title the panel knows the task by.
+func (task *playerAssistTask) identity() (id, title string) {
+	id, title = playerQuestPrefix+task.plan.ID, task.plan.Title
 	if task.caveCampaign {
 		id, title = caveCampaignID, caveCampaignTitle
 	} else if task.heroCampaign {
@@ -193,19 +213,7 @@ func (task *playerAssistTask) sendStatus(e *entity, state, detail string, force 
 	} else if task.journey != nil {
 		id, title = task.journey.ID, task.journey.Title
 	}
-	status := &proto.AssistTaskStatus{ID: id, Title: title, State: state, Detail: detail, Ticket: task.ticket}
-	if state == "paused" {
-		status.PauseKind = string(task.reason)
-		status.HelpID = task.help.pauseID
-		if task.resume.auto() {
-			status.Resume = "满足条件后自动继续：" + task.resume.describe()
-		}
-		if task.gap != nil {
-			v := task.gapView
-			status.Gaps, status.FillItems, status.FillGold, status.FillOrder = v.gaps, v.fillItems, v.fillGold, v.fillOrder
-		}
-	}
-	e.client.Send(status)
+	return id, title
 }
 
 func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
@@ -253,6 +261,12 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 			}
 		case "stop":
 			w.cancelAssistTask(e, task)
+		case "resume_checkpoint":
+			w.resumeAssistCheckpoint(e)
+		case "discard_checkpoint":
+			w.discardAssistCheckpoint(e)
+		case "checkpoint":
+			w.noteAssistRoute(e, command.ID, command.Step, command.RouteHash)
 		}
 	})
 }
@@ -430,6 +444,10 @@ func (w *World) startAssistTaskGoal(e *entity, command proto.AssistTaskControl, 
 		task.residentFieldRecovery.setEncounterThresholds(40, 80)
 	}
 	e.assist.stopStationary()
+	task.start = command
+	if e.aiActor == nil && (e.assistOffer == nil || e.assistOffer.Program != task.start.ID) {
+		e.assistOffer = nil // a different task replaces the unanswered offer
+	}
 	e.assistTask = task
 	w.dropResidentDecisionQuestion(e)
 	task.sendStatus(e, "running", "读取角色的任务进度", true)

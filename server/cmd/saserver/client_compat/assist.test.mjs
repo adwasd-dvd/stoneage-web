@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 const modules = process.env.STONEAGE_ASSIST_MODULES;
-const { FieldAssist, catalogListed, filterScriptCatalog, fillPrompt, parseRoute, quickBattleAction, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
+const { FieldAssist, catalogListed, filterScriptCatalog, fillPrompt, parseRoute, quickBattleAction, routeFingerprint, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
 const { smartChoose } = await import(pathToFileURL(join(modules, "aismart.js")));
 
 test("quick battle uses the resolved target and HP, including a guard and a heal", () => {
@@ -416,6 +416,102 @@ test("route can confirm a native teleport within the same numbered map", () => {
   assist.tick(20);
   assist.tick(30);
   assert.equal(assist.status, "路线已完成");
+});
+
+// #659: an interrupted script is offered again after login.
+test("a checkpoint offer resumes a server task or a panel route at its saved step", () => {
+  const { assist, field } = harness();
+  const commands = [];
+  assist.host.controlTask = (command) => commands.push(command);
+  assist.reportTask({ state: "checkpoint", id: "quest:hero-water-stone", title: "涛之圣石", step: 7,
+    detail: "上次的脚本「涛之圣石」停在第 7 步（让迪欧随队练到 8 级），是否继续？" });
+  assert.equal(assist.serverTask, undefined);
+  assert.equal(assist.checkpointOffer.step, 7);
+  assist.resumeCheckpoint(0);
+  assert.deepEqual(commands.pop(), { action: "resume_checkpoint" });
+  assert.equal(assist.checkpointOffer, null);
+  assert.equal(assist.serverTask.detail, "从第 7 步继续");
+
+  // A panel route starts at the saved line and keeps reporting its line.
+  assist.serverTask = null;
+  field.plainWalkable = () => true;
+  assist.profile.route = "walkpos 5 5\nwalkpos 6 5\nwalkpos 7 5\nend";
+  const routeHash = routeFingerprint(parseRoute(assist.profile.route));
+  assist.reportTask({ state: "checkpoint", id: "", title: "地图选点路线", step: 2, route: true, routeHash, detail: "停在第 2 步" });
+  assist.resumeCheckpoint(0);
+  assert.equal(assist.run.cursor, 1);
+  assert.deepEqual(field.target, [6, 5]);
+  assert.deepEqual(commands.slice(-2), [{ action: "checkpoint", id: "", step: 2, routeHash }, { action: "resume_checkpoint" }]);
+  field.self.x = 6;
+  field.target = null;
+  assist.tick(10);
+  assert.deepEqual(commands.at(-1), { action: "checkpoint", id: "", step: 3, routeHash });
+  // Stopping by hand clears the server's copy; changing character keeps it.
+  assist.finish("已手动停止");
+  assert.deepEqual(commands.at(-1), { action: "checkpoint", step: 0 });
+  assist.start(20, "route", "walkpos 5 5\nend", "");
+  const before = commands.length;
+  assist.character("另一个角色");
+  assert.equal(commands.length, before);
+});
+
+test("a declined or stale checkpoint offer is cleared", () => {
+  const { assist } = harness();
+  const commands = [];
+  assist.host.controlTask = (command) => commands.push(command);
+  assist.catalog = [];
+  assist.host.requestCatalog = () => commands.push({ catalog: true });
+  assist.reportTask({ state: "checkpoint", id: "imported-route", title: "导入路线", step: 3, route: true });
+  assert.throws(() => assist.resumeCheckpoint(0), /正在读取脚本列表/);
+  assert.deepEqual(commands.pop(), { catalog: true });
+  assist.catalog = [{ id: "imported-route", title: "导入路线", steps: ["walkpos 5 5", "end"] }];
+  assert.throws(() => assist.resumeCheckpoint(0), /脚本已改动/);
+  assert.equal(assist.run, null);
+  assert.deepEqual(commands.pop(), { action: "discard_checkpoint" });
+  assert.equal(assist.checkpointOffer, null);
+  assist.reportTask({ state: "checkpoint", id: "imported-route", title: "导入路线", step: 3, route: true });
+  assist.discardCheckpoint();
+  assert.deepEqual(commands.pop(), { action: "discard_checkpoint" });
+  assert.equal(assist.checkpointOffer, null);
+});
+
+// #659 review: a route rewritten under the same ID and with the same number
+// of steps is not resumed at the old line; the unchanged route still is.
+test("a checkpoint on a rewritten route with the same ID and length is not resumed", () => {
+  const { assist, field } = harness();
+  const commands = [];
+  assist.host.controlTask = (command) => commands.push(command);
+  field.plainWalkable = () => true;
+  const original = ["walkpos 5 5 # 地图 2000", "waitmap 1", "walkpos 7 5 # 地图 1", "end"];
+  const rewritten = ["walkpos 5 5 # 地图 2000", "walkpos 9 9", "walkpos 6 5", "end"];
+  const routeHash = routeFingerprint(parseRoute(original.join("\n")));
+  assert.notEqual(routeFingerprint(parseRoute(rewritten.join("\n"))), routeHash);
+  assert.equal(parseRoute(rewritten.join("\n")).length, parseRoute(original.join("\n")).length);
+
+  assist.catalog = [{ id: "imported-route", title: "导入路线", steps: rewritten }];
+  assist.reportTask({ state: "checkpoint", id: "imported-route", title: "导入路线", step: 3, route: true, routeHash });
+  assist.resumeBox = {}; assist.resumeText = {}; assist.resumeButton = {}; assist.discardButton = {};
+  assist.bindCheckpointButtons();
+  assist.resumeButton.onclick();
+  assert.match(assist.resumeText.textContent, /脚本已改动/);
+  assert.equal(assist.resumeBox.hidden, false);
+  assert.equal(assist.resumeButton.hidden, true);
+  assert.equal(assist.discardButton.textContent, "关闭");
+  assist.discardButton.onclick();
+  assert.equal(assist.resumeBox.hidden, true);
+  assert.equal(assist.run, null);
+  assert.equal(field.target, null);
+  assert.deepEqual(commands.pop(), { action: "discard_checkpoint" });
+  assert.equal(assist.checkpointOffer, null);
+
+  // The same route unchanged continues at the saved line.
+  assist.catalog = [{ id: "imported-route", title: "导入路线", steps: original }];
+  assist.reportTask({ state: "checkpoint", id: "imported-route", title: "导入路线", step: 3, route: true, routeHash });
+  assist.resumeCheckpoint(0);
+  assert.equal(assist.run.cursor, 2);
+  assert.deepEqual(field.target, [7, 5]);
+  assert.deepEqual(commands.slice(-2), [{ action: "checkpoint", id: "imported-route", step: 3, routeHash },
+    { action: "resume_checkpoint" }]);
 });
 
 const fighter = (slot, name, hp = 100, props = {}) => ({
