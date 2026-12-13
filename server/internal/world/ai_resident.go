@@ -288,6 +288,7 @@ func (w *World) startAIResident(p *aiActorProfile) {
 }
 
 func (w *World) stepAIResident(e *entity) {
+	w.expireResidentSupplyExperience(e)
 	p, r := e.aiActor, e.aiActor.resident
 	r.activity = ""
 	// The retry probe is checked before any controller can take over.

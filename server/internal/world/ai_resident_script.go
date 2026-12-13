@@ -559,6 +559,7 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 		}
 		r.decision.markUnavailable(id, w.now())
 	}
+	w.failResidentSupplyRun(e, run)
 	w.noteResidentWorkScriptEnd(e, run, reason, complete, useful)
 	run.practice.restore(w, e)
 	r.script = nil

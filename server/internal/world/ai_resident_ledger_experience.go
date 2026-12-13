@@ -74,10 +74,14 @@ type residentExperienceSeries struct {
 }
 
 type residentDecisionExperience struct {
-	life    residentExperienceLife
-	next    uint64
-	model   map[residentExperienceKey]residentExperienceSeries
-	control map[residentExperienceKey]residentExperienceSeries
+	life                      residentExperienceLife
+	next                      uint64
+	supply                    *residentSupplyExperienceAttempt
+	supplyWindow, supplyRetry time.Time
+	supplyTries               int
+	supplyMemory              map[residentSupplyExperienceKey]residentSupplyMemory
+	model                     map[residentExperienceKey]residentExperienceSeries
+	control                   map[residentExperienceKey]residentExperienceSeries
 }
 
 func (dp *residentDecisionPoint) experienceFor(e *entity) *residentDecisionExperience {

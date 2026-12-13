@@ -204,10 +204,13 @@ func (w *World) prepareResidentScript(e *entity, p *activities.Script, remedy re
 		// The purchase (or the junk sale) is the shared resupply script with
 		// the gap as its order; the next trial checks the program again.
 		line := remedy.supplyLine()
-		bought := func(w *World, e *entity, _ supplyLine, _ int) {
+		attempt := w.beginResidentSupplyExperience(e, p, remedy)
+		bought := func(w *World, e *entity, line supplyLine, spent int) {
+			w.noteResidentSupplyExperiencePurchase(e, attempt, line, spent)
 			w.recordAIProfile(e.aiActor, "脚本准备", p.Title+" · "+remedy.describe())
 		}
 		failed := func(w *World, e *entity, _ string) {
+			w.finishResidentSupplyExperience(e, attempt, false)
 			w.noteResidentScriptSkip(e, p, w.explainBlocked(remedy.shortfall, "准备失败："+remedy.describe()))
 			e.aiActor.resident.nextScriptTrial = w.now().Add(4 * time.Minute)
 		}
