@@ -186,6 +186,7 @@ type World struct {
 	game               *data.Game
 	db                 store.Store
 	log                *slog.Logger
+	assistWalks        map[*entity]assistWalk // human movement deadlines
 	cmds               chan func()
 	floors             map[int]map[int]*entity // 楼层 → 实体
 	gapShops           []*entity               // ordinary item shops, for where a missing item is sold (script_gaps.go)
@@ -303,6 +304,10 @@ func (w *World) Run(ctx context.Context) {
 	defer clock.Stop()
 	actorTick := time.NewTicker(300 * time.Millisecond)
 	defer actorTick.Stop()
+	walkTimer := time.NewTimer(time.Hour)
+	walkTimer.Stop()
+	defer walkTimer.Stop()
+	var scheduledWalk time.Time
 	var transportTimer *time.Timer
 	var transportTick <-chan time.Time
 	var scheduledTransport time.Time
@@ -320,6 +325,13 @@ func (w *World) Run(ctx context.Context) {
 	}
 	w.updateFeatureNPCs() // 设定（Rules）在 New 之后才套上
 	for {
+		if next := w.nextAssistWalk(); !next.Equal(scheduledWalk) {
+			walkTimer.Stop()
+			if !next.IsZero() {
+				walkTimer.Reset(next.Sub(w.now()))
+			}
+			scheduledWalk = next
+		}
 		if transportTimer != nil {
 			next := w.nextBusLoop()
 			if !next.Equal(scheduledTransport) {
@@ -350,6 +362,9 @@ func (w *World) Run(ctx context.Context) {
 		case <-transportTick:
 			scheduledTransport = time.Time{}
 			w.safe(w.tickBuses)
+		case <-walkTimer.C:
+			scheduledWalk = time.Time{}
+			w.tickAssistWalks()
 		case <-actorTick.C:
 			w.safe(w.tickAIActors)
 			w.safe(w.tickConfiguredFieldRecovery)
@@ -1387,6 +1402,7 @@ func (w *World) markTileArrival(e *entity) {
 
 // placeOnFloor 把玩家放到某楼层的某格（上线或传送），发 EnterFloor 并重建视野。
 func (w *World) placeOnFloor(e *entity, floor, x, y, dir int) {
+	delete(w.assistWalks, e)
 	w.stopWatch(e, true) // 被传送走就不看了
 	w.clearStayEncounter(e)
 	e.assist.stopStationary()

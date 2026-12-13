@@ -115,6 +115,6 @@ func (w *World) stepPlayerLearnedPractice(e *entity, task *playerAssistTask, ste
 		return false
 	}
 	task.nextEncounter = time.Time{}
-	w.stepPlayerLearnedMove(e, task, best[0], "沿居民练宠路线 · "+step.Task)
+	w.stepPlayerLearnedTrace(e, task, best, "沿居民练宠路线 · "+step.Task)
 	return true
 }

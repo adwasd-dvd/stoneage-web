@@ -457,10 +457,11 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 			w.pausePlayerAssistTaskFor(e, assistReasonPath, "本服的原生入口已变更")
 			return
 		}
-		w.walkPlayerAssistRoute(e, task, route, goal)
-		if after := (assistRoutePoint{e.floor, e.x, e.y}); after != before && after == (assistRoutePoint{step.To, warp.ToX, warp.ToY}) {
-			t.step++
-		}
+		w.walkPlayerAssistRouteStep(e, task, route, goal, func() {
+			if after := (assistRoutePoint{e.floor, e.x, e.y}); after != before && after == (assistRoutePoint{step.To, warp.ToX, warp.ToY}) {
+				t.step++
+			}
+		})
 	case activities.RouteWalk:
 		if !goal.reached(e.x, e.y) {
 			w.walkPlayerAssistRoute(e, task, route, goal)

@@ -475,6 +475,7 @@ func (w *World) pausePlayerAssist(e *entity, pause assistPause) {
 			w.finishPlayerAssistTask(e, "stopped", reason)
 			return
 		}
+		delete(w.assistWalks, e)
 		task.path = nil
 		task.resume = pause.resume
 		w.pauseAssistGoal(task)
@@ -492,6 +493,7 @@ func (w *World) resumePlayerAssistTask(e *entity, task *playerAssistTask, detail
 }
 
 func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
+	delete(w.assistWalks, e)
 	if task := e.assistTask; task != nil {
 		task.practice.restore(w, e)
 		if state == "stopped" && task.reason == "" {
@@ -524,6 +526,7 @@ func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
 func (w *World) tickPlayerAssistTasks() {
 	for _, e := range w.players {
 		if task := e.assistTask; task != nil && !residentPacesTask(e, task) {
+			delete(w.assistWalks, e)
 			w.advanceAssistTask(e, task)
 		}
 	}
@@ -837,6 +840,18 @@ func (w *World) playerAssistUnavailable(e *entity, plan activities.Plan) string 
 }
 
 func (w *World) walkPlayerAssistRoute(e *entity, task *playerAssistTask, route activities.Route, goal aiWaypoint) {
+	w.walkPlayerAssistRouteStep(e, task, route, goal, nil)
+}
+
+func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, route activities.Route, end aiWaypoint, onWarp func()) {
+	nextStep := func() { w.walkPlayerAssistRouteStep(e, task, route, end, onWarp) }
+	paced := humanAssistWalk(e, task)
+	if paced {
+		if at := e.lastStep.Add(w.assistWalkGap()); w.now().Before(at) {
+			w.queueAssistWalk(e, task, at, nextStep)
+			return
+		}
+	}
 	if route.Floor != e.floor {
 		w.pausePlayerAssistTaskFor(e, assistReasonPath, "角色所在地图与路线不符")
 		return
@@ -849,7 +864,7 @@ func (w *World) walkPlayerAssistRoute(e *entity, task *playerAssistTask, route a
 		}
 		points = append(points, aiWaypoint{x: point[0], y: point[1], radius: radius})
 	}
-	points = append(points, goal)
+	points = append(points, end)
 	if !task.hasRoute || !samePlayerAssistRoute(route, task.route) {
 		task.hasRoute, task.route = true, route
 		task.waypoint = nearestResidentWaypoint(points, e.x, e.y)
@@ -857,7 +872,7 @@ func (w *World) walkPlayerAssistRoute(e *entity, task *playerAssistTask, route a
 	for task.waypoint < len(points)-1 && points[task.waypoint].reached(e.x, e.y) {
 		task.waypoint++
 	}
-	goal = points[task.waypoint]
+	goal := points[task.waypoint]
 	if task.goal != goal || task.pathFloor != e.floor || task.pathX != e.x || task.pathY != e.y || len(task.path) == 0 {
 		task.goal = goal
 		task.path = w.aiResidentPath(e, goal)
@@ -880,13 +895,31 @@ func (w *World) walkPlayerAssistRoute(e *entity, task *playerAssistTask, route a
 	}
 	floor, x, y := e.floor, e.x, e.y
 	dir := task.path[0]
+	nx, ny := x+MOVE[dir][0], y+MOVE[dir][1]
+	_, portal := w.game.WarpAt(floor, nx, ny)
 	w.movePlayer(e, x, y, dir)
-	if e.floor == floor && (e.x != x || e.y != y) {
-		e.client.Send(&proto.ObjMove{ID: e.id, X: e.x, Y: e.y, Dir: e.dir})
-	}
 	if e.floor != floor || e.x != x || e.y != y {
-		task.path = task.path[1:]
-		task.pathFloor, task.pathX, task.pathY = e.floor, e.x, e.y
+		if portal && paced {
+			task.path = nil
+		} else {
+			task.path = task.path[1:]
+			task.pathFloor, task.pathX, task.pathY = e.floor, e.x, e.y
+		}
+		if e.floor == floor && !(portal && paced) {
+			e.client.Send(&proto.ObjMove{ID: e.id, X: e.x, Y: e.y, Dir: e.dir})
+		}
+		if portal && onWarp != nil {
+			onWarp()
+		}
+		if paced && !portal && (task.waypoint < len(points)-1 || !end.reached(e.x, e.y)) && e.fight == nil &&
+			(task.training == nil || w.game.Battle == nil ||
+				w.game.Battle.AreaAt(floor, x, y) == w.game.Battle.AreaAt(e.floor, e.x, e.y)) {
+			w.queueAssistWalk(e, task, e.lastStep.Add(w.assistWalkGap()), nextStep)
+		}
+	} else if paced {
+		// A newly blocked step is corrected by movePlayer. Replan on the
+		// regular actor tick instead of retrying the same step at walk speed.
+		task.path = nil
 	}
 }
 
