@@ -29,6 +29,9 @@ func (m scriptHelpModel) Reply(ctx context.Context, _, input string) (string, er
 func useTestScriptHelp(w *World, ctx context.Context) scriptHelpModel {
 	m := scriptHelpModel{input: make(chan string, 4), reply: make(chan string, 4)}
 	w.UseAIDialogue(ctx)
+	if w.aiActors == nil {
+		w.aiActors = &aiActorRoster{}
+	}
 	w.UseAIActorBrain(NewAIDialogue(m, 0, "", "").NewActorBrain())
 	return m
 }
