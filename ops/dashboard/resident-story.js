@@ -240,3 +240,139 @@ function renderStory(profile) {
   }
   box.replaceChildren(...nodes);
 }
+
+// Keep the disclosure controls mounted through the four-second snapshot refresh.
+function renderCareerBooks(actor) {
+  const books = el("career-books");
+  books.hidden = !actor;
+  if (books.dataset.profile !== actor?.Profile) {
+    books.dataset.profile = actor?.Profile || "";
+    books.querySelectorAll("details").forEach((details) => { details.open = false; });
+  }
+  if (!actor) {
+    for (const id of ["work-state", "points-state", "career-work", "career-log", "career-points", "career-exchanges"]) {
+      el(id).replaceChildren();
+    }
+    return;
+  }
+  renderWorkBook(actor);
+  renderPointBook(actor);
+}
+
+function bookNote(text) {
+  return node("p", text, "book-note");
+}
+
+function bookLine(label, detail, cls = "") {
+  const row = node("div", null, "book-line " + cls);
+  row.append(node("span", label), node("strong", detail));
+  return row;
+}
+
+function careerEvents(actor, kinds) {
+  return (actor.History || []).filter((event) => kinds.includes(event.kind)).slice(-5).reverse()
+    .map((event) => {
+      const entry = node("div", null, "book-entry");
+      entry.append(bookNote(event.kind + " · " + stamp(event.at)), node("div", event.text));
+      return entry;
+    });
+}
+
+function renderWorkBook(actor) {
+  const work = actor.WorkLedger;
+  const rows = [];
+  const blocks = work?.blocked || [];
+  const lines = work?.lines || [];
+  const wishes = work?.wishes || [];
+  el("work-state").textContent = work ? lines.length + " 项任务 · " + blocks.length + " 项受阻" : "暂无实时台账";
+  if (work?.interrupted) rows.push(bookLine("接回进度", work.interrupted, "book-resume"));
+  for (const block of blocks) {
+    const box = node("div", null, "book-block");
+    box.append(bookLine(block.title, block.reason || "受阻"));
+    const retry = block.retryInMinutes;
+    const timing = retry == null ? "" : retry > 0 ? retry + " 分钟后可重试" : "可再次尝试";
+    box.append(bookNote([block.filling && "正在补缺 · " + block.filling, timing].filter(Boolean).join(" · ")));
+    rows.push(box);
+  }
+  for (const line of lines) {
+    const item = node("div", null, "book-task");
+    item.append(node("span", line.tier, "book-tag"), node("strong", line.title),
+      node("span", line.status, line.status === "进行中" ? "book-active" : "book-note"));
+    if (line.pause) item.append(bookNote(line.pause));
+    rows.push(item);
+  }
+  if (wishes.length) rows.push(node("h4", "愿望进度"));
+  for (const wish of wishes) {
+    const item = node("div", null, "book-wish");
+    const progress = wish.progressPercent;
+    item.append(bookLine(wish.title, progress == null ? "待更新" : number(progress) + "%"));
+    if (progress != null) {
+      const bar = node("progress");
+      bar.max = 100;
+      bar.value = progress;
+      bar.setAttribute("aria-label", wish.title);
+      item.append(bar);
+    }
+    if (wish.now) item.append(bookNote(wish.now));
+    rows.push(item);
+  }
+  if (work?.lastLifeLesson) rows.push(bookLine("上世经验", work.lastLifeLesson, "book-resume"));
+  if (!rows.length) rows.push(bookNote(work ? "暂时没有任务和愿望。" : "尚未收到这名居民的实时任务，可查看下方履历记录。"));
+  el("career-work").replaceChildren(...rows);
+  const events = careerEvents(actor, ["台账", "脱困尝试", "任务补给", "脚本准备"]);
+  el("career-log").replaceChildren(...(events.length ? events : [bookNote("近期履历中暂无记录。")]));
+}
+
+function exchangeLabel(kind) {
+  return ({ pet: "宠物", item: "道具" })[kind] || kind || "兑换";
+}
+
+function renderPointBook(actor) {
+  const points = residentPointLedger(actor);
+  const score = actor.ScoreBook;
+  const total = points.total;
+  const counts = Object.entries(actor.BehaviorExchanges || {});
+  const count = counts.reduce((sum, [, value]) => sum + value, 0);
+  const receipts = actor.ExchangeReceipts || [];
+  el("points-state").textContent = points.fromDecision ? "最近一次决策" : "本生涯 · 存档";
+  const rows = [bookLine("行为分余额", total == null ? "待更新" : number(total) + " 分", "book-balance")];
+  if (score) {
+    if (score.start != null) rows.push(bookLine("起始分", number(score.start)));
+    rows.push(bookLine("累计加分", signedBehaviorPoints(score.earned)),
+      bookLine("累计扣分", signedBehaviorPoints(-score.lost)));
+  } else if (total != null) {
+    rows.push(bookLine("战斗与练级", number(points.train)), bookLine("互助", number(points.aid)),
+      bookLine("交易", number(points.trade)), bookLine("里程碑", number(points.milestones)));
+  }
+  if (total != null) rows.push(bookLine("兑换支出", signedBehaviorPoints(-points.spent)));
+  if (actor.BehaviorRate != null) rows.push(bookNote("近 5 分钟平均 " + signedBehaviorPoints(actor.BehaviorRate) + " 分/分钟"));
+  if (actor.BehaviorChange != null) rows.push(bookNote("最近变动 " + signedBehaviorPoints(actor.BehaviorChange) + " · " + stamp(actor.BehaviorChangeAt)));
+  if (score?.lastEarn) rows.push(bookNote("上次加分 · " + stamp(Date.parse(score.lastEarn) / 1000)));
+  if (score?.legacy != null) rows.push(bookNote("旧规则存档 · " + number(score.legacy) + " 分"));
+  rows.push(node("h4", "已兑换" + (actor.BehaviorExchanges ? " · " + number(count) + " 次" : "")));
+  if (counts.length) {
+    const tags = node("div", null, "book-tags");
+    for (const [key, times] of counts) {
+      const [kind, tier] = key.split(":");
+      tags.append(node("span", exchangeLabel(kind) + " " + tier + " 档 × " + number(times), "book-tag"));
+    }
+    rows.push(tags);
+  } else rows.push(bookNote("暂无兑换次数记录。"));
+  if (receipts.length) {
+    const last = receipts[0];
+    rows.push(bookNote("最近换到 " + exchangeLabel(last.kind) + " · " + (last.name || "#" + last.id) +
+      "，花费 " + number(last.price) + " 分"));
+  }
+  el("career-points").replaceChildren(...rows);
+  const entries = receipts.map((r) => {
+    const item = node("div", null, "book-entry");
+    item.append(bookNote(stamp(r.at)), bookLine(exchangeLabel(r.kind) + " · " + (r.name || "#" + r.id) + (r.grade ? " · " + r.grade + " 级" : ""),
+      signedBehaviorPoints(-r.price) + " 分"));
+    item.append(bookNote(["余额 " + number(r.before) + " → " + number(r.after), r.trigger, r.decider && r.decider + "决定"].filter(Boolean).join(" · ")));
+    return item;
+  });
+  const events = careerEvents(actor, ["行为分兑换"]);
+  el("career-exchanges").replaceChildren(
+    ...(entries.length ? [node("h4", "最近成交 · " + entries.length + " 笔"), ...entries] : [bookNote("暂无成交明细。")]),
+    ...(events.length ? [node("h4", "最近决策（含未兑换）"), ...events] : []));
+}

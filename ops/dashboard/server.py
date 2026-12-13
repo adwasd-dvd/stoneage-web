@@ -323,6 +323,33 @@ def resident_profile(saved, names):
     return profile
 
 
+def exchange_receipts(ledger, names):
+    """Last five settled exchanges, independent of offers and refusals in the event log."""
+    entries = ledger.get("entries")
+    if not isinstance(entries, list):
+        return []
+    receipts = []
+    for entry in reversed(entries):
+        if not isinstance(entry, dict) or entry.get("kind") not in ("item", "pet"):
+            continue
+        if not all(type(entry.get(k)) in (int, float) and abs(entry[k]) <= 2**53 - 1
+                   for k in ("at", "id", "price", "before", "after")):
+            continue
+        if entry["price"] < 0 or entry["id"] <= 0 or not 0 < entry["at"] < 253402300800:
+            continue
+        receipt = {k: entry[k] for k in ("at", "kind", "price", "id", "before", "after")}
+        for key in ("grade", "trigger", "decider"):
+            if isinstance(entry.get(key), str):
+                receipt[key] = entry[key]
+        item_id = entry["id"] if entry["kind"] == "item" else entry.get("box")
+        if type(item_id) is int and item_id in names:
+            receipt["name"] = names[item_id]
+        receipts.append(receipt)
+        if len(receipts) == 5:
+            break
+    return receipts
+
+
 def game_saves(path):
     """Read only AI profiles from the 8801 game's SQLite database."""
     if not path.is_file():
@@ -349,6 +376,7 @@ def game_saves(path):
                 ledger = actor.get("aiBehaviorLedger") or {}
                 resident["BehaviorSpent"] = ledger.get("spent", 0)
                 resident["BehaviorExchanges"] = ledger.get("counts") or {}
+                resident["ExchangeReceipts"] = exchange_receipts(ledger, names)
                 # Net of exchange spending (#531), matching the game's ranking score.
                 resident["TotalPoints"] = ((resident["aiTrainingPoints"] or 0) + (resident["aiHelpPoints"] or 0)
                                            + resident["MilestonePoints"] + resident["TradePoints"]
@@ -358,7 +386,8 @@ def game_saves(path):
                     # Score v2 (#552): the balance starts at 500 each life.
                     resident["TotalPoints"] = (score.get("start", 0) + score.get("points", 0)
                                                - resident["BehaviorSpent"])
-                    resident["ScoreBook"] = {"earned": score.get("earned", 0), "lost": score.get("lost", 0),
+                    resident["ScoreBook"] = {"start": score.get("start", 0),
+                                             "earned": score.get("earned", 0), "lost": score.get("lost", 0),
                                              "lastEarn": score.get("lastEarn"),
                                              "legacy": (score.get("legacy") or {}).get("net")}
                 behavior = actor.get("aiBehaviorScore")

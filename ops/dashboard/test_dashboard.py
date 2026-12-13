@@ -27,6 +27,45 @@ class MemoryHandler(dashboard.Handler):
 
 
 class DashboardTest(unittest.TestCase):
+    def test_career_books_join_by_profile_and_only_show_settled_exchanges(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "saserver-ai.db"
+            keys = ["ai-player:v1:1:a", "ai-player:v1:1:b"]
+            entry = {"kind": "pet", "grade": "B", "at": 88, "id": 32, "price": 60,
+                     "before": 580, "after": 520, "private": "omit"}
+            ledger = {"spent": 60, "counts": {"pet:B": 1}, "entries": [entry],
+                      "score": {"start": 500, "points": 80, "earned": 90, "lost": 10}}
+            with closing(sqlite3.connect(path)) as db:
+                db.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
+                db.executemany("INSERT INTO kv VALUES (?, ?)", [
+                    (keys[0], json.dumps({"aiBehaviorLedger": ledger})),
+                    (keys[1], json.dumps({"aiHistory": [{"kind": "行为分兑换", "text": "暂不换"}]}))])
+                db.commit()
+            (root / "unified-world").touch()
+            work = {"interrupted": "待接回", "blocked": [{"reason": "缺道具"}]}
+            residents = [{"Profile": keys[1], "Mount": ""}, {"Profile": keys[0], "Mount": "", "WorkLedger": work}]
+            status = {"updated": int(time.time()), "lines": [{"residents": residents}]}
+            (root / "resident-world.json").write_text(json.dumps(status))
+            other, actor = dashboard.game_world(path)["residents"]
+            self.assertEqual(actor["WorkLedger"], work)
+            self.assertEqual(actor["TotalPoints"], 520)
+            self.assertEqual(actor["ScoreBook"]["start"], 500)
+            self.assertEqual(actor["BehaviorExchanges"], {"pet:B": 1})
+            self.assertEqual(actor["ExchangeReceipts"][0]["after"], 520)
+            self.assertNotIn("private", actor["ExchangeReceipts"][0])
+            self.assertEqual(other["ExchangeReceipts"], [])
+            self.assertNotIn("WorkLedger", other)
+
+    def test_receipts_are_bounded_newest_first_and_distinguish_pet_ids(self):
+        entries = [dict(kind="item", id=12, at=i, price=1, before=10, after=9) for i in range(6)]
+        entries.extend([dict(entries[0], kind="pet", at=6), None, {"kind": "item"}, dict(entries[0], price=10**400)])
+        receipts = dashboard.exchange_receipts({"entries": entries}, {12: "羽毛"})
+        self.assertEqual([r["at"] for r in receipts], [6, 5, 4, 3, 2])
+        self.assertNotIn("name", receipts[0])
+        self.assertEqual(receipts[1]["name"], "羽毛")
+        self.assertEqual(dashboard.exchange_receipts({"entries": "bad"}, {}), [])
+
     def test_model_budget_alert_uses_the_cross_line_total(self):
         # #622 review: two lines at $25 each are $50 a month, over the $40 budget.
         lines = [{"model_usage": {"cost_today_usd": 0.8, "projected_month_usd": 25.0, "usage_spike": False}}
