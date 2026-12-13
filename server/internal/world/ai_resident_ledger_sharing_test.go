@@ -1,0 +1,114 @@
+package world
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"sa/server/internal/activities"
+)
+
+func TestResidentSupplyExperienceSharesOriginalStep(t *testing.T) {
+	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
+	w, _, _ := setup(t)
+	w.Do(func() {
+		residents, now := bbsResidents(t, w, 2, true)
+		w.EnableAIResidentExpeditions()
+		if err := w.EnableResidentWorkLedger("on"); err != nil {
+			t.Fatal(err)
+		}
+		a, b := residents[0], residents[1]
+		aProfile, bProfile := a.aiActor, b.aiActor
+		bProfile.suspended = true
+		w.removeAIActor(bProfile)
+		w.warpForAny(a, fishingVillage, 91, 90, false)
+		program := &activities.Script{ID: "ledger-share-test", Title: "补给脚本", RunMinutes: 5}
+		w.aiActors.scripts = map[string]*activities.Script{program.ID: program}
+		w.EnableExperienceScripts()
+		runResidentLedgerFlight(t, w, a, now, program, true, false)
+		finishExperienceIntegrationFlight(w, a, now)
+		if len(w.experienceScripts) != 1 {
+			t.Fatal("the same source flight did not publish the M catalogue version")
+		}
+		// Keep the source version valid while an independent resident adopts.
+		*now = now.Add(time.Second)
+		if len(w.aiActors.bbs.posts) != 1 {
+			t.Fatalf("expected one guide, got %d; tried=%d passed=%d failed=%d", len(w.aiActors.bbs.posts), w.aiActors.spotDiag["experience:trial:exploration"], w.aiActors.spotDiag["experience:exploration:good"], w.aiActors.spotDiag["experience:exploration:fail"])
+		}
+		post := w.aiActors.bbs.posts[0]
+		if post.Experience == nil || post.Experience.Reliable || post.Succeeded != 1 ||
+			w.aiActors.spotDiag["experience:exploration:good"] != 1 {
+			t.Fatal("one actual step should publish a single, unverified result")
+		}
+		raw, err := json.Marshal(post)
+		if err != nil || strings.Contains(string(raw), aProfile.key) || strings.Contains(string(raw), a.name) {
+			t.Fatal("stored guide exposed author information")
+		}
+		key := post.Experience.Key
+		stale := key
+		stale.Revision = "previous script version"
+		if w.residentSupplyExperiencePost(stale, *now) != nil ||
+			w.residentSupplyExperiencePost(key, now.Add(residentBBSFresh)) != nil {
+			t.Fatal("stale version or expired experience could be matched")
+		}
+		aProfile.suspended = true
+		w.removeAIActor(aProfile)
+		bProfile.suspended = false
+		b = w.placeAIActor(bProfile, fishingVillage, 91, 90)
+		if b == nil {
+			t.Error("second resident could not enter the fixture")
+			return
+		}
+		b.char.Level = a.char.Level
+		w.aiActors.workLedgerStats = ResidentWorkLedgerStats{Mode: "on"}
+		runResidentLedgerFlight(t, w, b, now, program, true, false)
+		finishExperienceIntegrationFlight(w, b, now)
+		if len(w.experienceScripts) != 1 {
+			t.Fatal("independent adoption should not duplicate the generated version")
+		}
+		for _, lesson := range w.experienceScripts {
+			if lesson.purchases != 1 {
+				t.Fatal("BBS adoption did not run the shared M script version")
+			}
+		}
+		if len(w.aiActors.bbs.posts) != 1 || post.Succeeded != 2 || !post.Experience.Reliable ||
+			w.aiActors.spotDiag["experience:shared:good"] != 1 {
+			t.Fatalf("expected an independent adoption and no duplicate guide: good=%d shared=%d",
+				post.Succeeded, w.aiActors.spotDiag["experience:shared:good"])
+		}
+		w.recordResidentSupplyWitness(b, post, ResidentBBSResultGood, 1)
+		if post.Succeeded != 2 {
+			t.Fatal("duplicate feedback counted twice")
+		}
+		w.recordResidentSupplyWitness(b, post, ResidentBBSResultFail, 0)
+		if post.Experience.Reliable || post.Succeeded != 1 || post.Failed != 1 {
+			t.Fatal("failure should replace the previous result and downgrade the guide")
+		}
+	})
+}
+
+func TestResidentSupplyExperienceRequiresCurrentAffordableMissingItem(t *testing.T) {
+	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, p := ledgerResident(t, w, "on")
+		if err := w.EnableResidentBBS(); err != nil {
+			t.Fatal(err)
+		}
+		p.Code = [][]string{{"useitem", "feather:3000"}}
+		def, price := w.residentScriptFeatherQuote(e, 3000)
+		e.char.Gold = 0
+		remedy := residentScriptRemedy{kind: remedyBuy, count: 1, npc: e, good: shopGood{def: def, price: price}}
+		if got := w.beginResidentSupplyExperience(e, p, remedy); got != nil {
+			t.Fatal("experience bypassed current budget")
+		}
+		e.char.Gold = 100000
+		if got := w.beginResidentSupplyExperience(e, p, remedy); got != nil {
+			t.Fatal("experience bypassed original checkpoint eligibility")
+		}
+		if len(w.aiActors.bbs.posts) != 0 || w.aiActors.spotDiag["experience:trial:exploration"] != 0 {
+			t.Fatalf("ineligible attempt at simulated tick %d", now.Unix())
+		}
+	})
+}

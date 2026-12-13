@@ -208,6 +208,7 @@ type residentWorkLedger struct {
 	current      residentWorkItem
 	lastGold     int
 	lastPets     int
+	planner      residentLedgerPlanState
 }
 
 func (l *residentWorkLedger) clone() *residentWorkLedger {
@@ -243,18 +244,20 @@ func (l *residentWorkLedger) clone() *residentWorkLedger {
 		}
 	}
 	c.current = residentWorkItem{}
+	c.planner = residentLedgerPlanState{}
 	return &c
 }
 
 // ResidentWorkLedgerStats are aggregate ledger counters for the status file.
 type ResidentWorkLedgerStats struct {
-	Mode          string `json:"mode"`
-	Interrupts    uint64 `json:"interrupts"`     // work pushed on the stack by a detour
-	Resumable     uint64 `json:"resumable"`      // of those, work the ledger may pick up again
-	ResumeQueued  uint64 `json:"resume_queued"`  // detours that ended within the limit with work to resume
-	ResumeApplied uint64 `json:"resume_applied"` // intents set by the ledger (mode on)
-	Resumed       uint64 `json:"resumed"`        // the same work seen running again within the window
-	ResumeFailed  uint64 `json:"resume_failed"`
+	Model         residentLedgerPlanStats `json:"model,omitzero"`
+	Mode          string                  `json:"mode"`
+	Interrupts    uint64                  `json:"interrupts"`     // work pushed on the stack by a detour
+	Resumable     uint64                  `json:"resumable"`      // of those, work the ledger may pick up again
+	ResumeQueued  uint64                  `json:"resume_queued"`  // detours that ended within the limit with work to resume
+	ResumeApplied uint64                  `json:"resume_applied"` // intents set by the ledger (mode on)
+	Resumed       uint64                  `json:"resumed"`        // the same work seen running again within the window
+	ResumeFailed  uint64                  `json:"resume_failed"`
 	// ResumeRequeued counts failed resumes put back on the stack by a new
 	// detour; each is queued again when that detour ends.
 	ResumeRequeued uint64 `json:"resume_requeued"`
@@ -827,6 +830,9 @@ func (w *World) rebuildResidentWorkPlan(e *entity, l *residentWorkLedger, now ti
 		x.Progress = v
 		if v >= 1 && x.Status != residentWorkDone {
 			x.Status = residentWorkDone
+			if w.residentLedgerPlannerEnabled() {
+				l.planner.queue(ledgerPlanCompleted, now)
+			}
 			l.adjustWish(wish.ID, 5)
 		}
 		keep[x.ID] = true
@@ -889,6 +895,7 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 	if !l.observed {
 		w.measureResidentWishes(e, l)
 		l.observed, l.wasReturning, l.current = true, r.returning, work
+		w.observeResidentLedgerPlanner(e, l, now)
 		l.lastGold, l.lastPets = e.char.Gold, residentLedgerPetKinds(e)
 		if !r.returning && len(l.Stack) > 0 {
 			// Restored mid-detour after the detour ended; settle it now.
@@ -958,6 +965,7 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 	if e.char.Gold-l.lastGold >= residentLedgerGoldWindfall {
 		l.adjustWish("wealth", residentLedgerWeightNudge)
 	}
+	w.observeResidentLedgerPlanner(e, l, now)
 	l.lastGold = e.char.Gold
 	if e.char.Trans != l.Trans || now.Sub(l.Reviewed) >= residentLedgerReviewEvery {
 		w.reviewResidentWorkLedger(e, l, now, "")
@@ -1093,6 +1101,24 @@ func (w *World) noteResidentWorkScriptEnd(e *entity, run *residentScriptRun, rea
 	}
 	x := l.find(residentTierShort, key)
 	now := w.now()
+	if w.residentLedgerPlannerEnabled() && !run.ledgerPlanNoted {
+		run.ledgerPlanNoted = complete
+		if complete && useful {
+			l.planner.queue(ledgerPlanCompleted, now)
+		} else if !complete && !strings.HasPrefix(reason, "先处理补给") {
+			l.planner.recentFailure = residentLedgerShort(reason)
+		}
+		if l.planner.script == run || l.planner.dispatching.Goal != "" &&
+			residentBidWorkKey(residentBid{Goal: l.planner.dispatching.Goal, Quest: l.planner.dispatching.Quest, Script: l.planner.dispatching.Script}) == key {
+			l.planner.script = nil
+			w.aiActors.workLedgerStats.Model.ScriptNetGold += int64(e.char.Gold - run.entryGold)
+			if complete && useful {
+				w.aiActors.workLedgerStats.Model.ScriptCompleted++
+			} else {
+				w.aiActors.workLedgerStats.Model.ScriptFailed++
+			}
+		}
+	}
 	// Blocked goals (phase 2): success clears a block; a classified pause or
 	// a defeat blocks the work with a growing retry time.
 	work := strings.HasPrefix(key, "quest:") || x != nil || w.aiActors.scripts[run.entryID] != nil
@@ -1185,6 +1211,13 @@ func (w *World) tidyResidentWorkLedger(e *entity, l *residentWorkLedger, now tim
 func (w *World) reviewResidentWorkLedger(e *entity, l *residentWorkLedger, now time.Time, why string) {
 	stats := &w.aiActors.workLedgerStats
 	stats.Reviews++
+	if w.residentLedgerPlannerEnabled() {
+		event := ledgerPlanReview
+		if e.char.Trans != l.Trans {
+			event = ledgerPlanChanged
+		}
+		l.planner.queue(event, now)
+	}
 	w.tidyResidentWorkLedger(e, l, now)
 	if e.char.Trans != l.Trans {
 		why = cmp.Or(why, fmt.Sprintf("第 %d 次转生", e.char.Trans))

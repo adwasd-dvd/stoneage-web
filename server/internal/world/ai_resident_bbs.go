@@ -51,22 +51,23 @@ const (
 
 // ResidentBBSBoards lists the boards in display order. Only the training
 // board has a posting rule in v1; the others are reserved.
-var ResidentBBSBoards = []string{residentBBSBoardTrain, "trade", "team", "help", "chat"}
+var ResidentBBSBoards = []string{residentBBSBoardTrain, residentExperienceBoard, "trade", "team", "help", "chat"}
 
 // ResidentBBSPost is one stored post. The dashboard reads the same JSON.
 type ResidentBBSPost struct {
-	Version    int                   `json:"v"`
-	ID         int                   `json:"id"`  // unique within the line
-	Seq        int                   `json:"seq"` // contiguous within the line and board; picks the ring slot
-	Line       int                   `json:"line"`
-	Board      string                `json:"board"`
-	Author     string                `json:"author"` // resident profile key
-	AuthorName string                `json:"authorName"`
-	Created    int64                 `json:"created"` // Unix seconds
-	Training   *ResidentBBSTraining  `json:"training,omitempty"`
-	Event      *ResidentBBSEvent     `json:"event,omitempty"` // help, team and trade posts (#651)
-	Adoptions  []ResidentBBSAdoption `json:"adoptions,omitempty"`
-	Adopted    int                   `json:"adopted"`
+	Version    int                           `json:"v"`
+	ID         int                           `json:"id"`  // unique within the line
+	Seq        int                           `json:"seq"` // contiguous within the line and board; picks the ring slot
+	Line       int                           `json:"line"`
+	Board      string                        `json:"board"`
+	Author     string                        `json:"author"` // resident profile key
+	AuthorName string                        `json:"authorName"`
+	Created    int64                         `json:"created"` // Unix seconds
+	Experience *residentSupplyExperiencePost `json:"experience,omitempty"`
+	Training   *ResidentBBSTraining          `json:"training,omitempty"`
+	Event      *ResidentBBSEvent             `json:"event,omitempty"` // help, team and trade posts (#651)
+	Adoptions  []ResidentBBSAdoption         `json:"adoptions,omitempty"`
+	Adopted    int                           `json:"adopted"`
 	// Readers holds every reader's latest result, so totals count each
 	// reader once even after its detail row has rolled out of Adoptions.
 	Readers   map[string]string `json:"readers,omitempty"`
@@ -126,10 +127,11 @@ type ResidentBBSAdoption struct {
 
 // residentBBS is the in-memory copy of this line's posts, oldest first.
 type residentBBS struct {
-	posts   []*ResidentBBSPost
-	nextID  int
-	nextSeq map[string]int
-	pending map[string]bool // authors with votes to book once back in the world
+	posts               []*ResidentBBSPost
+	nextID              int
+	nextSeq             map[string]int
+	experienceWitnesses map[int]map[string]string
+	pending             map[string]bool // authors with votes to book once back in the world
 }
 
 // residentBBSSpotKey names the spot a tally collects evidence for.
@@ -185,6 +187,10 @@ func (w *World) EnableResidentBBS() error {
 		if json.Unmarshal([]byte(value), &post) != nil || post.ID <= 0 || post.Line != roster.line {
 			continue
 		}
+		if post.Experience != nil {
+			// Independent witnesses are intentionally kept in memory.
+			post.Experience.Reliable = false
+		}
 		bbs.posts = append(bbs.posts, &post)
 		bbs.nextID = max(bbs.nextID, post.ID+1)
 		bbs.nextSeq[post.Board] = max(bbs.nextSeq[post.Board], post.Seq+1)
@@ -230,6 +236,7 @@ func (w *World) publishResidentBBS(post *ResidentBBSPost) {
 	}
 	if count >= residentBBSRing {
 		if i := slices.IndexFunc(bbs.posts, func(old *ResidentBBSPost) bool { return old.Board == post.Board }); i >= 0 {
+			delete(bbs.experienceWitnesses, bbs.posts[i].ID)
 			bbs.posts = slices.Delete(bbs.posts, i, i+1)
 		}
 	}

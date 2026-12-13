@@ -204,14 +204,17 @@ func (w *World) prepareResidentScript(e *entity, p *activities.Script, remedy re
 		// The purchase (or the junk sale) is the shared resupply script with
 		// the gap as its order; the next trial checks the program again.
 		line := remedy.supplyLine()
-		bought := func(w *World, e *entity, _ supplyLine, _ int) {
+		attempt := w.beginResidentSupplyExperience(e, p, remedy)
+		bought := func(w *World, e *entity, line supplyLine, spent int) {
+			w.noteResidentSupplyExperiencePurchase(e, attempt, line, spent)
 			w.recordAIProfile(e.aiActor, "脚本准备", p.Title+" · "+remedy.describe())
 		}
 		failed := func(w *World, e *entity, _ string) {
+			w.finishResidentSupplyExperience(e, attempt, false)
 			w.noteResidentScriptSkip(e, p, w.explainBlocked(remedy.shortfall, "准备失败："+remedy.describe()))
 			e.aiActor.resident.nextScriptTrial = w.now().Add(4 * time.Minute)
 		}
-		return w.holdResidentSupply(e, []supplyLine{line}, "脚本准备 · "+remedy.describe(), bought, failed)
+		return w.holdResidentSupply(e, []supplyLine{line}, "脚本准备 · "+remedy.describe(), bought, failed, p)
 	case remedyWithdraw:
 		goal := residentCounter(remedy.npc)
 		if !goal.reached(e.x, e.y) {
@@ -294,5 +297,9 @@ func (w *World) noteResidentScriptSkip(e *entity, p *activities.Script, s *scrip
 		}
 	}
 	r.scriptSkipNotes[key] = now.Add(30 * time.Minute)
+	if suggestion, ok := w.experienceSuggestion(e, p.ID, *s); ok {
+		w.recordAIProfile(e.aiActor, "辅助改进建议", fmt.Sprintf("来源 %s · 地图 %d → %d · %s %s",
+			suggestion.Source, suggestion.Floor, suggestion.Destination, suggestion.Reproduce, suggestion.Verify))
+	}
 	w.recordAIProfile(e.aiActor, "脚本跳过", fmt.Sprintf("%s · %s（%s）", p.Title, s.Detail, s.Kind))
 }

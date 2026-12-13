@@ -290,9 +290,11 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 			return fail(reason)
 		})
 	case "useitem":
+		itemID, before := w.residentSupplyStepItem(e, run, scriptArg(a, 0))
 		if !w.residentScriptUseItem(e, a) {
 			return fail("找不到道具，或其用途需要单独核对")
 		}
+		w.settleResidentSupplyStep(e, run, itemID, before)
 		return native()
 	case "chpet":
 		if !w.residentScriptChangePet(e, run, a) {
