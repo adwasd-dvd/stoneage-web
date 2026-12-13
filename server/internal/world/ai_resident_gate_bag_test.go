@@ -152,7 +152,12 @@ func TestResidentGateSkipsJunkTripThatCannotOpenTheRoute(t *testing.T) {
 		// junk can supply the second slot, never a path blocker (#669).
 		cheap, _ := residentTestJunk(t, w, e)
 		const second = data.EquipSlots + 1
-		blocker := w.newItem(w.game.Items[2844])
+		def := w.game.Items[2844]
+		if def == nil || !def.BlocksWalk || def.VanishDrop {
+			t.Error("expected persistent blocking item 2844")
+			return
+		}
+		blocker := w.newItem(def)
 		e.inv[second] = blocker
 		if w.residentJunkSaleOpensRoute(w.residentDecisionProbe(e)) || e.inv[second] != blocker {
 			t.Error("town forecast counted or removed blocking item 2844")
