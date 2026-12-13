@@ -218,3 +218,59 @@ func TestScriptHelpResidentRetriesNativeStepAndDeduplicates(t *testing.T) {
 	default:
 	}
 }
+
+func TestScriptHelpResidentDoesNotBypassMissingItemsOrNPCConditions(t *testing.T) {
+	for _, missing := range []bool{true, false} {
+		name := "NPC condition"
+		if missing {
+			name = "no approved supply budget"
+		}
+		t.Run(name, func(t *testing.T) {
+			w, _, _ := setup(t)
+			var m scriptHelpModel
+			var e *entity
+			var task *playerAssistTask
+			w.Do(func() {
+				p, actor, program := sharedAssistResidentFixture(t, w)
+				e = actor
+				w.aiActors.workLedger = residentLedgerOn
+				p.resident.workLedger = &residentWorkLedger{Life: e.char.ID}
+				m = useTestScriptHelp(w, t.Context())
+				if !w.startResidentSharedAssist(e, program.ID, program.Title) {
+					t.Fatal("resident script did not start")
+				}
+				task = e.assistTask
+				task.training.budget = 0
+				if missing {
+					w.pausePlayerAssistForItem(e, villageFeather, "private missing item detail")
+				} else {
+					w.pausePlayerAssistTaskFor(e, assistReasonNPC, "private NPC reply")
+				}
+				if !w.stepResidentSharedAssist(e) {
+					t.Fatal("paused task did not request diagnosis")
+				}
+			})
+			facts := nextScriptHelpFacts(t, m)
+			want := assistReasonNPC
+			if missing {
+				want = assistReasonMissingItem
+				if facts.Item == "" || facts.Need != 1 || facts.Have != 0 {
+					t.Fatalf("expected the real shortage: %+v", facts)
+				}
+			}
+			if facts.Failure != want || len(facts.Options) != 2 || facts.FillGold != 0 {
+				t.Fatalf("only keep and check are legal here: %+v", facts)
+			}
+			m.reply <- `{"goal":"fill"}`
+			waitActorCondition(t, w, func() bool {
+				return task.help.request != nil && task.help.request.choice == "keep"
+			})
+			w.Do(func() {
+				gold := e.char.Gold
+				if w.stepResidentSharedAssist(e) || e.assistTask != nil || e.char.Gold != gold {
+					t.Fatal("an illegal candidate must hand the task back without buying or advancing")
+				}
+			})
+		})
+	}
+}

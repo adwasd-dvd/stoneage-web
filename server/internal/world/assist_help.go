@@ -48,6 +48,10 @@ type assistHelpPlan struct {
 	shop  *entity
 }
 
+func (p assistHelpPlan) matches(other assistHelpPlan) bool {
+	return p.shop == other.shop && slices.Equal(p.items, other.items) && reflect.DeepEqual(p.assistHelpFacts, other.assistHelpFacts)
+}
+
 type assistHelpRequest struct {
 	plan      assistHelpPlan
 	deadline  time.Time
@@ -252,7 +256,7 @@ func (w *World) settleAssistHelp(e *entity, task *playerAssistTask, q *assistHel
 	switch {
 	case timedOut || !w.now().Before(q.deadline):
 		state, detail = "timeout", "诊断超时，已保留原步骤。"
-	case !reflect.DeepEqual(q.plan, w.assistHelpPlan(e, task)):
+	case !q.plan.matches(w.assistHelpPlan(e, task)):
 		state, detail = "stale", "当前条件已变化，请重新诊断。"
 	case !slices.Contains(q.plan.Options, choice):
 		state, detail = "unavailable", "未得到可用建议，已保留原步骤。"
@@ -298,7 +302,7 @@ func (w *World) settleAssistHelp(e *entity, task *playerAssistTask, q *assistHel
 }
 
 func (w *World) applyAssistHelp(e *entity, task *playerAssistTask, q *assistHelpRequest) bool {
-	if !slices.Contains(q.plan.Options, q.choice) || !reflect.DeepEqual(q.plan, w.assistHelpPlan(e, task)) {
+	if !slices.Contains(q.plan.Options, q.choice) || !q.plan.matches(w.assistHelpPlan(e, task)) {
 		return false
 	}
 	switch q.choice {
