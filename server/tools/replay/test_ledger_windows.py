@@ -32,8 +32,22 @@ class LedgerWindows(unittest.TestCase):
         self.assertEqual(result["current"]["failed"], 1)
         self.assertEqual(result["current"]["denominator"], 1)
 
+    def test_counter_deltas(self):
+        lines = ["ledger615 " + row for row in (
+            "0 current 1", "0 resume 2", "0 fail 3", "1 queue 4", "1 current 5",
+            "1 resume 6", "2 queue 7", "2 fail 8")]
+        self.assertFalse(summary(lines, 9)["counters_checked"])
+        result = summary(lines, 9, [2, 2, 2])
+        self.assertTrue(result["counters_checked"])
+        self.assertEqual(result["untracked_events"], dict(current=1, resume=1, fail=1))
+        self.assertEqual(result["queue"]["denominator"], 2)
+        self.assertEqual(result["current"]["denominator"], 1)
+        for deltas in ([3, 2, 2], [2, 3, 2], [2, 2, 3]):
+            with self.subTest(deltas=deltas), self.assertRaisesRegex(ValueError, "mismatch"):
+                summary(lines, 9, deltas)
+
     def test_invalid_traces(self):
-        for events in ([], ["2 queue 0"], ["1 queue 0", "1 queue 1"],
+        for events in ([], ["1 queue 0", "0 queue 1"], ["1 queue 0", "0 fail 3"], ["2 queue 0"], ["1 queue 0", "1 queue 1"],
                        ["1 queue 0", "1 resume 1"], ["1 queue 2", "1 current 1"],
                        ["1 queue 0", "1 fail 1", "1 current 2"], ["1 queue 3"]):
             with self.subTest(events=events), self.assertRaises(ValueError):

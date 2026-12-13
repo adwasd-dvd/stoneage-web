@@ -6,7 +6,10 @@ overlay DIR (a fresh private directory outside the source), then pass
 summary LOG END_NS with the final simulated Unix nanoseconds from the
 replay driver, never wall time or the last resume event. Check queue and
 terminal totals against the ledger counters before accepting a run.
-Attempts inherited from the snapshot have no observed start and are excluded.
+Pass --deltas QUEUED RESUMED FAILED (end minus start ledger counters)
+to reject mismatches. ID zero events have no observed start, e.g. snapshot
+entries. Audit these separately against the snapshot before accepting either
+arm. They count toward terminal totals but never toward either window.
 """
 import argparse
 from collections import Counter
@@ -24,9 +27,7 @@ func (r *residentWorkResume) traceReplay(event string, now time.Time) {
 	if event == "queue" {
 		r.replayID = replaySequence.Add(1)
 	}
-	if r.replayID != 0 {
-		fmt.Fprintf(os.Stderr, "ledger615 %d %s %d\\n", r.replayID, event, now.UnixNano())
-	}
+	fmt.Fprintf(os.Stderr, "ledger615 %d %s %d\\n", r.replayID, event, now.UnixNano())
 }
 """
 
@@ -72,14 +73,21 @@ def overlay(directory):
     (directory / "overlay.json").write_text(json.dumps({"Replace": replacements}))
 
 
-def summary(lines, end):
+def summary(lines, end, deltas=None):
+    untracked = Counter(current=0, resume=0, fail=0)
     attempts = {}
     for line in lines:
         if not line.startswith("ledger615 "):
             continue
         _, number, event, stamp = line.split()
         stamp = int(stamp)
-        attempt = attempts.setdefault(int(number), {})
+        number = int(number)
+        if number == 0:
+            if event not in untracked or stamp > end:
+                raise ValueError("invalid untracked event")
+            untracked[event] += 1
+            continue
+        attempt = attempts.setdefault(number, {})
         allowed = {"queue"} if not attempt else {"current", "fail"}
         if "current" in attempt:
             allowed = {"resume", "fail"}
@@ -93,6 +101,12 @@ def summary(lines, end):
     for event in ("resume", "fail"):
         result[event] = sum(event in a for a in attempts.values())
     result["pending"] = len(attempts) - result["resume"] - result["fail"]
+    result["untracked_events"] = untracked
+    totals = (len(attempts), result["resume"] + untracked["resume"],
+              result["fail"] + untracked["fail"])
+    if deltas is not None and tuple(deltas) != totals:
+        raise ValueError(f"ledger counter mismatch: observed {totals}, expected {deltas}")
+    result["counters_checked"] = deltas is not None
     for window in ("queue", "current"):
         counts = Counter(success=0, failed=0, timeout=0, late=0, insufficient=0, never_current=0)
         for attempt in attempts.values():
@@ -118,9 +132,10 @@ if __name__ == "__main__":
     report = commands.add_parser("summary")
     report.add_argument("log", type=Path)
     report.add_argument("end_ns", type=int)
+    report.add_argument("--deltas", nargs=3, type=int, metavar=("QUEUED", "RESUMED", "FAILED"))
     args = parser.parse_args()
     if args.command == "overlay":
         overlay(args.directory)
     else:
         with args.log.open(errors="replace") as log:
-            print(json.dumps(summary(log, args.end_ns), indent=2))
+            print(json.dumps(summary(log, args.end_ns, args.deltas), indent=2))
