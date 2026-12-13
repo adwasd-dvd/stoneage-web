@@ -14,6 +14,8 @@ func TestResidentLedgerBuysMissingFeatherAndContinuesScript(t *testing.T) {
 		r := e.aiActor.resident
 		e.inv = &inventory{}
 		e.char.Gold = 100000
+		// Keep routine gear shopping out of the purchase accounting.
+		r.nextGearSupply = now.Add(time.Hour)
 		_, e.char.MP = w.maxHPMP(e)
 		home := activities.ContractItem{Name: "feather:2000", Count: 1}
 		missing := activities.ContractItem{Name: "feather:3000", Count: 1}
@@ -69,14 +71,15 @@ func TestResidentLedgerBuysMissingFeatherAndContinuesScript(t *testing.T) {
 		if r.script == nil || r.script.pc != 2 || r.script.retryReason == "" {
 			t.Fatal("the interpreter did not stop on the missing feather")
 		}
+		interrupted := r.script
 		for range 30 {
 			if r.script == nil {
 				break
 			}
 			step()
 		}
-		if r.script != nil {
-			t.Fatal("the interpreter did not hand back after exhausting its retries")
+		if r.script != nil || interrupted.retries != residentScriptRetries {
+			t.Fatalf("expected the interpreter to hand back after %d retries, got %d", residentScriptRetries, interrupted.retries)
 		}
 		if b := l.block(key); b == nil || b.NeedItem.Name != missing.Name || b.NeedCount != 1 {
 			t.Fatalf("the original goal did not retain its item gap: %+v", b)
