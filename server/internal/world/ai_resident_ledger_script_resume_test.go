@@ -2,6 +2,7 @@ package world
 
 import (
 	"testing"
+	"time"
 
 	"sa/server/internal/activities"
 )
@@ -9,20 +10,20 @@ import (
 func TestResidentLedgerBuysMissingFeatherAndContinuesScript(t *testing.T) {
 	w, _, _ := setup(t)
 	w.Do(func() {
-		e, _, program := ledgerResident(t, w, "on")
+		e, now, program := ledgerResident(t, w, "on")
 		r := e.aiActor.resident
 		e.inv = &inventory{}
 		e.char.Gold = 100000
 		_, e.char.MP = w.maxHPMP(e)
 		home := activities.ContractItem{Name: "feather:2000", Count: 1}
 		missing := activities.ContractItem{Name: "feather:3000", Count: 1}
-		for _, required := range []activities.ContractItem{home, missing} {
-			def, _ := w.residentScriptFeatherQuote(e, scriptNumber(required.Name[len("feather:"):]))
-			if def == nil {
-				t.Fatalf("no ordinary feather for %s", required.Name)
-			}
-			w.addItem(e.inv, w.newItem(def))
+		homeDef, _ := w.residentScriptFeatherQuote(e, 2000)
+		awayDef, price := w.residentScriptFeatherQuote(e, 3000)
+		if homeDef == nil || awayDef == nil || price <= 0 {
+			t.Fatal("the fixture needs ordinary feathers sold in the fishing village")
 		}
+		w.addItem(e.inv, w.newItem(homeDef))
+		w.addItem(e.inv, w.newItem(awayDef))
 		// The consumed first feather is the checkpoint. Re-entering the script
 		// must skip that action and proceed with the flight that was blocked.
 		program.Floor = e.floor
@@ -50,7 +51,10 @@ func TestResidentLedgerBuysMissingFeatherAndContinuesScript(t *testing.T) {
 
 		// Simulate an intervening inventory change and hand back at the
 		// interpreter's actual missing-item failure.
-		slot, _ := w.residentScriptNamedItem(e, missing.Name)
+		slot, item := w.residentScriptNamedItem(e, missing.Name)
+		if item == nil {
+			t.Fatal("the second feather was missing before the interruption")
+		}
 		e.inv[slot] = nil
 		w.stepResidentScript(e)
 		if r.script == nil || r.script.pc != 2 || r.script.retryReason == "" {
@@ -65,16 +69,17 @@ func TestResidentLedgerBuysMissingFeatherAndContinuesScript(t *testing.T) {
 		}
 		w.observeResidentWorkLedger(e)
 		bid := residentSelectedBid(r.intent)
-		if bid.Script != program.ID || w.residentWorkBlocked(e, bid) ||
-			!w.runResidentScoredAction(e, bid) || r.sharedAssist == nil {
+		if bid.Script != program.ID || !w.stepResidentSelectedSkill(e) || r.sharedAssist == nil {
 			t.Fatal("the ledger filler could not run the original script's supply order")
 		}
 		gold := e.char.Gold
 		runResidentSupply(t, w, e)
-		if count := w.contractItemCount(e, missing); count != 1 || e.char.Gold >= gold {
-			t.Fatalf("expected one purchased feather and a debit, got %d", count)
+		if count := w.contractItemCount(e, missing); count != 1 || e.char.Gold != gold-price {
+			t.Fatalf("expected one purchased feather and a debit of %d, got count=%d debit=%d", price, count, gold-e.char.Gold)
 		}
 		paid := e.char.Gold
+		*now = w.now()
+		w.now = func() time.Time { return *now }
 
 		w.observeResidentWorkLedger(e)
 		if l.Resume == nil || l.Resume.Entry != entryID || l.Resume.Key != key {
@@ -84,8 +89,9 @@ func TestResidentLedgerBuysMissingFeatherAndContinuesScript(t *testing.T) {
 			if r.script != nil {
 				break
 			}
+			*now = now.Add(time.Second)
 			e.stepTokens = 2
-			w.runResidentScoredAction(e, residentSelectedBid(r.intent))
+			w.stepResidentSelectedSkill(e)
 		}
 		w.observeResidentWorkLedger(e)
 		if r.script == nil || r.script.entryID != program.ID || r.script.pc != 3 || e.floor != 3000 {
