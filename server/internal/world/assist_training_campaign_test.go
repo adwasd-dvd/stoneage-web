@@ -831,9 +831,10 @@ func withTrainingRide(t *testing.T, check func(*World, *entity, func() int)) {
 
 func TestResidentTrainingRideFirstBattleUnload(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		free int
-	}{{"full", 0}, {"spare", 1}} {
+		name    string
+		free    int
+		journey bool
+	}{{"full", 0, false}, {"spare", 1, true}, {"return", 0, true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			withTrainingRide(t, func(w *World, e *entity, ride func() int) {
 				if floor := ride(); floor != 60049 {
@@ -861,6 +862,11 @@ func TestResidentTrainingRideFirstBattleUnload(t *testing.T) {
 					t.Fatalf("free=%d returning=%v history=%v", free, p.resident.returning, p.history[before:])
 				}
 				if !unload {
+					t.Logf("free=%d no unload", tc.free)
+					return
+				}
+				if tc.journey {
+					observeTrainingRideReturn(t, w, e, stop)
 					return
 				}
 				market := p.resident.circuit.marketFloor
@@ -872,6 +878,7 @@ func TestResidentTrainingRideFirstBattleUnload(t *testing.T) {
 				if !w.sellResidentMeat(e) || w.freeBagSlots(e) != 1 {
 					t.Fatal("expected one slot after sale")
 				}
+				// The recorded battle prevents failed-ride backoff.
 				// Skip return travel and town actions. Measure boarding ticks only.
 				floor := ride()
 				t.Logf("floor=%d same stop=%v boarding=%v", floor, p.resident.trainingRide.last == stop, w.now().Sub(landed))
@@ -881,6 +888,51 @@ func TestResidentTrainingRideFirstBattleUnload(t *testing.T) {
 			})
 		})
 	}
+}
+
+// Follow the real town choices after the first battle. Only unloading is
+// required; another ride competes with quests and other resident goals.
+func observeTrainingRideReturn(t *testing.T, w *World, e *entity, stop string) {
+	t.Helper()
+	p := e.aiActor
+	clock := w.now
+	start := clock()
+	now := start
+	w.now = func() time.Time { return now }
+	defer func() { w.now = clock }()
+	var village, sale time.Duration
+	for elapsed := time.Second; elapsed <= 4*time.Minute; elapsed += time.Second {
+		now = start.Add(elapsed)
+		e.stepTokens = 2
+		p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
+		gold := e.char.Gold
+		w.stepAIResident(e)
+		if village == 0 && e.floor == fishingVillage {
+			village = elapsed
+		}
+		if sale == 0 && e.char.Gold > gold && slices.ContainsFunc(p.history, func(m aiActorMilestone) bool { return m.Kind == "出售" && m.At == now.Unix() }) {
+			sale = elapsed
+			free := w.freeBagSlots(e)
+			if village == 0 || free != 1 {
+				t.Errorf("village=%v sale=%v free=%d", village, sale, free)
+			}
+			t.Logf("return=%v village to sale=%v sale at=%v free=%d", village, sale-village, sale, free)
+		}
+		r := p.resident.trainingRide
+		if last := r.stops[r.last]; last != nil && last.at.After(start) {
+			if sale == 0 {
+				t.Errorf("boarded before sale at %v", elapsed)
+				return
+			}
+			t.Logf("sale to landing=%v total=%v floor=%d same stop=%v", elapsed-sale, elapsed, last.floor, r.last == stop)
+			return
+		}
+	}
+	if sale == 0 {
+		t.Errorf("no sale in 4m, village=%v floor=%d goal=%s", village, e.floor, p.goal)
+		return
+	}
+	t.Logf("no second ride within %v after sale, floor=%d goal=%s", 4*time.Minute-sale, e.floor, p.goal)
 }
 
 // A resident that boards the training transport to one stop and leaves again
