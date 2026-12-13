@@ -69,7 +69,7 @@ func (c *residentItemCheckpoint) valid(e *entity, p *activities.Script, now time
 
 func (w *World) residentInterruptedPreparation(e *entity, p *activities.Script) ([]residentScriptRemedy, *scriptShortfall) {
 	req := p.Requirements()
-	return w.residentShortfallRemedies(e, w.contractShortfalls(e, req), req.Items, req.Pet)
+	return w.residentShortfallRemedies(e, w.residentRemedySource(e), p.Title, w.contractShortfalls(e, req), req.Items, req.Pet)
 }
 
 // residentWorkBlock is one blocked goal.

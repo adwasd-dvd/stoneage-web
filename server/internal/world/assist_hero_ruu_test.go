@@ -252,11 +252,14 @@ func TestHeroRuuTrainingResumesOverNativeMineReturn(t *testing.T) {
 			c := newChar(t, db, "ruu-mine-return", 100, 493, 453)
 			client := &fakeClient{}
 			w.Enter(c, client)
-			id := playerQuestPrefix + heroWaterStonePlan
-			var e *entity
 			w.Do(func() {
+				// Keep checkpoint setup, script startup and manual ticks together
+				// so the world loop cannot advance the resident between them.
+				clock, now := w.now, w.now()
+				defer func() { w.now = clock }()
+				w.now = func() time.Time { return now }
 				w.Rules.EncounterRate = 0.000001
-				e = w.players[int(c.ID)]
+				e := w.players[int(c.ID)]
 				if resident {
 					if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 						t.Error(err)
@@ -277,20 +280,19 @@ func TestHeroRuuTrainingResumesOverNativeMineReturn(t *testing.T) {
 				pet := w.petFromEnemy(game.Battle.Enemies[1483])
 				pet.Level = 6
 				w.addPet(e, pet)
-			})
-			if t.Failed() {
-				return
-			}
-			if !resident {
-				w.AssistTaskControl(e.id, proto.AssistTaskControl{ID: id, Action: "start", ConfirmPet: true, ConfirmItems: []int{2474}})
-			}
-			w.Do(func() {
-				clock, now := w.now, w.now()
-				defer func() { w.now = clock }()
-				w.now = func() time.Time { return now }
-				if resident && !w.startResidentActivityScript(e, &residentHeroWaterStoneScript, heroWaterStonePlan) {
-					t.Error("resident did not start from the recorded Ruu checkpoint")
-					return
+				if resident {
+					if !w.startResidentActivityScript(e, &residentHeroWaterStoneScript, heroWaterStonePlan) {
+						t.Error("resident did not start from the recorded Ruu checkpoint")
+						return
+					}
+				} else {
+					task, result := w.startAssistTask(e, proto.AssistTaskControl{
+						ID: playerQuestPrefix + heroWaterStonePlan, ConfirmPet: true, ConfirmItems: []int{2474},
+					})
+					if task == nil || task.state != "running" {
+						t.Errorf("player assist did not start from the recorded Ruu checkpoint: %+v", result)
+						return
+					}
 				}
 				for range 1800 {
 					if w.atActivityPractice(e, 26) {

@@ -351,7 +351,33 @@ func (w *World) stepPlayerJourney(e *entity, task *playerAssistTask) {
 		w.stepPlayerLearnedJoin(e, task, route.Trace[0].From)
 		return
 	}
-	w.stepPlayerLearnedMove(e, task, route.Trace[at], fmt.Sprintf("前往终点 · %d / %d 步", at, len(route.Trace)))
+	w.stepPlayerLearnedTrace(e, task, route.Trace[at:], fmt.Sprintf("前往终点 · %d / %d 步", at, len(route.Trace)))
+}
+
+// Replay an already validated trace segment, then let the actor tick
+// arbitrate the next segment or interaction.
+func (w *World) stepPlayerLearnedTrace(e *entity, task *playerAssistTask, trace []assistRouteMove, detail string) {
+	move := trace[0]
+	if move.From != (assistRoutePoint{e.floor, e.x, e.y}) {
+		return
+	}
+	if humanAssistWalk(e, task) {
+		if at := e.lastStep.Add(w.assistWalkGap()); w.now().Before(at) {
+			w.queueAssistWalk(e, task, at, func() { w.stepPlayerLearnedTrace(e, task, trace, detail) })
+			return
+		}
+	}
+	w.stepPlayerLearnedMove(e, task, move, detail)
+	_, portal := w.game.WarpAt(move.Through.Floor, move.Through.X, move.Through.Y)
+	if len(trace) > 1 && !portal && e.fight == nil && move.To == (assistRoutePoint{e.floor, e.x, e.y}) {
+		w.queueAssistWalk(e, task, e.lastStep.Add(w.assistWalkGap()), func() {
+			next := trace[1].Through
+			_, portal := w.game.WarpAt(next.Floor, next.X, next.Y)
+			if portal || w.aiWalkable(next.Floor, next.X, next.Y) {
+				w.stepPlayerLearnedTrace(e, task, trace[1:], detail)
+			}
+		})
+	}
 }
 
 func (w *World) stepPlayerLearnedMove(e *entity, task *playerAssistTask, move assistRouteMove, detail string) {

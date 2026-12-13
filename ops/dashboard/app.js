@@ -644,6 +644,7 @@ function renderGameHistory() {
   const container = el("game-history");
   if (!container.contains(gameHistory.root)) container.append(gameHistory.root);
   gameHistory.update(actor?.Profile, actor?.History, actor ? "等待游戏服写入履历" : "暂无角色");
+  renderCareerBooks(actor);
   const overview = el("game-history-profile");
   const stats = el("game-history-stats");
   stats.hidden = !actor;
@@ -671,29 +672,6 @@ function renderGameHistory() {
       ["升级 · 死亡 · 战败 · 撤退", [score.levels, score.deaths, score.defeats, score.escapes].join(" · ")],
       ["战宠与骑宠升级 · 倒下", number(score.petLevels) + " · " + number(score.petDowns)],
       ["空跑", score.dry ? "是" : "否"],
-    ]));
-  }
-  if (actor) {
-    const ledger = residentPointLedger(actor);
-    rows.push(actorFields("行为分明细", [
-      ["合计", ledger.total?.toFixed(1) ?? "待更新"],
-      ["过去 5 分钟平均", signedBehaviorPoints(actor.BehaviorRate) + " 分/分钟"],
-      ["最近一次变动", signedBehaviorPoints(actor.BehaviorChange) +
-        (actor.BehaviorChangeAt ? " · " + stamp(actor.BehaviorChangeAt) : "")],
-      ...(ledger.fromDecision ? [["统计时间", "最近一次决策时"]] : []),
-      ["战斗与练级", ledger.train.toFixed(1)],
-      ["互助", number(ledger.aid)],
-      ["交易", number(ledger.trade)],
-      ["里程碑（任务、宠物、合成、知识等）", number(ledger.milestones)],
-      ["兑换支出", ledger.spent ? "−" + number(ledger.spent) : "0"],
-      ...(actor.ScoreBook ? [
-        ["新规则（起步 500）本生涯加分", number(actor.ScoreBook.earned)],
-        ["新规则本生涯扣分", actor.ScoreBook.lost ? "−" + number(actor.ScoreBook.lost) : "0"],
-        ["上次加分", actor.ScoreBook.lastEarn ? stamp(Date.parse(actor.ScoreBook.lastEarn) / 1000) : "—"],
-        ...(actor.ScoreBook.legacy != null ? [["旧分（重置时存档）", number(actor.ScoreBook.legacy)]] : []),
-      ] : []),
-      ...(Object.keys(actor.BehaviorExchanges || {}).length ? [["本生涯兑换次数",
-        Object.entries(actor.BehaviorExchanges).map(([tier, count]) => tier + " × " + count).join("，")]] : []),
     ]));
   }
   if (actor?.CashReserve != null) rows.unshift(actorFields("石币预算", [

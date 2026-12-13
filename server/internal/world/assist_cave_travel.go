@@ -103,7 +103,7 @@ func (w *World) usePlayerCaveDeparture(e *entity, task *playerAssistTask, destin
 			"缺少前往"+w.assistFloorName(destination)+"的精灵羽毛")
 		return
 	}
-	w.useWarp(e, slot, w.itemDef(item))
+	w.useAssistHelpFeather(e, task, slot, item, destination)
 	if e.floor != destination {
 		w.pausePlayerAssistTask(e, "原生羽毛未能到达预定地点")
 	}

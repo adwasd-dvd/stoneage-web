@@ -1,6 +1,6 @@
 // 家族窗口（VER25，_FM_MODIFY / _FMVER21 / _NEW_MANOR_LAW）：
 //   家族选单 joinChannelWN（field.cpp）：MakeWindowDisp(20, 30, 2, 5)，选项在 (+25, +65 + 36k)，关闭钮 (+65, +213)
-//   族长功能 leaderFuncWN：MakeWindowDisp(160, 30, 2, 5)，选项在 (+22, +65 + 36k)
+//   族长功能 leaderFuncWN：MakeWindowDisp(160, 30, 2, 5)，五项上移以避开关闭钮
 //   成立家族 familyAddWN（login.cpp，WN 14）与家族资料（FM S|D）：571×295 居中，底图 CG_FAMILY_DETAIL_WIN 26239 在 (+286, +148)
 //   家族列表 familyListWN（FM S|F）：7×8 格居中
 //   成员列表 FMWindowType（WN 18）：9×8 格；职务选单 fmselectdetuyWindow 3×5 格在 (280, 160)
@@ -201,7 +201,7 @@ export class FamilyWindow {
       case "detail": this.drawDetail(rects); break;
       case "list": this.drawList(rects); break;
       case "members": this.drawMembers(rects); break;
-      case "duty": case "kick": this.drawMembers(rects); this.drawDuty(rects); break;
+      case "duty": case "kick": this.drawDuty(rects); break;
       case "board": this.drawBoard(rects); break;
       case "points": this.drawPoints(rects); break;
       case "top30": this.drawTop30(rects); break;
@@ -256,15 +256,17 @@ export class FamilyWindow {
     const ui = this.host.ui, x = 160, y = 30, st = this.status, leader = st.duty === DUTY.LEADER;
     ui.window(x, y, 2, 5, "fm-leader");
     rects.push([x, y, x + 128, y + 240]);
-    const items: [string, string | null, string][] = leader
-      ? [["  族长广播  ", "C|J|5", "族长对全星系的族员广播。"], ["家族成员管理", "L|F|1", "家族成员列表。"],
-        [" 家族邀请函 ", "L|L|1", "制作家族参观邀请函。"], ["  族长让位  ", "L|CHANGE|L", "族长让位。"]]
-      : [["  族长广播  ", null, "族长对全星系的族员广播。"], ["家族成员管理", "L|F|1", "家族成员列表。"],
-        [" 家族邀请函 ", "L|L|1", "制作家族参观邀请函。"], [" 学习同意书 ", "L|L|2", "制作学习骑乘同意书。"], ["  族长让位  ", null, "族长让位。"]];
+    const items: [string, string | null, string][] = [
+      ["  族长广播  ", leader ? "C|J|5" : null, "族长对全星系的族员广播。"],
+      ["家族成员列表", "L|F|1", "确认族长需知后查看成员、审核申请。"],
+      [" 家族邀请函 ", "L|L|1", "制作家族参观邀请函。"],
+      ["制作骑乘证明", "L|L|2", "制作庄园的学习骑乘同意书。"],
+      ["  族长让位  ", leader ? "L|CHANGE|L" : null, "族长让位。"],
+    ];
     items.forEach(([label, cmd, tip], k) => {
       const id = `fm-lead${k}`;
       const color = !cmd ? FONT.GRAY : k === 0 && st.channel === 5 ? FONT.YELLOW : FONT.WHITE;
-      if (ui.text(x + 22, y + 65 + 36 * k, label, color, cmd ? id : undefined) && cmd) {
+      if (ui.text(x + 22, y + 40 + 32 * k, label, color, cmd ? id : undefined) && cmd) {
         this.close();
         this.host.send(cmd);
       }
@@ -377,38 +379,45 @@ export class FamilyWindow {
     ui.window(x, y, W, 8, "fm-mem");
     rects.push([x, y, x + W * 64, y + 384]);
     ui.text(x + 250, y + 21, "‘家族成员列表’", FONT.YELLOW);
-    ui.text(x + 24, y + 21 + 2 * 21, "‘状态’‘ 成 员 姓 名 ’            ‘等级’‘个人声望’‘个人气势’‘加入’", FONT.YELLOW);
+    const columns = [28, 98, 236, 284, 366, 458];
+    ["状态", "成员姓名", "等级", "个人声望", "个人气势", "职务管理"].forEach((label, i) =>
+      ui.text(x + columns[i], y + 63, label, FONT.YELLOW));
     const dutyName = (d: number) => d === DUTY.MEMBER ? "一般族员" : d === DUTY.LEADER ? "族    长" : d === DUTY.ELDER ? "长    老" : d === DUTY.APPLY ? "申请加入" : "退    出";
-    const popup = this.view !== "members";
     this.members.forEach((m, i) => {
       if (!m) return;
-      const color = m.duty === DUTY.APPLY ? FONT.BLUE : m.duty === DUTY.NONE ? FONT.RED : FONT.WHITE;
-      const line = `${ls(m.online ? "OnLine" : "OffLine", 9)}${ls(m.name, 18)}${rs(m.lv, 3)}${rs(m.fame, 12)}${rs(m.mom, 12)}${rs(dutyName(m.duty), 10)}${rs("无", 7)}`;
+      const color = m.duty === DUTY.APPLY ? FONT.YELLOW : m.duty === DUTY.NONE ? FONT.RED : FONT.WHITE;
       const ly = y + 21 + (i + 3) * 21;
-      ui.text(x + 34, ly, line, color);
-      if (popup) return;
-      const canEdit = st.duty === DUTY.LEADER && m.duty !== DUTY.LEADER && m.duty > 0 || st.duty === DUTY.ELDER && (m.duty === DUTY.MEMBER || m.duty === DUTY.APPLY);
-      const y1 = y + 18 + (i + 3) * 21 + 2;
-      if (canEdit && ui.hitBox(x + 420, y1, x + 490, y1 + 20, `fm-mem-duty${i}`) && ui.clicked(`fm-mem-duty${i}`)) { this.dutyRow = i; this.view = "duty"; }
+      [m.online ? "OnLine" : "OffLine", m.name, m.lv, m.fame, m.mom].forEach((value, j) =>
+        ui.text(x + columns[j], ly, value, color));
+      const canEdit = (st.duty === DUTY.LEADER && m.duty !== DUTY.LEADER && m.duty > 0 ||
+        st.duty === DUTY.ELDER && (m.duty === DUTY.MEMBER || m.duty === DUTY.APPLY));
+      const label = canEdit ? (m.duty === DUTY.APPLY ? "[审核加入]" : `[${dutyName(m.duty)}]`) : dutyName(m.duty);
+      if (ui.text(x + columns[5], ly, label, canEdit ? FONT.YELLOW : color, canEdit ? `fm-mem-duty${i}` : undefined) && canEdit) {
+        this.dutyRow = i;
+        this.view = "duty";
+      }
     });
     const ry = y + 31 + 13 * 21, boss = st.duty === DUTY.LEADER || st.duty === DUTY.ELDER;
     ui.text(x + 34, ry, ` ${ls("是否继续召募家族人员", 20)}                         ${this.recruit.accept ? "继续召募" : "中止召募"}`, this.recruit.accept ? FONT.GREEN : FONT.RED);
-    if (!popup && boss && ui.hitBox(x + 25, ry - 3, x + 430, ry + 17, "fm-mem-recruit") && ui.clicked("fm-mem-recruit")) {
+    if (boss && ui.hitBox(x + 25, ry - 3, x + 430, ry + 17, "fm-mem-recruit") && ui.clicked("fm-mem-recruit")) {
       this.recruit.accept = this.recruit.accept ? 0 : 1;
       this.host.send(`T|${this.recruit.accept}`);
     }
-    if (!popup) this.wnButtons(x, y, W, 335, () => `${this.recruit.start}|0|0`);
+    this.wnButtons(x, y, W, 335, () => `${this.recruit.start}|0|0`);
   }
 
   /** 职务选单（fmselectdetuyWindow）与退出的确认 */
   private drawDuty(rects: [number, number, number, number][]) {
     const ui = this.host.ui, m = this.members[this.dutyRow], st = this.status;
     if (!m) { this.view = "members"; return; }
+    // 列表隐藏时仍拦截原区域的地图点击，弹窗按钮在此之后登记。
+    const left = this.x0(9), top = this.y0(8);
+    ui.hitBox(left, top, left + 9 * 64, top + 8 * 48, "fm-mem-block", false);
     if (this.view === "kick") {
       const x = 240, y = 250;
       ui.window(x, y, 5, 2, "fm-kick");
       rects.push([x, y, x + 320, y + 96]);
-      const t = `确定要让 ${m.name} 退出家族吗？`;
+      const t = m.duty === DUTY.APPLY ? `确定拒绝 ${m.name} 的申请吗？` : `确定要让 ${m.name} 退出家族吗？`;
       ui.text(x + (320 - measure(t)) / 2, y + 22, t, FONT.WHITE);
       if (ui.text(x + 90, y + 60, "确  定", FONT.YELLOW, "fm-kick-ok")) { this.close(); this.host.send(`M|${m.name}|${m.pid}|-1`); }
       if (ui.text(x + 190, y + 60, "取  消", FONT.YELLOW, "fm-kick-no")) this.view = "members";
@@ -421,7 +430,8 @@ export class FamilyWindow {
     ui.text(x + 20, y + 33, ` ${m.name} `, FONT.YELLOW);
     ui.text(x + 20, y + 52, "所担任的家族职务：", FONT.WHITE);
     const elderOk = st.duty !== DUTY.ELDER && m.duty !== DUTY.APPLY && m.duty !== DUTY.ELDER;
-    const opts: [string, number | null][] = [["一般族员", DUTY.MEMBER], ["退    出", DUTY.NONE], ["长    老", elderOk ? DUTY.ELDER : null], ["取    消", 0]];
+    const applying = m.duty === DUTY.APPLY;
+    const opts: [string, number | null][] = [[applying ? "批准加入" : "一般族员", DUTY.MEMBER], [applying ? "拒绝申请" : "退    出", DUTY.NONE], ["长    老", elderOk ? DUTY.ELDER : null], ["取    消", 0]];
     opts.forEach(([label, d], k) => {
       if (!ui.text(345, 235 + 30 * k, label, d === null ? FONT.GRAY : FONT.WHITE, d === null ? undefined : `fm-duty${k}`) || d === null) return;
       if (d === 0) this.view = "members";

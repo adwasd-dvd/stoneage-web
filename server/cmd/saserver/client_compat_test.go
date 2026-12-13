@@ -100,7 +100,7 @@ func testClientAssistBattlePolicy(t *testing.T, dir string) {
 	files := os.DirFS(dir)
 	handler := clientFieldCompatibility(http.FileServerFS(files), files)
 	temporary := t.TempDir()
-	for _, name := range []string{"assist", "aismart", "main", "battle", "battle_recovery"} {
+	for _, name := range []string{"assist", "assist_help", "aismart", "main", "battle", "battle_recovery"} {
 		res := httptest.NewRecorder()
 		handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/dist/"+name+".js", nil))
 		if res.Code != http.StatusOK {
@@ -114,7 +114,7 @@ func testClientAssistBattlePolicy(t *testing.T, dir string) {
 			t.Fatalf("syntax %s.js: %v\n%s", name, err, output)
 		}
 	}
-	cmd := exec.Command(node, "--test", "client_compat/assist.test.mjs")
+	cmd := exec.Command(node, "--test", "client_compat/assist.test.mjs", "client_compat/assist_help.test.mjs")
 	cmd.Env = append(os.Environ(), "STONEAGE_ASSIST_MODULES="+temporary)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("client assist: %v\n%s", err, output)

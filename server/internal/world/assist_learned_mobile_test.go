@@ -113,9 +113,11 @@ func TestResidentLearnsMovingRuriDiaryNPC(t *testing.T) {
 	var moved assistRoutePoint
 	w.Do(func() {
 		e := w.players[id]
+		tick, restore := assistReplayClock(w, e)
+		defer restore()
 		for range 5 {
 			e.stepTokens = 2
-			w.tickPlayerAssistTasks()
+			tick()
 		}
 		previous := assistRoutePoint{npc.floor, npc.x, npc.y}
 		w.exWarpNpc(npc, warpSection)
@@ -129,12 +131,14 @@ func TestResidentLearnsMovingRuriDiaryNPC(t *testing.T) {
 	w.AssistTaskControl(id, proto.AssistTaskControl{ID: learned.ID, Action: "start"})
 	w.Do(func() {
 		e := w.players[id]
+		tick, restore := assistReplayClock(w, e)
+		defer restore()
 		for range assistTraceLimit + 50 {
 			if e.assistTask == nil || e.assistTask.state != "running" {
 				break
 			}
 			e.stepTokens = 2
-			w.tickPlayerAssistTasks()
+			tick()
 		}
 		if e.assistTask != nil || w.exBagEntries(e, 2698) != 1 || w.exBagEntries(e, 2699) != 1 ||
 			e.eventDone(39) || max(abs(e.x-moved.X), abs(e.y-moved.Y)) != 1 {

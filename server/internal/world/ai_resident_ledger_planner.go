@@ -40,6 +40,11 @@ func (events residentLedgerPlanEvents) label() string {
 }
 
 type residentLedgerPlanStats struct {
+	TrainingOffers       uint64 `json:"training_offers"`
+	TrainingPreparations uint64 `json:"training_preparations"`
+	TrainingRouteStarts  uint64 `json:"training_route_starts"`
+	TrainingPetLevels    uint64 `json:"training_pet_levels"`
+
 	SupplyGold            uint64  `json:"supply_gold"`
 	SuppliesBought        uint64  `json:"supplies_bought"`
 	SuppliesWithdrawn     uint64  `json:"supplies_withdrawn"`
@@ -72,6 +77,7 @@ type residentLedgerPlanStats struct {
 }
 
 type residentLedgerPlanState struct {
+	training                   *residentTrainingReceipt
 	events                     residentLedgerPlanEvents
 	until, next                time.Time
 	pending                    *residentLedgerPlanRequest
@@ -102,6 +108,8 @@ type residentLedgerPlanBlock struct {
 }
 
 type residentLedgerPlanRequest struct {
+	blocked                     bool
+	training                    *residentTrainingQuote
 	deadline                    time.Time
 	floor, lifeLevel, lifeTrans int
 	goal                        residentLedgerBidID
@@ -346,27 +354,39 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 	state := w.residentDecisionState(e)
 	ranking := w.residentLedgerPlanRanking(e, state)
 	q := &residentLedgerPlanRequest{
-		deadline: now.Add(residentLedgerPlanDeadline), floor: e.floor, lifeLevel: e.char.Level, lifeTrans: e.char.Trans,
+		blocked: events&ledgerPlanBlocked != 0, deadline: now.Add(residentLedgerPlanDeadline), floor: e.floor, lifeLevel: e.char.Level, lifeTrans: e.char.Trans,
 		goal: residentLedgerBid(residentSelectedBid(actor.resident.intent)), intentUntil: actor.resident.intent.Until, options: []string{"keep"},
 	}
 	input := w.actorObservation(e)
 	input.Name, input.Position, input.ActiveScript, input.NearbyScripts = "", [2]int{}, nil, nil
 	input.LedgerPlanFacts, q.supply = w.residentLedgerPlanFacts(e, l, ranking, state)
 	q.options = append(q.options, slices.Sorted(maps.Keys(q.supply))...)
+	if q.training = w.ledgerTrainingQuote(e, l, ranking[0], state); q.training != nil {
+		input.LedgerPlanFacts.Training = &q.training.fact
+		if option := q.training.fact.Option; option != "" {
+			q.options = append(q.options, option)
+			stats.TrainingOffers++
+		}
+	}
 	input.Reason, input.Ledger = events.label(), w.residentWorkLedgerBrief(e)
 	input.Goal = cmp.Or(l.current.Title, residentIntentName(actor.resident.intent.Goal))
 	input.ScoredOptions = new([13]residentBid)
-	n := 0
-	for _, bid := range ranking {
-		if w.residentLedgerPlanBidAllowed(e, bid, ranking[0], state) {
-			q.options = append(q.options, residentLedgerBid(bid).option())
-			input.ScoredOptions[n] = bid
-			n++
+	// A training block with a verified remedy is a preparation decision.
+	// Keep native fallback and any confirmed supply offers, without diverting
+	// this request to unrelated quests or long-term wish changes.
+	if !q.blocked || q.training == nil || q.training.fact.Option == "" {
+		n := 0
+		for _, bid := range ranking {
+			if w.residentLedgerPlanBidAllowed(e, bid, ranking[0], state) {
+				q.options = append(q.options, residentLedgerBid(bid).option())
+				input.ScoredOptions[n] = bid
+				n++
+			}
 		}
-	}
-	for _, wish := range l.Wishes {
-		if l.residentLedgerPlanWishAllowed(wish.ID) {
-			q.options = append(q.options, "wish/"+wish.ID)
+		for _, wish := range l.Wishes {
+			if l.residentLedgerPlanWishAllowed(wish.ID) && (!q.blocked || w.residentLedgerPlanWishBid(e, l, wish.ID, ranking, state) >= 0) {
+				q.options = append(q.options, "wish/"+wish.ID)
+			}
 		}
 	}
 	p.pending = q
@@ -437,13 +457,16 @@ func (w *World) applyResidentLedgerPlan(e *entity, l *residentWorkLedger, q *res
 	}
 	state := w.residentDecisionState(e)
 	ranking := w.residentLedgerPlanRanking(e, state)
+	if q.training != nil && q.reply == q.training.fact.Option && q.reply != "" {
+		return w.applyLedgerTraining(e, l, q.training, ranking[0], state)
+	}
 	if offered, ok := q.supply[q.reply]; ok {
 		return w.applyResidentLedgerSupply(e, l, offered, ranking[0], state)
 	}
 	i := -1
 	if id, wish := strings.CutPrefix(q.reply, "wish/"); wish {
 		at := slices.IndexFunc(l.Wishes, func(w residentWish) bool { return w.ID == id && w.Weight > 0 })
-		if at < 0 || !l.residentLedgerPlanWishAllowed(id) {
+		if at < 0 || !l.residentLedgerPlanWishAllowed(id) || q.blocked && w.residentLedgerPlanWishBid(e, l, id, ranking, state) < 0 {
 			stats.Stale++
 			return false
 		}

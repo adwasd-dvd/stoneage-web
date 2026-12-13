@@ -415,6 +415,11 @@ func testResidentResumesFiveBrothersWithCrystal(t *testing.T, floor, x, y int) {
 			t.Fatal("quest travel must not remove another quest item")
 		}
 		e.inv[data.EquipSlots+1] = nil
+		e.char.Gold = 0
+		if _, ok := w.residentQuestTravelQuote(e, plan); ok || p.resident.earnGoal != nil || historyHas(e, "攒钱目标", plan.Title) {
+			t.Error("quoting an unaffordable trip must not commit a goal")
+		}
+		e.char.Gold = 15000
 		fare, ok := w.residentQuestTravelQuote(e, plan)
 		if !ok || fare.cost != 7500 || fare.offer.shop == nil || fare.offer.shop.floor != floor {
 			t.Fatalf("the active trial should quote a native feather bought locally: amount=%d admitted=%t", fare.cost, ok)

@@ -1,3 +1,5 @@
+import { ScriptHelp } from "./assist_help.js";
+
 const labels = { train: "练级", capture: "抓宠", route: "路线" };
 const initial = {
   mode: "train", hp: 30, name: "", level: 1, captureHp: 45,
@@ -85,6 +87,19 @@ export function parseRoute(source) {
   }
   if (!steps.length || steps.length > 50) throw new Error("请输入 1 至 50 条路线指令");
   return steps;
+}
+
+// routeFingerprint identifies a route by what its steps do (instruction,
+// arguments and map), so a checkpoint is never resumed on a route whose
+// steps were rewritten under the same ID (#659). FNV-1a, 32 bits.
+export function routeFingerprint(steps) {
+  const text = steps.map((step) => [step.op, ...step.args, step.floor ?? ""].join(" ")).join("\n");
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return `${steps.length}:${hash.toString(16).padStart(8, "0")}`;
 }
 
 // floorLabel names a floor for the player: the current map's name, a map
@@ -232,6 +247,28 @@ export function catalogListed(entry, showUnavailable) {
   return !entry.reason || !!entry.progress || !!entry.fillItems?.length || !!entry.startAnyway || !!showUnavailable;
 }
 
+function scriptAvailability(entry) {
+  if (!entry.reason) return { rank: 0, label: "可运行" };
+  if (entry.startAnyway) return { rank: 1, label: "可带缺项开始" };
+  if (entry.fillItems?.length) return { rank: 2, label: "补齐后可运行" };
+  return { rank: 3, label: "暂不可运行" };
+}
+
+export function filterScriptCatalog(entries, query, category, showUnavailable) {
+  const normalize = (text) => text.normalize("NFKC").toLowerCase();
+  const terms = normalize(query).trim().split(/\s+/u).filter(Boolean);
+  return entries.filter((entry) => {
+    if (!catalogListed(entry, showUnavailable) || (category && (entry.category || "其他") !== category)) return false;
+    if (!terms.length) return true;
+    const text = normalize([
+      entry.title, entry.id, entry.purpose, ...(entry.maps ?? []), ...(entry.steps ?? []),
+      ...(entry.needs ?? []), ...(entry.produces ?? []),
+      ...(entry.chain ?? []).map((step) => [step.title, step.route].join(" ")),
+    ].join(" "));
+    return terms.every((term) => text.includes(term));
+  }).sort((a, b) => scriptAvailability(a).rank - scriptAvailability(b).rank);
+}
+
 export class FieldAssist {
   profile = { ...initial };
   policy = { ...defaultPolicy };
@@ -275,6 +312,14 @@ export class FieldAssist {
       if (this.serverTask) this.host.controlTask({ action: "stop" });
       else this.finish("已手动停止");
     };
+    // #659: a script interrupted by going offline is offered again at login.
+    const resume = this.resumeBox = element("div", "", hud, { class: "sa-assist-resume", role: "group", "aria-label": "脚本断点" });
+    resume.hidden = true;
+    this.resumeText = element("output", "", resume, { "aria-live": "polite" });
+    const resumeActions = element("div", "", resume, { class: "sa-assist-checks" });
+    this.resumeButton = element("button", "继续", resumeActions, { type: "button" });
+    this.discardButton = element("button", "放弃", resumeActions, { type: "button" });
+    this.bindCheckpointButtons();
     const panel = this.panel = element("form", "", hud, { id: "sa-assist-panel", class: "sa-assist-panel", novalidate: "" });
     panel.hidden = true;
     const heading = element("div", "", panel, { class: "sa-assist-heading" });
@@ -356,15 +401,32 @@ export class FieldAssist {
     this.appendPoint.onclick = () => this.appendSelectedPoint();
     const route = this.routeFields = this.pages.get("script").section;
     this.routeText = element("input", "", route, { type: "hidden" });
-    this.catalogSelect = element("select", "", element("label", "选择现成脚本", route));
-    const filter = element("label", "也显示当前不可运行的脚本", route, { class: "sa-assist-check" });
+    const picker = this.catalogPicker = element("fieldset", "", route, { class: "sa-assist-picker" });
+    element("legend", "选择现成脚本", picker);
+    const filters = element("div", "", picker, { class: "sa-assist-catalog-filters" });
+    this.catalogSearch = element("input", "", filters, {
+      type: "search", placeholder: "名称、地图、产物", "aria-label": "搜索脚本",
+      autocomplete: "off", enterkeyhint: "search",
+    });
+    this.catalogCategory = element("select", "", filters, { "aria-label": "脚本分类" });
+    const browse = element("div", "", picker, { class: "sa-assist-catalog-options" });
+    const filter = element("label", "含不可运行", browse, { class: "sa-assist-check" });
     this.showUnavailable = element("input", "", filter, { type: "checkbox" });
-    this.showUnavailable.onchange = () => this.setCatalog(this.catalog);
-    this.catalogDetails = element("div", "", route);
-    this.catalogSelect.onchange = () => {
-      this.catalogID = this.catalogSelect.value;
-      this.describeCatalog();
+    this.catalogCount = element("span", "", browse, { role: "status" });
+    this.catalogSelect = element("select", "", picker, { size: "4", "aria-label": "脚本搜索结果" });
+    this.catalogSearch.oninput = this.catalogCategory.onchange = this.showUnavailable.onchange = () => this.renderCatalog();
+    this.catalogSearch.onkeydown = (event) => {
+      if (event.isComposing || !["Enter", "ArrowDown"].includes(event.key)) return;
+      event.preventDefault();
+      if (this.catalogSelect.options.length) this.catalogSelect.focus();
     };
+    this.catalogSelect.onchange = () => this.selectCatalogScript(this.catalogSelect.value);
+    this.catalogSelect.onkeydown = (event) => {
+      if (event.key === "Enter") event.preventDefault();
+    };
+    this.manualRoute = element("button", "地图选点路线", route, { type: "button", "aria-pressed": "false" });
+    this.manualRoute.onclick = () => this.selectCatalogScript("");
+    this.catalogDetails = element("div", "", route, { class: "sa-assist-catalog-details" });
     this.scriptProgress = element("output", "", route);
     const points = this.routePoints = element("div", "", route, { class: "sa-assist-checks" });
     this.routePointsText = element("output", "", points);
@@ -405,6 +467,7 @@ export class FieldAssist {
     this.message = element("output", "", actions, { role: "status" });
     const controls = element("div", "", actions, { class: "sa-assist-checks" });
     this.panelStatus = element("output", "", actions);
+    this.scriptHelp = new ScriptHelp(actions, (command) => this.host.scriptHelp?.(command));
     this.startButton = element("button", "开始遇敌", controls, { type: "submit" });
     this.fillButton = element("button", "先补齐再开始", controls, { type: "button" });
     this.fillButton.hidden = true;
@@ -426,14 +489,14 @@ export class FieldAssist {
       event.preventDefault();
       this.readProfile();
       try {
-        if (this.run || this.serverTask || !["general", "script"].includes(this.page)) return;
+        if (this.run || this.serverTask || this.startButton.disabled || !["general", "script"].includes(this.page)) return;
         const chosen = this.catalog?.find((entry) => entry.id === this.catalogID);
         if (this.page === "script" && chosen?.native) {
           this.startNative(chosen);
           return;
         }
         this.start(performance.now(), this.page === "script" ? "route" : this.mode.value,
-          this.page === "script" && chosen ? chosen.steps?.join("\n") : undefined);
+          this.page === "script" && chosen ? chosen.steps?.join("\n") : undefined, this.page === "script" ? chosen?.id ?? "" : "");
       } catch (error) {
         this.message.textContent = error.message;
       }
@@ -687,6 +750,7 @@ export class FieldAssist {
     const confirmTicket = !!chosen.ticket && (confirmCraft || (purchase ? confirmGold : confirm(ticketPrompt)));
     if ((chosen.ticket && !confirmTicket) || (supplyOrder && chosen.goldBudget > 0 && !confirmGold)) return null;
     this.host.takeMovement();
+    if (this.checkpointOffer?.id !== chosen.id) this.checkpointOffer = null; // the server drops the offer for another task
     this.serverTask = { id: chosen.id, title: chosen.title, state: "running", detail: order ? "请求先补齐再开始" : "请求启动任务" };
     const command = { action: order ? "fill" : "start", id: chosen.id, confirmPet, confirmItems, confirmGold, confirmTicket, confirmCraft, confirmRebirth, goldLimit: confirmGold ? chosen.goldBudget : 0 };
     if (order) Object.assign(command, { fillItems: order.items, fillGold: order.gold });
@@ -709,32 +773,74 @@ export class FieldAssist {
 
   setCatalog(entries) {
     this.catalog = entries;
-    this.catalogSelect.replaceChildren();
-    const local = element("option", "地图选点路线", this.catalogSelect, { value: "" });
-    if (!this.catalogID) local.selected = true;
-    const groups = new Map();
-    if (!this.catalogID && !this.catalogSelected && entries.length) {
-      this.catalogID = entries.find((entry) => !entry.reason)?.id ?? "";
-      this.catalogSelected = true;
+    if (this.catalogID === undefined && entries.length) {
+      this.catalogID = entries.find((entry) => !entry.reason)?.id ?? null;
+    } else if (this.catalogID && !entries.some((entry) => entry.id === this.catalogID)) {
+      this.catalogID = null;
     }
+    const category = this.catalogCategory.value;
+    const categories = [...new Set(entries.map((entry) => entry.category || "其他"))]
+      .sort((a, b) => a.localeCompare(b, "zh"));
+    this.catalogCategory.replaceChildren();
+    element("option", "全部分类", this.catalogCategory, { value: "" });
+    for (const name of categories) element("option", name, this.catalogCategory, { value: name });
+    this.catalogCategory.value = categories.includes(category) ? category : "";
+    this.renderCatalog();
+  }
+
+  // Select by the catalog ID for both manual choice and recommendations.
+  // An empty ID explicitly selects the player's map-point route.
+  selectCatalogScript(id) {
+    if (id !== "" && !this.catalog?.some((entry) => entry.id === id)) return false;
+    this.catalogID = id;
+    if (id && ![...this.catalogSelect.options].some((option) => option.value === id)) {
+      this.catalogSearch.value = "";
+      this.catalogCategory.value = "";
+      this.showUnavailable.checked = true;
+      this.renderCatalog();
+    } else {
+      this.catalogSelect.value = id;
+      this.describeCatalog();
+    }
+    return true;
+  }
+
+  renderCatalog() {
+    const entries = filterScriptCatalog(this.catalog, this.catalogSearch.value,
+      this.catalogCategory.value, this.showUnavailable.checked);
+    const counts = new Map();
+    for (const entry of this.catalog) counts.set(entry.title, (counts.get(entry.title) ?? 0) + 1);
+    const options = document.createDocumentFragment();
     for (const entry of entries) {
-      // An entry blocked only by gaps the panel can fill, or may start
-      // without, stays in the list.
-      if (!catalogListed(entry, this.showUnavailable.checked)) continue;
-      const category = entry.category || "其他";
-      if (!groups.has(category)) groups.set(category, element("optgroup", "", this.catalogSelect, { label: category }));
-      const option = element("option", entry.title, groups.get(category), { value: entry.id });
-      if (this.catalogID === entry.id) option.selected = true;
+      const identity = counts.get(entry.title) > 1 ? [entry.category, entry.maps?.[0], entry.id] : [];
+      const label = [entry.title, scriptAvailability(entry).label, ...identity].filter(Boolean).join(" · ");
+      element("option", label, options, { value: entry.id, title: label });
     }
-    this.catalogID = this.catalogSelect.value;
+    this.catalogSelect.replaceChildren(options);
+    this.catalogSelect.value = this.catalogID ?? "";
+    this.catalogCount.textContent = entries.length ? `${entries.length} 项` : "没有匹配的脚本";
+    this.catalogSelect.hidden = !entries.length;
     this.describeCatalog();
   }
 
   describeCatalog() {
     const chosen = this.catalog.find((entry) => entry.id === this.catalogID);
-    this.catalogDetails.textContent = chosen
-      ? [chosen.progress, chosen.purpose, chosen.contract, chosen.missing?.length ? "" : (chosen.reason && chosen.progress ? "现在接不上：" + chosen.reason : chosen.reason) || (chosen.native ? "从角色当前的任务进度继续" : `${chosen.steps?.length ?? 0} 个步骤`)].filter(Boolean).join(" · ")
-      : "在地图页添加坐标，运行后到达选点并按当前路线遇敌。";
+    this.manualRoute.setAttribute("aria-pressed", String(this.catalogID === ""));
+    this.catalogDetails.replaceChildren();
+    if (chosen) {
+      element("strong", chosen.title, this.catalogDetails);
+      const maps = chosen.maps?.length ? `地图：${chosen.maps.join("、")}` : "";
+      const filtered = this.catalogSelect.value !== chosen.id ? "当前选择在筛选结果之外" : "";
+      const duplicate = this.catalog.some((entry) => entry.id !== chosen.id && entry.title === chosen.title);
+      const lines = [chosen.category, scriptAvailability(chosen).label, filtered, maps, chosen.progress, chosen.purpose, chosen.reason];
+      if (duplicate) element("small", chosen.id, this.catalogDetails);
+      element("div", lines.filter(Boolean).join(" · "), this.catalogDetails);
+      if (chosen.goldBudget > 0) element("div", `运行费用上限：${chosen.goldBudget} 石币`, this.catalogDetails);
+    } else if (this.catalogID === "") {
+      element("div", "在地图页添加坐标，运行后到达选点并按当前路线遇敌。", this.catalogDetails);
+    } else {
+      element("div", "请选择脚本或地图选点路线。", this.catalogDetails);
+    }
     const contract = scriptContractView(chosen);
     const gapView = scriptGapView(chosen);
     if (gapView.gaps.length) {
@@ -769,7 +875,7 @@ export class FieldAssist {
         const item = element("li", "", parts, { "data-state": step.state });
         element("span", step.title, item);
         element("small", [step.route, step.label].filter(Boolean).join(" · "), item);
-        if (step.state !== "ready") element("small", step.detail, item);
+        if (step.state !== "ready" && step.detail) element("small", step.detail, item);
       }
     }
     if (contract) {
@@ -808,6 +914,13 @@ export class FieldAssist {
   }
 
   reportTask(message) {
+    if (message.state === "checkpoint") {
+      // Offered once after login; the player answers on the bar (#659).
+      this.resumeError = "";
+      this.checkpointOffer = message;
+      this.render();
+      return;
+    }
     if (message.state === "running" || message.state === "paused") {
       // A recoverable pause names the condition that lets it continue by itself.
       this.serverTask = message.state === "paused" && message.resume
@@ -819,6 +932,55 @@ export class FieldAssist {
       if (this.page === "script") this.host.requestCatalog?.();
     }
     this.render();
+  }
+
+  // resumeCheckpoint continues the offered checkpoint: a server task resumes
+  // on the server; a panel route starts again at the saved line.
+  resumeCheckpoint(now) {
+    const offer = this.checkpointOffer;
+    if (!offer || this.run || this.serverTask) return null;
+    if (!offer.route) {
+      this.host.takeMovement();
+      this.checkpointOffer = null;
+      this.serverTask = { id: offer.id, title: offer.title, state: "running", detail: `从第 ${offer.step} 步继续` };
+      this.host.controlTask({ action: "resume_checkpoint" });
+      this.render();
+      return offer;
+    }
+    const entry = offer.id ? this.catalog?.find((item) => item.id === offer.id) : null;
+    if (offer.id && !entry) {
+      this.host.requestCatalog?.();
+      throw new Error("正在读取脚本列表，请稍后再点「继续」");
+    }
+    const source = entry ? entry.steps?.join("\n") ?? "" : this.profile.route;
+    let current = "";
+    try { current = routeFingerprint(parseRoute(source)); } catch { /* an unreadable route cannot match */ }
+    if (!offer.routeHash || offer.routeHash !== current) {
+      // The route changed since the checkpoint: its line would now name a
+      // different step, so the checkpoint is dropped instead of resumed.
+      this.discardCheckpoint();
+      throw new Error("脚本已改动，断点不再对应原来的步骤，请从头开始");
+    }
+    this.start(now, "route", source, offer.id, Math.max(0, offer.step - 1));
+    this.checkpointOffer = null;
+    this.host.controlTask({ action: "resume_checkpoint" });
+    this.render();
+    return offer;
+  }
+
+  discardCheckpoint() {
+    if (!this.checkpointOffer) return;
+    this.checkpointOffer = null;
+    this.host.controlTask({ action: "discard_checkpoint" });
+    this.render();
+  }
+
+  // reportRoute keeps the server's copy of the panel route's line, so an
+  // interrupted route can be offered again after login (#659).
+  reportRoute(run) {
+    if (run?.mode !== "route" || run.reported === run.cursor) return;
+    run.reported = run.cursor;
+    this.host.controlTask?.({ action: "checkpoint", id: run.routeID ?? "", step: run.cursor + 1, routeHash: run.routeHash });
   }
 
   syncView() {
@@ -925,13 +1087,20 @@ export class FieldAssist {
   character(name) {
     const key = name ? `sa.assist.${name}` : "";
     if (key === this.key) return;
-    this.finish("待命");
+    this.finish("待命", true);
+    this.resumeError = "";
+    this.checkpointOffer = null;
     this.key = key;
     this.serverTask = null;
     this.encounterRecovery = null;
     if (this.recruitStatus) this.reportPartyRecruitment({});
-    this.catalogSelected = false;
-    this.catalogID = "";
+    this.catalogID = undefined;
+    if (this.catalogPicker) {
+      this.catalogSearch.value = "";
+      this.showUnavailable.checked = false;
+      this.setCatalog([]);
+      if (this.page === "script" && !this.panel.hidden) this.host.requestCatalog?.();
+    }
     this.selected = null;
     this.profile = { ...initial };
     this.policy = { ...defaultPolicy };
@@ -999,10 +1168,9 @@ export class FieldAssist {
     this.routeText.value = lines.join("\n");
     this.profile.points = [...(this.profile.points ?? []), id];
     this.readProfile();
-    this.catalogID = "";
-    this.catalogSelect.value = "";
+    this.selectCatalogScript("");
     this.selectPage("script");
-    this.catalogSelect.focus();
+    this.manualRoute?.focus();
   }
 
   show(status) {
@@ -1030,8 +1198,36 @@ export class FieldAssist {
       + (status.sparring ? ` · 陪练 ${status.sparring}` : "");
   }
 
+  bindCheckpointButtons() {
+    this.resumeButton.onclick = () => {
+      try {
+        this.resumeError = "";
+        this.resumeCheckpoint(performance.now());
+      } catch (error) {
+        this.resumeError = error.message;
+        this.renderCheckpoint();
+      }
+    };
+    this.discardButton.onclick = () => {
+      this.resumeError = "";
+      this.discardCheckpoint();
+      this.renderCheckpoint();
+    };
+  }
+
+  renderCheckpoint() {
+    const offer = this.checkpointOffer;
+    this.resumeBox.hidden = !offer && !this.resumeError;
+    this.resumeButton.hidden = !offer;
+    this.discardButton.textContent = offer ? "放弃" : "关闭";
+    this.resumeButton.disabled = !!(this.run || this.serverTask);
+    this.resumeText.textContent = this.resumeError || offer?.detail ||
+      (offer ? `上次的脚本停在第 ${offer.step} 步，是否继续？` : "");
+  }
+
   render() {
     if (!this.hud) return;
+    this.renderCheckpoint();
     const mode = this.run?.mode || (this.serverTask ? "route" : "");
     this.summary.textContent = this.selectingPoint ? "点击游戏画面选点"
       : this.serverTask ? `${this.serverTask.title} · ${this.serverTask.detail}`
@@ -1044,21 +1240,24 @@ export class FieldAssist {
     this.pauseButton.textContent = this.run?.paused || this.serverTask?.state === "paused" ? "继续" : "暂停";
     this.stopButton.hidden = !mode;
     this.panelStatus.textContent = this.summary.textContent;
+    this.scriptHelp?.show(this.serverTask?.helpId);
     this.panelPause.hidden = this.pauseButton.hidden;
     this.panelPause.textContent = this.pauseButton.textContent;
     this.panelStop.hidden = this.stopButton.hidden;
     this.startButton.hidden = !!mode || !["general", "script"].includes(this.page);
     const chosen = this.page === "script" ? this.catalog?.find((entry) => entry.id === this.catalogID) : null;
-    this.startButton.disabled = !!chosen?.reason && !chosen.startAnyway;
+    const selected = !!chosen && this.catalogSelect.value === chosen.id;
+    this.startButton.disabled = this.page === "script" && this.catalogID !== "" &&
+      (!selected || (!!chosen.reason && !chosen.startAnyway));
     this.startButton.textContent = this.page !== "script" ? "开始遇敌" : chosen?.reason && chosen.startAnyway ? "仍然开始" : "运行脚本";
     const pausedFill = this.serverTask?.state === "paused" && !!this.serverTask.fillItems?.length;
-    this.fillButton.hidden = !pausedFill && (!!mode || !chosen?.fillItems?.length);
+    this.fillButton.hidden = !pausedFill && (!!mode || !selected || !chosen.fillItems?.length);
     this.fillButton.textContent = pausedFill ? "补齐后继续" : "先补齐再开始";
     this.pickPoint.disabled = !!mode || this.selectingPoint;
     this.setPoint.disabled = this.appendPoint.disabled = !this.selected || !!mode;
     this.clearPoint.disabled = !this.profile.destination || !!mode;
     this.encounterFields.disabled = !!mode;
-    this.catalogSelect.disabled = !!mode;
+    this.catalogPicker.disabled = this.manualRoute.disabled = !!mode;
     const point = this.selected;
     if (this.selectingPoint) this.mapPreview.textContent = "点击游戏画面上的目标格子。";
     else this.mapPreview.textContent = point ? `目标 (${point.x}, ${point.y}) · 预计 ${point.steps} 步` : "在游戏画面选一个可通行的格子。";
@@ -1080,7 +1279,7 @@ export class FieldAssist {
     const marked = mapPointLines(this.profile.route, this.profile.points);
     const points = steps.filter((step) => marked.has(step.line));
     const others = steps.filter((step) => !marked.has(step.line));
-    this.routePoints.hidden = !!this.catalogID || !steps.length;
+    this.routePoints.hidden = this.catalogID !== "" || !steps.length;
     if (this.routePoints.hidden) return;
     const { field } = this.host.state();
     const names = [...new Set(points.map((step) => floorLabel(field, step.floor, step.floorName)))];
@@ -1134,7 +1333,7 @@ export class FieldAssist {
     return true;
   }
 
-  start(now, mode = this.profile.mode, route = this.profile.route) {
+  start(now, mode = this.profile.mode, route = this.profile.route, routeID = "", cursor = 0) {
     const { field, battle, blocked, slots, status } = this.host.state();
     if (!field?.self || !status || battle || blocked || field.locked || field.follower) throw new Error("请在可自由移动的地图上开始");
     const { hp, name, level, captureHp, destination } = this.profile;
@@ -1144,22 +1343,27 @@ export class FieldAssist {
       throw new Error(slots === false ? "宠物栏已满" : "请填写宠物名称、等级，并确保宠物栏有空位");
     }
     const steps = mode === "route" ? parseRoute(route) : [];
+    if (mode === "route" && cursor >= steps.length) throw new Error("脚本已改动，断点超出脚本范围，请从头开始");
     if (mode !== "route" && destination) {
       const { floor, x, y } = destination;
       if (field.floor !== floor || !field.plainWalkable(x, y)) throw new Error("遇敌地点不在当前可通行区域，请在地图页重新选择");
       steps.push({ op: "walk", args: [x, y], line: 1, text: `前往遇敌地点 (${x}, ${y})` });
     }
     const local = mode === "route" && route === this.profile.route;
-    if (mode === "route") this.checkRouteFloor(steps, field, local);
+    if (mode === "route") this.checkRouteFloor(steps, field, local, cursor);
     this.host.takeMovement();
     this.run = {
-      mode, hp, name, level, captureHp, steps, cursor: 0, entered: false, floor: field.floor,
+      mode, hp, name, level, captureHp, steps, cursor, entered: false, floor: field.floor, routeID,
+      routeHash: mode === "route" ? routeFingerprint(steps) : "",
       mapSequence: this.mapSequence,
       paused: false, caught: false, captureAttempts: 0, lastBattleWait: this.battleSequence,
     };
     this.run.local = local;
     this.clearTarget();
-    this.show("准备出发");
+    this.resumeError = "";
+    this.checkpointOffer = null; // starting something else answers the offer
+    this.reportRoute(this.run);
+    this.show(cursor ? `从第 ${cursor + 1} 步继续` : "准备出发");
     this.render();
     this.tick(now);
   }
@@ -1182,8 +1386,13 @@ export class FieldAssist {
     this.tick(now);
   }
 
-  finish(reason) {
+  finish(reason, keepCheckpoint = false) {
     this.clearTarget();
+    // A finished or stopped route clears the server's copy; changing
+    // character keeps it for the next login.
+    if (this.run?.mode === "route" && this.run.reported !== undefined && !keepCheckpoint) {
+      this.host.controlTask?.({ action: "checkpoint", step: 0 });
+    }
     this.run = null;
     this.syncPolicy();
     this.show(reason);
@@ -1467,6 +1676,7 @@ export class FieldAssist {
       this.clearTarget();
       run.cursor++;
       run.entered = false;
+      this.reportRoute(run);
     };
     this.show(`第 ${step.line} 行 · ${step.text}`);
     if (now >= run.deadline) return this.finish(`第 ${step.line} 行等待超时`);

@@ -100,7 +100,7 @@ func TestResidentLedgerPlannerEvents(t *testing.T) {
 }
 
 func TestResidentLedgerPlannerReply(t *testing.T) {
-	for _, name := range []string{"dispatch", "wish", "illegal", "deadline", "moved", "lost_budget", "new_intent", "blocked", "assist"} {
+	for _, name := range []string{"dispatch", "wish", "blocked_wish", "illegal", "deadline", "moved", "lost_budget", "new_intent", "blocked", "assist"} {
 		t.Run(name, func(t *testing.T) {
 			w, _, _ := setup(t)
 			var e, peer *entity
@@ -109,7 +109,7 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 			model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"` + action + `"}`}
 			if name == "illegal" {
 				model.reply = `{"goal":"action/exchange//","reason":"arbitrary instructions"}`
-			} else if name == "wish" {
+			} else if name == "wish" || name == "blocked_wish" {
 				model.reply = `{"goal":"wish/helper"}`
 			}
 
@@ -139,6 +139,9 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 				w.observeResidentWorkLedger(e)
 				l := e.aiActor.resident.workLedger
 				l.Wishes = []residentWish{{ID: "rebirth", Weight: 65}, {ID: "helper", Weight: 35}}
+				if name == "blocked_wish" {
+					l.planner.queue(ledgerPlanBlocked, w.now())
+				}
 				w.stepResidentLedgerPlanner(e)
 			})
 			select {
@@ -161,7 +164,7 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 					*now = now.Add(residentLedgerPlanDeadline)
 				case "moved":
 					w.placeOnFloor(e, fishingVillage, 91, 90, 0)
-				case "lost_budget":
+				case "lost_budget", "blocked_wish":
 					e.char.Gold = 0
 				case "new_intent":
 					r.intent.Until = r.intent.Until.Add(time.Second)
@@ -173,6 +176,9 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 				w.stepResidentLedgerPlanner(e)
 				w.stepResidentLedgerPlanner(e) // consumed reply cannot dispatch twice
 				s := w.aiActors.workLedgerStats.Model
+				if name == "blocked_wish" && (s.Wishes != 0 || r.workLedger.wishWeight("helper") != 35 || r.workLedger.planner.wish != "") {
+					t.Error("unavailable wish changed ledger during blocked reply")
+				}
 				if s.Calls != 1 || s.Life != 1 || r.workLedger.planner.pending != nil {
 					t.Errorf("unexpected planner counters: %+v", s)
 				}

@@ -40,21 +40,38 @@ type entry struct {
 func main() {
 	src := flag.String("src", "", "directory of the community pack (UTF-8 .txt scripts)")
 	dataDir := flag.String("data", "", "server gamedata directory")
+	fishingData := flag.String("fishing-data", "", "optional fishing area data used by the target world")
 	commandsPath := flag.String("commands", "internal/activities/script_commands.json", "native action registry")
 	reportDir := flag.String("report", "", "write validation.csv and summary.md here")
 	library := flag.String("library", "", "write the pilot programs as a native script library")
-	pilotList := flag.String("pilot", "", "file listing the pack-relative paths to publish (one per line); empty selects automatically")
+	pilotList := flag.String("pilot", "", "file listing pack-relative paths or IDs to publish (one per line); empty selects automatically")
 	pilotMax := flag.Int("pilot-max", 30, "maximum number of pilot programs")
 	oldIndex := flag.String("old-index", "", "first pack index (脚本索引.json) for overlap reporting")
 	oldRoutes := flag.String("old-routes", "", "first pack route hints (旧路线线索.json) for overlap reporting")
+	oldLibrary := flag.String("old-library", "", "generated ASSA native library")
+	oldPilot := flag.String("old-pilot", "", "ASSA program ID to revalidate as a linear route")
+	assemble := flag.Bool("assemble", false, "assemble -old-library, -existing-pilot and -batch into -library")
+	existingPilot := flag.String("existing-pilot", "", "existing native script2 pilot library for assembly")
+	batch := flag.String("batch", "", "reviewed shared-route library for assembly")
 	replayPath := flag.String("replay", "", "isolated pilot replay results (JSON lines); passing programs get a pending contract")
 	flag.Parse()
+	if *assemble {
+		if err := assembleLibrary(*library, *oldLibrary, *existingPilot, *batch); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if *src == "" || *dataDir == "" {
 		log.Fatal("需要 -src 和 -data")
 	}
 	g, err := data.Load(*dataDir)
 	if err != nil {
 		log.Fatal(err)
+	}
+	if *fishingData != "" {
+		if err := g.ApplyFishingArea(*fishingData); err != nil {
+			log.Fatal(err)
+		}
 	}
 	w := newWorld(g)
 	items := newItemResolver(g)
@@ -86,6 +103,13 @@ func main() {
 		if replay, err = loadReplay(*replayPath); err != nil {
 			log.Fatal(err)
 		}
+	}
+	if *oldPilot != "" {
+		e, err := loadOldRoute(*oldLibrary, *oldPilot, w)
+		if err != nil {
+			log.Fatal(err)
+		}
+		pilot = append(pilot, e)
 	}
 	if *library != "" {
 		if err := writeLibrary(*library, *commandsPath, pilot, g, replay); err != nil {
@@ -215,6 +239,9 @@ func load(root string, items itemResolver, w *world) ([]*entry, error) {
 			return nil
 		}
 		byHash[e.Hash] = e.ID
+		if !utf8.Valid(raw) {
+			return nil
+		}
 		lines := parseSource(string(raw))
 		var shape strings.Builder
 		for _, l := range lines {
@@ -439,8 +466,10 @@ func listedPilot(entries []*entry, path string) ([]*entry, error) {
 	byRel := map[string]*entry{}
 	for _, e := range entries {
 		byRel[e.Rel] = e
+		byRel[e.ID] = e
 	}
 	var out []*entry
+	seen := map[string]bool{}
 	for _, line := range strings.Split(string(raw), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -453,6 +482,10 @@ func listedPilot(entries []*entry, path string) ([]*entry, error) {
 		if !pilotReady(e) {
 			return nil, fmt.Errorf("试点清单中的脚本未通过校验：%s（%s）", line, e.status())
 		}
+		if seen[e.ID] {
+			return nil, fmt.Errorf("试点清单重复引用 %s", e.ID)
+		}
+		seen[e.ID] = true
 		out = append(out, e)
 	}
 	return out, nil
@@ -628,7 +661,10 @@ func summary(entries []*entry, pilot []*entry) string {
 	for c := range unsupported {
 		cmds = append(cmds, c)
 	}
-	sort.Slice(cmds, func(i, j int) bool { return unsupportedFiles[cmds[i]] > unsupportedFiles[cmds[j]] })
+	sort.Slice(cmds, func(i, j int) bool {
+		return unsupportedFiles[cmds[i]] > unsupportedFiles[cmds[j]] ||
+			unsupportedFiles[cmds[i]] == unsupportedFiles[cmds[j]] && cmds[i] < cmds[j]
+	})
 	for _, c := range cmds {
 		fmt.Fprintf(&b, "- %s：%d / %d\n", c, unsupported[c], unsupportedFiles[c])
 	}
@@ -784,6 +820,8 @@ func purpose(e *entry) string {
 		return "前往「" + e.Title + "」的地点并自动捕捉。"
 	case encounter:
 		return "前往「" + e.Title + "」的地点并原地遇敌练级。"
+	case strings.HasPrefix(e.ID, "assa-"):
+		return "按核对后的旧库路线前往「" + e.Title + "」标出的目的地。"
 	case e.Category == "交通":
 		return "按脚本2路线前往「" + e.Title + "」标出的目的地。"
 	}

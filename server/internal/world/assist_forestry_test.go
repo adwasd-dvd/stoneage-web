@@ -285,3 +285,133 @@ func TestForestryPermitRestartsThroughTheNativeRumor(t *testing.T) {
 		}
 	})
 }
+
+func TestHeroLetterResumeWithVillageFeather(t *testing.T) {
+	w, db, game := setup(t)
+	c := newChar(t, db, "village-letter", 3300, 60, 74)
+	w.Enter(c, &fakeClient{})
+	id := int(c.ID)
+	start := proto.AssistTaskControl{ID: heroCampaignID, Action: "start", ConfirmTicket: true, ConfirmPet: true, ConfirmGold: true}
+	w.Do(func() {
+		e := w.players[id]
+		w.Rules.EncounterRate = 0
+		e.char.Level, e.char.Gold = 80, 80000
+		e.setEventDone(63)
+		e.setEventNow(64)
+		e.setEventNow(56)
+		e.setEventDone(55)
+		e.setEventDone(67)
+		dio := w.petFromEnemy(game.Battle.Enemies[heroDioEnemy])
+		dio.Level = 30
+		w.addPet(e, dio)
+		w.addItem(e.inv, w.newItem(game.Items[18554]))
+		missingFlight := func() bool {
+			return slices.ContainsFunc(w.playerEntryGaps(e, heroCampaignID).missing, func(s scriptShortfall) bool { return s.Item.Name == "feather:3000" })
+		}
+		if !missingFlight() {
+			t.Error("missing later flight before collecting the axe")
+		}
+		w.addItem(e.inv, w.newItem(game.Items[13043]))
+		entry := w.playerHeroCampaignEntry(e)
+		if entry.Reason != "" || missingFlight() {
+			t.Errorf("preflight after supplying feather: %+v", entry)
+		}
+		start.ConfirmItems, start.GoldLimit = entry.MaterialIDs, entry.GoldBudget
+	})
+	if t.Failed() {
+		return
+	}
+	var now time.Time
+	w.AssistTaskControl(id, start)
+	w.Do(func() {
+		e := w.players[id]
+		slot, item := w.playerHeldFeather(e, 3000)
+		if item == nil || e.assistTask == nil {
+			t.Error("campaign did not start")
+			return
+		}
+		e.inv[slot] = nil
+		clock := w.now
+		now = clock()
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		for range 6000 {
+			if e.assistTask == nil || e.assistTask.state != "running" {
+				break
+			}
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			w.tickPlayerAssistTasks()
+		}
+		if task := e.assistTask; task == nil || task.state != "paused" || task.gap == nil || task.gap.Item.Name != "feather:3000" || !w.hasItem(e, 2467) {
+			t.Errorf("expected letter and paused flight on floor %d: %+v", e.floor, task)
+			return
+		}
+		w.addItem(e.inv, item)
+	})
+	if t.Failed() {
+		return
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: heroCampaignID, Action: "resume", ConfirmTicket: true})
+	w.Do(func() {
+		e := w.players[id]
+		clock := w.now
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		for range 400 {
+			if e.assistTask == nil || e.assistTask.state != "running" || w.hasItem(e, 2478) {
+				break
+			}
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			w.tickPlayerAssistTasks()
+		}
+		if !w.hasItem(e, 2478) || w.hasItem(e, 2467) || w.hasItem(e, 13043) {
+			t.Errorf("letter handoff failed on floor %d", e.floor)
+		}
+	})
+}
+
+func TestHeroCampaignOffersLetterFeatherBeforeShell(t *testing.T) {
+	w, db, game := setup(t)
+	c := newChar(t, db, "letter-preflight", fishingVillage, 54, 92)
+	c.Hometown = 1
+	w.Enter(c, &fakeClient{})
+	id := int(c.ID)
+	var cmd proto.AssistTaskControl
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Level, e.char.Gold, e.char.Charm = 80, 80000, 100
+		e.setEventDone(4)
+		w.addItem(e.inv, w.newItem(game.Items[13041]))
+		entry := w.playerHeroCampaignEntry(e)
+		w.describeEntryGaps(e, &entry)
+		if entry.Reason != "" || !slices.Contains(entry.FillItems, 13043) {
+			t.Errorf("expected Jaja feather in supply order: %+v", entry)
+			return
+		}
+		cmd = proto.AssistTaskControl{ID: heroCampaignID, Action: "fill", FillItems: entry.FillItems, FillGold: entry.FillGold,
+			ConfirmItems: entry.MaterialIDs, ConfirmPet: true, ConfirmTicket: true, ConfirmGold: true, GoldLimit: entry.GoldBudget}
+	})
+	if t.Failed() {
+		return
+	}
+	w.AssistTaskControl(id, cmd)
+	w.Do(func() {
+		e := w.players[id]
+		clock, now := w.now, w.now()
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		for range 500 {
+			if e.assistTask == nil || e.assistTask.heroCampaign {
+				break
+			}
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			w.tickPlayerAssistTasks()
+		}
+		if !w.hasItem(e, 13043) || e.assistTask == nil || !e.assistTask.heroCampaign {
+			t.Errorf("expected campaign after purchase, feather=%v floor=%d", w.hasItem(e, 13043), e.floor)
+		}
+	})
+}

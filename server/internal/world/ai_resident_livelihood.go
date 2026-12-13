@@ -481,6 +481,11 @@ func (w *World) replaceResidentCareer(e *entity, points float64) bool {
 	p.retiring = true
 	w.removeAIActor(p)
 	p.retiring = false
+	// Only settle discarded attempts after the replacement succeeds.
+	// With the ledger off, the successor retains the previous ledger.
+	if w.residentLedgerMode() != residentLedgerOff {
+		w.aiActors.workLedgerStats.ResumeFailed += r.workLedger.pendingResumes()
+	}
 	p.char, p.resident, p.history, p.goal = fresh, successor, history, next.Goal
 	p.petCareInitialized = true
 	p.nextStep, p.pacedStep = now.Add(3*time.Second), time.Time{}

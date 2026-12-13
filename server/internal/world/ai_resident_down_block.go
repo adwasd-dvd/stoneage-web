@@ -363,6 +363,7 @@ func (w *World) noteResidentCharacterDown(e *entity, area *data.EncountArea) {
 			w.aiActors.decisions.DownBlocks++
 		}
 		r.training.assigned = false
+		r.training.replacementFloor = 0
 		r.nativeRouteID, r.trainingRoute = "", nil
 		name := fmt.Sprintf("%s遇敌区 %d", w.floorName(e.floor), index)
 		if a := w.residentEncounterArea(index); a != nil {

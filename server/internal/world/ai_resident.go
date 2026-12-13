@@ -49,6 +49,7 @@ type aiResident struct {
 	seaPetPrepUntil                  time.Time
 	abuPracticeTarget                int
 	abuPracticePet                   *Pet
+	abuPracticeInvestment            bool
 	nextCharmCare                    time.Time
 	nextBackupStorage                time.Time
 	practicePet, previousBattlePet   *Pet
@@ -155,11 +156,15 @@ type aiResident struct {
 	activityTask                                 string
 	nextActivityReview                           time.Time
 	script                                       *residentScriptRun
+	scriptCheckpoint                             *scriptCheckpoint // a paused script to continue (#657)
 	sharedAssist                                 *residentSharedAssist
+	nextScriptHelp                               time.Time
 	sharedAssistHandback                         residentSharedAssistHandback
 	sharedGoalRetry                              time.Time
 	scriptExperience                             map[string]residentScriptExperience
 	scriptSkipNotes                              map[string]time.Time
+	prepTrip                                     *residentPrepTrip // a purchase in another village (#683)
+	earnGoal                                     *residentEarnGoal // gold to earn before a quest (#683)
 	nextScriptTrial                              time.Time
 	lastScript                                   string
 	lastScriptUntil                              time.Time
@@ -335,6 +340,9 @@ func (w *World) stepAIResident(e *entity) {
 		return
 	}
 	if r.jiajiaCrystalRetreat != nil && w.travelAIResident(e) {
+		return
+	}
+	if r.prepTrip != nil && w.stepResidentPrepTrip(e) {
 		return
 	}
 	if w.aiActors.adaptiveTraining && (w.stepResidentAbuTrial(e) || w.stepResidentFordePractice(e) || w.stepResidentFordeGather(e)) {
@@ -554,6 +562,8 @@ func (w *World) stepAIResident(e *entity) {
 		return
 	}
 	if w.aiActors.adaptiveTraining {
+		// A script the roster paused continues from its checkpoint (#657).
+		w.resumeResidentScript(e)
 		if r.script != nil && w.stepResidentScript(e) {
 			return
 		}
@@ -914,11 +924,12 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			}
 			remedies, blocked := prepare(e, program)
 			if blocked != nil {
+				w.commitResidentGoldGap(e, program.Title, blocked)
 				w.noteResidentScriptSkip(e, program, blocked)
 				return false
 			}
 			if len(remedies) > 0 {
-				return w.prepareResidentScript(e, program, remedies[0])
+				return w.prepareResidentScriptRemedies(e, program, remedies)
 			}
 			if checkpoint != nil {
 				if w.residentGapScript(e) != program {
