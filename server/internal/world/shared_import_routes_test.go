@@ -1,6 +1,7 @@
 package world
 
 import (
+	"maps"
 	"os"
 	"slices"
 	"testing"
@@ -12,22 +13,49 @@ import (
 
 func TestSharedImportRoutesComplete(t *testing.T) {
 	const library = "../activities/imports/shared-routes.json"
+	destinations := map[string]int{"assa-9c276f024bf9": 60049, "s2-72d583b6849a": 2030}
+
+	checkSharedRoutes(t, library, destinations, true)
+}
+
+func TestSharedTransportRoutesComplete(t *testing.T) {
+	library := os.Getenv("STONEAGE_SHARED_TEST_LIBRARY")
+	if library == "" {
+		t.Skip("set STONEAGE_SHARED_TEST_LIBRARY to the combined native library")
+	}
+	checkSharedRoutes(t, library, map[string]int{
+		"assa-045689aa0393": 1300, // 北海出口到霍特尔村
+		"assa-92454cde2912": 6000, // 南岛关卡到奇努伊
+		"s2-219ba97dbc1e":   5100, // 福村到达那
+		"s2-4eb6388c38ef":   5000, // 达那到福村
+	}, false)
+}
+
+func checkSharedRoutes(t *testing.T, library string, destinations map[string]int, exact bool) {
+	t.Helper()
 	programs, err := activities.LoadScripts(library)
 	if err != nil {
 		t.Fatal(err)
 	}
-	destinations := map[string]int{"assa-9c276f024bf9": 60049, "s2-72d583b6849a": 2030}
-	if len(programs) != len(destinations) {
+	if exact && len(programs) != len(destinations) {
 		t.Fatalf("got %d batch programs, want %d", len(programs), len(destinations))
 	}
+	pending := maps.Clone(destinations)
 	for _, p := range programs {
+		if _, ok := pending[p.ID]; !ok {
+			continue
+		}
+		delete(pending, p.ID)
 		t.Run(p.ID, func(t *testing.T) {
 			w, db, _ := setup(t)
 			c := newChar(t, db, "shared-import", p.Floor, p.Anchor[0], p.Anchor[1])
 			w.Enter(c, &fakeClient{})
+			var playerGold int
+			var playerItems map[int]int
 			playerID := int(c.ID)
 			w.Do(func() {
 				player := w.players[playerID]
+				playerGold, playerItems = player.char.Gold, residentScriptItemCounts(player)
 				player.noenemy = 1 << 30
 				if _, err := w.LoadAIResidentScripts(library); err != nil {
 					t.Error(err)
@@ -39,6 +67,7 @@ func TestSharedImportRoutesComplete(t *testing.T) {
 				w.now = func() time.Time { return now }
 				defer func() { w.now = clock }()
 				player := w.players[playerID]
+
 				playerTask := player.assistTask
 				if playerTask == nil {
 					_, err := w.compileScript2Route(p, nil)
@@ -61,6 +90,9 @@ func TestSharedImportRoutesComplete(t *testing.T) {
 					t.Errorf("panel ended at %d (%d,%d), want floor %d: %+v", player.floor, player.x, player.y, want, got)
 					return
 				}
+				if player.assistTask != nil || player.char.Gold != playerGold || !maps.Equal(playerItems, residentScriptItemCounts(player)) {
+					t.Errorf("panel task retained or unexpected cost: gold delta %d", player.char.Gold-playerGold)
+				}
 				w.leave(player)
 				resident := contractTestResident(t, w, p.Floor, p.Anchor[0], p.Anchor[1])
 				prepareSharedAssistResident(w, resident)
@@ -69,6 +101,7 @@ func TestSharedImportRoutesComplete(t *testing.T) {
 					return
 				}
 				w.aiActors.adaptiveTraining = true
+				gold, items := resident.char.Gold, residentScriptItemCounts(resident)
 				profile := resident.aiActor
 				if reply := w.assignResidentScript(resident, p.ID); profile.resident.script == nil {
 					t.Errorf("resident assignment refused: %s", reply)
@@ -78,9 +111,13 @@ func TestSharedImportRoutesComplete(t *testing.T) {
 					if profile.resident.script == nil {
 						break
 					}
-					now = now.Add(500 * time.Millisecond)
+					// Match TestResidentUploadedScriptsReachNativeDestinations.
+					now = now.Add(200 * time.Millisecond)
 					resident.stepTokens = StepBurst
 					w.stepResidentScript(resident)
+				}
+				if resident.char.Gold != gold || !maps.Equal(items, residentScriptItemCounts(resident)) {
+					t.Errorf("unexpected resident cost: gold delta %d", resident.char.Gold-gold)
 				}
 				finished := slices.ContainsFunc(profile.history, func(entry aiActorMilestone) bool {
 					return entry.Kind == "脚本结束"
@@ -89,6 +126,7 @@ func TestSharedImportRoutesComplete(t *testing.T) {
 					profile.resident.script != nil {
 					t.Errorf("resident ended at %d (%d,%d), panel at %d (%d,%d), finished=%t: %+v",
 						resident.floor, resident.x, resident.y, player.floor, player.x, player.y, finished, profile.history)
+					return
 				}
 				t.Logf("panel and resident destination %d (%d,%d)", player.floor, player.x, player.y)
 			})
@@ -96,6 +134,9 @@ func TestSharedImportRoutesComplete(t *testing.T) {
 				t.Fatal("isolated route execution panicked")
 			}
 		})
+	}
+	if len(pending) > 0 {
+		t.Errorf("missing routes: %v", pending)
 	}
 }
 
