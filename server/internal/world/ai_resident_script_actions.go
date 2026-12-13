@@ -357,13 +357,7 @@ func (w *World) residentScriptUseItem(e *entity, args []string) bool {
 		if pet != nil {
 			return false
 		}
-		if run := e.aiActor.resident.script; run != nil && e.aiActor.resident.experienceDraft != nil {
-			before, floor := w.countItem(e, item.ID), e.floor
-			w.useWarp(e, slot, def)
-			w.experienceFeatherUse(e, run, item, before, floor)
-		} else {
-			w.useWarp(e, slot, def)
-		}
+		w.useWarp(e, slot, def)
 	case "ITEM_useWarpForNum":
 		if pet != nil {
 			return false

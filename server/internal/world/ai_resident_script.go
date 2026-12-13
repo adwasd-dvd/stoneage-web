@@ -362,7 +362,19 @@ func (w *World) stepResidentScript(e *entity) bool {
 			w.retryResidentScript(e, "分支循环没有原生动作或等待", "")
 			return r.script != nil
 		}
-		if w.executeResidentScriptLine(e, run, line[0], line[1:]) {
+		var feather *Item
+		before, floor := 0, e.floor
+		if d := r.experienceDraft; d != nil && line[0] == "useitem" && d.spec.Source == run.entryID {
+			_, feather = w.residentScriptNamedItem(e, scriptArg(run.args(e, line[1:]), 0))
+			if feather != nil && feather.ID == d.spec.Item {
+				before = w.countItem(e, feather.ID)
+			}
+		}
+		acted := w.executeResidentScriptLine(e, run, line[0], line[1:])
+		if before > 0 && r.script == run {
+			w.experienceFeatherUse(e, run, feather, before, floor)
+		}
+		if acted {
 			return r.script != nil
 		}
 	}
