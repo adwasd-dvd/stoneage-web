@@ -253,7 +253,7 @@ func (w *World) residentBattlePetLevel(e *entity) int {
 }
 
 // blockResidentWork records that a goal is blocked. While the block holds, a
-// repeated report only refreshes the detail; a report after the release is a
+// real obstacle supersedes a record-only observation; a report after the release is a
 // new failure and waits twice as long.
 func (w *World) blockResidentWork(e *entity, key, reason, detail string, need residentWorkNeed) *residentWorkBlock {
 	if w.residentLedgerMode() == residentLedgerOff || key == "" || residentBlockReasonNames[reason] == "" ||
@@ -265,8 +265,22 @@ func (w *World) blockResidentWork(e *entity, key, reason, detail string, need re
 	detail = residentLedgerShort(detail)
 	b := l.block(key)
 	if b != nil && b.blocked(now) {
-		b.Detail = detail
-		return b
+		if !residentBlockRecordOnly(b.Reason) || residentBlockRecordOnly(reason) {
+			if b.Reason == reason {
+				b.Detail = detail
+				if need.Gold > 0 && b.NeedGold == 0 {
+					b.Fill = false
+					b.NeedGold = need.Gold
+				}
+				if need.Count > 0 && b.NeedCount == 0 {
+					b.Fill = false
+					b.NeedItem, b.NeedCount = need.Item, need.Count
+				}
+			}
+			return b
+		}
+		// Settle the observation below without charging its backoff to the real failure.
+		b.Failures = 0
 	}
 	if b != nil && b.Released.IsZero() {
 		// Its time came but no observation settled it yet (the goal was
@@ -361,7 +375,11 @@ func (w *World) endResidentWorkBlock(e *entity, l *residentWorkLedger, b *reside
 		return
 	}
 	stats.FillersClosed++
-	frame := f.Frame
+	w.queueResidentGapResume(e, l, f.Frame, now)
+}
+
+func (w *World) queueResidentGapResume(e *entity, l *residentWorkLedger, frame residentWorkFrame, now time.Time) {
+	stats := &w.aiActors.workLedgerStats
 	// The line may have left the short slots meanwhile (fillers take slots
 	// too); the frame still names the goal.
 	if x := l.entry(frame.Entry); !frame.Resumable || x != nil && residentWorkClosed(x.Status) {
@@ -479,7 +497,16 @@ func (w *World) releaseResidentWorkBlocks(e *entity, l *residentWorkLedger, work
 			continue
 		}
 		if closed := w.residentWorkGapClosed(e, b); closed || !now.Before(b.RetryAfter) {
+			// A paused script may receive its item or gold directly, without a filler.
+			direct := closed && b.Filler == nil && w.residentLedgerMode() == residentLedgerOn && b.Bid.Goal == "script" &&
+				(b.Reason == residentBlockGold || b.Reason == residentBlockItem)
 			w.endResidentWorkBlock(e, l, b, now, closed)
+			if direct {
+				if x := l.find(residentTierShort, b.Key); x != nil && x.Status == residentWorkPaused {
+					frame := residentWorkFrame{Entry: x.ID, Key: b.Key, Title: b.Title, Bid: b.Bid, At: b.At, Resumable: true}
+					w.queueResidentGapResume(e, l, frame, now)
+				}
+			}
 			if closed {
 				l.Blocked = slices.Delete(l.Blocked, i, i+1)
 				continue
@@ -564,6 +591,9 @@ func (w *World) fillResidentWorkGap(e *entity, l *residentWorkLedger, b *residen
 	}
 	switch b.Reason {
 	case residentBlockGold:
+		if b.NeedGold <= 0 {
+			return false
+		}
 		pick("forage", "freight", "market")
 		if bid.Goal == "" && w.residentForageAvailable(e, w.residentDecisionState(e).HP) {
 			bid = residentBid{Goal: "forage"}
@@ -572,6 +602,9 @@ func (w *World) fillResidentWorkGap(e *entity, l *residentWorkLedger, b *residen
 			}
 		}
 	case residentBlockItem:
+		if b.NeedCount <= 0 {
+			return false
+		}
 		// The program's own preparation (prepareResidentScript) buys or
 		// withdraws what is missing when a source is now in reach.
 		if b.Bid.Goal == "script" {

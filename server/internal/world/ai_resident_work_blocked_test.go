@@ -598,3 +598,92 @@ func TestResidentWorkBlockFillerOnlyHoldsCurrentLife(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentWorkBlockPause(t *testing.T) {
+	for _, reason := range []string{"石币不足", "找不到道具"} {
+		t.Run(reason, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				e, now, p := ledgerResident(t, w, "on")
+				e.char.Gold = 0
+				w.observeResidentWorkLedger(e)
+				w.startResidentScript(e, p)
+				w.observeResidentWorkLedger(e)
+				req := activities.ContractRequires{Gold: 300}
+				if reason == "找不到道具" {
+					req = activities.ContractRequires{Items: []activities.ContractItem{{ID: 2422, Count: 1}}}
+				}
+				p.Contract = contractProgram(e, req).Contract
+				w.finishResidentScript(e, reason, false)
+				l := e.aiActor.resident.workLedger
+				key := "script:" + p.ID
+				w.observeResidentWorkLedger(e)
+				b := l.block(key)
+				if b == nil || (reason == "石币不足" && b.NeedGold != 300) || (reason == "找不到道具" && (b.NeedItem.ID != 2422 || b.NeedCount != 1)) {
+					t.Fatalf("missing pause requirement: %+v", b)
+				}
+				*now = now.Add(time.Minute)
+				if reason == "石币不足" {
+					e.char.Gold = 300
+				} else {
+					w.addItem(e.inv, w.newItem(w.game.Items[2422]))
+				}
+				queued := *now
+				w.observeResidentWorkLedger(e)
+				if l.block(key) != nil || l.Resume == nil || l.Resume.Key != key || !l.Resume.Since.Equal(queued) {
+					t.Fatalf("expected immediate queue: %+v", l.Resume)
+				}
+				*now = now.Add(time.Second)
+				w.startResidentScript(e, p)
+				w.observeResidentWorkLedger(e)
+				if l.Resume != nil || w.aiActors.workLedgerStats.Resumed == 0 {
+					t.Fatal("not resumed")
+				}
+				t.Logf("enqueue=%v, resumed after %v", queued, now.Sub(queued))
+			})
+		})
+	}
+}
+
+func TestResidentWorkBlockUpgrade(t *testing.T) {
+	for _, why := range []string{residentBlockGold, residentBlockQuestLocation} {
+		t.Run(why, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				e, now, p := ledgerResident(t, w, "on")
+				key := "script:" + p.ID
+				b := w.blockResidentWork(e, key, residentBlockNoSpot, "spot", residentWorkNeed{})
+				since := b.Since
+				*now = now.Add(time.Minute)
+				b = w.blockResidentWork(e, key, why, "real", residentWorkNeed{Gold: 300})
+				if b.Reason != why || b.Failures != 1 || !b.Since.Equal(since) || !w.residentWorkBlocked(e, residentBid{Goal: "script", Script: p.ID}) {
+					t.Fatalf("masked: %+v", b)
+				}
+				w.blockResidentWork(e, key, residentBlockNoSpot, "spot", residentWorkNeed{})
+				if b.Detail != "real" || b.Reason != why {
+					t.Fatal("downgraded")
+				}
+			})
+		})
+	}
+}
+
+func TestResidentWorkBlockPauseUnknownCost(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, _, p := ledgerResident(t, w, "on")
+		w.startResidentScript(e, p)
+		w.observeResidentWorkLedger(e)
+		w.finishResidentScript(e, "预算不足", false)
+		w.observeResidentWorkLedger(e)
+		l := e.aiActor.resident.workLedger
+		key := "script:" + p.ID
+		if b := l.block(key); b == nil || b.Filler != nil {
+			t.Fatalf("unmeasured gap started filler: %+v", b)
+		}
+		w.clearResidentWorkBlock(e, l, key, w.now())
+		if l.Resume != nil {
+			t.Fatal("successful script queued again")
+		}
+	})
+}

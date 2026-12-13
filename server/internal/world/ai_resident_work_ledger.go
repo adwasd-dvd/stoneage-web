@@ -1101,7 +1101,18 @@ func (w *World) noteResidentWorkScriptEnd(e *entity, run *residentScriptRun, rea
 	case !complete:
 		if why := residentBlockReasonFor(reason); why != "" {
 			detail, _, _ := strings.Cut(reason, " · ")
-			w.blockResidentWork(e, key, why, detail, residentWorkNeed{})
+			var need residentWorkNeed
+			if why == residentBlockGold || why == residentBlockItem {
+				if program := cmp.Or(run.script, w.aiActors.scripts[run.entryID]); program != nil {
+					for _, gap := range w.contractShortfalls(e, program.Requirements()) {
+						if kind, n := residentShortfallBlock(&gap); kind == why && (n.Gold > 0 || n.Count > 0) {
+							need = n
+							break
+						}
+					}
+				}
+			}
+			w.blockResidentWork(e, key, why, detail, need)
 		}
 	}
 	if x = l.find(residentTierShort, key); x == nil || residentWorkClosed(x.Status) {
