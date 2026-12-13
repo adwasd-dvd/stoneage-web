@@ -141,6 +141,15 @@ func (w *World) startResidentActivityScript(e *entity, program *activities.Scrip
 		if !ok || step.Blocked != "" || w.now().Before(e.aiActor.resident.nextPetQuest) {
 			return false
 		}
+		// Check the whole way to the quest's next action before starting
+		// (#660): prepare a gap the shared planner can fill, and leave the
+		// quest to the decision layer when nothing fills it.
+		if remedies, blocked := w.residentActivityStartCheck(e, plan, step); blocked != nil {
+			w.noteResidentScriptSkip(e, program, blocked)
+			return false
+		} else if len(remedies) > 0 {
+			return w.prepareResidentScript(e, program, remedies[0])
+		}
 		r := e.aiActor.resident
 		r.activityFloor = 0
 		r.activityDetour = residentActivityDetour{}
@@ -153,6 +162,23 @@ func (w *World) startResidentActivityScript(e *entity, program *activities.Scrip
 		r.script.expires = w.now().Add(time.Duration(minutes) * time.Minute)
 		w.stepResidentScript(e)
 		return true
+	}
+	return false
+}
+
+// residentActivityRouteGap reports a ready native quest whose route ahead
+// has a gap nothing fills (#660): it is neither started nor walked.
+func (w *World) residentActivityRouteGap(e *entity, id string) bool {
+	for _, plan := range residentActivities {
+		if plan.ID != id {
+			continue
+		}
+		step, ok := w.residentActivityStep(e, plan)
+		if !ok || step.Blocked != "" {
+			return false
+		}
+		_, blocked := w.residentActivityStartCheck(e, plan, step)
+		return blocked != nil
 	}
 	return false
 }

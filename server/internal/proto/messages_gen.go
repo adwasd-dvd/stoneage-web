@@ -40,6 +40,7 @@ type AssistScript struct {
 	FillGold    int               `json:"fillGold,omitempty"`
 	FillOrder   []string          `json:"fillOrder,omitempty"`
 	StartAnyway bool              `json:"startAnyway,omitempty"`
+	Progress    string            `json:"progress,omitempty"`
 }
 
 type AssistGap struct {

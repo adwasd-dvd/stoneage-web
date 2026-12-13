@@ -184,6 +184,9 @@ func TestHeroIslandRescueUsesNativeMountainAndGuard(t *testing.T) {
 				w.Rules.EncounterRate = 0
 				e.char.Level, e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 110, 500, 950, 500, 400
 				e.char.HP, _ = w.maxHPMP(e)
+				if scenario.resident {
+					e.char.Gold = 50000 // the start check counts the quest's native purchases (#660)
+				}
 				w.addItem(e.inv, w.newItem(game.Items[2414]))
 			})
 			if t.Failed() {

@@ -35,3 +35,39 @@ func TestHeroWaterStoneDioHandInRequiresPermitAndBothEvents(t *testing.T) {
 	}
 	t.Fatal("missing Water Stone activity")
 }
+
+// #660: with the rescue prerequisite unfinished and no native way to it from
+// here, the Water Stone has no step. Its prerequisite stage has no place of
+// its own, so the planner must not travel to "floor 0" through any nearby
+// exit the catalog offers.
+func TestHeroWaterStoneStopsWhenItsPrerequisiteCannotContinue(t *testing.T) {
+	plans, err := Plans()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, plan := range plans {
+		if plan.ID != "hero-water-stone" {
+			continue
+		}
+		approached := 0
+		state := State{Floor: 2000, At: Point{56, 48}, Level: 80,
+			EventActive: func(int) bool { return false }, EventFinished: func(id int) bool { return id == 4 },
+			HasItem:    func(int) bool { return false },
+			RunSubplan: func(string) (Step, bool) { return Step{}, false },
+			Approach: func(target int, _ []Route) (Route, bool) {
+				approached++
+				return Route{Floor: 2000, At: Point{60, 50}, To: 100, Action: "walk"}, true
+			}}
+		if step, ok := plan.Next(state); ok || approached != 0 {
+			t.Fatalf("water stone should not continue without its prerequisite: ok=%v step=%+v approached=%d", ok, step, approached)
+		}
+		state.RunSubplan = func(id string) (Step, bool) {
+			return Step{Plan: "英雄岛前传", PlanID: id, Task: "接委托", Target: Route{Floor: 5500, Action: "exchange"}}, id == "hero-island-rescue"
+		}
+		if step, ok := plan.Next(state); !ok || step.PlanID != "hero-island-rescue" {
+			t.Fatalf("a runnable prerequisite should be the step: ok=%v step=%+v", ok, step)
+		}
+		return
+	}
+	t.Fatal("missing Water Stone activity")
+}

@@ -124,6 +124,8 @@ type Step struct {
 	// Lack is the item a blocked step is short of, when that is why it is
 	// blocked; the panel names it and where to get it (#636).
 	Lack *ContractItem
+	// BagNeed is the free bag slots a step blocked on bag space needs (#660).
+	BagNeed int
 }
 
 // Plans decodes the bundled, reviewed procedures. It returns a fresh copy so
@@ -169,6 +171,12 @@ func (p Plan) Next(s State) (Step, bool) {
 				return step, true
 			}
 		}
+		if stage.Subplan != "" && stage.Target.Floor == 0 {
+			// A prerequisite quest with no place of its own (#660): when it
+			// cannot continue from here, neither can this plan. Its empty
+			// target is not a destination to travel to.
+			return Step{}, false
+		}
 		route := stage.Target
 		if route.Floor != s.Floor {
 			var found bool
@@ -198,6 +206,7 @@ func (p Plan) Next(s State) (Step, bool) {
 			step.Blocked = fmt.Sprintf("需要 %d 格宠物栏空位，当前 %d 格", petSlots, s.FreePets)
 		case s.FreeBag < stage.FreeBag && !(p.ID == "hekisei-cave" && stage.Phase == "accept" && route.Action == "feather" && route.To == stage.Target.Floor && s.FreeBag+1 >= stage.FreeBag):
 			step.Blocked = fmt.Sprintf("需要 %d 格道具栏空位，当前 %d 格", stage.FreeBag, s.FreeBag)
+			step.BagNeed = stage.FreeBag
 		}
 		if step.Blocked == "" && stage.Phase == "accept" {
 			for _, floor := range p.EntryFeathers {
@@ -209,6 +218,7 @@ func (p Plan) Next(s State) (Step, bool) {
 		}
 		if step.Blocked == "" && route.Action == "feather" && (s.HasFeather == nil || !s.HasFeather(route.To)) {
 			step.Blocked = fmt.Sprintf("需要飞往地图 %d 的羽毛", route.To)
+			step.Lack = &ContractItem{Name: fmt.Sprintf("feather:%d", route.To)}
 		}
 		return step, true
 	}

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 const modules = process.env.STONEAGE_ASSIST_MODULES;
-const { FieldAssist, fillPrompt, itemActionKind, nextPetStatus, parseRoute, petCycle, petStatus, petTransition, quickBattleAction, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
+const { FieldAssist, catalogListed, fillPrompt, itemActionKind, nextPetStatus, parseRoute, petCycle, petStatus, petTransition, quickBattleAction, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
 const { smartChoose } = await import(pathToFileURL(join(modules, "aismart.js")));
 
 test("quick battle uses the resolved target and HP, including a guard and a heal", () => {
@@ -1111,4 +1111,12 @@ test("a status change sends the native requests in an order the server accepts",
   state.battle = {};
   assist.cyclePet(0);
   assert.deepEqual(calls, [], "nothing changes in battle");
+});
+
+test("a blocked script with progress stays listed (#660)", () => {
+  assert.equal(catalogListed({ id: "a" }, false), true);
+  assert.equal(catalogListed({ id: "b", reason: "需要飞往地图 1000 的羽毛" }, false), false);
+  assert.equal(catalogListed({ id: "b", reason: "需要飞往地图 1000 的羽毛" }, true), true);
+  assert.equal(catalogListed({ id: "c", reason: "需要飞往地图 1000 的羽毛", progress: "已完成英雄岛前传，四圣石已有 1 颗" }, false), true);
+  assert.equal(catalogListed({ id: "d", reason: "还缺羽毛", fillItems: [1] }, false), true);
 });
