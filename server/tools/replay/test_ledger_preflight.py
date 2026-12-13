@@ -105,3 +105,24 @@ class Preflight(unittest.TestCase):
         self.rehash()
         with self.assertRaisesRegex(ValueError, "source"):
             gate.verify(self.root, same_version=True)
+
+    def test_batch7_cli_and_binary_integrity(self):
+        self.prepare_matching_candidates()
+        self.sources.write_text("control c candidate c")
+        with patch.object(gate, "BATCH7", ("c", hashlib.sha256(b"two").hexdigest())):
+            with patch("sys.argv", ["ledger_preflight.py", str(self.root), "--batch7"]):
+                self.assertEqual(gate.main(), 0)
+            with self.assertRaisesRegex(ValueError, "source"):
+                gate.verify(self.root, same_version=True)
+            self.control.write_bytes(b"one")
+            with self.assertRaisesRegex(ValueError, "control binary"):
+                gate.verify(self.root, batch7=True)
+            self.rehash()
+            with self.assertRaisesRegex(ValueError, "manifest"):
+                gate.verify(self.root, batch7=True)
+
+    def test_batch7_rejects_old_and_mixed_sources(self):
+        for left, right in (("b", "b"), ("b", gate.BATCH7[0]), (gate.BATCH7[0], "b")):
+            self.sources.write_text(f"control {left} candidate {right}")
+            with self.subTest(left=left, right=right), self.assertRaisesRegex(ValueError, "source"):
+                gate.verify(self.root, batch7=True)
