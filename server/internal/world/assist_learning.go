@@ -336,6 +336,7 @@ func (w *World) registerLearnedAssistRoute(route learnedAssistRoute, code [][]st
 		w.aiActors.scripts = make(map[string]*activities.Script)
 	}
 	start := route.Trace[0].From
+	w.aiActors.bagKeep = nil
 	w.aiActors.scripts[route.ID] = &activities.Script{
 		ID: route.ID, Title: route.Title, Category: "居民路线", Purpose: "重走居民完成脚本时走通的路段",
 		Floor: start.Floor, Entries: []activities.ScriptEntry{{Floor: start.Floor, Anchor: activities.Point{start.X, start.Y}}},

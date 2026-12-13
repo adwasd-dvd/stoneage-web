@@ -1,6 +1,9 @@
 package world
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -249,6 +252,42 @@ func TestResidentListsOnlyValuableGearUntilDeadlineThenSellsToShop(t *testing.T)
 			}
 		} else if slices.ContainsFunc(w.residentVendorStock(e), func(v vendorEntry) bool { return v.kind == 0 }) {
 			t.Error("gear without a real market value should not be listed")
+		}
+	})
+}
+
+func TestResidentProgramItemsReload(t *testing.T) {
+	w, _, _ := setup(t)
+	path := filepath.Join(t.TempDir(), "programs.json")
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, p.resident.circuit.villageFloor, 92, 77)
+		e.inv = &inventory{}
+		first, second := residentTestJunk(t, w, e)
+		const slot = data.EquipSlots
+		for _, pair := range [][2]*data.ItemDef{{first, second}, {second, first}} {
+			body := fmt.Sprintf(`{"version":1,"programs":[{"ID":"keep-test","required_items":[%d],"Code":[["end"]]}]}`, pair[0].ID)
+			if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+				t.Error(err)
+				return
+			}
+			if _, err := w.LoadAIResidentScripts(path); err != nil {
+				t.Error(err)
+				return
+			}
+			e.inv[slot] = w.newItem(pair[0])
+			if w.residentJunk(e, slot) != nil {
+				t.Errorf("current requirement %d classified as junk", pair[0].ID)
+			}
+			e.inv[slot] = w.newItem(pair[1])
+			if w.residentJunk(e, slot) == nil {
+				t.Errorf("unneeded item %d still protected", pair[1].ID)
+			}
 		}
 	})
 }
