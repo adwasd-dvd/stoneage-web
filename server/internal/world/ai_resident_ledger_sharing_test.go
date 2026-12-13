@@ -100,11 +100,11 @@ func TestResidentSupplyExperienceRequiresCurrentAffordableMissingItem(t *testing
 		def, price := w.residentScriptFeatherQuote(e, 3000)
 		e.char.Gold = 0
 		remedy := residentScriptRemedy{kind: remedyBuy, count: 1, npc: e, good: shopGood{def: def, price: price}}
-		if got := w.beginResidentSupplyExperience(e, p, remedy); got != nil {
+		if got := w.planResidentSupplyExperience(e, p, remedy); got != nil {
 			t.Fatal("experience bypassed current budget")
 		}
 		e.char.Gold = 100000
-		if got := w.beginResidentSupplyExperience(e, p, remedy); got != nil {
+		if got := w.planResidentSupplyExperience(e, p, remedy); got != nil {
 			t.Fatal("experience bypassed original checkpoint eligibility")
 		}
 		if len(w.aiActors.bbs.posts) != 0 || w.aiActors.spotDiag["experience:trial:exploration"] != 0 {
@@ -134,6 +134,67 @@ func TestResidentSupplyWithdrawalSurvivesReload(t *testing.T) {
 			if post.Failed != 2 || post.Succeeded != 3 || post.Experience.Reliable {
 				t.Fatalf("withdrawn guide changed after reload: good=%d failed=%d reliable=%t", post.Succeeded, post.Failed, post.Experience.Reliable)
 			}
+		}
+	})
+}
+
+func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
+	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
+	w, _, _ := setup(t)
+	w.Do(func() {
+		residents, now := bbsResidents(t, w, 1, true)
+		e := residents[0]
+		if err := w.EnableResidentWorkLedger("on"); err != nil {
+			t.Fatal(err)
+		}
+		w.warpForAny(e, fishingVillage, 91, 90, false)
+		e.inv, e.char.Gold = &inventory{}, 100000
+		item := activities.ContractItem{Name: "feather:3000", Count: 1}
+		def, price := w.residentScriptFeatherQuote(e, 3000)
+		p := contractProgram(e, activities.ContractRequires{Items: []activities.ContractItem{item}})
+		p.ID, p.Code = "negative-receipt", [][]string{{"useitem", item.Name}}
+		w.aiActors.scripts = map[string]*activities.Script{p.ID: p}
+		w.observeResidentWorkLedger(e)
+		r := e.aiActor.resident
+		run := &residentScriptRun{script: p, expires: now.Add(time.Minute)}
+		key := "script:" + p.ID
+		r.workLedger.Blocked = []residentWorkBlock{{
+			Key: key, Reason: residentBlockItem, NeedItem: item, NeedCount: 1,
+			Filler:     &residentWorkFiller{Key: key, Until: now.Add(time.Minute)},
+			checkpoint: &residentItemCheckpoint{run: run, floor: e.floor},
+		}}
+		remedy := residentScriptRemedy{kind: remedyBuy, count: 1, npc: e, good: shopGood{def: def, price: price}}
+		bank := r.decision.experienceFor(e)
+		plan := w.planResidentSupplyExperience(e, p, remedy)
+		if plan == nil {
+			t.Fatal("missing eligible trial")
+		}
+		post := &ResidentBBSPost{ID: 1, Board: residentExperienceBoard, Created: now.Unix(),
+			Experience: &residentSupplyExperiencePost{Key: plan.key, MaxCost: price}}
+		w.aiActors.bbs.posts = []*ResidentBBSPost{post}
+		e.assistTask = &playerAssistTask{}
+		if w.prepareResidentScript(e, p, remedy) || !r.nextSupplyRetry.After(*now) {
+			t.Fatal("expected the executor to refuse the order")
+		}
+		if w.aiActors.spotDiag["experience:unverified:not_started"] != 1 ||
+			post.Failed != 0 || post.Succeeded != 0 || bank.supply != nil ||
+			bank.supplyTries != 0 || len(bank.supplyMemory) != 0 || !bank.supplyRetry.IsZero() {
+			t.Fatal("refused order changed experience")
+		}
+		e.assistTask, r.nextSupplyRetry = nil, time.Time{}
+		a := w.planResidentSupplyExperience(e, p, remedy)
+		if a == nil {
+			t.Fatal("missing eligible trial")
+		}
+		w.registerResidentSupplyExperience(a, true)
+		w.noteResidentSupplyExperiencePurchase(e, a, remedy.supplyLine(), price)
+		w.addItem(e.inv, w.newItem(def))
+		// The original step returned without consuming the purchased item.
+		w.settleResidentSupplyStep(e, run, def.ID, 1)
+		w.settleResidentSupplyStep(e, run, def.ID, 1)
+		if !a.bought || bank.supply != nil || post.Failed != 1 || post.Succeeded != 0 ||
+			w.aiActors.spotDiag["experience:lead:fail"] != 1 {
+			t.Fatal("expected exactly one negative receipt")
 		}
 	})
 }
