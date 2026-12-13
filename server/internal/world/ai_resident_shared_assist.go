@@ -126,7 +126,8 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		return w.stepResidentCare(e, run)
 	}
 	if fill := e.assistTask; fill != nil && fill.after != nil && fill.after.resume == run.task {
-		if fill.state == "running" && w.residentLedgerMode() == residentLedgerOn {
+		if fill.state == "running" && w.residentLedgerMode() == residentLedgerOn &&
+			w.now().Sub(fill.care.started) < residentSharedAssistPatience {
 			return true
 		}
 		w.cancelResidentAssistHelpFill(e, run.task)

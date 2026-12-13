@@ -128,7 +128,7 @@ func (w *World) assistHelpPlan(e *entity, task *playerAssistTask) assistHelpPlan
 			p.Options = append(p.Options, "retry")
 		} else if p.Attempts == 1 {
 			_, order := w.playerGaps(e, []scriptShortfall{shortfall}, nil)
-			if gold := supplyOrderTotal(order); gold > 0 &&
+			if gold := supplyOrderTotal(order); gold > 0 && w.assistHelpCanReturn(e, order[0].shop) &&
 				(!isResident(e) || gold <= w.residentAssistHelpBudget(e, task)) {
 				p.FillGold, p.items, p.shop = gold, supplyConfirmItems(order), order[0].shop
 				p.Options = append(p.Options, "fill")
@@ -308,7 +308,8 @@ func (w *World) applyAssistHelp(e *entity, task *playerAssistTask, q *assistHelp
 		s := *task.gap
 		s.Have = q.plan.Have
 		cmd := proto.AssistTaskControl{FillItems: q.plan.items, FillGold: q.plan.FillGold}
-		if _, why := w.startGapFill(e, cmd, []scriptShortfall{s}, nil, gapFollowUp{resume: task}); why != "" {
+		origin := assistRoutePoint{e.floor, e.x, e.y}
+		if _, why := w.startGapFill(e, cmd, []scriptShortfall{s}, nil, gapFollowUp{resume: task, returnTo: &origin}); why != "" {
 			return false
 		}
 	default:
@@ -343,4 +344,49 @@ func (w *World) cancelResidentAssistHelpFill(e *entity, original *playerAssistTa
 	if fill := e.assistTask; fill != nil && fill.after != nil && fill.after.resume == original {
 		w.cancelAssistTask(e, fill)
 	}
+}
+
+// A diagnosis can offer a purchase only if the existing supply route can
+// bring the actor back to the original floor. A blocked return holds the
+// original step and never starts another purchase.
+func (w *World) assistHelpCanReturn(e, shop *entity) bool {
+	c, side := w.supplyCircuit(e)
+	probe := &entity{floor: shop.floor, x: shop.x, y: shop.y, aiActor: e.aiActor}
+	for range 3 {
+		if probe.floor == e.floor {
+			return true
+		}
+		if c == nil {
+			return false
+		}
+		goal, why := supplyLeg(probe, c, side, e.floor)
+		if why != "" || goal.exitFloor == 0 || goal.exitFloor == probe.floor {
+			return false
+		}
+		probe.floor = goal.exitFloor
+	}
+	return false
+}
+
+func (w *World) stepAssistHelpReturn(e *entity, fill *playerAssistTask) bool {
+	if fill.after == nil || fill.after.returnTo == nil {
+		return false
+	}
+	to := *fill.after.returnTo
+	if e.floor == to.Floor && e.x == to.X && e.y == to.Y {
+		return false
+	}
+	goal := aiWaypoint{x: to.X, y: to.Y}
+	if e.floor != to.Floor {
+		if c := fill.care.circuit; c != nil {
+			goal, _ = supplyLeg(e, c, fill.care.side, to.Floor)
+		}
+		if goal.exitFloor == 0 {
+			w.pausePlayerAssistTaskFor(e, assistReasonPath, "请回到原步骤的位置后继续")
+			return true
+		}
+	}
+	fill.sendStatus(e, "running", "补给已处理，返回原步骤的位置", false)
+	w.walkPlayerAssistRoute(e, fill, activities.Route{Floor: e.floor, At: activities.Point{goal.x, goal.y}, To: goal.exitFloor, Action: "walk"}, goal)
+	return true
 }

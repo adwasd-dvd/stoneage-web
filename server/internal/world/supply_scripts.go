@@ -490,6 +490,9 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 	care := task.care
 	s, c := care.supply, care.circuit
 	if s.next >= len(s.lines) {
+		if w.stepAssistHelpReturn(e, task) {
+			return
+		}
 		w.finishSupply(e, task)
 		return
 	}
