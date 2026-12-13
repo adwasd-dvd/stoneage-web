@@ -4,6 +4,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,7 +16,7 @@ func TestSharedImportRoutesComplete(t *testing.T) {
 	const library = "../activities/imports/shared-routes.json"
 	destinations := map[string]int{"assa-9c276f024bf9": 60049, "s2-72d583b6849a": 2030}
 
-	checkSharedRoutes(t, library, destinations, true)
+	checkSharedRoutes(t, library, destinations, true, 200*time.Millisecond)
 }
 
 func TestSharedTransportRoutesComplete(t *testing.T) {
@@ -28,10 +29,13 @@ func TestSharedTransportRoutesComplete(t *testing.T) {
 		"assa-92454cde2912": 6000, // 南岛关卡到奇努伊
 		"s2-219ba97dbc1e":   5100, // 福村到达那
 		"s2-4eb6388c38ef":   5000, // 达那到福村
-	}, false)
+	}, false, 200*time.Millisecond)
+	t.Run("residentDeadline", func(t *testing.T) {
+		checkSharedRoutes(t, library, map[string]int{"s2-219ba97dbc1e": 5100}, false, 500*time.Millisecond)
+	})
 }
 
-func checkSharedRoutes(t *testing.T, library string, destinations map[string]int, exact bool) {
+func checkSharedRoutes(t *testing.T, library string, destinations map[string]int, exact bool, residentTick time.Duration) {
 	t.Helper()
 	programs, err := activities.LoadScripts(library)
 	if err != nil {
@@ -103,6 +107,7 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 				w.aiActors.adaptiveTraining = true
 				gold, items := resident.char.Gold, residentScriptItemCounts(resident)
 				profile := resident.aiActor
+				active := w.aiActors.activeScriptTrials
 				if reply := w.assignResidentScript(resident, p.ID); profile.resident.script == nil {
 					t.Errorf("resident assignment refused: %s", reply)
 					return
@@ -111,13 +116,27 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 					if profile.resident.script == nil {
 						break
 					}
-					// Match TestResidentUploadedScriptsReachNativeDestinations.
-					now = now.Add(200 * time.Millisecond)
+					now = now.Add(residentTick)
+					run := profile.resident.script
 					resident.stepTokens = StepBurst
 					w.stepResidentScript(resident)
+					if profile.resident.script == nil && residentTick == 500*time.Millisecond {
+						// Expiry finishes the trial without saving a resumable interruption.
+						last := profile.history[len(profile.history)-1]
+						t.Logf("deadline at %d (%d,%d), pc=%d line=%d", resident.floor, resident.x, resident.y, run.pc, run.script.Line(run.pc))
+						if !now.Equal(run.expires) || last.Kind != "脚本暂停" || !strings.Contains(last.Text, "本次脚本时段结束") || profile.resident.scriptCheckpoint != nil || w.resumeResidentScript(resident) {
+							t.Error("expected deadline pause without a saved checkpoint")
+						}
+					}
 				}
 				if resident.char.Gold != gold || !maps.Equal(items, residentScriptItemCounts(resident)) {
 					t.Errorf("unexpected resident cost: gold delta %d", resident.char.Gold-gold)
+				}
+				if profile.resident.script != nil || w.aiActors.activeScriptTrials != active {
+					t.Error("resident trial not released")
+				}
+				if residentTick == 500*time.Millisecond {
+					return
 				}
 				finished := slices.ContainsFunc(profile.history, func(entry aiActorMilestone) bool {
 					return entry.Kind == "脚本结束"
