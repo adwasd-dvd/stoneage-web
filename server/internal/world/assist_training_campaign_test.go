@@ -403,7 +403,7 @@ func TestResidentSharedTrainingStopKeepsNativeDestinationRequirements(t *testing
 		if _, ok := w.residentTrainingFallbackLanding(e, stop); ok {
 			t.Fatal("NPC access bypassed the route's battle pet requirement")
 		}
-		pet.Level, pet.VariableAI = 51, -3500
+		pet.Level, pet.VariableAI = 51, -9500 // below the safe battle line of 20 (#633)
 		if _, ok := w.residentTrainingFallbackLanding(e, stop); ok {
 			t.Fatal("NPC access bypassed the route's battle pet loyalty requirement")
 		}
