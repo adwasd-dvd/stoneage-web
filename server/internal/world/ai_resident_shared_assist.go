@@ -216,7 +216,7 @@ func (w *World) residentSharedAssistWait(e *entity, run *residentSharedAssist, p
 	case c.charHP > 0 || c.petHP > 0 || c.rideHP > 0 || c.encounterHP > 0:
 		return w.residentHealthPauseWait(e, run, paused)
 	case c.bag > 0:
-		if w.freeBagSlots(e) >= c.bag || paused < residentSharedAssistPatience && w.dropResidentBagJunk(e) {
+		if paused < residentSharedAssistPatience && w.stepResidentBagRemedy(e, c.bag) {
 			return true, "", residentGoalRecovery{}
 		}
 		return false, "背包空位不足", residentGoalRecovery{bag: c.bag}
@@ -289,6 +289,57 @@ func (w *World) dropResidentBagJunk(e *entity) bool {
 	return len(slots) > 0 && w.recordResidentJunkDrop(e, slots[:1], "丢弃%s，腾出背包空位继续练级")
 }
 
+type residentDropReturn struct {
+	floor, x, y, dir, need int
+	until                  time.Time
+}
+
+// An immediate pickup cannot wait for normal travel. Use ordinary
+// movement and keep the task paused until back at its interaction tile.
+func (w *World) stepResidentBagRemedy(e *entity, need int) bool {
+	if back := e.dropReturn; back != nil {
+		if e.floor != back.floor || e.x+MOVE[back.dir][0] != back.x || e.y+MOVE[back.dir][1] != back.y || !w.now().Before(back.until) {
+			e.dropReturn = nil
+			return false
+		}
+		if w.freeBagSlots(e) < back.need && w.dropResidentBagJunk(e) {
+			return true
+		}
+		w.movePlayer(e, e.x, e.y, back.dir)
+		if e.x == back.x && e.y == back.y {
+			e.dropReturn = nil
+		}
+		return true
+	}
+	if w.freeBagSlots(e) >= need || w.dropResidentBagJunk(e) {
+		return true
+	}
+	if len(w.residentGoalJunk(e)) == 0 || e.party != nil {
+		return false
+	}
+	if _, warp := w.game.WarpAt(e.floor, e.x, e.y); warp {
+		return false
+	}
+	for dir := 1; dir < 8; dir += 2 {
+		x, y := e.x+MOVE[dir][0], e.y+MOVE[dir][1]
+		if !w.residentWalkable(e, x, y) {
+			continue
+		}
+		for _, m := range MOVE {
+			if w.tileFree(e.floor, x+m[0], y+m[1], "item", "gold") {
+				back := &residentDropReturn{floor: e.floor, x: e.x, y: e.y, dir: (dir + 4) % 8, need: need, until: w.now().Add(residentSharedAssistPatience)}
+				w.movePlayer(e, e.x, e.y, dir)
+				if e.floor == back.floor && e.x == x && e.y == y {
+					e.dropReturn = back
+					w.recordAIProfile(e.aiActor, "整理背包", "地上满了，挪一步丢弃后返回")
+				}
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // cancelResidentSharedAssist is the plan layer's cancel. It acts once on the
 // hold it was given: a stale hold, one already closed or one whose resident
 // has left, is dropped without touching the resident's current task and is
@@ -314,6 +365,10 @@ func (w *World) closeResidentSharedAssist(p *aiActorProfile, run *residentShared
 		return
 	}
 	run.closed = true
+	if run.entity != nil {
+		run.entity.goalDrops = nil
+		run.entity.dropReturn = nil
+	}
 	if r.sharedAssist == run {
 		r.sharedAssist = nil
 	}

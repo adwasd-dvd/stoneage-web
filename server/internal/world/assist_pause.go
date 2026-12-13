@@ -95,7 +95,7 @@ func (w *World) assistResumeMet(e *entity, c assistResumeCondition) bool {
 	if c.petRoute != nil && !w.residentRoutePetReady(e, c.petRoute, e.pets.Battle) {
 		return false
 	}
-	if c.bag > 0 && w.freeBagSlots(e) < c.bag {
+	if c.bag > 0 && (e.dropReturn != nil || w.freeBagSlots(e) < c.bag) {
 		return false
 	}
 	if c.free && (e.busy() || e.isFollower() || e.window != nil || e.fight != nil) {

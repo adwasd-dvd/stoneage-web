@@ -156,7 +156,7 @@ func (w *World) playerTrainingObstruction(e *entity, d residentTrainingDestinati
 		if route.RequiredEvent > 0 && !e.eventDone(route.RequiredEvent) {
 			return assistReasonUnavailable, "请先完成这条路线要求的原生任务"
 		}
-		if e.floor != d.floor && w.freeBagSlots(e) < route.MinFreeBag {
+		if e.floor != d.floor && w.freeBagSlots(e) < route.MinFreeBag && len(w.pendingGoalDrops(e, d)) == 0 {
 			return assistReasonBagFull, fmt.Sprintf("出发前需要留 %d 格背包空位", route.MinFreeBag)
 		}
 	} else if e.floor != d.floor && w.playerTrainingApproach(e, d).Floor == 0 {
@@ -275,6 +275,7 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	t := task.training
 	task.recoveryHold = ""
 	d := t.destination
+	w.stepGoalDrops(e, d)
 	transport := playerAssistTransport(d)
 	if transport && d.craft == nil && e.floor == d.floor && d.anchor.reached(e.x, e.y) {
 		w.finishPlayerAssistTask(e, "done", "已到站")

@@ -391,25 +391,45 @@ func TestResidentGoalBagNativeDeparture(t *testing.T) {
 			t.Error("vanishing items should reuse one tile")
 		}
 		e.inv[first-1], e.inv[first+1] = w.newItem(w.game.Items[23041]), w.newItem(w.game.Items[23041])
-		if len(w.residentGoalJunk(e)) != 2 || w.residentGoalCanClearBag(e, d) {
-			t.Error("one tile cannot hold two persistent drops")
+		e.inv[first-2] = w.newItem(w.game.Items[23041])
+		w.RecordAIHistory = true
+		if !w.residentGoalCanClearBag(e, d) || !w.travelResidentNativeRoute(e, d) || w.freeBagSlots(e) != 1 {
+			t.Error("first drop should use the only tile")
+			return
 		}
-		if ready, busy := w.prepareResidentGoalTraining(e, d); ready || busy || w.freeBagSlots(e) != 1 {
-			t.Error("must not discard the first item when the second cannot fit")
+		if !w.travelResidentNativeRoute(e, d) || e.assistTask == nil || e.goalDrops == nil || !p.resident.sharedGoalRetry.IsZero() {
+			t.Errorf("expected pending departure, pending=%t", e.goalDrops != nil)
+			return
 		}
-		e.inv[first-1], e.inv[first+1] = nil, single
-		p.resident.sharedGoalRetry = time.Time{}
-		for range 8 {
-			x, y, ok := w.dropTile(e, false, "item", "gold")
-			if !ok {
+		found := false
+		for _, entry := range p.history {
+			found = found || strings.Contains(entry.Text, "地上满了，边走边丢")
+		}
+		if !found {
+			t.Error("missing full ground history")
+		}
+		slots := w.pendingGoalDrops(e, d)
+		if len(slots) != 2 {
+			t.Error("expected two pending items")
+			return
+		}
+		original := e.inv[slots[0]]
+		e.inv[slots[0]] = w.newItem(w.game.Items[23041])
+		if len(w.pendingGoalDrops(e, d)) != 0 {
+			t.Error("replacement inherited a pending drop")
+		}
+		e.inv[slots[0]] = original
+		e.stepTokens = 8
+		for range 12 {
+			if e.goalDrops == nil {
 				break
 			}
-			w.putGround(e.floor, x, y, "gold", "gold", 0, &ground{gold: 1})
+			w.stepPlayerAssistTask(e, e.assistTask)
 		}
-		if w.dropResidentBagJunk(e) || e.inv[first+1] != single || stack.count() != 3 ||
-			w.travelResidentNativeRoute(e, d) || p.resident.nativeRouteID != "" {
-			t.Error("full ground must preserve items and block departure")
+		if w.freeBagSlots(e) != 3 || e.goalDrops != nil || stack.count() != 3 || e.inv[first+2] != saved {
+			t.Errorf("pending cleanup failed: free %d, pending=%t", w.freeBagSlots(e), e.goalDrops != nil)
 		}
+
 	})
 	if w.Panics() != 0 {
 		t.Fatal("native departure panicked")
@@ -431,5 +451,79 @@ func TestResidentGoalSaleKeepsProgramItems(t *testing.T) {
 	})
 	if w.Panics() != 0 {
 		t.Fatal("sale planning panicked")
+	}
+}
+
+func TestResidentBagPauseReturnsAfterSideStep(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		p, e := goalSegmentResident(t, w, 10006, 25, 50)
+		w.EnableResidentGoalSegments()
+		if !w.startResidentGoalTraining(e, abuSixthFloorDestination(t, w)) {
+			t.Error("start failed")
+			return
+		}
+		run := p.resident.sharedAssist
+		fillResidentBagWithJunk(t, w, e, 0)
+		for range 8 {
+			x, y, ok := w.dropTile(e, false, "item", "gold")
+			if !ok {
+				break
+			}
+			w.putGround(e.floor, x, y, "gold", "gold", 0, &ground{gold: 1})
+		}
+		x, y := e.x, e.y
+		e.stepTokens = 4
+		w.pausePlayerAssistUntil(e, assistReasonBagFull, "腾格", assistResumeCondition{bag: 1})
+		if !w.stepResidentSharedAssist(e) || e.dropReturn == nil || (x == e.x && y == e.y) {
+			t.Error("did not step aside")
+			return
+		}
+		if !w.stepResidentSharedAssist(e) || w.freeBagSlots(e) != 1 {
+			t.Error("did not free one slot")
+		}
+		w.tickPlayerAssistTasks()
+		if run.task.result().State != assistTaskPaused {
+			t.Error("resumed before returning")
+		}
+		if !w.stepResidentSharedAssist(e) || x != e.x || y != e.y || e.dropReturn != nil {
+			t.Error("did not return")
+		}
+		w.tickPlayerAssistTasks()
+		if run.task.result().State != assistTaskRunning {
+			t.Error("did not resume")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("side step panicked")
+	}
+}
+
+func TestResidentBagBeforeAssistReturnsAfterSideStep(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		_, e := goalSegmentResident(t, w, 10006, 25, 50)
+		fillResidentBagWithJunk(t, w, e, 0)
+		for range 8 {
+			x, y, ok := w.dropTile(e, false, "item", "gold")
+			if !ok {
+				break
+			}
+			w.putGround(e.floor, x, y, "gold", "gold", 0, &ground{gold: 1})
+		}
+		x, y := e.x, e.y
+		e.stepTokens = 4
+		if !w.stepResidentBagRemedy(e, 1) || e.dropReturn == nil {
+			t.Error("did not step aside")
+			return
+		}
+		w.stepAIResident(e)
+		w.stepAIResident(e)
+		if e.x != x || e.y != y || e.dropReturn != nil || w.freeBagSlots(e) != 1 {
+			t.Error("expected one slot and original position before starting assist")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("preparation panicked")
 	}
 }

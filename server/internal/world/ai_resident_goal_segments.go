@@ -99,29 +99,55 @@ func (w *World) residentGoalCanClearBag(e *entity, d residentTrainingDestination
 	return ok
 }
 
-// Simulate dropItem in the same order as dropResidentBagJunk. Even a
-// vanishing item needs a free tile, but leaves it available for reuse.
+// The list belongs to one training segment. Recheck identity and all
+// protections before each drop, even when the same slot is reused.
+type residentGoalDrops struct {
+	route string
+	items map[*Item]bool
+}
+
 func (w *World) residentGoalCanDrop(e *entity, need int) bool {
 	short := need - w.freeBagSlots(e)
-	slots := w.residentGoalJunk(e)
-	if short <= 0 || len(slots) < short {
-		return false
+	return short > 0 && len(w.residentGoalJunk(e)) >= short
+}
+
+func (w *World) pendingGoalDrops(e *entity, d residentTrainingDestination) []int {
+	p := e.goalDrops
+	if p == nil || d.script == nil || p.route != d.script.ID {
+		return nil
 	}
-	free := 0
-	for _, m := range MOVE[:8] {
-		if w.tileFree(e.floor, e.x+m[0], e.y+m[1], "item", "gold") {
-			free++
+	short := d.script.MinFreeBag - w.freeBagSlots(e)
+	if short <= 0 {
+		return nil
+	}
+	var slots []int
+	for _, slot := range w.residentGoalJunk(e) {
+		if p.items[e.inv[slot]] {
+			slots = append(slots, slot)
 		}
 	}
-	for _, slot := range slots[:short] {
-		if free == 0 {
-			return false
-		}
-		if !w.itemDef(e.inv[slot]).VanishDrop {
-			free--
+	if len(slots) < short {
+		return nil
+	}
+	return slots[:short]
+}
+
+func (w *World) stepGoalDrops(e *entity, d residentTrainingDestination) {
+	if e.goalDrops == nil {
+		return
+	}
+	slots := w.pendingGoalDrops(e, d)
+	if len(slots) == 0 {
+		e.goalDrops = nil
+		return
+	}
+	item := e.inv[slots[0]]
+	if w.recordResidentJunkDrop(e, slots[:1], "途中丢弃%s，腾出背包空位") {
+		delete(e.goalDrops.items, item)
+		if len(slots) == 1 {
+			e.goalDrops = nil
 		}
 	}
-	return true
 }
 
 // prepareResidentGoalTraining runs the executor's departure checks before
@@ -148,15 +174,39 @@ func (w *World) prepareResidentGoalTraining(e *entity, d residentTrainingDestina
 		need := w.playerTrainingBagNeed(e, d)
 		why := d.name + " · " + detail + "，先腾出背包"
 		canDrop := w.residentGoalCanDrop(e, need)
-		if canDrop && !residentInTown(e) && w.dropResidentBagJunk(e) {
-			return false, true
+		if !canDrop || residentInTown(e) {
+			if sale, ok := w.residentGoalSale(e, need); ok && w.holdResidentSupply(e, []supplyLine{sale.supplyLine()}, "目标段准备："+detail+" · "+sale.describe(), nil, nil) {
+				w.recordAIProfile(e.aiActor, "目标段准备", why)
+				return false, true
+			}
 		}
-		if sale, ok := w.residentGoalSale(e, need); ok && w.holdResidentSupply(e, []supplyLine{sale.supplyLine()}, "目标段准备："+detail+" · "+sale.describe(), nil, nil) {
-			w.recordAIProfile(e.aiActor, "目标段准备", why)
-			return false, true
-		}
-		if canDrop && residentInTown(e) && w.dropResidentBagJunk(e) {
-			return false, true
+		if canDrop {
+			if w.dropResidentBagJunk(e) {
+				return false, true
+			}
+			if _, _, ok := w.dropTile(e, false, "item", "gold"); !ok {
+				// Defer only the route reserve. A feather purchase still needs a slot now.
+				if need == route.MinFreeBag && e.floor != d.floor {
+					p := &residentGoalDrops{route: route.ID, items: make(map[*Item]bool)}
+					for _, slot := range w.residentGoalJunk(e)[:need-w.freeBagSlots(e)] {
+						p.items[e.inv[slot]] = true
+					}
+					e.goalDrops = p
+					reason, _ := w.playerTrainingObstruction(e, d)
+					if reason == "" {
+						break
+					}
+					e.goalDrops = nil
+					if reason != assistReasonBagFull {
+						return false, false
+					}
+				}
+				if w.stepResidentBagRemedy(e, 1) {
+					return false, true
+				}
+				w.recordAIProfile(e.aiActor, "目标段准备", d.name+" · 地上满了，附近无法挪步")
+				return false, false
+			}
 		}
 		e.aiActor.resident.sharedGoalRetry = w.now().Add(residentGoalRetry)
 		w.recordAIProfile(e.aiActor, "辅助未启动", d.name+" · "+detail+"，当前无法通过出售或丢弃腾出足够空位")
@@ -181,6 +231,11 @@ func (w *World) startResidentGoalTraining(e *entity, d residentTrainingDestinati
 	if _, ok := w.playerTrainingDestination(d.script.ID); !ok {
 		return false
 	}
+	defer func() {
+		if e.aiActor.resident.sharedAssist == nil {
+			e.goalDrops = nil
+		}
+	}()
 	if ready, busy := w.prepareResidentGoalTraining(e, d); !ready {
 		return busy
 	}
@@ -191,6 +246,9 @@ func (w *World) startResidentGoalTraining(e *entity, d residentTrainingDestinati
 	if !w.startResidentSharedGoal(e, command, d.name, &goal) {
 		r.sharedGoalRetry = w.now().Add(residentGoalRetry)
 		return false
+	}
+	if e.goalDrops != nil {
+		w.recordAIProfile(e.aiActor, "目标段准备", d.name+" · 地上满了，边走边丢")
 	}
 	w.pauseResidentTraining(e)
 	note := d.name + " · " + goal.Describe()
