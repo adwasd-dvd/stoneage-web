@@ -16,6 +16,7 @@ import (
 const assistHelpPrompt = "诊断原生脚本当前受阻步骤。只根据给定的游戏事实，从 options 选一个 ID。条件未变且同一动作已失败时选择 keep 或 check。fill 只补当前步骤缺项，retry 只重新检查原步骤。禁止提出其他脚本、消耗授权或更改步骤。只返回 JSON 对象，goal 是所选 ID。"
 
 const assistHelpDeadline = 8 * time.Second
+const aiModelKindScriptHelp = "script_help"
 
 var assistHelpSequence atomic.Uint64
 

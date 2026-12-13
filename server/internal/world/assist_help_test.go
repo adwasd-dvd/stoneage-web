@@ -92,6 +92,12 @@ func TestScriptHelpPlayerPreviewsThenContinuesOriginal(t *testing.T) {
 			t.Fatal("preview spent gold or replaced the script")
 		}
 	})
+	w.AssistHelp(id, proto.AssistHelp{PauseID: pause, PreviewID: "previous-preview"})
+	w.Do(func() {
+		if e := w.players[id]; e.assistTask != original || e.char.Gold != 100000 {
+			t.Fatal("an older preview must never approve the current quote")
+		}
+	})
 	w.AssistHelp(id, proto.AssistHelp{PauseID: pause, PreviewID: preview.PreviewID})
 	w.AssistHelp(id, proto.AssistHelp{PauseID: pause, PreviewID: preview.PreviewID})
 	w.Do(func() {
@@ -107,6 +113,17 @@ func TestScriptHelpPlayerPreviewsThenContinuesOriginal(t *testing.T) {
 		if e.assistTask != original || original.state != "running" || e.char.Gold != 100000-facts.FillGold ||
 			w.contractItemCount(e, villageFeather) != 1 {
 			t.Fatal("the original script should resume after exactly one purchase")
+		}
+		for range 60 {
+			if e.assistTask == nil {
+				break
+			}
+			*now = now.Add(time.Second)
+			e.stepTokens = StepBurst
+			w.tickPlayerAssistTasks()
+		}
+		if original.result().State != assistTaskCompleted {
+			t.Fatalf("the resumed script must reach its native destination: %+v", original.result())
 		}
 	})
 }
