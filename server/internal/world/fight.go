@@ -156,6 +156,11 @@ func (w *World) startWildBattle(e *entity, a *data.EncountArea, mode wildEncount
 	if e.hasAngelEncounterProtection() {
 		return
 	}
+	// Route selection cannot protect a resident already inside a closed area.
+	// Check here so walking out and stationary encounter modes share the block.
+	if e.aiActor != nil && e.aiActor.owner == nil && w.residentDownBlocked(e, a.Index) {
+		return
+	}
 	if w.recoverBeforeWildEncounter(e) {
 		if e.aiActor != nil && e.aiActor.resident != nil {
 			_, state := e.fieldRecoveryPolicy()
