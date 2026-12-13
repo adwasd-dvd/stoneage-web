@@ -782,12 +782,8 @@ func TestTrainingCampaignPausesAfterNativeDefeat(t *testing.T) {
 	})
 }
 
-// A resident that boards the training transport to one stop and leaves again
-// before any battle there (recalled on landing, bag full on arrival) rode it
-// every few seconds in the #681 replays. Failed rides to the same stop back off,
-// so a resident that never fights there rides it a single-digit number of times
-// an hour; a ride that reaches a battle resets the count.
-func TestResidentTrainingRideBacksOffRepeatedFailedRides(t *testing.T) {
+func withTrainingRide(t *testing.T, check func(*World, *entity, func() int)) {
+	t.Helper()
 	w, _, _ := trainingCampaignTestWorld(t)
 	w.Do(func() {
 		w.rnd = rand.New(rand.NewPCG(681, 2))
@@ -807,8 +803,7 @@ func TestResidentTrainingRideBacksOffRepeatedFailedRides(t *testing.T) {
 		r.circuit, r.doorOffset, r.resupplied = &fishingCircuit, 0, true
 		resident.char.Level, resident.char.HP, resident.char.Gold, resident.noenemy = 124, -1, 0, 1
 		resident.setEventDone(4)
-		start := w.now()
-		now := start
+		now := w.now()
 		clock := w.now
 		w.now = func() time.Time { return now }
 		defer func() { w.now = clock }()
@@ -830,9 +825,77 @@ func TestResidentTrainingRideBacksOffRepeatedFailedRides(t *testing.T) {
 			return resident.floor
 		}
 
+		check(w, resident, ride)
+	})
+}
+
+func TestResidentTrainingRideFirstBattleUnload(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		free int
+	}{{"full", 0}, {"spare", 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			withTrainingRide(t, func(w *World, e *entity, ride func() int) {
+				if floor := ride(); floor != 60049 {
+					t.Fatalf("first floor %d", floor)
+				}
+				landed := w.now()
+				p := e.aiActor
+				stop := p.resident.trainingRide.last
+				e.inv = &inventory{}
+				for i := data.EquipSlots; i < data.ItemSlots-tc.free-1; i++ {
+					e.inv[i] = w.newItem(w.game.Items[1612])
+					e.inv[i].QuestReward = i >= data.EquipSlots+residentMeatReserve
+				}
+				noteResidentTrainingRideBattle([]*entity{e})
+				// Keep exactly the ration reserve before the first drop.
+				e.inv[data.ItemSlots-tc.free-1] = w.newItem(w.game.Items[1612])
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				if w.residentMeatOffer(e, p.resident.circuit.marketFloor, false).shop == nil {
+					t.Fatal("drop must be sellable")
+				}
+				before := len(p.history)
+				w.prepareAIResident(e)
+				unload := slices.ContainsFunc(p.history[before:], func(m aiActorMilestone) bool { return m.Text == "背包已满，有货可出售，回村卸货" })
+				if free := w.freeBagSlots(e); free != tc.free || unload != (tc.free == 0) || p.resident.returning != unload {
+					t.Fatalf("free=%d returning=%v history=%v", free, p.resident.returning, p.history[before:])
+				}
+				if !unload {
+					return
+				}
+				market := p.resident.circuit.marketFloor
+				offer := w.residentMeatOffer(e, market, false)
+				if offer.shop == nil {
+					t.Fatal("missing buyback offer")
+				}
+				w.placeOnFloor(e, market, offer.shop.x, offer.shop.y+1, 0)
+				if !w.sellResidentMeat(e) || w.freeBagSlots(e) != 1 {
+					t.Fatal("expected one slot after sale")
+				}
+				// Skip return travel and town actions. Measure boarding ticks only.
+				floor := ride()
+				t.Logf("floor=%d same stop=%v boarding=%v", floor, p.resident.trainingRide.last == stop, w.now().Sub(landed))
+				if floor == 0 {
+					t.Fatal("could not board after sale")
+				}
+			})
+		})
+	}
+}
+
+// A resident that boards the training transport to one stop and leaves again
+// before any battle there (recalled on landing, bag full on arrival) rode it
+// every few seconds in the #681 replays. Failed rides to the same stop back off,
+// so a resident that never fights there rides it a single-digit number of times
+// an hour; a ride that reaches a battle resets the count.
+func TestResidentTrainingRideBacksOffRepeatedFailedRides(t *testing.T) {
+	withTrainingRide(t, func(w *World, resident *entity, ride func() int) {
+		profile := resident.aiActor
+		r := profile.resident
+		start := w.now()
 		// Never fights on landing: sent straight back each time.
 		rides, floors := 0, map[int]int{}
-		for now.Sub(start) < time.Hour {
+		for w.now().Sub(start) < time.Hour {
 			if floor := ride(); floor != 0 {
 				rides++
 				floors[floor]++
