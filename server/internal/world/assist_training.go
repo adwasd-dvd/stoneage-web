@@ -267,12 +267,6 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	d := t.destination
 	transport := playerAssistTransport(d)
 	if transport && d.craft == nil && e.floor == d.floor && d.anchor.reached(e.x, e.y) {
-		// A pause before route selection has no numbered step. Require
-		// actual arrival from outside the destination on this same task.
-		if q := task.help.progress; q != nil && q.plan.Checkpoint.Step < 0 && q.plan.Checkpoint.Script == playerTrainingID(d) &&
-			(q.plan.Map != d.floor || !d.anchor.reached(q.plan.At[0], q.plan.At[1])) {
-			q.stats.Advanced++
-		}
 		w.finishPlayerAssistTask(e, "done", "已到站")
 		return
 	}
@@ -418,9 +412,8 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 			task.help.progress = nil
 		} else {
 			defer func() {
-				if task.help.progress == q && t.step == index+1 {
-					q.stats.Advanced++
-					task.help.progress = nil
+				if task.help.progress == q && t.step == index+1 && step.Action != activities.RouteWalk {
+					task.help.advance()
 				}
 			}()
 		}

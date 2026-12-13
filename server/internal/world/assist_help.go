@@ -79,6 +79,8 @@ type assistHelpRequest struct {
 }
 
 type assistHelpState struct {
+	unresolved *ScriptHelpStats // survives a failed fill or another pause until handback
+
 	progress        *assistHelpRequest
 	pauseID         string
 	checkpoint      assistHelpCheckpoint
@@ -243,6 +245,7 @@ func (w *World) askAssistHelp(e *entity, task *playerAssistTask) bool {
 		q.stats = &w.aiActors.scriptHelp.Resident
 	}
 	q.stats.Requested++
+	s.unresolved = q.stats
 	s.request = q
 	s.calls++
 	if actor == nil {
@@ -444,4 +447,64 @@ func (w *World) stepAssistHelpReturn(e *entity, fill *playerAssistTask) bool {
 	fill.sendStatus(e, "running", "补给已处理，返回原步骤的位置", false)
 	w.walkPlayerAssistRoute(e, fill, activities.Route{Floor: e.floor, At: activities.Point{goal.x, goal.y}, To: goal.exitFloor, Action: "walk"}, goal)
 	return true
+}
+
+// A second pause invalidates progress, but the resident may still hand
+// the unresolved request back to its planner.
+func (s *assistHelpState) advance() {
+	if q := s.progress; q != nil {
+		q.stats.Advanced++
+		s.progress = nil
+		s.unresolved = nil
+	}
+}
+
+// Called only after an actual movement by the script executor, including
+// paced steps between regular ticks. Never infer progress from a later tick.
+func (task *playerAssistTask) helpMoved(e *entity, route activities.Route, goal aiWaypoint, floor int) {
+	q := task.help.progress
+	if q == nil {
+		return
+	}
+	c := q.plan.Checkpoint
+	if t := task.training; t != nil {
+		d := t.destination
+		if c.Script != playerTrainingID(d) {
+			task.help.progress = nil
+			return
+		}
+		if c.Step < 0 && c.Action == "" {
+			if playerAssistTransport(d) && d.floor == e.floor && d.anchor.reached(e.x, e.y) &&
+				(q.plan.Map != d.floor || !d.anchor.reached(q.plan.At[0], q.plan.At[1])) {
+				task.help.advance()
+			}
+			return
+		}
+		if c.Step >= 0 && t.step != c.Step {
+			task.help.progress = nil
+			return
+		}
+	} else if task.waypoint != c.Step {
+		task.help.progress = nil
+		return
+	}
+	if c.Floor != floor || c.TargetFloor != route.To || c.Action != route.Action || c.Target != route.At {
+		task.help.progress = nil
+		return
+	}
+	if route.To != 0 && e.floor == route.To && floor != e.floor ||
+		route.To == 0 && e.floor == floor && goal.reached(e.x, e.y) && route.Action == "walk" {
+		task.help.advance()
+	}
+}
+
+func (w *World) useAssistHelpFeather(e *entity, task *playerAssistTask, slot int, item *Item, destination int) {
+	q := task.help.progress
+	if q != nil && (q.plan.Checkpoint != w.assistHelpCheckpoint(e, task) || e.floor == destination || q.plan.Checkpoint.TargetFloor != destination) {
+		task.help.progress = nil
+	}
+	w.useWarp(e, slot, w.itemDef(item))
+	if e.floor == destination {
+		task.help.advance()
+	}
 }

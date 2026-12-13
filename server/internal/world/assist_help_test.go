@@ -237,6 +237,9 @@ func TestScriptHelpResidentRetriesNativeStepAndDeduplicates(t *testing.T) {
 		if r.sharedAssistHandback.reason != assistReasonPath || r.sharedAssistHandback.id != task.training.destination.program.ID {
 			t.Error("planner did not receive the original route failure")
 		}
+		if got := w.aiActors.scriptHelp.Resident; got != (ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Executed: 1, Handback: 1}) {
+			t.Errorf("retry handback %+v", got)
+		}
 		if task.help.calls != 1 {
 			t.Errorf("calls after retry = %d, want 1", task.help.calls)
 		}
@@ -314,6 +317,9 @@ func TestScriptHelpResidentBuysOnceForRepeatedGap(t *testing.T) {
 		*now = now.Add(5 * time.Minute)
 		if w.stepResidentSharedAssist(e) || e.assistTask != nil || e.aiActor.resident.sharedAssist != nil {
 			t.Error("the repeated gap should return to the resident planner")
+		}
+		if got := w.aiActors.scriptHelp.Resident; got != (ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Executed: 1, Handback: 1}) {
+			t.Errorf("fill handback %+v", got)
 		}
 		if task.help.calls != 1 || e.char.Gold != startingGold-facts.FillGold {
 			t.Error("the repeated gap should leave one diagnosis and one purchase")
@@ -407,6 +413,55 @@ func TestScriptHelpCancelledPreviewCannotSpend(t *testing.T) {
 		e := w.players[id]
 		if got := w.aiActors.scriptHelp.Player; got != (ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1}) || e.assistTask != nil || e.char.Gold != 100000 {
 			t.Errorf("cancelled preview %+v", got)
+		}
+	})
+}
+
+func TestScriptHelpExternalArrivalDoesNotAdvance(t *testing.T) {
+	w, _, id, program, _ := gapPlayer(t, "external-arrival")
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: program.ID, Action: "start"})
+	w.Do(func() {
+		e := w.players[id]
+		task := e.assistTask
+		var stats ScriptHelpStats
+		task.help.progress = &assistHelpRequest{stats: &stats, plan: w.assistHelpPlan(e, task)}
+		task.help.progress.plan.Checkpoint = w.assistHelpCheckpoint(e, task)
+		d := task.training.destination
+		e.floor, e.x, e.y = d.floor, d.anchor.x, d.anchor.y
+		w.stepPlayerAssistTraining(e, task)
+		if task.state != "done" || stats.Advanced != 0 {
+			t.Errorf("external arrival %s %+v", task.state, stats)
+		}
+	})
+}
+
+func TestScriptHelpActivityWalkMovesPastCheckpointOnce(t *testing.T) {
+	w, _, id, program, now := gapPlayer(t, "activity-walk")
+	w.Do(func() {
+		e := w.players[id]
+		to := program.Contract.Produces.At.Anchor
+		route := activities.Route{Action: "walk", Floor: e.floor, At: to}
+		goal := aiWaypoint{x: to[0], y: to[1]}
+		task := &playerAssistTask{state: "running", hasRoute: true, route: route, goal: goal}
+		task.plan.ID = "walk-test"
+		e.assistTask = task
+		w.pausePlayerAssistTaskFor(e, assistReasonPath, "blocked")
+		var stats ScriptHelpStats
+		q := &assistHelpRequest{stats: &stats, plan: w.assistHelpPlan(e, task), choice: "retry"}
+		if !w.applyAssistHelp(e, task, q) {
+			t.Error("no retry")
+			return
+		}
+		for range 20 {
+			if goal.reached(e.x, e.y) {
+				break
+			}
+			*now = now.Add(time.Second)
+			e.stepTokens = StepBurst
+			w.walkPlayerAssistRoute(e, task, route, goal)
+		}
+		if !goal.reached(e.x, e.y) || stats.Executed != 1 || stats.Advanced != 1 || task.help.progress != nil {
+			t.Errorf("walk %+v", stats)
 		}
 	})
 }

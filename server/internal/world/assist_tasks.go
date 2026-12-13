@@ -737,15 +737,7 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 			w.pausePlayerAssistForItem(e, activities.ContractItem{Name: fmt.Sprintf("feather:%d", route.To)}, "缺少到目的地的羽毛")
 			return
 		}
-		q := task.help.progress
-		task.help.progress = nil
-		if q != nil && (q.plan.Checkpoint != w.assistHelpCheckpoint(e, task) || e.floor == route.To) {
-			q = nil
-		}
-		w.useWarp(e, slot, w.itemDef(item))
-		if q != nil && e.floor == route.To {
-			q.stats.Advanced++
-		}
+		w.useAssistHelpFeather(e, task, slot, item, route.To)
 		if e.floor != route.To {
 			w.pausePlayerAssistTask(e, "原生羽毛未能到达预定地点")
 		}
@@ -943,6 +935,7 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 	_, portal := w.game.WarpAt(floor, nx, ny)
 	w.movePlayer(e, x, y, dir)
 	if e.floor != floor || e.x != x || e.y != y {
+		task.helpMoved(e, route, goal, floor)
 		if portal && paced {
 			task.path = nil
 		} else {
