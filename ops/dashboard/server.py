@@ -323,6 +323,44 @@ def resident_profile(saved, names):
     return profile
 
 
+def human_interactions(score):
+    """The daily peer counter covers trade and team events before scoring caps."""
+    peers = score.get("peers")
+    day = score.get("day")
+    if not isinstance(peers, dict) or not isinstance(day, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day):
+        return None
+    counts = [n for key, n in peers.items() if re.fullmatch(r"human:[1-9][0-9]*", key)
+              and type(n) is int and 0 < n < 2**31]
+    return {"day": day, "characters": len(counts), "events": sum(counts)}
+
+
+def exchange_receipts(ledger, names):
+    """Last five settled exchanges, independent of offers and refusals in the event log."""
+    entries = ledger.get("entries")
+    if not isinstance(entries, list):
+        return []
+    receipts = []
+    for entry in reversed(entries):
+        if not isinstance(entry, dict) or entry.get("kind") not in ("item", "pet"):
+            continue
+        if not all(type(entry.get(k)) in (int, float) and abs(entry[k]) <= 2**53 - 1
+                   for k in ("at", "id", "price", "before", "after")):
+            continue
+        if entry["price"] < 0 or entry["id"] <= 0 or not 0 < entry["at"] < 253402300800:
+            continue
+        receipt = {k: entry[k] for k in ("at", "kind", "price", "id", "before", "after")}
+        for key in ("grade", "trigger", "decider"):
+            if isinstance(entry.get(key), str):
+                receipt[key] = entry[key]
+        item_id = entry["id"] if entry["kind"] == "item" else entry.get("box")
+        if type(item_id) is int and item_id in names:
+            receipt["name"] = names[item_id]
+        receipts.append(receipt)
+        if len(receipts) == 5:
+            break
+    return receipts
+
+
 def game_saves(path):
     """Read only AI profiles from the 8801 game's SQLite database."""
     if not path.is_file():
@@ -349,16 +387,19 @@ def game_saves(path):
                 ledger = actor.get("aiBehaviorLedger") or {}
                 resident["BehaviorSpent"] = ledger.get("spent", 0)
                 resident["BehaviorExchanges"] = ledger.get("counts") or {}
+                resident["ExchangeReceipts"] = exchange_receipts(ledger, names)
                 # Net of exchange spending (#531), matching the game's ranking score.
                 resident["TotalPoints"] = ((resident["aiTrainingPoints"] or 0) + (resident["aiHelpPoints"] or 0)
                                            + resident["MilestonePoints"] + resident["TradePoints"]
                                            - resident["BehaviorSpent"])
                 score = ledger.get("score")
                 if score:
+                    resident["HumanInteractions"] = human_interactions(score)
                     # Score v2 (#552): the balance starts at 500 each life.
                     resident["TotalPoints"] = (score.get("start", 0) + score.get("points", 0)
                                                - resident["BehaviorSpent"])
-                    resident["ScoreBook"] = {"earned": score.get("earned", 0), "lost": score.get("lost", 0),
+                    resident["ScoreBook"] = {"start": score.get("start", 0),
+                                             "earned": score.get("earned", 0), "lost": score.get("lost", 0),
                                              "lastEarn": score.get("lastEarn"),
                                              "legacy": (score.get("legacy") or {}).get("net")}
                 behavior = actor.get("aiBehaviorScore")
@@ -517,14 +558,33 @@ REBIRTH = re.compile(r"第\s*(\d+)\s*(?:次转生|转)")
 NET_GOLD = re.compile(r"净收益\s*([+-]?[\d,]+)\s*石币")
 
 
+# Match only game-generated milestones. Generic summons, help and companion
+# scoring can also be triggered by other residents. Never copy peer or chat text.
+HUMAN_MILESTONES = {
+    ("组队", "响应玩家邀请，加入练级队"): "joined",
+    ("学习", "跟随真人走过原生公共路线，获胜并得到经验后记入共用路线"): "learned",
+    ("陪练回队", "原真人在等待期内再次召集，同一陪练回来会合"): "returned",
+}
+
+
 def resident_story(events):
     """Fold a resident's full history into a level curve and one summary per day."""
     curve, days, order = [], {}, []
+    cooperation = {"counts": {}, "recent": []}
     trans = level = None
     pet = None
     rebirth = False
     for event in events:
         at, kind, text = event.get("at") or 0, event.get("kind") or "", event.get("text") or ""
+        action = HUMAN_MILESTONES.get((kind, text))
+        if kind == "陪练生成" and re.fullmatch(r"为 Lv\.[0-9]+ 真人召集临时生成，用完收回", text):
+            action = "created"
+        if action:
+            counts = cooperation["counts"]
+            counts[action] = counts.get(action, 0) + 1
+            cooperation["recent"].append({"at": at, "action": action})
+            if len(cooperation["recent"]) > 10:
+                cooperation["recent"].pop(0)
         if kind == "存档基线":
             m = re.search(r"Lv\.(\d+)\s*·\s*(\d+)\s*转", text)
             if m:
@@ -591,7 +651,8 @@ def resident_story(events):
         d["stuck_reasons"] = sorted(d["stuck_reasons"].items(), key=lambda item: -item[1])[:3]
         d["highlights"] = d["highlights"][-200:]
         summary.append(d)
-    return {"curve": curve, "days": summary[::-1]}
+    cooperation["recent"].reverse()
+    return {"curve": curve, "days": summary[::-1], "cooperation": cooperation}
 
 
 WORK_REPO = "adwasd-dvd/stoneage-web"
@@ -830,6 +891,7 @@ def resident_financial_interactions(path, residents):
 # bbs:post:<line>:<board>:<slot>; this page turns them into plain Chinese.
 BBS_BOARDS = (
     ("train", "练级情报", "居民实测过的练级点：在哪里、适合几级、每分钟多少经验，以及别的居民照着去试的结果"),
+    ("experience", "任务攻略", "居民补给后在原任务中验证过的步骤。采用前请核对脚本版本、地点、身上道具、背包与商店报价。"),
     ("trade", "交易", "居民摆摊时发帖：在哪里、卖什么、标价多少"),
     ("team", "组队", "居民组成练级队时发帖：在哪里、几个人、等级范围"),
     ("help", "求助", "居民请人帮忙时发帖：挑战首领找援手，或缺回复药请求补给"),
@@ -921,7 +983,46 @@ def bbs_adoption(row):
     }
 
 
+def bbs_experience_post(post, now):
+    """Expose guide fields and aggregate outcomes from the anonymous board."""
+    exp = post.get("experience")
+    if not isinstance(exp, dict) or not isinstance(exp.get("key"), dict):
+        raise ValueError("malformed experience guide")
+    key = exp["key"]
+    revision = key.get("revision")
+    revision = revision[:12] if isinstance(revision, str) and re.fullmatch(r"[0-9a-f]{64}", revision) else "未知"
+    good, fail = (max(0, bbs_int(post.get(field))) for field in ("succeeded", "failed"))
+    created = bbs_int(post.get("created"))
+    stale = now - created >= BBS_FRESH or created > now or key.get("version") != 1 or revision == "未知"
+    if stale:
+        status = "攻略已过期或版本不可用"
+    elif fail >= 2:
+        status = "多次复验失败"
+    elif exp.get("reliable") is True and good >= 2:
+        status = "两名以上居民独立验证"
+    elif good == 1 and fail == 0:
+        status = "单次实绩，待独立复验"
+    else:
+        status = "需要重新核对"
+    minimum = 5 * max(0, bbs_int(key.get("levelBand"))) + 1
+    return {
+        "id": bbs_int(post.get("id")), "line": bbs_int(post.get("line")), "created": created,
+        "author": "匿名居民", "title": f"缺少 {exp.get('itemName') or '指定道具'} ×{bbs_int(key.get('count'))}",
+        "facts": [
+            f"脚本 {key.get('program') or '未知'} 第 {bbs_int(key.get('step'))} 步 · 版本 {revision}",
+            f"{exp.get('floorName') or '未知地图'} · 样本等级 {minimum}–{minimum + 4}",
+            f"在 {exp.get('shopFloorName') or '对应地图'} 的原生商店补给后，用于原任务",
+            f"实测花费 {bbs_number(exp.get('minCost'))}–{bbs_number(exp.get('maxCost'))} 石币",
+        ],
+        "stale": stale, "event": False, "experienceStatus": status, "adopted": max(0, good + fail - 1),
+        "results": {"good": good, "poor": 0, "fail": fail},
+        "summary": f"原步骤推进 {good} 次，复验失败 {fail} 次", "adoptions": [],
+    }
+
+
 def bbs_view(post, now):
+    if post.get("board") == "experience":
+        return bbs_experience_post(post, now)
     adopted = bbs_int(post.get("adopted"))
     counts = {key: bbs_int(post.get(field)) for key, field in
               (("good", "succeeded"), ("poor", "poor"), ("fail", "failed"))}
@@ -1049,6 +1150,22 @@ def model_usage_total(lines):
     }
 
 
+def resident_snapshot(saved, live):
+    actor = {**saved, **live, "aiMount": live["Mount"]}
+    # A live exchange can precede its save. Keep the same cut for the
+    # balance, spending, tier counts and receipts shown in the book.
+    if "TotalPoints" in saved:
+        actor["BehaviorSpent"] = saved["BehaviorSpent"]
+        actor["BehaviorExchanges"] = saved["BehaviorExchanges"]
+    elif live.get("BehaviorScore") is not None:
+        score = live["BehaviorScore"]
+        actor["TotalPoints"] = score["balance"]
+        actor["ScoreBook"] = score
+        actor["BehaviorSource"] = "live"
+        actor.setdefault("BehaviorExchanges", {})
+    return actor
+
+
 def game_world(path):
     game = dict(game_saves(path))
     game["financial_interactions"] = resident_financial_interactions(path, game["residents"])
@@ -1067,7 +1184,7 @@ def game_world(path):
     ], "spend_funnel": spend_funnel(live["lines"]), "work_blocks": work_blocks(live["lines"]),
         "model_usage_total": model_usage_total(live["lines"])}
     game["residents"] = [
-        {**profiles.get(actor["Profile"], {}), **actor, "aiMount": actor["Mount"]}
+        resident_snapshot(profiles.get(actor["Profile"], {}), actor)
         for line in live["lines"] for actor in line["residents"]
     ]
     return game
@@ -1194,7 +1311,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error(404)
                 return
             if view == "story":
-                archive = {"profile": profile, **resident_story(archive.get("events") or [])}
+                archive = {"profile": profile, "has_archive": archive.get("has_archive", False),
+                           **resident_story(archive.get("events") or [])}
             data = json.dumps(archive, ensure_ascii=False, indent=2).encode()
             mime = "application/json"
             if not money and view != "story":

@@ -15,6 +15,8 @@ const (
 )
 
 type aiResident struct {
+	experienceDraft *experienceScriptDraft
+
 	bbsTallies                   map[residentBBSSpotKey]*residentBBSTally // evidence toward forum posts (#525, #651)
 	bbsField                     *residentBBSFieldRun                     // field battles outside training windows (#651)
 	bbsFieldStart                residentBBSFieldStart
@@ -146,7 +148,7 @@ type aiResident struct {
 	nextLootCheck, nextPublicReply               time.Time
 	nextPetResourceCheck                         time.Time
 	nextVendorOpen, nextVendorBuy, vendorUntil   time.Time
-	stallWalk                                    int // 为找摆摊位置已走的步数（#658）
+	stallWalk                                    int                 // 为找摆摊位置已走的步数（#658）
 	listedSince                                  map[*Item]time.Time // stall listing clocks (#646)
 	helpApproachUntil                            time.Time
 	activityFloor, activityWaypoint              int
@@ -159,6 +161,8 @@ type aiResident struct {
 	sharedGoalRetry                              time.Time
 	scriptExperience                             map[string]residentScriptExperience
 	scriptSkipNotes                              map[string]time.Time
+	prepTrip                                     *residentPrepTrip // a purchase in another village (#683)
+	earnGoal                                     *residentEarnGoal // gold to earn before a quest (#683)
 	nextScriptTrial                              time.Time
 	lastScript                                   string
 	lastScriptUntil                              time.Time
@@ -289,6 +293,7 @@ func (w *World) startAIResident(p *aiActorProfile) {
 }
 
 func (w *World) stepAIResident(e *entity) {
+	w.expireResidentSupplyExperience(e)
 	p, r := e.aiActor, e.aiActor.resident
 	r.activity = ""
 	// The retry probe is checked before any controller can take over.
@@ -333,6 +338,9 @@ func (w *World) stepAIResident(e *entity) {
 		return
 	}
 	if r.jiajiaCrystalRetreat != nil && w.travelAIResident(e) {
+		return
+	}
+	if r.prepTrip != nil && w.stepResidentPrepTrip(e) {
 		return
 	}
 	// A resident that bounced through the village gate waits inside until
@@ -582,6 +590,9 @@ func (w *World) stepAIResident(e *entity) {
 			return
 		}
 		w.chooseResidentIntent(e)
+		if w.stepResidentLedgerPlanner(e) {
+			return
+		}
 		if w.stepResidentSelectedSkill(e) {
 			return
 		}
@@ -915,13 +926,30 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			}
 			// Check the requirements before the program starts: prepare
 			// what can be prepared, skip the program otherwise.
-			remedies, blocked := w.residentScriptPreparation(e, program)
+			checkpoint := w.residentItemContinuation(e, program)
+			prepare := w.residentScriptPreparation
+			if checkpoint != nil {
+				prepare = w.residentInterruptedPreparation
+			}
+			remedies, blocked := prepare(e, program)
 			if blocked != nil {
+				w.commitResidentGoldGap(e, program.Title, blocked)
 				w.noteResidentScriptSkip(e, program, blocked)
 				return false
 			}
 			if len(remedies) > 0 {
-				return w.prepareResidentScript(e, program, remedies[0])
+				return w.prepareResidentScriptRemedies(e, program, remedies)
+			}
+			if checkpoint != nil {
+				if w.residentGapScript(e) != program {
+					return false
+				}
+				run := checkpoint.run
+				e.aiActor.resident.workLedger.Resume.checkpoint = nil
+				run.retries, run.retryReason, run.backtrack = 0, "", true
+				e.aiActor.resident.script = run
+				w.aiActors.activeScriptTrials++
+				return w.stepResidentScript(e)
 			}
 			if !start.reached(e.x, e.y) {
 				e.aiActor.goal = "走去脚本入口 · " + program.Title

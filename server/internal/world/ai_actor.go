@@ -97,7 +97,8 @@ type aiActorRoster struct {
 	waitEscalations                                       ResidentWaitEscalations
 	spotDiag                                              map[string]uint64 // measured-spot outcomes of settled training windows (#525)
 	decisionPoint                                         bool
-	workLedger                                            residentLedgerMode      // #615
+	workLedger                                            residentLedgerMode // #615
+	ledgerPlanner                                         bool
 	workLedgerStats                                       ResidentWorkLedgerStats // #615, aggregate only
 	dangerRetry                                           bool
 	decisions                                             ResidentDecisionStats

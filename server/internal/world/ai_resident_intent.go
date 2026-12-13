@@ -175,6 +175,12 @@ func (w *World) chooseResidentIntent(e *entity) {
 	r.nextIntent = now.Add(30 * time.Second)
 	state := w.residentDecisionState(e)
 	ranking := w.rankResidentActions(e, state)
+	if w.residentLedgerPlannerEnabled() && r.workLedger != nil && !r.workLedger.fromPreviousLife(e) &&
+		w.residentLedgerPlanReady(e, r.workLedger) {
+		if i := w.residentLedgerPlanWishBid(e, r.workLedger, r.workLedger.residentLedgerPlanPreferredWish(), ranking, state); i > 0 {
+			promoteResidentLedgerBid(ranking, i)
+		}
+	}
 	if w.setResidentIntentRanking(e, ranking[0].Goal, ranking[0].Reason, ranking, &state) {
 		w.aiActors.ruleDecisions++
 	}
@@ -284,11 +290,11 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			}
 			var bid residentChoice
 			if step, ok := w.residentActivityStep(e, plan); ok && step.Blocked == "" {
-				if _, blocked := w.residentActivityStartCheck(e, plan, step); blocked != nil {
+				if _, blocked := w.residentActivityStartCheck(e, plan, step); blocked != nil && (blocked.Kind != shortfallGold || !w.canBidToEarn(e)) {
 					continue // the route ahead has a gap nothing fills (#660)
 				}
 				bid = w.residentQuestOpportunity(e, plan, step, state)
-			} else if quote, ok := w.residentQuestTravelQuote(e, plan); ok {
+			} else if quote, ok := w.residentQuestTravelQuote(e, plan); ok || quote.goldGap != nil && w.canBidToEarn(e) {
 				bid = w.residentQuestOpportunity(e, plan, activities.Step{Phase: "accept", Target: activities.Route{
 					At: activities.Point{e.x, e.y},
 				}}, state)
@@ -495,6 +501,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 				}
 			}
 			bid.Factors = append(bid.Factors, residentScoreFactor{label, delta})
+		}
+		if factor, ok := w.residentEarnFactor(e, choice.goal); ok {
+			bid.Factors = append(bid.Factors, factor)
 		}
 		if preference := r.disposition.scoreAdjustment(choice.goal); preference != 0 {
 			bid.Factors = append(bid.Factors, residentScoreFactor{"性格偏好", preference})

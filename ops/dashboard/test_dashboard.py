@@ -27,6 +27,56 @@ class MemoryHandler(dashboard.Handler):
 
 
 class DashboardTest(unittest.TestCase):
+    def test_career_books_join_by_profile_and_only_show_settled_exchanges(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "saserver-ai.db"
+            keys = ["ai-player:v1:1:a", "ai-player:v1:1:b"]
+            entry = {"kind": "pet", "grade": "B", "at": 88, "id": 32, "price": 60,
+                     "before": 580, "after": 520, "private": "omit"}
+            ledger = {"spent": 60, "counts": {"pet:B": 1}, "entries": [entry],
+                      "score": {"start": 500, "points": 80, "earned": 90, "lost": 10}}
+            with closing(sqlite3.connect(path)) as db:
+                db.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
+                db.executemany("INSERT INTO kv VALUES (?, ?)", [
+                    (keys[0], json.dumps({"aiBehaviorLedger": ledger})),
+                    (keys[1], json.dumps({"aiHistory": [{"kind": "行为分兑换", "text": "暂不换"}]}))])
+                db.commit()
+            (root / "unified-world").touch()
+            work = {"interrupted": "待接回", "blocked": [{"reason": "缺道具"}]}
+            residents = [{"Profile": keys[1], "Mount": ""}, {"Profile": keys[0], "Mount": "", "WorkLedger": work}]
+            status = {"updated": int(time.time()), "lines": [{"residents": residents}]}
+            (root / "resident-world.json").write_text(json.dumps(status))
+            other, actor = dashboard.game_world(path)["residents"]
+            self.assertEqual(actor["WorkLedger"], work)
+            self.assertEqual(actor["TotalPoints"], 520)
+            self.assertEqual(actor["ScoreBook"]["start"], 500)
+            self.assertEqual(actor["BehaviorExchanges"], {"pet:B": 1})
+            self.assertEqual(actor["ExchangeReceipts"][0]["after"], 520)
+            self.assertNotIn("private", actor["ExchangeReceipts"][0])
+            self.assertEqual(other["ExchangeReceipts"], [])
+            self.assertNotIn("WorkLedger", other)
+
+    def test_live_spending_never_overlays_an_older_saved_balance(self):
+        saved = {"TotalPoints": 520, "BehaviorSpent": 0, "BehaviorExchanges": {}, "ExchangeReceipts": []}
+        live = {"Mount": "", "BehaviorSpent": 100, "BehaviorExchanges": {"pet:B": 1},
+                "BehaviorScore": {"balance": 420, "earned": 25, "lost": 5}}
+        actor = dashboard.resident_snapshot(saved, live)
+        self.assertEqual((actor["TotalPoints"], actor["BehaviorSpent"], actor["BehaviorExchanges"]), (520, 0, {}))
+        fresh = dashboard.resident_snapshot({}, live)
+        self.assertEqual((fresh["TotalPoints"], fresh["BehaviorSpent"], fresh["BehaviorSource"]), (420, 100, "live"))
+        self.assertEqual(fresh["ScoreBook"]["earned"], 25)
+        self.assertNotIn("ExchangeReceipts", fresh)
+
+    def test_receipts_are_bounded_newest_first_and_distinguish_pet_ids(self):
+        entries = [dict(kind="item", id=12, at=i, price=1, before=10, after=9) for i in range(6)]
+        entries.extend([dict(entries[0], kind="pet", at=6), None, {"kind": "item"}, dict(entries[0], price=10**400)])
+        receipts = dashboard.exchange_receipts({"entries": entries}, {12: "羽毛"})
+        self.assertEqual([r["at"] for r in receipts], [6, 5, 4, 3, 2])
+        self.assertNotIn("name", receipts[0])
+        self.assertEqual(receipts[1]["name"], "羽毛")
+        self.assertEqual(dashboard.exchange_receipts({"entries": "bad"}, {}), [])
+
     def test_model_budget_alert_uses_the_cross_line_total(self):
         # #622 review: two lines at $25 each are $50 a month, over the $40 budget.
         lines = [{"model_usage": {"cost_today_usd": 0.8, "projected_month_usd": 25.0, "usage_spike": False}}
@@ -464,7 +514,7 @@ class DashboardTest(unittest.TestCase):
                 ])
             forum = dashboard.resident_forum(path, now)
         self.assertTrue(forum["available"])
-        self.assertEqual([b["name"] for b in forum["boards"]], ["练级情报", "交易", "组队", "求助", "闲聊"])
+        self.assertEqual([b["name"] for b in forum["boards"]], ["练级情报", "任务攻略", "交易", "组队", "求助", "闲聊"])
         train = forum["boards"][0]
         self.assertEqual((train["count"], [p["id"] for p in train["posts"]]), (2, [3, 1]))
         first, second = train["posts"]
@@ -513,6 +563,33 @@ class DashboardTest(unittest.TestCase):
                          ("渔村外 (1,2) · 组成 2 人练级队", ["发帖时 Lv20", "队员 Lv19–20"], False))
         self.assertEqual(boards["help"]["posts"][0]["title"], "未知地图 (0,0) · 居民帖子")
         self.assertNotIn("ai-player:", json.dumps(forum))
+
+    def test_resident_forum_experience_is_anonymous_and_versioned(self):
+        now = 1_800_000_000
+        post = {"id": 1, "line": 1, "board": "experience", "created": now - 10, "authorName": "private-author",
+                "adoptions": [{"readerName": "private-reader"}], "succeeded": 1,
+                "experience": {"itemName": "精灵羽毛", "floorName": "渔村", "shopFloorName": "渔村",
+                               "minCost": 7500, "maxCost": 7500,
+                               "key": {"version": 1, "revision": "a" * 64, "program": "route-feather",
+                                       "step": 3, "levelBand": 3, "count": 1}}}
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "test.db"
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
+                db.execute("INSERT INTO kv VALUES (?, ?)", ("bbs:post:1:experience:001", json.dumps(post)))
+            forum = dashboard.resident_forum(path, now)
+        guide, = next(board["posts"] for board in forum["boards"] if board["id"] == "experience")
+        self.assertEqual(guide["author"], "匿名居民")
+        self.assertEqual(guide["experienceStatus"], "单次实绩，待独立复验")
+        self.assertIn("实测花费 7,500–7,500 石币", guide["facts"])
+        self.assertNotIn("private-", json.dumps(guide))
+        post["succeeded"], post["experience"]["reliable"] = 2, True
+        self.assertEqual(dashboard.bbs_view(post, now)["experienceStatus"], "两名以上居民独立验证")
+        post["failed"] = 2
+        self.assertEqual(dashboard.bbs_view(post, now)["experienceStatus"], "多次复验失败")
+        self.assertTrue(dashboard.bbs_view(post, now + dashboard.BBS_FRESH)["stale"])
+        post["experience"]["key"]["version"] = 0
+        self.assertTrue(dashboard.bbs_view(post, now)["stale"])
 
     def test_resident_forum_tolerates_corrupt_adoption_rows(self):
         now = 1_800_000_000
@@ -667,6 +744,29 @@ class DashboardTest(unittest.TestCase):
 
 
 class ResidentStoryTest(unittest.TestCase):
+    def test_cooperation_matches_exact_milestones_without_peer_or_private_text(self):
+        events = [{"at": 1, "kind": "组队", "text": "响应第 1 级召集并在渔村入队"},
+                  {"at": 2, "kind": "私信", "text": "响应玩家邀请，加入练级队"},
+                  {"at": 3, "kind": "陪玩", "text": "陪真人玩满 30 分钟 · 行为分 +20"},
+                  {"at": 4, "kind": "组队", "text": "响应玩家邀请，加入练级队", "peer": "private"},
+                  {"at": 5, "kind": "学习", "text": "跟随真人走过原生公共路线，获胜并得到经验后记入共用路线"},
+                  {"at": 6, "kind": "陪练生成", "text": "为 Lv.12 真人召集临时生成，用完收回"},
+                  {"at": 7, "kind": "陪练回队", "text": "原真人在等待期内再次召集，同一陪练回来会合"}]
+        data = dashboard.resident_story(events)["cooperation"]
+        self.assertEqual(data["counts"], dict(joined=1, learned=1, created=1, returned=1))
+        self.assertEqual(data["recent"][-1], {"at": 4, "action": "joined"})
+        self.assertNotIn("private", json.dumps(data))
+        many = dashboard.resident_story([dict(events[3], at=i) for i in range(18)])["cooperation"]
+        self.assertEqual(many["counts"], {"joined": 18})
+        self.assertEqual([e["at"] for e in many["recent"]], list(range(17, 7, -1)))
+
+    def test_human_interactions_exposes_only_daily_totals(self):
+        score = {"day": "2026-12-13", "peers": {"human:3": 5, "human:9": 2, "human:0": 7,
+                 "human:19": True, "human:90": -1, "human:private": 3, "ai-player:v1:x": 98}}
+        self.assertEqual(dashboard.human_interactions(score),
+                         {"day": "2026-12-13", "characters": 2, "events": 7})
+        self.assertIsNone(dashboard.human_interactions({}))
+
     def test_rebirth_drops_curve_at_rebirth_time(self):
         events = [
             {"at": 100, "kind": "存档基线", "text": "开始记录履历 · Lv.101 · 0 转 · 原存档宠物：甲"},

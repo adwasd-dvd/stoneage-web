@@ -19,6 +19,11 @@ func (w *World) AssistCatalog(charID int) {
 		entries := []proto.AssistScript{w.playerAssistRebirthEntry(e)}
 		entries = append(entries, w.playerCaveCampaignEntry(e), w.playerHeroCampaignEntry(e))
 		entries = append(entries, w.playerCareEntry(e, careClinic), w.playerCareEntry(e, careCharm), w.playerSupplyEntry(e))
+		if w.experienceLearningEnabled() {
+			for _, script := range w.experienceScripts {
+				entries = append(entries, w.experienceScriptEntry(e, script))
+			}
+		}
 		for _, journey := range w.learnedJourneys {
 			if journey.Practice == nil {
 				entries = append(entries, w.playerJourneyEntry(e, journey))

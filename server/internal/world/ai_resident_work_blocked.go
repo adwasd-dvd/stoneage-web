@@ -56,13 +56,30 @@ const (
 	residentBlockPausePrefix  = "受阻："
 )
 
+// In-memory only. A paused useitem can continue on its interruption map
+// without making that map a valid start for a new script.
+type residentItemCheckpoint struct {
+	run   *residentScriptRun
+	floor int
+}
+
+func (c *residentItemCheckpoint) valid(e *entity, p *activities.Script, now time.Time) bool {
+	return c != nil && c.floor == e.floor && c.run.script == p && now.Before(c.run.expires)
+}
+
+func (w *World) residentInterruptedPreparation(e *entity, p *activities.Script) ([]residentScriptRemedy, *scriptShortfall) {
+	req := p.Requirements()
+	return w.residentShortfallRemedies(e, w.residentRemedySource(e), p.Title, w.contractShortfalls(e, req), req.Items, req.Pet)
+}
+
 // residentWorkBlock is one blocked goal.
 type residentWorkBlock struct {
-	Key    string      `json:"key"`
-	Title  string      `json:"title"`
-	Reason string      `json:"reason"`
-	Detail string      `json:"detail,omitempty"`
-	Bid    residentBid `json:"bid"`
+	checkpoint *residentItemCheckpoint
+	Key        string      `json:"key"`
+	Title      string      `json:"title"`
+	Reason     string      `json:"reason"`
+	Detail     string      `json:"detail,omitempty"`
+	Bid        residentBid `json:"bid"`
 	// Since is the first block of this episode, At the start of the current
 	// block, RetryAfter its end. Released is set when the wait ended without
 	// the gap closing; the record stays so a new failure waits longer.
@@ -204,6 +221,39 @@ func residentBlockReasonFor(reason string) string {
 	return ""
 }
 
+// Only hand off a missing useitem operand that the ledger can actually
+// replenish. Native quest and freight controllers retain their own recovery.
+func (w *World) residentScriptCanHandBackMissingItem(e *entity, run *residentScriptRun, reason string) bool {
+	if w.residentLedgerMode() != residentLedgerOn || run.pc < 0 || run.pc >= len(run.script.Code) ||
+		w.aiActors.scripts[run.entryID] != run.script || residentBlockReasonFor(reason) != residentBlockItem {
+		return false
+	}
+	line := run.script.Code[run.pc]
+	if scriptArg(line, 0) != "useitem" {
+		return false
+	}
+	work := w.residentCurrentWork(e)
+	l := e.aiActor.resident.workLedger
+	if !work.Resumable || work.Bid.Goal != "script" || l == nil || l.fromPreviousLife(e) {
+		return false
+	}
+	if entry := l.find(residentTierShort, work.Key); entry == nil || residentWorkClosed(entry.Status) {
+		return false
+	}
+	name := scriptArg(run.args(e, line[1:]), 0)
+	if _, item := w.residentScriptNamedItem(e, name); name == "" || item != nil {
+		return false
+	}
+	remedies, _ := w.residentInterruptedPreparation(e, run.script)
+	for _, remedy := range remedies {
+		if remedy.shortfall.Kind == shortfallItem {
+			// The ledger records the first missing contract item.
+			return remedy.shortfall.Item.Name == name
+		}
+	}
+	return false
+}
+
 // residentShortfallBlock maps a contract shortfall to a block.
 func residentShortfallBlock(s *scriptShortfall) (string, residentWorkNeed) {
 	switch s.Kind {
@@ -253,7 +303,7 @@ func (w *World) residentBattlePetLevel(e *entity) int {
 }
 
 // blockResidentWork records that a goal is blocked. While the block holds, a
-// repeated report only refreshes the detail; a report after the release is a
+// real obstacle supersedes a record-only observation; a report after the release is a
 // new failure and waits twice as long.
 func (w *World) blockResidentWork(e *entity, key, reason, detail string, need residentWorkNeed) *residentWorkBlock {
 	if w.residentLedgerMode() == residentLedgerOff || key == "" || residentBlockReasonNames[reason] == "" ||
@@ -265,8 +315,22 @@ func (w *World) blockResidentWork(e *entity, key, reason, detail string, need re
 	detail = residentLedgerShort(detail)
 	b := l.block(key)
 	if b != nil && b.blocked(now) {
-		b.Detail = detail
-		return b
+		if !residentBlockRecordOnly(b.Reason) || residentBlockRecordOnly(reason) {
+			if b.Reason == reason {
+				b.Detail = detail
+				if need.Gold > 0 && b.NeedGold == 0 {
+					b.Fill = false
+					b.NeedGold = need.Gold
+				}
+				if need.Count > 0 && b.NeedCount == 0 {
+					b.Fill = false
+					b.NeedItem, b.NeedCount = need.Item, need.Count
+				}
+			}
+			return b
+		}
+		// Settle the observation below without charging its backoff to the real failure.
+		b.Failures = 0
 	}
 	if b != nil && b.Released.IsZero() {
 		// Its time came but no observation settled it yet (the goal was
@@ -291,6 +355,7 @@ func (w *World) blockResidentWork(e *entity, key, reason, detail string, need re
 		l.Blocked = append(l.Blocked, residentWorkBlock{Key: key, Since: now})
 		b = &l.Blocked[len(l.Blocked)-1]
 	}
+	b.checkpoint = nil
 	b.Failures++
 	wait := residentBlockRetry(b.Failures)
 	b.Reason, b.Detail, b.At, b.RetryAfter, b.Released = reason, detail, now, now.Add(wait), time.Time{}
@@ -361,7 +426,11 @@ func (w *World) endResidentWorkBlock(e *entity, l *residentWorkLedger, b *reside
 		return
 	}
 	stats.FillersClosed++
-	frame := f.Frame
+	w.queueResidentGapResume(e, l, f.Frame, now, b.Reason)
+}
+
+func (w *World) queueResidentGapResume(e *entity, l *residentWorkLedger, frame residentWorkFrame, now time.Time, reason string) {
+	stats := &w.aiActors.workLedgerStats
 	// The line may have left the short slots meanwhile (fillers take slots
 	// too); the frame still names the goal.
 	if x := l.entry(frame.Entry); !frame.Resumable || x != nil && residentWorkClosed(x.Status) {
@@ -372,6 +441,13 @@ func (w *World) endResidentWorkBlock(e *entity, l *residentWorkLedger, b *reside
 	// same observation) is not overwritten: this one waits its turn.
 	res := residentWorkResume{Entry: frame.Entry, Key: frame.Key, Title: frame.Title, Bid: frame.Bid, Since: now,
 		Deadline: now.Add(residentLedgerResumeWindow), Away: int(now.Sub(frame.At).Seconds())}
+	if reason == residentBlockGold || reason == residentBlockItem {
+		r := e.aiActor.resident
+		if b := l.block(frame.Key); b != nil {
+			res.checkpoint = b.checkpoint
+		}
+		res.gapCooldown, res.gapTrial = r.lastScriptUntil, r.nextScriptTrial
+	}
 	if l.Resume != nil && l.Resume.Key == res.Key || slices.ContainsFunc(l.ResumeNext, func(q residentWorkResume) bool { return q.Key == res.Key }) {
 		return // the same goal is already waiting to be resumed
 	}
@@ -479,7 +555,16 @@ func (w *World) releaseResidentWorkBlocks(e *entity, l *residentWorkLedger, work
 			continue
 		}
 		if closed := w.residentWorkGapClosed(e, b); closed || !now.Before(b.RetryAfter) {
+			// A paused script may receive its item or gold directly, without a filler.
+			direct := closed && b.Filler == nil && w.residentLedgerMode() == residentLedgerOn && b.Bid.Goal == "script" &&
+				(b.Reason == residentBlockGold || b.Reason == residentBlockItem)
 			w.endResidentWorkBlock(e, l, b, now, closed)
+			if direct {
+				if x := l.find(residentTierShort, b.Key); x != nil && x.Status == residentWorkPaused {
+					frame := residentWorkFrame{Entry: x.ID, Key: b.Key, Title: b.Title, Bid: b.Bid, At: b.At, Resumable: true}
+					w.queueResidentGapResume(e, l, frame, now, b.Reason)
+				}
+			}
 			if closed {
 				l.Blocked = slices.Delete(l.Blocked, i, i+1)
 				continue
@@ -564,6 +649,9 @@ func (w *World) fillResidentWorkGap(e *entity, l *residentWorkLedger, b *residen
 	}
 	switch b.Reason {
 	case residentBlockGold:
+		if b.NeedGold <= 0 {
+			return false
+		}
 		pick("forage", "freight", "market")
 		if bid.Goal == "" && w.residentForageAvailable(e, w.residentDecisionState(e).HP) {
 			bid = residentBid{Goal: "forage"}
@@ -572,11 +660,18 @@ func (w *World) fillResidentWorkGap(e *entity, l *residentWorkLedger, b *residen
 			}
 		}
 	case residentBlockItem:
+		if b.NeedCount <= 0 {
+			return false
+		}
 		// The program's own preparation (prepareResidentScript) buys or
 		// withdraws what is missing when a source is now in reach.
 		if b.Bid.Goal == "script" {
 			if program := w.aiActors.scripts[b.Bid.Script]; program != nil {
-				if remedies, blocked := w.residentScriptPreparation(e, program); blocked == nil && len(remedies) > 0 {
+				prepare := w.residentScriptPreparation
+				if b.checkpoint.valid(e, program, now) {
+					prepare = w.residentInterruptedPreparation
+				}
+				if remedies, blocked := prepare(e, program); blocked == nil && len(remedies) > 0 {
 					bid = residentBid{Goal: "script", Script: program.ID}
 				}
 			}

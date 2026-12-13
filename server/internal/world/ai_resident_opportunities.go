@@ -41,6 +41,58 @@ func residentScriptTrialReady(p *activities.Script) bool {
 	return true
 }
 
+// A replenished script may retry only during its original cooldown.
+// A later failure installs a new cooldown, even for the same script.
+func (w *World) residentGapScript(e *entity) *activities.Script {
+	if w.residentLedgerMode() != residentLedgerOn {
+		return nil
+	}
+	r, now := e.aiActor.resident, w.now()
+	l := r.workLedger
+	if l == nil || l.Resume == nil || l.fromPreviousLife(e) || !now.Before(r.lastScriptUntil) {
+		return nil
+	}
+	res := l.Resume
+	if res.Key != "script:"+r.lastScript || !res.gapCooldown.Equal(r.lastScriptUntil) ||
+		!res.gapTrial.Equal(r.nextScriptTrial) || !now.Before(res.Deadline) || w.residentWorkBlocked(e, res.Bid) {
+		return nil
+	}
+	return w.aiActors.scripts[r.lastScript]
+}
+
+// A booked item filler uses the script's preparation path during the
+// interrupted run's cooldown. Once the item is held, only a queued resume
+// can let that run start early.
+func (w *World) residentScriptItemFiller(e *entity, program *activities.Script, now time.Time) bool {
+	l := e.aiActor.resident.workLedger
+	if w.residentLedgerMode() != residentLedgerOn || l == nil || l.fromPreviousLife(e) {
+		return false
+	}
+	key := "script:" + program.ID
+	b := l.block(key)
+	return b != nil && b.Reason == residentBlockItem && b.NeedCount > 0 &&
+		b.filling(now) && b.Filler.Key == key && !w.residentWorkGapClosed(e, b) &&
+		len(w.scriptShortfalls(e, program)) != 0
+}
+
+func (w *World) residentItemContinuation(e *entity, p *activities.Script) *residentItemCheckpoint {
+	if w.residentLedgerMode() != residentLedgerOn {
+		return nil
+	}
+	l := e.aiActor.resident.workLedger
+	if l == nil || l.fromPreviousLife(e) {
+		return nil
+	}
+	now := w.now()
+	if b := l.block("script:" + p.ID); b != nil && b.checkpoint.valid(e, p, now) && w.residentScriptItemFiller(e, p, now) {
+		return b.checkpoint
+	}
+	if w.residentGapScript(e) == p && l.Resume.checkpoint.valid(e, p, now) {
+		return l.Resume.checkpoint
+	}
+	return nil
+}
+
 func (w *World) residentScriptReady(e *entity, program *activities.Script) bool {
 	r, now := e.aiActor.resident, w.now()
 	if program == &residentRebirthScript && w.residentRebirthNPC(e) == nil {
@@ -57,9 +109,25 @@ func (w *World) residentScriptReady(e *entity, program *activities.Script) bool 
 		return false
 	}
 	if r.script != nil || r.returning || e.party != nil || e.char.Level < max(10, program.AutoMinLevel) ||
-		now.Before(r.nextScriptTrial) || w.aiActors.activeScriptTrials >= 6 ||
-		program.Unavailable != "" || program.ID == r.lastScript && now.Before(r.lastScriptUntil) ||
-		w.residentScriptOnHold(program.ID, e.floor) || !w.residentScriptTripReady(e, program) {
+		w.aiActors.activeScriptTrials >= 6 ||
+		program.Unavailable != "" {
+		return false
+	}
+	same := program.ID == r.lastScript && now.Before(r.lastScriptUntil)
+	if same || now.Before(r.nextScriptTrial) {
+		if !same {
+			return false
+		}
+		if c := w.residentItemContinuation(e, program); c != nil {
+			if w.residentGapScript(e) == program && len(w.contractShortfalls(e, program.Requirements())) != 0 {
+				return false
+			}
+		} else if !w.residentScriptItemFiller(e, program, now) &&
+			(w.residentGapScript(e) != program || len(w.scriptShortfalls(e, program)) != 0) {
+			return false
+		}
+	}
+	if w.residentScriptOnHold(program.ID, e.floor) || !w.residentScriptTripReady(e, program) {
 		return false
 	}
 	hp, mp := w.maxHPMP(e)
@@ -73,6 +141,9 @@ func (w *World) residentScriptStart(e *entity, program *activities.Script) (aiWa
 	best, distance := aiWaypoint{}, -1
 	if !w.residentScriptReady(e, program) {
 		return best, false
+	}
+	if w.residentItemContinuation(e, program) != nil {
+		return aiWaypoint{x: e.x, y: e.y}, true
 	}
 	for _, entry := range w.aiActors.scriptStarts[e.floor] {
 		if entry.program != program || !entry.trial {
@@ -191,10 +262,16 @@ func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*ac
 		value -= float64(min(distance, residentScriptStartRadius))/20 +
 			float64(max(0, distance-residentScriptStartRadius))/40 + .04*float64(max(0, p.RunMinutes-5))
 		if _, blocked := w.residentScriptPreparation(e, p); blocked != nil {
-			if skipped == nil || value > skippedScore {
-				skipped, skippedScore, skippedWhy = p, value, blocked
+			if blocked.Kind == shortfallGold {
+				if !w.canBidToEarn(e) {
+					continue
+				}
+			} else {
+				if skipped == nil || value > skippedScore {
+					skipped, skippedScore, skippedWhy = p, value, blocked
+				}
+				continue
 			}
-			continue
 		}
 		if value > score || value == score && best != nil && p.ID < best.ID {
 			best, score = p, value
