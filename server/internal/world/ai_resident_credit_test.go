@@ -217,12 +217,13 @@ func TestResidentFreightFastOverlandSettlement(t *testing.T) {
 		p.char.Gold = startingGold
 		now := w.now()
 		w.now = func() time.Time { return now }
-		for step := 0; step < 50 && !residentHasFreight(e); step++ {
+		const purchaseSteps = 50
+		for step := 0; step < purchaseSteps && !residentHasFreight(e); step++ {
 			e.stepTokens = 2
 			w.residentFreight(e, &fishingFreight, -1)
 		}
 		if !residentHasFreight(e) {
-			t.Error("the source clerk did not sell the resident its cargo")
+			t.Errorf("no cargo after %d purchase steps: floor=%d position=(%d,%d)", purchaseSteps, e.floor, e.x, e.y)
 			return
 		}
 		started := now
