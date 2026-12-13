@@ -98,34 +98,49 @@ func (w *World) improveResidentBattlePet(e *entity) {
 		return // a recent pet_swap for this target area (#610) or by the assist (#623) stands
 	}
 	current := e.pets.Battle
-	onSeaRoute := e.floor == 31401 || r.trainingRoute == &residentDungeons[2] || w.now().Before(r.seaPetPrepUntil)
-	preserveSeaReadiness := onSeaRoute && !r.returning && w.residentSeaPetRouteReady(e, current)
-	before, ownSpeed, beforeAffinity := 0, 0, 0
-	compareTempo := r.intent.Goal == "train" || r.intent.Goal == "team" || residentOwnTeam(e)
-	if compareTempo {
-		ownSpeed, _ = w.residentMeleeSpeeds(e)
-	}
-	if pet := w.petAt(e, current); pet != nil && pet.HP > 0 && !pet.Away && !pet.Guard && !residentKeepsMarefia(pet) {
-		before = w.residentBattlePetValue(e, pet)
-		if compareTempo {
-			beforeAffinity = w.residentMeleePetAffinity(e, pet, ownSpeed)
+	// With the assist's pet swap on, this choice and the assist share one
+	// judgement and do not undo each other (#652). It sends out only a pet
+	// the assist itself may send: one that holds the area it fights in, clear
+	// of the swap lines. Where the assist keeps the current pet, so does
+	// this choice: a pet the resident is levelling on purpose, and any pet
+	// while the area it fights in next is unknown (the choice is made once
+	// it gets there). Only a pet that may attack its owner is still put
+	// away below.
+	// A battle against no area's monsters (an event or a duel) has nothing
+	// to judge the pet against; the normal choice picks as without the assist.
+	var swap *petSwapState
+	keep := false
+	if w.aiActors != nil && w.aiActors.petSwap && (r.petChoiceRoom == nil || r.petChoiceRoom.practiceArea != nil) {
+		pet := w.petAt(e, current)
+		if keep = w.residentLevelsPet(e, pet) || w.residentPetSwapArea(e) == nil; keep &&
+			(pet == nil || w.petLoyalty(e, pet) >= residentSafeBattleLoyalty) {
+			return
 		}
+		swap = w.assistPetSwap(e)
 	}
-	slot, best := current, before
-	bestFit, bestAffinity := before*(1000+beforeAffinity)/1000, beforeAffinity
+	before, beforeAffinity, bestFit := 0, 0, 0
+	score, compareTempo := w.residentPetChoiceScore(e)
+	if pet := w.petAt(e, current); pet != nil && pet.HP > 0 && !pet.Away && !pet.Guard && !residentKeepsMarefia(pet) {
+		before, beforeAffinity, bestFit = score(pet)
+	}
+	slot, best, bestAffinity := current, before, beforeAffinity
+	// A current pet that does not hold the area (or the battle being joined)
+	// is no baseline: any pet the assist may send replaces it, even one with
+	// a lower general score. With none, it stays (#652).
+	if swap != nil && current >= 0 && !w.residentSwapCandidate(e, current) {
+		before, beforeAffinity, bestFit = 0, 0, 0
+	}
 	for index, pet := range e.pets.Pets {
-		if index == current || !w.residentBattlePetAvailable(e, index) || pet.HP*2 < w.petMaxHP(pet) ||
-			preserveSeaReadiness && !w.residentSeaPetRouteReady(e, index) {
+		if keep || index == current || !w.residentBattlePetAvailable(e, index) || pet.HP*2 < w.petMaxHP(pet) ||
+			w.residentSeaReadinessBlocks(e, index) {
 			continue
 		}
-		fit, affinity := w.residentBattlePetValue(e, pet), 0
-		if compareTempo {
-			affinity = w.residentMeleePetAffinity(e, pet, ownSpeed)
-		}
+		fit, affinity, petScore := score(pet)
 		stronger := fit*100 >= before*115
 		matchesTempo := compareTempo && fit*100 >= before*95 && affinity >= beforeAffinity+30
-		if score := fit * (1000 + affinity) / 1000; (stronger || matchesTempo) && score > bestFit {
-			slot, best, bestFit, bestAffinity = index, fit, score, affinity
+		if (stronger || matchesTempo) && petScore > bestFit &&
+			(swap == nil || w.petSwapEligible(e, swap, index)) {
+			slot, best, bestFit, bestAffinity = index, fit, petScore, affinity
 		}
 	}
 	if best == 0 {
