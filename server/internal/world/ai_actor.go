@@ -519,6 +519,7 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 		p.char.Pets = bag.String()
 		roster.profiles = append(roster.profiles, p)
 	}
+	roster.workLedgerStats.ResumeInherited = roster.pendingResumes()
 	w.aiActors = roster
 	return nil
 }
