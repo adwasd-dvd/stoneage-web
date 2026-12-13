@@ -394,7 +394,6 @@ func main() {
 	mux.Handle("/ws", &server.Server{Lines: lines, Store: db, Log: log, Origins: cfg.Origins, MaxChars: cfg.MaxChars, GMs: gms,
 		StarterPets: cfg.StarterPets})
 
-	mux.Handle("GET /bbs/experience", server.ResidentExperienceForum(lines))
 	mux.Handle("/assets/", gzipped(http.StripPrefix("/assets/", http.FileServer(noListing{http.Dir(cfg.Assets)}))))
 	// 客户端页面与脚本要求每次校验（no-cache），改完代码刷新即生效；资源文件不变，交给浏览器缓存
 	clientFiles := gzipped(clientFieldCompatibility(http.FileServer(noListing{http.Dir(cfg.Client)}), os.DirFS(cfg.Client)))

@@ -69,9 +69,6 @@ func TestResidentSupplyExperienceSharesOriginalStep(t *testing.T) {
 			t.Fatal("failure should replace the previous result and downgrade the guide")
 		}
 	})
-	if guides := w.ResidentExperienceGuides(); len(guides) != 1 || guides[0].Succeeded != 1 || guides[0].Failed != 1 {
-		t.Fatalf("public result did not reflect aggregate feedback: %d guides", len(guides))
-	}
 }
 
 func TestResidentSupplyExperienceRequiresCurrentAffordableMissingItem(t *testing.T) {

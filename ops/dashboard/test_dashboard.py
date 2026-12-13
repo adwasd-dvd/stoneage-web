@@ -464,7 +464,7 @@ class DashboardTest(unittest.TestCase):
                 ])
             forum = dashboard.resident_forum(path, now)
         self.assertTrue(forum["available"])
-        self.assertEqual([b["name"] for b in forum["boards"]], ["练级情报", "交易", "组队", "求助", "闲聊"])
+        self.assertEqual([b["name"] for b in forum["boards"]], ["练级情报", "任务攻略", "交易", "组队", "求助", "闲聊"])
         train = forum["boards"][0]
         self.assertEqual((train["count"], [p["id"] for p in train["posts"]]), (2, [3, 1]))
         first, second = train["posts"]
@@ -513,6 +513,33 @@ class DashboardTest(unittest.TestCase):
                          ("渔村外 (1,2) · 组成 2 人练级队", ["发帖时 Lv20", "队员 Lv19–20"], False))
         self.assertEqual(boards["help"]["posts"][0]["title"], "未知地图 (0,0) · 居民帖子")
         self.assertNotIn("ai-player:", json.dumps(forum))
+
+    def test_resident_forum_experience_is_anonymous_and_versioned(self):
+        now = 1_800_000_000
+        post = {"id": 1, "line": 1, "board": "experience", "created": now - 10, "authorName": "private-author",
+                "adoptions": [{"readerName": "private-reader"}], "succeeded": 1,
+                "experience": {"itemName": "精灵羽毛", "floorName": "渔村", "shopFloorName": "渔村",
+                               "minCost": 7500, "maxCost": 7500,
+                               "key": {"version": 1, "revision": "a" * 64, "program": "route-feather",
+                                       "step": 3, "levelBand": 3, "count": 1}}}
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "test.db"
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
+                db.execute("INSERT INTO kv VALUES (?, ?)", ("bbs:post:1:experience:001", json.dumps(post)))
+            forum = dashboard.resident_forum(path, now)
+        guide, = next(board["posts"] for board in forum["boards"] if board["id"] == "experience")
+        self.assertEqual(guide["author"], "匿名居民")
+        self.assertEqual(guide["experienceStatus"], "单次实绩，待独立复验")
+        self.assertIn("实测花费 7,500–7,500 石币", guide["facts"])
+        self.assertNotIn("private-", json.dumps(guide))
+        post["succeeded"], post["experience"]["reliable"] = 2, True
+        self.assertEqual(dashboard.bbs_view(post, now)["experienceStatus"], "两名以上居民独立验证")
+        post["failed"] = 2
+        self.assertEqual(dashboard.bbs_view(post, now)["experienceStatus"], "多次复验失败")
+        self.assertTrue(dashboard.bbs_view(post, now + dashboard.BBS_FRESH)["stale"])
+        post["experience"]["key"]["version"] = 0
+        self.assertTrue(dashboard.bbs_view(post, now)["stale"])
 
     def test_resident_forum_tolerates_corrupt_adoption_rows(self):
         now = 1_800_000_000
