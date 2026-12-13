@@ -268,12 +268,12 @@ func (w *World) prepareResidentScriptRemedies(e *entity, p *activities.Script, r
 		}
 		batch = append(batch, r)
 	}
-	return w.prepareResidentSupply(e, p, batch)
+	return w.prepareResidentSupply(e, p, batch, true)
 }
 
 // prepareResidentSupply runs the shared resupply script with the remedies'
 // purchases and sales as its order; the next trial checks the program again.
-func (w *World) prepareResidentSupply(e *entity, p *activities.Script, batch []residentScriptRemedy) bool {
+func (w *World) prepareResidentSupply(e *entity, p *activities.Script, batch []residentScriptRemedy, direct bool) bool {
 	lines := make([]supplyLine, 0, len(batch))
 	texts := make([]string, 0, len(batch))
 	for _, remedy := range batch {
@@ -281,14 +281,23 @@ func (w *World) prepareResidentSupply(e *entity, p *activities.Script, batch []r
 		texts = append(texts, remedy.describe())
 	}
 	text := strings.Join(texts, "；")
-	bought := func(w *World, e *entity, _ supplyLine, _ int) {
+	// A travel fare or a batch cannot prove a single interrupted useitem step.
+	var source *activities.Script
+	var attempt *residentSupplyExperienceAttempt
+	if direct && len(batch) == 1 {
+		source = p
+		attempt = w.beginResidentSupplyExperience(e, p, batch[0])
+	}
+	bought := func(w *World, e *entity, line supplyLine, spent int) {
+		w.noteResidentSupplyExperiencePurchase(e, attempt, line, spent)
 		w.recordAIProfile(e.aiActor, "脚本准备", p.Title+" · "+text)
 	}
 	failed := func(w *World, e *entity, _ string) {
+		w.finishResidentSupplyExperience(e, attempt, false)
 		w.noteResidentScriptSkip(e, p, w.explainBlocked(batch[0].shortfall, "准备失败："+text))
 		e.aiActor.resident.nextScriptTrial = w.now().Add(4 * time.Minute)
 	}
-	return w.holdResidentSupply(e, lines, "脚本准备 · "+text, bought, failed)
+	return w.holdResidentSupply(e, lines, "脚本准备 · "+text, bought, failed, source)
 }
 
 // prepareResidentScript carries out one remedy. It returns true while the
@@ -297,7 +306,7 @@ func (w *World) prepareResidentScript(e *entity, p *activities.Script, remedy re
 	r := e.aiActor.resident
 	switch remedy.kind {
 	case remedyBuy, remedySell:
-		return w.prepareResidentSupply(e, p, []residentScriptRemedy{remedy})
+		return w.prepareResidentSupply(e, p, []residentScriptRemedy{remedy}, true)
 	case remedyTrip:
 		// Buy the fares at home first, then fly; the trip itself
 		// (stepResidentPrepTrip) buys the item and flies back (#683).
@@ -308,7 +317,7 @@ func (w *World) prepareResidentScript(e *entity, p *activities.Script, remedy re
 				fares = append(fares, residentScriptRemedy{kind: remedyBuy, shortfall: itemShortfall(line.item, 0),
 					npc: line.shop, good: line.good, count: 1})
 			}
-			return w.prepareResidentSupply(e, p, fares)
+			return w.prepareResidentSupply(e, p, fares, false)
 		}
 		out := fmt.Sprintf("feather:%d", t.village.villageFloor)
 		if !w.residentScriptUseItem(e, []string{out}) || !onCircuit(t.village, e.floor) {
@@ -391,6 +400,7 @@ func (w *World) noteResidentScriptSkip(e *entity, p *activities.Script, s *scrip
 	if s == nil || s.Kind == shortfallStart {
 		return
 	}
+	w.noteResidentWorkSkip(e, p, s) // #615: gold, item and pet gaps block the program
 	key := p.ID + "|" + s.key()
 	now := w.now()
 	if until, ok := r.scriptSkipNotes[key]; ok && now.Before(until) {
@@ -405,5 +415,9 @@ func (w *World) noteResidentScriptSkip(e *entity, p *activities.Script, s *scrip
 		}
 	}
 	r.scriptSkipNotes[key] = now.Add(30 * time.Minute)
+	if suggestion, ok := w.experienceSuggestion(e, p.ID, *s); ok {
+		w.recordAIProfile(e.aiActor, "辅助改进建议", fmt.Sprintf("来源 %s · 地图 %d → %d · %s %s",
+			suggestion.Source, suggestion.Floor, suggestion.Destination, suggestion.Reproduce, suggestion.Verify))
+	}
 	w.recordAIProfile(e.aiActor, "脚本跳过", fmt.Sprintf("%s · %s（%s）", p.Title, s.Detail, s.Kind))
 }

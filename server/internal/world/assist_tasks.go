@@ -13,6 +13,7 @@ import (
 const playerQuestPrefix = "quest:"
 
 type playerAssistTask struct {
+	experienceScript        *experienceScript
 	kind                    assistTaskKind // what the player or resident asked for; fixed at start
 	plan                    activities.Plan
 	caveCampaign            bool
@@ -182,6 +183,8 @@ func (task *playerAssistTask) sendStatus(e *entity, state, detail string, force 
 		id, title = playerTrainingID(task.training.destination), task.training.destination.name
 	} else if task.rebirth != nil {
 		id, title = residentRebirthScript.ID, residentRebirthScript.Title
+	} else if task.experienceScript != nil {
+		id, title = task.experienceScript.program.ID, task.experienceScript.program.Title
 	} else if task.care != nil {
 		script := careScriptFor(task.care.kind)
 		id, title = script.ID, script.Title
@@ -290,10 +293,11 @@ func (w *World) startAssistTaskGoal(e *entity, command proto.AssistTaskControl, 
 	caveCampaign := command.ID == caveCampaignID
 	heroCampaign := command.ID == heroCampaignID
 	care := careScriptKind(command.ID)
-	if !quest && !training && !rebirth && !capture && !learned && !caveCampaign && !heroCampaign && care == 0 {
+	experience := w.experienceScriptByID(command.ID)
+	if !quest && !training && !rebirth && !capture && !learned && !caveCampaign && !heroCampaign && care == 0 && experience == nil {
 		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonUnknownTask, Detail: "没有这个原生脚本"}
 	}
-	task := &playerAssistTask{plan: plan, caveCampaign: caveCampaign, heroCampaign: heroCampaign,
+	task := &playerAssistTask{plan: plan, caveCampaign: caveCampaign, heroCampaign: heroCampaign, experienceScript: experience,
 		confirmCaveFeather: command.ConfirmTicket, confirmTravelTicket: command.ConfirmTicket,
 		kind: declaredAssistTaskKind(capture, rebirth, caveCampaign || heroCampaign, learned, quest, training)}
 	if heroCampaign {
@@ -311,6 +315,11 @@ func (w *World) startAssistTaskGoal(e *entity, command proto.AssistTaskControl, 
 		}
 		if min(task.goldRemaining, e.char.Gold) < w.heroCampaignFareQuote(e) {
 			return nil, task.rejectStart(e, assistReasonBudget, "请先确认并备足剩余原生航线的石币费用")
+		}
+	}
+	if experience != nil {
+		if outcome := w.startExperienceSupply(e, task, command); outcome.State != "" {
+			return nil, outcome
 		}
 	}
 	if care != 0 {
@@ -506,6 +515,7 @@ func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
 				reason += " · " + note
 			}
 		}
+		noteExperienceScriptResult(e, task, state)
 		task.sendStatus(e, state, reason, true)
 		e.assistTask = nil
 		if task.after != nil {

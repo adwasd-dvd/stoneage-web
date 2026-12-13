@@ -39,6 +39,11 @@ func bbsWindow(area int, level int, xpPerMinute float64) residentBBSWindow {
 		xp: xpPerMinute * 3, minutes: 3, score: 1.5, battles: 5, monsters: []string{"乌力"}}
 }
 
+// bbsTallyAt is e's solo evidence for area on the fishing outskirts at level.
+func bbsTallyAt(e *entity, area, level int) *residentBBSTally {
+	return e.aiActor.resident.bbsTallies[residentBBSSpotKey{floor: fishingOutskirts, area: area, party: 1, band: level / residentBBSLevelBand}]
+}
+
 func bbsTrainingPosts(w *World) []*ResidentBBSPost {
 	var out []*ResidentBBSPost
 	for _, post := range w.aiActors.bbs.posts {
@@ -57,7 +62,7 @@ func TestResidentBBSIsOffByDefault(t *testing.T) {
 		for range 3 {
 			w.noteResidentBBSTraining(e, bbsWindow(7, 20, 100))
 		}
-		if w.residentBBSEnabled() || e.aiActor.resident.bbsTally != nil {
+		if w.residentBBSEnabled() || len(e.aiActor.resident.bbsTallies) != 0 {
 			t.Fatal("the forum must stay off without EnableResidentBBS")
 		}
 		if posts := w.residentBBSTrainingPosts(e, fishingOutskirts); posts != nil {
@@ -89,7 +94,7 @@ func TestResidentBBSPostsAfterConsistentEvidence(t *testing.T) {
 			intel.FloorName == "" || len(intel.Monsters) != 1 {
 			t.Fatalf("unexpected post %+v / %+v", post, intel)
 		}
-		if e.aiActor.resident.bbsTally != nil {
+		if len(e.aiActor.resident.bbsTallies) != 0 {
 			t.Fatal("a post consumes the tally")
 		}
 		key = residentBBSKey(1, residentBBSBoardTrain, post.Seq)
@@ -127,26 +132,28 @@ func TestResidentBBSRejectsUnstableOrUnsafeEvidence(t *testing.T) {
 		if len(bbsTrainingPosts(w)) != 0 {
 			t.Fatal("rates five times apart are not a stable measurement")
 		}
-		if tally := e.aiActor.resident.bbsTally; tally == nil || tally.windows != 1 || tally.maxRate != 40 {
+		if tally := bbsTallyAt(e, 7, 20); tally == nil || tally.windows != 1 || tally.maxRate != 40 {
 			t.Fatalf("a disagreeing window should start the evidence over, got %+v", tally)
 		}
-		e.aiActor.resident.bbsTally = nil
 		unsafe := bbsWindow(7, 20, 100)
 		unsafe.unsafe = true
 		w.noteResidentBBSTraining(e, unsafe)
-		if e.aiActor.resident.bbsTally != nil {
+		if len(e.aiActor.resident.bbsTallies) != 0 {
 			t.Fatal("a defeat must reset the evidence")
 		}
 		w.noteResidentBBSTraining(e, bbsWindow(7, 20, 100))
 		mixed := bbsWindow(7, 20, 0)
 		mixed.party = 0 // no single measured spot: neither counts nor resets
 		w.noteResidentBBSTraining(e, mixed)
-		if tally := e.aiActor.resident.bbsTally; tally == nil || tally.windows != 1 {
+		if tally := bbsTallyAt(e, 7, 20); tally == nil || tally.windows != 1 {
 			t.Fatalf("a mixed window should keep the tally, got %+v", tally)
 		}
 		w.noteResidentBBSTraining(e, bbsWindow(9, 20, 100))
-		if tally := e.aiActor.resident.bbsTally; tally == nil || tally.area != 9 || tally.windows != 1 {
-			t.Fatalf("another spot starts a new tally, got %+v", tally)
+		if tally := bbsTallyAt(e, 9, 20); tally == nil || tally.area != 9 || tally.windows != 1 {
+			t.Fatalf("another spot starts its own tally, got %+v", tally)
+		}
+		if tally := bbsTallyAt(e, 7, 20); tally == nil || tally.windows != 1 {
+			t.Fatalf("another spot keeps the first spot's evidence, got %+v", tally)
 		}
 	})
 }
@@ -189,7 +196,7 @@ func TestResidentBBSRateLimitsAndDedupes(t *testing.T) {
 		// The same author finds a second spot within its posting gap.
 		w.noteResidentBBSTraining(a, bbsWindow(9, 20, 100))
 		w.noteResidentBBSTraining(a, bbsWindow(9, 20, 100))
-		if len(bbsTrainingPosts(w)) != 1 || a.aiActor.resident.bbsTally == nil {
+		if len(bbsTrainingPosts(w)) != 1 || bbsTallyAt(a, 9, 20) == nil {
 			t.Fatal("the author gap holds the post but keeps the evidence")
 		}
 		*now = now.Add(residentBBSAuthorGap)

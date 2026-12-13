@@ -830,9 +830,10 @@ def resident_financial_interactions(path, residents):
 # bbs:post:<line>:<board>:<slot>; this page turns them into plain Chinese.
 BBS_BOARDS = (
     ("train", "练级情报", "居民实测过的练级点：在哪里、适合几级、每分钟多少经验，以及别的居民照着去试的结果"),
-    ("trade", "交易", "收购和出售（居民暂未发帖）"),
-    ("team", "组队", "找人一起练级或做任务（居民暂未发帖）"),
-    ("help", "求助", "卡住了需要帮忙（居民暂未发帖）"),
+    ("experience", "任务攻略", "居民补给后在原任务中验证过的步骤。采用前请核对脚本版本、地点、身上道具、背包与商店报价。"),
+    ("trade", "交易", "居民摆摊时发帖：在哪里、卖什么、标价多少"),
+    ("team", "组队", "居民组成练级队时发帖：在哪里、几个人、等级范围"),
+    ("help", "求助", "居民请人帮忙时发帖：挑战首领找援手，或缺回复药请求补给"),
     ("chat", "闲聊", "日常交流（居民暂未发帖）"),
 )
 BBS_RESULTS = {"good": ("效果相符", "mint"), "poor": ("效果偏低", "gold"), "fail": ("没有成功", "red")}
@@ -874,11 +875,41 @@ def bbs_training_post(post, training, now):
     monsters = [str(name) for name in training.get("monsters") or [] if name]
     if monsters:
         facts.append("遇到 " + "、".join(monsters[:3]))
+    if bbs_int(training.get("fieldRuns")) > 0:
+        facts.append(f"其中 {bbs_int(training.get('fieldRuns'))} 段是练级窗口外的野外连续战斗")
     return {
         "title": f"{training.get('floorName') or '未知地图'} ({training.get('x')},{training.get('y')}) · {level}",
         "facts": facts,
         "stale": now - bbs_int(post.get("created")) >= BBS_FRESH,
     }
+
+
+BBS_EVENT_TITLES = {
+    "boss_help": "挑战{target}，请附近居民来帮忙",
+    "supplies": "{target}用完了，请求补给",
+    "pair": "组成 {party} 人练级队",
+    "assembly": "组成 {party} 人练级队",
+    "stall": "摆摊出售",
+}
+
+
+def bbs_event_post(post, event, now):
+    """A help, team or trade post (#651): what the resident did, in Chinese."""
+    kind = event.get("kind")
+    template = BBS_EVENT_TITLES.get(kind if isinstance(kind, str) else "", "居民帖子")
+    what = template.format(target=str(event.get("target") or "某物"), party=bbs_int(event.get("party")))
+    place = f"{event.get('floorName') or '未知地图'} ({bbs_int(event.get('x'))},{bbs_int(event.get('y'))})"
+    facts = [f"发帖时 Lv{bbs_int(event.get('level'))}"]
+    if kind in ("pair", "assembly"):
+        low, high = bbs_int(event.get("levelMin")), bbs_int(event.get("levelMax"))
+        facts.append(f"队员 Lv{low}" if low == high else f"队员 Lv{low}–{high}")
+    items = event.get("items")
+    for item in (items if isinstance(items, list) else [])[:5]:
+        if isinstance(item, dict) and item.get("name"):
+            facts.append(f"{'宠物 ' if item.get('pet') is True else ''}{item['name']} {bbs_number(item.get('price'))} 石币")
+    until = bbs_int(event.get("until"))
+    return {"title": f"{place} · {what}", "facts": facts, "stale": bool(until) and until < now,
+            "summary": "", "event": True}
 
 
 def bbs_adoption(row):
@@ -891,7 +922,46 @@ def bbs_adoption(row):
     }
 
 
+def bbs_experience_post(post, now):
+    """Expose guide fields and aggregate outcomes from the anonymous board."""
+    exp = post.get("experience")
+    if not isinstance(exp, dict) or not isinstance(exp.get("key"), dict):
+        raise ValueError("malformed experience guide")
+    key = exp["key"]
+    revision = key.get("revision")
+    revision = revision[:12] if isinstance(revision, str) and re.fullmatch(r"[0-9a-f]{64}", revision) else "未知"
+    good, fail = (max(0, bbs_int(post.get(field))) for field in ("succeeded", "failed"))
+    created = bbs_int(post.get("created"))
+    stale = now - created >= BBS_FRESH or created > now or key.get("version") != 1 or revision == "未知"
+    if stale:
+        status = "攻略已过期或版本不可用"
+    elif fail >= 2:
+        status = "多次复验失败"
+    elif exp.get("reliable") is True and good >= 2:
+        status = "两名以上居民独立验证"
+    elif good == 1 and fail == 0:
+        status = "单次实绩，待独立复验"
+    else:
+        status = "需要重新核对"
+    minimum = 5 * max(0, bbs_int(key.get("levelBand"))) + 1
+    return {
+        "id": bbs_int(post.get("id")), "line": bbs_int(post.get("line")), "created": created,
+        "author": "匿名居民", "title": f"缺少 {exp.get('itemName') or '指定道具'} ×{bbs_int(key.get('count'))}",
+        "facts": [
+            f"脚本 {key.get('program') or '未知'} 第 {bbs_int(key.get('step'))} 步 · 版本 {revision}",
+            f"{exp.get('floorName') or '未知地图'} · 样本等级 {minimum}–{minimum + 4}",
+            f"在 {exp.get('shopFloorName') or '对应地图'} 的原生商店补给后，用于原任务",
+            f"实测花费 {bbs_number(exp.get('minCost'))}–{bbs_number(exp.get('maxCost'))} 石币",
+        ],
+        "stale": stale, "event": False, "experienceStatus": status, "adopted": max(0, good + fail - 1),
+        "results": {"good": good, "poor": 0, "fail": fail},
+        "summary": f"原步骤推进 {good} 次，复验失败 {fail} 次", "adoptions": [],
+    }
+
+
 def bbs_view(post, now):
+    if post.get("board") == "experience":
+        return bbs_experience_post(post, now)
     adopted = bbs_int(post.get("adopted"))
     counts = {key: bbs_int(post.get(field)) for key, field in
               (("good", "succeeded"), ("poor", "poor"), ("fail", "failed"))}
@@ -908,14 +978,16 @@ def bbs_view(post, now):
         score = f"支持 {support}，反对 {oppose}，本帖不计分"
     view = {"id": bbs_int(post.get("id")), "line": bbs_int(post.get("line")),
             "author": str(post.get("authorName") or "某居民"), "created": bbs_int(post.get("created")),
-            "title": "居民帖子", "facts": [], "stale": False, "adopted": adopted, "results": counts,
+            "title": "居民帖子", "facts": [], "stale": False, "event": False, "adopted": adopted, "results": counts,
             "summary": summary, "support": support, "oppose": oppose,
             "points": bbs_int(post.get("points")) if post.get("scored") is True else 0, "score": score,
             "adoptions": [bbs_adoption(row) for row in sorted(rows, key=lambda row: bbs_int(row.get("at")),
                                                               reverse=True)[:5]]}
-    training = post.get("training")
+    training, event = post.get("training"), post.get("event")
     if isinstance(training, dict):
         view.update(bbs_training_post(post, training, now))
+    elif isinstance(event, dict):
+        view.update(bbs_event_post(post, event, now))
     return view
 
 
@@ -951,14 +1023,19 @@ def resident_forum(path, now=None):
 
 # Behavior-point spend funnel (#608). Only these fixed keys are summed across
 # lines; anything else in the status is ignored, so no free text reaches the page.
+SPEND_BLOCK_KEYS = ("pets_full", "bag_full", "budget", "cooldown", "life_cap", "taken", "unusable", "other", "none")
 SPEND_FUNNEL_GROUPS = {
     "considered": ("total", "no_pet", "weak_pet", "stall", "surplus", "rank_risk"),
     "considered_by_life": ("life_1", "life_2", "life_3_10", "life_11_plus"),
     "model_none": ("rank_risk", "not_needed", "save", "no_fit", "other"),
     "exchanged_by_life": ("life_1", "life_2", "life_3_10", "life_11_plus"),
+    # #531: what stopped the nearest pet / item offer when nothing was open.
+    "no_candidates_pet": SPEND_BLOCK_KEYS,
+    "no_candidates_item": SPEND_BLOCK_KEYS,
 }
 SPEND_FUNNEL_COUNTS = ("no_candidates", "asked_model", "reserved_calls", "model_busy", "model_chose",
-                       "model_invalid", "fallback", "fallback_none", "commit_blocked", "exchanged")
+                       "model_invalid", "fallback", "fallback_none", "commit_blocked", "exchanged",
+                       "room_queued", "room_stored", "room_dropped", "floor_raised", "floor_exchanged")
 
 
 def funnel_count(value):
@@ -974,6 +1051,25 @@ def spend_funnel(lines):
     for group, keys in SPEND_FUNNEL_GROUPS.items():
         parts = [f.get(group) if isinstance(f.get(group), dict) else {} for f in reported]
         total[group] = {key: sum(funnel_count(part.get(key)) for part in parts) for key in keys}
+    return total
+
+
+WORK_BLOCK_COUNTS = ("blocks", "block_releases", "blocked_seconds", "switched_after_block", "fillers", "fillers_closed")
+WORK_BLOCK_REASONS = ("no_spot", "pet_weak", "gold", "item", "quest_location", "route")
+
+
+def work_blocks(lines):
+    """Sums the residents' blocked-goal counters (#615); None when no line keeps a ledger."""
+    reported = [line["work_ledger"] for line in lines if isinstance(line.get("work_ledger"), dict)]
+    if not reported:
+        return None
+    total = {key: sum(funnel_count(s.get(key)) for s in reported) for key in WORK_BLOCK_COUNTS}
+    parts = [s.get("blocked_by_reason") if isinstance(s.get("blocked_by_reason"), dict) else {} for s in reported]
+    total["by_reason"] = {key: sum(funnel_count(part.get(key)) for part in parts) for key in WORK_BLOCK_REASONS}
+    total["mode"] = "/".join(sorted({str(s.get("mode", "")) for s in reported}))
+    total["average_blocked_minutes"] = (round(total["blocked_seconds"] / 60 / total["block_releases"], 1)
+                                        if total["block_releases"] else None)
+    total["switched_share"] = round(total["switched_after_block"] / total["blocks"], 3) if total["blocks"] else None
     return total
 
 
@@ -1005,10 +1101,11 @@ def game_world(path):
         return game
     profiles = {actor["Profile"]: actor for actor in game["residents"]}
     game["live"] = {"updated": live["updated"], "lines": [
-        {**{k: v for k, v in line.items() if k not in ("residents", "spend_funnel")},
+        {**{k: v for k, v in line.items() if k not in ("residents", "spend_funnel", "work_ledger")},
          "resident_count": len(line["residents"])}
         for line in live["lines"]
-    ], "spend_funnel": spend_funnel(live["lines"]), "model_usage_total": model_usage_total(live["lines"])}
+    ], "spend_funnel": spend_funnel(live["lines"]), "work_blocks": work_blocks(live["lines"]),
+        "model_usage_total": model_usage_total(live["lines"])}
     game["residents"] = [
         {**profiles.get(actor["Profile"], {}), **actor, "aiMount": actor["Mount"]}
         for line in live["lines"] for actor in line["residents"]

@@ -61,6 +61,7 @@ type aiActorRoster struct {
 	scripts                                               map[string]*activities.Script
 	activityScripts                                       map[string]*activities.Script
 	scriptStarts                                          map[int][]residentScriptEntry
+	bagKeep                                               *residentItemKeep // items programs and plans need (#646)
 	scriptReviews                                         map[residentScriptFrame]time.Time
 	line                                                  int
 	evidenceKey                                           string
@@ -96,6 +97,9 @@ type aiActorRoster struct {
 	waitEscalations                                       ResidentWaitEscalations
 	spotDiag                                              map[string]uint64 // measured-spot outcomes of settled training windows (#525)
 	decisionPoint                                         bool
+	workLedger                                            residentLedgerMode // #615
+	ledgerPlanner                                         bool
+	workLedgerStats                                       ResidentWorkLedgerStats // #615, aggregate only
 	dangerRetry                                           bool
 	decisions                                             ResidentDecisionStats
 	fusion                                                ResidentFusionMetrics // #584, aggregate only
@@ -163,6 +167,8 @@ type aiActorSave struct {
 	ClinicVisited      bool                                `json:"aiClinicVisited,omitempty"`
 	AlternateSpot      bool                                `json:"aiAlternateSpot,omitempty"`
 	PetCareInitialized bool                                `json:"aiPetCareInitialized,omitempty"`
+	// WorkLedger is the resident's ledger (#615). Older binaries ignore the key.
+	WorkLedger *residentWorkLedger `json:"aiWorkLedger,omitempty"`
 }
 
 type aiActorTemplate struct {
@@ -409,6 +415,7 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 				p.resident.resupplied = state.Resupplied
 				p.resident.defeats = state.Defeats
 				p.resident.clinicVisited, p.resident.alternateSpot = state.ClinicVisited, state.AlternateSpot
+				p.resident.workLedger = state.WorkLedger
 			}
 		} else if imported {
 			return fmt.Errorf("merged resident has no save: %s", key)
@@ -651,6 +658,8 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 		state.Resupplied = p.resident.resupplied
 		state.Defeats = p.resident.defeats
 		state.ClinicVisited, state.AlternateSpot = p.resident.clinicVisited, p.resident.alternateSpot
+		// Kept as loaded while the ledger is off, so turning it off loses nothing.
+		state.WorkLedger = p.resident.workLedger.clone()
 	}
 	return state
 }
@@ -970,6 +979,7 @@ func (w *World) stepAIActors(now time.Time, battleTick, fast, sharedPace bool) {
 				w.improveResidentBattlePet(e)
 			}
 			w.stepAIResident(e)
+			w.observeResidentWorkLedger(e)
 			if w.residentPace != nil {
 				w.residentPace.actions++
 			}

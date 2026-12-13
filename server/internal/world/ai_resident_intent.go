@@ -175,6 +175,12 @@ func (w *World) chooseResidentIntent(e *entity) {
 	r.nextIntent = now.Add(30 * time.Second)
 	state := w.residentDecisionState(e)
 	ranking := w.rankResidentActions(e, state)
+	if w.residentLedgerPlannerEnabled() && r.workLedger != nil && !r.workLedger.fromPreviousLife(e) &&
+		w.residentLedgerPlanReady(e, r.workLedger) {
+		if i := w.residentLedgerPlanWishBid(e, r.workLedger, r.workLedger.residentLedgerPlanPreferredWish(), ranking, state); i > 0 {
+			promoteResidentLedgerBid(ranking, i)
+		}
+	}
 	if w.setResidentIntentRanking(e, ranking[0].Goal, ranking[0].Reason, ranking, &state) {
 		w.aiActors.ruleDecisions++
 	}
@@ -273,7 +279,8 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			if rebirthReady && !residentRebirthCavePlan(plan.ID) {
 				continue
 			}
-			if !residentCanRunActivityWithParty(e, plan.ID) || e.eventDone(plan.Event) {
+			if !residentCanRunActivityWithParty(e, plan.ID) || e.eventDone(plan.Event) ||
+				w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: plan.ID}) {
 				continue
 			}
 			if program := w.aiActors.activityScripts[plan.ID]; program != nil {
@@ -507,6 +514,7 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		ranking[i] = bid
 	}
 	slices.SortStableFunc(ranking[:len(choices)], func(a, b residentBid) int { return cmp.Compare(b.Rate, a.Rate) })
+	w.deferBlockedResidentBids(e, ranking) // #615
 	if w.fixedResidentLeveling(e) {
 		needsSupport := w.residentTrainingSupportNeed(e) != nil
 		count := 0
@@ -651,6 +659,9 @@ func (w *World) residentSocialStep(e *entity) bool {
 	peer.aiActor.resident.nextSocial = now.Add(8 * time.Minute)
 	w.attachCompanion(e, peer.aiActor)
 	e.fs |= fsParty
+	if e.party != nil && slices.Contains(e.party.slots[:], peer) {
+		w.postResidentBBSEvent(e, residentBBSBoardTeam, residentBBSPartyEvent(ResidentBBSEventPair, e, peer))
+	}
 	r.residentTeamUntil = now.Add(5 * time.Minute)
 	r.residentTeamTravelUntil = now.Add(30 * time.Minute)
 	if fordePractice != nil {
