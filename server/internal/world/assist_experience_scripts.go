@@ -67,7 +67,7 @@ func (s experienceScriptSpec) version() string {
 }
 
 // experienceScriptOrder validates the generated order against current game
-// rules. No imported code, arbitrary NPC command, or old quote is executed.
+// rules and accepts only the observed ordinary shop offering the exact feather.
 func (w *World) experienceScriptOrder(s experienceScriptSpec) (supplyLine, bool) {
 	item := activities.ContractItem{Name: fmt.Sprintf("feather:%d", s.Destination)}
 	if s.Price <= 0 || s.Floor == s.Destination || w.game.Floors[s.Destination] == nil {
@@ -170,11 +170,10 @@ func (w *World) settleExperienceDraft(e *entity, run *residentScriptRun) {
 		}
 	}
 	contract := supplyOrderContract([]supplyLine{line})
-	contract.Status = activities.ContractConfirmed
 	contract.Evidence = "原生柜台实付、羽毛消耗、原脚本完成（单次证据）"
 	program := activities.Script{ID: d.spec.version(), Floor: d.spec.Floor,
 		Title:    "补给经验 · 前往" + w.assistFloorName(d.spec.Destination) + "的羽毛",
-		Category: villageSupplyScript.Category, Purpose: "在指定地图购买一张羽毛。购买完成后可自行继续原目标。",
+		Category: villageSupplyScript.Category, Purpose: "购买一张羽毛，再自行继续原目标。来源脚本：" + run.script.Title,
 		RunMinutes: villageSupplyScript.RunMinutes, Code: [][]string{{"village_supply"}}, Contract: contract}
 	w.experienceScripts[key] = &experienceScript{spec: d.spec, program: program, verified: w.now()}
 }
@@ -283,7 +282,7 @@ func (w *World) startResidentExperienceSupply(e *entity, p *activities.Script, s
 			spec.Item != line.good.def.ID || spec.Price != line.good.price {
 			continue
 		}
-		if spec.Price > w.residentDiscretionaryGold(e) {
+		if !w.experienceScriptUsable(s) || spec.Price > w.residentDiscretionaryGold(e) {
 			continue
 		}
 		command := proto.AssistTaskControl{ID: s.program.ID, ConfirmGold: true, GoldLimit: spec.Price, ConfirmItems: []int{spec.Item}}
