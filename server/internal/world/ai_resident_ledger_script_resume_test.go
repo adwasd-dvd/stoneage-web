@@ -35,12 +35,13 @@ func TestResidentLedgerItemFillerRequiresContractShortfall(t *testing.T) {
 }
 
 func TestResidentLedgerBuysMissingFeatherAndContinuesScript(t *testing.T) {
-	t.Run("same map", func(t *testing.T) { testResidentLedgerFlight(t, false, false) })
-	t.Run("away from start", func(t *testing.T) { testResidentLedgerFlight(t, true, false) })
-	t.Run("return to waypoint", func(t *testing.T) { testResidentLedgerFlight(t, true, true) })
+	t.Run("same map", func(t *testing.T) { testResidentLedgerFlight(t, false, false, false) })
+	t.Run("away from start", func(t *testing.T) { testResidentLedgerFlight(t, true, false, false) })
+	t.Run("return to waypoint", func(t *testing.T) { testResidentLedgerFlight(t, true, true, false) })
+	t.Run("planner supply", func(t *testing.T) { testResidentLedgerFlight(t, true, false, true) })
 }
 
-func testResidentLedgerFlight(t *testing.T, away, returnToPoint bool) {
+func testResidentLedgerFlight(t *testing.T, away, returnToPoint, plannerSupply bool) {
 	w, _, _ := setup(t)
 	w.Do(func() {
 		e, now, program := ledgerResident(t, w, "on")
@@ -133,6 +134,30 @@ func testResidentLedgerFlight(t *testing.T, away, returnToPoint bool) {
 		if stats.ResumeQueued != 0 || stats.Resumed != 0 {
 			t.Fatal("the ledger queued or resumed work before the purchase")
 		}
+		var fillersClosed uint64 = 1
+		if plannerSupply {
+			w.EnableResidentLedgerModel()
+			// The ordinary filler already had an opportunity. A fresh quote
+			// can now close this same episode through the shared executor.
+			block := l.block(key)
+			if block.Filler != nil {
+				// Model an earlier filler whose opportunity elapsed.
+				block.Filler.Until = *now
+			}
+			block.Fill = true
+			e.char.Points = 0
+			state := w.residentDecisionState(e)
+			ranking := w.residentLedgerPlanRanking(e, state)
+			facts, quotes := w.residentLedgerPlanFacts(e, l, ranking, state)
+			option := facts.Supply[0].Option
+			q := &residentLedgerPlanRequest{options: []string{"keep", option}, reply: option, supply: quotes}
+			if option == "" || !w.applyResidentLedgerPlan(e, l, q) {
+				t.Fatalf("planner failed to start native supply: %+v ready=%t resume=%t filler=%t assist=%t busy=%t", facts.Supply, w.residentLedgerPlanReady(e, l), l.Resume != nil, w.residentWorkFillerPending(e), r.sharedAssist != nil, e.busy())
+			}
+			if block.Filler == nil {
+				fillersClosed = 0
+			}
+		}
 		for range 120 {
 			if l.Resume != nil {
 				break
@@ -143,7 +168,7 @@ func testResidentLedgerFlight(t *testing.T, away, returnToPoint bool) {
 			t.Fatalf("expected one purchased feather and a debit of %d, got count=%d debit=%d (fillers=%d, queued=%d)", price, count, gold-e.char.Gold, stats.Fillers, stats.ResumeQueued)
 		}
 		if l.Resume == nil || l.Resume.Entry != entryID || l.Resume.Key != key ||
-			stats.FillersClosed != 1 || stats.ResumeQueued != 1 || stats.Resumed != 0 {
+			stats.FillersClosed != fillersClosed || stats.ResumeQueued != 1 || stats.Resumed != 0 {
 			t.Fatalf("expected one completed filler and one pending resume for the original entry: resume=%+v stats=%+v", l.Resume, stats)
 		}
 		if away {

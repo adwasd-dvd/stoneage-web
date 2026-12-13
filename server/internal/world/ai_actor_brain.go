@@ -144,6 +144,7 @@ type actorObservation struct {
 	// Ledger is the resident's work ledger (#615), sent only when it is on.
 	Ledger            *residentWorkLedgerBrief     `json:"ledger,omitempty"`
 	LedgerPlanGaps    []residentLedgerPlanGapBrief `json:"ledgerPlanGaps,omitempty"`
+	LedgerPlanFacts   *residentLedgerPlanningFacts `json:"ledgerPlanFacts,omitempty"`
 	LedgerPlanFailure string                       `json:"ledgerPlanFailure,omitempty"`
 }
 
