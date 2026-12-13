@@ -1118,6 +1118,22 @@ def model_usage_total(lines):
     }
 
 
+def resident_snapshot(saved, live):
+    actor = {**saved, **live, "aiMount": live["Mount"]}
+    # A live exchange can precede its save. Keep the same cut for the
+    # balance, spending, tier counts and receipts shown in the book.
+    if "TotalPoints" in saved:
+        actor["BehaviorSpent"] = saved["BehaviorSpent"]
+        actor["BehaviorExchanges"] = saved["BehaviorExchanges"]
+    elif live.get("BehaviorScore") is not None:
+        score = live["BehaviorScore"]
+        actor["TotalPoints"] = score["balance"]
+        actor["ScoreBook"] = score
+        actor["BehaviorSource"] = "live"
+        actor.setdefault("BehaviorExchanges", {})
+    return actor
+
+
 def game_world(path):
     game = dict(game_saves(path))
     game["financial_interactions"] = resident_financial_interactions(path, game["residents"])
@@ -1136,7 +1152,7 @@ def game_world(path):
     ], "spend_funnel": spend_funnel(live["lines"]), "work_blocks": work_blocks(live["lines"]),
         "model_usage_total": model_usage_total(live["lines"])}
     game["residents"] = [
-        {**profiles.get(actor["Profile"], {}), **actor, "aiMount": actor["Mount"]}
+        resident_snapshot(profiles.get(actor["Profile"], {}), actor)
         for line in live["lines"] for actor in line["residents"]
     ]
     return game

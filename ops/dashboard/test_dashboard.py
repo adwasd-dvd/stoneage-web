@@ -57,6 +57,17 @@ class DashboardTest(unittest.TestCase):
             self.assertEqual(other["ExchangeReceipts"], [])
             self.assertNotIn("WorkLedger", other)
 
+    def test_live_spending_never_overlays_an_older_saved_balance(self):
+        saved = {"TotalPoints": 520, "BehaviorSpent": 0, "BehaviorExchanges": {}, "ExchangeReceipts": []}
+        live = {"Mount": "", "BehaviorSpent": 100, "BehaviorExchanges": {"pet:B": 1},
+                "BehaviorScore": {"balance": 420, "earned": 25, "lost": 5}}
+        actor = dashboard.resident_snapshot(saved, live)
+        self.assertEqual((actor["TotalPoints"], actor["BehaviorSpent"], actor["BehaviorExchanges"]), (520, 0, {}))
+        fresh = dashboard.resident_snapshot({}, live)
+        self.assertEqual((fresh["TotalPoints"], fresh["BehaviorSpent"], fresh["BehaviorSource"]), (420, 100, "live"))
+        self.assertEqual(fresh["ScoreBook"]["earned"], 25)
+        self.assertNotIn("ExchangeReceipts", fresh)
+
     def test_receipts_are_bounded_newest_first_and_distinguish_pet_ids(self):
         entries = [dict(kind="item", id=12, at=i, price=1, before=10, after=9) for i in range(6)]
         entries.extend([dict(entries[0], kind="pet", at=6), None, {"kind": "item"}, dict(entries[0], price=10**400)])

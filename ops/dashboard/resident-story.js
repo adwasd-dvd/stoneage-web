@@ -334,7 +334,8 @@ function renderPointBook(actor) {
   const counts = Object.entries(actor.BehaviorExchanges || {});
   const count = counts.reduce((sum, [, value]) => sum + value, 0);
   const receipts = actor.ExchangeReceipts || [];
-  el("points-state").textContent = points.fromDecision ? "最近一次决策" : "本生涯 · 存档";
+  el("points-state").textContent = actor.BehaviorSource === "live" ? "本生涯 · 实时" :
+    points.fromDecision ? "最近一次决策" : total == null ? "待更新" : "本生涯 · 存档";
   const rows = [bookLine("行为分余额", total == null ? "待更新" : number(total) + " 分", "book-balance")];
   if (score) {
     if (score.start != null) rows.push(bookLine("起始分", number(score.start)));
@@ -373,6 +374,6 @@ function renderPointBook(actor) {
   });
   const events = careerEvents(actor, ["行为分兑换"]);
   el("career-exchanges").replaceChildren(
-    ...(entries.length ? [node("h4", "最近成交 · " + entries.length + " 笔"), ...entries] : [bookNote("暂无成交明细。")]),
+    ...(entries.length ? [node("h4", "最近成交 · " + entries.length + " 笔"), ...entries] : [bookNote(actor.BehaviorSource === "live" ? "成交明细将在存档后显示。" : "暂无成交明细。")]),
     ...(events.length ? [node("h4", "最近决策（含未兑换）"), ...events] : []));
 }
