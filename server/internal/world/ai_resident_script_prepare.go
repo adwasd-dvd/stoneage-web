@@ -97,6 +97,7 @@ func (w *World) residentShortfallRemedies(e *entity, src remedySource, purpose s
 	keep = append(slices.Clone(keep), goalItems(missing)...)
 	var remedies []residentScriptRemedy
 	petHandled := false
+	buySlots := 0
 	earn := func(short int, what string) *scriptShortfall {
 		remedy, blocked := w.residentEarnRemedy(e, short, purpose, what, keep)
 		if blocked != nil {
@@ -111,6 +112,15 @@ func (w *World) residentShortfallRemedies(e *entity, src remedySource, purpose s
 			remedy, cheapest, ok := choosePrep(w.itemOptions(e, s, src), src.budget)
 			switch {
 			case ok:
+				if remedy.kind == remedyBuy {
+					// itemOptions checks each purchase against the original bag.
+					// Reserve those slots across the whole supply order.
+					buySlots += remedy.count
+					if free := w.freeBagSlots(e); buySlots > free {
+						return nil, &scriptShortfall{Kind: shortfallBag, Reason: assistReasonBagFull, Have: free, Need: buySlots,
+							Detail: fmt.Sprintf("采购背包空位不足：需要 %d 格，现有 %d 格", buySlots, free)}
+					}
+				}
 				src.budget -= remedy.gold
 				remedies = append(remedies, remedy)
 			case cheapest.kind != "":

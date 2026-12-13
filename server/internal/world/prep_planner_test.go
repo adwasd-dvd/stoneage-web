@@ -86,6 +86,15 @@ func TestResidentBuysEveryFeatherOnOneTripFromTheShrineMaiden(t *testing.T) {
 		program := &activities.Script{ID: "t683-two-feathers", Title: "需要两种羽毛的程序",
 			Contract: &activities.ScriptContract{Status: activities.ContractPending,
 				Requires: activities.ContractRequires{Items: []activities.ContractItem{samugir, home}}}}
+		// Both feathers fit individually, but cannot share the last slot.
+		for i := data.EquipSlots; i < data.ItemSlots-1; i++ {
+			e.inv[i] = &Item{ID: 1}
+		}
+		partial, gap := w.residentScriptPreparation(e, program)
+		if len(partial) != 0 || gap == nil || gap.Kind != shortfallBag || gap.Reason != assistReasonBagFull || gap.Have != 1 || gap.Need != 2 {
+			t.Fatalf("expected a two-slot shortage and no partial order: remedies=%+v gap=%+v", partial, gap)
+		}
+		e.inv[data.ItemSlots-2] = nil
 		remedies, blocked := w.residentScriptPreparation(e, program)
 		if blocked != nil || len(remedies) != 2 {
 			t.Fatalf("both feathers are sold in the village: remedies=%+v blocked=%+v", remedies, blocked)
