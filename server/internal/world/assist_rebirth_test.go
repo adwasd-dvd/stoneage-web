@@ -426,3 +426,83 @@ func TestFixedResidentReadyForRebirthSkipsHeroDetour(t *testing.T) {
 		}
 	})
 }
+
+// The guardian-space recall from training shares the campaign recall interval
+// (#681). A native refusal (a return-restricted item) must not use up the
+// interval, a recall that happens must, and once the interval has run out the
+// resident is recalled again and deposits the idle pet.
+func TestResidentGuardianSlotRecallIsSpaced(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingVillage, 60, 50)
+		r := p.resident
+		e.char.Level, e.char.Trans, e.char.Gold = 103, 2, 62668
+		for _, event := range transNeedEvents {
+			e.setEventDone(event)
+		}
+		for i, kind := range []int{244, 192, 272, 903, 94} {
+			for _, enemy := range game.Battle.Enemies {
+				if enemy.TempNo == kind {
+					e.pets.Pets[i] = w.petFromEnemy(enemy)
+					break
+				}
+			}
+		}
+		e.pets.Battle, e.pets.Ride = 3, 1
+		e.pets.Pets[4].Owner = e.char.ID
+		if e.pets.freeCount() != 0 || residentMissingRebirthGuardian(e) == 0 {
+			t.Fatal("fixture needs a full pet bag and a missing guardian")
+		}
+		now := w.now()
+		clock := w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		home := w.elderPos(e).Floor
+
+		// Native refusal: a return-restricted item keeps it in the field.
+		def := game.Items[2517]
+		if def == nil || !def.DropAtLogout {
+			t.Fatal("fixture needs an original return-restricted item")
+		}
+		w.placeOnFloor(e, fishingOutskirts, 114, 662, 0)
+		e.inv[data.EquipSlots] = w.newItem(def)
+		if w.prepareResidentGuardianSlot(e) || e.floor != fishingOutskirts {
+			t.Fatalf("recalled while carrying a return-restricted item: floor=%d", e.floor)
+		}
+		if !r.campaignRecallRetry.IsZero() {
+			t.Fatal("a refused recall used up the recall interval")
+		}
+		e.inv[data.EquipSlots] = nil
+
+		// Recall happens and starts the interval.
+		if !w.prepareResidentGuardianSlot(e) || e.floor != home {
+			t.Fatalf("no recall for guardian space: floor=%d", e.floor)
+		}
+		if !r.campaignRecallRetry.Equal(now.Add(residentCampaignRecallRetry)) {
+			t.Fatalf("recall interval = %v, want %v", r.campaignRecallRetry.Sub(now), residentCampaignRecallRetry)
+		}
+
+		// Back in the field within the interval: no second recall.
+		w.placeOnFloor(e, fishingOutskirts, 114, 662, 0)
+		now = now.Add(residentCampaignRecallRetry - time.Second)
+		if w.prepareResidentGuardianSlot(e) || e.floor != fishingOutskirts {
+			t.Fatalf("recalled again within the interval: floor=%d", e.floor)
+		}
+
+		// Interval over: recalled, then deposits the idle Bangino natively.
+		now = now.Add(time.Second)
+		if !w.prepareResidentGuardianSlot(e) || e.floor != home {
+			t.Fatalf("no recall after the interval: floor=%d", e.floor)
+		}
+		clerk := w.residentPetStorageClerk(e)
+		w.placeOnFloor(e, clerk.floor, clerk.x+1, clerk.y, 0)
+		if !w.prepareResidentGuardianSlot(e) || e.pets.Pets[4] != nil || poolFree(e) != 1 || e.pets.Pool[0].TempNo != 94 {
+			t.Errorf("deposit after the interval failed: free=%d stored=%d", e.pets.freeCount(), len(e.pets.Pool))
+		}
+	})
+}

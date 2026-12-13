@@ -242,6 +242,7 @@ func (w *World) startBattleEncounter(e *entity, enemies []*battle.Fighter, npc *
 			}
 		}
 		w.observeResidentPracticeBattle(e, area.Index, enemies)
+		noteResidentTrainingRideBattle(room.members)
 	}
 	b.CanCapture = func(a, d *battle.Fighter) bool { m := room.member(a.Slot); return m != nil && w.canCapture(m, d) }
 	b.NoAbduct = npc != nil || onEnd != nil         // BATTLE_Abduct：有 WinFunc 的战斗带不走人

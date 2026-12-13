@@ -65,6 +65,8 @@ type aiResident struct {
 	nextRepaymentMeeting                         time.Time
 	repaymentMeeting                             *residentRepaymentMeeting
 	nextTravel, retryTrainingRoute               time.Time
+	campaignRecallRetry                          time.Time            // see residentCampaignRecallRetry
+	trainingRide                                 residentTrainingRide // see residentTrainingRideBlocked
 	trainingRouteStep                            int
 	trainingRoute                                *residentDungeonRoute
 	trainingWaypoints                            []aiWaypoint
@@ -366,7 +368,7 @@ func (w *World) stepAIResident(e *entity) {
 		(e.char.Trans == 0 || e.char.Trans > 0 && e.char.Trans < len(transGuardians) && e.char.Level >= 100) && !(e.eventDone(40) && e.eventDone(39) && e.eventDone(46) && e.eventDone(42)) && r.script == nil && e.party == nil &&
 		!residentHasFreight(e) {
 		if e.char.Trans > 0 && (e.floor == 7402 || residentKutaiTrainingFloor(e.floor)) && !e.busy() && !r.returning &&
-			w.residentQuestRecordInVillage(e) && w.returnHome(e) {
+			w.residentQuestRecordInVillage(e) && w.recallResidentForRebirthWork(e) {
 			return
 		}
 		quest, event := "shinku-cave", 40
