@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"sa/server/internal/activities"
@@ -25,6 +26,55 @@ type AssistScriptPlanPreview struct {
 type assistScriptPlan struct {
 	AssistScriptPlanPreview
 	destination residentTrainingDestination
+	segments    []assistPlannedSegment
+}
+
+type assistPlannedSegment struct {
+	id      string
+	endStep int // exclusive
+}
+
+// AssistScriptPlanReceipt identifies the original part at the current
+// executor cursor and how many parts have finished their contract.
+type AssistScriptPlanReceipt struct {
+	PlanID    string
+	ScriptID  string
+	Completed int
+	Total     int
+	RouteStep int
+	State     string
+	Reason    string
+	Detail    string
+}
+
+func (task *playerAssistTask) planReceipt() (AssistScriptPlanReceipt, bool) {
+	t := task.training
+	if t == nil || len(t.chain) == 0 {
+		return AssistScriptPlanReceipt{}, false
+	}
+	result := task.result()
+	r := AssistScriptPlanReceipt{PlanID: playerTrainingID(t.destination), Total: len(t.chain),
+		State: string(result.State), Reason: string(result.Reason), Detail: result.Detail}
+	start := 0
+	for i, segment := range t.chain {
+		if t.step < segment.endStep || i == len(t.chain)-1 && result.State != assistTaskCompleted {
+			r.ScriptID, r.RouteStep = segment.id, min(t.step, segment.endStep)-start
+			break
+		}
+		r.Completed++
+		start = segment.endStep
+	}
+	return r, true
+}
+
+// AssistScriptPlanProgress reads the receipt for the player's active chain.
+func (w *World) AssistScriptPlanProgress(charID int) (receipt AssistScriptPlanReceipt, ok bool) {
+	w.Do(func() {
+		if e := w.players[charID]; e != nil && e.aiActor == nil && e.assistTask != nil {
+			receipt, ok = e.assistTask.planReceipt()
+		}
+	})
+	return
 }
 
 // PreviewAssistScriptPlan reads either a goal or a selector's ordered IDs.
@@ -184,6 +234,7 @@ func (w *World) previewAssistScriptParts(e *entity, parts []string) (plan assist
 		plan.Preview.Missing = append(plan.Preview.Missing, "请先到起点："+w.assistFloorName(start.Floor))
 	}
 	seen := make(map[string]bool)
+	endStep := 0
 	for i, id := range parts {
 		part := byID[id]
 		if gap := validateAssistPlanScript(id, byID, seen, 0); gap != "" {
@@ -195,6 +246,8 @@ func (w *World) previewAssistScriptParts(e *entity, parts []string) (plan assist
 			plan.Gap = fmt.Sprintf("%s：%s", part.Title, err)
 			return
 		}
+		endStep += len(route.Steps)
+		plan.segments = append(plan.segments, assistPlannedSegment{id: id, endStep: endStep})
 		if len(parts) > 1 && part.Goal != nil {
 			plan.Gap = part.Title + "：独立目标段暂不能嵌入连做"
 			return
@@ -215,6 +268,10 @@ func (w *World) previewAssistScriptParts(e *entity, parts []string) (plan assist
 	route, err := w.compileScript2Route(p, byID)
 	if err != nil {
 		plan.Gap = err.Error()
+		return
+	}
+	if len(route.Steps) != endStep {
+		plan.Gap = "拼接后的步骤无法映射到原脚本"
 		return
 	}
 	plan.destination = residentTrainingDestination{name: p.Title, level: max(1, p.Requirements().CharLevel),
@@ -307,11 +364,57 @@ func (w *World) startAssistScriptPlan(e *entity, parts []string, confirmed bool,
 	}
 	command := proto.AssistTaskControl{ID: d.program.ID, GoldLimit: goldLimit}
 	if e.aiActor == nil {
-		return w.startAssistTaskDestination(e, command, nil, &d)
+		task, result := w.startAssistTaskDestination(e, command, nil, &d)
+		if task != nil {
+			task.training.chain = plan.segments
+		}
+		return task, result
 	}
 	run, result := w.holdResidentAssistDestination(e, command, d.name, nil, &d)
 	if run == nil {
 		return nil, result
 	}
+	e.aiActor.resident.sharedAssistHandback.planTask = nil
+	run.task.training.chain = plan.segments
 	return run.task, result
+}
+
+const residentAssistPlanResumeWindow = 10 * time.Minute
+
+// resumeResidentAssistScriptPlan accepts only the exact task handed back
+// by this entity. The caller reauthorizes the order against the ledger.
+func (w *World) resumeResidentAssistScriptPlan(e *entity, task *playerAssistTask, authorized func(string) bool) bool {
+	if e == nil || w.players[e.id] != e || e.aiActor == nil || e.aiActor.resident == nil || task == nil {
+		return false
+	}
+	r := e.aiActor.resident
+	handback := &r.sharedAssistHandback
+	if handback.planTask != task || handback.planEntity != e || w.now().Sub(handback.at) >= residentAssistPlanResumeWindow ||
+		e.assistTask != nil || r.sharedAssist != nil || r.script != nil || e.busy() || e.isFollower() || e.window != nil {
+		return false
+	}
+	t := task.training
+	for _, segment := range t.chain {
+		if authorized == nil || !authorized(segment.id) {
+			return false
+		}
+	}
+	d := t.destination
+	floor := d.floor
+	if t.step < len(d.script.Steps) {
+		floor = d.script.Steps[t.step].Floor
+	}
+	if e.floor != floor {
+		return false
+	}
+	if code, _ := w.script2StartBlock(e, d, false); code != "" {
+		return false
+	}
+	*handback = residentSharedAssistHandback{}
+	r.sharedAssist = &residentSharedAssist{entity: e, task: task, id: d.program.ID, title: d.name, startedAt: w.now()}
+	e.assist.stopStationary()
+	e.assistTask = task
+	w.resumePlayerAssistTask(e, task, "从连做暂停的原步骤继续")
+	r.sharedAssist.lastResult = task.result()
+	return true
 }

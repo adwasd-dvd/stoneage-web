@@ -14,6 +14,7 @@ const assistTrainingWins = 10
 
 type playerAssistTraining struct {
 	strictOrder   bool
+	chain         []assistPlannedSegment
 	destination   residentTrainingDestination
 	step, budget  int
 	wins          int

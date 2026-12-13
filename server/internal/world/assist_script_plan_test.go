@@ -105,23 +105,41 @@ func TestAssistScriptPlanResidentAuthorizationAndFailure(t *testing.T) {
 		if task == nil || e.aiActor.resident.sharedAssist == nil {
 			t.Fatalf("resident could not start: %+v", result)
 		}
-		originalFloor := e.floor
+		now, clock := w.now(), w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		for range 60 {
+			if receipt, _ := task.planReceipt(); receipt.Completed == 1 {
+				break
+			}
+			now = now.Add(time.Second)
+			e.stepTokens = StepBurst
+			w.tickPlayerAssistTasks()
+		}
+		receipt, ok := task.planReceipt()
+		if !ok || receipt.Completed != 1 || receipt.ScriptID != second.ID {
+			t.Fatalf("first segment receipt: %+v", receipt)
+		}
+		cursor, originalFloor := task.training.step, e.floor
 		e.floor = -1
 		w.stepPlayerAssistTraining(e, task)
-		e.floor = originalFloor
-		if task.result().Reason != assistReasonPath || task.training.step != 0 {
+		if task.result().Reason != assistReasonPath || task.training.step != cursor {
 			t.Fatalf("blocked route advanced: %+v", task.result())
 		}
 		if w.stepResidentSharedAssist(e) || e.aiActor.resident.sharedAssist != nil {
 			t.Fatal("blocked chain failed to return control to resident planning")
 		}
-		task, result = w.startAssistScriptPlan(e, parts, false, func(string) bool { return true }, 0)
-		if task == nil {
-			t.Fatalf("resident could not retry: %+v", result)
+		allow := func(string) bool { return true }
+		if w.resumeResidentAssistScriptPlan(e, task, allow) {
+			t.Fatal("resumed from the wrong floor")
 		}
-		now, clock := w.now(), w.now
-		w.now = func() time.Time { return now }
-		defer func() { w.now = clock }()
+		e.floor = originalFloor
+		if w.resumeResidentAssistScriptPlan(e, task, func(id string) bool { return id == first.ID }) {
+			t.Fatal("resumed after ledger authorization was withdrawn")
+		}
+		if !w.resumeResidentAssistScriptPlan(e, task, allow) || e.assistTask != task || task.training.step != cursor {
+			t.Fatal("resident did not resume the original execution cursor")
+		}
 		visited := false
 		for range 100 {
 			now = now.Add(time.Second)
@@ -132,7 +150,8 @@ func TestAssistScriptPlanResidentAuthorizationAndFailure(t *testing.T) {
 				break
 			}
 		}
-		if !visited || task.result().State != assistTaskCompleted {
+		receipt, ok = task.planReceipt()
+		if !visited || !ok || receipt.Completed != 2 || task.result().State != assistTaskCompleted {
 			t.Fatalf("resident did not finish both parts: visited=%v, outcome=%+v", visited, task.result())
 		}
 	})
