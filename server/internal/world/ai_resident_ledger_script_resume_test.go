@@ -7,6 +7,33 @@ import (
 	"sa/server/internal/activities"
 )
 
+func TestResidentLedgerItemFillerRequiresContractShortfall(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, program := ledgerResident(t, w, "on")
+		e.inv = &inventory{}
+		program.Floor = e.floor
+		w.observeResidentWorkLedger(e)
+		r := e.aiActor.resident
+		r.lastScript, r.lastScriptUntil = program.ID, now.Add(time.Minute)
+		key := "script:" + program.ID
+		item := activities.ContractItem{Name: "feather:3000", Count: 1}
+		r.workLedger.Blocked = []residentWorkBlock{{
+			Key: key, Reason: residentBlockItem, NeedItem: item, NeedCount: 1,
+			Filler: &residentWorkFiller{Key: key, Until: now.Add(time.Minute)},
+		}}
+		program.Contract = contractProgram(e, activities.ContractRequires{Items: []activities.ContractItem{item}}).Contract
+		if !w.residentScriptReady(e, program) {
+			t.Fatal("the booked supply order should be ready")
+		}
+		// A runtime item gap alone must not let a fully prepared script restart.
+		program.Contract = contractProgram(e, activities.ContractRequires{}).Contract
+		if w.residentScriptReady(e, program) {
+			t.Fatal("a satisfied contract bypassed script cooldown before resume")
+		}
+	})
+}
+
 func TestResidentLedgerBuysMissingFeatherAndContinuesScript(t *testing.T) {
 	w, _, _ := setup(t)
 	w.Do(func() {

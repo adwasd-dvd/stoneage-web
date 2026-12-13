@@ -71,7 +71,8 @@ func (w *World) residentScriptItemFiller(e *entity, program *activities.Script, 
 	key := "script:" + program.ID
 	b := l.block(key)
 	return b != nil && b.Reason == residentBlockItem && b.NeedCount > 0 &&
-		b.filling(now) && b.Filler.Key == key && !w.residentWorkGapClosed(e, b)
+		b.filling(now) && b.Filler.Key == key && !w.residentWorkGapClosed(e, b) &&
+		len(w.scriptShortfalls(e, program)) != 0
 }
 
 func (w *World) residentScriptReady(e *entity, program *activities.Script) bool {
