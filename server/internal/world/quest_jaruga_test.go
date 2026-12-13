@@ -377,7 +377,7 @@ func TestJarugaRuri39(t *testing.T) {
 	win = q.reply(laru, win, BtnNext)
 	q.expect("拉鲁/道谢3", win, "琉璃的洞窟", BtnNext)
 	win = q.reply(laru, win, BtnNext)
-	q.expect("拉鲁/道谢4", win, "项炼一起", BtnOK)
+	q.expect("拉鲁/道谢4", win, "拉鲁的项链”一起", BtnOK)
 
 	// 1b. 再说话问要不要放弃：否 → NoStopMsg；是 → EndStopMsg、收回项链、清掉进行中、魅力 −1
 	win = q.talk(laru)
@@ -402,7 +402,7 @@ func TestJarugaRuri39(t *testing.T) {
 	// 1c. 项链弄丢了：ACCEPT 再给一次
 	dropAll(w, q.id, 2699)
 	win = q.talk(laru)
-	q.expect("拉鲁/项链不见", win, "项炼不见了", BtnYesNo)
+	q.expect("拉鲁/项链不见", win, "拉鲁的项链”不见了", BtnYesNo)
 	win = q.reply(laru, win, BtnYes)
 	q.expect("拉鲁/再给", win, "再给你一次", BtnOK)
 	q.reply(laru, win, BtnOK)
