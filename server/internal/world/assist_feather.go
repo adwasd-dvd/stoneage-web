@@ -22,10 +22,35 @@ func playerFeatherFits(e *entity, def *data.ItemDef, destination int) bool {
 	return e.party == nil || strings.Fields(def.Argument)[0] == "1"
 }
 
+func (w *World) hasOutboundMemoryFeather(e *entity, destination int) bool {
+	for _, item := range e.inv[data.EquipSlots:] {
+		def := w.itemDef(item)
+		if !residentTravelFeather(def) || def.UseFunc != "ITEM_useWarpForNum" {
+			continue
+		}
+		args, uses := memoryWarpState(item, def)
+		if uses > 1 && len(args) >= 4 && data.Atoi(args[1]) == destination {
+			return true
+		}
+	}
+	return false
+}
+
+func heldFeatherFits(e *entity, item *Item, def *data.ItemDef, destination int) bool {
+	if def == nil || def.UseFunc != "ITEM_useWarpForNum" {
+		return playerFeatherFits(e, def, destination)
+	}
+	if !residentTravelFeather(def) || def.Field == 1 || noWarpFloors[e.floor] || e.isFollower() {
+		return false
+	}
+	args, uses := memoryWarpState(item, def)
+	return len(args) >= 4 && data.Atoi(args[1]) == destination && (e.party == nil || args[0] == "1") && (uses <= 1 || warpRecordFloors[e.floor] != "")
+}
+
 func (w *World) playerHeldFeather(e *entity, destination int) (int, *Item) {
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		item := e.inv[slot]
-		if playerFeatherFits(e, w.itemDef(item), destination) {
+		if heldFeatherFits(e, item, w.itemDef(item), destination) {
 			return slot, item
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/proto"
 	"sa/server/internal/store"
 )
@@ -282,6 +283,81 @@ func TestForestryPermitRestartsThroughTheNativeRumor(t *testing.T) {
 		w.tickPlayerAssistTasks()
 		if e.eventDone(18) || !e.eventDone(19) {
 			t.Errorf("the rumor must clear only the native woodcutter flag, got %q", e.char.EndEvents)
+		}
+	})
+}
+
+func TestHeroLetterResumeWithMemoryFeather(t *testing.T) {
+	w, db, game := setup(t)
+	c := newChar(t, db, "memory-letter", 3300, 60, 74)
+	w.Enter(c, &fakeClient{})
+	id := int(c.ID)
+	memory := w.newItem(game.Items[1347])
+	w.Do(func() {
+		e := w.players[id]
+		w.Rules.EncounterRate = 0
+		e.char.Level = 80
+		e.setEventDone(63)
+		e.setEventNow(64)
+		e.setEventNow(56)
+		e.setEventDone(55)
+		e.setEventDone(67)
+		e.setEventDone(18)
+		dio := w.petFromEnemy(game.Battle.Enemies[heroDioEnemy])
+		dio.Level = 30
+		w.addPet(e, dio)
+		for _, n := range []int{18554, 2467} {
+			w.addItem(e.inv, w.newItem(game.Items[n]))
+		}
+		e.assistTask = &playerAssistTask{heroCampaign: true, state: "running"}
+		w.stepPlayerAssistTask(e, e.assistTask)
+		if task := e.assistTask; task == nil || task.state != "paused" || task.gap == nil || task.gap.Item.Name != "feather:3000" {
+			t.Error("expected missing feather for 3000")
+			return
+		}
+		w.addItem(e.inv, memory)
+	})
+	if t.Failed() {
+		return
+	}
+	resume := proto.AssistTaskControl{ID: heroCampaignID, Action: "resume", ConfirmTicket: true}
+	w.AssistTaskControl(id, resume)
+	w.Do(func() {
+		e := w.players[id]
+		w.stepPlayerAssistTask(e, e.assistTask)
+		if e.assistTask.state != "paused" || !w.hasItem(e, 2467) || memory.Arg != "" || !strings.Contains(e.assistTask.detail, "回程点") {
+			t.Error("3300 must preserve letter and new feather")
+		}
+		if !w.warpForAny(e, 200, 509, 765, false) {
+			t.Error("cannot move to field")
+		}
+		if w.residentQuestFeatherCount(e, "feather:3000") != 1 || w.contractItemCount(e, activities.ContractItem{Name: "feather:3000"}) != 1 {
+			t.Error("resident would buy a duplicate")
+		}
+	})
+	w.AssistTaskControl(id, resume)
+	w.Do(func() {
+		e := w.players[id]
+		clock, now := w.now, w.now()
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		for range 400 {
+			if e.assistTask == nil || e.assistTask.state != "running" || w.hasItem(e, 2478) {
+				break
+			}
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			w.tickPlayerAssistTasks()
+		}
+		if !w.hasItem(e, 2478) || w.hasItem(e, 2467) || memory.Uses != 1 || memory.Arg != "0 200 509 765" {
+			t.Errorf("floor=%d letter=%v memory=%q/%d", e.floor, w.hasItem(e, 2467), memory.Arg, memory.Uses)
+			return
+		}
+		if _, item := w.playerHeldFeather(e, 3000); item != nil || w.residentQuestFeatherCount(e, "feather:3000") != 0 {
+			t.Error("return cannot fly to 3000")
+		}
+		if _, item := w.playerHeldFeather(e, 200); item != memory {
+			t.Error("missing return flight")
 		}
 	})
 }

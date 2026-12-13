@@ -510,7 +510,7 @@ func (w *World) residentScriptInventoryValue(e *entity, pet bool, subject, want 
 	// A slot answers with its item's name; a travel feather asked for by its
 	// destination (feather:<floor>) answers with that reference.
 	slotValue := func(item *Item) string {
-		if strings.HasPrefix(want, "feather:") && scriptItemMatches(w.itemDef(item), w.itemName(item), want) {
+		if strings.HasPrefix(want, "feather:") && w.heldItemMatches(e, item, want) {
 			return want
 		}
 		return w.itemName(item)
@@ -518,7 +518,7 @@ func (w *World) residentScriptInventoryValue(e *entity, pet bool, subject, want 
 	if lo, hi, ok := scriptSlotRange(subject); ok && !pet {
 		// A range answers with the first item in it that matches.
 		for n := lo; n <= hi; n++ {
-			if item, ok := scriptSlotItem(e, n); ok && item != nil && scriptItemMatches(w.itemDef(item), w.itemName(item), want) {
+			if item, ok := scriptSlotItem(e, n); ok && item != nil && w.heldItemMatches(e, item, want) {
 				return slotValue(item)
 			}
 		}
@@ -558,7 +558,7 @@ func (w *World) residentScriptInventory(e *entity, pet bool, name string, equipm
 	} else {
 		for slot, item := range e.inv {
 			if item != nil && (equipment || slot >= data.EquipSlots) {
-				if w.heldItemMatches(item, name) {
+				if w.heldItemMatches(e, item, name) {
 					count += item.count()
 					matched = name
 					if strings.ContainsAny(name, "*?") {

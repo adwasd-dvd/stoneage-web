@@ -69,7 +69,7 @@ func (w *World) playerActivityStep(e *entity, plan activities.Plan) (activities.
 	}
 	var departures int
 	for _, item := range e.inv[data.EquipSlots:] {
-		if playerFeatherFits(e, w.itemDef(item), plan.StartFeather) {
+		if heldFeatherFits(e, item, w.itemDef(item), plan.StartFeather) {
 			departures += item.count()
 		}
 	}

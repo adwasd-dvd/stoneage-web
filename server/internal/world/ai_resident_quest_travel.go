@@ -143,8 +143,7 @@ func (w *World) residentQuestFeatherCount(e *entity, wanted string) int {
 	count := 0
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		if item := e.inv[slot]; item != nil {
-			def := w.itemDef(item)
-			if scriptItemMatches(def, w.itemName(item), wanted) {
+			if w.heldItemMatches(e, item, wanted) {
 				count += item.count()
 			}
 		}

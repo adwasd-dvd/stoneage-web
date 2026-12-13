@@ -40,26 +40,13 @@ func testFeatherItem(t *testing.T, game *data.Game, id int) *data.ItemDef {
 	return def
 }
 
-// #683 (owner 12-12): a feather is matched by what it does and where it
-// goes. The party feather to Samugir (13041) counts for feather:1000; a
-// memory feather (1345) counts on its last charge, which flies from any map,
-// and not with two charges, which fly only from the recordable field maps.
 func TestHeldFeatherMatchesByFunctionAndDestination(t *testing.T) {
 	w, _, game := setup(t)
-	w.Do(func() {
-		party := w.newItem(testFeatherItem(t, game, 13041))
-		if !w.heldItemMatches(party, "feather:1000") || w.heldItemMatches(party, "feather:2000") {
-			t.Error("the party feather to Samugir is a feather:1000")
-		}
-		memory := w.newItem(testFeatherItem(t, game, 1345))
-		if w.heldItemMatches(memory, "feather:1000") {
-			t.Error("a memory feather with two charges cannot fly from a village")
-		}
-		memory.Arg, memory.Uses = "0 1000 92 99", 1
-		if !w.heldItemMatches(memory, "feather:1000") {
-			t.Error("a memory feather on its last charge flies to its recorded point")
-		}
-	})
+	party := w.newItem(testFeatherItem(t, game, 13041))
+	e := &entity{floor: 1000}
+	if !w.heldItemMatches(e, party, "feather:1000") || w.heldItemMatches(e, party, "feather:2000") {
+		t.Error("wrong party feather destination")
+	}
 }
 
 // #683: the shrine maiden (巫女) in the fishing village sells the party
@@ -302,6 +289,32 @@ func TestResidentBuysInAnotherVillageAndFliesBack(t *testing.T) {
 		}
 		if !historyHas(e, "跨村采购", program.Title) {
 			t.Error("the trip belongs in the history")
+		}
+	})
+}
+
+func TestResidentMemoryFeatherPreparation(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 300, 100, 100)
+		e.inv = &inventory{}
+		e.char.Gold = 100000
+		w.addItem(e.inv, w.newItem(game.Items[1347]))
+		want := activities.ContractItem{Name: "feather:3000"}
+		program := &activities.Script{ID: "t683-memory", Contract: &activities.ScriptContract{Status: activities.ContractPending, Requires: activities.ContractRequires{Items: []activities.ContractItem{want}}}}
+		if remedies, blocked := w.residentScriptPreparation(e, program); blocked != nil || len(remedies) != 0 {
+			t.Errorf("unexpected resupply: %d remedies, blocked=%v", len(remedies), blocked)
+		}
+		if !w.residentScriptUseItem(e, []string{want.Name}) || e.floor != 3000 || w.contractItemCount(e, want) != 0 {
+			t.Error("outbound flight must leave only the recorded return")
+		}
+		if !w.residentScriptUseItem(e, []string{"feather:300"}) || e.floor != 300 || w.hasItem(e, 1347) {
+			t.Error("last use must return and consume the feather")
 		}
 	})
 }
