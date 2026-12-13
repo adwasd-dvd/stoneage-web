@@ -241,6 +241,9 @@ func (w *World) residentHomeJunkOffer(e *entity) (residentShopOffer, aiWaypoint)
 
 // sellResidentJunk sells one junk pile at the counter the resident stands at.
 func (w *World) sellResidentJunk(e *entity) bool {
+	if e.aiActor.resident.script != nil {
+		return false
+	}
 	offer := w.residentJunkOffer(e, e.floor, true)
 	if offer.shop == nil {
 		return false

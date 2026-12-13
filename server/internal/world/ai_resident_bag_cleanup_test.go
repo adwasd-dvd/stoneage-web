@@ -83,6 +83,11 @@ func TestResidentSellsJunkAtHomeShopOnResupplyTrip(t *testing.T) {
 			w.placeOnFloor(e, offer.shop.floor, offer.shop.x-1, offer.shop.y, 0)
 		}
 		gold, price := e.char.Gold, w.residentHomeJunkPrice(e, valuable)
+		p.resident.script = &residentScriptRun{}
+		if w.sellResidentJunk(e) || e.char.Gold != gold {
+			t.Fatal("automatic junk sale during a resident script")
+		}
+		p.resident.script = nil
 		sold := 0
 		for range 10 {
 			if !w.sellResidentJunk(e) {
