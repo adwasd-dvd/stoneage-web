@@ -57,6 +57,7 @@
   "c2s": {
     "AssistConfig": [["regularEncounters", "bool"], ["hunt", "string"], ["healHP", "int"], ["petHP", "int"], ["keepMP", "int"], ["medicine", "bool"], ["spirits", "bool"], ["waterBreath", "bool"], ["pauseEncounterHP", "int"], ["resumeEncounterHP", "int"],
       ["petSwap", "bool?"], ["petSwapHP", "int?"], ["petSwapLoyalty", "int?"], ["petSwapDown", "bool?"], ["petSwapQuality", "bool?"], ["petSwapRide", "bool?"], ["petSwapOrder", "int[]?"]],
+    "AssistPlanReq": [["parts", "string[]"], ["action", "string"], ["planId", "string"]],
     "AssistCatalogReq": [],
     "AssistPartyRecruit": [["action", "string"], ["count", "int"], ["purpose", "string"], ["residentId", "int"]],
     "AssistTaskControl": [["id", "string"], ["action", "string"], ["confirmPet", "bool"], ["confirmGold", "bool"], ["confirmTicket", "bool"], ["goldLimit", "int"], ["confirmCraft", "bool"], ["confirmRebirth", "string"], ["confirmItems", "int[]"], ["fillItems", "int[]"], ["fillGold", "int"], ["startAnyway", "bool"]],
@@ -126,6 +127,7 @@
   },
   "s2c": {
     "PetDepot": [["pets", "DepotPet[]"]],
+    "AssistPlanResult": [["parts", "string[]"], ["preview", "AssistScript"], ["gap", "string"], ["started", "bool"]],
     "AssistCatalog": [["scripts", "AssistScript[]"]],
     "AssistTaskStatus": [["id", "string"], ["title", "string"], ["state", "string"], ["detail", "string"], ["ticket", "string"], ["pauseKind", "string"], ["resume", "string"],
       ["gaps", "AssistGap[]"], ["fillItems", "int[]"], ["fillGold", "int"], ["fillOrder", "string[]"]],

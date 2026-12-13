@@ -395,6 +395,14 @@ type AssistConfig struct {
 
 func (*AssistConfig) MsgType() string { return "AssistConfig" }
 
+type AssistPlanReq struct {
+	Parts  []string `json:"parts,omitempty"`
+	Action string   `json:"action,omitempty"`
+	PlanID string   `json:"planId,omitempty"`
+}
+
+func (*AssistPlanReq) MsgType() string { return "AssistPlanReq" }
+
 type AssistCatalogReq struct {
 }
 
@@ -842,6 +850,15 @@ type PetDepot struct {
 }
 
 func (*PetDepot) MsgType() string { return "PetDepot" }
+
+type AssistPlanResult struct {
+	Parts   []string     `json:"parts,omitempty"`
+	Preview AssistScript `json:"preview"`
+	Gap     string       `json:"gap,omitempty"`
+	Started bool         `json:"started,omitempty"`
+}
+
+func (*AssistPlanResult) MsgType() string { return "AssistPlanResult" }
 
 type AssistCatalog struct {
 	Scripts []AssistScript `json:"scripts,omitempty"`
@@ -1442,6 +1459,8 @@ func DecodeClient(data []byte) (Message, error) {
 	switch head.T {
 	case "AssistConfig":
 		m = &AssistConfig{}
+	case "AssistPlanReq":
+		m = &AssistPlanReq{}
 	case "AssistCatalogReq":
 		m = &AssistCatalogReq{}
 	case "AssistPartyRecruit":

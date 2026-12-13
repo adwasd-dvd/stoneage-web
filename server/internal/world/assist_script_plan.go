@@ -433,3 +433,41 @@ func (w *World) resumeResidentAssistScriptPlan(e *entity, task *playerAssistTask
 	r.sharedAssist.lastResult = task.result()
 	return true
 }
+
+// AssistPlan keeps explicit catalog selection separate from single-script
+// controls. The plan ID binds the order, not permission to spend resources.
+func (w *World) AssistPlan(charID int, req proto.AssistPlanReq) {
+	w.Do(func() {
+		e := w.players[charID]
+		if e == nil || e.aiActor != nil {
+			return
+		}
+		reply := &proto.AssistPlanResult{}
+		defer e.client.Send(reply)
+		if len(req.Parts) != 2 {
+			reply.Gap = "请选择两段脚本"
+			return
+		}
+		plan := w.previewAssistScriptParts(e, req.Parts)
+		reply.Parts, reply.Preview, reply.Gap = plan.Parts, plan.Preview, plan.Gap
+		if plan.Gap != "" {
+			return
+		}
+		switch req.Action {
+		case "preview":
+			return
+		case "confirm":
+			if req.PlanID == "" || req.PlanID != plan.Preview.ID {
+				reply.Gap = "连做顺序已变化，请重新预览"
+				return
+			}
+			task, result := w.startAssistScriptPlan(e, req.Parts, true, nil, 0)
+			reply.Started = task != nil
+			if !reply.Started {
+				reply.Gap = result.Detail
+			}
+		default:
+			reply.Gap = "未知连做操作"
+		}
+	})
+}

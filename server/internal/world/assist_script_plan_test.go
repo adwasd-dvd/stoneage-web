@@ -229,3 +229,45 @@ func TestAssistScriptPlanOffCourseAfterLastStep(t *testing.T) {
 		}
 	})
 }
+
+func TestAssistPlanProtocol(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "plan-wire", 5106, 16, 16)
+	client := &fakeClient{}
+	w.Enter(c, client)
+	id := int(c.ID)
+	w.Do(func() { loadStitchedPilot(t, w) })
+	msg, err := proto.DecodeClient([]byte(`{"t":"AssistPlanReq","parts":["s2-4eb6388c38ef","s2-4345f718b24f"],"action":"preview"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := msg.(*proto.AssistPlanReq)
+	send := func() *proto.AssistPlanResult {
+		t.Helper()
+		w.AssistPlan(id, *req)
+		got, ok := find[*proto.AssistPlanResult](client.take())
+		if !ok {
+			t.Fatal("missing plan result")
+		}
+		return got
+	}
+	preview := send()
+	if preview.Started || preview.Gap != "" || preview.Preview.ID == "" || len(preview.Preview.Chain) != 2 || !slices.Equal(preview.Parts, req.Parts) {
+		t.Fatalf("preview: %+v", preview)
+	}
+	for _, action := range []string{"start", "confirm"} {
+		req.Action, req.PlanID = action, "wrong-order"
+		if got := send(); got.Started || got.Gap == "" {
+			t.Fatalf("%s: %+v", action, got)
+		}
+	}
+	w.Do(func() {
+		if w.players[id].assistTask != nil {
+			t.Error("started without confirmation")
+		}
+	})
+	req.PlanID = preview.Preview.ID
+	if got := send(); !got.Started || got.Gap != "" {
+		t.Fatalf("confirm: %+v", got)
+	}
+}
