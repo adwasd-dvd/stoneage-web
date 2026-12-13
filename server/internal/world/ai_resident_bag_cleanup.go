@@ -427,3 +427,18 @@ func (w *World) residentHasHomeJunkSale(e *entity) bool {
 	offer, _ := w.residentHomeJunkOffer(e)
 	return offer.shop != nil
 }
+
+// clonedListingTimes follows retained items across a transaction copy.
+// Call after removing outgoing gear and before filling vacated slots.
+func clonedListingTimes(e *entity, inv *inventory) map[*Item]time.Time {
+	if !isResidentVendorActor(e) || len(e.aiActor.resident.listedSince) == 0 {
+		return nil
+	}
+	clocks := make(map[*Item]time.Time)
+	for slot, old := range e.inv {
+		if since, ok := e.aiActor.resident.listedSince[old]; ok && inv[slot] != nil {
+			clocks[inv[slot]] = since
+		}
+	}
+	return clocks
+}

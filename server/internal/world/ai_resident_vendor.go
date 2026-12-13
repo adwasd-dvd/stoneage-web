@@ -91,17 +91,8 @@ func (w *World) commitResidentVendorSale(buyer, seller, buyerAfter, sellerAfter 
 		return false
 	}
 	for i, e := range before {
-		// vendorSaleCopy clones every item. Unsold gear stays in the
-		// same slot, so transfer its clock only after durable settlement.
-		if raw[i] != "" && len(e.aiActor.resident.listedSince) != 0 {
-			r := e.aiActor.resident
-			clocks := make(map[*Item]time.Time)
-			for slot, old := range e.inv {
-				if since, ok := r.listedSince[old]; ok && after[i].inv[slot] != nil {
-					clocks[after[i].inv[slot]] = since
-				}
-			}
-			r.listedSince = clocks
+		if raw[i] != "" {
+			e.aiActor.resident.listedSince = clonedListingTimes(e, after[i].inv)
 		}
 		e.char, e.inv, e.pets = after[i].char, after[i].inv, after[i].pets
 		if p := e.aiActor; raw[i] != "" {

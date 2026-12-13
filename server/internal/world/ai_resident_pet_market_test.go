@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 	"sa/server/internal/store"
 )
@@ -25,6 +26,7 @@ func TestResidentPetTradeCommitsPetAndMixedPaymentTogether(t *testing.T) {
 	w.Enter(char, client)
 	id := int(char.ID)
 	var sellerID int
+	var listedAt time.Time
 	var sellerProfile, sellerName string
 	var quote, potionSlot int
 	const starting = 5000
@@ -45,6 +47,10 @@ func TestResidentPetTradeCommitsPetAndMixedPaymentTogether(t *testing.T) {
 			t.Errorf("expected trained surplus while retaining the current main pet: %+v", offer)
 			return
 		}
+		spare := w.newItem(game.Items[1206])
+		seller.inv[data.EquipSlots] = spare
+		listedAt = w.now().Add(-time.Hour)
+		p.resident.listedSince = map[*Item]time.Time{spare: listedAt}
 		quote = offer.price
 		player := w.players[id]
 		player.char.Gold = starting
@@ -71,6 +77,12 @@ func TestResidentPetTradeCommitsPetAndMixedPaymentTogether(t *testing.T) {
 	w.Trade(id, "lock", 0, 0)
 	w.Trade(id, "ok", 0, 0)
 	w.Trade(id, "ok", 0, 0)
+	w.Do(func() {
+		seller := w.players[sellerID]
+		if got := seller.aiActor.resident.listedSince[seller.inv[data.EquipSlots]]; !got.Equal(listedAt) {
+			t.Errorf("direct trade lost listing time: got %v, want %v", got, listedAt)
+		}
+	})
 	human, err := db.GetCharacter(t.Context(), char.AccountID, char.ID)
 	if err != nil || human.Gold != starting-cash {
 		t.Fatalf("buyer cash was not committed once: %v %d", err, human.Gold)
