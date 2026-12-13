@@ -920,7 +920,7 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 				}
 				run := checkpoint.run
 				e.aiActor.resident.workLedger.Resume.checkpoint = nil
-				run.retries, run.retryReason, run.backtrack = 0, "", false
+				run.retries, run.retryReason, run.backtrack = 0, "", true
 				e.aiActor.resident.script = run
 				w.aiActors.activeScriptTrials++
 				return w.stepResidentScript(e)

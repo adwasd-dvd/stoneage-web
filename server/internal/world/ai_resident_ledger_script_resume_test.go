@@ -35,11 +35,12 @@ func TestResidentLedgerItemFillerRequiresContractShortfall(t *testing.T) {
 }
 
 func TestResidentLedgerBuysMissingFeatherAndContinuesScript(t *testing.T) {
-	t.Run("same map", func(t *testing.T) { testResidentLedgerFlight(t, false) })
-	t.Run("away from start", func(t *testing.T) { testResidentLedgerFlight(t, true) })
+	t.Run("same map", func(t *testing.T) { testResidentLedgerFlight(t, false, false) })
+	t.Run("away from start", func(t *testing.T) { testResidentLedgerFlight(t, true, false) })
+	t.Run("return to waypoint", func(t *testing.T) { testResidentLedgerFlight(t, true, true) })
 }
 
-func testResidentLedgerFlight(t *testing.T, away bool) {
+func testResidentLedgerFlight(t *testing.T, away, returnToPoint bool) {
 	w, _, _ := setup(t)
 	w.Do(func() {
 		e, now, program := ledgerResident(t, w, "on")
@@ -168,6 +169,20 @@ func testResidentLedgerFlight(t *testing.T, away bool) {
 			}
 			interrupted.expires = expires
 		}
+		// Model a saved walk instruction followed by a detour to the shop.
+		if returnToPoint {
+			for _, dx := range []int{4, -4, 3, -3} {
+				goal := aiWaypoint{x: e.x + dx, y: e.y}
+				if !goal.reached(e.x, e.y) && len(w.searchAIResidentPath(e, e.x, e.y, goal, 8)) != 0 {
+					interrupted.lastFloor = e.floor
+					interrupted.lastPoint = activities.Point{goal.x, goal.y}
+					break
+				}
+			}
+			if interrupted.lastFloor != e.floor {
+				t.Fatal("no reachable waypoint near shop")
+			}
+		}
 		current := l.Resume.Since
 		if queued.IsZero() || current.Before(queued) || current.After(*now) || len(l.ResumeNext) != 0 {
 			t.Fatalf("invalid queue/current times: queued=%v current=%v now=%v", queued, current, *now)
@@ -177,6 +192,17 @@ func testResidentLedgerFlight(t *testing.T, away bool) {
 				break
 			}
 			step()
+		}
+		if returnToPoint {
+			if r.script != interrupted || interrupted.pc != 2 || w.contractItemCount(e, missing) != 1 {
+				t.Fatal("resumed flight consumed the feather before returning to the waypoint")
+			}
+			for range 30 {
+				if interrupted.pc != 2 {
+					break
+				}
+				step()
+			}
 		}
 		if r.script != interrupted || r.script.entryID != program.ID || r.script.pc != 3 || e.floor != 3000 {
 			t.Fatalf("the original script did not advance past the blocked flight: floor=%d run=%+v", e.floor, r.script)
