@@ -364,3 +364,54 @@ func TestResidentTownJunkKeepsBlockingItem(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentProgramItemsFieldDropAfterReload(t *testing.T) {
+	w, _, _ := setup(t)
+	path := filepath.Join(t.TempDir(), "programs.json")
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingOutskirts, 111, 660)
+		e.char.Level = 45
+		e.inv = &inventory{}
+		material, valuable := residentTestJunk(t, w, e)
+		load := func(code string) bool {
+			body := fmt.Sprintf(`{"version":1,"programs":[{"ID":"field-test","Code":[%s]}]}`, code)
+			if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+				t.Error(err)
+				return false
+			}
+			if _, err := w.LoadAIResidentScripts(path); err != nil {
+				t.Error(err)
+				return false
+			}
+			return true
+		}
+		if !load(fmt.Sprintf(`["craft_process","%d","100|101","%d","%d"]`, valuable.ID, material.ID, material.ID)) {
+			return
+		}
+		// Find another discardable item while the recipe is loaded.
+		junk, filler := residentTestJunk(t, w, e)
+		const bag = data.EquipSlots
+		for slot := bag; slot < data.ItemSlots; slot++ {
+			e.inv[slot] = w.newItem(filler)
+		}
+		kept := w.newItem(material)
+		e.inv[bag], e.inv[bag+1] = kept, w.newItem(junk)
+		if !w.dropResidentFieldJunk(e) || e.inv[bag] != kept || e.inv[bag+1] != nil {
+			t.Error("field cleanup should discard only the non-recipe junk")
+			return
+		}
+		if !load(`["end"]`) {
+			return
+		}
+		e.inv[bag+1] = w.newItem(filler)
+		if !w.dropResidentFieldJunk(e) || e.inv[bag] != nil {
+			t.Error("former material should be discarded after recipe removal")
+		}
+	})
+}
