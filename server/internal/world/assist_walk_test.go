@@ -212,3 +212,19 @@ func TestHumanAssistWalkWarpStopsAtLanding(t *testing.T) {
 		})
 	}
 }
+
+// assistReplayClock advances simulated time in synchronous player replays.
+// Call both functions inside the same World.Do. A previous replay may have
+// paused after a step whose simulated timestamp is ahead of wall time.
+func assistReplayClock(w *World, e *entity) (tick, restore func()) {
+	clock := w.now
+	now := clock()
+	if e.lastStep.After(now) {
+		now = e.lastStep
+	}
+	w.now = func() time.Time { return now }
+	return func() {
+		now = now.Add(w.assistWalkGap())
+		w.tickPlayerAssistTasks()
+	}, func() { w.now = clock }
+}

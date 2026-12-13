@@ -32,12 +32,14 @@ func runGoalTask(t *testing.T, w *World, client *fakeClient, id int, script stri
 		if task.training == nil || task.training.goal == nil {
 			t.Fatalf("%s did not start as a goal segment", script)
 		}
+		tick, restore := assistReplayClock(w, player)
+		defer restore()
 		for range 4000 {
 			if player.assistTask != task || task.state != "running" || task.training.area != 0 {
 				break
 			}
 			player.stepTokens = StepBurst
-			w.tickPlayerAssistTasks()
+			tick()
 		}
 		if task.training.area == 0 {
 			t.Fatalf("%s did not reach its goal spot: %+v at %d(%d,%d)", script, task.result(), player.floor, player.x, player.y)

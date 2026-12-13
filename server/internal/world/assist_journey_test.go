@@ -92,12 +92,14 @@ func TestResidentDailyTrainingWalkPublishesPlayerJourney(t *testing.T) {
 	w.Do(func() {
 		e := w.players[playerID]
 		e.noenemy = 1
+		tick, restore := assistReplayClock(w, e)
+		defer restore()
 		for range assistTraceLimit + 2 {
 			if e.assistTask == nil {
 				break
 			}
 			e.stepTokens = 2
-			w.tickPlayerAssistTasks()
+			tick()
 		}
 		if e.assistTask != nil || (assistRoutePoint{e.floor, e.x, e.y}) != end {
 			t.Errorf("player did not reach the same native landing: %d (%d,%d)", e.floor, e.x, e.y)
@@ -224,13 +226,15 @@ func TestResidentJourneyAppearsInPlayerCatalogAndResumes(t *testing.T) {
 			t.Error("the journey must respect the original no-escape floor")
 		}
 		w.Rules.NoEscapeFloors = nil
+		tick, restore := assistReplayClock(w, e)
+		defer restore()
 		e.stepTokens = 2
-		w.tickPlayerAssistTasks()
+		tick()
 		if recorded.playerPosition(e) != 0 {
 			t.Error("the player did not join at the witnessed route start")
 		}
 		e.stepTokens = 2
-		w.tickPlayerAssistTasks()
+		tick()
 		w.pausePlayerAssistTask(e, "测试暂停")
 		if recorded.playerPosition(e) != 1 || e.assistTask.state != "paused" {
 			t.Error("the player did not stop after the first native step")
@@ -242,12 +246,14 @@ func TestResidentJourneyAppearsInPlayerCatalogAndResumes(t *testing.T) {
 	w.AssistTaskControl(playerID, proto.AssistTaskControl{Action: "resume"})
 	w.Do(func() {
 		e := w.players[playerID]
+		tick, restore := assistReplayClock(w, e)
+		defer restore()
 		for range assistTraceLimit + 2 {
 			if e.assistTask == nil || e.assistTask.state != "running" {
 				break
 			}
 			e.stepTokens = 2
-			w.tickPlayerAssistTasks()
+			tick()
 		}
 		if e.assistTask != nil || (assistRoutePoint{e.floor, e.x, e.y}) != end {
 			t.Errorf("player did not arrive at the verified endpoint: %d (%d,%d)", e.floor, e.x, e.y)
