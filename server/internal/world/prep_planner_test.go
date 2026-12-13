@@ -137,9 +137,26 @@ func TestResidentShortOfGoldEarnsItInsteadOfWaiting(t *testing.T) {
 		if len(remedies) != 0 || blocked == nil || blocked.Kind != shortfallGold {
 			t.Fatalf("no gold and nothing to sell: the gap is gold, remedies=%+v blocked=%+v", remedies, blocked)
 		}
+		if p.resident.earnGoal != nil || historyHas(e, "攒钱目标", program.Title) {
+			t.Error("pricing an unselected script committed an earning goal")
+		}
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		at := activities.Point{e.x, e.y}
+		cheap := &activities.Script{ID: "cheap", Title: "免费任务", Category: "任务"}
+		w.aiActors.scriptStarts[e.floor] = []residentScriptEntry{{program: program, anchor: at, trial: true}, {program: cheap, anchor: at, trial: true}}
+		if best, _ := w.residentScriptOffer(e, w.residentDecisionState(e)); best != cheap || p.resident.earnGoal != nil || historyHas(e, "攒钱目标", program.Title) {
+			t.Error("an unselected program must leave the cheaper winner and earning state alone")
+		}
+		w.aiActors.scriptStarts[e.floor] = w.aiActors.scriptStarts[e.floor][:1]
+		if best, _ := w.residentScriptOffer(e, w.residentDecisionState(e)); best != program || p.resident.earnGoal != nil {
+			t.Error("an earning prerequisite should compete without committing")
+		}
+		w.aiActors.scripts = map[string]*activities.Script{program.ID: program}
+		w.runResidentScoredAction(e, residentBid{Goal: "script", Script: program.ID})
 		goal := p.resident.earnGoal
 		if goal == nil || goal.For != program.Title || goal.Target <= e.char.Gold || goal.Minutes <= 0 {
-			t.Fatalf("the gold to earn should be the program's goal: %+v", goal)
+			t.Errorf("the gold to earn should be the program's goal: %+v", goal)
+			return
 		}
 		if !historyHas(e, "攒钱目标", program.Title) {
 			t.Errorf("the earn goal belongs in the history: %+v", p.history)
@@ -178,6 +195,19 @@ func TestResidentShortOfGoldEarnsItInsteadOfWaiting(t *testing.T) {
 			t.Errorf("the sale names the gold it brings: %s", remedies[0].describe())
 		}
 
+		e.char.Gold = 10000
+		program.ID, program.Title = "batch", "混合补给"
+		program.Contract.Requires.Items = append(program.Contract.Requires.Items, activities.ContractItem{Name: "feather:3000"})
+		remedies, blocked = w.residentScriptPreparation(e, program)
+		if blocked != nil || len(remedies) != 2 || remedies[0].kind != remedyBuy || remedies[1].kind != remedySell || !w.prepareResidentScriptRemedies(e, program, remedies) {
+			t.Errorf("expected buy then sell: %+v %+v", remedies, blocked)
+			return
+		}
+		runResidentSupply(t, w, e)
+		if w.contractItemCount(e, want) != 1 || w.freeBagSlots(e) != data.ItemSlots-data.EquipSlots-1 || historyHas(e, "脚本跳过", program.Title) || w.now().Before(p.resident.nextScriptTrial) {
+			t.Errorf("purchase and sale must finish without a false shortage or lock: %+v", p.history)
+		}
+		program.Title = goal.For
 		e.char.Gold = goal.Target
 		if _, ok := w.residentEarnFactor(e, "freight"); ok || p.resident.earnGoal != nil {
 			t.Error("a reached goal is closed")

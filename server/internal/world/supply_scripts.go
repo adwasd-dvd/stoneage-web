@@ -76,8 +76,9 @@ type supplyLine struct {
 	bought   int                     // units bought on this line so far
 	// supplySell: the piles planned for sale (nothing else is sold) and the
 	// items the goal keeps.
-	sell []*Item
-	keep []activities.ContractItem
+	sellAll bool // earning requires every planned pile, regardless of earlier purchases
+	sell    []*Item
+	keep    []activities.ContractItem
 }
 
 // playerAssistSupply is the supply part of a care task: the order and what
@@ -518,6 +519,9 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 	// Check the line again at the shop. Only the confirmed item, at the
 	// confirmed price and at most the confirmed count, is bought; the need
 	// of now may lower the count or drop the line.
+	if line.sellAll {
+		line.need = w.freeBagSlots(e) + len(line.sell)
+	}
 	count, why := w.supplyLineCount(e, c, *line)
 	if why != "" {
 		s.failed = append(s.failed, why)

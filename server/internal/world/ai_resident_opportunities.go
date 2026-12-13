@@ -188,10 +188,16 @@ func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*ac
 		value -= float64(min(distance, residentScriptStartRadius))/20 +
 			float64(max(0, distance-residentScriptStartRadius))/40 + .04*float64(max(0, p.RunMinutes-5))
 		if _, blocked := w.residentScriptPreparation(e, p); blocked != nil {
-			if skipped == nil || value > skippedScore {
-				skipped, skippedScore, skippedWhy = p, value, blocked
+			if blocked.Kind == shortfallGold {
+				if !w.canBidToEarn(e) {
+					continue
+				}
+			} else {
+				if skipped == nil || value > skippedScore {
+					skipped, skippedScore, skippedWhy = p, value, blocked
+				}
+				continue
 			}
-			continue
 		}
 		if value > score || value == score && best != nil && p.ID < best.ID {
 			best, score = p, value

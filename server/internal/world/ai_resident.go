@@ -883,6 +883,7 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			// what can be prepared, skip the program otherwise.
 			remedies, blocked := w.residentScriptPreparation(e, program)
 			if blocked != nil {
+				w.commitResidentGoldGap(e, program.Title, blocked)
 				w.noteResidentScriptSkip(e, program, blocked)
 				return false
 			}

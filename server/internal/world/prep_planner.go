@@ -294,7 +294,7 @@ func prepEarnMinutes(e *entity, gold int) int {
 
 // residentEarnRemedy is what a resident short of gold (for what, if named)
 // does first (#683): it sells the bag's junk where a reachable shop buys it;
-// with nothing to sell it records the gold to earn as the goal and leaves the quest to the
+// with nothing to sell it quotes the gold to earn as the goal and leaves the quest to the
 // decision layer, which then favours earning (sale, freight, battle) until
 // the goal is reached.
 func (w *World) residentEarnRemedy(e *entity, short int, purpose, what string, keep []activities.ContractItem) (residentScriptRemedy, *scriptShortfall) {
@@ -309,7 +309,7 @@ func (w *World) residentEarnRemedy(e *entity, short int, purpose, what string, k
 	}
 	target := e.char.Gold + short
 	minutes := prepEarnMinutes(e, short)
-	w.noteResidentEarnGoal(e, purpose, target, minutes)
+
 	blocked := scriptShortfall{Kind: shortfallGold, Reason: assistReasonBudget, Have: e.char.Gold, Need: target,
 		Detail: fmt.Sprintf("%s%s还差 %d 石币，先攒钱（卖杂物、货运、打怪），预计约 %d 分钟", purpose, what, short, minutes)}
 	return residentScriptRemedy{}, &blocked
@@ -357,6 +357,19 @@ func (w *World) junkSaleRemedy(e *entity, keep []activities.ContractItem) (resid
 		}
 	}
 	return best, bestValue
+}
+
+// An earning prerequisite can compete once. While saving, leave the
+// decision to other actions until this goal expires or is funded.
+func (w *World) canBidToEarn(e *entity) bool {
+	g := e.aiActor.resident.earnGoal
+	return g == nil || e.char.Gold >= g.Target || !w.now().Before(g.Until)
+}
+
+func (w *World) commitResidentGoldGap(e *entity, purpose string, gap *scriptShortfall) {
+	if gap != nil && gap.Kind == shortfallGold && gap.Need > e.char.Gold {
+		w.noteResidentEarnGoal(e, purpose, gap.Need, prepEarnMinutes(e, gap.Need-e.char.Gold))
+	}
 }
 
 // noteResidentEarnGoal records gold to earn as a quest's prerequisite goal,

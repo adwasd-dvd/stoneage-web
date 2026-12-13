@@ -67,7 +67,7 @@ func (w *World) carriedPetMeeting(e *entity, want activities.ContractPet) int {
 // supplyLine is the remedy as a line of the resupply script's order.
 func (r residentScriptRemedy) supplyLine() supplyLine {
 	if r.kind == remedySell {
-		return supplyLine{category: supplySell, shop: r.npc, count: r.count, need: r.shortfall.Need, sell: r.sell, keep: r.keep}
+		return supplyLine{category: supplySell, sellAll: r.earn > 0, shop: r.npc, count: r.count, need: r.shortfall.Need, sell: r.sell, keep: r.keep}
 	}
 	return supplyLine{category: supplyItem, shop: r.npc, good: r.good, count: r.count,
 		item: r.shortfall.Item, need: r.shortfall.Need}

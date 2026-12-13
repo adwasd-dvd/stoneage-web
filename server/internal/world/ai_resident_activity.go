@@ -145,6 +145,7 @@ func (w *World) startResidentActivityScript(e *entity, program *activities.Scrip
 		// (#660): prepare a gap the shared planner can fill, and leave the
 		// quest to the decision layer when nothing fills it.
 		if remedies, blocked := w.residentActivityStartCheck(e, plan, step); blocked != nil {
+			w.commitResidentGoldGap(e, plan.Title, blocked)
 			w.noteResidentScriptSkip(e, program, blocked)
 			return false
 		} else if len(remedies) > 0 {
@@ -178,6 +179,7 @@ func (w *World) residentActivityRouteGap(e *entity, id string) bool {
 			return false
 		}
 		_, blocked := w.residentActivityStartCheck(e, plan, step)
+		w.commitResidentGoldGap(e, plan.Title, blocked)
 		return blocked != nil
 	}
 	return false
