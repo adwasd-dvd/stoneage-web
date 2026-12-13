@@ -60,6 +60,21 @@ func (w *World) residentGapScript(e *entity) *activities.Script {
 	return w.aiActors.scripts[r.lastScript]
 }
 
+// A booked item filler uses the script's preparation path during the
+// interrupted run's cooldown. Once the item is held, only a queued resume
+// can let that run start early.
+func (w *World) residentScriptItemFiller(e *entity, program *activities.Script, now time.Time) bool {
+	l := e.aiActor.resident.workLedger
+	if w.residentLedgerMode() != residentLedgerOn || l == nil || l.fromPreviousLife(e) {
+		return false
+	}
+	key := "script:" + program.ID
+	b := l.block(key)
+	return b != nil && b.Reason == residentBlockItem && b.NeedCount > 0 &&
+		b.filling(now) && b.Filler.Key == key && !w.residentWorkGapClosed(e, b) &&
+		len(w.scriptShortfalls(e, program)) != 0
+}
+
 func (w *World) residentScriptReady(e *entity, program *activities.Script) bool {
 	r, now := e.aiActor.resident, w.now()
 	if program == &residentRebirthScript && w.residentRebirthNPC(e) == nil {
@@ -82,7 +97,8 @@ func (w *World) residentScriptReady(e *entity, program *activities.Script) bool 
 	}
 	same := program.ID == r.lastScript && now.Before(r.lastScriptUntil)
 	if same || now.Before(r.nextScriptTrial) {
-		if !same || w.residentGapScript(e) != program || len(w.scriptShortfalls(e, program)) != 0 {
+		if !same || !w.residentScriptItemFiller(e, program, now) &&
+			(w.residentGapScript(e) != program || len(w.scriptShortfalls(e, program)) != 0) {
 			return false
 		}
 	}
