@@ -7,7 +7,10 @@ summary LOG END_NS with the final simulated Unix nanoseconds from the
 replay driver, never wall time or the last resume event. Check queue and
 terminal totals against the ledger counters before accepting a run.
 Pass --deltas QUEUED RESUMED FAILED (end minus start ledger counters)
-to reject mismatches. ID zero events have no observed start, e.g. snapshot
+to reject mismatches. Only for a verified off control, use --off-control
+with measured --deltas 0 0 0. Verify process completion and elapsed simulation
+time separately. Zero denominators mean no rate can be reported.
+ID zero events have no observed start, e.g. snapshot
 entries. Audit these separately against the snapshot before accepting either
 arm. Only resume and fail contribute to terminal counter deltas.
 Overwrite and life-end losses are separate non-successes, even after expiry.
@@ -83,10 +86,14 @@ def overlay(directory):
     (directory / "overlay.json").write_text(json.dumps({"Replace": replacements}))
 
 
-def summary(lines, end, deltas=None):
+def summary(lines, end, deltas=None, *, off_control=False):
+    if off_control and (deltas is None or tuple(deltas) != (0, 0, 0)):
+        raise ValueError("off control requires three zero counter deltas")
     untracked = Counter(dict.fromkeys(("current", *TERMINALS), 0))
     attempts = {}
     for line in lines:
+        if off_control and line.startswith("ledger615"):
+            raise ValueError("unexpected ledger trace in off control")
         if not line.startswith("ledger615 "):
             continue
         _, number, event, stamp = line.split()
@@ -105,9 +112,11 @@ def summary(lines, end, deltas=None):
                 or stamp > end or any(t > stamp for t in attempt.values())):
             raise ValueError(f"invalid event or clock for attempt {number}")
         attempt[event] = stamp
-    if not attempts or sorted(attempts) != list(range(1, len(attempts) + 1)):
+    if (not attempts and not off_control) or sorted(attempts) != list(range(1, len(attempts) + 1)):
         raise ValueError("missing queue events")
     result = {"attempts": len(attempts)}
+    if off_control:
+        result["off_control"] = True
     for event in TERMINALS:
         result[event] = sum(event in a for a in attempts.values())
     result["pending"] = len(attempts) - sum(result[k] for k in TERMINALS)
@@ -150,9 +159,11 @@ if __name__ == "__main__":
     report.add_argument("log", type=Path)
     report.add_argument("end_ns", type=int)
     report.add_argument("--deltas", nargs=3, type=int, metavar=("QUEUED", "RESUMED", "FAILED"))
+    report.add_argument("--off-control", action="store_true",
+                        help="require no traces and measured --deltas 0 0 0 for a verified disabled control")
     args = parser.parse_args()
     if args.command == "overlay":
         overlay(args.directory)
     else:
         with args.log.open(errors="replace") as log:
-            print(json.dumps(summary(log, args.end_ns, args.deltas), indent=2))
+            print(json.dumps(summary(log, args.end_ns, args.deltas, off_control=args.off_control), indent=2))
