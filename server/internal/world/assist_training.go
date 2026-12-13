@@ -412,8 +412,8 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 			task.help.progress = nil
 		} else {
 			defer func() {
-				if task.help.progress == q && t.step == index+1 && step.Action != activities.RouteWalk {
-					task.help.advance()
+				if t.step == index+1 {
+					task.help.trainingAdvanced(q, step.Action)
 				}
 			}()
 		}

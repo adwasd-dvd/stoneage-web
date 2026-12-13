@@ -480,11 +480,38 @@ func TestScriptHelpPathGoalBeforeWarpOrNPC(t *testing.T) {
 			q.plan.Failure = assistReasonPath
 			task.help.progress = q
 			e := &entity{floor: 100, x: 10, y: 10}
-			task.helpMoved(e, route, goal, start)
-			task.helpMoved(e, route, goal, start)
+			task.helpMoved(e, route, goal, start, false)
+			task.helpMoved(e, route, goal, start, false)
 			if stats.Advanced != 1 {
 				t.Errorf("path goal %+v", stats)
 			}
 		})
+	}
+}
+
+func TestScriptHelpPathRetryNeedsMovementEvenWhenCursorAdvances(t *testing.T) {
+	var stats ScriptHelpStats
+	task := &playerAssistTask{}
+	start := assistRoutePoint{817, 9, 10}
+	route := activities.Route{Floor: 817, To: 817, Action: activities.RouteWarp, At: activities.Point{10, 10}}
+	goal := aiWaypoint{x: 10, y: 10, exitFloor: 817}
+	q := &assistHelpRequest{stats: &stats, route: route, goal: goal, from: start}
+	q.plan.Failure = assistReasonPath
+	q.plan.Checkpoint.Floor = 817
+	task.help.checkpoint = q.plan.Checkpoint
+	task.help.progress = q
+	task.help.trainingAdvanced(q, activities.RouteCollect)
+	if stats.Advanced != 0 {
+		t.Fatal("external item credited to path retry")
+	}
+	e := &entity{floor: 817, x: 20, y: 30}
+	task.helpMoved(e, route, goal, start, false)
+	if stats.Advanced != 0 {
+		t.Fatal("unverified landing credited")
+	}
+	q.from = start
+	task.helpMoved(e, route, goal, start, true)
+	if stats.Advanced != 1 {
+		t.Fatal("verified same-floor warp missing")
 	}
 }

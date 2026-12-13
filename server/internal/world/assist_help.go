@@ -466,7 +466,7 @@ func (s *assistHelpState) advance() {
 
 // Called only after an actual movement by the script executor, including
 // paced steps between regular ticks. Never infer progress from a later tick.
-func (task *playerAssistTask) helpMoved(e *entity, route activities.Route, goal aiWaypoint, from assistRoutePoint) {
+func (task *playerAssistTask) helpMoved(e *entity, route activities.Route, goal aiWaypoint, from assistRoutePoint, landed bool) {
 	q := task.help.progress
 	if q == nil {
 		return
@@ -531,5 +531,13 @@ func (w *World) useAssistHelpFeather(e *entity, task *playerAssistTask, slot int
 	w.useWarp(e, slot, w.itemDef(item))
 	if e.floor == destination {
 		task.help.advance()
+	}
+}
+
+// A path retry needs independent movement evidence even when an external
+// inventory change lets the training cursor skip a collection step.
+func (s *assistHelpState) trainingAdvanced(q *assistHelpRequest, action string) {
+	if s.progress == q && q.plan.Failure != assistReasonPath && action != activities.RouteWalk {
+		s.advance()
 	}
 }
