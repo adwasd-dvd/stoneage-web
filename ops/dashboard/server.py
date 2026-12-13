@@ -323,6 +323,44 @@ def resident_profile(saved, names):
     return profile
 
 
+def human_interactions(score):
+    """The daily peer counter covers trade and team events before scoring caps."""
+    peers = score.get("peers")
+    day = score.get("day")
+    if not isinstance(peers, dict) or not isinstance(day, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day):
+        return None
+    counts = [n for key, n in peers.items() if re.fullmatch(r"human:[1-9][0-9]*", key)
+              and type(n) is int and 0 < n < 2**31]
+    return {"day": day, "characters": len(counts), "events": sum(counts)}
+
+
+def exchange_receipts(ledger, names):
+    """Last five settled exchanges, independent of offers and refusals in the event log."""
+    entries = ledger.get("entries")
+    if not isinstance(entries, list):
+        return []
+    receipts = []
+    for entry in reversed(entries):
+        if not isinstance(entry, dict) or entry.get("kind") not in ("item", "pet"):
+            continue
+        if not all(type(entry.get(k)) in (int, float) and abs(entry[k]) <= 2**53 - 1
+                   for k in ("at", "id", "price", "before", "after")):
+            continue
+        if entry["price"] < 0 or entry["id"] <= 0 or not 0 < entry["at"] < 253402300800:
+            continue
+        receipt = {k: entry[k] for k in ("at", "kind", "price", "id", "before", "after")}
+        for key in ("grade", "trigger", "decider"):
+            if isinstance(entry.get(key), str):
+                receipt[key] = entry[key]
+        item_id = entry["id"] if entry["kind"] == "item" else entry.get("box")
+        if type(item_id) is int and item_id in names:
+            receipt["name"] = names[item_id]
+        receipts.append(receipt)
+        if len(receipts) == 5:
+            break
+    return receipts
+
+
 def game_saves(path):
     """Read only AI profiles from the 8801 game's SQLite database."""
     if not path.is_file():
@@ -349,16 +387,19 @@ def game_saves(path):
                 ledger = actor.get("aiBehaviorLedger") or {}
                 resident["BehaviorSpent"] = ledger.get("spent", 0)
                 resident["BehaviorExchanges"] = ledger.get("counts") or {}
+                resident["ExchangeReceipts"] = exchange_receipts(ledger, names)
                 # Net of exchange spending (#531), matching the game's ranking score.
                 resident["TotalPoints"] = ((resident["aiTrainingPoints"] or 0) + (resident["aiHelpPoints"] or 0)
                                            + resident["MilestonePoints"] + resident["TradePoints"]
                                            - resident["BehaviorSpent"])
                 score = ledger.get("score")
                 if score:
+                    resident["HumanInteractions"] = human_interactions(score)
                     # Score v2 (#552): the balance starts at 500 each life.
                     resident["TotalPoints"] = (score.get("start", 0) + score.get("points", 0)
                                                - resident["BehaviorSpent"])
-                    resident["ScoreBook"] = {"earned": score.get("earned", 0), "lost": score.get("lost", 0),
+                    resident["ScoreBook"] = {"start": score.get("start", 0),
+                                             "earned": score.get("earned", 0), "lost": score.get("lost", 0),
                                              "lastEarn": score.get("lastEarn"),
                                              "legacy": (score.get("legacy") or {}).get("net")}
                 behavior = actor.get("aiBehaviorScore")
@@ -517,14 +558,33 @@ REBIRTH = re.compile(r"第\s*(\d+)\s*(?:次转生|转)")
 NET_GOLD = re.compile(r"净收益\s*([+-]?[\d,]+)\s*石币")
 
 
+# Match only game-generated milestones. Generic summons, help and companion
+# scoring can also be triggered by other residents. Never copy peer or chat text.
+HUMAN_MILESTONES = {
+    ("组队", "响应玩家邀请，加入练级队"): "joined",
+    ("学习", "跟随真人走过原生公共路线，获胜并得到经验后记入共用路线"): "learned",
+    ("陪练回队", "原真人在等待期内再次召集，同一陪练回来会合"): "returned",
+}
+
+
 def resident_story(events):
     """Fold a resident's full history into a level curve and one summary per day."""
     curve, days, order = [], {}, []
+    cooperation = {"counts": {}, "recent": []}
     trans = level = None
     pet = None
     rebirth = False
     for event in events:
         at, kind, text = event.get("at") or 0, event.get("kind") or "", event.get("text") or ""
+        action = HUMAN_MILESTONES.get((kind, text))
+        if kind == "陪练生成" and re.fullmatch(r"为 Lv\.[0-9]+ 真人召集临时生成，用完收回", text):
+            action = "created"
+        if action:
+            counts = cooperation["counts"]
+            counts[action] = counts.get(action, 0) + 1
+            cooperation["recent"].append({"at": at, "action": action})
+            if len(cooperation["recent"]) > 10:
+                cooperation["recent"].pop(0)
         if kind == "存档基线":
             m = re.search(r"Lv\.(\d+)\s*·\s*(\d+)\s*转", text)
             if m:
@@ -591,7 +651,8 @@ def resident_story(events):
         d["stuck_reasons"] = sorted(d["stuck_reasons"].items(), key=lambda item: -item[1])[:3]
         d["highlights"] = d["highlights"][-200:]
         summary.append(d)
-    return {"curve": curve, "days": summary[::-1]}
+    cooperation["recent"].reverse()
+    return {"curve": curve, "days": summary[::-1], "cooperation": cooperation}
 
 
 WORK_REPO = "adwasd-dvd/stoneage-web"
@@ -1089,6 +1150,22 @@ def model_usage_total(lines):
     }
 
 
+def resident_snapshot(saved, live):
+    actor = {**saved, **live, "aiMount": live["Mount"]}
+    # A live exchange can precede its save. Keep the same cut for the
+    # balance, spending, tier counts and receipts shown in the book.
+    if "TotalPoints" in saved:
+        actor["BehaviorSpent"] = saved["BehaviorSpent"]
+        actor["BehaviorExchanges"] = saved["BehaviorExchanges"]
+    elif live.get("BehaviorScore") is not None:
+        score = live["BehaviorScore"]
+        actor["TotalPoints"] = score["balance"]
+        actor["ScoreBook"] = score
+        actor["BehaviorSource"] = "live"
+        actor.setdefault("BehaviorExchanges", {})
+    return actor
+
+
 def game_world(path):
     game = dict(game_saves(path))
     game["financial_interactions"] = resident_financial_interactions(path, game["residents"])
@@ -1107,7 +1184,7 @@ def game_world(path):
     ], "spend_funnel": spend_funnel(live["lines"]), "work_blocks": work_blocks(live["lines"]),
         "model_usage_total": model_usage_total(live["lines"])}
     game["residents"] = [
-        {**profiles.get(actor["Profile"], {}), **actor, "aiMount": actor["Mount"]}
+        resident_snapshot(profiles.get(actor["Profile"], {}), actor)
         for line in live["lines"] for actor in line["residents"]
     ]
     return game
@@ -1234,7 +1311,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error(404)
                 return
             if view == "story":
-                archive = {"profile": profile, **resident_story(archive.get("events") or [])}
+                archive = {"profile": profile, "has_archive": archive.get("has_archive", False),
+                           **resident_story(archive.get("events") or [])}
             data = json.dumps(archive, ensure_ascii=False, indent=2).encode()
             mime = "application/json"
             if not money and view != "story":

@@ -248,3 +248,41 @@ footer { color: var(--faint); margin-top: 17px; font-size: 11px; }
 #work-done .ov-event { align-items: center; }
 @media (max-width: 860px) { .work-columns { grid-template-columns: 1fr; } }
 .forum-summary { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+/* 角色履历：任务与本生涯的行为分 */
+.career-books { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 14px; margin: 6px 0 20px; }
+.career-book { min-width: 0; padding: 16px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--bar); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.career-book h3, .book-line { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.career-book h3 { font-size: 15px; margin: 0 0 12px; }
+.career-book h3 span, .career-book .book-note { color: var(--muted); font-size: 12px; font-weight: 400; margin: 0; }
+.career-book h4 { font-size: 13px; margin: 14px 0 6px; border-top: 1px solid var(--line); padding-top: 12px; }
+.book-line { padding: 2px 0; }
+.book-line strong { text-align: right; }
+.book-balance { align-items: center; margin-bottom: 6px; }
+.book-balance strong { font-size: 22px; line-height: 1.3; color: var(--mint); }
+.book-resume, .book-block { margin: 8px 0; padding: 8px 10px; border-left: 3px solid var(--sky); background: #192731; }
+.book-block { border-color: var(--gold); background: #2b251e; }
+.book-block strong { color: var(--gold); }
+.book-task { display: grid; grid-template-columns: auto 1fr auto; align-items: baseline; gap: 2px 10px; padding: 5px 0; }
+.book-task p { grid-column: 2/-1; }
+.book-tag { display: inline-block; color: var(--sky); font-size: 12px; padding: 2px 7px; background: #1c2b36; border-radius: 4px; }
+.book-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.book-wish + .book-wish { margin-top: 8px; }
+.book-wish progress { display: block; width: 100%; height: 5px; border: none; border-radius: 3px; overflow: hidden;
+  margin: 3px 0 5px; background: var(--line); accent-color: var(--mint); }
+.book-wish progress::-webkit-progress-bar { background: var(--line); }
+.book-wish progress::-webkit-progress-value { background: var(--mint); }
+.book-active { color: var(--mint); }
+.career-book details { border-top: 1px solid var(--line); margin-top: 14px; }
+.career-book summary { padding: 10px 0 2px; color: var(--sky); cursor: pointer; }
+.career-book summary:focus-visible { outline: 2px solid var(--mint); }
+.book-entry { padding-top: 10px; }
+@media (max-width: 800px) {
+  .career-books { grid-template-columns: minmax(0, 1fr); }
+  .career-book { padding: 12px; }
+  #game-history-panel .panel-head, #game-history-panel .interaction-filters { flex-wrap: wrap; }
+}
+.cooperation { margin-bottom: 20px; }
+.cooperation .book-tags:not(:empty), .cooperation > p { margin-bottom: 6px; }
+.cooperation .book-line strong { color: var(--muted); font-weight: 400; font-size: 12px; }

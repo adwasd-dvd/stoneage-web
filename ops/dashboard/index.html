@@ -116,6 +116,35 @@
           </div>
         </div>
         <div id="game-history-profile" class="history-profile"></div>
+        <div id="career-books" class="career-books" hidden>
+          <section class="career-book" aria-labelledby="work-heading">
+            <h3 id="work-heading">任务台账 <span id="work-state"></span></h3>
+            <div id="career-work"></div>
+            <details id="career-events">
+              <summary>最近的台账与解困记录</summary>
+              <div id="career-log"></div>
+            </details>
+          </section>
+          <section class="career-book" aria-labelledby="points-heading">
+            <h3 id="points-heading">行为分与兑换 <span id="points-state"></span></h3>
+            <div id="career-points"></div>
+            <details id="career-receipts">
+              <summary>兑换明细与决策</summary>
+              <div id="career-exchanges"></div>
+            </details>
+          </section>
+        </div>
+        <section class="career-book cooperation" id="career-cooperation" hidden aria-labelledby="cooperation-heading">
+          <h3 id="cooperation-heading">与真人玩家合作 <span id="coop-source"></span></h3>
+          <div id="coop-counts" class="book-tags"></div>
+          <p class="book-note">居民可响应真人邀请加入练级队。跟队走过公共路线并在实战中获得经验后，居民有机会把路线分享给其他居民。</p>
+          <div id="coop-day"></div>
+          <div id="coop-latest"></div>
+          <details id="coop-details">
+            <summary>查看近期合作记录</summary>
+            <div id="coop-log"></div>
+          </details>
+        </section>
         <div id="game-story" class="story"></div>
         <h3 class="story-more-head">详细资料</h3>
         <details id="game-character-details" class="history-details">
@@ -125,7 +154,7 @@
         <div id="game-history-wallet"></div>
         <div id="game-history"></div>
         <details id="game-history-stats" class="history-details" hidden>
-          <summary>开发用数据（评分、决策排名、生涯核算）</summary>
+          <summary>决策依据、练级评分与生涯资料</summary>
           <div class="profile-grid" id="game-history-stats-content"></div>
         </details>
       </section>
