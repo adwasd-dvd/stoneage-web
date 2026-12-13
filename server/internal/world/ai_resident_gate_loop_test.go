@@ -482,3 +482,45 @@ func TestResidentGateHoldLetsProgressingScriptCross(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentGateHoldLeavesOtherScriptsAlone(t *testing.T) {
+	for _, shop := range []bool{true, false} {
+		name := "switch_script"
+		if shop {
+			name = "shop_round_trip"
+		}
+		t.Run(name, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				f := newGateBounceFixture(t, w)
+				f.bounce(t)
+				e, r := f.e, f.p.resident
+				start := func(id string) {
+					w.startResidentScript(e, &activities.Script{ID: id, Title: id, Category: "任务", Code: [][]string{{"delay", "3000"}, {"end"}}})
+				}
+				start("gate-first")
+				if shop {
+					w.placeOnFloor(e, r.circuit.marketFloor, 15, 21, e.dir)
+				} else {
+					gate := r.circuit.leaveVillage[r.doorOffset]
+					w.placeOnFloor(e, fishingVillage, gate.x-1, gate.y, e.dir)
+					e.stepTokens = 2
+					w.walkAIResident(e, gate)
+					if e.floor != fishingOutskirts {
+						t.Fatal("did not cross the east gate")
+					}
+				}
+				w.residentGateHeld(e)
+				w.placeOnFloor(e, fishingVillage, 107, 81, e.dir)
+				if !shop {
+					w.finishResidentScript(e, "完成", true)
+					start("village-second")
+				}
+				run := r.script
+				if run == nil || w.residentGateHeld(e) || r.script != run {
+					t.Fatal("unrelated script paused")
+				}
+			})
+		})
+	}
+}

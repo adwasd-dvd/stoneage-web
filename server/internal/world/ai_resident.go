@@ -1421,6 +1421,15 @@ func (w *World) walkAIResident(e *entity, goal aiWaypoint) {
 	r.path = r.path[1:]
 	r.pathFloor, r.pathX, r.pathY = floor, x, y
 	if e.floor != floor {
+		if floor == fishingVillage && e.floor == fishingOutskirts && r.script != nil &&
+			r.training.gateBounces > 0 && w.now().Before(r.training.gateRecheck) {
+			for _, exit := range fishingCircuit.leaveVillage {
+				if x == exit.x && y == exit.y {
+					r.training.gateScriptID = r.script.entryID
+					break
+				}
+			}
+		}
 		w.saveAIActor(e)
 	}
 }

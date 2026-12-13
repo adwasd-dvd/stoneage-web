@@ -814,6 +814,9 @@ func residentGateStateOf(e *entity) residentGateState {
 // noteResidentGateReturn runs when the layover brings the resident inside.
 func (t *residentTrainingTrial) noteResidentGateReturn(e *entity, now time.Time) {
 	previousEnd := t.gateEnteredAt.Add(residentGateRecheck << t.gateBounces)
+	if !now.Before(t.gateRecheck) {
+		t.gateScriptID = ""
+	}
 	if !t.gateEnteredAt.IsZero() && now.Sub(previousEnd) < residentGateBounceWindow {
 		t.gateBounces = min(t.gateBounces+1, residentGateBounceMaxShift)
 	} else {
@@ -822,7 +825,7 @@ func (t *residentTrainingTrial) noteResidentGateReturn(e *entity, now time.Time)
 	if state := residentGateStateOf(e); state != t.gateHoldState {
 		// The trip out changed something, quest flags included: it was
 		// not a bounce off an empty map.
-		t.gateBounces, t.gateScriptLeft = 0, false
+		t.gateBounces, t.gateScriptID = 0, ""
 	}
 	t.gateEnteredAt = now
 	t.gateRecheck = now.Add(residentGateRecheck << t.gateBounces)
@@ -838,23 +841,20 @@ func (w *World) residentGateHeld(e *entity) bool {
 		return false
 	}
 	if !now.Before(t.gateRecheck) {
-		t.gateScriptLeft = false
+		t.gateScriptID = ""
 		return false
 	}
 	if e.floor != fishingVillage {
-		// A script that runs through the hold has taken the resident out.
-		t.gateScriptLeft = t.gateScriptLeft || r.script != nil
 		return false
 	}
 	if r.returning || e.party != nil || r.trainingRoute != nil || r.nativeRouteID != "" ||
 		residentHasFreight(e) || residentGateStateOf(e) != t.gateHoldState {
-		t.gateBounces, t.gateRecheck, t.gateScriptLeft = 0, time.Time{}, false
+		t.gateBounces, t.gateRecheck, t.gateScriptID = 0, time.Time{}, ""
 		return false
 	}
-	// A script took the resident out through the gate during this wait and
-	// it is back with no quest progress: another script would only trade it
-	// through the same gate again. Pause it until the wait ends.
-	if r.script != nil && t.gateScriptLeft {
+	// A restarted entry can repeat the same trip, but a different quest
+	// must remain free to use the village during the hold.
+	if r.script != nil && t.gateScriptID != "" && r.script.entryID == t.gateScriptID {
 		w.finishResidentScript(e, "出村后没有任务进展，村口等待结束前先暂停", false)
 	}
 	// An active script, a committed pet practice, or an accepted capture
