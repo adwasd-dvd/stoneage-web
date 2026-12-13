@@ -410,6 +410,9 @@ export class FamilyWindow {
   private drawDuty(rects: [number, number, number, number][]) {
     const ui = this.host.ui, m = this.members[this.dutyRow], st = this.status;
     if (!m) { this.view = "members"; return; }
+    // 列表隐藏时仍拦截原区域的地图点击，弹窗按钮在此之后登记。
+    const left = this.x0(9), top = this.y0(8);
+    ui.hitBox(left, top, left + 9 * 64, top + 8 * 48, "fm-mem-block", false);
     if (this.view === "kick") {
       const x = 240, y = 250;
       ui.window(x, y, 5, 2, "fm-kick");

@@ -13,8 +13,10 @@ const fm = new FamilyWindow({ ui, send: (s: string) => sent.push(s) } as FamilyH
 fm.status.index = 1;
 function frame() {
   ui.begin();
-  fm.frame([], false);
+  const rects: [number, number, number, number][] = [];
+  fm.frame(rects, false);
   ui.end();
+  return rects;
 }
 function click(label: string) {
   frame();
@@ -35,11 +37,21 @@ for (const duty of [DUTY.LEADER, DUTY.ELDER]) {
   assert.equal(sent.pop(), "L|F|1");
   const text = "0|甲|30|1|0|1|3|1|0\n7|乙|10|1|0|0|2|1|0" + "\n".repeat(9) + "是否继续召募家族人员|0|1\n";
   assert.ok(fm.onWindow({ t: "NpcWindow", kind: "fmmembers", id: 0, seq: 375, buttons: 1, text }));
-  frame();
+  const [list] = frame();
+  assert.ok(list);
   assert.ok(ui.texts.some(t => t.text === "乙"));
   click("[审核加入]");
+  Object.assign(mouse, { x: list[0] + 20, y: list[1] + 20 });
   frame();
+  assert.ok(ui.overUi(), "职务弹窗拦截原列表区域的地图点击");
   assert.ok(!ui.texts.some(t => t.text === "等级"), "弹窗不叠画列表文字");
+  click("拒绝申请");
+  Object.assign(mouse, { x: list[0] + 20, y: list[1] + 20 });
+  frame();
+  assert.ok(ui.overUi(), "拒绝确认也拦截原列表区域的地图点击");
+  click("取  消");
+  assert.equal(sent.length, 0);
+  click("[审核加入]");
   click("批准加入");
   assert.equal(sent.pop(), "M|乙|7|1");
 }
