@@ -141,7 +141,7 @@ func TestResidentSupplyWithdrawalSurvivesReload(t *testing.T) {
 func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
 	for _, mode := range []string{"direct", "batch", "fare", "interrupted", "expired", "bought_without_step",
-		"late_receipt", "version_changed", "wrong_item", "unconfirmed_purchase"} {
+		"late_receipt", "version_changed", "wrong_item", "unconfirmed_purchase", "supply_incomplete"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() {
@@ -200,6 +200,19 @@ func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 					t.Fatal("refused order changed experience")
 				}
 				e.assistTask, r.nextSupplyRetry = nil, time.Time{}
+				if mode == "supply_incomplete" {
+					if !w.prepareResidentScript(e, p, remedy) || bank.supply == nil {
+						t.Fatal("expected accepted order")
+					}
+					fail := r.sharedAssist.task.care.supply.onFail
+					fail(w, e, "interrupted")
+					fail(w, e, "duplicate")
+					if bank.supply != nil || post.Failed != 0 || post.Succeeded != 0 || len(bank.supplyMemory) != 0 || !bank.supplyRetry.IsZero() ||
+						w.aiActors.spotDiag["experience:unverified:supply_incomplete"] != 1 {
+						t.Fatal("missing or duplicate incomplete outcome")
+					}
+					return
+				}
 				a := w.planResidentSupplyExperience(e, p, remedy)
 				if a == nil {
 					t.Fatal("missing eligible trial")
@@ -228,6 +241,9 @@ func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 					w.settleResidentSupplyStep(e, run, def.ID, 1)
 				}
 				if mode != "direct" {
+					if bank.supply != nil {
+						t.Fatal("unverified receipt did not release its attempt")
+					}
 					w.failResidentSupplyRun(e, run)
 					w.settleResidentSupplyStep(e, run, def.ID, 1)
 					if bank.supply != nil || bank.supplyTries != 1 || len(bank.supplyMemory) != 0 || !bank.supplyRetry.IsZero() ||

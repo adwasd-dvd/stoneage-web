@@ -177,22 +177,22 @@ func (w *World) settleResidentSupplyStep(e *entity, run *residentScriptRun, item
 	if a.run != run || a.key.Step != run.pc+1 {
 		return
 	}
-	progress := a.bought && itemID == a.key.Item && before > w.countItem(e, itemID) &&
-		w.aiActors.scripts[a.key.Program] == run.script && residentSupplyRevision(run.script) == a.key.Revision
-	w.finishResidentSupplyExperience(e, a, progress)
-}
-
-func (w *World) finishResidentSupplyExperience(e *entity, a *residentSupplyExperienceAttempt, progressed bool) {
-	if a == nil || a.bank.supply != a {
-		return
-	}
-	current := w.residentSupplyExperienceCurrent(e, a)
-	a.bank.supply = nil
-	if !current {
-		return
-	}
 	now := w.now()
-	progressed = progressed && now.Sub(a.at) <= residentLedgerResumeWindow
+	switch {
+	case !now.Before(run.expires) || now.Sub(a.at) > residentLedgerResumeWindow:
+		w.abandonResidentSupplyExperience(e, a, "expired")
+		return
+	case !a.bought || itemID != a.key.Item || before <= 0:
+		w.abandonResidentSupplyExperience(e, a, "unmatched_item")
+		return
+	case w.aiActors.scripts[a.key.Program] != run.script || residentSupplyRevision(run.script) != a.key.Revision:
+		w.abandonResidentSupplyExperience(e, a, "changed_script")
+		return
+	}
+	if !w.takeResidentSupplyExperience(e, a) {
+		return
+	}
+	progressed := before > w.countItem(e, itemID)
 	a.bank.rememberResidentSupply(a.key, residentSupplyMemory{at: now, purchased: a.bought, progressed: progressed})
 	result := ResidentBBSResultGood
 	if !progressed {
@@ -258,11 +258,29 @@ func (w *World) recordResidentSupplyWitness(e *entity, post *ResidentBBSPost, re
 	w.saveResidentBBSPost(post)
 }
 
+// Detach once, even if an old callback arrives after the resident changed lives.
+// An accepted order counts against the attempt budget, but only a matching
+// native receipt may change the guide, personal memory, or retry cooldown.
+func (w *World) takeResidentSupplyExperience(e *entity, a *residentSupplyExperienceAttempt) bool {
+	if a == nil || a.bank.supply != a {
+		return false
+	}
+	current := w.residentSupplyExperienceCurrent(e, a)
+	a.bank.supply = nil
+	return current
+}
+
+func (w *World) abandonResidentSupplyExperience(e *entity, a *residentSupplyExperienceAttempt, reason string) {
+	if w.takeResidentSupplyExperience(e, a) {
+		w.bumpSpotDiag("experience:unverified:" + reason)
+	}
+}
+
 func (w *World) expireResidentSupplyExperience(e *entity) {
 	bank := e.aiActor.resident.decision.experience
 	if bank != nil && bank.supply != nil && (!w.now().Before(bank.supply.run.expires) ||
 		w.now().Sub(bank.supply.at) > residentLedgerResumeWindow) {
-		w.finishResidentSupplyExperience(e, bank.supply, false)
+		w.abandonResidentSupplyExperience(e, bank.supply, "expired")
 	}
 }
 
@@ -270,7 +288,7 @@ func (w *World) expireResidentSupplyExperience(e *entity) {
 func (w *World) failResidentSupplyRun(e *entity, run *residentScriptRun) {
 	bank := e.aiActor.resident.decision.experience
 	if bank != nil && bank.supply != nil && bank.supply.run == run {
-		w.finishResidentSupplyExperience(e, bank.supply, false)
+		w.abandonResidentSupplyExperience(e, bank.supply, "interrupted")
 	}
 }
 
