@@ -140,7 +140,8 @@ func TestResidentSupplyWithdrawalSurvivesReload(t *testing.T) {
 
 func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
-	for _, mode := range []string{"direct", "batch", "fare"} {
+	for _, mode := range []string{"direct", "batch", "fare", "interrupted", "expired", "bought_without_step",
+		"late_receipt", "version_changed", "wrong_item", "unconfirmed_purchase", "supply_incomplete"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() {
@@ -176,7 +177,7 @@ func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 				w.aiActors.bbs.posts = []*ResidentBBSPost{post}
 				// Even an eligible first line cannot prove a single useitem
 				// step when bought in bulk or as a cross-village fare (#683).
-				if mode != "direct" {
+				if mode == "batch" || mode == "fare" {
 					lines := []residentScriptRemedy{remedy}
 					if mode == "batch" {
 						lines = append(lines, remedy)
@@ -199,13 +200,58 @@ func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 					t.Fatal("refused order changed experience")
 				}
 				e.assistTask, r.nextSupplyRetry = nil, time.Time{}
+				if mode == "supply_incomplete" {
+					if !w.prepareResidentScript(e, p, remedy) || bank.supply == nil {
+						t.Fatal("expected accepted order")
+					}
+					fail := r.sharedAssist.task.care.supply.onFail
+					fail(w, e, "interrupted")
+					fail(w, e, "duplicate")
+					if bank.supply != nil || post.Failed != 0 || post.Succeeded != 0 || len(bank.supplyMemory) != 0 || !bank.supplyRetry.IsZero() ||
+						w.aiActors.spotDiag["experience:unverified:supply_incomplete"] != 1 {
+						t.Fatal("missing or duplicate incomplete outcome")
+					}
+					return
+				}
 				a := w.planResidentSupplyExperience(e, p, remedy)
 				if a == nil {
 					t.Fatal("missing eligible trial")
 				}
 				w.registerResidentSupplyExperience(a, true)
-				w.noteResidentSupplyExperiencePurchase(e, a, remedy.supplyLine(), price)
-				w.addItem(e.inv, w.newItem(def))
+				if mode != "interrupted" && mode != "expired" && mode != "unconfirmed_purchase" {
+					w.noteResidentSupplyExperiencePurchase(e, a, remedy.supplyLine(), price)
+					w.addItem(e.inv, w.newItem(def))
+				}
+				switch mode {
+				case "interrupted", "bought_without_step":
+					w.failResidentSupplyRun(e, run)
+				case "expired":
+					*now = run.expires
+					w.expireResidentSupplyExperience(e)
+				case "late_receipt":
+					*now = now.Add(residentLedgerResumeWindow + time.Second)
+					run.expires = now.Add(time.Minute)
+					w.settleResidentSupplyStep(e, run, def.ID, 1)
+				case "version_changed":
+					p.Code[0][1] = "feather:2000"
+					w.settleResidentSupplyStep(e, run, def.ID, 1)
+				case "wrong_item":
+					w.settleResidentSupplyStep(e, run, def.ID+1, 1)
+				case "unconfirmed_purchase":
+					w.settleResidentSupplyStep(e, run, def.ID, 1)
+				}
+				if mode != "direct" {
+					if bank.supply != nil {
+						t.Fatal("unverified receipt did not release its attempt")
+					}
+					w.failResidentSupplyRun(e, run)
+					w.settleResidentSupplyStep(e, run, def.ID, 1)
+					if bank.supply != nil || bank.supplyTries != 1 || len(bank.supplyMemory) != 0 || !bank.supplyRetry.IsZero() ||
+						post.Failed != 0 || post.Succeeded != 0 || w.aiActors.spotDiag["experience:lead:fail"] != 0 {
+						t.Fatalf("unverified trial affected the guide: failed=%d good=%d", post.Failed, post.Succeeded)
+					}
+					return
+				}
 				// The original step returned without consuming the purchased item.
 				w.settleResidentSupplyStep(e, run, def.ID, 1)
 				w.settleResidentSupplyStep(e, run, def.ID, 1)

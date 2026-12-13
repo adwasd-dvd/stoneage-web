@@ -293,7 +293,7 @@ func (w *World) prepareResidentSupply(e *entity, p *activities.Script, batch []r
 		w.recordAIProfile(e.aiActor, "脚本准备", p.Title+" · "+text)
 	}
 	failed := func(w *World, e *entity, _ string) {
-		w.finishResidentSupplyExperience(e, attempt, false)
+		w.abandonResidentSupplyExperience(e, attempt, "supply_incomplete")
 		w.noteResidentScriptSkip(e, p, w.explainBlocked(batch[0].shortfall, "准备失败："+text))
 		e.aiActor.resident.nextScriptTrial = w.now().Add(4 * time.Minute)
 	}
