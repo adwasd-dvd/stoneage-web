@@ -299,12 +299,14 @@ func TestResidentLearnsNativeAdultRiteHandoff(t *testing.T) {
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume"})
 	w.Do(func() {
 		e := w.players[id]
+		tick, restore := assistReplayClock(w, e)
+		defer restore()
 		for range assistTraceLimit + 2 {
 			if e.assistTask == nil || e.assistTask.state != "running" {
 				break
 			}
 			e.stepTokens = 2
-			w.tickPlayerAssistTasks()
+			tick()
 		}
 		if e.assistTask != nil || !e.eventDone(4) || w.exBagEntries(e, 2417) != 0 || w.exBagEntries(e, 2418) != 1 {
 			t.Errorf("replay did not complete the same native hand-in at %d (%d,%d)", e.floor, e.x, e.y)
