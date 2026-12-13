@@ -16,6 +16,9 @@ arm. Only resume and fail contribute to terminal counter deltas.
 Overwrite and life-end losses are separate non-successes, even after expiry.
 Like late resumes they remain in each started window's denominator.
 Never-current attempts have no execution window.
+queue_by_current maps each observed queue outcome to counts by execution
+outcome for the same attempts. Missing cells are zero. The table includes
+incomplete observations, so its total is attempts, not a rate denominator.
 """
 import argparse
 from collections import Counter
@@ -86,6 +89,21 @@ def overlay(directory):
     (directory / "overlay.json").write_text(json.dumps({"Replace": replacements}))
 
 
+def window_outcome(attempt, window, end):
+    if window not in attempt:
+        return "never_current"
+    deadline = attempt[window] + WINDOW
+    # At the deadline the ledger checks success before expiring the attempt.
+    for loss in ("overwrite", "life_end"):
+        if loss in attempt:
+            return loss
+    if "resume" in attempt:
+        return "success" if attempt["resume"] <= deadline else "late"
+    if "fail" in attempt:
+        return "failed" if attempt["fail"] < deadline else "timeout"
+    return "timeout" if end >= deadline else "insufficient"
+
+
 def summary(lines, end, deltas=None, *, off_control=False):
     if off_control and (deltas is None or tuple(deltas) != (0, 0, 0)):
         raise ValueError("off control requires three zero counter deltas")
@@ -126,28 +144,20 @@ def summary(lines, end, deltas=None, *, off_control=False):
     if deltas is not None and tuple(deltas) != totals:
         raise ValueError(f"ledger counter mismatch: observed {totals}, expected {deltas}")
     result["counters_checked"] = deltas is not None
+    outcomes = ("success", "failed", "timeout", "late", "overwrite", "life_end")
     for window in ("queue", "current"):
-        counts = Counter(success=0, failed=0, timeout=0, late=0, insufficient=0, never_current=0,
-                         overwrite=0, life_end=0)
-        for attempt in attempts.values():
-            if window not in attempt:
-                counts["never_current"] += 1
-                continue
-            deadline = attempt[window] + WINDOW
-            # At the deadline the ledger checks success before expiring the attempt.
-            if "overwrite" in attempt:
-                counts["overwrite"] += 1
-            elif "life_end" in attempt:
-                counts["life_end"] += 1
-            elif "resume" in attempt:
-                counts["success" if attempt["resume"] <= deadline else "late"] += 1
-            elif "fail" in attempt:
-                counts["failed" if attempt["fail"] < deadline else "timeout"] += 1
-            else:
-                counts["timeout" if end >= deadline else "insufficient"] += 1
-        counts["denominator"] = sum(counts[k] for k in ("success", "failed", "timeout", "late",
-                                                          "overwrite", "life_end"))
-        result[window] = counts
+        result[window] = Counter(dict.fromkeys((*outcomes, "insufficient", "never_current"), 0))
+    table = {}
+    for attempt in attempts.values():
+        queued = window_outcome(attempt, "queue", end)
+        current = window_outcome(attempt, "current", end)
+        result["queue"][queued] += 1
+        result["current"][current] += 1
+        table.setdefault(queued, Counter())[current] += 1
+    result["queue_by_current"] = table
+    for window in ("queue", "current"):
+        counts = result[window]
+        counts["denominator"] = sum(counts[k] for k in outcomes)
     return result
 
 
