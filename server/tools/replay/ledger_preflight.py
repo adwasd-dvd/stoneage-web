@@ -1,5 +1,9 @@
 """Check the #615 replay bin directory before taking a snapshot.
 
+By default the two arms use different builds. With --same-version both must
+use the pinned #699 candidate. For an off/on comparison, verify STONEAGE_AI_LEDGER
+separately at runtime for each arm.
+
 Run python3 ledger_preflight.py BIN under the caller's build/replay lock.
 Keep that lock through the replay and propagate failures at both entry points.
 This read-only check cannot prevent a subsequent replacement of the files.
@@ -24,17 +28,18 @@ ARMS = {
 }
 
 
-def verify(directory):
+def verify(directory, *, same_version=False):
+    arms = {arm: ARMS["candidate"] for arm in ARMS} if same_version else ARMS
     if not (directory / "READY").is_file():
         raise ValueError("missing READY")
     sources = (directory / "sources.txt").read_text(encoding="ascii").split()
-    if sources != [word for arm, (sha, _) in ARMS.items() for word in (arm, sha)]:
+    if sources != [word for arm, (sha, _) in arms.items() for word in (arm, sha)]:
         raise ValueError("unexpected source pair")
     digests = (directory / "digests.txt").read_text(encoding="ascii").splitlines()
-    expected = [f"{digest}  saserver-{arm}" for arm, (_, digest) in ARMS.items()]
+    expected = [f"{digest}  saserver-{arm}" for arm, (_, digest) in arms.items()]
     if sorted(digests) != sorted(expected):
         raise ValueError("unexpected digest manifest")
-    for arm, (_, digest) in ARMS.items():
+    for arm, (_, digest) in arms.items():
         binary = directory / f"saserver-{arm}"
         if not binary.is_file() or not os.access(binary, os.X_OK):
             raise ValueError(f"{arm} executable missing")
@@ -49,9 +54,14 @@ def verify(directory):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
+    parser.add_argument(
+        "--same-version", action="store_true",
+        help="Require the pinned #699 candidate on both arms. "
+             "Verify runtime ledger settings separately.",
+    )
     args = parser.parse_args()
     try:
-        verify(args.directory)
+        verify(args.directory, same_version=args.same_version)
     except (ValueError, OSError) as exc:
         print(f"ledger replay refused: {exc}", file=sys.stderr)
         return 65
