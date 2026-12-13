@@ -33,6 +33,10 @@ cp -- "$source_db" world.db
 chmod u+w world.db
 printf '%s  %s\n' "$seed_hash" world.db | sha256sum --check --status
 
+source_digest() {
+    tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --format=gnu -cf - source/server | sha256sum | cut -d' ' -f1
+}
+source_hash=$(source_digest)
 mkdir tmp
 export PATH="$HOME/toolchain/go/bin:$PATH"
 export TMPDIR="$run/tmp" GOCACHE="$HOME/.cache/go-build" GOMODCACHE="$HOME/go/pkg/mod"
@@ -43,7 +47,10 @@ export GOPROXY=off GOTOOLCHAIN=local GOFLAGS=-mod=mod
     gofmt -w "$run"/overlay/*.go
     go build -trimpath -overlay="$run/overlay/overlay.json" -o "$run/saserver" ./cmd/saserver
 )
-python3 -B source/server/tools/replay/run_ledger_interrupts.py "$executor" "$run" "$HOME/data" "$seconds"
+test "$source_hash" = "$(source_digest)"
+binary_hash=$(sha256sum saserver | cut -d' ' -f1)
+python3 -B source/server/tools/replay/run_ledger_interrupts.py "$executor" "$run" "$HOME/data" "$seconds" "$source_hash" "$binary_hash"
+printf '%s  %s\n' "$binary_hash" saserver | sha256sum --check --status
 check_resources
 printf '%s  %s\n' "$seed_hash" "$source_db" | sha256sum --check --status
 touch verified

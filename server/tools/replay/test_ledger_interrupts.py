@@ -1,12 +1,25 @@
 import json
 from pathlib import Path
+import runpy
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from ledger_interrupts import CounterMismatch, reconcile, reconcile_run
 
 
 class InterruptDiagnosticsTest(unittest.TestCase):
+    def test_missing_status_only_allowed_during_startup(self):
+        executor = mock.Mock(InvalidRun=ValueError)
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(sys.modules, replay=executor), \
+                mock.patch.object(sys, "argv", ["runner", directory]), mock.patch.object(sys, "path", sys.path.copy()), \
+                mock.patch.object(sys, "dont_write_bytecode", True):
+            sample = runpy.run_path(str(Path(__file__).with_name("run_ledger_interrupts.py")))["sample"]
+            self.assertIsNone(sample(Path(directory)))
+            with self.assertRaisesRegex(ValueError, "missing final status"):
+                sample(Path(directory), required=True)
+
     def test_each_reason_and_unstacked_edge(self):
         lines = [
             "ledger615-interrupt resumable supply",

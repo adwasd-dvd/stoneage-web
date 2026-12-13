@@ -17,10 +17,12 @@ sys.path.append(str(Path(sys.argv[1]).resolve(strict=True)))
 from replay import InvalidRun, SHUTDOWN, interrupt, snapshot_pending, start, stop_all, write_json
 
 
-def sample(run):
+def sample(run, *, required=False):
     try:
         report = json.loads((run / "status.json").read_text())
     except FileNotFoundError:
+        if required:
+            raise InvalidRun("missing final status") from None
         return None
     lines = report["lines"]
     if len(lines) != 1:
@@ -86,7 +88,7 @@ def observe(executor, run, data, seconds):
             time.sleep(0.2)
         if stop_all([server], signal.SIGINT, 30) != [0]:
             raise InvalidRun("unclean diagnostic shutdown")
-        final_stamp, final = sample(run)
+        final_stamp, final = sample(run, required=True)
         if final_stamp < latest:
             raise InvalidRun("final status regressed")
         ledger = final["work_ledger"]
@@ -132,6 +134,7 @@ def main():
     signal.signal(signal.SIGTERM, interrupt)
     signal.signal(signal.SIGINT, interrupt)
     report = observe(executor, run, data, seconds)
+    report.update(source_server_sha256=sys.argv[5], saserver_sha256=sys.argv[6])
     write_json(run / "aggregate.json", report)
 
 
