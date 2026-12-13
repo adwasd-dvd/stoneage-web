@@ -20,6 +20,7 @@ class LedgerWindows(unittest.TestCase):
         self.assertTrue(result["off_control"])
         self.assertTrue(result["counters_checked"])
         self.assertEqual(result["attempts"], 0)
+        self.assertEqual(result["queue_by_current"], {})
         for window in ("queue", "current"):
             self.assertEqual(result[window]["denominator"], 0)
         with self.assertRaises(ValueError):
@@ -41,6 +42,24 @@ class LedgerWindows(unittest.TestCase):
                          timeout=3, insufficient=1, never_current=0, failed=0, overwrite=0, life_end=0))
         self.assertEqual(result["current"], dict(success=3, denominator=5, late=1,
                          timeout=1, insufficient=2, never_current=1, failed=0, overwrite=0, life_end=0))
+
+    def test_paired_outcomes(self):
+        result = report((0, 400, 1000, None), (0, 0, 601, None),
+                        (0, None, None, None), (0, 700, None, None),
+                        (0, 400, None, 600), (401, None, None, None),
+                        (0, 600, 600, None), (0, 601, 602, None))
+        table = result["queue_by_current"]
+        self.assertEqual(table, {
+            "late": {"success": 2, "late": 1},
+            "timeout": {"never_current": 1, "insufficient": 1, "failed": 1},
+            "insufficient": {"never_current": 1},
+            "success": {"success": 1},
+        })
+        for outcome, row in table.items():
+            self.assertEqual(sum(row.values()), result["queue"][outcome])
+        for outcome, count in result["current"].items():
+            if outcome != "denominator":
+                self.assertEqual(sum(row.get(outcome, 0) for row in table.values()), count)
 
     def test_terminal_failure(self):
         result = report((0, None, None, 1), (0, 100, None, 600))
@@ -70,6 +89,10 @@ class LedgerWindows(unittest.TestCase):
             "3 current 6", "3 life_end 700000000000")]
         result = summary(lines, 800000000000, [3, 0, 0])
         self.assertEqual(result["pending"], 0)
+        self.assertEqual(result["queue_by_current"], {
+            "overwrite": {"overwrite": 1},
+            "life_end": {"never_current": 1, "life_end": 1},
+        })
         for key, denominator in (("queue", 3), ("current", 2)):
             self.assertEqual(result[key]["denominator"], denominator)
             self.assertEqual(result[key]["timeout"], 0)
