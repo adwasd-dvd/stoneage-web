@@ -2,7 +2,7 @@
 // 解出 RD 游程编码的 8 位图，裁掉四周透明边，追加新的图集页（assets/pages/i8/NNNNN.webp），
 // 从一个新的图号分块开始分配图号（assets/images/CCCC.json），写入动画（assets/anim/<编号>.json），
 // 最后更新 manifest.json。已有的图集页、图号与动画一个都不改；任何目标文件已经存在就停下。
-// 所有文件先在内存里备齐再落盘，中途出错会撤回这次写下的文件，可以直接重试。
+// 同一资源目录一次只允许一个写入导入。中途出错会撤回这次写下的文件，若删除失败会列出待清理的路径。
 // 帧引用的图在包里找不到时（原版显式空帧除外）报错，不写任何文件。
 //
 // 导入以后再运行 go run ./tools/assetindex 重建 index.bin.gz。
@@ -300,7 +300,26 @@ func findAnim(ps []*pack, no uint32) (*pack, []sprAction) {
 	return hit, acts
 }
 
-func importAnims(assets string, ps []*pack, want []uint32, base int, dry bool) error {
+func importAnims(assets string, ps []*pack, want []uint32, base int, dry bool) (err error) {
+	if !dry {
+		// 同一目录中的原子 mkdir 跨进程互斥，不受 manifest 替换影响。
+		lock := filepath.Join(assets, ".assetimport.lock")
+		if err := os.Mkdir(lock, 0o700); err != nil {
+			if errors.Is(err, fs.ErrExist) {
+				return fmt.Errorf("另一个导入可能正在写入，请等它结束后重试；若上次进程异常退出，确认无导入在运行并检查残留后移除锁 %s：%w", lock, err)
+			}
+			return fmt.Errorf("锁定资源目录 %s：%w", assets, err)
+		}
+		defer func() {
+			if removeErr := os.Remove(lock); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
+				if err == nil {
+					err = fmt.Errorf("导入已发布，但无法删除锁 %s：%w", lock, removeErr)
+				} else {
+					err = errors.Join(err, fmt.Errorf("无法删除锁 %s，清理后重试：%w", lock, removeErr))
+				}
+			}
+		}()
+	}
 	m, err := readManifest(assets)
 	if err != nil {
 		return err
@@ -420,7 +439,7 @@ func importAnims(assets string, ps []*pack, want []uint32, base int, dry bool) e
 		return nil
 	}
 
-	// 先在内存里备齐所有要写的文件，再一次性落盘；任何一步出错都不留半成品。
+	// 先在内存里备齐所有要写的文件，再落盘。
 	var out []outFile
 	for pg := firstPage; pg <= lastPage; pg++ {
 		out = append(out, outFile{rel: filepath.Join("pages", "i8", fmt.Sprintf("%05d.webp", pg)), page: pg})
@@ -494,19 +513,33 @@ type outFile struct {
 
 // beforeWrite 只给测试用：在写每个文件之前调用，返回错误就模拟写盘失败。
 var beforeWrite = func(rel string) error { return nil }
+
+// removeImportFile 可在测试中模拟目标文件和临时文件的删除失败。
 var removeImportFile = os.Remove
 
 // commitFiles 把新文件逐个以“临时文件 + 不覆盖的硬链接”放到位，最后替换 manifest。
-// 中途任何失败都会删掉这次放下的全部文件，原目录回到导入前的样子，可以直接重试。
+// 发布前失败时撤回本次的文件，并报告无法删除的残留。
 func commitFiles(assets string, out []outFile, manifestJSON []byte) (err error) {
 	var placed []string
+	var pendingTemp string
 	defer func() {
-		if err != nil {
-			for _, p := range placed {
-				removeImportFile(p)
-			}
-			err = fmt.Errorf("%w（已撤回这次写下的 %d 个文件，原目录没有改动）", err, len(placed))
+		if err == nil {
+			return
 		}
+		if pendingTemp != "" {
+			placed = append(placed, pendingTemp)
+		}
+		var cleanup []error
+		for _, path := range placed {
+			if removeErr := removeImportFile(path); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
+				cleanup = append(cleanup, fmt.Errorf("删除残留 %s：%w", path, removeErr))
+			}
+		}
+		if len(cleanup) != 0 {
+			err = fmt.Errorf("导入失败且回滚不完整，请清理下列残留后重试：%w", errors.Join(err, errors.Join(cleanup...)))
+			return
+		}
+		err = fmt.Errorf("%w（已撤回本次写入，可以直接重试）", err)
 	}()
 	put := func(rel string, data []byte, replace bool) error {
 		if err := beforeWrite(rel); err != nil {
@@ -517,23 +550,29 @@ func commitFiles(assets string, out []outFile, manifestJSON []byte) (err error) 
 		if err != nil {
 			return err
 		}
-		name := tmp.Name()
-		defer removeImportFile(name)
+		pendingTemp = tmp.Name()
 		_, werr := tmp.Write(data)
 		cerr := tmp.Close()
 		if werr != nil || cerr != nil {
 			return fmt.Errorf("写 %s：%w", rel, errors.Join(werr, cerr))
 		}
-		if err := os.Chmod(name, 0o644); err != nil {
+		if err := os.Chmod(pendingTemp, 0o644); err != nil {
 			return err
 		}
 		if replace {
-			return os.Rename(name, path)
+			if err := os.Rename(pendingTemp, path); err != nil {
+				return fmt.Errorf("发布 %s：%w", rel, err)
+			}
+		} else {
+			if err := os.Link(pendingTemp, path); err != nil {
+				return fmt.Errorf("放置 %s：%w", rel, err)
+			}
+			placed = append(placed, path)
+			if err := removeImportFile(pendingTemp); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return fmt.Errorf("删除临时文件 %s：%w", pendingTemp, err)
+			}
 		}
-		if err := os.Link(name, path); err != nil { // 目标已存在时失败，不会覆盖
-			return fmt.Errorf("放置 %s：%w", rel, err)
-		}
-		placed = append(placed, path)
+		pendingTemp = ""
 		return nil
 	}
 	for _, f := range out {
