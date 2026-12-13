@@ -221,6 +221,7 @@ func (w *World) stepResidentSupportAssembly(e *entity) bool {
 		r.supportPracticeArea = nil
 		r.training.gateLayover = false
 		w.recordAIProfile(e.aiActor, "组队", "两名队友已到齐，按合计战力前往练级")
+		w.postResidentBBSEvent(e, residentBBSBoardTeam, residentBBSPartyEvent(ResidentBBSEventAssembly, e, assembly.peers[:]...))
 		w.saveAIActor(e)
 	}
 	return true

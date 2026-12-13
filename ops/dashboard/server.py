@@ -830,9 +830,9 @@ def resident_financial_interactions(path, residents):
 # bbs:post:<line>:<board>:<slot>; this page turns them into plain Chinese.
 BBS_BOARDS = (
     ("train", "练级情报", "居民实测过的练级点：在哪里、适合几级、每分钟多少经验，以及别的居民照着去试的结果"),
-    ("trade", "交易", "收购和出售（居民暂未发帖）"),
-    ("team", "组队", "找人一起练级或做任务（居民暂未发帖）"),
-    ("help", "求助", "卡住了需要帮忙（居民暂未发帖）"),
+    ("trade", "交易", "居民摆摊时发帖：在哪里、卖什么、标价多少"),
+    ("team", "组队", "居民组成练级队时发帖：在哪里、几个人、等级范围"),
+    ("help", "求助", "居民请人帮忙时发帖：挑战首领找援手，或缺回复药请求补给"),
     ("chat", "闲聊", "日常交流（居民暂未发帖）"),
 )
 BBS_RESULTS = {"good": ("效果相符", "mint"), "poor": ("效果偏低", "gold"), "fail": ("没有成功", "red")}
@@ -874,11 +874,41 @@ def bbs_training_post(post, training, now):
     monsters = [str(name) for name in training.get("monsters") or [] if name]
     if monsters:
         facts.append("遇到 " + "、".join(monsters[:3]))
+    if bbs_int(training.get("fieldRuns")) > 0:
+        facts.append(f"其中 {bbs_int(training.get('fieldRuns'))} 段是练级窗口外的野外连续战斗")
     return {
         "title": f"{training.get('floorName') or '未知地图'} ({training.get('x')},{training.get('y')}) · {level}",
         "facts": facts,
         "stale": now - bbs_int(post.get("created")) >= BBS_FRESH,
     }
+
+
+BBS_EVENT_TITLES = {
+    "boss_help": "挑战{target}，请附近居民来帮忙",
+    "supplies": "{target}用完了，请求补给",
+    "pair": "组成 {party} 人练级队",
+    "assembly": "组成 {party} 人练级队",
+    "stall": "摆摊出售",
+}
+
+
+def bbs_event_post(post, event, now):
+    """A help, team or trade post (#651): what the resident did, in Chinese."""
+    kind = event.get("kind")
+    template = BBS_EVENT_TITLES.get(kind if isinstance(kind, str) else "", "居民帖子")
+    what = template.format(target=str(event.get("target") or "某物"), party=bbs_int(event.get("party")))
+    place = f"{event.get('floorName') or '未知地图'} ({bbs_int(event.get('x'))},{bbs_int(event.get('y'))})"
+    facts = [f"发帖时 Lv{bbs_int(event.get('level'))}"]
+    if kind in ("pair", "assembly"):
+        low, high = bbs_int(event.get("levelMin")), bbs_int(event.get("levelMax"))
+        facts.append(f"队员 Lv{low}" if low == high else f"队员 Lv{low}–{high}")
+    items = event.get("items")
+    for item in (items if isinstance(items, list) else [])[:5]:
+        if isinstance(item, dict) and item.get("name"):
+            facts.append(f"{'宠物 ' if item.get('pet') is True else ''}{item['name']} {bbs_number(item.get('price'))} 石币")
+    until = bbs_int(event.get("until"))
+    return {"title": f"{place} · {what}", "facts": facts, "stale": bool(until) and until < now,
+            "summary": "", "event": True}
 
 
 def bbs_adoption(row):
@@ -908,14 +938,16 @@ def bbs_view(post, now):
         score = f"支持 {support}，反对 {oppose}，本帖不计分"
     view = {"id": bbs_int(post.get("id")), "line": bbs_int(post.get("line")),
             "author": str(post.get("authorName") or "某居民"), "created": bbs_int(post.get("created")),
-            "title": "居民帖子", "facts": [], "stale": False, "adopted": adopted, "results": counts,
+            "title": "居民帖子", "facts": [], "stale": False, "event": False, "adopted": adopted, "results": counts,
             "summary": summary, "support": support, "oppose": oppose,
             "points": bbs_int(post.get("points")) if post.get("scored") is True else 0, "score": score,
             "adoptions": [bbs_adoption(row) for row in sorted(rows, key=lambda row: bbs_int(row.get("at")),
                                                               reverse=True)[:5]]}
-    training = post.get("training")
+    training, event = post.get("training"), post.get("event")
     if isinstance(training, dict):
         view.update(bbs_training_post(post, training, now))
+    elif isinstance(event, dict):
+        view.update(bbs_event_post(post, event, now))
     return view
 
 

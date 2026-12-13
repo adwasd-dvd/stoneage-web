@@ -17,10 +17,11 @@ function forumPost(post) {
   const card = node("article", null, "work-item forum-post");
   const head = node("div", null, "work-item-head");
   head.append(node("span", post.title, "work-link"));
-  head.append(post.stale ? badge("已过期，居民不再参考") : badge(post.adopted ? post.adopted + " 人试过" : "待验证", post.adopted ? "sky" : ""));
+  if (post.event) head.append(post.stale ? badge("已结束") : badge("进行中", "sky"));
+  else head.append(post.stale ? badge("已过期，居民不再参考") : badge(post.adopted ? post.adopted + " 人试过" : "待验证", post.adopted ? "sky" : ""));
   card.append(head, node("p", post.facts.join(" · "), "work-excerpt"));
   card.append(node("p", post.author + " · " + (post.line ? post.line + " 线 · " : "") + forumAgo(post.created), "ov-note"));
-  card.append(node("p", post.summary, "forum-summary"));
+  if (post.summary) card.append(node("p", post.summary, "forum-summary"));
   if (post.score) card.append(node("p", "行为分：" + post.score, "ov-note"));
   for (const row of post.adoptions) {
     const line = node("div", null, "ov-event");
