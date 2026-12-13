@@ -38,6 +38,18 @@ func TestResidentLedgerBuysMissingFeatherAndContinuesScript(t *testing.T) {
 	t.Run("same map", func(t *testing.T) { testResidentLedgerFlight(t, false, false) })
 	t.Run("away from start", func(t *testing.T) { testResidentLedgerFlight(t, true, false) })
 	t.Run("return to waypoint", func(t *testing.T) { testResidentLedgerFlight(t, true, true) })
+	t.Run("planner supply generates shared script", func(t *testing.T) {
+		w, _, _ := setup(t)
+		w.Do(func() {
+			e, now, program := ledgerResident(t, w, "on")
+			w.EnableExperienceScripts()
+			runResidentLedgerFlight(t, w, e, now, program, true, false, true)
+			finishExperienceIntegrationFlight(w, e, now)
+			if len(w.experienceScripts) != 1 {
+				t.Fatal("the planner-dispatched purchase did not publish a validated script")
+			}
+		})
+	})
 }
 
 func testResidentLedgerFlight(t *testing.T, away, returnToPoint bool) {
@@ -48,7 +60,7 @@ func testResidentLedgerFlight(t *testing.T, away, returnToPoint bool) {
 	})
 }
 
-func runResidentLedgerFlight(t *testing.T, w *World, e *entity, now *time.Time, program *activities.Script, away, returnToPoint bool) {
+func runResidentLedgerFlight(t *testing.T, w *World, e *entity, now *time.Time, program *activities.Script, away, returnToPoint bool, throughPlanner ...bool) {
 	t.Helper()
 	r := e.aiActor.resident
 	e.inv = &inventory{}
@@ -140,6 +152,30 @@ func runResidentLedgerFlight(t *testing.T, w *World, e *entity, now *time.Time, 
 	if stats.ResumeQueued != 0 || stats.Resumed != 0 {
 		t.Fatal("the ledger queued or resumed work before the purchase")
 	}
+	var fillersClosed uint64 = 1
+	if len(throughPlanner) > 0 && throughPlanner[0] {
+		w.EnableResidentLedgerModel()
+		// The ordinary filler already had an opportunity. A fresh quote
+		// can now close this same episode through the shared executor.
+		block := l.block(key)
+		if block.Filler != nil {
+			// Model an earlier filler whose opportunity elapsed.
+			block.Filler.Until = *now
+		}
+		block.Fill = true
+		e.char.Points = 0
+		state := w.residentDecisionState(e)
+		ranking := w.residentLedgerPlanRanking(e, state)
+		facts, quotes := w.residentLedgerPlanFacts(e, l, ranking, state)
+		option := facts.Supply[0].Option
+		q := &residentLedgerPlanRequest{options: []string{"keep", option}, reply: option, supply: quotes}
+		if option == "" || !w.applyResidentLedgerPlan(e, l, q) {
+			t.Fatalf("planner failed to start native supply: %+v ready=%t resume=%t filler=%t assist=%t busy=%t", facts.Supply, w.residentLedgerPlanReady(e, l), l.Resume != nil, w.residentWorkFillerPending(e), r.sharedAssist != nil, e.busy())
+		}
+		if block.Filler == nil {
+			fillersClosed = 0
+		}
+	}
 	for range 120 {
 		if l.Resume != nil {
 			break
@@ -150,7 +186,7 @@ func runResidentLedgerFlight(t *testing.T, w *World, e *entity, now *time.Time, 
 		t.Fatalf("expected one purchased feather and a debit of %d, got count=%d debit=%d (fillers=%d, queued=%d)", price, count, gold-e.char.Gold, stats.Fillers, stats.ResumeQueued)
 	}
 	if l.Resume == nil || l.Resume.Entry != entryID || l.Resume.Key != key ||
-		stats.FillersClosed != 1 || stats.ResumeQueued != 1 || stats.Resumed != 0 {
+		stats.FillersClosed != fillersClosed || stats.ResumeQueued != 1 || stats.Resumed != 0 {
 		t.Fatalf("expected one completed filler and one pending resume for the original entry: resume=%+v stats=%+v", l.Resume, stats)
 	}
 	if successes != w.aiActors.spotDiag["experience:exploration:good"]+w.aiActors.spotDiag["experience:shared:good"] {
@@ -232,4 +268,14 @@ func runResidentLedgerFlight(t *testing.T, w *World, e *entity, now *time.Time, 
 	}
 	t.Logf("feather cost %d; controlled simulation offsets: queued=%v current=%v resumed=%v queue-to-resume=%v current-to-resume=%v",
 		price, queued.Sub(start), current.Sub(start), resumed.Sub(start), fromQueue, fromCurrent)
+}
+
+func finishExperienceIntegrationFlight(w *World, e *entity, now *time.Time) {
+	for range 60 {
+		if e.aiActor.resident.script == nil {
+			return
+		}
+		*now = now.Add(time.Second)
+		w.stepResidentScript(e)
+	}
 }

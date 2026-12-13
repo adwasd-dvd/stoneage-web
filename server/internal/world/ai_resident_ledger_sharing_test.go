@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"sa/server/internal/activities"
 )
@@ -24,7 +25,14 @@ func TestResidentSupplyExperienceSharesOriginalStep(t *testing.T) {
 		w.warpForAny(a, fishingVillage, 91, 90, false)
 		program := &activities.Script{ID: "ledger-share-test", Title: "补给脚本", RunMinutes: 5}
 		w.aiActors.scripts = map[string]*activities.Script{program.ID: program}
+		w.EnableExperienceScripts()
 		runResidentLedgerFlight(t, w, a, now, program, true, false)
+		finishExperienceIntegrationFlight(w, a, now)
+		if len(w.experienceScripts) != 1 {
+			t.Fatal("the same source flight did not publish the M catalogue version")
+		}
+		// Keep the source version valid while an independent resident adopts.
+		*now = now.Add(time.Second)
 		if len(w.aiActors.bbs.posts) != 1 {
 			t.Fatalf("expected one guide, got %d; tried=%d passed=%d failed=%d", len(w.aiActors.bbs.posts), w.aiActors.spotDiag["experience:trial:exploration"], w.aiActors.spotDiag["experience:exploration:good"], w.aiActors.spotDiag["experience:exploration:fail"])
 		}
@@ -55,6 +63,15 @@ func TestResidentSupplyExperienceSharesOriginalStep(t *testing.T) {
 		b.char.Level = a.char.Level
 		w.aiActors.workLedgerStats = ResidentWorkLedgerStats{Mode: "on"}
 		runResidentLedgerFlight(t, w, b, now, program, true, false)
+		finishExperienceIntegrationFlight(w, b, now)
+		if len(w.experienceScripts) != 1 {
+			t.Fatal("independent adoption should not duplicate the generated version")
+		}
+		for _, lesson := range w.experienceScripts {
+			if lesson.purchases != 1 {
+				t.Fatal("BBS adoption did not run the shared M script version")
+			}
+		}
 		if len(w.aiActors.bbs.posts) != 1 || post.Succeeded != 2 || !post.Experience.Reliable ||
 			w.aiActors.spotDiag["experience:shared:good"] != 1 {
 			t.Fatalf("expected an independent adoption and no duplicate guide: good=%d shared=%d",
