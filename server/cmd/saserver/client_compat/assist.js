@@ -1,3 +1,5 @@
+import { ScriptHelp } from "./assist_help.js";
+
 const labels = { train: "练级", capture: "抓宠", route: "路线" };
 const initial = {
   mode: "train", hp: 30, name: "", level: 1, captureHp: 45,
@@ -405,6 +407,7 @@ export class FieldAssist {
     this.message = element("output", "", actions, { role: "status" });
     const controls = element("div", "", actions, { class: "sa-assist-checks" });
     this.panelStatus = element("output", "", actions);
+    this.scriptHelp = new ScriptHelp(actions, (command) => this.host.scriptHelp?.(command));
     this.startButton = element("button", "开始遇敌", controls, { type: "submit" });
     this.fillButton = element("button", "先补齐再开始", controls, { type: "button" });
     this.fillButton.hidden = true;
@@ -1044,6 +1047,7 @@ export class FieldAssist {
     this.pauseButton.textContent = this.run?.paused || this.serverTask?.state === "paused" ? "继续" : "暂停";
     this.stopButton.hidden = !mode;
     this.panelStatus.textContent = this.summary.textContent;
+    this.scriptHelp?.show(this.serverTask?.helpId);
     this.panelPause.hidden = this.pauseButton.hidden;
     this.panelPause.textContent = this.pauseButton.textContent;
     this.panelStop.hidden = this.stopButton.hidden;

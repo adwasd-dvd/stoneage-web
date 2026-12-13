@@ -445,7 +445,7 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	case activities.RouteGate:
 		npc := w.residentActivityNPC(route)
 		if npc == nil {
-			w.pausePlayerAssistTask(e, "找不到路线指定的原生通关员")
+			w.pausePlayerAssistTaskFor(e, assistReasonNPC, "找不到路线指定的原生通关员")
 		} else if !goal.reached(e.x, e.y) {
 			w.walkPlayerAssistRoute(e, task, route, goal)
 		} else {
@@ -566,12 +566,12 @@ func (w *World) usePlayerTrainingGate(e *entity, task *playerAssistTask, npc *en
 		task.training.step++
 		return
 	}
-	// If the player handles a door themselves, reconnect from the actual position.
-	task.training.step = -1
 	if win := e.window; win != nil {
 		e.client.Send(&proto.NpcWindow{ID: win.npc, Seq: win.seq, Kind: win.kind, Text: win.text, Buttons: win.buttons})
 	}
-	w.pausePlayerAssistTask(e, result.describe("请手动处理通行窗口，再继续脚本"))
+	w.pausePlayerAssistTaskFor(e, assistReasonNPC, result.describe("请手动处理通行窗口，再继续脚本"))
+	// If the player handles a door themselves, reconnect from the actual position.
+	task.training.step = -1
 }
 
 func (w *World) recordPlayerAssistTrainingBattle(e *entity, ft *fight, result string) {

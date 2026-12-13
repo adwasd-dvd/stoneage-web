@@ -456,6 +456,9 @@ func (w *World) startGapFill(e *entity, command proto.AssistTaskControl, missing
 	c, side := w.supplyCircuit(e)
 	task := &playerAssistTask{goldRemaining: max(0, min(command.FillGold, e.char.Gold)), after: &after,
 		care: &playerAssistCare{kind: careSupply, circuit: c, side: side, started: w.now(), supply: &playerAssistSupply{lines: order}}}
+	if after.resume != nil {
+		after.resume.help.clearPause()
+	}
 	e.assist.stopStationary()
 	e.assistTask = task
 	task.sendStatus(e, "running", "先补齐："+strings.Join(w.fillOrderText(order), "、"), true)
@@ -521,11 +524,16 @@ func (w *World) pausePlayerAssistForItem(e *entity, item activities.ContractItem
 	if task == nil || task.state != "running" {
 		return
 	}
+	s := itemShortfall(item, w.contractItemCount(e, item))
 	if e.aiActor != nil {
-		w.pausePlayerAssistTask(e, detail)
+		if w.residentLedgerMode() == residentLedgerOn {
+			task.gap = &s
+			w.pausePlayerAssistTaskFor(e, assistReasonMissingItem, detail)
+		} else {
+			w.pausePlayerAssistTask(e, detail)
+		}
 		return
 	}
-	s := itemShortfall(item, w.contractItemCount(e, item))
 	w.setTaskGap(e, task, s, detail)
 	w.pausePlayerAssistTaskFor(e, assistReasonMissingItem, task.detail)
 }

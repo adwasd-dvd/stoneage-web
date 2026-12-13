@@ -1,0 +1,203 @@
+package world
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/proto"
+)
+
+type scriptHelpModel struct {
+	input chan string
+	reply chan string
+}
+
+func (m scriptHelpModel) Reply(ctx context.Context, _, input string) (string, error) {
+	m.input <- input
+	select {
+	case reply := <-m.reply:
+		return reply, nil
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+func useTestScriptHelp(w *World, ctx context.Context) scriptHelpModel {
+	m := scriptHelpModel{input: make(chan string, 4), reply: make(chan string, 4)}
+	w.UseAIDialogue(ctx)
+	w.UseAIActorBrain(NewAIDialogue(m, 0, "", "").NewActorBrain())
+	return m
+}
+
+func nextScriptHelpFacts(t *testing.T, m scriptHelpModel) assistHelpFacts {
+	t.Helper()
+	select {
+	case raw := <-m.input:
+		if strings.Contains(raw, "private") || strings.Contains(raw, "goldOnHand") {
+			t.Fatalf("the model received unnecessary data: %s", raw)
+		}
+		var facts assistHelpFacts
+		if err := json.Unmarshal([]byte(raw), &facts); err != nil {
+			t.Fatal(err)
+		}
+		return facts
+	case <-time.After(2 * time.Second):
+		t.Fatal("model was not called")
+		return assistHelpFacts{}
+	}
+}
+
+func TestScriptHelpPlayerPreviewsThenContinuesOriginal(t *testing.T) {
+	w, client, id, program, now := gapPlayer(t, "private-player")
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: program.ID, Action: "start"})
+	var original *playerAssistTask
+	var m scriptHelpModel
+	var pause string
+	w.Do(func() {
+		m = useTestScriptHelp(w, t.Context())
+		e := w.players[id]
+		original = e.assistTask
+		if original == nil {
+			t.Fatal("script did not start")
+		}
+		w.pausePlayerAssistForItem(e, villageFeather, "private failure detail")
+		pause = original.help.pauseID
+	})
+	w.AssistHelp(id, proto.AssistHelp{PauseID: pause})
+	w.AssistHelp(id, proto.AssistHelp{PauseID: pause})
+	facts := nextScriptHelpFacts(t, m)
+	if facts.Failure != assistReasonMissingItem || facts.Need != 1 || facts.Have != 0 || facts.FillGold <= 0 {
+		t.Fatalf("missing item facts: %+v", facts)
+	}
+	m.reply <- `{"goal":"fill","reply":"private model text"}`
+	waitActorCondition(t, w, func() bool {
+		return original.help.request != nil && original.help.request.choice == "fill"
+	})
+	var preview *proto.AssistHelpStatus
+	for _, msg := range client.take() {
+		if status, ok := msg.(*proto.AssistHelpStatus); ok && status.State == "preview" {
+			preview = status
+		}
+	}
+	if preview == nil || preview.PreviewID == "" || strings.Contains(preview.Detail, "private") {
+		t.Fatalf("expected server-rendered confirmation: %+v", preview)
+	}
+	w.Do(func() {
+		e := w.players[id]
+		if e.assistTask != original || e.char.Gold != 100000 {
+			t.Fatal("preview spent gold or replaced the script")
+		}
+	})
+	w.AssistHelp(id, proto.AssistHelp{PauseID: pause, PreviewID: preview.PreviewID})
+	w.AssistHelp(id, proto.AssistHelp{PauseID: pause, PreviewID: preview.PreviewID})
+	w.Do(func() {
+		e := w.players[id]
+		for range 600 {
+			if e.assistTask == original {
+				break
+			}
+			*now = now.Add(time.Second)
+			e.stepTokens = StepBurst
+			w.tickPlayerAssistTasks()
+		}
+		if e.assistTask != original || original.state != "running" || e.char.Gold != 100000-facts.FillGold ||
+			w.contractItemCount(e, villageFeather) != 1 {
+			t.Fatal("the original script should resume after exactly one purchase")
+		}
+	})
+}
+
+func TestScriptHelpRejectsInvalidStaleAndTimedOutResults(t *testing.T) {
+	for _, tc := range []struct {
+		name, choice          string
+		move, expire, replace bool
+		want                  string
+	}{
+		{name: "invalid action", choice: "switch-script", want: "unavailable"},
+		{name: "new location", choice: "check", move: true, want: "stale"},
+		{name: "timeout", choice: "check", expire: true, want: "timeout"},
+		{name: "new script", choice: "check", replace: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, client, id, program, now := gapPlayer(t, "private-check")
+			w.AssistTaskControl(id, proto.AssistTaskControl{ID: program.ID, Action: "start"})
+			w.Do(func() {
+				e := w.players[id]
+				original := e.assistTask
+				w.pausePlayerAssistTaskFor(e, assistReasonNPC, "private NPC text")
+				q := &assistHelpRequest{plan: w.assistHelpPlan(e, original), deadline: now.Add(assistHelpDeadline)}
+				original.help.request = q
+				if tc.move {
+					e.x++
+				}
+				if tc.expire {
+					*now = q.deadline
+				}
+				if tc.replace {
+					e.assistTask = &playerAssistTask{state: "paused"}
+				}
+				client.take()
+				w.settleAssistHelp(e, original, q, tc.choice, false)
+				status, _ := find[*proto.AssistHelpStatus](client.take())
+				if tc.want == "" && status != nil || tc.want != "" && (status == nil || status.State != tc.want || status.PreviewID != "") {
+					t.Fatalf("response: %+v want %q", status, tc.want)
+				}
+				if e.assistTask.state != "paused" || e.char.Gold != 100000 {
+					t.Fatal("a rejected result must leave the task and balance alone")
+				}
+			})
+		})
+	}
+}
+
+func TestScriptHelpResidentRetriesNativeStepAndDeduplicates(t *testing.T) {
+	w, _, _ := setup(t)
+	var m scriptHelpModel
+	var e *entity
+	var task *playerAssistTask
+	var now time.Time
+	w.Do(func() {
+		p, actor, program := sharedAssistResidentFixture(t, w)
+		e = actor
+		now = w.now()
+		w.now = func() time.Time { return now }
+		w.aiActors.workLedger = residentLedgerOn
+		p.resident.workLedger = &residentWorkLedger{Life: e.char.ID}
+		m = useTestScriptHelp(w, t.Context())
+		if !w.startResidentSharedAssist(e, program.ID, program.Title) {
+			t.Fatal("resident script did not start")
+		}
+		task = e.assistTask
+		to := program.Contract.Produces.At.Anchor
+		task.hasRoute = true
+		task.route = activities.Route{Floor: e.floor, Action: activities.RouteWalk, At: to}
+		task.goal = aiWaypoint{x: to[0], y: to[1]}
+		w.pausePlayerAssistTaskFor(e, assistReasonPath, "private route detail")
+		if !w.stepResidentSharedAssist(e) || !w.stepResidentSharedAssist(e) {
+			t.Fatal("the original task should wait for its one request")
+		}
+	})
+	facts := nextScriptHelpFacts(t, m)
+	if facts.Failure != assistReasonPath || facts.Checkpoint.Action != string(activities.RouteWalk) || facts.Attempts != 1 {
+		t.Fatalf("wrong route facts: %+v", facts)
+	}
+	m.reply <- `{"goal":"retry"}`
+	waitActorCondition(t, w, func() bool { return e.assistTask == task && task.state == "running" })
+	w.Do(func() {
+		// Repeating the same failure before the checkpoint advances goes
+		// back through the normal handback and never gets a second call.
+		w.pausePlayerAssistTaskFor(e, assistReasonPath, "same step")
+		if task.help.attempts != 2 || w.stepResidentSharedAssist(e) || e.assistTask != nil {
+			t.Fatal("repeated failure should hand back to the resident planner")
+		}
+	})
+	select {
+	case <-m.input:
+		t.Fatal("duplicate resident diagnostic")
+	default:
+	}
+}

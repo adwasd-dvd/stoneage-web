@@ -46,6 +46,7 @@ type playerAssistTask struct {
 	resume                  assistResumeCondition // set while paused; zero waits for a decision
 	gap                     *scriptShortfall      // set while paused on a missing item (script_gaps.go)
 	gapView                 gapView
+	help                    assistHelpState
 	after                   *gapFollowUp // a fill order: what continues when it ends
 }
 
@@ -75,6 +76,7 @@ const (
 	assistReasonBagFull      assistTaskReason = "bag_full"
 	assistReasonPath         assistTaskReason = "path_unreachable"
 	assistReasonBattleLost   assistTaskReason = "battle_lost"
+	assistReasonNPC          assistTaskReason = "npc_condition"
 	assistReasonAction       assistTaskReason = "action_required"
 	assistReasonStopped      assistTaskReason = "stopped"
 	assistReasonFailed       assistTaskReason = "execution_failed"
@@ -191,6 +193,7 @@ func (task *playerAssistTask) sendStatus(e *entity, state, detail string, force 
 	status := &proto.AssistTaskStatus{ID: id, Title: title, State: state, Detail: detail, Ticket: task.ticket}
 	if state == "paused" {
 		status.PauseKind = string(task.reason)
+		status.HelpID = task.help.pauseID
 		if task.resume.auto() {
 			status.Resume = "满足条件后自动继续：" + task.resume.describe()
 		}
@@ -462,6 +465,7 @@ func (w *World) pausePlayerAssist(e *entity, pause assistPause) {
 	if task := e.assistTask; task != nil && task.state == "paused" && code == assistReasonUser && task.resume.auto() {
 		// The player's own pause takes over an automatic one, so the task no
 		// longer continues by itself when the old condition clears.
+		task.help.clearPause()
 		task.reason, task.resume = code, assistResumeCondition{}
 		task.sendStatus(e, "paused", reason, true)
 		return
@@ -478,11 +482,13 @@ func (w *World) pausePlayerAssist(e *entity, pause assistPause) {
 		task.path = nil
 		task.resume = pause.resume
 		w.pauseAssistGoal(task)
+		w.noteAssistHelpPause(e, task)
 		task.sendStatus(e, "paused", reason, false)
 	}
 }
 
 func (w *World) resumePlayerAssistTask(e *entity, task *playerAssistTask, detail string) {
+	task.help.clearPause()
 	task.path, task.hasRoute = nil, false
 	w.resumeAssistGoal(e, task)
 	if task.capture != nil {
@@ -493,6 +499,7 @@ func (w *World) resumePlayerAssistTask(e *entity, task *playerAssistTask, detail
 
 func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
 	if task := e.assistTask; task != nil {
+		task.help.clearPause()
 		task.practice.restore(w, e)
 		if state == "stopped" && task.reason == "" {
 			task.reason = assistReasonFailed
@@ -509,6 +516,18 @@ func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
 		task.sendStatus(e, state, reason, true)
 		e.assistTask = nil
 		if task.after != nil {
+			if original := task.after.resume; isResident(e) && original != nil {
+				spent := task.care.supply.spent
+				if t := original.training; t != nil {
+					t.budget = max(0, t.budget-spent)
+					if t.goal != nil && t.goal.cond.Gold > 0 {
+						t.goal.spent += spent
+					}
+				} else {
+					original.goldRemaining = max(0, original.goldRemaining-spent)
+				}
+				w.recordAIProfile(e.aiActor, "脚本求助补给回执", reason)
+			}
 			w.afterGapFill(e, task.after, state, reason)
 		}
 		if !task.residentUntil.IsZero() {
@@ -649,6 +668,7 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 
 func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step activities.Step) {
 	step = w.protectPlayerQuestFeather(e, step)
+	task.help.target = step.Target
 	if step.Blocked != "" {
 		if step.Blocked == activities.WaitForDaylightReason {
 			task.retryAt = w.now().Add(10 * time.Second)
@@ -779,7 +799,7 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 	case "exchange", "gate", "battle", "heal-pets", "charm-pet":
 		npc := w.residentActivityNPC(route)
 		if npc == nil {
-			w.pausePlayerAssistTask(e, "当前地图找不到该步骤的原生 NPC")
+			w.pausePlayerAssistTaskFor(e, assistReasonNPC, "当前地图找不到该步骤的原生 NPC")
 			return
 		}
 		goal := aiWaypoint{x: npc.x, y: npc.y, radius: 1}
@@ -929,14 +949,14 @@ func (w *World) answerPlayerAssistNPC(e *entity, task *playerAssistTask, step ac
 	if win := e.window; win != nil {
 		// Let the player read or handle a reply which is outside the reviewed task path.
 		e.client.Send(&proto.NpcWindow{ID: win.npc, Seq: win.seq, Kind: win.kind, Text: win.text, Buttons: win.buttons})
-		w.pausePlayerAssistTask(e, result.describe("请手动处理 NPC 对话后继续"))
+		w.pausePlayerAssistTaskFor(e, assistReasonNPC, result.describe("请手动处理 NPC 对话后继续"))
 		return
 	}
 	if e.fight != nil || w.nativeActivityComplete(e, task.plan) {
 		return
 	}
 	if result.refused != "" || ok && next.Task == step.Task && samePlayerAssistRoute(next.Target, step.Target) {
-		w.pausePlayerAssistTask(e, result.describe("NPC 对话结束，任务仍在同一步"))
+		w.pausePlayerAssistTaskFor(e, assistReasonNPC, result.describe("NPC 对话结束，任务仍在同一步"))
 		return
 	}
 	task.retryAt = w.now().Add(700 * time.Millisecond)

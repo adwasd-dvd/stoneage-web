@@ -555,6 +555,8 @@ func (s *session) handleWorld(m proto.Message) {
 		w.ReturnHome(id)
 	case *proto.AssistCatalogReq:
 		w.AssistCatalog(id)
+	case *proto.AssistHelp:
+		w.AssistHelp(id, *m)
 	case *proto.AssistTaskControl:
 		w.AssistTaskControl(id, *m)
 	case *proto.AssistConfig:

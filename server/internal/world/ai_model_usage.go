@@ -25,13 +25,14 @@ const (
 
 // Model usage kinds reported in ResidentWorldStatus.ModelUsage.
 const (
-	aiModelKindPlanning = "planning"
-	aiModelKindStall    = "stall"
-	aiModelKindDecision = "decision"
-	aiModelKindExchange = "exchange"
-	aiModelKindBehavior = "behavior"
-	aiModelKindChat     = "chat"
-	aiModelKindDialogue = "dialogue"
+	aiModelKindPlanning   = "planning"
+	aiModelKindStall      = "stall"
+	aiModelKindScriptHelp = "script_help"
+	aiModelKindDecision   = "decision"
+	aiModelKindExchange   = "exchange"
+	aiModelKindBehavior   = "behavior"
+	aiModelKindChat       = "chat"
+	aiModelKindDialogue   = "dialogue"
 )
 
 func aiModelWindowOpen(ring []time.Time, now time.Time) bool {

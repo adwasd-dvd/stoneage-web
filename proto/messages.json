@@ -59,6 +59,7 @@
       ["petSwap", "bool?"], ["petSwapHP", "int?"], ["petSwapLoyalty", "int?"], ["petSwapDown", "bool?"], ["petSwapQuality", "bool?"], ["petSwapRide", "bool?"], ["petSwapOrder", "int[]?"]],
     "AssistCatalogReq": [],
     "AssistPartyRecruit": [["action", "string"], ["count", "int"], ["purpose", "string"], ["residentId", "int"]],
+    "AssistHelp": [["pauseId", "string"], ["previewId", "string"]],
     "AssistTaskControl": [["id", "string"], ["action", "string"], ["confirmPet", "bool"], ["confirmGold", "bool"], ["confirmTicket", "bool"], ["goldLimit", "int"], ["confirmCraft", "bool"], ["confirmRebirth", "string"], ["confirmItems", "int[]"], ["fillItems", "int[]"], ["fillGold", "int"], ["startAnyway", "bool"]],
     "SetFlags": [["flags", "int"]],
     "CardExchange": [],
@@ -127,7 +128,8 @@
   "s2c": {
     "PetDepot": [["pets", "DepotPet[]"]],
     "AssistCatalog": [["scripts", "AssistScript[]"]],
-    "AssistTaskStatus": [["id", "string"], ["title", "string"], ["state", "string"], ["detail", "string"], ["ticket", "string"], ["pauseKind", "string"], ["resume", "string"],
+    "AssistHelpStatus": [["pauseId", "string"], ["state", "string"], ["detail", "string"], ["previewId", "string"]],
+    "AssistTaskStatus": [["helpId", "string"], ["id", "string"], ["title", "string"], ["state", "string"], ["detail", "string"], ["ticket", "string"], ["pauseKind", "string"], ["resume", "string"],
       ["gaps", "AssistGap[]"], ["fillItems", "int[]"], ["fillGold", "int"], ["fillOrder", "string[]"]],
     "AssistHuntState": [["reason", "string"]],
     "AssistEncounterRecovery": [["paused", "bool"], ["reason", "string"]],

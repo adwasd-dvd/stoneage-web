@@ -409,6 +409,13 @@ type AssistPartyRecruit struct {
 
 func (*AssistPartyRecruit) MsgType() string { return "AssistPartyRecruit" }
 
+type AssistHelp struct {
+	PauseID   string `json:"pauseId,omitempty"`
+	PreviewID string `json:"previewId,omitempty"`
+}
+
+func (*AssistHelp) MsgType() string { return "AssistHelp" }
+
 type AssistTaskControl struct {
 	ID             string `json:"id,omitempty"`
 	Action         string `json:"action,omitempty"`
@@ -849,7 +856,17 @@ type AssistCatalog struct {
 
 func (*AssistCatalog) MsgType() string { return "AssistCatalog" }
 
+type AssistHelpStatus struct {
+	PauseID   string `json:"pauseId,omitempty"`
+	State     string `json:"state,omitempty"`
+	Detail    string `json:"detail,omitempty"`
+	PreviewID string `json:"previewId,omitempty"`
+}
+
+func (*AssistHelpStatus) MsgType() string { return "AssistHelpStatus" }
+
 type AssistTaskStatus struct {
+	HelpID    string      `json:"helpId,omitempty"`
 	ID        string      `json:"id,omitempty"`
 	Title     string      `json:"title,omitempty"`
 	State     string      `json:"state,omitempty"`
@@ -1446,6 +1463,8 @@ func DecodeClient(data []byte) (Message, error) {
 		m = &AssistCatalogReq{}
 	case "AssistPartyRecruit":
 		m = &AssistPartyRecruit{}
+	case "AssistHelp":
+		m = &AssistHelp{}
 	case "AssistTaskControl":
 		m = &AssistTaskControl{}
 	case "SetFlags":
