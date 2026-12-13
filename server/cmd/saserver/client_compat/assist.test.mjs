@@ -482,8 +482,8 @@ test("a checkpoint on a rewritten route with the same ID and length is not resum
   const commands = [];
   assist.host.controlTask = (command) => commands.push(command);
   field.plainWalkable = () => true;
-  const original = ["walkpos 5 5", "walkpos 6 5", "walkpos 7 5", "end"];
-  const rewritten = ["walkpos 5 5", "walkpos 9 9", "walkpos 6 5", "end"];
+  const original = ["walkpos 5 5 # 地图 2000", "waitmap 1", "walkpos 7 5 # 地图 1", "end"];
+  const rewritten = ["walkpos 5 5 # 地图 2000", "walkpos 9 9", "walkpos 6 5", "end"];
   const routeHash = routeFingerprint(parseRoute(original.join("\n")));
   assert.notEqual(routeFingerprint(parseRoute(rewritten.join("\n"))), routeHash);
   assert.equal(parseRoute(rewritten.join("\n")).length, parseRoute(original.join("\n")).length);

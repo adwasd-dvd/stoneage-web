@@ -321,7 +321,8 @@ export class FieldAssist {
     this.resumeButton.onclick = () => {
       try {
         this.resumeCheckpoint(performance.now());
-      } catch (error) {
+        if (this.checkpointOffer) this.resumeText.textContent = error.message;
+        else this.show(error.message);
         this.resumeText.textContent = error.message;
       }
     };
@@ -1333,7 +1334,7 @@ export class FieldAssist {
       steps.push({ op: "walk", args: [x, y], line: 1, text: `前往遇敌地点 (${x}, ${y})` });
     }
     const local = mode === "route" && route === this.profile.route;
-    if (mode === "route") this.checkRouteFloor(steps, field, local);
+    if (mode === "route") this.checkRouteFloor(steps, field, local, cursor);
     this.host.takeMovement();
     this.run = {
       mode, hp, name, level, captureHp, steps, cursor, entered: false, floor: field.floor, routeID,
