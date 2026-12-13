@@ -830,6 +830,9 @@ func (w *World) rebuildResidentWorkPlan(e *entity, l *residentWorkLedger, now ti
 		x.Progress = v
 		if v >= 1 && x.Status != residentWorkDone {
 			x.Status = residentWorkDone
+			if w.residentLedgerPlannerEnabled() {
+				l.planner.queue(ledgerPlanCompleted, now)
+			}
 			l.adjustWish(wish.ID, 5)
 		}
 		keep[x.ID] = true
@@ -1106,6 +1109,7 @@ func (w *World) noteResidentWorkScriptEnd(e *entity, run *residentScriptRun, rea
 		}
 		if l.planner.script == run {
 			l.planner.script = nil
+			w.aiActors.workLedgerStats.Model.ScriptNetGold += int64(e.char.Gold - run.entryGold)
 			if complete && useful {
 				w.aiActors.workLedgerStats.Model.ScriptCompleted++
 			} else {

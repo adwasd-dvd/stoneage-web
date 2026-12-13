@@ -56,6 +56,10 @@ type residentLedgerPlanStats struct {
 	DispatchFailed        uint64  `json:"dispatch_failed"`
 	ScriptCompleted       uint64  `json:"script_completed"`
 	ScriptFailed          uint64  `json:"script_failed"`
+	PartiesFormed         uint64  `json:"parties_formed"`
+	AidSettled            uint64  `json:"aid_settled"`
+	QuestsCompleted       uint64  `json:"quests_completed"`
+	ScriptNetGold         int64   `json:"script_net_gold"`
 	GoldSpentAtDispatch   uint64  `json:"gold_spent_at_dispatch"`
 	PointsSpentAtDispatch float64 `json:"points_spent_at_dispatch"`
 }
@@ -202,7 +206,8 @@ func (w *World) residentLedgerPlanBidAllowed(e *entity, bid, best residentBid, s
 		return bid.Quest != "" && !w.residentActivityRouteGap(e, bid.Quest)
 	case "script":
 		program := w.aiActors.scripts[bid.Script]
-		if program == nil || residentScriptIsTransport(program) || residentFreightProgram(bid.Script) {
+		if program == nil || program.ID == residentRebirthScript.ID || residentScriptIsTransport(program) ||
+			residentFreightProgram(bid.Script) || residentDepositSpecies(program) != "" {
 			return false
 		}
 		remedies, blocked := w.residentScriptPreparation(e, program)
@@ -211,8 +216,30 @@ func (w *World) residentLedgerPlanBidAllowed(e *entity, bid, best residentBid, s
 	return false
 }
 
+func (l *residentWorkLedger) residentLedgerPlanWishAllowed(id string) bool {
+	x := l.find(residentTierLong, "wish:"+id)
+	return l.wishWeight(id) > 0 && residentWishTemplateByID(id) != nil && (x == nil || !residentWorkClosed(x.Status))
+}
+
+func (l *residentWorkLedger) residentLedgerPlanPreferredWish() string {
+	id := l.planner.wish
+	if id == "" {
+		return ""
+	}
+	weight := l.wishWeight(id)
+	if !l.residentLedgerPlanWishAllowed(id) {
+		id, weight = "", 0
+	}
+	for _, wish := range l.Wishes {
+		if wish.Weight > weight && l.residentLedgerPlanWishAllowed(wish.ID) {
+			id, weight = wish.ID, wish.Weight
+		}
+	}
+	return id
+}
+
 func (w *World) residentLedgerPlanWishBid(e *entity, l *residentWorkLedger, id string, ranking *[13]residentBid, state residentDecisionState) int {
-	if id == "" || l.wishWeight(id) <= 0 {
+	if !l.residentLedgerPlanWishAllowed(id) {
 		return -1
 	}
 	return slices.IndexFunc(ranking[:], func(bid residentBid) bool {
@@ -314,7 +341,7 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 		}
 	}
 	for _, wish := range l.Wishes {
-		if wish.Weight > 0 && residentWishTemplateByID(wish.ID) != nil {
+		if l.residentLedgerPlanWishAllowed(wish.ID) {
 			q.options = append(q.options, "wish/"+wish.ID)
 		}
 	}
@@ -389,7 +416,7 @@ func (w *World) applyResidentLedgerPlan(e *entity, l *residentWorkLedger, q *res
 	i := -1
 	if id, wish := strings.CutPrefix(q.reply, "wish/"); wish {
 		at := slices.IndexFunc(l.Wishes, func(w residentWish) bool { return w.ID == id && w.Weight > 0 })
-		if at < 0 {
+		if at < 0 || !l.residentLedgerPlanWishAllowed(id) {
 			stats.Stale++
 			return false
 		}
@@ -401,6 +428,7 @@ func (w *World) applyResidentLedgerPlan(e *entity, l *residentWorkLedger, q *res
 		}
 		l.Wishes[best].Weight, l.Wishes[at].Weight = l.Wishes[at].Weight, l.Wishes[best].Weight
 		l.planner.wish = id
+		w.recordAIProfile(e.aiActor, "台账", "规划优先愿望："+residentWishTitle(id))
 		w.rebuildResidentWorkPlan(e, l, w.now())
 		w.saveAIActor(e)
 		stats.Wishes++
@@ -427,11 +455,21 @@ func (w *World) applyResidentLedgerPlan(e *entity, l *residentWorkLedger, q *res
 		return false
 	}
 	gold, points := e.char.Gold, r.ledger.Spent
+	party, aid, quests := e.party, r.helpPoints, residentLedgerQuestsDone(e)
 	acted := w.runResidentScoredAction(e, bid)
 	stats.GoldSpentAtDispatch += uint64(max(0, gold-e.char.Gold))
 	stats.PointsSpentAtDispatch += max(0, r.ledger.Spent-points)
 	if acted {
 		stats.Dispatched++
+		if bid.Goal == "team" && party == nil && residentOwnTeam(e) {
+			stats.PartiesFormed++
+		}
+		if bid.Goal == "help" && r.helpPoints > aid {
+			stats.AidSettled++
+		}
+		if bid.Goal == "quest" && residentLedgerQuestsDone(e) > quests {
+			stats.QuestsCompleted++
+		}
 		if r.script != nil && residentBidWorkKey(bid) == w.residentCurrentWork(e).Key {
 			l.planner.script = r.script
 		}
