@@ -374,17 +374,7 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 			return w.residentScriptApproach(e, target, routes)
 		}
 	}
-	// The published permit route starts in the woodcutter village.
-	// After walking outside to record a return point, resume the same
-	// handoff directly instead of walking back to an unusable departure.
-	letterFlight := plan.ID == "forestry-permit" && w.hasItem(e, 2467) && w.hasOutboundMemoryFeather(e, 3000)
-	if letterFlight && warpRecordFloors[e.floor] != "" && state.HasFeather(3000) {
-		plan.Travel = append([]activities.Route{{Floor: e.floor, To: 3000, Action: "feather"}}, plan.Travel...)
-	}
 	step, ok := plan.Next(state)
-	if letterFlight && ok && step.Lack != nil && step.Lack.Name == "feather:3000" && warpRecordFloors[e.floor] == "" {
-		step.Blocked = "这里不能记录记忆羽毛的回程点，请单人到可记录的野外地图后继续，或准备普通羽毛"
-	}
 	if ok && plan.ID == "dark-cave-entry" {
 		goal := aiWaypoint{x: step.Target.At[0], y: step.Target.At[1], radius: 1}
 		if !goal.reached(e.x, e.y) && len(w.aiResidentPath(e, goal)) == 0 {

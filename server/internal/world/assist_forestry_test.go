@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"sa/server/internal/activities"
 	"sa/server/internal/proto"
 	"sa/server/internal/store"
 )
@@ -287,58 +286,76 @@ func TestForestryPermitRestartsThroughTheNativeRumor(t *testing.T) {
 	})
 }
 
-func TestHeroLetterResumeWithMemoryFeather(t *testing.T) {
+func TestHeroLetterResumeWithVillageFeather(t *testing.T) {
 	w, db, game := setup(t)
-	c := newChar(t, db, "memory-letter", 3300, 60, 74)
+	c := newChar(t, db, "village-letter", 3300, 60, 74)
 	w.Enter(c, &fakeClient{})
 	id := int(c.ID)
-	memory := w.newItem(game.Items[1347])
+	start := proto.AssistTaskControl{ID: heroCampaignID, Action: "start", ConfirmTicket: true, ConfirmPet: true, ConfirmGold: true}
 	w.Do(func() {
 		e := w.players[id]
 		w.Rules.EncounterRate = 0
-		e.char.Level = 80
+		e.char.Level, e.char.Gold = 80, 80000
 		e.setEventDone(63)
 		e.setEventNow(64)
 		e.setEventNow(56)
 		e.setEventDone(55)
 		e.setEventDone(67)
-		e.setEventDone(18)
 		dio := w.petFromEnemy(game.Battle.Enemies[heroDioEnemy])
 		dio.Level = 30
 		w.addPet(e, dio)
-		for _, n := range []int{18554, 2467} {
-			w.addItem(e.inv, w.newItem(game.Items[n]))
+		w.addItem(e.inv, w.newItem(game.Items[18554]))
+		missingFlight := func() bool {
+			return slices.ContainsFunc(w.playerEntryGaps(e, heroCampaignID).missing, func(s scriptShortfall) bool { return s.Item.Name == "feather:3000" })
 		}
-		e.assistTask = &playerAssistTask{heroCampaign: true, state: "running"}
-		w.stepPlayerAssistTask(e, e.assistTask)
-		if task := e.assistTask; task == nil || task.state != "paused" || task.gap == nil || task.gap.Item.Name != "feather:3000" {
-			t.Error("expected missing feather for 3000")
-			return
+		if !missingFlight() {
+			t.Error("missing later flight before collecting the axe")
 		}
-		w.addItem(e.inv, memory)
+		w.addItem(e.inv, w.newItem(game.Items[13043]))
+		entry := w.playerHeroCampaignEntry(e)
+		if entry.Reason != "" || missingFlight() {
+			t.Errorf("preflight after supplying feather: %+v", entry)
+		}
+		start.ConfirmItems, start.GoldLimit = entry.MaterialIDs, entry.GoldBudget
 	})
 	if t.Failed() {
 		return
 	}
-	resume := proto.AssistTaskControl{ID: heroCampaignID, Action: "resume", ConfirmTicket: true}
-	w.AssistTaskControl(id, resume)
+	var now time.Time
+	w.AssistTaskControl(id, start)
 	w.Do(func() {
 		e := w.players[id]
-		w.stepPlayerAssistTask(e, e.assistTask)
-		if e.assistTask.state != "paused" || !w.hasItem(e, 2467) || memory.Arg != "" || !strings.Contains(e.assistTask.detail, "回程点") {
-			t.Error("3300 must preserve letter and new feather")
+		slot, item := w.playerHeldFeather(e, 3000)
+		if item == nil || e.assistTask == nil {
+			t.Error("campaign did not start")
+			return
 		}
-		if !w.warpForAny(e, 200, 509, 765, false) {
-			t.Error("cannot move to field")
+		e.inv[slot] = nil
+		clock := w.now
+		now = clock()
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		for range 6000 {
+			if e.assistTask == nil || e.assistTask.state != "running" {
+				break
+			}
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			w.tickPlayerAssistTasks()
 		}
-		if w.residentQuestFeatherCount(e, "feather:3000") != 1 || w.contractItemCount(e, activities.ContractItem{Name: "feather:3000"}) != 1 {
-			t.Error("resident would buy a duplicate")
+		if task := e.assistTask; task == nil || task.state != "paused" || task.gap == nil || task.gap.Item.Name != "feather:3000" || !w.hasItem(e, 2467) {
+			t.Errorf("expected letter and paused flight on floor %d: %+v", e.floor, task)
+			return
 		}
+		w.addItem(e.inv, item)
 	})
-	w.AssistTaskControl(id, resume)
+	if t.Failed() {
+		return
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: heroCampaignID, Action: "resume", ConfirmTicket: true})
 	w.Do(func() {
 		e := w.players[id]
-		clock, now := w.now, w.now()
+		clock := w.now
 		defer func() { w.now = clock }()
 		w.now = func() time.Time { return now }
 		for range 400 {
@@ -349,15 +366,52 @@ func TestHeroLetterResumeWithMemoryFeather(t *testing.T) {
 			e.stepTokens = 2
 			w.tickPlayerAssistTasks()
 		}
-		if !w.hasItem(e, 2478) || w.hasItem(e, 2467) || memory.Uses != 1 || memory.Arg != "0 200 509 765" {
-			t.Errorf("floor=%d letter=%v memory=%q/%d", e.floor, w.hasItem(e, 2467), memory.Arg, memory.Uses)
+		if !w.hasItem(e, 2478) || w.hasItem(e, 2467) || w.hasItem(e, 13043) {
+			t.Errorf("letter handoff failed on floor %d", e.floor)
+		}
+	})
+}
+
+func TestHeroCampaignOffersLetterFeatherBeforeShell(t *testing.T) {
+	w, db, game := setup(t)
+	c := newChar(t, db, "letter-preflight", fishingVillage, 54, 92)
+	c.Hometown = 1
+	w.Enter(c, &fakeClient{})
+	id := int(c.ID)
+	var cmd proto.AssistTaskControl
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Level, e.char.Gold, e.char.Charm = 80, 80000, 100
+		e.setEventDone(4)
+		w.addItem(e.inv, w.newItem(game.Items[13041]))
+		entry := w.playerHeroCampaignEntry(e)
+		w.describeEntryGaps(e, &entry)
+		if entry.Reason != "" || !slices.Contains(entry.FillItems, 13043) {
+			t.Errorf("expected Jaja feather in supply order: %+v", entry)
 			return
 		}
-		if _, item := w.playerHeldFeather(e, 3000); item != nil || w.residentQuestFeatherCount(e, "feather:3000") != 0 {
-			t.Error("return cannot fly to 3000")
+		cmd = proto.AssistTaskControl{ID: heroCampaignID, Action: "fill", FillItems: entry.FillItems, FillGold: entry.FillGold,
+			ConfirmItems: entry.MaterialIDs, ConfirmPet: true, ConfirmTicket: true, ConfirmGold: true, GoldLimit: entry.GoldBudget}
+	})
+	if t.Failed() {
+		return
+	}
+	w.AssistTaskControl(id, cmd)
+	w.Do(func() {
+		e := w.players[id]
+		clock, now := w.now, w.now()
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		for range 500 {
+			if e.assistTask == nil || e.assistTask.heroCampaign {
+				break
+			}
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			w.tickPlayerAssistTasks()
 		}
-		if _, item := w.playerHeldFeather(e, 200); item != memory {
-			t.Error("missing return flight")
+		if !w.hasItem(e, 13043) || e.assistTask == nil || !e.assistTask.heroCampaign {
+			t.Errorf("expected campaign after purchase, feather=%v floor=%d", w.hasItem(e, 13043), e.floor)
 		}
 	})
 }

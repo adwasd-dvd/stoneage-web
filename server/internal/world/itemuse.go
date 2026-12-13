@@ -490,12 +490,6 @@ func (w *World) warpForAny(e *entity, floor, x, y int, carryParty bool) bool {
 }
 
 func (w *World) useWarp(e *entity, slot int, def *data.ItemDef) {
-	// Assist routes select carried feathers by destination, including a
-	// memory feather. Never consume its return charge as an ordinary ticket.
-	if def.UseFunc == "ITEM_useWarpForNum" {
-		w.useWarpForNum(e, slot, def)
-		return
-	}
 	p := strings.Fields(def.Argument)
 	if len(p) < 4 {
 		return
@@ -511,18 +505,15 @@ func (w *World) useWarp(e *entity, slot int, def *data.ItemDef) {
 var warpRecordFloors = map[int]string{100: "萨伊那斯", 200: "加鲁卡", 300: "吉鲁岛", 400: "沙姆岛", 700: "伊甸园区", 701: "伊甸大陆西方",
 	702: "尼克斯城区", 703: "伊甸大陆南方", 704: "亚伊欧城区", 705: "伊甸大陆东方", 707: "伊甸大陆北方", 708: "塔耳塔城区"}
 
-func memoryWarpState(it *Item, def *data.ItemDef) ([]string, int) {
-	if it.Arg != "" {
-		return strings.Fields(it.Arg), it.Uses
-	}
-	return strings.Fields(def.Argument), def.Uses
-}
-
 // useWarpForNum 是 ITEM_useWarpForNum：次数（道具的 damagebreak）减一；用完时道具消失，否则在能记录的楼层把现在的位置记成下一次的地点；
 // 然后飞到原来记录的地点（次数在传送前就扣了，飞不成也一样）。
 func (w *World) useWarpForNum(e *entity, slot int, def *data.ItemDef) {
 	it := e.inv[slot]
-	p, uses := memoryWarpState(it, def)
+	arg, uses := def.Argument, def.Uses
+	if it.Arg != "" {
+		arg, uses = it.Arg, it.Uses
+	}
+	p := strings.Fields(arg)
 	if len(p) < 4 {
 		return
 	}

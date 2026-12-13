@@ -380,22 +380,11 @@ func (w *World) residentScriptNamedItem(e *entity, name string) (int, *Item) {
 		return slot, e.inv[slot]
 	}
 	for i := data.EquipSlots; i < data.ItemSlots; i++ {
-		if item := e.inv[i]; item != nil && w.heldItemMatches(e, item, name) {
+		if item := e.inv[i]; item != nil && scriptItemMatches(w.itemDef(item), w.itemName(item), name) {
 			return i, item
 		}
 	}
 	return 0, nil
-}
-
-// Shop offers use the definition. A carried memory feather can instead
-// point back to the field recorded on the first flight.
-func (w *World) heldItemMatches(e *entity, item *Item, wanted string) bool {
-	def := w.itemDef(item)
-	if floor, ok := strings.CutPrefix(wanted, "feather:"); ok {
-		destination, err := strconv.Atoi(floor)
-		return err == nil && destination > 0 && heldFeatherFits(e, item, def, destination)
-	}
-	return scriptItemMatches(def, w.itemName(item), wanted)
 }
 
 // residentScriptPetMail sends `petmail 宠物 道具 名片`: the pet counts from 1

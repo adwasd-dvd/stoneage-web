@@ -313,19 +313,28 @@ func (w *World) playerEntryGaps(e *entity, id string) entryGaps {
 	}
 	if id == heroCampaignID {
 		// The campaign's current quest, checked like a single quest (#660).
+		var g entryGaps
 		if plan, found := w.nextHeroCampaignPlan(e); found {
 			step := w.playerHeroCampaignStep(e, plan)
 			if step.Lack != nil {
 				s := itemShortfall(*step.Lack, w.contractItemCount(e, *step.Lack))
-				return entryGaps{missing: []scriptShortfall{s}, fillable: true}
-			}
-			if step.Blocked == "" && step.Target.Action != "" {
+				g = entryGaps{missing: []scriptShortfall{s}, fillable: true}
+			} else if step.Blocked == "" && step.Target.Action != "" {
 				if missing, blocked := w.activityStartGaps(e, plan, step, e.char.Gold); blocked == "" && len(missing) > 0 {
-					return entryGaps{missing: missing, fillable: true}
+					g = entryGaps{missing: missing, fillable: true}
 				}
 			}
 		}
-		return entryGaps{}
+		// Route lookahead stops at the first interaction. Forestry needs a
+		// flight after the axe exchange, even when starting much earlier.
+		if !e.eventDone(56) && !w.hasItem(e, 2478) && !(e.floor == 3000 && w.hasItem(e, 2467)) {
+			want := activities.ContractItem{Name: "feather:3000"}
+			if _, held := w.playerHeldFeather(e, 3000); held == nil && !slices.ContainsFunc(g.missing, func(s scriptShortfall) bool { return s.Item.Name == want.Name }) {
+				g.missing = append(g.missing, itemShortfall(want, 0))
+				g.fillable = true
+			}
+		}
+		return g
 	}
 	if id == caveCampaignID {
 		if plan, found := w.nextCaveCampaignPlan(e); found {
