@@ -237,7 +237,7 @@ func (w *World) recordResidentSupplyWitness(e *entity, post *ResidentBBSPost, re
 		}
 	}
 	post.Succeeded, post.Failed = good, failed
-	post.Experience.Reliable = good >= 2 && failed < good
+	post.Experience.Reliable = good >= 2 && failed < 2
 	w.saveResidentBBSPost(post)
 }
 
