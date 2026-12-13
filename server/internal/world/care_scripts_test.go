@@ -122,6 +122,76 @@ func TestPlayerRunsCareScriptsFromAssistPanel(t *testing.T) {
 	})
 }
 
+func TestPlayerCharmCatalogFirstFeeBoundary(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "charm-fee", fishingClinic, 10, 10)
+	client := &fakeClient{}
+	w.Enter(c, client)
+	id := int(c.ID)
+
+	for _, balance := range []int{199, 200} {
+		exChar(w, id, func(e *entity) {
+			e.char.Level, e.char.Charm, e.char.Trans, e.char.Gold = 1, 60, 0, balance
+			if w.careStylist(w.fishingResidentCircuit()) == nil || charmCost(&e.char) != 200 {
+				t.Fatal("fixture must have a stylist and a native first fee of 200")
+			}
+		})
+		client.take()
+		w.AssistCatalog(id)
+		exChar(w, id, func(e *entity) {
+			var entry proto.AssistScript
+			for _, message := range client.take() {
+				if catalog, ok := message.(*proto.AssistCatalog); ok {
+					for _, script := range catalog.Scripts {
+						if script.ID == charmCareScript.ID {
+							entry = script
+						}
+					}
+				}
+			}
+			if entry.ID != charmCareScript.ID {
+				t.Fatal("charm script missing from catalog")
+			}
+			command := proto.AssistTaskControl{ID: entry.ID, GoldLimit: 200}
+			if balance == 199 {
+				const reason = "美容一次需要 200 石币，还缺 1 石币"
+				if entry.Reason != reason || len(entry.Missing) != 1 || entry.Missing[0] != reason || entry.GoldBudget != 0 {
+					t.Fatalf("wrong catalog prerequisite at 199: %+v", entry)
+				}
+				command.ConfirmGold = true
+				if _, result := w.startAssistTask(e, command); result.Reason != assistReasonBudget {
+					t.Fatalf("confirmed request above current balance must fail: %+v", result)
+				}
+			} else {
+				if entry.Reason != "" || len(entry.Missing) != 0 || entry.GoldBudget != 200 {
+					t.Fatalf("wrong catalog quote at 200: %+v", entry)
+				}
+				if _, result := w.startAssistTask(e, command); result.Reason != assistReasonBudget {
+					t.Fatalf("unconfirmed request must fail: %+v", result)
+				}
+				if e.char.Gold != balance || e.char.Charm != 60 {
+					t.Fatal("unconfirmed start changed balance or charm")
+				}
+				command.ConfirmGold = true
+				task, result := w.startAssistTask(e, command)
+				if task == nil || result.State != assistTaskRunning || task.goldRemaining != 200 {
+					t.Fatalf("confirmed native quote must start: %+v", result)
+				}
+				now := w.now()
+				w.now = func() time.Time { return now }
+				runCareTask(t, w, e, &now)
+				if task.result().State != assistTaskCompleted || e.char.Gold != 0 || e.char.Charm != 65 {
+					t.Fatalf("exact fee must buy one native treatment: %+v", task.result())
+				}
+				return
+			}
+			if e.char.Gold != balance || e.char.Charm != 60 {
+				t.Fatal("rejected start changed balance or charm")
+			}
+		})
+	}
+}
+
 func TestCareScriptRefusesAwayFromVillage(t *testing.T) {
 	w, db, _ := setup(t)
 	c := newChar(t, db, "care-away", fishingOutskirts, 300, 300)

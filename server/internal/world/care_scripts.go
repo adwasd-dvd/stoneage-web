@@ -220,6 +220,13 @@ func (w *World) playerCareEntry(e *entity, kind careKind) proto.AssistScript {
 	}
 	entry.GoldBudget = min(w.careGoldQuote(e, kind), e.char.Gold)
 	entry.Reason = w.careStartBlock(e, kind)
+	if kind == careCharm && entry.Reason == "" {
+		fee := charmCost(&e.char)
+		if e.char.Gold < fee {
+			entry.Reason = fmt.Sprintf("美容一次需要 %d 石币，还缺 %d 石币", fee, fee-e.char.Gold)
+			entry.GoldBudget = 0
+		}
+	}
 	if entry.Reason != "" {
 		entry.Missing = []string{entry.Reason}
 	}
