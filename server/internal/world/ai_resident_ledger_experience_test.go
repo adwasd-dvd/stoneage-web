@@ -8,6 +8,7 @@ import (
 func TestResidentLedgerExperienceRequiresBothSwitches(t *testing.T) {
 	w, _, _ := setup(t)
 	w.Do(func() {
+		decisionResident(t, w, "")
 		for _, tc := range []struct {
 			ledger, model string
 			want          bool
@@ -114,37 +115,65 @@ func TestResidentLedgerExperienceNeedsComparableEvidence(t *testing.T) {
 		for n := uint64(1); n <= residentExperienceWindow; n++ {
 			recordResidentExperience(bank.model, modelKey, n, residentExperienceResult{progressed: true, xpPerHour: 100, gold: 2})
 		}
-		if w.reuseResidentExperience(e, p) >= 0 {
+		if w.reuseResidentExperience(e, p, context) >= 0 {
 			t.Fatal("model successes alone are insufficient")
 		}
 		for n := uint64(1); n <= residentExperienceWindow; n++ {
 			recordResidentExperience(bank.control, controlKey, n, residentExperienceResult{progressed: true, xpPerHour: 90, gold: 2})
 		}
-		if got := w.reuseResidentExperience(e, p); got != model {
+		if got := w.reuseResidentExperience(e, p, context); got != model {
 			t.Fatalf("qualified model option = %d, want %d", got, model)
+		}
+		bank.next = residentExperienceWindow
+		if !w.decideResidentTraining(e, &r.waitCap, w.now(), p.diag, p.options, -1) ||
+			runs[p.options[model].ID] != 1 || w.residentDecisionStats().Experience.Reused != 1 ||
+			w.residentDecisionStats().ModelCalls != 0 {
+			t.Fatal("a qualified choice should run through the normal decision path without a model call")
 		}
 		changed := *p
 		changed.options = []residentDecisionOption{p.options[control]}
-		if w.reuseResidentExperience(e, &changed) >= 0 {
+		if w.reuseResidentExperience(e, &changed, w.residentExperienceContext(e, &changed)) >= 0 {
 			t.Fatal("a missing candidate cannot be recycled")
 		}
 		changed = *p
 		changed.diag.Gaps = nil
-		if w.reuseResidentExperience(e, &changed) >= 0 {
+		if w.reuseResidentExperience(e, &changed, w.residentExperienceContext(e, &changed)) >= 0 {
 			t.Fatal("a different diagnosis requires its own evidence")
 		}
 		for n := uint64(6); n <= 7; n++ {
 			recordResidentExperience(bank.model, modelKey, n, residentExperienceResult{gold: 2})
 		}
-		if w.reuseResidentExperience(e, p) >= 0 {
+		if w.reuseResidentExperience(e, p, context) >= 0 {
 			t.Fatal("repeated failure must return the choice to observation")
 		}
 		attempt := w.beginResidentExperience(e, p, p.options[model], "model", w.now())
 		e.char.ID++
 		w.finishResidentExperience(e, attempt, w.now(), false, true)
-		if w.residentDecisionStats().Experience.StartFailed != 0 || w.reuseResidentExperience(e, p) >= 0 ||
+		if w.residentDecisionStats().Experience.StartFailed != 0 || w.reuseResidentExperience(e, p, context) >= 0 ||
 			r.decision.experience == bank {
 			t.Fatal("a previous life cannot settle or supply evidence")
+		}
+	})
+}
+
+func TestResidentLedgerExperienceDiscardsPreviousLifeReply(t *testing.T) {
+	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, clock, _ := decisionResident(t, w, "")
+		if err := w.EnableResidentWorkLedger("on"); err != nil {
+			t.Fatal(err)
+		}
+		r := e.aiActor.resident
+		runs := map[string]int{}
+		p := &residentDecisionPending{started: *clock, replied: true, repliedAt: *clock,
+			reply: actorDecision{Goal: residentOptionLowerSpot}, options: testOptions(100, 95, runs),
+			diag: testDiagnosis(), experienceLife: residentExperienceLifeOf(e)}
+		p.experienceContext = w.residentExperienceContext(e, p)
+		r.decision.pending = p
+		e.char.ID++
+		if w.continueResidentDecision(e, &r.waitCap, *clock) || r.decision.pending != nil || len(runs) != 0 {
+			t.Fatal("a prior-life reply must be discarded before running an option")
 		}
 	})
 }

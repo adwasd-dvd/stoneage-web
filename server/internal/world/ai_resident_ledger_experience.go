@@ -131,9 +131,8 @@ func (s residentExperienceSeries) totals() (t residentExperienceTotals) {
 	return t
 }
 
-func (w *World) reuseResidentExperience(e *entity, p *residentDecisionPending) int {
+func (w *World) reuseResidentExperience(e *entity, p *residentDecisionPending, context residentExperienceContext) int {
 	bank := e.aiActor.resident.decision.experienceFor(e)
-	context := w.residentExperienceContext(e, p)
 	control := bank.control[residentExperienceKey{context, context.control}]
 	if len(control.recent) < residentExperienceWindow {
 		return -1
@@ -173,13 +172,20 @@ type residentExperienceAttempt struct {
 	area   int
 	at     time.Time
 	gold   int
+	level  int
+	exp    int
 	spent  float64
 }
 
 type residentExperienceStats struct {
-	Reused, Started, StartFailed, Progressed, Failed, Observed uint64
-	GoldCost                                                   int
-	PointsSpent                                                float64
+	Reused      uint64  `json:"reused"`
+	Started     uint64  `json:"started"`
+	StartFailed uint64  `json:"start_failed"`
+	Progressed  uint64  `json:"progressed"`
+	Failed      uint64  `json:"failed"`
+	Observed    uint64  `json:"observed"`
+	GoldCost    int     `json:"net_gold_cost"`
+	PointsSpent float64 `json:"points_spent"`
 }
 
 func (w *World) beginResidentExperience(e *entity, p *residentDecisionPending, opt residentDecisionOption,
@@ -188,7 +194,8 @@ func (w *World) beginResidentExperience(e *entity, p *residentDecisionPending, o
 	bank.next++
 	return &residentExperienceAttempt{bank: bank, number: bank.next,
 		key:    residentExperienceKey{w.residentExperienceContext(e, p), residentExperienceOption(opt)},
-		source: source, area: opt.experienceArea, at: now, gold: e.char.Gold, spent: e.aiActor.resident.ledger.Spent}
+		source: source, area: opt.experienceArea, at: now, gold: e.char.Gold,
+		level: e.char.Level, exp: e.char.Exp, spent: e.aiActor.resident.ledger.Spent}
 }
 
 // finish consumes the attempt before inspecting the result. A repeated
@@ -211,7 +218,7 @@ func (w *World) finishResidentExperience(e *entity, a *residentExperienceAttempt
 	switch {
 	case !started:
 		stats.StartFailed++
-	case !full || w.residentCurrentWork(e).Key != "" || e.assistTask != nil ||
+	case !full || now.After(a.at.Add(residentDecisionOutcomeAfter+time.Minute)) || w.residentCurrentWork(e).Key != "" || e.assistTask != nil ||
 		w.Rules.ExpRate != a.key.context.expRate:
 		stats.Observed++
 		return
@@ -232,6 +239,11 @@ func (w *World) finishResidentExperience(e *entity, a *residentExperienceAttempt
 		}
 		if result.progressed {
 			stats.Progressed++
+		} else if e.char.Level != a.level || e.char.Exp != a.exp {
+			// Progress occurred, but the available receipts could also be
+			// from another route or a quest. Keep this as observation.
+			stats.Observed++
+			return
 		} else {
 			stats.Failed++
 		}

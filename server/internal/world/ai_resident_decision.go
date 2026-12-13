@@ -1214,7 +1214,7 @@ func (w *World) decideResidentTraining(e *entity, c *residentWaitCap, now time.T
 	if w.residentLedgerExperienceEnabled() {
 		pending.experienceLife = residentExperienceLifeOf(e)
 		pending.experienceContext = w.residentExperienceContext(e, pending)
-		if choice := w.reuseResidentExperience(e, pending); choice >= 0 {
+		if choice := w.reuseResidentExperience(e, pending, pending.experienceContext); choice >= 0 {
 			return w.executeResidentDecision(e, c, now, pending, choice, "experience", "")
 		}
 	}
@@ -1249,8 +1249,9 @@ func (w *World) keepResidentLowerTier(e *entity, c *residentWaitCap, now time.Ti
 func (w *World) continueResidentDecision(e *entity, c *residentWaitCap, now time.Time) bool {
 	dp := &e.aiActor.resident.decision
 	pending := dp.pending
-	if pending.experienceContext.goal != "" && (pending.replied || now.Sub(pending.started) >= residentDecisionModelTimeout ||
-		!pending.asked && !now.Before(pending.nextTry)) {
+	// A queued answer is tied to its original life and candidate conditions.
+	if pending.experienceContext.goal != "" && (pending.replied || !now.Equal(pending.started) &&
+		(now.Sub(pending.started) >= residentDecisionModelTimeout || !pending.asked && !now.Before(pending.nextTry))) {
 		if !w.residentLedgerExperienceEnabled() || pending.experienceLife != residentExperienceLifeOf(e) {
 			dp.pending = nil
 			return false
