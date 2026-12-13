@@ -148,6 +148,19 @@ func TestResidentGateSkipsJunkTripThatCannotOpenTheRoute(t *testing.T) {
 		if w.residentJunkSaleOpensRoute(w.residentDecisionProbe(e)) {
 			t.Error("selling one slot cannot open a two-slot route")
 		}
+		// One sale leaves the route one slot short. Only ordinary town
+		// junk can supply the second slot, never a path blocker (#669).
+		cheap, _ := residentTestJunk(t, w, e)
+		const second = data.EquipSlots + 1
+		blocker := w.newItem(w.game.Items[2844])
+		e.inv[second] = blocker
+		if w.residentJunkSaleOpensRoute(w.residentDecisionProbe(e)) || e.inv[second] != blocker {
+			t.Error("town forecast counted or removed blocking item 2844")
+		}
+		e.inv[second] = w.newItem(cheap)
+		if !w.residentJunkSaleOpensRoute(w.residentDecisionProbe(e)) {
+			t.Error("one sale and one ordinary town drop should open the route")
+		}
 		if w.freeBagSlots(e) != 0 {
 			t.Error("the check must not change the resident's own bag")
 		}
