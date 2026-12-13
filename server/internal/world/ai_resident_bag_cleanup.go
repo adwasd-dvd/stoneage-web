@@ -381,28 +381,36 @@ func (w *World) residentListable(e *entity, slot int) (*data.ItemDef, int, bool)
 }
 
 // residentListingOpen reports a listable item still inside its deadline.
-// The clock starts the first time the resident considers listing it; the
-// clocks of items that left the bag are dropped.
+// Stock previews and shop evaluations do not count as listings.
 func (w *World) residentListingOpen(e *entity, slot int) bool {
 	if _, _, ok := w.residentListable(e, slot); !ok {
 		return false
 	}
-	r, now := e.aiActor.resident, w.now()
-	if r.listedSince == nil {
-		r.listedSince = map[*Item]time.Time{}
-	}
+	since, listed := e.aiActor.resident.listedSince[e.inv[slot]]
+	return !listed || w.now().Sub(since) < residentListingDeadline
+}
+
+// Only accepted gear entries start a clock. Reopening a stall keeps it.
+func (w *World) recordResidentListings(e *entity) {
+	r := e.aiActor.resident
 	for item := range r.listedSince {
 		if !slices.Contains(e.inv[data.EquipSlots:], item) {
 			delete(r.listedSince, item)
 		}
 	}
-	item := e.inv[slot]
-	since, ok := r.listedSince[item]
-	if !ok {
-		since = now
-		r.listedSince[item] = since
+	now := w.now()
+	for _, v := range e.stall.entries {
+		if v.kind != 0 {
+			continue
+		}
+		item := e.inv[v.slot]
+		if r.listedSince == nil {
+			r.listedSince = make(map[*Item]time.Time)
+		}
+		if _, listed := r.listedSince[item]; !listed {
+			r.listedSince[item] = now
+		}
 	}
-	return now.Sub(since) < residentListingDeadline
 }
 
 // residentListingHeld keeps gear inside its listing window away from the

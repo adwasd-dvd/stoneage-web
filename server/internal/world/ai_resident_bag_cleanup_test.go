@@ -213,6 +213,24 @@ func TestResidentListsOnlyValuableGearUntilDeadlineThenSellsToShop(t *testing.T)
 			t.Error("gear inside its listing window should not go to the shop")
 		}
 		now = now.Add(residentListingDeadline + time.Minute)
+		if !w.residentListingHeld(e, bag) {
+			t.Error("stock preview must not start the listing clock")
+		}
+		list := func() {
+			w.vendorSet(e, "装备", []int{0}, []int{bag}, []int{w.residentListingPrice(e, bag, g.Items[1206])})
+			if e.stall == nil {
+				t.Error("expected a real gear listing")
+				return
+			}
+			w.vendorEnd(e)
+		}
+		list()
+		now = now.Add(residentListingDeadline - time.Second)
+		if !w.residentListingHeld(e, bag) {
+			t.Error("gear should be held until two hours after first listing")
+		}
+		list() // Relisting must not extend the original deadline.
+		now = now.Add(time.Second)
 		stock = w.residentVendorStock(e)
 		if slices.ContainsFunc(stock, func(v vendorEntry) bool { return v.kind == 0 && v.slot == bag }) {
 			t.Error("gear past its listing deadline should leave the stall")
