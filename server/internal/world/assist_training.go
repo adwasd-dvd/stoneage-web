@@ -276,11 +276,10 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		w.finishPlayerAssistTask(e, "done", "已达到 140 级")
 		return
 	}
-	if t.goal != nil {
-		if w.stepAssistGoal(e, task) {
-			return
-		}
-	} else if !d.campaign && t.wins >= assistTrainingWins {
+	if routeDone && t.goal != nil && w.stepAssistGoal(e, task) {
+		return
+	}
+	if routeDone && t.goal == nil && !d.campaign && t.wins >= assistTrainingWins {
 		w.finishPlayerAssistTask(e, "done", "练级完成 · 10 场野怪胜利")
 		return
 	}

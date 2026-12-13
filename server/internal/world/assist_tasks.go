@@ -398,7 +398,7 @@ func (w *World) startAssistTaskDestination(e *entity, command proto.AssistTaskCo
 			}
 			task.training.goal = w.newAssistGoal(e, *goal)
 		}
-		if destination.program != nil {
+		if destination.program != nil && (planned == nil || w.aiActorsScript(destination.program.ID) == destination.program) {
 			task.training.entryAt, task.training.entryGold, task.training.entryItems = w.now(), e.char.Gold, residentScriptItemCounts(e)
 		}
 		if destination.craft != nil && (!command.ConfirmCraft ||

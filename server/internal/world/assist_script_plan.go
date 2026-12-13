@@ -1,6 +1,7 @@
 package world
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"slices"
 	"strings"
@@ -164,7 +165,8 @@ func (w *World) previewAssistScriptParts(e *entity, parts []string) (plan assist
 	}
 	p := byID[parts[0]]
 	if len(parts) > 1 {
-		id := "assist-planned-chain"
+		digest := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+		id := fmt.Sprintf("assist-planned-%x", digest[:12])
 		for byID[id] != nil {
 			id += "-"
 		}
