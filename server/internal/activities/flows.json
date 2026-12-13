@@ -6611,7 +6611,7 @@
       },
       {
         "Phase": "collect",
-        "Title": "到梦德族长处取风之竖琴",
+        "Title": "到梦德族长处取风的竖琴",
         "FreeBag": 1,
         "DialogueEvent": 41,
         "Target": {
@@ -6902,7 +6902,7 @@
       },
       {
         "Phase": "submit",
-        "Title": "把风之竖琴交给威尔",
+        "Title": "把风的竖琴交给威尔",
         "Target": {
           "Floor": 11215,
           "At": [
@@ -7478,7 +7478,7 @@
       },
       {
         "Phase": "collect",
-        "Title": "向菲伊领取群青之水",
+        "Title": "向菲伊领取群青的水",
         "FreeBag": 1,
         "DialogueEvent": -1,
         "Require": {
@@ -7569,7 +7569,7 @@
       },
       {
         "Phase": "collect",
-        "Title": "向贤者的看门人出示群青之水和深蓝色石头",
+        "Title": "向贤者的看门人出示群青的水和深蓝色石头",
         "Require": {
           "Floor": 21308,
           "NotReachable": [
@@ -7615,7 +7615,7 @@
       },
       {
         "Phase": "collect",
-        "Title": "向圣者交出群青之水和深蓝色石头",
+        "Title": "向圣者交出群青的水和深蓝色石头",
         "FreeBag": 1,
         "DialogueEvent": 46,
         "Travel": [

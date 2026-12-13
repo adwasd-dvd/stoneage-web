@@ -18,7 +18,7 @@ const heroFourStonesPlan = "hero-four-stones"
 
 var residentHekiseiScript = activities.Script{
 	ID: "native-hekisei-cave", Title: "碧青洞窟", Category: "任务",
-	Purpose: "取群青之水、打深蓝色石头，经贤者合成水晶并领取水之戒指",
+	Purpose: "取群青的水、打深蓝色石头，经贤者合成水晶并领取水的戒指",
 	Code:    [][]string{{"activity", "hekisei-cave"}},
 }
 

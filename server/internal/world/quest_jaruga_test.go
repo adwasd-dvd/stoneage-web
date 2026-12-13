@@ -619,7 +619,7 @@ func TestJarugaHekisei46(t *testing.T) {
 	win = q.talk(sage)
 	q.expect("贤者", win, "你要我制造碧青水晶吗", BtnYesNo)
 	win = q.reply(sage, win, BtnYes)
-	q.expect("贤者/道谢", win, "深蓝色石头跟群青之水交给我", BtnOK)
+	q.expect("贤者/道谢", win, "深蓝色石头跟群青的水交给我", BtnOK)
 	q.reply(sage, win, BtnOK)
 	q.wantItem("贤者", 2767, 0)
 	q.wantItem("贤者", 2768, 0)

@@ -592,7 +592,7 @@ func TestQuestSink42(t *testing.T) {
 
 	// 1. 威尔 REQUEST 41
 	win := qsTalk(t, w, cl, id, wil, "我是威尔")
-	win, _ = qsReply(t, w, cl, id, wil, win, BtnYes, "风之竖琴")
+	win, _ = qsReply(t, w, cl, id, wil, win, BtnYes, "风的竖琴")
 	qsReply(t, w, cl, id, wil, win, BtnOK, "")
 	qsWant(t, w, id, 41, false, true)
 
@@ -633,13 +633,13 @@ func TestQuestSink42(t *testing.T) {
 			}
 		}
 	})
-	win = qsTalk(t, w, cl, id, chief, "那就是风之竖琴的事")
+	win = qsTalk(t, w, cl, id, chief, "那就是风的竖琴的事")
 	win, _ = qsReply(t, w, cl, id, chief, win, BtnYes, "打倒那边的刚跟丹的人")
 	qsReply(t, w, cl, id, chief, win, BtnOK, "")
 	qsCount(t, w, id, 2736, 1)
 
 	// 看守人（11206）给风的手镯 2758（不是 42 必要的）
-	win = qsTalk(t, w, cl, id, keeper, "风之手环")
+	win = qsTalk(t, w, cl, id, keeper, "风的手镯")
 	win, _ = qsReply(t, w, cl, id, keeper, win, BtnYes, "神圣使者")
 	qsReply(t, w, cl, id, keeper, win, BtnOK, "")
 	qsCount(t, w, id, 2758, 1)
@@ -649,7 +649,7 @@ func TestQuestSink42(t *testing.T) {
 	qsTalk(t, w, cl, id, envoy, "请你完成风之女神威尔大人")
 
 	// 4. 威尔 ACCEPT 42：交出竖琴、拿到风的锁 2735、42 做完
-	win = qsTalk(t, w, cl, id, wil, "把风之竖琴给拿回来了")
+	win = qsTalk(t, w, cl, id, wil, "把风的竖琴给拿回来了")
 	win, _ = qsReply(t, w, cl, id, wil, win, BtnYes, "征服风的人")
 	qsReply(t, w, cl, id, wil, win, BtnOK, "")
 	qsCount(t, w, id, 2736, 0)
@@ -657,10 +657,10 @@ func TestQuestSink42(t *testing.T) {
 	qsWant(t, w, id, 42, true, false)
 	qsWant(t, w, id, 41, true, false)
 	qsTalk(t, w, cl, id, wil, "需要莫大的努力与辛劳")
-	qsTalk(t, w, cl, id, envoy, "帮忙把风之竖琴找回来")
+	qsTalk(t, w, cl, id, envoy, "帮忙把风的竖琴找回来")
 }
 
-// 身上带着布鲁顿（模板 95）时，威尔的第 2 段（LV>0&PET>0-95）抢在 REQUEST 41 前面：接不到任务（原版数据同样如此）。
+// 带着布鲁顿也能接 41，完成 42 后才会出现风的使者兑换提示。
 func TestQuestSink42Bruton(t *testing.T) {
 	w, db, g := setup(t)
 	wil := qsNPC(t, w, "ExChangeMan", "sainasu/event/genou_1")
@@ -680,8 +680,12 @@ func TestQuestSink42Bruton(t *testing.T) {
 	}
 	t.Logf("模板 95：%s", g.Battle.Temps[95].Name)
 	givePet(t, w, id, ene, 10)
-	qsTalk(t, w, cl, id, wil, "御风恐龙给带来了")
-	qsWant(t, w, id, 41, false, false)
+	win := qsTalk(t, w, cl, id, wil, "你愿意帮我一件事吗")
+	win, _ = qsReply(t, w, cl, id, wil, win, BtnYes, "风的竖琴")
+	qsReply(t, w, cl, id, wil, win, BtnOK, "")
+	qsWant(t, w, id, 41, false, true)
+	exChar(w, id, func(e *entity) { e.setEventDone(42) })
+	qsTalk(t, w, cl, id, wil, "风的使者")
 }
 
 // qsWarpMan 找 floor 上 (x,y) 的传送员。
@@ -783,16 +787,14 @@ func TestQuestSinkFireGuard(t *testing.T) {
 	qsTalk(t, w, cl, id, ira, "你怎么来到了这儿")
 }
 
-// 风的使者（genou_2）：42 做完后带布鲁顿（模板 95）与风的手镯 2758 换奖品。第一段 EVENT 原版就写坏了
-// （"…&PET>60-95,&ITEM=2758LV>0&PET>59-95&ITEM=2758"：第 1 组没有 ITEM=2758，第 2 组以空条件开头永远不成立），
-// 所以 61 级以上的布鲁顿不带手镯也能换。
+// 风的使者要求完成 42，并收走布鲁顿和风的手镯。
 func TestQuestSinkWindEnvoy(t *testing.T) {
 	w, db, g := setup(t)
 	envoy := qsNPC(t, w, "ExChangeMan", "sainasu/event/genou_2")
 	c, cl := besideNPC(t, w, db, "windenvoy", envoy)
 	id := int(c.ID)
 	qsLevel(w, id, 80)
-	exChar(w, id, func(e *entity) { e.setEventDone(4); e.setEventDone(42) })
+	exChar(w, id, func(e *entity) { e.setEventDone(4) })
 	var ene *data.Enemy
 	for _, e := range g.Battle.Enemies {
 		if e.TempNo == 95 {
@@ -805,6 +807,8 @@ func TestQuestSinkWindEnvoy(t *testing.T) {
 	}
 	givePet(t, w, id, ene, 50)
 	giveItem(w, id, 2758)
+	qsTalk(t, w, cl, id, envoy, "请你完成风之女神威尔大人")
+	exChar(w, id, func(e *entity) { e.setEventDone(42) })
 	win := qsTalk(t, w, cl, id, envoy, "奉献给风之神殿吗")
 	win, _ = qsReply(t, w, cl, id, envoy, win, BtnYes, "挺不错")
 	qsReply(t, w, cl, id, envoy, win, BtnOK, "")
@@ -816,7 +820,9 @@ func TestQuestSinkWindEnvoy(t *testing.T) {
 			}
 		}
 	})
-	// 第一段：61 级的布鲁顿、不带手镯也成立
+	// 最高档也要带风的手镯。
 	givePet(t, w, id, ene, 61)
+	qsTalk(t, w, cl, id, envoy, "想兑换奖赏的话")
+	giveItem(w, id, 2758)
 	qsTalk(t, w, cl, id, envoy, "奉献给风之神殿吗")
 }
