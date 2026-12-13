@@ -154,15 +154,18 @@ type residentWorkFrame struct {
 
 // residentWorkResume is a popped frame waiting to be picked up again.
 type residentWorkResume struct {
-	Entry    int         `json:"entry"`
-	Key      string      `json:"key"`
-	Title    string      `json:"title"`
-	Bid      residentBid `json:"bid"`
-	Since    time.Time   `json:"since"`
-	Deadline time.Time   `json:"deadline"`
-	Away     int         `json:"awaySeconds"`
-	Tries    int         `json:"tries,omitempty"`
-	NextTry  time.Time   `json:"nextTry,omitzero"`
+	// Only the cooldown in force when the gap closed can be bypassed.
+	// Like lastScriptUntil, this is local to the running world.
+	gapCooldown, gapTrial time.Time
+	Entry                 int         `json:"entry"`
+	Key                   string      `json:"key"`
+	Title                 string      `json:"title"`
+	Bid                   residentBid `json:"bid"`
+	Since                 time.Time   `json:"since"`
+	Deadline              time.Time   `json:"deadline"`
+	Away                  int         `json:"awaySeconds"`
+	Tries                 int         `json:"tries,omitempty"`
+	NextTry               time.Time   `json:"nextTry,omitzero"`
 }
 
 // residentWorkLifeEnd is the ended life's wish progress, kept for a review
@@ -1101,7 +1104,18 @@ func (w *World) noteResidentWorkScriptEnd(e *entity, run *residentScriptRun, rea
 	case !complete:
 		if why := residentBlockReasonFor(reason); why != "" {
 			detail, _, _ := strings.Cut(reason, " · ")
-			w.blockResidentWork(e, key, why, detail, residentWorkNeed{})
+			var need residentWorkNeed
+			if why == residentBlockGold || why == residentBlockItem {
+				if program := cmp.Or(run.script, w.aiActors.scripts[run.entryID]); program != nil {
+					for _, gap := range w.contractShortfalls(e, program.Requirements()) {
+						if kind, n := residentShortfallBlock(&gap); kind == why && (n.Gold > 0 || n.Count > 0) {
+							need = n
+							break
+						}
+					}
+				}
+			}
+			w.blockResidentWork(e, key, why, detail, need)
 		}
 	}
 	if x = l.find(residentTierShort, key); x == nil || residentWorkClosed(x.Status) {

@@ -41,6 +41,25 @@ func residentScriptTrialReady(p *activities.Script) bool {
 	return true
 }
 
+// A replenished script may retry only during its original cooldown.
+// A later failure installs a new cooldown, even for the same script.
+func (w *World) residentGapScript(e *entity) *activities.Script {
+	if w.residentLedgerMode() != residentLedgerOn {
+		return nil
+	}
+	r, now := e.aiActor.resident, w.now()
+	l := r.workLedger
+	if l == nil || l.Resume == nil || l.fromPreviousLife(e) || !now.Before(r.lastScriptUntil) {
+		return nil
+	}
+	res := l.Resume
+	if res.Key != "script:"+r.lastScript || !res.gapCooldown.Equal(r.lastScriptUntil) ||
+		!res.gapTrial.Equal(r.nextScriptTrial) || !now.Before(res.Deadline) || w.residentWorkBlocked(e, res.Bid) {
+		return nil
+	}
+	return w.aiActors.scripts[r.lastScript]
+}
+
 func (w *World) residentScriptReady(e *entity, program *activities.Script) bool {
 	r, now := e.aiActor.resident, w.now()
 	if program == &residentRebirthScript && w.residentRebirthNPC(e) == nil {
@@ -57,9 +76,17 @@ func (w *World) residentScriptReady(e *entity, program *activities.Script) bool 
 		return false
 	}
 	if r.script != nil || r.returning || e.party != nil || e.char.Level < max(10, program.AutoMinLevel) ||
-		now.Before(r.nextScriptTrial) || w.aiActors.activeScriptTrials >= 6 ||
-		program.Unavailable != "" || program.ID == r.lastScript && now.Before(r.lastScriptUntil) ||
-		w.residentScriptOnHold(program.ID, e.floor) || !w.residentScriptTripReady(e, program) {
+		w.aiActors.activeScriptTrials >= 6 ||
+		program.Unavailable != "" {
+		return false
+	}
+	same := program.ID == r.lastScript && now.Before(r.lastScriptUntil)
+	if same || now.Before(r.nextScriptTrial) {
+		if !same || w.residentGapScript(e) != program || len(w.scriptShortfalls(e, program)) != 0 {
+			return false
+		}
+	}
+	if w.residentScriptOnHold(program.ID, e.floor) || !w.residentScriptTripReady(e, program) {
 		return false
 	}
 	hp, mp := w.maxHPMP(e)
