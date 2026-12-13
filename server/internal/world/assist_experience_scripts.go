@@ -37,6 +37,7 @@ type experienceScript struct {
 type experienceScriptDraft struct {
 	spec       experienceScriptSpec
 	purchased  time.Time
+	life       int64
 	trans      int
 	checkpoint *residentScriptRun
 }
@@ -114,7 +115,7 @@ func (w *World) noteExperiencePurchase(e *entity, p *activities.Script, line sup
 	s := experienceScriptSpec{Source: p.ID, SourceVersion: experienceSourceVersion(p),
 		Floor: e.floor, X: line.shop.x, Y: line.shop.y, Destination: destination, Item: def.ID, Price: spent}
 	if _, ok := w.experienceScriptOrder(s); ok {
-		d := &experienceScriptDraft{spec: s, purchased: w.now(), trans: e.char.Trans}
+		d := &experienceScriptDraft{spec: s, purchased: w.now(), life: e.char.ID, trans: e.char.Trans}
 		r := e.aiActor.resident
 		if r.workLedger != nil {
 			if block := r.workLedger.block("script:" + p.ID); block != nil && block.checkpoint.valid(e, p, w.now()) {
@@ -132,7 +133,7 @@ func (w *World) experienceFeatherUse(e *entity, run *residentScriptRun, item *It
 	d := r.experienceDraft
 	if !w.experienceLearningEnabled() || d == nil || d.spec.Source != run.entryID ||
 		d.checkpoint != nil && d.checkpoint != run || item.ID != d.spec.Item || floor != d.spec.Floor || e.floor != d.spec.Destination ||
-		w.countItem(e, item.ID) >= before || d.trans != e.char.Trans ||
+		w.countItem(e, item.ID) >= before || d.life != e.char.ID || d.trans != e.char.Trans ||
 		w.now().Sub(d.purchased) >= experienceProofWindow ||
 		d.spec.SourceVersion != experienceSourceVersion(run.script) {
 		return
@@ -142,8 +143,9 @@ func (w *World) experienceFeatherUse(e *entity, run *residentScriptRun, item *It
 
 func (w *World) settleExperienceDraft(e *entity, run *residentScriptRun) {
 	d := run.experienceDraft
-	if !w.experienceLearningEnabled() || d == nil || d.trans != e.char.Trans ||
+	if !w.experienceLearningEnabled() || d == nil || d.life != e.char.ID || d.trans != e.char.Trans ||
 		w.now().Sub(d.purchased) >= experienceProofWindow ||
+		w.aiActors.scripts[d.spec.Source] != run.script || run.script.Unavailable != "" ||
 		d.spec.SourceVersion != experienceSourceVersion(run.script) {
 		return
 	}

@@ -134,6 +134,13 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 
 		// A candidate with an invalid quote cannot replace the known version.
 		d := *e.aiActor.resident.experienceDraft
+		stale := d
+		stale.life++
+		verifiedAt := lesson.verified
+		w.settleExperienceDraft(e, &residentScriptRun{residentScriptFrame: residentScriptFrame{script: program}, experienceDraft: &stale})
+		if lesson.verified != verifiedAt {
+			t.Fatal("receipt from another life refreshed the validated version")
+		}
 		d.spec.Price++
 		w.settleExperienceDraft(e, &residentScriptRun{residentScriptFrame: residentScriptFrame{script: program}, experienceDraft: &d})
 		if w.experienceScripts[spec.key()] != lesson || w.experienceScriptEntry(e, lesson).Reason != "已经持有前往该地的羽毛" {
@@ -188,6 +195,10 @@ func TestExperienceScriptUnsupportedFeatherProducesSuggestion(t *testing.T) {
 		suggestion, ok := w.experienceSuggestion(e, program.ID, gap)
 		if !ok || suggestion.Reproduce == "" || suggestion.Verify == "" || suggestion.Destination != 3000 {
 			t.Fatal("missing affordable ability needs a reproducible, verifiable suggestion")
+		}
+		w.noteResidentScriptSkip(e, program, &gap)
+		if !slices.ContainsFunc(e.aiActor.history, func(event aiActorMilestone) bool { return event.Kind == "辅助改进建议" }) {
+			t.Fatal("the in-game diagnosis did not record the assistant suggestion")
 		}
 		if slices.ContainsFunc(program.Code, func(line []string) bool { return line[0] == "village_supply" }) ||
 			len(w.experienceScripts) != 0 {
