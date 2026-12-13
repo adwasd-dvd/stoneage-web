@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
@@ -149,22 +150,42 @@ func (w *World) stepResidentCare(e *entity, run *residentSharedAssist) bool {
 	return used
 }
 
+// Check readiness before reserving a trial as well as before starting the run.
+func (r *aiResident) canStartSupply(now time.Time) bool {
+	return r.sharedAssist == nil && !now.Before(r.nextSupplyRetry)
+}
+
 // holdResidentSupply runs the shared resupply script (supply_scripts.go) for
 // an order the resident's planner decided. onBought follows each purchase
 // and onFail a run that did not finish, after the resident's own notes.
 func (w *World) holdResidentSupply(e *entity, lines []supplyLine, goal string,
-	onBought func(w *World, e *entity, line supplyLine, spent int), onFail func(w *World, e *entity, detail string)) bool {
+	onBought func(w *World, e *entity, line supplyLine, spent int), onFail func(w *World, e *entity, detail string), source ...*activities.Script) bool {
 	r, now := e.aiActor.resident, w.now()
-	if r.sharedAssist != nil || len(lines) == 0 || now.Before(r.nextSupplyRetry) {
+	if len(lines) == 0 || !r.canStartSupply(now) {
 		return false
 	}
-	r.pendingSupply = &playerAssistSupply{lines: lines, onFail: onFail,
+	var program *activities.Script
+	if w.experienceLearningEnabled() && len(lines) == 1 && lines[0].category == supplyItem {
+		if len(source) > 0 {
+			program = source[0]
+		} else {
+			program = w.experienceSupplySource(e, lines[0])
+		}
+	}
+	supply := &playerAssistSupply{lines: lines, onFail: onFail,
 		onBought: func(w *World, e *entity, line supplyLine, spent int) {
 			w.noteResidentSupplyBought(e, line, spent)
+			if program != nil {
+				w.noteExperiencePurchase(e, program, line, spent)
+			}
 			if onBought != nil {
 				onBought(w, e, line, spent)
 			}
 		}}
+	if program != nil && w.startResidentExperienceSupply(e, program, supply, goal) {
+		return true
+	}
+	r.pendingSupply = supply
 	run, result := w.holdResidentAssist(e, proto.AssistTaskControl{ID: villageSupplyScript.ID, ConfirmGold: true,
 		GoldLimit: w.residentDiscretionaryGold(e)}, villageSupplyScript.Title)
 	r.pendingSupply = nil

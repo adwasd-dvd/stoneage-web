@@ -244,6 +244,22 @@ func (w *World) closeResidentSharedAssist(p *aiActorProfile, run *residentShared
 	}
 	w.recordAIProfile(p, kind, run.title+" · "+why)
 	now := w.now()
+	if l := r.workLedger; w.residentLedgerPlannerEnabled() && l != nil && p.entity == run.entity && !l.fromPreviousLife(run.entity) {
+		completed := run.lastResult.State == assistTaskCompleted
+		if completed {
+			l.planner.queue(ledgerPlanCompleted, now)
+		} else {
+			l.planner.recentFailure = residentLedgerShort(why)
+		}
+		if l.planner.assist == run {
+			l.planner.assist = nil
+			if completed {
+				w.aiActors.workLedgerStats.Model.AssistCompleted++
+			} else {
+				w.aiActors.workLedgerStats.Model.AssistFailed++
+			}
+		}
+	}
 	r.nextScriptTrial = now.Add(4 * time.Minute)
 	r.lastScript, r.lastScriptUntil = run.id, now.Add(20*time.Minute)
 	if p.entity == run.entity && p.goal == "辅助 · "+run.title {

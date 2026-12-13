@@ -220,7 +220,9 @@ type residentDecisionOption struct {
 	Source      string  `json:"source"`
 	Setup       int     `json:"setupMinutes,omitempty"`
 	// Training marks an option that goes straight to a training area (#633).
-	Training bool `json:"training,omitempty"`
+	Training         bool `json:"training,omitempty"`
+	experienceArea   int
+	experienceTarget string
 	// run executes the option and reports whether it took effect.
 	run func(w *World, e *entity, c *residentWaitCap, now time.Time) bool
 }
@@ -263,7 +265,8 @@ func (w *World) residentDecisionOptions(e *entity, d residentTrainingDiagnosis) 
 			label += "（找渔村练级传送员）"
 		}
 		opt := residentDecisionOption{ID: kind, Kind: kind, Label: label, GainPerHour: 60 * spot.rate,
-			XPPerHour: int(spot.xph), Risk: spot.risk, Source: spot.source,
+			XPPerHour: int(spot.xph), Risk: spot.risk, Source: spot.source, experienceArea: spot.area,
+			experienceTarget: fmt.Sprintf("%d/%d/%t", spot.floor, spot.area, spot.transport != nil),
 			run: func(w *World, e *entity, c *residentWaitCap, now time.Time) bool {
 				return w.runResidentTrainingCandidate(e, c, spot, now)
 			}}
@@ -276,7 +279,8 @@ func (w *World) residentDecisionOptions(e *entity, d residentTrainingDiagnosis) 
 		label := fmt.Sprintf("满状态谨慎重试「%s」（旧危险战报已过 %d 小时）", retry.name, int(retry.age.Hours()))
 		opt := residentDecisionOption{ID: residentOptionRetrySpot, Kind: residentOptionRetrySpot, Label: label, Fixes: residentGapRoute,
 			GainPerHour: 60 * retry.rate * residentDecisionRetryShare, XPPerHour: int(retry.xph * residentDecisionRetryShare),
-			Risk: "medium", Source: "estimate",
+			Risk: "medium", Source: "estimate", experienceArea: retry.area,
+			experienceTarget: fmt.Sprintf("%d/%d", retry.floor, retry.area),
 			run: func(w *World, e *entity, c *residentWaitCap, now time.Time) bool {
 				return w.runResidentDangerRetry(e, retry, now)
 			}}
@@ -717,23 +721,24 @@ type ResidentDecisionOutcomeStat struct {
 
 // ResidentDecisionStats is the aggregate marker for the dashboard. Counts only.
 type ResidentDecisionStats struct {
-	Decisions        uint64 `json:"decisions"`
-	Obvious          uint64 `json:"obvious"`
-	Rule             uint64 `json:"rule"`
-	Model            uint64 `json:"model"`
-	Fallback         uint64 `json:"fallback"`
-	ModelCalls       uint64 `json:"model_calls"`
-	ModelInvalid     uint64 `json:"model_invalid"`
-	ModelBudget      uint64 `json:"model_budget"`
-	ModelUnavailable uint64 `json:"model_unavailable"`
-	ModelTimeout     uint64 `json:"model_timeout"`
-	ModelMetered     uint64 `json:"model_metered"`
-	InputTokens      uint64 `json:"input_tokens"`
-	OutputTokens     uint64 `json:"output_tokens"`
-	Exhausted        uint64 `json:"exhausted"`
-	NotApplied       uint64 `json:"not_applied"`
-	PartialOutcomes  uint64 `json:"partial_outcomes"`
-	OutlierOutcomes  uint64 `json:"outlier_outcomes"`
+	Decisions        uint64                  `json:"decisions"`
+	Obvious          uint64                  `json:"obvious"`
+	Rule             uint64                  `json:"rule"`
+	Model            uint64                  `json:"model"`
+	Fallback         uint64                  `json:"fallback"`
+	ModelCalls       uint64                  `json:"model_calls"`
+	ModelInvalid     uint64                  `json:"model_invalid"`
+	ModelBudget      uint64                  `json:"model_budget"`
+	ModelUnavailable uint64                  `json:"model_unavailable"`
+	ModelTimeout     uint64                  `json:"model_timeout"`
+	ModelMetered     uint64                  `json:"model_metered"`
+	InputTokens      uint64                  `json:"input_tokens"`
+	OutputTokens     uint64                  `json:"output_tokens"`
+	Exhausted        uint64                  `json:"exhausted"`
+	NotApplied       uint64                  `json:"not_applied"`
+	PartialOutcomes  uint64                  `json:"partial_outcomes"`
+	OutlierOutcomes  uint64                  `json:"outlier_outcomes"`
+	Experience       residentExperienceStats `json:"experience,omitzero"`
 	// DownBlocks counts areas closed to a resident by repeated downs.
 	DownBlocks uint64 `json:"down_blocks"`
 	// PetDownBlocks counts areas closed by repeated battle-pet downs (#610).
@@ -963,13 +968,16 @@ type residentDecisionPending struct {
 	asked   bool
 	replied bool
 	// repliedAt is the game time the reply was delivered to the world.
-	repliedAt time.Time
-	reply     actorDecision
-	options   []residentDecisionOption
-	diag      residentTrainingDiagnosis
-	obvious   bool
-	minutes   int
-	sequence  uint64
+	repliedAt         time.Time
+	reply             actorDecision
+	options           []residentDecisionOption
+	diag              residentTrainingDiagnosis
+	obvious           bool
+	minutes           int
+	sequence          uint64
+	experienceLife    residentExperienceLife
+	experienceContext residentExperienceContext
+	executed          bool
 }
 
 type residentDecisionActive struct {
@@ -977,6 +985,7 @@ type residentDecisionActive struct {
 	at, measureAt     time.Time
 	trans, level, exp int
 	score             float64
+	experience        *residentExperienceAttempt
 }
 
 // residentDecisionPoint is the per-resident state.
@@ -993,6 +1002,7 @@ type residentDecisionPoint struct {
 	// unavailable holds option IDs that could not run, until the time they
 	// may be offered again.
 	unavailable map[string]time.Time
+	experience  *residentDecisionExperience
 }
 
 // markUnavailable keeps an option that could not run out of the list for a
@@ -1051,6 +1061,7 @@ func (w *World) settleResidentDecision(e *entity, now time.Time, early bool) {
 		return
 	}
 	dp.active = nil
+	w.finishResidentExperience(e, a.experience, now, true, !now.Before(a.measureAt))
 	elapsed := now.Sub(a.at)
 	if elapsed < time.Minute {
 		return
@@ -1137,7 +1148,7 @@ func (w *World) stepResidentTrainingDecision(e *entity, c *residentWaitCap, now 
 		return false, false
 	}
 	if !dp.episode.Equal(c.since) {
-		*dp = residentDecisionPoint{episode: c.since, active: dp.active, sequence: dp.sequence, unavailable: dp.unavailable}
+		*dp = residentDecisionPoint{episode: c.since, active: dp.active, sequence: dp.sequence, unavailable: dp.unavailable, experience: dp.experience}
 	}
 	if dp.pending != nil {
 		return true, w.continueResidentDecision(e, c, now)
@@ -1200,6 +1211,13 @@ func (w *World) decideResidentTraining(e *entity, c *residentWaitCap, now time.T
 	if dominant {
 		return w.executeResidentDecision(e, c, now, pending, best, "rule", "")
 	}
+	if w.residentLedgerExperienceEnabled() {
+		pending.experienceLife = residentExperienceLifeOf(e)
+		pending.experienceContext = w.residentExperienceContext(e, pending)
+		if choice := w.reuseResidentExperience(e, pending, pending.experienceContext); choice >= 0 {
+			return w.executeResidentDecision(e, c, now, pending, choice, "experience", "")
+		}
+	}
 	dp.sequence++
 	pending.sequence = dp.sequence
 	dp.pending = pending
@@ -1231,6 +1249,23 @@ func (w *World) keepResidentLowerTier(e *entity, c *residentWaitCap, now time.Ti
 func (w *World) continueResidentDecision(e *entity, c *residentWaitCap, now time.Time) bool {
 	dp := &e.aiActor.resident.decision
 	pending := dp.pending
+	// A queued answer is tied to its original life and candidate conditions.
+	if pending.experienceContext.goal != "" && (pending.replied || !now.Equal(pending.started) &&
+		(now.Sub(pending.started) >= residentDecisionModelTimeout || !pending.asked && !now.Before(pending.nextTry))) {
+		if !w.residentLedgerExperienceEnabled() || pending.experienceLife != residentExperienceLifeOf(e) {
+			dp.pending = nil
+			return false
+		}
+		fresh := *pending
+		fresh.diag = w.diagnoseResidentTraining(e, c.reason)
+		fresh.options = w.residentDecisionCandidates(e, fresh.diag, now)
+		if len(fresh.options) == 0 || w.residentExperienceContext(e, &fresh) != pending.experienceContext {
+			dp.pending = nil
+			return false
+		}
+		// Preserve the model's choice by ID but run the current closure.
+		pending.diag, pending.options = fresh.diag, fresh.options
+	}
 	best := w.residentFallbackChoice(pending.options, pending.diag)
 	fallback := func(cause string) bool {
 		dp.pending = nil
@@ -1359,6 +1394,18 @@ func (w *World) executeResidentDecision(e *entity, c *residentWaitCap, now time.
 	chosen int, source, detail string) bool {
 	dp := &e.aiActor.resident.decision
 	opt := pending.options[chosen]
+	var experience *residentExperienceAttempt
+	if w.residentLedgerExperienceEnabled() {
+		if pending.executed || slices.Contains(dp.tried, opt.ID) {
+			return false
+		}
+		pending.executed = true
+		if dp.active != nil {
+			w.finishResidentExperience(e, dp.active.experience, now, true, !now.Before(dp.active.measureAt))
+			dp.active.experience = nil
+		}
+		experience = w.beginResidentExperience(e, pending, opt, source, now)
+	}
 	applied := opt.run != nil && opt.run(w, e, c, now)
 	dp.tried = append(dp.tried, opt.ID)
 	r := e.aiActor.resident
@@ -1369,7 +1416,7 @@ func (w *World) executeResidentDecision(e *entity, c *residentWaitCap, now time.
 		w.settleResidentDecision(e, now, true)
 		dp.next = now.Add(residentDecisionHold)
 		dp.active = &residentDecisionActive{kind: opt.Kind, id: opt.ID, at: now, measureAt: now.Add(residentDecisionOutcomeAfter),
-			trans: e.char.Trans, level: e.char.Level, exp: e.char.Exp, score: residentScoreTotal(r)}
+			trans: e.char.Trans, level: e.char.Level, exp: e.char.Exp, score: residentScoreTotal(r), experience: experience}
 	} else {
 		// The option did not take effect now; decide again soon without it,
 		// and do not offer it to this resident again for a while.
@@ -1391,6 +1438,12 @@ func (w *World) executeResidentDecision(e *entity, c *residentWaitCap, now time.
 	stats.Decisions++
 	if !applied {
 		stats.NotApplied++
+		w.finishResidentExperience(e, experience, now, false, true)
+	} else if experience != nil {
+		stats.Experience.Started++
+	}
+	if experience != nil && source == "experience" {
+		stats.Experience.Reused++
 	}
 	switch source {
 	case "obvious":
@@ -1399,6 +1452,7 @@ func (w *World) executeResidentDecision(e *entity, c *residentWaitCap, now time.
 		stats.Rule++
 	case "model":
 		stats.Model++
+	case "experience":
 	default:
 		stats.Fallback++
 	}
@@ -1442,6 +1496,8 @@ func (w *World) executeResidentDecision(e *entity, c *residentWaitCap, now time.
 
 func residentDecisionSourceName(source string) string {
 	switch source {
+	case "experience":
+		return "台账经验"
 	case "obvious":
 		return "唯一明显的补救"
 	case "rule":

@@ -168,6 +168,9 @@ type World struct {
 	assistPrograms       []*activities.Script
 	RecordAIHistory      bool // Record milestones for the running game server.
 
+	experienceScripts        map[string]*experienceScript
+	experienceScriptsEnabled bool
+
 	residentRecruitments map[*entity]*residentRecruitment
 
 	aiActors *aiActorRoster
