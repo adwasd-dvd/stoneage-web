@@ -405,6 +405,19 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		}
 	}
 	t.step = index
+	// Route selection can jump to a nearer step. Only the executor advancing
+	// the exact blocked cursor is evidence of progress.
+	if q := task.help.progress; q != nil && q.plan.Checkpoint.Step >= 0 {
+		if index < 0 || q.plan.Checkpoint != w.assistHelpCheckpoint(e, task) {
+			task.help.progress = nil
+		} else {
+			defer func() {
+				if t.step == index+1 {
+					task.help.trainingAdvanced(q, step.Action)
+				}
+			}()
+		}
+	}
 	label := nativeRouteStepLabel(step, index)
 	if label == "" {
 		label = "前往练级点"

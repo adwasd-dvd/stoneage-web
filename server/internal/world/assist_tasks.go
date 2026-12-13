@@ -541,6 +541,12 @@ func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
 				w.recordAIProfile(e.aiActor, "脚本求助补给回执", reason)
 			}
 			w.afterGapFill(e, task.after, state, reason)
+			if q := task.after.help; q != nil && q.stats != nil && task.care.supply.spent == q.plan.FillGold {
+				q.stats.Executed++
+				if original := task.after.resume; state == "done" && e.assistTask == original && original.state == "running" {
+					original.help.progress = q
+				}
+			}
 		}
 		if !task.residentUntil.IsZero() {
 			if state == "done" {
@@ -731,7 +737,7 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 			w.pausePlayerAssistForItem(e, activities.ContractItem{Name: fmt.Sprintf("feather:%d", route.To)}, "缺少到目的地的羽毛")
 			return
 		}
-		w.useWarp(e, slot, w.itemDef(item))
+		w.useAssistHelpFeather(e, task, slot, item, route.To)
 		if e.floor != route.To {
 			w.pausePlayerAssistTask(e, "原生羽毛未能到达预定地点")
 		}
@@ -926,9 +932,11 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 	floor, x, y := e.floor, e.x, e.y
 	dir := task.path[0]
 	nx, ny := x+MOVE[dir][0], y+MOVE[dir][1]
-	_, portal := w.game.WarpAt(floor, nx, ny)
+	warp, portal := w.game.WarpAt(floor, nx, ny)
 	w.movePlayer(e, x, y, dir)
 	if e.floor != floor || e.x != x || e.y != y {
+		landed := portal && goal.x == nx && goal.y == ny && warp.ToFloor == e.floor && warp.ToX == e.x && warp.ToY == e.y
+		task.helpMoved(e, route, goal, assistRoutePoint{floor, x, y}, landed)
 		if portal && paced {
 			task.path = nil
 		} else {

@@ -11,7 +11,7 @@ import (
 // Exercise a native flight on the same resident hold before and after the
 // supply detour. Resuming alone cannot prove that the flight happened.
 func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
-	for _, mode := range []string{"ok", "expired", "ledger-replaced", "model-off", "off-before-reply"} {
+	for _, mode := range []string{"ok", "blocked", "expired", "ledger-replaced", "model-off", "off-before-reply"} {
 		t.Run(mode, func(t *testing.T) {
 			w, client, id, program, now := gapPlayer(t, "resident-help-flight")
 			<-w.Leave(id, client)
@@ -84,9 +84,16 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 			waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
 			w.Do(func() {
 				fill := e.assistTask
-				if mode != "ok" {
+				if mode != "ok" && mode != "blocked" {
 					if fill != task || e.char.Gold != startingGold || w.stepResidentSharedAssist(e) || e.assistTask != nil {
 						t.Errorf("%s allowed fill or retained hold; fill started=%t", mode, fill != task)
+					}
+					want := ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Handback: 1}
+					if mode == "expired" {
+						want = ScriptHelpStats{Requested: 1, Timeout: 1, Handback: 1}
+					}
+					if got := w.aiActors.scriptHelp.Resident; got != want {
+						t.Errorf("got %+v want %+v", got, want)
 					}
 					return
 				}
@@ -110,7 +117,24 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 					t.Errorf("did not return to native checkpoint: %+v gold %d at %d/%d/%d", task.result(), e.char.Gold, e.floor, e.x, e.y)
 					return
 				}
+				want := ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Executed: 1}
+				if got := w.aiActors.scriptHelp.Resident; got != want {
+					t.Errorf("before flight %+v", got)
+				}
+				if mode == "blocked" {
+					task.confirmTravelTicket = false
+				}
 				w.stepPlayerNativeActivity(e, task, step)
+				if mode == "blocked" {
+					if task.state != "paused" || task.help.progress != nil || w.aiActors.scriptHelp.Resident != want {
+						t.Error("blocked flight credited")
+					}
+					return
+				}
+				want.Advanced++
+				if w.aiActors.scriptHelp.Resident != want || task.help.progress != nil {
+					t.Errorf("flight %+v", w.aiActors.scriptHelp)
+				}
 				if e.floor != 3000 || w.contractItemCount(e, item) != 0 || e.char.Gold != startingGold-facts.FillGold || task.help.calls != 1 {
 					t.Errorf("flight not verified floor=%d gold=%d item=%d", e.floor, e.char.Gold, w.contractItemCount(e, item))
 					return

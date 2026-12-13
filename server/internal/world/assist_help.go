@@ -52,7 +52,28 @@ func (p assistHelpPlan) matches(other assistHelpPlan) bool {
 	return p.shop == other.shop && slices.Equal(p.items, other.items) && reflect.DeepEqual(p.assistHelpFacts, other.assistHelpFacts)
 }
 
+// Process totals on the world loop. These are overlapping stages, not
+// disjoint outcomes. A preview is a selection, never an execution.
+type ScriptHelpStats struct {
+	Requested uint64 `json:"requested"`
+	Valid     uint64 `json:"valid"`
+	Selected  uint64 `json:"selected"`
+	Executed  uint64 `json:"executed"`
+	Advanced  uint64 `json:"advanced"`
+	Timeout   uint64 `json:"timeout"`
+	Handback  uint64 `json:"handback"`
+}
+
+type ScriptHelpStatus struct {
+	Player   ScriptHelpStats `json:"player"`
+	Resident ScriptHelpStats `json:"resident"`
+}
+
 type assistHelpRequest struct {
+	route     activities.Route
+	goal      aiWaypoint
+	from      assistRoutePoint
+	stats     *ScriptHelpStats
 	plan      assistHelpPlan
 	deadline  time.Time
 	choice    string
@@ -61,6 +82,9 @@ type assistHelpRequest struct {
 }
 
 type assistHelpState struct {
+	unresolved *ScriptHelpStats // survives a failed fill or another pause until handback
+
+	progress        *assistHelpRequest
 	pauseID         string
 	checkpoint      assistHelpCheckpoint
 	target          activities.Route
@@ -71,7 +95,7 @@ type assistHelpState struct {
 }
 
 func (s *assistHelpState) clearPause() {
-	s.pauseID, s.request = "", nil
+	s.pauseID, s.request, s.progress = "", nil, nil
 }
 
 func (w *World) assistHelpCheckpoint(e *entity, task *playerAssistTask) assistHelpCheckpoint {
@@ -219,6 +243,12 @@ func (w *World) askAssistHelp(e *entity, task *playerAssistTask) bool {
 	}
 	s := &task.help
 	q := &assistHelpRequest{plan: w.assistHelpPlan(e, task), deadline: now.Add(assistHelpDeadline)}
+	q.stats = &w.aiActors.scriptHelp.Player
+	if actor != nil {
+		q.stats = &w.aiActors.scriptHelp.Resident
+	}
+	q.stats.Requested++
+	s.unresolved = q.stats
 	s.request = q
 	s.calls++
 	if actor == nil {
@@ -254,18 +284,27 @@ func (w *World) askAssistHelp(e *entity, task *playerAssistTask) bool {
 
 func (w *World) settleAssistHelp(e *entity, task *playerAssistTask, q *assistHelpRequest, choice string, timedOut bool) {
 	s := &task.help
-	if w.players[e.id] != e || e.assistTask != task || task.state != "paused" || s.request != q {
+	if w.players[e.id] != e || e.assistTask != task || task.state != "paused" || s.request != q || q.choice != "" {
 		return
 	}
 	state, detail, confirmable := "kept", "保留当前暂停，处理条件后继续原步骤。", false
 	switch {
 	case timedOut || !w.now().Before(q.deadline):
+		if q.stats != nil {
+			q.stats.Timeout++
+		}
 		state, detail = "timeout", "诊断超时，已保留原步骤。"
 	case !q.plan.matches(w.assistHelpPlan(e, task)):
 		state, detail = "stale", "当前条件已变化，请重新诊断。"
 	case !slices.Contains(q.plan.Options, choice):
 		state, detail = "unavailable", "未得到可用建议，已保留原步骤。"
 	default:
+		if q.stats != nil {
+			q.stats.Valid++
+			if choice == "fill" || choice == "retry" {
+				q.stats.Selected++
+			}
+		}
 		q.choice = choice
 		switch choice {
 		case "fill":
@@ -310,6 +349,8 @@ func (w *World) applyAssistHelp(e *entity, task *playerAssistTask, q *assistHelp
 	if !slices.Contains(q.plan.Options, q.choice) || !q.plan.matches(w.assistHelpPlan(e, task)) {
 		return false
 	}
+	q.from = assistRoutePoint{e.floor, e.x, e.y}
+	q.route, q.goal = task.route, task.goal
 	switch q.choice {
 	case "retry":
 		// Recompute the path while keeping the cursor on the blocked route.
@@ -317,12 +358,16 @@ func (w *World) applyAssistHelp(e *entity, task *playerAssistTask, q *assistHelp
 		keepRoute := task.reason == assistReasonPath && task.hasRoute
 		w.resumePlayerAssistTask(e, task, "条件复核通过，继续原步骤")
 		task.hasRoute = keepRoute
+		if q.stats != nil {
+			q.stats.Executed++
+			task.help.progress = q
+		}
 	case "fill":
 		s := *task.gap
 		s.Have = q.plan.Have
 		cmd := proto.AssistTaskControl{FillItems: q.plan.items, FillGold: q.plan.FillGold}
 		origin := assistRoutePoint{e.floor, e.x, e.y}
-		if _, why := w.startGapFill(e, cmd, []scriptShortfall{s}, nil, gapFollowUp{resume: task, returnTo: &origin}); why != "" {
+		if _, why := w.startGapFill(e, cmd, []scriptShortfall{s}, nil, gapFollowUp{resume: task, returnTo: &origin, help: q}); why != "" {
 			return false
 		}
 	default:
@@ -346,6 +391,10 @@ func (w *World) stepResidentAssistHelp(e *entity, task *playerAssistTask) bool {
 		}
 		if w.now().Before(q.deadline) {
 			return true
+		}
+		q.choice = "keep"
+		if q.stats != nil {
+			q.stats.Timeout++
 		}
 		w.recordAIProfile(e.aiActor, "脚本求助回执", "诊断超时，交回台账处理。")
 		return false
@@ -403,4 +452,92 @@ func (w *World) stepAssistHelpReturn(e *entity, fill *playerAssistTask) bool {
 	fill.sendStatus(e, "running", "补给已处理，返回原步骤的位置", false)
 	w.walkPlayerAssistRoute(e, fill, activities.Route{Floor: e.floor, At: activities.Point{goal.x, goal.y}, To: goal.exitFloor, Action: "walk"}, goal)
 	return true
+}
+
+// A second pause invalidates progress, but the resident may still hand
+// the unresolved request back to its planner.
+func (s *assistHelpState) advance() {
+	if q := s.progress; q != nil {
+		q.stats.Advanced++
+		s.progress = nil
+		s.unresolved = nil
+	}
+}
+
+// Called only after an actual movement by the script executor, including
+// paced steps between regular ticks. Never infer progress from a later tick.
+func (task *playerAssistTask) helpMoved(e *entity, route activities.Route, goal aiWaypoint, from assistRoutePoint, landed bool) {
+	q := task.help.progress
+	if q == nil {
+		return
+	}
+	if q.from != from {
+		task.help.progress = nil
+		return
+	}
+	q.from = assistRoutePoint{e.floor, e.x, e.y}
+	floor := from.Floor
+	c := q.plan.Checkpoint
+	// A path retry targets the exact navigation goal, including intermediate
+	// checkpoints before a later warp and the approach to an NPC.
+	if q.plan.Failure == assistReasonPath {
+		if !samePlayerAssistRoute(q.route, route) || goal != q.goal || c.Floor != floor ||
+			c != task.help.checkpoint {
+			task.help.progress = nil
+			return
+		}
+		if goal.exitFloor != 0 && e.floor == goal.exitFloor && landed ||
+			goal.exitFloor == 0 && floor == e.floor && goal.reached(e.x, e.y) {
+			task.help.advance()
+		}
+		return
+	}
+	if t := task.training; t != nil {
+		d := t.destination
+		if c.Script != playerTrainingID(d) {
+			task.help.progress = nil
+			return
+		}
+		if c.Step < 0 && c.Action == "" {
+			if route.Action == activities.RouteWalk && route.At == (activities.Point{d.anchor.x, d.anchor.y}) && playerAssistTransport(d) && d.floor == e.floor && d.anchor.reached(e.x, e.y) &&
+				(q.plan.Map != d.floor || !d.anchor.reached(q.plan.At[0], q.plan.At[1])) {
+				task.help.advance()
+			}
+			return
+		}
+		if c.Step >= 0 && t.step != c.Step {
+			task.help.progress = nil
+			return
+		}
+	} else if task.waypoint != c.Step {
+		task.help.progress = nil
+		return
+	}
+	if c.Floor != floor || c.TargetFloor != route.To || c.Action != route.Action || c.Target != route.At {
+		task.help.progress = nil
+		return
+	}
+	if route.To != 0 && e.floor == route.To && floor != e.floor ||
+		route.To == 0 && e.floor == floor && goal.reached(e.x, e.y) && route.Action == "walk" {
+		task.help.advance()
+	}
+}
+
+func (w *World) useAssistHelpFeather(e *entity, task *playerAssistTask, slot int, item *Item, destination int) {
+	q := task.help.progress
+	if q != nil && (q.plan.Checkpoint != w.assistHelpCheckpoint(e, task) || e.floor == destination || q.plan.Checkpoint.TargetFloor != destination) {
+		task.help.progress = nil
+	}
+	w.useWarp(e, slot, w.itemDef(item))
+	if e.floor == destination {
+		task.help.advance()
+	}
+}
+
+// A path retry needs independent movement evidence even when an external
+// inventory change lets the training cursor skip a collection step.
+func (s *assistHelpState) trainingAdvanced(q *assistHelpRequest, action string) {
+	if s.progress == q && q.plan.Failure != assistReasonPath && action != activities.RouteWalk {
+		s.advance()
+	}
 }
