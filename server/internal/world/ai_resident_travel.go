@@ -1274,6 +1274,7 @@ func (w *World) failResidentNativeRoute(e *entity, title, reason string) bool {
 }
 
 func (w *World) startResidentNativeRoute(e *entity, script *activities.NativeRoute, index int) {
+	w.noteLedgerTrainingRoute(e, script.ID)
 	r := e.aiActor.resident
 	r.fordeShortcutLoadout = nil
 	r.nativeRouteCaptureStop = false

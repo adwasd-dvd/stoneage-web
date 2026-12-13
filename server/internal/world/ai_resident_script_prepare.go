@@ -365,6 +365,7 @@ func (w *World) prepareResidentScript(e *entity, p *activities.Script, remedy re
 		return w.travelAIResident(e)
 	case remedyPractice:
 		pet := w.petAt(e, e.pets.Battle)
+		r.abuPracticeInvestment = false
 		r.abuPracticeTarget, r.abuPracticePet, r.abuPracticeRoute = remedy.practice.target, pet, ""
 		r.abuPracticeRouteUntil = w.now().Add(35 * time.Minute)
 		w.recordAIProfile(e.aiActor, "脚本准备", fmt.Sprintf("%s · %s，先在阿布把%s练到 Lv.%d",

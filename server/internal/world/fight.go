@@ -1094,6 +1094,9 @@ func (w *World) endMember(e *entity, win int) string {
 			(area.Index == 72 || area.Index == 78) {
 			for _, pet := range res.Pets {
 				if pet.Slot == ft.pet && pet.LevelUp > 0 {
+					if res.Result == "win" && pet.Exp > 0 {
+						w.noteLedgerTrainingPet(e, pet.Slot, area.Index)
+					}
 					w.recordAIProfile(e.aiActor, "战宠补练", fmt.Sprintf("%s获得 %d 经验，升到 Lv.%d", pet.Name, pet.Exp, pet.Level))
 					if route := residentNativeRouteByID(r.abuPracticeRoute); route != nil && r.abuPracticeTarget > 0 &&
 						w.now().Before(r.abuPracticeRouteUntil) && w.residentBattlePetAvailable(e, pet.Slot) &&

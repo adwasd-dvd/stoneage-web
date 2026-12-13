@@ -40,6 +40,11 @@ func (events residentLedgerPlanEvents) label() string {
 }
 
 type residentLedgerPlanStats struct {
+	TrainingOffers       uint64 `json:"training_offers"`
+	TrainingPreparations uint64 `json:"training_preparations"`
+	TrainingRouteStarts  uint64 `json:"training_route_starts"`
+	TrainingPetLevels    uint64 `json:"training_pet_levels"`
+
 	SupplyGold            uint64  `json:"supply_gold"`
 	SuppliesBought        uint64  `json:"supplies_bought"`
 	SuppliesWithdrawn     uint64  `json:"supplies_withdrawn"`
@@ -72,6 +77,7 @@ type residentLedgerPlanStats struct {
 }
 
 type residentLedgerPlanState struct {
+	training                   *residentTrainingReceipt
 	events                     residentLedgerPlanEvents
 	until, next                time.Time
 	pending                    *residentLedgerPlanRequest
@@ -102,6 +108,7 @@ type residentLedgerPlanBlock struct {
 }
 
 type residentLedgerPlanRequest struct {
+	training                    *residentTrainingQuote
 	deadline                    time.Time
 	floor, lifeLevel, lifeTrans int
 	goal                        residentLedgerBidID
@@ -353,6 +360,13 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 	input.Name, input.Position, input.ActiveScript, input.NearbyScripts = "", [2]int{}, nil, nil
 	input.LedgerPlanFacts, q.supply = w.residentLedgerPlanFacts(e, l, ranking, state)
 	q.options = append(q.options, slices.Sorted(maps.Keys(q.supply))...)
+	if q.training = w.ledgerTrainingQuote(e, l, ranking[0], state); q.training != nil {
+		input.LedgerPlanFacts.Training = &q.training.fact
+		if option := q.training.fact.Option; option != "" {
+			q.options = append(q.options, option)
+			stats.TrainingOffers++
+		}
+	}
 	input.Reason, input.Ledger = events.label(), w.residentWorkLedgerBrief(e)
 	input.Goal = cmp.Or(l.current.Title, residentIntentName(actor.resident.intent.Goal))
 	input.ScoredOptions = new([13]residentBid)
@@ -365,7 +379,7 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 		}
 	}
 	for _, wish := range l.Wishes {
-		if l.residentLedgerPlanWishAllowed(wish.ID) {
+		if l.residentLedgerPlanWishAllowed(wish.ID) && (events&ledgerPlanBlocked == 0 || w.residentLedgerPlanWishBid(e, l, wish.ID, ranking, state) >= 0) {
 			q.options = append(q.options, "wish/"+wish.ID)
 		}
 	}
@@ -437,6 +451,9 @@ func (w *World) applyResidentLedgerPlan(e *entity, l *residentWorkLedger, q *res
 	}
 	state := w.residentDecisionState(e)
 	ranking := w.residentLedgerPlanRanking(e, state)
+	if q.training != nil && q.reply == q.training.fact.Option && q.reply != "" {
+		return w.applyLedgerTraining(e, l, q.training, ranking[0], state)
+	}
 	if offered, ok := q.supply[q.reply]; ok {
 		return w.applyResidentLedgerSupply(e, l, offered, ranking[0], state)
 	}
