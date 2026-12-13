@@ -1,0 +1,126 @@
+"""#615 isolated replay only. Use one uninterrupted process and clock per log.
+
+From each server tree (44edb4026 and 656db0ed1), run this tool with
+overlay DIR (a fresh private directory outside the source), then pass
+-overlay=DIR/overlay.json to go build. Keep stderr local. Run
+summary LOG END_NS with the final simulated Unix nanoseconds from the
+replay driver, never wall time or the last resume event. Check queue and
+terminal totals against the ledger counters before accepting a run.
+Attempts inherited from the snapshot have no observed start and are excluded.
+"""
+import argparse
+from collections import Counter
+import json
+from pathlib import Path
+
+WINDOW = 600_000_000_000
+
+# The opaque sequence travels with the queue element, including slice copies.
+# No resident, life, goal or profile data needs to leave the world.
+HELPER = """
+var replaySequence atomic.Uint64
+
+func (r *residentWorkResume) traceReplay(event string, now time.Time) {
+	if event == "queue" {
+		r.replayID = replaySequence.Add(1)
+	}
+	if r.replayID != 0 {
+		fmt.Fprintf(os.Stderr, "ledger615 %d %s %d\\n", r.replayID, event, now.UnixNano())
+	}
+}
+"""
+
+
+def instrument(source, blocked):
+    def patch(anchor, replacement, count=1):
+        nonlocal source
+        if source.count(anchor) != count:
+            raise ValueError(f"unexpected ledger source at {anchor!r}")
+        source = source.replace(anchor, replacement)
+
+    def after(anchor, code, count=1):
+        patch(anchor, anchor + "\n" + code, count)
+
+    if blocked:
+        after("stats.ResumeQueued++", 'res.traceReplay("queue", now)')
+        after("l.Resume = &res", 'l.Resume.traceReplay("current", now)', 2)
+        patch("stats.ResumeFailed++\n\t\t\tl.Resume = nil",
+              'stats.ResumeFailed++\nres.traceReplay("fail", now)\nl.Resume = nil')
+        patch("stats.ResumeFailed++\n\t\t\tl.ResumeNext =",
+              'stats.ResumeFailed++\nl.ResumeNext[i].traceReplay("fail", now)\nl.ResumeNext =')
+        after("w.aiActors.workLedgerStats.ResumeFailed++",
+              'res.traceReplay("fail", w.now())', 2)
+    else:
+        after("import (", '"os"\n"sync/atomic"')
+        after("type residentWorkResume struct {", "replayID uint64")
+        after("stats.ResumeQueued++", 'l.Resume.traceReplay("queue", now)\n'
+              'l.Resume.traceReplay("current", now)')
+        after("stats.Resumed++", 'res.traceReplay("resume", now)')
+        after("stats.ResumeFailed++", 'l.Resume.traceReplay("fail", now)', 2)
+        source += HELPER
+    return source
+
+
+def overlay(directory):
+    directory.mkdir(mode=0o700)
+    replacements = {}
+    for part in ("ledger", "blocked"):
+        path = Path(f"internal/world/ai_resident_work_{part}.go").resolve()
+        dest = directory.resolve() / path.name
+        dest.write_text(instrument(path.read_text(), part == "blocked"))
+        replacements[str(path)] = str(dest)
+    (directory / "overlay.json").write_text(json.dumps({"Replace": replacements}))
+
+
+def summary(lines, end):
+    attempts = {}
+    for line in lines:
+        if not line.startswith("ledger615 "):
+            continue
+        _, number, event, stamp = line.split()
+        stamp = int(stamp)
+        attempt = attempts.setdefault(int(number), {})
+        allowed = {"queue"} if not attempt else {"current", "fail"}
+        if "current" in attempt:
+            allowed = {"resume", "fail"}
+        if ("resume" in attempt or "fail" in attempt or event not in allowed
+                or stamp > end or any(t > stamp for t in attempt.values())):
+            raise ValueError(f"invalid event or clock for attempt {number}")
+        attempt[event] = stamp
+    if not attempts or sorted(attempts) != list(range(1, len(attempts) + 1)):
+        raise ValueError("missing queue events")
+    result = {"attempts": len(attempts)}
+    for event in ("resume", "fail"):
+        result[event] = sum(event in a for a in attempts.values())
+    result["pending"] = len(attempts) - result["resume"] - result["fail"]
+    for window in ("queue", "current"):
+        counts = Counter(success=0, failed=0, timeout=0, late=0, insufficient=0, never_current=0)
+        for attempt in attempts.values():
+            if window not in attempt:
+                counts["never_current"] += 1
+                continue
+            deadline = attempt[window] + WINDOW
+            if "resume" in attempt:
+                counts["success" if attempt["resume"] <= deadline else "late"] += 1
+            elif "fail" in attempt:
+                counts["failed" if attempt["fail"] < deadline else "timeout"] += 1
+            else:
+                counts["timeout" if end >= deadline else "insufficient"] += 1
+        counts["denominator"] = sum(counts[k] for k in ("success", "failed", "timeout", "late"))
+        result[window] = counts
+    return result
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("overlay").add_argument("directory", type=Path)
+    report = commands.add_parser("summary")
+    report.add_argument("log", type=Path)
+    report.add_argument("end_ns", type=int)
+    args = parser.parse_args()
+    if args.command == "overlay":
+        overlay(args.directory)
+    else:
+        with args.log.open(errors="replace") as log:
+            print(json.dumps(summary(log, args.end_ns), indent=2))
