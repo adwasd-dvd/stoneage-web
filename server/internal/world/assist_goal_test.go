@@ -74,7 +74,7 @@ func TestGoalSegmentTrainsToLevelAndReturns(t *testing.T) {
 	task := runGoalTask(t, w, client, id, "goal-fishing-turtle-lv80")
 	w.Do(func() {
 		player := w.players[id]
-		now, clock := w.now(), w.now
+		now, clock := task.training.goal.startedAt, w.now
 		w.now = func() time.Time { return now }
 		defer func() { w.now = clock }()
 		w.tickPlayerAssistTasks()
