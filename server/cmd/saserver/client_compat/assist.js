@@ -232,6 +232,28 @@ export function catalogListed(entry, showUnavailable) {
   return !entry.reason || !!entry.progress || !!entry.fillItems?.length || !!entry.startAnyway || !!showUnavailable;
 }
 
+function scriptAvailability(entry) {
+  if (!entry.reason) return { rank: 0, label: "可运行" };
+  if (entry.startAnyway) return { rank: 1, label: "可带缺项开始" };
+  if (entry.fillItems?.length) return { rank: 2, label: "补齐后可运行" };
+  return { rank: 3, label: "暂不可运行" };
+}
+
+export function filterScriptCatalog(entries, query, category, showUnavailable) {
+  const normalize = (text) => text.normalize("NFKC").toLowerCase();
+  const terms = normalize(query).trim().split(/\s+/u).filter(Boolean);
+  return entries.filter((entry) => {
+    if (!catalogListed(entry, showUnavailable) || (category && (entry.category || "其他") !== category)) return false;
+    if (!terms.length) return true;
+    const text = normalize([
+      entry.title, entry.id, entry.purpose, ...(entry.maps ?? []), ...(entry.steps ?? []),
+      ...(entry.needs ?? []), ...(entry.produces ?? []),
+      ...(entry.chain ?? []).map((step) => [step.title, step.route].join(" ")),
+    ].join(" "));
+    return terms.every((term) => text.includes(term));
+  }).sort((a, b) => scriptAvailability(a).rank - scriptAvailability(b).rank);
+}
+
 export class FieldAssist {
   profile = { ...initial };
   policy = { ...defaultPolicy };
@@ -356,15 +378,32 @@ export class FieldAssist {
     this.appendPoint.onclick = () => this.appendSelectedPoint();
     const route = this.routeFields = this.pages.get("script").section;
     this.routeText = element("input", "", route, { type: "hidden" });
-    this.catalogSelect = element("select", "", element("label", "选择现成脚本", route));
-    const filter = element("label", "也显示当前不可运行的脚本", route, { class: "sa-assist-check" });
+    const picker = this.catalogPicker = element("fieldset", "", route, { class: "sa-assist-picker" });
+    element("legend", "选择现成脚本", picker);
+    const filters = element("div", "", picker, { class: "sa-assist-catalog-filters" });
+    this.catalogSearch = element("input", "", filters, {
+      type: "search", placeholder: "名称、地图、产物", "aria-label": "搜索脚本",
+      autocomplete: "off", enterkeyhint: "search",
+    });
+    this.catalogCategory = element("select", "", filters, { "aria-label": "脚本分类" });
+    const browse = element("div", "", picker, { class: "sa-assist-catalog-options" });
+    const filter = element("label", "含不可运行", browse, { class: "sa-assist-check" });
     this.showUnavailable = element("input", "", filter, { type: "checkbox" });
-    this.showUnavailable.onchange = () => this.setCatalog(this.catalog);
-    this.catalogDetails = element("div", "", route);
-    this.catalogSelect.onchange = () => {
-      this.catalogID = this.catalogSelect.value;
-      this.describeCatalog();
+    this.catalogCount = element("span", "", browse, { role: "status" });
+    this.catalogSelect = element("select", "", picker, { size: "4", "aria-label": "脚本搜索结果" });
+    this.catalogSearch.oninput = this.catalogCategory.onchange = this.showUnavailable.onchange = () => this.renderCatalog();
+    this.catalogSearch.onkeydown = (event) => {
+      if (event.isComposing || !["Enter", "ArrowDown"].includes(event.key)) return;
+      event.preventDefault();
+      if (this.catalogSelect.options.length) this.catalogSelect.focus();
     };
+    this.catalogSelect.onchange = () => this.selectCatalogScript(this.catalogSelect.value);
+    this.catalogSelect.onkeydown = (event) => {
+      if (event.key === "Enter") event.preventDefault();
+    };
+    this.manualRoute = element("button", "地图选点路线", route, { type: "button", "aria-pressed": "false" });
+    this.manualRoute.onclick = () => this.selectCatalogScript("");
+    this.catalogDetails = element("div", "", route, { class: "sa-assist-catalog-details" });
     this.scriptProgress = element("output", "", route);
     const points = this.routePoints = element("div", "", route, { class: "sa-assist-checks" });
     this.routePointsText = element("output", "", points);
@@ -426,7 +465,7 @@ export class FieldAssist {
       event.preventDefault();
       this.readProfile();
       try {
-        if (this.run || this.serverTask || !["general", "script"].includes(this.page)) return;
+        if (this.run || this.serverTask || this.startButton.disabled || !["general", "script"].includes(this.page)) return;
         const chosen = this.catalog?.find((entry) => entry.id === this.catalogID);
         if (this.page === "script" && chosen?.native) {
           this.startNative(chosen);
@@ -709,32 +748,74 @@ export class FieldAssist {
 
   setCatalog(entries) {
     this.catalog = entries;
-    this.catalogSelect.replaceChildren();
-    const local = element("option", "地图选点路线", this.catalogSelect, { value: "" });
-    if (!this.catalogID) local.selected = true;
-    const groups = new Map();
-    if (!this.catalogID && !this.catalogSelected && entries.length) {
-      this.catalogID = entries.find((entry) => !entry.reason)?.id ?? "";
-      this.catalogSelected = true;
+    if (this.catalogID === undefined && entries.length) {
+      this.catalogID = entries.find((entry) => !entry.reason)?.id ?? null;
+    } else if (this.catalogID && !entries.some((entry) => entry.id === this.catalogID)) {
+      this.catalogID = null;
     }
+    const category = this.catalogCategory.value;
+    const categories = [...new Set(entries.map((entry) => entry.category || "其他"))]
+      .sort((a, b) => a.localeCompare(b, "zh"));
+    this.catalogCategory.replaceChildren();
+    element("option", "全部分类", this.catalogCategory, { value: "" });
+    for (const name of categories) element("option", name, this.catalogCategory, { value: name });
+    this.catalogCategory.value = categories.includes(category) ? category : "";
+    this.renderCatalog();
+  }
+
+  // Select by the catalog ID for both manual choice and recommendations.
+  // An empty ID explicitly selects the player's map-point route.
+  selectCatalogScript(id) {
+    if (id !== "" && !this.catalog?.some((entry) => entry.id === id)) return false;
+    this.catalogID = id;
+    if (id && ![...this.catalogSelect.options].some((option) => option.value === id)) {
+      this.catalogSearch.value = "";
+      this.catalogCategory.value = "";
+      this.showUnavailable.checked = true;
+      this.renderCatalog();
+    } else {
+      this.catalogSelect.value = id;
+      this.describeCatalog();
+    }
+    return true;
+  }
+
+  renderCatalog() {
+    const entries = filterScriptCatalog(this.catalog, this.catalogSearch.value,
+      this.catalogCategory.value, this.showUnavailable.checked);
+    const counts = new Map();
+    for (const entry of this.catalog) counts.set(entry.title, (counts.get(entry.title) ?? 0) + 1);
+    const options = document.createDocumentFragment();
     for (const entry of entries) {
-      // An entry blocked only by gaps the panel can fill, or may start
-      // without, stays in the list.
-      if (!catalogListed(entry, this.showUnavailable.checked)) continue;
-      const category = entry.category || "其他";
-      if (!groups.has(category)) groups.set(category, element("optgroup", "", this.catalogSelect, { label: category }));
-      const option = element("option", entry.title, groups.get(category), { value: entry.id });
-      if (this.catalogID === entry.id) option.selected = true;
+      const identity = counts.get(entry.title) > 1 ? [entry.category, entry.maps?.[0], entry.id] : [];
+      const label = [entry.title, scriptAvailability(entry).label, ...identity].filter(Boolean).join(" · ");
+      element("option", label, options, { value: entry.id, title: label });
     }
-    this.catalogID = this.catalogSelect.value;
+    this.catalogSelect.replaceChildren(options);
+    this.catalogSelect.value = this.catalogID ?? "";
+    this.catalogCount.textContent = entries.length ? `${entries.length} 项` : "没有匹配的脚本";
+    this.catalogSelect.hidden = !entries.length;
     this.describeCatalog();
   }
 
   describeCatalog() {
     const chosen = this.catalog.find((entry) => entry.id === this.catalogID);
-    this.catalogDetails.textContent = chosen
-      ? [chosen.progress, chosen.purpose, chosen.contract, chosen.missing?.length ? "" : (chosen.reason && chosen.progress ? "现在接不上：" + chosen.reason : chosen.reason) || (chosen.native ? "从角色当前的任务进度继续" : `${chosen.steps?.length ?? 0} 个步骤`)].filter(Boolean).join(" · ")
-      : "在地图页添加坐标，运行后到达选点并按当前路线遇敌。";
+    this.manualRoute.setAttribute("aria-pressed", String(this.catalogID === ""));
+    this.catalogDetails.replaceChildren();
+    if (chosen) {
+      element("strong", chosen.title, this.catalogDetails);
+      const maps = chosen.maps?.length ? `地图：${chosen.maps.join("、")}` : "";
+      const filtered = this.catalogSelect.value !== chosen.id ? "当前选择在筛选结果之外" : "";
+      const duplicate = this.catalog.some((entry) => entry.id !== chosen.id && entry.title === chosen.title);
+      const lines = [chosen.category, scriptAvailability(chosen).label, filtered, maps, chosen.progress, chosen.purpose, chosen.reason];
+      if (duplicate) element("small", chosen.id, this.catalogDetails);
+      element("div", lines.filter(Boolean).join(" · "), this.catalogDetails);
+      if (chosen.goldBudget > 0) element("div", `运行费用上限：${chosen.goldBudget} 石币`, this.catalogDetails);
+    } else if (this.catalogID === "") {
+      element("div", "在地图页添加坐标，运行后到达选点并按当前路线遇敌。", this.catalogDetails);
+    } else {
+      element("div", "请选择脚本或地图选点路线。", this.catalogDetails);
+    }
     const contract = scriptContractView(chosen);
     const gapView = scriptGapView(chosen);
     if (gapView.gaps.length) {
@@ -769,7 +850,7 @@ export class FieldAssist {
         const item = element("li", "", parts, { "data-state": step.state });
         element("span", step.title, item);
         element("small", [step.route, step.label].filter(Boolean).join(" · "), item);
-        if (step.state !== "ready") element("small", step.detail, item);
+        if (step.state !== "ready" && step.detail) element("small", step.detail, item);
       }
     }
     if (contract) {
@@ -930,8 +1011,13 @@ export class FieldAssist {
     this.serverTask = null;
     this.encounterRecovery = null;
     if (this.recruitStatus) this.reportPartyRecruitment({});
-    this.catalogSelected = false;
-    this.catalogID = "";
+    this.catalogID = undefined;
+    if (this.catalogPicker) {
+      this.catalogSearch.value = "";
+      this.showUnavailable.checked = false;
+      this.setCatalog([]);
+      if (this.page === "script" && !this.panel.hidden) this.host.requestCatalog?.();
+    }
     this.selected = null;
     this.profile = { ...initial };
     this.policy = { ...defaultPolicy };
@@ -999,10 +1085,9 @@ export class FieldAssist {
     this.routeText.value = lines.join("\n");
     this.profile.points = [...(this.profile.points ?? []), id];
     this.readProfile();
-    this.catalogID = "";
-    this.catalogSelect.value = "";
+    this.selectCatalogScript("");
     this.selectPage("script");
-    this.catalogSelect.focus();
+    this.manualRoute?.focus();
   }
 
   show(status) {
@@ -1049,16 +1134,18 @@ export class FieldAssist {
     this.panelStop.hidden = this.stopButton.hidden;
     this.startButton.hidden = !!mode || !["general", "script"].includes(this.page);
     const chosen = this.page === "script" ? this.catalog?.find((entry) => entry.id === this.catalogID) : null;
-    this.startButton.disabled = !!chosen?.reason && !chosen.startAnyway;
+    const selected = !!chosen && this.catalogSelect.value === chosen.id;
+    this.startButton.disabled = this.page === "script" && this.catalogID !== "" &&
+      (!selected || (!!chosen.reason && !chosen.startAnyway));
     this.startButton.textContent = this.page !== "script" ? "开始遇敌" : chosen?.reason && chosen.startAnyway ? "仍然开始" : "运行脚本";
     const pausedFill = this.serverTask?.state === "paused" && !!this.serverTask.fillItems?.length;
-    this.fillButton.hidden = !pausedFill && (!!mode || !chosen?.fillItems?.length);
+    this.fillButton.hidden = !pausedFill && (!!mode || !selected || !chosen.fillItems?.length);
     this.fillButton.textContent = pausedFill ? "补齐后继续" : "先补齐再开始";
     this.pickPoint.disabled = !!mode || this.selectingPoint;
     this.setPoint.disabled = this.appendPoint.disabled = !this.selected || !!mode;
     this.clearPoint.disabled = !this.profile.destination || !!mode;
     this.encounterFields.disabled = !!mode;
-    this.catalogSelect.disabled = !!mode;
+    this.catalogPicker.disabled = this.manualRoute.disabled = !!mode;
     const point = this.selected;
     if (this.selectingPoint) this.mapPreview.textContent = "点击游戏画面上的目标格子。";
     else this.mapPreview.textContent = point ? `目标 (${point.x}, ${point.y}) · 预计 ${point.steps} 步` : "在游戏画面选一个可通行的格子。";
@@ -1080,7 +1167,7 @@ export class FieldAssist {
     const marked = mapPointLines(this.profile.route, this.profile.points);
     const points = steps.filter((step) => marked.has(step.line));
     const others = steps.filter((step) => !marked.has(step.line));
-    this.routePoints.hidden = !!this.catalogID || !steps.length;
+    this.routePoints.hidden = this.catalogID !== "" || !steps.length;
     if (this.routePoints.hidden) return;
     const { field } = this.host.state();
     const names = [...new Set(points.map((step) => floorLabel(field, step.floor, step.floorName)))];

@@ -531,6 +531,23 @@ func TestAssistPanelChecksImportedProgramBeforeStart(t *testing.T) {
 	})
 }
 
+func TestPlayerScriptMapNamesIncludeMapWaitsWithTimeout(t *testing.T) {
+	w := &World{game: &data.Game{Floors: map[int]*data.Floor{
+		1000: {Name: "萨姆吉尔村"},
+		2000: {Name: "玛丽娜丝渔村"},
+		3000: {Name: "加加村"},
+	}}}
+	script := &activities.Script{
+		Floor:   1000,
+		Entries: []activities.ScriptEntry{{Floor: 1000}, {Floor: 2000}},
+		Code:    [][]string{{"waitmap", "1000"}, {"waitmap", "3000", "3", "入口"}, {"waitmap", "?"}},
+	}
+	want := []string{"萨姆吉尔村", "玛丽娜丝渔村", "加加村"}
+	if got := w.playerScriptMapNames(script); !slices.Equal(got, want) {
+		t.Fatalf("map names = %v, want %v", got, want)
+	}
+}
+
 func TestScript2PilotOpensWalkOnlyProgramsToThePanel(t *testing.T) {
 	w, _, _ := setup(t)
 	w.Do(func() {
