@@ -156,7 +156,7 @@ func (w *World) playerTrainingObstruction(e *entity, d residentTrainingDestinati
 		if route.RequiredEvent > 0 && !e.eventDone(route.RequiredEvent) {
 			return assistReasonUnavailable, "请先完成这条路线要求的原生任务"
 		}
-		if e.floor != d.floor && w.freeBagSlots(e) < route.MinFreeBag {
+		if e.floor != d.floor && w.freeBagSlots(e) < route.MinFreeBag && len(w.pendingGoalDrops(e, d)) == 0 {
 			return assistReasonBagFull, fmt.Sprintf("出发前需要留 %d 格背包空位", route.MinFreeBag)
 		}
 	} else if e.floor != d.floor && w.playerTrainingApproach(e, d).Floor == 0 {
@@ -185,6 +185,16 @@ func (w *World) playerTrainingObstruction(e *entity, d residentTrainingDestinati
 		}
 	}
 	return "", ""
+}
+
+// playerTrainingBagNeed is the free bag space the bag_full obstruction asks
+// for: the route's departure rule off the training floor, else one slot for
+// a feather purchase.
+func (w *World) playerTrainingBagNeed(e *entity, d residentTrainingDestination) int {
+	if route := d.script; route != nil && e.floor != d.floor && w.freeBagSlots(e) < route.MinFreeBag {
+		return route.MinFreeBag
+	}
+	return 1
 }
 
 func startsFordeSouthTraining(e *entity, d residentTrainingDestination) bool {
@@ -265,6 +275,7 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	t := task.training
 	task.recoveryHold = ""
 	d := t.destination
+	w.stepGoalDrops(e, d)
 	transport := playerAssistTransport(d)
 	if transport && d.craft == nil && e.floor == d.floor && d.anchor.reached(e.x, e.y) {
 		w.finishPlayerAssistTask(e, "done", "已到站")
@@ -282,7 +293,12 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		w.finishPlayerAssistTask(e, "done", "练级完成 · 10 场野怪胜利")
 		return
 	}
-	if code, detail := w.playerTrainingObstruction(e, d); code != "" {
+	if code, detail := w.playerTrainingObstruction(e, d); code == assistReasonBagFull {
+		// Freeing the slots is all it takes: the task continues once they
+		// are free, whoever frees them (#653).
+		w.pausePlayerAssistUntil(e, code, detail, assistResumeCondition{bag: w.playerTrainingBagNeed(e, d)})
+		return
+	} else if code != "" {
 		w.pausePlayerAssistTaskFor(e, code, detail)
 		return
 	}

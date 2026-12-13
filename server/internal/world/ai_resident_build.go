@@ -90,8 +90,12 @@ func (w *World) improveResidentBattlePet(e *entity) {
 		}
 		r.practicePet, r.previousBattlePet = nil, nil
 	}
-	if route := residentNativeRouteByID(r.nativeRouteID); !r.returning && residentRouteNeedsPet(route) &&
-		w.equipResidentRoutePet(e, route) {
+	route := residentNativeRouteByID(r.nativeRouteID)
+	if route == nil {
+		// A goal segment holds the route in the shared executor (#532).
+		route = residentSharedAssistRoute(r.sharedAssist)
+	}
+	if !r.returning && residentRouteNeedsPet(route) && w.equipResidentRoutePet(e, route) {
 		return
 	}
 	if w.residentPetSwapHolds(e) || w.assistPetSwapHolds(e) {

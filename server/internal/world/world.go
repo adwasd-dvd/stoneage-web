@@ -120,6 +120,8 @@ type entity struct {
 	eqRand      int                // 月亮首饰 / 星星之守护的 eqrandenemy（noenemy.go），不存档
 	assist      fieldAssist
 	assistTask  *playerAssistTask
+	goalDrops   *residentGoalDrops
+	dropReturn  *residentDropReturn
 	stay        bool         // 原地遇敌（ITEM_useEncounter / UseDeathCounter），走动或传送就取消
 	stayAt      time.Time    // 真人下次执行 CHAR_BattleStayLoop 的时间
 	water       int          // 水中呼吸剩下的分钟数（鱼鳃草，CHAR_WORKSTATUSWATER，不存档）

@@ -1,6 +1,7 @@
 package world
 
 import (
+	"slices"
 	"time"
 
 	"sa/server/internal/activities"
@@ -16,6 +17,14 @@ const residentSharedAssistPatience = 3 * time.Minute
 // interaction (a window, a follower state) to end.
 const residentSharedAssistBusyPatience = 2 * time.Minute
 
+// residentSharedAssistQuickPauses pauses in a row, each within
+// residentSharedAssistQuickPause of the last automatic resume, hand the
+// task back: the remedy is being undone as fast as it is made.
+const (
+	residentSharedAssistQuickPause  = 30 * time.Second
+	residentSharedAssistQuickPauses = 6
+)
+
 // residentSharedAssist is the plan layer's hold on a task it started in the
 // shared assist executor (#532). The handle belongs to one entity: a resident
 // that leaves and comes back gets a new entity, and the old handle can no
@@ -26,14 +35,18 @@ const residentSharedAssistBusyPatience = 2 * time.Minute
 // care marks a clinic or charm run, which the resident paces on its own step
 // and settles by the care rules instead of the script-trial ones.
 type residentSharedAssist struct {
-	entity     *entity
-	task       *playerAssistTask
-	care       careKind
-	id, title  string
-	startedAt  time.Time
-	pausedAt   time.Time
-	closed     bool
-	lastResult assistTaskResult
+	entity    *entity
+	task      *playerAssistTask
+	care      careKind
+	id, title string
+	startedAt time.Time
+	pausedAt  time.Time
+	resumedAt time.Time
+	// quickPauses counts pauses that came soon after the last resume; a
+	// remedy that keeps being undone hands back instead of cycling.
+	quickPauses int
+	closed      bool
+	lastResult  assistTaskResult
 }
 
 // residentSharedAssistHandback is what the plan layer learns when a task is
@@ -42,7 +55,20 @@ type residentSharedAssistHandback struct {
 	id     string
 	reason assistTaskReason
 	at     time.Time
+	// recover is set when the pause stopped on something the plan layer's
+	// own loop restores (supplies, bag space); the route may then run as a
+	// goal segment again as soon as it is restored (#532).
+	recover residentGoalRecovery
 }
+
+// residentGoalRecovery is what a handed-back goal segment waits for before
+// the plan layer runs it again.
+type residentGoalRecovery struct {
+	supplies bool // field recovery is possible and the party is healthy again
+	bag      int  // free bag slots; the departure check cleans the bag
+}
+
+func (g residentGoalRecovery) set() bool { return g.supplies || g.bag > 0 }
 
 // residentSharedAssistProgram reports whether the shared executor can run a
 // resident script program: an imported program that compiles to a native
@@ -129,7 +155,9 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 	run.lastResult = result
 	switch result.State {
 	case assistTaskRunning:
-		run.pausedAt = time.Time{}
+		if !run.pausedAt.IsZero() {
+			run.pausedAt, run.resumedAt = time.Time{}, w.now()
+		}
 		return true
 	case assistTaskCompleted:
 		w.closeResidentSharedAssist(e.aiActor, run, "已完成")
@@ -141,52 +169,175 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 	now := w.now()
 	if run.pausedAt.IsZero() {
 		run.pausedAt = now
+		if !run.resumedAt.IsZero() && now.Sub(run.resumedAt) < residentSharedAssistQuickPause {
+			run.quickPauses++
+		} else {
+			run.quickPauses = 0
+		}
 	}
-	wait, why := w.residentSharedAssistWait(e, run, now.Sub(run.pausedAt))
+	wait, why, recover := w.residentSharedAssistWait(e, run, now.Sub(run.pausedAt))
+	if wait && run.quickPauses >= residentSharedAssistQuickPauses {
+		wait, why, recover = false, "反复暂停", residentGoalRecovery{}
+	}
 	if wait {
 		return true
 	}
-	r.sharedAssistHandback = residentSharedAssistHandback{id: run.id, reason: result.Reason, at: now}
+	r.sharedAssistHandback = residentSharedAssistHandback{id: run.id, reason: result.Reason, at: now, recover: recover}
 	w.cancelResidentSharedAssist(e, run, why+"，交回计划层："+result.Detail)
 	return false
 }
 
 // residentSharedAssistWait decides by what the pause waits for whether the
-// executor keeps the resident:
-//   - a health pause (the X/Y hold or an HP condition) waits while field
-//     supplies can still heal, up to the patience limit;
+// executor keeps the resident, and acts on the resident's own remedy while
+// it waits, so the executor's resume condition can come true (#532):
+//   - a health pause waits while field supplies can still heal, up to the
+//     patience limit; a downed battle pet is swapped for a ready one;
+//   - a pet condition swaps in a carried pet that meets the route, or heals
+//     the battle pet to the route's HP line with field supplies;
+//   - a bag pause drops a single cheap, unprotected item;
 //   - a busy pause only waits for an interaction to end, up to its own limit;
-//   - a pet condition, or a pause that needs a decision, goes back to the
-//     plan layer at once so it can run its remedy.
-func (w *World) residentSharedAssistWait(e *entity, run *residentSharedAssist, paused time.Duration) (bool, string) {
+//   - a pause that needs a decision goes back to the plan layer at once.
+//
+// recover marks a handback whose cause the plan layer's own loop restores
+// (a trip to the village), after which the goal segment may run again.
+func (w *World) residentSharedAssistWait(e *entity, run *residentSharedAssist, paused time.Duration) (bool, string, residentGoalRecovery) {
 	task := run.task
 	if task.state != "paused" {
 		// The encounter recovery hold reports paused while the task runs.
-		return w.residentHealthPauseWait(e, paused)
+		return w.residentHealthPauseWait(e, run, paused)
 	}
 	c := task.resume
 	switch {
 	case c.petRoute != nil:
-		return false, "出战宠物不符合路线条件"
+		if paused < residentSharedAssistPatience && w.residentRoutePetRemedy(e, c.petRoute) {
+			return true, "", residentGoalRecovery{}
+		}
+		return false, "出战宠物不符合路线条件", residentGoalRecovery{}
 	case c.charHP > 0 || c.petHP > 0 || c.rideHP > 0 || c.encounterHP > 0:
-		return w.residentHealthPauseWait(e, paused)
+		return w.residentHealthPauseWait(e, run, paused)
+	case c.bag > 0:
+		if paused < residentSharedAssistPatience && w.stepResidentBagRemedy(e, c.bag) {
+			return true, "", residentGoalRecovery{}
+		}
+		return false, "背包空位不足", residentGoalRecovery{bag: c.bag}
 	case c.free:
 		if paused < residentSharedAssistBusyPatience {
-			return true, ""
+			return true, "", residentGoalRecovery{}
 		}
-		return false, "交互长时间未结束"
+		return false, "交互长时间未结束", residentGoalRecovery{}
 	}
-	return false, "暂停需要决定"
+	return false, "暂停需要决定", residentGoalRecovery{}
 }
 
-func (w *World) residentHealthPauseWait(e *entity, paused time.Duration) (bool, string) {
+func (w *World) residentHealthPauseWait(e *entity, run *residentSharedAssist, paused time.Duration) (bool, string, residentGoalRecovery) {
+	if route := residentSharedAssistRoute(run); route != nil {
+		if pet := w.petAt(e, e.pets.Battle); pet != nil && !pet.Away && pet.HP <= 0 &&
+			w.residentRoutePetSlot(e, route) >= 0 && w.equipResidentRoutePet(e, route) {
+			// Field medicine does not revive a downed pet; a ready one
+			// takes its place and the hold can clear.
+			return true, "", residentGoalRecovery{}
+		}
+	}
 	if !w.residentCanFieldRecover(e) {
-		return false, "缺少补给"
+		return false, "缺少补给", residentGoalRecovery{supplies: true}
 	}
 	if paused >= residentSharedAssistPatience {
-		return false, "补给后仍未恢复"
+		return false, "补给后仍未恢复", residentGoalRecovery{supplies: true}
 	}
-	return true, ""
+	return true, "", residentGoalRecovery{}
+}
+
+// residentSharedAssistRoute is the native route a held training task runs.
+func residentSharedAssistRoute(run *residentSharedAssist) *activities.NativeRoute {
+	if run == nil || run.task == nil || run.task.training == nil {
+		return nil
+	}
+	return run.task.training.destination.script
+}
+
+// residentRoutePetRemedy is the resident's remedy for a route pet pause:
+// equip a carried pet that meets the route, else heal the battle pet with
+// field supplies when its HP is all it lacks. It reports whether it acted
+// or the battle pet already meets the route.
+func (w *World) residentRoutePetRemedy(e *entity, route *activities.NativeRoute) bool {
+	if w.residentRoutePetSlot(e, route) >= 0 {
+		return w.equipResidentRoutePet(e, route)
+	}
+	pet := w.petAt(e, e.pets.Battle)
+	if pet == nil || pet.HP <= 0 || !w.residentBattlePetAvailable(e, e.pets.Battle) || !w.residentRoutePetQualified(e, route, pet) {
+		return false
+	}
+	policy, _ := e.fieldRecoveryPolicy()
+	// The route asks for three quarters of the pet's HP, above the
+	// default field heal line.
+	policy.petHP = max(policy.petHP, 80)
+	return w.recoverWithAssist(e, policy)
+}
+
+// A drop takes one item. Only singletons can free a slot without
+// partially consuming a stack. In town keep everything a shop buys.
+func (w *World) residentGoalJunk(e *entity) []int {
+	if residentHasFreight(e) || e.busy() {
+		return nil
+	}
+	slots := w.residentFieldJunk(e, residentInTown(e))
+	return slices.DeleteFunc(slots, func(slot int) bool { return e.inv[slot].count() != 1 })
+}
+
+func (w *World) dropResidentBagJunk(e *entity) bool {
+	slots := w.residentGoalJunk(e)
+	return len(slots) > 0 && w.recordResidentJunkDrop(e, slots[:1], "丢弃%s，腾出背包空位继续练级")
+}
+
+type residentDropReturn struct {
+	floor, x, y, dir, need int
+	until                  time.Time
+}
+
+// An immediate pickup cannot wait for normal travel. Use ordinary
+// movement and keep the task paused until back at its interaction tile.
+func (w *World) stepResidentBagRemedy(e *entity, need int) bool {
+	if back := e.dropReturn; back != nil {
+		if e.floor != back.floor || e.x+MOVE[back.dir][0] != back.x || e.y+MOVE[back.dir][1] != back.y || !w.now().Before(back.until) {
+			e.dropReturn = nil
+			return false
+		}
+		if w.freeBagSlots(e) < back.need && w.dropResidentBagJunk(e) {
+			return true
+		}
+		w.movePlayer(e, e.x, e.y, back.dir)
+		if e.x == back.x && e.y == back.y {
+			e.dropReturn = nil
+		}
+		return true
+	}
+	if w.freeBagSlots(e) >= need || w.dropResidentBagJunk(e) {
+		return true
+	}
+	if len(w.residentGoalJunk(e)) == 0 || e.party != nil {
+		return false
+	}
+	if _, warp := w.game.WarpAt(e.floor, e.x, e.y); warp {
+		return false
+	}
+	for dir := 1; dir < 8; dir += 2 {
+		x, y := e.x+MOVE[dir][0], e.y+MOVE[dir][1]
+		if !w.residentWalkable(e, x, y) {
+			continue
+		}
+		for _, m := range MOVE {
+			if w.tileFree(e.floor, x+m[0], y+m[1], "item", "gold") {
+				back := &residentDropReturn{floor: e.floor, x: e.x, y: e.y, dir: (dir + 4) % 8, need: need, until: w.now().Add(residentSharedAssistPatience)}
+				w.movePlayer(e, e.x, e.y, dir)
+				if e.floor == back.floor && e.x == x && e.y == y {
+					e.dropReturn = back
+					w.recordAIProfile(e.aiActor, "整理背包", "地上满了，挪一步丢弃后返回")
+				}
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // cancelResidentSharedAssist is the plan layer's cancel. It acts once on the
@@ -214,6 +365,10 @@ func (w *World) closeResidentSharedAssist(p *aiActorProfile, run *residentShared
 		return
 	}
 	run.closed = true
+	if run.entity != nil {
+		run.entity.goalDrops = nil
+		run.entity.dropReturn = nil
+	}
 	if r.sharedAssist == run {
 		r.sharedAssist = nil
 	}
@@ -257,6 +412,18 @@ func (w *World) releaseResidentSharedAssist(p *aiActorProfile) {
 // the MP reserve.
 func (w *World) residentCanFieldRecover(e *entity) bool {
 	policy, _ := e.fieldRecoveryPolicy()
+	return w.residentCanFieldRecoverWith(e, policy)
+}
+
+// residentGoalFieldRecovery is the field recovery a resident's goal segment
+// runs with (startAssistTask): the assist defaults with the 40/80 hold.
+func residentGoalFieldRecovery() fieldRecovery {
+	policy := basicResidentFieldRecovery()
+	policy.setEncounterThresholds(40, 80)
+	return policy
+}
+
+func (w *World) residentCanFieldRecoverWith(e *entity, policy fieldRecovery) bool {
 	if policy.medicine && w.residentRecoverySlotFor(e, true, false, 1) >= 0 {
 		return true
 	}

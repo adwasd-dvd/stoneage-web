@@ -259,7 +259,8 @@ func TestResidentPlanDropsStaleSharedAssistCancel(t *testing.T) {
 // Handback depends on what the pause waits for, not on supplies alone: a
 // busy pause without medicine waits for the interaction and continues, and
 // only hands back past its own limit; a pet condition goes back to the plan
-// layer at once even with medicine in the bag.
+// layer at once even with medicine in the bag when no carried pet or heal
+// fixes it.
 func TestResidentPlanHandbackFollowsPauseKind(t *testing.T) {
 	w, _, game := setup(t)
 	w.Do(func() {
@@ -317,10 +318,12 @@ func TestResidentPlanHandbackFollowsPauseKind(t *testing.T) {
 			t.Fatal("no field recovery item usable by the default policy")
 		}
 		next := r.sharedAssist
+		// No carried pet can meet this route and medicine cannot fix a
+		// level gap, so the resident has no remedy of its own (#532).
 		w.pausePlayerAssistUntil(e, assistReasonPetRequired, "出战宠物不符合路线条件",
-			assistResumeCondition{petRoute: &activities.NativeRoute{ID: program.ID}})
+			assistResumeCondition{petRoute: &activities.NativeRoute{ID: program.ID, MinPetLevelPercent: 1000}})
 		if w.stepResidentSharedAssist(e) || r.sharedAssist != nil || e.assistTask != nil {
-			t.Fatal("a pet condition must hand back even with medicine")
+			t.Fatal("a pet condition without a remedy must hand back even with medicine")
 		}
 		if r.sharedAssistHandback.reason != assistReasonPetRequired || next.task.result().Reason != assistReasonStopped {
 			t.Errorf("pet handback lost its reason: %+v %+v", r.sharedAssistHandback, next.task.result())

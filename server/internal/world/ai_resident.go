@@ -295,6 +295,10 @@ func (w *World) stepAIResident(e *entity) {
 	if w.stepResidentSharedAssist(e) || e.assistTask != nil {
 		return
 	}
+	// A feather purchase may require space before an assist task exists.
+	if back := e.dropReturn; back != nil && w.stepResidentBagRemedy(e, back.need) {
+		return
+	}
 	// Feeding the fusion egg comes first, mid-activity too: it is one item
 	// use and the 2.5-hour penalty does not wait (#584).
 	if w.feedResidentEgg(e) {
