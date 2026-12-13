@@ -7,12 +7,14 @@ import (
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/proto"
 )
 
 func TestAssistScriptPlanRunsOrderedCatalogParts(t *testing.T) {
 	w, db, _ := setup(t)
 	c := newChar(t, db, "plan-human", 5106, 16, 16)
-	w.Enter(c, &fakeClient{})
+	client := &fakeClient{}
+	w.Enter(c, client)
 	id := int(c.ID)
 	w.Do(func() {
 		loadStitchedPilot(t, w)
@@ -23,6 +25,42 @@ func TestAssistScriptPlanRunsOrderedCatalogParts(t *testing.T) {
 	if plan.Gap != "" || !slices.Equal(plan.Parts, want) || len(plan.Preview.Chain) != 2 {
 		t.Fatalf("unexpected plan: %+v", plan)
 	}
+	w.AssistCatalog(id)
+	catalog, ok := find[*proto.AssistCatalog](client.take())
+	if !ok {
+		t.Fatal("missing player catalog")
+	}
+	var selected []string
+	for _, part := range want {
+		index := slices.IndexFunc(catalog.Scripts, func(s proto.AssistScript) bool { return s.ID == part })
+		if index < 0 {
+			t.Fatalf("missing catalog part %s", part)
+		}
+		selected = append(selected, catalog.Scripts[index].ID)
+	}
+	plan = w.PreviewAssistScriptPlan(id, "", selected)
+	if plan.Gap != "" || !slices.Equal(plan.Parts, want) || len(plan.Preview.Chain) != 2 {
+		t.Fatalf("catalog preview: %+v", plan)
+	}
+	w.Do(func() {
+		if w.players[id].assistTask != nil {
+			t.Error("preview started a task")
+		}
+		for _, p := range w.assistPrograms {
+			if p.ID == selected[1] {
+				p.Unavailable = "offline"
+			}
+		}
+	})
+	if started, detail := w.ConfirmAssistScriptPlan(id, selected); started || !strings.Contains(detail, selected[1]) {
+		t.Fatalf("stale selection: started=%v detail=%q", started, detail)
+	}
+	w.Do(func() {
+		if w.players[id].assistTask != nil {
+			t.Error("invalid second part started the first")
+		}
+		loadStitchedPilot(t, w)
+	})
 	w.Do(func() {
 		if _, result := w.startAssistScriptPlan(w.players[id], plan.Parts, false, nil, 0); result.Reason != assistReasonConfirmation {
 			t.Fatalf("unconfirmed plan: %+v", result)
