@@ -82,12 +82,6 @@ func (w *World) noteResidentBBSFieldBattle(e *entity, room *battleRoom, res *pro
 		return
 	}
 	if dead || res.Result == "lose" {
-		r.bbsField = nil
-		for key := range r.bbsFieldPool {
-			if key.floor == start.floor && key.area == start.area {
-				delete(r.bbsFieldPool, key)
-			}
-		}
 		w.noteResidentBBSTraining(e, residentBBSWindow{floor: start.floor, area: start.area, unsafe: true, field: true})
 		return
 	}
@@ -142,6 +136,12 @@ func (w *World) foldResidentBBSFieldRun(e *entity) {
 	if run == nil {
 		return
 	}
+	if w.now().Sub(run.start) >= residentBBSTallyWindow {
+		// A run left open for more than a day is older than any evidence
+		// the tally keeps; it neither counts nor joins a pool.
+		w.bumpSpotDiag("bbs:field_stale")
+		return
+	}
 	if run.last.Sub(run.start)+run.extra < time.Minute {
 		run = r.poolResidentBBSFieldRun(run, w.now())
 		if run == nil {
@@ -157,6 +157,25 @@ func (w *World) foldResidentBBSFieldRun(e *entity) {
 	w.noteResidentBBSTraining(e, residentBBSWindow{floor: run.key.floor, area: run.key.area, x: run.x, y: run.y,
 		party: run.key.party, level: run.level, xp: run.xp, minutes: elapsed.Minutes(), score: score.PerMinute,
 		battles: score.Wins + score.Escapes, petDowns: run.petDowns, field: true, monsters: run.monsters})
+}
+
+// resetBBSEvidence drops all forum evidence for one encounter area: its
+// tallies, its field pools and a field run open there. Other areas keep
+// theirs.
+func (r *aiResident) resetBBSEvidence(floor, area int) {
+	for key := range r.bbsTallies {
+		if key.floor == floor && key.area == area {
+			delete(r.bbsTallies, key)
+		}
+	}
+	for key := range r.bbsFieldPool {
+		if key.floor == floor && key.area == area {
+			delete(r.bbsFieldPool, key)
+		}
+	}
+	if run := r.bbsField; run != nil && run.key.floor == floor && run.key.area == area {
+		r.bbsField = nil
+	}
 }
 
 // poolResidentBBSFieldRun adds a short run to the pool for its spot and

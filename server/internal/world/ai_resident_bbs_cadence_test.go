@@ -183,6 +183,73 @@ func TestResidentBBSPoolsShortFieldRuns(t *testing.T) {
 	})
 }
 
+func TestResidentBBSWindowDefeatResetsFieldEvidence(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		residents, now := bbsResidents(t, w, 1, true)
+		e := residents[0]
+		r := e.aiActor.resident
+		// Evidence at another area of the same floor must survive.
+		w.noteResidentBBSTraining(e, bbsWindow(8, 20, 100))
+		other := residentBBSSpotKey{floor: fishingOutskirts, area: 8, party: 1, band: 20 / residentBBSLevelBand}
+		r.bbsFieldPool = map[residentBBSSpotKey]*residentBBSFieldRun{}
+		r.bbsFieldPool[other] = &residentBBSFieldRun{key: other, start: *now, last: *now, extra: 30 * time.Second}
+		// Pool 40 seconds of lone field battles in area 7; a third run is open.
+		for i := range 3 {
+			fieldBattle(w, e, now, 1+i, 100, "win")
+			*now = now.Add(residentBBSFieldGap + time.Minute)
+		}
+		key := residentBBSSpotKey{floor: fishingOutskirts, area: 7, party: 1, band: e.char.Level / residentBBSLevelBand}
+		if p := r.bbsFieldPool[key]; p == nil || p.extra != 40*time.Second || r.bbsField == nil {
+			t.Fatalf("setup: expected a 40s pool and an open run, pool %+v run %+v", p, r.bbsField)
+		}
+		// A formal training window in area 7 ends in defeat.
+		w.noteResidentBBSTraining(e, residentBBSWindow{floor: fishingOutskirts, area: 7, unsafe: true})
+		if r.bbsFieldPool[key] != nil || r.bbsField != nil {
+			t.Fatalf("a window defeat clears the area's pool and open run, pool %+v run %+v", r.bbsFieldPool[key], r.bbsField)
+		}
+		if bbsTallyAt(e, 8, 20) == nil || r.bbsFieldPool[other] == nil {
+			t.Fatal("another area keeps its tally and pool")
+		}
+		// A later 20-second field run cannot join pre-defeat evidence.
+		fieldBattle(w, e, now, 10, 100, "win")
+		*now = now.Add(residentBBSFieldGap + time.Minute)
+		fieldBattle(w, e, now, 11, 100, "win")
+		if tally := bbsTallyAt(e, 7, e.char.Level); tally != nil {
+			t.Fatalf("a short run after a defeat must not count, got %+v", tally)
+		}
+		if p := r.bbsFieldPool[key]; p == nil || p.extra != 20*time.Second {
+			t.Fatalf("the pool starts over after the defeat, got %+v", p)
+		}
+	})
+}
+
+func TestResidentBBSStaleFieldRunIsDropped(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		residents, now := bbsResidents(t, w, 1, true)
+		e := residents[0]
+		r := e.aiActor.resident
+		// A short run folded more than a day after it began is not pooled.
+		fieldBattle(w, e, now, 1, 100, "win")
+		*now = now.Add(residentBBSTallyWindow + time.Hour)
+		w.foldResidentBBSFieldRun(e)
+		if len(r.bbsFieldPool) != 0 || len(r.bbsTallies) != 0 {
+			t.Fatalf("a stale short run must not be pooled, pool %+v", r.bbsFieldPool)
+		}
+		// Nor does a timed run folded more than a day late count.
+		for i := range 5 {
+			fieldBattle(w, e, now, 10+i, 100, "win")
+			*now = now.Add(40 * time.Second)
+		}
+		*now = now.Add(residentBBSTallyWindow)
+		w.foldResidentBBSFieldRun(e)
+		if len(r.bbsFieldPool) != 0 || len(r.bbsTallies) != 0 || r.bbsField != nil {
+			t.Fatalf("a stale timed run must not count, tallies %d", len(r.bbsTallies))
+		}
+	})
+}
+
 func stallEvent(e *entity) *ResidentBBSEvent {
 	return &ResidentBBSEvent{Kind: ResidentBBSEventStall, Floor: e.floor, X: e.x, Y: e.y,
 		Items: []ResidentBBSItem{{Name: "石斧", Price: 120}}}

@@ -251,13 +251,10 @@ func (w *World) noteResidentBBSTraining(e *entity, window residentBBSWindow) {
 	now := w.now()
 	r.pruneBBSTallies(now)
 	if window.unsafe {
-		// A defeat or an unsafe mark resets the evidence for that area: the
-		// spot is not one to recommend at this strength.
-		for key := range r.bbsTallies {
-			if key.floor == window.floor && key.area == window.area {
-				delete(r.bbsTallies, key)
-			}
-		}
+		// A defeat or an unsafe mark, in a formal window or in the field,
+		// resets the evidence for that area: the spot is not one to
+		// recommend at this strength.
+		r.resetBBSEvidence(window.floor, window.area)
 		w.bumpSpotDiag("bbs:unsafe_reset")
 		return
 	}
