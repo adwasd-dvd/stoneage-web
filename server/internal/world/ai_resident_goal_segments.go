@@ -88,14 +88,40 @@ func (w *World) residentGoalCanClearBag(e *entity, d residentTrainingDestination
 	if _, ok := w.playerTrainingDestination(d.script.ID); !ok {
 		return false
 	}
-	need := d.script.MinFreeBag
-	if len(w.residentGoalJunk(e)) >= need-w.freeBagSlots(e) {
-		if _, _, ok := w.dropTile(e, false, "item", "gold"); ok {
-			return true
-		}
+	if code, _ := w.playerTrainingObstruction(e, d); code != assistReasonBagFull {
+		return false
+	}
+	need := w.playerTrainingBagNeed(e, d)
+	if w.residentGoalCanDrop(e, need) {
+		return true
 	}
 	_, ok := w.residentGoalSale(e, need)
 	return ok
+}
+
+// Simulate dropItem in the same order as dropResidentBagJunk. Even a
+// vanishing item needs a free tile, but leaves it available for reuse.
+func (w *World) residentGoalCanDrop(e *entity, need int) bool {
+	short := need - w.freeBagSlots(e)
+	slots := w.residentGoalJunk(e)
+	if short <= 0 || len(slots) < short {
+		return false
+	}
+	free := 0
+	for _, m := range MOVE[:8] {
+		if w.tileFree(e.floor, e.x+m[0], e.y+m[1], "item", "gold") {
+			free++
+		}
+	}
+	for _, slot := range slots[:short] {
+		if free == 0 {
+			return false
+		}
+		if !w.itemDef(e.inv[slot]).VanishDrop {
+			free--
+		}
+	}
+	return true
 }
 
 // prepareResidentGoalTraining runs the executor's departure checks before
@@ -103,7 +129,7 @@ func (w *World) residentGoalCanClearBag(e *entity, d residentTrainingDestination
 //   - the route's battle pet is equipped first, as the resident's own route
 //     loop does;
 //   - a bag short of the route's free slots is cleaned first: the junk is
-//     sold through the resupply script when a shop buys it, else dropped;
+//     dropped locally in the field when possible, sold first in town;
 //   - a resident too hurt to start and without field supplies, or a route
 //     the executor would pause on for another reason, stays with the
 //     resident's own loop.
@@ -121,15 +147,19 @@ func (w *World) prepareResidentGoalTraining(e *entity, d residentTrainingDestina
 	case assistReasonBagFull:
 		need := w.playerTrainingBagNeed(e, d)
 		why := d.name + " · " + detail + "，先腾出背包"
+		canDrop := w.residentGoalCanDrop(e, need)
+		if canDrop && !residentInTown(e) && w.dropResidentBagJunk(e) {
+			return false, true
+		}
 		if sale, ok := w.residentGoalSale(e, need); ok && w.holdResidentSupply(e, []supplyLine{sale.supplyLine()}, "目标段准备："+detail+" · "+sale.describe(), nil, nil) {
 			w.recordAIProfile(e.aiActor, "目标段准备", why)
 			return false, true
 		}
-		if w.dropResidentBagJunk(e) {
+		if canDrop && residentInTown(e) && w.dropResidentBagJunk(e) {
 			return false, true
 		}
 		e.aiActor.resident.sharedGoalRetry = w.now().Add(residentGoalRetry)
-		w.recordAIProfile(e.aiActor, "辅助未启动", d.name+" · "+detail+"，没有可卖或可丢的杂物")
+		w.recordAIProfile(e.aiActor, "辅助未启动", d.name+" · "+detail+"，当前无法通过出售或丢弃腾出足够空位")
 		return false, false
 	default:
 		return false, false

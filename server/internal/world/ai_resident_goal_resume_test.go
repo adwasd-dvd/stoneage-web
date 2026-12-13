@@ -349,14 +349,56 @@ func TestResidentGoalBagNativeDeparture(t *testing.T) {
 			t.Error("route selection should plan one free slot without dropping anything")
 			return
 		}
+		// A village sale is possible, but the field drop alone covers the deficit.
+		_, valuable := residentTestJunk(t, w, e)
+		saved := e.inv[first+2]
+		e.inv[first+2] = w.newItem(valuable)
+		p.resident.nextSupplyRetry = time.Time{}
+		if _, ok := w.residentGoalSale(e, d.script.MinFreeBag); !ok {
+			t.Error("fixture needs an alternative sale in town")
+		}
 		if !w.travelResidentNativeRoute(e, d) || e.inv[first+1] != nil || w.freeBagSlots(e) != 3 ||
 			e.inv[first] != stack || stack.count() != 3 || p.resident.nativeRouteID != "" {
 			t.Error("departure should drop only the singleton before starting travel")
 		}
+		e.inv[first+2] = saved
+		p.resident.nextSupplyRetry = w.now().Add(time.Hour)
 		if w.dropResidentBagJunk(e) || stack.count() != 3 || w.freeBagSlots(e) != 3 {
 			t.Error("protected items and stacks must stay")
 		}
 		e.inv[first+1] = single
+		blocked := d
+		blocked.level = e.char.Level + 1
+		if w.residentGoalCanClearBag(e, blocked) {
+			t.Error("bag remedy must not bypass a level requirement")
+		}
+		var tiles [][2]int
+		for _, m := range MOVE[:8] {
+			x, y := e.x+m[0], e.y+m[1]
+			if w.tileFree(e.floor, x, y, "item", "gold") {
+				tiles = append(tiles, [2]int{x, y})
+			}
+		}
+		if len(tiles) == 0 {
+			t.Error("fixture needs a free tile")
+			return
+		}
+		for _, tile := range tiles[1:] {
+			w.putGround(e.floor, tile[0], tile[1], "gold", "gold", 0, &ground{gold: 1})
+		}
+		e.inv[first-1] = w.newItem(junk)
+		if junk.VanishDrop && !w.residentGoalCanClearBag(e, d) {
+			t.Error("vanishing items should reuse one tile")
+		}
+		e.inv[first-1], e.inv[first+1] = w.newItem(w.game.Items[23041]), w.newItem(w.game.Items[23041])
+		if len(w.residentGoalJunk(e)) != 2 || w.residentGoalCanClearBag(e, d) {
+			t.Error("one tile cannot hold two persistent drops")
+		}
+		if ready, busy := w.prepareResidentGoalTraining(e, d); ready || busy || w.freeBagSlots(e) != 1 {
+			t.Error("must not discard the first item when the second cannot fit")
+		}
+		e.inv[first-1], e.inv[first+1] = nil, single
+		p.resident.sharedGoalRetry = time.Time{}
 		for range 8 {
 			x, y, ok := w.dropTile(e, false, "item", "gold")
 			if !ok {
