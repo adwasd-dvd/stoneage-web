@@ -14,6 +14,23 @@ def report(*rows, end=1000):
 
 
 class LedgerWindows(unittest.TestCase):
+    def test_off_control(self):
+        zero = [0, 0, 0]
+        result = summary(["server stopped"], 10**12, zero, off_control=True)
+        self.assertTrue(result["off_control"])
+        self.assertTrue(result["counters_checked"])
+        self.assertEqual(result["attempts"], 0)
+        for window in ("queue", "current"):
+            self.assertEqual(result[window]["denominator"], 0)
+        with self.assertRaises(ValueError):
+            summary([], 10**12, zero)
+        for deltas in (None, [1, 0, 0], [0, 1, 0], [0, 0, 1]):
+            with self.subTest(deltas=deltas), self.assertRaises(ValueError):
+                summary([], 10**12, deltas, off_control=True)
+        for trace in ("1 queue 0", "0 current 1", "0 life_end 2", "broken"):
+            with self.subTest(trace=trace), self.assertRaises(ValueError):
+                summary(["ledger615 " + trace], 10**12, zero, off_control=True)
+
     def test_two_clocks(self):
         result = report((0, 400, 601, None), (0, 0, 600, None),
                         (0, 400, 1000, None), (300, 700, None, None),
