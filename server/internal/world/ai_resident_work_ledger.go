@@ -154,15 +154,18 @@ type residentWorkFrame struct {
 
 // residentWorkResume is a popped frame waiting to be picked up again.
 type residentWorkResume struct {
-	Entry    int         `json:"entry"`
-	Key      string      `json:"key"`
-	Title    string      `json:"title"`
-	Bid      residentBid `json:"bid"`
-	Since    time.Time   `json:"since"`
-	Deadline time.Time   `json:"deadline"`
-	Away     int         `json:"awaySeconds"`
-	Tries    int         `json:"tries,omitempty"`
-	NextTry  time.Time   `json:"nextTry,omitzero"`
+	// Only the cooldown in force when the gap closed can be bypassed.
+	// Like lastScriptUntil, this is local to the running world.
+	gapCooldown, gapTrial time.Time
+	Entry                 int         `json:"entry"`
+	Key                   string      `json:"key"`
+	Title                 string      `json:"title"`
+	Bid                   residentBid `json:"bid"`
+	Since                 time.Time   `json:"since"`
+	Deadline              time.Time   `json:"deadline"`
+	Away                  int         `json:"awaySeconds"`
+	Tries                 int         `json:"tries,omitempty"`
+	NextTry               time.Time   `json:"nextTry,omitzero"`
 }
 
 // residentWorkLifeEnd is the ended life's wish progress, kept for a review

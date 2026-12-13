@@ -2,6 +2,7 @@ package world
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -606,6 +607,9 @@ func TestResidentWorkBlockPause(t *testing.T) {
 			w.Do(func() {
 				e, now, p := ledgerResident(t, w, "on")
 				e.char.Gold = 0
+				p.Floor = e.floor
+				p.Code = [][]string{{"delay", "30000"}, {"end"}}
+				w.aiActors.scriptStarts = map[int][]residentScriptEntry{e.floor: {{program: p, anchor: activities.Point{e.x, e.y}, trial: true}}}
 				w.observeResidentWorkLedger(e)
 				w.startResidentScript(e, p)
 				w.observeResidentWorkLedger(e)
@@ -633,11 +637,52 @@ func TestResidentWorkBlockPause(t *testing.T) {
 				if l.block(key) != nil || l.Resume == nil || l.Resume.Key != key || !l.Resume.Since.Equal(queued) {
 					t.Fatalf("expected immediate queue: %+v", l.Resume)
 				}
-				*now = now.Add(time.Second)
-				w.startResidentScript(e, p)
-				w.observeResidentWorkLedger(e)
-				if l.Resume != nil || w.aiActors.workLedgerStats.Resumed == 0 {
-					t.Fatal("not resumed")
+				r := e.aiActor.resident
+				if !w.residentScriptReady(e, p) {
+					t.Fatalf("not ready at queue: missing=%+v intent=%+v", w.scriptShortfalls(e, p), residentSelectedBid(r.intent))
+				}
+				if reason == "石币不足" {
+					e.char.Gold--
+					if w.residentScriptReady(e, p) {
+						t.Fatal("spent gold still eligible")
+					}
+					e.char.Gold++
+				}
+				for _, mode := range []residentLedgerMode{residentLedgerOff, residentLedgerShadow} {
+					w.aiActors.workLedger = mode
+					if w.residentScriptReady(e, p) {
+						t.Fatalf("cooldown ignored in %v", mode)
+					}
+				}
+				w.aiActors.workLedger = residentLedgerOn
+				trial := r.nextScriptTrial
+				r.nextScriptTrial = trial.Add(time.Second)
+				if w.residentScriptReady(e, p) {
+					t.Fatal("new trial cooldown ignored")
+				}
+				r.nextScriptTrial = trial
+				until := r.lastScriptUntil
+				r.lastScriptUntil = until.Add(time.Second)
+				if w.residentScriptReady(e, p) {
+					t.Fatal("new cooldown ignored")
+				}
+				r.lastScriptUntil = until
+				ev := fmt.Sprintf("%s:%d", p.ID, e.floor)
+				w.aiActors.scriptEvidence = map[string]residentScriptEvidence{ev: {Confirmed: true, Until: until}}
+				if w.residentScriptReady(e, p) {
+					t.Fatal("danger hold ignored")
+				}
+				delete(w.aiActors.scriptEvidence, ev)
+				w.aiActors.nextTick = queued
+				for range 600 {
+					*now = now.Add(time.Second)
+					w.tickAIActors()
+					if w.aiActors.workLedgerStats.Resumed > 0 {
+						break
+					}
+				}
+				if l.Resume != nil || w.aiActors.workLedgerStats.Resumed != 1 || e.aiActor.resident.script == nil || e.aiActor.resident.script.entryID != p.ID {
+					t.Fatalf("not resumed: ready=%v missing=%+v goal=%s", w.residentScriptReady(e, p), w.scriptShortfalls(e, p), e.aiActor.goal)
 				}
 				t.Logf("enqueue=%v, resumed after %v", queued, now.Sub(queued))
 			})

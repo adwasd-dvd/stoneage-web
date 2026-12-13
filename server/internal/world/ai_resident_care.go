@@ -242,7 +242,15 @@ func (w *World) startResidentSupplyScript(e *entity) bool {
 	default:
 		return false
 	}
-	lines := w.supplyOrder(e, c, categories, w.residentDiscretionaryGold(e))
+	budget := w.residentDiscretionaryGold(e)
+	// Resupply runs before the selected skill. Leave its fare intact when
+	// a replenished script can start here.
+	if script := w.residentGapScript(e); script != nil && now.Before(r.intent.Until) && residentSelectedBid(r.intent).Script == script.ID {
+		if start, ok := w.residentScriptStart(e, script); ok && start.reached(e.x, e.y) {
+			budget = min(budget, max(0, e.char.Gold-script.Requirements().Gold))
+		}
+	}
+	lines := w.supplyOrder(e, c, categories, budget)
 	if len(lines) == 0 {
 		return false
 	}

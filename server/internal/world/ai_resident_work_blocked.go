@@ -375,10 +375,10 @@ func (w *World) endResidentWorkBlock(e *entity, l *residentWorkLedger, b *reside
 		return
 	}
 	stats.FillersClosed++
-	w.queueResidentGapResume(e, l, f.Frame, now)
+	w.queueResidentGapResume(e, l, f.Frame, now, b.Reason)
 }
 
-func (w *World) queueResidentGapResume(e *entity, l *residentWorkLedger, frame residentWorkFrame, now time.Time) {
+func (w *World) queueResidentGapResume(e *entity, l *residentWorkLedger, frame residentWorkFrame, now time.Time, reason string) {
 	stats := &w.aiActors.workLedgerStats
 	// The line may have left the short slots meanwhile (fillers take slots
 	// too); the frame still names the goal.
@@ -390,6 +390,10 @@ func (w *World) queueResidentGapResume(e *entity, l *residentWorkLedger, frame r
 	// same observation) is not overwritten: this one waits its turn.
 	res := residentWorkResume{Entry: frame.Entry, Key: frame.Key, Title: frame.Title, Bid: frame.Bid, Since: now,
 		Deadline: now.Add(residentLedgerResumeWindow), Away: int(now.Sub(frame.At).Seconds())}
+	if reason == residentBlockGold || reason == residentBlockItem {
+		r := e.aiActor.resident
+		res.gapCooldown, res.gapTrial = r.lastScriptUntil, r.nextScriptTrial
+	}
 	if l.Resume != nil && l.Resume.Key == res.Key || slices.ContainsFunc(l.ResumeNext, func(q residentWorkResume) bool { return q.Key == res.Key }) {
 		return // the same goal is already waiting to be resumed
 	}
@@ -504,7 +508,7 @@ func (w *World) releaseResidentWorkBlocks(e *entity, l *residentWorkLedger, work
 			if direct {
 				if x := l.find(residentTierShort, b.Key); x != nil && x.Status == residentWorkPaused {
 					frame := residentWorkFrame{Entry: x.ID, Key: b.Key, Title: b.Title, Bid: b.Bid, At: b.At, Resumable: true}
-					w.queueResidentGapResume(e, l, frame, now)
+					w.queueResidentGapResume(e, l, frame, now, b.Reason)
 				}
 			}
 			if closed {
