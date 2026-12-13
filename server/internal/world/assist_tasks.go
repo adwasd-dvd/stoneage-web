@@ -393,6 +393,14 @@ func (w *World) startAssistTaskGoal(e *entity, command proto.AssistTaskControl, 
 	if spendItems := w.playerAssistSpendItems(e, plan); quest && len(spendItems) > 0 && !sameIntSet(command.ConfirmItems, spendItems) {
 		return nil, task.rejectStart(e, assistReasonConfirmation, "请先确认任务会消耗列出的关键材料")
 	}
+	if quest && !w.nativeActivityComplete(e, plan) {
+		// A route that cannot be continued past the next door is not started (#660).
+		if step, ok := w.playerActivityStep(e, plan); ok && step.Blocked == "" {
+			if _, blocked := w.activityStartGaps(e, plan, step, e.char.Gold); blocked != "" {
+				return nil, task.rejectStart(e, assistReasonUnavailable, blocked)
+			}
+		}
+	}
 	if quest {
 		quote := w.playerAssistQuestGoldQuote(e, plan)
 		if command.ConfirmGold {
@@ -913,7 +921,7 @@ func (w *World) answerPlayerAssistNPC(e *entity, task *playerAssistTask, step ac
 	progressed := e.fight != nil || w.nativeActivityComplete(e, task.plan) || ok && (next.Task != step.Task || !samePlayerAssistRoute(next.Target, step.Target))
 	if progressed && result.refused == "" {
 		if e.window != nil && e.window.npc == npc.id {
-			e.window = nil
+			w.dismissWindow(e)
 		}
 		task.retryAt = w.now().Add(700 * time.Millisecond)
 		return

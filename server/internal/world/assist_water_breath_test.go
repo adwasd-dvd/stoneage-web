@@ -234,7 +234,7 @@ func TestHerblessResidentReachesTearSeaByTransport(t *testing.T) {
 			t.Fatal("expected an available water stop and no grass")
 		}
 		e.aiActor.resident.waterComeBack = w.now().Add(time.Minute)
-		if !w.residentWaterTransportBlocked(e, landing) {
+		if w.stepResidentTrainingTransport(e, npc, landing) || e.floor != npc.floor {
 			t.Error("the drowning hold blocks the water stop")
 		}
 		e.aiActor.resident.waterComeBack = time.Time{}

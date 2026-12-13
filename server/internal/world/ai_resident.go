@@ -15,13 +15,18 @@ const (
 )
 
 type aiResident struct {
-	bbsTally                     *residentBBSTally // evidence toward a forum post (#525)
-	activity                     residentActivity  // this step's activity category, diagnostics only
+	bbsTallies                   map[residentBBSSpotKey]*residentBBSTally // evidence toward forum posts (#525, #651)
+	bbsField                     *residentBBSFieldRun                     // field battles outside training windows (#651)
+	bbsFieldStart                residentBBSFieldStart
+	bbsFieldPool                 map[residentBBSSpotKey]*residentBBSFieldRun // short field runs pooled per spot (#651)
+	activity                     residentActivity                            // this step's activity category, diagnostics only
 	nextBBSPost                  time.Time
+	nextBBSEvent                 time.Time                                        // help, team and trade posts (#651)
 	bbsCandidates                map[residentBBSCandidateKey]residentBBSCandidate // spots chosen from forum posts
 	stall                        residentStall
 	waitCap                      residentWaitCap
 	decision                     residentDecisionPoint
+	workLedger                   *residentWorkLedger // #615
 	downGuard                    residentDownGuard
 	petSwap                      *residentPetSwapHold // #610: a pet_swap the normal pet choice keeps
 	assistTravel                 residentAssistTravel
@@ -45,6 +50,7 @@ type aiResident struct {
 	nextCharmCare                    time.Time
 	nextBackupStorage                time.Time
 	practicePet, previousBattlePet   *Pet
+	petChoiceRoom                    *battleRoom // the battle a pet is being chosen for while joining it (#652)
 	mountHunt                        residentMountHunt
 	nextPetMarket                    time.Time
 	nextGearSupply, nextEnergySupply time.Time
@@ -65,6 +71,8 @@ type aiResident struct {
 	nextRepaymentMeeting                         time.Time
 	repaymentMeeting                             *residentRepaymentMeeting
 	nextTravel, retryTrainingRoute               time.Time
+	campaignRecallRetry                          time.Time            // see residentCampaignRecallRetry
+	trainingRide                                 residentTrainingRide // see residentTrainingRideBlocked
 	trainingRouteStep                            int
 	trainingRoute                                *residentDungeonRoute
 	trainingWaypoints                            []aiWaypoint
@@ -118,6 +126,7 @@ type aiResident struct {
 	behaviorScore                                *residentBehaviorScore
 	ledger                                       residentBehaviorLedger
 	spendPending                                 bool
+	spendRoom                                    *residentSpendRoom // #531: pet exchange waiting for a free pet slot
 	nextBehaviorSpend, nextGift                  time.Time
 	livelihood                                   *residentLivelihood
 	nextLifeReview                               time.Time
@@ -138,6 +147,8 @@ type aiResident struct {
 	nextLootCheck, nextPublicReply               time.Time
 	nextPetResourceCheck                         time.Time
 	nextVendorOpen, nextVendorBuy, vendorUntil   time.Time
+	stallWalk                                    int // 为找摆摊位置已走的步数（#658）
+	listedSince                                  map[*Item]time.Time // stall listing clocks (#646)
 	helpApproachUntil                            time.Time
 	activityFloor, activityWaypoint              int
 	activityRouteAt                              [2]int
@@ -369,7 +380,7 @@ func (w *World) stepAIResident(e *entity) {
 		(e.char.Trans == 0 || e.char.Trans > 0 && e.char.Trans < len(transGuardians) && e.char.Level >= 100) && !(e.eventDone(40) && e.eventDone(39) && e.eventDone(46) && e.eventDone(42)) && r.script == nil && e.party == nil &&
 		!residentHasFreight(e) {
 		if e.char.Trans > 0 && (e.floor == 7402 || residentKutaiTrainingFloor(e.floor)) && !e.busy() && !r.returning &&
-			w.residentQuestRecordInVillage(e) && w.returnHome(e) {
+			w.residentQuestRecordInVillage(e) && w.recallResidentForRebirthWork(e) {
 			return
 		}
 		quest, event := "shinku-cave", 40
@@ -522,6 +533,9 @@ func (w *World) stepAIResident(e *entity) {
 		w.clearResidentFishingOverflow(e) {
 		return
 	}
+	if w.aiActors.adaptiveTraining && w.stepResidentSpendRoom(e) {
+		return
+	}
 	if w.aiActors.adaptiveTraining {
 		// Gifts, exchanges and experience boosts are instant and leave the
 		// step to the resident's ordinary plan (#531).
@@ -631,7 +645,11 @@ func (w *World) stepAIResident(e *entity) {
 		}
 	case circuit.marketFloor:
 		goal = circuit.leaveMarket[side]
-		if shop := w.residentMeatOffer(e, e.floor, false).shop; shop != nil && !w.residentClinicBeforeMarket(e) {
+		shop := w.residentMeatOffer(e, e.floor, false).shop
+		if shop == nil {
+			shop = w.residentJunkOffer(e, e.floor, false).shop // #646
+		}
+		if shop != nil && !w.residentClinicBeforeMarket(e) {
 			p.goal = "market"
 			w.walkAIResident(e, residentCounter(shop))
 			return
@@ -641,7 +659,11 @@ func (w *World) stepAIResident(e *entity) {
 		if e.floor == circuit.accessoryShopFloor {
 			goal = circuit.leaveAccessoryShop
 		}
-		if shop := w.residentGearOffer(e, e.floor, false).shop; shop != nil && !w.residentClinicBeforeMarket(e) {
+		shop := w.residentGearOffer(e, e.floor, false).shop
+		if shop == nil {
+			shop = w.residentJunkOffer(e, e.floor, false).shop // #646
+		}
+		if shop != nil && !w.residentClinicBeforeMarket(e) {
 			p.goal = "gear_shop"
 			w.walkAIResident(e, residentCounter(shop))
 			return
@@ -767,7 +789,7 @@ func (w *World) stepResidentSelectedSkill(e *entity) bool {
 	if r.returning || r.script != nil || !w.now().Before(r.intent.Until) {
 		return false
 	}
-	if w.runResidentScoredAction(e, residentSelectedBid(r.intent)) {
+	if selected := residentSelectedBid(r.intent); !w.residentWorkBlocked(e, selected) && w.runResidentScoredAction(e, selected) {
 		return true
 	}
 	if r.intent.Goal == "train" || r.intent.Goal == "explore" || r.intent.Ranking == nil {
@@ -777,7 +799,8 @@ func (w *World) stepResidentSelectedSkill(e *entity) bool {
 		if candidate.Goal == "train" || candidate.Goal == "explore" {
 			break
 		}
-		if candidate.Goal != "" && candidate.Goal != r.intent.Goal && w.runResidentScoredAction(e, candidate) {
+		if candidate.Goal != "" && candidate.Goal != r.intent.Goal && !w.residentWorkBlocked(e, candidate) &&
+			w.runResidentScoredAction(e, candidate) {
 			return true
 		}
 	}
@@ -811,6 +834,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			w.aiActors.activeScriptTrials < 6 && w.startResidentActivityScript(e, program, bid.Quest) {
 			return true
 		}
+		if w.residentActivityRouteGap(e, bid.Quest) {
+			return false
+		}
 		return w.pursueResidentActivity(e, bid.Quest)
 	case "help":
 		return w.helpNearbyResident(e)
@@ -822,7 +848,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		if sale, _ := w.residentBestTownSale(e); w.residentDeferTrainingSale(e, max(sale.total, sale.batchTotal)) {
 			return false
 		}
-		if w.openResidentVendor(e) || w.stepResidentPetMarket(e) || w.stepResidentGearExchange(e) || w.walkResidentTownMarket(e, 0) {
+		// A shop sale comes first: junk, and gear past its listing deadline,
+		// go to the NPC; the stall is only for gear with a real market (#646).
+		if w.walkResidentTownMarket(e, 0) || w.openResidentVendor(e) || w.stepResidentPetMarket(e) || w.stepResidentGearExchange(e) {
 			return true
 		}
 		c := e.aiActor.resident.circuit
@@ -1088,7 +1116,7 @@ func (w *World) prepareAIResident(e *entity) bool {
 		// Make room for the next route's supplies before deciding to turn
 		// back with a bag full of unsellable duplicates from encounters.
 		if w.aiActors.adaptiveTraining && !r.returning && r.script == nil && !residentHasFreight(e) &&
-			w.freeBagSlots(e) < 3 && w.discardResidentOverflow(e, true) {
+			w.freeBagSlots(e) < 3 && (w.discardResidentOverflow(e, true) || w.dropResidentFieldJunk(e)) {
 			return true
 		}
 		// Ordinary attacks still work at zero MP. Keep HP, defeats and a full bag as independent reasons to retreat.
@@ -1101,7 +1129,8 @@ func (w *World) prepareAIResident(e *entity) bool {
 		canUnload := residentFullBag(e) && !residentHasFreight(e) && (!w.aiActors.adaptiveTraining ||
 			w.residentOverflowSlot(e, false) >= 0 || w.residentMeatOffer(e, r.circuit.marketFloor, false).shop != nil ||
 			w.residentGearOffer(e, r.circuit.gearShopFloor, false).shop != nil ||
-			w.residentGearOffer(e, r.circuit.accessoryShopFloor, false).shop != nil)
+			w.residentGearOffer(e, r.circuit.accessoryShopFloor, false).shop != nil ||
+			w.residentHasHomeJunkSale(e))
 		withoutRecovery := false
 		if w.aiActors.adaptiveTraining && hurt {
 			cost, clinic := w.residentHPTreatmentCost(e)
@@ -1158,6 +1187,9 @@ func (w *World) prepareAIResident(e *entity) bool {
 	}
 	if (e.floor == r.circuit.marketFloor && w.sellResidentMeat(e)) ||
 		((e.floor == r.circuit.gearShopFloor || e.floor == r.circuit.accessoryShopFloor) && w.sellResidentGear(e)) {
+		return true
+	}
+	if residentShopInterior(e) && e.floor != r.circuit.petShopFloor && w.sellResidentJunk(e) || w.dropResidentTownJunk(e) {
 		return true
 	}
 	if e.floor == r.circuit.petShopFloor && w.sellResidentPet(e) {

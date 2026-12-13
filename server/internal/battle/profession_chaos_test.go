@@ -1,6 +1,7 @@
 package battle
 
 import (
+	"math/rand/v2"
 	"slices"
 	"testing"
 
@@ -94,5 +95,93 @@ func TestProfessionChaosIncreasesPhysicalDodgeAfterTheCap(t *testing.T) {
 	}
 	if chaosDodges*100 < normalDodges*130 || chaosDodges*100 > normalDodges*150 {
 		t.Fatalf("incorrect dodge change: ordinary %d, chaos %d", normalDodges, chaosDodges)
+	}
+}
+
+func TestProfessionChaosDrawsRemainingTargetsTogether(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		seed uint64
+		hp   []int
+		want []int
+	}{
+		{"surviving targets", 17, []int{5000, 5000, 5000}, []int{10, 11, 11, 12, 11}},
+		{"stale targets", 17, []int{5000, 100, 5000}, []int{10, 11, 10, 10, 10}},
+		{"empty side", 17, []int{100}, []int{10}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := New(rnd(tc.seed))
+			a := &Fighter{Slot: 0, Player: true, Level: 1, HP: 500, Atk: 1000, Weapon: data.ItemSpear}
+			b.Add(a)
+			for i, hp := range tc.hp {
+				b.Add(&Fighter{Slot: SideOffset + i, Player: true, Level: 1, HP: hp, MaxHP: hp})
+			}
+			skill := data.ProfessionSkill{ID: 42}
+			var events []Event
+			b.useProfessionSkill(a, Command{Target: SideOffset, ProfessionSkill: &skill, ProfessionRank: 10}, &events)
+			var got []int
+			for _, e := range events {
+				if e.Kind == Attack {
+					got = append(got, e.Target)
+				}
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("attack targets %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+type chaosRandomSource struct {
+	*rand.PCG
+	draws int
+}
+
+func (s *chaosRandomSource) Uint64() uint64 {
+	s.draws++
+	return s.PCG.Uint64()
+}
+
+func TestProfessionChaosRedrawsPetAfterOwnerFlies(t *testing.T) {
+	const seed = 8
+	source := &chaosRandomSource{PCG: rand.NewPCG(seed, 7)}
+	b := New(rand.New(source))
+	a := &Fighter{Slot: 0, Player: true, Level: 1, HP: 500, Atk: 1000, Weapon: data.ItemSpear}
+	first := &Fighter{Slot: 10, Player: true, Level: 1, HP: 5000, MaxHP: 5000}
+	owner := &Fighter{Slot: 11, Player: true, Level: 1, HP: 100, MaxHP: 100}
+	pet := &Fighter{Slot: 16, Pet: true, Level: 1, HP: 5000, MaxHP: 5000}
+	for _, f := range []*Fighter{a, first, owner, pet} {
+		b.Add(f)
+	}
+	owner.ultimate = 10
+	skill := data.ProfessionSkill{ID: 42}
+
+	// Confirm that this seed queues the owner and then its pet after the opening hit.
+	probe := New(rnd(seed))
+	probeAttacker, probeTarget := *a, *first
+	probeAttacker.Atk = probeAttacker.Atk * 70 / 100
+	probe.attackOnce(&probeAttacker, &probeTarget, professionFirstHit(skill.Name), false)
+	options := b.professionChaosTargets(first.Side())
+	if len(options) != 3 || options[probe.randi(0, 2)] != owner || options[probe.randi(0, 2)] != pet {
+		t.Fatal("fixture must preselect the owner followed by its pet")
+	}
+
+	var events []Event
+	b.useProfessionSkill(a, Command{Target: first.Slot, ProfessionSkill: &skill}, &events)
+	var targets []int
+	for _, e := range events {
+		if e.Kind == Attack {
+			targets = append(targets, e.Target)
+		}
+	}
+	want := []int{first.Slot, owner.Slot, first.Slot}
+	if !slices.Equal(targets, want) || !owner.Flown || owner.ultimate != 0 || pet.HP != pet.MaxHP {
+		t.Errorf("wanted owner to fly and pet to be replaced: targets %v, owner flown %t, accumulated damage %d, pet HP %d",
+			targets, owner.Flown, owner.ultimate, pet.HP)
+	}
+	// The current owner recheck consumes one replacement draw (12 total).
+	// Keeping the preselected pet as GMSV does takes 11 in this fixture.
+	if source.draws != 12 {
+		t.Fatalf("RNG draws = %d, want 12 including the replacement", source.draws)
 	}
 }

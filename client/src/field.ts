@@ -10,6 +10,7 @@ import type { Connection } from "./net.ts";
 import type { ObjInfo, S2CEnterFloor, S2CMapData, NpcPos } from "./proto.gen.ts";
 import { loadFloor, saveFloor, type MapRecord } from "./mapcache.ts";
 import type { Quad } from "./renderer.ts";
+import { nameColorOf } from "./ui.ts";
 
 export const MOVE: [number, number][] = [[-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1]];
 export let STEP_MS = 260;     // 自己每走一格的时长；原版 260 ms（服务端最短 200 ms，留出余量），服务端按 rules.walkSpeed 缩放后在 EnterFloor.step 送来
@@ -38,6 +39,7 @@ export class Actor {
   trade = false; // 交易中（CHAR_ACTTRADE：交易、摆摊的买卖双方）
   vendor = "";  // 摆着的摊位名（CHAR_STREETVENDOR_OPEN，画在头上）
   mind = 0; mindAt = 0; // 心情图示（_MIND_ICON：动画编号；睡觉 / 咖啡 / 强调循环播，其余播一遍就消失）
+  nameColor = 0; // 名字颜色（FONT_PAL 下标；服务端按转生次数给，C 字串第 9 段）
 
   constructor(o: ObjInfo) {
     this.id = o.id; this.name = o.name; this.sprite = o.sprite; this.kind = o.kind; this.level = o.level;
@@ -45,6 +47,7 @@ export class Actor {
     this.leader = !!o.leader; this.battle = o.battle ?? 0; this.help = !!o.help; this.act = o.action ?? -1; this.family = o.family ?? "";
     this.trade = !!o.trade; this.vendor = o.vendor ?? "";
     this.mind = o.mind ?? 0; this.mindAt = performance.now();
+    this.nameColor = o.nameColor ?? 0;
   }
 
   stepMs = STEP_MS;   // 这一步要走多久：自己走是 STEP_MS；服务端代走（别人、队员、巴士）按两步之间收到的间隔，走得才连贯
@@ -219,6 +222,7 @@ export class Field {
   private pending = new Set<string>();
 
   self: Actor | null = null;
+  private selfNameColor = 0; // 自己名字的颜色（Status.nameColor：自己的转生次数）
   actors = new Map<number, Actor>();
   private blockingGround = new Map<number, number>();
   wantDir = -1;
@@ -233,7 +237,8 @@ export class Field {
   constructor(assets: Assets, net: Connection) {
     this.assets = assets;
     this.net = net;
-    net.on("Self", (m) => { this.self = new Actor({ id: m.id, kind: "player", name: m.name, sprite: m.sprite, x: 0, y: 0, dir: 0 }); });
+    net.on("Self", (m) => { this.self = new Actor({ id: m.id, kind: "player", name: m.name, sprite: m.sprite, x: 0, y: 0, dir: 0, nameColor: this.selfNameColor }); });
+    net.on("Status", (m) => { this.selfNameColor = m.nameColor ?? 0; if (this.self) this.self.nameColor = this.selfNameColor; });
     net.on("EnterFloor", (m) => this.enterFloor(m));
     net.on("MapData", (m) => this.mapData(m));
     net.on("NpcList", (m) => { this.npcLists.set(m.floor, m.npcs); this.npcPending.delete(m.floor); });
@@ -747,7 +752,9 @@ export class Field {
       let top = q ? q.y - 4 : ey - 70;
       if (a.vendor) top = Math.min(top, ey - 114); // 摆摊时名字挪到招牌上面
       if (a.kind === "item" || a.kind === "gold") continue; // 地上的道具与石币不标名字，滑鼠停着时显示在下方
-      if (a === s || this.showNames) labels.push({ x: ex, y: top, text: a.name, color: a === s ? "#ffe680" : a.kind === "npc" ? "#9fd3ff" : "#ffffff" });
+      // 名字颜色按转生次数（mouse.cpp：滑鼠停着时头上的名字用 itemNameColor，就是 C 字串第 9 段）：0 转白、1 黄、2 绿、3 青、4 红、5 紫、6 转淡蓝；
+      // NPC 一律白色，自己也按自己的转生次数（Status.nameColor）
+      if (a === s || this.showNames) labels.push({ x: ex, y: top, text: a.name, color: nameColorOf(a.nameColor) });
       // 家族名（character.cpp：别人的家族名在名字上方 13 像素，自己的不画）
       const fam = a !== s && a.family && this.showNames ? 16 : 0;
       if (fam) labels.push({ x: ex, y: top - fam, text: a.family, color: "#ffffff" });

@@ -40,6 +40,7 @@ type AssistScript struct {
 	FillGold    int               `json:"fillGold,omitempty"`
 	FillOrder   []string          `json:"fillOrder,omitempty"`
 	StartAnyway bool              `json:"startAnyway,omitempty"`
+	Progress    string            `json:"progress,omitempty"`
 }
 
 type AssistGap struct {
@@ -107,6 +108,7 @@ type ObjInfo struct {
 	Trade      bool   `json:"trade,omitempty"`
 	Vendor     string `json:"vendor,omitempty"`
 	Mind       int    `json:"mind,omitempty"`
+	NameColor  int    `json:"nameColor,omitempty"`
 }
 
 type NpcPos struct {
@@ -1219,6 +1221,7 @@ type Status struct {
 	Attrs                 []int                  `json:"attrs,omitempty"`
 	Hometown              int                    `json:"hometown,omitempty"`
 	Trans                 int                    `json:"trans,omitempty"`
+	NameColor             int                    `json:"nameColor,omitempty"`
 	Points                int                    `json:"points,omitempty"`
 	Detail                []string               `json:"detail,omitempty"`
 	ProfessionFieldSkills []ProfessionFieldSkill `json:"professionFieldSkills,omitempty"`

@@ -49,7 +49,7 @@ var gmMenu = []proto.GmItem{
 		Defaults: []string{"$earth", "$water", "$fire", "$wind"}, Hint: "每项 0..10，加起来不超过 10"},
 	{Group: "角色", Cmd: "/charm", Name: "设定魅力", Args: []string{"魅力"}, Kinds: []string{""}, Defaults: []string{"100"}, Hint: "0..100"},
 	{Group: "角色", Cmd: "/dp", Name: "设定 DP", Args: []string{"DP"}, Kinds: []string{""}, Defaults: []string{"1000"}},
-	{Group: "角色", Cmd: "/trans", Name: "设定转生", Args: []string{"转生次数"}, Kinds: []string{"opt:0|1|2|3|4|5"}, Defaults: []string{"0"}, Hint: "只改转生次数（影响石币上限、骑乘等），不重算数值"},
+	{Group: "角色", Cmd: "/trans", Name: "设定转生", Args: []string{"转生次数"}, Kinds: []string{"opt:0|1|2|3|4|5|6"}, Defaults: []string{"0"}, Hint: "只改转生次数（影响石币上限、骑乘、名字颜色等），不重算数值"},
 	{Group: "角色", Cmd: "/tensei", Name: "转生", Hint: "照精灵王的算法转生一次（要 80 级、不到 6 转）：重算基本状态、清任务旗标、变回 1 级；不收宠物、不送宠物、不传送"},
 	{Group: "角色", Cmd: "/luck", Name: "设定运气", Args: []string{"运气"}, Kinds: []string{"opt:1|2|3|4|5"}, Defaults: []string{"5"}, Hint: "影响会心、捕获等（原版每个游戏日重抽）"},
 	{Group: "角色", Cmd: "/hp", Name: "设定耐久力", Args: []string{"HP"}, Kinds: []string{""}, Defaults: []string{"1"}, Hint: "现在的 HP（不超过最大值），测补血用"},
@@ -514,11 +514,12 @@ func (w *World) gmCommand(e *entity, text string) bool {
 		changed()
 		reply("DP 设为 %d", n)
 	case "/trans":
-		n := num(1, 0, 5)
+		n := num(1, 0, transMax)
 		if bad {
 			return usage()
 		}
 		c.Trans = n
+		w.broadcastPlayerLevel(e) // CHAR_CHAT_DEBUG_setTrans：改完送 C 给周围的人（名字颜色跟着转生次数）
 		changed()
 		reply("转生次数设为 %d（只改次数，要照原版重算请用 /tensei）", n)
 	case "/tensei":

@@ -242,6 +242,7 @@ func (w *World) startBattleEncounter(e *entity, enemies []*battle.Fighter, npc *
 			}
 		}
 		w.observeResidentPracticeBattle(e, area.Index, enemies)
+		noteResidentTrainingRideBattle(room.members)
 	}
 	b.CanCapture = func(a, d *battle.Fighter) bool { m := room.member(a.Slot); return m != nil && w.canCapture(m, d) }
 	b.NoAbduct = npc != nil || onEnd != nil         // BATTLE_Abduct：有 WinFunc 的战斗带不走人
@@ -291,7 +292,9 @@ func (w *World) joinRoom(room *battleRoom, m *entity, slot int) {
 		if r == nil || !w.aiActors.adaptiveTraining {
 			chooseAIActorBattlePet(m.pets, r != nil)
 		} else if (r.script == nil || !r.script.battleChosen) && !w.selectResidentBrudePet(m, room.npc) {
+			r.petChoiceRoom = room // choose for this battle's area, not the tile the resident joins from (#652)
 			w.improveResidentBattlePet(m)
+			r.petChoiceRoom = nil
 		}
 		w.removeAIActorPet(m)
 	}
@@ -1058,6 +1061,9 @@ func (w *World) endMember(e *entity, win int) string {
 		} else if w.aiActors.adaptiveTraining && !pvp {
 			w.creditResidentUnmeasuredBattle(e, res, rawExp, levelBeforeFight)
 		}
+		if r.training.start.IsZero() {
+			w.noteResidentBBSFieldBattle(e, ft.room, res, levelBeforeFight, dead, loss.PetDowns)
+		}
 		if w.aiActors.adaptiveTraining {
 			w.observeResidentOneXP(e, ft.room.practiceArea, rawExp, res.Result)
 			if trial, area := r.training.abuTrial, ft.room.practiceArea; trial != nil && !trial.onWayHome &&
@@ -1302,7 +1308,7 @@ func (w *World) statusOf(e *entity) *proto.Status {
 	return &proto.Status{Name: c.Name, Face: c.Face, Level: c.Level, Exp: c.Exp, NextExp: next,
 		HP: hp, MaxHp: s.MaxHP, Mp: min(c.MP, s.MaxMP), MaxMp: s.MaxMP, Atk: s.Atk, Def: s.Def, Agi: s.Quick,
 		Charm: s.Charm, DP: c.DP, Vital: c.Vital, Str: c.Str, Tgh: c.Tgh, Dex: c.Dex,
-		Attrs: s.Attr[:], Hometown: c.Hometown, Trans: c.Trans,
+		Attrs: s.Attr[:], Hometown: c.Hometown, Trans: c.Trans, NameColor: transNameColor(c.Trans),
 		Points: c.Points, Detail: w.charDetail(e, s), ProfessionFieldSkills: w.professionFieldOptions(e)}
 }
 

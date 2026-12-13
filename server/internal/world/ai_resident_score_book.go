@@ -56,6 +56,7 @@ const (
 	scoreOverdue    = "欠款逾期"
 	scoreRenege     = "交易反悔"
 	scoreNoShow     = "失约"
+	scorePost       = "发帖" // forum post base and votes (#525)
 )
 
 var residentRepeatKinds = map[string]bool{

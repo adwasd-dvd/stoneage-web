@@ -12,6 +12,10 @@ export const FONT = {
   WHITE: "#ffffff", AQUA: "#00ffff", PURPLE: "#ff00ff", BLUE: "#4848fa", YELLOW: "#ffea39",
   GREEN: "#a0f43a", RED: "#b53817", GRAY: "#a0a0a4", BLUE2: "#a6caf0", GREEN2: "#c0dcc0",
 };
+/** 原版文字调色 FONT_PAL_0..9 的顺序（服务端送的颜色下标：聊天文字、名字颜色） */
+export const FONT_PAL = [FONT.WHITE, FONT.AQUA, FONT.PURPLE, FONT.BLUE, FONT.YELLOW, FONT.GREEN, FONT.RED, FONT.GRAY, FONT.BLUE2, FONT.GREEN2];
+/** 服务端送的名字颜色下标（ObjInfo / Status 的 nameColor，按转生次数）换成颜色；没送或超出范围是白色 */
+export const nameColorOf = (i: number | undefined): string => FONT_PAL[i ?? 0] ?? FONT.WHITE;
 // 原版系统色（directdraw.h SYSTEM_PAL_*，属性条等用）
 export const SYS = { GREEN: "#00ff00", GREEN2: "#008000", AQUA: "#00ffff", AQUA2: "#008080", RED: "#ff0000", RED2: "#800000", YELLOW: "#ffff00", YELLOW2: "#808000", BLACK: "#000000" };
 
@@ -62,6 +66,8 @@ export class Ui {
   private hot = "";     // 上一帧鼠标下最上层的元素
   private clickHot = ""; // 本帧要触发点击的元素
   bottomLine = "";      // 原版 ShowBottomLineString：画面左下角的说明文字
+  // 说明文字的颜色（mouse.cpp：滑鼠停在人物 / 宠物上时用它的名字颜色）；只在 bottomLine 还是 text 那句时生效，被别的说明盖掉就回到白色
+  bottomTint: { text: string; color: string } | null = null;
   // 这一帧点到了看得见的按钮（图、可点的字、会亮框的热区；窗口底图那种不亮框的不算）：主程序在帧末放点击声（SE 217）
   clickSound = false;
   private interactive = new Set<string>();
@@ -81,6 +87,7 @@ export class Ui {
     this.clickHot = this.mouse.clicked ? this.hot : "";
     this.quads = []; this.texts = []; this.boxes = []; this.hits = []; this.pics = [];
     this.bottomLine = "";
+    this.bottomTint = null;
     this.clickSound = false;
     this.interactive.clear();
   }
@@ -96,7 +103,7 @@ export class Ui {
   /** 帧末：算出鼠标下最上层的元素，供下一帧判定悬停与点击 */
   end() {
     this.hot = this.hitAt(this.mouse.x, this.mouse.y);
-    if (this.bottomLine) this.text(8, this.bottomLineY, this.bottomLine, FONT.WHITE);
+    if (this.bottomLine) this.text(8, this.bottomLineY, this.bottomLine, this.bottomTint?.text === this.bottomLine ? this.bottomTint.color : FONT.WHITE);
     this.bottomLineY = 580;
     if (this.debug) for (const h of this.hits) if (h.id !== "modal-block") this.box(h.x1, h.y1, h.x2, h.y2, "#ff00ff", false);
     this.mouse.clicked = false;

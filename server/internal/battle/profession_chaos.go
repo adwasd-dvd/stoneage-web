@@ -27,12 +27,26 @@ func (b *Battle) useProfessionChaos(a, target *Fighter, c Command, ev *[]Event) 
 	a.Atk = a.Atk * 70 / 100
 	a.showProfessionModifier(38, -30, ev)
 	*ev = append(*ev, first)
-	for i := 1; i < strikes && a.Alive(); i++ {
-		options := b.professionChaosTargets(target.Side())
-		if len(options) == 0 {
+	side := target.Side()
+	var followUps [4]*Fighter
+	for i := range followUps[:strikes-1] {
+		if !a.Alive() {
 			break
 		}
-		other := options[b.randi(0, len(options)-1)]
+		// Draw the whole remaining sequence before rolling any of its attacks.
+		// As in battle_event.c:8351–8402, redraw the remaining sequence
+		// when a target becomes stale. See validProfessionChaosTarget
+		// for the eligibility checks and the difference from GMSV.
+		if !b.validProfessionChaosTarget(followUps[i]) {
+			options := b.professionChaosTargets(side)
+			if len(options) == 0 {
+				break
+			}
+			for j := i; j < strikes-1; j++ {
+				followUps[j] = options[b.randi(0, len(options)-1)]
+			}
+		}
+		other := followUps[i]
 		e, _ := b.attackOnce(a, other, opts, false)
 		e.ActorMP, e.Shoot = a.MP, 0
 		(*ev)[len(*ev)-1].Combo = true
@@ -43,22 +57,27 @@ func (b *Battle) useProfessionChaos(a, target *Fighter, c Command, ev *[]Event) 
 func (b *Battle) professionChaosTargets(side int) []*Fighter {
 	var options []*Fighter
 	for slot := side * SideOffset; slot < (side+1)*SideOffset; slot++ {
-		f := b.F[slot]
-		if !f.Alive() || f.hidden {
-			continue
+		if f := b.F[slot]; b.validProfessionChaosTarget(f) {
+			options = append(options, f)
 		}
-		if f.Pet {
-			// CHAR_WORKULTIMATE stores accumulated damage. Use the pet's
-			// actual owner slot for both selection and revalidation.
-			if slot%SideOffset < SideOffset/2 {
-				continue
-			}
-			owner := b.F[slot-SideOffset/2]
-			if owner == nil || owner.ultimate == 0 {
-				continue
-			}
-		}
-		options = append(options, f)
 	}
 	return options
+}
+
+func (b *Battle) validProfessionChaosTarget(f *Fighter) bool {
+	if !f.Alive() || f.hidden || b.F[f.Slot] != f {
+		return false
+	}
+	if !f.Pet {
+		return true
+	}
+	if f.Slot%SideOffset < SideOffset/2 {
+		return false
+	}
+	// CHAR_WORKULTIMATE stores accumulated damage. We check the pet's owner
+	// both when drawing candidates and before each strike. The strike-time
+	// check intentionally differs from GMSV: its i-5 lookup does not
+	// effectively recheck the owner (issue #567).
+	owner := b.F[f.Slot-SideOffset/2]
+	return owner != nil && owner.ultimate != 0
 }

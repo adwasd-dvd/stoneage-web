@@ -120,6 +120,13 @@ func main() {
 		log.Error("log 要是 debug / info / warn / error", "log", cfg.Log)
 		os.Exit(1)
 	}
+	saveLock, err := lockSave(cfg.DB)
+	if err != nil {
+		log.Error("无法独占游戏存档", "err", err)
+		os.Exit(1)
+	}
+	defer saveLock.Close()
+
 	rules, _ := cfg.Rules.world() // loadConfig 检查过了
 	log.Info("设定", "file", cfgPath, "addr", cfg.Addr, "gms", cfg.GMs, "maxChars", cfg.MaxChars, "rules", fmt.Sprintf("%+v", cfg.Rules))
 	start := time.Now()
@@ -323,6 +330,12 @@ func main() {
 				// downs count in the retry probe (#570 replays).
 				if os.Getenv("STONEAGE_AI_DANGER_RETRY") == "1" {
 					w.EnableResidentDangerRetry()
+				}
+				// The resident work ledger (#615): off by default; shadow
+				// keeps the books only, on also resumes interrupted work.
+				if err := w.EnableResidentWorkLedger(os.Getenv("STONEAGE_AI_LEDGER")); err != nil {
+					log.Error("居民台账开关无效", "err", err)
+					os.Exit(1)
 				}
 				if path := os.Getenv("STONEAGE_AI_RESIDENT_SCRIPT_CATALOG"); path != "" {
 					if entrances, err := w.LoadResidentScriptTravel(path); err != nil {
