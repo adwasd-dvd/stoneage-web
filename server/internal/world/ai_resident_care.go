@@ -150,13 +150,18 @@ func (w *World) stepResidentCare(e *entity, run *residentSharedAssist) bool {
 	return used
 }
 
+// Check readiness before reserving a trial as well as before starting the run.
+func (r *aiResident) canStartSupply(now time.Time) bool {
+	return r.sharedAssist == nil && !now.Before(r.nextSupplyRetry)
+}
+
 // holdResidentSupply runs the shared resupply script (supply_scripts.go) for
 // an order the resident's planner decided. onBought follows each purchase
 // and onFail a run that did not finish, after the resident's own notes.
 func (w *World) holdResidentSupply(e *entity, lines []supplyLine, goal string,
 	onBought func(w *World, e *entity, line supplyLine, spent int), onFail func(w *World, e *entity, detail string), source ...*activities.Script) bool {
 	r, now := e.aiActor.resident, w.now()
-	if r.sharedAssist != nil || len(lines) == 0 || now.Before(r.nextSupplyRetry) {
+	if len(lines) == 0 || !r.canStartSupply(now) {
 		return false
 	}
 	var program *activities.Script
