@@ -70,6 +70,9 @@ type ScriptHelpStatus struct {
 }
 
 type assistHelpRequest struct {
+	route     activities.Route
+	goal      aiWaypoint
+	from      assistRoutePoint
 	stats     *ScriptHelpStats
 	plan      assistHelpPlan
 	deadline  time.Time
@@ -346,6 +349,8 @@ func (w *World) applyAssistHelp(e *entity, task *playerAssistTask, q *assistHelp
 	if !slices.Contains(q.plan.Options, q.choice) || !q.plan.matches(w.assistHelpPlan(e, task)) {
 		return false
 	}
+	q.from = assistRoutePoint{e.floor, e.x, e.y}
+	q.route, q.goal = task.route, task.goal
 	switch q.choice {
 	case "retry":
 		// Recompute the path while keeping the cursor on the blocked route.
@@ -461,12 +466,32 @@ func (s *assistHelpState) advance() {
 
 // Called only after an actual movement by the script executor, including
 // paced steps between regular ticks. Never infer progress from a later tick.
-func (task *playerAssistTask) helpMoved(e *entity, route activities.Route, goal aiWaypoint, floor int) {
+func (task *playerAssistTask) helpMoved(e *entity, route activities.Route, goal aiWaypoint, from assistRoutePoint) {
 	q := task.help.progress
 	if q == nil {
 		return
 	}
+	if q.from != from {
+		task.help.progress = nil
+		return
+	}
+	q.from = assistRoutePoint{e.floor, e.x, e.y}
+	floor := from.Floor
 	c := q.plan.Checkpoint
+	// A path retry targets the exact navigation goal, including intermediate
+	// checkpoints before a later warp and the approach to an NPC.
+	if q.plan.Failure == assistReasonPath {
+		if !samePlayerAssistRoute(q.route, route) || goal != q.goal || c.Floor != floor ||
+			c != task.help.checkpoint {
+			task.help.progress = nil
+			return
+		}
+		if goal.exitFloor != 0 && e.floor == goal.exitFloor && floor != e.floor ||
+			goal.exitFloor == 0 && floor == e.floor && goal.reached(e.x, e.y) {
+			task.help.advance()
+		}
+		return
+	}
 	if t := task.training; t != nil {
 		d := t.destination
 		if c.Script != playerTrainingID(d) {
@@ -474,7 +499,7 @@ func (task *playerAssistTask) helpMoved(e *entity, route activities.Route, goal 
 			return
 		}
 		if c.Step < 0 && c.Action == "" {
-			if playerAssistTransport(d) && d.floor == e.floor && d.anchor.reached(e.x, e.y) &&
+			if route.Action == activities.RouteWalk && route.At == (activities.Point{d.anchor.x, d.anchor.y}) && playerAssistTransport(d) && d.floor == e.floor && d.anchor.reached(e.x, e.y) &&
 				(q.plan.Map != d.floor || !d.anchor.reached(q.plan.At[0], q.plan.At[1])) {
 				task.help.advance()
 			}

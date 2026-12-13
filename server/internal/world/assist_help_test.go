@@ -465,3 +465,26 @@ func TestScriptHelpActivityWalkMovesPastCheckpointOnce(t *testing.T) {
 		}
 	})
 }
+
+func TestScriptHelpPathGoalBeforeWarpOrNPC(t *testing.T) {
+	for _, action := range []string{"walk", "gate", "buy", "vehicle"} {
+		t.Run(action, func(t *testing.T) {
+			route := activities.Route{Floor: 100, Action: action, To: 200, At: activities.Point{30, 30}, Checkpoints: []activities.Point{{10, 10}}}
+			goal := aiWaypoint{x: 10, y: 10}
+			start := assistRoutePoint{100, 9, 10}
+			var stats ScriptHelpStats
+			task := &playerAssistTask{}
+			task.help.checkpoint = assistHelpCheckpoint{Floor: 100, Action: action, Target: route.At, TargetFloor: route.To}
+			q := &assistHelpRequest{stats: &stats, goal: goal, route: route, from: start}
+			q.plan.Checkpoint = task.help.checkpoint
+			q.plan.Failure = assistReasonPath
+			task.help.progress = q
+			e := &entity{floor: 100, x: 10, y: 10}
+			task.helpMoved(e, route, goal, start)
+			task.helpMoved(e, route, goal, start)
+			if stats.Advanced != 1 {
+				t.Errorf("path goal %+v", stats)
+			}
+		})
+	}
+}

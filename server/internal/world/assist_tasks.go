@@ -935,7 +935,7 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 	_, portal := w.game.WarpAt(floor, nx, ny)
 	w.movePlayer(e, x, y, dir)
 	if e.floor != floor || e.x != x || e.y != y {
-		task.helpMoved(e, route, goal, floor)
+		task.helpMoved(e, route, goal, assistRoutePoint{floor, x, y})
 		if portal && paced {
 			task.path = nil
 		} else {
