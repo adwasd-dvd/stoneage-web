@@ -389,6 +389,7 @@ func (w *World) fillOrderText(order []supplyLine) []string {
 // gapFollowUp is what a fill order hands back to when it ends: a paused
 // task to continue, or a start to make.
 type gapFollowUp struct {
+	help     *assistHelpRequest
 	resume   *playerAssistTask
 	start    *proto.AssistTaskControl
 	returnTo *assistRoutePoint

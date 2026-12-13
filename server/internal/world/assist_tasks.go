@@ -541,6 +541,12 @@ func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
 				w.recordAIProfile(e.aiActor, "脚本求助补给回执", reason)
 			}
 			w.afterGapFill(e, task.after, state, reason)
+			if q := task.after.help; q != nil && q.stats != nil && task.care.supply.spent == q.plan.FillGold {
+				q.stats.Executed++
+				if original := task.after.resume; state == "done" && e.assistTask == original && original.state == "running" {
+					original.help.progress = q
+				}
+			}
 		}
 		if !task.residentUntil.IsZero() {
 			if state == "done" {
@@ -731,7 +737,15 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 			w.pausePlayerAssistForItem(e, activities.ContractItem{Name: fmt.Sprintf("feather:%d", route.To)}, "缺少到目的地的羽毛")
 			return
 		}
+		q := task.help.progress
+		task.help.progress = nil
+		if q != nil && (q.plan.Checkpoint != w.assistHelpCheckpoint(e, task) || e.floor == route.To) {
+			q = nil
+		}
 		w.useWarp(e, slot, w.itemDef(item))
+		if q != nil && e.floor == route.To {
+			q.stats.Advanced++
+		}
 		if e.floor != route.To {
 			w.pausePlayerAssistTask(e, "原生羽毛未能到达预定地点")
 		}

@@ -267,6 +267,12 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	d := t.destination
 	transport := playerAssistTransport(d)
 	if transport && d.craft == nil && e.floor == d.floor && d.anchor.reached(e.x, e.y) {
+		// A pause before route selection has no numbered step. Require
+		// actual arrival from outside the destination on this same task.
+		if q := task.help.progress; q != nil && q.plan.Checkpoint.Step < 0 && q.plan.Checkpoint.Script == playerTrainingID(d) &&
+			(q.plan.Map != d.floor || !d.anchor.reached(q.plan.At[0], q.plan.At[1])) {
+			q.stats.Advanced++
+		}
 		w.finishPlayerAssistTask(e, "done", "已到站")
 		return
 	}
@@ -405,6 +411,20 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		}
 	}
 	t.step = index
+	// Route selection can jump to a nearer step. Only the executor advancing
+	// the exact blocked cursor is evidence of progress.
+	if q := task.help.progress; q != nil && q.plan.Checkpoint.Step >= 0 {
+		if index < 0 || q.plan.Checkpoint != w.assistHelpCheckpoint(e, task) {
+			task.help.progress = nil
+		} else {
+			defer func() {
+				if task.help.progress == q && t.step == index+1 {
+					q.stats.Advanced++
+					task.help.progress = nil
+				}
+			}()
+		}
+	}
 	label := nativeRouteStepLabel(step, index)
 	if label == "" {
 		label = "前往练级点"

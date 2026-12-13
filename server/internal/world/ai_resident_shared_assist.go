@@ -156,6 +156,9 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 	if w.stepResidentAssistHelp(e, run.task) {
 		return true
 	}
+	if q := run.task.help.request; q != nil && q.stats != nil {
+		q.stats.Handback++
+	}
 	r.sharedAssistHandback = residentSharedAssistHandback{id: run.id, reason: result.Reason, at: now}
 	w.cancelResidentSharedAssist(e, run, why+"，交回计划层："+result.Detail)
 	return false

@@ -91,6 +91,10 @@ func TestScriptHelpPlayerPreviewsThenContinuesOriginal(t *testing.T) {
 	}
 	w.Do(func() {
 		e := w.players[id]
+		w.settleAssistHelp(e, original, original.help.request, "fill", false)
+		if got := w.aiActors.scriptHelp; got != (ScriptHelpStatus{Player: ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1}}) || original.help.request.previewID != preview.PreviewID {
+			t.Errorf("duplicate preview changed request %+v", got)
+		}
 		if e.assistTask != original || e.char.Gold != 100000 {
 			t.Fatal("preview spent gold or replaced the script")
 		}
@@ -124,6 +128,9 @@ func TestScriptHelpPlayerPreviewsThenContinuesOriginal(t *testing.T) {
 			*now = now.Add(time.Second)
 			e.stepTokens = StepBurst
 			w.tickPlayerAssistTasks()
+		}
+		if got := w.aiActors.scriptHelp; got != (ScriptHelpStatus{Player: ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Executed: 1, Advanced: 1}}) {
+			t.Errorf("player progress %+v checkpoint %+v", got, facts.Checkpoint)
 		}
 		if original.result().State != assistTaskCompleted {
 			t.Fatalf("the resumed script must reach its native destination: %+v", original.result())
@@ -370,4 +377,36 @@ func TestScriptHelpResidentDoesNotBypassMissingItemsOrNPCConditions(t *testing.T
 			})
 		})
 	}
+}
+
+func TestScriptHelpCancelledPreviewCannotSpend(t *testing.T) {
+	w, _, id, program, _ := gapPlayer(t, "cancel-help")
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: program.ID, Action: "start"})
+	var m scriptHelpModel
+	var cmd proto.AssistHelp
+	w.Do(func() {
+		m = useTestScriptHelp(w, t.Context())
+		e := w.players[id]
+		w.pausePlayerAssistForItem(e, villageFeather, "missing")
+		cmd.PauseID = e.assistTask.help.pauseID
+	})
+	w.AssistHelp(id, cmd)
+	nextScriptHelpFacts(t, m)
+	m.reply <- `{"goal":"fill"}`
+	waitActorCondition(t, w, func() bool {
+		q := w.players[id].assistTask.help.request
+		return q != nil && q.previewID != ""
+	})
+	w.Do(func() {
+		e := w.players[id]
+		cmd.PreviewID = e.assistTask.help.request.previewID
+		w.cancelAssistTask(e, e.assistTask)
+	})
+	w.AssistHelp(id, cmd)
+	w.Do(func() {
+		e := w.players[id]
+		if got := w.aiActors.scriptHelp.Player; got != (ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1}) || e.assistTask != nil || e.char.Gold != 100000 {
+			t.Errorf("cancelled preview %+v", got)
+		}
+	})
 }

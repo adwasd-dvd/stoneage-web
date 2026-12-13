@@ -305,6 +305,7 @@ type ResidentWorldStatus struct {
 	StallProposals    uint64  `json:"stall_proposals"`
 	// ModelUsage counts model calls and tokens per kind, in total and for
 	// the current UTC day (#608).
+	ScriptHelp        ScriptHelpStatus           `json:"script_help"`
 	ModelUsage        ResidentModelUsageStatus   `json:"model_usage"`
 	ExchangeDay       string                     `json:"exchange_day,omitempty"`
 	ExchangesToday    map[string]int             `json:"exchanges_today,omitempty"`
@@ -444,6 +445,7 @@ func (w *World) ResidentStatusUnder(hostLimit int, memoryPressure bool) (status 
 			StallProposals: w.aiActors.stallProposals, StallModelMetered: w.aiActors.stallModelMetered,
 			StallInputTokens: w.aiActors.stallModelInput, StallOutputTokens: w.aiActors.stallModelOutput,
 			WaitEscalations: w.aiActors.waitEscalations, ModelUsage: w.aiActors.modelUsage.snapshot(now),
+			ScriptHelp:    w.aiActors.scriptHelp,
 			PetFusion:     w.aiActors.fusion.snapshot(),
 			MeasuredSpots: w.aiActors.spotDiagSnapshot(),
 			Summons:       w.aiActors.summons, SparringResidents: len(w.aiActors.sparring),
