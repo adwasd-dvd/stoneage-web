@@ -188,6 +188,8 @@ func TestScriptHelpResidentRetriesNativeStepAndDeduplicates(t *testing.T) {
 		now = w.now()
 		w.now = func() time.Time { return now }
 		w.aiActors.workLedger = residentLedgerOn
+		w.aiActors.adaptiveTraining = true
+		w.EnableResidentLedgerModel()
 		p.resident.workLedger = &residentWorkLedger{Life: e.char.ID}
 		m = useTestScriptHelp(w, t.Context())
 		if !w.startResidentSharedAssist(e, program.ID, program.Title) {
@@ -264,6 +266,8 @@ func TestScriptHelpResidentBuysOnceForRepeatedGap(t *testing.T) {
 		prepareSharedAssistResident(w, e)
 		e.char.Gold = startingGold
 		w.aiActors.workLedger = residentLedgerOn
+		w.aiActors.adaptiveTraining = true
+		w.EnableResidentLedgerModel()
 		p.resident.workLedger = &residentWorkLedger{Life: e.char.ID}
 		m = useTestScriptHelp(w, t.Context())
 		if !w.startResidentSharedAssist(e, program.ID, program.Title) {
@@ -325,6 +329,8 @@ func TestScriptHelpResidentDoesNotBypassMissingItemsOrNPCConditions(t *testing.T
 				p, actor, program := sharedAssistResidentFixture(t, w)
 				e = actor
 				w.aiActors.workLedger = residentLedgerOn
+				w.aiActors.adaptiveTraining = true
+				w.EnableResidentLedgerModel()
 				p.resident.workLedger = &residentWorkLedger{Life: e.char.ID}
 				m = useTestScriptHelp(w, t.Context())
 				if !w.startResidentSharedAssist(e, program.ID, program.Title) {

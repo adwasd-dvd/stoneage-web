@@ -284,7 +284,7 @@ func (w *World) settleAssistHelp(e *entity, task *playerAssistTask, q *assistHel
 		}
 	}
 	if e.aiActor != nil {
-		if confirmable && w.residentLedgerMode() == residentLedgerOn && q.ledger != nil &&
+		if confirmable && w.residentLedgerPlannerEnabled() && q.ledger != nil &&
 			e.aiActor.resident.workLedger == q.ledger && !q.ledger.fromPreviousLife(e) && w.applyAssistHelp(e, task, q) {
 			w.recordAIProfile(e.aiActor, "脚本求助回执", detail)
 			return
@@ -333,7 +333,7 @@ func (w *World) applyAssistHelp(e *entity, task *playerAssistTask, q *assistHelp
 
 // Used only where the resident would otherwise hand the paused script back.
 func (w *World) stepResidentAssistHelp(e *entity, task *playerAssistTask) bool {
-	if w.residentLedgerMode() != residentLedgerOn || e.assistTask != task || task.help.pauseID == "" {
+	if !w.residentLedgerPlannerEnabled() || e.assistTask != task || task.help.pauseID == "" {
 		return false
 	}
 	l := e.aiActor.resident.workLedger
