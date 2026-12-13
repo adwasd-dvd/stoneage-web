@@ -118,11 +118,15 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 					}
 					now = now.Add(residentTick)
 					run := profile.resident.script
+					pc := run.pc
 					resident.stepTokens = StepBurst
 					w.stepResidentScript(resident)
 					if profile.resident.script == nil && residentTick == 500*time.Millisecond {
 						// Expiry finishes the trial without saving a resumable interruption.
 						last := profile.history[len(profile.history)-1]
+						if pc == 0 || run.pc != pc {
+							t.Errorf("deadline changed or reset cursor: %d -> %d", pc, run.pc)
+						}
 						t.Logf("deadline at %d (%d,%d), pc=%d line=%d", resident.floor, resident.x, resident.y, run.pc, run.script.Line(run.pc))
 						if !now.Equal(run.expires) || last.Kind != "脚本暂停" || !strings.Contains(last.Text, "本次脚本时段结束") || profile.resident.scriptCheckpoint != nil || w.resumeResidentScript(resident) {
 							t.Error("expected deadline pause without a saved checkpoint")
