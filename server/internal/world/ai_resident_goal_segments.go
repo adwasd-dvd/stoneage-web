@@ -198,12 +198,14 @@ func (w *World) prepareResidentGoalTraining(e *entity, d residentTrainingDestina
 					}
 					e.goalDrops = nil
 					if reason != assistReasonBagFull {
+						e.aiActor.resident.sharedGoalRetry = w.now().Add(residentGoalRetry)
 						return false, false
 					}
 				}
 				if w.stepResidentBagRemedy(e, 1) {
 					return false, true
 				}
+				e.aiActor.resident.sharedGoalRetry = w.now().Add(residentGoalRetry)
 				w.recordAIProfile(e.aiActor, "目标段准备", d.name+" · 地上满了，附近无法挪步")
 				return false, false
 			}

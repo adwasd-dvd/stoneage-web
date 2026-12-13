@@ -1,10 +1,12 @@
 package world
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/data"
 )
 
@@ -525,5 +527,50 @@ func TestResidentBagBeforeAssistReturnsAfterSideStep(t *testing.T) {
 	})
 	if w.Panics() != 0 {
 		t.Fatal("preparation panicked")
+	}
+}
+
+func TestResidentGoalBlockedDropRetriesLater(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		p, e := goalSegmentResident(t, w, 2000, 61, 59)
+		w.EnableResidentGoalSegments()
+		fillResidentBagWithJunk(t, w, e, 0)
+		p.resident.nextSupplyRetry = w.now().Add(time.Hour)
+		for x := e.x - 2; x <= e.x+2; x++ {
+			for y := e.y - 2; y <= e.y+2; y++ {
+				if w.tileFree(e.floor, x, y, "item", "gold") {
+					w.putGround(e.floor, x, y, "gold", "gold", 0, &ground{gold: 1})
+				}
+			}
+		}
+		d := abuSixthFloorDestination(t, w)
+		route := *d.script
+		d.script = &route
+		route.Steps = slices.Clone(route.Steps)
+		step := &route.Steps[0]
+		route.MinFreeBag = 0
+		step.Floor, step.Action, step.To = e.floor, activities.RouteUseFeather, 1000
+		for range 2 {
+			w.startResidentGoalTraining(e, d)
+		}
+		count := 0
+		for _, entry := range p.history {
+			if strings.Contains(entry.Text, "地上满了，附近无法挪步") {
+				count++
+			}
+		}
+		if count != 1 || !w.now().Before(p.resident.sharedGoalRetry) {
+			t.Errorf("blocked feather purchase: messages=%d obstruction=%s", count, w.playerTrainingBlock(e, d))
+		}
+		p.resident.sharedGoalRetry = time.Time{}
+		route.MinFreeBag = 1
+		step.Action, step.Item = activities.RouteUseTicket, 23041
+		if w.startResidentGoalTraining(e, d) || e.goalDrops != nil || !w.now().Before(p.resident.sharedGoalRetry) {
+			t.Error("missing ticket after deferred cleanup should cancel drops and delay retry")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("blocked cleanup panicked")
 	}
 }
