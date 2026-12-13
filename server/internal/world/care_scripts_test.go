@@ -133,9 +133,12 @@ func TestPlayerCharmCatalogFirstFeeBoundary(t *testing.T) {
 		exChar(w, id, func(e *entity) {
 			e.char.Level, e.char.Charm, e.char.Trans, e.char.Gold = 1, 60, 0, balance
 			if w.careStylist(w.fishingResidentCircuit()) == nil || charmCost(&e.char) != 200 {
-				t.Fatal("fixture must have a stylist and a native first fee of 200")
+				t.Error("fixture must have a stylist and a native first fee of 200")
 			}
 		})
+		if t.Failed() {
+			return
+		}
 		client.take()
 		w.AssistCatalog(id)
 		exChar(w, id, func(e *entity) {
@@ -150,45 +153,50 @@ func TestPlayerCharmCatalogFirstFeeBoundary(t *testing.T) {
 				}
 			}
 			if entry.ID != charmCareScript.ID {
-				t.Fatal("charm script missing from catalog")
+				t.Error("charm script missing from catalog")
+				return
 			}
 			command := proto.AssistTaskControl{ID: entry.ID, GoldLimit: 200}
 			if balance == 199 {
 				const reason = "美容一次需要 200 石币，还缺 1 石币"
 				if entry.Reason != reason || len(entry.Missing) != 1 || entry.Missing[0] != reason || entry.GoldBudget != 0 {
-					t.Fatalf("wrong catalog prerequisite at 199: %+v", entry)
+					t.Errorf("wrong catalog prerequisite at 199: %+v", entry)
 				}
 				command.ConfirmGold = true
 				if _, result := w.startAssistTask(e, command); result.Reason != assistReasonBudget {
-					t.Fatalf("confirmed request above current balance must fail: %+v", result)
+					t.Errorf("confirmed request above current balance must fail: %+v", result)
 				}
 			} else {
 				if entry.Reason != "" || len(entry.Missing) != 0 || entry.GoldBudget != 200 {
-					t.Fatalf("wrong catalog quote at 200: %+v", entry)
+					t.Errorf("wrong catalog quote at 200: %+v", entry)
 				}
 				if _, result := w.startAssistTask(e, command); result.Reason != assistReasonBudget {
-					t.Fatalf("unconfirmed request must fail: %+v", result)
+					t.Errorf("unconfirmed request must fail: %+v", result)
 				}
 				if e.char.Gold != balance || e.char.Charm != 60 {
-					t.Fatal("unconfirmed start changed balance or charm")
+					t.Error("unconfirmed start changed balance or charm")
 				}
 				command.ConfirmGold = true
 				task, result := w.startAssistTask(e, command)
 				if task == nil || result.State != assistTaskRunning || task.goldRemaining != 200 {
-					t.Fatalf("confirmed native quote must start: %+v", result)
+					t.Errorf("confirmed native quote must start: %+v", result)
+					return
 				}
 				now := w.now()
 				w.now = func() time.Time { return now }
 				runCareTask(t, w, e, &now)
 				if task.result().State != assistTaskCompleted || e.char.Gold != 0 || e.char.Charm != 65 {
-					t.Fatalf("exact fee must buy one native treatment: %+v", task.result())
+					t.Errorf("exact fee must buy one native treatment: %+v", task.result())
 				}
 				return
 			}
 			if e.char.Gold != balance || e.char.Charm != 60 {
-				t.Fatal("rejected start changed balance or charm")
+				t.Error("rejected start changed balance or charm")
 			}
 		})
+		if t.Failed() {
+			return
+		}
 	}
 }
 
