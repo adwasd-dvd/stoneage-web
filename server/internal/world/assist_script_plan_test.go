@@ -156,3 +156,38 @@ func TestAssistScriptPlanResidentAuthorizationAndFailure(t *testing.T) {
 		}
 	})
 }
+
+func TestAssistPlanResourceActions(t *testing.T) {
+	steps := []activities.NativeRouteStep{{Action: activities.RouteWalk}, {Action: activities.RouteWarp}}
+	if assistPlanResourceAction(steps) {
+		t.Fatal("ordinary route rejected")
+	}
+	for _, action := range []string{activities.RouteBuy, activities.RouteUseTicket, activities.RouteUseFeather, activities.RouteGate} {
+		steps[1].Action = action
+		if !assistPlanResourceAction(steps) {
+			t.Errorf("missed %s after walk", action)
+		}
+	}
+}
+
+func TestAssistScriptPlanOffCourseAfterLastStep(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "plan-offcourse", 5106, 16, 16)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		loadStitchedPilot(t, w)
+		e := w.players[int(c.ID)]
+		task, result := w.startAssistScriptPlan(e, []string{"s2-4eb6388c38ef", "s2-4345f718b24f"}, true, nil, 0)
+		if task == nil {
+			t.Fatalf("start: %+v", result)
+		}
+		// Simulate displacement back to the start after the final route step.
+		end := len(task.training.destination.script.Steps)
+		task.training.step = end
+		w.stepPlayerAssistTraining(e, task)
+		receipt, ok := task.planReceipt()
+		if !ok || receipt.Completed != 1 || task.training.step != end || receipt.Reason != string(assistReasonPath) {
+			t.Fatalf("lost progress after displacement: %+v step=%d/%d", receipt, task.training.step, end)
+		}
+	})
+}

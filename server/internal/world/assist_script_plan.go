@@ -246,6 +246,10 @@ func (w *World) previewAssistScriptParts(e *entity, parts []string) (plan assist
 			plan.Gap = fmt.Sprintf("%s：%s", part.Title, err)
 			return
 		}
+		if assistPlanResourceAction(route.Steps) {
+			plan.Gap = part.Title + "：共用路线执行器缺少该段资源动作"
+			return
+		}
 		endStep += len(route.Steps)
 		plan.segments = append(plan.segments, assistPlannedSegment{id: id, endStep: endStep})
 		if len(parts) > 1 && part.Goal != nil {
@@ -280,6 +284,17 @@ func (w *World) previewAssistScriptParts(e *entity, parts []string) (plan assist
 	plan.Preview.Native = true
 	plan.Preview.Reason = w.playerTrainingBlock(e, plan.destination)
 	return
+}
+
+// Compiled routes can require resources omitted from the catalog contract.
+func assistPlanResourceAction(steps []activities.NativeRouteStep) bool {
+	for _, step := range steps {
+		switch step.Action {
+		case activities.RouteBuy, activities.RouteUseTicket, activities.RouteUseFeather, activities.RouteGate:
+			return true
+		}
+	}
+	return false
 }
 
 // Validate the actual calls as well as each top-level ID. A composite

@@ -397,7 +397,11 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		return
 	}
 	step, index := activities.NativeRouteStep{Floor: d.floor, At: activities.Point{d.anchor.x, d.anchor.y}, Action: activities.RouteWalk}, -1
-	if t.strictOrder && !routeDone {
+	if t.strictOrder {
+		if routeDone {
+			w.pausePlayerAssistTaskFor(e, assistReasonPath, "连做路线已走完，请返回终点后继续")
+			return
+		}
 		index, step = t.step, d.script.Steps[t.step]
 		if step.Floor != e.floor {
 			w.pausePlayerAssistTaskFor(e, assistReasonPath, "当前地图与连做步骤不符，请回到该步骤的地图")
