@@ -9,13 +9,17 @@ terminal totals against the ledger counters before accepting a run.
 Pass --deltas QUEUED RESUMED FAILED (end minus start ledger counters)
 to reject mismatches. ID zero events have no observed start, e.g. snapshot
 entries. Audit these separately against the snapshot before accepting either
-arm. They count toward terminal totals but never toward either window.
+arm. Only resume and fail contribute to terminal counter deltas.
+Overwrite and life-end losses are separate non-successes, even after expiry.
+Like late resumes they remain in each started window's denominator.
+Never-current attempts have no execution window.
 """
 import argparse
 from collections import Counter
 import json
 from pathlib import Path
 
+TERMINALS = ("resume", "fail", "overwrite", "life_end")
 WINDOW = 600_000_000_000
 
 # The opaque sequence travels with the queue element, including slice copies.
@@ -54,6 +58,12 @@ def instrument(source, blocked):
     else:
         after("import (", '"os"\n"sync/atomic"')
         after("type residentWorkResume struct {", "replayID uint64")
+        assignment = "l.Resume = &residentWorkResume{"
+        patch(assignment, 'if l.Resume != nil { l.Resume.traceReplay("overwrite", now) }\n' + assignment)
+        after("successor residentDisposition, key string) (*residentWorkLedger, string) {", """
+        if old.Resume != nil { old.Resume.traceReplay("life_end", w.now()) }
+        for i := range old.ResumeNext { old.ResumeNext[i].traceReplay("life_end", w.now()) }
+        """)
         after("stats.ResumeQueued++", 'l.Resume.traceReplay("queue", now)\n'
               'l.Resume.traceReplay("current", now)')
         after("stats.Resumed++", 'res.traceReplay("resume", now)')
@@ -74,7 +84,7 @@ def overlay(directory):
 
 
 def summary(lines, end, deltas=None):
-    untracked = Counter(current=0, resume=0, fail=0)
+    untracked = Counter(dict.fromkeys(("current", *TERMINALS), 0))
     attempts = {}
     for line in lines:
         if not line.startswith("ledger615 "):
@@ -88,19 +98,19 @@ def summary(lines, end, deltas=None):
             untracked[event] += 1
             continue
         attempt = attempts.setdefault(number, {})
-        allowed = {"queue"} if not attempt else {"current", "fail"}
+        allowed = {"queue"} if not attempt else {"current", "fail", "life_end"}
         if "current" in attempt:
-            allowed = {"resume", "fail"}
-        if ("resume" in attempt or "fail" in attempt or event not in allowed
+            allowed = TERMINALS
+        if (any(k in attempt for k in TERMINALS) or event not in allowed
                 or stamp > end or any(t > stamp for t in attempt.values())):
             raise ValueError(f"invalid event or clock for attempt {number}")
         attempt[event] = stamp
     if not attempts or sorted(attempts) != list(range(1, len(attempts) + 1)):
         raise ValueError("missing queue events")
     result = {"attempts": len(attempts)}
-    for event in ("resume", "fail"):
+    for event in TERMINALS:
         result[event] = sum(event in a for a in attempts.values())
-    result["pending"] = len(attempts) - result["resume"] - result["fail"]
+    result["pending"] = len(attempts) - sum(result[k] for k in TERMINALS)
     result["untracked_events"] = untracked
     totals = (len(attempts), result["resume"] + untracked["resume"],
               result["fail"] + untracked["fail"])
@@ -108,19 +118,26 @@ def summary(lines, end, deltas=None):
         raise ValueError(f"ledger counter mismatch: observed {totals}, expected {deltas}")
     result["counters_checked"] = deltas is not None
     for window in ("queue", "current"):
-        counts = Counter(success=0, failed=0, timeout=0, late=0, insufficient=0, never_current=0)
+        counts = Counter(success=0, failed=0, timeout=0, late=0, insufficient=0, never_current=0,
+                         overwrite=0, life_end=0)
         for attempt in attempts.values():
             if window not in attempt:
                 counts["never_current"] += 1
                 continue
             deadline = attempt[window] + WINDOW
-            if "resume" in attempt:
+            # At the deadline the ledger checks success before expiring the attempt.
+            if "overwrite" in attempt:
+                counts["overwrite"] += 1
+            elif "life_end" in attempt:
+                counts["life_end"] += 1
+            elif "resume" in attempt:
                 counts["success" if attempt["resume"] <= deadline else "late"] += 1
             elif "fail" in attempt:
                 counts["failed" if attempt["fail"] < deadline else "timeout"] += 1
             else:
                 counts["timeout" if end >= deadline else "insufficient"] += 1
-        counts["denominator"] = sum(counts[k] for k in ("success", "failed", "timeout", "late"))
+        counts["denominator"] = sum(counts[k] for k in ("success", "failed", "timeout", "late",
+                                                          "overwrite", "life_end"))
         result[window] = counts
     return result
 

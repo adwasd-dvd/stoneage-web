@@ -21,9 +21,9 @@ class LedgerWindows(unittest.TestCase):
                         (400, 400, None, None), (0, 0, 601, None))
         self.assertEqual((result["resume"], result["fail"], result["pending"]), (4, 0, 4))
         self.assertEqual(result["queue"], dict(success=1, denominator=7, late=3,
-                         timeout=3, insufficient=1, never_current=0, failed=0))
+                         timeout=3, insufficient=1, never_current=0, failed=0, overwrite=0, life_end=0))
         self.assertEqual(result["current"], dict(success=3, denominator=5, late=1,
-                         timeout=1, insufficient=2, never_current=1, failed=0))
+                         timeout=1, insufficient=2, never_current=1, failed=0, overwrite=0, life_end=0))
 
     def test_terminal_failure(self):
         result = report((0, None, None, 1), (0, 100, None, 600))
@@ -39,12 +39,30 @@ class LedgerWindows(unittest.TestCase):
         self.assertFalse(summary(lines, 9)["counters_checked"])
         result = summary(lines, 9, [2, 2, 2])
         self.assertTrue(result["counters_checked"])
-        self.assertEqual(result["untracked_events"], dict(current=1, resume=1, fail=1))
+        self.assertEqual(result["untracked_events"], dict(current=1, resume=1, fail=1, overwrite=0, life_end=0))
         self.assertEqual(result["queue"]["denominator"], 2)
         self.assertEqual(result["current"]["denominator"], 1)
         for deltas in ([3, 2, 2], [2, 3, 2], [2, 2, 3]):
             with self.subTest(deltas=deltas), self.assertRaisesRegex(ValueError, "mismatch"):
                 summary(lines, 9, deltas)
+
+    def test_silent_losses(self):
+        lines = ["ledger615 " + row for row in (
+            "0 overwrite 0", "0 life_end 0", "1 queue 1", "1 current 1",
+            "1 overwrite 2", "2 queue 3", "2 life_end 4", "3 queue 5",
+            "3 current 6", "3 life_end 700000000000")]
+        result = summary(lines, 800000000000, [3, 0, 0])
+        self.assertEqual(result["pending"], 0)
+        for key, denominator in (("queue", 3), ("current", 2)):
+            self.assertEqual(result[key]["denominator"], denominator)
+            self.assertEqual(result[key]["timeout"], 0)
+            self.assertEqual(result[key]["overwrite"], 1)
+            self.assertEqual(result[key]["life_end"], denominator - 1)
+        for event in ("overwrite", "life_end"):
+            self.assertEqual(result["untracked_events"][event], 1)
+        for extra in (["1 resume 6"], ["2 current 6"], ["4 queue 7", "4 overwrite 8"]):
+            with self.assertRaises(ValueError):
+                summary(lines + ["ledger615 " + row for row in extra], 800000000000)
 
     def test_invalid_traces(self):
         for events in ([], ["1 queue 0", "0 queue 1"], ["1 queue 0", "0 fail 3"], ["2 queue 0"], ["1 queue 0", "1 queue 1"],
