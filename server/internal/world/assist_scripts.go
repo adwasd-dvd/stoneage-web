@@ -194,7 +194,7 @@ func (w *World) playerScriptMapNames(script *activities.Script) []string {
 		add(entry.Floor)
 	}
 	for _, command := range script.Code {
-		if len(command) == 2 && command[0] == "waitmap" {
+		if len(command) >= 2 && command[0] == "waitmap" {
 			floor, _ := strconv.Atoi(command[1])
 			add(floor)
 		}
