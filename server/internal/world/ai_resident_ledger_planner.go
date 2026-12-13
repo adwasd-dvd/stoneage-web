@@ -3,6 +3,7 @@ package world
 import (
 	"cmp"
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -16,7 +17,7 @@ const (
 	residentLedgerPlanMargin      = .5
 )
 
-const residentLedgerPlannerPrompt = "台账规划：根据 ledger 里的目标和暂停、ledgerPlanGaps 缺项与 ledgerPlanFailure 最近失败，选择 options 里的一个完整 ID。action/ 是规则已筛过的下一步，愿望可以选 wish/ 提高已有愿望的优先级。缺项未解决时只能选其他已提供的动作，不得自行指定交易、价格、步骤或新愿望。keep 表示保留规则计划。只输出含 goal 的 JSON。"
+const residentLedgerPlannerPrompt = "台账规划：根据 ledger 里的目标和暂停、ledgerPlanGaps 缺项、ledgerPlanFailure 最近失败与 ledgerPlanFacts 当前游戏事实，选择 options 里的一个完整 ID。action/ 是规则已筛过的下一步，action/supply/ 是按原生来源核对的补给报价；expectedProduces 是脚本声明的预期产物，未知来源或能力缺失仅作诊断。愿望可以选 wish/ 提高已有愿望的优先级。缺项未解决时只能选其他已提供的动作，不得自行指定交易、价格、步骤或新愿望。keep 表示保留规则计划。只输出含 goal 的 JSON。"
 
 type residentLedgerPlanEvents uint8
 
@@ -39,6 +40,10 @@ func (events residentLedgerPlanEvents) label() string {
 }
 
 type residentLedgerPlanStats struct {
+	SupplyGold            uint64  `json:"supply_gold"`
+	SuppliesBought        uint64  `json:"supplies_bought"`
+	SuppliesWithdrawn     uint64  `json:"supplies_withdrawn"`
+	SupplyFailed          uint64  `json:"supply_failed"`
 	Enabled               bool    `json:"enabled"`
 	Calls                 uint64  `json:"calls"`
 	Life                  uint64  `json:"life"`
@@ -102,6 +107,7 @@ type residentLedgerPlanRequest struct {
 	goal                        residentLedgerBidID
 	intentUntil                 time.Time
 	options                     []string
+	supply                      map[string]residentLedgerSupplyQuote
 	reply                       string
 	replied, timedOut           bool
 }
@@ -191,20 +197,31 @@ func (w *World) residentLedgerPlanReady(e *entity, l *residentWorkLedger) bool {
 		l.Resume == nil && len(l.ResumeNext) == 0 && !w.residentWorkFillerPending(e)
 }
 
-// The scorer and common executors own all prerequisites. The model can only
-// promote a close bid, and only goals dispatched by runResidentScoredAction.
+func residentLedgerPlanSafe(best residentBid, state residentDecisionState) bool {
+	return best.Goal != "rest" && best.Goal != "build" && state.HP >= 75
+}
+
+// Allow a wider range of scored alternatives when a real goal is blocked.
 // In particular it cannot set a training destination, suppress rest or
 // emergency earnings, spend behavior points, or authorize an exchange.
 func (w *World) residentLedgerPlanBidAllowed(e *entity, bid, best residentBid, state residentDecisionState) bool {
-	if best.Goal == "rest" || best.Goal == "build" || state.HP < 75 || bid.Rate <= 0 || bid.Rate < best.Rate-residentLedgerPlanMargin ||
+	if !residentLedgerPlanSafe(best, state) || bid.Rate <= 0 ||
 		w.residentWorkBlocked(e, bid) {
 		return false
 	}
 	if state.Gold < state.Reserve+state.Debt || state.ReviewShortfall > 0 {
-		return bid.Goal == "forage" && w.residentForageAvailable(e, state.HP)
+		return bid.Goal == "forage" && w.residentLedgerForageAvailable(e, state)
+	}
+	if bid.Goal == "forage" && w.residentLedgerActiveBlock(e, residentBlockGold) {
+		return w.residentLedgerForageAvailable(e, state)
+	}
+	if bid.Rate < best.Rate-residentLedgerPlanMargin && !w.residentLedgerActiveBlock(e, "") {
+		return false
 	}
 	switch bid.Goal {
-	case "team", "help", "craft":
+	case "team":
+		return e.party == nil && !noPartyFloor(e.floor) && !residentHasFreight(e) && w.residentSocialPeer(e) != nil
+	case "help", "craft":
 		return true
 	case "quest":
 		return bid.Quest != "" && !w.residentActivityRouteGap(e, bid.Quest)
@@ -327,12 +344,15 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 	events := p.events
 	p.events, p.next = 0, now.Add(residentLedgerPlanGap)
 	state := w.residentDecisionState(e)
-	ranking := w.rankResidentActions(e, state)
+	ranking := w.residentLedgerPlanRanking(e, state)
 	q := &residentLedgerPlanRequest{
 		deadline: now.Add(residentLedgerPlanDeadline), floor: e.floor, lifeLevel: e.char.Level, lifeTrans: e.char.Trans,
 		goal: residentLedgerBid(residentSelectedBid(actor.resident.intent)), intentUntil: actor.resident.intent.Until, options: []string{"keep"},
 	}
 	input := w.actorObservation(e)
+	input.Name, input.Position, input.ActiveScript, input.NearbyScripts = "", [2]int{}, nil, nil
+	input.LedgerPlanFacts, q.supply = w.residentLedgerPlanFacts(e, l, ranking, state)
+	q.options = append(q.options, slices.Sorted(maps.Keys(q.supply))...)
 	input.Reason, input.Ledger = events.label(), w.residentWorkLedgerBrief(e)
 	input.Goal = cmp.Or(l.current.Title, residentIntentName(actor.resident.intent.Goal))
 	input.ScoredOptions = new([13]residentBid)
@@ -416,7 +436,10 @@ func (w *World) applyResidentLedgerPlan(e *entity, l *residentWorkLedger, q *res
 		return false
 	}
 	state := w.residentDecisionState(e)
-	ranking := w.rankResidentActions(e, state)
+	ranking := w.residentLedgerPlanRanking(e, state)
+	if offered, ok := q.supply[q.reply]; ok {
+		return w.applyResidentLedgerSupply(e, l, offered, ranking[0], state)
+	}
 	i := -1
 	if id, wish := strings.CutPrefix(q.reply, "wish/"); wish {
 		at := slices.IndexFunc(l.Wishes, func(w residentWish) bool { return w.ID == id && w.Weight > 0 })
