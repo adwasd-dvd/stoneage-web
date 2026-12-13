@@ -67,7 +67,7 @@ func (w *World) residentSupplySharingEnabled() bool {
 	return w.residentLedgerExperienceEnabled() && w.residentBBSEnabled()
 }
 
-func (w *World) beginResidentSupplyExperience(e *entity, p *activities.Script, r residentScriptRemedy) *residentSupplyExperienceAttempt {
+func (w *World) planResidentSupplyExperience(e *entity, p *activities.Script, r residentScriptRemedy) *residentSupplyExperienceAttempt {
 	if !w.residentSupplySharingEnabled() || !e.aiActor.resident.canStartSupply(w.now()) || r.kind != remedyBuy || r.good.def == nil || r.npc == nil ||
 		r.count != 1 || r.good.price < 0 || r.good.price > residentSupplyExperienceBudget ||
 		r.good.price > w.residentDiscretionaryGold(e)/10 || w.aiActors.scripts[p.ID] != p {
@@ -113,11 +113,23 @@ func (w *World) beginResidentSupplyExperience(e *entity, p *activities.Script, r
 			}
 		}
 	}
-	a := &residentSupplyExperienceAttempt{key: key, bank: bank, run: checkpoint.run, at: now,
+	return &residentSupplyExperienceAttempt{key: key, bank: bank, run: checkpoint.run, at: now,
 		source: source, post: postID, quote: r.good.price}
-	bank.supply, bank.supplyTries = a, bank.supplyTries+1
-	w.bumpSpotDiag("experience:trial:" + source)
-	return a
+}
+
+// The executor can reject an order synchronously through onFail. Only
+// register the trial after it has accepted the order.
+func (w *World) registerResidentSupplyExperience(a *residentSupplyExperienceAttempt, started bool) {
+	if a == nil {
+		return
+	}
+	if !started {
+		w.bumpSpotDiag("experience:unverified:not_started")
+		return
+	}
+	a.bank.supply = a
+	a.bank.supplyTries++
+	w.bumpSpotDiag("experience:trial:" + a.source)
 }
 
 func (w *World) residentSupplyExperiencePost(key residentSupplyExperienceKey, now time.Time) *ResidentBBSPost {

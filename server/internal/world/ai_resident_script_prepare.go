@@ -286,7 +286,7 @@ func (w *World) prepareResidentSupply(e *entity, p *activities.Script, batch []r
 	var attempt *residentSupplyExperienceAttempt
 	if direct && len(batch) == 1 {
 		source = p
-		attempt = w.beginResidentSupplyExperience(e, p, batch[0])
+		attempt = w.planResidentSupplyExperience(e, p, batch[0])
 	}
 	bought := func(w *World, e *entity, line supplyLine, spent int) {
 		w.noteResidentSupplyExperiencePurchase(e, attempt, line, spent)
@@ -297,7 +297,9 @@ func (w *World) prepareResidentSupply(e *entity, p *activities.Script, batch []r
 		w.noteResidentScriptSkip(e, p, w.explainBlocked(batch[0].shortfall, "准备失败："+text))
 		e.aiActor.resident.nextScriptTrial = w.now().Add(4 * time.Minute)
 	}
-	return w.holdResidentSupply(e, lines, "脚本准备 · "+text, bought, failed, source)
+	started := w.holdResidentSupply(e, lines, "脚本准备 · "+text, bought, failed, source)
+	w.registerResidentSupplyExperience(attempt, started)
+	return started
 }
 
 // prepareResidentScript carries out one remedy. It returns true while the
