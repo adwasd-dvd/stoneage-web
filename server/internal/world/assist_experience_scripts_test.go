@@ -1,0 +1,167 @@
+package world
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/proto"
+)
+
+func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
+	w, db, _ := setup(t)
+	player := newChar(t, db, "experience-panel", fishingVillage, 91, 90)
+	player.Gold = 100000
+	w.Enter(player, &fakeClient{})
+	w.Do(func() {
+		e, _, program := ledgerResident(t, w, "on")
+		w.EnableExperienceScripts()
+		e.inv = &inventory{}
+		e.char.Gold = 100000
+		program.Floor = e.floor
+		item := activities.ContractItem{Name: "feather:3000", Count: 1}
+		program.Contract = contractProgram(e, activities.ContractRequires{Items: []activities.ContractItem{item}}).Contract
+		program.Code = [][]string{{"useitem", item.Name}, {"end"}}
+		w.observeResidentWorkLedger(e)
+		w.startResidentScript(e, program)
+		w.stepResidentScript(e)
+		if e.aiActor.resident.script == nil || e.aiActor.resident.script.retryReason == "" {
+			t.Fatal("the original interpreter did not report the missing feather")
+		}
+		w.finishResidentScript(e, "找不到道具", false)
+		w.noteResidentWorkSkip(e, program, &scriptShortfall{Kind: shortfallItem, Item: item, Need: 1})
+		remedies, blocked := w.residentScriptPreparation(e, program)
+		if blocked != nil || len(remedies) != 1 || !w.prepareResidentScript(e, program, remedies[0]) {
+			t.Fatal("existing preparation could not buy the required feather")
+		}
+		runResidentSupply(t, w, e)
+		if len(w.experienceScripts) != 0 || e.aiActor.resident.experienceDraft == nil {
+			t.Fatal("native purchase alone must leave an unverified draft")
+		}
+		w.startResidentScript(e, program)
+		for range 6 {
+			if e.aiActor.resident.script == nil {
+				break
+			}
+			w.stepResidentScript(e)
+		}
+		human := w.players[int(player.ID)]
+		if len(w.experienceScripts) != 1 {
+			t.Fatalf("native purchase, feather consumption and original completion published %d versions", len(w.experienceScripts))
+		}
+		var lesson *experienceScript
+		for _, published := range w.experienceScripts {
+			lesson = published
+		}
+		spec := lesson.spec
+		line, ok := w.experienceScriptOrder(spec)
+		if !ok || lesson.program.ID != spec.version() {
+			t.Fatal("the published version must compile against current shop rules")
+		}
+
+		if !w.warpForAny(human, spec.Floor, line.shop.x, line.shop.y+1, false) {
+			t.Fatal("could not place the player by the native counter")
+		}
+		human.inv = &inventory{}
+		if entry := w.experienceScriptEntry(human, lesson); entry.Reason != "" || !entry.Native {
+			t.Fatalf("validated script is unavailable to an eligible player: %s", entry.Reason)
+		}
+		command := proto.AssistTaskControl{ID: lesson.program.ID, ConfirmGold: true, ConfirmItems: []int{spec.Item}, GoldLimit: spec.Price}
+		if _, result := w.startAssistTask(human, proto.AssistTaskControl{ID: lesson.program.ID}); result.Reason != assistReasonConfirmation {
+			t.Fatal("purchase started without panel confirmation")
+		}
+		run, result := w.startAssistTask(human, command)
+		if run == nil {
+			t.Fatalf("native panel task was refused: %s", result.Detail)
+		}
+		before := human.char.Gold
+		now := w.now()
+		w.now = func() time.Time { return now }
+		for range 60 {
+			if human.assistTask == nil {
+				break
+			}
+			human.stepTokens = 2
+			w.tickPlayerAssistTasks()
+			now = now.Add(time.Second)
+		}
+		if run.result().State != assistTaskCompleted || before-human.char.Gold != spec.Price || w.countItem(human, spec.Item) != 1 {
+			t.Fatal("player did not receive precisely the confirmed native purchase")
+		}
+		if _, result := w.startAssistTask(human, command); result.Reason != assistReasonUnavailable {
+			t.Fatal("player could buy a second feather despite having the required item")
+		}
+
+		if !w.warpForAny(e, spec.Floor, human.x, human.y, false) {
+			t.Fatal("could not return the resident to the shop")
+		}
+		e.aiActor.resident.nextSupplyRetry = time.Time{}
+		remedy := residentScriptRemedy{kind: remedyBuy, npc: line.shop, good: line.good, count: 1,
+			shortfall: scriptShortfall{Kind: shortfallItem, Item: line.item, Need: 1}}
+		if !w.prepareResidentScript(e, program, remedy) || e.assistTask == nil || e.assistTask.experienceScript != lesson {
+			t.Fatal("resident preparation did not select the verified shared version")
+		}
+		runResidentSupply(t, w, e)
+		if w.countItem(e, spec.Item) != 1 || lesson.purchases != 2 {
+			t.Fatal("expected one settled purchase per executor user")
+		}
+
+		// A candidate with an invalid quote cannot replace the known version.
+		d := *e.aiActor.resident.experienceDraft
+		d.spec.Price++
+		w.settleExperienceDraft(e, &residentScriptRun{residentScriptFrame: residentScriptFrame{script: program}, experienceDraft: &d}, true)
+		if w.experienceScripts[spec.key()] != lesson || w.experienceScriptEntry(e, lesson).Reason != "已经持有前往该地的羽毛" {
+			t.Fatal("failed revision replaced the previous validated version")
+		}
+		// Revised source bytes require fresh evidence. A native purchase
+		// followed by actual flight through the revised script can replace it.
+		program.Floor = spec.Floor
+		program.Code = [][]string{{"useitem", line.item.Name}, {"waitmap", "3000"}, {"end"}}
+		if w.experienceScriptUsable(lesson) {
+			t.Fatal("changed source instructions kept an old script eligible")
+		}
+		for i, it := range e.inv {
+			if it != nil && it.ID == spec.Item {
+				e.inv[i] = nil
+			}
+		}
+		if !w.prepareResidentScript(e, program, remedy) || e.assistTask.experienceScript != nil {
+			t.Fatal("revised source should make a fresh native trial")
+		}
+		runResidentSupply(t, w, e)
+		w.startResidentScript(e, program)
+		for range 30 {
+			if e.aiActor.resident.script == nil {
+				break
+			}
+			w.stepResidentScript(e)
+		}
+		revised := w.experienceScripts[spec.key()]
+		if revised == nil || revised.program.ID == lesson.program.ID || w.experienceScriptByID(lesson.program.ID) != nil {
+			t.Fatal("new native evidence did not produce a distinct revision")
+		}
+		if err := w.EnableResidentWorkLedger("shadow"); err != nil || w.experienceScriptByID(revised.program.ID) != nil {
+			t.Fatal("shadow mode exposed an executable lesson")
+		}
+	})
+}
+
+func TestExperienceScriptUnsupportedFeatherProducesSuggestion(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, _, program := ledgerResident(t, w, "on")
+		w.EnableExperienceScripts()
+		e.inv = &inventory{}
+		e.char.Gold = 0
+		gap := scriptShortfall{Kind: shortfallItem, Item: activities.ContractItem{Name: "feather:3000"}, Need: 1}
+		suggestion, ok := w.experienceSuggestion(e, program.ID, gap)
+		if !ok || suggestion.Reproduce == "" || suggestion.Verify == "" || suggestion.Destination != 3000 {
+			t.Fatal("missing affordable ability needs a reproducible, verifiable suggestion")
+		}
+		if slices.ContainsFunc(program.Code, func(line []string) bool { return line[0] == "village_supply" }) ||
+			len(w.experienceScripts) != 0 {
+			t.Fatal("diagnostic created or edited executable instructions")
+		}
+	})
+}

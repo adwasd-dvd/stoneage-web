@@ -15,6 +15,8 @@ const (
 )
 
 type aiResident struct {
+	experienceDraft *experienceScriptDraft
+
 	bbsTallies                   map[residentBBSSpotKey]*residentBBSTally // evidence toward forum posts (#525, #651)
 	bbsField                     *residentBBSFieldRun                     // field battles outside training windows (#651)
 	bbsFieldStart                residentBBSFieldStart
@@ -145,7 +147,7 @@ type aiResident struct {
 	nextLootCheck, nextPublicReply               time.Time
 	nextPetResourceCheck                         time.Time
 	nextVendorOpen, nextVendorBuy, vendorUntil   time.Time
-	stallWalk                                    int // 为找摆摊位置已走的步数（#658）
+	stallWalk                                    int                 // 为找摆摊位置已走的步数（#658）
 	listedSince                                  map[*Item]time.Time // stall listing clocks (#646)
 	helpApproachUntil                            time.Time
 	activityFloor, activityWaypoint              int

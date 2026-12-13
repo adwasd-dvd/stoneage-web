@@ -114,6 +114,7 @@ type residentScriptExperience struct {
 }
 
 type residentScriptRun struct {
+	experienceDraft *experienceScriptDraft
 	residentScriptFrame
 	entryID                    string
 	recruitment                *residentRecruitment
@@ -316,6 +317,7 @@ func (w *World) stepResidentScript(e *entity) bool {
 		if run.entryID == residentCaptureScript.ID {
 			useful = run.huntCaught
 		}
+		w.settleExperienceDraft(e, run, true)
 		w.rememberResidentScriptOutcome(e, useful)
 		if useful {
 			w.publishResidentAssistRoute(e, run, false)
