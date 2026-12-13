@@ -35,6 +35,7 @@ func TestResidentLedgerBuysMissingFeatherAndContinuesScript(t *testing.T) {
 			{"end"},
 		}
 		program.Contract = contractProgram(e, activities.ContractRequires{Items: []activities.ContractItem{missing}}).Contract
+		w.observeResidentWorkLedger(e)
 		w.startResidentScript(e, program)
 		w.observeResidentWorkLedger(e)
 		key := "script:" + program.ID
