@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/data"
 )
 
@@ -288,6 +289,42 @@ func TestResidentProgramItemsReload(t *testing.T) {
 			if w.residentJunk(e, slot) == nil {
 				t.Errorf("unneeded item %d still protected", pair[1].ID)
 			}
+		}
+	})
+}
+
+func TestResidentProgramItemsCraftIDs(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, p.resident.circuit.villageFloor, 92, 77)
+		e.inv = &inventory{}
+		target, material := residentTestJunk(t, w, e)
+		const slot = data.EquipSlots
+		for _, op := range []string{"craft_ready", "craft_process"} {
+			line := []string{op, fmt.Sprint(target.ID), "100|101", fmt.Sprint(material.ID), fmt.Sprint(material.ID)}
+			w.aiActors.scripts["craft-id-test"] = &activities.Script{Code: [][]string{line}}
+			w.aiActors.bagKeep = nil
+			for _, def := range []*data.ItemDef{target, material} {
+				e.inv[slot] = w.newItem(def)
+				if w.residentJunk(e, slot) != nil {
+					t.Errorf("%s classified item %d as junk", op, def.ID)
+				}
+			}
+		}
+		w.aiActors.scripts["craft-id-test"] = &activities.Script{Code: [][]string{
+			{"delay", fmt.Sprint(material.ID)},
+			{"craft_ready", fmt.Sprint(target.ID), fmt.Sprint(material.ID), fmt.Sprint(target.ID), fmt.Sprint(target.ID)},
+		}}
+		w.aiActors.bagKeep = nil
+		e.inv[slot] = w.newItem(material)
+		if w.residentJunk(e, slot) == nil {
+			t.Error("delay or crafter misread as item ID")
 		}
 	})
 }

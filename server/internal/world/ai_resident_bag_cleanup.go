@@ -48,7 +48,7 @@ type residentItemKeep struct {
 }
 
 // residentProgramItems collects, once per loaded program set, every item a
-// program requires, consumes or produces, every item name its code uses,
+// program requires, consumes or produces, every item name and recipe item ID its code uses,
 // and every plan's quest items.
 func (w *World) residentProgramItems() *residentItemKeep {
 	a := w.aiActors
@@ -76,6 +76,18 @@ func (w *World) residentProgramItems() *residentItemKeep {
 				add(c.Produces.Items)
 			}
 			for _, line := range s.Code {
+				// Match prepareScriptCraft: output, eligible pet templates, materials.
+				// Other numeric operands can be slots, quantities or coordinates.
+				if len(line) >= 5 && (line[0] == "craft_ready" || line[0] == "craft_process") {
+					for i, arg := range line[1:] {
+						if i == 1 {
+							continue
+						}
+						if id := scriptNumber(arg); id > 0 {
+							k.ids[id] = true
+						}
+					}
+				}
 				for _, field := range line {
 					for _, token := range strings.FieldsFunc(field, func(r rune) bool {
 						return r == ' ' || r == ',' || r == '|' || r == '=' || r == ':' || r == '：' || r == '，'
