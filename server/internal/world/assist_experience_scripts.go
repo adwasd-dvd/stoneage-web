@@ -96,7 +96,7 @@ func (w *World) experienceLearningEnabled() bool {
 // callback. A purchase leaves a draft until the source run actually advances.
 func (w *World) noteExperiencePurchase(e *entity, p *activities.Script, line supplyLine, spent int) {
 	if !w.experienceLearningEnabled() || line.category != supplyItem || line.count != 1 || line.need != 1 ||
-		line.shop.floor != e.floor || line.good.price != spent {
+		line.shop.floor != e.floor || line.good.price != spent || w.aiActors.scripts[p.ID] != p {
 		return
 	}
 	def := line.good.def
@@ -140,9 +140,9 @@ func (w *World) experienceFeatherUse(e *entity, run *residentScriptRun, item *It
 	run.experienceDraft, r.experienceDraft = d, nil
 }
 
-func (w *World) settleExperienceDraft(e *entity, run *residentScriptRun, complete bool) {
+func (w *World) settleExperienceDraft(e *entity, run *residentScriptRun) {
 	d := run.experienceDraft
-	if !w.experienceLearningEnabled() || d == nil || !complete || d.trans != e.char.Trans ||
+	if !w.experienceLearningEnabled() || d == nil || d.trans != e.char.Trans ||
 		w.now().Sub(d.purchased) >= experienceProofWindow ||
 		d.spec.SourceVersion != experienceSourceVersion(run.script) {
 		return
@@ -195,10 +195,10 @@ func (w *World) experienceScriptEntry(e *entity, s *experienceScript) proto.Assi
 		Steps:      []string{"在" + w.assistFloorName(spec.Floor) + "前往原生商店柜台", "重验所需羽毛、背包空位与已确认报价后购买"},
 		GoldBudget: spec.Price, MaterialIDs: []int{spec.Item}}
 	if def := w.game.Items[spec.Item]; def != nil {
-		entry.Produces = []string{def.Name + " ×1"}
+		entry.Produces = []string{def.Name + "（前往" + w.assistFloorName(spec.Destination) + "）×1"}
 	}
 	if !w.experienceScriptUsable(s) {
-		entry.Reason = "经验已过期或原脚本版本已变化"
+		entry.Reason = "经验已过期、试用失败或原脚本版本已变化，等待重新验证"
 		return entry
 	}
 	line, ok := w.experienceScriptOrder(spec)

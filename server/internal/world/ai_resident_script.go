@@ -317,7 +317,6 @@ func (w *World) stepResidentScript(e *entity) bool {
 		if run.entryID == residentCaptureScript.ID {
 			useful = run.huntCaught
 		}
-		w.settleExperienceDraft(e, run, true)
 		w.rememberResidentScriptOutcome(e, useful)
 		if useful {
 			w.publishResidentAssistRoute(e, run, false)
@@ -531,6 +530,7 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 			useful = true
 		}
 		w.rememberResidentScriptOutcome(e, useful)
+		w.settleExperienceDraft(e, run)
 		reason += " · " + w.residentScriptOutcomeText(outcome)
 		if program := w.aiActors.scripts[run.entryID]; program != nil && program.Contract != nil {
 			measure := measureScriptRun(e, run.entryGold, run.entryItems, w.now().Sub(run.entryAt).Minutes())
