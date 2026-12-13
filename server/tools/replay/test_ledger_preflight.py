@@ -68,3 +68,40 @@ class Preflight(unittest.TestCase):
                 gate.verify(self.root)
             path.write_bytes(data)
             path.chmod(0o700)
+
+    def test_same_version_rejects_mixed_sources(self):
+        with self.assertRaisesRegex(ValueError, "source"):
+            gate.verify(self.root, same_version=True)
+
+    def test_same_version_rejects_mixed_manifest(self):
+        self.sources.write_text("control b\ncandidate b\n")
+        with self.assertRaisesRegex(ValueError, "manifest"):
+            gate.verify(self.root, same_version=True)
+
+    def prepare_matching_candidates(self):
+        self.sources.write_text("control b\ncandidate b\n")
+        self.control.write_bytes(self.candidate.read_bytes())
+        self.rehash()
+
+    def test_same_version_cli_accepts_matching_candidates(self):
+        self.prepare_matching_candidates()
+        with patch("sys.argv", ["ledger_preflight.py", str(self.root), "--same-version"]):
+            self.assertEqual(gate.main(), 0)
+
+    def test_default_rejects_matching_candidates(self):
+        self.prepare_matching_candidates()
+        with self.assertRaisesRegex(ValueError, "source"):
+            gate.verify(self.root)
+
+    def test_same_version_rejects_replaced_control_binary(self):
+        self.prepare_matching_candidates()
+        self.control.write_bytes(b"one")
+        with self.assertRaisesRegex(ValueError, "control binary"):
+            gate.verify(self.root, same_version=True)
+
+    def test_same_version_rejects_two_old_builds(self):
+        self.sources.write_text("control a\ncandidate a\n")
+        self.candidate.write_bytes(self.control.read_bytes())
+        self.rehash()
+        with self.assertRaisesRegex(ValueError, "source"):
+            gate.verify(self.root, same_version=True)
