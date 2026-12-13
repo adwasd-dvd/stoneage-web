@@ -132,6 +132,19 @@ func (w *World) openResidentVendor(e *entity) bool {
 		return false
 	}
 	r, now := e.aiActor.resident, w.now()
+	if len(w.residentVendorStock(e)) == 0 {
+		r.nextVendorOpen = now.Add(8 * time.Minute)
+		return false
+	}
+	if w.residentStallCapReached(e) {
+		return false // 摊位已满，不为摆摊白跑
+	}
+	if ok, walking := w.stepResidentToStallSpot(e); walking {
+		return true // 先走到离传送点、NPC 和窄道远一点的空地（#658）
+	} else if !ok {
+		r.nextVendorOpen = now.Add(2 * time.Minute)
+		return false
+	}
 	r.nextVendorOpen = now.Add(8 * time.Minute)
 	active := 0
 	for _, other := range w.floors[e.floor] {

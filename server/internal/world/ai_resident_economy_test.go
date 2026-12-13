@@ -357,7 +357,13 @@ func TestResidentChoosesImmediateNativeSaleForCashShortfall(t *testing.T) {
 		if !w.runResidentScoredAction(e, residentBid{Goal: "market"}) || e.stall != nil || p.goal != "market" {
 			t.Errorf("with meat to sell the resident should head to the shop first: goal=%s", p.goal)
 		}
-		w.placeOnFloor(e, c.villageFloor, 68, 61, 0)
+		// 摆摊要站在居民允许摆摊的空地上（#658）。
+		sx, sy := nearestResidentStallSpot(w, c.villageFloor, 68, 61)
+		if sx < 0 {
+			t.Error("no open stall spot near the fixture")
+			return
+		}
+		w.placeOnFloor(e, c.villageFloor, sx, sy, 0)
 		clear(e.inv[data.EquipSlots+residentMeatReserve:])
 		if !w.runResidentScoredAction(e, residentBid{Goal: "market"}) || e.stall == nil {
 			t.Error("with nothing for the shop the resident should still be able to choose the stall")
