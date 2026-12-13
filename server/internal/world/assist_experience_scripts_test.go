@@ -37,7 +37,7 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 			if r.script == nil {
 				break
 			}
-			*playerNow = playerNow.Add(time.Second)
+			*now = now.Add(time.Second)
 			w.stepResidentScript(e)
 		}
 		block := r.workLedger.block("script:" + program.ID)
