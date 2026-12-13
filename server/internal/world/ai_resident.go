@@ -118,6 +118,7 @@ type aiResident struct {
 	behaviorScore                                *residentBehaviorScore
 	ledger                                       residentBehaviorLedger
 	spendPending                                 bool
+	spendRoom                                    *residentSpendRoom // #531: pet exchange waiting for a free pet slot
 	nextBehaviorSpend, nextGift                  time.Time
 	livelihood                                   *residentLivelihood
 	nextLifeReview                               time.Time
@@ -519,6 +520,9 @@ func (w *World) stepAIResident(e *entity) {
 	}
 	if w.aiActors.adaptiveTraining && (e.floor == r.circuit.homeFloor || e.floor == r.circuit.villageFloor) &&
 		w.clearResidentFishingOverflow(e) {
+		return
+	}
+	if w.aiActors.adaptiveTraining && w.stepResidentSpendRoom(e) {
 		return
 	}
 	if w.aiActors.adaptiveTraining {
