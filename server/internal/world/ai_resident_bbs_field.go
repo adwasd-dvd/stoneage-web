@@ -108,8 +108,11 @@ func (w *World) noteResidentBBSFieldBattle(e *entity, room *battleRoom, res *pro
 		run = nil
 	}
 	if run == nil {
+		// The plain career stage only picks the score weights; it skips the
+		// guardian forecast residentCareer may run, which is too costly to
+		// repeat on every field run.
 		run = &residentBBSFieldRun{key: key, x: start.x, y: start.y, fast: start.fast, level: levelBefore, start: room.started,
-			score: residentTrainingScore{Stage: w.residentCareer(e).Name}}
+			score: residentTrainingScore{Stage: playerResidentCareer(e).Name}}
 		r.bbsField = run
 	}
 	run.last = now
