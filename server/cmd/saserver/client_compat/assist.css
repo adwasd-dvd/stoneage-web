@@ -252,3 +252,29 @@
 .sa-assist-gaps li[data-buyable="true"] em { color: #9fd99a; background: rgb(159 217 154 / 0.16); }
 .sa-assist-gaps small { flex-basis: 100%; color: var(--assist-muted); font-weight: 400; overflow-wrap: anywhere; }
 .sa-assist-fill { color: #9cc7ff; margin-top: 2px; }
+
+.sa-assist fieldset.sa-assist-picker { display: grid; gap: 5px; }
+.sa-assist-catalog-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(80px, 36%);
+  gap: 5px;
+}
+.sa-assist-picker :is(input[type="search"], select) { width: 100%; min-width: 0; }
+.sa-assist-catalog-options {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0 6px;
+  color: var(--assist-muted);
+}
+.sa-assist-catalog-options input { min-height: 0; }
+.sa-assist-picker select[size] { padding: 2px; }
+.sa-assist-picker option { padding: 2px 4px; }
+.sa-assist-catalog-details { overflow-wrap: anywhere; }
+.sa-assist-catalog-details > div { color: var(--assist-muted); }
+.sa-assist-page button[aria-pressed="true"] { border-color: #e1ba7d; }
+@media (pointer: coarse) {
+  .sa-assist-picker input[type="search"] { font-size: 16px; }
+  .sa-assist-picker option { padding-block: 5px; }
+}

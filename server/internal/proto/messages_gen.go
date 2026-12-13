@@ -41,6 +41,7 @@ type AssistScript struct {
 	FillOrder   []string          `json:"fillOrder,omitempty"`
 	StartAnyway bool              `json:"startAnyway,omitempty"`
 	Progress    string            `json:"progress,omitempty"`
+	Maps        []string          `json:"maps,omitempty"`
 }
 
 type AssistGap struct {
