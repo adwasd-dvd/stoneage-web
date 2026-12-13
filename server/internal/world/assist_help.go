@@ -486,7 +486,7 @@ func (task *playerAssistTask) helpMoved(e *entity, route activities.Route, goal 
 			task.help.progress = nil
 			return
 		}
-		if goal.exitFloor != 0 && e.floor == goal.exitFloor && floor != e.floor ||
+		if goal.exitFloor != 0 && e.floor == goal.exitFloor && landed ||
 			goal.exitFloor == 0 && floor == e.floor && goal.reached(e.x, e.y) {
 			task.help.advance()
 		}
