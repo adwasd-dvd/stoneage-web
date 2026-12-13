@@ -319,6 +319,8 @@ type ResidentWorldStatus struct {
 	Decisions ResidentDecisionStats `json:"decisions"`
 	// PetFusion counts residents' fusion events, aggregate only (#584).
 	PetFusion ResidentFusionMetrics `json:"pet_fusion"`
+	// WorkLedger counts ledger bookings and resumes, aggregate only (#615).
+	WorkLedger *ResidentWorkLedgerStats `json:"work_ledger,omitempty"`
 	// MeasuredSpots counts why settled training windows did or did not
 	// yield a measured spot, aggregate only (#525).
 	MeasuredSpots map[string]uint64 `json:"measured_spots,omitempty"`
@@ -365,6 +367,7 @@ type ResidentStatus struct {
 	PetOffer                                                       *residentPetMarketStatus         `json:",omitempty"`
 	EncounterRecovery                                              *residentEncounterRecoveryStatus `json:",omitempty"`
 	PetFusion                                                      *residentFusionStatus            `json:",omitempty"`
+	WorkLedger                                                     *residentWorkLedgerBrief         `json:",omitempty"` // #615
 }
 
 type residentTrainingWaitStatus struct {
@@ -454,6 +457,10 @@ func (w *World) ResidentStatusUnder(hostLimit int, memoryPressure bool) (status 
 		}
 		status.WaitEscalations.ByReason = maps.Clone(w.aiActors.waitEscalations.ByReason)
 		status.Decisions = w.aiActors.decisions.clone()
+		if w.residentLedgerMode() != residentLedgerOff {
+			stats := w.aiActors.workLedgerStats
+			status.WorkLedger = &stats
+		}
 		wall := time.Now()
 		if elapsed := wall.Sub(p.sampleAt).Seconds(); p.sampleMode == mode && elapsed > 0 {
 			status.ActionsPerSecond = float64(p.actions-p.sampleActions) / elapsed
@@ -494,6 +501,7 @@ func (w *World) ResidentStatusUnder(hostLimit int, memoryPressure bool) (status 
 			if w.residentFusionOn() {
 				s.PetFusion = w.residentFusionStatusFor(e)
 			}
+			s.WorkLedger = w.residentWorkLedgerBrief(e)
 			s.Spendable = max(0, s.Gold-s.CashReserve-s.Debt)
 			if b := actor.resident.ledger.Score; b != nil {
 				s.BehaviorScore = &ResidentScoreStatus{Balance: b.balance() - actor.resident.ledger.Spent, Earned: b.Earned, Lost: b.Lost,

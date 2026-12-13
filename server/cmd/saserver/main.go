@@ -331,6 +331,12 @@ func main() {
 				if os.Getenv("STONEAGE_AI_DANGER_RETRY") == "1" {
 					w.EnableResidentDangerRetry()
 				}
+				// The resident work ledger (#615): off by default; shadow
+				// keeps the books only, on also resumes interrupted work.
+				if err := w.EnableResidentWorkLedger(os.Getenv("STONEAGE_AI_LEDGER")); err != nil {
+					log.Error("居民台账开关无效", "err", err)
+					os.Exit(1)
+				}
 				if path := os.Getenv("STONEAGE_AI_RESIDENT_SCRIPT_CATALOG"); path != "" {
 					if entrances, err := w.LoadResidentScriptTravel(path); err != nil {
 						log.Warn("旧脚本的路线入口加载失败", "err", err)
