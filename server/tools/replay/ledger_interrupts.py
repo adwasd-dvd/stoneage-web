@@ -64,6 +64,19 @@ def overlay(directory):
     ledger.write_text(instrument(ledger.read_text()))
 
 
+class CounterMismatch(ValueError):
+    """The full trace and the last published counters cannot be paired."""
+
+
+def reconcile_run(lines, ledger, run):
+    try:
+        return reconcile(lines, ledger)
+    except CounterMismatch as error:
+        failure = {"failure": "counter_mismatch", "detail": str(error)}
+        (run / "failure.json").write_text(json.dumps(failure) + "\n")
+        raise
+
+
 def reconcile(lines, ledger):
     causes = Counter(dict.fromkeys(CAUSES, 0))
     unstacked = Counter(dict.fromkeys(UNSTACKED, 0))
@@ -86,12 +99,12 @@ def reconcile(lines, ledger):
         else:
             raise ValueError("unrecognized interruption event")
     if sum(causes.values()) != ledger["interrupts"]:
-        raise ValueError("interrupt reason totals disagree with Interrupts")
+        raise CounterMismatch("interrupt reason totals disagree with Interrupts")
     if causes["resumable"] != ledger["resumable"]:
-        raise ValueError("resumable reason total disagrees with Resumable")
+        raise CounterMismatch("resumable reason total disagrees with Resumable")
     for event, field in (("queue", "resume_queued"), ("resume", "resumed"), ("fail", "resume_failed")):
         if window_events[event] != ledger[field]:
-            raise ValueError(f"{event} trace total disagrees with {field}")
+            raise CounterMismatch(f"{event} trace total disagrees with {field}")
     return {
         "causes": causes,
         "detours": detours,

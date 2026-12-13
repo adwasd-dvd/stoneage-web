@@ -9,7 +9,7 @@ import sqlite3
 import sys
 import time
 
-from ledger_interrupts import reconcile
+from ledger_interrupts import reconcile_run
 
 # Load the existing executor helpers without writing into its directory.
 sys.dont_write_bytecode = True
@@ -101,7 +101,7 @@ def observe(executor, run, data, seconds):
         if not (shutdown and native_scripts):
             raise InvalidRun("missing clean shutdown or native library marker")
         with log_path.open(errors="replace") as log:
-            diagnostic = reconcile(log, ledger)
+            diagnostic = reconcile_run(log, ledger, run)
         for suffix in ("-wal", "-journal"):
             journal = run / ("world.db" + suffix)
             if journal.exists() and journal.stat().st_size:
@@ -112,6 +112,7 @@ def observe(executor, run, data, seconds):
                 raise InvalidRun("SQLite integrity check failed")
         with (run / "model-calls.jsonl").open() as log:
             model_calls = sum(1 for _ in log)
+        # sample() rejects every observed nonzero human count. Activity between polls is unknown.
         return {
             "mode": ledger["mode"], "residents": final["roster_size"], "humans_peak": 0,
             "observed_seconds": final_stamp - first, "status_samples": samples,

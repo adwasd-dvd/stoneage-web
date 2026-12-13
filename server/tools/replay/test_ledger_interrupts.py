@@ -1,6 +1,9 @@
+import json
+from pathlib import Path
+import tempfile
 import unittest
 
-from ledger_interrupts import reconcile
+from ledger_interrupts import CounterMismatch, reconcile, reconcile_run
 
 
 class InterruptDiagnosticsTest(unittest.TestCase):
@@ -38,3 +41,17 @@ class InterruptDiagnosticsTest(unittest.TestCase):
                 reconcile(lines, {**ledger, field: ledger[field] + 1})
         with self.assertRaisesRegex(ValueError, "unrecognized"):
             reconcile(lines + ["ledger615-interrupt unknown supply"], ledger)
+
+    def test_trace_ahead_of_status_is_reported_and_rejected(self):
+        ledger = dict(interrupts=0, resumable=0, resume_queued=0, resumed=0, resume_failed=0)
+        with tempfile.TemporaryDirectory() as directory:
+            run = Path(directory)
+            failure = run / "failure.json"
+            with self.assertRaisesRegex(ValueError, "unrecognized"):
+                reconcile_run(["ledger615-interrupt unknown supply"], ledger, run)
+            self.assertFalse(failure.exists())
+            with self.assertRaises(CounterMismatch):
+                reconcile_run(["ledger615-interrupt other supply"], ledger, run)
+            report = json.loads(failure.read_text())
+            self.assertEqual(report["failure"], "counter_mismatch")
+            self.assertIn("Interrupts", report["detail"])
