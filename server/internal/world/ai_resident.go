@@ -157,6 +157,7 @@ type aiResident struct {
 	nextActivityReview                           time.Time
 	script                                       *residentScriptRun
 	sharedAssist                                 *residentSharedAssist
+	nextScriptHelp                               time.Time
 	sharedAssistHandback                         residentSharedAssistHandback
 	sharedGoalRetry                              time.Time
 	scriptExperience                             map[string]residentScriptExperience

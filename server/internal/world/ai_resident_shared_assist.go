@@ -125,6 +125,13 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 	if run.care != 0 {
 		return w.stepResidentCare(e, run)
 	}
+	if fill := e.assistTask; fill != nil && fill.after != nil && fill.after.resume == run.task {
+		if fill.state == "running" && w.residentLedgerMode() == residentLedgerOn &&
+			w.now().Sub(fill.care.started) < residentSharedAssistPatience {
+			return true
+		}
+		w.cancelResidentAssistHelpFill(e, run.task)
+	}
 	result := run.task.result()
 	run.lastResult = result
 	switch result.State {
@@ -144,6 +151,9 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 	}
 	wait, why := w.residentSharedAssistWait(e, run, now.Sub(run.pausedAt))
 	if wait {
+		return true
+	}
+	if w.stepResidentAssistHelp(e, run.task) {
 		return true
 	}
 	r.sharedAssistHandback = residentSharedAssistHandback{id: run.id, reason: result.Reason, at: now}
@@ -197,6 +207,9 @@ func (w *World) cancelResidentSharedAssist(e *entity, run *residentSharedAssist,
 	if e == nil || e.aiActor == nil || e.aiActor.resident == nil || run == nil || run.closed ||
 		e.aiActor.resident.sharedAssist != run {
 		return false
+	}
+	if run.entity == e {
+		w.cancelResidentAssistHelpFill(e, run.task)
 	}
 	if run.entity != e || !w.cancelAssistTask(e, run.task) {
 		w.closeResidentSharedAssist(e.aiActor, run, "居民已离场，辅助任务结束")
@@ -261,8 +274,11 @@ func (w *World) releaseResidentSharedAssist(p *aiActorProfile) {
 	if run == nil {
 		return
 	}
-	if e := run.entity; e != nil && e.assistTask == run.task {
-		w.cancelAssistTask(e, run.task)
+	if e := run.entity; e != nil {
+		w.cancelResidentAssistHelpFill(e, run.task)
+		if e.assistTask == run.task {
+			w.cancelAssistTask(e, run.task)
+		}
 	}
 	run.lastResult = run.task.result()
 	w.closeResidentSharedAssist(p, run, "居民下线，辅助任务结束")

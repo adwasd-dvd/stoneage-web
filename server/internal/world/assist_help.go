@@ -1,0 +1,406 @@
+package world
+
+import (
+	"context"
+	"fmt"
+	"reflect"
+	"slices"
+	"strconv"
+	"sync/atomic"
+	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/proto"
+)
+
+const assistHelpPrompt = "诊断原生脚本当前受阻步骤。只根据给定的游戏事实，从 options 选一个 ID。条件未变且同一动作已失败时选择 keep 或 check。fill 只补当前步骤缺项，retry 只重新检查原步骤。禁止提出其他脚本、消耗授权或更改步骤。只返回 JSON 对象，goal 是所选 ID。"
+
+const assistHelpDeadline = 8 * time.Second
+const aiModelKindScriptHelp = "script_help"
+
+var assistHelpSequence atomic.Uint64
+
+type assistHelpCheckpoint struct {
+	Script      string
+	Step        int
+	Action      string
+	Floor       int
+	TargetFloor int
+	Target      activities.Point
+}
+
+type assistHelpFacts struct {
+	Checkpoint assistHelpCheckpoint `json:"checkpoint"`
+	Failure    assistTaskReason     `json:"failure"`
+	Map        int                  `json:"map"`
+	At         activities.Point     `json:"at"`
+	Attempts   int                  `json:"attempts"`
+	Item       string               `json:"item,omitempty"`
+	Need       int                  `json:"need,omitempty"`
+	Have       int                  `json:"have,omitempty"`
+	FillGold   int                  `json:"fillGold,omitempty"`
+	Options    []string             `json:"options"`
+}
+
+type assistHelpPlan struct {
+	assistHelpFacts
+	items []int
+	shop  *entity
+}
+
+func (p assistHelpPlan) matches(other assistHelpPlan) bool {
+	return p.shop == other.shop && slices.Equal(p.items, other.items) && reflect.DeepEqual(p.assistHelpFacts, other.assistHelpFacts)
+}
+
+type assistHelpRequest struct {
+	plan      assistHelpPlan
+	deadline  time.Time
+	choice    string
+	previewID string
+	ledger    *residentWorkLedger
+}
+
+type assistHelpState struct {
+	pauseID         string
+	checkpoint      assistHelpCheckpoint
+	target          activities.Route
+	failure         assistTaskReason
+	attempts, calls int
+	request         *assistHelpRequest
+	residentAsked   map[assistHelpCheckpoint]bool // retained across retries and resupply for this task
+}
+
+func (s *assistHelpState) clearPause() {
+	s.pauseID, s.request = "", nil
+}
+
+func (w *World) assistHelpCheckpoint(e *entity, task *playerAssistTask) assistHelpCheckpoint {
+	route := task.help.target
+	if task.reason == assistReasonPath && task.hasRoute {
+		route = task.route
+	}
+	c := assistHelpCheckpoint{Script: task.plan.ID, Step: task.waypoint, Action: route.Action, Floor: e.floor,
+		TargetFloor: route.To, Target: route.At}
+	if t := task.training; t != nil {
+		c.Script, c.Step = playerTrainingID(t.destination), t.step
+		if route := t.destination.script; route != nil && t.step >= 0 && t.step < len(route.Steps) {
+			step := route.Steps[t.step]
+			c.Action, c.TargetFloor, c.Target = step.Action, step.To, step.At
+		}
+	} else if task.journey != nil {
+		c.Script = task.journey.ID
+	}
+	return c
+}
+
+func (w *World) noteAssistHelpPause(e *entity, task *playerAssistTask) {
+	s := &task.help
+	s.clearPause()
+	switch task.reason {
+	case assistReasonMissingItem, assistReasonPath, assistReasonNPC, assistReasonAction:
+	default:
+		return
+	}
+	if task.care != nil {
+		return
+	}
+	checkpoint := w.assistHelpCheckpoint(e, task)
+	if checkpoint == s.checkpoint && task.reason == s.failure {
+		s.attempts++
+	} else {
+		s.checkpoint, s.failure, s.attempts = checkpoint, task.reason, 1
+	}
+	if s.calls < 3 {
+		s.pauseID = strconv.FormatUint(assistHelpSequence.Add(1), 10)
+	}
+}
+
+// Snapshot only allowlisted, server-derived fields. In particular, task
+// detail can contain NPC dialogue or other free text.
+func (w *World) assistHelpPlan(e *entity, task *playerAssistTask) assistHelpPlan {
+	p := assistHelpPlan{assistHelpFacts: assistHelpFacts{
+		Checkpoint: task.help.checkpoint, Failure: task.reason,
+		Map: e.floor, At: activities.Point{e.x, e.y}, Attempts: task.help.attempts, Options: []string{"keep", "check"},
+	}}
+	if s := task.gap; s != nil {
+		shortfall := *s
+		shortfall.Have = w.contractItemCount(e, s.Item)
+		p.Item, p.Need, p.Have = w.contractItemName(s.Item), s.Need, shortfall.Have
+		if e.busy() || e.isFollower() || e.window != nil {
+			return p
+		}
+		if shortfall.Have >= s.Need {
+			p.Options = append(p.Options, "retry")
+		} else if p.Attempts == 1 {
+			_, order := w.playerGaps(e, []scriptShortfall{shortfall}, nil)
+			if gold := supplyOrderTotal(order); gold > 0 && w.assistHelpCanReturn(e, order[0].shop) &&
+				(!isResident(e) || gold <= w.residentAssistHelpBudget(e, task)) {
+				p.FillGold, p.items, p.shop = gold, supplyConfirmItems(order), order[0].shop
+				p.Options = append(p.Options, "fill")
+			}
+		}
+	} else if task.reason == assistReasonPath && task.hasRoute && task.route.Floor == e.floor && p.Attempts == 1 &&
+		!e.busy() && !e.isFollower() && e.window == nil && len(w.searchAIResidentPath(e, e.x, e.y, task.goal, 60)) > 0 {
+		p.Options = append(p.Options, "retry")
+	}
+	return p
+}
+
+func (w *World) residentAssistHelpBudget(e *entity, task *playerAssistTask) int {
+	budget := min(w.residentDiscretionaryGold(e), task.goldRemaining)
+	if t := task.training; t != nil {
+		budget = min(t.budget, w.residentDiscretionaryGold(e))
+		if g := t.goal; g != nil && g.cond.Gold > 0 {
+			budget = min(budget, max(0, g.cond.Gold-g.spent))
+		}
+	}
+	return budget
+}
+
+func (w *World) AssistHelp(id int, command proto.AssistHelp) {
+	w.Do(func() {
+		e := w.players[id]
+		if e == nil || e.aiActor != nil || e.assistTask == nil {
+			return
+		}
+		task := e.assistTask
+		s := &task.help
+		if task.state != "paused" || command.PauseID == "" || s.pauseID != command.PauseID {
+			return
+		}
+		if command.PreviewID != "" {
+			if q := s.request; q != nil && q.previewID == command.PreviewID {
+				s.request = nil
+				if w.now().Before(q.deadline) && w.applyAssistHelp(e, task, q) {
+					return
+				}
+				sendAssistHelp(e, s.pauseID, "stale", "条件或报价已变化，原步骤仍暂停。", "")
+			}
+			return
+		}
+		if s.request != nil {
+			return
+		}
+		if s.calls >= 3 {
+			sendAssistHelp(e, s.pauseID, "kept", "本次任务的诊断次数已用完，可以继续手动处理。", "")
+			return
+		}
+		if !w.askAssistHelp(e, task) {
+			sendAssistHelp(e, s.pauseID, "unavailable", "诊断暂不可用，可以继续手动处理。", "")
+		}
+	})
+}
+
+func sendAssistHelp(e *entity, id, state, detail, previewID string) {
+	e.client.Send(&proto.AssistHelpStatus{PauseID: id, State: state, Detail: detail, PreviewID: previewID})
+}
+
+func (w *World) askAssistHelp(e *entity, task *playerAssistTask) bool {
+	if w.aiActors == nil || w.aiActors.brain == nil || w.aiContext == nil || w.aiContext.Err() != nil {
+		return false
+	}
+	brain, actor, now := w.aiActors.brain, e.aiActor, w.now()
+	if actor != nil && actor.planning {
+		return false
+	}
+	select {
+	case brain.decisions <- struct{}{}:
+	default:
+		return false
+	}
+	if _, full := brain.modelBudgetFull(now, aiModelPoolShared); full || actor != nil && !actor.takeModelCall(now) {
+		<-brain.decisions
+		return false
+	}
+	brain.spendModelBudget(now, aiModelPoolShared)
+	w.aiActors.modelUsage.call(now, aiModelKindScriptHelp)
+	if actor != nil {
+		actor.planning = true
+	}
+	s := &task.help
+	q := &assistHelpRequest{plan: w.assistHelpPlan(e, task), deadline: now.Add(assistHelpDeadline)}
+	s.request = q
+	s.calls++
+	if actor == nil {
+		sendAssistHelp(e, s.pauseID, "pending", "正在诊断当前步骤…", "")
+	} else {
+		if s.residentAsked == nil {
+			s.residentAsked = make(map[assistHelpCheckpoint]bool)
+		}
+		s.residentAsked[s.checkpoint] = true
+		q.ledger = actor.resident.workLedger
+		actor.resident.nextScriptHelp = now.Add(4 * time.Minute)
+	}
+	go func() {
+		defer func() { <-brain.decisions }()
+		deadline, cancel := context.WithTimeout(w.aiContext, assistHelpDeadline)
+		defer cancel()
+		ctx, usage := WithDialogueTokenUsage(deadline)
+		reply := askActorModel(ctx, brain, assistHelpPrompt, q.plan.assistHelpFacts)
+		timedOut := deadline.Err() != nil
+		if w.aiContext.Err() != nil {
+			return
+		}
+		w.post(func() {
+			w.aiActors.modelUsage.tokens(w.now(), aiModelKindScriptHelp, usage)
+			if actor != nil && actor.entity == e {
+				actor.planning = false
+			}
+			w.settleAssistHelp(e, task, q, reply.Goal, timedOut)
+		})
+	}()
+	return true
+}
+
+func (w *World) settleAssistHelp(e *entity, task *playerAssistTask, q *assistHelpRequest, choice string, timedOut bool) {
+	s := &task.help
+	if w.players[e.id] != e || e.assistTask != task || task.state != "paused" || s.request != q {
+		return
+	}
+	state, detail, confirmable := "kept", "保留当前暂停，处理条件后继续原步骤。", false
+	switch {
+	case timedOut || !w.now().Before(q.deadline):
+		state, detail = "timeout", "诊断超时，已保留原步骤。"
+	case !q.plan.matches(w.assistHelpPlan(e, task)):
+		state, detail = "stale", "当前条件已变化，请重新诊断。"
+	case !slices.Contains(q.plan.Options, choice):
+		state, detail = "unavailable", "未得到可用建议，已保留原步骤。"
+	default:
+		q.choice = choice
+		switch choice {
+		case "fill":
+			state, detail, confirmable = "preview", fmt.Sprintf("补齐「%s」×%d，确认 %d 石币后继续原步骤。", q.plan.Item, q.plan.Need-q.plan.Have, q.plan.FillGold), true
+		case "retry":
+			state, detail, confirmable = "preview", "重新检查当前条件并从原步骤继续。", true
+		case "check":
+			switch q.plan.Failure {
+			case assistReasonMissingItem:
+				detail = "请核对当前步骤的缺项和原生补给来源，补齐后继续。"
+			case assistReasonPath:
+				detail = "请核对入口和所在地图，绕开障碍后继续。"
+			case assistReasonNPC:
+				detail = "请在游戏中核对通关员及其任务前置条件，满足后继续。"
+			}
+		}
+	}
+	if e.aiActor != nil {
+		if confirmable && w.residentLedgerMode() == residentLedgerOn && q.ledger != nil &&
+			e.aiActor.resident.workLedger == q.ledger && !q.ledger.fromPreviousLife(e) && w.applyAssistHelp(e, task, q) {
+			w.recordAIProfile(e.aiActor, "脚本求助回执", detail)
+			return
+		}
+		if confirmable {
+			detail = "原步骤恢复条件已变化，交回台账处理。"
+		}
+		// The resident step owns the handback and records it once.
+		q.choice = "keep"
+		w.recordAIProfile(e.aiActor, "脚本求助回执", detail)
+		return
+	}
+	if confirmable {
+		q.deadline = w.now().Add(30 * time.Second)
+		q.previewID = strconv.FormatUint(assistHelpSequence.Add(1), 10)
+	} else {
+		s.request = nil
+	}
+	sendAssistHelp(e, s.pauseID, state, detail, q.previewID)
+}
+
+func (w *World) applyAssistHelp(e *entity, task *playerAssistTask, q *assistHelpRequest) bool {
+	if !slices.Contains(q.plan.Options, q.choice) || !q.plan.matches(w.assistHelpPlan(e, task)) {
+		return false
+	}
+	switch q.choice {
+	case "retry":
+		// Recompute the path while keeping the cursor on the blocked route.
+		// The native executor still selects a new cursor if the route changes.
+		keepRoute := task.reason == assistReasonPath && task.hasRoute
+		w.resumePlayerAssistTask(e, task, "条件复核通过，继续原步骤")
+		task.hasRoute = keepRoute
+	case "fill":
+		s := *task.gap
+		s.Have = q.plan.Have
+		cmd := proto.AssistTaskControl{FillItems: q.plan.items, FillGold: q.plan.FillGold}
+		origin := assistRoutePoint{e.floor, e.x, e.y}
+		if _, why := w.startGapFill(e, cmd, []scriptShortfall{s}, nil, gapFollowUp{resume: task, returnTo: &origin}); why != "" {
+			return false
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+// Used only where the resident would otherwise hand the paused script back.
+func (w *World) stepResidentAssistHelp(e *entity, task *playerAssistTask) bool {
+	if w.residentLedgerMode() != residentLedgerOn || e.assistTask != task || task.help.pauseID == "" {
+		return false
+	}
+	l := e.aiActor.resident.workLedger
+	if l == nil || l.fromPreviousLife(e) {
+		return false
+	}
+	if q := task.help.request; q != nil {
+		if q.choice != "" {
+			return false
+		}
+		if w.now().Before(q.deadline) {
+			return true
+		}
+		w.recordAIProfile(e.aiActor, "脚本求助回执", "诊断超时，交回台账处理。")
+		return false
+	}
+	return !task.help.residentAsked[task.help.checkpoint] &&
+		!w.now().Before(e.aiActor.resident.nextScriptHelp) && w.askAssistHelp(e, task)
+}
+
+func (w *World) cancelResidentAssistHelpFill(e *entity, original *playerAssistTask) {
+	if fill := e.assistTask; fill != nil && fill.after != nil && fill.after.resume == original {
+		w.cancelAssistTask(e, fill)
+	}
+}
+
+// A diagnosis can offer a purchase only if the existing supply route can
+// bring the actor back to the original floor. A blocked return holds the
+// original step and never starts another purchase.
+func (w *World) assistHelpCanReturn(e, shop *entity) bool {
+	c, side := w.supplyCircuit(e)
+	probe := &entity{floor: shop.floor, x: shop.x, y: shop.y, aiActor: e.aiActor}
+	for range 3 {
+		if probe.floor == e.floor {
+			return true
+		}
+		if c == nil {
+			return false
+		}
+		goal, why := supplyLeg(probe, c, side, e.floor)
+		if why != "" || goal.exitFloor == 0 || goal.exitFloor == probe.floor {
+			return false
+		}
+		probe.floor = goal.exitFloor
+	}
+	return false
+}
+
+func (w *World) stepAssistHelpReturn(e *entity, fill *playerAssistTask) bool {
+	if fill.after == nil || fill.after.returnTo == nil {
+		return false
+	}
+	to := *fill.after.returnTo
+	if e.floor == to.Floor && e.x == to.X && e.y == to.Y {
+		return false
+	}
+	goal := aiWaypoint{x: to.X, y: to.Y}
+	if e.floor != to.Floor {
+		if c := fill.care.circuit; c != nil {
+			goal, _ = supplyLeg(e, c, fill.care.side, to.Floor)
+		}
+		if goal.exitFloor == 0 {
+			w.pausePlayerAssistTaskFor(e, assistReasonPath, "请回到原步骤的位置后继续")
+			return true
+		}
+	}
+	fill.sendStatus(e, "running", "补给已处理，返回原步骤的位置", false)
+	w.walkPlayerAssistRoute(e, fill, activities.Route{Floor: e.floor, At: activities.Point{goal.x, goal.y}, To: goal.exitFloor, Action: "walk"}, goal)
+	return true
+}

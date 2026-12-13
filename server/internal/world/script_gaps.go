@@ -389,8 +389,9 @@ func (w *World) fillOrderText(order []supplyLine) []string {
 // gapFollowUp is what a fill order hands back to when it ends: a paused
 // task to continue, or a start to make.
 type gapFollowUp struct {
-	resume *playerAssistTask
-	start  *proto.AssistTaskControl
+	resume   *playerAssistTask
+	start    *proto.AssistTaskControl
+	returnTo *assistRoutePoint
 }
 
 // startGapFill runs the resupply script on the order that fills the gaps.
@@ -411,6 +412,9 @@ func (w *World) startGapFill(e *entity, command proto.AssistTaskControl, missing
 	c, side := w.supplyCircuit(e)
 	task := &playerAssistTask{goldRemaining: max(0, min(command.FillGold, e.char.Gold)), after: &after,
 		care: &playerAssistCare{kind: careSupply, circuit: c, side: side, started: w.now(), supply: &playerAssistSupply{lines: order}}}
+	if after.resume != nil {
+		after.resume.help.clearPause()
+	}
 	e.assist.stopStationary()
 	e.assistTask = task
 	task.sendStatus(e, "running", "先补齐："+strings.Join(w.fillOrderText(order), "、"), true)
@@ -428,7 +432,12 @@ func (w *World) afterGapFill(e *entity, after *gapFollowUp, state, reason string
 		e.assistTask = task
 		s := *task.gap
 		if have := w.contractItemCount(e, s.Item); have >= s.Need {
-			task.gap = nil
+			task.gap, task.gapView = nil, gapView{}
+			if to := after.returnTo; to != nil && *to != (assistRoutePoint{e.floor, e.x, e.y}) {
+				task.reason = assistReasonPath
+				task.sendStatus(e, "paused", "补给已齐，请回到原步骤的位置后继续："+reason, true)
+				return
+			}
 			w.resumePlayerAssistTask(e, task, "已补齐「"+w.contractItemName(s.Item)+"」，继续")
 			return
 		}
@@ -476,11 +485,16 @@ func (w *World) pausePlayerAssistForItem(e *entity, item activities.ContractItem
 	if task == nil || task.state != "running" {
 		return
 	}
+	s := itemShortfall(item, w.contractItemCount(e, item))
 	if e.aiActor != nil {
-		w.pausePlayerAssistTask(e, detail)
+		if w.residentLedgerMode() == residentLedgerOn {
+			task.gap = &s
+			w.pausePlayerAssistTaskFor(e, assistReasonMissingItem, detail)
+		} else {
+			w.pausePlayerAssistTask(e, detail)
+		}
 		return
 	}
-	s := itemShortfall(item, w.contractItemCount(e, item))
 	w.setTaskGap(e, task, s, detail)
 	w.pausePlayerAssistTaskFor(e, assistReasonMissingItem, task.detail)
 }

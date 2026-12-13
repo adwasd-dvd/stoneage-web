@@ -8,6 +8,9 @@ import (
 //go:embed client_compat/assist.js
 var clientAssistJS []byte
 
+//go:embed client_compat/assist_help.js
+var clientAssistHelpJS []byte
+
 //go:embed client_compat/assist.css
 var clientAssistCSS []byte
 
@@ -34,6 +37,7 @@ const assist = new FieldAssist(canvas.parentElement, {
     .map((id) => [id, TARGET_LABEL[id] ?? id]),
   configure: (config) => app.net?.send({ t: "AssistConfig", ...config }),
   requestCatalog: () => app.net?.send({ t: "AssistCatalogReq" }),
+  scriptHelp: (command) => app.net?.send({ t: "AssistHelp", ...command }),
   controlTask: (command) => app.net?.send({ t: "AssistTaskControl", ...command }),
   recruitParty: (command) => app.net?.send({ t: "AssistPartyRecruit", ...command }),
   details: () => ({ party, status: selfStatus, pets, inventory, battle }),
@@ -60,6 +64,7 @@ let screen         = { frame() {} };`,
 		`    c.on("Status", (m) => { selfStatus = m; });`, `    c.on("Status", (m) => { selfStatus = m; assist.character(m.name); });`,
 		`    c.on("PartyMember", (m) => {`, `    c.on("AssistCatalog", (m) => assist.setCatalog(m.scripts ?? []));
     c.on("AssistTaskStatus", (m) => assist.reportTask(m));
+    c.on("AssistHelpStatus", (m) => assist.scriptHelp.report(m));
     c.on("AssistHuntState", (m) => { if (m.reason && assist.run && !assist.run.paused) assist.finish(m.reason); });
     c.on("AssistEncounterRecovery", (m) => assist.reportEncounterRecovery(m));
     c.on("AssistPartyRecruitStatus", (m) => assist.reportPartyRecruitment(m));
