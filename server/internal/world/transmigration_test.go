@@ -325,3 +325,60 @@ func TestPetTransmigrationRefusesFusedPets(t *testing.T) {
 		}
 	})
 }
+
+// Feed the actual NPC and box rewards into the king without assigning an owner in the test.
+func TestMarefiaRewardOwnership(t *testing.T) {
+	w, db, _ := setup(t)
+	king := transNPC(t, w)
+	c, cl := besideNPC(t, w, db, "mare-owner", king)
+	id := int(c.ID)
+	for _, tc := range []struct {
+		enemy            string
+		box, temp, trans int
+	}{{"1479", 24800, 718, 0}, {"2547", 24818, 401, 1}} {
+		for _, box := range []bool{false, true} {
+			w.Do(func() {
+				p := w.players[id]
+				p.char.Level = 80
+				for _, flag := range []int{4, 69, 70} {
+					p.setEventDone(flag)
+				}
+				if box {
+					p.inv[data.EquipSlots] = w.newItem(w.game.Items[tc.box])
+					w.itemUse(p, data.EquipSlots, 0)
+				} else {
+					w.exGetPet(p, tc.enemy, 0)
+				}
+				m := p.pets.Pets[0]
+				if m == nil || m.TempNo != tc.temp || m.Owner != c.ID {
+					t.Errorf("wrong owner for %d (box=%v)", tc.temp, box)
+					return
+				}
+				m.Level = 79
+				if w.marefia(p, tc.trans) != m {
+					t.Error("king failed to select reward")
+				}
+			})
+			cl.take()
+			w.Talk(id, king.id)
+			transWin(t, cl, "和精灵王重聚")
+			w.Do(func() { w.players[id].pets.Pets[0] = nil })
+		}
+	}
+	for _, owner := range []int64{0, c.ID + 1} {
+		m := enemyPet(t, w, 1479, 79, owner)
+		w.Do(func() { w.players[id].pets.Pets[0] = m })
+		cl.take()
+		w.Talk(id, king.id)
+		if owner == 0 {
+			transWin(t, cl, "和精灵王重聚")
+			w.Do(func() {
+				if parsePets(w.players[id].char.Pets).Pets[0].Owner != c.ID {
+					t.Error("legacy owner not serialized")
+				}
+			})
+		} else if msg, ok := find[*proto.ChatMsg](cl.take()); !ok || !strings.Contains(msg.Text, "并不是你的") || m.Owner != owner {
+			t.Error("foreign owner must be preserved and rejected")
+		}
+	}
+}

@@ -167,6 +167,7 @@ func (w *World) exGetPet(p *entity, spec string, mode int) bool {
 		return false
 	}
 	pet := w.petFromEnemy(en)
+	pet.bindMarefiaOwner(p.char.ID)
 	pet.EventPet = mode == 0
 	w.addPet(p, pet)
 	w.recordResidentPetAcquisition(p, pet, "NPC 领宠", "领取 "+pet.Name)
