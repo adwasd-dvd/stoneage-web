@@ -45,7 +45,7 @@ func (w *World) withMineScenery(programs []*activities.Script) []*activities.Scr
 		p.Purpose = "从福村进矿坑五层，逐层走回一层景点。"
 		exit(0, 14, 31204)
 		exit(10, 3, 31203)
-		exit(23, 3, 31202)
+		exit(44, 43, 31202)
 		exit(36, 5, 31201)
 	}
 	p.Code = append(p.Code, []string{"walkpos", "23", "40"}, []string{"end"})
