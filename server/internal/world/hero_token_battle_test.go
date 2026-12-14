@@ -86,6 +86,9 @@ func TestHeroTokenBattle(t *testing.T) {
 			}
 		})
 	}
+	// A previous war can leave this marker set after a forced return home.
+	// Outside the arena it must not prevent a fresh token action.
+	w.Do(func() { w.players[aid].warOut = true })
 	start(aid, ac)
 	w.Do(func() { w.placeOnFloor(w.players[hid], ticketFloor, 143, 134, 2) })
 	use(aid, ac, 0, false, "无法传送")

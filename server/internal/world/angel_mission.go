@@ -252,7 +252,7 @@ func (w *World) finishHeroWarp(dest *heroTokenWarp) {
 		return
 	}
 	e := dest.user
-	if w.players[e.id] == e && e.tileArrival == dest.arrival && e.party == nil && !e.warOut && !e.busy() {
+	if w.players[e.id] == e && e.tileArrival == dest.arrival && e.party == nil && !w.pendingWarExit(e) && !e.busy() {
 		w.warpTo(e, dest.floor, dest.x, dest.y)
 	}
 }
@@ -289,7 +289,7 @@ func (w *World) useAngelMissionToken(e *entity, it *Item) bool {
 		return true
 	}
 	// warLose marks the loser before the next warKickLosers moves them.
-	if e.warOut {
+	if w.pendingWarExit(e) {
 		w.sysMsg(e, "等待战败离场，无法传送。", colorYellow)
 		return false
 	}
