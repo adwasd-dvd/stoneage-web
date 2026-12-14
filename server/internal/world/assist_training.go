@@ -333,6 +333,8 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 			return
 		}
 	}
+	// An explicit encounter pause/resume pair replaces campaign defaults.
+	// Recovery thresholds still control treatment, not when to stop moving.
 	if policy, state := e.fieldRecoveryPolicy(); policy.pauseBelow > 0 {
 		if w.recoverBeforeWildEncounter(e) {
 			if state.paused {
@@ -593,21 +595,33 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 func (w *World) checkPlayerTrainingVitals(e *entity, campaign bool) bool {
 	maxHP, _ := w.maxHPMP(e)
 	charBelow, petBelow := max(35, e.assist.healHP), max(25, e.assist.petHP)
+	rideBelow := max(25, e.assist.mountThreshold())
+	// When both checks would pause the same pet, bind the pause to the
+	// stricter role. Removing the mount then rechecks the battle role.
+	preferRide := campaign && e.pets.Battle == e.pets.Ride && e.assist.mountThreshold() > e.assist.petHP
 	pause := assistPause{}
 	if e.char.HP >= 0 && e.char.HP*100 < maxHP*charBelow {
 		pause = assistPause{kind: assistReasonPlayerHP, reason: "人物体力不足，回复后继续",
 			resume: assistResumeCondition{charHP: e.assistResumePercent(charBelow)}}
-	} else if p := w.petAt(e, e.pets.Battle); p != nil && p.HP*100 < w.petMaxHP(p)*petBelow {
+	} else if p := w.petAt(e, e.pets.Battle); !preferRide && p != nil && p.HP*100 < w.petMaxHP(p)*petBelow {
 		pause = assistPause{kind: assistReasonPetHP, reason: "战宠体力不足，回复或更换战宠后继续",
 			resume: assistResumeCondition{petHP: e.assistResumePercent(petBelow)}}
-	} else if p := w.petAt(e, e.pets.Ride); campaign && p != nil && p.HP*100 < w.petMaxHP(p)*petBelow {
+	} else if p := w.petAt(e, e.pets.Ride); campaign && p != nil && p.HP*100 < w.petMaxHP(p)*rideBelow {
 		pause = assistPause{kind: assistReasonPetHP, reason: "乘骑宠物体力不足，回复或解除乘骑后继续",
-			resume: assistResumeCondition{rideHP: e.assistResumePercent(petBelow)}}
+			resume: assistResumeCondition{rideHP: e.assistResumePercent(rideBelow)}}
 	}
 	if pause.kind == "" {
 		return false
 	}
-	if !w.tickAssistRecovery(e) {
+	splitPetHold := campaign && e.assist.separateRideHP && (pause.resume.rideHP > 0 || pause.resume.petHP > 0)
+	if splitPetHold {
+		slot := e.pets.Battle
+		if pause.resume.rideHP > 0 {
+			slot = e.pets.Ride
+		}
+		pause.resume.heldPet = w.petAt(e, slot)
+	}
+	if !w.tickAssistRecovery(e) || (splitPetHold && !w.assistResumeMet(e, pause.resume)) {
 		w.pausePlayerAssist(e, pause)
 	}
 	return true

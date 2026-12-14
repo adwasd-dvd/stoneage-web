@@ -8,7 +8,7 @@ const initial = {
   route: "# walkpos X Y\n# waitmap 楼层号\nencounter 1\nwaitbattle\nend",
 };
 const defaultPolicy = { reduce: true, stationary: true, protectPoint: false, recovery: false, autoFlee: false, medicine: true, spirits: true, waterBreath: false,
-  healHP: 65, petHP: 70, keepMP: 25, pauseEncounterHP: 0, resumeEncounterHP: 85, combatLog: true,
+  healHP: 65, petHP: 70, separateRideHP: false, rideHP: 70, keepMP: 25, pauseEncounterHP: 0, resumeEncounterHP: 85, combatLog: true,
   petSwap: false, petSwapHP: 30, petSwapLoyalty: 60, petSwapDown: true, petSwapRide: false };
 const battleModes = { manual: "手动战斗", auto: "自动战斗", quick: "快速战斗" };
 const actionLabels = {
@@ -953,12 +953,14 @@ export class FieldAssist {
       button.onclick = () => this.selectSettingsPage(id);
     }
     this.settingsPages = pages;
+    pages.get("recovery").section.classList.add("sa-assist-recovery");
     const policyFields = new Map();
     const option = (parent, key, label, type = "checkbox", max = 95) => {
       const row = element("label", label, parent, { class: type === "checkbox" ? "sa-assist-check" : "" });
       const input = element("input", "", row, type === "number" ? { type, min: "0", max } : { type });
       input.onchange = () => {
         this.policy[key] = type === "checkbox" ? input.checked : Math.max(0, Math.min(max, Math.trunc(Number(input.value) || 0)));
+        if (type === "number") input.value = this.policy[key];
         if (key === "pauseEncounterHP" || key === "resumeEncounterHP") {
           this.policy.resumeEncounterHP = Math.max(this.policy.pauseEncounterHP + 1, this.policy.resumeEncounterHP);
           for (const [field, name] of policyFields) {
@@ -971,7 +973,9 @@ export class FieldAssist {
     };
     for (const [id, fields] of [
       ["recovery", [["spirits", "使用已装备的恢复精灵"], ["medicine", "使用背包恢复道具"], ["waterBreath", "在水下自动使用鱼鳃草"],
-        ["healHP", "人物体力低于 (%)", "number"], ["petHP", "战宠或骑宠体力低于 (%)", "number"], ["keepMP", "保留气力 (%)", "number"],
+        ["healHP", "人物体力低于 (%)", "number"], ["petHP", "战宠体力低于 (%)", "number"],
+        ["separateRideHP", "骑宠单独设置（关时跟随战宠）"], ["rideHP", "骑宠体力低于 (%)", "number"],
+        ["keepMP", "保留气力及用药回气线 (%)", "number"],
         ["pauseEncounterHP", "暂停遇敌体力 (%)，0 为关闭", "number", 99],
         ["resumeEncounterHP", "恢复遇敌体力 (%)", "number", 100]]],
       ["petswap", [["petSwap", "等待状态智能上战（与「人物」页同步）"], ["petSwapHP", "战宠体力低于此百分比时换宠（0 关闭）", "number"],
@@ -981,7 +985,7 @@ export class FieldAssist {
     ]) {
       for (const args of fields) option(pages.get(id).section, ...args);
     }
-    element("small", "在右侧「常用」开启自动恢复后使用这些规则。", pages.get("recovery").section);
+    this.recoveryHint = element("small", "", pages.get("recovery").section);
     this.swapHint = element("small", "", pages.get("petswap").section);
     dialog.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
@@ -991,6 +995,26 @@ export class FieldAssist {
       }
     });
     this.policyFields = policyFields;
+  }
+
+  updateRecoveryHint() {
+    if (!this.recoveryHint) return;
+    const p = this.policy;
+    for (const [input, key] of this.policyFields) {
+      if (key !== "rideHP") continue;
+      input.disabled = !p.separateRideHP;
+      if (input.disabled || input !== document.activeElement) input.value = p.separateRideHP ? p.rideHP : p.petHP;
+    }
+    const order = p.spirits && p.medicine ? "先用合适的精灵，再尝试用药" :
+      p.spirits ? "只用精灵" : p.medicine ? "只用道具" : "未启用精灵或道具";
+    const notes = [p.recovery ? "自动恢复已开" : "自动恢复已关，可在「常用」开启",
+      `战宠 → 骑宠 → 人物，${order}`];
+    if (p.separateRideHP) notes.push(`战骑同宠按较高的 ${Math.max(p.petHP, p.rideHP)}% 处理一次`);
+    if (p.spirits) notes.push("精灵耗气见「人物」装备栏，保留的气力不用于施法");
+    if (p.medicine && p.keepMP > 0) notes.push(`气力低于 ${p.keepMP}% 时尝试用药回气`);
+    if (p.pauseEncounterHP > 0) notes.push(`练级按遇敌暂停和恢复线停走，暂停时补血线至少为 ${p.resumeEncounterHP}%`);
+    const text = notes.join("。") + "。";
+    if (this.recoveryHint.textContent !== text) this.recoveryHint.textContent = text;
   }
 
   updateSwapHint() {
@@ -1008,6 +1032,7 @@ export class FieldAssist {
       if (input.type === "checkbox") input.checked = this.policy[key];
       else input.value = this.policy[key];
     }
+    this.updateRecoveryHint();
     this.selectSettingsPage(this.settingsPage ?? "battle");
     if (!this.settings.open) this.settings.showModal();
   }
@@ -1093,6 +1118,7 @@ export class FieldAssist {
   }
 
   savePolicy() {
+    this.updateRecoveryHint();
     this.updateSwapHint();
     if (this.key) try { localStorage.setItem(`${this.key}.policy`, JSON.stringify(this.policy)); } catch { /* optional persistence */ }
     this.syncPolicy();
@@ -1120,6 +1146,7 @@ export class FieldAssist {
     const hunt = run && !run.paused && (routeHunt || run.mode !== "route" && run.cursor >= run.steps.length)
       ? p.stationary ? "stationary" : "patrol" : this.nativePatrol ? "patrol" : "";
     const config = { regularEncounters: !p.reduce, hunt, healHP: p.recovery ? p.healHP : 0,
+      ...(p.recovery && p.separateRideHP ? { separateRideHP: true, rideHP: p.rideHP } : {}),
       petHP: p.recovery ? p.petHP : 0, keepMP: p.recovery ? p.keepMP : 0,
       medicine: p.recovery && p.medicine, spirits: p.recovery && p.spirits, waterBreath: p.recovery && p.waterBreath,
       pauseEncounterHP: p.pauseEncounterHP, resumeEncounterHP: Math.max(p.pauseEncounterHP + 1, p.resumeEncounterHP),

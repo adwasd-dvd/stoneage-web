@@ -1967,3 +1967,23 @@ test("duplicate names show human slots without changing item identity", () => {
   assert.equal(itemDisplayName(items[1], [items[1]]), "羽毛");
   assert.deepEqual(items.map(item => item.name), ["羽毛", "羽毛", "羽毛"]);
 });
+
+test("mount recovery follows battle pet until explicitly split and can be zero", () => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.configure = config => sent.push(config);
+  assist.key = "ride-recovery";
+  Object.assign(assist.policy, { recovery: true, petHP: 68 });
+  assist.syncPolicy();
+  assert.equal(sent.at(-1).petHP, 68);
+  assert.equal(sent.at(-1).separateRideHP, undefined);
+  Object.assign(assist.policy, { separateRideHP: true, rideHP: 0 });
+  assist.syncPolicy();
+  assert.equal(sent.at(-1).separateRideHP, true);
+  assert.equal(sent.at(-1).rideHP, 0);
+  assist.policy.recovery = false;
+  assist.syncPolicy();
+  assert.equal(sent.at(-1).petHP, 0);
+  assert.equal(sent.at(-1).separateRideHP, undefined);
+  assert.equal(sent.at(-1).rideHP, undefined);
+});

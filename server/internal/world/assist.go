@@ -18,6 +18,8 @@ type fieldAssist struct {
 
 type fieldRecovery struct {
 	healHP, petHP, mp    int
+	separateRideHP       bool
+	rideHP               int
 	medicine, spirits    bool
 	pauseBelow, resumeAt int
 }
@@ -39,8 +41,10 @@ func (w *World) ConfigureAssist(charID int, config proto.AssistConfig) {
 		a.regularEncounters = config.RegularEncounters
 		a.waterBreath = config.WaterBreath
 		w.useWaterBreathAssist(e)
+		oldRecovery := a.fieldRecovery
 		a.fieldRecovery = fieldRecovery{
 			healHP: max(0, min(95, config.HealHP)), petHP: max(0, min(95, config.PetHP)),
+			separateRideHP: config.SeparateRideHP, rideHP: max(0, min(95, config.RideHP)),
 			mp: max(0, min(95, config.KeepMP)), medicine: config.Medicine, spirits: config.Spirits,
 		}
 		a.fieldRecovery.setEncounterThresholds(config.PauseEncounterHP, config.ResumeEncounterHP)
@@ -51,6 +55,20 @@ func (w *World) ConfigureAssist(charID int, config proto.AssistConfig) {
 				w.reportEncounterRecovery(e, &a.encounterRecovery, false)
 			}
 			a.encounterRecovery = encounterRecoveryState{}
+		}
+		// Only automatic training vitals holds can be superseded by a
+		// player's threshold change. Never release a manual or payment hold.
+		if task := e.assistTask; task != nil && task.training != nil && task.state == "paused" && e.aiActor == nil {
+			c := task.resume
+			if (c.petHP > 0 || c.rideHP > 0 || c.charHP > 0) &&
+				(oldRecovery.pauseBelow != a.pauseBelow || c.charHP > 0 && oldRecovery.healHP != a.healHP ||
+					c.petHP > 0 && oldRecovery.petHP != a.petHP || c.rideHP > 0 && oldRecovery.mountThreshold() != a.mountThreshold()) {
+				if a.pauseBelow > 0 {
+					a.encounterRecovery.paused = w.belowEncounterHP(e, a.pauseBelow)
+					a.encounterRecovery.pauseTrigger = w.encounterHPReason(e, a.pauseBelow)
+				}
+				w.resumePlayerAssistTask(e, task, "按新的体力设置重新检查练级条件")
+			}
 		}
 		if config.Hunt == a.hunt {
 			return
@@ -134,6 +152,29 @@ func (w *World) tickFieldRecovery(e *entity) bool {
 	if state.paused {
 		policy.healHP = max(policy.healHP, policy.resumeAt)
 		policy.petHP = max(policy.petHP, policy.resumeAt)
+		policy.rideHP = max(policy.rideHP, policy.resumeAt)
+	}
+	// A training pause has hysteresis. Continue enabled care to the
+	// requested resume line without changing the saved trigger or turning
+	// on a disabled role. Keep a mount-only pause bound to the ride slot.
+	if task := e.assistTask; task != nil && task.state == "paused" && !w.heldPetChanged(e, task.resume) {
+		rideHP := policy.mountThreshold()
+		if policy.healHP > 0 {
+			policy.healHP = max(policy.healHP, task.resume.charHP)
+		}
+		battleGoal, rideGoal := task.resume.petHP, task.resume.rideHP
+		if e.pets.Battle == e.pets.Ride {
+			battleGoal = max(battleGoal, rideGoal)
+			rideGoal = battleGoal
+		}
+		if policy.petHP > 0 {
+			policy.petHP = max(policy.petHP, battleGoal)
+		}
+		policy.separateRideHP = true
+		policy.rideHP = rideHP
+		if rideHP > 0 {
+			policy.rideHP = max(rideHP, rideGoal)
+		}
 	}
 	healed := w.recoverWithAssist(e, policy)
 	w.reportEncounterRecovery(e, state, healed)
@@ -158,6 +199,13 @@ func (w *World) recoverBeforeWildEncounter(e *entity) bool {
 	return recovered || state.paused
 }
 
+func (a fieldRecovery) mountThreshold() int {
+	if a.separateRideHP {
+		return a.rideHP
+	}
+	return a.petHP
+}
+
 func (w *World) recoverWithAssist(e *entity, a fieldRecovery) bool {
 	if (!a.medicine && !a.spirits) || e.busy() || e.window != nil {
 		return false
@@ -165,13 +213,23 @@ func (w *World) recoverWithAssist(e *entity, a fieldRecovery) bool {
 	maxHP, maxMP := w.maxHPMP(e)
 	// Heal the battle pet first: losing it also costs loyalty and removes most
 	// of the team's damage. The mount is next, then the character.
-	for _, slot := range []int{e.pets.Battle, e.pets.Ride} {
+	rideHP := a.mountThreshold()
+	battle, ride := e.pets.Battle, e.pets.Ride
+	if battle == ride {
+		a.petHP = max(a.petHP, rideHP)
+		ride = -1
+	}
+	for _, role := range [...]struct{ slot, threshold int }{{battle, a.petHP}, {ride, rideHP}} {
+		slot := role.slot
+		if slot < 0 || role.threshold <= 0 {
+			continue
+		}
 		p := w.petAt(e, slot)
 		if p == nil || p.Away || p.HP <= 0 {
 			continue
 		}
 		maxHP := w.petMaxHP(p)
-		if p.HP*100 < a.petHP*maxHP && w.assistHealTarget(e, a, p, slot+1, maxHP-p.HP) {
+		if p.HP*100 < role.threshold*maxHP && w.assistHealTarget(e, a, p, slot+1, maxHP-p.HP) {
 			return true
 		}
 	}

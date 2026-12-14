@@ -555,7 +555,8 @@ func (w *World) featherOffer(e *entity, floor int, wanted string, budget int, ac
 }
 
 // Automatic recovery accepts the switch followed by optional HP, pet HP, MP,
-// medicine and spirit settings. Percentages follow the player settings.
+// medicine and spirit settings. After pause and resume, an optional ride HP
+// overrides the shared pet threshold, including 0 to disable routine mount care.
 func basicResidentFieldRecovery() fieldRecovery {
 	return fieldRecovery{healHP: 65, petHP: 70, mp: 25, medicine: true, spirits: true}
 }
@@ -571,7 +572,7 @@ func residentScriptRecovery(args []string) (fieldRecovery, bool) {
 	default:
 		return fieldRecovery{}, false
 	}
-	if (len(args) != 6 && len(args) != 8) || args[4] != "0" && args[4] != "1" || args[5] != "0" && args[5] != "1" {
+	if (len(args) != 6 && len(args) != 8 && len(args) != 9) || args[4] != "0" && args[4] != "1" || args[5] != "0" && args[5] != "1" {
 		return fieldRecovery{}, false
 	}
 	var thresholds [3]int
@@ -584,7 +585,7 @@ func residentScriptRecovery(args []string) (fieldRecovery, bool) {
 	}
 	recovery := fieldRecovery{healHP: thresholds[0], petHP: thresholds[1], mp: thresholds[2],
 		medicine: args[4] == "1", spirits: args[5] == "1"}
-	if len(args) == 8 {
+	if len(args) >= 8 {
 		pause, pauseErr := strconv.Atoi(args[6])
 		resume, resumeErr := strconv.Atoi(args[7])
 		if pauseErr != nil || resumeErr != nil || pause < 0 || pause > 99 ||
@@ -592,6 +593,13 @@ func residentScriptRecovery(args []string) (fieldRecovery, bool) {
 			return fieldRecovery{}, false
 		}
 		recovery.setEncounterThresholds(pause, resume)
+	}
+	if len(args) == 9 {
+		rideHP, err := strconv.Atoi(args[8])
+		if err != nil || rideHP < 0 || rideHP > 95 {
+			return fieldRecovery{}, false
+		}
+		recovery.separateRideHP, recovery.rideHP = true, rideHP
 	}
 	return recovery, true
 }
