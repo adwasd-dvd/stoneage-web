@@ -62,16 +62,45 @@ func TestArrivalGapReturn(t *testing.T) {
 				w.placeOnFloor(e, target.floor, target.x, target.y, e.dir)
 				run.observedFloor = e.floor
 				w.aiActors.adaptiveTraining = true
+				e.eqRand = 100 // keep the first stationary tick from starting an unscripted fight
 				if !w.beginArrival(e, run) || r.script != run || run.patrolEncounter == nil {
 					t.Error("failed to start gathering")
 					return
 				}
+				var fillers []int
 				if tc.home == 0 {
 					w.giveDrops(e, []int{target.item}, run.patrolEncounter)
 					if run.arrival.done(w, e, run) {
 						t.Error("completed after one of two missing drops")
 						return
 					}
+					// One free slot is enough for the final drop, but not for departure.
+					for i := data.EquipSlots; i < data.ItemSlots && w.freeBagSlots(e) > 1; i++ {
+						if e.inv[i] == nil {
+							fillers = append(fillers, i)
+							e.inv[i] = w.newItem(w.game.Items[2469])
+						}
+					}
+					if w.arrivalSpace(e, target) || !w.canContinueArrival(e, run.arrival) {
+						t.Error("last slot not available for final drop")
+						return
+					}
+					w.stepArrival(e, run)
+					if r.script != run {
+						t.Error("abandoned the last drop")
+						return
+					}
+					for i := data.EquipSlots; i < data.ItemSlots; i++ {
+						if e.inv[i] == nil {
+							e.inv[i] = w.newItem(w.game.Items[2469])
+							if w.canContinueArrival(e, run.arrival) {
+								t.Error("full bag allowed")
+							}
+							e.inv[i] = nil
+							break
+						}
+					}
+
 				}
 				w.giveDrops(e, []int{target.item}, run.patrolEncounter)
 				w.observeResidentWorkLedger(e)
@@ -90,6 +119,16 @@ func TestArrivalGapReturn(t *testing.T) {
 					t.Error("reused later cooldown")
 				}
 				r.nextScriptTrial = r.nextScriptTrial.Add(-time.Second)
+				if tc.home == 0 {
+					if w.freeBagSlots(e) != 0 || w.stepResidentSelectedSkill(e) || r.script != nil {
+						t.Error("full bag should delay parent restart")
+						return
+					}
+					// Simulate storing the test filler items before resuming.
+					for _, i := range fillers {
+						e.inv[i] = nil
+					}
+				}
 				e.char.Hometown = 1
 				if w.returnFromMaterialTrip(e, parent) || !target.at(e) {
 					t.Error("returned to unrelated village")
@@ -166,6 +205,12 @@ func TestArrivalSecondMaterialGap(t *testing.T) {
 			return
 		}
 		w.giveDrops(e, []int{2470}, area)
+		run.arrival = &arrivalJob{arrivalTarget: target}
+		w.setArrivalMaterials(e, run)
+		if run.arrival.item != 2470 || run.arrival.need != 1 {
+			t.Error("next outing did not account for existing stock")
+		}
+		run.arrival = j
 		w.giveDrops(e, []int{2470}, nil)
 		if j.done(w, e, run) {
 			t.Error("unrelated acquisition credited as a second drop")

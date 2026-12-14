@@ -161,6 +161,16 @@ func (j *arrivalJob) done(w *World, e *entity, run *residentScriptRun) bool {
 		(j.secondItem == 0 || j.receivedSecond && w.countItem(e, j.secondItem) > j.beforeSecond)
 }
 
+// Keep the normal two-slot departure margin. A ledger job already in
+// progress can use the last free slot for its final outstanding drop.
+func (w *World) canContinueArrival(e *entity, j *arrivalJob) bool {
+	if w.arrivalSpace(e, j.arrivalTarget) {
+		return true
+	}
+	return j.need > 1 && j.received == j.need-1 && w.freeBagSlots(e) == 1 && !w.reserveAdultRiteBag(e) &&
+		w.countItem(e, j.item)-j.before == j.need-1
+}
+
 func (w *World) stepArrival(e *entity, run *residentScriptRun) bool {
 	j := run.arrival
 	if e.fight != nil {
@@ -176,7 +186,7 @@ func (w *World) stepArrival(e *entity, run *residentScriptRun) bool {
 		w.finishResidentScript(e, "采猎时段结束，未收齐目标", false)
 	case !w.aiActors.adaptiveTraining || e.aiActor.owner != nil || e.party != nil || e.bus != nil || e.assistTask != nil || !j.at(e) ||
 		w.game.Battle == nil || w.Rules.EncounterRate <= 0 || !run.isPatrolEncounter(w.game.Battle.AreaAt(e.floor, e.x, e.y)) ||
-		w.encounterBlocked(e) || run.casualtyCost > 0 || e.char.HP >= 0 && e.char.HP*4 < hp*3 || !w.arrivalSpace(e, j.arrivalTarget):
+		w.encounterBlocked(e) || run.casualtyCost > 0 || e.char.HP >= 0 && e.char.HP*4 < hp*3 || !w.canContinueArrival(e, j):
 		w.finishResidentScript(e, "停止采猎，检查位置、战力、空位和遇敌条件", false)
 	default:
 		e.aiActor.goal = fmt.Sprintf("%s · 原地遇敌 %d/12", j.goal(w), run.huntBattles)
