@@ -81,7 +81,7 @@ func testArrivalCombat(t *testing.T, companionLevel int) {
 			check(battle.Escape)
 			run.patrolEncounter = area
 		}
-		before := e.pets.freeCount()
+		slot, before := e.pets.free(), e.pets.freeCount()
 		check(battle.Capture)
 		if ft.cmd == nil || (ft.cmd.Target != baby.Slot && (companionLevel != 1 || ft.cmd.Target != other.Slot)) {
 			t.Errorf("expected a matching baby, got %+v", ft.cmd)
@@ -92,6 +92,9 @@ func testArrivalCombat(t *testing.T, companionLevel int) {
 			if e.fight != nil {
 				w.aiBattleCommands(e)
 			}
+		}
+		if caught := w.petAt(e, slot); caught == nil || caught.Level != 1 || caught.Name != run.arrival.pet {
+			t.Errorf("expected a newly captured level 1 %s in slot %d", run.arrival.pet, slot)
 		}
 		if !run.huntCaught || run.huntAttempts == 0 || e.pets.freeCount() != before-1 {
 			t.Errorf("capture result %+v attempts %d, pet slots %d", run.huntCaught, run.huntAttempts, e.pets.freeCount())
