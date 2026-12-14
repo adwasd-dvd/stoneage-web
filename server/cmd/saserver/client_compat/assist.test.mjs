@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 const modules = process.env.STONEAGE_ASSIST_MODULES;
-const { FieldAssist, taskChoices, catalogListed, filterScriptCatalog, fillPrompt, itemActionKind, nextPetStatus, petCycle, standbyHint, petStatus, petTransition, parseRoute, quickBattleAction, routeFingerprint, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
+const { FieldAssist, taskChoices, catalogListed, filterScriptCatalog, fillPrompt, itemDisplayName, itemActionKind, nextPetStatus, petCycle, standbyHint, petStatus, petTransition, parseRoute, quickBattleAction, routeFingerprint, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
 const { smartChoose } = await import(pathToFileURL(join(modules, "aismart.js")));
 
 test("quick battle uses the resolved target and HP, including a guard and a heal", () => {
@@ -1959,4 +1959,11 @@ test("standby gaps match server integer HP and loyalty limits", () => {
   assert.equal(standbyHint({ ...p, hp: 51 }, { petSwapHP: 0, petSwapLoyalty: 0 }), "体力达标");
   assert.equal(standbyHint({ maxHp: 101 }, { petSwapHP: 99, petSwapLoyalty: 60 }), "体力差 101 · 忠诚差 70");
   assert.equal(standbyHint({}, policy), "等待体力数据");
+});
+
+test("duplicate names show human slots without changing item identity", () => {
+  const items = [0, 9, 40].map(slot => ({ slot, name: "羽毛" }));
+  assert.deepEqual(items.map(item => itemDisplayName(item, items)), ["羽毛（装备 1）", "羽毛（背包 1）", "羽毛（背包 32）"]);
+  assert.equal(itemDisplayName(items[1], [items[1]]), "羽毛");
+  assert.deepEqual(items.map(item => item.name), ["羽毛", "羽毛", "羽毛"]);
 });
