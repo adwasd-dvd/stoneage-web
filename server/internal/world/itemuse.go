@@ -147,6 +147,8 @@ func (w *World) itemUse(e *entity, slot, target int) {
 		}
 	case "ITEM_useWarpForNum":
 		w.useWarpForNum(e, slot, def)
+	case "ITEM_ChikulaStone":
+		w.useChikulaStone(e, slot, def.Argument)
 	case "ITEM_Constitution":
 		w.useConstitution(e, slot, def)
 	case "ITEM_metamo":
@@ -720,6 +722,9 @@ func (w *World) tickPlayers() {
 	for _, e := range w.players {
 		if e.fight == nil {
 			w.checkMetamo(e)
+			if w.ticks%6 == 0 {
+				w.tickChikulaStone(e)
+			}
 		}
 		if w.ticks%2 == 0 {
 			w.tickPig(e, false)
