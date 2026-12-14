@@ -43,8 +43,8 @@ func (w *World) withMineScenery(programs []*activities.Script) []*activities.Scr
 	exit(444, 494, entry.ToFloor)
 	if entry.ToFloor == 31205 {
 		p.Purpose = "从福村进矿坑五层，逐层走回一层景点。四层遇到走失的格鲁西斯时需挑战，打赢后继续。"
-		p.Code = append(p.Code, []string{"walkpos", "45", "27"}, []string{"walkpos", "44", "27"})
 		exit(0, 14, 31204)
+		p.Code = append(p.Code, []string{"walkpos", "45", "27"}, []string{"walkpos", "44", "27"})
 		exit(10, 3, 31203)
 		exit(44, 43, 31202)
 		exit(36, 5, 31201)
