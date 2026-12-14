@@ -41,6 +41,8 @@ Replace the two analysis calls after cleanup with this block. The run
 directory must be fresh. Keep the panic count and completion log after
 this block. A failed analyzer may emit partial JSON, so publish neither
 report until both analyzers succeed. Keep stderr for diagnosis. Roll back both outputs on a rename error.
+If cleanup fails, keep the original failure status and inspect stderr. Treat
+any remaining .part files as incomplete and use a fresh directory on retry.
 Readers must wait for wrapper success because the two renames are separate.
 
 ```bash
@@ -49,7 +51,7 @@ for analyzer in a652 routes652; do
     name=${analyzer/routes652/routes}
     python3 "$B/tools/$analyzer.py" "$run" > "$run/$name.json.part" 2> "$run/$name.err" || {
         rc=$?
-        rm -f "$run/a652.json.part" "$run/routes.json.part"
+        rm -f "$run/a652.json.part" "$run/routes.json.part" || true
         say "$analyzer failed rc=$rc" || true
         exit "$rc"
     }

@@ -92,15 +92,16 @@ say() { echo "$*"; return 47; }
         wait, analysis, queue = [
             block.split("```", 1)[0] for block in handoff.split("```bash\n")[1:]
         ]
-        for failure, status, log_error in (
-            ("driver", 37, False), ("driver", 37, True),
-            ("a652", 17, False), ("routes652", 23, False),
-            ("a652", 17, True), ("routes652", 23, True),
-            ("publish a652", 29, False), ("publish routes", 31, False),
-            ("publish a652", 29, True), ("publish routes", 31, True),
-            ("none", 0, False),
+        for failure, status, log_error, cleanup_error in (
+            ("driver", 37, False, False), ("driver", 37, True, False),
+            ("a652", 17, False, False), ("routes652", 23, False, False),
+            ("a652", 17, True, False), ("routes652", 23, True, False),
+            ("publish a652", 29, False, False), ("publish routes", 31, False, False),
+            ("publish a652", 29, True, False), ("publish routes", 31, True, False),
+            ("a652", 17, False, True), ("routes652", 23, False, True),
+            ("none", 0, False, False),
         ):
-            with self.subTest(failure=failure, log_error=log_error), \
+            with self.subTest(failure=failure, log_error=log_error, cleanup_error=cleanup_error), \
                     tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 run = root / "run1"
@@ -117,7 +118,18 @@ say() { echo "$*"; return 47; }
                         f"print('{analyzer}')\nraise SystemExit({code})\n"
                     )
                 inject = ""
-                if failure == "publish a652":
+                if cleanup_error:
+                    inject = """
+set -e
+rm() {
+    if [[ ${!#} == "$PWD/run1/routes.json.part" ]]; then
+        echo "part cleanup failed" >&2
+        return 49
+    fi
+    command rm "$@"
+}
+"""
+                elif failure == "publish a652":
                     inject = """
 mv() {
     echo "${!#}" >> attempts
@@ -158,7 +170,13 @@ trap cleanup EXIT
                 self.assertEqual(result.returncode, status, result.stderr)
                 self.assertIn(f"wrapper finished rc={status}", result.stdout)
                 self.assertFalse(any(copy.exists() for copy in copies))
-                self.assertEqual(list(run.glob("*.part")), [])
+                residual = []
+                if cleanup_error:
+                    self.assertIn("part cleanup failed", result.stderr)
+                    residual.append(run / "a652.json.part")
+                    if failure == "routes652":
+                        residual.append(run / "routes.json.part")
+                self.assertCountEqual(run.glob("*.part"), residual)
                 self.assertEqual((root / "analysis-started").exists(), failure != "driver")
                 if failure == "publish a652":
                     self.assertEqual(
