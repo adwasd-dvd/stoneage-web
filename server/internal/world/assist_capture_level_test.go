@@ -2,9 +2,10 @@ package world
 
 import (
 	"os"
-	"sa/server/internal/proto"
 	"strings"
 	"testing"
+
+	"sa/server/internal/proto"
 )
 
 func TestCaptureLevelConfirmation(t *testing.T) {
@@ -100,4 +101,19 @@ func TestCaptureLevelConfirmation(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestCaptureLevelConfirmationResident(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		spot := babyHuntSpots[0]
+		_, e := goalSegmentResident(t, w, spot.floor, spot.x, spot.y)
+		e.char.Level = spot.minLevel - 1
+		if reason := w.playerCaptureBlock(e, spot); reason != "" {
+			t.Fatalf("unexpected hard block: %s", reason)
+		}
+		if task, result := w.startAssistTask(e, proto.AssistTaskControl{ID: spot.assistID(), Action: "start", StartAnyway: true}); task != nil || result.Reason != assistReasonUnavailable {
+			t.Error("resident used human override")
+		}
+	})
 }
