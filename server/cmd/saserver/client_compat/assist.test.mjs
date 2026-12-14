@@ -1273,3 +1273,21 @@ test("source folder shortcuts group routes without arming a target or hiding unm
   assert.deepEqual(filterScriptCatalog(rows, "3.0", "任务", true, "3.0 任务 › 动物园"), [rows[0]]);
   assert.deepEqual(filterScriptCatalog(rows, "无毛", "交通", true), [rows[4]]);
 });
+
+test("version handoffs work with a partial library and never select a route for the player", () => {
+  const pairs = [
+    ["精灵王后传 · 天空岛", "s2-96fa283747f4-walk828"],
+    ["封印之间", "s2-bb076ffd7c36-walk828"],
+    ["水城水怪", "s2-28d8865ed810-walk828"],
+    ["动物园", "s2-e1fb0e978102-walk828"],
+    ["金飞航空", "s2-a8e86cb82e2b-walk828"],
+  ];
+  for (const [name, id] of pairs) {
+    const entry = { id, native: true, title: name, category: "任务", folder: "版本任务 › 2.5" };
+    const groups = taskChoices([entry]);
+    const group = groups.find(g => g.title === name);
+    assert.equal(group.target, "");
+    assert.deepEqual([...group.choices], [[id, "带路"]]);
+    assert.ok(groups.some(g => g.title === "2.5 任务" && g.choices.has(id)));
+  }
+});
