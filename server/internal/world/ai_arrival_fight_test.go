@@ -1,26 +1,30 @@
 package world
 
 import (
+	"math/rand/v2"
 	"sa/server/internal/activities"
 	"sa/server/internal/battle"
 	"testing"
 )
 
 func TestResidentArrivalCombat(t *testing.T) {
-	t.Run("adult companion", func(t *testing.T) { testArrivalCombat(t, 2, "") })
-	t.Run("two babies", func(t *testing.T) { testArrivalCombat(t, 1, "") })
+	t.Run("adult companion", func(t *testing.T) { testArrivalCombat(t, 2, "", false) })
+	t.Run("two babies", func(t *testing.T) { testArrivalCombat(t, 1, "", false) })
 	for _, id := range []string{"s2-0a4f0100af8b", "s2-4e9a8b133002", "s2-33d64ef9e996"} {
-		t.Run(id, func(t *testing.T) { testArrivalCombat(t, 1, id) })
+		t.Run(id, func(t *testing.T) { testArrivalCombat(t, 1, id, false) })
+		t.Run(id+"/sampled", func(t *testing.T) { testArrivalCombat(t, 0, id, true) })
 	}
 }
 
-func testArrivalCombat(t *testing.T, companionLevel int, id string) {
+func testArrivalCombat(t *testing.T, companionLevel int, id string, sampled bool) {
 	t.Helper()
 	w, _, game := setup(t)
 	target := arrivalTarget{floor: 300, x: 511, y: 93}
 	enemyID := 983
 	if id != "" {
 		target = arrivalTargets[id]
+	}
+	if id != "" && !sampled {
 		spot := sampleSpot(game, [3]int{target.floor, target.x, target.y}, 8192)
 		enemyID = -1
 		for n, foe := range spot.Enemies {
@@ -48,6 +52,56 @@ func testArrivalCombat(t *testing.T, companionLevel int, id string) {
 		w.startResidentScript(e, &activities.Script{ID: "arrival", Code: [][]string{{"delay", "10000"}}})
 		run := profile.resident.script
 		run.arrival = &arrivalJob{arrivalTarget: target}
+		area := game.Battle.AreaAt(e.floor, e.x, e.y)
+		if area == nil {
+			t.Error("missing wild area")
+			return
+		}
+		run.patrolEncounter, run.catch = area, true
+		if sampled {
+			// Keep the entire first matching roll, including its original levels and HP.
+			rng := rand.New(rand.NewPCG(763, uint64(area.Index)))
+			for range 8192 {
+				specs := battle.PickEnemies(game.Battle, area, rng, w.encounterCharacter(e))
+				hasBaby, hasOther := false, false
+				for _, spec := range specs {
+					if spec.Level == 1 && spec.Temp.Name == target.pet {
+						hasBaby = true
+					} else {
+						hasOther = true
+					}
+				}
+				if !hasBaby || hasOther != (id == "s2-0a4f0100af8b") {
+					continue
+				}
+				foes := make([]*battle.Fighter, len(specs))
+				for i, spec := range specs {
+					spec.DropRate = w.Rules.DropRate
+					foes[i] = battle.NewEnemy(spec, battle.EnemySlot(i), game.Battle.Skills, rng)
+				}
+				w.startBattleEncounter(e, foes, nil, nil, area)
+				ft := e.fight
+				w.aiBattleCommands(e)
+				if run.huntSightings != 1 || ft.petCmd == nil || ft.petCmd.Kind != battle.Guard {
+					t.Errorf("sightings %d pet command %+v", run.huntSightings, ft.petCmd)
+				}
+				if !hasOther {
+					if ft.cmd == nil || ft.cmd.Kind != battle.Capture || !run.huntTarget(ft.b.F[ft.cmd.Target]) {
+						t.Errorf("expected direct capture, got %+v", ft.cmd)
+					}
+					return
+				}
+				for _, foe := range foes {
+					if ft.cmd != nil && ft.cmd.Kind == battle.Attack && ft.cmd.Target == foe.Slot && !run.huntTarget(foe) {
+						return
+					}
+				}
+				t.Errorf("expected attack on unrelated enemy, got %+v", ft.cmd)
+				return
+			}
+			t.Error("no matching encounter sampled")
+			return
+		}
 		baby := enemyFighter(w, game.Battle.Enemies[enemyID], 1, battle.EnemySlot(0))
 		baby.HP = 1
 		if id == "" {
@@ -57,12 +111,6 @@ func testArrivalCombat(t *testing.T, companionLevel int, id string) {
 		if companionLevel == 1 {
 			other.HP = 1
 		}
-		area := game.Battle.AreaAt(e.floor, e.x, e.y)
-		if area == nil {
-			t.Error("missing wild area")
-			return
-		}
-		run.patrolEncounter, run.catch = area, true
 		w.startBattleEncounter(e, []*battle.Fighter{baby, other}, nil, nil, area)
 		ft := e.fight
 		if run.huntBattles != 1 || run.huntSightings != 1 {
