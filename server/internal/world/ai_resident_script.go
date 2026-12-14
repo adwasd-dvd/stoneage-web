@@ -352,9 +352,7 @@ func (w *World) stepResidentScript(e *entity) bool {
 				outcome.StoredPets > 0 || outcome.Levels > 0 || outcome.XP > 0 || outcome.Gold > 0
 		}
 		if run.entryID == residentHeroIslandEntryScript.ID {
-			// Entering the island keeps the shell and sets no quest bit.
-			plan, ok := playerAssistPlan("quest:hero-island-entry")
-			useful = ok && e.floor != run.entryFloor && plan.CompletionFloor > 0 && w.nativeActivityComplete(e, plan)
+			useful = w.residentReachedHeroIsland(e, run)
 		}
 		if run.entryID == residentForageScript.ID {
 			useful = outcome.Gold > 0
@@ -624,6 +622,12 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 	return "已安排在当前位置试跑：" + program.Title
 }
 
+// Entering the island keeps the shell and sets no quest bit.
+func (w *World) residentReachedHeroIsland(e *entity, run *residentScriptRun) bool {
+	plan, ok := playerAssistPlan("quest:hero-island-entry")
+	return ok && e.floor != run.entryFloor && plan.CompletionFloor > 0 && w.nativeActivityComplete(e, plan)
+}
+
 func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 	r := e.aiActor.resident
 	run := r.script
@@ -637,9 +641,7 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 		useful = outcome.XP > 0 || outcome.Levels > 0 || outcome.Rebirths > 0 || outcome.Gold > 0 || len(outcome.Pets) > 0 ||
 			len(outcome.ItemIDs) > 0 || outcome.StoredPets > 0 || outcome.QuestChanged || travel && e.floor != run.entryFloor
 		if run.entryID == residentHeroIslandEntryScript.ID {
-			// Entering the island keeps the shell and sets no quest bit.
-			plan, ok := playerAssistPlan("quest:hero-island-entry")
-			useful = ok && e.floor != run.entryFloor && plan.CompletionFloor > 0 && w.nativeActivityComplete(e, plan)
+			useful = w.residentReachedHeroIsland(e, run)
 		}
 		if run.entryID == residentForageScript.ID {
 			useful = outcome.Gold > 0
@@ -822,6 +824,10 @@ func (w *World) rememberResidentScriptOutcome(e *entity, useful bool) {
 	duration := time.Hour
 	if useful {
 		duration = 4 * time.Hour
+		if id == residentHeroIslandEntryScript.ID {
+			// Match the regular repeat delay even if another script runs in between.
+			duration = 20 * time.Minute
+		}
 	}
 	outcome := w.observeResidentScriptOutcome(e)
 	if outcome.Deaths > 0 {

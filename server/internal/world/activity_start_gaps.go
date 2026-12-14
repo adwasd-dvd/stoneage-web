@@ -115,7 +115,7 @@ func (w *World) residentActivityStartCheck(e *entity, plan activities.Plan, step
 // must not keep purchasing the same first leg. Walking, a held feather,
 // onward quests and the human assistant remain available.
 func (w *World) holdHeroEntryFare(e *entity, plan activities.Plan, wanted string) bool {
-	if plan.ID != "hero-island-entry" || wanted != "feather:1000" {
+	if plan.ID != "hero-island-entry" || wanted != "feather:1000" || !isResident(e) {
 		return false
 	}
 	r, now := e.aiActor.resident, w.now()

@@ -414,6 +414,16 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 				t.Error("ordered the same paid flight again")
 				return
 			}
+			p.resident.lastScript = "other"
+			if start() {
+				t.Fatal("another script cleared the fare hold")
+			}
+			old := now
+			now = out.Until
+			if w.holdHeroEntryFare(e, plan, "feather:1000") {
+				t.Fatal("expired fare hold")
+			}
+			now = old
 			// At the gate the entry is free. Other journeys are not blocked.
 			w.placeOnFloor(e, 1000, 70, 48, 0)
 			if !start() || e.floor != 500 || e.char.Gold != 92500 {
