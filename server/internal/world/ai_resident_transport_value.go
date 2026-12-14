@@ -57,7 +57,7 @@ func (w *World) residentTransportOpportunity(e *entity, p *activities.Script, st
 	}
 	best, reason, objective := 0.0, "", ""
 	for _, plan := range residentActivities {
-		if p.ID == officeWalkID && plan.ID != "lumberjack-office" {
+		if p.ID == officeWalkID && plan.ID != "lumberjack-office" || isDreamGuide(p.ID) && !strings.HasPrefix(plan.ID, "dream-deliver-") {
 			continue
 		}
 		if nearby, ok := w.residentActivityStep(e, plan); ok && nearby.Blocked == "" && !e.eventDone(plan.Event) {
@@ -91,6 +91,13 @@ func (w *World) residentTransportOpportunity(e *entity, p *activities.Script, st
 const officeWalkID = "s2-8a38ecfe2916-walk874"
 
 func verifiedVillageWalk(p *activities.Script, route *activities.NativeRoute) bool {
+	if isDreamGuide(p.ID) {
+		floor, digest := 42, "9d2c239c93f0bc7ec069b00a3085a097ea2db817ecb408241e7f7c6d5471c4c0"
+		if p.ID == "s2-dde9cbd97260-day874" {
+			floor, digest = 41, "5627c99b012e6a7b7b16d2f4926fdfd7c879b4cbeeab2b6198393d4e14984963"
+		}
+		return route.Destination.Floor == floor && route.Destination.At == (activities.Point{33, 42}) && fmt.Sprintf("%x", experienceSourceVersion(p)) == digest
+	}
 	if p.ID == officeWalkID {
 		return route.Destination.Floor == 7024 && route.Destination.At == (activities.Point{16, 4}) &&
 			fmt.Sprintf("%x", experienceSourceVersion(p)) == "717de9b0f146e4fab5e1501ead22432a1101a2e8e19ba07136d9a028f8e48652"
@@ -115,6 +122,18 @@ func (w *World) officeReturnGap(e *entity) string {
 }
 
 func (w *World) canStartVillageWalk(e *entity, p *activities.Script) bool {
+	if isDreamGuide(p.ID) {
+		d := w.importedAssistRoutes[p.ID]
+		if d.program != p || !d.verifiedWalk || e.floor != p.Floor || e.party != nil || !w.carryingDreamLight(e) || !w.dreamGateOpen(p.ID) || w.residentWaitingForGate(e, p.ID) || !w.residentUsesSharedExecutor(e, p) {
+			return false
+		}
+		for _, guard := range w.floors[d.floor] {
+			if guard.x == 33 && guard.y == 41 && dreamGuard(guard) {
+				return w.dreamGuardRisk(e, guard) == ""
+			}
+		}
+		return false
+	}
 	if p.ID == officeWalkID {
 		d := w.importedAssistRoutes[p.ID]
 		return d.program == p && d.verifiedWalk && e.floor == p.Floor && e.party == nil && !e.eventDone(115) && !w.hasItem(e, 20198) && w.officeReturnGap(e) == "" && len(w.scriptShortfalls(e, p)) == 0
