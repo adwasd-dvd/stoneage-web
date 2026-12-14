@@ -137,7 +137,7 @@ func TestBattleEquipDuel(t *testing.T) {
 			}
 		})
 		w.BattleCommand(peer, "guard", 0, 0)
-		for _, msgs := range [][]any{ac.take(), hc.take()} {
+		for _, msgs := range [][]proto.Message{ac.take(), hc.take()} {
 			turn, ok := find[*proto.BattleTurn](msgs)
 			if !ok {
 				t.Fatal("duel did not resolve")
