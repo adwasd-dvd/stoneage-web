@@ -223,6 +223,13 @@ func prepareWaterStoneCampaign(w *World, e *entity) {
 }
 
 func TestHeroCampaignWaterStoneRelog(t *testing.T) {
+	t.Run("missing", func(t *testing.T) { testWaterStoneRelog(t, false) })
+	t.Run("wrong village", func(t *testing.T) { testWaterStoneRelog(t, true) })
+}
+
+func testWaterStoneRelog(t *testing.T, wrongVillage bool) {
+	t.Helper()
+	const fishingVillageFeather = 13062
 	w, db, game := setup(t)
 	c := newChar(t, db, "water-relog", 2000, 56, 48)
 	id := int(c.ID)
@@ -243,6 +250,9 @@ func TestHeroCampaignWaterStoneRelog(t *testing.T) {
 			return
 		}
 		e.inv[data.EquipSlots+1] = nil
+		if wrongVillage {
+			e.inv[data.EquipSlots+1] = w.newItem(game.Items[fishingVillageFeather])
+		}
 		// Direct fixture edits bypass the usual inventory and pet updates.
 		e.char.Items, e.char.Pets = e.inv.String(), e.pets.String()
 		w.tickPlayerAssistTasks()
@@ -277,6 +287,12 @@ func TestHeroCampaignWaterStoneRelog(t *testing.T) {
 			t.Fatalf("missing campaign offer at step %d", step)
 		}
 	}
+	checkWrongFeather := func(e *entity) {
+		if wrongVillage && w.countItem(e, fishingVillageFeather) != 1 {
+			t.Error("expected the fishing village feather to remain in the bag")
+		}
+	}
+	w.Do(func() { checkWrongFeather(w.players[id]) })
 	resume := proto.AssistTaskControl{Action: "resume_checkpoint"}
 	w.AssistTaskControl(id, resume)
 	w.Do(func() {
@@ -286,6 +302,7 @@ func TestHeroCampaignWaterStoneRelog(t *testing.T) {
 			t.Errorf("checkpoint step=%d offer=%v active=%t floor=%d feathers=%d reason=%s", step, e.assistOffer != nil, e.assistTask != nil, e.floor, w.residentQuestFeatherCount(e, "feather:1000"), w.playerHeroCampaignEntry(e).Reason)
 			return
 		}
+		checkWrongFeather(e)
 		w.addItem(e.inv, w.newItem(samugirTestFeather(t, game)))
 	})
 	if t.Failed() {
@@ -314,6 +331,10 @@ func TestHeroCampaignWaterStoneRelog(t *testing.T) {
 		return
 	}
 	confirmWaterStoneFlight(t, w, id, task)
+	w.Do(func() { checkWrongFeather(w.players[id]) })
+	if n := w.Panics(); n != 0 {
+		t.Fatalf("world recovered %d panics during relog", n)
+	}
 }
 
 // #660 owner report: after a disconnect a player in the middle of the Hero
