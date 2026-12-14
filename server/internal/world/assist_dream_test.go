@@ -1,10 +1,11 @@
 package world
 
 import (
-	"sa/server/internal/proto"
 	"strings"
 	"testing"
 	"time"
+
+	"sa/server/internal/proto"
 )
 
 func TestDreamLight(t *testing.T) {
@@ -45,9 +46,20 @@ func TestDreamLight(t *testing.T) {
 					}
 				})
 				if mode == "player" {
-					w.AssistTaskControl(id, proto.AssistTaskControl{ID: job, Action: "start"})
+					entry := proto.AssistScript{ID: job, Native: true}
+					w.Do(func() { w.describeAssistQuestStep(e, plan, &entry); w.describeEntryGaps(e, &entry) })
+					if tc.want == 0 && !tc.owned && (!entry.StartAnyway || entry.Reason == "") {
+						t.Errorf("missing panel override: %+v", entry)
+					}
+					w.AssistTaskControl(id, proto.AssistTaskControl{ID: job, Action: "start", StartAnyway: entry.StartAnyway})
 				}
 				w.Do(func() {
+					if mode == "resident" && tc.want != 0 {
+						step, ok := w.residentActivityStep(e, plan)
+						if !ok || w.residentQuestOpportunity(e, plan, step, w.residentDecisionState(e)).value > 0 {
+							t.Error("unassigned pickup competed for the next quest")
+						}
+					}
 					for range 20 {
 						*now = now.Add(time.Second)
 						e.stepTokens = StepBurst

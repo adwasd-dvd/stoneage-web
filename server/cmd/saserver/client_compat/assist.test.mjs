@@ -1856,3 +1856,22 @@ test("dream cave requires an explicit elder handoff decision in both chain paths
     assert.deepEqual(calls.at(-1), { action: "confirm", parts, planId: "trip" });
   }
 });
+
+test("dream light stays visible with no free slot and asks before starting", (t) => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  const pickup = { id: "quest:dream-light", title: "梦幻洞窟 · 向老人领取先见之光", native: true,
+    reason: "需要 1 格道具栏空位，当前 0 格", startAnyway: true };
+  assert.equal(catalogListed(pickup, false), true);
+  let answer = false;
+  const prompts = withConfirm(t, () => answer);
+  assist.prepareTarget(pickup);
+  assert.match(prompts[0], /1 格道具栏空位/);
+  assert.equal(sent.length, 0);
+  answer = true;
+  assist.prepareTarget(pickup);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].id, pickup.id);
+  assert.equal(sent[0].startAnyway, true);
+});
