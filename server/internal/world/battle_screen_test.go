@@ -333,7 +333,9 @@ func TestStationaryHuntWaitsForMatchingBattleDone(t *testing.T) {
 		w.assistStationary(e, &next)
 	})
 	var previous int
-	for range 2 {
+	for round := range 3 {
+		timeout := round == 1
+		var deadline time.Time
 		w.Do(func() {
 			e := w.players[id]
 			if e.fight == nil {
@@ -342,7 +344,11 @@ func TestStationaryHuntWaitsForMatchingBattleDone(t *testing.T) {
 			}
 			e.fight.room.lastEvents = 2
 			w.endBattle(e.fight.room, 0)
+			deadline = now.Add(battleScreenSafety)
 			now = next.Add(battleScreenWait(2))
+			if timeout {
+				now = deadline.Add(-time.Nanosecond)
+			}
 		})
 		end, ok := find[*proto.BattleEnd](client.take())
 		if !ok || end.Seq <= 0 || end.Seq == previous {
@@ -359,12 +365,18 @@ func TestStationaryHuntWaitsForMatchingBattleDone(t *testing.T) {
 				t.Errorf("hunt ran or rescheduled before confirmation of %d", end.Seq)
 			}
 		})
-		w.BattleDone(id, end.Seq)
+		// Let the middle fight time out. Its late reply must not release the third.
+		if !timeout {
+			w.BattleDone(id, end.Seq)
+		}
 		w.Do(func() {
+			if timeout {
+				now = deadline
+			}
 			e := w.players[id]
 			w.assistStationary(e, &next)
 			if e.fight == nil || !next.After(now) {
-				t.Errorf("hunt did not restart and reschedule after confirmation of %d", end.Seq)
+				t.Errorf("hunt did not restart and reschedule after release of %d (timeout=%t)", end.Seq, timeout)
 			}
 		})
 		previous = end.Seq
