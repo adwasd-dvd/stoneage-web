@@ -402,7 +402,7 @@ func (w *World) startAssistTaskDestination(e *entity, command proto.AssistTaskCo
 			return nil, task.rejectStart(e, assistReasonConfirmation, "请先确认捕捉时会消耗的原生道具")
 		}
 		if approach, ok := w.playerCaptureApproach(e, spot); ok {
-			task.training = &playerAssistTraining{destination: approach, step: -1, confirmTicket: command.ConfirmTicket}
+			task.training = &playerAssistTraining{destination: approach, step: -1, confirmTicket: command.ConfirmTicket && playerTrainingTicket(e, approach) != 20593}
 		}
 	}
 	if rebirth && command.ID == darkChainID {

@@ -654,7 +654,11 @@ func (w *World) usePlayerTrainingTicket(e *entity, task *playerAssistTask, step 
 		return
 	}
 	if !task.training.confirmTicket {
-		w.pausePlayerAssistForTicket(e, def.Name+"（消耗 1 张）", "请确认使用原生机票，或自行前往机场后继续")
+		name := def.Name
+		if step.Item == 20593 {
+			name += "（团体票）"
+		}
+		w.pausePlayerAssistForTicket(e, name+"（消耗 1 张）", "请确认使用原生机票，或自行前往机场后继续")
 		return
 	}
 	// A second attempt needs an explicit confirmation after an unexpected result.
