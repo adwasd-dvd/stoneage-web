@@ -285,3 +285,34 @@ func (r *Ride) Sprite(base, cur, pet int, licence uint32) int {
 	}
 	return 0
 }
+
+// applyManorPermits implements the local rule that a manor's tradable proof
+// teaches its mount directly. Keep the raw reference table unchanged.
+func applyManorPermits(items map[int]*ItemDef) {
+	for _, spec := range []struct {
+		id        int
+		town, pet string
+		bit       int
+	}{
+		{19005, "萨姆吉尔", "巴朵兰恩", 9},
+		{19006, "玛丽娜丝", "左迪洛斯", 8},
+		{19007, "加加", "格尔格", 7},
+		{19008, "卡鲁它那", "玛恩摩洛斯", 1},
+		{20224, "伊甸", "拉奇鲁哥", 3},
+		{20225, "塔耳塔", "卡达鲁卡斯", 5},
+		{20226, "尼克斯", "扬奇洛斯", 4},
+		{20227, "弗烈顿", "卡卡金宝", 6},
+		{20228, "亚伊欧", "朵拉比斯", 2},
+		{20766, "瑞尔亚斯", "史卡鲁", 10},
+	} {
+		d := items[spec.id]
+		// Some packs reuse 20766 for a feather. Never replace a different item or an existing callback.
+		if d == nil || d.Name != spec.town+"骑乘证明" || d.Type != ItemOther || d.Field != 2 || d.Target != 0 || d.UseFunc != "" || d.Argument != "" || d.CanPile {
+			continue
+		}
+		d.Image = 24176
+		d.UseFunc = "ITEM_useLearnRideCode"
+		d.Argument = "RIDE_PET" + strconv.Itoa(spec.bit) + "|" + spec.pet
+		d.Memo = "双击学习骑乘" + spec.pet + "，使用后证明消失。"
+	}
+}

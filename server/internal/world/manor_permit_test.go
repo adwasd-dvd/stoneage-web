@@ -1,0 +1,82 @@
+package world
+
+import (
+	"sa/server/internal/data"
+	"sa/server/internal/proto"
+	"strings"
+	"testing"
+)
+
+func TestManorPermits(t *testing.T) {
+	w, db, g := setup(t)
+	ca, cla := petOwner(t, w, db, "issuer", 20, 80)
+	cb, clb := petOwner(t, w, db, "holder", 20, 80)
+	a, b := int(ca.ID), int(cb.ID)
+	w.SetFlags(b, fsParty|fsTrade)
+	const slot = data.EquipSlots
+	want := [3]uint32{1, 3, 5}
+	w.Do(func() {
+		ea, eb := w.players[a], w.players[b]
+		eb.x, eb.y = ea.x+MOVE[ea.dir][0], ea.y+MOVE[ea.dir][1]
+		eb.pets.Licence = want
+	})
+	for i, id := range []int{19005, 19006, 19007, 19008, 20224, 20225, 20226, 20227, 20228, 20766} {
+		d, book := g.Items[id], g.Items[26000+i]
+		bit, ok := residentRideLicenceItem(d)
+		expected, valid := residentRideLicenceItem(book)
+		if !ok || !valid || bit != expected || d.Image != book.Image || d.Field != 2 || d.Target != 0 || !strings.Contains(d.Memo, strings.Split(d.Argument, "|")[1]) {
+			t.Fatalf("%d permit=%+v book=%+v", id, d, book)
+		}
+		cla.take()
+		w.Do(func() { w.makeLetter(w.players[a], id) })
+		inv, ok := find[*proto.Inventory](cla.take())
+		if !ok || len(inv.Items) != 1 || !inv.Items[0].Usable || inv.Items[0].ID != id || inv.Items[0].Target != 0 {
+			t.Fatalf("inventory %d %+v", id, inv)
+		}
+		w.Trade(a, "request", 0, 0)
+		w.Trade(a, "item", slot, 0)
+		w.ItemUse(a, slot, 0)
+		for _, op := range []string{"lock", "ok"} {
+			w.Trade(a, op, 0, 0)
+			w.Trade(b, op, 0, 0)
+		}
+		w.ItemUse(b, slot, 1)
+		w.Do(func() {
+			ea, eb := w.players[a], w.players[b]
+			if ea.inv[slot] != nil || ea.pets.Licence[0] != 0 || eb.inv[slot] == nil || eb.inv[slot].ID != id || eb.pets.Licence != want {
+				t.Errorf("trade/invalid target %d", id)
+			}
+		})
+		clb.take()
+		w.ItemUse(b, slot, 0)
+		if m, _ := find[*proto.ChatMsg](clb.take()); m == nil || !strings.Contains(m.Text, "学习了新的骑宠") {
+			t.Fatalf("%d notice %+v", id, m)
+		}
+		want[0] |= 1 << bit
+		w.Do(func() {
+			p := w.players[b]
+			if p.inv[slot] != nil || p.pets.Licence != want {
+				t.Errorf("consumption %d %+v", id, p.pets.Licence)
+			}
+			sprite := g.Ride.PetList[bit]
+			if bit == 8 || bit == 9 {
+				sprite = 100372 + bit - 8
+			}
+			if w.mountSprite(p, sprite) == 0 {
+				t.Errorf("permit %d pet %d no mount", id, sprite)
+			}
+		})
+	}
+	<-w.Leave(b, clb)
+	row, err := db.GetCharacter(t.Context(), cb.AccountID, cb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(row, clb)
+	w.Do(func() {
+		p := w.players[b]
+		if p.pets.Licence != want || p.inv[slot] != nil {
+			t.Errorf("relogin %+v", p.pets.Licence)
+		}
+	})
+}
