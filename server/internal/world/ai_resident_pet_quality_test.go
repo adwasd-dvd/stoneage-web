@@ -82,14 +82,21 @@ func TestResidentPetDownsCloseTheSpot(t *testing.T) {
 // same guard. Alternating spots must not pool losses or reset either count.
 func TestResidentPetDownsStayLocalToEachArea(t *testing.T) {
 	w, _, game := setup(t)
+	checked := false
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
 			return
 		}
-		now := w.now()
+		clock := w.now
+		defer func() { w.now = clock }()
+		now := clock()
 		w.now = func() time.Time { return now }
 		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 300, 356, 178)
+		if e == nil {
+			t.Error("could not place resident")
+			return
+		}
 		first := game.Battle.AreaAt(e.floor, e.x, e.y)
 		other := slices.IndexFunc(game.Battle.Areas, func(a data.EncountArea) bool {
 			return first != nil && a.Floor == first.Floor && a.Index != first.Index
@@ -122,7 +129,11 @@ func TestResidentPetDownsStayLocalToEachArea(t *testing.T) {
 		if w.residentDownBlocked(e, first.Index) || !w.residentPetDownBlocked(e, second.Index) {
 			t.Error("the first cooldown should expire on time, one minute before the second")
 		}
+		checked = true
 	})
+	if n := w.Panics(); n != 0 || !checked {
+		t.Fatalf("pet cooldown check completed=%t, recovered panics=%d", checked, n)
+	}
 }
 
 // TestResidentPetDownsOutsideTheWindowDoNotClose keeps the count to downs
