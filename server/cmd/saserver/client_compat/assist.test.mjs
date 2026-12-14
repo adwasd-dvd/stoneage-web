@@ -1847,11 +1847,14 @@ test("dream cave separates optional feather shop, direct travel and night entran
   assert.deepEqual(filterScriptCatalog(rows, "巫女处", "任务", true), [rows[2]]);
   assert.deepEqual(filterScriptCatalog(rows, "夜间洞口", "任务", true), [rows[3]]);
   const maze = { ...rows[0], id: "s2-a92af8604141-maze874" };
-  const complete = taskChoices([maze, pickup, ...rows]).find(g => g.title === "梦幻洞窟");
-  assert.deepEqual([...complete.choices.keys()], [...group.choices.keys(), maze.id]);
+  const day = { ...rows[0], id: "s2-dde9cbd97260-day874" };
+  assert.deepEqual(filterScriptCatalog([day, maze], "日间 守卫", "任务", true), [day]);
+  const complete = taskChoices([day, maze, pickup, ...rows]).find(g => g.title === "梦幻洞窟");
+  assert.deepEqual([...complete.choices.keys()], [...group.choices.keys(), maze.id, day.id]);
   assert.match(complete.hint, /停在守卫前/);
+  assert.match(complete.hint, /日夜均可按送信次数选挑战/);
   const deliveries = [1, 2, 3].map(i => ({ ...pickup, id: "quest:dream-deliver-" + i, title: "挑战守卫并向仙人交付（第" + i + "次）" }));
-  const all = taskChoices([...deliveries].reverse().concat(maze, pickup, rows)).find(g => g.title === "梦幻洞窟");
+  const all = taskChoices([...deliveries].reverse().concat(day, maze, pickup, rows)).find(g => g.title === "梦幻洞窟");
   assert.deepEqual([...all.choices.keys()], [...complete.choices.keys(), ...deliveries.map(d => d.id)]);
   assert.equal(all.choices.get(deliveries[0].id), "单段");
   assert.match(all.hint, /开战时不扣道具.*胜后.*全部先见之光/);
@@ -1868,10 +1871,10 @@ test("compass shrine alias finds travel and both native legs", () => {
 test("dream cave requires an explicit elder handoff decision in both chain paths", (t) => {
   let accepted = false;
   const prompts = withConfirm(t, () => accepted);
-  for (const auto of [true, false]) {
+  for (const id of ["s2-a92af8604141-night874", "s2-dde9cbd97260-day874"]) for (const auto of [true, false]) {
     const { assist } = harness();
     const first = { id: "s2-a92af8604141-walk874", title: "福村到老人" };
-    const goal = { id: "s2-a92af8604141-night874", title: "夜间洞口", reason: "起点不符", gaps: [{ kind: "start" }] };
+    const goal = { id, title: "洞窟带路", reason: "起点不符", gaps: [{ kind: "start" }] };
     const calls = [];
     assist.host.planScripts = c => calls.push(c);
     Object.assign(assist, { catalog: [first, goal], catalogID: goal.id, catalogSelect: { value: goal.id },

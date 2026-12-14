@@ -397,18 +397,20 @@ const catalogGroups = ["转生", "任务", "MM", "交通", "抓宠", "素材", "
 const compassParts = ["quest:compass-guardians", "quest:compass-summit"];
 const dreamEntrance = "s2-a92af8604141-night874";
 const dreamMaze = "s2-a92af8604141-maze874";
-const dreamHandoff = "连做会直接经过老人，不停下接任务。若还没领取「先见之光」，请取消，先带路到老人处，再选「向老人领取先见之光」或手动对话。已有先见之光或只需带路，确认直达洞口？";
+const dreamDay = "s2-dde9cbd97260-day874";
+const dreamHandoff = "连做会直接经过老人，不停下接任务。若还没领取「先见之光」，请取消，先带路到老人处，再选「向老人领取先见之光」或手动对话。已有先见之光或只需带路，确认继续带路？";
 const dreamLabels = new Map([
   ["s2-a92af8604141-walk874", "梦幻洞窟 · 福村直达村中的老人"],
   ["s2-a92af8604141", "梦幻洞窟 · 福村到巫女（可选）"],
   ["s2-a92af8604141-p19", "梦幻洞窟 · 巫女处到村中的老人"],
   [dreamEntrance, "梦幻洞窟 · 老人处到夜间洞口"],
   [dreamMaze, "梦幻洞窟 · 夜间洞口到守卫"],
+  [dreamDay, "梦幻洞窟 · 老人处经日间洞口到守卫"],
 ]);
 const taskGroups = [
-  { title: "梦幻洞窟", ordered: true, approach: [...dreamLabels.keys()].slice(0, 3), parts: ["quest:dream-light"], routes: [dreamEntrance, dreamMaze],
+  { title: "梦幻洞窟", ordered: true, approach: [...dreamLabels.keys()].slice(0, 3), parts: ["quest:dream-light"], routes: [dreamEntrance, dreamMaze, dreamDay],
     finish: ["quest:dream-deliver-1", "quest:dream-deliver-2", "quest:dream-deliver-3"],
-    hint: "先带路到老人处。成人礼后，前三次送信可选领取先见之光，需留一格。已有道具可直接去洞口。夜间带路停在守卫前。按送信次数选挑战，开战时不扣道具，胜后仙人会收走背包中全部先见之光。已过守卫可继续交付。买羽毛请自行操作。" },
+    hint: "先带路到老人处。成人礼后，前三次送信可选领取先见之光，需留一格。已有道具可直接去洞口。日间从老人处直达守卫，夜间分两段带路。两条路线都停在守卫前。日夜均可按送信次数选挑战，开战时不扣道具，胜后仙人会收走背包中全部先见之光。已过守卫可继续交付。买羽毛请自行操作。" },
   { title: "方位之祀", aliases: "方位之祠 勾玉", approach: ["s2-163beb2c0536-walk874"], parts: compassParts,
     hints: ["从福村带路到三楼。", "三楼和六楼各交四种勾玉，到九楼停止。", "九楼战后对话领玉。到十楼后由你决定是否向石像兑奖。"] },
   { title: "成人仪式", main: "quest:adult-rite" },
@@ -1253,7 +1255,7 @@ export class FieldAssist {
         !second || second !== this.catalogID || second === this.firstPart) return;
     const parts = [this.firstPart, second];
     const planId = this.planPreview;
-    if (planId && second === dreamEntrance && !confirm(dreamHandoff)) return;
+    if (planId && [dreamEntrance, dreamDay].includes(second) && !confirm(dreamHandoff)) return;
     this.pendingParts = parts;
     this.planPreview = null;
     this.planNote = planId ? "正在确认…" : "正在预览…";
@@ -1295,7 +1297,7 @@ export class FieldAssist {
         alert(preparationText(target) + "\n" + (gap || "请先到达起点，再点运行。"));
         return;
       }
-      const proceed = target.id === dreamEntrance ? dreamHandoff : "确认连做？";
+      const proceed = [dreamEntrance, dreamDay].includes(target.id) ? dreamHandoff : "确认连做？";
       if (!confirm(preparationText(target) + `\n\n先运行「${scriptLabel(first)}」到达起点，再自动运行「${scriptLabel(target)}」。\n无需支付石币。${proceed}`)) return;
       this.pendingParts = parts;
       this.host.planScripts({ action: "confirm", parts, planId: preview.id });

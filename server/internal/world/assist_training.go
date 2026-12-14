@@ -461,6 +461,22 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 			}()
 		}
 	}
+	// The original daytime script targets the morning door. At noon and
+	// dusk use the adjacent door only if it still lands on the same tile.
+	if d.program != nil && step.Action == activities.RouteWarp && step.Floor == 400 && step.At == (activities.Point{97, 120}) && step.To == 41 {
+		switch lsSection(w.saHour()) {
+		case 0:
+			w.pausePlayerAssistTaskFor(e, assistReasonUser, "日间洞口已关闭，天亮后可继续，或改走夜间路线")
+			return
+		case 2, 3:
+			alternate, ok := w.game.WarpAt(400, 97, 119)
+			if !ok || alternate.Free != "" || alternate.ToFloor != 41 || alternate.ToX != 11 || alternate.ToY != 8 {
+				w.pausePlayerAssistTaskFor(e, assistReasonPath, "日间洞口已变更")
+				return
+			}
+			step.At = activities.Point{97, 119}
+		}
+	}
 	label := nativeRouteStepLabel(step, index)
 	if label == "" {
 		label = "前往练级点"
