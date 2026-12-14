@@ -99,6 +99,11 @@ func (w *World) holdResidentAssistDestination(e *entity, command proto.AssistTas
 	if r.sharedAssist != nil {
 		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonTaskActive, Detail: "已有脚本在执行"}
 	}
+	// An identical re-dispatch must not replace the paused cursor or
+	// detach it from the ledger that issued the original walk.
+	if h := &r.sharedAssistHandback; h.gate != nil && h.gate.entity == e && h.id == command.ID && w.now().Sub(h.at) < saDay*time.Second {
+		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonTaskActive, Detail: "已在等待洞口开放"}
+	}
 	task, result := w.startAssistTaskDestination(e, command, goal, planned)
 	if task == nil {
 		return nil, result

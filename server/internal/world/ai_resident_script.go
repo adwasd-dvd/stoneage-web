@@ -551,6 +551,9 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 	if program == nil {
 		return "找不到已导入的脚本。"
 	}
+	if h := &r.sharedAssistHandback; h.gate != nil && h.gate.entity == e && h.id == program.ID && w.now().Sub(h.at) < saDay*time.Second {
+		return "已在等待洞口开放，届时将继续原脚本。"
+	}
 	if program.Unavailable != "" {
 		return program.Unavailable
 	}
