@@ -38,6 +38,11 @@ func TestAssistScriptPlanRunsOrderedCatalogParts(t *testing.T) {
 		}
 		selected = append(selected, catalog.Scripts[index].ID)
 	}
+	w.Do(func() {
+		if got := w.assistGoalMatches("MM · 55级（福村--奇努伊） · 到景点"); !slices.Equal(got, want[1:]) {
+			t.Errorf("MM displayed title: %v", got)
+		}
+	})
 	plan = w.PreviewAssistScriptPlan(id, "", selected)
 	if plan.Gap != "" || !slices.Equal(plan.Parts, want) || len(plan.Preview.Chain) != 2 {
 		t.Fatalf("catalog preview: %+v", plan)
@@ -77,7 +82,7 @@ func TestAssistScriptPlanRunsOrderedCatalogParts(t *testing.T) {
 		defer func() { w.now = clock }()
 		seenFuku := false
 		for range 3000 {
-			if e.floor == 6000 || e.assistTask != task {
+			if e.assistTask != task {
 				break
 			}
 			now = now.Add(500 * time.Millisecond)
@@ -85,7 +90,7 @@ func TestAssistScriptPlanRunsOrderedCatalogParts(t *testing.T) {
 			w.tickPlayerAssistTasks()
 			seenFuku = seenFuku || e.floor == 5000
 		}
-		if !seenFuku || e.floor != 6000 {
+		if !seenFuku || e.floor != 6000 || task.result().State != assistTaskCompleted || !strings.Contains(task.result().Detail, "上限升至 60 级") {
 			t.Fatalf("chain did not pass through both maps: floor=%d, outcome=%+v", e.floor, task.result())
 		}
 	})

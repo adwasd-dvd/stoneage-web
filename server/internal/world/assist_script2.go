@@ -221,7 +221,7 @@ func (w *World) compileScript2Route(p *activities.Script, byID map[string]*activ
 	}
 	route.Destination = activities.RouteDestination{Floor: floor, At: at}
 	// A terminal manual handoff never implies stationary training.
-	if route.Steps[len(route.Steps)-1].Action == activities.RoutePause {
+	if route.Steps[len(route.Steps)-1].Action == activities.RoutePause || sceneryEndLevel(p) != 0 {
 		ended = true
 	}
 	if p.Goal != nil {
@@ -245,6 +245,14 @@ func (w *World) describeScript2Entry(e *entity, d residentTrainingDestination, e
 	p := d.program
 	entry.Category = p.Category
 	if hint := w.sceneryHandoff(d); hint != "" {
+		if title := sceneryTitle(p); title != p.Title {
+			// Keep the original program title for saved plans and exact-name lookup.
+			entry.Title = title
+			entry.Purpose = fmt.Sprintf("仅带路，到%s（地图 %d）后停止。", w.floorName(d.floor), d.floor)
+		}
+		if sceneryLevel(p.ID) != 0 {
+			entry.Folder = "玛蕾菲雅 › 带MM看风景脚本"
+		}
 		// The imported generic note asks for three slots even on levels 30 and 75.
 		entry.Purpose = strings.Replace(entry.Purpose, "请手动确认看风景进度，留三个道具空位。", "", 1)
 		entry.Purpose = strings.Replace(entry.Purpose, "请先过守门人，到站自行与 MM 对话。", "请先过守门人。", 1)

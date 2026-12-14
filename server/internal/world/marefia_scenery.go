@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/data"
 )
 
@@ -44,6 +45,14 @@ func sceneryAction(next int) string {
 
 func sceneryLevel(id string) int {
 	switch id {
+	case "s2-54d367b8b318":
+		return 20
+	case "s2-2716f66b1dc2":
+		return 25
+	case "s2-71c1475a4f0b":
+		return 50
+	case "s2-4345f718b24f":
+		return 55
 	case "s2-32c89d275b5a":
 		return 30
 	case "s2-fd2538a07c3b":
@@ -57,17 +66,41 @@ func sceneryLevel(id string) int {
 	}
 }
 
+func sceneryTitle(p *activities.Script) string {
+	if sceneryLevel(p.ID) != 0 && !strings.HasPrefix(p.Title, "MM · ") {
+		return "MM · " + p.Title + " · 到景点"
+	}
+	return p.Title
+}
+
+// A player's chain ending with a sightseeing route still hands the pet back
+// to the player. Other stops and explicit training goals keep their own end.
+func sceneryEndLevel(p *activities.Script) int {
+	if p.Goal != nil {
+		return 0
+	}
+	// Catalog composites may reuse the same road for another purpose
+	// (e.g. the preset trip to train pets in Chinui).
+	if n := len(p.Segments); n > 0 && strings.HasPrefix(p.ID, assistPlannedPrefix) {
+		return sceneryLevel(p.Segments[n-1])
+	}
+	return sceneryLevel(p.ID)
+}
+
 func (w *World) sceneryHandoff(d residentTrainingDestination) string {
 	if d.program == nil {
 		return ""
 	}
-	level := sceneryLevel(d.program.ID)
+	level := sceneryEndLevel(d.program)
 	if level == 0 {
 		return ""
 	}
 	floor, next := w.marefiaScenery(transPetRebel, level, d.floor)
 	if floor != d.floor || next == 0 {
 		return ""
+	}
+	if level == 25 {
+		return "仅一代 MM 达到 25 级上限时在此对话，二代请去飞龙场（地图 5577 或 5578）。" + sceneryAction(next)
 	}
 	return fmt.Sprintf("MM 达到 %d 级上限时，%s", level, sceneryAction(next))
 }
