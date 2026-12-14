@@ -252,9 +252,18 @@ func TestResidentUsesTheSameAutomaticPetSwap(t *testing.T) {
 				t.Fatalf("risk %d defaults: %+v", risk, got)
 			}
 		}
+		// A script can reserve its battle pet. Releasing that choice must
+		// allow relief on the same tick, without waiting for a cooldown.
+		r.script = &residentScriptRun{battleChosen: true}
+		if w.tickAssistPetSwap(e) || e.pets.Battle != slot {
+			t.Error("assist replaced the script's chosen battle pet")
+			return
+		}
+		r.script.battleChosen = false
 		if !w.tickAssistPetSwap(e) || e.pets.Battle != spare {
 			t.Fatalf("the resident should relieve its low pet: battle=%d", e.pets.Battle)
 		}
+		r.script = nil
 		// The residents' normal choice leaves the swap alone for the cooldown.
 		set(pet, 5_000_000)
 		w.improveResidentBattlePet(e)
