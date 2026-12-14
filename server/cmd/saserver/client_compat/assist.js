@@ -407,7 +407,8 @@ const dreamLabels = new Map([
 ]);
 const taskGroups = [
   { title: "梦幻洞窟", ordered: true, approach: [...dreamLabels.keys()].slice(0, 3), parts: ["quest:dream-light"], routes: [dreamEntrance, dreamMaze],
-    hint: "先带路到老人处。成人礼后，前三次送信可选领取先见之光，需留一格。已有道具可直接去洞口。有「夜间洞口到守卫」可选时，带路停在守卫前。买羽毛、挑战和交付请自行操作。" },
+    finish: ["quest:dream-deliver-1", "quest:dream-deliver-2", "quest:dream-deliver-3"],
+    hint: "先带路到老人处。成人礼后，前三次送信可选领取先见之光，需留一格。已有道具可直接去洞口。夜间带路停在守卫前。按送信次数选挑战，确认交出先见之光后开战，胜后自动交付。已过守卫可继续交付。买羽毛请自行操作。" },
   { title: "方位之祀", aliases: "方位之祠 勾玉", approach: ["s2-163beb2c0536-walk874"], parts: compassParts,
     hints: ["从福村带路到三楼。", "三楼和六楼各交四种勾玉，到九楼停止。", "九楼战后对话领玉。到十楼后由你决定是否向石像兑奖。"] },
   { title: "成人仪式", main: "quest:adult-rite" },
@@ -483,9 +484,10 @@ export function taskChoices(catalog, handoffs = []) {
     add(group.parts, "单段");
     add(group.prep, "准备");
     add(group.routes, "带路");
+    add(group.finish, "单段");
     if (!choices.size) return [];
     const target = choices.has(group.main) ? group.main : "";
-    const label = target ? group.title : group.title + (group.parts?.some(id => choices.has(id)) ? "（分段）" :
+    const label = target ? group.title : group.title + ((group.parts?.some(id => choices.has(id)) || group.finish?.some(id => choices.has(id))) ? "（分段）" :
       group.prep?.some(id => choices.has(id)) ? "（准备）" : "（仅带路）");
     const advice = group.handoff && handoffs.find(h => h.group === group.handoff);
     const fishRoute = "s2-a8e86cb82e2b-walk828";
@@ -587,7 +589,7 @@ export function filterScriptCatalog(entries, query, category, showUnavailable, f
     if (folder && section !== folder) return false;
     const stage = rebirthSteps.get(entry.id);
     const target = taskGroups.find(g => g.main === entry.id || g.approach?.includes(entry.id) || (g.approach && g.parts?.includes(entry.id)));
-    const related = taskGroups.find(g => g.ordered && g.parts?.includes(entry.id));
+    const related = taskGroups.find(g => g.ordered && (g.parts?.includes(entry.id) || g.finish?.includes(entry.id)));
     const name = normalize([entry.title, dreamLabels.get(entry.id), group, section, entry.folder, group === "MM" ? "玛蕾菲雅 玛雷菲雅 玛蕾菲亚" : "", related?.title, target?.title, target?.aliases, ...(stage || [])].join(" "));
     if (terms.length && !terms.every((term) => name.includes(term))) {
       const text = normalize([name, entry.id, entry.purpose, ...(entry.maps ?? []), ...(entry.steps ?? []),
