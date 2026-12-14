@@ -10,10 +10,18 @@ import (
 )
 
 func TestCompassGuardians(t *testing.T) {
+	testCompassRoute(t, "quest:compass-guardians", 31603, 31, 31, 8)
+}
+
+func TestCompassSummit(t *testing.T) {
+	testCompassRoute(t, "quest:compass-summit", 31609, 49, 4, 4)
+}
+
+func testCompassRoute(t *testing.T, job string, floor, x, y, expected int) {
 	for _, mode := range []string{"player", "resident", "decision"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, id, _, now := gapPlayer(t, "compass")
-			const job = "quest:compass-guardians"
+
 			plan, ok := playerAssistPlan(job)
 			if !ok {
 				t.Fatal("missing plan")
@@ -23,13 +31,15 @@ func TestCompassGuardians(t *testing.T) {
 				w.Rules.EncounterRate = 0
 				e = w.players[id]
 				if mode != "player" {
-					e = contractTestResident(t, w, 31603, 31, 31)
+					e = contractTestResident(t, w, floor, x, y)
 				} else {
-					w.placeOnFloor(e, 31603, 31, 31, 0)
+					w.placeOnFloor(e, floor, x, y, 0)
 				}
 				e.char.Level = 100
 			})
-			if mode == "player" {
+			if mode == "player" && floor == 31609 {
+				w.AssistTaskControl(id, proto.AssistTaskControl{ID: job, Action: "start"})
+			} else if mode == "player" {
 				for _, consent := range [][]int{nil, {2528, 2529, 2530}} {
 					w.AssistTaskControl(id, proto.AssistTaskControl{ID: job, Action: "start", ConfirmItems: consent})
 					w.Do(func() {
@@ -42,7 +52,7 @@ func TestCompassGuardians(t *testing.T) {
 			}
 			w.Do(func() {
 				fights := 0
-				for i := 0; i < 1500 && e.floor != 31609; i++ {
+				for i := 0; i < 1500 && e.floor != plan.CompletionFloor; i++ {
 					*now = now.Add(2 * time.Second)
 					e.stepTokens = StepBurst
 					if mode == "player" {
@@ -73,13 +83,13 @@ func TestCompassGuardians(t *testing.T) {
 						}
 						w.resolveTurn(e.fight.room)
 						fights++
-						if !w.hasItem(e, gem) {
-							t.Errorf("missing drop %d after battle %d at %d (%d,%d)", gem, fights, e.floor, e.x, e.y)
+						if w.hasItem(e, gem) != (floor == 31603) {
+							t.Errorf("unexpected drop state for %d after battle %d at %d (%d,%d)", gem, fights, e.floor, e.x, e.y)
 							return
 						}
 					}
 				}
-				if fights != 8 || e.floor != 31609 || !w.nativeActivityComplete(e, plan) {
+				if fights != expected || e.floor != plan.CompletionFloor || !w.nativeActivityComplete(e, plan) {
 					step, _ := w.nativeActivityStep(e, plan)
 					t.Errorf("stopped after %d fights at %d (%d,%d) step=%s", fights, e.floor, e.x, e.y, step.Task)
 					if e.assistTask != nil {
@@ -88,9 +98,13 @@ func TestCompassGuardians(t *testing.T) {
 						t.Log(e.aiActor.goal)
 					}
 				}
-				for _, item := range plan.Reward.SpendItems {
-					if w.hasItem(e, item) {
-						t.Errorf("unspent gem %d", item)
+				for _, item := range []int{2528, 2529, 2530, 2531} {
+					want := 0
+					if floor == 31609 {
+						want = 1
+					}
+					if w.countItem(e, item) != want {
+						t.Errorf("unexpected final count for gem %d", item)
 					}
 				}
 			})
@@ -134,6 +148,7 @@ func TestCompassPreparation(t *testing.T) {
 
 func TestCompassResume(t *testing.T) {
 	const job = "quest:compass-guardians"
+
 	plan, _ := playerAssistPlan(job)
 	for _, at := range [][3]int{{31607, 51, 33}, {31608, 6, 51}} {
 		w, _, id, _, _ := gapPlayer(t, "resume")
@@ -166,5 +181,34 @@ func TestCompassResume(t *testing.T) {
 		if w.Panics() != 0 {
 			t.Error("panic")
 		}
+	}
+}
+
+func TestCompassSummitResume(t *testing.T) {
+	w, _, id, _, _ := gapPlayer(t, "summit-resume")
+	plan, _ := playerAssistPlan("quest:compass-summit")
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Level = 100
+		for _, at := range [][2]int{{20, 29}, {27, 71}, {73, 28}, {73, 73}, {30, 19}} {
+			w.placeOnFloor(e, 31609, at[0], at[1], 0)
+			step, ok := w.nativeActivityStep(e, plan)
+			if !ok || step.Target.Action != "exchange" || step.Blocked != "" {
+				t.Errorf("missing guardian dialogue at %v", at)
+			}
+		}
+		for i := data.EquipSlots; i < data.ItemSlots; i++ {
+			e.inv[i] = w.newItem(w.game.Items[19625])
+		}
+		if step, ok := w.nativeActivityStep(e, plan); !ok || step.Blocked == "" || step.BagNeed != 1 {
+			t.Error("full bag should pause before dialogue")
+		}
+		e.inv[data.EquipSlots] = w.newItem(w.game.Items[2528])
+		if step, ok := w.nativeActivityStep(e, plan); !ok || step.Target.Action != "walk" || step.Blocked != "" {
+			t.Error("already collected, should return to hall")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
 	}
 }
