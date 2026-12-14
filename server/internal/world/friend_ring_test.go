@@ -55,6 +55,16 @@ func TestFriendRing(t *testing.T) {
 		p, to := w.players[id], w.players[int(b.ID)]
 		to.name = "renamed"
 		to.x = 52
+		for _, floor := range []int{32021, 8213, 850, 30695, 60034} {
+			p.floor = floor
+			w.itemUse(p, slot, 0)
+			p.floor, to.floor = 1000, floor
+			if !w.friendRingBlocked(to) {
+				t.Errorf("allowed destination %d", floor)
+			}
+			w.itemUse(p, slot, 0)
+			to.floor = 1000
+		}
 		for _, pair := range [][2]int{{117, 1000}, {1000, 1042}, {1000, 887}, {1000, 999999}} {
 			p.floor, to.floor = pair[0], pair[1]
 			w.itemUse(p, slot, 0)
