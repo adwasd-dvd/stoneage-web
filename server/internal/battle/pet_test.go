@@ -177,3 +177,40 @@ func TestProfessionDocileStacksAndCanOffsetNegativeCaptureRate(t *testing.T) {
 		t.Fatal("non-capturable enemy received a chance from the bonus")
 	}
 }
+
+func TestCaptureOnly(t *testing.T) {
+	for _, change := range []string{"escape", "hidden", "replace", "dead", "invalid"} {
+		t.Run(change, func(t *testing.T) {
+			b := New(rnd(1))
+			p, baby, other := player(0), foe(15), foe(16)
+			b.Add(p)
+			b.Add(baby)
+			b.Add(other)
+			c := Command{Kind: Capture, Target: baby.Slot, CaptureOnly: baby}
+			switch change {
+			case "escape":
+				baby.Escaped = true
+			case "hidden":
+				baby.hidden = true
+			case "replace":
+				b.Add(foe(15))
+			case "dead":
+				baby.HP = 0
+			case "invalid":
+				c.Target = -1
+			}
+			var ev []Event
+			b.CanCapture = func(a, d *Fighter) bool { return false }
+			b.act(p, c, &ev)
+			if len(ev) != 1 || ev[0].Kind != None || ev[0].Target != -1 {
+				t.Fatalf("redirected locked catch: %+v", ev)
+			}
+			c.CaptureOnly = nil
+			ev = nil
+			b.act(p, c, &ev)
+			if len(ev) != 1 || ev[0].Kind != Capture || ev[0].Target < 0 {
+				t.Fatalf("normal capture lost retargeting: %+v", ev)
+			}
+		})
+	}
+}

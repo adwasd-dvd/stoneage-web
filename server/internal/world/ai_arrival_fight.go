@@ -61,14 +61,14 @@ func (w *World) commandArrivalCapture(e *entity, run *residentScriptRun, player 
 		return true
 	}
 	// BATTLE_TargetAdjust can redirect a capture to another surviving enemy.
-	// Clear unrelated enemies one at a time without area attacks.
-	if other != nil {
+	// At a verified destination, lock the catch instead of fighting the pack.
+	if other != nil && run.arrival == nil {
 		if player.NormalMelee() {
 			ft.cmd = &battle.Command{Kind: battle.Attack, Target: other.Slot}
 		}
 		return true
 	}
-	if guardPet && ft.b.Turn < 4 {
+	if other == nil && guardPet && ft.b.Turn < 4 {
 		if mercy := w.residentCaptureMercy(e, baby.Slot); mercy != nil {
 			ft.cmd = &battle.Command{Kind: battle.Guard, Target: -1}
 			ft.petCmd = mercy
@@ -77,6 +77,9 @@ func (w *World) commandArrivalCapture(e *entity, run *residentScriptRun, player 
 	}
 	if battle.CaptureRate(player, baby) > 1 {
 		ft.cmd = &battle.Command{Kind: battle.Capture, Target: baby.Slot}
+		if run.arrival != nil {
+			ft.cmd.CaptureOnly = baby
+		}
 		ft.babyCaptureAttempts++
 	}
 	return true
