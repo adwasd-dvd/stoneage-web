@@ -71,6 +71,22 @@ class GateResumeTest(unittest.TestCase):
 
 
 class GateHandoffTest(unittest.TestCase):
+    def test_queue_log_failure_preserves_wrapper_status(self):
+        handoff = RUNNER.with_name("GATE_HANDOFF.md").read_text()
+        queue = handoff.split("```bash\n")[3].split("```", 1)[0]
+        script = """set -e
+run_wrapper() { return "$wrapper_status"; }
+say() { echo "$*"; return 47; }
+"""
+        for status in (0, 17):
+            with self.subTest(status=status):
+                result = subprocess.run(
+                    ["bash", "-c", script + f"wrapper_status={status}\n" + queue],
+                    capture_output=True, text=True, timeout=15,
+                )
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertEqual(result.stdout, f"wrapper finished rc={status}\n")
+
     def test_analysis_status_reaches_queue(self):
         handoff = RUNNER.with_name("GATE_HANDOFF.md").read_text()
         wait, analysis, queue = [
