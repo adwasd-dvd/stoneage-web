@@ -77,6 +77,10 @@ func (w *World) playerCaveCampaignEntry(e *entity) proto.AssistScript {
 	step := w.playerCaveCampaignStep(e, plan)
 	entry.Ticket = "前往" + strings.Join(tickets, "、") + "的精灵羽毛（按任务进度使用）"
 	entry.Reason = step.Blocked
+	if e.party == nil && e.eventDone(4) && questApproachOnly(e, plan) {
+		p := w.questWalkPreview(e, plan)
+		entry.Reason, entry.StartAnyway = p.reason, p.ready
+	}
 	if step.Blocked == "" {
 		entry.Purpose = plan.Title + " · " + step.Task
 	}

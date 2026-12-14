@@ -362,7 +362,7 @@ func (w *World) startAssistTaskDestination(e *entity, command proto.AssistTaskCo
 	}
 	if caveCampaign {
 		entry := w.playerCaveCampaignEntry(e)
-		if entry.Reason != "" {
+		if entry.Reason != "" && !(entry.StartAnyway && command.StartAnyway && e.aiActor == nil) {
 			return nil, task.rejectStart(e, assistReasonUnavailable, entry.Reason)
 		}
 	}
@@ -440,6 +440,12 @@ func (w *World) startAssistTaskDestination(e *entity, command proto.AssistTaskCo
 		return nil, task.rejectStart(e, assistReasonConfirmation, "请先确认任务会消耗列出的关键材料")
 	}
 	if quest && !w.nativeActivityComplete(e, plan) {
+		if questApproachOnly(e, plan) {
+			p := w.questWalkPreview(e, plan)
+			if !command.StartAnyway || !p.ready {
+				return nil, task.rejectStart(e, assistReasonUnavailable, p.reason)
+			}
+		}
 		// A route that cannot be continued past the next door is not started (#660).
 		if step, ok := w.playerActivityStep(e, plan); ok && step.Blocked == "" {
 			if _, blocked := w.activityStartGaps(e, plan, step, e.char.Gold); blocked != "" {
@@ -701,6 +707,9 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 			task.plan = plan
 			task.hasRoute, task.path = false, nil
 		}
+		if e.eventDone(4) && w.stepQuestApproach(e, task) {
+			return
+		}
 		step = w.playerCaveCampaignStep(e, plan)
 		if step.Blocked == "" {
 			maxHP, _ := w.maxHPMP(e)
@@ -713,6 +722,9 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 			}
 		}
 	} else {
+		if w.stepQuestApproach(e, task) {
+			return
+		}
 		var ok bool
 		step, ok = w.playerActivityStep(e, task.plan)
 		if !ok {

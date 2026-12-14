@@ -143,6 +143,9 @@ func (w *World) describeAssistQuestStep(e *entity, plan activities.Plan, entry *
 	switch {
 	case w.nativeActivityComplete(e, plan):
 		entry.Reason = "这个角色已经完成任务"
+	case questApproachOnly(e, plan):
+		p := w.questWalkPreview(e, plan)
+		entry.Reason, entry.StartAnyway = p.reason, p.ready
 	case !ok:
 		entry.Reason = w.playerAssistUnavailable(e, plan)
 	case step.Blocked != "":
