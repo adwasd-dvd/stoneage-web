@@ -9,7 +9,7 @@ import (
 )
 
 func TestResidentFreightPickupChangedAfterOffer(t *testing.T) {
-	for _, reason := range []string{"保证金不足", "柜台暂不可用", "没有可获利", "持币接近上限", "体力不足", "位置接不上", "正在返村", "未能及时揽货"} {
+	for _, reason := range []string{"保证金不足", "柜台暂不可用", "没有可获利", "持币接近上限", "体力不足", "位置接不上", "意外换图", "正在返村", "未能及时揽货"} {
 		t.Run(reason, func(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() {
@@ -27,6 +27,10 @@ func TestResidentFreightPickupChangedAfterOffer(t *testing.T) {
 				r := p.resident
 				r.circuit = &samugirCircuit
 				e := w.placeAIActor(p, samugirFreight.circuit.villageFloor, 63, 116)
+				door := r.circuit.returnVillage[0]
+				if reason == "位置接不上" {
+					w.placeOnFloor(e, fishingOutskirts, door.x+1, door.y, 0)
+				}
 				e.char.Level, e.char.Gold, e.char.HP = 25, 1800, -1
 				now := time.Unix(saEra+3700, 0)
 				w.now = func() time.Time { return now }
@@ -57,6 +61,8 @@ func TestResidentFreightPickupChangedAfterOffer(t *testing.T) {
 				case "体力不足":
 					e.char.HP = 1
 				case "位置接不上":
+					w.placeOnFloor(e, fishingOutskirts, door.x+19, door.y, 0)
+				case "意外换图":
 					w.placeOnFloor(e, fishingVillage, 91, 90, 0)
 				case "正在返村":
 					r.returning = true
@@ -64,14 +70,15 @@ func TestResidentFreightPickupChangedAfterOffer(t *testing.T) {
 					now = now.Add(residentFreightPickupWindow)
 				}
 				gold := e.char.Gold
-				if reason != "未能及时揽货" {
+				if reason != "未能及时揽货" && reason != "意外换图" {
 					if source, _, _, why := w.residentPickupOffer(e, true); source != nil || !strings.Contains(why, reason) {
 						t.Fatalf("offer still available or wrong reason: %s", why)
 					}
 				}
 				w.stepResidentScript(e)
-				if reason == "位置接不上" {
-					reason = "意外换图"
+				entry := r.workLedger.find(residentTierShort, "script:"+residentFreightScript.ID)
+				if entry == nil || entry.Status != residentWorkPaused || entry.Failures != 0 {
+					t.Errorf("expected paused work: %+v", entry)
 				}
 				if stats.Failed != failed || stats.Blocks != blocks {
 					t.Error("uncollected cargo charged as a failure or block")
