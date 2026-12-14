@@ -12,7 +12,7 @@ import (
 // panel (#532): a program whose steps are walks, native exits, map waits and
 // the escape and fast-walk settings compiles to a native route that the
 // shared executor already runs; a composite compiles when its segments do.
-// Programs with NPC dialogue stay with residents for now.
+// Only verified free WarpMan confirmations can replace NPC dialogue.
 func (w *World) loadScript2AssistRoutes(programs []*activities.Script) {
 	byID := make(map[string]*activities.Script, len(programs))
 	for _, p := range programs {
@@ -88,7 +88,8 @@ func (w *World) compileScript2Route(p *activities.Script, byID map[string]*activ
 		MinFreeBag: req.FreeBag}
 	floor, at := req.At.Floor, req.At.Anchor
 	ended := false
-	for i, line := range code {
+	for i := 0; i < len(code); i++ {
+		line := code[i]
 		if ended {
 			return nil, fmt.Errorf("结束后还有步骤")
 		}
@@ -108,6 +109,14 @@ func (w *World) compileScript2Route(p *activities.Script, byID map[string]*activ
 			if scriptNumber(scriptArg(line, 1)) != floor {
 				return nil, fmt.Errorf("地图确认和路线不一致")
 			}
+		case "w", "talk":
+			step, arrival, used, ok := w.script2Gate(code[i:], floor, at, req.Gates)
+			if !ok {
+				return nil, fmt.Errorf("地图 %d 对话未匹配可核验的免费通关步骤", floor)
+			}
+			route.Steps = append(route.Steps, step)
+			floor, at = step.To, arrival
+			i += used - 1
 		case "walkpos", "chmap":
 			point, ok := scriptPoint(line[1:])
 			f := w.game.Floors[floor]
