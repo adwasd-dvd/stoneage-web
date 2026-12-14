@@ -34,7 +34,12 @@ func (w *World) marefiaScenery(template, level, here int) (floor, next int) {
 }
 
 func sceneryAction(next int) string {
-	return fmt.Sprintf("由主人将 MM 放在面前，点它对话后收回，确认上限升至 %d 级。", next)
+	// EVENTRUN7 gives three flowers before applying LimitLevel in both generations.
+	prep := ""
+	if next == 70 {
+		prep = "先留三个道具空位接收三朵花，再"
+	}
+	return prep + fmt.Sprintf("由主人将 MM 放在面前，点它对话后收回，确认上限升至 %d 级。", next)
 }
 
 func (w *World) sceneryHandoff(d residentTrainingDestination) string {

@@ -26,6 +26,9 @@ func TestMarefiaSceneryPlan(t *testing.T) {
 			e.pets.Pets[0] = p
 			e.floor = 0
 			plan := w.residentMarefiaPlan(e)
+			if strings.Contains(plan, "三个道具空位") != (lv == 65) {
+				t.Errorf("wrong bag advice: %s", plan)
+			}
 			if !strings.Contains(plan, fmt.Sprintf("地图 %d，", f)) || !strings.Contains(plan, fmt.Sprintf("上限升至 %d", min(lv+5, 79))) {
 				t.Fatalf("%d %d: %s", template, lv, plan)
 			}
@@ -83,6 +86,9 @@ func TestMarefiaSceneryCatalog(t *testing.T) {
 			continue
 		}
 		delete(want, s.ID)
+		if strings.Contains(s.Purpose, "三个道具空位") != (n == 70) {
+			t.Errorf("wrong bag advice: %s", s.Purpose)
+		}
 		if !strings.Contains(s.Purpose, fmt.Sprintf("上限升至 %d", n)) || !strings.Contains(s.Purpose, "收回") {
 			t.Errorf("%s %s", s.ID, s.Purpose)
 		}

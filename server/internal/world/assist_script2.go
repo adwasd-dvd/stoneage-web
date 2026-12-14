@@ -245,6 +245,9 @@ func (w *World) describeScript2Entry(e *entity, d residentTrainingDestination, e
 	p := d.program
 	entry.Category = p.Category
 	if hint := w.sceneryHandoff(d); hint != "" {
+		// The imported generic note asks for three slots even on levels 30 and 75.
+		entry.Purpose = strings.Replace(entry.Purpose, "请手动确认看风景进度，留三个道具空位。", "", 1)
+		entry.Purpose = strings.Replace(entry.Purpose, "请先过守门人，到站自行与 MM 对话。", "请先过守门人。", 1)
 		entry.Purpose += " " + hint
 	}
 	if p.ID == officeWalkID {
