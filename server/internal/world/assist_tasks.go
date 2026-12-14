@@ -1069,6 +1069,10 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 		return
 	}
 	warp, portal := w.game.WarpAt(floor, nx, ny)
+	if reason := w.warpClosedReason(warp); portal && reason != "" {
+		w.pausePlayerAssistTaskFor(e, assistReasonUser, reason+"，开放后可继续")
+		return
+	}
 	if goal.office && (portal || goal.reached(nx, ny)) {
 		var allowed bool
 		warp, allowed = w.scriptExit(e, warp, goal.exitFloor)

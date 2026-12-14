@@ -13,6 +13,7 @@ import (
 
 // Warp 是一个传送点：踩到 (Floor, X, Y) 时传送到 (ToFloor, ToX, ToY)。
 type Warp struct {
+	Period            string // M morning, A noon/evening, N night, otherwise unrestricted
 	Floor, X, Y       int
 	ToFloor, ToX, ToY int
 	Source            string
@@ -154,7 +155,7 @@ func LoadMapWarps(path string) ([]Warp, error) {
 		if len(from) < 3 || len(to) < 3 {
 			continue
 		}
-		out = append(out, Warp{from[0], from[1], from[2], to[0], to[1], to[2], "mapwarp.txt", ""})
+		out = append(out, Warp{p[1], from[0], from[1], from[2], to[0], to[1], to[2], "mapwarp.txt", ""})
 	}
 	return out, nil
 }
@@ -282,7 +283,7 @@ func NPCWarps(npcs []NPC) []Warp {
 	for _, n := range npcs {
 		if n.Type == "npcgen_warp" && strings.Contains(n.Arg, "FREEMORE") {
 			// NPC_WarpWarpCharacter 的 FREEMORE：踩上去时才按条件挑目的地（world.freeWarpDest）；都不成立就传回这一格
-			out = append(out, Warp{n.Floor, n.X, n.Y, n.Floor, n.X, n.Y, n.Source, n.Arg})
+			out = append(out, Warp{"", n.Floor, n.X, n.Y, n.Floor, n.X, n.Y, n.Source, n.Arg})
 			continue
 		}
 		if n.Type != "npcgen_warp" || len(n.Args) < 3 {
@@ -294,7 +295,11 @@ func NPCWarps(npcs []NPC) []Warp {
 		if e1 != nil || e2 != nil || e3 != nil {
 			continue
 		}
-		out = append(out, Warp{n.Floor, n.X, n.Y, fl, x, y, n.Source, ""})
+		period := ""
+		if len(n.Args) > 3 {
+			period = n.Args[3]
+		}
+		out = append(out, Warp{period, n.Floor, n.X, n.Y, fl, x, y, n.Source, ""})
 	}
 	return out
 }

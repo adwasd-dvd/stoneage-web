@@ -62,6 +62,10 @@ func (w *World) walkResidentScript(e *entity, run *residentScriptRun, op string,
 				return true
 			}
 		}
+		if reason := w.warpClosedReason(warp); reason != "" {
+			run.retry, run.retryReason = w.now().Add(15*time.Second), reason
+			return true
+		}
 		if destination != warp.ToFloor {
 			w.retryResidentScript(e, "入口没有与本服原生传送一致的下一层确认", "")
 			return true
