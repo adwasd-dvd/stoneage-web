@@ -136,88 +136,79 @@ func TestScriptContractCheckerListsStructuredShortfalls(t *testing.T) {
 	})
 }
 
-// findShopFloor finds an ordinary shop and the first item it sells that the
-// test can afford, on a floor that also has an item storage counter.
-func findShopFloor(w *World) (*entity, shopGood, *entity) {
-	var shop *entity
-	var good shopGood
-	for _, floor := range []int{1000, 2000, 3000, 4000, 5000, 7000, 7012} {
-		var pool *entity
-		shop = nil
-		for _, n := range w.floors[floor] {
-			if n.npc == nil || n.hidden() {
-				continue
+// The Samugir shop and the storage counter are in different buildings.
+// Start each contract at its own counter so preparation has no travel gap.
+func TestResidentPreparesMissingItemFromShopOrStorage(t *testing.T) {
+	const id, gold = 1402, 100000
+	for _, stored := range []bool{false, true} {
+		fn, key, action, paid := "ItemShop", "ss_1002_18_15", remedyBuy, 500
+		if stored {
+			fn, key, action, paid = "PoolItemShop", "pis_1009_14_13", remedyWithdraw, 0
+		}
+		t.Run(fn, func(t *testing.T) {
+			w, _, game := setup(t)
+			floor, x, y := 1002, 18, 15
+			if stored {
+				floor, x, y = 1009, 14, 13
 			}
-			if n.npc.Function == "PoolItemShop" && pool == nil {
-				pool = n
-			}
-			if ordinaryAIShop(n) && shop == nil {
-				for _, g := range w.npcShopGoods(n) {
-					if g.price > 0 && g.price < 1000 && g.fame <= 0 {
-						shop, good = n, g
+			var n *entity
+			w.Do(func() {
+				for _, candidate := range w.floors[floor] {
+					npc := candidate.npc
+					if candidate.x == x && candidate.y == y && npc != nil && npc.Function == fn && !candidate.hidden() &&
+						(strings.Contains(npc.Arg, key) || strings.Contains(strings.Join(npc.Args, "|"), key)) {
+						n = candidate
 						break
 					}
 				}
+			})
+			if n == nil {
+				t.Fatalf("missing %s at %d (%d,%d)", key, floor, x, y)
 			}
-		}
-		if shop != nil && pool != nil {
-			return shop, good, pool
-		}
+			def := game.Items[id]
+			if def == nil {
+				t.Fatal("missing Samugir red earring")
+			}
+			w.Do(func() {
+				e := contractTestResident(t, w, n.floor, n.x, n.y+1)
+				e.inv = &inventory{}
+				e.char.Gold, e.char.Level, e.char.Pool = gold, 30, ""
+				if stored {
+					e.char.Pool = poolString([]*Item{w.newItem(def)})
+				}
+				item := activities.ContractItem{ID: id, Name: def.Name}
+				p := contractProgram(e, activities.ContractRequires{Items: []activities.ContractItem{item}})
+				remedies, blocked := w.residentScriptPreparation(e, p)
+				if blocked != nil || len(remedies) != 1 || remedies[0].kind != action || remedies[0].npc != n {
+					t.Errorf("expected %v at %s, got %+v blocked %+v", action, key, remedies, blocked)
+					return
+				}
+				if stored {
+					for range 40 {
+						if w.countItem(e, id) > 0 || !w.prepareResidentScript(e, p, remedies[0]) {
+							break
+						}
+						e.stepTokens, e.aiActor.nextStep = StepBurst, time.Time{}
+					}
+				} else {
+					if !w.prepareResidentScript(e, p, remedies[0]) {
+						t.Error("could not start shared supply script")
+						return
+					}
+					runResidentSupply(t, w, e)
+				}
+				if w.countItem(e, id) != 1 || len(parsePool(e.char.Pool)) != 0 || e.char.Gold != gold-paid || !historyHas(e, "脚本准备", def.Name) {
+					t.Errorf("count=%d pool=%q gold=%d", w.countItem(e, id), e.char.Pool, e.char.Gold)
+				}
+				if more, blocked := w.residentScriptPreparation(e, p); len(more) != 0 || blocked != nil {
+					t.Errorf("prepared contract still reports %+v %+v", more, blocked)
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("world panic during preparation")
+			}
+		})
 	}
-	return nil, shopGood{}, nil
-}
-
-func TestResidentPreparesMissingItemFromShopOrStorage(t *testing.T) {
-	w, _, _ := setup(t)
-	w.Do(func() {
-		shop, good, pool := findShopFloor(w)
-		if shop == nil {
-			t.Skip("no floor with both an ordinary shop and an item storage counter")
-		}
-		e := contractTestResident(t, w, shop.floor, shop.x, shop.y+1)
-		e.inv = &inventory{}
-		e.char.Gold, e.char.Level = 1000000, 30
-		item := activities.ContractItem{ID: good.def.ID, Name: good.def.Name}
-		p := contractProgram(e, activities.ContractRequires{Items: []activities.ContractItem{item}})
-
-		remedies, blocked := w.residentScriptPreparation(e, p)
-		if blocked != nil || len(remedies) != 1 || remedies[0].kind != remedyBuy || remedies[0].npc != shop {
-			t.Fatalf("expected to buy at the shop: %+v blocked %+v", remedies, blocked)
-		}
-		for range 40 {
-			if w.countItem(e, good.def.ID) > 0 || !w.prepareResidentScript(e, p, remedies[0]) {
-				break
-			}
-			e.stepTokens, e.aiActor.nextStep = StepBurst, time.Time{}
-		}
-		if w.countItem(e, good.def.ID) != 1 || e.char.Gold != 1000000-good.price || !historyHas(e, "脚本准备", good.def.Name) {
-			t.Errorf("resident did not buy the missing item: count %d gold %d", w.countItem(e, good.def.ID), e.char.Gold)
-		}
-		if remedies, blocked := w.residentScriptPreparation(e, p); len(remedies) != 0 || blocked != nil {
-			t.Errorf("prepared program still reports %+v %+v", remedies, blocked)
-		}
-
-		// The same item kept in storage is withdrawn before anything is bought.
-		e.inv = &inventory{}
-		e.char.Pool = poolString([]*Item{w.newItem(good.def)})
-		w.removeAIActor(e.aiActor)
-		e = contractTestResident(t, w, pool.floor, pool.x, pool.y+1)
-		e.inv = &inventory{}
-		e.char.Pool = poolString([]*Item{w.newItem(good.def)})
-		remedies, blocked = w.residentScriptPreparation(e, p)
-		if blocked != nil || len(remedies) != 1 || remedies[0].kind != remedyWithdraw {
-			t.Fatalf("expected to withdraw from storage: %+v blocked %+v", remedies, blocked)
-		}
-		for range 40 {
-			if w.countItem(e, good.def.ID) > 0 || !w.prepareResidentScript(e, p, remedies[0]) {
-				break
-			}
-			e.stepTokens, e.aiActor.nextStep = StepBurst, time.Time{}
-		}
-		if w.countItem(e, good.def.ID) != 1 || len(parsePool(e.char.Pool)) != 0 || !historyHas(e, "脚本准备", "取回") {
-			t.Errorf("resident did not withdraw the stored item: count %d pool %q", w.countItem(e, good.def.ID), e.char.Pool)
-		}
-	})
 }
 
 func TestResidentSkipsUnpreparableScriptWithReason(t *testing.T) {
