@@ -136,7 +136,10 @@ func (w *World) stepResidentCare(e *entity, run *residentSharedAssist) bool {
 			r.nextCharmCare = w.now().Add(3 * time.Minute)
 		}
 	case careSupply:
-		if result.State != assistTaskCompleted {
+		if result.State == assistTaskCompleted && run.afterSupply != nil {
+			run.afterSupply.until = w.now().Add(30 * time.Second)
+			r.afterSupply = run.afterSupply
+		} else if result.State != assistTaskCompleted {
 			r.nextSupplyRetry = w.now().Add(2 * time.Minute)
 			if s := task.care.supply; s != nil && s.onFail != nil {
 				s.onFail(w, e, result.Detail)

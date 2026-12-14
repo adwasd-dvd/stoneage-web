@@ -26,14 +26,15 @@ const residentSharedAssistBusyPatience = 2 * time.Minute
 // care marks a clinic or charm run, which the resident paces on its own step
 // and settles by the care rules instead of the script-trial ones.
 type residentSharedAssist struct {
-	entity     *entity
-	task       *playerAssistTask
-	care       careKind
-	id, title  string
-	startedAt  time.Time
-	pausedAt   time.Time
-	closed     bool
-	lastResult assistTaskResult
+	entity      *entity
+	task        *playerAssistTask
+	care        careKind
+	id, title   string
+	startedAt   time.Time
+	pausedAt    time.Time
+	closed      bool
+	afterSupply *residentActivityReturn
+	lastResult  assistTaskResult
 }
 
 // residentSharedAssistHandback is what the plan layer learns when a task is
@@ -308,6 +309,7 @@ func (w *World) closeResidentSharedAssist(p *aiActorProfile, run *residentShared
 // releaseResidentSharedAssist runs when the resident's entity leaves the
 // world: the task stops with it and its history is written then.
 func (w *World) releaseResidentSharedAssist(p *aiActorProfile) {
+	p.resident.afterSupply = nil
 	p.resident.sharedAssistHandback.planTask, p.resident.sharedAssistHandback.planEntity = nil, nil
 	run := p.resident.sharedAssist
 	if run == nil {

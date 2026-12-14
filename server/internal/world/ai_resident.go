@@ -165,6 +165,7 @@ type aiResident struct {
 	sharedGoalRetry                              time.Time
 	scriptExperience                             map[string]residentScriptExperience
 	scriptSkipNotes                              map[string]time.Time
+	afterSupply                                  *residentActivityReturn
 	prepTrip                                     *residentPrepTrip // a purchase in another village (#683)
 	earnGoal                                     *residentEarnGoal // gold to earn before a quest (#683)
 	nextScriptTrial                              time.Time
@@ -345,6 +346,12 @@ func (w *World) stepAIResident(e *entity) {
 		return
 	}
 	if r.prepTrip != nil && w.stepResidentPrepTrip(e) {
+		return
+	}
+	// Consume this decision even when revalidation fails. Falling through
+	// could immediately buy a second time for the still-active intent.
+	if r.afterSupply != nil {
+		w.resumeSuppliedActivity(e)
 		return
 	}
 	if w.aiActors.adaptiveTraining && (w.stepResidentAbuTrial(e) || w.stepResidentFordePractice(e) || w.stepResidentFordeGather(e)) {
