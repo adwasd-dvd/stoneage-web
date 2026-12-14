@@ -505,20 +505,26 @@ func testResidentFreightSettlement(t *testing.T, scenario string) {
 	if recruitSlot < 0 || !w.Flush(8*time.Second) {
 		t.Fatal("missing recruit or failed to save after recruitment")
 	}
-	next := New(game, db, slog.Default(), 1)
-	t.Cleanup(func() {
-		if !next.Flush(8 * time.Second) {
-			t.Error("reloaded resident save did not flush")
+	reload := func() (*World, *entity) {
+		t.Helper()
+		next := New(game, db, slog.Default(), 1)
+		t.Cleanup(func() {
+			if !next.Flush(8 * time.Second) {
+				t.Error("reloaded resident save did not flush")
+			}
+			close(next.saves)
+		})
+		if err := next.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
 		}
-		close(next.saves)
-	})
-	if err := next.LoadAIActors(t.Context(), 1, 1); err != nil {
-		t.Fatal(err)
+		next.EnableAIResidentExpeditions()
+		next.EnableResidentPacing()
+		p := next.aiActors.profiles[aiCompanionProfiles]
+		e := next.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+		return next, e
 	}
-	next.EnableAIResidentExpeditions()
-	next.EnableResidentPacing()
-	p := next.aiActors.profiles[aiCompanionProfiles]
-	e := next.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+	next, e := reload()
+	p := e.aiActor
 	for i, want := range saved {
 		got := e.pets.Pets[i]
 		if (got == nil) != (want == nil) || got != nil && (got.Owner != want.Owner ||
@@ -641,6 +647,15 @@ func testResidentFreightSettlement(t *testing.T, scenario string) {
 			t.Fatal("expected the resident to escape with the recruit before its guard")
 		}
 		checkTreatedRecruitAttack(t, next, e, recruitSlot, pet, now)
+		next.saveAIActor(e)
+		if !next.Flush(8 * time.Second) {
+			t.Fatal("post-battle save did not flush")
+		}
+		_, restored := reload()
+		got := restored.pets.Pets[recruitSlot]
+		if got == nil || got.Owner != pet.Owner || got.TempNo != pet.TempNo || got.EnemyID != pet.EnemyID || got.Level != pet.Level || got.Exp != pet.Exp || got.HP != pet.HP {
+			t.Fatal("recruit identity, health or gains changed on post-battle reload")
+		}
 		return
 	}
 	for _, event := range events {
@@ -671,6 +686,7 @@ func checkTreatedRecruitAttack(t *testing.T, next *World, e *entity, recruitSlot
 			continue
 		}
 		fight := e.fight
+		level, exp := pet.Level, pet.Exp
 		if fight.b.Turn == 0 {
 			fight.room.watchers = append(fight.room.watchers, &entity{client: observer})
 		}
@@ -708,6 +724,15 @@ func checkTreatedRecruitAttack(t *testing.T, next *World, e *entity, recruitSlot
 			}
 			if attacked && !disobeyed {
 				t.Logf("treated recruit slot %d attacked target %d on step %d turn %d", recruitSlot, target, step, turn)
+				for rounds := 0; rounds < 50 && e.fight == fight; rounds++ {
+					next.aiBattleCommands(e)
+					now = now.Add(30 * time.Second)
+					next.tryResolve(fight.room)
+				}
+				t.Logf("recruit after %d turns: HP %d, level %d -> %d, exp %d -> %d", fight.b.Turn, pet.HP, level, pet.Level, exp, pet.Exp)
+				if e.fight != nil || next.Panics() != 0 || e.pets.Pets[recruitSlot] != pet || pet.HP <= 0 || pet.Level < level || (pet.Level == level && pet.Exp <= exp) {
+					t.Fatal("expected the recruit to survive and gain experience in the commanded battle")
+				}
 				return
 			}
 		}
