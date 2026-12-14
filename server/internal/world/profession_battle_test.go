@@ -857,13 +857,15 @@ func TestProfessionHunterAliasesWithReferenceCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name string
-		id   int
-		mp   int
-		mode int
+		name       string
+		id         int
+		mp         int
+		mode       int
+		selectSelf bool
 	}{
-		{"crafting catalog entry", 55, 25, 0},
-		{"self-supply catalog entry", 58, 20, data.MagicTargetOther},
+		{"crafting catalog entry", 55, 25, 0, false},
+		{"self-supply catalog entry", 58, 20, data.MagicTargetOther, false},
+		{"self-supply selecting caster", 58, 20, data.MagicTargetOther, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w, db, _ := setup(t)
@@ -886,7 +888,11 @@ func TestProfessionHunterAliasesWithReferenceCatalog(t *testing.T) {
 				start.ProfessionSkills[0].Name != skills[tc.id].Name || start.ProfessionSkills[0].TargetMode != tc.mode {
 				t.Fatalf("the battle menu disagrees with the reference skill: %+v", start)
 			}
-			w.BattleCommand(id, "profession", target.Slot, 0)
+			selected := target.Slot
+			if tc.selectSelf {
+				selected = ownSlot
+			}
+			w.BattleCommand(id, "profession", selected, 0)
 			turn, ok := find[*proto.BattleTurn](cl.take())
 			if !ok || turn.Self == nil || turn.Self.Mp != 30-tc.mp {
 				t.Fatalf("wrong original MP cost: %+v", turn)
@@ -899,7 +905,10 @@ func TestProfessionHunterAliasesWithReferenceCatalog(t *testing.T) {
 			if tc.id == 58 {
 				changes := map[int]int{}
 				for _, e := range turn.Events {
-					if e.Kind == "stat" && e.Target == ownSlot {
+					if e.Kind == "stat" && (e.Stat == 38 || e.Stat == 39) {
+						if e.Target != ownSlot {
+							t.Fatalf("self-supply changed another fighter: %+v", e)
+						}
 						changes[e.Stat] = e.StatVal
 					}
 				}
