@@ -30,6 +30,8 @@ func (w *World) playerCaveCanDepart(e *entity, plan activities.Plan) bool {
 	switch plan.ID {
 	case "genou-cave":
 		return !e.eventNow(plan.Event) && !e.eventDone(plan.Event) && !e.eventDone(plan.RepeatTripAfter)
+	case "hekisei-cave":
+		return e.aiActor == nil && !e.eventNow(plan.Event) && !e.eventDone(plan.Event)
 	case "shinku-cave":
 		return !e.eventNow(plan.Event) && !e.eventDone(plan.Event)
 	case "five-brothers":
@@ -47,8 +49,25 @@ func (w *World) playerAtCaveDeparture(e *entity) bool {
 	return e.floor == w.elderPos(e).Floor
 }
 
+// EntryFeathers are needed at the quest giver. A flight to that NPC
+// spends an additional feather before the acceptance check runs again.
+func caveEntryFeather(plan activities.Plan, step activities.Step, floor int) activities.ContractItem {
+	item := activities.ContractItem{Name: fmt.Sprintf("feather:%d", floor)}
+	if plan.ID == "hekisei-cave" && step.Phase == "accept" && (step.Target.Action == "feather" || step.Target.Action == caveDepartureFeather) && step.Target.To == floor && floor == plan.StartFeather {
+		item.Count = 2
+	}
+	return item
+}
+
 func (w *World) playerActivityStep(e *entity, plan activities.Plan) (activities.Step, bool) {
 	step, ok := w.nativeActivityStep(e, plan)
+	if ok && plan.ID == "hekisei-cave" && e.aiActor == nil && (step.Blocked == "" || step.Lack != nil) && !residentHasFreight(e) {
+		want := caveEntryFeather(plan, step, plan.StartFeather)
+		if want.Count == 2 && (step.Lack == nil || step.Lack.Name == want.Name) && w.contractItemCount(e, want) < want.Count {
+			step.Lack = &want
+			step.Blocked = fmt.Sprintf("请准备前往%s的精灵羽毛 %d 张，出发和后续任务各用 1 张", w.assistFloorName(plan.StartFeather), want.Count)
+		}
+	}
 	if ok || !w.playerCaveCanDepart(e, plan) || !w.playerAtCaveDeparture(e) ||
 		e.floor == plan.StartFeather || e.char.Level < plan.Level || !plan.EntryReady(e.eventDone) {
 		return w.protectPlayerQuestFeather(e, step), ok
@@ -67,13 +86,17 @@ func (w *World) playerActivityStep(e *entity, plan activities.Plan) (activities.
 		step.Blocked = "请先留出一个宠物栏空位领取黄人龙"
 		return step, true
 	}
+	if plan.ID == "hekisei-cave" && w.freeBagSlots(e) < 1 {
+		step.Blocked = "请先留出一个背包空位，到达后接取碧青任务需要两格"
+		return step, true
+	}
 	var departures int
 	for _, item := range e.inv[data.EquipSlots:] {
 		if playerFeatherFits(e, w.itemDef(item), plan.StartFeather) {
 			departures += item.count()
 		}
 	}
-	required := 1
+	required := caveEntryFeather(plan, step, plan.StartFeather).Need()
 	if plan.RepeatTripAfter > 0 && !e.eventNow(plan.RepeatTripAfter) {
 		required = 2
 	}

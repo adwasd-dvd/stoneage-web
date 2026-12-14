@@ -218,7 +218,7 @@ func (w *World) describeScript2Entry(e *entity, d residentTrainingDestination, e
 	p := d.program
 	entry.Category = p.Category
 	w.describeScriptContract(e, p, entry)
-	if missing := w.contractShortfalls(e, p.Requirements()); len(missing) > 0 && entry.Reason == "" {
+	if missing := w.contractShortfalls(e, playerScriptRequirements(e, p)); len(missing) > 0 && entry.Reason == "" {
 		entry.Reason = "缺少条件：" + describeShortfalls(missing)
 	}
 	if p.Composite() {
@@ -258,9 +258,14 @@ func (w *World) script2StartBlock(e *entity, d residentTrainingDestination, anyw
 	if d.program == nil || anyway && w.playerRouteLevelAdvice(e, d) {
 		return "", ""
 	}
-	missing := w.contractShortfalls(e, d.program.Requirements())
-	if anyway {
-		missing = slices.DeleteFunc(missing, func(s scriptShortfall) bool { return nonFatalShortfall(s.Kind) })
+	missing := w.contractShortfalls(e, playerScriptRequirements(e, d.program))
+	if anyway && e.aiActor == nil {
+		missing = slices.DeleteFunc(missing, func(s scriptShortfall) bool {
+			if s.Kind == shortfallBag || s.Kind == shortfallPetSlot {
+				return playerSpaceAdvice(e, d)
+			}
+			return nonFatalShortfall(s.Kind)
+		})
 	}
 	if len(missing) == 0 {
 		return "", ""

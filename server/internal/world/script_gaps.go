@@ -268,16 +268,50 @@ func (w *World) shortfallHint(e *entity, s scriptShortfall, pet *activities.Cont
 // alone, so filling them lets it start; program marks contract
 // requirements, which a player may start without when none is fatal.
 type entryGaps struct {
-	missing  []scriptShortfall
-	pet      *activities.ContractPet
-	fillable bool
-	program  bool
+	missing     []scriptShortfall
+	pet         *activities.ContractPet
+	fillable    bool
+	program     bool
+	spaceAdvice bool
+}
+
+// Collect the whole departure list before shopping, including later
+// legs. Only do this for the actual acceptance step, never after taking it.
+func (w *World) questEntryGaps(e *entity, plan activities.Plan, step activities.Step) entryGaps {
+	g := entryGaps{fillable: true}
+	if step.Phase == "accept" && strings.HasPrefix(step.Lack.Name, "feather:") && !residentHasFreight(e) {
+		for _, floor := range plan.EntryFeathers {
+			want := caveEntryFeather(plan, step, floor)
+			if have := w.contractItemCount(e, want); have < want.Need() && !slices.ContainsFunc(g.missing, func(s scriptShortfall) bool { return s.Item.Name == want.Name }) {
+				g.missing = append(g.missing, itemShortfall(want, have))
+			}
+		}
+	}
+	if !slices.ContainsFunc(g.missing, func(s scriptShortfall) bool { return s.Item.Name == step.Lack.Name }) {
+		g.missing = append(g.missing, itemShortfall(*step.Lack, w.contractItemCount(e, *step.Lack)))
+	}
+	// Hekisei needs two empty slots on acceptance. The outbound flight
+	// frees one, but only after every ticket has fit into the bag.
+	if plan.ID == "hekisei-cave" && step.Phase == "accept" && strings.HasPrefix(step.Lack.Name, "feather:") {
+		need := 2
+		if caveEntryFeather(plan, step, plan.StartFeather).Need() == 2 {
+			need--
+		}
+		for _, gap := range g.missing {
+			need += max(0, gap.Need-gap.Have)
+		}
+		if free := w.freeBagSlots(e); free < need {
+			g.missing = append(g.missing, scriptShortfall{Kind: shortfallBag, Reason: assistReasonBagFull, Have: free, Need: need,
+				Detail: fmt.Sprintf("买羽毛并接取碧青任务共需 %d 格空位，还差 %d 格", need, need-free)})
+		}
+	}
+	return g
 }
 
 func (w *World) playerEntryGaps(e *entity, id string) entryGaps {
 	if d, ok := w.playerTrainingDestination(id); ok {
 		var g entryGaps
-		base := w.playerTrainingBlock(e, d)
+		code, base := w.playerTrainingObstruction(e, d)
 		if ticket := playerTrainingTicket(e, d); ticket > 0 && !w.hasItem(e, ticket) {
 			item := activities.ContractItem{ID: ticket}
 			if def := w.game.Items[ticket]; def != nil {
@@ -287,7 +321,14 @@ func (w *World) playerEntryGaps(e *entity, id string) entryGaps {
 			g.fillable = base == "缺少「"+item.Name+"」"
 		}
 		if d.program != nil {
-			req := d.program.Requirements()
+			req := playerScriptRequirements(e, d.program)
+			g.spaceAdvice = playerSpaceAdvice(e, d)
+			if g.spaceAdvice && code == assistReasonBagFull {
+				code, base = w.playerTrainingObstruction(e, d.withoutSpaceAdvice())
+			}
+			if code == assistReasonPath && req.At != nil && req.At.Floor != e.floor {
+				g.missing = append(g.missing, scriptShortfall{Kind: shortfallStart, Reason: assistReasonPath, Need: req.At.Floor, Detail: "请先到起点地图「" + w.assistFloorName(req.At.Floor) + "」"})
+			}
 			g.missing = append(g.missing, w.contractShortfalls(e, req)...)
 			g.pet, g.program = req.Pet, true
 			g.fillable = g.fillable || base == ""
@@ -300,8 +341,7 @@ func (w *World) playerEntryGaps(e *entity, id string) entryGaps {
 			return entryGaps{}
 		}
 		if step.Lack != nil {
-			s := itemShortfall(*step.Lack, w.contractItemCount(e, *step.Lack))
-			return entryGaps{missing: []scriptShortfall{s}, fillable: true}
+			return w.questEntryGaps(e, plan, step)
 		}
 		if step.Blocked == "" {
 			// The same route check a resident makes before it starts (#660).
@@ -339,8 +379,7 @@ func (w *World) playerEntryGaps(e *entity, id string) entryGaps {
 	if id == caveCampaignID {
 		if plan, found := w.nextCaveCampaignPlan(e); found {
 			if step := w.playerCaveCampaignStep(e, plan); step.Lack != nil {
-				s := itemShortfall(*step.Lack, w.contractItemCount(e, *step.Lack))
-				return entryGaps{missing: []scriptShortfall{s}, fillable: true}
+				return w.questEntryGaps(e, plan, step)
 			}
 		}
 		return entryGaps{}
@@ -360,6 +399,13 @@ func (w *World) describeEntryGaps(e *entity, entry *proto.AssistScript) {
 	if entry.StartAnyway && len(entry.Gaps) == 1 && entry.Gaps[0].Kind == string(shortfallLevelLow) {
 		return
 	}
+	if entry.ID == playerQuestPrefix+"hekisei-cave" {
+		if plan, ok := playerAssistPlan(entry.ID); ok {
+			if step, ok := w.playerActivityStep(e, plan); ok {
+				w.describeCaveEntryFeathers(e, plan, step, entry)
+			}
+		}
+	}
 	g := w.playerEntryGaps(e, entry.ID)
 	if len(g.missing) == 0 {
 		return
@@ -368,8 +414,12 @@ func (w *World) describeEntryGaps(e *entity, entry *proto.AssistScript) {
 	entry.Gaps = make([]proto.AssistGap, 0, len(gaps))
 	anyway := g.program && g.fillable
 	for _, gap := range gaps {
-		entry.Gaps = append(entry.Gaps, gap.view(w))
-		anyway = anyway && nonFatalShortfall(gap.shortfall.Kind)
+		view := gap.view(w)
+		if g.program && (gap.shortfall.Kind == shortfallBag || gap.shortfall.Kind == shortfallPetSlot) {
+			view.Fatal = !g.spaceAdvice
+		}
+		entry.Gaps = append(entry.Gaps, view)
+		anyway = anyway && !view.Fatal
 	}
 	entry.StartAnyway = anyway
 	if g.fillable && order != nil {

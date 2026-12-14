@@ -107,6 +107,7 @@ func (w *World) AssistCatalog(charID int) {
 		}
 		for i := range entries {
 			w.describeEntryGaps(e, &entries[i])
+			w.describeHekiseiHub(e, &entries[i])
 		}
 		slices.SortFunc(entries, func(a, b proto.AssistScript) int {
 			if (a.Reason == "") != (b.Reason == "") {

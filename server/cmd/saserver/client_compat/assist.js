@@ -216,7 +216,7 @@ export function scriptContractView(entry) {
 export function scriptGapView(entry) {
   const gaps = (entry?.gaps ?? []).map((gap) => ({
     ...gap,
-    count: gap.kind === "item" && gap.need > 0 ? `需要 ${gap.need}，现有 ${gap.have ?? 0}` : "",
+    count: ["item", "bag", "pet_slot"].includes(gap.kind) && gap.need > 0 ? `需要 ${gap.need}，现有 ${gap.have ?? 0}` : "",
     source: gap.buyable ? "可自动补齐" : gap.kind === "item" ? "需自行获取" : "",
   }));
   const fill = entry?.fillItems?.length
@@ -251,18 +251,29 @@ function levelWarning(entry) {
   return entry.gaps?.some((gap) => gap.kind === "level_low") || /等级|\d\s*级/.test(entry.reason);
 }
 
+function preparationText(entry) {
+  const { gaps } = scriptGapView(entry);
+  const lines = gaps.map((g) => [g.name, g.count, g.remedy].filter(Boolean).join(" · "));
+  if (!lines.length) lines.push(...(entry.missing ?? []));
+  return [`「${scriptLabel(entry)}」`, entry.progress, entry.reason, ...lines].filter(Boolean).join("\n");
+}
+
 function confirmAttempt(entry) {
   const names = (entry.gaps ?? []).map((gap) => gap.name).filter(Boolean).join("、");
   const warning = levelWarning(entry)
     ? `等级提醒：${entry.reason}\n可以先出发，游戏仍会检查任务条件。`
     : names ? `还缺：${names}。\n途中需要时会暂停并说明怎么补。` : entry.reason;
+  if (entry.gaps?.some((g) => ["bag", "pet_slot"].includes(g.kind))) {
+    return confirm(preparationText(entry) + "\n建议先整理空位。不会自动丢弃道具或宠物，途中可能需要暂停整理。仍然开始？");
+  }
   return confirm(`「${entry.title}」\n${warning}\n仍然开始？`);
 }
 
 function scriptAvailability(entry) {
   if (!entry.reason) return { rank: 0, label: "可运行" };
+  if (entry.fillItems?.length) return { rank: 1, label: "可先补齐" };
   if (entry.startAnyway) return { rank: 1, label: levelWarning(entry) ? "等级不足，可尝试" : "可带缺项开始" };
-  if (entry.fillItems?.length) return { rank: 2, label: "补齐后可运行" };
+  if (entry.native && entry.gaps?.length) return { rank: 2, label: "查看准备条件" };
   return { rank: 3, label: "暂不可运行" };
 }
 
@@ -524,7 +535,7 @@ export class FieldAssist {
       if (event.key === "Enter") event.preventDefault();
     };
     const chain = element("div", "", picker, { class: "sa-assist-checks" });
-    this.planFirst = element("button", "设为第一段", chain, { type: "button" });
+    this.planFirst = element("button", "手动指定前置", chain, { type: "button" });
     this.planNext = element("button", "预览连做", chain, { type: "button" });
     this.planClear = element("button", "清除连做", chain, { type: "button" });
     this.planText = element("div", "", picker, { role: "status", class: "sa-assist-catalog-details" });
@@ -599,10 +610,14 @@ export class FieldAssist {
         if (this.run || this.serverTask || this.startButton.disabled || !["general", "script"].includes(this.page)) return;
         const chosen = this.catalog?.find((entry) => entry.id === this.catalogID);
         if (this.page === "script" && chosen?.native) {
-          this.startNative(chosen);
+          if (chosen.reason || chosen.fillItems?.length) this.checkTarget(chosen);
+          else this.startNative(chosen);
           return;
         }
-        if (this.page === "script" && chosen?.reason && (!chosen.startAnyway || !confirmAttempt(chosen))) return;
+        if (this.page === "script" && chosen?.reason) {
+          if (!chosen.startAnyway) return alert(preparationText(chosen));
+          if (!confirmAttempt(chosen)) return;
+        }
         this.start(performance.now(), this.page === "script" ? "route" : this.mode.value,
           this.page === "script" && chosen ? chosen.steps?.join("\n") : undefined, this.page === "script" ? chosen?.id ?? "" : "");
       } catch (error) {
@@ -826,6 +841,36 @@ export class FieldAssist {
     if (id === "party" || id === "player") this.renderDetails();
   }
 
+  checkTarget(chosen) {
+    if (!this.host.requestCatalog) return this.prepareTarget(chosen);
+    this.checkingTarget = { id: chosen.id, until: performance.now() + 8000 };
+    this.message.textContent = "正在核对背包和任务进度…";
+    this.host.requestCatalog();
+  }
+
+  prepareTarget(chosen) {
+    if (chosen.gaps?.some((g) => g.kind === "return_hub") && this.host.planScripts) {
+      this.preparingRoute = { id: chosen.id, hub: true, until: performance.now() + 8000 };
+      this.message.textContent = "正在核对回村方式和费用…";
+      this.host.planScripts({ action: "hub", parts: [chosen.id] });
+      return;
+    }
+    if (chosen.fillItems?.length) return this.startNative(chosen, true);
+    if (!chosen.reason) {
+      if (confirm(`「${scriptLabel(chosen)}」条件已满足，现在运行？`)) return this.startNative(chosen);
+      return;
+    }
+    if (chosen.startAnyway) return this.startNative(chosen);
+    const text = preparationText(chosen);
+    if (chosen.gaps?.some((g) => g.kind === "start") && this.host.planScripts) {
+      this.preparingRoute = { id: chosen.id, until: performance.now() + 8000 };
+      this.message.textContent = "正在查找能接到起点的路线…";
+      this.host.planScripts({ action: "prepare", parts: [chosen.id] });
+      return;
+    }
+    alert(text + "\n请按提示准备好，再点运行。已保留当前目标。");
+  }
+
   // startNative starts a server-run entry after the confirmations it needs.
   // With fill, the confirmed fill order (#636) runs first and the entry
   // starts once it has bought everything; an entry whose gaps are not fatal
@@ -835,7 +880,7 @@ export class FieldAssist {
     const gaps = scriptGapView(chosen);
     const order = fill ? gaps.fill : null;
     if (chosen.reason && !order && !gaps.startAnyway) throw new Error(chosen.reason);
-    if (order && !confirm(fillPrompt(order, `开始「${chosen.title}」`))) return null;
+    if (order && !confirm(preparationText(chosen) + "\n\n" + fillPrompt(order, `开始「${chosen.title}」`))) return null;
     if (chosen.reason && !order && !confirmAttempt(chosen)) return null;
     const confirmRebirth = chosen.rebirth && confirm(chosen.rebirth) ? chosen.rebirth : "";
     if (chosen.rebirth && !confirmRebirth) return null;
@@ -939,6 +984,44 @@ export class FieldAssist {
   }
 
   reportPlan({ parts, gap, preview, started }) {
+    const trip = this.returningFor;
+    if (trip && parts?.length === 1 && parts[0] === trip.target && preview?.id === trip.route) {
+      if (!started) {
+        this.returningFor = null;
+        this.message.textContent = gap || "回村未启动，请重新检查。";
+      }
+      return;
+    }
+    const search = this.preparingRoute;
+    if (search && parts?.at(-1) === search.id) {
+      this.preparingRoute = null;
+      const target = this.catalog.find((e) => e.id === search.id);
+      if (!target || this.catalogID !== search.id || this.catalogSelect.value !== search.id ||
+          this.page !== "script" || this.panel?.hidden || this.run || this.serverTask || performance.now() > search.until) return;
+      this.message.textContent = "";
+      if (search.hub) {
+        if (gap || parts.length !== 1 || !preview?.id?.startsWith("hub-") || !preview.steps?.length) {
+          alert(gap || "请自行回渔村，再点运行。");
+          return;
+        }
+        const text = [target.progress, target.reason, preview.title, ...preview.steps,
+          `回村最多支付 ${preview.goldBudget ?? 0} 石币，不含原任务补给费用。确认回村？`].filter(Boolean).join("\n");
+        if (!confirm(text)) return;
+        this.returningFor = { target: search.id, route: preview.id };
+        this.host.takeMovement();
+        this.host.planScripts({ action: "confirm-hub", parts, planId: preview.id });
+        return;
+      }
+      const first = this.catalog.find((e) => e.id === parts[0]);
+      if (gap || !first || parts.length !== 2 || !preview?.id || preview.goldBudget || preview.reason || preview.missing?.length) {
+        alert(preparationText(target) + "\n" + (gap || "请先到达起点，再点运行。"));
+        return;
+      }
+      if (!confirm(preparationText(target) + `\n\n先运行「${scriptLabel(first)}」到达起点，再自动运行「${scriptLabel(target)}」。\n无需支付石币，确认连做？`)) return;
+      this.pendingParts = parts;
+      this.host.planScripts({ action: "confirm", parts, planId: preview.id });
+      return;
+    }
     if (!this.pendingParts || parts?.length !== 2 ||
         !this.pendingParts.every((id, i) => id === parts[i])) return;
     this.pendingParts = null;
@@ -956,6 +1039,8 @@ export class FieldAssist {
   }
 
   setCatalog(entries) {
+    const checking = this.checkingTarget;
+    this.checkingTarget = this.preparingRoute = null;
     this.catalog = entries;
     if (this.firstPart && !entries.some((entry) => entry.id === this.firstPart)) this.setFirstPart("");
     if (this.catalogID === undefined && entries.length) {
@@ -971,6 +1056,12 @@ export class FieldAssist {
     this.catalogCategory.value = groups.includes(category) ? category : "";
     this.updateFolders();
     this.renderCatalog();
+    if (checking && this.page === "script" && !this.panel.hidden && !this.run && !this.serverTask) {
+      this.message.textContent = "";
+      const target = entries.find((e) => e.id === checking.id);
+      if (target?.native && this.catalogID === checking.id && this.catalogSelect.value === checking.id &&
+          performance.now() <= checking.until) this.prepareTarget(target);
+    }
   }
 
   // Select by the catalog ID for both manual choice and recommendations.
@@ -1134,6 +1225,13 @@ export class FieldAssist {
         : message;
     } else {
       this.serverTask = null;
+      const trip = this.returningFor;
+      if (trip && message.id === trip.route) {
+        this.returningFor = null;
+        if (message.state === "done" && this.catalogID === trip.target && this.page === "script" && !this.panel?.hidden) {
+          this.checkingTarget = { id: trip.target, until: performance.now() + 8000 };
+        }
+      }
       this.show(message.title ? `${message.title} · ${message.detail}` : message.detail);
       if (this.page === "script") this.host.requestCatalog?.();
     }
@@ -1456,8 +1554,8 @@ export class FieldAssist {
     const chosen = this.page === "script" ? this.catalog?.find((entry) => entry.id === this.catalogID) : null;
     const selected = !!chosen && this.catalogSelect.value === chosen.id;
     this.startButton.disabled = this.page === "script" && this.catalogID !== "" &&
-      (!selected || (!!chosen.reason && !chosen.startAnyway));
-    this.startButton.textContent = this.page !== "script" ? "开始遇敌" : chosen?.reason && chosen.startAnyway ? "仍然开始" : "运行脚本";
+      !selected;
+    this.startButton.textContent = this.page !== "script" ? "开始遇敌" : chosen && (chosen.fillItems?.length || chosen.reason && !chosen.startAnyway) ? "运行并检查条件" : chosen?.reason && chosen.startAnyway ? "仍然开始" : "运行脚本";
     const pausedFill = this.serverTask?.state === "paused" && !!this.serverTask.fillItems?.length;
     this.fillButton.hidden = !pausedFill && (!!mode || !selected || !chosen.fillItems?.length);
     this.fillButton.textContent = pausedFill ? "补齐后继续" : "先补齐再开始";

@@ -14,6 +14,7 @@ const assistTrainingWins = 10
 
 type playerAssistTraining struct {
 	strictOrder   bool
+	hub           *assistHubQuote
 	chain         []assistPlannedSegment
 	destination   residentTrainingDestination
 	step, budget  int
@@ -140,7 +141,7 @@ func (w *World) playerRouteLevelAdvice(e *entity, d residentTrainingDestination)
 		// Clear only the recommendation on a private copy.
 		p := *d.program
 		p.AutoMinLevel = 0
-		return len(w.contractShortfalls(e, p.Requirements())) == 0
+		return len(w.contractShortfalls(e, playerScriptRequirements(e, &p))) == 0
 	}
 	return true
 }
@@ -294,6 +295,9 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	t := task.training
 	task.recoveryHold = ""
 	d := t.destination
+	if t.hub != nil && w.checkAssistHub(e, t) {
+		return
+	}
 	transport := playerAssistTransport(d)
 	routeDone := !t.strictOrder || t.step >= len(d.script.Steps)
 	if routeDone && transport && d.craft == nil && e.floor == d.floor && d.anchor.reached(e.x, e.y) {
