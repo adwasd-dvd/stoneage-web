@@ -1,6 +1,7 @@
 package world
 
 import (
+	"maps"
 	"os"
 	"testing"
 	"time"
@@ -89,4 +90,31 @@ func TestMarefiaMineUnprepared(t *testing.T) {
 			t.Error("should not challenge without a battle pet")
 		}
 	})
+}
+
+func TestMarefiaMineMissingExit(t *testing.T) {
+	path := os.Getenv("STONEAGE_SHARED_TEST_LIBRARY")
+	if path == "" {
+		t.Skip("set STONEAGE_SHARED_TEST_LIBRARY")
+	}
+	scripts, err := activities.LoadScripts(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := *testWorldGame(t)
+	g.Warps = maps.Clone(g.Warps)
+	g.Warps[31203] = maps.Clone(g.Warps[31203])
+	delete(g.Warps[31203], [2]int{44, 43})
+	w := &World{game: &g}
+	if len(w.withMineScenery(scripts)) != len(scripts) {
+		t.Error("advertised route with missing staircase")
+	}
+	g.Warps[300] = maps.Clone(g.Warps[300])
+	in := g.Warps[300][[2]int{444, 494}]
+	in.ToFloor, in.ToX, in.ToY = 31201, 23, 49
+	g.Warps[300][[2]int{444, 494}] = in
+	full := w.withMineScenery(scripts)
+	if len(full) != len(scripts)+1 || len(w.withMineScenery(full)) != len(full) {
+		t.Error("direct entry or idempotence")
+	}
 }

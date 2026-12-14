@@ -23,7 +23,7 @@ func (w *World) withMineScenery(programs []*activities.Script) []*activities.Scr
 			road = p
 		}
 	}
-	if road == nil || road.Unavailable != "" || road.Floor != 5000 || road.Contract == nil ||
+	if w.game == nil || road == nil || road.Unavailable != "" || road.Floor != 5000 || road.Contract == nil ||
 		road.Contract.Produces.At == nil || road.Contract.Produces.At.Floor != 300 ||
 		road.Contract.Produces.At.Anchor != (activities.Point{444, 495}) || len(road.Code) == 0 || scriptArg(road.Code[len(road.Code)-1], 0) != "end" {
 		return programs
@@ -61,7 +61,7 @@ func (w *World) withMineScenery(programs []*activities.Script) []*activities.Scr
 	return append(programs, &p)
 }
 
-const minePrompt = "面向左侧的走失的格鲁西斯（44，27），对话并挑战。打赢后点继续。"
+const minePrompt = "与走失的格鲁西斯（44，27）对话并挑战。打赢后点继续。"
 const mineWait = "格鲁西斯仍在挡路，请检查战宠和补给后再进矿坑。"
 
 func (w *World) mineGuard(e *entity, point activities.Point) *entity {
@@ -76,9 +76,16 @@ func (w *World) mineGuard(e *entity, point activities.Point) *entity {
 	return nil
 }
 
+// The guard is a compulsory battle along this branch. Check the active
+// battle pet, not the capped MM in the passenger slot.
+func (w *World) mineBattleReady(e *entity) bool {
+	foe := w.game.Battle.Enemies[1003]
+	return foe != nil && e.char.Level >= foe.LvMax && w.residentReadyForDangerRetry(e)
+}
+
 // Never advance the walk until native victory actually clears the tile.
 func (w *World) tryMineChallenge(e, guard *entity, attempted *bool) bool {
-	if *attempted || e.x != 45 || e.y != 27 || e.aiActor == nil || e.aiActor.resident == nil || e.aiActor.owner != nil || e.party != nil || e.busy() || e.window != nil || !w.residentReadyForSea(e) || !w.residentSeaPetRouteReady(e, e.pets.Battle) {
+	if *attempted || e.x != 45 || e.y != 27 || e.aiActor == nil || e.aiActor.resident == nil || e.aiActor.owner != nil || e.party != nil || e.busy() || e.window != nil || !w.mineBattleReady(e) || npcArgNum(guard.npc.Arg, "enemyno") != 1003 || npcArgNum(guard.npc.Arg, "dieact") != 0 {
 		return false
 	}
 	*attempted = true
