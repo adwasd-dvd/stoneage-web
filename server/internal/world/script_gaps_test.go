@@ -267,7 +267,8 @@ func TestPausedTaskFillsGapAndContinues(t *testing.T) {
 		e := w.players[id]
 		original = e.assistTask
 		if original == nil {
-			t.Fatal("program did not start")
+			t.Error("program did not start")
+			return
 		}
 		client.take()
 		w.pausePlayerAssistForItem(e, villageFeather, "缺少回村羽毛")
@@ -278,22 +279,35 @@ func TestPausedTaskFillsGapAndContinues(t *testing.T) {
 		len(status.FillItems) != 1 || status.FillGold <= 0 {
 		t.Fatalf("the pause names the gap, the remedy and the fill order: %+v", status)
 	}
-	// A changed confirmation keeps the task paused and says so.
-	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "fill", FillItems: status.FillItems, FillGold: status.FillGold + 1})
-	w.Do(func() {
-		e := w.players[id]
-		if e.assistTask != original || original.state != "paused" || original.gap == nil || e.char.Gold != 100000 {
-			t.Fatalf("an unconfirmed fill keeps the pause: %+v", e.assistTask)
+	// Change only one part of the confirmation at a time.
+	const otherFeather = 13061 // F1000, also 2000 gold
+	if status.FillItems[0] != 13062 || status.FillGold != 2000 {
+		t.Fatalf("expected a different destination at the same price: %+v", status)
+	}
+	for _, command := range []proto.AssistTaskControl{
+		{Action: "fill", FillItems: status.FillItems, FillGold: status.FillGold + 1},
+		{Action: "fill", FillItems: []int{otherFeather}, FillGold: status.FillGold},
+	} {
+		w.AssistTaskControl(id, command)
+		w.Do(func() {
+			e := w.players[id]
+			if e.assistTask != original || original.state != "paused" || original.gap == nil ||
+				e.char.Gold != 100000 || w.hasItem(e, otherFeather) || w.contractItemCount(e, villageFeather) != 0 {
+				t.Errorf("invalid confirmation changed task or assets: %v for %d", command.FillItems, command.FillGold)
+			}
+		})
+		again, ok := find[*proto.AssistTaskStatus](client.take())
+		if !ok || again.State != "paused" || !strings.Contains(again.Detail, "已变化") ||
+			!slices.Equal(again.FillItems, status.FillItems) || again.FillGold != status.FillGold {
+			t.Fatalf("expected rejection with original quote: %+v", again)
 		}
-	})
-	if again, _ := find[*proto.AssistTaskStatus](client.take()); again == nil || !strings.Contains(again.Detail, "已变化") {
-		t.Errorf("the pause says the order changed: %+v", again)
 	}
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "fill", FillItems: status.FillItems, FillGold: status.FillGold})
 	w.Do(func() {
 		e := w.players[id]
 		if e.assistTask == original || e.assistTask == nil || e.assistTask.care == nil {
-			t.Fatalf("the fill order runs while the task waits: %+v", e.assistTask)
+			t.Errorf("the fill order runs while the task waits: %+v", e.assistTask)
+			return
 		}
 		for range 600 {
 			if e.assistTask == original {
@@ -304,7 +318,8 @@ func TestPausedTaskFillsGapAndContinues(t *testing.T) {
 			w.tickPlayerAssistTasks()
 		}
 		if e.assistTask != original || original.state != "running" || original.gap != nil {
-			t.Fatalf("the original task continues after the fill: %+v", e.assistTask)
+			t.Errorf("the original task continues after the fill: %+v", e.assistTask)
+			return
 		}
 		if spent := 100000 - e.char.Gold; spent != status.FillGold || w.contractItemCount(e, villageFeather) != 1 {
 			t.Errorf("spent %d of %d confirmed; feather held %d", spent, status.FillGold, w.contractItemCount(e, villageFeather))
