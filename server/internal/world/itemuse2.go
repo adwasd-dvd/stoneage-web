@@ -35,8 +35,20 @@ func (w *World) useItem2(e *entity, slot int, def *data.ItemDef, pet *Pet) {
 		w.useLuck(e, slot, def)
 	case "ITEM_Gold":
 		n := data.Atoi(def.Argument)
-		e.char.Gold = min(maxGold(e.char.Trans), e.char.Gold+n)
-		w.sysMsg(e, fmt.Sprintf("你的石币增加%dS", n), colorYellow)
+		// ITEM_Gold consumes one even at the limit. Only the amount that
+		// fits is credited, unlike CHAR_AddGold's bank overflow for boxes.
+		room := maxGold(e.char.Trans) - e.char.Gold
+		if room < 0 || n <= 0 {
+			w.sysMsg(e, "当前无法领取石币，道具未消耗。", colorYellow)
+			return
+		}
+		gain := min(room, n)
+		e.char.Gold += gain
+		if gain < n {
+			w.sysMsg(e, fmt.Sprintf("已达石币携带上限，实际到账%dS，超出%dS作废。已消耗一件。", gain, n-gain), colorYellow)
+		} else {
+			w.sysMsg(e, fmt.Sprintf("你的石币增加%dS", gain), colorYellow)
+		}
 		w.useUp(e, slot)
 		w.itemsChanged(e)
 	case "ITEM_AddFame":
