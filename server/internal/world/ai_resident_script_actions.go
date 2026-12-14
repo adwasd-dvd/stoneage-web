@@ -82,6 +82,7 @@ func (w *World) walkResidentScript(e *entity, run *residentScriptRun, op string,
 	if e.x != x || e.y != y {
 		run.stagnant = 0
 		run.acted = true
+		w.queueResidentRouteWalk(e, run, goal)
 		return true
 	}
 	if p.nextStep.After(w.now()) && !p.nextStep.Equal(p.pacedStep) {
