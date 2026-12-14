@@ -51,7 +51,7 @@ func (w *World) beginArrival(e *entity, run *residentScriptRun) bool {
 		}
 	}
 	area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
-	if area == nil || area.ProbMax <= 0 || !w.residentCaptureTripReady(e, aiWaypoint{x: e.x, y: e.y}) {
+	if area == nil || area.ProbMax <= 0 || !w.arrivalLoadout(e, run) {
 		w.finishResidentScript(e, "到站后怪群或战力不合适，暂缓采猎", false)
 		return true
 	}
@@ -62,6 +62,30 @@ func (w *World) beginArrival(e *entity, run *residentScriptRun) bool {
 	run.expires = w.now().Add(4 * time.Minute)
 	w.recordAIProfile(e.aiActor, "到站采猎", run.script.Title+" · "+j.goal(w))
 	return w.stepArrival(e, run)
+}
+
+// Prefer the current pet, then an eligible reserve. If the pet alone
+// makes the encounter unsafe, evaluate the unaccompanied player with the
+// same native fight estimate. Normal selection resumes after the job.
+func (w *World) arrivalLoadout(e *entity, run *residentScriptRun) bool {
+	at := aiWaypoint{x: e.x, y: e.y}
+	run.battleChosen = true
+	if w.residentCaptureTripReady(e, at) || w.readyResidentCaptureReserve(e, at) {
+		return true
+	}
+	if e.pets.Battle < 0 {
+		return false
+	}
+	probe, bag := *e, *e.pets
+	bag.Battle = -1
+	probe.pets = &bag
+	if !w.residentCaptureTripReady(&probe, at) {
+		return false
+	}
+	e.pets.Battle = -1
+	w.petsChanged(e)
+	w.recordAIProfile(e.aiActor, "战宠", "战宠在目标区有危险，本轮单人采猎")
+	return true
 }
 
 func (j *arrivalJob) goal(w *World) string {
@@ -163,4 +187,9 @@ func (s *ArrivalStats) record(run *residentScriptRun, success bool) {
 			s.Collected++
 		}
 	}
+}
+
+func (w *World) residentUsesSharedExecutor(p *activities.Script) bool {
+	_, fieldJob := arrivalFor(p)
+	return !fieldJob && w.residentSharedAssistProgram(p)
 }

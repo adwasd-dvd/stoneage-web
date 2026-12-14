@@ -952,7 +952,7 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 				return true
 			}
 			// Verified field jobs need the resident interpreter to keep the battle goal after the last walk.
-			if _, fieldJob := arrivalFor(program); objective == "" && !fieldJob && w.residentSharedAssistProgram(program) {
+			if objective == "" && w.residentUsesSharedExecutor(program) {
 				// One assist (#532): a program the shared executor runs
 				// goes through its internal entry, as on the human panel.
 				return w.startResidentSharedAssist(e, program.ID, program.Title)

@@ -445,6 +445,11 @@ func (w *World) newResidentScriptRun(e *entity, p *activities.Script, duration t
 		entryItems: residentScriptItemCounts(e), entryPetNames: residentScriptPetCounts(e),
 		entryBattlePet: w.petAt(e, e.pets.Battle), entryMount: w.petAt(e, e.pets.Ride),
 		expires: w.now().Add(duration)}
+	// Keep the current loadout on the approach, including an empty battle
+	// slot. Auto-selection must not expose an untested reserve to travel fights.
+	if _, ok := arrivalFor(p); ok && e.party == nil && e.aiActor.owner == nil {
+		run.escapeEncounters, run.battleChosen = true, true
+	}
 	if len(p.Code) == 1 && len(p.Code[0]) == 2 && p.Code[0][0] == "activity" {
 		run.activityID = p.Code[0][1]
 	}
