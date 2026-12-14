@@ -14,7 +14,7 @@ import (
 //go:embed client_compat/field.js
 var clientFieldFix []byte
 
-var clientModuleURL = regexp.MustCompile(`(main\.js|items\.js|menus\.js|field\.js|fieldpanel\.js|field-upstream\.js|profession_battle\.js|battle\.js|aismart\.js|assist\.js|assist_help\.js|assist\.css|battle_recovery\.js)(\?v=[A-Za-z0-9]+)?(["'])`)
+var clientModuleURL = regexp.MustCompile(`(ui\.js|assets\.js|renderer\.js|trade\.js|main\.js|items\.js|menus\.js|field\.js|fieldpanel\.js|field-upstream\.js|profession_battle\.js|battle\.js|aismart\.js|assist\.js|assist_help\.js|assist\.css|battle_recovery\.js)(\?v=[A-Za-z0-9]+)?(["'])`)
 
 // Keep the shipped client assets intact and serve the field compatibility changes from the server.
 func clientFieldCompatibility(files http.Handler, client fs.FS) http.Handler {
@@ -220,20 +220,28 @@ export function saveSettings() {`,
 		battle = capture
 	}
 	main = patchBattleSelectMenus(main)
+	main, items, overlay := patchClientOverlay(client, main, items)
 	index, _ := fs.ReadFile(client, "index.html")
 	if bytes.Contains(main, []byte("import { FieldAssist }")) {
 		index = bytes.Replace(index, []byte("</head>"),
 			[]byte("<link rel=\"stylesheet\" href=\"dist/assist.css\">\n</head>"), 1)
 	}
 	h := sha256.New()
-	for _, body := range [][]byte{index, main, panel, menus, items, clientFieldFix, battle, smart, clientAssistJS, clientAssistHelpJS, clientAssistCSS, clientBattleRecovery, clientProfessionBattle} {
+	for _, body := range [][]byte{index, main, overlay.ui, overlay.assets, overlay.renderer, overlay.trade, panel, menus, items, clientFieldFix, battle, smart, clientAssistJS, clientAssistHelpJS, clientAssistCSS, clientBattleRecovery, clientProfessionBattle} {
 		h.Write(body)
 	}
 	version := hex.EncodeToString(h.Sum(nil)[:8])
 	stamp := func(body []byte) []byte {
+		if body == nil {
+			return nil
+		}
 		return clientModuleURL.ReplaceAll(body, []byte("${1}?v="+version+"${3}"))
 	}
 	scripts := map[string][]byte{
+		"/dist/ui.js":                stamp(overlay.ui),
+		"/dist/assets.js":            stamp(overlay.assets),
+		"/dist/renderer.js":          stamp(overlay.renderer),
+		"/dist/trade.js":             stamp(overlay.trade),
 		"/dist/field.js":             stamp(clientFieldFix),
 		"/dist/main.js":              stamp(main),
 		"/dist/items.js":             stamp(items),
