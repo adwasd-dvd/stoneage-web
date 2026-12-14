@@ -580,9 +580,9 @@ func (w *World) residentCaptureCommand(e *entity, player *battle.Fighter) *battl
 		ft.babyCaptureAttempts++
 		return &battle.Command{Kind: battle.Capture, Target: target}
 	}
-	// Do not fill the Abu backup slot with an underlevel adult through
-	// the generic interest fallback. Directed captures were handled above.
-	if replacing && e.floor == 10006 && enemy.Level > 5 {
+	// A generic catch on the way to Abu can take the slot reserved for
+	// a reliable backup. Directed targets and babies were handled above.
+	if replacing && enemy.Level > 5 && (e.floor == 10006 || w.residentHasBackup(e, residentSafeBattleLoyalty)) {
 		if enemy.Level < residentBackupMinLevel(e.char.Level, true) ||
 			!w.residentBackupProspectFits(e, petFromFighter(enemy, e.char.ID), 0) {
 			return nil
