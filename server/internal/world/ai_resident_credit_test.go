@@ -187,7 +187,7 @@ func TestResidentFreightUsesNativeShopsAndRoad(t *testing.T) {
 func TestResidentWithCashChoosesAndSettlesFreight(t *testing.T) {
 	for _, scenario := range []string{"ordinary", "script", "expired script retains cargo", "warned while walking to clerk"} {
 		t.Run(scenario, func(t *testing.T) {
-			testResidentFreightSettlement(t, scenario != "ordinary", scenario == "expired script retains cargo", scenario == "warned while walking to clerk")
+			testResidentFreightSettlement(t, scenario)
 		})
 	}
 }
@@ -216,7 +216,15 @@ func TestResidentFreightReservesCapacityBeforeCargoPickup(t *testing.T) {
 	})
 }
 
-func testResidentFreightSettlement(t *testing.T, scripted, expire, warn bool) {
+func TestResidentDeferredFiveBrothersChoosesOtherWork(t *testing.T) {
+	t.Run("recruit backup", func(t *testing.T) { testResidentFreightSettlement(t, "recruit backup") })
+	t.Run("deliver freight", func(t *testing.T) { testResidentFreightSettlement(t, "deferred trial") })
+}
+
+func testResidentFreightSettlement(t *testing.T, scenario string) {
+	scripted := scenario != "ordinary"
+	expire := scenario == "expired script retains cargo"
+	warn := scenario == "warned while walking to clerk"
 	w, _, _ := setup(t)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -234,6 +242,18 @@ func testResidentFreightSettlement(t *testing.T, scripted, expire, warn bool) {
 		e := w.placeAIActor(p, samugirFreight.circuit.villageFloor, 63, 116)
 		const startingGold = 1800
 		e.char.Level, e.char.Gold, e.char.HP, e.noenemy = 25, startingGold, -1, 1
+		if scenario == "deferred trial" || scenario == "recruit backup" {
+			e.char.Level, e.char.EndEvents, e.char.NowEvents = 55, "4", ""
+			// Abu backup recruitment is available only through level 60.
+			if scenario == "deferred trial" {
+				e.char.Level = 61
+			}
+			plan, _ := playerAssistPlan(playerQuestPrefix + "five-brothers")
+			if playerResidentCareer(e).Name != "解五兄弟之谜" || w.residentCareer(e).Name != fiveBrothersTrainingStage || w.residentQuestTrialBlock(e, plan) == "" {
+				t.Error("expected the native trial to defer the Five Brothers quest")
+				return
+			}
+		}
 		now := time.Unix(saEra+3700, 0) // start at the morning freight window
 		w.now = func() time.Time { return now }
 
@@ -266,6 +286,12 @@ func testResidentFreightSettlement(t *testing.T, scripted, expire, warn bool) {
 			t.Errorf("the same load should rank lower when past trips took longer: fast=%f slow=%f, %s", fast, slow, reason)
 		}
 		w.chooseResidentIntent(e)
+		if scenario == "recruit backup" {
+			if r.intent.Goal != "pet" || !w.residentCanRecruitBackup(e) || !w.residentNeedsReplacementPet(e) {
+				t.Errorf("expected a backup pet offer, got %+v", r.intent)
+			}
+			return
+		}
 		if r.intent.Goal != "freight" {
 			t.Errorf("expected the funded resident to choose freight by comparing net income, got %+v", r.intent)
 			return
@@ -316,6 +342,7 @@ func testResidentFreightSettlement(t *testing.T, scripted, expire, warn bool) {
 				return
 			}
 		}
+		t.Logf("level %d net gold %d trade points %d", e.char.Level, e.char.Gold-startingGold, r.tradeMerit.Points)
 		if e.floor != fishingFreight.floor || e.char.Gold != startingGold+count*margin || residentHasFreight(e) || r.tradeMerit.Points <= 0 {
 			t.Errorf("delivery did not settle cash and behavior points: map=%d gold=%d score=%d", e.floor, e.char.Gold, r.tradeMerit.Points)
 		}
