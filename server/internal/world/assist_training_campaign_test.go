@@ -839,6 +839,9 @@ func withTrainingRideWorld(t *testing.T, w *World, check func(*World, *entity, f
 
 		check(w, resident, ride)
 	})
+	if n := w.Panics(); n != 0 {
+		t.Errorf("training ride world recovered %d panics", n)
+	}
 }
 
 func TestResidentTrainingRideFirstBattleUnload(t *testing.T) {
@@ -1202,20 +1205,27 @@ func TestResidentTrainingRideHistoryRetry(t *testing.T) {
 		checkSaved(first)
 
 		// Hold the single writer so no queued job can drain between saves.
-		ready, release := make(chan struct{}), make(chan struct{})
-		w.saves <- func() { close(ready); <-release }
-		<-ready
-		w.saveAIActor(e)
-		w.saveAIActor(e)
-		if got := len(w.saves); got != 1 {
-			t.Errorf("pending jobs for repeated landing = %d, want 1", got)
-		}
-		w.recordAIProfile(p, "赶路", text)
-		w.saveAIActor(e)
-		if got := len(w.saves); got != 2 {
-			t.Errorf("pending jobs after distinct event = %d, want 2", got)
-		}
-		close(release)
+		func() {
+			ready, release := make(chan struct{}), make(chan struct{})
+			w.saves <- func() { close(ready); <-release }
+			defer close(release)
+			select {
+			case <-ready:
+			case <-time.After(5 * time.Second):
+				t.Error("timed out waiting for resident writer")
+				return
+			}
+			w.saveAIActor(e)
+			w.saveAIActor(e)
+			if got := len(w.saves); got != 1 {
+				t.Errorf("pending jobs for repeated landing = %d, want 1", got)
+			}
+			w.recordAIProfile(p, "赶路", text)
+			w.saveAIActor(e)
+			if got := len(w.saves); got != 2 {
+				t.Errorf("pending jobs after distinct event = %d, want 2", got)
+			}
+		}()
 		both := sequences(p.history)
 		if len(both) != 2 || both[0] != first[0] || both[1] <= first[0] {
 			t.Errorf("same-second event sequences %v", both)
