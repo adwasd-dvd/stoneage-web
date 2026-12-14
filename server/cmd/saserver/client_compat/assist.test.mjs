@@ -1756,3 +1756,17 @@ test("a moved stack cannot finish a route drop", t => {
     assert.equal(h.assist.run, null);
   }
 });
+
+test("reselecting a pending slot cannot acknowledge a moved unit", t => {
+  const item = { slot: 10, id: 1, name: "肉", pile: 2 };
+  const h = dropHarness([item], t);
+  h.field.canEnter = () => false;
+  h.assist.dropItems([10], { confirm: false, now: 0 });
+  const queue = h.assist.drops;
+  item.pile = 1;
+  h.assist.dropSelection.set(10, JSON.stringify(item));
+  h.assist.confirmBatchDrop();
+  assert.equal(queue.outcome, "stopped");
+  assert.equal(queue.done, 0);
+  assert.deepEqual(h.sent, []);
+});

@@ -1851,6 +1851,7 @@ export class FieldAssist {
     const queue = this.drops;
     const entry = queue?.entries.find((it) => it.slot === slot);
     if (!entry) return;
+    if (this.run?.dropQueue === queue) return this.stopDrops("已取消路线丢弃");
     queue.entries.splice(queue.entries.indexOf(entry), 1);
     queue.total -= entry.left ?? 0;
     if (!queue.entries.some((it) => it.left > 0)) return this.stopDrops(`已取消丢弃 ${entry.name}`);
@@ -1881,19 +1882,16 @@ export class FieldAssist {
     }
     for (const item of picked) this.dropSelection.delete(item.slot);
     if (this.drops) {
-      // Merge into the running queue. A slot already queued counts only the
-      // pieces it does not track yet: a drained entry whose slot got new
-      // pieces (same id or not) adds them all, so the progress stays right.
+      // Keep pending receipts intact. Re-selecting an active slot cannot
+      // authorize an intervening shrink or reset the observed count.
       for (const item of picked) {
-        const pile = item.pile || 1;
-        const entry = this.drops.entries.find((it) => it.slot === item.slot);
-        if (!entry) {
-          this.drops.entries.push({ slot: item.slot, id: item.id, name: item.name, snapshot: dropIdentity(item), guard: item.guard, accepted: receipt(item.slot), left: pile });
-          this.drops.total += pile;
-          continue;
-        }
-        this.drops.total += Math.max(0, pile - (entry.id === item.id ? entry.left ?? 0 : 0));
-        Object.assign(entry, { minimum: pile, id: item.id, name: item.name, snapshot: dropIdentity(item), guard: item.guard, accepted: receipt(item.slot), left: pile });
+        const entry = this.drops.entries.find(it => it.slot === item.slot);
+        if (entry?.left) continue;
+        const fresh = { slot: item.slot, id: item.id, name: item.name, snapshot: dropIdentity(item),
+          guard: item.guard, accepted: receipt(item.slot), left: item.pile || 1 };
+        if (entry) Object.assign(entry, fresh, { minimum: fresh.left });
+        else this.drops.entries.push(fresh);
+        this.drops.total += fresh.left;
       }
       this.tickDrops(now);
       return true;
