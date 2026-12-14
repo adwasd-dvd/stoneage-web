@@ -1852,7 +1852,7 @@ test("dream cave separates optional feather shop, direct travel and night entran
   const complete = taskChoices([day, maze, pickup, ...rows]).find(g => g.title === "梦幻洞窟");
   assert.deepEqual([...complete.choices.keys()], [...group.choices.keys(), maze.id, day.id]);
   assert.match(complete.hint, /停在守卫前/);
-  assert.match(complete.hint, /日间请手动挑战/);
+  assert.match(complete.hint, /日夜均可按送信次数选挑战/);
   const deliveries = [1, 2, 3].map(i => ({ ...pickup, id: "quest:dream-deliver-" + i, title: "挑战守卫并向仙人交付（第" + i + "次）" }));
   const all = taskChoices([...deliveries].reverse().concat(day, maze, pickup, rows)).find(g => g.title === "梦幻洞窟");
   assert.deepEqual([...all.choices.keys()], [...complete.choices.keys(), ...deliveries.map(d => d.id)]);
