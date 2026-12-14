@@ -165,7 +165,7 @@ func (w *World) residentScriptStart(e *entity, program *activities.Script) (aiWa
 		return aiWaypoint{x: e.x, y: e.y}, true
 	}
 	for _, entry := range w.aiActors.scriptStarts[e.floor] {
-		if entry.program != program || !(entry.trial || w.residentEquipmentRoute(e, entry.program)) {
+		if entry.program != program || !(entry.trial || w.residentEquipmentRoute(e, entry.program) || w.canStartVillageWalk(e, entry.program)) {
 			continue
 		}
 		at := aiWaypoint{x: entry.anchor[0], y: entry.anchor[1], radius: residentScriptStartRadius}
@@ -208,7 +208,7 @@ func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*ac
 	var skippedWhy *scriptShortfall
 	rebirthReady := w.fixedResidentReadyForRebirth(e)
 	for _, entry := range w.aiActors.scriptStarts[e.floor] {
-		if !(entry.trial || w.residentEquipmentRoute(e, entry.program)) || (rebirthReady && residentUnrelatedActivityScript(entry.program)) || max(abs(entry.anchor[0]-e.x), abs(entry.anchor[1]-e.y)) > 44 ||
+		if !(entry.trial || w.residentEquipmentRoute(e, entry.program) || w.canStartVillageWalk(e, entry.program)) || (rebirthReady && residentUnrelatedActivityScript(entry.program)) || max(abs(entry.anchor[0]-e.x), abs(entry.anchor[1]-e.y)) > 44 ||
 			!w.residentScriptReady(e, entry.program) {
 			continue
 		}

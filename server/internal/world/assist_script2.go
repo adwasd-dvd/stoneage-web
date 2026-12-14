@@ -34,7 +34,7 @@ func (w *World) loadScript2AssistRoutes(programs []*activities.Script) {
 		}
 		w.importedAssistRoutes[p.ID] = residentTrainingDestination{name: p.Title, level: max(1, p.Requirements().CharLevel),
 			floor: route.Destination.Floor, anchor: aiWaypoint{x: route.Destination.At[0], y: route.Destination.At[1]},
-			script: route, program: p}
+			script: route, program: p, verifiedWalk: verifiedVillageWalk(p, route)}
 		count++
 	}
 	if count > 0 {

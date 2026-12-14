@@ -673,12 +673,12 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 		r.nextBabyHunt = w.now().Add(7 * time.Minute)
 	}
 	w.aiActors.activeScriptTrials--
-	if complete && run.travelQuest != "" && e.floor == run.script.StartFeather {
+	if complete && run.travelQuest != "" && w.transportArrived(e, run.script) {
 		for _, plan := range residentActivities {
 			if plan.ID != run.travelQuest {
 				continue
 			}
-			if step, ok := w.residentActivityStep(e, plan); ok && step.Blocked == "" {
+			if step, ok := w.residentActivityStep(e, plan); ok && step.Blocked == "" && (run.script.StartFeather > 0 || !e.eventDone(plan.Event) && w.walkQuestReady(e, plan, step)) {
 				state := w.residentDecisionState(e)
 				value := w.residentQuestOpportunity(e, plan, step, state)
 				ranking := &[13]residentBid{{Goal: "quest", Quest: plan.ID, Reason: value.reason, Rate: value.value}}
