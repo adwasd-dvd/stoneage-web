@@ -107,34 +107,18 @@ func applyGates(g *data.Game, req *activities.ContractRequires, gates []string) 
 }
 
 func applySteps(req *activities.ContractRequires, use *activities.ContractConsumes, out *activities.ContractProduces, steps [][]string) {
-	// A comparison selects a branch. Neither its operand nor a purchase or
-	// catch setting inside that branch proves an unconditional prerequisite.
-	straight := true
+	req.InferSpace(steps)
 	for _, s := range steps {
-		if len(s) == 0 {
-			continue
-		}
-		if _, jump := jumpTarget(s); jump || s[0] == "end" || s[0] == "return" {
-			straight = false
-		}
 		if len(s) < 2 {
 			continue
 		}
 		switch s[0] {
 		case "useitem":
 			use.Items = appendItem(use.Items, activities.ContractItem{Name: s[1]})
-		case "buy":
-			if straight && len(s) >= 3 && scriptInt(s[2]) > 0 {
-				req.FreeBag = max(1, req.FreeBag)
-			}
 		case "set":
 			if s[1] == "捉宠名称" && len(s) > 2 {
 				for _, name := range strings.FieldsFunc(s[2], func(r rune) bool { return r == '|' || r == ',' }) {
-					name = strings.TrimSpace(name)
-					if straight && name != "" {
-						req.FreePetSlots = max(1, req.FreePetSlots)
-					}
-					out.Pets = appendUnique(out.Pets, name)
+					out.Pets = appendUnique(out.Pets, strings.TrimSpace(name))
 				}
 			}
 		}

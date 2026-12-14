@@ -86,3 +86,17 @@ func TestImportedSpaceArrival(t *testing.T) {
 		t.Error("explicit space requirement lost")
 	}
 }
+
+func TestImportedSpaceLegacy(t *testing.T) {
+	p := &activities.Script{ID: "s2-legacy", Contract: &activities.ScriptContract{}, Code: [][]string{{"waitmap", "2000", "3"}, {"set", "捉宠名称", "石龟|绿龟"}, {"buy", "饲料", "5"}}}
+	if got := playerScriptRequirements(&entity{}, p); got.FreePetSlots != 1 || got.FreeBag != 1 {
+		t.Errorf("old program: %+v", got)
+	}
+	if got := p.Requirements(); got.FreePetSlots != 0 || got.FreeBag != 0 {
+		t.Error("shared contract changed")
+	}
+	p.Code[0] = []string{"waitmap", "2000", "3", "跳过"}
+	if got := playerScriptRequirements(&entity{}, p); got.FreePetSlots != 0 || got.FreeBag != 0 {
+		t.Error("optional steps required")
+	}
+}

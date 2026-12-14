@@ -11,6 +11,7 @@ func playerScriptRequirements(e *entity, p *activities.Script) activities.Contra
 	if e.aiActor != nil || p.Contract == nil {
 		return req
 	}
+	req.InferSpace(p.Code)
 	if t, ok := arrivalFor(p); ok {
 		if t.pet != "" {
 			req.FreePetSlots = max(1, req.FreePetSlots)
