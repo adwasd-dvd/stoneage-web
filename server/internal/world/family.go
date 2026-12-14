@@ -532,7 +532,7 @@ func (w *World) famLogin(e *entity) {
 	if m.Duty != fmDutyLeader {
 		w.clearGuard(e)
 	} else if !hasGuard(e) {
-		w.sysMsg(e, "\n家族守护兽消失了！\n请立刻再选定一只守护兽，\n否则家族在七天之後会消失唷！\n", colorRed)
+		w.sysMsg(e, "\n家族守护兽消失了！\n请从家族管理员的家族列表进入自己的家族，重新指定守护兽。\n", colorRed)
 	}
 	w.famSync(e)
 }

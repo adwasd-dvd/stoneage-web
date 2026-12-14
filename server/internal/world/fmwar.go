@@ -619,7 +619,7 @@ func (w *World) manorSmanReply(p, n *entity, win *npcWindow, button int, sel str
 	case owner == fm:
 		msg = "这个庄园已经是你的家族的喔。"
 	case !fm.Setup:
-		msg = "你的家族还没有正式成立喔。"
+		msg = fm.setupHint()
 	case w.fam.manorOf(fm) >= 0:
 		msg = "一个家族只能拥有一个庄园，\n如果庄园家族之间需要切磋\n请到家族ＰＫ场。"
 	case w.warOfFamily(fm) != nil:
@@ -762,7 +762,7 @@ func (w *World) schedulemanTalk(p, n *entity) {
 		if fm == nil || m.Duty != fmDutyLeader {
 			sb.WriteString("\n只有族长才能预约家族ＰＫ喔。")
 		} else if !fm.Setup {
-			sb.WriteString("\n你的家族还没有正式成立喔。")
+			sb.WriteString("\n" + fm.setupHint())
 		}
 		w.sendWindow(p, n, "message", BtnOK, 0, sb.String())
 		return

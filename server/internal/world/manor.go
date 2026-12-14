@@ -61,7 +61,7 @@ func (w *World) fmSetPoint(e *entity, f []string) {
 	case fam.manors[i].Owner > 0:
 		w.fmMessage(e, "\n家族据点已经有家族在使用中罗！")
 	case fm.joinNum() < fmPointJoin:
-		w.fmMessage(e, "\n您的家族人数未达申请标准唷！")
+		w.fmMessage(e, fmt.Sprintf("\n您的家族人数未达申请标准。\n申请空庄园需要%d名正式成员，\n目前有%d名，待审核者不计。", fmPointJoin, fm.joinNum()))
 	default:
 		// FAMILY_SetPoint: an attacker cannot abandon a booking by
 		// taking another vacant estate during preparation.

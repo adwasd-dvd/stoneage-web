@@ -599,7 +599,11 @@ func (w *World) windowmanOpen(p, n *entity, no int) {
 	if def.Type == data.WinTypeSelect {
 		kind = "select"
 	}
-	w.sendWindow(p, n, kind, def.Buttons, def.No+100, def.Message)
+	text := def.Message
+	if n.npc.Function == "Familyman" {
+		text = familyHelpText(def.No, text)
+	}
+	w.sendWindow(p, n, kind, def.Buttons, def.No+100, text)
 }
 
 // windowmanReply 是 NPC_WindowmanWindowTalked：选单按回传的行号（第 n 行是第 n 个 selected），其余按按钮找到按钮处理，
