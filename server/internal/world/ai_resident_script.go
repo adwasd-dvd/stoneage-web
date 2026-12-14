@@ -512,6 +512,9 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 			return "居民尚未到达已验证路线的起点附近。"
 		}
 	}
+	if why := w.arrivalDeparture(e, program); why != "" {
+		return why
+	}
 	if program == &residentRebirthScript && w.residentRebirthNPC(e) == nil {
 		return "居民须到精灵王附近并满足人物转生条件。"
 	}

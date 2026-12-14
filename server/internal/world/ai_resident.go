@@ -957,6 +957,10 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 				// goes through its internal entry, as on the human panel.
 				return w.startResidentSharedAssist(e, program.ID, program.Title)
 			}
+			if why := w.arrivalDeparture(e, program); why != "" {
+				w.blockResidentWork(e, "script:"+program.ID, residentBlockPetWeak, why, residentWorkNeed{})
+				return false
+			}
 			w.startResidentScript(e, program)
 			e.aiActor.resident.script.travelQuest = objective
 			return w.stepResidentScript(e)

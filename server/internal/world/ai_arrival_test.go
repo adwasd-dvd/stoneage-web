@@ -62,3 +62,34 @@ func TestArrivalTimeoutPausesUnattemptedHunt(t *testing.T) {
 		}
 	})
 }
+
+func TestArrivalDepartureAndTravelPolicy(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, _, p := ledgerResident(t, w, "on")
+		p.ID, p.Category = "s2-0a4f0100af8b", "抓宠"
+		w.Rules.EncounterRate = 1
+		w.Rules.NoEscapeFloors = []int{100}
+		if w.arrivalDeparture(e, p) == "" {
+			t.Error("no-escape destination accepted")
+		}
+		w.Rules.NoEscapeFloors = nil
+		floor, x, y, slot := e.floor, e.x, e.y, e.pets.Battle
+		w.arrivalDeparture(e, p)
+		if e.floor != floor || e.x != x || e.y != y || e.pets.Battle != slot {
+			t.Error("projection moved resident or switched pet")
+		}
+		run := w.newResidentScriptRun(e, p, time.Minute)
+		if !run.battleChosen || !run.escapeEncounters || run.arrival != nil {
+			t.Error("unexpected travel policy")
+		}
+		p.Category = "交通"
+		if _, ok := arrivalFor(p); ok {
+			t.Error("category mismatch")
+		}
+		run = w.newResidentScriptRun(e, p, time.Minute)
+		if run.battleChosen || run.escapeEncounters {
+			t.Error("unrelated script changed")
+		}
+	})
+}

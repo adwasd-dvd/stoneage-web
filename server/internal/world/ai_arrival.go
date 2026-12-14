@@ -193,3 +193,35 @@ func (w *World) residentUsesSharedExecutor(p *activities.Script) bool {
 	_, fieldJob := arrivalFor(p)
 	return !fieldJob && w.residentSharedAssistProgram(p)
 }
+
+// Run the expensive estimate only for a chosen outing, not every candidate
+// on every planning tick. Probe a copy so declining never moves the actor.
+func (w *World) arrivalDeparture(e *entity, p *activities.Script) string {
+	t, ok := arrivalFor(p)
+	if !ok || w.Rules.EncounterRate <= 0 {
+		return ""
+	}
+	if !w.arrivalSpace(e, t) {
+		return "空位不足或目标区禁止逃跑"
+	}
+	if w.game.Battle == nil || e.hasAngelEncounterProtection() {
+		return "当前无法遇敌"
+	}
+	area := w.game.Battle.AreaAt(t.floor, t.x, t.y)
+	if area == nil || area.ProbMax <= 0 || w.residentDownBlocked(e, area.Index) {
+		return "目标区不可用或近期倒下"
+	}
+	probe, bag := *e, *e.pets
+	probe.floor, probe.x, probe.y, probe.pets = t.floor, t.x, t.y, &bag
+	at := aiWaypoint{x: t.x, y: t.y}
+	if w.residentCaptureTripReady(&probe, at) {
+		return ""
+	}
+	if bag.Battle >= 0 {
+		bag.Battle = -1
+		if w.residentCaptureTripReady(&probe, at) {
+			return ""
+		}
+	}
+	return "当前战力不适合目标区"
+}
