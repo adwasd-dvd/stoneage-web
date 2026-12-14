@@ -204,12 +204,25 @@ func (w *World) residentScriptCheckpoint(e *entity, run *residentScriptRun, desc
 	return cp
 }
 
-// A transport can outlast its trial slot (#749). Only a moving route that
+// A capture or material destination can still be a plain walk. Require the
+// same program instance the panel compiled, not just a matching ID or title.
+// This affects deadline recovery, not how the scheduler values a trip.
+func (w *World) residentDeadlineRoute(p *activities.Script) bool {
+	if residentScriptIsTransport(p) {
+		return true
+	}
+	d, ok := w.importedAssistRoutes[p.ID]
+	return ok && d.program == p && d.script != nil && d.craft == nil &&
+		p.Contract != nil && p.Goal == nil && !p.Composite() &&
+		(p.Category == "抓宠" || p.Category == "素材")
+}
+
+// A route can outlast its trial slot (#749). Only a moving route that
 // advanced its cursor can yield here. Preserve the interpreter's next line,
 // never restart a completed interaction or extend a retry in place.
 func (w *World) suspendExpiredTransport(e *entity, run *residentScriptRun) bool {
 	if e.aiActor.resident.scriptCheckpoint != nil || run.script == nil ||
-		!residentScriptIsTransport(run.script) || run.activityID != "" || len(run.stack) != 0 ||
+		!w.residentDeadlineRoute(run.script) || run.activityID != "" || len(run.stack) != 0 ||
 		run.entryID != run.script.ID || run.pc <= 0 || run.pc >= len(run.script.Code) ||
 		run.assistEntry == (assistRoutePoint{e.floor, e.x, e.y}) || run.backtrack || run.retries != 0 {
 		return false

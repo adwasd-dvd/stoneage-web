@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -779,4 +780,48 @@ func TestResidentTransportDeadlineNoRenewalWithoutProgress(t *testing.T) {
 			t.Fatal("motion at the same cursor must not buy another slot")
 		}
 	})
+}
+
+// A route's destination category does not decide whether it can resume a walk.
+func TestResidentRouteDeadlineUsesCompiledWalk(t *testing.T) {
+	for _, category := range []string{"抓宠", "素材"} {
+		t.Run(category, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				e, now, _ := decisionResident(t, w, "")
+				w.aiActors.adaptiveTraining = true
+				p := contractProgram(e, activities.ContractRequires{})
+				p.Category = category
+				p.Code = [][]string{{"waitmap", strconv.Itoa(e.floor)}, {"walkpos", strconv.Itoa(e.x), strconv.Itoa(e.y)}, {"end"}}
+				w.aiActors.scripts = map[string]*activities.Script{p.ID: p}
+				w.startResidentScript(e, p)
+				r := e.aiActor.resident
+				run := r.script
+				run.pc = 1
+				run.assistEntry.X++
+				*now = run.expires
+				if w.suspendExpiredTransport(e, run) {
+					t.Fatal("an arbitrary hunt or gathering program must not renew")
+				}
+				w.importedAssistRoutes = make(map[string]residentTrainingDestination)
+				w.loadScript2AssistRoutes([]*activities.Script{p})
+				if !w.stepResidentScript(e) || r.script != nil || r.scriptCheckpoint == nil || w.aiActors.activeScriptTrials != 0 {
+					t.Fatal("a verified walk must yield its trial slot and save a checkpoint")
+				}
+				if !w.resumeResidentScript(e) || r.script.pc != 1 {
+					t.Fatal("did not resume at the original walk")
+				}
+				for range 4 {
+					if r.script == nil {
+						break
+					}
+					*now = now.Add(time.Second)
+					w.stepResidentScript(e)
+				}
+				if r.script != nil || r.scriptCheckpoint != nil || len(historyKinds(e, "脚本结束")) != 1 || w.aiActors.activeScriptTrials != 0 {
+					t.Fatal("route did not finish exactly once")
+				}
+			})
+		})
+	}
 }
