@@ -61,3 +61,26 @@ command above still reads a directory seed. Do not pass it directly to
 the gate runner. First provide a single-arm consumer of
 STONEAGE_REPLAY_DATABASE, STONEAGE_REPLAY_OVERLAY and
 STONEAGE_FAST_REPLAY_OUTPUT and verify both arms against one immutable seed.
+
+## Paired child
+
+The sequence 15 child polls both servers before sampling. An early exit
+at that poll already raises SystemExit. An exit during the last sample
+can escape that check. The cleanup loop logs wait results and continues
+to final snapshots even after a kill on timeout.
+
+Stage paired_exit.py beside tools/run.py and import check_arm_exits from
+paired_exit. Initialize interrupted = set() before the monitoring try.
+Inside finally, add interrupted.add(arm) immediately after each successful
+send_signal(2). Keep both wait loops. Insert this call **after** finally,
+before writing final snapshots or logging completion.
+
+```python
+check_arm_exits(procs, interrupted)
+```
+
+This preserves the original exception on a monitoring failure. Only a
+requested shutdown may return zero or negative SIGINT. A child already
+dead at cleanup fails even with status zero. A process can still exit
+between poll and signal delivery, so a clean return in that interval
+cannot prove delivery. Verify normal shutdown codes before rollout.
