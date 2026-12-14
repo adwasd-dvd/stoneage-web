@@ -1,5 +1,34 @@
 [
   {
+    "ID": "compass-summit",
+    "Title": "方位之祀 · 九楼收集勾玉前往十楼（不兑奖）",
+    "Source": "1.82 方位之祀、300/sb_4sin.create、giiru/event/nev1_1.create、genout/wpm_31609_49_52",
+    "CompletionFloor": 31610,
+    "Solo": true,
+    "EscapeWild": true,
+    "RequirementPhases": true,
+    "Reward": {
+      "Unlock": "带齐四种勾玉进入十楼"
+    },
+    "Stage": [
+      {"Title": "战后向守护者领取地的勾玉", "FreeBag": 1, "Require": {"Floor": 31609, "MaxX": 29, "MaxY": 42, "MissingItem": 2528}, "Target": {"Floor": 31609, "At": [20, 22], "Action": "exchange", "NPC": "giiru/event/nev1_1"}},
+      {"Title": "9楼从地的守护者身后返回大厅", "Require": {"Floor": 31609, "MaxX": 29, "MaxY": 42}, "Target": {"Floor": 31609, "At": [29, 31], "To": 31609, "Action": "walk"}},
+      {"Title": "战后向守护者领取水的勾玉", "FreeBag": 1, "Require": {"Floor": 31609, "MaxX": 30, "MinY": 58, "MissingItem": 2529}, "Target": {"Floor": 31609, "At": [20, 78], "Action": "exchange", "NPC": "giiru/event/nev1_2"}},
+      {"Title": "9楼从水的守护者身后返回大厅", "Require": {"Floor": 31609, "MaxX": 30, "MinY": 58}, "Target": {"Floor": 31609, "At": [30, 68], "To": 31609, "Action": "walk"}},
+      {"Title": "战后向守护者领取火的勾玉", "FreeBag": 1, "Require": {"Floor": 31609, "MinX": 63, "MaxY": 42, "MissingItem": 2530}, "Target": {"Floor": 31609, "At": [79, 22], "Action": "exchange", "NPC": "giiru/event/nev1_3"}},
+      {"Title": "9楼从火的守护者身后返回大厅", "Require": {"Floor": 31609, "MinX": 63, "MaxY": 42}, "Target": {"Floor": 31609, "At": [63, 37], "To": 31609, "Action": "walk"}},
+      {"Title": "战后向守护者领取风的勾玉", "FreeBag": 1, "Require": {"Floor": 31609, "MinX": 65, "MinY": 58, "MissingItem": 2531}, "Target": {"Floor": 31609, "At": [79, 79], "Action": "exchange", "NPC": "giiru/event/nev1_4"}},
+      {"Title": "9楼从风的守护者身后返回大厅", "Require": {"Floor": 31609, "MinX": 65, "MinY": 58}, "Target": {"Floor": 31609, "At": [65, 66], "To": 31609, "Action": "walk"}},
+      {"Title": "战后向守护者领取地的勾玉", "FreeBag": 1, "Require": {"Floor": 31609, "MaxX": 30, "MaxY": 20, "MissingItem": 2528, "MinX": 30, "MinY": 18}, "Target": {"Floor": 31609, "At": [20, 22], "Action": "exchange", "NPC": "giiru/event/nev1_1"}},
+      {"Title": "9楼从地的守护者身后返回大厅", "Require": {"Floor": 31609, "MaxX": 30, "MaxY": 20, "MinX": 30, "MinY": 18}, "Target": {"Floor": 31609, "At": [29, 31], "To": 31609, "Action": "walk"}},
+      {"Title": "9楼挑战地的守护者", "FreeBag": 1, "Require": {"Floor": 31609, "MissingItem": 2528}, "Target": {"Floor": 31609, "At": [30, 31], "Action": "battle", "NPC": "300/sb_4sint9.arg"}},
+      {"Title": "9楼挑战水的守护者", "FreeBag": 1, "Require": {"Floor": 31609, "MissingItem": 2529}, "Target": {"Floor": 31609, "At": [31, 68], "Action": "battle", "NPC": "300/sb_4sinm9.arg"}},
+      {"Title": "9楼挑战火的守护者", "FreeBag": 1, "Require": {"Floor": 31609, "MissingItem": 2530}, "Target": {"Floor": 31609, "At": [62, 37], "Action": "battle", "NPC": "300/sb_4sinh9.arg"}},
+      {"Title": "9楼挑战风的守护者", "FreeBag": 1, "Require": {"Floor": 31609, "MissingItem": 2531}, "Target": {"Floor": 31609, "At": [64, 66], "Action": "battle", "NPC": "300/sb_4sink9.arg"}},
+      {"Title": "带齐四种勾玉，前往十楼石像", "Require": {"Floor": 31609, "Items": [2528, 2529, 2530, 2531]}, "Target": {"Floor": 31609, "At": [49, 52], "Action": "gate", "To": 31610}}
+    ]
+  },
+  {
     "ID": "compass-guardians",
     "Title": "方位之祀 · 三楼到九楼（两道门各交四种勾玉）",
     "Source": "1.82 方位之祀、300/sb_4sin.create、genout/wpm_31603_49_51 与 wpm_31606_49_51",
