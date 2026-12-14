@@ -26,14 +26,14 @@ EventEnd
 EventNo:-1
 TYPE:MESSAGE
 EVENT:LV>0&ENDEV=42
-NomalWindowMsg:\n要让降临各地的精灵认同\n需要莫大的努力与辛劳啊。\n你就用心承受这灾劳吧。\n如果你还想承受更多的考验\n就把御风恐龙“布鲁顿”\n跟“风的手镯”一起交给我身旁的风的使者吧。
+NomalWindowMsg:\n要让降临各地的精灵认同\n需要莫大的努力与辛劳啊。\n你就用心承受这辛劳吧。\n如果你还想承受更多的考验\n就把御风恐龙“布鲁顿”\n跟“风的手镯”一起交给我身旁的风的使者吧。
 EventEnd
 
 EventNo:41
 TYPE:REQUEST
 EVENT:LV>0&ENDEV=4
 RequestMsg:\n真不简单，你居然可以找到这里，我是威尔\n掌控这个世界的风的人。\n你愿意帮我一件事吗？
-ThanksMsg:\n其实在这个洞窟里的\n“风的竖琴”，不知道被谁给偷走了。\n我想请你帮我打竖琴找回来。\n那就拜托你了。
+ThanksMsg:\n其实在这个洞窟里的\n“风的竖琴”，不知道被谁给偷走了。\n我想请你帮我把竖琴找回来。\n那就拜托你了。
 StopMsg:\n\n\n让你继续完成我的请求\n好像有点不可能啊？
 EndStopMsg:\n\n是吗，麻烦你了。\n你就继续走你的路吧。
 NoStopMsg:\n\n风的竖琴是替这个世界带来风的东西\n我期待你可以帮我把东西找回来\n一路上多小心啊。
