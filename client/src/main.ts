@@ -879,26 +879,22 @@ class FieldScreen implements Screen {
     ui.quads.push(...f.build(now, 800, 600, labels));
     // 格子光标（CG_GRID_CURSOR，DISP_PRIO_GRID：画在地图和角色之上）；跟随模式下不显示
     if (grid && !this.moveMode) { const [gx, gy] = f.gridToScreen(grid[0], grid[1], now, 400, 324); ui.image(CG.GRID_CURSOR, gx, gy); }
-    // 名字的范围（画在 (x, y − 14) 置中）碰到窗口就不画，免得一半压在窗口边上
-    const covered = (l: Label) => {
-      const w = measure(l.text) / 2, top = l.bubble ? l.y - 70 : l.y - 14;
-      return this.menus.rects.some(([x1, y1, x2, y2]) => l.x + w > x1 && l.x - w < x2 && l.y > y1 && top < y2);
-    };
+    const map = ui.mapLayer;
     for (const l of labels) {
-      if (modal || covered(l)) continue; // 对话框和窗口画在名字下面（名字在 2D 覆盖层），打开时先不画名字
+      if (modal) continue;
       if (l.bubble && (l.x < -40 || l.x > 840 || l.y < -20 || l.y > 660)) continue; // 人走出画面就不画气泡（以前会贴在画面边上）
       if (l.bubble) {
         // 头顶气泡：每行最多约 16 个字，最多 4 行
         const lines = wrap(l.text, 32).slice(0, 4);
         const w = Math.max(...lines.map((t) => measure(t))) + 12, h = lines.length * 16 + 4;
         const x = Math.max(4 + w / 2, Math.min(796 - w / 2, l.x)), top = Math.max(4, l.y - 2 - h);
-        ui.box(x - w / 2, top, x + w / 2, top + h, "rgba(0,0,0,0.6)", true);
-        lines.forEach((t, i) => ui.texts.push({ x, y: top + 2 + i * 16, text: t, color: l.color, align: "center" }));
-      } else ui.texts.push({ x: l.x, y: l.y - 14, text: l.text, color: l.color, align: "center" });
+        map.boxes.push({ x1: x - w / 2, y1: top, x2: x + w / 2, y2: top + h, color: "rgba(0,0,0,0.6)", fill: true });
+        lines.forEach((t, i) => map.texts.push({ x, y: top + 2 + i * 16, text: t, color: l.color, align: "center" }));
+      } else map.texts.push({ x: l.x, y: l.y - 14, text: l.text, color: l.color, align: "center" });
     }
     // 聊天栏：左下角最近几行（行数在系统 → 聊天设定里调）
     const end = chatLog.length - chatScroll, lines = settings.chatLines > 0 && !this.chatWnd ? chatLog.slice(Math.max(0, end - settings.chatLines), end) : []; // 完整记录开着时不画（会叠在一起）
-    lines.forEach((l, i) => ui.text(8, 548 - (lines.length - i) * 17, l.text, l.color));
+    lines.forEach((l, i) => map.texts.push({ x: 8, y: 548 - (lines.length - i) * 17, text: l.text, color: l.color }));
     // 完整的聊天记录（额外新功能）：翻页钮上面的钮打开，列出最近 200 行
     if (chatLog.length > 0 && !this.chatWnd && ui.textButton(778, 473, "◆", FONT.YELLOW, "chat-all")) { this.chatWnd = true; this.chatWndScroll = 0; }
     if (ui.hovered("chat-all")) ui.bottomLine = "打开完整的聊天记录（最近 200 行）。";
@@ -929,6 +925,7 @@ class FieldScreen implements Screen {
     this.menus.frame();
     this.panel.frame(this.menus.rects);
     if (this.chatWnd) this.chatWindow();
+    map.rects = this.menus.rects;
     wheel = 0;
     if (keyPressed.has("Ctrl+q") && !modal && !this.input) this.panel.toggleEtc(); // JOY_CTRL_Q：游戏设定
   }

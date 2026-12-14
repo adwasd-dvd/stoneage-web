@@ -57,7 +57,14 @@ export class Mouse {
   }
 }
 
+class MapLayer {
+  texts: Text[] = [];
+  boxes: Box[] = [];
+  rects: [number, number, number, number][] = [];
+}
+
 export class Ui {
+  mapLayer = new MapLayer();
   quads: Quad[] = [];
   texts: Text[] = [];
   boxes: Box[] = [];
@@ -85,6 +92,7 @@ export class Ui {
     // 点击按按下那一刻的鼠标位置、对照上一帧的热区判定（鼠标移过去立刻按下，也不能漏掉）
     if (this.mouse.clicked) this.hot = this.hitAt(this.mouse.x, this.mouse.y);
     this.clickHot = this.mouse.clicked ? this.hot : "";
+    this.mapLayer = new MapLayer();
     this.quads = []; this.texts = []; this.boxes = []; this.hits = []; this.pics = [];
     this.bottomLine = "";
     this.bottomTint = null;
@@ -261,7 +269,25 @@ export function fitOverlay(canvas: HTMLCanvasElement, ctx: CanvasRenderingContex
  * 这里改成一圈贴着字的深色描边（四周一样粗），字形不偏、浅色地面上也清楚 */
 export function drawOverlay(ctx: CanvasRenderingContext2D, ui: Ui) {
   ctx.imageSmoothingEnabled = false;
+  // 窗口底图已经在 WebGL 层。用本帧窗口范围裁掉其上的地图文字与气泡。
+  const map = ui.mapLayer;
+  if (map.texts.length || map.boxes.length) {
+    ctx.save();
+    // 逐个取交集，避免重叠窗口在同一条奇偶路径中抵消。
+    for (const [x1, y1, x2, y2] of map.rects) {
+      const path = new Path2D();
+      path.rect(0, 0, 800, 600);
+      path.rect(x1, y1, x2 - x1, y2 - y1);
+      ctx.clip(path, "evenodd");
+    }
+    drawBoxesAndText(ctx, map);
+    ctx.restore();
+  }
   for (const p of ui.pics) ctx.drawImage(p.canvas, p.x, p.y);
+  drawBoxesAndText(ctx, ui);
+}
+
+function drawBoxesAndText(ctx: CanvasRenderingContext2D, ui: Pick<Ui, "boxes" | "texts">) {
   for (const b of ui.boxes) {
     if (b.fill) { ctx.fillStyle = b.color; ctx.fillRect(b.x1, b.y1, b.x2 - b.x1, b.y2 - b.y1); }
     else { ctx.strokeStyle = b.color; ctx.lineWidth = 1; ctx.strokeRect(b.x1 + 0.5, b.y1 + 0.5, b.x2 - b.x1 - 1, b.y2 - b.y1 - 1); }
