@@ -129,22 +129,26 @@ func TestScript2ManualGateJourney(t *testing.T) {
 			if t.Failed() || w.Panics() != 0 {
 				t.Fatal("failed to reach manual gate")
 			}
-			<-w.Leave(pid, client)
-			w.Flush(5 * time.Second)
-			row, err := w.db.GetCharacter(t.Context(), account, int64(pid))
-			if err != nil {
-				t.Fatal(err)
+			relogin := func(client *fakeClient) *fakeClient {
+				t.Helper()
+				<-w.Leave(pid, client)
+				w.Flush(5 * time.Second)
+				row, err := w.db.GetCharacter(t.Context(), account, int64(pid))
+				if err != nil {
+					t.Fatal(err)
+				}
+				again := &fakeClient{}
+				w.Enter(row, again)
+				offer := waitAssistCheckpointOffer(t, w, again)
+				if offer == nil || offer.State != "checkpoint" || offer.ID != id {
+					t.Fatalf("missing gate checkpoint after login: %+v", offer)
+				}
+				return again
 			}
-			again := &fakeClient{}
-			w.Enter(row, again)
-			offer := waitAssistCheckpointOffer(t, w, again)
-			if offer == nil || offer.State != "checkpoint" || offer.ID != id {
-				t.Fatalf("missing gate checkpoint after login: %+v", offer)
-			}
+			again := relogin(client)
 			w.Do(func() {
 				e := w.players[pid]
 				e.noenemy = 1 << 30
-				d := w.importedAssistRoutes[id]
 				cp := e.assistOffer
 				if e.assistTask != nil || cp == nil || cp.Assist == nil || cp.Assist.TrainingStep != cursor || e.floor != g.floor || (activities.Point{e.x, e.y}) != g.from || e.char.Gold != gold || e.window != nil {
 					t.Error("login changed the manual gate or resumed without confirmation")
@@ -183,11 +187,23 @@ func TestScript2ManualGateJourney(t *testing.T) {
 					t.Errorf("native gate: %d %d,%d window=%+v", e.floor, e.x, e.y, e.window)
 					return
 				}
-				// Restore the saved pause after crossing, including the same-map gate.
-				e.assistTask = nil
-				e.assistOffer = cp
+			})
+			if t.Failed() || w.Panics() != 0 {
+				t.Fatal("failed to cross manual gate")
+			}
+			relogin(again)
+			w.Do(func() {
+				e := w.players[pid]
+				e.noenemy = 1 << 30
+				d := w.importedAssistRoutes[id]
+				cp := e.assistOffer
+				if e.assistTask != nil || cp == nil || cp.Assist == nil || cp.Assist.TrainingStep != cursor ||
+					e.floor != g.to || (activities.Point{e.x, e.y}) != g.landing || e.char.Gold != gold || e.window != nil {
+					t.Error("login changed the landing or resumed without confirmation")
+					return
+				}
 				w.resumeAssistCheckpoint(e)
-				task = e.assistTask
+				task := e.assistTask
 				if task == nil || !task.training.strictOrder || task.training.step != cursor {
 					t.Error("checkpoint did not restore at landing")
 					return
