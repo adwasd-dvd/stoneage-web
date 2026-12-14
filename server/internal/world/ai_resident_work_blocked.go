@@ -74,6 +74,7 @@ func (w *World) residentInterruptedPreparation(e *entity, p *activities.Script) 
 
 // residentWorkBlock is one blocked goal.
 type residentWorkBlock struct {
+	earnForStart  bool // selected before its first script entry, scoped to this block
 	materialRetry *arrivalRetry
 	materialTrip  string
 	checkpoint    *residentItemCheckpoint
@@ -357,6 +358,7 @@ func (w *World) blockResidentWork(e *entity, key, reason, detail string, need re
 		l.Blocked = append(l.Blocked, residentWorkBlock{Key: key, Since: now})
 		b = &l.Blocked[len(l.Blocked)-1]
 	}
+	b.earnForStart = false
 	b.checkpoint, b.materialRetry = nil, nil
 	b.Failures++
 	wait := residentBlockRetry(b.Failures)
@@ -569,8 +571,13 @@ func (w *World) releaseResidentWorkBlocks(e *entity, l *residentWorkLedger, work
 				(b.Reason == residentBlockGold || b.Reason == residentBlockItem)
 			w.endResidentWorkBlock(e, l, b, now, closed)
 			if direct {
-				if x := l.find(residentTierShort, b.Key); x != nil && x.Status == residentWorkPaused {
-					frame := residentWorkFrame{Entry: x.ID, Key: b.Key, Title: b.Title, Bid: b.Bid, At: b.At, Resumable: true}
+				x := l.find(residentTierShort, b.Key)
+				if x != nil && x.Status == residentWorkPaused || x == nil && b.earnForStart && w.aiActors.scripts[b.Bid.Script] != nil {
+					entry := 0
+					if x != nil {
+						entry = x.ID
+					}
+					frame := residentWorkFrame{Entry: entry, Key: b.Key, Title: b.Title, Bid: b.Bid, At: b.At, Resumable: true}
 					w.queueResidentGapResume(e, l, frame, now, b.Reason)
 				}
 			}
@@ -714,7 +721,7 @@ func (w *World) bookWorkFiller(e *entity, l *residentWorkLedger, b *residentWork
 	if x := l.find(residentTierShort, b.Key); x != nil && !residentWorkClosed(x.Status) {
 		parent, frame.Entry = x.ID, x.ID
 		frame.Resumable = !strings.HasPrefix(b.Key, "goal:")
-	} else if x == nil && b.Reason == residentBlockItem && b.Bid.Goal == "script" && b.Bid.Script != "" && b.Key != key && w.aiActors.scripts[b.Bid.Script] != nil {
+	} else if x == nil && (b.Reason == residentBlockItem || b.earnForStart) && b.Bid.Goal == "script" && b.Bid.Script != "" && b.Key != key && w.aiActors.scripts[b.Bid.Script] != nil {
 		// An unmet prerequisite may precede the first short entry. Resume
 		// the original script by key, as for an evicted frame, never a closed one.
 		frame.Resumable = true
