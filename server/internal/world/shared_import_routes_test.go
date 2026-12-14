@@ -26,6 +26,7 @@ func TestSharedTransportRoutesComplete(t *testing.T) {
 	}
 	checkSharedRoutes(t, library, map[string]int{
 		"assa-045689aa0393": 1300, // 北海出口到霍特尔村
+		"assa-77996c3b5f30": 6000, // 北岛关卡到奇努伊
 		"assa-92454cde2912": 6000, // 南岛关卡到奇努伊
 		"s2-219ba97dbc1e":   5100, // 福村到达那
 		"s2-4eb6388c38ef":   5000, // 达那到福村
@@ -51,6 +52,16 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 		}
 		delete(pending, p.ID)
 		t.Run(p.ID, func(t *testing.T) {
+			if p.ID == northChinuiID {
+				changed := *p
+				changed.Code = slices.Clone(p.Code)
+				changed.Code[33] = []string{"w", "0", "0", "北"}
+				before := experienceSourceVersion(&changed)
+				normalizeChinuiArrival(&changed)
+				if experienceSourceVersion(&changed) != before {
+					t.Fatal("unreviewed dialogue removed")
+				}
+			}
 			w, db, _ := setup(t)
 			c := newChar(t, db, "shared-import", p.Floor, p.Anchor[0], p.Anchor[1])
 			w.Enter(c, &fakeClient{})
@@ -156,6 +167,9 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 					t.Errorf("resident ended at %d (%d,%d), panel at %d (%d,%d), finished=%t: %+v",
 						resident.floor, resident.x, resident.y, player.floor, player.x, player.y, finished, profile.history)
 					return
+				}
+				if p.ID == northChinuiID && (player.x != 42 || player.y != 75 || player.window != nil || resident.window != nil) {
+					t.Error("Chinui transport must stop at (42,75) without a conversation")
 				}
 				t.Logf("panel and resident destination %d (%d,%d)", player.floor, player.x, player.y)
 			})
