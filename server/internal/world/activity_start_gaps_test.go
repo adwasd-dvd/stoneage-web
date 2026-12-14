@@ -291,6 +291,12 @@ func TestHeroCampaignWaterStoneRelog(t *testing.T) {
 	if t.Failed() {
 		return
 	}
+	if !slices.ContainsFunc(again.take(), func(m proto.Message) bool {
+		status, ok := m.(*proto.AssistTaskStatus)
+		return ok && status.ID == heroCampaignID && status.State == "stopped" && strings.Contains(status.Detail, "羽毛")
+	}) {
+		t.Fatal("resume did not tell the player which feather is missing")
+	}
 	w.AssistTaskControl(id, resume)
 	var task *playerAssistTask
 	w.Do(func() {
