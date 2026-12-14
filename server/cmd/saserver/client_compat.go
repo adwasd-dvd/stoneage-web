@@ -109,6 +109,28 @@ function saProgress(now) {
   openPetMenu(now, pet) {
     this.petMenuAt = now;
     const s = pet.info.skills.find((x) => x.slot === this.petSkill);`)
+	// Source builds already have the three pages. Only adapt the old ten-row menu.
+	if bytes.Contains(battle, []byte("list.slice(0, 10).forEach((it, i) => {")) {
+		battle = replaceClientScript(battle,
+			`import { battleItems }`, `import { battleItems, EQUIP_SLOTS }`,
+			`itemMenu = false;      // 道具选单（BattleButtonItem）`, `itemMenu = false;      // 道具选单（BattleButtonItem）
+  itemPage = 0;`,
+			`    const list = battleItems(this.host.inventory());`, `    const first = EQUIP_SLOTS + this.itemPage * 15;
+    const list = battleItems(this.host.inventory()).filter(it => it.slot >= first && it.slot < first + 15);`,
+			`    ui.text(x + 20, y + 16, "使用道具：", FONT.YELLOW);
+    if (list.length === 0) ui.text(x + 20, y + 44, "没有可以使用的道具。", FONT.WHITE);
+    list.slice(0, 10).forEach((it, i) => {`, `    ui.text(x + 20, y + 16, "使用道具", FONT.YELLOW);
+    for (let page = 0; page < 3; page++) {
+      const active = page === this.itemPage;
+      if (ui.text(x + 92 + page * 51, y + 16, "第" + (page + 1) + "页", active ? FONT.AQUA : FONT.WHITE, "bitem-page-" + page)) {
+        this.itemPage = page;
+      }
+    }
+    if (list.length === 0) ui.text(x + 20, y + 44, "本页没有可用的道具。", FONT.WHITE);
+    list.forEach((it, i) => {`,
+			`    if (this.itemMenu) this.itemList();`, `    else if (this.itemMenu) this.itemList();`)
+	}
+
 	smart := patchClientScript(client, "dist/aismart.js",
 		`  if (!meF || meF.hp <= 0) { out.kind = "skip"; return out; }`,
 		`  if (!meF) { out.kind = "skip"; return out; }

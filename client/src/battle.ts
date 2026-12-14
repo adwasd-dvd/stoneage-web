@@ -16,7 +16,7 @@ import { ANIM, findAction, type AnimAction, type Assets } from "./assets.ts";
 import { sfx, setSfx } from "./audio.ts";
 import type { BattleEvent, BattleFighter, InvItem, PetInfo, S2CBattleEnd, S2CBattleJoin, S2CBattleStart, S2CBattleTurn, S2CInventory, S2CPets } from "./proto.gen.ts";
 import { fillDefaults } from "./proto.gen.ts";
-import { battleItems } from "./items.ts";
+import { battleItems, EQUIP_SLOTS } from "./items.ts";
 import { NOT_SUMMED, jointRunner, jointTotals, type JointActor } from "./joint.ts";
 import { captureRunner } from "./capture.ts";
 import { album } from "./album.ts";
@@ -247,6 +247,7 @@ export class BattleScreen {
   private deadline = 0;          // 本回合倒数结束的时刻
   private selecting = false;     // 选目标中
   private itemMenu = false;      // 道具选单（BattleButtonItem）
+  private itemPage = 0;
   // 上回合按的按钮（battleButtonBak2：攻击 / 捕捉下回合直接选目标、咒术直接开窗口）与宠物选好的技能格（battleWazaTargetBak）。
   // 原版只记在这一场里；这里存进 localStorage（sa.battle.<角色名>），下一场战斗也沿用
   private mem = { lastButton: "attack", petSkill: -1 };
@@ -1522,7 +1523,7 @@ export class BattleScreen {
     if (this.magicItem) this.magicTarget(this.magicItem);
     else if (this.itemPick) this.itemTarget(this.itemPick);
     else if (this.selecting) this.selectTarget();
-    if (this.itemMenu) this.itemList();
+    else if (this.itemMenu) this.itemList();
     if (this.magicMenu) this.magicWindow();
     if (this.petChange) this.petChangeWindow();
   }
@@ -1688,16 +1689,23 @@ export class BattleScreen {
     this.afterPlayer("magic");
   }
 
-  /** 战斗中的道具选单：列出能在战斗中用的回复道具，点一下对自己使用（单人战斗没有其他队友）；右键关闭 */
+  /** 与背包共用三页槽位，按原格号提交。取消选目标时保留当前页。 */
   private itemList() {
     const ui = this.host.ui;
     if (ui.mouse.rightClicked) { this.itemMenu = false; return; }
-    const list = battleItems(this.host.inventory());
+    const first = EQUIP_SLOTS + this.itemPage * 15;
+    const list = battleItems(this.host.inventory()).filter(it => it.slot >= first && it.slot < first + 15);
     const w = 4, h = Math.max(2, Math.ceil((list.length * 22 + 50) / 48)), x = 520, y = 120;
     ui.window(x, y, w, h, "bitem-wnd");
-    ui.text(x + 20, y + 16, "使用道具：", FONT.YELLOW);
-    if (list.length === 0) ui.text(x + 20, y + 44, "没有可以使用的道具。", FONT.WHITE);
-    list.slice(0, 10).forEach((it, i) => {
+    ui.text(x + 20, y + 16, "使用道具", FONT.YELLOW);
+    for (let page = 0; page < 3; page++) {
+      const active = page === this.itemPage;
+      if (ui.text(x + 92 + page * 51, y + 16, "第" + (page + 1) + "页", active ? FONT.AQUA : FONT.WHITE, "bitem-page-" + page)) {
+        this.itemPage = page;
+      }
+    }
+    if (list.length === 0) ui.text(x + 20, y + 44, "本页没有可用的道具。", FONT.WHITE);
+    list.forEach((it, i) => {
       const label = it.pile > 1 ? `${it.name} ×${it.pile}` : it.name;
       if (ui.text(x + 20, y + 44 + i * 22, label, FONT.WHITE, `bitem-${it.slot}`)) {
         this.itemMenu = false; this.lastButton = "item";
