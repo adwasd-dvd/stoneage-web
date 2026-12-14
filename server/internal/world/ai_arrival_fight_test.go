@@ -58,9 +58,35 @@ func testArrivalCombat(t *testing.T, companionLevel int, id string, sampled bool
 			return
 		}
 		run.patrolEncounter, run.catch = area, true
+		resolveCapture := func(turnLimit int, allowRetry bool) bool {
+			t.Helper()
+			ft := e.fight
+			slot, before, attempts := e.pets.free(), e.pets.freeCount(), run.huntAttempts
+			for i := 0; i < turnLimit && e.fight != nil; i++ {
+				w.tryResolve(ft.room)
+				if e.fight != nil {
+					w.aiBattleCommands(e)
+				}
+			}
+			if allowRetry && !run.huntCaught {
+				if e.fight != nil || run.huntAttempts-attempts != 4 || e.pets.freeCount() != before {
+					t.Errorf("expected four misses and exit without credit, fighting=%t attempts=%d caught=%t free=%d", e.fight != nil, run.huntAttempts, run.huntCaught, e.pets.freeCount())
+				}
+				return e.fight == nil
+			}
+			if caught := w.petAt(e, slot); caught == nil || caught.Level != 1 || caught.Name != run.arrival.pet {
+				t.Errorf("expected a newly captured level 1 %s in slot %d", run.arrival.pet, slot)
+			}
+			if !run.arrival.done(w, e, run) || run.huntAttempts <= attempts || e.pets.freeCount() != before-1 {
+				t.Errorf("capture result %+v attempts %d, pet slots %d", run.huntCaught, run.huntAttempts, e.pets.freeCount())
+			}
+			return false
+		}
 		if sampled {
-			// Keep the entire first matching roll, including its original levels and HP.
+			// Keep the entire matching roll, including its original levels and HP.
 			rng := rand.New(rand.NewPCG(763, uint64(area.Index)))
+			encounters := 0
+		rolls:
 			for range 8192 {
 				specs := battle.PickEnemies(game.Battle, area, rng, w.encounterCharacter(e))
 				hasBaby, hasOther := false, false
@@ -79,27 +105,33 @@ func testArrivalCombat(t *testing.T, companionLevel int, id string, sampled bool
 					spec.DropRate = w.Rules.DropRate
 					foes[i] = battle.NewEnemy(spec, battle.EnemySlot(i), game.Battle.Skills, rng)
 				}
+				// Continue the seeded roll through combat and settlement.
+				w.rnd = rng
 				w.startBattleEncounter(e, foes, nil, nil, area)
 				ft := e.fight
 				w.aiBattleCommands(e)
-				if run.huntSightings != 1 || ft.petCmd == nil || ft.petCmd.Kind != battle.Guard {
+				encounters++
+				if run.huntBattles != encounters || run.huntSightings != encounters || ft.petCmd == nil || ft.petCmd.Kind != battle.Guard {
 					t.Errorf("sightings %d pet command %+v", run.huntSightings, ft.petCmd)
 				}
-				if !hasOther {
-					if ft.cmd == nil || ft.cmd.Kind != battle.Capture || !run.huntTarget(ft.b.F[ft.cmd.Target]) {
-						t.Errorf("expected direct capture, got %+v", ft.cmd)
-					}
-					return
+				want := battle.Capture
+				if hasOther {
+					want = battle.Attack
 				}
 				for _, foe := range foes {
-					if ft.cmd != nil && ft.cmd.Kind == battle.Attack && ft.cmd.Target == foe.Slot && !run.huntTarget(foe) {
+					if ft.cmd != nil && ft.cmd.Kind == want && ft.cmd.Target == foe.Slot && run.huntTarget(foe) == !hasOther {
+						// Only count matching rolls. A failed fight must leave
+						// the slot free and the same hunt ready to try again.
+						if resolveCapture(12, encounters < 12) {
+							continue rolls
+						}
 						return
 					}
 				}
-				t.Errorf("expected attack on unrelated enemy, got %+v", ft.cmd)
+				t.Errorf("expected %v on matching slot, got %+v", want, ft.cmd)
 				return
 			}
-			t.Error("no matching encounter sampled")
+			t.Errorf("sampling exhausted after %d matching fights", encounters)
 			return
 		}
 		baby := enemyFighter(w, game.Battle.Enemies[enemyID], 1, battle.EnemySlot(0))
@@ -149,24 +181,12 @@ func testArrivalCombat(t *testing.T, companionLevel int, id string, sampled bool
 			check(battle.Escape)
 			run.patrolEncounter = area
 		}
-		slot, before := e.pets.free(), e.pets.freeCount()
 		check(battle.Capture)
 		if ft.cmd == nil || (ft.cmd.Target != baby.Slot && (companionLevel != 1 || ft.cmd.Target != other.Slot)) {
 			t.Errorf("expected a matching baby, got %+v", ft.cmd)
 			return
 		}
-		for i := 0; i < 4 && e.fight != nil; i++ {
-			w.tryResolve(ft.room)
-			if e.fight != nil {
-				w.aiBattleCommands(e)
-			}
-		}
-		if caught := w.petAt(e, slot); caught == nil || caught.Level != 1 || caught.Name != run.arrival.pet {
-			t.Errorf("expected a newly captured level 1 %s in slot %d", run.arrival.pet, slot)
-		}
-		if !run.huntCaught || run.huntAttempts == 0 || e.pets.freeCount() != before-1 {
-			t.Errorf("capture result %+v attempts %d, pet slots %d", run.huntCaught, run.huntAttempts, e.pets.freeCount())
-		}
+		resolveCapture(4, false)
 	})
 }
 
