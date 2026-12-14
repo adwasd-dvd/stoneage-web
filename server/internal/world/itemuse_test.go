@@ -308,3 +308,42 @@ func TestMetamo(t *testing.T) {
 		t.Error("应说变身失效了")
 	}
 }
+
+func TestProfessionPointItem(t *testing.T) {
+	w, db, g := setup(t)
+	def := g.Items[24161]
+	if def == nil || def.UseFunc != "ITEM_AddPRSkillPoint" || def.Argument != "5" {
+		t.Fatal("expected skill point item 24161 (+5)")
+	}
+	c, cl := petOwner(t, w, db, "pointitem", 10, 60)
+	id := int(c.ID)
+	slot := bagSlot(w, id, def)
+	w.ItemUse(id, slot, 0)
+	w.Do(func() {
+		e := w.players[id]
+		if e.inv[slot] == nil || e.char.ProfessionPoints != 0 {
+			t.Error("unemployed character spent the item or gained points")
+		}
+		e.char.Profession, e.char.ProfessionPoints = professionFighter, 2
+		for _, arg := range []string{"", "5x", "0", "-1", "9223372036854775807"} {
+			w.useProfessionPoints(e, slot, arg)
+			if e.inv[slot] == nil || e.char.ProfessionPoints != 2 {
+				t.Errorf("invalid argument %q changed state", arg)
+			}
+		}
+	})
+	cl.take()
+	w.ItemUse(id, slot, 0)
+	w.ItemUse(id, slot, 0)
+	if strings.Count(fmtMsgs(cl.take()), "增加5点职业技能点数。") != 1 {
+		t.Error("expected one +5 message")
+	}
+	flushSaves(w)
+	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.ProfessionPoints != 7 || parseInventory(saved.Items)[slot] != nil {
+		t.Error("expected +5 and one item consumed after reload")
+	}
+}
