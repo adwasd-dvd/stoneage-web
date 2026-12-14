@@ -678,7 +678,7 @@ func (w *World) metamo(e *entity, pet *Pet, secs int) bool {
 		e.metamo = nil
 		w.sysMsg(e, "变回自己！", colorYellow)
 	} else {
-		e.metamo = &metamoState{sprite: pet.Sprite, until: w.now().Add(time.Duration(secs) * time.Second), body: e.inv[data.SlotBody]}
+		e.metamo = &metamoState{sprite: w.petSprite(pet), until: w.now().Add(time.Duration(secs) * time.Second), body: e.inv[data.SlotBody]}
 		w.sysMsg(e, "变身成"+pet.Name+"！", colorYellow)
 	}
 	w.updateSprite(e)

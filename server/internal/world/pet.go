@@ -296,7 +296,7 @@ func (w *World) petFighter(e *entity, idx, slot int) *battle.Fighter {
 	for i := range attr {
 		attr[i] = max(0, min(100, p.Attr[i]+attr[i]))
 	}
-	f := &battle.Fighter{Slot: slot, Name: p.displayName(), Sprite: p.Sprite, Level: p.Level,
+	f := &battle.Fighter{Slot: slot, Name: p.displayName(), Sprite: w.petSprite(p), Level: p.Level,
 		HP: max(0, min(p.HP, d.HP)), MaxHP: d.HP, Atk: d.Atk, Def: d.Def, Quick: d.Quick, Attr: attr, Parry: d.Parry, Sequence: d.Sequence,
 		PhysicalEquipment: d.PhysicalEquipment,
 		Base:              [4]float64{float64(p.Vital), float64(p.Str), float64(p.Tgh), float64(p.Dex)},
@@ -338,14 +338,14 @@ func (w *World) petInfo(e *entity, i int) proto.PetInfo {
 	if w.game.Battle != nil {
 		next = max(0, w.game.Battle.NextLevelExp(p.Level))
 	}
-	info := proto.PetInfo{Slot: i, Name: p.Name, FreeName: p.FreeName, Sprite: p.Sprite, Level: p.Level, Exp: p.Exp,
+	info := proto.PetInfo{Slot: i, Name: p.Name, FreeName: p.FreeName, Sprite: w.petSprite(p), Level: p.Level, Exp: p.Exp,
 		NextExp: next, HP: max(0, min(p.HP, d.HP)), MaxHp: d.HP, Atk: d.Atk, Def: d.Def, Agi: d.Quick,
 		Loyalty: w.petLoyalty(e, p), Attrs: p.Attr[:], Trans: p.Trans, MaxSkill: p.Slot, Skills: []proto.PetSkill{},
 		State: e.pets.state(i), CanRename: (p.Owner == 0 || p.Owner == e.char.ID) && !p.Guard, Items: w.petItems(p), Guard: p.Guard,
 		Ext: w.petExt(p), RideInfo: w.rideInfo(e, p),
 
 		// 骑乘钮：这个角色骑得上这只宠物才出现（原客户端按自己的人物与骑宠对照表决定；四色老虎要同色、证书骑宠要学过）
-		Rideable: e.pets.Ride == i || w.mountSprite(e, p.Sprite) != 0}
+		Rideable: e.pets.Ride == i || w.mountSprite(e, w.petSprite(p)) != 0}
 	if p.Fused > 0 {
 		info.Fused = true // 融合宠与宠物蛋（#584）
 	}

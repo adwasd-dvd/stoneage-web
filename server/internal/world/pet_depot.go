@@ -237,7 +237,7 @@ func (w *World) PetDepotView(charID int) {
 		add := func(kind string, p *Pet) {
 			hp := max(0, p.HP)
 			maxHP := w.petMaxHP(p)
-			msg.Pets = append(msg.Pets, proto.DepotPet{Kind: kind, Name: p.displayName(), Sprite: p.Sprite, Level: p.Level,
+			msg.Pets = append(msg.Pets, proto.DepotPet{Kind: kind, Name: p.displayName(), Sprite: w.petSprite(p), Level: p.Level,
 				HP: min(hp, maxHP), MaxHp: maxHP, Trans: p.Trans})
 		}
 		if _, pets, err := w.loadPetDepot(e); err == nil {

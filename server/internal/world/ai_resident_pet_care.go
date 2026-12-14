@@ -106,7 +106,7 @@ func (w *World) residentRideLicencePet(e *entity, def *data.ItemDef) *Pet {
 	probe.pets = &bag
 	for _, pet := range e.pets.Pets {
 		if pet != nil && pet.Trans == 0 && !pet.Away &&
-			w.mountSprite(e, pet.Sprite) == 0 && w.mountSprite(&probe, pet.Sprite) != 0 {
+			w.mountSprite(e, w.petSprite(pet)) == 0 && w.mountSprite(&probe, w.petSprite(pet)) != 0 {
 			return pet
 		}
 	}

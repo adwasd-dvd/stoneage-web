@@ -278,7 +278,7 @@ func (w *World) vendorEntries(s *entity) []proto.VendorEntry {
 			if p == nil {
 				continue
 			}
-			x.Name, x.Level, x.Sprite = p.Name, p.Level, p.Sprite
+			x.Name, x.Level, x.Sprite = p.Name, p.Level, w.petSprite(p)
 			if p.FreeName != "" {
 				x.Name = p.FreeName + "（" + p.Name + "）"
 			}

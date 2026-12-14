@@ -338,7 +338,7 @@ func (w *World) fmDetail(e *entity, f []string) {
 			return
 		}
 		e.client.Send(&proto.FamilyMsg{Text: strings.Join([]string{"S", "D", strconv.Itoa(fmInt(f, 4)), strconv.Itoa(fm.ID),
-			fmEscape(fm.Name), fmEscape(fm.leader().Name), strconv.Itoa(fm.LeaderFace), fmEscape(fm.PetName), fm.PetAttr,
+			fmEscape(fm.Name), fmEscape(fm.leader().Name), strconv.Itoa(fm.LeaderFace), fmEscape(fm.PetName), w.familyGuardDisplay(fm),
 			strconv.Itoa(fm.joinNum()), strconv.Itoa(b2i(fm.Accept)), fmEscape(fm.Rule), strconv.Itoa(fm.Sprite), "0"}, "|")})
 	case "D2":
 		fm, _, m := w.fmOf(e)
