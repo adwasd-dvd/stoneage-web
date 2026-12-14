@@ -28,11 +28,20 @@ type residentDeferredHunt struct {
 const goldCaptureScriptID = "assa-e52e9359865f"
 
 func residentCaptureMinimumSlots(r *aiResident) int {
-	if run := r.script; run != nil && (run.entryID == residentCaptureScript.ID ||
-		run.entryID == goldCaptureScriptID && run.catch && run.catchNames == "斑尼迪克" && run.catchLevel == 1) {
+	if r.script != nil && r.script.entryID == residentCaptureScript.ID {
 		return 1
 	}
 	return 2
+}
+
+// Only selection and capture of the scripted target may use the final
+// slot. An accepted commission can coexist with this run.
+func residentDirectedCaptureMinimumSlots(r *aiResident) int {
+	if run := r.script; run != nil && run.entryID == goldCaptureScriptID &&
+		run.catch && run.catchNames == "斑尼迪克" && run.catchLevel == 1 {
+		return 1
+	}
+	return residentCaptureMinimumSlots(r)
 }
 
 func (w *World) residentCaptureScriptReady(e *entity) bool {

@@ -539,7 +539,7 @@ func (w *World) residentCaptureCommand(e *entity, player *battle.Fighter) *battl
 	if ft.room.pvp || ft.room.npc != nil || ft.room.onEnd != nil || len(ft.room.members) != 1 ||
 		(e.floor != fishingOutskirts && !w.aiActors.adaptiveTraining) || r.returning ||
 		player.HP*2 < player.MaxHP || e.pets.freeCount() == 0 ||
-		!replacing && e.pets.freeCount() < residentCaptureMinimumSlots(r) {
+		!replacing && e.pets.freeCount() < residentDirectedCaptureMinimumSlots(r) {
 		return nil
 	}
 	target := -1
