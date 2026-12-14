@@ -549,8 +549,6 @@ func TestResidentGoldCaptureUsesNativeRouteAndProtectsScriptTarget(t *testing.T)
 		}
 		// A wild encounter without the requested species must leave the last
 		// slot available for the next encounter on the same script.
-		// Start healthy so random food drops cannot trigger recovery in the next fight.
-		e.char.HP, e.char.MP = w.maxHPMP(e)
 		run, roster := p.resident.script, e.pets.Pets
 		stray := enemyFighter(w, strayEnemy, 1, battle.EnemySlot(0))
 		if stray.Name == run.catchNames || !stray.Seed.Capture || !w.canCapture(e, stray) {
@@ -558,6 +556,7 @@ func TestResidentGoldCaptureUsesNativeRouteAndProtectsScriptTarget(t *testing.T)
 			return
 		}
 		stray.HP = 1
+		stray.Drops = nil // Random meat drops can trigger recovery instead of targeting in the next fight.
 		w.startBattleEncounter(e, []*battle.Fighter{stray}, nil, nil, area)
 		miss := e.fight
 		if miss == nil {
