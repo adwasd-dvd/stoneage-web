@@ -1,13 +1,15 @@
 package world
 
 import (
+	"slices"
+
 	"sa/server/internal/activities"
 )
 
 // The old navigation programs often end at the hunting spot. Space for
 // what a human does next is advice, not an extra resident travel condition.
 func playerScriptRequirements(e *entity, p *activities.Script) activities.ContractRequires {
-	req := p.Requirements()
+	req := departureRequirements(e, p)
 	if e.aiActor != nil || p.Contract == nil {
 		return req
 	}
@@ -44,4 +46,17 @@ func (d residentTrainingDestination) withoutSpaceAdvice() residentTrainingDestin
 	r.MinFreeBag = 0
 	d.script = &r
 	return d
+}
+
+// The legacy Gold flight script exits immediately with a carried target.
+// Otherwise it spends a ticket before enabling capture beyond a branch,
+// outside the straight-line prefix checked by InferSpace.
+func departureRequirements(e *entity, p *activities.Script) activities.ContractRequires {
+	req := p.Requirements()
+	if p.ID == goldCaptureScriptID && (e.pets == nil || !slices.ContainsFunc(e.pets.Pets[:], func(pet *Pet) bool {
+		return pet != nil && pet.Name == "斑尼迪克"
+	})) {
+		req.FreePetSlots = max(1, req.FreePetSlots)
+	}
+	return req
 }

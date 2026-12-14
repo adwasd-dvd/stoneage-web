@@ -100,3 +100,36 @@ func TestImportedSpaceLegacy(t *testing.T) {
 		t.Error("optional steps required")
 	}
 }
+
+func TestImportedSpaceGoldCapture(t *testing.T) {
+	p := &activities.Script{ID: "assa-e52e9359865f"}
+	target := &Pet{Name: "斑尼迪克"}
+	e := &entity{pets: &petBag{Pool: []*Pet{target}}}
+	if playerScriptRequirements(e, p).FreePetSlots != 1 {
+		t.Fatal("a stored pet cannot satisfy the carried-pet branch")
+	}
+	e.pets.Pool = nil
+	e.pets.Pets[0] = target
+	if playerScriptRequirements(e, p).FreePetSlots != 0 {
+		t.Fatal("the script exits without capturing when the target is already carried")
+	}
+}
+
+func TestResidentGoldCaptureSlotReserve(t *testing.T) {
+	run := &residentScriptRun{entryID: goldCaptureScriptID, catchNames: "斑尼迪克", catchLevel: 1}
+	r := &aiResident{script: run}
+	if residentDirectedCaptureMinimumSlots(r) != 2 {
+		t.Fatal("travel must keep the opportunistic capture reserve")
+	}
+	run.catch = true
+	if residentCaptureMinimumSlots(r) != 2 {
+		t.Fatal("a concurrent commission must not take the last slot")
+	}
+	if residentDirectedCaptureMinimumSlots(r) != 1 {
+		t.Fatal("the directed catch should use the last free slot")
+	}
+	run.entryID = "another-script"
+	if residentDirectedCaptureMinimumSlots(r) != 2 {
+		t.Fatal("a matching species alone must not relax the reserve")
+	}
+}

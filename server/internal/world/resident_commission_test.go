@@ -335,6 +335,17 @@ func TestCommissionProtectsTargetInMixedEncounter(t *testing.T) {
 			if cmd := e.fight.cmd; cmd == nil || cmd.Target != other.Slot || cmd.Kind != battle.Attack {
 				t.Errorf("expected attack on other enemy, got %+v", cmd)
 			}
+			p.resident.script = &residentScriptRun{entryID: goldCaptureScriptID, catch: true, catchLevel: 1, catchNames: "斑尼迪克"}
+			player := e.fight.b.F[e.fight.slot]
+			if w.residentCommissionCaptureTarget(e, player) != target.Slot {
+				t.Error("expected an eligible commission target before filling the roster")
+			}
+			for e.pets.freeCount() > 1 {
+				e.pets.Pets[e.pets.free()] = &Pet{Name: "布克布克"}
+			}
+			if w.residentCommissionCaptureTarget(e, player) >= 0 {
+				t.Error("the commission must leave the final slot for the directed catch")
+			}
 			return
 		}
 		t.Error("missing native Wuli enemy")

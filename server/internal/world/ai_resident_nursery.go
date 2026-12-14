@@ -284,7 +284,7 @@ func (w *World) residentBabyTarget(e *entity, player *battle.Fighter) int {
 	r, ft := e.aiActor.resident, e.fight
 	if !w.aiActors.adaptiveTraining || r.returning || ft.room.pvp ||
 		ft.room.npc != nil || ft.room.onEnd != nil || len(ft.room.members) != 1 ||
-		player.HP*2 < player.MaxHP || e.pets.freeCount() < residentCaptureMinimumSlots(r) {
+		player.HP*2 < player.MaxHP || e.pets.freeCount() < residentDirectedCaptureMinimumSlots(r) {
 		return -1
 	}
 	if ft.babyCaptureAttempts >= 4 && (r.script == nil || r.script.entryID != residentCaptureScript.ID) {

@@ -506,6 +506,24 @@ func TestResidentGoldCaptureUsesNativeRouteAndProtectsScriptTarget(t *testing.T)
 			return
 		}
 		e.inv[data.EquipSlots+1] = w.newItem(game.Items[20259])
+		spare := e.pets.free()
+		if spare < 0 {
+			t.Error("expected room for the capture fixture")
+			return
+		}
+		for i, pet := range e.pets.Pets {
+			if pet == nil {
+				e.pets.Pets[i] = w.petFromEnemy(game.Battle.Enemies[95])
+				e.pets.Pets[i].Owner = e.char.ID
+			}
+		}
+		before := e.pets.Pets
+		if msg := w.assignResidentScript(e, program.ID); !strings.Contains(msg, "空位") || p.resident.script != nil ||
+			!w.hasItem(e, 20148) || !w.hasItem(e, 20259) || e.pets.Pets != before {
+			t.Errorf("full roster must block departure without spending items or moving pets: %q", msg)
+			return
+		}
+		e.pets.Pets[spare] = nil
 		now := w.now()
 		w.now = func() time.Time { return now }
 		w.Rules.EncounterRate = 0
@@ -556,7 +574,12 @@ func TestResidentGoldCaptureUsesNativeRouteAndProtectsScriptTarget(t *testing.T)
 			}
 			w.aiBattleCommands(e)
 		}
-		if w.hasItem(e, 20259) || residentScriptPetCounts(e)["斑尼迪克"] != 1 {
+		for i, pet := range before {
+			if i != spare && e.pets.Pets[i] != pet {
+				t.Errorf("capture replaced the existing pet in slot %d", i)
+			}
+		}
+		if w.hasItem(e, 20259) || residentScriptPetCounts(e)["斑尼迪克"] != 1 || e.pets.free() >= 0 {
 			t.Error("the real capture should add the pet and consume the required ring")
 		}
 	})
