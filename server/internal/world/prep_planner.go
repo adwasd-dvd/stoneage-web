@@ -75,13 +75,14 @@ type prepTrip struct {
 // residentPrepTrip is a resident's trip in progress: it flew to buy the item
 // and flies home once it holds it.
 type residentPrepTrip struct {
-	after   *residentActivityReturn
-	limit   int
-	ordered bool
-	village *aiResidentCircuit
-	item    activities.ContractItem
-	need    int
-	until   time.Time
+	freightResume *residentWorkResume
+	after         *residentActivityReturn
+	limit         int
+	ordered       bool
+	village       *aiResidentCircuit
+	item          activities.ContractItem
+	need          int
+	until         time.Time
 }
 
 // residentEarnGoal is "earn the gold" as a quest's prerequisite goal: the
@@ -441,7 +442,9 @@ func (w *World) stepResidentPrepTrip(e *entity) bool {
 		remedy, ok := w.itemRemedy(e, s, src)
 		if ok && remedy.kind == remedyBuy && !t.ordered && remedy.gold <= t.limit && remedy.count == t.need-have {
 			t.ordered = true
-			if w.holdResidentSupply(e, []supplyLine{remedy.supplyLine()}, "跨村采购 · "+remedy.describe(), nil, nil) {
+			line := remedy.supplyLine()
+			line.freightResume = t.freightResume
+			if w.holdResidentSupply(e, []supplyLine{line}, "跨村采购 · "+remedy.describe(), nil, nil) {
 				return true
 			}
 		}
@@ -506,6 +509,7 @@ func (w *World) startQuestTrip(e *entity, p *activities.Script, id string, remed
 		trip.after = next
 	} else if run := r.sharedAssist; run != nil && run.care == careSupply {
 		next.fare = &remedy
+		next.freightResume = run.task.care.supply.lines[0].freightResume
 		run.afterSupply = next
 	}
 	return true
@@ -514,7 +518,15 @@ func (w *World) startQuestTrip(e *entity, p *activities.Script, id string, remed
 // Buying the two feathers is not yet a successful shopping trip. Never
 // reorder them or spend more on the item when the quote has changed.
 func (w *World) flyForSuppliedTrip(e *entity, next *residentActivityReturn) {
+	// The fare and foreign order must belong to the same funded request,
+	// even when the normal trial cooldown lapses between the two shops.
 	orig := next.fare
+	if res := next.freightResume; res != nil {
+		l := e.aiActor.resident.workLedger
+		if l == nil || l.Resume != res || w.aiActors.scripts[res.Bid.Script] != next.program || !w.freightFundedResume(e, next.program) {
+			return
+		}
+	}
 	r := e.aiActor.resident
 	if e.party != nil || r.prepTrip != nil || r.circuit != orig.trip.home || !onCircuit(r.circuit, e.floor) {
 		return
@@ -536,6 +548,9 @@ func (w *World) flyForSuppliedTrip(e *entity, next *residentActivityReturn) {
 		return
 	}
 	if w.prepareResidentScript(e, next.program, remedy) && r.prepTrip != nil {
+		if next.freightResume != nil {
+			r.prepTrip.freightResume = next.freightResume
+		}
 		next.fare = nil
 		r.prepTrip.after = next
 	}

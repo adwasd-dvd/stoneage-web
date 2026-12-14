@@ -136,12 +136,13 @@ func (w *World) startResidentActivityScript(e *entity, program *activities.Scrip
 // A paid preparation belongs to the quest that requested it. Offer that
 // quest one fresh readiness check, never a second shopping trip.
 type residentActivityReturn struct {
-	origin  int
-	fare    *residentScriptRemedy // outbound quote, cleared before flight
-	entity  *entity
-	program *activities.Script
-	id      string
-	until   time.Time
+	freightResume *residentWorkResume
+	origin        int
+	fare          *residentScriptRemedy // outbound quote, cleared before flight
+	entity        *entity
+	program       *activities.Script
+	id            string
+	until         time.Time
 }
 
 func (w *World) resumeSuppliedActivity(e *entity) {

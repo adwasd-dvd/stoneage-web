@@ -1,0 +1,123 @@
+package world
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	"sa/server/internal/activities"
+)
+
+func TestResidentFreightFundsFlight(t *testing.T) {
+	for _, mode := range []string{"complete", "expired", "manual"} {
+		t.Run(mode, func(t *testing.T) { testFreightFundsFlight(t, mode) })
+	}
+}
+func testFreightFundsFlight(t *testing.T, mode string) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, p := ledgerResident(t, w, "on")
+		*now = time.Unix(saEra+3700, 0)
+		w.EnableResidentPacing()
+		w.aiActors.scripts[residentFreightScript.ID] = &residentFreightScript
+		r := e.aiActor.resident
+		r.circuit = w.fishingResidentCircuit()
+		r.nextGearSupply = now.Add(time.Hour)
+		e.inv = &inventory{}
+		const initial = 7000
+		e.char.Gold, e.noenemy = initial, 1
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		item := activities.ContractItem{Name: "feather:3000", Count: 1}
+		price := w.residentFeatherOffer(e, e.floor, item.Name, 100000).good.price
+		p.Title, p.Category, p.Floor = "飞往加加村", "任务", e.floor
+		p.Code = [][]string{{"useitem", item.Name}, {"delay", "30000"}, {"end"}}
+		p.Contract = contractProgram(e, activities.ContractRequires{Items: []activities.ContractItem{item}}).Contract
+		w.aiActors.scriptStarts = map[int][]residentScriptEntry{e.floor: {{program: p, anchor: activities.Point{e.x, e.y}, trial: true}}}
+		w.observeResidentWorkLedger(e)
+		bid := residentBid{Goal: "script", Script: p.ID}
+		r.intent = residentIntent{Goal: "script", Ranking: &[13]residentBid{bid}, Until: now.Add(time.Minute)}
+		if w.runResidentScoredAction(e, bid) {
+			t.Fatal("started without fare")
+		}
+		w.observeResidentWorkLedger(e)
+		l := r.workLedger
+		b := l.block("script:" + p.ID)
+		if b == nil || b.Filler == nil || b.Filler.Bid.Goal != "freight" {
+			t.Fatalf("missing freight bid: %+v intent=%s", b, r.intent.Goal)
+		}
+		if mode == "manual" {
+			w.startResidentScript(e, &residentFreightScript)
+			if r.script.freightParent != "" {
+				t.Fatal("manual freight inherited a pending order")
+			}
+			return
+		}
+		expired := false
+		start := *now
+		var changes []int
+		var funded, bought time.Duration
+		checked := false
+		for range 1800 {
+			old, floor := e.char.Gold, e.floor
+			*now = now.Add(time.Second)
+			e.stepTokens = 2
+			w.stepAIActors(*now, true, true, false)
+			if mode == "expired" && checked && r.sharedAssist != nil && r.sharedAssist.care == careSupply && !expired {
+				r.intent.Until = *now
+				expired = true
+			}
+			if expired && r.sharedAssist == nil {
+				if bought != 0 || e.char.Gold != 11336 || w.contractItemCount(e, item) != 0 {
+					t.Fatal("expired purchase charged")
+				}
+				return
+			}
+			if !checked && w.freightFundedResume(e, p) {
+				checked = true
+				other := *p
+				other.ID = "different"
+				if w.freightFundedResume(e, &other) {
+					t.Fatal("unrelated program")
+				}
+				r.nextScriptTrial = r.nextScriptTrial.Add(time.Second)
+				if w.freightFundedResume(e, p) {
+					t.Fatal("new cooldown")
+				}
+				r.nextScriptTrial = r.nextScriptTrial.Add(-time.Second)
+				deadline := l.Resume.Deadline
+				l.Resume.Deadline = *now
+				if w.freightFundedResume(e, p) {
+					t.Fatal("expired resume")
+				}
+				l.Resume.Deadline = deadline
+			}
+			if e.char.Gold < w.residentProtectedGold(e) {
+				t.Fatal("spent protected cash")
+			}
+			if e.char.Gold != old {
+				changes = append(changes, e.char.Gold-old)
+				if funded == 0 && e.char.Gold >= price+w.residentProtectedGold(e) {
+					funded = now.Sub(start)
+				}
+				if old-e.char.Gold == price {
+					bought = now.Sub(start)
+				}
+			}
+			if e.char.Gold != old || e.floor != floor {
+				t.Logf("%s floor=%d gold=%d delta=%d goal=%s cargo=%d reserve=%d", now.Sub(start), e.floor, e.char.Gold, e.char.Gold-old, e.aiActor.goal, r.freightAccount.Cargo, w.residentCashReserve(e))
+			}
+			if e.floor == 3000 {
+				break
+			}
+		}
+		t.Logf("funded=%s bought=%s flight/stop=%s changes=%v", funded, bought, now.Sub(start), changes)
+		if mode != "complete" || !checked || e.floor != 3000 || residentHasFreight(e) || r.freightAccount.Cargo != 0 || price != 7500 ||
+			!slices.Equal(changes, []int{-2000, -352, 3520, -352, 3520, -price}) ||
+			w.contractItemCount(e, item) != 0 || !historyHas(e, "脚本开始", p.Title) || w.aiActors.workLedgerStats.Resumed != 1 {
+			t.Errorf("expected a settled round trip and one funded flight: floor=%d gold=%d goal=%s resumed=%d", e.floor, e.char.Gold, e.aiActor.goal, w.aiActors.workLedgerStats.Resumed)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}

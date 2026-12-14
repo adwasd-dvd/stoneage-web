@@ -154,7 +154,8 @@ type residentWorkFrame struct {
 
 // residentWorkResume is a popped frame waiting to be picked up again.
 type residentWorkResume struct {
-	materialTrip string
+	freightFunded bool
+	materialTrip  string
 	// Only the cooldown in force when the gap closed can be bypassed.
 	// Like lastScriptUntil, this is local to the running world.
 	gapCooldown, gapTrial time.Time
@@ -1158,6 +1159,16 @@ func (w *World) noteResidentWorkScriptEnd(e *entity, run *residentScriptRun, rea
 	// Blocked goals (phase 2): success clears a block; a classified pause or
 	// a defeat blocks the work with a growing retry time.
 	work := strings.HasPrefix(key, "quest:") || x != nil || w.aiActors.scripts[run.entryID] != nil
+	// A successful delivery can fund a previously selected script even
+	// after its initial ten-minute retry. Only this delivery's cooldown
+	// may be borrowed, and only once the cargo has actually settled.
+	if complete && useful && run.freightParent != "" && run.entryID == residentFreightScript.ID && run.freightResult != nil && *run.freightResult > 0 {
+		b := l.block(run.freightParent)
+		if b != nil && b.Reason == residentBlockGold && now.Before(b.earnStartUntil) && !run.entryAt.Before(b.At) &&
+			run.entryGold < b.NeedGold && e.char.Gold >= b.NeedGold {
+			b.freightFunded = true
+		}
+	}
 	switch {
 	case complete && useful:
 		w.clearResidentWorkBlock(e, l, key, now)

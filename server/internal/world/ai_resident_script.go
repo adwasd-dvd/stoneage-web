@@ -137,6 +137,7 @@ type residentScriptRun struct {
 	storedPets                 int
 	entryGold                  int
 	freightResult              *int
+	freightParent              string
 	freightPickupPaused        bool
 	huntAnchor                 aiWaypoint
 	huntCaught                 bool

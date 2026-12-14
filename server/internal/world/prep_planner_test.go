@@ -413,7 +413,7 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 // Start the contract once. All subsequent choices, including the return
 // from the foreign shop, must be made by the resident controller.
 func TestResidentTripReturnsToContract(t *testing.T) {
-	for _, mode := range []string{"normal", "threeSlots", "indoor", "price", "missingFare", "bothHeld"} {
+	for _, mode := range []string{"normal", "threeSlots", "indoor", "price", "missingFare", "bothHeld", "replaced", "expiredAtShop"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, game := setup(t)
 			w.Do(func() {
@@ -459,6 +459,15 @@ func TestResidentTripReturnsToContract(t *testing.T) {
 				clock := w.now
 				defer func() { w.now = clock }()
 				w.now = func() time.Time { return now }
+				var funded *residentWorkResume
+				if mode == "replaced" || mode == "expiredAtShop" {
+					w.EnableResidentWorkLedger("on")
+					bid := residentBid{Goal: "script", Script: prog.ID}
+					r.intent = residentIntent{Goal: "script", Ranking: &[13]residentBid{bid}, Until: now.Add(30 * time.Minute)}
+					r.lastScript, r.lastScriptUntil, r.nextScriptTrial = residentFreightScript.ID, now.Add(20*time.Minute), now.Add(4*time.Minute)
+					funded = &residentWorkResume{Bid: bid, Key: "script:" + prog.ID, Deadline: r.intent.Until, gapTrial: r.nextScriptTrial, gapCooldown: r.lastScriptUntil, freightFunded: true}
+					w.ensureResidentWorkLedger(e).Resume = funded
+				}
 				if !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: prog.ID}) {
 					t.Error("not started")
 					return
@@ -480,6 +489,31 @@ func TestResidentTripReturnsToContract(t *testing.T) {
 							}
 						}
 					}
+					if funded != nil && r.afterSupply != nil && !visited {
+						if r.afterSupply.freightResume != funded {
+							t.Error("lost fare authorization")
+							return
+						}
+						if mode == "replaced" {
+							other := *funded
+							r.workLedger.Resume = &other
+							w.stepAIResident(e)
+							if e.floor != origin || e.char.Gold != 90500 || r.prepTrip != nil {
+								t.Error("replaced request flew")
+							}
+							return
+						}
+						r.nextScriptTrial = now.Add(time.Second)
+						funded.gapTrial = r.nextScriptTrial
+						now = r.nextScriptTrial
+						w.stepAIResident(e)
+						if r.prepTrip == nil || r.prepTrip.freightResume != funded {
+							t.Error("lost authorization after cooldown")
+							return
+						}
+						funded.Deadline = now
+						continue
+					}
 					if mode == "missingFare" && r.afterSupply != nil && !visited {
 						e.inv = &inventory{}
 						w.stepAIResident(e)
@@ -497,6 +531,12 @@ func TestResidentTripReturnsToContract(t *testing.T) {
 				}
 				if !visited || e.floor != origin || r.prepTrip != nil || r.afterSupply != nil {
 					t.Errorf("trip not settled visited=%v floor=%d gold=%d goal=%s", visited, e.floor, e.char.Gold, p.goal)
+					return
+				}
+				if mode == "expiredAtShop" {
+					if e.char.Gold != 90500 || w.contractItemCount(e, want) != 0 {
+						t.Error("expired purchase")
+					}
 					return
 				}
 				if mode == "price" {

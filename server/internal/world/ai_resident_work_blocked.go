@@ -74,6 +74,7 @@ func (w *World) residentInterruptedPreparation(e *entity, p *activities.Script) 
 
 // residentWorkBlock is one blocked goal.
 type residentWorkBlock struct {
+	freightFunded  bool
 	earnStartUntil time.Time // selected script awaiting its first purchase
 	materialRetry  *arrivalRetry
 	materialTrip   string
@@ -359,6 +360,7 @@ func (w *World) blockResidentWork(e *entity, key, reason, detail string, need re
 		b = &l.Blocked[len(l.Blocked)-1]
 	}
 	b.earnStartUntil = time.Time{}
+	b.freightFunded = false
 	b.checkpoint, b.materialRetry = nil, nil
 	b.Failures++
 	wait := residentBlockRetry(b.Failures)
@@ -454,6 +456,9 @@ func (w *World) queueResidentGapResume(e *entity, l *residentWorkLedger, frame r
 		r := e.aiActor.resident
 		if b := l.block(frame.Key); b != nil {
 			res.checkpoint = b.checkpoint
+			if b.freightFunded && now.Before(b.earnStartUntil) {
+				res.freightFunded = true
+			}
 			res.materialTrip = b.materialTrip
 		}
 		res.gapCooldown, res.gapTrial = r.lastScriptUntil, r.nextScriptTrial
@@ -766,6 +771,9 @@ func (w *World) applyResidentWorkFiller(e *entity, b *residentWorkBlock, now tim
 	f.Tries++
 	f.NextTry = now.Add(residentBlockFillerGap)
 	ranking := &[13]residentBid{f.Bid}
+	if f.Bid.Goal == "freight" && b.Reason == residentBlockGold && now.Before(b.earnStartUntil) {
+		ranking[0].freightFiller = f
+	}
 	if w.setResidentIntentRanking(e, f.Bid.Goal, f.Bid.Reason, ranking, nil) {
 		e.aiActor.resident.intent.Until = now.Add(residentLedgerResumeIntent)
 	}
