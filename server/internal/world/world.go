@@ -793,6 +793,13 @@ func (w *World) Talk(charID, npcID int) {
 func (w *World) talkNPC(p, n *entity) {
 	dist := max(abs(n.x-p.x), abs(n.y-p.y))
 	switch n.npc.Function {
+	case "Alldoman":
+		if dist == 1 {
+			w.face(p, n)
+			if faceToFace(n, p, 1) {
+				w.sendWindow(p, n, "message", BtnNext, steleFirst, steleOpening)
+			}
+		}
 	case "TownPeople":
 		if dist > 3 {
 			return
