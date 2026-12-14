@@ -106,21 +106,7 @@ func checkMarefiaGrowthPair(t *testing.T, template, priorTransfers int) {
 				total += max(1, v)
 			}
 			total = min(150, total)
-			w.addPet(p, target)
-			w.placeOnFloor(p, king.floor, king.x+1, king.y, 1)
 		})
-		cl.take()
-		w.Talk(id, king.id)
-		win := transWin(t, cl, "和精灵王重聚")
-		w.NpcWindowReply(id, king.id, win.Seq, BtnNext, "")
-		win = transWin(t, cl, "准备好要转生")
-		w.NpcWindowReply(id, king.id, win.Seq, BtnYes, "")
-		win, _ = find[*proto.NpcWindow](cl.take())
-		if win == nil || win.Kind != "petselect" {
-			t.Fatal("expected pet selection")
-		}
-		w.NpcWindowReply(id, king.id, win.Seq, 0, "2")
-		win = transWin(t, cl, "["+target.Name+"]没错吧")
 		// GMSV NPC_PetTransManGetAns gives 79 below 100 and 80 at 100.
 		// With recipient 20/22/14/23 and rolls -2,+2,-1,+2 the bonus
 		// changes the first stat even after integer division.
@@ -146,18 +132,7 @@ func checkMarefiaGrowthPair(t *testing.T, template, priorTransfers int) {
 		if s.before != [4]int{24, 25, 23, 27} || s.raw != raw {
 			t.Fatalf("unexpected level growth: %+v want %v", s, raw)
 		}
-		w.Do(func() {
-			w.rnd = rand.New(rand.NewPCG(816, 4))
-			w.answerNpcWindow(id, king.id, win.Seq, BtnYes, "")
-		})
-		transWin(t, cl, "宠物转生成功了")
-		w.Do(func() {
-			p := w.players[id]
-			s.result = target.Alloc
-			if s.result != expected || target.Level != 1 || target.Trans != priorTransfers+1 || p.pets.Pets[0] != nil || !p.eventNow(71) || w.hasItem(p, 19625) {
-				t.Errorf("settlement %v want %v, level=%d trans=%d event71=%t", s.result, expected, target.Level, target.Trans, p.eventNow(71))
-			}
-		})
+		s.result = settleGrowthSpirit(t, w, cl, id, king, target, priorTransfers, expected)
 		t.Logf("feed=%t %+v reload=%v total=%d", feed, s, saved.Alloc, total)
 		return s
 	}
@@ -347,13 +322,77 @@ func TestMarefiaFullStones(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			w.Enter(row, &fakeClient{})
+			cl = &fakeClient{}
+			w.Enter(row, cl)
 			w.Do(func() {
 				m := w.players[id].pets.Pets[0]
 				if m == nil || m.TempNo != template || m.Level != 79 || m.LimitLevel != 79 || m.Owner != c.ID || m.Alloc != [4]int{50, 50, 50, 50} {
 					t.Error("full spirit did not survive relog")
 				}
 			})
+
+			if t.Failed() {
+				t.FailNow()
+			}
+			prior := 0
+			if template == transPetRebl2 {
+				prior = 1
+			}
+			target := enemyPet(t, w, petEnemy(t, g, 2).ID, 100, c.ID)
+			target.Alloc = [4]int{20, 22, 14, 23}
+			target.Trans = prior
+			target.Rank = 5
+			// npc_transmigration.c caps the sum at 150, while each numerator
+			// still uses 50. Ans = 79 + floor(1.5^5 * 1.3) = 88.
+			// 88 * [130,138,106,142] / 466, then rolls [-2,+2,-1,+2].
+			expected := [4]int{22, 28, 19, 28}
+			settleGrowthSpirit(t, w, cl, id, transNPC(t, w), target, prior, expected)
+			<-w.Leave(id, cl)
+			flushSaves(w)
+			row, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bag := parsePets(row.Pets)
+			saved := bag.Pets[1]
+			if bag.Pets[0] != nil || saved == nil || saved.Owner != c.ID || saved.TempNo != target.TempNo || saved.Alloc != expected || saved.Level != 1 || saved.Trans != prior+1 {
+				t.Fatal("unexpected persisted pet settlement")
+			}
 		})
 	}
+}
+
+func settleGrowthSpirit(t *testing.T, w *World, cl *fakeClient, id int, king *entity, target *Pet, priorTransfers int, expected [4]int) [4]int {
+	t.Helper()
+	w.Do(func() {
+		p := w.players[id]
+		w.addPet(p, target)
+		w.placeOnFloor(p, king.floor, king.x+1, king.y, 1)
+	})
+	cl.take()
+	w.Talk(id, king.id)
+	win := transWin(t, cl, "和精灵王重聚")
+	w.NpcWindowReply(id, king.id, win.Seq, BtnNext, "")
+	win = transWin(t, cl, "准备好要转生")
+	w.NpcWindowReply(id, king.id, win.Seq, BtnYes, "")
+	win, _ = find[*proto.NpcWindow](cl.take())
+	if win == nil || win.Kind != "petselect" {
+		t.Fatal("expected pet selection")
+	}
+	w.NpcWindowReply(id, king.id, win.Seq, 0, "2")
+	win = transWin(t, cl, "["+target.Name+"]没错吧")
+	var result [4]int
+	w.Do(func() {
+		w.rnd = rand.New(rand.NewPCG(816, 4))
+		w.answerNpcWindow(id, king.id, win.Seq, BtnYes, "")
+	})
+	transWin(t, cl, "宠物转生成功了")
+	w.Do(func() {
+		p := w.players[id]
+		result = target.Alloc
+		if result != expected || target.Level != 1 || target.Trans != priorTransfers+1 || p.pets.Pets[0] != nil || !p.eventNow(71) || w.hasItem(p, 19625) {
+			t.Errorf("settlement %v want %v, level=%d trans=%d event71=%t", result, expected, target.Level, target.Trans, p.eventNow(71))
+		}
+	})
+	return result
 }
