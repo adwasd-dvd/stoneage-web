@@ -155,7 +155,7 @@ func (w *World) startResidentActivityScript(e *entity, program *activities.Scrip
 		r.activityFloor = 0
 		r.activityDetour = residentActivityDetour{}
 		w.startResidentScript(e, program)
-		r.script.escapeEncounters = plan.EscapeWild
+		r.script.escapeEncounters = true
 		minutes := plan.RunMinutes
 		if minutes <= 0 {
 			minutes = min(20, max(5, plan.Reward.Minutes+5))

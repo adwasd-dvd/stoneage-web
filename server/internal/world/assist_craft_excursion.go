@@ -234,7 +234,7 @@ func (w *World) stepResidentCraftRoute(e *entity, run *residentScriptRun) {
 			return
 		}
 		run.craftTask = &playerAssistTask{state: "running", training: &playerAssistTraining{destination: d, budget: quote, step: -1, confirmTicket: true}}
-		run.escapeEncounters = d.script.WildBattles == activities.RouteEscapeWild
+		run.escapeEncounters = true
 	}
 	task := run.craftTask
 	previous := e.assistTask
