@@ -74,15 +74,15 @@ func (w *World) residentInterruptedPreparation(e *entity, p *activities.Script) 
 
 // residentWorkBlock is one blocked goal.
 type residentWorkBlock struct {
-	earnForStart  bool // selected before its first script entry, scoped to this block
-	materialRetry *arrivalRetry
-	materialTrip  string
-	checkpoint    *residentItemCheckpoint
-	Key           string      `json:"key"`
-	Title         string      `json:"title"`
-	Reason        string      `json:"reason"`
-	Detail        string      `json:"detail,omitempty"`
-	Bid           residentBid `json:"bid"`
+	earnStartUntil time.Time // selected script awaiting its first purchase
+	materialRetry  *arrivalRetry
+	materialTrip   string
+	checkpoint     *residentItemCheckpoint
+	Key            string      `json:"key"`
+	Title          string      `json:"title"`
+	Reason         string      `json:"reason"`
+	Detail         string      `json:"detail,omitempty"`
+	Bid            residentBid `json:"bid"`
 	// Since is the first block of this episode, At the start of the current
 	// block, RetryAfter its end. Released is set when the wait ended without
 	// the gap closing; the record stays so a new failure waits longer.
@@ -358,7 +358,7 @@ func (w *World) blockResidentWork(e *entity, key, reason, detail string, need re
 		l.Blocked = append(l.Blocked, residentWorkBlock{Key: key, Since: now})
 		b = &l.Blocked[len(l.Blocked)-1]
 	}
-	b.earnForStart = false
+	b.earnStartUntil = time.Time{}
 	b.checkpoint, b.materialRetry = nil, nil
 	b.Failures++
 	wait := residentBlockRetry(b.Failures)
@@ -552,6 +552,17 @@ func (w *World) releaseResidentWorkBlocks(e *entity, l *residentWorkLedger, work
 	for i := 0; i < len(l.Blocked); {
 		b := &l.Blocked[i]
 		if !b.Released.IsZero() {
+			// A ten-minute retry releases the block, not the longer savings
+			// goal. Observe late funding without extending the block or
+			// settling its filler and statistics a second time.
+			if now.Before(b.earnStartUntil) && w.residentWorkGapClosed(e, b) && w.residentLedgerMode() == residentLedgerOn {
+				if l.find(residentTierShort, b.Key) == nil && w.aiActors.scripts[b.Bid.Script] != nil {
+					frame := residentWorkFrame{Key: b.Key, Title: b.Title, Bid: b.Bid, At: b.At, Resumable: true}
+					w.queueResidentGapResume(e, l, frame, now, b.Reason)
+				}
+				l.Blocked = slices.Delete(l.Blocked, i, i+1)
+				continue
+			}
 			if now.Sub(b.Released) >= residentBlockForget {
 				l.Blocked = slices.Delete(l.Blocked, i, i+1)
 				continue
@@ -572,7 +583,7 @@ func (w *World) releaseResidentWorkBlocks(e *entity, l *residentWorkLedger, work
 			w.endResidentWorkBlock(e, l, b, now, closed)
 			if direct {
 				x := l.find(residentTierShort, b.Key)
-				if x != nil && x.Status == residentWorkPaused || x == nil && b.earnForStart && w.aiActors.scripts[b.Bid.Script] != nil {
+				if x != nil && x.Status == residentWorkPaused || x == nil && now.Before(b.earnStartUntil) && w.aiActors.scripts[b.Bid.Script] != nil {
 					entry := 0
 					if x != nil {
 						entry = x.ID
@@ -721,7 +732,7 @@ func (w *World) bookWorkFiller(e *entity, l *residentWorkLedger, b *residentWork
 	if x := l.find(residentTierShort, b.Key); x != nil && !residentWorkClosed(x.Status) {
 		parent, frame.Entry = x.ID, x.ID
 		frame.Resumable = !strings.HasPrefix(b.Key, "goal:")
-	} else if x == nil && (b.Reason == residentBlockItem || b.earnForStart) && b.Bid.Goal == "script" && b.Bid.Script != "" && b.Key != key && w.aiActors.scripts[b.Bid.Script] != nil {
+	} else if x == nil && (b.Reason == residentBlockItem || now.Before(b.earnStartUntil)) && b.Bid.Goal == "script" && b.Bid.Script != "" && b.Key != key && w.aiActors.scripts[b.Bid.Script] != nil {
 		// An unmet prerequisite may precede the first short entry. Resume
 		// the original script by key, as for an evicted frame, never a closed one.
 		frame.Resumable = true

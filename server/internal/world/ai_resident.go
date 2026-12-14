@@ -957,9 +957,10 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 				r := e.aiActor.resident
 				selected := residentSelectedBid(r.intent)
 				if l := r.workLedger; blocked.Kind == shortfallGold && l != nil && w.residentLedgerMode() == residentLedgerOn &&
-					selected.Goal == "script" && selected.Script == program.ID && w.now().Before(r.intent.Until) {
+					selected.Goal == "script" && selected.Script == program.ID && w.now().Before(r.intent.Until) &&
+					r.earnGoal != nil && r.earnGoal.For == program.Title && r.earnGoal.Target == blocked.Need {
 					if b := l.block("script:" + program.ID); b != nil && b.Reason == residentBlockGold && b.NeedGold == blocked.Need {
-						b.earnForStart = true
+						b.earnStartUntil = r.earnGoal.Until
 					}
 				}
 				return false
