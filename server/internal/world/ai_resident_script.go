@@ -834,8 +834,8 @@ func (w *World) rememberResidentScriptOutcome(e *entity, useful bool) {
 	outcome.Until, outcome.Useful = now.Add(duration), useful
 	// A later free arrival may replace this result. Keep the paid
 	// deadline separately, even when the experience table is full.
-	if id == residentHeroIslandEntryScript.ID && outcome.InputValue > 0 && outcome.Until.After(r.heroFareUntil) {
-		r.heroFareUntil = outcome.Until
+	if id == residentHeroIslandEntryScript.ID && outcome.InputValue > 0 {
+		r.rememberHeroFare(outcome.Until)
 	}
 	if _, known := r.scriptExperience[id]; !known && len(r.scriptExperience) >= 24 {
 		return
