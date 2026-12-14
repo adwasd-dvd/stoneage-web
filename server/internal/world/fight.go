@@ -97,6 +97,7 @@ type fight struct {
 	pet                     int
 	petCmd                  *battle.Command
 	recalledPetExp          [PetSlots]int
+	heroWarp                *heroTokenWarp
 	rescuePending           bool // BATTLE_CHARMODE_RESCUE until the next round.
 	swapTo                  int  // 这回合要叫出的宠物格位（换宠物的指令）
 	babyCaptureAttempts     int
@@ -545,7 +546,7 @@ func (w *World) battleTimeout(room *battleRoom) {
 		if pf := ft.b.F[ft.slot+5]; pf != nil {
 			pf.Escaped = true
 		}
-		w.endMember(m, -1)
+		w.endDepartingMember(m)
 		room.b.ReleasePlayerSlots(ft.slot)
 	}
 	if len(room.members) == 0 {
@@ -792,7 +793,7 @@ func (w *World) resolveTurn(room *battleRoom) {
 	for _, m := range departures {
 		slot := m.fight.slot
 		room.removeMember(m)
-		w.endMember(m, -1)
+		w.endDepartingMember(m)
 		room.b.ReleasePlayerSlots(slot)
 	}
 	w.activateBattleRescues(room)
@@ -814,7 +815,7 @@ func (w *World) resolveTurn(room *battleRoom) {
 		}
 		slot := m.fight.slot
 		room.removeMember(m)
-		w.endMember(m, -1)
+		w.endDepartingMember(m)
 		room.b.ReleasePlayerSlots(slot)
 		if p.Flown {
 			w.flownHome(m)
@@ -891,6 +892,13 @@ func (w *World) afterMemberTurn(e *entity, ev []battle.Event) {
 	// 道具在实际用出去时才消耗（行动前倒下就没用掉；没有效果的道具大多也照样用掉，见 battle/item.go）
 	if ft.cmd != nil && ft.cmd.Kind == battle.UseItem {
 		for i, x := range ev {
+			if x.Actor == ft.slot && x.Kind == battle.UseItem && ft.cmd.ItemFunc == "ITEM_HeroToken" {
+				it := e.inv[ft.cmd.ItemSlot]
+				if x.Target == ft.slot && (it == nil || it.ID != heroTokenID || !w.useAngelMissionToken(e, it)) {
+					ev[i].Target, ev[i].Effect, ev[i].Result = -1, 0, ""
+				}
+				break
+			}
 			if x.Actor == ft.slot && x.Consume {
 				if it := e.inv[ft.cmd.ItemSlot]; it != nil {
 					def := w.game.Items[it.ID]
@@ -931,15 +939,29 @@ func (w *World) afterMemberTurn(e *entity, ev []battle.Event) {
 	ft.cmd, ft.petCmd = nil, nil
 }
 
+// An individual departure has no room completion callback.
+func (w *World) endDepartingMember(e *entity) {
+	ft := e.fight
+	flown := ft.b.F[ft.slot].Flown
+	w.endMember(e, -1)
+	if !flown {
+		w.finishHeroWarp(ft.heroWarp)
+	}
+}
+
 // endBattle 结算这场战斗的每个玩家，最后以队长的结果调用 onEnd。
 func (w *World) endBattle(room *battleRoom, win int) {
 	if room.timer != nil {
 		room.timer.Stop()
 	}
 	result := ""
+	var warps []*heroTokenWarp
 	members := append([]*entity(nil), room.members...)
 	for i, m := range members {
 		flown := m.fight != nil && m.fight.b.F[m.fight.slot].Flown
+		if !flown && m.fight.heroWarp != nil {
+			warps = append(warps, m.fight.heroWarp)
+		}
 		r := w.endMember(m, win)
 		if i == 0 {
 			result = r
@@ -952,6 +974,9 @@ func (w *World) endBattle(room *battleRoom, win int) {
 	w.endWatchers(room)
 	if room.onEnd != nil && result != "" {
 		room.onEnd(result, members)
+	}
+	for _, dest := range warps {
+		w.finishHeroWarp(dest)
 	}
 }
 

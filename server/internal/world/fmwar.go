@@ -226,6 +226,31 @@ func (w *World) warOpponents(e, o *entity) bool {
 	return e.fm.Index == x.Host && o.fm.Index == x.Guest || e.fm.Index == x.Guest && o.fm.Index == x.Host
 }
 
+// A player flown home can retain warOut after leaving the arena. Only an
+// active arena will still process that player in warKickLosers.
+func (w *World) pendingWarExit(e *entity) bool {
+	if !e.warOut {
+		return false
+	}
+	defer w.famLock()()
+	for id, x := range w.fam.wars {
+		if x.Flag != warFighting || !w.handlesWar(id) {
+			continue
+		}
+		if place := w.warPlaces()[id]; place != nil && place.floor == e.floor {
+			return true
+		}
+	}
+	return false
+}
+
+// Families are shared by all lines. Only the line running the war can
+// schedule an exit for a player on its own map. Caller holds famLock.
+func (w *World) handlesWar(id int) bool {
+	home := w.fam.warHome[id]
+	return home == nil || home == w
+}
+
 // warLose：在对战场上倒下 / 逃跑（battle.c 把 CHAR_WORKFMPKFLAG 设成 -1）：下一次 tick 送出场。
 func (w *World) warLose(e *entity) {
 	defer w.famLock()()
@@ -241,7 +266,7 @@ func (w *World) tickWars() {
 	now := w.now()
 	for id, x := range w.fam.wars {
 		place := w.warPlaces()[id]
-		if home := w.fam.warHome[id]; home != nil && home != w && x.Flag >= warPrepare && x.Flag <= warFighting {
+		if !w.handlesWar(id) && x.Flag >= warPrepare && x.Flag <= warFighting {
 			continue // 别的线路在管这场
 		}
 		switch x.Flag {
