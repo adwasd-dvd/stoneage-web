@@ -108,6 +108,8 @@ func (w *World) itemUse(e *entity, slot, target int) {
 		w.doAction(who, *action, true)
 	}
 	switch def.UseFunc {
+	case "ITEM_useOtherEditBase":
+		w.useMarefiaNecklace(e, slot, pet)
 	case "ITEM_useFusionEditBase":
 		w.useFusionFeed(e, slot, def, target-1, pet)
 	case "ITEM_useRecovery":
@@ -660,4 +662,47 @@ func (w *World) tickPlayers() {
 			w.assistStationary(e, &e.assist.nextEncounter)
 		}
 	}
+}
+
+// ITEM_useOtherEditBase (item_event.c). The original consumes the necklace
+// even if the selected character is ineligible or the growth is capped.
+func (w *World) useMarefiaNecklace(e *entity, slot int, pet *Pet) {
+	if pet == nil || (pet.TempNo != transPetRebel && pet.TempNo != transPetRebl2) || pet.Level >= 74 {
+		w.useUp(e, slot)
+		w.itemsChanged(e)
+		return
+	}
+	mods := e.inv[slot].Mods
+	w.sysMsg(e, "给我的吗？好美丽的项链喔！〈能力起了变化〉", colorWhite)
+	for _, stat := range []struct {
+		index, mod int
+		name       string
+	}{
+		{1, data.ModAtk, "腕力成长率"},
+		{2, data.ModDef, "耐久力成长率"},
+		{3, data.ModQuick, "速度成长率"},
+		{0, data.ModHP, "体力成长率"},
+	} {
+		change := mods[stat.mod]
+		value := pet.Alloc[stat.index] + change
+		pet.Alloc[stat.index] = max(0, min(50, value))
+		var message string
+		switch {
+		case value > 50:
+			message = "已经达到最高了。"
+		case value < 0:
+			message = "已经为零了。"
+		case change > 2:
+			message = "大幅提高。"
+		case change > 0:
+			message = "略为提高。"
+		case change < 0:
+			message = "略为减少。"
+		default:
+			continue
+		}
+		w.sysMsg(e, stat.name+" "+message, colorWhite)
+	}
+	w.useUp(e, slot)
+	w.feedChanged(e)
 }
