@@ -14,7 +14,13 @@ import (
 //go:embed client_compat/field.js
 var clientFieldFix []byte
 
-var clientModuleURL = regexp.MustCompile(`(ui\.js|assets\.js|renderer\.js|trade\.js|main\.js|items\.js|menus\.js|field\.js|fieldpanel\.js|field-upstream\.js|profession_battle\.js|battle\.js|aismart\.js|assist\.js|assist_help\.js|assist\.css|battle_recovery\.js)(\?v=[A-Za-z0-9]+)?(["'])`)
+// Keep the original module URLs on fallback. When overlay is enabled,
+// stamp the entire set of UI importers, including those without code fixes.
+// Otherwise the login screen registers inputs in a different InputBox.live
+// from the one main's frame loop lays out.
+var overlayModuleURL = regexp.MustCompile(`((?:ui|assets|renderer|trade|actions|aisetting|album|family|gm|mail|pets|petshop|quests|screens|shop|vendor|worldmap)\.js)(\?v=[A-Za-z0-9]+)?(["'])`)
+
+var clientModuleURL = regexp.MustCompile(`(main\.js|items\.js|menus\.js|field\.js|fieldpanel\.js|field-upstream\.js|profession_battle\.js|battle\.js|aismart\.js|assist\.js|assist_help\.js|assist\.css|battle_recovery\.js)(\?v=[A-Za-z0-9]+)?(["'])`)
 
 // Keep the shipped client assets intact and serve the field compatibility changes from the server.
 func clientFieldCompatibility(files http.Handler, client fs.FS) http.Handler {
@@ -230,12 +236,32 @@ export function saveSettings() {`,
 	for _, body := range [][]byte{index, main, overlay.ui, overlay.assets, overlay.renderer, overlay.trade, panel, menus, items, clientFieldFix, battle, smart, clientAssistJS, clientAssistHelpJS, clientAssistCSS, clientBattleRecovery, clientProfessionBattle} {
 		h.Write(body)
 	}
+	var importers map[string][]byte
+	if overlay.ui != nil {
+		importers = make(map[string][]byte)
+		for _, name := range []string{"actions", "aisetting", "album", "family", "gm", "mail", "pets", "petshop", "quests", "screens", "shop", "vendor", "worldmap", "field"} {
+			path := "dist/" + name + ".js"
+			body, err := fs.ReadFile(client, path)
+			if err != nil {
+				continue
+			}
+			if name == "field" { // The original field imports album and assets.
+				path = "dist/field-upstream.js"
+			}
+			importers["/"+path] = body
+			h.Write(body)
+		}
+	}
 	version := hex.EncodeToString(h.Sum(nil)[:8])
 	stamp := func(body []byte) []byte {
 		if body == nil {
 			return nil
 		}
-		return clientModuleURL.ReplaceAll(body, []byte("${1}?v="+version+"${3}"))
+		replacement := []byte("${1}?v=" + version + "${3}")
+		if overlay.ui != nil {
+			body = overlayModuleURL.ReplaceAll(body, replacement)
+		}
+		return clientModuleURL.ReplaceAll(body, replacement)
 	}
 	scripts := map[string][]byte{
 		"/dist/ui.js":                stamp(overlay.ui),
@@ -253,6 +279,9 @@ export function saveSettings() {`,
 		"/dist/assist_help.js":       clientAssistHelpJS,
 		"/dist/battle_recovery.js":   clientBattleRecovery,
 		"/dist/profession_battle.js": clientProfessionBattle,
+	}
+	for path, body := range importers {
+		scripts[path] = stamp(body)
 	}
 	index = stamp(index)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

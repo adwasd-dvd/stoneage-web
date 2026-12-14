@@ -42,6 +42,14 @@ window.startDrop = () => {
     });
     await page.goto(origin);
     await page.waitForFunction(() => document.querySelector("#view").style.cursor.startsWith("url("));
+    // LoginScreen and main's frame loop must share InputBox.live.
+    const password = page.locator('input[type="password"]');
+    for (const width of [400, 800]) {
+      await page.setViewportSize({ width, height: width * 3 / 4 });
+      await page.waitForFunction(w => document.querySelector("#view").getBoundingClientRect().width === w, width);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.equal(await password.evaluate(el => el.getBoundingClientRect().width), 92 * width / 800);
+    }
     await page.evaluate(() => window.startDrop());
     for (const choice of ["no", "yes"]) {
       await page.waitForFunction(() => sa.ui.hits.some(h => h.id === "inv-9") && !sa.assets.pending);

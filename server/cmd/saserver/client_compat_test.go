@@ -63,6 +63,25 @@ func testClientTransportAndDayPhase(t *testing.T, dir string) {
 		}
 		version = revision[1]
 	}
+	// Follow the shipped UI importers, including otherwise unpatched screens.
+	paths, err := filepath.Glob(filepath.Join(dir, "dist", "*.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range paths {
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(body), "./ui.js?") {
+			continue
+		}
+		r := httptest.NewRecorder()
+		handler.ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/dist/"+filepath.Base(path), nil))
+		if r.Code != http.StatusOK || !strings.Contains(r.Body.String(), "./ui.js?v="+version+`"`) {
+			t.Errorf("%s does not share main's UI module", filepath.Base(path))
+		}
+	}
 	for path, want := range map[string][]string{
 		"/dist/main.js":       {`app.net?.send({ t: "BattleDone", seq: end?.seq ?? 0 });`, "app.net.send({ t: \"CharEnter\", id });\n    app.net.send({ t: \"BattleDoneSupport\" });", "dayClock: () => {", "Math.ceil((next - hour) * SA_DAY / 1024)", "field.js?v=" + version, "fieldpanel.js?v=" + version, "ui.js?v=" + version, "assets.js?v=" + version, "renderer.js?v=" + version, "ui.drawModalLayer(drawModal)", "map.rects = this.menus.rects", "map.boxes.push("},
 		"/dist/menus.js":      {"trade.js?v=" + version, "items.js?v=" + version},
@@ -96,7 +115,7 @@ func TestClientOverlayFallsBackTogether(t *testing.T) {
 		t.Skip("set the shipped client directory")
 	}
 	files := fstest.MapFS{}
-	for _, name := range []string{"main", "items", "assets", "ui", "renderer", "trade"} {
+	for _, name := range []string{"main", "items", "assets", "ui", "renderer", "trade", "screens"} {
 		path := "dist/" + name + ".js"
 		data, err := os.ReadFile(filepath.Join(dir, path))
 		if err != nil {
@@ -113,11 +132,14 @@ func TestClientOverlayFallsBackTogether(t *testing.T) {
 	} {
 		r := httptest.NewRecorder()
 		h.ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/dist/"+name+".js", nil))
+		if name == "main" && !strings.Contains(r.Body.String(), "./ui.js?v=mw9rd6qz") {
+			t.Error("fallback split UI module")
+		}
 		if r.Code != http.StatusOK || !strings.Contains(r.Body.String(), want) {
 			t.Errorf("%s: missing original %q", name, want)
 		}
 	}
-	for _, name := range []string{"ui", "renderer", "assets"} {
+	for _, name := range []string{"ui", "renderer", "assets", "screens"} {
 		path := "dist/" + name + ".js"
 		r := httptest.NewRecorder()
 		h.ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/"+path, nil))
