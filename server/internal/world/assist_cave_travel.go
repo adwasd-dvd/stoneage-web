@@ -13,7 +13,16 @@ func (w *World) questFeatherWouldDiscardItems(e *entity) bool {
 	return w.hasItem(e, 2609) || w.hasItem(e, 2704)
 }
 
+const freightFeatherAdvice = "携货时任务辅助不会使用羽毛，请先交货再继续。"
+
 func (w *World) protectPlayerQuestFeather(e *entity, step activities.Step) activities.Step {
+	// The route planner treats cargo as an unavailable feather. A second
+	// ticket cannot resolve that restriction. Recheck on execution as well.
+	if step.Target.Action == "feather" && residentHasFreight(e) && (step.Blocked == "" || step.Lack != nil && step.Lack.Name == fmt.Sprintf("feather:%d", step.Target.To)) {
+		step.Blocked = freightFeatherAdvice
+		step.Lack = nil
+		return step
+	}
 	if step.Blocked == "" && (step.Target.Action == caveDepartureFeather || step.Target.Action == "feather") &&
 		w.questFeatherWouldDiscardItems(e) {
 		step.Blocked = "羽毛飞行会移除其他任务物品，请先处理这些物品或自行到达目的地后继续"

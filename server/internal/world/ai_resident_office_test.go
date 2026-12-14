@@ -81,6 +81,13 @@ func TestOfficeActivityStages(t *testing.T) {
 			t.Error("expected ready return")
 			return
 		}
+		e.inv[data.ItemSlots-1] = w.newItem(g.Items[fishingFreight.cargo])
+		if step, ok := w.residentActivityStep(e, plan); !ok || step.Blocked != freightFeatherAdvice || step.Lack != nil {
+			t.Errorf("cargo mistaken for missing feather: %+v", step)
+		}
+		if w.executeResidentActivity(e, plan, ready) || e.floor != 7015 || !w.hasItem(e, ticket) || !w.hasItem(e, 20198) || !residentHasFreight(e) {
+			t.Error("resident departed with cargo")
+		}
 		for _, mic := range []int{2609, 2704} {
 			e.inv[data.ItemSlots-1] = w.newItem(g.Items[mic])
 			if step, ok := w.residentActivityStep(e, plan); !ok || step.Blocked == "" {
@@ -326,6 +333,11 @@ func TestOfficePlayerConsent(t *testing.T) {
 			t.Errorf("expected return ticket hint: %+v", step)
 		}
 		ticket = officeReturnTicket(w, e)
+		e.inv[data.ItemSlots-1] = w.newItem(w.game.Items[fishingFreight.cargo])
+		if step, ok := w.playerActivityStep(e, plan); !ok || step.Blocked != freightFeatherAdvice || step.Lack != nil {
+			t.Errorf("player cargo mistaken for missing feather: %+v", step)
+		}
+		e.inv[data.ItemSlots-1] = nil
 		tick()
 		if ticket == 0 || e.assistTask == nil || e.assistTask.state != "paused" || !w.hasItem(e, ticket) || e.floor != 7015 {
 			t.Errorf("unconfirmed departure %d ticket=%d", e.floor, ticket)
