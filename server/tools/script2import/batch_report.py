@@ -20,6 +20,9 @@ def summarize(candidates, observations):
     expected = {k for k, v in candidates.items() if v["result"] == "native"}
     if expected != set(observations):
         raise ValueError(f"native and tested ID sets differ by {len(expected ^ set(observations))}")
+    prepared = {row.get("Prepared", False) for row in observations.values()}
+    if len(prepared) > 1:
+        raise ValueError("do not mix baseline and prequalified characters")
     for key, src in candidates.items():
         if key not in expected:
             yield [key, src["category"], src["status"], src["repairs"], "转换拦截",
@@ -30,6 +33,8 @@ def summarize(candidates, observations):
             raise ValueError(f"category mismatch for {key}")
         if r["Both"]:
             outcome = "恢复后双端到站" if r["Resumes"] else "双端直接到站"
+            if r.get("Prepared"):
+                outcome = "预设等级及任务进度后双端到站"
         elif not r["Panel"]:
             outcome = "面板未注册"
         elif r["Human"] == "done":

@@ -16,6 +16,7 @@ import (
 // capture, battle outcome or a decision by the autonomous scheduler.
 type batchObservation struct {
 	ID, Category                         string
+	Prepared                             bool
 	Panel, Trial                         bool
 	Compile, Human, Resident             string
 	Start, Target, HumanEnd, ResidentEnd [3]int
@@ -99,6 +100,20 @@ func TestScriptBatch(t *testing.T) {
 
 func checkBatchProgram(t *testing.T, p *activities.Script, path string, row *batchObservation) {
 	w, db, g := setup(t)
+	// Optional second cohort: only seed explicit level and quest flags on
+	// synthetic characters. The normal starts and gate checks still run.
+	row.Prepared = os.Getenv("STONEAGE_BATCH_QUALIFIED") == "1"
+	prepare := func(e *entity) {
+		prepareSharedAssistResident(w, e)
+		if row.Prepared {
+			req := p.Requirements()
+			e.char.Level = max(e.char.Level, req.CharLevel)
+			for _, event := range req.Events {
+				e.setEventDone(event)
+			}
+			e.char.HP, e.char.MP = w.maxHPMP(e)
+		}
+	}
 	floor, x, y := p.Floor, p.Anchor[0], p.Anchor[1]
 	if at := p.Requirements().At; at != nil {
 		floor, x, y = at.Floor, at.Anchor[0], at.Anchor[1]
@@ -141,7 +156,7 @@ func checkBatchProgram(t *testing.T, p *activities.Script, path string, row *bat
 			t.Error("registration changed in isolated world")
 			return
 		}
-		prepareSharedAssistResident(w, w.players[id])
+		prepare(w.players[id])
 		if batchPosition(w.players[id]) != row.Start {
 			t.Error("unexpected player spawn")
 		}
@@ -178,7 +193,7 @@ func checkBatchProgram(t *testing.T, p *activities.Script, path string, row *bat
 		row.HumanEnd = batchPosition(player)
 		w.leave(player)
 		e := contractTestResident(t, w, floor, x, y)
-		prepareSharedAssistResident(w, e)
+		prepare(e)
 		if batchPosition(e) != row.Start {
 			t.Error("unexpected resident spawn")
 		}
