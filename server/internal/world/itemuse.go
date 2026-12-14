@@ -1,6 +1,7 @@
 package world
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"strconv"
@@ -122,6 +123,8 @@ func (w *World) itemUse(e *entity, slot, target int) {
 		}
 		e.window = &npcWindow{npc: 0, seq: itemWindowSkillCanned, kind: "petskillslot", slot: slot, pet: target - 1}
 		e.client.Send(&proto.NpcWindow{ID: 0, Kind: "petskillslot", Seq: itemWindowSkillCanned, Text: strconv.Itoa(target - 1)})
+	case "ITEM_AddPRSkillPercent":
+		w.useProfessionPercent(e, slot, def.Argument)
 	case "ITEM_AddPRSkillPoint":
 		w.useProfessionPoints(e, slot, def.Argument)
 	case "ITEM_Addexp":
@@ -155,6 +158,68 @@ func (w *World) itemUse(e *entity, slot, target int) {
 	default:
 		w.sysMsg(e, "什麽也没有发生。", colorWhite)
 	}
+}
+
+// Decode the complete save before updating it. The battle reader truncates
+// excess slots, and struct decoding silently accepts duplicate JSON fields.
+func professionSkillsForUpdate(raw string) ([]learnedProfessionSkill, bool) {
+	if !json.Valid([]byte(raw)) {
+		return nil, false
+	}
+	dec := json.NewDecoder(strings.NewReader(raw))
+	if start, _ := dec.Token(); start != json.Delim('[') {
+		return nil, false
+	}
+	skills := []learnedProfessionSkill{}
+	for dec.More() {
+		if start, _ := dec.Token(); start != json.Delim('{') || len(skills) == maxProfessionSkills {
+			return nil, false
+		}
+		var id, level *int
+		for dec.More() {
+			key, _ := dec.Token()
+			var value *int
+			if dec.Decode(&value) != nil || value == nil {
+				return nil, false
+			}
+			switch {
+			case key == "ID" && id == nil:
+				id = value
+			case key == "Proficiency" && level == nil:
+				level = value
+			default:
+				return nil, false
+			}
+		}
+		if _, err := dec.Token(); err != nil || id == nil || *id <= 0 || level == nil || *level < 0 || *level > 10000 {
+			return nil, false
+		}
+		skills = append(skills, learnedProfessionSkill{ID: *id, Proficiency: *level})
+	}
+	return skills, true
+}
+
+// ITEM_AddPRSkillPercent consumes the item even with no skills or all at cap.
+func (w *World) useProfessionPercent(e *entity, slot int, arg string) {
+	c := &e.char
+	percent, err := strconv.Atoi(strings.TrimSpace(arg))
+	if c.Profession < professionFighter || c.Profession > professionHunter || !e.eventDone(legacyProfessionSkillsEvent) || err != nil || percent <= 0 || percent > 100 {
+		return
+	}
+	if raw := c.ProfessionSkills; raw != "" {
+		skills, ok := professionSkillsForUpdate(raw)
+		if !ok {
+			return
+		}
+		for i := range skills {
+			skills[i].Proficiency = min(10000, skills[i].Proficiency+percent*100)
+		}
+		buf, _ := json.Marshal(skills)
+		c.ProfessionSkills = string(buf)
+	}
+	w.useUp(e, slot)
+	w.itemsChanged(e)
+	w.sysMsg(e, fmt.Sprintf("所有职业技能熟练度上升%d％。", percent), colorYellow)
 }
 
 // ITEM_AddPRSkillPoint credits the user, independent of toindex.
