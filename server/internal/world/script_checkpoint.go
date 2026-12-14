@@ -256,9 +256,9 @@ func (w *World) suspendResidentScript(e *entity, reason string) bool {
 	r.scriptCheckpoint = cp
 	w.aiActors.scriptResume.Suspended++
 	w.recordAIProfile(e.aiActor, "脚本暂停", fmt.Sprintf("%s · %s · 已记下断点：第 %d 步，回来后接着做", cp.Title, reason, cp.Step))
-	w.restoreWalkGear(e, run)
 	run.practice.restore(w, e)
 	r.script = nil
+	w.restoreWalkGear(e, run)
 	e.aiActor.goal = ""
 	w.aiActors.activeScriptTrials--
 	w.saveAIActor(e)
@@ -377,12 +377,15 @@ func (w *World) resumeResidentScript(e *entity) bool {
 	run.suppressWaterBreath, run.stationaryWithoutItem = resume.SuppressWaterBreath, resume.StationaryWithoutItem
 	run.catchNames, run.catchLevel, run.catchHP = resume.CatchNames, resume.CatchLevel, resume.CatchHP
 	run.resumed = cp
+	// ItemMoveLocked immediately saves the actor. Publish the frame first so
+	// that save includes both the checkpoint and the normal bag layout.
+	r.script = run
 	if !w.equipVillageWalk(e, entry, run) {
+		r.script = nil
 		w.aiActors.scriptResume.Dropped++
 		w.recordAIProfile(e.aiActor, "断点失效", cp.Title+" · 交通所需首饰不可用")
 		return false
 	}
-	r.script = run
 	r.lastScript = cp.Program
 	w.aiActors.activeScriptTrials++
 	w.aiActors.scriptResume.Resumed++

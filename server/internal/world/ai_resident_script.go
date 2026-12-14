@@ -604,7 +604,6 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 	r := e.aiActor.resident
 	run := r.script
 	run.handBackInterpreterHelp()
-	w.restoreWalkGear(e, run)
 	kind := "脚本暂停"
 	useful := false
 	if complete {
@@ -678,6 +677,7 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 	w.noteResidentWorkScriptEnd(e, run, reason, complete, useful)
 	run.practice.restore(w, e)
 	r.script = nil
+	w.restoreWalkGear(e, run)
 	e.aiActor.goal = ""
 	r.nextScriptTrial = w.now().Add(4 * time.Minute)
 	r.lastScriptUntil = w.now().Add(20 * time.Minute)

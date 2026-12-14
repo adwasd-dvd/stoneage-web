@@ -1,6 +1,7 @@
 package world
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -99,6 +100,32 @@ func TestVillageWalkOfferAndHandoff(t *testing.T) {
 		}
 		if !w.resumeResidentScript(e) || r.script == nil || e.inv[data.SlotDeco1] != item {
 			t.Error("did not re-equip on resume")
+			return
+		}
+		// No explicit save here: the first durable write on resume comes
+		// from ItemMoveLocked. It must contain the restored frame and bag.
+		if !w.Flush(5 * time.Second) {
+			t.Error("resume save did not drain")
+			return
+		}
+		raw, err := w.db.GetKV(t.Context(), profile.key)
+		var snapshot aiActorSave
+		if err != nil || json.Unmarshal([]byte(raw), &snapshot) != nil || snapshot.ScriptCheckpoint == nil || snapshot.ScriptCheckpoint.Resident == nil || snapshot.ScriptCheckpoint.Resident.TravelQuest != "goaya" || snapshot.ScriptCheckpoint.Program != p.ID {
+			t.Error("resume save lost the walk checkpoint or objective")
+			return
+		}
+		saved = parseInventory(snapshot.Items)
+		if saved[data.EquipSlots] == nil || saved[data.EquipSlots].ID != item.ID || saved[data.SlotDeco1] != nil {
+			t.Error("resume save persisted the temporary loadout")
+		}
+		e = pauseByRoster(w, e)
+		if e == nil || e.inv[data.SlotDeco1] != nil || e.inv[data.EquipSlots] == nil || e.inv[data.EquipSlots].ID != item.ID {
+			t.Error("roster return lost bag loadout")
+			return
+		}
+		item = e.inv[data.EquipSlots]
+		if !w.resumeResidentScript(e) || r.script == nil || r.script.travelQuest != "goaya" || e.inv[data.SlotDeco1] != item {
+			t.Error("roster checkpoint lost objective or item")
 			return
 		}
 		w.placeOnFloor(e, 4000, 91, 64, 0)
