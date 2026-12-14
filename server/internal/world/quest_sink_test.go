@@ -787,7 +787,7 @@ func TestQuestSinkFireGuard(t *testing.T) {
 	qsTalk(t, w, cl, id, ira, "你怎么来到了这儿")
 }
 
-// 风的使者要求完成 42，并收走布鲁顿和风的手镯。
+// 风的使者保留原版中低档资格，最高档只在完成 42 且带手镯时开放。
 func TestQuestSinkWindEnvoy(t *testing.T) {
 	w, db, g := setup(t)
 	envoy := qsNPC(t, w, "ExChangeMan", "sainasu/event/genou_2")
@@ -807,8 +807,6 @@ func TestQuestSinkWindEnvoy(t *testing.T) {
 	}
 	givePet(t, w, id, ene, 50)
 	giveItem(w, id, 2758)
-	qsTalk(t, w, cl, id, envoy, "请你完成风之女神威尔大人")
-	exChar(w, id, func(e *entity) { e.setEventDone(42) })
 	win := qsTalk(t, w, cl, id, envoy, "奉献给风之神殿吗")
 	win, _ = qsReply(t, w, cl, id, envoy, win, BtnYes, "挺不错")
 	qsReply(t, w, cl, id, envoy, win, BtnOK, "")
@@ -820,7 +818,8 @@ func TestQuestSinkWindEnvoy(t *testing.T) {
 			}
 		}
 	})
-	// 最高档也要带风的手镯。
+	// 最高档必须同时完成风洞并带风的手镯。
+	exChar(w, id, func(e *entity) { e.setEventDone(42) })
 	givePet(t, w, id, ene, 61)
 	qsTalk(t, w, cl, id, envoy, "想兑换奖赏的话")
 	giveItem(w, id, 2758)

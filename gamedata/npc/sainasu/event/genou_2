@@ -19,7 +19,7 @@ EventEnd
 
 EventNo:-1
 TYPE:ACCEPT
-EVENT:LV>0&ENDEV=42&ENDEV=4&PET>42-95&ITEM=2758
+EVENT:LV>0&ENDEV=42&ENDEV=4&PET>42-95&ITEM=2758,LV>0&PET>42-95&ITEM=2758
 AcceptMsg:\n\n你要把御风恐龙布鲁顿\n还有守护这个世界的风的手镯\n奉献给风之神殿吗？
 ThanksMsg:\n\n我确实收下了。\n这只布鲁顿成长的挺不错啊。\n由于威尔大人的好意\n就此给你奖赏。
 ItemFullMsg:你身上的东西好像太多，没办法拿新东西了啊。\n等你把东西弄少一点，在过来这里一趟吧。
@@ -31,7 +31,7 @@ EventEnd
 
 EventNo:-1
 TYPE:ACCEPT
-EVENT:LV>0&ENDEV=42&ENDEV=4&PET>0-95&ITEM=2758
+EVENT:LV>0&ENDEV=42&ENDEV=4&PET>0-95&ITEM=2758,LV>0&PET>0-95&ITEM=2758
 AcceptMsg:\n\n你要把御风恐龙布鲁顿\n还有守护这个世界的风的手镯\n奉献给风之神殿吗？
 ThanksMsg:\n\n我确实收下了。\n这只布鲁顿成长的好棒啊啊。\n由于威尔大人的好意\n就此给你奖赏。
 ItemFullMsg:你身上的东西好像太多，没办法拿新东西了啊。\n等你把东西弄少一点，在过来这里一趟吧。
