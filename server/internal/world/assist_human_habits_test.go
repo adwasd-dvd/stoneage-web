@@ -344,3 +344,24 @@ func TestHumanHabitFirstEventCountsStockBeforeIt(t *testing.T) {
 		}
 	})
 }
+
+func TestHumanHabitCappedMedicineIsNotUnlimited(t *testing.T) {
+	w, db, game := setup(t)
+	x, y := walkableAt(t, game, fishingVillage)
+	c := newChar(t, db, "limited", fishingVillage, x, y)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		e := w.players[int(c.ID)]
+		e.assist.fieldRecovery = fieldRecovery{medicine: true, limitMedicineHP: true, medicineHP: 40, healHP: 80}
+		for range 3 {
+			w.finishHumanHabitSession(e, &humanHabitSession{started: w.now()})
+		}
+		if policy, ok := w.learnedHumanRecovery(1); !ok || policy.medicine || policy.healHP != 80 {
+			t.Errorf("learned %+v ok=%v", policy, ok)
+		}
+	})
+}

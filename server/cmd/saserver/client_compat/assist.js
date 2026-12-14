@@ -53,9 +53,10 @@ export function matchesSupply(choice, query) {
 // for them and restore their opt-in only on clients that enforce filters.
 export function storedRecoveryPolicy(policy) {
   const saved = { ...policy };
-  saved.limitedMedicine = !!(policy.medicine && (policy.fieldHPKey || policy.fieldMPKey));
+  saved.cappedMedicine = !!(policy.medicine && policy.limitMedicineHP);
+  saved.limitedMedicine = !!(policy.medicine && !saved.cappedMedicine && (policy.fieldHPKey || policy.fieldMPKey));
   saved.limitedSpirits = !!(policy.spirits && policy.fieldSpiritKey);
-  if (saved.limitedMedicine) saved.medicine = false;
+  if (saved.cappedMedicine || saved.limitedMedicine) saved.medicine = false;
   if (saved.limitedSpirits) saved.spirits = false;
   return saved;
 }
@@ -64,13 +65,15 @@ export function restoreRecoveryPolicy(saved) {
   if (!saved) return {};
   if (saved.limitedMedicine && (saved.fieldHPKey || saved.fieldMPKey)) saved.medicine = true;
   if (saved.limitedSpirits && saved.fieldSpiritKey) saved.spirits = true;
+  if (saved.cappedMedicine && saved.limitMedicineHP) saved.medicine = true;
+  delete saved.cappedMedicine;
   delete saved.limitedMedicine;
   delete saved.limitedSpirits;
   return saved;
 }
 
 const defaultPolicy = { reduce: true, stationary: true, protectPoint: false, recovery: false, autoFlee: false, medicine: true, spirits: true, waterBreath: false,
-  healHP: 65, petHP: 70, separateRideHP: false, rideHP: 70, keepMP: 25, pauseEncounterHP: 0, resumeEncounterHP: 85, combatLog: true,
+  limitMedicineHP: false, medicineHP: 40, petMedicineHP: 40, healHP: 65, petHP: 70, separateRideHP: false, rideHP: 70, keepMP: 25, pauseEncounterHP: 0, resumeEncounterHP: 85, combatLog: true,
   petSwap: false, petSwapHP: 30, petSwapLoyalty: 60, petSwapDown: true, petSwapRide: false };
 const battleModes = { manual: "手动战斗", auto: "自动战斗", quick: "快速战斗" };
 const actionLabels = {
@@ -1038,6 +1041,8 @@ export class FieldAssist {
       ["recovery", [["spirits", "使用已装备的恢复精灵"], ["medicine", "使用背包恢复道具"], ["waterBreath", "在水下自动使用鱼鳃草"],
         ["healHP", "人物体力低于 (%)", "number"], ["petHP", "战宠体力低于 (%)", "number"],
         ["separateRideHP", "骑宠单独设置（关时跟随战宠）"], ["rideHP", "骑宠体力低于 (%)", "number"],
+        ["limitMedicineHP", "补血药只在重伤时用（不限制精灵和纯回气药）"],
+        ["medicineHP", "人物用药须低于 (%)", "number"], ["petMedicineHP", "战宠和骑宠用药须低于 (%)", "number"],
         ["keepMP", "保留气力及用药回气线 (%)", "number"],
         ["pauseEncounterHP", "暂停遇敌体力 (%)，0 为关闭", "number", 99],
         ["resumeEncounterHP", "恢复遇敌体力 (%)", "number", 100]]],
@@ -1121,6 +1126,7 @@ export class FieldAssist {
     if (!this.recoveryHint) return;
     const p = this.policy;
     for (const [input, key] of this.policyFields) {
+      if (key === "medicineHP" || key === "petMedicineHP") input.disabled = !p.limitMedicineHP;
       if (key !== "rideHP") continue;
       input.disabled = !p.separateRideHP;
       if (input.disabled || input !== document.activeElement) input.value = p.separateRideHP ? p.rideHP : p.petHP;
@@ -1129,6 +1135,7 @@ export class FieldAssist {
       p.spirits ? "只用精灵" : p.medicine ? "只用道具" : "未启用精灵或道具";
     const notes = [p.recovery ? "自动恢复已开" : "自动恢复已关，可在「常用」开启",
       `战宠 → 骑宠 → 人物，${order}`];
+    if (p.medicine && p.limitMedicineHP) notes.push(`补血还需满足恢复线，人物低于 ${p.medicineHP}%、宠物低于 ${p.petMedicineHP}% 才能吃药。0 表示禁用，体气同补仅按补血设置使用，暂停练级也不越线`);
     if (p.separateRideHP) notes.push(`战骑同宠按较高的 ${Math.max(p.petHP, p.rideHP)}% 处理一次`);
     if (p.spirits) notes.push("精灵耗气见「人物」装备栏，保留的气力不用于施法");
     if (p.medicine && p.keepMP > 0) notes.push(`气力低于 ${p.keepMP}% 时尝试用药回气`);
@@ -1268,12 +1275,15 @@ export class FieldAssist {
       ? p.stationary ? "stationary" : "patrol" : this.nativePatrol ? "patrol" : "";
     // A server predating restricted supplies must not interpret a
     // restricted selection as permission to use any medicine or spirit.
-    const restrictMedicine = p.recovery && p.medicine && (p.fieldHPKey || p.fieldMPKey);
+    const capped = p.recovery && p.medicine && p.limitMedicineHP;
+    const restrictMedicine = p.recovery && p.medicine && !capped && (p.fieldHPKey || p.fieldMPKey);
     const restrictSpirit = p.recovery && p.spirits && p.fieldSpiritKey;
     const config = { regularEncounters: !p.reduce, hunt, healHP: p.recovery ? p.healHP : 0,
       ...(p.recovery && p.separateRideHP ? { separateRideHP: true, rideHP: p.rideHP } : {}),
       petHP: p.recovery ? p.petHP : 0, keepMP: p.recovery ? p.keepMP : 0,
-      medicine: p.recovery && p.medicine && !restrictMedicine, spirits: p.recovery && p.spirits && !restrictSpirit,
+      medicine: p.recovery && p.medicine && !restrictMedicine && !capped, spirits: p.recovery && p.spirits && !restrictSpirit,
+      ...(capped ? { limitMedicineHP: true, medicineHP: p.medicineHP, petMedicineHP: p.petMedicineHP,
+        limitedHPKey: p.fieldHPKey || "", limitedMPKey: p.fieldMPKey || "" } : {}),
       ...(restrictMedicine ? { fieldHPKey: p.fieldHPKey || "", fieldMPKey: p.fieldMPKey || "" } : {}),
       ...(restrictSpirit ? { fieldSpiritKey: p.fieldSpiritKey } : {}),
       waterBreath: p.recovery && p.waterBreath,

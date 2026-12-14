@@ -2,6 +2,7 @@ package world
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -171,4 +172,93 @@ func TestFieldRecoverySpiritFamilyDiscount(t *testing.T) {
 			t.Error("cast without enough MP after leaving family")
 		}
 	})
+}
+
+func TestFieldRecoveryMedicineLimit(t *testing.T) {
+	w, db, game := setup(t)
+	c, _ := petOwner(t, w, db, "med-limit", 30, 100)
+	id := int(c.ID)
+	cfg := proto.AssistConfig{HealHP: 80, PetHP: 80, LimitMedicineHP: true, MedicineHP: 40, PetMedicineHP: 0, Spirits: true}
+	w.ConfigureAssist(id, cfg)
+	w.Do(func() {
+		e := w.players[id]
+		e.inv = &inventory{}
+		e.inv[9] = w.newItem(game.Items[1500])
+		spirit := fieldAssistTestSpirit(game)
+		e.inv[data.EquipSlot(spirit.Type)] = w.newItem(spirit)
+		e.char.Vital, e.char.MP = 50, 0
+		maxHP, _ := w.maxHPMP(e)
+		e.char.HP = (maxHP*40 + 99) / 100
+		a := e.assist.fieldRecovery
+		if w.recoverWithAssist(e, a) || e.inv[9] == nil {
+			t.Error("used medicine at or above limit without MP")
+		}
+		e.char.MP = 100
+		if !w.recoverWithAssist(e, a) || e.inv[9] == nil {
+			t.Error("limit blocked spirit")
+		}
+		e.char.MP = 0
+		pet := w.petFromEnemy(game.Battle.Enemies[1481])
+		pet.HP = 1
+		e.pets.Pets[0], e.pets.Battle = pet, 0
+		e.char.HP = 1
+		if !w.recoverWithAssist(e, a) || e.char.HP <= 1 || pet.HP != 1 {
+			t.Error("expected medicine on owner only")
+		}
+		e.inv[9] = w.newItem(game.Items[1500])
+		e.char.HP = maxHP
+		a.petMedicineHP = 40
+		if !w.recoverWithAssist(e, a) || pet.HP <= 1 {
+			t.Error("expected medicine on pet")
+		}
+	})
+}
+
+func TestFieldRecoveryMixedMedicine(t *testing.T) {
+	for _, effect := range []string{"全", "体100 气100"} {
+		t.Run(effect, func(t *testing.T) {
+			game := *testWorldGame(t)
+			game.Items = maps.Clone(game.Items)
+			mixed := *game.Items[1511]
+			mixed.Argument = effect
+			game.Items[mixed.ID] = &mixed
+			w, db, _ := setupWithGame(t, &game)
+			c, _ := petOwner(t, w, db, "mixed", 30, 100)
+			w.Do(func() {
+				e := w.players[int(c.ID)]
+				e.inv = &inventory{}
+				e.inv[9] = w.newItem(&mixed)
+				e.inv[10] = w.newItem(game.Items[1510])
+				e.char.HP, e.char.MP = 1, 0
+				a := fieldRecovery{medicine: true, limitMedicineHP: true, mp: 50, mpKey: fieldMedicineKey(e.inv[9], &mixed, false)}
+				if a.mpKey == "" || w.recoverWithAssist(e, a) {
+					t.Error("selected mixed item bypassed zero HP limit")
+				}
+				a.mpKey = ""
+				e.char.HP = 0
+				if w.recoverWithAssist(e, a) || e.char.HP != 0 {
+					t.Error("pure MP item revived fallen owner")
+				}
+				e.char.HP = 1
+				if !w.recoverWithAssist(e, a) || e.char.MP == 0 || e.char.HP != 1 || e.inv[9] == nil {
+					t.Error("expected pure MP fallback")
+				}
+				e.char.MP = 0
+				a.medicineHP = 40
+				a.mpKey = fieldMedicineKey(e.inv[9], &mixed, false)
+				for _, hp := range []int{-1, 0, 1} {
+					e.char.HP = hp
+					if w.recoverWithAssist(e, a) {
+						t.Errorf("mixed item bypass at HP %d", hp)
+					}
+				}
+				e.char.HP = 1
+				a.healHP = 80
+				a.hpKey = fieldMedicineKey(e.inv[9], &mixed, true)
+				if !w.recoverWithAssist(e, a) || (e.char.HP != -1 && e.char.HP <= 1) || e.char.MP == 0 {
+					t.Error("allowed mixed item unavailable")
+				}
+			})
+		})
+	}
 }

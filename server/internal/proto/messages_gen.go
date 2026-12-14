@@ -401,6 +401,11 @@ type AssistConfig struct {
 	PetSwapOrder      []int  `json:"petSwapOrder,omitempty"`
 	SeparateRideHP    bool   `json:"separateRideHP,omitempty"`
 	RideHP            int    `json:"rideHP,omitempty"`
+	LimitMedicineHP   bool   `json:"limitMedicineHP,omitempty"`
+	MedicineHP        int    `json:"medicineHP,omitempty"`
+	PetMedicineHP     int    `json:"petMedicineHP,omitempty"`
+	LimitedHPKey      string `json:"limitedHPKey,omitempty"`
+	LimitedMPKey      string `json:"limitedMPKey,omitempty"`
 	FieldHPKey        string `json:"fieldHPKey,omitempty"`
 	FieldMPKey        string `json:"fieldMPKey,omitempty"`
 	FieldSpiritKey    string `json:"fieldSpiritKey,omitempty"`
