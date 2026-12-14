@@ -602,6 +602,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		t.Skip("requires the generated script catalog")
 	}
 	w, db, game := setup(t)
+	counterDir := -1
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
@@ -901,6 +902,9 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 					t.Error("expected a lethal counter after dodging the baby, without capture")
 				}
 				checkGoldCaptureCredit(t, e, 0)
+				counterDir = (e.dir + 1) % 8
+				e.dir = counterDir
+				w.saveAIActor(e)
 				return
 			}
 			if events[attack].Target != ft.slot+5 || events[guard].Actor != ft.slot+5 || events[guard].Kind != "guard" || baby.HP != babyHP {
@@ -1017,14 +1021,14 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 	if n := w.Panics(); n != 0 {
 		t.Fatalf("world panics: %d", n)
 	}
-	if t.Failed() || scenario.recovery != "" || scenario.trainedPet && !scenario.mercy || scenario.continueRolls || scenario.fullHealth {
+	if t.Failed() || scenario.recovery != "" || scenario.trainedPet && !scenario.mercy || scenario.fullHealth {
 		return
 	}
 	if !w.Flush(8 * time.Second) {
 		t.Fatal("gold capture save did not flush")
 	}
 	want := 1
-	if scenario.fillOnArrival && !scenario.restoreRoom {
+	if scenario.continueRolls || scenario.fillOnArrival && !scenario.restoreRoom {
 		want = 0
 	}
 	reload := func() (*World, *entity) {
@@ -1046,6 +1050,9 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		return next, next.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
 	}
 	reloaded, e := reload()
+	if scenario.continueRolls && (e.dir != counterDir || !reloaded.hasItem(e, 20259)) {
+		t.Fatal("missing post-counter save or capture ring on reload")
+	}
 	checkGoldCaptureCredit(t, e, want)
 	reloaded.observeResidentWorkLedger(e)
 	reloaded.observeResidentWorkLedger(e)
