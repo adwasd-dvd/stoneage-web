@@ -444,7 +444,11 @@ func TestResidentUploadedScriptsReachNativeDestinations(t *testing.T) {
 				} else {
 					w.startResidentScript(e, program)
 				}
-				if brief, _ := w.residentScriptContext(e); brief == nil || brief.Purpose == "" || brief.Title != title || brief.Line != program.Line(0) || p.resident.script == nil || p.resident.script.pc != 0 {
+				wantLine := 1
+				if title == "地城旅馆-135地雷洞" {
+					wantLine = 0 // The imported initial map wait precedes the first source command.
+				}
+				if brief, _ := w.residentScriptContext(e); brief == nil || brief.Purpose == "" || brief.Title != title || brief.Line != wantLine || p.resident.script == nil || p.resident.script.pc != 0 {
 					t.Errorf("resident context is missing the active script description: %+v", brief)
 				}
 				programCounter := 0
