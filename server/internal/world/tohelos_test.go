@@ -151,3 +151,28 @@ func TestTohelosSteps(t *testing.T) {
 		}
 	}
 }
+
+func TestTohelosInvalidArguments(t *testing.T) {
+	w, db, g := setup(t)
+	c, cl := petOwner(t, w, db, "badarg", 50, 60)
+	id := int(c.ID)
+	def := *g.Items[13000]
+	slot := bagSlot(w, id, &def)
+	cl.take()
+	w.Do(func() {
+		e := w.players[id]
+		item := e.inv[slot]
+		item.Pile = 2
+		before := tohelosEffect{25, 7}
+		e.tohelos = before
+		for _, arg := range []string{"-80", "-80|", "oops|100", "1|2|3", "1|2147483648"} {
+			def.Argument = arg
+			if w.useTohelos(e, slot, &def) || e.inv[slot] != item || item.count() != 2 || e.tohelos != before {
+				t.Errorf("changed state on invalid argument %q", arg)
+			}
+		}
+	})
+	if strings.Count(fmtMsgs(cl.take()), "未消耗") != 5 {
+		t.Error("missing refusal")
+	}
+}
