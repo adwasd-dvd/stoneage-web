@@ -1298,3 +1298,21 @@ test("a fish-only library does not direct the player to a missing dragon route",
   assert.match(group.hint, /萨村.*捉鱼/);
   assert.equal(group.suggested, "");
 });
+
+test("sea pass cancellation keeps movement and sends no order", (t) => {
+  const old = globalThis.confirm;
+  t.after(() => { if (old === undefined) delete globalThis.confirm; else globalThis.confirm = old; });
+  const commands = [];
+  const assist = Object.create(FieldAssist.prototype);
+  assist.host = { takeMovement() { commands.push("move"); }, controlTask(cmd) { commands.push(cmd); } };
+  assist.render = () => {};
+  const route = { id: "assa-1145098d514b", title: "南岛海底关卡通行", goldBudget: 300 };
+  globalThis.confirm = text => { assert.match(text, /单人.*300 石币.*取消将不启动/); return false; };
+  assert.equal(assist.startNative(route), null);
+  assert.deepEqual(commands, []);
+  globalThis.confirm = () => true;
+  assist.startNative(route);
+  assert.equal(commands.length, 2);
+  assert.equal(commands[1].goldLimit, 300);
+  assert.equal(commands[1].confirmGold, true);
+});

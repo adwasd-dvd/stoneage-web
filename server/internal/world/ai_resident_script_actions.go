@@ -487,6 +487,10 @@ func scriptItemMatches(def *data.ItemDef, name, wanted string) bool {
 }
 
 func (w *World) residentScriptTripReady(e *entity, script *activities.Script) bool {
+	if script.ID == seaPassID {
+		d := w.importedAssistRoutes[script.ID]
+		return d.program == script && e.floor == 40 && e.party == nil && w.canPaySeaPass(e)
+	}
 	if d, ok := w.importedAssistRoutes[script.ID]; ok && d.craft != nil && d.craft.remote != nil {
 		quote, reason := w.playerCraftQuote(e, d)
 		return reason == "" && quote <= w.residentDiscretionaryGold(e)

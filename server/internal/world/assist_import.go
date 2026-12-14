@@ -45,6 +45,12 @@ func (w *World) loadImportedAssistRoutes(programs []*activities.Script) {
 		w.importedAssistRoutes[spec.id] = residentTrainingDestination{name: route.Title, level: route.Level,
 			floor: route.Destination.Floor, anchor: aiWaypoint{x: route.Destination.At[0], y: route.Destination.At[1]}, script: route}
 	}
+	for _, p := range programs {
+		if p.ID == seaPassID {
+			w.loadSeaPass(p)
+			break
+		}
+	}
 	count := len(w.importedAssistRoutes)
 	w.loadImportedAssistCraft(programs)
 	w.log.Info("真人导入路线已核对", "routes", count, "crafts", len(w.importedAssistRoutes)-count)

@@ -8,6 +8,9 @@ import (
 )
 
 func residentScriptIsTransport(p *activities.Script) bool {
+	if p.ID == seaPassID {
+		return true
+	}
 	if p.Category == "练级" || p.Category == "抓宠" {
 		return false
 	}
@@ -26,7 +29,13 @@ func (w *World) residentTransportOpportunity(e *entity, p *activities.Script, st
 	after := *e
 	price := 0
 	if p.StartFeather == 0 {
-		if !w.canStartVillageWalk(e, p) {
+		if p.ID == seaPassID {
+			if !w.residentScriptTripReady(e, p) {
+				return 0, "", ""
+			}
+			price = seaPassFare
+			after.char.Gold -= price
+		} else if !w.canStartVillageWalk(e, p) {
 			return 0, "", ""
 		}
 		d := w.importedAssistRoutes[p.ID]
@@ -67,6 +76,9 @@ func (w *World) residentTransportOpportunity(e *entity, p *activities.Script, st
 			best, reason, objective = rate, fmt.Sprintf("到达后可推进%s，羽毛实时报价 %d 石币", plan.Title, price), plan.ID
 			if p.StartFeather == 0 {
 				reason = "步行到达后可推进" + plan.Title
+				if p.ID == seaPassID {
+					reason = fmt.Sprintf("付 %d 石币过关后可推进%s", price, plan.Title)
+				}
 			}
 		}
 	}

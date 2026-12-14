@@ -102,7 +102,7 @@ func (w *World) playerTrainingEntry(e *entity, d residentTrainingDestination) pr
 			}
 		}
 	}
-	if d.program != nil {
+	if d.program != nil && d.program.ID != seaPassID {
 		w.describeScript2Entry(e, d, &entry)
 	}
 	if d.craft != nil {
@@ -519,11 +519,23 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		} else if !goal.reached(e.x, e.y) {
 			w.walkPlayerAssistRoute(e, task, route, goal)
 		} else {
-			if d.program != nil && !w.script2GateReady(e, npc, step, d.program.Requirements().Gates) {
+			if d.script.ID == seaPassID {
+				if t.budget < seaPassFare || !w.canPaySeaPass(e) {
+					w.pausePlayerAssistTaskFor(e, assistReasonBudget, "南岛通行费为 300 石币，请核对余额和近期付款记录")
+					return
+				}
+				if !w.seaPassGate(e, npc) {
+					w.pausePlayerAssistTaskFor(e, assistReasonNPC, "请核对南岛关卡、单人状态及 300 石币通行费，已暂停付款")
+					return
+				}
+			} else if d.program != nil && !w.script2GateReady(e, npc, step, d.program.Requirements().Gates) {
 				w.pausePlayerAssistTaskFor(e, assistReasonNPC, "免费通关条件或入口已变化，请核对后再继续")
 				return
 			}
 			w.usePlayerTrainingGate(e, task, npc, step.To)
+			if d.script.ID == seaPassID && e.floor == step.To && d.anchor.reached(e.x, e.y) {
+				w.finishPlayerAssistTask(e, "done", "已到站")
+			}
 		}
 	case activities.RouteWarp:
 		warp, ok := w.game.WarpAt(step.Floor, goal.x, goal.y)
