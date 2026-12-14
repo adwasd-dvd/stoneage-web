@@ -42,7 +42,15 @@ func TestDreamResidentOffer(t *testing.T) {
 						return
 					}
 					d := w.importedAssistRoutes[p.ID]
-					t.Logf("digest=%x destination=%d (%d,%d)", experienceSourceVersion(p), d.floor, d.anchor.x, d.anchor.y)
+					if !d.verifiedWalk || d.floor != tc.to || d.anchor.x != 33 || d.anchor.y != 42 {
+						t.Error("unexpected destination")
+						return
+					}
+					changed := *p
+					changed.Code = append(append([][]string(nil), p.Code...), []string{"end"})
+					if verifiedVillageWalk(&changed, d.script) {
+						t.Error("changed route still verified")
+					}
 					offer := func() string {
 						_, _, goal := w.residentTransportOpportunity(e, p, w.residentDecisionState(e))
 						return goal
@@ -76,6 +84,12 @@ func TestDreamResidentOffer(t *testing.T) {
 						t.Error("ignored cooldown")
 					}
 					e.aiActor.resident.nextPetQuest = time.Time{}
+					before := e.floor
+					e.floor = 1000
+					if offer() != "" {
+						t.Error("offered from wrong map")
+					}
+					e.floor = before
 					state := w.residentDecisionState(e)
 					best, score := w.residentScriptOffer(e, state)
 					if best != p {

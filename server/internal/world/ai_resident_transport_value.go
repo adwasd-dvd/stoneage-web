@@ -57,7 +57,8 @@ func (w *World) residentTransportOpportunity(e *entity, p *activities.Script, st
 	}
 	best, reason, objective := 0.0, "", ""
 	for _, plan := range residentActivities {
-		if p.ID == officeWalkID && plan.ID != "lumberjack-office" || isDreamGuide(p.ID) && !strings.HasPrefix(plan.ID, "dream-deliver-") {
+		if (p.ID == officeWalkID && plan.ID != "lumberjack-office") ||
+			(isDreamGuide(p.ID) && !strings.HasPrefix(plan.ID, "dream-deliver-")) {
 			continue
 		}
 		if nearby, ok := w.residentActivityStep(e, plan); ok && nearby.Blocked == "" && !e.eventDone(plan.Event) {
@@ -124,7 +125,9 @@ func (w *World) officeReturnGap(e *entity) string {
 func (w *World) canStartVillageWalk(e *entity, p *activities.Script) bool {
 	if isDreamGuide(p.ID) {
 		d := w.importedAssistRoutes[p.ID]
-		if d.program != p || !d.verifiedWalk || e.floor != p.Floor || e.party != nil || !w.carryingDreamLight(e) || !w.dreamGateOpen(p.ID) || w.residentWaitingForGate(e, p.ID) || !w.residentUsesSharedExecutor(e, p) {
+		if d.program != p || !d.verifiedWalk || e.floor != p.Floor || e.party != nil ||
+			!w.carryingDreamLight(e) || !w.dreamGateOpen(p.ID) || w.residentWaitingForGate(e, p.ID) ||
+			w.residentTripCommitment(e) != "" || !w.residentUsesSharedExecutor(e, p) {
 			return false
 		}
 		for _, guard := range w.floors[d.floor] {
