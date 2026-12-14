@@ -924,7 +924,7 @@ class FieldScreen implements Screen {
     this.menus.frame();
     this.panel.frame(this.menus.rects);
     if (this.chatWnd) this.chatWindow();
-    map.rects = this.menus.rects.slice();
+    map.rects = this.menus.rects;
     wheel = 0;
     if (keyPressed.has("Ctrl+q") && !modal && !this.input) this.panel.toggleEtc(); // JOY_CTRL_Q：游戏设定
   }

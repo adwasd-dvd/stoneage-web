@@ -46,6 +46,8 @@ const { chromium } = require("playwright");
         ctx.clearRect(0, 0, 800, 600);
         ui.mapLayer.texts.push({ x: 0, y: 208, text: "M".repeat(70), color: "red" });
         ui.image(1, 32, 216); // already drawn map tile must not clip the outside text
+        ui.text(330, 262, "History", "blue");
+        ui.box(0, 228, 420, 235, "blue", true);
         ui.drawModalLayer(() => {
           if (!open) return;
           ui.hitBox(0, 0, 800, 600, "modal-block", false);
@@ -53,7 +55,8 @@ const { chromium } = require("playwright");
           ui.text(330, 240, "Dialog", "lime");
         });
         drawOverlay(ctx, ui);
-        return [pixels(330, 208, 0), pixels(0, 208, 0), pixels(330, 240, 1)];
+        return [pixels(330, 208, 0), pixels(0, 208, 0), pixels(330, 240, 1),
+          pixels(330, 262, 2), pixels(330, 228, 2), pixels(0, 228, 2)];
       }
       const modal = [modalFrame(true), modalFrame(false)];
       // Items, game settings and trade at 800 × 600.
@@ -61,7 +64,7 @@ const { chromium } = require("playwright");
         .map(rect => [frame(rect, true), frame(rect, false)]);
       return { panels, modal };
     }, source);
-    assert.deepEqual(results.modal, [[false, true, true], [true, true, false]]);
+    assert.deepEqual(results.modal, [[false, true, true, false, false, true], [true, true, false, true, true, true]]);
     for (const [open, closed] of results.panels) {
       assert.deepEqual(open, [false, false, false, true, true]);
       assert.deepEqual(closed, [true, true, true, false, true]);
