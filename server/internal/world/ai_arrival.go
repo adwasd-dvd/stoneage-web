@@ -189,9 +189,9 @@ func (s *ArrivalStats) record(run *residentScriptRun, success bool) {
 	}
 }
 
-func (w *World) residentUsesSharedExecutor(p *activities.Script) bool {
+func (w *World) residentUsesSharedExecutor(e *entity, p *activities.Script) bool {
 	_, fieldJob := arrivalFor(p)
-	return !fieldJob && w.residentSharedAssistProgram(p)
+	return !fieldJob && (w.residentSharedAssistProgram(p) || w.residentEquipmentRoute(e, p))
 }
 
 // Run the expensive estimate only for a chosen outing, not every candidate

@@ -16,6 +16,10 @@ const residentScriptStartRadius = 12
 // Automatic trials need self-contained instructions. Keep scripts with
 // unresolved client menu positions available for explicit playtesting.
 func residentScriptTrialReady(p *activities.Script) bool {
+	return residentTrialInstructions(p, false)
+}
+
+func residentTrialInstructions(p *activities.Script, allowPause bool) bool {
 	if p.Unavailable != "" || p.Category == activities.SegmentCategory || p.Category == activities.StitchedCategory && p.Goal == nil {
 		// A segment runs inside its composite, or when assigned or planned.
 		// A stitched script is a choice for the human panel: residents
@@ -25,7 +29,11 @@ func residentScriptTrialReady(p *activities.Script) bool {
 	}
 	for _, instruction := range p.Code {
 		switch scriptArg(instruction, 0) {
-		case "review", "input", "petmail", "pause":
+		case "pause":
+			if !allowPause {
+				return false
+			}
+		case "review", "input", "petmail":
 			// Pet mail needs a chosen correspondent and risks the pet.
 			return false
 		case "buy":
@@ -149,7 +157,7 @@ func (w *World) residentScriptStart(e *entity, program *activities.Script) (aiWa
 		return aiWaypoint{x: e.x, y: e.y}, true
 	}
 	for _, entry := range w.aiActors.scriptStarts[e.floor] {
-		if entry.program != program || !entry.trial {
+		if entry.program != program || !(entry.trial || w.residentEquipmentRoute(e, entry.program)) {
 			continue
 		}
 		at := aiWaypoint{x: entry.anchor[0], y: entry.anchor[1], radius: residentScriptStartRadius}
@@ -184,7 +192,7 @@ func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*ac
 	var skippedWhy *scriptShortfall
 	rebirthReady := w.fixedResidentReadyForRebirth(e)
 	for _, entry := range w.aiActors.scriptStarts[e.floor] {
-		if !entry.trial || (rebirthReady && residentUnrelatedActivityScript(entry.program)) || max(abs(entry.anchor[0]-e.x), abs(entry.anchor[1]-e.y)) > 44 ||
+		if !(entry.trial || w.residentEquipmentRoute(e, entry.program)) || (rebirthReady && residentUnrelatedActivityScript(entry.program)) || max(abs(entry.anchor[0]-e.x), abs(entry.anchor[1]-e.y)) > 44 ||
 			!w.residentScriptReady(e, entry.program) {
 			continue
 		}

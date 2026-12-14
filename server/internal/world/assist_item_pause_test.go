@@ -121,7 +121,7 @@ func TestScript2EquipmentPauseResident(t *testing.T) {
 		name        string
 		slot        int
 		finalPrompt bool
-	}{{"bag", data.EquipSlots, false}, {"later prompt", data.SlotDeco1, true}} {
+	}{{"equipped", data.SlotDeco1, false}, {"bag", data.EquipSlots, false}, {"later prompt", data.SlotDeco1, true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() {
@@ -145,7 +145,29 @@ func TestScript2EquipmentPauseResident(t *testing.T) {
 				e.char.Level = w.game.Items[18546].Level
 				item := w.newItem(w.game.Items[18546])
 				e.inv[tc.slot] = item
-				if residentScriptTrialReady(program) || w.residentUsesSharedExecutor(program) {
+				w.aiActors.scriptStarts[e.floor][0].trial = residentScriptTrialReady(program)
+				_, ready := w.residentScriptStart(e, program)
+				if tc.slot == data.SlotDeco1 && !tc.finalPrompt {
+					if !ready || !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: program.ID}) || p.resident.sharedAssist == nil {
+						t.Error("equipped resident did not start shared assist")
+						return
+					}
+					run := p.resident.sharedAssist
+					now, clock := w.now(), w.now
+					w.now = func() time.Time { return now }
+					defer func() { w.now = clock }()
+					for i := 0; i < 60 && p.resident.sharedAssist != nil; i++ {
+						now = now.Add(500 * time.Millisecond)
+						e.stepTokens = StepBurst
+						w.tickPlayerAssistTasks()
+						w.stepResidentSharedAssist(e)
+					}
+					if run.task.result().State != assistTaskCompleted || (activities.Point{e.x, e.y}) != to || e.inv[tc.slot] != item || p.resident.sharedAssist != nil {
+						t.Errorf("expected arrival with accessory, got %+v at %d,%d", run.task.result(), e.x, e.y)
+					}
+					return
+				}
+				if ready || w.residentUsesSharedExecutor(e, program) {
 					t.Error("manual confirmation offered to resident")
 				}
 				run, result := w.holdResidentAssist(e, proto.AssistTaskControl{ID: program.ID}, program.Title)
