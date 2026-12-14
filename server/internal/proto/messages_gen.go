@@ -14,6 +14,12 @@ type AssistPetVitals struct {
 	MaxHp int    `json:"maxHp,omitempty"`
 }
 
+type AssistHandoff struct {
+	Group  string `json:"group,omitempty"`
+	Script string `json:"script,omitempty"`
+	Hint   string `json:"hint,omitempty"`
+}
+
 type AssistScript struct {
 	ID          string            `json:"id,omitempty"`
 	Folder      string            `json:"folder,omitempty"`
@@ -872,7 +878,8 @@ type AssistPlanResult struct {
 func (*AssistPlanResult) MsgType() string { return "AssistPlanResult" }
 
 type AssistCatalog struct {
-	Scripts []AssistScript `json:"scripts,omitempty"`
+	Scripts  []AssistScript  `json:"scripts,omitempty"`
+	Handoffs []AssistHandoff `json:"handoffs,omitempty"`
 }
 
 func (*AssistCatalog) MsgType() string { return "AssistCatalog" }

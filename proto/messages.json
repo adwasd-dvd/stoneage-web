@@ -2,6 +2,7 @@
   "comment": "唯一的协议定义。字段类型：int、string、bool、T、T[]，类型名后加 ? 表示可省略。修改后在 h5/server 下运行 go run ./tools/protogen 重新生成。",
   "types": {
     "AssistPetVitals": [["name", "string"], ["level", "int"], ["hp", "int"], ["maxHp", "int"]],
+    "AssistHandoff": [["group", "string"], ["script", "string"], ["hint", "string"]],
     "AssistScript": [["id", "string"], ["folder", "string"], ["title", "string"], ["category", "string"], ["purpose", "string"], ["reason", "string"], ["steps", "string[]"], ["native", "bool"], ["confirmPet", "bool"], ["materialIDs", "int[]"], ["materials", "string[]"], ["goldBudget", "int"], ["ticket", "string"], ["craft", "string"], ["rebirth", "string"], ["missing", "string[]"], ["contract", "string"],
       ["needs", "string[]"], ["consumes", "string[]"], ["produces", "string[]"], ["chain", "AssistChainStep[]"],
       ["gaps", "AssistGap[]"], ["fillItems", "int[]"], ["fillGold", "int"], ["fillOrder", "string[]"], ["startAnyway", "bool"], ["progress", "string"], ["maps", "string[]"]],
@@ -129,7 +130,7 @@
   "s2c": {
     "PetDepot": [["pets", "DepotPet[]"]],
     "AssistPlanResult": [["parts", "string[]"], ["preview", "AssistScript"], ["gap", "string"], ["started", "bool"]],
-    "AssistCatalog": [["scripts", "AssistScript[]"]],
+    "AssistCatalog": [["scripts", "AssistScript[]"], ["handoffs", "AssistHandoff[]"]],
     "AssistHelpStatus": [["pauseId", "string"], ["state", "string"], ["detail", "string"], ["previewId", "string"]],
     "AssistTaskStatus": [["protectPoint", "bool"], ["helpId", "string"], ["id", "string"], ["title", "string"], ["state", "string"], ["detail", "string"], ["ticket", "string"], ["pauseKind", "string"], ["resume", "string"],
       ["gaps", "AssistGap[]"], ["fillItems", "int[]"], ["fillGold", "int"], ["fillOrder", "string[]"], ["step", "int"], ["route", "bool"], ["routeHash", "string"]],
