@@ -1,0 +1,85 @@
+// #636: NODE_PATH pointing at a Playwright installation, then
+// node scripts/assist-fill-panel.cjs <screenshot-directory>
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { mkdirSync } = require("node:fs");
+const { chromium } = require("playwright");
+
+async function check(browser, out) {
+  const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const origin = "https://panel.invalid/";
+  await page.route("**/*", route => {
+    const url = route.request().url();
+    if (url === origin) return route.fulfill({ contentType: "text/html", body:
+      '<meta charset="utf-8"><link rel="stylesheet" href="assist.css"><main></main>' });
+    for (const name of ["assist.js", "assist_help.js", "assist.css"]) {
+      if (url === origin + name) return route.fulfill({
+        path: path.join(__dirname, "../server/cmd/saserver/client_compat", name),
+      });
+    }
+    return route.abort();
+  });
+  await page.goto(origin);
+  await page.evaluate(async () => {
+    const { FieldAssist } = await import("./assist.js");
+    window.commands = [];
+    window.assist = new FieldAssist(document.querySelector("main"), {
+      state: () => ({}), getBattleMode: () => "manual", takeMovement() {},
+      controlTask: command => window.commands.push(command),
+    });
+    window.entry = {
+      id: "s2-gap", title: "洞窟任务", native: true, reason: "缺少精灵羽毛",
+      gaps: [{ kind: "item", name: "前往渔村的精灵羽毛", need: 1, have: 0, buyable: true,
+        remedy: "到渔村的「羽毛商人」购买，单价 2000 石币" }],
+      fillItems: [13062], fillGold: 2000, fillOrder: ["前往渔村的精灵羽毛 ×1（渔村的「羽毛商人」，2000 石币）"],
+    };
+    assist.visible(true, false);
+    assist.togglePanel(true);
+    assist.selectPage("script");
+    assist.setCatalog([entry]);
+  });
+  await page.getByLabel("脚本搜索结果").selectOption("s2-gap");
+  const panel = page.locator("#sa-assist-panel");
+  const gap = panel.locator(".sa-assist-gaps");
+  await gap.scrollIntoViewIfNeeded();
+  assert.match(await gap.innerText(), /前往渔村的精灵羽毛[\s\S]*需要 1，现有 0[\s\S]*羽毛商人.*2000/);
+  const button = name => panel.getByRole("button", { name, exact: true });
+  const commands = () => page.evaluate(() => window.commands);
+  async function click(name, accept) {
+    let prompt;
+    page.once("dialog", dialog => {
+      prompt = dialog.message();
+      return accept ? dialog.accept() : dialog.dismiss();
+    });
+    await button(name).click();
+    assert.match(prompt, /羽毛商人.*合计最多 2000 石币/);
+    return prompt;
+  }
+  await panel.screenshot({ path: path.join(out, "before.png") });
+  assert.match(await click("先补齐再开始", false), /买齐后开始「洞窟任务」/);
+  assert.deepEqual(await commands(), []);
+  await page.evaluate(() => {
+    assist.setCatalog([]);
+    assist.reportTask({ ...entry, state: "paused", pauseKind: "missing_item",
+      detail: "缺少前往渔村的精灵羽毛。到渔村的「羽毛商人」购买，单价 2000 石币。" });
+  });
+  assert.match(await panel.locator(".sa-assist-actions").innerText(), /羽毛商人/);
+  await panel.screenshot({ path: path.join(out, "paused.png") });
+  assert.match(await click("补齐后继续", false), /买齐后继续「洞窟任务」/);
+  assert.deepEqual(await commands(), []);
+  await click("补齐后继续", true);
+  assert.deepEqual(await commands(), [{ action: "fill", fillItems: [13062], fillGold: 2000 }]);
+  await page.evaluate(() => assist.reportTask({ id: entry.id, state: "paused", pauseKind: "user", detail: "已暂停" }));
+  assert.equal(await panel.getByRole("button", { name: /补齐/ }).count(), 0);
+  assert.deepEqual(errors, []);
+}
+
+(async () => {
+  const out = process.argv[2];
+  mkdirSync(out, { recursive: true });
+  const browser = await chromium.launch();
+  try { await check(browser, out); } finally { await browser.close(); }
+})();
