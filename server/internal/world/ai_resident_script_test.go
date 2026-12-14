@@ -493,7 +493,12 @@ func TestResidentChoosesGoldCaptureFullOnArrival(t *testing.T) {
 	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, fillOnArrival: true})
 }
 
+func TestResidentChoosesGoldCaptureResumesAfterFullRoster(t *testing.T) {
+	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, fillOnArrival: true, restoreRoom: true})
+}
+
 type goldCaptureCase struct {
+	restoreRoom   bool
 	autonomous    bool
 	fillOnArrival bool
 }
@@ -690,8 +695,20 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 				t.Error("full roster encounter must finish without capture credit, ring use or pet replacement")
 			}
 			checkGoldCaptureCredit(t, e, 0)
-			w.saveAIActor(e)
-			return
+			if !scenario.restoreRoom || t.Failed() {
+				w.saveAIActor(e)
+				return
+			}
+			// Undo only the temporary blockers. Keep the same hunt and
+			// supply a fresh target instead of reusing the defeated baby.
+			for _, slot := range empty[:reserve+1] {
+				e.pets.Pets[slot] = nil
+			}
+			baby = enemyFighter(w, game.Battle.Enemies[1645], 1, battle.EnemySlot(0))
+			if e.pets.Pets != before || !run.catch || !w.canCapture(e, baby) {
+				t.Error("expected the same hunt to be ready after restoring room")
+				return
+			}
 		}
 		other := enemyFighter(w, game.Battle.Enemies[1953], 140, battle.EnemySlot(1))
 		w.startBattleEncounter(e, []*battle.Fighter{baby, other}, nil, nil, area)
@@ -745,7 +762,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		t.Fatal("gold capture save did not flush")
 	}
 	want := 1
-	if scenario.fillOnArrival {
+	if scenario.fillOnArrival && !scenario.restoreRoom {
 		want = 0
 	}
 	reload := func() (*World, *entity) {
