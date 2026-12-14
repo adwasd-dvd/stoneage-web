@@ -63,6 +63,9 @@ func (w *World) activityStartGaps(e *entity, plan activities.Plan, step activiti
 		}
 		seen[landing] = true
 		probe.floor, probe.x, probe.y = landing.Floor, landing.X, landing.Y
+		if plan.CompletionFloor > 0 && probe.floor == plan.CompletionFloor {
+			return missing, ""
+		}
 		next, ok := w.nativeActivityStep(&probe, plan)
 		if !ok {
 			return missing, fmt.Sprintf("走到%s后，「%s」无法从那里接续", w.assistFloorName(landing.Floor), plan.Title)

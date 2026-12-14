@@ -10,7 +10,7 @@ import (
 )
 
 func TestCompassGuardians(t *testing.T) {
-	for _, mode := range []string{"player", "resident"} {
+	for _, mode := range []string{"player", "resident", "decision"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, id, _, now := gapPlayer(t, "compass")
 			const job = "quest:compass-guardians"
@@ -22,7 +22,7 @@ func TestCompassGuardians(t *testing.T) {
 			w.Do(func() {
 				w.Rules.EncounterRate = 0
 				e = w.players[id]
-				if mode == "resident" {
+				if mode != "player" {
 					e = contractTestResident(t, w, 31603, 31, 31)
 				} else {
 					w.placeOnFloor(e, 31603, 31, 31, 0)
@@ -48,7 +48,12 @@ func TestCompassGuardians(t *testing.T) {
 					if mode == "player" {
 						w.tickPlayerAssistTasks()
 					} else {
-						w.pursueResidentActivity(e, plan.ID)
+						if mode == "decision" {
+							w.chooseResidentIntent(e)
+							w.stepResidentSelectedSkill(e)
+						} else {
+							w.pursueResidentActivity(e, plan.ID)
+						}
 					}
 					if e.floor == 31604 {
 						for _, item := range plan.Reward.SpendItems {
@@ -124,5 +129,42 @@ func TestCompassPreparation(t *testing.T) {
 	})
 	if w.Panics() != 0 {
 		t.Fatal("panic")
+	}
+}
+
+func TestCompassResume(t *testing.T) {
+	const job = "quest:compass-guardians"
+	plan, _ := playerAssistPlan(job)
+	for _, at := range [][3]int{{31607, 51, 33}, {31608, 6, 51}} {
+		w, _, id, _, _ := gapPlayer(t, "resume")
+		w.Do(func() { e := w.players[id]; e.char.Level = 100; w.placeOnFloor(e, at[0], at[1], at[2], 0) })
+		w.AssistTaskControl(id, proto.AssistTaskControl{ID: job, Action: "start", ConfirmItems: plan.Reward.SpendItems})
+		w.Do(func() {
+			if w.players[id].assistTask == nil {
+				t.Error("restart rejected", at)
+			}
+			e := contractTestResident(t, w, at[0], at[1], at[2])
+			e.char.Level = 100
+			step, ok := w.residentActivityStep(e, plan)
+			if !ok || step.Blocked != "" {
+				t.Error("resident missing step", at)
+				return
+			}
+			if _, block := w.residentActivityStartCheck(e, plan, step); block != nil {
+				t.Error(at, block)
+			}
+			for _, floor := range []int{31603, 31606} {
+				for _, side := range [][2]int{{20, 29}, {27, 71}, {73, 28}, {73, 73}} {
+					w.placeOnFloor(e, floor, side[0], side[1], 0)
+					step, ok := w.nativeActivityStep(e, plan)
+					if !ok || step.Target.Action != "walk" || step.Target.To != floor {
+						t.Error("missing exit without gems", floor, side)
+					}
+				}
+			}
+		})
+		if w.Panics() != 0 {
+			t.Error("panic")
+		}
 	}
 }
