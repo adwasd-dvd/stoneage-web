@@ -366,3 +366,102 @@ func TestProfessionPointItem(t *testing.T) {
 		}
 	})
 }
+
+func TestProfessionPercentItem(t *testing.T) {
+	w, db, g := setup(t)
+	c, cl := petOwner(t, w, db, "skillpercent", 80, 60)
+	id := int(c.ID)
+	for num, arg := range map[int]string{24160: "50", 26058: "1"} {
+		if def := g.Items[num]; def == nil || def.UseFunc != "ITEM_AddPRSkillPercent" || def.Argument != arg {
+			t.Fatalf("unexpected profession item %d: %+v", num, def)
+		}
+	}
+	slot := bagSlot(w, id, g.Items[26058])
+	w.ItemUse(id, slot, 0)
+	w.Do(func() {
+		e := w.players[id]
+		if e.inv[slot] == nil {
+			t.Error("unemployed character spent item")
+		}
+		e.char.Profession = professionFighter
+	})
+	w.ItemUse(id, slot, 0)
+	w.Do(func() {
+		e := w.players[id]
+		if e.inv[slot] == nil {
+			t.Error("unmigrated character spent item")
+		}
+		e.char.Profession = professionNone
+		w.joinProfession(e, professionFighter)
+	})
+	for _, raw := range []string{
+		"[", "null", "[{}]", `[{"ID":23}]`, `[{"ID":23,"Proficiency":null}]`,
+		`[{"ID":23,"Proficiency":9999},{"ID":24,"Proficiency":-1}]`,
+		"[" + strings.Repeat(`{"ID":23,"Proficiency":1000},`, maxProfessionSkills) + `{"ID":24,"Proficiency":1000}]`,
+	} {
+		w.Do(func() { w.players[id].char.ProfessionSkills = raw })
+		w.ItemUse(id, slot, 0)
+		w.Do(func() {
+			e := w.players[id]
+			if e.inv[slot] == nil || e.char.ProfessionSkills != raw {
+				t.Errorf("invalid record %q spent item or changed skills", raw)
+			}
+		})
+	}
+	w.Do(func() {
+		e := w.players[id]
+		game := *w.game
+		game.ProfessionSkills = map[int]data.ProfessionSkill{23: {ID: 23, Class: professionFighter, Use: 1, MP: 7}}
+		w.game = &game
+		e.char.ProfessionSkills = `[{"ID":23,"Proficiency":1099},{"ID":24,"Proficiency":9999},{"ID":25,"Proficiency":10000}]`
+	})
+	for _, tc := range []struct{ num, value, rank int }{{26058, 1199, 1}, {24160, 6199, 6}} {
+		if tc.num == 24160 {
+			slot = bagSlot(w, id, g.Items[tc.num])
+		}
+		cl.take()
+		w.ItemUse(id, slot, 0)
+		w.ItemUse(id, slot, 0)
+		if strings.Count(fmtMsgs(cl.take()), "所有职业技能熟练度上升") != 1 {
+			t.Error("expected one success message")
+		}
+		flushSaves(w)
+		saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := fmt.Sprintf(`[{"ID":23,"Proficiency":%d},{"ID":24,"Proficiency":10000},{"ID":25,"Proficiency":10000}]`, tc.value)
+		if saved.ProfessionSkills != want || saved.ProfessionPoints != 1 || parseInventory(saved.Items)[slot] != nil {
+			t.Fatalf("item %d saved %s", tc.num, saved.ProfessionSkills)
+		}
+		w.Leave(id, cl)
+		flushSaves(w)
+		saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Enter(saved, cl)
+		w.Do(func() {
+			e := w.players[id]
+			if e.char.ProfessionSkills != want || e.inv[slot] != nil {
+				t.Error("relogin changed skills or restored item")
+				return
+			}
+			_, use, ok := w.activeProfessionSkill(e, learnedProfessionSkills(e)[0])
+			if !ok || use.Rank != tc.rank {
+				t.Errorf("expected active attack rank %d, got %+v", tc.rank, use)
+			}
+		})
+	}
+	for _, raw := range []string{"", "[]", `[{"ID":23,"Proficiency":10000}]`} {
+		w.Do(func() { w.players[id].char.ProfessionSkills = raw })
+		slot = bagSlot(w, id, g.Items[24160])
+		w.ItemUse(id, slot, 0)
+		w.Do(func() {
+			e := w.players[id]
+			if e.inv[slot] != nil || e.char.ProfessionSkills != raw {
+				t.Errorf("expected consumption without gain for %q", raw)
+			}
+		})
+	}
+}

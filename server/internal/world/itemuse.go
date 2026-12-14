@@ -1,6 +1,7 @@
 package world
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"strconv"
@@ -122,6 +123,8 @@ func (w *World) itemUse(e *entity, slot, target int) {
 		}
 		e.window = &npcWindow{npc: 0, seq: itemWindowSkillCanned, kind: "petskillslot", slot: slot, pet: target - 1}
 		e.client.Send(&proto.NpcWindow{ID: 0, Kind: "petskillslot", Seq: itemWindowSkillCanned, Text: strconv.Itoa(target - 1)})
+	case "ITEM_AddPRSkillPercent":
+		w.useProfessionPercent(e, slot, def.Argument)
 	case "ITEM_AddPRSkillPoint":
 		w.useProfessionPoints(e, slot, def.Argument)
 	case "ITEM_Addexp":
@@ -155,6 +158,40 @@ func (w *World) itemUse(e *entity, slot, target int) {
 	default:
 		w.sysMsg(e, "什麽也没有发生。", colorWhite)
 	}
+}
+
+// ITEM_AddPRSkillPercent consumes the item even with no skills or all at cap.
+func (w *World) useProfessionPercent(e *entity, slot int, arg string) {
+	c := &e.char
+	percent, err := strconv.Atoi(strings.TrimSpace(arg))
+	if c.Profession < professionFighter || c.Profession > professionHunter || !e.eventDone(legacyProfessionSkillsEvent) || err != nil || percent <= 0 || percent > 100 {
+		return
+	}
+	// The battle reader truncates to the slot limit and treats decode errors
+	// as empty. Never write that partial view back over a legacy record.
+	if raw := c.ProfessionSkills; raw != "" {
+		// Distinguish a missing or null level from a valid zero.
+		var skills []struct {
+			ID          int
+			Proficiency *int
+		}
+		dec := json.NewDecoder(strings.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if !json.Valid([]byte(raw)) || dec.Decode(&skills) != nil || skills == nil || len(skills) > maxProfessionSkills {
+			return
+		}
+		for _, skill := range skills {
+			if skill.ID <= 0 || skill.Proficiency == nil || *skill.Proficiency < 0 || *skill.Proficiency > 10000 {
+				return
+			}
+			*skill.Proficiency = min(10000, *skill.Proficiency+percent*100)
+		}
+		buf, _ := json.Marshal(skills)
+		c.ProfessionSkills = string(buf)
+	}
+	w.useUp(e, slot)
+	w.itemsChanged(e)
+	w.sysMsg(e, fmt.Sprintf("所有职业技能熟练度上升%d％。", percent), colorYellow)
 }
 
 // ITEM_AddPRSkillPoint credits the user, independent of toindex.
