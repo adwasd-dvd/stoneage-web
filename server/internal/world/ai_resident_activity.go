@@ -157,7 +157,13 @@ func (w *World) resumeSuppliedActivity(e *entity) {
 	bid := residentBid{Goal: "quest", Quest: next.id}
 	if next.id == "" {
 		bid = residentBid{Goal: "script", Script: next.program.ID}
-		if w.aiActors.scripts[bid.Script] != next.program || !w.residentScriptReady(e, next.program) {
+		// The outbound feather itself frees one slot. The trip planner
+		// still requires room for the entire order before authorizing flight.
+		free := 2
+		if next.fare != nil {
+			free = 1
+		}
+		if w.aiActors.scripts[bid.Script] != next.program || !w.residentScriptReadyWithSpace(e, next.program, free) {
 			return
 		}
 	}
@@ -175,9 +181,6 @@ func (w *World) resumeSuppliedActivity(e *entity) {
 	// Use the normal executor selection and entrance walk, but never place
 	// a new order for a different shortage under the previous authorization.
 	if w.residentItemContinuation(e, next.program) != nil {
-		return
-	}
-	if missing, blocked := w.residentScriptPreparation(e, next.program); blocked != nil || len(missing) != 0 {
 		return
 	}
 	if e.floor != next.origin {
@@ -199,6 +202,9 @@ func (w *World) resumeSuppliedActivity(e *entity) {
 		}
 		w.walkAIResident(e, door)
 		r.afterSupply = next
+		return
+	}
+	if missing, blocked := w.residentScriptPreparation(e, next.program); blocked != nil || len(missing) != 0 {
 		return
 	}
 	start, ok := w.residentScriptStart(e, next.program)

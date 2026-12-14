@@ -405,7 +405,7 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 // Start the contract once. All subsequent choices, including the return
 // from the foreign shop, must be made by the resident controller.
 func TestResidentTripReturnsToContract(t *testing.T) {
-	for _, mode := range []string{"normal", "indoor", "price", "missingFare", "bothHeld"} {
+	for _, mode := range []string{"normal", "threeSlots", "indoor", "price", "missingFare", "bothHeld"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, game := setup(t)
 			w.Do(func() {
@@ -427,7 +427,12 @@ func TestResidentTripReturnsToContract(t *testing.T) {
 				e.char.HP, e.char.MP = w.maxHPMP(e)
 				e.inv = &inventory{}
 				want := activities.ContractItem{ID: 1402, Name: game.Items[1402].Name}
-				prog := &activities.Script{ID: "test-trip-return", Title: "跨村采购接续", Category: "任务", Code: [][]string{{"delay", "5000"}, {"end"}}, Contract: &activities.ScriptContract{Status: activities.ContractPending, Requires: activities.ContractRequires{Items: []activities.ContractItem{want}}}}
+				if mode == "threeSlots" {
+					for i := data.EquipSlots; i < data.ItemSlots-3; i++ {
+						e.inv[i] = w.newItem(game.Items[2414])
+					}
+				}
+				prog := &activities.Script{Floor: origin, ID: "test-trip-return", Title: "跨村采购接续", Category: "任务", Code: [][]string{{"delay", "5000"}, {"end"}}, Contract: &activities.ScriptContract{Status: activities.ContractPending, Requires: activities.ContractRequires{Items: []activities.ContractItem{want}}}}
 				w.aiActors.scripts = map[string]*activities.Script{prog.ID: prog}
 				w.aiActors.scriptStarts = map[int][]residentScriptEntry{origin: {{program: prog, anchor: activities.Point{e.x, e.y}, trial: true}}}
 				choices, _ := w.residentScriptPreparation(e, prog)
