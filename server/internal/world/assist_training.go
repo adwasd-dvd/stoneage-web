@@ -463,7 +463,7 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	}
 	// The original daytime script targets the morning door. At noon and
 	// dusk use the adjacent door only if it still lands on the same tile.
-	if d.program != nil && d.program.ID == "s2-dde9cbd97260-day874" && step.Action == activities.RouteWarp && step.Floor == 400 && step.At == (activities.Point{97, 120}) && step.To == 41 {
+	if d.program != nil && step.Action == activities.RouteWarp && step.Floor == 400 && step.At == (activities.Point{97, 120}) && step.To == 41 {
 		switch lsSection(w.saHour()) {
 		case 0:
 			w.pausePlayerAssistTaskFor(e, assistReasonUser, "日间洞口已关闭，天亮后可继续，或改走夜间路线")

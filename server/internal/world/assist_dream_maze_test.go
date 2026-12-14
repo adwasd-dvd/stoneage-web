@@ -137,3 +137,43 @@ func testDreamMaze(t *testing.T, variant, idRoute string, floor int, want []acti
 		})
 	}
 }
+
+func TestDreamDayMazeChain(t *testing.T) {
+	path := os.Getenv("STONEAGE_DREAM_TEST_LIBRARY")
+	if path == "" {
+		t.Skip("requires both the elder and daytime routes")
+	}
+	w, _, id, _, now := gapPlayer(t, "day-chain")
+	if _, err := w.LoadAIResidentScripts(path); err != nil {
+		t.Fatal(err)
+	}
+	w.Do(func() {
+		*now = time.Unix(saEra+10, 0)
+		e := w.players[id]
+		w.placeOnFloor(e, 5000, 47, 29, 0)
+		e.char.Level = 100
+		w.Rules.EncounterRate = 0
+	})
+	parts := []string{"s2-a92af8604141-walk874", "s2-dde9cbd97260-day874"}
+	if started, why := w.ConfirmAssistScriptPlan(id, parts); !started {
+		t.Fatal(why)
+	}
+	w.Do(func() {
+		e := w.players[id]
+		for i := 0; i < 900 && e.assistTask != nil; i++ {
+			*now = now.Add(time.Second)
+			e.stepTokens = StepBurst
+			w.tickPlayerAssistTasks()
+			if a := e.assistTask; a != nil && a.state == "paused" {
+				t.Errorf("paused at %d %d,%d: %s", e.floor, e.x, e.y, a.detail)
+				return
+			}
+		}
+		if e.floor != 41 || e.x != 33 || e.y != 42 || e.assistTask != nil || e.fight != nil {
+			t.Errorf("unexpected finish %d %d,%d", e.floor, e.x, e.y)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}
