@@ -86,9 +86,10 @@ func (x *fmWar) names() string { return fmt.Sprintf("『%s ＶＳ %s』", x.Gues
 
 // warPlace 是一个对战场在地图上的位置（从向导与服务员的参数来）。
 type warPlace struct {
-	floor int
-	enter [2][3]int // 主队、客队的进场点
-	exit  [3]int    // 离场点（服务员的 WARP）
+	pendingExit map[*entity]bool // line-local, tied to this visit only
+	floor       int
+	enter       [2][3]int // 主队、客队的进场点
+	exit        [3]int    // 离场点（服务员的 WARP）
 }
 
 // warOf：对战场 id 的排程（锁里用；没有就建一个空的）。
@@ -243,6 +244,11 @@ func (w *World) warOpponents(e, o *entity) bool {
 // A player flown home can retain warOut after leaving the arena. Only an
 // active arena will still process that player in warKickLosers.
 func (w *World) pendingWarExit(e *entity) bool {
+	for _, place := range w.warPlaces() {
+		if place.floor == e.floor && place.pendingExit[e] {
+			return true
+		}
+	}
 	if !e.warOut {
 		return false
 	}
@@ -296,10 +302,32 @@ func (w *World) warLose(e *entity) {
 func (w *World) tickWars() {
 	defer w.famLock()()
 	now := w.now()
+	for _, place := range w.warPlaces() {
+		for o := range place.pendingExit {
+			if w.players[o.id] != o || o.floor != place.floor {
+				delete(place.pendingExit, o)
+			} else if o.fight == nil {
+				delete(place.pendingExit, o)
+				w.leaveParty(o, false)
+				w.warpTo(o, place.exit[0], place.exit[1], place.exit[2])
+			}
+		}
+	}
 	for id, x := range w.fam.wars {
 		place := w.warPlaces()[id]
 		if !w.handlesWar(id) && x.Flag >= warScheduled && x.Flag <= warFighting {
 			continue // 别的线路在管这场
+		}
+		// Only the hosting line may move players out of a cancelled battle.
+		if x.Manor >= 0 && x.Flag >= warScheduled && x.Flag <= warFighting && !w.validManorWar(x) {
+			for _, id := range []int{x.Host, x.Guest} {
+				w.sayFamily(id, "庄园或家族已有变动，挑战取消。", colorYellow)
+			}
+			if x.Flag >= warPrepare && place != nil {
+				w.clearWarFloor(place)
+			}
+			w.resetWar(x)
+			continue
 		}
 		switch x.Flag {
 		case warChallenge:
@@ -457,14 +485,30 @@ func (w *World) finishWar(x *fmWar, p *warPlace, winner int) {
 	if x.Manor >= 0 {
 		w.shoutAll(msg, colorYellow)
 	}
+	w.clearWarFloor(p)
+	w.saveWars()
+}
+
+func (w *World) validManorWar(x *fmWar) bool {
+	host, guest := w.fam.list[x.Host], w.fam.list[x.Guest]
+	return host != nil && guest != nil && host.Name == x.HostName && guest.Name == x.GuestName &&
+		w.fam.manorOf(host) == x.Manor && w.fam.manorOf(guest) < 0
+}
+
+func (w *World) clearWarFloor(p *warPlace) {
 	for _, o := range append([]*entity(nil), w.playersOn(p.floor)...) {
 		o.warOut = false
-		if o.fight == nil {
+		if o.fight != nil {
+			if p.pendingExit == nil {
+				p.pendingExit = make(map[*entity]bool)
+			}
+			p.pendingExit[o] = true
+		} else {
 			w.leaveParty(o, false)
 			w.warpTo(o, p.exit[0], p.exit[1], p.exit[2])
 		}
 	}
-	w.saveWars()
+
 }
 
 // ---------------- 踢馆登记人（manorsman：庄园战的约战） ----------------
@@ -519,48 +563,68 @@ func (w *World) manorSmanReply(p, n *entity, win *npcWindow, button int, sel str
 	}
 	x := w.warOf(id)
 	fm, _, m := w.fmOf(p)
+	if p.busy() || chebyshev(p, n) > 2 {
+		return
+	}
+	owner := w.fam.list[w.fam.manors[id-1].Owner]
+	draft := win.booking
+	if win.seq == manorTimeSeq {
+		if button != 0 {
+			return
+		}
+	} else if button != BtnYes {
+		return
+	}
+	if win.seq != manorAskSeq && (draft == nil || draft.slot != x || draft.owner != owner || draft.guest != fm) {
+		w.sendWindow(p, n, "message", BtnOK, 0, "庄园或家族已有变动，请重新查询。")
+		return
+	}
+	msg := ""
+	switch {
+	case fm == nil || m.Duty != fmDutyLeader:
+		msg = "只有族长可以下战书喔。"
+	case owner == nil:
+		msg = "现在并没有庄园家族！\n直接去申请迁入就可以了哟。"
+	case owner == fm:
+		msg = "这个庄园已经是你的家族的喔。"
+	case !fm.Setup:
+		msg = "你的家族还没有正式成立喔。"
+	case w.fam.manorOf(fm) >= 0:
+		msg = "一个家族只能拥有一个庄园，\n如果庄园家族之间需要切磋\n请到家族ＰＫ场。"
+	case w.warOfFamily(fm) != nil:
+		msg = "你的家族正在挑战其他庄园，\n请把机会留给其他家族吧！"
+	case w.warOfFamily(owner) != nil:
+		msg = "庄园家族正在约战中。"
+	case x.Flag != warNone:
+		msg = "这个庄园已经有人约战了喔。"
+	}
+	if msg != "" {
+		w.sendWindow(p, n, "message", BtnOK, 0, msg)
+		return
+	}
 	switch win.seq {
 	case manorAskSeq:
-		if button&BtnYes == 0 {
-			return
-		}
-		owner := w.fam.list[w.fam.manors[id-1].Owner]
-		msg := ""
-		switch {
-		case fm == nil || m.Duty != fmDutyLeader:
-			msg = "只有族长可以下战书喔。"
-		case owner == nil:
-			msg = "现在并没有庄园家族！\n直接去申请迁入就可以了哟。"
-		case owner == fm:
-			msg = "这个庄园已经是你的家族的喔。"
-		case !fm.Setup:
-			msg = "你的家族还没有正式成立喔。"
-		case w.fam.manorOf(fm) >= 0:
-			msg = "一个家族只能拥有一个庄园，\n如果庄园家族之间需要切磋\n请到家族ＰＫ场。"
-		case w.warOfFamily(fm) != nil:
-			msg = "你的家族正在挑战其他庄园，\n请把机会留给其他家族吧！"
-		case x.Flag != warNone:
-			msg = "这个庄园已经有人约战了喔。"
-		}
-		if msg != "" {
-			w.sendWindow(p, n, "message", BtnOK, 0, msg)
-			return
-		}
 		w.sendWindow(p, n, "message", BtnYes|BtnNo, manorConfirmSeq,
 			"庄园挑战会有一天的准备期\n你可以随时询问我以得知剩下的时间\n挑战结束後不论胜负将会有五天的休战期\n休战期间不能挑战\n\n你确定要挑战这个庄园吗？")
+		p.window.booking = &warBooking{slot: x, owner: owner, guest: fm}
 	case manorConfirmSeq:
-		if button&BtnYes == 0 || fm == nil || m.Duty != fmDutyLeader || x.Flag != warNone {
-			return
+		t := w.now()
+		for i := 0; i < 3; i++ {
+			draft.times[i] = time.Date(t.Year(), t.Month(), t.Day()+1, 20+i, 0, 0, 0, t.Location()).Unix()
 		}
 		w.sendWindow(p, n, "select", BtnCancel, manorTimeSeq, "2\n请选择你要下族战的时间\n\n            50V50明天２０：００\n            50V50明天２１：００\n            50V50明天２２：００")
+		p.window.booking = draft
 	case manorTimeSeq:
 		k := data.Atoi(sel)
-		owner := w.fam.list[w.fam.manors[id-1].Owner]
-		if button != 0 || k < 1 || k > 3 || fm == nil || m.Duty != fmDutyLeader || owner == nil || owner == fm || x.Flag != warNone {
+		if k < 1 || k > 3 || sel != fmt.Sprint(k) {
 			return
 		}
-		t := w.now()
-		at := time.Date(t.Year(), t.Month(), t.Day()+1, 19+k, 0, 0, 0, t.Location())
+		now := w.now()
+		at := time.Unix(draft.times[k-1], 0).In(now.Location())
+		if !at.After(now) {
+			w.sendWindow(p, n, "message", BtnOK, 0, "挑战时间已过，请重新查询。")
+			return
+		}
 		*x = fmWar{ID: id, Manor: id - 1, Host: owner.ID, Guest: fm.ID, HostName: owner.Name, GuestName: fm.Name,
 			At: at.Unix(), Prepare: manorWarPrepare, Win: 0, Flag: warScheduled}
 		x.HomeLine = w.Name

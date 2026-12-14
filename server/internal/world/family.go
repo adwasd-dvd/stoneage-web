@@ -318,8 +318,15 @@ func (f *Families) resync(id int64, leave bool) {
 
 // newID 是最小的空号（ACAddFM）。
 func (f *Families) newID() int {
+nextID:
 	for i := 1; i <= fmMaxNum; i++ {
 		if f.list[i] == nil {
+			// The host line can still be counting participants until its next tick.
+			for _, x := range f.wars {
+				if x.Flag >= warChallenge && x.Flag <= warFighting && (x.Host == i || x.Guest == i) {
+					continue nextID
+				}
+			}
 			return i
 		}
 	}
