@@ -97,6 +97,39 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 		if _, result := w.startAssistTask(human, proto.AssistTaskControl{ID: lesson.program.ID}); result.Reason != assistReasonConfirmation {
 			t.Fatal("purchase started without panel confirmation")
 		}
+		// Both buyers accept the lesson one tick before expiry. The counter
+		// must recheck it before charging, without recording a shop rejection.
+		checkExpiry := func(buyer *entity) {
+			t.Helper()
+			verified, usage, gold := lesson.verified, w.experienceUsage, buyer.char.Gold
+			defer func() { lesson.verified = verified }()
+			lesson.verified = w.now().Add(time.Second - experienceScriptLifetime)
+			var task *playerAssistTask
+			if isResident(buyer) {
+				hold, reply := w.holdResidentAssist(buyer, command, lesson.program.Title)
+				if hold == nil {
+					t.Fatalf("resident refused valid lesson: %s", reply.Detail)
+				}
+				task = hold.task
+				runResidentSupply(t, w, buyer)
+			} else {
+				run, reply := w.startAssistTask(buyer, command)
+				if run == nil {
+					t.Fatalf("player refused valid lesson: %s", reply.Detail)
+				}
+				task = run
+				expiry := w.now().Add(time.Second)
+				w.now = func() time.Time { return expiry }
+				w.stepCareSupply(buyer, task)
+			}
+			if task.state != "stopped" || buyer.assistTask != nil || buyer.char.Gold != gold || w.countItem(buyer, spec.Item) != 0 {
+				t.Fatalf("expired order did not stop cleanly: %+v", task.result())
+			}
+			if w.experienceUsage != usage || lesson.failures != 0 || lesson.residentFailures != 0 {
+				t.Fatal("expired order counted as a checkout")
+			}
+		}
+		checkExpiry(human)
 		// The buyer's funds changed after confirmation, before the native call.
 		unfunded, reply := w.startAssistTask(human, command)
 		if unfunded == nil {
@@ -134,6 +167,7 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 		if !w.warpForAny(e, spec.Floor, human.x, human.y, false) {
 			t.Fatal("could not return the resident to the shop")
 		}
+		checkExpiry(e)
 		// Neither an empty budget nor a changed quote tries the lesson.
 		for _, stop := range []string{"budget", "quote", "bag"} {
 			hold, reply := w.holdResidentAssist(e, command, lesson.program.Title)
