@@ -64,8 +64,8 @@ func (w *World) ConfigureAssist(charID int, config proto.AssistConfig) {
 				(oldRecovery.pauseBelow != a.pauseBelow || c.charHP > 0 && oldRecovery.healHP != a.healHP ||
 					c.petHP > 0 && oldRecovery.petHP != a.petHP || c.rideHP > 0 && oldRecovery.mountThreshold() != a.mountThreshold()) {
 				if a.pauseBelow > 0 {
-					a.encounterRecovery.paused = w.belowEncounterHP(e, a.resumeAt)
-					a.encounterRecovery.pauseTrigger = w.encounterHPReason(e, a.resumeAt)
+					a.encounterRecovery.paused = w.belowEncounterHP(e, a.pauseBelow)
+					a.encounterRecovery.pauseTrigger = w.encounterHPReason(e, a.pauseBelow)
 				}
 				w.resumePlayerAssistTask(e, task, "按新的体力设置重新检查练级条件")
 			}

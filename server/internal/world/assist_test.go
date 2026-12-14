@@ -596,7 +596,7 @@ func TestPlayerTrainingRecoveryConfigChange(t *testing.T) {
 			t.Error("missing initial mount hold")
 		}
 	})
-	cfg.PauseEncounterHP, cfg.ResumeEncounterHP = 30, 50
+	cfg.PauseEncounterHP, cfg.ResumeEncounterHP = 30, 70
 	w.ConfigureAssist(id, cfg)
 	w.Do(func() {
 		e := w.players[id]
