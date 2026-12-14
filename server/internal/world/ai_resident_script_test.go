@@ -523,6 +523,11 @@ func TestResidentGoldCapturePetRetarget(t *testing.T) {
 	t.Run("ordinary", func(t *testing.T) {
 		testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, trainedPet: true})
 	})
+	for _, mode := range []string{"pet heal", "ration"} {
+		t.Run(mode, func(t *testing.T) {
+			testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, trainedPet: true, mercy: true, recovery: mode})
+		})
+	}
 	t.Run("mercy", func(t *testing.T) {
 		testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, trainedPet: true, mercy: true})
 	})
@@ -577,6 +582,7 @@ type goldCaptureCase struct {
 	fullHealth    bool
 	trainedPet    bool
 	mercy         bool
+	recovery      string
 	restoreRoom   bool
 	autonomous    bool
 	fillOnArrival bool
@@ -900,6 +906,43 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		} else {
 			other.HP, ft.cmd, ft.petCmd = 0, nil, nil
 		}
+		if scenario.recovery != "" {
+			player, pet := ft.b.F[ft.slot], ft.b.F[ft.slot+5]
+			w.aiActors.adaptiveTraining = true
+			if baby.HP <= run.catchHP || w.residentCaptureMercy(e, baby.Slot) == nil {
+				t.Error("expected a protected baby above threshold and mercy available")
+				return
+			}
+			if scenario.recovery == "pet heal" {
+				player.HP = player.MaxHP * 55 / 100
+				pet.Skills[1] = game.Battle.Skills[602]
+			} else {
+				player.HP = player.MaxHP / 3
+				e.inv[data.EquipSlots] = w.newItem(game.Items[1500])
+			}
+			w.aiBattleCommands(e)
+			if ft.cmd == nil || ft.petCmd == nil {
+				t.Error("missing recovery commands")
+				return
+			}
+			if scenario.recovery == "pet heal" {
+				if ft.cmd.Kind != battle.Guard || ft.petCmd.Skill == nil || ft.petCmd.Skill != game.Battle.Skills[602] || ft.petCmd.Target != pet.Slot {
+					t.Errorf("expected guard and group heal, got %s and %s (%v)", ft.cmd.Kind, ft.petCmd.Kind, ft.petCmd.Skill)
+					return
+				}
+			} else if ft.cmd.Kind != battle.UseItem || ft.cmd.ItemSlot != data.EquipSlots || ft.cmd.Target != player.Slot || ft.petCmd.Kind != battle.Guard {
+				t.Errorf("expected ration and guard, got %s and %s", ft.cmd.Kind, ft.petCmd.Kind)
+				return
+			}
+			hp := baby.HP
+			now = now.Add(30 * time.Second)
+			w.tryResolve(ft.room)
+			if baby.HP != hp || run.huntCaught || !w.hasItem(e, 20259) {
+				t.Errorf("recovery damaged or captured the baby, HP %d -> %d", hp, baby.HP)
+			}
+			checkGoldCaptureCredit(t, e, 0)
+			return
+		}
 		if scenario.mercy {
 			w.aiBattleCommands(e)
 			if ft.cmd == nil || ft.cmd.Kind != battle.Guard || ft.petCmd == nil || ft.petCmd.Skill == nil ||
@@ -964,7 +1007,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 	if n := w.Panics(); n != 0 {
 		t.Fatalf("world panics: %d", n)
 	}
-	if t.Failed() || scenario.trainedPet && !scenario.mercy || scenario.continueRolls || scenario.fullHealth {
+	if t.Failed() || scenario.recovery != "" || scenario.trainedPet && !scenario.mercy || scenario.continueRolls || scenario.fullHealth {
 		return
 	}
 	if !w.Flush(8 * time.Second) {
