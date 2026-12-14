@@ -672,6 +672,29 @@ test("water healing preempts fixed pet attacks, capture and combo without wastin
   assert.notEqual(silenced.pet[0], 4);
 });
 
+test("revival checks the battle effect and fallen target, not a medicine's description", () => {
+  const fighters = new Map([fighter(0, "人物"), fighter(1, "队友", 0), fighter(15, "敌人")].map(f => [f.slot, f]));
+  const base = { name: "同名药", memo: "气绝回复", field: 1, target: 101, battleRecovery: "revive" };
+  const invalid = [
+    { ...base, slot: 9, battleRecovery: "mp", battleRecoveryAmount: 100 },
+    { ...base, slot: 10, field: 2 },
+    { ...base, slot: 11, target: 1 },
+    { ...base, slot: 12, battleRecovery: "" },
+  ];
+  const choose = inv => round(null, attack, { fighters, inv });
+  assert.notEqual(choose(invalid).kind, "item");
+  const valid = { ...base, slot: 35, memo: "" };
+  const result = choose([...invalid, valid]);
+  assert.deepEqual([result.kind, result.item, result.target], ["item", 35, 1]);
+  const spirit = { slot: 2, magic: "复活", magicFunc: "MAGIC_Ressurect", magicMp: 10, magicField: 0 };
+  assert.equal(choose([valid, spirit]).kind, "magic");
+  fighters.get(1).hp = 100;
+  fighters.get(0).mp = 0;
+  const heal = { ...spirit, magicFunc: "MAGIC_Recovery" };
+  const restore = choose([heal, valid, invalid[0]]);
+  assert.deepEqual([restore.kind, restore.item, restore.target], ["item", 9, 0]);
+});
+
 test("healing uses affordable spirits and actual battle item effects with legal targets", () => {
   const fighters = new Map([fighter(0, "人物", 25, { mp: 8 }), fighter(5, "战宠", 25), fighter(15, "敌人")]
     .map((f) => [f.slot, f]));

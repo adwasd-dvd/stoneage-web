@@ -409,6 +409,9 @@ func invItem(slot int, it *Item, def *data.ItemDef) proto.InvItem {
 	if def.UseFunc == "ITEM_LoverSelectUser" && it.Arg != "" {
 		x.Target = 0
 	}
+	if def.Field != 2 && (def.UseFunc == "ITEM_useRessurect" || def.UseFunc == "ITEM_ResAndDef") {
+		x.BattleRecovery = "revive"
+	}
 	if def.UseFunc == "ITEM_useRecovery" && def.Field != 2 {
 		x.BattleRecovery, x.BattleRecoveryAmount = battle.ItemRecovery(def.Argument)
 	}
