@@ -95,11 +95,6 @@ func (w *World) useFriendRing(e *entity, slot, target int, def *data.ItemDef) {
 }
 
 func (w *World) friendRingBlocked(e *entity) bool {
-	// _UNLAW_WARP_FLOOR adds setup.cf entries to checkUnlawWarpFloor.
-	switch e.floor {
-	case 32021, 8213, 850, 30695, 60034:
-		return true
-	}
 	_, arena := w.warLoginExit(e.floor)
 	return arena || w.pendingWarExit(e) || angelTokenWarpBlocked(e.floor)
 }

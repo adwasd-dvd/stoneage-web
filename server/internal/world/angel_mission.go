@@ -229,10 +229,13 @@ func (w *World) assignedAngelToken(e *entity, it *Item) (store.AngelMission, boo
 	return m, err == nil && m.ID == it.AngelMissionID
 }
 
-// checkUnlawWarpFloor includes check_TimeTicketMap when _TIME_TICKET is enabled.
+// Both mission tokens and the friend ring use checkUnlawWarpFloor,
+// including check_TimeTicketMap and the five _UNLAW_WARP_FLOOR entries
+// from setup.cf.
 func angelTokenWarpBlocked(floor int) bool {
 	switch floor {
-	case ticketFloor, 887, 117, 1042, 2032, 3032, 4032, 5032, 6032, 7032, 8032, 9032, 7532,
+	case 32021, 8213, 850, 30695, 60034,
+		ticketFloor, 887, 117, 1042, 2032, 3032, 4032, 5032, 6032, 7032, 8032, 9032, 7532,
 		8015, 8027, 8028, 8029, 154, 155, 156, 157, 8513, 8519, 8520:
 		return true
 	}
@@ -248,7 +251,7 @@ type heroTokenWarp struct {
 // Every placeOnFloor changes tileArrival, even for a scripted move within
 // the same floor. Never override a quest, a forced return or a new battle.
 func (w *World) finishHeroWarp(dest *heroTokenWarp) {
-	if dest == nil {
+	if dest == nil || angelTokenWarpBlocked(dest.floor) || angelTokenWarpBlocked(dest.user.floor) {
 		return
 	}
 	e := dest.user

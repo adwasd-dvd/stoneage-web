@@ -47,6 +47,47 @@ func TestHeroTokenBattle(t *testing.T) {
 	if slot < data.EquipSlots {
 		t.Fatal("hero token not issued")
 	}
+	// char_angel.c checks checkUnlawWarpFloor at both ends in both roles.
+	w.Do(func() {
+		a, h := w.players[aid], w.players[hid]
+		for _, floor := range []int{32021, 8213, 850, 30695, 60034} {
+			if !angelTokenWarpBlocked(floor) {
+				t.Errorf("missing configured floor %d", floor)
+				continue
+			}
+			for _, p := range []*entity{a, h} {
+				cl, other, warpID, queryID := ac, h, heroTokenID, angelTokenID
+				if p == h {
+					cl, other, warpID, queryID = hc, a, angelTokenID, heroTokenID
+				}
+				warp := &Item{ID: warpID, AngelMissionID: m.ID}
+				query := &Item{ID: queryID, AngelMissionID: m.ID}
+				from, to := p.floor, other.floor
+				cl.take()
+				p.floor = floor
+				if !w.useAngelMissionToken(p, query) || w.useAngelMissionToken(p, warp) || !strings.Contains(fmtMsgs(cl.take()), "你所在的地方无法传送") {
+					t.Errorf("source %d role %d", floor, warpID)
+				}
+				p.floor, other.floor = from, floor
+				if w.useAngelMissionToken(p, warp) || !strings.Contains(fmtMsgs(cl.take()), "对象所在的地方无法传送过去") {
+					t.Errorf("destination %d role %d", floor, warpID)
+				}
+				other.floor = to
+			}
+			arrival := a.tileArrival
+			w.finishHeroWarp(&heroTokenWarp{user: a, arrival: arrival, floor: floor, x: 1, y: 1})
+			if a.tileArrival != arrival {
+				t.Errorf("landed on blocked map %d", floor)
+			}
+			source := a.floor
+			a.floor = floor
+			w.finishHeroWarp(&heroTokenWarp{user: a, arrival: arrival, floor: h.floor, x: h.x, y: h.y})
+			if a.tileArrival != arrival {
+				t.Errorf("left blocked map %d after battle", floor)
+			}
+			a.floor = source
+		}
+	})
 	enemy := petEnemy(t, g, 1)
 	start := func(id int, cl *fakeClient) {
 		w.Do(func() {
