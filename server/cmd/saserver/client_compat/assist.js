@@ -247,6 +247,19 @@ function element(tag, text, parent, attributes = {}) {
   return node;
 }
 
+// The inventory starts after nine equipment slots. Use one-based labels
+// for players and keep the original protocol slots for every request.
+export function itemDisplayName(item, items) {
+  const duplicate = items.some(other => other.slot !== item.slot && other.name === item.name);
+  if (!duplicate) return item.name;
+  const where = item.slot < 9 ? `装备 ${item.slot + 1}` : `背包 ${item.slot - 8}`;
+  return `${item.name}（${where}）`;
+}
+
+function itemHint(item, action) {
+  return [action, item.memo, item.params, item.magicMemo].filter(Boolean).join("\n");
+}
+
 // itemActionKind mirrors the item window's double click (items.ts click /
 // useItem): an equipped item comes off, a bag equipment piece goes on, a
 // usable item is used on the character or, for "self or pet" items, on a
@@ -1746,7 +1759,12 @@ export class FieldAssist {
     const worn = items.filter((item) => item.slot < 9);
     if (!worn.length) element("div", "没有装备", equipGroup);
     for (const item of worn) {
-      const row = element("div", item.name, equipGroup, { class: "sa-assist-item", title: "双击卸下" });
+      const row = element("div", "", equipGroup, { class: "sa-assist-item", title: itemHint(item, "双击卸下") });
+      const info = element("span", itemDisplayName(item, items), row);
+      if (item.magic) {
+        element("br", "", info);
+        element("small", `${item.magic} · 耗气 ${item.magicMp ?? 0}`, info);
+      }
       row.ondblclick = () => this.itemDoubleClick(item.slot);
       pendingNote(row, item);
     }
@@ -1801,16 +1819,21 @@ export class FieldAssist {
     }
     if (!bag.length) element("div", "道具栏是空的", itemGroup);
     for (const item of bag) {
-      const row = element("div", "", itemGroup, { class: "sa-assist-item", title: item.id === 2884 ? "双击装备信物，打开道具栏可使用信物" : "双击使用，右键丢弃" });
+      const row = element("div", "", itemGroup, { class: "sa-assist-item", title: itemHint(item, item.id === 2884 ? "双击装备信物，打开道具栏可使用信物" : "双击使用，右键丢弃") });
+      const name = itemDisplayName(item, items);
       if (this.batchDrop) {
-        const box = element("input", "", row, { type: "checkbox", "aria-label": `选中${item.name}` });
+        const box = element("input", "", row, { type: "checkbox", "aria-label": `选中${name}` });
         box.checked = this.dropSelection.has(item.slot);
         box.onchange = () => {
           if (box.checked) this.dropSelection.set(item.slot, JSON.stringify(item)); else this.dropSelection.delete(item.slot);
           this.renderDetails();
         };
       }
-      element("span", `${item.name} ×${item.pile || 1}`, row);
+      const info = element("span", `${name} ×${item.pile || 1}`, row);
+      if (name !== item.name && item.memo) {
+        element("br", "", info);
+        element("small", item.memo, info);
+      }
       if (dropping.has(item.slot)) element("span", "丢弃中", row, { class: "sa-assist-dropping" });
       pendingNote(row, item);
       row.ondblclick = () => this.itemDoubleClick(item.slot);
@@ -1821,7 +1844,11 @@ export class FieldAssist {
       if (this.useChooser?.slot === item.slot && this.useChooser.snapshot === JSON.stringify(item)) {
         const pick = element("div", "使用对象：", itemGroup, { class: "sa-assist-buttons sa-assist-target" });
         button(pick, own?.name || "自己", () => this.useOn(item.slot, 0));
-        for (const pet of petList) button(pick, pet.freeName || pet.name, () => this.useOn(item.slot, pet.slot + 1));
+        for (const pet of petList) {
+          const status = petStatus(pet, pets);
+          const label = `${pet.slot + 1} · ${pet.freeName || pet.name}（${petStatusNames[status]}）`;
+          button(pick, label, () => this.useOn(item.slot, pet.slot + 1)).disabled = status === "mail";
+        }
         button(pick, "取消", () => { this.useChooser = null; this.renderDetails(); });
       }
     }
@@ -1957,8 +1984,8 @@ export class FieldAssist {
     if (!picked.length) return false;
     const total = picked.reduce((sum, item) => sum + (item.pile || 1), 0);
     if (ask) {
-      const prompt = picked.length > 1 ? `要丢掉这 ${picked.length} 样道具（共 ${total} 个）吗？\n${picked.map((item) => item.name).join("、")}`
-        : `要丢掉 ${picked[0].name}（共 ${total} 个）吗？`;
+      const prompt = picked.length > 1 ? `要丢掉这 ${picked.length} 样道具（共 ${total} 个）吗？\n${picked.map((item) => itemDisplayName(item, inventory)).join("、")}`
+        : `要丢掉 ${itemDisplayName(picked[0], inventory)}（共 ${total} 个）吗？`;
       if (!confirm(prompt)) return false;
     }
     for (const item of picked) this.dropSelection.delete(item.slot);
