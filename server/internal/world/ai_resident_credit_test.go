@@ -421,9 +421,13 @@ func testResidentFreightSettlement(t *testing.T, scenario string) {
 			before := e.pets.Pets
 			testDeferredTrialRecruitment(t, w, e, &now, grown)
 			if grown && !t.Failed() {
-				// The world loop can tick while Flush and the new world read
-				// the same store. Stop the old roster at the recruitment turn.
-				w.aiActors.nextTick = now.Add(time.Hour)
+				// Detach before releasing the world loop. Neither actor ticks nor
+				// periodic saves may overwrite the next world's settlement.
+				// Avoid leave, which would add a logout save to the fixture.
+				p.suspended = true
+				w.removeFromFloor(e)
+				delete(w.players, e.id)
+				p.entity = nil
 				for i, pet := range e.pets.Pets {
 					if pet != nil {
 						snapshot := *pet
