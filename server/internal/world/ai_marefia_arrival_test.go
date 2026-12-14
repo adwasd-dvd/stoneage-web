@@ -198,3 +198,66 @@ func TestResidentMarefiaArrivalGuards(t *testing.T) {
 		check("already raised")
 	})
 }
+
+func TestResidentMarefiaOfferRechecksAtDispatch(t *testing.T) {
+	path := os.Getenv("STONEAGE_SHARED_TEST_LIBRARY")
+	if path == "" {
+		t.Skip("set STONEAGE_SHARED_TEST_LIBRARY")
+	}
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e := contractTestResident(t, w, 30301, 23, 34)
+		prepareSharedAssistResident(w, e)
+		e.char.Level = 90
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		if _, err := w.LoadAIResidentScripts(path); err != nil {
+			t.Error(err)
+			return
+		}
+		w.aiActors.adaptiveTraining = true
+		p := w.petFromEnemy(w.game.Battle.Enemies[1479])
+		p.Owner, p.Level, p.LimitLevel = e.char.ID, 65, 65
+		p.HP = w.petMaxHP(p)
+		e.pets.Pets[2] = p
+		s, _ := w.residentScriptOffer(e, w.residentDecisionState(e))
+		if s == nil || s.ID != "s2-8dcb8360e7ed" {
+			t.Error("missing initial offer")
+			return
+		}
+		check := func(why string) {
+			t.Helper()
+			if w.residentScriptReady(e, s) {
+				t.Errorf("%s: still ready", why)
+			}
+			if offer, _ := w.residentScriptOffer(e, w.residentDecisionState(e)); offer != nil && sceneryLevel(offer.ID) != 0 {
+				t.Errorf("%s: wrong offer %s", why, offer.ID)
+			}
+			if w.runResidentScoredAction(e, residentBid{Goal: "script", Script: s.ID}) || e.aiActor.resident.sharedAssist != nil || e.aiActor.resident.script != nil {
+				t.Errorf("%s: stale dispatch", why)
+			}
+		}
+		e.pets.Pets[2] = nil
+		check("missing")
+		e.pets.Pets[2] = p
+		p.Level--
+		check("too young")
+		p.Level++
+		p.LimitLevel = 70
+		check("already raised")
+		p.LimitLevel = 65
+		p.Owner++
+		check("not owned")
+		p.Owner--
+		e.pets.Ride = 2
+		check("mounted")
+		e.pets.Ride = -1
+		for i := data.EquipSlots; i < data.ItemSlots-2; i++ {
+			e.inv[i] = &Item{ID: 1500}
+		}
+		check("only two free")
+		e.inv[data.ItemSlots-3] = nil
+		if !w.residentScriptReady(e, s) {
+			t.Error("three free slots should be enough")
+		}
+	})
+}
