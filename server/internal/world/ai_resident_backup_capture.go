@@ -81,7 +81,11 @@ func residentBackupMinLevel(owner int, replacing bool) int {
 }
 
 func (w *World) residentBackupProspectFits(e *entity, pet *Pet, threshold int) bool {
-	return w.petLoyalty(e, pet) >= residentSafeBattleLoyalty &&
+	minimum := residentSafeBattleLoyalty
+	if threshold == 0 && w.residentHasBackup(e, residentSafeBattleLoyalty) {
+		minimum = residentReliableBackupLoyalty
+	}
+	return w.petLoyalty(e, pet) >= minimum &&
 		(threshold == 0 || w.scoreResidentPetRole(e, pet, true) >= threshold)
 }
 
@@ -110,6 +114,14 @@ func (w *World) residentAbuOffersUpgrade(e *entity, threshold int) bool {
 				continue
 			}
 			level := (def.LvMin + def.LvMax) / 2
+			if threshold == 0 {
+				// With an interim backup, only a reliable recruit helps.
+				// Loyalty is highest at the lowest qualifying native level.
+				level = max(def.LvMin, residentBackupMinLevel(e.char.Level, true))
+				if level > def.LvMax {
+					continue
+				}
+			}
 			temp := bd.Temps[def.TempNo]
 			if temp == nil || level < residentBackupMinLevel(e.char.Level, threshold == 0) || level > e.char.Level {
 				continue
