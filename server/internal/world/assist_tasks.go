@@ -547,7 +547,7 @@ func (w *World) resumePlayerAssistTask(e *entity, task *playerAssistTask, detail
 }
 
 func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
-	if e.window != nil && e.window.npc == 0 && e.window.seq == fiveBrothersRewardSeq {
+	if e.window != nil && e.window.npc == 0 && (e.window.seq == fiveBrothersRewardSeq || e.window.seq == fiveBrothersConfirmSeq) {
 		w.dismissWindow(e)
 	}
 	delete(w.assistWalks, e)

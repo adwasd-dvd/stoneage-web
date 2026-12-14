@@ -110,6 +110,7 @@ func checkPlayerLearnedFiveBrothers(t *testing.T, residentWorld *World, resident
 				for range route.walkSteps() + 650 {
 					if e.window != nil && e.window.seq == fiveBrothersRewardSeq {
 						w.npcWindowReply(e.id, 0, fiveBrothersRewardSeq, 0, "1")
+						w.npcWindowReply(e.id, 0, fiveBrothersConfirmSeq, BtnYes, "")
 					}
 					if e.assistTask == nil || e.assistTask.state != "running" {
 						break

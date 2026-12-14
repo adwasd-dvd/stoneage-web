@@ -12,6 +12,7 @@ import (
 const (
 	fiveBrothersRewardAction = "five-brothers-reward"
 	fiveBrothersRewardSeq    = 521
+	fiveBrothersConfirmSeq   = 522
 )
 
 type fiveBrothersReward struct {
@@ -42,9 +43,10 @@ func (r fiveBrothersReward) apply(step activities.Step) activities.Step {
 	return step
 }
 
-func residentFiveBrothersReward(e *entity) fiveBrothersReward {
+func (w *World) residentFiveBrothersReward(e *entity) fiveBrothersReward {
 	bestScore := math.Inf(-1)
 	best := fiveBrothersRewards[0]
+	main := w.petAt(e, e.pets.Battle)
 	owned := make(map[int]bool, len(e.pets.Pets)+len(e.pets.Pool))
 	for _, pets := range [][]*Pet{e.pets.Pets[:], e.pets.Pool} {
 		for _, pet := range pets {
@@ -55,6 +57,14 @@ func residentFiveBrothersReward(e *entity) fiveBrothersReward {
 	}
 	for _, reward := range fiveBrothersRewards {
 		score := residentGrowthFit(e, residentPetReferences[reward.pet].Growth)
+		// Favor a pet with elements the current main pet does not cover.
+		if main != nil && w.game.Battle != nil {
+			if template := w.game.Battle.Temps[reward.petTemplate]; template != nil {
+				for i, affinity := range template.Attr {
+					score -= .03 * float64(min(affinity, main.Attr[i]))
+				}
+			}
+		}
 		if owned[reward.petTemplate] {
 			score -= 5
 		}
@@ -66,7 +76,7 @@ func residentFiveBrothersReward(e *entity) fiveBrothersReward {
 }
 
 func (w *World) openFiveBrothersRewards(e *entity) {
-	w.pausePlayerAssistTask(e, "请选择五兄弟奖励。选择后会交出智慧晶石。")
+	w.pausePlayerAssistTask(e, "请选择并确认要用智慧晶石兑换的奖励。")
 	var text strings.Builder
 	text.WriteString("1\n选择要用智慧晶石兑换的奖励\n")
 	for _, reward := range fiveBrothersRewards {
@@ -80,17 +90,34 @@ func (w *World) openFiveBrothersRewards(e *entity) {
 	e.client.Send(&proto.NpcWindow{Seq: fiveBrothersRewardSeq, Kind: "select", Buttons: BtnCancel, Text: text.String()})
 }
 
-func (w *World) answerFiveBrothersReward(e *entity, button int, arg string) {
+func (w *World) answerFiveBrothersReward(e *entity, win *npcWindow, button int, arg string) {
 	task := e.assistTask
-	choice := atoiSafe(arg)
-	if task == nil || task.plan.ID != "five-brothers" || task.state != "paused" ||
-		button != 0 || choice < 1 || choice > len(fiveBrothersRewards) {
+	if task == nil || task.plan.ID != "five-brothers" || task.state != "paused" {
 		return
 	}
 	step, ok := w.playerActivityStep(e, task.plan)
 	if !ok || step.Blocked != "" || step.Target.Action != fiveBrothersRewardAction {
 		return
 	}
-	task.fiveBrothersReward = choice
-	w.resumePlayerAssistTask(e, task, "已选择领取"+fiveBrothersRewards[choice-1].pet)
+	if win.seq == fiveBrothersConfirmSeq {
+		if button == BtnYes {
+			task.fiveBrothersReward = win.slot
+			w.resumePlayerAssistTask(e, task, "已选择领取"+fiveBrothersRewards[win.slot-1].pet)
+		} else if button == BtnNo {
+			w.openFiveBrothersRewards(e)
+		}
+		return
+	}
+	choice := atoiSafe(arg)
+	if button != 0 || choice < 1 || choice > len(fiveBrothersRewards) {
+		return
+	}
+	reward := fiveBrothersRewards[choice-1]
+	text := "确定交出智慧晶石，领取" + reward.pet
+	if item := w.game.Items[reward.item]; item != nil {
+		text += "和" + item.Name
+	}
+	text += "吗？"
+	e.window = &npcWindow{seq: fiveBrothersConfirmSeq, kind: "message", buttons: BtnYesNo, slot: choice}
+	e.client.Send(&proto.NpcWindow{Seq: fiveBrothersConfirmSeq, Kind: "message", Buttons: BtnYesNo, Text: text})
 }

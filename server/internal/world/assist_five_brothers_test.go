@@ -56,6 +56,15 @@ func TestPlayerFiveBrothersRewardChoices(t *testing.T) {
 				w.resumePlayerAssistTask(e, task, "")
 				w.stepPlayerAssistTask(e, task)
 				w.npcWindowReply(id, 0, menu.Seq, 0, strconv.Itoa(i+1))
+				if e.window == nil || e.window.seq != fiveBrothersConfirmSeq || !w.hasItem(e, 2517) {
+					t.Error("the selection must prompt for confirmation and preserve the crystal")
+				}
+				w.npcWindowReply(id, 0, fiveBrothersConfirmSeq, BtnNo, "")
+				if !w.hasItem(e, 2517) || e.window == nil || e.window.seq != fiveBrothersRewardSeq {
+					t.Error("declining confirmation must reopen the choices and preserve the crystal")
+				}
+				w.npcWindowReply(id, 0, fiveBrothersRewardSeq, 0, strconv.Itoa(i+1))
+				w.npcWindowReply(id, 0, fiveBrothersConfirmSeq, BtnYes, "")
 				w.stepPlayerAssistTask(e, task)
 				w.stepPlayerAssistTask(e, task)
 				if !e.eventDone(31) || w.hasItem(e, 2517) || task.state != "done" {
@@ -87,9 +96,20 @@ func TestResidentFiveBrothersRewardAvoidsOwnedPet(t *testing.T) {
 		}
 		profile := w.aiActors.profiles[aiCompanionProfiles]
 		e := w.placeAIActor(profile, 31706, 32, 5)
-		first := residentFiveBrothersReward(e)
+		main := w.petAt(e, e.pets.Battle)
+		if main == nil {
+			t.Error("expected a current main pet")
+			return
+		}
+		main.Attr = [4]int{0, 0, 100, 0}
+		first := w.residentFiveBrothersReward(e)
+		main.Attr = [4]int{0, 0, 0, 100}
+		if alternate := w.residentFiveBrothersReward(e); alternate == first {
+			t.Error("expected different choices for fire and wind main pets")
+		}
+		main.Attr = [4]int{0, 0, 100, 0}
 		e.pets.Pool = append(e.pets.Pool, &Pet{TempNo: first.petTemplate})
-		second := residentFiveBrothersReward(e)
+		second := w.residentFiveBrothersReward(e)
 		if second.petTemplate == first.petTemplate {
 			t.Error("expected the resident to favor another pet after finding its first choice in storage")
 		}

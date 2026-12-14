@@ -339,7 +339,7 @@ func TestResidentFiveBrothersActivityWalksWholeRoute(t *testing.T) {
 		}
 		e.char.Str, e.char.Tgh, e.char.Vital = 200, 200, 200
 		freeBefore := e.pets.freeCount()
-		reward := residentFiveBrothersReward(e)
+		reward := w.residentFiveBrothersReward(e)
 		now := w.now()
 		w.now = func() time.Time { return now }
 		for range 1400 {
@@ -552,7 +552,7 @@ func TestResidentFiveBrothersPaysForNativeDeparture(t *testing.T) {
 		w.now = func() time.Time { return now }
 		visited := map[int]bool{}
 		freeBefore := e.pets.freeCount()
-		reward := residentFiveBrothersReward(e)
+		reward := w.residentFiveBrothersReward(e)
 		wild, guardian := false, false
 		for range 2800 {
 			visited[e.floor] = true

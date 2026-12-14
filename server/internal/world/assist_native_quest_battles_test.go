@@ -279,6 +279,7 @@ func checkPlayerAssistQuestBattles(t *testing.T, cases []nativeAssistQuestCase) 
 					}
 					if tc.id == "five-brothers" && e.window != nil && e.window.seq == fiveBrothersRewardSeq {
 						w.npcWindowReply(e.id, 0, fiveBrothersRewardSeq, 0, "5")
+						w.npcWindowReply(e.id, 0, fiveBrothersConfirmSeq, BtnYes, "")
 					}
 					if e.assistTask == nil || e.assistTask.state != "running" {
 						break
