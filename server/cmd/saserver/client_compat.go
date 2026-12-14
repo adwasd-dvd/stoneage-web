@@ -227,6 +227,7 @@ export function saveSettings() {`,
     ui.window(x, y, W, H, "fm-points")`,
 		`this.lines.slice(0, 4).forEach`, `this.lines.slice(0, 10).forEach`,
 	)
+	family, menus = patchFamilyBank(family, menus)
 	index, _ := fs.ReadFile(client, "index.html")
 	if bytes.Contains(main, []byte("import { FieldAssist }")) {
 		index = bytes.Replace(index, []byte("</head>"),

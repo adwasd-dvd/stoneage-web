@@ -21,7 +21,7 @@ const CG = {
 export const DUTY = { NONE: -1, MEMBER: 1, APPLY: 2, LEADER: 3, ELDER: 4 };
 const WN_BTN = ["确  定", "取  消", "确  定", "取  消", "上一页", "下一页"];
 const TOWNS: Record<number, string> = { 100: "萨姆吉尔", 200: "玛丽娜丝", 300: "加    加", 400: "卡鲁它那", 700: "伊甸", 708: "塔耳塔", 702: "尼克斯", 705: "弗烈顿", 704: "亚伊欧", 7600: "瑞尔亚斯" };
-const MAX_FMBANKGOLD = 100_000_000, MAX_BANKGOLD = 10_000_000;
+const MAX_FMBANKGOLD = 1_000_000_000, MAX_BANKGOLD = 100_000_000;
 
 // makeEscapeString / makeStringFromEscaped（服务端 fmEscape）：| 与 \ 前面加 \
 export function fmEscape(s: string): string { return s.replace(/\\/g, "\\\\").replace(/\|/g, "\\|"); }
@@ -51,6 +51,7 @@ export interface FamilyHost {
   face(): number;
   pets(): PetInfo[];
   gold(): number;
+  trans(): number;
   walking(): boolean;
 }
 
@@ -82,6 +83,7 @@ export class FamilyWindow {
   private leaders: [number, string][] = []; private leaderPage = 0; private leaderPick: [number, string] = [0, ""];
   private ask: [string, number] = ["", 0];
   // 银行
+  private openingGold = 0;
   private cash = 0; private bank = 0; private hold = { id: "", frames: 0 };
 
   constructor(host: FamilyHost) { this.host = host; }
@@ -134,9 +136,9 @@ export class FamilyWindow {
       this.detailPet = -1; this.detailRule = this.detail.rule;
       if (this.ownLeader()) this.input = this.makeInput(this.x0() + 82, this.y0() + 162, 46 * 7, 120, this.detail.rule);
     } else if (kind === "B|G") {
-      this.bank = Number(f[2]); this.show("bank"); this.cash = this.host.gold();
+      this.bank = Number(f[2]); this.show("bank"); this.cash = this.openingGold = this.host.gold();
     } else if (kind === "B|T") {
-      this.bank = Number(f[2]); this.show("tax"); this.cash = this.host.gold();
+      this.bank = Number(f[2]); this.show("tax"); this.cash = this.openingGold = this.host.gold();
     } else if (kind === "C|J") {
       this.status = { ...this.status, channel: Number(f[2]) };
     }
@@ -194,6 +196,14 @@ export class FamilyWindow {
   frame(rects: [number, number, number, number][], esc: boolean) {
     if (!this.view) return;
     if (esc && this.view !== "leaderA") { this.close(); return; }
+    if (this.view === "bank" || this.view === "tax") {
+      if (this.host.walking()) { this.close(); return; }
+      if (this.host.gold() !== this.openingGold) {
+        this.close();
+        this.host.chat("随身石币已变化，请重新办理存取款。", FONT.WHITE);
+        return;
+      }
+    }
     switch (this.view) {
       case "menu": this.drawMenu(rects); break;
       case "leader": this.drawLeader(rects); break;
@@ -557,6 +567,12 @@ export class FamilyWindow {
     if (ui.text(x + 280, y + 105, "  愿  意  ", FONT.YELLOW, "fm-lda-yes")) answer(1);
   }
 
+  // CHAR_getMaxHaveGold, same limits as world.maxGold.
+  private cashRoom() {
+    const cap = [1_000_000, 2_000_000, 5_000_000, 10_000_000, 50_000_000][this.host.trans()] ?? 100_000_000;
+    return Math.max(0, cap - this.cash);
+  }
+
   /** 按住上下钮：每 30 帧步进 ×5，最多 10000（familyTaxWN / 银行） */
   private stepButton(img: number, x: number, y: number, id: string): number {
     const ui = this.host.ui;
@@ -574,16 +590,15 @@ export class FamilyWindow {
 
   private drawBank(rects: [number, number, number, number][]) {
     const ui = this.host.ui, x = Math.floor((800 - 270) / 2), y = Math.floor((600 - 160) / 2);
-    if (this.host.walking()) { this.close(); return; }
     ui.image(CG.BANK_WIN, x + 135, y + 80, "fm-bank-bg", false, false);
     rects.push([x, y, x + 270, y + 160]);
-    const gold = this.host.gold();
+    const gold = this.openingGold;
     ui.text(x + 180, y + 40, rs(this.cash, 7), FONT.WHITE);
     ui.text(x + 180, y + 86, rs(this.bank, 7), FONT.WHITE);
     const up = this.stepButton(CG.UP, x + 140, y + 70, "fm-bank-up"); // 领出
-    if (up) { const v = Math.min(up, this.bank); this.bank -= v; this.cash += v; }
+    if (up) { const v = Math.min(up, this.bank, this.cashRoom()); this.bank -= v; this.cash += v; }
     const down = this.stepButton(CG.DOWN, x + 200, y + 70, "fm-bank-down"); // 存入
-    if (down) { const v = Math.min(down, this.cash, MAX_BANKGOLD - this.bank); this.cash -= v; this.bank += v; }
+    if (down) { const v = Math.min(down, this.cash, Math.max(0, MAX_BANKGOLD - this.bank)); this.cash -= v; this.bank += v; }
     if (ui.button(CG.OK, x + 75, y + 133, "fm-bank-ok")) { const to = gold - this.cash; this.close(); if (to) this.host.send(`B|G|${to}`); }
     if (ui.button(CG.CANCEL, x + 200, y + 133, "fm-bank-cancel")) this.close();
   }
@@ -598,12 +613,12 @@ export class FamilyWindow {
     ui.text(x + 60, y + 120, "现  金：", FONT.WHITE);
     ui.text(x + 200, y + 120, rs(this.cash, 10), FONT.WHITE);
     const up = this.stepButton(CG.UP, x + 230, y + 105, "fm-tax-up"); // 存入
-    if (up) { const v = Math.min(up, this.cash, MAX_FMBANKGOLD - this.bank); this.cash -= v; this.bank += v; }
+    if (up) { const v = Math.min(up, this.cash, Math.max(0, MAX_FMBANKGOLD - this.bank)); this.cash -= v; this.bank += v; }
     if (st.duty === DUTY.LEADER || st.duty === DUTY.ELDER) {
       const down = this.stepButton(CG.DOWN, x + 190, y + 105, "fm-tax-down"); // 领出
-      if (down) { const v = Math.min(down, this.bank); this.bank -= v; this.cash += v; }
+      if (down) { const v = Math.min(down, this.bank, this.cashRoom()); this.bank -= v; this.cash += v; }
     }
-    if (ui.button(CG.OK, x + 100, y + 160, "fm-tax-ok")) { const delta = this.host.gold() - this.cash; this.close(); if (delta) this.host.send(`B|T|${delta}`); }
+    if (ui.button(CG.OK, x + 100, y + 160, "fm-tax-ok")) { const delta = this.openingGold - this.cash; this.close(); if (delta) this.host.send(`B|T|${delta}`); }
     if (ui.button(CG.CANCEL, x + 220, y + 160, "fm-tax-cancel")) this.close();
   }
 }

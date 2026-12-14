@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -23,4 +25,18 @@ func TestClientManorPoints(t *testing.T) {
 			t.Errorf("%s points view not active", path)
 		}
 	}
+}
+
+func TestClientFamilyBank(t *testing.T) {
+	forEachClientEntry(t, func(t *testing.T, node, dir string) {
+		served, _ := servedBattleClient(t, dir)
+		menus, err := os.ReadFile(filepath.Join(served, "menus.js"))
+		if err != nil || !strings.Contains(string(menus), "gold: () => this.items.inv.gold, trans: () => host.status?.trans ?? 0, walking:") {
+			t.Fatalf("family bank missing character rebirth count: %v", err)
+		}
+		cmd := exec.Command(node, "client_compat/family_bank.mjs", filepath.Join(served, "family.js"))
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+	})
 }
