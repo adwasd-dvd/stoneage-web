@@ -795,9 +795,9 @@ func (w *World) talkNPC(p, n *entity) {
 	switch n.npc.Function {
 	case "Alldoman":
 		if dist == 1 {
-			w.face(p,n)
-			if faceToFace(n,p,1) {
-				w.sendWindow(p,n,"message",BtnNext,steleFirst,steleOpening)
+			w.face(p, n)
+			if faceToFace(n, p, 1) {
+				w.sendWindow(p, n, "message", BtnNext, steleFirst, steleOpening)
 			}
 		}
 	case "TownPeople":

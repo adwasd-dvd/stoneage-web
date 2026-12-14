@@ -199,7 +199,7 @@ func (w *World) answerNpcWindow(charID, npcID, seq, button int, data string) {
 	}
 	switch n.npc.Function {
 	case "Alldoman":
-		w.steleReply(p,n,seq,button,data)
+		w.steleReply(p, n, seq, button, data)
 	case "WindowHealer":
 		w.healerReply(p, n, seq, button, data)
 	case "WarpMan":
