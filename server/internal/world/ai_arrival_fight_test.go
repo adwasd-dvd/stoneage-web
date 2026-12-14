@@ -150,3 +150,44 @@ func TestArrivalCaptureCredit(t *testing.T) {
 		})
 	}
 }
+
+func TestArrivalFinalBattle(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		caught              bool
+		successes, failures int
+	}{
+		{"caught at limit", true, 1, 0},
+		{"attempts exhausted", false, 0, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				e, _, p := ledgerResident(t, w, "on")
+				w.observeResidentWorkLedger(e)
+				w.startResidentScript(e, p)
+				w.observeResidentWorkLedger(e)
+				r := e.aiActor.resident
+				run := r.script
+				// Arrival continues after the last instruction. The last
+				// battle's capture must count before the trip limit applies.
+				run.pc = len(run.script.Code)
+				run.arrival = &arrivalJob{arrivalTarget: arrivalTarget{pet: "绿龟"}}
+				run.huntBattles, run.huntAttempts, run.huntCaught = 12, 4, tc.caught
+				w.stepResidentScript(e)
+				s := w.aiActors.arrivals
+				if r.script != nil || s.CaptureTrips != 1 || s.CaptureBattles != 12 || s.Attempts != 4 || s.Caught != tc.successes {
+					t.Errorf("active=%t stats=%+v", r.script != nil, s)
+				}
+				x := r.workLedger.find(residentTierShort, "script:"+p.ID)
+				want := residentWorkPaused
+				if tc.caught {
+					want = residentWorkDone
+				}
+				if x == nil || x.Status != want || x.Successes != tc.successes || x.Failures != tc.failures {
+					t.Errorf("unexpected final battle ledger entry %+v", x)
+				}
+			})
+		})
+	}
+}
