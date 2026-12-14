@@ -114,6 +114,22 @@ async function check(browser, out, refreshQuote = false) {
   assert.deepEqual(await commands(), []);
   await click("补齐后继续", true);
   assert.deepEqual(await commands(), [{ action: "fill", fillItems: [13062], fillGold: 2000 }]);
+  // A second pause on the same script must replace both parts of the quote.
+  await page.evaluate(() => {
+    window.commands.length = 0;
+    assist.reportTask({
+      id: entry.id, title: entry.title, state: "paused", pauseKind: "missing_item",
+      detail: "缺少补给药草。到药店购买，单价 150 石币。",
+      fillItems: [101, 101], fillGold: 300, fillOrder: ["补给药草 ×2（药店，300 石币）"],
+    });
+  });
+  assert.match(await panel.locator(".sa-assist-actions").innerText(), /补给药草.*药店.*150/);
+  assert.doesNotMatch(await panel.innerText(), /羽毛商人|2000 石币/);
+  const revised = /补给药草.*药店[\s\S]*合计最多 300 石币[\s\S]*买齐后继续「洞窟任务」/;
+  assert.doesNotMatch(await click("补齐后继续", false, revised), /羽毛商人|2000 石币/);
+  assert.deepEqual(await commands(), []);
+  await click("补齐后继续", true, revised);
+  assert.deepEqual(await commands(), [{ action: "fill", fillItems: [101, 101], fillGold: 300 }]);
   await page.evaluate(() => assist.reportTask({ id: entry.id, state: "paused", pauseKind: "user", detail: "已暂停" }));
   assert.equal(await panel.getByRole("button", { name: /补齐/ }).count(), 0);
   assert.deepEqual(errors, []);
