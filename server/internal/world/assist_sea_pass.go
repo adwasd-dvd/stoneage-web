@@ -11,6 +11,7 @@ import (
 
 const seaPassID = "assa-1145098d514b"
 const jiluPassID = "assa-bb8ccc8a4e6c"
+const northPassID = "assa-75b26f4d29df"
 const seaPassFare = 300
 
 type seaPassSpec struct {
@@ -27,6 +28,12 @@ var seaPasses = map[string]seaPassSpec{
 		gate: activities.Point{12, 18}, floor: 31501, dest: activities.Point{32, 2},
 		source: "36b5c1a28ca4eb47c413bbb85493c5ae1206c858551583306e013f6411a40bcd",
 		action: "3687ae82aa5d356d781b77035d9cf42ddc78783ee1416930d38e101ec696343c",
+	},
+	northPassID: {
+		title: "南岛往北岛海底关卡", purpose: "从南岛海底关卡单人出发，支付 300 石币，到北岛方向的奇努伊海底通路后停止。",
+		gate: activities.Point{1, 8}, floor: 31401, dest: activities.Point{92, 27},
+		source: "d4d0c17d465e4aa2cd6a2a3ad35c31664a22aca95c1f5096e3f4448374a3d290",
+		action: "7c30f32107610d6f2db630d9318022e3ef68759403bfa298b86a8ecb49a54f72",
 	},
 	jiluPassID: {
 		title: "南岛往吉鲁岛海底关卡", purpose: "从南岛海底关卡单人出发，支付 300 石币，到吉鲁岛方向的海底通路后停止。",
