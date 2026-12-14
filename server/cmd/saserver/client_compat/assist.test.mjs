@@ -987,8 +987,8 @@ test("route scripts drop matching items through the same queue", (t) => {
   const h = dropHarness([{ slot: 10, id: 1, name: "肉", pile: 2 }, { slot: 11, id: 2, name: "石斧", pile: 1 }, { slot: 3, id: 3, name: "肉干护符", pile: 1 }], t);
   h.assist.start(0, "route", "dropitem 肉\nend");
   h.assist.tick(10);
-  assert.deepEqual(h.sent, [10, 10], "only the bag item named 肉, no confirmation");
-  assert.equal(h.prompts.length, 0);
+  assert.deepEqual(h.sent, [10, 10], "only the bag item named 肉");
+  assert.equal(h.prompts.length, 1);
   h.serve();
   h.assist.tick(1300);
   h.assist.tick(1310);
@@ -1143,15 +1143,15 @@ test("right-click drops after one confirmation and a second right-click cancels"
 test("batch drop: 确认 is the one confirmation for the ticked items", (t) => {
   const h = dropHarness([{ slot: 10, id: 1, name: "肉", pile: 1 }, { slot: 11, id: 2, name: "花", pile: 2 }, { slot: 12, id: 3, name: "石", pile: 1 }], t);
   h.assist.batchDrop = true;
-  h.assist.dropSelection.add(10);
-  h.assist.dropSelection.add(11);
+  h.assist.dropSelection.set(10, JSON.stringify(h.assist.host.details().inventory.items.find(item => item.slot === 10)));
+  h.assist.dropSelection.set(11, JSON.stringify(h.assist.host.details().inventory.items.find(item => item.slot === 11)));
   h.assist.confirmBatchDrop();
   assert.equal(h.prompts.length, 0);
   assert.deepEqual(h.sent, [10, 11, 11]);
   assert.equal(h.assist.batchDrop, false);
   assert.equal(h.assist.dropSelection.size, 0);
   h.assist.batchDrop = true;
-  h.assist.dropSelection.add(12);
+  h.assist.dropSelection.set(12, JSON.stringify(h.assist.host.details().inventory.items.find(item => item.slot === 12)));
   h.assist.cancelBatchDrop();
   assert.equal(h.assist.batchDrop, false);
   assert.equal(h.assist.dropSelection.size, 0);
@@ -1657,4 +1657,50 @@ test("sea pass cancellation keeps movement and sends no order", (t) => {
   assert.equal(commands.length, 2);
   assert.equal(commands[1].goldLimit, 300);
   assert.equal(commands[1].confirmGold, true);
+});
+
+test("pausing or stopping a route holds its remaining drops", t => {
+  const h = dropHarness([{ slot: 10, id: 1, name: "肉", pile: 17 }], t);
+  h.assist.start(0, "route", "dropitem 肉\nend");
+  h.assist.tick(10);
+  h.serve();
+  h.assist.pause();
+  h.field.actors.clear();
+  h.assist.tick(1400);
+  assert.deepEqual(h.sent, []);
+  h.assist.resume(1500);
+  assert.equal(h.sent.length, 8);
+  h.serve();
+  h.assist.finish("已手动停止");
+  h.field.actors.clear();
+  h.assist.tick(3200);
+  assert.deepEqual(h.sent, []);
+  assert.equal(h.assist.drops, null);
+});
+
+test("changed slot and growing pile invalidate drop permission", t => {
+  const item = { slot: 10, id: 1, name: "肉", pile: 9 };
+  const h = dropHarness([item], t);
+  h.assist.dropSelection.set(10, JSON.stringify(item));
+  item.id++;
+  h.assist.confirmBatchDrop();
+  assert.deepEqual(h.sent, []);
+  h.assist.dropItems([10], { confirm: false, now: 0 });
+  h.serve();
+  h.assist.tickDrops(1300);
+  item.pile++;
+  h.field.actors.clear();
+  h.assist.tickDrops(2600);
+  assert.deepEqual(h.sent, []);
+  assert.equal(h.assist.drops, null);
+});
+
+
+test("declining the route drop list leaves movement and inventory alone", t => {
+  const h = dropHarness([{ slot: 10, id: 1, name: "肉", pile: 2 }], t);
+  h.deny();
+  h.assist.host.takeMovement = () => assert.fail("took movement");
+  assert.throws(() => h.assist.start(0, "route", "丢弃道具 肉|石\nend"), /已取消/);
+  assert.match(h.prompts[0], /肉、石/);
+  assert.deepEqual(h.sent, []);
 });

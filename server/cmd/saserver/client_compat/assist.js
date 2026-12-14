@@ -587,7 +587,7 @@ export class FieldAssist {
   selectingPoint = false;
   drops = null;
   dropStatus = "";
-  dropSelection = new Set();
+  dropSelection = new Map();
   batchDrop = false;
   pendingEquip = [];
   useChooser = null;
@@ -714,7 +714,6 @@ export class FieldAssist {
     this.appendPoint = element("button", "添加到脚本", mapActions, { type: "button" });
     this.appendPoint.onclick = () => this.appendSelectedPoint();
     const route = this.routeFields = this.pages.get("script").section;
-    this.routeText = element("input", "", route, { type: "hidden" });
     const picker = this.catalogPicker = element("fieldset", "", route, { class: "sa-assist-picker" });
     element("legend", "选择现成脚本", picker);
     this.taskPicker = element("select", "", picker, { "aria-label": "按任务选脚本" });
@@ -777,6 +776,10 @@ export class FieldAssist {
     this.planNext.onclick = () => this.sendPlan();
     this.manualRoute = element("button", "地图选点路线", route, { type: "button", "aria-pressed": "false" });
     this.manualRoute.onclick = () => this.selectCatalogScript("");
+    const edit = this.routeEditor = element("details", "", route);
+    element("summary", "编辑本地路线", edit);
+    element("small", "每行一步。丢弃道具按完整名称匹配，运行前会确认。", edit);
+    this.routeText = element("textarea", "", edit, { rows: "5", "aria-label": "本地路线指令", spellcheck: "false" });
     this.catalogDetails = element("div", "", route, { class: "sa-assist-catalog-details" });
     this.scriptProgress = element("output", "", route);
     const points = this.routePoints = element("div", "", route, { class: "sa-assist-checks" });
@@ -1394,6 +1397,7 @@ export class FieldAssist {
   describeCatalog() {
     this.setFirstPart(this.catalogID === "" ? "" : this.firstPart);
     const chosen = this.catalog.find((entry) => entry.id === this.catalogID);
+    if (this.routeEditor) this.routeEditor.hidden = this.catalogID !== "";
     this.manualRoute.setAttribute("aria-pressed", String(this.catalogID === ""));
     this.catalogDetails.replaceChildren();
     if (chosen) {
@@ -1634,7 +1638,9 @@ export class FieldAssist {
   renderPlayer(body, own, pets, inventory, battle, fmt, petStats) {
     const items = inventory?.items ?? [];
     const petList = pets?.pets ?? [];
-    for (const slot of this.dropSelection) if (!items.some((item) => item.slot === slot && item.slot >= 9)) this.dropSelection.delete(slot);
+    for (const [slot, snapshot] of this.dropSelection) {
+      if (!items.some(item => item.slot === slot && slot >= 9 && JSON.stringify(item) === snapshot)) this.dropSelection.delete(slot);
+    }
     this.pendingEquip = this.pendingEquip.filter((job) => items.some((item) => item.slot === job.slot && item.id === job.id));
     const dropping = this.dropping();
     const fingerprint = JSON.stringify(["player", own?.name, own?.level, own?.hp, own?.maxHp, own?.mp, own?.maxMp, own?.atk, own?.def, own?.agi,
@@ -1719,7 +1725,7 @@ export class FieldAssist {
         const box = element("input", "", row, { type: "checkbox", "aria-label": `选中${item.name}` });
         box.checked = this.dropSelection.has(item.slot);
         box.onchange = () => {
-          if (box.checked) this.dropSelection.add(item.slot); else this.dropSelection.delete(item.slot);
+          if (box.checked) this.dropSelection.set(item.slot, JSON.stringify(item)); else this.dropSelection.delete(item.slot);
           this.renderDetails();
         };
       }
@@ -1807,7 +1813,13 @@ export class FieldAssist {
   }
 
   confirmBatchDrop() {
-    const slots = [...this.dropSelection];
+    const slots = [...this.dropSelection.keys()];
+    const items = this.host.details?.().inventory?.items ?? [];
+    if (slots.some(slot => slot < 9 || JSON.stringify(items.find(item => item.slot === slot)) !== this.dropSelection.get(slot))) {
+      this.dropSelection.clear();
+      this.dropStatus = "道具已变化，请重新勾选";
+      return this.redraw();
+    }
     this.batchDrop = false;
     this.dropSelection.clear();
     // 确认 is the one confirmation for the batch.
@@ -1846,6 +1858,7 @@ export class FieldAssist {
   // as many requests as there are free tiles, then waits for the ground or
   // the character's position to change and continues until done.
   dropItems(slots, { confirm: ask = true, now = performance.now() } = {}) {
+    if (this.drops && this.run?.dropQueue === this.drops) return false;
     const inventory = this.host.details?.().inventory?.items ?? [];
     const picked = [...new Set(slots)].map((slot) => inventory.find((item) => item.slot === slot)).filter(Boolean);
     if (!picked.length) return false;
@@ -1874,7 +1887,7 @@ export class FieldAssist {
       this.tickDrops(now);
       return true;
     }
-    this.drops = { entries: picked.map((item) => ({ slot: item.slot, id: item.id, name: item.name })),
+    this.drops = { entries: picked.map((item) => ({ slot: item.slot, id: item.id, name: item.name, left: item.pile || 1 })),
       total, done: 0, waitUntil: -Infinity, sent: 0, stalls: 0, note: "" };
     this.tickDrops(now);
     return true;
@@ -1904,10 +1917,16 @@ export class FieldAssist {
   tickDrops(now) {
     const queue = this.drops;
     if (!queue) return;
+    if (this.run?.dropQueue === queue && (this.run.paused || now >= this.run.deadline)) return;
     const inventory = this.host.details?.().inventory?.items ?? [];
     let left = 0;
     for (const entry of queue.entries) {
       const item = inventory.find((it) => it.slot === entry.slot && it.id === entry.id);
+      // A larger stack was never confirmed. Stop even if its item type
+      // is unchanged. A fresh selection can authorize the new stack.
+      if (item && (item.name !== entry.name || (item.pile || 1) > entry.left)) {
+        return this.stopDrops("道具已变化，已停止丢弃");
+      }
       entry.left = item ? item.pile || 1 : 0;
       left += entry.left;
     }
@@ -2161,6 +2180,7 @@ export class FieldAssist {
     this.clearPoint.disabled = !this.profile.destination || !!mode;
     this.encounterFields.disabled = !!mode;
     this.catalogPicker.disabled = this.manualRoute.disabled = !!mode;
+    if (this.routeText) this.routeText.disabled = !!mode;
     const point = this.selected;
     if (this.selectingPoint) this.mapPreview.textContent = "点击游戏画面上的目标格子。";
     else this.mapPreview.textContent = point ? `目标 (${point.x}, ${point.y}) · 预计 ${point.steps} 步` : "在游戏画面选一个可通行的格子。";
@@ -2254,6 +2274,10 @@ export class FieldAssist {
     }
     const local = mode === "route" && route === this.profile.route;
     if (mode === "route") this.checkRouteFloor(steps, field, local, cursor);
+    const discard = [...new Set(steps.slice(cursor).flatMap(step => step.op === "drop" ? step.names : []))];
+    if (discard.length && !confirm(`这条路线会丢弃背包里名称完全匹配的整堆道具：${discard.join("、")}。确定运行？`)) {
+      throw new Error("已取消运行，未丢弃道具");
+    }
     this.host.takeMovement();
     this.run = {
       mode, hp, name, level, captureHp, steps, cursor, entered: false, floor: field.floor, routeID,
@@ -2290,6 +2314,7 @@ export class FieldAssist {
   }
 
   finish(reason, keepCheckpoint = false) {
+    if (this.drops && this.run?.dropQueue === this.drops) this.stopDrops("路线结束，已停止丢弃");
     this.clearTarget();
     // A finished or stopped route clears the server's copy; changing
     // character keeps it for the next login.
@@ -2612,6 +2637,7 @@ export class FieldAssist {
       else this.walkForEncounter(field, run, now);
     } else if (step.op === "drop") {
       if (!run.dropIssued) {
+        if (this.drops) return; // do not adopt a manual or after-battle queue
         run.dropIssued = true;
         run.deadline = now + 600000; // the ground clears only as dropped items vanish
         const items = this.host.details?.().inventory?.items ?? [];
