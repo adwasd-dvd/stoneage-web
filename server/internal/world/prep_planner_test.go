@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"sa/server/internal/activities"
 	"sa/server/internal/data"
@@ -284,4 +285,59 @@ func TestResidentBuysInAnotherVillageAndFliesBack(t *testing.T) {
 			t.Error("the trip belongs in the history")
 		}
 	})
+}
+
+// #683: dispatch from inside the house, where the flight is one door ahead.
+// After the shared supply run, explicitly retry the same native activity.
+func TestResidentHeroIslandEntryBuysAndUsesFeather(t *testing.T) {
+	w, _, game := setup(t)
+	plan := activityPlanByID(t, "hero-island-entry")
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.Rules.EncounterRate = 0
+		w.RecordAIHistory = true
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 2006, 20, 16)
+		e.char.Level, e.char.Gold = 85, 100000
+		e.inv = &inventory{}
+		e.inv[data.EquipSlots] = w.newItem(game.Items[2414])
+		e.setEventNow(2)
+		start := func() bool { return w.startResidentActivityScript(e, &residentHeroIslandEntryScript, plan.ID) }
+		if !start() || p.resident.sharedAssist == nil || p.resident.script != nil {
+			t.Errorf("expected supply before entry: %+v", p.history)
+			return
+		}
+		clock := w.now
+		defer func() { w.now = clock }()
+		runResidentSupply(t, w, e)
+		feathers := func() int { return w.residentQuestFeatherCount(e, "feather:1000") }
+		if e.char.Gold != 92500 || feathers() != 1 || w.exBagEntries(e, 2414) != 1 {
+			t.Errorf("after supply: gold=%d feathers=%d floor=%d history=%+v", e.char.Gold, feathers(), e.floor, p.history)
+			return
+		}
+		now := w.now()
+		w.now = func() time.Time { return now }
+		if !start() {
+			t.Errorf("entry rejected after supply at %d: %+v", e.floor, p.history)
+			return
+		}
+		for range 500 {
+			if e.floor == 1000 || p.resident.script == nil {
+				break
+			}
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			w.stepResidentScript(e)
+		}
+		if e.floor != 1000 || feathers() != 0 || e.char.Gold != 92500 || w.exBagEntries(e, 2414) != 1 {
+			t.Errorf("after flight: floor=%d gold=%d feathers=%d history=%+v", e.floor, e.char.Gold, feathers(), p.history)
+		}
+	})
+	if n := w.Panics(); n != 0 {
+		t.Fatalf("world recovered %d panics", n)
+	}
 }
