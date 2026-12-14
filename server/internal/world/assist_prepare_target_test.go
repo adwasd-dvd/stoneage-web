@@ -79,3 +79,27 @@ func TestPrepareHekisei(t *testing.T) {
 		}
 	})
 }
+
+func TestPrepareTargetReverseRoute(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "prep-target", 5106, 16, 16)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	id := int(c.ID)
+	w.Do(func() { loadStitchedPilot(t, w); w.players[id].char.Level = 90 })
+	const goal = "s2-4345f718b24f"
+	w.AssistPlan(id, proto.AssistPlanReq{Action: "prepare", Parts: []string{goal}})
+	r, ok := find[*proto.AssistPlanResult](cl.take())
+	if !ok || r.Started || r.Gap != "" || !slices.Equal(r.Parts, []string{"s2-4eb6388c38ef", goal}) {
+		t.Fatalf("preview %+v", r)
+	}
+	w.Do(func() {
+		if w.players[id].assistTask != nil {
+			t.Error("preview must not start")
+		}
+	})
+	w.AssistPlan(id, proto.AssistPlanReq{Action: "confirm", Parts: r.Parts, PlanID: r.Preview.ID})
+	if reply, ok := find[*proto.AssistPlanResult](cl.take()); !ok || !reply.Started {
+		t.Fatalf("confirm %+v", reply)
+	}
+}

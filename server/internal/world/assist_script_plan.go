@@ -447,6 +447,14 @@ func (w *World) AssistPlan(charID int, req proto.AssistPlanReq) {
 		previous := e.pendingPlan
 		e.pendingPlan = nil
 		defer e.client.Send(reply)
+		if req.Action == "prepare" && len(req.Parts) == 1 {
+			plan := w.prepareAssistTarget(e, req.Parts[0])
+			reply.Parts, reply.Preview, reply.Gap = plan.Parts, plan.Preview, plan.Gap
+			if plan.Gap == "" {
+				e.pendingPlan = &plan.Preview
+			}
+			return
+		}
 		if len(req.Parts) != 2 {
 			reply.Gap = "请选择两段脚本"
 			return
@@ -474,4 +482,43 @@ func (w *World) AssistPlan(charID int, req proto.AssistPlanReq) {
 			reply.Gap = "未知连做操作"
 		}
 	})
+}
+
+// Work backwards from the selected route. Only suggest a free, runnable
+// connector, with the same join and consent checks as a hand-picked chain.
+func (w *World) prepareAssistTarget(e *entity, id string) assistScriptPlan {
+	none := assistScriptPlan{AssistScriptPlanPreview: AssistScriptPlanPreview{Parts: []string{id}, Gap: "没有可直接接到起点的免费路线，请按提示准备后再运行。"}}
+	target := w.importedAssistRoutes[id].program
+	if target == nil || target.Contract == nil {
+		return none
+	}
+	start := target.Requirements().At
+	if start == nil || start.Floor == e.floor {
+		return none
+	}
+	var best assistScriptPlan
+	for _, p := range w.assistPrograms {
+		if p.ID == id || p.Contract == nil || p.Category == activities.SegmentCategory || p.Unavailable != "" {
+			continue
+		}
+		end := p.Contract.Produces.At
+		if end == nil || end.Floor != start.Floor {
+			continue
+		}
+		from := p.Requirements().At
+		if from == nil || from.Floor != e.floor || w.importedAssistRoutes[p.ID].script == nil {
+			continue
+		}
+		plan := w.previewAssistScriptParts(e, []string{p.ID, id})
+		if plan.Gap != "" || plan.Preview.Reason != "" || len(plan.Preview.Missing) != 0 || plan.Preview.GoldBudget != 0 {
+			continue
+		}
+		if best.destination.script == nil || len(plan.destination.script.Steps) < len(best.destination.script.Steps) {
+			best = plan
+		}
+	}
+	if best.destination.script == nil {
+		return none
+	}
+	return best
 }
