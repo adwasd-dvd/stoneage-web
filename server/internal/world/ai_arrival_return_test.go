@@ -246,3 +246,42 @@ func TestArrivalSecondMaterialGap(t *testing.T) {
 		t.Fatal("panic")
 	}
 }
+
+func TestArrivalMixedLoot(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		need, free     int
+		loot           []int
+		meat, material int
+	}{
+		{"meat between", 2, 2, []int{1568, 1235, 1568}, 0, 2},
+		{"two assigned", 2, 2, []int{1235, 1568, 1235, 1568}, 0, 2},
+		{"one assigned", 2, 2, []int{1235, 1235, 1568}, 1, 1},
+		{"no material", 2, 2, []int{1235, 1235}, 2, 0},
+		{"space for all", 2, 3, []int{1235, 1568, 1568}, 1, 2},
+		{"ordinary trip", 1, 2, []int{1235, 1235, 1568}, 2, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				e, _, p := ledgerResident(t, w, "on")
+				e.inv = &inventory{}
+				w.startResidentScript(e, p)
+				run := e.aiActor.resident.script
+				area := &data.EncountArea{Index: 17, Floor: e.floor}
+				run.patrolEncounter = area
+				run.arrival = &arrivalJob{arrivalTarget: arrivalTarget{floor: e.floor, x: e.x, y: e.y, item: 1568}, need: tc.need}
+				for i := data.EquipSlots; i < data.ItemSlots-tc.free; i++ {
+					e.inv[i] = w.newItem(w.game.Items[2469])
+				}
+				w.giveDrops(e, tc.loot, area)
+				if w.countItem(e, 1235) != tc.meat || w.countItem(e, 1568) != tc.material || run.arrival.received != tc.material {
+					t.Errorf("meat %d, material %d, credited %d", w.countItem(e, 1235), w.countItem(e, 1568), run.arrival.received)
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("panic")
+			}
+		})
+	}
+}
