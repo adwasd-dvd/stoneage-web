@@ -5,20 +5,6 @@ import (
 	"sa/server/internal/data"
 )
 
-// CHAR_ItemUse chooses the decoration of the same type first, otherwise an
-// empty slot, then decoration 1. Other slots use the world's dual-wield rules.
-func (w *World) battleEquipSlot(e *entity, def *data.ItemDef) int {
-	slot := w.playerEquipSlot(e, def)
-	if slot != data.SlotDeco1 {
-		return slot
-	}
-	first, second := w.itemDef(e.inv[slot]), w.itemDef(e.inv[data.SlotDeco2])
-	if second != nil && second.Type == def.Type || second == nil && first != nil && first.Type != def.Type {
-		return data.SlotDeco2
-	}
-	return slot
-}
-
 // equipInBattle runs at BATTLE_COM_ITEM, not at selection or after the
 // round. Later attacks must see the new defenses and wear the new gear.
 func (w *World) equipInBattle(e *entity, f *battle.Fighter, from int, guard string) bool {
@@ -37,7 +23,7 @@ func (w *World) equipInBattle(e *entity, f *battle.Fighter, from int, guard stri
 		w.itemMsg(e, "变身无法使用远距离武器！")
 		return false
 	}
-	to := w.battleEquipSlot(e, def)
+	to := w.autoEquipSlot(e, def)
 	if err := w.canEquip(e, selected, to); err != nil {
 		w.itemMsg(e, err.Error())
 		return false

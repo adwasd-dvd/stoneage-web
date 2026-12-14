@@ -142,11 +142,15 @@ func TestAngelTokenAssistEquip(t *testing.T) {
 	}
 	slot, guard = issue(aid)
 	w.Do(func() { w.players[aid].inv[data.SlotDeco1] = w.newItem(g.Items[1231]) }) // necklace
-	w.CheckedItemMove(aid, slot, -1, guard)
+	w.CheckedItemMove(aid, slot, data.SlotDeco2, guard)
 	if !chatHas(ac.take(), "相同类型") {
 		t.Fatal("must respect duplicate necklace restriction")
 	}
-	w.Do(func() { w.players[aid].inv[data.SlotDeco1] = w.newItem(g.Items[1300]) }) // ring
+	w.Do(func() {
+		e := w.players[aid]
+		e.inv[data.SlotDeco2] = e.inv[data.SlotDeco1] // replace this necklace, preserving the ring
+		e.inv[data.SlotDeco1] = w.newItem(g.Items[1300])
+	})
 	w.CheckedItemMove(aid, slot, -1, guard+"x")
 	w.Do(func() {
 		if w.players[aid].inv[slot] == nil {
@@ -166,6 +170,9 @@ func TestAngelTokenAssistEquip(t *testing.T) {
 	w.Do(func() {
 		e := w.players[aid]
 		it := e.inv[data.SlotDeco2]
+		if e.inv[slot] == nil || e.inv[slot].ID != 1231 || e.inv[data.SlotDeco1] == nil || e.inv[data.SlotDeco1].ID != 1300 {
+			t.Error("automatic token swap lost the previous necklace or ring on relog")
+		}
 		if it == nil || it.ID != angelTokenID || it.AngelMissionID != m.ID || !e.hasAngelEncounterProtection() {
 			t.Error("second decoration slot or protection not restored")
 			return
