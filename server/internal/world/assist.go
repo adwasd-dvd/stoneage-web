@@ -41,6 +41,7 @@ func (w *World) ConfigureAssist(charID int, config proto.AssistConfig) {
 		a.regularEncounters = config.RegularEncounters
 		a.waterBreath = config.WaterBreath
 		w.useWaterBreathAssist(e)
+		oldRecovery := a.fieldRecovery
 		a.fieldRecovery = fieldRecovery{
 			healHP: max(0, min(95, config.HealHP)), petHP: max(0, min(95, config.PetHP)),
 			separateRideHP: config.SeparateRideHP, rideHP: max(0, min(95, config.RideHP)),
@@ -54,6 +55,20 @@ func (w *World) ConfigureAssist(charID int, config proto.AssistConfig) {
 				w.reportEncounterRecovery(e, &a.encounterRecovery, false)
 			}
 			a.encounterRecovery = encounterRecoveryState{}
+		}
+		// Only automatic training vitals holds can be superseded by a
+		// player's threshold change. Never release a manual or payment hold.
+		if task := e.assistTask; task != nil && task.training != nil && task.state == "paused" && e.aiActor == nil {
+			c := task.resume
+			if (c.petHP > 0 || c.rideHP > 0 || c.charHP > 0) &&
+				(oldRecovery.pauseBelow != a.pauseBelow || c.charHP > 0 && oldRecovery.healHP != a.healHP ||
+					c.petHP > 0 && oldRecovery.petHP != a.petHP || c.rideHP > 0 && oldRecovery.mountThreshold() != a.mountThreshold()) {
+				if a.pauseBelow > 0 {
+					a.encounterRecovery.paused = w.belowEncounterHP(e, a.resumeAt)
+					a.encounterRecovery.pauseTrigger = w.encounterHPReason(e, a.resumeAt)
+				}
+				w.resumePlayerAssistTask(e, task, "按新的体力设置重新检查练级条件")
+			}
 		}
 		if config.Hunt == a.hunt {
 			return

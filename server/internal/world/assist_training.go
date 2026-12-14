@@ -613,7 +613,8 @@ func (w *World) checkPlayerTrainingVitals(e *entity, campaign bool) bool {
 	if pause.kind == "" {
 		return false
 	}
-	if !w.tickAssistRecovery(e) || (e.assist.separateRideHP && pause.resume.rideHP > 0 && !w.assistResumeMet(e, pause.resume)) {
+	splitPetHold := campaign && e.assist.separateRideHP && (pause.resume.rideHP > 0 || pause.resume.petHP > 0)
+	if !w.tickAssistRecovery(e) || (splitPetHold && !w.assistResumeMet(e, pause.resume)) {
 		w.pausePlayerAssist(e, pause)
 	}
 	return true

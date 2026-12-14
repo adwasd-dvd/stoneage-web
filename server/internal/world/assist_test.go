@@ -508,46 +508,52 @@ func TestPlayerTrainingMountPauseRecovery(t *testing.T) {
 }
 
 func TestPlayerTrainingPartialMountRecovery(t *testing.T) {
-	w, _, game := setup(t)
-	id, battle, _, ride, _, _ := petSwapOwner(t, w, "ride-partial", proto.AssistConfig{})
-	w.ConfigureAssist(id, proto.AssistConfig{PetHP: 25, SeparateRideHP: true, RideHP: 60, Medicine: true})
-	w.Do(func() {
-		e := w.players[id]
-		e.char.HP, _ = w.maxHPMP(e)
-		task := &playerAssistTask{plan: activities.Plan{ID: "mount-partial", Title: "测试"}, state: "running"}
-		e.assistTask = task
-		setPetHP(w, e.pets.Pets[battle], 100)
-		p := e.pets.Pets[ride]
-		maxHP := w.petMaxHP(p)
-		p.HP = (maxHP*60 - 1) / 100
-		for i := range 12 {
-			e.inv[data.EquipSlots+i] = w.newItem(game.Items[1234])
-		}
-		if !w.checkPlayerTrainingVitals(e, true) || p.HP*100 < 60*maxHP || p.HP*100 >= 80*maxHP ||
-			task.state != "paused" || task.resume.rideHP != 80 || w.countItem(e, 1234) != 11 {
-			t.Errorf("after first heal hp=%d/%d state=%s resume=%+v", p.HP, maxHP, task.state, task.resume)
-			return
-		}
-		for range 11 {
-			if w.assistResumeMet(e, task.resume) {
-				break
+	for _, dual := range []bool{false, true} {
+		w, _, game := setup(t)
+		id, battle, _, ride, _, _ := petSwapOwner(t, w, "ride-partial", proto.AssistConfig{})
+		w.ConfigureAssist(id, proto.AssistConfig{PetHP: 25, SeparateRideHP: true, RideHP: 60, Medicine: true})
+		w.Do(func() {
+			e := w.players[id]
+			e.char.HP, _ = w.maxHPMP(e)
+			task := &playerAssistTask{plan: activities.Plan{ID: "mount-partial", Title: "测试"}, state: "running"}
+			e.assistTask = task
+			setPetHP(w, e.pets.Pets[battle], 100)
+			p := e.pets.Pets[ride]
+			maxHP := w.petMaxHP(p)
+			if dual {
+				e.pets.Battle = ride
+				e.assist.petHP, e.assist.rideHP = 60, 25
 			}
-			if !w.tickFieldRecovery(e) {
-				t.Error("stopped before resume")
+			p.HP = (maxHP*60 - 1) / 100
+			for i := range 12 {
+				e.inv[data.EquipSlots+i] = w.newItem(game.Items[1234])
+			}
+			if !w.checkPlayerTrainingVitals(e, true) || p.HP*100 < 60*maxHP || p.HP*100 >= 80*maxHP ||
+				task.state != "paused" || (dual && task.resume.petHP != 80) || (!dual && task.resume.rideHP != 80) || w.countItem(e, 1234) != 11 {
+				t.Errorf("after first heal hp=%d/%d state=%s resume=%+v", p.HP, maxHP, task.state, task.resume)
 				return
 			}
-		}
-		if p.HP*100 < 80*maxHP || w.tickFieldRecovery(e) {
-			t.Error("wrong recovery boundary")
-			return
-		}
-		w.advanceAssistTask(e, task)
-		if task.state != "running" {
-			t.Errorf("state after recovery: %s", task.state)
-		}
-	})
-}
+			for range 11 {
+				if w.assistResumeMet(e, task.resume) {
+					break
+				}
+				if !w.tickFieldRecovery(e) {
+					t.Error("stopped before resume")
+					return
+				}
+			}
+			if p.HP*100 < 80*maxHP || w.tickFieldRecovery(e) {
+				t.Error("wrong recovery boundary")
+				return
+			}
+			w.advanceAssistTask(e, task)
+			if task.state != "running" {
+				t.Errorf("state after recovery: %s", task.state)
+			}
+		})
+	}
 
+}
 func TestPlayerTrainingExplicitEncounterHoldOverridesMountPause(t *testing.T) {
 	w, db, game := trainingCampaignTestWorld(t)
 	char := newChar(t, db, "ride-policy", 100, 459, 490)
@@ -571,6 +577,39 @@ func TestPlayerTrainingExplicitEncounterHoldOverridesMountPause(t *testing.T) {
 		w.tickPlayerAssistTasks()
 		if e.assist.encounterRecovery.paused || e.floor != fishingElderHouse {
 			t.Error("explicit 50% resume must override campaign default")
+		}
+	})
+}
+
+func TestPlayerTrainingRecoveryConfigChange(t *testing.T) {
+	w, _, _ := setup(t)
+	id, _, _, ride, _, _ := petSwapOwner(t, w, "ride-update", proto.AssistConfig{})
+	cfg := proto.AssistConfig{SeparateRideHP: true, RideHP: 60}
+	w.ConfigureAssist(id, cfg)
+	w.Do(func() {
+		e := w.players[id]
+		e.char.HP, _ = w.maxHPMP(e)
+		setPetHP(w, e.pets.Pets[ride], 55)
+		e.assistTask = &playerAssistTask{plan: activities.Plan{ID: "ride-update", Title: "测试"}, training: &playerAssistTraining{}, state: "running"}
+		w.checkPlayerTrainingVitals(e, true)
+		if e.assistTask.resume.rideHP != 80 {
+			t.Error("missing initial mount hold")
+		}
+	})
+	cfg.PauseEncounterHP, cfg.ResumeEncounterHP = 30, 50
+	w.ConfigureAssist(id, cfg)
+	w.Do(func() {
+		e := w.players[id]
+		if e.assistTask.state != "running" || e.assist.encounterRecovery.paused {
+			t.Error("still waiting for old mount threshold")
+		}
+		w.pausePlayerAssistTaskFor(e, assistReasonUser, "手动暂停")
+	})
+	cfg.PauseEncounterHP = 0
+	w.ConfigureAssist(id, cfg)
+	w.Do(func() {
+		if w.players[id].assistTask.state != "paused" {
+			t.Error("manual pause cleared")
 		}
 	})
 }
