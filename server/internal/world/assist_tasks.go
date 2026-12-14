@@ -410,8 +410,19 @@ func (w *World) startAssistTaskDestination(e *entity, command proto.AssistTaskCo
 			task.training.strictOrder = true
 			task.training.step = 0
 		}
-		if code, detail := w.script2StartBlock(e, destination, command.StartAnyway && e.aiActor == nil); code != "" {
+		anyway := command.StartAnyway && e.aiActor == nil && planned == nil && goal == nil
+		if code, detail := w.script2StartBlock(e, destination, anyway); code != "" {
 			return nil, task.rejectStart(e, code, detail)
+		}
+		if e.aiActor == nil && planned == nil && e.char.Level < destination.level {
+			if !w.playerRouteLevelAdvice(e, destination) || goal != nil {
+				return nil, task.rejectStart(e, assistReasonUnavailable, w.playerTrainingBlock(e, destination))
+			}
+			if !anyway {
+				return nil, task.rejectStart(e, assistReasonConfirmation, w.playerTrainingBlock(e, destination))
+			}
+			// Later ticks recheck this private copy, including location and supplies.
+			task.training.destination.level = 0
 		}
 		if destination.program != nil && destination.program.Goal != nil {
 			goal = destination.program.Goal
