@@ -290,10 +290,13 @@ func TestAssistPetSwapRanksOnlyEligibleStandbys(t *testing.T) {
 	for _, tc := range []struct {
 		name                          string
 		ordered, tired, wantPreferred bool
+		loyalty                       int
 	}{
 		{name: "default prefers higher level"},
 		{name: "player order overrides level", ordered: true, wantPreferred: true},
 		{name: "tired first choice skipped", ordered: true, tired: true},
+		{name: "one below loyalty margin", ordered: true, loyalty: 59},
+		{name: "exact loyalty margin", ordered: true, loyalty: 60, wantPreferred: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w, _, game := setup(t)
@@ -301,6 +304,9 @@ func TestAssistPetSwapRanksOnlyEligibleStandbys(t *testing.T) {
 			higher := givePet(t, w, id, petByTemp(t, game, 193), 22)
 			w.PetState(id, higher, "standby")
 			config := proto.AssistConfig{PetSwap: true, PetSwapHP: 30}
+			if tc.loyalty != 0 {
+				config.PetSwapLoyalty = 50
+			}
 			if tc.ordered {
 				config.PetSwapOrder = []int{ride, preferred, higher}
 			}
@@ -313,6 +319,16 @@ func TestAssistPetSwapRanksOnlyEligibleStandbys(t *testing.T) {
 			w.Do(func() {
 				e := w.players[id]
 				setPetHP(w, e.pets.Pets[active], 10)
+				if tc.loyalty != 0 {
+					first := e.pets.Pets[preferred]
+					first.VariableAI = 0
+					first.VariableAI = (tc.loyalty - w.petLoyalty(e, first)) * 100
+					e.pets.Pets[higher].VariableAI = 10000
+					if got := w.petLoyalty(e, first); got != tc.loyalty {
+						t.Errorf("first choice loyalty=%d, want %d", got, tc.loyalty)
+						return
+					}
+				}
 				if tc.tired {
 					setPetHP(w, e.pets.Pets[preferred], 40)
 				}
