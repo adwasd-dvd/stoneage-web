@@ -449,8 +449,6 @@ func (w *World) newResidentScriptRun(e *entity, p *activities.Script, duration t
 		entryItems: residentScriptItemCounts(e), entryPetNames: residentScriptPetCounts(e),
 		entryBattlePet: w.petAt(e, e.pets.Battle), entryMount: w.petAt(e, e.pets.Ride),
 		expires: w.now().Add(duration)}
-	// Keep the current loadout on the approach, including an empty battle
-	// slot. Auto-selection must not expose an untested reserve to travel fights.
 	// Start travel scripts in escape mode. A later explicit setting still
 	// wins, and checkpoints preserve that decision with the existing flag.
 	run.escapeEncounters = slices.ContainsFunc(p.Code, func(line []string) bool {
@@ -460,6 +458,8 @@ func (w *World) newResidentScriptRun(e *entity, p *activities.Script, duration t
 		}
 		return false
 	})
+	// Keep the current loadout on the approach, including an empty battle
+	// slot. Auto-selection must not expose an untested reserve to travel fights.
 	if _, ok := arrivalFor(p); ok && e.party == nil && e.aiActor.owner == nil {
 		run.escapeEncounters, run.battleChosen = true, true
 	}

@@ -37,6 +37,11 @@ func TestResidentScriptTravelCommands(t *testing.T) {
 			}
 		}
 		check("walk", true)
+		e.party = &party{}
+		if w.residentEscapesWildEncounter(e, ft) {
+			t.Error("would leave the party")
+		}
+		e.party = nil
 		w.residentScriptSetting(e, run, []string{"自动逃跑", "0"})
 		check("explicit off", false)
 		w.residentScriptSetting(e, run, []string{"自动逃跑", "1"})
@@ -56,6 +61,11 @@ func TestResidentScriptTravelCommands(t *testing.T) {
 		e.assistTask = task
 		r.sharedAssist = &residentSharedAssist{task: task, entity: e}
 		check("shared approach", true)
+		task.state = "paused"
+		if w.residentEscapesWildEncounter(e, ft) {
+			t.Error("paused task controlled travel")
+		}
+		task.state = "running"
 		task.training.area = area.Index
 		check("shared destination", false)
 		task.training.area = 0
