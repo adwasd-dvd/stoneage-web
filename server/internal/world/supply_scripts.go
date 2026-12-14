@@ -586,8 +586,19 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 		return
 	}
 	gold := e.char.Gold
-	if line.good.price*count > min(task.goldRemaining, e.char.Gold) ||
-		!w.shopBuyUnits(e, line.shop, line.good, count, line.good.price, true) {
+	if task.experienceScript != nil && w.freeBagSlots(e) < count {
+		task.reason = assistReasonBagFull
+		w.finishPlayerAssistTask(e, "stopped", "购买羽毛前请先腾出一个背包空位")
+		return
+	}
+	purchased := false
+	if line.good.price*count <= min(task.goldRemaining, gold) {
+		purchased = w.shopBuyUnits(e, line.shop, line.good, count, line.good.price, true)
+		if lesson := task.experienceScript; lesson != nil {
+			lesson.noteCheckout(e, purchased && gold-e.char.Gold == lesson.spec.Price)
+		}
+	}
+	if !purchased {
 		task.reason = assistReasonBudget
 		w.finishPlayerAssistTask(e, "stopped", w.supplySummary(s, fmt.Sprintf("无法向%s买到%s ×%d，请检查石币和背包空位",
 			line.shop.name, line.good.def.Name, count)))

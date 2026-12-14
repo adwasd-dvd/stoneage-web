@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -134,13 +135,18 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 			t.Fatal("could not return the resident to the shop")
 		}
 		// Neither an empty budget nor a changed quote tries the lesson.
-		for _, stop := range []string{"budget", "quote"} {
+		for _, stop := range []string{"budget", "quote", "bag"} {
 			hold, reply := w.holdResidentAssist(e, command, lesson.program.Title)
 			if hold == nil {
 				t.Fatalf("could not start %s probe: %s", stop, reply.Detail)
 			}
 			gold, price := e.char.Gold, lesson.spec.Price
-			if stop == "budget" {
+			inv := *e.inv
+			if stop == "bag" {
+				for i := data.EquipSlots; i < data.ItemSlots; i++ {
+					e.inv[i] = &Item{ID: 1500}
+				}
+			} else if stop == "budget" {
 				e.char.Gold = 0
 			} else {
 				lesson.spec.Price++
@@ -150,6 +156,7 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 			if e.char.Gold != before || w.countItem(e, spec.Item) != 0 || e.assistTask != nil {
 				t.Error("stale order charged or left the task active")
 			}
+			*e.inv = inv
 			e.char.Gold, lesson.spec.Price = gold, price
 			if lesson.failures != 0 || lesson.residentFailures != 0 || !w.experienceScriptUsable(lesson) {
 				t.Errorf("%s disabled an untried lesson: %d failures, %d resident", stop, lesson.failures, lesson.residentFailures)
@@ -175,7 +182,15 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 		}
 		verifiedNow := w.now().Add(time.Second)
 		w.now = func() time.Time { return verifiedNow }
-		lesson.residentFailures = 2
+		lesson.noteCheckout(human, false)
+		lesson.noteCheckout(e, false)
+		if lesson.failures != 2 || lesson.residentFailures != 1 || !w.experienceScriptUsable(lesson) {
+			t.Fatal("human refusal disabled a resident lesson")
+		}
+		lesson.noteCheckout(e, false)
+		if lesson.failures != 3 || lesson.residentFailures != 2 || w.experienceScriptUsable(lesson) {
+			t.Fatal("two resident checkout rejections did not suspend the lesson")
+		}
 		verifiedAt := lesson.verified
 		foreign, previous, expired := d, d, d
 		foreign.life++

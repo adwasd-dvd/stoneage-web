@@ -299,19 +299,19 @@ func (w *World) startResidentExperienceSupply(e *entity, p *activities.Script, s
 	return false
 }
 
-func noteExperienceScriptResult(e *entity, task *playerAssistTask, state string) {
-	if s := task.experienceScript; s != nil {
-		if task.care.supply.spent == s.spec.Price {
-			s.purchases++
-			if isResident(e) {
-				s.residentFailures = 0
-			}
-		} else if state == "stopped" && task.reason != assistReasonStopped {
-			s.failures++
-			if isResident(e) {
-				s.residentFailures++
-			}
+// Only the native checkout result is evidence about this lesson. An
+// interrupted walk, changed quote or failed precondition is not a trial.
+func (s *experienceScript) noteCheckout(e *entity, paid bool) {
+	if paid {
+		s.purchases++
+		if isResident(e) {
+			s.residentFailures = 0
 		}
+		return
+	}
+	s.failures++
+	if isResident(e) {
+		s.residentFailures++
 	}
 }
 
