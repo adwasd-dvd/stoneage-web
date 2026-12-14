@@ -52,6 +52,7 @@ type aiActorRoster struct {
 	stallModelMetered, stallModelInput, stallModelOutput  uint64
 	modelUsage                                            aiModelUsage
 	scriptHelp                                            ScriptHelpStatus
+	arrivals                                              ArrivalStats
 	profiles                                              []*aiActorProfile
 	nextTick                                              time.Time
 	nextBattleTick                                        time.Time

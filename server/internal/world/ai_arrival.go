@@ -40,7 +40,7 @@ func (w *World) beginArrival(e *entity, run *residentScriptRun) bool {
 	j := &arrivalJob{arrivalTarget: t}
 	run.arrival = j
 	if !t.at(e) || e.party != nil || e.bus != nil || e.assistTask != nil || residentHasFreight(e) || !w.arrivalSpace(e, t) ||
-		w.encounterBlocked(e) || e.hasAngelEncounterProtection() || run.casualtyCost > 0 {
+		w.encounterBlocked(e) || run.casualtyCost > 0 {
 		w.finishResidentScript(e, "到站条件、空位或遇敌限制不符，暂缓采猎", false)
 		return true
 	}
@@ -126,11 +126,41 @@ func (w *World) stepArrival(e *entity, run *residentScriptRun) bool {
 		w.finishResidentScript(e, "采猎时段结束，未收齐目标", false)
 	case !w.aiActors.adaptiveTraining || e.aiActor.owner != nil || e.party != nil || e.bus != nil || e.assistTask != nil || !j.at(e) ||
 		w.game.Battle == nil || w.Rules.EncounterRate <= 0 || !run.isPatrolEncounter(w.game.Battle.AreaAt(e.floor, e.x, e.y)) ||
-		w.encounterBlocked(e) || e.hasAngelEncounterProtection() || run.casualtyCost > 0 || e.char.HP*4 < hp*3 || !w.arrivalSpace(e, j.arrivalTarget):
+		w.encounterBlocked(e) || run.casualtyCost > 0 || e.char.HP >= 0 && e.char.HP*4 < hp*3 || !w.arrivalSpace(e, j.arrivalTarget):
 		w.finishResidentScript(e, "停止采猎，检查位置、战力、空位和遇敌条件", false)
 	default:
 		e.aiActor.goal = fmt.Sprintf("%s · 原地遇敌 %d/12", j.goal(w), run.huntBattles)
 		w.assistStationary(e, &run.assistNext)
 	}
 	return true
+}
+
+// Aggregate by finished outing. The snapshot never contains pet or player names.
+type ArrivalStats struct {
+	CaptureTrips    int `json:"capture_trips"`
+	CaptureBattles  int `json:"capture_battles"`
+	Sightings       int `json:"sightings"`
+	Attempts        int `json:"attempts"`
+	Caught          int `json:"caught"`
+	MaterialTrips   int `json:"material_trips"`
+	MaterialBattles int `json:"material_battles"`
+	Collected       int `json:"collected"`
+}
+
+func (s *ArrivalStats) record(run *residentScriptRun, success bool) {
+	if run.arrival.pet != "" {
+		s.CaptureTrips++
+		s.CaptureBattles += run.huntBattles
+		s.Sightings += run.huntSightings
+		s.Attempts += run.huntAttempts
+		if success {
+			s.Caught++
+		}
+	} else {
+		s.MaterialTrips++
+		s.MaterialBattles += run.huntBattles
+		if success {
+			s.Collected++
+		}
+	}
 }

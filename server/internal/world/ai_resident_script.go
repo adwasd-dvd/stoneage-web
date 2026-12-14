@@ -43,6 +43,10 @@ func scriptBrief(program *activities.Script, line int) residentScriptBrief {
 
 func (r *residentScriptRun) status(now time.Time) residentScriptBrief {
 	brief := scriptBrief(r.script, r.script.Line(r.pc))
+	if r.arrival != nil {
+		brief.Step = fmt.Sprintf("到站采猎 · 已遇敌 %d 场", r.huntBattles)
+		return brief
+	}
 	if r.pc >= 0 && r.pc < len(r.script.Code) {
 		line := r.script.Code[r.pc]
 		if len(line) > 0 {
@@ -278,6 +282,9 @@ func (w *World) stepResidentScript(e *entity) bool {
 			w.finishResidentScript(e, "召集队伍未到齐，暂停原路线", false)
 			return false
 		}
+	}
+	if run.arrival != nil && e.fight == nil && run.arrival.done(w, e, run) {
+		return w.stepArrival(e, run)
 	}
 	if r.returning || run.recruitment == nil && !residentCanRunActivityWithParty(e, run.activityID) {
 		w.finishResidentScript(e, "先处理补给或队伍活动", false)
@@ -590,7 +597,12 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 		w.rememberResidentScriptOutcome(e, false)
 		reason += " · " + w.residentScriptOutcomeText(outcome) + " · 25 分钟后再评估"
 	}
-	if run.entryID == residentCaptureScript.ID || run.arrival != nil {
+	if run.arrival != nil {
+		w.aiActors.arrivals.record(run, complete && useful)
+	}
+	if run.arrival != nil && run.arrival.item != 0 {
+		reason += fmt.Sprintf(" · 目标区遇敌 %d 场", run.huntBattles)
+	} else if run.entryID == residentCaptureScript.ID || run.arrival != nil {
 		reason += fmt.Sprintf(" · 赶路遇敌 %d 场、目标区遇敌 %d 场、出现目标 %d 场、执行捕捉 %d 次",
 			run.huntTravelBattles, run.huntBattles, run.huntSightings, run.huntAttempts)
 	}
