@@ -101,7 +101,7 @@ export function parseRoute(source) {
 // arguments and map), so a checkpoint is never resumed on a route whose
 // steps were rewritten under the same ID (#659). FNV-1a, 32 bits.
 export function routeFingerprint(steps) {
-  const text = steps.map((step) => [step.op, ...step.args, step.floor ?? ""].join(" ")).join("\n");
+  const text = steps.map((step) => [step.op, ...step.args, ...(step.names ? [JSON.stringify(step.names)] : []), step.floor ?? ""].join(" ")).join("\n");
   let hash = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) {
     hash ^= text.charCodeAt(i);
@@ -1778,7 +1778,7 @@ export class FieldAssist {
     const item = items.find((it) => it.slot === slot);
     if (!item) return;
     const kind = itemActionKind(item);
-    if (kind === "use") this.host.itemUse?.(slot, 0);
+    if (kind === "use") this.host.itemUse?.(slot, 0, item.guard);
     else if (kind === "useOn") {
       this.useChooser = { slot, snapshot: JSON.stringify(item) };
       this.redraw();
@@ -1796,7 +1796,7 @@ export class FieldAssist {
     this.useChooser = null;
     const item = this.host.details?.().inventory?.items?.find(it => it.slot === slot);
     if (!item || selected?.slot !== slot || selected.snapshot !== JSON.stringify(item)) return this.redraw();
-    this.host.itemUse?.(slot, target);   // lssproto_ID_send：0 自己，1..5 第几只宠物
+    this.host.itemUse?.(slot, target, item.guard);   // lssproto_ID_send：0 自己，1..5 第几只宠物
     this.redraw();
   }
 
@@ -1806,9 +1806,10 @@ export class FieldAssist {
     if (battle || blocked) return;
     const items = this.host.details?.().inventory?.items ?? [];
     for (const job of this.pendingEquip.splice(0)) {
-      if (!items.some(item => job.snapshot === JSON.stringify(item))) continue;
-      if (job.kind === "unequip") this.host.itemMove?.(job.slot, -1);  // 双击装备栏：卸到道具栏的空格
-      else this.host.itemUse?.(job.slot, 0);                           // 双击装备品：服务端 ItemUse 装上（CHAR_moveEquipItem）
+      const current = items.find(item => job.snapshot === JSON.stringify(item));
+      if (!current) continue;
+      if (job.kind === "unequip") this.host.itemMove?.(job.slot, -1, current.guard);  // 双击装备栏：卸到道具栏的空格
+      else this.host.itemUse?.(job.slot, 0, current.guard);                           // 双击装备品：服务端 ItemUse 装上（CHAR_moveEquipItem）
     }
     this.redraw();
   }
@@ -1890,7 +1891,7 @@ export class FieldAssist {
           continue;
         }
         this.drops.total += Math.max(0, pile - (entry.id === item.id ? entry.left ?? 0 : 0));
-        Object.assign(entry, { id: item.id, name: item.name, snapshot: dropIdentity(item), guard: item.guard, left: pile });
+        Object.assign(entry, { minimum: pile, id: item.id, name: item.name, snapshot: dropIdentity(item), guard: item.guard, left: pile });
       }
       this.tickDrops(now);
       return true;
@@ -1935,8 +1936,17 @@ export class FieldAssist {
       if (item && (dropIdentity(item) !== entry.snapshot || (item.pile || 1) > entry.left)) {
         return this.stopDrops("道具已变化，已停止丢弃");
       }
-      entry.left = item ? item.pile || 1 : 0;
+      const remaining = item ? item.pile || 1 : 0;
+      if (remaining < (entry.minimum ?? entry.left)) return this.stopDrops("道具数量已变化，已停止丢弃");
+      entry.left = remaining;
       left += entry.left;
+    }
+    // A move to another slot can empty the original slot even after
+    // requests were sent. Never advance a route with matching items left.
+    if (this.run?.dropQueue === queue && inventory.some(it => it.slot >= 9 &&
+        this.run.steps[this.run.cursor].names.includes(it.name) &&
+        !queue.entries.some(entry => entry.slot === it.slot && entry.left))) {
+      return this.stopDrops("道具已移格或新增，已停止丢弃");
     }
     const done = queue.total - left;
     if (done > queue.done) queue.stalls = 0;
@@ -1968,6 +1978,7 @@ export class FieldAssist {
     queue.sent = budget;
     queue.sentAt = queue.done;
     for (const entry of queue.entries) {
+      entry.minimum = Math.max(0, entry.left - budget);
       for (let k = 0; k < entry.left && budget > 0; k++, budget--) this.host.dropItem?.(entry.slot, entry.guard, entry.left - k);
       if (!budget) break;
     }

@@ -44,8 +44,8 @@ const assist = new FieldAssist(canvas.parentElement, {
   details: () => ({ party, status: selfStatus, pets, inventory, battle }),
   petState: (slot, state) => app.net?.send({ t: "PetState", slot, state }),
   petRide: (slot) => app.net?.send({ t: "PetRide", slot }),
-  itemUse: (slot, target) => app.net?.send({ t: "ItemUse", slot, target }),
-  itemMove: (from, to) => app.net?.send({ t: "ItemMove", from, to }),
+  itemUse: (slot, target, guard) => app.net?.send({ t: "ItemUse", slot, target, guard }),
+  itemMove: (from, to, guard) => app.net?.send({ t: "ItemMove", from, to, guard }),
   dropItem: (slot, guard, expected) => app.net?.send({ t: "ItemDrop", slot, guard, expected }),
   openMap: () => {
     if (screen instanceof FieldScreen && !screen.menus.mapOpen) screen.menus.toggleMap();

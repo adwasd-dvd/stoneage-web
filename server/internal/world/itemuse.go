@@ -59,7 +59,17 @@ func (w *World) useUp(e *entity, slot int) {
 
 // ItemUse 在地图上使用道具栏 slot 的道具，对象见文件开头。
 func (w *World) ItemUse(charID, slot, target int) {
-	w.Do(func() { w.itemUse(w.players[charID], slot, target) })
+	w.CheckedItemUse(charID, slot, target, "")
+}
+
+func (w *World) CheckedItemUse(charID, slot, target int, guard string) {
+	w.Do(func() {
+		e := w.players[charID]
+		if guard != "" && (e == nil || slot < 0 || slot >= data.ItemSlots || e.inv[slot] == nil || e.inv[slot].dropGuard() != guard) {
+			return
+		}
+		w.itemUse(e, slot, target)
+	})
 }
 
 // itemUse 是 ItemUse 在世界循环里的本体；居民喂宠物蛋（#584）也走这里，规则和玩家一样。

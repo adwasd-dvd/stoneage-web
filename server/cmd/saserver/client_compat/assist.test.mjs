@@ -1087,14 +1087,14 @@ test("the drop queue waits during battle and resumes after it", (t) => {
 
 test("item double-click uses, equips and unequips like the item window", () => {
   const calls = [];
-  const record = (name) => (...args) => calls.push([name, ...args]);
+  const record = (name) => (...args) => calls.push([name, ...args.filter(arg => arg !== undefined)]);
   const state = { field: null, battle: null, blocked: false };
   const inventory = { items: [
     { slot: 3, id: 30, name: "布衣" },
     { slot: 12, id: 1, name: "斧", type: 0, equip: 0 },
     { slot: 13, id: 2, name: "衣", type: 8, equip: 3 },
     { slot: 14, id: 3, name: "肉", type: 16, equip: -1, usable: true, field: 0, target: 0, image: 1 },
-    { slot: 15, id: 4, name: "药", type: 16, equip: -1, usable: true, field: 0, target: 1, image: 1 },
+    { slot: 15, id: 4, name: "药", guard: "abc", type: 16, equip: -1, usable: true, field: 0, target: 1, image: 1 },
   ] };
   const assist = new FieldAssist(null, { state: () => state, details: () => ({ inventory }),
     itemUse: record("ItemUse"), itemMove: record("ItemMove") });
@@ -1104,7 +1104,7 @@ test("item double-click uses, equips and unequips like the item window", () => {
   assist.useOn(15, 2);
   assist.itemDoubleClick(3);
   assist.itemDoubleClick(12);
-  assert.deepEqual(calls, [["ItemUse", 14, 0], ["ItemUse", 15, 2], ["ItemMove", 3, -1], ["ItemUse", 12, 0]]);
+  assert.deepEqual(calls, [["ItemUse", 14, 0], ["ItemUse", 15, 2, "abc"], ["ItemMove", 3, -1], ["ItemUse", 12, 0]]);
   assert.deepEqual(assist.pendingEquip, []);
   // In battle the change waits as 处理中 and goes out once the battle is over.
   calls.length = 0;
@@ -1206,7 +1206,7 @@ test("a status change sends the native requests in an order the server accepts",
   assert.deepEqual(petTransition(mounted.pets[0], mounted, "ride"), [["PetRide", -1], ["PetRide", 0], ["PetState", 1, "standby"]]);
 
   const calls = [];
-  const record = (name) => (...args) => calls.push([name, ...args]);
+  const record = (name) => (...args) => calls.push([name, ...args.filter(arg => arg !== undefined)]);
   const state = { battle: null };
   const assist = new FieldAssist(null, { state: () => state, details: () => ({ pets: rides }), petState: record("PetState"), petRide: record("PetRide") });
   assist.cyclePet(0);
@@ -1736,4 +1736,22 @@ test("same template replacement and stale use target cannot act on a different i
   item.id++;
   h.assist.useOn(10, 1);
   assert.equal(h.assist.useChooser, null);
+});
+
+test("a moved stack cannot finish a route drop", t => {
+  const route = "dropitem 肉\nend";
+  assert.notEqual(routeFingerprint(parseRoute(route)), routeFingerprint(parseRoute("dropitem 花\nend")));
+  for (const full of [true, false]) {
+    const item = { slot: 10, id: 1, name: "肉", pile: 2 };
+    const h = dropHarness([item], t);
+    h.field.canEnter = () => !full;
+    h.assist.start(0, "route", route);
+    h.assist.tick(10);
+    const queue = h.assist.drops;
+    assert.equal(h.sent.length, full ? 0 : 2);
+    h.assist.host.details().inventory.items[0].slot = 11;
+    h.assist.tick(1400);
+    assert.equal(queue.outcome, "stopped");
+    assert.equal(h.assist.run, null);
+  }
 });

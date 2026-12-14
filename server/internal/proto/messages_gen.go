@@ -730,8 +730,9 @@ type PetRide struct {
 func (*PetRide) MsgType() string { return "PetRide" }
 
 type ItemMove struct {
-	From int `json:"from,omitempty"`
-	To   int `json:"to,omitempty"`
+	From  int    `json:"from,omitempty"`
+	To    int    `json:"to,omitempty"`
+	Guard string `json:"guard,omitempty"`
 }
 
 func (*ItemMove) MsgType() string { return "ItemMove" }
@@ -753,8 +754,9 @@ type PetSkillUse struct {
 func (*PetSkillUse) MsgType() string { return "PetSkillUse" }
 
 type ItemUse struct {
-	Slot   int `json:"slot,omitempty"`
-	Target int `json:"target,omitempty"`
+	Slot   int    `json:"slot,omitempty"`
+	Target int    `json:"target,omitempty"`
+	Guard  string `json:"guard,omitempty"`
 }
 
 func (*ItemUse) MsgType() string { return "ItemUse" }

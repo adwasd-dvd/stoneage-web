@@ -189,3 +189,33 @@ func TestGroundCheckedItemDrop(t *testing.T) {
 		t.Error("world panic")
 	}
 }
+
+func TestGroundGuardedAssistUseAndMove(t *testing.T) {
+	w, g, a, _, _, _, _ := groundPair(t)
+	const slot = data.EquipSlots
+	var guard string
+	w.Do(func() {
+		it := w.newItem(g.Items[20130])
+		w.players[a].inv[slot] = it
+		guard = it.dropGuard()
+		it.Mods[0]++
+	})
+	w.CheckedItemUse(a, slot, 0, guard)
+	w.CheckedItemMove(a, slot, slot+1, guard)
+	w.Do(func() {
+		if it := w.players[a].inv[slot]; it == nil || it.ID != 20130 {
+			t.Error("stale panel action changed inventory")
+		} else {
+			guard = it.dropGuard()
+		}
+	})
+	w.CheckedItemUse(a, slot, 0, guard)
+	w.Do(func() {
+		if it := w.players[a].inv[data.SlotDeco1]; it == nil || it.ID != 20130 {
+			t.Error("fresh use failed")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}

@@ -345,7 +345,7 @@ func (w *World) sendInventory(e *entity) {
 			continue
 		}
 		x := invItem(i, it, def)
-		if e.aiActor == nil && i >= data.EquipSlots {
+		if e.aiActor == nil {
 			x.Guard = it.dropGuard()
 		}
 		if i >= data.EquipSlots {
@@ -577,6 +577,10 @@ func (w *World) inventoryPileLimit(e *entity) int {
 // ItemMove 移动道具：道具栏之间交换或叠加；拖到装备位就是装备，从装备位拖回道具栏就是卸下。
 // to 为 -1 时自动处理：道具栏里的装备品装上去，装备位上的卸到第一个空格。
 func (w *World) ItemMove(charID, from, to int) {
+	w.CheckedItemMove(charID, from, to, "")
+}
+
+func (w *World) CheckedItemMove(charID, from, to int, guard string) {
 	w.Do(func() {
 		e := w.players[charID]
 		if e == nil || e.busy() || from < 0 || from >= data.ItemSlots || to < -1 || to >= data.ItemSlots || from == to {
@@ -584,7 +588,7 @@ func (w *World) ItemMove(charID, from, to int) {
 		}
 		inv := e.inv
 		it := inv[from]
-		if it == nil {
+		if it == nil || (guard != "" && it.dropGuard() != guard) {
 			return
 		}
 		if to == -1 {

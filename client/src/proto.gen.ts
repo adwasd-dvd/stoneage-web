@@ -77,10 +77,10 @@ export interface C2SPetState { t: "PetState"; slot: number; state: string; }
 export interface C2SPetRename { t: "PetRename"; slot: number; name: string; }
 export interface C2SPetDrop { t: "PetDrop"; slot: number; }
 export interface C2SPetRide { t: "PetRide"; slot: number; }
-export interface C2SItemMove { t: "ItemMove"; from: number; to: number; }
+export interface C2SItemMove { t: "ItemMove"; from: number; to: number; guard?: string; }
 export interface C2SPetItemEquip { t: "PetItemEquip"; pet: number; from: number; to: number; }
 export interface C2SPetSkillUse { t: "PetSkillUse"; pet: number; skill: number; data: string; }
-export interface C2SItemUse { t: "ItemUse"; slot: number; target: number; }
+export interface C2SItemUse { t: "ItemUse"; slot: number; target: number; guard?: string; }
 export interface C2SProfessionFieldUse { t: "ProfessionFieldUse"; slot: number; }
 export interface C2SMagicUse { t: "MagicUse"; slot: number; target: number; }
 export interface C2SItemDrop { t: "ItemDrop"; slot: number; guard?: string; expected?: number; }
