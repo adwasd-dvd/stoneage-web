@@ -113,3 +113,52 @@ func TestScript2EquipmentPauseResumeWalk(t *testing.T) {
 		}
 	})
 }
+
+// Residents must not acknowledge a player prompt just because the accessory
+// is in the bag, or skip a later unconditional prompt when wearing it.
+func TestScript2EquipmentPauseResident(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		slot        int
+		finalPrompt bool
+	}{{"bag", data.EquipSlots, false}, {"later prompt", data.SlotDeco1, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				p, e, program := sharedAssistResidentFixture(t, w)
+				to := program.Contract.Produces.At.Anchor
+				program.Code = [][]string{
+					{"ifitem", "104-105", "LIKE", "*太阳神*", "next"}, {"pause", "检查装备"}, {"label", "next"},
+					{"walkpos", itoa(to[0]), itoa(to[1])},
+				}
+				if tc.finalPrompt {
+					program.Code = append(program.Code, []string{"pause", "确认到达"})
+				}
+				program.Code = append(program.Code, []string{"end"})
+				delete(w.importedAssistRoutes, program.ID)
+				w.loadScript2AssistRoutes(w.assistPrograms)
+				route := w.importedAssistRoutes[program.ID].script
+				if route == nil || len(route.Steps) == 0 || route.Steps[0].SkipPauseIfEquipped == nil {
+					t.Error("missing equipment guard")
+					return
+				}
+				e.char.Level = w.game.Items[18546].Level
+				item := w.newItem(w.game.Items[18546])
+				e.inv[tc.slot] = item
+				if residentScriptTrialReady(program) || w.residentUsesSharedExecutor(program) {
+					t.Error("manual confirmation offered to resident")
+				}
+				run, result := w.holdResidentAssist(e, proto.AssistTaskControl{ID: program.ID}, program.Title)
+				if run != nil || result.Reason != assistReasonUnavailable || e.assistTask != nil || p.resident.sharedAssist != nil {
+					t.Errorf("expected manual handoff rejection, got %+v", result)
+				}
+				if e.inv[tc.slot] != item || (activities.Point{e.x, e.y}) != program.Anchor {
+					t.Error("rejected route moved resident or changed accessory")
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("resident assist panicked")
+			}
+		})
+	}
+}
