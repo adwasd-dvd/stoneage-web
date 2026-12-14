@@ -466,10 +466,17 @@ func (w *World) residentRecoverySlot(e *entity, health, combat bool) int {
 }
 
 func (w *World) residentRecoverySlotFor(e *entity, health, combat bool, missing int) int {
+	return w.recoverySlotForChoice(e, health, combat, missing, "")
+}
+
+func (w *World) recoverySlotForChoice(e *entity, health, combat bool, missing int, key string) int {
 	best, bestPriority := -1, -1
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		d := w.itemDef(e.inv[slot])
 		if d == nil || d.UseFunc != "ITEM_useRecovery" || (combat && d.Field == 2) || (!combat && d.Field == 1) {
+			continue
+		}
+		if key != "" && fieldMedicineKey(e.inv[slot], d, health) != key {
 			continue
 		}
 		body := strings.Contains(d.Argument, "体")

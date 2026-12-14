@@ -646,8 +646,12 @@ func (w *World) residentScriptSetting(e *entity, run *residentScriptRun, args []
 		}
 		return false
 	case "自动恢复", "自动补血":
-		recovery, ok := residentScriptRecovery(args[1:])
-		if !ok {
+		settings := args[1:]
+		if len(args) == 13 {
+			settings = args[1:10]
+		}
+		recovery, ok := residentScriptRecovery(settings)
+		if !ok || len(args) == 13 && !w.bindRecoveryChoices(e, &recovery, args[10:]) {
 			return true
 		}
 		run.recovery = &recovery

@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 const modules = process.env.STONEAGE_ASSIST_MODULES;
-const { FieldAssist, taskChoices, catalogListed, filterScriptCatalog, fillPrompt, itemDisplayName, itemActionKind, nextPetStatus, petCycle, standbyHint, petStatus, petTransition, parseRoute, quickBattleAction, routeFingerprint, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
+const { FieldAssist, storedRecoveryPolicy, restoreRecoveryPolicy, recoveryChoices, taskChoices, catalogListed, filterScriptCatalog, fillPrompt, itemDisplayName, itemActionKind, nextPetStatus, petCycle, standbyHint, petStatus, petTransition, parseRoute, quickBattleAction, routeFingerprint, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
 const { smartChoose } = await import(pathToFileURL(join(modules, "aismart.js")));
 
 test("quick battle uses the resolved target and HP, including a guard and a heal", () => {
@@ -1986,4 +1986,35 @@ test("mount recovery follows battle pet until explicitly split and can be zero",
   assert.equal(sent.at(-1).petHP, 0);
   assert.equal(sent.at(-1).separateRideHP, undefined);
   assert.equal(sent.at(-1).rideHP, undefined);
+});
+
+test("field recovery distinguishes variants and older servers never get unrestricted permission", () => {
+  const items = [
+    { name: "回复药", id: 1500, memo: "大", fieldHPKey: "a" },
+    { name: "回复药", id: 1501, memo: "小", fieldHPKey: "b" },
+  ];
+  assert.deepEqual(recoveryChoices([...items, items[0]], "fieldHPKey").map(c => c.label),
+    ["回复药 · 大 (#1500)", "回复药 · 小 (#1501)"]);
+  const { assist } = harness();
+  assist.key = "supplies";
+  const sent = [];
+  assist.host.configure = config => sent.push(config);
+  Object.assign(assist.policy, { recovery: true, medicine: true, spirits: true, fieldHPKey: "b", fieldSpiritKey: "c" });
+  assist.syncPolicy();
+  assert.deepEqual([sent.at(-1).medicine, sent.at(-1).spirits, sent.at(-1).fieldHPKey,
+    sent.at(-1).fieldMPKey, sent.at(-1).fieldSpiritKey], [false, false, "b", "", "c"]);
+  assist.policy.recovery = false;
+  assist.syncPolicy();
+  assert.equal(sent.at(-1).fieldHPKey, undefined);
+  assert.equal(sent.at(-1).fieldSpiritKey, undefined);
+});
+
+test("rollback never converts a restricted recovery policy to unlimited use", () => {
+  const p = { recovery: true, medicine: true, spirits: true, fieldMPKey: "mp", fieldSpiritKey: "magic" };
+  const saved = storedRecoveryPolicy(p);
+  assert.equal(saved.medicine, false);
+  assert.equal(saved.spirits, false);
+  assert.deepEqual(restoreRecoveryPolicy(saved), p);
+  const off = { ...p, medicine: false, spirits: false };
+  assert.deepEqual(restoreRecoveryPolicy(storedRecoveryPolicy(off)), off);
 });

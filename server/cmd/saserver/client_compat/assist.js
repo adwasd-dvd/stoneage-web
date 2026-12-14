@@ -7,6 +7,41 @@ const initial = {
   points: [],
   route: "# walkpos X Y\n# waitmap 楼层号\nencounter 1\nwaitbattle\nend",
 };
+const recoveryKinds = [["fieldSpiritKey", "恢复精灵"], ["fieldHPKey", "补血道具"], ["fieldMPKey", "回气道具"]];
+
+export function recoveryChoices(items, key) {
+  const choices = new Map();
+  for (const item of items) {
+    const id = item[key];
+    if (!id || choices.has(id)) continue;
+    const label = key === "fieldSpiritKey"
+      ? [item.magic, item.name, `耗气 ${item.magicMp ?? 0}`, item.magicMemo]
+      : [item.name, item.memo];
+    choices.set(id, { key: id, label: label.filter(Boolean).join(" · ") + ` (#${item.id})` });
+  }
+  return [...choices.values()];
+}
+
+// Older clients read this same record. Leave restricted channels off
+// for them and restore their opt-in only on clients that enforce filters.
+export function storedRecoveryPolicy(policy) {
+  const saved = { ...policy };
+  saved.limitedMedicine = !!(policy.medicine && (policy.fieldHPKey || policy.fieldMPKey));
+  saved.limitedSpirits = !!(policy.spirits && policy.fieldSpiritKey);
+  if (saved.limitedMedicine) saved.medicine = false;
+  if (saved.limitedSpirits) saved.spirits = false;
+  return saved;
+}
+
+export function restoreRecoveryPolicy(saved) {
+  if (!saved) return {};
+  if (saved.limitedMedicine && (saved.fieldHPKey || saved.fieldMPKey)) saved.medicine = true;
+  if (saved.limitedSpirits && saved.fieldSpiritKey) saved.spirits = true;
+  delete saved.limitedMedicine;
+  delete saved.limitedSpirits;
+  return saved;
+}
+
 const defaultPolicy = { reduce: true, stationary: true, protectPoint: false, recovery: false, autoFlee: false, medicine: true, spirits: true, waterBreath: false,
   healHP: 65, petHP: 70, separateRideHP: false, rideHP: 70, keepMP: 25, pauseEncounterHP: 0, resumeEncounterHP: 85, combatLog: true,
   petSwap: false, petSwapHP: 30, petSwapLoyalty: 60, petSwapDown: true, petSwapRide: false };
@@ -946,13 +981,14 @@ export class FieldAssist {
     const tabs = element("nav", "", dialog, { class: "sa-assist-tabs", "aria-label": "设置分类" });
     const body = element("div", "", dialog, { class: "sa-assist-settings-body" });
     const pages = new Map();
-    for (const [id, label] of [["battle", "战斗"], ["player", "人物出招"], ["pet", "战宠出招"], ["recovery", "战外恢复"], ["petswap", "自动换宠"], ["display", "显示"]]) {
+    for (const [id, label] of [["battle", "战斗"], ["player", "人物出招"], ["pet", "战宠出招"], ["recovery", "战外恢复"], ["supplies", "指定补给"], ["petswap", "自动换宠"], ["display", "显示"]]) {
       const button = element("button", label, tabs, { type: "button" });
       const section = element("section", "", body, { class: "sa-assist-page", "aria-label": label });
       pages.set(id, { button, section });
       button.onclick = () => this.selectSettingsPage(id);
     }
     this.settingsPages = pages;
+    this.mountRecoveryChoices(pages.get("supplies").section);
     pages.get("recovery").section.classList.add("sa-assist-recovery");
     const policyFields = new Map();
     const option = (parent, key, label, type = "checkbox", max = 95) => {
@@ -995,6 +1031,63 @@ export class FieldAssist {
       }
     });
     this.policyFields = policyFields;
+  }
+
+  mountRecoveryChoices(page) {
+    page.classList.add("sa-assist-supplies");
+    const search = this.supplySearch = element("input", "", page, {
+      type: "search", "aria-label": "搜索补给", placeholder: "搜索名称、说明或装备名",
+    });
+    search.oninput = () => this.refreshRecoveryChoices();
+    this.supplyFields = new Map();
+    for (const [key, label] of recoveryKinds) {
+      const row = element("label", label, page);
+      const select = element("select", "", row, { "aria-label": label });
+      const note = element("small", "", row);
+      this.supplyFields.set(key, { select, note });
+      select.onchange = () => {
+        this.policy[key] = select.value;
+        this.policy[key + "Label"] = select.selectedOptions[0].textContent;
+        this.savePolicy();
+        this.refreshRecoveryChoices();
+      };
+    }
+    this.supplyStatus = element("small", "", page);
+    element("small", "仅用于战外自动恢复。搜索不会更改选择。指定的补给用完后，同类不替换；精灵无法施放时仍可按设置用药。", page);
+  }
+
+  refreshRecoveryChoices() {
+    if (!this.supplyFields) return;
+    const p = this.policy;
+    const items = this.host.details?.()?.inventory?.items ?? [];
+    const query = this.supplySearch.value.trim().toLowerCase();
+    const signature = JSON.stringify([query, items, p.recovery, p.medicine, p.spirits,
+      recoveryKinds.map(([key]) => [p[key], p[key + "Label"]])]);
+    if (signature === this.supplySignature) return;
+    this.supplySignature = signature;
+    for (const [key, { select, note }] of this.supplyFields) {
+      const current = p[key] || "";
+      const choices = recoveryChoices(items, key);
+      const selected = choices.find(c => c.key === current);
+      select.replaceChildren();
+      element("option", "自动选择", select, { value: "" });
+      if (current && !selected) {
+        element("option", "缺少 · " + (p[key + "Label"] || "已指定补给"), select, { value: current });
+      }
+      let matches = 0;
+      for (const choice of choices) {
+        const match = choice.label.toLowerCase().includes(query);
+        if (match) matches++;
+        if (match || choice.key === current) element("option", choice.label, select, { value: choice.key });
+      }
+      select.value = current;
+      note.textContent = current && !selected ? "当前缺少，保留选择" :
+        query ? `找到 ${matches} 种` : current ? "" : `可选 ${choices.length} 种`;
+      select.title = selected?.label || select.selectedOptions[0].textContent;
+    }
+    this.supplyStatus.textContent = p.recovery
+      ? `战外恢复已开 · 精灵${p.spirits ? "开" : "关"} · 道具${p.medicine ? "开" : "关"}`
+      : "自动恢复已关，可在「常用」开启。";
   }
 
   updateRecoveryHint() {
@@ -1043,6 +1136,7 @@ export class FieldAssist {
       button.setAttribute("aria-pressed", String(key === id));
       section.hidden = key !== id;
     }
+    if (id === "supplies") this.refreshRecoveryChoices();
     if (id === "battle") this.renderBattleSettings();
     if (id === "player" || id === "pet") this.renderTactics(id === "pet");
   }
@@ -1120,7 +1214,7 @@ export class FieldAssist {
   savePolicy() {
     this.updateRecoveryHint();
     this.updateSwapHint();
-    if (this.key) try { localStorage.setItem(`${this.key}.policy`, JSON.stringify(this.policy)); } catch { /* optional persistence */ }
+    if (this.key) try { localStorage.setItem(`${this.key}.policy`, JSON.stringify(storedRecoveryPolicy(this.policy))); } catch { /* optional persistence */ }
     this.syncPolicy();
     this.syncView();
   }
@@ -1145,10 +1239,17 @@ export class FieldAssist {
     const routeHunt = run?.mode === "route" && run.steps[run.cursor]?.op === "hunt";
     const hunt = run && !run.paused && (routeHunt || run.mode !== "route" && run.cursor >= run.steps.length)
       ? p.stationary ? "stationary" : "patrol" : this.nativePatrol ? "patrol" : "";
+    // A server predating restricted supplies must not interpret a
+    // restricted selection as permission to use any medicine or spirit.
+    const restrictMedicine = p.recovery && p.medicine && (p.fieldHPKey || p.fieldMPKey);
+    const restrictSpirit = p.recovery && p.spirits && p.fieldSpiritKey;
     const config = { regularEncounters: !p.reduce, hunt, healHP: p.recovery ? p.healHP : 0,
       ...(p.recovery && p.separateRideHP ? { separateRideHP: true, rideHP: p.rideHP } : {}),
       petHP: p.recovery ? p.petHP : 0, keepMP: p.recovery ? p.keepMP : 0,
-      medicine: p.recovery && p.medicine, spirits: p.recovery && p.spirits, waterBreath: p.recovery && p.waterBreath,
+      medicine: p.recovery && p.medicine && !restrictMedicine, spirits: p.recovery && p.spirits && !restrictSpirit,
+      ...(restrictMedicine ? { fieldHPKey: p.fieldHPKey || "", fieldMPKey: p.fieldMPKey || "" } : {}),
+      ...(restrictSpirit ? { fieldSpiritKey: p.fieldSpiritKey } : {}),
+      waterBreath: p.recovery && p.waterBreath,
       pauseEncounterHP: p.pauseEncounterHP, resumeEncounterHP: Math.max(p.pauseEncounterHP + 1, p.resumeEncounterHP),
       petSwap: p.petSwap, petSwapHP: p.petSwapHP, petSwapLoyalty: p.petSwapLoyalty, petSwapDown: p.petSwapDown, petSwapRide: p.petSwapRide };
     const fingerprint = JSON.stringify(config);
@@ -1677,6 +1778,7 @@ export class FieldAssist {
   }
 
   syncView() {
+    if (this.settings?.open && this.settingsPage === "supplies") this.refreshRecoveryChoices();
     if (!this.panel || this.panel.hidden && this.hud.hidden) return;
     this.battleMode.value = this.host.getBattleMode();
     this.reduce.checked = this.policy.reduce;
@@ -2187,6 +2289,7 @@ export class FieldAssist {
     this.selected = null;
     this.profile = { ...initial };
     this.policy = { ...defaultPolicy };
+    if (this.supplySearch) this.supplySearch.value = "";
     this.nativePatrol = false;
     this.combat = null;
     this.updateBattleLog();
@@ -2195,7 +2298,7 @@ export class FieldAssist {
       try {
         const saved = JSON.parse(localStorage.getItem(key));
         if (saved && Object.hasOwn(labels, saved.mode)) Object.assign(this.profile, saved);
-        Object.assign(this.policy, JSON.parse(localStorage.getItem(`${key}.policy`)));
+        Object.assign(this.policy, restoreRecoveryPolicy(JSON.parse(localStorage.getItem(`${key}.policy`))));
       } catch { /* fall back to defaults */ }
     }
     this.syncPolicy();

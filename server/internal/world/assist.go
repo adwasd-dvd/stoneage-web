@@ -17,11 +17,12 @@ type fieldAssist struct {
 }
 
 type fieldRecovery struct {
-	healHP, petHP, mp    int
-	separateRideHP       bool
-	rideHP               int
-	medicine, spirits    bool
-	pauseBelow, resumeAt int
+	hpKey, mpKey, spiritKey string
+	healHP, petHP, mp       int
+	separateRideHP          bool
+	rideHP                  int
+	medicine, spirits       bool
+	pauseBelow, resumeAt    int
 }
 
 func (a *fieldAssist) stopStationary() {
@@ -45,7 +46,8 @@ func (w *World) ConfigureAssist(charID int, config proto.AssistConfig) {
 		a.fieldRecovery = fieldRecovery{
 			healHP: max(0, min(95, config.HealHP)), petHP: max(0, min(95, config.PetHP)),
 			separateRideHP: config.SeparateRideHP, rideHP: max(0, min(95, config.RideHP)),
-			mp: max(0, min(95, config.KeepMP)), medicine: config.Medicine, spirits: config.Spirits,
+			mp: max(0, min(95, config.KeepMP)), medicine: config.Medicine || config.FieldHPKey != "" || config.FieldMPKey != "", spirits: config.Spirits || config.FieldSpiritKey != "",
+			hpKey: config.FieldHPKey, mpKey: config.FieldMPKey, spiritKey: config.FieldSpiritKey,
 		}
 		a.fieldRecovery.setEncounterThresholds(config.PauseEncounterHP, config.ResumeEncounterHP)
 		a.petSwap.petSwapPolicy = petSwapPolicyFrom(config)
@@ -238,7 +240,7 @@ func (w *World) recoverWithAssist(e *entity, a fieldRecovery) bool {
 		return true
 	}
 	if a.medicine && e.char.MP*100 < a.mp*maxMP {
-		if slot := w.residentRecoverySlotFor(e, false, false, maxMP-e.char.MP); slot >= 0 {
+		if slot := w.recoverySlotForChoice(e, false, false, maxMP-e.char.MP, a.mpKey); slot >= 0 {
 			w.useRecoveryField(e, e, slot, w.itemDef(e.inv[slot]), nil)
 			return true
 		}
@@ -253,13 +255,13 @@ func (w *World) assistHealTarget(e *entity, a fieldRecovery, pet *Pet, target, m
 			_, maxMP := w.maxHPMP(e)
 			reserve = a.mp * maxMP / 100
 		}
-		if slot, _, _ := w.healingSpirit(e, missing, max(0, e.char.MP-reserve), false, pet != nil, false); slot >= 0 {
+		if slot, _, _ := w.healingSpiritChoice(e, missing, max(0, e.char.MP-reserve), false, pet != nil, false, a.spiritKey); slot >= 0 {
 			w.magicUseField(e, slot, target)
 			return true
 		}
 	}
 	if a.medicine {
-		if slot := w.residentRecoverySlotFor(e, true, false, missing); slot >= 0 {
+		if slot := w.recoverySlotForChoice(e, true, false, missing, a.hpKey); slot >= 0 {
 			w.useRecoveryField(e, e, slot, w.itemDef(e.inv[slot]), pet)
 			return true
 		}
