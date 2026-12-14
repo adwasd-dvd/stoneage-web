@@ -38,7 +38,8 @@ func (w *World) returnFromMaterialTrip(e *entity, p *activities.Script) bool {
 	if !at(h.Floor, h.X, h.Y) {
 		for _, door := range w.warpTiles(h.Floor, p.Floor) {
 			warp, ok := w.game.WarpAt(h.Floor, door.x, door.y)
-			if !ok || !at(warp.ToFloor, warp.ToX, warp.ToY) {
+			// A remembered path can end at a warp now blocked by a ground item.
+			if !ok || w.blockedByGround(h.Floor, door.x, door.y) || !at(warp.ToFloor, warp.ToX, warp.ToY) {
 				continue
 			}
 			if e.floor == h.Floor {

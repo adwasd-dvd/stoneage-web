@@ -93,6 +93,16 @@ func TestArrivalGapReturn(t *testing.T) {
 					t.Error("returned with both doors blocked")
 					return
 				}
+				if tc.home == 0 {
+					// Model an obstruction seen by the movement check even if path
+					// selection already has a cached route to the first warp.
+					delete(w.floors[h.Floor], -900)
+					w.blockingGround = map[[3]int]int{{h.Floor, doors[0].x, doors[0].y}: 1}
+					if w.returnFromMaterialTrip(e, parent) || !target.at(e) {
+						t.Error("returned toward blocked warp")
+						return
+					}
+				}
 				delete(w.floors[h.Floor], -901)
 				// Leave the first door occupied. Both the preflight and the actual
 				// walk out of the house must select the remaining door.
