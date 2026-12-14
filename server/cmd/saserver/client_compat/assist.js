@@ -294,11 +294,80 @@ const rebirthSteps = new Map([
 const rebirthOrder = [...rebirthSteps.keys()];
 const catalogGroups = ["转生", "任务", "交通", "抓宠", "素材", "练级", "料理合成", "养宠", "赚钱与补给", "其他", "旧版参考"];
 
+// Group only known server IDs. A shortcut selects a target, never starts a
+// script or supplies consent. A route is not a substitute for a missing quest.
+const taskGroups = [
+  { title: "成人仪式", main: "quest:adult-rite" },
+  { title: "四大精灵洞窟", main: "quest:elemental-caves", aliases: "四大洞 四洞",
+    parts: ["quest:genou-cave", "quest:ruri-cave", "quest:shinku-cave", "quest:hekisei-cave"],
+    hint: "连做会跳过已完成的洞窟，也可单选一洞。" },
+  { title: "漆黑洞穴与精灵王", main: "native-dark-rebirth", aliases: "漆黑洞窟 守护兽",
+    parts: ["quest:dark-cave-entry", "quest:dark-cave-maze", "quest:dark-cave-upper", "native-character-rebirth"],
+    hint: "连做缺守护兽时会暂停，交宠前再确认。已备齐也可选人物转生。" },
+  { title: "英雄岛 · 四圣石与金虎", main: "quest:hero-island-campaign", aliases: "金格萨贝鲁",
+    parts: ["quest:hero-shell", "quest:hero-island-entry", "quest:hero-island-rescue", "quest:hero-water-stone",
+      "quest:hero-wind-stone", "quest:hero-fire-stone", "quest:hero-four-stones"],
+    prep: ["quest:forestry-permit", "quest:hero-kamei-pole"],
+    hint: "先选连做查看进度和缺项。需要单独备料时，选下方的准备脚本。" },
+  { title: "五兄弟之谜", main: "quest:five-brothers", aliases: "五兄弟人龙 5兄弟 黄人龙",
+    routes: ["assa-94b0d99e1d35"], hint: "交付智慧晶石前可选择奖励。达那路线只负责带路。" },
+  { title: "哥亚山领宠", main: "quest:goaya" },
+  { title: "采伐许可证", main: "quest:forestry-permit", aliases: "伐木许可证" },
+  { title: "制作仙人钓竿", main: "quest:hero-kamei-pole", aliases: "仙人钓杆" },
+  { title: "找里奥", parts: ["s2-4f5ef1251d07", "s2-d4d1cd857e3e", "s2-0b25b3769c56", "s2-be508ffabb98"] },
+  { title: "精灵王后传 · 天空岛", parts: ["assa-a84733e61e00", "assa-28a6c9dc244d", "assa-72f41fd885d1",
+      "assa-b5cd68b63434", "assa-563526c0399f", "s2-864e072cc5ae", "assa-39db5749e34a"] },
+  { title: "水城水怪", parts: ["assa-06da460b2694"], routes: ["assa-ef0461910e30"],
+    hint: "前半段依赖旧服传送，暂不提供。请从已完成的进度接续。" },
+  { title: "阿布洞", routes: ["s2-baaa2b28a61e", "s2-d666e41adbe5"] },
+  { title: "梦德洞窟", routes: ["assa-7354434cde9a"] },
+  { title: "黑蛙王", routes: ["assa-ebde14f98a36"] },
+  { title: "动物园", routes: ["s2-e1fb0e978102", "assa-edde04017516"] },
+  { title: "金暴洞练级", main: "assa-7d3e5e02c968", hint: "使用金飞航空机票，再经普通出口步行到练级区。" },
+  { title: "伊甸五城步行", routes: [
+    "s2-ecae96cced88", "s2-8435b20d0ee5", "s2-f69120f869c8", "s2-c519c02a6f7e",
+    "s2-a4d8c2aa6409", "s2-909c056a99c3", "s2-cd27f8f0b167", "s2-9ac94c2c60fe",
+    "s2-139671017398", "s2-2cc41078f457", "s2-c81ada6a89a5",
+    "s2-a09804d59626", "s2-b9ddb26bdf8a", "s2-c560f03b63b3", "s2-4deff8787978",
+    "s2-ba94ae3d1061", "s2-bc46fd818154", "s2-076ed88aadf9", "s2-b77b5cbb4bd9",
+    "s2-0ee8e6770b21", "s2-ccb7b395f20a", "s2-1adba205b340", "s2-cb08f04eb095",
+    "s2-1caf1e01949e", "s2-ec10d037a2a1", "s2-1eb74037030e", "s2-f16529725b7c",
+    "s2-58204c3c9200", "s2-59b97a9e4281", "s2-52bb2d88cf3e", "s2-21e2d7658c39",
+    "s2-a6fffcc57fd9", "s2-bdf99a120198", "s2-4d8b06b90f22", "s2-8890697e6396",
+    "s2-c2192af2404d", "s2-819b232fd18a", "s2-5975859a636d", "s2-56439b1c05de",
+  ],
+    hint: "按出发城市选步行路线，不调用传送大师。请先查看起点和落点。" },
+];
+
+const oldTransit = new Set(["assa-e52e9359865f", "assa-f19bc9d56fef"]);
+function referenceOnly(entry) {
+  return oldTransit.has(entry.id) || /尚未开放给真人|旧服.*没有对应|旧脚本在渔村.*菜单/.test(entry.reason || "");
+}
+
+export function taskChoices(catalog) {
+  const available = new Set(catalog.filter(e => !referenceOnly(e)).map(e => e.id));
+  return taskGroups.flatMap(group => {
+    const choices = new Map();
+    const add = (ids, role) => {
+      for (const id of ids || []) if (available.has(id)) choices.set(id, role);
+    };
+    if (group.main) add([group.main], group.parts ? "连做" : "目标");
+    add(group.parts, "单段");
+    add(group.prep, "准备");
+    add(group.routes, "带路");
+    if (!choices.size) return [];
+    const target = choices.has(group.main) ? group.main : "";
+    const label = target ? group.title : group.title + (group.parts?.some(id => choices.has(id)) ? "（分段）" :
+      group.prep?.some(id => choices.has(id)) ? "（准备）" : "（仅带路）");
+    return [{ ...group, label, choices, target }];
+  });
+}
+
 function scriptFolder(entry) {
   const stage = rebirthSteps.get(entry.id);
   if (stage) return ["转生", stage[0]];
   const { category, title = "", id = "" } = entry;
-  if (entry.reason?.includes("尚未开放给真人")) return ["旧版参考", category || "其他"];
+  if (referenceOnly(entry)) return ["旧版参考", category || "其他"];
   if (entry.folder) {
     const group = { 宠物培养: "养宠", 赚钱: "赚钱与补给", 贝壳: "赚钱与补给", 红暴: "任务" }[category] || category;
     if (/六转任务|转生任务/.test(entry.folder)) return ["转生", entry.folder];
@@ -350,7 +419,8 @@ export function filterScriptCatalog(entries, query, category, showUnavailable, f
     const [group, section] = scriptFolder(entry);
     if (folder && section !== folder) return false;
     const stage = rebirthSteps.get(entry.id);
-    const name = normalize([entry.title, group, section, ...(stage || [])].join(" "));
+    const target = taskGroups.find(g => g.main === entry.id);
+    const name = normalize([entry.title, group, section, target?.title, target?.aliases, ...(stage || [])].join(" "));
     if (terms.length && !terms.every((term) => name.includes(term))) {
       const text = normalize([name, entry.id, entry.purpose, ...(entry.maps ?? []), ...(entry.steps ?? []),
         ...(entry.needs ?? []), ...(entry.produces ?? []),
@@ -502,6 +572,17 @@ export class FieldAssist {
     this.routeText = element("input", "", route, { type: "hidden" });
     const picker = this.catalogPicker = element("fieldset", "", route, { class: "sa-assist-picker" });
     element("legend", "选择现成脚本", picker);
+    this.taskPicker = element("select", "", picker, { "aria-label": "按任务选脚本" });
+    this.taskHint = element("div", "", picker, { class: "sa-assist-catalog-details" });
+    this.taskPicker.onchange = () => {
+      const group = this.taskOptions.find(g => g.title === this.taskPicker.value);
+      this.checkingTarget = this.preparingRoute = null;
+      this.catalogID = group?.target || null;
+      this.catalogSearch.value = this.catalogCategory.value = "";
+      this.showUnavailable.checked = true;
+      this.updateFolders();
+      this.renderCatalog();
+    };
     const filters = element("div", "", picker, { class: "sa-assist-catalog-filters" });
     this.catalogSearch = element("input", "", filters, {
       type: "search", placeholder: "搜名称、地图、产物，如风洞", "aria-label": "搜索脚本",
@@ -515,12 +596,18 @@ export class FieldAssist {
     this.catalogCount = element("span", "", browse, { role: "status" });
     this.catalogSelect = element("select", "", picker, { size: "4", "aria-label": "脚本搜索结果" });
     this.showUnavailable.checked = true;
-    this.catalogSearch.oninput = this.showUnavailable.onchange = () => this.renderCatalog();
+    this.showUnavailable.onchange = () => this.renderCatalog();
+    this.catalogSearch.oninput = () => {
+      this.taskPicker.value = "";
+      this.renderCatalog();
+    };
     this.catalogFolder.onchange = () => {
+      this.taskPicker.value = "";
       this.catalogSearch.value = "";
       this.renderCatalog();
     };
     this.catalogCategory.onchange = () => {
+      this.taskPicker.value = "";
       this.catalogSearch.value = "";
       this.catalogFolder.value = "";
       this.updateFolders();
@@ -940,6 +1027,7 @@ export class FieldAssist {
       if (id) {
         if (!this.firstPart) this.beforeChainUnavailable = this.showUnavailable.checked;
         this.catalogSearch.value = this.catalogCategory.value = "";
+        if (this.taskPicker) this.taskPicker.value = "";
         this.updateFolders();
         this.showUnavailable.checked = true;
       } else {
@@ -1045,10 +1133,18 @@ export class FieldAssist {
     this.catalog = entries;
     if (this.firstPart && !entries.some((entry) => entry.id === this.firstPart)) this.setFirstPart("");
     if (this.catalogID === undefined && entries.length) {
-      this.catalogID = entries.find((entry) => !entry.reason)?.id ?? null;
+      this.catalogID = entries.find((entry) => !entry.reason && !referenceOnly(entry))?.id ?? null;
     } else if (this.catalogID && !entries.some((entry) => entry.id === this.catalogID)) {
       this.catalogID = null;
     }
+    const previousTask = this.taskPicker.value;
+    this.taskOptions = taskChoices(entries);
+    this.taskPicker.replaceChildren();
+    element("option", "按任务选脚本 · 全部脚本", this.taskPicker, { value: "" });
+    for (const group of this.taskOptions) element("option", group.label, this.taskPicker, { value: group.title });
+    this.taskPicker.hidden = !this.taskOptions.length;
+    if (this.taskOptions.some(g => g.title === previousTask)) this.taskPicker.value = previousTask;
+    else if (previousTask) this.catalogID = null;
     const category = this.catalogCategory.value;
     const groups = catalogGroups.filter((group) => entries.some((entry) => inFolder(entry, group)));
     this.catalogCategory.replaceChildren();
@@ -1073,6 +1169,7 @@ export class FieldAssist {
     if (id && ![...this.catalogSelect.options].some((option) => option.value === id)) {
       this.catalogSearch.value = "";
       this.catalogCategory.value = "";
+      this.taskPicker.value = "";
       this.updateFolders();
       this.showUnavailable.checked = true;
       this.renderCatalog();
@@ -1099,14 +1196,31 @@ export class FieldAssist {
   }
 
   renderCatalog() {
-    const entries = filterScriptCatalog(this.catalog, this.catalogSearch.value,
+    const group = this.taskOptions.find(g => g.title === this.taskPicker.value);
+    this.taskHint.hidden = !group;
+    this.taskHint.textContent = group ? group.hint || (group.target ? "查看准备条件后再运行。" : "按当前进度选择一段，完成后停止。") : "";
+    const ids = group ? [...group.choices.keys()] : [];
+    const entries = group ? this.catalog.filter(e => group.choices.has(e.id) && catalogListed(e, this.showUnavailable.checked))
+      .sort((a, b) => {
+        if (group.choices.get(a.id) === "带路" && group.choices.get(b.id) === "带路") {
+          const rank = scriptAvailability(a).rank - scriptAvailability(b).rank;
+          if (rank) return rank;
+        }
+        return ids.indexOf(a.id) - ids.indexOf(b.id);
+      })
+      : filterScriptCatalog(this.catalog, this.catalogSearch.value,
       this.catalogCategory.value, this.showUnavailable.checked, this.catalogFolder.value);
     const counts = new Map();
     for (const entry of this.catalog) counts.set(entry.title, (counts.get(entry.title) ?? 0) + 1);
     const options = document.createDocumentFragment();
     for (const entry of entries) {
       const identity = counts.get(entry.title) > 1 ? [entry.category, entry.maps?.[0], entry.id] : [];
-      const label = [scriptLabel(entry), this.firstPart && entry.reason ? "单跑：" + scriptAvailability(entry).label : scriptAvailability(entry).label, ...identity, rebirthSteps.has(entry.id) ? entry.reason : ""].filter(Boolean).join(" · ");
+      const role = group?.choices.get(entry.id);
+      const title = role === "连做" ? "按进度连做" : scriptLabel(entry);
+      const status = scriptAvailability(entry).label;
+      const label = [role === "连做" ? "" : role, oldTransit.has(entry.id) ? "旧服路线" : "", title,
+        this.firstPart && entry.reason ? "单跑：" + status : status, ...identity,
+        !group && rebirthSteps.has(entry.id) ? entry.reason : ""].filter(Boolean).join(" · ");
       element("option", label, options, { value: entry.id, title: label });
     }
     // Never leave a different, hidden script armed after changing filters.
