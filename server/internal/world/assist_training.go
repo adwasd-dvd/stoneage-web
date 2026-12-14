@@ -434,6 +434,14 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 			return
 		}
 		index, step = t.step, d.script.Steps[t.step]
+		if step.Action == activities.RoutePause && step.To > 0 {
+			if e.floor == step.To && e.x == step.At[0] && e.y == step.At[1] {
+				t.step++
+			} else {
+				w.pausePlayerAssistTaskFor(e, assistReasonUser, step.Note)
+			}
+			return
+		}
 		if step.Floor != e.floor {
 			w.pausePlayerAssistTaskFor(e, assistReasonPath, "当前地图与连做步骤不符，请回到该步骤的地图")
 			return

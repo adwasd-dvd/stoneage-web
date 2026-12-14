@@ -157,6 +157,9 @@ func (w *World) compileScript2Route(p *activities.Script, byID map[string]*activ
 			}
 		case "w", "talk":
 			step, arrival, used, ok := w.script2Gate(code[i:], floor, at, req.Gates)
+			if !ok && p.Composite() && len(route.Steps) > 0 && route.Steps[len(route.Steps)-1].Action == activities.RouteWalk {
+				step, arrival, used, ok = w.script2ManualGate(p.ID, code[i:], floor, at)
+			}
 			if !ok {
 				return nil, fmt.Errorf("地图 %d 对话未匹配可核验的免费通关步骤", floor)
 			}
