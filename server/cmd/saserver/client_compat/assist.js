@@ -282,6 +282,24 @@ export function petStatus(pet, pets) {
   return pet.state === "standby" ? "standby" : "rest";
 }
 
+function standbyLimits({ petSwapHP, petSwapLoyalty }) {
+  return {
+    hp: petSwapHP > 0 ? Math.min(100, petSwapHP + 20) : 50,
+    loyalty: petSwapLoyalty > 0 ? Math.min(100, petSwapLoyalty + 10) : 0,
+  };
+}
+
+export function standbyHint(pet, policy) {
+  const { hp, loyalty } = standbyLimits(policy);
+  if (!(pet.maxHp > 0)) return "等待体力数据";
+  const missing = Math.ceil(hp * pet.maxHp / 100) - (pet.hp ?? 0);
+  const gap = loyalty - (pet.loyalty ?? 0);
+  const needs = [];
+  if (missing > 0) needs.push(`体力差 ${missing}`);
+  if (gap > 0) needs.push(`忠诚差 ${gap}`);
+  return needs.join(" · ") || (loyalty ? "体力、忠诚达标" : "体力达标");
+}
+
 // petCycle is the order a click walks through, by what the other pets
 // hold: with no battle and no ride pet a rideable pet goes 休 → 待 → 战 →
 // 骑 → 战骑 → 休 and another 休 → 待 → 战 → 休; once another pet fights
@@ -964,9 +982,8 @@ export class FieldAssist {
 
   updateSwapHint() {
     if (!this.swapHint) return;
-    const { petSwapHP: hp, petSwapLoyalty: loyalty } = this.policy;
-    const needHP = hp > 0 ? Math.min(100, hp + 20) : 50;
-    const needLoyalty = loyalty > 0 ? `、忠诚度至少 ${Math.min(100, loyalty + 10)}` : "";
+    const { hp: needHP, loyalty } = standbyLimits(this.policy);
+    const needLoyalty = loyalty ? `、忠诚度至少 ${loyalty}` : "";
     this.swapHint.textContent = `在「人物」页点宠物前的彩色方块，切到「待」。替补需体力至少 ${needHP}%${needLoyalty}。仅战斗外换宠，间隔至少 1 分钟。`;
   }
 
@@ -1696,7 +1713,8 @@ export class FieldAssist {
     this.pendingEquip = this.pendingEquip.filter(job => items.some(item => job.snapshot === JSON.stringify(item)));
     const dropping = this.dropping();
     const fingerprint = JSON.stringify(["player", own?.name, own?.level, own?.hp, own?.maxHp, own?.mp, own?.maxMp, own?.atk, own?.def, own?.agi,
-      inventory?.gold, items, petList, pets?.battle, pets?.ride, !!battle, this.policy.petSwap, this.batchDrop, [...this.dropSelection],
+      inventory?.gold, items, petList, pets?.battle, pets?.ride, !!battle, this.policy.petSwap, this.policy.petSwapHP, this.policy.petSwapLoyalty,
+      this.policy.petSwapRide, this.batchDrop, [...this.dropSelection],
       this.dropStatus, [...dropping], this.pendingEquip, this.useChooser]);
     if (body.dataset.content === fingerprint) return;
     body.dataset.content = fingerprint;
@@ -1743,6 +1761,13 @@ export class FieldAssist {
       this.savePolicy();
     };
     if (!petList.length) element("div", "没有携带宠物", petGroup);
+    if (this.policy.petSwap && petList.length) {
+      if (!this.policy.petSwapRide && petList.some(pet => petStatus(pet, pets) === "battleRide")) {
+        element("small", "战骑保护中，当前战宠不会自动换下。", petGroup);
+      } else if (!petList.some(pet => petStatus(pet, pets) === "standby")) {
+        element("small", "没有待宠。点宠物前的方块切到「待」。", petGroup);
+      }
+    }
     for (const pet of petList) {
       const row = element("div", "", petGroup, { class: "sa-assist-pet" });
       const status = petStatus(pet, pets);
@@ -1753,7 +1778,11 @@ export class FieldAssist {
         title: status === "mail" ? "邮件中" : locked ? "战斗中不能改" : `点一下改为：${petStatusNames[next]}`,
       });
       square.disabled = locked || !next || next === status;
-      element("span", petStats(pet), row);
+      const info = element("span", petStats(pet), row);
+      if (this.policy.petSwap && status === "standby") {
+        element("br", "", info);
+        element("small", standbyHint(pet, this.policy), info);
+      }
     }
 
     const bag = items.filter((item) => item.slot >= 9);
