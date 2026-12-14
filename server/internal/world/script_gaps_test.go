@@ -335,12 +335,16 @@ func TestPausedTaskRechecksGapBeforeBuying(t *testing.T) {
 			w.players[id].inv[data.EquipSlots+held-1] = w.newItem(w.game.Items[quote.FillItems[0]])
 		})
 		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "fill", FillItems: quote.FillItems, FillGold: quote.FillGold})
+		var sameTask bool
+		var gold, feathers int
 		w.Do(func() {
 			e := w.players[id]
-			if e.assistTask != original || e.char.Gold != 100000 || w.contractItemCount(e, pair) != held {
-				t.Fatalf("stale quote with %d held: task=%+v gold=%d feathers=%d", held, e.assistTask, e.char.Gold, w.contractItemCount(e, pair))
-			}
+			sameTask = e.assistTask == original
+			gold, feathers = e.char.Gold, w.contractItemCount(e, pair)
 		})
+		if !sameTask || gold != 100000 || feathers != held {
+			t.Fatalf("stale quote with %d held: same task=%t gold=%d feathers=%d", held, sameTask, gold, feathers)
+		}
 		status, ok := find[*proto.AssistTaskStatus](client.take())
 		if !ok {
 			t.Fatalf("no updated status with %d held", held)
