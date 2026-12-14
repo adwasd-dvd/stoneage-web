@@ -78,3 +78,49 @@ func TestResidentRouteWalk(t *testing.T) {
 		t.Logf("same-map moves by %s: %d", now.Sub(start), w.residentPace.moves)
 	})
 }
+
+func TestResidentRouteWalkAcrossTransportDeadline(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, script := ledgerResident(t, w, "on")
+		prepareSharedAssistResident(w, e)
+		p := e.aiActor
+		r := p.resident
+		w.residentPace = &residentPacing{hostLimit: 1}
+		w.Rules.WalkSpeed = 3
+		script.Category = "交通"
+		script.Code = [][]string{{"delay", "1"}, {"walkpos", "54", "92"}, {"end"}}
+		w.startResidentScript(e, script)
+		r.script.pc = 1
+		p.nextStep = now.Add(residentStepGap)
+		p.pacedStep = p.nextStep
+		w.stepResidentScript(e)
+		stale, ok := w.assistWalks[e]
+		if !ok || w.residentPace.moves != 1 {
+			t.Fatalf("no pending move at %d (%d,%d)", e.floor, e.x, e.y)
+		}
+		*now = r.script.expires
+		if !w.stepResidentScript(e) || r.scriptCheckpoint == nil || !w.resumeResidentScript(e) || r.script.pc != 1 {
+			t.Fatal("expected resume on same walk line")
+		}
+		x, y := e.x, e.y
+		stale.step()
+		if x != e.x || y != e.y || w.residentPace.moves != 1 {
+			t.Fatal("expired walk moved after resume")
+		}
+		p.nextStep = now.Add(residentStepGap)
+		p.pacedStep = p.nextStep
+		w.stepResidentScript(e)
+		next, ok := w.assistWalks[e]
+		if !ok || w.residentPace.moves != 2 || !next.at.After(*now) {
+			t.Fatal("expected fresh movement timer after resume")
+		}
+		*now = next.at
+		stale.step()
+		w.tickAssistWalks()
+		w.tickAssistWalks()
+		if w.residentPace.moves != 3 || r.script.pc != 1 {
+			t.Fatal("expected exactly one fresh step")
+		}
+	})
+}
