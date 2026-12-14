@@ -5,7 +5,7 @@ const path = require("node:path");
 const { mkdirSync } = require("node:fs");
 const { chromium } = require("playwright");
 
-async function check(browser, out) {
+async function check(browser, out, refreshQuote = false) {
   const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
   page.setDefaultTimeout(5000);
   const errors = [];
@@ -48,15 +48,38 @@ async function check(browser, out) {
   assert.match(await gap.innerText(), /前往渔村的精灵羽毛[\s\S]*需要 1，现有 0[\s\S]*羽毛商人.*2000/);
   const button = name => panel.getByRole("button", { name, exact: true });
   const commands = () => page.evaluate(() => window.commands);
-  async function click(name, accept) {
+  async function click(name, accept, expected = /羽毛商人.*合计最多 2000 石币/) {
     let prompt;
     page.once("dialog", dialog => {
       prompt = dialog.message();
       return accept ? dialog.accept() : dialog.dismiss();
     });
     await button(name).click();
-    assert.match(prompt, /羽毛商人.*合计最多 2000 石币/);
+    assert.match(prompt, expected);
     return prompt;
+  }
+  if (refreshQuote) {
+    // Same selected script, but a new catalog with no purchase order.
+    assert.ok(await button("先补齐再开始").isVisible());
+    await page.evaluate(() => assist.setCatalog([{
+      id: entry.id, title: entry.title, native: true, reason: "缺少任务信物", startAnyway: true,
+      gaps: [{ kind: "item", name: "任务信物", need: 2, have: 1, remedy: "由任务奖励获得" }],
+    }]));
+    await gap.scrollIntoViewIfNeeded();
+    assert.match(await gap.innerText(), /任务信物[\s\S]*需要 2，现有 1[\s\S]*需自行获取[\s\S]*由任务奖励获得/);
+    assert.doesNotMatch(await panel.innerText(), /羽毛商人|2000 石币/);
+    assert.equal(await panel.getByRole("button", { name: /补齐/ }).count(), 0);
+    const warning = /任务信物[\s\S]*仍然开始/;
+    await click("仍然开始", false, warning);
+    assert.deepEqual(await commands(), []);
+    await click("仍然开始", true, warning);
+    const sent = await commands();
+    assert.equal(sent.length, 1);
+    assert.partialDeepStrictEqual(sent[0], { action: "start", id: "s2-gap", startAnyway: true, goldLimit: 0 });
+    assert.equal(sent[0].fillItems, undefined);
+    assert.equal(sent[0].fillGold, undefined);
+    assert.deepEqual(errors, []);
+    return;
   }
   await panel.screenshot({ path: path.join(out, "before.png") });
   assert.match(await click("先补齐再开始", false), /买齐后开始「洞窟任务」/);
@@ -100,5 +123,8 @@ async function check(browser, out) {
   const out = process.argv[2];
   mkdirSync(out, { recursive: true });
   const browser = await chromium.launch();
-  try { await check(browser, out); } finally { await browser.close(); }
+  try {
+    await check(browser, out);
+    await check(browser, out, true);
+  } finally { await browser.close(); }
 })();
