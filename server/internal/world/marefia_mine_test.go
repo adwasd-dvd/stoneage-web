@@ -11,13 +11,21 @@ import (
 )
 
 func TestMarefiaMineChallenge(t *testing.T) {
+	checkSceneryChallenge(t, mineSceneryID, "sb_hag.arg", 5000, 45, 51, 31201, 23, 40)
+}
+func TestMarefiaKatanChallenge(t *testing.T) {
+	checkSceneryChallenge(t, katanSceneryID, "sb_ganzo.arg", 1000, 93, 101, 1400, 72, 107)
+}
+func checkSceneryChallenge(t *testing.T, idRoute, arg string, from, x, y, to, dx, dy int) {
+	t.Helper()
+	gate := sceneryBattleFor(&activities.Script{ID: idRoute})
 	path := os.Getenv("STONEAGE_SHARED_TEST_LIBRARY")
 	if path == "" {
 		t.Skip("set STONEAGE_SHARED_TEST_LIBRARY")
 	}
 	w, db, _ := setup(t)
-	n := findNPC(t, w, "NPCEnemy", "sb_hag.arg")
-	c := newChar(t, db, "mm-mine", 5000, 45, 51)
+	n := findNPC(t, w, "NPCEnemy", arg)
+	c := newChar(t, db, idRoute, from, x, y)
 	cl := &fakeClient{}
 	id := int(c.ID)
 	w.Enter(c, cl)
@@ -32,10 +40,10 @@ func TestMarefiaMineChallenge(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		task, _ = w.startAssistTask(e, proto.AssistTaskControl{ID: mineSceneryID})
+		task, _ = w.startAssistTask(e, proto.AssistTaskControl{ID: idRoute})
 	})
 	if task == nil {
-		t.Fatal("missing mine route")
+		t.Fatal("missing scenery route")
 	}
 	tick := func() {
 		w.Do(func() {
@@ -51,8 +59,8 @@ func TestMarefiaMineChallenge(t *testing.T) {
 		tick()
 		w.Do(func() {
 			e := w.players[id]
-			if task.state != "paused" || task.detail != mineBattle.prompt || e.fight != nil || e.floor != 31204 || e.x != 45 || e.y != 27 {
-				t.Errorf("blocked mine at %d (%d,%d): %+v", e.floor, e.x, e.y, task.result())
+			if task.state != "paused" || task.detail != gate.prompt || e.fight != nil || e.floor != gate.floor || e.x != gate.approach[0] || e.y != gate.approach[1] {
+				t.Errorf("blocked route at %d (%d,%d): %+v", e.floor, e.x, e.y, task.result())
 			}
 			w.face(e, n)
 		})
@@ -75,7 +83,7 @@ func TestMarefiaMineChallenge(t *testing.T) {
 	tick()
 	w.Do(func() {
 		e := w.players[id]
-		if task.state != "done" || e.floor != 31201 || e.x != 23 || e.y != 40 {
+		if task.state != "done" || e.floor != to || e.x != dx || e.y != dy {
 			t.Errorf("after victory %d (%d,%d): %+v", e.floor, e.x, e.y, task.result())
 		}
 	})

@@ -32,6 +32,7 @@ func (w *World) withKatanScenery(programs []*activities.Script) []*activities.Sc
 	p.Code = append(slices.Clone(road.Code[:len(road.Code)-1]),
 		[]string{"walkpos", "472", "297"}, []string{"walkpos", "472", "296"}, []string{"walkpos", "472", "291"},
 		[]string{"walkpos", "429", "267"}, []string{"walkpos", "393", "235"}, []string{"walkpos", "356", "210"},
+		[]string{"walkpos", "324", "199"}, []string{"walkpos", "292", "185"}, []string{"walkpos", "264", "178"},
 		[]string{"walkpos", "259", "172"}, []string{"chmap", "259", "170"}, []string{"waitmap", "1400", "3"}, []string{"walkpos", "72", "107"}, []string{"end"})
 	c := *road.Contract
 	c.Status, c.Evidence = activities.ContractPending, "带MM看风景 15 级，过愿藏桥到卡坦。"
