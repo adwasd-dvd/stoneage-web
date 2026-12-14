@@ -220,6 +220,7 @@ func TestResidentFreightReservesCapacityBeforeCargoPickup(t *testing.T) {
 
 func TestResidentDeferredFiveBrothersChoosesOtherWork(t *testing.T) {
 	t.Run("grown recruit", func(t *testing.T) { testResidentFreightSettlement(t, "grown recruit") })
+	t.Run("grown recruit half HP", func(t *testing.T) { testResidentFreightSettlement(t, "grown recruit half HP") })
 	t.Run("recruit backup", func(t *testing.T) { testResidentFreightSettlement(t, "recruit backup") })
 	t.Run("deliver freight", func(t *testing.T) { testResidentFreightSettlement(t, "deferred trial") })
 }
@@ -313,7 +314,8 @@ func testResidentFreightSettlement(t *testing.T, scenario string) {
 	expire := scenario == "expired script retains cargo"
 	warn := scenario == "warned while walking to clerk"
 	w, db, game := setup(t)
-	grown := scenario == "grown recruit"
+	halfHP := scenario == "grown recruit half HP"
+	grown := scenario == "grown recruit" || halfHP
 	recruitSlot := -1
 	var saved [PetSlots]*Pet
 	w.Do(func() {
@@ -526,7 +528,52 @@ func testResidentFreightSettlement(t *testing.T, scenario string) {
 	// pet in the restored roster must not mask an unsuitable recruit.
 	if e.char.Level != 55 || pet.Owner != e.char.ID || !next.residentBattlePetAvailable(e, recruitSlot) ||
 		pet.Level*2 < e.char.Level || next.petLoyalty(e, pet) < 45 || next.residentNeedsReplacementPet(e) {
-		t.Error("expected the recruited pet to cover the resident's backup need")
+		t.Fatal("expected the recruited pet to cover the resident's backup need")
+	}
+
+	// Disable the original pet. Let joinRoom choose the replacement.
+	original := e.pets.Battle
+	if original == recruitSlot || !next.residentBattlePetAvailable(e, original) {
+		t.Fatalf("expected an available original pet before the next encounter, slot %d", original)
+	}
+	e.pets.Pets[original].HP = 0
+	maxHP := next.petMaxHP(pet)
+	if pet.HP*2 >= maxHP || next.residentBattlePetValue(e, pet) <= 0 {
+		t.Fatalf("expected a viable but injured recruit, HP %d/%d", pet.HP, maxHP)
+	}
+	if halfHP {
+		// Isolate the selection threshold without simulating a clinic visit.
+		pet.HP = (maxHP + 1) / 2
+	}
+	t.Logf("recruit HP before next encounter %d/%d", pet.HP, maxHP)
+	area := game.Battle.AreaAt(e.floor, e.x, e.y)
+	if area == nil || area.Index != 78 {
+		t.Fatal("expected reload in the Abu recruitment area")
+	}
+	now := time.Unix(saEra+7200, 0)
+	next.now = func() time.Time { return now }
+	next.rnd = rand.New(rand.NewPCG(47, 1))
+	next.startBattle(e, area)
+	ft := e.fight
+	if !halfHP {
+		if ft == nil || ft.pet != -1 || e.pets.Battle != -1 || ft.b.F[ft.slot+5] != nil {
+			t.Fatal("expected the injured recruit to stay out of battle")
+		}
+		return
+	}
+	if ft == nil || ft.pet != recruitSlot || e.pets.Battle != recruitSlot || !ft.b.F[ft.slot+5].Alive() {
+		t.Fatalf("expected recruit slot %d to join battle, selected %d", recruitSlot, e.pets.Battle)
+	}
+	ft.b.Rnd = rand.New(rand.NewPCG(1, 1))
+	next.aiBattleCommands(e)
+	if ft.petCmd == nil || ft.cmd == nil || ft.b.Turn != 0 {
+		t.Fatal("missing opening commands for resident and recruit")
+	}
+	t.Logf("recruit slot %d opening command %s", ft.pet, ft.petCmd.Kind)
+	now = now.Add(30 * time.Second)
+	next.tryResolve(ft.room)
+	if ft.b.Turn != 1 || next.Panics() != 0 {
+		t.Fatalf("expected one resolved turn with the recruit, got %d", ft.b.Turn)
 	}
 }
 
