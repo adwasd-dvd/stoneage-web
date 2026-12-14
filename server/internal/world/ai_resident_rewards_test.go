@@ -128,6 +128,7 @@ func TestResidentPicksLessCostlyScriptForSameMeasuredReward(t *testing.T) {
 		costly := &activities.Script{ID: "a-costly", Title: "交材料路线", Category: "任务"}
 		cheap := &activities.Script{ID: "z-cheap", Title: "直接领路线", Category: "任务"}
 		at := activities.Point{e.x, e.y}
+		w.aiActors.scriptStarts = make(map[int][]residentScriptEntry)
 		w.aiActors.scriptStarts[e.floor] = []residentScriptEntry{{program: costly, anchor: at, trial: true}, {program: cheap, anchor: at, trial: true}}
 		original := *e.inv
 		e.inv[9] = w.newItem(game.Items[11881])
@@ -153,6 +154,9 @@ func TestResidentPicksLessCostlyScriptForSameMeasuredReward(t *testing.T) {
 			t.Errorf("expected cheaper route for the same measured reward, got %+v", best)
 		}
 	})
+	if w.Panics() != 0 {
+		t.Fatal("world recovered panic during script selection")
+	}
 }
 
 func TestResidentTransportRequiresAReachableQuestAtArrival(t *testing.T) {
@@ -166,26 +170,37 @@ func TestResidentTransportRequiresAReachableQuestAtArrival(t *testing.T) {
 		p := w.aiActors.profiles[aiCompanionProfiles]
 		e := w.placeAIActor(p, fishingVillage, 91, 90)
 		e.char.Level, e.char.MP, e.char.Gold = 42, 100, 15000
-		def := &data.ItemDef{ID: 900001, Name: "卡鲁它那羽毛", UseFunc: "ITEM_useWarp", Argument: "0 4000 71 98"}
-		game.Items[def.ID] = def
+		def := game.Items[13064]
+		if def == nil || def.UseFunc != "ITEM_useWarp" || def.Argument != "0 4000 66 55" {
+			t.Error("missing native Karutana feather")
+			return
+		}
 		e.inv[data.EquipSlots] = w.newItem(def)
 		program := &activities.Script{ID: "test-ferry", Title: "渔村-卡鲁它那", Category: "任务",
-			Purpose: "从渔村前往卡鲁它那。", StartFeather: 4000, Code: [][]string{{"delay", "2000"}}}
+			Purpose: "从渔村前往卡鲁它那。", StartFeather: 4000, Code: [][]string{{"delay", "2000"}, {"useitem", "1"}, {"end"}}}
 		at := activities.Point{65, 58}
 		w.aiActors.scripts = map[string]*activities.Script{program.ID: program}
+		w.aiActors.scriptStarts = make(map[int][]residentScriptEntry)
 		w.aiActors.scriptStarts[e.floor] = []residentScriptEntry{{program: program, anchor: at, trial: true}}
+		done := e.char.EndEvents
+		for _, plan := range residentActivities {
+			e.setEventDone(plan.Event)
+		}
 		if offer, _ := w.residentScriptOffer(e, w.residentDecisionState(e)); offer != nil {
 			t.Error("a transport script without a task at its destination must not be selected")
 		}
+		e.char.EndEvents = done
 		e.setEventNow(6)
 		if offer, _ := w.residentScriptOffer(e, w.residentDecisionState(e)); offer != program {
-			t.Fatal("the resident should consider a useful script at a walkable village entrance")
+			t.Error("the resident should consider a useful script at a walkable village entrance")
+			return
 		}
 		now := w.now()
 		w.now = func() time.Time { return now }
 		bid := residentBid{Goal: "script", Script: program.ID}
 		if !w.runResidentScoredAction(e, bid) || p.resident.script != nil {
-			t.Fatal("a resident must walk to the entrance before starting the script")
+			t.Error("a resident must walk to the entrance before starting the script")
+			return
 		}
 		for range 60 {
 			if p.resident.script != nil {
@@ -202,10 +217,19 @@ func TestResidentTransportRequiresAReachableQuestAtArrival(t *testing.T) {
 			t.Error("the needed shell task should make the existing feather worth using")
 			return
 		}
-		w.placeOnFloor(e, 4000, 71, 98, 0)
-		w.finishResidentScript(e, "抵达", true)
+		for i := 0; i < 10 && p.resident.script != nil; i++ {
+			now = now.Add(time.Second)
+			w.stepResidentScript(e)
+		}
+		if p.resident.script != nil || e.floor != 4000 || e.x != 66 || e.y != 55 || e.inv[data.EquipSlots] != nil {
+			t.Errorf("feather trip failed: active=%t floor=%d position=%d,%d", p.resident.script != nil, e.floor, e.x, e.y)
+			return
+		}
 		if selected := residentSelectedBid(p.resident.intent); selected.Goal != "quest" || selected.Quest != "goaya" {
 			t.Errorf("arrival left no task to continue: %+v", selected)
 		}
 	})
+	if w.Panics() != 0 {
+		t.Fatal("world recovered panic during script selection")
+	}
 }
