@@ -78,7 +78,7 @@ func TestScriptContractCheckerListsStructuredShortfalls(t *testing.T) {
 		e.pets = &petBag{Battle: -1, Ride: -1}
 		pass := game.Items[2422]
 		req := activities.ContractRequires{CharLevel: 40, MaxLevel: 0, Gold: 500, Events: []int{4}, FreeBag: 99, FreePetSlots: 6,
-			Items: []activities.ContractItem{{ID: pass.ID, Name: pass.Name, Count: 2}},
+			Items: []activities.ContractItem{{ID: pass.ID, Count: 2}},
 			Pet:   &activities.ContractPet{Level: 20},
 			// The gate repeats the level and quest conditions and adds one more.
 			Gates: []string{"守门人：LV>64&ENDEV=4&GOLD>99999"}}
@@ -92,7 +92,8 @@ func TestScriptContractCheckerListsStructuredShortfalls(t *testing.T) {
 		for _, s := range got {
 			switch s.Kind {
 			case shortfallItem:
-				if s.Reason != assistReasonMissingItem || s.Have != 0 || s.Need != 2 || s.Item.ID != 2422 {
+				if s.Reason != assistReasonMissingItem || s.Have != 0 || s.Need != 2 || s.Item.ID != 2422 ||
+					s.Item.Name != "" || !strings.Contains(s.Detail, pass.Name) || !strings.Contains(s.Detail, "2422") {
 					t.Errorf("item shortfall = %+v", s)
 				}
 			case shortfallGold:
