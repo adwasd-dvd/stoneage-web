@@ -132,17 +132,39 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 			t.Fatal("expected one settled purchase per executor user")
 		}
 
-		// A candidate with an invalid quote cannot replace the known version.
 		d := *e.aiActor.resident.experienceDraft
-		stale := d
-		stale.life++
+		settle := func(candidate experienceScriptDraft) {
+			w.settleExperienceDraft(e, &residentScriptRun{
+				residentScriptFrame: residentScriptFrame{script: program},
+				experienceDraft:     &candidate,
+			})
+		}
+		verifiedNow := w.now().Add(time.Second)
+		w.now = func() time.Time { return verifiedNow }
+		lesson.residentFailures = 2
 		verifiedAt := lesson.verified
-		w.settleExperienceDraft(e, &residentScriptRun{residentScriptFrame: residentScriptFrame{script: program}, experienceDraft: &stale})
-		if lesson.verified != verifiedAt {
-			t.Fatal("receipt from another life refreshed the validated version")
+		foreign, previous, expired := d, d, d
+		foreign.life++
+		previous.trans++
+		expired.purchased = verifiedNow.Add(-experienceProofWindow)
+		for name, candidate := range map[string]experienceScriptDraft{
+			"other character": foreign,
+			"other rebirth":   previous,
+			"expired":         expired,
+		} {
+			settle(candidate)
+			if w.experienceScripts[spec.key()] != lesson || lesson.verified != verifiedAt || lesson.residentFailures != 2 {
+				t.Fatalf("%s receipt replaced or refreshed the suspended version", name)
+			}
+		}
+		fresh := expired
+		fresh.purchased = fresh.purchased.Add(time.Nanosecond)
+		settle(fresh)
+		if w.experienceScripts[spec.key()] != lesson || lesson.verified != verifiedNow || lesson.residentFailures != 0 || !w.experienceScriptUsable(lesson) {
+			t.Fatal("valid receipt just inside the proof window did not restore the same version")
 		}
 		d.spec.Price++
-		w.settleExperienceDraft(e, &residentScriptRun{residentScriptFrame: residentScriptFrame{script: program}, experienceDraft: &d})
+		settle(d)
 		if w.experienceScripts[spec.key()] != lesson || w.experienceScriptEntry(e, lesson).Reason != "已经持有前往该地的羽毛" {
 			t.Fatal("failed revision replaced the previous validated version")
 		}
