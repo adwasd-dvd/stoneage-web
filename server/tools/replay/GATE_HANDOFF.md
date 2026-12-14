@@ -90,7 +90,8 @@ alone. Do not use this example for a queue that only acknowledges submission.
 
 ```bash
 run_queue || exit "$?"
-consume_report "$run/a652.json"
+consume_report "$run/a652.json" || exit "$?"
+echo "report consumed"
 ```
 
 Verify with a synthetic child returning 0 and 17, then inject a driver

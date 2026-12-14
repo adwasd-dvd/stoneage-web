@@ -103,6 +103,7 @@ say() { echo "$*"; return 47; }
             ("publish routes", 31, False, "all"),
             ("publish routes", 31, False, "a652.json"),
             ("publish routes", 31, False, "routes.json.part"),
+            ("consume", 0, False, None),
             ("none", 0, False, None),
         ):
             with self.subTest(failure=failure, log_error=log_error, cleanup_failure=cleanup_failure), \
@@ -177,16 +178,22 @@ trap cleanup EXIT
                 caller = """
 run="$PWD/run1"
 run_queue() { bash queue.sh; }
-consume_report() { cat "$1" > consumed; }
+consume_report() {
+    if [ "$1" = "$run/a652.json" ] && [ "$fail_read" = yes ]; then return 43; fi
+    cat "$1" > consumed
+}
 """ + reader
+                fail_read = failure == "consume"
+                caller = ("fail_read=yes\n" if fail_read else "fail_read=no\n") + caller
                 result = subprocess.run(
                     ["bash", "-c", caller], cwd=root, capture_output=True, text=True, timeout=15,
                 )
-                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertEqual(result.returncode, 43 if fail_read else status, result.stderr)
                 self.assertIn(f"wrapper finished rc={status}", result.stdout)
                 self.assertFalse(any(copy.exists() for copy in copies))
                 consumed = root / "consumed"
-                if status:
+                self.assertEqual("report consumed" in result.stdout, not status and not fail_read)
+                if status or fail_read:
                     self.assertFalse(consumed.exists())
                 else:
                     self.assertEqual(consumed.read_text(), "a652\n")
