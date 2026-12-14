@@ -500,7 +500,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 	if catalog == "" {
 		t.Skip("requires the generated script catalog")
 	}
-	w, _, game := setup(t)
+	w, db, game := setup(t)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
@@ -520,8 +520,8 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		p.char.Level, p.char.Charm, p.char.Dex = 120, 100, 100
 		e := w.placeAIActor(p, program.Floor, program.Anchor[0], program.Anchor[1])
 		e.inv[data.EquipSlots] = w.newItem(game.Items[20148])
+		w.aiActors.workLedger = residentLedgerOn
 		if scenario.autonomous {
-			w.aiActors.workLedger = residentLedgerOn
 			e.char.Gold, e.char.HP, e.char.MP = 30000, -1, 999
 			p.resident.disposition.Style = "养宠"
 			// An experienced hunter is choosing among the full catalog.
@@ -575,6 +575,9 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		now := w.now()
 		w.now = func() time.Time { return now }
 		w.Rules.EncounterRate = 0
+		if !scenario.autonomous {
+			w.observeResidentWorkLedger(e)
+		}
 		if scenario.autonomous {
 			w.chooseResidentIntent(e)
 			bid := residentSelectedBid(p.resident.intent)
@@ -588,6 +591,10 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		if p.resident.script == nil || p.resident.script.script != program {
 			t.Error("gold capture did not start")
 			return
+		}
+		if !scenario.autonomous {
+			w.observeResidentWorkLedger(e)
+			checkGoldCaptureCredit(t, e, 0)
 		}
 		for range 1800 {
 			now = now.Add(200 * time.Millisecond)
@@ -675,6 +682,8 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 				slices.Contains(w.observeResidentScriptOutcome(e).Pets, baby.Name) {
 				t.Error("full roster encounter must finish without capture credit, ring use or pet replacement")
 			}
+			checkGoldCaptureCredit(t, e, 0)
+			w.saveAIActor(e)
 			return
 		}
 		other := enemyFighter(w, game.Battle.Enemies[1953], 140, battle.EnemySlot(1))
@@ -712,9 +721,68 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		if w.hasItem(e, 20259) || residentScriptPetCounts(e)["斑尼迪克"] != 1 || e.pets.freeCount() != reserve {
 			t.Error("the real capture should add the pet and consume the required ring")
 		}
+		if !scenario.autonomous {
+			for step := 0; step < 30 && p.resident.script != nil; step++ {
+				now = now.Add(time.Second)
+				w.stepResidentScript(e)
+			}
+			checkGoldCaptureCredit(t, e, 1)
+			w.saveAIActor(e)
+		}
 	})
 	if n := w.Panics(); n != 0 {
 		t.Fatalf("world panics: %d", n)
+	}
+	if scenario.autonomous || t.Failed() {
+		return
+	}
+	if !w.Flush(8 * time.Second) {
+		t.Fatal("gold capture save did not flush")
+	}
+	want := 1
+	if scenario.fillOnArrival {
+		want = 0
+	}
+	// A fresh roster must recover both counters without replaying the battle.
+	reloaded := New(game, db, slog.Default(), 1)
+	defer close(reloaded.saves)
+	if err := reloaded.LoadAIActors(t.Context(), 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	reloaded.EnableAIResidentExpeditions()
+	reloaded.aiActors.workLedger = residentLedgerOn
+	p := reloaded.aiActors.profiles[aiCompanionProfiles]
+	e := reloaded.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+	checkGoldCaptureCredit(t, e, want)
+	reloaded.observeResidentWorkLedger(e)
+	reloaded.observeResidentWorkLedger(e)
+	checkGoldCaptureCredit(t, e, want)
+	reloaded.saveAIActor(e)
+	if !reloaded.Flush(8 * time.Second) {
+		t.Fatal("reloaded resident save did not flush")
+	}
+	checkGoldCaptureCredit(t, e, want)
+}
+
+func checkGoldCaptureCredit(t *testing.T, e *entity, want int) {
+	t.Helper()
+	r := e.aiActor.resident
+	if r.workLedger == nil {
+		t.Error("missing gold capture work ledger")
+		return
+	}
+	x := r.workLedger.find(residentTierShort, "script:"+goldCaptureScriptID)
+	if x == nil || x.Successes != want || (x.Status == residentWorkDone) != (want == 1) {
+		t.Errorf("gold capture ledger = %+v, want %d successes", x, want)
+	}
+	n := 0
+	for _, pet := range e.pets.Pets {
+		if pet != nil && pet.TempNo == 812 {
+			n++
+		}
+	}
+	if points := r.milestones["pet-acquired:812"]; n != want || points != 3*want {
+		t.Errorf("gold capture roster=%d first acquisition=%d, want %d and %d", n, points, want, 3*want)
 	}
 }
 
