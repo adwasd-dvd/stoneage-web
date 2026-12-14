@@ -515,6 +515,10 @@ func TestResidentChoosesGoldCaptureFromAreaGroup(t *testing.T) {
 	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true})
 }
 
+func TestResidentGoldCaptureAboveScriptHP(t *testing.T) {
+	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, fullHealth: true})
+}
+
 func TestResidentGoldCaptureCounterKillsBaby(t *testing.T) {
 	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, continueRolls: true})
 }
@@ -561,6 +565,7 @@ func rollGoldCaptureGroup(t *testing.T, w *World, e *entity, area *data.EncountA
 type goldCaptureCase struct {
 	rolled        bool
 	continueRolls bool
+	fullHealth    bool
 	restoreRoom   bool
 	autonomous    bool
 	fillOnArrival bool
@@ -857,7 +862,25 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		} else {
 			other.HP, ft.cmd, ft.petCmd = 0, nil, nil
 		}
-		// Supply the script's capture-HP condition after clearing the adult.
+		if scenario.fullHealth {
+			// Characterize the high-strength hunter's second turn without
+			// lowering the baby's HP to the script threshold.
+			w.aiBattleCommands(e)
+			if baby.HP != baby.MaxHP || run.catchHP <= 0 || baby.HP <= run.catchHP ||
+				ft.cmd == nil || ft.cmd.Kind != battle.Attack || ft.cmd.Target != baby.Slot {
+				t.Errorf("HP %d/%d, script limit %d, command %+v", baby.HP, baby.MaxHP, run.catchHP, ft.cmd)
+				return
+			}
+			t.Logf("second turn attacks slot %d at %d HP above script limit %d", baby.Slot, baby.HP, run.catchHP)
+			now = now.Add(30 * time.Second)
+			w.tryResolve(ft.room)
+			if baby.Alive() || e.fight != nil || run.huntCaught || e.pets.Pets != before || !w.hasItem(e, 20259) {
+				t.Errorf("expected battle to end without capture or ring consumption, baby HP %d", baby.HP)
+			}
+			checkGoldCaptureCredit(t, e, 0)
+			return
+		}
+		// Supply the capture-HP condition for the successful path.
 		baby.HP = min(baby.HP, 40)
 		w.aiBattleCommands(e)
 		if ft.cmd == nil || ft.cmd.Kind != battle.Capture || ft.cmd.Target != baby.Slot {
@@ -890,7 +913,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 	if n := w.Panics(); n != 0 {
 		t.Fatalf("world panics: %d", n)
 	}
-	if t.Failed() || scenario.continueRolls {
+	if t.Failed() || scenario.continueRolls || scenario.fullHealth {
 		return
 	}
 	if !w.Flush(8 * time.Second) {
