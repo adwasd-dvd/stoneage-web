@@ -61,7 +61,9 @@ func (w *World) AssistCatalog(charID int) {
 			}
 			if route, ok := w.importedAssistRoutes[ref]; ok {
 				entry := w.playerTrainingEntry(e, route)
-				entry.Folder = script.Folder
+				if entry.Folder == "" {
+					entry.Folder = script.Folder
+				}
 				entry.Maps = w.playerScriptMapNames(script)
 				entries = append(entries, entry)
 				continue
