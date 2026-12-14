@@ -146,7 +146,7 @@ func (w *World) fmAdd(e *entity, f []string) {
 	fam.list[id], fam.byChar[e.char.ID], fam.online[e.char.ID] = fm, fm, w
 	w.resetMomentum(e, "成立家族个人气势归零")
 	fam.save(fm)
-	w.fmMessage(e, "\n恭喜你成立了新的家族！但请在７天之内召集到１０名族人加入，不然会取消家族资格喔。")
+	w.fmMessage(e, fmt.Sprintf("\n恭喜你成立了新的家族！\n含族长在内，满%d名正式成员后，\n家族就正式成立了。待审核者不计。", fmSetupNum))
 	w.famSync(e)
 }
 
@@ -575,7 +575,7 @@ func (w *World) fmLeaderChange(e *entity, fm *family, slot int, m *fmMember, f [
 		fm.LeaderFace, fm.PetName, fm.PetAttr = e.char.Face, "", ""
 		fam.save(fm)
 		w.clearGuard(e)
-		w.fmMessage(e, "\n恭喜你！你已经是新任的族长了。\n请好好的努力吧！\n对了～记得请先到村长家的家族管理员选择\n新的家族守护兽，否则家族将会被解散唷！")
+		w.fmMessage(e, "\n恭喜你！你已经是新任的族长了。\n请到家族管理员的家族列表，\n选择自己的家族，重新指定守护兽。")
 		w.famSync(e)
 		fam.window(ld.ID, fmt.Sprintf("\n辛苦你了！你已经将族长的位子交给%s了。", e.char.Name))
 		fam.tell(ld.ID, func(w2 *World, o *entity) {
