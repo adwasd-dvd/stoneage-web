@@ -221,6 +221,10 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 	w.aiActors.activityScripts = make(map[string]*activities.Script)
 	w.aiActors.scriptStarts = make(map[int][]residentScriptEntry)
 	w.aiActors.scriptReviews = make(map[residentScriptFrame]time.Time)
+	byID := make(map[string]*activities.Script, len(programs))
+	for _, p := range programs {
+		byID[p.ID] = p
+	}
 	for _, p := range programs {
 		if d, ok := w.importedAssistRoutes[p.ID]; ok && d.craft != nil && d.craft.remote != nil {
 			approved := *p
@@ -231,7 +235,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 				activities.ScriptEntry{Floor: d.craft.remote.floor, Anchor: d.craft.remote.counter})
 			p = &approved
 		}
-		trial := residentScriptTrialReady(p)
+		trial := residentScriptTrialReady(p) && !hasManualSegment(p, byID)
 		w.aiActors.scripts[p.ID] = p
 		if trial && len(p.Code) == 1 && len(p.Code[0]) == 2 && p.Code[0][0] == "activity" {
 			w.aiActors.activityScripts[p.Code[0][1]] = p
@@ -860,4 +864,14 @@ func (r *residentScriptRun) args(e *entity, args []string) []string {
 		return result
 	}
 	return args
+}
+
+// A composite can hide a manual handoff in any of its children.
+// Keep it out of unattended trials until a resident can answer the prompt.
+func hasManualSegment(p *activities.Script, byID map[string]*activities.Script) bool {
+	if !p.Composite() {
+		return false
+	}
+	code, err := script2Code(p, byID, 0)
+	return err != nil || slices.ContainsFunc(code, func(line []string) bool { return scriptArg(line, 0) == "pause" })
 }

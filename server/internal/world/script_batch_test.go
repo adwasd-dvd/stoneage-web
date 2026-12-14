@@ -32,6 +32,8 @@ func batchPosition(e *entity) [3]int { return [3]int{e.floor, e.x, e.y} }
 // TestScriptBatch runs the standalone imports in fresh SQLite worlds. It is
 // opt-in: the input and per-ID output must stay outside the source tree.
 func TestScriptBatch(t *testing.T) {
+	// Translation checks need both registries, without playing each quest.
+	registerOnly := os.Getenv("STONEAGE_BATCH_REGISTER_ONLY") == "1"
 	library := os.Getenv("STONEAGE_BATCH_LIBRARY")
 	if library == "" {
 		t.Skip("set STONEAGE_BATCH_LIBRARY and STONEAGE_BATCH_RESULTS")
@@ -104,7 +106,11 @@ func TestScriptBatch(t *testing.T) {
 		}
 		row := observations[p.ID]
 		t.Run(p.ID, func(t *testing.T) {
-			checkBatchProgram(t, game, p, library, row)
+			if registerOnly {
+				row.Human, row.Resident = "not attempted", "not attempted"
+			} else {
+				checkBatchProgram(t, game, p, library, row)
+			}
 			if err := encoder.Encode(row); err != nil {
 				t.Fatal(err)
 			}

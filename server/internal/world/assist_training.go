@@ -466,6 +466,10 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	goal := nativeRouteWaypoint(step)
 	route := activities.Route{Floor: step.Floor, At: step.At, To: step.To, Action: step.Action}
 	switch step.Action {
+	case activities.RoutePause:
+		// The next explicit resume (including at login) acknowledges this step.
+		t.step++
+		w.pausePlayerAssistTaskFor(e, assistReasonUser, step.Note)
 	case activities.RouteBuy:
 		w.buyPlayerTrainingPass(e, task, route, step.Item)
 	case activities.RouteCollect:

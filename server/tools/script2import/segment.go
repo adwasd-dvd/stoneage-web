@@ -54,7 +54,7 @@ func stepPhase(s []string) string {
 			}
 		}
 		return phaseNone
-	case "waitmap", "waitpos", "delay", "label", "log", "end", "exit", "return":
+	case "waitmap", "waitpos", "pause", "delay", "label", "log", "end", "exit", "return":
 		return phaseNone
 	}
 	return phaseOther

@@ -487,6 +487,14 @@ func (w *world) validate(p *program) *report {
 				}
 			}
 			if !matched {
+				// A local hint immediately before a pause is for the operator.
+				// Never send it as chat or treat it as an NPC response.
+				if pc+1 < len(p.steps) && len(p.steps[pc+1]) == 1 && p.steps[pc+1][0] == "pause" {
+					hint := []rune(strings.Join(strings.Fields(text), " "))
+					if len(hint) > 0 {
+						p.steps[pc+1] = []string{"pause", string(hint[:min(len(hint), 120)])}
+					}
+				}
 				if !known || uncertain {
 					continue
 				}

@@ -25,7 +25,7 @@ func residentScriptTrialReady(p *activities.Script) bool {
 	}
 	for _, instruction := range p.Code {
 		switch scriptArg(instruction, 0) {
-		case "review", "input", "petmail":
+		case "review", "input", "petmail", "pause":
 			// Pet mail needs a chosen correspondent and risks the pet.
 			return false
 		case "buy":

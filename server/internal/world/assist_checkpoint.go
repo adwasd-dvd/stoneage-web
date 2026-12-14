@@ -47,9 +47,11 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 	switch {
 	case task.training != nil:
 		step, resume.TrainingStep = task.training.step+1, task.training.step
-		if t := task.training; t.strictOrder && len(t.chain) > 1 {
-			for _, segment := range t.chain {
-				resume.Parts = append(resume.Parts, segment.id)
+		if t := task.training; t.strictOrder && (len(t.chain) > 1 || routeNeedsPlayer(t.destination.script)) {
+			if len(t.chain) > 1 {
+				for _, segment := range t.chain {
+					resume.Parts = append(resume.Parts, segment.id)
+				}
 			}
 			resume.RouteHash = assistPlanRouteHash(t.destination)
 		}
@@ -203,6 +205,18 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 	if len(cp.Assist.Parts) > 0 {
 		task, outcome = w.restartAssistPlan(e, cp)
 	} else {
+		// A changed route must not reinterpret a saved cursor as permission
+		// to skip a newly inserted pause. Old unordered cursors may be -1.
+		a := cp.Assist
+		d, _ := w.playerTrainingDestination(a.Command.ID)
+		if a.RouteHash != "" || routeNeedsPlayer(d.script) {
+			if !routeNeedsPlayer(d.script) || cp.Program != a.Command.ID || a.RouteHash != assistPlanRouteHash(d) ||
+				a.TrainingStep < 0 || a.TrainingStep > len(d.script.Steps) || cp.Step != a.TrainingStep+1 {
+				clear()
+				e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "暂停路线或步骤已变更，请从头开始"})
+				return
+			}
+		}
 		task, outcome = w.startAssistTask(e, cp.Assist.Command)
 	}
 	if task == nil {

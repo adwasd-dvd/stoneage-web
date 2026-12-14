@@ -48,13 +48,13 @@ type residentSharedAssistHandback struct {
 
 // residentSharedAssistProgram reports whether the shared executor can run a
 // resident script program: an imported program that compiles to a native
-// route, the same set the human assist panel starts.
+// route without a mandatory human handoff. Other scripts keep the resident interpreter.
 func (w *World) residentSharedAssistProgram(program *activities.Script) bool {
 	if program == nil {
 		return false
 	}
 	d, ok := w.importedAssistRoutes[program.ID]
-	return ok && d.program != nil && d.script != nil && d.craft == nil
+	return ok && d.program != nil && d.script != nil && d.craft == nil && !routeNeedsPlayer(d.script)
 }
 
 // holdResidentAssist is the one way a resident's plan layer starts a task in

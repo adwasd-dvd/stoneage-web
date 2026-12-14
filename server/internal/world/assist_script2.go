@@ -3,6 +3,7 @@ package world
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"sa/server/internal/activities"
 	"sa/server/internal/proto"
@@ -75,6 +76,10 @@ func script2Code(p *activities.Script, byID map[string]*activities.Script, depth
 	return code, nil
 }
 
+func routeNeedsPlayer(route *activities.NativeRoute) bool {
+	return route != nil && slices.ContainsFunc(route.Steps, func(step activities.NativeRouteStep) bool { return step.Action == activities.RoutePause })
+}
+
 func (w *World) compileScript2Route(p *activities.Script, byID map[string]*activities.Script) (*activities.NativeRoute, error) {
 	code, err := script2Code(p, byID, 0)
 	if err != nil {
@@ -95,6 +100,13 @@ func (w *World) compileScript2Route(p *activities.Script, byID map[string]*activ
 		}
 		switch line[0] {
 		case "label", "delay", "log":
+		case "pause":
+			hint := []rune(strings.TrimSpace(scriptArg(line, 1)))
+			note := "脚本已暂停，准备好后请点「继续」"
+			if len(hint) > 0 {
+				note = "脚本已暂停：" + string(hint[:min(120, len(hint))]) + "。准备好后请点「继续」"
+			}
+			route.Steps = append(route.Steps, activities.NativeRouteStep{Floor: floor, At: at, Action: activities.RoutePause, Note: note})
 		case "set":
 			switch scriptArg(line, 1) {
 			case "自动逃跑":
@@ -152,6 +164,10 @@ func (w *World) compileScript2Route(p *activities.Script, byID map[string]*activ
 		return nil, fmt.Errorf("路线没有步骤")
 	}
 	route.Destination = activities.RouteDestination{Floor: floor, At: at}
+	// A terminal manual handoff never implies stationary training.
+	if route.Steps[len(route.Steps)-1].Action == activities.RoutePause {
+		ended = true
+	}
 	if p.Goal != nil {
 		// A goal segment trains or captures at the route's end until its
 		// condition holds, whatever the last part's own end says.

@@ -78,3 +78,31 @@ func TestBatchPreservesPreviousLibraryOnError(t *testing.T) {
 		t.Fatalf("library changed: %s, %v", contents, err)
 	}
 }
+
+func TestBatchPreservesManualPause(t *testing.T) {
+	e := routeCandidate("manual")
+	e.Program = translate(parseSource("地图 2000\n坐标 10 10\n对话 检查背包后点继续\n暂停\n坐标 11 10\n暂停\n结束"), exact)
+	e.Report = testWorld().validate(e.Program)
+	if reason := pilotBlock(e); reason != "" {
+		t.Fatalf("blocked by %s", reason)
+	}
+	dir := t.TempDir()
+	dst := filepath.Join(dir, "manual.json")
+	if err := exportCandidates([]*entry{e}, "../../internal/activities/script_commands.json", dst, dir, &data.Game{}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := activities.LoadScripts(dst)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("load: %d entries %v", len(list), err)
+	}
+	var pauses []int
+	for i, s := range list[0].Code {
+		if s[0] == "pause" {
+			pauses = append(pauses, i)
+		}
+	}
+	code := list[0].Code
+	if len(pauses) != 2 || len(code[pauses[0]]) != 2 || code[pauses[0]][1] != "检查背包后点继续" || len(code[pauses[1]]) != 1 || code[pauses[0]+1][0] != "walkpos" {
+		t.Fatalf("wrong stops: %v", code)
+	}
+}

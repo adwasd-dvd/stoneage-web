@@ -390,7 +390,6 @@ func translate(lines []sourceLine, items itemResolver) *program {
 			t.emit(l.n, "end")
 		case "pause":
 			t.emit(l.n, "pause")
-			t.note(l.n, "runtime", "暂停在居民运行中会结束脚本，需确认是否应作为终点")
 		case "client":
 			t.p.dropped[l.cmd]++
 		case "timeout":
