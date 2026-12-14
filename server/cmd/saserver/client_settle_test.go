@@ -65,6 +65,9 @@ func assertBattleEndOrder(t *testing.T, main string) {
 	at := func(s string) int { return strings.Index(body, s) }
 	order := []string{`t: "ItemDrop"`, `t: "BattleDone", seq: end?.seq ?? 0`, "back.showResult(end)", "得到经验：[自己："}
 	if strings.Contains(main, "import { FieldAssist }") {
+		// The meat drop goes through the assist's drop queue (#619, #623);
+		// its first chunk is still sent before BattleDone.
+		order[0] = "assist.dropItems("
 		order = append([]string{"assist.reportBattleEnd(end);"}, order...)
 	}
 	for i := 1; i < len(order); i++ {
