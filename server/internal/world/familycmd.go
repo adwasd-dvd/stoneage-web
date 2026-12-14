@@ -551,7 +551,7 @@ func (w *World) fmLeaderChange(e *entity, fm *family, slot int, m *fmMember, f [
 		// CHAR_WORKLEADERCHANGE 双方只对应当前一次让位。H5 原样回传
 		// 询问窗口的数字，使用流水号避免同一人再次获邀时旧答复生效。
 		offer := &leaderOffer{leader: m.ID, candidate: t.ID, number: strconv.FormatUint(uint64(fam.nextOffer), 10)}
-		fam.nextOffer++
+		fam.nextOffer = (fam.nextOffer + 1) & 0x7fffffff // 8.5 的答复编号是有符号 int
 		fm.offer = offer
 		text := fmEscape(e.char.Name) + "|" + offer.number
 		fam.tell(t.ID, func(w2 *World, o *entity) {

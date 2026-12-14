@@ -53,8 +53,15 @@ func TestFamilyLeaderInvitation(t *testing.T) {
 		}
 	}
 	const yes = "L|CHANGE|A|1|"
+	w.Do(func() {
+		defer w.famLock()()
+		w.fam.nextOffer = 0x7fffffff
+	})
 	first := ask(w, ca, "1|甲员")
 	second := ask(peer, cb, "2|乙员")
+	if first != "原族长|2147483647" || second != "原族长|0" {
+		t.Fatalf("8.5 invitation number out of range: %q, %q", first, second)
+	}
 	w.Family(a, yes+first)
 	unchanged("superseded invitation")
 	cl.take()
