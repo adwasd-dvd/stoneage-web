@@ -546,9 +546,45 @@ func TestResidentGoldCaptureUsesNativeRouteAndProtectsScriptTarget(t *testing.T)
 			t.Errorf("the capture script must reach the original rare spawn zone using the real ticket: floor %d, position (%d,%d), review %q", e.floor, e.x, e.y, p.resident.review)
 			return
 		}
+		// A wild encounter without the requested species must leave the last
+		// slot available for the next encounter on the same script.
+		run, roster := p.resident.script, e.pets.Pets
+		stray := enemyFighter(w, game.Battle.Enemies[309], 1, battle.EnemySlot(0))
+		if stray.Name == run.catchNames || !stray.Seed.Capture || !w.canCapture(e, stray) {
+			t.Error("expected a catchable non-target baby")
+			return
+		}
+		stray.HP = 1
+		// Keep random food drops from triggering recovery in the next fight.
+		stray.Drops = nil
+		w.startBattleEncounter(e, []*battle.Fighter{stray}, nil, nil, area)
+		miss := e.fight
+		if miss == nil {
+			t.Error("could not start the non-target encounter")
+			return
+		}
+		// The catalog explicitly disables escape during the hunt.
+		for range 4 {
+			w.aiBattleCommands(e)
+			if run.escapeEncounters || miss.cmd == nil || miss.cmd.Kind != battle.Attack || miss.cmd.Target != stray.Slot {
+				t.Errorf("expected an attack against the non-target baby, got %+v", miss.cmd)
+				return
+			}
+			now = now.Add(30 * time.Second)
+			w.tryResolve(miss.room)
+			if e.fight != miss {
+				break
+			}
+		}
+		if e.fight != nil || stray.Alive() || p.resident.script != run || !run.catch || run.huntCaught ||
+			!w.hasItem(e, 20259) || e.pets.Pets != roster {
+			t.Error("non-target battle must preserve the active hunt, ring and pet slots without capture credit")
+			return
+		}
+
 		baby := enemyFighter(w, game.Battle.Enemies[1645], 1, battle.EnemySlot(0))
 		other := enemyFighter(w, game.Battle.Enemies[1953], 140, battle.EnemySlot(1))
-		w.startBattleWith(e, []*battle.Fighter{baby, other}, nil, nil)
+		w.startBattleEncounter(e, []*battle.Fighter{baby, other}, nil, nil, area)
 		ft := e.fight
 		if ft == nil {
 			t.Error("could not start a native battle with the two original enemy definitions")
