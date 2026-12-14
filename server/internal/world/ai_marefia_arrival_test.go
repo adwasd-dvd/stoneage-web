@@ -2,6 +2,7 @@ package world
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -88,8 +89,18 @@ func TestResidentMarefiaArrival(t *testing.T) {
 					if level == 65 && w.countItem(e, 19688) != 3 {
 						t.Error("missing flowers")
 					}
-					if !strings.Contains(e.aiActor.history[len(e.aiActor.history)-1].Text, "上限升至") {
-						t.Error("missing cap result")
+					kind := "脚本结束"
+					if mode == "shared" {
+						kind = "辅助完成"
+					}
+					hits := 0
+					for _, h := range e.aiActor.history {
+						if h.Kind == kind && strings.Contains(h.Text, s.Title) && strings.Contains(h.Text, fmt.Sprintf("上限升至 %d 级", min(level+5, 79))) {
+							hits++
+						}
+					}
+					if hits != 1 {
+						t.Errorf("expected one cap result, got %d: %+v", hits, e.aiActor.history)
 					}
 				})
 				if !w.Flush(5 * time.Second) {
