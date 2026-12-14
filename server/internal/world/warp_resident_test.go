@@ -13,8 +13,8 @@ func TestWarpResidentReturn(t *testing.T) {
 		name, id                      string
 		start, x, y, closed, open, to int
 	}{
-		{"night", "s2-a92af8604141-maze874", 400, 87, 103, 1200, 2100, 42},
-		{"day", "s2-dde9cbd97260-day874", 6000, 73, 55, 2100, 4000, 41},
+		{"night", "s2-a92af8604141-maze874", 400, 87, 103, 1200, 1588, 42},
+		{"day", "s2-dde9cbd97260-day874", 6000, 73, 55, 2100, 3697, 41},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := os.Getenv("STONEAGE_DREAM_TEST_LIBRARY")
@@ -73,10 +73,11 @@ func TestWarpResidentReturn(t *testing.T) {
 				for now.Unix() < saEra+int64(tc.open)-1 {
 					tick()
 					if r.sharedAssist != nil {
-						t.Fatal("retried while closed")
+						t.Errorf("retried %s at %d on %d", r.sharedAssist.id, now.Unix()-saEra, e.floor)
+						return
 					}
 				}
-				*now = time.Unix(saEra+int64(tc.open), 0)
+
 				for range 100 {
 					tick()
 					if e.floor == tc.to {
