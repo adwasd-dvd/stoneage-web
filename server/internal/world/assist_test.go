@@ -501,3 +501,44 @@ func TestPlayerTrainingMountPauseRecovery(t *testing.T) {
 		}
 	})
 }
+
+func TestPlayerTrainingPartialMountRecovery(t *testing.T) {
+	w, _, game := setup(t)
+	id, battle, _, ride, _, _ := petSwapOwner(t, w, "ride-partial", proto.AssistConfig{})
+	w.ConfigureAssist(id, proto.AssistConfig{PetHP: 25, SeparateRideHP: true, RideHP: 60, Medicine: true})
+	w.Do(func() {
+		e := w.players[id]
+		e.char.HP, _ = w.maxHPMP(e)
+		task := &playerAssistTask{plan: activities.Plan{ID: "mount-partial", Title: "测试"}, state: "running"}
+		e.assistTask = task
+		setPetHP(w, e.pets.Pets[battle], 100)
+		p := e.pets.Pets[ride]
+		maxHP := w.petMaxHP(p)
+		p.HP = (maxHP*60 - 1) / 100
+		for i := range 12 {
+			e.inv[data.EquipSlots+i] = w.newItem(game.Items[1234])
+		}
+		if !w.checkPlayerTrainingVitals(e, true) || p.HP*100 < 60*maxHP || p.HP*100 >= 80*maxHP ||
+			task.state != "paused" || task.resume.rideHP != 80 || w.countItem(e, 1234) != 11 {
+			t.Errorf("after first heal hp=%d/%d state=%s resume=%+v", p.HP, maxHP, task.state, task.resume)
+			return
+		}
+		for range 11 {
+			if w.assistResumeMet(e, task.resume) {
+				break
+			}
+			if !w.tickFieldRecovery(e) {
+				t.Error("stopped before resume")
+				return
+			}
+		}
+		if p.HP*100 < 80*maxHP || w.tickFieldRecovery(e) {
+			t.Error("wrong recovery boundary")
+			return
+		}
+		w.advanceAssistTask(e, task)
+		if task.state != "running" {
+			t.Errorf("state after recovery: %s", task.state)
+		}
+	})
+}
