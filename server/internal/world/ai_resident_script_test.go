@@ -519,6 +519,15 @@ func TestResidentGoldCaptureAboveScriptHP(t *testing.T) {
 	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, fullHealth: true})
 }
 
+func TestResidentGoldCapturePetRetarget(t *testing.T) {
+	t.Run("ordinary", func(t *testing.T) {
+		testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, trainedPet: true})
+	})
+	t.Run("mercy", func(t *testing.T) {
+		testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, trainedPet: true, mercy: true})
+	})
+}
+
 func TestResidentGoldCaptureCounterKillsBaby(t *testing.T) {
 	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, continueRolls: true})
 }
@@ -566,6 +575,8 @@ type goldCaptureCase struct {
 	rolled        bool
 	continueRolls bool
 	fullHealth    bool
+	trainedPet    bool
+	mercy         bool
 	restoreRoom   bool
 	autonomous    bool
 	fillOnArrival bool
@@ -787,7 +798,21 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		}
 		var other *battle.Fighter
 		if scenario.rolled {
-			e.pets.Battle = -1
+			if scenario.trainedPet {
+				pet := w.petAt(e, e.pets.Battle)
+				if pet == nil {
+					t.Error("missing battle pet")
+					return
+				}
+				pet.VariableAI = 10000
+				if scenario.mercy {
+					pet.Skills[0] = 626
+				}
+				pet.Level, pet.Vital, pet.Str, pet.Dex = 80, 18000, 26000, 20000
+				pet.HP = w.petMaxHP(pet)
+			} else {
+				e.pets.Battle = -1
+			}
 			baby, other = rollGoldCaptureGroup(t, w, e, area, run.catchNames)
 			if baby == nil {
 				return
@@ -801,7 +826,15 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 			t.Error("could not start a native battle with the two original enemy definitions")
 			return
 		}
+		if scenario.trainedPet && (w.residentCaptureMercy(e, baby.Slot) != nil) != scenario.mercy {
+			t.Errorf("expected mercy availability %v before issuing commands", scenario.mercy)
+			return
+		}
 		w.aiBattleCommands(e)
+		if scenario.trainedPet && (ft.petCmd == nil || ft.petCmd.Kind != battle.Attack || ft.petCmd.Skill != nil || ft.petCmd.Target != other.Slot) {
+			t.Errorf("expected ordinary pet attack on adult, got %+v", ft.petCmd)
+			return
+		}
 		if ft.cmd == nil || ft.cmd.Kind != battle.Attack || ft.cmd.Target != other.Slot {
 			t.Errorf("the script must protect the baby while the adult is present, got %+v (baby %d HP, native rate %.1f)",
 				ft.cmd, baby.HP, battle.CaptureRate(ft.b.F[ft.slot], baby))
@@ -833,6 +866,16 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 					}
 					events = turn.Events
 				}
+			}
+			if scenario.trainedPet {
+				// The adult dies first. BATTLE_TargetAdjust redirects the queued pet attack.
+				if len(events) != 2 || events[0].Actor != ft.slot || events[0].Target != other.Slot || !events[0].Dead ||
+					events[1].Actor != ft.slot+5 || events[1].Target != baby.Slot || events[1].Kind != string(battle.Attack) ||
+					!events[1].Dead || baby.HP != 0 || e.fight != nil || run.huntCaught || e.pets.Pets != before || !w.hasItem(e, 20259) {
+					t.Errorf("expected pet retarget without capture: %+v", events)
+				}
+				checkGoldCaptureCredit(t, e, 0)
+				return
 			}
 			if len(events) < 3 || events[0].Actor != ft.slot || events[0].Kind != string(battle.Attack) || events[0].Target != other.Slot ||
 				!events[0].Dead || other.HP != 0 || events[1].Actor != baby.Slot || events[1].Kind != string(battle.Attack) || !w.hasItem(e, 20259) {
@@ -913,7 +956,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 	if n := w.Panics(); n != 0 {
 		t.Fatalf("world panics: %d", n)
 	}
-	if t.Failed() || scenario.continueRolls || scenario.fullHealth {
+	if t.Failed() || scenario.trainedPet || scenario.continueRolls || scenario.fullHealth {
 		return
 	}
 	if !w.Flush(8 * time.Second) {
