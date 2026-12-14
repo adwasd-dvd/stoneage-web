@@ -19,7 +19,24 @@ type reviewedAssistImport struct {
 
 const goldCaveAssistImportID = "assa-7d3e5e02c968"
 
+const northChinuiID = "assa-77996c3b5f30"
+
+// This transport ends at Chinui (42,75). The legacy client faces southwest
+// there without a dialogue or reply. The resident interpreter would instead
+// try to talk to an NPC on the empty tile. Keep source offsets for resumes.
+func normalizeChinuiArrival(p *activities.Script) {
+	if p.ID != northChinuiID || p.Category != "任务" || p.Unavailable != "" || p.Composite() || p.Goal != nil ||
+		fmt.Sprintf("%x", experienceSourceVersion(p)) != "b7cedced2170b177581a78d4255c2dd7c43b47befc3fad91fcb46c0113c93e41" {
+		return
+	}
+	p.Code[33] = nil // w 0 0 西南
+	p.Code[42] = nil // unreachable walkpos without coordinates after end
+	p.Category = "交通"
+	p.Purpose = "从北岛关卡步行至奇努伊村（42,75），到达后停止。"
+}
+
 var reviewedAssistImports = []reviewedAssistImport{
+	{id: northChinuiID, level: 1, targetFloor: 6000},
 	{id: "assa-045689aa0393", level: 1, targetFloor: 1300},
 	{id: "assa-92454cde2912", level: 1, targetFloor: 6000},
 	{id: goldCaveAssistImportID, level: 120, targetFloor: 60054, encounter: 875, ticket: 20148, ticketFloor: 7000},

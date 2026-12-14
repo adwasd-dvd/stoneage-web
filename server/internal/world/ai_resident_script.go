@@ -205,6 +205,9 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 		return 0, err
 	}
 	imported := len(programs)
+	for _, p := range programs {
+		normalizeChinuiArrival(p)
+	}
 	programs = w.stitchAssistScripts(programs)
 	w.assistPrograms = programs
 	w.loadImportedAssistRoutes(programs)
