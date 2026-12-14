@@ -506,8 +506,11 @@ func testResidentFreightSettlement(t *testing.T, scenario string) {
 		t.Fatal("missing recruit or failed to save after recruitment")
 	}
 	reload := func() (*World, *entity) {
+		// Placement rolls luck before the first post-reload decision.
 		t.Helper()
 		next := New(game, db, slog.Default(), 1)
+		next.rnd = rand.New(rand.NewPCG(47, 1))
+		next.now = func() time.Time { return time.Unix(saEra+7200, 0) }
 		t.Cleanup(func() {
 			if !next.Flush(8 * time.Second) {
 				t.Error("reloaded resident save did not flush")
