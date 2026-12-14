@@ -197,12 +197,14 @@ class ShutdownProcessTest(unittest.TestCase):
                 self.assertEqual(result.stderr.strip(), f"arm{early} exited rc=0")
 
     def test_both_arms_fail_shutdown(self):
-        result = self.run_monitor("17", "23")
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertEqual(result.stdout.splitlines(),
-                         ["exited arm0 17", "exited arm1 23"])
-        self.assertEqual(result.stderr.strip(),
-                         "arm0 exited rc=17, arm1 exited rc=23")
+        for monitor_rc in (None, 0):
+            with self.subTest(monitor_rc=monitor_rc):
+                result = self.run_monitor("17", "23", monitor_rc=monitor_rc)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(result.stdout.splitlines(),
+                                 ["exited arm0 17", "exited arm1 23"])
+                self.assertEqual(result.stderr.strip(),
+                                 "arm0 exited rc=17, arm1 exited rc=23")
 
     def test_monitor_exit_survives_both_shutdown_failures(self):
         result = self.run_monitor("17", "23", monitor_rc=41)
