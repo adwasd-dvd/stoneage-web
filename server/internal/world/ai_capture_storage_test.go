@@ -1,9 +1,10 @@
 package world
 
 import (
-	"sa/server/internal/activities"
 	"testing"
 	"time"
+
+	"sa/server/internal/activities"
 )
 
 func TestCaptureStorageTrip(t *testing.T) {
@@ -42,7 +43,6 @@ func TestCaptureStorageTrip(t *testing.T) {
 		e.char.Gold = 100000
 		slot := w.captureStorageSlot(e, p)
 		if slot != 4 {
-			t.Logf("eligibility protected=%t busy=%t floor=%d pet=%+v", w.residentPetSaleProtected(e, 4), e.busy(), e.floor, e.pets.Pets[4])
 			t.Errorf("expected slot 4, got %d; clerk=%v", slot, w.residentPetStorageClerk(e) != nil)
 			return
 		}
@@ -52,7 +52,11 @@ func TestCaptureStorageTrip(t *testing.T) {
 			t.Error("event pet selected")
 		}
 		pet.EventPet = false
-		if !w.beginCaptureStorage(e, p) {
+		p.Code = [][]string{{"waitmap", "100", "60"}, {"end"}}
+		if offer, _ := w.residentScriptOffer(e, residentDecisionState{Level: 50}); offer != p {
+			t.Error("selected capture route was not offered")
+		}
+		if !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: p.ID}) {
 			probe, pets := *e, *e.pets
 			pets.Pets[4] = nil
 			probe.pets = &pets
@@ -62,6 +66,9 @@ func TestCaptureStorageTrip(t *testing.T) {
 		for i := 0; i < 110 && r.captureStorage != nil; i++ {
 			*now = now.Add(time.Second)
 			w.stepCaptureStorage(e)
+		}
+		if r.script == nil || r.script.entryID != p.ID {
+			t.Errorf("goal lost at %d/%d: %s", e.x, e.y, e.aiActor.goal)
 		}
 		if r.captureStorage != nil || e.floor != 1000 || e.pets.free() != 4 || len(e.pets.Pool) != 1 || e.pets.Pool[0] != pet || e.char.Gold != 100000-petPoolCost(e) {
 			t.Errorf("trip=%v at %d/%d/%d gold=%d pool=%d goal=%s", r.captureStorage != nil, e.floor, e.x, e.y, e.char.Gold, len(e.pets.Pool), e.aiActor.goal)

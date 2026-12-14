@@ -19,7 +19,7 @@ type captureStorageTrip struct {
 func (w *World) captureStorageSlot(e *entity, p *activities.Script) int {
 	t, ok := arrivalFor(p)
 	r := e.aiActor.resident
-	if !ok || t.pet == "" || e.pets.free() >= 0 || !w.aiActors.adaptiveTraining || e.aiActor.owner != nil ||
+	if !ok || t.pet == "" || r.circuit == nil || e.pets.free() >= 0 || !w.aiActors.adaptiveTraining || e.aiActor.owner != nil ||
 		e.party != nil || e.bus != nil || e.busy() || r.returning || r.script != nil || r.sharedAssist != nil || e.assistTask != nil ||
 		residentHasFreight(e) || w.now().Before(r.nextBackupStorage) || poolFree(e) < 0 ||
 		(e.floor != r.circuit.villageFloor && e.floor != r.circuit.petShopFloor) ||
@@ -71,11 +71,13 @@ func (w *World) stepCaptureStorage(e *entity) bool {
 		return false
 	}
 	c := r.circuit
-	if !w.aiActors.adaptiveTraining || !w.now().Before(trip.until) || w.aiActors.scripts[trip.goal.ID] != trip.goal ||
+	if c == nil || !w.aiActors.adaptiveTraining || !w.now().Before(trip.until) || w.aiActors.scripts[trip.goal.ID] != trip.goal ||
 		e.aiActor.owner != nil || e.party != nil || e.bus != nil || e.busy() || r.script != nil || r.returning || residentHasFreight(e) ||
 		(e.floor != c.petShopFloor && e.floor != c.villageFloor) {
 		r.captureStorage = nil
-		r.nextBackupStorage = w.now().Add(5 * time.Minute)
+		if retry := w.now().Add(5 * time.Minute); retry.After(r.nextBackupStorage) {
+			r.nextBackupStorage = retry
+		}
 		return false
 	}
 	if e.pets.free() >= 0 {
@@ -83,8 +85,14 @@ func (w *World) stepCaptureStorage(e *entity) bool {
 			w.walkAIResident(e, c.leavePetShop[r.doorOffset])
 			return true
 		}
+		// Walk back to the selected entry before handing control back.
+		start, ok := w.residentScriptStart(e, trip.goal)
+		if ok && !start.reached(e.x, e.y) {
+			w.walkAIResident(e, start)
+			return true
+		}
 		r.captureStorage = nil
-		return w.runResidentScoredAction(e, residentBid{Goal: "script", Script: trip.goal.ID})
+		return ok && w.runResidentScoredAction(e, residentBid{Goal: "script", Script: trip.goal.ID})
 	}
 	slot := w.captureStorageSlot(e, trip.goal)
 	if slot < 0 || e.pets.Pets[slot] != trip.pet {
@@ -96,7 +104,9 @@ func (w *World) stepCaptureStorage(e *entity) bool {
 	stored, why := w.residentPetPoolStep(e, slot)
 	if why != "" {
 		r.captureStorage = nil
-		r.nextBackupStorage = w.now().Add(5 * time.Minute)
+		if retry := w.now().Add(5 * time.Minute); retry.After(r.nextBackupStorage) {
+			r.nextBackupStorage = retry
+		}
 		e.aiActor.goal = why
 		return false
 	}
