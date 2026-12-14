@@ -42,7 +42,9 @@ directory must be fresh. Keep the panic count and completion log after
 this block. A failed analyzer may emit partial JSON, so publish neither
 report until both analyzers succeed. Keep stderr for diagnosis. Roll back both outputs on a rename error.
 If cleanup fails, keep the original failure status and inspect stderr. Treat
-any remaining .part files as incomplete and use a fresh directory on retry.
+the whole report pair as invalid even if a final JSON file remains. For
+example, a failed second rename and rollback can leave a652.json alongside
+routes.json.part. Use a fresh directory on retry.
 Readers must wait for wrapper success because the two renames are separate.
 
 ```bash

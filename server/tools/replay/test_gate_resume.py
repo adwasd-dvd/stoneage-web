@@ -99,6 +99,7 @@ say() { echo "$*"; return 47; }
             ("publish a652", 29, False, False), ("publish routes", 31, False, False),
             ("publish a652", 29, True, False), ("publish routes", 31, True, False),
             ("a652", 17, False, True), ("routes652", 23, False, True),
+            ("publish routes", 31, False, True),
             ("none", 0, False, False),
         ):
             with self.subTest(failure=failure, log_error=log_error, cleanup_error=cleanup_error), \
@@ -129,8 +130,8 @@ rm() {
     command rm "$@"
 }
 """
-                elif failure == "publish a652":
-                    inject = """
+                if failure == "publish a652":
+                    inject += """
 mv() {
     echo "${!#}" >> attempts
     [[ -f run1/a652.json.part && -f run1/routes.json.part ]] || return 30
@@ -138,7 +139,7 @@ mv() {
 }
 """
                 elif failure == "publish routes":
-                    inject = """
+                    inject += """
 mv() {
     if [[ ${!#} == "$PWD/run1/routes.json" ]]; then
         [[ -f run1/a652.json && -f run1/routes.json.part ]] || return 32
@@ -171,10 +172,12 @@ trap cleanup EXIT
                 self.assertIn(f"wrapper finished rc={status}", result.stdout)
                 self.assertFalse(any(copy.exists() for copy in copies))
                 residual = []
+                rollback_failed = cleanup_error and failure == "publish routes"
                 if cleanup_error:
                     self.assertIn("part cleanup failed", result.stderr)
-                    residual.append(run / "a652.json.part")
-                    if failure == "routes652":
+                    if not rollback_failed:
+                        residual.append(run / "a652.json.part")
+                    if failure == "routes652" or rollback_failed:
                         residual.append(run / "routes.json.part")
                 self.assertCountEqual(run.glob("*.part"), residual)
                 self.assertEqual((root / "analysis-started").exists(), failure != "driver")
@@ -190,7 +193,11 @@ trap cleanup EXIT
                     else:
                         self.assertIn(message, result.stdout)
                     self.assertNotIn("all finished", result.stdout)
-                    self.assertEqual(list(run.glob("*.json")), [])
+                    expected = [run / "a652.json"] if rollback_failed else []
+                    self.assertEqual(list(run.glob("*.json")), expected)
+                    if rollback_failed:
+                        self.assertEqual(expected[0].read_text(), "a652\n")
+                        self.assertEqual((run / "routes.json.part").read_text(), "routes652\n")
                 else:
                     self.assertIn("all finished", result.stdout)
                     self.assertEqual((run / "a652.json").read_text(), "a652\n")
