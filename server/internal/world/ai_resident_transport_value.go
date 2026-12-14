@@ -57,6 +57,9 @@ func (w *World) residentTransportOpportunity(e *entity, p *activities.Script, st
 	}
 	best, reason, objective := 0.0, "", ""
 	for _, plan := range residentActivities {
+		if p.ID == officeWalkID && plan.ID != "lumberjack-office" {
+			continue
+		}
 		if nearby, ok := w.residentActivityStep(e, plan); ok && nearby.Blocked == "" && !e.eventDone(plan.Event) {
 			continue
 		}
@@ -85,12 +88,22 @@ func (w *World) residentTransportOpportunity(e *entity, p *activities.Script, st
 	return best, reason, objective
 }
 
+const officeWalkID = "s2-8a38ecfe2916-walk874"
+
 func verifiedVillageWalk(p *activities.Script, route *activities.NativeRoute) bool {
+	if p.ID == officeWalkID {
+		return route.Destination.Floor == 7024 && route.Destination.At == (activities.Point{16, 4}) &&
+			fmt.Sprintf("%x", experienceSourceVersion(p)) == "717de9b0f146e4fab5e1501ead22432a1101a2e8e19ba07136d9a028f8e48652"
+	}
 	digest, ok := replayedVillageWalks[p.ID]
 	return ok && p.Category == "交通" && p.StartFeather == 0 && p.Floor > 0 && route.Destination.Floor != p.Floor && !p.Composite() && residentTrialInstructions(p, true) && fmt.Sprintf("%x", experienceSourceVersion(p)) == digest
 }
 
 func (w *World) canStartVillageWalk(e *entity, p *activities.Script) bool {
+	if p.ID == officeWalkID {
+		d := w.importedAssistRoutes[p.ID]
+		return d.program == p && d.verifiedWalk && e.floor == p.Floor && e.party == nil && !e.eventDone(115) && !w.hasItem(e, 20198) && len(w.scriptShortfalls(e, p)) == 0
+	}
 	if p.Category != "交通" || p.Floor != e.floor {
 		return false
 	}

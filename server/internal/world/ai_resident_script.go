@@ -686,20 +686,24 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 	}
 	w.aiActors.activeScriptTrials--
 	if complete && run.travelQuest != "" && w.transportArrived(e, run.script) {
-		for _, plan := range residentActivities {
-			if plan.ID != run.travelQuest {
-				continue
-			}
-			if step, ok := w.residentActivityStep(e, plan); ok && step.Blocked == "" && (run.script.StartFeather > 0 || !e.eventDone(plan.Event) && w.walkQuestReady(e, plan, step)) {
-				state := w.residentDecisionState(e)
-				value := w.residentQuestOpportunity(e, plan, step, state)
-				ranking := &[13]residentBid{{Goal: "quest", Quest: plan.ID, Reason: value.reason, Rate: value.value}}
-				w.setResidentIntentRanking(e, "quest", "已抵达，继续"+plan.Title, ranking, &state)
-			}
-			break
-		}
+		w.resumeTravelObjective(e, run.travelQuest, run.script.StartFeather > 0)
 	}
 	w.saveAIActor(e)
+}
+
+func (w *World) resumeTravelObjective(e *entity, objective string, flight bool) {
+	for _, plan := range residentActivities {
+		if plan.ID != objective {
+			continue
+		}
+		if step, ok := w.residentActivityStep(e, plan); ok && step.Blocked == "" && (flight || !e.eventDone(plan.Event) && w.walkQuestReady(e, plan, step)) {
+			state := w.residentDecisionState(e)
+			value := w.residentQuestOpportunity(e, plan, step, state)
+			ranking := &[13]residentBid{{Goal: "quest", Quest: plan.ID, Reason: value.reason, Rate: value.value}}
+			w.setResidentIntentRanking(e, "quest", "已抵达，继续"+plan.Title, ranking, &state)
+		}
+		break
+	}
 }
 
 func (w *World) retryResidentScript(e *entity, reason, branch string) {

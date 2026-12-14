@@ -168,6 +168,11 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		return true
 	case assistTaskCompleted:
 		w.closeResidentSharedAssist(e.aiActor, run, "已完成")
+		if run.id == officeWalkID && residentSelectedBid(r.intent).Script == run.id {
+			if program := w.aiActors.scripts[run.id]; program != nil && w.transportArrived(e, program) {
+				w.resumeTravelObjective(e, "lumberjack-office", false)
+			}
+		}
 		return false
 	case assistTaskFailed:
 		w.closeResidentSharedAssist(e.aiActor, run, "未完成："+result.Detail)
