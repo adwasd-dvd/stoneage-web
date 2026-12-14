@@ -32,28 +32,28 @@ EventEnd
 EventNo:-1
 TYPE:MESSAGE
 EVENT:ENDEV=4&ENDEV=69&ENDEV=70&ITEM=19629,ENDEV=4&ENDEV=69&ENDEV=70&ITEM=19672,ENDEV=4&ENDEV=69&ENDEV=70&ITEM=19673,ENDEV=4&ENDEV=69&ENDEV=70&ITEM=19674,ENDEV=4&ENDEV=69&ENDEV=70&ITEM=19675
-NomalWindowMsg:你已经有一条灵石项链了，不要再跟我要了啦。\n戴了灵石项链，玛蕾菲雅也漂亮脆了呢！
+NomalWindowMsg:你已经有一条灵石项链了，不要再跟我要了啦。\n戴了灵石项链，玛蕾菲雅也漂亮多了呢！
 EventEnd
 
 #拒绝合成水灵项链
 EventNo:-1
 TYPE:MESSAGE
 EVENT:ENDEV=4&ENDEV=69&ENDEV=70&ITEM=19630,ENDEV=4&ENDEV=69&ENDEV=70&ITEM=19676,ENDEV=4&ENDEV=69&ENDEV=70&ITEM=19677,ENDEV=4&ENDEV=69&ENDEV=70&ITEM=19678,ENDEV=4&ENDEV=69&ENDEV=70&ITEM=19679
-NomalWindowMsg:你已经有一条灵石项链了，不要再跟我要了啦。\n戴了灵石项链，玛蕾菲雅也漂亮脆了呢！
+NomalWindowMsg:你已经有一条灵石项链了，不要再跟我要了啦。\n戴了灵石项链，玛蕾菲雅也漂亮多了呢！
 EventEnd
 
 #拒绝合成火灵项链
 EventNo:-1
 TYPE:MESSAGE
 EVENT:ENDEV=4&ENDEV=69&ENDEV=70&ITEM=19631,ENDEV=4&ENDEV=69&ENDEV=70&ITEM=19680,ENDEV=4&ENDEV=69&ENDEV=70&ITEM=19681,ENDEV=4&ENDEV=69&ENDEV=70&ITEM=19682,ENDEV=4&ENDEV=69&ENDEV=70&ITEM=19683
-NomalWindowMsg:你已经有一条灵石项链了，不要再跟我要了啦。\n戴了灵石项链，玛蕾菲雅也漂亮脆了呢！
+NomalWindowMsg:你已经有一条灵石项链了，不要再跟我要了啦。\n戴了灵石项链，玛蕾菲雅也漂亮多了呢！
 EventEnd
 
 #拒绝合成风灵项链
 EventNo:-1
 TYPE:MESSAGE
 EVENT:ENDEV=4&ENDEV=69&ENDEV=70&ITEM=19632,ENDEV=4&ENDEV=69&ENDEV=70&ITEM=19684,ENDEV=4&ENDEV=69&ENDEV=70&ITEM=19685,ENDEV=4&ENDEV=69&ENDEV=70&ITEM=19686,ENDEV=4&ENDEV=69&ENDEV=70&ITEM=19687
-NomalWindowMsg:你已经有一条灵石项链了，不要再跟我要了啦。\n戴了灵石项链，玛蕾菲雅也漂亮脆了呢！
+NomalWindowMsg:你已经有一条灵石项链了，不要再跟我要了啦。\n戴了灵石项链，玛蕾菲雅也漂亮多了呢！
 EventEnd
 
 #拿走地灵石，给随机五级的地灵项链

@@ -8,14 +8,14 @@
 EventNo:-1
 TYPE:MESSAGE
 EVENT:LV>0&ITEM=2772
-NomalWindowMsg:\n2000年前，看到这个世界即将崩检\n四大精灵为了秆毕这个危陜\n而降临到地上。
+NomalWindowMsg:\n2000年前，看到这个世界即将崩坏\n四大精灵为了解除这个危险\n而降临到地上。
 EventEnd
 
 EventNo:-1
 TYPE:MESSAGE
 EVENT:LV>0&ITEM!=2772
-NomalWindowMsg:\n2000年前，看到这个世界即将崩检\n四大精灵为了秆毕这个危陜\n而降临到地上。\n\n这就是你今天漃到的事的证据。
+NomalWindowMsg:\n2000年前，看到这个世界即将崩坏\n四大精灵为了解除这个危险\n而降临到地上。\n\n这就是你今天听到的事的证据。
 GetItem:2772
-ItemFullMsg: \n\n你身上东西太多了\所以装不下哦。
+ItemFullMsg: \n\n你身上东西太多了\n所以装不下哦。
 EventEnd
 
