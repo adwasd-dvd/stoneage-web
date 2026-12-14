@@ -109,10 +109,33 @@ func TestScript2ManualGateJourney(t *testing.T) {
 					t.Error("manual handoff checkpoint missing")
 					return
 				}
+				checkPaused := func() bool {
+					drive()
+					if task.training.step != cursor || task.state != "paused" || !strings.Contains(task.detail, g.name) ||
+						e.floor != g.floor || (activities.Point{e.x, e.y}) != g.from || e.window != nil || e.char.Gold != gold {
+						t.Errorf("premature resume: step %d, %d %d,%d %s %s", task.training.step, e.floor, e.x, e.y, task.state, task.detail)
+						return false
+					}
+					return true
+				}
 				w.resumePlayerAssistTask(e, task, "继续")
-				drive()
-				if task.training.step != cursor || task.state != "paused" {
-					t.Error("premature resume")
+				if !checkPaused() {
+					return
+				}
+				// Restoring at the NPC must not count as crossing, even on the same map.
+				e.assistTask = nil
+				e.assistOffer = cp
+				w.resumeAssistCheckpoint(e)
+				task = e.assistTask
+				if task == nil || !task.training.strictOrder || task.training.step != cursor {
+					t.Error("checkpoint did not restore before crossing")
+					return
+				}
+				if !checkPaused() {
+					return
+				}
+				w.resumePlayerAssistTask(e, task, "继续")
+				if !checkPaused() {
 					return
 				}
 				var npc *entity
