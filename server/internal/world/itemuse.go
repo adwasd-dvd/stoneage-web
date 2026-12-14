@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -138,11 +137,12 @@ func (w *World) itemUse(e *entity, slot, target int) {
 		w.useProfessionPercent(e, slot, def.Argument)
 	case "ITEM_useMic":
 		mode := "ON"
-		if e.microphone != nil && slices.Contains(e.inv[:], e.microphone) {
-			e.microphone = nil
+		w.checkMicrophone(e)
+		if e.microphone != 0 {
+			e.microphone = 0
 			mode = "OFF"
 		} else {
-			e.microphone = e.inv[slot]
+			e.microphone = def.ID
 		}
 		w.sysMsg(e, "将麦克风设定为"+mode+"。", colorWhite)
 	case "ITEM_AddPRSkillPoint":

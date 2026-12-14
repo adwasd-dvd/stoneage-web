@@ -1,9 +1,10 @@
 package world
 
 import (
-	"sa/server/internal/proto"
 	"strings"
 	"testing"
+
+	"sa/server/internal/proto"
 )
 
 func TestHandheldMicrophone(t *testing.T) {
@@ -42,6 +43,24 @@ func TestHandheldMicrophone(t *testing.T) {
 		}
 	}
 	use(slot, "ON")
+	peer := int(b.ID)
+	w.Do(func() {
+		e, o := w.players[id], w.players[peer]
+		e.char.Gold = 20
+		o.x, o.y = e.x+MOVE[e.dir][0], e.y+MOVE[e.dir][1]
+	})
+	w.SetFlags(peer, fsParty|fsTrade)
+	w.Trade(id, "request", 0, 0)
+	w.Trade(id, "gold", 0, 10)
+	for _, step := range []string{"lock", "ok"} {
+		w.Trade(id, step, 0, 0)
+		w.Trade(peer, step, 0, 0)
+	}
+	w.Do(func() {
+		if w.players[id].char.Gold != 10 {
+			t.Error("gold trade did not complete")
+		}
+	})
 	check(15, false, 1)
 	check(16, false, 0)
 	use(slot, "OFF")
@@ -51,7 +70,7 @@ func TestHandheldMicrophone(t *testing.T) {
 	w.ItemDrop(id, slot)
 	w.Do(func() {
 		e := w.players[id]
-		if e.microphone != nil || e.inv[slot] != nil {
+		if e.microphone != 0 || e.inv[slot] != nil {
 			t.Error("drop did not disable microphone")
 		}
 	})
@@ -67,7 +86,7 @@ func TestHandheldMicrophone(t *testing.T) {
 	}
 	w.Enter(saved, cl)
 	w.Do(func() {
-		if w.players[id].microphone != nil {
+		if w.players[id].microphone != 0 {
 			t.Error("microphone state survived logout")
 		}
 	})

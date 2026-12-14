@@ -152,7 +152,7 @@ func (w *World) dropWithReceipt(e *entity, slot int, checked bool) {
 	}
 	take := func() *Item {
 		if def.UseFunc == "ITEM_useMic" {
-			e.microphone = nil
+			e.microphone = 0
 		} // ITEM_dropMic, only on successful removal
 		if checked {
 			if e.dropCounts == nil {
