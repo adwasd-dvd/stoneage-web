@@ -64,7 +64,7 @@ func testClientTransportAndDayPhase(t *testing.T, dir string) {
 		version = revision[1]
 	}
 	for path, want := range map[string][]string{
-		"/dist/main.js":       {`app.net?.send({ t: "BattleDone", seq: end?.seq ?? 0 });`, "app.net.send({ t: \"CharEnter\", id });\n    app.net.send({ t: \"BattleDoneSupport\" });", "dayClock: () => {", "Math.ceil((next - hour) * SA_DAY / 1024)", "field.js?v=" + version, "fieldpanel.js?v=" + version},
+		"/dist/main.js":       {autoMeatCleanup, `app.net?.send({ t: "BattleDone", seq: end?.seq ?? 0 });`, "app.net.send({ t: \"CharEnter\", id });\n    app.net.send({ t: \"BattleDoneSupport\" });", "dayClock: () => {", "Math.ceil((next - hour) * SA_DAY / 1024)", "field.js?v=" + version, "fieldpanel.js?v=" + version},
 		"/dist/fieldpanel.js": {"h.party(!inParty)", `"白昼", "日落", "夜晚", "日出"`, "RX + 81, 5, RX + 131, 37", "leftPanelWidth = 204"},
 		"/dist/field.js":      {"actor.transport = !!obj.transport", "field-upstream.js?v=" + version},
 		"/dist/battle.js": {"else this.openPetMenu(now, this.myPet())", "this.menuAt = 0; this.petMenuAt = 0", "aismart.js?v=" + version,
@@ -135,5 +135,35 @@ func TestPatchBattleDoneSendsAfterPostBattleCleanup(t *testing.T) {
 	other := []byte("export const ready = true;")
 	if string(patchBattleDone(other)) != string(other) {
 		t.Fatal("a client without the finish hook must be served unchanged")
+	}
+}
+
+func TestAutoMeatCleanup(t *testing.T) {
+	script := `
+const assert = require("node:assert/strict");
+const MOVE = [[-1,1],[-1,0],[-1,-1],[0,-1],[1,-1],[1,0],[1,1],[0,1]];
+const field = { self:{x:1,y:1}, width:3, height:3, walk:Array(9).fill(2), actors:new Map() };
+const inventory = {items:[{slot:8,image:24000},{slot:9,image:24045},
+  ...Array.from({length:44}, (_,i)=>({slot:i+10,image:24044}))]};
+function cleanup() {
+  const sent = [];
+  const app = {net:{send:m=>sent.push(m.slot)}};
+  ` + autoMeatCleanup + `
+  return sent;
+}
+assert.deepEqual(cleanup(), [10,11,12,13,14,15,16,17]);
+MOVE.forEach(([dx,dy],i)=>field.actors.set(i,{x:1+dx,y:1+dy,kind:i%2?"gold":"item"}));
+assert.deepEqual(cleanup(), []);
+field.actors.clear();
+field.walk = [0,1,1,2,2,3,1,1,1];
+field.actors.set(0,{x:0,y:1,kind:"pet"});
+assert.deepEqual(cleanup(), [10,11]);
+field.self = {x:0,y:0};
+assert.deepEqual(cleanup(), [10,11]);
+field.self = null;
+assert.deepEqual(cleanup(), []);
+`
+	if out, err := exec.Command("node", "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("auto meat: %v\\n%s", err, out)
 	}
 }

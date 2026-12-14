@@ -221,6 +221,30 @@ func replaceClientScript(src []byte, changes ...string) []byte {
 	return src
 }
 
+// Match dropTile(false, "item", "gold") using the visible map. Unknown
+// tiles wait for the next battle. The server still decides each placement.
+const autoMeatCleanup = `const self = field?.self;
+            if (self) {
+              const occupied = new Set();
+              for (const a of field.actors.values()) {
+                if (a.kind === "item" || a.kind === "gold") occupied.add(a.y * field.width + a.x);
+              }
+              let free = 0;
+              for (const [dx, dy] of MOVE) {
+                const x = self.x + dx, y = self.y + dy;
+                if (x < 0 || y < 0 || x >= field.width || y >= field.height) continue;
+                const i = y * field.width + x;
+                if (field.walk[i] >= 2 && !occupied.has(i)) free++;
+              }
+              for (const it of inventory.items) {
+                if (!free) break;
+                if (it.slot >= 9 && it.image >= 24000 && it.image <= 24044) {
+                  app.net?.send({ t: "ItemDrop", slot: it.slot });
+                  free--;
+                }
+              }
+            }`
+
 // patchBattleDone sends BattleDone when the client leaves the battle screen,
 // like the original client's lssproto_EO_send: after the switch back to the
 // field and before the result window and the "得到经验" chat line, as in the
@@ -236,6 +260,10 @@ func patchBattleDone(main []byte) []byte {
 			"          app.net?.send({ t: \"BattleDone\", seq: end?.seq ?? 0 }); // EO: after the post-battle cleanup requests, before the result\n")
 	if patched == nil {
 		return main
+	}
+	if limited := replaceClientScript(patched,
+		`for (const it of inventory.items) if (it.slot >= 9 && it.image >= 24000 && it.image <= 24044) app.net?.send({ t: "ItemDrop", slot: it.slot });`, autoMeatCleanup); limited != nil {
+		patched = limited
 	}
 	// Announce support before the first settlement of this connection.
 	if hello := replaceClientScript(patched, `    app.net.send({ t: "CharEnter", id });`,
