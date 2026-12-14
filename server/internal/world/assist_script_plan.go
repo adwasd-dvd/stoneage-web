@@ -177,7 +177,7 @@ func (w *World) assistGoalMatches(query string) []string {
 		if strings.EqualFold(p.ID, query) {
 			return []string{p.ID}
 		}
-		if strings.EqualFold(p.Title, query) {
+		if strings.EqualFold(p.Title, query) || strings.EqualFold(sceneryTitle(p), query) {
 			exact = append(exact, p.ID)
 			continue
 		}

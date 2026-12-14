@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/data"
 )
 
@@ -65,11 +66,30 @@ func sceneryLevel(id string) int {
 	}
 }
 
+func sceneryTitle(p *activities.Script) string {
+	if sceneryLevel(p.ID) != 0 && !strings.HasPrefix(p.Title, "MM · ") {
+		return "MM · " + p.Title + " · 到景点"
+	}
+	return p.Title
+}
+
+// A player's chain ending with a sightseeing route still hands the pet back
+// to the player. Other stops and explicit training goals keep their own end.
+func sceneryEndLevel(p *activities.Script) int {
+	if p.Goal != nil {
+		return 0
+	}
+	if n := len(p.Segments); n > 0 {
+		return sceneryLevel(p.Segments[n-1])
+	}
+	return sceneryLevel(p.ID)
+}
+
 func (w *World) sceneryHandoff(d residentTrainingDestination) string {
 	if d.program == nil {
 		return ""
 	}
-	level := sceneryLevel(d.program.ID)
+	level := sceneryEndLevel(d.program)
 	if level == 0 {
 		return ""
 	}
