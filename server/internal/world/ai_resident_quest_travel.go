@@ -71,6 +71,9 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 		if w.residentQuestFeatherCount(e, wanted) >= required[floor] {
 			continue
 		}
+		if w.holdHeroEntryFare(e, plan, wanted) {
+			return residentQuestFare{}, false
+		}
 		offer := w.residentFeatherOffer(e, e.floor, wanted, budget-quote.cost)
 		if offer.shop == nil {
 			// Sold here but not affordable: earning the fare becomes the

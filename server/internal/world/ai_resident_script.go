@@ -351,6 +351,11 @@ func (w *World) stepResidentScript(e *entity) bool {
 			useful = useful || len(outcome.Pets) > 0 || len(outcome.ItemIDs) > 0 ||
 				outcome.StoredPets > 0 || outcome.Levels > 0 || outcome.XP > 0 || outcome.Gold > 0
 		}
+		if run.entryID == residentHeroIslandEntryScript.ID {
+			// Entering the island keeps the shell and sets no quest bit.
+			plan, ok := playerAssistPlan("quest:hero-island-entry")
+			useful = ok && e.floor != run.entryFloor && plan.CompletionFloor > 0 && w.nativeActivityComplete(e, plan)
+		}
 		if run.entryID == residentForageScript.ID {
 			useful = outcome.Gold > 0
 		}
@@ -631,6 +636,11 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 		travel := residentScriptIsTransport(run.script)
 		useful = outcome.XP > 0 || outcome.Levels > 0 || outcome.Rebirths > 0 || outcome.Gold > 0 || len(outcome.Pets) > 0 ||
 			len(outcome.ItemIDs) > 0 || outcome.StoredPets > 0 || outcome.QuestChanged || travel && e.floor != run.entryFloor
+		if run.entryID == residentHeroIslandEntryScript.ID {
+			// Entering the island keeps the shell and sets no quest bit.
+			plan, ok := playerAssistPlan("quest:hero-island-entry")
+			useful = ok && e.floor != run.entryFloor && plan.CompletionFloor > 0 && w.nativeActivityComplete(e, plan)
+		}
 		if run.entryID == residentForageScript.ID {
 			useful = outcome.Gold > 0
 		}
