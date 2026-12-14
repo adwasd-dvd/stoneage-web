@@ -99,6 +99,7 @@ say() { echo "$*"; return 47; }
             ("publish a652", 29, False, None), ("publish routes", 31, False, None),
             ("publish a652", 29, True, None), ("publish routes", 31, True, None),
             ("a652", 17, False, "all"), ("routes652", 23, False, "all"),
+            ("publish a652", 29, False, "all"),
             ("publish routes", 31, False, "all"),
             ("publish routes", 31, False, "a652.json"),
             ("publish routes", 31, False, "routes.json.part"),
@@ -184,7 +185,9 @@ trap cleanup EXIT
                     self.assertIn("part cleanup failed", result.stderr)
                     if not rollback_failed:
                         residual.append(run / "a652.json.part")
-                    if failure == "routes652" or (rollback_failed and cleanup_failure != "a652.json"):
+                    if failure in ("routes652", "publish a652") or (
+                        rollback_failed and cleanup_failure != "a652.json"
+                    ):
                         residual.append(run / "routes.json.part")
                 self.assertCountEqual(run.glob("*.part"), residual)
                 self.assertEqual((root / "analysis-started").exists(), failure != "driver")
@@ -206,7 +209,9 @@ trap cleanup EXIT
                     self.assertEqual(list(run.glob("*.json")), expected)
                     if expected:
                         self.assertEqual(expected[0].read_text(), "a652\n")
-                    if rollback_failed and residual:
+                    if failure == "publish a652" and cleanup_failure:
+                        self.assertEqual((run / "a652.json.part").read_text(), "a652\n")
+                    if (rollback_failed or failure == "publish a652") and residual:
                         self.assertEqual((run / "routes.json.part").read_text(), "routes652\n")
                 else:
                     self.assertIn("all finished", result.stdout)
