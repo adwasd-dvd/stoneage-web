@@ -99,6 +99,7 @@ type entity struct {
 	worldSentAt          time.Time    // 上次在世界频道说话（CHAR_WORKWORLDSENDTIME）
 	chatTokens           float64      // 说话的令牌桶（chatBurst 满、每秒回 chatPerSecond），刷屏的句子直接丢掉
 	chatAt               time.Time
+	chikulaHP, chikulaMP int // session-only, mutually exclusive
 	microphone           int // WORKFLG_MICMODE, session only
 	nextResidentReply    time.Time
 	residentConversation nearbyResidentConversation

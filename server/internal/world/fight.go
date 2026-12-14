@@ -880,6 +880,9 @@ func (w *World) afterMemberTurn(e *entity, ev []battle.Event) {
 						if x.ConsumeAll {
 							count = it.count()
 						}
+						if def != nil && def.UseFunc == "ITEM_ChikulaStone" {
+							w.activateChikulaStone(e, def.Argument)
+						}
 						w.recordResidentTrainingSupply(e, def, count, ft.room.practiceArea)
 						if it.Pile = it.count() - 1; it.Pile <= 0 || x.ConsumeAll {
 							e.inv[ft.cmd.ItemSlot] = nil
