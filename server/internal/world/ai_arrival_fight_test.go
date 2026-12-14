@@ -80,3 +80,52 @@ func TestResidentArrivalCombat(t *testing.T) {
 		}
 	})
 }
+
+// Inject the battle result to isolate settlement from capture probability.
+func TestArrivalCaptureCredit(t *testing.T) {
+	for _, tc := range []struct {
+		name                       string
+		level                      int
+		wrongTarget, full, success bool
+		wantAttempts, wantAdded    int
+		wantDone                   bool
+	}{
+		{"other species", 1, true, false, true, 0, 1, false},
+		{"older pet", 2, false, false, true, 0, 1, false},
+		{"failed attempt", 1, false, false, false, 1, 0, false},
+		{"full bag", 1, false, true, true, 1, 0, false},
+		{"target acquired", 1, false, false, true, 1, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, game := setup(t)
+			w.Do(func() {
+				e, _, program := ledgerResident(t, w, "on")
+				w.startResidentScript(e, program)
+				run := e.aiActor.resident.script
+				foe := enemyFighter(w, game.Battle.Enemies[983], tc.level, battle.EnemySlot(0))
+				run.arrival = &arrivalJob{arrivalTarget: arrivalTarget{pet: foe.Name}}
+				if tc.wrongTarget {
+					run.arrival.pet = "different"
+				}
+				run.patrolEncounter = game.Battle.AreaAt(e.floor, e.x, e.y)
+				w.startBattleEncounter(e, []*battle.Fighter{foe}, nil, nil, run.patrolEncounter)
+				if e.fight == nil {
+					t.Error("encounter did not start")
+					return
+				}
+				if tc.full {
+					for e.pets.freeCount() > 0 {
+						w.addPet(e, &Pet{})
+					}
+				}
+				before := e.pets.freeCount()
+				w.afterTurn(e, []battle.Event{{Kind: battle.Capture, Actor: e.fight.slot, Target: foe.Slot, OK: tc.success}})
+				added := before - e.pets.freeCount()
+				done := run.arrival.done(w, e, run)
+				if run.huntAttempts != tc.wantAttempts || added != tc.wantAdded || done != tc.wantDone {
+					t.Errorf("attempts=%d added=%d done=%t, want %d %d %t", run.huntAttempts, added, done, tc.wantAttempts, tc.wantAdded, tc.wantDone)
+				}
+			})
+		})
+	}
+}
