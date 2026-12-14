@@ -143,7 +143,7 @@ class MonitorPairTest(unittest.TestCase):
         self.assert_reaped()
 
 
-def run_monitored_child(*modes):
+def run_monitored_child(*modes, monitor_rc=None):
     child = """
 import signal
 import sys
@@ -173,13 +173,15 @@ signal.pause()
                     os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOWAIT)
                 elif proc.stdout.readline() != "ready\n":
                     raise RuntimeError("child failed to start")
+            if monitor_rc is not None:
+                raise SystemExit(monitor_rc)
 
 
 class ShutdownProcessTest(unittest.TestCase):
-    def run_monitor(self, *modes):
+    def run_monitor(self, *modes, monitor_rc=None):
         # Run the monitor in its own interpreter to check its shell exit code.
         driver = ("import sys; from test_paired_exit import run_monitored_child; "
-                  "run_monitored_child(*sys.argv[1:])")
+                  f"run_monitored_child(*sys.argv[1:], monitor_rc={monitor_rc!r})")
         return subprocess.run(
             [sys.executable, "-B", "-c", driver, *modes],
             cwd=Path(__file__).resolve().parent,
@@ -201,6 +203,12 @@ class ShutdownProcessTest(unittest.TestCase):
                          ["exited arm0 17", "exited arm1 23"])
         self.assertEqual(result.stderr.strip(),
                          "arm0 exited rc=17, arm1 exited rc=23")
+
+    def test_monitor_exit_survives_both_shutdown_failures(self):
+        result = self.run_monitor("17", "23", monitor_rc=41)
+        self.assertEqual(result.returncode, 41, result.stderr)
+        self.assertEqual(result.stdout.splitlines(),
+                         ["exited arm0 17", "exited arm1 23"])
 
     def test_shutdown_status(self):
         for mode, arm_rc, status in (("0", 0, 0), ("default", -signal.SIGINT, 0),
