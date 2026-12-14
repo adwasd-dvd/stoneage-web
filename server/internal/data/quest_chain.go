@@ -17,9 +17,17 @@ type questChainNPC struct {
 	name        string
 }
 
-// questChainNPCs are reference-pack NPCs that hand out an item a live NPC asks
-// for. The running pack places the asking NPC but not the giver (#542).
+// Only restore the audited quest sources and handoffs (#542, #767).
 var questChainNPCs = []questChainNPC{
+	{"sa70/dance/dance.create", 1000, 63, 43, "莉儿"},
+	{"sa60/mouse/mouse.create", 3000, 63, 101, "帕尔多"},
+	{"sa60/mouse/mouse.create", 3000, 119, 93, "偷吃的老鼠"},
+	{"sa70/wish/wish.create", 6000, 54, 76, "盖洛比"},
+	{"sa70/apple/apple.create", 3100, 61, 45, "小泽"},
+	{"sa70/apple/apple.create", 200, 488, 524, "爱吃苹果的女孩"},
+	{"sa70/sleep/sleep.create", 1200, 50, 31, "猎宠者"},
+	{"sa70/weapon/weapon.create", 3200, 45, 44, "莫非"},
+	{"eden3/lumberjack/lumberjack.create", 7450, 62, 27, "弗斯温蒂"},
 	// 伊甸环岛 EOT：E-5 给 1489，E-6..E-8、E-10 换下一颗通过证明石，E-9、E-11 和终点要前一颗。
 	{"sa50/eot/oev2.create", 7300, 49, 111, "检查员(E-6)"},
 	{"sa50/eot/oev2.create", 7301, 79, 65, "检查人员(E-7)"},
@@ -46,6 +54,8 @@ var questChainNPCs = []questChainNPC{
 // questChainBig5NPCs are givers whose reference files are written in Big5
 // traditional Chinese; they are read through big5Simplified.
 var questChainBig5NPCs = []questChainNPC{
+	{"sa70/feast/feast.create", 4000, 96, 62, "赛尔"},
+	{"sa70/feast/feast.create", 200, 60, 443, "卡莉"},
 	// 断掉的钥匙 1837：皮洛给，造斧专家哈恩修成 1838，皮洛再拿它换 1839。
 	{"sa70/coin/coin.create", 3300, 65, 68, "皮洛"},
 	// 哈尔利的委托信 1982：萨姆吉尔的医生给爱困草 1983，咍罗山的医生磨成药粉 1984，哈尔利收下两样给 1985。
@@ -57,7 +67,8 @@ var questChainBig5NPCs = []questChainNPC{
 var big5Simplify = func() *strings.Replacer {
 	pairs := []rune("來来個个們们別别動动務务啟启嗎吗囉啰實实將将專专對对師师帶带幫帮應应擔担斷断時时書书會会東东樣样沒没減减滿满為为" +
 		"煩烦爾尔獸兽產产發发給给經经聽听薩萨藥药虛虚術术裡里製制覺觉託托試试話话該该說说請请謝谢買买趕赶這这過过還还醫医錀钥錢钱鍛锻" +
-		"鎖锁鑰钥長长門门開开順顺頓顿飯饭餓饿麼么點点")
+		"鎖锁鑰钥長长門门開开順顺頓顿飯饭餓饿麼么點点" +
+		"剛刚問问嚇吓報报壞坏張张後后從从擊击擾扰殼壳氣气無无牠它現现紀纪膽胆萬万補补裝装證证護护變变貝贝賣卖質质賽赛較较辦办進进錯错間间陣阵隻只願愿類类齒齿")
 	var args []string
 	for i := 0; i+1 < len(pairs); i += 2 {
 		args = append(args, string(pairs[i]), string(pairs[i+1]))
@@ -115,7 +126,12 @@ func (g *Game) RestoreQuestChainSources(dir string) (int, error) {
 		return 0, err
 	}
 	templates := loadTemplates(npcDir)
+	loaded := make(map[string]bool)
 	for _, want := range questChainBig5NPCs {
+		if loaded[want.source] {
+			continue
+		}
+		loaded[want.source] = true
 		more, err := loadBig5NPCs(npcDir, want.source, templates)
 		if err != nil {
 			return 0, err
