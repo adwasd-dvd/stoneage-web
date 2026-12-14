@@ -228,6 +228,7 @@ const (
 	noFurtherDisconnect flightDisconnect = iota
 	beforeFlightConfirmation
 	afterFlightConfirmation
+	missingAfterFlightConfirmation
 )
 
 func TestHeroCampaignWaterStoneRelog(t *testing.T) {
@@ -235,6 +236,7 @@ func TestHeroCampaignWaterStoneRelog(t *testing.T) {
 	t.Run("wrong village", func(t *testing.T) { testWaterStoneRelog(t, true, noFurtherDisconnect) })
 	t.Run("disconnect before flight confirmation", func(t *testing.T) { testWaterStoneRelog(t, true, beforeFlightConfirmation) })
 	t.Run("disconnect after confirmation before flight", func(t *testing.T) { testWaterStoneRelog(t, true, afterFlightConfirmation) })
+	t.Run("feather lost after confirmation before logout", func(t *testing.T) { testWaterStoneRelog(t, true, missingAfterFlightConfirmation) })
 }
 
 func testWaterStoneRelog(t *testing.T, wrongVillage bool, disconnect flightDisconnect) {
@@ -282,6 +284,7 @@ func testWaterStoneRelog(t *testing.T, wrongVillage bool, disconnect flightDisco
 		}
 	}
 	var task *playerAssistTask
+	var replacementSlot int
 	resume := proto.AssistTaskControl{Action: "resume_checkpoint"}
 	for login := 1; ; login++ {
 		<-w.Leave(id, client)
@@ -305,9 +308,8 @@ func testWaterStoneRelog(t *testing.T, wrongVillage bool, disconnect flightDisco
 				t.Fatalf("missing campaign offer at step %d", step)
 			}
 		}
-		// Only the first return needs a replacement feather. On the next
-		// login the player must still confirm before spending it.
-		if login == 1 {
+		// A missing feather must block even a previously authorized flight.
+		if login == 1 || disconnect == missingAfterFlightConfirmation {
 			w.Do(func() { checkWrongFeather(w.players[id]) })
 			w.AssistTaskControl(id, resume)
 			w.Do(func() {
@@ -318,7 +320,10 @@ func testWaterStoneRelog(t *testing.T, wrongVillage bool, disconnect flightDisco
 					return
 				}
 				checkWrongFeather(e)
-				w.addItem(e.inv, w.newItem(samugirTestFeather(t, game)))
+				replacementSlot = w.addItem(e.inv, w.newItem(samugirTestFeather(t, game)))
+				if replacementSlot < 0 {
+					t.Error("no slot for replacement feather")
+				}
 				e.char.Items = e.inv.String()
 			})
 			if t.Failed() {
@@ -355,8 +360,16 @@ func testWaterStoneRelog(t *testing.T, wrongVillage bool, disconnect flightDisco
 		}
 		// A confirmation on resume belongs to this run. The checkpoint
 		// stores the original start command, which did not authorize travel.
-		if disconnect == afterFlightConfirmation {
+		if disconnect == afterFlightConfirmation || disconnect == missingAfterFlightConfirmation {
 			authorizeWaterStoneFlight(t, w, id, task)
+		}
+		if disconnect == missingAfterFlightConfirmation {
+			w.Do(func() {
+				e := w.players[id]
+				// Simulate losing the replacement before the next execution tick.
+				e.inv[replacementSlot] = nil
+				e.char.Items = e.inv.String()
+			})
 		}
 	}
 	confirmWaterStoneFlight(t, w, id, task)
