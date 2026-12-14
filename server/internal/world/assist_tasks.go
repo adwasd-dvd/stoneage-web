@@ -972,6 +972,16 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 }
 
 func (w *World) playerAssistUnavailable(e *entity, plan activities.Plan) string {
+	if strings.HasPrefix(plan.ID, "dream-deliver-") {
+		switch {
+		case !e.eventNow(plan.Event):
+			return "请先向村中的老人领取先见之光，再选择对应次数的送信任务"
+		case !w.hasItem(e, 2603):
+			return "缺少先见之光，请先找村中的老人"
+		default:
+			return "请先运行夜间洞口到守卫的带路。战胜后可在仙人一侧继续交付"
+		}
+	}
 	if plan.ID == "dream-light" {
 		switch {
 		case !e.eventDone(4):
