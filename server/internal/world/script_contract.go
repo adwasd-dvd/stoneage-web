@@ -70,7 +70,7 @@ func (w *World) scriptShortfalls(e *entity, p *activities.Script) []scriptShortf
 		out = append(out, scriptShortfall{Kind: shortfallStart, Reason: assistReasonPath, Need: floor,
 			Detail: "请先到起点地图「" + w.assistFloorName(floor) + "」"})
 	}
-	return append(out, w.contractShortfalls(e, p.Requirements())...)
+	return append(out, w.contractShortfalls(e, departureRequirements(e, p))...)
 }
 
 // contractShortfalls lists every unmet requirement, each with a structured

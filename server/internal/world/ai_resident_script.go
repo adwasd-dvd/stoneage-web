@@ -584,7 +584,7 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 					}
 					return "居民还没有目的地的羽毛，或留足补给后买不起。"
 				}
-				if missing := w.contractShortfalls(e, program.Requirements()); len(missing) > 0 {
+				if missing := w.contractShortfalls(e, departureRequirements(e, program)); len(missing) > 0 {
 					return "居民需要先准备：" + describeShortfalls(missing) + "。"
 				}
 				w.startResidentScript(e, program)
@@ -593,7 +593,7 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 		}
 		return "居民尚未到达脚本所需地图。"
 	}
-	if missing := w.contractShortfalls(e, program.Requirements()); len(missing) > 0 {
+	if missing := w.contractShortfalls(e, departureRequirements(e, program)); len(missing) > 0 {
 		return "居民需要先准备：" + describeShortfalls(missing) + "。"
 	}
 	w.startResidentScript(e, program)

@@ -25,8 +25,11 @@ type residentDeferredHunt struct {
 	Until                         time.Time
 }
 
+const goldCaptureScriptID = "assa-e52e9359865f"
+
 func residentCaptureMinimumSlots(r *aiResident) int {
-	if r.script != nil && r.script.entryID == residentCaptureScript.ID {
+	if run := r.script; run != nil && (run.entryID == residentCaptureScript.ID ||
+		run.entryID == goldCaptureScriptID && run.catch && run.catchNames == "斑尼迪克" && run.catchLevel == 1) {
 		return 1
 	}
 	return 2
