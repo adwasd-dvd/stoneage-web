@@ -95,6 +95,7 @@ say() { echo "$*"; return 47; }
         for failure, status, log_error in (
             ("driver", 37, False), ("driver", 37, True),
             ("a652", 17, False), ("routes652", 23, False),
+            ("a652", 17, True), ("routes652", 23, True),
             ("publish a652", 29, False), ("publish routes", 31, False),
             ("publish a652", 29, True), ("publish routes", 31, True),
             ("none", 0, False),
