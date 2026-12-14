@@ -64,16 +64,19 @@ func TestWarpResidentReturn(t *testing.T) {
 				}
 				var finish assistRoutePoint
 				var unchanged bool
+				w.aiActors.nextTick = *now
 				tick := func() {
 					*now = now.Add(time.Second)
 					e.stepTokens = StepBurst
+					w.tickAIActors()
+					w.tickConfiguredFieldRecovery()
 					w.tickPlayerAssistTasks()
+					w.tickHumanStayEncounters()
 					// The next resident decision can move off the destination on this same tick.
 					if run.task.state == "done" && r.sharedAssist == run {
 						finish = assistRoutePoint{e.floor, e.x, e.y}
 						unchanged = e.inv.String() == bag && e.char.Gold == gold
 					}
-					w.stepAIResident(e)
 					if r.sharedAssistHandback.gate == run && e.inv.String() != bag {
 						if e.addExp.secs <= 0 || e.inv.String() != withoutFruit.String() {
 							t.Error("unexpected inventory change during independent activity")
@@ -110,9 +113,23 @@ func TestWarpResidentReturn(t *testing.T) {
 					}
 				}
 
+				// The portal may open between two resident decisions. Hold the
+				// next decision back for a tick, then use the real actor scheduler.
+				e.aiActor.nextStep = now.Add(2 * time.Second)
 				tick()
+				if r.sharedAssist != nil || r.sharedAssistHandback.gate != run {
+					t.Error("resumed before the resident was due")
+					return
+				}
+				for range 10 {
+					due := !now.Add(time.Second).Before(w.aiActors.nextTick) && !now.Add(time.Second).Before(e.aiActor.nextStep)
+					tick()
+					if due || r.sharedAssist != nil {
+						break
+					}
+				}
 				if r.sharedAssist != run || e.assistTask != run.task || l.planner.assist != run || r.sharedAssistHandback.gate != nil {
-					t.Error("first open tick did not reclaim the original assignment")
+					t.Error("first eligible decision did not reclaim the original assignment")
 					return
 				}
 				player := w.players[playerID]
@@ -122,11 +139,8 @@ func TestWarpResidentReturn(t *testing.T) {
 					t.Errorf("promised delivery during resumed walk: %s", reply)
 				}
 				e.aiActor.commission = old
-				for range 100 {
+				for i := 0; i < 100 && e.floor != tc.to; i++ {
 					tick()
-					if e.floor == tc.to {
-						break
-					}
 				}
 				if e.floor != tc.to || e.x != 11 || e.y != 8 || r.sharedAssist == nil || r.sharedAssist.task != run.task {
 					t.Errorf("no continuation at %d %d,%d", e.floor, e.x, e.y)
