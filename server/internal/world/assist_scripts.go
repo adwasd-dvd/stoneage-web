@@ -121,7 +121,7 @@ func (w *World) AssistCatalog(charID int) {
 			}
 			return strings.Compare(a.Title, b.Title)
 		})
-		e.client.Send(&proto.AssistCatalog{Scripts: entries})
+		e.client.Send(&proto.AssistCatalog{Scripts: entries, Handoffs: w.assistHandoffs(e)})
 	})
 }
 

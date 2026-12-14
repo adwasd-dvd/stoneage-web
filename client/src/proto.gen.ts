@@ -1,6 +1,7 @@
 // 由 server/tools/protogen 根据 proto/messages.json 生成，请勿手改。
 
 export interface AssistPetVitals { name: string; level: number; hp: number; maxHp: number; }
+export interface AssistHandoff { group: string; script: string; hint: string; }
 export interface AssistScript { id: string; folder: string; title: string; category: string; purpose: string; reason: string; steps: string[]; native: boolean; confirmPet: boolean; materialIDs: number[]; materials: string[]; goldBudget: number; ticket: string; craft: string; rebirth: string; missing: string[]; contract: string; needs: string[]; consumes: string[]; produces: string[]; chain: AssistChainStep[]; gaps: AssistGap[]; fillItems: number[]; fillGold: number; fillOrder: string[]; startAnyway: boolean; progress: string; maps: string[]; }
 export interface AssistGap { kind: string; name: string; need: number; have: number; remedy: string; buyable: boolean; fatal: boolean; }
 export interface AssistChainStep { id: string; title: string; route: string; state: string; detail: string; }
@@ -101,7 +102,7 @@ export type C2SType = C2S["t"];
 
 export interface S2CPetDepot { t: "PetDepot"; pets: DepotPet[]; }
 export interface S2CAssistPlanResult { t: "AssistPlanResult"; parts: string[]; preview: AssistScript; gap: string; started: boolean; }
-export interface S2CAssistCatalog { t: "AssistCatalog"; scripts: AssistScript[]; }
+export interface S2CAssistCatalog { t: "AssistCatalog"; scripts: AssistScript[]; handoffs: AssistHandoff[]; }
 export interface S2CAssistHelpStatus { t: "AssistHelpStatus"; pauseId: string; state: string; detail: string; previewId: string; }
 export interface S2CAssistTaskStatus { t: "AssistTaskStatus"; protectPoint: boolean; helpId: string; id: string; title: string; state: string; detail: string; ticket: string; pauseKind: string; resume: string; gaps: AssistGap[]; fillItems: number[]; fillGold: number; fillOrder: string[]; step: number; route: boolean; routeHash: string; }
 export interface S2CAssistHuntState { t: "AssistHuntState"; reason: string; }
@@ -175,6 +176,7 @@ export type S2CType = S2C["t"];
 // 栏位的预设值表（fillDefaults 用）：i 数字、s 字串、b 布林、a 阵列、T:型别、A:型别阵列
 const SCHEMA: Record<string, [string, string][]> = {
   AssistPetVitals: [["name","s"],["level","i"],["hp","i"],["maxHp","i"]],
+  AssistHandoff: [["group","s"],["script","s"],["hint","s"]],
   AssistScript: [["id","s"],["folder","s"],["title","s"],["category","s"],["purpose","s"],["reason","s"],["steps","a"],["native","b"],["confirmPet","b"],["materialIDs","a"],["materials","a"],["goldBudget","i"],["ticket","s"],["craft","s"],["rebirth","s"],["missing","a"],["contract","s"],["needs","a"],["consumes","a"],["produces","a"],["chain","A:AssistChainStep"],["gaps","A:AssistGap"],["fillItems","a"],["fillGold","i"],["fillOrder","a"],["startAnyway","b"],["progress","s"],["maps","a"]],
   AssistGap: [["kind","s"],["name","s"],["need","i"],["have","i"],["remedy","s"],["buyable","b"],["fatal","b"]],
   AssistChainStep: [["id","s"],["title","s"],["route","s"],["state","s"],["detail","s"]],
@@ -204,7 +206,7 @@ const SCHEMA: Record<string, [string, string][]> = {
   PetResult: [["slot","i"],["name","s"],["exp","i"],["levelUp","i"],["level","i"]],
   PetDepot: [["pets","A:DepotPet"]],
   AssistPlanResult: [["parts","a"],["preview","T:AssistScript"],["gap","s"],["started","b"]],
-  AssistCatalog: [["scripts","A:AssistScript"]],
+  AssistCatalog: [["scripts","A:AssistScript"],["handoffs","A:AssistHandoff"]],
   AssistHelpStatus: [["pauseId","s"],["state","s"],["detail","s"],["previewId","s"]],
   AssistTaskStatus: [["protectPoint","b"],["helpId","s"],["id","s"],["title","s"],["state","s"],["detail","s"],["ticket","s"],["pauseKind","s"],["resume","s"],["gaps","A:AssistGap"],["fillItems","a"],["fillGold","i"],["fillOrder","a"],["step","i"],["route","b"],["routeHash","s"]],
   AssistHuntState: [["reason","s"]],

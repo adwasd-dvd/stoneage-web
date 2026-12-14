@@ -1237,3 +1237,21 @@ test("airline and red rex keep manual handoffs visible without arming a route", 
   assert.deepEqual(filterScriptCatalog([rescue], "红暴", "任务", true), [rescue]);
   assert.ok(choices.find(g => g.title.startsWith("英雄岛")).choices.has(rescue.id));
 });
+
+test("handoffs only locate available entries within the selected task", () => {
+  const flight = "s2-07e5407727dd";
+  const fire = "quest:hero-fire-stone";
+  const catalog = [flight, fire, "s2-a56fc31e6126"].map(id => ({ id }));
+  const advice = [{ group: "airline", script: flight, hint: "去乘机点" }, { group: "red-rex", script: fire }];
+  const find = (rows, hints, key) => taskChoices(rows, hints).find(g => g.handoff === key);
+  const air = find(catalog, advice, "airline");
+  assert.equal(air.suggested, flight);
+  assert.equal(air.target, "");
+  assert.equal(air.hint, "去乘机点");
+  const rex = find(catalog, advice, "red-rex");
+  assert.equal(rex.suggested, fire);
+  assert.equal(rex.choices.get(flight), "带路");
+  assert.equal(find(catalog.slice(1), advice, "airline").suggested, "");
+  assert.equal(find(catalog, [{ group: "airline", script: fire }], "airline").suggested, "");
+  assert.equal(find(catalog, [], "airline").suggested, "");
+});
