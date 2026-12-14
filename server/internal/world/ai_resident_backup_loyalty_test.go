@@ -1,0 +1,111 @@
+package world
+
+import (
+	"testing"
+
+	"sa/server/internal/battle"
+)
+
+func TestResidentAbuKeepsOneUsableBackupWhileLoyaltyRecovers(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 10006, 25, 50)
+		e.char.Level, e.char.Charm, e.char.HP = 55, 30, -1
+		e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 40, 62, 75, 95
+		e.pets = &petBag{Battle: -1, Ride: -1}
+		e.inv = &inventory{}
+		foe := enemyFighter(w, game.Battle.Enemies[275], 28, battle.EnemySlot(0))
+		provisional := petFromFighter(foe, e.char.ID)
+		if w.petLoyalty(e, provisional) != 36 || !w.residentCanRecruitBackup(e) || !w.residentBackupProspectFits(e, provisional, 0) {
+			t.Error("first usable recruit must remain eligible")
+		}
+		e.char.Charm = 15
+		if w.residentBackupProspectFits(e, provisional, 0) {
+			t.Error("unsafe first recruit")
+		}
+		e.char.Charm = 30
+		e.pets.Pets[0], e.pets.Battle = provisional, 0
+		if !w.residentNeedsReplacementPet(e) || w.residentCanRecruitBackup(e) {
+			t.Error("loyalty gap remains, but this area cannot fill it")
+		}
+		foe.HP = 12
+		w.startBattleWith(e, []*battle.Fighter{foe}, nil, nil)
+		ft := e.fight
+		if ft == nil || ft.pet != 0 {
+			t.Error("the provisional recruit should join")
+			return
+		}
+		player := ft.b.F[ft.slot]
+		if got := w.residentBackupCaptureTarget(e, player); got != -1 {
+			t.Errorf("duplicate target %d", got)
+		}
+		// Keep the target constant and isolate the generic capture gate
+		// on the approach as well as on the recruitment floor.
+		player.CaptureUp = 99
+		for i := 1; i < len(e.pets.Pets)-1; i++ {
+			spare := *provisional
+			spare.Level = 1
+			e.pets.Pets[i] = &spare
+		}
+		for _, floor := range []int{10005, 10006} {
+			e.floor = floor
+			if cmd := w.residentCaptureCommand(e, player); cmd != nil || ft.backupCaptureAttempts != 0 {
+				t.Errorf("floor %d: generic capture used the last slot for an unreliable backup", floor)
+			}
+		}
+		// A new recruit at the same level can clear the cutoff now, but
+		// the current one has lost loyalty. Keep the opportunity open.
+		e.char.Charm = 38
+		provisional.VariableAI = -1000
+		if !w.residentNeedsReplacementPet(e) || !w.residentCanRecruitBackup(e) || w.residentBackupCaptureTarget(e, player) != foe.Slot {
+			t.Errorf("missed reliable recruit: old %d new %d", w.petLoyalty(e, provisional), w.petLoyalty(e, petFromFighter(foe, e.char.ID)))
+		}
+		provisional.VariableAI = 0
+		if w.residentNeedsReplacementPet(e) {
+			t.Error("loyalty restored but still seeking a backup")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic in loyalty test")
+	}
+}
+
+func TestResidentAbuChecksLoyaltyBeforePayingForStorage(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, p.resident.circuit.villageFloor, 75, 56)
+		e.char.Level, e.char.Charm, e.char.Gold, e.char.HP = 55, 30, 2500, -1
+		e.pets = &petBag{Battle: 0, Ride: -1}
+		for i := range e.pets.Pets {
+			e.pets.Pets[i] = petFromFighter(enemyFighter(w, game.Battle.Enemies[275], 28, battle.EnemySlot(0)), e.char.ID)
+			e.pets.Pets[i].VariableAI = -1000
+		}
+		spare := w.petFromEnemy(game.Battle.Enemies[140])
+		spare.Owner = e.char.ID
+		e.pets.Pets[4] = spare
+		if !w.residentNeedsReplacementPet(e) || w.residentBackupStorageSlot(e) != -1 {
+			t.Error("no reliable recruit in Abu, keep the roster")
+		}
+		e.char.Charm = 38
+		if w.residentBackupStorageSlot(e) != 4 {
+			t.Error("a level 28 recruit now clears the cutoff")
+		}
+		if e.pets.Pets[4] != spare || e.char.Gold != 2500 {
+			t.Error("a storage quote changed the roster or gold")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic in backup storage check")
+	}
+}
