@@ -24,6 +24,8 @@ func familyHelpText(no int, text string) string {
 		return "家族守护兽不能寄放在宠物店。\n族长可到家族管理员处，\n在家族列表中选中自己的家族，\n再指定随身宠物作为守护兽。"
 	case no == 1033 && strings.Contains(text, "被迫解散"):
 		return fmt.Sprintf("正式成员少于%d名时，家族将失去\n正式资格，补足人数即可恢复。\n\n族长主动退出会解散家族，\n家族共同账户的存款也会清除。", fmSetupNum)
+	case no == 5400 && strings.Contains(text, "只有拥有庄园"):
+		return "家族医疗与银行\n\n庄园里的家族小护士可免费治疗。\n四大村的村长家也有家族银行，\n没有庄园也能办理个人存取款。\n退族后的提款说明请看下一页。"
 	case no == 5401 && strings.Contains(text, "九大庄园"):
 		return "家族银行有个人账户和共同账户。\n退出或解散家族后，个人存款仍保留。\n尚有个人存款时，可向银行领取。\n\n解散家族会清除共同账户的存款。"
 	case no == 4000 && strings.Contains(text, "九大庄园"):

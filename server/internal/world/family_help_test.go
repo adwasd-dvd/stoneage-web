@@ -34,7 +34,7 @@ func TestFamilyHelpWindows(t *testing.T) {
 	check(4000, "10名")
 	w.NpcWindowReply(id, n.id, 4100, BtnNext, "")
 	check(4001, "15分钟")
-	for no, want := range map[int]string{1011: "满5名", 1022: "50人", 1032: "不能寄放", 1033: "补足人数", 2102: "不能寄放", 5401: "个人存款仍保留"} {
+	for no, want := range map[int]string{1011: "满5名", 1022: "50人", 1032: "不能寄放", 1033: "补足人数", 2102: "不能寄放", 5400: "没有庄园", 5401: "个人存款仍保留"} {
 		w.Do(func() { w.windowmanOpen(w.players[id], n, no) })
 		check(no, want)
 	}

@@ -193,6 +193,14 @@ func TestFamily(t *testing.T) {
 		}
 	})
 	// The former member's personal deposit survives dismissal.
+	bank := manorNPC(t, w, 1006, "Bankman", "")
+	moveBeside(w, clm, m, bank)
+	w.Talk(m, bank.id)
+	seq, choice := bookingChoice(t, clm, "个人帐户")
+	w.NpcWindowReply(m, bank.id, seq, 0, choice)
+	if msg, ok := find[*proto.FamilyMsg](clm.take()); !ok || msg.Text != "B|G|300" {
+		t.Fatalf("former member bank statement: %+v", msg)
+	}
 	w.Family(m, "B|G|-300")
 	w.Do(func() {
 		if e := w.players[m]; e.fmc.Bank != 0 || e.char.Gold != 800 {
