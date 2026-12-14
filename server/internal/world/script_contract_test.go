@@ -147,7 +147,24 @@ func TestResidentPreparesMissingItemFromShopOrStorage(t *testing.T) {
 		}
 		t.Run(fn, func(t *testing.T) {
 			w, _, game := setup(t)
-			n := findNPC(t, w, fn, key)
+			floor, x, y := 1002, 18, 15
+			if stored {
+				floor, x, y = 1009, 14, 13
+			}
+			var n *entity
+			w.Do(func() {
+				for _, candidate := range w.floors[floor] {
+					npc := candidate.npc
+					if candidate.x == x && candidate.y == y && npc != nil && npc.Function == fn && !candidate.hidden() &&
+						(strings.Contains(npc.Arg, key) || strings.Contains(strings.Join(npc.Args, "|"), key)) {
+						n = candidate
+						break
+					}
+				}
+			})
+			if n == nil {
+				t.Fatalf("missing %s at %d (%d,%d)", key, floor, x, y)
+			}
 			def := game.Items[id]
 			if def == nil {
 				t.Fatal("missing Samugir red earring")
