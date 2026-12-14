@@ -626,12 +626,25 @@ func (w *World) gmCommand(e *entity, text string) bool {
 		case lv <= p.Level:
 			reply("%s 已经 %d 级了（只能往上升）", p.displayName(), p.Level)
 		default:
-			ups := 0
-			for p.Level < lv && w.game.Battle.NextLevelExp(p.Level) > 0 {
-				ups += w.petGainExp(e, p, max(0, w.game.Battle.NextLevelExp(p.Level)-p.Exp))
+			limit := petMaxLevel(p)
+			start := p.Level
+			for p.Level < min(lv, limit) {
+				next := w.game.Battle.NextLevelExp(p.Level)
+				if next <= 0 || w.petGainExp(e, p, max(0, next-p.Exp)) == 0 {
+					break
+				}
 			}
-			w.petsChanged(e)
-			reply("%s 升了 %d 级，现在 %d 级", p.displayName(), ups, p.Level)
+			if p.Level > start {
+				w.petsChanged(e)
+			}
+			switch {
+			case p.Level >= lv:
+				reply("%s 升了 %d 级，现在 %d 级", p.displayName(), p.Level-start, p.Level)
+			case p.Level >= limit:
+				reply("%s 现在 %d 级，已达等级上限 %d", p.displayName(), p.Level, limit)
+			default:
+				reply("%s 现在 %d 级，经验不足以继续升级", p.displayName(), p.Level)
+			}
 		}
 	case "/petai": // /petai 格位 [变动值]：设定宠物的忠诚度变动值（CHAR_VARIABLEAI，预设 10000 = 忠诚度 +100）
 		slot, v := num(1, 0, PetSlots-1), battle.MaxVariableAI
