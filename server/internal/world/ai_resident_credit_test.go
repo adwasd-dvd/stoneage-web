@@ -14,6 +14,7 @@ import (
 	"sa/server/internal/activities"
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
+	"sa/server/internal/proto"
 	"sa/server/internal/store"
 )
 
@@ -220,6 +221,7 @@ func TestResidentFreightReservesCapacityBeforeCargoPickup(t *testing.T) {
 
 func TestResidentDeferredFiveBrothersChoosesOtherWork(t *testing.T) {
 	t.Run("grown recruit", func(t *testing.T) { testResidentFreightSettlement(t, "grown recruit") })
+	t.Run("grown recruit clinic", func(t *testing.T) { testResidentFreightSettlement(t, "grown recruit clinic") })
 	t.Run("grown recruit half HP", func(t *testing.T) { testResidentFreightSettlement(t, "grown recruit half HP") })
 	t.Run("recruit backup", func(t *testing.T) { testResidentFreightSettlement(t, "recruit backup") })
 	t.Run("deliver freight", func(t *testing.T) { testResidentFreightSettlement(t, "deferred trial") })
@@ -315,7 +317,8 @@ func testResidentFreightSettlement(t *testing.T, scenario string) {
 	warn := scenario == "warned while walking to clerk"
 	w, db, game := setup(t)
 	halfHP := scenario == "grown recruit half HP"
-	grown := scenario == "grown recruit" || halfHP
+	clinic := scenario == "grown recruit clinic"
+	grown := scenario == "grown recruit" || halfHP || clinic
 	recruitSlot := -1
 	var saved [PetSlots]*Pet
 	w.Do(func() {
@@ -493,10 +496,13 @@ func testResidentFreightSettlement(t *testing.T, scenario string) {
 			}
 		}
 	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic during freight or recruitment")
+	}
 	if !grown || t.Failed() {
 		return
 	}
-	if recruitSlot < 0 || w.Panics() != 0 || !w.Flush(8*time.Second) {
+	if recruitSlot < 0 || !w.Flush(8*time.Second) {
 		t.Fatal("missing recruit or failed to save after recruitment")
 	}
 	next := New(game, db, slog.Default(), 1)
@@ -541,21 +547,58 @@ func testResidentFreightSettlement(t *testing.T, scenario string) {
 	if pet.HP*2 >= maxHP || next.residentBattlePetValue(e, pet) <= 0 {
 		t.Fatalf("expected a viable but injured recruit, HP %d/%d", pet.HP, maxHP)
 	}
-	if halfHP {
-		// Isolate the selection threshold without simulating a clinic visit.
-		pet.HP = (maxHP + 1) / 2
-	}
-	t.Logf("recruit HP before next encounter %d/%d", pet.HP, maxHP)
-	area := game.Battle.AreaAt(e.floor, e.x, e.y)
-	if area == nil || area.Index != 78 {
-		t.Fatal("expected reload in the Abu recruitment area")
-	}
 	now := time.Unix(saEra+7200, 0)
 	next.now = func() time.Time { return now }
 	next.rnd = rand.New(rand.NewPCG(47, 1))
-	next.startBattle(e, area)
+	if clinic {
+		// Suppress incidental encounters only on the trip to the clinic.
+		rate := next.Rules.EncounterRate
+		next.Rules.EncounterRate = 0
+		if !next.residentNeedsTrainingPetClinic(e) {
+			t.Fatal("expected clinic need after recruitment")
+		}
+		next.prepareAIResident(e)
+		if !p.resident.returning {
+			t.Fatal("expected autonomous return for treatment")
+		}
+		treated := false
+		for step := 1; step <= 1800 && e.fight == nil; step++ {
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			next.stepAIResident(e)
+			if !treated && pet.HP == maxHP {
+				treated = e.floor == p.resident.circuit.clinicFloor
+				next.Rules.EncounterRate = rate
+				t.Logf("recovered at step %d on floor %d, HP %d", step, e.floor, pet.HP)
+			}
+		}
+		if !treated {
+			t.Errorf("expected clinic treatment, HP %d on floor %d", pet.HP, e.floor)
+		}
+		t.Logf("after treatment floor %d battle slot %d", e.floor, e.pets.Battle)
+	} else {
+		if halfHP {
+			// Isolate the selection threshold without simulating a clinic visit.
+			pet.HP = (maxHP + 1) / 2
+		}
+		t.Logf("recruit HP before next encounter %d/%d", pet.HP, maxHP)
+		area := game.Battle.AreaAt(e.floor, e.x, e.y)
+		if area == nil || area.Index != 78 {
+			t.Fatal("expected reload in the Abu recruitment area")
+		}
+		next.startBattle(e, area)
+	}
 	ft := e.fight
-	if !halfHP {
+	if ft != nil {
+		// This reloaded world has no Run loop to service timer callbacks.
+		// Resolution may replace the opening timer with a new one.
+		defer func() {
+			if ft.room.timer != nil {
+				ft.room.timer.Stop()
+			}
+		}()
+	}
+	if !halfHP && !clinic {
 		if ft == nil || ft.pet != -1 || e.pets.Battle != -1 || ft.b.F[ft.slot+5] != nil {
 			t.Fatal("expected the injured recruit to stay out of battle")
 		}
@@ -569,12 +612,43 @@ func testResidentFreightSettlement(t *testing.T, scenario string) {
 	if ft.petCmd == nil || ft.cmd == nil || ft.b.Turn != 0 {
 		t.Fatal("missing opening commands for resident and recruit")
 	}
-	t.Logf("recruit slot %d opening command %s", ft.pet, ft.petCmd.Kind)
+	if clinic {
+		if ft.cmd.Kind != battle.Escape || ft.petCmd.Kind != battle.Guard {
+			t.Fatalf("expected travel escape and guard, got %s and %s", ft.cmd.Kind, ft.petCmd.Kind)
+		}
+	} else if ft.petCmd.Kind != battle.Attack {
+		t.Fatalf("expected recruit attack, got %s", ft.petCmd.Kind)
+	}
+	observer := &fakeClient{}
+	ft.room.watchers = append(ft.room.watchers, &entity{client: observer})
+	target := ft.petCmd.Target
 	now = now.Add(30 * time.Second)
 	next.tryResolve(ft.room)
-	if ft.b.Turn != 1 || next.Panics() != 0 {
-		t.Fatalf("expected one resolved turn with the recruit, got %d", ft.b.Turn)
+	var events []proto.BattleEvent
+	for _, msg := range observer.take() {
+		if turn, ok := msg.(*proto.BattleTurn); ok && turn.Turn == 1 {
+			events = append(events, turn.Events...)
+		}
 	}
+	if ft.b.Turn != 1 || next.Panics() != 0 || len(events) == 0 {
+		t.Fatalf("expected opening turn events, got turn %d with %d events", ft.b.Turn, len(events))
+	}
+	if clinic {
+		// A successful travel escape takes the recruit along before its
+		// queued guard executes. Joining the battle is not a pet action.
+		if len(events) != 1 || events[0].Actor != ft.slot || events[0].Kind != string(battle.Escape) ||
+			!events[0].OK || !ft.b.F[ft.slot+5].Escaped || e.fight != nil {
+			t.Fatal("expected the resident to escape with the recruit before its guard")
+		}
+		return
+	}
+	for _, event := range events {
+		if event.Actor == ft.slot+5 && event.Kind == string(battle.Attack) && event.Target == target {
+			t.Logf("recruit attack result %s", event.Result)
+			return
+		}
+	}
+	t.Fatal("missing recruit attack against the commanded target")
 }
 
 func TestResidentFreightUsesAllBagPagesAndProfitableReturnFeather(t *testing.T) {
