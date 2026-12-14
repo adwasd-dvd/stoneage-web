@@ -1068,3 +1068,44 @@ test("source folders distinguish departures and keep native rebirth in front", (
   assert.deepEqual(filterScriptCatalog(entries, "里奥", "任务", true, task.folder), [task]);
   assert.deepEqual(filterScriptCatalog(entries, "", "转生", true), [rite, sixth]);
 });
+
+test("running the target offers a priced order and still asks about the flight", (t) => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = (c) => sent.push(c);
+  const entry = { ...gapEntry, id: "quest:elemental-caves", title: "四大精灵洞窟连做",
+    progress: "当前目标：碧青洞窟", ticket: "福尔德村羽毛" };
+  let acceptTicket = false;
+  const prompts = withConfirm(t, (s) => !s.includes("允许脚本按实际进度使用") || acceptTicket);
+  assist.prepareTarget(entry);
+  assert.equal(sent.length, 0);
+  assert.match(prompts[0], /碧青洞窟[\s\S]*需要 1，现有 0[\s\S]*100 石币/);
+  acceptTicket = true;
+  assist.prepareTarget(entry);
+  assert.equal(sent.length, 1);
+  assert.deepEqual([sent[0].action, sent[0].id, sent[0].fillGold, sent[0].confirmTicket], ["fill", entry.id, 100, true]);
+});
+
+test("a goal requests its own connector and never starts a stale or declined suggestion", (t) => {
+  const { assist } = harness();
+  const calls = [];
+  assist.host.planScripts = (req) => calls.push(req);
+  const target = { id: "goal", title: "去洞口", reason: "起点不符", gaps: [{kind:"start", name:"去福村"}] };
+  Object.assign(assist, { catalog: [{id:"first", title:"去福村"}, target], catalogID:target.id,
+    catalogSelect:{value:target.id}, page:"script", message:{} });
+  const reply = {parts:["first","goal"],preview:{id:"approved"}};
+  let yes = false;
+  withConfirm(t, () => yes);
+  assist.prepareTarget(target);
+  assist.reportPlan(reply);
+  assert.deepEqual(calls, [{action:"prepare", parts:["goal"]}]);
+  yes = true;
+  assist.prepareTarget(target);
+  assist.catalogID = "first";
+  assist.reportPlan(reply);
+  assert.equal(calls.length, 2);
+  assist.catalogID = "goal";
+  assist.prepareTarget(target);
+  assist.reportPlan(reply);
+  assert.deepEqual(calls.at(-1), {action:"confirm", parts:reply.parts, planId:"approved"});
+});
