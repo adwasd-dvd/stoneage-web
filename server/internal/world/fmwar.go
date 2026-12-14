@@ -18,7 +18,7 @@ import (
 //	         （原版 50V50，挑战期每天 20:00~24:00、挑战资格按气势排名；这里先到先得），准备时间 15 分钟。
 //	         打完不论胜负 5 天休战（原版一天休战 + 四天准备）。
 //	预约     场地预约人（家族 PK 场，楼层 141）：族长预约之后几个整点的一场，挑对手家族与规则（生存战 / 打飞战），
-//	         对方族长到同一个预约人那里接受才算排定（原版 challengetimeout 内没接受就取消，这里到时间没接受就取消）。
+//	         对方族长到同一个预约人那里接受才算排定（超过 challengetimeout 或到开场时间仍未接受就取消）。
 //	进场     到了对战时间，两边家族的人到向导那里进场（有组队不行），先进来的人等准备时间过后"开战罗"；
 //	         这段时间里两边的人面对面按"决斗"就能开打（不用双方都开决斗开关），倒下或逃跑的人算出局，
 //	         由服务员那里的离场点送出去（CheckLeavePK "战败离场"）。族长可以用家族召唤员把在线的族人叫来。
@@ -61,21 +61,22 @@ const (
 
 // fmWar 是一个对战场的排程（原版 FamilyPKSchedule）。
 type fmWar struct {
-	ID        int    `json:"id"`
-	Manor     int    `json:"manor"` // 庄园下标 0..3，家族 PK 场 -1
-	Host      int    `json:"host"`  // 家族 ID（庄园战是庄园的主人）
-	Guest     int    `json:"guest"`
-	HostName  string `json:"hn"`
-	GuestName string `json:"gn"`
-	At        int64  `json:"at"`   // 开始进场的时间
-	Prepare   int    `json:"prep"` // 几分钟后开打
-	Win       int    `json:"win"`  // 0 生存战 1 打飞战
-	Flag      int    `json:"flag"`
-	Count0    [2]int `json:"c0"`     // 开战时双方人数
-	Winner    int    `json:"winner"` // 家族 ID，0 平手
-	DoneAt    int64  `json:"done"`
-	Until     int64  `json:"until"` // 休战到（庄园战）
-	last      int    // 上次报过倒数的分钟
+	ChallengeUntil int64  `json:"challengeUntil,omitempty"` // 旧排程为零，仍按开场时间过期
+	ID             int    `json:"id"`
+	Manor          int    `json:"manor"` // 庄园下标 0..3，家族 PK 场 -1
+	Host           int    `json:"host"`  // 家族 ID（庄园战是庄园的主人）
+	Guest          int    `json:"guest"`
+	HostName       string `json:"hn"`
+	GuestName      string `json:"gn"`
+	At             int64  `json:"at"`   // 开始进场的时间
+	Prepare        int    `json:"prep"` // 几分钟后开打
+	Win            int    `json:"win"`  // 0 生存战 1 打飞战
+	Flag           int    `json:"flag"`
+	Count0         [2]int `json:"c0"`     // 开战时双方人数
+	Winner         int    `json:"winner"` // 家族 ID，0 平手
+	DoneAt         int64  `json:"done"`
+	Until          int64  `json:"until"` // 休战到（庄园战）
+	last           int    // 上次报过倒数的分钟
 }
 
 func (x *fmWar) sides() (int, int) { return x.Host, x.Guest }
@@ -271,7 +272,7 @@ func (w *World) tickWars() {
 		}
 		switch x.Flag {
 		case warChallenge:
-			if now.Unix() >= x.At { // 到时间还没人接受
+			if x.challengeExpired(now) {
 				w.sayFamily(x.Host, "对方家族没有接受挑战，预约取消。", colorYellow)
 				w.resetWar(x)
 			}
@@ -539,6 +540,64 @@ func (w *World) manorSmanReply(p, n *entity, win *npcWindow, button int, sel str
 
 // ---------------- 场地预约人（scheduleman：家族 PK 场的预约） ----------------
 
+// An unfinished selection belongs to the reader, never to the shared arena.
+type warBooking struct {
+	owner, guest *family // Family IDs can be reused after dismissal.
+	offset       int
+	seen         fmWar
+	deadline     time.Time
+	opponents    []*family
+	times        [6]int64
+	at           int64
+}
+
+func (x *fmWar) challengeExpired(now time.Time) bool {
+	return now.Unix() >= x.At || (x.ChallengeUntil > 0 && now.UnixMilli() >= x.ChallengeUntil)
+}
+
+// NPC_ProcessTimeout decrements a nonnegative counter once per loop until negative.
+func bookingDeadline(n *entity, now time.Time, key string) time.Time {
+	ticks, ms := npcArgNum(n.npc.Arg, key), npcArgNum(n.npc.Arg, "loopinterval")
+	if ticks < 0 || ms <= 0 {
+		return time.Time{}
+	}
+	return now.Add(time.Duration(ticks+1) * time.Duration(ms) * time.Millisecond)
+}
+
+// Seven opponents fit between the title and the SELECT button row.
+const bookingPageSize = 7
+
+func (w *World) bookingPage(p, n *entity, d *warBooking) {
+	var ids []int
+	var sb strings.Builder
+	sb.WriteString("1\n要向哪个家族下战书？")
+	buttons := BtnCancel
+	if d.offset > 0 {
+		buttons |= BtnPrev
+	}
+	for _, f := range d.opponents[d.offset:] {
+		if w.fam.list[f.ID] != f {
+			sb.WriteString("\n（家族已解散）")
+		} else {
+			sb.WriteString("\n" + f.Name)
+		}
+		ids = append(ids, f.ID)
+		if len(ids) == bookingPageSize {
+			break
+		}
+	}
+	if len(ids) == 0 {
+		w.sendWindow(p, n, "message", BtnOK, 0, "现在没有别的家族可以约战。")
+		return
+	}
+	if d.offset+len(ids) < len(d.opponents) {
+		buttons |= BtnNext
+	}
+	w.sendWindow(p, n, "select", buttons, schedFamilySeq, sb.String())
+	p.window.booking = d
+	p.window.ids = ids
+}
+
 func (w *World) schedulemanTalk(p, n *entity) {
 	if max(abs(n.x-p.x), abs(n.y-p.y)) > 2 || !faceToFace(n, p, 2) {
 		return
@@ -548,14 +607,14 @@ func (w *World) schedulemanTalk(p, n *entity) {
 	x := w.warOf(id)
 	fm, _, m := w.fmOf(p)
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "1\n　　　★家族ＰＫ场 %d 号★\n", id)
+	fmt.Fprintf(&sb, "　　　★家族ＰＫ场 %d 号★\n", id)
 	switch x.Flag {
 	case warNone:
 		sb.WriteString("目前没有预约。\n")
 	case warChallenge:
-		fmt.Fprintf(&sb, "%s 向 %s 下了战书\n%s　等对方族长接受\n", x.HostName, x.GuestName, time.Unix(x.At, 0).Format("15:04"))
+		fmt.Fprintf(&sb, "%s 向\n%s 下了战书\n%s　等对方族长接受\n", x.HostName, x.GuestName, time.Unix(x.At, 0).Format("15:04"))
 	case warScheduled, warPrepare, warFighting:
-		fmt.Fprintf(&sb, "%s\n%s　%s\n", x.names(), time.Unix(x.At, 0).Format("1月2日 15:04"), []string{"", "", "已排定", "进场中", "开打中"}[x.Flag])
+		fmt.Fprintf(&sb, "%s ＶＳ\n%s\n%s　%s\n", x.GuestName, x.HostName, time.Unix(x.At, 0).Format("1月2日 15:04"), []string{"", "", "已排定", "进场中", "开打中"}[x.Flag])
 	case warDone:
 		fmt.Fprintf(&sb, "%s 已结束：%s\n", x.names(), map[bool]string{true: "平手", false: w.warFamilyName(x.Winner) + " 获胜"}[x.Winner == 0])
 	}
@@ -575,11 +634,13 @@ func (w *World) schedulemanTalk(p, n *entity) {
 		} else if !fm.Setup {
 			sb.WriteString("\n你的家族还没有正式成立喔。")
 		}
-		w.sendWindow(p, n, "message", BtnOK, 0, strings.TrimPrefix(sb.String(), "1\n"))
+		w.sendWindow(p, n, "message", BtnOK, 0, sb.String())
 		return
 	}
-	sb.WriteString("\n" + strings.Join(opts, "\n"))
-	w.sendWindow(p, n, "select", BtnCancel, schedMainSeq, sb.String())
+	// SELECT numbers only the rows following the header. Status is read-only.
+	header := sb.String()
+	w.sendWindow(p, n, "select", BtnCancel, schedMainSeq, fmt.Sprintf("%d\n%s%s", strings.Count(header, "\n"), header, opts[0]))
+	p.window.booking = &warBooking{owner: fm, seen: *x}
 }
 
 func (w *World) schedulemanReply(p, n *entity, win *npcWindow, button int, sel string) {
@@ -587,7 +648,12 @@ func (w *World) schedulemanReply(p, n *entity, win *npcWindow, button int, sel s
 	id := npcArgNum(n.npc.Arg, "id")
 	x := w.warOf(id)
 	fm, _, m := w.fmOf(p)
-	if fm == nil || m.Duty != fmDutyLeader || !fm.Setup {
+	draft := win.booking
+	if fm == nil || m.Duty != fmDutyLeader || !fm.Setup || draft == nil || draft.owner != fm || p.busy() || chebyshev(p, n) > 2 {
+		return
+	}
+	if draft.seen != *x || (!draft.deadline.IsZero() && !w.now().Before(draft.deadline)) || (x.Flag == warChallenge && x.challengeExpired(w.now())) {
+		w.sendWindow(p, n, "message", BtnOK, 0, "预约已过期或有变动，请重新查询。")
 		return
 	}
 	k := data.Atoi(sel)
@@ -602,67 +668,85 @@ func (w *World) schedulemanReply(p, n *entity, win *npcWindow, button int, sel s
 				w.sendWindow(p, n, "message", BtnOK, 0, "你已经安排过战斗，将机会留给其他家族吧。")
 				return
 			}
-			// 挑对手：其他正式成立的家族（最多 10 个）
-			var names strings.Builder
-			var ids []int
-			names.WriteString("1\n要向哪个家族下战书？\n")
+			draft.deadline = bookingDeadline(n, w.now(), "settingtimeout")
 			for _, f := range w.fam.sorted() {
-				if f != fm && f.Setup && len(ids) < 10 {
-					ids = append(ids, f.ID)
-					names.WriteString(f.Name + "\n")
+				if f != fm && f.Setup && w.warOfFamily(f) == nil {
+					draft.opponents = append(draft.opponents, f)
 				}
 			}
-			if len(ids) == 0 {
-				w.sendWindow(p, n, "message", BtnOK, 0, "现在没有别的家族可以约战。")
-				return
-			}
-			w.sendWindow(p, n, "select", BtnCancel, schedFamilySeq, names.String())
-			p.window.ids = ids
+			w.bookingPage(p, n, draft)
 		case x.Flag == warChallenge && x.Guest == fm.ID:
 			w.sendWindow(p, n, "message", BtnYes|BtnNo, schedAcceptSeq, fmt.Sprintf("%s 家族向你们下战书：\n%s　%s\n\n接受挑战吗？", x.HostName,
 				time.Unix(x.At, 0).Format("1月2日 15:04"), []string{"生存战", "打飞战"}[x.Win]))
+			p.window.booking = draft
 		case x.Flag != warNone && x.Flag <= warScheduled && x.Host == fm.ID:
 			w.sayFamily(x.Guest, fmt.Sprintf("%s 家族取消了 %s 的对战预约。", fm.Name, time.Unix(x.At, 0).Format("15:04")), colorYellow)
 			w.resetWar(x)
 			w.sendWindow(p, n, "message", BtnOK, 0, "清除家族挑战。")
 		}
 	case schedFamilySeq:
+		if button == BtnNext || button == BtnPrev {
+			if button&win.buttons == 0 {
+				return
+			}
+			if button == BtnNext {
+				draft.offset += bookingPageSize
+			} else {
+				draft.offset -= bookingPageSize
+			}
+			w.bookingPage(p, n, draft)
+			return
+		}
 		if button != 0 || k < 1 || k > len(win.ids) || x.Flag != warNone {
 			return
 		}
-		guest := w.fam.list[win.ids[k-1]]
-		if guest == nil {
-			return
-		}
-		x.Host, x.Guest, x.HostName, x.GuestName = fm.ID, guest.ID, fm.Name, guest.Name
+		draft.guest = draft.opponents[draft.offset+k-1]
 		var sb strings.Builder
-		sb.WriteString("1\n请选择对战时间\n")
+		sb.WriteString("1\n请选择对战时间")
 		t := w.now()
-		for i := 1; i <= 6; i++ {
-			sb.WriteString(time.Date(t.Year(), t.Month(), t.Day(), t.Hour()+i, 0, 0, 0, t.Location()).Format("1月2日 15:04") + "\n")
+		for i := range draft.times {
+			at := time.Date(t.Year(), t.Month(), t.Day(), t.Hour()+1+i, 0, 0, 0, t.Location())
+			draft.times[i] = at.Unix()
+			sb.WriteString("\n" + at.Format("1月2日 15:04"))
 		}
 		w.sendWindow(p, n, "select", BtnCancel, schedTimeSeq, sb.String())
+		p.window.booking = draft
 	case schedTimeSeq:
-		if button != 0 || k < 1 || k > 6 || x.Flag != warNone || x.Host != fm.ID {
+		if button != 0 || k < 1 || k > len(draft.times) || x.Flag != warNone {
 			return
 		}
-		t := w.now()
-		x.At = time.Date(t.Year(), t.Month(), t.Day(), t.Hour()+k, 0, 0, 0, t.Location()).Unix()
+		draft.at = draft.times[k-1]
 		w.sendWindow(p, n, "select", BtnCancel, schedRuleSeq, "1\n胜利条件？\n生存战（时间到时剩的人多的赢）\n打飞战（被打出去的人少的赢）")
+		p.window.booking = draft
 	case schedRuleSeq:
-		if button != 0 || k < 1 || k > 2 || x.Flag != warNone || x.Host != fm.ID || x.At == 0 {
+		if button != 0 || k < 1 || k > 2 || x.Flag != warNone {
 			return
 		}
-		x.Win, x.Prepare, x.Flag = k-1, pkWarPrepare, warChallenge
+		guest := draft.guest
+		now := w.now()
+		if guest == nil || w.fam.list[guest.ID] != guest || guest == fm || !guest.Setup || w.warOfFamily(fm) != nil || w.warOfFamily(guest) != nil || draft.at <= now.Unix() {
+			w.sendWindow(p, n, "message", BtnOK, 0, "对手或时间已不可选，请重新预约。")
+			return
+		}
+		*x = fmWar{ID: id, Manor: -1, Host: fm.ID, Guest: guest.ID, HostName: fm.Name, GuestName: guest.Name, At: draft.at, Win: k - 1, Prepare: pkWarPrepare, Flag: warChallenge}
+		if end := bookingDeadline(n, now, "challengetimeout"); !end.IsZero() {
+			x.ChallengeUntil = end.UnixMilli()
+		}
 		w.fam.warHome[id] = w
 		w.saveWars()
 		w.sendWindow(p, n, "message", BtnOK, 0, "家族挑战设定完成。\n请对方族长到这里来接受挑战。")
 		w.sayFamily(x.Guest, fmt.Sprintf("%s 家族向我们下了战书（家族ＰＫ场 %d 号，%s）！请族长到场地预约人那里接受。", fm.Name, id, time.Unix(x.At, 0).Format("15:04")), colorRed)
 	case schedAcceptSeq:
-		if button&BtnYes == 0 || x.Flag != warChallenge || x.Guest != fm.ID {
+		if button != BtnYes || x.Flag != warChallenge || x.Guest != fm.ID {
+			return
+		}
+		if host := w.fam.list[x.Host]; host == nil || !host.Setup || host.Name != x.HostName {
+			w.resetWar(x)
+			w.sendWindow(p, n, "message", BtnOK, 0, "对方家族已无法参战，预约取消。")
 			return
 		}
 		x.Flag = warScheduled
+		x.ChallengeUntil = 0
 		w.saveWars()
 		w.sendWindow(p, n, "message", BtnOK, 0, "你的家族已经接受挑战。")
 		w.sayFamily(x.Host, fmt.Sprintf("%s 家族接受了挑战：%s 在家族ＰＫ场 %d 号开打！", fm.Name, time.Unix(x.At, 0).Format("15:04"), id), colorYellow)
