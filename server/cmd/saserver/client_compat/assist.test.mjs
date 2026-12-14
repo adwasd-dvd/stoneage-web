@@ -1846,6 +1846,11 @@ test("dream cave separates optional feather shop, direct travel and night entran
   assert.deepEqual(filterScriptCatalog(rows, "福村 直达", "任务", true), [rows[0]]);
   assert.deepEqual(filterScriptCatalog(rows, "巫女处", "任务", true), [rows[2]]);
   assert.deepEqual(filterScriptCatalog(rows, "夜间洞口", "任务", true), [rows[3]]);
+  const maze = { ...rows[0], id: "s2-a92af8604141-maze874" };
+  const complete = taskChoices([maze, pickup, ...rows]).find(g => g.title === "梦幻洞窟");
+  assert.deepEqual([...complete.choices.keys()], [...group.choices.keys(), maze.id]);
+  assert.match(complete.hint, /停在守卫前/);
+  assert.deepEqual(filterScriptCatalog([...rows, maze], "夜间 守卫", "任务", true), [maze]);
 });
 
 test("compass shrine alias finds travel and both native legs", () => {
