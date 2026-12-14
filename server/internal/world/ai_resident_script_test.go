@@ -808,6 +808,10 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 			if !scenario.continueRolls {
 				ft.b.Rnd = rand.New(rand.NewPCG(1, 1))
 			}
+			if ft.room.turn != 0 {
+				t.Error("unexpected turn before the resident attack")
+				return
+			}
 			observer := &fakeClient{}
 			watchers := ft.room.watchers
 			ft.room.watchers = append(watchers, &entity{client: observer})
@@ -818,7 +822,11 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 			var events []proto.BattleEvent
 			for _, msg := range observer.take() {
 				if turn, ok := msg.(*proto.BattleTurn); ok {
-					events = append(events, turn.Events...)
+					if events != nil || turn.Turn != 1 {
+						t.Errorf("expected only the first turn, got turn %d", turn.Turn)
+						return
+					}
+					events = turn.Events
 				}
 			}
 			if len(events) < 3 || events[0].Actor != ft.slot || events[0].Kind != string(battle.Attack) || events[0].Target != other.Slot ||
