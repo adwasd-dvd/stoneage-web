@@ -115,3 +115,15 @@ func TestResidentFiveBrothersRewardAvoidsOwnedPet(t *testing.T) {
 		}
 	})
 }
+
+func claimedFiveBrothersReward(w *World, e *entity) (fiveBrothersReward, bool) {
+	var claimed fiveBrothersReward
+	total := 0
+	for _, reward := range fiveBrothersRewards {
+		if count := w.exBagEntries(e, reward.item); count > 0 {
+			total += count
+			claimed = reward
+		}
+	}
+	return claimed, total == 1
+}
