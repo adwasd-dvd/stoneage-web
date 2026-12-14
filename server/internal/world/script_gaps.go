@@ -295,7 +295,7 @@ func (w *World) questEntryGaps(e *entity, plan activities.Plan, step activities.
 func (w *World) playerEntryGaps(e *entity, id string) entryGaps {
 	if d, ok := w.playerTrainingDestination(id); ok {
 		var g entryGaps
-		base := w.playerTrainingBlock(e, d)
+		code, base := w.playerTrainingObstruction(e, d)
 		if ticket := playerTrainingTicket(e, d); ticket > 0 && !w.hasItem(e, ticket) {
 			item := activities.ContractItem{ID: ticket}
 			if def := w.game.Items[ticket]; def != nil {
@@ -306,6 +306,9 @@ func (w *World) playerEntryGaps(e *entity, id string) entryGaps {
 		}
 		if d.program != nil {
 			req := d.program.Requirements()
+			if code == assistReasonPath && req.At != nil && req.At.Floor != e.floor {
+				g.missing = append(g.missing, scriptShortfall{Kind: shortfallStart, Reason: assistReasonPath, Need: req.At.Floor, Detail: "请先到起点地图「" + w.assistFloorName(req.At.Floor) + "」"})
+			}
 			g.missing = append(g.missing, w.contractShortfalls(e, req)...)
 			g.pet, g.program = req.Pet, true
 			g.fillable = g.fillable || base == ""

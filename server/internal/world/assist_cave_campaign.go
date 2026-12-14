@@ -77,6 +77,28 @@ func (w *World) playerCaveCampaignEntry(e *entity) proto.AssistScript {
 	step := w.playerCaveCampaignStep(e, plan)
 	entry.Ticket = "前往" + strings.Join(tickets, "、") + "的精灵羽毛（按任务进度使用）"
 	entry.Reason = step.Blocked
+	entry.Progress = "当前目标：" + plan.Title
+	if step.Phase == "accept" && len(plan.EntryFeathers) > 0 && e.party == nil {
+		var held, missing []string
+		for _, floor := range plan.EntryFeathers {
+			village := fmt.Sprintf("%s（地图 %d）", w.assistFloorName(floor), floor)
+			if _, item := w.playerHeldFeather(e, floor); item != nil {
+				kind := "单人"
+				if strings.Fields(w.itemDef(item).Argument)[0] == "1" {
+					kind = "集体"
+				}
+				held = append(held, village+kind+"羽毛")
+			} else {
+				missing = append(missing, village)
+			}
+		}
+		if len(held) > 0 {
+			entry.Progress += " · 已有：" + strings.Join(held, "、")
+		}
+		if step.Lack != nil && strings.HasPrefix(step.Lack.Name, "feather:") && len(missing) > 0 {
+			entry.Reason = "还缺前往" + strings.Join(missing, "、") + "的精灵羽毛，单人或集体均可"
+		}
+	}
 	if e.party == nil && e.eventDone(4) && questApproachOnly(e, plan) {
 		p := w.questWalkPreview(e, plan)
 		entry.Reason, entry.StartAnyway = p.reason, p.ready

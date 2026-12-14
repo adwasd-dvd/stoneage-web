@@ -1,11 +1,12 @@
 package world
 
 import (
-	"sa/server/internal/proto"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"sa/server/internal/proto"
 )
 
 func TestPrepareHekisei(t *testing.T) {
@@ -88,6 +89,10 @@ func TestPrepareTargetReverseRoute(t *testing.T) {
 	id := int(c.ID)
 	w.Do(func() { loadStitchedPilot(t, w); w.players[id].char.Level = 90 })
 	const goal = "s2-4345f718b24f"
+	target := gapEntry(t, w, cl, id, goal)
+	if !slices.ContainsFunc(target.Gaps, func(g proto.AssistGap) bool { return g.Kind == "start" }) {
+		t.Fatalf("no preparation offered: %+v", target)
+	}
 	w.AssistPlan(id, proto.AssistPlanReq{Action: "prepare", Parts: []string{goal}})
 	r, ok := find[*proto.AssistPlanResult](cl.take())
 	if !ok || r.Started || r.Gap != "" || !slices.Equal(r.Parts, []string{"s2-4eb6388c38ef", goal}) {
