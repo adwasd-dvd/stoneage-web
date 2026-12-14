@@ -7,6 +7,7 @@ import (
 
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
+	"sa/server/internal/store"
 )
 
 func TestMarefiaGrowthPair(t *testing.T) {
@@ -17,7 +18,7 @@ func TestSecondMarefiaGrowthPair(t *testing.T) {
 	checkMarefiaGrowthPair(t, transPetRebl2, 1)
 }
 
-// Stage prerequisites, materials, travel, level cap, XP and recipient.
+// Stage prerequisites, materials, travel, XP and recipient.
 // Both arms obtain the spirit and the socketed necklace via NPC dialogue.
 func checkMarefiaGrowthPair(t *testing.T, template, priorTransfers int) {
 	t.Helper()
@@ -30,58 +31,16 @@ func checkMarefiaGrowthPair(t *testing.T, template, priorTransfers int) {
 		w, db, g := setup(t)
 		grandma := findNPC(t, w, "ExChangeMan", "king/event69_7")
 		king := transNPC(t, w)
-		source := grandma
-		var materials []int
-		if template == transPetRebl2 {
-			source = findNPC(t, w, "ExChangeMan", "spirit30026_11_14.arg")
-			materials = []int{19292, 3900, 19305, 19306, 19307, 19308}
-		}
-		c, cl := besideNPC(t, w, db, "mmgrow", source)
+		c, cl := claimGrowthSpirit(t, w, db, g, grandma, template)
 		id := int(c.ID)
 		w.Do(func() {
 			p := w.players[id]
-			p.char.Level = 80
-			p.setEventDone(4)
-			p.setEventDone(69)
-			if template == transPetRebl2 {
-				p.setEventDone(70)
-				p.setEventDone(178)
-				for _, item := range materials {
-					w.addItem(p.inv, w.newItem(g.Items[item]))
-				}
-			} else {
-				p.setEventNow(70)
-			}
-			w.rnd = rand.New(rand.NewPCG(816, 1))
-		})
-		talk := func(n *entity) {
-			win, _ := exTalk(w, cl, id, n)
-			if win == nil {
-				t.Fatal("missing exchange dialogue")
-			}
-			exFinish(w, cl, id, n, win)
-		}
-		talk(source)
-		w.Do(func() {
-			p := w.players[id]
-			if template == transPetRebl2 {
-				if !p.eventDone(180) || p.eventDone(178) {
-					t.Error("second spirit reward flags not applied")
-				}
-				for _, item := range materials {
-					if w.hasItem(p, item) {
-						t.Errorf("reward did not consume %d", item)
-					}
-				}
-				w.placeOnFloor(p, grandma.floor, grandma.x+1, grandma.y, 1)
-				p.inv[data.EquipSlots] = w.newItem(g.Items[19624])
-			}
 			for _, slot := range []int{data.EquipSlots + 2, data.EquipSlots + 3} {
 				p.inv[slot] = w.newItem(g.Items[19625])
 			}
 			w.rnd = rand.New(rand.NewPCG(816, seed))
 		})
-		talk(grandma)
+		talkThrough(w, cl, id, grandma)
 		slot := -1
 		w.Do(func() {
 			p := w.players[id]
@@ -134,18 +93,11 @@ func checkMarefiaGrowthPair(t *testing.T, template, priorTransfers int) {
 		target.Alloc = [4]int{20, 22, 14, 23}
 		target.Trans = priorTransfers
 		target.Rank = 5
+		levelMarefia(t, w, g, cl, id, template)
 		var total int
 		w.Do(func() {
 			p := w.players[id]
 			m := p.pets.Pets[0]
-			m.LimitLevel = 79
-			w.rnd = rand.New(rand.NewPCG(816, 3))
-			for m.Level < 79 {
-				if w.petGainExp(p, m, g.Battle.NextLevelExp(m.Level)-m.Exp) != 1 {
-					t.Error("level progression stalled")
-					return
-				}
-			}
 			if m.Alloc != want || m.Level != 79 {
 				t.Error("growth changed during leveling")
 			}
@@ -215,5 +167,193 @@ func checkMarefiaGrowthPair(t *testing.T, template, priorTransfers int) {
 		if a.before != b.before || a.item != b.item || a.mods != b.mods || a.after == b.after || a.raw == b.raw {
 			t.Fatalf("unmatched pair: %+v %+v", a, b)
 		}
+	}
+}
+
+// ptalk01 / ptalk06: stage travel, healing and XP, never the cap. The owner drops
+// the actual reward, talks to it on the map, closes its window and picks it up.
+func levelMarefia(t *testing.T, w *World, g *data.Game, cl *fakeClient, id, template int) {
+	t.Helper()
+	floors := []int{1000, 1400, 1200, 5542, 4000, 20301, 3300, 21201, 20105, 6000, 31901, 30703, 31201, 40}
+	if template == transPetRebl2 {
+		floors[0], floors[1], floors[3] = 3000, 3400, 5577
+	}
+	// Preserve the matched rolls across both samples, independent of dialogue RNG.
+	growth := rand.New(rand.NewPCG(816, 3))
+	var pet *Pet
+	w.Do(func() {
+		pet = w.players[id].pets.Pets[0]
+		if pet == nil || pet.Level != 1 || pet.LimitLevel != 10 {
+			pet = nil
+		}
+	})
+	if pet == nil {
+		t.Fatal("unexpected starting level or cap")
+	}
+	for i, floor := range append(floors, 0) {
+		level := min(10+5*i, 79)
+		w.Do(func() {
+			p := w.players[id]
+			prev := w.rnd
+			w.rnd = growth
+			defer func() { w.rnd = prev }()
+			for pet.Level < level {
+				if w.petGainExp(p, pet, g.Battle.NextLevelExp(pet.Level)-pet.Exp) != 1 {
+					t.Errorf("stuck at %d before %d", pet.Level, level)
+					return
+				}
+			}
+			w.petsChanged(p)
+			if pet.LimitLevel != level || pet.Level != level {
+				t.Errorf("level %d cap %d want %d", pet.Level, pet.LimitLevel, level)
+			}
+		})
+		if t.Failed() {
+			t.FailNow()
+		}
+		if level == 79 {
+			break
+		}
+		x, y, d := petTalkSpot(t, g, floor)
+		w.Do(func() {
+			p := w.players[id]
+			// BOTH2..6 can also match a wounded owner or spirit.
+			p.char.HP = w.stats(p).MaxHP
+			w.healPets(p)
+			w.placeOnFloor(p, floor, x, y, d)
+		})
+		cl.take()
+		w.PetDrop(id, 0)
+		var object int
+		w.Do(func() {
+			for _, o := range w.groundAt(floor, x+MOVE[d][0], y+MOVE[d][1]) {
+				if o.ground.pet == pet && w.players[id].visible[o.id] {
+					object = o.id
+				}
+			}
+		})
+		if object == 0 {
+			t.Fatalf("no visible dropped spirit at %d on %d: %s", level, floor, fmtMsgs(cl.take()))
+		}
+		cl.take()
+		w.Talk(id, object)
+		win, ok := find[*proto.NpcWindow](cl.take())
+		if !ok || win.ID != object || win.Buttons != BtnOK {
+			t.Fatalf("no pet dialogue at %d on %d", level, floor)
+		}
+		w.NpcWindowReply(id, object, win.Seq, BtnOK, "")
+		w.PickUp(id, d)
+		w.Do(func() {
+			p := w.players[id]
+			if p.pets.Pets[0] != pet || pet.Owner != p.char.ID || pet.LimitLevel != min(level+5, 79) {
+				t.Errorf("failed pickup or cap at %d on %d (cap %d): %q", level, floor, pet.LimitLevel, win.Text)
+			}
+			if level == 65 && w.countItem(p, 19688) != 3 {
+				t.Error("missing three flowers")
+			}
+		})
+		if t.Failed() {
+			t.FailNow()
+		}
+	}
+}
+
+func claimGrowthSpirit(t *testing.T, w *World, db store.Store, g *data.Game, grandma *entity, template int) (store.Character, *fakeClient) {
+	t.Helper()
+	source := grandma
+	var materials []int
+	if template == transPetRebl2 {
+		source = findNPC(t, w, "ExChangeMan", "spirit30026_11_14.arg")
+		materials = []int{19292, 3900, 19305, 19306, 19307, 19308}
+	}
+	c, cl := besideNPC(t, w, db, "mmgrow", source)
+	id := int(c.ID)
+	w.Do(func() {
+		p := w.players[id]
+		p.char.Level = 80
+		p.setEventDone(4)
+		p.setEventDone(69)
+		if template == transPetRebl2 {
+			p.setEventDone(70)
+			p.setEventDone(178)
+			for _, item := range materials {
+				w.addItem(p.inv, w.newItem(g.Items[item]))
+			}
+		} else {
+			p.setEventNow(70)
+		}
+		w.rnd = rand.New(rand.NewPCG(816, 1))
+	})
+	talkThrough(w, cl, id, source)
+	w.Do(func() {
+		p := w.players[id]
+		if template == transPetRebl2 {
+			if !p.eventDone(180) || p.eventDone(178) {
+				t.Error("second spirit reward flags not applied")
+			}
+			for _, item := range materials {
+				if w.hasItem(p, item) {
+					t.Errorf("reward did not consume %d", item)
+				}
+			}
+			w.placeOnFloor(p, grandma.floor, grandma.x+1, grandma.y, 1)
+			p.inv[data.EquipSlots] = w.newItem(g.Items[19624])
+		}
+
+		m := p.pets.Pets[0]
+		if m == nil || m.TempNo != template || m.Owner != c.ID || m.Alloc != [4]int{24, 25, 23, 27} || !p.eventDone(70) {
+			t.Error("unexpected spirit reward")
+		}
+	})
+	if t.Failed() {
+		t.FailNow()
+	}
+	return c, cl
+}
+
+// Supply pure necklaces directly. These counts are specific to the seeded
+// reward and the deployed +2 definitions, not a prediction of socket draws.
+func TestMarefiaFullStones(t *testing.T) {
+	for name, template := range map[string]int{"first": transPetRebel, "second": transPetRebl2} {
+		t.Run(name, func(t *testing.T) {
+			w, db, g := setup(t)
+			grandma := findNPC(t, w, "ExChangeMan", "king/event69_7")
+			c, cl := claimGrowthSpirit(t, w, db, g, grandma, template)
+			id := int(c.ID)
+			want := [4]int{24, 25, 23, 27}
+			for color, stat := range []int{2, 0, 1, 3} {
+				for want[stat] < 50 {
+					slot := bagSlot(w, id, g.Items[19629+color])
+					if slot < data.EquipSlots {
+						t.Fatal("no necklace slot")
+					}
+					w.ItemUse(id, slot, 1)
+					want[stat] = min(50, want[stat]+2)
+					w.Do(func() {
+						p := w.players[id]
+						if p.inv[slot] != nil || p.pets.Pets[0].Alloc != want {
+							t.Errorf("necklace %d got %v want %v", 19629+color, p.pets.Pets[0].Alloc, want)
+						}
+					})
+					if t.Failed() {
+						t.FailNow()
+					}
+				}
+			}
+			levelMarefia(t, w, g, cl, id, template)
+			<-w.Leave(id, cl)
+			flushSaves(w)
+			row, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.Enter(row, &fakeClient{})
+			w.Do(func() {
+				m := w.players[id].pets.Pets[0]
+				if m == nil || m.TempNo != template || m.Level != 79 || m.LimitLevel != 79 || m.Owner != c.ID || m.Alloc != [4]int{50, 50, 50, 50} {
+					t.Error("full spirit did not survive relog")
+				}
+			})
+		})
 	}
 }
