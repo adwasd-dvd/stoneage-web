@@ -287,7 +287,11 @@ func TestHeroCampaignRecoversFromAVillageRecordPoint(t *testing.T) {
 		if task == nil || task.state != "paused" || task.reason != assistReasonConfirmation || task.ticket == "" ||
 			e.floor != 2000 || w.residentQuestFeatherCount(e, "feather:1000") != 1 {
 			t.Errorf("expected confirmation before flight on floor 2000, got floor %d", e.floor)
+			return
 		}
+		// Keep the background actor tick from flying between resume and the
+		// two consecutive scheduler ticks below.
+		task.retryAt = w.now().Add(time.Hour)
 	})
 	if t.Failed() {
 		return
@@ -295,8 +299,13 @@ func TestHeroCampaignRecoversFromAVillageRecordPoint(t *testing.T) {
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ID: heroCampaignID, ConfirmTicket: true})
 	w.Do(func() {
 		e := w.players[id]
+		if e.assistTask != task || task.state != "running" || !task.confirmTravelTicket || e.floor != 2000 {
+			t.Error("resume should authorize the same campaign before flight")
+			return
+		}
+		task.retryAt = time.Time{}
 		w.tickPlayerAssistTasks()
-		if e.floor != 1000 || w.residentQuestFeatherCount(e, "feather:1000") != 0 {
+		if task.hasRoute || e.floor != 1000 || w.residentQuestFeatherCount(e, "feather:1000") != 0 {
 			t.Errorf("confirmed flight should reach Samugir and consume the feather: floor=%d state=%s", e.floor, task.state)
 		}
 		if next, ok := w.nextHeroCampaignPlan(e); !ok || next.ID != heroWaterStonePlan || e.assistTask != task || task.state != "running" {
