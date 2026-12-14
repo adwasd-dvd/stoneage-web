@@ -70,6 +70,23 @@ test("training pause, resume, manual movement, and low HP stop", () => {
   assert.equal(field.target, null);
 });
 
+test("ticket approval echoes only the displayed capture prompt", (t) => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = command => sent.push(command);
+  const before = globalThis.confirm;
+  t.after(() => { if (before === undefined) delete globalThis.confirm; else globalThis.confirm = before; });
+  for (const routeHash of ["single", "team"]) {
+    assist.reportTask({ id: "capture:812", state: "paused", title: "抓宠", ticket: "机票", routeHash });
+    globalThis.confirm = () => false;
+    assist.toggleTaskPause();
+    assert.deepEqual(sent.pop(), { action: "resume" });
+    globalThis.confirm = () => true;
+    assist.toggleTaskPause();
+    assert.deepEqual(sent.pop(), { action: "resume", confirmTicket: true, routeHash });
+  }
+});
+
 test("a paused native task requests its feather before continuing", (t) => {
   const { assist } = harness();
   const commands = [];

@@ -1717,7 +1717,7 @@ export class FieldAssist {
 
   toggleTaskPause() {
     if (this.serverTask?.state === "paused") {
-      const { ticket } = this.serverTask;
+      const { ticket, routeHash } = this.serverTask;
       const command = { action: "resume" };
       if (this.serverTask.pauseKind === "confirm_rebirth") {
         const prompt = this.serverTask.detail;
@@ -1726,6 +1726,7 @@ export class FieldAssist {
       }
       if (ticket && confirm(`继续时允许使用「${ticket}」？取消后仍可按当前任务进度继续。`)) {
         command.confirmTicket = true;
+        if (routeHash) command.routeHash = routeHash;
       }
       this.host.controlTask(command);
     } else if (this.serverTask) {

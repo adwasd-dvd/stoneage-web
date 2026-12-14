@@ -222,7 +222,7 @@ func testPlayerAssistCaptureTicket(t *testing.T, starts []assistCaptureStart, vi
 					})
 					if !slices.ContainsFunc(client.take(), func(message proto.Message) bool {
 						status, ok := message.(*proto.AssistTaskStatus)
-						return ok && status.ID == tc.id && status.State == "paused" && status.Ticket == ticket+"（消耗 1 张）"
+						return ok && status.ID == tc.id && status.State == "paused" && status.Ticket == ticket+"（消耗 1 张）" && status.RouteHash != ""
 					}) {
 						t.Error("capture pause did not request approval for the original airport ticket")
 					}
@@ -233,6 +233,14 @@ func testPlayerAssistCaptureTicket(t *testing.T, starts []assistCaptureStart, vi
 					// authorize the team ticket before the ticket prompt has appeared.
 					w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "pause"})
 					w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "resume", ConfirmTicket: true})
+				}
+				approval := func() proto.AssistTaskControl {
+					cmd := proto.AssistTaskControl{ID: tc.id, Action: "resume", ConfirmTicket: true}
+					w.Do(func() { cmd.RouteHash = captureTask.ticketPrompt })
+					if cmd.RouteHash == "" {
+						t.Fatal("missing prompt identity")
+					}
+					return cmd
 				}
 				checkUnconfirmedFlight()
 				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "resume"})
@@ -248,7 +256,7 @@ func testPlayerAssistCaptureTicket(t *testing.T, starts []assistCaptureStart, vi
 					if single < 0 {
 						t.Fatal("no slot for single ticket")
 					}
-					w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "resume", ConfirmTicket: true})
+					w.AssistTaskControl(id, approval())
 					w.Do(func() {
 						e := w.players[id]
 						w.tickPlayerAssistTasks()
@@ -257,7 +265,10 @@ func testPlayerAssistCaptureTicket(t *testing.T, starts []assistCaptureStart, vi
 						}
 						e.inv[single] = nil
 					})
-					w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "resume", ConfirmTicket: true})
+					oldSingle := approval()
+					w.AssistTaskControl(id, oldSingle)
+					checkUnconfirmedFlight()
+					w.AssistTaskControl(id, oldSingle)
 					checkUnconfirmedFlight()
 				}
 				// The last slot can disappear while the ticket prompt is open.
@@ -276,7 +287,7 @@ func testPlayerAssistCaptureTicket(t *testing.T, starts []assistCaptureStart, vi
 				if spare < 0 {
 					t.Fatal("expected a free slot before filling the roster")
 				}
-				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "resume", ConfirmTicket: true})
+				w.AssistTaskControl(id, approval())
 				w.Do(func() {
 					w.tickPlayerAssistTasks()
 					e := w.players[id]
@@ -306,7 +317,7 @@ func testPlayerAssistCaptureTicket(t *testing.T, starts []assistCaptureStart, vi
 				if cargo < 0 {
 					t.Fatal("expected native cargo")
 				}
-				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "resume", ConfirmTicket: true})
+				w.AssistTaskControl(id, approval())
 				w.Do(func() {
 					e := w.players[id]
 					w.tickPlayerAssistTasks()
@@ -317,7 +328,7 @@ func testPlayerAssistCaptureTicket(t *testing.T, starts []assistCaptureStart, vi
 				})
 				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "resume"})
 				checkUnconfirmedFlight()
-				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "resume", ConfirmTicket: true})
+				w.AssistTaskControl(id, approval())
 			} else {
 				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "start", ConfirmItems: materials})
 			}

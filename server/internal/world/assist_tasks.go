@@ -1,6 +1,7 @@
 package world
 
 import (
+	"crypto/rand"
 	"fmt"
 	"slices"
 	"strings"
@@ -34,6 +35,7 @@ type playerAssistTask struct {
 	residentFieldRecovery   fieldRecovery
 	encounterRecovery       encounterRecoveryState
 	ticket                  string
+	ticketPrompt            string
 	route                   activities.Route
 	hasRoute                bool
 	waypoint                int
@@ -184,13 +186,16 @@ func (task *playerAssistTask) sendStatus(e *entity, state, detail string, force 
 		task.reason = ""
 	}
 	if state != "paused" {
-		task.ticket = ""
+		task.ticket, task.ticketPrompt = "", ""
 		task.resume = assistResumeCondition{}
 		task.gap, task.gapView = nil, gapView{}
 	}
 	id, title := task.identity()
 	status := &proto.AssistTaskStatus{ProtectPoint: protect, ID: id, Title: title, State: state, Detail: detail, Ticket: task.ticket}
 	if state == "paused" {
+		// During a capture pause RouteHash identifies this particular
+		// ticket prompt. Checkpoint messages use their own route fingerprint.
+		status.RouteHash = task.ticketPrompt
 		status.PauseKind = string(task.reason)
 		status.HelpID = task.help.pauseID
 		if task.resume.auto() {
@@ -267,6 +272,10 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 						return
 					}
 					task.rebirth.approval = command.ConfirmRebirth
+				}
+				if command.ConfirmTicket && task.capture != nil && task.ticket != "" && (task.ticketPrompt == "" || command.RouteHash != task.ticketPrompt) {
+					task.sendStatus(e, "paused", task.detail, true)
+					return
 				}
 				if command.ConfirmTicket && (task.capture == nil || task.ticket != "") {
 					task.confirmCaveFeather = true
@@ -546,6 +555,9 @@ func (w *World) pausePlayerAssistForFeather(e *entity, destination int, reason s
 func (w *World) pausePlayerAssistForTicket(e *entity, ticket, reason string) {
 	if task := e.assistTask; task != nil && task.state == "running" {
 		task.ticket = ticket
+		if task.capture != nil {
+			task.ticketPrompt = rand.Text()
+		}
 		w.pausePlayerAssistTaskFor(e, assistReasonConfirmation, reason)
 	}
 }
