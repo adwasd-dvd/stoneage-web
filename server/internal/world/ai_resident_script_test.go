@@ -766,6 +766,33 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 			t.Error("could not start the non-target encounter")
 			return
 		}
+		if scenario.naturalReload {
+			if !w.soloGoldHunt(e, miss.room) {
+				t.Error("expected a solo wild hunt")
+				return
+			}
+			for _, excluded := range []*battleRoom{
+				{practiceArea: area, npc: e},
+				{practiceArea: area, pvp: true},
+				{practiceArea: area, onEnd: func(string, []*entity) {}},
+				{practiceArea: area, members: []*entity{e, {}}},
+			} {
+				if w.soloGoldHunt(e, excluded) {
+					t.Error("hunt override reached a protected encounter")
+				}
+			}
+			run.battleChosen = true
+			if w.soloGoldHunt(e, miss.room) {
+				t.Error("hunt override ignored locked battle pet")
+			}
+			run.battleChosen = false
+			old := w.Rules.NoEscapeFloors
+			w.Rules.NoEscapeFloors = append(slices.Clone(old), e.floor)
+			if w.soloGoldHunt(e, miss.room) {
+				t.Error("hunt override ignored no-escape floor")
+			}
+			w.Rules.NoEscapeFloors = old
+		}
 		// The resident leaves non-target encounters without changing script settings.
 		for range 4 {
 			w.aiBattleCommands(e)
