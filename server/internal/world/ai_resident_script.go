@@ -460,17 +460,6 @@ func (w *World) startResidentScript(e *entity, p *activities.Script) {
 		}
 	}
 	r.script = w.newResidentScriptRun(e, p, duration)
-	// Keep the selected parent even when the road takes longer than
-	// the ledger's ten-minute filler window.
-	if p == &residentFreightScript && r.workLedger != nil && w.residentLedgerMode() == residentLedgerOn && !r.workLedger.fromPreviousLife(e) {
-		for i := range r.workLedger.Blocked {
-			b := &r.workLedger.Blocked[i]
-			if b.Reason == residentBlockGold && b.filling(r.script.entryAt) && b.Filler.Bid.Goal == "freight" && r.script.entryAt.Before(b.earnStartUntil) {
-				r.script.freightParent = b.Key
-				break
-			}
-		}
-	}
 	if cp := r.scriptCheckpoint; cp != nil && cp.Program == p.ID {
 		r.scriptCheckpoint = nil // a fresh start of the same program replaces its checkpoint
 	}

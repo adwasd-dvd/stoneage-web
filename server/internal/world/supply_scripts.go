@@ -67,13 +67,14 @@ const supplyApproachRange = 85
 // supplyLine is one purchase on the order. Category lines are quoted again
 // at the counter; an item line buys the named item until the count is held.
 type supplyLine struct {
-	category supplyCategory
-	shop     *entity
-	good     shopGood
-	count    int
-	item     activities.ContractItem // supplyItem: what is asked for
-	need     int                     // supplyItem: how many must be held; supplySell: free bag slots wanted
-	bought   int                     // units bought on this line so far
+	freightResume *residentWorkResume
+	category      supplyCategory
+	shop          *entity
+	good          shopGood
+	count         int
+	item          activities.ContractItem // supplyItem: what is asked for
+	need          int                     // supplyItem: how many must be held; supplySell: free bag slots wanted
+	bought        int                     // units bought on this line so far
 	// supplySell: the piles planned for sale (nothing else is sold) and the
 	// items the goal keeps.
 	sellAll bool // earning requires every planned pile, regardless of earlier purchases
@@ -548,6 +549,13 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 		task.sendStatus(e, "running", "走到"+line.shop.name+"的柜台", false)
 		w.walkPlayerAssistRoute(e, task, activities.Route{Floor: e.floor, At: activities.Point{line.shop.x, line.shop.y}, Action: "buy"}, counter)
 		return
+	}
+	if res := line.freightResume; res != nil {
+		if !isResident(e) || e.aiActor.resident.workLedger == nil || e.aiActor.resident.workLedger.Resume != res ||
+			w.aiActors.scripts[res.Bid.Script] == nil || !w.freightFundedResume(e, w.aiActors.scripts[res.Bid.Script]) {
+			w.finishPlayerAssistTask(e, "stopped", "货运后接回的任务已变更或过期，停止补给")
+			return
+		}
 	}
 	w.face(e, line.shop)
 	if line.category == supplySell {

@@ -9,6 +9,11 @@ import (
 )
 
 func TestResidentFreightFundsFlight(t *testing.T) {
+	for _, mode := range []string{"complete", "expired", "manual"} {
+		t.Run(mode, func(t *testing.T) { testFreightFundsFlight(t, mode) })
+	}
+}
+func testFreightFundsFlight(t *testing.T, mode string) {
 	w, _, _ := setup(t)
 	w.Do(func() {
 		e, now, p := ledgerResident(t, w, "on")
@@ -40,6 +45,14 @@ func TestResidentFreightFundsFlight(t *testing.T) {
 		if b == nil || b.Filler == nil || b.Filler.Bid.Goal != "freight" {
 			t.Fatalf("missing freight bid: %+v intent=%s", b, r.intent.Goal)
 		}
+		if mode == "manual" {
+			w.startResidentScript(e, &residentFreightScript)
+			if r.script.freightParent != "" {
+				t.Fatal("manual freight inherited a pending order")
+			}
+			return
+		}
+		expired := false
 		start := *now
 		var changes []int
 		var funded, bought time.Duration
@@ -49,6 +62,16 @@ func TestResidentFreightFundsFlight(t *testing.T) {
 			*now = now.Add(time.Second)
 			e.stepTokens = 2
 			w.stepAIActors(*now, true, true, false)
+			if mode == "expired" && checked && r.sharedAssist != nil && r.sharedAssist.care == careSupply && !expired {
+				r.intent.Until = *now
+				expired = true
+			}
+			if expired && r.sharedAssist == nil {
+				if bought != 0 || e.char.Gold != 11336 || w.contractItemCount(e, item) != 0 {
+					t.Fatal("expired purchase charged")
+				}
+				return
+			}
 			if !checked && w.freightFundedResume(e, p) {
 				checked = true
 				other := *p
@@ -88,7 +111,7 @@ func TestResidentFreightFundsFlight(t *testing.T) {
 			}
 		}
 		t.Logf("funded=%s bought=%s flight/stop=%s changes=%v", funded, bought, now.Sub(start), changes)
-		if !checked || e.floor != 3000 || residentHasFreight(e) || r.freightAccount.Cargo != 0 || price != 7500 ||
+		if mode != "complete" || !checked || e.floor != 3000 || residentHasFreight(e) || r.freightAccount.Cargo != 0 || price != 7500 ||
 			!slices.Equal(changes, []int{-2000, -352, 3520, -352, 3520, -price}) ||
 			w.contractItemCount(e, item) != 0 || !historyHas(e, "脚本开始", p.Title) || w.aiActors.workLedgerStats.Resumed != 1 {
 			t.Errorf("expected a settled round trip and one funded flight: floor=%d gold=%d goal=%s resumed=%d", e.floor, e.char.Gold, e.aiActor.goal, w.aiActors.workLedgerStats.Resumed)

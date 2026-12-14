@@ -771,6 +771,9 @@ func (w *World) applyResidentWorkFiller(e *entity, b *residentWorkBlock, now tim
 	f.Tries++
 	f.NextTry = now.Add(residentBlockFillerGap)
 	ranking := &[13]residentBid{f.Bid}
+	if f.Bid.Goal == "freight" && b.Reason == residentBlockGold && now.Before(b.earnStartUntil) {
+		ranking[0].freightFiller = f
+	}
 	if w.setResidentIntentRanking(e, f.Bid.Goal, f.Bid.Reason, ranking, nil) {
 		e.aiActor.resident.intent.Until = now.Add(residentLedgerResumeIntent)
 	}

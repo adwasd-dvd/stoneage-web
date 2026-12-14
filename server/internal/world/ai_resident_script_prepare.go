@@ -283,6 +283,11 @@ func (w *World) prepareResidentSupply(e *entity, p *activities.Script, batch []r
 		lines = append(lines, remedy.supplyLine())
 		texts = append(texts, remedy.describe())
 	}
+	if w.now().Before(e.aiActor.resident.nextScriptTrial) && w.freightFundedResume(e, p) {
+		for i := range lines {
+			lines[i].freightResume = e.aiActor.resident.workLedger.Resume
+		}
+	}
 	text := strings.Join(texts, "；")
 	// A travel fare or a batch cannot prove a single interrupted useitem step.
 	var source *activities.Script

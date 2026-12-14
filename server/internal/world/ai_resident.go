@@ -912,6 +912,14 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		}
 		if residentFreightProgram(bid.Script) && w.residentFreightScriptReady(e) {
 			w.startResidentScript(e, &residentFreightScript)
+			r := e.aiActor.resident
+			// A manual run or another scoring pass must never inherit an
+			// outstanding order. Keep the key through long journeys.
+			if f := bid.freightFiller; f != nil && r.workLedger != nil && w.residentLedgerMode() == residentLedgerOn && !r.workLedger.fromPreviousLife(e) {
+				if b := r.workLedger.block(f.Frame.Key); b != nil && b.Filler == f && b.filling(w.now()) && w.now().Before(b.earnStartUntil) {
+					r.script.freightParent = b.Key
+				}
+			}
 			w.stepResidentScript(e)
 			return true
 		}
