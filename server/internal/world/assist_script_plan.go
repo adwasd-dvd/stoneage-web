@@ -14,6 +14,7 @@ import (
 )
 
 const maxAssistPlanParts = 8
+const assistPlannedPrefix = "assist-planned-"
 
 // AssistScriptPlanPreview exposes ordered catalog IDs, choices per clause,
 // and the same contract information as the assist selector.
@@ -217,7 +218,7 @@ func (w *World) previewAssistScriptParts(e *entity, parts []string) (plan assist
 	p := byID[parts[0]]
 	if len(parts) > 1 {
 		digest := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
-		id := fmt.Sprintf("assist-planned-%x", digest[:12])
+		id := fmt.Sprintf("%s%x", assistPlannedPrefix, digest[:12])
 		for byID[id] != nil {
 			id += "-"
 		}

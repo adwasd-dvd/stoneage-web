@@ -79,7 +79,9 @@ func sceneryEndLevel(p *activities.Script) int {
 	if p.Goal != nil {
 		return 0
 	}
-	if n := len(p.Segments); n > 0 {
+	// Catalog composites may reuse the same road for another purpose
+	// (e.g. the preset trip to train pets in Chinui).
+	if n := len(p.Segments); n > 0 && strings.HasPrefix(p.ID, assistPlannedPrefix) {
 		return sceneryLevel(p.Segments[n-1])
 	}
 	return sceneryLevel(p.ID)
