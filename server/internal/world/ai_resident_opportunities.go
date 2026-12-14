@@ -115,11 +115,13 @@ func (w *World) freightFundedResume(e *entity, p *activities.Script) bool {
 		return false
 	}
 	res, now := l.Resume, w.now()
-	return res.freightGold > 0 && e.char.Gold >= res.freightGold && r.lastScript == residentFreightScript.ID &&
+	return res.freightGold > 0 && r.lastScript == residentFreightScript.ID &&
 		res.Key == "script:"+p.ID && res.Bid.Script == p.ID && res.gapCooldown.Equal(r.lastScriptUntil) &&
 		res.gapTrial.Equal(r.nextScriptTrial) && now.Before(res.Deadline) && now.Before(r.intent.Until) &&
 		residentSelectedBid(r.intent).Script == p.ID && r.freightAccount.Cargo == 0 && !residentHasFreight(e) &&
-		!w.residentWorkBlocked(e, res.Bid)
+		!w.residentWorkBlocked(e, res.Bid) &&
+		// A purchase converts the saved cash into the very item required.
+		(e.char.Gold >= res.freightGold || len(w.scriptShortfalls(e, p)) == 0)
 }
 
 func (w *World) residentScriptReady(e *entity, program *activities.Script) bool {

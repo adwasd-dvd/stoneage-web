@@ -1,6 +1,7 @@
 package world
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -40,11 +41,25 @@ func TestResidentFreightFundsFlight(t *testing.T) {
 			t.Fatalf("missing freight bid: %+v intent=%s", b, r.intent.Goal)
 		}
 		start := *now
+		var changes []int
+		var funded, bought time.Duration
 		for range 1800 {
 			old, floor := e.char.Gold, e.floor
 			*now = now.Add(time.Second)
 			e.stepTokens = 2
 			w.stepAIActors(*now, true, true, false)
+			if e.char.Gold < w.residentProtectedGold(e) {
+				t.Fatal("spent protected cash")
+			}
+			if e.char.Gold != old {
+				changes = append(changes, e.char.Gold-old)
+				if funded == 0 && e.char.Gold >= price+w.residentProtectedGold(e) {
+					funded = now.Sub(start)
+				}
+				if old-e.char.Gold == price {
+					bought = now.Sub(start)
+				}
+			}
 			if e.char.Gold != old || e.floor != floor {
 				t.Logf("%s floor=%d gold=%d delta=%d goal=%s cargo=%d reserve=%d", now.Sub(start), e.floor, e.char.Gold, e.char.Gold-old, e.aiActor.goal, r.freightAccount.Cargo, w.residentCashReserve(e))
 			}
@@ -52,13 +67,11 @@ func TestResidentFreightFundsFlight(t *testing.T) {
 				break
 			}
 		}
-		if e.floor != 3000 {
-			t.Errorf("no flight, price=%d gold=%d floor=%d intent=%s resume=%+v history=%d", price, e.char.Gold, e.floor, r.intent.Goal, l.Resume, len(e.aiActor.history))
-			for _, event := range e.aiActor.history {
-				if event.Kind == "台账" || event.Kind == "脚本暂停" || event.Kind == "脚本开始" {
-					t.Log(event.Kind, event.Text)
-				}
-			}
+		t.Logf("funded=%s bought=%s flight/stop=%s changes=%v", funded, bought, now.Sub(start), changes)
+		if e.floor != 3000 || residentHasFreight(e) || r.freightAccount.Cargo != 0 || price != 7500 ||
+			!slices.Equal(changes, []int{-2000, -352, 3520, -352, 3520, -price}) ||
+			w.contractItemCount(e, item) != 0 || !historyHas(e, "脚本开始", p.Title) || w.aiActors.workLedgerStats.Resumed != 1 {
+			t.Errorf("expected a settled round trip and one funded flight: floor=%d gold=%d goal=%s resumed=%d", e.floor, e.char.Gold, e.aiActor.goal, w.aiActors.workLedgerStats.Resumed)
 		}
 	})
 	if w.Panics() != 0 {
