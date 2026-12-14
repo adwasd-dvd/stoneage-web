@@ -131,7 +131,7 @@
     "AssistPlanResult": [["parts", "string[]"], ["preview", "AssistScript"], ["gap", "string"], ["started", "bool"]],
     "AssistCatalog": [["scripts", "AssistScript[]"]],
     "AssistHelpStatus": [["pauseId", "string"], ["state", "string"], ["detail", "string"], ["previewId", "string"]],
-    "AssistTaskStatus": [["helpId", "string"], ["id", "string"], ["title", "string"], ["state", "string"], ["detail", "string"], ["ticket", "string"], ["pauseKind", "string"], ["resume", "string"],
+    "AssistTaskStatus": [["protectPoint", "bool"], ["helpId", "string"], ["id", "string"], ["title", "string"], ["state", "string"], ["detail", "string"], ["ticket", "string"], ["pauseKind", "string"], ["resume", "string"],
       ["gaps", "AssistGap[]"], ["fillItems", "int[]"], ["fillGold", "int"], ["fillOrder", "string[]"], ["step", "int"], ["route", "bool"], ["routeHash", "string"]],
     "AssistHuntState": [["reason", "string"]],
     "AssistEncounterRecovery": [["paused", "bool"], ["reason", "string"]],

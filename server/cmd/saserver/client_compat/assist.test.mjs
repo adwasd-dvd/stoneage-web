@@ -1009,3 +1009,26 @@ test("a level warning requires consent even without an item gap", (t) => {
   assert.equal(assist.startNative(entry).startAnyway, true);
   assert.equal(sent.length, 1);
 });
+
+test("point protection is independent of encounter mode and releases on pause or stop", () => {
+  const { assist } = harness();
+  assist.policy.protectPoint = true;
+  assert.equal(assist.protectsPoint(), false);
+  assist.start(0);
+  assert.equal(assist.protectsPoint(), true);
+  assist.policy.stationary = false;
+  assert.equal(assist.protectsPoint(), true);
+  assist.pause();
+  assert.equal(assist.protectsPoint(), false);
+  assist.resume(20);
+  assert.equal(assist.protectsPoint(), true);
+  assist.finish("停止");
+  assert.equal(assist.protectsPoint(), false);
+  assist.policy.protectPoint = false;
+  assist.reportTask({ state: "running", protectPoint: true });
+  assert.equal(assist.protectsPoint(), true);
+  assist.reportTask({ state: "paused", protectPoint: true });
+  assert.equal(assist.protectsPoint(), false);
+  assist.reportTask({ state: "running" });
+  assert.equal(assist.protectsPoint(), false);
+});

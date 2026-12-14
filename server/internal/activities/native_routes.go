@@ -26,6 +26,7 @@ const (
 // NativeRoute is an ordered, public route that can be shown as a guide or
 // executed one step at a time through the game's own movement and NPC actions.
 type NativeRoute struct {
+	ProtectDestination                 bool `json:",omitempty"`
 	ID, Title, Purpose, Approach       string
 	Level, TravelBudget, RequiredEvent int
 	MinFreeBag, MinPetLoyalty          int
@@ -41,6 +42,7 @@ type RouteDestination struct {
 }
 
 type NativeRouteStep struct {
+	ProtectPoint            bool `json:",omitempty"`
 	Floor, To, Radius, Item int
 	At                      Point
 	Action, Note            string
