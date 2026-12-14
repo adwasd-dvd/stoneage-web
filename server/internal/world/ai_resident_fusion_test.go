@@ -629,6 +629,113 @@ func TestResidentRecordPointContractAndCooldown(t *testing.T) {
 	})
 }
 
+// Floor 100 has two different totems. Carry a valid offering for both so
+// the result cannot depend on which NPC the floor lookup visits first.
+func TestResidentRecordPointFieldWithoutCircuit(t *testing.T) {
+	w, _, rs, _ := fusionResidents(t)
+	e := rs[0]
+	items := []int{2044, 1612, 2320, 1642, 2212}
+	for _, id := range items {
+		giveItem(w, int(e.char.ID), id)
+	}
+	w.Do(func() {
+		r := e.aiActor.resident
+		circuit := r.circuit
+		if circuit == nil || circuit.villageFloor != fishingVillage {
+			t.Error("expected a fishing village circuit")
+			return
+		}
+		record, elder, flags := r.recordPoint, e.char.Elder, e.char.SavePoints
+		seen := map[int]bool{}
+		for _, n := range w.floors[100] {
+			if n.npc == nil || n.npc.Function != "SavePoint" || n.hidden() {
+				continue
+			}
+			id, ok := savePointArg(n)
+			needs, ready := w.savePointItems(e, n.npc.Arg)
+			if !ok || savePointFlag(e, id) || !ready || len(needs) == 0 {
+				t.Errorf("expected unregistered field totem with payable cost: id=%d needs=%v", id, needs)
+				continue
+			}
+			seen[id] = true
+			w.placeOnFloor(e, 100, n.x, n.y+1, 0)
+			acting, done, s := w.stepResidentRecordPoint(e, 100, "测试")
+			if acting || done || s == nil || s.Kind != shortfallGate || s.Reason != assistReasonUnavailable ||
+				!strings.Contains(s.Detail, "日常路线") {
+				t.Errorf("totem %d: acting=%v done=%v shortfall=%+v", id, acting, done, s)
+			}
+			if r.circuit != circuit || r.recordPoint != record || e.char.Elder != elder || e.char.SavePoints != flags {
+				t.Errorf("totem %d changed resident registration or circuit", id)
+			}
+			for _, item := range items {
+				if got := countItem(e, item); got != 1 {
+					t.Errorf("totem %d: item %d count=%d, want 1", id, item, got)
+				}
+			}
+		}
+		if !seen[20] || !seen[21] {
+			t.Errorf("missing field totems: %v", seen)
+		}
+	})
+	if n := w.Panics(); n != 0 {
+		t.Fatalf("world recovered %d panics during field totem checks", n)
+	}
+}
+
+func TestResidentRecordPointSwitchAtExpiry(t *testing.T) {
+	w, _, rs, advance := fusionResidents(t)
+	e := rs[0]
+	for range 2 {
+		giveItem(w, int(e.char.ID), 1612)
+	}
+	w.Do(func() {
+		n, _ := w.residentRecordPointTotem(fishingVillage)
+		if n == nil {
+			t.Error("missing fishing village totem")
+			return
+		}
+		w.placeOnFloor(e, fishingVillage, n.x, n.y+1, 0)
+		e.char.Elder, e.char.SavePoints = -1, 0
+		r := e.aiActor.resident
+		r.circuit = &samugirCircuit
+		r.recordPoint = residentRecordPoint{Village: r.circuit.villageFloor, MovedAt: w.now()}
+	})
+	if t.Failed() {
+		return
+	}
+
+	advance(residentRecordPointCooldown - time.Second)
+	w.Do(func() {
+		acting, done, s := w.stepResidentRecordPoint(e, fishingVillage, "测试")
+		if acting || done || s == nil || s.Reason != assistReasonBusy || e.char.Elder != -1 ||
+			countItem(e, 1612) != 2 || e.aiActor.resident.circuit != &samugirCircuit {
+			t.Errorf("before expiry: acting=%v done=%v shortfall=%+v", acting, done, s)
+		}
+	})
+	advance(time.Second)
+	w.Do(func() {
+		_, id := w.residentRecordPointTotem(fishingVillage)
+		acting, done, s := w.stepResidentRecordPoint(e, fishingVillage, "测试")
+		r := e.aiActor.resident
+		if !acting || !done || s != nil || e.char.Elder != id || !savePointFlag(e, id) ||
+			r.circuit == nil || r.circuit.villageFloor != fishingVillage || r.recordPoint.Village != fishingVillage ||
+			!r.recordPoint.MovedAt.Equal(w.now()) || countItem(e, 1612) != 1 {
+			t.Errorf("at expiry: acting=%v done=%v shortfall=%+v record=%+v meat=%d", acting, done, s, r.recordPoint, countItem(e, 1612))
+		}
+	})
+	advance(time.Second)
+	w.Do(func() {
+		acting, done, s := w.stepResidentRecordPoint(e, fishingVillage, "测试")
+		if acting || done || s == nil || s.Reason != assistReasonUnavailable ||
+			countItem(e, 1612) != 1 || !e.aiActor.resident.recordPoint.MovedAt.Equal(w.now().Add(-time.Second)) {
+			t.Errorf("repeat: acting=%v done=%v shortfall=%+v", acting, done, s)
+		}
+	})
+	if n := w.Panics(); n != 0 {
+		t.Fatalf("world recovered %d panics during record point switch", n)
+	}
+}
+
 // wallIn surrounds a resident with standing occupants so that no walk from
 // its tile can start.
 func wallIn(w *World, e *entity) {
