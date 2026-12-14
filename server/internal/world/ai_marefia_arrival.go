@@ -1,12 +1,16 @@
 package world
 
-import "fmt"
+import (
+	"fmt"
+
+	"sa/server/internal/activities"
+)
 
 // A route completing only proves travel. Check the registered endpoint and
 // the actual owner's capped pet before attempting the separate conversation.
-func (w *World) residentSceneryArrival(e *entity, run *residentScriptRun, level int) (string, bool) {
-	d := w.importedAssistRoutes[run.entryID]
-	if d.program != run.script || e.floor != d.floor || e.x != d.anchor.x || e.y != d.anchor.y ||
+func (w *World) residentSceneryArrival(e *entity, program *activities.Script, level int) (string, bool) {
+	d := w.importedAssistRoutes[program.ID]
+	if d.program != program || e.floor != d.floor || e.x != d.anchor.x || e.y != d.anchor.y ||
 		e.aiActor.owner != nil || e.busy() || e.party != nil || e.bus != nil || e.window != nil || e.follow != nil || e.assistTask != nil || e.char.HP <= 0 {
 		return "", false
 	}
@@ -37,6 +41,10 @@ func (w *World) residentSceneryArrival(e *entity, run *residentScriptRun, level 
 			o := w.putGround(e.floor, x, y, "pet", pet.displayName(), w.petSprite(pet), &ground{pet: pet, owner: e.char.ID})
 			defer w.removeGround(o)
 			w.face(e, o)
+			// EVENTRUN7 gives flowers before updating the cap. The caller saves
+			// after both changes, so an intermediate item save cannot duplicate them.
+			e.aiActor.inSceneryTalk = true
+			defer func() { e.aiActor.inSceneryTalk = false }()
 			w.petTalk(e, o, "")
 			if win := e.window; win != nil && win.npc == o.id {
 				w.dismissWindow(e)

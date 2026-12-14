@@ -124,12 +124,11 @@ func TestResidentMarefiaArrivalGuards(t *testing.T) {
 		p.HP = w.petMaxHP(p)
 		e.pets.Pets[2] = p
 		s := &activities.Script{ID: "s2-8dcb8360e7ed"}
-		run := &residentScriptRun{entryID: s.ID, residentScriptFrame: residentScriptFrame{script: s}}
 		w.importedAssistRoutes = map[string]residentTrainingDestination{s.ID: {program: s, floor: e.floor, anchor: aiWaypoint{x: e.x, y: e.y}}}
 		check := func(name string) {
 			t.Helper()
 			before := e.pets.String()
-			if msg, raised := w.residentSceneryArrival(e, run, 65); raised || e.pets.String() != before || w.countItem(e, 19688) != 0 || e.window != nil || e.pets.Pets[2] != p {
+			if msg, raised := w.residentSceneryArrival(e, s, 65); raised || e.pets.String() != before || w.countItem(e, 19688) != 0 || e.window != nil || e.pets.Pets[2] != p {
 				t.Errorf("%s: unexpected interaction %q", name, msg)
 			}
 		}
@@ -162,8 +161,12 @@ func TestResidentMarefiaArrivalGuards(t *testing.T) {
 		}
 		check("two slots")
 		e.inv[data.ItemSlots-3] = nil
-		if msg, ok := w.residentSceneryArrival(e, run, 65); !ok || p.LimitLevel != 70 || w.countItem(e, 19688) != 3 {
+		before := e.aiActor.char.Items
+		if msg, ok := w.residentSceneryArrival(e, s, 65); !ok || p.LimitLevel != 70 || w.countItem(e, 19688) != 3 {
 			t.Errorf("three slots: %s", msg)
+		}
+		if e.aiActor.char.Items != before || e.aiActor.inSceneryTalk {
+			t.Error("saved partial flower grant or held save guard")
 		}
 		e.inv = &inventory{}
 		check("already raised")

@@ -180,7 +180,18 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		run.pausedAt = time.Time{}
 		return true
 	case assistTaskCompleted:
-		w.closeResidentSharedAssist(e.aiActor, run, "已完成")
+		why := "已完成"
+		if level := sceneryLevel(run.id); level != 0 && run.task.training != nil {
+			if program := run.task.training.destination.program; program != nil && program.ID == run.id {
+				if detail, _ := w.residentSceneryArrival(e, program, level); detail != "" {
+					why += " · " + detail
+				}
+			}
+		}
+		w.closeResidentSharedAssist(e.aiActor, run, why)
+		if sceneryLevel(run.id) != 0 {
+			w.saveAIActor(e)
+		}
 		if run.dreamObjective != "" {
 			if p := w.aiActors.scripts[run.id]; p != nil && w.transportArrived(e, p) && w.carryingDreamLight(e) {
 				w.resumeTravelObjective(e, run.dreamObjective, false)

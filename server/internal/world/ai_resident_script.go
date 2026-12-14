@@ -646,7 +646,7 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 		raised := false
 		if level := sceneryLevel(run.entryID); level != 0 && run.script.ID == run.entryID {
 			var detail string
-			detail, raised = w.residentSceneryArrival(e, run, level)
+			detail, raised = w.residentSceneryArrival(e, run.script, level)
 			if detail != "" {
 				reason += " · " + detail
 			}
