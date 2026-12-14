@@ -9,17 +9,17 @@
     "Stage": [
       {
         "Title": "持伐木命令书挑战林务局长",
-        "Require": {"Active": 115, "Floor": 7024, "Items": [20214], "MissingItem": 20198},
+        "Require": {"Active": 115, "FinishedEvents": [4, 81, 112, 113, 114], "Floor": 7024, "Items": [20214], "MissingItem": 20198},
         "Target": {"Floor": 7024, "At": [16, 3], "Action": "battle", "To": 7015, "NPC": "add80/eden3/lumberjack/koberoll.arg"}
       },
       {
-        "Title": "交伐木命令书换悔过书",
-        "Require": {"Active": 115, "Floor": 7015, "Items": [20214], "MissingItem": 20198},
+        "Title": "交伐木命令书换悔过书", "DialogueType": "exchange", "DialogueEvent": -1,
+        "Require": {"Active": 115, "FinishedEvents": [4, 81, 112, 113, 114], "Floor": 7015, "Items": [20214], "MissingItem": 20198},
         "Target": {"Floor": 7015, "At": [16, 3], "Action": "exchange", "NPC": "add80/eden3/lumberjack/kobe"}
       },
       {
-        "Title": "回渔村交还悔过书",
-        "Require": {"Active": 115, "Floor": 2000, "Items": [20198]},
+        "Title": "回渔村交还悔过书", "DialogueType": "exchange", "DialogueEvent": 115,
+        "Require": {"Active": 115, "FinishedEvents": [4, 81, 112, 113, 114], "Floor": 2000, "Items": [20198], "MissingItem": 20185},
         "Target": {"Floor": 2000, "At": [46, 71], "Action": "exchange", "NPC": "add80/eden3/lumberjack/windy"}
       }
     ]

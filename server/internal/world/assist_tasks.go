@@ -134,12 +134,6 @@ func playerAssistNeedsPetConfirmation(e *entity, plan activities.Plan) bool {
 }
 
 func (w *World) playerAssistSpendItems(e *entity, plan activities.Plan) []int {
-	if plan.ID == "lumberjack-office" {
-		if e.floor == 2000 {
-			return []int{20198}
-		}
-		return []int{20214}
-	}
 	if playerAssistReclaimingWindStone(e, plan) {
 		return nil
 	}

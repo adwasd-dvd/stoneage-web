@@ -478,6 +478,22 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		}
 	}
 	step, ok := plan.Next(state)
+	if ok && plan.ID == "lumberjack-office" && step.Blocked == "" {
+		// Both DelItem operations remove every copy, including equipped items.
+		item := 20214
+		if e.floor == fishingVillage {
+			item = 20198
+		}
+		count := 0
+		for _, it := range e.inv {
+			if it != nil && it.ID == item {
+				count += it.count()
+			}
+		}
+		if count != 1 {
+			step.Blocked = "林务局交付会收走同类道具，请只携带一份所需材料"
+		}
+	}
 	if ok && step.Blocked == "" && step.Target.Action == fiveBrothersRewardAction && e.aiActor != nil && e.aiActor.resident != nil {
 		step = w.residentFiveBrothersReward(e).apply(step)
 	}

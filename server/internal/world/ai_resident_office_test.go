@@ -8,6 +8,7 @@ import (
 
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
+	"sa/server/internal/proto"
 )
 
 func TestOfficeActivityStages(t *testing.T) {
@@ -27,6 +28,13 @@ func TestOfficeActivityStages(t *testing.T) {
 		for _, ev := range []int{4, 81, 112, 113, 114} {
 			e.setEventDone(ev)
 		}
+		for _, ev := range []int{4, 81, 112, 113, 114} {
+			e.clearEvent(ev)
+			if _, active := w.residentActivityStep(e, plan); active {
+				t.Errorf("office challenge despite missing event %d", ev)
+			}
+			e.setEventDone(ev)
+		}
 		now := w.now()
 		w.now = func() time.Time { return now }
 		if !w.pursueResidentActivity(e, plan.ID) || e.fight == nil {
@@ -44,7 +52,7 @@ func TestOfficeActivityStages(t *testing.T) {
 			t.Errorf("office victory landed at %d", e.floor)
 			return
 		}
-		if !slices.Equal(w.playerAssistSpendItems(e, plan), []int{20214}) {
+		if !slices.Equal(w.playerAssistSpendItems(e, plan), []int{20214, 20198}) {
 			t.Error("incorrect first hand-in")
 		}
 		for range 35 {
@@ -61,9 +69,15 @@ func TestOfficeActivityStages(t *testing.T) {
 		}
 		// The return trip is a separate route.
 		w.placeOnFloor(e, 2000, 46, 72, 0)
-		if !slices.Equal(w.playerAssistSpendItems(e, plan), []int{20198}) {
+		if !slices.Equal(w.playerAssistSpendItems(e, plan), []int{20214, 20198}) {
 			t.Error("incorrect last hand-in")
 		}
+		original := e.inv[data.EquipSlots+1]
+		e.inv[data.EquipSlots+1] = w.newItem(g.Items[20185])
+		if _, active := w.residentActivityStep(e, plan); active {
+			t.Error("cannot turn in while carrying the reward")
+		}
+		e.inv[data.EquipSlots+1] = original
 		now = now.Add(time.Minute)
 		w.pursueResidentActivity(e, plan.ID)
 		if w.hasItem(e, 20198) || !w.hasItem(e, 20185) || !e.eventDone(115) {
@@ -164,5 +178,77 @@ func TestResidentChoosesOfficeWalk(t *testing.T) {
 				t.Error("panic")
 			}
 		})
+	}
+}
+
+func TestOfficePlayerConsent(t *testing.T) {
+	w, _, id, _, now := gapPlayer(t, "office-consent")
+	const job = "quest:lumberjack-office"
+	plan, _ := playerAssistPlan(job)
+	w.Do(func() {
+		e := w.players[id]
+		w.placeOnFloor(e, 7024, 16, 4, 0)
+		e.char.Level = 100
+		for _, ev := range []int{4, 81, 112, 113, 114} {
+			e.setEventDone(ev)
+		}
+		e.setEventNow(115)
+		e.inv[data.EquipSlots] = w.newItem(w.game.Items[20214])
+	})
+	for _, items := range [][]int{nil, {20214}, {20198}} {
+		w.AssistTaskControl(id, proto.AssistTaskControl{ID: job, Action: "start", ConfirmItems: items})
+		w.Do(func() {
+			e := w.players[id]
+			if e.assistTask != nil || e.fight != nil || !w.hasItem(e, 20214) {
+				t.Error("partial consent accepted")
+			}
+		})
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: job, Action: "start", ConfirmItems: []int{20214, 20198}})
+	w.Do(func() {
+		e := w.players[id]
+		tick := func() { *now = now.Add(2 * time.Second); e.stepTokens = StepBurst; w.tickPlayerAssistTasks() }
+		for range 4 {
+			if e.fight == nil {
+				tick()
+			}
+		}
+		if e.fight == nil {
+			t.Error("no player battle")
+			return
+		}
+		for _, f := range e.fight.b.F {
+			if f != nil && !f.Player {
+				f.HP = 0
+			}
+		}
+		w.endBattle(e.fight.room, e.fight.slot/battle.SideOffset)
+		if e.floor != 7015 {
+			t.Error("wrong post-fight floor")
+			return
+		}
+		step, ok := w.playerActivityStep(e, plan)
+		if !ok || step.DialogueEvent != -1 || step.DialogueType != "exchange" {
+			t.Error("unexpected exchange")
+		}
+		if _, learnable := learnedActivityForStep(plan, step); learnable {
+			t.Error("learned exchange bypass")
+		}
+		e.inv[data.EquipSlots+1] = w.newItem(w.game.Items[20214])
+		if dup, ok := w.playerActivityStep(e, plan); ok && dup.Blocked == "" {
+			t.Error("duplicate hand-in permitted")
+		}
+		e.inv[data.EquipSlots+1] = nil
+		for range 6 {
+			if !w.hasItem(e, 20198) {
+				tick()
+			}
+		}
+		if !w.hasItem(e, 20198) || w.hasItem(e, 20214) {
+			t.Error("player exchange failed")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Error("world panic")
 	}
 }

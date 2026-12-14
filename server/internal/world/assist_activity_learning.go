@@ -20,7 +20,7 @@ type learnedAssistActivity struct {
 func learnedActivityForStep(plan activities.Plan, step activities.Step) (learnedAssistActivity, bool) {
 	route := step.Target
 	// These exchanges require material confirmation in the native task entry.
-	if plan.ID == heroFireStonePlan || plan.ID == heroFourStonesPlan {
+	if plan.ID == heroFireStonePlan || plan.ID == heroFourStonesPlan || plan.ID == "lumberjack-office" {
 		return learnedAssistActivity{}, false
 	}
 	if plan.Reward.SpendPet != 0 || route.Action != "exchange" || route.NPC == "" || step.CleanEvent {
@@ -95,7 +95,7 @@ func learnedActivityPetsMatch(plan activities.Plan, action learnedAssistActivity
 
 func (ref learnedAssistActivity) reviewedAction(guard bool) (activities.Plan, bool) {
 	plan, ok := playerAssistPlan(playerQuestPrefix + ref.Plan)
-	if !ok {
+	if !ok || plan.ID == "lumberjack-office" {
 		return plan, false
 	}
 	_, found := ref.reviewedStage(plan, guard)
