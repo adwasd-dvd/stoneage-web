@@ -53,6 +53,26 @@ func TestScript2ManualGateJourney(t *testing.T) {
 					e.setEventNow(event)
 				}
 				w.giveDrops(e, []int{2422, 2414, 19714}, nil)
+				// A positive reply alone can leave the player where they are
+				// or send them to a different map. Do not present it as ready.
+				switch id {
+				case "s2-36b04297da5e":
+					e.char.Level = 120
+					if code, _ := w.script2StartBlock(e, d, false); code == "" {
+						t.Error("shell alone allowed a non-warping reply")
+					}
+					e.char.Level = 135
+				case "s2-e1fb0e978102":
+					e.clearEventNow(83)
+					e.setEventDone(83)
+					e.setEventNow(174)
+					if code, _ := w.script2StartBlock(e, d, false); code == "" {
+						t.Error("wrong destination 60045 allowed")
+					}
+					e.clearEvent(83)
+					e.setEventNow(83)
+					e.clearEventNow(174)
+				}
 				gold := e.char.Gold
 				task, why := w.startAssistTask(e, proto.AssistTaskControl{ID: id})
 				if task == nil {
