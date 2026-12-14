@@ -475,6 +475,10 @@ func (w *World) Enter(c store.Character, cl Client) {
 		if c.Floor == ticketFloor {
 			c.Floor, c.X, c.Y = ticketExit, 41, 6
 		}
+		exit, fromArena := w.warLoginExit(c.Floor)
+		if fromArena {
+			c.Floor, c.X, c.Y = exit[0], exit[1], exit[2]
+		}
 		f := w.game.Floors[c.Floor]
 		if f == nil || !w.game.Tiles.Walkable(f, c.X, c.Y) {
 			h := data.Hometowns[max(0, min(c.Hometown, len(data.Hometowns)-1))]
@@ -519,6 +523,10 @@ func (w *World) Enter(c store.Character, cl Client) {
 		w.sendPets(e)
 		w.sendQuests(e)
 		w.placeOnFloor(e, c.Floor, c.X, c.Y, c.Dir)
+		if fromArena {
+			w.save(e)
+			w.sysMsg(e, "重新登录已返回场外。准备期间可找家族对战向导重新入场。", colorYellow)
+		}
 		w.notifyLoginLogout(e, true) // 名片上的在线
 		w.deliverStoredMails(e)      // MessageFlush
 		w.returnAwayPets(e)

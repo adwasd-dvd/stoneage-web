@@ -152,6 +152,18 @@ func (w *World) warPlaces() map[int]*warPlace {
 	return w.warPlace
 }
 
+// CHAR_LoginBesideSetWorkInt resets WORKFMPKFLAG to -1. Only the guide
+// admits a participant. Resolve saved arena positions before announcing a
+// player or counting them, even if the schedule ended while they were away.
+func (w *World) warLoginExit(floor int) ([3]int, bool) {
+	for _, p := range w.warPlaces() {
+		if floor > 0 && p.floor == floor && p.enter[1][0] == floor && p.exit[0] > 0 && p.exit[0] != floor {
+			return p.exit, true
+		}
+	}
+	return [3]int{}, false
+}
+
 // argPoint 读 "KEY:楼层,x,y"。
 func argPoint(arg, key string) [3]int {
 	s, _ := data.ArgField(arg, key)
