@@ -42,6 +42,16 @@ func (w *World) interpreterPlan(e *entity, run *residentScriptRun) (assistHelpPl
 	return plan, true
 }
 
+func (s *interpreterChoices) group(plan assistHelpPlan) *interpreterChoiceCounts {
+	if plan.Failure == assistReasonNPC {
+		return &s.NPC
+	}
+	if slices.Contains(plan.Options, "retry") {
+		return &s.Retryable
+	}
+	return &s.Path
+}
+
 func (w *World) askInterpreterHelp(e *entity, run *residentScriptRun) bool {
 	r := e.aiActor.resident
 	skips := &w.aiActors.scriptHelp.Skips
@@ -83,6 +93,7 @@ func (w *World) askInterpreterHelp(e *entity, run *residentScriptRun) bool {
 	}) {
 		return false
 	}
+	w.aiActors.scriptHelp.Choices.group(plan).Requested++
 	run.help, run.helpUsed = q, true
 	return true
 }
@@ -103,13 +114,18 @@ func (w *World) stepInterpreterHelp(e *entity, run *residentScriptRun) bool {
 		w.residentLedgerPlannerEnabled() && q.ledger == e.aiActor.resident.workLedger && !q.ledger.fromPreviousLife(e) &&
 		now.Before(run.expires) && now.Before(q.deadline) && run.residentScriptFrame == run.retryFrame {
 		q.stats.Valid++
-		if q.choice == "check" {
+		counts := w.aiActors.scriptHelp.Choices.group(q.plan)
+		switch q.choice {
+		case "keep":
+			counts.Keep++
+		case "check":
+			counts.Check++
 			detail = "核对目标格、过图入口和路线条件后再试"
 			if q.plan.Failure == assistReasonNPC {
 				detail = "核对 NPC 对话、窗口按钮和任务前置后再试"
 			}
-		}
-		if q.choice == "retry" {
+		case "retry":
+			counts.Retry++
 			q.stats.Selected++
 			q.choice = "walking"
 			q.stats.Executed++
