@@ -330,7 +330,7 @@ func (w *World) warpmanReply(p, n *entity, win *npcWindow, button int) {
 	var residentToll string
 	if win.cost > 0 && p.aiActor != nil && p.aiActor.resident != nil {
 		residentToll = residentTrainingTollKey(n)
-		if residentToll != "" && w.now().Before(p.aiActor.resident.nativeRouteFees[residentToll]) {
+		if residentToll != "" && residentGatePaid(p.aiActor.resident.nativeRouteFees, residentToll, w.now()) {
 			p.refuseResidentNPC("近期已付过这段通行费，先在附近练级或补给")
 			return
 		}

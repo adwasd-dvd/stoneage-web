@@ -81,6 +81,26 @@ func testSeaPass(t *testing.T, fixture func() *activities.Script, gateName strin
 					if value, _, objective := w.residentTransportOpportunity(e, p, w.residentDecisionState(e)); !residentScriptIsTransport(p) || value != 0 || objective != "" {
 						t.Error("paid route offered without a follow-up")
 					}
+					if p.ID == seaPassID {
+						r := e.aiActor.resident
+						deadline := w.now().Add(12 * time.Minute)
+						key := seaPasses[seaPassID].tollKey()
+						r.nativeRouteFees = map[string]time.Time{seaPassID: deadline}
+						if w.canPaySeaPass(e, p.ID) || w.residentScriptTripReady(e, p) || !w.canPaySeaPass(e, jiluPassID) {
+							t.Error("legacy south cooldown lost or leaked to Jilu")
+						}
+						for _, later := range []string{key, seaPassID} {
+							r.nativeRouteFees[key], r.nativeRouteFees[seaPassID] = w.now(), w.now()
+							r.nativeRouteFees[later] = deadline
+							if w.canPaySeaPass(e, p.ID) {
+								t.Errorf("ignored later deadline %s", later)
+							}
+						}
+						*now = deadline
+						if !w.canPaySeaPass(e, p.ID) {
+							t.Error("still blocked at deadline")
+						}
+					}
 					if p.ID == jiluPassID {
 						r := e.aiActor.resident
 						for _, key := range []string{residentTrainingTollKey(gate), "giiru-sea"} {
@@ -183,6 +203,12 @@ func testSeaPass(t *testing.T, fixture func() *activities.Script, gateName strin
 				}
 				if resident {
 					e.char.Gold += 300
+					if p.ID == seaPassID {
+						fees := e.aiActor.resident.nativeRouteFees
+						if !fees[seaPassID].After(w.now()) || !fees[seaPassID].Equal(fees[seaPasses[p.ID].tollKey()]) {
+							t.Error("rollback loses paid fare")
+						}
+					}
 					if w.canPaySeaPass(e, p.ID) {
 						t.Error("repeated fare allowed")
 					}

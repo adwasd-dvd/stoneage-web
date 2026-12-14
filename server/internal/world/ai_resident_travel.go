@@ -1074,6 +1074,10 @@ func (w *World) rememberResidentRouteFee(e *entity, key string) {
 		return !now.Before(until)
 	})
 	r.nativeRouteFees[key] = now.Add(residentPaidRouteRetryDelay)
+	if key == seaPasses[seaPassID].tollKey() {
+		// A rollback must still recognize the fare without a data migration.
+		r.nativeRouteFees[seaPassID] = r.nativeRouteFees[key]
+	}
 }
 
 func (w *World) useResidentNativeRouteGate(e, gate *entity, destination int, title string) bool {
