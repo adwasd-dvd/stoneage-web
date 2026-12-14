@@ -81,6 +81,18 @@ say "wrapper finished rc=$rc" || true
 exit "$rc"
 ```
 
+## Reading a single report
+
+For a caller that needs only a652.json, run the foreground queue for
+the same fresh directory in a separate shell. Let run_queue invoke that
+shell and return its status unchanged. Never infer success from the file
+alone. Do not use this example for a queue that only acknowledges submission.
+
+```bash
+run_queue || exit "$?"
+consume_report "$run/a652.json"
+```
+
 Verify with a synthetic child returning 0 and 17, then inject a driver
 failure directly. Check the final status and cleanup markers in each case.
 This covers failures reported by the child. Separately verify that the

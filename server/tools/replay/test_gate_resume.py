@@ -89,7 +89,7 @@ say() { echo "$*"; return 47; }
 
     def test_analysis_status_reaches_queue(self):
         handoff = RUNNER.with_name("GATE_HANDOFF.md").read_text()
-        wait, analysis, queue = [
+        wait, analysis, queue, reader = [
             block.split("```", 1)[0] for block in handoff.split("```bash\n")[1:]
         ]
         for failure, status, log_error, cleanup_failure in (
@@ -173,12 +173,23 @@ trap cleanup EXIT
 """ % driver_status + wait + "cleanup\n" + analysis + 'say "all finished"\n'
                 (root / "wrapper.sh").write_text(wrapper)
                 script = 'say() { echo "$*"; }\nrun_wrapper() { bash wrapper.sh; }\n' + queue
+                (root / "queue.sh").write_text(script)
+                caller = """
+run="$PWD/run1"
+run_queue() { bash queue.sh; }
+consume_report() { cat "$1" > consumed; }
+""" + reader
                 result = subprocess.run(
-                    ["bash", "-c", script], cwd=root, capture_output=True, text=True, timeout=15,
+                    ["bash", "-c", caller], cwd=root, capture_output=True, text=True, timeout=15,
                 )
                 self.assertEqual(result.returncode, status, result.stderr)
                 self.assertIn(f"wrapper finished rc={status}", result.stdout)
                 self.assertFalse(any(copy.exists() for copy in copies))
+                consumed = root / "consumed"
+                if status:
+                    self.assertFalse(consumed.exists())
+                else:
+                    self.assertEqual(consumed.read_text(), "a652\n")
                 residual = []
                 rollback_failed = cleanup_failure and failure == "publish routes"
                 if cleanup_failure:
