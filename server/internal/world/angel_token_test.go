@@ -110,3 +110,73 @@ func TestOriginalAngelTokenProtectsEquippedPlayer(t *testing.T) {
 		}
 	})
 }
+
+// The assist uses CheckedItemMove(-1), not the field ItemUse mission action.
+func TestAngelTokenAssistEquip(t *testing.T) {
+	w, db, g := setup(t)
+	a, ac := petOwner(t, w, db, "assist-angel", 80, 80)
+	h, hc := petOwner(t, w, db, "assist-hero", 80, 80)
+	now := w.now().Unix()
+	m, err := db.OfferAngelMission(t.Context(), store.AngelMission{AngelID: a.ID, HeroID: h.ID, Mission: 1, Deadline: now + 3600}, [2]store.AngelMissionEvents{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AcceptAngelMission(t.Context(), m.ID, a.ID, now, now+3600, "[]"); err != nil {
+		t.Fatal(err)
+	}
+	issue := func(id int) (int, string) {
+		slot := bagSlot(w, id, g.Items[angelTokenID])
+		var guard string
+		w.Do(func() {
+			it := w.players[id].inv[slot]
+			it.AngelMissionID = m.ID
+			guard = it.dropGuard()
+		})
+		return slot, guard
+	}
+	aid, hid := int(a.ID), int(h.ID)
+	slot, guard := issue(hid)
+	w.CheckedItemMove(hid, slot, -1, guard)
+	if !chatHas(hc.take(), "无法装备") {
+		t.Fatal("hero must not wear the angel necklace")
+	}
+	slot, guard = issue(aid)
+	w.Do(func() { w.players[aid].inv[data.SlotDeco1] = w.newItem(g.Items[1231]) }) // necklace
+	w.CheckedItemMove(aid, slot, -1, guard)
+	if !chatHas(ac.take(), "相同类型") {
+		t.Fatal("must respect duplicate necklace restriction")
+	}
+	w.Do(func() { w.players[aid].inv[data.SlotDeco1] = w.newItem(g.Items[1300]) }) // ring
+	w.CheckedItemMove(aid, slot, -1, guard+"x")
+	w.Do(func() {
+		if w.players[aid].inv[slot] == nil {
+			t.Error("stale request moved the token")
+		}
+	})
+	w.CheckedItemMove(aid, slot, -1, guard)
+	if !chatHas(ac.take(), "你受到了精灵保护") {
+		t.Fatal("token not equipped")
+	}
+	<-w.Leave(aid, ac)
+	saved, err := db.GetCharacter(t.Context(), a.AccountID, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(saved, ac)
+	w.Do(func() {
+		e := w.players[aid]
+		it := e.inv[data.SlotDeco2]
+		if it == nil || it.ID != angelTokenID || it.AngelMissionID != m.ID || !e.hasAngelEncounterProtection() {
+			t.Error("second decoration slot or protection not restored")
+			return
+		}
+		guard = it.dropGuard()
+	})
+	w.CheckedItemMove(aid, data.SlotDeco2, -1, guard)
+	w.Do(func() {
+		e := w.players[aid]
+		if e.hasAngelEncounterProtection() || w.countItem(e, angelTokenID) != 1 {
+			t.Error("unequip changed token count or retained protection")
+		}
+	})
+}

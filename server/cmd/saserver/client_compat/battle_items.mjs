@@ -102,3 +102,17 @@ for (const [level, trans, allowed] of [[79, 0, false], [80, 0, true], [1, 1, tru
   assist.itemDoubleClick(9);
   assert.equal(!!assist.useChooser, allowed);
 }
+
+// The field bag keeps the mission action, independent of the assist's equip shortcut.
+{
+  const calls = [];
+  const token = { ...bag[0], id: 2884, type: 10, equip: 3, usable: false, level: 0 };
+  const win = new ItemWindow({ ui, level: () => 1, trans: () => 0, use: (...args) => calls.push(args) });
+  win.describe(token);
+  assert.match(ui.bottomLine, /拖到饰品栏装备/);
+  win.click(9, token);
+  win.click(9, token);
+  assert.deepEqual(calls, [[9, 0]]);
+  win.describe({ ...token, slot: 4 });
+  assert.match(ui.bottomLine, /双击卸下/);
+}
