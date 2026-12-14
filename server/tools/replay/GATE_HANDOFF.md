@@ -94,6 +94,11 @@ consume_report "$run/a652.json" || exit "$?"
 echo "report consumed"
 ```
 
+The current sequence 15 queue ends with a log call. Its exit status cannot
+gate a reader until the queue and wrapper changes above are in place.
+A consumer can fail even after reading the entire report. Discard any
+partial results on failure and check the caller status before using them.
+
 Verify with a synthetic child returning 0 and 17, then inject a driver
 failure directly. Check the final status and cleanup markers in each case.
 This covers failures reported by the child. Separately verify that the
