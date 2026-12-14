@@ -75,6 +75,13 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 				player := w.players[playerID]
 				playerGold, playerItems = player.char.Gold, residentScriptItemCounts(player)
 				player.noenemy = 1 << 30
+				if p.ID == mineSceneryID {
+					for _, n := range w.floors[31204] {
+						if n.name == "走失的格鲁西斯" {
+							w.npcEnemyHide(n)
+						}
+					}
+				}
 				if _, err := w.LoadAIResidentScripts(library); err != nil {
 					t.Error(err)
 				}

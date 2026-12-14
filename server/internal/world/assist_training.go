@@ -14,6 +14,7 @@ const assistTrainingWins = 10
 
 type playerAssistTraining struct {
 	strictOrder   bool
+	mineAttempted bool
 	hub           *assistHubQuote
 	chain         []assistPlannedSegment
 	destination   residentTrainingDestination
@@ -587,6 +588,16 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 			}
 		})
 	case activities.RouteWalk:
+		if d.program != nil && d.program.ID == mineSceneryID {
+			if guard := w.mineGuard(e, step.At); guard != nil {
+				if e.aiActor == nil {
+					w.pausePlayerAssistTaskFor(e, assistReasonUser, minePrompt)
+				} else if !w.tryMineChallenge(e, guard, &t.mineAttempted) {
+					w.pausePlayerAssistTaskFor(e, assistReasonUser, mineWait)
+				}
+				return
+			}
+		}
 		if !goal.reached(e.x, e.y) {
 			w.walkPlayerAssistRoute(e, task, route, goal)
 		}

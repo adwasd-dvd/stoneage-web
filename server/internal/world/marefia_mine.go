@@ -42,7 +42,8 @@ func (w *World) withMineScenery(programs []*activities.Script) []*activities.Scr
 	}
 	exit(444, 494, entry.ToFloor)
 	if entry.ToFloor == 31205 {
-		p.Purpose = "从福村进矿坑五层，逐层走回一层景点。"
+		p.Purpose = "从福村进矿坑五层，逐层走回一层景点。四层遇到走失的格鲁西斯时需挑战，打赢后继续。"
+		p.Code = append(p.Code, []string{"walkpos", "45", "27"}, []string{"walkpos", "44", "27"})
 		exit(0, 14, 31204)
 		exit(10, 3, 31203)
 		exit(44, 43, 31202)
@@ -58,4 +59,34 @@ func (w *World) withMineScenery(programs []*activities.Script) []*activities.Scr
 		return programs
 	}
 	return append(programs, &p)
+}
+
+const minePrompt = "面向左侧的走失的格鲁西斯（44，27），对话并挑战。打赢后点继续。"
+const mineWait = "格鲁西斯仍在挡路，请检查战宠和补给后再进矿坑。"
+
+func (w *World) mineGuard(e *entity, point activities.Point) *entity {
+	if e.floor != 31204 || point != (activities.Point{44, 27}) {
+		return nil
+	}
+	for _, n := range w.floors[e.floor] {
+		if n.x == 44 && n.y == 27 && !n.hidden() && n.npc != nil && n.npc.Function == "NPCEnemy" && n.name == "走失的格鲁西斯" {
+			return n
+		}
+	}
+	return nil
+}
+
+// Never advance the walk until native victory actually clears the tile.
+func (w *World) tryMineChallenge(e, guard *entity, attempted *bool) bool {
+	if *attempted || e.x != 45 || e.y != 27 || e.aiActor == nil || e.aiActor.resident == nil || e.aiActor.owner != nil || e.party != nil || e.busy() || e.window != nil || !w.residentReadyForSea(e) || !w.residentSeaPetRouteReady(e, e.pets.Battle) {
+		return false
+	}
+	*attempted = true
+	w.face(e, guard)
+	w.npcEnemyTalk(e, guard)
+	if win := e.window; win != nil && win.npc == guard.id && win.seq == seqNpcEnemyStart {
+		e.window = nil
+		w.npcEnemyReply(e, guard, win, BtnYes, "")
+	}
+	return e.fight != nil
 }

@@ -51,6 +51,28 @@ func TestResidentMarefiaArrival(t *testing.T) {
 					}
 					pet.HP = w.petMaxHP(pet)
 					e.pets.Pets[2] = pet
+					if level == 70 {
+						bp := w.petFromEnemy(w.game.Battle.Enemies[1481])
+						bp.Owner, bp.Level, bp.ModAI = owner, 80, 10000
+						bp.HP = w.petMaxHP(bp)
+						e.pets.Pets[0], e.pets.Battle = bp, 0
+					}
+					fights := 0
+					resolveMine := func() {
+						if level == 70 && e.fight != nil {
+							fights++
+							room := e.fight.room
+							for i, f := range e.fight.b.F {
+								if i >= 10 && f != nil {
+									f.HP = 0
+								}
+							}
+							w.aiBattleCommands(e)
+							if e.fight != nil {
+								w.tryResolve(room)
+							}
+						}
+					}
 					if _, err := w.LoadAIResidentScripts(path); err != nil {
 						t.Error(err)
 						return
@@ -91,6 +113,7 @@ func TestResidentMarefiaArrival(t *testing.T) {
 							now = now.Add(200 * time.Millisecond)
 							e.stepTokens = StepBurst
 							w.tickPlayerAssistTasks()
+							resolveMine()
 							w.stepResidentSharedAssist(e)
 						}
 					} else {
@@ -102,7 +125,11 @@ func TestResidentMarefiaArrival(t *testing.T) {
 							now = now.Add(200 * time.Millisecond)
 							e.stepTokens = StepBurst
 							w.stepResidentScript(e)
+							resolveMine()
 						}
+					}
+					if level == 70 && fights != 1 {
+						t.Errorf("mine battles=%d", fights)
 					}
 					if r.sharedAssist != nil || r.script != nil || e.floor != s.Contract.Produces.At.Floor || e.pets.Pets[2] != pet || pet.Owner != owner || e.window != nil || pet.LimitLevel != min(level+5, 79) {
 						t.Errorf("arrival %d (%d,%d) cap=%d owner=%t last=%+v", e.floor, e.x, e.y, pet.LimitLevel, owner == pet.Owner, e.aiActor.history[len(e.aiActor.history)-1])
