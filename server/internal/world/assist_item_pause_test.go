@@ -194,7 +194,13 @@ func TestScript2EquipmentPauseResident(t *testing.T) {
 		name        string
 		slot        int
 		finalPrompt bool
-	}{{"equipped", data.SlotDeco1, false}, {"bag", data.EquipSlots, false}, {"later prompt", data.SlotDeco1, true}} {
+	}{
+		{"equipped", data.SlotDeco1, false},
+		{"second slot", data.SlotDeco2, false},
+		{"bag", data.EquipSlots, false},
+		{"later prompt", data.SlotDeco1, true},
+		{"second slot with later prompt", data.SlotDeco2, true},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() {
@@ -220,7 +226,7 @@ func TestScript2EquipmentPauseResident(t *testing.T) {
 				e.inv[tc.slot] = item
 				w.aiActors.scriptStarts[e.floor][0].trial = residentScriptTrialReady(program)
 				_, ready := w.residentScriptStart(e, program)
-				if tc.slot == data.SlotDeco1 && !tc.finalPrompt {
+				if (tc.slot == data.SlotDeco1 || tc.slot == data.SlotDeco2) && !tc.finalPrompt {
 					if !ready || !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: program.ID}) || p.resident.sharedAssist == nil {
 						t.Error("equipped resident did not start shared assist")
 						return
