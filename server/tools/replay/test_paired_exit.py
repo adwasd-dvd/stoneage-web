@@ -74,6 +74,31 @@ class MonitorPairTest(unittest.TestCase):
         self.assertEqual(first.wait.call_count, 2)
         self.assert_reaped()
 
+    def test_failed_kill_still_waits_and_reports_failure(self):
+        first = self.servers["a"]
+        first.wait.side_effect = [subprocess.TimeoutExpired("a", 90), 0]
+        first.kill.side_effect = OSError("kill failed")
+        with self.assertRaisesRegex(SystemExit, "shutdown timed out.*kill failed"):
+            with self.monitor:
+                pass
+        first.kill.assert_called_once()
+        self.assertEqual(first.wait.call_count, 2)
+        self.assert_reaped()
+
+    def test_second_timeout_preserves_monitor_error(self):
+        first = self.servers["a"]
+        first.wait.side_effect = subprocess.TimeoutExpired("a", 90)
+        original = SystemExit(17)
+        with self.assertRaises(SystemExit) as caught:
+            with self.monitor:
+                raise original
+        self.assertIs(caught.exception, original)
+        self.assertEqual(caught.exception.code, 17)
+        self.assertRegex(original.__notes__[0], "shutdown timed out.*TimeoutExpired")
+        first.kill.assert_called_once()
+        self.assertEqual(first.wait.call_count, 2)
+        self.assert_reaped()
+
     def test_interrupt_during_cleanup(self):
         self.servers["a"].wait.side_effect = KeyboardInterrupt()
         with self.assertRaisesRegex(SystemExit, "a: KeyboardInterrupt"):
