@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"sa/server/internal/battle"
+	"sa/server/internal/proto"
 )
 
 func TestPassengerItems(t *testing.T) {
@@ -107,6 +108,41 @@ func TestPetFollowBattleRefusal(t *testing.T) {
 			e := w.players[id]
 			if e.follow != nil || e.pets.Pets[ps] == nil || e.inv[slot] == nil || e.pets.Battle != ps {
 				t.Error("battle changed assets")
+			}
+		})
+	}
+}
+
+func TestPetFollowBattleMemberTarget(t *testing.T) {
+	w, db, g := setup(t)
+	leader, _ := petOwner(t, w, db, "head", 60, 60)
+	member, cl := petOwner(t, w, db, "member", 60, 60)
+	a, b := int(leader.ID), int(member.ID)
+	enemy := petEnemy(t, g, 1)
+	pa, pb := givePet(t, w, a, enemy, 30), givePet(t, w, b, enemy, 30)
+	slot := bagSlot(w, b, g.Items[19624])
+	w.Do(func() {
+		ea, eb := w.players[a], w.players[b]
+		w.joinPartyMain(eb, ea)
+		ea.pets.Battle, eb.pets.Battle = pa, pb
+		en := enemyFighter(w, enemy, 1, battle.EnemySlot(0))
+		en.HP, en.MaxHP, en.Tactics = 9999, 9999, "gu:1"
+		w.startBattleWith(ea, []*battle.Fighter{en}, nil, func(string, []*entity) {})
+	})
+	for _, target := range []int{5, 6} {
+		cl.take()
+		w.BattleCommand(b, "item", target, slot)
+		w.BattleCommand(a, "guard", 0, 0)
+		w.BattlePetCommand(a, -1, 0)
+		w.BattlePetCommand(b, -1, 0)
+		msgs := cl.take()
+		if _, ok := find[*proto.BattleTurn](msgs); !ok || strings.Contains(fmtMsgs(msgs), "宠物跟随失败") != (target == 6) {
+			t.Errorf("wrong member target %d", target)
+		}
+		w.Do(func() {
+			ea, eb := w.players[a], w.players[b]
+			if ea.follow != nil || eb.follow != nil || ea.pets.Pets[pa] == nil || eb.pets.Pets[pb] == nil || eb.inv[slot] == nil {
+				t.Error("member battle changed assets")
 			}
 		})
 	}
