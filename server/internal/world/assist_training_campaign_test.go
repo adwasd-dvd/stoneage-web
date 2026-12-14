@@ -897,8 +897,8 @@ func TestResidentTrainingRideFirstBattleUnload(t *testing.T) {
 				// Skip return travel and town actions. Measure boarding ticks only.
 				floor := ride()
 				t.Logf("floor=%d same stop=%v boarding=%v", floor, p.resident.trainingRide.last == stop, w.now().Sub(landed))
-				if floor == 0 {
-					t.Fatal("could not board after sale")
+				if floor != 60049 || p.resident.trainingRide.last != stop {
+					t.Errorf("expected the same stop after sale, got %d at %q", floor, p.resident.trainingRide.last)
 				}
 			})
 		})
@@ -916,12 +916,13 @@ func observeTrainingRideReturn(t *testing.T, w *World, e *entity, stop string) {
 	w.now = func() time.Time { return now }
 	defer func() { w.now = clock }()
 	var village, sale time.Duration
-	for elapsed := time.Second; elapsed <= 4*time.Minute; elapsed += time.Second {
+	for elapsed := time.Second; elapsed <= 8*time.Minute; elapsed += time.Second {
 		now = start.Add(elapsed)
 		e.stepTokens = 2
-		p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
 		gold := e.char.Gold
-		w.stepAIResident(e)
+		w.tickAIActors()
+		w.tickConfiguredFieldRecovery()
+		w.tickPlayerAssistTasks()
 		if village == 0 && e.floor == fishingVillage {
 			village = elapsed
 		}
@@ -933,21 +934,30 @@ func observeTrainingRideReturn(t *testing.T, w *World, e *entity, stop string) {
 			}
 			t.Logf("return=%v village to sale=%v sale at=%v free=%d", village, sale-village, sale, free)
 		}
+		// An autonomous resident can choose local pet practice after selling.
+		// Verify the assigned battle pet in the field, not just the goal label.
+		if pet := p.resident.practicePet; sale > 0 && e.floor == fishingOutskirts && pet != nil && w.petAt(e, e.pets.Battle) == pet {
+			t.Logf("local practice after sale in %v", elapsed-sale)
+			return
+		}
 		r := p.resident.trainingRide
 		if last := r.stops[r.last]; last != nil && last.at.After(start) {
 			if sale == 0 {
 				t.Errorf("boarded before sale at %v", elapsed)
 				return
 			}
+			if r.last != stop || last.floor != 60049 {
+				t.Errorf("wrong second stop %q floor=%d", r.last, last.floor)
+			}
 			t.Logf("sale to landing=%v total=%v floor=%d same stop=%v", elapsed-sale, elapsed, last.floor, r.last == stop)
 			return
 		}
 	}
 	if sale == 0 {
-		t.Errorf("no sale in 4m, village=%v floor=%d goal=%s", village, e.floor, p.goal)
+		t.Errorf("no sale in 8m, village=%v floor=%d goal=%s", village, e.floor, p.goal)
 		return
 	}
-	t.Logf("no second ride within %v after sale, floor=%d goal=%s", 4*time.Minute-sale, e.floor, p.goal)
+	t.Errorf("neither reboarding nor local training within %v after sale, floor=%d goal=%s", 8*time.Minute-sale, e.floor, p.goal)
 }
 
 // A resident that boards the training transport to one stop and leaves again
