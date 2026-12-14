@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// Start once through the resident assignment entry. Only the world clock
-// changes after the handback. No second assignment or player resume.
+// Start once through the resident assignment entry. Exercise the regular
+// resident scheduler while the gate is shut. No second assignment or player resume.
 func TestWarpResidentReturn(t *testing.T) {
 	for _, tc := range []struct {
 		name, id                      string
@@ -30,7 +30,8 @@ func TestWarpResidentReturn(t *testing.T) {
 				w.EnableAIResidentExpeditions()
 				w.aiActors.adaptiveTraining = true
 				if err := w.EnableResidentWorkLedger("on"); err != nil {
-					t.Fatal(err)
+					t.Error(err)
+					return
 				}
 				w.EnableResidentLedgerModel()
 				w.placeOnFloor(e, tc.start, tc.x, tc.y, 0)
@@ -47,15 +48,23 @@ func TestWarpResidentReturn(t *testing.T) {
 				reply := w.assignResidentScript(e, tc.id)
 				run := r.sharedAssist
 				if run == nil || run.id != tc.id {
-					t.Fatal(reply)
+					t.Error(reply)
+					return
 				}
 				// Mirror planner attribution without calling a model.
 				l.planner.assist = run
 				bag, gold := e.inv.String(), e.char.Gold
+				var finish assistRoutePoint
+				var unchanged bool
 				tick := func() {
 					*now = now.Add(time.Second)
 					e.stepTokens = StepBurst
 					w.tickPlayerAssistTasks()
+					// The next resident decision can move off the destination on this same tick.
+					if run.task.state == "done" && r.sharedAssist == run {
+						finish = assistRoutePoint{e.floor, e.x, e.y}
+						unchanged = e.inv.String() == bag && e.char.Gold == gold
+					}
 					w.stepAIResident(e)
 				}
 				for range 350 {
@@ -65,7 +74,8 @@ func TestWarpResidentReturn(t *testing.T) {
 					}
 				}
 				if r.sharedAssist != nil || e.assistTask != nil || r.sharedAssistHandback.id != tc.id || e.floor != 400 {
-					t.Fatalf("no handback at %d %d,%d (%s)", e.floor, e.x, e.y, run.task.detail)
+					t.Errorf("no handback at %d %d,%d (%s)", e.floor, e.x, e.y, run.task.detail)
+					return
 				}
 				if stats.AssistFailed != 0 || l.planner.recentFailure != "" {
 					t.Errorf("door counted as failure %d %s", stats.AssistFailed, l.planner.recentFailure)
@@ -78,6 +88,11 @@ func TestWarpResidentReturn(t *testing.T) {
 					}
 				}
 
+				tick()
+				if r.sharedAssist != run || e.assistTask != run.task || l.planner.assist != run || r.sharedAssistHandback.gate != nil {
+					t.Error("first open tick did not reclaim the original assignment")
+					return
+				}
 				for range 100 {
 					tick()
 					if e.floor == tc.to {
@@ -85,7 +100,8 @@ func TestWarpResidentReturn(t *testing.T) {
 					}
 				}
 				if e.floor != tc.to || e.x != 11 || e.y != 8 || r.sharedAssist == nil || r.sharedAssist.task != run.task {
-					t.Fatalf("no continuation at %d %d,%d", e.floor, e.x, e.y)
+					t.Errorf("no continuation at %d %d,%d", e.floor, e.x, e.y)
+					return
 				}
 				for range 400 {
 					tick()
@@ -93,13 +109,48 @@ func TestWarpResidentReturn(t *testing.T) {
 						break
 					}
 				}
-				if run.task.state != "done" || e.floor != tc.to || e.x != 33 || e.y != 42 || stats.AssistCompleted != 1 || stats.AssistFailed != 0 || e.inv.String() != bag || e.char.Gold != gold {
-					t.Errorf("finish %s at %d %d,%d completed=%d failed=%d", run.task.state, e.floor, e.x, e.y, stats.AssistCompleted, stats.AssistFailed)
+				if run.task.state != "done" || finish != (assistRoutePoint{tc.to, 33, 42}) || stats.AssistCompleted != 1 || stats.AssistFailed != 0 || !unchanged {
+					t.Errorf("finish %s at %d %d,%d completed=%d failed=%d", run.task.state, finish.Floor, finish.X, finish.Y, stats.AssistCompleted, stats.AssistFailed)
 				}
 			})
 			if w.Panics() != 0 {
 				t.Fatal("world panic")
 			}
 		})
+	}
+}
+
+// A deferred route cannot take over a new life, a different task or
+// a later game day, even when the gate happens to be open.
+func TestWarpResidentExpiry(t *testing.T) {
+	w, _, _, _, now := gapPlayer(t, "expiry")
+	w.Do(func() {
+		*now = time.Unix(saEra+2100, 0)
+		e := contractTestResident(t, w, 400, 87, 102)
+		r := e.aiActor.resident
+		run := &residentSharedAssist{entity: e, id: "s2-a92af8604141-maze874", task: &playerAssistTask{state: "paused", reason: assistReasonWarpTime, training: &playerAssistTraining{}}}
+		h := residentSharedAssistHandback{gate: run, id: run.id, reason: assistReasonWarpTime, at: *now}
+		check := func(name string) {
+			t.Helper()
+			if w.stepResidentSharedAssist(e) || r.sharedAssist != nil || r.sharedAssistHandback.gate != nil {
+				t.Errorf("%s retained stale walk", name)
+			}
+		}
+		r.sharedAssistHandback = h
+		r.sharedAssistHandback.at = now.Add(-saDay * time.Second)
+		check("expired")
+		r.sharedAssistHandback = h
+		r.sharedAssistHandback.gateLedger = &residentWorkLedger{}
+		check("new ledger")
+		r.sharedAssistHandback = h
+		e.assistTask = &playerAssistTask{state: "running"}
+		check("another task")
+		e.assistTask = nil
+		r.sharedAssistHandback = h
+		w.releaseResidentSharedAssist(e.aiActor)
+		check("logout")
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
 	}
 }
