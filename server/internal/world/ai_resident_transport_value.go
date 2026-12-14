@@ -11,6 +11,11 @@ func residentScriptIsTransport(p *activities.Script) bool {
 	if p.Category == "练级" || p.Category == "抓宠" {
 		return false
 	}
+	// Version folders describe the player's quest. A walking handoff by
+	// itself has no quest reward and needs a separate reason to travel.
+	if p.Category == "任务" && strings.HasPrefix(p.Folder, "版本任务 › ") && strings.HasPrefix(p.Purpose, "仅带路，") {
+		return true
+	}
 	return p.Category == "交通" || p.StartFeather > 0 || strings.HasPrefix(p.Purpose, "沿旧脚本路线前往") ||
 		strings.HasPrefix(p.Purpose, "从") && strings.Contains(p.Purpose, "前往")
 }

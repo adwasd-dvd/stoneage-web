@@ -1291,3 +1291,10 @@ test("version handoffs work with a partial library and never select a route for 
     assert.ok(groups.some(g => g.title === "2.5 任务" && g.choices.has(id)));
   }
 });
+
+test("a fish-only library does not direct the player to a missing dragon route", () => {
+  const [group] = taskChoices([{ id: "s2-a8e86cb82e2b-walk828", native: true }],
+    [{ group: "airline", script: "s2-a56fc31e6126", hint: "请去福村抓飞龙" }]);
+  assert.match(group.hint, /萨村.*捉鱼/);
+  assert.equal(group.suggested, "");
+});

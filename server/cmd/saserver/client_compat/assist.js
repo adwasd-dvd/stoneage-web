@@ -313,7 +313,7 @@ const taskGroups = [
   { title: "金飞航空", handoff: "airline", ordered: true, routes: [
     "s2-a8e86cb82e2b-walk828", "s2-a56fc31e6126", "s2-07e5407727dd", "s2-7c9967613968", "s2-c8386b321425",
     "s2-283d64a4835a", "s2-84e84d2df025", "s2-989cc32a8c74"],
-    hint: "按进度选一段。需要捉鱼时可从萨村出发。抓飞龙后回福村，坐加美航空到米兰达机场，找克拉克拿推荐函。进公司先换捕捉说明书，再核对要交的飞龙。过阵、打老大和交付由你操作。" },
+    hint: "按进度选一段。抓飞龙后回福村，坐加美航空到米兰达机场，找克拉克拿推荐函。进公司先换捕捉说明书，再核对要交的飞龙。过阵、打老大和交付由你操作。" },
   { title: "红暴任务", handoff: "red-rex", ordered: true, parts: ["quest:hero-island-rescue", "quest:hero-water-stone", "quest:hero-fire-stone"], routes: [
     "s2-dff4ea3ecc0e", "s2-eb5a6bc1d187", "s2-11a8c1c282ae", "s2-07e5407727dd", "s2-3e6d2af1dcb6"],
     hint: "寻找失踪的孙女可做到龙王。涛之圣石可接公文任务，炎之圣石可接换钥匙与乘机。带路段到站即停。埋好守护后自行回福村，确认票价再乘机，到米兰达机场后选取石路线。" },
@@ -374,8 +374,11 @@ export function taskChoices(catalog, handoffs = []) {
     const label = target ? group.title : group.title + (group.parts?.some(id => choices.has(id)) ? "（分段）" :
       group.prep?.some(id => choices.has(id)) ? "（准备）" : "（仅带路）");
     const advice = group.handoff && handoffs.find(h => h.group === group.handoff);
+    const fishRoute = "s2-a8e86cb82e2b-walk828";
+    const fishOnly = choices.size === 1 && choices.has(fishRoute);
+    const hint = fishOnly ? "从萨村出发，抵达后请手动捉鱼。" : advice?.hint || group.hint;
     const suggested = advice && choices.has(advice.script) ? advice.script : "";
-    return [{ ...group, label, choices, target, suggested, hint: advice?.hint || group.hint }];
+    return [{ ...group, label, choices, target, suggested, hint }];
   });
   // A source folder contains alternatives, never an automatic chain.
   const folders = new Map();
