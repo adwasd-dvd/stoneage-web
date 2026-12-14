@@ -464,4 +464,27 @@ func TestManorBooking(t *testing.T) {
 		}
 	})
 	empty()
+	// Manual settlement can precede the next tick. Only the guest is present.
+	for _, mode := range []string{"end", "clear"} {
+		open()
+		submit()
+		w.Do(func() {
+			x := w.warOf(1)
+			if x.Flag != warScheduled {
+				t.Error("missing booking")
+				return
+			}
+			x.Flag = warFighting
+			w.warpTo(w.players[b], place.enter[1][0], place.enter[1][1], place.enter[1][2])
+			if mode == "end" {
+				w.claimManor(w.fam.list[host.ID], 0)
+			}
+			w.gmCommand(w.players[c], "/war 1 "+mode)
+			if w.fam.manors[0].Owner != host.ID || w.players[b].floor != place.exit[0] {
+				t.Errorf("GM %s: transfer or stranded player", mode)
+			}
+		})
+		empty()
+	}
+
 }

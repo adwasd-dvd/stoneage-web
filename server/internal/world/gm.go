@@ -675,7 +675,7 @@ func (w *World) gmCommand(e *entity, text string) bool {
 		}
 		unlock := w.famLock()
 		x := w.warOf(id)
-		if (mode == "prepare" || mode == "fight" || mode == "end") && !w.handlesWar(id) {
+		if (mode == "prepare" || mode == "fight" || mode == "end" || mode == "clear") && !w.handlesWar(id) {
 			hint := w.warLineHint(id)
 			unlock()
 			reply("%s", hint)
@@ -684,9 +684,9 @@ func (w *World) gmCommand(e *entity, text string) bool {
 		now := w.now().Unix()
 		switch mode {
 		case "prepare":
-			if x.Flag == warNone || x.Flag == warDone {
+			if x.Flag == warNone || x.Flag == warDone || x.Flag == warPrepare || x.Flag == warFighting {
 				unlock()
-				reply("对战场 %d 没有排程，先去约战。", id)
+				reply("对战场 %d 当前不能切换至准备阶段。", id)
 				return true
 			}
 			x.Flag, x.At, x.last = warScheduled, now, -1
@@ -719,6 +719,7 @@ func (w *World) gmCommand(e *entity, text string) bool {
 			return usage()
 		}
 		w.saveWars()
+		x = w.warOf(id)
 		info := fmt.Sprintf("对战场 %d：flag %d，%s vs %s，at %s，prepare %d 分，win %d", id, x.Flag, x.HostName, x.GuestName, time.Unix(x.At, 0).Format("01-02 15:04"), x.Prepare, x.Win)
 		unlock()
 		reply("%s", info)

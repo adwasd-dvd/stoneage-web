@@ -318,15 +318,7 @@ func (w *World) tickWars() {
 		if !w.handlesWar(id) && x.Flag >= warScheduled && x.Flag <= warFighting {
 			continue // 别的线路在管这场
 		}
-		// Only the hosting line may move players out of a cancelled battle.
-		if x.Manor >= 0 && x.Flag >= warScheduled && x.Flag <= warFighting && !w.validManorWar(x) {
-			for _, id := range []int{x.Host, x.Guest} {
-				w.sayFamily(id, "庄园或家族已有变动，挑战取消。", colorYellow)
-			}
-			if x.Flag >= warPrepare && place != nil {
-				w.clearWarFloor(place)
-			}
-			w.resetWar(x)
+		if w.cancelStaleManorWar(x) {
 			continue
 		}
 		switch x.Flag {
@@ -405,6 +397,11 @@ func (w *World) tickWars() {
 
 func (w *World) resetWar(x *fmWar) {
 	id := x.ID
+	if x.Flag == warPrepare || x.Flag == warFighting {
+		if p := w.warPlaces()[id]; p != nil {
+			w.clearWarFloor(p)
+		}
+	}
 	// A later reservation for the same arena and hour must have a new identity.
 	w.fam.wars[id] = &fmWar{ID: id, Manor: x.Manor, Flag: warNone}
 	delete(w.fam.warHome, id)
@@ -446,6 +443,10 @@ func (w *World) playersOn(floor int) []*entity {
 // finishWar：判了胜负（winner 0 平手）：庄园战客队赢就接管庄园；家族 PK 场赢家拿走输家十分之一的声望（ACFixFMPK）；
 // 场上的人全部送出去（NPC_BattleOut / NPC_CleanPK）。
 func (w *World) finishWar(x *fmWar, p *warPlace, winner int) {
+	// A GM may end the battle before the next tick.
+	if w.cancelStaleManorWar(x) {
+		return
+	}
 	x.Flag, x.Winner, x.DoneAt = warDone, winner, w.now().Unix()
 	if x.Manor >= 0 {
 		x.Until = x.DoneAt + int64(manorWarPeace/time.Second)
@@ -489,10 +490,21 @@ func (w *World) finishWar(x *fmWar, p *warPlace, winner int) {
 	w.saveWars()
 }
 
-func (w *World) validManorWar(x *fmWar) bool {
+// Only the hosting line can clear the arena. Call with famLock held.
+func (w *World) cancelStaleManorWar(x *fmWar) bool {
+	if x.Manor < 0 || x.Flag < warScheduled || x.Flag > warFighting {
+		return false
+	}
 	host, guest := w.fam.list[x.Host], w.fam.list[x.Guest]
-	return host != nil && guest != nil && host.Name == x.HostName && guest.Name == x.GuestName &&
-		w.fam.manorOf(host) == x.Manor && w.fam.manorOf(guest) < 0
+	if host != nil && guest != nil && host.Name == x.HostName && guest.Name == x.GuestName &&
+		w.fam.manorOf(host) == x.Manor && w.fam.manorOf(guest) < 0 {
+		return false
+	}
+	for _, id := range []int{x.Host, x.Guest} {
+		w.sayFamily(id, "庄园或家族已有变动，挑战取消。", colorYellow)
+	}
+	w.resetWar(x)
+	return true
 }
 
 func (w *World) clearWarFloor(p *warPlace) {
@@ -508,7 +520,6 @@ func (w *World) clearWarFloor(p *warPlace) {
 			w.warpTo(o, p.exit[0], p.exit[1], p.exit[2])
 		}
 	}
-
 }
 
 // ---------------- 踢馆登记人（manorsman：庄园战的约战） ----------------
