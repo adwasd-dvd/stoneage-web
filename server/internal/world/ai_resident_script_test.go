@@ -543,6 +543,10 @@ func TestResidentGoldCaptureCounterKillsBaby(t *testing.T) {
 	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, continueRolls: true})
 }
 
+func TestResidentGoldCaptureRetriesAfterReload(t *testing.T) {
+	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, continueRolls: true, retryReload: true})
+}
+
 func TestResidentGoldCaptureRetriesAfterCounter(t *testing.T) {
 	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, continueRolls: true, retry: true})
 }
@@ -590,6 +594,7 @@ type goldCaptureCase struct {
 	rolled        bool
 	continueRolls bool
 	retry         bool
+	retryReload   bool
 	fullHealth    bool
 	trainedPet    bool
 	mercy         bool
@@ -1109,33 +1114,66 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		}
 		run := r.script
 		x, y := e.x, e.y
-		walk := func() {
-			for range 30 {
-				counterTime = counterTime.Add(time.Second)
-				e.stepTokens = 2
-				reloaded.stepResidentScript(e)
-				if r.script != run || e.x != x || e.y != y {
-					break
-				}
-			}
+		if run.patrolFloor != patrolFloor || run.patrolPoint != patrolPoint {
+			t.Fatal("lost the original patrol anchor")
 		}
-		walk()
-		if x == e.x && y == e.y {
-			// #1065: the checkpoint currently drops the patrol anchor. Keep
-			// the diagnostic control separate from unassisted continuation.
-			if r.script != run || !run.walk || !run.catch || patrolFloor != e.floor || run.patrolFloor != 0 || run.patrolPoint != (activities.Point{}) {
-				t.Fatal("saved hunt stalled despite a restored anchor or lost its capture state")
+		for range 30 {
+			counterTime = counterTime.Add(time.Second)
+			e.stepTokens = 2
+			reloaded.stepResidentScript(e)
+			if r.script != run || e.x != x || e.y != y {
+				break
 			}
-			checkGoldCaptureCredit(t, e, 0)
-			t.Log("no movement after 30 steps without the patrol anchor (#1065), restoring it for the control only")
-			run.patrolFloor, run.patrolPoint = patrolFloor, patrolPoint
-			walk()
 		}
 		area := game.Battle.AreaAt(e.floor, e.x, e.y)
 		if r.script != run || run.resumed != cp || !run.catch || run.huntCaught || !run.walk ||
 			(e.x == x && e.y == y) || area == nil || area.Index != 877 || !reloaded.hasItem(e, 20259) {
-			t.Fatal("expected the resumed hunt to walk with its ring in area 877 once anchored")
+			t.Fatal("expected the resumed hunt to walk with its ring in area 877")
 		}
+		checkGoldCaptureCredit(t, e, 0)
+	}
+	if scenario.retryReload {
+		run := e.aiActor.resident.script
+		area := game.Battle.AreaAt(e.floor, e.x, e.y)
+		baby, other := rollGoldCaptureGroup(t, reloaded, e, area, run.catchNames)
+		if baby == nil {
+			return
+		}
+		ft := e.fight
+		ft.b.Rnd = rand.New(rand.NewPCG(1, 1))
+		reloaded.aiBattleCommands(e)
+		if ft.cmd == nil || ft.cmd.Kind != battle.Attack || ft.cmd.Target != other.Slot {
+			t.Fatalf("resumed hunt did not protect the baby: %+v", ft.cmd)
+		}
+		counterTime = counterTime.Add(30 * time.Second)
+		reloaded.tryResolve(ft.room)
+		checkGoldCaptureCredit(t, e, 0)
+		if e.fight != ft || other.HP > 0 || !baby.Alive() || !reloaded.hasItem(e, 20259) {
+			t.Fatal("expected the baby and ring to survive the first turn")
+		}
+		// Match the uninterrupted retry's controlled capture condition.
+		baby.HP = min(baby.HP, 40)
+		reloaded.aiBattleCommands(e)
+		if ft.cmd == nil || ft.cmd.Kind != battle.Capture || ft.cmd.Target != baby.Slot {
+			t.Fatalf("expected capture after reload, got %+v", ft.cmd)
+		}
+		for range 4 {
+			counterTime = counterTime.Add(30 * time.Second)
+			reloaded.tryResolve(ft.room)
+			if e.fight != ft {
+				break
+			}
+			reloaded.aiBattleCommands(e)
+		}
+		if reloaded.hasItem(e, 20259) || residentScriptPetCounts(e)["斑尼迪克"] != 1 {
+			t.Fatal("expected one capture consuming the ring after reload")
+		}
+		for step := 0; step < 30 && e.aiActor.resident.script != nil; step++ {
+			counterTime = counterTime.Add(time.Second)
+			reloaded.stepResidentScript(e)
+		}
+		want = 1
+		checkGoldCaptureCredit(t, e, want)
 	}
 	reloaded.observeResidentWorkLedger(e)
 	reloaded.observeResidentWorkLedger(e)

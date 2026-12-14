@@ -826,3 +826,47 @@ func waitAssistCheckpointOffer(t *testing.T, w *World, client *fakeClient) *prot
 	}
 	return nil
 }
+
+func TestResidentScriptCheckpointPatrolScope(t *testing.T) {
+	for _, mode := range []string{"legacy", "other map", "stopped", "fast", "protect"} {
+		t.Run(mode, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				e, _, _ := decisionResident(t, w, "")
+				w.aiActors.adaptiveTraining = true
+				r := e.aiActor.resident
+				w.startResidentScript(e, checkpointScript(w))
+				run := r.script
+				point := activities.Point{e.x + 1, e.y}
+				run.pc, run.patrolFloor, run.patrolPoint = 2, e.floor, point
+				switch mode {
+				case "legacy":
+					run.walk, run.patrolFloor = true, 0
+				case "other map":
+					run.walk = true
+					run.patrolFloor++
+				case "fast":
+					run.fast = true
+				case "protect":
+					run.protect = true
+				}
+				e = pauseByRoster(w, e)
+				cp := r.scriptCheckpoint
+				want := mode == "fast" || mode == "protect"
+				if cp == nil || cp.Resident == nil || (cp.Resident.PatrolPoint != nil) != want {
+					t.Fatalf("unexpected saved patrol for %s", mode)
+				}
+				if !w.resumeResidentScript(e) {
+					t.Fatal("resume failed")
+				}
+				if want {
+					if r.script.patrolFloor != e.floor || r.script.patrolPoint != point {
+						t.Fatal("lost patrol anchor")
+					}
+				} else if r.script.patrolFloor != 0 || r.script.patrolPoint != (activities.Point{}) {
+					t.Fatal("invented a patrol anchor")
+				}
+			})
+		})
+	}
+}
