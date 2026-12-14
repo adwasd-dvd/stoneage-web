@@ -1,0 +1,130 @@
+package world
+
+import (
+	"sa/server/internal/battle"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestDreamGuardPreparation(t *testing.T) {
+	for _, mode := range []string{"unprepared", "repeat", "no-gold"} {
+		t.Run(mode, func(t *testing.T) {
+			w, _, _, _, now := gapPlayer(t, "guard")
+			w.Do(func() {
+				e := contractTestResident(t, w, 42, 33, 42)
+				w.aiActors.adaptiveTraining = true
+				w.Rules.EncounterRate = 0
+				e.char.Level, e.char.Vital, e.char.Str, e.char.Dex, e.char.HP = 100, 100, 150, 60, -1
+				e.char.EndEvents, e.char.NowEvents = "4", "32"
+				w.giveDrops(e, []int{2603}, nil)
+				r := e.aiActor.resident
+				prepare := func() {
+					*now = now.Add(4 * time.Minute)
+					e.char.HP = -1
+					w.placeOnFloor(e, 42, 33, 42, 0)
+					r.returning = false
+				}
+				try := func() {
+					for range 10 {
+						*now = now.Add(time.Second)
+						e.stepTokens = StepBurst
+						w.pursueResidentActivity(e, "dream-deliver-1")
+						if e.fight != nil || r.returning {
+							return
+						}
+					}
+				}
+				if mode == "repeat" {
+					e.char.Vital, e.char.Str, e.char.Dex = 300, 500, 300
+					for attempt := 1; attempt <= 2; attempt++ {
+						prepare()
+						try()
+						if e.fight == nil {
+							t.Errorf("missing challenge %d", attempt)
+							return
+						}
+						ft := e.fight
+						before := w.residentTrainingLoadout(e)
+						e.char.Str -= 100
+						ft.b.F[ft.slot].HP = 0
+						w.endBattle(ft.room, 1-ft.slot/battle.SideOffset)
+						e.char.Str += 100
+						if r.dreamGuard.build != before {
+							t.Error("did not remember starting build")
+							return
+						}
+						if r.dreamGuard.losses != attempt {
+							t.Errorf("loss count %d", r.dreamGuard.losses)
+							return
+						}
+					}
+					prepare()
+				}
+				try()
+				if e.fight != nil || !r.returning || r.clinicVisited || !strings.Contains(r.review, "卡卡金宝") || !e.eventNow(32) || !w.hasItem(e, 2603) || e.eventDone(32) {
+					t.Errorf("failed to prepare: returning=%v review=%q", r.returning, r.review)
+					return
+				}
+				if w.residentFixedReturnFeather(e) >= 0 {
+					t.Error("unexpected feather")
+					return
+				}
+				if mode == "no-gold" {
+					e.char.Gold = 0
+					if w.residentCashShortfall(e) <= 0 || w.petsHurt(e) {
+						t.Error("need a healthy resident below reserve")
+						return
+					}
+				}
+				for range 400 {
+					*now = now.Add(time.Second)
+					e.stepTokens = StepBurst
+					w.travelAIResident(e)
+					if e.floor == 6000 && !r.returning {
+						break
+					}
+				}
+				if r.returning || e.floor != 6000 || !w.hasItem(e, 2603) || !e.eventNow(32) {
+					t.Errorf("retreat stopped at %d (%d,%d): %s", e.floor, e.x, e.y, e.aiActor.goal)
+					return
+				}
+				// Same quest and level after returning with an improved loadout.
+				prepare()
+				e.char.Vital, e.char.Str, e.char.Dex = 300, 600, 300
+				try()
+				if e.fight == nil {
+					t.Error("did not retry after improvement")
+					return
+				}
+				for range 40 {
+					w.aiBattleCommands(e)
+					if e.fight != nil {
+						w.resolveTurn(e.fight.room)
+					}
+					if e.fight == nil {
+						break
+					}
+				}
+				if e.floor != 41 || r.dreamGuard.losses != 0 {
+					t.Error("guard win not registered")
+					return
+				}
+				for range 40 {
+					*now = now.Add(time.Second)
+					e.stepTokens = StepBurst
+					w.pursueResidentActivity(e, "dream-deliver-1")
+					if e.eventDone(32) {
+						break
+					}
+				}
+				if !e.eventDone(32) || w.hasItem(e, 2603) || !w.hasItem(e, 2606) {
+					t.Error("missing delivery after preparation")
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("panic")
+			}
+		})
+	}
+}

@@ -22,6 +22,7 @@ func TestDreamDelivery(t *testing.T) {
 					e = w.players[id]
 					if kind == "resident" {
 						e = contractTestResident(t, w, 42, 33, 42)
+						e.char.Vital, e.char.Str, e.char.Dex, e.char.HP = 300, 500, 300, -1
 					}
 					w.placeOnFloor(e, 42, 33, 42, 0)
 					w.Rules.EncounterRate = 0

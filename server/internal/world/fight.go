@@ -227,6 +227,10 @@ func (w *World) startBattleEncounter(e *entity, enemies []*battle.Fighter, npc *
 	for i, m := range w.battleMembers(e) { // 队长在 0，队员依序 1..4（BATTLE_CreateVsEnemy 的 BATTLE_PartyNewEntry）
 		w.joinRoom(room, m, i)
 	}
+	if dreamGuard(npc) && len(room.members) == 1 && e.aiActor != nil && e.aiActor.resident != nil {
+		build := w.residentTrainingLoadout(e)
+		e.fight.initialTrainingLoadout = &build
+	}
 	for _, f := range enemies {
 		b.Add(f)
 		b.DuelPointBattle = b.DuelPointBattle || f.DuelPoints > 0
@@ -1018,6 +1022,7 @@ func (w *World) endMember(e *entity, win int) string {
 	case win == ft.slot/battle.SideOffset:
 		res.Result = "win"
 	}
+	w.noteDreamGuardOutcome(e, ft, res.Result)
 	if res.Result == "lose" || res.Result == "escape" && ft.room.npc != nil {
 		reason := assistReasonAction
 		if res.Result == "lose" {
