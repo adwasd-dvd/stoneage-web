@@ -1057,3 +1057,14 @@ test("shipped field ignores click, hold and direction keys without dropping a sc
   assert.deepEqual(field.target, [12, 15]);
   assert.equal(field.wantDir, 2);
 });
+
+test("source folders distinguish departures and keep native rebirth in front", () => {
+  const route = { id: "s2-a", title: "去地城", category: "交通", folder: "伊甸大陆交通 › 火城出发" };
+  const task = { id: "s2-b", title: "找里奥", category: "任务", folder: "尼斯大陆任务 › 北岛任务 › 找里奥系列" };
+  const sixth = { id: "s2-c", title: "去龙蜥洞", category: "任务", folder: "六转任务相关" };
+  const rite = { id: "quest:adult-rite", title: "成人礼", category: "任务" };
+  const entries = [route, sixth, task, rite];
+  assert.deepEqual(filterScriptCatalog(entries, "火城出发", "交通", true), [route]);
+  assert.deepEqual(filterScriptCatalog(entries, "里奥", "任务", true, task.folder), [task]);
+  assert.deepEqual(filterScriptCatalog(entries, "", "转生", true), [rite, sixth]);
+});

@@ -287,6 +287,27 @@ func title(rel string) string {
 
 // category follows the pack's folders; the beginner pack mixes topics and is
 // classified by the folder and file names.
+// Only export display labels below the pack root. The category and
+// filename are already represented by the menu group and script title.
+func playerFolder(rel string) string {
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	if len(parts) < 3 {
+		return ""
+	}
+	var labels []string
+	for _, name := range parts[1 : len(parts)-1] {
+		if len(name) > 3 && name[0] >= 'A' && name[0] <= 'Z' && strings.HasPrefix(name[1:], "-[") {
+			name = name[2:]
+		}
+		name = strings.Trim(name, " 【】[]")
+		if name == "" || name == "." || name == ".." {
+			continue
+		}
+		labels = append(labels, name)
+	}
+	return strings.Join(labels, " › ")
+}
+
 func category(rel string) string {
 	top, _, _ := strings.Cut(rel, "/")
 	byTop := map[string]string{"【交通脚本】": "交通", "【勇者任务交通系列】": "交通", "【智能飞机】": "交通", "【练功脚本】": "练级",
@@ -712,6 +733,7 @@ func writeLibrary(path, commandsPath string, pilot []*entry, g *data.Game, repla
 		return err
 	}
 	type native struct {
+		Folder      string                     `json:"folder,omitempty"`
 		ID          string                     `json:"id"`
 		Title       string                     `json:"title"`
 		Category    string                     `json:"category"`
@@ -753,7 +775,7 @@ func writeLibrary(path, commandsPath string, pilot []*entry, g *data.Game, repla
 	programs := []native{}
 	for _, e := range pilot {
 		start := entryPoint(e)
-		n := native{ID: e.ID, Title: e.Title, Category: e.Category, Floor: start.floor, Anchor: [2]int{start.x, start.y},
+		n := native{ID: e.ID, Folder: playerFolder(e.Rel), Title: e.Title, Category: e.Category, Floor: start.floor, Anchor: [2]int{start.x, start.y},
 			Entries: place(start.floor, [2]int{start.x, start.y}), Purpose: purpose(e)}
 		r, replayed := replay[e.ID]
 		n.Contract = inferContract(g, e, r, replayed)
