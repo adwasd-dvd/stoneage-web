@@ -173,6 +173,10 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 			t.Fatal("expected one settled purchase per executor user")
 		}
 
+		want := experienceScriptUsage{Published: 1, Player: experienceCheckouts{Purchased: 1}, Resident: experienceCheckouts{Purchased: 1}}
+		if w.experienceUsage != want {
+			t.Errorf("checkout totals include untried stops or drafts: %+v", w.experienceUsage)
+		}
 		d := *e.aiActor.resident.experienceDraft
 		settle := func(candidate experienceScriptDraft) {
 			w.settleExperienceDraft(e, &residentScriptRun{
@@ -182,12 +186,12 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 		}
 		verifiedNow := w.now().Add(time.Second)
 		w.now = func() time.Time { return verifiedNow }
-		lesson.noteCheckout(human, false)
-		lesson.noteCheckout(e, false)
+		w.noteExperienceCheckout(lesson, human, false)
+		w.noteExperienceCheckout(lesson, e, false)
 		if lesson.failures != 2 || lesson.residentFailures != 1 || !w.experienceScriptUsable(lesson) {
 			t.Fatal("human refusal disabled a resident lesson")
 		}
-		lesson.noteCheckout(e, false)
+		w.noteExperienceCheckout(lesson, e, false)
 		if lesson.failures != 3 || lesson.residentFailures != 2 || w.experienceScriptUsable(lesson) {
 			t.Fatal("two resident checkout rejections did not suspend the lesson")
 		}
@@ -244,6 +248,11 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 		if revised == nil || revised.program.ID == lesson.program.ID || w.experienceScriptByID(lesson.program.ID) != nil {
 			t.Fatal("new native evidence did not produce a distinct revision")
 		}
+		want.Reverified, want.Revised = 1, 1
+		want.Player.Rejected, want.Resident.Rejected = 1, 2
+		if w.experienceUsage != want {
+			t.Errorf("receipt totals after replacing lesson: %+v", w.experienceUsage)
+		}
 		current := w.now()
 		w.now = func() time.Time { return current.Add(experienceScriptLifetime) }
 		if w.experienceScriptUsable(revised) {
@@ -253,6 +262,27 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 			t.Fatal("shadow mode exposed an executable lesson")
 		}
 	})
+}
+
+func TestExperienceScriptStatus(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() { ledgerResident(t, w, "on"); w.EnableResidentPacing() })
+	if s := w.ResidentStatus(1).SupplyExperience; s.Enabled || s.Usage != (experienceScriptUsage{}) {
+		t.Fatalf("disabled: %+v", s)
+	}
+	w.Do(func() { w.EnableExperienceScripts() })
+	if s := w.ResidentStatus(1).SupplyExperience; !s.Enabled || s.Usage != (experienceScriptUsage{}) {
+		t.Fatalf("enabled with no receipts: %+v", s)
+	}
+	w.Do(func() {
+		w.experienceUsage.Published++
+		if err := w.EnableResidentWorkLedger("shadow"); err != nil {
+			t.Error(err)
+		}
+	})
+	if s := w.ResidentStatus(1).SupplyExperience; s.Enabled || s.Usage.Published != 1 {
+		t.Fatalf("shadow: %+v", s)
+	}
 }
 
 func TestExperienceScriptUnsupportedFeatherProducesSuggestion(t *testing.T) {

@@ -595,7 +595,7 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 	if line.good.price*count <= min(task.goldRemaining, gold) {
 		purchased = w.shopBuyUnits(e, line.shop, line.good, count, line.good.price, true)
 		if lesson := task.experienceScript; lesson != nil {
-			lesson.noteCheckout(e, purchased && gold-e.char.Gold == lesson.spec.Price)
+			w.noteExperienceCheckout(lesson, e, purchased && gold-e.char.Gold == lesson.spec.Price)
 		}
 	}
 	if !purchased {
