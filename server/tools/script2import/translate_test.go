@@ -367,6 +367,7 @@ func TestImplicitTalkAfterWalk(t *testing.T) {
 		{"keyword only", "对话 你好\n点击按钮 确定", false},
 		{"map mismatch", "对话 你好\n点击按钮 确定\n地图 2000", false},
 		{"wait map mismatch", "对话 你好\n对话框 这里已变\n延迟 1000\n点击按钮 确定\n地图 2000", false},
+		{"paid", "对话 招募队友\n点击按钮 确定", true},
 		{"gate", "对话 你好\n点击按钮 确定\n地图 2001", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -378,9 +379,9 @@ func TestImplicitTalkAfterWalk(t *testing.T) {
 			switch tc.name {
 			case "multiple":
 				w.npcs[2000] = append(w.npcs[2000], data.NPC{X: 10, Y: 11, Function: "ExChangeMan"})
-			case "gate", "map mismatch", "wait map mismatch":
+			case "paid", "gate", "map mismatch", "wait map mismatch":
 				w.npcs[2000][0].Function = "WarpMan"
-				w.npcs[2000][0].Arg = "WARP:2001,3,4|FREE:ITEM=99|"
+				w.npcs[2000][0].Arg = "WARP:2001,3,4|FREE:ITEM=99|FreeMsg:通行|PayMsg:收费|MONEY:500|"
 			}
 			p := translate(parseSource("地图 2000\n坐标 10 10\n"+tc.tail), exact)
 			r := w.validate(p)
@@ -390,7 +391,7 @@ func TestImplicitTalkAfterWalk(t *testing.T) {
 					found = true
 				}
 			}
-			if found != tc.want || found && (r.Talks != 1 || len(r.Repairs) == 0 || r.DialogUnverified != 0) || tc.name == "gate" && len(r.Gates) != 1 {
+			if found || (len(r.TalkHints) > 0) != tc.want || len(r.Gates) != 0 {
 				t.Fatalf("steps %q report %+v", p.steps, r)
 			}
 		})

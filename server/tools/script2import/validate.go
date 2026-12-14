@@ -51,6 +51,7 @@ type report struct {
 	Talks, TalkNoNPC          int
 	Keywords                  int
 	Dialogs, DialogUnverified int
+	TalkHints                 []string // diagnostic only, never used for script generation
 	Transitions, Unexplained  int
 	Unsupported               map[string]int
 	Errors, Warnings, Repairs []finding
@@ -141,7 +142,7 @@ func (w *world) implicitTalk(steps [][]string, pc, floor, x, y int) *data.NPC {
 	if target == nil || len(w.keywords[floor][[2]int{target.X, target.Y}]) > 0 {
 		return nil
 	}
-	if response[0] == "waitdlg" && response[1] != "?" && !strings.Contains(w.npcText(target), response[1]) {
+	if response[0] == "waitdlg" && (len(response) < 2 || response[1] != "?" && !strings.Contains(w.npcText(target), response[1])) {
 		return nil
 	}
 	if target.Function == "WarpMan" {
@@ -493,13 +494,9 @@ func (w *world) validate(p *program) *report {
 				if target == nil {
 					continue // ordinary chat or advertisement
 				}
-				npc, cause = target, "talk"
-				p.steps[pc] = []string{"talk", strconv.Itoa(npc.X), strconv.Itoa(npc.Y)}
-				r.Talks++
-				if npc.Function == "WarpMan" {
-					r.Gates = append(r.Gates, npc.Name+"："+gateCondition(npc.Arg))
-				}
-				repair("未指定方向，按后续窗口与唯一相邻的「%s」(%d,%d) 对话", npc.Name, npc.X, npc.Y)
+				// Even opening an exchange dialog can remove items. Never
+				// turn a hint into a talk or approve the following button.
+				r.TalkHints = append(r.TalkHints, fmt.Sprintf("行%d 地图%d 「%s」(%d,%d) %s", line, floor, target.Name, target.X, target.Y, target.Function))
 				continue
 			}
 			r.Keywords++
