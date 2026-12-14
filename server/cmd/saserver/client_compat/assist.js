@@ -1012,7 +1012,7 @@ export class FieldAssist {
     if (p.separateRideHP) notes.push(`战骑同宠按较高的 ${Math.max(p.petHP, p.rideHP)}% 处理一次`);
     if (p.spirits) notes.push("精灵耗气见「人物」装备栏，保留的气力不用于施法");
     if (p.medicine && p.keepMP > 0) notes.push(`气力低于 ${p.keepMP}% 时尝试用药回气`);
-    if (p.pauseEncounterHP > 0) notes.push(`遇敌暂停期间，补血线至少为 ${p.resumeEncounterHP}%`);
+    if (p.pauseEncounterHP > 0) notes.push(`练级按遇敌暂停和恢复线停走，暂停时补血线至少为 ${p.resumeEncounterHP}%`);
     const text = notes.join("。") + "。";
     if (this.recoveryHint.textContent !== text) this.recoveryHint.textContent = text;
   }

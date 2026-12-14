@@ -455,7 +455,7 @@ func TestPlayerTrainingCampaignMountUsesSeparateRecoveryThreshold(t *testing.T) 
 
 func TestPlayerTrainingMountPauseRecovery(t *testing.T) {
 	w, _, game := setup(t)
-	id, battle, _, ride, _, _ := petSwapOwner(t, w, "ride-resume", proto.AssistConfig{})
+	id, _, _, ride, _, _ := petSwapOwner(t, w, "ride-resume", proto.AssistConfig{})
 	spirit := fieldAssistTestSpirit(game)
 	if spirit == nil {
 		t.Fatal("missing spirit")
@@ -477,12 +477,17 @@ func TestPlayerTrainingMountPauseRecovery(t *testing.T) {
 		if !w.checkPlayerTrainingVitals(e, true) || task.resume.rideHP != 80 || task.resume.petHP != 0 {
 			t.Errorf("wrong resume condition: %+v", task.resume)
 		}
+		task.state = "running"
+		e.assist.petHP = 0
+		setPetHP(w, p, 20)
+		if !w.checkPlayerTrainingVitals(e, true) || task.resume.rideHP != 80 || task.resume.petHP != 0 {
+			t.Errorf("dual pet lost enabled mount threshold: %+v", task.resume)
+		}
 		e.pets.Ride = -1
 		if !w.assistResumeMet(e, task.resume) {
 			t.Error("dismount did not clear mount pause")
 		}
-		e.pets.Battle, e.pets.Ride = battle, ride
-		setPetHP(w, e.pets.Pets[battle], 100)
+		e.pets.Ride = ride
 		setPetHP(w, p, 65)
 		before := p.HP
 		e.inv[data.EquipSlot(spirit.Type)] = w.newItem(spirit)
@@ -539,6 +544,33 @@ func TestPlayerTrainingPartialMountRecovery(t *testing.T) {
 		w.advanceAssistTask(e, task)
 		if task.state != "running" {
 			t.Errorf("state after recovery: %s", task.state)
+		}
+	})
+}
+
+func TestPlayerTrainingExplicitEncounterHoldOverridesMountPause(t *testing.T) {
+	w, db, game := trainingCampaignTestWorld(t)
+	char := newChar(t, db, "ride-policy", 100, 459, 490)
+	char.Hometown, char.Elder, char.Level, char.Vital = 1, -1, 8, 20
+	w.Enter(char, &fakeClient{})
+	id := int(char.ID)
+	w.ConfigureAssist(id, proto.AssistConfig{SeparateRideHP: true, RideHP: 60, PauseEncounterHP: 30, ResumeEncounterHP: 50})
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: trainingCampaignID, Action: "start"})
+	w.Do(func() {
+		e := w.players[id]
+		e.char.HP, _ = w.maxHPMP(e)
+		pet := w.petFromEnemy(game.Battle.Enemies[1481])
+		slot := e.pets.free()
+		e.pets.Pets[slot], e.pets.Ride = pet, slot
+		setPetHP(w, pet, 20)
+		w.tickPlayerAssistTasks()
+		if !e.assist.encounterRecovery.paused || e.floor != 100 {
+			t.Error("did not hold at 20%")
+		}
+		setPetHP(w, pet, 55)
+		w.tickPlayerAssistTasks()
+		if e.assist.encounterRecovery.paused || e.floor != fishingElderHouse {
+			t.Error("explicit 50% resume must override campaign default")
 		}
 	})
 }

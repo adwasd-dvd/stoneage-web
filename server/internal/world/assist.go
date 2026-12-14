@@ -147,12 +147,18 @@ func (w *World) tickFieldRecovery(e *entity) bool {
 		if policy.healHP > 0 {
 			policy.healHP = max(policy.healHP, task.resume.charHP)
 		}
-		if policy.petHP > 0 {
-			policy.petHP = max(policy.petHP, task.resume.petHP)
+		battleGoal, rideGoal := task.resume.petHP, task.resume.rideHP
+		if e.pets.Battle == e.pets.Ride {
+			battleGoal = max(battleGoal, rideGoal)
+			rideGoal = battleGoal
 		}
+		if policy.petHP > 0 {
+			policy.petHP = max(policy.petHP, battleGoal)
+		}
+		policy.separateRideHP = true
+		policy.rideHP = rideHP
 		if rideHP > 0 {
-			policy.separateRideHP = true
-			policy.rideHP = max(rideHP, task.resume.rideHP)
+			policy.rideHP = max(rideHP, rideGoal)
 		}
 	}
 	healed := w.recoverWithAssist(e, policy)
