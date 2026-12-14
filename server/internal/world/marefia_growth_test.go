@@ -203,6 +203,7 @@ func levelMarefia(t *testing.T, w *World, g *data.Game, cl *fakeClient, id, temp
 					return
 				}
 			}
+			w.petsChanged(p)
 			if pet.LimitLevel != level || pet.Level != level {
 				t.Errorf("level %d cap %d want %d", pet.Level, pet.LimitLevel, level)
 			}
