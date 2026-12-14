@@ -64,7 +64,13 @@ func TestMarefiaMineChallenge(t *testing.T) {
 	tick()
 	cl.take()
 	talkYes(t, w, id, cl, n)
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume"})
 	npcEnemyWin(t, w, id, cl)
+	w.Do(func() {
+		if task.state != "paused" {
+			t.Error("mid-battle resume bypassed manual handoff")
+		}
+	})
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume"})
 	tick()
 	w.Do(func() {
@@ -117,4 +123,31 @@ func TestMarefiaMineMissingExit(t *testing.T) {
 	if len(full) != len(scripts)+1 || len(w.withMineScenery(full)) != len(full) {
 		t.Error("direct entry or idempotence")
 	}
+}
+
+func TestMarefiaMineCachedPath(t *testing.T) {
+	w, _, id, _, now := gapPlayer(t, "mine-cache")
+	w.Do(func() {
+		e := w.players[id]
+		w.placeOnFloor(e, 31204, 45, 27, 1)
+		guard := w.mineGuard(e, activities.Point{44, 27})
+		if guard == nil {
+			t.Error("missing guard")
+			return
+		}
+		w.npcEnemyHide(guard)
+		goal := aiWaypoint{x: 44, y: 27}
+		task := &playerAssistTask{state: "running", goal: goal, pathFloor: e.floor, pathX: e.x, pathY: e.y, path: w.aiResidentPath(e, goal), training: &playerAssistTraining{destination: residentTrainingDestination{program: &activities.Script{ID: mineSceneryID}}}}
+		e.assistTask = task
+		if len(task.path) != 1 {
+			t.Error("expected crossing")
+			return
+		}
+		*now = now.Add(w.npcEnemyRevivalTime(guard) + time.Second)
+		w.npcEnemyLoop(guard)
+		w.walkPlayerAssistRoute(e, task, activities.Route{Floor: e.floor}, goal)
+		if task.state != "paused" || len(task.path) != 0 || e.window != nil || e.fight != nil || e.x != 45 || e.y != 27 {
+			t.Error("cached move missed guard revival")
+		}
+	})
 }
