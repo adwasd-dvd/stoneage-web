@@ -162,7 +162,7 @@ func TestTenManors(t *testing.T) {
 			}
 			w.Do(func() { w.gmFamily(w.players[b], "fame", 1000); w.gmFamily(w.players[b], "fill", 9) })
 			cb.take()
-			w.Family(b, "P|"+strings.Join(fmSplit(lines[(i+1)%len(lines)])[:4], "|"))
+			w.Family(b, "P|"+strings.Join(fmSplit(lines[(i+1)%manorApplications])[:4], "|"))
 			if !strings.Contains(fmtMsgs(cb.take()), "已经有预约") {
 				t.Fatal("challenger able to cancel by taking an empty manor")
 			}
