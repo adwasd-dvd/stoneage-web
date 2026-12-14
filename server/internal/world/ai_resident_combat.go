@@ -187,11 +187,26 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 	if room.npc != nil || room.onEnd != nil || room.pvp || slices.Contains(w.Rules.NoEscapeFloors, e.floor) {
 		return false
 	}
+	r := e.aiActor.resident
+	// A successful escape removes the actor from its party. Never impose
+	// the solo script default on another player's or resident's group.
+	if r.sharedAssist != nil || r.script != nil {
+		if e.party != nil || len(room.members) > 1 || room.practiceArea == nil {
+			return false
+		}
+		if shared := r.sharedAssist; shared != nil {
+			task := e.assistTask
+			if shared.entity != e || task == nil || task != shared.task || task.state != "running" {
+				return false
+			}
+			_, training := w.playerAssistWildPolicy(e, room.practiceArea)
+			return task.travelEncounter(room.practiceArea, training)
+		}
+	}
 	if strings.HasPrefix(e.aiActor.goal, "前往转生守护兽出没处 · ") && w.residentSeeksRebirthGuardian(e) ||
 		strings.HasPrefix(e.aiActor.goal, "前往精灵王房间 · ") && w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && w.characterRebirthQualification(e) == "" {
 		return true
 	}
-	r := e.aiActor.resident
 	if r.script != nil && r.script.arrival != nil && r.script.isPatrolEncounter(room.practiceArea) {
 		// The route's escape setting ends at the destination.
 		return false
@@ -209,15 +224,34 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 		return true
 	}
 	if run := r.script; run != nil {
-		if !run.escapeEncounters {
+		if !run.escapeEncounters || run.isPatrolEncounter(room.practiceArea) {
 			return false
+		}
+		if run.script != nil && run.pc >= 0 && run.pc < len(run.script.Code) {
+			switch scriptArg(run.script.Code[run.pc], 0) {
+			case "encounter", "waitbattle":
+				return false
+			}
+		}
+		if run.entryID == residentCaptureScript.ID {
+			target := w.game.Battle.AreaAt(run.entryFloor, run.huntAnchor.x, run.huntAnchor.y)
+			return target == nil || e.floor != run.entryFloor || target.Index != room.practiceArea.Index
+		}
+		if run.catch && run.catchNames != "" && run.catchNames != "0" && ft.b != nil {
+			names := strings.Split(run.catchNames, "|")
+			for _, foe := range ft.b.F {
+				if foe.Alive() && foe.Enemy() && foe.Seed != nil && foe.Seed.Capture &&
+					(run.catchLevel <= 0 || foe.Level == run.catchLevel) && slices.Contains(names, foe.Name) && w.canCapture(e, foe) {
+					return false
+				}
+			}
 		}
 		for _, plan := range residentActivities {
 			if plan.ID == run.activityID {
 				return !w.nativeActivityNeedsEncounter(e, plan, room.practiceArea)
 			}
 		}
-		return !run.isPatrolEncounter(room.practiceArea)
+		return true
 	}
 	if r.returning && e.party == nil && room.practiceArea != nil &&
 		w.residentRecentTrainingDanger(e, r.training.known[room.practiceArea.Index]) {
