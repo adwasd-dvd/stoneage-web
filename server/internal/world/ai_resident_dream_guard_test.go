@@ -107,7 +107,7 @@ func runTestDreamGuardPreparation(t *testing.T, floor int) {
 				}
 				if mode == "help" {
 					w.Rules.EncounterRate = 100
-					start := *now
+
 					for range 180 {
 						*now = now.Add(time.Second)
 						e.stepTokens = StepBurst
@@ -119,13 +119,27 @@ func runTestDreamGuardPreparation(t *testing.T, floor int) {
 						if !r.stall.exhausted {
 							continue
 						}
-						if now.Sub(start) < residentStallConfirm && w.reviewResidentStall(e, *now) {
-							t.Error("early help")
-							return
-						}
 						if r.stall.lastAttempt.Sub(r.stall.firstAttempt) >= residentStallConfirm {
 							w.UseAIDialogue(t.Context())
 							w.UseAIActorBrain(NewAIDialogue(model, 300, "", "").NewActorBrain())
+							// Same evidence just before confirmation must not dispatch.
+							confirmed := r.stall
+							r.stall.firstAttempt = r.stall.lastAttempt.Add(-residentStallConfirm + time.Second)
+							w.reviewResidentStall(e, *now)
+							if e.aiActor.planning || !r.stall.nextReview.IsZero() {
+								t.Error("early help")
+								return
+							}
+							// Completion on the same map invalidates the old report.
+							r.stall = confirmed
+							e.clearEventNow(32)
+							w.reviewResidentStall(e, *now)
+							if e.aiActor.planning || r.stall.count != 0 {
+								t.Error("stale delivery request")
+								return
+							}
+							e.setEventNow(32)
+							r.stall = confirmed
 							w.stepAIResident(e)
 							if !e.aiActor.planning || r.stall.nextReview.IsZero() {
 								t.Errorf("missing review: %+v", r.stall)

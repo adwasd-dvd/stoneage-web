@@ -39,6 +39,7 @@ type residentStall struct {
 	attempts        [residentStallAttempts]residentStallAttempt
 	count           int
 	exhausted       bool
+	dreamRecall     bool // Exhaustion depends on an active protected delivery.
 	firstAttempt    time.Time
 	lastAttempt     time.Time
 	nextReview      time.Time
@@ -120,7 +121,7 @@ func residentTrainingRecoveryActive(e *entity, now time.Time) bool {
 
 func (w *World) reviewResidentStall(e *entity, now time.Time) bool {
 	s := &e.aiActor.resident.stall
-	if !s.ongoing(e, now) {
+	if !s.ongoing(e, now) || (s.dreamRecall && !w.dreamRecallBlocked(e)) {
 		*s = residentStall{}
 		return false
 	}
