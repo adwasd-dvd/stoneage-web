@@ -1152,6 +1152,16 @@ func (w *World) aiBattleCommands(e *entity) {
 		}
 	}
 	defend := p.owner != nil && p.tactic == "defend"
+	protectGoldBaby := false
+	// Recovery can take priority even after mercy has put the lone baby
+	// within capture range. Protect it independently of that HP threshold.
+	if adaptivePvE && target >= 0 && enemies == 1 && ft.room.npc == nil &&
+		ft.room.onEnd == nil && len(ft.room.members) == 1 {
+		run, foe := p.resident.script, ft.b.F[target]
+		protectGoldBaby = run != nil && run.entryID == goldCaptureScriptID && run.catch &&
+			run.catchNames == foe.Name && run.catchLevel == foe.Level && run.catchHP > 0 &&
+			foe.Seed != nil && foe.Seed.Capture && w.canCapture(e, foe)
+	}
 	var plannedPetHeal, plannedMercy *battle.Command
 	if adaptivePvE && !canFinish && !petMayFall && player.HP*2 >= player.MaxHP && incoming*2 < player.HP {
 		if pet := ft.b.F[ft.slot+5]; ft.pet >= 0 && pet.Alive() && ft.petCmd == nil {
@@ -1183,11 +1193,18 @@ func (w *World) aiBattleCommands(e *entity) {
 		} else if p.resident != nil {
 			if escapeTravel {
 				command = battle.Command{Kind: battle.Escape, Target: -1}
+			} else if protectGoldBaby && ft.b.F[target].HP > p.resident.script.catchHP && w.residentCaptureMercy(e, target) == nil {
+				// Decide before recovery can leave either partner attacking the baby.
+				command = battle.Command{Kind: battle.Escape, Target: -1}
 			} else if plannedPetHeal != nil {
-				// The pet can cover ordinary recovery with its native skill
-				// while the character keeps attacking and saves a ration.
+				// During group healing the pet cannot also use mercy.
+				if protectGoldBaby {
+					command = battle.Command{Kind: battle.Guard, Target: -1}
+				}
 			} else if recovery := w.residentBattleRecovery(e, player); recovery != nil {
 				command = *recovery
+			} else if protectGoldBaby && baby < 0 {
+				command = battle.Command{Kind: battle.Escape, Target: -1}
 			} else if w.aiActors.adaptiveTraining && w.residentShouldRetreat(e, player, incoming, canFinish) {
 				command = battle.Command{Kind: battle.Escape, Target: -1}
 			} else if aid := w.residentBattleAssist(e); aid != nil {
@@ -1240,7 +1257,12 @@ func (w *World) aiBattleCommands(e *entity) {
 		// let the normal healing-skill check below decide when to intervene.
 		trainee := p.resident != nil && p.resident.script != nil &&
 			p.resident.script.practice.selected != nil && w.petAt(e, ft.pet) == p.resident.script.practice.selected
-		if target < 0 || target == backup || defend || protectPet || trainee || ft.cmd != nil && (ft.cmd.Kind == battle.Capture || ft.cmd.Kind == battle.PetSwap || ft.cmd.Kind == battle.Escape) {
+		// If the hunter kills the adult first, a queued ordinary attack
+		// would be redirected to the remaining gold hunt target.
+		guardBaby := baby >= 0 && enemies == 2 && target != baby && ft.cmd != nil &&
+			ft.cmd.Kind == battle.Attack && ft.cmd.Target == target &&
+			p.resident.script != nil && p.resident.script.entryID == goldCaptureScriptID && p.resident.script.catch
+		if target < 0 || target == backup || defend || protectPet || trainee || guardBaby || protectGoldBaby || ft.cmd != nil && (ft.cmd.Kind == battle.Capture || ft.cmd.Kind == battle.PetSwap || ft.cmd.Kind == battle.Escape) {
 			command = battle.Command{Kind: battle.Guard, Target: -1}
 		}
 		if (adaptivePvE || supportingResidentPair) && ft.cmd != nil && (ft.cmd.Kind == battle.Attack || ft.cmd.Kind == battle.Guard ||

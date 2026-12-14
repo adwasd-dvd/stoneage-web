@@ -14,6 +14,7 @@ import (
 	"sa/server/internal/activities"
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
+	"sa/server/internal/proto"
 	"sa/server/internal/store"
 )
 
@@ -510,7 +511,85 @@ func TestResidentChoosesGoldCaptureResumesAfterFullRoster(t *testing.T) {
 	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, fillOnArrival: true, restoreRoom: true})
 }
 
+func TestResidentChoosesGoldCaptureFromAreaGroup(t *testing.T) {
+	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true})
+}
+
+func TestResidentGoldCaptureAboveScriptHP(t *testing.T) {
+	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, fullHealth: true})
+}
+
+func TestResidentGoldCapturePetRetarget(t *testing.T) {
+	t.Run("ordinary", func(t *testing.T) {
+		testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, trainedPet: true})
+	})
+	for _, mode := range []string{"pet heal", "ration"} {
+		for _, atLine := range []bool{false, true} {
+			name := mode
+			if atLine {
+				name += " at capture line"
+			}
+			t.Run(name, func(t *testing.T) {
+				testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, trainedPet: true, mercy: true, recovery: mode, atCaptureLine: atLine})
+			})
+		}
+	}
+	t.Run("mercy", func(t *testing.T) {
+		testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, trainedPet: true, mercy: true})
+	})
+}
+
+func TestResidentGoldCaptureCounterKillsBaby(t *testing.T) {
+	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, continueRolls: true})
+}
+
+func rollGoldCaptureGroup(t *testing.T, w *World, e *entity, area *data.EncountArea, target string) (*battle.Fighter, *battle.Fighter) {
+	t.Helper()
+	// Only group 1097 can supply 1645 here. Replay the same draw
+	// without the ring first, without changing the actor's inventory.
+	const seed = 11230
+	group := w.game.Battle.Groups[1097]
+	if group == nil || group.AppearItem != 20259 || !slices.Contains(area.Groups, 1097) || !slices.Contains(group.Enemies, 1645) {
+		t.Error("expected the ring-gated group in area 877")
+		return nil, nil
+	}
+	for _, id := range area.Groups {
+		if g := w.game.Battle.Groups[id]; g != nil && id != 1097 && slices.Contains(g.Enemies, 1645) {
+			t.Errorf("enemy 1645 also appears in group %d", id)
+			return nil, nil
+		}
+	}
+	withoutRing := w.encounterCharacter(e)
+	withoutRing.HasItem = func(id int) bool { return id != 20259 && w.hasItem(e, id) }
+	for _, spec := range battle.PickEnemies(w.game.Battle, area, rand.New(rand.NewPCG(seed, 1)), withoutRing) {
+		if spec.Enemy.ID == 1645 {
+			t.Error("rolled the rare baby without the ring")
+			return nil, nil
+		}
+	}
+	w.rnd = rand.New(rand.NewPCG(seed, 1))
+	w.startBattle(e, area)
+	if e.fight == nil {
+		t.Error("area draw did not start a battle")
+		return nil, nil
+	}
+	baby, other := e.fight.b.F[battle.EnemySlot(0)], e.fight.b.F[battle.EnemySlot(1)]
+	if baby == nil || baby.Seed == nil || baby.Seed.EnemyID != 1645 || baby.Level != 1 || baby.Name != target ||
+		other == nil || other.Seed == nil || other.Seed.EnemyID != 1953 || e.fight.b.F[battle.EnemySlot(2)] != nil {
+		t.Error("expected group 1097 to spawn only the level-one target and its adult companion")
+		return nil, nil
+	}
+	return baby, other
+}
+
 type goldCaptureCase struct {
+	rolled        bool
+	continueRolls bool
+	fullHealth    bool
+	trainedPet    bool
+	mercy         bool
+	recovery      string
+	atCaptureLine bool
 	restoreRoom   bool
 	autonomous    bool
 	fillOnArrival bool
@@ -540,6 +619,10 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		}
 		p := w.aiActors.profiles[aiCompanionProfiles]
 		p.char.Level, p.char.Charm, p.char.Dex = 120, 100, 100
+		if scenario.rolled {
+			// Give the isolated hunter enough stats to fight the adult unaided.
+			p.char.Str, p.char.Tgh, p.char.Vital, p.char.Dex = 1800, 500, 500, 800
+		}
 		e := w.placeAIActor(p, program.Floor, program.Anchor[0], program.Anchor[1])
 		e.inv[data.EquipSlots] = w.newItem(game.Items[20148])
 		w.aiActors.workLedger = residentLedgerOn
@@ -667,7 +750,10 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		w.observeResidentWorkLedger(e)
 		checkGoldCaptureCredit(t, e, 0)
 
-		baby := enemyFighter(w, game.Battle.Enemies[1645], 1, battle.EnemySlot(0))
+		var baby *battle.Fighter
+		if !scenario.rolled || scenario.fillOnArrival {
+			baby = enemyFighter(w, game.Battle.Enemies[1645], 1, battle.EnemySlot(0))
+		}
 		if scenario.fillOnArrival {
 			// Fill every remaining slot, including the autonomous reserve.
 			if e.pets.freeCount() != reserve+1 || !w.canCapture(e, baby) || !baby.Seed.Capture || baby.Name != run.catchNames || baby.Level != 1 {
@@ -723,20 +809,183 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 				return
 			}
 		}
-		other := enemyFighter(w, game.Battle.Enemies[1953], 140, battle.EnemySlot(1))
-		w.startBattleEncounter(e, []*battle.Fighter{baby, other}, nil, nil, area)
+		var other *battle.Fighter
+		if scenario.rolled {
+			if scenario.trainedPet {
+				pet := w.petAt(e, e.pets.Battle)
+				if pet == nil {
+					t.Error("missing battle pet")
+					return
+				}
+				pet.VariableAI = 10000
+				if scenario.mercy {
+					pet.Skills[0] = 626
+				}
+				pet.Level, pet.Vital, pet.Str, pet.Dex = 80, 18000, 26000, 20000
+				pet.HP = w.petMaxHP(pet)
+			} else {
+				e.pets.Battle = -1
+			}
+			baby, other = rollGoldCaptureGroup(t, w, e, area, run.catchNames)
+			if baby == nil {
+				return
+			}
+		} else {
+			other = enemyFighter(w, game.Battle.Enemies[1953], 140, battle.EnemySlot(1))
+			w.startBattleEncounter(e, []*battle.Fighter{baby, other}, nil, nil, area)
+		}
 		ft := e.fight
 		if ft == nil {
 			t.Error("could not start a native battle with the two original enemy definitions")
 			return
 		}
+		if scenario.trainedPet && (w.residentCaptureMercy(e, baby.Slot) != nil) != scenario.mercy {
+			t.Errorf("expected mercy availability %v before issuing commands", scenario.mercy)
+			return
+		}
 		w.aiBattleCommands(e)
+		if scenario.trainedPet && (ft.petCmd == nil || ft.petCmd.Kind != battle.Guard) {
+			t.Errorf("expected pet guard while hunter attacks adult, got %+v", ft.petCmd)
+			return
+		}
 		if ft.cmd == nil || ft.cmd.Kind != battle.Attack || ft.cmd.Target != other.Slot {
 			t.Errorf("the script must protect the baby while the adult is present, got %+v (baby %d HP, native rate %.1f)",
 				ft.cmd, baby.HP, battle.CaptureRate(ft.b.F[ft.slot], baby))
+			return
 		}
-		baby.HP = min(baby.HP, 40)
-		other.HP, ft.cmd, ft.petCmd = 0, nil, nil
+		if scenario.rolled {
+			// Keep the area RNG for the counter case. Reset it only for
+			// the survivor case that continues through capture and reload.
+			if !scenario.continueRolls {
+				ft.b.Rnd = rand.New(rand.NewPCG(1, 1))
+			}
+			if ft.room.turn != 0 {
+				t.Error("unexpected turn before the resident attack")
+				return
+			}
+			observer := &fakeClient{}
+			watchers := ft.room.watchers
+			ft.room.watchers = append(watchers, &entity{client: observer})
+			adultHP, babyHP := other.HP, baby.HP
+			now = now.Add(30 * time.Second)
+			w.tryResolve(ft.room)
+			ft.room.watchers = watchers
+			var events []proto.BattleEvent
+			for _, msg := range observer.take() {
+				if turn, ok := msg.(*proto.BattleTurn); ok {
+					if events != nil || turn.Turn != 1 {
+						t.Errorf("expected only the first turn, got turn %d", turn.Turn)
+						return
+					}
+					events = turn.Events
+				}
+			}
+			attack, guard := 1, 2
+			if scenario.trainedPet {
+				// The faster trained pet guards before the baby moves.
+				attack, guard = 2, 1
+			}
+			if len(events) < 3 || events[0].Actor != ft.slot || events[0].Kind != string(battle.Attack) || events[0].Target != other.Slot ||
+				!events[0].Dead || other.HP != 0 || events[attack].Actor != baby.Slot || events[attack].Kind != string(battle.Attack) || !w.hasItem(e, 20259) {
+				t.Errorf("expected adult defeat then baby attack with ring intact: %+v", events)
+				return
+			}
+			t.Logf("adult HP %d -> %d, baby HP %d -> %d, ring retained", adultHP, other.HP, babyHP, baby.HP)
+			for _, ev := range events {
+				t.Logf("%d %s %d %s damage %d HP %d", ev.Actor, ev.Kind, ev.Target, ev.Result, ev.Damage, ev.HP)
+			}
+			if scenario.continueRolls {
+				counter := events[2]
+				if events[1].Target != ft.slot || events[1].Result != "dodge" || counter.Actor != ft.slot || counter.Kind != string(battle.Counter) ||
+					counter.Target != baby.Slot || !counter.Dead || counter.Damage < babyHP || baby.HP != 0 || run.huntCaught || e.pets.Pets != before {
+					t.Error("expected a lethal counter after dodging the baby, without capture")
+				}
+				checkGoldCaptureCredit(t, e, 0)
+				return
+			}
+			if events[attack].Target != ft.slot+5 || events[guard].Actor != ft.slot+5 || events[guard].Kind != "guard" || baby.HP != babyHP {
+				t.Error("expected the baby to attack the defending pet and remain unharmed")
+			}
+			if e.fight != ft || other.HP > 0 || !baby.Alive() || !w.hasItem(e, 20259) {
+				t.Errorf("expected only the baby to survive: adult HP %d, baby HP %d", other.HP, baby.HP)
+				return
+			}
+		} else {
+			other.HP, ft.cmd, ft.petCmd = 0, nil, nil
+		}
+		if scenario.recovery != "" {
+			player, pet := ft.b.F[ft.slot], ft.b.F[ft.slot+5]
+			w.aiActors.adaptiveTraining = true
+			if baby.HP <= run.catchHP || w.residentCaptureMercy(e, baby.Slot) == nil {
+				t.Error("expected a protected baby above threshold and mercy available")
+				return
+			}
+			if scenario.atCaptureLine {
+				baby.HP = run.catchHP
+			}
+			if scenario.recovery == "pet heal" {
+				player.HP = player.MaxHP * 55 / 100
+				pet.Skills[1] = game.Battle.Skills[602]
+			} else {
+				player.HP = player.MaxHP / 3
+				e.inv[data.EquipSlots] = w.newItem(game.Items[1500])
+			}
+			w.aiBattleCommands(e)
+			if ft.cmd == nil || ft.petCmd == nil {
+				t.Error("missing recovery commands")
+				return
+			}
+			if scenario.recovery == "pet heal" {
+				if ft.cmd.Kind != battle.Guard || ft.petCmd.Skill == nil || ft.petCmd.Skill != game.Battle.Skills[602] || ft.petCmd.Target != pet.Slot {
+					t.Errorf("expected guard and group heal, got %s and %s (%v)", ft.cmd.Kind, ft.petCmd.Kind, ft.petCmd.Skill)
+					return
+				}
+			} else if ft.cmd.Kind != battle.UseItem || ft.cmd.ItemSlot != data.EquipSlots || ft.cmd.Target != player.Slot || ft.petCmd.Kind != battle.Guard {
+				t.Errorf("expected ration and guard, got %s and %s", ft.cmd.Kind, ft.petCmd.Kind)
+				return
+			}
+			hp := baby.HP
+			now = now.Add(30 * time.Second)
+			w.tryResolve(ft.room)
+			if baby.HP != hp || run.huntCaught || !w.hasItem(e, 20259) {
+				t.Errorf("recovery damaged or captured the baby, HP %d -> %d", hp, baby.HP)
+			}
+			checkGoldCaptureCredit(t, e, 0)
+			return
+		}
+		if scenario.mercy {
+			w.aiBattleCommands(e)
+			if ft.cmd == nil || ft.cmd.Kind != battle.Guard || ft.petCmd == nil || ft.petCmd.Skill == nil ||
+				ft.petCmd.Skill.Func != "PETSKILL_ShowMercy" || ft.petCmd.Target != baby.Slot {
+				t.Errorf("expected guard and mercy, got %+v %+v", ft.cmd, ft.petCmd)
+				return
+			}
+			now = now.Add(30 * time.Second)
+			w.tryResolve(ft.room)
+			if e.fight != ft || !baby.Alive() || baby.HP > run.catchHP {
+				t.Errorf("expected mercy to reach capture threshold, HP %d", baby.HP)
+				return
+			}
+		} else if scenario.fullHealth || scenario.trainedPet {
+			w.aiBattleCommands(e)
+			if baby.HP != 80 || baby.HP != baby.MaxHP || run.catchHP != 69 ||
+				ft.cmd == nil || ft.cmd.Kind != battle.Escape || ft.petCmd == nil || ft.petCmd.Kind != battle.Guard {
+				t.Errorf("HP %d/%d, script limit %d, commands %+v %+v", baby.HP, baby.MaxHP, run.catchHP, ft.cmd, ft.petCmd)
+				return
+			}
+			t.Logf("second turn escape and guard at %d HP above script limit %d", baby.HP, run.catchHP)
+			now = now.Add(30 * time.Second)
+			w.tryResolve(ft.room)
+			if !ft.b.F[ft.slot].Escaped || baby.HP != 80 || e.fight != nil || run.huntCaught || e.pets.Pets != before || !w.hasItem(e, 20259) {
+				t.Errorf("expected escape without injury, capture or ring consumption, baby HP %d", baby.HP)
+			}
+			checkGoldCaptureCredit(t, e, 0)
+			return
+		}
+		// Supply the capture-HP condition for the successful path.
+		if !scenario.mercy {
+			baby.HP = min(baby.HP, 40)
+		}
 		w.aiBattleCommands(e)
 		if ft.cmd == nil || ft.cmd.Kind != battle.Capture || ft.cmd.Target != baby.Slot {
 			t.Errorf("expected the native capture command, got %+v", ft.cmd)
@@ -768,7 +1017,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 	if n := w.Panics(); n != 0 {
 		t.Fatalf("world panics: %d", n)
 	}
-	if t.Failed() {
+	if t.Failed() || scenario.recovery != "" || scenario.trainedPet && !scenario.mercy || scenario.continueRolls || scenario.fullHealth {
 		return
 	}
 	if !w.Flush(8 * time.Second) {
