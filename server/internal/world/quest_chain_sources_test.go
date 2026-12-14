@@ -252,6 +252,8 @@ func TestQuestChainFlameRedEquipment(t *testing.T) {
 // 加加村的猎人给龙骨，法师换成龙骨粉末，药粉提炼师用它做药粉；敌人 540 掉的麻黄藻给药丸提炼师。
 func TestQuestChainDragonBonePowder(t *testing.T) {
 	w, db := setupQuestChains(t)
+	// The shipped hunter and mage are hidden until pet fusion is enabled (#584).
+	enablePetFusion(t, w)
 	hunter := npcAt(t, w, 3000, 82, 57, "猎人")
 	c, cl := besideNPC(t, w, db, "alchemist", hunter)
 	id := int(c.ID)
