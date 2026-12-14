@@ -74,12 +74,13 @@ func (w *World) residentInterruptedPreparation(e *entity, p *activities.Script) 
 
 // residentWorkBlock is one blocked goal.
 type residentWorkBlock struct {
-	checkpoint *residentItemCheckpoint
-	Key        string      `json:"key"`
-	Title      string      `json:"title"`
-	Reason     string      `json:"reason"`
-	Detail     string      `json:"detail,omitempty"`
-	Bid        residentBid `json:"bid"`
+	materialTrip string
+	checkpoint   *residentItemCheckpoint
+	Key          string      `json:"key"`
+	Title        string      `json:"title"`
+	Reason       string      `json:"reason"`
+	Detail       string      `json:"detail,omitempty"`
+	Bid          residentBid `json:"bid"`
 	// Since is the first block of this episode, At the start of the current
 	// block, RetryAfter its end. Released is set when the wait ended without
 	// the gap closing; the record stays so a new failure waits longer.
@@ -445,6 +446,7 @@ func (w *World) queueResidentGapResume(e *entity, l *residentWorkLedger, frame r
 		r := e.aiActor.resident
 		if b := l.block(frame.Key); b != nil {
 			res.checkpoint = b.checkpoint
+			res.materialTrip = b.materialTrip
 		}
 		res.gapCooldown, res.gapTrial = r.lastScriptUntil, r.nextScriptTrial
 	}
@@ -555,6 +557,12 @@ func (w *World) releaseResidentWorkBlocks(e *entity, l *residentWorkLedger, work
 			continue
 		}
 		if closed := w.residentWorkGapClosed(e, b); closed || !now.Before(b.RetryAfter) {
+			// Loot can be visible a tick before the gathering interpreter
+			// finishes. Bind the resume to the cooldown installed at settlement.
+			if closed && b.Filler != nil && r.script != nil && r.script.arrival != nil && r.script.arrival.item != 0 && b.Filler.Bid.Script == r.script.entryID {
+				i++
+				continue
+			}
 			// A paused script may receive its item or gold directly, without a filler.
 			direct := closed && b.Filler == nil && w.residentLedgerMode() == residentLedgerOn && b.Bid.Goal == "script" &&
 				(b.Reason == residentBlockGold || b.Reason == residentBlockItem)
