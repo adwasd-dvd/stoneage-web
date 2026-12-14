@@ -466,10 +466,10 @@ func (w *World) residentRecoverySlot(e *entity, health, combat bool) int {
 }
 
 func (w *World) residentRecoverySlotFor(e *entity, health, combat bool, missing int) int {
-	return w.recoverySlotForChoice(e, health, combat, missing, "")
+	return w.recoverySlotForChoice(e, health, combat, missing, "", false)
 }
 
-func (w *World) recoverySlotForChoice(e *entity, health, combat bool, missing int, key string) int {
+func (w *World) recoverySlotForChoice(e *entity, health, combat bool, missing int, key string, excludeHP bool) int {
 	best, bestPriority := -1, -1
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		d := w.itemDef(e.inv[slot])
@@ -481,6 +481,11 @@ func (w *World) recoverySlotForChoice(e *entity, health, combat bool, missing in
 		}
 		body := strings.Contains(d.Argument, "体")
 		full := !combat && strings.Contains(d.Argument, "全")
+		// The field executor applies every effect, including HP when
+		// a mixed potion is selected for energy recovery.
+		if excludeHP && (body || full) {
+			continue
+		}
 		if (health && !body && !full) || (!health && ((combat && body) || (!isEnergyRecovery(d) && !full))) {
 			continue
 		}

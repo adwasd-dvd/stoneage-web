@@ -250,7 +250,8 @@ func (w *World) recoverWithAssist(e *entity, a fieldRecovery) bool {
 		return true
 	}
 	if a.medicine && e.char.MP*100 < a.mp*maxMP {
-		if slot := w.recoverySlotForChoice(e, false, false, maxMP-e.char.MP, a.mpKey); slot >= 0 {
+		excludeHP := a.limitMedicineHP && e.char.HP*100 >= a.medicineHP*maxHP
+		if slot := w.recoverySlotForChoice(e, false, false, maxMP-e.char.MP, a.mpKey, excludeHP); slot >= 0 {
 			w.useRecoveryField(e, e, slot, w.itemDef(e.inv[slot]), nil)
 			return true
 		}
@@ -278,7 +279,7 @@ func (w *World) assistHealTarget(e *entity, a fieldRecovery, pet *Pet, target, m
 		limit = a.petMedicineHP
 	}
 	if a.medicine && (!a.limitMedicineHP || hp*100 < limit*maxHP) {
-		if slot := w.recoverySlotForChoice(e, true, false, missing, a.hpKey); slot >= 0 {
+		if slot := w.recoverySlotForChoice(e, true, false, missing, a.hpKey, false); slot >= 0 {
 			w.useRecoveryField(e, e, slot, w.itemDef(e.inv[slot]), pet)
 			return true
 		}
