@@ -629,6 +629,57 @@ func TestResidentRecordPointContractAndCooldown(t *testing.T) {
 	})
 }
 
+func TestResidentRecordPointSwitchAtExpiry(t *testing.T) {
+	w, _, rs, advance := fusionResidents(t)
+	e := rs[0]
+	for range 2 {
+		giveItem(w, int(e.char.ID), 1612)
+	}
+	w.Do(func() {
+		n, _ := w.residentRecordPointTotem(fishingVillage)
+		if n == nil {
+			t.Error("missing fishing village totem")
+			return
+		}
+		w.placeOnFloor(e, fishingVillage, n.x, n.y+1, 0)
+		e.char.Elder, e.char.SavePoints = -1, 0
+		r := e.aiActor.resident
+		r.circuit = &samugirCircuit
+		r.recordPoint = residentRecordPoint{Village: r.circuit.villageFloor, MovedAt: w.now()}
+	})
+	if t.Failed() {
+		return
+	}
+
+	advance(residentRecordPointCooldown - time.Second)
+	w.Do(func() {
+		acting, done, s := w.stepResidentRecordPoint(e, fishingVillage, "测试")
+		if acting || done || s == nil || s.Reason != assistReasonBusy || e.char.Elder != -1 ||
+			countItem(e, 1612) != 2 || e.aiActor.resident.circuit != &samugirCircuit {
+			t.Errorf("before expiry: acting=%v done=%v shortfall=%+v", acting, done, s)
+		}
+	})
+	advance(time.Second)
+	w.Do(func() {
+		_, id := w.residentRecordPointTotem(fishingVillage)
+		acting, done, s := w.stepResidentRecordPoint(e, fishingVillage, "测试")
+		r := e.aiActor.resident
+		if !acting || !done || s != nil || e.char.Elder != id || !savePointFlag(e, id) ||
+			r.circuit.villageFloor != fishingVillage || r.recordPoint.Village != fishingVillage ||
+			!r.recordPoint.MovedAt.Equal(w.now()) || countItem(e, 1612) != 1 {
+			t.Errorf("at expiry: acting=%v done=%v shortfall=%+v record=%+v meat=%d", acting, done, s, r.recordPoint, countItem(e, 1612))
+		}
+	})
+	advance(time.Second)
+	w.Do(func() {
+		acting, done, s := w.stepResidentRecordPoint(e, fishingVillage, "测试")
+		if acting || done || s == nil || s.Reason != assistReasonUnavailable ||
+			countItem(e, 1612) != 1 || !e.aiActor.resident.recordPoint.MovedAt.Equal(w.now().Add(-time.Second)) {
+			t.Errorf("repeat: acting=%v done=%v shortfall=%+v", acting, done, s)
+		}
+	})
+}
+
 // wallIn surrounds a resident with standing occupants so that no walk from
 // its tile can start.
 func wallIn(w *World, e *entity) {
