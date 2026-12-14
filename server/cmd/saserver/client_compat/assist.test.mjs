@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 const modules = process.env.STONEAGE_ASSIST_MODULES;
-const { FieldAssist, catalogListed, filterScriptCatalog, fillPrompt, parseRoute, quickBattleAction, routeFingerprint, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
+const { FieldAssist, taskChoices, catalogListed, filterScriptCatalog, fillPrompt, parseRoute, quickBattleAction, routeFingerprint, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
 const { smartChoose } = await import(pathToFileURL(join(modules, "aismart.js")));
 
 test("quick battle uses the resolved target and HP, including a guard and a heal", () => {
@@ -1190,4 +1190,32 @@ test("dark cave chain is listed before fragments and needs final consent", (t) =
   globalThis.confirm = text => text === detail;
   assist.toggleTaskPause();
   assert.deepEqual(commands, [{ action: "resume", confirmRebirth: detail }]);
+});
+
+test("task picker keeps the campaign ahead of ready segments and never invents an available target", () => {
+  const main = Object.freeze({ id: "quest:elemental-caves", reason: "缺羽毛", progress: "只剩碧青" });
+  const segment = { id: "quest:hekisei-cave" };
+  const [group] = taskChoices([segment, main, { id: "old", title: "四大精灵洞窟连做" }]);
+  assert.equal(group.target, main.id);
+  assert.deepEqual([...group.choices], [[main.id, "连做"], [segment.id, "单段"]]);
+  const [partial] = taskChoices([segment]);
+  assert.equal(partial.target, "");
+  assert.match(partial.label, /分段/);
+  assert.equal(taskChoices([]).length, 0);
+});
+
+test("task picker separates preparation, handoffs and walking routes from old menus", () => {
+  const choices = taskChoices(["quest:hero-island-campaign", "quest:hero-kamei-pole",
+    "quest:hero-water-stone", "assa-06da460b2694", "assa-7d3e5e02c968",
+    "s2-58204c3c9200", "assa-e52e9359865f", "assa-f19bc9d56fef"].map(id => ({ id })));
+  const hero = choices.find(g => g.target === "quest:hero-island-campaign");
+  assert.equal(hero.choices.get("quest:hero-kamei-pole"), "准备");
+  assert.equal(hero.choices.get("quest:hero-water-stone"), "单段");
+  assert.ok(choices.some(g => g.target === "assa-7d3e5e02c968"));
+  assert.ok(choices.some(g => g.choices.get("s2-58204c3c9200") === "带路"));
+  assert.equal(choices.find(g => g.title === "水城水怪").target, "");
+  assert.ok(!choices.some(g => g.choices.has("assa-e52e9359865f") || g.choices.has("assa-f19bc9d56fef")));
+  assert.deepEqual(taskChoices([{ id: "quest:five-brothers", reason: "尚未开放给真人" }]), []);
+  const brothers = { id: "quest:five-brothers", title: "五兄弟之谜", category: "任务" };
+  assert.deepEqual(filterScriptCatalog([brothers], "黄人龙", "", true), [brothers]);
 });
