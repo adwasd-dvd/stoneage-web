@@ -312,6 +312,54 @@ func TestPausedTaskFillsGapAndContinues(t *testing.T) {
 	})
 }
 
+func TestPausedTaskRechecksGapBeforeBuying(t *testing.T) {
+	w, client, id, program, _ := gapPlayer(t, "gap-recheck")
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: program.ID, Action: "start"})
+	pair := villageFeather
+	pair.Count = 2
+	var original *playerAssistTask
+	w.Do(func() {
+		e := w.players[id]
+		original = e.assistTask
+		client.take()
+		w.pausePlayerAssistForItem(e, pair, "缺少回村羽毛")
+	})
+	quote, ok := find[*proto.AssistTaskStatus](client.take())
+	if !ok || quote.State != "paused" || len(quote.FillItems) != 2 || quote.FillGold <= 0 {
+		t.Fatalf("expected a paused two-feather quote: %+v", quote)
+	}
+
+	// Obtain one feather independently before confirming each successive quote.
+	for held := 1; held <= 2; held++ {
+		w.Do(func() {
+			w.players[id].inv[data.EquipSlots+held-1] = w.newItem(w.game.Items[quote.FillItems[0]])
+		})
+		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "fill", FillItems: quote.FillItems, FillGold: quote.FillGold})
+		var sameTask bool
+		var gold, feathers int
+		w.Do(func() {
+			e := w.players[id]
+			sameTask = e.assistTask == original
+			gold, feathers = e.char.Gold, w.contractItemCount(e, pair)
+		})
+		if !sameTask || gold != 100000 || feathers != held {
+			t.Fatalf("stale quote with %d held: same task=%t gold=%d feathers=%d", held, sameTask, gold, feathers)
+		}
+		status, ok := find[*proto.AssistTaskStatus](client.take())
+		if !ok {
+			t.Fatalf("no updated status with %d held", held)
+		}
+		if held == 1 {
+			if status.State != "paused" || !slices.Equal(status.FillItems, quote.FillItems[1:]) || status.FillGold*2 != quote.FillGold {
+				t.Fatalf("expected a quote for just the remaining feather: %+v", status)
+			}
+			quote = status
+		} else if status.State != "running" || len(status.Gaps) != 0 || len(status.FillItems) != 0 || status.FillGold != 0 {
+			t.Fatalf("expected the original task to resume without a fill offer: %+v", status)
+		}
+	}
+}
+
 // Stopping the fill order hands back the paused task, still naming the gap.
 func TestStoppedFillKeepsTaskPaused(t *testing.T) {
 	w, client, id, program, _ := gapPlayer(t, "gap-stop")
