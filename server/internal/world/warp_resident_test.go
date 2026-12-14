@@ -56,7 +56,7 @@ func TestWarpResidentReturn(t *testing.T) {
 					*now = now.Add(time.Second)
 					e.stepTokens = StepBurst
 					w.tickPlayerAssistTasks()
-					w.stepResidentSharedAssist(e)
+					w.stepAIResident(e)
 				}
 				for range 350 {
 					tick()
@@ -70,7 +70,7 @@ func TestWarpResidentReturn(t *testing.T) {
 				if stats.AssistFailed != 0 || l.planner.recentFailure != "" {
 					t.Errorf("door counted as failure %d %s", stats.AssistFailed, l.planner.recentFailure)
 				}
-				for range 4 {
+				for now.Unix() < saEra+int64(tc.open)-1 {
 					tick()
 					if r.sharedAssist != nil {
 						t.Fatal("retried while closed")
