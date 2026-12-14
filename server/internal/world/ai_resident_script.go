@@ -154,6 +154,8 @@ type residentScriptRun struct {
 	retries, stagnant          int
 	retryReason                string
 	retryFrame                 residentScriptFrame
+	help                       *assistHelpRequest
+	helpUsed                   bool
 	lastNPC                    residentNPCResult
 	rejectedNPCReply           residentScriptFrame
 	lastFloor                  int
@@ -289,6 +291,9 @@ func (w *World) stepResidentScript(e *entity) bool {
 	if run.observedFloor != e.floor && run.expectedActivityArrival != e.floor && !run.expectsArrival(e) {
 		w.finishResidentScript(e, fmt.Sprintf("角色从地图 %d 转移到 %d，暂停原路线", run.observedFloor, e.floor), false)
 		return false
+	}
+	if run.help != nil && run.help.choice != "walking" {
+		return w.stepInterpreterHelp(e, run)
 	}
 	run.patrolEncounter = nil
 	run.expectedActivityArrival = 0
@@ -536,6 +541,7 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 	r := e.aiActor.resident
 	run := r.script
+	run.handBackInterpreterHelp()
 	kind := "脚本暂停"
 	useful := false
 	if complete {
@@ -645,6 +651,14 @@ func (w *World) retryResidentScript(e *entity, reason, branch string) {
 		}
 		return
 	}
+	if w.askInterpreterHelp(e, run) {
+		return
+	}
+	w.blockResidentScript(e, run, reason)
+}
+
+func (w *World) blockResidentScript(e *entity, run *residentScriptRun, reason string) {
+	r, now := e.aiActor.resident, w.now()
 	var instruction string
 	if run.pc >= 0 && run.pc < len(run.script.Code) {
 		line := run.script.Code[run.pc]
