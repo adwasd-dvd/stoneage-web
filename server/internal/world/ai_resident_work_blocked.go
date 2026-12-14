@@ -676,6 +676,9 @@ func (w *World) fillResidentWorkGap(e *entity, l *residentWorkLedger, b *residen
 				}
 			}
 		}
+		if bid.Goal == "" {
+			bid = w.arrivalGapBid(e, b)
+		}
 	case residentBlockPetWeak:
 		pick("pet")
 	}
@@ -691,6 +694,10 @@ func (w *World) fillResidentWorkGap(e *entity, l *residentWorkLedger, b *residen
 	if x := l.find(residentTierShort, b.Key); x != nil && !residentWorkClosed(x.Status) {
 		parent, frame.Entry = x.ID, x.ID
 		frame.Resumable = !strings.HasPrefix(b.Key, "goal:")
+	} else if x == nil && b.Reason == residentBlockItem && b.Bid.Goal == "script" && b.Bid.Script != "" && b.Key != key && w.aiActors.scripts[b.Bid.Script] != nil {
+		// An unmet prerequisite may precede the first short entry. Resume
+		// the original script by key, as for an evicted frame, never a closed one.
+		frame.Resumable = true
 	}
 	stats := &w.aiActors.workLedgerStats
 	fillKey := residentBlockFillPrefix + b.Reason + ":" + b.Key
