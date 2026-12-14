@@ -299,6 +299,8 @@ func (w *World) stepCareClinic(e *entity, task *playerAssistTask) {
 	if resident {
 		needHP, needMP = w.residentClinicNeeds(e)
 	}
+	// Capture the decision before HP treatment can change the balance.
+	reservedMP := resident && needMP && w.residentReservesMPFee(e, nurse)
 	petsWereHurt := w.petsHurt(e)
 	gold, mp := e.char.Gold, e.char.MP
 	if resident {
@@ -351,8 +353,19 @@ func (w *World) stepCareClinic(e *entity, task *playerAssistTask) {
 			pets += "人物" + strings.Join(restored, "和") + "已回复；"
 		}
 		task.reason = assistReasonBudget
-		w.finishPlayerAssistTask(e, "stopped", fmt.Sprintf("%s人物%s的诊费 %d 石币超出已确认的额度或现有石币，未回复",
-			pets, missing, healerCost(e, nurse, hpLeft, mpLeft)))
+		fee := healerCost(e, nurse, hpLeft, mpLeft)
+		reason := "超出已确认的额度或现有石币，未回复"
+		if resident {
+			switch {
+			case fee > e.char.Gold:
+				reason = fmt.Sprintf("，还差 %d 石币，未回复", fee-e.char.Gold)
+			case reservedMP && mpLeft && !hpLeft:
+				reason = "，为保留补给金暂缓回复气力"
+			default:
+				reason = "，本次未完成治疗"
+			}
+		}
+		w.finishPlayerAssistTask(e, "stopped", fmt.Sprintf("%s人物%s的诊费 %d 石币%s", pets, missing, fee, reason))
 		return
 	}
 	if petsLeft {

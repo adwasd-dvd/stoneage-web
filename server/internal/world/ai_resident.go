@@ -1332,11 +1332,13 @@ func (w *World) residentClinicNeeds(e *entity) (health, energy bool) {
 	return health, energy
 }
 
+func (w *World) residentReservesMPFee(e, nurse *entity) bool {
+	return w.aiActors.adaptiveTraining && w.residentDiscretionaryGold(e) < 2*healerCost(e, nurse, false, true)
+}
+
 func (w *World) residentClinicTreatment(e, nurse *entity) (health, energy bool) {
 	health, energy = w.residentClinicNeeds(e)
-	if w.aiActors.adaptiveTraining {
-		energy = energy && w.residentDiscretionaryGold(e) >= 2*healerCost(e, nurse, false, true)
-	}
+	energy = energy && !w.residentReservesMPFee(e, nurse)
 	if (health || energy) && e.char.Gold >= healerCost(e, nurse, health, energy) {
 		return health, energy
 	}
