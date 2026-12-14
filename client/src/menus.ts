@@ -203,7 +203,7 @@ export class Menus {
     this.family = new FamilyWindow({
       ui, canvas: host.canvas, send: (t) => host.family(t), reply: (w, b, d) => host.fmReply(w, b, d), chat: (t, c) => host.chat(t, c),
       name: () => host.status?.name ?? "", face: () => host.status?.face ?? 0, pets: () => this.pets?.pets ?? [],
-      gold: () => this.items.inv.gold, walking: () => host.walking(),
+      gold: () => this.items.inv.gold, trans: () => host.status?.trans ?? 0, walking: () => host.walking(),
     });
     this.mail = new MailWindow({
       ui, canvas: host.canvas, name: () => host.status?.name ?? "", planet: () => host.planet(),

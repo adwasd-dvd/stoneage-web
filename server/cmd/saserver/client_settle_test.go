@@ -95,7 +95,7 @@ func servedBattleClient(t *testing.T, dir string) (string, string) {
 		t.Fatal(err)
 	}
 	body := map[string]string{}
-	for _, name := range []string{"main", "menus", "items", "field", "field-upstream", "fieldpanel", "battle", "aismart", "assist", "assist_help", "battle_recovery", "profession_battle"} {
+	for _, name := range []string{"main", "menus", "family", "items", "field", "field-upstream", "fieldpanel", "battle", "aismart", "assist", "assist_help", "battle_recovery", "profession_battle"} {
 		res := httptest.NewRecorder()
 		handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/dist/"+name+".js", nil))
 		if res.Code != http.StatusOK {
