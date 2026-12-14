@@ -147,3 +147,28 @@ func TestFieldRecoveryNamedSpiritSource(t *testing.T) {
 		}
 	})
 }
+
+func TestFieldRecoverySpiritFamilyDiscount(t *testing.T) {
+	w, db, game := setup(t)
+	c, _ := petOwner(t, w, db, "spirit-discount", 30, 100)
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		e.inv = &inventory{}
+		e.inv[0] = w.newItem(game.Items[2997])
+		e.inv[0].Magic = &[2]int{7, 8}
+		magic, mp := w.equipMagic(e, 0)
+		key := w.fieldSpiritKey(e.inv[0], magic)
+		if key == "" || mp != 8 {
+			t.Error("missing original spirit")
+			return
+		}
+		e.fm.Index, e.fm.Sprite = 1, 0
+		if slot, cost, _ := w.healingSpiritChoice(e, 100, 5, false, false, false, key); slot != 0 || cost != 5 {
+			t.Errorf("lost selected spirit after family discount: slot=%d cost=%d", slot, cost)
+		}
+		e.fm.Index = 0
+		if slot, _, _ := w.healingSpiritChoice(e, 100, 5, false, false, false, key); slot != -1 {
+			t.Error("cast without enough MP after leaving family")
+		}
+	})
+}

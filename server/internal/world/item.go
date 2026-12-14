@@ -389,7 +389,7 @@ func (w *World) sendInventory(e *entity) {
 		}
 		// 装备着的道具带的咒术（CHAR_makeStatusString 的 "J"：精灵窗口列出的内容）
 		if m, mp := w.equipMagic(e, i); m != nil {
-			x.FieldSpiritKey = fieldSpiritKey(it, m, mp)
+			x.FieldSpiritKey = w.fieldSpiritKey(it, m)
 			x.Magic, x.MagicMemo, x.MagicMp, x.MagicField, x.MagicTarget, x.MagicDead, x.MagicFunc, x.MagicOption = m.Name, m.Comment, mp, m.Field, m.Target, m.Dead, m.Func, m.Option
 		}
 		msg.Items = append(msg.Items, x)

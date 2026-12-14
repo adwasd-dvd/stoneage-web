@@ -25,7 +25,7 @@ func (w *World) healingSpiritChoice(e *entity, missing, mp int, combat, other, e
 			other && m.Func != "MAGIC_OtherRecovery" {
 			continue
 		}
-		if key != "" && fieldSpiritKey(e.inv[i], m, price) != key {
+		if key != "" && w.fieldSpiritKey(e.inv[i], m) != key {
 			continue
 		}
 		heal := argNum(" "+m.Option, " ", 0)

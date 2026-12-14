@@ -37,9 +37,14 @@ func fieldMedicineKey(it *Item, def *data.ItemDef, hp bool) string {
 	return recoveryKey(it.ID, name, memo, def.Argument)
 }
 
-func fieldSpiritKey(it *Item, m *data.Magic, cost int) string {
+func (w *World) fieldSpiritKey(it *Item, m *data.Magic) string {
 	if it == nil || !recoverySpirit(m) || m.Field == 1 || argNum(" "+m.Option, " ", 0) <= 0 {
 		return ""
+	}
+	// A family bonus changes the charged MP, not the selected equipment.
+	cost := w.itemDef(it).MagicMP
+	if it.Magic != nil {
+		cost = it.Magic[1]
 	}
 	return recoveryKey(it.ID, m.Name, m.Comment, fmt.Sprintf("%d/%d/%s/%s", m.ID, cost, m.Func, m.Option))
 }
@@ -74,11 +79,11 @@ func (w *World) bindRecoveryChoices(e *entity, r *fieldRecovery, choices []strin
 			}
 			var key string
 			if i == 2 {
-				m, cost := w.equipMagic(e, slot)
+				m, _ := w.equipMagic(e, slot)
 				if m == nil || m.Name != name || hasMemo && m.Comment != memo {
 					continue
 				}
-				key = fieldSpiritKey(it, m, cost)
+				key = w.fieldSpiritKey(it, m)
 			} else {
 				if slot < data.EquipSlots {
 					continue
