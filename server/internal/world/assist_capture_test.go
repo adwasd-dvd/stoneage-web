@@ -228,6 +228,12 @@ func testPlayerAssistCaptureTicket(t *testing.T, starts []assistCaptureStart, vi
 					}
 				}
 				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "start", ConfirmItems: materials, ConfirmTicket: goldFlightTicket == 20593})
+				if goldFlightTicket == 20593 {
+					// A delayed generic confirmation for an unrelated pause cannot
+					// authorize the team ticket before the ticket prompt has appeared.
+					w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "pause"})
+					w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "resume", ConfirmTicket: true})
+				}
 				checkUnconfirmedFlight()
 				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "resume"})
 				checkUnconfirmedFlight()
