@@ -7,13 +7,31 @@ import (
 )
 
 func TestResidentArrivalCombat(t *testing.T) {
-	t.Run("adult companion", func(t *testing.T) { testArrivalCombat(t, 2) })
-	t.Run("two babies", func(t *testing.T) { testArrivalCombat(t, 1) })
+	t.Run("adult companion", func(t *testing.T) { testArrivalCombat(t, 2, "") })
+	t.Run("two babies", func(t *testing.T) { testArrivalCombat(t, 1, "") })
+	for _, id := range []string{"s2-0a4f0100af8b", "s2-4e9a8b133002", "s2-33d64ef9e996"} {
+		t.Run(id, func(t *testing.T) { testArrivalCombat(t, 1, id) })
+	}
 }
 
-func testArrivalCombat(t *testing.T, companionLevel int) {
+func testArrivalCombat(t *testing.T, companionLevel int, id string) {
 	t.Helper()
 	w, _, game := setup(t)
+	target := arrivalTarget{floor: 300, x: 511, y: 93}
+	enemyID := 983
+	if id != "" {
+		target = arrivalTargets[id]
+		spot := sampleSpot(game, [3]int{target.floor, target.x, target.y}, 8192)
+		enemyID = -1
+		for n, foe := range spot.Enemies {
+			if foe.Template == target.pet && foe.LevelOne > 0 && foe.Capturable && len(foe.CaptureItems) == 0 && (enemyID < 0 || n < enemyID) {
+				enemyID = n
+			}
+		}
+		if enemyID < 0 {
+			t.Fatalf("no capturable level-one %s at endpoint", target.pet)
+		}
+	}
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
@@ -22,18 +40,20 @@ func testArrivalCombat(t *testing.T, companionLevel int) {
 		w.EnableAIResidentExpeditions()
 		profile := w.aiActors.profiles[aiCompanionProfiles]
 		profile.char.Level, profile.char.Charm, profile.char.Dex = 100, 100, 100
-		e := w.placeAIActor(profile, 300, 511, 93)
+		e := w.placeAIActor(profile, target.floor, target.x, target.y)
 		e.char.HP = -1
 		pet := w.petAt(e, e.pets.Battle)
 		pet.Level, pet.Vital, pet.Str, pet.Dex, pet.VariableAI = 80, 18000, 26000, 20000, 10000
 		pet.HP = w.petMaxHP(pet)
 		w.startResidentScript(e, &activities.Script{ID: "arrival", Code: [][]string{{"delay", "10000"}}})
 		run := profile.resident.script
-		run.arrival = &arrivalJob{}
-		baby := enemyFighter(w, game.Battle.Enemies[983], 1, battle.EnemySlot(0))
+		run.arrival = &arrivalJob{arrivalTarget: target}
+		baby := enemyFighter(w, game.Battle.Enemies[enemyID], 1, battle.EnemySlot(0))
 		baby.HP = 1
-		run.arrival.pet = baby.Name
-		other := enemyFighter(w, game.Battle.Enemies[983], companionLevel, battle.EnemySlot(1))
+		if id == "" {
+			run.arrival.pet = baby.Name
+		}
+		other := enemyFighter(w, game.Battle.Enemies[enemyID], companionLevel, battle.EnemySlot(1))
 		if companionLevel == 1 {
 			other.HP = 1
 		}
