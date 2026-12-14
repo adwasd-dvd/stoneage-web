@@ -51,6 +51,7 @@ type report struct {
 	Talks, TalkNoNPC          int
 	Keywords                  int
 	Dialogs, DialogUnverified int
+	TalkHints                 []string // diagnostic only, never used for script generation
 	Transitions, Unexplained  int
 	Unsupported               map[string]int
 	Errors, Warnings, Repairs []finding
@@ -106,6 +107,60 @@ func (w *world) npcText(n *data.NPC) string {
 		b.WriteString(win.Message)
 	}
 	return b.String()
+}
+
+// Some helpers speak to a nearby NPC without an explicit facing instruction.
+// Only infer a target for a walk → speech → dialog sequence at a fixed NPC.
+// A label, previous interaction, or even a dropped instruction breaks the chain.
+func (w *world) implicitTalk(steps [][]string, pc, floor, x, y int) *data.NPC {
+	prev, next := pc-1, pc+1
+	for prev >= 0 && len(steps[prev]) > 0 && steps[prev][0] == "delay" {
+		prev--
+	}
+	for next < len(steps) && len(steps[next]) > 0 && steps[next][0] == "delay" {
+		next++
+	}
+	if prev < 0 || len(steps[prev]) == 0 || steps[prev][0] != "walkpos" || next >= len(steps) || len(steps[next]) == 0 {
+		return nil
+	}
+	response := steps[next]
+	if response[0] != "button" && response[0] != "waitdlg" {
+		return nil
+	}
+	var target *data.NPC
+	for i := range w.npcs[floor] {
+		n := &w.npcs[floor][i]
+		if chebyshev(x, y, n.X, n.Y) != 1 {
+			continue
+		}
+		if target != nil || n.Feature != "" || n.X1 != n.X2 || n.Y1 != n.Y2 || n.CreateNum > 1 ||
+			n.Function != "WarpMan" && n.Function != "ExChangeMan" {
+			return nil
+		}
+		target = n
+	}
+	if target == nil || len(w.keywords[floor][[2]int{target.X, target.Y}]) > 0 {
+		return nil
+	}
+	if response[0] == "waitdlg" && (len(response) < 2 || response[1] != "?" && !strings.Contains(w.npcText(target), response[1])) {
+		return nil
+	}
+	if target.Function == "WarpMan" {
+		// Check the asserted destination even when the script waits for
+		// the gate's message before confirming.
+		if response[0] == "waitdlg" {
+			for next++; next < len(steps) && len(steps[next]) > 0 && steps[next][0] == "delay"; next++ {
+			}
+			if next >= len(steps) || len(steps[next]) == 0 || steps[next][0] != "button" {
+				return nil
+			}
+		}
+		warp, _ := data.ArgField(target.Arg, "WARP")
+		if want := nextFloor(steps, next); want != 0 && want != atoi(strings.Split(warp, ","), 0) {
+			return nil
+		}
+	}
+	return target
 }
 
 // validate checks the translated program against the server data and
@@ -432,7 +487,17 @@ func (w *world) validate(p *program) *report {
 				}
 			}
 			if !matched {
-				continue // ordinary chat or advertisement
+				if !known || uncertain {
+					continue
+				}
+				target := w.implicitTalk(p.steps, pc, floor, x, y)
+				if target == nil {
+					continue // ordinary chat or advertisement
+				}
+				// Even opening an exchange dialog can remove items. Never
+				// turn a hint into a talk or approve the following button.
+				r.TalkHints = append(r.TalkHints, fmt.Sprintf("行%d 地图%d 「%s」(%d,%d) %s", line, floor, target.Name, target.X, target.Y, target.Function))
+				continue
 			}
 			r.Keywords++
 			cause = "talk"

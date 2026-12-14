@@ -581,7 +581,7 @@ func writeReport(dir string, entries []*entry, pilot []*entry) error {
 	}
 	out.Write([]string{"id", "category", "path", "title", "status", "pilot", "encoding", "maps", "missing_maps", "coords", "bad_coords",
 		"warps", "bad_warps", "talks", "talk_no_npc", "keywords", "dialogs", "dialog_unverified", "transitions", "unexplained",
-		"unsupported", "repairs", "errors", "warnings", "duplicate_of", "old_pack_overlap"})
+		"unsupported", "repairs", "errors", "warnings", "duplicate_of", "old_pack_overlap", "implicit_talk_hints"})
 	for _, e := range entries {
 		row := []string{e.ID, e.Category, e.Rel, e.Title, e.status(), strconv.FormatBool(inPilot[e]), e.Encoding}
 		if r := e.Report; r != nil {
@@ -597,7 +597,11 @@ func writeReport(dir string, entries []*entry, pilot []*entry) error {
 		} else {
 			row = append(row, make([]string, 17)...)
 		}
-		row = append(row, e.DuplicateOf, e.OldOverlap)
+		hints := ""
+		if e.Report != nil {
+			hints = strings.Join(e.Report.TalkHints, "；")
+		}
+		row = append(row, e.DuplicateOf, e.OldOverlap, hints)
 		out.Write(row)
 	}
 	out.Flush()
