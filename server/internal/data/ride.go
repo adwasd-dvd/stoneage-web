@@ -3,6 +3,7 @@ package data
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -19,6 +20,7 @@ import (
 
 // Ride 是骑宠资料。
 type Ride struct {
+	packMounts   map[int]packMount
 	RidePets     []int    // ridepet：宠物窗口显示骑乘按钮的宠物原形象（FamilyRideCheck）
 	PetNames     []string // petname：ridepet 各宠物的名字（FreeRideQuery）
 	PetList      []int    // petlist：证书骑宠，下标就是证书位元
@@ -166,6 +168,7 @@ func LoadRide(dataDir string) *Ride {
 			r.equipment[pet] = equipmentRide{code: code, column: i}
 		}
 	}
+	r.addPackMounts()
 	return r
 }
 
@@ -226,6 +229,9 @@ func (r *Ride) Rideable(petSprite int) bool {
 
 // LicenceIndex：这种宠物（原形象）是不是要骑乘书的证书骑宠（FamilyRideFunction 的 petlist），是的话回传证书位元的下标，不是回 -1。
 func (r *Ride) LicenceIndex(petSprite int) int {
+	if m, ok := r.packMounts[petSprite]; ok {
+		return m.code
+	}
 	for i, n := range r.PetList {
 		if n == petSprite && i < 32 {
 			return i
@@ -249,7 +255,7 @@ func playerNo(base int) int {
 
 // Sprite 是 FamilyRideFunction 的形象部分：base 是人物原形象（CHAR_BASEBASEIMAGENUMBER），cur 是现在的形象，
 // pet 是宠物原形象，licence 是证书位元（CHAR_LOWRIDEPETS）。骑不了时回 0。
-func (r *Ride) Sprite(base, cur, pet int, licence uint32) int {
+func (r *Ride) Sprite(base, cur, pet int, licence [3]uint32) int {
 	switch {
 	case cur == 101178 && pet == 101177, cur == 101177 && pet == 101178:
 		return 101179
@@ -258,6 +264,9 @@ func (r *Ride) Sprite(base, cur, pet int, licence uint32) int {
 	if id < 1 {
 		return 0
 	}
+	if m, ok := r.packMounts[pet]; ok && licence[m.code/32]&(1<<(m.code%32)) != 0 {
+		return m.sprites[id-1]
+	}
 	row := func(t [][]int, i int) int { // Lua 表越界时是 nil，当作骑不了
 		if id-1 < len(t) && i < len(t[id-1]) {
 			return t[id-1][i]
@@ -265,7 +274,7 @@ func (r *Ride) Sprite(base, cur, pet int, licence uint32) int {
 		return 0
 	}
 	for i, n := range r.PetList {
-		if n == pet && i < 32 && licence&(1<<i) != 0 {
+		if n == pet && i < 32 && licence[0]&(1<<i) != 0 {
 			if s := row(r.NewRideNo, i); s > 0 {
 				return s
 			}
@@ -314,5 +323,35 @@ func applyManorPermits(items map[int]*ItemDef) {
 		d.UseFunc = "ITEM_useLearnRideCode"
 		d.Argument = "RIDE_PET" + strconv.Itoa(spec.bit) + "|" + spec.pet
 		d.Memo = "双击学习骑乘" + spec.pet + "，使用后证明消失。"
+	}
+}
+
+// ITEM_useLearnRideCode stores these five certificates in CHAR_LOWRIDEPETS1.
+// The shipped Lua has no rows for them. Each row uses verified mounted
+// animations from the client, in playerNo order. Where a character skin
+// is absent, use another rider on the same animal. The goat has one rider.
+type packMount struct {
+	pet, code int
+	name      string
+	sprites   [13]int
+}
+
+func (r *Ride) addPackMounts() {
+	r.packMounts = make(map[int]packMount)
+	for _, m := range []packMount{
+		{105956, 56, "沙漠之牛", [13]int{105957, 105957, 105957, 105959, 105960, 105960, 105961, 105958, 105958, 105961, 105961, 105961, 105959}},
+		{105962, 55, "冰上之牛", [13]int{105963, 105964, 105965, 105966, 105967, 105968, 105963, 105969, 105969, 105969, 105969, 105969, 105966}},
+		{105970, 57, "烈焰之牛", [13]int{105971, 105972, 105973, 105972, 105974, 105974, 105975, 105975, 105975, 105975, 105975, 105975, 105972}},
+		{105976, 62, "黑焰之牛", [13]int{105977, 105977, 105977, 105977, 105977, 105977, 105978, 105978, 105978, 105978, 105978, 105978, 105977}},
+		{105998, 40, "山羊", [13]int{105999, 105999, 105999, 105999, 105999, 105999, 105999, 105999, 105999, 105999, 105999, 105999, 105999}},
+	} {
+		if slices.Contains(r.PetList, m.pet) {
+			continue
+		}
+		r.packMounts[m.pet] = m
+		if !slices.Contains(r.RidePets, m.pet) {
+			r.RidePets = append(r.RidePets, m.pet)
+			r.PetNames = append(r.PetNames, m.name)
+		}
 	}
 }
