@@ -575,9 +575,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		now := w.now()
 		w.now = func() time.Time { return now }
 		w.Rules.EncounterRate = 0
-		if !scenario.autonomous {
-			w.observeResidentWorkLedger(e)
-		}
+		w.observeResidentWorkLedger(e)
 		if scenario.autonomous {
 			w.chooseResidentIntent(e)
 			bid := residentSelectedBid(p.resident.intent)
@@ -592,10 +590,8 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 			t.Error("gold capture did not start")
 			return
 		}
-		if !scenario.autonomous {
-			w.observeResidentWorkLedger(e)
-			checkGoldCaptureCredit(t, e, 0)
-		}
+		w.observeResidentWorkLedger(e)
+		checkGoldCaptureCredit(t, e, 0)
 		for range 1800 {
 			now = now.Add(200 * time.Millisecond)
 			p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
@@ -646,6 +642,8 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 			t.Error("non-target battle must preserve the active hunt, ring and pet slots without capture credit")
 			return
 		}
+		w.observeResidentWorkLedger(e)
+		checkGoldCaptureCredit(t, e, 0)
 
 		baby := enemyFighter(w, game.Battle.Enemies[1645], 1, battle.EnemySlot(0))
 		if scenario.fillOnArrival {
@@ -721,19 +719,17 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		if w.hasItem(e, 20259) || residentScriptPetCounts(e)["斑尼迪克"] != 1 || e.pets.freeCount() != reserve {
 			t.Error("the real capture should add the pet and consume the required ring")
 		}
-		if !scenario.autonomous {
-			for step := 0; step < 30 && p.resident.script != nil; step++ {
-				now = now.Add(time.Second)
-				w.stepResidentScript(e)
-			}
-			checkGoldCaptureCredit(t, e, 1)
-			w.saveAIActor(e)
+		for step := 0; step < 30 && p.resident.script != nil; step++ {
+			now = now.Add(time.Second)
+			w.stepResidentScript(e)
 		}
+		checkGoldCaptureCredit(t, e, 1)
+		w.saveAIActor(e)
 	})
 	if n := w.Panics(); n != 0 {
 		t.Fatalf("world panics: %d", n)
 	}
-	if scenario.autonomous || t.Failed() {
+	if t.Failed() {
 		return
 	}
 	if !w.Flush(8 * time.Second) {
