@@ -303,7 +303,7 @@ func (w *World) joinRoom(room *battleRoom, m *entity, slot int) {
 		r := m.aiActor.resident
 		if r == nil || !w.aiActors.adaptiveTraining {
 			chooseAIActorBattlePet(m.pets, r != nil)
-		} else if (r.script == nil || !r.script.battleChosen) && !w.selectResidentBrudePet(m, room.npc) {
+		} else if !m.aiActor.inSceneryBattle && (r.script == nil || !r.script.battleChosen) && !w.selectResidentBrudePet(m, room.npc) {
 			r.petChoiceRoom = room // choose for this battle's area, not the tile the resident joins from (#652)
 			w.improveResidentBattlePet(m)
 			r.petChoiceRoom = nil

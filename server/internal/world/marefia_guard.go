@@ -24,14 +24,23 @@ var katanBattle = &sceneryBattle{
 	wait: "愿藏仍在守桥，请检查战宠和补给后再过桥。", foes: []string{"253", "254"},
 }
 
-func sceneryBattleFor(p *activities.Script) *sceneryBattle {
-	if p != nil {
-		switch p.ID {
-		case mineSceneryID:
-			return mineBattle
-		case katanSceneryID:
-			return katanBattle
+func (t *playerAssistTraining) sceneryBattle() *sceneryBattle {
+	for _, segment := range t.chain {
+		if t.step < segment.endStep {
+			return sceneryBattleFor(segment.id)
 		}
+	}
+	if p := t.destination.program; p != nil {
+		return sceneryBattleFor(p.ID)
+	}
+	return nil
+}
+func sceneryBattleFor(id string) *sceneryBattle {
+	switch id {
+	case mineSceneryID:
+		return mineBattle
+	case katanSceneryID:
+		return katanBattle
 	}
 	return nil
 }
@@ -70,6 +79,9 @@ func (b *sceneryBattle) challenge(w *World, e, guard *entity, attempted *bool) b
 	w.npcEnemyTalk(e, guard)
 	if win := e.window; win != nil && win.npc == guard.id && win.seq == seqNpcEnemyStart {
 		e.window = nil
+		// joinRoom runs synchronously. Keep the pet whose readiness we checked.
+		e.aiActor.inSceneryBattle = true
+		defer func() { e.aiActor.inSceneryBattle = false }()
 		w.npcEnemyReply(e, guard, win, BtnYes, "")
 	}
 	return e.fight != nil

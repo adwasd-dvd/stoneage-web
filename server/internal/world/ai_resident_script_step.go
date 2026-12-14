@@ -221,7 +221,7 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 	case "encounter", "waitbattle":
 		return w.residentScriptBattleWait(e, run, op, a)
 	case "walkpos", "chmap":
-		if b := sceneryBattleFor(run.script); op == "walkpos" && b != nil {
+		if b := sceneryBattleFor(run.script.ID); op == "walkpos" && b != nil {
 			point, _ := scriptPoint(a)
 			if guard := b.guard(w, e, point); guard != nil {
 				if run.casualtyCost > 0 || !b.challenge(w, e, guard, &run.bridgeAttempted) {

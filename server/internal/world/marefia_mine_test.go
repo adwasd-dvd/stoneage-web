@@ -18,7 +18,7 @@ func TestMarefiaKatanChallenge(t *testing.T) {
 }
 func checkSceneryChallenge(t *testing.T, idRoute, arg string, from, x, y, to, dx, dy int) {
 	t.Helper()
-	gate := sceneryBattleFor(&activities.Script{ID: idRoute})
+	gate := sceneryBattleFor(idRoute)
 	path := os.Getenv("STONEAGE_SHARED_TEST_LIBRARY")
 	if path == "" {
 		t.Skip("set STONEAGE_SHARED_TEST_LIBRARY")
@@ -40,7 +40,15 @@ func checkSceneryChallenge(t *testing.T, idRoute, arg string, from, x, y, to, dx
 			t.Error(err)
 			return
 		}
-		task, _ = w.startAssistTask(e, proto.AssistTaskControl{ID: idRoute})
+		if idRoute == katanSceneryID {
+			var result assistTaskResult
+			task, result = w.startAssistScriptPlan(e, []string{idRoute}, true, nil, 0)
+			if task == nil {
+				t.Errorf("chain: %+v", result)
+			}
+		} else {
+			task, _ = w.startAssistTask(e, proto.AssistTaskControl{ID: idRoute})
+		}
 	})
 	if task == nil {
 		t.Fatal("missing scenery route")

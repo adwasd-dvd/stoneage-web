@@ -588,7 +588,7 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 			}
 		})
 	case activities.RouteWalk:
-		if b := sceneryBattleFor(d.program); b != nil {
+		if b := t.sceneryBattle(); b != nil {
 			if guard := b.guard(w, e, step.At); guard != nil {
 				if e.aiActor == nil {
 					w.pausePlayerAssistTaskFor(e, assistReasonUser, b.prompt)

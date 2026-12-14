@@ -596,7 +596,7 @@ func (w *World) pausePlayerAssist(e *entity, pause assistPause) {
 
 func (w *World) resumePlayerAssistTask(e *entity, task *playerAssistTask, detail string) {
 	if task.training != nil {
-		if b := sceneryBattleFor(task.training.destination.program); b != nil && task.detail == b.prompt && (e.fight != nil || b.guard(w, e, b.point) != nil) {
+		if b := task.training.sceneryBattle(); b != nil && task.detail == b.prompt && (e.fight != nil || b.guard(w, e, b.point) != nil) {
 			return
 		}
 	}
@@ -1069,7 +1069,7 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 	nx, ny := x+MOVE[dir][0], y+MOVE[dir][1]
 	// A guard can return while following a cached path.
 	if task.training != nil {
-		if b := sceneryBattleFor(task.training.destination.program); b != nil && b.guard(w, e, activities.Point{nx, ny}) != nil {
+		if b := task.training.sceneryBattle(); b != nil && b.guard(w, e, activities.Point{nx, ny}) != nil {
 			w.pausePlayerAssistTaskFor(e, assistReasonUser, b.prompt)
 			return
 		}
