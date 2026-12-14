@@ -118,6 +118,17 @@ func (w *World) residentPickupOffer(e *entity, compare bool) (source, target *re
 			return nil, nil, false, "返程飞行收益不达标或未找到羽毛报价"
 		}
 	}
+	// At the pickup door, skip an impossible wait before committing to a trip.
+	// Morning lasts longer than the entire pickup window.
+	if warp, ok := w.nearFreightDoor(e, source); ok && warp.Period == "M" && w.warpClosedReason(warp) != "" {
+		deadline := w.now().Add(residentFreightPickupWindow)
+		if run := e.aiActor.resident.script; run != nil && run.pendingFreightPickup(e) {
+			deadline = run.entryAt.Add(residentFreightPickupWindow)
+		}
+		if lsSection(saHourAt(deadline.Add(-time.Nanosecond))) != 1 {
+			return nil, nil, false, "揽货时限内货站不会开门"
+		}
+	}
 	return source, target, backhaul, ""
 }
 
@@ -213,16 +224,24 @@ func (w *World) residentFreight(e *entity, target *residentFreightStop, slot int
 }
 
 // Do not repeatedly cross a closed doorway or buy another load.
-func (w *World) waitFreightDoor(e *entity, stop *residentFreightStop) bool {
+func (w *World) nearFreightDoor(e *entity, stop *residentFreightStop) (data.Warp, bool) {
 	if e.floor != stop.circuit.villageFloor || max(abs(e.x-stop.in.x), abs(e.y-stop.in.y)) > 1 {
-		return false
+		return data.Warp{}, false
 	}
 	warp, ok := w.game.WarpAt(e.floor, stop.in.x, stop.in.y)
-	if !ok || warp.ToFloor != stop.floor {
+	return warp, ok && warp.ToFloor == stop.floor
+}
+
+func (w *World) waitFreightDoor(e *entity, stop *residentFreightStop) bool {
+	warp, ok := w.nearFreightDoor(e, stop)
+	if !ok {
 		return false
 	}
 	if why := w.warpClosedReason(warp); why != "" {
 		e.aiActor.goal = "送货 · " + why
+		if run := e.aiActor.resident.script; run != nil && run.entryID == residentFreightScript.ID {
+			run.stagnant = 0
+		}
 		return true
 	}
 	return false

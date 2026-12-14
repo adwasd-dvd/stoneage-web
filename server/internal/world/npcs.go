@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
@@ -757,7 +758,11 @@ const (
 )
 
 func (w *World) saHour() int {
-	secs := w.now().Unix() - saEra
+	return saHourAt(w.now())
+}
+
+func saHourAt(at time.Time) int {
+	secs := at.Unix() - saEra
 	return int(((secs%saDay)+saDay)%saDay) * 1024 / saDay
 }
 
