@@ -466,6 +466,14 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 			if p.resident.script != nil || start() || p.resident.sharedAssist != nil || e.char.Gold != 92500 {
 				t.Error("free re-entry reset paid hold")
 			}
+			now = out.Until.Add(-time.Second)
+			if !w.holdHeroEntryFare(e, plan, "feather:1000") {
+				t.Error("free trip shortened original paid deadline")
+			}
+			now = out.Until
+			if w.holdHeroEntryFare(e, plan, "feather:1000") {
+				t.Error("free trip extended original paid deadline")
+			}
 
 		}
 	})
