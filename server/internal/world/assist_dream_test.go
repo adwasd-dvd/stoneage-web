@@ -55,6 +55,10 @@ func TestDreamLight(t *testing.T) {
 				}
 				w.Do(func() {
 					if mode == "resident" && tc.want != 0 {
+						if w.runResidentScoredAction(e, residentBid{Goal: "quest", Quest: plan.ID}) {
+							t.Error("replayed quest bid started pickup")
+							return
+						}
 						step, ok := w.residentActivityStep(e, plan)
 						if !ok || w.residentQuestOpportunity(e, plan, step, w.residentDecisionState(e)).value > 0 {
 							t.Error("unassigned pickup competed for the next quest")
