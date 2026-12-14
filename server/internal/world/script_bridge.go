@@ -28,11 +28,19 @@ func (w *World) blockingBridgeGuard(floor, x, y int) *entity {
 	return nil
 }
 
-func (w *World) residentScriptBridge(e *entity, run *residentScriptRun, a []string) bool {
-	if e.floor != 100 || len(a) != 4 || run.pc+3 >= len(run.script.Code) || run.script.Category != "交通" {
+func (w *World) residentScriptBridge(e *entity, run *residentScriptRun, pc int) bool {
+	if e.floor != 100 || pc < 0 || pc+3 >= len(run.script.Code) || run.script.Category != "交通" {
 		return false
 	}
-	lines := run.script.Code[run.pc+1 : run.pc+4]
+	code := run.script.Code
+	if scriptArg(code[pc], 0) != "ifitem" {
+		return false
+	}
+	a := code[pc][1:]
+	if len(a) != 4 {
+		return false
+	}
+	lines := code[pc+1 : pc+4]
 	if scriptArg(lines[0], 0) != "pause" || scriptArg(lines[1], 0) != "label" || scriptArg(lines[1], 1) != a[3] || scriptArg(lines[2], 0) != "walkpos" {
 		return false
 	}
@@ -40,11 +48,12 @@ func (w *World) residentScriptBridge(e *entity, run *residentScriptRun, a []stri
 	if !ok {
 		return false
 	}
-	guard := w.scriptBridgeGuard(e, &activities.EquippedItemCheck{Slots: a[0], Operator: a[1], Name: a[2]}, next)
+	check := &activities.EquippedItemCheck{Slots: a[0], Operator: a[1], Name: a[2]}
+	guard := w.scriptBridgeGuard(e, check, next)
 	if guard == nil {
 		return false
 	}
-	if run.bridgeAttempted || e.party != nil || e.busy() || e.window != nil || e.aiActor.owner != nil || run.casualtyCost > 0 || !w.residentReadyForSea(e) || !w.residentSeaPetRouteReady(e, e.pets.Battle) {
+	if run.bridgeAttempted || !w.assistPauseSatisfied(e, check) || e.party != nil || e.busy() || e.window != nil || e.aiActor.owner != nil || run.casualtyCost > 0 || !w.residentReadyForSea(e) || !w.residentSeaPetRouteReady(e, e.pets.Battle) {
 		w.finishResidentScript(e, "愿藏守桥，先检查战宠和补给", false)
 		return true
 	}
@@ -57,7 +66,7 @@ func (w *World) residentScriptBridge(e *entity, run *residentScriptRun, a []stri
 	}
 	if e.fight == nil {
 		w.finishResidentScript(e, "愿藏尚未让路，暂停过桥", false)
-	} else {
+	} else if run.pc == pc {
 		// Commit the checked ifitem/pause/label branch before a post-battle
 		// checkpoint can replay the challenge. The walk itself is still pending.
 		for range 3 {

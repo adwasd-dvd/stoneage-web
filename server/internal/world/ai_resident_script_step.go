@@ -196,7 +196,7 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 			return fail("该条件缺少已核对的本服含义")
 		}
 		if condition {
-			if op == "ifitem" && w.residentScriptBridge(e, run, a) {
+			if op == "ifitem" && w.residentScriptBridge(e, run, run.pc) {
 				return true
 			}
 			switch target {
@@ -221,6 +221,10 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 	case "encounter", "waitbattle":
 		return w.residentScriptBattleWait(e, run, op, a)
 	case "walkpos", "chmap":
+		// A restart can put a defeated guard back on an otherwise open bridge.
+		if op == "walkpos" && run.resumed != nil && !run.bridgeAttempted && w.residentScriptBridge(e, run, run.pc-3) {
+			return true
+		}
 		return w.walkResidentScript(e, run, op, a)
 	case "delay":
 		ms, err := strconv.Atoi(scriptArg(a, 0))

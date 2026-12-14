@@ -128,3 +128,70 @@ func TestScriptBridgeCachedPath(t *testing.T) {
 		}
 	})
 }
+
+func TestScriptBridgeResume(t *testing.T) {
+	for _, revived := range []bool{false, true} {
+		w, _, _ := setup(t)
+		w.Do(func() {
+			e := arrivalHunter(t, w, arrivalTarget{floor: 100, x: 472, y: 298})
+			if e == nil {
+				return
+			}
+			e.char.Str, e.char.Vital, e.char.Tgh = 600, 600, 600
+			e.char.HP, e.char.MP = w.maxHPMP(e)
+			e.inv[data.SlotDeco1] = w.newItem(w.game.Items[18546])
+			p := checkpointScript(w)
+			p.Category, p.Code = "交通", bridgeInstructions(activities.Point{472, 291})
+			now := w.now()
+			w.now = func() time.Time { return now }
+			w.startResidentScript(e, p)
+			r := e.aiActor.resident
+			fights := 0
+			for range 80 {
+				now = now.Add(time.Second)
+				e.stepTokens = StepBurst
+				w.stepResidentScript(e)
+				if e.fight != nil {
+					fights++
+					guard := e.fight.room.npc
+					if guard == nil || !residentBridgeGuard(guard) {
+						t.Error("unexpected fight")
+						return
+					}
+					for turn := 0; turn < 60 && e.fight != nil; turn++ {
+						w.aiBattleCommands(e)
+						w.tryResolve(e.fight.room)
+					}
+					if e.fight != nil || !guard.hidden() {
+						t.Error("guard not defeated")
+						return
+					}
+					if fights == 1 {
+						if !w.suspendResidentScript(e, "test") {
+							t.Error("failed to suspend")
+							return
+						}
+						if revived {
+							now = now.Add(w.npcEnemyRevivalTime(guard) + time.Second)
+							w.npcEnemyLoop(guard)
+						}
+						if !w.resumeResidentScript(e) || r.script.pc != 3 {
+							t.Error("failed to resume crossing")
+							return
+						}
+					}
+				}
+				if r.script == nil {
+					break
+				}
+			}
+			want := 1
+			if revived {
+				want++
+			}
+			if fights != want || e.x != 472 || e.y != 291 || r.script != nil {
+				t.Errorf("revived=%t fights=%d end=%d,%d", revived, fights, e.x, e.y)
+			}
+		})
+	}
+}
