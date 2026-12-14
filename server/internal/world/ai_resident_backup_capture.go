@@ -72,8 +72,15 @@ func residentPetImprovementThreshold(value int) int {
 }
 
 func (w *World) residentBackupProspectFits(e *entity, pet *Pet, threshold int) bool {
-	return w.petLoyalty(e, pet) >= residentSafeBattleLoyalty &&
-		(threshold == 0 || w.scoreResidentPetRole(e, pet, true) >= threshold)
+	if w.petLoyalty(e, pet) < residentSafeBattleLoyalty {
+		return false
+	}
+	if threshold == 0 {
+		// Match residentNeedsReplacementPet even at odd owner levels.
+		// A strength upgrade, in contrast, already has a usable backup.
+		return pet.Level*2 >= e.char.Level
+	}
+	return w.scoreResidentPetRole(e, pet, true) >= threshold
 }
 
 // Compare the usual levels from the real Abu encounter, not an unusually
