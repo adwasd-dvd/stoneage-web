@@ -39,7 +39,7 @@ type NPC struct {
 	Text    string          // 村民与告示牌的对话内容（参数文件各行直接接起来）
 	Arg     string          // NPC_Util_GetArgStr 的结果（参数文件各行以 "|" 接起来），用 ArgField 取值
 	Windows map[int]*WinDef // 万事通：conff 指定的窗口设定档
-	Family  int             // .create 的 family=（CHAR_FMINDEX）：庄园的 NPC 是第几个村（1..4）
+	Family  int             // .create 的 family=（CHAR_FMINDEX）：庄园的 NPC 是第几个村（1..10）
 	// Feature 是本服在 .create 加的 feature=：这个 NPC 属于哪个要设定打开才出现的功能（如 petFusion，#584），空的一律出现
 	Feature string
 }

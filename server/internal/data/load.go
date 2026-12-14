@@ -101,6 +101,7 @@ func Load(dataDir string) (*Game, error) {
 		}
 	}
 	applyManorPermits(g.Items)
+	g.completeManorNPCs()
 	return g, nil
 }
 

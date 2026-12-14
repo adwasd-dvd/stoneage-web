@@ -45,7 +45,7 @@ func TestManorWar(t *testing.T) {
 		fmB, _, _ = w.fmOf(w.players[b])
 		w.claimManor(fmA, 0) // 甲家族占着萨姆吉尔庄园
 	})
-	n := findNPC(t, w, "ManorSman", "manorid:1")
+	n := manorNPC(t, w, 1040, "ManorSman", "")
 	w.Do(func() { w.placeOnFloor(w.players[b], n.floor, n.x+1, n.y, 1) })
 	cla.take()
 	clb.take()
@@ -331,7 +331,7 @@ func TestManorBooking(t *testing.T) {
 	a, _ := foundFamily(t, w, db, g, "甲族", "甲族长")
 	b, cl := foundFamily(t, w, db, g, "乙族", "乙族长")
 	c, _ := foundFamily(t, w, db, g, "丙族", "丙族长")
-	n := findNPC(t, w, "ManorSman", "manorid:1")
+	n := manorNPC(t, w, 1040, "ManorSman", "")
 	locked := func(fn func()) { w.Do(func() { defer w.famLock()(); fn() }) }
 	var host, guest, other *family
 	start := time.Date(2026, 12, 31, 23, 59, 50, 0, time.Local)
@@ -513,7 +513,7 @@ func TestManorCalendar(t *testing.T) {
 		}
 		return win.Text
 	}
-	if strings.Count(read(), "无挑战排程") != 4 {
+	if strings.Count(read(), "无挑战排程") != 5 {
 		t.Fatal("empty calendar")
 	}
 	w.Do(func() {
@@ -544,6 +544,15 @@ func TestManorCalendar(t *testing.T) {
 	if strings.Contains(text, "禁止混入") {
 		t.Fatal(text)
 	}
+	w.NpcWindowReply(id, 0, seqManorFirst, BtnNext, "")
+	second := transWin(t, cl, "瑞尔亚斯庄园")
+	if second.Seq != seqManorLast || second.Buttons != BtnOK|BtnPrev || strings.Count(second.Text, "攻方") != 5 || len(strings.Split(second.Text, "\n")) > 17 || strings.Contains(second.Text, "禁止混入") {
+		t.Fatal(second)
+	}
+	w.NpcWindowReply(id, 0, seqManorLast, BtnPrev, "")
+	if back := transWin(t, cl, "萨姆吉尔庄园"); back.Text != text || back.Buttons != BtnOK|BtnNext {
+		t.Fatal(back)
+	}
 	w.Do(func() { defer w.famLock()(); w.warOf(3).Flag = warDone; w.resetWar(w.warOf(2)) })
 	if text = read(); strings.Count(text, "无挑战排程") != 2 || strings.Contains(text, "异线") {
 		t.Fatal(text)
@@ -555,7 +564,7 @@ func TestManorEntry(t *testing.T) {
 	a, ca := foundFamily(t, w, db, g, "甲族", "甲族长")
 	b, cb := foundFamily(t, w, db, g, "乙族", "乙族长")
 	guide := findNPC(t, w, "FMWarpMan", "wpm_1040_47_23")
-	desk := findNPC(t, w, "ManorSman", "manorid:1")
+	desk := manorNPC(t, w, 1040, "ManorSman", "")
 	start := time.Date(2026, 12, 31, 23, 55, 0, 0, time.Local)
 	clock := func(at time.Time) { w.Do(func() { w.now = func() time.Time { return at } }) }
 	clock(start)

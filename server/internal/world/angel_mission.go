@@ -232,7 +232,7 @@ func (w *World) assignedAngelToken(e *entity, it *Item) (store.AngelMission, boo
 // checkUnlawWarpFloor includes check_TimeTicketMap when _TIME_TICKET is enabled.
 func angelTokenWarpBlocked(floor int) bool {
 	switch floor {
-	case ticketFloor, 887, 117, 1042, 2032, 3032, 4032, 5032, 6032, 7032, 8032, 9032,
+	case ticketFloor, 887, 117, 1042, 2032, 3032, 4032, 5032, 6032, 7032, 8032, 9032, 7532,
 		8015, 8027, 8028, 8029, 154, 155, 156, 157, 8513, 8519, 8520:
 		return true
 	}

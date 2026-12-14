@@ -14,7 +14,7 @@ import (
 //go:embed client_compat/field.js
 var clientFieldFix []byte
 
-var clientModuleURL = regexp.MustCompile(`(main\.js|items\.js|menus\.js|field\.js|fieldpanel\.js|field-upstream\.js|profession_battle\.js|battle\.js|aismart\.js|assist\.js|assist_help\.js|assist\.css|battle_recovery\.js)(\?v=[A-Za-z0-9]+)?(["'])`)
+var clientModuleURL = regexp.MustCompile(`(main\.js|family\.js|items\.js|menus\.js|field\.js|fieldpanel\.js|field-upstream\.js|profession_battle\.js|battle\.js|aismart\.js|assist\.js|assist_help\.js|assist\.css|battle_recovery\.js)(\?v=[A-Za-z0-9]+)?(["'])`)
 
 // Keep the shipped client assets intact and serve the field compatibility changes from the server.
 func clientFieldCompatibility(files http.Handler, client fs.FS) http.Handler {
@@ -220,13 +220,20 @@ export function saveSettings() {`,
 		battle = capture
 	}
 	main = patchBattleSelectMenus(main)
+	family := patchClientScript(client, "dist/family.js",
+		`400: "卡鲁它那"`, `400: "卡鲁它那", 700: "伊甸", 708: "塔耳塔", 702: "尼克斯", 705: "弗烈顿", 704: "亚伊欧", 7600: "瑞尔亚斯"`,
+		`W = 5, H = 7, x = this.x0(W), y = this.y0(H);
+    ui.window(x, y, W, H, "fm-points")`, `W = 6, H = 8, x = this.x0(W), y = this.y0(H);
+    ui.window(x, y, W, H, "fm-points")`,
+		`this.lines.slice(0, 4).forEach`, `this.lines.slice(0, 10).forEach`,
+	)
 	index, _ := fs.ReadFile(client, "index.html")
 	if bytes.Contains(main, []byte("import { FieldAssist }")) {
 		index = bytes.Replace(index, []byte("</head>"),
 			[]byte("<link rel=\"stylesheet\" href=\"dist/assist.css\">\n</head>"), 1)
 	}
 	h := sha256.New()
-	for _, body := range [][]byte{index, main, panel, menus, items, clientFieldFix, battle, smart, clientAssistJS, clientAssistHelpJS, clientAssistCSS, clientBattleRecovery, clientProfessionBattle} {
+	for _, body := range [][]byte{index, main, panel, menus, family, items, clientFieldFix, battle, smart, clientAssistJS, clientAssistHelpJS, clientAssistCSS, clientBattleRecovery, clientProfessionBattle} {
 		h.Write(body)
 	}
 	version := hex.EncodeToString(h.Sum(nil)[:8])
@@ -238,6 +245,7 @@ export function saveSettings() {`,
 		"/dist/main.js":              stamp(main),
 		"/dist/items.js":             stamp(items),
 		"/dist/menus.js":             stamp(menus),
+		"/dist/family.js":            stamp(family),
 		"/dist/fieldpanel.js":        stamp(panel),
 		"/dist/battle.js":            stamp(battle),
 		"/dist/aismart.js":           stamp(smart),

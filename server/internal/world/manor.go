@@ -1,7 +1,7 @@
 package world
 
 // 庄园（AC 的 db_fmpoint、family.c FAMILY_SetPoint、npc_fmletter.c、npc_fmhealer.c、npcutil.c addNpcFamilyTax）。
-// 原版这一版只开了 2 个庄园（MANOR_MAX_NUM），NPC 却摆了 4 个；这里 4 个都做。
+// 保留旧四庄园编号和申请参数。新增庄园使用实包入口，制证编号按家族和秘书配置显式对应。
 // 庄园争夺战与家族 PK 场在 fmwar.go；这里是申请（只能申请空的，家族解散时放掉）、邀请函、庄园税与家族小护士。
 
 import (
@@ -11,15 +11,23 @@ import (
 	"sa/server/internal/data"
 )
 
-// manorTable：town 是 fmpointlist 的村（fl），x / y 是申请时核对的座标，home 是族长家（fmfl，族人的 CHAR_WORKFMFLOOR），village 1..4。
-var manorTable = [4]struct {
+// town is the point-list key, home the owner's family floor. New rows
+// use the field warp as the application location, including multi-tile gates.
+var manorTable = [...]struct {
 	town, x, y, home, village int
 	name                      string
+	invitation, permit        int
 }{
-	{100, 607, 563, 1041, 1, "萨姆吉尔庄园"},
-	{200, 73, 588, 2031, 2, "玛丽娜丝庄园"},
-	{300, 497, 354, 3031, 3, "加加庄园"},
-	{400, 274, 532, 4031, 4, "卡鲁它那庄园"},
+	{100, 607, 563, 1041, 1, "萨姆吉尔庄园", 19001, 19005},
+	{200, 73, 588, 2031, 2, "玛丽娜丝庄园", 19002, 19006},
+	{300, 497, 354, 3031, 3, "加加庄园", 19003, 19007},
+	{400, 274, 532, 4031, 4, "卡鲁它那庄园", 19004, 19008},
+	{700, 346, 130, 5031, 5, "伊甸庄园", 20229, 20224},
+	{708, 183, 136, 6031, 6, "塔耳塔庄园", 20230, 20225},
+	{702, 128, 52, 7031, 7, "尼克斯庄园", 20231, 20226},
+	{705, 174, 280, 8031, 8, "弗烈顿庄园", 20232, 20227},
+	{704, 307, 274, 9031, 9, "亚伊欧庄园", 20233, 20228},
+	{7600, 293, 172, 7531, 10, "瑞尔亚斯庄园", 20768, 20766},
 }
 
 const (
@@ -81,7 +89,7 @@ func (w *World) resyncFamily(fm *family) {
 	}
 }
 
-// manorOwner 是村 village（1..4）的庄园现在的主人（锁里用）。
+// manorOwner 是村 village（1..10）的庄园现在的主人（锁里用）。
 func (w *World) manorOwner(village int) *family {
 	for i, mt := range manorTable {
 		if mt.village == village {
@@ -91,16 +99,16 @@ func (w *World) manorOwner(village int) *family {
 	return nil
 }
 
-// fmLetter 是 L|L|1 / L|L|2（FAMILY_LeaderFunc "L" 的 C 版本）：占有庄园的家族做邀请函（19001..19004）或骑乘同意书（19005..19008）。
+// fmLetter 是 L|L|1 / L|L|2（FAMILY_LeaderFunc "L" 的 C 版本）：占有庄园的家族做邀请函或骑乘同意书。
 func (w *World) fmLetter(e *entity, fm *family, kind int) {
 	i := w.fam.manorOf(fm)
 	if i < 0 {
 		w.fmMessage(e, "\n只有拥有庄园的族长，才能制作唷！")
 		return
 	}
-	id := 19000 + manorTable[i].village
+	id := manorTable[i].invitation
 	if kind == 2 {
-		id += 4
+		id = manorTable[i].permit
 	} else if kind != 1 {
 		return
 	}
@@ -139,7 +147,7 @@ func (w *World) letterOwner(p, n *entity) *family {
 	return fm
 }
 
-// fmLetterReply 是 NPC_FmLetterWindowTalked：去 5 做邀请函、去 6 做骑乘同意书（设定档的 letterN 是 19000+N / 19004+N）。
+// fmLetterReply 是 NPC_FmLetterWindowTalked：去 5 做邀请函、去 6 做骑乘同意书。
 func (w *World) fmLetterReply(p, n *entity, seq, button int, sel string) {
 	if max(abs(n.x-p.x), abs(n.y-p.y)) > 1 {
 		return
@@ -198,7 +206,7 @@ func (w *World) fmHealerTalk(p, n *entity) {
 	w.sysMsg(p, "已经全部回复。请小心自己的身体唷！", colorWhite)
 }
 
-// villageOfFloor 是 addNpcFamilyTax 的 floor/100 → 村（只用到前 4 个村）。
+// villageOfFloor 是 addNpcFamilyTax 的 floor/100 → 村（含 _FAMILY_MANORNUM_CHANGE 的四城）。
 func villageOfFloor(floor int) int {
 	switch floor / 100 {
 	case 10:
@@ -209,6 +217,21 @@ func villageOfFloor(floor int) int {
 		return 3
 	case 40:
 		return 4
+	case 50:
+		return 5
+	case 60, 71:
+		return 6
+	case 70, 72:
+		return 7
+	case 80, 73:
+		return 8
+	case 90, 74:
+		return 9
+	case 75:
+		// The deployed tenth manor is 7530, not the old 10030.
+		if floor >= 7530 && floor <= 7539 {
+			return 10
+		}
 	}
 	return 0
 }
