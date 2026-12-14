@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 	"sa/server/internal/store"
 )
@@ -455,8 +456,17 @@ func (w *World) famSync(e *entity) {
 		}
 		e.client.Send(&proto.Flags{Flags: e.fs})
 	}
+	// 装备精灵的显示耗气随家族守护精灵折扣变化。
+	checkCosts := e.inv != nil && (old.Index != v.Index || old.Sprite != v.Sprite)
+	var before [data.EquipSlots]int
+	if checkCosts {
+		before = w.equippedMagicCosts(e)
+	}
 	e.fm = v
 	e.client.Send(&proto.FamilyStatus{Index: v.Index, Name: v.Name, Duty: v.Duty, Channel: v.Channel, Sprite: v.Sprite})
+	if checkCosts && before != w.equippedMagicCosts(e) {
+		w.sendInventory(e)
+	}
 	w.refreshManorRide(e, old)
 	if v.Name != old.Name {
 		for _, o := range w.floors[e.floor] {

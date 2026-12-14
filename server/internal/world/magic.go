@@ -31,6 +31,13 @@ func (w *World) magicMP(e *entity, m *data.Magic, mp int) int {
 	return mp
 }
 
+func (w *World) equippedMagicCosts(e *entity) (costs [data.EquipSlots]int) {
+	for slot := range costs {
+		_, costs[slot] = w.equipMagic(e, slot)
+	}
+	return costs
+}
+
 func (w *World) equipMagic(e *entity, slot int) (*data.Magic, int) {
 	if slot < 0 || slot >= data.EquipSlots || e.inv == nil || e.inv[slot] == nil {
 		return nil, 0
