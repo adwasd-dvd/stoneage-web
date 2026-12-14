@@ -1089,7 +1089,11 @@ func (w *World) aiBattleCommands(e *entity) {
 	petMayFall := (adaptivePvE || supportingResidentPair) && residentBattlePetMayFall(ft, ft.b.F[ft.slot+5])
 	deferOptionalCapture := petMayFall && (p.resident.script == nil || p.resident.script.entryID == residentCaptureScript.ID)
 	if p.owner == nil && p.resident != nil {
-		if !deferOptionalCapture {
+		run := p.resident.script
+		if run != nil && run.arrival != nil && run.arrival.pet != "" && w.commandArrivalCapture(e, run, player) {
+			return
+		}
+		if !deferOptionalCapture && (run == nil || run.arrival == nil) {
 			baby = w.residentCommissionCaptureTarget(e, player)
 			if baby < 0 {
 				if e.floor == 32004 && e.party == nil && !ft.room.pvp && ft.room.npc == nil && ft.room.onEnd == nil &&

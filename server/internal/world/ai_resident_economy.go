@@ -516,6 +516,11 @@ func (w *World) residentCommissionCaptureTarget(e *entity, player *battle.Fighte
 
 func (w *World) residentCaptureCommand(e *entity, player *battle.Fighter) *battle.Command {
 	ft, r := e.fight, e.aiActor.resident
+	if r.script != nil && r.script.arrival != nil {
+		// Material runs never opportunistically capture a drop source.
+		// Directed catches use commandArrivalCapture exclusively.
+		return nil
+	}
 	if _, template := e.assistTask.assistCaptureTarget(ft); template != 0 {
 		// A shared-assist goal segment names its target (#532).
 		if e.pets.freeCount() == 0 || player.HP*2 < player.MaxHP {
