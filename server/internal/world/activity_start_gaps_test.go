@@ -207,6 +207,115 @@ func TestWindowIsDroppedTwoTilesAway(t *testing.T) {
 	})
 }
 
+func prepareWaterStoneCampaign(w *World, e *entity) {
+	game := w.game
+	e.char.Level, e.char.Gold = 115, 0
+	for _, ev := range []int{4, 55, 63, 65, 66, 67} {
+		e.setEventDone(ev)
+	}
+	e.setEventNow(64)
+	e.setEventNow(56)
+	// The Dio from the captain, part-trained, and the quest item.
+	e.inv[data.EquipSlots] = w.newItem(game.Items[18554])
+	dio := w.petFromEnemy(game.Battle.Enemies[1481])
+	dio.Owner, dio.Level = e.char.ID, 12
+	e.pets.Pets[e.pets.free()] = dio
+}
+
+func TestHeroCampaignWaterStoneRelog(t *testing.T) {
+	w, db, game := setup(t)
+	c := newChar(t, db, "water-relog", 2000, 56, 48)
+	id := int(c.ID)
+	client := &fakeClient{}
+	w.Enter(c, client)
+	var step int
+	w.Do(func() {
+		e := w.players[id]
+		prepareWaterStoneCampaign(w, e)
+		w.Rules.EncounterRate = 0
+		// The feather is available at admission but missing at the flight.
+		e.inv[data.EquipSlots+1] = w.newItem(samugirTestFeather(t, game))
+		entry := w.playerHeroCampaignEntry(e)
+		e.char.Gold = entry.GoldBudget
+		task, result := w.startAssistTask(e, proto.AssistTaskControl{Action: "start", ID: heroCampaignID, ConfirmPet: entry.ConfirmPet, ConfirmItems: entry.MaterialIDs, ConfirmGold: true, GoldLimit: entry.GoldBudget})
+		if task == nil {
+			t.Errorf("start: %+v", result)
+			return
+		}
+		e.inv[data.EquipSlots+1] = nil
+		// Direct fixture edits bypass the usual inventory and pet updates.
+		e.char.Items, e.char.Pets = e.inv.String(), e.pets.String()
+		w.tickPlayerAssistTasks()
+		if task.state != "paused" || task.plan.ID != heroWaterStonePlan || !strings.Contains(task.detail, "羽毛") {
+			t.Errorf("missing feather: %s %s %s", task.state, task.plan.ID, task.detail)
+			return
+		}
+		step = w.assistTaskCheckpoint(e, task).Step
+		t.Logf("Water Stone paused at step %d", step)
+	})
+	if t.Failed() {
+		return
+	}
+	<-w.Leave(id, client)
+	w.Flush(5 * time.Second)
+	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := &fakeClient{}
+	w.Enter(saved, again)
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		w.Flush(time.Second)
+		w.Do(func() {})
+		if slices.ContainsFunc(again.take(), func(m proto.Message) bool {
+			s, ok := m.(*proto.AssistTaskStatus)
+			return ok && s.ID == heroCampaignID && s.State == "checkpoint" && s.Step == step
+		}) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("missing campaign offer at step %d", step)
+		}
+	}
+	resume := proto.AssistTaskControl{Action: "resume_checkpoint"}
+	w.AssistTaskControl(id, resume)
+	w.Do(func() {
+		e := w.players[id]
+		if e.assistTask != nil || e.assistOffer == nil || e.assistOffer.Program != heroCampaignID || e.assistOffer.Step != step ||
+			e.floor != 2000 || w.residentQuestFeatherCount(e, "feather:1000") != 0 || !strings.Contains(w.playerHeroCampaignEntry(e).Reason, "羽毛") {
+			t.Errorf("checkpoint step=%d offer=%v active=%t floor=%d feathers=%d reason=%s", step, e.assistOffer != nil, e.assistTask != nil, e.floor, w.residentQuestFeatherCount(e, "feather:1000"), w.playerHeroCampaignEntry(e).Reason)
+			return
+		}
+		w.addItem(e.inv, w.newItem(samugirTestFeather(t, game)))
+	})
+	if t.Failed() {
+		return
+	}
+	if !slices.ContainsFunc(again.take(), func(m proto.Message) bool {
+		status, ok := m.(*proto.AssistTaskStatus)
+		return ok && status.ID == heroCampaignID && status.State == "stopped" && strings.Contains(status.Detail, "羽毛")
+	}) {
+		t.Fatal("resume did not tell the player which feather is missing")
+	}
+	w.AssistTaskControl(id, resume)
+	var task *playerAssistTask
+	w.Do(func() {
+		e := w.players[id]
+		task = e.assistTask
+		w.tickPlayerAssistTasks()
+		if task == nil || task.resumed == nil || task.resumed.Step != step || task.plan.ID != heroWaterStonePlan ||
+			task.state != "paused" || task.ticket == "" || task.reason != assistReasonConfirmation || e.floor != 2000 || w.residentQuestFeatherCount(e, "feather:1000") != 1 {
+			t.Errorf("expected flight confirmation after resume: active=%t offered=%t reason=%s", task != nil, e.assistOffer != nil, w.playerHeroCampaignEntry(e).Reason)
+			return
+		}
+		task.retryAt = w.now().Add(time.Hour)
+	})
+	if t.Failed() {
+		return
+	}
+	confirmWaterStoneFlight(t, w, id, task)
+}
+
 // #660 owner report: after a disconnect a player in the middle of the Hero
 // Island campaign logs in at a village record point. The campaign stays on
 // the panel with its progress, and its step leads back towards the island:
@@ -218,17 +327,7 @@ func TestHeroCampaignRecoversFromAVillageRecordPoint(t *testing.T) {
 	w.Enter(c, &fakeClient{})
 	w.Do(func() {
 		e := w.players[int(c.ID)]
-		e.char.Level, e.char.Gold = 115, 0
-		for _, ev := range []int{4, 55, 63, 65, 66, 67} {
-			e.setEventDone(ev)
-		}
-		e.setEventNow(64)
-		e.setEventNow(56)
-		// The Dio from the captain, part-trained, and the quest item.
-		e.inv[data.EquipSlots] = w.newItem(game.Items[18554])
-		dio := w.petFromEnemy(game.Battle.Enemies[1481])
-		dio.Owner, dio.Level = e.char.ID, 12
-		e.pets.Pets[e.pets.free()] = dio
+		prepareWaterStoneCampaign(w, e)
 		entry := w.playerHeroCampaignEntry(e)
 		if entry.Progress == "" {
 			t.Errorf("a campaign in progress should say so: %+v", entry)
@@ -316,6 +415,11 @@ func TestHeroCampaignRecoversFromAVillageRecordPoint(t *testing.T) {
 	if t.Failed() {
 		return
 	}
+	confirmWaterStoneFlight(t, w, id, task)
+}
+
+func confirmWaterStoneFlight(t *testing.T, w *World, id int, task *playerAssistTask) {
+	t.Helper()
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ID: heroCampaignID, ConfirmTicket: true})
 	w.Do(func() {
 		e := w.players[id]
@@ -338,6 +442,10 @@ func TestHeroCampaignRecoversFromAVillageRecordPoint(t *testing.T) {
 			t.Errorf("expected the same campaign to walk to the beautician after landing: state=%s route=%+v", task.state, task.route)
 		}
 	})
+	if n := w.Panics(); n != 0 {
+		t.Fatalf("world recovered %d panics during Water Stone campaign", n)
+	}
+
 }
 
 // Codex review of #678: an assist script finishing with a shop closes the
