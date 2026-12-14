@@ -7,6 +7,10 @@ import (
 )
 
 func TestArrivalGapBid(t *testing.T) {
+	t.Run("existing", func(t *testing.T) { checkArrivalGap(t, true) })
+	t.Run("first", func(t *testing.T) { checkArrivalGap(t, false) })
+}
+func checkArrivalGap(t *testing.T, existing bool) {
 	w, _, _ := setup(t)
 	w.Do(func() {
 		e, now, parent := ledgerResident(t, w, "on")
@@ -20,12 +24,22 @@ func TestArrivalGapBid(t *testing.T) {
 		p := &activities.Script{ID: "s2-1407b3e16c6e", Title: "金线藻", Category: "素材", Floor: e.floor, Anchor: activities.Point{e.x, e.y}, Code: [][]string{{"end"}}}
 		w.aiActors.scripts[p.ID] = p
 		w.aiActors.scriptStarts = map[int][]residentScriptEntry{e.floor: {{program: p, anchor: p.Anchor, trial: true}}}
-		w.startResidentScript(e, parent)
-		w.observeResidentWorkLedger(e)
-		w.finishResidentScript(e, "先处理补给或队伍活动", false)
-		*now = now.Add(5 * time.Minute)
+		if existing {
+			w.startResidentScript(e, parent)
+			w.observeResidentWorkLedger(e)
+			w.finishResidentScript(e, "先处理补给或队伍活动", false)
+			*now = now.Add(5 * time.Minute)
+		}
 		key := "script:" + parent.ID
-		b := w.blockResidentWork(e, key, residentBlockItem, "材料", residentWorkNeed{Item: activities.ContractItem{ID: 1575}, Count: 1})
+		parent.RequiredItems = []int{1575}
+		gaps := w.scriptShortfalls(e, parent)
+		for i := range gaps {
+			if gaps[i].Kind == shortfallItem {
+				w.noteResidentScriptSkip(e, parent, &gaps[i])
+				break
+			}
+		}
+		b := e.aiActor.resident.workLedger.block(key)
 		if b == nil {
 			t.Error("missing block")
 			return
