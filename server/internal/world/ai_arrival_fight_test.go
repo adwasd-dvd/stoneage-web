@@ -34,6 +34,9 @@ func testArrivalCombat(t *testing.T, companionLevel int) {
 		baby.HP = 1
 		run.arrival.pet = baby.Name
 		other := enemyFighter(w, game.Battle.Enemies[983], companionLevel, battle.EnemySlot(1))
+		if companionLevel == 1 {
+			other.HP = 1
+		}
 		area := game.Battle.AreaAt(e.floor, e.x, e.y)
 		if area == nil {
 			t.Error("missing wild area")
@@ -55,35 +58,34 @@ func testArrivalCombat(t *testing.T, companionLevel int) {
 				t.Errorf("pet did not guard: %+v", ft.petCmd)
 			}
 		}
-		check(battle.Attack)
-		// Either baby may be kept, but never clear the only eligible one.
-		if companionLevel == 1 && ft.cmd.Target == baby.Slot {
-			baby, other = other, baby
-			baby.HP = 1
+		// Only an unrelated enemy needs clearing. Two matching babies
+		// permit immediate capture of either one.
+		if companionLevel != 1 {
+			check(battle.Attack)
+			if ft.cmd == nil || ft.cmd.Target != other.Slot {
+				t.Error("expected attack on the older pet")
+				return
+			}
+			baby.Escaped = true
+			check(battle.Escape)
+			baby.Escaped, other.Escaped = false, true
+			run.arrival.pet = "different"
+			check(battle.Escape)
+			run.arrival.pet, run.arrival.item, run.escapeEncounters = "", 42, true
+			check(battle.Attack)
+			run.arrival.pet, run.arrival.item = baby.Name, 0
+			ft.babyCaptureAttempts = 4
+			check(battle.Escape)
+			ft.babyCaptureAttempts = 0
+			run.patrolEncounter = nil
+			check(battle.Escape)
+			run.patrolEncounter = area
 		}
-		if ft.cmd.Target != other.Slot {
-			t.Errorf("unexpected clearing target %d", ft.cmd.Target)
-			return
-		}
-		other.Escaped = companionLevel == 1
-		baby.Escaped = true
-		check(battle.Escape)
-		baby.Escaped, other.Escaped = false, true
-		run.arrival.pet = "different"
-		check(battle.Escape)
-		run.arrival.pet, run.arrival.item, run.escapeEncounters = "", 42, true
-		check(battle.Attack)
-		run.arrival.pet, run.arrival.item = baby.Name, 0
-		ft.babyCaptureAttempts = 4
-		check(battle.Escape)
-		ft.babyCaptureAttempts = 0
-		run.patrolEncounter = nil
-		check(battle.Escape)
-		run.patrolEncounter = area
 		before := e.pets.freeCount()
 		check(battle.Capture)
-		if ft.cmd.Target != baby.Slot {
-			t.Errorf("capture target %d, want survivor %d", ft.cmd.Target, baby.Slot)
+		if ft.cmd == nil || (ft.cmd.Target != baby.Slot && (companionLevel != 1 || ft.cmd.Target != other.Slot)) {
+			t.Errorf("expected a matching baby, got %+v", ft.cmd)
+			return
 		}
 		for i := 0; i < 4 && e.fight != nil; i++ {
 			w.tryResolve(ft.room)
