@@ -1135,7 +1135,7 @@ export class FieldAssist {
       p.spirits ? "只用精灵" : p.medicine ? "只用道具" : "未启用精灵或道具";
     const notes = [p.recovery ? "自动恢复已开" : "自动恢复已关，可在「常用」开启",
       `战宠 → 骑宠 → 人物，${order}`];
-    if (p.medicine && p.limitMedicineHP) notes.push(`补血还需满足恢复线，人物低于 ${p.medicineHP}%、宠物低于 ${p.petMedicineHP}% 才能吃药。0 表示禁用，体气同补也受限，暂停练级也不越线`);
+    if (p.medicine && p.limitMedicineHP) notes.push(`补血还需满足恢复线，人物低于 ${p.medicineHP}%、宠物低于 ${p.petMedicineHP}% 才能吃药。0 表示禁用，体气同补仅按补血设置使用，暂停练级也不越线`);
     if (p.separateRideHP) notes.push(`战骑同宠按较高的 ${Math.max(p.petHP, p.rideHP)}% 处理一次`);
     if (p.spirits) notes.push("精灵耗气见「人物」装备栏，保留的气力不用于施法");
     if (p.medicine && p.keepMP > 0) notes.push(`气力低于 ${p.keepMP}% 时尝试用药回气`);

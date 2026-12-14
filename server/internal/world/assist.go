@@ -249,9 +249,11 @@ func (w *World) recoverWithAssist(e *entity, a fieldRecovery) bool {
 		w.assistHealTarget(e, a, nil, 0, maxHP, e.char.HP) {
 		return true
 	}
-	if a.medicine && e.char.MP*100 < a.mp*maxMP {
-		excludeHP := a.limitMedicineHP && (e.char.HP <= 0 || e.char.HP*100 >= a.medicineHP*maxHP)
-		if slot := w.recoverySlotForChoice(e, false, false, maxMP-e.char.MP, a.mpKey, excludeHP); slot >= 0 {
+	// Even a pure MP item clamps zero HP to one in useRecoveryField.
+	// With limits enabled, mixed items must pass the HP selection above,
+	// including the recovery threshold and the player's exact HP choice.
+	if a.medicine && (!a.limitMedicineHP || e.char.HP != 0) && e.char.MP*100 < a.mp*maxMP {
+		if slot := w.recoverySlotForChoice(e, false, false, maxMP-e.char.MP, a.mpKey, a.limitMedicineHP); slot >= 0 {
 			w.useRecoveryField(e, e, slot, w.itemDef(e.inv[slot]), nil)
 			return true
 		}
