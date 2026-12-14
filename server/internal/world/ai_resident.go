@@ -996,10 +996,16 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 				return true
 			}
 			// Verified field jobs need the resident interpreter to keep the battle goal after the last walk.
-			if (objective == "" || isSeaPass(program.ID) || program.ID == officeWalkID) && w.residentUsesSharedExecutor(e, program) {
+			if (objective == "" || isSeaPass(program.ID) || program.ID == officeWalkID || isDreamGuide(program.ID)) && w.residentUsesSharedExecutor(e, program) {
 				// One assist (#532): a program the shared executor runs
 				// goes through its internal entry, as on the human panel.
-				return w.startResidentSharedAssist(e, program.ID, program.Title)
+				if !w.startResidentSharedAssist(e, program.ID, program.Title) {
+					return false
+				}
+				if isDreamGuide(program.ID) {
+					e.aiActor.resident.sharedAssist.dreamObjective = objective
+				}
+				return true
 			}
 			if why := w.arrivalDeparture(e, program); why != "" {
 				w.blockResidentWork(e, "script:"+program.ID, residentBlockPetWeak, why, residentWorkNeed{})
