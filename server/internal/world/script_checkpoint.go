@@ -204,6 +204,29 @@ func (w *World) residentScriptCheckpoint(e *entity, run *residentScriptRun, desc
 	return cp
 }
 
+// A transport can outlast its trial slot (#749). Only a moving route that
+// advanced its cursor can yield here. Preserve the interpreter's next line,
+// never restart a completed interaction or extend a retry in place.
+func (w *World) suspendExpiredTransport(e *entity, run *residentScriptRun) bool {
+	if e.aiActor.resident.scriptCheckpoint != nil || run.script == nil ||
+		!residentScriptIsTransport(run.script) || run.activityID != "" || len(run.stack) != 0 ||
+		run.entryID != run.script.ID || run.pc <= 0 || run.pc >= len(run.script.Code) ||
+		run.assistEntry == (assistRoutePoint{e.floor, e.x, e.y}) || run.backtrack || run.retries != 0 {
+		return false
+	}
+	switch scriptArg(run.script.Code[run.pc], 0) {
+	case "walkpos", "chmap", "waitmap":
+	default:
+		return false
+	}
+	if cp := run.resumed; cp != nil {
+		if cp.Resident == nil || len(cp.Resident.Frames) != 1 || run.pc <= cp.Resident.Frames[0].PC {
+			return false
+		}
+	}
+	return w.suspendResidentScript(e, "本次脚本时段结束")
+}
+
 // suspendResidentScript keeps a running script's checkpoint when the roster
 // pauses the resident (#657). It reports false when the run cannot be kept;
 // the caller then ends it as before.
