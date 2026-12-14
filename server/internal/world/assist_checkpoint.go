@@ -2,6 +2,7 @@ package world
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -27,6 +28,9 @@ type assistTaskResume struct {
 	// RouteHash fingerprints the route's steps as the panel ran them, so an
 	// edited route with the same ID is not resumed at an old line (#659).
 	RouteHash string `json:"routeHash,omitempty"`
+	// Planned routes have no catalog entry of their own. Recompile the original
+	// order and match its steps before interpreting the saved cursor.
+	Parts []string `json:"parts,omitempty"`
 }
 
 func assistCheckpointKey(charID int) string { return fmt.Sprintf("assist-checkpoint:v1:%d", charID) }
@@ -43,6 +47,12 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 	switch {
 	case task.training != nil:
 		step, resume.TrainingStep = task.training.step+1, task.training.step
+		if t := task.training; t.strictOrder && len(t.chain) > 1 {
+			for _, segment := range t.chain {
+				resume.Parts = append(resume.Parts, segment.id)
+			}
+			resume.RouteHash = assistPlanRouteHash(t.destination)
+		}
 		if resume.Command.ConfirmGold {
 			resume.Command.GoldLimit = max(0, min(resume.Command.GoldLimit, task.training.budget))
 		}
@@ -188,8 +198,13 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 		e.assistRouteResumed = cp
 		return
 	}
-	command := cp.Assist.Command
-	task, outcome := w.startAssistTask(e, command)
+	var task *playerAssistTask
+	var outcome assistTaskResult
+	if len(cp.Assist.Parts) > 0 {
+		task, outcome = w.restartAssistPlan(e, cp)
+	} else {
+		task, outcome = w.startAssistTask(e, cp.Assist.Command)
+	}
 	if task == nil {
 		// Only a task that no longer exists loses its checkpoint. A refused
 		// start (a missing feather, the budget, a confirmation) keeps it, so
@@ -237,4 +252,47 @@ func (w *World) noteAssistRoute(e *entity, id string, step int, hash string) {
 		e.assistOffer = nil // the player started something else
 	}
 	e.assistRoute = w.routeCheckpoint(e, id, step, hash)
+}
+
+func assistPlanRouteHash(d residentTrainingDestination) string {
+	data, err := json.Marshal(d.script)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(data))
+}
+
+// The first leg's starting floor no longer applies after a map transition.
+// Recheck the exact saved leg instead. No paid or resource-consuming restart.
+func (w *World) restartAssistPlan(e *entity, cp *scriptCheckpoint) (*playerAssistTask, assistTaskResult) {
+	refuse := func(detail string) (*playerAssistTask, assistTaskResult) {
+		e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: detail})
+		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonUnavailable, Detail: detail}
+	}
+	a := cp.Assist
+	plan := w.previewAssistScriptParts(e, a.Parts)
+	d := plan.destination
+	if e.aiActor != nil || len(a.Parts) < 2 || plan.Gap != "" || d.script == nil || plan.Preview.GoldBudget != 0 ||
+		cp.Program != playerTrainingID(d) || a.Command.ID != d.program.ID || a.RouteHash == "" || a.RouteHash != assistPlanRouteHash(d) {
+		return refuse("连做路线已变更或不可用，请重新预览")
+	}
+	n := a.TrainingStep
+	if n < 0 || n > len(d.script.Steps) || cp.Step != n+1 {
+		return refuse("连做步骤已失效，请重新预览")
+	}
+	floor := d.floor
+	if n < len(d.script.Steps) {
+		floor = d.script.Steps[n].Floor
+	}
+	if e.floor != floor {
+		return refuse("请先回到断点步骤所在的地图")
+	}
+	if _, detail := w.playerTrainingObstruction(e, d); detail != "" {
+		return refuse(detail)
+	}
+	task, result := w.startAssistTaskDestination(e, proto.AssistTaskControl{ID: d.program.ID}, nil, &d)
+	if task != nil {
+		task.training.chain = plan.segments
+	}
+	return task, result
 }
