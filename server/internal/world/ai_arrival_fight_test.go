@@ -409,3 +409,32 @@ func TestArrivalStationary(t *testing.T) {
 		})
 	}
 }
+
+func TestArrivalTravelDuration(t *testing.T) {
+	p := &activities.Script{ID: "s2-392e810fe6d3", Category: "素材"}
+	check := func(want time.Duration) {
+		t.Helper()
+		if got := residentScriptDuration(p); got != want {
+			t.Errorf("duration %v, want %v", got, want)
+		}
+	}
+	for range 334 {
+		p.Code = append(p.Code, []string{"walkpos", "1", "2"})
+	}
+	for range 17 {
+		p.Code = append(p.Code, []string{"waitmap", "1"})
+	}
+	check(394 * time.Second)
+	p.RunMinutes = 3
+	check(3 * time.Minute)
+	p.RunMinutes = 0
+	p.Category = "交通"
+	check(5 * time.Minute)
+	p.Category = "素材"
+	p.Code = p.Code[:120]
+	check(5 * time.Minute)
+	for range 1300 {
+		p.Code = append(p.Code, []string{"walkpos", "1", "2"})
+	}
+	check(20 * time.Minute)
+}
