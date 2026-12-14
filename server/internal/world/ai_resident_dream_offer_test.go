@@ -67,23 +67,23 @@ func TestDreamResidentOffer(t *testing.T) {
 					}
 				}
 				e.char.EndEvents, e.char.NowEvents = "4", "32"
+				e.aiActor.resident.dreamGuard = dreamGuardLoss{build: w.residentTrainingLoadout(e), losses: 2}
+				if offer() != "" {
+					t.Error("offered despite unchanged losses")
+				}
+				e.aiActor.resident.dreamGuard = dreamGuardLoss{}
+				e.aiActor.resident.nextPetQuest = now.Add(time.Minute)
+				if offer() != "" {
+					t.Error("ignored cooldown")
+				}
+				e.aiActor.resident.nextPetQuest = time.Time{}
 				state := w.residentDecisionState(e)
 				best, score := w.residentScriptOffer(e, state)
 				if best != p {
 					t.Errorf("not selected score=%f", score)
 					return
 				}
-				bid := residentBid{Goal: "script", Script: best.ID, Rate: score}
-				ranking := &[13]residentBid{bid}
-				if !w.setResidentIntentRanking(e, "script", "测试带路", ranking, &state) || !w.runResidentScoredAction(e, bid) {
-					t.Error("no dispatch")
-					return
-				}
 				r := e.aiActor.resident
-				if r.sharedAssist == nil || r.sharedAssist.id != p.ID {
-					t.Error("not shared")
-					return
-				}
 				w.aiActors.nextTick = *now
 				tick := func() {
 					*now = now.Add(time.Second)
@@ -92,6 +92,13 @@ func TestDreamResidentOffer(t *testing.T) {
 					w.tickConfiguredFieldRecovery()
 					w.tickPlayerAssistTasks()
 					w.tickHumanStayEncounters()
+				}
+				for i := 0; i < 30 && r.sharedAssist == nil; i++ {
+					tick()
+				}
+				if r.sharedAssist == nil || r.sharedAssist.id != p.ID {
+					t.Errorf("no autonomous dispatch: %s at %d script score %.2f", r.intent.Goal, e.floor, score)
+					return
 				}
 				for i := 0; i < 400 && r.sharedAssist != nil; i++ {
 					tick()
