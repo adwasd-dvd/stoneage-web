@@ -247,9 +247,21 @@ export function catalogListed(entry, showUnavailable) {
   return !entry.reason || !!entry.progress || !!entry.fillItems?.length || !!entry.startAnyway || !!showUnavailable;
 }
 
+function levelWarning(entry) {
+  return entry.gaps?.some((gap) => gap.kind === "level_low") || /等级|\d\s*级/.test(entry.reason);
+}
+
+function confirmAttempt(entry) {
+  const names = (entry.gaps ?? []).map((gap) => gap.name).filter(Boolean).join("、");
+  const warning = levelWarning(entry)
+    ? `等级提醒：${entry.reason}\n可以先出发，游戏仍会检查任务条件。`
+    : names ? `还缺：${names}。\n途中需要时会暂停并说明怎么补。` : entry.reason;
+  return confirm(`「${entry.title}」\n${warning}\n仍然开始？`);
+}
+
 function scriptAvailability(entry) {
   if (!entry.reason) return { rank: 0, label: "可运行" };
-  if (entry.startAnyway) return { rank: 1, label: "可带缺项开始" };
+  if (entry.startAnyway) return { rank: 1, label: levelWarning(entry) ? "等级不足，可尝试" : "可带缺项开始" };
   if (entry.fillItems?.length) return { rank: 2, label: "补齐后可运行" };
   return { rank: 3, label: "暂不可运行" };
 }
@@ -582,6 +594,7 @@ export class FieldAssist {
           this.startNative(chosen);
           return;
         }
+        if (this.page === "script" && chosen?.reason && (!chosen.startAnyway || !confirmAttempt(chosen))) return;
         this.start(performance.now(), this.page === "script" ? "route" : this.mode.value,
           this.page === "script" && chosen ? chosen.steps?.join("\n") : undefined, this.page === "script" ? chosen?.id ?? "" : "");
       } catch (error) {
@@ -807,7 +820,7 @@ export class FieldAssist {
     const order = fill ? gaps.fill : null;
     if (chosen.reason && !order && !gaps.startAnyway) throw new Error(chosen.reason);
     if (order && !confirm(fillPrompt(order, `开始「${chosen.title}」`))) return null;
-    if (chosen.reason && !order && !confirm(`还缺：${gaps.gaps.map((gap) => gap.name).join("、")}。\n途中需要时会暂停并说明怎么补。仍然开始？`)) return null;
+    if (chosen.reason && !order && !confirmAttempt(chosen)) return null;
     const confirmRebirth = chosen.rebirth && confirm(chosen.rebirth) ? chosen.rebirth : "";
     if (chosen.rebirth && !confirmRebirth) return null;
     const confirmPet = !!chosen.confirmPet;
