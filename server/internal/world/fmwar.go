@@ -1059,7 +1059,11 @@ func (w *World) fmPkCallManReply(p, n *entity, win *npcWindow, button int, sel s
 			case fm == nil || m.Duty != fmDutyLeader:
 				w.sendWindow(p, n, "message", BtnOK, 0, text("NoLeaderMsg"))
 			case !fm.Setup:
-				w.sendWindow(p, n, "message", BtnOK, 0, text("NoSetupMsg", fm.Name))
+				// The stock call desks still quote the old ten-member threshold.
+				msg := strings.Replace(text("NoSetupMsg", fm.Name),
+					"请先招募１０位家族成员后，\n再与其他家族对战！",
+					fmt.Sprintf("正式成员（含族长）%d/%d名。\n待审核者不计，请先补足人数。", fm.joinNum(), fmSetupNum), 1)
+				w.sendWindow(p, n, "message", BtnOK, 0, msg)
 			default:
 				x := w.warOfFamily(fm)
 				switch {

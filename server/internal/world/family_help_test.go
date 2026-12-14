@@ -62,6 +62,7 @@ func TestFamilySetupThreshold(t *testing.T) {
 		}
 	})
 	schedule := findNPC(t, w, "Scheduleman", "id:15")
+	caller := findNPC(t, w, "FMPKCallMan", "wpm_141_26_16")
 	verify := func(count int) {
 		t.Helper()
 		w.Do(func() {
@@ -76,6 +77,23 @@ func TestFamilySetupThreshold(t *testing.T) {
 		got := fmtMsgs(cl.take())
 		if count < 5 && !strings.Contains(got, "4/5") || count >= 5 && !strings.Contains(got, "预约对战") {
 			t.Errorf("schedule count %d: %s", count, got)
+		}
+		moveBeside(w, cl, id, caller)
+		w.Talk(id, caller.id)
+		seq, choice := bookingChoice(t, cl, "召唤家族成员")
+		w.NpcWindowReply(id, caller.id, seq, 0, choice)
+		if count < 5 {
+			msg := transWin(t, cl, "4/5")
+			if msg.Buttons != BtnOK || !strings.Contains(msg.Text, "待审核者不计") || strings.Contains(msg.Text, "招募１０位") {
+				t.Errorf("summon hint: %s", msg.Text)
+			}
+			for _, line := range strings.Split(msg.Text, "\n") {
+				if gbkLen(line) > 40 {
+					t.Errorf("summon hint wraps: %s", line)
+				}
+			}
+		} else {
+			transWin(t, cl, "请先约战")
 		}
 	}
 	for i := 1; i <= 9; i++ {
