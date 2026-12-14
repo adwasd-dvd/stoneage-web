@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 const modules = process.env.STONEAGE_ASSIST_MODULES;
-const { FieldAssist, recoveryChoices, taskChoices, catalogListed, filterScriptCatalog, fillPrompt, itemDisplayName, itemActionKind, nextPetStatus, petCycle, standbyHint, petStatus, petTransition, parseRoute, quickBattleAction, routeFingerprint, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
+const { FieldAssist, storedRecoveryPolicy, restoreRecoveryPolicy, recoveryChoices, taskChoices, catalogListed, filterScriptCatalog, fillPrompt, itemDisplayName, itemActionKind, nextPetStatus, petCycle, standbyHint, petStatus, petTransition, parseRoute, quickBattleAction, routeFingerprint, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
 const { smartChoose } = await import(pathToFileURL(join(modules, "aismart.js")));
 
 test("quick battle uses the resolved target and HP, including a guard and a heal", () => {
@@ -2007,4 +2007,14 @@ test("field recovery distinguishes variants and older servers never get unrestri
   assist.syncPolicy();
   assert.equal(sent.at(-1).fieldHPKey, undefined);
   assert.equal(sent.at(-1).fieldSpiritKey, undefined);
+});
+
+test("rollback never converts a restricted recovery policy to unlimited use", () => {
+  const p = { recovery: true, medicine: true, spirits: true, fieldMPKey: "mp", fieldSpiritKey: "magic" };
+  const saved = storedRecoveryPolicy(p);
+  assert.equal(saved.medicine, false);
+  assert.equal(saved.spirits, false);
+  assert.deepEqual(restoreRecoveryPolicy(saved), p);
+  const off = { ...p, medicine: false, spirits: false };
+  assert.deepEqual(restoreRecoveryPolicy(storedRecoveryPolicy(off)), off);
 });

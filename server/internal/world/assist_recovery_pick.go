@@ -3,6 +3,7 @@ package world
 import (
 	"crypto/sha256"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"sa/server/internal/data"
@@ -36,16 +37,17 @@ func fieldMedicineKey(it *Item, def *data.ItemDef, hp bool) string {
 	return recoveryKey(it.ID, name, memo, def.Argument)
 }
 
-func fieldSpiritKey(it *Item, m *data.Magic) string {
+func fieldSpiritKey(it *Item, m *data.Magic, cost int) string {
 	if it == nil || !recoverySpirit(m) || m.Field == 1 || argNum(" "+m.Option, " ", 0) <= 0 {
 		return ""
 	}
-	return recoveryKey(it.ID, m.Name, m.Comment, fmt.Sprintf("%d/%s/%s", m.ID, m.Func, m.Option))
+	return recoveryKey(it.ID, m.Name, m.Comment, fmt.Sprintf("%d/%d/%s/%s", m.ID, cost, m.Func, m.Option))
 }
 
 // Resident scripts can append three choices after the mount threshold:
 // exact HP item, MP item, equipped magic. "*" means automatic. A name
-// may include "#description". Reject ambiguous variants before enabling.
+// may include "#description" and an optional numeric "itemID@" prefix.
+// Reject ambiguous variants before enabling.
 func (w *World) bindRecoveryChoices(e *entity, r *fieldRecovery, choices []string) bool {
 	if len(choices) != 3 || e.inv == nil {
 		return false
@@ -55,20 +57,28 @@ func (w *World) bindRecoveryChoices(e *entity, r *fieldRecovery, choices []strin
 			continue
 		}
 		name, memo, hasMemo := strings.Cut(choices[i], "#")
+		id := 0
+		if prefix, suffix, found := strings.Cut(name, "@"); found {
+			parsed, err := strconv.Atoi(prefix)
+			if err != nil || parsed <= 0 {
+				return false
+			}
+			id, name = parsed, suffix
+		}
 		if name == "" {
 			return false
 		}
 		for slot, it := range e.inv {
-			if it == nil {
+			if it == nil || id != 0 && it.ID != id {
 				continue
 			}
 			var key string
 			if i == 2 {
-				m, _ := w.equipMagic(e, slot)
+				m, cost := w.equipMagic(e, slot)
 				if m == nil || m.Name != name || hasMemo && m.Comment != memo {
 					continue
 				}
-				key = fieldSpiritKey(it, m)
+				key = fieldSpiritKey(it, m, cost)
 			} else {
 				if slot < data.EquipSlots {
 					continue

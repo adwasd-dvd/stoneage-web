@@ -22,6 +22,26 @@ export function recoveryChoices(items, key) {
   return [...choices.values()];
 }
 
+// Older clients read this same record. Leave restricted channels off
+// for them and restore their opt-in only on clients that enforce filters.
+export function storedRecoveryPolicy(policy) {
+  const saved = { ...policy };
+  saved.limitedMedicine = !!(policy.medicine && (policy.fieldHPKey || policy.fieldMPKey));
+  saved.limitedSpirits = !!(policy.spirits && policy.fieldSpiritKey);
+  if (saved.limitedMedicine) saved.medicine = false;
+  if (saved.limitedSpirits) saved.spirits = false;
+  return saved;
+}
+
+export function restoreRecoveryPolicy(saved) {
+  if (!saved) return {};
+  if (saved.limitedMedicine && (saved.fieldHPKey || saved.fieldMPKey)) saved.medicine = true;
+  if (saved.limitedSpirits && saved.fieldSpiritKey) saved.spirits = true;
+  delete saved.limitedMedicine;
+  delete saved.limitedSpirits;
+  return saved;
+}
+
 const defaultPolicy = { reduce: true, stationary: true, protectPoint: false, recovery: false, autoFlee: false, medicine: true, spirits: true, waterBreath: false,
   healHP: 65, petHP: 70, separateRideHP: false, rideHP: 70, keepMP: 25, pauseEncounterHP: 0, resumeEncounterHP: 85, combatLog: true,
   petSwap: false, petSwapHP: 30, petSwapLoyalty: 60, petSwapDown: true, petSwapRide: false };
@@ -1194,7 +1214,7 @@ export class FieldAssist {
   savePolicy() {
     this.updateRecoveryHint();
     this.updateSwapHint();
-    if (this.key) try { localStorage.setItem(`${this.key}.policy`, JSON.stringify(this.policy)); } catch { /* optional persistence */ }
+    if (this.key) try { localStorage.setItem(`${this.key}.policy`, JSON.stringify(storedRecoveryPolicy(this.policy))); } catch { /* optional persistence */ }
     this.syncPolicy();
     this.syncView();
   }
@@ -2278,7 +2298,7 @@ export class FieldAssist {
       try {
         const saved = JSON.parse(localStorage.getItem(key));
         if (saved && Object.hasOwn(labels, saved.mode)) Object.assign(this.profile, saved);
-        Object.assign(this.policy, JSON.parse(localStorage.getItem(`${key}.policy`)));
+        Object.assign(this.policy, restoreRecoveryPolicy(JSON.parse(localStorage.getItem(`${key}.policy`))));
       } catch { /* fall back to defaults */ }
     }
     this.syncPolicy();

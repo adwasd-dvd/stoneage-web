@@ -115,3 +115,35 @@ func TestFieldRecoveryChoices(t *testing.T) {
 		}
 	})
 }
+
+func TestFieldRecoveryNamedSpiritSource(t *testing.T) {
+	w, db, game := setup(t)
+	c, _ := petOwner(t, w, db, "field-spirit", 30, 100)
+	spirit := fieldAssistTestSpirit(game)
+	if spirit == nil {
+		t.Fatal("missing recovery magic")
+	}
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		e.inv = &inventory{}
+		e.inv[0], e.inv[1] = w.newItem(game.Items[2997]), w.newItem(spirit)
+		e.inv[0].Magic = &[2]int{spirit.MagicID, 0}
+		e.inv[1].Magic = &[2]int{spirit.MagicID, 5}
+		name := game.Battle.Magics[spirit.MagicID].Name
+		var ambiguous, selected fieldRecovery
+		if w.bindRecoveryChoices(e, &ambiguous, []string{"*", "*", name}) {
+			t.Error("ambiguous magic accepted")
+		}
+		if !w.bindRecoveryChoices(e, &selected, []string{"*", "*", "2997@" + name}) {
+			t.Error("source ID rejected")
+			return
+		}
+		if slot, cost, _ := w.healingSpiritChoice(e, 100, 100, false, false, false, selected.spiritKey); slot != 0 || cost != 0 {
+			t.Errorf("wrong source %d cost %d", slot, cost)
+		}
+		e.inv[0].Magic[1] = 9
+		if slot, _, _ := w.healingSpiritChoice(e, 100, 100, false, false, false, selected.spiritKey); slot != -1 {
+			t.Error("used different cost after inlay changed")
+		}
+	})
+}
