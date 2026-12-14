@@ -10,11 +10,17 @@ import (
 )
 
 func TestDreamNightMaze(t *testing.T) {
+	testDreamMaze(t, "night", "s2-a92af8604141-maze874", 42, []activities.Point{{11, 8}, {61, 59}, {29, 10}, {45, 14}, {8, 25}, {61, 40}, {13, 40}, {13, 25}, {45, 59}, {36, 44}})
+}
+func TestDreamDayMaze(t *testing.T) {
+	testDreamMaze(t, "day", "s2-dde9cbd97260-day874", 41, []activities.Point{{11, 8}, {56, 25}, {56, 44}, {61, 59}, {45, 55}, {56, 55}, {8, 59}, {24, 55}, {8, 29}, {31, 44}})
+}
+func testDreamMaze(t *testing.T, variant, idRoute string, floor int, want []activities.Point) {
 	for _, kind := range []string{"player", "resident"} {
 		t.Run(kind, func(t *testing.T) {
 			path := os.Getenv("STONEAGE_DREAM_TEST_LIBRARY")
 			if path == "" {
-				path = "../activities/imports/dream-night.json"
+				path = "../activities/imports/dream-" + variant + ".json"
 			}
 			a, err := activities.LoadScripts(path)
 			if err != nil {
@@ -22,14 +28,14 @@ func TestDreamNightMaze(t *testing.T) {
 			}
 			var p *activities.Script
 			for _, r := range a {
-				if r.ID == "s2-a92af8604141-maze874" {
+				if r.ID == idRoute {
 					p = r
 				}
 			}
 			if p == nil {
 				t.Fatal("missing maze")
 			}
-			w, _, id, _, now := gapPlayer(t, "night-maze")
+			w, _, id, _, now := gapPlayer(t, variant+"-maze")
 			var e *entity
 			var gold int
 			var bag string
@@ -72,7 +78,7 @@ func TestDreamNightMaze(t *testing.T) {
 				}
 				var landings []activities.Point
 				for i := 0; i < 400; i++ {
-					if _, ok := w.game.WarpAt(e.floor, e.x, e.y); ok && e.floor == 42 {
+					if _, ok := w.game.WarpAt(e.floor, e.x, e.y); e.floor == floor && (ok || (floor == 41 && e.x == 31 && e.y == 44)) {
 						at := activities.Point{e.x, e.y}
 						if len(landings) == 0 || landings[len(landings)-1] != at {
 							landings = append(landings, at)
@@ -103,14 +109,13 @@ func TestDreamNightMaze(t *testing.T) {
 				if e.char.Gold != gold || e.inv.String() != bag {
 					t.Error("changed gold or inventory")
 				}
-				want := []activities.Point{{11, 8}, {61, 59}, {29, 10}, {45, 14}, {8, 25}, {61, 40}, {13, 40}, {13, 25}, {45, 59}, {36, 44}}
 				if !slices.Equal(landings, want) {
 					t.Errorf("maze landings %v", landings)
 				}
-				if e.floor != 42 || e.x != 33 || e.y != 42 || e.fight != nil {
+				if e.floor != floor || e.x != 33 || e.y != 42 || e.fight != nil {
 					t.Error("wrong stop", run.detail)
 				}
-				for _, n := range w.floors[42] {
+				for _, n := range w.floors[floor] {
 					if n.npc != nil && n.x == 33 && n.y == 41 && n.name == "卡卡金宝" {
 						return
 					}
