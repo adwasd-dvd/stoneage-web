@@ -11538,6 +11538,8 @@
     "Stage": [
       {"Title": "挑战卡卡金宝", "Require": {"Floor": 42, "MinX": 32, "MaxX": 34, "MinY": 40, "MaxY": 42, "Active": 32, "FinishedEvents": [4], "NotFinishedEvents": [32, 33, 34], "Items": [2603]},
        "Target": {"Floor": 42, "At": [33, 41], "Action": "battle", "NPC": "400/sb_muge2.arg", "To": 41}},
+      {"Title": "挑战卡卡金宝", "Require": {"Floor": 41, "MinX": 32, "MaxX": 34, "MinY": 40, "MaxY": 42, "Active": 32, "FinishedEvents": [4], "NotFinishedEvents": [32, 33, 34], "Items": [2603]},
+       "Target": {"Floor": 41, "At": [33, 41], "Action": "battle", "NPC": "400/sb_muge2.arg", "To": 41}},
       {"Title": "向梦见的仙人交付先见之光", "DialogueType": "accept", "DialogueEvent": 32,
        "Require": {"Floor": 41, "MaxY": 39, "Active": 32, "FinishedEvents": [4], "NotFinishedEvents": [32, 33, 34], "Items": [2603]},
        "Target": {"Floor": 41, "At": [34, 25], "Action": "exchange", "NPC": "seimu/event/event01_2"}}
@@ -11553,6 +11555,8 @@
     "Stage": [
       {"Title": "挑战卡卡金宝", "Require": {"Floor": 42, "MinX": 32, "MaxX": 34, "MinY": 40, "MaxY": 42, "Active": 33, "FinishedEvents": [4, 32], "NotFinishedEvents": [33, 34], "Items": [2603]},
        "Target": {"Floor": 42, "At": [33, 41], "Action": "battle", "NPC": "400/sb_muge2.arg", "To": 41}},
+      {"Title": "挑战卡卡金宝", "Require": {"Floor": 41, "MinX": 32, "MaxX": 34, "MinY": 40, "MaxY": 42, "Active": 33, "FinishedEvents": [4, 32], "NotFinishedEvents": [33, 34], "Items": [2603]},
+       "Target": {"Floor": 41, "At": [33, 41], "Action": "battle", "NPC": "400/sb_muge2.arg", "To": 41}},
       {"Title": "向梦见的仙人交付先见之光", "DialogueType": "accept", "DialogueEvent": 33,
        "Require": {"Floor": 41, "MaxY": 39, "Active": 33, "FinishedEvents": [4, 32], "NotFinishedEvents": [33, 34], "Items": [2603]},
        "Target": {"Floor": 41, "At": [34, 25], "Action": "exchange", "NPC": "seimu/event/event01_2"}}
@@ -11568,6 +11572,8 @@
     "Stage": [
       {"Title": "挑战卡卡金宝", "Require": {"Floor": 42, "MinX": 32, "MaxX": 34, "MinY": 40, "MaxY": 42, "Active": 34, "FinishedEvents": [4, 32, 33], "NotFinishedEvents": [34], "Items": [2603]},
        "Target": {"Floor": 42, "At": [33, 41], "Action": "battle", "NPC": "400/sb_muge2.arg", "To": 41}},
+      {"Title": "挑战卡卡金宝", "Require": {"Floor": 41, "MinX": 32, "MaxX": 34, "MinY": 40, "MaxY": 42, "Active": 34, "FinishedEvents": [4, 32, 33], "NotFinishedEvents": [34], "Items": [2603]},
+       "Target": {"Floor": 41, "At": [33, 41], "Action": "battle", "NPC": "400/sb_muge2.arg", "To": 41}},
       {"Title": "向梦见的仙人交付先见之光", "DialogueType": "accept", "DialogueEvent": 34,
        "Require": {"Floor": 41, "MaxY": 39, "Active": 34, "FinishedEvents": [4, 32, 33], "NotFinishedEvents": [34], "Items": [2603]},
        "Target": {"Floor": 41, "At": [34, 25], "Action": "exchange", "NPC": "seimu/event/event01_2"}}

@@ -8,6 +8,11 @@ import (
 )
 
 func TestDreamDelivery(t *testing.T) {
+	for _, floor := range []int{41, 42} {
+		t.Run(itoa(floor), func(t *testing.T) { runTestDreamDelivery(t, floor) })
+	}
+}
+func runTestDreamDelivery(t *testing.T, floor int) {
 	for _, kind := range []string{"player", "resident"} {
 		for i, flags := range []string{"4", "4,32", "4,32,33"} {
 			job := "quest:dream-deliver-" + itoa(i+1)
@@ -21,10 +26,10 @@ func TestDreamDelivery(t *testing.T) {
 				w.Do(func() {
 					e = w.players[id]
 					if kind == "resident" {
-						e = contractTestResident(t, w, 42, 33, 42)
+						e = contractTestResident(t, w, floor, 33, 42)
 						e.char.Vital, e.char.Str, e.char.Dex, e.char.HP = 300, 500, 300, -1
 					}
-					w.placeOnFloor(e, 42, 33, 42, 0)
+					w.placeOnFloor(e, floor, 33, 42, 0)
 					w.Rules.EncounterRate = 0
 					e.char.Level = 100
 					e.char.NowEvents = itoa(32 + i)
@@ -70,6 +75,11 @@ func TestDreamDelivery(t *testing.T) {
 }
 
 func TestDreamDeliveryStops(t *testing.T) {
+	for _, floor := range []int{41, 42} {
+		t.Run(itoa(floor), func(t *testing.T) { runTestDreamDeliveryStops(t, floor) })
+	}
+}
+func runTestDreamDeliveryStops(t *testing.T, floor int) {
 	const job = "quest:dream-deliver-1"
 	for _, mode := range []string{"no-approval", "no-request", "wrong-round", "lost", "distant", "resume", "missing"} {
 		t.Run(mode, func(t *testing.T) {
@@ -77,9 +87,9 @@ func TestDreamDeliveryStops(t *testing.T) {
 			var e *entity
 			w.Do(func() {
 				e = w.players[id]
-				w.placeOnFloor(e, 42, 33, 42, 0)
+				w.placeOnFloor(e, floor, 33, 42, 0)
 				if mode == "distant" {
-					w.placeOnFloor(e, 42, 36, 44, 0)
+					w.placeOnFloor(e, floor, 36, 44, 0)
 				}
 				if mode == "resume" {
 					w.placeOnFloor(e, 41, 33, 39, 0)
