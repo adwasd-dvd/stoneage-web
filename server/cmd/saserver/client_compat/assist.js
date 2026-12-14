@@ -287,6 +287,11 @@ function scriptFolder(entry) {
   if (stage) return ["转生", stage[0]];
   const { category, title = "", id = "" } = entry;
   if (entry.reason?.includes("尚未开放给真人")) return ["旧版参考", category || "其他"];
+  if (entry.folder) {
+    const group = { 宠物培养: "养宠", 赚钱: "赚钱与补给", 贝壳: "赚钱与补给", 红暴: "任务" }[category] || category;
+    if (/六转任务|转生任务/.test(entry.folder)) return ["转生", entry.folder];
+    return [catalogGroups.includes(group) ? group : "其他", entry.folder];
+  }
   if (category === "任务" || category === "居民任务") {
     if (id.startsWith("quest:hero-")) return ["任务", "英雄岛"];
     if (/玛蕾菲雅|玛雷菲雅|玛蕾菲亚|喂MM/.test(title)) return ["任务", "玛蕾菲雅"];
@@ -315,6 +320,7 @@ function scriptFolder(entry) {
 
 function inFolder(entry, group) {
   if (!group) return true;
+  if (group === "任务" && entry.category === "任务" && entry.folder) return true;
   if (group === "任务" && rebirthSteps.has(entry.id)) return entry.id.startsWith("quest:");
   return scriptFolder(entry)[0] === group;
 }
@@ -995,7 +1001,7 @@ export class FieldAssist {
     }
     this.catalogFolder.replaceChildren();
     element("option", group ? "全部子类" : "先选分类", this.catalogFolder, { value: "" });
-    for (const name of sections) element("option", name, this.catalogFolder, { value: name });
+    for (const name of group === "转生" ? sections : [...sections].sort((a,b) => a.localeCompare(b, "zh-CN", { numeric: true }))) element("option", name, this.catalogFolder, { value: name });
     this.catalogFolder.value = sections.has(previous) ? previous : "";
     this.catalogFolder.disabled = sections.size < 2;
   }

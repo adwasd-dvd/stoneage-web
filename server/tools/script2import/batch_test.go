@@ -106,3 +106,11 @@ func TestBatchPreservesManualPause(t *testing.T) {
 		t.Fatalf("wrong stops: %v", code)
 	}
 }
+
+func TestPlayerFolder(t *testing.T) {
+	for in, want := range map[string]string{"【任务脚本】/【尼斯大陆任务】/北岛任务/找里奥系列/⑵.txt": "尼斯大陆任务 › 北岛任务 › 找里奥系列", "pack/H-[六转任务相关]/示例.txt": "六转任务相关", "【练功脚本】/路线.txt": ""} {
+		if got := playerFolder(in); got != want {
+			t.Errorf("%s = %q", in, got)
+		}
+	}
+}

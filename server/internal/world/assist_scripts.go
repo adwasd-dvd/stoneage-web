@@ -61,6 +61,7 @@ func (w *World) AssistCatalog(charID int) {
 			}
 			if route, ok := w.importedAssistRoutes[ref]; ok {
 				entry := w.playerTrainingEntry(e, route)
+				entry.Folder = script.Folder
 				entry.Maps = w.playerScriptMapNames(script)
 				entries = append(entries, entry)
 				continue
@@ -70,7 +71,7 @@ func (w *World) AssistCatalog(charID int) {
 					continue
 				}
 			}
-			entry := proto.AssistScript{ID: ref, Title: script.Title, Category: script.Category, Purpose: script.Purpose}
+			entry := proto.AssistScript{ID: ref, Folder: script.Folder, Title: script.Title, Category: script.Category, Purpose: script.Purpose}
 			entry.Maps = w.playerScriptMapNames(script)
 			entry.Steps, entry.Reason = w.playerScriptSteps(e, script)
 			// A compiled client route has no server start command. Offer the

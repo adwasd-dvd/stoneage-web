@@ -16,6 +16,7 @@ type AssistPetVitals struct {
 
 type AssistScript struct {
 	ID          string            `json:"id,omitempty"`
+	Folder      string            `json:"folder,omitempty"`
 	Title       string            `json:"title,omitempty"`
 	Category    string            `json:"category,omitempty"`
 	Purpose     string            `json:"purpose,omitempty"`

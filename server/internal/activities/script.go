@@ -16,6 +16,7 @@ var scriptCommandData []byte
 // instructions preserve source offsets for relative jumps and failure reports.
 type Script struct {
 	ID, Title, Category string
+	Folder              string `json:"folder,omitempty"`
 	Purpose             string
 	Unavailable         string   `json:"unavailable,omitempty"`
 	StartFeather        int      `json:"start_feather,omitempty"`
