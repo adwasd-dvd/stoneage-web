@@ -223,10 +223,11 @@ func (w *World) startBattleEncounter(e *entity, enemies []*battle.Fighter, npc *
 	b.GuardScale, b.NoEnemyGuard = w.Rules.EnemyGuardRate, w.Rules.EnemyGuardRate <= 0
 	w.battleSeq++
 	room := &battleRoom{b: b, started: w.now(), npc: npc, onEnd: onEnd, no: w.battleSeq, practiceArea: area}
+	departing := w.soloGoldHunt(e, room) && !w.goldHuntTargetPresent(e, enemies)
 	w.installBattleDonation(room)
 	b.OnKnockout = func(f *battle.Fighter) (int, string) { return w.battleRevivalItem(room, f) }
 	for i, m := range w.battleMembers(e) { // 队长在 0，队员依序 1..4（BATTLE_CreateVsEnemy 的 BATTLE_PartyNewEntry）
-		w.joinRoom(room, m, i)
+		w.joinEncounter(room, m, i, departing && m == e)
 	}
 	if dreamGuard(npc) && len(room.members) == 1 && e.aiActor != nil && e.aiActor.resident != nil {
 		build := w.residentTrainingLoadout(e)
@@ -297,6 +298,10 @@ func (w *World) startBattleEncounter(e *entity, enemies []*battle.Fighter, npc *
 
 // joinRoom 让 m 站到位置 slot（宠物在 slot+5）。
 func (w *World) joinRoom(room *battleRoom, m *entity, slot int) {
+	w.joinEncounter(room, m, slot, false)
+}
+
+func (w *World) joinEncounter(room *battleRoom, m *entity, slot int, departing bool) {
 	w.cancelTrade(m)
 	m.clearAction()
 	if m.aiActor != nil {
@@ -328,8 +333,15 @@ func (w *World) joinRoom(room *battleRoom, m *entity, slot int) {
 	}
 	p := w.playerFighter(m, slot)
 	b.Add(p)
+	// The hunter can keep its pet resting for this escape without
+	// changing its selected slot for the next (possibly target) fight.
+	rest := false
+	if departing && m.pets.Battle >= 0 && m.pets.Battle != m.pets.Ride {
+		candidate := w.petAt(m, m.pets.Battle)
+		rest = !w.residentLevelsPet(m, candidate) && !w.residentPetQualityAgainst(m, candidate, room.practiceArea).fits()
+	}
 	pet := -1
-	if i := m.pets.Battle; i >= 0 && m.pets.Pets[i] != nil && m.pets.Pets[i].HP > 0 && m.pets.Pets[i].Egg == nil { // 宠物蛋不出战（#584）
+	if i := m.pets.Battle; !rest && i >= 0 && m.pets.Pets[i] != nil && m.pets.Pets[i].HP > 0 && m.pets.Pets[i].Egg == nil { // 宠物蛋不出战（#584）
 		pet = i
 		pf := w.petFighter(m, i, slot+5)
 		b.Add(pf)

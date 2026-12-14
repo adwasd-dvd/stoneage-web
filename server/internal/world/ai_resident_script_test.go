@@ -543,6 +543,10 @@ func TestResidentGoldCaptureCounterKillsBaby(t *testing.T) {
 	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, continueRolls: true})
 }
 
+func TestResidentGoldCaptureNaturalReload(t *testing.T) {
+	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, continueRolls: true, naturalReload: true})
+}
+
 func TestResidentGoldCaptureRetriesAfterReload(t *testing.T) {
 	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, continueRolls: true, retryReload: true})
 }
@@ -595,6 +599,7 @@ type goldCaptureCase struct {
 	continueRolls bool
 	retry         bool
 	retryReload   bool
+	naturalReload bool
 	fullHealth    bool
 	trainedPet    bool
 	mercy         bool
@@ -761,11 +766,38 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 			t.Error("could not start the non-target encounter")
 			return
 		}
-		// The catalog explicitly disables escape during the hunt.
+		if scenario.naturalReload {
+			if !w.soloGoldHunt(e, miss.room) {
+				t.Error("expected a solo wild hunt")
+				return
+			}
+			for _, excluded := range []*battleRoom{
+				{practiceArea: area, npc: e},
+				{practiceArea: area, pvp: true},
+				{practiceArea: area, onEnd: func(string, []*entity) {}},
+				{practiceArea: area, members: []*entity{e, {}}},
+			} {
+				if w.soloGoldHunt(e, excluded) {
+					t.Error("hunt override reached a protected encounter")
+				}
+			}
+			run.battleChosen = true
+			if w.soloGoldHunt(e, miss.room) {
+				t.Error("hunt override ignored locked battle pet")
+			}
+			run.battleChosen = false
+			old := w.Rules.NoEscapeFloors
+			w.Rules.NoEscapeFloors = append(slices.Clone(old), e.floor)
+			if w.soloGoldHunt(e, miss.room) {
+				t.Error("hunt override ignored no-escape floor")
+			}
+			w.Rules.NoEscapeFloors = old
+		}
+		// The resident leaves non-target encounters without changing script settings.
 		for range 4 {
 			w.aiBattleCommands(e)
-			if run.escapeEncounters || miss.cmd == nil || miss.cmd.Kind != battle.Attack || miss.cmd.Target != stray.Slot {
-				t.Errorf("expected an attack against the non-target baby, got %+v", miss.cmd)
+			if run.escapeEncounters || miss.cmd == nil || miss.cmd.Kind != battle.Escape {
+				t.Errorf("expected an escape from the non-target baby, got %+v", miss.cmd)
 				return
 			}
 			now = now.Add(30 * time.Second)
@@ -774,7 +806,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 				break
 			}
 		}
-		if e.fight != nil || stray.Alive() || p.resident.script != run || !run.catch || run.huntCaught ||
+		if e.fight != nil || !stray.Alive() || p.resident.script != run || !run.catch || run.huntCaught ||
 			!w.hasItem(e, 20259) || e.pets.Pets != roster {
 			t.Error("non-target battle must preserve the active hunt, ring and pet slots without capture credit")
 			return
@@ -1106,7 +1138,9 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 				t.Fatal(err)
 			}
 			next.now = func() time.Time { return counterTime }
-			next.Rules.EncounterRate = 0
+			if !scenario.naturalReload {
+				next.Rules.EncounterRate = 0
+			}
 		}
 		next.EnableAIResidentExpeditions()
 		next.aiActors.workLedger = residentLedgerOn
@@ -1141,6 +1175,40 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		if r.script != run || run.resumed != cp || !run.catch || run.huntCaught || !run.walk ||
 			(e.x == x && e.y == y) || area == nil || area.Index != 877 || !reloaded.hasItem(e, 20259) {
 			t.Fatal("expected the resumed hunt to walk with its ring in area 877")
+		}
+		checkGoldCaptureCredit(t, e, 0)
+	}
+	if scenario.naturalReload {
+		// The fixture's starter pet would fall twice and end this hunt early.
+		// No injected groups or HP changes after the counter and reload.
+		r := e.aiActor.resident
+		run := r.script
+		escaped := 0
+		for tick := 0; tick < 900 && escaped < 4; tick++ {
+			counterTime = counterTime.Add(time.Second)
+			if e.fight == nil {
+				e.stepTokens = 2
+				reloaded.stepResidentScript(e)
+			}
+			if ft := e.fight; ft != nil {
+				if ft.room.practiceArea == nil || ft.room.practiceArea.Index != 877 || ft.pet >= 0 {
+					t.Fatal("expected solo escape with weak pet resting in area 877")
+				}
+				reloaded.aiBattleCommands(e)
+				if ft.cmd == nil || ft.cmd.Kind != battle.Escape {
+					t.Fatal("expected escape on non-target encounter")
+				}
+				reloaded.tryResolve(ft.room)
+				if e.fight == nil && ft.b.F[ft.slot].Escaped {
+					escaped++
+				}
+			}
+			if r.script != run || r.returning || !reloaded.hasItem(e, 20259) {
+				t.Fatal("hunt interrupted before meeting target")
+			}
+		}
+		if escaped != 4 {
+			t.Fatalf("escaped %d non-target encounters", escaped)
 		}
 		checkGoldCaptureCredit(t, e, 0)
 	}

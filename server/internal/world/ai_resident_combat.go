@@ -182,6 +182,26 @@ func (w *World) selectResidentBrudePet(e, npc *entity) bool {
 	return true
 }
 
+func (w *World) soloGoldHunt(e *entity, room *battleRoom) bool {
+	if e.aiActor == nil || e.aiActor.owner != nil || e.aiActor.resident == nil || slices.Contains(w.Rules.NoEscapeFloors, e.floor) {
+		return false
+	}
+	run := e.aiActor.resident.script
+	return run != nil && run.entryID == goldCaptureScriptID && run.catch && run.catchLevel == 1 && run.catchNames == "斑尼迪克" &&
+		!run.battleChosen && run.patrolFloor == e.floor && room != nil && room.practiceArea != nil && !room.pvp && room.npc == nil && room.onEnd == nil &&
+		e.party == nil && len(room.members) <= 1 && w.game.Battle != nil &&
+		room.practiceArea == w.game.Battle.AreaAt(e.floor, run.patrolPoint[0], run.patrolPoint[1])
+}
+
+func (w *World) goldHuntTargetPresent(e *entity, enemies []*battle.Fighter) bool {
+	for _, foe := range enemies {
+		if foe.Alive() && foe.Enemy() && foe.Seed != nil && foe.Seed.TempNo == 812 && foe.Level == 1 && foe.Seed.Capture && w.canCapture(e, foe) {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 	room := ft.room
 	if room.npc != nil || room.onEnd != nil || room.pvp || slices.Contains(w.Rules.NoEscapeFloors, e.floor) {
@@ -202,6 +222,10 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 			_, training := w.playerAssistWildPolicy(e, room.practiceArea)
 			return task.travelEncounter(room.practiceArea, training)
 		}
+	}
+	// The resident is here to catch the named Lv.1, not to train.
+	if w.soloGoldHunt(e, room) && ft.b != nil {
+		return !w.goldHuntTargetPresent(e, ft.b.F[:])
 	}
 	if strings.HasPrefix(e.aiActor.goal, "前往转生守护兽出没处 · ") && w.residentSeeksRebirthGuardian(e) ||
 		strings.HasPrefix(e.aiActor.goal, "前往精灵王房间 · ") && w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && w.characterRebirthQualification(e) == "" {
