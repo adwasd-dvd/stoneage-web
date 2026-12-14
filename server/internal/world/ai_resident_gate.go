@@ -61,7 +61,7 @@ func (w *World) resumeResidentGate(e *entity) bool {
 		r.clinicVisited || r.afterSupply != nil || r.prepTrip != nil || w.residentTripCommitment(e) != "" {
 		return false
 	}
-	if !w.dreamGateOpen(run.id) {
+	if !w.dreamGateOpen(run.id) || (run.dreamObjective != "" && !w.dreamWalkReady(e, run.task.training.destination, run.dreamObjective)) {
 		return false
 	}
 	// Exclude independent work while parked, preserving changes made on

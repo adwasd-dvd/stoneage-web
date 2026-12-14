@@ -130,12 +130,7 @@ func (w *World) canStartVillageWalk(e *entity, p *activities.Script) bool {
 			w.residentTripCommitment(e) != "" || !w.residentUsesSharedExecutor(e, p) {
 			return false
 		}
-		for _, guard := range w.floors[d.floor] {
-			if guard.x == 33 && guard.y == 41 && dreamGuard(guard) {
-				return w.dreamGuardRisk(e, guard) == ""
-			}
-		}
-		return false
+		return w.dreamWalkReady(e, d, "")
 	}
 	if p.ID == officeWalkID {
 		d := w.importedAssistRoutes[p.ID]
@@ -165,4 +160,36 @@ func (w *World) walkQuestReady(e *entity, plan activities.Plan, step activities.
 	}
 	_, blocked := w.residentActivityStartCheck(e, plan, step)
 	return blocked == nil
+}
+
+// The resident may have changed pets, spent supplies or completed a
+// delivery while the gate was closed. Recheck the projected guard step
+// without requiring the resident to walk back to the original start.
+func (w *World) dreamWalkReady(e *entity, d residentTrainingDestination, objective string) bool {
+	hp, mp := w.maxHPMP(e)
+	if !w.carryingDreamLight(e) || (e.char.HP >= 0 && e.char.HP*4 < hp*3) || e.char.MP*2 < mp || w.freeBagSlots(e) < 2 {
+		return false
+	}
+	if objective != "" {
+		after := *e
+		after.floor, after.x, after.y = d.floor, d.anchor.x, d.anchor.y
+		ready := false
+		for _, plan := range residentActivities {
+			if plan.ID != objective {
+				continue
+			}
+			step, ok := w.residentActivityStep(&after, plan)
+			ready = ok && step.Blocked == "" && !e.eventDone(plan.Event) && w.walkQuestReady(&after, plan, step)
+			break
+		}
+		if !ready {
+			return false
+		}
+	}
+	for _, guard := range w.floors[d.floor] {
+		if guard.x == 33 && guard.y == 41 && dreamGuard(guard) {
+			return w.dreamGuardRisk(e, guard) == ""
+		}
+	}
+	return false
 }

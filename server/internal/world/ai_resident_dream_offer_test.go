@@ -113,6 +113,47 @@ func TestDreamResidentOffer(t *testing.T) {
 						t.Errorf("no autonomous dispatch: %s at %d script score %.2f", r.intent.Goal, e.floor, score)
 						return
 					}
+					if stage == 1 {
+						// Close after dispatch and force a fresh guard check on reopening.
+						run := r.sharedAssist
+						closed, open := 2100, 4000
+						if tc.to == 42 {
+							closed, open = saDay+1200, saDay+2100
+						}
+						*now = time.Unix(saEra+int64(closed), 0)
+						for i := 0; i < 300 && r.sharedAssist != nil; i++ {
+							tick()
+						}
+						if r.sharedAssistHandback.gate != run || e.floor != 400 {
+							t.Error("did not park selected walk")
+							return
+						}
+						*now = time.Unix(saEra+int64(open), 0)
+						hp := e.char.HP
+						e.char.HP = 1
+						if w.stepResidentSharedAssist(e) {
+							t.Error("resumed injured")
+							return
+						}
+						e.char.HP = hp
+						r.dreamGuard = dreamGuardLoss{build: w.residentTrainingLoadout(e), losses: 2}
+						if w.stepResidentSharedAssist(e) {
+							t.Error("resumed with failed build")
+							return
+						}
+						r.dreamGuard = dreamGuardLoss{}
+						e.char.NowEvents = "34"
+						if w.stepResidentSharedAssist(e) {
+							t.Error("stale delivery resumed")
+							return
+						}
+						e.char.NowEvents = "33"
+						tick()
+						if r.sharedAssist != run {
+							t.Error("ready resident did not resume")
+							return
+						}
+					}
 					for i := 0; i < 400 && r.sharedAssist != nil; i++ {
 						tick()
 					}
