@@ -365,7 +365,8 @@ func (w *World) tickWars() {
 
 func (w *World) resetWar(x *fmWar) {
 	id := x.ID
-	*x = fmWar{ID: id, Manor: x.Manor, Flag: warNone}
+	// A later reservation for the same arena and hour must have a new identity.
+	w.fam.wars[id] = &fmWar{ID: id, Manor: x.Manor, Flag: warNone}
 	delete(w.fam.warHome, id)
 	w.saveWars()
 }
@@ -563,6 +564,7 @@ func (w *World) manorSmanReply(p, n *entity, win *npcWindow, button int, sel str
 
 // An unfinished selection belongs to the reader, never to the shared arena.
 type warBooking struct {
+	slot         *fmWar
 	owner, guest *family // Family IDs can be reused after dismissal.
 	offset       int
 	seen         fmWar
@@ -661,7 +663,7 @@ func (w *World) schedulemanTalk(p, n *entity) {
 	// SELECT numbers only the rows following the header. Status is read-only.
 	header := sb.String()
 	w.sendWindow(p, n, "select", BtnCancel, schedMainSeq, fmt.Sprintf("%d\n%s%s", strings.Count(header, "\n"), header, opts[0]))
-	p.window.booking = &warBooking{owner: fm, seen: *x}
+	p.window.booking = &warBooking{owner: fm, seen: *x, slot: x}
 }
 
 func (w *World) schedulemanReply(p, n *entity, win *npcWindow, button int, sel string) {
@@ -673,7 +675,7 @@ func (w *World) schedulemanReply(p, n *entity, win *npcWindow, button int, sel s
 	if fm == nil || m.Duty != fmDutyLeader || !fm.Setup || draft == nil || draft.owner != fm || p.busy() || chebyshev(p, n) > 2 {
 		return
 	}
-	if draft.seen != *x || (!draft.deadline.IsZero() && !w.now().Before(draft.deadline)) || (x.Flag == warChallenge && x.challengeExpired(w.now())) {
+	if draft.slot != x || draft.seen != *x || (!draft.deadline.IsZero() && !w.now().Before(draft.deadline)) || (x.Flag == warChallenge && x.challengeExpired(w.now())) {
 		w.sendWindow(p, n, "message", BtnOK, 0, "预约已过期或有变动，请重新查询。")
 		return
 	}
@@ -814,7 +816,7 @@ func (w *World) fmWarpManTalk(p, n *entity) {
 			w.sendWindow(p, n, "message", BtnOK, 0, msg("PartyMsg"))
 		default:
 			w.sendWindow(p, n, "message", BtnYes|BtnNo, fmWarpEnterSeq, msg("FreeMsg", x.GuestName, x.HostName, now.Hour(), now.Minute()))
-			p.window.invite = &warInvite{w.fam.list[p.fm.Index], x.ID, x.At}
+			p.window.invite = &warInvite{w.fam.list[p.fm.Index], x, x.At}
 		}
 	case x.Flag == warFighting:
 		w.sendWindow(p, n, "message", BtnOK, 0, msg("BusyMsg", x.HostName, a, x.GuestName, b, now.Hour(), now.Minute()))
@@ -834,7 +836,7 @@ func (w *World) fmWarpManReply(p, n *entity, win *npcWindow, button int) {
 	defer w.famLock()()
 	x := w.warOf(npcArgNum(n.npc.Arg, "ID"))
 	place := w.warPlaces()[x.ID]
-	if place == nil || x.Flag != warPrepare || !w.validWarInvite(p, win.invite) || win.invite.arena != x.ID {
+	if place == nil || x.Flag != warPrepare || !w.validWarInvite(p, win.invite) || win.invite.war.ID != x.ID {
 		return
 	}
 	side := -1
@@ -942,14 +944,14 @@ func (w *World) fmPkCallManReply(p, n *entity, win *npcWindow, button int, sel s
 					w.sendWindow(p, n, "message", BtnOK, 0, "请在对战前一小时再来召唤族员吧!")
 				default:
 					w.sendWindow(p, n, "message", BtnYes|BtnNo, callAskSeq, text("CallMsg", fm.Name))
-					p.window.invite = &warInvite{fm, x.ID, x.At}
+					p.window.invite = &warInvite{fm, x, x.At}
 				}
 			}
 		case 2:
 			w.sendWindow(p, n, "message", BtnYes|BtnNo, callLeaveSeq, text("LeavepkMsg"))
 		}
 	case callAskSeq:
-		if button&BtnYes == 0 {
+		if button != BtnYes || p.busy() || chebyshev(p, n) > 2 {
 			return
 		}
 		defer w.famLock()()
@@ -965,7 +967,7 @@ func (w *World) fmPkCallManReply(p, n *entity, win *npcWindow, button int, sel s
 				continue
 			}
 			if other := w.fam.online[mb.ID]; other != nil && other != w {
-				w.fam.say(mb.ID, w.warLineHint(win.invite.arena), colorYellow)
+				w.fam.say(mb.ID, w.warLineHint(win.invite.war.ID), colorYellow)
 				continue
 			}
 			w.fam.tell(mb.ID, func(w2 *World, e *entity) {
@@ -994,19 +996,19 @@ func (w *World) fmPkCallManReply(p, n *entity, win *npcWindow, button int, sel s
 
 type warInvite struct {
 	family *family
-	arena  int
+	war    *fmWar
 	at     int64
 }
 
 // Recheck the same booking and formal membership when prompting and on reply.
 // A pending summon must not move a player after a cancellation or family change.
 func (w *World) validWarInvite(e *entity, invite *warInvite) bool {
-	if invite == nil {
+	if invite == nil || invite.war == nil {
 		return false
 	}
 	fm, _, m := w.fmOf(e)
-	x := w.fam.wars[invite.arena]
-	return fm != nil && fm == invite.family && m.formal() && x != nil && x.At == invite.at && (x.Host == fm.ID || x.Guest == fm.ID) && x.Flag >= warScheduled && x.Flag <= warPrepare && w.handlesWar(x.ID)
+	x := w.fam.wars[invite.war.ID]
+	return fm != nil && fm == invite.family && m.formal() && x == invite.war && x.At == invite.at && (x.Host == fm.ID || x.Guest == fm.ID) && x.Flag >= warScheduled && x.Flag <= warPrepare && w.handlesWar(x.ID)
 }
 
 // warComeReply：被召唤的人按了"是"（npc 0 的窗口）。

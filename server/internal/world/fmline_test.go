@@ -62,20 +62,30 @@ func TestFamilyWarLine(t *testing.T) {
 		win := transWin(t, ca, "族长你好")
 		home.NpcWindowReply(a, call.id, win.Seq, BtnYes, "")
 		other.Do(func() {})
-		if !strings.Contains(fmtMsgs(cd.take()), home.Name) {
+		msgs := cd.take()
+		if _, ok := find[*proto.NpcWindow](msgs); ok {
+			t.Error("cross-line summon")
+		}
+		if !strings.Contains(fmtMsgs(msgs), home.Name) {
 			t.Error("missing direction to host line")
 		}
 		transWin(t, cc, "家族已经")
 	}
 	summon()
-	home.Do(func() { defer home.famLock()(); home.warOf(15).Flag = warNone })
+	// Cancel and rebook the same time and teams before accepting the old prompt.
+	home.Do(func() {
+		defer home.famLock()()
+		previous := home.warOf(15)
+		identical := *previous
+		home.resetWar(previous)
+		*home.warOf(15) = identical
+	})
 	home.NpcWindowReply(int(c.ID), 0, callComeSeq, BtnYes, "")
 	home.Do(func() {
 		if home.players[int(c.ID)].floor == 141 {
 			t.Error("stale summon succeeded")
 		}
-		defer home.famLock()()
-		home.warOf(15).Flag = warScheduled
+
 	})
 	summon()
 	home.NpcWindowReply(int(c.ID), 0, callComeSeq, BtnYes, "")
@@ -105,8 +115,9 @@ func TestFamilyWarLine(t *testing.T) {
 		t.Error("wrong line offered entry")
 	}
 	other.Do(func() {
+		defer other.famLock()()
 		p := other.players[b]
-		p.window = &npcWindow{npc: guide.id, seq: fmWarpEnterSeq, kind: "message", buttons: BtnYesNo, invite: &warInvite{other.fam.list[2], 15, at.Unix()}}
+		p.window = &npcWindow{npc: guide.id, seq: fmWarpEnterSeq, kind: "message", buttons: BtnYesNo, invite: &warInvite{other.fam.list[2], other.warOf(15), at.Unix()}}
 	})
 	other.NpcWindowReply(b, guide.id, fmWarpEnterSeq, BtnYes, "")
 	other.Do(func() {
