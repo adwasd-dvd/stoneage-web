@@ -45,6 +45,7 @@ func main() {
 	reportDir := flag.String("report", "", "write validation.csv and summary.md here")
 	library := flag.String("library", "", "write the pilot programs as a native script library")
 	pilotList := flag.String("pilot", "", "file listing pack-relative paths or IDs to publish (one per line); empty selects automatically")
+	allCandidates := flag.Bool("all-candidates", false, "check every ok/fixable source independently; requires -report and -library")
 	pilotMax := flag.Int("pilot-max", 30, "maximum number of pilot programs")
 	oldIndex := flag.String("old-index", "", "first pack index (脚本索引.json) for overlap reporting")
 	oldRoutes := flag.String("old-routes", "", "first pack route hints (旧路线线索.json) for overlap reporting")
@@ -55,6 +56,9 @@ func main() {
 	batch := flag.String("batch", "", "reviewed shared-route library for assembly")
 	replayPath := flag.String("replay", "", "isolated pilot replay results (JSON lines); passing programs get a pending contract")
 	flag.Parse()
+	if *allCandidates && (*assemble || *oldPilot != "" || *pilotList != "" || *replayPath != "" || *reportDir == "" || *library == "") {
+		log.Fatal("-all-candidates 需要 -report 和 -library，不能指定试点、回放或合成模式")
+	}
 	if *assemble {
 		if err := assembleLibrary(*library, *oldLibrary, *existingPilot, *batch); err != nil {
 			log.Fatal(err)
@@ -83,6 +87,12 @@ func main() {
 		if err := markOverlap(entries, *oldIndex, *oldRoutes); err != nil {
 			log.Fatal(err)
 		}
+	}
+	if *allCandidates {
+		if err := exportCandidates(entries, *commandsPath, *library, *reportDir, g); err != nil {
+			log.Fatal(err)
+		}
+		return
 	}
 	var pilot []*entry
 	if *pilotList != "" {
@@ -378,21 +388,34 @@ var pilotQuota = []struct {
 	n   int
 }{{"练级", 8}, {"交通", 10}, {"抓宠", 4}, {"宠物培养", 2}, {"转生", 3}, {"任务", 3}}
 
-func pilotReady(e *entry) bool {
+func pilotReady(e *entry) bool { return pilotBlock(e) == "" }
+
+func pilotBlock(e *entry) string {
 	if e.DuplicateOf != "" || e.Report == nil || e.Program == nil {
-		return false
+		return "missing_or_duplicate"
 	}
 	r := e.Report
-	s := r.status()
-	if s != "ok" && s != "fixable" || r.Unexplained > 0 || r.DialogUnverified > 0 || len(r.Floors) == 0 {
-		return false
+	if s := r.status(); s != "ok" && s != "fixable" {
+		return s
+	}
+	if r.Unexplained > 0 {
+		return "unexplained_transition"
+	}
+	if r.DialogUnverified > 0 {
+		return "unverified_dialog"
+	}
+	if len(r.Floors) == 0 {
+		return "no_floor"
 	}
 	for _, w := range r.Warnings {
 		if w.Kind != "repair" {
-			return false
+			return "warning:" + w.Kind
 		}
 	}
-	return r.Warps+r.Coords > 0 && entryPoint(e) != nil
+	if r.Warps+r.Coords == 0 || entryPoint(e) == nil {
+		return "no_entry"
+	}
+	return ""
 }
 
 func selectPilot(entries []*entry, limit int) []*entry {

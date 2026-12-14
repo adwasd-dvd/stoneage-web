@@ -36,3 +36,36 @@ go run ./tools/script2import -assemble \
 ```
 
 合成文件经 `activities.LoadScripts` 校验，可供已有的 `STONEAGE_AI_NATIVE_RESIDENT_SCRIPTS` 入口加载。用 `STONEAGE_ASSA_TEST_LIBRARY` 指向生成的旧库，`STONEAGE_TEST_DATA` 指向原版数据，再运行 `go test ./internal/world -run 'TestSharedImportRoutesComplete|TestImportedScriptEntryCoverage' -count=1 -v`。完整套件还使用 `STONEAGE_FISHING_AREA_TEST_DATA`。
+
+## 批量检查脚本2（#761）
+
+从 `server` 目录运行。输出目录应与线上库、原始脚本分开。每轮使用独立目录，便于比较相同 ID 的结果。
+
+```sh
+mkdir -p "$SCRIPT2_REPORT"
+go run ./tools/script2import -all-candidates \
+  -src "$SCRIPT2_SOURCE" -data "$GAMEDATA" -fishing-data "$FISHING_DATA" \
+  -report "$SCRIPT2_REPORT" -library "$SCRIPT2_REPORT/batch.json"
+```
+
+`validation.csv` 保留所有源文件及校验细节。`batch.csv` 仅对 `ok` 和 `fixable` 逐个源 ID 记一行，不受试点配额或 `-pilot-max` 限制。片段不单独计数。`status` 是原始分类，`repairs` 是已执行的修正次数，`result` 有三种取值。
+
+- `blocked` 表示试点入口检查未通过。`reason` 给出首个阻塞条件。换图原因不明、对话未验证、缺地图或入口、未处理的告警都阻止导出。暂停和购买仍需人工核对，具体行号见 `validation.csv` 的 `warnings` 列。
+- `compile_error` 表示该程序或其片段未能单独转译并通过原生加载校验，其他程序继续检查。
+- `native` 表示该程序及其片段可独立转译和加载。仅在整库再次通过 `activities.LoadScripts` 后替换目标库文件。命令失败时应保留之前的库，不能将其当作本轮产物。
+
+批量模式只生成隔离验证输入，不自动注册或发布。按 ID 分别核验真人面板和居民执行情况。路线到站只能证明到达，抓宠、交付和练级等目标需要各自的结果证据。
+
+### 在隔离世界按源 ID 验证
+
+在完整检出目录的 server 下运行以下命令。使用全新输出路径，测试跳过、执行报错、数据缺行或 ID 重复时不可将本批判定为通过。
+
+```sh
+export STONEAGE_BATCH_LIBRARY="$SCRIPT2_REPORT/batch.json"
+export STONEAGE_BATCH_RESULTS="$SCRIPT2_REPORT/results.jsonl"
+go test ./internal/world -count=1 -run '^TestScriptBatch$' -timeout 25m &&
+python3 tools/script2import/batch_report.py "$SCRIPT2_REPORT/batch.csv" \
+  "$STONEAGE_BATCH_RESULTS" "$SCRIPT2_REPORT/routes.csv"
+```
+
+每个主程序使用独立 SQLite 世界，实际加载候选库。合成角色等级 30，空包、无随机遇敌，从入口或两格内可走位置出发。按面板控制消息和居民显式分派分别执行。模拟时钟每轮各推进 500 和 200 毫秒，补移动令牌，最多 4000 轮。居民最多允许 3 次原步恢复。自动试跑资格独立核对，未验证居民自主选择。双方均结束、到达相同编译终点且起终点不同、石币与物品数量无净变化才计双端到站。任务、抓宠、练级与材料产出需另外验收。逐条结果只在本地使用。
