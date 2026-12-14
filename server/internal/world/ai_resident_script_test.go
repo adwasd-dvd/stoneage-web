@@ -606,12 +606,30 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 	if catalog == "" {
 		t.Skip("requires the generated script catalog")
 	}
-	w, db, game := setup(t)
+	// Drive all three worlds manually. A running first world can tick after
+	// Flush and overwrite the next world's save of the same resident.
+	game := testWorldGame(t)
+	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "capture.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	newWorld := func() *World {
+		next := New(game, db, slog.Default(), 1)
+		t.Cleanup(func() {
+			if !next.Flush(8 * time.Second) {
+				t.Error("gold capture save did not flush")
+			}
+			close(next.saves)
+		})
+		return next
+	}
+	w := newWorld()
 	counterDir := -1
 	var counterTime time.Time
 	var patrolFloor int
 	var patrolPoint activities.Point
-	w.Do(func() {
+	w.safe(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
 			return
@@ -1058,6 +1076,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		checkGoldCaptureCredit(t, e, 1)
 		w.saveAIActor(e)
 	})
+	w.drain()
 	if n := w.Panics(); n != 0 {
 		t.Fatalf("world panics: %d", n)
 	}
@@ -1073,14 +1092,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 	}
 	reload := func() (*World, *entity) {
 		t.Helper()
-		next := New(game, db, slog.Default(), 1)
-		t.Cleanup(func() {
-			// Placing the restored actor queues a save even on the final read.
-			if !next.Flush(8 * time.Second) {
-				t.Error("gold capture placement save did not flush")
-			}
-			close(next.saves)
-		})
+		next := newWorld()
 		if err := next.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Fatal(err)
 		}
