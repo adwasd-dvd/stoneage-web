@@ -184,6 +184,9 @@ func TestGroundCheckedItemDrop(t *testing.T) {
 		if w.players[a].inv[slot] != nil {
 			t.Error("remaining unit refused")
 		}
+		if c := w.players[a].dropCounts; len(c) <= slot || c[slot] != 2 {
+			t.Errorf("expected only two accepted drops, got %v", c)
+		}
 	})
 	if w.Panics() != 0 {
 		t.Error("world panic")

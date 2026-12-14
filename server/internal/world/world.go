@@ -114,6 +114,7 @@ type entity struct {
 	windowSeen  *npcWindow         // windowFrom 对应的窗口
 	residentNPC *residentNPCResult // Set only while a resident invokes a native NPC action.
 	inv         *inventory         // 道具与装备
+	dropCounts  []int              // Session-only receipts for confirmed panel drops, by inventory slot.
 	pets        *petBag            // 宠物栏（pet.go）
 	magic       *battle.MagicSkill // 魔法熟练度与抗魔（characters.magic）
 	noenemy     int                // 驱魔（ITEM_useNoenemy）：剩下的分钟数，> 0 不遇敌（原版记在连线上，不存档）

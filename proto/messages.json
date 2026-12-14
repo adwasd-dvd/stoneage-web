@@ -203,6 +203,6 @@
     "BattleEnd": [["result", "string"], ["exp", "int"], ["levelUp", "int"], ["level", "int"], ["items", "string[]"],
       ["pets", "PetResult[]"], ["seq", "int"]],
     "Pets": [["battle", "int"], ["ride", "int"], ["pets", "PetInfo[]"]],
-    "Inventory": [["gold", "int"], ["items", "InvItem[]"]]
+    "Inventory": [["gold", "int"], ["items", "InvItem[]"], ["dropCounts", "int[]?"]]
   }
 }

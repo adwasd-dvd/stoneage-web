@@ -884,7 +884,7 @@ function dropHarness(items, t) {
   const field = { floor: 1, self: { x: 10, y: 10, moving: () => false }, target: null, actors,
     plainWalkable: () => true, canEnter: () => true };
   const state = { field, battle: null, blocked: false, status: { hp: 100, maxHp: 100 }, slots: true };
-  const inventory = { gold: 0, items };
+  const inventory = { gold: 0, items, dropCounts: [] };
   const sent = [];
   const prompts = [];
   let approve = true;
@@ -907,6 +907,7 @@ function dropHarness(items, t) {
       const item = inventory.items.find((it) => it.slot === slot);
       if (!item) continue;
       if ((item.pile || 1) > 1) item.pile--; else inventory.items.splice(inventory.items.indexOf(item), 1);
+      inventory.dropCounts[slot] = (inventory.dropCounts[slot] ?? 0) + 1;
       putGround(...tile);
     }
   };
@@ -1741,7 +1742,7 @@ test("same template replacement and stale use target cannot act on a different i
 test("a moved stack cannot finish a route drop", t => {
   const route = "dropitem 肉\nend";
   assert.notEqual(routeFingerprint(parseRoute(route)), routeFingerprint(parseRoute("dropitem 花\nend")));
-  for (const full of [true, false]) {
+  for (const [full, destination] of [[true, 11], [false, 11], [false, 3]]) {
     const item = { slot: 10, id: 1, name: "肉", pile: 2 };
     const h = dropHarness([item], t);
     h.field.canEnter = () => !full;
@@ -1749,7 +1750,7 @@ test("a moved stack cannot finish a route drop", t => {
     h.assist.tick(10);
     const queue = h.assist.drops;
     assert.equal(h.sent.length, full ? 0 : 2);
-    h.assist.host.details().inventory.items[0].slot = 11;
+    h.assist.host.details().inventory.items[0].slot = destination;
     h.assist.tick(1400);
     assert.equal(queue.outcome, "stopped");
     assert.equal(h.assist.run, null);

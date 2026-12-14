@@ -1868,7 +1868,9 @@ export class FieldAssist {
   // the character's position to change and continues until done.
   dropItems(slots, { confirm: ask = true, now = performance.now() } = {}) {
     if (this.drops && this.run?.dropQueue === this.drops) return false;
-    const inventory = this.host.details?.().inventory?.items ?? [];
+    const bag = this.host.details?.().inventory;
+    const inventory = bag?.items ?? [];
+    const receipt = slot => bag?.dropCounts?.[slot] ?? 0;
     const picked = [...new Set(slots)].map((slot) => inventory.find((item) => item.slot === slot)).filter(Boolean);
     if (!picked.length) return false;
     const total = picked.reduce((sum, item) => sum + (item.pile || 1), 0);
@@ -1886,17 +1888,17 @@ export class FieldAssist {
         const pile = item.pile || 1;
         const entry = this.drops.entries.find((it) => it.slot === item.slot);
         if (!entry) {
-          this.drops.entries.push({ slot: item.slot, id: item.id, name: item.name, snapshot: dropIdentity(item), guard: item.guard, left: pile });
+          this.drops.entries.push({ slot: item.slot, id: item.id, name: item.name, snapshot: dropIdentity(item), guard: item.guard, accepted: receipt(item.slot), left: pile });
           this.drops.total += pile;
           continue;
         }
         this.drops.total += Math.max(0, pile - (entry.id === item.id ? entry.left ?? 0 : 0));
-        Object.assign(entry, { minimum: pile, id: item.id, name: item.name, snapshot: dropIdentity(item), guard: item.guard, left: pile });
+        Object.assign(entry, { minimum: pile, id: item.id, name: item.name, snapshot: dropIdentity(item), guard: item.guard, accepted: receipt(item.slot), left: pile });
       }
       this.tickDrops(now);
       return true;
     }
-    this.drops = { entries: picked.map((item) => ({ slot: item.slot, id: item.id, name: item.name, snapshot: dropIdentity(item), guard: item.guard, left: item.pile || 1 })),
+    this.drops = { entries: picked.map((item) => ({ slot: item.slot, id: item.id, name: item.name, snapshot: dropIdentity(item), guard: item.guard, accepted: receipt(item.slot), left: item.pile || 1 })),
       total, done: 0, waitUntil: -Infinity, sent: 0, stalls: 0, note: "" };
     this.tickDrops(now);
     return true;
@@ -1927,7 +1929,8 @@ export class FieldAssist {
     const queue = this.drops;
     if (!queue) return;
     if (this.run?.dropQueue === queue && (this.run.paused || now >= this.run.deadline)) return;
-    const inventory = this.host.details?.().inventory?.items ?? [];
+    const bag = this.host.details?.().inventory;
+    const inventory = bag?.items ?? [];
     let left = 0;
     for (const entry of queue.entries) {
       const item = inventory.find((it) => it.slot === entry.slot && it.id === entry.id);
@@ -1937,7 +1940,11 @@ export class FieldAssist {
         return this.stopDrops("道具已变化，已停止丢弃");
       }
       const remaining = item ? item.pile || 1 : 0;
-      if (remaining < (entry.minimum ?? entry.left)) return this.stopDrops("道具数量已变化，已停止丢弃");
+      const accepted = bag?.dropCounts?.[entry.slot] ?? 0;
+      // Only the world loop can confirm a drop. Moving, equipping or using
+      // the item changes the pile without incrementing this slot's counter.
+      if (entry.left - remaining !== accepted - entry.accepted || remaining < (entry.minimum ?? entry.left)) return this.stopDrops("道具数量已变化，已停止丢弃");
+      entry.accepted = accepted;
       entry.left = remaining;
       left += entry.left;
     }

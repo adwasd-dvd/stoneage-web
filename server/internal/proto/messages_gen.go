@@ -1448,8 +1448,9 @@ type Pets struct {
 func (*Pets) MsgType() string { return "Pets" }
 
 type Inventory struct {
-	Gold  int       `json:"gold,omitempty"`
-	Items []InvItem `json:"items,omitempty"`
+	Gold       int       `json:"gold,omitempty"`
+	Items      []InvItem `json:"items,omitempty"`
+	DropCounts []int     `json:"dropCounts,omitempty"`
 }
 
 func (*Inventory) MsgType() string { return "Inventory" }

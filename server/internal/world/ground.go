@@ -132,12 +132,16 @@ func (w *World) CheckedItemDrop(charID, slot int, guard string, expected int) {
 					return
 				}
 			}
-			w.dropItem(e, slot)
+			w.dropWithReceipt(e, slot, guard != "")
 		}
 	})
 }
 
 func (w *World) dropItem(e *entity, slot int) {
+	w.dropWithReceipt(e, slot, false)
+}
+
+func (w *World) dropWithReceipt(e *entity, slot int, checked bool) {
 	if e.busy() || slot < 0 || slot >= data.ItemSlots || e.inv[slot] == nil {
 		return
 	}
@@ -147,6 +151,12 @@ func (w *World) dropItem(e *entity, slot int) {
 		return
 	}
 	take := func() *Item {
+		if checked {
+			if e.dropCounts == nil {
+				e.dropCounts = make([]int, data.ItemSlots)
+			}
+			e.dropCounts[slot]++
+		}
 		if it.count() > 1 {
 			it.Pile = it.count() - 1
 			one := *it

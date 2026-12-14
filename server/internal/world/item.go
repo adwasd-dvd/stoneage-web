@@ -335,7 +335,7 @@ func (w *World) weapon(e *entity) *data.ItemDef {
 }
 
 func (w *World) sendInventory(e *entity) {
-	msg := &proto.Inventory{Gold: e.char.Gold, Items: []proto.InvItem{}}
+	msg := &proto.Inventory{Gold: e.char.Gold, Items: []proto.InvItem{}, DropCounts: append([]int(nil), e.dropCounts...)}
 	for i, it := range e.inv {
 		if it == nil {
 			continue
