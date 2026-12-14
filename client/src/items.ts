@@ -192,7 +192,7 @@ export class ItemWindow {
    * 全体类的在地图上没有反应。目标栏 100 以上表示可以对倒下的人用（%100 才是种类）。
    */
   private useItem(it: InvItem) {
-    if (it.field === 1) return;
+    if (it.field === 1 || (this.host.trans() === 0 && this.host.level() < it.level)) return;
     if (it.image >= 25150 && it.image <= 25240) { this.useJigsaw(it); return; }
     const t = it.target % 100;
     if (t === 0) this.host.use(it.slot, 0);

@@ -220,6 +220,7 @@ export interface BattleHost {
   sendPet(skill: number, target: number): void; // 宠物的指令（lssproto_B "W|技能|目标"，-1 为什么也不做）
   pets(): S2CPets | null;
   inventory(): S2CInventory;
+  itemLevel(): number;
   chat(text: string, color: string): void;
   auto(): boolean; // 是否开着自动战斗
   aiSettings(): AiSettings; // 战斗设定（ai.ts）
@@ -1707,7 +1708,9 @@ export class BattleScreen {
     if (list.length === 0) ui.text(x + 20, y + 44, "本页没有可用的道具。", FONT.WHITE);
     list.forEach((it, i) => {
       const label = it.pile > 1 ? `${it.name} ×${it.pile}` : it.name;
-      if (ui.text(x + 20, y + 44 + i * 22, label, FONT.WHITE, `bitem-${it.slot}`)) {
+      const locked = it.level > this.host.itemLevel();
+      if (ui.text(x + 20, y + 44 + i * 22, label, locked ? FONT.RED : FONT.WHITE, `bitem-${it.slot}`)) {
+        if (locked) return;
         this.itemMenu = false; this.lastButton = "item";
         if (it.target % 100 === 0) this.submitItem(it.slot, this.me); // 只能对自己：直接送出
         else this.itemPick = it;

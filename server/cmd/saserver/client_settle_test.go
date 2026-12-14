@@ -95,7 +95,7 @@ func servedBattleClient(t *testing.T, dir string) (string, string) {
 		t.Fatal(err)
 	}
 	body := map[string]string{}
-	for _, name := range []string{"main", "menus", "field", "fieldpanel", "battle", "aismart", "assist", "battle_recovery", "profession_battle"} {
+	for _, name := range []string{"main", "menus", "items", "field", "fieldpanel", "battle", "aismart", "assist", "assist_help", "battle_recovery", "profession_battle"} {
 		res := httptest.NewRecorder()
 		handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/dist/"+name+".js", nil))
 		if res.Code != http.StatusOK {
@@ -111,7 +111,10 @@ func servedBattleClient(t *testing.T, dir string) (string, string) {
 
 func TestBattleItemPages(t *testing.T) {
 	forEachClientEntry(t, func(t *testing.T, node, dir string) {
-		served, _ := servedBattleClient(t, dir)
+		served, main := servedBattleClient(t, dir)
+		if strings.Count(main, "itemLevel: () => selfStatus?.trans ? Infinity : selfStatus?.level ?? 1,") != 1 {
+			t.Fatal("missing battle item status binding")
+		}
 		cmd := exec.Command(node, "client_compat/battle_items.mjs", filepath.Join(served, "battle.js"))
 		if output, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("battle item pages: %v\n%s", err, output)
