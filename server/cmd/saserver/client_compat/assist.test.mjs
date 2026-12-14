@@ -1032,3 +1032,28 @@ test("point protection is independent of encounter mode and releases on pause or
   assist.reportTask({ state: "running" });
   assert.equal(assist.protectsPoint(), false);
 });
+
+test("shipped field ignores click, hold and direction keys without dropping a script target", () => {
+  const main = readFileSync(join(modules, "main.js"), "utf8");
+  const start = main.indexOf("const protectPoint = assist.protectsPoint()");
+  const end = main.indexOf("assist.tick(now);", start);
+  assert.ok(start > 0 && end > start);
+  const frame = new Function("assist", "f", "mouse", "keyDir", "ui", "modal", "battle", "now", main.slice(start, end));
+  const { assist, field } = harness();
+  field.actorAt = () => null;
+  field.screenToGrid = () => [12, 15];
+  const screen = { moveTick: 0 };
+  const click = (mouse) => frame.call(screen, assist, field, { x: 11, y: 11, ...mouse }, () => 2,
+    { overUi: () => false }, null, null, 3000);
+  assist.reportTask({ state: "running", protectPoint: true });
+  field.target = [4, 9];
+  click({ clicked: true });
+  click({ down: true, downAt: 0 });
+  assert.deepEqual(field.target, [4, 9]);
+  assert.equal(field.wantDir, -1);
+  assert.equal(screen.moveMode, false);
+  assist.reportTask({ state: "paused" });
+  click({ clicked: true });
+  assert.deepEqual(field.target, [12, 15]);
+  assert.equal(field.wantDir, 2);
+});
