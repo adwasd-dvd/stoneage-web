@@ -101,7 +101,8 @@ func TestResidentShortOfGoldEarnsItInsteadOfWaiting(t *testing.T) {
 	w, _, game := setup(t)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
-			t.Fatal(err)
+			t.Error(err)
+			return
 		}
 		w.EnableAIResidentExpeditions()
 		w.RecordAIHistory = true
@@ -116,7 +117,8 @@ func TestResidentShortOfGoldEarnsItInsteadOfWaiting(t *testing.T) {
 				Requires: activities.ContractRequires{Items: []activities.ContractItem{want}}}}
 		remedies, blocked := w.residentScriptPreparation(e, program)
 		if len(remedies) != 0 || blocked == nil || blocked.Kind != shortfallGold {
-			t.Fatalf("no gold and nothing to sell: the gap is gold, remedies=%+v blocked=%+v", remedies, blocked)
+			t.Errorf("no gold and nothing to sell: the gap is gold, remedies=%+v blocked=%+v", remedies, blocked)
+			return
 		}
 		if p.resident.earnGoal != nil || historyHas(e, "攒钱目标", program.Title) {
 			t.Error("pricing an unselected script committed an earning goal")
@@ -124,6 +126,7 @@ func TestResidentShortOfGoldEarnsItInsteadOfWaiting(t *testing.T) {
 		e.char.HP, e.char.MP = w.maxHPMP(e)
 		at := activities.Point{e.x, e.y}
 		cheap := &activities.Script{ID: "cheap", Title: "免费任务", Category: "任务"}
+		w.aiActors.scriptStarts = make(map[int][]residentScriptEntry)
 		w.aiActors.scriptStarts[e.floor] = []residentScriptEntry{{program: program, anchor: at, trial: true}, {program: cheap, anchor: at, trial: true}}
 		if best, _ := w.residentScriptOffer(e, w.residentDecisionState(e)); best != cheap || p.resident.earnGoal != nil || historyHas(e, "攒钱目标", program.Title) {
 			t.Error("an unselected program must leave the cheaper winner and earning state alone")
@@ -166,11 +169,13 @@ func TestResidentShortOfGoldEarnsItInsteadOfWaiting(t *testing.T) {
 			e.inv[data.EquipSlots] = nil
 		}
 		if junk == nil {
-			t.Skip("no junk item a village shop buys in this data")
+			t.Error("no junk item a village shop buys in this data")
+			return
 		}
 		remedies, blocked = w.residentScriptPreparation(e, program)
 		if blocked != nil || len(remedies) != 1 || remedies[0].kind != remedySell || remedies[0].earn <= 0 {
-			t.Fatalf("the junk sale comes first: remedies=%+v blocked=%+v", remedies, blocked)
+			t.Errorf("the junk sale comes first: remedies=%+v blocked=%+v", remedies, blocked)
+			return
 		}
 		if !strings.Contains(remedies[0].describe(), "石币") {
 			t.Errorf("the sale names the gold it brings: %s", remedies[0].describe())
@@ -197,6 +202,9 @@ func TestResidentShortOfGoldEarnsItInsteadOfWaiting(t *testing.T) {
 			t.Error("the reached goal belongs in the history")
 		}
 	})
+	if w.Panics() != 0 {
+		t.Fatal("world recovered panic during script selection")
+	}
 }
 
 // #683: a human's gaps come from the same planner. Short of gold, the panel
