@@ -364,21 +364,47 @@ func TestMarefiaRewardOwnership(t *testing.T) {
 			transWin(t, cl, "和精灵王重聚")
 			w.Do(func() { w.players[id].pets.Pets[0] = nil })
 		}
-	}
-	for _, owner := range []int64{0, c.ID + 1} {
-		m := enemyPet(t, w, 1479, 79, owner)
-		w.Do(func() { w.players[id].pets.Pets[0] = m })
-		cl.take()
-		w.Talk(id, king.id)
-		if owner == 0 {
-			transWin(t, cl, "和精灵王重聚")
+
+		// Round-trip the NPC reward through the legacy pet bag before talking.
+		for _, owner := range []int64{0, c.ID + 1} {
 			w.Do(func() {
-				if parsePets(w.players[id].char.Pets).Pets[0].Owner != c.ID {
-					t.Error("legacy owner not serialized")
+				p := w.players[id]
+				w.exGetPet(p, tc.enemy, 0)
+				m := p.pets.Pets[0]
+				if m == nil || m.TempNo != tc.temp {
+					t.Errorf("missing reward %d", tc.temp)
+					return
 				}
+				m.Level, m.Owner = 79, owner
+				p.char.Pets = p.pets.String()
+				p.pets = parsePets(p.char.Pets)
 			})
-		} else if msg, ok := find[*proto.ChatMsg](cl.take()); !ok || !strings.Contains(msg.Text, "并不是你的") || m.Owner != owner {
-			t.Error("foreign owner must be preserved and rejected")
+			if t.Failed() {
+				return
+			}
+			cl.take()
+			w.Talk(id, king.id)
+			want := owner
+			if owner == 0 {
+				transWin(t, cl, "和精灵王重聚")
+				want = c.ID
+			} else {
+				messages := cl.take()
+				msg, ok := find[*proto.ChatMsg](messages)
+				_, opened := find[*proto.NpcWindow](messages)
+				if !ok || !strings.Contains(msg.Text, "并不是你的") || opened {
+					t.Errorf("foreign pet %d must be rejected without opening the window", tc.temp)
+				}
+			}
+			w.Do(func() {
+				p := w.players[id]
+				for _, m := range []*Pet{p.pets.Pets[0], parsePets(p.char.Pets).Pets[0]} {
+					if m == nil || m.TempNo != tc.temp || m.Owner != want {
+						t.Errorf("pet %d with original owner %d: expected owner %d in memory and save", tc.temp, owner, want)
+					}
+				}
+				p.pets.Pets[0] = nil
+			})
 		}
 	}
 }
