@@ -7,6 +7,12 @@ import (
 )
 
 func TestResidentArrivalCombat(t *testing.T) {
+	t.Run("adult companion", func(t *testing.T) { testArrivalCombat(t, 2) })
+	t.Run("two babies", func(t *testing.T) { testArrivalCombat(t, 1) })
+}
+
+func testArrivalCombat(t *testing.T, companionLevel int) {
+	t.Helper()
 	w, _, game := setup(t)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -27,7 +33,7 @@ func TestResidentArrivalCombat(t *testing.T) {
 		baby := enemyFighter(w, game.Battle.Enemies[983], 1, battle.EnemySlot(0))
 		baby.HP = 1
 		run.arrival.pet = baby.Name
-		other := enemyFighter(w, game.Battle.Enemies[983], 2, battle.EnemySlot(1))
+		other := enemyFighter(w, game.Battle.Enemies[983], companionLevel, battle.EnemySlot(1))
 		area := game.Battle.AreaAt(e.floor, e.x, e.y)
 		if area == nil {
 			t.Error("missing wild area")
@@ -50,9 +56,16 @@ func TestResidentArrivalCombat(t *testing.T) {
 			}
 		}
 		check(battle.Attack)
-		if ft.cmd.Target != other.Slot {
-			t.Error("attacked the baby")
+		// Either baby may be kept, but never clear the only eligible one.
+		if companionLevel == 1 && ft.cmd.Target == baby.Slot {
+			baby, other = other, baby
+			baby.HP = 1
 		}
+		if ft.cmd.Target != other.Slot {
+			t.Errorf("unexpected clearing target %d", ft.cmd.Target)
+			return
+		}
+		other.Escaped = companionLevel == 1
 		baby.Escaped = true
 		check(battle.Escape)
 		baby.Escaped, other.Escaped = false, true
@@ -69,6 +82,9 @@ func TestResidentArrivalCombat(t *testing.T) {
 		run.patrolEncounter = area
 		before := e.pets.freeCount()
 		check(battle.Capture)
+		if ft.cmd.Target != baby.Slot {
+			t.Errorf("capture target %d, want survivor %d", ft.cmd.Target, baby.Slot)
+		}
 		for i := 0; i < 4 && e.fight != nil; i++ {
 			w.tryResolve(ft.room)
 			if e.fight != nil {
