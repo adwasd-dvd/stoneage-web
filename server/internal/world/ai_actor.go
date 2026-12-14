@@ -1153,13 +1153,14 @@ func (w *World) aiBattleCommands(e *entity) {
 	}
 	defend := p.owner != nil && p.tactic == "defend"
 	protectGoldBaby := false
-	// Below half health residentBabyTarget declines capture, but recovery
-	// must still protect the lone script target.
-	if adaptivePvE && target >= 0 && enemies == 1 && (baby == target || player.HP*2 < player.MaxHP && ft.room.npc == nil && ft.room.onEnd == nil && len(ft.room.members) == 1 && w.canCapture(e, ft.b.F[target])) {
-		run := p.resident.script
+	// Recovery can take priority even after mercy has put the lone baby
+	// within capture range. Protect it independently of that HP threshold.
+	if adaptivePvE && target >= 0 && enemies == 1 && ft.room.npc == nil &&
+		ft.room.onEnd == nil && len(ft.room.members) == 1 {
+		run, foe := p.resident.script, ft.b.F[target]
 		protectGoldBaby = run != nil && run.entryID == goldCaptureScriptID && run.catch &&
-			run.catchNames == ft.b.F[target].Name && run.catchLevel == ft.b.F[target].Level &&
-			run.catchHP > 0 && ft.b.F[target].HP > run.catchHP
+			run.catchNames == foe.Name && run.catchLevel == foe.Level && run.catchHP > 0 &&
+			foe.Seed != nil && foe.Seed.Capture
 	}
 	var plannedPetHeal, plannedMercy *battle.Command
 	if adaptivePvE && !canFinish && !petMayFall && player.HP*2 >= player.MaxHP && incoming*2 < player.HP {
@@ -1192,7 +1193,7 @@ func (w *World) aiBattleCommands(e *entity) {
 		} else if p.resident != nil {
 			if escapeTravel {
 				command = battle.Command{Kind: battle.Escape, Target: -1}
-			} else if protectGoldBaby && w.residentCaptureMercy(e, target) == nil {
+			} else if protectGoldBaby && ft.b.F[target].HP > p.resident.script.catchHP && w.residentCaptureMercy(e, target) == nil {
 				// Decide before recovery can leave either partner attacking the baby.
 				command = battle.Command{Kind: battle.Escape, Target: -1}
 			} else if plannedPetHeal != nil {
