@@ -19,7 +19,7 @@ func (w *World) residentBackupCaptureTarget(e *entity, player *battle.Fighter) i
 	slot, best := -1, 0.0
 	for _, foe := range ft.b.F {
 		if !foe.Alive() || !foe.Enemy() || foe.Seed == nil || !foe.Seed.Capture ||
-			foe.Level < max(15, e.char.Level/2) || foe.Level > e.char.Level || !w.canCapture(e, foe) {
+			foe.Level < residentBackupMinLevel(e.char.Level, threshold == 0) || foe.Level > e.char.Level || !w.canCapture(e, foe) {
 			continue
 		}
 		prospect := petFromFighter(foe, e.char.ID)
@@ -71,6 +71,15 @@ func residentPetImprovementThreshold(value int) int {
 	return value + max(25, value*15/100)
 }
 
+// A replacement has to clear the same half-level check after recruitment.
+// When a backup already exists, a strength upgrade keeps the old lower bound.
+func residentBackupMinLevel(owner int, replacing bool) int {
+	if replacing {
+		return max(15, (owner+1)/2)
+	}
+	return max(15, owner/2)
+}
+
 func (w *World) residentBackupProspectFits(e *entity, pet *Pet, threshold int) bool {
 	return w.petLoyalty(e, pet) >= residentSafeBattleLoyalty &&
 		(threshold == 0 || w.scoreResidentPetRole(e, pet, true) >= threshold)
@@ -102,7 +111,7 @@ func (w *World) residentAbuOffersUpgrade(e *entity, threshold int) bool {
 			}
 			level := (def.LvMin + def.LvMax) / 2
 			temp := bd.Temps[def.TempNo]
-			if temp == nil || level < max(15, e.char.Level/2) || level > e.char.Level {
+			if temp == nil || level < residentBackupMinLevel(e.char.Level, threshold == 0) || level > e.char.Level {
 				continue
 			}
 			foe := battle.NewEnemy(battle.EnemySpec{Enemy: def, Temp: temp, Level: level}, battle.EnemySlot(0), bd.Skills, rnd)

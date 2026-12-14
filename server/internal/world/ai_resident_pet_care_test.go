@@ -1047,3 +1047,55 @@ func TestResidentManualCaptureNamesTargetAndStartsOneTask(t *testing.T) {
 		})
 	}
 }
+
+func TestResidentAbuRecruitCoversMissingBackup(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 10006, 25, 50)
+		e.char.Level, e.char.Charm, e.char.HP = 56, 80, -1
+		e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 40, 62, 75, 95
+		e.pets = &petBag{Battle: -1, Ride: -1}
+		e.inv = &inventory{}
+		// A weaker active pet also enables the opportunistic capture path.
+		old := w.petFromEnemy(game.Battle.Enemies[270])
+		old.Owner, old.Level, old.VariableAI = e.char.ID, 15, 10000
+		old.HP = w.petMaxHP(old)
+		e.pets.Pets[1], e.pets.Battle = old, 1
+		foe := enemyFighter(w, game.Battle.Enemies[275], 28, battle.EnemySlot(0))
+		foe.HP = 12
+		w.startBattleWith(e, []*battle.Fighter{foe}, nil, nil)
+		ft := e.fight
+		if ft == nil || ft.pet != 1 {
+			t.Error("could not start Abu fight with the existing pet")
+			return
+		}
+		for _, tc := range []struct{ owner, level int }{{56, 28}, {57, 28}, {57, 29}, {58, 29}, {59, 29}, {59, 30}, {60, 30}} {
+			e.char.Level, foe.Level = tc.owner, tc.level
+			target := w.residentBackupCaptureTarget(e, ft.b.F[ft.slot])
+			prospect := petFromFighter(foe, e.char.ID)
+			e.pets.Pets[0] = prospect
+			covered := !w.residentNeedsReplacementPet(e)
+			e.pets.Pets[0] = nil
+			if covered != (tc.level*2 >= tc.owner) || (target == foe.Slot) != covered {
+				t.Errorf("owner %d target level %d: slot %d covers need %v", tc.owner, tc.level, target, covered)
+			}
+			ft.backupCaptureAttempts = 0
+			e.aiActor.resident.nextCapture = time.Time{}
+			cmd := w.residentCaptureCommand(e, ft.b.F[ft.slot])
+			if (cmd != nil && cmd.Kind == battle.Capture && cmd.Target == foe.Slot) != covered {
+				t.Errorf("owner %d target level %d: fallback capture %+v covers need %v", tc.owner, tc.level, cmd, covered)
+			}
+			if tc.level < residentBackupMinLevel(tc.owner, false) || !w.residentBackupProspectFits(e, prospect, 1) {
+				t.Errorf("level %d strength upgrade should remain eligible at owner level %d", tc.level, tc.owner)
+			}
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic in recruitment check")
+	}
+}
