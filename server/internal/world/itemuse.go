@@ -160,7 +160,7 @@ func (w *World) itemUse(e *entity, slot, target int) {
 // ITEM_AddPRSkillPoint credits the user, independent of toindex.
 func (w *World) useProfessionPoints(e *entity, slot int, arg string) {
 	points, err := strconv.Atoi(strings.TrimSpace(arg))
-	if e.char.Profession == 0 || err != nil || points <= 0 || e.char.ProfessionPoints > math.MaxInt-points {
+	if e.char.Profession == 0 || !e.eventDone(legacyProfessionSkillsEvent) || err != nil || points <= 0 || e.char.ProfessionPoints > math.MaxInt-points {
 		return
 	}
 	e.char.ProfessionPoints += points

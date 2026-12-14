@@ -324,10 +324,16 @@ func TestProfessionPointItem(t *testing.T) {
 		if e.inv[slot] == nil || e.char.ProfessionPoints != 0 {
 			t.Error("unemployed character spent the item or gained points")
 		}
-		e.char.Profession, e.char.ProfessionPoints = professionFighter, 2
+		e.char.Profession = professionFighter
+		w.useProfessionPoints(e, slot, def.Argument)
+		if e.inv[slot] == nil || e.char.ProfessionPoints != 0 {
+			t.Error("unmigrated profession must keep the item")
+		}
+		e.char.Profession = professionNone
+		w.joinProfession(e, professionFighter)
 		for _, arg := range []string{"", "5x", "0", "-1", "9223372036854775807"} {
 			w.useProfessionPoints(e, slot, arg)
-			if e.inv[slot] == nil || e.char.ProfessionPoints != 2 {
+			if e.inv[slot] == nil || e.char.ProfessionPoints != 1 {
 				t.Errorf("invalid argument %q changed state", arg)
 			}
 		}
@@ -343,7 +349,20 @@ func TestProfessionPointItem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved.ProfessionPoints != 7 || parseInventory(saved.Items)[slot] != nil {
+	if saved.ProfessionPoints != 6 || !hasFlag(saved.EndEvents, legacyProfessionSkillsEvent) || parseInventory(saved.Items)[slot] != nil {
 		t.Error("expected +5 and one item consumed after reload")
 	}
+	w.Leave(id, cl)
+	flushSaves(w)
+	saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(saved, &fakeClient{})
+	w.Do(func() {
+		e := w.players[id]
+		if e.char.ProfessionPoints != 6 || e.inv[slot] != nil {
+			t.Error("relogin lost points or restored item")
+		}
+	})
 }
