@@ -83,6 +83,18 @@ type family struct {
 	Memos      []string               `json:"memos,omitempty"`
 	Created    int64                  `json:"created"`
 	Members    [fmMaxMember]*fmMember `json:"members"`
+	offer      *leaderOffer           // 让位双方都在线时才有效，不存档
+}
+
+type leaderOffer struct {
+	leader, candidate int64
+	number            string
+}
+
+func (fm *family) cancelLeaderOffer(id int64) {
+	if o := fm.offer; o != nil && (o.leader == id || o.candidate == id) {
+		fm.offer = nil
+	}
 }
 
 func (f *family) leader() *fmMember { return f.Members[0] }
@@ -159,20 +171,20 @@ func (f *family) recount() {
 
 // Families 是所有线路共用的家族资料（原版 AC 的 family 与 fmpoint，以及 gmsv 的 familyMemberIndex）。
 type Families struct {
-	mu      sync.Mutex
-	db      store.Store
-	log     *slog.Logger
-	list    map[int]*family
-	byChar  map[int64]*family
-	manors  [len(manorTable)]manorState
-	fmsMemo []string         // 家族之间留言板
-	online  map[int64]*World // 在线的角色 → 所在的线路
-	worlds  []*World         // 共用这份家族资料的所有线路（星球频道等跨线路广播用）
-	change  map[int64]int64  // 族长让位：被问的人 → 族长（CHAR_WORKLEADERCHANGE）
-	saves   chan func()
-	ranking []*family      // 综合声望排行（按 total 由高到低），famRank 时重排
-	wars    map[int]*fmWar // 家族对战的排程（fmwar.go），kv "fmwars"
-	warHome map[int]*World // 哪条线路在管这场（不存档）
+	mu        sync.Mutex
+	db        store.Store
+	log       *slog.Logger
+	list      map[int]*family
+	byChar    map[int64]*family
+	manors    [len(manorTable)]manorState
+	fmsMemo   []string         // 家族之间留言板
+	online    map[int64]*World // 在线的角色 → 所在的线路
+	worlds    []*World         // 共用这份家族资料的所有线路（星球频道等跨线路广播用）
+	nextOffer uint32           // H5 以 Number 回传让位窗口的编号
+	saves     chan func()
+	ranking   []*family      // 综合声望排行（按 total 由高到低），famRank 时重排
+	wars      map[int]*fmWar // 家族对战的排程（fmwar.go），kv "fmwars"
+	warHome   map[int]*World // 哪条线路在管这场（不存档）
 }
 
 type manorState struct {
@@ -183,7 +195,7 @@ type manorState struct {
 // NewFamilies 读出全部家族（开机时 AC 读 data/family）。
 func NewFamilies(db store.Store, log *slog.Logger) *Families {
 	f := &Families{db: db, log: log, list: map[int]*family{}, byChar: map[int64]*family{},
-		online: map[int64]*World{}, change: map[int64]int64{}, saves: make(chan func(), 4096)}
+		online: map[int64]*World{}, saves: make(chan func(), 4096)}
 	go func() {
 		for s := range f.saves {
 			s()
@@ -561,8 +573,8 @@ func (w *World) famLogout(e *entity) {
 	if f.online[e.char.ID] == w {
 		delete(f.online, e.char.ID)
 	}
-	delete(f.change, e.char.ID)
 	if fm, _, m := w.fmOf(e); fm != nil {
+		fm.cancelLeaderOffer(e.char.ID)
 		m.Level, m.Fame, m.Momentum = e.char.Level, e.char.Fame, e.fmc.Momentum
 		f.save(fm)
 	}
