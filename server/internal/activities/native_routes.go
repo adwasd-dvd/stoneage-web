@@ -41,8 +41,13 @@ type RouteDestination struct {
 	At               Point
 }
 
+type EquippedItemCheck struct {
+	Slots, Operator, Name string
+}
+
 type NativeRouteStep struct {
-	ProtectPoint            bool `json:",omitempty"`
+	SkipPauseIfEquipped     *EquippedItemCheck `json:",omitempty"`
+	ProtectPoint            bool               `json:",omitempty"`
 	Floor, To, Radius, Item int
 	At                      Point
 	Action, Note            string
