@@ -1,8 +1,10 @@
 import signal
 from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock
+import subprocess
 
-from paired_exit import check_arm_exits
+from paired_exit import check_arm_exits, monitor_pair
 
 
 class PairedExitTest(unittest.TestCase):
@@ -24,3 +26,50 @@ class PairedExitTest(unittest.TestCase):
                         interrupted.remove(arm)
                     with self.assertRaisesRegex(SystemExit, f"{arm} exited rc={rc}"):
                         check_arm_exits(procs, interrupted)
+
+
+class MonitorPairTest(unittest.TestCase):
+    def setUp(self):
+        self.servers = {arm: Mock(returncode=0) for arm in ("a", "b")}
+        for proc in self.servers.values():
+            proc.poll.return_value = None
+        self.helpers = {"model": Mock()}
+        self.monitor = monitor_pair(self.servers, self.helpers, Mock())
+
+    def assert_reaped(self):
+        self.servers["b"].send_signal.assert_called_once_with(signal.SIGINT)
+        self.helpers["model"].terminate.assert_called_once()
+        for proc in [*self.servers.values(), *self.helpers.values()]:
+            proc.wait.assert_called_with(timeout=90)
+
+    def test_clean(self):
+        with self.monitor:
+            pass
+        self.assert_reaped()
+
+    def test_signal_failure(self):
+        self.servers["a"].send_signal.side_effect = OSError("signal failed")
+        with self.assertRaisesRegex(SystemExit, "signal failed"):
+            with self.monitor:
+                pass
+        self.assert_reaped()
+
+    def test_monitor_failure_remains_primary(self):
+        self.servers["a"].poll.side_effect = OSError("poll failed")
+        original = SystemExit(17)
+        with self.assertRaises(SystemExit) as caught:
+            with self.monitor:
+                raise original
+        self.assertIs(caught.exception, original)
+        self.assertIn("poll failed", original.__notes__[0])
+        self.assert_reaped()
+
+    def test_timeout(self):
+        first = self.servers["a"]
+        first.wait.side_effect = [subprocess.TimeoutExpired("a", 90), 0]
+        with self.assertRaisesRegex(SystemExit, "shutdown timed out"):
+            with self.monitor:
+                pass
+        first.kill.assert_called_once()
+        self.assertEqual(first.wait.call_count, 2)
+        self.assert_reaped()

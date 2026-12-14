@@ -69,17 +69,21 @@ at that poll already raises SystemExit. An exit during the last sample
 can escape that check. The cleanup loop logs wait results and continues
 to final snapshots even after a kill on timeout.
 
-Stage paired_exit.py beside tools/run.py and import check_arm_exits from
-paired_exit. Initialize interrupted = set() before the monitoring try.
-Inside finally, add interrupted.add(arm) immediately after each successful
-send_signal(2). Keep both wait loops. Insert this call **after** finally,
-before writing final snapshots or logging completion.
+Stage paired_exit.py beside tools/run.py (Python 3.11+). Replace the monitoring
+try and its entire cleanup finally block with the following. Keep final
+snapshots and completion logging outside the block.
 
 ```python
-check_arm_exits(procs, interrupted)
+from paired_exit import monitor_pair
+
+with monitor_pair(procs, fakes, log):
+    ...  # existing monitoring body
 ```
 
-This preserves the original exception on a monitoring failure. Only a
+Cleanup attempts each server and model helper even after an operation fails.
+Each wait is bounded to 90 seconds, including after a kill attempt. Check for
+surviving processes if cleanup fails. A monitoring exception remains primary
+and carries cleanup failures as an exception note. Only a
 requested shutdown may return zero or negative SIGINT. A child already
 dead at cleanup fails even with status zero. A process can still exit
 between poll and signal delivery, so a clean return in that interval
