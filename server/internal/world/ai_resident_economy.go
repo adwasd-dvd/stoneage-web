@@ -570,7 +570,7 @@ func (w *World) residentCaptureCommand(e *entity, player *battle.Fighter) *battl
 		return &battle.Command{Kind: battle.Capture, Target: target}
 	}
 	if replacing && e.pets.freeCount() == 1 && w.now().Before(r.nextBackupStorage) &&
-		(enemy.Level < max(15, e.char.Level/2) || enemy.Level > e.char.Level) {
+		(enemy.Level < residentBackupMinLevel(e.char.Level, true) || enemy.Level > e.char.Level) {
 		return nil
 	}
 	if w.residentBabyTarget(e, player) == target {
@@ -580,7 +580,12 @@ func (w *World) residentCaptureCommand(e *entity, player *battle.Fighter) *battl
 		ft.babyCaptureAttempts++
 		return &battle.Command{Kind: battle.Capture, Target: target}
 	}
-	if replacing && e.char.Charm >= residentBackupCaptureMinCharm && enemy.Level >= max(15, e.char.Level/2) &&
+	// Do not fill the Abu backup slot with an underlevel adult through
+	// the generic interest fallback. Directed captures were handled above.
+	if replacing && e.floor == 10006 && enemy.Level > 5 && enemy.Level < residentBackupMinLevel(e.char.Level, true) {
+		return nil
+	}
+	if replacing && e.char.Charm >= residentBackupCaptureMinCharm && enemy.Level >= residentBackupMinLevel(e.char.Level, true) &&
 		enemy.Level <= e.char.Level && ft.backupCaptureAttempts < 3 &&
 		battle.CaptureRate(player, enemy) >= 25 && !w.now().Before(r.nextCapture) {
 		ft.backupCaptureAttempts++

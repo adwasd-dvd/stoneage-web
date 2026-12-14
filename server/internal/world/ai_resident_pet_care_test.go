@@ -1079,7 +1079,13 @@ func TestResidentAbuRecruitCoversMissingBackup(t *testing.T) {
 			if covered != (tc.level*2 >= tc.owner) || (target == foe.Slot) != covered {
 				t.Errorf("owner %d target level %d: slot %d covers need %v", tc.owner, tc.level, target, covered)
 			}
-			if !w.residentBackupProspectFits(e, prospect, 1) {
+			ft.backupCaptureAttempts = 0
+			p.resident.nextCapture = time.Time{}
+			cmd := w.residentCaptureCommand(e, ft.b.F[ft.slot])
+			if (cmd != nil && cmd.Kind == battle.Capture && cmd.Target == foe.Slot) != covered {
+				t.Errorf("owner %d target level %d: fallback capture %+v covers need %v", tc.owner, tc.level, cmd, covered)
+			}
+			if tc.level < residentBackupMinLevel(tc.owner, false) || !w.residentBackupProspectFits(e, prospect, 1) {
 				t.Errorf("level %d strength upgrade should remain eligible at owner level %d", tc.level, tc.owner)
 			}
 		}
