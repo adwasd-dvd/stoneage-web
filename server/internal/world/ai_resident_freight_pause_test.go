@@ -18,6 +18,9 @@ func TestResidentFreightPickupChangedAfterOffer(t *testing.T) {
 				}
 				w.EnableAIResidentExpeditions()
 				w.EnableResidentPacing()
+				if err := w.EnableResidentWorkLedger("on"); err != nil {
+					t.Fatal(err)
+				}
 				w.RecordAIHistory = true
 				w.aiActors.scripts = map[string]*activities.Script{residentFreightScript.ID: &residentFreightScript}
 				p := w.aiActors.profiles[aiCompanionProfiles]
@@ -34,6 +37,10 @@ func TestResidentFreightPickupChangedAfterOffer(t *testing.T) {
 				if r.script == nil {
 					t.Fatal("missing script")
 				}
+				r.intent = residentIntent{Goal: "freight", Until: now.Add(time.Minute)}
+				w.observeResidentWorkLedger(e)
+				stats := &w.aiActors.workLedgerStats
+				failed, blocks := stats.Failed, stats.Blocks
 				switch reason {
 				case "保证金不足":
 					e.char.Gold = w.residentCashReserve(e)
@@ -62,7 +69,13 @@ func TestResidentFreightPickupChangedAfterOffer(t *testing.T) {
 						t.Fatalf("offer still available or wrong reason: %s", why)
 					}
 				}
-				w.stepResidentFreightScript(e, r.script)
+				w.stepResidentScript(e)
+				if reason == "位置接不上" {
+					reason = "意外换图"
+				}
+				if stats.Failed != failed || stats.Blocks != blocks {
+					t.Error("uncollected cargo charged as a failure or block")
+				}
 				if !historyHas(e, "脚本暂停", reason) || r.script != nil || residentHasFreight(e) || e.char.Gold != gold || w.aiActors.activeScriptTrials != 0 || r.intent.Goal != "" || !r.nextIntent.IsZero() {
 					t.Errorf("pause did not release intent and slot without payment: %s", reason)
 				}

@@ -46,20 +46,30 @@ func (w *World) stepResidentFreightScript(e *entity, run *residentScriptRun) boo
 		return true
 	}
 	if !acted {
-		r.intent, r.nextIntent = residentIntent{}, time.Time{}
-
 		if carried {
-			reason = "当前位置接不上交付路线，已揽货物继续保留"
-		} else if reason == "" {
-			reason = "未能及时揽货，释放本次货运名额"
+			r.intent, r.nextIntent = residentIntent{}, time.Time{}
+			w.finishResidentScript(e, "当前位置接不上交付路线，已揽货物继续保留", false)
 		} else {
-			reason += "，重新比较生计机会"
+			if reason == "" {
+				reason = "未能及时揽货，释放本次货运名额"
+			}
+			w.pauseResidentPickup(e, run, reason)
 		}
-		w.finishResidentScript(e, reason, false)
 		return true
 	}
 	if e.floor != floor || e.x != x || e.y != y || e.char.Gold != gold {
 		run.stagnant = 0
 	}
 	return true
+}
+
+func (run *residentScriptRun) pendingFreightPickup(e *entity) bool {
+	return run.entryID == residentFreightScript.ID && run.freightResult == nil && !residentHasFreight(e) && e.aiActor.resident.freightAccount.Cargo == 0
+}
+
+func (w *World) pauseResidentPickup(e *entity, run *residentScriptRun, reason string) {
+	r := e.aiActor.resident
+	r.intent, r.nextIntent = residentIntent{}, time.Time{}
+	run.freightPickupPaused = true
+	w.finishResidentScript(e, reason+"，重新比较生计机会", false)
 }
