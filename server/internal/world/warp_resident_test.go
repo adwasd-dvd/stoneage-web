@@ -159,6 +159,13 @@ func TestWarpResidentExpiry(t *testing.T) {
 			}
 		}
 		r.sharedAssistHandback = h
+		meeting := &commissionMeeting{floor: 400, order: 1, until: now.Add(10 * time.Minute)}
+		e.aiActor.meeting = meeting
+		if w.stepResidentSharedAssist(e) || e.aiActor.meeting != meeting || r.sharedAssist != nil || r.sharedAssistHandback.gate != run {
+			t.Error("gate preempted a delivery appointment")
+			return
+		}
+		e.aiActor.meeting = nil
 		r.sharedAssistHandback.at = now.Add(-saDay * time.Second)
 		check("expired")
 		r.sharedAssistHandback = h

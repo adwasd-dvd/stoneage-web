@@ -58,7 +58,8 @@ func (w *World) resumeResidentGate(e *entity) bool {
 		*h = residentSharedAssistHandback{}
 		return false
 	}
-	if e.busy() || e.party != nil || e.window != nil {
+	if e.busy() || e.party != nil || e.window != nil || e.aiActor.owner != nil || e.aiActor.sparring ||
+		r.clinicVisited || r.afterSupply != nil || r.prepTrip != nil || w.residentTripCommitment(e) != "" {
 		return false
 	}
 	x, y, to := 87, 101, 42

@@ -173,22 +173,9 @@ func (w *World) residentRetryProbeBreak(e *entity) string {
 		return "clinic"
 	case e.party != nil:
 		return "party"
-	case r.recruitmentLeader != nil || w.residentRecruitments[e] != nil:
-		return "summon or recruitment"
-	case r.supportAssembly != nil || r.supportGate != nil:
-		return "support assembly"
-	case p.meeting != nil || p.commission.Kind == "capture" && p.commission.State == "accepted":
-		return "commission"
-	case r.brudeHelpTarget != 0:
-		return "rendezvous"
-	case r.repaymentMeeting != nil:
-		return "repayment"
-	case residentHasFreight(e) || r.freightWalkHome || r.credit.FreightStake > 0:
-		return "freight"
-	case r.jiajiaCrystalRetreat != nil:
-		return "crystal retreat"
-	case t.fordePractice != nil || r.fordeGather != nil || t.abuTrial != nil || r.abuPracticeTarget != 0:
-		return "practice"
+	}
+	if why := w.residentTripCommitment(e); why != "" {
+		return why
 	}
 	// The trip itself, independent of the transient route and target
 	// fields: setting off (the route is chosen on a later step), on a
@@ -493,4 +480,31 @@ func (w *World) residentPathReaches(e *entity, goal aiWaypoint, maxSteps int) bo
 	}
 	path := w.searchAIResidentPath(e, e.x, e.y, goal, maxSteps)
 	return len(path) != 0 && !w.residentPathCrossesDownBlock(e, e.x, e.y, path)
+}
+
+// residentTripCommitment identifies work that takes precedence over resuming
+// an earlier trip, including appointments before an actual trade starts.
+func (w *World) residentTripCommitment(e *entity) string {
+	p := e.aiActor
+	r := p.resident
+	t := &r.training
+	switch {
+	case r.recruitmentLeader != nil || w.residentRecruitments[e] != nil:
+		return "summon or recruitment"
+	case r.supportAssembly != nil || r.supportGate != nil:
+		return "support assembly"
+	case p.meeting != nil || p.commission.Kind == "capture" && p.commission.State == "accepted":
+		return "commission"
+	case r.brudeHelpTarget != 0:
+		return "rendezvous"
+	case r.repaymentMeeting != nil:
+		return "repayment"
+	case residentHasFreight(e) || r.freightWalkHome || r.credit.FreightStake > 0:
+		return "freight"
+	case r.jiajiaCrystalRetreat != nil:
+		return "crystal retreat"
+	case t.fordePractice != nil || r.fordeGather != nil || t.abuTrial != nil || r.abuPracticeTarget != 0:
+		return "practice"
+	}
+	return ""
 }
