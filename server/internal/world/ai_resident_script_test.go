@@ -584,6 +584,10 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		}
 		p := w.aiActors.profiles[aiCompanionProfiles]
 		p.char.Level, p.char.Charm, p.char.Dex = 120, 100, 100
+		if scenario.rolled {
+			// Give the isolated hunter enough stats to fight the adult unaided.
+			p.char.Str, p.char.Tgh, p.char.Vital, p.char.Dex = 1800, 500, 500, 800
+		}
 		e := w.placeAIActor(p, program.Floor, program.Anchor[0], program.Anchor[1])
 		e.inv[data.EquipSlots] = w.newItem(game.Items[20148])
 		w.aiActors.workLedger = residentLedgerOn
@@ -772,6 +776,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		}
 		var other *battle.Fighter
 		if scenario.rolled {
+			e.pets.Battle = -1
 			baby, other = rollGoldCaptureGroup(t, w, e, area, run.catchNames)
 			if baby == nil {
 				return
@@ -790,8 +795,21 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 			t.Errorf("the script must protect the baby while the adult is present, got %+v (baby %d HP, native rate %.1f)",
 				ft.cmd, baby.HP, battle.CaptureRate(ft.b.F[ft.slot], baby))
 		}
+		if scenario.rolled {
+			// Fix combat rolls separately from the area draw. A counterattack
+			// against the baby or a second attacker can otherwise kill it.
+			ft.b.Rnd = rand.New(rand.NewPCG(1, 1))
+			now = now.Add(30 * time.Second)
+			w.tryResolve(ft.room)
+			if e.fight != ft || other.HP > 0 || !baby.Alive() || !w.hasItem(e, 20259) {
+				t.Errorf("expected only the baby to survive: adult HP %d, baby HP %d", other.HP, baby.HP)
+				return
+			}
+		} else {
+			other.HP, ft.cmd, ft.petCmd = 0, nil, nil
+		}
+		// Supply the script's capture-HP condition after clearing the adult.
 		baby.HP = min(baby.HP, 40)
-		other.HP, ft.cmd, ft.petCmd = 0, nil, nil
 		w.aiBattleCommands(e)
 		if ft.cmd == nil || ft.cmd.Kind != battle.Capture || ft.cmd.Target != baby.Slot {
 			t.Errorf("expected the native capture command, got %+v", ft.cmd)
