@@ -325,7 +325,7 @@ func TestCaptureRouteEligibility(t *testing.T) {
 		t.Fatal("verified capture route unavailable")
 	}
 	p.ID = "unverified"
-	if residentScriptTrialReady(p) {
+	if residentScriptTrialReady(p) || residentTrialInstructions(p, true) {
 		t.Fatal("unverified directions offered as an autonomous hunt")
 	}
 	p.Category = "交通"

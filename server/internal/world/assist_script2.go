@@ -77,6 +77,15 @@ func script2Code(p *activities.Script, byID map[string]*activities.Script, depth
 	return code, nil
 }
 
+func (w *World) assistPauseSatisfied(e *entity, c *activities.EquippedItemCheck) bool {
+	if c == nil {
+		return false
+	}
+	actual := w.residentScriptInventoryValue(e, false, c.Slots, c.Name)
+	match, valid := scriptCompare(actual, c.Operator, c.Name)
+	return actual != "" && match && valid
+}
+
 func routeNeedsPlayer(route *activities.NativeRoute) bool {
 	return route != nil && slices.ContainsFunc(route.Steps, func(step activities.NativeRouteStep) bool { return step.Action == activities.RoutePause })
 }

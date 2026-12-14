@@ -57,6 +57,27 @@ func (w *World) residentSharedAssistProgram(program *activities.Script) bool {
 	return ok && d.program != nil && d.script != nil && d.craft == nil && !routeNeedsPlayer(d.script)
 }
 
+// Only a compiled standalone route can prove that every prompt is
+// conditional. Recheck the equipment at selection, startup and each pause.
+func (w *World) residentEquipmentRoute(e *entity, p *activities.Script) bool {
+	if p == nil {
+		return false
+	}
+	d := w.importedAssistRoutes[p.ID]
+	if d.program != p || d.craft != nil || !routeNeedsPlayer(d.script) || p.Composite() || residentScriptIsTransport(p) || !residentTrialInstructions(p, true) {
+		return false
+	}
+	if _, fieldJob := arrivalFor(p); fieldJob {
+		return false
+	}
+	for _, step := range d.script.Steps {
+		if step.Action == activities.RoutePause && !w.assistPauseSatisfied(e, step.SkipPauseIfEquipped) {
+			return false
+		}
+	}
+	return true
+}
+
 // holdResidentAssist is the one way a resident's plan layer starts a task in
 // the shared executor. It refuses while another hold is open, so the planner
 // script and a care script never run for one resident at the same time.
