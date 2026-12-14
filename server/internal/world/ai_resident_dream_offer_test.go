@@ -84,21 +84,28 @@ func TestDreamResidentOffer(t *testing.T) {
 					t.Error("not shared")
 					return
 				}
-				for range 400 {
+				w.aiActors.nextTick = *now
+				tick := func() {
 					*now = now.Add(time.Second)
 					e.stepTokens = StepBurst
+					w.tickAIActors()
+					w.tickConfiguredFieldRecovery()
 					w.tickPlayerAssistTasks()
-					if !w.stepResidentSharedAssist(e) {
-						break
-					}
+					w.tickHumanStayEncounters()
+				}
+				for i := 0; i < 400 && r.sharedAssist != nil; i++ {
+					tick()
 				}
 				next := residentSelectedBid(r.intent)
 				if e.floor != tc.to || e.x != 33 || e.y != 42 || next.Quest != "dream-deliver-1" || !w.hasItem(e, 2603) {
 					t.Errorf("handoff at %d %d,%d goal=%s quest=%s", e.floor, e.x, e.y, next.Goal, next.Quest)
 					return
 				}
-				if !w.runResidentScoredAction(e, next) || e.fight == nil || !dreamGuard(e.fight.room.npc) {
-					t.Error("no guard battle")
+				for i := 0; i < 30 && e.fight == nil; i++ {
+					tick()
+				}
+				if e.fight == nil || !dreamGuard(e.fight.room.npc) {
+					t.Errorf("no guard battle at %d %d,%d goal=%s returning=%v", e.floor, e.x, e.y, r.intent.Goal, r.returning)
 				}
 			})
 			if w.Panics() != 0 {
