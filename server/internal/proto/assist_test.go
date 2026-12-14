@@ -9,6 +9,7 @@ import (
 func TestClientAssistWireRoundTrip(t *testing.T) {
 	for _, want := range []Message{
 		&AssistCatalogReq{},
+		&AssistConfig{FieldHPKey: "hp", FieldMPKey: "mp", FieldSpiritKey: "spirit"},
 		&AssistConfig{PetHP: 70, SeparateRideHP: true},
 		&AssistConfig{PetHP: 70, SeparateRideHP: true, RideHP: 40},
 		&AssistConfig{RegularEncounters: true, HealHP: 60, PetHP: 50, KeepMP: 20, Spirits: true, PauseEncounterHP: 25, ResumeEncounterHP: 70},

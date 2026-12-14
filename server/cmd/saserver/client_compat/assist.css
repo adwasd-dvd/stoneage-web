@@ -334,3 +334,5 @@
 }
 .sa-assist .sa-assist-recovery input[type="number"] { width: 5.5em; }
 .sa-assist .sa-assist-recovery input:disabled { opacity: .65; }
+.sa-assist .sa-assist-supplies { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.sa-assist .sa-assist-supplies :is(input, select) { min-width: 0; width: 100%; }
