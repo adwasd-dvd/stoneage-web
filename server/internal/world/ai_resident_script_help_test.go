@@ -9,7 +9,7 @@ import (
 )
 
 func TestScriptHelpInterpreter(t *testing.T) {
-	for _, tc := range []string{"button", "timeout", "declined", "disabled", "walk", "stale", "cancelled", "cooldown", "budget"} {
+	for _, tc := range []string{"button", "timeout", "declined", "disabled", "walk", "stale", "cancelled", "cooldown", "budget", "planning"} {
 		t.Run(tc, func(t *testing.T) {
 			w, _, _ := setup(t)
 			var e *entity
@@ -31,6 +31,8 @@ func TestScriptHelpInterpreter(t *testing.T) {
 				}
 				p.resident.workLedger = &residentWorkLedger{Life: e.char.ID}
 				switch tc {
+				case "planning":
+					p.planning = true
 				case "cooldown":
 					p.resident.nextScriptHelp = now.Add(time.Minute)
 				case "budget":
@@ -55,7 +57,11 @@ func TestScriptHelpInterpreter(t *testing.T) {
 						t.Error("called before retries exhausted")
 					}
 				}
-				if tc == "disabled" || tc == "cooldown" || tc == "budget" {
+				if tc == "disabled" || tc == "cooldown" || tc == "budget" || tc == "planning" {
+					want := map[string]interpreterSkips{"disabled": {Disabled: 1}, "budget": {ActorBudget: 1}, "cooldown": {Cooldown: 1}, "planning": {Planning: 1}}
+					if got := w.aiActors.scriptHelp.Skips; got != want[tc] {
+						t.Errorf("unexpected skips %+v", got)
+					}
 					if p.resident.script != nil || w.aiActors.scriptHelp.Resident.Requested != 0 {
 						t.Error("disabled model must fall back")
 					}
@@ -65,7 +71,7 @@ func TestScriptHelpInterpreter(t *testing.T) {
 					t.Fatal("expected a single pending diagnosis")
 				}
 			})
-			if tc == "disabled" || tc == "cooldown" || tc == "budget" {
+			if tc == "disabled" || tc == "cooldown" || tc == "budget" || tc == "planning" {
 				return
 			}
 			facts := nextScriptHelpFacts(t, m)
