@@ -178,10 +178,24 @@ func TestScript2ManualGateJourney(t *testing.T) {
 					t.Error("no gate")
 					return
 				}
-				w.face(e, npc)
-				w.talkNPC(e, npc)
-				if win := e.window; win != nil && win.npc == npc.id && win.buttons&BtnYes != 0 && win.cost <= 0 {
-					w.npcWindowReply(e.id, npc.id, win.seq, BtnYes, "")
+				for _, reply := range []int{BtnNo, BtnYes} {
+					w.face(e, npc)
+					w.talkNPC(e, npc)
+					win := e.window
+					if win == nil || win.npc != npc.id || win.buttons&reply == 0 || win.cost > 0 {
+						t.Errorf("expected free gate prompt for reply %d: %+v", reply, win)
+						return
+					}
+					w.npcWindowReply(e.id, npc.id, win.seq, reply, "")
+					if reply == BtnNo {
+						if !checkPaused(e, task) {
+							return
+						}
+						w.resumePlayerAssistTask(e, task, "继续")
+						if !checkPaused(e, task) {
+							return
+						}
+					}
 				}
 				if e.floor != g.to || (activities.Point{e.x, e.y}) != g.landing {
 					t.Errorf("native gate: %d %d,%d window=%+v", e.floor, e.x, e.y, e.window)
