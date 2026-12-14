@@ -47,8 +47,25 @@ func (w *World) playerAtCaveDeparture(e *entity) bool {
 	return e.floor == w.elderPos(e).Floor
 }
 
+// EntryFeathers are needed at the quest giver. A flight to that NPC
+// spends an additional feather before the acceptance check runs again.
+func caveEntryFeather(plan activities.Plan, step activities.Step, floor int) activities.ContractItem {
+	item := activities.ContractItem{Name: fmt.Sprintf("feather:%d", floor)}
+	if plan.ID == "hekisei-cave" && step.Phase == "accept" && (step.Target.Action == "feather" || step.Target.Action == caveDepartureFeather) && step.Target.To == floor && floor == plan.StartFeather {
+		item.Count = 2
+	}
+	return item
+}
+
 func (w *World) playerActivityStep(e *entity, plan activities.Plan) (activities.Step, bool) {
 	step, ok := w.nativeActivityStep(e, plan)
+	if ok && plan.ID == "hekisei-cave" && e.aiActor == nil && (step.Blocked == "" || step.Lack != nil) && !residentHasFreight(e) {
+		want := caveEntryFeather(plan, step, plan.StartFeather)
+		if want.Count == 2 && (step.Lack == nil || step.Lack.Name == want.Name) && w.contractItemCount(e, want) < want.Count {
+			step.Lack = &want
+			step.Blocked = fmt.Sprintf("请准备前往%s的精灵羽毛 %d 张，出发和后续任务各用 1 张", w.assistFloorName(plan.StartFeather), want.Count)
+		}
+	}
 	if ok || !w.playerCaveCanDepart(e, plan) || !w.playerAtCaveDeparture(e) ||
 		e.floor == plan.StartFeather || e.char.Level < plan.Level || !plan.EntryReady(e.eventDone) {
 		return w.protectPlayerQuestFeather(e, step), ok

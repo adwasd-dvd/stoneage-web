@@ -280,9 +280,9 @@ func (w *World) questEntryGaps(e *entity, plan activities.Plan, step activities.
 	g := entryGaps{fillable: true}
 	if step.Phase == "accept" && strings.HasPrefix(step.Lack.Name, "feather:") && !residentHasFreight(e) {
 		for _, floor := range plan.EntryFeathers {
-			want := activities.ContractItem{Name: fmt.Sprintf("feather:%d", floor)}
-			if w.contractItemCount(e, want) == 0 && !slices.ContainsFunc(g.missing, func(s scriptShortfall) bool { return s.Item.Name == want.Name }) {
-				g.missing = append(g.missing, itemShortfall(want, 0))
+			want := caveEntryFeather(plan, step, floor)
+			if have := w.contractItemCount(e, want); have < want.Need() && !slices.ContainsFunc(g.missing, func(s scriptShortfall) bool { return s.Item.Name == want.Name }) {
+				g.missing = append(g.missing, itemShortfall(want, have))
 			}
 		}
 	}
@@ -378,6 +378,13 @@ func (w *World) describeEntryGaps(e *entity, entry *proto.AssistScript) {
 	// The route already verified this is a recommendation, not a hard contract gap.
 	if entry.StartAnyway && len(entry.Gaps) == 1 && entry.Gaps[0].Kind == string(shortfallLevelLow) {
 		return
+	}
+	if entry.ID == playerQuestPrefix+"hekisei-cave" {
+		if plan, ok := playerAssistPlan(entry.ID); ok {
+			if step, ok := w.playerActivityStep(e, plan); ok {
+				w.describeCaveEntryFeathers(e, plan, step, entry)
+			}
+		}
 	}
 	g := w.playerEntryGaps(e, entry.ID)
 	if len(g.missing) == 0 {
