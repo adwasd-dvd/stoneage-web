@@ -151,7 +151,7 @@ func TestResidentFreightUsesNativeShopsAndRoad(t *testing.T) {
 		e := w.placeAIActor(p, samugirFreight.circuit.villageFloor, 63, 116)
 		p.resident.circuit = &samugirCircuit
 		e.char.Gold, e.noenemy = 120, 1
-		now := w.now()
+		now := time.Unix(saEra+3700, 0) // start at the morning freight window
 		w.now = func() time.Time { return now }
 		for _, stop := range []*residentFreightStop{&fishingFreight, &samugirFreight} {
 			start := e.char.Gold
@@ -166,7 +166,7 @@ func TestResidentFreightUsesNativeShopsAndRoad(t *testing.T) {
 				t.Errorf("delivery should quote more than five items when affordable, got %d at margin %d", count, margin)
 				return
 			}
-			for range 900 {
+			for range 900 + saDay/2 {
 				now = now.Add(2 * time.Second)
 				if e.floor == stop.floor && e.char.Gold > start && residentCargoSlot(e, stop) < 0 {
 					break
@@ -234,7 +234,7 @@ func testResidentFreightSettlement(t *testing.T, scripted, expire, warn bool) {
 		e := w.placeAIActor(p, samugirFreight.circuit.villageFloor, 63, 116)
 		const startingGold = 1800
 		e.char.Level, e.char.Gold, e.char.HP, e.noenemy = 25, startingGold, -1, 1
-		now := w.now()
+		now := time.Unix(saEra+3700, 0) // start at the morning freight window
 		w.now = func() time.Time { return now }
 
 		clerk := w.freightClerk(&samugirFreight)
@@ -445,13 +445,27 @@ func TestResidentFreightLoadsBothDirectionsWithoutFeather(t *testing.T) {
 		const initialGold = 1800
 		e.inv = &inventory{}
 		e.char.Level, e.char.HP, e.char.Gold, e.noenemy = 30, -1, initialGold, 1
-		now := w.now()
+		now := time.Unix(saEra+3700, 0) // start at the morning freight window
 		w.now = func() time.Time { return now }
 		p.resident.intent.Goal = "freight"
-		var sawOutboundDelivery, sawReturnLoad bool
-		for range 2200 {
+		var sawOutboundDelivery, sawReturnLoad, waited bool
+		for range 2200 + saDay/2 {
 			now = now.Add(2 * time.Second)
 			e.stepTokens = 2
+			if !waited && e.floor == 1000 && residentHasFreight(e) && max(abs(e.x-63), abs(e.y-117)) == 1 {
+				now = time.Unix(saEra+saDay+2100, 0)
+				x, y, bag, gold, account := e.x, e.y, e.inv.String(), e.char.Gold, p.resident.freightAccount
+				for range 4 {
+					now = now.Add(2 * time.Second)
+					e.stepTokens = 2
+					if !w.residentDeliveryStep(e) || e.floor != 1000 || e.x != x || e.y != y || e.inv.String() != bag || e.char.Gold != gold || p.resident.freightAccount != account {
+						t.Error("closed counter must preserve position, cargo and payment")
+						return
+					}
+				}
+				waited = true
+				now = time.Unix(saEra+saDay+3700, 0)
+			}
 			if !w.residentDeliveryStep(e) {
 				t.Errorf("freight stalled at map %d (%d,%d)", e.floor, e.x, e.y)
 				return
@@ -466,6 +480,9 @@ func TestResidentFreightLoadsBothDirectionsWithoutFeather(t *testing.T) {
 			if sawReturnLoad && e.floor == fishingFreight.floor && !residentHasFreight(e) {
 				break
 			}
+		}
+		if !waited {
+			t.Error("closed freight window not exercised")
 		}
 		want := initialGold + 2*data.BagSlots*72
 		if !sawOutboundDelivery || !sawReturnLoad || e.char.Gold != want || p.resident.freightAccount.ReturnClerk != 0 {
@@ -526,7 +543,7 @@ func testResidentFreightShuttleRestocksBothVillages(t *testing.T, w *World) {
 		const initialGold = 30000
 		e.inv = &inventory{}
 		e.char.Level, e.char.HP, e.char.Gold, e.noenemy = 30, -1, initialGold, 1
-		now := w.now()
+		now := time.Unix(saEra+3700, 0) // start at the morning freight window
 		w.now = func() time.Time { return now }
 		p.resident.intent.Goal = "freight"
 		plan, _, _ := w.residentFreightShuttlePlan(e, &fishingFreight, &samugirFreight)
@@ -670,7 +687,7 @@ func TestResidentFundsProfitableFreightAndRepaysExistingLender(t *testing.T) {
 		lender.char.Gold = 1000
 		borrower.char.Gold, borrower.char.Level, borrower.char.HP = 12, 45, -1
 		bp.resident.credit = residentCredit{Lender: lp.key, Principal: 22, Purpose: "治疗耐久"}
-		now := w.now()
+		now := time.Unix(saEra+3700,0)
 		w.now = func() time.Time { return now }
 		source, target := w.freightClerk(&fishingFreight), w.freightClerk(&samugirFreight)
 		_, good, margin := w.residentFreightQuote(source, &samugirFreight)

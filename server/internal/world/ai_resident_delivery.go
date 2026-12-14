@@ -180,6 +180,22 @@ func (w *World) residentFreight(e *entity, target *residentFreightStop, slot int
 	return w.residentFreightBetween(e, source, target, slot, true)
 }
 
+// Do not repeatedly cross a closed doorway or buy another load.
+func (w *World) waitFreightDoor(e *entity, stop *residentFreightStop) bool {
+	if e.floor != stop.circuit.villageFloor || max(abs(e.x-stop.in.x), abs(e.y-stop.in.y)) > 1 {
+		return false
+	}
+	warp, ok := w.game.WarpAt(e.floor, stop.in.x, stop.in.y)
+	if !ok || warp.ToFloor != stop.floor {
+		return false
+	}
+	if why := w.warpClosedReason(warp); why != "" {
+		e.aiActor.goal = "送货 · " + why
+		return true
+	}
+	return false
+}
+
 func (w *World) residentFreightBetween(e *entity, source, target *residentFreightStop, slot int, overland bool) bool {
 	canLoad := false
 	if slot < 0 && e.char.Gold > w.residentCashReserve(e) && !residentFullBag(e) {
@@ -195,6 +211,9 @@ func (w *World) residentFreightBetween(e *entity, source, target *residentFreigh
 			}
 			goal := source.circuit.leaveVillage[0]
 			if canLoad {
+				if w.waitFreightDoor(e, source) {
+					return true
+				}
 				goal = source.in
 			}
 			w.walkAIResident(e, goal)
@@ -240,6 +259,9 @@ func (w *World) residentFreightBetween(e *entity, source, target *residentFreigh
 		return true
 	case target.circuit.villageFloor:
 		if slot >= 0 && w.restockResidentShuttleFeather(e, target) {
+			return true
+		}
+		if w.waitFreightDoor(e, target) {
 			return true
 		}
 		w.walkAIResident(e, target.in)
