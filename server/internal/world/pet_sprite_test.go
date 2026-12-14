@@ -54,3 +54,22 @@ func TestLegacyBlueDogRide(t *testing.T) {
 		}
 	})
 }
+
+func TestLegacyBlueDogFamilyDisplay(t *testing.T) {
+	temps := map[int]*data.EnemyTemp{1421: {TempNo: 1421, Image: 104052}}
+	w := &World{game: &data.Game{Battle: &data.BattleData{Temps: temps}}}
+	const raw = "104104 42 51 8"
+	fm := &family{PetAttr: raw}
+	if w.familyGuardDisplay(fm) != "104052 42 51 8" || fm.PetAttr != raw {
+		t.Error("family snapshot must only be converted on display")
+	}
+	temps[122] = &data.EnemyTemp{TempNo: 122, Image: 104104}
+	if w.familyGuardDisplay(fm) != raw {
+		t.Error("ambiguous sprite")
+	}
+	delete(temps, 122)
+	temps[1421].Image = 104104
+	if w.familyGuardDisplay(fm) != raw {
+		t.Error("old data set")
+	}
+}
