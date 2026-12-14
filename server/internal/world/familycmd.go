@@ -86,7 +86,7 @@ func (w *World) setGuard(e *entity, fm *family, slot int) {
 	p.Guard = true
 	d, _ := w.petDerive(p)
 	fm.PetName = p.displayName()
-	fm.PetAttr = fmt.Sprintf("%d %d %d %d", p.Sprite, d.Atk, d.Def, d.Quick)
+	fm.PetAttr = fmt.Sprintf("%d %d %d %d", w.petSprite(p), d.Atk, d.Def, d.Quick)
 	w.petsChanged(e)
 }
 

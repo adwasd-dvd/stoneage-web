@@ -29,7 +29,7 @@ func (w *World) residentWantsBaby(e *entity, temp, sprite int) bool {
 			continue
 		}
 		if dragon && residentHumanDragon(pet.TempNo) && pet.GetLevel == 1 ||
-			!dragon && w.mountSprite(e, pet.Sprite) != 0 && pet.GetLevel == 1 {
+			!dragon && w.mountSprite(e, w.petSprite(pet)) != 0 && pet.GetLevel == 1 {
 			if !measuredResidentGrowth(pet) {
 				return false
 			}
@@ -425,7 +425,7 @@ func (w *World) residentPetPracticeTarget(e *entity, pet *Pet) int {
 	if e.char.Level < 43 || pet.Level < 6 || petMaxLevel(pet) < 16 || !measuredResidentGrowth(pet) {
 		return 6
 	}
-	if w.game.Ride != nil && e.pets.Ride < 0 && w.mountSprite(e, pet.Sprite) != 0 && pet.Trans == 0 {
+	if w.game.Ride != nil && e.pets.Ride < 0 && w.mountSprite(e, w.petSprite(pet)) != 0 && pet.Trans == 0 {
 		return 16
 	}
 	growth := w.petExt(pet)

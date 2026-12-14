@@ -56,7 +56,7 @@ func (w *World) dropPetFollow(e *entity, slot int) bool {
 	}
 	e.pets.Pets[slot] = nil
 	e.pets.Standby &^= 1 << slot
-	e.follow = w.putGround(e.floor, x, y, "pet", p.displayName(), p.Sprite, &ground{pet: p, owner: e.char.ID, follow: true})
+	e.follow = w.putGround(e.floor, x, y, "pet", p.displayName(), w.petSprite(p), &ground{pet: p, owner: e.char.ID, follow: true})
 	w.petsChanged(e)
 	return true
 }

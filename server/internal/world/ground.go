@@ -269,7 +269,7 @@ func (w *World) dropPet(e *entity, slot int) {
 	}
 	e.pets.Pets[slot] = nil
 	e.pets.Standby &^= 1 << slot
-	w.putGround(e.floor, x, y, "pet", p.displayName(), p.Sprite, &ground{pet: p, owner: e.char.ID})
+	w.putGround(e.floor, x, y, "pet", p.displayName(), w.petSprite(p), &ground{pet: p, owner: e.char.ID})
 	w.petsChanged(e)
 }
 
