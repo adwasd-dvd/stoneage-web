@@ -1847,7 +1847,7 @@ export class FieldAssist {
         for (const pet of petList) {
           const status = petStatus(pet, pets);
           const label = `${pet.slot + 1} · ${pet.freeName || pet.name}（${petStatusNames[status]}）`;
-          button(pick, label, () => this.useOn(item.slot, pet.slot + 1)).disabled = status === "mail";
+          button(pick, label, () => this.useOn(item.slot, pet.slot + 1));
         }
         button(pick, "取消", () => { this.useChooser = null; this.renderDetails(); });
       }
