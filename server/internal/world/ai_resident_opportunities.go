@@ -108,6 +108,20 @@ func (w *World) residentItemContinuation(e *entity, p *activities.Script) *resid
 	return nil
 }
 
+func (w *World) freightFundedResume(e *entity, p *activities.Script) bool {
+	r := e.aiActor.resident
+	l := r.workLedger
+	if w.residentLedgerMode() != residentLedgerOn || l == nil || l.Resume == nil || l.fromPreviousLife(e) {
+		return false
+	}
+	res, now := l.Resume, w.now()
+	return res.freightGold > 0 && e.char.Gold >= res.freightGold && r.lastScript == residentFreightScript.ID &&
+		res.Key == "script:"+p.ID && res.Bid.Script == p.ID && res.gapCooldown.Equal(r.lastScriptUntil) &&
+		res.gapTrial.Equal(r.nextScriptTrial) && now.Before(res.Deadline) && now.Before(r.intent.Until) &&
+		residentSelectedBid(r.intent).Script == p.ID && r.freightAccount.Cargo == 0 && !residentHasFreight(e) &&
+		!w.residentWorkBlocked(e, res.Bid)
+}
+
 func (w *World) residentScriptReady(e *entity, program *activities.Script) bool {
 	return w.residentScriptReadyWithSpace(e, program, 2)
 }
@@ -137,7 +151,7 @@ func (w *World) residentScriptReadyWithSpace(e *entity, program *activities.Scri
 	same := program.ID == r.lastScript && now.Before(r.lastScriptUntil)
 	if same || now.Before(r.nextScriptTrial) {
 		if !same {
-			if !w.materialResume(e, program) || len(w.scriptShortfalls(e, program)) != 0 {
+			if !w.freightFundedResume(e, program) && (!w.materialResume(e, program) || len(w.scriptShortfalls(e, program)) != 0) {
 				return false
 			}
 		} else if c := w.residentItemContinuation(e, program); c != nil {
