@@ -339,6 +339,7 @@ func TestResidentFiveBrothersActivityWalksWholeRoute(t *testing.T) {
 		}
 		e.char.Str, e.char.Tgh, e.char.Vital = 200, 200, 200
 		freeBefore := e.pets.freeCount()
+		reward := residentFiveBrothersReward(e)
 		now := w.now()
 		w.now = func() time.Time { return now }
 		for range 1400 {
@@ -355,13 +356,13 @@ func TestResidentFiveBrothersActivityWalksWholeRoute(t *testing.T) {
 			p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
 			w.pursueResidentActivity(e, "five-brothers")
 		}
-		if !e.eventDone(31) || e.floor != 300 || w.exBagEntries(e, 2525) != 1 || e.pets.freeCount() != freeBefore-1 {
+		if !e.eventDone(31) || e.floor != 300 || w.exBagEntries(e, reward.item) != 1 || e.pets.freeCount() != freeBefore-1 {
 			t.Errorf("five brothers flow stalled: floor=%d (%d,%d) done=%v crystal=%d reward=%d free pets=%d (before %d) target=%+v goal=%s",
-				e.floor, e.x, e.y, e.eventDone(31), w.exBagEntries(e, 2517), w.exBagEntries(e, 2525), e.pets.freeCount(), freeBefore, p.resident.destination, p.goal)
+				e.floor, e.x, e.y, e.eventDone(31), w.exBagEntries(e, 2517), w.exBagEntries(e, reward.item), e.pets.freeCount(), freeBefore, p.resident.destination, p.goal)
 			return
 		}
 		slot := w.residentBabyForPractice(e)
-		if slot < 0 || e.pets.Pets[slot].EnemyID != 481 || e.pets.Pets[slot].GetLevel != 0 {
+		if slot < 0 || e.pets.Pets[slot].TempNo != reward.petTemplate || e.pets.Pets[slot].GetLevel != 0 {
 			t.Error("the native quest reward was not eligible for safe pet practice")
 		}
 	})
@@ -551,6 +552,7 @@ func TestResidentFiveBrothersPaysForNativeDeparture(t *testing.T) {
 		w.now = func() time.Time { return now }
 		visited := map[int]bool{}
 		freeBefore := e.pets.freeCount()
+		reward := residentFiveBrothersReward(e)
 		wild, guardian := false, false
 		for range 2800 {
 			visited[e.floor] = true
@@ -593,7 +595,7 @@ func TestResidentFiveBrothersPaysForNativeDeparture(t *testing.T) {
 			}
 		}
 		if !wild || !guardian || !e.eventDone(31) || e.floor != 300 || e.char.Gold != 7500 || !visited[5000] || !visited[30108] ||
-			w.exBagEntries(e, 2525) != 1 || e.pets.freeCount() != freeBefore-1 {
+			w.exBagEntries(e, reward.item) != 1 || e.pets.freeCount() != freeBefore-1 {
 			t.Errorf("paid route stalled: map %d at (%d,%d), goal %s, gold %d, visited %v, wild %v, guardian %v, done %v",
 				e.floor, e.x, e.y, p.goal, e.char.Gold, visited, wild, guardian, e.eventDone(31))
 			for _, line := range p.history {

@@ -304,7 +304,11 @@ func (w *World) playerJourneyEntry(e *entity, route learnedAssistRoute) proto.As
 		if route.MobileContact != nil {
 			entry.Purpose = "按原生任务进度寻找 NPC 当前所在位置，完成此步骤后停止"
 		}
-		entry.Steps = append(entry.Steps, action.Task)
+		if isFiveBrothersRewardLeg(*action) {
+			entry.Steps = append(entry.Steps, "选择五兄弟任务奖励")
+		} else {
+			entry.Steps = append(entry.Steps, action.Task)
+		}
 		if entry.Reason == "" {
 			_, _, entry.Reason = w.playerLearnedActivityStep(e, *action, route.Guard)
 		}
@@ -326,9 +330,18 @@ func (w *World) stepPlayerJourney(e *entity, task *playerAssistTask) {
 		return
 	}
 	if action := route.Activity; action != nil {
+		if isFiveBrothersRewardLeg(*action) && e.eventDone(31) {
+			w.finishPlayerAssistTask(e, "done", "原生任务步骤已完成")
+			return
+		}
 		plan, step, reason := w.playerLearnedActivityStep(e, *action, route.Guard)
 		if reason != "" {
 			w.pausePlayerAssistTask(e, reason)
+			return
+		}
+		if step.Target.Action == fiveBrothersRewardAction {
+			task.plan = plan
+			w.stepPlayerNativeActivity(e, task, step)
 			return
 		}
 		if route.MobileContact != nil && w.stepPlayerLearnedMobile(e, task, plan, step, *route.MobileContact, at >= 0, false) {

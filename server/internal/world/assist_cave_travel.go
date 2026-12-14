@@ -64,7 +64,7 @@ func (w *World) playerActivityStep(e *entity, plan activities.Plan) (activities.
 		return step, true
 	}
 	if plan.ID == "five-brothers" && e.pets.freeCount() < plan.PetSlots {
-		step.Blocked = "请先留出一个宠物栏空位领取黄人龙"
+		step.Blocked = "请先留出一个宠物栏空位领取五兄弟任务奖励"
 		return step, true
 	}
 	var departures int

@@ -254,6 +254,9 @@ func (w *World) currentLearnedWorkflowLeg(e *entity, plan activities.Plan, legs 
 	if step.Blocked != "" {
 		return -1, -1, step, step.Blocked
 	}
+	if step.Target.Action == fiveBrothersRewardAction {
+		return -1, -1, step, ""
+	}
 	guard := step.Target.Action == "battle"
 	gate := step.Target.Action == "gate"
 	action, eligible := learnedActivityForStep(plan, step)
@@ -337,7 +340,11 @@ func (w *World) playerLearnedWorkflowEntry(e *entity, route learnedAssistRoute) 
 	addTravel(approach)
 	for _, leg := range route.Workflow {
 		addTravel(leg.Travel)
-		entry.Steps = append(entry.Steps, leg.Action.Task)
+		if isFiveBrothersRewardLeg(leg.Action) {
+			entry.Steps = append(entry.Steps, "选择五兄弟任务奖励")
+		} else {
+			entry.Steps = append(entry.Steps, leg.Action.Task)
+		}
 	}
 	for i, ticket := range tickets {
 		if count := ticketCounts[ticket]; count > 1 {
@@ -468,6 +475,11 @@ func (w *World) stepPlayerLearnedWorkflow(e *entity, task *playerAssistTask) {
 		if !w.stepPlayerChangedMobileBranch(e, task, plan, step, legs) {
 			w.pausePlayerAssistTask(e, reason)
 		}
+		return
+	}
+	if step.Target.Action == fiveBrothersRewardAction {
+		task.plan = plan
+		w.stepPlayerNativeActivity(e, task, step)
 		return
 	}
 	leg := legs[i]
