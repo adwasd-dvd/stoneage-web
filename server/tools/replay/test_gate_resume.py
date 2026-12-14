@@ -76,11 +76,14 @@ class GateHandoffTest(unittest.TestCase):
         wait, analysis, queue = [
             block.split("```", 1)[0] for block in handoff.split("```bash\n")[1:]
         ]
-        for failure, status in (
-            ("a652", 17), ("routes652", 23),
-            ("publish a652", 29), ("publish routes", 31), ("none", 0),
+        for failure, status, log_error in (
+            ("a652", 17, False), ("routes652", 23, False),
+            ("publish a652", 29, False), ("publish routes", 31, False),
+            ("publish a652", 29, True), ("publish routes", 31, True),
+            ("none", 0, False),
         ):
-            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as directory:
+            with self.subTest(failure=failure, log_error=log_error), \
+                    tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 run = root / "run1"
                 tools = root / "tools"
@@ -113,10 +116,16 @@ mv() {
     command mv "$@"
 }
 """
-                wrapper = inject + """
+                logger = 'say() { echo "$*"; }'
+                if log_error:
+                    logger = '''set -e
+say() {
+    echo "$*" >> log-attempts
+    return 47
+}'''
+                wrapper = inject + logger + """
 B=$PWD
 N=1
-say() { echo "$*"; }
 cleanup() { rm -f run1/{control,candidate}/world.db; }
 trap cleanup EXIT
 true & DRV=$!
@@ -135,7 +144,12 @@ true & DRV=$!
                         (root / "attempts").read_text().splitlines(), [str(run / "a652.json")]
                     )
                 if status:
-                    self.assertIn(f"{failure} failed rc={status}", result.stdout)
+                    message = f"{failure} failed rc={status}"
+                    if log_error:
+                        self.assertEqual((root / "log-attempts").read_text(), message + "\n")
+                        self.assertNotIn(message, result.stdout)
+                    else:
+                        self.assertIn(message, result.stdout)
                     self.assertNotIn("all finished", result.stdout)
                     self.assertEqual(list(run.glob("*.json")), [])
                 else:
