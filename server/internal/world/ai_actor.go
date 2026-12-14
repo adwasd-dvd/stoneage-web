@@ -22,6 +22,7 @@ const (
 
 type aiActorProfile struct {
 	inSceneryTalk      bool
+	inSceneryBattle    bool
 	meeting            *commissionMeeting
 	commission         store.Commission
 	key, role          string

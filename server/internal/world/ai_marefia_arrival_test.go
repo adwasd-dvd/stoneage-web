@@ -23,7 +23,8 @@ func TestResidentMarefiaArrival(t *testing.T) {
 		t.Fatal(err)
 	}
 	scripts = (&World{game: testWorldGame(t)}).withMineScenery(withKinzoScenery(withBlueScenery(scripts)))
-	levels := map[string]int{"mm-blue-45": 45, "mm-mine-70": 70, "mm-kinzo-35": 35, "mm-kinzo-40": 40}
+	scripts = (&World{game: testWorldGame(t)}).withKatanScenery(scripts)
+	levels := map[string]int{"mm-katan-15": 15, "mm-blue-45": 45, "mm-mine-70": 70, "mm-kinzo-35": 35, "mm-kinzo-40": 40}
 	for id, c := range sceneryCases {
 		levels[id] = c.level
 	}
@@ -54,16 +55,19 @@ func TestResidentMarefiaArrival(t *testing.T) {
 					}
 					pet.HP = w.petMaxHP(pet)
 					e.pets.Pets[2] = pet
-					if level == 70 {
+					if level == 15 || level == 70 {
 						bp := w.petFromEnemy(w.game.Battle.Enemies[1481])
 						bp.Owner, bp.Level, bp.VariableAI = owner, 80, 10000
 						bp.HP = w.petMaxHP(bp)
 						e.pets.Pets[0], e.pets.Battle = bp, 0
 					}
 					fights := 0
-					resolveMine := func() {
-						if level == 70 && e.fight != nil {
+					resolveGuard := func() {
+						if (level == 15 || level == 70) && e.fight != nil {
 							fights++
+							if e.fight.pet != 0 || e.aiActor.inSceneryBattle {
+								t.Errorf("guard pet=%d or retained entry flag", e.fight.pet)
+							}
 							room := e.fight.room
 							for i, f := range e.fight.b.F {
 								if i >= 10 && f != nil {
@@ -88,10 +92,10 @@ func TestResidentMarefiaArrival(t *testing.T) {
 					if mode != "direct" {
 						if mode == "offer" {
 							e.char.HP, e.char.MP = w.maxHPMP(e)
-							if level == 25 {
+							if level == 15 || level == 25 {
 								pet.TempNo = 401
 								if w.residentScriptReady(e, w.aiActors.scripts[s.ID]) {
-									t.Error("second generation should not use the first airport")
+									t.Error("second generation should not use this first-generation route")
 								}
 								pet.TempNo = 718
 							}
@@ -116,7 +120,7 @@ func TestResidentMarefiaArrival(t *testing.T) {
 							now = now.Add(200 * time.Millisecond)
 							e.stepTokens = StepBurst
 							w.tickPlayerAssistTasks()
-							resolveMine()
+							resolveGuard()
 							w.stepResidentSharedAssist(e)
 						}
 					} else {
@@ -128,11 +132,11 @@ func TestResidentMarefiaArrival(t *testing.T) {
 							now = now.Add(200 * time.Millisecond)
 							e.stepTokens = StepBurst
 							w.stepResidentScript(e)
-							resolveMine()
+							resolveGuard()
 						}
 					}
-					if level == 70 && fights != 1 {
-						t.Errorf("mine battles=%d battle=%d ride=%d ready=%v hp=%d", fights, e.pets.Battle, e.pets.Ride, w.residentReadyForSea(e), e.char.HP)
+					if (level == 15 || level == 70) && fights != 1 {
+						t.Errorf("guard battles=%d battle=%d ride=%d ready=%v hp=%d", fights, e.pets.Battle, e.pets.Ride, w.residentReadyForSea(e), e.char.HP)
 					}
 					if r.sharedAssist != nil || r.script != nil || e.floor != s.Contract.Produces.At.Floor || e.pets.Pets[2] != pet || pet.Owner != owner || e.window != nil || pet.LimitLevel != min(level+5, 79) {
 						t.Errorf("arrival %d (%d,%d) cap=%d owner=%t last=%+v", e.floor, e.x, e.y, pet.LimitLevel, owner == pet.Owner, e.aiActor.history[len(e.aiActor.history)-1])

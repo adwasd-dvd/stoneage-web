@@ -45,6 +45,8 @@ func sceneryAction(next int) string {
 
 func sceneryLevel(id string) int {
 	switch id {
+	case katanSceneryID:
+		return 15
 	case blueSceneryID:
 		return 45
 	case mineSceneryID:
@@ -105,6 +107,9 @@ func (w *World) sceneryHandoff(d residentTrainingDestination) string {
 	floor, next := w.marefiaScenery(transPetRebel, level, d.floor)
 	if floor != d.floor || next == 0 {
 		return ""
+	}
+	if level == 15 {
+		return "一代 MM 达到 15 级上限时在此对话，二代请去奇喀喀（地图 3400）。" + sceneryAction(next)
 	}
 	if level == 25 {
 		return "仅一代 MM 达到 25 级上限时在此对话，二代请去飞龙场（地图 5577 或 5578）。" + sceneryAction(next)

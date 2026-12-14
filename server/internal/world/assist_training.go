@@ -13,17 +13,17 @@ import (
 const assistTrainingWins = 10
 
 type playerAssistTraining struct {
-	strictOrder   bool
-	mineAttempted bool
-	hub           *assistHubQuote
-	chain         []assistPlannedSegment
-	destination   residentTrainingDestination
-	step, budget  int
-	wins          int
-	area          int
-	next          time.Time
-	confirmTicket bool
-	boughtFeather bool
+	strictOrder    bool
+	guardAttempted bool
+	hub            *assistHubQuote
+	chain          []assistPlannedSegment
+	destination    residentTrainingDestination
+	step, budget   int
+	wins           int
+	area           int
+	next           time.Time
+	confirmTicket  bool
+	boughtFeather  bool
 	// goal is set when the route ends in a goal segment.
 	goal *assistGoalRun
 	// What an imported program started with, to measure its contract.
@@ -588,12 +588,12 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 			}
 		})
 	case activities.RouteWalk:
-		if d.program != nil && d.program.ID == mineSceneryID {
-			if guard := w.mineGuard(e, step.At); guard != nil {
+		if b := t.sceneryBattle(); b != nil {
+			if guard := b.guard(w, e, step.At); guard != nil {
 				if e.aiActor == nil {
-					w.pausePlayerAssistTaskFor(e, assistReasonUser, minePrompt)
-				} else if !w.tryMineChallenge(e, guard, &t.mineAttempted) {
-					w.pausePlayerAssistTaskFor(e, assistReasonUser, mineWait)
+					w.pausePlayerAssistTaskFor(e, assistReasonUser, b.prompt)
+				} else if !b.challenge(w, e, guard, &t.guardAttempted) {
+					w.pausePlayerAssistTaskFor(e, assistReasonUser, b.wait)
 				}
 				return
 			}
