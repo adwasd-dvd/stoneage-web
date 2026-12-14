@@ -643,9 +643,17 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 	useful := false
 	if complete {
 		kind = "脚本结束"
+		raised := false
+		if level := sceneryLevel(run.entryID); level != 0 && run.script.ID == run.entryID {
+			var detail string
+			detail, raised = w.residentSceneryArrival(e, run.script, level)
+			if detail != "" {
+				reason += " · " + detail
+			}
+		}
 		outcome := w.observeResidentScriptOutcome(e)
 		travel := residentScriptIsTransport(run.script)
-		useful = outcome.XP > 0 || outcome.Levels > 0 || outcome.Rebirths > 0 || outcome.Gold > 0 || len(outcome.Pets) > 0 ||
+		useful = raised || outcome.XP > 0 || outcome.Levels > 0 || outcome.Rebirths > 0 || outcome.Gold > 0 || len(outcome.Pets) > 0 ||
 			len(outcome.ItemIDs) > 0 || outcome.StoredPets > 0 || outcome.QuestChanged || travel && e.floor != run.entryFloor
 		if run.entryID == residentHeroIslandEntryScript.ID {
 			useful = w.residentReachedHeroIsland(e, run)

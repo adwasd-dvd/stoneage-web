@@ -42,21 +42,27 @@ func sceneryAction(next int) string {
 	return prep + fmt.Sprintf("由主人将 MM 放在面前，点它对话后收回，确认上限升至 %d 级。", next)
 }
 
+func sceneryLevel(id string) int {
+	switch id {
+	case "s2-32c89d275b5a":
+		return 30
+	case "s2-fd2538a07c3b":
+		return 60
+	case "s2-8dcb8360e7ed":
+		return 65
+	case "s2-43befbcd4f6b":
+		return 75
+	default:
+		return 0
+	}
+}
+
 func (w *World) sceneryHandoff(d residentTrainingDestination) string {
 	if d.program == nil {
 		return ""
 	}
-	level := 0
-	switch d.program.ID {
-	case "s2-32c89d275b5a":
-		level = 30
-	case "s2-fd2538a07c3b":
-		level = 60
-	case "s2-8dcb8360e7ed":
-		level = 65
-	case "s2-43befbcd4f6b":
-		level = 75
-	default:
+	level := sceneryLevel(d.program.ID)
+	if level == 0 {
 		return ""
 	}
 	floor, next := w.marefiaScenery(transPetRebel, level, d.floor)

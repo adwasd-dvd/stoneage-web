@@ -1,0 +1,185 @@
+package world
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/data"
+	"sa/server/internal/store"
+)
+
+func TestResidentMarefiaArrival(t *testing.T) {
+	path := os.Getenv("STONEAGE_SHARED_TEST_LIBRARY")
+	if path == "" {
+		t.Skip("set STONEAGE_SHARED_TEST_LIBRARY")
+	}
+	scripts, err := activities.LoadScripts(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	levels := map[string]int{"s2-32c89d275b5a": 30, "s2-43befbcd4f6b": 75, "s2-fd2538a07c3b": 60, "s2-8dcb8360e7ed": 65}
+	for _, s := range scripts {
+		level, ok := levels[s.ID]
+		if !ok {
+			continue
+		}
+		delete(levels, s.ID)
+		for _, mode := range []string{"direct", "shared"} {
+			t.Run(s.ID+"/"+mode, func(t *testing.T) {
+				w, db, _ := setup(t)
+				var key string
+				var owner int64
+				w.Do(func() {
+					e := contractTestResident(t, w, s.Floor, s.Anchor[0], s.Anchor[1])
+					prepareSharedAssistResident(w, e)
+					key, owner = e.aiActor.key, e.char.ID
+					e.char.Level = 90
+					e.char.HP, _ = w.maxHPMP(e)
+					pet := w.petFromEnemy(w.game.Battle.Enemies[1479])
+					pet.Owner, pet.Level, pet.LimitLevel = owner, level, level
+					if level == 65 || level == 75 {
+						pet.TempNo = 401
+					}
+					pet.HP = w.petMaxHP(pet)
+					e.pets.Pets[2] = pet
+					if _, err := w.LoadAIResidentScripts(path); err != nil {
+						t.Error(err)
+						return
+					}
+					now, clock := w.now(), w.now
+					w.now = func() time.Time { return now }
+					defer func() { w.now = clock }()
+					w.aiActors.adaptiveTraining = true
+					r := e.aiActor.resident
+					if mode == "shared" {
+						if !w.startResidentSharedAssist(e, s.ID, s.Title) {
+							t.Error("shared start failed")
+							return
+						}
+						for i := 0; i < 4000 && r.sharedAssist != nil; i++ {
+							now = now.Add(200 * time.Millisecond)
+							e.stepTokens = StepBurst
+							w.tickPlayerAssistTasks()
+							w.stepResidentSharedAssist(e)
+						}
+					} else {
+						if msg := w.assignResidentScript(e, s.ID); r.script == nil {
+							t.Error(msg)
+							return
+						}
+						for i := 0; i < 4000 && r.script != nil; i++ {
+							now = now.Add(200 * time.Millisecond)
+							e.stepTokens = StepBurst
+							w.stepResidentScript(e)
+						}
+					}
+					if r.sharedAssist != nil || r.script != nil || e.floor != s.Contract.Produces.At.Floor || e.pets.Pets[2] != pet || pet.Owner != owner || e.window != nil || pet.LimitLevel != min(level+5, 79) {
+						t.Errorf("arrival %d (%d,%d) cap=%d owner=%t last=%+v", e.floor, e.x, e.y, pet.LimitLevel, owner == pet.Owner, e.aiActor.history[len(e.aiActor.history)-1])
+					}
+					for _, o := range w.floors[e.floor] {
+						if o.ground != nil && o.ground.pet == pet {
+							t.Error("MM left on ground")
+						}
+					}
+					if level == 65 && w.countItem(e, 19688) != 3 {
+						t.Error("missing flowers")
+					}
+					kind := "脚本结束"
+					if mode == "shared" {
+						kind = "辅助完成"
+					}
+					hits := 0
+					for _, h := range e.aiActor.history {
+						if h.Kind == kind && strings.Contains(h.Text, s.Title) && strings.Contains(h.Text, fmt.Sprintf("上限升至 %d 级", min(level+5, 79))) {
+							hits++
+						}
+					}
+					if hits != 1 {
+						t.Errorf("expected one cap result, got %d: %+v", hits, e.aiActor.history)
+					}
+				})
+				if !w.Flush(5 * time.Second) {
+					t.Fatal("flush")
+				}
+				raw, err := db.GetKV(t.Context(), key)
+				var saved store.Character
+				if err != nil || json.Unmarshal([]byte(raw), &saved) != nil {
+					t.Fatal("missing saved profile")
+				}
+				pet := parsePets(saved.Pets).Pets[2]
+				if pet == nil || pet.Owner != owner || pet.LimitLevel != min(level+5, 79) {
+					t.Error("reloaded pet or cap mismatch")
+				}
+			})
+		}
+	}
+	if len(levels) != 0 {
+		t.Fatalf("missing %v", levels)
+	}
+}
+
+func TestResidentMarefiaArrivalGuards(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e := contractTestResident(t, w, 30703, 40, 33)
+		prepareSharedAssistResident(w, e)
+		e.char.Level = 90
+		e.char.HP, _ = w.maxHPMP(e)
+		p := w.petFromEnemy(w.game.Battle.Enemies[1479])
+		p.Owner, p.Level, p.LimitLevel = e.char.ID, 65, 65
+		p.HP = w.petMaxHP(p)
+		e.pets.Pets[2] = p
+		s := &activities.Script{ID: "s2-8dcb8360e7ed"}
+		w.importedAssistRoutes = map[string]residentTrainingDestination{s.ID: {program: s, floor: e.floor, anchor: aiWaypoint{x: e.x, y: e.y}}}
+		check := func(name string) {
+			t.Helper()
+			before := e.pets.String()
+			if msg, raised := w.residentSceneryArrival(e, s, 65); raised || e.pets.String() != before || w.countItem(e, 19688) != 0 || e.window != nil || e.pets.Pets[2] != p {
+				t.Errorf("%s: unexpected interaction %q", name, msg)
+			}
+		}
+		p.Owner++
+		check("other owner")
+		p.Owner--
+		p.Away = true
+		check("away")
+		p.Away = false
+		p.Guard = true
+		check("guard")
+		p.Guard = false
+		p.FreeName = "*绑定"
+		check("bound")
+		p.FreeName = ""
+		e.pets.Ride = 2
+		check("mount")
+		e.pets.Ride = -1
+		p.Level--
+		check("not capped")
+		p.Level++
+		e.x++
+		check("off target")
+		e.x--
+		e.char.Level = 30
+		check("pickup not permitted")
+		e.char.Level = 90
+		for i := data.EquipSlots; i < data.ItemSlots-2; i++ {
+			e.inv[i] = &Item{ID: 1500}
+		}
+		check("two slots")
+		e.inv[data.ItemSlots-3] = nil
+		before := e.aiActor.char.Items
+		if msg, ok := w.residentSceneryArrival(e, s, 65); !ok || p.LimitLevel != 70 || w.countItem(e, 19688) != 3 {
+			t.Errorf("three slots: %s", msg)
+		}
+		if e.aiActor.char.Items != before || e.aiActor.inSceneryTalk {
+			t.Error("saved partial flower grant or held save guard")
+		}
+		e.inv = &inventory{}
+		check("already raised")
+	})
+}
