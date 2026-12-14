@@ -1062,7 +1062,8 @@ export class FieldAssist {
       }
       select.value = current;
       note.textContent = current && !selected ? "当前缺少，保留选择" :
-        query && !matches ? "没有匹配项" : selected?.label ?? `可选 ${choices.length} 种`;
+        query ? `找到 ${matches} 种` : current ? "" : `可选 ${choices.length} 种`;
+      select.title = selected?.label || select.selectedOptions[0].textContent;
     }
     this.supplyStatus.textContent = p.recovery
       ? `战外恢复已开 · 精灵${p.spirits ? "开" : "关"} · 道具${p.medicine ? "开" : "关"}`

@@ -1,10 +1,14 @@
 package world
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
 	"sa/server/internal/activities"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
-	"testing"
 )
 
 func TestFieldRecoveryChoices(t *testing.T) {
@@ -14,6 +18,19 @@ func TestFieldRecoveryChoices(t *testing.T) {
 	spirit := fieldAssistTestSpirit(game)
 	if spirit == nil {
 		t.Fatal("missing recovery magic")
+	}
+	cmd := []string{"自动恢复", "1", "80", "0", "25", "1", "1", "0", "0", "0", "回复药#小", "回复药#回气", game.Battle.Magics[spirit.MagicID].Name}
+	raw, err := json.Marshal(map[string]any{"version": 2, "programs": []any{map[string]any{"id": "recover-choice", "steps": [][]string{append([]string{"policy.set"}, cmd...), {"flow.wait_time", "60000"}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "choices.json")
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	programs, err := activities.LoadScripts(path)
+	if err != nil || len(programs) != 1 {
+		t.Fatalf("load native script: %v", err)
 	}
 	var hp, mp, magic string
 	fill := func(e *entity) {
@@ -63,13 +80,11 @@ func TestFieldRecoveryChoices(t *testing.T) {
 		}
 		fill(actor)
 		run := &residentScriptRun{}
-		cmd := []string{"自动恢复", "1", "80", "0", "25", "1", "1", "0", "0", "0", "回复药", "回复药#回气", game.Battle.Magics[spirit.MagicID].Name}
+		cmd[10] = "回复药"
 		if !w.residentScriptSetting(actor, run, cmd) || run.recovery != nil {
 			t.Error("ambiguous item accepted")
 		}
-		cmd[10] = "回复药#小"
-		program := &activities.Script{ID: "recover-choice", Code: [][]string{append([]string{"set"}, cmd...), {"delay", "60000"}}}
-		w.startResidentScript(actor, program)
+		w.startResidentScript(actor, programs[0])
 		w.stepResidentScript(actor)
 		for _, e := range []*entity{w.players[id], actor} {
 			policy, _ := e.fieldRecoveryPolicy()
