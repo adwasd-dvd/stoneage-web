@@ -276,7 +276,8 @@ func (w *World) stepPlayerAssistCapture(e *entity, task *playerAssistTask) {
 	}
 	spot := run.spot
 	if approach, ok := w.playerCaptureApproach(e, spot); ok {
-		if task.training == nil {
+		// Rebind after a ticket swap, never carrying consent across ticket IDs.
+		if task.training == nil || playerTrainingTicket(e, approach) != playerTrainingTicket(e, task.training.destination) {
 			task.training = &playerAssistTraining{destination: approach, step: -1}
 		}
 		w.stepPlayerAssistTraining(e, task)

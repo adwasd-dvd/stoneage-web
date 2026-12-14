@@ -268,7 +268,7 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 					}
 					task.rebirth.approval = command.ConfirmRebirth
 				}
-				if command.ConfirmTicket {
+				if command.ConfirmTicket && (task.capture == nil || task.ticket != "") {
 					task.confirmCaveFeather = true
 					task.confirmTravelTicket = true
 					if task.training != nil {
@@ -578,6 +578,9 @@ func (w *World) pausePlayerAssist(e *entity, pause assistPause) {
 	}
 	if task := e.assistTask; task != nil && task.state == "running" {
 		task.reason = code
+		if task.capture != nil && task.training != nil {
+			task.training.confirmTicket = false
+		}
 		if !task.residentUntil.IsZero() {
 			if task.answering {
 				e.window = nil
