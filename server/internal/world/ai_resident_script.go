@@ -636,6 +636,14 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 	}
 	if run.arrival != nil {
 		w.aiActors.arrivals.record(run, complete && useful)
+		if complete && useful && run.arrival.item != 0 && run.arrival.done(w, e, run) && r.workLedger != nil {
+			for i := range r.workLedger.Blocked {
+				b := &r.workLedger.Blocked[i]
+				if b.Reason == residentBlockItem && b.filling(w.now()) && b.Filler.Bid.Script == run.entryID && (b.NeedItem.ID == run.arrival.item || b.NeedItem.ID == run.arrival.secondItem) && w.residentWorkGapClosed(e, b) {
+					b.materialTrip = run.entryID
+				}
+			}
+		}
 	}
 	if run.arrival != nil && run.arrival.item != 0 {
 		reason += fmt.Sprintf(" · 目标区遇敌 %d 场", run.huntBattles)

@@ -911,7 +911,7 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			}
 			start, reachable := w.residentScriptStart(e, program)
 			if !reachable {
-				return false
+				return w.returnFromMaterialTrip(e, program)
 			}
 			if t, ok := arrivalFor(program); ok && t.pet != "" && e.pets.free() < 0 {
 				return w.beginCaptureStorage(e, program)

@@ -126,9 +126,10 @@ func (w *World) residentScriptReady(e *entity, program *activities.Script) bool 
 	same := program.ID == r.lastScript && now.Before(r.lastScriptUntil)
 	if same || now.Before(r.nextScriptTrial) {
 		if !same {
-			return false
-		}
-		if c := w.residentItemContinuation(e, program); c != nil {
+			if !w.materialResume(e, program) || len(w.scriptShortfalls(e, program)) != 0 {
+				return false
+			}
+		} else if c := w.residentItemContinuation(e, program); c != nil {
 			if w.residentGapScript(e) == program && len(w.contractShortfalls(e, program.Requirements())) != 0 {
 				return false
 			}
@@ -160,7 +161,15 @@ func (w *World) residentScriptStart(e *entity, program *activities.Script) (aiWa
 			continue
 		}
 		at := aiWaypoint{x: entry.anchor[0], y: entry.anchor[1], radius: residentScriptStartRadius}
-		if d := w.residentScriptStartDistance(e, at); d >= 0 && (distance < 0 || d < distance) {
+		d := w.residentScriptStartDistance(e, at)
+		// The usual 44-tile offer filter can exclude a village entrance even
+		// when the actual walk back to the booked script fits the 50-step limit.
+		if d < 0 && w.materialResume(e, program) && max(abs(e.x-at.x), abs(e.y-at.y)) > 44 {
+			if path := w.searchAIResidentPath(e, e.x, e.y, at, 50); len(path) > 0 {
+				d = at.radius + len(path)
+			}
+		}
+		if d >= 0 && (distance < 0 || d < distance) {
 			best, distance = at, d
 		}
 	}
