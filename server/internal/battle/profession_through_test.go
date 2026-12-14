@@ -140,7 +140,7 @@ func TestProfessionPhysicalMagicAppliesAntiMagicGear(t *testing.T) {
 // At rank 10, THROUGH scales the already truncated power by 90% and 70%.
 // Replay the physical rolls separately to keep both rounding steps observable.
 func TestProfessionThroughAntiMagicPerTarget(t *testing.T) {
-	for _, gear := range [][2]int{{0, 0}, {37, 23}} {
+	for _, gear := range [][2]int{{0, 0}, {35, 50}} {
 		b, rolls := New(rnd(11)), New(rnd(11))
 		a := &Fighter{Slot: 0, Level: 1, Player: true, HP: 100, Atk: 500, Luck: 101}
 		b.Add(a)
@@ -152,7 +152,11 @@ func TestProfessionThroughAntiMagicPerTarget(t *testing.T) {
 			rolls.randi(1, 100)   // magic avoidance
 			rolls.randi(1, 10000) // critical hit, guaranteed for this seed
 			raw := rolls.criDamage(a, d)
-			want[i] = (raw * (100 - gear[i]) / 100) * (90 - 20*i) / 100
+			keep, rate := 100-gear[i], 90-20*i
+			want[i] = (raw * keep / 100) * rate / 100
+			if gear[i] != 0 && want[i] == (raw * rate / 100) * keep / 100 {
+				t.Fatalf("slot %d: raw damage %d does not distinguish reduction order", slot, raw)
+			}
 		}
 		var events []Event
 		b.useProfessionSkill(a, Command{Target: 10, ProfessionSkill: &data.ProfessionSkill{ID: 39}, ProfessionRank: 10}, &events)
