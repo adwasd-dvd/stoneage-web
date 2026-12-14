@@ -48,7 +48,7 @@ type residentItemKeep struct {
 }
 
 // residentProgramItems collects, once per loaded program set, every item a
-// program requires, consumes or produces, every item name its code uses,
+// program requires, consumes or produces, every item name and recipe item ID its code uses,
 // and every plan's quest items.
 func (w *World) residentProgramItems() *residentItemKeep {
 	a := w.aiActors
@@ -76,6 +76,18 @@ func (w *World) residentProgramItems() *residentItemKeep {
 				add(c.Produces.Items)
 			}
 			for _, line := range s.Code {
+				// Match prepareScriptCraft: output, eligible pet templates, materials.
+				// Other numeric operands can be slots, quantities or coordinates.
+				if len(line) >= 5 && (line[0] == "craft_ready" || line[0] == "craft_process") {
+					for i, arg := range line[1:] {
+						if i == 1 {
+							continue
+						}
+						if id := scriptNumber(arg); id > 0 {
+							k.ids[id] = true
+						}
+					}
+				}
 				for _, field := range line {
 					for _, token := range strings.FieldsFunc(field, func(r rune) bool {
 						return r == ' ' || r == ',' || r == '|' || r == '=' || r == ':' || r == '：' || r == '，'
@@ -229,6 +241,9 @@ func (w *World) residentHomeJunkOffer(e *entity) (residentShopOffer, aiWaypoint)
 
 // sellResidentJunk sells one junk pile at the counter the resident stands at.
 func (w *World) sellResidentJunk(e *entity) bool {
+	if e.aiActor.resident.script != nil {
+		return false
+	}
 	offer := w.residentJunkOffer(e, e.floor, true)
 	if offer.shop == nil {
 		return false
@@ -271,12 +286,13 @@ func (w *World) dropResidentItems(e *entity, slots []int) []string {
 // the home shops pay less than that for. Costly goods no home shop buys stay:
 // they are worth something elsewhere. With unsold set, only the junk no home
 // shop buys at all.
+// Town cleanup and its resupply forecast must leave paths open.
 func (w *World) residentFieldJunk(e *entity, unsold bool) []int {
 	type pile struct{ slot, value int }
 	var piles []pile
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		def := w.residentJunk(e, slot)
-		if def == nil || def.Cost >= residentFieldKeepValue {
+		if def == nil || def.Cost >= residentFieldKeepValue || (unsold && def.BlocksWalk && !def.VanishDrop) {
 			continue
 		}
 		value := w.residentHomeJunkPrice(e, def) * e.inv[slot].count()
@@ -381,28 +397,36 @@ func (w *World) residentListable(e *entity, slot int) (*data.ItemDef, int, bool)
 }
 
 // residentListingOpen reports a listable item still inside its deadline.
-// The clock starts the first time the resident considers listing it; the
-// clocks of items that left the bag are dropped.
+// Stock previews and shop evaluations do not count as listings.
 func (w *World) residentListingOpen(e *entity, slot int) bool {
 	if _, _, ok := w.residentListable(e, slot); !ok {
 		return false
 	}
-	r, now := e.aiActor.resident, w.now()
-	if r.listedSince == nil {
-		r.listedSince = map[*Item]time.Time{}
-	}
+	since, listed := e.aiActor.resident.listedSince[e.inv[slot]]
+	return !listed || w.now().Sub(since) < residentListingDeadline
+}
+
+// Only accepted gear entries start a clock. Reopening a stall keeps it.
+func (w *World) recordResidentListings(e *entity) {
+	r := e.aiActor.resident
 	for item := range r.listedSince {
 		if !slices.Contains(e.inv[data.EquipSlots:], item) {
 			delete(r.listedSince, item)
 		}
 	}
-	item := e.inv[slot]
-	since, ok := r.listedSince[item]
-	if !ok {
-		since = now
-		r.listedSince[item] = since
+	now := w.now()
+	for _, v := range e.stall.entries {
+		if v.kind != 0 {
+			continue
+		}
+		item := e.inv[v.slot]
+		if r.listedSince == nil {
+			r.listedSince = make(map[*Item]time.Time)
+		}
+		if _, listed := r.listedSince[item]; !listed {
+			r.listedSince[item] = now
+		}
 	}
-	return now.Sub(since) < residentListingDeadline
 }
 
 // residentListingHeld keeps gear inside its listing window away from the
@@ -418,4 +442,19 @@ func (w *World) residentListingHeld(e *entity, slot int) bool {
 func (w *World) residentHasHomeJunkSale(e *entity) bool {
 	offer, _ := w.residentHomeJunkOffer(e)
 	return offer.shop != nil
+}
+
+// clonedListingTimes follows retained items across a transaction copy.
+// Call after removing outgoing gear and before filling vacated slots.
+func clonedListingTimes(e *entity, inv *inventory) map[*Item]time.Time {
+	if !isResidentVendorActor(e) || len(e.aiActor.resident.listedSince) == 0 {
+		return nil
+	}
+	clocks := make(map[*Item]time.Time)
+	for slot, old := range e.inv {
+		if since, ok := e.aiActor.resident.listedSince[old]; ok && inv[slot] != nil {
+			clocks[inv[slot]] = since
+		}
+	}
+	return clocks
 }

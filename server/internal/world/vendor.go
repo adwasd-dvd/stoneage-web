@@ -194,6 +194,9 @@ func (w *World) vendorSet(e *entity, title string, kinds, slots, prices []int) {
 		return
 	}
 	e.stall = st
+	if isResidentVendorActor(e) {
+		w.recordResidentListings(e)
+	}
 	e.clearAction()
 	w.sysMsg(e, "开始摆摊。再按一次摆摊钮可以修改内容或收摊。", colorYellow)
 	w.broadcastMark(e)

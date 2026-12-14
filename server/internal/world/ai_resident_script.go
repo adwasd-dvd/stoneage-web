@@ -208,6 +208,8 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 		&residentDarkCaveEntryScript,
 		&residentDarkCaveMazeScript, &residentDarkCaveUpperScript)
 	w.assistPrograms = programs
+	// A replacement library can change item requirements without changing its size.
+	w.aiActors.bagKeep = nil
 	w.aiActors.scripts = make(map[string]*activities.Script, len(programs))
 	w.aiActors.activityScripts = make(map[string]*activities.Script)
 	w.aiActors.scriptStarts = make(map[int][]residentScriptEntry)
