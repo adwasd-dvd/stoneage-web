@@ -401,3 +401,114 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 		t.Fatalf("world recovered %d panics", n)
 	}
 }
+
+// Start the contract once. All subsequent choices, including the return
+// from the foreign shop, must be made by the resident controller.
+func TestResidentTripReturnsToContract(t *testing.T) {
+	for _, mode := range []string{"normal", "threeSlots", "indoor", "price", "missingFare", "bothHeld"} {
+		t.Run(mode, func(t *testing.T) {
+			w, _, game := setup(t)
+			w.Do(func() {
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Error(err)
+					return
+				}
+				w.EnableAIResidentExpeditions()
+				w.Rules.EncounterRate = 0
+				p := w.aiActors.profiles[aiCompanionProfiles]
+				r := p.resident
+				c := r.circuit
+				p.char.Level, p.char.Gold = 40, 100000
+				origin, at := c.villageFloor, c.counter
+				if mode == "indoor" {
+					origin, at = c.homeFloor, c.home
+				}
+				e := w.placeAIActor(p, origin, at.x, at.y)
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				e.inv = &inventory{}
+				want := activities.ContractItem{ID: 1402, Name: game.Items[1402].Name}
+				if mode == "threeSlots" {
+					for i := data.EquipSlots; i < data.ItemSlots-3; i++ {
+						e.inv[i] = w.newItem(game.Items[2414])
+					}
+				}
+				prog := &activities.Script{Floor: origin, ID: "test-trip-return", Title: "跨村采购接续", Category: "任务", Code: [][]string{{"delay", "5000"}, {"end"}}, Contract: &activities.ScriptContract{Status: activities.ContractPending, Requires: activities.ContractRequires{Items: []activities.ContractItem{want}}}}
+				w.aiActors.scripts = map[string]*activities.Script{prog.ID: prog}
+				w.aiActors.scriptStarts = map[int][]residentScriptEntry{origin: {{program: prog, anchor: activities.Point{e.x, e.y}, trial: true}}}
+				choices, _ := w.residentScriptPreparation(e, prog)
+				if len(choices) != 1 || choices[0].kind != remedyTrip || len(choices[0].trip.feathers) != 2 {
+					t.Error("missing original quote")
+					return
+				}
+				cost := choices[0].gold
+				if mode == "bothHeld" {
+					for _, line := range choices[0].trip.feathers {
+						w.addItem(e.inv, w.newItem(line.good.def))
+						cost -= line.good.price
+					}
+				}
+				now := w.now()
+				clock := w.now
+				defer func() { w.now = clock }()
+				w.now = func() time.Time { return now }
+				if !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: prog.ID}) {
+					t.Error("not started")
+					return
+				}
+				visited := false
+				for i := 0; i < 1800; i++ {
+					if e.floor == 1000 && !visited {
+						visited = true
+						if mode == "price" {
+							shop := choices[0].trip.shop
+							original := shop.npc
+							changed := *original
+							changed.Arg = "buy_rate:10|" + original.Arg
+							shop.npc = &changed
+							defer func() { shop.npc = original }()
+							if !slices.ContainsFunc(w.npcShopGoods(shop), func(g shopGood) bool { return g.def.ID == 1402 && g.price > choices[0].good.price }) {
+								t.Error("expected higher shop price")
+								return
+							}
+						}
+					}
+					if mode == "missingFare" && r.afterSupply != nil && !visited {
+						e.inv = &inventory{}
+						w.stepAIResident(e)
+						if e.floor != fishingVillage || e.char.Gold != 90500 || r.afterSupply != nil || r.sharedAssist != nil || r.script != nil {
+							t.Error("missing fares were reused or purchased again")
+						}
+						return
+					}
+					if r.script != nil || (r.sharedAssist == nil && r.afterSupply == nil && r.prepTrip == nil) {
+						break
+					}
+					now = now.Add(time.Second)
+					e.stepTokens = 2
+					w.stepAIResident(e)
+				}
+				if !visited || e.floor != origin || r.prepTrip != nil || r.afterSupply != nil {
+					t.Errorf("trip not settled visited=%v floor=%d gold=%d goal=%s", visited, e.floor, e.char.Gold, p.goal)
+					return
+				}
+				if mode == "price" {
+					for range 3 {
+						now = now.Add(time.Second)
+						w.runResidentScoredAction(e, residentBid{Goal: "script", Script: prog.ID})
+					}
+					if r.sharedAssist != nil || r.prepTrip != nil || e.char.Gold != 90500 || w.contractItemCount(e, want) != 0 || r.script != nil {
+						t.Error("over-budget purchase or restart")
+					}
+					return
+				}
+				t.Logf("resumed floor=%d cost=%d item=%d", e.floor, 100000-e.char.Gold, w.contractItemCount(e, want))
+				if r.script == nil || r.script.entryID != prog.ID || w.contractItemCount(e, want) != 1 || 100000-e.char.Gold != cost || w.residentQuestFeatherCount(e, "feather:1000")+w.residentQuestFeatherCount(e, "feather:2000") != 0 {
+					t.Errorf("return not resumed, active=%v cost=%d want=%d item=%d goal=%s", r.script != nil, 100000-e.char.Gold, cost, w.contractItemCount(e, want), p.goal)
+				}
+			})
+			if w.Panics() != 0 {
+				t.Error("world panic")
+			}
+		})
+	}
+}

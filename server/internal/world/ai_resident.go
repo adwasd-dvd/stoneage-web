@@ -166,6 +166,7 @@ type aiResident struct {
 	scriptExperience                             map[string]residentScriptExperience
 	scriptSkipNotes                              map[string]time.Time
 	afterSupply                                  *residentActivityReturn
+	tripRetry                                    map[string]time.Time
 	prepTrip                                     *residentPrepTrip // a purchase in another village (#683)
 	earnGoal                                     *residentEarnGoal // gold to earn before a quest (#683)
 	nextScriptTrial                              time.Time
@@ -944,6 +945,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 				return false
 			}
 			if len(remedies) > 0 {
+				if checkpoint == nil && remedies[0].kind == remedyTrip {
+					return w.startQuestTrip(e, program, "", remedies[0])
+				}
 				return w.prepareResidentScriptRemedies(e, program, remedies)
 			}
 			if checkpoint != nil {

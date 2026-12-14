@@ -75,6 +75,9 @@ type prepTrip struct {
 // residentPrepTrip is a resident's trip in progress: it flew to buy the item
 // and flies home once it holds it.
 type residentPrepTrip struct {
+	after   *residentActivityReturn
+	limit   int
+	ordered bool
 	village *aiResidentCircuit
 	item    activities.ContractItem
 	need    int
@@ -420,6 +423,10 @@ func (w *World) stepResidentPrepTrip(e *entity) bool {
 	if t == nil {
 		return false
 	}
+	if e.party != nil || residentHasFreight(e) || r.returning {
+		r.prepTrip = nil
+		return false
+	}
 	if !w.now().Before(t.until) || !onCircuit(t.village, e.floor) || r.script != nil || e.busy() {
 		if !onCircuit(t.village, e.floor) || !w.now().Before(t.until) {
 			r.prepTrip = nil
@@ -430,17 +437,29 @@ func (w *World) stepResidentPrepTrip(e *entity) bool {
 	if have < t.need {
 		s := itemShortfall(t.item, have)
 		s.Need = t.need
-		src := remedySource{budget: w.residentDiscretionaryGold(e), circuit: t.village, noTrip: true}
+		src := remedySource{budget: min(t.limit, w.residentDiscretionaryGold(e)), circuit: t.village, noTrip: true}
 		remedy, ok := w.itemRemedy(e, s, src)
-		if ok && remedy.kind == remedyBuy {
-			return w.holdResidentSupply(e, []supplyLine{remedy.supplyLine()}, "跨村采购 · "+remedy.describe(), nil, nil)
+		if ok && remedy.kind == remedyBuy && !t.ordered && remedy.gold <= t.limit && remedy.count == t.need-have {
+			t.ordered = true
+			if w.holdResidentSupply(e, []supplyLine{remedy.supplyLine()}, "跨村采购 · "+remedy.describe(), nil, nil) {
+				return true
+			}
 		}
 		w.recordAIProfile(e.aiActor, "跨村采购", "未能在"+w.assistFloorName(t.village.villageFloor)+"买到「"+w.contractItemName(t.item)+"」，回村")
 	}
 	home := fmt.Sprintf("feather:%d", r.circuit.villageFloor)
 	r.prepTrip = nil
 	if w.residentScriptUseItem(e, []string{home}) {
-		w.recordResidentTravel(e, "跨村采购完成，飞回"+w.assistFloorName(r.circuit.villageFloor))
+		if have >= t.need && t.after != nil && t.after.entity == e && e.floor == r.circuit.villageFloor {
+			delete(r.tripRetry, t.after.program.ID)
+			t.after.until = w.now().Add(2 * time.Minute)
+			r.afterSupply = t.after
+		}
+		msg := "跨村采购结束，飞回"
+		if have >= t.need {
+			msg = "跨村采购完成，飞回"
+		}
+		w.recordResidentTravel(e, msg+w.assistFloorName(r.circuit.villageFloor))
 		return true
 	}
 	return false
@@ -464,4 +483,60 @@ func (w *World) tripHint(r residentScriptRemedy) string {
 // ways to earn it and the rough time.
 func (w *World) earnHint(e *entity, short int) string {
 	return fmt.Sprintf("还差 %d 石币：可卖掉杂物、做货运或打怪攒钱，约需 %d 分钟", short, prepEarnMinutes(e, short))
+}
+
+// Keep the original order through both preparations. Only a successful
+// fare purchase can authorize a fresh check of the outbound flight.
+func (w *World) startQuestTrip(e *entity, p *activities.Script, id string, remedy residentScriptRemedy) bool {
+	r := e.aiActor.resident
+	origin := e.floor
+	if w.now().Before(r.tripRetry[p.ID]) || r.prepTrip != nil || r.sharedAssist != nil || !w.prepareResidentScript(e, p, remedy) {
+		return false
+	}
+	// The same intent must not repurchase fares after a failed trip.
+	// Release the hold only after returning with the requested item.
+	if r.tripRetry == nil {
+		r.tripRetry = make(map[string]time.Time)
+	}
+	now := w.now()
+	maps.DeleteFunc(r.tripRetry, func(_ string, until time.Time) bool { return !now.Before(until) })
+	r.tripRetry[p.ID] = now.Add(45 * time.Minute)
+	next := &residentActivityReturn{entity: e, program: p, id: id, origin: origin}
+	if trip := r.prepTrip; trip != nil {
+		trip.after = next
+	} else if run := r.sharedAssist; run != nil && run.care == careSupply {
+		next.fare = &remedy
+		run.afterSupply = next
+	}
+	return true
+}
+
+// Buying the two feathers is not yet a successful shopping trip. Never
+// reorder them or spend more on the item when the quote has changed.
+func (w *World) flyForSuppliedTrip(e *entity, next *residentActivityReturn) {
+	orig := next.fare
+	r := e.aiActor.resident
+	if e.party != nil || r.prepTrip != nil || r.circuit != orig.trip.home || !onCircuit(r.circuit, e.floor) {
+		return
+	}
+	if next.id == "" {
+		if w.residentItemContinuation(e, next.program) != nil {
+			return
+		}
+	} else if !residentCanRunActivityWithParty(e, next.id) || w.residentActivityCoolingAfterDeath(e, next.program) {
+		return
+	}
+	gap := orig.shortfall
+	gap.Have = w.contractItemCount(e, gap.Item)
+	if gap.Have >= gap.Need {
+		return
+	}
+	remedy, ok := w.itemRemedy(e, gap, w.residentRemedySource(e))
+	if !ok || remedy.kind != remedyTrip || len(remedy.trip.feathers) != 0 || remedy.trip.village.villageFloor != orig.trip.village.villageFloor || remedy.good.price > orig.good.price || remedy.count > orig.count {
+		return
+	}
+	if w.prepareResidentScript(e, next.program, remedy) && r.prepTrip != nil {
+		next.fare = nil
+		r.prepTrip.after = next
+	}
 }

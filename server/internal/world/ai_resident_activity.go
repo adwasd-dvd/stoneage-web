@@ -136,6 +136,8 @@ func (w *World) startResidentActivityScript(e *entity, program *activities.Scrip
 // A paid preparation belongs to the quest that requested it. Offer that
 // quest one fresh readiness check, never a second shopping trip.
 type residentActivityReturn struct {
+	origin  int
+	fare    *residentScriptRemedy // outbound quote, cleared before flight
 	entity  *entity
 	program *activities.Script
 	id      string
@@ -146,13 +148,75 @@ func (w *World) resumeSuppliedActivity(e *entity) {
 	r := e.aiActor.resident
 	next := r.afterSupply
 	r.afterSupply = nil
-	if next == nil || next.entity != e || !w.now().Before(next.until) || r.script != nil || r.returning || e.busy() || e.assistTask != nil || r.sharedAssist != nil || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: next.id}) {
+	if next == nil || next.entity != e || !w.now().Before(next.until) || r.script != nil || r.returning || e.busy() || e.assistTask != nil || r.sharedAssist != nil {
 		return
 	}
 	if w.aiActors.activeScriptTrials >= 6 || w.fixedResidentReadyForRebirth(e) && !residentRebirthCavePlan(next.id) {
 		return
 	}
-	w.tryResidentActivityScript(e, next.program, next.id, false)
+	bid := residentBid{Goal: "quest", Quest: next.id}
+	if next.id == "" {
+		bid = residentBid{Goal: "script", Script: next.program.ID}
+		// The outbound feather itself frees one slot. The trip planner
+		// still requires room for the entire order before authorizing flight.
+		free := 2
+		if next.fare != nil {
+			free = 1
+		}
+		if w.aiActors.scripts[bid.Script] != next.program || !w.residentScriptReadyWithSpace(e, next.program, free) {
+			return
+		}
+	}
+	if w.residentWorkBlocked(e, bid) {
+		return
+	}
+	if next.fare != nil {
+		w.flyForSuppliedTrip(e, next)
+		return
+	}
+	if next.id != "" {
+		w.tryResidentActivityScript(e, next.program, next.id, false)
+		return
+	}
+	// Use the normal executor selection and entrance walk, but never place
+	// a new order for a different shortage under the previous authorization.
+	if w.residentItemContinuation(e, next.program) != nil {
+		return
+	}
+	if e.floor != next.origin {
+		c := r.circuit
+		if e.floor != c.villageFloor {
+			return
+		}
+		door, why := supplyLeg(e, c, r.doorOffset, next.origin)
+		if c.homeFloor == next.origin {
+			door = c.returnHome[r.doorOffset]
+			why = ""
+		}
+		if why != "" || door.exitFloor != next.origin {
+			return
+		}
+		warp, ok := w.game.WarpAt(e.floor, door.x, door.y)
+		if !ok || warp.Free != "" || warp.ToFloor != next.origin {
+			return
+		}
+		w.walkAIResident(e, door)
+		r.afterSupply = next
+		return
+	}
+	if missing, blocked := w.residentScriptPreparation(e, next.program); blocked != nil || len(missing) != 0 {
+		return
+	}
+	start, ok := w.residentScriptStart(e, next.program)
+	if !ok {
+		return
+	}
+	if !start.reached(e.x, e.y) {
+		w.walkAIResident(e, start)
+		r.afterSupply = next
+		return
+	}
+	w.runResidentScoredAction(e, bid)
 }
 
 func (w *World) tryResidentActivityScript(e *entity, program *activities.Script, id string, prepare bool) bool {
@@ -180,6 +244,9 @@ func (w *World) tryResidentActivityScript(e *entity, program *activities.Script,
 			}
 			r := e.aiActor.resident
 			previous := r.sharedAssist
+			if remedies[0].kind == remedyTrip {
+				return w.startQuestTrip(e, program, id, remedies[0])
+			}
 			started := w.prepareResidentScriptRemedies(e, program, remedies)
 			if run := r.sharedAssist; started && run != nil && run != previous && run.care == careSupply && remedies[0].kind == remedyBuy {
 				run.afterSupply = &residentActivityReturn{entity: e, program: program, id: id}

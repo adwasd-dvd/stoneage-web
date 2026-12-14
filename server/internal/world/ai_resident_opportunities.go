@@ -109,6 +109,9 @@ func (w *World) residentItemContinuation(e *entity, p *activities.Script) *resid
 }
 
 func (w *World) residentScriptReady(e *entity, program *activities.Script) bool {
+	return w.residentScriptReadyWithSpace(e, program, 2)
+}
+func (w *World) residentScriptReadyWithSpace(e *entity, program *activities.Script, free int) bool {
 	r, now := e.aiActor.resident, w.now()
 	if t, ok := arrivalFor(program); ok && !w.arrivalSpace(e, t) && w.captureStorageSlot(e, program) < 0 {
 		return false
@@ -150,7 +153,7 @@ func (w *World) residentScriptReady(e *entity, program *activities.Script) bool 
 		return false
 	}
 	hp, mp := w.maxHPMP(e)
-	if program != &residentRebirthScript && (e.char.HP >= 0 && e.char.HP*4 < hp*3 || e.char.MP*2 < mp || w.freeBagSlots(e) < 2) {
+	if program != &residentRebirthScript && (e.char.HP >= 0 && e.char.HP*4 < hp*3 || e.char.MP*2 < mp || w.freeBagSlots(e) < free) {
 		return false
 	}
 	return true
