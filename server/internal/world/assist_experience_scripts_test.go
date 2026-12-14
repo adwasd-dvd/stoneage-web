@@ -96,6 +96,18 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 		if _, result := w.startAssistTask(human, proto.AssistTaskControl{ID: lesson.program.ID}); result.Reason != assistReasonConfirmation {
 			t.Fatal("purchase started without panel confirmation")
 		}
+		// The buyer's funds changed after confirmation, before the native call.
+		unfunded, reply := w.startAssistTask(human, command)
+		if unfunded == nil {
+			t.Fatalf("could not start budget probe: %s", reply.Detail)
+		}
+		savedGold := human.char.Gold
+		human.char.Gold = 0
+		w.stepCareSupply(human, unfunded)
+		if human.assistTask != nil || human.char.Gold != 0 || w.countItem(human, spec.Item) != 0 || lesson.failures != 0 {
+			t.Error("buyer budget shortfall counted against the shared lesson or moved money")
+		}
+		human.char.Gold = savedGold
 		run, result := w.startAssistTask(human, command)
 		if run == nil {
 			t.Fatalf("native panel task was refused: %s", result.Detail)
@@ -120,6 +132,28 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 
 		if !w.warpForAny(e, spec.Floor, human.x, human.y, false) {
 			t.Fatal("could not return the resident to the shop")
+		}
+		// Neither an empty budget nor a changed quote tries the lesson.
+		for _, stop := range []string{"budget", "quote"} {
+			hold, reply := w.holdResidentAssist(e, command, lesson.program.Title)
+			if hold == nil {
+				t.Fatalf("could not start %s probe: %s", stop, reply.Detail)
+			}
+			gold, price := e.char.Gold, lesson.spec.Price
+			if stop == "budget" {
+				e.char.Gold = 0
+			} else {
+				lesson.spec.Price++
+			}
+			before := e.char.Gold
+			runResidentSupply(t, w, e)
+			if e.char.Gold != before || w.countItem(e, spec.Item) != 0 || e.assistTask != nil {
+				t.Error("stale order charged or left the task active")
+			}
+			e.char.Gold, lesson.spec.Price = gold, price
+			if lesson.failures != 0 || lesson.residentFailures != 0 || !w.experienceScriptUsable(lesson) {
+				t.Errorf("%s disabled an untried lesson: %d failures, %d resident", stop, lesson.failures, lesson.residentFailures)
+			}
 		}
 		e.aiActor.resident.nextSupplyRetry = time.Time{}
 		remedy := residentScriptRemedy{kind: remedyBuy, npc: line.shop, good: line.good, count: 1,
