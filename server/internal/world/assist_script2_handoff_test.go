@@ -1,0 +1,105 @@
+package world
+
+import (
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/proto"
+)
+
+func TestScript2ManualGateJourney(t *testing.T) {
+	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if path == "" {
+		t.Skip("requires the imported script library")
+	}
+	for _, id := range []string{"s2-36b04297da5e", "s2-864e072cc5ae", "s2-e1fb0e978102", "s2-e8f37b3259e2"} {
+		t.Run(id, func(t *testing.T) {
+			w, _, pid, _, now := gapPlayer(t, "manual-gate")
+			w.Do(func() {
+				if _, err := w.LoadAIResidentScripts(path); err != nil {
+					t.Error(err)
+					return
+				}
+				d := w.importedAssistRoutes[id]
+				if d.program == nil || !routeNeedsPlayer(d.script) {
+					t.Error("missing player handoff")
+					return
+				}
+				g := script2Handoffs[id]
+				e := w.players[pid]
+				origin := d.program.Requirements().At
+				w.placeOnFloor(e, origin.Floor, origin.Anchor[0], origin.Anchor[1], 0)
+				e.char.Level, e.char.HP = 135, -1
+				w.Rules.EncounterRate = 1
+				for _, event := range []int{4, 69, 70, 71, 81, 88, 89} {
+					e.setEventDone(event)
+				}
+				for _, event := range []int{72, 71, 82, 83} {
+					e.setEventNow(event)
+				}
+				w.giveDrops(e, []int{2422, 2414, 19714}, nil)
+				gold := e.char.Gold
+				task, why := w.startAssistTask(e, proto.AssistTaskControl{ID: id})
+				if task == nil {
+					t.Errorf("start refused: %+v", why)
+					return
+				}
+				drive := func() {
+					for range 3500 {
+						if task.state != "running" {
+							break
+						}
+						*now = now.Add(time.Second)
+						e.stepTokens = StepBurst
+						w.tickPlayerAssistTasks()
+					}
+				}
+				drive()
+				if task.state != "paused" || !strings.Contains(task.detail, g.name) || e.floor != g.floor || (activities.Point{e.x, e.y}) != g.from || e.window != nil || e.char.Gold != gold {
+					t.Errorf("before handoff: %d %d,%d %s %s", e.floor, e.x, e.y, task.state, task.detail)
+					return
+				}
+				cursor := task.training.step
+				w.resumePlayerAssistTask(e, task, "继续")
+				drive()
+				if task.training.step != cursor || task.state != "paused" {
+					t.Error("premature resume")
+					return
+				}
+				var npc *entity
+				for _, n := range w.floors[e.floor] {
+					if n.npc != nil && n.name == g.name && chebyshev(e, n) == 1 {
+						npc = n
+						break
+					}
+				}
+				if npc == nil {
+					t.Error("no gate")
+					return
+				}
+				w.face(e, npc)
+				w.talkNPC(e, npc)
+				if win := e.window; win != nil && win.npc == npc.id && win.buttons&BtnYes != 0 && win.cost == 0 {
+					w.npcWindowReply(e.id, npc.id, win.seq, BtnYes, "")
+				}
+				if e.floor != g.to || (activities.Point{e.x, e.y}) != g.landing {
+					t.Errorf("native gate: %d %d,%d window=%+v", e.floor, e.x, e.y, e.window)
+					return
+				}
+				w.resumePlayerAssistTask(e, task, "继续")
+				drive()
+				if task.state != "done" || e.floor != d.floor || !d.anchor.reached(e.x, e.y) || e.char.Gold != gold {
+					t.Errorf("after handoff: %d %d,%d %s %s", e.floor, e.x, e.y, task.state, task.detail)
+					return
+				}
+				t.Logf("arrived %d %d,%d", e.floor, e.x, e.y)
+			})
+			if w.Panics() != 0 {
+				t.Error("world panic")
+			}
+		})
+	}
+}
