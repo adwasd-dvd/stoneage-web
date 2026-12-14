@@ -1164,6 +1164,15 @@ func (w *World) returnResidentForTraining(e *entity) {
 		if w.startResidentFreightWalkHome(e) {
 			return
 		}
+		// An active Dream delivery forbids recall. Record the actual
+		// last failed option, without abandoning the light or the quest.
+		if r.stall.key.Kind == residentTrainingRouteStall && r.stall.ongoing(e, now) && w.dreamRecallBlocked(e) {
+			w.noteResidentStall(e, residentTrainingRouteStall, residentStallAttempt{Direction: "保留先见之光回记录点", Result: "任务物品禁止回记录点，未找到可执行的练级路线"})
+			r.stall.exhausted, r.stall.dreamRecall = true, true
+			r.training.lastAdvice = "保留先见之光，当前没有可走的练级路线"
+			e.aiActor.goal = r.training.lastAdvice
+			return
+		}
 		w.resetResidentAtRecordPoint(e, "外地没有可就近练级的区域，返回记录点重新出发")
 	}
 }

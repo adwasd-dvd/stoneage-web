@@ -123,3 +123,11 @@ func (w *World) walkResidentDreamRetreat(e *entity) bool {
 	}
 	return false
 }
+
+func (w *World) dreamRecallBlocked(e *entity) bool {
+	if e.floor != 6000 || !w.carryingDreamLight(e) {
+		return false
+	}
+	_, block := w.checkReturnHome(e)
+	return block == returnHomeProtectedItem
+}
