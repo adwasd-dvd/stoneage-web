@@ -13,6 +13,7 @@ var nativeRouteData []byte
 
 const (
 	RouteWalk       = "walk"
+	RoutePause      = "pause"
 	RouteWarp       = "warp"
 	RouteGate       = "gate"
 	RouteBuy        = "buy"
