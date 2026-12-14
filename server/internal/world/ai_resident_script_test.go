@@ -510,7 +510,51 @@ func TestResidentChoosesGoldCaptureResumesAfterFullRoster(t *testing.T) {
 	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, fillOnArrival: true, restoreRoom: true})
 }
 
+func TestResidentChoosesGoldCaptureFromAreaGroup(t *testing.T) {
+	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true})
+}
+
+func rollGoldCaptureGroup(t *testing.T, w *World, e *entity, area *data.EncountArea, target string) (*battle.Fighter, *battle.Fighter) {
+	t.Helper()
+	// Only group 1097 can supply 1645 here. Replay the same draw
+	// without the ring first, without changing the actor's inventory.
+	const seed = 11230
+	group := w.game.Battle.Groups[1097]
+	if group == nil || group.AppearItem != 20259 || !slices.Contains(area.Groups, 1097) || !slices.Contains(group.Enemies, 1645) {
+		t.Error("expected the ring-gated group in area 877")
+		return nil, nil
+	}
+	for _, id := range area.Groups {
+		if g := w.game.Battle.Groups[id]; g != nil && id != 1097 && slices.Contains(g.Enemies, 1645) {
+			t.Errorf("enemy 1645 also appears in group %d", id)
+			return nil, nil
+		}
+	}
+	withoutRing := w.encounterCharacter(e)
+	withoutRing.HasItem = func(id int) bool { return id != 20259 && w.hasItem(e, id) }
+	for _, spec := range battle.PickEnemies(w.game.Battle, area, rand.New(rand.NewPCG(seed, 1)), withoutRing) {
+		if spec.Enemy.ID == 1645 {
+			t.Error("rolled the rare baby without the ring")
+			return nil, nil
+		}
+	}
+	w.rnd = rand.New(rand.NewPCG(seed, 1))
+	w.startBattle(e, area)
+	if e.fight == nil {
+		t.Error("area draw did not start a battle")
+		return nil, nil
+	}
+	baby, other := e.fight.b.F[battle.EnemySlot(0)], e.fight.b.F[battle.EnemySlot(1)]
+	if baby == nil || baby.Seed == nil || baby.Seed.EnemyID != 1645 || baby.Level != 1 || baby.Name != target ||
+		other == nil || other.Seed == nil || other.Seed.EnemyID != 1953 || e.fight.b.F[battle.EnemySlot(2)] != nil {
+		t.Error("expected group 1097 to spawn only the level-one target and its adult companion")
+		return nil, nil
+	}
+	return baby, other
+}
+
 type goldCaptureCase struct {
+	rolled        bool
 	restoreRoom   bool
 	autonomous    bool
 	fillOnArrival bool
@@ -667,7 +711,10 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		w.observeResidentWorkLedger(e)
 		checkGoldCaptureCredit(t, e, 0)
 
-		baby := enemyFighter(w, game.Battle.Enemies[1645], 1, battle.EnemySlot(0))
+		var baby *battle.Fighter
+		if !scenario.rolled || scenario.fillOnArrival {
+			baby = enemyFighter(w, game.Battle.Enemies[1645], 1, battle.EnemySlot(0))
+		}
 		if scenario.fillOnArrival {
 			// Fill every remaining slot, including the autonomous reserve.
 			if e.pets.freeCount() != reserve+1 || !w.canCapture(e, baby) || !baby.Seed.Capture || baby.Name != run.catchNames || baby.Level != 1 {
@@ -723,8 +770,16 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 				return
 			}
 		}
-		other := enemyFighter(w, game.Battle.Enemies[1953], 140, battle.EnemySlot(1))
-		w.startBattleEncounter(e, []*battle.Fighter{baby, other}, nil, nil, area)
+		var other *battle.Fighter
+		if scenario.rolled {
+			baby, other = rollGoldCaptureGroup(t, w, e, area, run.catchNames)
+			if baby == nil {
+				return
+			}
+		} else {
+			other = enemyFighter(w, game.Battle.Enemies[1953], 140, battle.EnemySlot(1))
+			w.startBattleEncounter(e, []*battle.Fighter{baby, other}, nil, nil, area)
+		}
 		ft := e.fight
 		if ft == nil {
 			t.Error("could not start a native battle with the two original enemy definitions")
