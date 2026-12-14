@@ -294,7 +294,7 @@ func TestResidentHeroIslandEntryBuysAndUsesFeather(t *testing.T) {
 }
 
 func TestResidentHeroIslandEntryAfterSupplyFirstDecision(t *testing.T) {
-	for _, mode := range []string{"auto", "expired", "missing", "replaced"} {
+	for _, mode := range []string{"auto", "expired", "missing", "replaced", "capacity"} {
 		t.Run(mode, func(t *testing.T) { checkHeroEntrySupply(t, mode) })
 	}
 }
@@ -340,8 +340,10 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 			return
 		}
 		switch mode {
-		case "expired", "missing", "replaced":
+		case "expired", "missing", "replaced", "capacity":
 			switch mode {
+			case "capacity":
+				w.aiActors.activeScriptTrials = 6
 			case "expired":
 				now = now.Add(time.Minute)
 			case "missing":
@@ -350,7 +352,8 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 			case "replaced":
 				p.resident.afterSupply.entity = &entity{}
 			}
-			if w.resumeSuppliedActivity(e) || p.resident.afterSupply != nil || p.resident.sharedAssist != nil || p.resident.script != nil || e.char.Gold != 92500 {
+			w.stepAIResident(e)
+			if p.resident.afterSupply != nil || p.resident.sharedAssist != nil || p.resident.script != nil || e.char.Gold != 92500 {
 				t.Error("stale return restarted the task or paid again")
 			}
 			return

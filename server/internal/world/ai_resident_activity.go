@@ -142,14 +142,17 @@ type residentActivityReturn struct {
 	until   time.Time
 }
 
-func (w *World) resumeSuppliedActivity(e *entity) bool {
+func (w *World) resumeSuppliedActivity(e *entity) {
 	r := e.aiActor.resident
 	next := r.afterSupply
 	r.afterSupply = nil
 	if next == nil || next.entity != e || !w.now().Before(next.until) || r.script != nil || r.returning || e.busy() || e.assistTask != nil || r.sharedAssist != nil || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: next.id}) {
-		return false
+		return
 	}
-	return w.tryResidentActivityScript(e, next.program, next.id, false)
+	if w.aiActors.activeScriptTrials >= 6 || w.fixedResidentReadyForRebirth(e) && !residentRebirthCavePlan(next.id) {
+		return
+	}
+	w.tryResidentActivityScript(e, next.program, next.id, false)
 }
 
 func (w *World) tryResidentActivityScript(e *entity, program *activities.Script, id string, prepare bool) bool {
@@ -178,7 +181,7 @@ func (w *World) tryResidentActivityScript(e *entity, program *activities.Script,
 			r := e.aiActor.resident
 			previous := r.sharedAssist
 			started := w.prepareResidentScriptRemedies(e, program, remedies)
-			if run := r.sharedAssist; started && run != nil && run != previous && run.care == careSupply {
+			if run := r.sharedAssist; started && run != nil && run != previous && run.care == careSupply && remedies[0].kind == remedyBuy {
 				run.afterSupply = &residentActivityReturn{entity: e, program: program, id: id}
 			}
 			return started

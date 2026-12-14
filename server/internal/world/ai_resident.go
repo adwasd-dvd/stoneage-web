@@ -348,7 +348,10 @@ func (w *World) stepAIResident(e *entity) {
 	if r.prepTrip != nil && w.stepResidentPrepTrip(e) {
 		return
 	}
-	if r.afterSupply != nil && w.resumeSuppliedActivity(e) {
+	// Consume this decision even when revalidation fails. Falling through
+	// could immediately buy a second time for the still-active intent.
+	if r.afterSupply != nil {
+		w.resumeSuppliedActivity(e)
 		return
 	}
 	if w.aiActors.adaptiveTraining && (w.stepResidentAbuTrial(e) || w.stepResidentFordePractice(e) || w.stepResidentFordeGather(e)) {
