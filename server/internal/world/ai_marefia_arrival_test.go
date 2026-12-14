@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/data"
 	"sa/server/internal/store"
 )
 
@@ -94,4 +95,62 @@ func TestResidentMarefiaArrival(t *testing.T) {
 	if len(levels) != 0 {
 		t.Fatalf("missing %v", levels)
 	}
+}
+
+func TestResidentMarefiaArrivalGuards(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e := contractTestResident(t, w, 30703, 40, 33)
+		prepareSharedAssistResident(w, e)
+		e.char.Level = 90
+		e.char.HP, _ = w.maxHPMP(e)
+		p := w.petFromEnemy(w.game.Battle.Enemies[1479])
+		p.Owner, p.Level, p.LimitLevel = e.char.ID, 65, 65
+		p.HP = w.petMaxHP(p)
+		e.pets.Pets[2] = p
+		s := &activities.Script{ID: "s2-8dcb8360e7ed"}
+		run := &residentScriptRun{entryID: s.ID, residentScriptFrame: residentScriptFrame{script: s}}
+		w.importedAssistRoutes = map[string]residentTrainingDestination{s.ID: {program: s, floor: e.floor, anchor: aiWaypoint{x: e.x, y: e.y}}}
+		check := func(name string) {
+			t.Helper()
+			before := e.pets.String()
+			if msg, raised := w.residentSceneryArrival(e, run, 65); raised || e.pets.String() != before || w.countItem(e, 19688) != 0 || e.window != nil || e.pets.Pets[2] != p {
+				t.Errorf("%s: unexpected interaction %q", name, msg)
+			}
+		}
+		p.Owner++
+		check("other owner")
+		p.Owner--
+		p.Away = true
+		check("away")
+		p.Away = false
+		p.Guard = true
+		check("guard")
+		p.Guard = false
+		p.FreeName = "*绑定"
+		check("bound")
+		p.FreeName = ""
+		e.pets.Ride = 2
+		check("mount")
+		e.pets.Ride = -1
+		p.Level--
+		check("not capped")
+		p.Level++
+		e.x++
+		check("off target")
+		e.x--
+		e.char.Level = 30
+		check("pickup not permitted")
+		e.char.Level = 90
+		for i := data.EquipSlots; i < data.ItemSlots-2; i++ {
+			e.inv[i] = &Item{ID: 1500}
+		}
+		check("two slots")
+		e.inv[data.ItemSlots-3] = nil
+		if msg, ok := w.residentSceneryArrival(e, run, 65); !ok || p.LimitLevel != 70 || w.countItem(e, 19688) != 3 {
+			t.Errorf("three slots: %s", msg)
+		}
+		e.inv = &inventory{}
+		check("already raised")
+	})
 }
