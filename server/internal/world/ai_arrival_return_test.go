@@ -94,6 +94,13 @@ func TestArrivalGapReturn(t *testing.T) {
 					w.placeOnFloor(e, village, 90, 95, e.dir)
 					now = r.lastScriptUntil.Add(-time.Second)
 					w.observeResidentWorkLedger(e)
+					for _, gap := range w.scriptShortfalls(e, parent) {
+						w.noteResidentScriptSkip(e, parent, &gap)
+					}
+					if b.materialRetry == nil || b.Failures != failures {
+						t.Error("rescoring erased partial harvest")
+						return
+					}
 					if w.retryPartialArrival(e) {
 						t.Error("ignored cooldown")
 					}

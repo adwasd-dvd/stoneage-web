@@ -5,9 +5,9 @@ import "time"
 // An in-memory opportunity, not a second active intent. The resident can
 // work on other goals while the same-route cooldown runs.
 type arrivalRetry struct {
-	trip  string
-	ready time.Time
-	stock int
+	trip        string
+	ready, next time.Time
+	stock       int
 }
 
 func (w *World) rememberPartialArrival(e *entity, run *residentScriptRun) {
@@ -23,7 +23,7 @@ func (w *World) rememberPartialArrival(e *entity, run *residentScriptRun) {
 	for i := range l.Blocked {
 		b := &l.Blocked[i]
 		if b.Reason == residentBlockItem && b.NeedItem.ID == j.item && stock < b.NeedCount && b.filling(w.now()) && b.Filler.Bid.Script == run.entryID && b.materialRetry == nil {
-			b.materialRetry = &arrivalRetry{run.entryID, r.lastScriptUntil, stock}
+			b.materialRetry = &arrivalRetry{trip: run.entryID, ready: r.lastScriptUntil, stock: stock}
 			return
 		}
 	}
@@ -49,7 +49,7 @@ func (w *World) retryPartialArrival(e *entity) bool {
 	for i := range l.Blocked {
 		b := &l.Blocked[i]
 		a := b.materialRetry
-		if a == nil || a.trip == "" || now.Before(a.ready) || !now.Before(a.ready.Add(residentBlockFillerWindow)) || b.Released.IsZero() ||
+		if a == nil || a.trip == "" || now.Before(a.ready) || now.Before(a.next) || !now.Before(a.ready.Add(residentBlockFillerWindow)) || b.Released.IsZero() ||
 			b.Reason != residentBlockItem || b.Bid.Goal != "script" || b.checkpoint != nil || w.countItem(e, b.NeedItem.ID) < a.stock || w.residentWorkGapClosed(e, b) {
 			continue
 		}
@@ -60,29 +60,24 @@ func (w *World) retryPartialArrival(e *entity) bool {
 		if x := l.find(residentTierShort, b.Key); x != nil && residentWorkClosed(x.Status) {
 			continue
 		}
+		a.next = now.Add(15 * time.Second)
 		gaps := w.scriptShortfalls(e, parent)
 		if len(gaps) != 1 || gaps[0].Kind != shortfallItem || gaps[0].Item.ID != b.NeedItem.ID || gaps[0].Need != b.NeedCount {
 			continue
 		}
-		if bid := w.arrivalGapBid(e, b); bid.Script != a.trip {
+		bid := w.itemGapBid(e, b, now)
+		if bid.Script != a.trip {
 			continue
 		}
 		// Reopen just once without recording another failure of the parent.
-		old := *b
 		a.trip = ""
 		b.At, b.RetryAfter, b.Released = now, now.Add(residentBlockFillerWindow), time.Time{}
 		b.Switched = false
-		key := b.Key
-		if w.fillResidentWorkGap(e, l, b, now) {
-			stats := &w.aiActors.workLedgerStats
-			stats.Blocks++
-			stats.BlockedByReason.add(residentBlockItem)
-			return true
-		}
-		if current := l.block(key); current != nil && current.materialRetry == a {
-			*current = old
-		}
-		return false
+		w.bookWorkFiller(e, l, b, now, bid)
+		stats := &w.aiActors.workLedgerStats
+		stats.Blocks++
+		stats.BlockedByReason.add(residentBlockItem)
+		return true
 	}
 	return false
 }
