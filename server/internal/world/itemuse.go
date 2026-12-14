@@ -193,6 +193,9 @@ func (w *World) itemUse(e *entity, slot, target int) {
 	case "ITEM_Constitution":
 		w.useConstitution(e, slot, def)
 	case "ITEM_metamo":
+		if !w.canStartMetamo(e) {
+			return
+		}
 		if e.char.Pig > 0 {
 			w.sysMsg(e, "无法变身，乌力化中不能变身！", colorYellow)
 			return
@@ -718,12 +721,21 @@ type metamoState struct {
 	body   *Item
 }
 
-// metamo 是 ITEM_metamo / MAGIC_Metamo：变成自己的宠物 secs 秒，pet 为 nil 是变回自己。回传是否成立（成立才用掉道具 / 扣 MP）。
-func (w *World) metamo(e *entity, pet *Pet, secs int) bool {
+// Check voluntary item and spell use, never the forced reset at rebirth.
+func (w *World) canStartMetamo(e *entity) bool {
 	if e.pets.Ride >= 0 {
 		w.sysMsg(e, "无法变身，骑乘中不能变身！", colorYellow)
 		return false
 	}
+	if e.isPassenger() {
+		w.sysMsg(e, "无法变身，搭乘中不能变身！", colorYellow)
+		return false
+	}
+	return true
+}
+
+// metamo 是 ITEM_metamo / MAGIC_Metamo：变成自己的宠物 secs 秒，pet 为 nil 是变回自己。回传是否成立（成立才用掉道具 / 扣 MP）。
+func (w *World) metamo(e *entity, pet *Pet, secs int) bool {
 	if wp := w.weapon(e); wp != nil && (wp.Type == data.ItemBow || wp.Type == data.ItemBoundThrow ||
 		wp.Type == data.ItemBreakThrow || wp.Type == data.ItemBoomerang) {
 		w.sysMsg(e, "使用远距离武器无法变身！", colorYellow)

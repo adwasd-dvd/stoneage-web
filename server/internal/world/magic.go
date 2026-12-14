@@ -108,7 +108,7 @@ func (w *World) magicUseField(e *entity, slot, target int) {
 			return
 		}
 		// 变幻的精灵（MAGIC_Metamo）：变成自己的宠物 N 秒，对自己用是变回来；条件同变身镜，成立才扣 MP
-		if c.MP >= mp && w.metamo(e, pet, data.Atoi(m.Option)) {
+		if c.MP >= mp && w.canStartMetamo(e) && w.metamo(e, pet, data.Atoi(m.Option)) {
 			c.MP -= mp
 			w.sendStatus(e)
 			w.saveProgress(e)

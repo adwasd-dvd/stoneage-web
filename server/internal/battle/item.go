@@ -121,6 +121,10 @@ func (b *Battle) useItem(f *Fighter, c Command, ev *[]Event) {
 		event := b.itemEvent(f, f, c, MagicHit, sprStatus)
 		event.ActorMP = f.MP
 		*ev = append(*ev, event)
+	case "ITEM_petFollow":
+		// PET_dropPetFollow refuses during battle. The world sends the reason
+		// for the owner's active pet without dropping it or consuming the item.
+		none()
 	case "ITEM_useEffectTohelos":
 		if c.Target != f.Slot {
 			none()
