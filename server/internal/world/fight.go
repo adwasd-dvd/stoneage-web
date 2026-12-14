@@ -873,6 +873,10 @@ func (w *World) afterMemberTurn(e *entity, ev []battle.Event) {
 			if x.Actor == ft.slot && x.Consume {
 				if it := e.inv[ft.cmd.ItemSlot]; it != nil {
 					def := w.game.Items[it.ID]
+					if def != nil && def.UseFunc == "ITEM_timeticket" {
+						w.useTimeTicket(e, ft.cmd.ItemSlot, def.Argument, false)
+						break
+					}
 					if def != nil && def.UseFunc == "ITEM_useMagic" && def.Uses-it.Used > 0 {
 						it.Used++ // 有次数（damagebreak）的施法道具先扣次数
 					} else {
@@ -1178,6 +1182,9 @@ func (w *World) endMember(e *entity, win int) string {
 		w.sendPets(e)
 	}
 	w.saveProgress(e)
+	if e.floor == ticketFloor && e.ticketEnd > 0 && e.ticketEnd < w.now().Unix() {
+		w.checkTimeTicket(e)
+	}
 	return res.Result
 }
 

@@ -89,6 +89,20 @@ func testPlayerAssistCaptureStarts(t *testing.T, starts []assistCaptureStart, vi
 			client := &fakeClient{}
 			w.Enter(c, client)
 			id := int(c.ID)
+			if tc.floor == ticketFloor {
+				// Reconnecting leaves the forest. Start each capture with a paid visit.
+				n := findNPC(t, w, "WarpMan", "kraken88_04")
+				w.Do(func() {
+					e := w.players[id]
+					if e.floor != ticketExit {
+						t.Error("relogin inside ticket area")
+					}
+					w.placeOnFloor(e, n.floor, n.x+1, n.y, 2)
+				})
+				client.take()
+				bagSlot(w, id, game.Items[20646])
+				enterForest(t, w, id, client, n)
+			}
 			mercy := (*data.Skill)(nil)
 			petSlot := -1
 			var materials []int

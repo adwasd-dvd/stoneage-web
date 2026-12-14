@@ -534,6 +534,9 @@ func (w *World) freeWarpDest(e *entity, warp data.Warp) (int, int, int) {
 func (w *World) warpByArg(p *entity, arg string) {
 	if spec, ok := data.ArgField(arg, "WARP"); ok {
 		if pt := w.randomWarpPoint(spec); pt != [3]int{} {
+			if pt[0] == ticketFloor && !w.admitWithTicket(p, pt[1], pt[2]) {
+				return
+			}
 			w.warpTo(p, pt[0], pt[1], pt[2])
 		}
 	}

@@ -99,8 +99,10 @@ type entity struct {
 	worldSentAt          time.Time    // 上次在世界频道说话（CHAR_WORKWORLDSENDTIME）
 	chatTokens           float64      // 说话的令牌桶（chatBurst 满、每秒回 chatPerSecond），刷屏的句子直接丢掉
 	chatAt               time.Time
-	chikulaHP, chikulaMP int // session-only, mutually exclusive
-	microphone           int // WORKFLG_MICMODE, session only
+	ticketStart          int64
+	ticketEnd            int64 // session-only, Unix seconds
+	chikulaHP, chikulaMP int   // session-only, mutually exclusive
+	microphone           int   // WORKFLG_MICMODE, session only
 	nextResidentReply    time.Time
 	residentConversation nearbyResidentConversation
 	residentGoldReason   string
@@ -470,6 +472,9 @@ func (w *World) Enter(c store.Character, cl Client) {
 			old.client.Kick("角色在别处登录")
 			w.leave(old)
 		}
+		if c.Floor == ticketFloor {
+			c.Floor, c.X, c.Y = ticketExit, 41, 6
+		}
 		f := w.game.Floors[c.Floor]
 		if f == nil || !w.game.Tiles.Walkable(f, c.X, c.Y) {
 			h := data.Hometowns[max(0, min(c.Hometown, len(data.Hometowns)-1))]
@@ -627,6 +632,9 @@ func (w *World) leave(e *entity) {
 	}
 	w.notifyLoginLogout(e, false)
 	w.famLogout(e)
+	if e.floor == ticketFloor {
+		e.floor, e.x, e.y = ticketExit, 41, 6
+	}
 	w.save(e)
 	w.saveProgress(e) // 下线时把数值也存一次：登出消失的道具（上面刚拿掉）与还没来得及存的变化都写进去
 	w.log.Info("下线", "char", e.name)
@@ -1424,6 +1432,9 @@ func (w *World) markTileArrival(e *entity) {
 
 // placeOnFloor 把玩家放到某楼层的某格（上线或传送），发 EnterFloor 并重建视野。
 func (w *World) placeOnFloor(e *entity, floor, x, y, dir int) {
+	if floor != ticketFloor {
+		e.ticketStart, e.ticketEnd = 0, 0
+	}
 	delete(w.assistWalks, e)
 	w.stopWatch(e, true) // 被传送走就不看了
 	w.clearStayEncounter(e)
