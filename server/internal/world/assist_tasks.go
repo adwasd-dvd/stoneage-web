@@ -718,7 +718,13 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 			task.plan = plan
 			task.hasRoute, task.path = false, nil
 		}
-		if e.eventDone(4) && w.stepQuestApproach(e, task) {
+		if e.eventDone(4) && task.start.StartAnyway && questApproachOnly(e, plan) {
+			maxHP, _ := w.maxHPMP(e)
+			if below := max(35, e.assist.healHP); e.char.HP >= 0 && e.char.HP*100 < maxHP*below {
+				w.pausePlayerAssistTask(e, "人物体力不足，回复后继续四大洞窟")
+				return
+			}
+			w.stepQuestApproach(e, task)
 			return
 		}
 		step = w.playerCaveCampaignStep(e, plan)
@@ -953,15 +959,7 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 		w.pausePlayerAssistTaskFor(e, assistReasonPath, "角色所在地图与路线不符")
 		return
 	}
-	points := make([]aiWaypoint, 0, len(route.Checkpoints)+1)
-	for _, point := range route.Checkpoints {
-		radius := 2
-		if route.ExactCheckpoints {
-			radius = 0
-		}
-		points = append(points, aiWaypoint{x: point[0], y: point[1], radius: radius})
-	}
-	points = append(points, end)
+	points := questRouteWaypoints(route, end)
 	if !task.hasRoute || !samePlayerAssistRoute(route, task.route) {
 		task.hasRoute, task.route = true, route
 		task.waypoint = nearestResidentWaypoint(points, e.x, e.y)

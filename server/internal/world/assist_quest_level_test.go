@@ -1,9 +1,10 @@
 package world
 
 import (
-	"sa/server/internal/proto"
 	"testing"
 	"time"
+
+	"sa/server/internal/proto"
 )
 
 func TestPlayerQuestLevelWalkOnly(t *testing.T) {
@@ -36,7 +37,7 @@ func TestPlayerQuestLevelWalkOnly(t *testing.T) {
 	w.AssistTaskControl(id, cmd)
 	w.Do(func() {
 		if w.players[id].assistTask != nil {
-			t.Fatal("started without consent")
+			t.Error("started without consent")
 		}
 	})
 	cmd.StartAnyway = true
@@ -52,8 +53,36 @@ func TestPlayerQuestLevelWalkOnly(t *testing.T) {
 			now = now.Add(time.Second)
 			w.tickPlayerAssistTasks()
 		}
-		if e.assistTask == nil || e.assistTask.state != "paused" || e.floor != 10204 || e.y > 7 || e.char.Level != 29 || e.eventNow(4) || e.eventDone(4) || e.window != nil {
-			t.Fatalf("expected stop before interaction at %d %d,%d", e.floor, e.x, e.y)
+		if e.assistTask == nil || e.assistTask.state != "paused" || e.floor != 10202 || abs(e.x-31) > 1 || abs(e.y-13) > 1 || e.char.Level != 29 || e.eventNow(4) || e.eventDone(4) || e.window != nil {
+			t.Errorf("expected stop before interaction at %d %d,%d", e.floor, e.x, e.y)
+		}
+	})
+
+	w.Do(func() {
+		e := w.players[id]
+		plan, _ := playerAssistPlan(cmd.ID)
+		if w.questWalkPreview(e, plan).ready {
+			t.Error("cannot offer a walk at the gate")
+		}
+		if questApproachOnly(&entity{aiActor: &aiActorProfile{}}, plan) {
+			t.Error("resident offered human preview")
+		}
+		e.char.Level = 30
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume"})
+	w.Do(func() {
+		e := w.players[id]
+		now := w.now()
+		w.now = func() time.Time { return now }
+		for range 2400 {
+			if e.assistTask == nil || e.assistTask.state != "running" {
+				break
+			}
+			now = now.Add(time.Second)
+			w.tickPlayerAssistTasks()
+		}
+		if !e.eventDone(4) || e.assistTask != nil || w.exBagEntries(e, 2418) != 1 {
+			t.Error("eligible player did not resume and complete the rite")
 		}
 	})
 }

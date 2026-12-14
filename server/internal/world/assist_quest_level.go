@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+
 	"sa/server/internal/activities"
 )
 
@@ -74,6 +75,16 @@ func (w *World) questWalkPreview(e *entity, plan activities.Plan) questApproach 
 	if goal.reached(e.x, e.y) {
 		return blocked
 	}
+	if e.assistTask == nil {
+		points := questRouteWaypoints(r, goal)
+		i := nearestResidentWaypoint(points, e.x, e.y)
+		for i < len(points)-1 && points[i].reached(e.x, e.y) {
+			i++
+		}
+		if len(w.aiResidentPath(e, points[i])) == 0 {
+			return questApproach{reason: level + "，当前位置无法步行到下一处任务地点"}
+		}
+	}
 	return questApproach{route: r, goal: goal, reason: level + "，可先步行，任务互动或消费前暂停", ready: true}
 }
 
@@ -89,4 +100,17 @@ func (w *World) stepQuestApproach(e *entity, task *playerAssistTask) bool {
 	task.sendStatus(e, "running", p.reason, false)
 	w.walkPlayerAssistRoute(e, task, p.route, p.goal)
 	return true
+}
+
+func questRouteWaypoints(route activities.Route, end aiWaypoint) []aiWaypoint {
+	points := make([]aiWaypoint, 0, len(route.Checkpoints)+1)
+	for _, point := range route.Checkpoints {
+		radius := 2
+		if route.ExactCheckpoints {
+			radius = 0
+		}
+		points = append(points, aiWaypoint{x: point[0], y: point[1], radius: radius})
+	}
+	points = append(points, end)
+	return points
 }
