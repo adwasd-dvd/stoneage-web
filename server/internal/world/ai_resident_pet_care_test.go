@@ -1057,7 +1057,7 @@ func TestResidentAbuRecruitCoversMissingBackup(t *testing.T) {
 		}
 		w.EnableAIResidentExpeditions()
 		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 10006, 25, 50)
-		e.char.Level, e.char.Charm, e.char.HP = 56, 25, -1
+		e.char.Level, e.char.Charm, e.char.HP = 56, 80, -1
 		e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 40, 62, 75, 95
 		e.pets = &petBag{Battle: -1, Ride: -1}
 		e.inv = &inventory{}
