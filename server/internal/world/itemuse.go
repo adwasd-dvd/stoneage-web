@@ -126,6 +126,10 @@ func (w *World) itemUse(e *entity, slot, target int) {
 		w.doAction(who, *action, true)
 	}
 	switch def.UseFunc {
+	case "ITEM_GetMultiItem":
+		if target == 0 && def.Field != 1 {
+			w.useMultiBox(e, slot, def)
+		}
 	case "ITEM_MapEffect":
 		// ITEM_MapEffect → CHAR_CHAT_DEBUG_effect sends EF(8, animation)
 		// to the current floor once. No effect is stored for later arrivals.
