@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 const modules = process.env.STONEAGE_ASSIST_MODULES;
-const { FieldAssist, taskChoices, catalogListed, filterScriptCatalog, fillPrompt, itemActionKind, nextPetStatus, petCycle, petStatus, petTransition, parseRoute, quickBattleAction, routeFingerprint, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
+const { FieldAssist, taskChoices, catalogListed, filterScriptCatalog, fillPrompt, itemActionKind, nextPetStatus, petCycle, standbyHint, petStatus, petTransition, parseRoute, quickBattleAction, routeFingerprint, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
 const { smartChoose } = await import(pathToFileURL(join(modules, "aismart.js")));
 
 test("quick battle uses the resolved target and HP, including a guard and a heal", () => {
@@ -1949,4 +1949,14 @@ test("standby instructions show attainable replacement thresholds", () => {
   Object.assign(view.policy, { petSwapHP: 0, petSwapLoyalty: 0 });
   assert.match(hint(), /50%/);
   assert.doesNotMatch(hint(), /忠诚度/);
+});
+
+test("standby gaps match server integer HP and loyalty limits", () => {
+  const p = { hp: 50, maxHp: 101, loyalty: 99 };
+  const policy = { petSwapHP: 30, petSwapLoyalty: 91 };
+  assert.equal(standbyHint(p, policy), "体力差 1 · 忠诚差 1");
+  assert.equal(standbyHint({ ...p, hp: 51, loyalty: 100 }, policy), "体力、忠诚达标");
+  assert.equal(standbyHint({ ...p, hp: 51 }, { petSwapHP: 0, petSwapLoyalty: 0 }), "体力达标");
+  assert.equal(standbyHint({ maxHp: 101 }, { petSwapHP: 99, petSwapLoyalty: 60 }), "体力差 101 · 忠诚差 70");
+  assert.equal(standbyHint({}, policy), "等待体力数据");
 });
