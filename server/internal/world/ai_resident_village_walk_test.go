@@ -25,6 +25,7 @@ func TestVillageWalkOfferAndHandoff(t *testing.T) {
 		route := &activities.NativeRoute{Steps: []activities.NativeRouteStep{{Action: activities.RoutePause, SkipPauseIfEquipped: check}}, Destination: activities.RouteDestination{Floor: 4000, At: activities.Point{92, 64}}}
 		d := residentTrainingDestination{program: p, script: route, floor: 4000, anchor: aiWaypoint{x: 92, y: 64}}
 		w.aiActors.scripts = map[string]*activities.Script{p.ID: p}
+		w.aiActors.scriptStarts = make(map[int][]residentScriptEntry)
 		w.aiActors.scriptStarts[e.floor] = []residentScriptEntry{{program: p, anchor: activities.Point{65, 58}}}
 		w.importedAssistRoutes = map[string]residentTrainingDestination{p.ID: d}
 		offer := func() bool { best, _ := w.residentScriptOffer(e, w.residentDecisionState(e)); return best == p }
@@ -34,9 +35,16 @@ func TestVillageWalkOfferAndHandoff(t *testing.T) {
 		}
 		d.verifiedWalk = true
 		w.importedAssistRoutes[p.ID] = d
+		// An unaccepted quest can still have a useful first step in town.
+		// For the no-objective control mark all local quest lines complete.
+		done := e.char.EndEvents
+		for _, plan := range residentActivities {
+			e.setEventDone(plan.Event)
+		}
 		if offer() {
 			t.Error("no follow-up quest")
 		}
+		e.char.EndEvents = done
 		e.setEventNow(6)
 		r := profile.resident
 		r.nextPetQuest = w.now().Add(time.Minute)
@@ -155,6 +163,9 @@ func TestVillageWalkOfferAndHandoff(t *testing.T) {
 			t.Error("regular dispatch rejected quest")
 		}
 	})
+	if w.Panics() != 0 {
+		t.Fatal("world recovered panic during village walk")
+	}
 }
 
 func TestVillageWalkAccessoryReturn(t *testing.T) {
