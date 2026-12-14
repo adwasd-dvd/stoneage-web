@@ -187,6 +187,9 @@ type InvItem struct {
 	Jigsaw               string `json:"jigsaw,omitempty"`
 	BattleRecovery       string `json:"battleRecovery,omitempty"`
 	BattleRecoveryAmount int    `json:"battleRecoveryAmount,omitempty"`
+	FieldHPKey           string `json:"fieldHPKey,omitempty"`
+	FieldMPKey           string `json:"fieldMPKey,omitempty"`
+	FieldSpiritKey       string `json:"fieldSpiritKey,omitempty"`
 }
 
 type NeedleRecoil struct {
@@ -398,6 +401,9 @@ type AssistConfig struct {
 	PetSwapOrder      []int  `json:"petSwapOrder,omitempty"`
 	SeparateRideHP    bool   `json:"separateRideHP,omitempty"`
 	RideHP            int    `json:"rideHP,omitempty"`
+	FieldHPKey        string `json:"fieldHPKey,omitempty"`
+	FieldMPKey        string `json:"fieldMPKey,omitempty"`
+	FieldSpiritKey    string `json:"fieldSpiritKey,omitempty"`
 }
 
 func (*AssistConfig) MsgType() string { return "AssistConfig" }
