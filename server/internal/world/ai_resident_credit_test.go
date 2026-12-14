@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,7 +12,9 @@ import (
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/battle"
 	"sa/server/internal/data"
+	"sa/server/internal/proto"
 	"sa/server/internal/store"
 )
 
@@ -187,7 +190,7 @@ func TestResidentFreightUsesNativeShopsAndRoad(t *testing.T) {
 func TestResidentWithCashChoosesAndSettlesFreight(t *testing.T) {
 	for _, scenario := range []string{"ordinary", "script", "expired script retains cargo", "warned while walking to clerk"} {
 		t.Run(scenario, func(t *testing.T) {
-			testResidentFreightSettlement(t, scenario != "ordinary", scenario == "expired script retains cargo", scenario == "warned while walking to clerk")
+			testResidentFreightSettlement(t, scenario)
 		})
 	}
 }
@@ -216,8 +219,108 @@ func TestResidentFreightReservesCapacityBeforeCargoPickup(t *testing.T) {
 	})
 }
 
-func testResidentFreightSettlement(t *testing.T, scripted, expire, warn bool) {
-	w, _, _ := setup(t)
+func TestResidentDeferredFiveBrothersChoosesOtherWork(t *testing.T) {
+	t.Run("grown recruit", func(t *testing.T) { testResidentFreightSettlement(t, "grown recruit") })
+	t.Run("grown recruit clinic", func(t *testing.T) { testResidentFreightSettlement(t, "grown recruit clinic") })
+	t.Run("grown recruit half HP", func(t *testing.T) { testResidentFreightSettlement(t, "grown recruit half HP") })
+	t.Run("recruit backup", func(t *testing.T) { testResidentFreightSettlement(t, "recruit backup") })
+	t.Run("deliver freight", func(t *testing.T) { testResidentFreightSettlement(t, "deferred trial") })
+}
+
+func testDeferredTrialRecruitment(t *testing.T, w *World, e *entity, now *time.Time, grown bool) {
+	t.Helper()
+	r := e.aiActor.resident
+	before := e.pets.Pets
+	// Suppress incidental fights on the way. Renew the scored choice at
+	// expiry instead of pinning an intent for the entire trip.
+	for step := 1; step <= 1200; step++ {
+		if !now.Before(r.intent.Until) {
+			w.chooseResidentIntent(e)
+		}
+		if r.intent.Goal != "pet" || !w.stepResidentSelectedSkill(e) || r.script != nil {
+			t.Errorf("lost backup route at step %d on floor %d, goal %s", step, e.floor, r.intent.Goal)
+			return
+		}
+		*now = now.Add(time.Second)
+		if e.floor != 10006 || max(abs(e.x-25), abs(e.y-50)) > 5 {
+			continue
+		}
+		area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
+		if area == nil || area.Index != 78 || area.ProbMax <= 0 {
+			continue
+		}
+		if !w.residentCanRecruitBackup(e) || e.pets.Pets != before {
+			t.Error("expected to arrive still seeking a backup")
+			return
+		}
+		t.Logf("reached recruitment area at step %d", step)
+		e.noenemy = 0
+		// Match the two fixtures on the same area draw, independent of route RNG.
+		w.rnd = rand.New(rand.NewPCG(47, 1))
+		w.startBattle(e, area)
+		ft := e.fight
+		if ft == nil {
+			t.Error("no battle in Abu recruitment area")
+			return
+		}
+		// Use the same combat stream after the encounter is generated.
+		ft.b.Rnd = rand.New(rand.NewPCG(1, 1))
+		player := ft.b.F[ft.slot]
+		gold, xp := e.char.Gold, e.char.Exp
+		backup := w.residentBackupCaptureTarget(e, player)
+		w.aiBattleCommands(e)
+		if backup != -1 || ft.cmd == nil || ft.cmd.Kind != battle.Attack || ft.cmd.Target != battle.EnemySlot(2) {
+			t.Errorf("expected no backup target and an opening attack on slot 17, got %d and %+v", backup, ft.cmd)
+			return
+		}
+		t.Logf("HP %d backup %d attack %d", player.HP, backup, ft.cmd.Target)
+		*now = now.Add(30 * time.Second)
+		w.tryResolve(ft.room)
+		if grown {
+			for i := 1; i < 40 && e.fight == ft; i++ {
+				w.aiBattleCommands(e)
+				*now = now.Add(30 * time.Second)
+				w.tryResolve(ft.room)
+			}
+			added := 0
+			for slot, old := range before {
+				pet := e.pets.Pets[slot]
+				if old != nil && old != pet {
+					t.Errorf("lost existing pet in slot %d", slot)
+				}
+				if old == nil && pet != nil {
+					added++
+					t.Logf("new pet enemy %d level %d", pet.EnemyID, pet.Level)
+					if pet.Owner != e.char.ID {
+						t.Error("unexpected owner of recruited pet")
+					}
+				}
+			}
+			deltaGold, deltaXP := e.char.Gold-gold, e.char.Exp-xp
+			t.Logf("turns %d HP %d attempts %d new pets %d gold %+d XP %+d", ft.room.turn, player.HP, ft.backupCaptureAttempts, added, deltaGold, deltaXP)
+			if e.fight != nil || !player.Alive() || ft.backupCaptureAttempts < 1 || ft.backupCaptureAttempts > 3 || added != 1 || deltaGold != 0 || deltaXP <= 0 {
+				t.Error("expected the grown resident to survive, recruit one pet and earn experience")
+			}
+			return
+		}
+		if e.fight != nil || player.Alive() || ft.backupCaptureAttempts != 0 || e.pets.Pets != before {
+			t.Errorf("expected defeat before capture, HP %d attempts %d", player.HP, ft.backupCaptureAttempts)
+		}
+		return
+	}
+	t.Errorf("did not reach Abu recruitment area, floor %d (%d,%d)", e.floor, e.x, e.y)
+}
+
+func testResidentFreightSettlement(t *testing.T, scenario string) {
+	scripted := scenario != "ordinary"
+	expire := scenario == "expired script retains cargo"
+	warn := scenario == "warned while walking to clerk"
+	w, db, game := setup(t)
+	halfHP := scenario == "grown recruit half HP"
+	clinic := scenario == "grown recruit clinic"
+	grown := scenario == "grown recruit" || halfHP || clinic
+	recruitSlot := -1
+	var saved [PetSlots]*Pet
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
@@ -231,9 +334,52 @@ func testResidentFreightSettlement(t *testing.T, scripted, expire, warn bool) {
 		p := w.aiActors.profiles[aiCompanionProfiles]
 		r := p.resident
 		r.circuit, r.disposition.Style = &samugirCircuit, "冲级"
+		recruit := scenario == "recruit backup" || grown
+		if recruit {
+			// StarterPetBag uses its own random source. Regenerate the same
+			// templates with fixed rolls before placement also rolls luck.
+			w.rnd = rand.New(rand.NewPCG(2, 1))
+			bag := parsePets(p.char.Pets)
+			for i, pet := range bag.Pets {
+				if pet != nil {
+					f := enemyFighter(w, game.Battle.Enemies[pet.EnemyID], pet.Level, battle.EnemySlot(0))
+					bag.Pets[i] = petFromFighter(f, p.char.ID)
+					bag.Pets[i].VariableAI = pet.VariableAI
+				}
+			}
+			p.char.Pets = bag.String()
+		}
 		e := w.placeAIActor(p, samugirFreight.circuit.villageFloor, 63, 116)
 		const startingGold = 1800
-		e.char.Level, e.char.Gold, e.char.HP, e.noenemy = 25, startingGold, -1, 1
+		e.char.Gold, e.char.HP, e.noenemy = startingGold, -1, 1
+		switch {
+		case grown:
+			// Award one level at a time through the resident's normal stat allocation.
+			if e.char.Level != 1 {
+				t.Errorf("expected a new resident, got level %d", e.char.Level)
+				return
+			}
+			for e.char.Level < 55 {
+				if w.gainExp(e, w.game.Battle.NextLevelExp(e.char.Level)-e.char.Exp) != 1 {
+					t.Error("expected one level per XP award")
+					return
+				}
+			}
+		case recruit:
+			e.char.Level = 55
+		case scenario == "deferred trial":
+			e.char.Level = 61 // Abu backup recruitment ends at level 60.
+		default:
+			e.char.Level = 25
+		}
+		if scenario == "deferred trial" || recruit {
+			e.char.EndEvents, e.char.NowEvents = "4", ""
+			plan, _ := playerAssistPlan(playerQuestPrefix + "five-brothers")
+			if playerResidentCareer(e).Name != "解五兄弟之谜" || w.residentCareer(e).Name != fiveBrothersTrainingStage || w.residentQuestTrialBlock(e, plan) == "" {
+				t.Error("expected the native trial to defer the Five Brothers quest")
+				return
+			}
+		}
 		now := time.Unix(saEra+3700, 0) // start at the morning freight window
 		w.now = func() time.Time { return now }
 
@@ -266,6 +412,26 @@ func testResidentFreightSettlement(t *testing.T, scripted, expire, warn bool) {
 			t.Errorf("the same load should rank lower when past trips took longer: fast=%f slow=%f, %s", fast, slow, reason)
 		}
 		w.chooseResidentIntent(e)
+		if recruit {
+			if r.intent.Goal != "pet" || !w.residentCanRecruitBackup(e) || !w.residentNeedsReplacementPet(e) {
+				t.Errorf("expected a backup pet offer, got %+v", r.intent)
+			}
+			before := e.pets.Pets
+			testDeferredTrialRecruitment(t, w, e, &now, grown)
+			if grown && !t.Failed() {
+				for i, pet := range e.pets.Pets {
+					if pet != nil {
+						snapshot := *pet
+						saved[i] = &snapshot
+						if before[i] == nil {
+							recruitSlot = i
+						}
+					}
+				}
+				w.saveAIActor(e)
+			}
+			return
+		}
 		if r.intent.Goal != "freight" {
 			t.Errorf("expected the funded resident to choose freight by comparing net income, got %+v", r.intent)
 			return
@@ -316,6 +482,7 @@ func testResidentFreightSettlement(t *testing.T, scripted, expire, warn bool) {
 				return
 			}
 		}
+		t.Logf("level %d net gold %d trade points %d", e.char.Level, e.char.Gold-startingGold, r.tradeMerit.Points)
 		if e.floor != fishingFreight.floor || e.char.Gold != startingGold+count*margin || residentHasFreight(e) || r.tradeMerit.Points <= 0 {
 			t.Errorf("delivery did not settle cash and behavior points: map=%d gold=%d score=%d", e.floor, e.char.Gold, r.tradeMerit.Points)
 		}
@@ -329,6 +496,159 @@ func testResidentFreightSettlement(t *testing.T, scripted, expire, warn bool) {
 			}
 		}
 	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic during freight or recruitment")
+	}
+	if !grown || t.Failed() {
+		return
+	}
+	if recruitSlot < 0 || !w.Flush(8*time.Second) {
+		t.Fatal("missing recruit or failed to save after recruitment")
+	}
+	next := New(game, db, slog.Default(), 1)
+	t.Cleanup(func() {
+		if !next.Flush(8 * time.Second) {
+			t.Error("reloaded resident save did not flush")
+		}
+		close(next.saves)
+	})
+	if err := next.LoadAIActors(t.Context(), 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	next.EnableAIResidentExpeditions()
+	next.EnableResidentPacing()
+	p := next.aiActors.profiles[aiCompanionProfiles]
+	e := next.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+	for i, want := range saved {
+		got := e.pets.Pets[i]
+		if (got == nil) != (want == nil) || got != nil && (got.Owner != want.Owner ||
+			got.EnemyID != want.EnemyID || got.TempNo != want.TempNo || got.Level != want.Level || got.HP != want.HP) {
+			t.Fatalf("pet changed on reload in slot %d", i)
+		}
+	}
+	pet := e.pets.Pets[recruitSlot]
+	t.Logf("reloaded level %d recruit HP %d loyalty %d available %v needs replacement %v battle slot %d recruit slot %d",
+		pet.Level, pet.HP, next.petLoyalty(e, pet), next.residentBattlePetAvailable(e, recruitSlot),
+		next.residentNeedsReplacementPet(e), e.pets.Battle, recruitSlot)
+	// Check the new pet itself against the replacement criteria. Another
+	// pet in the restored roster must not mask an unsuitable recruit.
+	if e.char.Level != 55 || pet.Owner != e.char.ID || !next.residentBattlePetAvailable(e, recruitSlot) ||
+		pet.Level*2 < e.char.Level || next.petLoyalty(e, pet) < 45 || next.residentNeedsReplacementPet(e) {
+		t.Fatal("expected the recruited pet to cover the resident's backup need")
+	}
+
+	// Disable the original pet. Let joinRoom choose the replacement.
+	original := e.pets.Battle
+	if original == recruitSlot || !next.residentBattlePetAvailable(e, original) {
+		t.Fatalf("expected an available original pet before the next encounter, slot %d", original)
+	}
+	e.pets.Pets[original].HP = 0
+	maxHP := next.petMaxHP(pet)
+	if pet.HP*2 >= maxHP || next.residentBattlePetValue(e, pet) <= 0 {
+		t.Fatalf("expected a viable but injured recruit, HP %d/%d", pet.HP, maxHP)
+	}
+	now := time.Unix(saEra+7200, 0)
+	next.now = func() time.Time { return now }
+	next.rnd = rand.New(rand.NewPCG(47, 1))
+	if clinic {
+		// Suppress incidental encounters only on the trip to the clinic.
+		rate := next.Rules.EncounterRate
+		next.Rules.EncounterRate = 0
+		if !next.residentNeedsTrainingPetClinic(e) {
+			t.Fatal("expected clinic need after recruitment")
+		}
+		next.prepareAIResident(e)
+		if !p.resident.returning {
+			t.Fatal("expected autonomous return for treatment")
+		}
+		treated := false
+		for step := 1; step <= 1800 && e.fight == nil; step++ {
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			next.stepAIResident(e)
+			if !treated && pet.HP == maxHP {
+				treated = e.floor == p.resident.circuit.clinicFloor
+				next.Rules.EncounterRate = rate
+				t.Logf("recovered at step %d on floor %d, HP %d", step, e.floor, pet.HP)
+			}
+		}
+		if !treated {
+			t.Errorf("expected clinic treatment, HP %d on floor %d", pet.HP, e.floor)
+		}
+		t.Logf("after treatment floor %d battle slot %d", e.floor, e.pets.Battle)
+	} else {
+		if halfHP {
+			// Isolate the selection threshold without simulating a clinic visit.
+			pet.HP = (maxHP + 1) / 2
+		}
+		t.Logf("recruit HP before next encounter %d/%d", pet.HP, maxHP)
+		area := game.Battle.AreaAt(e.floor, e.x, e.y)
+		if area == nil || area.Index != 78 {
+			t.Fatal("expected reload in the Abu recruitment area")
+		}
+		next.startBattle(e, area)
+	}
+	ft := e.fight
+	if ft != nil {
+		// This reloaded world has no Run loop to service timer callbacks.
+		// Resolution may replace the opening timer with a new one.
+		defer func() {
+			if ft.room.timer != nil {
+				ft.room.timer.Stop()
+			}
+		}()
+	}
+	if !halfHP && !clinic {
+		if ft == nil || ft.pet != -1 || e.pets.Battle != -1 || ft.b.F[ft.slot+5] != nil {
+			t.Fatal("expected the injured recruit to stay out of battle")
+		}
+		return
+	}
+	if ft == nil || ft.pet != recruitSlot || e.pets.Battle != recruitSlot || !ft.b.F[ft.slot+5].Alive() {
+		t.Fatalf("expected recruit slot %d to join battle, selected %d", recruitSlot, e.pets.Battle)
+	}
+	ft.b.Rnd = rand.New(rand.NewPCG(1, 1))
+	next.aiBattleCommands(e)
+	if ft.petCmd == nil || ft.cmd == nil || ft.b.Turn != 0 {
+		t.Fatal("missing opening commands for resident and recruit")
+	}
+	if clinic {
+		if ft.cmd.Kind != battle.Escape || ft.petCmd.Kind != battle.Guard {
+			t.Fatalf("expected travel escape and guard, got %s and %s", ft.cmd.Kind, ft.petCmd.Kind)
+		}
+	} else if ft.petCmd.Kind != battle.Attack {
+		t.Fatalf("expected recruit attack, got %s", ft.petCmd.Kind)
+	}
+	observer := &fakeClient{}
+	ft.room.watchers = append(ft.room.watchers, &entity{client: observer})
+	target := ft.petCmd.Target
+	now = now.Add(30 * time.Second)
+	next.tryResolve(ft.room)
+	var events []proto.BattleEvent
+	for _, msg := range observer.take() {
+		if turn, ok := msg.(*proto.BattleTurn); ok && turn.Turn == 1 {
+			events = append(events, turn.Events...)
+		}
+	}
+	if ft.b.Turn != 1 || next.Panics() != 0 || len(events) == 0 {
+		t.Fatalf("expected opening turn events, got turn %d with %d events", ft.b.Turn, len(events))
+	}
+	if clinic {
+		// A successful travel escape takes the recruit along before its
+		// queued guard executes. Joining the battle is not a pet action.
+		if len(events) != 1 || events[0].Actor != ft.slot || events[0].Kind != string(battle.Escape) ||
+			!events[0].OK || !ft.b.F[ft.slot+5].Escaped || e.fight != nil {
+			t.Fatal("expected the resident to escape with the recruit before its guard")
+		}
+		return
+	}
+	for _, event := range events {
+		if event.Actor == ft.slot+5 && event.Kind == string(battle.Attack) && event.Target == target {
+			t.Logf("recruit attack result %s", event.Result)
+			return
+		}
+	}
+	t.Fatal("missing recruit attack against the commanded target")
 }
 
 func TestResidentFreightUsesAllBagPagesAndProfitableReturnFeather(t *testing.T) {
