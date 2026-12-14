@@ -296,6 +296,26 @@ func TestHeroCampaignRecoversFromAVillageRecordPoint(t *testing.T) {
 	if t.Failed() {
 		return
 	}
+	// Declining the ticket sends resume without authorization. Let the
+	// scheduler revisit the flight before the player accepts it.
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ID: heroCampaignID})
+	w.Do(func() {
+		e := w.players[id]
+		task.retryAt = time.Time{}
+		w.tickPlayerAssistTasks()
+		if e.assistTask != task || task.state != "paused" || task.reason != assistReasonConfirmation ||
+			task.ticket == "" || task.confirmTravelTicket || e.floor != 2000 ||
+			w.residentQuestFeatherCount(e, "feather:1000") != 1 {
+			t.Errorf("declining the flight should preserve the pending ticket and feather: state=%s floor=%d", task.state, e.floor)
+		}
+		if next, ok := w.nextHeroCampaignPlan(e); !ok || next.ID != heroWaterStonePlan {
+			t.Errorf("declining the flight changed the campaign plan to %q", next.ID)
+		}
+		task.retryAt = w.now().Add(time.Hour)
+	})
+	if t.Failed() {
+		return
+	}
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ID: heroCampaignID, ConfirmTicket: true})
 	w.Do(func() {
 		e := w.players[id]
