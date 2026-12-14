@@ -430,7 +430,7 @@ func (w *World) startAssistTaskDestination(e *entity, command proto.AssistTaskCo
 		}
 		task.training = &playerAssistTraining{destination: destination, step: -1, budget: budget, confirmTicket: command.ConfirmTicket}
 		manual := routeNeedsPlayer(destination.script)
-		if manual && e.aiActor != nil {
+		if manual && e.aiActor != nil && (planned != nil || !w.residentEquipmentRoute(e, destination.program)) {
 			return nil, task.rejectStart(e, assistReasonUnavailable, "这条路线需要玩家手动继续")
 		}
 		// Even if already at the destination, never jump past a manual handoff.

@@ -53,10 +53,12 @@ func TestScript2EquipmentPauseResumeWalk(t *testing.T) {
 		}
 		delete(w.importedAssistRoutes, p.ID)
 		w.loadScript2AssistRoutes(w.assistPrograms)
+		w.players[id].char.Level = w.game.Items[18546].Level
 		w.players[id].inv[data.EquipSlots] = w.newItem(w.game.Items[18546])
 	})
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: p.ID})
 	var task *playerAssistTask
+	var item *Item
 	w.Do(func() {
 		e := w.players[id]
 		task = e.assistTask
@@ -68,12 +70,23 @@ func TestScript2EquipmentPauseResumeWalk(t *testing.T) {
 			t.Error("bag item bypassed equipment prompt or route advanced without confirmation")
 			return
 		}
-		// Equipping the item manually does not acknowledge the prompt.
-		e.inv[data.SlotDeco1], e.inv[data.EquipSlots] = e.inv[data.EquipSlots], nil
+		item = e.inv[data.EquipSlots]
+	})
+	if t.Failed() {
+		return
+	}
+	// Double-clicking the accessory equips it without acknowledging the prompt.
+	w.ItemUse(id, data.EquipSlots, 0)
+	w.Do(func() {
+		e := w.players[id]
+		if e.inv[data.EquipSlots] != nil || e.inv[data.SlotDeco1] != item {
+			t.Error("item use did not equip the original accessory")
+			return
+		}
 		for range 5 {
 			tick(e)
 		}
-		if task.state != "paused" || task.training.step != 1 || (activities.Point{e.x, e.y}) != p.Anchor {
+		if e.assistTask != task || task.state != "paused" || task.training.step != 1 || (activities.Point{e.x, e.y}) != p.Anchor {
 			t.Error("equipping resumed the walk without confirmation")
 		}
 	})
@@ -83,12 +96,11 @@ func TestScript2EquipmentPauseResumeWalk(t *testing.T) {
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume"})
 	w.Do(func() {
 		e := w.players[id]
-		item := e.inv[data.SlotDeco1]
 		for range 30 {
 			tick(e)
 		}
 		if e.assistTask != task || task.state != "paused" || task.training.step != 3 ||
-			(activities.Point{e.x, e.y}) != to || item == nil || e.inv[data.SlotDeco1] != item {
+			(activities.Point{e.x, e.y}) != to || e.inv[data.SlotDeco1] != item {
 			t.Errorf("expected arrival prompt with equipment intact, got %s step %d at %d,%d", task.state, task.training.step, e.x, e.y)
 		}
 	})
@@ -100,4 +112,75 @@ func TestScript2EquipmentPauseResumeWalk(t *testing.T) {
 			t.Error("final confirmation did not finish the original task")
 		}
 	})
+}
+
+// Residents must not acknowledge a player prompt just because the accessory
+// is in the bag, or skip a later unconditional prompt when wearing it.
+func TestScript2EquipmentPauseResident(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		slot        int
+		finalPrompt bool
+	}{{"equipped", data.SlotDeco1, false}, {"bag", data.EquipSlots, false}, {"later prompt", data.SlotDeco1, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				p, e, program := sharedAssistResidentFixture(t, w)
+				to := program.Contract.Produces.At.Anchor
+				program.Code = [][]string{
+					{"ifitem", "104-105", "LIKE", "*太阳神*", "next"}, {"pause", "检查装备"}, {"label", "next"},
+					{"walkpos", itoa(to[0]), itoa(to[1])},
+				}
+				if tc.finalPrompt {
+					program.Code = append(program.Code, []string{"pause", "确认到达"})
+				}
+				program.Code = append(program.Code, []string{"end"})
+				delete(w.importedAssistRoutes, program.ID)
+				w.loadScript2AssistRoutes(w.assistPrograms)
+				route := w.importedAssistRoutes[program.ID].script
+				if route == nil || len(route.Steps) == 0 || route.Steps[0].SkipPauseIfEquipped == nil {
+					t.Error("missing equipment guard")
+					return
+				}
+				e.char.Level = w.game.Items[18546].Level
+				item := w.newItem(w.game.Items[18546])
+				e.inv[tc.slot] = item
+				w.aiActors.scriptStarts[e.floor][0].trial = residentScriptTrialReady(program)
+				_, ready := w.residentScriptStart(e, program)
+				if tc.slot == data.SlotDeco1 && !tc.finalPrompt {
+					if !ready || !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: program.ID}) || p.resident.sharedAssist == nil {
+						t.Error("equipped resident did not start shared assist")
+						return
+					}
+					run := p.resident.sharedAssist
+					now, clock := w.now(), w.now
+					w.now = func() time.Time { return now }
+					defer func() { w.now = clock }()
+					for i := 0; i < 60 && p.resident.sharedAssist != nil; i++ {
+						now = now.Add(500 * time.Millisecond)
+						e.stepTokens = StepBurst
+						w.tickPlayerAssistTasks()
+						w.stepResidentSharedAssist(e)
+					}
+					if run.task.result().State != assistTaskCompleted || (activities.Point{e.x, e.y}) != to || e.inv[tc.slot] != item || p.resident.sharedAssist != nil {
+						t.Errorf("expected arrival with accessory, got %+v at %d,%d", run.task.result(), e.x, e.y)
+					}
+					return
+				}
+				if ready || w.residentUsesSharedExecutor(e, program) {
+					t.Error("manual confirmation offered to resident")
+				}
+				run, result := w.holdResidentAssist(e, proto.AssistTaskControl{ID: program.ID}, program.Title)
+				if run != nil || result.Reason != assistReasonUnavailable || e.assistTask != nil || p.resident.sharedAssist != nil {
+					t.Errorf("expected manual handoff rejection, got %+v", result)
+				}
+				if e.inv[tc.slot] != item || (activities.Point{e.x, e.y}) != program.Anchor {
+					t.Error("rejected route moved resident or changed accessory")
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("resident assist panicked")
+			}
+		})
+	}
 }

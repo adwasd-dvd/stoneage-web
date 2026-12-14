@@ -473,11 +473,8 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	case activities.RoutePause:
 		// The next explicit resume (including at login) acknowledges this step.
 		t.step++
-		if c := step.SkipPauseIfEquipped; c != nil {
-			actual := w.residentScriptInventoryValue(e, false, c.Slots, c.Name)
-			if match, valid := scriptCompare(actual, c.Operator, c.Name); actual != "" && match && valid {
-				return
-			}
+		if w.assistPauseSatisfied(e, step.SkipPauseIfEquipped) {
+			return
 		}
 		w.pausePlayerAssistTaskFor(e, assistReasonUser, step.Note)
 	case activities.RouteBuy:
