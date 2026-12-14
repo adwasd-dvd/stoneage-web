@@ -382,7 +382,7 @@ export function taskChoices(catalog, handoffs = []) {
     folders.get(title).set(entry.id, "带路");
   }
   return fixed.concat([...folders].sort(([a], [b]) => a.localeCompare(b, "zh-CN", { numeric: true }))
-    .map(([title, choices]) => ({ title, choices, label: title + "（带路 " + choices.size + "）",
+    .map(([title, choices]) => ({ title, choices, label: title + (title === "抓宠带路" ? "（" : "（带路 ") + choices.size + "）",
       target: "", hint: "按起点和进度选一段。抵达后停下，对话、遇敌和交付由你操作。" })));
 }
 
@@ -392,7 +392,7 @@ function packFolder(entry) {
   if (version) return ["任务", version[1] + " 任务", ...folder.split(" › ").slice(2)];
   if (/^(?:玛蕾菲雅 › |带MM看风景脚本)/u.test(folder)) return ["MM", folder.replace(/^玛蕾菲雅 › /u, "")];
   if (/^8\.0无毛交通/u.test(folder)) return ["交通", "8.0 无毛交通", ...folder.split(" › ").slice(1)];
-  if (entry.category === "抓宠" && /^(?:捕捉脚本|捉宠)(?: › |$)/u.test(folder)) return ["抓宠", "抓宠带路", ...folder.split(" › ").slice(1)];
+  if (entry.category === "抓宠" && /^(?:捕捉脚本|捉宠|捉骑宠)(?: › |$)/u.test(folder)) return ["抓宠", "抓宠带路", ...folder.split(" › ").slice(1)];
 }
 
 function scriptFolder(entry) {
