@@ -9,9 +9,18 @@ import (
 	"sa/server/internal/proto"
 )
 
-// Only the quest prerequisites, stones, level cap and recipient are staged.
-// Both arms obtain Marefia and the socketed necklace from the original NPC.
 func TestMarefiaGrowthPair(t *testing.T) {
+	checkMarefiaGrowthPair(t, transPetRebel, 0)
+}
+
+func TestSecondMarefiaGrowthPair(t *testing.T) {
+	checkMarefiaGrowthPair(t, transPetRebl2, 1)
+}
+
+// Stage prerequisites, materials, travel, level cap, XP and recipient.
+// Both arms obtain the spirit and the socketed necklace via NPC dialogue.
+func checkMarefiaGrowthPair(t *testing.T, template, priorTransfers int) {
+	t.Helper()
 	type sample struct {
 		item                             int
 		mods, before, after, raw, result [4]int
@@ -21,38 +30,64 @@ func TestMarefiaGrowthPair(t *testing.T) {
 		w, db, g := setup(t)
 		grandma := findNPC(t, w, "ExChangeMan", "king/event69_7")
 		king := transNPC(t, w)
-		c, cl := besideNPC(t, w, db, "mmgrow", grandma)
+		source := grandma
+		var materials []int
+		if template == transPetRebl2 {
+			source = findNPC(t, w, "ExChangeMan", "spirit30026_11_14.arg")
+			materials = []int{19292, 3900, 19305, 19306, 19307, 19308}
+		}
+		c, cl := besideNPC(t, w, db, "mmgrow", source)
 		id := int(c.ID)
 		w.Do(func() {
 			p := w.players[id]
 			p.char.Level = 80
 			p.setEventDone(4)
 			p.setEventDone(69)
-			p.setEventNow(70)
+			if template == transPetRebl2 {
+				p.setEventDone(70)
+				p.setEventDone(178)
+				for _, item := range materials {
+					w.addItem(p.inv, w.newItem(g.Items[item]))
+				}
+			} else {
+				p.setEventNow(70)
+			}
 			w.rnd = rand.New(rand.NewPCG(816, 1))
 		})
-		talk := func() {
-			win, _ := exTalk(w, cl, id, grandma)
+		talk := func(n *entity) {
+			win, _ := exTalk(w, cl, id, n)
 			if win == nil {
-				t.Fatal("missing grandmother dialogue")
+				t.Fatal("missing exchange dialogue")
 			}
-			exFinish(w, cl, id, grandma, win)
+			exFinish(w, cl, id, n, win)
 		}
-		talk()
+		talk(source)
 		w.Do(func() {
 			p := w.players[id]
+			if template == transPetRebl2 {
+				if !p.eventDone(180) || p.eventDone(178) {
+					t.Error("second spirit reward flags not applied")
+				}
+				for _, item := range materials {
+					if w.hasItem(p, item) {
+						t.Errorf("reward did not consume %d", item)
+					}
+				}
+				w.placeOnFloor(p, grandma.floor, grandma.x+1, grandma.y, 1)
+				p.inv[data.EquipSlots] = w.newItem(g.Items[19624])
+			}
 			for _, slot := range []int{data.EquipSlots + 2, data.EquipSlots + 3} {
 				p.inv[slot] = w.newItem(g.Items[19625])
 			}
 			w.rnd = rand.New(rand.NewPCG(816, seed))
 		})
-		talk()
+		talk(grandma)
 		slot := -1
 		w.Do(func() {
 			p := w.players[id]
 			m := p.pets.Pets[0]
-			if m == nil || m.TempNo != transPetRebel || m.Owner != c.ID || !p.eventDone(70) {
-				t.Error("missing owned first generation Marefia")
+			if m == nil || m.TempNo != template || m.Owner != c.ID || !p.eventDone(70) {
+				t.Error("missing owned Marefia")
 				return
 			}
 			s.before = m.Alloc
@@ -90,13 +125,14 @@ func TestMarefiaGrowthPair(t *testing.T) {
 			t.Fatal(err)
 		}
 		saved := parsePets(row.Pets).Pets[0]
-		if saved == nil || saved.Alloc != want || s.after != want {
+		if saved == nil || saved.Owner != c.ID || saved.TempNo != template || saved.Alloc != want || s.after != want {
 			t.Fatalf("growth before/after reload: %+v want %v", s, want)
 		}
 		cl = &fakeClient{}
 		w.Enter(row, cl)
 		target := enemyPet(t, w, petEnemy(t, g, 2).ID, 100, c.ID)
 		target.Alloc = [4]int{20, 22, 14, 23}
+		target.Trans = priorTransfers
 		target.Rank = 5
 		var total int
 		w.Do(func() {
@@ -166,7 +202,7 @@ func TestMarefiaGrowthPair(t *testing.T) {
 		w.Do(func() {
 			p := w.players[id]
 			s.result = target.Alloc
-			if s.result != expected || target.Level != 1 || target.Trans != 1 || p.pets.Pets[0] != nil || !p.eventNow(71) || w.hasItem(p, 19625) {
+			if s.result != expected || target.Level != 1 || target.Trans != priorTransfers+1 || p.pets.Pets[0] != nil || !p.eventNow(71) || w.hasItem(p, 19625) {
 				t.Errorf("settlement %v want %v, level=%d trans=%d event71=%t", s.result, expected, target.Level, target.Trans, p.eventNow(71))
 			}
 		})
