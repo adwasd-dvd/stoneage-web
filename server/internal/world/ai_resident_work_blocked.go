@@ -676,6 +676,9 @@ func (w *World) fillResidentWorkGap(e *entity, l *residentWorkLedger, b *residen
 				}
 			}
 		}
+		if bid.Goal == "" {
+			bid = w.arrivalGapBid(e, b)
+		}
 	case residentBlockPetWeak:
 		pick("pet")
 	}
