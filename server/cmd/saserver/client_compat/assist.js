@@ -285,6 +285,7 @@ const rebirthSteps = new Map([
   ["quest:ruri-cave", ["转生四洞", "琉璃洞窟（地洞）", "四大洞 大地之羽 地之洞窟"]],
   ["quest:shinku-cave", ["转生四洞", "深红洞窟（火洞）", "四大洞 红洞 火之洞窟"]],
   ["quest:hekisei-cave", ["转生四洞", "碧青洞窟（水洞）", "四大洞 蓝洞 碧清 水之洞窟"]],
+  ["native-dark-rebirth", ["漆黑洞穴", "漆黑洞穴连做 · 守护兽到精灵王", "黑洞 漆黑洞窟 人物转生"]],
   ["quest:dark-cave-entry", ["漆黑洞穴", "漆黑洞窟 · 入洞", "黑洞"]],
   ["quest:dark-cave-maze", ["漆黑洞穴", "漆黑洞窟 · 迷宫", "黑洞"]],
   ["quest:dark-cave-upper", ["漆黑洞穴", "漆黑洞窟 · 深处", "黑洞"]],
@@ -1197,6 +1198,11 @@ export class FieldAssist {
     if (this.serverTask?.state === "paused") {
       const { ticket } = this.serverTask;
       const command = { action: "resume" };
+      if (this.serverTask.pauseKind === "confirm_rebirth") {
+        const prompt = this.serverTask.detail;
+        if (!prompt || !confirm(prompt)) return;
+        command.confirmRebirth = prompt;
+      }
       if (ticket && confirm(`继续时允许使用「${ticket}」？取消后仍可按当前任务进度继续。`)) {
         command.confirmTicket = true;
       }

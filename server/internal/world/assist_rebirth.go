@@ -10,11 +10,17 @@ import (
 )
 
 type playerAssistRebirth struct {
-	from int
-	pets []*Pet
+	chain    bool
+	approval string
+	from     int
+	pets     []*Pet
 }
 
 func (w *World) characterRebirthQualification(e *entity) string {
+	return w.rebirthRequirements(e, false)
+}
+
+func (w *World) rebirthRequirements(e *entity, allowCapture bool) string {
 	if e.char.Trans >= transMax {
 		return "已达到原生转生上限"
 	}
@@ -34,7 +40,7 @@ func (w *World) characterRebirthQualification(e *entity) string {
 	if transVillage(e) < 0 {
 		return "请先取得原生村庄记录点"
 	}
-	if status, detail := w.transRequirements(e); status != e.char.Trans {
+	if status, detail := w.transRequirements(e); status != e.char.Trans && !(allowCapture && residentMissingRebirthGuardian(e) != 0) {
 		if detail == "" {
 			detail = "请准备本次所需的守护兽和原生转生资格"
 		}
@@ -114,6 +120,10 @@ func (w *World) playerRebirthTravel(e *entity) (activities.Step, bool) {
 	}
 	if e.floor == 5000 {
 		step.Target = activities.Route{Floor: e.floor, At: activities.Point{57, 23}, To: 300, Action: "walk"}
+		return step, true
+	}
+	if leg, ok := w.darkDannaLeg(e); ok {
+		step.Target = leg
 		return step, true
 	}
 	route := residentNativeRouteByID("giiru-forde-training")
@@ -215,11 +225,18 @@ func (w *World) playerAssistRebirthEntry(e *entity) proto.AssistScript {
 
 func (w *World) stepPlayerAssistRebirth(e *entity, task *playerAssistTask) {
 	rebirth := task.rebirth
-	if e.char.Trans != rebirth.from || !slices.Equal(characterRebirthPets(e), rebirth.pets) {
+	defer func() { rebirth.approval = "" }()
+	if e.char.Trans != rebirth.from || (!rebirth.chain && !slices.Equal(characterRebirthPets(e), rebirth.pets)) {
 		w.finishPlayerAssistTask(e, "stopped", "本次转生的等级或交付宠物已变更，请重新确认")
 		return
 	}
-	if reason := w.characterRebirthQualification(e); reason != "" {
+	if rebirth.chain {
+		if hint := guardianStop(e); hint != "" {
+			w.pausePlayerAssistTask(e, hint)
+			return
+		}
+	}
+	if reason := w.rebirthRequirements(e, rebirth.chain); reason != "" {
 		w.pausePlayerAssistTask(e, reason)
 		return
 	}
@@ -260,6 +277,9 @@ func (w *World) stepPlayerAssistRebirth(e *entity, task *playerAssistTask) {
 		if !w.passRebirthGate(e, npc) {
 			w.pausePlayerAssistTask(e, "守门人未放行，请核对组队状态和通行条件")
 		}
+		return
+	}
+	if rebirth.chain && !w.confirmDarkRebirth(e, task) {
 		return
 	}
 	if !w.runCharacterRebirthDialogue(e, npc) {

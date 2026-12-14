@@ -216,6 +216,9 @@ func (task *playerAssistTask) identity() (id, title string) {
 	} else if task.training != nil {
 		id, title = playerTrainingID(task.training.destination), task.training.destination.name
 	} else if task.rebirth != nil {
+		if task.rebirth.chain {
+			return darkChainID, darkChainTitle
+		}
 		id, title = residentRebirthScript.ID, residentRebirthScript.Title
 	} else if task.experienceScript != nil {
 		id, title = task.experienceScript.program.ID, task.experienceScript.program.Title
@@ -259,6 +262,12 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 			w.pausePlayerAssist(e, assistPause{kind: assistReasonUser, reason: "已暂停"})
 		case "resume":
 			if task != nil && task.state == "paused" {
+				if task.rebirth != nil && task.rebirth.chain && task.reason == darkConsent {
+					if command.ConfirmRebirth == "" || command.ConfirmRebirth != task.detail {
+						return
+					}
+					task.rebirth.approval = command.ConfirmRebirth
+				}
 				if command.ConfirmTicket {
 					task.confirmCaveFeather = true
 					task.confirmTravelTicket = true
@@ -333,7 +342,7 @@ func (w *World) startAssistTaskDestination(e *entity, command proto.AssistTaskCo
 		spot, name, capture = w.playerCaptureDestination(command.ID)
 		journey, learned = w.learnedJourneys[command.ID]
 		learned = learned && journey.Practice == nil
-		rebirth = command.ID == residentRebirthScript.ID
+		rebirth = command.ID == residentRebirthScript.ID || (command.ID == darkChainID && e.aiActor == nil)
 		caveCampaign = command.ID == caveCampaignID
 		heroCampaign = command.ID == heroCampaignID
 		care = careScriptKind(command.ID)
@@ -396,7 +405,9 @@ func (w *World) startAssistTaskDestination(e *entity, command proto.AssistTaskCo
 			task.training = &playerAssistTraining{destination: approach, step: -1, confirmTicket: command.ConfirmTicket}
 		}
 	}
-	if rebirth {
+	if rebirth && command.ID == darkChainID {
+		task.rebirth = &playerAssistRebirth{from: e.char.Trans, chain: true}
+	} else if rebirth {
 		task.rebirth = &playerAssistRebirth{from: e.char.Trans, pets: characterRebirthPets(e)}
 		entry := w.playerAssistRebirthEntry(e)
 		if entry.Reason != "" {

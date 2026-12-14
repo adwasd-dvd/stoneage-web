@@ -506,3 +506,34 @@ func TestResidentGuardianSlotRecallIsSpaced(t *testing.T) {
 		}
 	})
 }
+
+func TestDarkChainTwelfthFloorGuardianSelection(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "dark-chain-handoff", 32012, 12, 12)
+	w.Enter(c, &fakeClient{})
+	exChar(w, int(c.ID), func(e *entity) {
+		for i, name := range []string{"地", "水", "火", "风"} {
+			e.char.Trans = i
+			if hint := guardianStop(e); !strings.Contains(hint, name+"守护兽") {
+				t.Errorf("turn %d: %s", i+1, hint)
+			}
+		}
+		e.char.Trans = 4
+		e.pets.Pets[0] = &Pet{TempNo: 693}
+		e.pets.Pets[1] = &Pet{TempNo: 694, Away: true}
+		if hint := guardianStop(e); !strings.Contains(hint, "水、火、风") || !strings.Contains(hint, "需 3 个") {
+			t.Error(hint)
+		}
+		e.pets.Pets[1].Away = false
+		e.pets.Pets[2] = &Pet{TempNo: 695}
+		e.pets.Pets[3] = &Pet{TempNo: 696}
+		if hint := guardianStop(e); hint != "" {
+			t.Error(hint)
+		}
+		e.char.Trans = 5
+		e.pets.Pets[0] = nil
+		if hint := guardianStop(e); hint != "" {
+			t.Error("sixth rebirth has its own requirements", hint)
+		}
+	})
+}

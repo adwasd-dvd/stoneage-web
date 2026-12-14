@@ -1163,3 +1163,25 @@ test("auto flee follows the travel phase, not the lifetime of the script", () =>
   assert.equal(choose({ assistEscape: true }).kind, "escape");
   assert.match(readFileSync(join(modules, "battle.js"), "utf8"), /noEscape: this.pvp \|\| this.event \|\| !!assist\?\.noEscape/);
 });
+
+test("dark cave chain is listed before fragments and needs final consent", (t) => {
+  const id = "native-dark-rebirth";
+  const entries = ["quest:dark-cave-entry", id].map(id => ({ id, title: id, category: "转生" }));
+  assert.deepEqual(filterScriptCatalog(entries, "", "转生", true, "漆黑洞穴").map(e => e.id), [id, "quest:dark-cave-entry"]);
+  const { assist } = harness();
+  const commands = [];
+  assist.host.controlTask = command => commands.push(command);
+  const before = globalThis.confirm;
+  t.after(() => {
+    if (before === undefined) delete globalThis.confirm;
+    else globalThis.confirm = before;
+  });
+  const detail = "交出地守护兽，回到 1 级？";
+  assist.reportTask({ id, state: "paused", pauseKind: "confirm_rebirth", detail });
+  globalThis.confirm = () => false;
+  assist.toggleTaskPause();
+  assert.deepEqual(commands, []);
+  globalThis.confirm = text => text === detail;
+  assist.toggleTaskPause();
+  assert.deepEqual(commands, [{ action: "resume", confirmRebirth: detail }]);
+});
