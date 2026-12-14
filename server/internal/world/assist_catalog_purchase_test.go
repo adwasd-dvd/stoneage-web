@@ -59,6 +59,9 @@ func TestCatalogHekiseiPausedPurchase(t *testing.T) {
 		}
 		w.tickPlayerAssistTasks()
 		original = e.assistTask
+		// Keep the buyer away from the shop while cancellation and duplicate
+		// confirmation are checked, even if a background tick intervenes.
+		e.stepTokens, e.lastStep = 0, now
 	})
 	if original == nil {
 		t.Fatal("missing paused campaign")
@@ -98,9 +101,22 @@ func TestCatalogHekiseiPausedPurchase(t *testing.T) {
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "stop"})
 	checkPaused()
 	w.AssistTaskControl(id, cmd)
+	var order *playerAssistTask
+	w.Do(func() {
+		order = w.players[id].assistTask
+		if order == nil || order.after == nil || order.after.resume != original {
+			t.Error("no purchase linked to original campaign")
+			return
+		}
+		order.retryAt = now.Add(time.Second)
+	})
 	w.AssistTaskControl(id, cmd)
 	w.Do(func() {
 		e := w.players[id]
+		if order == nil || e.assistTask != order || e.char.Gold != 100000 || w.hasItem(e, 13045) {
+			t.Error("duplicate confirmation replaced or prematurely executed the order")
+			return
+		}
 		tick := func() {
 			now = now.Add(time.Second)
 			e.stepTokens = StepBurst
