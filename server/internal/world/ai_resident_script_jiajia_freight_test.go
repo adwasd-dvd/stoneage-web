@@ -68,7 +68,7 @@ func testJiajiaFreight(t *testing.T, w *World, interrupted bool) {
 	e := w.placeAIActor(p, samugirCircuit.villageFloor, 12, 12)
 	e.char.Hometown, e.char.Elder, e.char.Level, e.char.HP, e.noenemy = 1, -1, 35, -1, 1
 	e.inv = &inventory{}
-	now := w.now()
+	now := time.Unix(saEra+3700,0)
 	w.now = func() time.Time { return now }
 	reserve := w.residentCashReserve(e)
 	e.char.Gold = reserve + 12039
