@@ -290,6 +290,21 @@ func (w *World) questEntryGaps(e *entity, plan activities.Plan, step activities.
 	if !slices.ContainsFunc(g.missing, func(s scriptShortfall) bool { return s.Item.Name == step.Lack.Name }) {
 		g.missing = append(g.missing, itemShortfall(*step.Lack, w.contractItemCount(e, *step.Lack)))
 	}
+	// Hekisei needs two empty slots on acceptance. The outbound flight
+	// frees one, but only after every ticket has fit into the bag.
+	if plan.ID == "hekisei-cave" && step.Phase == "accept" && strings.HasPrefix(step.Lack.Name, "feather:") {
+		need := 2
+		if caveEntryFeather(plan, step, plan.StartFeather).Need() == 2 {
+			need--
+		}
+		for _, gap := range g.missing {
+			need += max(0, gap.Need-gap.Have)
+		}
+		if free := w.freeBagSlots(e); free < need {
+			g.missing = append(g.missing, scriptShortfall{Kind: shortfallBag, Reason: assistReasonBagFull, Have: free, Need: need,
+				Detail: fmt.Sprintf("买羽毛并接取碧青任务共需 %d 格空位，还差 %d 格", need, need-free)})
+		}
+	}
 	return g
 }
 

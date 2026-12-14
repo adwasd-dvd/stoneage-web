@@ -67,6 +67,23 @@ func testPrepareHekisei(t *testing.T, goal string) {
 				}
 			}
 		}
+		for _, missing := range []int{1, 3} {
+			e.inv = &inventory{}
+			if missing == 1 {
+				w.addItem(e.inv, w.newItem(g.Items[13045]))
+				w.addItem(e.inv, w.newItem(g.Items[13046]))
+			}
+			for w.freeBagSlots(e) > missing {
+				w.addItem(e.inv, w.newItem(g.Items[2469]))
+			}
+			entry := proto.AssistScript{ID: goal}
+			w.describeEntryGaps(e, &entry)
+			if len(entry.FillItems) > 0 || !slices.ContainsFunc(entry.Gaps, func(g proto.AssistGap) bool {
+				return g.Kind == "bag" && g.Have == missing && g.Need == missing+1
+			}) {
+				t.Errorf("must reserve quest space before paying: %+v", entry)
+			}
+		}
 		e.inv = &inventory{}
 		w.addItem(e.inv, w.newItem(g.Items[13045]))
 		w.addItem(e.inv, w.newItem(g.Items[13046]))
