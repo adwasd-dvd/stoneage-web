@@ -208,6 +208,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 	for _, p := range programs {
 		normalizeChinuiArrival(p)
 	}
+	programs = withBlueScenery(programs)
 	programs = withKinzoScenery(w.stitchAssistScripts(programs))
 	programs = w.withMineScenery(programs)
 	w.assistPrograms = programs

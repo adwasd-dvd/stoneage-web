@@ -45,6 +45,8 @@ func sceneryAction(next int) string {
 
 func sceneryLevel(id string) int {
 	switch id {
+	case blueSceneryID:
+		return 45
 	case mineSceneryID:
 		return 70
 	case "s2-54d367b8b318":

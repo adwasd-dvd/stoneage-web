@@ -22,8 +22,8 @@ func TestResidentMarefiaArrival(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	scripts = (&World{game: testWorldGame(t)}).withMineScenery(withKinzoScenery(scripts))
-	levels := map[string]int{"mm-mine-70": 70, "mm-kinzo-35": 35, "mm-kinzo-40": 40}
+	scripts = (&World{game: testWorldGame(t)}).withMineScenery(withKinzoScenery(withBlueScenery(scripts)))
+	levels := map[string]int{"mm-blue-45": 45, "mm-mine-70": 70, "mm-kinzo-35": 35, "mm-kinzo-40": 40}
 	for id, c := range sceneryCases {
 		levels[id] = c.level
 	}
@@ -43,6 +43,9 @@ func TestResidentMarefiaArrival(t *testing.T) {
 					prepareSharedAssistResident(w, e)
 					key, owner = e.aiActor.key, e.char.ID
 					e.char.Level = 90
+					if level == 45 {
+						e.setEventDone(4)
+					}
 					e.char.HP, _ = w.maxHPMP(e)
 					pet := w.petFromEnemy(w.game.Battle.Enemies[1479])
 					pet.Owner, pet.Level, pet.LimitLevel = owner, level, level
