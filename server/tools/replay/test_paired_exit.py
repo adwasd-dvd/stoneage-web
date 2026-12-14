@@ -90,3 +90,25 @@ class MonitorPairTest(unittest.TestCase):
         self.assertIs(caught.exception, original)
         self.assertIn("a: KeyboardInterrupt", original.__notes__[0])
         self.assert_reaped()
+
+    def test_zero_exit_does_not_mask_cleanup_failure(self):
+        self.helpers["model"].terminate.side_effect = OSError("terminate failed")
+        with self.assertRaisesRegex(SystemExit, "terminate failed"):
+            with self.monitor:
+                raise SystemExit(0)
+        self.assert_reaped()
+
+    def test_implicit_success_does_not_mask_arm_failure(self):
+        self.servers["b"].returncode = 17
+        with self.assertRaisesRegex(SystemExit, "b exited rc=17"):
+            with self.monitor:
+                raise SystemExit()
+        self.assert_reaped()
+
+    def test_clean_zero_exit_still_exits(self):
+        original = SystemExit(0)
+        with self.assertRaises(SystemExit) as caught:
+            with self.monitor:
+                raise original
+        self.assertIs(caught.exception, original)
+        self.assert_reaped()

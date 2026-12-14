@@ -45,7 +45,10 @@ def monitor_pair(procs, fakes, log):
     try:
         yield
     except BaseException as exc:
-        primary = exc
+        # A successful explicit exit must still pass cleanup and arm checks.
+        if not (isinstance(exc, SystemExit) and
+                (exc.code is None or isinstance(exc.code, int) and exc.code == 0)):
+            primary = exc
         raise
     finally:
         for arm, proc in procs.items():
@@ -61,4 +64,5 @@ def monitor_pair(procs, fakes, log):
             if primary is None:
                 raise SystemExit(message)
             primary.add_note(message)
-    check_arm_exits(procs, interrupted)
+        if primary is None:
+            check_arm_exits(procs, interrupted)

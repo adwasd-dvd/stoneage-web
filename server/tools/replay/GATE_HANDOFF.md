@@ -84,8 +84,9 @@ Cleanup attempts each server and model helper even after an operation fails.
 This includes KeyboardInterrupt raised inside a cleanup operation. Interrupts
 between operations can still abort cleanup.
 Each wait is bounded to 90 seconds, including after a kill attempt. Check for
-surviving processes if cleanup fails. A monitoring exception remains primary
-and carries cleanup failures as an exception note. Only a
+surviving processes if cleanup fails. A monitoring failure remains primary
+and carries cleanup failures as an exception note. Explicit successful exits
+(SystemExit with zero or None) still require cleanup and arm checks to pass. Only a
 requested shutdown may return zero or negative SIGINT. A child already
 dead at cleanup fails even with status zero. A process can still exit
 between poll and signal delivery, so a clean return in that interval
