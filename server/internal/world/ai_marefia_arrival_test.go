@@ -206,6 +206,16 @@ func TestResidentMarefiaArrivalGuards(t *testing.T) {
 		for _, o := range crowd {
 			w.removeGround(o)
 		}
+		e.char.HP = 0
+		check("knocked out")
+		hp, _ := w.maxHPMP(e)
+		e.char.HP = hp - 1
+		e.inv[data.ItemSlots-1] = w.newItem(w.game.Items[1500])
+		w.useRecoveryField(e, e, data.ItemSlots-1, w.game.Items[1500], nil)
+		if e.char.HP != -1 || w.freeBagSlots(e) != 3 {
+			t.Errorf("native full recovery: HP=%d free=%d", e.char.HP, w.freeBagSlots(e))
+			return
+		}
 		before := e.aiActor.char.Items
 		if msg, ok := w.residentSceneryArrival(e, s, 65); !ok || p.LimitLevel != 70 || w.countItem(e, 19688) != 3 {
 			t.Errorf("three slots: %s", msg)
