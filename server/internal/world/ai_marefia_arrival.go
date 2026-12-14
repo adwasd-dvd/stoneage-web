@@ -76,8 +76,11 @@ func (w *World) residentSceneryReady(e *entity, program *activities.Script, leve
 	if kinzoWrongBank(e, program.ID) || d.program != program || e.aiActor.owner != nil || e.follow != nil || level == 65 && w.freeBagSlots(e) < 3 {
 		return false
 	}
+	if program.ID == katanSceneryID && !katanBattle.ready(w, e) {
+		return false
+	}
 	if program.ID == mineSceneryID {
-		if entry, ok := w.game.WarpAt(300, 444, 494); !ok || entry.ToFloor == 31205 && !w.mineBattleReady(e) {
+		if entry, ok := w.game.WarpAt(300, 444, 494); !ok || entry.ToFloor == 31205 && !mineBattle.ready(w, e) {
 			return false
 		}
 	}

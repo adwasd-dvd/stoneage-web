@@ -51,7 +51,7 @@ func TestMarefiaMineChallenge(t *testing.T) {
 		tick()
 		w.Do(func() {
 			e := w.players[id]
-			if task.state != "paused" || task.detail != minePrompt || e.fight != nil || e.floor != 31204 || e.x != 45 || e.y != 27 {
+			if task.state != "paused" || task.detail != mineBattle.prompt || e.fight != nil || e.floor != 31204 || e.x != 45 || e.y != 27 {
 				t.Errorf("blocked mine at %d (%d,%d): %+v", e.floor, e.x, e.y, task.result())
 			}
 			w.face(e, n)
@@ -86,13 +86,13 @@ func TestMarefiaMineUnprepared(t *testing.T) {
 	w.Do(func() {
 		e := contractTestResident(t, w, 31204, 45, 27)
 		prepareSharedAssistResident(w, e)
-		n := w.mineGuard(e, activities.Point{44, 27})
+		n := mineBattle.guard(w, e, activities.Point{44, 27})
 		if n == nil {
 			t.Error("guard missing")
 			return
 		}
 		tried := false
-		if w.tryMineChallenge(e, n, &tried) || tried || e.fight != nil || n.hidden() {
+		if mineBattle.challenge(w, e, n, &tried) || tried || e.fight != nil || n.hidden() {
 			t.Error("should not challenge without a battle pet")
 		}
 	})
@@ -130,7 +130,7 @@ func TestMarefiaMineCachedPath(t *testing.T) {
 	w.Do(func() {
 		e := w.players[id]
 		w.placeOnFloor(e, 31204, 45, 27, 1)
-		guard := w.mineGuard(e, activities.Point{44, 27})
+		guard := mineBattle.guard(w, e, activities.Point{44, 27})
 		if guard == nil {
 			t.Error("missing guard")
 			return
