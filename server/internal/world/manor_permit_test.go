@@ -27,6 +27,17 @@ func TestManorPermits(t *testing.T) {
 		if !ok || !valid || bit != expected || d.Image != book.Image || d.Field != 2 || d.Target != 0 || !strings.Contains(d.Memo, strings.Split(d.Argument, "|")[1]) {
 			t.Fatalf("%d permit=%+v book=%+v", id, d, book)
 		}
+		sprite := g.Ride.PetList[bit]
+		if bit == 8 || bit == 9 {
+			sprite = 100372 + bit - 8
+		}
+		w.Do(func() {
+			p := w.players[b]
+			p.pets.Pets[0] = &Pet{Sprite: sprite, Level: 1, VariableAI: 10000}
+			if w.mountSprite(p, sprite) != 0 {
+				t.Errorf("premature mount %d", id)
+			}
+		})
 		cla.take()
 		w.Do(func() { w.makeLetter(w.players[a], id) })
 		inv, ok := find[*proto.Inventory](cla.take())
@@ -58,14 +69,18 @@ func TestManorPermits(t *testing.T) {
 			if p.inv[slot] != nil || p.pets.Licence != want {
 				t.Errorf("consumption %d %+v", id, p.pets.Licence)
 			}
-			sprite := g.Ride.PetList[bit]
-			if bit == 8 || bit == 9 {
-				sprite = 100372 + bit - 8
+			if w.rideInfo(p, p.pets.Pets[0]) != "ok" {
+				t.Errorf("permit %d button not ready", id)
 			}
-			if w.mountSprite(p, sprite) == 0 {
+		})
+		w.PetRide(b, 0)
+		w.Do(func() {
+			p := w.players[b]
+			if p.pets.Ride != 0 || p.sprite == 0 || p.sprite != w.mountSprite(p, sprite) {
 				t.Errorf("permit %d pet %d no mount", id, sprite)
 			}
 		})
+		w.PetRide(b, -1)
 	}
 	<-w.Leave(b, clb)
 	row, err := db.GetCharacter(t.Context(), cb.AccountID, cb.ID)
@@ -77,6 +92,39 @@ func TestManorPermits(t *testing.T) {
 		p := w.players[b]
 		if p.pets.Licence != want || p.inv[slot] != nil {
 			t.Errorf("relogin %+v", p.pets.Licence)
+		}
+	})
+}
+
+func TestManorPermitKeepsRideAfterLoss(t *testing.T) {
+	w, db, g := setup(t)
+	id, _ := foundFamily(t, w, db, g, "学骑家族", "持证人")
+	var slot, bag int
+	w.Do(func() {
+		defer w.famLock()()
+		e := w.players[id]
+		fm, _, _ := w.fmOf(e)
+		fm.Sprite = 0
+		w.claimManor(fm, 0)
+		w.famSync(e)
+		slot = w.addPet(e, &Pet{Sprite: 100372, Name: "左迪洛斯", Level: 1, VariableAI: 10000})
+		bag = w.addItem(e.inv, w.newItem(g.Items[19006]))
+	})
+	w.PetRide(id, slot)
+	w.Do(func() {
+		p := w.players[id]
+		if p.pets.Ride != slot || p.pets.Licence[0] != 0 {
+			t.Error("temporary ride must not teach permanent licence")
+		}
+	})
+	w.ItemUse(id, bag, 0)
+	w.Do(func() {
+		defer w.famLock()()
+		p := w.players[id]
+		w.fam.manors[0] = manorState{}
+		w.famSync(p)
+		if p.pets.Ride != slot || p.pets.Licence[0] != 1<<8 || p.sprite != 101008 {
+			t.Error("learned licence lost after manor loss")
 		}
 	})
 }
