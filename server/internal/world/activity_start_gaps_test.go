@@ -11,6 +11,17 @@ import (
 	"sa/server/internal/proto"
 )
 
+func samugirTestFeather(t *testing.T, game *data.Game) *data.ItemDef {
+	t.Helper()
+	for _, def := range game.Items {
+		if def != nil && scriptItemMatches(def, def.Name, "feather:1000") {
+			return def
+		}
+	}
+	t.Fatal("no native feather to Samugir")
+	return nil
+}
+
 func activityPlanByID(t *testing.T, id string) activities.Plan {
 	t.Helper()
 	for _, plan := range residentActivities {
@@ -54,17 +65,7 @@ func TestResidentHeroIslandEntryChecksTheFeatherBeyondTheHouseDoor(t *testing.T)
 		if !w.residentActivityRouteGap(e, plan.ID) {
 			t.Error("the decision layer should see the route gap and not walk the quest")
 		}
-		var feather *data.ItemDef
-		for _, def := range game.Items {
-			if def != nil && scriptItemMatches(def, def.Name, "feather:1000") {
-				feather = def
-				break
-			}
-		}
-		if feather == nil {
-			t.Fatal("no native feather to Samugir")
-		}
-		e.inv[data.EquipSlots+1] = w.newItem(feather)
+		e.inv[data.EquipSlots+1] = w.newItem(samugirTestFeather(t, game))
 		if w.residentActivityRouteGap(e, plan.ID) {
 			t.Fatal("with the feather carried the route has no gap")
 		}
@@ -253,6 +254,19 @@ func TestHeroCampaignRecoversFromAVillageRecordPoint(t *testing.T) {
 		w.describeEntryGaps(e, &entry)
 		if !slices.ContainsFunc(entry.Gaps, func(g proto.AssistGap) bool { return strings.Contains(g.Name, "羽毛") }) {
 			t.Errorf("the campaign entry should list the missing feather as a gap: %+v", entry.Gaps)
+		}
+
+		e.inv[data.EquipSlots+1] = w.newItem(samugirTestFeather(t, game))
+		plan, ok = w.nextHeroCampaignPlan(e)
+		if !ok || plan.ID != heroWaterStonePlan {
+			t.Fatalf("restocking changed the campaign plan to %q", plan.ID)
+		}
+		step = w.playerHeroCampaignStep(e, plan)
+		if step.Lack != nil || step.Blocked != "" || step.Target.Action != "feather" || step.Target.To != 1000 {
+			t.Fatalf("expected flight to Samugir after restocking: %+v", step)
+		}
+		if w.residentQuestFeatherCount(e, "feather:1000") != 1 {
+			t.Error("preview should leave the feather in the bag")
 		}
 	})
 }
