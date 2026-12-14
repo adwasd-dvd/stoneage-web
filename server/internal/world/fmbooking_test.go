@@ -146,7 +146,27 @@ func TestFamilyBooking(t *testing.T) {
 		defer w.famLock()()
 		w.fam.list[x.Guest].Adv = 10000
 	})
-	w.Do(func() { w.warLose(w.players[b]); w.tickWars() })
+	// Stage facing adjacent tiles after entry. Neither leader opts into ordinary duels.
+	w.Do(func() {
+		host, guest := w.players[a], w.players[b]
+		host.fs &^= fsDuel
+		guest.fs &^= fsDuel
+		host.pets.Battle, guest.pets.Battle = -1, -1
+		w.placeOnFloor(guest, host.floor, host.x+MOVE[host.dir][0], host.y+MOVE[host.dir][1], (host.dir+4)%8)
+	})
+	cb.take()
+	w.Duel(a)
+	w.Do(func() {
+		if ft := w.players[a].fight; ft == nil || !ft.room.familyWar {
+			t.Error("expected family duel")
+		}
+	})
+	w.BattleCommand(a, "guard", -1, -1)
+	w.BattleCommand(b, "escape", -1, -1)
+	if end, ok := find[*proto.BattleEnd](cb.take()); !ok || end.Result != "escape" {
+		t.Fatalf("guest did not escape: %+v", end)
+	}
+	w.Do(w.tickWars)
 	result := get()
 	if result.Flag != warDone || result.Winner != x.Host {
 		t.Fatalf("unexpected result %+v", result)
@@ -200,6 +220,45 @@ func TestFamilyBookingPages(t *testing.T) {
 		x := w.warOf(11)
 		if x.GuestName != "对手11" || x.Flag != warChallenge || x.Win != 1 || x.ChallengeUntil == 0 {
 			t.Error("wrong paged booking")
+		}
+	})
+}
+
+func TestFamilyBookingDismissal(t *testing.T) {
+	w, db, g := setup(t)
+	a, ca := foundFamily(t, w, db, g, "甲家", "甲族长")
+	b, cb := foundFamily(t, w, db, g, "乙家", "乙族长")
+	n := findNPC(t, w, "Scheduleman", "id:15")
+	pick := func(id int, cl *fakeClient, label string) {
+		seq, data := bookingChoice(t, cl, label)
+		w.NpcWindowReply(id, n.id, seq, 0, data)
+	}
+	plan := func() {
+		moveBeside(w, ca, a, n)
+		w.Talk(a, n.id)
+		pick(a, ca, "预约对战")
+		pick(a, ca, "乙家")
+		transWin(t, ca, "对战时间")
+		w.NpcWindowReply(a, n.id, schedTimeSeq, 0, "6")
+	}
+	plan()
+	w.Family(b, "E|1")
+	b, cb = foundFamily(t, w, db, g, "乙家", "新族长")
+	pick(a, ca, "生存战")
+	transWin(t, ca, "不可选")
+	plan()
+	pick(a, ca, "打飞战")
+	transWin(t, ca, "设定完成")
+	moveBeside(w, cb, b, n)
+	w.Talk(b, n.id)
+	pick(b, cb, "接受挑战")
+	win := transWin(t, cb, "接受挑战吗")
+	w.Family(a, "E|1")
+	w.NpcWindowReply(b, n.id, win.Seq, BtnYes, "")
+	w.Do(func() {
+		defer w.famLock()()
+		if w.warOf(15).Flag != warNone || w.fam.warHome[15] != nil {
+			t.Error("dismissal left arena occupied")
 		}
 	})
 }

@@ -221,6 +221,13 @@ func (w *World) fmLeave(e *entity) {
 // fmDismiss 是 ACDelFM：放掉庄园，每个族人都退出（"你已经退出家族或家族已经不存在了！"）。
 func (w *World) fmDismiss(e *entity, fm *family) {
 	fam := w.fam
+	// Release pending PK bookings before the family ID becomes available again.
+	for _, x := range fam.wars {
+		if x.Manor < 0 && (x.Flag == warChallenge || x.Flag == warScheduled) && (x.Host == fm.ID || x.Guest == fm.ID) {
+			w.sayFamily(x.Host+x.Guest-fm.ID, "对方家族已解散，预约取消。", colorYellow)
+			w.resetWar(x)
+		}
+	}
 	if i := fam.manorOf(fm); i >= 0 {
 		fam.manors[i] = manorState{}
 		fam.saveKV("manors", fam.manors)

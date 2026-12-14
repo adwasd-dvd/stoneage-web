@@ -542,12 +542,13 @@ func (w *World) manorSmanReply(p, n *entity, win *npcWindow, button int, sel str
 
 // An unfinished selection belongs to the reader, never to the shared arena.
 type warBooking struct {
-	owner, guest, offset int
-	seen                 fmWar
-	deadline             time.Time
-	opponents            []int
-	times                [6]int64
-	at                   int64
+	owner, guest *family // Family IDs can be reused after dismissal.
+	offset       int
+	seen         fmWar
+	deadline     time.Time
+	opponents    []*family
+	times        [6]int64
+	at           int64
 }
 
 func (x *fmWar) challengeExpired(now time.Time) bool {
@@ -574,14 +575,13 @@ func (w *World) bookingPage(p, n *entity, d *warBooking) {
 	if d.offset > 0 {
 		buttons |= BtnPrev
 	}
-	for _, id := range d.opponents[d.offset:] {
-		f := w.fam.list[id]
-		if f == nil {
+	for _, f := range d.opponents[d.offset:] {
+		if w.fam.list[f.ID] != f {
 			sb.WriteString("\n（家族已解散）")
 		} else {
 			sb.WriteString("\n" + f.Name)
 		}
-		ids = append(ids, id)
+		ids = append(ids, f.ID)
 		if len(ids) == bookingPageSize {
 			break
 		}
@@ -640,7 +640,7 @@ func (w *World) schedulemanTalk(p, n *entity) {
 	// SELECT numbers only the rows following the header. Status is read-only.
 	header := sb.String()
 	w.sendWindow(p, n, "select", BtnCancel, schedMainSeq, fmt.Sprintf("%d\n%s%s", strings.Count(header, "\n"), header, opts[0]))
-	p.window.booking = &warBooking{owner: fm.ID, seen: *x}
+	p.window.booking = &warBooking{owner: fm, seen: *x}
 }
 
 func (w *World) schedulemanReply(p, n *entity, win *npcWindow, button int, sel string) {
@@ -649,7 +649,7 @@ func (w *World) schedulemanReply(p, n *entity, win *npcWindow, button int, sel s
 	x := w.warOf(id)
 	fm, _, m := w.fmOf(p)
 	draft := win.booking
-	if fm == nil || m.Duty != fmDutyLeader || !fm.Setup || draft == nil || draft.owner != fm.ID || p.busy() || chebyshev(p, n) > 2 {
+	if fm == nil || m.Duty != fmDutyLeader || !fm.Setup || draft == nil || draft.owner != fm || p.busy() || chebyshev(p, n) > 2 {
 		return
 	}
 	if draft.seen != *x || (!draft.deadline.IsZero() && !w.now().Before(draft.deadline)) || (x.Flag == warChallenge && x.challengeExpired(w.now())) {
@@ -671,7 +671,7 @@ func (w *World) schedulemanReply(p, n *entity, win *npcWindow, button int, sel s
 			draft.deadline = bookingDeadline(n, w.now(), "settingtimeout")
 			for _, f := range w.fam.sorted() {
 				if f != fm && f.Setup && w.warOfFamily(f) == nil {
-					draft.opponents = append(draft.opponents, f.ID)
+					draft.opponents = append(draft.opponents, f)
 				}
 			}
 			w.bookingPage(p, n, draft)
@@ -700,7 +700,7 @@ func (w *World) schedulemanReply(p, n *entity, win *npcWindow, button int, sel s
 		if button != 0 || k < 1 || k > len(win.ids) || x.Flag != warNone {
 			return
 		}
-		draft.guest = win.ids[k-1]
+		draft.guest = draft.opponents[draft.offset+k-1]
 		var sb strings.Builder
 		sb.WriteString("1\n请选择对战时间")
 		t := w.now()
@@ -722,9 +722,9 @@ func (w *World) schedulemanReply(p, n *entity, win *npcWindow, button int, sel s
 		if button != 0 || k < 1 || k > 2 || x.Flag != warNone {
 			return
 		}
-		guest := w.fam.list[draft.guest]
+		guest := draft.guest
 		now := w.now()
-		if guest == nil || guest == fm || !guest.Setup || w.warOfFamily(fm) != nil || w.warOfFamily(guest) != nil || draft.at <= now.Unix() {
+		if guest == nil || w.fam.list[guest.ID] != guest || guest == fm || !guest.Setup || w.warOfFamily(fm) != nil || w.warOfFamily(guest) != nil || draft.at <= now.Unix() {
 			w.sendWindow(p, n, "message", BtnOK, 0, "对手或时间已不可选，请重新预约。")
 			return
 		}
@@ -738,6 +738,11 @@ func (w *World) schedulemanReply(p, n *entity, win *npcWindow, button int, sel s
 		w.sayFamily(x.Guest, fmt.Sprintf("%s 家族向我们下了战书（家族ＰＫ场 %d 号，%s）！请族长到场地预约人那里接受。", fm.Name, id, time.Unix(x.At, 0).Format("15:04")), colorRed)
 	case schedAcceptSeq:
 		if button != BtnYes || x.Flag != warChallenge || x.Guest != fm.ID {
+			return
+		}
+		if host := w.fam.list[x.Host]; host == nil || !host.Setup || host.Name != x.HostName {
+			w.resetWar(x)
+			w.sendWindow(p, n, "message", BtnOK, 0, "对方家族已无法参战，预约取消。")
 			return
 		}
 		x.Flag = warScheduled
