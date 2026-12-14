@@ -53,7 +53,7 @@ func (w *World) Duel(charID int) {
 				w.sysMsg(e, "该地图禁止私下PK！", colorYellow)
 				return
 			}
-			if o.fs&fsDuel == 0 && !w.warOpponents(e, o) { // 家族对战场上开打中的两边不用开决斗开关（NPC_FMBATTLESET 的 CHAR_ISDUEL）
+			if !w.duelEnabled(e, o) {
 				continue
 			}
 			cands = append(cands, o)
@@ -93,13 +93,23 @@ func partyHead(e *entity) *entity {
 	return e
 }
 
-// duelSelectReply 是 CHAR_JoinDuel_WindowResult：再检查一次（没在战斗、开着决斗、在身边）。
+// NPC_FMBATTLESET 在开战时设置 CHAR_ISDUEL。这里按当前对阵判断，不改个人开关。
+func (w *World) duelEnabled(e, o *entity) bool {
+	if o.fs&fsDuel != 0 {
+		return true
+	}
+	// 选中队员时实际挑战的是队长，不能把临时资格转给其他阵营。
+	head := partyHead(o)
+	return w.warOpponents(e, o) && (head == o || w.warOpponents(e, head))
+}
+
+// duelSelectReply 是 CHAR_JoinDuel_WindowResult：再检查目标状态、距离和决斗资格。
 func (w *World) duelSelectReply(e *entity, win *npcWindow, button int, arg string) {
 	n := data.Atoi(arg) - 1
 	if button != 0 || n < 0 || n >= len(win.ids) || e.isFollower() {
 		return
 	}
-	if o := w.players[win.ids[n]]; o != nil && o.fight == nil && o.fs&fsDuel != 0 && chebyshev(e, o) <= 1 {
+	if o := w.players[win.ids[n]]; o != nil && o.fight == nil && chebyshev(e, o) <= 1 && w.duelEnabled(e, o) {
 		if !w.startDuel(e, partyHead(o)) {
 			w.sysMsg(e, "遭遇失败！", colorYellow)
 		}
