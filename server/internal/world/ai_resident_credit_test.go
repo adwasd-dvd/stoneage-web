@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/store"
 )
@@ -221,6 +222,58 @@ func TestResidentDeferredFiveBrothersChoosesOtherWork(t *testing.T) {
 	t.Run("deliver freight", func(t *testing.T) { testResidentFreightSettlement(t, "deferred trial") })
 }
 
+func testDeferredTrialRecruitment(t *testing.T, w *World, e *entity, now *time.Time) {
+	t.Helper()
+	r := e.aiActor.resident
+	before := e.pets.Pets
+	// Suppress incidental fights on the way. Renew the scored choice at
+	// expiry instead of pinning an intent for the entire trip.
+	for step := 1; step <= 1200; step++ {
+		if !now.Before(r.intent.Until) {
+			w.chooseResidentIntent(e)
+		}
+		if r.intent.Goal != "pet" || !w.stepResidentSelectedSkill(e) || r.script != nil {
+			t.Errorf("lost backup route at step %d on floor %d, goal %s", step, e.floor, r.intent.Goal)
+			return
+		}
+		*now = now.Add(time.Second)
+		if e.floor != 10006 || max(abs(e.x-25), abs(e.y-50)) > 5 {
+			continue
+		}
+		area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
+		if area == nil || area.Index != 78 || area.ProbMax <= 0 {
+			continue
+		}
+		if !w.residentCanRecruitBackup(e) || e.pets.Pets != before {
+			t.Error("expected to arrive still seeking a backup")
+			return
+		}
+		t.Logf("reached recruitment area at step %d", step)
+		e.noenemy = 0
+		w.startBattle(e, area)
+		ft := e.fight
+		if ft == nil {
+			t.Error("no battle in Abu recruitment area")
+			return
+		}
+		player := ft.b.F[ft.slot]
+		backup := w.residentBackupCaptureTarget(e, player)
+		w.aiBattleCommands(e)
+		if ft.cmd == nil || ft.cmd.Kind != battle.Attack {
+			t.Errorf("expected opening attack, got %+v", ft.cmd)
+			return
+		}
+		t.Logf("HP %d backup %d attack %d", player.HP, backup, ft.cmd.Target)
+		*now = now.Add(30 * time.Second)
+		w.tryResolve(ft.room)
+		if e.fight != nil || player.Alive() || ft.backupCaptureAttempts != 0 || e.pets.Pets != before {
+			t.Errorf("expected defeat before capture, HP %d attempts %d", player.HP, ft.backupCaptureAttempts)
+		}
+		return
+	}
+	t.Errorf("did not reach Abu recruitment area, floor %d (%d,%d)", e.floor, e.x, e.y)
+}
+
 func testResidentFreightSettlement(t *testing.T, scenario string) {
 	scripted := scenario != "ordinary"
 	expire := scenario == "expired script retains cargo"
@@ -290,6 +343,7 @@ func testResidentFreightSettlement(t *testing.T, scenario string) {
 			if r.intent.Goal != "pet" || !w.residentCanRecruitBackup(e) || !w.residentNeedsReplacementPet(e) {
 				t.Errorf("expected a backup pet offer, got %+v", r.intent)
 			}
+			testDeferredTrialRecruitment(t, w, e, &now)
 			return
 		}
 		if r.intent.Goal != "freight" {
