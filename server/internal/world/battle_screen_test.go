@@ -314,3 +314,84 @@ func TestFirstFightOfANewConnectionWaitsForBattleDone(t *testing.T) {
 		}
 	})
 }
+
+// A due stationary hunt must stay due while the client finishes each fight.
+func TestStationaryHuntWaitsForMatchingBattleDone(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "hunt seq", 10006, 25, 50)
+	client := &fakeClient{}
+	w.Enter(c, client)
+	id := int(c.ID)
+	w.BattleDoneSupport(id)
+	var now, next time.Time
+	var clock func() time.Time
+	defer func() {
+		w.Do(func() {
+			w.now = clock
+			if e := w.players[id]; e != nil && e.fight != nil {
+				w.endBattle(e.fight.room, 0)
+			}
+		})
+		if n := w.Panics(); n != 0 {
+			t.Errorf("stationary hunt recovered %d world panics", n)
+		}
+	}()
+	w.Do(func() {
+		clock = w.now
+		now = clock()
+		w.now = func() time.Time { return now }
+		e := w.players[id]
+		// Drive the local hunt timer directly so world ticks cannot start a second hunt.
+		next = now
+		w.assistStationary(e, &next)
+	})
+	var previous int
+	for round := range 3 {
+		timeout := round == 1
+		var deadline time.Time
+		w.Do(func() {
+			e := w.players[id]
+			if e.fight == nil {
+				t.Error("stationary encounter did not start")
+				return
+			}
+			e.fight.room.lastEvents = 2
+			w.endBattle(e.fight.room, 0)
+			deadline = now.Add(battleScreenSafety)
+			now = next.Add(battleScreenWait(2))
+			if timeout {
+				now = deadline.Add(-time.Nanosecond)
+			}
+		})
+		end, ok := find[*proto.BattleEnd](client.take())
+		if !ok || end.Seq <= 0 || end.Seq == previous {
+			t.Fatalf("expected a new battle result after %d, got %+v", previous, end)
+		}
+		if previous != 0 {
+			w.BattleDone(id, previous)
+		}
+		w.Do(func() {
+			e := w.players[id]
+			due := next
+			w.assistStationary(e, &next)
+			if e.fight != nil || !next.Equal(due) {
+				t.Errorf("hunt ran or rescheduled before confirmation of %d", end.Seq)
+			}
+		})
+		// Let the middle fight time out. Its late reply must not release the third.
+		if !timeout {
+			w.BattleDone(id, end.Seq)
+		}
+		w.Do(func() {
+			if timeout {
+				now = deadline
+			}
+			e := w.players[id]
+			w.assistStationary(e, &next)
+			if e.fight == nil || !next.After(now) {
+				t.Errorf("hunt did not restart and reschedule after release of %d (timeout=%t)", end.Seq, timeout)
+			}
+		})
+		previous = end.Seq
+	}
+}
