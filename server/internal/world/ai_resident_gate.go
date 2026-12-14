@@ -19,6 +19,11 @@ func (w *World) pauseAssistForWarpTime(e *entity, detail string) {
 	w.pausePlayerAssistTaskFor(e, reason, detail)
 }
 
+func (w *World) residentWaitingForGate(e *entity, id string) bool {
+	h := &e.aiActor.resident.sharedAssistHandback
+	return h.gate != nil && h.gate.entity == e && h.id == id && w.now().Sub(h.at) < saDay*time.Second
+}
+
 // Return control to the planner without settling an unfinished walk.
 func (w *World) parkResidentGate(e *entity, run *residentSharedAssist) {
 	p := e.aiActor

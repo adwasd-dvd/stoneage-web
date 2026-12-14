@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// Start once through the resident assignment entry. Exercise the regular
-// resident scheduler while the gate is shut. No second assignment or player resume.
+// Exercise the regular resident scheduler while the gate is shut. A
+// duplicate request must leave the original assignment intact.
 func TestWarpResidentReturn(t *testing.T) {
 	for _, tc := range []struct {
 		name, id                      string
@@ -54,6 +54,14 @@ func TestWarpResidentReturn(t *testing.T) {
 				// Mirror planner attribution without calling a model.
 				l.planner.assist = run
 				bag, gold := e.inv.String(), e.char.Gold
+				// The fixture owns an experience fruit. Only the ordinary field
+				// controller may use it after the walk returns control.
+				withoutFruit := *e.inv
+				for i, item := range withoutFruit {
+					if item != nil && item.ID == placeholderExperienceItem {
+						withoutFruit[i] = nil
+					}
+				}
 				var finish assistRoutePoint
 				var unchanged bool
 				tick := func() {
@@ -66,6 +74,12 @@ func TestWarpResidentReturn(t *testing.T) {
 						unchanged = e.inv.String() == bag && e.char.Gold == gold
 					}
 					w.stepAIResident(e)
+					if r.sharedAssistHandback.gate == run && e.inv.String() != bag {
+						if e.addExp.secs <= 0 || e.inv.String() != withoutFruit.String() {
+							t.Error("unexpected inventory change during independent activity")
+						}
+						bag = withoutFruit.String()
+					}
 				}
 				for range 350 {
 					tick()
@@ -79,6 +93,14 @@ func TestWarpResidentReturn(t *testing.T) {
 				}
 				if stats.AssistFailed != 0 || l.planner.recentFailure != "" {
 					t.Errorf("door counted as failure %d %s", stats.AssistFailed, l.planner.recentFailure)
+				}
+				if msg := w.assignResidentScript(e, tc.id); msg != "已在等待洞口开放，届时将继续原脚本。" || r.sharedAssistHandback.gate != run || r.sharedAssist != nil {
+					t.Errorf("repeat dispatch replaced original assignment: %s", msg)
+					return
+				}
+				if w.startResidentSharedAssist(e, tc.id, run.title) || r.sharedAssistHandback.gate != run {
+					t.Error("shared entry replaced pending walk")
+					return
 				}
 				for now.Unix() < saEra+int64(tc.open)-1 {
 					tick()
