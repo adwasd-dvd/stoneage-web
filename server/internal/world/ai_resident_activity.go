@@ -338,6 +338,9 @@ func (w *World) pursueResidentActivity(e *entity, id string) bool {
 		return false
 	}
 	for _, p := range residentActivities {
+		if id == "" && p.ID == "dream-light" {
+			continue
+		}
 		if id != "" && p.ID != id || !residentCanRunActivityWithParty(e, p.ID) {
 			continue
 		}

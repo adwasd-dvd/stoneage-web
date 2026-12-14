@@ -1811,6 +1811,12 @@ test("dream cave separates optional feather shop, direct travel and night entran
   const card = taskChoices([...rows].reverse()).find(g => g.title === "梦幻洞窟");
   assert.equal(card.target, "");
   assert.deepEqual([...card.choices.keys()], ids);
+  const pickup = { id: "quest:dream-light", native: true, title: "梦幻洞窟 · 向老人领取先见之光", category: "任务" };
+  const group = taskChoices([pickup, ...rows]).find(g => g.title === "梦幻洞窟");
+  assert.deepEqual([...group.choices.keys()], [...ids.slice(0,3), pickup.id, ids[3]]);
+  assert.equal(group.choices.get(pickup.id), "单段");
+  assert.match(group.hint, /成人礼.*前三次.*留一格/);
+  assert.deepEqual(filterScriptCatalog([pickup], "梦幻 先见之光", "任务", true), [pickup]);
   const old = taskChoices(rows.slice(1,3)).find(g => g.title === "梦幻洞窟");
   assert.deepEqual([...old.choices.keys()], ids.slice(1,3));
   assert.deepEqual(filterScriptCatalog(rows, "福村 直达", "任务", true), [rows[0]]);
@@ -1849,4 +1855,23 @@ test("dream cave requires an explicit elder handoff decision in both chain paths
     else assist.sendPlan();
     assert.deepEqual(calls.at(-1), { action: "confirm", parts, planId: "trip" });
   }
+});
+
+test("dream light stays visible with no free slot and asks before starting", (t) => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  const pickup = { id: "quest:dream-light", title: "梦幻洞窟 · 向老人领取先见之光", native: true,
+    reason: "需要 1 格道具栏空位，当前 0 格", startAnyway: true };
+  assert.equal(catalogListed(pickup, false), true);
+  let answer = false;
+  const prompts = withConfirm(t, () => answer);
+  assist.prepareTarget(pickup);
+  assert.match(prompts[0], /1 格道具栏空位/);
+  assert.equal(sent.length, 0);
+  answer = true;
+  assist.prepareTarget(pickup);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].id, pickup.id);
+  assert.equal(sent[0].startAnyway, true);
 });

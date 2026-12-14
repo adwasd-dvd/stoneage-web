@@ -84,6 +84,11 @@ func (w *World) residentRewardGearValue(e *entity, def *data.ItemDef, state resi
 }
 
 func (w *World) residentQuestOpportunity(e *entity, plan activities.Plan, step activities.Step, state residentDecisionState) residentChoice {
+	// Dream Light is a handoff. Until the delivery route is available,
+	// picking it up alone must not attract residents or score travel.
+	if plan.ID == "dream-light" {
+		return residentChoice{}
+	}
 	reward := plan.Reward
 	if plan.ID == "five-brothers" && len(reward.Pets) == len(fiveBrothersRewards) {
 		choice := w.residentFiveBrothersReward(e)

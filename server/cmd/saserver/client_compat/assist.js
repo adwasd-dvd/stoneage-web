@@ -396,7 +396,7 @@ const catalogGroups = ["转生", "任务", "MM", "交通", "抓宠", "素材", "
 // script or supplies consent. A route is not a substitute for a missing quest.
 const compassParts = ["quest:compass-guardians", "quest:compass-summit"];
 const dreamEntrance = "s2-a92af8604141-night874";
-const dreamHandoff = "连做会直接经过老人，不停下接任务。若还没领取「先见之光」，请取消并单独运行到老人处，先与他对话。已有先见之光或只需带路，确认直达洞口？";
+const dreamHandoff = "连做会直接经过老人，不停下接任务。若还没领取「先见之光」，请取消，先带路到老人处，再选「向老人领取先见之光」或手动对话。已有先见之光或只需带路，确认直达洞口？";
 const dreamLabels = new Map([
   ["s2-a92af8604141-walk874", "梦幻洞窟 · 福村直达村中的老人"],
   ["s2-a92af8604141", "梦幻洞窟 · 福村到巫女（可选）"],
@@ -404,8 +404,8 @@ const dreamLabels = new Map([
   [dreamEntrance, "梦幻洞窟 · 老人处到夜间洞口"],
 ]);
 const taskGroups = [
-  { title: "梦幻洞窟", ordered: true, routes: [...dreamLabels.keys()],
-    hint: "按所在位置选一段。返程羽毛可自备，买羽毛、向老人领取先见之光、入洞均需自行操作。" },
+  { title: "梦幻洞窟", ordered: true, approach: [...dreamLabels.keys()].slice(0, 3), parts: ["quest:dream-light"], routes: [dreamEntrance],
+    hint: "先带路到老人处。成人礼后，前三次送信可选领取先见之光，需留一格。已有道具可直接去洞口。买羽毛、入洞和交付请自行操作。" },
   { title: "方位之祀", aliases: "方位之祠 勾玉", approach: ["s2-163beb2c0536-walk874"], parts: compassParts,
     hints: ["从福村带路到三楼。", "三楼和六楼各交四种勾玉，到九楼停止。", "九楼战后对话领玉。到十楼后由你决定是否向石像兑奖。"] },
   { title: "成人仪式", main: "quest:adult-rite" },

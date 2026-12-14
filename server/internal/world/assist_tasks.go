@@ -972,6 +972,16 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 }
 
 func (w *World) playerAssistUnavailable(e *entity, plan activities.Plan) string {
+	if plan.ID == "dream-light" {
+		switch {
+		case !e.eventDone(4):
+			return "自动领取前三次委托需要完成成人礼。其他委托请直接与村中的老人对话"
+		case e.eventDone(32) && e.eventDone(33) && e.eventDone(34):
+			return "前三次送信已完成，后续委托请直接与村中的老人对话"
+		default:
+			return "请先运行梦幻洞窟带路，到村中的老人面前再领取先见之光"
+		}
+	}
 	if e.char.Level < plan.Level {
 		return fmt.Sprintf("需要达到 %d 级", plan.Level)
 	}
