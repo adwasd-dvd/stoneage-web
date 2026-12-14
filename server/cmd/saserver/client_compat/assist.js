@@ -292,7 +292,7 @@ const rebirthSteps = new Map([
   ["native-character-rebirth", ["精灵王", "精灵王 · 人物转生", "角色转生"]],
 ]);
 const rebirthOrder = [...rebirthSteps.keys()];
-const catalogGroups = ["转生", "任务", "交通", "抓宠", "素材", "练级", "料理合成", "养宠", "赚钱与补给", "其他", "旧版参考"];
+const catalogGroups = ["转生", "任务", "MM", "交通", "抓宠", "素材", "练级", "料理合成", "养宠", "赚钱与补给", "其他", "旧版参考"];
 
 // Group only known server IDs. A shortcut selects a target, never starts a
 // script or supplies consent. A route is not a substitute for a missing quest.
@@ -354,7 +354,7 @@ function referenceOnly(entry) {
 
 export function taskChoices(catalog, handoffs = []) {
   const available = new Set(catalog.filter(e => !referenceOnly(e)).map(e => e.id));
-  return taskGroups.flatMap(group => {
+  const fixed = taskGroups.flatMap(group => {
     const choices = new Map();
     const add = (ids, role) => {
       for (const id of ids || []) if (available.has(id)) choices.set(id, role);
@@ -371,6 +371,28 @@ export function taskChoices(catalog, handoffs = []) {
     const suggested = advice && choices.has(advice.script) ? advice.script : "";
     return [{ ...group, label, choices, target, suggested, hint: advice?.hint || group.hint }];
   });
+  // A source folder contains alternatives, never an automatic chain.
+  const folders = new Map();
+  for (const entry of catalog) {
+    if (!entry.native || !available.has(entry.id)) continue;
+    const path = packFolder(entry);
+    if (!path) continue;
+    const title = path[0] === "MM" ? "MM · " + path[1] : path[1];
+    if (!folders.has(title)) folders.set(title, new Map());
+    folders.get(title).set(entry.id, "带路");
+  }
+  return fixed.concat([...folders].sort(([a], [b]) => a.localeCompare(b, "zh-CN", { numeric: true }))
+    .map(([title, choices]) => ({ title, choices, label: title + (title === "抓宠带路" ? "（" : "（带路 ") + choices.size + "）",
+      target: "", hint: "按起点和进度选一段。抵达后停下，对话、遇敌和交付由你操作。" })));
+}
+
+function packFolder(entry) {
+  const folder = entry.folder || "";
+  const version = folder.match(/^(?:版本任务|石器时代1\.82→7\.5任务) › (\d+\.\d+)(?:任务)?(?= › |$)/u);
+  if (version) return ["任务", version[1] + " 任务", ...folder.split(" › ").slice(2)];
+  if (/^(?:玛蕾菲雅 › |带MM看风景脚本)/u.test(folder)) return ["MM", folder.replace(/^玛蕾菲雅 › /u, "")];
+  if (/^8\.0无毛交通/u.test(folder)) return ["交通", "8.0 无毛交通", ...folder.split(" › ").slice(1)];
+  if (entry.category === "抓宠" && /^(?:捕捉脚本|捉宠|捉骑宠)(?: › |$)/u.test(folder)) return ["抓宠", "抓宠带路", ...folder.split(" › ").slice(1)];
 }
 
 function scriptFolder(entry) {
@@ -378,6 +400,8 @@ function scriptFolder(entry) {
   if (stage) return ["转生", stage[0]];
   const { category, title = "", id = "" } = entry;
   if (referenceOnly(entry)) return ["旧版参考", category || "其他"];
+  const path = packFolder(entry);
+  if (path) return [path[0], path.slice(1).join(" › ")];
   if (entry.folder?.startsWith("任务带路 › ")) return ["任务", entry.folder.slice("任务带路 › ".length)];
   if (entry.folder) {
     const group = { 宠物培养: "养宠", 赚钱: "赚钱与补给", 贝壳: "赚钱与补给", 红暴: "任务" }[category] || category;
@@ -412,6 +436,7 @@ function scriptFolder(entry) {
 
 function inFolder(entry, group) {
   if (!group) return true;
+  if (group === "养宠" && scriptFolder(entry)[0] === "MM") return true;
   if (group === "任务" && entry.category === "任务" && entry.folder) return true;
   if (group === "任务" && rebirthSteps.has(entry.id)) return entry.id.startsWith("quest:");
   return scriptFolder(entry)[0] === group;
@@ -432,7 +457,7 @@ export function filterScriptCatalog(entries, query, category, showUnavailable, f
     const stage = rebirthSteps.get(entry.id);
     const target = taskGroups.find(g => g.main === entry.id);
     const related = taskGroups.find(g => g.ordered && g.parts?.includes(entry.id));
-    const name = normalize([entry.title, group, section, related?.title, target?.title, target?.aliases, ...(stage || [])].join(" "));
+    const name = normalize([entry.title, group, section, entry.folder, group === "MM" ? "玛蕾菲雅 玛雷菲雅 玛蕾菲亚" : "", related?.title, target?.title, target?.aliases, ...(stage || [])].join(" "));
     if (terms.length && !terms.every((term) => name.includes(term))) {
       const text = normalize([name, entry.id, entry.purpose, ...(entry.maps ?? []), ...(entry.steps ?? []),
         ...(entry.needs ?? []), ...(entry.produces ?? []),

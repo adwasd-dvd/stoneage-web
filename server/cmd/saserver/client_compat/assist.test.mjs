@@ -1255,3 +1255,21 @@ test("handoffs only locate available entries within the selected task", () => {
   assert.equal(find(catalog, [{ group: "airline", script: fire }], "airline").suggested, "");
   assert.equal(find(catalog, [], "airline").suggested, "");
 });
+
+test("source folder shortcuts group routes without arming a target or hiding unmet requirements", () => {
+  const rows = ["版本任务 › 3.0 › 动物园", "石器时代1.82→7.5任务 › 3.0任务",
+    "带MM看风景脚本", "玛蕾菲雅 › 拿2转MM系列脚本", "8.0无毛交通 › 福村", "捉宠 › 海底", "捕捉脚本 › 海底", "捉骑宠"]
+    .map((folder, i) => ({ id: "s2-" + i, native: true, title: "路线", folder,
+      category: ["任务", "任务", "宠物培养", "宠物培养", "交通", "抓宠", "抓宠", "抓宠"][i], reason: "需要羽毛" }));
+  const groups = taskChoices([...rows, { ...rows[0], native: false, id: "draft" },
+    { ...rows[0], id: "old", reason: "尚未开放给真人" }]);
+  assert.equal(groups.length, 5);
+  assert.ok(groups.every(g => g.target === ""));
+  assert.deepEqual([...groups.find(g => g.title === "3.0 任务").choices.keys()], ["s2-0", "s2-1"]);
+  assert.equal(groups.find(g => g.title === "抓宠带路").choices.size, 3);
+  for (const query of ["mm", "玛雷菲雅", "玛蕾菲雅"]) {
+    assert.deepEqual(filterScriptCatalog(rows, query, "MM", true), rows.slice(2,4));
+  }
+  assert.deepEqual(filterScriptCatalog(rows, "3.0", "任务", true, "3.0 任务 › 动物园"), [rows[0]]);
+  assert.deepEqual(filterScriptCatalog(rows, "无毛", "交通", true), [rows[4]]);
+});
