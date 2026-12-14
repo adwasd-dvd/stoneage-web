@@ -940,3 +940,34 @@ test("two selected catalog IDs preview separately from confirmation, even with e
   assert.equal(assist.planNext.hidden, true);
   assert.equal(assist.firstPart, "");
 });
+
+test("chain selection reveals later legs without overriding solo restrictions", () => {
+  for (const initial of [false, true]) {
+    const { assist } = harness();
+    const entries = [{ id: "a", title: "达那到福村" },
+      { id: "b", title: "交通", reason: "需到福村" },
+      { id: "c", title: "交通", reason: "缺少羽毛" }];
+    let visible;
+    Object.assign(assist, {
+      catalog: entries, showUnavailable: { checked: initial },
+      catalogCategory: { value: "交通" }, catalogSearch: { value: "达那" },
+      catalogSelect: { value: "a" }, planText: {}, planNext: {}, planClear: {}, planFirst: {},
+      renderCatalog() {
+        visible = filterScriptCatalog(entries, this.catalogSearch.value,
+          this.catalogCategory.value, this.showUnavailable.checked).map(e => e.id);
+        this.renderPlan();
+      },
+    });
+    assist.setFirstPart("a");
+    assert.deepEqual(visible, ["a", "b", "c"]);
+    assert.match(assist.planText.textContent, /地图衔接和缺物/);
+    assert.equal(catalogListed(entries[2], false), false);
+    assist.catalogSearch.value = "交通";
+    assist.setFirstPart("a");
+    assert.equal(assist.catalogSearch.value, "交通");
+    assist.setFirstPart("b");
+    assist.setFirstPart("");
+    assert.deepEqual(visible, initial ? ["a", "b", "c"] : ["a"]);
+    assert.equal(assist.planNext.hidden, true);
+  }
+});

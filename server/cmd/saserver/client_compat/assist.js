@@ -780,9 +780,21 @@ export class FieldAssist {
   }
 
   setFirstPart(id) {
+    const changed = (this.firstPart || "") !== (id || "");
+    if (changed && this.showUnavailable) {
+      // The next leg may start on a map the player hasn't reached yet.
+      if (id) {
+        if (!this.firstPart) this.beforeChainUnavailable = this.showUnavailable.checked;
+        this.catalogSearch.value = this.catalogCategory.value = "";
+        this.showUnavailable.checked = true;
+      } else {
+        this.showUnavailable.checked = this.beforeChainUnavailable;
+      }
+    }
     this.firstPart = id;
     this.pendingParts = this.planPreview = null;
     this.planNote = "";
+    if (changed && this.showUnavailable) return this.renderCatalog();
     this.renderPlan();
   }
 
@@ -798,7 +810,8 @@ export class FieldAssist {
       ? entry.title + " (" + entry.id + ")" : entry.title;
     this.planText.textContent = first ? [
       "第一段：" + part(first),
-      second && second !== first ? "第二段：" + part(second) : "请再选择一段脚本",
+      second && second !== first ? "第二段：" + part(second) : "请选择第二段",
+      !this.planNote && "暂不可单跑的脚本也可选。预览连做可检查地图衔接和缺物。",
       this.planNote,
     ].filter(Boolean).join(" · ") : this.planNote;
   }
@@ -876,7 +889,7 @@ export class FieldAssist {
     const options = document.createDocumentFragment();
     for (const entry of entries) {
       const identity = counts.get(entry.title) > 1 ? [entry.category, entry.maps?.[0], entry.id] : [];
-      const label = [entry.title, scriptAvailability(entry).label, ...identity].filter(Boolean).join(" · ");
+      const label = [entry.title, this.firstPart && entry.reason ? "单跑：" + scriptAvailability(entry).label : scriptAvailability(entry).label, ...identity].filter(Boolean).join(" · ");
       element("option", label, options, { value: entry.id, title: label });
     }
     this.catalogSelect.replaceChildren(options);
@@ -1161,7 +1174,7 @@ export class FieldAssist {
     this.catalogID = undefined;
     if (this.catalogPicker) {
       this.catalogSearch.value = "";
-      this.showUnavailable.checked = false;
+      this.beforeChainUnavailable = this.showUnavailable.checked = false;
       this.setCatalog([]);
       if (this.page === "script" && !this.panel.hidden) this.host.requestCatalog?.();
     }
