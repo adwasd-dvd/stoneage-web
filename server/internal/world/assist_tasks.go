@@ -419,7 +419,7 @@ func (w *World) startAssistTaskDestination(e *entity, command proto.AssistTaskCo
 	}
 	if training {
 		var budget int
-		if destination.script != nil && destination.script.ID == seaPassID {
+		if destination.script != nil && isSeaPass(destination.script.ID) {
 			if !command.ConfirmGold || command.GoldLimit < seaPassFare {
 				return nil, task.rejectStart(e, assistReasonConfirmation, "请先确认通行费 300 石币")
 			}

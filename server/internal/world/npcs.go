@@ -319,8 +319,12 @@ func (w *World) warpmanReply(p, n *entity, win *npcWindow, button int) {
 		w.sendWindow(p, n, "message", BtnOK, seqWarpManErr, npcText(msg))
 		return
 	}
-	sea := p.assistTask != nil && p.assistTask.answering && p.assistTask.training != nil && p.assistTask.training.destination.script != nil && p.assistTask.training.destination.script.ID == seaPassID
-	if sea && (win.cost != seaPassFare || !w.seaPassGate(p, n) || !w.canPaySeaPass(p)) {
+	var seaID string
+	if p.assistTask != nil && p.assistTask.answering && p.assistTask.training != nil && p.assistTask.training.destination.script != nil {
+		seaID = p.assistTask.training.destination.script.ID
+	}
+	sea := isSeaPass(seaID)
+	if sea && (win.cost != seaPassFare || !w.seaPassGate(p, n, seaID) || !w.canPaySeaPass(p, seaID)) {
 		return
 	}
 	var residentToll string
@@ -336,7 +340,7 @@ func (w *World) warpmanReply(p, n *entity, win *npcWindow, button int) {
 		return
 	}
 	if sea {
-		w.settleSeaPass(p, n)
+		w.settleSeaPass(p, n, seaID)
 		return
 	}
 	if win.cost > 0 {

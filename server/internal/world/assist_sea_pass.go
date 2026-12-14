@@ -10,18 +10,45 @@ import (
 )
 
 const seaPassID = "assa-1145098d514b"
+const jiluPassID = "assa-bb8ccc8a4e6c"
 const seaPassFare = 300
 
+type seaPassSpec struct {
+	title, purpose string
+	gate           activities.Point
+	floor          int
+	dest           activities.Point
+	source, action string
+}
+
+var seaPasses = map[string]seaPassSpec{
+	seaPassID: {
+		title: "南岛海底关卡通行", purpose: "从南岛海底关卡入口出发，支付 300 石币通行，到海底通路后停止。",
+		gate: activities.Point{12, 18}, floor: 31501, dest: activities.Point{32, 2},
+		source: "36b5c1a28ca4eb47c413bbb85493c5ae1206c858551583306e013f6411a40bcd",
+		action: "3687ae82aa5d356d781b77035d9cf42ddc78783ee1416930d38e101ec696343c",
+	},
+	jiluPassID: {
+		title: "南岛往吉鲁岛海底关卡", purpose: "从南岛海底关卡单人出发，支付 300 石币，到吉鲁岛方向的海底通路后停止。",
+		gate: activities.Point{13, 1}, floor: 31301, dest: activities.Point{10, 104},
+		source: "87313f2c750122b67c73150750aa458ec7d869c01259e69e7f50b386c5d2f492",
+		action: "b40cefaa82933f63c0e914272ea9752408c34d581103998ddee5a8c5e0321371",
+	},
+}
+
+func isSeaPass(id string) bool { _, ok := seaPasses[id]; return ok }
+
 // The old script's 确定 is not a general authorization to answer Yes.
-// Only the replayed village-side approach and native tariff are covered.
+// Match the exact approach, NPC action, destination and native tariff.
 func (w *World) loadSeaPass(p *activities.Script) {
-	if p.ID != seaPassID || p.Category != "任务" || p.Unavailable != "" || p.Composite() || p.Goal != nil ||
-		fmt.Sprintf("%x", experienceSourceVersion(p)) != "36b5c1a28ca4eb47c413bbb85493c5ae1206c858551583306e013f6411a40bcd" {
+	spec, ok := seaPasses[p.ID]
+	if !ok || p.Category != "任务" || p.Unavailable != "" || p.Composite() || p.Goal != nil ||
+		fmt.Sprintf("%x", experienceSourceVersion(p)) != spec.source {
 		return
 	}
-	route := &activities.NativeRoute{ID: p.ID, Title: "南岛海底关卡通行", Level: 1, TravelBudget: seaPassFare,
-		Purpose:     "从南岛海底关卡入口出发，支付 300 石币通行，到海底通路后停止。",
-		Destination: activities.RouteDestination{Floor: 31501, At: activities.Point{32, 2}}}
+	route := &activities.NativeRoute{ID: p.ID, Title: spec.title, Level: 1, TravelBudget: seaPassFare,
+		Purpose:     spec.purpose,
+		Destination: activities.RouteDestination{Floor: spec.floor, At: spec.dest}}
 	for _, line := range p.Code {
 		if scriptArg(line, 0) == "walkpos" {
 			point, ok := scriptPoint(line[1:])
@@ -31,34 +58,49 @@ func (w *World) loadSeaPass(p *activities.Script) {
 			route.Steps = append(route.Steps, activities.NativeRouteStep{Floor: 40, Action: activities.RouteWalk, At: point})
 		}
 	}
-	route.Steps = append(route.Steps, activities.NativeRouteStep{Floor: 40, At: activities.Point{12, 18}, To: 31501, Action: activities.RouteGate, Note: "向通关处看守者支付 300 石币"})
-	w.importedAssistRoutes[p.ID] = residentTrainingDestination{name: route.Title, level: 1, floor: 31501, anchor: aiWaypoint{x: 32, y: 2}, script: route, program: p}
+	route.Steps = append(route.Steps, activities.NativeRouteStep{Floor: 40, At: spec.gate, To: spec.floor, Action: activities.RouteGate, Note: "向通关处看守者支付 300 石币"})
+	w.importedAssistRoutes[p.ID] = residentTrainingDestination{name: route.Title, level: 1, floor: spec.floor, anchor: aiWaypoint{x: spec.dest[0], y: spec.dest[1]}, script: route, program: p}
 }
 
-func (w *World) canPaySeaPass(e *entity) bool {
+func (s seaPassSpec) tollKey() string {
+	return fmt.Sprintf("gate:40:%d:%d", s.gate[0], s.gate[1])
+}
+
+func (w *World) canPaySeaPass(e *entity, id string) bool {
 	if e.aiActor == nil {
 		return e.char.Gold >= seaPassFare
 	}
 	r := e.aiActor.resident
-	return r != nil && w.residentDiscretionaryGold(e) >= seaPassFare && !w.now().Before(r.nativeRouteFees[seaPassID])
-}
-
-func (w *World) seaPassGate(e, n *entity) bool {
-	f := w.game.Floors[31501]
-	if f == nil || !w.game.Tiles.Walkable(f, 32, 2) {
+	spec, ok := seaPasses[id]
+	if !ok || r == nil || w.residentDiscretionaryGold(e) < seaPassFare {
 		return false
 	}
-	if e.floor != 40 || e.party != nil || n == nil || n.floor != 40 || n.x != 12 || n.y != 18 || n.npc == nil || n.hidden() || n.npc.Function != "WarpMan" || chebyshev(e, n) != 1 {
+	now := w.now()
+	return !now.Before(r.nativeRouteFees[spec.tollKey()]) &&
+		(id != jiluPassID || !now.Before(r.nativeRouteFees["giiru-sea"]))
+}
+
+func (w *World) seaPassGate(e, n *entity, id string) bool {
+	spec, ok := seaPasses[id]
+	if !ok {
+		return false
+	}
+	f := w.game.Floors[spec.floor]
+	if f == nil || !w.game.Tiles.Walkable(f, spec.dest[0], spec.dest[1]) {
+		return false
+	}
+	if e.floor != 40 || e.party != nil || n == nil || n.floor != 40 || n.x != spec.gate[0] || n.y != spec.gate[1] || n.npc == nil || n.hidden() || n.npc.Function != "WarpMan" || chebyshev(e, n) != 1 {
 		return false
 	}
 	// Pin the complete action as well as the price and destination. A new
 	// event or an item hand-in at the same coordinates needs separate review.
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) == "3687ae82aa5d356d781b77035d9cf42ddc78783ee1416930d38e101ec696343c"
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) == spec.action
 }
 
 // Only the pinned, single-destination WarpMan may take this path.
 // A resident snapshot already stores cash and position together.
-func (w *World) settleSeaPass(p, n *entity) {
+func (w *World) settleSeaPass(p, n *entity, passID string) {
+	spec := seaPasses[passID]
 	if p.aiActor == nil {
 		// As for a depot purchase, wait for the ordered commit before
 		// changing the live character. A failed write leaves the gate unpaid.
@@ -67,7 +109,7 @@ func (w *World) settleSeaPass(p, n *entity) {
 		ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
 		defer cancel()
 		select {
-		case w.saves <- func() { finished <- w.db.SavePaidPassage(ctx, id, gold, 31501, 32, 2, dir) }:
+		case w.saves <- func() { finished <- w.db.SavePaidPassage(ctx, id, gold, spec.floor, spec.dest[0], spec.dest[1], dir) }:
 		case <-ctx.Done():
 			p.refuseResidentNPC("存档繁忙，尚未扣款")
 			return
@@ -78,11 +120,15 @@ func (w *World) settleSeaPass(p, n *entity) {
 			return
 		}
 	} else {
-		w.rememberResidentRouteFee(p, seaPassID)
+		// Share the physical gate and approach cooldowns with training routes.
+		w.rememberResidentRouteFee(p, spec.tollKey())
+		if passID == jiluPassID {
+			w.rememberResidentRouteFee(p, "giiru-sea")
+		}
 	}
 	p.noteResidentGold("支付" + n.name + "的通行费")
 	p.char.Gold -= seaPassFare
-	w.placeOnFloor(p, 31501, 32, 2, p.dir)
+	w.placeOnFloor(p, spec.floor, spec.dest[0], spec.dest[1], p.dir)
 	if p.aiActor != nil {
 		w.saveAIActor(p)
 	}

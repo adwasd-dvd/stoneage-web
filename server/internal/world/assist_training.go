@@ -102,7 +102,7 @@ func (w *World) playerTrainingEntry(e *entity, d residentTrainingDestination) pr
 			}
 		}
 	}
-	if d.program != nil && d.program.ID != seaPassID {
+	if d.program != nil && !isSeaPass(d.program.ID) {
 		w.describeScript2Entry(e, d, &entry)
 	}
 	if d.craft != nil {
@@ -535,12 +535,12 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		} else if !goal.reached(e.x, e.y) {
 			w.walkPlayerAssistRoute(e, task, route, goal)
 		} else {
-			if d.script.ID == seaPassID {
-				if t.budget < seaPassFare || !w.canPaySeaPass(e) {
+			if isSeaPass(d.script.ID) {
+				if t.budget < seaPassFare || !w.canPaySeaPass(e, d.script.ID) {
 					w.pausePlayerAssistTaskFor(e, assistReasonBudget, "南岛通行费为 300 石币，请核对余额和近期付款记录")
 					return
 				}
-				if !w.seaPassGate(e, npc) {
+				if !w.seaPassGate(e, npc, d.script.ID) {
 					w.pausePlayerAssistTaskFor(e, assistReasonNPC, "请核对南岛关卡、单人状态及 300 石币通行费，已暂停付款")
 					return
 				}
@@ -549,7 +549,7 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 				return
 			}
 			w.usePlayerTrainingGate(e, task, npc, step.To)
-			if d.script.ID == seaPassID && e.floor == step.To && d.anchor.reached(e.x, e.y) {
+			if isSeaPass(d.script.ID) && e.floor == step.To && d.anchor.reached(e.x, e.y) {
 				w.finishPlayerAssistTask(e, "done", "已到站")
 			}
 		}

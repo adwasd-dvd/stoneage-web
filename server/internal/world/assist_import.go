@@ -46,9 +46,8 @@ func (w *World) loadImportedAssistRoutes(programs []*activities.Script) {
 			floor: route.Destination.Floor, anchor: aiWaypoint{x: route.Destination.At[0], y: route.Destination.At[1]}, script: route}
 	}
 	for _, p := range programs {
-		if p.ID == seaPassID {
+		if isSeaPass(p.ID) {
 			w.loadSeaPass(p)
-			break
 		}
 	}
 	count := len(w.importedAssistRoutes)
