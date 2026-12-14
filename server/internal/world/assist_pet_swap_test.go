@@ -285,3 +285,44 @@ func TestResidentUsesTheSameAutomaticPetSwap(t *testing.T) {
 		}
 	})
 }
+
+func TestAssistPetSwapRanksOnlyEligibleStandbys(t *testing.T) {
+	for _, tc := range []struct {
+		name                          string
+		ordered, tired, wantPreferred bool
+	}{
+		{name: "default prefers higher level"},
+		{name: "player order overrides level", ordered: true, wantPreferred: true},
+		{name: "tired first choice skipped", ordered: true, tired: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, game := setup(t)
+			id, active, preferred, ride, _, client := petSwapOwner(t, w, "swaporder", proto.AssistConfig{})
+			higher := givePet(t, w, id, petByTemp(t, game, 193), 22)
+			w.PetState(id, higher, "standby")
+			config := proto.AssistConfig{PetSwap: true, PetSwapHP: 30}
+			if tc.ordered {
+				config.PetSwapOrder = []int{ride, preferred, higher}
+			}
+			w.ConfigureAssist(id, config)
+			client.take()
+			want := higher
+			if tc.wantPreferred {
+				want = preferred
+			}
+			w.Do(func() {
+				e := w.players[id]
+				setPetHP(w, e.pets.Pets[active], 10)
+				if tc.tired {
+					setPetHP(w, e.pets.Pets[preferred], 40)
+				}
+				if !w.tickAssistPetSwap(e) || e.pets.Battle != want || e.pets.Ride != ride {
+					t.Errorf("battle=%d ride=%d, want %d and %d", e.pets.Battle, e.pets.Ride, want, ride)
+				}
+			})
+			if pets, ok := findLast[*proto.Pets](client.take()); !ok || pets.Battle != want || pets.Ride != ride || pets.Pets[active].State != "standby" {
+				t.Fatalf("unexpected pet swap receipt: %+v", pets)
+			}
+		})
+	}
+}
