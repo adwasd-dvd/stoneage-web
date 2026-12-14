@@ -979,7 +979,7 @@ func (w *World) playerAssistUnavailable(e *entity, plan activities.Plan) string 
 		case !w.hasItem(e, 2603):
 			return "缺少先见之光，请先找村中的老人"
 		default:
-			return "请先运行夜间洞口到守卫的带路。战胜后可在仙人一侧继续交付"
+			return "请先按日间或夜间路线到达守卫前。战胜后可在仙人一侧继续交付"
 		}
 	}
 	if plan.ID == "dream-light" {
@@ -1069,6 +1069,10 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 		return
 	}
 	warp, portal := w.game.WarpAt(floor, nx, ny)
+	if reason := w.warpClosedReason(warp); portal && reason != "" {
+		w.pausePlayerAssistTaskFor(e, assistReasonUser, reason+"，开放后可继续")
+		return
+	}
 	if goal.office && (portal || goal.reached(nx, ny)) {
 		var allowed bool
 		warp, allowed = w.scriptExit(e, warp, goal.exitFloor)

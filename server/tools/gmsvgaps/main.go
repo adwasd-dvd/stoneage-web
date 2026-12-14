@@ -5,6 +5,10 @@
 // checkout matching the binary you are auditing, with its exact game pack.
 // A Go string reference can be a stub. Check the actual dispatch, compile
 // flags, reachable sources and persistence before treating a row as a defect.
+//
+// Use -catalog -data DIR -runtime REFERENCE_PACK to compare item entry points
+// by ID. This mode does not read the C registration table or write game data.
+// Keep the TSV local. Its rows are candidates, not migration instructions.
 package main
 
 import (
@@ -28,7 +32,26 @@ func main() {
 	pack := flag.String("data", "", "game data directory")
 	code := flag.String("code", "", "GMSV directory containing function.c")
 	overlay := flag.String("runtime", "", "apply server startup overlays from this reference pack and audit dispatch candidates")
+	catalog := flag.Bool("catalog", false, "compare reference items with startup definitions by ID (requires -data and -runtime)")
 	flag.Parse()
+	if *catalog {
+		if *pack == "" || *overlay == "" {
+			flag.Usage()
+			os.Exit(2)
+		}
+		g, err := runtimeGame(*pack, *overlay)
+		if err != nil {
+			log.Fatal(err)
+		}
+		ref, err := data.LoadReferenceItems(*overlay)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := compareCatalogs(os.Stdout, os.Stderr, ref, g.Items); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if *pack == "" || *code == "" {
 		flag.Usage()
 		os.Exit(2)
