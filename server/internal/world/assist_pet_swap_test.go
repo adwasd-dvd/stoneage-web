@@ -326,3 +326,43 @@ func TestAssistPetSwapRanksOnlyEligibleStandbys(t *testing.T) {
 		})
 	}
 }
+
+func TestAssistPetSwapSameLevelStandbys(t *testing.T) {
+	for _, tc := range []struct {
+		name                       string
+		firstHP, firstAI, secondAI int
+	}{
+		{"HP share beats raw HP and loyalty", 75, 10000, -1000},
+		{"loyalty breaks equal HP share", 100, -1000, 10000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, game := setup(t)
+			id, active, first, ride, _, client := petSwapOwner(t, w, "swaptie", proto.AssistConfig{PetSwapHP: 30})
+			second := givePet(t, w, id, petByTemp(t, game, 193), 18)
+			w.PetState(id, second, "standby")
+			client.take()
+			w.Do(func() {
+				e := w.players[id]
+				a, b := e.pets.Pets[first], e.pets.Pets[second]
+				a.Vital += 10000 // Give the first slot more raw HP even at 75%.
+				a.VariableAI, b.VariableAI = tc.firstAI, tc.secondAI
+				setPetHP(w, a, tc.firstHP)
+				setPetHP(w, b, 100)
+				setPetHP(w, e.pets.Pets[active], 10)
+				la, lb := w.petLoyalty(e, a), w.petLoyalty(e, b)
+				st := w.assistPetSwap(e)
+				if !w.petSwapEligible(e, st, first) || !w.petSwapEligible(e, st, second) ||
+					a.Level != b.Level || a.HP <= b.HP || la == lb || (la > lb) != (tc.firstAI > tc.secondAI) {
+					t.Errorf("invalid tie fixture: HP %d/%d loyalty %d/%d", a.HP, b.HP, la, lb)
+					return
+				}
+				if !w.tickAssistPetSwap(e) || e.pets.Battle != second || e.pets.Ride != ride {
+					t.Errorf("battle=%d ride=%d, want %d and %d", e.pets.Battle, e.pets.Ride, second, ride)
+				}
+			})
+			if pets, ok := findLast[*proto.Pets](client.take()); !ok || pets.Battle != second || pets.Ride != ride || pets.Pets[active].State != "standby" || pets.Pets[first].State != "standby" {
+				t.Fatalf("unexpected pet swap receipt: %+v", pets)
+			}
+		})
+	}
+}
