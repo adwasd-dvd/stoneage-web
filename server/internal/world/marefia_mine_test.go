@@ -1,0 +1,153 @@
+package world
+
+import (
+	"maps"
+	"os"
+	"testing"
+	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/proto"
+)
+
+func TestMarefiaMineChallenge(t *testing.T) {
+	path := os.Getenv("STONEAGE_SHARED_TEST_LIBRARY")
+	if path == "" {
+		t.Skip("set STONEAGE_SHARED_TEST_LIBRARY")
+	}
+	w, db, _ := setup(t)
+	n := findNPC(t, w, "NPCEnemy", "sb_hag.arg")
+	c := newChar(t, db, "mm-mine", 5000, 45, 51)
+	cl := &fakeClient{}
+	id := int(c.ID)
+	w.Enter(c, cl)
+	var task *playerAssistTask
+	var now time.Time
+	w.Do(func() {
+		now = w.now()
+		w.now = func() time.Time { return now }
+		e := w.players[id]
+		e.noenemy = 1 << 30
+		if _, err := w.LoadAIResidentScripts(path); err != nil {
+			t.Error(err)
+			return
+		}
+		task, _ = w.startAssistTask(e, proto.AssistTaskControl{ID: mineSceneryID})
+	})
+	if task == nil {
+		t.Fatal("missing mine route")
+	}
+	tick := func() {
+		w.Do(func() {
+			e := w.players[id]
+			for i := 0; i < 1800 && task.state == "running"; i++ {
+				now = now.Add(200 * time.Millisecond)
+				e.stepTokens = StepBurst
+				w.tickPlayerAssistTasks()
+			}
+		})
+	}
+	for range 2 {
+		tick()
+		w.Do(func() {
+			e := w.players[id]
+			if task.state != "paused" || task.detail != minePrompt || e.fight != nil || e.floor != 31204 || e.x != 45 || e.y != 27 {
+				t.Errorf("blocked mine at %d (%d,%d): %+v", e.floor, e.x, e.y, task.result())
+			}
+			w.face(e, n)
+		})
+		if t.Failed() {
+			return
+		}
+		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume"})
+	}
+	tick()
+	cl.take()
+	talkYes(t, w, id, cl, n)
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume"})
+	npcEnemyWin(t, w, id, cl)
+	w.Do(func() {
+		if task.state != "paused" {
+			t.Error("mid-battle resume bypassed manual handoff")
+		}
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume"})
+	tick()
+	w.Do(func() {
+		e := w.players[id]
+		if task.state != "done" || e.floor != 31201 || e.x != 23 || e.y != 40 {
+			t.Errorf("after victory %d (%d,%d): %+v", e.floor, e.x, e.y, task.result())
+		}
+	})
+}
+
+func TestMarefiaMineUnprepared(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e := contractTestResident(t, w, 31204, 45, 27)
+		prepareSharedAssistResident(w, e)
+		n := w.mineGuard(e, activities.Point{44, 27})
+		if n == nil {
+			t.Error("guard missing")
+			return
+		}
+		tried := false
+		if w.tryMineChallenge(e, n, &tried) || tried || e.fight != nil || n.hidden() {
+			t.Error("should not challenge without a battle pet")
+		}
+	})
+}
+
+func TestMarefiaMineMissingExit(t *testing.T) {
+	path := os.Getenv("STONEAGE_SHARED_TEST_LIBRARY")
+	if path == "" {
+		t.Skip("set STONEAGE_SHARED_TEST_LIBRARY")
+	}
+	scripts, err := activities.LoadScripts(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := *testWorldGame(t)
+	g.Warps = maps.Clone(g.Warps)
+	g.Warps[31203] = maps.Clone(g.Warps[31203])
+	delete(g.Warps[31203], [2]int{44, 43})
+	w := &World{game: &g}
+	if len(w.withMineScenery(scripts)) != len(scripts) {
+		t.Error("advertised route with missing staircase")
+	}
+	g.Warps[300] = maps.Clone(g.Warps[300])
+	in := g.Warps[300][[2]int{444, 494}]
+	in.ToFloor, in.ToX, in.ToY = 31201, 23, 49
+	g.Warps[300][[2]int{444, 494}] = in
+	full := w.withMineScenery(scripts)
+	if len(full) != len(scripts)+1 || len(w.withMineScenery(full)) != len(full) {
+		t.Error("direct entry or idempotence")
+	}
+}
+
+func TestMarefiaMineCachedPath(t *testing.T) {
+	w, _, id, _, now := gapPlayer(t, "mine-cache")
+	w.Do(func() {
+		e := w.players[id]
+		w.placeOnFloor(e, 31204, 45, 27, 1)
+		guard := w.mineGuard(e, activities.Point{44, 27})
+		if guard == nil {
+			t.Error("missing guard")
+			return
+		}
+		w.npcEnemyHide(guard)
+		goal := aiWaypoint{x: 44, y: 27}
+		task := &playerAssistTask{state: "running", goal: goal, pathFloor: e.floor, pathX: e.x, pathY: e.y, path: w.aiResidentPath(e, goal), training: &playerAssistTraining{destination: residentTrainingDestination{program: &activities.Script{ID: mineSceneryID}}}}
+		e.assistTask = task
+		if len(task.path) != 1 {
+			t.Error("expected crossing")
+			return
+		}
+		*now = now.Add(w.npcEnemyRevivalTime(guard) + time.Second)
+		w.npcEnemyLoop(guard)
+		w.walkPlayerAssistRoute(e, task, activities.Route{Floor: e.floor}, goal)
+		if task.state != "paused" || len(task.path) != 0 || e.window != nil || e.fight != nil || e.x != 45 || e.y != 27 {
+			t.Error("cached move missed guard revival")
+		}
+	})
+}

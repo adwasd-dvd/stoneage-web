@@ -595,6 +595,9 @@ func (w *World) pausePlayerAssist(e *entity, pause assistPause) {
 }
 
 func (w *World) resumePlayerAssistTask(e *entity, task *playerAssistTask, detail string) {
+	if task.detail == minePrompt && (e.fight != nil || w.mineGuard(e, activities.Point{44, 27}) != nil) {
+		return
+	}
 	task.help.clearPause()
 	task.path, task.hasRoute = nil, false
 	w.resumeAssistGoal(e, task)
@@ -1063,6 +1066,11 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 	dir := task.path[0]
 	nx, ny := x+MOVE[dir][0], y+MOVE[dir][1]
 	// A guard can return while following a cached path.
+	if floor == 31204 && task.training != nil && task.training.destination.program != nil &&
+		task.training.destination.program.ID == mineSceneryID && w.mineGuard(e, activities.Point{nx, ny}) != nil {
+		w.pausePlayerAssistTaskFor(e, assistReasonUser, minePrompt)
+		return
+	}
 	if w.blockingBridgeGuard(floor, nx, ny) != nil {
 		w.pausePlayerAssistTaskFor(e, assistReasonUser, bridgePrompt)
 		return
