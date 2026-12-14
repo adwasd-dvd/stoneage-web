@@ -1061,12 +1061,17 @@ func TestResidentAbuRecruitCoversMissingBackup(t *testing.T) {
 		e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 40, 62, 75, 95
 		e.pets = &petBag{Battle: -1, Ride: -1}
 		e.inv = &inventory{}
+		// A weaker active pet also enables the opportunistic capture path.
+		old := w.petFromEnemy(game.Battle.Enemies[270])
+		old.Owner, old.Level, old.VariableAI = e.char.ID, 15, 10000
+		old.HP = w.petMaxHP(old)
+		e.pets.Pets[1], e.pets.Battle = old, 1
 		foe := enemyFighter(w, game.Battle.Enemies[275], 28, battle.EnemySlot(0))
 		foe.HP = 12
 		w.startBattleWith(e, []*battle.Fighter{foe}, nil, nil)
 		ft := e.fight
-		if ft == nil {
-			t.Error("could not start Abu fight")
+		if ft == nil || ft.pet != 1 {
+			t.Error("could not start Abu fight with the existing pet")
 			return
 		}
 		for _, tc := range []struct{ owner, level int }{{56, 28}, {57, 28}, {57, 29}, {58, 29}, {59, 29}, {59, 30}, {60, 30}} {
