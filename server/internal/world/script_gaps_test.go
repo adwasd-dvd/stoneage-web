@@ -210,17 +210,23 @@ func TestPanelFillsGapsThenStarts(t *testing.T) {
 	if len(entry.Gaps) != 1 || !entry.Gaps[0].Buyable || len(entry.FillItems) != 1 || entry.FillGold <= 0 || len(entry.FillOrder) != 1 {
 		t.Fatalf("a buyable gap offers a fill order: %+v", entry)
 	}
-	// Nothing is bought without the confirmed order, or with a lower limit.
+	// The panel confirms exact item IDs and an exact total, even if the
+	// player offers more gold or substitutes a single different item.
 	for _, bad := range []proto.AssistTaskControl{
 		{ID: program.ID, Action: "fill"},
 		{ID: program.ID, Action: "fill", FillItems: entry.FillItems, FillGold: entry.FillGold - 1},
+		{ID: program.ID, Action: "fill", FillItems: entry.FillItems, FillGold: entry.FillGold + 1},
+		{ID: program.ID, Action: "fill", FillItems: []int{entry.FillItems[0] + 1}, FillGold: entry.FillGold},
 		{ID: program.ID, Action: "fill", FillItems: []int{entry.FillItems[0], entry.FillItems[0]}, FillGold: entry.FillGold},
 	} {
 		w.AssistTaskControl(id, bad)
 		status, ok := find[*proto.AssistTaskStatus](client.take())
 		w.Do(func() {
-			if !ok || status.State != "stopped" || w.players[id].assistTask != nil || w.players[id].char.Gold != 100000 {
-				t.Errorf("an unconfirmed fill must not start or spend: %+v", status)
+			e := w.players[id]
+			held := w.contractItemCount(e, villageFeather)
+			if !ok || status.State != "stopped" || !strings.Contains(status.Detail, "重新查看并确认") ||
+				e.assistTask != nil || e.char.Gold != 100000 || held != 0 {
+				t.Errorf("invalid fill %+v: status=%+v task=%+v gold=%d feathers=%d", bad, status, e.assistTask, e.char.Gold, held)
 			}
 		})
 	}
