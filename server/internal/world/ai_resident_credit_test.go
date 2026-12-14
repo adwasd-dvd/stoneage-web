@@ -599,7 +599,7 @@ func TestResidentCanEarnWithoutLoanAndProtectsClinicCash(t *testing.T) {
 			t.Error("a newly created resident dispatched long-haul freight before it could travel safely")
 		}
 		e.char.Level = 8
-		now := w.now()
+		now := time.Unix(saEra+3700,0)
 		w.now = func() time.Time { return now }
 		for range 24 {
 			if residentCargoSlot(e, &fishingFreight) >= 0 {
