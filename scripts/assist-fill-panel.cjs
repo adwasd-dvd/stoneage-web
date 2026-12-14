@@ -130,6 +130,20 @@ async function check(browser, out, refreshQuote = false) {
   assert.deepEqual(await commands(), []);
   await click("补齐后继续", true, revised);
   assert.deepEqual(await commands(), [{ action: "fill", fillItems: [101, 101], fillGold: 300 }]);
+  // A missing item may no longer have a purchase remedy on the next pause.
+  await page.evaluate(() => {
+    window.commands.length = 0;
+    assist.reportTask({
+      id: entry.id, title: entry.title, state: "paused", pauseKind: "missing_item",
+      detail: "缺少任务信物。由任务奖励获得。",
+    });
+  });
+  assert.match(await panel.locator(".sa-assist-actions").innerText(), /任务信物.*任务奖励/);
+  assert.doesNotMatch(await panel.innerText(), /补给药草|药店|300 石币/);
+  assert.equal(await panel.getByRole("button", { name: /补齐/ }).count(), 0);
+  assert.deepEqual(await commands(), []);
+  await button("继续").click();
+  assert.deepEqual(await commands(), [{ action: "resume" }]);
   await page.evaluate(() => assist.reportTask({ id: entry.id, state: "paused", pauseKind: "user", detail: "已暂停" }));
   assert.equal(await panel.getByRole("button", { name: /补齐/ }).count(), 0);
   assert.deepEqual(errors, []);
