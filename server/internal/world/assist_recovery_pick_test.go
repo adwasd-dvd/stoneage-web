@@ -241,7 +241,14 @@ func TestFieldRecoveryMixedMedicine(t *testing.T) {
 				e.char.MP = 0
 				a.medicineHP = 40
 				a.mpKey = fieldMedicineKey(e.inv[9], &mixed, false)
-				if !w.recoverWithAssist(e, a) || e.char.HP <= 1 {
+				for _, hp := range []int{-1, 0} {
+					e.char.HP = hp
+					if w.recoverWithAssist(e, a) {
+						t.Errorf("mixed item bypass at HP %d", hp)
+					}
+				}
+				e.char.HP = 1
+				if !w.recoverWithAssist(e, a) || (e.char.HP != -1 && e.char.HP <= 1) || e.char.MP == 0 {
 					t.Error("allowed mixed item unavailable")
 				}
 			})
