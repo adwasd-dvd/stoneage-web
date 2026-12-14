@@ -136,6 +136,11 @@ function saProgress(now) {
 	if bytes.Contains(items, []byte(`if (it.field === 1) return;`)) {
 		items = replaceClientScript(items, `if (it.field === 1) return;`, `if (it.field === 1 || (this.host.trans() === 0 && this.host.level() < it.level)) return;`)
 	}
+	// In this world ItemUse on the angel necklace opens the mission action.
+	if !bytes.Contains(items, []byte(`    else if (it.id === 2884) ui.bottomLine = it.slot < EQUIP_SLOTS ? "双击卸下信物。" : "双击使用信物，拖到饰品栏装备。";`)) {
+		items = bytes.Replace(items, []byte(`    else if (it.equip >= 0 || it.usable) ui.bottomLine = it.usable ? "双击使用。" : "双击装备，也可以拖到装备栏。";`), []byte(`    else if (it.id === 2884) ui.bottomLine = it.slot < EQUIP_SLOTS ? "双击卸下信物。" : "双击使用信物，拖到饰品栏装备。";
+    else if (it.equip >= 0 || it.usable) ui.bottomLine = it.usable ? "双击使用。" : "双击装备，也可以拖到装备栏。";`), 1)
+	}
 	if bytes.Contains(battle, []byte(`if (ui.text(x + 20, y + 44 + i * 22, label, FONT.WHITE,`)) {
 		updatedMain := replaceClientScript(main, `        myAtk: () => selfStatus?.atk ?? 10,`, `        itemLevel: () => selfStatus?.trans ? Infinity : selfStatus?.level ?? 1,
         myAtk: () => selfStatus?.atk ?? 10,`)

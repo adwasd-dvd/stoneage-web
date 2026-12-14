@@ -1086,6 +1086,30 @@ test("the drop queue waits during battle and resumes after it", (t) => {
   assert.deepEqual(h.sent, [10, 10, 10]);
 });
 
+test("angel token equip uses the guarded move, never the mission action", () => {
+  const calls = [];
+  const token = { slot: 12, id: 2884, guard: "bound", type: 10, equip: 3, usable: false, level: 0 };
+  const state = { battle: {} };
+  const assist = new FieldAssist(null, {
+    state: () => state, details: () => ({ inventory: { items: [token] } }),
+    itemUse: () => assert.fail("sent mission action"), itemMove: (...args) => calls.push(args),
+  });
+  assist.itemDoubleClick(12);
+  assert.equal(assist.pendingEquip[0].label, "装上");
+  token.guard = "other";
+  state.battle = null;
+  assist.tickEquip();
+  assert.deepEqual(calls, [], "changed mission binding cancels pending equip");
+  state.battle = {};
+  assist.itemDoubleClick(12);
+  assert.deepEqual(calls, []);
+  state.battle = null;
+  assist.tickEquip();
+  token.slot = 4;
+  assist.itemDoubleClick(4);
+  assert.deepEqual(calls, [[12, -1, "other"], [4, -1, "other"]]);
+});
+
 test("item double-click uses, equips and unequips like the item window", () => {
   const calls = [];
   const record = (name) => (...args) => calls.push([name, ...args.filter(arg => arg !== undefined)]);

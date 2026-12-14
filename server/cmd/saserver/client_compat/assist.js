@@ -1750,7 +1750,7 @@ export class FieldAssist {
     }
     if (!bag.length) element("div", "道具栏是空的", itemGroup);
     for (const item of bag) {
-      const row = element("div", "", itemGroup, { class: "sa-assist-item", title: "双击使用，右键丢弃" });
+      const row = element("div", "", itemGroup, { class: "sa-assist-item", title: item.id === 2884 ? "双击装备信物，打开道具栏可使用信物" : "双击使用，右键丢弃" });
       if (this.batchDrop) {
         const box = element("input", "", row, { type: "checkbox", "aria-label": `选中${item.name}` });
         box.checked = this.dropSelection.has(item.slot);
@@ -1833,7 +1833,9 @@ export class FieldAssist {
     for (const job of this.pendingEquip.splice(0)) {
       const current = items.find(item => job.snapshot === JSON.stringify(item));
       if (!current) continue;
-      if (job.kind === "unequip") this.host.itemMove?.(job.slot, -1, current.guard);  // 双击装备栏：卸到道具栏的空格
+      // 2884 has a separate ItemUse mission action. CheckedItemMove(-1)
+      // chooses a decoration slot and checks ownership, or removes worn gear.
+      if (job.kind === "unequip" || current.id === 2884) this.host.itemMove?.(job.slot, -1, current.guard);
       else this.host.itemUse?.(job.slot, 0, current.guard);                           // 双击装备品：服务端 ItemUse 装上（CHAR_moveEquipItem）
     }
     this.redraw();
