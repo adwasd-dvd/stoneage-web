@@ -192,6 +192,13 @@ func TestFamily(t *testing.T) {
 			t.Error("解散后家族、庄园、守护兽都应清掉")
 		}
 	})
+	// The former member's personal deposit survives dismissal.
+	w.Family(m, "B|G|-300")
+	w.Do(func() {
+		if e := w.players[m]; e.fmc.Bank != 0 || e.char.Gold != 800 {
+			t.Errorf("personal withdrawal after dismissal: bank=%d cash=%d", e.fmc.Bank, e.char.Gold)
+		}
+	})
 }
 
 // 族长让位：列出在线的人、问对方、对方答应后换人，守护兽清掉。
