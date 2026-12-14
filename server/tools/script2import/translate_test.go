@@ -351,3 +351,48 @@ func TestTranslatePetMailRejectsInvalidPet(t *testing.T) {
 		}
 	}
 }
+
+func TestImplicitTalkAfterWalk(t *testing.T) {
+	for _, tc := range []struct {
+		name, tail string
+		want       bool
+	}{
+		{"ask", "对话 你好\n对话框 这里已变", true},
+		{"delayed", "延迟 1000\n对话 你好\n延迟 1000\n左按 311 311", true},
+		{"chat", "对话 你好", false},
+		{"different dialog", "对话 你好\n对话框 天气", false},
+		{"explicit", "人物方向 东\n对话 你好\n对话框 ", false},
+		{"multiple", "对话 你好\n点击按钮 确定", false},
+		{"uncertain", "标记 循环\n坐标 10 10\n对话 你好\n点击按钮 确定", false},
+		{"keyword only", "对话 你好\n点击按钮 确定", false},
+		{"map mismatch", "对话 你好\n点击按钮 确定\n地图 2000", false},
+		{"wait map mismatch", "对话 你好\n对话框 这里已变\n延迟 1000\n点击按钮 确定\n地图 2000", false},
+		{"gate", "对话 你好\n点击按钮 确定\n地图 2001", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := testWorld()
+			if tc.name != "keyword only" {
+				w.keywords = nil
+				w.npcs[2000][0].Arg = ""
+			}
+			switch tc.name {
+			case "multiple":
+				w.npcs[2000] = append(w.npcs[2000], data.NPC{X: 10, Y: 11, Function: "ExChangeMan"})
+			case "gate", "map mismatch", "wait map mismatch":
+				w.npcs[2000][0].Function = "WarpMan"
+				w.npcs[2000][0].Arg = "WARP:2001,3,4|FREE:ITEM=99|"
+			}
+			p := translate(parseSource("地图 2000\n坐标 10 10\n"+tc.tail), exact)
+			r := w.validate(p)
+			found := false
+			for _, s := range p.steps {
+				if reflect.DeepEqual(s, []string{"talk", "11", "10"}) {
+					found = true
+				}
+			}
+			if found != tc.want || found && (r.Talks != 1 || len(r.Repairs) == 0 || r.DialogUnverified != 0) || tc.name == "gate" && len(r.Gates) != 1 {
+				t.Fatalf("steps %q report %+v", p.steps, r)
+			}
+		})
+	}
+}
