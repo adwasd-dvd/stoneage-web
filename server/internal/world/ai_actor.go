@@ -645,7 +645,7 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 		progress := p.resident.progress
 		progress.RebirthLevels = slices.Clone(progress.RebirthLevels)
 		state.CareerProgress = &progress
-		state.MarefiaPlan = residentMarefiaPlan(e)
+		state.MarefiaPlan = w.residentMarefiaPlan(e)
 		if intent := p.resident.intent; intent.Goal != "" && w.now().Before(intent.Until) {
 			state.Intent = &intent
 		}

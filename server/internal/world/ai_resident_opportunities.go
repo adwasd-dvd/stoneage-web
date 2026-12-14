@@ -273,7 +273,7 @@ func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*ac
 			}
 		case p.Category == "宠物转生":
 			if state.PetLevel >= 80 && e.eventDone(4) && e.eventDone(69) && e.eventDone(70) &&
-				strings.Contains(residentMarefiaPlan(e), "79 级 MM") {
+				residentHasReadyMarefia(e) {
 				value = 1.7
 			}
 		case p.Category == "日常" || p.Category == "跑环":

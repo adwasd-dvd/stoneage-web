@@ -1,0 +1,62 @@
+package world
+
+import (
+	"fmt"
+	"strings"
+
+	"sa/server/internal/data"
+)
+
+// Only report explicit level-cap steps in ptalk01/06. The second generation
+// can visit either of two floors at level 25. PET_Talkfunc remains authoritative.
+func (w *World) marefiaScenery(template, level, here int) (floor, next int) {
+	if level < 10 || level >= 79 || w.game == nil {
+		return
+	}
+	for _, seg := range strings.Split(w.game.PetTalk[template], "OVER") {
+		if !strings.Contains(seg, "EVENTRUN") {
+			continue
+		}
+		cond, _ := data.ArgField(seg, "PET")
+		if cond != fmt.Sprintf("LV=%d", level) {
+			continue
+		}
+		dest, _ := data.ArgField(seg, "FLOOR")
+		capText, _ := data.ArgField(seg, "LimitLevel")
+		if f, n := data.Atoi(dest), data.Atoi(capText); f > 0 && n > level {
+			floor, next = f, n
+			if f == here {
+				return
+			}
+		}
+	}
+	return
+}
+
+func sceneryAction(next int) string {
+	return fmt.Sprintf("由主人将 MM 放在面前，点它对话后收回，确认上限升至 %d 级。", next)
+}
+
+func (w *World) sceneryHandoff(d residentTrainingDestination) string {
+	if d.program == nil {
+		return ""
+	}
+	level := 0
+	switch d.program.ID {
+	case "s2-32c89d275b5a":
+		level = 30
+	case "s2-fd2538a07c3b":
+		level = 60
+	case "s2-8dcb8360e7ed":
+		level = 65
+	case "s2-43befbcd4f6b":
+		level = 75
+	default:
+		return ""
+	}
+	floor, next := w.marefiaScenery(transPetRebel, level, d.floor)
+	if floor != d.floor || next == 0 {
+		return ""
+	}
+	return fmt.Sprintf("MM 达到 %d 级上限时，%s", level, sceneryAction(next))
+}
