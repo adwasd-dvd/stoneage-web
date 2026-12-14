@@ -471,6 +471,13 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	route := activities.Route{Floor: step.Floor, At: step.At, To: step.To, Action: step.Action}
 	switch step.Action {
 	case activities.RoutePause:
+		if d.script != nil && index >= 0 && index+1 < len(d.script.Steps) {
+			next := d.script.Steps[index+1]
+			if next.Action == activities.RouteWalk && next.Floor == e.floor && w.scriptBridgeGuard(e, step.SkipPauseIfEquipped, next.At) != nil {
+				w.pausePlayerAssistTaskFor(e, assistReasonUser, "太阳神首饰只能避开野怪。请先挑战守桥的愿藏，桥面开放后点继续。")
+				return
+			}
+		}
 		// The next explicit resume (including at login) acknowledges this step.
 		t.step++
 		if w.assistPauseSatisfied(e, step.SkipPauseIfEquipped) {

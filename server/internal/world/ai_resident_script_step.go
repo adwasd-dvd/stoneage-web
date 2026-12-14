@@ -196,6 +196,9 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 			return fail("该条件缺少已核对的本服含义")
 		}
 		if condition {
+			if op == "ifitem" && w.residentScriptBridge(e, run, a) {
+				return true
+			}
 			switch target {
 			case "end", "return":
 				if !run.leaveFrame() {
