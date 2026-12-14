@@ -2055,9 +2055,17 @@ test("supply filtering combines text and exact resident selectors without broade
   assert.deepEqual(keys("1501@回复药 | 回复药#大"), ["a", "b"]);
   assert.deepEqual(keys("1500@回复药#小|"), []);
   assert.deepEqual(keys("#1501"), ["b"]);
+  assert.deepEqual(keys("?复#大"), ["a", "c"]);
+  assert.deepEqual(keys("1501@?药#大"), []);
+  assert.deepEqual(keys("?#瓶 | 1501@?复"), ["b", "c"]);
+  assert.deepEqual(keys("?大"), []);
+  assert.deepEqual(keys("?|?#"), []);
   assert.deepEqual(keys("  "), ["a", "b", "c"]);
   const [spirit] = recoveryChoices([{ id: 7, name: "项链", magic: "治愈", magicMemo: "恢复 HP", magicMp: 3, fieldSpiritKey: "s" }], "fieldSpiritKey");
   assert(matchesSupply(spirit, "hp 项链"));
   assert(matchesSupply(spirit, "7@治愈#恢复 HP"));
   assert(!matchesSupply(spirit, "7@项链"));
+  assert(matchesSupply(spirit, "7@?愈#HP"));
+  assert(!matchesSupply(spirit, "?项链#HP"));
+  assert(!matchesSupply(spirit, "?#耗气"));
 });

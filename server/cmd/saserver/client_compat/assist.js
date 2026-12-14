@@ -31,6 +31,14 @@ export function matchesSupply(choice, query) {
   return query.split("|").some(part => {
     const text = part.trim();
     if (!text) return false;
+    // Only an explicit ? enables substring search within specific fields.
+    // Keep #123 as a label search for an item number.
+    const partial = /^(?:(\d+)@)?\?([^#]*)(?:#(.*))?$/u.exec(text);
+    if (partial) {
+      const [, id, name, memo = ""] = partial;
+      return !!(name || memo) && (!id || Number(id) === choice.itemID) &&
+        (choice.name ?? "").includes(name) && choice.memo.includes(memo);
+    }
     const exact = /^(?:(\d+)@)?([^@#]+)(?:#(.*))?$/u.exec(text);
     if (exact && (exact[1] || exact[3] !== undefined)) {
       return (!exact[1] || Number(exact[1]) === choice.itemID) &&
@@ -1072,7 +1080,7 @@ export class FieldAssist {
       };
     }
     this.supplyStatus = element("small", "", page);
-    element("small", "空格同时匹配，| 表示任选，名称#备注精确查找。搜索不会更改选择。仅用于战外自动恢复。指定的补给用完后，同类不替换；精灵无法施放时仍可按设置用药。", page);
+    element("small", "空格同时匹配，| 表示任选。名称#备注精确查找，?药#大 查名称含“药”、备注含“大”的道具，?#恢复 只查备注。精灵按精灵名查。搜索不会更改选择。仅用于战外自动恢复。指定补给用完后同类不替换，精灵无法施放时仍可按设置用药。", page);
   }
 
   refreshRecoveryChoices() {
