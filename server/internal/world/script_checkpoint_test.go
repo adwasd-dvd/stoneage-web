@@ -713,12 +713,12 @@ func TestPlayerHeroCampaignCheckpointSurvivesAMissingFeather(t *testing.T) {
 
 // A deadline immediately after the flight must not replay a paid leg.
 func TestResidentTransportDeadlineKeepsConsumedFeather(t *testing.T) {
-	w, _, _ := setup(t)
+	w, _, game := setup(t)
 	w.Do(func() {
 		e, now, program := ledgerResident(t, w, "on")
 		r := e.aiActor.resident
 		e.inv = &inventory{}
-		def, _ := w.residentScriptFeatherQuote(e, 3000)
+		def := game.Items[13043] // Ordinary Jaja feather, independent of the shopping budget.
 		if def == nil {
 			t.Fatal("missing ordinary village feather")
 		}
