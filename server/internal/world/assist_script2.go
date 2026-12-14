@@ -93,11 +93,13 @@ func (w *World) compileScript2Route(p *activities.Script, byID map[string]*activ
 		MinFreeBag: req.FreeBag}
 	floor, at := req.At.Floor, req.At.Anchor
 	ended := false
+	protect := false
 	for i := 0; i < len(code); i++ {
 		line := code[i]
 		if ended {
 			return nil, fmt.Errorf("结束后还有步骤")
 		}
+		before := len(route.Steps)
 		switch line[0] {
 		case "label", "delay", "log":
 		case "pause":
@@ -109,6 +111,11 @@ func (w *World) compileScript2Route(p *activities.Script, byID map[string]*activ
 			route.Steps = append(route.Steps, activities.NativeRouteStep{Floor: floor, At: at, Action: activities.RoutePause, Note: note})
 		case "set":
 			switch scriptArg(line, 1) {
+			case "原地保护":
+				if len(line) != 3 || (line[2] != "0" && line[2] != "1") {
+					return nil, fmt.Errorf("原地保护只接受 0 或 1")
+				}
+				protect = line[2] == "1"
 			case "自动逃跑":
 				if scriptArg(line, 2) != "0" {
 					route.WildBattles = activities.RouteEscapeWild
@@ -159,7 +166,11 @@ func (w *World) compileScript2Route(p *activities.Script, byID map[string]*activ
 		default:
 			return nil, fmt.Errorf("含「%s」动作，暂只供居民使用", line[0])
 		}
+		if len(route.Steps) > before {
+			route.Steps[before].ProtectPoint = protect
+		}
 	}
+	route.ProtectDestination = protect
 	if len(route.Steps) == 0 {
 		return nil, fmt.Errorf("路线没有步骤")
 	}

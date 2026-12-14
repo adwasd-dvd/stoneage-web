@@ -7,7 +7,7 @@ const initial = {
   points: [],
   route: "# walkpos X Y\n# waitmap 楼层号\nencounter 1\nwaitbattle\nend",
 };
-const defaultPolicy = { reduce: true, stationary: true, recovery: false, autoFlee: false, medicine: true, spirits: true, waterBreath: false,
+const defaultPolicy = { reduce: true, stationary: true, protectPoint: false, recovery: false, autoFlee: false, medicine: true, spirits: true, waterBreath: false,
   healHP: 65, petHP: 70, keepMP: 25, pauseEncounterHP: 0, resumeEncounterHP: 85, combatLog: true,
   petSwap: false, petSwapHP: 30, petSwapLoyalty: 60, petSwapDown: true, petSwapRide: false };
 const battleModes = { manual: "手动战斗", auto: "自动战斗", quick: "快速战斗" };
@@ -443,6 +443,8 @@ export class FieldAssist {
       this.policy.stationary = this.huntStyle.value === "stationary";
       this.savePolicy();
     };
+    this.pointLock = this.policyToggle(encounter, "原地保护（防误走）", "protectPoint");
+    this.pointLock.title = "辅助运行时忽略点地、长按和方向键。菜单仍可用，暂停或停止后可手动移动。";
     this.huntNote = element("small", "", encounter);
     this.hp = element("input", "", element("label", "体力低于 (%) 时停止", encounter), { type: "number", min: "1", max: "100" });
     const capture = this.captureFields = element("fieldset", "", encounter);
@@ -771,6 +773,14 @@ export class FieldAssist {
     if (this.nativePatrol === enabled) return;
     this.nativePatrol = enabled;
     this.syncPolicy();
+  }
+
+  // Only gate player movement input. Route walking and encounter mode
+  // remain under their respective controllers.
+  protectsPoint() {
+    if (this.serverTask) return this.serverTask.state === "running" &&
+      !!(this.serverTask.protectPoint || this.policy.protectPoint);
+    return !!(this.run && !this.run.paused && this.policy.protectPoint);
   }
 
   syncPolicy() {
@@ -1179,6 +1189,7 @@ export class FieldAssist {
     this.reduce.checked = this.policy.reduce;
     this.recovery.checked = this.policy.recovery;
     this.autoFlee.checked = this.policy.autoFlee;
+    this.pointLock.checked = this.policy.protectPoint;
     this.huntStyle.value = this.policy.stationary ? "stationary" : "patrol";
     const hint = this.policy.stationary ? "到遇敌区后站着等怪，无需道具。" : "在附近可走的格子之间移动引怪。";
     if (this.huntNote.textContent !== hint) this.huntNote.textContent = hint;

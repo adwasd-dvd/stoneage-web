@@ -886,21 +886,22 @@ type AssistHelpStatus struct {
 func (*AssistHelpStatus) MsgType() string { return "AssistHelpStatus" }
 
 type AssistTaskStatus struct {
-	HelpID    string      `json:"helpId,omitempty"`
-	ID        string      `json:"id,omitempty"`
-	Title     string      `json:"title,omitempty"`
-	State     string      `json:"state,omitempty"`
-	Detail    string      `json:"detail,omitempty"`
-	Ticket    string      `json:"ticket,omitempty"`
-	PauseKind string      `json:"pauseKind,omitempty"`
-	Resume    string      `json:"resume,omitempty"`
-	Gaps      []AssistGap `json:"gaps,omitempty"`
-	FillItems []int       `json:"fillItems,omitempty"`
-	FillGold  int         `json:"fillGold,omitempty"`
-	FillOrder []string    `json:"fillOrder,omitempty"`
-	Step      int         `json:"step,omitempty"`
-	Route     bool        `json:"route,omitempty"`
-	RouteHash string      `json:"routeHash,omitempty"`
+	ProtectPoint bool        `json:"protectPoint,omitempty"`
+	HelpID       string      `json:"helpId,omitempty"`
+	ID           string      `json:"id,omitempty"`
+	Title        string      `json:"title,omitempty"`
+	State        string      `json:"state,omitempty"`
+	Detail       string      `json:"detail,omitempty"`
+	Ticket       string      `json:"ticket,omitempty"`
+	PauseKind    string      `json:"pauseKind,omitempty"`
+	Resume       string      `json:"resume,omitempty"`
+	Gaps         []AssistGap `json:"gaps,omitempty"`
+	FillItems    []int       `json:"fillItems,omitempty"`
+	FillGold     int         `json:"fillGold,omitempty"`
+	FillOrder    []string    `json:"fillOrder,omitempty"`
+	Step         int         `json:"step,omitempty"`
+	Route        bool        `json:"route,omitempty"`
+	RouteHash    string      `json:"routeHash,omitempty"`
 }
 
 func (*AssistTaskStatus) MsgType() string { return "AssistTaskStatus" }

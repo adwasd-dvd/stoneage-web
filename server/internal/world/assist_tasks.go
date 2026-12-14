@@ -13,6 +13,7 @@ import (
 const playerQuestPrefix = "quest:"
 
 type playerAssistTask struct {
+	lastProtection          bool
 	experienceScript        *experienceScript
 	kind                    assistTaskKind // what the player or resident asked for; fixed at start
 	plan                    activities.Plan
@@ -164,9 +165,19 @@ func playerAssistPlan(id string) (activities.Plan, bool) {
 }
 
 func (task *playerAssistTask) sendStatus(e *entity, state, detail string, force bool) {
-	if !force && task.state == state && task.detail == detail {
+	protect := false
+	if t := task.training; state == "running" && t != nil && t.destination.script != nil {
+		route := t.destination.script
+		if t.step >= len(route.Steps) || t.area != 0 {
+			protect = route.ProtectDestination
+		} else if t.step >= 0 {
+			protect = route.Steps[t.step].ProtectPoint
+		}
+	}
+	if !force && task.state == state && task.detail == detail && task.lastProtection == protect {
 		return
 	}
+	task.lastProtection = protect
 	task.state, task.detail = state, detail
 	if state == "running" || state == "done" {
 		task.reason = ""
@@ -177,7 +188,7 @@ func (task *playerAssistTask) sendStatus(e *entity, state, detail string, force 
 		task.gap, task.gapView = nil, gapView{}
 	}
 	id, title := task.identity()
-	status := &proto.AssistTaskStatus{ID: id, Title: title, State: state, Detail: detail, Ticket: task.ticket}
+	status := &proto.AssistTaskStatus{ProtectPoint: protect, ID: id, Title: title, State: state, Detail: detail, Ticket: task.ticket}
 	if state == "paused" {
 		status.PauseKind = string(task.reason)
 		status.HelpID = task.help.pauseID

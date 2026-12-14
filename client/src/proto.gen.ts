@@ -103,7 +103,7 @@ export interface S2CPetDepot { t: "PetDepot"; pets: DepotPet[]; }
 export interface S2CAssistPlanResult { t: "AssistPlanResult"; parts: string[]; preview: AssistScript; gap: string; started: boolean; }
 export interface S2CAssistCatalog { t: "AssistCatalog"; scripts: AssistScript[]; }
 export interface S2CAssistHelpStatus { t: "AssistHelpStatus"; pauseId: string; state: string; detail: string; previewId: string; }
-export interface S2CAssistTaskStatus { t: "AssistTaskStatus"; helpId: string; id: string; title: string; state: string; detail: string; ticket: string; pauseKind: string; resume: string; gaps: AssistGap[]; fillItems: number[]; fillGold: number; fillOrder: string[]; step: number; route: boolean; routeHash: string; }
+export interface S2CAssistTaskStatus { t: "AssistTaskStatus"; protectPoint: boolean; helpId: string; id: string; title: string; state: string; detail: string; ticket: string; pauseKind: string; resume: string; gaps: AssistGap[]; fillItems: number[]; fillGold: number; fillOrder: string[]; step: number; route: boolean; routeHash: string; }
 export interface S2CAssistHuntState { t: "AssistHuntState"; reason: string; }
 export interface S2CAssistEncounterRecovery { t: "AssistEncounterRecovery"; paused: boolean; reason: string; }
 export interface S2CAssistPartyRecruitStatus { t: "AssistPartyRecruitStatus"; state: string; purpose: string; requested: number; coming: number; joined: number; detail: string; aidResidentId: number; tier: number; levelMin: number; levelMax: number; woken: number; sparring: number; }
@@ -206,7 +206,7 @@ const SCHEMA: Record<string, [string, string][]> = {
   AssistPlanResult: [["parts","a"],["preview","T:AssistScript"],["gap","s"],["started","b"]],
   AssistCatalog: [["scripts","A:AssistScript"]],
   AssistHelpStatus: [["pauseId","s"],["state","s"],["detail","s"],["previewId","s"]],
-  AssistTaskStatus: [["helpId","s"],["id","s"],["title","s"],["state","s"],["detail","s"],["ticket","s"],["pauseKind","s"],["resume","s"],["gaps","A:AssistGap"],["fillItems","a"],["fillGold","i"],["fillOrder","a"],["step","i"],["route","b"],["routeHash","s"]],
+  AssistTaskStatus: [["protectPoint","b"],["helpId","s"],["id","s"],["title","s"],["state","s"],["detail","s"],["ticket","s"],["pauseKind","s"],["resume","s"],["gaps","A:AssistGap"],["fillItems","a"],["fillGold","i"],["fillOrder","a"],["step","i"],["route","b"],["routeHash","s"]],
   AssistHuntState: [["reason","s"]],
   AssistEncounterRecovery: [["paused","b"],["reason","s"]],
   AssistPartyRecruitStatus: [["state","s"],["purpose","s"],["requested","i"],["coming","i"],["joined","i"],["detail","s"],["aidResidentId","i"],["tier","i"],["levelMin","i"],["levelMax","i"],["woken","i"],["sparring","i"]],

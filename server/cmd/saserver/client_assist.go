@@ -114,12 +114,17 @@ let screen         = { frame() {} };`,
 		`    this.encountFrame(f, now);`, `    if (!assist.run && !assist.serverTask) this.encountFrame(f, now);
     assist.nativeHunt(!!this.enc);`,
 		`if (keyPressed.has("Escape")) { if (this.chatWnd)`, `if (keyPressed.has("Escape")) { if (assist.selectingPoint) assist.cancelPoint(); else if (this.chatWnd)`,
+		`f.wantDir = this.input || battle ? -1 : keyDir();`, `const protectPoint = assist.protectsPoint();
+    f.wantDir = this.input || battle || protectPoint ? -1 : keyDir();`,
 		`    if (this.moveMode) {
       if (mouse.clicked)`, `    if (assist.selectingPoint) {
       if (mouse.clicked && grid) assist.addPoint(grid);
+    } else if (protectPoint) {
+      this.moveMode = false;
+      this.talkTarget = null;
     } else if (this.moveMode) {
       if (mouse.clicked)`,
-		`if (mouse.down && onField && now - mouse.downAt >= 1000)`, `if (!assist.selectingPoint && mouse.down && onField && now - mouse.downAt >= 1000)`,
+		`if (mouse.down && onField && now - mouse.downAt >= 1000)`, `if (!protectPoint && !assist.selectingPoint && mouse.down && onField && now - mouse.downAt >= 1000)`,
 		`    // 地上的东西：滑鼠停着`, `    assist.tick(now);
     // 地上的东西：滑鼠停着`,
 		`  drawModal();
