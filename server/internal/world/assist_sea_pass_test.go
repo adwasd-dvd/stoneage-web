@@ -1,6 +1,7 @@
 package world
 
 import (
+	"crypto/sha256"
 	"maps"
 	"slices"
 	"strings"
@@ -31,7 +32,18 @@ func jiluPassFixture() *activities.Script {
 	return p
 }
 
+func northPassFixture() *activities.Script {
+	p := &activities.Script{ID: "assa-75b26f4d29df", Category: "任务", Floor: 40, Anchor: activities.Point{10, 18}, Entries: []activities.ScriptEntry{{Floor: 40, Anchor: activities.Point{10, 18}}}}
+	p.Code = [][]string{{"set", "走路步伐", "1"}, {"waitmap", "40", "5", "+1"}}
+	for _, a := range []activities.Point{{10, 18}, {10, 17}, {10, 16}, {10, 15}, {10, 14}, {9, 14}, {8, 14}, {7, 14}, {6, 14}, {6, 13}, {6, 12}, {6, 11}, {6, 10}, {6, 9}, {6, 8}, {6, 7}, {5, 7}, {4, 7}, {3, 7}, {3, 8}, {2, 8}} {
+		p.Code = append(p.Code, []string{"walkpos", itoa(a[0]), itoa(a[1])})
+	}
+	p.Code = append(p.Code, [][]string{{"ifpos", "2", "8", "+2"}, {"goto", "-3"}, {"w", "2", "8", "G"}, {}, {"waitdlg", "?", "0", "5", "-3"}, {"delay", "100"}, {"button", "确定"}, {"delay", "500"}, {"waitmap", "31401", "15", "-6"}, {"end"}, {}, {"label", ".err."}, {}}...)
+	return p
+}
+
 func TestSeaPassShared(t *testing.T) {
+	t.Run("north", func(t *testing.T) { testSeaPass(t, northPassFixture, "wpm_40_1_8", 31401, 92, 27) })
 	t.Run("south", func(t *testing.T) { testSeaPass(t, seaPassFixture, "wpm_40_12_18", 31501, 32, 2) })
 	t.Run("jilu", func(t *testing.T) { testSeaPass(t, jiluPassFixture, "wpm_40_13_1", 31301, 10, 104) })
 }
@@ -53,10 +65,10 @@ func testSeaPass(t *testing.T, fixture func() *activities.Script, gateName strin
 				e.char.Gold = 5000
 				e.char.HP, e.char.MP = w.maxHPMP(e)
 				p := fixture()
-				w.loadImportedAssistRoutes([]*activities.Script{seaPassFixture(), jiluPassFixture()})
+				w.loadImportedAssistRoutes([]*activities.Script{seaPassFixture(), jiluPassFixture(), northPassFixture()})
 				p = w.importedAssistRoutes[p.ID].program
 				if p == nil || !w.residentSharedAssistProgram(p) {
-					t.Error("missing shared route")
+					t.Errorf("missing shared route %x %x", experienceSourceVersion(fixture()), sha256.Sum256([]byte(gate.npc.Arg)))
 					return
 				}
 				d := w.importedAssistRoutes[p.ID]
