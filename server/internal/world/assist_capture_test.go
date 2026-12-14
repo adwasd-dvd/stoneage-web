@@ -174,6 +174,7 @@ func testPlayerAssistCaptureStarts(t *testing.T, starts []assistCaptureStart, vi
 				})
 			}
 			var captureTask *playerAssistTask
+			var originalPets [PetSlots]*Pet
 			if fromFlight {
 				ticket := game.Items[goldFlightTicket].Name
 				if listed.Ticket != ticket {
@@ -203,6 +204,37 @@ func testPlayerAssistCaptureStarts(t *testing.T, starts []assistCaptureStart, vi
 				checkUnconfirmedFlight()
 				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "resume"})
 				checkUnconfirmedFlight()
+				if t.Failed() {
+					return
+				}
+				// The last slot can disappear while the ticket prompt is open.
+				spare := -1
+				w.Do(func() {
+					e := w.players[id]
+					spare = e.pets.free()
+					for i, pet := range e.pets.Pets {
+						if pet == nil {
+							e.pets.Pets[i] = w.petFromEnemy(game.Battle.Enemies[95])
+							e.pets.Pets[i].Owner = e.char.ID
+						}
+					}
+					originalPets = e.pets.Pets
+				})
+				if spare < 0 {
+					t.Fatal("expected a free slot before filling the roster")
+				}
+				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "resume", ConfirmTicket: true})
+				w.Do(func() {
+					w.tickPlayerAssistTasks()
+					e := w.players[id]
+					if e.assistTask != captureTask || captureTask.state != "paused" || !strings.Contains(captureTask.detail, "宠物栏空位") ||
+						e.floor != fishingVillage || e.pets.Pets != originalPets || w.countItem(e, goldFlightTicket) != 2 ||
+						w.countItem(e, materials[0]) != 1 {
+						t.Errorf("full roster must pause before travel without spending items or replacing pets: %+v", e.assistTask)
+						return
+					}
+					e.pets.Pets[spare], originalPets[spare] = nil, nil
+				})
 				if t.Failed() {
 					return
 				}
@@ -323,6 +355,13 @@ func testPlayerAssistCaptureStarts(t *testing.T, starts []assistCaptureStart, vi
 				if e.assistTask != nil || e.fight != nil || !caught {
 					t.Errorf("expected native capture and completion: captures=%d weakening=%d stored=%t",
 						captureAttempts, weakenAttempts, caught)
+				}
+				if fromFlight {
+					for i, pet := range originalPets {
+						if pet != nil && e.pets.Pets[i] != pet {
+							t.Errorf("capture replaced the pet in slot %d", i)
+						}
+					}
 				}
 				for _, item := range materials {
 					if w.countItem(e, item) != 0 {
