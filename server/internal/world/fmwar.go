@@ -947,7 +947,11 @@ func (w *World) fmWarpManReply(p, n *entity, win *npcWindow, button int) {
 	defer w.famLock()()
 	x := w.warOf(npcArgNum(n.npc.Arg, "ID"))
 	place := w.warPlaces()[x.ID]
-	if place == nil || x.Flag != warPrepare || !w.validWarInvite(p, win.invite) || win.invite.war.ID != x.ID {
+	if place == nil {
+		return
+	}
+	if x.Flag != warPrepare || !w.validWarInvite(p, win.invite) || win.invite.war.ID != x.ID {
+		w.fmMessage(p, "进场邀请已失效，请重新向向导查询。")
 		return
 	}
 	side := -1
@@ -968,6 +972,7 @@ func (w *World) fmWarpManReply(p, n *entity, win *npcWindow, button int) {
 	pt := place.enter[side]
 	left := x.minutesToFight(w.now())
 	if left == 0 {
+		w.fmMessage(p, "进场时间已过，不能再进场了。")
 		return
 	}
 	w.warpTo(p, pt[0], pt[1], pt[2])

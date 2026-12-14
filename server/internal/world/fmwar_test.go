@@ -632,7 +632,15 @@ func TestManorEntry(t *testing.T) {
 		}
 	})
 	fill(0)
+	ask(a, ca)
 	clock(start.Add(15 * time.Minute))
+	w.NpcWindowReply(a, guide.id, fmWarpEnterSeq, BtnYes, "")
+	transWin(t, ca, "失效")
+	w.Do(func() {
+		if w.players[a].floor != guide.floor {
+			t.Error("late entry")
+		}
+	})
 	talk(a, ca, guide)
 	transWin(t, ca, "不能再进场")
 	w.Do(w.tickWars)
