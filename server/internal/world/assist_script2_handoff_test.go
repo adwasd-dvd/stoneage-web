@@ -13,7 +13,7 @@ import (
 func TestScript2ManualGateJourney(t *testing.T) {
 	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if path == "" {
-		t.Skip("requires the imported script library")
+		path = "../activities/imports/script2-pilot.json"
 	}
 	for _, id := range []string{"s2-36b04297da5e", "s2-864e072cc5ae", "s2-e1fb0e978102", "s2-e8f37b3259e2"} {
 		t.Run(id, func(t *testing.T) {
@@ -34,6 +34,10 @@ func TestScript2ManualGateJourney(t *testing.T) {
 						t.Log(err)
 					}
 					t.Error("missing player handoff")
+					return
+				}
+				if w.residentSharedAssistProgram(d.program) {
+					t.Error("manual handoff offered as unattended route")
 					return
 				}
 				g := script2Handoffs[id]
@@ -71,6 +75,11 @@ func TestScript2ManualGateJourney(t *testing.T) {
 					return
 				}
 				cursor := task.training.step
+				cp := w.assistTaskCheckpoint(e, task)
+				if cp == nil || cp.Assist == nil || cp.Assist.RouteHash == "" || cp.Assist.TrainingStep != cursor {
+					t.Error("manual handoff checkpoint missing")
+					return
+				}
 				w.resumePlayerAssistTask(e, task, "继续")
 				drive()
 				if task.training.step != cursor || task.state != "paused" {
@@ -97,7 +106,16 @@ func TestScript2ManualGateJourney(t *testing.T) {
 					t.Errorf("native gate: %d %d,%d window=%+v", e.floor, e.x, e.y, e.window)
 					return
 				}
-				w.resumePlayerAssistTask(e, task, "继续")
+				// Restore the saved pause after crossing, including the same-map gate.
+				e.assistTask = nil
+				e.assistOffer = cp
+				w.resumeAssistCheckpoint(e)
+				task = e.assistTask
+				if task == nil || !task.training.strictOrder || task.training.step != cursor {
+					t.Error("checkpoint did not restore at landing")
+					return
+				}
+
 				drive()
 				if task.state != "done" || e.floor != d.floor || !d.anchor.reached(e.x, e.y) || e.char.Gold != gold {
 					t.Errorf("after handoff: %d %d,%d %s %s", e.floor, e.x, e.y, task.state, task.detail)
