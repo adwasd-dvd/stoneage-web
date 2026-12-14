@@ -132,7 +132,8 @@ func (w *World) rollEncounter(e *entity) {
 	if w.encounterBlocked(e) {
 		return
 	}
-	e.cep = max(a.ProbMin, min(a.ProbMax, e.cep))
+	lo, hi := e.tohelos.bound(a.ProbMin), e.tohelos.bound(a.ProbMax)
+	e.cep = max(lo, min(hi, e.cep))
 	if float64(w.rnd.IntN(EncounterDivisor)) < float64(w.professionEncounterValue(e, e.cep))*w.Rules.EncounterRate { // 遇敌率倍率（rules.encounterRate）
 		if !w.randEnemyPass(e) { // 月亮首饰 / 星星之守护：这次不遇敌，遇敌值不变
 			return
@@ -140,9 +141,9 @@ func (w *World) rollEncounter(e *entity) {
 		if w.assistReducesWild(e) && w.rnd.IntN(4) == 0 {
 			return
 		}
-		e.cep = a.ProbMin
+		e.cep = lo
 		w.startWildBattle(e, a, wildEncounterWalking)
-	} else if e.cep < a.ProbMax {
+	} else if e.cep < hi {
 		e.cep++
 	}
 }
@@ -629,7 +630,7 @@ func (w *World) BattleCommand(charID int, kind string, target, item int) {
 				c = battle.Command{Kind: battle.None}
 				break
 			}
-			c.ItemFunc, c.ItemArg, c.ItemName, c.ItemSlot = def.UseFunc, def.Argument, def.Name, item
+			c.ItemFunc, c.ItemArg, c.ItemName, c.ItemSlot, c.ItemID = def.UseFunc, def.Argument, def.Name, item, def.ID
 			if def.MagicID >= 0 {
 				c.ItemMagic = w.game.Battle.Magics[def.MagicID]
 			}
@@ -930,7 +931,16 @@ func (w *World) afterMemberTurn(e *entity, ev []battle.Event) {
 				break
 			}
 			if x.Actor == ft.slot && x.Consume {
-				if it := e.inv[ft.cmd.ItemSlot]; it != nil {
+				it := e.inv[ft.cmd.ItemSlot]
+				if ft.cmd.ItemFunc == "ITEM_useEffectTohelos" {
+					// Recheck the actual slot when resolving the turn before removing an entire pile.
+					if it == nil || it.ID != ft.cmd.ItemID || x.Target != ft.slot || !w.useTohelos(e, ft.cmd.ItemSlot, w.game.Items[it.ID]) {
+						ev[i].Target, ev[i].Effect, ev[i].Result, ev[i].Consume = -1, 0, "", false
+						ev[i].HP, ev[i].Status = x.ActorHP, ft.b.F[ft.slot].Status()
+					}
+					break
+				}
+				if it != nil {
 					def := w.game.Items[it.ID]
 					if def != nil {
 						handled, used := w.useBattleBuff(e, ft.cmd.ItemSlot, def, x.Target)

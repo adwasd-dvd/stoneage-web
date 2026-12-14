@@ -415,6 +415,9 @@ func invItem(slot int, it *Item, def *data.ItemDef) proto.InvItem {
 	if it.Memo != "" {
 		x.Memo = it.Memo
 	}
+	if def.UseFunc == "ITEM_useEffectTohelos" && def.Argument == "-80|100" {
+		x.Memo = "战斗自用会消耗整格，遇敌率修正为零。"
+	}
 	for _, f := range []struct {
 		on  bool
 		bit int

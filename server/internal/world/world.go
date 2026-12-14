@@ -121,8 +121,9 @@ type entity struct {
 	dropCounts  []int              // Session-only receipts for confirmed panel drops, by inventory slot.
 	pets        *petBag            // 宠物栏（pet.go）
 	magic       *battle.MagicSkill // 魔法熟练度与抗魔（characters.magic）
-	noenemy     int                // 驱魔（ITEM_useNoenemy）：剩下的分钟数，> 0 不遇敌（原版记在连线上，不存档）
-	eqRand      int                // 月亮首饰 / 星星之守护的 eqrandenemy（noenemy.go），不存档
+	tohelos     tohelosEffect
+	noenemy     int // 驱魔（ITEM_useNoenemy）：剩下的分钟数，> 0 不遇敌（原版记在连线上，不存档）
+	eqRand      int // 月亮首饰 / 星星之守护的 eqrandenemy（noenemy.go），不存档
 	assist      fieldAssist
 	assistTask  *playerAssistTask
 	pendingPlan *proto.AssistScript
@@ -706,6 +707,7 @@ func (w *World) movePlayer(e *entity, x, y, dir int) {
 	defer leaveWindowBehind(e, e.window)
 	ox, oy := e.x, e.y
 	e.x, e.y, e.dir = nx, ny, dir
+	w.stepTohelos(e)
 	if e.aiActor != nil && e.aiActor.resident != nil {
 		e.aiActor.resident.lastMoved = w.now()
 		if w.residentPace != nil {
