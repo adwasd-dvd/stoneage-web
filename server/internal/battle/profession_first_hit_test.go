@@ -127,6 +127,21 @@ func TestProfessionStoneParalysisFollowsBattleAttack(t *testing.T) {
 			var events []Event
 			b.useProfessionSkill(a, Command{Kind: Profession, Target: target.Slot, ProfessionRank: rank,
 				ProfessionSkill: &data.ProfessionSkill{ID: id, Name: "职业", Options: "毒|前|成%0|回%5"}}, &events)
+			if id == 42 {
+				first := firstStrike(t, events)
+				if first.Status == StParalysis {
+					t.Fatalf("chaos first strike paralysed: %+v", first)
+				}
+				if first.Damage <= 0 {
+					continue
+				}
+				for _, hit := range events {
+					if hit.Kind == Attack && hit.Target == target.Slot && hit.Status == StParalysis && hit.Damage > 0 {
+						return target.status[StParalysis] > 0
+					}
+				}
+				continue
+			}
 			if target.status[StParalysis] > 0 {
 				return true
 			}
