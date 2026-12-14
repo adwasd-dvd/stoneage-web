@@ -162,6 +162,13 @@ func (w *World) recoverBeforeWildEncounter(e *entity) bool {
 	return recovered || state.paused
 }
 
+func (a fieldRecovery) mountThreshold() int {
+	if a.separateRideHP {
+		return a.rideHP
+	}
+	return a.petHP
+}
+
 func (w *World) recoverWithAssist(e *entity, a fieldRecovery) bool {
 	if (!a.medicine && !a.spirits) || e.busy() || e.window != nil {
 		return false
@@ -169,10 +176,7 @@ func (w *World) recoverWithAssist(e *entity, a fieldRecovery) bool {
 	maxHP, maxMP := w.maxHPMP(e)
 	// Heal the battle pet first: losing it also costs loyalty and removes most
 	// of the team's damage. The mount is next, then the character.
-	rideHP := a.petHP
-	if a.separateRideHP {
-		rideHP = a.rideHP
-	}
+	rideHP := a.mountThreshold()
 	battle, ride := e.pets.Battle, e.pets.Ride
 	if battle == ride {
 		a.petHP = max(a.petHP, rideHP)

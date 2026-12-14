@@ -593,6 +593,10 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 func (w *World) checkPlayerTrainingVitals(e *entity, campaign bool) bool {
 	maxHP, _ := w.maxHPMP(e)
 	charBelow, petBelow := max(35, e.assist.healHP), max(25, e.assist.petHP)
+	rideBelow := max(25, e.assist.mountThreshold())
+	if e.pets.Battle == e.pets.Ride {
+		petBelow = max(petBelow, rideBelow)
+	}
 	pause := assistPause{}
 	if e.char.HP >= 0 && e.char.HP*100 < maxHP*charBelow {
 		pause = assistPause{kind: assistReasonPlayerHP, reason: "人物体力不足，回复后继续",
@@ -600,9 +604,9 @@ func (w *World) checkPlayerTrainingVitals(e *entity, campaign bool) bool {
 	} else if p := w.petAt(e, e.pets.Battle); p != nil && p.HP*100 < w.petMaxHP(p)*petBelow {
 		pause = assistPause{kind: assistReasonPetHP, reason: "战宠体力不足，回复或更换战宠后继续",
 			resume: assistResumeCondition{petHP: e.assistResumePercent(petBelow)}}
-	} else if p := w.petAt(e, e.pets.Ride); campaign && p != nil && p.HP*100 < w.petMaxHP(p)*petBelow {
+	} else if p := w.petAt(e, e.pets.Ride); campaign && p != nil && p.HP*100 < w.petMaxHP(p)*rideBelow {
 		pause = assistPause{kind: assistReasonPetHP, reason: "乘骑宠物体力不足，回复或解除乘骑后继续",
-			resume: assistResumeCondition{rideHP: e.assistResumePercent(petBelow)}}
+			resume: assistResumeCondition{rideHP: e.assistResumePercent(rideBelow)}}
 	}
 	if pause.kind == "" {
 		return false

@@ -205,6 +205,23 @@ func TestResidentScriptUsesSameFieldRecoveryAsPlayer(t *testing.T) {
 			return
 		}
 
+		// With no battle pet, only the explicit mount setting may trigger care.
+		if w.residentScriptSetting(e, run, []string{"自动恢复", "1", "0", "0", "0", "0", "1", "0", "0", "70"}) {
+			t.Error("resident mount threshold rejected")
+			return
+		}
+		player.assist.fieldRecovery = fieldRecovery{separateRideHP: true, rideHP: 70, spirits: true}
+		for _, actor := range []*entity{player, e} {
+			oldBattle, oldRide := actor.pets.Battle, actor.pets.Ride
+			actor.pets.Battle, actor.pets.Ride = -1, oldBattle
+			p := w.petAt(actor, oldBattle)
+			p.HP, actor.char.MP = petHP, 100
+			if !w.tickFieldRecovery(actor) || p.HP <= petHP || actor.char.MP != 100-spirit.MagicMP {
+				t.Errorf("mount did not receive one recovery: hp=%d mp=%d", p.HP, actor.char.MP)
+			}
+			actor.pets.Battle, actor.pets.Ride = oldBattle, oldRide
+		}
+
 		// With the scripted policy disabled, auto-healing waits until the
 		// script exits and the ordinary resident policy is applicable again.
 		e.inv[data.EquipSlot(spirit.Type)] = nil
