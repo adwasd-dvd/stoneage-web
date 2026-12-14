@@ -107,6 +107,23 @@ func TestFamilyWarLine(t *testing.T) {
 	check(warScheduled)
 	home.Do(home.tickWars)
 	check(warPrepare)
+	// Simulate a reply queued before the next scheduler tick. Keep the phase
+	// unchanged while testing both sides of the exact deadline.
+	home.Do(func() {
+		defer home.famLock()()
+		old := home.now
+		defer func() { home.now = old }()
+		x := home.warOf(15)
+		invite := &warInvite{home.fam.list[1], x, x.At}
+		end := at.Add(5 * time.Minute)
+		for _, offset := range []time.Duration{-time.Nanosecond, 0, time.Second} {
+			home.now = func() time.Time { return end.Add(offset) }
+			if got := home.validWarInvite(home.players[a], invite); got != (offset < 0) {
+				t.Errorf("invite valid=%v at cutoff offset %v", got, offset)
+			}
+		}
+	})
+	check(warPrepare)
 	guide := findNPC(t, other, "FMWarpMan", "ID:15")
 	moveBeside(other, cb, b, guide)
 	other.Talk(b, guide.id)
