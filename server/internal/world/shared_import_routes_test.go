@@ -105,6 +105,9 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 					t.Errorf("panel ended at %d (%d,%d), want floor %d: %+v", player.floor, player.x, player.y, want, got)
 					return
 				}
+				if strings.HasPrefix(p.Title, "MM · ") && strings.HasSuffix(p.Title, "到景点") && !strings.Contains(playerTask.result().Detail, "对话后收回") {
+					t.Errorf("missing MM handoff: %s", playerTask.result().Detail)
+				}
 				if player.assistTask != nil || player.char.Gold != playerGold || !maps.Equal(playerItems, residentScriptItemCounts(player)) {
 					t.Errorf("panel task retained or unexpected cost: gold delta %d", player.char.Gold-playerGold)
 				}

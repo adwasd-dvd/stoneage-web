@@ -244,6 +244,12 @@ func (w *World) compileScript2Route(p *activities.Script, byID map[string]*activ
 func (w *World) describeScript2Entry(e *entity, d residentTrainingDestination, entry *proto.AssistScript) {
 	p := d.program
 	entry.Category = p.Category
+	if hint := w.sceneryHandoff(d); hint != "" {
+		// The imported generic note asks for three slots even on levels 30 and 75.
+		entry.Purpose = strings.Replace(entry.Purpose, "请手动确认看风景进度，留三个道具空位。", "", 1)
+		entry.Purpose = strings.Replace(entry.Purpose, "请先过守门人，到站自行与 MM 对话。", "请先过守门人。", 1)
+		entry.Purpose += " " + hint
+	}
 	if p.ID == officeWalkID {
 		entry.Purpose = "单人带伐木命令书到林务局，脚本在局长面前停止。战胜后可用任务辅助换悔过书并回渔村交付。"
 		if gap := w.officeReturnGap(e); gap != "" {

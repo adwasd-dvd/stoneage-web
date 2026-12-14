@@ -12,20 +12,17 @@ type residentCareer struct {
 	Next string `json:"next"`
 }
 
-func residentMarefiaPlan(e *entity) string {
-	ready, growing := 0, 0
+func residentHasReadyMarefia(e *entity) bool {
 	for _, pet := range e.pets.Pets {
-		if pet == nil || pet.Away || (pet.TempNo != transPetRebel && pet.TempNo != transPetRebl2) {
-			continue
-		}
-		switch {
-		case pet.Level == 79:
-			ready++
-		case pet.Level < 79:
-			growing++
+		if residentKeepsMarefia(pet) && pet.Level == 79 && !pet.Away {
+			return true
 		}
 	}
-	if ready > 0 {
+	return false
+}
+
+func (w *World) residentMarefiaPlan(e *entity) string {
+	if residentHasReadyMarefia(e) {
 		canUse := e.char.Level >= 80 && e.eventDone(4) && e.eventDone(69) && e.eventDone(70)
 		if canUse && e.pets.Battle >= 0 {
 			pet := e.pets.Pets[e.pets.Battle]
@@ -35,7 +32,31 @@ func residentMarefiaPlan(e *entity) string {
 		}
 		return "暂留 79 级 MM，自用条件成熟前优先比较换宠或换道具的报价"
 	}
-	if growing > 0 {
+	growing := false
+	for _, pet := range e.pets.Pets {
+		if pet == nil || pet.Away || pet.Level >= 79 || (pet.TempNo != transPetRebel && pet.TempNo != transPetRebl2) {
+			continue
+		}
+		growing = true
+		if pet.Level != pet.LimitLevel {
+			continue
+		}
+		floor, next := w.marefiaScenery(pet.TempNo, pet.Level, e.floor)
+		if floor == 0 {
+			continue
+		}
+		action := "前往"
+		if floor == e.floor {
+			action = "已到站"
+		}
+		hint := sceneryAction(next)
+		// ptalk06 EVENTRUN25 (!5577) can also give a clue instead of a raise.
+		if pet.TempNo == transPetRebl2 && pet.Level == 25 && floor == 5578 {
+			hint = "若只听到提示且上限未变，可再对话。" + hint
+		}
+		return fmt.Sprintf("MM 卡在 %d 级，%s%s地图 %d，%s", pet.Level, action, w.floorName(floor), floor, hint)
+	}
+	if growing {
 		return "观察手里的 MM 练到 79 级需要多久，再决定自养或交换"
 	}
 	return ""

@@ -301,7 +301,11 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	transport := playerAssistTransport(d)
 	routeDone := !t.strictOrder || t.step >= len(d.script.Steps)
 	if routeDone && transport && d.craft == nil && e.floor == d.floor && d.anchor.reached(e.x, e.y) {
-		w.finishPlayerAssistTask(e, "done", "已到站")
+		detail := "已到站"
+		if hint := w.sceneryHandoff(d); hint != "" {
+			detail += "。" + hint
+		}
+		w.finishPlayerAssistTask(e, "done", detail)
 		return
 	}
 	if d.campaign && e.char.Level >= 140 {
