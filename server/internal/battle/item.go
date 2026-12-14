@@ -375,4 +375,5 @@ func (f *Fighter) ChangeEquipment(next *Fighter) {
 		f.entwineBaseQuick = next.Quick
 	}
 	f.refreshWorkingStats()
+	f.applyTurnIceLoss()
 }

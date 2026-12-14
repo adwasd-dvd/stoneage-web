@@ -220,6 +220,7 @@ type Fighter struct {
 	professionTrapTurns   int
 	professionTrapDamage  int
 	professionIceLoss     int
+	iceLossThisTurn       int // Freeze the modifier applied by statusSeq until the next turn.
 	forgottenSkills       uint8
 	professionWormCaster  *Fighter
 	professionWard        professionWard
@@ -605,6 +606,12 @@ func (b *Battle) Over() (bool, int) {
 	return false, -1
 }
 
+func (f *Fighter) applyTurnIceLoss() {
+	if f.iceLossThisTurn > 0 {
+		f.Quick -= f.FixQuick - f.FixQuick*(100-f.iceLossThisTurn)/100
+	}
+}
+
 // Equipment can change mid-round. Recompute ongoing modifiers without
 // advancing their timers a second time or reordering the current round.
 func (f *Fighter) refreshWorkingStats() {
@@ -650,6 +657,7 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 			f.FixQuick, f.entwineRound = f.entwineBaseQuick, 0
 		}
 		f.professionHit, f.professionChaos = 0, false
+		f.iceLossThisTurn = 0
 		if f.professionAimTurns > 0 {
 			// ITEM_equipEffect also applies this working value to the skill timer.
 			f.professionAimTurns += f.FixDef * f.HitBonus / 100
@@ -860,7 +868,8 @@ func (b *Battle) statusSeq(f *Fighter, c Command, ev *[]Event) (Command, bool) {
 		}
 		switch i {
 		case StIceArrow:
-			f.Quick -= f.FixQuick - f.FixQuick*(100-f.professionIceLoss)/100
+			f.iceLossThisTurn = f.professionIceLoss
+			f.applyTurnIceLoss()
 			f.showProfessionModifier(40, -f.professionIceLoss, ev)
 		case StEncloseBurn:
 			b.tickEncloseBurn(f, ev)
