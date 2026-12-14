@@ -710,3 +710,73 @@ func TestPlayerHeroCampaignCheckpointSurvivesAMissingFeather(t *testing.T) {
 		t.Fatalf("the resumed checkpoint must be cleared: %q", raw)
 	}
 }
+
+// A deadline immediately after the flight must not replay a paid leg.
+func TestResidentTransportDeadlineKeepsConsumedFeather(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		e, now, program := ledgerResident(t, w, "on")
+		r := e.aiActor.resident
+		e.inv = &inventory{}
+		def := game.Items[13043] // Ordinary Jaja feather, independent of the shopping budget.
+		if def == nil {
+			t.Fatal("missing ordinary village feather")
+		}
+		w.addItem(e.inv, w.newItem(def))
+		w.addItem(e.inv, w.newItem(def))
+		program.Category = "交通"
+		program.Code = [][]string{{"useitem", "feather:3000"}, {"waitmap", "3000"}, {"end"}}
+		w.startResidentScript(e, program)
+		if !w.stepResidentScript(e) || r.script == nil || r.script.pc != 1 || e.floor != 3000 || w.countItem(e, def.ID) != 1 {
+			t.Fatal("fixture must consume the first feather and reach Jaja")
+		}
+		*now = r.script.expires
+		if !w.stepResidentScript(e) || r.script != nil || r.scriptCheckpoint == nil || !w.resumeResidentScript(e) || r.script.pc != 1 {
+			t.Fatal("flight deadline must yield and restore the map wait")
+		}
+		for range 5 {
+			if r.script == nil {
+				break
+			}
+			*now = now.Add(time.Second)
+			w.stepResidentScript(e)
+		}
+		if r.script != nil || w.countItem(e, def.ID) != 1 || len(historyKinds(e, "脚本结束")) != 1 {
+			t.Fatal("resume should finish without spending a second feather")
+		}
+	})
+}
+
+func TestResidentTransportDeadlineNoRenewalWithoutProgress(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := decisionResident(t, w, "")
+		w.aiActors.adaptiveTraining = true
+		program := checkpointScript(w)
+		program.Category = "交通"
+		program.Code[2] = []string{"walkpos", "10", "20"}
+		w.startResidentScript(e, program)
+		r := e.aiActor.resident
+		run := r.script
+		run.pc = 2
+		if w.suspendExpiredTransport(e, run) {
+			t.Fatal("cursor change alone must not renew the slot")
+		}
+		run.assistEntry.X++
+		run.blockedAt = *now
+		if w.suspendExpiredTransport(e, run) {
+			t.Fatal("recent blockage must not renew the slot")
+		}
+		run.blockedAt = time.Time{}
+		*now = run.expires
+		if !w.stepResidentScript(e) || !w.resumeResidentScript(e) {
+			t.Fatal("expected one progressing checkpoint")
+		}
+		r.script.assistEntry.X++
+		*now = r.script.expires
+		w.stepResidentScript(e)
+		if r.script != nil || r.scriptCheckpoint != nil || w.resumeResidentScript(e) || w.aiActors.activeScriptTrials != 0 {
+			t.Fatal("motion at the same cursor must not buy another slot")
+		}
+	})
+}

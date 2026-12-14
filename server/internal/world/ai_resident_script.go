@@ -307,6 +307,9 @@ func (w *World) stepResidentScript(e *entity) bool {
 		if w.resolveResidentActivityDeadline(e, run) {
 			return r.script != nil
 		}
+		if w.suspendExpiredTransport(e, run) {
+			return true // yield this turn without starting another activity
+		}
 		outcome := w.observeResidentScriptOutcome(e)
 		useful := outcome.QuestChanged
 		if run.activityID == "" {

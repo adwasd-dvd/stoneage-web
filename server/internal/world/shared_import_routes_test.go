@@ -112,6 +112,7 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 					t.Errorf("resident assignment refused: %s", reply)
 					return
 				}
+				resumes := 0
 				for range 4000 {
 					if profile.resident.script == nil {
 						break
@@ -121,16 +122,20 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 					pc := run.pc
 					resident.stepTokens = StepBurst
 					w.stepResidentScript(resident)
-					if profile.resident.script == nil && residentTick == 500*time.Millisecond {
-						// Expiry finishes the trial without saving a resumable interruption.
+					if profile.resident.script == nil && residentTick == 500*time.Millisecond && !now.Before(run.expires) {
 						last := profile.history[len(profile.history)-1]
-						if pc == 0 || run.pc != pc {
-							t.Errorf("deadline changed or reset cursor: %d -> %d", pc, run.pc)
+						if pc == 0 || run.pc != pc || !now.Equal(run.expires) || last.Kind != "脚本暂停" ||
+							!strings.Contains(last.Text, "本次脚本时段结束") || w.aiActors.activeScriptTrials != active {
+							t.Errorf("unexpected deadline: pc %d -> %d, event %+v", pc, run.pc, last)
+							return
 						}
 						t.Logf("deadline at %d (%d,%d), pc=%d line=%d", resident.floor, resident.x, resident.y, run.pc, run.script.Line(run.pc))
-						if !now.Equal(run.expires) || last.Kind != "脚本暂停" || !strings.Contains(last.Text, "本次脚本时段结束") || profile.resident.scriptCheckpoint != nil || w.resumeResidentScript(resident) {
-							t.Error("expected deadline pause without a saved checkpoint")
+						if !w.resumeResidentScript(resident) || profile.resident.script.pc != pc ||
+							profile.resident.scriptCheckpoint != nil || w.aiActors.activeScriptTrials != active+1 {
+							t.Error("deadline must resume at the saved cursor and reacquire one slot")
+							return
 						}
+						resumes++
 					}
 				}
 				if resident.char.Gold != gold || !maps.Equal(items, residentScriptItemCounts(resident)) {
@@ -139,7 +144,8 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 				if profile.resident.script != nil || w.aiActors.activeScriptTrials != active {
 					t.Error("resident trial not released")
 				}
-				if residentTick == 500*time.Millisecond {
+				if residentTick == 500*time.Millisecond && resumes != 1 {
+					t.Errorf("expected one deadline resume, got %d", resumes)
 					return
 				}
 				finished := slices.ContainsFunc(profile.history, func(entry aiActorMilestone) bool {
