@@ -42,6 +42,12 @@ func TestChikulaStones(t *testing.T) {
 		if e.char.HP != min(51, hp) || p.HP != min(50, w.petMaxHP(p)) || q.HP != w.petMaxHP(q) || e.char.MP != 0 {
 			t.Error("HP recovery or cap")
 		}
+		e.char.HP = hp + 8
+		q.HP = w.petMaxHP(q) + 8
+		w.tickChikulaStone(e)
+		if e.char.HP != hp || q.HP != w.petMaxHP(q) {
+			t.Error("over-cap health after equipment change")
+		}
 		e.fight = &fight{}
 		e.char.HP = 1
 		w.ticks = 11
@@ -82,6 +88,11 @@ func TestChikulaStones(t *testing.T) {
 		if e.char.MP != min(40, mp) {
 			t.Error("repeated MP recovery")
 		}
+		e.char.MP = mp + 8
+		w.tickChikulaStone(e)
+		if e.char.MP != mp {
+			t.Error("over-cap MP after equipment change")
+		}
 	})
 	w.Leave(id, cl)
 	flushSaves(w)
@@ -100,6 +111,47 @@ func TestChikulaStones(t *testing.T) {
 		w.tickPlayers()
 		if e.char.HP != 1 || e.char.MP != 0 {
 			t.Error("blessing survived logout")
+		}
+	})
+}
+
+func TestChikulaBattleActivation(t *testing.T) {
+	w, db, g := setup(t)
+	c, cl := petOwner(t, w, db, "battlestone", 50, 60)
+	id := int(c.ID)
+	slot := bagSlot(w, id, g.Items[1627])
+	enDef := petEnemy(t, g, 1)
+	w.Do(func() {
+		e := w.players[id]
+		e.char.HP = 1
+		en := enemyFighter(w, enDef, 10, battle.EnemySlot(0))
+		en.HP, en.MaxHP, en.Tactics = 9999, 9999, "gu:1"
+		w.startBattleWith(e, []*battle.Fighter{en}, nil, func(string, []*entity) {})
+	})
+	cl.take()
+	w.BattleCommand(id, "item", 0, slot)
+	if strings.Count(fmtMsgs(cl.take()), "接受奇克拉的祝福。") != 1 {
+		t.Error("missing battle activation")
+	}
+	w.Do(func() {
+		e := w.players[id]
+		if e.fight == nil || e.inv[slot] != nil || e.chikulaHP != 50 {
+			t.Error("expected one stone consumed in battle")
+			return
+		}
+		w.ticks = 5
+		w.tickPlayers()
+		if e.char.HP != 1 {
+			t.Error("instant healing during battle")
+		}
+		w.endBattle(e.fight.room, 0)
+		e.closeBattleScreen()
+		e.char.HP = 1
+		w.ticks = 11
+		w.tickPlayers()
+		hp, _ := w.maxHPMP(e)
+		if e.char.HP != min(51, hp) {
+			t.Error("blessing not retained after battle")
 		}
 	})
 }

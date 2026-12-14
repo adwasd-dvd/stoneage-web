@@ -77,12 +77,34 @@ func ItemRecovery(arg string) (kind string, amount int) {
 	}
 }
 
+// ChikulaRecovery decodes the persistent-in-session effect for both entry points.
+func ChikulaRecovery(arg string) (hp, mp int) {
+	kind, raw, ok := strings.Cut(arg, ":")
+	amount, err := strconv.Atoi(raw)
+	if !ok || err != nil || amount <= 0 {
+		return 0, 0
+	}
+	switch kind {
+	case "hp":
+		return amount, 0
+	case "mp":
+		return 0, amount
+	}
+	return 0, 0
+}
+
 func (b *Battle) useItem(f *Fighter, c Command, ev *[]Event) {
 	none := func() {
 		*ev = append(*ev, Event{Actor: f.Slot, Kind: UseItem, Target: -1, Guardian: -1, Skill: c.ItemName, HP: f.HP, Status: f.Status()})
 	}
 	arg := c.ItemArg
 	switch c.ItemFunc {
+	case "ITEM_ChikulaStone":
+		if hp, mp := ChikulaRecovery(arg); hp == 0 && mp == 0 {
+			none()
+			return
+		}
+		b.itemEvents(f, c, ev, func() { *ev = append(*ev, b.itemEvent(f, f, c, MagicHit, sprStatus)) })
 	case "ITEM_useRecovery":
 		kind, p := ItemRecovery(arg)
 		if kind == "" {

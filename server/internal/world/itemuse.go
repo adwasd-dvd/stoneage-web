@@ -158,7 +158,10 @@ func (w *World) itemUse(e *entity, slot, target int) {
 	case "ITEM_useWarpForNum":
 		w.useWarpForNum(e, slot, def)
 	case "ITEM_ChikulaStone":
-		w.useChikulaStone(e, slot, def.Argument)
+		if w.activateChikulaStone(e, def.Argument) {
+			w.useUp(e, slot)
+			w.itemsChanged(e)
+		}
 	case "ITEM_Constitution":
 		w.useConstitution(e, slot, def)
 	case "ITEM_metamo":
