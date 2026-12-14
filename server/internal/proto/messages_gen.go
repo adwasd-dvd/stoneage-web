@@ -1430,6 +1430,8 @@ type BattleStart struct {
 	AssistTraining   bool                    `json:"assistTraining,omitempty"`
 	AssistCapture    string                  `json:"assistCapture,omitempty"`
 	StayEncounter    bool                    `json:"stayEncounter,omitempty"`
+	AssistTravel     bool                    `json:"assistTravel,omitempty"`
+	NoEscape         bool                    `json:"noEscape,omitempty"`
 }
 
 func (*BattleStart) MsgType() string { return "BattleStart" }

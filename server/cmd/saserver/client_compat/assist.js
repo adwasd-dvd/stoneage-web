@@ -447,7 +447,7 @@ export class FieldAssist {
     this.reduce = this.policyToggle(checks, "减少野怪", "reduce");
     this.recovery = this.policyToggle(checks, "自动恢复", "recovery");
     this.autoFlee = this.policyToggle(checks, "自动逃跑", "autoFlee");
-    this.autoFlee.title = "遇到普通野怪时尝试逃跑。组队逃跑按原生退队规则处理。";
+    this.autoFlee.title = "平时和脚本赶路遇到野怪时尝试逃跑。任务战、指定遇敌、抓宠和禁逃地图除外。组队逃跑可能离队。";
     const encounter = this.encounterFields = element("fieldset", "", general);
     element("legend", "遇敌", encounter);
     const row = element("label", "任务", encounter);
@@ -1714,10 +1714,15 @@ export class FieldAssist {
       ? this.taskCapture : null;
     const capture = hunt && !hunt.caught ? hunt : pve && run?.mode === "capture" && !run.paused && !run.caught
       ? { name: run.name, level: run.level, hp: run.captureHp, attempts: run.captureAttempts } : null;
-    const flee = pve && message.wild && (hunt && (hunt.caught || hunt.attempts >= 8) ||
-      working && message.assistEscape || !run && !task && this.policy.autoFlee);
+    // A manual route can also request battles. Only movement is transit.
+    const step = run?.steps?.[run.cursor];
+    const walking = run && !run.paused && (step?.op === "walk" || step?.op === "exit");
+    const travel = task ? working && message.assistTravel : !run || walking;
+    const flee = !!(pve && message.wild && !message.noEscape && (
+      (hunt && (hunt.caught || hunt.attempts >= 8)) ||
+      (!capture && !message.assistCapture && (working && message.assistEscape || travel && this.policy.autoFlee))));
     const train = pve && message.wild && working && message.assistTraining;
-    return { capture, managed: !!(run || task), caught: pve && !!run?.caught, flee, train };
+    return { capture, managed: !!(run || task), caught: pve && !!run?.caught, flee, train, noEscape: !!message.noEscape };
   }
 
   floorEntered() {

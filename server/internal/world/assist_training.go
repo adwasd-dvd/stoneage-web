@@ -693,3 +693,18 @@ func (w *World) nativeActivityNeedsEncounter(e *entity, plan activities.Plan, ar
 		func(item int) int { return w.countItem(e, item) },
 		func(enemy int) int { return activeActivityPracticePetLevel(e, enemy) })
 }
+
+// AssistTraining also enables automatic fighting on the way when the
+// player leaves auto-flee off. Only the armed destination is required.
+func (task *playerAssistTask) travelEncounter(area *data.EncountArea, training bool) bool {
+	if task == nil || task.state != "running" || area == nil {
+		return false
+	}
+	if c := task.capture; c != nil {
+		return area.Floor != c.spot.floor || area.Index != c.spot.area
+	}
+	if t := task.training; t != nil {
+		return t.area == 0 || t.area != area.Index || t.destination.floor != area.Floor
+	}
+	return !training
+}
