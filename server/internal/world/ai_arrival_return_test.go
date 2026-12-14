@@ -69,17 +69,17 @@ func TestArrivalGapReturn(t *testing.T) {
 				}
 				var fillers []int
 				if tc.home == 0 {
-					w.giveDrops(e, []int{target.item}, run.patrolEncounter)
-					if run.arrival.done(w, e, run) {
-						t.Error("completed after one of two missing drops")
-						return
-					}
 					// One free slot is enough for the final drop, but not for departure.
-					for i := data.EquipSlots; i < data.ItemSlots && w.freeBagSlots(e) > 1; i++ {
+					for i := data.EquipSlots; i < data.ItemSlots && w.freeBagSlots(e) > 2; i++ {
 						if e.inv[i] == nil {
 							fillers = append(fillers, i)
 							e.inv[i] = w.newItem(w.game.Items[2469])
 						}
+					}
+					w.giveDrops(e, []int{1235, target.item}, run.patrolEncounter)
+					if run.arrival.done(w, e, run) || w.freeBagSlots(e) != 1 || run.arrival.received != 1 {
+						t.Error("first battle did not preserve room for the second material")
+						return
 					}
 					if w.arrivalSpace(e, target) || !w.canContinueArrival(e, run.arrival) {
 						t.Error("last slot not available for final drop")
@@ -256,8 +256,9 @@ func TestArrivalMixedLoot(t *testing.T) {
 	}{
 		{"meat between", 2, 2, []int{1568, 1235, 1568}, 0, 2},
 		{"two assigned", 2, 2, []int{1235, 1568, 1235, 1568}, 0, 2},
-		{"one assigned", 2, 2, []int{1235, 1235, 1568}, 1, 1},
-		{"no material", 2, 2, []int{1235, 1235}, 2, 0},
+		{"one assigned", 2, 2, []int{1235, 1235, 1568}, 0, 1},
+		{"no material", 2, 2, []int{1235, 1235}, 0, 0},
+		{"surplus slot", 2, 3, []int{1235, 1235}, 1, 0},
 		{"space for all", 2, 3, []int{1235, 1568, 1568}, 1, 2},
 		{"ordinary trip", 1, 2, []int{1235, 1235, 1568}, 2, 0},
 	} {

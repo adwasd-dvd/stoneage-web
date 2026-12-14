@@ -1272,17 +1272,11 @@ func (w *World) giveDrops(e *entity, got []int, area *data.EncountArea) []string
 	names := []string{}
 	changed := false
 	reserved := w.heroMiningLootReservation(e, area)
-	// Only pass up ordinary meat for an assigned drop in this same battle.
-	// Do not change the drop roll, existing inventory or mining reservations.
+	// Keep enough space across encounters for the outstanding materials.
+	// Only ordinary meat yields to this reservation, never an owned item.
 	material, slots := 0, 0
 	if j := arrivalLootJob(e, area); reserved == 0 && j != nil && j.need > 1 && j.received < j.need {
-		material = j.item
-		for _, id := range got {
-			if id == material {
-				slots++
-			}
-		}
-		slots = min(slots, j.need-j.received)
+		material, slots = j.item, j.need-j.received
 	}
 	skippedOrdinary := false
 	for _, id := range got {
