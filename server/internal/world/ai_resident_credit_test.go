@@ -329,10 +329,24 @@ func testResidentFreightSettlement(t *testing.T, scenario string) {
 		p := w.aiActors.profiles[aiCompanionProfiles]
 		r := p.resident
 		r.circuit, r.disposition.Style = &samugirCircuit, "冲级"
+		recruit := scenario == "recruit backup" || grown
+		if recruit {
+			// StarterPetBag uses its own random source. Regenerate the same
+			// templates with fixed rolls before placement also rolls luck.
+			w.rnd = rand.New(rand.NewPCG(2, 1))
+			bag := parsePets(p.char.Pets)
+			for i, pet := range bag.Pets {
+				if pet != nil {
+					f := enemyFighter(w, game.Battle.Enemies[pet.EnemyID], pet.Level, battle.EnemySlot(0))
+					bag.Pets[i] = petFromFighter(f, p.char.ID)
+					bag.Pets[i].VariableAI = pet.VariableAI
+				}
+			}
+			p.char.Pets = bag.String()
+		}
 		e := w.placeAIActor(p, samugirFreight.circuit.villageFloor, 63, 116)
 		const startingGold = 1800
 		e.char.Gold, e.char.HP, e.noenemy = startingGold, -1, 1
-		recruit := scenario == "recruit backup" || grown
 		switch {
 		case grown:
 			// Award one level at a time through the resident's normal stat allocation.
