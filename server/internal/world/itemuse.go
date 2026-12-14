@@ -501,10 +501,10 @@ func (a addExp) boost(exp int) int {
 
 // useAddExp 是 ITEM_Addexp（_FIX_ADD_EXP）：只能对自己或自己的宠物；同样的百分比时把剩下的时间加上去。
 // 原版宠物身上的这两个值不起作用（_PET_ADD_EXP 没开，宠物用主人的），这里对宠物用只说话、用掉。
-func (w *World) useAddExp(e *entity, slot int, def *data.ItemDef, pet *Pet) {
+func (w *World) useAddExp(e *entity, slot int, def *data.ItemDef, pet *Pet) bool {
 	power, minutes := argNum(def.Argument, "增", 0), argNum(def.Argument, "分", -1)
 	if minutes < 0 {
-		return
+		return false
 	}
 	name := e.char.Name
 	if pet != nil {
@@ -515,7 +515,7 @@ func (w *World) useAddExp(e *entity, slot int, def *data.ItemDef, pet *Pet) {
 		}
 		if minutes >= 172800 {
 			w.sysMsg(e, "智慧之果累计时间及效果已达上限。", colorYellow)
-			return
+			return false
 		}
 		e.addExp = addExp{power, minutes * 60}
 		e.char.AddExp = e.addExp.String()
@@ -523,6 +523,7 @@ func (w *World) useAddExp(e *entity, slot int, def *data.ItemDef, pet *Pet) {
 	w.useUp(e, slot)
 	w.sysMsg(e, fmt.Sprintf("%s学习经验的能力提升了%d％，时效剩余%d分钟。", name, power, minutes), colorYellow)
 	w.itemsChanged(e)
+	return true
 }
 
 // tickAddExp 是 CONNECT_SysEvent_Loop 的那一段（每 300 秒）：时间减 300，用完时说"消失了"，整点前后提醒剩几小时。

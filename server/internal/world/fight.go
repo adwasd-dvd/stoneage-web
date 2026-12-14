@@ -840,6 +840,27 @@ func (r *battleRoom) removeMember(m *entity) {
 	}
 }
 
+// These actions share field validation and inventory updates. A refusal
+// leaves the item intact, so the generic deduction must not run afterwards.
+func (w *World) useBattleBuff(e *entity, slot int, def *data.ItemDef, target int) (handled, used bool) {
+	switch def.UseFunc {
+	case "ITEM_timeticket":
+		return true, w.useTimeTicket(e, slot, def.Argument, false)
+	case "ITEM_WaterWordStatus":
+		return true, w.useWaterBreath(e, slot, def)
+	case "ITEM_Addexp":
+		var pet *Pet
+		if target != e.fight.slot {
+			pet = w.petAt(e, e.fight.pet)
+			if target != e.fight.slot+5 || pet == nil {
+				return true, false
+			}
+		}
+		return true, w.useAddExp(e, slot, def, pet)
+	}
+	return false, false
+}
+
 // afterMemberTurn 是一回合结算后 m 自己的部分：宠物栏、装备磨损、道具消耗。
 func (w *World) afterMemberTurn(e *entity, ev []battle.Event) {
 	ft := e.fight
@@ -873,12 +894,16 @@ func (w *World) afterMemberTurn(e *entity, ev []battle.Event) {
 			if x.Actor == ft.slot && x.Consume {
 				if it := e.inv[ft.cmd.ItemSlot]; it != nil {
 					def := w.game.Items[it.ID]
-					if def != nil && def.UseFunc == "ITEM_timeticket" {
-						if !w.useTimeTicket(e, ft.cmd.ItemSlot, def.Argument, false) {
-							// Match battle.useItem's no-effect event before broadcasting the round.
-							ev[i].Target, ev[i].Effect, ev[i].Result, ev[i].Consume = -1, 0, "", false
+					if def != nil {
+						handled, used := w.useBattleBuff(e, ft.cmd.ItemSlot, def, x.Target)
+						if handled {
+							if !used {
+								// Match battle.useItem's no-effect event before broadcasting the round.
+								ev[i].Target, ev[i].Effect, ev[i].Result, ev[i].Consume = -1, 0, "", false
+								ev[i].HP, ev[i].Status = x.ActorHP, ft.b.F[ft.slot].Status()
+							}
+							break
 						}
-						break
 					}
 					if def != nil && def.UseFunc == "ITEM_useMagic" && def.Uses-it.Used > 0 {
 						it.Used++ // 有次数（damagebreak）的施法道具先扣次数
