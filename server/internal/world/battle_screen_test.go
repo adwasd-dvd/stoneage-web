@@ -328,7 +328,7 @@ func TestStationaryHuntWaitsForMatchingBattleDone(t *testing.T) {
 		now = w.now()
 		w.now = func() time.Time { return now }
 		e := w.players[id]
-		e.assist.hunt = "stationary"
+		// Drive the local hunt timer directly so world ticks cannot start a second hunt.
 		next = now
 		w.assistStationary(e, &next)
 	})
