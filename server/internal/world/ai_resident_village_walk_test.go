@@ -1,6 +1,7 @@
 package world
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -24,6 +25,7 @@ func TestVillageWalkOfferAndHandoff(t *testing.T) {
 		route := &activities.NativeRoute{Steps: []activities.NativeRouteStep{{Action: activities.RoutePause, SkipPauseIfEquipped: check}}, Destination: activities.RouteDestination{Floor: 4000, At: activities.Point{92, 64}}}
 		d := residentTrainingDestination{program: p, script: route, floor: 4000, anchor: aiWaypoint{x: 92, y: 64}}
 		w.aiActors.scripts = map[string]*activities.Script{p.ID: p}
+		w.aiActors.scriptStarts = make(map[int][]residentScriptEntry)
 		w.aiActors.scriptStarts[e.floor] = []residentScriptEntry{{program: p, anchor: activities.Point{65, 58}}}
 		w.importedAssistRoutes = map[string]residentTrainingDestination{p.ID: d}
 		offer := func() bool { best, _ := w.residentScriptOffer(e, w.residentDecisionState(e)); return best == p }
@@ -33,9 +35,16 @@ func TestVillageWalkOfferAndHandoff(t *testing.T) {
 		}
 		d.verifiedWalk = true
 		w.importedAssistRoutes[p.ID] = d
+		// An unaccepted quest can still have a useful first step in town.
+		// For the no-objective control mark all local quest lines complete.
+		done := e.char.EndEvents
+		for _, plan := range residentActivities {
+			e.setEventDone(plan.Event)
+		}
 		if offer() {
 			t.Error("no follow-up quest")
 		}
+		e.char.EndEvents = done
 		e.setEventNow(6)
 		r := profile.resident
 		r.nextPetQuest = w.now().Add(time.Minute)
@@ -65,9 +74,68 @@ func TestVillageWalkOfferAndHandoff(t *testing.T) {
 		if offer() || w.runResidentScoredAction(e, residentBid{Goal: "script", Script: p.ID}) {
 			t.Error("missing equipment")
 		}
-		e.inv[data.SlotDeco1] = w.newItem(w.game.Items[18546])
-		w.startResidentScript(e, p)
-		profile.resident.script.travelQuest = "goaya"
+		item := w.newItem(w.game.Items[18546])
+		e.inv[data.EquipSlots] = item
+		e.char.Level = max(e.char.Level, w.game.Items[item.ID].Level)
+		if !offer() || e.inv[data.EquipSlots] != item || e.inv[data.SlotDeco1] != nil {
+			t.Error("planning must leave the accessory in the bag")
+			return
+		}
+		// A separate manual handoff or lack of equipment space must still block.
+		route.Steps = append(route.Steps, activities.NativeRouteStep{Action: activities.RoutePause})
+		if offer() {
+			t.Error("manual handoff bypassed")
+		}
+		route.Steps = route.Steps[:1]
+		e.inv[data.SlotDeco1], e.inv[data.SlotDeco2] = w.newItem(w.game.Items[20130]), w.newItem(w.game.Items[20130])
+		if offer() {
+			t.Error("would replace an accessory")
+		}
+		e.inv[data.SlotDeco1], e.inv[data.SlotDeco2] = nil, nil
+		p.Code = [][]string{{"walkpos", "70", "58"}, {"end"}}
+		if !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: p.ID}) || r.script == nil || r.script.travelQuest != "goaya" || e.inv[data.SlotDeco1] != item || e.inv[data.EquipSlots] != nil {
+			t.Error("selected walk did not equip the resident")
+			return
+		}
+		w.saveAIActor(e)
+		saved := parseInventory(profile.char.Items)
+		if saved[data.EquipSlots] == nil || saved[data.EquipSlots].ID != item.ID || saved[data.SlotDeco1] != nil || e.inv[data.SlotDeco1] != item {
+			t.Error("autosave changed or lost the normal loadout")
+		}
+		if !w.suspendResidentScript(e, "测试断点") || e.inv[data.EquipSlots] != item || e.inv[data.SlotDeco1] != nil {
+			t.Error("failed to return item on suspension")
+			return
+		}
+		if !w.resumeResidentScript(e) || r.script == nil || e.inv[data.SlotDeco1] != item {
+			t.Error("did not re-equip on resume")
+			return
+		}
+		// No explicit save here: the first durable write on resume comes
+		// from ItemMoveLocked. It must contain the restored frame and bag.
+		if !w.Flush(5 * time.Second) {
+			t.Error("resume save did not drain")
+			return
+		}
+		raw, err := w.db.GetKV(t.Context(), profile.key)
+		var snapshot aiActorSave
+		if err != nil || json.Unmarshal([]byte(raw), &snapshot) != nil || snapshot.ScriptCheckpoint == nil || snapshot.ScriptCheckpoint.Resident == nil || snapshot.ScriptCheckpoint.Resident.TravelQuest != "goaya" || snapshot.ScriptCheckpoint.Program != p.ID {
+			t.Error("resume save lost the walk checkpoint or objective")
+			return
+		}
+		saved = parseInventory(snapshot.Items)
+		if saved[data.EquipSlots] == nil || saved[data.EquipSlots].ID != item.ID || saved[data.SlotDeco1] != nil {
+			t.Error("resume save persisted the temporary loadout")
+		}
+		e = pauseByRoster(w, e)
+		if e == nil || e.inv[data.SlotDeco1] != nil || e.inv[data.EquipSlots] == nil || e.inv[data.EquipSlots].ID != item.ID {
+			t.Error("roster return lost bag loadout")
+			return
+		}
+		item = e.inv[data.EquipSlots]
+		if !w.resumeResidentScript(e) || r.script == nil || r.script.travelQuest != "goaya" || e.inv[data.SlotDeco1] != item {
+			t.Error("roster checkpoint lost objective or item")
+			return
+		}
 		w.placeOnFloor(e, 4000, 91, 64, 0)
 		if w.transportArrived(e, p) {
 			t.Error("wrong endpoint")
@@ -78,6 +146,9 @@ func TestVillageWalkOfferAndHandoff(t *testing.T) {
 		}
 		r.nextPetQuest = w.now().Add(time.Minute)
 		w.finishResidentScript(e, "抵达", true)
+		if e.inv[data.EquipSlots] != item || e.inv[data.SlotDeco1] != nil {
+			t.Error("accessory not returned")
+		}
 		if residentSelectedBid(r.intent).Quest == "goaya" {
 			t.Error("handed off during cooldown")
 		}
@@ -92,4 +163,28 @@ func TestVillageWalkOfferAndHandoff(t *testing.T) {
 			t.Error("regular dispatch rejected quest")
 		}
 	})
+	if w.Panics() != 0 {
+		t.Fatal("world recovered panic during village walk")
+	}
+}
+
+func TestVillageWalkAccessoryReturn(t *testing.T) {
+	item, other := &Item{ID: 18546}, &Item{ID: 18546}
+	gear := walkAccessory{item, data.EquipSlots, data.SlotDeco1}
+	inv := &inventory{}
+	inv[gear.to] = other
+	if gear.returnToBag(inv) || inv[gear.to] != other {
+		t.Fatal("moved another instance")
+	}
+	inv[gear.to] = item
+	for i := data.EquipSlots; i < data.ItemSlots; i++ {
+		inv[i] = &Item{ID: 1402}
+	}
+	if gear.returnToBag(inv) || inv[gear.to] != item {
+		t.Fatal("full bag lost accessory")
+	}
+	inv[data.ItemSlots-1] = nil
+	if !gear.returnToBag(inv) || inv[gear.to] != nil || inv[data.ItemSlots-1] != item || inv[gear.from].ID != 1402 {
+		t.Fatal("expected alternate free bag slot")
+	}
 }

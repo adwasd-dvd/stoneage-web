@@ -126,6 +126,7 @@ type residentScriptRun struct {
 	ledgerPlanNoted            bool
 	recruitment                *residentRecruitment
 	travelQuest                string
+	walkGear                   walkAccessory
 	activityID                 string
 	activityGrace              bool
 	entryFloor                 int
@@ -676,6 +677,7 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 	w.noteResidentWorkScriptEnd(e, run, reason, complete, useful)
 	run.practice.restore(w, e)
 	r.script = nil
+	w.restoreWalkGear(e, run)
 	e.aiActor.goal = ""
 	r.nextScriptTrial = w.now().Add(4 * time.Minute)
 	r.lastScriptUntil = w.now().Add(20 * time.Minute)
