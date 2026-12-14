@@ -11,7 +11,7 @@ import (
 func (w *World) residentSceneryArrival(e *entity, program *activities.Script, level int) (string, bool) {
 	d := w.importedAssistRoutes[program.ID]
 	if d.program != program || e.floor != d.floor || e.x != d.anchor.x || e.y != d.anchor.y ||
-		e.aiActor.owner != nil || e.busy() || e.party != nil || e.bus != nil || e.window != nil || e.follow != nil || e.assistTask != nil || e.char.HP <= 0 {
+		e.aiActor.owner != nil || e.busy() || e.party != nil || e.bus != nil || e.window != nil || e.follow != nil || e.assistTask != nil || e.char.HP == 0 {
 		return "", false
 	}
 	pet, next := w.residentSceneryPet(e, level, d.floor)
