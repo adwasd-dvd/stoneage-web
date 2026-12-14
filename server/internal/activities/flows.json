@@ -1,5 +1,30 @@
 [
   {
+    "ID": "lumberjack-office",
+    "Title": "贪婪林务局长 · 挑战局长、换悔过书与渔村交付",
+    "Source": "eden3/lumberjack/koberoll.arg、kobe、windy",
+    "Level": 90, "Event": 115, "Solo": true, "RequirementPhases": true,
+    "Item": 20198, "Quantity": 1,
+    "Reward": {"Item": 20185, "SpendItems": [20214, 20198]},
+    "Stage": [
+      {
+        "Title": "持伐木命令书挑战林务局长",
+        "Require": {"Active": 115, "FinishedEvents": [4, 81, 112, 113, 114], "Floor": 7024, "Items": [20214], "MissingItem": 20198},
+        "Target": {"Floor": 7024, "At": [16, 3], "Action": "battle", "To": 7015, "NPC": "add80/eden3/lumberjack/koberoll.arg"}
+      },
+      {
+        "Title": "交伐木命令书换悔过书", "DialogueType": "exchange", "DialogueEvent": -1,
+        "Require": {"Active": 115, "FinishedEvents": [4, 81, 112, 113, 114], "Floor": 7015, "Items": [20214], "MissingItem": 20198},
+        "Target": {"Floor": 7015, "At": [16, 3], "Action": "exchange", "NPC": "add80/eden3/lumberjack/kobe"}
+      },
+      {
+        "Title": "回渔村交还悔过书", "DialogueType": "exchange", "DialogueEvent": 115,
+        "Require": {"Active": 115, "FinishedEvents": [4, 81, 112, 113, 114], "Floor": 2000, "Items": [20198], "MissingItem": 20185},
+        "Target": {"Floor": 2000, "At": [46, 71], "Action": "exchange", "NPC": "add80/eden3/lumberjack/windy"}
+      }
+    ]
+  },
+  {
     "ID": "hero-four-stones",
     "Title": "四圣石交付 · 领取金格萨贝鲁",
     "Source": "poru/mary01；本服原生地图和加美航空；ASSA 14萨姆吉尔拿金虎",
