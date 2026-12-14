@@ -766,6 +766,10 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 	reloaded.observeResidentWorkLedger(e)
 	reloaded.observeResidentWorkLedger(e)
 	checkGoldCaptureCredit(t, e, want)
+	// The first load queues its own placement save. Only the explicit save
+	// below can persist this new direction alongside the observed ledger.
+	wantDir := (e.dir + 1) % 8
+	e.dir = wantDir
 	reloaded.saveAIActor(e)
 	if !reloaded.Flush(8 * time.Second) {
 		t.Fatal("reloaded resident save did not flush")
@@ -774,6 +778,9 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 
 	// Re-read the observed ledger before another observation can repair it.
 	_, saved := reload()
+	if saved.dir != wantDir {
+		t.Fatalf("second reload direction = %d, want %d from explicit save", saved.dir, wantDir)
+	}
 	checkGoldCaptureCredit(t, saved, want)
 }
 
