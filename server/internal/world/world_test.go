@@ -50,6 +50,11 @@ var gameOnce struct {
 
 func setup(t *testing.T) (*World, store.Store, *data.Game) {
 	t.Helper()
+	return setupWithGame(t, testWorldGame(t))
+}
+
+func testWorldGame(t *testing.T) *data.Game {
+	t.Helper()
 	dir := os.Getenv("STONEAGE_TEST_DATA")
 	if dir == "" {
 		dir = "../../../gamedata"
@@ -61,7 +66,7 @@ func setup(t *testing.T) (*World, store.Store, *data.Game) {
 	if gameOnce.err != nil {
 		t.Fatal(gameOnce.err)
 	}
-	return setupWithGame(t, gameOnce.g)
+	return gameOnce.g
 }
 
 func setupWithGame(t *testing.T, g *data.Game) (*World, store.Store, *data.Game) {
