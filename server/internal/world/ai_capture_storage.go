@@ -1,0 +1,119 @@
+package world
+
+import (
+	"fmt"
+	"slices"
+	"time"
+
+	"sa/server/internal/activities"
+)
+
+// A short-lived trip to the home village's pet counter. The exact pet and
+// goal are pinned so a changed roster never authorizes a second deposit.
+type captureStorageTrip struct {
+	goal  *activities.Script
+	pet   *Pet
+	until time.Time
+}
+
+func (w *World) captureStorageSlot(e *entity, p *activities.Script) int {
+	t, ok := arrivalFor(p)
+	r := e.aiActor.resident
+	if !ok || t.pet == "" || r.circuit == nil || e.pets.free() >= 0 || !w.aiActors.adaptiveTraining || e.aiActor.owner != nil ||
+		e.party != nil || e.bus != nil || e.busy() || r.returning || r.script != nil || r.sharedAssist != nil || e.assistTask != nil ||
+		residentHasFreight(e) || w.now().Before(r.nextBackupStorage) || poolFree(e) < 0 ||
+		(e.floor != r.circuit.villageFloor && e.floor != r.circuit.petShopFloor) ||
+		w.Rules.EncounterRate <= 0 || slices.Contains(w.Rules.NoEscapeFloors, t.floor) ||
+		w.residentDiscretionaryGold(e) < petPoolCost(e) || w.residentPetStorageClerk(e) == nil {
+		return -1
+	}
+	req := p.Requirements()
+	if req.Pet != nil || req.FreePetSlots > 1 || p.StartFeather != 0 {
+		return -1
+	}
+	best := -1
+	for i, pet := range e.pets.Pets {
+		if w.residentPetSaleProtected(e, i) || pet.Rare > 0 || pet.Trans != 0 || pet.Level*2 >= e.char.Level || pet.Name == t.pet {
+			continue
+		}
+		if best < 0 || pet.Level < e.pets.Pets[best].Level {
+			best = i
+		}
+	}
+	return best
+}
+
+func (w *World) beginCaptureStorage(e *entity, p *activities.Script) bool {
+	r := e.aiActor.resident
+	if r.captureStorage != nil || e.floor != r.circuit.villageFloor {
+		return false
+	}
+	slot := w.captureStorageSlot(e, p)
+	if slot < 0 {
+		return false
+	}
+	// Check the selected outing with the resulting roster and budget first.
+	probe, pets := *e, *e.pets
+	probe.pets = &pets
+	pets.Pets[slot] = nil
+	probe.char.Gold -= petPoolCost(e)
+	if len(w.scriptShortfalls(&probe, p)) > 0 || w.arrivalDeparture(&probe, p) != "" {
+		return false
+	}
+	r.captureStorage = &captureStorageTrip{p, e.pets.Pets[slot], w.now().Add(2 * time.Minute)}
+	return w.stepCaptureStorage(e)
+}
+
+func (w *World) stepCaptureStorage(e *entity) bool {
+	r := e.aiActor.resident
+	trip := r.captureStorage
+	if trip == nil {
+		return false
+	}
+	c := r.circuit
+	if c == nil || !w.aiActors.adaptiveTraining || !w.now().Before(trip.until) || w.aiActors.scripts[trip.goal.ID] != trip.goal ||
+		e.aiActor.owner != nil || e.party != nil || e.bus != nil || e.busy() || r.script != nil || r.returning || residentHasFreight(e) ||
+		(e.floor != c.petShopFloor && e.floor != c.villageFloor) {
+		r.captureStorage = nil
+		if retry := w.now().Add(5 * time.Minute); retry.After(r.nextBackupStorage) {
+			r.nextBackupStorage = retry
+		}
+		return false
+	}
+	if e.pets.free() >= 0 {
+		if e.floor == c.petShopFloor {
+			w.walkAIResident(e, c.leavePetShop[r.doorOffset])
+			return true
+		}
+		// Walk back to the selected entry before handing control back.
+		start, ok := w.residentScriptStart(e, trip.goal)
+		if ok && !start.reached(e.x, e.y) {
+			w.walkAIResident(e, start)
+			return true
+		}
+		r.captureStorage = nil
+		return ok && w.runResidentScoredAction(e, residentBid{Goal: "script", Script: trip.goal.ID})
+	}
+	slot := w.captureStorageSlot(e, trip.goal)
+	if slot < 0 || e.pets.Pets[slot] != trip.pet {
+		r.captureStorage = nil
+		return false
+	}
+	e.aiActor.goal = "先寄放闲置宠物 · " + trip.goal.Title
+	before := e.char.Gold
+	stored, why := w.residentPetPoolStep(e, slot)
+	if why != "" {
+		r.captureStorage = nil
+		if retry := w.now().Add(5 * time.Minute); retry.After(r.nextBackupStorage) {
+			r.nextBackupStorage = retry
+		}
+		e.aiActor.goal = why
+		return false
+	}
+	if stored {
+		r.nextBackupStorage = w.now().Add(2 * time.Hour)
+		w.recordAIProfile(e.aiActor, "抓宠准备", fmt.Sprintf("为%s寄放%s，实付 %d 石币", trip.goal.Title, trip.pet.displayName(), before-e.char.Gold))
+		w.saveAIActor(e)
+	}
+	return true
+}
