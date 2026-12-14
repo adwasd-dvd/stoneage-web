@@ -150,7 +150,7 @@ func (w *World) describeAssistQuestStep(e *entity, plan activities.Plan, entry *
 		entry.Reason, entry.StartAnyway = p.reason, p.ready
 	case !ok:
 		entry.Reason = w.playerAssistUnavailable(e, plan)
-		entry.StartAnyway = plan.ID == "dream-light"
+		entry.StartAnyway = plan.ID == "dream-light" || strings.HasPrefix(plan.ID, "dream-deliver-")
 	case step.Blocked != "":
 		entry.Reason = step.Blocked
 		entry.StartAnyway = plan.ID == "dream-light" && step.BagNeed > 0

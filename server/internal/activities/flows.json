@@ -11527,5 +11527,50 @@
        "Require": {"Floor": 6000, "FinishedEvents": [4], "NotFinished": 32, "MissingItem": 2603},
        "Target": {"Floor": 6000, "At": [73, 54], "Action": "exchange", "NPC": "seimu/event/event01_1"}}
     ]
+  },
+  {
+    "ID": "dream-deliver-1",
+    "Title": "梦幻洞窟 · 挑战守卫并向仙人交付（第1次）",
+    "Source": "梦幻洞窟(黑夜) 257–285、400/sb_muge2.arg、seimu/event/event01_2",
+    "Event": 32,
+    "Solo": true,
+    "Reward": {"SpendItems": [2603], "Item": 2606},
+    "Stage": [
+      {"Title": "挑战卡卡金宝", "Require": {"Floor": 42, "MinX": 32, "MaxX": 34, "MinY": 40, "MaxY": 42, "Active": 32, "FinishedEvents": [4], "NotFinishedEvents": [32, 33, 34], "Items": [2603]},
+       "Target": {"Floor": 42, "At": [33, 41], "Action": "battle", "NPC": "400/sb_muge2.arg", "To": 41}},
+      {"Title": "向梦见的仙人交付先见之光", "DialogueType": "accept", "DialogueEvent": 32,
+       "Require": {"Floor": 41, "MaxY": 39, "Active": 32, "FinishedEvents": [4], "NotFinishedEvents": [32, 33, 34], "Items": [2603]},
+       "Target": {"Floor": 41, "At": [34, 25], "Action": "exchange", "NPC": "seimu/event/event01_2"}}
+    ]
+  },
+  {
+    "ID": "dream-deliver-2",
+    "Title": "梦幻洞窟 · 挑战守卫并向仙人交付（第2次）",
+    "Source": "梦幻洞窟(黑夜) 257–285、400/sb_muge2.arg、seimu/event/event01_2",
+    "Event": 33,
+    "Solo": true,
+    "Reward": {"SpendItems": [2603], "Item": 2605},
+    "Stage": [
+      {"Title": "挑战卡卡金宝", "Require": {"Floor": 42, "MinX": 32, "MaxX": 34, "MinY": 40, "MaxY": 42, "Active": 33, "FinishedEvents": [4, 32], "NotFinishedEvents": [33, 34], "Items": [2603]},
+       "Target": {"Floor": 42, "At": [33, 41], "Action": "battle", "NPC": "400/sb_muge2.arg", "To": 41}},
+      {"Title": "向梦见的仙人交付先见之光", "DialogueType": "accept", "DialogueEvent": 33,
+       "Require": {"Floor": 41, "MaxY": 39, "Active": 33, "FinishedEvents": [4, 32], "NotFinishedEvents": [33, 34], "Items": [2603]},
+       "Target": {"Floor": 41, "At": [34, 25], "Action": "exchange", "NPC": "seimu/event/event01_2"}}
+    ]
+  },
+  {
+    "ID": "dream-deliver-3",
+    "Title": "梦幻洞窟 · 挑战守卫并向仙人交付（第3次）",
+    "Source": "梦幻洞窟(黑夜) 257–285、400/sb_muge2.arg、seimu/event/event01_2",
+    "Event": 34,
+    "Solo": true,
+    "Reward": {"SpendItems": [2603], "Item": 2604},
+    "Stage": [
+      {"Title": "挑战卡卡金宝", "Require": {"Floor": 42, "MinX": 32, "MaxX": 34, "MinY": 40, "MaxY": 42, "Active": 34, "FinishedEvents": [4, 32, 33], "NotFinishedEvents": [34], "Items": [2603]},
+       "Target": {"Floor": 42, "At": [33, 41], "Action": "battle", "NPC": "400/sb_muge2.arg", "To": 41}},
+      {"Title": "向梦见的仙人交付先见之光", "DialogueType": "accept", "DialogueEvent": 34,
+       "Require": {"Floor": 41, "MaxY": 39, "Active": 34, "FinishedEvents": [4, 32, 33], "NotFinishedEvents": [34], "Items": [2603]},
+       "Target": {"Floor": 41, "At": [34, 25], "Action": "exchange", "NPC": "seimu/event/event01_2"}}
+    ]
   }
 ]
