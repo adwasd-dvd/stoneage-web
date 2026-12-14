@@ -376,3 +376,68 @@ func TestAssistClosesTheShopWindowOnThePlayersScreen(t *testing.T) {
 		}
 	})
 }
+
+// #122: keep the same resident and native quest state across the supply gap.
+func TestResidentEarnsShellAndEntersHeroIslandAfterResupply(t *testing.T) {
+	w, _, game := setup(t)
+	feather := samugirTestFeather(t, game)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.Rules.EncounterRate = 0
+		w.RecordAIHistory = true
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 2000, 54, 92)
+		e.char.Level, e.char.Hometown, e.char.HP, e.char.Gold = 80, 1, -1, 0
+		e.inv = &inventory{}
+		now, clock := w.now(), w.now
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		finish := func() {
+			for range 500 {
+				if p.resident.script == nil {
+					return
+				}
+				now = now.Add(time.Second)
+				e.stepTokens = 2
+				w.stepResidentScript(e)
+			}
+		}
+		if !w.startResidentActivityScript(e, &residentHeroShellScript, "hero-shell") {
+			t.Error("shell quest did not start")
+			return
+		}
+		finish()
+		if p.resident.script != nil || !e.eventNow(2) || w.exBagEntries(e, 2414) != 1 {
+			t.Errorf("shell failed at %d (%d,%d) history=%v", e.floor, e.x, e.y, p.history)
+			return
+		}
+		// Wait for the NPC cooldown so it cannot mask the missing feather.
+		now = now.Add(3 * time.Second)
+		plan := activityPlanByID(t, "hero-island-entry")
+		step, ok := w.residentActivityStep(e, plan)
+		if !ok || step.Target.Action != "feather" || step.Target.To != 1000 || !strings.Contains(step.Blocked, "羽毛") {
+			t.Errorf("expected a missing Samugir feather, got %+v", step)
+			return
+		}
+		if w.startResidentActivityScript(e, &residentHeroIslandEntryScript, plan.ID) || p.resident.script != nil {
+			t.Error("entry started without the feather")
+			return
+		}
+		w.addItem(e.inv, w.newItem(feather))
+		if !w.hasItem(e, feather.ID) {
+			t.Error("failed to supply feather")
+			return
+		}
+		if !w.startResidentActivityScript(e, &residentHeroIslandEntryScript, plan.ID) {
+			t.Error("entry did not start after resupply")
+			return
+		}
+		finish()
+		if p.resident.script != nil || e.floor != 500 || w.exBagEntries(e, 2414) != 1 || w.hasItem(e, feather.ID) {
+			t.Errorf("entry failed at %d (%d,%d) history=%v", e.floor, e.x, e.y, p.history)
+		}
+	})
+}
