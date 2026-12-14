@@ -1160,7 +1160,7 @@ func (w *World) aiBattleCommands(e *entity) {
 		run, foe := p.resident.script, ft.b.F[target]
 		protectGoldBaby = run != nil && run.entryID == goldCaptureScriptID && run.catch &&
 			run.catchNames == foe.Name && run.catchLevel == foe.Level && run.catchHP > 0 &&
-			foe.Seed != nil && foe.Seed.Capture
+			foe.Seed != nil && foe.Seed.Capture && w.canCapture(e, foe)
 	}
 	var plannedPetHeal, plannedMercy *battle.Command
 	if adaptivePvE && !canFinish && !petMayFall && player.HP*2 >= player.MaxHP && incoming*2 < player.HP {
