@@ -159,6 +159,7 @@ type BattleFighter struct {
 
 type InvItem struct {
 	Slot                 int    `json:"slot,omitempty"`
+	Guard                string `json:"guard,omitempty"`
 	ID                   int    `json:"id,omitempty"`
 	Name                 string `json:"name,omitempty"`
 	Image                int    `json:"image,omitempty"`
@@ -302,17 +303,6 @@ type PetInfo struct {
 	RideInfo  string     `json:"rideInfo,omitempty"`
 	Fused     bool       `json:"fused,omitempty"`
 	Egg       *PetEgg    `json:"egg,omitempty"`
-	AutoSwap  bool       `json:"autoSwap,omitempty"`
-}
-
-type DepotPet struct {
-	Kind   string `json:"kind,omitempty"`
-	Name   string `json:"name,omitempty"`
-	Sprite int    `json:"sprite,omitempty"`
-	Level  int    `json:"level,omitempty"`
-	HP     int    `json:"hp,omitempty"`
-	MaxHp  int    `json:"maxHp,omitempty"`
-	Trans  int    `json:"trans,omitempty"`
 }
 
 type PetEgg struct {
@@ -739,21 +729,10 @@ type PetRide struct {
 
 func (*PetRide) MsgType() string { return "PetRide" }
 
-type PetAutoSwap struct {
-	Slot  int  `json:"slot,omitempty"`
-	Allow bool `json:"allow,omitempty"`
-}
-
-func (*PetAutoSwap) MsgType() string { return "PetAutoSwap" }
-
-type PetDepotReq struct {
-}
-
-func (*PetDepotReq) MsgType() string { return "PetDepotReq" }
-
 type ItemMove struct {
-	From int `json:"from,omitempty"`
-	To   int `json:"to,omitempty"`
+	From  int    `json:"from,omitempty"`
+	To    int    `json:"to,omitempty"`
+	Guard string `json:"guard,omitempty"`
 }
 
 func (*ItemMove) MsgType() string { return "ItemMove" }
@@ -775,8 +754,9 @@ type PetSkillUse struct {
 func (*PetSkillUse) MsgType() string { return "PetSkillUse" }
 
 type ItemUse struct {
-	Slot   int `json:"slot,omitempty"`
-	Target int `json:"target,omitempty"`
+	Slot   int    `json:"slot,omitempty"`
+	Target int    `json:"target,omitempty"`
+	Guard  string `json:"guard,omitempty"`
 }
 
 func (*ItemUse) MsgType() string { return "ItemUse" }
@@ -795,7 +775,9 @@ type MagicUse struct {
 func (*MagicUse) MsgType() string { return "MagicUse" }
 
 type ItemDrop struct {
-	Slot int `json:"slot,omitempty"`
+	Slot     int    `json:"slot,omitempty"`
+	Guard    string `json:"guard,omitempty"`
+	Expected int    `json:"expected,omitempty"`
 }
 
 func (*ItemDrop) MsgType() string { return "ItemDrop" }
@@ -861,12 +843,6 @@ type Logout struct {
 }
 
 func (*Logout) MsgType() string { return "Logout" }
-
-type PetDepot struct {
-	Pets []DepotPet `json:"pets,omitempty"`
-}
-
-func (*PetDepot) MsgType() string { return "PetDepot" }
 
 type AssistPlanResult struct {
 	Parts   []string     `json:"parts,omitempty"`
@@ -1472,8 +1448,9 @@ type Pets struct {
 func (*Pets) MsgType() string { return "Pets" }
 
 type Inventory struct {
-	Gold  int       `json:"gold,omitempty"`
-	Items []InvItem `json:"items,omitempty"`
+	Gold       int       `json:"gold,omitempty"`
+	Items      []InvItem `json:"items,omitempty"`
+	DropCounts []int     `json:"dropCounts,omitempty"`
 }
 
 func (*Inventory) MsgType() string { return "Inventory" }
@@ -1587,10 +1564,6 @@ func DecodeClient(data []byte) (Message, error) {
 		m = &PetDrop{}
 	case "PetRide":
 		m = &PetRide{}
-	case "PetAutoSwap":
-		m = &PetAutoSwap{}
-	case "PetDepotReq":
-		m = &PetDepotReq{}
 	case "ItemMove":
 		m = &ItemMove{}
 	case "PetItemEquip":

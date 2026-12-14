@@ -1,6 +1,7 @@
 package world
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -334,7 +335,7 @@ func (w *World) weapon(e *entity) *data.ItemDef {
 }
 
 func (w *World) sendInventory(e *entity) {
-	msg := &proto.Inventory{Gold: e.char.Gold, Items: []proto.InvItem{}}
+	msg := &proto.Inventory{Gold: e.char.Gold, Items: []proto.InvItem{}, DropCounts: append([]int(nil), e.dropCounts...)}
 	for i, it := range e.inv {
 		if it == nil {
 			continue
@@ -344,6 +345,9 @@ func (w *World) sendInventory(e *entity) {
 			continue
 		}
 		x := invItem(i, it, def)
+		if e.aiActor == nil {
+			x.Guard = it.dropGuard()
+		}
 		if i >= data.EquipSlots {
 			x.Equip = w.playerEquipSlot(e, def)
 		} else if offhandWeapon(i, def) {
@@ -573,6 +577,10 @@ func (w *World) inventoryPileLimit(e *entity) int {
 // ItemMove 移动道具：道具栏之间交换或叠加；拖到装备位就是装备，从装备位拖回道具栏就是卸下。
 // to 为 -1 时自动处理：道具栏里的装备品装上去，装备位上的卸到第一个空格。
 func (w *World) ItemMove(charID, from, to int) {
+	w.CheckedItemMove(charID, from, to, "")
+}
+
+func (w *World) CheckedItemMove(charID, from, to int, guard string) {
 	w.Do(func() {
 		e := w.players[charID]
 		if e == nil || e.busy() || from < 0 || from >= data.ItemSlots || to < -1 || to >= data.ItemSlots || from == to {
@@ -580,7 +588,7 @@ func (w *World) ItemMove(charID, from, to int) {
 		}
 		inv := e.inv
 		it := inv[from]
-		if it == nil {
+		if it == nil || (guard != "" && it.dropGuard() != guard) {
 			return
 		}
 		if to == -1 {
@@ -727,4 +735,17 @@ func (w *World) StarterItems() string {
 	}
 	inv[data.EquipSlots] = it
 	return inv.String()
+}
+
+// A stack loses one unit per drop. Check its remaining count separately
+// so the same guard covers the other properties throughout a batch.
+func (it *Item) dropGuard() string {
+	copy := *it
+	copy.Pile = 0
+	b, err := json.Marshal(copy)
+	if err != nil {
+		return ""
+	}
+	digest := sha256.Sum256(b)
+	return fmt.Sprintf("%x", digest[:16])
 }

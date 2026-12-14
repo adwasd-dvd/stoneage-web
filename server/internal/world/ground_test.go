@@ -149,3 +149,76 @@ func TestGroundPet(t *testing.T) {
 		}
 	})
 }
+
+func TestGroundCheckedItemDrop(t *testing.T) {
+	w, g, a, _, _, _, _ := groundPair(t)
+	const slot = data.EquipSlots
+	var guard string
+	w.Do(func() {
+		it := w.newItem(g.Items[13088])
+		it.Pile = 2
+		w.players[a].inv[slot] = it
+		guard = it.dropGuard()
+		it.Mods[0]++
+	})
+	w.CheckedItemDrop(a, slot, guard, 2)
+	w.Do(func() {
+		it := w.players[a].inv[slot]
+		if it == nil || it.count() != 2 {
+			t.Error("changed item dropped")
+			return
+		}
+		it.Mods[0]--
+	})
+	w.CheckedItemDrop(a, slot, guard, 3)
+	w.CheckedItemDrop(a, slot, "", 2)
+	w.CheckedItemDrop(a, slot, guard, 2)
+	w.CheckedItemDrop(a, slot, guard, 2)
+	w.Do(func() {
+		if it := w.players[a].inv[slot]; it == nil || it.count() != 1 {
+			t.Error("stale count or missing guard allowed")
+		}
+	})
+	w.CheckedItemDrop(a, slot, guard, 1)
+	w.Do(func() {
+		if w.players[a].inv[slot] != nil {
+			t.Error("remaining unit refused")
+		}
+		if c := w.players[a].dropCounts; len(c) <= slot || c[slot] != 2 {
+			t.Errorf("expected only two accepted drops, got %v", c)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Error("world panic")
+	}
+}
+
+func TestGroundGuardedAssistUseAndMove(t *testing.T) {
+	w, g, a, _, _, _, _ := groundPair(t)
+	const slot = data.EquipSlots
+	var guard string
+	w.Do(func() {
+		it := w.newItem(g.Items[20130])
+		w.players[a].inv[slot] = it
+		guard = it.dropGuard()
+		it.Mods[0]++
+	})
+	w.CheckedItemUse(a, slot, 0, guard)
+	w.CheckedItemMove(a, slot, slot+1, guard)
+	w.Do(func() {
+		if it := w.players[a].inv[slot]; it == nil || it.ID != 20130 {
+			t.Error("stale panel action changed inventory")
+		} else {
+			guard = it.dropGuard()
+		}
+	})
+	w.CheckedItemUse(a, slot, 0, guard)
+	w.Do(func() {
+		if it := w.players[a].inv[data.SlotDeco1]; it == nil || it.ID != 20130 {
+			t.Error("fresh use failed")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}

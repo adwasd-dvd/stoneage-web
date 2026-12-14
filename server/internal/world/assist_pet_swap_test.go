@@ -10,7 +10,7 @@ import (
 )
 
 // petSwapOwner is a human with three tigers: a out to fight, b in reserve
-// and c ridden. Only pets ticked "自动换宠" may be sent out.
+// and c ridden. Only pets set to 待 (standby) may be sent out (#623).
 func petSwapOwner(t *testing.T, w *World, name string, config proto.AssistConfig) (id, a, b, c int, now *time.Time, client *fakeClient) {
 	t.Helper()
 	tiger := petByTemp(t, w.game, 193)
@@ -29,7 +29,7 @@ func petSwapOwner(t *testing.T, w *World, name string, config proto.AssistConfig
 	})
 	w.PetState(id, a, "battle")
 	w.PetRide(id, c)
-	w.PetAutoSwap(id, b, true)
+	w.PetState(id, b, "standby")
 	config.PetSwap = true
 	w.ConfigureAssist(id, config)
 	client.take()
@@ -56,13 +56,12 @@ func TestAssistSwapsALowPetOutsideBattle(t *testing.T) {
 	if m, _ := find[*proto.ChatMsg](msgs); m == nil || !strings.Contains(m.Text, "【辅助】") {
 		t.Fatalf("the player should be told about the swap: %+v", m)
 	}
-	if p, _ := find[*proto.Pets](msgs); p == nil || p.Battle != b || !p.Pets[b].AutoSwap || p.Pets[a].AutoSwap {
-		t.Fatalf("the pet window should show the new battle pet and the ticked pet: %+v", p)
+	if p, _ := findLast[*proto.Pets](msgs); p == nil || p.Battle != b || p.Pets[a].State != "standby" {
+		t.Fatalf("the pet window should show the new battle pet and the old one waiting (待): %+v", p)
 	}
 	w.Do(func() {
 		e := w.players[id]
 		pa, pb := e.pets.Pets[a], e.pets.Pets[b]
-		pa.AutoSwap = true
 		// No flipping back: the cooldown first, then the margin over the line.
 		setPetHP(w, pa, 100)
 		setPetHP(w, pb, 20)
@@ -86,35 +85,33 @@ func TestAssistPetSwapLeavesTheRidePetAlone(t *testing.T) {
 	id, a, b, c, now, _ := petSwapOwner(t, w, "swapride", proto.AssistConfig{PetSwapHP: 30})
 	w.Do(func() {
 		e := w.players[id]
-		e.pets.Pets[b].AutoSwap = false
-		e.pets.Pets[c].AutoSwap = true // ticked, but it is being ridden
+		e.pets.Standby &^= 1 << b
+		e.pets.Standby |= 1 << c // marked 待, but it is being ridden
 		setPetHP(w, e.pets.Pets[a], 10)
 		if w.tickAssistPetSwap(e) || e.pets.Battle != a || e.pets.Ride != c {
 			t.Fatalf("the ride pet must not be taken: battle=%d ride=%d", e.pets.Battle, e.pets.Ride)
 		}
 		// No pet is eligible at all: nothing happens, and nothing is recalled.
-		e.pets.Pets[c].AutoSwap = false
+		e.pets.Standby &^= 1 << c
 		if w.tickAssistPetSwap(e) || e.pets.Battle != a {
 			t.Fatal("without an eligible pet the battle pet stays")
 		}
 		// The mount that also fights is the player's own arrangement (#623).
-		e.pets.Pets[b].AutoSwap = true
+		e.pets.Standby |= 1 << b
 		e.pets.Battle = c
 		setPetHP(w, e.pets.Pets[c], 10)
 		if w.tickAssistPetSwap(e) || e.pets.Battle != c || e.pets.Ride != c {
 			t.Fatalf("the pet that rides and fights must stay: battle=%d ride=%d", e.pets.Battle, e.pets.Ride)
 		}
 	})
-	// With the setting on, the mount may be taken off and sent out.
+	// With the setting on, the pet that rides and fights may be relieved;
+	// it stays the mount. The mount itself is never 待, so it is never sent.
 	w.ConfigureAssist(id, proto.AssistConfig{PetSwap: true, PetSwapHP: 30, PetSwapRide: true})
 	w.Do(func() {
 		e := w.players[id]
 		*now = now.Add(time.Hour)
-		e.pets.Battle = a
-		e.pets.Pets[b].AutoSwap, e.pets.Pets[c].AutoSwap = false, true
-		setPetHP(w, e.pets.Pets[c], 100)
-		if !w.tickAssistPetSwap(e) || e.pets.Battle != c || e.pets.Ride != -1 {
-			t.Fatalf("with the setting on the mount gets off and fights: battle=%d ride=%d", e.pets.Battle, e.pets.Ride)
+		if !w.tickAssistPetSwap(e) || e.pets.Battle != b || e.pets.Ride != c {
+			t.Fatalf("with the setting on the low mount stops fighting: battle=%d ride=%d", e.pets.Battle, e.pets.Ride)
 		}
 	})
 }
@@ -159,7 +156,7 @@ func TestAssistSwapsOnLowLoyaltyAndAfterAFall(t *testing.T) {
 		}
 		// A pet that fell in battle is replaced before the next battle.
 		*now = now.Add(time.Hour)
-		pa.VariableAI, pa.AutoSwap = 10000, true
+		pa.VariableAI = 10000 // a went to 待 when it was taken out
 		e.assist.petSwap.fallen = pb
 		pb.HP = 1
 		if !w.tickAssistPetSwap(e) || e.pets.Battle != a || e.assist.petSwap.fallen != nil {

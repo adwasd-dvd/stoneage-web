@@ -58,7 +58,7 @@ const instructions = {
   encounter: ["hunt", 1, 100], waitbattle: ["battle", 0, 0], end: ["stop", 0, 0],
 };
 const aliases = {
-  "走到": "walkpos", "等待地图": "waitmap", "遇敌": "encounter", "等待战斗": "waitbattle", "停止": "end",
+  "走到": "walkpos", "等待地图": "waitmap", "遇敌": "encounter", "等待战斗": "waitbattle", "停止": "end", "丢弃道具": "dropitem",
   "movement.walk_to": "walkpos", "movement.take_exit": "chmap", "movement.wait_map": "waitmap",
   "movement.wait_position": "waitpos", "combat.encounter_rounds": "encounter", "combat.wait_end": "waitbattle", "flow.finish": "end",
 };
@@ -72,6 +72,14 @@ export function parseRoute(source) {
     if (!text) continue;
     const [word, ...args] = text.split(/[\s,]+/);
     const name = Object.hasOwn(aliases, word) ? aliases[word] : word.toLowerCase();
+    if (name === "dropitem") {
+      // dropitem 名称[|名称…]（别名 丢弃道具）：把道具栏里名字与其中一个名称完全相同的道具整格丢掉，
+      // 不做部分匹配（「石」不会丢「石斧」）。与面板共用丢弃队列，不再确认；队列被停止或服务端不接受时脚本报失败。
+      const names = text.slice(word.length).trim().split("|").map((part) => part.trim()).filter(Boolean);
+      if (!names.length || names.some((part) => /[\s,]/.test(part))) throw new Error(`第 ${line} 行：「${name}」参数有误`);
+      steps.push({ op: "drop", args: [], names, line, text });
+      continue;
+    }
     const spec = Object.hasOwn(instructions, name) && instructions[name];
     if (!spec) throw new Error(`第 ${line} 行：未知指令「${name}」`);
     const [op, count, max] = spec;
@@ -93,7 +101,7 @@ export function parseRoute(source) {
 // arguments and map), so a checkpoint is never resumed on a route whose
 // steps were rewritten under the same ID (#659). FNV-1a, 32 bits.
 export function routeFingerprint(steps) {
-  const text = steps.map((step) => [step.op, ...step.args, step.floor ?? ""].join(" ")).join("\n");
+  const text = steps.map((step) => [step.op, ...step.args, ...(step.names ? [JSON.stringify(step.names)] : []), step.floor ?? ""].join(" ")).join("\n");
   let hash = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) {
     hash ^= text.charCodeAt(i);
@@ -237,6 +245,95 @@ function element(tag, text, parent, attributes = {}) {
   for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
   parent.append(node);
   return node;
+}
+
+// itemActionKind mirrors the item window's double click (items.ts click /
+// useItem): an equipped item comes off, a bag equipment piece goes on, a
+// usable item is used on the character or, for "self or pet" items, on a
+// chosen target. Battle-only items, pet equipment (it needs a pet picked in
+// the item window) and jigsaw pieces get no button.
+function dropIdentity(item) {
+  return JSON.stringify({ ...item, pile: 0 });
+}
+
+export function itemActionKind(item) {
+  if (item.slot < 9) return "unequip";
+  if (item.type >= 29 && item.type <= 37) return "";
+  if (item.equip >= 0) return "equip";
+  if (!item.usable || item.field === 1 || item.image >= 25150 && item.image <= 25240) return "";
+  const target = item.target % 100;
+  return target === 0 ? "use" : target === 1 ? "useOn" : "";
+}
+
+// Pet status squares on the 人物 tab (#623, owner layout 2026-12-11). The
+// server keeps the native states: the battle pet (lssproto_KS), standby
+// (lssproto_SPET, 待), rest (休), the ride pet (FAMILY_RidePet) and a pet
+// away with mail. 战骑 is the battle pet that is also ridden.
+const petStatusLabels = { battleRide: "战骑", battle: "战", ride: "骑", standby: "待", rest: "休", mail: "邮" };
+const petStatusNames = { battleRide: "出战并乘骑", battle: "出战", ride: "乘骑", standby: "待命", rest: "休息", mail: "邮件中" };
+
+export function petStatus(pet, pets) {
+  if (pet.state === "mail") return "mail";
+  const fights = pets?.battle === pet.slot, rides = pets?.ride === pet.slot;
+  if (fights && rides) return "battleRide";
+  if (fights) return "battle";
+  if (rides) return "ride";
+  return pet.state === "standby" ? "standby" : "rest";
+}
+
+// petCycle is the order a click walks through, by what the other pets
+// hold: with no battle and no ride pet a rideable pet goes 休 → 待 → 战 →
+// 骑 → 战骑 → 休 and another 休 → 待 → 战 → 休; once another pet fights
+// the rest go 休 → 待 → 骑 → 休 (休 → 待 → 休 when they cannot be ridden);
+// once another pet is ridden 休 → 待 → 战 → 休; with both taken 休 → 待 → 休.
+// A status this pet cannot take now (an egg, a fallen pet, no ride
+// permission, four pets already waiting) is skipped.
+export function petCycle(pet, pets) {
+  const list = pets?.pets ?? [];
+  const otherBattle = pets?.battle >= 0 && pets.battle !== pet.slot;
+  const otherRide = pets?.ride >= 0 && pets.ride !== pet.slot;
+  const rideable = pets?.ride === pet.slot || (pet.rideInfo ? pet.rideInfo === "ok" : !!pet.rideable && pet.loyalty >= 100);
+  let cycle;
+  if (otherBattle && otherRide) cycle = ["rest", "standby"];
+  else if (otherBattle) cycle = rideable ? ["rest", "standby", "ride"] : ["rest", "standby"];
+  else if (otherRide) cycle = ["rest", "standby", "battle"];
+  else cycle = rideable ? ["rest", "standby", "battle", "ride", "battleRide"] : ["rest", "standby", "battle"];
+  const egg = !!pet.egg;
+  const waiting = list.filter((it) => it.slot !== pet.slot && it.state === "standby" &&
+    it.slot !== pets?.battle && it.slot !== pets?.ride).length;
+  return cycle.filter((status) => status === "rest" ||
+    !egg && (status !== "standby" || waiting < 4) && (!status.startsWith("battle") || pet.hp > 0));
+}
+
+export function nextPetStatus(pet, pets) {
+  const cycle = petCycle(pet, pets);
+  const at = cycle.indexOf(petStatus(pet, pets));
+  return cycle[(at + 1) % cycle.length];
+}
+
+// petTransition lists the native requests that take the pet from its
+// status to the wanted one. The server refuses the ride pet as the battle
+// pet (lssproto_KS), so 战骑 is reached by fighting first and mounting
+// after (the kept "卡骑战" order); getting off comes first. A pet that
+// loses the battle or ride role to this one is put on standby (待).
+export function petTransition(pet, pets, wanted) {
+  const from = petStatus(pet, pets);
+  if (!wanted || wanted === from || from === "mail") return [];
+  const slot = pet.slot;
+  const wasBattle = from.startsWith("battle"), wasRide = from === "ride" || from === "battleRide";
+  const wantBattle = wanted.startsWith("battle"), wantRide = wanted === "ride" || wanted === "battleRide";
+  const steps = [];
+  const displacedRide = wantRide && pets?.ride >= 0 && pets.ride !== slot ? pets.ride : -1;
+  const displacedBattle = wantBattle && pets?.battle >= 0 && pets.battle !== slot ? pets.battle : -1;
+  const dismount = wasRide && (!wantRide || wantBattle && !wasBattle);
+  if (dismount || displacedRide >= 0) steps.push(["PetRide", -1]);
+  if (wantBattle && !wasBattle) steps.push(["PetState", slot, "battle"]);
+  else if (!wantBattle && wanted === "standby") steps.push(["PetState", slot, "standby"]);
+  else if (!wantBattle && (wasBattle || from === "standby" || wanted === "rest")) steps.push(["PetState", slot, "rest"]);
+  if (wantRide && (!wasRide || dismount)) steps.push(["PetRide", slot]);
+  if (displacedBattle >= 0) steps.push(["PetState", displacedBattle, "standby"]);
+  if (displacedRide >= 0 && displacedRide !== displacedBattle) steps.push(["PetState", displacedRide, "standby"]);
+  return steps;
 }
 
 // catalogListed decides whether the panel lists a catalogue entry. An entry
@@ -492,6 +589,12 @@ export class FieldAssist {
   battleSequence = 0;
   mapSequence = 0;
   selectingPoint = false;
+  drops = null;
+  dropStatus = "";
+  dropSelection = new Map();
+  batchDrop = false;
+  pendingEquip = [];
+  useChooser = null;
 
   constructor(stage, host) {
     this.host = host;
@@ -615,7 +718,6 @@ export class FieldAssist {
     this.appendPoint = element("button", "添加到脚本", mapActions, { type: "button" });
     this.appendPoint.onclick = () => this.appendSelectedPoint();
     const route = this.routeFields = this.pages.get("script").section;
-    this.routeText = element("input", "", route, { type: "hidden" });
     const picker = this.catalogPicker = element("fieldset", "", route, { class: "sa-assist-picker" });
     element("legend", "选择现成脚本", picker);
     this.taskPicker = element("select", "", picker, { "aria-label": "按任务选脚本" });
@@ -678,6 +780,10 @@ export class FieldAssist {
     this.planNext.onclick = () => this.sendPlan();
     this.manualRoute = element("button", "地图选点路线", route, { type: "button", "aria-pressed": "false" });
     this.manualRoute.onclick = () => this.selectCatalogScript("");
+    const edit = this.routeEditor = element("details", "", route);
+    element("summary", "编辑本地路线", edit);
+    element("small", "每行一步。丢弃道具按完整名称匹配，运行前会确认。", edit);
+    this.routeText = element("textarea", "", edit, { rows: "5", "aria-label": "本地路线指令", spellcheck: "false" });
     this.catalogDetails = element("div", "", route, { class: "sa-assist-catalog-details" });
     this.scriptProgress = element("output", "", route);
     const points = this.routePoints = element("div", "", route, { class: "sa-assist-checks" });
@@ -808,15 +914,15 @@ export class FieldAssist {
         ["healHP", "人物体力低于 (%)", "number"], ["petHP", "战宠或骑宠体力低于 (%)", "number"], ["keepMP", "保留气力 (%)", "number"],
         ["pauseEncounterHP", "暂停遇敌体力 (%)，0 为关闭", "number", 99],
         ["resumeEncounterHP", "恢复遇敌体力 (%)", "number", 100]]],
-      ["petswap", [["petSwap", "战斗外自动换宠"], ["petSwapHP", "出战宠物体力低于 (%) 就换，0 为不看", "number"],
+      ["petswap", [["petSwap", "战斗外自动换宠（换上状态为“待”的宠物，同人物页的等待状态智能上战）"], ["petSwapHP", "出战宠物体力低于 (%) 就换，0 为不看", "number"],
         ["petSwapLoyalty", "出战宠物忠诚度低于就换，0 为不看", "number", 100], ["petSwapDown", "上一场倒下的，下一场前换一只能战斗的"],
-        ["petSwapRide", "允许动骑乘的宠物（下骑去战斗，或换掉同时出战的那一份）"]]],
+        ["petSwapRide", "允许换掉同时乘骑的出战宠物（它仍然是骑宠）"]]],
       ["display", [["combatLog", "快速战斗时显示战况"]]],
     ]) {
       for (const args of fields) option(pages.get(id).section, ...args);
     }
     element("small", "在右侧「常用」开启自动恢复后使用这些规则。", pages.get("recovery").section);
-    element("small", "只在战斗外换，只会把人物窗口宠物页里勾了「自动换宠」的宠物换上场，间隔至少 1 分钟。", pages.get("petswap").section);
+    element("small", "只在战斗外换，只会把辅助面板「人物」页里勾了「自动换宠」的宠物换上场，间隔至少 1 分钟。", pages.get("petswap").section);
     dialog.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -1295,6 +1401,7 @@ export class FieldAssist {
   describeCatalog() {
     this.setFirstPart(this.catalogID === "" ? "" : this.firstPart);
     const chosen = this.catalog.find((entry) => entry.id === this.catalogID);
+    if (this.routeEditor) this.routeEditor.hidden = this.catalogID !== "";
     this.manualRoute.setAttribute("aria-pressed", String(this.catalogID === ""));
     this.catalogDetails.replaceChildren();
     if (chosen) {
@@ -1514,15 +1621,7 @@ export class FieldAssist {
         ]];
       });
     } else {
-      const active = inventory?.items?.filter((item) => item.slot < 9) ?? [];
-      const bag = inventory?.items?.filter((item) => item.slot >= 9) ?? [];
-      details = [
-        [`${own?.name ?? ""} Lv.${own?.level ?? 0}`, [`HP ${fmt(own?.hp, own?.maxHp)} · 气 ${fmt(own?.mp, own?.maxMp)}`,
-          `攻 ${own?.atk ?? 0} · 防 ${own?.def ?? 0} · 敏 ${own?.agi ?? 0}`, `石币 ${(inventory?.gold ?? 0).toLocaleString()}`]],
-        ["装备", active.map((item) => item.name)],
-        ["宠物", (pets?.pets ?? []).map(petStats)],
-        [`道具 · ${bag.length} 格`, bag.map((item) => `${item.name} ×${item.pile || 1}`)],
-      ];
+      return this.renderPlayer(body, own, pets, inventory, battle, fmt, petStats);
     }
     const fingerprint = JSON.stringify(details);
     if (body.dataset.content === fingerprint) return;
@@ -1533,6 +1632,368 @@ export class FieldAssist {
       element("strong", name, group);
       for (const value of values.filter(Boolean)) element("div", value, group);
     }
+  }
+
+  // renderPlayer is the 人物 tab (#623, owner layout 2026-12-11): the
+  // character, the equipment, the carried pets with a coloured status square
+  // and the 等待状态智能上战 switch, then the bag. Every action sends the
+  // request the native windows send (PetState, PetRide, ItemUse, ItemMove,
+  // ItemDrop), so the server applies the same rules as manual play.
+  renderPlayer(body, own, pets, inventory, battle, fmt, petStats) {
+    const items = inventory?.items ?? [];
+    const petList = pets?.pets ?? [];
+    for (const [slot, snapshot] of this.dropSelection) {
+      if (!items.some(item => item.slot === slot && slot >= 9 && JSON.stringify(item) === snapshot)) this.dropSelection.delete(slot);
+    }
+    if (this.useChooser && !items.some(item => this.useChooser.snapshot === JSON.stringify(item))) this.useChooser = null;
+    this.pendingEquip = this.pendingEquip.filter(job => items.some(item => job.snapshot === JSON.stringify(item)));
+    const dropping = this.dropping();
+    const fingerprint = JSON.stringify(["player", own?.name, own?.level, own?.hp, own?.maxHp, own?.mp, own?.maxMp, own?.atk, own?.def, own?.agi,
+      inventory?.gold, items, petList, pets?.battle, pets?.ride, !!battle, this.policy.petSwap, this.batchDrop, [...this.dropSelection],
+      this.dropStatus, [...dropping], this.pendingEquip, this.useChooser]);
+    if (body.dataset.content === fingerprint) return;
+    body.dataset.content = fingerprint;
+    body.replaceChildren();
+    const locked = !!battle;
+    const button = (parent, label, onclick, attributes = {}) => {
+      const node = element("button", label, parent, { type: "button", ...attributes });
+      node.onclick = (event) => { event.stopPropagation(); node.blur(); onclick(); };
+      return node;
+    };
+    const head = element("section", "", body, { class: "sa-assist-details" });
+    element("strong", `${own?.name ?? ""} Lv.${own?.level ?? 0}`, head);
+    for (const line of [`HP ${fmt(own?.hp, own?.maxHp)} · 气 ${fmt(own?.mp, own?.maxMp)}`,
+      `攻 ${own?.atk ?? 0} · 防 ${own?.def ?? 0} · 敏 ${own?.agi ?? 0}`, `石币 ${(inventory?.gold ?? 0).toLocaleString()}`]) element("div", line, head);
+    if (locked) element("small", "战斗中：宠物状态不能改，换装备会在战斗结束后处理。", head);
+
+    const titled = (label, title) => {
+      const group = element("section", "", body, { class: "sa-assist-details", "aria-label": label });
+      const bar = element("div", "", group, { class: "sa-assist-titlebar" });
+      element("strong", title ?? label, bar);
+      return [group, element("div", "", bar, { class: "sa-assist-titletools" })];
+    };
+    const pendingNote = (row, item) => {
+      const job = this.pendingEquip.find((it) => it.slot === item.slot);
+      if (job) element("span", `处理中（${job.label}）…`, row, { class: "sa-assist-pending" });
+    };
+
+    const [equipGroup] = titled("装备");
+    const worn = items.filter((item) => item.slot < 9);
+    if (!worn.length) element("div", "没有装备", equipGroup);
+    for (const item of worn) {
+      const row = element("div", item.name, equipGroup, { class: "sa-assist-item", title: "双击卸下" });
+      row.ondblclick = () => this.itemDoubleClick(item.slot);
+      pendingNote(row, item);
+    }
+
+    const [petGroup, petTools] = titled("宠物");
+    const smart = element("label", "等待状态智能上战", petTools, { class: "sa-assist-check" });
+    const smartBox = element("input", "", smart, { type: "checkbox" });
+    smart.append(smartBox);
+    smartBox.checked = !!this.policy.petSwap;
+    smartBox.onchange = () => {
+      this.policy.petSwap = smartBox.checked;
+      this.savePolicy();
+    };
+    if (!petList.length) element("div", "没有携带宠物", petGroup);
+    for (const pet of petList) {
+      const row = element("div", "", petGroup, { class: "sa-assist-pet" });
+      const status = petStatus(pet, pets);
+      const next = status === "mail" ? "" : nextPetStatus(pet, pets);
+      const square = button(row, petStatusLabels[status], () => this.cyclePet(pet.slot), {
+        class: "sa-assist-pet-state", "data-state": status,
+        "aria-label": `${pet.freeName || pet.name}：${petStatusNames[status]}`,
+        title: status === "mail" ? "邮件中" : locked ? "战斗中不能改" : `点一下改为：${petStatusNames[next]}`,
+      });
+      square.disabled = locked || !next || next === status;
+      element("span", petStats(pet), row);
+    }
+
+    const bag = items.filter((item) => item.slot >= 9);
+    const [itemGroup, itemTools] = titled("道具", `道具 · ${bag.length} 格`);
+    if (this.batchDrop) {
+      button(itemTools, `确认（${this.dropSelection.size}）`, () => this.confirmBatchDrop(), { class: "sa-assist-link" });
+      button(itemTools, "取消", () => this.cancelBatchDrop(), { class: "sa-assist-link" });
+    } else {
+      const start = button(itemTools, "🚮批量丢弃道具", () => { this.batchDrop = true; this.renderDetails(); }, { class: "sa-assist-link" });
+      start.disabled = locked || !bag.length;
+    }
+    if (this.dropStatus) {
+      const line = element("div", "", itemGroup, { class: "sa-assist-buttons" });
+      element("output", this.dropStatus, line, { role: "status" });
+      if (this.drops) button(line, "全部停止", () => this.stopDrops("已停止丢弃"));
+    }
+    if (!bag.length) element("div", "道具栏是空的", itemGroup);
+    for (const item of bag) {
+      const row = element("div", "", itemGroup, { class: "sa-assist-item", title: "双击使用，右键丢弃" });
+      if (this.batchDrop) {
+        const box = element("input", "", row, { type: "checkbox", "aria-label": `选中${item.name}` });
+        box.checked = this.dropSelection.has(item.slot);
+        box.onchange = () => {
+          if (box.checked) this.dropSelection.set(item.slot, JSON.stringify(item)); else this.dropSelection.delete(item.slot);
+          this.renderDetails();
+        };
+      }
+      element("span", `${item.name} ×${item.pile || 1}`, row);
+      if (dropping.has(item.slot)) element("span", "丢弃中", row, { class: "sa-assist-dropping" });
+      pendingNote(row, item);
+      row.ondblclick = () => this.itemDoubleClick(item.slot);
+      row.oncontextmenu = (event) => {
+        event.preventDefault();
+        this.itemRightClick(item.slot);
+      };
+      if (this.useChooser?.slot === item.slot && this.useChooser.snapshot === JSON.stringify(item)) {
+        const pick = element("div", "使用对象：", itemGroup, { class: "sa-assist-buttons sa-assist-target" });
+        button(pick, own?.name || "自己", () => this.useOn(item.slot, 0));
+        for (const pet of petList) button(pick, pet.freeName || pet.name, () => this.useOn(item.slot, pet.slot + 1));
+        button(pick, "取消", () => { this.useChooser = null; this.renderDetails(); });
+      }
+    }
+  }
+
+  redraw() {
+    if (this.page === "player" && this.panel && !this.panel.hidden) this.renderDetails();
+  }
+
+  // cyclePet moves the pet one step along the owner's status cycle
+  // (nextPetStatus) with the native requests, in the order the server
+  // accepts them. A pet pushed out of the battle or ride role goes to 待.
+  cyclePet(slot) {
+    const { pets } = this.host.details?.() ?? {};
+    const pet = pets?.pets?.find((it) => it.slot === slot);
+    if (!pet || this.host.state?.()?.battle) return;
+    for (const [request, ...args] of petTransition(pet, pets, nextPetStatus(pet, pets))) {
+      if (request === "PetState") this.host.petState?.(...args);
+      else this.host.petRide?.(...args);
+    }
+  }
+
+  // itemDoubleClick is the item window's double click: an equipped piece
+  // comes off, a bag piece goes on (替换 when the place is taken), a usable
+  // item is used, and an item for "self or pet" asks for the target. An
+  // equipment change that cannot happen now (battle, an open window) waits
+  // as 处理中 and is sent once it can.
+  itemDoubleClick(slot) {
+    const items = this.host.details?.().inventory?.items ?? [];
+    const item = items.find((it) => it.slot === slot);
+    if (!item) return;
+    const kind = itemActionKind(item);
+    if (kind === "use") this.host.itemUse?.(slot, 0, item.guard);
+    else if (kind === "useOn") {
+      this.useChooser = { slot, snapshot: JSON.stringify(item) };
+      this.redraw();
+    } else if (kind === "equip" || kind === "unequip") {
+      const label = kind === "unequip" ? "卸下" : items.some((it) => it.slot === item.equip) ? "替换" : "装上";
+      this.pendingEquip = this.pendingEquip.filter((job) => job.slot !== slot);
+      this.pendingEquip.push({ slot, snapshot: JSON.stringify(item), kind, label });
+      this.tickEquip();
+      this.redraw();
+    }
+  }
+
+  useOn(slot, target) {
+    const selected = this.useChooser;
+    this.useChooser = null;
+    const item = this.host.details?.().inventory?.items?.find(it => it.slot === slot);
+    if (!item || selected?.slot !== slot || selected.snapshot !== JSON.stringify(item)) return this.redraw();
+    this.host.itemUse?.(slot, target, item.guard);   // lssproto_ID_send：0 自己，1..5 第几只宠物
+    this.redraw();
+  }
+
+  tickEquip() {
+    if (!this.pendingEquip.length) return;
+    const { battle, blocked } = this.host.state?.() ?? {};
+    if (battle || blocked) return;
+    const items = this.host.details?.().inventory?.items ?? [];
+    for (const job of this.pendingEquip.splice(0)) {
+      const current = items.find(item => job.snapshot === JSON.stringify(item));
+      if (!current) continue;
+      if (job.kind === "unequip") this.host.itemMove?.(job.slot, -1, current.guard);  // 双击装备栏：卸到道具栏的空格
+      else this.host.itemUse?.(job.slot, 0, current.guard);                           // 双击装备品：服务端 ItemUse 装上（CHAR_moveEquipItem）
+    }
+    this.redraw();
+  }
+
+  // itemRightClick drops the item after one confirmation; on an item that
+  // is being dropped it cancels that item instead.
+  itemRightClick(slot) {
+    if (this.dropping().has(slot)) return this.cancelDrop(slot);
+    this.dropItems([slot]);
+  }
+
+  confirmBatchDrop() {
+    const slots = [...this.dropSelection.keys()];
+    const items = this.host.details?.().inventory?.items ?? [];
+    if (slots.some(slot => slot < 9 || JSON.stringify(items.find(item => item.slot === slot)) !== this.dropSelection.get(slot))) {
+      this.dropSelection.clear();
+      this.dropStatus = "道具已变化，请重新勾选";
+      return this.redraw();
+    }
+    this.batchDrop = false;
+    this.dropSelection.clear();
+    // 确认 is the one confirmation for the batch.
+    if (slots.length) this.dropItems(slots, { confirm: false });
+    this.redraw();
+  }
+
+  cancelBatchDrop() {
+    this.batchDrop = false;
+    this.dropSelection.clear();
+    this.redraw();
+  }
+
+  // dropping lists the bag slots the queue still has pieces to drop from.
+  dropping() {
+    return new Set((this.drops?.entries ?? []).filter((entry) => entry.left > 0).map((entry) => entry.slot));
+  }
+
+  cancelDrop(slot) {
+    const queue = this.drops;
+    const entry = queue?.entries.find((it) => it.slot === slot);
+    if (!entry) return;
+    if (this.run?.dropQueue === queue) return this.stopDrops("已取消路线丢弃");
+    queue.entries.splice(queue.entries.indexOf(entry), 1);
+    // Requests already sent may settle after cancellation. Show the
+    // remaining workload, never a misleading batch total for those slots.
+    queue.partialCancel = true;
+    queue.total -= entry.left ?? 0;
+    if (!queue.entries.some((it) => it.left > 0)) return this.stopDrops(`已取消后续丢弃 ${entry.name}，已发出的请求仍可能生效`);
+    this.tickDrops(performance.now());
+    this.redraw();
+  }
+
+  // dropItems is the one drop queue (#623, #619): the panel's single and
+  // batch drops, the after-battle meat drop and route scripts all go
+  // through it. The panel's right-click asks once (owner layout
+  // 2026-12-11: a single item asks too); the batch's 确认 button, route
+  // scripts and the meat drop pass confirm: false. Each ItemDrop puts one
+  // piece on a free tile around the character, so the queue sends at most
+  // as many requests as there are free tiles, then waits for the ground or
+  // the character's position to change and continues until done.
+  dropItems(slots, { confirm: ask = true, now = performance.now() } = {}) {
+    if (this.drops && this.run?.dropQueue === this.drops) return false;
+    const bag = this.host.details?.().inventory;
+    const inventory = bag?.items ?? [];
+    const receipt = slot => bag?.dropCounts?.[slot] ?? 0;
+    const picked = [...new Set(slots)].map((slot) => inventory.find((item) => item.slot === slot)).filter(Boolean);
+    if (!picked.length) return false;
+    const total = picked.reduce((sum, item) => sum + (item.pile || 1), 0);
+    if (ask) {
+      const prompt = picked.length > 1 ? `要丢掉这 ${picked.length} 样道具（共 ${total} 个）吗？\n${picked.map((item) => item.name).join("、")}`
+        : `要丢掉 ${picked[0].name}（共 ${total} 个）吗？`;
+      if (!confirm(prompt)) return false;
+    }
+    for (const item of picked) this.dropSelection.delete(item.slot);
+    if (this.drops) {
+      // Keep pending receipts intact. Re-selecting an active slot cannot
+      // authorize an intervening shrink or reset the observed count.
+      for (const item of picked) {
+        const entry = this.drops.entries.find(it => it.slot === item.slot);
+        if (entry?.left) continue;
+        const fresh = { slot: item.slot, id: item.id, name: item.name, snapshot: dropIdentity(item),
+          guard: item.guard, accepted: receipt(item.slot), left: item.pile || 1 };
+        if (entry) Object.assign(entry, fresh, { minimum: fresh.left });
+        else this.drops.entries.push(fresh);
+        this.drops.total += fresh.left;
+      }
+      this.tickDrops(now);
+      return true;
+    }
+    this.drops = { entries: picked.map((item) => ({ slot: item.slot, id: item.id, name: item.name, snapshot: dropIdentity(item), guard: item.guard, accepted: receipt(item.slot), left: item.pile || 1 })),
+      total, done: 0, waitUntil: -Infinity, sent: 0, stalls: 0, note: "" };
+    this.tickDrops(now);
+    return true;
+  }
+
+  // stopDrops ends the queue; outcome is "done" when every piece left the
+  // bag, "stopped" by hand or timeout, "refused" when the server kept
+  // refusing. A route script's dropitem step fails unless it is "done".
+  stopDrops(status, outcome = "stopped") {
+    if (this.drops) this.drops.outcome = outcome;
+    this.drops = null;
+    this.dropStatus = status;
+    if (this.page === "player" && this.panel && !this.panel.hidden) this.renderDetails();
+  }
+
+  // freeDropTiles counts the tiles around the character where the server's
+  // dropTile would put an item: walkable and without an item or gold on it.
+  freeDropTiles(field) {
+    const { x, y } = field.self;
+    const ground = [...(field.actors?.values?.() ?? [])].filter((actor) => actor.kind === "item" || actor.kind === "gold");
+    return (this.host.directions ?? []).filter(([dx, dy]) => {
+      const nx = x + dx, ny = y + dy;
+      return field.canEnter(nx, ny) && !ground.some((actor) => actor.x === nx && actor.y === ny);
+    }).length;
+  }
+
+  tickDrops(now) {
+    const queue = this.drops;
+    if (!queue) return;
+    if (this.run?.dropQueue === queue && (this.run.paused || now >= this.run.deadline)) return;
+    const bag = this.host.details?.().inventory;
+    const inventory = bag?.items ?? [];
+    let left = 0;
+    for (const entry of queue.entries) {
+      const item = inventory.find((it) => it.slot === entry.slot && it.id === entry.id);
+      // A larger stack was never confirmed. Stop even if its item type
+      // is unchanged. A fresh selection can authorize the new stack.
+      if (item && (dropIdentity(item) !== entry.snapshot || (item.pile || 1) > entry.left)) {
+        return this.stopDrops("道具已变化，已停止丢弃");
+      }
+      const remaining = item ? item.pile || 1 : 0;
+      const accepted = bag?.dropCounts?.[entry.slot] ?? 0;
+      // Only the world loop can confirm a drop. Moving, equipping or using
+      // the item changes the pile without incrementing this slot's counter.
+      if (entry.left - remaining !== accepted - entry.accepted || remaining < (entry.minimum ?? entry.left)) return this.stopDrops("道具数量已变化，已停止丢弃");
+      entry.accepted = accepted;
+      entry.left = remaining;
+      left += entry.left;
+    }
+    // A move to another slot can empty the original slot even after
+    // requests were sent. Never advance a route with matching items left.
+    if (this.run?.dropQueue === queue && inventory.some(it => it.slot >= 9 &&
+        this.run.steps[this.run.cursor].names.includes(it.name) &&
+        !queue.entries.some(entry => entry.slot === it.slot && entry.left))) {
+      return this.stopDrops("道具已移格或新增，已停止丢弃");
+    }
+    const done = queue.total - left;
+    if (done > queue.done) queue.stalls = 0;
+    queue.done = done;
+    const progress = queue.partialCancel
+      ? (left ? `已部分取消，剩余待丢 ${left} 件` : "其余道具已丢完，取消前已发出的请求仍可能生效")
+      : `已丢 ${done}/${queue.total}`;
+    const show = (status) => {
+      if (this.dropStatus === status) return;
+      this.dropStatus = status;
+      if (this.page === "player" && this.panel && !this.panel.hidden) this.renderDetails();
+    };
+    if (!left) return this.stopDrops(progress, "done");
+    const { field, battle, blocked } = this.host.state();
+    if (battle || blocked || !field?.self) return show(`${progress} · 等待回到地图`);
+    if (now < queue.waitUntil) return show(progress + queue.note);
+    if (queue.sent && queue.done === queue.sentAt) {
+      // The last chunk changed nothing although tiles looked free: the server
+      // refused it (locked item, busy). Stop instead of resending forever.
+      if (++queue.stalls >= 3) return this.stopDrops(`${progress} · 服务端没有接受，已停止`, "refused");
+    }
+    const free = this.freeDropTiles(field);
+    if (!free) {
+      queue.waitUntil = now + 1000;
+      queue.sent = 0;
+      queue.note = " · 周围地面已满，移动或等地上的东西消失后继续";
+      return show(progress + queue.note);
+    }
+    queue.note = "";
+    let budget = Math.min(free, left);
+    queue.sent = budget;
+    queue.sentAt = queue.done;
+    for (const entry of queue.entries) {
+      entry.minimum = Math.max(0, entry.left - budget);
+      for (let k = 0; k < entry.left && budget > 0; k++, budget--) this.host.dropItem?.(entry.slot, entry.guard, entry.left - k);
+      if (!budget) break;
+    }
+    queue.waitUntil = now + 1200; // let ObjAppear and Inventory arrive before counting free tiles again
+    show(progress);
   }
 
   readProfile() {
@@ -1575,6 +2036,12 @@ export class FieldAssist {
     this.checkpointOffer = null;
     this.key = key;
     this.serverTask = null;
+    this.drops = null;
+    this.dropStatus = "";
+    this.dropSelection.clear();
+    this.batchDrop = false;
+    this.pendingEquip = [];
+    this.useChooser = null;
     this.encounterRecovery = null;
     if (this.recruitStatus) this.reportPartyRecruitment({});
     this.catalogID = undefined;
@@ -1742,6 +2209,7 @@ export class FieldAssist {
     this.clearPoint.disabled = !this.profile.destination || !!mode;
     this.encounterFields.disabled = !!mode;
     this.catalogPicker.disabled = this.manualRoute.disabled = !!mode;
+    if (this.routeText) this.routeText.disabled = !!mode;
     const point = this.selected;
     if (this.selectingPoint) this.mapPreview.textContent = "点击游戏画面上的目标格子。";
     else this.mapPreview.textContent = point ? `目标 (${point.x}, ${point.y}) · 预计 ${point.steps} 步` : "在游戏画面选一个可通行的格子。";
@@ -1835,6 +2303,10 @@ export class FieldAssist {
     }
     const local = mode === "route" && route === this.profile.route;
     if (mode === "route") this.checkRouteFloor(steps, field, local, cursor);
+    const discard = [...new Set(steps.slice(cursor).flatMap(step => step.op === "drop" ? step.names : []))];
+    if (discard.length && !confirm(`这条路线会丢弃背包里名称完全匹配的整堆道具：${discard.join("、")}。确定运行？`)) {
+      throw new Error("已取消运行，未丢弃道具");
+    }
     this.host.takeMovement();
     this.run = {
       mode, hp, name, level, captureHp, steps, cursor, entered: false, floor: field.floor, routeID,
@@ -1871,6 +2343,7 @@ export class FieldAssist {
   }
 
   finish(reason, keepCheckpoint = false) {
+    if (this.drops && this.run?.dropQueue === this.drops) this.stopDrops("路线结束，已停止丢弃");
     this.clearTarget();
     // A finished or stopped route clears the server's copy; changing
     // character keeps it for the next login.
@@ -2101,6 +2574,8 @@ export class FieldAssist {
   }
 
   tick(now) {
+    if (!this.drops || this.run?.dropQueue !== this.drops) this.tickDrops(now);
+    this.tickEquip();
     const run = this.run;
     if (!run) return;
     this.syncPolicy();
@@ -2160,6 +2635,8 @@ export class FieldAssist {
       run.floor = field.floor;
       run.mapSequence = this.mapSequence;
       run.walkIssued = false;
+      run.dropIssued = false;
+      run.dropQueue = null;
     }
     const next = () => {
       this.clearTarget();
@@ -2168,7 +2645,10 @@ export class FieldAssist {
       this.reportRoute(run);
     };
     this.show(`第 ${step.line} 行 · ${step.text}`);
-    if (now >= run.deadline) return this.finish(`第 ${step.line} 行等待超时`);
+    if (now >= run.deadline) {
+      if (step.op === "drop" && run.dropQueue && this.drops === run.dropQueue) this.stopDrops("丢弃超时，已停止");
+      return this.finish(`第 ${step.line} 行等待超时`);
+    }
     const changedMap = field.floor !== run.floor || run.mapSequence !== this.mapSequence;
     if (!changedMap && this.routeFloorPause(run, step, field)) return;
     if (step.op === "floor") {
@@ -2184,6 +2664,20 @@ export class FieldAssist {
       if (this.battleSequence - run.startBattle >= step.args[0]) next();
       else if (changedMap) this.finish(`第 ${step.line} 行遇敌时地图已变更`);
       else this.walkForEncounter(field, run, now);
+    } else if (step.op === "drop") {
+      if (!run.dropIssued) {
+        if (this.drops) return; // do not adopt a manual or after-battle queue
+        run.dropIssued = true;
+        run.deadline = now + 600000; // the ground clears only as dropped items vanish
+        const items = this.host.details?.().inventory?.items ?? [];
+        const slots = items.filter((item) => item.slot >= 9 && step.names.includes(item.name)).map((item) => item.slot);
+        if (!slots.length || !this.dropItems(slots, { confirm: false, now })) return next();
+        run.dropQueue = this.drops;
+      }
+      if (this.drops && this.drops === run.dropQueue) this.tickDrops(now);
+      if (this.drops === run.dropQueue) return;
+      if (run.dropQueue?.outcome !== "done") return this.finish(`第 ${step.line} 行丢弃未完成：${this.dropStatus || "队列已停止"}`);
+      next();
     } else if (step.op === "walk" || step.op === "exit") {
       const [x, y] = step.args;
       const expected = run.steps[run.cursor + 1];

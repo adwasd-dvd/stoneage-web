@@ -70,7 +70,7 @@ type Pet struct {
 	// 宠物融合（petfusion 包，#584）：Fused 是 CHAR_FUSIONBEIT（1 = 宠物蛋或融合宠）；Egg 是还没孵化的蛋，旧存档都没有
 	Fused int     `json:"fused,omitempty"`
 	Egg   *PetEgg `json:"egg,omitempty"`
-	// AutoSwap 是宠物窗口的"自动换宠"勾选（#623）：辅助只会派出勾选了的宠物
+	// 保留旧档标记和居民新捕宠物的保护条件。真人自动换宠现在依据待命状态。
 	AutoSwap bool `json:"autoSwap,omitempty"`
 }
 
@@ -349,7 +349,6 @@ func (w *World) petInfo(e *entity, i int) proto.PetInfo {
 	if p.Fused > 0 {
 		info.Fused = true // 融合宠与宠物蛋（#584）
 	}
-	info.AutoSwap = p.AutoSwap
 	if p.incubating() {
 		info.Egg = &proto.PetEgg{Feeds: p.Egg.Feeds, Wait: int(max(0, petfusion.FeedWait(p.Egg.Last, w.now().Unix()))),
 			Nutrient: slices.Clone(p.Egg.Nutrient[:])}
@@ -459,21 +458,6 @@ func (w *World) requestPetState(e *entity, slot int, state string) bool {
 	}
 	w.petsChanged(e)
 	return ok
-}
-
-// PetAutoSwap is the pet window's "自动换宠" checkbox (#623): only pets ticked
-// here may be sent out by the shared assist. The flag stays with the pet.
-func (w *World) PetAutoSwap(charID, slot int, allow bool) {
-	w.Do(func() {
-		e := w.players[charID]
-		if e == nil {
-			return
-		}
-		if p := w.petAt(e, slot); p != nil && p.AutoSwap != allow {
-			p.AutoSwap = allow
-			w.petsChanged(e)
-		}
-	})
 }
 
 // PetRename 是 lssproto_KN_recv + CHAR_inputUserPetName：只有捕获它的人能改名，最多 16 个字节；空字串回到原名。
