@@ -403,7 +403,7 @@ func (w *World) residentActivityStep(e *entity, plan activities.Plan) (activitie
 		// Compare the resident's readiness before it spends time on the dungeon approach.
 		step.Blocked = w.residentQuestTrialBlock(e, plan)
 	}
-	return step, ok
+	return w.protectPlayerQuestFeather(e, step), ok
 }
 
 func (w *World) nativeActivityComplete(e *entity, plan activities.Plan) bool {
@@ -816,6 +816,11 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 		return true
 	}
 	if route.Action == "feather" {
+		// Recheck the inventory in case a quest item arrived after planning.
+		if safe := w.protectPlayerQuestFeather(e, step); safe.Blocked != "" {
+			w.residentActivityBlocked(e, step, safe.Blocked)
+			return false
+		}
 		name := fmt.Sprintf("feather:%d", route.To)
 		slot, item := w.residentScriptNamedItem(e, name)
 		if item == nil || residentHasFreight(e) {

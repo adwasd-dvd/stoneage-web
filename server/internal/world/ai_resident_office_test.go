@@ -75,6 +75,21 @@ func TestOfficeActivityStages(t *testing.T) {
 			t.Error("missing return ticket")
 			return
 		}
+		ready, ok := w.residentActivityStep(e, plan)
+		if !ok || ready.Blocked != "" || ready.Target.Action != "feather" {
+			t.Error("expected ready return")
+			return
+		}
+		for _, mic := range []int{2609, 2704} {
+			e.inv[data.ItemSlots-1] = w.newItem(g.Items[mic])
+			if step, ok := w.residentActivityStep(e, plan); !ok || step.Blocked == "" {
+				t.Errorf("unsafe return offered with %d", mic)
+			}
+			if w.executeResidentActivity(e, plan, ready) || e.floor != 7015 || !w.hasItem(e, mic) || !w.hasItem(e, ticket) || !w.hasItem(e, 20198) {
+				t.Errorf("unsafe return with %d", mic)
+				return
+			}
+		}
 		e.inv[data.ItemSlots-1] = w.newItem(g.Items[20198])
 		if step, ok := w.residentActivityStep(e, plan); ok && step.Blocked == "" {
 			t.Error("duplicate letter should block departure")
