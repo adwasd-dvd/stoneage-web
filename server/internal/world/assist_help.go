@@ -80,10 +80,26 @@ type interpreterSkips struct {
 	ActorBudget  uint64 `json:"actor_budget"`
 }
 
+// Separate a diagnosis-only offer from declining an available retry.
+// Count choices only after the original frame and current plan match.
+type interpreterChoiceCounts struct {
+	Requested uint64 `json:"requested"`
+	Keep      uint64 `json:"keep"`
+	Check     uint64 `json:"check"`
+	Retry     uint64 `json:"retry"`
+}
+
+type interpreterChoices struct {
+	NPC       interpreterChoiceCounts `json:"npc,omitzero"`
+	Path      interpreterChoiceCounts `json:"path_without_retry,omitzero"`
+	Retryable interpreterChoiceCounts `json:"path_with_retry,omitzero"`
+}
+
 type ScriptHelpStatus struct {
-	Skips    interpreterSkips `json:"interpreter_skips,omitzero"`
-	Player   ScriptHelpStats  `json:"player"`
-	Resident ScriptHelpStats  `json:"resident"`
+	Choices  interpreterChoices `json:"interpreter_choices,omitzero"`
+	Skips    interpreterSkips   `json:"interpreter_skips,omitzero"`
+	Player   ScriptHelpStats    `json:"player"`
+	Resident ScriptHelpStats    `json:"resident"`
 }
 
 type assistHelpRequest struct {

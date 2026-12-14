@@ -9,16 +9,21 @@ import (
 )
 
 func TestScriptHelpInterpreter(t *testing.T) {
-	for _, tc := range []string{"button", "timeout", "declined", "disabled", "walk", "walk-reserved", "full", "stale", "cancelled", "cooldown", "budget", "planning"} {
+	for _, tc := range []string{"button", "path-check", "walk-keep", "walk-check", "timeout", "declined", "disabled", "walk", "walk-reserved", "full", "stale", "cancelled", "cooldown", "budget", "planning"} {
 		t.Run(tc, func(t *testing.T) {
 			w, _, _ := setup(t)
+			defer func() {
+				if w.Panics() != 0 {
+					t.Error("world recovered panic")
+				}
+			}()
 			var e *entity
 			var run *residentScriptRun
 			var m scriptHelpModel
 			var now time.Time
 			var gold int
 			retryWalk := tc == "walk" || tc == "walk-reserved"
-			walk := retryWalk || tc == "stale" || tc == "cancelled"
+			walk := retryWalk || tc == "walk-keep" || tc == "walk-check" || tc == "stale" || tc == "cancelled"
 			w.Do(func() {
 				p, actor, program := sharedAssistResidentFixture(t, w)
 				e = actor
@@ -56,11 +61,13 @@ func TestScriptHelpInterpreter(t *testing.T) {
 				line := []string{"button", "private"}
 				if walk {
 					line = program.Code[3]
+				} else if tc == "path-check" {
+					line = []string{"chmap", itoa(e.x), itoa(e.y)}
 				}
 				w.startResidentScript(e, &activities.Script{ID: "s2-stuck", Title: "private", Category: "任务", Code: [][]string{line, {"end"}}})
 				run = p.resident.script
 				for i := 0; i < residentScriptRetries; i++ {
-					if walk {
+					if walk || tc == "path-check" {
 						w.retryResidentScript(e, "private path", "")
 					} else {
 						w.executeResidentScriptLine(e, run, line[0], line[1:])
@@ -74,7 +81,7 @@ func TestScriptHelpInterpreter(t *testing.T) {
 					if got := w.aiActors.scriptHelp.Skips; got != want[tc] {
 						t.Errorf("unexpected skips %+v", got)
 					}
-					if p.resident.script != nil || w.aiActors.scriptHelp.Resident.Requested != 0 {
+					if p.resident.script != nil || w.aiActors.scriptHelp.Resident.Requested != 0 || w.aiActors.scriptHelp.Choices != (interpreterChoices{}) {
 						t.Error("disabled model must fall back")
 					}
 					return
@@ -108,7 +115,10 @@ func TestScriptHelpInterpreter(t *testing.T) {
 				}
 			})
 			reply := "retry"
-			if tc == "declined" {
+			if tc == "walk-keep" {
+				reply = "keep"
+			}
+			if tc == "declined" || tc == "walk-check" || tc == "path-check" {
 				reply = "check"
 			}
 			m.reply <- "{\"goal\":\"" + reply + "\"}"
@@ -130,13 +140,32 @@ func TestScriptHelpInterpreter(t *testing.T) {
 				switch tc {
 				case "walk", "walk-reserved":
 					want = ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Executed: 1, Advanced: 1}
-				case "declined":
+				case "declined", "walk-keep", "walk-check", "path-check":
 					want.Valid = 1
 				case "timeout":
 					want.Timeout = 1
 				}
 				if got := w.aiActors.scriptHelp.Resident; got != want || gold != e.char.Gold {
 					t.Errorf("at %d,%d pc=%d got %+v want %+v", e.x, e.y, run.pc, got, want)
+				}
+				var groups interpreterChoices
+				counts := &groups.NPC
+				if tc == "path-check" {
+					counts = &groups.Path
+				}
+				if walk {
+					counts = &groups.Retryable
+				}
+				counts.Requested = 1
+				if retryWalk {
+					counts.Retry = 1
+				} else if tc == "walk-keep" {
+					counts.Keep = 1
+				} else if tc == "declined" || tc == "walk-check" || tc == "path-check" {
+					counts.Check = 1
+				}
+				if w.aiActors.scriptHelp.Choices != groups {
+					t.Errorf("choices %+v, want %+v", w.aiActors.scriptHelp.Choices, groups)
 				}
 				if !retryWalk && run.pc != 0 {
 					t.Error("did not preserve blocked instruction")
