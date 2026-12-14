@@ -44,8 +44,19 @@ func TestResidentAbuKeepsOneUsableBackupWhileLoyaltyRecovers(t *testing.T) {
 		if got := w.residentBackupCaptureTarget(e, player); got != -1 {
 			t.Errorf("duplicate target %d", got)
 		}
-		if cmd := w.residentCaptureCommand(e, player); cmd != nil {
-			t.Error("generic capture bypassed the loyalty gap")
+		// Keep the target constant and isolate the generic capture gate
+		// on the approach as well as on the recruitment floor.
+		player.CaptureUp = 99
+		for i := 1; i < len(e.pets.Pets)-1; i++ {
+			spare := *provisional
+			spare.Level = 1
+			e.pets.Pets[i] = &spare
+		}
+		for _, floor := range []int{10005, 10006} {
+			e.floor = floor
+			if cmd := w.residentCaptureCommand(e, player); cmd != nil || ft.backupCaptureAttempts != 0 {
+				t.Errorf("floor %d: generic capture used the last slot for an unreliable backup", floor)
+			}
 		}
 		// A new recruit at the same level can clear the cutoff now, but
 		// the current one has lost loyalty. Keep the opportunity open.
