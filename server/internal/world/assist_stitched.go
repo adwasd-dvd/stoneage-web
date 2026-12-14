@@ -75,7 +75,7 @@ func (w *World) contractChain(e *entity, p *activities.Script) []proto.AssistCha
 	for i, id := range p.Segments {
 		if part := w.aiActorsScript(id); part != nil && part.Contract != nil {
 			c := *part.Contract
-			c.Requires = part.Requirements()
+			c.Requires = routeRequirements(part)
 			parts[i], partContracts[i] = part, &c
 			contracts = append(contracts, &c)
 		}

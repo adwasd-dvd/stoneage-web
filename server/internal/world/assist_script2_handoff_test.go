@@ -55,9 +55,16 @@ func TestScript2ManualGateJourney(t *testing.T) {
 				w.giveDrops(e, []int{2422, 2414, 19714}, nil)
 				// A positive reply alone can leave the player where they are
 				// or send them to a different map. Do not present it as ready.
+				checkGate := func(missing bool) {
+					chain := w.contractChain(e, d.program)
+					if len(chain) != 3 || chain[1].ID != id+"-2" || (chain[1].State == chainMissing) != missing {
+						t.Errorf("panel gate missing=%v: %+v", missing, chain)
+					}
+				}
 				switch id {
 				case "s2-36b04297da5e":
 					e.char.Level = 120
+					checkGate(true)
 					if code, _ := w.script2StartBlock(e, d, false); code == "" {
 						t.Error("shell alone allowed a non-warping reply")
 					}
@@ -66,6 +73,7 @@ func TestScript2ManualGateJourney(t *testing.T) {
 					e.clearEventNow(83)
 					e.setEventDone(83)
 					e.setEventNow(174)
+					checkGate(true)
 					if code, _ := w.script2StartBlock(e, d, false); code == "" {
 						t.Error("wrong destination 60045 allowed")
 					}
@@ -73,6 +81,7 @@ func TestScript2ManualGateJourney(t *testing.T) {
 					e.setEventNow(83)
 					e.clearEventNow(174)
 				}
+				checkGate(false)
 				gold := e.char.Gold
 				task, why := w.startAssistTask(e, proto.AssistTaskControl{ID: id})
 				if task == nil {
