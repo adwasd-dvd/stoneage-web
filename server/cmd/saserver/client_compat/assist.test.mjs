@@ -1219,3 +1219,21 @@ test("task picker separates preparation, handoffs and walking routes from old me
   const brothers = { id: "quest:five-brothers", title: "五兄弟之谜", category: "任务" };
   assert.deepEqual(filterScriptCatalog([brothers], "黄人龙", "", true), [brothers]);
 });
+
+test("airline and red rex keep manual handoffs visible without arming a route", () => {
+  const rescue = { id: "quest:hero-island-rescue", title: "寻找失踪的孙女", category: "任务" };
+  const gate = { id: "s2-a56fc31e6126", title: "福村到门的洞", category: "交通",
+    folder: "任务带路 › 金飞航空", reason: "需要完成成人仪式" };
+  const catalog = [{ id: "s2-989cc32a8c74" }, gate, rescue, { id: "s2-dff4ea3ecc0e" }];
+  const choices = taskChoices(catalog);
+  const airline = choices.find(g => g.title === "金飞航空");
+  assert.equal(airline.target, "");
+  assert.match(airline.label, /仅带路/);
+  assert.deepEqual([...airline.choices.keys()], [gate.id, "s2-989cc32a8c74"]);
+  const rex = choices.find(g => g.title === "红暴任务");
+  assert.equal(rex.target, "");
+  assert.deepEqual([...rex.choices.values()], ["单段", "带路"]);
+  assert.deepEqual(filterScriptCatalog([gate], "金飞航空", "任务", true), [gate]);
+  assert.deepEqual(filterScriptCatalog([rescue], "红暴", "任务", true), [rescue]);
+  assert.ok(choices.find(g => g.title.startsWith("英雄岛")).choices.has(rescue.id));
+});
