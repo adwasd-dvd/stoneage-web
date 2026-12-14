@@ -154,6 +154,32 @@ function saProgress(now) {
 		}
 	}
 
+	// Expose equipment only together with the matching BN replay handler.
+	if bytes.Contains(items, []byte(`i.slot >= EQUIP_SLOTS && i.usable && i.field !== 2`)) {
+		withEquipment := replaceClientScript(battle,
+			`it.slot >= first && it.slot < first + 15);`, `it.slot >= first && it.slot < first + 15 && !(this.pvp && this.itemPage > 0 && it.equip >= 0));`,
+			`const label = it.pile > 1 ?`, `const label = it.equip >= 0 ? "装备 " + it.name : it.pile > 1 ?`,
+			`      case "vary":`, `      case "equip":
+        // BN changes the appearance when this action plays, including in replays.
+        steps.push(this.waitStep(350, (now) => {
+          if (!e.equipment) return;
+          this.showSkill("装备 " + e.skill, now);
+          a.f.sprite = e.sprite;
+          a.f.fallSprite = e.equipment.fallSprite ?? 0;
+          a.f.ranged = !!e.equipment.ranged;
+          a.f.maxHp = e.maxHp;
+          a.f.maxMp = e.equipment.maxMp ?? 0;
+          a.hp = e.hp;
+          a.mp = e.actorMp;
+        }));
+        break;
+      case "vary":`)
+		if withEquipment != nil {
+			battle = withEquipment
+			items = bytes.Replace(items, []byte(`i.slot >= EQUIP_SLOTS && i.usable && i.field !== 2`), []byte(`i.slot >= EQUIP_SLOTS && (i.usable || i.equip >= 0) && i.field !== 2`), 1)
+		}
+	}
+
 	smart := patchClientScript(client, "dist/aismart.js",
 		`  if (!meF || meF.hp <= 0) { out.kind = "skip"; return out; }`,
 		`  if (!meF) { out.kind = "skip"; return out; }

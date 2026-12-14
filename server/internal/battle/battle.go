@@ -300,6 +300,7 @@ const (
 	Stun       Kind = "stun"   // 因麻痹/睡眠/石化不能行动
 	NoGuard    Kind = "noguard"
 	UseItem    Kind = "item"
+	Equip      Kind = "equip"   // BN: successful change of equipment
 	Capture    Kind = "capture" // 捕获（BATTLE_Capture），OK 表示成功
 	Disobey    Kind = "disobey" // 宠物不听指令（BATTLE_PetLoyalCheck 的 "BX"），之后照改过的行动做
 	Leave      Kind = "leave"   // 宠物忠诚度太低逃走（BATTLE_LostEscape），回到主人身边休息
@@ -330,8 +331,10 @@ type Command struct {
 	// 使用道具（item.go）：道具的 usefunc、参数、名字、在道具栏的格位，以及道具带的咒术（光镜守的种类）
 	ItemFunc, ItemArg, ItemName string
 	ItemSlot                    int
-	ItemMagic                   *data.Magic
-	FromItem                    bool // 道具借用咒术的执行（不做 _PREVENT_TEAMATTACK 的检查）
+	// Executed only if this command survives turn selection, control effects and knockout.
+	Equip     func(*Fighter) bool `json:"-"`
+	ItemMagic *data.Magic
+	FromItem  bool // 道具借用咒术的执行（不做 _PREVENT_TEAMATTACK 的检查）
 
 	// 咒术（Kind 为 Magic，magic.go）：用哪一个、要扣的 MP（敌人与宠物技能为 0）
 	Magic *data.Magic
@@ -363,6 +366,11 @@ const (
 	Reflected Result = "reflect"
 	Trapped   Result = "trap"
 )
+
+type EquipmentChange struct {
+	MaxMP, FallSprite int
+	Ranged            bool
+}
 
 // Event 是回合中按顺序发生的一个行动，客户端照此播放动画。
 type Event struct {
@@ -400,6 +408,7 @@ type Event struct {
 	// 能力变化（Kind StatChange）
 	Stat, StatVal int
 
+	Equipment       *EquipmentChange
 	Recoil          *NeedleRecoil // Additional damage dealt to the attacker by 针刺外皮.
 	ActorWakeStatus *int          // BM for a sleeping attacker injured by a redirected hit.
 	// 道具用掉了（item.go，不送给客户端）：Consume 一个、ConsumeAll 整叠
@@ -595,6 +604,22 @@ func (b *Battle) Over() (bool, int) {
 	return false, -1
 }
 
+// Equipment can change mid-round. Recompute ongoing modifiers without
+// advancing their timers a second time or reordering the current round.
+func (f *Fighter) refreshWorkingStats() {
+	f.Atk, f.Def, f.Quick = f.FixAtk, f.FixDef, f.FixQuick
+	if f.status[StFear] > 0 {
+		f.Atk, f.Def, f.Quick = f.Atk*9/10, f.Def*9/10, f.Quick*8/10
+	}
+	f.applyProfessionModifiers()
+	if f.status[StWeaken] > 0 { // 虚弱：攻防速 ×0.8（Other_DefcharWorkInt）
+		f.Atk, f.Def, f.Quick = f.Atk*8/10, f.Def*8/10, f.Quick*8/10
+	}
+	if f.status[StDrunk] > 0 {
+		f.Quick /= 2
+	}
+}
+
 // Resolve 执行一回合。刚参战的救援战位计入存活，这一轮暂不行动，也不可被选为目标。
 func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Event {
 	for _, slot := range waitingRescueSlots {
@@ -623,23 +648,12 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 		if f.entwineRound != 0 {
 			f.FixQuick, f.entwineRound = f.entwineBaseQuick, 0
 		}
-		// 每回合把工作值恢复成基本值（技能的加减只在当回合有效）；酒醉时速度减半
-		f.Atk, f.Def, f.Quick = f.FixAtk, f.FixDef, f.FixQuick
-		if f.status[StFear] > 0 {
-			f.Atk, f.Def, f.Quick = f.Atk*9/10, f.Def*9/10, f.Quick*8/10
-		}
 		f.professionHit, f.professionChaos = 0, false
 		if f.professionAimTurns > 0 {
 			// ITEM_equipEffect also applies this working value to the skill timer.
 			f.professionAimTurns += f.FixDef * f.HitBonus / 100
 		}
-		f.applyProfessionModifiers()
-		if f.status[StWeaken] > 0 { // 虚弱：攻防速 ×0.8（Other_DefcharWorkInt）
-			f.Atk, f.Def, f.Quick = f.Atk*8/10, f.Def*8/10, f.Quick*8/10
-		}
-		if f.status[StDrunk] > 0 {
-			f.Quick /= 2
-		}
+		f.refreshWorkingStats()
 		f.guard, f.duckMod, f.ctrMod = false, 0, 0
 		var c Command
 		switch {

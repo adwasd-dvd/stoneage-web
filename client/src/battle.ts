@@ -569,6 +569,20 @@ export class BattleScreen {
         steps.push(this.waitStep(1, () => { a.dir = a.homeDir(); }));
         break;
       }
+      case "equip":
+        // BN changes the appearance when this action plays, including in replays.
+        steps.push(this.waitStep(350, (now) => {
+          if (!e.equipment) return;
+          this.showSkill("装备 " + e.skill, now);
+          a.f.sprite = e.sprite;
+          a.f.fallSprite = e.equipment.fallSprite ?? 0;
+          a.f.ranged = !!e.equipment.ranged;
+          a.f.maxHp = e.maxHp;
+          a.f.maxMp = e.equipment.maxMp ?? 0;
+          a.hp = e.hp;
+          a.mp = e.actorMp;
+        }));
+        break;
       case "vary":
         // 暗月变身：放出效果后换图（变回来时也一样）
         steps.push(this.waitStep(600, (now) => {
@@ -1695,7 +1709,7 @@ export class BattleScreen {
     const ui = this.host.ui;
     if (ui.mouse.rightClicked) { this.itemMenu = false; return; }
     const first = EQUIP_SLOTS + this.itemPage * 15;
-    const list = battleItems(this.host.inventory()).filter(it => it.slot >= first && it.slot < first + 15);
+    const list = battleItems(this.host.inventory()).filter(it => it.slot >= first && it.slot < first + 15 && !(this.pvp && this.itemPage > 0 && it.equip >= 0));
     const w = 4, h = Math.max(2, Math.ceil((list.length * 22 + 50) / 48)), x = 520, y = 120;
     ui.window(x, y, w, h, "bitem-wnd");
     ui.text(x + 20, y + 16, "使用道具", FONT.YELLOW);
@@ -1707,7 +1721,7 @@ export class BattleScreen {
     }
     if (list.length === 0) ui.text(x + 20, y + 44, "本页没有可用的道具。", FONT.WHITE);
     list.forEach((it, i) => {
-      const label = it.pile > 1 ? `${it.name} ×${it.pile}` : it.name;
+      const label = it.equip >= 0 ? "装备 " + it.name : it.pile > 1 ? `${it.name} ×${it.pile}` : it.name;
       const locked = it.level > this.host.itemLevel();
       if (ui.text(x + 20, y + 44 + i * 22, label, locked ? FONT.RED : FONT.WHITE, `bitem-${it.slot}`)) {
         if (locked) return;

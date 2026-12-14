@@ -634,8 +634,8 @@ export class ItemWindow {
   }
 }
 
-/** 战斗中可以用的道具（回复类、不是地图专用） */
+/** 战斗中可以用的道具（可用道具或可穿戴装备，排除地图专用） */
 export function battleItems(inv: S2CInventory): InvItem[] {
-  return inv.items.filter((i) => i.slot >= EQUIP_SLOTS && i.usable && i.field !== 2);
+  return inv.items.filter((i) => i.slot >= EQUIP_SLOTS && (i.usable || i.equip >= 0) && i.field !== 2);
 }
 

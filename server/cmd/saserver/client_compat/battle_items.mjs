@@ -116,3 +116,36 @@ for (const [level, trans, allowed] of [[79, 0, false], [80, 0, true], [1, 1, tru
   win.describe({ ...token, slot: 4 });
   assert.match(ui.bottomLine, /双击卸下/);
 }
+
+// Equipment has no consumable UseFunc. Preserve physical slots and the
+// native DuelFlag restriction on choosing equipment from extended pages.
+{
+  const gear = { ...bag[0], equip: 2, usable: false, level: 10, name: "装备品" };
+  items = [gear, {...gear, slot: 10, field: 2}, {...gear, slot: 11, equip: -1}, {...gear, slot: 53}];
+  sent.length = 0;
+  screen = open();
+  Object.assign(status, {level: 9, trans: 0});
+  assert.deepEqual(frame("b-item"), [9]);
+  frame("bitem-9");
+  assert.deepEqual(sent, []);
+  status.level = 10;
+  frame("bitem-page-2");
+  assert.deepEqual(frame(), [53]);
+  frame("bitem-53");
+  assert.deepEqual(sent, [["item", 2, 53]]);
+  screen = open();
+  screen.pvp = true;
+  assert.deepEqual(frame("b-item"), [9]);
+  frame("bitem-page-2");
+  assert.deepEqual(frame(), []);
+
+  const actor = { f: { sprite: 100000, ranged: true }, hp: 90, mp: 80 };
+  screen.fighters.set(2, actor);
+  screen.showSkill = () => {};
+  const steps = screen.eventSteps([{kind: "equip", actor: 2, sprite: 100002, hp: 70, actorMp: 30,
+    maxHp: 75, equipment: {maxMp: 45, fallSprite: 100002}, skill: gear.name}]);
+  assert.equal(actor.f.sprite, 100000);
+  steps[0](50);
+  assert.deepEqual(actor.f, {sprite: 100002, ranged: false, maxHp: 75, maxMp: 45, fallSprite: 100002});
+  assert.deepEqual([actor.hp, actor.mp], [70, 30]);
+}
