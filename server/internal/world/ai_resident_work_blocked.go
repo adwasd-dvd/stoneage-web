@@ -74,13 +74,14 @@ func (w *World) residentInterruptedPreparation(e *entity, p *activities.Script) 
 
 // residentWorkBlock is one blocked goal.
 type residentWorkBlock struct {
-	materialTrip string
-	checkpoint   *residentItemCheckpoint
-	Key          string      `json:"key"`
-	Title        string      `json:"title"`
-	Reason       string      `json:"reason"`
-	Detail       string      `json:"detail,omitempty"`
-	Bid          residentBid `json:"bid"`
+	materialRetry *arrivalRetry
+	materialTrip  string
+	checkpoint    *residentItemCheckpoint
+	Key           string      `json:"key"`
+	Title         string      `json:"title"`
+	Reason        string      `json:"reason"`
+	Detail        string      `json:"detail,omitempty"`
+	Bid           residentBid `json:"bid"`
 	// Since is the first block of this episode, At the start of the current
 	// block, RetryAfter its end. Released is set when the wait ended without
 	// the gap closing; the record stays so a new failure waits longer.
@@ -356,7 +357,7 @@ func (w *World) blockResidentWork(e *entity, key, reason, detail string, need re
 		l.Blocked = append(l.Blocked, residentWorkBlock{Key: key, Since: now})
 		b = &l.Blocked[len(l.Blocked)-1]
 	}
-	b.checkpoint = nil
+	b.checkpoint, b.materialRetry = nil, nil
 	b.Failures++
 	wait := residentBlockRetry(b.Failures)
 	b.Reason, b.Detail, b.At, b.RetryAfter, b.Released = reason, detail, now, now.Add(wait), time.Time{}
@@ -642,6 +643,27 @@ func (b *residentWorkBlock) fillerDue(r *aiResident, now time.Time) bool {
 		!(r.intent.Goal == f.Bid.Goal && now.Before(r.intent.Until) && residentBidWorkKey(residentSelectedBid(r.intent)) == f.Key)
 }
 
+func (w *World) itemGapBid(e *entity, b *residentWorkBlock, now time.Time) residentBid {
+	var bid residentBid
+	// The program's own preparation (prepareResidentScript) buys or
+	// withdraws what is missing when a source is now in reach.
+	if b.Bid.Goal == "script" {
+		if program := w.aiActors.scripts[b.Bid.Script]; program != nil {
+			prepare := w.residentScriptPreparation
+			if b.checkpoint.valid(e, program, now) {
+				prepare = w.residentInterruptedPreparation
+			}
+			if remedies, blocked := prepare(e, program); blocked == nil && len(remedies) > 0 {
+				bid = residentBid{Goal: "script", Script: program.ID}
+			}
+		}
+	}
+	if bid.Goal == "" {
+		bid = w.arrivalGapBid(e, b)
+	}
+	return bid
+}
+
 // fillResidentWorkGap opens a short filler goal for a gap the resident can
 // close itself (缺什么补什么) under a 补缺 frame for the original goal.
 func (w *World) fillResidentWorkGap(e *entity, l *residentWorkLedger, b *residentWorkBlock, now time.Time) bool {
@@ -671,22 +693,7 @@ func (w *World) fillResidentWorkGap(e *entity, l *residentWorkLedger, b *residen
 		if b.NeedCount <= 0 {
 			return false
 		}
-		// The program's own preparation (prepareResidentScript) buys or
-		// withdraws what is missing when a source is now in reach.
-		if b.Bid.Goal == "script" {
-			if program := w.aiActors.scripts[b.Bid.Script]; program != nil {
-				prepare := w.residentScriptPreparation
-				if b.checkpoint.valid(e, program, now) {
-					prepare = w.residentInterruptedPreparation
-				}
-				if remedies, blocked := prepare(e, program); blocked == nil && len(remedies) > 0 {
-					bid = residentBid{Goal: "script", Script: program.ID}
-				}
-			}
-		}
-		if bid.Goal == "" {
-			bid = w.arrivalGapBid(e, b)
-		}
+		bid = w.itemGapBid(e, b, now)
 	case residentBlockPetWeak:
 		pick("pet")
 	}
@@ -694,6 +701,11 @@ func (w *World) fillResidentWorkGap(e *entity, l *residentWorkLedger, b *residen
 	if b = l.block(blockKey); b == nil || bid.Goal == "" {
 		return false
 	}
+	w.bookWorkFiller(e, l, b, now, bid)
+	return true
+}
+
+func (w *World) bookWorkFiller(e *entity, l *residentWorkLedger, b *residentWorkBlock, now time.Time, bid residentBid) {
 	bid.Reason = fmt.Sprintf("补缺：%s，补上后回到%s", residentBlockReasonNames[b.Reason], b.Title)
 	bid.Rate = 1
 	key := residentBidWorkKey(bid)
@@ -724,7 +736,6 @@ func (w *World) fillResidentWorkGap(e *entity, l *residentWorkLedger, b *residen
 	stats.Fillers++
 	w.recordAIProfile(e.aiActor, "台账", bid.Reason)
 	w.applyResidentWorkFiller(e, b, now)
-	return true
 }
 
 func (w *World) applyResidentWorkFiller(e *entity, b *residentWorkBlock, now time.Time) {
@@ -811,7 +822,17 @@ func (w *World) noteResidentWorkSkip(e *entity, p *activities.Script, s *scriptS
 		return
 	}
 	if reason, need := residentShortfallBlock(s); reason != "" {
-		w.blockResidentWork(e, "script:"+p.ID, reason, s.Detail, need)
+		// Scoring the same unmet prerequisite while a partial trip cools down
+		// is not another attempt at the parent.
+		key := "script:" + p.ID
+		l := e.aiActor.resident.workLedger
+		if b := l.block(key); b != nil && b.materialRetry != nil && b.materialRetry.trip != "" &&
+			reason == residentBlockItem && need.Item.ID == b.NeedItem.ID && need.Count == b.NeedCount &&
+			w.residentLedgerMode() == residentLedgerOn && !l.fromPreviousLife(e) && w.now().Before(b.materialRetry.ready.Add(residentBlockFillerWindow)) &&
+			w.countItem(e, need.Item.ID) >= b.materialRetry.stock && !w.residentWorkGapClosed(e, b) {
+			return
+		}
+		w.blockResidentWork(e, key, reason, s.Detail, need)
 	}
 }
 

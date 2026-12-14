@@ -12,10 +12,11 @@ import (
 // doors and parent interpreter. Only the outbound walk and drop roll are fixed.
 func TestArrivalGapReturn(t *testing.T) {
 	for _, tc := range []struct {
-		id   string
-		home int
-	}{{"s2-b896a9db9acc", 0}, {"s2-b94f1adcbd62", 2}} {
-		t.Run(tc.id, func(t *testing.T) {
+		id    string
+		home  int
+		retry string
+	}{{"s2-b896a9db9acc", 0, ""}, {"s2-b94f1adcbd62", 2, ""}, {"s2-b896a9db9acc", 0, "-partial"}, {"s2-b896a9db9acc", 0, "-empty"}, {"s2-b896a9db9acc", 0, "-backoff"}} {
+		t.Run(tc.id+tc.retry, func(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() {
 				village := 1000 * (tc.home + 1)
@@ -65,6 +66,76 @@ func TestArrivalGapReturn(t *testing.T) {
 				e.eqRand = 100 // keep the first stationary tick from starting an unscripted fight
 				if !w.beginArrival(e, run) || r.script != run || run.patrolEncounter == nil {
 					t.Error("failed to start gathering")
+					return
+				}
+				if tc.retry != "" {
+					if tc.retry == "-backoff" {
+						b := r.workLedger.block("script:" + parent.ID)
+						b.Failures = 3
+						b.RetryAfter = b.At.Add(residentBlockRetry(b.Failures))
+					}
+					if tc.retry != "-empty" {
+						w.giveDrops(e, []int{target.item}, run.patrolEncounter)
+					}
+					run.huntBattles = 12
+					w.stepArrival(e, run)
+					w.observeResidentWorkLedger(e)
+					b := r.workLedger.block("script:" + parent.ID)
+					if r.script != nil || b == nil || r.workLedger.Resume != nil {
+						t.Error("partial trip credited")
+						return
+					}
+					if tc.retry == "-empty" {
+						if b.materialRetry != nil {
+							t.Error("empty trip scheduled a retry")
+						}
+						return
+					}
+					if b.materialRetry == nil {
+						t.Error("partial stock forgotten")
+						return
+					}
+					failures := b.Failures
+					w.placeOnFloor(e, village, 90, 95, e.dir)
+					now = r.lastScriptUntil.Add(-time.Second)
+					w.observeResidentWorkLedger(e)
+					for _, gap := range w.scriptShortfalls(e, parent) {
+						w.noteResidentScriptSkip(e, parent, &gap)
+					}
+					if b.materialRetry == nil || b.Failures != failures {
+						t.Error("rescoring erased partial harvest")
+						return
+					}
+					if w.retryPartialArrival(e) {
+						t.Error("ignored cooldown")
+					}
+					now = now.Add(2 * time.Second)
+					if tc.retry == "-backoff" {
+						if w.retryPartialArrival(e) {
+							t.Error("ignored parent backoff")
+						}
+						now = b.RetryAfter.Add(time.Second)
+						w.observeResidentWorkLedger(e)
+					}
+					r.intent.Goal, r.intent.Until = "quest", now.Add(time.Minute)
+					if w.retryPartialArrival(e) {
+						t.Error("displaced active quest")
+					}
+					now = now.Add(2 * time.Minute)
+					if !w.retryPartialArrival(e) || !w.stepResidentSelectedSkill(e) || r.script == nil || r.script.entryID != trip.ID {
+						t.Error("missed idle retry")
+						return
+					}
+					b = r.workLedger.block("script:" + parent.ID)
+					if b == nil || b.Failures != failures || b.materialRetry == nil || b.materialRetry.trip != "" {
+						t.Error("not a one-time rebooking")
+					}
+					w.placeOnFloor(e, target.floor, target.x, target.y, e.dir)
+					r.script.observedFloor = e.floor
+					e.eqRand = 100
+					if !w.beginArrival(e, r.script) || r.script == nil || r.script.arrival.need != 1 {
+						t.Error("did not keep the first drop")
+					}
 					return
 				}
 				var fillers []int
