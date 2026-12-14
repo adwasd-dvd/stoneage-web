@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -102,13 +103,30 @@ func (w *World) compileScript2Route(p *activities.Script, byID map[string]*activ
 		before := len(route.Steps)
 		switch line[0] {
 		case "label", "delay", "log":
-		case "pause":
+		case "ifitem", "pause":
+			var check *activities.EquippedItemCheck
+			if line[0] == "ifitem" {
+				// This form branches over exactly one player prompt. It can
+				// never skip a movement, NPC action or payment.
+				if i+2 >= len(code) || len(line) != 5 || line[3] == "" || line[4] == "" ||
+					scriptArg(code[i+1], 0) != "pause" || len(code[i+2]) != 2 || code[i+2][0] != "label" || code[i+2][1] != line[4] {
+					return nil, fmt.Errorf("暂不支持该物品分支")
+				}
+				lo, hi, ok := scriptSlotRange(line[1])
+				empty, valid := scriptCompare("", line[2], line[3])
+				if !ok || lo < 101 || hi >= 101+data.EquipSlots || (line[2] != "=" && line[2] != "LIKE") || !valid || empty {
+					return nil, fmt.Errorf("需要有效的装备栏与物品条件")
+				}
+				check = &activities.EquippedItemCheck{Slots: line[1], Operator: line[2], Name: line[3]}
+				i++
+				line = code[i]
+			}
 			hint := []rune(strings.TrimSpace(scriptArg(line, 1)))
 			note := "脚本已暂停，准备好后请点「继续」"
 			if len(hint) > 0 {
 				note = "脚本已暂停：" + string(hint[:min(120, len(hint))]) + "。准备好后请点「继续」"
 			}
-			route.Steps = append(route.Steps, activities.NativeRouteStep{Floor: floor, At: at, Action: activities.RoutePause, Note: note})
+			route.Steps = append(route.Steps, activities.NativeRouteStep{Floor: floor, At: at, Action: activities.RoutePause, Note: note, SkipPauseIfEquipped: check})
 		case "set":
 			switch scriptArg(line, 1) {
 			case "原地保护":
