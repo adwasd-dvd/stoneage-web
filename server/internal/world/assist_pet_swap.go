@@ -351,7 +351,7 @@ func (w *World) petSwapEligible(e *entity, st *petSwapState, slot int) bool {
 	if p.HP*100 < needHP*w.petMaxHP(p) {
 		return false
 	}
-	return st.loyalty <= 0 || w.petLoyalty(e, p) >= st.loyalty+petSwapLoyaltyMargin
+	return st.loyalty <= 0 || w.petLoyalty(e, p) >= min(100, st.loyalty+petSwapLoyaltyMargin)
 }
 
 // petSwapCandidate picks the pet to send out: the player's order first, then

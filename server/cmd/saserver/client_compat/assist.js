@@ -943,15 +943,15 @@ export class FieldAssist {
         ["healHP", "人物体力低于 (%)", "number"], ["petHP", "战宠或骑宠体力低于 (%)", "number"], ["keepMP", "保留气力 (%)", "number"],
         ["pauseEncounterHP", "暂停遇敌体力 (%)，0 为关闭", "number", 99],
         ["resumeEncounterHP", "恢复遇敌体力 (%)", "number", 100]]],
-      ["petswap", [["petSwap", "战斗外自动换宠（换上状态为“待”的宠物，同人物页的等待状态智能上战）"], ["petSwapHP", "出战宠物体力低于 (%) 就换，0 为不看", "number"],
-        ["petSwapLoyalty", "出战宠物忠诚度低于就换，0 为不看", "number", 100], ["petSwapDown", "上一场倒下的，下一场前换一只能战斗的"],
+      ["petswap", [["petSwap", "等待状态智能上战（与「人物」页同步）"], ["petSwapHP", "战宠体力低于此百分比时换宠（0 关闭）", "number"],
+        ["petSwapLoyalty", "战宠忠诚度低于此值时换宠（0 关闭）", "number", 100], ["petSwapDown", "上一场倒下的，下一场前换一只能战斗的"],
         ["petSwapRide", "允许换掉同时乘骑的出战宠物（它仍然是骑宠）"]]],
       ["display", [["combatLog", "快速战斗时显示战况"]]],
     ]) {
       for (const args of fields) option(pages.get(id).section, ...args);
     }
     element("small", "在右侧「常用」开启自动恢复后使用这些规则。", pages.get("recovery").section);
-    element("small", "只在战斗外换，只会把辅助面板「人物」页里勾了「自动换宠」的宠物换上场，间隔至少 1 分钟。", pages.get("petswap").section);
+    this.swapHint = element("small", "", pages.get("petswap").section);
     dialog.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -962,7 +962,16 @@ export class FieldAssist {
     this.policyFields = policyFields;
   }
 
+  updateSwapHint() {
+    if (!this.swapHint) return;
+    const { petSwapHP: hp, petSwapLoyalty: loyalty } = this.policy;
+    const needHP = hp > 0 ? Math.min(100, hp + 20) : 50;
+    const needLoyalty = loyalty > 0 ? `、忠诚度至少 ${Math.min(100, loyalty + 10)}` : "";
+    this.swapHint.textContent = `在「人物」页点宠物前的彩色方块，切到「待」。替补需体力至少 ${needHP}%${needLoyalty}。仅战斗外换宠，间隔至少 1 分钟。`;
+  }
+
   openSettings() {
+    this.updateSwapHint();
     this.cancelPoint();
     this.tactics = this.host.loadTactics();
     for (const [input, key] of this.policyFields) {
@@ -1054,6 +1063,7 @@ export class FieldAssist {
   }
 
   savePolicy() {
+    this.updateSwapHint();
     if (this.key) try { localStorage.setItem(`${this.key}.policy`, JSON.stringify(this.policy)); } catch { /* optional persistence */ }
     this.syncPolicy();
     this.syncView();

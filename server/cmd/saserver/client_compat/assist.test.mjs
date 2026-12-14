@@ -1936,3 +1936,17 @@ test("dream deliveries warn about all copies before sending consent", (t) => {
     assert.deepEqual(sent.at(-1).confirmItems, [2603]);
   }
 });
+
+test("standby instructions show attainable replacement thresholds", () => {
+  const view = { policy: { petSwapHP: 30, petSwapLoyalty: 60 }, swapHint: {} };
+  const hint = () => {
+    FieldAssist.prototype.updateSwapHint.call(view);
+    return view.swapHint.textContent;
+  };
+  assert.match(hint(), /人物.*彩色方块.*待.*50%.*70/);
+  Object.assign(view.policy, { petSwapHP: 95, petSwapLoyalty: 91 });
+  assert.match(hint(), /100%.*忠诚度至少 100/);
+  Object.assign(view.policy, { petSwapHP: 0, petSwapLoyalty: 0 });
+  assert.match(hint(), /50%/);
+  assert.doesNotMatch(hint(), /忠诚度/);
+});
