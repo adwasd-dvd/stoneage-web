@@ -97,6 +97,7 @@ type fight struct {
 	pet                     int
 	petCmd                  *battle.Command
 	recalledPetExp          [PetSlots]int
+	heroWarp                *heroTokenWarp
 	rescuePending           bool // BATTLE_CHARMODE_RESCUE until the next round.
 	swapTo                  int  // 这回合要叫出的宠物格位（换宠物的指令）
 	babyCaptureAttempts     int
@@ -105,6 +106,7 @@ type fight struct {
 	initialTrainingLoadout  *residentTrainingLoadout
 	withdrawalLoadout       *residentTrainingLoadout
 	// itemsDirty：装备在战斗中坏掉或损坏等级变了，回合结束时重发道具栏
+	equipped     bool
 	itemsDirty   bool
 	petsDirty    bool // 宠物身上的道具磨损了（_TAKE_ITEMDAMAGE_FOR_PET）
 	dp           int  // PvP 这场的 DP 增减（CHAR_WORKGETEXP）
@@ -225,6 +227,10 @@ func (w *World) startBattleEncounter(e *entity, enemies []*battle.Fighter, npc *
 	for i, m := range w.battleMembers(e) { // 队长在 0，队员依序 1..4（BATTLE_CreateVsEnemy 的 BATTLE_PartyNewEntry）
 		w.joinRoom(room, m, i)
 	}
+	if dreamGuard(npc) && len(room.members) == 1 && e.aiActor != nil && e.aiActor.resident != nil {
+		build := w.residentTrainingLoadout(e)
+		e.fight.initialTrainingLoadout = &build
+	}
 	for _, f := range enemies {
 		b.Add(f)
 		b.DuelPointBattle = b.DuelPointBattle || f.DuelPoints > 0
@@ -304,6 +310,11 @@ func (w *World) joinRoom(room *battleRoom, m *entity, slot int) {
 		w.removeAIActorPet(m)
 	}
 	b := room.b
+	if b.OnEquip == nil {
+		b.OnEquip = func(f *battle.Fighter, c battle.Command) bool {
+			return w.equipInBattle(room.member(f.Slot), f, c.ItemSlot, c.EquipGuard)
+		}
+	}
 	if b.OnProfessionPractice == nil {
 		b.OnProfessionPractice = func(f *battle.Fighter, practice battle.ProfessionPractice) {
 			e := room.member(f.Slot)
@@ -545,7 +556,7 @@ func (w *World) battleTimeout(room *battleRoom) {
 		if pf := ft.b.F[ft.slot+5]; pf != nil {
 			pf.Escaped = true
 		}
-		w.endMember(m, -1)
+		w.endDepartingMember(m)
 		room.b.ReleasePlayerSlots(ft.slot)
 	}
 	if len(room.members) == 0 {
@@ -605,6 +616,14 @@ func (w *World) BattleCommand(charID int, kind string, target, item int) {
 			var def *data.ItemDef
 			if item >= data.EquipSlots && item < data.ItemSlots && e.inv[item] != nil {
 				def = w.game.Items[e.inv[item].ID]
+			}
+			if def != nil && data.EquipSlot(def.Type) >= 0 {
+				if target != e.fight.slot || def.Field == 2 || (e.fight.b.PvP && item >= data.EquipSlots+15) {
+					c = battle.Command{Kind: battle.None}
+					break
+				}
+				c.ItemName, c.ItemSlot, c.EquipGuard = def.Name, item, e.inv[item].dropGuard()
+				break
 			}
 			if def == nil || def.UseFunc == "" || def.Field == 2 || !itemTargetValid(def, target, e.fight.slot) {
 				c = battle.Command{Kind: battle.None}
@@ -703,6 +722,10 @@ func battleTurnEvents(ev []battle.Event) []proto.BattleEvent {
 	messages := make([]proto.BattleEvent, 0, len(ev))
 	var wakeAfterGroup []proto.BattleEvent
 	for i, x := range ev {
+		var equipment *proto.BattleEquipment
+		if gear := x.Equipment; gear != nil {
+			equipment = &proto.BattleEquipment{MaxMp: gear.MaxMP, FallSprite: gear.FallSprite, Ranged: gear.Ranged}
+		}
 		var recoil *proto.NeedleRecoil
 		if back := x.Recoil; back != nil {
 			recoil = &proto.NeedleRecoil{Damage: back.Damage, PetDamage: back.PetDamage, RideHp: back.RideHP,
@@ -712,7 +735,7 @@ func battleTurnEvents(ev []battle.Event) []proto.BattleEvent {
 			Result: string(x.Result), Damage: x.Damage, HP: x.HP, Dead: x.Dead, OK: x.OK, Skill: x.Skill,
 			Status: x.Status, Guardian: x.Guardian, Combo: x.Combo, Joint: x.Joint, ActorHp: x.ActorHP, MpDamage: x.MPDamage, Guarded: x.Guarded,
 			PetDamage: x.PetDamage, RideHp: x.RideHP, Fall: x.Fall, Effect: x.Effect, ActorMp: x.ActorMP, Shoot: x.Shoot, Fly: x.Fly,
-			Name: x.Name, Sprite: x.Sprite, Level: x.Level, MaxHp: x.MaxHP, Att: x.Att, Stat: x.Stat, StatVal: x.StatVal, Recoil: recoil})
+			Name: x.Name, Sprite: x.Sprite, Level: x.Level, MaxHp: x.MaxHP, Att: x.Att, Stat: x.Stat, StatVal: x.StatVal, Recoil: recoil, Equipment: equipment})
 		if x.ActorWakeStatus != nil && x.ActorHP > 0 {
 			wakeAfterGroup = append(wakeAfterGroup, proto.BattleEvent{Actor: x.Actor, Kind: string(battle.Cure),
 				Target: -1, Guardian: -1, HP: x.ActorHP, Status: *x.ActorWakeStatus})
@@ -792,7 +815,7 @@ func (w *World) resolveTurn(room *battleRoom) {
 	for _, m := range departures {
 		slot := m.fight.slot
 		room.removeMember(m)
-		w.endMember(m, -1)
+		w.endDepartingMember(m)
 		room.b.ReleasePlayerSlots(slot)
 	}
 	w.activateBattleRescues(room)
@@ -814,7 +837,7 @@ func (w *World) resolveTurn(room *battleRoom) {
 		}
 		slot := m.fight.slot
 		room.removeMember(m)
-		w.endMember(m, -1)
+		w.endDepartingMember(m)
 		room.b.ReleasePlayerSlots(slot)
 		if p.Flown {
 			w.flownHome(m)
@@ -875,6 +898,14 @@ func (w *World) afterMemberTurn(e *entity, ev []battle.Event) {
 		}
 		e.char.Items = e.inv.String()
 		w.sendInventory(e)
+		if ft.equipped {
+			ft.equipped = false
+			status := w.statusOf(e)
+			status.HP, status.Mp = f.HP, f.MP
+			e.client.Send(status)
+			w.sendPets(e)
+			w.saveProgress(e)
+		}
 	}
 	if ft.petsDirty {
 		ft.petsDirty = false
@@ -891,6 +922,13 @@ func (w *World) afterMemberTurn(e *entity, ev []battle.Event) {
 	// 道具在实际用出去时才消耗（行动前倒下就没用掉；没有效果的道具大多也照样用掉，见 battle/item.go）
 	if ft.cmd != nil && ft.cmd.Kind == battle.UseItem {
 		for i, x := range ev {
+			if x.Actor == ft.slot && x.Kind == battle.UseItem && ft.cmd.ItemFunc == "ITEM_HeroToken" {
+				it := e.inv[ft.cmd.ItemSlot]
+				if x.Target == ft.slot && (it == nil || it.ID != heroTokenID || !w.useAngelMissionToken(e, it)) {
+					ev[i].Target, ev[i].Effect, ev[i].Result = -1, 0, ""
+				}
+				break
+			}
 			if x.Actor == ft.slot && x.Consume {
 				if it := e.inv[ft.cmd.ItemSlot]; it != nil {
 					def := w.game.Items[it.ID]
@@ -931,15 +969,29 @@ func (w *World) afterMemberTurn(e *entity, ev []battle.Event) {
 	ft.cmd, ft.petCmd = nil, nil
 }
 
+// An individual departure has no room completion callback.
+func (w *World) endDepartingMember(e *entity) {
+	ft := e.fight
+	flown := ft.b.F[ft.slot].Flown
+	w.endMember(e, -1)
+	if !flown {
+		w.finishHeroWarp(ft.heroWarp)
+	}
+}
+
 // endBattle 结算这场战斗的每个玩家，最后以队长的结果调用 onEnd。
 func (w *World) endBattle(room *battleRoom, win int) {
 	if room.timer != nil {
 		room.timer.Stop()
 	}
 	result := ""
+	var warps []*heroTokenWarp
 	members := append([]*entity(nil), room.members...)
 	for i, m := range members {
 		flown := m.fight != nil && m.fight.b.F[m.fight.slot].Flown
+		if !flown && m.fight.heroWarp != nil {
+			warps = append(warps, m.fight.heroWarp)
+		}
 		r := w.endMember(m, win)
 		if i == 0 {
 			result = r
@@ -952,6 +1004,9 @@ func (w *World) endBattle(room *battleRoom, win int) {
 	w.endWatchers(room)
 	if room.onEnd != nil && result != "" {
 		room.onEnd(result, members)
+	}
+	for _, dest := range warps {
+		w.finishHeroWarp(dest)
 	}
 }
 
@@ -967,6 +1022,7 @@ func (w *World) endMember(e *entity, win int) string {
 	case win == ft.slot/battle.SideOffset:
 		res.Result = "win"
 	}
+	w.noteDreamGuardOutcome(e, ft, res.Result)
 	if res.Result == "lose" || res.Result == "escape" && ft.room.npc != nil {
 		reason := assistReasonAction
 		if res.Result == "lose" {

@@ -587,6 +587,12 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 				if missing := w.contractShortfalls(e, departureRequirements(e, program)); len(missing) > 0 {
 					return "居民需要先准备：" + describeShortfalls(missing) + "。"
 				}
+				if program.ID == "s2-a92af8604141-maze874" {
+					if !w.startResidentSharedAssist(e, program.ID, program.Title) {
+						return "梦幻洞窟带路未启动，请确认居民在夜间洞口。"
+					}
+					return "已安排居民试跑：" + program.Title
+				}
 				w.startResidentScript(e, program)
 				return "已安排居民试跑：" + program.Title
 			}

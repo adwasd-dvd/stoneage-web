@@ -1086,6 +1086,30 @@ test("the drop queue waits during battle and resumes after it", (t) => {
   assert.deepEqual(h.sent, [10, 10, 10]);
 });
 
+test("angel token equip uses the guarded move, never the mission action", () => {
+  const calls = [];
+  const token = { slot: 12, id: 2884, guard: "bound", type: 10, equip: 3, usable: false, level: 0 };
+  const state = { battle: {} };
+  const assist = new FieldAssist(null, {
+    state: () => state, details: () => ({ inventory: { items: [token] } }),
+    itemUse: () => assert.fail("sent mission action"), itemMove: (...args) => calls.push(args),
+  });
+  assist.itemDoubleClick(12);
+  assert.equal(assist.pendingEquip[0].label, "装上");
+  token.guard = "other";
+  state.battle = null;
+  assist.tickEquip();
+  assert.deepEqual(calls, [], "changed mission binding cancels pending equip");
+  state.battle = {};
+  assist.itemDoubleClick(12);
+  assert.deepEqual(calls, []);
+  state.battle = null;
+  assist.tickEquip();
+  token.slot = 4;
+  assist.itemDoubleClick(4);
+  assert.deepEqual(calls, [[12, -1, "other"], [4, -1, "other"]]);
+});
+
 test("item double-click uses, equips and unequips like the item window", () => {
   const calls = [];
   const record = (name) => (...args) => calls.push([name, ...args.filter(arg => arg !== undefined)]);
@@ -1811,11 +1835,28 @@ test("dream cave separates optional feather shop, direct travel and night entran
   const card = taskChoices([...rows].reverse()).find(g => g.title === "梦幻洞窟");
   assert.equal(card.target, "");
   assert.deepEqual([...card.choices.keys()], ids);
+  const pickup = { id: "quest:dream-light", native: true, title: "梦幻洞窟 · 向老人领取先见之光", category: "任务" };
+  const group = taskChoices([pickup, ...rows]).find(g => g.title === "梦幻洞窟");
+  assert.deepEqual([...group.choices.keys()], [...ids.slice(0,3), pickup.id, ids[3]]);
+  assert.equal(group.choices.get(pickup.id), "单段");
+  assert.match(group.hint, /成人礼.*前三次.*留一格/);
+  assert.deepEqual(filterScriptCatalog([pickup], "梦幻 先见之光", "任务", true), [pickup]);
   const old = taskChoices(rows.slice(1,3)).find(g => g.title === "梦幻洞窟");
   assert.deepEqual([...old.choices.keys()], ids.slice(1,3));
   assert.deepEqual(filterScriptCatalog(rows, "福村 直达", "任务", true), [rows[0]]);
   assert.deepEqual(filterScriptCatalog(rows, "巫女处", "任务", true), [rows[2]]);
   assert.deepEqual(filterScriptCatalog(rows, "夜间洞口", "任务", true), [rows[3]]);
+  const maze = { ...rows[0], id: "s2-a92af8604141-maze874" };
+  const complete = taskChoices([maze, pickup, ...rows]).find(g => g.title === "梦幻洞窟");
+  assert.deepEqual([...complete.choices.keys()], [...group.choices.keys(), maze.id]);
+  assert.match(complete.hint, /停在守卫前/);
+  const deliveries = [1, 2, 3].map(i => ({ ...pickup, id: "quest:dream-deliver-" + i, title: "挑战守卫并向仙人交付（第" + i + "次）" }));
+  const all = taskChoices([...deliveries].reverse().concat(maze, pickup, rows)).find(g => g.title === "梦幻洞窟");
+  assert.deepEqual([...all.choices.keys()], [...complete.choices.keys(), ...deliveries.map(d => d.id)]);
+  assert.equal(all.choices.get(deliveries[0].id), "单段");
+  assert.match(all.hint, /开战时不扣道具.*胜后.*全部先见之光/);
+  assert.deepEqual(filterScriptCatalog(deliveries, "梦幻洞窟 第2次", "任务", true), [deliveries[1]]);
+  assert.deepEqual(filterScriptCatalog([...rows, maze], "夜间 守卫", "任务", true), [maze]);
 });
 
 test("compass shrine alias finds travel and both native legs", () => {
@@ -1848,5 +1889,44 @@ test("dream cave requires an explicit elder handoff decision in both chain paths
     if (auto) { assist.prepareTarget(goal); assist.reportPlan(reply); }
     else assist.sendPlan();
     assert.deepEqual(calls.at(-1), { action: "confirm", parts, planId: "trip" });
+  }
+});
+
+test("dream light stays visible with no free slot and asks before starting", (t) => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  const pickup = { id: "quest:dream-light", title: "梦幻洞窟 · 向老人领取先见之光", native: true,
+    reason: "需要 1 格道具栏空位，当前 0 格", startAnyway: true };
+  assert.equal(catalogListed(pickup, false), true);
+  let answer = false;
+  const prompts = withConfirm(t, () => answer);
+  assist.prepareTarget(pickup);
+  assert.match(prompts[0], /1 格道具栏空位/);
+  assert.equal(sent.length, 0);
+  answer = true;
+  assist.prepareTarget(pickup);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].id, pickup.id);
+  assert.equal(sent[0].startAnyway, true);
+});
+
+test("dream deliveries warn about all copies before sending consent", (t) => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let accept = false;
+  const prompts = withConfirm(t, () => accept);
+  for (const round of [1, 2, 3]) {
+    const entry = { id: "quest:dream-deliver-" + round, native: true, materialIDs: [2603] };
+    accept = false;
+    assert.equal(assist.startNative(entry), null);
+    assert.match(prompts.at(-1), /开战时不扣道具.*已过守卫.*全部先见之光.*一份奖励/);
+    assert.equal(sent.length, round - 1);
+    accept = true;
+    assist.startNative(entry);
+    assert.equal(sent.length, round);
+    assert.equal(sent.at(-1).id, entry.id);
+    assert.deepEqual(sent.at(-1).confirmItems, [2603]);
   }
 });

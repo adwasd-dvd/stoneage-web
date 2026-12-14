@@ -126,6 +126,12 @@ func LoadItems(dataDir string) (map[int]*ItemDef, error) {
 	return loadItemTable(filepath.Join(dataDir, "item", "itemset6.txt"))
 }
 
+// LoadReferenceItems reads the flat reference pack with the same parser
+// and first-definition precedence as LoadItems.
+func LoadReferenceItems(dir string) (map[int]*ItemDef, error) {
+	return loadItemTable(filepath.Join(dir, "itemset6.txt"))
+}
+
 func loadItemTable(path string) (map[int]*ItemDef, error) {
 	lines, err := readLines(path)
 	if err != nil {

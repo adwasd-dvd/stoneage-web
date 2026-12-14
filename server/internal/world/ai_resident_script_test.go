@@ -415,13 +415,12 @@ func TestResidentUploadedScriptsReachNativeDestinations(t *testing.T) {
 				e := w.placeAIActor(p, program.Floor, program.Anchor[0], program.Anchor[1])
 				featherTrip := program.StartFeather != 0
 				if title == "渔村-金暴洞练级" {
-					if w.residentScriptTripReady(e, program) {
-						t.Error("the gold-cave route should require an actual ticket")
+					w.aiActors.adaptiveTraining = true
+					if msg := w.assignResidentScript(e, program.ID); !strings.Contains(msg, "金飞航空机票") || p.resident.script != nil {
+						t.Errorf("expected departure blocked by missing ticket, got %q", msg)
+						return
 					}
 					e.inv[data.EquipSlots] = w.newItem(w.game.Items[20148])
-					if !w.residentScriptTripReady(e, program) {
-						t.Error("the gold-cave route should accept a native Gold Flight ticket")
-					}
 				}
 				if featherTrip {
 					e.char.Gold = 5000
@@ -437,8 +436,19 @@ func TestResidentUploadedScriptsReachNativeDestinations(t *testing.T) {
 				if _, nearby := w.residentScriptContext(e); len(nearby) == 0 || nearby[0].Purpose == "" {
 					t.Error("nearby script choices should include their purpose")
 				}
-				w.startResidentScript(e, program)
-				if brief, _ := w.residentScriptContext(e); brief == nil || brief.Purpose == "" || brief.Title != title || brief.Line != 1 {
+				if title == "渔村-金暴洞练级" {
+					if msg := w.assignResidentScript(e, program.ID); !strings.HasPrefix(msg, "已安排居民试跑") {
+						t.Errorf("expected departure with native ticket, got %q", msg)
+						return
+					}
+				} else {
+					w.startResidentScript(e, program)
+				}
+				wantLine := 1
+				if title == "地城旅馆-135地雷洞" {
+					wantLine = 0 // The imported initial map wait precedes the first source command.
+				}
+				if brief, _ := w.residentScriptContext(e); brief == nil || brief.Purpose == "" || brief.Title != title || brief.Line != wantLine || p.resident.script == nil || p.resident.script.pc != 0 {
 					t.Errorf("resident context is missing the active script description: %+v", brief)
 				}
 				programCounter := 0
@@ -473,6 +483,9 @@ func TestResidentUploadedScriptsReachNativeDestinations(t *testing.T) {
 					}
 				}
 			})
+			if w.Panics() != 0 {
+				t.Fatal("world panic during resident route")
+			}
 		})
 	}
 }

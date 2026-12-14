@@ -199,38 +199,45 @@ type NeedleRecoil struct {
 	Fly       int  `json:"fly,omitempty"`
 }
 
+type BattleEquipment struct {
+	MaxMp      int  `json:"maxMp,omitempty"`
+	FallSprite int  `json:"fallSprite,omitempty"`
+	Ranged     bool `json:"ranged,omitempty"`
+}
+
 type BattleEvent struct {
-	Actor     int           `json:"actor,omitempty"`
-	Kind      string        `json:"kind,omitempty"`
-	Target    int           `json:"target,omitempty"`
-	Result    string        `json:"result,omitempty"`
-	Damage    int           `json:"damage,omitempty"`
-	HP        int           `json:"hp,omitempty"`
-	Dead      bool          `json:"dead,omitempty"`
-	OK        bool          `json:"ok,omitempty"`
-	Skill     string        `json:"skill,omitempty"`
-	Status    int           `json:"status,omitempty"`
-	Guardian  int           `json:"guardian,omitempty"`
-	Combo     bool          `json:"combo,omitempty"`
-	Joint     int           `json:"joint,omitempty"`
-	ActorHp   int           `json:"actorHp,omitempty"`
-	MpDamage  int           `json:"mpDamage,omitempty"`
-	Guarded   bool          `json:"guarded,omitempty"`
-	PetDamage int           `json:"petDamage,omitempty"`
-	RideHp    int           `json:"rideHp,omitempty"`
-	Fall      bool          `json:"fall,omitempty"`
-	Effect    int           `json:"effect,omitempty"`
-	ActorMp   int           `json:"actorMp,omitempty"`
-	Shoot     int           `json:"shoot,omitempty"`
-	Fly       int           `json:"fly,omitempty"`
-	Name      string        `json:"name,omitempty"`
-	Sprite    int           `json:"sprite,omitempty"`
-	Level     int           `json:"level,omitempty"`
-	MaxHp     int           `json:"maxHp,omitempty"`
-	Att       string        `json:"att,omitempty"`
-	Stat      int           `json:"stat,omitempty"`
-	StatVal   int           `json:"statVal,omitempty"`
-	Recoil    *NeedleRecoil `json:"recoil,omitempty"`
+	Actor     int              `json:"actor,omitempty"`
+	Kind      string           `json:"kind,omitempty"`
+	Target    int              `json:"target,omitempty"`
+	Result    string           `json:"result,omitempty"`
+	Damage    int              `json:"damage,omitempty"`
+	HP        int              `json:"hp,omitempty"`
+	Dead      bool             `json:"dead,omitempty"`
+	OK        bool             `json:"ok,omitempty"`
+	Skill     string           `json:"skill,omitempty"`
+	Status    int              `json:"status,omitempty"`
+	Guardian  int              `json:"guardian,omitempty"`
+	Combo     bool             `json:"combo,omitempty"`
+	Joint     int              `json:"joint,omitempty"`
+	ActorHp   int              `json:"actorHp,omitempty"`
+	MpDamage  int              `json:"mpDamage,omitempty"`
+	Guarded   bool             `json:"guarded,omitempty"`
+	PetDamage int              `json:"petDamage,omitempty"`
+	RideHp    int              `json:"rideHp,omitempty"`
+	Fall      bool             `json:"fall,omitempty"`
+	Effect    int              `json:"effect,omitempty"`
+	ActorMp   int              `json:"actorMp,omitempty"`
+	Shoot     int              `json:"shoot,omitempty"`
+	Fly       int              `json:"fly,omitempty"`
+	Name      string           `json:"name,omitempty"`
+	Sprite    int              `json:"sprite,omitempty"`
+	Level     int              `json:"level,omitempty"`
+	MaxHp     int              `json:"maxHp,omitempty"`
+	Att       string           `json:"att,omitempty"`
+	Stat      int              `json:"stat,omitempty"`
+	StatVal   int              `json:"statVal,omitempty"`
+	Recoil    *NeedleRecoil    `json:"recoil,omitempty"`
+	Equipment *BattleEquipment `json:"equipment,omitempty"`
 }
 
 type ProfessionFieldSkill struct {
@@ -1130,6 +1137,14 @@ type Sound struct {
 }
 
 func (*Sound) MsgType() string { return "Sound" }
+
+type MapEffect struct {
+	Floor     int `json:"floor,omitempty"`
+	Effect    int `json:"effect,omitempty"`
+	Animation int `json:"animation,omitempty"`
+}
+
+func (*MapEffect) MsgType() string { return "MapEffect" }
 
 type HelpFlag struct {
 	On bool `json:"on,omitempty"`

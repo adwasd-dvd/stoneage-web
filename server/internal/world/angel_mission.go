@@ -239,11 +239,29 @@ func angelTokenWarpBlocked(floor int) bool {
 	return false
 }
 
-func (w *World) useAngelMissionToken(e *entity, it *Item) {
+type heroTokenWarp struct {
+	user        *entity
+	arrival     uint64
+	floor, x, y int
+}
+
+// Every placeOnFloor changes tileArrival, even for a scripted move within
+// the same floor. Never override a quest, a forced return or a new battle.
+func (w *World) finishHeroWarp(dest *heroTokenWarp) {
+	if dest == nil {
+		return
+	}
+	e := dest.user
+	if w.players[e.id] == e && e.tileArrival == dest.arrival && e.party == nil && !w.pendingWarExit(e) && !e.busy() {
+		w.warpTo(e, dest.floor, dest.x, dest.y)
+	}
+}
+
+func (w *World) useAngelMissionToken(e *entity, it *Item) bool {
 	m, ok := w.assignedAngelToken(e, it)
 	if !ok {
 		w.sysMsg(e, "这并不是属于你的信物。", colorYellow)
-		return
+		return false
 	}
 	asAngel := e.char.ID == m.AngelID
 	angelToken := it.ID == angelTokenID
@@ -252,7 +270,7 @@ func (w *World) useAngelMissionToken(e *entity, it *Item) {
 		state := m.State
 		if state == store.AngelMissionExpired {
 			w.sysMsg(e, "很可惜，使者和勇者并没有在时限内完成使命。", colorYellow)
-			return
+			return true
 		}
 		remaining := max(int64(0), m.Deadline-now)
 		hours, minutes := remaining/3600, remaining%3600/60
@@ -264,20 +282,28 @@ func (w *World) useAngelMissionToken(e *entity, it *Item) {
 			} else {
 				w.sysMsg(e, fmt.Sprintf("你的使命是 %s，还剩 %d 小时 %d 分。", mission.Detail, hours, minutes), colorYellow)
 			}
+		} else {
+			w.sysMsg(e, "任务资料不完整。", colorYellow)
+			return false
 		}
-		return
+		return true
+	}
+	// warLose marks the loser before the next warKickLosers moves them.
+	if w.pendingWarExit(e) {
+		w.sysMsg(e, "等待战败离场，无法传送。", colorYellow)
+		return false
 	}
 	if asAngel && e.party != nil {
 		w.sysMsg(e, "组队中无法传送。", colorYellow)
-		return
+		return false
 	}
 	if angelTokenWarpBlocked(e.floor) {
 		w.sysMsg(e, "你所在的地方无法传送。", colorYellow)
-		return
+		return false
 	}
 	if asAngel && w.hasItemWhere(e, func(def *data.ItemDef) bool { return def.DropAtLogout }) {
 		w.sysMsg(e, "携带登出后消失的道具时无法使用。", colorYellow)
-		return
+		return false
 	}
 	targetID := m.AngelID
 	if asAngel {
@@ -286,14 +312,23 @@ func (w *World) useAngelMissionToken(e *entity, it *Item) {
 	target := w.players[int(targetID)]
 	if target == nil || target.floor <= 0 {
 		w.sysMsg(e, "对方目前不在线上或不在本线路。", colorYellow)
-		return
+		return false
 	}
 	if angelTokenWarpBlocked(target.floor) {
 		w.sysMsg(e, "对象所在的地方无法传送过去。", colorYellow)
-		return
+		return false
+	}
+	// Use_HeroToken chooses coordinates when the action runs. Unlike
+	// CHAR_warpToSpecificPoint, placeOnFloor sends EnterFloor immediately.
+	// Keep that map change out of the turn and apply it after BattleEnd.
+	if e.fight != nil {
+		e.fight.heroWarp = &heroTokenWarp{user: e, arrival: e.tileArrival, floor: target.floor, x: target.x, y: target.y}
+		w.sysMsg(e, fmt.Sprintf("战斗结束后传送至 %s 身边。", target.name), colorYellow)
+		return true
 	}
 	w.sysMsg(e, fmt.Sprintf("传送至 %s 身边。", target.name), colorYellow)
 	w.warpTo(e, target.floor, target.x, target.y)
+	return true
 }
 
 // tickAngelSummons implements AngelReadyProc with the reference's _ANGEL_TIME

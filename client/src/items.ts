@@ -192,7 +192,7 @@ export class ItemWindow {
    * 全体类的在地图上没有反应。目标栏 100 以上表示可以对倒下的人用（%100 才是种类）。
    */
   private useItem(it: InvItem) {
-    if (it.field === 1) return;
+    if (it.field === 1 || (this.host.trans() === 0 && this.host.level() < it.level)) return;
     if (it.image >= 25150 && it.image <= 25240) { this.useJigsaw(it); return; }
     const t = it.target % 100;
     if (t === 0) this.host.use(it.slot, 0);
@@ -629,12 +629,13 @@ export class ItemWindow {
       ui.text(wx + 244, wy + 355 + 24, "…", FONT.YELLOW);
     }
     if (pe >= 0) ui.bottomLine = this.petPage ? "双击装到宠物身上，也可以拖到宠物的装备栏。" : "双击切到宠物装备栏。";
+    else if (it.id === 2884) ui.bottomLine = it.slot < EQUIP_SLOTS ? "双击卸下信物。" : "双击使用信物，拖到饰品栏装备。";
     else if (it.equip >= 0 || it.usable) ui.bottomLine = it.usable ? "双击使用。" : "双击装备，也可以拖到装备栏。";
   }
 }
 
-/** 战斗中可以用的道具（回复类、不是地图专用） */
+/** 战斗中可以用的道具（可用道具或可穿戴装备，排除地图专用） */
 export function battleItems(inv: S2CInventory): InvItem[] {
-  return inv.items.filter((i) => i.slot >= EQUIP_SLOTS && i.usable && i.field !== 2);
+  return inv.items.filter((i) => i.slot >= EQUIP_SLOTS && (i.usable || i.equip >= 0) && i.field !== 2);
 }
 

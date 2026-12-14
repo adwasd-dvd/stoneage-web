@@ -181,7 +181,7 @@ func (w *World) stepResidentSeaQuestClinic(e *entity) bool {
 		// returning. Resume ordinary play after safe local recovery.
 		hp, _ := w.maxHPMP(e)
 		if (e.char.HP < 0 || e.char.HP >= hp) && !w.petsHurt(e) &&
-			w.residentDeferProtectedSeaMarketReturn(e, w.residentCashShortfall(e)) {
+			(w.residentDeferProtectedSeaMarketReturn(e, w.residentCashShortfall(e)) || e.floor == 6000 && w.carryingDreamLight(e)) {
 			r.returning, r.clinicVisited, r.resupplied = false, false, false
 			if r.intent.Goal == "market" {
 				r.intent = residentIntent{}

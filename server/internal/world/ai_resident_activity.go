@@ -338,6 +338,9 @@ func (w *World) pursueResidentActivity(e *entity, id string) bool {
 		return false
 	}
 	for _, p := range residentActivities {
+		if id == "" && p.ID == "dream-light" {
+			continue
+		}
 		if id != "" && p.ID != id || !residentCanRunActivityWithParty(e, p.ID) {
 			continue
 		}
@@ -1044,6 +1047,19 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 		}
 		if w.prepareResidentGuardPets(e) {
 			return true
+		}
+		if dreamGuard(n) {
+			if reason := w.dreamGuardRisk(e, n); reason != "" {
+				if w.equipResidentLoot(e) {
+					return true
+				}
+				w.residentActivityBlocked(e, step, reason)
+				r.returning, r.clinicVisited = true, false
+				if r.script != nil {
+					w.finishResidentScript(e, reason, false)
+				}
+				return true
+			}
 		}
 		if reason := w.residentQuestTrialBlock(e, plan); reason != "" {
 			helpers = w.residentBrudeHelpers(e, n, 1)

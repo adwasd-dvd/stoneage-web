@@ -14,7 +14,8 @@ export interface VendorEntry { index: number; kind: number; slot: number; price:
 export interface BattleFighter { slot: number; name: string; sprite: number; level: number; hp: number; maxHp: number; mp: number; maxMp: number; rideName: string; rideLevel: number; rideHp: number; rideMaxHp: number; fallSprite: number; boundary: number; pet?: boolean; captureDenied: boolean; ranged: boolean; }
 export interface InvItem { slot: number; guard?: string; id: number; name: string; image: number; memo: string; level: number; pile: number; type: number; field: number; target: number; usable: boolean; equip: number; params: string; damage: string; magic: string; magicMemo: string; magicMp: number; magicField: number; magicTarget: number; magicDead: boolean; magicFunc: string; magicOption: string; flags: number; alch: string; merged: boolean; jigsaw: string; battleRecovery: string; battleRecoveryAmount: number; }
 export interface NeedleRecoil { damage: number; petDamage: number; rideHp: number; status: number; fall: boolean; dead: boolean; fly: number; }
-export interface BattleEvent { actor: number; kind: string; target: number; result: string; damage: number; hp: number; dead: boolean; ok: boolean; skill: string; status: number; guardian: number; combo: boolean; joint: number; actorHp: number; mpDamage: number; guarded: boolean; petDamage: number; rideHp: number; fall: boolean; effect: number; actorMp: number; shoot: number; fly: number; name: string; sprite: number; level: number; maxHp: number; att: string; stat: number; statVal: number; recoil?: NeedleRecoil; }
+export interface BattleEquipment { maxMp: number; fallSprite: number; ranged: boolean; }
+export interface BattleEvent { actor: number; kind: string; target: number; result: string; damage: number; hp: number; dead: boolean; ok: boolean; skill: string; status: number; guardian: number; combo: boolean; joint: number; actorHp: number; mpDamage: number; guarded: boolean; petDamage: number; rideHp: number; fall: boolean; effect: number; actorMp: number; shoot: number; fly: number; name: string; sprite: number; level: number; maxHp: number; att: string; stat: number; statVal: number; recoil?: NeedleRecoil; equipment?: BattleEquipment; }
 export interface ProfessionFieldSkill { slot: number; name: string; mp: number; }
 export interface ProfessionBattleSkill { slot: number; name: string; mp: number; selfTarget?: boolean; targetMode?: number; }
 export interface BattleSelfState { mp: number; professionCharging?: boolean; petForgotten?: number; }
@@ -132,6 +133,7 @@ export interface S2CVendorList { t: "VendorList"; seller: string; title: string;
 export interface S2CVendorClose { t: "VendorClose"; }
 export interface S2CVendorDetail { t: "VendorDetail"; index: number; kind: number; item: InvItem; pet: PetInfo; }
 export interface S2CSound { t: "Sound"; x: number; y: number; se: number; }
+export interface S2CMapEffect { t: "MapEffect"; floor: number; effect: number; animation: number; }
 export interface S2CHelpFlag { t: "HelpFlag"; on: boolean; }
 export interface S2CBattleJoin { t: "BattleJoin"; fighters: BattleFighter[]; }
 export interface S2CHello { t: "Hello"; version: string; serverTime: number; }
@@ -166,7 +168,7 @@ export interface S2CBattleTurn { t: "BattleTurn"; turn: number; events: BattleEv
 export interface S2CBattleEnd { t: "BattleEnd"; result: string; exp: number; levelUp: number; level: number; items: string[]; pets: PetResult[]; seq: number; }
 export interface S2CPets { t: "Pets"; battle: number; ride: number; pets: PetInfo[]; }
 export interface S2CInventory { t: "Inventory"; gold: number; items: InvItem[]; dropCounts?: number[]; }
-export type S2C = S2CAssistPlanResult | S2CAssistCatalog | S2CAssistHelpStatus | S2CAssistTaskStatus | S2CAssistHuntState | S2CAssistEncounterRecovery | S2CAssistPartyRecruitStatus | S2CFlags | S2CGmMenu | S2CGmList | S2CQuestLog | S2CGmDetail | S2CDuelResult | S2CFamilyMsg | S2CFamilyStatus | S2CObjFamily | S2CAddressBook | S2CAddressUpdate | S2CMailRecv | S2CObjAction | S2CObjMind | S2CTradeOpen | S2CTradeItem | S2CTradeGold | S2CTradePet | S2CTradeState | S2CTradeClose | S2CPartyResult | S2CPartyMember | S2CObjMark | S2CVendorSetup | S2CVendorList | S2CVendorClose | S2CVendorDetail | S2CSound | S2CHelpFlag | S2CBattleJoin | S2CHello | S2CPetSkillResult | S2CError | S2CAuthResult | S2CAccountInfo | S2CAccountResult | S2CServerList | S2CLineSelected | S2CCharListResult | S2CCharCreateResult | S2CSelf | S2CStatus | S2CEnterFloor | S2CMapData | S2CNpcList | S2CPosCorrect | S2CObjAppear | S2CObjDisappear | S2CObjMove | S2CObjTurn | S2CObjSprite | S2CNpcTalk | S2CNpcWindow | S2CShopWindow | S2CChatMsg | S2CPong | S2CStayEncounterState | S2CBattleStart | S2CBattleTurn | S2CBattleEnd | S2CPets | S2CInventory;
+export type S2C = S2CAssistPlanResult | S2CAssistCatalog | S2CAssistHelpStatus | S2CAssistTaskStatus | S2CAssistHuntState | S2CAssistEncounterRecovery | S2CAssistPartyRecruitStatus | S2CFlags | S2CGmMenu | S2CGmList | S2CQuestLog | S2CGmDetail | S2CDuelResult | S2CFamilyMsg | S2CFamilyStatus | S2CObjFamily | S2CAddressBook | S2CAddressUpdate | S2CMailRecv | S2CObjAction | S2CObjMind | S2CTradeOpen | S2CTradeItem | S2CTradeGold | S2CTradePet | S2CTradeState | S2CTradeClose | S2CPartyResult | S2CPartyMember | S2CObjMark | S2CVendorSetup | S2CVendorList | S2CVendorClose | S2CVendorDetail | S2CSound | S2CMapEffect | S2CHelpFlag | S2CBattleJoin | S2CHello | S2CPetSkillResult | S2CError | S2CAuthResult | S2CAccountInfo | S2CAccountResult | S2CServerList | S2CLineSelected | S2CCharListResult | S2CCharCreateResult | S2CSelf | S2CStatus | S2CEnterFloor | S2CMapData | S2CNpcList | S2CPosCorrect | S2CObjAppear | S2CObjDisappear | S2CObjMove | S2CObjTurn | S2CObjSprite | S2CNpcTalk | S2CNpcWindow | S2CShopWindow | S2CChatMsg | S2CPong | S2CStayEncounterState | S2CBattleStart | S2CBattleTurn | S2CBattleEnd | S2CPets | S2CInventory;
 export type S2CType = S2C["t"];
 
 // 栏位的预设值表（fillDefaults 用）：i 数字、s 字串、b 布林、a 阵列、T:型别、A:型别阵列
@@ -185,6 +187,7 @@ const SCHEMA: Record<string, [string, string][]> = {
   BattleFighter: [["slot","i"],["name","s"],["sprite","i"],["level","i"],["hp","i"],["maxHp","i"],["mp","i"],["maxMp","i"],["rideName","s"],["rideLevel","i"],["rideHp","i"],["rideMaxHp","i"],["fallSprite","i"],["boundary","i"],["captureDenied","b"],["ranged","b"]],
   InvItem: [["slot","i"],["id","i"],["name","s"],["image","i"],["memo","s"],["level","i"],["pile","i"],["type","i"],["field","i"],["target","i"],["usable","b"],["equip","i"],["params","s"],["damage","s"],["magic","s"],["magicMemo","s"],["magicMp","i"],["magicField","i"],["magicTarget","i"],["magicDead","b"],["magicFunc","s"],["magicOption","s"],["flags","i"],["alch","s"],["merged","b"],["jigsaw","s"],["battleRecovery","s"],["battleRecoveryAmount","i"]],
   NeedleRecoil: [["damage","i"],["petDamage","i"],["rideHp","i"],["status","i"],["fall","b"],["dead","b"],["fly","i"]],
+  BattleEquipment: [["maxMp","i"],["fallSprite","i"],["ranged","b"]],
   BattleEvent: [["actor","i"],["kind","s"],["target","i"],["result","s"],["damage","i"],["hp","i"],["dead","b"],["ok","b"],["skill","s"],["status","i"],["guardian","i"],["combo","b"],["joint","i"],["actorHp","i"],["mpDamage","i"],["guarded","b"],["petDamage","i"],["rideHp","i"],["fall","b"],["effect","i"],["actorMp","i"],["shoot","i"],["fly","i"],["name","s"],["sprite","i"],["level","i"],["maxHp","i"],["att","s"],["stat","i"],["statVal","i"]],
   ProfessionFieldSkill: [["slot","i"],["name","s"],["mp","i"]],
   ProfessionBattleSkill: [["slot","i"],["name","s"],["mp","i"]],
@@ -234,6 +237,7 @@ const SCHEMA: Record<string, [string, string][]> = {
   VendorClose: [],
   VendorDetail: [["index","i"],["kind","i"],["item","T:InvItem"],["pet","T:PetInfo"]],
   Sound: [["x","i"],["y","i"],["se","i"]],
+  MapEffect: [["floor","i"],["effect","i"],["animation","i"]],
   HelpFlag: [["on","b"]],
   BattleJoin: [["fighters","A:BattleFighter"]],
   Hello: [["version","s"],["serverTime","i"]],

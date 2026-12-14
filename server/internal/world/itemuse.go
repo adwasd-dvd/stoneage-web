@@ -120,6 +120,26 @@ func (w *World) itemUse(e *entity, slot, target int) {
 		w.doAction(who, *action, true)
 	}
 	switch def.UseFunc {
+	case "ITEM_MapEffect":
+		// ITEM_MapEffect → CHAR_CHAT_DEBUG_effect sends EF(8, animation)
+		// to the current floor once. No effect is stored for later arrivals.
+		if target != 0 || def.Field == 1 {
+			return
+		}
+		animation, err := strconv.Atoi(strings.TrimSpace(def.Argument))
+		if err != nil || (animation != 101877 && animation != 101878 && animation != 101883) {
+			// Only these three animations have verified H5 atlas entries.
+			w.itemMsg(e, "无法播放该地图特效。")
+			return
+		}
+		msg := &proto.MapEffect{Floor: e.floor, Effect: 8, Animation: animation}
+		for _, p := range w.players {
+			if p.floor == e.floor {
+				p.client.Send(msg)
+			}
+		}
+		w.useUp(e, slot)
+		w.itemsChanged(e)
 	case "ITEM_useOtherEditBase":
 		w.useMarefiaNecklace(e, slot, pet)
 	case "ITEM_useFusionEditBase":

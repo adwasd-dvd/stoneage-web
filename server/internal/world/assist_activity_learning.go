@@ -20,7 +20,7 @@ type learnedAssistActivity struct {
 func learnedActivityForStep(plan activities.Plan, step activities.Step) (learnedAssistActivity, bool) {
 	route := step.Target
 	// These exchanges require material confirmation in the native task entry.
-	if plan.ID == heroFireStonePlan || plan.ID == heroFourStonesPlan || plan.ID == "lumberjack-office" {
+	if plan.ID == heroFireStonePlan || plan.ID == heroFourStonesPlan || plan.ID == "lumberjack-office" || strings.HasPrefix(plan.ID, "dream-deliver-") {
 		return learnedAssistActivity{}, false
 	}
 	if plan.Reward.SpendPet != 0 || route.Action != "exchange" || route.NPC == "" || step.CleanEvent {

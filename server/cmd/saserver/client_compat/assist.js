@@ -256,9 +256,10 @@ function dropIdentity(item) {
   return JSON.stringify({ ...item, pile: 0 });
 }
 
-export function itemActionKind(item) {
+export function itemActionKind(item, status) {
   if (item.slot < 9) return "unequip";
   if (item.type >= 29 && item.type <= 37) return "";
+  if (!status?.trans && item.level > (status?.level ?? 1)) return "";
   if (item.equip >= 0) return "equip";
   if (!item.usable || item.field === 1 || item.image >= 25150 && item.image <= 25240) return "";
   const target = item.target % 100;
@@ -395,16 +396,19 @@ const catalogGroups = ["转生", "任务", "MM", "交通", "抓宠", "素材", "
 // script or supplies consent. A route is not a substitute for a missing quest.
 const compassParts = ["quest:compass-guardians", "quest:compass-summit"];
 const dreamEntrance = "s2-a92af8604141-night874";
-const dreamHandoff = "连做会直接经过老人，不停下接任务。若还没领取「先见之光」，请取消并单独运行到老人处，先与他对话。已有先见之光或只需带路，确认直达洞口？";
+const dreamMaze = "s2-a92af8604141-maze874";
+const dreamHandoff = "连做会直接经过老人，不停下接任务。若还没领取「先见之光」，请取消，先带路到老人处，再选「向老人领取先见之光」或手动对话。已有先见之光或只需带路，确认直达洞口？";
 const dreamLabels = new Map([
   ["s2-a92af8604141-walk874", "梦幻洞窟 · 福村直达村中的老人"],
   ["s2-a92af8604141", "梦幻洞窟 · 福村到巫女（可选）"],
   ["s2-a92af8604141-p19", "梦幻洞窟 · 巫女处到村中的老人"],
   [dreamEntrance, "梦幻洞窟 · 老人处到夜间洞口"],
+  [dreamMaze, "梦幻洞窟 · 夜间洞口到守卫"],
 ]);
 const taskGroups = [
-  { title: "梦幻洞窟", ordered: true, routes: [...dreamLabels.keys()],
-    hint: "按所在位置选一段。返程羽毛可自备，买羽毛、向老人领取先见之光、入洞均需自行操作。" },
+  { title: "梦幻洞窟", ordered: true, approach: [...dreamLabels.keys()].slice(0, 3), parts: ["quest:dream-light"], routes: [dreamEntrance, dreamMaze],
+    finish: ["quest:dream-deliver-1", "quest:dream-deliver-2", "quest:dream-deliver-3"],
+    hint: "先带路到老人处。成人礼后，前三次送信可选领取先见之光，需留一格。已有道具可直接去洞口。夜间带路停在守卫前。按送信次数选挑战，开战时不扣道具，胜后仙人会收走背包中全部先见之光。已过守卫可继续交付。买羽毛请自行操作。" },
   { title: "方位之祀", aliases: "方位之祠 勾玉", approach: ["s2-163beb2c0536-walk874"], parts: compassParts,
     hints: ["从福村带路到三楼。", "三楼和六楼各交四种勾玉，到九楼停止。", "九楼战后对话领玉。到十楼后由你决定是否向石像兑奖。"] },
   { title: "成人仪式", main: "quest:adult-rite" },
@@ -480,9 +484,10 @@ export function taskChoices(catalog, handoffs = []) {
     add(group.parts, "单段");
     add(group.prep, "准备");
     add(group.routes, "带路");
+    add(group.finish, "单段");
     if (!choices.size) return [];
     const target = choices.has(group.main) ? group.main : "";
-    const label = target ? group.title : group.title + (group.parts?.some(id => choices.has(id)) ? "（分段）" :
+    const label = target ? group.title : group.title + ((group.parts?.some(id => choices.has(id)) || group.finish?.some(id => choices.has(id))) ? "（分段）" :
       group.prep?.some(id => choices.has(id)) ? "（准备）" : "（仅带路）");
     const advice = group.handoff && handoffs.find(h => h.group === group.handoff);
     const fishRoute = "s2-a8e86cb82e2b-walk828";
@@ -584,7 +589,7 @@ export function filterScriptCatalog(entries, query, category, showUnavailable, f
     if (folder && section !== folder) return false;
     const stage = rebirthSteps.get(entry.id);
     const target = taskGroups.find(g => g.main === entry.id || g.approach?.includes(entry.id) || (g.approach && g.parts?.includes(entry.id)));
-    const related = taskGroups.find(g => g.ordered && g.parts?.includes(entry.id));
+    const related = taskGroups.find(g => g.ordered && (g.parts?.includes(entry.id) || g.finish?.includes(entry.id)));
     const name = normalize([entry.title, dreamLabels.get(entry.id), group, section, entry.folder, group === "MM" ? "玛蕾菲雅 玛雷菲雅 玛蕾菲亚" : "", related?.title, target?.title, target?.aliases, ...(stage || [])].join(" "));
     if (terms.length && !terms.every((term) => name.includes(term))) {
       const text = normalize([name, entry.id, entry.purpose, ...(entry.maps ?? []), ...(entry.steps ?? []),
@@ -1152,7 +1157,13 @@ export class FieldAssist {
     const confirmItems = chosen.materialIDs ?? [];
     const materialNames = chosen.materials?.length ? chosen.materials.join("、") : confirmItems.map((id) => `道具 ${id}`).join("、");
     const supplyOrder = chosen.id === "native-village-supply" || chosen.id.startsWith("experience-supply-"); // confirmItems lock the listed purchases; the gold prompt shows them
-    if (confirmItems.length && !supplyOrder && !confirm(`按原生任务条件，这条脚本${heroCampaign ? "可能" : "会"}消耗：${materialNames}。确认继续？`)) return null;
+    if (confirmItems.length && !supplyOrder) {
+      const dreamDelivery = /^quest:dream-deliver-[123]$/.test(chosen.id) && confirmItems.length === 1 && confirmItems[0] === 2603;
+      const prompt = dreamDelivery
+        ? "开战时不扣道具。战胜守卫后会自动交付，已过守卫则直接交付。仙人会收走背包中全部先见之光，发放一份奖励。确认继续？"
+        : `按原生任务条件，这条脚本${heroCampaign ? "可能" : "会"}消耗：${materialNames}。确认继续？`;
+      if (!confirm(prompt)) return null;
+    }
     const craftTravel = chosen.ticket ? `路线会使用：${chosen.ticket}。` : "";
     const craftBudget = chosen.goldBudget > 0 ? `采购最多 ${chosen.goldBudget} 石币。` : "";
     const confirmCraft = !!chosen.craft && confirm(`${craftTravel}${craftBudget}会消耗 ${chosen.craft} 并加工一次。继续？`);
@@ -1749,7 +1760,7 @@ export class FieldAssist {
     }
     if (!bag.length) element("div", "道具栏是空的", itemGroup);
     for (const item of bag) {
-      const row = element("div", "", itemGroup, { class: "sa-assist-item", title: "双击使用，右键丢弃" });
+      const row = element("div", "", itemGroup, { class: "sa-assist-item", title: item.id === 2884 ? "双击装备信物，打开道具栏可使用信物" : "双击使用，右键丢弃" });
       if (this.batchDrop) {
         const box = element("input", "", row, { type: "checkbox", "aria-label": `选中${item.name}` });
         box.checked = this.dropSelection.has(item.slot);
@@ -1801,7 +1812,7 @@ export class FieldAssist {
     const items = this.host.details?.().inventory?.items ?? [];
     const item = items.find((it) => it.slot === slot);
     if (!item) return;
-    const kind = itemActionKind(item);
+    const kind = itemActionKind(item, this.host.details?.().status);
     if (kind === "use") this.host.itemUse?.(slot, 0, item.guard);
     else if (kind === "useOn") {
       this.useChooser = { slot, snapshot: JSON.stringify(item) };
@@ -1819,7 +1830,7 @@ export class FieldAssist {
     const selected = this.useChooser;
     this.useChooser = null;
     const item = this.host.details?.().inventory?.items?.find(it => it.slot === slot);
-    if (!item || selected?.slot !== slot || selected.snapshot !== JSON.stringify(item)) return this.redraw();
+    if (!item || itemActionKind(item, this.host.details?.().status) !== "useOn" || selected?.slot !== slot || selected.snapshot !== JSON.stringify(item)) return this.redraw();
     this.host.itemUse?.(slot, target, item.guard);   // lssproto_ID_send：0 自己，1..5 第几只宠物
     this.redraw();
   }
@@ -1832,7 +1843,9 @@ export class FieldAssist {
     for (const job of this.pendingEquip.splice(0)) {
       const current = items.find(item => job.snapshot === JSON.stringify(item));
       if (!current) continue;
-      if (job.kind === "unequip") this.host.itemMove?.(job.slot, -1, current.guard);  // 双击装备栏：卸到道具栏的空格
+      // 2884 has a separate ItemUse mission action. CheckedItemMove(-1)
+      // chooses a decoration slot and checks ownership, or removes worn gear.
+      if (job.kind === "unequip" || current.id === 2884) this.host.itemMove?.(job.slot, -1, current.guard);
       else this.host.itemUse?.(job.slot, 0, current.guard);                           // 双击装备品：服务端 ItemUse 装上（CHAR_moveEquipItem）
     }
     this.redraw();

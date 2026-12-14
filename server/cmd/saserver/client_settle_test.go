@@ -15,25 +15,8 @@ import (
 // the quick combat log has replayed the fight.
 func TestClientShowsResultAfterBattlePresentation(t *testing.T) {
 	forEachClientEntry(t, func(t *testing.T, node, dir string) {
-		files := os.DirFS(dir)
-		handler := clientFieldCompatibility(http.FileServerFS(files), files)
-		served := t.TempDir()
-		if err := os.CopyFS(served, os.DirFS(filepath.Join(dir, "dist"))); err != nil {
-			t.Fatal(err)
-		}
-		body := map[string]string{}
-		for _, name := range []string{"main", "menus", "field", "fieldpanel", "battle", "aismart", "assist", "battle_recovery", "profession_battle"} {
-			res := httptest.NewRecorder()
-			handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/dist/"+name+".js", nil))
-			if res.Code != http.StatusOK {
-				t.Fatalf("GET %s.js: status %d", name, res.Code)
-			}
-			body[name] = res.Body.String()
-			if err := os.WriteFile(filepath.Join(served, name+".js"), res.Body.Bytes(), 0600); err != nil {
-				t.Fatal(err)
-			}
-		}
-		main := body["main"]
+		served, main := servedBattleClient(t, dir)
+
 		if !strings.Contains(main, battleEndReport) || strings.Contains(main, shippedBattleEndReport) {
 			t.Error("BattleEnd must only record the result")
 		}
@@ -101,4 +84,50 @@ func TestBattleReportPatchMatchesSource(t *testing.T) {
 	if string(patchBattleReport(other)) != string(other) || string(patchQuickReplay(other)) != string(other) {
 		t.Error("a client without the anchors must be served unchanged")
 	}
+}
+
+func servedBattleClient(t *testing.T, dir string) (string, string) {
+	t.Helper()
+	files := os.DirFS(dir)
+	handler := clientFieldCompatibility(http.FileServerFS(files), files)
+	served := t.TempDir()
+	if err := os.CopyFS(served, os.DirFS(filepath.Join(dir, "dist"))); err != nil {
+		t.Fatal(err)
+	}
+	body := map[string]string{}
+	for _, name := range []string{"main", "menus", "items", "field", "field-upstream", "fieldpanel", "battle", "aismart", "assist", "assist_help", "battle_recovery", "profession_battle"} {
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/dist/"+name+".js", nil))
+		if res.Code != http.StatusOK {
+			t.Fatalf("GET %s.js: status %d", name, res.Code)
+		}
+		body[name] = res.Body.String()
+		if err := os.WriteFile(filepath.Join(served, name+".js"), res.Body.Bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return served, body["main"]
+}
+
+func TestBattleItemPages(t *testing.T) {
+	forEachClientEntry(t, func(t *testing.T, node, dir string) {
+		served, main := servedBattleClient(t, dir)
+		if strings.Count(main, "itemLevel: () => selfStatus?.trans ? Infinity : selfStatus?.level ?? 1,") != 1 {
+			t.Fatal("missing battle item status binding")
+		}
+		cmd := exec.Command(node, "client_compat/battle_items.mjs", filepath.Join(served, "battle.js"))
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("battle item pages: %v\n%s", err, output)
+		}
+	})
+}
+
+func TestClientMapEffect(t *testing.T) {
+	forEachClientEntry(t, func(t *testing.T, node, dir string) {
+		served, _ := servedBattleClient(t, dir)
+		cmd := exec.Command(node, "client_compat/map_effect.mjs", filepath.Join(served, "field.js"))
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("map effect: %v\n%s", err, output)
+		}
+	})
 }

@@ -158,6 +158,26 @@ func (w *World) playerEquipSlot(e *entity, def *data.ItemDef) int {
 	return slot
 }
 
+// autoEquipSlot follows CHAR_ItemUse. Explicit moves still use canEquip
+// against the requested slot, including its same-type restriction.
+func (w *World) autoEquipSlot(e *entity, def *data.ItemDef) int {
+	slot := w.playerEquipSlot(e, def)
+	if slot != data.SlotDeco1 {
+		return slot
+	}
+	first, second := w.itemDef(e.inv[slot]), w.itemDef(e.inv[data.SlotDeco2])
+	switch {
+	case first != nil && first.Type == def.Type:
+		return slot
+	case second != nil && second.Type == def.Type:
+		return data.SlotDeco2
+	case first != nil && second == nil:
+		return data.SlotDeco2
+	default:
+		return slot
+	}
+}
+
 type equipmentCombatBonuses struct {
 	hit, parry, attachPile, sequence int
 	magic                            battle.EquippedMagic
@@ -358,7 +378,7 @@ func (w *World) sendInventory(e *entity) {
 			x.Guard = it.dropGuard()
 		}
 		if i >= data.EquipSlots {
-			x.Equip = w.playerEquipSlot(e, def)
+			x.Equip = w.autoEquipSlot(e, def)
 		} else if offhandWeapon(i, def) {
 			x.Equip = i
 		}
@@ -618,12 +638,9 @@ func (w *World) CheckedItemMove(charID, from, to int, guard string) {
 				if def == nil {
 					return
 				}
-				to = w.playerEquipSlot(e, def)
+				to = w.autoEquipSlot(e, def)
 				if to < 0 {
 					return
-				}
-				if to == data.SlotDeco1 && inv[to] != nil && inv[data.SlotDeco2] == nil {
-					to = data.SlotDeco2
 				}
 			}
 		}
@@ -705,10 +722,7 @@ func (w *World) recovery(arg string) (hp, mp, charm int, full bool) {
 func (w *World) ItemMoveLocked(e *entity, from int) {
 	it := e.inv[from]
 	def := w.game.Items[it.ID]
-	to := w.playerEquipSlot(e, def)
-	if to == data.SlotDeco1 && e.inv[to] != nil && e.inv[data.SlotDeco2] == nil {
-		to = data.SlotDeco2
-	}
+	to := w.autoEquipSlot(e, def)
 	if err := w.canEquip(e, it, to); err != nil {
 		w.itemMsg(e, err.Error())
 		return

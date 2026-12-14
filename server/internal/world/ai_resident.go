@@ -30,6 +30,7 @@ type aiResident struct {
 	decision                     residentDecisionPoint
 	workLedger                   *residentWorkLedger // #615
 	downGuard                    residentDownGuard
+	dreamGuard                   dreamGuardLoss
 	petSwap                      *residentPetSwapHold // #610: a pet_swap the normal pet choice keeps
 	assistTravel                 residentAssistTravel
 	assistWorkflow               residentAssistWorkflow
@@ -855,6 +856,11 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 	case "craft":
 		return w.craftResidentEquipment(e)
 	case "quest":
+		// A replayed bid can bypass scoring. Only a directed handoff
+		// may start this pickup while the delivery leg remains manual.
+		if bid.Quest == "dream-light" {
+			return false
+		}
 		if w.fixedResidentReadyForRebirth(e) && !residentRebirthCavePlan(bid.Quest) {
 			return false
 		}
