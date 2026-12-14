@@ -263,15 +263,13 @@ func (w *World) regroundView(o *entity) {
 }
 
 // dropPet 是 _PET_dropPet：把第 slot 格的宠物放到地上（骑着的、绑定的不行；出战的改为没有出战）。
-func (w *World) dropPet(e *entity, slot int) {
+func (w *World) petDropBlock(e *entity, slot int) string {
 	p := e.pets.Pets[slot]
 	switch {
 	case e.pets.Ride == slot:
-		w.sysMsg(e, "骑乘中的宠物无法丢出！", colorYellow)
-		return
+		return "骑乘中的宠物无法丢出！"
 	case strings.HasPrefix(p.Name, "*") || strings.HasPrefix(p.FreeName, "*"):
-		w.sysMsg(e, "绑定宠物无法丢出！", colorYellow)
-		return
+		return "绑定宠物无法丢出！"
 	}
 	// _DROPCHECK2：周围 21×21 里地上的东西或角色超过 80 个
 	things, chars := 0, 0
@@ -285,9 +283,17 @@ func (w *World) dropPet(e *entity, slot int) {
 		}
 	}
 	if things > 80 || chars > 80 {
-		w.sysMsg(e, "这里已经太拥挤了，不能再丢了。", colorYellow)
+		return "这里已经太拥挤了，不能再丢了。"
+	}
+	return ""
+}
+
+func (w *World) dropPet(e *entity, slot int) {
+	if msg := w.petDropBlock(e, slot); msg != "" {
+		w.sysMsg(e, msg, colorYellow)
 		return
 	}
+	p := e.pets.Pets[slot]
 	x, y, ok := w.dropTile(e, true, "item", "gold", "pet", "char")
 	if !ok {
 		x, y = e.x, e.y
