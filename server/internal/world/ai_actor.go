@@ -1240,7 +1240,12 @@ func (w *World) aiBattleCommands(e *entity) {
 		// let the normal healing-skill check below decide when to intervene.
 		trainee := p.resident != nil && p.resident.script != nil &&
 			p.resident.script.practice.selected != nil && w.petAt(e, ft.pet) == p.resident.script.practice.selected
-		if target < 0 || target == backup || defend || protectPet || trainee || ft.cmd != nil && (ft.cmd.Kind == battle.Capture || ft.cmd.Kind == battle.PetSwap || ft.cmd.Kind == battle.Escape) {
+		// If the hunter kills the adult first, a queued ordinary attack
+		// would be redirected to the remaining gold hunt target.
+		guardBaby := baby >= 0 && enemies == 2 && target != baby && ft.cmd != nil &&
+			ft.cmd.Kind == battle.Attack && ft.cmd.Target == target &&
+			p.resident.script != nil && p.resident.script.entryID == goldCaptureScriptID && p.resident.script.catch
+		if target < 0 || target == backup || defend || protectPet || trainee || guardBaby || ft.cmd != nil && (ft.cmd.Kind == battle.Capture || ft.cmd.Kind == battle.PetSwap || ft.cmd.Kind == battle.Escape) {
 			command = battle.Command{Kind: battle.Guard, Target: -1}
 		}
 		if (adaptivePvE || supportingResidentPair) && ft.cmd != nil && (ft.cmd.Kind == battle.Attack || ft.cmd.Kind == battle.Guard ||

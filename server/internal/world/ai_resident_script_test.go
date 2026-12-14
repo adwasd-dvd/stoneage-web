@@ -831,8 +831,8 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 			return
 		}
 		w.aiBattleCommands(e)
-		if scenario.trainedPet && (ft.petCmd == nil || ft.petCmd.Kind != battle.Attack || ft.petCmd.Skill != nil || ft.petCmd.Target != other.Slot) {
-			t.Errorf("expected ordinary pet attack on adult, got %+v", ft.petCmd)
+		if scenario.trainedPet && (ft.petCmd == nil || ft.petCmd.Kind != battle.Guard) {
+			t.Errorf("expected pet guard while hunter attacks adult, got %+v", ft.petCmd)
 			return
 		}
 		if ft.cmd == nil || ft.cmd.Kind != battle.Attack || ft.cmd.Target != other.Slot {
@@ -867,18 +867,13 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 					events = turn.Events
 				}
 			}
+			attack, guard := 1, 2
 			if scenario.trainedPet {
-				// The adult dies first. BATTLE_TargetAdjust redirects the queued pet attack.
-				if len(events) != 2 || events[0].Actor != ft.slot || events[0].Target != other.Slot || !events[0].Dead ||
-					events[1].Actor != ft.slot+5 || events[1].Target != baby.Slot || events[1].Kind != string(battle.Attack) ||
-					!events[1].Dead || baby.HP != 0 || e.fight != nil || run.huntCaught || e.pets.Pets != before || !w.hasItem(e, 20259) {
-					t.Errorf("expected pet retarget without capture: %+v", events)
-				}
-				checkGoldCaptureCredit(t, e, 0)
-				return
+				// The faster trained pet guards before the baby moves.
+				attack, guard = 2, 1
 			}
 			if len(events) < 3 || events[0].Actor != ft.slot || events[0].Kind != string(battle.Attack) || events[0].Target != other.Slot ||
-				!events[0].Dead || other.HP != 0 || events[1].Actor != baby.Slot || events[1].Kind != string(battle.Attack) || !w.hasItem(e, 20259) {
+				!events[0].Dead || other.HP != 0 || events[attack].Actor != baby.Slot || events[attack].Kind != string(battle.Attack) || !w.hasItem(e, 20259) {
 				t.Errorf("expected adult defeat then baby attack with ring intact: %+v", events)
 				return
 			}
@@ -895,7 +890,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 				checkGoldCaptureCredit(t, e, 0)
 				return
 			}
-			if events[1].Target != ft.slot+5 || events[2].Actor != ft.slot+5 || events[2].Kind != "guard" || baby.HP != babyHP {
+			if events[attack].Target != ft.slot+5 || events[guard].Actor != ft.slot+5 || events[guard].Kind != "guard" || baby.HP != babyHP {
 				t.Error("expected the baby to attack the defending pet and remain unharmed")
 			}
 			if e.fight != ft || other.HP > 0 || !baby.Alive() || !w.hasItem(e, 20259) {
@@ -905,7 +900,20 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		} else {
 			other.HP, ft.cmd, ft.petCmd = 0, nil, nil
 		}
-		if scenario.fullHealth {
+		if scenario.mercy {
+			w.aiBattleCommands(e)
+			if ft.cmd == nil || ft.cmd.Kind != battle.Guard || ft.petCmd == nil || ft.petCmd.Skill == nil ||
+				ft.petCmd.Skill.Func != "PETSKILL_ShowMercy" || ft.petCmd.Target != baby.Slot {
+				t.Errorf("expected guard and mercy, got %+v %+v", ft.cmd, ft.petCmd)
+				return
+			}
+			now = now.Add(30 * time.Second)
+			w.tryResolve(ft.room)
+			if e.fight != ft || !baby.Alive() || baby.HP > run.catchHP {
+				t.Errorf("expected mercy to reach capture threshold, HP %d", baby.HP)
+				return
+			}
+		} else if scenario.fullHealth || scenario.trainedPet {
 			// Characterize the high-strength hunter's second turn without
 			// lowering the baby's HP to the script threshold.
 			w.aiBattleCommands(e)
@@ -924,7 +932,9 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 			return
 		}
 		// Supply the capture-HP condition for the successful path.
-		baby.HP = min(baby.HP, 40)
+		if !scenario.mercy {
+			baby.HP = min(baby.HP, 40)
+		}
 		w.aiBattleCommands(e)
 		if ft.cmd == nil || ft.cmd.Kind != battle.Capture || ft.cmd.Target != baby.Slot {
 			t.Errorf("expected the native capture command, got %+v", ft.cmd)
@@ -956,7 +966,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 	if n := w.Panics(); n != 0 {
 		t.Fatalf("world panics: %d", n)
 	}
-	if t.Failed() || scenario.trainedPet || scenario.continueRolls || scenario.fullHealth {
+	if t.Failed() || scenario.trainedPet && !scenario.mercy || scenario.continueRolls || scenario.fullHealth {
 		return
 	}
 	if !w.Flush(8 * time.Second) {
