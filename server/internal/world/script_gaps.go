@@ -184,6 +184,8 @@ func (w *World) playerGaps(e *entity, missing []scriptShortfall, pet *activities
 	return gaps, order
 }
 
+const noShopHint = "没有商店出售，只能从任务、捕捉或打怪掉落获得"
+
 // itemSourceHint says where an item the resupply script cannot buy from
 // here comes from: the cheapest shop anywhere that sells it, or that no
 // shop does.
@@ -216,9 +218,6 @@ func (w *World) itemSourceHint(e *entity, s scriptShortfall, budget int) string 
 		}
 	}
 	if shop == nil {
-		if s.Item.ID == 20148 && w.goldCaptureTeamTicket() {
-			return "可用单人或团体金飞航空机票，也可自行到伊甸机场后继续"
-		}
 		if s.Item.ID == 20259 {
 			for _, n := range w.floors[7300] {
 				if n.npc == nil || n.hidden() || n.npc.Function != "ItemchangeMan" {
@@ -235,7 +234,7 @@ func (w *World) itemSourceHint(e *entity, s scriptShortfall, budget int) string 
 				}
 			}
 		}
-		return "没有查到可购买的商店，请先自行准备"
+		return noShopHint
 	}
 	hint := fmt.Sprintf("%s的「%s」有售，单价 %d 石币", w.assistFloorName(shop.floor), shop.name, price)
 	switch {
@@ -439,6 +438,9 @@ func (w *World) describeEntryGaps(e *entity, entry *proto.AssistScript) {
 	anyway := g.program && g.fillable
 	for _, gap := range gaps {
 		view := gap.view(w)
+		if entry.ID == "capture:812" && gap.shortfall.Item.ID == 20148 && view.Remedy == noShopHint && w.goldCaptureTeamTicket() {
+			view.Remedy = "可用单人或团体金飞航空机票，也可自行到伊甸机场后继续"
+		}
 		if g.program && (gap.shortfall.Kind == shortfallBag || gap.shortfall.Kind == shortfallPetSlot) {
 			view.Fatal = !g.spaceAdvice
 		}

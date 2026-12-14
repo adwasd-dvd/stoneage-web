@@ -2,9 +2,9 @@ package world
 
 import (
 	"os"
+	"strings"
 	"testing"
 
-	"sa/server/internal/activities"
 	"sa/server/internal/proto"
 )
 
@@ -32,20 +32,26 @@ func TestCapturePreparation(t *testing.T) {
 		e := w.players[id]
 		e.char.Level, e.char.Gold, e.char.HP = 119, 100000, -1
 		w.Rules.EncounterRate = 1
-		for _, item := range []int{20148, 20259, 20593} {
-			def := game.Items[item]
-			g, order := w.playerGaps(e, []scriptShortfall{itemShortfall(activities.ContractItem{ID: item, Name: def.Name}, 0)}, nil)
-			t.Logf("%d %s %s %s order=%d", item, def.Name, def.Argument, g[0].remedy, len(order))
-		}
+
 	})
 	check := func(want ...int) {
 		t.Helper()
 		entry := gapEntry(t, w, client, id, script)
-		if len(entry.Gaps) != len(want) || entry.StartAnyway {
+		if len(entry.Gaps) != len(want) || entry.StartAnyway || len(entry.FillItems) != 0 || strings.Contains(entry.Reason, "建议") {
 			t.Fatalf("gaps %+v, want %v, reason %s", entry.Gaps, want, entry.Reason)
 		}
 		for i, item := range want {
 			gap := entry.Gaps[i]
+			if item == 20148 && !strings.Contains(gap.Remedy, "团体") {
+				t.Errorf("missing alternate: %s", gap.Remedy)
+			}
+			if item == 20259 {
+				for _, part := range []string{"火魔法钻戒精工师", "102,106", "钻石 ×6", "火魔法戒指3 ×1", "1500"} {
+					if !strings.Contains(gap.Remedy, part) {
+						t.Errorf("missing %s in %s", part, gap.Remedy)
+					}
+				}
+			}
 			if gap.Name != game.Items[item].Name || gap.Need != 1 || gap.Have != 0 || gap.Remedy == "" {
 				t.Errorf("item %d, got %+v", item, gap)
 			}

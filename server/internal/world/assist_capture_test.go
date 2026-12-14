@@ -46,12 +46,20 @@ func TestPlayerAssistGoldCaptureFromFishingVillage(t *testing.T) {
 	}, false)
 }
 
+func TestPlayerAssistGoldCaptureTeamTicket(t *testing.T) {
+	testPlayerAssistCaptureTicket(t, []assistCaptureStart{{"capture:812", "斑尼迪克", fishingVillage, 65, 58}}, false, 20593)
+}
+
 func testPlayerAssistCaptureStarts(t *testing.T, starts []assistCaptureStart, village bool) {
+	t.Helper()
+	testPlayerAssistCaptureTicket(t, starts, village, 20148)
+}
+
+func testPlayerAssistCaptureTicket(t *testing.T, starts []assistCaptureStart, village bool, goldFlightTicket int) {
 	t.Helper()
 	for _, tc := range starts {
 		t.Run(tc.name, func(t *testing.T) {
 			w, db, game := setup(t)
-			const goldFlightTicket = 20148
 			fromFlight := tc.id == "capture:812" && tc.floor == fishingVillage
 			if fromFlight {
 				catalog := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
@@ -191,7 +199,12 @@ func testPlayerAssistCaptureStarts(t *testing.T, starts []assistCaptureStart, vi
 			var originalPets [PetSlots]*Pet
 			if fromFlight {
 				ticket := game.Items[goldFlightTicket].Name
-				if listed.Ticket != ticket {
+				if goldFlightTicket == 20593 {
+					if listed.Ticket != "" || !strings.Contains(listed.Steps[0], "团体机票") {
+						t.Fatal("team ticket must be confirmed at use")
+					}
+					ticket += "（团体票）"
+				} else if listed.Ticket != ticket {
 					t.Fatal("capture catalog did not disclose the airport ticket")
 				}
 				checkUnconfirmedFlight := func() {
@@ -214,7 +227,7 @@ func testPlayerAssistCaptureStarts(t *testing.T, starts []assistCaptureStart, vi
 						t.Error("capture pause did not request approval for the original airport ticket")
 					}
 				}
-				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "start", ConfirmItems: materials})
+				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "start", ConfirmItems: materials, ConfirmTicket: goldFlightTicket == 20593})
 				checkUnconfirmedFlight()
 				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "resume"})
 				checkUnconfirmedFlight()
