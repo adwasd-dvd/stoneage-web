@@ -92,17 +92,19 @@ say() { echo "$*"; return 47; }
         wait, analysis, queue = [
             block.split("```", 1)[0] for block in handoff.split("```bash\n")[1:]
         ]
-        for failure, status, log_error, cleanup_error in (
-            ("driver", 37, False, False), ("driver", 37, True, False),
-            ("a652", 17, False, False), ("routes652", 23, False, False),
-            ("a652", 17, True, False), ("routes652", 23, True, False),
-            ("publish a652", 29, False, False), ("publish routes", 31, False, False),
-            ("publish a652", 29, True, False), ("publish routes", 31, True, False),
-            ("a652", 17, False, True), ("routes652", 23, False, True),
-            ("publish routes", 31, False, True),
-            ("none", 0, False, False),
+        for failure, status, log_error, cleanup_failure in (
+            ("driver", 37, False, None), ("driver", 37, True, None),
+            ("a652", 17, False, None), ("routes652", 23, False, None),
+            ("a652", 17, True, None), ("routes652", 23, True, None),
+            ("publish a652", 29, False, None), ("publish routes", 31, False, None),
+            ("publish a652", 29, True, None), ("publish routes", 31, True, None),
+            ("a652", 17, False, "all"), ("routes652", 23, False, "all"),
+            ("publish routes", 31, False, "all"),
+            ("publish routes", 31, False, "a652.json"),
+            ("publish routes", 31, False, "routes.json.part"),
+            ("none", 0, False, None),
         ):
-            with self.subTest(failure=failure, log_error=log_error, cleanup_error=cleanup_error), \
+            with self.subTest(failure=failure, log_error=log_error, cleanup_failure=cleanup_failure), \
                     tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 run = root / "run1"
@@ -119,11 +121,16 @@ say() { echo "$*"; return 47; }
                         f"print('{analyzer}')\nraise SystemExit({code})\n"
                     )
                 inject = ""
-                if cleanup_error:
-                    inject = """
+                if cleanup_failure:
+                    inject = f"keep={cleanup_failure}\n" + """
 set -e
 rm() {
     if [[ ${!#} == "$PWD/run1/routes.json.part" ]]; then
+        if [[ $keep != all ]]; then
+            for file in "$@"; do
+                [[ $file == -f || $file == "$PWD/run1/$keep" ]] || command rm -f -- "$file"
+            done
+        fi
         echo "part cleanup failed" >&2
         return 49
     fi
@@ -172,12 +179,12 @@ trap cleanup EXIT
                 self.assertIn(f"wrapper finished rc={status}", result.stdout)
                 self.assertFalse(any(copy.exists() for copy in copies))
                 residual = []
-                rollback_failed = cleanup_error and failure == "publish routes"
-                if cleanup_error:
+                rollback_failed = cleanup_failure and failure == "publish routes"
+                if cleanup_failure:
                     self.assertIn("part cleanup failed", result.stderr)
                     if not rollback_failed:
                         residual.append(run / "a652.json.part")
-                    if failure == "routes652" or rollback_failed:
+                    if failure == "routes652" or (rollback_failed and cleanup_failure != "a652.json"):
                         residual.append(run / "routes.json.part")
                 self.assertCountEqual(run.glob("*.part"), residual)
                 self.assertEqual((root / "analysis-started").exists(), failure != "driver")
@@ -193,10 +200,13 @@ trap cleanup EXIT
                     else:
                         self.assertIn(message, result.stdout)
                     self.assertNotIn("all finished", result.stdout)
-                    expected = [run / "a652.json"] if rollback_failed else []
+                    expected = []
+                    if rollback_failed and cleanup_failure != "routes.json.part":
+                        expected.append(run / "a652.json")
                     self.assertEqual(list(run.glob("*.json")), expected)
-                    if rollback_failed:
+                    if expected:
                         self.assertEqual(expected[0].read_text(), "a652\n")
+                    if rollback_failed and residual:
                         self.assertEqual((run / "routes.json.part").read_text(), "routes652\n")
                 else:
                     self.assertIn("all finished", result.stdout)
