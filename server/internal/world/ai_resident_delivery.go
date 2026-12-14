@@ -118,9 +118,10 @@ func (w *World) residentPickupOffer(e *entity, compare bool) (source, target *re
 			return nil, nil, false, "返程飞行收益不达标或未找到羽毛报价"
 		}
 	}
-	// At the pickup door, skip an impossible wait before committing to a trip.
+	// Check the source entrance before spending a slot or buying feathers,
+	// even when the resident is still walking back to the village.
 	// Morning lasts longer than the entire pickup window.
-	if warp, ok := w.nearFreightDoor(e, source); ok && warp.Period == "M" && w.warpClosedReason(warp) != "" {
+	if warp, ok := w.freightEntrance(source); e.floor != source.floor && ok && warp.Period == "M" && w.warpClosedReason(warp) != "" {
 		deadline := w.now().Add(residentFreightPickupWindow)
 		if run := e.aiActor.resident.script; run != nil && run.pendingFreightPickup(e) {
 			deadline = run.entryAt.Add(residentFreightPickupWindow)
@@ -228,7 +229,11 @@ func (w *World) nearFreightDoor(e *entity, stop *residentFreightStop) (data.Warp
 	if e.floor != stop.circuit.villageFloor || max(abs(e.x-stop.in.x), abs(e.y-stop.in.y)) > 1 {
 		return data.Warp{}, false
 	}
-	warp, ok := w.game.WarpAt(e.floor, stop.in.x, stop.in.y)
+	return w.freightEntrance(stop)
+}
+
+func (w *World) freightEntrance(stop *residentFreightStop) (data.Warp, bool) {
+	warp, ok := w.game.WarpAt(stop.circuit.villageFloor, stop.in.x, stop.in.y)
 	return warp, ok && warp.ToFloor == stop.floor
 }
 
