@@ -251,8 +251,8 @@ func (q *qj) guardian(step string, n *entity, floor, x, y int) {
 	q.t.Logf("[%s] OK：打赢后传送到 %d(%d,%d)", step, floor, x, y)
 }
 
-// npcAt 找楼层 floor 上功能 fn、参数文件正好是 file 的 NPC（findNPC 是子串比对，hekisei 会对到 hekisei01）。
-func npcAt(t *testing.T, w *World, fn, file string, floor int) *entity {
+// jarugaNPCAt 找楼层 floor 上功能 fn、参数文件正好是 file 的 NPC（findNPC 是子串比对，hekisei 会对到 hekisei01）。
+func jarugaNPCAt(t *testing.T, w *World, fn, file string, floor int) *entity {
 	t.Helper()
 	var found *entity
 	w.Do(func() {
@@ -344,15 +344,15 @@ func TestJarugaRuri39(t *testing.T) {
 			t.Fatalf("道具表里没有 %d", it)
 		}
 	}
-	laru := npcAt(t, w, "ExChangeMan", "jaruga/event/ruri02", 3413)
-	ibu := npcAt(t, w, "ExChangeMan", "jaruga/event/ruri03", 200)
-	tiat := npcAt(t, w, "ExChangeMan", "jaruga/event/ruri01", 21015)
-	master := npcAt(t, w, "ExChangeMan", "jaruga/event/ruri04", 21015)
-	bigBag := npcAt(t, w, "ExChangeMan", "jaruga/event/ruri05", 21015)
-	smallBag := npcAt(t, w, "ExChangeMan", "jaruga/event/ruri06", 21015)
-	gate := npcAt(t, w, "WarpMan", "genout/wpm_200_359_671", 200)
-	judge := npcAt(t, w, "WarpMan", "genout/wpm_21003_34_10", 21003)
-	beast := npcAt(t, w, "NPCEnemy", "200/sb_dbt.arg", 21014)
+	laru := jarugaNPCAt(t, w, "ExChangeMan", "jaruga/event/ruri02", 3413)
+	ibu := jarugaNPCAt(t, w, "ExChangeMan", "jaruga/event/ruri03", 200)
+	tiat := jarugaNPCAt(t, w, "ExChangeMan", "jaruga/event/ruri01", 21015)
+	master := jarugaNPCAt(t, w, "ExChangeMan", "jaruga/event/ruri04", 21015)
+	bigBag := jarugaNPCAt(t, w, "ExChangeMan", "jaruga/event/ruri05", 21015)
+	smallBag := jarugaNPCAt(t, w, "ExChangeMan", "jaruga/event/ruri06", 21015)
+	gate := jarugaNPCAt(t, w, "WarpMan", "genout/wpm_200_359_671", 200)
+	judge := jarugaNPCAt(t, w, "WarpMan", "genout/wpm_21003_34_10", 21003)
+	beast := jarugaNPCAt(t, w, "NPCEnemy", "200/sb_dbt.arg", 21014)
 
 	c, cl := besideNPC(t, w, db, "ruriquest", laru)
 	q := &qj{t: t, w: w, id: int(c.ID), cl: cl}
@@ -377,7 +377,7 @@ func TestJarugaRuri39(t *testing.T) {
 	win = q.reply(laru, win, BtnNext)
 	q.expect("拉鲁/道谢3", win, "琉璃的洞窟", BtnNext)
 	win = q.reply(laru, win, BtnNext)
-	q.expect("拉鲁/道谢4", win, "项炼一起", BtnOK)
+	q.expect("拉鲁/道谢4", win, "拉鲁的项链”一起", BtnOK)
 
 	// 1b. 再说话问要不要放弃：否 → NoStopMsg；是 → EndStopMsg、收回项链、清掉进行中、魅力 −1
 	win = q.talk(laru)
@@ -402,7 +402,7 @@ func TestJarugaRuri39(t *testing.T) {
 	// 1c. 项链弄丢了：ACCEPT 再给一次
 	dropAll(w, q.id, 2699)
 	win = q.talk(laru)
-	q.expect("拉鲁/项链不见", win, "项炼不见了", BtnYesNo)
+	q.expect("拉鲁/项链不见", win, "拉鲁的项链”不见了", BtnYesNo)
 	win = q.reply(laru, win, BtnYes)
 	q.expect("拉鲁/再给", win, "再给你一次", BtnOK)
 	q.reply(laru, win, BtnOK)
@@ -504,7 +504,7 @@ func TestJarugaRuri39(t *testing.T) {
 // 连续交 18 次日记，伊布应照原版的顺序走两圈。
 func TestJarugaIbuWander(t *testing.T) {
 	w, db, _ := setup(t)
-	ibu := npcAt(t, w, "ExChangeMan", "jaruga/event/ruri03", 200)
+	ibu := jarugaNPCAt(t, w, "ExChangeMan", "jaruga/event/ruri03", 200)
 	c, cl := besideNPC(t, w, db, "ibuwalk", ibu)
 	q := &qj{t: t, w: w, id: int(c.ID), cl: cl}
 	exChar(w, q.id, func(e *entity) { e.char.Level = 80; e.setEventDone(4); e.setEventNow(39) })
@@ -533,17 +533,17 @@ func TestJarugaHekisei46(t *testing.T) {
 			t.Fatalf("道具表里没有 %d", it)
 		}
 	}
-	envoy := npcAt(t, w, "ExChangeMan", "jaruga/event/hekisei", 3400)
-	enikki := npcAt(t, w, "ExChangeMan", "jaruga/event/hekisei01", 21215)
-	envoy2 := npcAt(t, w, "ExChangeMan", "jaruga/event/hekisei02", 21215)
-	sage := npcAt(t, w, "ExChangeMan", "jaruga/event/hekisei03", 21308)
-	fii := npcAt(t, w, "ExChangeMan", "jaruga/event/hekisei04", 31302)
-	smallBox := npcAt(t, w, "ExChangeMan", "jaruga/event/hekisei05", 21215)
-	bigBox := npcAt(t, w, "ExChangeMan", "jaruga/event/hekisei06", 21215)
-	gate := npcAt(t, w, "WarpMan", "genout/wpm_200_73_696", 200)
-	sageGate := npcAt(t, w, "WarpMan", "genout/wpm_21308_20_10", 21308)
-	afterGate := npcAt(t, w, "WarpMan", "genout/wpm_200_316_711", 200)
-	beast := npcAt(t, w, "NPCEnemy", "200/sb_mzn.arg", 21214)
+	envoy := jarugaNPCAt(t, w, "ExChangeMan", "jaruga/event/hekisei", 3400)
+	enikki := jarugaNPCAt(t, w, "ExChangeMan", "jaruga/event/hekisei01", 21215)
+	envoy2 := jarugaNPCAt(t, w, "ExChangeMan", "jaruga/event/hekisei02", 21215)
+	sage := jarugaNPCAt(t, w, "ExChangeMan", "jaruga/event/hekisei03", 21308)
+	fii := jarugaNPCAt(t, w, "ExChangeMan", "jaruga/event/hekisei04", 31302)
+	smallBox := jarugaNPCAt(t, w, "ExChangeMan", "jaruga/event/hekisei05", 21215)
+	bigBox := jarugaNPCAt(t, w, "ExChangeMan", "jaruga/event/hekisei06", 21215)
+	gate := jarugaNPCAt(t, w, "WarpMan", "genout/wpm_200_73_696", 200)
+	sageGate := jarugaNPCAt(t, w, "WarpMan", "genout/wpm_21308_20_10", 21308)
+	afterGate := jarugaNPCAt(t, w, "WarpMan", "genout/wpm_200_316_711", 200)
+	beast := jarugaNPCAt(t, w, "NPCEnemy", "200/sb_mzn.arg", 21214)
 
 	c, cl := besideNPC(t, w, db, "hekiquest", envoy)
 	q := &qj{t: t, w: w, id: int(c.ID), cl: cl}
@@ -619,7 +619,7 @@ func TestJarugaHekisei46(t *testing.T) {
 	win = q.talk(sage)
 	q.expect("贤者", win, "你要我制造碧青水晶吗", BtnYesNo)
 	win = q.reply(sage, win, BtnYes)
-	q.expect("贤者/道谢", win, "深蓝色石头跟群青之水交给我", BtnOK)
+	q.expect("贤者/道谢", win, "深蓝色石头跟群青的水交给我", BtnOK)
 	q.reply(sage, win, BtnOK)
 	q.wantItem("贤者", 2767, 0)
 	q.wantItem("贤者", 2768, 0)

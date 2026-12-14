@@ -19,7 +19,7 @@ EventEnd
 EventNo:-1
 TYPE:ACCEPT
 EVENT:ENDEV=41&ITEM!=2736&ENDEV=4&NOWEV=42
-AcceptMsg:\n\n那就是风之竖琴的事。
+AcceptMsg:\n\n那就是风的竖琴的事。
 ThanksMsg:对了，打倒那边的刚跟丹的人\n是你吧。既然如此也无可奈何。\n算了，跟把这偷走的他们两笔起来\n好像你比较会活用这个啊\n你还真是挺厉害的啊。
 ItemFullMsg:你身上东西全满了，把什么给丢掉吧。
 GetItem:2736
