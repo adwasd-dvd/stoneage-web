@@ -8,7 +8,7 @@ import (
 )
 
 func TestDreamGuardPreparation(t *testing.T) {
-	for _, mode := range []string{"unprepared", "repeat"} {
+	for _, mode := range []string{"unprepared", "repeat", "no-gold"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _, _, now := gapPlayer(t, "guard")
 			w.Do(func() {
@@ -69,6 +69,13 @@ func TestDreamGuardPreparation(t *testing.T) {
 				if w.residentFixedReturnFeather(e) >= 0 {
 					t.Error("unexpected feather")
 					return
+				}
+				if mode == "no-gold" {
+					e.char.Gold = 0
+					if w.residentCashShortfall(e) <= 0 || w.petsHurt(e) {
+						t.Error("need a healthy resident below reserve")
+						return
+					}
 				}
 				for range 400 {
 					*now = now.Add(time.Second)

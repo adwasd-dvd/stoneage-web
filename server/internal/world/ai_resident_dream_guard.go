@@ -76,10 +76,14 @@ func (w *World) dreamGuardRisk(e, n *entity) string {
 	return ""
 }
 
+func (w *World) carryingDreamLight(e *entity) bool {
+	return w.hasItem(e, 2603) && (e.eventNow(32) || e.eventNow(33) || e.eventNow(34))
+}
+
 // The light blocks recall. Try exits from the village end backwards so
 // interrupted travel can resume without an extra saved route cursor.
 func (w *World) walkResidentDreamRetreat(e *entity) bool {
-	if (e.floor != 42 && e.floor != 400) || e.party != nil || !w.hasItem(e, 2603) || !(e.eventNow(32) || e.eventNow(33) || e.eventNow(34)) {
+	if (e.floor != 42 && e.floor != 400) || e.party != nil || !w.carryingDreamLight(e) {
 		return false
 	}
 	const reason = "保留先见之光，步行回村整备"
