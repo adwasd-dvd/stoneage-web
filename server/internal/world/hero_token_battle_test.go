@@ -56,19 +56,20 @@ func TestHeroTokenBattle(t *testing.T) {
 				continue
 			}
 			for _, p := range []*entity{a, h} {
-				other, warpID, queryID := h, heroTokenID, angelTokenID
+				cl, other, warpID, queryID := ac, h, heroTokenID, angelTokenID
 				if p == h {
-					other, warpID, queryID = a, angelTokenID, heroTokenID
+					cl, other, warpID, queryID = hc, a, angelTokenID, heroTokenID
 				}
 				warp := &Item{ID: warpID, AngelMissionID: m.ID}
 				query := &Item{ID: queryID, AngelMissionID: m.ID}
 				from, to := p.floor, other.floor
+				cl.take()
 				p.floor = floor
-				if !w.useAngelMissionToken(p, query) || w.useAngelMissionToken(p, warp) {
+				if !w.useAngelMissionToken(p, query) || w.useAngelMissionToken(p, warp) || !strings.Contains(fmtMsgs(cl.take()), "你所在的地方无法传送") {
 					t.Errorf("source %d role %d", floor, warpID)
 				}
 				p.floor, other.floor = from, floor
-				if w.useAngelMissionToken(p, warp) {
+				if w.useAngelMissionToken(p, warp) || !strings.Contains(fmtMsgs(cl.take()), "对象所在的地方无法传送过去") {
 					t.Errorf("destination %d role %d", floor, warpID)
 				}
 				other.floor = to
