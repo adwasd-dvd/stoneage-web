@@ -312,7 +312,10 @@ func testResidentFreightSettlement(t *testing.T, scenario string) {
 	scripted := scenario != "ordinary"
 	expire := scenario == "expired script retains cargo"
 	warn := scenario == "warned while walking to clerk"
-	w, _, _ := setup(t)
+	w, db, game := setup(t)
+	grown := scenario == "grown recruit"
+	recruitSlot := -1
+	var saved [PetSlots]*Pet
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
@@ -329,7 +332,6 @@ func testResidentFreightSettlement(t *testing.T, scenario string) {
 		e := w.placeAIActor(p, samugirFreight.circuit.villageFloor, 63, 116)
 		const startingGold = 1800
 		e.char.Gold, e.char.HP, e.noenemy = startingGold, -1, 1
-		grown := scenario == "grown recruit"
 		recruit := scenario == "recruit backup" || grown
 		switch {
 		case grown:
@@ -395,7 +397,20 @@ func testResidentFreightSettlement(t *testing.T, scenario string) {
 			if r.intent.Goal != "pet" || !w.residentCanRecruitBackup(e) || !w.residentNeedsReplacementPet(e) {
 				t.Errorf("expected a backup pet offer, got %+v", r.intent)
 			}
+			before := e.pets.Pets
 			testDeferredTrialRecruitment(t, w, e, &now, grown)
+			if grown && !t.Failed() {
+				for i, pet := range e.pets.Pets {
+					if pet != nil {
+						snapshot := *pet
+						saved[i] = &snapshot
+						if before[i] == nil {
+							recruitSlot = i
+						}
+					}
+				}
+				w.saveAIActor(e)
+			}
 			return
 		}
 		if r.intent.Goal != "freight" {
@@ -462,6 +477,43 @@ func testResidentFreightSettlement(t *testing.T, scenario string) {
 			}
 		}
 	})
+	if !grown || t.Failed() {
+		return
+	}
+	if recruitSlot < 0 || w.Panics() != 0 || !w.Flush(8*time.Second) {
+		t.Fatal("missing recruit or failed to save after recruitment")
+	}
+	next := New(game, db, slog.Default(), 1)
+	t.Cleanup(func() {
+		if !next.Flush(8 * time.Second) {
+			t.Error("reloaded resident save did not flush")
+		}
+		close(next.saves)
+	})
+	if err := next.LoadAIActors(t.Context(), 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	next.EnableAIResidentExpeditions()
+	next.EnableResidentPacing()
+	p := next.aiActors.profiles[aiCompanionProfiles]
+	e := next.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+	for i, want := range saved {
+		got := e.pets.Pets[i]
+		if (got == nil) != (want == nil) || got != nil && (got.Owner != want.Owner ||
+			got.EnemyID != want.EnemyID || got.TempNo != want.TempNo || got.Level != want.Level || got.HP != want.HP) {
+			t.Fatalf("pet changed on reload in slot %d", i)
+		}
+	}
+	pet := e.pets.Pets[recruitSlot]
+	t.Logf("reloaded level %d recruit HP %d loyalty %d available %v needs replacement %v battle slot %d recruit slot %d",
+		pet.Level, pet.HP, next.petLoyalty(e, pet), next.residentBattlePetAvailable(e, recruitSlot),
+		next.residentNeedsReplacementPet(e), e.pets.Battle, recruitSlot)
+	// Check the new pet itself against the replacement criteria. Another
+	// pet in the restored roster must not mask an unsuitable recruit.
+	if e.char.Level != 55 || pet.Owner != e.char.ID || !next.residentBattlePetAvailable(e, recruitSlot) ||
+		pet.Level*2 < e.char.Level || next.petLoyalty(e, pet) < 45 || next.residentNeedsReplacementPet(e) {
+		t.Error("expected the recruited pet to cover the resident's backup need")
+	}
 }
 
 func TestResidentFreightUsesAllBagPagesAndProfitableReturnFeather(t *testing.T) {
