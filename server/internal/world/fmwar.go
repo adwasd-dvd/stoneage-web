@@ -1008,6 +1008,10 @@ func (w *World) validWarInvite(e *entity, invite *warInvite) bool {
 	}
 	fm, _, m := w.fmOf(e)
 	x := w.fam.wars[invite.war.ID]
+	// Replies can run after preparation ends but before tickWars updates Flag.
+	if x == nil || w.now().Unix() >= x.At+int64(x.Prepare)*60 {
+		return false
+	}
 	return fm != nil && fm == invite.family && m.formal() && x == invite.war && x.At == invite.at && (x.Host == fm.ID || x.Guest == fm.ID) && x.Flag >= warScheduled && x.Flag <= warPrepare && w.handlesWar(x.ID)
 }
 
