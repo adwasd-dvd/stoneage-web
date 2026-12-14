@@ -157,7 +157,7 @@ func (w *World) tickFieldRecovery(e *entity) bool {
 	// A training pause has hysteresis. Continue enabled care to the
 	// requested resume line without changing the saved trigger or turning
 	// on a disabled role. Keep a mount-only pause bound to the ride slot.
-	if task := e.assistTask; task != nil && task.state == "paused" {
+	if task := e.assistTask; task != nil && task.state == "paused" && !w.heldPetChanged(e, task.resume) {
 		rideHP := policy.mountThreshold()
 		if policy.healHP > 0 {
 			policy.healHP = max(policy.healHP, task.resume.charHP)

@@ -614,6 +614,13 @@ func (w *World) checkPlayerTrainingVitals(e *entity, campaign bool) bool {
 		return false
 	}
 	splitPetHold := campaign && e.assist.separateRideHP && (pause.resume.rideHP > 0 || pause.resume.petHP > 0)
+	if splitPetHold {
+		slot := e.pets.Battle
+		if pause.resume.rideHP > 0 {
+			slot = e.pets.Ride
+		}
+		pause.resume.heldPet = w.petAt(e, slot)
+	}
 	if !w.tickAssistRecovery(e) || (splitPetHold && !w.assistResumeMet(e, pause.resume)) {
 		w.pausePlayerAssist(e, pause)
 	}

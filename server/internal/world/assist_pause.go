@@ -26,6 +26,7 @@ type assistResumeCondition struct {
 	charHP, petHP, rideHP int // minimum percent of max HP
 	encounterHP           int // minimum HP percent for the character and active pets
 	free                  bool
+	heldPet               *Pet                    // A replacement gets a fresh threshold check on the next training step.
 	petRoute              *activities.NativeRoute // battle pet must meet this route again
 }
 
@@ -64,9 +65,23 @@ func (e *entity) assistResumePercent(pauseBelow int) int {
 	return min(100, max(pauseBelow+1, policy.resumeAt, pauseBelow+20, 70))
 }
 
+func (w *World) heldPetChanged(e *entity, c assistResumeCondition) bool {
+	if c.heldPet == nil {
+		return false
+	}
+	slot := e.pets.Battle
+	if c.rideHP > 0 {
+		slot = e.pets.Ride
+	}
+	return w.petAt(e, slot) != c.heldPet
+}
+
 func (w *World) assistResumeMet(e *entity, c assistResumeCondition) bool {
 	if !c.auto() {
 		return false
+	}
+	if w.heldPetChanged(e, c) {
+		return true
 	}
 	if c.encounterHP > 0 && w.belowEncounterHP(e, c.encounterHP) {
 		return false

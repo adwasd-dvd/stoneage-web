@@ -613,3 +613,30 @@ func TestPlayerTrainingRecoveryConfigChange(t *testing.T) {
 		}
 	})
 }
+
+func TestPlayerTrainingRecoveryRechecksReplacement(t *testing.T) {
+	w, _, _ := setup(t)
+	id, battle, next, _, _, _ := petSwapOwner(t, w, "ride-replace", proto.AssistConfig{})
+	w.ConfigureAssist(id, proto.AssistConfig{PetHP: 60, SeparateRideHP: true, PetSwap: true, PetSwapHP: 55})
+	w.Do(func() {
+		e := w.players[id]
+		e.char.HP, _ = w.maxHPMP(e)
+		task := &playerAssistTask{plan: activities.Plan{ID: "ride-replace", Title: "测试"}, state: "running"}
+		e.assistTask = task
+		setPetHP(w, e.pets.Pets[battle], 50)
+		setPetHP(w, e.pets.Pets[next], 78)
+		if !w.checkPlayerTrainingVitals(e, true) || e.pets.Battle != next || task.state != "running" || w.checkPlayerTrainingVitals(e, true) {
+			t.Error("new battle pet inherited old pet's resume line")
+		}
+		setPetHP(w, e.pets.Pets[next], 50)
+		if !w.checkPlayerTrainingVitals(e, true) || task.state != "paused" {
+			t.Error("low replacement should pause")
+			return
+		}
+		setPetHP(w, e.pets.Pets[battle], 78)
+		e.pets.Battle = battle
+		if !w.assistResumeMet(e, task.resume) {
+			t.Error("manual replacement did not clear old hold")
+		}
+	})
+}
