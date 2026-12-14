@@ -31,3 +31,33 @@ func TestEquipAtAction(t *testing.T) {
 		t.Error("acted while down")
 	}
 }
+
+func TestEquipKeepsIceArrowForRemainingActions(t *testing.T) {
+	for _, turns := range []int{1, 2} {
+		b, p, enemy := itemBattle()
+		enemy.Player = true // Use the explicit later attack instead of a random enemy command.
+		p.Quick, p.FixQuick = 999, 999
+		p.status[StIceArrow], p.professionIceLoss = turns, 25
+		b.OnEquip = func(f *Fighter, _ Command) bool {
+			f.ChangeEquipment(&Fighter{MaxHP: 300, Atk: 30, Def: 40, Quick: 101})
+			return true
+		}
+		ev := b.Resolve(map[int]Command{p.Slot: {Kind: UseItem, Target: p.Slot, EquipGuard: "selected"}, enemy.Slot: {Kind: Attack, Target: p.Slot}})
+		equip, attacked := -1, false
+		for i, a := range ev {
+			if a.Kind == Equip && a.Actor == p.Slot {
+				equip = i
+			}
+			if equip >= 0 && i > equip && a.Actor == enemy.Slot && a.Target == p.Slot {
+				attacked = true
+			}
+		}
+		want := 101
+		if turns == 2 {
+			want = 75
+		}
+		if !attacked || p.Quick != want || p.FixQuick != 101 || p.status[StIceArrow] != turns-1 {
+			t.Errorf("turns=%d quick=%d expected=%d attacked=%v events=%+v", turns, p.Quick, want, attacked, ev)
+		}
+	}
+}
