@@ -221,6 +221,7 @@ func TestResidentFreightReservesCapacityBeforeCargoPickup(t *testing.T) {
 
 func TestResidentDeferredFiveBrothersChoosesOtherWork(t *testing.T) {
 	t.Run("grown recruit", func(t *testing.T) { testResidentFreightSettlement(t, "grown recruit") })
+	t.Run("healthy original", func(t *testing.T) { testResidentFreightSettlement(t, "healthy original") })
 	t.Run("grown recruit clinic", func(t *testing.T) { testResidentFreightSettlement(t, "grown recruit clinic") })
 	t.Run("grown recruit half HP", func(t *testing.T) { testResidentFreightSettlement(t, "grown recruit half HP") })
 	t.Run("recruit backup", func(t *testing.T) { testResidentFreightSettlement(t, "recruit backup") })
@@ -317,7 +318,8 @@ func testResidentFreightSettlement(t *testing.T, scenario string) {
 	warn := scenario == "warned while walking to clerk"
 	w, db, game := setup(t)
 	halfHP := scenario == "grown recruit half HP"
-	clinic := scenario == "grown recruit clinic"
+	healthy := scenario == "healthy original"
+	clinic := scenario == "grown recruit clinic" || healthy
 	grown := scenario == "grown recruit" || halfHP || clinic
 	recruitSlot := -1
 	var saved [PetSlots]*Pet
@@ -546,12 +548,17 @@ func testResidentFreightSettlement(t *testing.T, scenario string) {
 		t.Fatal("expected the recruited pet to cover the resident's backup need")
 	}
 
-	// Disable the original pet. Let joinRoom choose the replacement.
+	// The original can return from recruitment at 1 HP. Set only its HP
+	// to compare a healthy incumbent with the disabled baseline.
 	original := e.pets.Battle
 	if original == recruitSlot || !next.residentBattlePetAvailable(e, original) {
 		t.Fatalf("expected an available original pet before the next encounter, slot %d", original)
 	}
-	e.pets.Pets[original].HP = 0
+	if healthy {
+		e.pets.Pets[original].HP = next.petMaxHP(e.pets.Pets[original])
+	} else {
+		e.pets.Pets[original].HP = 0
+	}
 	maxHP := next.petMaxHP(pet)
 	if pet.HP*2 >= maxHP || next.residentBattlePetValue(e, pet) <= 0 {
 		t.Fatalf("expected a viable but injured recruit, HP %d/%d", pet.HP, maxHP)
@@ -563,6 +570,9 @@ func testResidentFreightSettlement(t *testing.T, scenario string) {
 		// Suppress incidental encounters only on the trip to the clinic.
 		rate := next.Rules.EncounterRate
 		next.Rules.EncounterRate = 0
+		if healthy {
+			t.Logf("healthy original slot %d HP %d", original, e.pets.Pets[original].HP)
+		}
 		if !next.residentNeedsTrainingPetClinic(e) {
 			t.Fatal("expected clinic need after recruitment")
 		}
@@ -655,9 +665,11 @@ func testResidentFreightSettlement(t *testing.T, scenario string) {
 			t.Fatal("post-battle save did not flush")
 		}
 		_, restored := reload()
-		got := restored.pets.Pets[recruitSlot]
-		if got == nil || got.Owner != pet.Owner || got.TempNo != pet.TempNo || got.EnemyID != pet.EnemyID || got.Level != pet.Level || got.Exp != pet.Exp || got.HP != pet.HP {
-			t.Fatal("recruit identity, health or gains changed on post-battle reload")
+		for _, slot := range []int{original, recruitSlot} {
+			want, got := e.pets.Pets[slot], restored.pets.Pets[slot]
+			if want == nil || got == nil || got.Owner != want.Owner || got.TempNo != want.TempNo || got.EnemyID != want.EnemyID || got.Level != want.Level || got.Exp != want.Exp || got.HP != want.HP {
+				t.Fatalf("pet identity, health or gains changed on post-battle reload in slot %d", slot)
+			}
 		}
 		return
 	}
@@ -681,6 +693,7 @@ func checkTreatedRecruitAttack(t *testing.T, next *World, e *entity, recruitSlot
 			e.fight.room.timer.Stop()
 		}
 	}()
+	firstAction := true
 	for step := 1; step <= 1800; step++ {
 		if e.fight == nil {
 			now = now.Add(time.Second)
@@ -696,6 +709,13 @@ func checkTreatedRecruitAttack(t *testing.T, next *World, e *entity, recruitSlot
 		}
 		next.aiBattleCommands(e)
 		turn := fight.b.Turn + 1
+		if firstAction && fight.cmd != nil && fight.cmd.Kind != battle.Escape {
+			firstAction = false
+			if fight.pet != recruitSlot || e.pets.Pets[recruitSlot] != pet || recruit == nil || !recruit.Alive() {
+				t.Fatalf("first non-escape turn selected slot %d, want recruit %d", fight.pet, recruitSlot)
+			}
+			t.Logf("first non-escape turn %d slot %d", turn, fight.pet)
+		}
 		target := -1
 		if fight.cmd != nil && fight.cmd.Kind != battle.Escape &&
 			fight.pet == recruitSlot && e.pets.Pets[recruitSlot] == pet &&
