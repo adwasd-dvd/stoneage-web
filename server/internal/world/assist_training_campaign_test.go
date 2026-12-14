@@ -2,6 +2,7 @@ package world
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"math/rand/v2"
@@ -1115,4 +1116,62 @@ func TestResidentTrainingRideClinicReturn(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A retry of the same save and a second event in the same second have
+// different meanings. Inject the latter without simulating a second trip.
+func TestResidentTrainingRideHistoryRetry(t *testing.T) {
+	withTrainingRide(t, func(w *World, e *entity, ride func() int) {
+		if floor := ride(); floor != 60049 {
+			t.Errorf("unexpected landing floor %d", floor)
+			return
+		}
+		const text = "搭乘练级传送前往库塔伊洞窟一楼雷龙区"
+		at := w.now().Unix()
+		sequences := func(history []aiActorMilestone) []int {
+			var seq []int
+			for _, m := range history {
+				if m.At == at && m.Kind == "赶路" && m.Text == text {
+					seq = append(seq, m.Seq)
+				}
+			}
+			return seq
+		}
+		p := e.aiActor
+		first := sequences(p.history)
+		if len(first) != 1 || first[0] <= 0 {
+			t.Errorf("landing sequences %v", first)
+			return
+		}
+		checkSave := func(want []int) {
+			t.Helper()
+			w.saveAIActor(e)
+			if !w.Flush(5 * time.Second) {
+				t.Error("resident save timed out")
+				return
+			}
+			raw, err := w.db.GetKV(t.Context(), p.key)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			var saved aiActorSave
+			if err := json.Unmarshal([]byte(raw), &saved); err != nil {
+				t.Error(err)
+				return
+			}
+			if got := sequences(saved.History); !slices.Equal(got, want) {
+				t.Errorf("saved landing sequences %v, want %v", got, want)
+			}
+		}
+		checkSave(first)
+		checkSave(first)
+		w.recordAIProfile(p, "赶路", text)
+		both := sequences(p.history)
+		if len(both) != 2 || both[0] != first[0] || both[1] <= first[0] {
+			t.Errorf("same-second event sequences %v", both)
+			return
+		}
+		checkSave(both)
+	})
 }
