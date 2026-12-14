@@ -430,6 +430,11 @@ func (w *World) endResidentWorkBlock(e *entity, l *residentWorkLedger, b *reside
 		return
 	}
 	stats.FillersClosed++
+	// A battle can skip the retry observation. Recheck the deadline
+	// when settling a pre-start earning frame, even if it was once valid.
+	if f.Frame.Entry == 0 && b.Reason == residentBlockGold && !now.Before(b.earnStartUntil) {
+		return
+	}
 	w.queueResidentGapResume(e, l, f.Frame, now, b.Reason)
 }
 

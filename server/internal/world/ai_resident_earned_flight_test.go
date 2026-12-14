@@ -8,7 +8,7 @@ import (
 )
 
 func TestResidentEarnsFirstFeatherBeforeScriptEntry(t *testing.T) {
-	for _, mode := range []string{"filler", "direct", "quote", "backup", "late", "expired"} {
+	for _, mode := range []string{"filler", "direct", "quote", "backup", "late", "expired", "missed"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() {
@@ -51,7 +51,7 @@ func TestResidentEarnsFirstFeatherBeforeScriptEntry(t *testing.T) {
 					t.Fatalf("expected pre-start gold gap: price=%d block=%+v", price, b)
 				}
 				gold := b.NeedGold
-				if mode == "filler" || mode == "late" || mode == "expired" {
+				if mode == "missed" || mode == "filler" || mode == "late" || mode == "expired" {
 					e.char.Gold = gold - 1
 					w.observeResidentWorkLedger(e)
 					if b = l.block(key); b == nil || b.Filler == nil || l.Resume != nil {
@@ -69,9 +69,12 @@ func TestResidentEarnsFirstFeatherBeforeScriptEntry(t *testing.T) {
 						*now = now.Add(prepEarnHold)
 					}
 				}
+				if mode == "missed" {
+					*now = now.Add(prepEarnHold + time.Minute)
+				}
 				e.char.Gold = gold
 				w.observeResidentWorkLedger(e)
-				if mode == "backup" || mode == "expired" {
+				if mode == "backup" || mode == "expired" || mode == "missed" {
 					if l.Resume != nil {
 						t.Fatal("backup or expired goal stole the selected intent")
 					}
