@@ -27,7 +27,7 @@ func (w *World) useChikulaStone(e *entity, slot int, arg string) {
 
 // CHAR_AutoChikulaStone runs on the shared 30-second pulse outside battle.
 func (w *World) tickChikulaStone(e *entity) {
-	if e.chikulaHP == 0 && e.chikulaMP == 0 {
+	if (e.chikulaHP == 0 && e.chikulaMP == 0) || e.watch != nil || w.now().Before(e.battleScreenUntil) {
 		return
 	}
 	hp, mp := w.maxHPMP(e)

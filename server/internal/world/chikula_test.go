@@ -3,6 +3,9 @@ package world
 import (
 	"strings"
 	"testing"
+	"time"
+
+	"sa/server/internal/battle"
 )
 
 func TestChikulaStones(t *testing.T) {
@@ -47,6 +50,21 @@ func TestChikulaStones(t *testing.T) {
 		if e.char.HP != 1 {
 			t.Error("healed during battle")
 		}
+		p.HP = 1
+		w.startWatch(e, &battleRoom{b: battle.New(w.rnd)})
+		w.ticks = 11
+		w.tickPlayers()
+		w.stopWatch(e, false)
+		if e.char.HP != 1 || p.HP != 1 {
+			t.Error("healed during spectating")
+		}
+		e.battleScreenUntil = w.now().Add(time.Minute)
+		w.ticks = 11
+		w.tickPlayers()
+		if e.char.HP != 1 || p.HP != 1 {
+			t.Error("healed in final battle screen")
+		}
+		e.closeBattleScreen()
 	})
 	w.ItemUse(id, mpSlot, 0)
 	w.Do(func() {
