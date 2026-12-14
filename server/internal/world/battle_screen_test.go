@@ -324,8 +324,21 @@ func TestStationaryHuntWaitsForMatchingBattleDone(t *testing.T) {
 	id := int(c.ID)
 	w.BattleDoneSupport(id)
 	var now, next time.Time
+	var clock func() time.Time
+	defer func() {
+		w.Do(func() {
+			w.now = clock
+			if e := w.players[id]; e != nil && e.fight != nil {
+				w.endBattle(e.fight.room, 0)
+			}
+		})
+		if n := w.Panics(); n != 0 {
+			t.Errorf("stationary hunt recovered %d world panics", n)
+		}
+	}()
 	w.Do(func() {
-		now = w.now()
+		clock = w.now
+		now = clock()
 		w.now = func() time.Time { return now }
 		e := w.players[id]
 		// Drive the local hunt timer directly so world ticks cannot start a second hunt.
