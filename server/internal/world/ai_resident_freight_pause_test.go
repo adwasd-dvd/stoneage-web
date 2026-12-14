@@ -37,6 +37,7 @@ func TestResidentFreightPickupChangedAfterOffer(t *testing.T) {
 				if !w.residentFreightScriptReady(e) {
 					t.Fatal("expected initial freight offer")
 				}
+				w.observeResidentWorkLedger(e) // Establish the baseline before the script starts.
 				w.startResidentScript(e, &residentFreightScript)
 				if r.script == nil {
 					t.Fatal("missing script")
