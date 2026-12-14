@@ -338,9 +338,14 @@ func (w *World) sendBattleStart(m *entity, field, surprise, mode int) {
 	msg.Wild = !msg.Pvp && !msg.Event && m.fight.room.practiceArea != nil
 	captureTemplate := 0
 	if msg.Wild {
+		msg.NoEscape = slices.Contains(w.Rules.NoEscapeFloors, m.floor)
 		msg.StayEncounter = m.stay && !m.isFollower()
 		msg.AssistEscape, msg.AssistTraining = w.playerAssistWildPolicy(m, m.fight.room.practiceArea)
 		msg.AssistCapture, captureTemplate = m.assistTask.assistCaptureTarget(m.fight)
+		msg.AssistTravel = m.assistTask.travelEncounter(m.fight.room.practiceArea, msg.AssistTraining)
+		if msg.NoEscape || msg.AssistCapture != "" {
+			msg.AssistEscape = false
+		}
 	}
 	msg.ProfessionSkills = w.professionBattleOptions(m)
 	for _, f := range b.F {

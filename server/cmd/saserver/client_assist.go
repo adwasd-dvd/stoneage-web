@@ -182,7 +182,7 @@ let screen         = { frame() {} };`,
         case T_ALLOTHERSIDE: return (slot < 10) !== (me < 10);`,
 		`rideHp: a.rideHp, rideMaxHp: a.f.rideMaxHp });`, `rideHp: a.rideHp, rideMaxHp: a.f.rideMaxHp, captureDenied: !!a.f.captureDenied, ranged: !!a.f.ranged });`,
 		`atk: pet.info.atk, skills: pet.info.skills`, `atk: pet.info.atk, loyalty: pet.info.loyalty, skills: pet.info.skills`,
-		`      capturePlace, noEscape: this.pvp || this.event, mem: this.host.aiMemory(),`, `      capturePlace, noEscape: this.pvp || this.event, mem: this.host.aiMemory(),
+		`      capturePlace, noEscape: this.pvp || this.event, mem: this.host.aiMemory(),`, `      capturePlace, noEscape: this.pvp || this.event || !!assist?.noEscape, mem: this.host.aiMemory(),
       captureSpace: this.petCount() < 5, heldForPetHeal: this.heldForPetHeal, pvp: this.pvp,
       assist: this.pvp || this.event ? null : assist,`,
 		`    this.aiPet = cmd.pet;`, `    this.aiPet = cmd.pet;

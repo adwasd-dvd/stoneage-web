@@ -610,6 +610,7 @@ test("the catalog capture protects its target and leaves after the native catch"
     fighter(15, "目标宠", 70), fighter(16, "路过怪", 90),
   ] };
   assist.serverTask = { id: "capture:191", state: "running" };
+  assist.policy.autoFlee = true;
   assist.battleStarted(wild, false);
   const pet = { name: "战宠", loyalty: 100, atk: 50, skills: [attack, mercy] };
   const mixed = round(assist.battleOptions(wild), mercy, { pet });
@@ -1131,4 +1132,34 @@ test("returning to the hub needs a separate confirmation and rechecks only the s
   assist.reportTask({id:"hub-1",state:"done",detail:"到站"});
   assert.equal(assist.checkingTarget.id,"goal");
   assert.equal(calls.length,3);
+});
+
+test("auto flee follows the travel phase, not the lifetime of the script", () => {
+  const { assist } = harness();
+  const choose = (m = {}) => round(assist.battleOptions({ wild: true, ...m }), attack);
+  assist.policy.autoFlee = true;
+  assist.run = { mode: "route", cursor: 0, steps: parseRoute("走到 3 4\n遇敌 2\n等待战斗") };
+  assert.equal(choose().kind, "escape");
+  assert.deepEqual(choose().pet, [-1, -1]);
+  for (const flag of ["event", "watch", "pvp", "noEscape"]) {
+    assert.notEqual(choose({ [flag]: true }).kind, "escape");
+  }
+  for (const cursor of [1, 2]) {
+    assist.run.cursor = cursor;
+    assert.notEqual(choose().kind, "escape");
+  }
+  assist.run = null;
+  assist.serverTask = { id: "training", state: "running" };
+  const approach = { assistTravel: true, assistTraining: true };
+  assert.equal(choose(approach).kind, "escape");
+  assert.notEqual(choose({ assistTraining: true }).kind, "escape");
+  assert.notEqual(choose({ ...approach, event: true }).kind, "escape");
+  assert.notEqual(choose({ ...approach, noEscape: true, assistEscape: true }).kind, "escape");
+  assist.serverTask.state = "paused";
+  assert.notEqual(choose(approach).kind, "escape");
+  assist.serverTask.state = "running";
+  assist.policy.autoFlee = false;
+  assert.notEqual(choose(approach).kind, "escape");
+  assert.equal(choose({ assistEscape: true }).kind, "escape");
+  assert.match(readFileSync(join(modules, "battle.js"), "utf8"), /noEscape: this.pvp \|\| this.event \|\| !!assist\?\.noEscape/);
 });
