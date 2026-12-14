@@ -88,6 +88,16 @@ export class Ui {
     this.mouse = mouse;
   }
 
+  // 模态窗口在菜单之后才画。只取本次新增的底图和按钮，不用挡点击的全屏热区。
+  drawModalLayer(draw: () => void) {
+    const first = this.quads.length;
+    draw();
+    for (let i = first; i < this.quads.length; i++) {
+      const { x, y, w, h } = this.quads[i];
+      this.mapLayer.rects.push([x, y, x + w, y + h]);
+    }
+  }
+
   begin() {
     // 点击按按下那一刻的鼠标位置、对照上一帧的热区判定（鼠标移过去立刻按下，也不能漏掉）
     if (this.mouse.clicked) this.hot = this.hitAt(this.mouse.x, this.mouse.y);

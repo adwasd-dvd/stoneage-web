@@ -36,11 +36,33 @@ const { chromium } = require("playwright");
         return [pixels(x, y, 0), pixels(x, y + 22, 0), pixels(x, 208, 0),
           pixels(x, y + 44, 1), pixels(0, 208, 0)];
       }
+      // Use the actual tiled window and hit blocker with synthetic tile metadata.
+      ui.assets = {
+        tile: n => n, image: () => ({ page: 0, ox: -32, oy: -24, w: 64, h: 48 }),
+        page: () => ({}),
+      };
+      function modalFrame(open) {
+        ui.begin();
+        ctx.clearRect(0, 0, 800, 600);
+        ui.mapLayer.texts.push({ x: 0, y: 208, text: "M".repeat(70), color: "red" });
+        ui.image(1, 32, 216); // already drawn map tile must not clip the outside text
+        ui.drawModalLayer(() => {
+          if (!open) return;
+          ui.hitBox(0, 0, 800, 600, "modal-block", false);
+          ui.window(320, 192, 3, 2);
+          ui.text(330, 240, "Dialog", "lime");
+        });
+        drawOverlay(ctx, ui);
+        return [pixels(330, 208, 0), pixels(0, 208, 0), pixels(330, 240, 1)];
+      }
+      const modal = [modalFrame(true), modalFrame(false)];
       // Items, game settings and trade at 800 × 600.
-      return [[525, 4, 796, 444], [16, 16, 208, 256], [90, 72, 710, 528]]
+      const panels = [[525, 4, 796, 444], [16, 16, 208, 256], [90, 72, 710, 528]]
         .map(rect => [frame(rect, true), frame(rect, false)]);
+      return { panels, modal };
     }, source);
-    for (const [open, closed] of results) {
+    assert.deepEqual(results.modal, [[false, true, true], [true, true, false]]);
+    for (const [open, closed] of results.panels) {
       assert.deepEqual(open, [false, false, false, true, true]);
       assert.deepEqual(closed, [true, true, true, false, true]);
     }

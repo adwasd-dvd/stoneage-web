@@ -881,7 +881,6 @@ class FieldScreen implements Screen {
     if (grid && !this.moveMode) { const [gx, gy] = f.gridToScreen(grid[0], grid[1], now, 400, 324); ui.image(CG.GRID_CURSOR, gx, gy); }
     const map = ui.mapLayer;
     for (const l of labels) {
-      if (modal) continue;
       if (l.bubble && (l.x < -40 || l.x > 840 || l.y < -20 || l.y > 660)) continue; // 人走出画面就不画气泡（以前会贴在画面边上）
       if (l.bubble) {
         // 头顶气泡：每行最多约 16 个字，最多 4 行
@@ -925,7 +924,7 @@ class FieldScreen implements Screen {
     this.menus.frame();
     this.panel.frame(this.menus.rects);
     if (this.chatWnd) this.chatWindow();
-    map.rects = this.menus.rects;
+    map.rects = this.menus.rects.slice();
     wheel = 0;
     if (keyPressed.has("Ctrl+q") && !modal && !this.input) this.panel.toggleEtc(); // JOY_CTRL_Q：游戏设定
   }
@@ -1001,7 +1000,7 @@ function frame(now: number) {
 
     console.error(e); // 一帧出错不能让整个渲染循环停掉
   }
-  drawModal();
+  ui.drawModalLayer(drawModal);
   // 开关窗口的声音（202 / 203），这一帧没有别的界面音效时，点到按钮放 217
   const open = (modal ? 1 : 0) + (screen instanceof FieldScreen ? screen.openCount() : 0);
   // 关窗口的声音（203）延后一点再放：回上一页、NPC 换页是"关一个、马上开一个"，那种只放开窗口的 202，不要两声一起响
