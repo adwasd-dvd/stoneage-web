@@ -1,8 +1,11 @@
 package world
 
 import (
-	"sa/server/internal/activities"
+	"sa/server/internal/proto"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestPrepareHekisei(t *testing.T) {
@@ -10,31 +13,68 @@ func TestPrepareHekisei(t *testing.T) {
 	c := newChar(t, db, "prep-cave", 2000, 91, 90)
 	cl := &fakeClient{}
 	w.Enter(c, cl)
+	id := int(c.ID)
 	w.Do(func() {
-		e := w.players[int(c.ID)]
+		e := w.players[id]
 		e.char.Level = 90
 		e.char.Gold = 100000
+		e.char.HP = -1
+		e.noenemy = 1 << 30
 		e.setEventDone(4)
 		for _, p := range caveCampaignPlans[:3] {
 			e.setEventDone(p.Event)
 		}
-		for _, id := range []int{0, 13045, 13065} {
+		for _, item := range []int{0, 13045, 13065} {
 			e.inv = &inventory{}
-			if id != 0 {
-				w.addItem(e.inv, w.newItem(g.Items[id]))
+			if item != 0 {
+				w.addItem(e.inv, w.newItem(g.Items[item]))
 			}
 			for _, with := range []bool{false, true} {
 				if with {
-					for _, d := range g.Items {
-						if playerFeatherFits(e, d, 3400) {
-							w.addItem(e.inv, w.newItem(d))
-							break
-						}
-					}
+					w.addItem(e.inv, w.newItem(g.Items[13046]))
+				}
+				var want []int
+				if item == 0 {
+					want = append(want, 13045)
+				}
+				if !with {
+					want = append(want, 13046)
 				}
 				entry := w.playerCaveCampaignEntry(e)
 				w.describeEntryGaps(e, &entry)
-				t.Log(id, with, entry.Purpose, entry.Reason, entry.Gaps, entry.FillItems, w.contractItemCount(e, activities.ContractItem{Name: "feather:5000"}))
+				if !slices.Equal(entry.FillItems, want) || len(entry.Gaps) != len(want) || entry.FillGold != 7500*len(want) || (entry.Reason == "") != (len(want) == 0) {
+					t.Errorf("feather %d second %v: %+v", item, with, entry)
+				}
+			}
+		}
+		e.inv = &inventory{}
+	})
+	entry := gapEntry(t, w, cl, id, caveCampaignID)
+	if len(entry.FillOrder) != 2 || !strings.Contains(entry.FillOrder[0], "巫女") {
+		t.Fatalf("missing order: %+v", entry)
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: caveCampaignID, Action: "fill", FillItems: entry.FillItems, FillGold: entry.FillGold, ConfirmTicket: true})
+	w.Do(func() {
+		e := w.players[id]
+		now := w.now()
+		w.now = func() time.Time { return now }
+		for range 800 {
+			if e.assistTask == nil || e.floor == 3400 {
+				break
+			}
+			now = now.Add(time.Second)
+			e.stepTokens = StepBurst
+			w.tickPlayerAssistTasks()
+		}
+		if e.assistTask == nil || !e.assistTask.caveCampaign || e.floor != 3400 || !w.hasItem(e, 13045) || w.hasItem(e, 13046) || e.char.Gold != 85000 {
+			t.Errorf("after supply: floor %d gold %d group=%v/%v", e.floor, e.char.Gold, w.hasItem(e, 13045), w.hasItem(e, 13046))
+			if e.assistTask != nil {
+				t.Log(e.assistTask.state, e.assistTask.detail)
+			}
+			for _, msg := range cl.take() {
+				if s, ok := msg.(*proto.AssistTaskStatus); ok {
+					t.Log(s.State, s.Detail)
+				}
 			}
 		}
 	})
