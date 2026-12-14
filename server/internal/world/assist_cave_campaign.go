@@ -114,7 +114,7 @@ func (w *World) describeCaveEntryFeathers(e *entity, plan activities.Plan, step 
 		}
 	}
 	if plan.ID == "hekisei-cave" {
-		entry.Ticket = "请备好精灵羽毛：" + strings.Join(required, "、") + "（按任务进度使用，单人或集体均可）"
+		entry.Ticket = "精灵羽毛：" + strings.Join(required, "、") + "（按任务进度使用，单人或集体均可）"
 	}
 	if len(held) > 0 {
 		if entry.Progress != "" {

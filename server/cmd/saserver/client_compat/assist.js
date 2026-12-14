@@ -1004,8 +1004,8 @@ export class FieldAssist {
           alert(gap || "请自行回渔村，再点运行。");
           return;
         }
-        const text = [preview.title, ...preview.steps, preview.ticket,
-          `最多支付 ${preview.goldBudget ?? 0} 石币。到站后另行确认原任务。确认回村？`].filter(Boolean).join("\n");
+        const text = [target.progress, target.reason, preview.title, ...preview.steps,
+          `回村最多支付 ${preview.goldBudget ?? 0} 石币，不含原任务补给费用。确认回村？`].filter(Boolean).join("\n");
         if (!confirm(text)) return;
         this.returningFor = { target: search.id, route: preview.id };
         this.host.takeMovement();
