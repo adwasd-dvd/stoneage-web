@@ -126,6 +126,7 @@ type residentScriptRun struct {
 	ledgerPlanNoted            bool
 	recruitment                *residentRecruitment
 	travelQuest                string
+	walkGear                   walkAccessory
 	activityID                 string
 	activityGrace              bool
 	entryFloor                 int
@@ -603,6 +604,7 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 	r := e.aiActor.resident
 	run := r.script
 	run.handBackInterpreterHelp()
+	w.restoreWalkGear(e, run)
 	kind := "脚本暂停"
 	useful := false
 	if complete {

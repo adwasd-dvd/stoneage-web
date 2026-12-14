@@ -537,7 +537,7 @@ func (w *World) saveAIActor(e *entity) {
 	w.settleResidentFreightAccount(e)
 	c := e.char
 	c.Floor, c.X, c.Y, c.Dir = e.floor, e.x, e.y, e.dir
-	c.Items, c.Pets = e.inv.String(), e.pets.String()
+	c.Items, c.Pets = residentSavedInventory(e).String(), e.pets.String()
 	w.observeResidentCareer(e, p.char, c)
 	w.observeAIProgress(e, p.char, c)
 	w.observeResidentGold(e, p.char.Gold, c.Gold)

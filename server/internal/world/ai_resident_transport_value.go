@@ -94,16 +94,8 @@ func (w *World) canStartVillageWalk(e *entity, p *activities.Script) bool {
 	if p.Category != "交通" || p.Floor != e.floor {
 		return false
 	}
-	d := w.importedAssistRoutes[p.ID]
-	if d.program != p || !d.verifiedWalk || d.script == nil {
-		return false
-	}
-	for _, step := range d.script.Steps {
-		if step.Action == activities.RoutePause && !w.assistPauseSatisfied(e, step.SkipPauseIfEquipped) {
-			return false
-		}
-	}
-	return true
+	_, ok := w.villageWalkGear(e, p)
+	return ok
 }
 
 func (w *World) transportArrived(e *entity, p *activities.Script) bool {

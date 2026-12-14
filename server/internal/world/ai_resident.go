@@ -977,7 +977,12 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 				return false
 			}
 			w.startResidentScript(e, program)
-			e.aiActor.resident.script.travelQuest = objective
+			run := e.aiActor.resident.script
+			run.travelQuest = objective
+			if !w.equipVillageWalk(e, program, run) {
+				w.finishResidentScript(e, "交通所需首饰不可用", false)
+				return false
+			}
 			return w.stepResidentScript(e)
 		}
 	case "pet":
