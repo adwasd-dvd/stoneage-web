@@ -207,6 +207,7 @@ func (w *World) fmLeave(e *entity) {
 		w.fmDismiss(e, fm)
 		return
 	}
+	fm.cancelLeaderOffer(m.ID)
 	fm.Members[i] = nil
 	delete(w.fam.byChar, e.char.ID)
 	fm.recount()
@@ -232,12 +233,12 @@ func (w *World) fmDismiss(e *entity, fm *family) {
 		fam.manors[i] = manorState{}
 		fam.saveKV("manors", fam.manors)
 	}
+	fm.offer = nil
 	for _, m := range fm.Members {
 		if m == nil {
 			continue
 		}
 		delete(fam.byChar, m.ID)
-		delete(fam.change, m.ID)
 		if m.ID != e.char.ID {
 			fam.say(m.ID, "你已经退出家族或家族已经不存在了！", colorYellow)
 			fam.resync(m.ID, true)
@@ -291,7 +292,7 @@ func (w *World) fmCheckMember(e *entity, f []string) {
 	case fmDutyNone:
 		fm.Members[slot] = nil
 		delete(fam.byChar, t.ID)
-		delete(fam.change, t.ID)
+		fm.cancelLeaderOffer(t.ID)
 		fm.recount()
 		fam.save(fm)
 		fam.say(t.ID, fmt.Sprintf("%s已经将你踢出家族了！", e.char.Name), colorRed)
@@ -547,24 +548,33 @@ func (w *World) fmLeaderChange(e *entity, fm *family, slot int, m *fmMember, f [
 		if t == nil || t.Name != fmField(f, 4) || !t.formal() || !t.Event || fam.online[t.ID] == nil {
 			return
 		}
-		fam.change[t.ID] = e.char.ID
-		text := fmEscape(e.char.Name) + "|" + strconv.Itoa(slot)
-		fam.tell(t.ID, func(w2 *World, o *entity) { w2.fmWindow(o, "fmleaderask", 0, seqNone, text) })
+		// CHAR_WORKLEADERCHANGE 双方只对应当前一次让位。H5 原样回传
+		// 询问窗口的数字，使用流水号避免同一人再次获邀时旧答复生效。
+		offer := &leaderOffer{leader: m.ID, candidate: t.ID, number: strconv.FormatUint(uint64(fam.nextOffer), 10)}
+		fam.nextOffer = (fam.nextOffer + 1) & 0x7fffffff // 8.5 的答复编号是有符号 int
+		fm.offer = offer
+		text := fmEscape(e.char.Name) + "|" + offer.number
+		fam.tell(t.ID, func(w2 *World, o *entity) {
+			defer w2.famLock()()
+			if fm.offer == offer && fam.online[o.char.ID] == w2 {
+				w2.fmWindow(o, "fmleaderask", 0, seqNone, text)
+			}
+		})
 	case "A":
-		leaderID, ok := fam.change[e.char.ID]
-		delete(fam.change, e.char.ID)
-		if !ok {
+		offer := fm.offer
+		if offer == nil || offer.candidate != m.ID || len(f) != 6 || (f[3] != "0" && f[3] != "1") || f[5] != offer.number {
 			return
 		}
 		ld := fm.leader()
-		if ld.ID != leaderID {
+		if ld.ID != offer.leader || ld.Name != fmField(f, 4) || fam.online[ld.ID] == nil || fam.online[m.ID] != w {
 			return
 		}
-		if fmInt(f, 3) != 1 {
+		fm.offer = nil
+		if f[3] == "0" {
 			fam.window(ld.ID, "\n对不起！对方不愿意接受！")
 			return
 		}
-		if !m.formal() || slot <= 0 {
+		if !m.formal() || slot <= 0 || checkLeaderQ(e) != 0 {
 			fam.say(ld.ID, "族长让位失败！", colorYellow)
 			w.sysMsg(e, "族长让位失败！", colorYellow)
 			return
