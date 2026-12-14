@@ -106,7 +106,7 @@ func (w *World) officeReturnGap(e *entity) string {
 		return "羽毛飞行会清除任务麦克风，请先处理麦克风或自行返村。"
 	}
 	if residentHasFreight(e) {
-		return "携带货物时不能用羽毛返村，请先交货。"
+		return freightFeatherAdvice
 	}
 	if _, it := w.playerHeldFeather(e, fishingVillage); it == nil {
 		return "返程建议带 1 张渔村羽毛（单人或全体均可），可在渔村或其他三大村提前购买。"
