@@ -155,7 +155,7 @@ func TestFieldRecoverySpiritFamilyDiscount(t *testing.T) {
 		e := w.players[int(c.ID)]
 		e.inv = &inventory{}
 		e.inv[0] = w.newItem(game.Items[2997])
-		e.inv[0].Magic = &[2]int{7, 8}
+		e.inv[0].Magic = &[2]int{10, 8}
 		magic, mp := w.equipMagic(e, 0)
 		key := w.fieldSpiritKey(e.inv[0], magic)
 		if key == "" || mp != 8 {
