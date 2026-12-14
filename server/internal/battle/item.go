@@ -97,6 +97,19 @@ func (b *Battle) useItem(f *Fighter, c Command, ev *[]Event) {
 	none := func() {
 		*ev = append(*ev, Event{Actor: f.Slot, Kind: UseItem, Target: -1, Guardian: -1, Skill: c.ItemName, HP: f.HP, Status: f.Status()})
 	}
+	if c.EquipGuard != "" {
+		if !f.Player || c.Target != f.Slot || b.OnEquip == nil || !b.OnEquip(f, c) {
+			none()
+			return
+		}
+		// battle.c BATTLE_COM_ITEM: BN changes the actor image, no BJ or consumption.
+		*ev = append(*ev, Event{Actor: f.Slot, Kind: Equip, Target: f.Slot, Guardian: -1,
+			Skill: c.ItemName, Sprite: f.Sprite, HP: f.HP, ActorHP: f.HP, MaxHP: f.MaxHP,
+			ActorMP: f.MP, Status: f.Status(), Equipment: &EquipmentChange{
+				MaxMP: f.MaxMP, FallSprite: f.BaseSprite, Ranged: !f.NormalMelee(),
+			}})
+		return
+	}
 	arg := c.ItemArg
 	switch c.ItemFunc {
 	case "ITEM_HeroToken":
@@ -331,3 +344,35 @@ func (b *Battle) tickImprecate(f *Fighter, ev *[]Event) {
 
 // Regen 是咒 / 恩 / 祝每回合的增减（BD）：Damage 是 HP 的变化、MPDamage 是 MP 的变化（可以是负的）。
 const Regen Kind = "regen"
+
+// ChangeEquipment copies only gear-derived values. Never replace the live
+// fighter, its mount, accumulated damage, statuses or pending actions.
+func (f *Fighter) ChangeEquipment(next *Fighter) {
+	f.MaxHP, f.MaxMP = next.MaxHP, next.MaxMP
+	f.HP, f.MP = min(f.HP, f.MaxHP), min(f.MP, f.MaxMP)
+	f.Attr, f.Luck, f.Charm = next.Attr, next.Luck, next.Charm
+	f.PhysicalEquipment, f.Suit = next.PhysicalEquipment, next.Suit
+	f.HitBonus, f.Parry, f.Sequence = next.HitBonus, next.Parry, next.Sequence
+	f.EquippedMagic, f.PickAllPets = next.EquippedMagic, next.PickAllPets
+	copy(f.Resist[StPoison:StConfusion+1], next.Resist[StPoison:StConfusion+1])
+	f.Weapon, f.AttackMin, f.AttackMax = next.Weapon, next.AttackMin, next.AttackMax
+	f.ProfessionWeaponBonus = next.ProfessionWeaponBonus
+	f.BaseSprite = next.BaseSprite
+	if f.Pig > 0 {
+		f.Weapon = data.ItemFist
+	} else if f.Ride != nil && f.Ride.Fell {
+		f.Sprite = f.BaseSprite
+	} else {
+		f.Sprite = next.Sprite
+	}
+
+	// Resolve adds these reductions back at the start of the next turn.
+	f.FixAtk = next.Atk - f.instigateRestore[0]
+	f.FixDef = next.Def - f.instigateRestore[1] - f.scapegoatDefRestore
+	f.FixQuick = next.Quick - f.instigateRestore[2] - f.encloseQuickRestore
+	if f.entwineRound != 0 {
+		f.FixQuick += next.Quick - f.entwineBaseQuick
+		f.entwineBaseQuick = next.Quick
+	}
+	f.refreshWorkingStats()
+}

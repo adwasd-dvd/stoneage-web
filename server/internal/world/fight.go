@@ -106,6 +106,7 @@ type fight struct {
 	initialTrainingLoadout  *residentTrainingLoadout
 	withdrawalLoadout       *residentTrainingLoadout
 	// itemsDirty：装备在战斗中坏掉或损坏等级变了，回合结束时重发道具栏
+	equipped     bool
 	itemsDirty   bool
 	petsDirty    bool // 宠物身上的道具磨损了（_TAKE_ITEMDAMAGE_FOR_PET）
 	dp           int  // PvP 这场的 DP 增减（CHAR_WORKGETEXP）
@@ -305,6 +306,11 @@ func (w *World) joinRoom(room *battleRoom, m *entity, slot int) {
 		w.removeAIActorPet(m)
 	}
 	b := room.b
+	if b.OnEquip == nil {
+		b.OnEquip = func(f *battle.Fighter, c battle.Command) bool {
+			return w.equipInBattle(room.member(f.Slot), f, c.ItemSlot, c.EquipGuard)
+		}
+	}
 	if b.OnProfessionPractice == nil {
 		b.OnProfessionPractice = func(f *battle.Fighter, practice battle.ProfessionPractice) {
 			e := room.member(f.Slot)
@@ -607,6 +613,14 @@ func (w *World) BattleCommand(charID int, kind string, target, item int) {
 			if item >= data.EquipSlots && item < data.ItemSlots && e.inv[item] != nil {
 				def = w.game.Items[e.inv[item].ID]
 			}
+			if def != nil && data.EquipSlot(def.Type) >= 0 {
+				if target != e.fight.slot || def.Field == 2 || (e.fight.b.PvP && item >= data.EquipSlots+15) {
+					c = battle.Command{Kind: battle.None}
+					break
+				}
+				c.ItemName, c.ItemSlot, c.EquipGuard = def.Name, item, e.inv[item].dropGuard()
+				break
+			}
 			if def == nil || def.UseFunc == "" || def.Field == 2 || !itemTargetValid(def, target, e.fight.slot) {
 				c = battle.Command{Kind: battle.None}
 				break
@@ -704,6 +718,10 @@ func battleTurnEvents(ev []battle.Event) []proto.BattleEvent {
 	messages := make([]proto.BattleEvent, 0, len(ev))
 	var wakeAfterGroup []proto.BattleEvent
 	for i, x := range ev {
+		var equipment *proto.BattleEquipment
+		if gear := x.Equipment; gear != nil {
+			equipment = &proto.BattleEquipment{MaxMp: gear.MaxMP, FallSprite: gear.FallSprite, Ranged: gear.Ranged}
+		}
 		var recoil *proto.NeedleRecoil
 		if back := x.Recoil; back != nil {
 			recoil = &proto.NeedleRecoil{Damage: back.Damage, PetDamage: back.PetDamage, RideHp: back.RideHP,
@@ -713,7 +731,7 @@ func battleTurnEvents(ev []battle.Event) []proto.BattleEvent {
 			Result: string(x.Result), Damage: x.Damage, HP: x.HP, Dead: x.Dead, OK: x.OK, Skill: x.Skill,
 			Status: x.Status, Guardian: x.Guardian, Combo: x.Combo, Joint: x.Joint, ActorHp: x.ActorHP, MpDamage: x.MPDamage, Guarded: x.Guarded,
 			PetDamage: x.PetDamage, RideHp: x.RideHP, Fall: x.Fall, Effect: x.Effect, ActorMp: x.ActorMP, Shoot: x.Shoot, Fly: x.Fly,
-			Name: x.Name, Sprite: x.Sprite, Level: x.Level, MaxHp: x.MaxHP, Att: x.Att, Stat: x.Stat, StatVal: x.StatVal, Recoil: recoil})
+			Name: x.Name, Sprite: x.Sprite, Level: x.Level, MaxHp: x.MaxHP, Att: x.Att, Stat: x.Stat, StatVal: x.StatVal, Recoil: recoil, Equipment: equipment})
 		if x.ActorWakeStatus != nil && x.ActorHP > 0 {
 			wakeAfterGroup = append(wakeAfterGroup, proto.BattleEvent{Actor: x.Actor, Kind: string(battle.Cure),
 				Target: -1, Guardian: -1, HP: x.ActorHP, Status: *x.ActorWakeStatus})
@@ -876,6 +894,14 @@ func (w *World) afterMemberTurn(e *entity, ev []battle.Event) {
 		}
 		e.char.Items = e.inv.String()
 		w.sendInventory(e)
+		if ft.equipped {
+			ft.equipped = false
+			status := w.statusOf(e)
+			status.HP, status.Mp = f.HP, f.MP
+			e.client.Send(status)
+			w.sendPets(e)
+			w.saveProgress(e)
+		}
 	}
 	if ft.petsDirty {
 		ft.petsDirty = false
