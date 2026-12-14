@@ -39,7 +39,12 @@ func TestScript2EquipmentPause(t *testing.T) {
 }
 
 func TestScript2EquipmentPauseResumeWalk(t *testing.T) {
-	w, _, id, p, now := gapPlayer(t, "equip-resume")
+	t.Run("same session", func(t *testing.T) { checkEquipmentResume(t, false) })
+	t.Run("relogin", func(t *testing.T) { checkEquipmentResume(t, true) })
+}
+
+func checkEquipmentResume(t *testing.T, relogin bool) {
+	w, client, id, p, now := gapPlayer(t, "equip-resume")
 	to := p.Contract.Produces.At.Anchor
 	tick := func(e *entity) {
 		*now = now.Add(time.Second)
@@ -93,7 +98,48 @@ func TestScript2EquipmentPauseResumeWalk(t *testing.T) {
 	if t.Failed() {
 		return
 	}
-	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume"})
+	if relogin {
+		var account int64
+		w.Do(func() { account = w.players[id].char.AccountID })
+		<-w.Leave(id, client)
+		w.Flush(5 * time.Second)
+		row, err := w.db.GetCharacter(t.Context(), account, int64(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		again := &fakeClient{}
+		w.Enter(row, again)
+		offer := waitAssistCheckpointOffer(t, w, again)
+		if offer == nil || offer.State != "checkpoint" || offer.ID != p.ID || offer.Step != 2 {
+			t.Fatalf("expected the walk after the equipment prompt, got %+v", offer)
+		}
+		w.Do(func() {
+			e := w.players[id]
+			e.noenemy = 1 << 30
+			for range 5 {
+				tick(e)
+			}
+			item = e.inv[data.SlotDeco1]
+			if item == nil || item.ID != 18546 || e.inv[data.EquipSlots] != nil || e.assistTask != nil ||
+				e.assistOffer == nil || (activities.Point{e.x, e.y}) != p.Anchor {
+				t.Error("login changed equipment or advanced before confirmation")
+			}
+		})
+		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
+		w.Do(func() {
+			e := w.players[id]
+			task = e.assistTask
+			if task == nil || task.resumed == nil || task.resumed.Program != p.ID || task.training == nil ||
+				task.training.step != 1 || e.assistOffer != nil {
+				t.Error("confirmation did not restore the original walk")
+			}
+		})
+		if t.Failed() {
+			return
+		}
+	} else {
+		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume"})
+	}
 	w.Do(func() {
 		e := w.players[id]
 		for range 30 {

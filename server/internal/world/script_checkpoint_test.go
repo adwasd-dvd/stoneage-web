@@ -333,24 +333,9 @@ func TestPlayerAssistTaskOffersCheckpointAfterReconnect(t *testing.T) {
 		t.Fatalf("the logout must store the task's checkpoint: %q", raw)
 	}
 
-	offer := func(client *fakeClient) *proto.AssistTaskStatus {
-		t.Helper()
-		deadline := time.Now().Add(5 * time.Second)
-		for time.Now().Before(deadline) {
-			w.Flush(time.Second)
-			w.Do(func() {})
-			for _, message := range client.take() {
-				if status, ok := message.(*proto.AssistTaskStatus); ok && (status.State == "checkpoint" || status.State == "stopped") {
-					return status
-				}
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-		return nil
-	}
 	again := &fakeClient{}
 	w.Enter(c, again)
-	status := offer(again)
+	status := waitAssistCheckpointOffer(t, w, again)
 	if status == nil || status.State != "checkpoint" || status.ID != program || status.Step < 1 || status.Route ||
 		!strings.Contains(status.Detail, "停在第") || !strings.Contains(status.Detail, "是否继续") {
 		t.Fatalf("the login must offer the checkpoint: %+v", status)
@@ -378,7 +363,7 @@ func TestPlayerAssistTaskOffersCheckpointAfterReconnect(t *testing.T) {
 	<-w.Leave(id, again)
 	third := &fakeClient{}
 	w.Enter(c, third)
-	if status := offer(third); status == nil || status.State != "checkpoint" {
+	if status := waitAssistCheckpointOffer(t, w, third); status == nil || status.State != "checkpoint" {
 		t.Fatalf("the second logout must offer again: %+v", status)
 	}
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "discard_checkpoint"})
@@ -824,4 +809,20 @@ func TestResidentRouteDeadlineUsesCompiledWalk(t *testing.T) {
 			})
 		})
 	}
+}
+
+func waitAssistCheckpointOffer(t *testing.T, w *World, client *fakeClient) *proto.AssistTaskStatus {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		w.Flush(time.Second)
+		w.Do(func() {})
+		for _, message := range client.take() {
+			if status, ok := message.(*proto.AssistTaskStatus); ok && (status.State == "checkpoint" || status.State == "stopped") {
+				return status
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return nil
 }
