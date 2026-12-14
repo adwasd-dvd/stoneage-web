@@ -1,6 +1,7 @@
 package world
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -208,6 +209,7 @@ func TestAssistReplacesAPetThatFellInBattle(t *testing.T) {
 
 func TestResidentUsesTheSameAutomaticPetSwap(t *testing.T) {
 	w, _, game := setup(t)
+	completed := false
 	w.Do(func() {
 		e, now, _ := decisionResident(t, w, "")
 		r := e.aiActor.resident
@@ -254,14 +256,27 @@ func TestResidentUsesTheSameAutomaticPetSwap(t *testing.T) {
 		}
 		// A script can reserve its battle pet. Releasing that choice must
 		// allow relief on the same tick, without waiting for a cooldown.
-		r.script = &residentScriptRun{battleChosen: true}
-		if w.tickAssistPetSwap(e) || e.pets.Battle != slot {
-			t.Error("assist replaced the script's chosen battle pet")
+		run := &residentScriptRun{}
+		r.script = run
+		ride := e.pets.Ride
+		e.pets.Battle = spare
+		if w.executeResidentScriptLine(e, run, "set", []string{"锁定战宠", strconv.Itoa(slot + 1)}) ||
+			run.pc != 1 || !run.battleChosen || e.pets.Battle != slot {
+			t.Error("script did not select the low pet")
 			return
 		}
-		r.script.battleChosen = false
-		if !w.tickAssistPetSwap(e) || e.pets.Battle != spare {
-			t.Fatalf("the resident should relieve its low pet: battle=%d", e.pets.Battle)
+		if w.tickAssistPetSwap(e) || e.pets.Battle != slot || e.pets.Ride != ride {
+			t.Error("assist changed the script's chosen pets")
+			return
+		}
+		if w.executeResidentScriptLine(e, run, "set", []string{"锁定战宠", "0"}) ||
+			run.pc != 2 || run.battleChosen || e.pets.Battle != slot {
+			t.Error("unlock should release the choice without changing the battle pet")
+			return
+		}
+		if !w.tickAssistPetSwap(e) || e.pets.Battle != spare || e.pets.Ride != ride {
+			t.Errorf("after unlock: battle=%d ride=%d, want %d and %d", e.pets.Battle, e.pets.Ride, spare, ride)
+			return
 		}
 		r.script = nil
 		// The residents' normal choice leaves the swap alone for the cooldown.
@@ -292,7 +307,11 @@ func TestResidentUsesTheSameAutomaticPetSwap(t *testing.T) {
 		if w.tickAssistPetSwap(e) || e.pets.Battle != slot {
 			t.Fatal("a practice pet stays out")
 		}
+		completed = true
 	})
+	if !completed || w.Panics() != 0 {
+		t.Fatalf("resident swap callback completed=%t panics=%d", completed, w.Panics())
+	}
 }
 
 func TestAssistPetSwapRanksOnlyEligibleStandbys(t *testing.T) {
