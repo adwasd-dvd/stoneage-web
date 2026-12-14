@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
@@ -889,4 +890,53 @@ test("script catalog searches map and output across categories, with runnable ma
   assert.deepEqual(ids("", "交通"), ["route"]);
   assert.deepEqual(ids("", "交通", true), ["route", "blocked"]);
   assert.deepEqual(ids("不存在", ""), []);
+});
+
+test("two selected catalog IDs preview separately from confirmation, even with equal names", () => {
+  const { assist } = harness();
+  const main = readFileSync(join(modules, "main.js"), "utf8");
+  assert.match(main, /send\(\{ t: "AssistPlanReq", \.\.\.command \}\)/);
+  assert.match(main, /c\.on\("AssistPlanResult", \(m\) => assist\.reportPlan\(m\)\)/);
+  const requests = [];
+  assist.host.planScripts = (command) => requests.push(command);
+  Object.assign(assist, {
+    catalog: [{ id: "a", title: "交通" }, { id: "b", title: "交通" }],
+    planFirst: {}, planNext: {}, planClear: {}, planText: {}, catalogSelect: { value: "a" }, catalogID: "a",
+  });
+  assist.setFirstPart("a");
+  assist.sendPlan();
+  assert.equal(requests.length, 0);
+  assist.catalogSelect.value = assist.catalogID = "b";
+  assist.sendPlan();
+  assist.sendPlan();
+  const parts = ["a", "b"];
+  assert.deepEqual(requests, [{ action: "preview", parts }]);
+  assert.match(assist.planText.textContent, /交通 \(a\).*交通 \(b\)/);
+  assist.reportPlan({ parts: ["b", "a"], preview: { id: "bad" } });
+  assert.equal(assist.planNext.disabled, true);
+  assist.reportPlan({ parts, preview: { id: "ok", chain: [{ route: "甲到乙" }, { route: "乙到丙" }] } });
+  assert.match(assist.planText.textContent, /甲到乙.*乙到丙/);
+  assert.equal(assist.planNext.textContent, "确认连做");
+  assist.sendPlan();
+  assist.sendPlan();
+  assert.deepEqual(requests.slice(1), [{ action: "confirm", parts, planId: "ok" }]);
+  assist.reportPlan({ parts, gap: "请重新预览" });
+  assert.equal(assist.planNext.textContent, "预览连做");
+  assist.sendPlan();
+  assist.setFirstPart("");
+  assist.reportPlan({ parts, preview: { id: "old" } });
+  assert.equal(assist.planNext.hidden, true);
+  assert.equal(assist.planPreview, null);
+  assist.setFirstPart("a");
+  assist.sendPlan();
+  assist.reportPlan({ parts, preview: { id: "paid", goldBudget: 200 } });
+  assert.equal(assist.planNext.textContent, "预览连做");
+  assert.match(assist.planText.textContent, /暂不支持付费连做/);
+  assist.sendPlan();
+  assert.equal(requests.at(-1).action, "preview");
+  assist.reportPlan({ parts, preview: { id: "free" } });
+  assist.sendPlan();
+  assist.reportPlan({ parts, started: true });
+  assert.equal(assist.planNext.hidden, true);
+  assert.equal(assist.firstPart, "");
 });

@@ -120,6 +120,7 @@ type entity struct {
 	eqRand      int                // 月亮首饰 / 星星之守护的 eqrandenemy（noenemy.go），不存档
 	assist      fieldAssist
 	assistTask  *playerAssistTask
+	pendingPlan *proto.AssistScript
 	// Script checkpoints for a human (#659, assist_checkpoint.go): the
 	// offer read at login, the panel route in progress and the one it
 	// continues, and whether the store holds one for this character.

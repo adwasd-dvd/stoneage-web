@@ -292,6 +292,10 @@ func (w *World) startAssistTask(e *entity, command proto.AssistTaskControl) (*pl
 // startAssistTaskGoal also runs a training destination as a goal segment
 // (assist_goal.go). A program's own goal takes precedence.
 func (w *World) startAssistTaskGoal(e *entity, command proto.AssistTaskControl, goal *activities.GoalCondition) (*playerAssistTask, assistTaskResult) {
+	return w.startAssistTaskDestination(e, command, goal, nil)
+}
+
+func (w *World) startAssistTaskDestination(e *entity, command proto.AssistTaskControl, goal *activities.GoalCondition, planned *residentTrainingDestination) (*playerAssistTask, assistTaskResult) {
 	if e == nil || w.players[e.id] != e || e.aiActor != nil && e.aiActor.resident == nil {
 		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonUnavailable, Detail: "角色无法启动辅助"}
 	}
@@ -301,16 +305,28 @@ func (w *World) startAssistTaskGoal(e *entity, command proto.AssistTaskControl, 
 	if e.aiActor != nil {
 		command.GoldLimit = max(0, min(command.GoldLimit, w.residentDiscretionaryGold(e)))
 	}
-	plan, quest := playerAssistPlan(command.ID)
-	destination, training := w.playerTrainingDestination(command.ID)
-	spot, name, capture := w.playerCaptureDestination(command.ID)
-	journey, learned := w.learnedJourneys[command.ID]
-	learned = learned && journey.Practice == nil
-	rebirth := command.ID == residentRebirthScript.ID
-	caveCampaign := command.ID == caveCampaignID
-	heroCampaign := command.ID == heroCampaignID
-	care := careScriptKind(command.ID)
-	experience := w.experienceScriptByID(command.ID)
+	var experience *experienceScript
+	var plan activities.Plan
+	var destination residentTrainingDestination
+	var spot babyHuntSpot
+	var name string
+	var journey learnedAssistRoute
+	var care careKind
+	var quest, training, capture, learned, rebirth, caveCampaign, heroCampaign bool
+	if planned != nil {
+		destination, training = *planned, true
+	} else {
+		plan, quest = playerAssistPlan(command.ID)
+		destination, training = w.playerTrainingDestination(command.ID)
+		spot, name, capture = w.playerCaptureDestination(command.ID)
+		journey, learned = w.learnedJourneys[command.ID]
+		learned = learned && journey.Practice == nil
+		rebirth = command.ID == residentRebirthScript.ID
+		caveCampaign = command.ID == caveCampaignID
+		heroCampaign = command.ID == heroCampaignID
+		care = careScriptKind(command.ID)
+		experience = w.experienceScriptByID(command.ID)
+	}
 	if !quest && !training && !rebirth && !capture && !learned && !caveCampaign && !heroCampaign && care == 0 && experience == nil {
 		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonUnknownTask, Detail: "没有这个原生脚本"}
 	}
@@ -390,6 +406,10 @@ func (w *World) startAssistTaskGoal(e *entity, command proto.AssistTaskControl, 
 			budget = min(budget, command.GoldLimit)
 		}
 		task.training = &playerAssistTraining{destination: destination, step: -1, budget: budget, confirmTicket: command.ConfirmTicket}
+		if planned != nil {
+			task.training.strictOrder = true
+			task.training.step = 0
+		}
 		if code, detail := w.script2StartBlock(e, destination, command.StartAnyway && e.aiActor == nil); code != "" {
 			return nil, task.rejectStart(e, code, detail)
 		}
@@ -405,7 +425,7 @@ func (w *World) startAssistTaskGoal(e *entity, command proto.AssistTaskControl, 
 			}
 			task.training.goal = w.newAssistGoal(e, *goal)
 		}
-		if destination.program != nil {
+		if destination.program != nil && (planned == nil || w.aiActorsScript(destination.program.ID) == destination.program) {
 			task.training.entryAt, task.training.entryGold, task.training.entryItems = w.now(), e.char.Gold, residentScriptItemCounts(e)
 		}
 		if destination.craft != nil && (!command.ConfirmCraft ||

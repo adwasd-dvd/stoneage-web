@@ -13,6 +13,8 @@ import (
 const assistTrainingWins = 10
 
 type playerAssistTraining struct {
+	strictOrder   bool
+	chain         []assistPlannedSegment
 	destination   residentTrainingDestination
 	step, budget  int
 	wins          int
@@ -266,7 +268,8 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	task.recoveryHold = ""
 	d := t.destination
 	transport := playerAssistTransport(d)
-	if transport && d.craft == nil && e.floor == d.floor && d.anchor.reached(e.x, e.y) {
+	routeDone := !t.strictOrder || t.step >= len(d.script.Steps)
+	if routeDone && transport && d.craft == nil && e.floor == d.floor && d.anchor.reached(e.x, e.y) {
 		w.finishPlayerAssistTask(e, "done", "已到站")
 		return
 	}
@@ -274,11 +277,10 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		w.finishPlayerAssistTask(e, "done", "已达到 140 级")
 		return
 	}
-	if t.goal != nil {
-		if w.stepAssistGoal(e, task) {
-			return
-		}
-	} else if !d.campaign && t.wins >= assistTrainingWins {
+	if routeDone && t.goal != nil && w.stepAssistGoal(e, task) {
+		return
+	}
+	if routeDone && t.goal == nil && !d.campaign && t.wins >= assistTrainingWins {
 		w.finishPlayerAssistTask(e, "done", "练级完成 · 10 场野怪胜利")
 		return
 	}
@@ -345,7 +347,7 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 			}
 		}
 	}
-	if e.floor == d.floor && !transport {
+	if routeDone && e.floor == d.floor && !transport {
 		target := w.game.Battle.AreaAt(d.floor, d.anchor.x, d.anchor.y)
 		if target == nil || target.ProbMax <= 0 || d.script != nil && target.Index != d.script.Destination.Encounter {
 			w.pausePlayerAssistTaskFor(e, assistReasonPath, "原生遇敌点已变更，请换一条练级路线")
@@ -385,7 +387,7 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		return
 	}
 	t.area, t.next = 0, time.Time{}
-	if approach := w.playerTrainingApproach(e, d); approach.Floor != 0 {
+	if approach := w.playerTrainingApproach(e, d); !t.strictOrder && approach.Floor != 0 {
 		if warp, ok := w.game.WarpAt(approach.Floor, approach.At[0], approach.At[1]); !ok || warp.Free != "" || warp.ToFloor != approach.To {
 			w.pausePlayerAssistTaskFor(e, assistReasonPath, "通往练级点的原生入口已变更")
 			return
@@ -395,7 +397,17 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		return
 	}
 	step, index := activities.NativeRouteStep{Floor: d.floor, At: activities.Point{d.anchor.x, d.anchor.y}, Action: activities.RouteWalk}, -1
-	if d.script != nil && !(e.floor == d.floor && t.step < 0 &&
+	if t.strictOrder {
+		if routeDone {
+			w.pausePlayerAssistTaskFor(e, assistReasonPath, "连做路线已走完，请返回终点后继续")
+			return
+		}
+		index, step = t.step, d.script.Steps[t.step]
+		if step.Floor != e.floor {
+			w.pausePlayerAssistTaskFor(e, assistReasonPath, "当前地图与连做步骤不符，请回到该步骤的地图")
+			return
+		}
+	} else if d.script != nil && !(e.floor == d.floor && t.step < 0 &&
 		len(w.searchAIResidentPath(e, e.x, e.y, nativeRouteWaypoint(step), 60)) > 0) {
 		var ok bool
 		step, index, ok = w.nativeTrainingRouteStep(e, d, t.step)

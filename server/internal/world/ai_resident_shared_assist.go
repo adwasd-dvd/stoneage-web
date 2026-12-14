@@ -39,9 +39,11 @@ type residentSharedAssist struct {
 // residentSharedAssistHandback is what the plan layer learns when a task is
 // handed back: the pause it stopped at and when.
 type residentSharedAssistHandback struct {
-	id     string
-	reason assistTaskReason
-	at     time.Time
+	planTask   *playerAssistTask
+	planEntity *entity
+	id         string
+	reason     assistTaskReason
+	at         time.Time
 }
 
 // residentSharedAssistProgram reports whether the shared executor can run a
@@ -65,11 +67,15 @@ func (w *World) holdResidentAssist(e *entity, command proto.AssistTaskControl, t
 // holdResidentAssistGoal is holdResidentAssist that may run a training
 // destination as a goal segment (#532).
 func (w *World) holdResidentAssistGoal(e *entity, command proto.AssistTaskControl, title string, goal *activities.GoalCondition) (*residentSharedAssist, assistTaskResult) {
+	return w.holdResidentAssistDestination(e, command, title, goal, nil)
+}
+
+func (w *World) holdResidentAssistDestination(e *entity, command proto.AssistTaskControl, title string, goal *activities.GoalCondition, planned *residentTrainingDestination) (*residentSharedAssist, assistTaskResult) {
 	r := e.aiActor.resident
 	if r.sharedAssist != nil {
 		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonTaskActive, Detail: "已有脚本在执行"}
 	}
-	task, result := w.startAssistTaskGoal(e, command, goal)
+	task, result := w.startAssistTaskDestination(e, command, goal, planned)
 	if task == nil {
 		return nil, result
 	}
@@ -161,7 +167,14 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		run.task.help.unresolved = nil
 	}
 	r.sharedAssistHandback = residentSharedAssistHandback{id: run.id, reason: result.Reason, at: now}
-	w.cancelResidentSharedAssist(e, run, why+"，交回计划层："+result.Detail)
+	if _, planned := run.task.planReceipt(); planned && run.task.state == "paused" {
+		r.sharedAssistHandback.planTask, r.sharedAssistHandback.planEntity = run.task, e
+		e.assistTask = nil
+		e.assist.stopStationary()
+		w.closeResidentSharedAssist(e.aiActor, run, why+"，交回计划层："+result.Detail)
+	} else {
+		w.cancelResidentSharedAssist(e, run, why+"，交回计划层："+result.Detail)
+	}
 	return false
 }
 
@@ -274,6 +287,7 @@ func (w *World) closeResidentSharedAssist(p *aiActorProfile, run *residentShared
 // releaseResidentSharedAssist runs when the resident's entity leaves the
 // world: the task stops with it and its history is written then.
 func (w *World) releaseResidentSharedAssist(p *aiActorProfile) {
+	p.resident.sharedAssistHandback.planTask, p.resident.sharedAssistHandback.planEntity = nil, nil
 	run := p.resident.sharedAssist
 	if run == nil {
 		return
