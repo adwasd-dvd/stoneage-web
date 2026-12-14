@@ -1,0 +1,74 @@
+package world
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"slices"
+
+	"sa/server/internal/battle"
+	"sa/server/internal/data"
+)
+
+func dreamGuard(n *entity) bool {
+	return n != nil && n.floor == 42 && n.npc != nil && slices.Contains(n.npc.Args, "file:400/sb_muge2.arg")
+}
+
+// Only the actual solo loss against the night guard counts. The memory
+// belongs to the resident for this session, not to its other quests.
+type dreamGuardLoss struct {
+	build  residentTrainingLoadout
+	losses int
+}
+
+func (w *World) noteDreamGuardOutcome(e *entity, ft *fight, result string) {
+	if e.aiActor == nil || e.aiActor.resident == nil || !dreamGuard(ft.room.npc) || len(ft.room.members) != 1 {
+		return
+	}
+	r := e.aiActor.resident
+	switch result {
+	case "win":
+		r.dreamGuard = dreamGuardLoss{}
+	case "lose":
+		build := w.residentTrainingLoadout(e)
+		if r.dreamGuard.losses == 0 || build.improvesOn(r.dreamGuard.build) {
+			r.dreamGuard.losses = 0
+		}
+		r.dreamGuard.build = build
+		r.dreamGuard.losses++
+	}
+}
+
+// Estimate normal attacks from a local RNG so a preview cannot reroll the
+// actual encounter. Count half the opening pressure as enemies fall.
+func (w *World) dreamGuardRisk(e, n *entity) string {
+	loss := e.aiActor.resident.dreamGuard
+	if loss.losses >= 2 && !w.residentTrainingLoadout(e).improvesOn(loss.build) {
+		return "两次挑战卡卡金宝失利，先提升装备或战宠再试"
+	}
+	bd := w.game.Battle
+	if bd == nil {
+		return ""
+	}
+	rnd := rand.New(rand.NewPCG(42, 33))
+	arena := battle.New(rnd)
+	probe := *e
+	player := w.playerFighter(&probe, 0)
+	incoming, turns := 0, 0
+	for i, id := range enemyNo(n.npc.Arg, 64) {
+		if i >= npcEnemyMaxEnemy {
+			break
+		}
+		foe := bd.Enemies[data.Atoi(id)]
+		if foe == nil || bd.Temps[foe.TempNo] == nil {
+			return ""
+		}
+		guardian := battle.NewEnemy(battle.EnemySpec{Enemy: foe, Temp: bd.Temps[foe.TempNo], Level: foe.LvMin}, battle.EnemySlot(i), bd.Skills, rnd)
+		damage := max(1, arena.EstimateNormalHit(player, guardian)+w.residentTrialPetDamage(e, e.pets.Battle, guardian, arena))
+		turns += (guardian.HP + damage - 1) / damage
+		incoming += arena.EstimateNormalHit(guardian, player)
+	}
+	if incoming*turns > 2*player.HP {
+		return fmt.Sprintf("挑战卡卡金宝预计需 %d 回合，当前耐久不足，先补给或提升战力", turns)
+	}
+	return ""
+}

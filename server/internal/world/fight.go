@@ -992,6 +992,7 @@ func (w *World) endMember(e *entity, win int) string {
 	case win == ft.slot/battle.SideOffset:
 		res.Result = "win"
 	}
+	w.noteDreamGuardOutcome(e, ft, res.Result)
 	if res.Result == "lose" || res.Result == "escape" && ft.room.npc != nil {
 		reason := assistReasonAction
 		if res.Result == "lose" {
