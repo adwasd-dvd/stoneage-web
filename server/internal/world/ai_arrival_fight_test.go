@@ -211,3 +211,29 @@ func TestArrivalFinalBattle(t *testing.T) {
 		})
 	}
 }
+
+func TestArrivalCheckpointBoundary(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, _, p := ledgerResident(t, w, "on")
+		w.startResidentScript(e, p)
+		run := e.aiActor.resident.script
+		run.pc = len(p.Code) - 1
+		cp := w.aiActorSnapshot(e, e.char).ScriptCheckpoint
+		if cp == nil || cp.Resident == nil || len(cp.Resident.Frames) != 1 || cp.Resident.Frames[0].PC != run.pc {
+			t.Errorf("missing last instruction in snapshot: %+v", cp)
+		}
+
+		// The route has ended. Neither saving nor pausing the hunt
+		// should offer the final instruction as a way to resume it.
+		run.pc++
+		run.arrival = &arrivalJob{arrivalTarget: arrivalTarget{pet: "绿龟"}}
+		run.huntAttempts = 1
+		if cp := w.aiActorSnapshot(e, e.char).ScriptCheckpoint; cp != nil {
+			t.Errorf("saved ordinary script checkpoint during hunt: %+v", cp)
+		}
+		if cp := w.residentScriptCheckpoint(e, run, true); cp != nil {
+			t.Errorf("offered ordinary script checkpoint during hunt: %+v", cp)
+		}
+	})
+}
