@@ -83,19 +83,25 @@ test("a paused native task requests its feather before continuing", (t) => {
   let approve = false;
   globalThis.confirm = (prompt) => { prompts.push(prompt); return approve; };
 
-  assist.reportTask({ state: "paused", detail: "等待", ticket: "飞往福尔德的羽毛" });
+  assist.reportTask({ state: "paused", title: "涛之圣石", detail: "等待", ticket: "飞往福尔德的羽毛" });
   assist.toggleTaskPause();
-  assert.deepEqual(commands.pop(), { action: "resume" });
+  assert.deepEqual(commands.splice(0), [{ action: "resume" }]);
   assert.match(prompts.pop(), /福尔德/);
 
   approve = true;
   assist.toggleTaskPause();
-  assert.deepEqual(commands.pop(), { action: "resume", confirmTicket: true });
+  assert.deepEqual(commands, [{ action: "resume", confirmTicket: true }]);
   assert.match(prompts.pop(), /福尔德/);
+
+  assist.reportTask({ state: "running", title: "涛之圣石", detail: "前往下一站" });
+  assert.equal(assist.serverTask.title, "涛之圣石");
+  assert.equal(assist.serverTask.state, "running");
+  assert.equal(commands.length, 1);
+  commands.length = 0;
 
   assist.reportTask({ state: "paused", detail: "已暂停" });
   assist.toggleTaskPause();
-  assert.deepEqual(commands.pop(), { action: "resume" });
+  assert.deepEqual(commands.splice(0), [{ action: "resume" }]);
   assert.equal(prompts.length, 0);
 });
 
