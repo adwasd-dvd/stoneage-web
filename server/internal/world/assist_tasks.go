@@ -419,6 +419,17 @@ func (w *World) startAssistTaskDestination(e *entity, command proto.AssistTaskCo
 	}
 	if training {
 		var budget int
+		if destination.script != nil && destination.script.ID == seaPassID {
+			if !command.ConfirmGold || command.GoldLimit < seaPassFare {
+				return nil, task.rejectStart(e, assistReasonConfirmation, "请先确认通行费 300 石币")
+			}
+			if e.char.Gold < seaPassFare {
+				return nil, task.rejectStart(e, assistReasonBudget, "通行费需要 300 石币")
+			}
+			if e.party != nil {
+				return nil, task.rejectStart(e, assistReasonUnavailable, "请先离队，关卡仅允许单人通行")
+			}
+		}
 		if destination.script != nil && command.ConfirmGold {
 			budget = destination.script.TravelBudget
 			if playerTrainingFeather(e, destination) > 0 || destination.craft != nil {

@@ -536,6 +536,15 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 	if program.Unavailable != "" {
 		return program.Unavailable
 	}
+	if program.ID == seaPassID {
+		if !w.residentScriptTripReady(e, program) {
+			return "须单人在南岛海底关卡，留足补给后有 300 石币可用。"
+		}
+		if w.startResidentSharedAssist(e, program.ID, program.Title) {
+			return "已安排居民试跑：" + program.Title
+		}
+		return "南岛海底关卡暂时无法启动。"
+	}
 	if route, learned := w.learnedRoutes[program.ID]; learned {
 		start := route.Trace[0].From
 		if e.floor != start.Floor || max(abs(e.x-start.X), abs(e.y-start.Y)) > 8 {
