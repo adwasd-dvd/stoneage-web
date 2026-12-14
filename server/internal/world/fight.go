@@ -923,6 +923,13 @@ func (w *World) afterMemberTurn(e *entity, ev []battle.Event) {
 	// 道具在实际用出去时才消耗（行动前倒下就没用掉；没有效果的道具大多也照样用掉，见 battle/item.go）
 	if ft.cmd != nil && ft.cmd.Kind == battle.UseItem {
 		for i, x := range ev {
+			if x.Actor == ft.slot && x.Kind == battle.UseItem && ft.cmd.ItemFunc == "ITEM_petFollow" {
+				it := e.inv[ft.cmd.ItemSlot]
+				if it != nil && it.ID == ft.cmd.ItemID && ft.cmd.Target == ft.slot+5 && ft.pet >= 0 {
+					w.usePetFollow(e, w.game.Items[it.ID], ft.pet)
+				}
+				break
+			}
 			if x.Actor == ft.slot && x.Kind == battle.UseItem && ft.cmd.ItemFunc == "ITEM_HeroToken" {
 				it := e.inv[ft.cmd.ItemSlot]
 				if x.Target == ft.slot && (it == nil || it.ID != heroTokenID || !w.useAngelMissionToken(e, it)) {

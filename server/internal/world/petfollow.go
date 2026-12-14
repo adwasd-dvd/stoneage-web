@@ -21,6 +21,10 @@ func (w *World) usePetFollow(e *entity, def *data.ItemDef, petSlot int) {
 		}
 		e.follow = nil
 	}
+	if e.isPassenger() {
+		w.sysMsg(e, "搭乘中无法使用！", colorWhite)
+		return
+	}
 	pet := e.pets.Pets[petSlot]
 	if pet == nil {
 		return
