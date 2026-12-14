@@ -311,7 +311,7 @@ const taskGroups = [
     hint: "先选连做查看进度和缺项。需要单独备料时，选下方的准备脚本。" },
   // Keep handoffs in story order, even if a later route is closer.
   { title: "金飞航空", handoff: "airline", ordered: true, routes: [
-    "s2-a56fc31e6126", "s2-07e5407727dd", "s2-7c9967613968", "s2-c8386b321425",
+    "s2-a8e86cb82e2b-walk828", "s2-a56fc31e6126", "s2-07e5407727dd", "s2-7c9967613968", "s2-c8386b321425",
     "s2-283d64a4835a", "s2-84e84d2df025", "s2-989cc32a8c74"],
     hint: "按进度选一段。抓飞龙后回福村，坐加美航空到米兰达机场，找克拉克拿推荐函。进公司先换捕捉说明书，再核对要交的飞龙。过阵、打老大和交付由你操作。" },
   { title: "红暴任务", handoff: "red-rex", ordered: true, parts: ["quest:hero-island-rescue", "quest:hero-water-stone", "quest:hero-fire-stone"], routes: [
@@ -324,13 +324,19 @@ const taskGroups = [
   { title: "制作仙人钓竿", main: "quest:hero-kamei-pole", aliases: "仙人钓杆" },
   { title: "找里奥", parts: ["s2-4f5ef1251d07", "s2-d4d1cd857e3e", "s2-0b25b3769c56", "s2-be508ffabb98"] },
   { title: "精灵王后传 · 天空岛", parts: ["assa-a84733e61e00", "assa-28a6c9dc244d", "assa-72f41fd885d1",
-      "assa-b5cd68b63434", "assa-563526c0399f", "s2-864e072cc5ae", "assa-39db5749e34a"] },
-  { title: "水城水怪", parts: ["assa-06da460b2694"], routes: ["assa-ef0461910e30"],
-    hint: "前半段依赖旧服传送，暂不提供。请从已完成的进度接续。" },
+      "assa-b5cd68b63434", "assa-563526c0399f", "s2-864e072cc5ae", "assa-39db5749e34a"],
+    routes: ["s2-67642837bffc", "s2-439915c9a12b-walk828", "s2-47740723ff42-walk828",
+      "s2-96fa283747f4-walk828", "s2-864e072cc5ae-walk828"],
+    hint: "进入对应区域再选带路。到守护者附近后手动挑战，暗之界请先过门。" },
+  { title: "封印之间", routes: ["s2-4692bcf73b25", "s2-bb076ffd7c36-walk828"],
+    hint: "福村方向的带路只到地图 40。请自行到迷宫一层，再选迷宫路线。" },
+  { title: "水城水怪", parts: ["assa-06da460b2694"], routes: ["s2-28d8865ed810-walk828",
+      "assa-ef0461910e30", "s2-44976d419fdf-walk828", "s2-a30de9367608"],
+    hint: "从水城旅馆找邬莉叶，手动接任务。按所在旅馆选择巴克路线，到站后手动对话挑战。" },
   { title: "阿布洞", routes: ["s2-baaa2b28a61e", "s2-d666e41adbe5"] },
   { title: "梦德洞窟", routes: ["assa-7354434cde9a"] },
   { title: "黑蛙王", routes: ["assa-ebde14f98a36"] },
-  { title: "动物园", routes: ["s2-e1fb0e978102", "assa-edde04017516"] },
+  { title: "动物园", routes: ["s2-e1fb0e978102", "assa-edde04017516", "s2-e1fb0e978102-walk828", "s2-b7eeccf1f04b"] },
   { title: "金暴洞练级", main: "assa-7d3e5e02c968", hint: "使用金飞航空机票，再经普通出口步行到练级区。" },
   { title: "伊甸五城步行", routes: [
     "s2-ecae96cced88", "s2-8435b20d0ee5", "s2-f69120f869c8", "s2-c519c02a6f7e",
@@ -368,8 +374,11 @@ export function taskChoices(catalog, handoffs = []) {
     const label = target ? group.title : group.title + (group.parts?.some(id => choices.has(id)) ? "（分段）" :
       group.prep?.some(id => choices.has(id)) ? "（准备）" : "（仅带路）");
     const advice = group.handoff && handoffs.find(h => h.group === group.handoff);
+    const fishRoute = "s2-a8e86cb82e2b-walk828";
+    const fishOnly = choices.size === 1 && choices.has(fishRoute);
+    const hint = fishOnly ? "从萨村出发，抵达后请手动捉鱼。" : advice?.hint || group.hint;
     const suggested = advice && choices.has(advice.script) ? advice.script : "";
-    return [{ ...group, label, choices, target, suggested, hint: advice?.hint || group.hint }];
+    return [{ ...group, label, choices, target, suggested, hint }];
   });
   // A source folder contains alternatives, never an automatic chain.
   const folders = new Map();
