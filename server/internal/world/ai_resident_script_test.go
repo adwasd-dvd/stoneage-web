@@ -501,17 +501,18 @@ func TestResidentGoldCaptureUsesNativeRouteAndProtectsScriptTarget(t *testing.T)
 		p.char.Level, p.char.Charm, p.char.Dex = 120, 100, 100
 		e := w.placeAIActor(p, program.Floor, program.Anchor[0], program.Anchor[1])
 		e.inv[data.EquipSlots] = w.newItem(game.Items[20148])
-		if w.residentScriptTripReady(e, program) {
-			t.Error("the native capture ring must be present before starting a trip")
+		if msg := w.assignResidentScript(e, program.ID); !strings.Contains(msg, game.Items[20259].Name) || p.resident.script != nil || !w.hasItem(e, 20148) {
+			t.Errorf("missing ring should prevent departure and preserve the ticket: %q", msg)
+			return
 		}
 		e.inv[data.EquipSlots+1] = w.newItem(game.Items[20259])
-		if !w.residentScriptTripReady(e, program) {
-			t.Error("the capture ring and native Gold Flight ticket should qualify the trip")
-		}
 		now := w.now()
 		w.now = func() time.Time { return now }
 		w.Rules.EncounterRate = 0
-		w.startResidentScript(e, program)
+		if msg := w.assignResidentScript(e, program.ID); p.resident.script == nil || p.resident.script.script != program {
+			t.Errorf("expected departure with ring and ticket: %q", msg)
+			return
+		}
 		for range 1800 {
 			now = now.Add(200 * time.Millisecond)
 			p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
@@ -559,6 +560,9 @@ func TestResidentGoldCaptureUsesNativeRouteAndProtectsScriptTarget(t *testing.T)
 			t.Error("the real capture should add the pet and consume the required ring")
 		}
 	})
+	if n := w.Panics(); n != 0 {
+		t.Fatalf("world panics: %d", n)
+	}
 }
 
 func TestResidentLegacyRecordPointCanExitIntoVillage(t *testing.T) {

@@ -96,7 +96,15 @@ func (w *World) contractShortfalls(e *entity, req activities.ContractRequires) [
 	}
 	for _, item := range req.Items {
 		if have := w.contractItemCount(e, item); have < item.Need() {
-			add(itemShortfall(item, have))
+			gap := itemShortfall(item, have)
+			// Keep the original ID-only requirement for matching and supply planning.
+			if item.ID > 0 && item.Name == "" {
+				if def := w.game.Items[item.ID]; def != nil && def.Name != "" {
+					item.Name = fmt.Sprintf("%s（道具 %d）", def.Name, item.ID)
+					gap.Detail = itemShortfall(item, have).Detail
+				}
+			}
+			add(gap)
 		}
 	}
 	if req.Gold > 0 && e.char.Gold < req.Gold {
