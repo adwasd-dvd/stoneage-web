@@ -262,7 +262,7 @@ func (w *World) regroundView(o *entity) {
 	}
 }
 
-// dropPet 是 _PET_dropPet：把第 slot 格的宠物放到地上（骑着的、绑定的不行；出战的改为没有出战）。
+// petDropBlock checks the shared riding, binding and crowd limits after slot validation.
 func (w *World) petDropBlock(e *entity, slot int) string {
 	p := e.pets.Pets[slot]
 	switch {
@@ -288,6 +288,7 @@ func (w *World) petDropBlock(e *entity, slot int) string {
 	return ""
 }
 
+// dropPet 是 _PET_dropPet：把第 slot 格的宠物放到地上（骑着的、绑定的不行；出战的改为没有出战）。
 func (w *World) dropPet(e *entity, slot int) {
 	if msg := w.petDropBlock(e, slot); msg != "" {
 		w.sysMsg(e, msg, colorYellow)
