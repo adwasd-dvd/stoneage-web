@@ -151,20 +151,21 @@ func waterBreathMinutes(def *data.ItemDef) int {
 	return data.Atoi(strings.TrimLeft(v, ":"))
 }
 
-func (w *World) useWaterBreath(e *entity, slot int, def *data.ItemDef) {
+func (w *World) useWaterBreath(e *entity, slot int, def *data.ItemDef) bool {
 	minutes := waterBreathMinutes(def)
 	if minutes <= 0 {
 		w.sysMsg(e, "什麽事也没发生。", colorYellow)
-		return
+		return false
 	}
 	if e.water > 0 {
 		w.sysMsg(e, "水中呼吸时间不得累积。", colorYellow)
-		return
+		return false
 	}
 	e.water = minutes
 	e.inv[slot] = nil // 整叠用掉
 	w.sysMsg(e, fmt.Sprintf("水中呼吸时间增加%d分，总计%d分。", minutes, e.water), colorYellow)
 	w.itemsChanged(e)
+	return true
 }
 
 // useWaterBreathAssist applies the same native item action for a player's
