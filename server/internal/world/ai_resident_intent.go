@@ -362,6 +362,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	if program, value := w.residentScriptOffer(e, state); program != nil {
 		scriptID = program.ID
 		reason := fmt.Sprintf("「%s」 · %s", program.Title, program.Purpose)
+		if level := sceneryLevel(program.ID); level != 0 {
+			reason = fmt.Sprintf("MM 已到 %d 级上限，走「%s」到景点对话", level, program.Title)
+		}
 		if residentScriptIsTransport(program) {
 			_, note, _ := w.residentTransportOpportunity(e, program, state)
 			reason += " · " + note
