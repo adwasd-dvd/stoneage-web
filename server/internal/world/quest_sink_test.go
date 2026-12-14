@@ -952,25 +952,29 @@ func TestSpiritSecondGenerationRoute(t *testing.T) {
 	qsCount(t, w, id, 19304, 1)
 	qsWant(t, w, id, 177, true, true) // Miner uses EventNo -1 and EndSetFlg 177. The pillar clears both flags.
 	giveItem(w, id, 19292)
-	win := qsTalk(t, w, cl, id, rock, "巨石挡住")
-	w.NpcWindowReply(id, rock.id, win.Seq, BtnYes, "")
-	w.Do(func() {
-		p := w.players[id]
-		if p.fight == nil {
-			t.Error("no rock battle")
-			return
-		}
-		w.endBattle(p.fight.room, 0)
-		p.closeBattleScreen()
-		if p.floor != 30022 {
-			t.Error("rock did not open passage")
-		}
-	})
-	qsWant(t, w, id, 178, false, true)
-	talk(pillar, "火的守护")
-	qsWant(t, w, id, 178, true, false)
-	qsWant(t, w, id, 177, false, false)
-	qsCount(t, w, id, 19304, 0)
+	openPassage := func() {
+		t.Helper()
+		win := qsTalk(t, w, cl, id, rock, "巨石挡住")
+		w.NpcWindowReply(id, rock.id, win.Seq, BtnYes, "")
+		w.Do(func() {
+			p := w.players[id]
+			if p.fight == nil {
+				t.Error("no rock battle")
+				return
+			}
+			w.endBattle(p.fight.room, 0)
+			p.closeBattleScreen()
+			if p.floor != 30022 {
+				t.Error("rock did not open passage")
+			}
+		})
+		qsWant(t, w, id, 178, false, true)
+		talk(pillar, "火的守护")
+		qsWant(t, w, id, 178, true, false)
+		qsWant(t, w, id, 177, false, false)
+		qsCount(t, w, id, 19304, 0)
+	}
+	openPassage()
 	stock(1)
 	talk(pillar, "还需要集满")
 	counts(1)
@@ -994,7 +998,7 @@ func TestSpiritSecondGenerationRoute(t *testing.T) {
 		text   string
 		button int
 	}{{"帖拉所依朵来到我这里", BtnNext}, {"下定决心要进行转生", BtnOK}, {"你被一片光芒包围", BtnNext}, {"意识越来越模糊", BtnOK}} {
-		win = transWin(t, cl, step.text)
+		win := transWin(t, cl, step.text)
 		w.NpcWindowReply(id, king.id, win.Seq, step.button, "")
 	}
 	<-w.Leave(id, cl)
@@ -1005,4 +1009,87 @@ func TestSpiritSecondGenerationRoute(t *testing.T) {
 	w.Enter(saved, cl)
 	qsWant(t, w, id, 180, false, false)
 	qsWant(t, w, id, 178, false, false)
+	// From here on, use only the reloaded flags and real NPC replies.
+	// Travel, levelling, one flower, one medicine and the rock win are staged.
+	qsWant(t, w, id, 72, true, false)
+	for _, ev := range []int{4, 39, 177} {
+		qsWant(t, w, id, ev, false, false)
+	}
+	if saved.Level != 1 {
+		t.Fatalf("reborn at level %d", saved.Level)
+	}
+	for _, item := range mats {
+		want := 1
+		if item == 3900 {
+			want = 0
+		} // Green amber disappears on logout.
+		qsCount(t, w, id, item, want)
+	}
+	qsLevel(w, id, 80)
+	talk(scholar, "雪蒟花")
+	qsWant(t, w, id, 177, false, false)
+	giveItem(w, id, 19688)
+	flower := qsTalk(t, w, cl, id, scholar, "特异的花朵")
+	// Six request pages, followed by the hand-in.
+	for page := 0; flower != nil && page < 10; page++ {
+		btn := BtnOK
+		if flower.Buttons&BtnNext != 0 {
+			btn = BtnNext
+		} else if flower.Buttons&BtnYes != 0 {
+			btn = BtnYes
+		}
+		flower, _ = exReply(w, cl, id, scholar, flower, btn)
+	}
+	if flower != nil {
+		t.Fatal("unfinished scholar request")
+	}
+	qsCount(t, w, id, 19688, 0)
+	qsWant(t, w, id, 177, false, true)
+	giveItem(w, id, 2449)
+	talk(miner, "谢谢你啊")
+	qsCount(t, w, id, 2449, 0)
+	qsCount(t, w, id, 19304, 1)
+	qsWant(t, w, id, 177, true, true)
+	openPassage()
+	qsWant(t, w, id, 180, false, false)
+
+	// ruri01 requires 39, which in turn requires the adulthood ceremony.
+	qsEvent4(t, w, cl, id)
+	laru := qsNPC(t, w, "ExChangeMan", "jaruga/event/ruri02")
+	ibu := qsNPC(t, w, "ExChangeMan", "jaruga/event/ruri03")
+	tiat := qsNPC(t, w, "ExChangeMan", "jaruga/event/ruri01")
+	talk(laru, "成人的仪式")
+	qsWant(t, w, id, 39, false, true)
+	qsCount(t, w, id, 2699, 1)
+	talk(ibu, "你有遇到我爸爸吗")
+	qsCount(t, w, id, 2698, 1)
+	talk(tiat, "这个日记")
+	qsWant(t, w, id, 39, true, false)
+	for _, item := range []int{2698, 2699, 3900} {
+		qsCount(t, w, id, item, 0)
+	}
+	talk(tiat, "绿珀石")
+	counts(1)
+	talk(pillar, "你集满了四种水晶")
+	counts(0)
+	<-w.Leave(id, cl)
+	saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(saved, cl)
+	counts(0)
+	qsWant(t, w, id, 178, false, false)
+	qsWant(t, w, id, 180, true, false)
+	w.Do(func() {
+		found := 0
+		for _, pet := range w.players[id].pets.Pets {
+			if pet != nil && pet.TempNo == transPetRebl2 && pet.Owner == c.ID {
+				found++
+			}
+		}
+		if found != 1 {
+			t.Errorf("after rebirth and relog: %d owned second spirits", found)
+		}
+	})
 }
