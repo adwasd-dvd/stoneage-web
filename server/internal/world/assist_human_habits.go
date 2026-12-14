@@ -247,7 +247,8 @@ func (w *World) finishHumanHabitSession(human *entity, s *humanHabitSession) {
 	band.HealHPSum += r.healHP
 	band.PetHPSum += r.petHP
 	band.KeepMPSum += r.mp
-	if r.medicine {
+	// A capped policy is not evidence for unrestricted medicine use.
+	if r.medicine && !r.limitMedicineHP {
 		band.MedicineOn++
 	}
 	if r.spirits {

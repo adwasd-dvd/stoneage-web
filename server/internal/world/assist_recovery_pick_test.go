@@ -172,3 +172,43 @@ func TestFieldRecoverySpiritFamilyDiscount(t *testing.T) {
 		}
 	})
 }
+
+func TestFieldRecoveryMedicineLimit(t *testing.T) {
+	w, db, game := setup(t)
+	c, _ := petOwner(t, w, db, "med-limit", 30, 100)
+	id := int(c.ID)
+	cfg := proto.AssistConfig{HealHP: 80, PetHP: 80, LimitMedicineHP: true, MedicineHP: 40, PetMedicineHP: 0, Spirits: true}
+	w.ConfigureAssist(id, cfg)
+	w.Do(func() {
+		e := w.players[id]
+		e.inv = &inventory{}
+		e.inv[9] = w.newItem(game.Items[1500])
+		spirit := fieldAssistTestSpirit(game)
+		e.inv[data.EquipSlot(spirit.Type)] = w.newItem(spirit)
+		e.char.Vital, e.char.MP = 50, 0
+		maxHP, _ := w.maxHPMP(e)
+		e.char.HP = (maxHP*40 + 99) / 100
+		a := e.assist.fieldRecovery
+		if w.recoverWithAssist(e, a) || e.inv[9] == nil {
+			t.Error("used medicine at or above limit without MP")
+		}
+		e.char.MP = 100
+		if !w.recoverWithAssist(e, a) || e.inv[9] == nil {
+			t.Error("limit blocked spirit")
+		}
+		e.char.MP = 0
+		pet := w.petFromEnemy(game.Battle.Enemies[1481])
+		pet.HP = 1
+		e.pets.Pets[0], e.pets.Battle = pet, 0
+		e.char.HP = 1
+		if !w.recoverWithAssist(e, a) || e.char.HP <= 1 || pet.HP != 1 {
+			t.Error("expected medicine on owner only")
+		}
+		e.inv[9] = w.newItem(game.Items[1500])
+		e.char.HP = maxHP
+		a.petMedicineHP = 40
+		if !w.recoverWithAssist(e, a) || pet.HP <= 1 {
+			t.Error("expected medicine on pet")
+		}
+	})
+}

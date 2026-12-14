@@ -2069,3 +2069,30 @@ test("supply filtering combines text and exact resident selectors without broade
   assert(!matchesSupply(spirit, "?项链#HP"));
   assert(!matchesSupply(spirit, "?#耗气"));
 });
+
+test("medicine limits do not enable unrestricted medicine on rollback", () => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.configure = config => sent.push(config);
+  assist.key = "capped-recovery";
+  const p = { recovery: true, medicine: true, limitMedicineHP: true, medicineHP: 40, petMedicineHP: 0, fieldHPKey: "hp", fieldMPKey: "mp" };
+  const saved = storedRecoveryPolicy(p);
+  assert.equal(saved.medicine, false);
+  assert.equal(saved.limitedMedicine, false);
+  assert.deepEqual(restoreRecoveryPolicy(saved), p);
+  Object.assign(assist.policy, p);
+  assist.syncPolicy();
+  const cfg = sent.at(-1);
+  assert.equal(cfg.medicine, false);
+  assert.equal(cfg.fieldHPKey, undefined);
+  assert.equal(cfg.fieldMPKey, undefined);
+  assert.equal(cfg.limitMedicineHP, true);
+  assert.equal(cfg.petMedicineHP, 0);
+  assert.equal(cfg.medicineHP, 40);
+  assert.equal(cfg.limitedHPKey, "hp");
+  assert.equal(cfg.limitedMPKey, "mp");
+  assist.policy.medicine = false;
+  assist.syncPolicy();
+  assert.equal(sent.at(-1).limitMedicineHP, undefined);
+  assert.equal(sent.at(-1).limitedHPKey, undefined);
+});
