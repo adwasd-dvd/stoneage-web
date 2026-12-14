@@ -914,19 +914,17 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 				return
 			}
 		} else if scenario.fullHealth || scenario.trainedPet {
-			// Characterize the high-strength hunter's second turn without
-			// lowering the baby's HP to the script threshold.
 			w.aiBattleCommands(e)
-			if baby.HP != baby.MaxHP || run.catchHP != 69 || baby.HP <= run.catchHP ||
-				ft.cmd == nil || ft.cmd.Kind != battle.Attack || ft.cmd.Target != baby.Slot {
-				t.Errorf("HP %d/%d, script limit %d, command %+v", baby.HP, baby.MaxHP, run.catchHP, ft.cmd)
+			if baby.HP != 80 || baby.HP != baby.MaxHP || run.catchHP != 69 ||
+				ft.cmd == nil || ft.cmd.Kind != battle.Escape || ft.petCmd == nil || ft.petCmd.Kind != battle.Guard {
+				t.Errorf("HP %d/%d, script limit %d, commands %+v %+v", baby.HP, baby.MaxHP, run.catchHP, ft.cmd, ft.petCmd)
 				return
 			}
-			t.Logf("second turn attacks slot %d at %d HP above script limit %d", baby.Slot, baby.HP, run.catchHP)
+			t.Logf("second turn escape and guard at %d HP above script limit %d", baby.HP, run.catchHP)
 			now = now.Add(30 * time.Second)
 			w.tryResolve(ft.room)
-			if baby.Alive() || e.fight != nil || run.huntCaught || e.pets.Pets != before || !w.hasItem(e, 20259) {
-				t.Errorf("expected battle to end without capture or ring consumption, baby HP %d", baby.HP)
+			if !ft.b.F[ft.slot].Escaped || baby.HP != 80 || e.fight != nil || run.huntCaught || e.pets.Pets != before || !w.hasItem(e, 20259) {
+				t.Errorf("expected escape without injury, capture or ring consumption, baby HP %d", baby.HP)
 			}
 			checkGoldCaptureCredit(t, e, 0)
 			return

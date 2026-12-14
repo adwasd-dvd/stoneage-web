@@ -1209,6 +1209,11 @@ func (w *World) aiBattleCommands(e *entity) {
 					if mercy := w.residentCaptureMercy(e, target); mercy != nil {
 						plannedMercy = mercy
 						command = battle.Command{Kind: battle.Guard, Target: -1}
+					} else if run := p.resident.script; run != nil && run.entryID == goldCaptureScriptID &&
+						run.catch && run.catchNames == ft.b.F[target].Name && run.catchLevel == ft.b.F[target].Level &&
+						run.catchHP > 0 && ft.b.F[target].HP > run.catchHP {
+						// An ordinary hit cannot safely bring the gold hunt target into capture range.
+						command = battle.Command{Kind: battle.Escape, Target: -1}
 					}
 				} else if baby < 0 {
 					if trial := w.residentBabyTrialCommand(e, player); trial != nil {
