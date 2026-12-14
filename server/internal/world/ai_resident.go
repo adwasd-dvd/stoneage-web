@@ -185,6 +185,7 @@ type aiWaypoint struct {
 	x, y, radius int
 	exitFloor    int
 	counter      bool
+	office       bool
 }
 
 type aiRouteNode struct{ x, y, prev, dir, depth int }
@@ -1440,7 +1441,7 @@ func (w *World) walkAIResident(e *entity, goal aiWaypoint) {
 	// Public shop doors can place arrivals on the very tile that returns them.
 	// Walking off and back on lets the normal movement code activate it.
 	if goal.exitFloor != 0 && goal.reached(e.x, e.y) {
-		if warp, ok := w.game.WarpAt(e.floor, e.x, e.y); ok && warp.ToFloor == goal.exitFloor && warp.Free == "" {
+		if warp, ok := w.game.WarpAt(e.floor, e.x, e.y); ok && w.waypointExit(e, warp, goal) {
 			for dir, move := range MOVE {
 				if w.residentWalkable(e, e.x+move[0], e.y+move[1]) {
 					r.path = nil
@@ -1477,7 +1478,7 @@ func (w *World) walkAIResident(e *entity, goal aiWaypoint) {
 	x, y := e.x+MOVE[dir][0], e.y+MOVE[dir][1]
 	wp, warp := w.game.WarpAt(e.floor, x, y)
 	if w.blockedByGround(e.floor, x, y) || (!warp && !w.residentWalkable(e, x, y)) ||
-		(warp && (!goal.reached(x, y) || wp.ToFloor != goal.exitFloor || wp.Free != "")) {
+		(warp && (!goal.reached(x, y) || !w.waypointExit(e, wp, goal))) {
 		r.path = nil
 		return
 	}
@@ -1640,7 +1641,7 @@ func (w *World) findAIPath(e *entity, startX, startY int, goal aiWaypoint, maxSt
 					continue
 				}
 				wp, _ := w.game.WarpAt(e.floor, x, y)
-				if wp.Free != "" || wp.ToFloor != goal.exitFloor {
+				if !w.waypointExit(e, wp, goal) {
 					continue
 				}
 			default:

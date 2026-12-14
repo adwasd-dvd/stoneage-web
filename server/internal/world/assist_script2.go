@@ -179,7 +179,14 @@ func (w *World) compileScript2Route(p *activities.Script, byID map[string]*activ
 				for next < len(code) && (code[next][0] == "delay" || code[next][0] == "label") {
 					next++
 				}
-				if warp.Free != "" || next == len(code) || code[next][0] != "waitmap" || scriptNumber(scriptArg(code[next], 1)) != warp.ToFloor {
+				if warp.Free != "" {
+					exit, _, allowed := officeExit(warp)
+					if !allowed || line[0] != "chmap" {
+						return nil, fmt.Errorf("地图 %d 坐标 %v 的条件入口未确认", floor, point)
+					}
+					warp = exit
+				}
+				if next == len(code) || code[next][0] != "waitmap" || scriptNumber(scriptArg(code[next], 1)) != warp.ToFloor {
 					return nil, fmt.Errorf("地图 %d 坐标 %v 缺少匹配的固定出口确认", floor, point)
 				}
 				step.Action, step.To = activities.RouteWarp, warp.ToFloor

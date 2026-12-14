@@ -1049,6 +1049,14 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 		return
 	}
 	warp, portal := w.game.WarpAt(floor, nx, ny)
+	if goal.office && (portal || goal.reached(nx, ny)) {
+		var allowed bool
+		warp, allowed = w.scriptExit(e, warp, goal.exitFloor)
+		if !portal || !goal.reached(nx, ny) || !allowed || warp.Free == "" {
+			w.pausePlayerAssistTaskFor(e, assistReasonPath, "林务局入口条件变化，请核对单人状态、任务进度和命令书")
+			return
+		}
+	}
 	w.movePlayer(e, x, y, dir)
 	if e.floor != floor || e.x != x || e.y != y {
 		landed := portal && goal.x == nx && goal.y == ny && warp.ToFloor == e.floor && warp.ToX == e.x && warp.ToY == e.y
