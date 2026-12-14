@@ -539,7 +539,15 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		}
 	case activities.RouteWarp:
 		warp, ok := w.game.WarpAt(step.Floor, goal.x, goal.y)
-		if !ok || warp.ToFloor != step.To || warp.Free != "" {
+		if ok && warp.Free != "" && d.program != nil {
+			goal.office = true
+			warp, ok = w.scriptExit(e, warp, step.To)
+			if !ok {
+				w.pausePlayerAssistTaskFor(e, assistReasonPath, "请单人前往林务局，核对等级 90、前序任务和命令书")
+				return
+			}
+		}
+		if !ok || warp.ToFloor != step.To || warp.Free != "" && !goal.office {
 			w.pausePlayerAssistTaskFor(e, assistReasonPath, "本服的原生入口已变更")
 			return
 		}

@@ -53,7 +53,16 @@ func (w *World) walkResidentScript(e *entity, run *residentScriptRun, op string,
 			}
 			break
 		}
-		if warp.Free != "" || destination != warp.ToFloor {
+		if warp.Free != "" {
+			goal.office = op == "chmap"
+			var allowed bool
+			warp, allowed = w.scriptExit(e, warp, destination)
+			if !goal.office || !allowed {
+				w.retryResidentScript(e, "条件入口未确认，请核对单人状态、任务进度和所需道具", "")
+				return true
+			}
+		}
+		if destination != warp.ToFloor {
 			w.retryResidentScript(e, "入口没有与本服原生传送一致的下一层确认", "")
 			return true
 		}
