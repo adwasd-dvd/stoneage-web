@@ -24,7 +24,7 @@ func TestResidentFreightFundsFlight(t *testing.T) {
 		e.char.HP, e.char.MP = w.maxHPMP(e)
 		item := activities.ContractItem{Name: "feather:3000", Count: 1}
 		price := w.residentFeatherOffer(e, e.floor, item.Name, 100000).good.price
-		p.Category, p.Floor = "任务", e.floor
+		p.Title, p.Category, p.Floor = "飞往加加村", "任务", e.floor
 		p.Code = [][]string{{"useitem", item.Name}, {"delay", "30000"}, {"end"}}
 		p.Contract = contractProgram(e, activities.ContractRequires{Items: []activities.ContractItem{item}}).Contract
 		w.aiActors.scriptStarts = map[int][]residentScriptEntry{e.floor: {{program: p, anchor: activities.Point{e.x, e.y}, trial: true}}}
@@ -43,11 +43,31 @@ func TestResidentFreightFundsFlight(t *testing.T) {
 		start := *now
 		var changes []int
 		var funded, bought time.Duration
+		checked := false
 		for range 1800 {
 			old, floor := e.char.Gold, e.floor
 			*now = now.Add(time.Second)
 			e.stepTokens = 2
 			w.stepAIActors(*now, true, true, false)
+			if !checked && w.freightFundedResume(e, p) {
+				checked = true
+				other := *p
+				other.ID = "different"
+				if w.freightFundedResume(e, &other) {
+					t.Fatal("unrelated program")
+				}
+				r.nextScriptTrial = r.nextScriptTrial.Add(time.Second)
+				if w.freightFundedResume(e, p) {
+					t.Fatal("new cooldown")
+				}
+				r.nextScriptTrial = r.nextScriptTrial.Add(-time.Second)
+				deadline := l.Resume.Deadline
+				l.Resume.Deadline = *now
+				if w.freightFundedResume(e, p) {
+					t.Fatal("expired resume")
+				}
+				l.Resume.Deadline = deadline
+			}
 			if e.char.Gold < w.residentProtectedGold(e) {
 				t.Fatal("spent protected cash")
 			}
@@ -68,7 +88,7 @@ func TestResidentFreightFundsFlight(t *testing.T) {
 			}
 		}
 		t.Logf("funded=%s bought=%s flight/stop=%s changes=%v", funded, bought, now.Sub(start), changes)
-		if e.floor != 3000 || residentHasFreight(e) || r.freightAccount.Cargo != 0 || price != 7500 ||
+		if !checked || e.floor != 3000 || residentHasFreight(e) || r.freightAccount.Cargo != 0 || price != 7500 ||
 			!slices.Equal(changes, []int{-2000, -352, 3520, -352, 3520, -price}) ||
 			w.contractItemCount(e, item) != 0 || !historyHas(e, "脚本开始", p.Title) || w.aiActors.workLedgerStats.Resumed != 1 {
 			t.Errorf("expected a settled round trip and one funded flight: floor=%d gold=%d goal=%s resumed=%d", e.floor, e.char.Gold, e.aiActor.goal, w.aiActors.workLedgerStats.Resumed)

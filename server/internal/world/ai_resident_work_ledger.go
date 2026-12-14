@@ -1162,12 +1162,11 @@ func (w *World) noteResidentWorkScriptEnd(e *entity, run *residentScriptRun, rea
 	// A successful delivery can fund a previously selected script even
 	// after its initial ten-minute retry. Only this delivery's cooldown
 	// may be borrowed, and only once the cargo has actually settled.
-	if complete && useful && run.entryID == residentFreightScript.ID && run.freightResult != nil && *run.freightResult > 0 {
-		for i := range l.Blocked {
-			b := &l.Blocked[i]
-			if b.Reason == residentBlockGold && now.Before(b.earnStartUntil) && !run.entryAt.Before(b.At) && run.entryGold < b.NeedGold && e.char.Gold >= b.NeedGold {
-				b.freightFunded = true
-			}
+	if complete && useful && run.freightParent != "" && run.entryID == residentFreightScript.ID && run.freightResult != nil && *run.freightResult > 0 {
+		b := l.block(run.freightParent)
+		if b != nil && b.Reason == residentBlockGold && now.Before(b.earnStartUntil) && !run.entryAt.Before(b.At) &&
+			run.entryGold < b.NeedGold && e.char.Gold >= b.NeedGold {
+			b.freightFunded = true
 		}
 	}
 	switch {
