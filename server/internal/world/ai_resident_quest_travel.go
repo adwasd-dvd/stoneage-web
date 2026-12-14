@@ -209,6 +209,9 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 		if !w.shopBuyUnits(e, shop, good, 1, good.price, true) {
 			return false
 		}
+		if plan.ID == "hero-island-entry" {
+			p.resident.heroFareUntil = w.now().Add(20 * time.Minute)
+		}
 		w.recordAIProfile(p, "任务补给", fmt.Sprintf("为%s向%s买羽毛，实付 %d 石币", plan.Title, shop.name, good.price))
 		w.itemsChanged(e)
 		return true

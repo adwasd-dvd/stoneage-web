@@ -121,5 +121,5 @@ func (w *World) holdHeroEntryFare(e *entity, plan activities.Plan, wanted string
 	r, now := e.aiActor.resident, w.now()
 	id := residentHeroIslandEntryScript.ID
 	out := r.scriptExperience[id]
-	return r.lastScript == id && now.Before(r.lastScriptUntil) || out.InputValue > 0 && now.Before(out.Until)
+	return now.Before(r.heroFareUntil) || out.InputValue > 0 && now.Before(out.Until)
 }

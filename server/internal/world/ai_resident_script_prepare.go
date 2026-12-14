@@ -292,6 +292,9 @@ func (w *World) prepareResidentSupply(e *entity, p *activities.Script, batch []r
 		attempt = w.planResidentSupplyExperience(e, p, batch[0])
 	}
 	bought := func(w *World, e *entity, line supplyLine, spent int) {
+		if spent > 0 && p.ID == residentHeroIslandEntryScript.ID && line.item.Name == "feather:1000" {
+			e.aiActor.resident.heroFareUntil = w.now().Add(20 * time.Minute)
+		}
 		w.noteResidentSupplyExperiencePurchase(e, attempt, line, spent)
 		w.recordAIProfile(e.aiActor, "脚本准备", p.Title+" · "+text)
 	}
