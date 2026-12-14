@@ -322,6 +322,21 @@ func arrivalHunter(t *testing.T, w *World, target arrivalTarget) *entity {
 	return e
 }
 
+func TestCaptureRouteEligibility(t *testing.T) {
+	p := &activities.Script{ID: "s2-2cbe4a03c967", Category: "抓宠", Folder: "捕捉脚本 › 捉宠"}
+	if !residentScriptTrialReady(p) {
+		t.Fatal("verified capture route unavailable")
+	}
+	p.ID = "unverified"
+	if residentScriptTrialReady(p) {
+		t.Fatal("unverified directions offered as an autonomous hunt")
+	}
+	p.Category = "交通"
+	if !residentScriptTrialReady(p) {
+		t.Fatal("transport route hidden")
+	}
+}
+
 // Start at each destination with a strong resident. These seeds exercise
 // non-target encounters before a catch, without filtering any wild rolls.
 func TestArrivalStationary(t *testing.T) {
@@ -332,6 +347,8 @@ func TestArrivalStationary(t *testing.T) {
 		{"s2-0a4f0100af8b", 10},
 		{"s2-4e9a8b133002", 4},
 		{"s2-33d64ef9e996", 44},
+		{"s2-2cbe4a03c967", 10},
+		{"s2-a9745c49ca22-walk", 10},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			w, _, _ := setup(t)
@@ -350,7 +367,13 @@ func TestArrivalStationary(t *testing.T) {
 				r := e.aiActor.resident
 				run := r.script
 				slot, before := e.pets.free(), e.pets.freeCount()
-				if !w.beginArrival(e, run) || r.script != run {
+				// The interpreter, not the test, must switch from travel to hunting.
+				if !run.escapeEncounters || run.arrival != nil {
+					t.Error("expected travel escape policy")
+					return
+				}
+				w.stepResidentScript(e)
+				if r.script != run || run.arrival == nil || run.escapeEncounters || !run.catch || run.catchLevel != 1 || run.catchNames != target.pet {
 					t.Error("arrival rejected")
 					return
 				}
@@ -367,6 +390,10 @@ func TestArrivalStationary(t *testing.T) {
 					}
 					if e.fight != nil {
 						t.Error("battle did not finish")
+						return
+					}
+					if !target.at(e) {
+						t.Error("stationary hunt moved away from its destination")
 						return
 					}
 					if run.huntSightings == 0 && (run.huntAttempts != 0 || run.huntCaught || e.pets.freeCount() != before) {

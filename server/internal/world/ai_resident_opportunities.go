@@ -16,6 +16,13 @@ const residentScriptStartRadius = 12
 // Automatic trials need self-contained instructions. Keep scripts with
 // unresolved client menu positions available for explicit playtesting.
 func residentScriptTrialReady(p *activities.Script) bool {
+	// Imported capture directions remain available to players. Only offer a
+	// resident an independent hunt when the arrival has a verified target.
+	if p.Category == "抓宠" && strings.HasPrefix(p.Folder, "捕捉脚本 › ") {
+		if _, ok := arrivalFor(p); !ok {
+			return false
+		}
+	}
 	if p.Unavailable != "" || p.Category == activities.SegmentCategory || p.Category == activities.StitchedCategory && p.Goal == nil {
 		// A segment runs inside its composite, or when assigned or planned.
 		// A stitched script is a choice for the human panel: residents
