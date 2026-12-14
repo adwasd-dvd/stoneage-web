@@ -165,6 +165,7 @@
     "VendorClose": [],
     "VendorDetail": [["index", "int"], ["kind", "int"], ["item", "InvItem"], ["pet", "PetInfo"]],
     "Sound": [["x", "int"], ["y", "int"], ["se", "int"]],
+    "MapEffect": [["floor", "int"], ["effect", "int"], ["animation", "int"]],
     "HelpFlag": [["on", "bool"]],
     "BattleJoin": [["fighters", "BattleFighter[]"]],
     "Hello": [["version", "string"], ["serverTime", "int"]],

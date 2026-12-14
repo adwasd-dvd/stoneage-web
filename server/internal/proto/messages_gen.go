@@ -1138,6 +1138,14 @@ type Sound struct {
 
 func (*Sound) MsgType() string { return "Sound" }
 
+type MapEffect struct {
+	Floor     int `json:"floor,omitempty"`
+	Effect    int `json:"effect,omitempty"`
+	Animation int `json:"animation,omitempty"`
+}
+
+func (*MapEffect) MsgType() string { return "MapEffect" }
+
 type HelpFlag struct {
 	On bool `json:"on,omitempty"`
 }

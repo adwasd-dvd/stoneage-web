@@ -10,6 +10,13 @@ export class Field extends UpstreamField {
 
   constructor(assets, net) {
     super(assets, net);
+    this.resetMapEffect();
+    net.on("MapEffect", (m) => {
+      if ((m.floor ?? 0) !== this.floor) return;
+      if (!m.effect) this.resetMapEffect();
+      else if (m.effect & 8) this.fallingAnimation = m.animation ?? 0;
+    });
+    net.on("BattleStart", () => this.resetMapEffect());
     this.legacyBlockingGround = this.blockingGround === undefined ? new Map() : null;
     net.on("ObjAppear", ({ objs }) => {
       for (const obj of objs) {
@@ -34,8 +41,52 @@ export class Field extends UpstreamField {
   }
 
   enterFloor(message) {
+    this.resetMapEffect();
     this.legacyBlockingGround?.clear();
     return super.enterFloor(message);
+  }
+
+  resetMapEffect() {
+    this.fallingAnimation = 0;
+    this.fallingSprites = [];
+    this.lastSpawn = this.lastEffectFrame = null;
+  }
+
+  // map.cpp mapEffectHalloweenProc / mapEffectDirHosei. Switching EF
+  // changes new spawns only. Existing sprites finish their own animation.
+  build(now, width, height, labels) {
+    const out = super.build(now, width, height, labels);
+    if (!this.self || (!this.fallingAnimation && !this.fallingSprites.length)) return out;
+    const dt = Math.max(0, now - (this.lastEffectFrame ?? now)) * 60 / 1000;
+    this.lastEffectFrame = now;
+    const dir = this.self.moving(now) ? this.self.dir : -1;
+    const mx = [0, 1, 2, 1, 0, -1, -2, -1][dir] ?? 0;
+    const my = [-2, -1, 0, 1, 2, 1, 0, -1][dir] ?? 0;
+    if (this.fallingAnimation && (this.lastSpawn === null || now - this.lastSpawn >= 100)) {
+      const fast = Math.random() < 0.5;
+      this.fallingSprites.push({
+        animation: this.fallingAnimation, born: now,
+        x: Math.floor(Math.random() * (width + 300)) - 200, y: 0,
+        dx: fast ? 1 : Math.floor(Math.random() * 2),
+        dy: (fast ? 4 : 3) + Math.floor(Math.random() * 2),
+      });
+      this.lastSpawn = now;
+    }
+    this.fallingSprites = this.fallingSprites.filter(p => {
+      const steps = p.born === now ? 0 : dt;
+      p.x += (p.dx + mx) * steps;
+      p.y += (p.dy + my) * steps;
+      if (p.y >= height || p.x >= width + 100) return false;
+      const act = this.assets.anim(p.animation)?.actions[0];
+      if (act?.frames.length) {
+        const frame = Math.floor((now - p.born) * 60 / (1000 * Math.max(1, act.ticks)));
+        const [img, fx, fy] = act.frames[frame % act.frames.length];
+        const q = this.imageQuad(img, p.x + fx, p.y + fy);
+        if (q) out.push(q);
+      }
+      return true;
+    });
+    return out;
   }
 
   canEnter(x, y) {
