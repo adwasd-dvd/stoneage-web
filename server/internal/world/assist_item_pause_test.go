@@ -53,10 +53,12 @@ func TestScript2EquipmentPauseResumeWalk(t *testing.T) {
 		}
 		delete(w.importedAssistRoutes, p.ID)
 		w.loadScript2AssistRoutes(w.assistPrograms)
+		w.players[id].char.Level = w.game.Items[18546].Level
 		w.players[id].inv[data.EquipSlots] = w.newItem(w.game.Items[18546])
 	})
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: p.ID})
 	var task *playerAssistTask
+	var item *Item
 	w.Do(func() {
 		e := w.players[id]
 		task = e.assistTask
@@ -68,12 +70,23 @@ func TestScript2EquipmentPauseResumeWalk(t *testing.T) {
 			t.Error("bag item bypassed equipment prompt or route advanced without confirmation")
 			return
 		}
-		// Equipping the item manually does not acknowledge the prompt.
-		e.inv[data.SlotDeco1], e.inv[data.EquipSlots] = e.inv[data.EquipSlots], nil
+		item = e.inv[data.EquipSlots]
+	})
+	if t.Failed() {
+		return
+	}
+	// Double-clicking the accessory equips it without acknowledging the prompt.
+	w.ItemUse(id, data.EquipSlots, 0)
+	w.Do(func() {
+		e := w.players[id]
+		if e.inv[data.EquipSlots] != nil || e.inv[data.SlotDeco1] != item {
+			t.Error("item use did not equip the original accessory")
+			return
+		}
 		for range 5 {
 			tick(e)
 		}
-		if task.state != "paused" || task.training.step != 1 || (activities.Point{e.x, e.y}) != p.Anchor {
+		if e.assistTask != task || task.state != "paused" || task.training.step != 1 || (activities.Point{e.x, e.y}) != p.Anchor {
 			t.Error("equipping resumed the walk without confirmation")
 		}
 	})
@@ -83,12 +96,11 @@ func TestScript2EquipmentPauseResumeWalk(t *testing.T) {
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume"})
 	w.Do(func() {
 		e := w.players[id]
-		item := e.inv[data.SlotDeco1]
 		for range 30 {
 			tick(e)
 		}
 		if e.assistTask != task || task.state != "paused" || task.training.step != 3 ||
-			(activities.Point{e.x, e.y}) != to || item == nil || e.inv[data.SlotDeco1] != item {
+			(activities.Point{e.x, e.y}) != to || e.inv[data.SlotDeco1] != item {
 			t.Errorf("expected arrival prompt with equipment intact, got %s step %d at %d,%d", task.state, task.training.step, e.x, e.y)
 		}
 	})
