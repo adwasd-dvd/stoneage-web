@@ -196,6 +196,13 @@ class ShutdownProcessTest(unittest.TestCase):
                                  ["exited arm0 0", "exited arm1 0"])
                 self.assertEqual(result.stderr.strip(), f"arm{early} exited rc=0")
 
+    def test_explicit_success_with_clean_shutdown(self):
+        result = self.run_monitor("0", "default", monitor_rc=0)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(),
+                         ["exited arm0 0", f"exited arm1 {-signal.SIGINT}"])
+        self.assertEqual(result.stderr, "")
+
     def test_both_arms_fail_shutdown(self):
         for monitor_rc in (None, 0):
             with self.subTest(monitor_rc=monitor_rc):
