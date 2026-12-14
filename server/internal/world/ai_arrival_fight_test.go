@@ -5,6 +5,7 @@ import (
 	"sa/server/internal/activities"
 	"sa/server/internal/battle"
 	"testing"
+	"time"
 )
 
 func TestResidentArrivalCombat(t *testing.T) {
@@ -37,18 +38,11 @@ func testArrivalCombat(t *testing.T, companionLevel int, id string, sampled bool
 		}
 	}
 	w.Do(func() {
-		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
-			t.Error(err)
+		e := arrivalHunter(t, w, target)
+		if e == nil {
 			return
 		}
-		w.EnableAIResidentExpeditions()
-		profile := w.aiActors.profiles[aiCompanionProfiles]
-		profile.char.Level, profile.char.Charm, profile.char.Dex = 100, 100, 100
-		e := w.placeAIActor(profile, target.floor, target.x, target.y)
-		e.char.HP = -1
-		pet := w.petAt(e, e.pets.Battle)
-		pet.Level, pet.Vital, pet.Str, pet.Dex, pet.VariableAI = 80, 18000, 26000, 20000, 10000
-		pet.HP = w.petMaxHP(pet)
+		profile := e.aiActor
 		w.startResidentScript(e, &activities.Script{ID: "arrival", Code: [][]string{{"delay", "10000"}}})
 		run := profile.resident.script
 		run.arrival = &arrivalJob{arrivalTarget: target}
@@ -309,4 +303,85 @@ func TestArrivalCheckpointBoundary(t *testing.T) {
 			t.Errorf("offered ordinary script checkpoint during hunt: %+v", cp)
 		}
 	})
+}
+
+func arrivalHunter(t *testing.T, w *World, target arrivalTarget) *entity {
+	t.Helper()
+	if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+		t.Error(err)
+		return nil
+	}
+	w.EnableAIResidentExpeditions()
+	profile := w.aiActors.profiles[aiCompanionProfiles]
+	profile.char.Level, profile.char.Charm, profile.char.Dex = 100, 100, 100
+	e := w.placeAIActor(profile, target.floor, target.x, target.y)
+	e.char.HP = -1
+	pet := w.petAt(e, e.pets.Battle)
+	pet.Level, pet.Vital, pet.Str, pet.Dex, pet.VariableAI = 80, 18000, 26000, 20000, 10000
+	pet.HP = w.petMaxHP(pet)
+	return e
+}
+
+// Start at each destination with a strong resident. These seeds exercise
+// non-target encounters before a catch, without filtering any wild rolls.
+func TestArrivalStationary(t *testing.T) {
+	for _, tc := range []struct {
+		id   string
+		seed uint64
+	}{
+		{"s2-0a4f0100af8b", 10},
+		{"s2-4e9a8b133002", 4},
+		{"s2-33d64ef9e996", 44},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				target := arrivalTargets[tc.id]
+				e := arrivalHunter(t, w, target)
+				if e == nil {
+					return
+				}
+				e.char.Str, e.char.Vital, e.char.Tgh = 600, 600, 600
+				now := w.now()
+				w.now = func() time.Time { return now }
+				w.Rules.EncounterRate = 1
+				w.rnd = rand.New(rand.NewPCG(763, tc.seed))
+				w.startResidentScript(e, &activities.Script{ID: tc.id, Category: "抓宠", Code: [][]string{{"end"}}})
+				r := e.aiActor.resident
+				run := r.script
+				slot, before := e.pets.free(), e.pets.freeCount()
+				if !w.beginArrival(e, run) || r.script != run {
+					t.Error("arrival rejected")
+					return
+				}
+				// Advance the stationary timer, resolving each battle before the next tick.
+				for range 25 {
+					now = now.Add(10 * time.Second)
+					w.stepResidentScript(e)
+					if r.script != run {
+						break
+					}
+					for turn := 0; turn < 20 && e.fight != nil; turn++ {
+						w.aiBattleCommands(e)
+						w.tryResolve(e.fight.room)
+					}
+					if e.fight != nil {
+						t.Error("battle did not finish")
+						return
+					}
+					if run.huntSightings == 0 && (run.huntAttempts != 0 || run.huntCaught || e.pets.freeCount() != before) {
+						t.Error("non-target encounter attempted or credited a capture")
+						return
+					}
+				}
+				s := w.aiActors.arrivals
+				if r.script != nil || s.CaptureTrips != 1 || s.CaptureBattles <= s.Sightings || s.Sightings < 1 || s.Attempts < 1 || s.Caught != 1 {
+					t.Errorf("expected non-target encounters then one successful hunt: %+v", s)
+				}
+				if caught := w.petAt(e, slot); caught == nil || caught.Level != 1 || caught.Name != target.pet || e.pets.freeCount() != before-1 {
+					t.Errorf("expected one new level 1 %s in slot %d", target.pet, slot)
+				}
+			})
+		})
+	}
 }
