@@ -101,15 +101,29 @@ func (w *World) playerCaptureApproach(e *entity, spot babyHuntSpot) (residentTra
 		return residentTrainingDestination{}, false
 	}
 	d, ok := w.importedAssistRoutes[goldCaveAssistImportID]
-	return d, ok && d.script != nil && d.floor == spot.floor && d.script.IncludesFloor(e.floor)
+	if !ok || d.script == nil || d.floor != spot.floor || !d.script.IncludesFloor(e.floor) {
+		return residentTrainingDestination{}, false
+	}
+	// The capture prompt covers the approach only up to its displayed level.
+	// Keep harder requirements and the shared route intact.
+	if d.level <= spot.minLevel && w.playerRouteLevelAdvice(e, d) {
+		d.level = 0
+	}
+	return d, true
 }
 
 func (w *World) playerCaptureEntry(e *entity, spot babyHuntSpot, name string) proto.AssistScript {
 	village := w.game.Floors[spot.villageExit().Floor]
 	outdoors := w.game.Floors[spot.floor]
 	entry := proto.AssistScript{ID: spot.assistID(), Title: "捕捉 Lv.1 " + name, Category: "抓宠", Native: true,
-		Purpose: "捕获指定的 1 级野宠并在入栏后停止", Reason: w.playerCaptureBlock(e, spot),
+		Purpose:     "捕获指定的 1 级野宠并在入栏后停止",
 		MaterialIDs: slices.Clone(captureNeeds[spot.temp])}
+	code, detail := w.playerCaptureCheck(e, spot, false)
+	entry.Reason = detail
+	if code == assistReasonConfirmation {
+		entry.StartAnyway = true
+		entry.Gaps = []proto.AssistGap{{Kind: string(shortfallLevelLow), Name: detail, Have: e.char.Level, Need: spot.minLevel, Remedy: "可确认后尝试，沿途遇敌和捕捉仍按原规则处理"}}
+	}
 	for _, id := range entry.MaterialIDs {
 		entry.Materials = append(entry.Materials, w.itemDefName(id)+" ×1")
 	}
@@ -132,15 +146,28 @@ func (w *World) playerCaptureEntry(e *entity, spot babyHuntSpot, name string) pr
 	return entry
 }
 
+func (w *World) playerCaptureCheck(e *entity, spot babyHuntSpot, confirmed bool) (assistTaskReason, string) {
+	if reason := w.playerCaptureBlock(e, spot); reason != "" {
+		return assistReasonUnavailable, reason
+	}
+	if e.char.Level < spot.minLevel {
+		if e.aiActor != nil {
+			return assistReasonUnavailable, fmt.Sprintf("达到 %d 级后可启用此抓宠路线", spot.minLevel)
+		}
+		if !confirmed {
+			return assistReasonConfirmation, fmt.Sprintf("抓宠路线建议 %d 级，当前 %d 级", spot.minLevel, e.char.Level)
+		}
+	}
+	return "", ""
+}
+
+// Check mandatory prerequisites before offering a level override.
 func (w *World) playerCaptureBlock(e *entity, spot babyHuntSpot) string {
 	if e.party != nil {
 		return "抓宠脚本需要单独行动"
 	}
 	if e.pets.freeCount() == 0 {
 		return "请留出一个宠物栏空位"
-	}
-	if e.char.Level < spot.minLevel {
-		return fmt.Sprintf("达到 %d 级后可启用此抓宠路线", spot.minLevel)
 	}
 	exit := spot.villageExit()
 	if approach, ok := w.playerCaptureApproach(e, spot); ok {
@@ -179,7 +206,7 @@ func (w *World) playerCaptureBlock(e *entity, spot babyHuntSpot) string {
 
 func (w *World) stepPlayerAssistCapture(e *entity, task *playerAssistTask) {
 	run := task.capture
-	if reason := w.playerCaptureBlock(e, run.spot); reason != "" {
+	if _, reason := w.playerCaptureCheck(e, run.spot, task.start.StartAnyway); reason != "" {
 		w.pausePlayerAssistTask(e, reason)
 		return
 	}

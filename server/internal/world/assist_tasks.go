@@ -395,8 +395,8 @@ func (w *World) startAssistTaskDestination(e *entity, command proto.AssistTaskCo
 	}
 	if capture {
 		task.capture = &playerAssistCapture{spot: spot, name: name}
-		if reason := w.playerCaptureBlock(e, spot); reason != "" {
-			return nil, task.rejectStart(e, assistReasonUnavailable, reason)
+		if code, reason := w.playerCaptureCheck(e, spot, command.StartAnyway); code != "" {
+			return nil, task.rejectStart(e, code, reason)
 		}
 		if needs := captureNeeds[spot.temp]; len(needs) > 0 && !sameIntSet(command.ConfirmItems, needs) {
 			return nil, task.rejectStart(e, assistReasonConfirmation, "请先确认捕捉时会消耗的原生道具")
