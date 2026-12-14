@@ -149,6 +149,33 @@ func TestPanelFatalGapCannotStartAnyway(t *testing.T) {
 
 // Fill first, then start: the confirmed order runs through the resupply
 // script, spends exactly the confirmed total, and then the program starts.
+func TestPanelRejectsFillAfterGapCloses(t *testing.T) {
+	w, client, id, program, _ := gapPlayer(t, "gap-stale", villageFeather)
+	entry := gapEntry(t, w, client, id, program.ID)
+	if len(entry.FillItems) != 1 || entry.FillGold <= 0 {
+		t.Fatalf("expected a feather quote: %+v", entry)
+	}
+	// The player obtained the quoted feather before confirming the order.
+	w.Do(func() {
+		e := w.players[id]
+		e.inv[data.EquipSlots] = w.newItem(w.game.Items[entry.FillItems[0]])
+		if w.contractItemCount(e, villageFeather) != 1 {
+			t.Error("the quoted item did not satisfy the contract")
+		}
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: program.ID, Action: "fill", FillItems: entry.FillItems, FillGold: entry.FillGold})
+	status, ok := find[*proto.AssistTaskStatus](client.take())
+	if !ok || status.State != "stopped" || !strings.Contains(status.Detail, "已经不缺") {
+		t.Errorf("expected a closed gap notice: %+v", status)
+	}
+	w.Do(func() {
+		e := w.players[id]
+		if held := w.contractItemCount(e, villageFeather); held != 1 || e.char.Gold != 100000 || e.assistTask != nil {
+			t.Errorf("stale confirmation: feathers=%d gold=%d task=%+v", held, e.char.Gold, e.assistTask)
+		}
+	})
+}
+
 func TestPanelFillsGapsThenStarts(t *testing.T) {
 	w, client, id, program, now := gapPlayer(t, "gap-fill", villageFeather)
 	entry := gapEntry(t, w, client, id, program.ID)
