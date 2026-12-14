@@ -318,6 +318,7 @@ const (
 )
 
 type Command struct {
+	CaptureOnly     *Fighter `json:"-"` // Directed hunts must not retarget a vanished or replaced enemy.
 	Kind            Kind
 	Target          int
 	Skill           *data.Skill // 敌人使用的技能（nil 为普通行动）
@@ -968,6 +969,11 @@ func (b *Battle) act(f *Fighter, c Command, ev *[]Event) {
 	case PetSwap:
 		b.petSwap(f, c, ev)
 	case Capture:
+		if c.CaptureOnly != nil && (!b.canTargetSlot(f, c.Target) || b.F[c.Target] != c.CaptureOnly) {
+			base.Kind = None
+			*ev = append(*ev, base)
+			return
+		}
 		b.capture(f, c.Target, ev)
 	default:
 		e := base
@@ -1176,9 +1182,13 @@ func (b *Battle) bowAttackSeq(a *Fighter, target int, o attackOpts, ev *[]Event)
 	}
 }
 
+func (b *Battle) canTargetSlot(a *Fighter, slot int) bool {
+	return slot >= 0 && slot < Slots && b.F[slot].Alive() && !b.F[slot].hidden && slot != a.Slot
+}
+
 // pickTarget：指定的目标还在就打它，否则改打对方随机一个（BATTLE_TargetAdjust / BATTLE_DefaultAttacker）。
 func (b *Battle) pickTarget(a *Fighter, slot int) *Fighter {
-	if slot >= 0 && slot < Slots && b.F[slot].Alive() && !b.F[slot].hidden && slot != a.Slot {
+	if b.canTargetSlot(a, slot) {
 		return b.F[slot]
 	}
 	cand := b.targetable(1 - a.Side())

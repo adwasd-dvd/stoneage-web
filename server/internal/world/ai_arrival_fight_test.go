@@ -109,11 +109,9 @@ func testArrivalCombat(t *testing.T, companionLevel int, id string, sampled bool
 					t.Errorf("sightings %d pet command %+v", run.huntSightings, ft.petCmd)
 				}
 				want := battle.Capture
-				if hasOther {
-					want = battle.Attack
-				}
+
 				for _, foe := range foes {
-					if ft.cmd != nil && ft.cmd.Kind == want && ft.cmd.Target == foe.Slot && run.huntTarget(foe) == !hasOther {
+					if ft.cmd != nil && ft.cmd.Kind == want && ft.cmd.Target == foe.Slot && run.huntTarget(foe) && ft.cmd.CaptureOnly == foe {
 						// Only count matching rolls. A failed fight must leave
 						// the slot free and the same hunt ready to try again.
 						if resolveCapture(12, encounters < 12) {
@@ -152,12 +150,11 @@ func testArrivalCombat(t *testing.T, companionLevel int, id string, sampled bool
 				t.Errorf("pet did not guard: %+v", ft.petCmd)
 			}
 		}
-		// Only an unrelated enemy needs clearing. Two matching babies
-		// permit immediate capture of either one.
+		// A mixed pack must not delay capture or redirect it to the adult.
 		if companionLevel != 1 {
-			check(battle.Attack)
-			if ft.cmd == nil || ft.cmd.Target != other.Slot {
-				t.Error("expected attack on the older pet")
+			check(battle.Capture)
+			if ft.cmd == nil || ft.cmd.Target != baby.Slot || ft.cmd.CaptureOnly != baby {
+				t.Error("expected a locked capture on the baby")
 				return
 			}
 			baby.Escaped = true
