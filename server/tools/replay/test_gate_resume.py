@@ -76,7 +76,9 @@ class GateHandoffTest(unittest.TestCase):
         wait, analysis, queue = [
             block.split("```", 1)[0] for block in handoff.split("```bash\n")[1:]
         ]
-        for failure, status in (("a652", 17), ("routes652", 23), ("none", 0)):
+        for failure, status in (
+            ("a652", 17), ("routes652", 23), ("publish routes", 31), ("none", 0),
+        ):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 run = root / "run1"
@@ -91,7 +93,18 @@ class GateHandoffTest(unittest.TestCase):
                     (tools / f"{analyzer}.py").write_text(
                         f"print('{analyzer}')\nraise SystemExit({code})\n"
                     )
-                wrapper = """
+                inject = ""
+                if failure == "publish routes":
+                    inject = """
+mv() {
+    if [[ ${!#} == "$PWD/run1/routes.json" ]]; then
+        [[ -f run1/a652.json && -f run1/routes.json.part ]] || return 32
+        return 31
+    fi
+    command mv "$@"
+}
+"""
+                wrapper = inject + """
 B=$PWD
 N=1
 say() { echo "$*"; }

@@ -40,7 +40,8 @@ wait "$DRV" || {
 Replace the two analysis calls after cleanup with this block. The run
 directory must be fresh. Keep the panic count and completion log after
 this block. A failed analyzer may emit partial JSON, so publish neither
-report until both analyzers succeed. Keep stderr for diagnosis.
+report until both analyzers succeed. Keep stderr for diagnosis. Roll back both outputs on a rename error.
+Readers must wait for wrapper success because the two renames are separate.
 
 ```bash
 run="$B/run$N"
@@ -54,7 +55,12 @@ for analyzer in a652 routes652; do
     }
 done
 for name in a652 routes; do
-    mv "$run/$name.json.part" "$run/$name.json" || exit "$?"
+    mv -T "$run/$name.json.part" "$run/$name.json" || {
+        rc=$?
+        rm -f "$run"/{a652,routes}.json{,.part} || true
+        say "publish $name failed rc=$rc" || true
+        exit "$rc"
+    }
 done
 ```
 
