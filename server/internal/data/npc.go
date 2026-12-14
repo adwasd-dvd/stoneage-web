@@ -73,7 +73,7 @@ var missingBattleTemplates = map[string]bool{
 }
 
 // Implemented 是已经做了对话的 functionset（名字照原版 npc/*.c 的 NPC_<名字>Talked）。
-var Implemented = map[string]bool{"TownPeople": true, "SignBoard": true, "WindowHealer": true, "Healer": true, "WarpMan": true,
+var Implemented = map[string]bool{"Alldoman": true, "TownPeople": true, "SignBoard": true, "WindowHealer": true, "Healer": true, "WarpMan": true,
 	"Windowman": true, "SavePoint": true, "TimeMan": true, "ItemShop": true, "PoolItemShop": true, "Dengon": true, "Bankman": true,
 	"Charm": true, "LuckyMan": true, "Janken": true, "ExChangeMan": true, "NPCEnemy": true, "Quiz": true,
 	"ItemchangeMan": true, "Mic": true, "Action": true, "PetShop": true, "PetSkillShop": true, "NPC_FreePetSkill": true, "Riderman": true, "Duelranking": true,
