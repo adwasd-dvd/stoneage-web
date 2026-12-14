@@ -142,7 +142,7 @@ func TestAngelTokenAssistEquip(t *testing.T) {
 	}
 	slot, guard = issue(aid)
 	w.Do(func() { w.players[aid].inv[data.SlotDeco1] = w.newItem(g.Items[1231]) }) // necklace
-	w.CheckedItemMove(aid, slot, -1, guard)
+	w.CheckedItemMove(aid, slot, data.SlotDeco2, guard)
 	if !chatHas(ac.take(), "相同类型") {
 		t.Fatal("must respect duplicate necklace restriction")
 	}
