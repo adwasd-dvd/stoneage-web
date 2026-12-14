@@ -70,6 +70,8 @@ func TestRedRexHandoffs(t *testing.T) {
 	check("s2-dff4ea3ecc0e", "公文")
 	e.floor = 500
 	check("quest:hero-water-stone", "通行证")
+	e.setEventDone(65)
+	check("", "补领")
 	e.inv[11] = &Item{ID: 18553}
 	check("s2-eb5a6bc1d187", "入场")
 	e.floor = 5532

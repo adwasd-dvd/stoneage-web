@@ -118,7 +118,10 @@ func (w *World) redRexStep(e *entity) (string, string) {
 	case !e.eventNow(64):
 		return "quest:hero-water-stone", "先找玛丽娜丝接四圣石委托，可从涛之圣石查看前置。"
 	case !w.hasItem(e, 18553):
-		if e.floor == 5511 && !e.eventNow(65) && !e.eventDone(65) {
+		if e.eventDone(65) {
+			return "", "公文已交还。到波拉岛（438,407）找泰坦队员补领通行证，不用重做。"
+		}
+		if e.floor == 5511 && !e.eventNow(65) {
 			return "s2-dff4ea3ecc0e", "去找泰坦队员接公文任务。"
 		}
 		return "quest:hero-water-stone", "需要泰坦队通行证。查看涛之圣石的公文步骤，已有两份公文可找泰坦队员换证。"
