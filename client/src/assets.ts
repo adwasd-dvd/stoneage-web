@@ -1,7 +1,7 @@
 // 按需加载导出资源（格式见 h5/CLAUDE.md 的"资源格式规格"第 10 节）。
 // 取图接口是同步的：数据没到就返回 null 并在后台开始加载，下一帧再画。
 
-import type { Renderer, Texture } from "./renderer.ts";
+import type { Quad, Renderer, Texture } from "./renderer.ts";
 
 export interface ImageEntry { set: number; page: number; x: number; y: number; w: number; h: number; ox: number; oy: number; }
 export interface AnimAction { dir: number; type: number; ticks: number; freeze?: number; frames: [number, number, number, number][]; }
@@ -170,6 +170,8 @@ export class Assets {
       this.pages.delete(key);
     }
   }
+
+  dragIcon(q: Quad) { return this.renderer.dragIcon(q); }
 
   /** 显存里有几张图集页（?debug 显示用） */
   get pageCount() { let n = 0; for (const s of this.pages.values()) if (s.tex) n++; return n; }

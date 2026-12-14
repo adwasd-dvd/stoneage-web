@@ -304,7 +304,7 @@ export class ItemWindow {
     const onPet = pet !== undefined && this.held >= 0 && this.held < PET_ITEM_SLOTS;
     const h = onPet ? pet.items.find((i) => i.slot === this.held) : this.held >= 0 ? this.item(this.held) : undefined;
     if (h) {
-      ui.image(h.image, ui.mouse.x, ui.mouse.y);
+      ui.dragImage(h.image);
       if (ui.mouse.rightClicked) this.held = -1;
       else if (ui.mouse.clicked && !ui.overUi()) {
         const slot = this.held;

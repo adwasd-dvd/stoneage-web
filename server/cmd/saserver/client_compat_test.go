@@ -63,8 +63,33 @@ func testClientTransportAndDayPhase(t *testing.T, dir string) {
 		}
 		version = revision[1]
 	}
+	// Follow the shipped UI importers, including otherwise unpatched screens.
+	paths, err := filepath.Glob(filepath.Join(dir, "dist", "*.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range paths {
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(body), "./ui.js?") {
+			continue
+		}
+		r := httptest.NewRecorder()
+		handler.ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/dist/"+filepath.Base(path), nil))
+		if r.Code != http.StatusOK || !strings.Contains(r.Body.String(), "./ui.js?v="+version+`"`) {
+			t.Errorf("%s does not share main's UI module", filepath.Base(path))
+		}
+	}
 	for path, want := range map[string][]string{
-		"/dist/main.js":       {`app.net?.send({ t: "BattleDone", seq: end?.seq ?? 0 });`, "app.net.send({ t: \"CharEnter\", id });\n    app.net.send({ t: \"BattleDoneSupport\" });", "dayClock: () => {", "Math.ceil((next - hour) * SA_DAY / 1024)", "field.js?v=" + version, "fieldpanel.js?v=" + version},
+		"/dist/main.js":       {`app.net?.send({ t: "BattleDone", seq: end?.seq ?? 0 });`, "app.net.send({ t: \"CharEnter\", id });\n    app.net.send({ t: \"BattleDoneSupport\" });", "dayClock: () => {", "Math.ceil((next - hour) * SA_DAY / 1024)", "field.js?v=" + version, "fieldpanel.js?v=" + version, "ui.js?v=" + version, "assets.js?v=" + version, "renderer.js?v=" + version, "ui.drawModalLayer(drawModal)", "map.rects = this.menus.rects", "map.boxes.push("},
+		"/dist/menus.js":      {"trade.js?v=" + version, "items.js?v=" + version},
+		"/dist/items.js":      {"ui.dragImage(h.image)"},
+		"/dist/renderer.js":   {"this.dragCache = { quad:"},
+		"/dist/assets.js":     {"this.renderer.dragIcon(q)"},
+		"/dist/ui.js":         {"clipOutside(ctx, map.rects)", "drawModalLayer(draw)", "this.assets.dragIcon(q)"},
+		"/dist/trade.js":      {"const bg = ui.quads[first]"},
 		"/dist/fieldpanel.js": {"h.party(!inParty)", `"白昼", "日落", "夜晚", "日出"`, "RX + 81, 5, RX + 131, 37", "leftPanelWidth = 204"},
 		"/dist/field.js":      {"actor.transport = !!obj.transport", "field-upstream.js?v=" + version},
 		"/dist/battle.js": {"else this.openPetMenu(now, this.myPet())", "this.menuAt = 0; this.petMenuAt = 0", "aismart.js?v=" + version,
@@ -83,6 +108,47 @@ func testClientTransportAndDayPhase(t *testing.T, dir string) {
 		}
 	}
 }
+
+func TestClientOverlayFallsBackTogether(t *testing.T) {
+	dir := os.Getenv("STONEAGE_TEST_CLIENT")
+	if dir == "" {
+		t.Skip("set the shipped client directory")
+	}
+	files := fstest.MapFS{}
+	for _, name := range []string{"main", "items", "assets", "ui", "renderer", "trade", "screens"} {
+		path := "dist/" + name + ".js"
+		data, err := os.ReadFile(filepath.Join(dir, path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[path] = &fstest.MapFile{Data: data}
+	}
+	// A changed trade window must not leave main or items calling new UI methods.
+	files["dist/trade.js"].Data = []byte("export class TradeWindow {}")
+	h := clientFieldCompatibility(http.FileServerFS(files), files)
+	for name, want := range map[string]string{
+		"main": "\n  drawModal();", "items": "ui.image(h.image, ui.mouse.x, ui.mouse.y);",
+		"trade": "export class TradeWindow {}",
+	} {
+		r := httptest.NewRecorder()
+		h.ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/dist/"+name+".js", nil))
+		if name == "main" && !strings.Contains(r.Body.String(), "./ui.js?v=mw9rd6qz") {
+			t.Error("fallback split UI module")
+		}
+		if r.Code != http.StatusOK || !strings.Contains(r.Body.String(), want) {
+			t.Errorf("%s: missing original %q", name, want)
+		}
+	}
+	for _, name := range []string{"ui", "renderer", "assets", "screens"} {
+		path := "dist/" + name + ".js"
+		r := httptest.NewRecorder()
+		h.ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/"+path, nil))
+		if r.Code != http.StatusOK || r.Body.String() != string(files[path].Data) {
+			t.Errorf("%s: partially applied overlay", name)
+		}
+	}
+}
+
 func TestClientAssistControllerAndBattlePolicy(t *testing.T) {
 	dir := os.Getenv("STONEAGE_TEST_CLIENT")
 	if dir == "" {
@@ -100,7 +166,7 @@ func testClientAssistBattlePolicy(t *testing.T, dir string) {
 	files := os.DirFS(dir)
 	handler := clientFieldCompatibility(http.FileServerFS(files), files)
 	temporary := t.TempDir()
-	for _, name := range []string{"assist", "assist_help", "aismart", "main", "battle", "battle_recovery"} {
+	for _, name := range []string{"assist", "assist_help", "aismart", "main", "battle", "battle_recovery", "ui", "assets", "renderer", "trade", "items"} {
 		res := httptest.NewRecorder()
 		handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/dist/"+name+".js", nil))
 		if res.Code != http.StatusOK {
