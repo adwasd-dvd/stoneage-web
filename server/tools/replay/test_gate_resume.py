@@ -68,3 +68,51 @@ class GateResumeTest(unittest.TestCase):
 
     def test_candidate_failure_reaches_caller(self):
         self.check_run("candidate", ["baseline", "candidate"])
+
+
+class GateHandoffTest(unittest.TestCase):
+    def test_analysis_status_reaches_queue(self):
+        handoff = RUNNER.with_name("GATE_HANDOFF.md").read_text()
+        wait, analysis, queue = [
+            block.split("```", 1)[0] for block in handoff.split("```bash\n")[1:]
+        ]
+        for failure, status in (("a652", 17), ("routes652", 23), ("none", 0)):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                run = root / "run1"
+                tools = root / "tools"
+                tools.mkdir()
+                copies = [run / arm / "world.db" for arm in ("control", "candidate")]
+                for copy in copies:
+                    copy.parent.mkdir(parents=True)
+                    copy.touch()
+                for analyzer in ("a652", "routes652"):
+                    code = status if analyzer == failure else 0
+                    (tools / f"{analyzer}.py").write_text(
+                        f"print('{analyzer}')\nraise SystemExit({code})\n"
+                    )
+                wrapper = """
+B=$PWD
+N=1
+say() { echo "$*"; }
+cleanup() { rm -f run1/{control,candidate}/world.db; }
+trap cleanup EXIT
+true & DRV=$!
+""" + wait + "cleanup\n" + analysis + 'say "all finished"\n'
+                (root / "wrapper.sh").write_text(wrapper)
+                script = 'say() { echo "$*"; }\nrun_wrapper() { bash wrapper.sh; }\n' + queue
+                result = subprocess.run(
+                    ["bash", "-c", script], cwd=root, capture_output=True, text=True, timeout=15,
+                )
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertIn(f"wrapper finished rc={status}", result.stdout)
+                self.assertFalse(any(copy.exists() for copy in copies))
+                self.assertEqual(list(run.glob("*.part")), [])
+                if status:
+                    self.assertIn(f"{failure} failed rc={status}", result.stdout)
+                    self.assertNotIn("all finished", result.stdout)
+                    self.assertEqual(list(run.glob("*.json")), [])
+                else:
+                    self.assertIn("all finished", result.stdout)
+                    self.assertEqual((run / "a652.json").read_text(), "a652\n")
+                    self.assertEqual((run / "routes.json").read_text(), "routes652\n")

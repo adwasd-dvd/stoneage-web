@@ -37,6 +37,27 @@ wait "$DRV" || {
 }
 ```
 
+Replace the two analysis calls after cleanup with this block. The run
+directory must be fresh. Keep the panic count and completion log after
+this block. A failed analyzer may emit partial JSON, so publish neither
+report until both analyzers succeed. Keep stderr for diagnosis.
+
+```bash
+run="$B/run$N"
+for analyzer in a652 routes652; do
+    name=${analyzer/routes652/routes}
+    python3 "$B/tools/$analyzer.py" "$run" > "$run/$name.json.part" 2> "$run/$name.err" || {
+        rc=$?
+        rm -f "$run/a652.json.part" "$run/routes.json.part"
+        say "$analyzer failed rc=$rc" || true
+        exit "$rc"
+    }
+done
+for name in a652 routes; do
+    mv "$run/$name.json.part" "$run/$name.json" || exit "$?"
+done
+```
+
 ## Queue
 
 Put the existing foreground wrapper invocation, including its working
