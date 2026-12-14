@@ -80,6 +80,21 @@ func TestTenManors(t *testing.T) {
 				if i == 9 && !g.Tiles.Walkable(g.Floors[7531], 9, 17) {
 					t.Error("blocked tenth doorway")
 				}
+				giveItem(w, b, m.invitation)
+				approach(b, cb, gate)
+				w.NpcWindowReply(b, gate.id, seqNewWarpMan, BtnNo, "")
+				w.Do(func() {
+					if w.players[b].floor != lobby || !w.hasItem(w.players[b], m.invitation) {
+						t.Error("cancelled invitation")
+					}
+				})
+				approach(b, cb, gate)
+				w.NpcWindowReply(b, gate.id, seqNewWarpMan, BtnYes, "")
+				w.Do(func() {
+					if w.players[b].floor != m.home || w.hasItem(w.players[b], m.invitation) {
+						t.Error("invitation was not exchanged for admission")
+					}
+				})
 				approach(a, ca, gate)
 				msg, _ := find[*proto.NpcWindow](ca.take())
 				if msg == nil || msg.Buttons != BtnYesNo {
@@ -96,6 +111,10 @@ func TestTenManors(t *testing.T) {
 			secretary := manorNPC(t, w, m.home, "FmLetter", "")
 			if secretary.npc.Family != i+1 || !g.Tiles.Walkable(g.Floors[m.home], secretary.x, secretary.y) {
 				t.Error("wrong secretary tile")
+			}
+			approach(b, cb, secretary)
+			if !strings.Contains(fmtMsgs(cb.take()), "只有本庄园") {
+				t.Error("visitor allowed to issue letters")
 			}
 			approach(a, ca, secretary)
 			w.NpcWindowReply(a, secretary.id, 101, 0, "2")
@@ -165,5 +184,40 @@ func TestTenManors(t *testing.T) {
 				t.Error("world panic")
 			}
 		})
+	}
+}
+
+func TestManorLegacyFourRows(t *testing.T) {
+	w, db, g := setup(t)
+	a, _ := foundFamily(t, w, db, g, "旧庄主", "原族长")
+	var owner int
+	flush := func() { done := make(chan struct{}); w.fam.saves <- func() { close(done) }; <-done }
+	w.Do(func() {
+		defer w.famLock()()
+		fm, _, _ := w.fmOf(w.players[a])
+		owner = fm.ID
+		w.fam.save(fm)
+		w.fam.saveKV("manors", [4]manorState{3: {Owner: owner, Since: 1234}})
+	})
+	flush()
+	f := NewFamilies(db, w.log)
+	defer close(f.saves)
+	if len(f.manors) != 10 || f.manors[3] != (manorState{Owner: owner, Since: 1234}) {
+		t.Fatal(f.manors)
+	}
+	for _, s := range f.manors[4:] {
+		if s != (manorState{}) {
+			t.Error("non-empty new slot")
+		}
+	}
+	w.Do(func() {
+		defer w.famLock()()
+		w.claimManor(w.fam.list[owner], 9)
+	})
+	flush()
+	next := NewFamilies(db, w.log)
+	defer close(next.saves)
+	if next.manors[9].Owner != owner || next.manors[3].Owner != 0 {
+		t.Fatal(next.manors)
 	}
 }
