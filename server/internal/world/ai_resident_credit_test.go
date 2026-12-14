@@ -687,6 +687,7 @@ func checkTreatedRecruitAttack(t *testing.T, next *World, e *entity, recruitSlot
 		}
 		fight := e.fight
 		level, exp := pet.Level, pet.Exp
+		recruit := fight.b.F[fight.slot+5]
 		if fight.b.Turn == 0 {
 			fight.room.watchers = append(fight.room.watchers, &entity{client: observer})
 		}
@@ -730,7 +731,12 @@ func checkTreatedRecruitAttack(t *testing.T, next *World, e *entity, recruitSlot
 					next.tryResolve(fight.room)
 				}
 				t.Logf("recruit after %d turns: HP %d, level %d -> %d, exp %d -> %d", fight.b.Turn, pet.HP, level, pet.Level, exp, pet.Exp)
-				if e.fight != nil || next.Panics() != 0 || e.pets.Pets[recruitSlot] != pet || pet.HP <= 0 || pet.Level < level || (pet.Level == level && pet.Exp <= exp) {
+				// settlePet clamps even a defeated pet's saved HP to at least one.
+				if fight.pet != recruitSlot || fight.b.F[fight.slot+5] != recruit || !recruit.Alive() || recruit.Flown {
+					t.Fatal("expected the attacking recruit to finish the battle alive on the field")
+				}
+				if e.fight != nil || next.Panics() != 0 || e.pets.Pets[recruitSlot] != pet ||
+					pet.HP <= 0 || pet.Level < level || (pet.Level == level && pet.Exp <= exp) {
 					t.Fatal("expected the recruit to survive and gain experience in the commanded battle")
 				}
 				return
