@@ -468,3 +468,41 @@ func TestResidentRescueSendsThePetThatHoldsTheRoomArea(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentPetSwapDeclineSummary(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, _, _, slot, spare, _, reserve := petSwapFitResident(t, w)
+		w.EnableResidentPetSwap()
+		st := w.assistPetSwap(e)
+		if st == nil {
+			t.Fatal("swap disabled")
+		}
+		for i := range e.pets.Pets {
+			if i != slot {
+				e.pets.Pets[i] = nil
+			}
+		}
+		check := func(want string) {
+			t.Helper()
+			var blocks petSwapBlocks
+			if s := w.petSwapCandidate(e, st, &blocks); s != -1 || blocks.summary() != want {
+				t.Fatalf("candidate %d, got %q want %q", s, blocks.summary(), want)
+			}
+		}
+		check("没有其他宠物")
+		e.pets.Pets[spare] = reserve
+		setSwapPet(w, reserve, 6, 50)
+		check("不适合此区1只")
+		setSwapPet(w, reserve, 60, 1_000_000)
+		reserve.HP = 1
+		check("体力不足1只")
+		reserve.HP = 0
+		check("已倒下1只")
+		reserve.Guard = true
+		check("状态或用途受限1只")
+		if got := (petSwapBlocks{"已倒下", "骑乘中", "已倒下"}).summary(); got != "已倒下2只、骑乘中1只" {
+			t.Fatal(got)
+		}
+	})
+}
