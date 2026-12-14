@@ -8,6 +8,12 @@ import (
 )
 
 func TestCaptureStorageTrip(t *testing.T) {
+	for _, scenario := range []string{"resume", "swapped", "pool-full", "timeout"} {
+		t.Run(scenario, func(t *testing.T) { testCaptureStorageTrip(t, scenario) })
+	}
+}
+
+func testCaptureStorageTrip(t *testing.T, scenario string) {
 	w, _, g := setup(t)
 	w.Do(func() {
 		e, now, p := ledgerResident(t, w, "on")
@@ -61,6 +67,23 @@ func TestCaptureStorageTrip(t *testing.T) {
 			pets.Pets[4] = nil
 			probe.pets = &pets
 			t.Errorf("no trip: %v %v", w.arrivalDeparture(&probe, p), w.scriptShortfalls(&probe, p))
+			return
+		}
+		if scenario != "resume" {
+			switch scenario {
+			case "swapped":
+				replacement := *pet
+				e.pets.Pets[4] = &replacement
+			case "pool-full":
+				e.pets.Pool = make([]*Pet, poolLimit(e))
+			case "timeout":
+				*now = now.Add(3 * time.Minute)
+			}
+			before := len(e.pets.Pool)
+			if w.stepCaptureStorage(e) || r.captureStorage != nil || r.script != nil || e.pets.free() >= 0 ||
+				len(e.pets.Pool) != before || e.char.Gold != 100000 {
+				t.Error("stale trip must not pay, deposit or depart")
+			}
 			return
 		}
 		for i := 0; i < 110 && r.captureStorage != nil; i++ {
