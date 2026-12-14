@@ -474,6 +474,10 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		} else if !goal.reached(e.x, e.y) {
 			w.walkPlayerAssistRoute(e, task, route, goal)
 		} else {
+			if d.program != nil && !w.script2GateReady(e, npc, step, d.program.Requirements().Gates) {
+				w.pausePlayerAssistTaskFor(e, assistReasonNPC, "免费通关条件或入口已变化，请核对后再继续")
+				return
+			}
 			w.usePlayerTrainingGate(e, task, npc, step.To)
 		}
 	case activities.RouteWarp:

@@ -561,6 +561,21 @@ func TestScript2PilotOpensWalkOnlyProgramsToThePanel(t *testing.T) {
 		for _, p := range programs {
 			byID[p.ID] = p
 		}
+		// NPC steps may open only if they were compiled to verified free
+		// gates. Other NPC dialogues remain closed to the player panel.
+		hasFreeGate := func(p *activities.Script) bool {
+			d, ok := w.importedAssistRoutes[p.ID]
+			if !ok {
+				return false
+			}
+			return slices.ContainsFunc(d.script.Steps, func(step activities.NativeRouteStep) bool {
+				if step.Action != activities.RouteGate {
+					return false
+				}
+				_, _, ok := w.script2GateNPC(step, p.Requirements().Gates)
+				return ok
+			})
+		}
 		opened, composites := 0, 0
 		for _, p := range programs {
 			_, ok := w.importedAssistRoutes[p.ID]
@@ -576,8 +591,8 @@ func TestScript2PilotOpensWalkOnlyProgramsToThePanel(t *testing.T) {
 				t.Fatal(err)
 			}
 			hasNPC := slices.ContainsFunc(code, func(line []string) bool { return stepIsNPC(line) })
-			if ok == hasNPC {
-				t.Errorf("%s: a composite opens to the panel exactly when none of its segments talks to an NPC", p.ID)
+			if ok != (!hasNPC || hasFreeGate(p)) {
+				t.Errorf("%s: unexpected panel access for a composite", p.ID)
 			}
 			if code[len(code)-1][0] != "end" || slices.ContainsFunc(code[:len(code)-1], func(line []string) bool { return line[0] == "end" }) {
 				t.Errorf("%s: segments' own ends must fold into one final end", p.ID)
@@ -585,8 +600,8 @@ func TestScript2PilotOpensWalkOnlyProgramsToThePanel(t *testing.T) {
 			for _, id := range p.Segments {
 				if seg := byID[id]; seg == nil || seg.Contract == nil || seg.Category != activities.SegmentCategory {
 					t.Errorf("%s: segment %s without a contract", p.ID, id)
-				} else if _, open := w.importedAssistRoutes[id]; open == slices.ContainsFunc(seg.Code, stepIsNPC) {
-					t.Errorf("%s: a walking segment opens to the panel, a talking one does not", id)
+				} else if _, open := w.importedAssistRoutes[id]; open != (!slices.ContainsFunc(seg.Code, stepIsNPC) || hasFreeGate(seg)) {
+					t.Errorf("%s: unexpected panel access for segment", id)
 				}
 			}
 		}
