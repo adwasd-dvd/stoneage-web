@@ -424,6 +424,14 @@ export class FieldAssist {
     this.catalogSelect.onkeydown = (event) => {
       if (event.key === "Enter") event.preventDefault();
     };
+    const chain = element("div", "", picker, { class: "sa-assist-checks" });
+    this.planFirst = element("button", "设为第一段", chain, { type: "button" });
+    this.planNext = element("button", "预览连做", chain, { type: "button" });
+    this.planClear = element("button", "清除连做", chain, { type: "button" });
+    this.planText = element("div", "", picker, { role: "status", class: "sa-assist-catalog-details" });
+    this.planFirst.onclick = () => this.setFirstPart(this.catalogID);
+    this.planClear.onclick = () => this.setFirstPart("");
+    this.planNext.onclick = () => this.sendPlan();
     this.manualRoute = element("button", "地图选点路线", route, { type: "button", "aria-pressed": "false" });
     this.manualRoute.onclick = () => this.selectCatalogScript("");
     this.catalogDetails = element("div", "", route, { class: "sa-assist-catalog-details" });
@@ -771,8 +779,63 @@ export class FieldAssist {
     return command;
   }
 
+  setFirstPart(id) {
+    this.firstPart = id;
+    this.pendingParts = this.planPreview = null;
+    this.planNote = "";
+    this.renderPlan();
+  }
+
+  renderPlan() {
+    if (!this.planText) return;
+    const first = this.catalog.find((entry) => entry.id === this.firstPart);
+    const second = this.catalog.find((entry) => entry.id === this.catalogSelect.value);
+    this.planFirst.disabled = !second || second === first;
+    this.planNext.hidden = this.planClear.hidden = !first;
+    this.planNext.disabled = !second || second === first || !!this.pendingParts;
+    this.planNext.textContent = this.planPreview ? "确认连做" : "预览连做";
+    const part = (entry) => this.catalog.some((other) => other !== entry && other.title === entry.title)
+      ? entry.title + " (" + entry.id + ")" : entry.title;
+    this.planText.textContent = first ? [
+      "第一段：" + part(first),
+      second && second !== first ? "第二段：" + part(second) : "请再选择一段脚本",
+      this.planNote,
+    ].filter(Boolean).join(" · ") : this.planNote;
+  }
+
+  sendPlan() {
+    const second = this.catalogSelect.value;
+    if (this.run || this.serverTask || this.pendingParts || !this.firstPart ||
+        !second || second !== this.catalogID || second === this.firstPart) return;
+    const parts = [this.firstPart, second];
+    const planId = this.planPreview;
+    this.pendingParts = parts;
+    this.planPreview = null;
+    this.planNote = planId ? "正在确认…" : "正在预览…";
+    this.renderPlan();
+    this.host.planScripts({ parts, action: planId ? "confirm" : "preview", ...(planId ? { planId } : {}) });
+  }
+
+  reportPlan({ parts, gap, preview, started }) {
+    if (!this.pendingParts || parts?.length !== 2 ||
+        !this.pendingParts.every((id, i) => id === parts[i])) return;
+    this.pendingParts = null;
+    if (started) {
+      this.setFirstPart("");
+      return;
+    }
+    const reason = gap || preview?.reason || preview?.missing?.join("、") ||
+      (preview?.goldBudget > 0 ? "暂不支持付费连做" : "");
+    this.planPreview = !reason && preview?.id;
+    this.planNote = [reason, ...(preview?.needs ?? []), ...(preview?.consumes ?? []),
+      ...(preview?.chain ?? []).map((step) => step.route),
+      this.planPreview ? "石币费用为零，确认后按顺序执行" : ""].filter(Boolean).join(" · ");
+    this.renderPlan();
+  }
+
   setCatalog(entries) {
     this.catalog = entries;
+    if (this.firstPart && !entries.some((entry) => entry.id === this.firstPart)) this.setFirstPart("");
     if (this.catalogID === undefined && entries.length) {
       this.catalogID = entries.find((entry) => !entry.reason)?.id ?? null;
     } else if (this.catalogID && !entries.some((entry) => entry.id === this.catalogID)) {
@@ -824,6 +887,7 @@ export class FieldAssist {
   }
 
   describeCatalog() {
+    this.setFirstPart(this.catalogID === "" ? "" : this.firstPart);
     const chosen = this.catalog.find((entry) => entry.id === this.catalogID);
     this.manualRoute.setAttribute("aria-pressed", String(this.catalogID === ""));
     this.catalogDetails.replaceChildren();
