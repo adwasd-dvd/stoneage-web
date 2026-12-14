@@ -2,6 +2,7 @@ package world
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -21,6 +22,11 @@ import (
 
 func trainingCampaignTestWorld(t *testing.T) (*World, store.Store, *data.Game) {
 	t.Helper()
+	return trainingCampaignTestWorldAt(t, filepath.Join(t.TempDir(), "training.db"))
+}
+
+func trainingCampaignTestWorldAt(t *testing.T, path string) (*World, store.Store, *data.Game) {
+	t.Helper()
 	base, pack := os.Getenv("STONEAGE_TEST_DATA"), os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
 	if base == "" || pack == "" {
 		t.Skip("set original and fishing area data directories")
@@ -32,7 +38,7 @@ func trainingCampaignTestWorld(t *testing.T) (*World, store.Store, *data.Game) {
 	if err := game.ApplyFishingArea(pack); err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "training.db"))
+	db, err := store.OpenSQLite(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -786,6 +792,11 @@ func TestTrainingCampaignPausesAfterNativeDefeat(t *testing.T) {
 func withTrainingRide(t *testing.T, check func(*World, *entity, func() int)) {
 	t.Helper()
 	w, _, _ := trainingCampaignTestWorld(t)
+	withTrainingRideWorld(t, w, check)
+}
+
+func withTrainingRideWorld(t *testing.T, w *World, check func(*World, *entity, func() int)) {
+	t.Helper()
 	w.Do(func() {
 		w.rnd = rand.New(rand.NewPCG(681, 2))
 		w.RecordAIHistory = true
@@ -1121,7 +1132,14 @@ func TestResidentTrainingRideClinicReturn(t *testing.T) {
 // A retry of the same save and a second event in the same second have
 // different meanings. Inject the latter without simulating a second trip.
 func TestResidentTrainingRideHistoryRetry(t *testing.T) {
-	withTrainingRide(t, func(w *World, e *entity, ride func() int) {
+	path := filepath.Join(t.TempDir(), "training.db")
+	w, _, _ := trainingCampaignTestWorldAt(t, path)
+	archive, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Close()
+	withTrainingRideWorld(t, w, func(w *World, e *entity, ride func() int) {
 		if floor := ride(); floor != 60049 {
 			t.Errorf("unexpected landing floor %d", floor)
 			return
@@ -1143,9 +1161,8 @@ func TestResidentTrainingRideHistoryRetry(t *testing.T) {
 			t.Errorf("landing sequences %v", first)
 			return
 		}
-		checkSave := func(want []int) {
+		checkSaved := func(want []int) {
 			t.Helper()
-			w.saveAIActor(e)
 			if !w.Flush(5 * time.Second) {
 				t.Error("resident save timed out")
 				return
@@ -1163,15 +1180,47 @@ func TestResidentTrainingRideHistoryRetry(t *testing.T) {
 			if got := sequences(saved.History); !slices.Equal(got, want) {
 				t.Errorf("saved landing sequences %v, want %v", got, want)
 			}
+			var events string
+			err = archive.QueryRowContext(t.Context(), `SELECT json_group_array(json(event) ORDER BY seq)
+				FROM ai_resident_history WHERE profile = ?`, p.key).Scan(&events)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			var history []aiActorMilestone
+			if err := json.Unmarshal([]byte(events), &history); err != nil {
+				t.Error(err)
+				return
+			}
+			if got := sequences(history); !slices.Equal(got, want) {
+				t.Errorf("archived landing sequences %v, want %v", got, want)
+			}
 		}
-		checkSave(first)
-		checkSave(first)
+		w.saveAIActor(e)
+		checkSaved(first)
+		w.saveAIActor(e)
+		checkSaved(first)
+
+		// Hold the single writer so no queued job can drain between saves.
+		ready, release := make(chan struct{}), make(chan struct{})
+		w.saves <- func() { close(ready); <-release }
+		<-ready
+		w.saveAIActor(e)
+		w.saveAIActor(e)
+		if got := len(w.saves); got != 1 {
+			t.Errorf("pending jobs for repeated landing = %d, want 1", got)
+		}
 		w.recordAIProfile(p, "赶路", text)
+		w.saveAIActor(e)
+		if got := len(w.saves); got != 2 {
+			t.Errorf("pending jobs after distinct event = %d, want 2", got)
+		}
+		close(release)
 		both := sequences(p.history)
 		if len(both) != 2 || both[0] != first[0] || both[1] <= first[0] {
 			t.Errorf("same-second event sequences %v", both)
 			return
 		}
-		checkSave(both)
+		checkSaved(both)
 	})
 }
