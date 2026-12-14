@@ -24,7 +24,7 @@ def monitor_pair(procs, fakes, log):
         try:
             operation(*args, **kwargs)
             return True
-        except Exception as exc:
+        except (Exception, KeyboardInterrupt) as exc:
             failures.append(f"{name}: {exc!r}")
             return False
 

@@ -73,3 +73,20 @@ class MonitorPairTest(unittest.TestCase):
         first.kill.assert_called_once()
         self.assertEqual(first.wait.call_count, 2)
         self.assert_reaped()
+
+    def test_interrupt_during_cleanup(self):
+        self.servers["a"].wait.side_effect = KeyboardInterrupt()
+        with self.assertRaisesRegex(SystemExit, "a: KeyboardInterrupt"):
+            with self.monitor:
+                pass
+        self.assert_reaped()
+
+    def test_second_interrupt_preserves_monitor_error(self):
+        self.servers["a"].poll.side_effect = KeyboardInterrupt()
+        original = SystemExit(17)
+        with self.assertRaises(SystemExit) as caught:
+            with self.monitor:
+                raise original
+        self.assertIs(caught.exception, original)
+        self.assertIn("a: KeyboardInterrupt", original.__notes__[0])
+        self.assert_reaped()

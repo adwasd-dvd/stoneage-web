@@ -81,6 +81,8 @@ with monitor_pair(procs, fakes, log):
 ```
 
 Cleanup attempts each server and model helper even after an operation fails.
+This includes KeyboardInterrupt raised inside a cleanup operation. Interrupts
+between operations can still abort cleanup.
 Each wait is bounded to 90 seconds, including after a kill attempt. Check for
 surviving processes if cleanup fails. A monitoring exception remains primary
 and carries cleanup failures as an exception note. Only a
