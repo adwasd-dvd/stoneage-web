@@ -13,8 +13,9 @@ import (
 // destination from a translated title, or repeat a hunt after a reconnect.
 type arrivalJob struct {
 	arrivalTarget
-	before, beforeSecond     int
-	received, receivedSecond bool
+	before, beforeSecond int
+	need, received       int
+	receivedSecond       bool
 }
 
 func arrivalFor(p *activities.Script) (arrivalTarget, bool) {
@@ -45,10 +46,7 @@ func (w *World) beginArrival(e *entity, run *residentScriptRun) bool {
 		return true
 	}
 	if t.item != 0 {
-		j.before = w.countItem(e, t.item)
-		if t.secondItem != 0 {
-			j.beforeSecond = w.countItem(e, t.secondItem)
-		}
+		w.setArrivalMaterials(e, run)
 	}
 	area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
 	if area == nil || area.ProbMax <= 0 || !w.arrivalLoadout(e, run) {
@@ -62,6 +60,33 @@ func (w *World) beginArrival(e *entity, run *residentScriptRun) bool {
 	run.expires = w.now().Add(4 * time.Minute)
 	w.recordAIProfile(e.aiActor, "到站采猎", run.script.Title+" · "+j.goal(w))
 	return w.stepArrival(e, run)
+}
+
+// A ledger outing fills one exact shortage, even at a site with two
+// products. Independent trips still collect one of each listed material.
+func (w *World) setArrivalMaterials(e *entity, run *residentScriptRun) {
+	j := run.arrival
+	j.need = 1
+	ledger := e.aiActor.resident.workLedger
+	if w.residentLedgerMode() == residentLedgerOn && ledger != nil && !ledger.fromPreviousLife(e) {
+		for i := range ledger.Blocked {
+			b := &ledger.Blocked[i]
+			id := b.NeedItem.ID
+			if b.Reason != residentBlockItem || !b.filling(w.now()) || b.Filler.Bid.Script != run.entryID ||
+				id <= 0 || (id != j.item && id != j.secondItem) {
+				continue
+			}
+			missing := b.NeedCount - w.countItem(e, id)
+			if missing > 0 {
+				j.item, j.secondItem, j.need = id, 0, missing
+				break
+			}
+		}
+	}
+	j.before = w.countItem(e, j.item)
+	if j.secondItem != 0 {
+		j.beforeSecond = w.countItem(e, j.secondItem)
+	}
 }
 
 // Prefer the current pet, then an eligible reserve. If the pet alone
@@ -98,7 +123,7 @@ func (j *arrivalJob) goal(w *World) string {
 		}
 		return fmt.Sprint(id)
 	}
-	goal := "收集 " + name(j.item) + " ×1"
+	goal := fmt.Sprintf("收集 %s ×%d", name(j.item), max(1, j.need))
 	if j.secondItem != 0 {
 		goal += "、" + name(j.secondItem) + " ×1"
 	}
@@ -120,7 +145,7 @@ func (w *World) arrivalDrop(e *entity, area *data.EncountArea, id int) {
 		return
 	}
 	if id == j.item {
-		j.received = true
+		j.received++
 	}
 	if id == j.secondItem {
 		j.receivedSecond = true
@@ -131,7 +156,8 @@ func (j *arrivalJob) done(w *World, e *entity, run *residentScriptRun) bool {
 	if j.pet != "" {
 		return run.huntCaught
 	}
-	return j.received && w.countItem(e, j.item) > j.before &&
+	need := max(1, j.need)
+	return j.received >= need && w.countItem(e, j.item)-j.before >= need &&
 		(j.secondItem == 0 || j.receivedSecond && w.countItem(e, j.secondItem) > j.beforeSecond)
 }
 

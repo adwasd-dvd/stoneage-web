@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/data"
 )
 
 // Exercise the actual gap selection, loot credit, return point, village
@@ -37,6 +38,11 @@ func TestArrivalGapReturn(t *testing.T) {
 				r := e.aiActor.resident
 				target := arrivalTargets[tc.id]
 				parent := &activities.Script{ID: "make", Title: "制作", Floor: village, Anchor: activities.Point{90, 95}, RequiredItems: []int{target.item}, Code: [][]string{{"delay", "5000"}, {"end"}}}
+				if tc.home == 0 {
+					// One in stock, two more needed before the parent can run.
+					parent.Contract = &activities.ScriptContract{Requires: activities.ContractRequires{Items: []activities.ContractItem{{ID: target.item, Count: 3}}}}
+					w.giveDrops(e, []int{target.item}, nil)
+				}
 				trip := &activities.Script{ID: tc.id, Title: "采集", Category: "素材", Floor: village, Anchor: parent.Anchor, Code: [][]string{{"delay", "5000"}, {"end"}}}
 				w.aiActors.scripts = map[string]*activities.Script{parent.ID: parent, trip.ID: trip}
 				w.aiActors.scriptStarts = map[int][]residentScriptEntry{village: {{program: parent, anchor: parent.Anchor, trial: true}, {program: trip, anchor: trip.Anchor, trial: true}}}
@@ -55,8 +61,18 @@ func TestArrivalGapReturn(t *testing.T) {
 				run := r.script
 				w.placeOnFloor(e, target.floor, target.x, target.y, e.dir)
 				run.observedFloor = e.floor
-				run.arrival = &arrivalJob{arrivalTarget: target}
-				run.patrolEncounter = w.game.Battle.AreaAt(e.floor, e.x, e.y)
+				w.aiActors.adaptiveTraining = true
+				if !w.beginArrival(e, run) || r.script != run || run.patrolEncounter == nil {
+					t.Error("failed to start gathering")
+					return
+				}
+				if tc.home == 0 {
+					w.giveDrops(e, []int{target.item}, run.patrolEncounter)
+					if run.arrival.done(w, e, run) {
+						t.Error("completed after one of two missing drops")
+						return
+					}
+				}
 				w.giveDrops(e, []int{target.item}, run.patrolEncounter)
 				w.observeResidentWorkLedger(e)
 				if r.workLedger.Resume != nil {
@@ -123,5 +139,58 @@ func TestArrivalGapReturn(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestArrivalSecondMaterialGap(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, p := ledgerResident(t, w, "on")
+		e.inv = &inventory{}
+		w.observeResidentWorkLedger(e)
+		w.startResidentScript(e, p)
+		r := e.aiActor.resident
+		run := r.script
+		area := &data.EncountArea{Index: 17, Floor: e.floor}
+		run.patrolEncounter = area
+		target := arrivalTarget{floor: e.floor, x: e.x, y: e.y, item: 2469, secondItem: 2470}
+		w.giveDrops(e, []int{2470}, nil)
+		b := residentWorkBlock{Reason: residentBlockItem, NeedItem: activities.ContractItem{ID: 2470}, NeedCount: 3,
+			Filler: &residentWorkFiller{Bid: residentBid{Goal: "script", Script: run.entryID}, Until: now.Add(time.Minute)}}
+		r.workLedger.Blocked = []residentWorkBlock{b}
+		run.arrival = &arrivalJob{arrivalTarget: target}
+		w.setArrivalMaterials(e, run)
+		j := run.arrival
+		if j.item != 2470 || j.secondItem != 0 || j.need != 2 {
+			t.Errorf("wrong target %+v", j)
+			return
+		}
+		w.giveDrops(e, []int{2470}, area)
+		w.giveDrops(e, []int{2470}, nil)
+		if j.done(w, e, run) {
+			t.Error("unrelated acquisition credited as a second drop")
+		}
+		w.giveDrops(e, []int{2470}, area)
+		if !j.done(w, e, run) || w.countItem(e, 2469) != 0 {
+			t.Error("unneeded companion material still required")
+		}
+		for _, reason := range []string{"expired", "other script"} {
+			run.arrival = &arrivalJob{arrivalTarget: target}
+			b.NeedCount = 6
+			if reason == "expired" {
+				b.Filler.Until = *now
+			} else {
+				b.Filler.Until = now.Add(time.Minute)
+				b.Filler.Bid.Script = "other"
+			}
+			r.workLedger.Blocked[0] = b
+			w.setArrivalMaterials(e, run)
+			if run.arrival.item != 2469 || run.arrival.secondItem != 2470 || run.arrival.need != 1 {
+				t.Error(reason, "overrode ordinary collection")
+			}
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
 	}
 }
