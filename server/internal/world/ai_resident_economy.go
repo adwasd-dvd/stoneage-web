@@ -19,8 +19,12 @@ func (w *World) residentCashReserve(e *entity) int {
 	return max(60, 2*cost)
 }
 
+func (w *World) residentProtectedGold(e *entity) int {
+	return w.residentCashReserve(e) + e.aiActor.resident.credit.Principal
+}
+
 func (w *World) residentDiscretionaryGold(e *entity) int {
-	return max(0, e.char.Gold-w.residentCashReserve(e)-e.aiActor.resident.credit.Principal)
+	return max(0, e.char.Gold-w.residentProtectedGold(e))
 }
 
 // Keep a working supply and sell what the market accepts before dropping
