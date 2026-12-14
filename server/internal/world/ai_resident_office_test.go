@@ -3,6 +3,7 @@ package world
 import (
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -131,7 +132,7 @@ func TestResidentChoosesOfficeWalk(t *testing.T) {
 		t.Skip("requires the generated catalog with the verified office walk")
 	}
 
-	for _, mode := range []string{"ready", "missing", "unaccepted"} {
+	for _, mode := range []string{"single", "group", "lost-ticket", "wrong-ticket", "no-ticket", "microphone", "missing", "unaccepted"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, g := setup(t)
 			w.Do(func() {
@@ -162,17 +163,53 @@ func TestResidentChoosesOfficeWalk(t *testing.T) {
 				if mode != "missing" {
 					e.inv[data.EquipSlots] = w.newItem(g.Items[20214])
 				}
+				if mode != "no-ticket" {
+					from, to := 2000, 2000
+					if mode == "group" {
+						from = 1000
+					}
+					if mode == "wrong-ticket" {
+						to = 1000
+					}
+					offer := w.playerFeatherOfferAt(e, from, to)
+					if offer.shop == nil {
+						t.Error("no return feather sold")
+						return
+					}
+					if mode == "single" && offer.good.def.ID != 13062 || mode == "group" && offer.good.def.ID != 13042 {
+						t.Errorf("unexpected merchant ticket %d", offer.good.def.ID)
+					}
+					e.inv[data.EquipSlots+1] = w.newItem(offer.good.def)
+				}
+				if mode == "microphone" {
+					e.inv[data.EquipSlots+2] = w.newItem(g.Items[2609])
+				}
 				p := w.aiActors.scripts[officeWalkID]
 				if p == nil {
 					t.Error("no program")
 					return
+				}
+				if mode == "no-ticket" {
+					player := *e
+					player.aiActor = nil
+					entry := w.playerTrainingEntry(&player, w.importedAssistRoutes[p.ID])
+					if entry.Reason != "" || !strings.Contains(entry.Purpose, "返程建议") {
+						t.Errorf("expected optional return advice, reason=%q purpose=%q", entry.Reason, entry.Purpose)
+					}
 				}
 				w.chooseResidentIntent(e)
 				r := e.aiActor.resident
 				b := residentSelectedBid(r.intent)
 				offer, score := w.residentScriptOffer(e, w.residentDecisionState(e))
 				t.Logf("offer=%t score=%.2f chosen=%s office=%t shortfalls=%d", offer == p, score, b.Goal, b.Script == p.ID, len(w.scriptShortfalls(e, p)))
-				if mode != "ready" {
+				if mode == "lost-ticket" {
+					e.inv[data.EquipSlots+1] = nil
+					if b.Script != p.ID || w.runResidentScoredAction(e, b) || r.sharedAssist != nil || e.floor != 7407 {
+						t.Error("stale decision started without ticket")
+					}
+					return
+				}
+				if mode != "group" && mode != "single" {
 					if b.Script == p.ID || offer == p {
 						t.Error("offered before ready")
 					}
@@ -203,6 +240,9 @@ func TestResidentChoosesOfficeWalk(t *testing.T) {
 				t.Logf("next=%s %s", next.Goal, next.Quest)
 				if next.Quest != "lumberjack-office" || !w.runResidentScoredAction(e, next) || e.fight == nil {
 					t.Error("missing native battle")
+				}
+				if _, ticket := w.playerHeldFeather(e, 2000); ticket == nil {
+					t.Error("return ticket spent on approach")
 				}
 				if e.floor != 7024 || e.x != 16 || e.y != 4 || !w.hasItem(e, 20214) {
 					t.Error("did not arrive")

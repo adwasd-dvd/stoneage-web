@@ -99,10 +99,25 @@ func verifiedVillageWalk(p *activities.Script, route *activities.NativeRoute) bo
 	return ok && p.Category == "交通" && p.StartFeather == 0 && p.Floor > 0 && route.Destination.Floor != p.Floor && !p.Composite() && residentTrialInstructions(p, true) && fmt.Sprintf("%x", experienceSourceVersion(p)) == digest
 }
 
+// Only the autonomous office objective promises a return. A player can
+// still ask for the outbound walk alone and decide how to get back.
+func (w *World) officeReturnGap(e *entity) string {
+	if w.questFeatherWouldDiscardItems(e) {
+		return "羽毛飞行会清除任务麦克风，请先处理麦克风或自行返村。"
+	}
+	if residentHasFreight(e) {
+		return "携带货物时不能用羽毛返村，请先交货。"
+	}
+	if _, it := w.playerHeldFeather(e, fishingVillage); it == nil {
+		return "返程建议带 1 张渔村羽毛（单人或全体均可），可在渔村或其他三大村提前购买。"
+	}
+	return ""
+}
+
 func (w *World) canStartVillageWalk(e *entity, p *activities.Script) bool {
 	if p.ID == officeWalkID {
 		d := w.importedAssistRoutes[p.ID]
-		return d.program == p && d.verifiedWalk && e.floor == p.Floor && e.party == nil && !e.eventDone(115) && !w.hasItem(e, 20198) && len(w.scriptShortfalls(e, p)) == 0
+		return d.program == p && d.verifiedWalk && e.floor == p.Floor && e.party == nil && !e.eventDone(115) && !w.hasItem(e, 20198) && w.officeReturnGap(e) == "" && len(w.scriptShortfalls(e, p)) == 0
 	}
 	if p.Category != "交通" || p.Floor != e.floor {
 		return false
