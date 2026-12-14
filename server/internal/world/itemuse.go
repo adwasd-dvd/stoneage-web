@@ -500,24 +500,25 @@ func (a addExp) boost(exp int) int {
 }
 
 // useAddExp 是 ITEM_Addexp（_FIX_ADD_EXP）：只能对自己或自己的宠物；同样的百分比时把剩下的时间加上去。
-// 原版宠物身上的这两个值不起作用（_PET_ADD_EXP 没开，宠物用主人的），这里对宠物用只说话、用掉。
+// _PET_ADD_EXP 未开时宠物仍累计道具时间和检查上限，但不计时、不从存档恢复，也不增加经验。
 func (w *World) useAddExp(e *entity, slot int, def *data.ItemDef, pet *Pet) bool {
 	power, minutes := argNum(def.Argument, "增", 0), argNum(def.Argument, "分", -1)
 	if minutes < 0 {
 		return false
 	}
-	name := e.char.Name
+	name, effect := e.char.Name, &e.addExp
 	if pet != nil {
-		name = pet.displayName()
-	} else {
-		if power == e.addExp.power {
-			minutes += e.addExp.secs / 60
-		}
-		if minutes >= 172800 {
-			w.sysMsg(e, "智慧之果累计时间及效果已达上限。", colorYellow)
-			return false
-		}
-		e.addExp = addExp{power, minutes * 60}
+		name, effect = pet.displayName(), &pet.fruitEffect
+	}
+	if power == effect.power {
+		minutes += effect.secs / 60
+	}
+	if minutes >= 172800 {
+		w.sysMsg(e, "智慧之果累计时间及效果已达上限。", colorYellow)
+		return false
+	}
+	*effect = addExp{power, minutes * 60}
+	if pet == nil {
 		e.char.AddExp = e.addExp.String()
 	}
 	w.useUp(e, slot)

@@ -105,7 +105,7 @@ func (b *Battle) useItem(f *Fighter, c Command, ev *[]Event) {
 	case "ITEM_Addexp":
 		// Only the owner or their own fielded pet. The server resolves battle
 		// slots to fighters, never to global character indices.
-		if c.Target != f.Slot && (c.Target != f.Slot+5 || c.Target >= Slots || b.F[c.Target] == nil || b.F[c.Target].Escaped) {
+		if c.Target != f.Slot && (c.Target != f.Slot+5 || c.Target >= Slots || b.F[c.Target] == nil || b.F[c.Target].Escaped || b.F[c.Target].Flown) {
 			none()
 			if b.Notice != nil {
 				b.Notice(f.Slot, "只能为自己或自己的宠物使用！")

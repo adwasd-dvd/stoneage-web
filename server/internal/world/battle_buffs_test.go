@@ -69,7 +69,18 @@ func TestBattleItemBuffs(t *testing.T) {
 	use(fruit, 0, false, "已达上限")
 	w.Do(func() { w.players[id].addExp = addExp{} })
 	use(fruit, battle.EnemySlot(0), false, "只能为自己或自己的宠物使用")
+	w.Do(func() {
+		w.players[id].pets.Pets[ps].fruitEffect = addExp{argNum(fruit.Argument, "增", 0), 172800*60 - 60}
+	})
+	use(fruit, 5, false, "已达上限")
+	w.Do(func() { w.players[id].pets.Pets[ps].fruitEffect = addExp{} })
 	use(fruit, 5, true, "学习经验的能力提升")
+	use(fruit, 5, true, "学习经验的能力提升")
+	w.Do(func() {
+		if w.players[id].pets.Pets[ps].fruitEffect.secs != 120*argNum(fruit.Argument, "分", 0) {
+			t.Error("pet duration did not accumulate")
+		}
+	})
 	w.Do(func() {
 		if w.players[id].addExp.secs != 0 {
 			t.Error("pet fruit granted owner XP")
@@ -118,7 +129,7 @@ func TestBattleItemBuffs(t *testing.T) {
 	w.Enter(saved, cl)
 	w.Do(func() {
 		e := w.players[id]
-		if e.addExp != want || e.water != 0 || e.inv[slot] == nil {
+		if e.addExp != want || e.water != 0 || e.inv[slot] == nil || e.pets.Pets[ps].fruitEffect.secs != 0 {
 			t.Error("wrong buff or inventory after reconnect")
 		}
 	})

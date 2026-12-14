@@ -27,6 +27,8 @@ const (
 
 // Pet 是宠物栏里的一只宠物。Vital/Str/Tgh/Dex 是原版内部值（不像角色的点数，宠物的是成长次数 × 成长率，不一定是 100 的倍数）。
 type Pet struct {
+	fruitEffect addExp // Session-only. _PET_ADD_EXP is disabled, so this never boosts XP.
+
 	CommissionID int64  `json:"commissionId,omitempty"`
 	TempNo       int    `json:"temp"`  // CHAR_PETID：敌人模板编号
 	EnemyID      int    `json:"enemy"` // CHAR_PETENEMYID
