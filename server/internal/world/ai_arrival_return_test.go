@@ -80,6 +80,22 @@ func TestArrivalGapReturn(t *testing.T) {
 					return
 				}
 				e.char.Hometown = tc.home
+				h := w.elderPos(e)
+				doors := w.warpTiles(h.Floor, village)
+				if len(doors) != 2 {
+					t.Errorf("expected two public exits, got %d", len(doors))
+					return
+				}
+				for i, door := range doors {
+					w.addToFloor(&entity{id: -900 - i, kind: "wall", floor: h.Floor, x: door.x, y: door.y})
+				}
+				if w.returnFromMaterialTrip(e, parent) || !target.at(e) {
+					t.Error("returned with both doors blocked")
+					return
+				}
+				delete(w.floors[h.Floor], -901)
+				// Leave the first door occupied. Both the preflight and the actual
+				// walk out of the house must select the remaining door.
 				for range 120 {
 					now = now.Add(time.Second)
 					e.stepTokens = StepBurst

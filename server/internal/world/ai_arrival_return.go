@@ -42,7 +42,10 @@ func (w *World) returnFromMaterialTrip(e *entity, p *activities.Script) bool {
 				continue
 			}
 			if e.floor == h.Floor {
-				return w.walkPublicResidentExitWithin(e, door, "带材料返回 · "+p.Title, 50)
+				if w.walkPublicResidentExitWithin(e, door, "带材料返回 · "+p.Title, 50) {
+					return true
+				}
+				continue
 			}
 			probe.floor, probe.x, probe.y = h.Floor, h.X, h.Y
 			if !door.reached(h.X, h.Y) && len(w.searchAIResidentPath(&probe, h.X, h.Y, door, 50)) == 0 {
