@@ -158,6 +158,7 @@ type aiResident struct {
 	nextActivityReview                           time.Time
 	script                                       *residentScriptRun
 	scriptCheckpoint                             *scriptCheckpoint // a paused script to continue (#657)
+	captureStorage                               *captureStorageTrip
 	sharedAssist                                 *residentSharedAssist
 	nextScriptHelp                               time.Time
 	sharedAssistHandback                         residentSharedAssistHandback
@@ -331,7 +332,7 @@ func (w *World) stepAIResident(e *entity) {
 			}
 		}()
 	}
-	if w.prepareAIResident(e) {
+	if w.stepCaptureStorage(e) || w.prepareAIResident(e) {
 		return
 	}
 	if w.residentRecruitments[e] != nil || w.stepResidentRecruitment(e) {
@@ -911,6 +912,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			start, reachable := w.residentScriptStart(e, program)
 			if !reachable {
 				return false
+			}
+			if t, ok := arrivalFor(program); ok && t.pet != "" && e.pets.free() < 0 {
+				return w.beginCaptureStorage(e, program)
 			}
 			objective := ""
 			if residentScriptIsTransport(program) {

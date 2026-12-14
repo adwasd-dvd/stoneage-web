@@ -95,7 +95,7 @@ func (w *World) residentItemContinuation(e *entity, p *activities.Script) *resid
 
 func (w *World) residentScriptReady(e *entity, program *activities.Script) bool {
 	r, now := e.aiActor.resident, w.now()
-	if t, ok := arrivalFor(program); ok && !w.arrivalSpace(e, t) {
+	if t, ok := arrivalFor(program); ok && !w.arrivalSpace(e, t) && w.captureStorageSlot(e, program) < 0 {
 		return false
 	}
 	if program == &residentRebirthScript && w.residentRebirthNPC(e) == nil {
@@ -217,7 +217,7 @@ func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*ac
 				value = 1.7
 			}
 		case p.Category == "抓宠":
-			if e.pets.freeCount() > 1 && (state.PetLevel < state.Level-5 || e.aiActor.resident.disposition.Style == "养宠") {
+			if _, verified := arrivalFor(p); (verified || e.pets.freeCount() > 1) && (state.PetLevel < state.Level-5 || e.aiActor.resident.disposition.Style == "养宠") {
 				value = 1.6
 			}
 		case p.Category == "料理":
@@ -264,7 +264,7 @@ func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*ac
 		}
 		value -= float64(min(distance, residentScriptStartRadius))/20 +
 			float64(max(0, distance-residentScriptStartRadius))/40 + .04*float64(max(0, p.RunMinutes-5))
-		if _, blocked := w.residentScriptPreparation(e, p); blocked != nil {
+		if _, blocked := w.residentScriptPreparation(e, p); blocked != nil && !(blocked.Kind == shortfallPetSlot && w.captureStorageSlot(e, p) >= 0) {
 			if blocked.Kind == shortfallGold {
 				if !w.canBidToEarn(e) {
 					continue

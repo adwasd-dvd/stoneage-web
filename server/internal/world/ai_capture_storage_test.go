@@ -1,0 +1,68 @@
+package world
+
+import (
+	"sa/server/internal/activities"
+	"testing"
+	"time"
+)
+
+func TestCaptureStorageTrip(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		e, now, p := ledgerResident(t, w, "on")
+		r := e.aiActor.resident
+		r.circuit = &samugirCircuit
+		w.aiActors.adaptiveTraining = true
+		delete(w.floors[e.floor], e.id)
+		e.floor, e.x, e.y = 1000, 86, 98
+		w.floors[e.floor][e.id] = e
+		p.ID, p.Category, p.Floor = "s2-0a4f0100af8b", "抓宠", 1000
+		w.aiActors.scripts[p.ID] = p
+		w.aiActors.scriptStarts = map[int][]residentScriptEntry{1000: {{program: p, anchor: activities.Point{86, 98}, trial: true}}}
+		e.char.Gold, e.char.MP = 100000, 1000
+		e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 100, 100, 100, 100
+		for i := range e.pets.Pets {
+			if e.pets.Pets[i] != nil {
+				continue
+			}
+			pet := w.petFromEnemy(g.Battle.Enemies[95])
+			pet.Owner, pet.Level, pet.HP = e.char.ID, 1, 20
+			e.pets.Pets[i] = pet
+		}
+		e.pets.Standby = 30
+		if w.captureStorageSlot(e, p) >= 0 {
+			t.Error("standby pet selected")
+		}
+		e.pets.Standby = 14
+		e.char.Gold = w.residentCashReserve(e)
+		if w.captureStorageSlot(e, p) >= 0 {
+			t.Error("would spend reserve")
+		}
+		e.char.Gold = 100000
+		slot := w.captureStorageSlot(e, p)
+		if slot != 4 {
+			t.Errorf("expected slot 4, got %d; clerk=%v", slot, w.residentPetStorageClerk(e) != nil)
+			return
+		}
+		pet := e.pets.Pets[4]
+		pet.EventPet = true
+		if w.captureStorageSlot(e, p) >= 0 {
+			t.Error("event pet selected")
+		}
+		pet.EventPet = false
+		if !w.beginCaptureStorage(e, p) {
+			probe, pets := *e, *e.pets
+			pets.Pets[4] = nil
+			probe.pets = &pets
+			t.Errorf("no trip: %v %v", w.arrivalDeparture(&probe, p), w.scriptShortfalls(&probe, p))
+			return
+		}
+		for i := 0; i < 110 && r.captureStorage != nil; i++ {
+			*now = now.Add(time.Second)
+			w.stepCaptureStorage(e)
+		}
+		if r.captureStorage != nil || e.floor != 1000 || e.pets.free() != 4 || len(e.pets.Pool) != 1 || e.pets.Pool[0] != pet || e.char.Gold != 100000-petPoolCost(e) {
+			t.Errorf("trip=%v at %d/%d/%d gold=%d pool=%d goal=%s", r.captureStorage != nil, e.floor, e.x, e.y, e.char.Gold, len(e.pets.Pool), e.aiActor.goal)
+		}
+	})
+}
