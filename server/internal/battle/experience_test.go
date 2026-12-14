@@ -30,6 +30,10 @@ func TestSharedExperienceExcludesProfessionChargingUntilRelease(t *testing.T) {
 			b.Add(killer)
 			b.Add(caster)
 			b.Add(slow)
+			// The deployed pet has its own eligibility. Only the mount's
+			// share depends on the charging rider.
+			pet := &Fighter{Slot: 6, Pet: true, Level: 20, HP: 1000, MaxHP: 1000, Loyalty: 100}
+			b.Add(pet)
 			b.Add(&Fighter{Slot: EnemySlot(4), Level: 20, HP: 10000, MaxHP: 10000, Exp: 100, Tactics: "gu:1"})
 			cmd := Command{Kind: Profession, Target: spell.target, ProfessionRank: 1,
 				ProfessionSkill: &data.ProfessionSkill{ID: spell.id, Name: spell.name}}
@@ -55,9 +59,9 @@ func TestSharedExperienceExcludesProfessionChargingUntilRelease(t *testing.T) {
 				} else if round > spell.release {
 					want, wantMount = 200, 120
 				}
-				if killer.SharedExp != total || caster.SharedExp != want || caster.Ride.SharedExp != wantMount {
-					t.Fatalf("round %d: killer=%d caster=%d mount=%d; want %d/%d/%d events=%+v", round,
-						killer.SharedExp, caster.SharedExp, caster.Ride.SharedExp, total, want, wantMount, events)
+				if killer.SharedExp != total || pet.SharedExp != total || caster.SharedExp != want || caster.Ride.SharedExp != wantMount {
+					t.Fatalf("round %d: killer=%d pet=%d caster=%d mount=%d; want %d/%d/%d/%d events=%+v", round,
+						killer.SharedExp, pet.SharedExp, caster.SharedExp, caster.Ride.SharedExp, total, total, want, wantMount, events)
 				}
 			}
 		})
