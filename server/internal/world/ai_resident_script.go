@@ -412,13 +412,29 @@ func (w *World) stepResidentScript(e *entity) bool {
 	return true
 }
 
+// A long gathering route can exhaust the default five minutes before
+// reaching its last map. Budget one second per walk and a minute for map
+// changes and encounters. Arrival resets its own deadline separately.
+func residentScriptDuration(p *activities.Script) time.Duration {
+	if p.RunMinutes > 0 {
+		return time.Duration(min(p.RunMinutes, 20)) * time.Minute
+	}
+	const minimum = 5 * time.Minute
+	if _, ok := arrivalFor(p); !ok {
+		return minimum
+	}
+	travel := time.Minute
+	for _, line := range p.Code {
+		if scriptArg(line, 0) == "walkpos" {
+			travel += time.Second
+		}
+	}
+	return min(20*time.Minute, max(minimum, travel))
+}
+
 func (w *World) startResidentScript(e *entity, p *activities.Script) {
 	r := e.aiActor.resident
-	minutes := p.RunMinutes
-	if minutes <= 0 {
-		minutes = 5
-	}
-	duration := time.Duration(min(minutes, 20)) * time.Minute
+	duration := residentScriptDuration(p)
 	if p == &residentFreightScript && r.freightRoadSeconds > 0 {
 		duration = max(duration, min(40*time.Minute, time.Duration(r.freightRoadSeconds)*time.Second+5*time.Minute))
 	}
