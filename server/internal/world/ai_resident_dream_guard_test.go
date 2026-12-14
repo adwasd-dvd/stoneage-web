@@ -1,6 +1,7 @@
 package world
 
 import (
+	"os"
 	"sa/server/internal/battle"
 	"strings"
 	"testing"
@@ -13,11 +14,21 @@ func TestDreamGuardPreparation(t *testing.T) {
 	}
 }
 func runTestDreamGuardPreparation(t *testing.T, floor int) {
-	for _, mode := range []string{"unprepared", "repeat", "no-gold"} {
+	for _, mode := range []string{"unprepared", "repeat", "no-gold", "help"} {
 		t.Run(mode, func(t *testing.T) {
+			model := make(residentStallModel, 2)
 			w, _, _, _, now := gapPlayer(t, "guard")
 			w.Do(func() {
 				e := contractTestResident(t, w, floor, 33, 42)
+				if mode == "help" {
+					w.EnableAIResidentExpeditions()
+					if path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA"); path != "" {
+						if _, err := w.LoadAIResidentScripts(path); err != nil {
+							t.Error(err)
+							return
+						}
+					}
+				}
 				w.aiActors.adaptiveTraining = true
 				w.Rules.EncounterRate = 0
 				e.char.Level, e.char.Vital, e.char.Str, e.char.Dex, e.char.HP = 100, 100, 150, 60, -1
@@ -94,6 +105,37 @@ func runTestDreamGuardPreparation(t *testing.T, floor int) {
 					t.Errorf("retreat stopped at %d (%d,%d): %s", e.floor, e.x, e.y, e.aiActor.goal)
 					return
 				}
+				if mode == "help" {
+					w.Rules.EncounterRate = 100
+					start := *now
+					for range 180 {
+						*now = now.Add(time.Second)
+						e.stepTokens = StepBurst
+						w.stepAIResident(e)
+						if !w.hasItem(e, 2603) || !e.eventNow(32) || e.fight != nil {
+							t.Error("lost protected delivery or challenged again")
+							return
+						}
+						if !r.stall.exhausted {
+							continue
+						}
+						if now.Sub(start) < residentStallConfirm && w.reviewResidentStall(e, *now) {
+							t.Error("early help")
+							return
+						}
+						if r.stall.lastAttempt.Sub(r.stall.firstAttempt) >= residentStallConfirm {
+							w.UseAIDialogue(t.Context())
+							w.UseAIActorBrain(NewAIDialogue(model, 300, "", "").NewActorBrain())
+							w.stepAIResident(e)
+							if !e.aiActor.planning || r.stall.nextReview.IsZero() {
+								t.Errorf("missing review: %+v", r.stall)
+							}
+							return
+						}
+					}
+					t.Errorf("no bounded review: %+v", r.stall)
+					return
+				}
 				// Same quest and level after returning with an improved loadout.
 				prepare()
 				e.char.Vital, e.char.Str, e.char.Dex = 300, 600, 300
@@ -129,6 +171,16 @@ func runTestDreamGuardPreparation(t *testing.T, floor int) {
 			})
 			if w.Panics() != 0 {
 				t.Fatal("panic")
+			}
+			if mode == "help" && !t.Failed() {
+				select {
+				case req := <-model:
+					if !strings.Contains(req.input, "保留先见之光回记录点") {
+						t.Error("model did not receive recall blocker")
+					}
+				case <-time.After(2 * time.Second):
+					t.Error("missing model request")
+				}
 			}
 		})
 	}
