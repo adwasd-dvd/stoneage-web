@@ -1854,7 +1854,7 @@ test("dream cave separates optional feather shop, direct travel and night entran
   const all = taskChoices([...deliveries].reverse().concat(maze, pickup, rows)).find(g => g.title === "梦幻洞窟");
   assert.deepEqual([...all.choices.keys()], [...complete.choices.keys(), ...deliveries.map(d => d.id)]);
   assert.equal(all.choices.get(deliveries[0].id), "单段");
-  assert.match(all.hint, /确认交出先见之光.*胜后自动交付/);
+  assert.match(all.hint, /开战时不扣道具.*胜后.*全部先见之光/);
   assert.deepEqual(filterScriptCatalog(deliveries, "梦幻洞窟 第2次", "任务", true), [deliveries[1]]);
   assert.deepEqual(filterScriptCatalog([...rows, maze], "夜间 守卫", "任务", true), [maze]);
 });
@@ -1909,4 +1909,24 @@ test("dream light stays visible with no free slot and asks before starting", (t)
   assert.equal(sent.length, 1);
   assert.equal(sent[0].id, pickup.id);
   assert.equal(sent[0].startAnyway, true);
+});
+
+test("dream deliveries warn about all copies before sending consent", (t) => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let accept = false;
+  const prompts = withConfirm(t, () => accept);
+  for (const round of [1, 2, 3]) {
+    const entry = { id: "quest:dream-deliver-" + round, native: true, materialIDs: [2603] };
+    accept = false;
+    assert.equal(assist.startNative(entry), null);
+    assert.match(prompts.at(-1), /开战时不扣道具.*已过守卫.*全部先见之光.*一份奖励/);
+    assert.equal(sent.length, round - 1);
+    accept = true;
+    assist.startNative(entry);
+    assert.equal(sent.length, round);
+    assert.equal(sent.at(-1).id, entry.id);
+    assert.deepEqual(sent.at(-1).confirmItems, [2603]);
+  }
 });
