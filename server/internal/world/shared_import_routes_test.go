@@ -116,6 +116,16 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 					return
 				}
 				w.aiActors.adaptiveTraining = true
+				if p.ID == northChinuiID {
+					trip := w.aiActors.scripts[p.ID]
+					if trip == nil || trip.Category != "交通" || !residentScriptIsTransport(trip) || !w.residentDeadlineRoute(trip) {
+						t.Error("loaded Chinui route must retain transport and deadline recovery")
+						return
+					}
+					if score, _, goal := w.residentTransportOpportunity(resident, trip, w.residentDecisionState(resident)); score != 0 || goal != "" {
+						t.Error("transport offered without a follow-up objective")
+					}
+				}
 				gold, items := resident.char.Gold, residentScriptItemCounts(resident)
 				profile := resident.aiActor
 				active := w.aiActors.activeScriptTrials
