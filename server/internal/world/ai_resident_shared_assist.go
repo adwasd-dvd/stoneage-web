@@ -40,6 +40,10 @@ type residentSharedAssist struct {
 // residentSharedAssistHandback is what the plan layer learns when a task is
 // handed back: the pause it stopped at and when.
 type residentSharedAssistHandback struct {
+	gate       *residentSharedAssist
+	gateLedger *residentWorkLedger
+	gateGold   int
+	gateItems  map[int]int
 	planTask   *playerAssistTask
 	planEntity *entity
 	id         string
@@ -97,6 +101,11 @@ func (w *World) holdResidentAssistDestination(e *entity, command proto.AssistTas
 	if r.sharedAssist != nil {
 		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonTaskActive, Detail: "已有脚本在执行"}
 	}
+	// An identical re-dispatch must not replace the paused cursor or
+	// detach it from the ledger that issued the original walk.
+	if w.residentWaitingForGate(e, command.ID) {
+		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonTaskActive, Detail: "已在等待洞口开放"}
+	}
 	task, result := w.startAssistTaskDestination(e, command, goal, planned)
 	if task == nil {
 		return nil, result
@@ -104,6 +113,9 @@ func (w *World) holdResidentAssistDestination(e *entity, command proto.AssistTas
 	run := &residentSharedAssist{entity: e, task: task, id: command.ID, title: title, startedAt: w.now(), lastResult: result}
 	if task.care != nil {
 		run.care = task.care.kind
+	}
+	if r.sharedAssistHandback.gate != nil {
+		r.sharedAssistHandback = residentSharedAssistHandback{}
 	}
 	r.sharedAssist = run
 	return run, result
@@ -144,7 +156,7 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 	r := e.aiActor.resident
 	run := r.sharedAssist
 	if run == nil {
-		return false
+		return w.resumeResidentGate(e)
 	}
 	if run.entity != e || w.players[e.id] != e {
 		w.closeResidentSharedAssist(e.aiActor, run, "居民已离场，辅助任务结束")
@@ -176,6 +188,10 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		return false
 	case assistTaskFailed:
 		w.closeResidentSharedAssist(e.aiActor, run, "未完成："+result.Detail)
+		return false
+	}
+	if result.Reason == assistReasonWarpTime && e.assistTask == run.task {
+		w.parkResidentGate(e, run)
 		return false
 	}
 	now := w.now()
@@ -317,6 +333,9 @@ func (w *World) releaseResidentSharedAssist(p *aiActorProfile) {
 	p.resident.afterSupply = nil
 	p.resident.prepTrip = nil
 	p.resident.sharedAssistHandback.planTask, p.resident.sharedAssistHandback.planEntity = nil, nil
+	if p.resident.sharedAssistHandback.gate != nil {
+		p.resident.sharedAssistHandback = residentSharedAssistHandback{}
+	}
 	run := p.resident.sharedAssist
 	if run == nil {
 		return

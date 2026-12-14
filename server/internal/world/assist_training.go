@@ -476,7 +476,7 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	if d.program != nil && step.Action == activities.RouteWarp && step.Floor == 400 && step.At == (activities.Point{97, 120}) && step.To == 41 {
 		switch lsSection(w.saHour()) {
 		case 0:
-			w.pausePlayerAssistTaskFor(e, assistReasonUser, "日间洞口已关闭，天亮后可继续，或改走夜间路线")
+			w.pauseAssistForWarpTime(e, "日间洞口已关闭，天亮后可继续，或改走夜间路线")
 			return
 		case 2, 3:
 			alternate, ok := w.game.WarpAt(400, 97, 119)
