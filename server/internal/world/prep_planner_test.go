@@ -322,7 +322,10 @@ func checkHeroEntrySupply(t *testing.T, redispatch bool) {
 		}
 		clock := w.now
 		defer func() { w.now = clock }()
-		runResidentSupply(t, w, e)
+		if err := stepSupplyUntilReleased(w, e); err != nil {
+			t.Error(err)
+			return
+		}
 		feathers := func() int { return w.residentQuestFeatherCount(e, "feather:1000") }
 		if e.char.Gold != 92500 || feathers() != 1 || w.exBagEntries(e, 2414) != 1 {
 			t.Errorf("after supply: gold=%d feathers=%d floor=%d history=%+v", e.char.Gold, feathers(), e.floor, p.history)
