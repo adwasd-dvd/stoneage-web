@@ -64,7 +64,7 @@ type fmWar struct {
 	HomeLine       string `json:"homeLine,omitempty"`
 	ChallengeUntil int64  `json:"challengeUntil,omitempty"` // 旧排程为零，仍按开场时间过期
 	ID             int    `json:"id"`
-	Manor          int    `json:"manor"` // 庄园下标 0..3，家族 PK 场 -1
+	Manor          int    `json:"manor"` // 庄园下标 0..9，家族 PK 场 -1
 	Host           int    `json:"host"`  // 家族 ID（庄园战是庄园的主人）
 	Guest          int    `json:"guest"`
 	HostName       string `json:"hn"`
@@ -546,6 +546,10 @@ func (w *World) manorSmanTalk(p, n *entity) {
 	now := w.now()
 	switch x.Flag {
 	case warNone:
+		if id > manorApplications {
+			w.fmMessage(p, "此庄园暂停接受新挑战。")
+			return
+		}
 		w.sendWindow(p, n, "message", BtnYes|BtnNo, manorAskSeq,
 			"庄园所有权争夺战的挑战资格\n\n一、没有庄园的家族\n二、家族已经正式成立\n三、由族长对有主人的庄园下战书\n四、先到先得，一个庄园一次只受理一场\n\n按 OK 确认你的资格，按 NO 离开")
 	case warScheduled, warPrepare, warFighting:
@@ -585,7 +589,7 @@ func untilText(d time.Duration) string {
 func (w *World) manorSmanReply(p, n *entity, win *npcWindow, button int, sel string) {
 	defer w.famLock()()
 	id := npcArgNum(n.npc.Arg, "manorid")
-	if id < 1 || id > len(manorTable) {
+	if id < 1 || id > manorApplications {
 		return
 	}
 	x := w.warOf(id)

@@ -396,7 +396,7 @@ type famView struct {
 	Name    string
 	Duty    int
 	Sprite  int
-	Floor   int // 占有的庄园的族长家（1041 / 2031 / 3031 / 4031），没有为 0
+	Floor   int // 占有的庄园的族长家，没有为 0
 	Manor   int // 占有的庄园（0 起），没有为 -1
 	Channel int // 0 家族频道，5 族长广播，没有家族为 -1
 }

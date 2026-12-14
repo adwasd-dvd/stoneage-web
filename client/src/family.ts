@@ -20,7 +20,7 @@ const CG = {
 };
 export const DUTY = { NONE: -1, MEMBER: 1, APPLY: 2, LEADER: 3, ELDER: 4 };
 const WN_BTN = ["确  定", "取  消", "确  定", "取  消", "上一页", "下一页"];
-const TOWNS: Record<number, string> = { 100: "萨姆吉尔", 200: "玛丽娜丝", 300: "加    加", 400: "卡鲁它那" };
+const TOWNS: Record<number, string> = { 100: "萨姆吉尔", 200: "玛丽娜丝", 300: "加    加", 400: "卡鲁它那", 700: "伊甸", 708: "塔耳塔", 702: "尼克斯", 705: "弗烈顿", 704: "亚伊欧", 7600: "瑞尔亚斯" };
 const MAX_FMBANKGOLD = 100_000_000, MAX_BANKGOLD = 10_000_000;
 
 // makeEscapeString / makeStringFromEscaped（服务端 fmEscape）：| 与 \ 前面加 \
@@ -453,12 +453,12 @@ export class FamilyWindow {
   }
 
   private drawPoints(rects: [number, number, number, number][]) {
-    const ui = this.host.ui, W = 5, H = 7, x = this.x0(W), y = this.y0(H);
+    const ui = this.host.ui, W = 6, H = 8, x = this.x0(W), y = this.y0(H);
     ui.window(x, y, W, H, "fm-points");
     rects.push([x, y, x + W * 64, y + H * 48]);
     ui.text(x + 34, y + 28, "        ‘家族据点申请列表’", FONT.YELLOW);
     ui.text(x + 30, y + 18 + 2 * 21, "‘地 点’‘东’‘南’        ‘状  态’", FONT.GREEN);
-    this.lines.slice(0, 4).forEach((l, i) => {
+    this.lines.slice(0, 10).forEach((l, i) => {
       if (!l) return;
       const p = fmSplit(l), owner = Number(p[4]);
       const line = `${rs(TOWNS[Number(p[1])] ?? p[1], 9)}${rs(p[2], 5)} ${rs(p[3], 5)}${rs(owner > 0 ? p[5] : "未使用", 18)}`;
