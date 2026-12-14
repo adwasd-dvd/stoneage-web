@@ -40,14 +40,20 @@ func TestFamilyWarLegacyLogin(t *testing.T) {
 	cl := &fakeClient{}
 	var places map[int]*warPlace
 	w.Do(func() { places = w.warPlaces() })
-	for _, id := range []int{1, 2, 3, 4, 11, 12, 13, 14, 15} {
+	// The deployed add80 overlay also defines five paired arenas without open booking.
+	for _, id := range []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15} {
+		if id >= 5 && id <= 9 && places[id] == nil {
+			continue
+		}
 		place := places[id]
-		if place == nil || place.floor == 0 || place.exit[0] == 0 || !g.Tiles.Walkable(g.Floors[place.exit[0]], place.exit[1], place.exit[2]) {
+		if place == nil || place.floor == 0 || place.exit[0] == 0 || g.Floors[place.exit[0]] == nil || !g.Tiles.Walkable(g.Floors[place.exit[0]], place.exit[1], place.exit[2]) {
 			t.Fatalf("invalid arena %d: %+v", id, place)
 		}
-		row.Floor, row.X, row.Y = place.enter[0][0], place.enter[0][1], place.enter[0][2]
-		checkWarArrival(t, w, db, row, cl, place.exit)
-		<-w.Leave(int(row.ID), cl)
+		for _, entry := range place.enter {
+			row.Floor, row.X, row.Y = entry[0], entry[1], entry[2]
+			checkWarArrival(t, w, db, row, cl, place.exit)
+			<-w.Leave(int(row.ID), cl)
+		}
 	}
 	row.Floor, row.X, row.Y = 141, 45, 16
 	cl.take()
@@ -141,4 +147,18 @@ func TestFamilyWarRelogin(t *testing.T) {
 	})
 	leave(w)
 	checkWarArrival(t, w, db, row, cb, place.exit)
+	leave(w)
+	w.Do(func() {
+		defer w.famLock()()
+		x := w.warOf(15)
+		w.resetWar(x)
+	})
+	checkWarArrival(t, w, db, row, cb, place.exit)
+	w.Do(func() {
+		w.tickWars()
+		defer w.famLock()()
+		if w.warOf(15).Flag != warNone || w.fam.list[1].PK != 1000 || w.fam.list[2].PK != -1000 {
+			t.Error("cleared schedule settled again")
+		}
+	})
 }
