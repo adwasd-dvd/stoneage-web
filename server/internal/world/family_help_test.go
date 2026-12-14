@@ -34,7 +34,7 @@ func TestFamilyHelpWindows(t *testing.T) {
 	check(4000, "10名")
 	w.NpcWindowReply(id, n.id, 4100, BtnNext, "")
 	check(4001, "15分钟")
-	for no, want := range map[int]string{1011: "满5名", 1022: "50人", 1032: "指定随身宠物", 1033: "补足人数", 2102: "指定随身宠物"} {
+	for no, want := range map[int]string{1011: "满5名", 1022: "50人", 1032: "不能寄放", 1033: "补足人数", 2102: "不能寄放"} {
 		w.Do(func() { w.windowmanOpen(w.players[id], n, no) })
 		check(no, want)
 	}
@@ -53,6 +53,14 @@ func TestFamilySetupThreshold(t *testing.T) {
 	if got := fmtMsgs(cl.take()); !strings.Contains(got, "满5名") || strings.Contains(got, "７天") {
 		t.Fatal("creation hint")
 	}
+	shop := findNPC(t, w, "PetShop", "ps_1003_12_13")
+	w.Do(func() {
+		e := w.players[id]
+		gold, guard := e.char.Gold, e.pets.Pets[0]
+		if !strings.Contains(w.petPool(e, shop, 0), "家族守护兽无法存入") || e.pets.Pets[0] != guard || e.char.Gold != gold {
+			t.Error("guard storage rejection must match help and retain pet and fee")
+		}
+	})
 	schedule := findNPC(t, w, "Scheduleman", "id:15")
 	verify := func(count int) {
 		t.Helper()

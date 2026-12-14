@@ -21,7 +21,7 @@ func familyHelpText(no int, text string) string {
 	case no == 1022 && strings.Contains(text, "１００人"):
 		return fmt.Sprintf("在家族列表选中想加入的家族，\n按加入，等待族长或长老审核。\n\n每个家族最多容纳%d人，\n包括正在等待审核的申请人。", fmMaxMember)
 	case (no == 1032 || no == 2102) && strings.Contains(text, "解散"):
-		return "守护兽可以寄放在宠物店。\n更换守护兽或接任族长后，\n请从家族管理员的家族列表中，\n选中自己的家族，再指定随身宠物。"
+		return "家族守护兽不能寄放在宠物店。\n族长可到家族管理员处，\n在家族列表中选中自己的家族，\n再指定随身宠物作为守护兽。"
 	case no == 1033 && strings.Contains(text, "被迫解散"):
 		return fmt.Sprintf("正式成员少于%d名时，家族将失去\n正式资格，补足人数即可恢复。\n\n族长主动退出会解散家族，\n家族存款也将一并清除。", fmSetupNum)
 	case no == 4000 && strings.Contains(text, "九大庄园"):
