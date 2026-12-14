@@ -103,6 +103,7 @@ type Store interface {
 	CreateCharacterWithPets(ctx context.Context, c Character, initialPets func(owner int64) string) (Character, error)
 	DeleteCharacter(ctx context.Context, accountID, charID int64) error
 	GetCharacter(ctx context.Context, accountID, charID int64) (Character, error)
+	SaveItemPassage(ctx context.Context, charID int64, items string, floor, x, y, dir int) error
 	SavePaidPassage(ctx context.Context, charID int64, gold, floor, x, y, dir int) error
 	SavePosition(ctx context.Context, charID int64, floor, x, y, dir int) error
 	AddLogin(ctx context.Context, charID int64) error    // 登录次数 +1（角色选择界面显示）
@@ -506,6 +507,19 @@ func (s *sqliteStore) GetCharacter(ctx context.Context, accountID, charID int64)
 		return Character{}, ErrNotFound
 	}
 	return c, err
+}
+
+// SaveItemPassage commits the remaining uses and destination together.
+func (s *sqliteStore) SaveItemPassage(ctx context.Context, charID int64, items string, floor, x, y, dir int) error {
+	result, err := s.db.ExecContext(ctx, "UPDATE characters SET items=?, floor=?, x=?, y=?, dir=? WHERE id=? AND deleted=0", items, floor, x, y, dir, charID)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err == nil && n != 1 {
+		return sql.ErrNoRows
+	}
+	return err
 }
 
 // SavePaidPassage keeps the fare and arrival in one SQLite statement.

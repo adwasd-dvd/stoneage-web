@@ -14,7 +14,7 @@ import (
 )
 
 // 在地图上使用道具（lssproto_ID_recv → CHAR_ItemUse → 道具的 usefunc，item_event.c）。target 0 是自己、1..5 是第几只宠物
-// （Callfromcli_Util_getTargetCharaindex；6..10 的队友要等组队）。道具种类不是"其他"（16）与"料理"（20）的当作装备品（双击装上）。
+// （Callfromcli_Util_getTargetCharaindex；6..10 为队伍栏位）。道具种类不是"其他"（16）与"料理"（20）的当作装备品（双击装上）。
 // 原版服务端不查道具的 FIELD / TARGET，只有客户端挡；只能在战斗中用的道具（附加 / 解除状态、捕获之果、咒、光镜守、复活）在地图上什么也不做。
 //
 //	ITEM_useRecovery     体（HP）/ 气（MP，只对人）/ 魅（魅力，只对人）/ 忠（忠诚度，只对宠物）/ 全；对象可以是自己或宠物
@@ -79,6 +79,10 @@ func (w *World) itemUse(e *entity, slot, target int) {
 	}
 	def := w.game.Items[e.inv[slot].ID]
 	if def == nil {
+		return
+	}
+	if def.UseFunc == "ITEM_LoverSelectUser" {
+		w.useFriendRing(e, slot, target, def)
 		return
 	}
 	if def.UseFunc == "ITEM_AngelToken" || def.UseFunc == "ITEM_HeroToken" {
