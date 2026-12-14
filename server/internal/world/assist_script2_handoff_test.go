@@ -17,7 +17,29 @@ func TestScript2ManualGateJourney(t *testing.T) {
 	}
 	for _, id := range []string{"s2-36b04297da5e", "s2-864e072cc5ae", "s2-e1fb0e978102", "s2-e8f37b3259e2"} {
 		t.Run(id, func(t *testing.T) {
-			w, _, pid, _, now := gapPlayer(t, "manual-gate")
+			w, client, pid, _, now := gapPlayer(t, "manual-gate")
+			g := script2Handoffs[id]
+			var account int64
+			var gold, cursor int
+			drive := func(e *entity, task *playerAssistTask) {
+				for range 3500 {
+					if task.state != "running" {
+						break
+					}
+					*now = now.Add(time.Second)
+					e.stepTokens = StepBurst
+					w.tickPlayerAssistTasks()
+				}
+			}
+			checkPaused := func(e *entity, task *playerAssistTask) bool {
+				drive(e, task)
+				if task.training.step != cursor || task.state != "paused" || !strings.Contains(task.detail, g.name) ||
+					e.floor != g.floor || (activities.Point{e.x, e.y}) != g.from || e.window != nil || e.char.Gold != gold {
+					t.Errorf("premature resume: step %d, %d %d,%d %s %s", task.training.step, e.floor, e.x, e.y, task.state, task.detail)
+					return false
+				}
+				return true
+			}
 			w.Do(func() {
 				if _, err := w.LoadAIResidentScripts(path); err != nil {
 					t.Error(err)
@@ -40,7 +62,6 @@ func TestScript2ManualGateJourney(t *testing.T) {
 					t.Error("manual handoff offered as unattended route")
 					return
 				}
-				g := script2Handoffs[id]
 				e := w.players[pid]
 				origin := d.program.Requirements().At
 				w.placeOnFloor(e, origin.Floor, origin.Anchor[0], origin.Anchor[1], 0)
@@ -82,60 +103,64 @@ func TestScript2ManualGateJourney(t *testing.T) {
 					e.clearEventNow(174)
 				}
 				checkGate(false)
-				gold := e.char.Gold
+				gold = e.char.Gold
 				task, why := w.startAssistTask(e, proto.AssistTaskControl{ID: id})
 				if task == nil {
 					t.Errorf("start refused: %+v", why)
 					return
 				}
-				drive := func() {
-					for range 3500 {
-						if task.state != "running" {
-							break
-						}
-						*now = now.Add(time.Second)
-						e.stepTokens = StepBurst
-						w.tickPlayerAssistTasks()
-					}
-				}
-				drive()
+				drive(e, task)
 				if task.state != "paused" || !strings.Contains(task.detail, g.name) || e.floor != g.floor || (activities.Point{e.x, e.y}) != g.from || e.window != nil || e.char.Gold != gold {
 					t.Errorf("before handoff: %d %d,%d %s %s", e.floor, e.x, e.y, task.state, task.detail)
 					return
 				}
-				cursor := task.training.step
+				cursor = task.training.step
 				cp := w.assistTaskCheckpoint(e, task)
 				if cp == nil || cp.Assist == nil || cp.Assist.RouteHash == "" || cp.Assist.TrainingStep != cursor {
 					t.Error("manual handoff checkpoint missing")
 					return
 				}
-				checkPaused := func() bool {
-					drive()
-					if task.training.step != cursor || task.state != "paused" || !strings.Contains(task.detail, g.name) ||
-						e.floor != g.floor || (activities.Point{e.x, e.y}) != g.from || e.window != nil || e.char.Gold != gold {
-						t.Errorf("premature resume: step %d, %d %d,%d %s %s", task.training.step, e.floor, e.x, e.y, task.state, task.detail)
-						return false
-					}
-					return true
-				}
 				w.resumePlayerAssistTask(e, task, "继续")
-				if !checkPaused() {
+				if !checkPaused(e, task) {
 					return
 				}
-				// Restoring at the NPC must not count as crossing, even on the same map.
-				e.assistTask = nil
-				e.assistOffer = cp
+				account = e.char.AccountID
+			})
+			if t.Failed() || w.Panics() != 0 {
+				t.Fatal("failed to reach manual gate")
+			}
+			<-w.Leave(pid, client)
+			w.Flush(5 * time.Second)
+			row, err := w.db.GetCharacter(t.Context(), account, int64(pid))
+			if err != nil {
+				t.Fatal(err)
+			}
+			again := &fakeClient{}
+			w.Enter(row, again)
+			offer := waitAssistCheckpointOffer(t, w, again)
+			if offer == nil || offer.State != "checkpoint" || offer.ID != id {
+				t.Fatalf("missing gate checkpoint after login: %+v", offer)
+			}
+			w.Do(func() {
+				e := w.players[pid]
+				e.noenemy = 1 << 30
+				d := w.importedAssistRoutes[id]
+				cp := e.assistOffer
+				if e.assistTask != nil || cp == nil || cp.Assist == nil || cp.Assist.TrainingStep != cursor || e.floor != g.floor || (activities.Point{e.x, e.y}) != g.from || e.char.Gold != gold || e.window != nil {
+					t.Error("login changed the manual gate or resumed without confirmation")
+					return
+				}
 				w.resumeAssistCheckpoint(e)
-				task = e.assistTask
+				task := e.assistTask
 				if task == nil || !task.training.strictOrder || task.training.step != cursor {
 					t.Error("checkpoint did not restore before crossing")
 					return
 				}
-				if !checkPaused() {
+				if !checkPaused(e, task) {
 					return
 				}
 				w.resumePlayerAssistTask(e, task, "继续")
-				if !checkPaused() {
+				if !checkPaused(e, task) {
 					return
 				}
 				var npc *entity
@@ -168,7 +193,7 @@ func TestScript2ManualGateJourney(t *testing.T) {
 					return
 				}
 
-				drive()
+				drive(e, task)
 				if task.state != "done" || e.floor != d.floor || !d.anchor.reached(e.x, e.y) || e.char.Gold != gold {
 					t.Errorf("after handoff: %d %d,%d %s %s", e.floor, e.x, e.y, task.state, task.detail)
 					return
