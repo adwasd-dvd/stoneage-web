@@ -138,6 +138,7 @@ type residentScriptResume struct {
 	BattlesCompleted      int                     `json:"battles,omitempty"`
 	ActivityGrace         bool                    `json:"activityGrace,omitempty"`
 	Protect               bool                    `json:"protect,omitempty"`
+	PatrolPoint           *activities.Point       `json:"patrolPoint,omitempty"`
 	Walk                  bool                    `json:"walk,omitempty"`
 	Fast                  bool                    `json:"fast,omitempty"`
 	Catch                 bool                    `json:"catch,omitempty"`
@@ -201,6 +202,12 @@ func (w *World) residentScriptCheckpoint(e *entity, run *residentScriptRun, desc
 		EscapeEncounters: run.escapeEncounters, RegularEncounters: run.regularEncounters,
 		SuppressWaterBreath: run.suppressWaterBreath, StationaryWithoutItem: run.stationaryWithoutItem,
 		CatchNames: run.catchNames, CatchLevel: run.catchLevel, CatchHP: run.catchHP}
+	// A patrol belongs to the checkpoint floor. Never carry an old map's
+	// coordinates into a new map or resurrect a stopped patrol.
+	if run.patrolFloor != 0 && run.patrolFloor == cp.Floor && (run.walk || run.fast || run.protect) {
+		point := run.patrolPoint
+		cp.Resident.PatrolPoint = &point
+	}
 	return cp
 }
 
@@ -376,6 +383,9 @@ func (w *World) resumeResidentScript(e *entity) bool {
 	run.escapeEncounters, run.regularEncounters = resume.EscapeEncounters, resume.RegularEncounters
 	run.suppressWaterBreath, run.stationaryWithoutItem = resume.SuppressWaterBreath, resume.StationaryWithoutItem
 	run.catchNames, run.catchLevel, run.catchHP = resume.CatchNames, resume.CatchLevel, resume.CatchHP
+	if resume.PatrolPoint != nil && cp.Floor == e.floor && (run.walk || run.fast || run.protect) {
+		run.patrolFloor, run.patrolPoint = cp.Floor, *resume.PatrolPoint
+	}
 	run.resumed = cp
 	// ItemMoveLocked immediately saves the actor. Publish the frame first so
 	// that save includes both the checkpoint and the normal bag layout.
