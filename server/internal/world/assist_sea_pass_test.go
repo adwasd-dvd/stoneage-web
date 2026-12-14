@@ -241,3 +241,44 @@ func testSeaPass(t *testing.T, fixture func() *activities.Script, gateName strin
 		})
 	}
 }
+
+func TestSeaPassOldFeeAtNPC(t *testing.T) {
+	w, _, _, _, now := gapPlayer(t, "pass")
+	gate := findNPC(t, w, "WarpMan", "wpm_40_12_18")
+	w.Do(func() {
+		_, e, _ := sharedAssistResidentFixture(t, w)
+		w.now = func() time.Time { return *now }
+		w.placeOnFloor(e, 40, 11, 18, 5)
+		e.char.Gold = 5000
+		if e.assistTask != nil {
+			t.Error("expected plain NPC")
+			return
+		}
+		r := e.aiActor.resident
+		until := now.Add(time.Minute)
+		r.nativeRouteFees = map[string]time.Time{seaPassID: until}
+		cross := func() {
+			w.warpmanOpen(e, gate)
+			if e.window == nil || e.window.cost != 300 {
+				t.Error("wrong fee")
+				return
+			}
+			w.npcWindowReply(e.id, gate.id, seqWarpMan, BtnYes, "")
+		}
+		cross()
+		if e.floor != 40 || e.char.Gold != 5000 || len(r.nativeRouteFees) != 1 {
+			t.Error("old fee not honored")
+		}
+		*now = until
+		cross()
+		if e.floor != 31501 || e.char.Gold != 4700 {
+			t.Errorf("not charged once %d %d", e.floor, e.char.Gold)
+		}
+		if !r.nativeRouteFees[seaPassID].Equal(now.Add(12*time.Minute)) || w.canPaySeaPass(e, seaPassID) {
+			t.Error("NPC payment missed")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Error("recovered panic")
+	}
+}

@@ -95,7 +95,11 @@ func (w *World) seaPassGate(e, n *entity, id string) bool {
 	if f == nil || !w.game.Tiles.Walkable(f, spec.dest[0], spec.dest[1]) {
 		return false
 	}
-	if e.floor != 40 || e.party != nil || n == nil || n.floor != 40 || n.x != spec.gate[0] || n.y != spec.gate[1] || n.npc == nil || n.hidden() || n.npc.Function != "WarpMan" || chebyshev(e, n) != 1 {
+	return e.floor == 40 && e.party == nil && spec.matchesGate(n) && chebyshev(e, n) == 1
+}
+
+func (spec seaPassSpec) matchesGate(n *entity) bool {
+	if n == nil || n.floor != 40 || n.x != spec.gate[0] || n.y != spec.gate[1] || n.npc == nil || n.hidden() || n.npc.Function != "WarpMan" {
 		return false
 	}
 	// Pin the complete action as well as the price and destination. A new

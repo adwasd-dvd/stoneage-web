@@ -1053,6 +1053,10 @@ func residentRouteFeeKey(route *activities.NativeRoute) string {
 }
 
 func residentTrainingTollKey(n *entity) string {
+	// The south passage also has a plain NPC route outside training.
+	if spec := seaPasses[seaPassID]; spec.matchesGate(n) {
+		return spec.tollKey()
+	}
 	for _, destination := range residentTrainingDestinations {
 		if route := destination.script; route != nil && route.TravelBudget > 0 {
 			for _, step := range route.Steps {
