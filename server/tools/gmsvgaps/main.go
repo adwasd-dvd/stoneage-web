@@ -1,5 +1,8 @@
 // Command gmsvgaps lists candidate gaps in a base game pack before startup
 // overlays. Run from server: go run ./tools/gmsvgaps -data DIR -code GMSV_DIR.
+// Add -runtime REFERENCE_PACK to inspect effective item and NPC definitions
+// after startup overlays and flag empty or missing dispatch cases. Use a
+// checkout matching the binary you are auditing, with its exact game pack.
 // A Go string reference can be a stub. Check the actual dispatch, compile
 // flags, reachable sources and persistence before treating a row as a defect.
 package main
@@ -24,6 +27,7 @@ import (
 func main() {
 	pack := flag.String("data", "", "game data directory")
 	code := flag.String("code", "", "GMSV directory containing function.c")
+	overlay := flag.String("runtime", "", "apply server startup overlays from this reference pack and audit dispatch candidates")
 	flag.Parse()
 	if *pack == "" || *code == "" {
 		flag.Usage()
@@ -58,6 +62,12 @@ func main() {
 	templates := data.LoadNPCTemplates(dir)
 	if len(items) == 0 || len(npcs) == 0 || len(templates) == 0 {
 		log.Fatal("incomplete item or NPC data")
+	}
+	if *overlay != "" {
+		if err := runtimeAudit(*pack, *overlay, templates, refs, registered); err != nil {
+			log.Fatal(err)
+		}
+		return
 	}
 	var rows []string
 	for id, it := range items {

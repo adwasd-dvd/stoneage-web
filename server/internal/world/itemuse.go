@@ -135,6 +135,16 @@ func (w *World) itemUse(e *entity, slot, target int) {
 		e.client.Send(&proto.NpcWindow{ID: 0, Kind: "petskillslot", Seq: itemWindowSkillCanned, Text: strconv.Itoa(target - 1)})
 	case "ITEM_AddPRSkillPercent":
 		w.useProfessionPercent(e, slot, def.Argument)
+	case "ITEM_useMic":
+		mode := "ON"
+		w.checkMicrophone(e)
+		if e.microphone != 0 {
+			e.microphone = 0
+			mode = "OFF"
+		} else {
+			e.microphone = def.ID
+		}
+		w.sysMsg(e, "将麦克风设定为"+mode+"。", colorWhite)
 	case "ITEM_AddPRSkillPoint":
 		w.useProfessionPoints(e, slot, def.Argument)
 	case "ITEM_Addexp":

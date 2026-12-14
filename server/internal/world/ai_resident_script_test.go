@@ -743,25 +743,45 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 	if scenario.fillOnArrival {
 		want = 0
 	}
-	// A fresh roster must recover both counters without replaying the battle.
-	reloaded := New(game, db, slog.Default(), 1)
-	defer close(reloaded.saves)
-	if err := reloaded.LoadAIActors(t.Context(), 1, 1); err != nil {
-		t.Fatal(err)
+	reload := func() (*World, *entity) {
+		t.Helper()
+		next := New(game, db, slog.Default(), 1)
+		t.Cleanup(func() {
+			// Placing the restored actor queues a save even on the final read.
+			if !next.Flush(8 * time.Second) {
+				t.Error("gold capture placement save did not flush")
+			}
+			close(next.saves)
+		})
+		if err := next.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		next.EnableAIResidentExpeditions()
+		next.aiActors.workLedger = residentLedgerOn
+		p := next.aiActors.profiles[aiCompanionProfiles]
+		return next, next.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
 	}
-	reloaded.EnableAIResidentExpeditions()
-	reloaded.aiActors.workLedger = residentLedgerOn
-	p := reloaded.aiActors.profiles[aiCompanionProfiles]
-	e := reloaded.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+	reloaded, e := reload()
 	checkGoldCaptureCredit(t, e, want)
 	reloaded.observeResidentWorkLedger(e)
 	reloaded.observeResidentWorkLedger(e)
 	checkGoldCaptureCredit(t, e, want)
+	// The first load queues its own placement save. Only the explicit save
+	// below can persist this new direction alongside the observed ledger.
+	wantDir := (e.dir + 1) % 8
+	e.dir = wantDir
 	reloaded.saveAIActor(e)
 	if !reloaded.Flush(8 * time.Second) {
 		t.Fatal("reloaded resident save did not flush")
 	}
 	checkGoldCaptureCredit(t, e, want)
+
+	// Re-read the observed ledger before another observation can repair it.
+	_, saved := reload()
+	if saved.dir != wantDir {
+		t.Fatalf("second reload direction = %d, want %d from explicit save", saved.dir, wantDir)
+	}
+	checkGoldCaptureCredit(t, saved, want)
 }
 
 func checkGoldCaptureCredit(t *testing.T, e *entity, want int) {

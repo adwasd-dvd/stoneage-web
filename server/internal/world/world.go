@@ -100,6 +100,7 @@ type entity struct {
 	chatTokens           float64      // 说话的令牌桶（chatBurst 满、每秒回 chatPerSecond），刷屏的句子直接丢掉
 	chatAt               time.Time
 	chikulaHP, chikulaMP int // session-only, mutually exclusive
+	microphone           int // WORKFLG_MICMODE, session only
 	nextResidentReply    time.Time
 	residentConversation nearbyResidentConversation
 	residentGoldReason   string
@@ -1197,6 +1198,7 @@ func (w *World) chatLocked(charID int, channel, text string, color, area int) {
 		w.busChat(e, text)
 	default:
 		msg.Channel = "near"
+		w.checkMicrophone(e)
 		hear := chatHears(e, text, area)
 		w.noteResidentHelpCall(e, text)
 		for _, o := range w.floors[e.floor] {
@@ -1278,6 +1280,10 @@ func textVolume(s string) int {
 
 // chatHears 返回判断某个实体能否听到 e 这句话的函数。
 func chatHears(e *entity, text string, area int) func(o *entity) bool {
+	if e.microphone != 0 {
+		// CHAR_Talk clamps volume 15 to width 31, then scans +/- width/2.
+		return func(o *entity) bool { return abs(o.x-e.x) <= 15 && abs(o.y-e.y) <= 15 }
+	}
 	if area <= 0 {
 		area = 3 // 原版：area 为 0 时按 3
 	}

@@ -334,7 +334,16 @@ func (w *World) weapon(e *entity) *data.ItemDef {
 	return nil
 }
 
+// The whole bag can be cloned during unrelated trades. Track the item
+// definition rather than object identity, and turn off when it leaves.
+func (w *World) checkMicrophone(e *entity) {
+	if e.microphone != 0 && !w.hasItem(e, e.microphone) {
+		e.microphone = 0
+	}
+}
+
 func (w *World) sendInventory(e *entity) {
+	w.checkMicrophone(e)
 	msg := &proto.Inventory{Gold: e.char.Gold, Items: []proto.InvItem{}, DropCounts: append([]int(nil), e.dropCounts...)}
 	for i, it := range e.inv {
 		if it == nil {
