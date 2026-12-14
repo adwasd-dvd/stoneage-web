@@ -1,7 +1,5 @@
 package world
 
-import "time"
-
 // Without accelerated batches an empty line can leave a resident waiting
 // residentStepGap between adjacent tiles. Use the existing movement timer for
 // cached, ordinary tiles only. The actor still owns warps and all script lines.
