@@ -208,7 +208,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 	for _, p := range programs {
 		normalizeChinuiArrival(p)
 	}
-	programs = w.stitchAssistScripts(programs)
+	programs = withKinzoScenery(w.stitchAssistScripts(programs))
 	w.assistPrograms = programs
 	w.loadImportedAssistRoutes(programs)
 	w.loadScript2AssistRoutes(programs)
@@ -553,6 +553,9 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 	}
 	if program == nil {
 		return "找不到已导入的脚本。"
+	}
+	if kinzoWrongBank(e, program.ID) {
+		return kinzoStart
 	}
 	if w.residentWaitingForGate(e, program.ID) {
 		return "已在等待洞口开放，届时将继续原脚本。"

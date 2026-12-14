@@ -302,6 +302,9 @@ func assistPlanResourceAction(steps []activities.NativeRouteStep) bool {
 // Validate the actual calls as well as each top-level ID. A composite
 // can otherwise hide an unavailable or repeated child from the preview.
 func validateAssistPlanScript(id string, byID map[string]*activities.Script, seen map[string]bool, depth int) string {
+	if kinzoLevel(id) != 0 {
+		return kinzoStart
+	}
 	if seen[id] {
 		return "连做重复使用脚本或存在循环：" + id
 	}
