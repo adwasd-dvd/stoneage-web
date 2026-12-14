@@ -22,8 +22,8 @@ func TestResidentMarefiaArrival(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	scripts = withKinzoScenery(scripts)
-	levels := map[string]int{"mm-kinzo-35": 35, "mm-kinzo-40": 40}
+	scripts = (&World{game: testWorldGame(t)}).withMineScenery(withKinzoScenery(scripts))
+	levels := map[string]int{"mm-mine-70": 70, "mm-kinzo-35": 35, "mm-kinzo-40": 40}
 	for id, c := range sceneryCases {
 		levels[id] = c.level
 	}
