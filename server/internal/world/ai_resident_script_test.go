@@ -482,7 +482,6 @@ func TestResidentGoldCaptureUsesNativeRouteAndProtectsScriptTarget(t *testing.T)
 		t.Skip("requires the generated script catalog")
 	}
 	w, _, game := setup(t)
-	strayEnemy := petByTemp(t, game, 193)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
@@ -550,13 +549,14 @@ func TestResidentGoldCaptureUsesNativeRouteAndProtectsScriptTarget(t *testing.T)
 		// A wild encounter without the requested species must leave the last
 		// slot available for the next encounter on the same script.
 		run, roster := p.resident.script, e.pets.Pets
-		stray := enemyFighter(w, strayEnemy, 1, battle.EnemySlot(0))
+		stray := enemyFighter(w, game.Battle.Enemies[309], 1, battle.EnemySlot(0))
 		if stray.Name == run.catchNames || !stray.Seed.Capture || !w.canCapture(e, stray) {
 			t.Error("expected a catchable non-target baby")
 			return
 		}
 		stray.HP = 1
-		stray.Drops = nil // Random meat drops can trigger recovery instead of targeting in the next fight.
+		// Keep random food drops from triggering recovery in the next fight.
+		stray.Drops = nil
 		w.startBattleEncounter(e, []*battle.Fighter{stray}, nil, nil, area)
 		miss := e.fight
 		if miss == nil {
