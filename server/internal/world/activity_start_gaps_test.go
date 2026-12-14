@@ -436,6 +436,10 @@ func confirmWaterStoneFlight(t *testing.T, w *World, id int, task *playerAssistT
 			t.Errorf("expected the same campaign to walk to the beautician after landing: state=%s route=%+v", task.state, task.route)
 		}
 	})
+	if n := w.Panics(); n != 0 {
+		t.Fatalf("world recovered %d panics during Water Stone campaign", n)
+	}
+
 }
 
 // Codex review of #678: an assist script finishing with a shop closes the
