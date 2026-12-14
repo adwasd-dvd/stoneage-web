@@ -1103,7 +1103,22 @@ func TestResidentTrainingRideClinicReturn(t *testing.T) {
 					}
 				}
 				if fought {
-					noteResidentTrainingRideBattle([]*entity{e})
+					area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
+					if area == nil {
+						t.Error("no encounter area at the landing")
+						return
+					}
+					w.startBattle(e, area)
+					if e.fight == nil {
+						t.Error("landing encounter did not start")
+						return
+					}
+					if !p.resident.trainingRide.stops[stop.name].fought {
+						t.Error("starting the encounter did not credit the last ride")
+					}
+					// Force escape without a kill or a loot roll.
+					e.fight.b.F[e.fight.slot].Escaped = true
+					w.endBattle(e.fight.room, 1)
 				}
 				// Skip travel to the nurse and use the normal treatment callback.
 				c := p.resident.circuit
@@ -1122,6 +1137,15 @@ func TestResidentTrainingRideClinicReturn(t *testing.T) {
 				w.warpTo(e, fishingVillage, 61, 56)
 				if blocked := w.residentTrainingRideBlocked(e, stop); blocked != !fought {
 					t.Errorf("after treatment fought=%v blocked=%v", fought, blocked)
+				}
+				if fought {
+					floor := ride()
+					r := p.resident.trainingRide
+					if floor != stop.floor || r.last != stop.name {
+						t.Errorf("after encounter landed on %d at %q", floor, r.last)
+					} else if last := r.stops[stop.name]; last.misses != 0 || last.fought {
+						t.Errorf("next ride inherited previous streak: %+v", last)
+					}
 				}
 				checked = true
 			})
