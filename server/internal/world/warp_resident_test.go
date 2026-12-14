@@ -155,7 +155,7 @@ func TestWarpResidentReturn(t *testing.T) {
 // A deferred route cannot take over a new life, a different task or
 // a later game day, even when the gate happens to be open.
 func TestWarpResidentExpiry(t *testing.T) {
-	w, _, playerID, _, now := gapPlayer(t, "expiry")
+	w, _, _, _, now := gapPlayer(t, "expiry")
 	w.Do(func() {
 		*now = time.Unix(saEra+2100, 0)
 		e := contractTestResident(t, w, 400, 87, 102)
