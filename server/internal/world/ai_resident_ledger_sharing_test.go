@@ -263,3 +263,50 @@ func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 		})
 	}
 }
+
+func TestResidentSupplyReliabilityAfterReload(t *testing.T) {
+	w, _, _ := setup(t)
+	var residents []*entity
+	var id int
+	w.Do(func() {
+		var now *time.Time
+		residents, now = bbsResidents(t, w, 2, true)
+		post := &ResidentBBSPost{Board: residentExperienceBoard, Created: now.Unix(), Experience: &residentSupplyExperiencePost{}}
+		w.publishResidentBBS(post)
+		id = post.ID
+		for _, e := range residents {
+			w.recordResidentSupplyWitness(e, post, ResidentBBSResultGood, 1)
+		}
+		if !post.Experience.Reliable || post.Succeeded != 2 {
+			t.Fatal("two independent successes should establish trust before reload")
+		}
+	})
+	if !w.Flush(time.Minute) {
+		t.Fatal("guide was not saved")
+	}
+	w.Do(func() {
+		if err := w.EnableResidentBBS(); err != nil {
+			t.Fatal(err)
+		}
+		post := w.residentBBSPost(id)
+		if post == nil || post.Experience == nil {
+			t.Fatal("missing reloaded guide")
+		}
+		// Historical totals survive, but anonymous votes cannot prove independence.
+		check := func(stage string, failed int, reliable bool) {
+			t.Helper()
+			if post.Succeeded != 2 || post.Failed != failed || post.Experience.Reliable != reliable {
+				t.Fatalf("%s: good=%d failed=%d reliable=%t", stage, post.Succeeded, post.Failed, post.Experience.Reliable)
+			}
+		}
+		check("reload", 0, false)
+		w.recordResidentSupplyWitness(residents[0], post, ResidentBBSResultGood, 1)
+		check("first witness", 0, false)
+		w.recordResidentSupplyWitness(residents[0], post, ResidentBBSResultGood, 1)
+		check("duplicate", 0, false)
+		w.recordResidentSupplyWitness(residents[1], post, ResidentBBSResultGood, 1)
+		check("independent success", 0, true)
+		w.recordResidentSupplyWitness(residents[1], post, ResidentBBSResultFail, 0)
+		check("revised verdict", 1, false)
+	})
+}
