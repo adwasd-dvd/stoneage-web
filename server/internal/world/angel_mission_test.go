@@ -741,6 +741,29 @@ func TestAngelMissionInvitationAndTokenIssue(t *testing.T) {
 	if briefing == nil || !strings.Contains(briefing.Text, missions[2].Detail) {
 		t.Fatalf("expected the angel's own token to present the assigned mission: %+v", briefing)
 	}
+	// A counterpart token cannot bypass admission or carry an active visit out.
+	for _, inside := range []int{int(hero.ID), id} {
+		w.Do(func() {
+			visitor := w.players[inside]
+			w.placeOnFloor(visitor, ticketFloor, 143, 134, 2)
+			visitor.ticketStart = w.now().Unix()
+			visitor.ticketEnd = visitor.ticketStart + 180
+		})
+		angelClient.take()
+		w.ItemUse(id, len(bag)-1, 0)
+		msg, ok := find[*proto.ChatMsg](angelClient.take())
+		if !ok || !strings.Contains(msg.Text, "无法传送") {
+			t.Fatal("missing timed map refusal")
+		}
+		w.Do(func() {
+			visitor := w.players[inside]
+			a := w.players[id]
+			if (a.floor == ticketFloor) != (inside == id) || visitor.ticketEnd != visitor.ticketStart+180 || a.inv[len(bag)-1] == nil || a.inv[len(bag)-1].AngelMissionID != m.ID {
+				t.Error("token crossed the ticket boundary or changed the visit")
+			}
+			w.placeOnFloor(visitor, h.Floor, h.X, h.Y, 2)
+		})
+	}
 	w.Do(func() {
 		angelEntity, heroEntity := w.players[id], w.players[int(hero.ID)]
 		heroEntity.x, heroEntity.y = angelEntity.x+1, angelEntity.y
