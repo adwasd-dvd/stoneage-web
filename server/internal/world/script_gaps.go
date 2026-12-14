@@ -274,6 +274,24 @@ type entryGaps struct {
 	program  bool
 }
 
+// Collect the whole departure list before shopping, including later
+// legs. Only do this for the actual acceptance step, never after taking it.
+func (w *World) questEntryGaps(e *entity, plan activities.Plan, step activities.Step) entryGaps {
+	g := entryGaps{fillable: true}
+	if step.Phase == "accept" && strings.HasPrefix(step.Lack.Name, "feather:") && !residentHasFreight(e) {
+		for _, floor := range plan.EntryFeathers {
+			want := activities.ContractItem{Name: fmt.Sprintf("feather:%d", floor)}
+			if w.contractItemCount(e, want) == 0 && !slices.ContainsFunc(g.missing, func(s scriptShortfall) bool { return s.Item.Name == want.Name }) {
+				g.missing = append(g.missing, itemShortfall(want, 0))
+			}
+		}
+	}
+	if !slices.ContainsFunc(g.missing, func(s scriptShortfall) bool { return s.Item.Name == step.Lack.Name }) {
+		g.missing = append(g.missing, itemShortfall(*step.Lack, w.contractItemCount(e, *step.Lack)))
+	}
+	return g
+}
+
 func (w *World) playerEntryGaps(e *entity, id string) entryGaps {
 	if d, ok := w.playerTrainingDestination(id); ok {
 		var g entryGaps
@@ -300,8 +318,7 @@ func (w *World) playerEntryGaps(e *entity, id string) entryGaps {
 			return entryGaps{}
 		}
 		if step.Lack != nil {
-			s := itemShortfall(*step.Lack, w.contractItemCount(e, *step.Lack))
-			return entryGaps{missing: []scriptShortfall{s}, fillable: true}
+			return w.questEntryGaps(e, plan, step)
 		}
 		if step.Blocked == "" {
 			// The same route check a resident makes before it starts (#660).
@@ -339,8 +356,7 @@ func (w *World) playerEntryGaps(e *entity, id string) entryGaps {
 	if id == caveCampaignID {
 		if plan, found := w.nextCaveCampaignPlan(e); found {
 			if step := w.playerCaveCampaignStep(e, plan); step.Lack != nil {
-				s := itemShortfall(*step.Lack, w.contractItemCount(e, *step.Lack))
-				return entryGaps{missing: []scriptShortfall{s}, fillable: true}
+				return w.questEntryGaps(e, plan, step)
 			}
 		}
 		return entryGaps{}

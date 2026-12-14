@@ -212,6 +212,7 @@ func (p Plan) Next(s State) (Step, bool) {
 			for _, floor := range p.EntryFeathers {
 				if s.HasFeather == nil || !s.HasFeather(floor) {
 					step.Blocked = fmt.Sprintf("需要先准备飞往地图 %d 的羽毛", floor)
+					step.Lack = &ContractItem{Name: fmt.Sprintf("feather:%d", floor)}
 					break
 				}
 			}
