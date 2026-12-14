@@ -128,3 +128,61 @@ func TestManorPermitKeepsRideAfterLoss(t *testing.T) {
 		}
 	})
 }
+
+func TestManorPermitSecretary(t *testing.T) {
+	w, db, g := setup(t)
+	id, cl := foundFamily(t, w, db, g, "秘书家族", "制证人")
+	var n *entity
+	w.Do(func() {
+		defer w.famLock()()
+		p := w.players[id]
+		fm, _, _ := w.fmOf(p)
+		w.claimManor(fm, 0)
+		for _, e := range w.floors[1041] {
+			if e.npc != nil && e.npc.Function == "FmLetter" && e.npc.Family == 1 {
+				n = e
+				break
+			}
+		}
+		if n != nil {
+			w.placeOnFloor(p, n.floor, n.x+1, n.y, 2)
+		}
+	})
+	if n == nil {
+		t.Fatal("missing manor secretary")
+	}
+	open := func() {
+		cl.take()
+		w.Talk(id, n.id)
+		win, _ := find[*proto.NpcWindow](cl.take())
+		if win == nil || win.Seq != 101 {
+			t.Fatalf("secretary menu %+v", win)
+		}
+		w.NpcWindowReply(id, n.id, win.Seq, 0, "2")
+		win, _ = find[*proto.NpcWindow](cl.take())
+		if win == nil || win.Seq != 120 || win.Buttons != BtnYesNo {
+			t.Fatalf("confirm %+v", win)
+		}
+	}
+	open()
+	w.NpcWindowReply(id, n.id, 120, BtnNo, "")
+	open()
+	w.Do(func() { defer w.famLock()(); w.fam.manors[0] = manorState{} })
+	w.NpcWindowReply(id, n.id, 120, BtnYes, "")
+	w.Do(func() {
+		defer w.famLock()()
+		p := w.players[id]
+		if w.hasItem(p, 19005) {
+			t.Error("cancel or stale dialog issued permit")
+		}
+		fm, _, _ := w.fmOf(p)
+		w.claimManor(fm, 0)
+	})
+	open()
+	w.NpcWindowReply(id, n.id, 120, BtnYes, "")
+	w.Do(func() {
+		if !w.hasItem(w.players[id], 19005) {
+			t.Error("confirmed permit missing")
+		}
+	})
+}
