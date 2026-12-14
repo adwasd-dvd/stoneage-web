@@ -93,6 +93,7 @@ say() { echo "$*"; return 47; }
             block.split("```", 1)[0] for block in handoff.split("```bash\n")[1:]
         ]
         for failure, status, log_error in (
+            ("driver", 37, False), ("driver", 37, True),
             ("a652", 17, False), ("routes652", 23, False),
             ("publish a652", 29, False), ("publish routes", 31, False),
             ("publish a652", 29, True), ("publish routes", 31, True),
@@ -111,6 +112,7 @@ say() { echo "$*"; return 47; }
                 for analyzer in ("a652", "routes652"):
                     code = status if analyzer == failure else 0
                     (tools / f"{analyzer}.py").write_text(
+                        "from pathlib import Path\nPath('analysis-started').touch()\n"
                         f"print('{analyzer}')\nraise SystemExit({code})\n"
                     )
                 inject = ""
@@ -139,13 +141,14 @@ say() {
     echo "$*" >> log-attempts
     return 47
 }'''
+                driver_status = status if failure == "driver" else 0
                 wrapper = inject + logger + """
 B=$PWD
 N=1
 cleanup() { rm -f run1/{control,candidate}/world.db; }
 trap cleanup EXIT
-true & DRV=$!
-""" + wait + "cleanup\n" + analysis + 'say "all finished"\n'
+(exit %d) & DRV=$!
+""" % driver_status + wait + "cleanup\n" + analysis + 'say "all finished"\n'
                 (root / "wrapper.sh").write_text(wrapper)
                 script = 'say() { echo "$*"; }\nrun_wrapper() { bash wrapper.sh; }\n' + queue
                 result = subprocess.run(
@@ -155,6 +158,7 @@ true & DRV=$!
                 self.assertIn(f"wrapper finished rc={status}", result.stdout)
                 self.assertFalse(any(copy.exists() for copy in copies))
                 self.assertEqual(list(run.glob("*.part")), [])
+                self.assertEqual((root / "analysis-started").exists(), failure != "driver")
                 if failure == "publish a652":
                     self.assertEqual(
                         (root / "attempts").read_text().splitlines(), [str(run / "a652.json")]
