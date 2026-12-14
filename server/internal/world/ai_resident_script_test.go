@@ -14,6 +14,7 @@ import (
 	"sa/server/internal/activities"
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
+	"sa/server/internal/proto"
 	"sa/server/internal/store"
 )
 
@@ -514,6 +515,10 @@ func TestResidentChoosesGoldCaptureFromAreaGroup(t *testing.T) {
 	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true})
 }
 
+func TestResidentGoldCaptureCounterKillsBaby(t *testing.T) {
+	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, continueRolls: true})
+}
+
 func rollGoldCaptureGroup(t *testing.T, w *World, e *entity, area *data.EncountArea, target string) (*battle.Fighter, *battle.Fighter) {
 	t.Helper()
 	// Only group 1097 can supply 1645 here. Replay the same draw
@@ -555,6 +560,7 @@ func rollGoldCaptureGroup(t *testing.T, w *World, e *entity, area *data.EncountA
 
 type goldCaptureCase struct {
 	rolled        bool
+	continueRolls bool
 	restoreRoom   bool
 	autonomous    bool
 	fillOnArrival bool
@@ -794,13 +800,48 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		if ft.cmd == nil || ft.cmd.Kind != battle.Attack || ft.cmd.Target != other.Slot {
 			t.Errorf("the script must protect the baby while the adult is present, got %+v (baby %d HP, native rate %.1f)",
 				ft.cmd, baby.HP, battle.CaptureRate(ft.b.F[ft.slot], baby))
+			return
 		}
 		if scenario.rolled {
-			// Fix combat rolls separately from the area draw. A counterattack
-			// against the baby or a second attacker can otherwise kill it.
-			ft.b.Rnd = rand.New(rand.NewPCG(1, 1))
+			// Keep the area RNG for the counter case. Reset it only for
+			// the survivor case that continues through capture and reload.
+			if !scenario.continueRolls {
+				ft.b.Rnd = rand.New(rand.NewPCG(1, 1))
+			}
+			observer := &fakeClient{}
+			watchers := ft.room.watchers
+			ft.room.watchers = append(watchers, &entity{client: observer})
+			adultHP, babyHP := other.HP, baby.HP
 			now = now.Add(30 * time.Second)
 			w.tryResolve(ft.room)
+			ft.room.watchers = watchers
+			var events []proto.BattleEvent
+			for _, msg := range observer.take() {
+				if turn, ok := msg.(*proto.BattleTurn); ok {
+					events = append(events, turn.Events...)
+				}
+			}
+			if len(events) < 3 || events[0].Actor != ft.slot || events[0].Kind != string(battle.Attack) || events[0].Target != other.Slot ||
+				!events[0].Dead || other.HP != 0 || events[1].Actor != baby.Slot || events[1].Kind != string(battle.Attack) || !w.hasItem(e, 20259) {
+				t.Errorf("expected adult defeat then baby attack with ring intact: %+v", events)
+				return
+			}
+			t.Logf("adult HP %d -> %d, baby HP %d -> %d, ring retained", adultHP, other.HP, babyHP, baby.HP)
+			for _, ev := range events {
+				t.Logf("%d %s %d %s damage %d HP %d", ev.Actor, ev.Kind, ev.Target, ev.Result, ev.Damage, ev.HP)
+			}
+			if scenario.continueRolls {
+				counter := events[2]
+				if events[1].Target != ft.slot || events[1].Result != "dodge" || counter.Actor != ft.slot || counter.Kind != string(battle.Counter) ||
+					counter.Target != baby.Slot || !counter.Dead || counter.Damage < babyHP || baby.HP != 0 || run.huntCaught || e.pets.Pets != before {
+					t.Error("expected a lethal counter after dodging the baby, without capture")
+				}
+				checkGoldCaptureCredit(t, e, 0)
+				return
+			}
+			if events[1].Target != ft.slot+5 || events[2].Actor != ft.slot+5 || events[2].Kind != "guard" || baby.HP != babyHP {
+				t.Error("expected the baby to attack the defending pet and remain unharmed")
+			}
 			if e.fight != ft || other.HP > 0 || !baby.Alive() || !w.hasItem(e, 20259) {
 				t.Errorf("expected only the baby to survive: adult HP %d, baby HP %d", other.HP, baby.HP)
 				return
@@ -841,7 +882,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 	if n := w.Panics(); n != 0 {
 		t.Fatalf("world panics: %d", n)
 	}
-	if t.Failed() {
+	if t.Failed() || scenario.continueRolls {
 		return
 	}
 	if !w.Flush(8 * time.Second) {
