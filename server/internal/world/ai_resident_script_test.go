@@ -743,16 +743,19 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 	if scenario.fillOnArrival {
 		want = 0
 	}
-	// A fresh roster must recover both counters without replaying the battle.
-	reloaded := New(game, db, slog.Default(), 1)
-	defer close(reloaded.saves)
-	if err := reloaded.LoadAIActors(t.Context(), 1, 1); err != nil {
-		t.Fatal(err)
+	reload := func() (*World, *entity) {
+		t.Helper()
+		next := New(game, db, slog.Default(), 1)
+		t.Cleanup(func() { close(next.saves) })
+		if err := next.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		next.EnableAIResidentExpeditions()
+		next.aiActors.workLedger = residentLedgerOn
+		p := next.aiActors.profiles[aiCompanionProfiles]
+		return next, next.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
 	}
-	reloaded.EnableAIResidentExpeditions()
-	reloaded.aiActors.workLedger = residentLedgerOn
-	p := reloaded.aiActors.profiles[aiCompanionProfiles]
-	e := reloaded.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+	reloaded, e := reload()
 	checkGoldCaptureCredit(t, e, want)
 	reloaded.observeResidentWorkLedger(e)
 	reloaded.observeResidentWorkLedger(e)
@@ -762,6 +765,10 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		t.Fatal("reloaded resident save did not flush")
 	}
 	checkGoldCaptureCredit(t, e, want)
+
+	// Re-read the observed ledger before another observation can repair it.
+	_, saved := reload()
+	checkGoldCaptureCredit(t, saved, want)
 }
 
 func checkGoldCaptureCredit(t *testing.T, e *entity, want int) {
