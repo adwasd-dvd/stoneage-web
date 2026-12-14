@@ -9,7 +9,7 @@ import (
 )
 
 func TestResidentFreightDoorWindow(t *testing.T) {
-	for _, mode := range []string{"tooEarly", "reserved", "jiajia", "opening", "carrying"} {
+	for _, mode := range []string{"tooEarly", "village", "outskirts", "inside", "reserved", "jiajia", "opening", "carrying"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() {
@@ -27,7 +27,26 @@ func TestResidentFreightDoorWindow(t *testing.T) {
 				e.char.Level, e.char.Gold, e.char.HP, e.noenemy = 25, 1800, -1, 1
 				now := time.Unix(saEra+3600, 0)
 				w.now = func() time.Time { return now }
-				if mode == "tooEarly" {
+				switch mode {
+				case "village":
+					w.placeOnFloor(e, fishingVillage, 91, 90, 0)
+				case "outskirts":
+					door := r.circuit.returnVillage[0]
+					w.placeOnFloor(e, fishingOutskirts, door.x+1, door.y, 0)
+				case "inside":
+					w.placeOnFloor(e, fishingFreight.floor, 15, 20, 0)
+					now = now.Add(-5 * time.Minute)
+					if !w.residentFreightScriptReady(e) {
+						t.Error("already inside the freight office")
+					}
+					return
+				}
+				if mode == "village" || mode == "outskirts" {
+					if !w.residentFreightScriptReady(e) || w.waitFreightDoor(e, &fishingFreight) {
+						t.Error("distant pickup must be offered near opening without waiting in place")
+					}
+				}
+				if mode == "tooEarly" || mode == "village" || mode == "outskirts" {
 					now = now.Add(-5 * time.Minute)
 					if w.residentFreightScriptReady(e) {
 						t.Error("offered pickup when door stays closed beyond deadline")
