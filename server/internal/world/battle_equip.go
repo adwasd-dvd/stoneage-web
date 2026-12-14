@@ -21,8 +21,12 @@ func (w *World) battleEquipSlot(e *entity, def *data.ItemDef) int {
 
 // equipInBattle runs at BATTLE_COM_ITEM, not at selection or after the
 // round. Later attacks must see the new defenses and wear the new gear.
-func (w *World) equipInBattle(e *entity, f *battle.Fighter, from int, selected *Item) bool {
-	if e.fight == nil || e.fight.b.F[e.fight.slot] != f || e.inv[from] != selected || !f.Alive() || f.Flown {
+func (w *World) equipInBattle(e *entity, f *battle.Fighter, from int, guard string) bool {
+	if e == nil || e.fight == nil || e.fight.b.F[e.fight.slot] != f || !f.Alive() || f.Flown || from < data.EquipSlots || from >= data.ItemSlots {
+		return false
+	}
+	selected := e.inv[from]
+	if selected == nil || selected.dropGuard() != guard {
 		return false
 	}
 	def := w.itemDef(selected)
@@ -44,6 +48,6 @@ func (w *World) equipInBattle(e *entity, f *battle.Fighter, from int, selected *
 	w.checkMetamo(e)
 	w.updateSprite(e)
 	f.ChangeEquipment(w.playerFighter(e, f.Slot))
-	e.fight.itemsDirty = true
+	e.fight.itemsDirty, e.fight.equipped = true, true
 	return true
 }

@@ -97,8 +97,8 @@ func (b *Battle) useItem(f *Fighter, c Command, ev *[]Event) {
 	none := func() {
 		*ev = append(*ev, Event{Actor: f.Slot, Kind: UseItem, Target: -1, Guardian: -1, Skill: c.ItemName, HP: f.HP, Status: f.Status()})
 	}
-	if c.Equip != nil {
-		if !f.Player || c.Target != f.Slot || !c.Equip(f) {
+	if c.EquipGuard != "" {
+		if !f.Player || c.Target != f.Slot || b.OnEquip == nil || !b.OnEquip(f, c) {
 			none()
 			return
 		}

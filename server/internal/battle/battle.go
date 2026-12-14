@@ -331,10 +331,9 @@ type Command struct {
 	// 使用道具（item.go）：道具的 usefunc、参数、名字、在道具栏的格位，以及道具带的咒术（光镜守的种类）
 	ItemFunc, ItemArg, ItemName string
 	ItemSlot                    int
-	// Executed only if this command survives turn selection, control effects and knockout.
-	Equip     func(*Fighter) bool `json:"-"`
-	ItemMagic *data.Magic
-	FromItem  bool // 道具借用咒术的执行（不做 _PREVENT_TEAMATTACK 的检查）
+	EquipGuard                  string `json:"-"` // selected equipment instance, including binding
+	ItemMagic                   *data.Magic
+	FromItem                    bool // 道具借用咒术的执行（不做 _PREVENT_TEAMATTACK 的检查）
 
 	// 咒术（Kind 为 Magic，magic.go）：用哪一个、要扣的 MP（敌人与宠物技能为 0）
 	Magic *data.Magic
@@ -443,6 +442,8 @@ type Battle struct {
 	NoRisk            bool // Original dojo mode suppresses death penalties and pet kill loyalty.
 	DuelPointBattle   bool // PvE with ENEMY_DUELPOINT, using DP in place of experience
 	waitingRescuers   [Slots]*Fighter
+	// OnEquip rechecks the selected slot at the actual action, after control and knockout checks.
+	OnEquip func(*Fighter, Command) bool
 	// OnKnockout runs equipped revival before the action's victory check. It returns restored HP and the item name.
 	OnKnockout func(*Fighter) (int, string)
 	// CanCapture 是捕获前世界层的检查（BATTLE_CaptureItemCheck 的必要道具、宠物栏有空位），nil 为都可以

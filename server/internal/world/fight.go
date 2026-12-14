@@ -106,6 +106,7 @@ type fight struct {
 	initialTrainingLoadout  *residentTrainingLoadout
 	withdrawalLoadout       *residentTrainingLoadout
 	// itemsDirty：装备在战斗中坏掉或损坏等级变了，回合结束时重发道具栏
+	equipped     bool
 	itemsDirty   bool
 	petsDirty    bool // 宠物身上的道具磨损了（_TAKE_ITEMDAMAGE_FOR_PET）
 	dp           int  // PvP 这场的 DP 增减（CHAR_WORKGETEXP）
@@ -305,6 +306,11 @@ func (w *World) joinRoom(room *battleRoom, m *entity, slot int) {
 		w.removeAIActorPet(m)
 	}
 	b := room.b
+	if b.OnEquip == nil {
+		b.OnEquip = func(f *battle.Fighter, c battle.Command) bool {
+			return w.equipInBattle(room.member(f.Slot), f, c.ItemSlot, c.EquipGuard)
+		}
+	}
 	if b.OnProfessionPractice == nil {
 		b.OnProfessionPractice = func(f *battle.Fighter, practice battle.ProfessionPractice) {
 			e := room.member(f.Slot)
@@ -612,11 +618,7 @@ func (w *World) BattleCommand(charID int, kind string, target, item int) {
 					c = battle.Command{Kind: battle.None}
 					break
 				}
-				selected := e.inv[item]
-				c.ItemName, c.ItemSlot = def.Name, item
-				c.Equip = func(f *battle.Fighter) bool {
-					return w.equipInBattle(e, f, item, selected)
-				}
+				c.ItemName, c.ItemSlot, c.EquipGuard = def.Name, item, e.inv[item].dropGuard()
 				break
 			}
 			if def == nil || def.UseFunc == "" || def.Field == 2 || !itemTargetValid(def, target, e.fight.slot) {
@@ -892,7 +894,8 @@ func (w *World) afterMemberTurn(e *entity, ev []battle.Event) {
 		}
 		e.char.Items = e.inv.String()
 		w.sendInventory(e)
-		if ft.cmd != nil && ft.cmd.Equip != nil {
+		if ft.equipped {
+			ft.equipped = false
 			status := w.statusOf(e)
 			status.HP, status.Mp = f.HP, f.MP
 			e.client.Send(status)

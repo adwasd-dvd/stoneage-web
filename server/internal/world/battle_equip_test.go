@@ -6,6 +6,7 @@ import (
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
+	"sa/server/internal/store"
 )
 
 func TestBattleEquipAndRelog(t *testing.T) {
@@ -91,4 +92,81 @@ func TestBattleEquipAndRelog(t *testing.T) {
 			t.Error("gear did not survive relog")
 		}
 	})
+}
+
+func TestBattleEquipDuel(t *testing.T) {
+	w, db, g := setup(t)
+	a, ac := petOwner(t, w, db, "gear-angel", 80, 80)
+	h, hc := petOwner(t, w, db, "gear-hero", 80, 80)
+	now := w.now().Unix()
+	m, err := db.OfferAngelMission(t.Context(), store.AngelMission{AngelID: a.ID, HeroID: h.ID, Mission: 1, Deadline: now + 3600}, [2]store.AngelMissionEvents{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AcceptAngelMission(t.Context(), m.ID, a.ID, now, now+3600, "[]"); err != nil {
+		t.Fatal(err)
+	}
+	id, peer := int(a.ID), int(h.ID)
+	var slot int
+	w.Do(func() {
+		e := w.players[id]
+		e.inv[23] = w.newItem(g.Items[angelTokenID])
+		e.inv[23].AngelMissionID = m.ID
+		e.inv[24] = w.newItem(g.Items[400])
+		if !w.startDuel(w.players[peer], e) {
+			t.Error("no duel")
+			return
+		}
+		slot = e.fight.slot
+	})
+	if t.Failed() {
+		return
+	}
+	for i, from := range []int{24, 23, 23} {
+		ac.take()
+		hc.take()
+		w.BattleCommand(id, "item", slot, from)
+		w.Do(func() {
+			e := w.players[id]
+			if e.inv[from] == nil {
+				t.Error("premature swap")
+				return
+			}
+			if i == 1 {
+				e.inv[from] = w.newItem(g.Items[400])
+			}
+		})
+		w.BattleCommand(peer, "guard", 0, 0)
+		for _, msgs := range [][]any{ac.take(), hc.take()} {
+			turn, ok := find[*proto.BattleTurn](msgs)
+			if !ok {
+				t.Fatal("duel did not resolve")
+			}
+			got := false
+			for _, ev := range turn.Events {
+				if ev.Kind == "equip" && ev.Actor == slot {
+					got = true
+				}
+			}
+			if got != (i == 2) {
+				t.Errorf("turn %d equip=%v", i, got)
+			}
+		}
+		w.Do(func() {
+			e := w.players[id]
+			if e.inv[data.SlotArm] != nil || e.inv[24] == nil {
+				t.Error("extended or replaced item accepted")
+			}
+			if i == 1 {
+				e.inv[23] = w.newItem(g.Items[angelTokenID])
+				e.inv[23].AngelMissionID = m.ID
+			}
+			if i == 2 {
+				if e.inv[23] != nil || e.inv[data.SlotDeco1] == nil || e.inv[data.SlotDeco1].AngelMissionID != m.ID {
+					t.Error("lost mission binding")
+				}
+				w.endBattle(e.fight.room, -1)
+			}
+		})
+	}
 }
