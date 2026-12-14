@@ -13,8 +13,9 @@ import (
 // destination from a translated title, or repeat a hunt after a reconnect.
 type arrivalJob struct {
 	arrivalTarget
-	before, beforeSecond     int
-	received, receivedSecond bool
+	before, beforeSecond int
+	need, received       int
+	receivedSecond       bool
 }
 
 func arrivalFor(p *activities.Script) (arrivalTarget, bool) {
@@ -45,10 +46,7 @@ func (w *World) beginArrival(e *entity, run *residentScriptRun) bool {
 		return true
 	}
 	if t.item != 0 {
-		j.before = w.countItem(e, t.item)
-		if t.secondItem != 0 {
-			j.beforeSecond = w.countItem(e, t.secondItem)
-		}
+		w.setArrivalMaterials(e, run)
 	}
 	area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
 	if area == nil || area.ProbMax <= 0 || !w.arrivalLoadout(e, run) {
@@ -62,6 +60,33 @@ func (w *World) beginArrival(e *entity, run *residentScriptRun) bool {
 	run.expires = w.now().Add(4 * time.Minute)
 	w.recordAIProfile(e.aiActor, "到站采猎", run.script.Title+" · "+j.goal(w))
 	return w.stepArrival(e, run)
+}
+
+// A ledger outing fills one exact shortage, even at a site with two
+// products. Independent trips still collect one of each listed material.
+func (w *World) setArrivalMaterials(e *entity, run *residentScriptRun) {
+	j := run.arrival
+	j.need = 1
+	ledger := e.aiActor.resident.workLedger
+	if w.residentLedgerMode() == residentLedgerOn && ledger != nil && !ledger.fromPreviousLife(e) {
+		for i := range ledger.Blocked {
+			b := &ledger.Blocked[i]
+			id := b.NeedItem.ID
+			if b.Reason != residentBlockItem || !b.filling(w.now()) || b.Filler.Bid.Script != run.entryID ||
+				id <= 0 || (id != j.item && id != j.secondItem) {
+				continue
+			}
+			missing := b.NeedCount - w.countItem(e, id)
+			if missing > 0 {
+				j.item, j.secondItem, j.need = id, 0, missing
+				break
+			}
+		}
+	}
+	j.before = w.countItem(e, j.item)
+	if j.secondItem != 0 {
+		j.beforeSecond = w.countItem(e, j.secondItem)
+	}
 }
 
 // Prefer the current pet, then an eligible reserve. If the pet alone
@@ -98,7 +123,7 @@ func (j *arrivalJob) goal(w *World) string {
 		}
 		return fmt.Sprint(id)
 	}
-	goal := "收集 " + name(j.item) + " ×1"
+	goal := fmt.Sprintf("收集 %s ×%d", name(j.item), max(1, j.need))
 	if j.secondItem != 0 {
 		goal += "、" + name(j.secondItem) + " ×1"
 	}
@@ -107,20 +132,28 @@ func (j *arrivalJob) goal(w *World) string {
 
 // Credit only assigned wild loot that actually entered the bag, never an
 // existing stack, a purchase, a ground pickup or a rejected full-bag drop.
-func (w *World) arrivalDrop(e *entity, area *data.EncountArea, id int) {
+func arrivalLootJob(e *entity, area *data.EncountArea) *arrivalJob {
 	if area == nil || e.aiActor == nil || e.aiActor.resident == nil {
-		return
+		return nil
 	}
 	run := e.aiActor.resident.script
 	if run == nil || run.arrival == nil || !run.isPatrolEncounter(area) {
-		return
+		return nil
 	}
 	j := run.arrival
 	if j.item == 0 || !j.at(e) {
+		return nil
+	}
+	return j
+}
+
+func (w *World) arrivalDrop(e *entity, area *data.EncountArea, id int) {
+	j := arrivalLootJob(e, area)
+	if j == nil {
 		return
 	}
 	if id == j.item {
-		j.received = true
+		j.received++
 	}
 	if id == j.secondItem {
 		j.receivedSecond = true
@@ -131,8 +164,19 @@ func (j *arrivalJob) done(w *World, e *entity, run *residentScriptRun) bool {
 	if j.pet != "" {
 		return run.huntCaught
 	}
-	return j.received && w.countItem(e, j.item) > j.before &&
+	need := max(1, j.need)
+	return j.received >= need && w.countItem(e, j.item)-j.before >= need &&
 		(j.secondItem == 0 || j.receivedSecond && w.countItem(e, j.secondItem) > j.beforeSecond)
+}
+
+// Keep the normal two-slot departure margin. A ledger job already in
+// progress can use the last free slot for its final outstanding drop.
+func (w *World) canContinueArrival(e *entity, j *arrivalJob) bool {
+	if w.arrivalSpace(e, j.arrivalTarget) {
+		return true
+	}
+	return j.need > 1 && j.received == j.need-1 && w.freeBagSlots(e) == 1 && !w.reserveAdultRiteBag(e) &&
+		w.countItem(e, j.item)-j.before == j.need-1
 }
 
 func (w *World) stepArrival(e *entity, run *residentScriptRun) bool {
@@ -150,7 +194,7 @@ func (w *World) stepArrival(e *entity, run *residentScriptRun) bool {
 		w.finishResidentScript(e, "采猎时段结束，未收齐目标", false)
 	case !w.aiActors.adaptiveTraining || e.aiActor.owner != nil || e.party != nil || e.bus != nil || e.assistTask != nil || !j.at(e) ||
 		w.game.Battle == nil || w.Rules.EncounterRate <= 0 || !run.isPatrolEncounter(w.game.Battle.AreaAt(e.floor, e.x, e.y)) ||
-		w.encounterBlocked(e) || run.casualtyCost > 0 || e.char.HP >= 0 && e.char.HP*4 < hp*3 || !w.arrivalSpace(e, j.arrivalTarget):
+		w.encounterBlocked(e) || run.casualtyCost > 0 || e.char.HP >= 0 && e.char.HP*4 < hp*3 || !w.canContinueArrival(e, j):
 		w.finishResidentScript(e, "停止采猎，检查位置、战力、空位和遇敌条件", false)
 	default:
 		e.aiActor.goal = fmt.Sprintf("%s · 原地遇敌 %d/12", j.goal(w), run.huntBattles)
