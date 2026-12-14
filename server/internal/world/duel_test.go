@@ -61,12 +61,16 @@ func TestFamilyWarDuelSelection(t *testing.T) {
 	c, _ := petOwner(t, w, db, "客兵", 30, 60)
 	w.Family(int(c.ID), "J|0|2|客家|0")
 	w.Family(b, "M|客兵|1|1")
+	d, _ := petOwner(t, w, db, "主兵", 30, 60)
+	w.Family(int(d.ID), "J|0|1|主家|0")
+	w.Family(a, "M|主兵|1|1")
 	var war *fmWar
 	w.Do(func() {
 		defer w.famLock()()
 		war = w.warOf(15)
 		*war = fmWar{ID: 15, Manor: -1, Host: 1, Guest: 2, At: w.now().Unix(), Flag: warFighting}
 		w.placeOnFloor(w.players[a], 142, 15, 8, 0)
+		w.placeOnFloor(w.players[int(d.ID)], 142, 15, 8, 0)
 		for _, id := range []int{b, int(c.ID)} {
 			w.placeOnFloor(w.players[id], 142, 15+MOVE[0][0], 8+MOVE[0][1], 4)
 			w.players[id].fs &^= fsDuel
@@ -94,6 +98,17 @@ func TestFamilyWarDuelSelection(t *testing.T) {
 	}
 	pick := choose()
 	w.NpcWindowReply(a, 0, duelSelectSeq, BtnCancel, pick)
+	pick = choose()
+	w.Do(func() {
+		w.joinPartyMain(w.players[int(c.ID)], w.players[int(d.ID)])
+	})
+	w.NpcWindowReply(a, 0, duelSelectSeq, 0, pick)
+	w.Do(func() {
+		if w.players[a].fight != nil {
+			t.Error("temporary eligibility transferred to an allied leader")
+		}
+		w.leaveParty(w.players[int(c.ID)], false)
+	})
 	pick = choose()
 	w.Do(func() {
 		w.players[int(c.ID)].x += 5

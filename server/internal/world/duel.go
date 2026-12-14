@@ -95,7 +95,12 @@ func partyHead(e *entity) *entity {
 
 // NPC_FMBATTLESET 在开战时设置 CHAR_ISDUEL。这里按当前对阵判断，不改个人开关。
 func (w *World) duelEnabled(e, o *entity) bool {
-	return o.fs&fsDuel != 0 || w.warOpponents(e, o)
+	if o.fs&fsDuel != 0 {
+		return true
+	}
+	// 选中队员时实际挑战的是队长，不能把临时资格转给其他阵营。
+	head := partyHead(o)
+	return w.warOpponents(e, o) && (head == o || w.warOpponents(e, head))
 }
 
 // duelSelectReply 是 CHAR_JoinDuel_WindowResult：再检查目标状态、距离和决斗资格。
