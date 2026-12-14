@@ -329,13 +329,17 @@ func (w *World) prepareResidentScript(e *entity, p *activities.Script, remedy re
 			}
 			return w.prepareResidentSupply(e, p, fares, false)
 		}
+		var funding *residentWorkResume
+		if w.now().Before(r.nextScriptTrial) && w.freightFundedResume(e, p) {
+			funding = r.workLedger.Resume
+		}
 		out := fmt.Sprintf("feather:%d", t.village.villageFloor)
 		if !w.residentScriptUseItem(e, []string{out}) || !onCircuit(t.village, e.floor) {
 			w.noteResidentScriptSkip(e, p, w.explainBlocked(remedy.shortfall, "准备失败："+remedy.describe()))
 			r.nextScriptTrial = w.now().Add(4 * time.Minute)
 			return false
 		}
-		r.prepTrip = &residentPrepTrip{limit: remedy.good.price * remedy.count, village: t.village, item: remedy.shortfall.Item, need: remedy.shortfall.Need,
+		r.prepTrip = &residentPrepTrip{freightResume: funding, limit: remedy.good.price * remedy.count, village: t.village, item: remedy.shortfall.Item, need: remedy.shortfall.Need,
 			until: w.now().Add(40 * time.Minute)}
 		w.recordAIProfile(e.aiActor, "跨村采购", p.Title+" · "+remedy.describe())
 		w.recordResidentTravel(e, "为"+p.Title+"飞往"+t.place+"采购")

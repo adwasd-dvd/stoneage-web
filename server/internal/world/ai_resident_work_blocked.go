@@ -457,7 +457,7 @@ func (w *World) queueResidentGapResume(e *entity, l *residentWorkLedger, frame r
 		if b := l.block(frame.Key); b != nil {
 			res.checkpoint = b.checkpoint
 			if b.freightFunded && now.Before(b.earnStartUntil) {
-				res.freightGold = b.NeedGold
+				res.freightFunded = true
 			}
 			res.materialTrip = b.materialTrip
 		}

@@ -552,6 +552,7 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 	}
 	if res := line.freightResume; res != nil {
 		if !isResident(e) || e.aiActor.resident.workLedger == nil || e.aiActor.resident.workLedger.Resume != res ||
+			line.category != supplySell && line.good.price*count > w.residentDiscretionaryGold(e) ||
 			w.aiActors.scripts[res.Bid.Script] == nil || !w.freightFundedResume(e, w.aiActors.scripts[res.Bid.Script]) {
 			w.finishPlayerAssistTask(e, "stopped", "货运后接回的任务已变更或过期，停止补给")
 			return

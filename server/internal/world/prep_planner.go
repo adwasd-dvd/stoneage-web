@@ -75,13 +75,14 @@ type prepTrip struct {
 // residentPrepTrip is a resident's trip in progress: it flew to buy the item
 // and flies home once it holds it.
 type residentPrepTrip struct {
-	after   *residentActivityReturn
-	limit   int
-	ordered bool
-	village *aiResidentCircuit
-	item    activities.ContractItem
-	need    int
-	until   time.Time
+	freightResume *residentWorkResume
+	after         *residentActivityReturn
+	limit         int
+	ordered       bool
+	village       *aiResidentCircuit
+	item          activities.ContractItem
+	need          int
+	until         time.Time
 }
 
 // residentEarnGoal is "earn the gold" as a quest's prerequisite goal: the
@@ -441,7 +442,9 @@ func (w *World) stepResidentPrepTrip(e *entity) bool {
 		remedy, ok := w.itemRemedy(e, s, src)
 		if ok && remedy.kind == remedyBuy && !t.ordered && remedy.gold <= t.limit && remedy.count == t.need-have {
 			t.ordered = true
-			if w.holdResidentSupply(e, []supplyLine{remedy.supplyLine()}, "跨村采购 · "+remedy.describe(), nil, nil) {
+			line := remedy.supplyLine()
+			line.freightResume = t.freightResume
+			if w.holdResidentSupply(e, []supplyLine{line}, "跨村采购 · "+remedy.describe(), nil, nil) {
 				return true
 			}
 		}
