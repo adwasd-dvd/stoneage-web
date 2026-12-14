@@ -344,3 +344,70 @@ func TestResidentWaterBreathAssistUsesBattleDrops(t *testing.T) {
 		}
 	})
 }
+
+func TestFieldRecoveryMountThresholds(t *testing.T) {
+	w, _, game := setup(t)
+	id, battle, _, ride, _, _ := petSwapOwner(t, w, "mount-heal", proto.AssistConfig{})
+	spirit := fieldAssistTestSpirit(game)
+	if spirit == nil {
+		t.Fatal("missing spirit")
+	}
+	for _, tc := range []struct {
+		name                string
+		split, same, paused bool
+		battleHP, rideHP    int
+		heal                bool
+	}{
+		{"legacy", false, false, false, 70, 0, true},
+		{"ride off", true, false, false, 70, 0, false},
+		{"ride only", true, false, false, 0, 70, true},
+		{"lower mount", true, false, false, 70, 25, false},
+		{"dual higher mount", true, true, false, 25, 70, true},
+		{"dual higher battle", true, true, false, 70, 25, true},
+		{"dual below both", true, true, false, 20, 25, false},
+		{"pause override", true, false, true, 0, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := proto.AssistConfig{Spirits: true, PetHP: tc.battleHP, SeparateRideHP: tc.split, RideHP: tc.rideHP}
+			if tc.paused {
+				cfg.PauseEncounterHP, cfg.ResumeEncounterHP = 65, 85
+			}
+			w.ConfigureAssist(id, cfg)
+			w.Do(func() {
+				e := w.players[id]
+				e.inv[data.EquipSlot(spirit.Type)] = w.newItem(spirit)
+				e.char.MP = 100
+				e.pets.Battle = battle
+				if tc.same {
+					e.pets.Battle = ride
+				}
+				setPetHP(w, e.pets.Pets[battle], 100)
+				p := e.pets.Pets[ride]
+				setPetHP(w, p, 50)
+				before := p.HP
+				wantMP := 100
+				if tc.heal {
+					wantMP -= spirit.MagicMP
+				}
+				if got := w.tickFieldRecovery(e); got != tc.heal || (p.HP > before) != tc.heal || e.char.MP != wantMP {
+					t.Errorf("healed=%v hp=%d->%d MP=%d want %d", got, before, p.HP, e.char.MP, wantMP)
+				}
+			})
+		})
+	}
+}
+
+func TestResidentScriptRecoveryRideHP(t *testing.T) {
+	base := []string{"1", "65", "70", "25", "1", "1", "0", "0"}
+	for _, arg := range []string{"-1", "96", "abc"} {
+		if _, ok := residentScriptRecovery(append(base, arg)); ok {
+			t.Errorf("accepted %q", arg)
+		}
+	}
+	for _, args := range [][]string{base[:6], base, append(base, "0"), append(base, "95")} {
+		r, ok := residentScriptRecovery(args)
+		if !ok || r.separateRideHP != (len(args) == 9) || r.petHP != 70 || (len(args) == 9 && r.rideHP != data.Atoi(args[8])) {
+			t.Errorf("%v: %+v", args, r)
+		}
+	}
+}

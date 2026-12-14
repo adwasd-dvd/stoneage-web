@@ -396,6 +396,8 @@ type AssistConfig struct {
 	PetSwapQuality    bool   `json:"petSwapQuality,omitempty"`
 	PetSwapRide       bool   `json:"petSwapRide,omitempty"`
 	PetSwapOrder      []int  `json:"petSwapOrder,omitempty"`
+	SeparateRideHP    bool   `json:"separateRideHP,omitempty"`
+	RideHP            int    `json:"rideHP,omitempty"`
 }
 
 func (*AssistConfig) MsgType() string { return "AssistConfig" }

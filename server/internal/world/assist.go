@@ -18,6 +18,8 @@ type fieldAssist struct {
 
 type fieldRecovery struct {
 	healHP, petHP, mp    int
+	separateRideHP       bool
+	rideHP               int
 	medicine, spirits    bool
 	pauseBelow, resumeAt int
 }
@@ -41,6 +43,7 @@ func (w *World) ConfigureAssist(charID int, config proto.AssistConfig) {
 		w.useWaterBreathAssist(e)
 		a.fieldRecovery = fieldRecovery{
 			healHP: max(0, min(95, config.HealHP)), petHP: max(0, min(95, config.PetHP)),
+			separateRideHP: config.SeparateRideHP, rideHP: max(0, min(95, config.RideHP)),
 			mp: max(0, min(95, config.KeepMP)), medicine: config.Medicine, spirits: config.Spirits,
 		}
 		a.fieldRecovery.setEncounterThresholds(config.PauseEncounterHP, config.ResumeEncounterHP)
@@ -134,6 +137,7 @@ func (w *World) tickFieldRecovery(e *entity) bool {
 	if state.paused {
 		policy.healHP = max(policy.healHP, policy.resumeAt)
 		policy.petHP = max(policy.petHP, policy.resumeAt)
+		policy.rideHP = max(policy.rideHP, policy.resumeAt)
 	}
 	healed := w.recoverWithAssist(e, policy)
 	w.reportEncounterRecovery(e, state, healed)
@@ -165,13 +169,26 @@ func (w *World) recoverWithAssist(e *entity, a fieldRecovery) bool {
 	maxHP, maxMP := w.maxHPMP(e)
 	// Heal the battle pet first: losing it also costs loyalty and removes most
 	// of the team's damage. The mount is next, then the character.
-	for _, slot := range []int{e.pets.Battle, e.pets.Ride} {
+	rideHP := a.petHP
+	if a.separateRideHP {
+		rideHP = a.rideHP
+	}
+	battle, ride := e.pets.Battle, e.pets.Ride
+	if battle == ride {
+		a.petHP = max(a.petHP, rideHP)
+		ride = -1
+	}
+	for _, role := range [...]struct{ slot, threshold int }{{battle, a.petHP}, {ride, rideHP}} {
+		slot := role.slot
+		if slot < 0 || role.threshold <= 0 {
+			continue
+		}
 		p := w.petAt(e, slot)
 		if p == nil || p.Away || p.HP <= 0 {
 			continue
 		}
 		maxHP := w.petMaxHP(p)
-		if p.HP*100 < a.petHP*maxHP && w.assistHealTarget(e, a, p, slot+1, maxHP-p.HP) {
+		if p.HP*100 < role.threshold*maxHP && w.assistHealTarget(e, a, p, slot+1, maxHP-p.HP) {
 			return true
 		}
 	}
