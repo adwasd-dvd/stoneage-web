@@ -309,6 +309,14 @@ const taskGroups = [
       "quest:hero-wind-stone", "quest:hero-fire-stone", "quest:hero-four-stones"],
     prep: ["quest:forestry-permit", "quest:hero-kamei-pole"],
     hint: "先选连做查看进度和缺项。需要单独备料时，选下方的准备脚本。" },
+  // Keep handoffs in story order, even if a later route is closer.
+  { title: "金飞航空", ordered: true, routes: [
+    "s2-a56fc31e6126", "s2-7c9967613968", "s2-c8386b321425",
+    "s2-283d64a4835a", "s2-84e84d2df025", "s2-989cc32a8c74"],
+    hint: "按进度选一段。抓飞龙后自行到米兰达机场，找克拉克拿推荐函。进公司先换捕捉说明书，再核对要交的飞龙。过阵、打老大和交付由你操作。" },
+  { title: "红暴任务", ordered: true, parts: ["quest:hero-island-rescue"], routes: [
+    "s2-dff4ea3ecc0e", "s2-eb5a6bc1d187", "s2-11a8c1c282ae", "s2-07e5407727dd", "s2-3e6d2af1dcb6"],
+    hint: "寻找失踪的孙女可做到龙王。后续每段只带路，按提示自己对话。埋好守护后自行回福村，确认票价再乘机，到米兰达机场后选取石路线。" },
   { title: "五兄弟之谜", main: "quest:five-brothers", aliases: "五兄弟人龙 5兄弟 黄人龙",
     routes: ["assa-94b0d99e1d35"], hint: "交付智慧晶石前可选择奖励。达那路线只负责带路。" },
   { title: "哥亚山领宠", main: "quest:goaya" },
@@ -368,6 +376,7 @@ function scriptFolder(entry) {
   if (stage) return ["转生", stage[0]];
   const { category, title = "", id = "" } = entry;
   if (referenceOnly(entry)) return ["旧版参考", category || "其他"];
+  if (entry.folder?.startsWith("任务带路 › ")) return ["任务", entry.folder.slice("任务带路 › ".length)];
   if (entry.folder) {
     const group = { 宠物培养: "养宠", 赚钱: "赚钱与补给", 贝壳: "赚钱与补给", 红暴: "任务" }[category] || category;
     if (/六转任务|转生任务/.test(entry.folder)) return ["转生", entry.folder];
@@ -420,7 +429,8 @@ export function filterScriptCatalog(entries, query, category, showUnavailable, f
     if (folder && section !== folder) return false;
     const stage = rebirthSteps.get(entry.id);
     const target = taskGroups.find(g => g.main === entry.id);
-    const name = normalize([entry.title, group, section, target?.title, target?.aliases, ...(stage || [])].join(" "));
+    const related = taskGroups.find(g => g.ordered && g.parts?.includes(entry.id));
+    const name = normalize([entry.title, group, section, related?.title, target?.title, target?.aliases, ...(stage || [])].join(" "));
     if (terms.length && !terms.every((term) => name.includes(term))) {
       const text = normalize([name, entry.id, entry.purpose, ...(entry.maps ?? []), ...(entry.steps ?? []),
         ...(entry.needs ?? []), ...(entry.produces ?? []),
@@ -1202,7 +1212,7 @@ export class FieldAssist {
     const ids = group ? [...group.choices.keys()] : [];
     const entries = group ? this.catalog.filter(e => group.choices.has(e.id) && catalogListed(e, this.showUnavailable.checked))
       .sort((a, b) => {
-        if (group.choices.get(a.id) === "带路" && group.choices.get(b.id) === "带路") {
+        if (!group.ordered && group.choices.get(a.id) === "带路" && group.choices.get(b.id) === "带路") {
           const rank = scriptAvailability(a).rank - scriptAvailability(b).rank;
           if (rank) return rank;
         }
