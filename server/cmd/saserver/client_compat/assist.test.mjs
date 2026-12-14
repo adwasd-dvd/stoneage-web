@@ -1811,6 +1811,12 @@ test("dream cave separates optional feather shop, direct travel and night entran
   const card = taskChoices([...rows].reverse()).find(g => g.title === "梦幻洞窟");
   assert.equal(card.target, "");
   assert.deepEqual([...card.choices.keys()], ids);
+  const pickup = { id: "quest:dream-light", native: true, title: "梦幻洞窟 · 向老人领取先见之光", category: "任务" };
+  const group = taskChoices([pickup, ...rows]).find(g => g.title === "梦幻洞窟");
+  assert.deepEqual([...group.choices.keys()], [...ids.slice(0,3), pickup.id, ids[3]]);
+  assert.equal(group.choices.get(pickup.id), "单段");
+  assert.match(group.hint, /成人礼.*前三次.*留一格/);
+  assert.deepEqual(filterScriptCatalog([pickup], "梦幻 先见之光", "任务", true), [pickup]);
   const old = taskChoices(rows.slice(1,3)).find(g => g.title === "梦幻洞窟");
   assert.deepEqual([...old.choices.keys()], ids.slice(1,3));
   assert.deepEqual(filterScriptCatalog(rows, "福村 直达", "任务", true), [rows[0]]);

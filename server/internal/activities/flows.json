@@ -11508,5 +11508,24 @@
         "FromSide": 1
       }
     ]
+  },
+  {
+    "ID": "dream-light",
+    "Title": "梦幻洞窟 · 向老人领取先见之光",
+    "Source": "梦幻洞窟(黑夜) 130–136、seimu/event/event01_1",
+    "CompletionItem": 2603,
+    "RequirementPhases": true,
+    "Solo": true,
+    "Stage": [
+      {"Title": "向村中的老人领取先见之光（第3次）", "DialogueType": "request", "DialogueEvent": 34, "FreeBag": 1,
+       "Require": {"Floor": 6000, "FinishedEvents": [4, 32, 33], "NotFinished": 34, "MissingItem": 2603},
+       "Target": {"Floor": 6000, "At": [73, 54], "Action": "exchange", "NPC": "seimu/event/event01_1"}},
+      {"Title": "向村中的老人领取先见之光（第2次）", "DialogueType": "request", "DialogueEvent": 33, "FreeBag": 1,
+       "Require": {"Floor": 6000, "FinishedEvents": [4, 32], "NotFinished": 33, "MissingItem": 2603},
+       "Target": {"Floor": 6000, "At": [73, 54], "Action": "exchange", "NPC": "seimu/event/event01_1"}},
+      {"Title": "向村中的老人领取先见之光（第1次）", "DialogueType": "request", "DialogueEvent": 32, "FreeBag": 1,
+       "Require": {"Floor": 6000, "FinishedEvents": [4], "NotFinished": 32, "MissingItem": 2603},
+       "Target": {"Floor": 6000, "At": [73, 54], "Action": "exchange", "NPC": "seimu/event/event01_1"}}
+    ]
   }
 ]
