@@ -209,6 +209,7 @@ func TestAssistReplacesAPetThatFellInBattle(t *testing.T) {
 
 func TestResidentUsesTheSameAutomaticPetSwap(t *testing.T) {
 	w, _, game := setup(t)
+	var skipReason string
 	completed := false
 	w.Do(func() {
 		e, now, _ := decisionResident(t, w, "")
@@ -218,7 +219,8 @@ func TestResidentUsesTheSameAutomaticPetSwap(t *testing.T) {
 		slot := e.pets.Battle
 		pet := w.petAt(e, slot)
 		if here == nil || pet == nil {
-			t.Skip("fixture requires the Danna encounter and a battle pet")
+			skipReason = "fixture requires the Danna encounter and a battle pet"
+			return
 		}
 		spare := -1
 		for i := range e.pets.Pets {
@@ -228,7 +230,8 @@ func TestResidentUsesTheSameAutomaticPetSwap(t *testing.T) {
 			}
 		}
 		if spare < 0 {
-			t.Skip("no free pet slot")
+			skipReason = "no free pet slot"
+			return
 		}
 		set := func(p *Pet, raw int) {
 			p.Level, p.Vital, p.Str, p.Tgh, p.Dex = 120, raw, raw, raw, raw
@@ -245,13 +248,15 @@ func TestResidentUsesTheSameAutomaticPetSwap(t *testing.T) {
 		// Off until the server enables it for residents.
 		setPetHP(w, pet, 5)
 		if w.tickAssistPetSwap(e) || e.pets.Battle != slot {
-			t.Fatal("residents swap only after EnableResidentPetSwap")
+			t.Error("residents swap only after EnableResidentPetSwap")
+			return
 		}
 		w.EnableResidentPetSwap()
 		// Defaults follow the disposition, and the same settings apply.
 		for risk, want := range map[int]int{0: 40, 2: 30, 4: 20} {
 			if got := residentPetSwapDefaults(residentDisposition{Risk: risk}); !got.enabled || got.hp != want || !got.down || !got.quality || got.ride {
-				t.Fatalf("risk %d defaults: %+v", risk, got)
+				t.Errorf("risk %d defaults: %+v", risk, got)
+				return
 			}
 		}
 		// A script can reserve its battle pet. Releasing that choice must
@@ -283,7 +288,8 @@ func TestResidentUsesTheSameAutomaticPetSwap(t *testing.T) {
 		set(pet, 5_000_000)
 		w.improveResidentBattlePet(e)
 		if e.pets.Battle != spare {
-			t.Fatalf("the normal pet choice undid the swap at once: battle=%d", e.pets.Battle)
+			t.Errorf("the normal pet choice undid the swap at once: battle=%d", e.pets.Battle)
+			return
 		}
 
 		// Third check, residents only: the pet's level fits this area but its
@@ -293,10 +299,12 @@ func TestResidentUsesTheSameAutomaticPetSwap(t *testing.T) {
 		set(pet, 100)
 		set(&reserve, 1_000_000)
 		if w.residentBattlePetQualityGap(e, here) == "" {
-			t.Skip("the fixture pet is not diagnosed as too weak here")
+			skipReason = "the fixture pet is not diagnosed as too weak here"
+			return
 		}
 		if !w.tickAssistPetSwap(e) || e.pets.Battle != spare || r.petSwap == nil || r.petSwap.area != here.Index {
-			t.Fatalf("the diagnosed pet should be swapped and the choice kept: battle=%d hold=%+v", e.pets.Battle, r.petSwap)
+			t.Errorf("the diagnosed pet should be swapped and the choice kept: battle=%d hold=%+v", e.pets.Battle, r.petSwap)
+			return
 		}
 		// A pet being trained on purpose is never swapped out.
 		*now = now.Add(time.Hour)
@@ -305,10 +313,14 @@ func TestResidentUsesTheSameAutomaticPetSwap(t *testing.T) {
 		r.practicePet = pet
 		setPetHP(w, pet, 5)
 		if w.tickAssistPetSwap(e) || e.pets.Battle != slot {
-			t.Fatal("a practice pet stays out")
+			t.Error("a practice pet stays out")
+			return
 		}
 		completed = true
 	})
+	if skipReason != "" && w.Panics() == 0 {
+		t.Skip(skipReason)
+	}
 	if !completed || w.Panics() != 0 {
 		t.Fatalf("resident swap callback completed=%t panics=%d", completed, w.Panics())
 	}
