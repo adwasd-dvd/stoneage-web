@@ -324,3 +324,13 @@
 .sa-assist-buttons button, .sa-assist-buttons select { min-height: 24px; padding: 1px 6px; }
 .sa-assist-target { padding-inline-start: 12px; }
 .sa-assist-details output[role="status"] { display: block; color: #ffce93; }
+
+.sa-assist .sa-assist-recovery { gap: 5px; }
+.sa-assist .sa-assist-recovery label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sa-assist .sa-assist-recovery input[type="number"] { width: 5.5em; }
+.sa-assist .sa-assist-recovery input:disabled { opacity: .65; }

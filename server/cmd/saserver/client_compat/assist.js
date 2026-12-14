@@ -953,6 +953,7 @@ export class FieldAssist {
       button.onclick = () => this.selectSettingsPage(id);
     }
     this.settingsPages = pages;
+    pages.get("recovery").section.classList.add("sa-assist-recovery");
     const policyFields = new Map();
     const option = (parent, key, label, type = "checkbox", max = 95) => {
       const row = element("label", label, parent, { class: type === "checkbox" ? "sa-assist-check" : "" });

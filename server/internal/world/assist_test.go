@@ -428,3 +428,76 @@ func TestResidentScriptRecoveryRideHP(t *testing.T) {
 		}
 	}
 }
+
+func TestPlayerTrainingCampaignMountUsesSeparateRecoveryThreshold(t *testing.T) {
+	w, _, _ := setup(t)
+	id, battle, _, ride, _, _ := petSwapOwner(t, w, "ridecampaign", proto.AssistConfig{})
+	w.ConfigureAssist(id, proto.AssistConfig{PetHP: 80, SeparateRideHP: true, RideHP: 40})
+	w.Do(func() {
+		e := w.players[id]
+		e.char.HP, _ = w.maxHPMP(e)
+		setPetHP(w, e.pets.Pets[battle], 100)
+		setPetHP(w, e.pets.Pets[ride], 60)
+		if w.checkPlayerTrainingVitals(e, true) {
+			t.Error("healthy mount paused by battle pet threshold")
+		}
+		e.assist.petHP, e.assist.rideHP = 40, 80
+		if !w.checkPlayerTrainingVitals(e, true) {
+			t.Error("campaign ignored injured mount")
+		}
+		e.assist.rideHP = 0
+		setPetHP(w, e.pets.Pets[ride], 15)
+		if !w.checkPlayerTrainingVitals(e, true) {
+			t.Error("campaign lost its safety threshold")
+		}
+	})
+}
+
+func TestPlayerTrainingMountPauseRecovery(t *testing.T) {
+	w, _, game := setup(t)
+	id, battle, _, ride, _, _ := petSwapOwner(t, w, "ride-resume", proto.AssistConfig{})
+	spirit := fieldAssistTestSpirit(game)
+	if spirit == nil {
+		t.Fatal("missing spirit")
+	}
+	w.ConfigureAssist(id, proto.AssistConfig{PetHP: 25, SeparateRideHP: true, RideHP: 60, Spirits: true})
+	w.Do(func() {
+		e := w.players[id]
+		e.char.HP, _ = w.maxHPMP(e)
+		e.char.MP = 0
+		task := &playerAssistTask{plan: activities.Plan{ID: "mount-resume", Title: "测试"}, state: "running"}
+		e.assistTask = task
+		e.pets.Battle = ride
+		p := e.pets.Pets[ride]
+		setPetHP(w, p, 50)
+		if w.checkPlayerTrainingVitals(e, false) {
+			t.Error("non-campaign used the mount pause line")
+			task.state = "running"
+		}
+		if !w.checkPlayerTrainingVitals(e, true) || task.resume.rideHP != 80 || task.resume.petHP != 0 {
+			t.Errorf("wrong resume condition: %+v", task.resume)
+		}
+		e.pets.Ride = -1
+		if !w.assistResumeMet(e, task.resume) {
+			t.Error("dismount did not clear mount pause")
+		}
+		e.pets.Battle, e.pets.Ride = battle, ride
+		setPetHP(w, e.pets.Pets[battle], 100)
+		setPetHP(w, p, 65)
+		before := p.HP
+		e.inv[data.EquipSlot(spirit.Type)] = w.newItem(spirit)
+		e.char.MP = 100
+		if !w.tickFieldRecovery(e) || p.HP <= before {
+			t.Error("mount recovery stopped between trigger and resume thresholds")
+		}
+		setPetHP(w, p, 85)
+		if !w.assistResumeMet(e, task.resume) || w.tickFieldRecovery(e) {
+			t.Error("mount recovery did not stop when ready")
+		}
+		setPetHP(w, p, 65)
+		e.assist.rideHP = 0
+		if w.tickFieldRecovery(e) {
+			t.Error("disabled mount care spent MP")
+		}
+	})
+}
