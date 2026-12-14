@@ -608,6 +608,9 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 	}
 	w, db, game := setup(t)
 	counterDir := -1
+	var counterTime time.Time
+	var patrolFloor int
+	var patrolPoint activities.Point
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
@@ -908,6 +911,8 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 				}
 				checkGoldCaptureCredit(t, e, 0)
 				if !scenario.retry {
+					counterTime = now
+					patrolFloor, patrolPoint = run.patrolFloor, run.patrolPoint
 					counterDir = (e.dir + 1) % 8
 					e.dir = counterDir
 					w.saveAIActor(e)
@@ -1079,6 +1084,13 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		if err := next.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Fatal(err)
 		}
+		if counterDir >= 0 {
+			if _, err := next.LoadAIResidentScripts(catalog); err != nil {
+				t.Fatal(err)
+			}
+			next.now = func() time.Time { return counterTime }
+			next.Rules.EncounterRate = 0
+		}
 		next.EnableAIResidentExpeditions()
 		next.aiActors.workLedger = residentLedgerOn
 		p := next.aiActors.profiles[aiCompanionProfiles]
@@ -1089,6 +1101,42 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		t.Fatal("missing post-counter save or capture ring on reload")
 	}
 	checkGoldCaptureCredit(t, e, want)
+	if counterDir >= 0 {
+		r := e.aiActor.resident
+		cp := r.scriptCheckpoint
+		if cp == nil || cp.Program != goldCaptureScriptID || !reloaded.resumeResidentScript(e) {
+			t.Fatal("could not resume the saved gold hunt after the counter")
+		}
+		run := r.script
+		x, y := e.x, e.y
+		walk := func() {
+			for range 30 {
+				counterTime = counterTime.Add(time.Second)
+				e.stepTokens = 2
+				reloaded.stepResidentScript(e)
+				if r.script != run || e.x != x || e.y != y {
+					break
+				}
+			}
+		}
+		walk()
+		if x == e.x && y == e.y {
+			// #1065: the checkpoint currently drops the patrol anchor. Keep
+			// the diagnostic control separate from unassisted continuation.
+			if r.script != run || !run.walk || !run.catch || patrolFloor != e.floor || run.patrolFloor != 0 || run.patrolPoint != (activities.Point{}) {
+				t.Fatal("saved hunt stalled despite a restored anchor or lost its capture state")
+			}
+			checkGoldCaptureCredit(t, e, 0)
+			t.Log("no movement after 30 steps without the patrol anchor (#1065), restoring it for the control only")
+			run.patrolFloor, run.patrolPoint = patrolFloor, patrolPoint
+			walk()
+		}
+		area := game.Battle.AreaAt(e.floor, e.x, e.y)
+		if r.script != run || run.resumed != cp || !run.catch || run.huntCaught || !run.walk ||
+			(e.x == x && e.y == y) || area == nil || area.Index != 877 || !reloaded.hasItem(e, 20259) {
+			t.Fatal("expected the resumed hunt to walk with its ring in area 877 once anchored")
+		}
+	}
 	reloaded.observeResidentWorkLedger(e)
 	reloaded.observeResidentWorkLedger(e)
 	checkGoldCaptureCredit(t, e, want)
