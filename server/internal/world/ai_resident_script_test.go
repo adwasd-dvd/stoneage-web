@@ -483,6 +483,9 @@ func TestResidentUploadedScriptsReachNativeDestinations(t *testing.T) {
 					}
 				}
 			})
+			if w.Panics() != 0 {
+				t.Fatal("world panic during resident route")
+			}
 		})
 	}
 }
