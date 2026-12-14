@@ -746,7 +746,13 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 	reload := func() (*World, *entity) {
 		t.Helper()
 		next := New(game, db, slog.Default(), 1)
-		t.Cleanup(func() { close(next.saves) })
+		t.Cleanup(func() {
+			// Placing the restored actor queues a save even on the final read.
+			if !next.Flush(8 * time.Second) {
+				t.Error("gold capture placement save did not flush")
+			}
+			close(next.saves)
+		})
 		if err := next.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Fatal(err)
 		}
