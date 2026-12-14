@@ -112,6 +112,10 @@ func TestManorWar(t *testing.T) {
 		dest := data.Hometowns[0]
 		pending := &heroTokenWarp{user: loser, arrival: loser.tileArrival, floor: dest.Floor, x: dest.X, y: dest.Y}
 		w.warLose(loser)
+		otherLine := &World{fam: w.fam, warPlace: w.warPlaces()}
+		if otherLine.pendingWarExit(loser) {
+			t.Error("another line does not process this war's exits")
+		}
 		w.finishHeroWarp(pending)
 		if loser.floor != place.floor || loser.tileArrival != pending.arrival {
 			t.Error("hero token bypassed pending war exit")
