@@ -737,3 +737,40 @@ func TestAdaptiveResidentClinicBuysNeededMP(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentClinicRemainingFee(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		short int
+		want  string
+	}{
+		{"spentHPOnly", 1, "还差 1 石币"},
+		{"protectedMP", 0, "保留补给金"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, game := setup(t)
+			def, _ := magicItem(t, game, "MAGIC_OtherRecovery")
+			w.Do(func() {
+				var fee int
+				p, e, task := clinicResidentAtNurse(t, w, true, func(e, nurse *entity) {
+					armor := w.newItem(game.Items[1011])
+					armor.Magic = &[2]int{def.MagicID, def.MagicMP}
+					e.inv[data.SlotBody] = armor
+					e.char.HP, e.char.MP = 1, 0
+					fee = healerCost(e, nurse, false, true)
+					e.char.Gold = healerCost(e, nurse, true, true) - tc.short
+				})
+				res := task.result()
+				if e.char.HP != -1 || e.char.MP != 0 || e.char.Gold != fee-tc.short || res.State != assistTaskFailed || res.Reason != assistReasonBudget {
+					t.Errorf("unexpected settlement hp=%d mp=%d gold=%d remaining fee=%d %+v", e.char.HP, e.char.MP, e.char.Gold, fee, res)
+				}
+				if !strings.Contains(res.Detail, "耐久已回复") || !strings.Contains(res.Detail, tc.want) || !slices.ContainsFunc(p.history, func(m aiActorMilestone) bool { return m.Kind == "脚本未完成" && strings.Contains(m.Text, tc.want) }) {
+					t.Errorf("missing remaining fee explanation: %s", res.Detail)
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("world panic")
+			}
+		})
+	}
+}
