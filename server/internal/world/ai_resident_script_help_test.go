@@ -9,7 +9,7 @@ import (
 )
 
 func TestScriptHelpInterpreter(t *testing.T) {
-	for _, tc := range []string{"button", "timeout", "declined", "disabled", "walk", "stale", "cancelled", "cooldown", "budget", "planning"} {
+	for _, tc := range []string{"button", "timeout", "declined", "disabled", "walk", "walk-reserved", "full", "stale", "cancelled", "cooldown", "budget", "planning"} {
 		t.Run(tc, func(t *testing.T) {
 			w, _, _ := setup(t)
 			var e *entity
@@ -17,7 +17,8 @@ func TestScriptHelpInterpreter(t *testing.T) {
 			var m scriptHelpModel
 			var now time.Time
 			var gold int
-			walk := tc == "walk" || tc == "stale" || tc == "cancelled"
+			retryWalk := tc == "walk" || tc == "walk-reserved"
+			walk := retryWalk || tc == "stale" || tc == "cancelled"
 			w.Do(func() {
 				p, actor, program := sharedAssistResidentFixture(t, w)
 				e = actor
@@ -41,6 +42,17 @@ func TestScriptHelpInterpreter(t *testing.T) {
 					}
 				}
 				m = useTestScriptHelp(w, t.Context())
+				brain := w.aiActors.brain
+				if tc == "walk-reserved" || tc == "full" {
+					for i := range brain.planningCalls {
+						brain.planningCalls[i] = now.Add(-time.Second)
+					}
+				}
+				if tc == "full" {
+					for i := range brain.stallCalls {
+						brain.stallCalls[i] = now
+					}
+				}
 				line := []string{"button", "private"}
 				if walk {
 					line = program.Code[3]
@@ -57,8 +69,8 @@ func TestScriptHelpInterpreter(t *testing.T) {
 						t.Error("called before retries exhausted")
 					}
 				}
-				if tc == "disabled" || tc == "cooldown" || tc == "budget" || tc == "planning" {
-					want := map[string]interpreterSkips{"disabled": {Disabled: 1}, "budget": {ActorBudget: 1}, "cooldown": {Cooldown: 1}, "planning": {Planning: 1}}
+				if tc == "disabled" || tc == "cooldown" || tc == "budget" || tc == "full" || tc == "planning" {
+					want := map[string]interpreterSkips{"disabled": {Disabled: 1}, "budget": {ActorBudget: 1}, "full": {SharedBudget: 1}, "cooldown": {Cooldown: 1}, "planning": {Planning: 1}}
 					if got := w.aiActors.scriptHelp.Skips; got != want[tc] {
 						t.Errorf("unexpected skips %+v", got)
 					}
@@ -67,11 +79,17 @@ func TestScriptHelpInterpreter(t *testing.T) {
 					}
 					return
 				}
+				if tc == "walk-reserved" && (!brain.stallCalls[len(brain.stallCalls)-1].Equal(now) || brain.planningCalls[len(brain.planningCalls)-1].Equal(now) || !brain.exchangeCalls[len(brain.exchangeCalls)-1].IsZero()) {
+					t.Error("charged wrong pool")
+				}
+				if tc == "walk" && !brain.stallCalls[len(brain.stallCalls)-1].IsZero() {
+					t.Error("used reserve before shared budget")
+				}
 				if p.resident.script != run || run.help == nil || !w.stepResidentScript(e) || w.aiActors.scriptHelp.Resident.Requested != 1 {
 					t.Fatal("expected a single pending diagnosis")
 				}
 			})
-			if tc == "disabled" || tc == "cooldown" || tc == "budget" || tc == "planning" {
+			if tc == "disabled" || tc == "cooldown" || tc == "budget" || tc == "full" || tc == "planning" {
 				return
 			}
 			facts := nextScriptHelpFacts(t, m)
@@ -99,7 +117,7 @@ func TestScriptHelpInterpreter(t *testing.T) {
 				if e.aiActor.resident.script != nil {
 					w.stepResidentScript(e)
 				}
-				if tc == "walk" {
+				if retryWalk {
 					for range 32 {
 						if run.pc > 0 || e.aiActor.resident.script == nil {
 							break
@@ -110,7 +128,7 @@ func TestScriptHelpInterpreter(t *testing.T) {
 				}
 				want := ScriptHelpStats{Requested: 1, Handback: 1}
 				switch tc {
-				case "walk":
+				case "walk", "walk-reserved":
 					want = ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Executed: 1, Advanced: 1}
 				case "declined":
 					want.Valid = 1
@@ -120,10 +138,24 @@ func TestScriptHelpInterpreter(t *testing.T) {
 				if got := w.aiActors.scriptHelp.Resident; got != want || gold != e.char.Gold {
 					t.Errorf("at %d,%d pc=%d got %+v want %+v", e.x, e.y, run.pc, got, want)
 				}
-				if tc != "walk" && run.pc != 0 {
+				if !retryWalk && run.pc != 0 {
 					t.Error("did not preserve blocked instruction")
 				}
 			})
 		})
 	}
+}
+
+func TestScriptHelpPlayerCannotSpendStallReserve(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		useTestScriptHelp(w, t.Context())
+		b := w.aiActors.brain
+		for i := range b.planningCalls {
+			b.planningCalls[i] = w.now()
+		}
+		if w.requestScriptHelp(&entity{}, &assistHelpRequest{}, func(string, bool) {}) || len(b.decisions) != 0 {
+			t.Error("player bypassed shared budget or leaked a slot")
+		}
+	})
 }

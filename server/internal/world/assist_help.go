@@ -283,7 +283,13 @@ func (w *World) requestScriptHelp(e *entity, q *assistHelpRequest, settle func(s
 		}
 		return false
 	}
-	if _, full := brain.modelBudgetFull(now, aiModelPoolShared); full {
+	// Keep ordinary diagnoses on shared capacity. A stalled resident
+	// can also use the same reserved slots as a blocked ledger review.
+	pool := aiModelPoolShared
+	if _, full := brain.modelBudgetFull(now, pool); full && isResident(e) {
+		pool = aiModelPoolStall
+	}
+	if _, full := brain.modelBudgetFull(now, pool); full {
 		if q.skips != nil {
 			q.skips.SharedBudget++
 		}
@@ -297,7 +303,7 @@ func (w *World) requestScriptHelp(e *entity, q *assistHelpRequest, settle func(s
 		<-brain.decisions
 		return false
 	}
-	brain.spendModelBudget(now, aiModelPoolShared)
+	brain.spendModelBudget(now, pool)
 	w.aiActors.modelUsage.call(now, aiModelKindScriptHelp)
 	if actor != nil {
 		actor.planning = true
