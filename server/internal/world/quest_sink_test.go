@@ -1052,19 +1052,23 @@ func TestSpiritSecondGenerationRoute(t *testing.T) {
 	qsWant(t, w, id, 177, true, true)
 	// Both entrances require adulthood. The second also needs fresh amber.
 	qsEvent4(t, w, cl, id)
-	gate := findNPC(t,w,"WarpMan","spirit30008_38_38.arg")
+	gate := findNPC(t, w, "WarpMan", "spirit30008_38_38.arg")
 	enterMine := func(prompt string) {
 		t.Helper()
-		win := qsTalk(t,w,cl,id,gate,prompt)
-		w.NpcWindowReply(id,gate.id,win.Seq,BtnYes,"")
-		if ef,ok:=find[*proto.EnterFloor](cl.take()); !ok || ef.Floor!=30017 || ef.X!=18 || ef.Y!=3 { t.Fatalf("mine entrance: %+v",ef) }
+		win := qsTalk(t, w, cl, id, gate, prompt)
+		w.NpcWindowReply(id, gate.id, win.Seq, BtnYes, "")
+		if ef, ok := find[*proto.EnterFloor](cl.take()); !ok || ef.Floor != 30017 || ef.X != 18 || ef.Y != 3 {
+			t.Fatalf("mine entrance: %+v", ef)
+		}
 	}
 	enterMine("依照地图")
 	openPassage()
 	qsWant(t, w, id, 180, false, false)
-	missing:=qsTalk(t,w,cl,id,gate,"绿珀石")
-	w.NpcWindowReply(id,gate.id,missing.Seq,BtnYes,"")
-	if _,ok:=find[*proto.EnterFloor](cl.take());ok {t.Fatal("entered without green amber")}
+	missing := qsTalk(t, w, cl, id, gate, "绿珀石")
+	w.NpcWindowReply(id, gate.id, missing.Seq, BtnYes, "")
+	if _, ok := find[*proto.EnterFloor](cl.take()); ok {
+		t.Fatal("entered without green amber")
+	}
 
 	// Restore event 39 through the ruri dialogs.
 	laru := qsNPC(t, w, "ExChangeMan", "jaruga/event/ruri02")
