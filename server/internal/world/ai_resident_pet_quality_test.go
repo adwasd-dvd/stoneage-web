@@ -78,6 +78,64 @@ func TestResidentPetDownsCloseTheSpot(t *testing.T) {
 	})
 }
 
+// #610: floor-wide danger reports and per-area pet cooldowns share the
+// same guard. Alternating spots must not pool losses or reset either count.
+func TestResidentPetDownsStayLocalToEachArea(t *testing.T) {
+	w, _, game := setup(t)
+	checked := false
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		clock := w.now
+		defer func() { w.now = clock }()
+		now := clock()
+		w.now = func() time.Time { return now }
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 300, 356, 178)
+		if e == nil {
+			t.Error("could not place resident")
+			return
+		}
+		first := game.Battle.AreaAt(e.floor, e.x, e.y)
+		other := slices.IndexFunc(game.Battle.Areas, func(a data.EncountArea) bool {
+			return first != nil && a.Floor == first.Floor && a.Index != first.Index
+		})
+		if other < 0 {
+			t.Error("fixture needs two Danna encounter areas")
+			return
+		}
+		second := &game.Battle.Areas[other]
+		for range 2 {
+			w.noteResidentPetDown(e, first)
+			w.noteResidentPetDown(e, second)
+		}
+		if w.residentDownBlocked(e, first.Index) || w.residentDownBlocked(e, second.Index) {
+			t.Error("two losses per area must not block either area")
+		}
+		w.noteResidentPetDown(e, first)
+		if !w.residentPetDownBlocked(e, first.Index) || w.residentDownBlocked(e, second.Index) {
+			t.Error("only the first area reached three losses")
+		}
+		now = now.Add(time.Minute)
+		w.noteResidentPetDown(e, second)
+		for range 3 {
+			w.noteResidentPetDown(e, first)
+		}
+		if !w.residentPetDownBlocked(e, second.Index) || w.aiActors.decisions.PetDownBlocks != 2 {
+			t.Errorf("expected one block per area, got %d", w.aiActors.decisions.PetDownBlocks)
+		}
+		now = now.Add(residentDownBlockCooldown - time.Minute)
+		if w.residentDownBlocked(e, first.Index) || !w.residentPetDownBlocked(e, second.Index) {
+			t.Error("the first cooldown should expire on time, one minute before the second")
+		}
+		checked = true
+	})
+	if n := w.Panics(); n != 0 || !checked {
+		t.Fatalf("pet cooldown check completed=%t, recovered panics=%d", checked, n)
+	}
+}
+
 // TestResidentPetDownsOutsideTheWindowDoNotClose keeps the count to downs
 // close together.
 func TestResidentPetDownsOutsideTheWindowDoNotClose(t *testing.T) {
