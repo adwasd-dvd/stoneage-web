@@ -26,8 +26,28 @@ import (
 //	ITEM_metamo          变身镜：变成自己的宠物 N 秒（对自己用是变回来）
 // 其余没做的 usefunc 回"什麽也没有发生。"（原版 Lua RunItemUseEvent 失败时的讯息）。
 
-// 道具窗口用的 NPC 编号 0（没有 NPC）与 seq
-const itemWindowSkillCanned = 41 // ITEM_WINDOWTYPE_SELECTPETSKILL_SELECT
+// A slot number can outlive both the item and the student displayed by the client.
+type cannedLesson struct {
+	manual  *Item
+	student *Pet
+	skills  [petSkillMax]int
+}
+
+func cannedWindow(e *entity, slot, pet int) *npcWindow {
+	student := e.pets.Pets[pet]
+	return &npcWindow{kind: "petskillslot", slot: slot, pet: pet, lesson: &cannedLesson{manual: e.inv[slot], student: student, skills: student.Skills}}
+}
+
+func (w *World) cannedSkill(def *data.ItemDef) *data.Skill {
+	if def == nil || def.UseFunc != "ITEM_useSkillCanned" || w.game.Battle == nil {
+		return nil
+	}
+	id, err := strconv.Atoi(strings.TrimSpace(def.Argument))
+	if err != nil {
+		return nil
+	}
+	return w.game.Battle.Skills[id]
+}
 
 // argNum 是 sscanf(strstr(arg, key) + 一个字, "%d")：key 后面的整数（前面的空白可以跳过），找不到 key 或没有数字时 def。
 func argNum(arg, key string, def int) int {
@@ -161,8 +181,17 @@ func (w *World) itemUse(e *entity, slot, target int) {
 			w.sysMsg(e, "道具 "+def.Name+"仅限宠物使用。", colorYellow)
 			return
 		}
-		e.window = &npcWindow{npc: 0, seq: itemWindowSkillCanned, kind: "petskillslot", slot: slot, pet: target - 1}
-		e.client.Send(&proto.NpcWindow{ID: 0, Kind: "petskillslot", Seq: itemWindowSkillCanned, Text: strconv.Itoa(target - 1)})
+		if pet.Away {
+			w.sysMsg(e, "这只宠物目前无法学习技能。", colorYellow)
+			return
+		}
+		if w.cannedSkill(def) == nil {
+			w.sysMsg(e, "该道具对应的宠物技能不存在，道具未消耗。", colorYellow)
+			return
+		}
+		e.window = cannedWindow(e, slot, target-1)
+		e.window.seq = w.nextWindowSeq()
+		e.client.Send(&proto.NpcWindow{Kind: e.window.kind, Seq: e.window.seq, Text: strconv.Itoa(target - 1)})
 	case "ITEM_AddPRSkillPercent":
 		w.useProfessionPercent(e, slot, def.Argument)
 	case "ITEM_timeticket":
@@ -479,32 +508,28 @@ func (w *World) itemWindowReply(e *entity, win *npcWindow, button int, data_ str
 		w.renameReply(e, win, button, data_)
 		return
 	}
-	if win.kind != "petskillslot" {
+	if win.kind != "petskillslot" || win.lesson == nil || button != 0 || e.busy() {
 		return
 	}
 	n, err := strconv.Atoi(data_)
 	if err != nil || n < 0 || n >= petSkillMax {
 		return
 	}
-	it := e.inv[win.slot]
-	if it == nil {
+	lesson := win.lesson
+	it, pet := e.inv[win.slot], e.pets.Pets[win.pet]
+	if it == nil || it != lesson.manual || pet == nil || pet != lesson.student || pet.Away || n >= pet.Slot || pet.Skills[n] != lesson.skills[n] {
+		w.sysMsg(e, "道具、宠物或技能栏已变化，请重新选择。", colorYellow)
 		return
 	}
 	def := w.game.Items[it.ID]
-	if def == nil || def.UseFunc != "ITEM_useSkillCanned" {
-		w.sysMsg(e, "禁止非法学习宠物技能！", colorRed)
-		return
-	}
-	pet := e.pets.Pets[win.pet]
-	sk := w.game.Battle.Skills[data.Atoi(def.Argument)]
-	if pet == nil || sk == nil || n >= pet.Slot {
+	sk := w.cannedSkill(def)
+	if sk == nil {
 		return
 	}
 	pet.Skills[n] = sk.ID
 	e.inv[win.slot] = nil // 整个道具消失
 	w.sysMsg(e, fmt.Sprintf("宠物%s学习%s，道具 %s消失了。", pet.displayName(), sk.Name, def.Name), colorYellow)
-	w.petsChanged(e)
-	w.itemsChanged(e)
+	w.feedChanged(e)
 }
 
 // ---------------- 智慧之果 ----------------

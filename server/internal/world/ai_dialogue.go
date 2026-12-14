@@ -133,12 +133,6 @@ type aiDialogueRequest struct {
 	cancel context.CancelFunc
 }
 
-func (w *World) nextAIWindowSeq() int {
-	const firstAIWindowSeq = 100000000
-	w.aiWindowSeq = max(w.aiWindowSeq+1, firstAIWindowSeq)
-	return w.aiWindowSeq
-}
-
 func NewAIDialogue(model DialogueModel, floor int, name, facts string) *AIDialogue {
 	return &AIDialogue{model: model, floor: floor, name: name, facts: facts, slots: make(chan struct{}, 2)}
 }
@@ -264,7 +258,7 @@ func (w *World) startAIDialogue(p, target *entity, question string, modal bool) 
 	p.aiPending = request
 	if modal {
 		// Select windows forward Escape as Cancel in the original client.
-		w.sendWindow(p, target, "select", BtnCancel, w.nextAIWindowSeq(), "2\n"+target.name+"\n正在考虑你的话……")
+		w.sendWindow(p, target, "select", BtnCancel, w.nextWindowSeq(), "2\n"+target.name+"\n正在考虑你的话……")
 		p.window.aiRequest = request
 	}
 	playerID, npcID, floor := p.id, target.id, p.floor

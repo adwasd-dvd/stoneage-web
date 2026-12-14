@@ -193,7 +193,7 @@ type World struct {
 	residentPace       *residentPacing
 	aiContext          context.Context
 	aiDialogues        []*AIDialogue
-	aiWindowSeq        int
+	windowSeq          int
 	aiTrail            *aiTrail
 	angelReady         bool
 	angelNext          time.Time

@@ -240,7 +240,7 @@ func (w *World) quoteAIOffer(p, n *entity, d aiDecision) (*aiOffer, string) {
 
 func (w *World) presentAIOffer(p, n *entity, offer *aiOffer, confirmation string) {
 	// Every offer has a separate sequence to prevent duplicate clicks or replies to old offers.
-	w.sendWindow(p, n, "widemessage", BtnYesNo, w.nextAIWindowSeq(), n.name+"\n\n"+confirmation)
+	w.sendWindow(p, n, "widemessage", BtnYesNo, w.nextWindowSeq(), n.name+"\n\n"+confirmation)
 	p.window.aiOffer = offer
 }
 
