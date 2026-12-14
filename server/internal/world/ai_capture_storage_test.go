@@ -27,6 +27,7 @@ func TestCaptureStorageTrip(t *testing.T) {
 			}
 			pet := w.petFromEnemy(g.Battle.Enemies[95])
 			pet.Owner, pet.Level, pet.HP = e.char.ID, 1, 20
+			pet.TempNo, pet.Rare, pet.LimitLevel = 95, 0, 0
 			e.pets.Pets[i] = pet
 		}
 		e.pets.Standby = 30
@@ -41,6 +42,7 @@ func TestCaptureStorageTrip(t *testing.T) {
 		e.char.Gold = 100000
 		slot := w.captureStorageSlot(e, p)
 		if slot != 4 {
+			t.Logf("eligibility protected=%t busy=%t floor=%d pet=%+v", w.residentPetSaleProtected(e, 4), e.busy(), e.floor, e.pets.Pets[4])
 			t.Errorf("expected slot 4, got %d; clerk=%v", slot, w.residentPetStorageClerk(e) != nil)
 			return
 		}
