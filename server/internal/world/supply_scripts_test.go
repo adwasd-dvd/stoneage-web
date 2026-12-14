@@ -16,20 +16,32 @@ import (
 // clock until the resupply script hands the resident back.
 func runResidentSupply(t *testing.T, w *World, e *entity) {
 	t.Helper()
+	if err := stepSupplyUntilReleased(w, e); err != nil {
+		t.Error(err)
+	}
+}
+
+func stepSupplyUntilReleased(w *World, e *entity) error {
 	now := w.now()
 	w.now = func() time.Time { return now }
 	r := e.aiActor.resident
 	if r.sharedAssist == nil || r.sharedAssist.care != careSupply {
-		t.Fatalf("no resupply script holds the resident: %+v", r.sharedAssist)
+		return fmt.Errorf("no resupply script holds the resident: %+v", r.sharedAssist)
 	}
 	for range 900 {
 		if r.sharedAssist == nil {
-			return
+			return nil
 		}
 		now = now.Add(time.Second)
 		w.stepResidentSharedAssist(e)
 	}
-	t.Fatalf("resupply script did not end: state=%q detail=%q floor=%d (%d,%d)",
+	if r.sharedAssist == nil {
+		return nil
+	}
+	if e.assistTask == nil {
+		return fmt.Errorf("supply hold without an active task")
+	}
+	return fmt.Errorf("resupply script did not end: state=%q detail=%q floor=%d (%d,%d)",
 		e.assistTask.state, e.assistTask.detail, e.floor, e.x, e.y)
 }
 
