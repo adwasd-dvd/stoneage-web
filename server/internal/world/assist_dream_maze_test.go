@@ -34,6 +34,7 @@ func TestDreamNightMaze(t *testing.T) {
 			var gold int
 			var bag string
 			w.Do(func() {
+				*now = time.Unix(saEra+2100, 0) // night portal
 				w.Rules.EncounterRate = 0
 				e = w.players[id]
 				if kind == "resident" {

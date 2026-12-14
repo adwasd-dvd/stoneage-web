@@ -653,6 +653,26 @@ func (w *World) Move(charID, x, y, dir int) {
 	})
 }
 
+// map_warppoint.c assigns the event type. The original client sends
+// the warp event only during its matching getLSTime section.
+func (w *World) warpClosedReason(warp data.Warp) string {
+	switch warp.Period {
+	case "M":
+		if lsSection(w.saHour()) != 1 {
+			return "入口仅在游戏内早晨开放"
+		}
+	case "A":
+		if s := lsSection(w.saHour()); s != 2 && s != 3 {
+			return "入口仅在游戏内正午和傍晚开放"
+		}
+	case "N":
+		if lsSection(w.saHour()) != 0 {
+			return "入口仅在游戏内夜间开放"
+		}
+	}
+	return ""
+}
+
 func (w *World) movePlayer(e *entity, x, y, dir int) {
 	if e.fight != nil || e.watch != nil || e.isFollower() || e.trade != nil || e.stall != nil || e.buying != nil {
 		// 战斗中（含观战）不能走；队员不能自己走（CHAR_walk_init 只收转身）；交易中不能走；摆摊中、看别人的摊位时也不能走（iOnStreetVendor）
@@ -685,7 +705,7 @@ func (w *World) movePlayer(e *entity, x, y, dir int) {
 		}
 	}
 	e.clearAction()
-	if warp, found := w.game.WarpAt(e.floor, nx, ny); found {
+	if warp, found := w.game.WarpAt(e.floor, nx, ny); found && w.warpClosedReason(warp) == "" {
 		from := assistRoutePoint{e.floor, ox, oy}
 		fl, x, y := warp.ToFloor, warp.ToX, warp.ToY
 		if warp.Free != "" {

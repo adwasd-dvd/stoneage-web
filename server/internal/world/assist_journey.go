@@ -399,7 +399,11 @@ func (w *World) stepPlayerLearnedMove(e *entity, task *playerAssistTask, move as
 		w.pausePlayerAssistTask(e, "原生地图或入口已变更，请等待路线重新验证")
 		return
 	}
-	_, portal := w.game.WarpAt(move.Through.Floor, move.Through.X, move.Through.Y)
+	warp, portal := w.game.WarpAt(move.Through.Floor, move.Through.X, move.Through.Y)
+	if reason := w.warpClosedReason(warp); portal && reason != "" {
+		w.pausePlayerAssistTaskFor(e, assistReasonUser, reason+"，开放后可继续")
+		return
+	}
 	if !portal && !w.aiWalkable(e.floor, move.Through.X, move.Through.Y) {
 		w.pausePlayerAssist(e, assistPause{kind: assistReasonPath, reason: "前方暂时走不过去，障碍移开后可继续"})
 		return
