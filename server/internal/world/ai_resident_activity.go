@@ -375,6 +375,9 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		}
 	}
 	step, ok := plan.Next(state)
+	if ok && step.Blocked == "" && step.Target.Action == fiveBrothersRewardAction && e.aiActor != nil && e.aiActor.resident != nil {
+		step = w.residentFiveBrothersReward(e).apply(step)
+	}
 	if ok && plan.ID == "dark-cave-entry" {
 		goal := aiWaypoint{x: step.Target.At[0], y: step.Target.At[1], radius: 1}
 		if !goal.reached(e.x, e.y) && len(w.aiResidentPath(e, goal)) == 0 {

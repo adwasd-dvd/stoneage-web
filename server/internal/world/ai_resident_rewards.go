@@ -85,6 +85,10 @@ func (w *World) residentRewardGearValue(e *entity, def *data.ItemDef, state resi
 
 func (w *World) residentQuestOpportunity(e *entity, plan activities.Plan, step activities.Step, state residentDecisionState) residentChoice {
 	reward := plan.Reward
+	if plan.ID == "five-brothers" && len(reward.Pets) == len(fiveBrothersRewards) {
+		choice := w.residentFiveBrothersReward(e)
+		reward.Item, reward.Pets = choice.item, []string{choice.pet}
+	}
 	value := 4.0
 	if residentRebirthCavePlan(plan.ID) {
 		value = 24

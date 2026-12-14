@@ -355,13 +355,14 @@ func TestResidentFiveBrothersActivityWalksWholeRoute(t *testing.T) {
 			p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
 			w.pursueResidentActivity(e, "five-brothers")
 		}
-		if !e.eventDone(31) || e.floor != 300 || w.exBagEntries(e, 2525) != 1 || e.pets.freeCount() != freeBefore-1 {
+		reward, claimed := claimedFiveBrothersReward(w, e)
+		if !e.eventDone(31) || e.floor != 300 || !claimed || e.pets.freeCount() != freeBefore-1 {
 			t.Errorf("five brothers flow stalled: floor=%d (%d,%d) done=%v crystal=%d reward=%d free pets=%d (before %d) target=%+v goal=%s",
-				e.floor, e.x, e.y, e.eventDone(31), w.exBagEntries(e, 2517), w.exBagEntries(e, 2525), e.pets.freeCount(), freeBefore, p.resident.destination, p.goal)
+				e.floor, e.x, e.y, e.eventDone(31), w.exBagEntries(e, 2517), w.exBagEntries(e, reward.item), e.pets.freeCount(), freeBefore, p.resident.destination, p.goal)
 			return
 		}
 		slot := w.residentBabyForPractice(e)
-		if slot < 0 || e.pets.Pets[slot].EnemyID != 481 || e.pets.Pets[slot].GetLevel != 0 {
+		if slot < 0 || e.pets.Pets[slot].TempNo != reward.petTemplate || e.pets.Pets[slot].GetLevel != 0 {
 			t.Error("the native quest reward was not eligible for safe pet practice")
 		}
 	})
@@ -592,8 +593,9 @@ func TestResidentFiveBrothersPaysForNativeDeparture(t *testing.T) {
 				break
 			}
 		}
+		_, claimed := claimedFiveBrothersReward(w, e)
 		if !wild || !guardian || !e.eventDone(31) || e.floor != 300 || e.char.Gold != 7500 || !visited[5000] || !visited[30108] ||
-			w.exBagEntries(e, 2525) != 1 || e.pets.freeCount() != freeBefore-1 {
+			!claimed || e.pets.freeCount() != freeBefore-1 {
 			t.Errorf("paid route stalled: map %d at (%d,%d), goal %s, gold %d, visited %v, wild %v, guardian %v, done %v",
 				e.floor, e.x, e.y, p.goal, e.char.Gold, visited, wild, guardian, e.eventDone(31))
 			for _, line := range p.history {

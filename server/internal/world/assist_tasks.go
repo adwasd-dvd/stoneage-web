@@ -17,6 +17,7 @@ type playerAssistTask struct {
 	experienceScript        *experienceScript
 	kind                    assistTaskKind // what the player or resident asked for; fixed at start
 	plan                    activities.Plan
+	fiveBrothersReward      int // selected menu row, 1-based
 	caveCampaign            bool
 	heroCampaign            bool
 	training                *playerAssistTraining
@@ -582,6 +583,9 @@ func (w *World) resumePlayerAssistTask(e *entity, task *playerAssistTask, detail
 }
 
 func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
+	if e.window != nil && e.window.npc == 0 && (e.window.seq == fiveBrothersRewardSeq || e.window.seq == fiveBrothersConfirmSeq) {
+		w.dismissWindow(e)
+	}
 	delete(w.assistWalks, e)
 	if task := e.assistTask; task != nil {
 		task.help.clearPause()
@@ -772,6 +776,13 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 }
 
 func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step activities.Step) {
+	if step.Blocked == "" && step.Target.Action == fiveBrothersRewardAction {
+		if task.fiveBrothersReward == 0 {
+			w.openFiveBrothersRewards(e)
+			return
+		}
+		step = fiveBrothersRewards[task.fiveBrothersReward-1].apply(step)
+	}
 	step = w.protectPlayerQuestFeather(e, step)
 	task.help.target = step.Target
 	if step.Blocked != "" {

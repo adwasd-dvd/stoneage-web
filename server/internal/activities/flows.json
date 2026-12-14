@@ -4393,8 +4393,11 @@
   {
     "ID": "five-brothers",
     "Reward": {
-      "Item": 2525,
       "Pets": [
+        "利则诺顿",
+        "邦奇诺",
+        "扬奇洛斯",
+        "邦浦洛斯",
         "布鲁顿"
       ],
       "Minutes": 18
@@ -4704,20 +4707,16 @@
       {
         "Phase": "submit",
         "DialogueEvent": 31,
-        "Title": "找浦鲁德用智慧晶石领取黄人龙",
+        "Title": "选择五兄弟任务的领取奖励",
         "Require": {
           "Finished": 28,
           "Active": 31,
-          "NotFinished": 31
+          "NotFinished": 31,
+          "Item": 2517
         },
         "Target": {
           "Floor": 31706,
-          "At": [
-            32,
-            4
-          ],
-          "Action": "exchange",
-          "NPC": "giiru/event/ev28_ed5"
+          "Action": "five-brothers-reward"
         }
       }
     ],
