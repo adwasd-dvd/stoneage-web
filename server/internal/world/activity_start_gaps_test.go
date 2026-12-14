@@ -223,11 +223,12 @@ func prepareWaterStoneCampaign(w *World, e *entity) {
 }
 
 func TestHeroCampaignWaterStoneRelog(t *testing.T) {
-	t.Run("missing", func(t *testing.T) { testWaterStoneRelog(t, false) })
-	t.Run("wrong village", func(t *testing.T) { testWaterStoneRelog(t, true) })
+	t.Run("missing", func(t *testing.T) { testWaterStoneRelog(t, false, 1) })
+	t.Run("wrong village", func(t *testing.T) { testWaterStoneRelog(t, true, 1) })
+	t.Run("disconnect before flight confirmation", func(t *testing.T) { testWaterStoneRelog(t, true, 2) })
 }
 
-func testWaterStoneRelog(t *testing.T, wrongVillage bool) {
+func testWaterStoneRelog(t *testing.T, wrongVillage bool, logins int) {
 	t.Helper()
 	const fishingVillageFeather = 13062
 	w, db, game := setup(t)
@@ -266,69 +267,80 @@ func testWaterStoneRelog(t *testing.T, wrongVillage bool) {
 	if t.Failed() {
 		return
 	}
-	<-w.Leave(id, client)
-	w.Flush(5 * time.Second)
-	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	again := &fakeClient{}
-	w.Enter(saved, again)
-	for deadline := time.Now().Add(5 * time.Second); ; {
-		w.Flush(time.Second)
-		w.Do(func() {})
-		if slices.ContainsFunc(again.take(), func(m proto.Message) bool {
-			s, ok := m.(*proto.AssistTaskStatus)
-			return ok && s.ID == heroCampaignID && s.State == "checkpoint" && s.Step == step
-		}) {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("missing campaign offer at step %d", step)
-		}
-	}
 	checkWrongFeather := func(e *entity) {
 		if wrongVillage && w.countItem(e, fishingVillageFeather) != 1 {
 			t.Error("expected the fishing village feather to remain in the bag")
 		}
 	}
-	w.Do(func() { checkWrongFeather(w.players[id]) })
-	resume := proto.AssistTaskControl{Action: "resume_checkpoint"}
-	w.AssistTaskControl(id, resume)
-	w.Do(func() {
-		e := w.players[id]
-		if e.assistTask != nil || e.assistOffer == nil || e.assistOffer.Program != heroCampaignID || e.assistOffer.Step != step ||
-			e.floor != 2000 || w.residentQuestFeatherCount(e, "feather:1000") != 0 || !strings.Contains(w.playerHeroCampaignEntry(e).Reason, "羽毛") {
-			t.Errorf("checkpoint step=%d offer=%v active=%t floor=%d feathers=%d reason=%s", step, e.assistOffer != nil, e.assistTask != nil, e.floor, w.residentQuestFeatherCount(e, "feather:1000"), w.playerHeroCampaignEntry(e).Reason)
-			return
-		}
-		checkWrongFeather(e)
-		w.addItem(e.inv, w.newItem(samugirTestFeather(t, game)))
-	})
-	if t.Failed() {
-		return
-	}
-	if !slices.ContainsFunc(again.take(), func(m proto.Message) bool {
-		status, ok := m.(*proto.AssistTaskStatus)
-		return ok && status.ID == heroCampaignID && status.State == "stopped" && strings.Contains(status.Detail, "羽毛")
-	}) {
-		t.Fatal("resume did not tell the player which feather is missing")
-	}
-	w.AssistTaskControl(id, resume)
 	var task *playerAssistTask
-	w.Do(func() {
-		e := w.players[id]
-		task = e.assistTask
-		w.tickPlayerAssistTasks()
-		if task == nil || task.resumed == nil || task.resumed.Step != step || task.plan.ID != heroWaterStonePlan ||
-			task.state != "paused" || task.ticket == "" || task.reason != assistReasonConfirmation || e.floor != 2000 || w.residentQuestFeatherCount(e, "feather:1000") != 1 {
-			t.Errorf("expected flight confirmation after resume: active=%t offered=%t reason=%s", task != nil, e.assistOffer != nil, w.playerHeroCampaignEntry(e).Reason)
+	resume := proto.AssistTaskControl{Action: "resume_checkpoint"}
+	for login := 1; login <= logins; login++ {
+		<-w.Leave(id, client)
+		w.Flush(5 * time.Second)
+		saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		client = &fakeClient{}
+		w.Enter(saved, client)
+		for deadline := time.Now().Add(5 * time.Second); ; {
+			w.Flush(time.Second)
+			w.Do(func() {})
+			if slices.ContainsFunc(client.take(), func(m proto.Message) bool {
+				s, ok := m.(*proto.AssistTaskStatus)
+				return ok && s.ID == heroCampaignID && s.State == "checkpoint" && s.Step == step
+			}) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("missing campaign offer at step %d", step)
+			}
+		}
+		// Only the first return needs a replacement feather. On the next
+		// login the player must still confirm before spending it.
+		if login == 1 {
+			w.Do(func() { checkWrongFeather(w.players[id]) })
+			w.AssistTaskControl(id, resume)
+			w.Do(func() {
+				e := w.players[id]
+				if e.assistTask != nil || e.assistOffer == nil || e.assistOffer.Program != heroCampaignID || e.assistOffer.Step != step ||
+					e.floor != 2000 || w.residentQuestFeatherCount(e, "feather:1000") != 0 || !strings.Contains(w.playerHeroCampaignEntry(e).Reason, "羽毛") {
+					t.Errorf("checkpoint step=%d offer=%v active=%t floor=%d feathers=%d reason=%s", step, e.assistOffer != nil, e.assistTask != nil, e.floor, w.residentQuestFeatherCount(e, "feather:1000"), w.playerHeroCampaignEntry(e).Reason)
+					return
+				}
+				checkWrongFeather(e)
+				w.addItem(e.inv, w.newItem(samugirTestFeather(t, game)))
+				e.char.Items = e.inv.String()
+			})
+			if t.Failed() {
+				return
+			}
+			if !slices.ContainsFunc(client.take(), func(m proto.Message) bool {
+				status, ok := m.(*proto.AssistTaskStatus)
+				return ok && status.ID == heroCampaignID && status.State == "stopped" && strings.Contains(status.Detail, "羽毛")
+			}) {
+				t.Fatal("resume did not tell the player which feather is missing")
+			}
+		}
+		w.AssistTaskControl(id, resume)
+		w.Do(func() {
+			e := w.players[id]
+			task = e.assistTask
+			w.tickPlayerAssistTasks()
+			if task == nil || task.resumed == nil || task.resumed.Step != step || task.plan.ID != heroWaterStonePlan ||
+				task.state != "paused" || task.ticket == "" || task.reason != assistReasonConfirmation || e.floor != 2000 || w.residentQuestFeatherCount(e, "feather:1000") != 1 {
+				t.Errorf("expected flight confirmation after resume: active=%t offered=%t reason=%s", task != nil, e.assistOffer != nil, w.playerHeroCampaignEntry(e).Reason)
+				return
+			}
+			if got := task.resumed.Interruptions; got != login {
+				t.Errorf("after login %d: got %d interruptions at step %d", login, got, step)
+			}
+			checkWrongFeather(e)
+			task.retryAt = w.now().Add(time.Hour)
+		})
+		if t.Failed() {
 			return
 		}
-		task.retryAt = w.now().Add(time.Hour)
-	})
-	if t.Failed() {
-		return
 	}
 	confirmWaterStoneFlight(t, w, id, task)
 	w.Do(func() { checkWrongFeather(w.players[id]) })
