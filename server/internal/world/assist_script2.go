@@ -192,6 +192,14 @@ func (w *World) compileScript2Route(p *activities.Script, byID map[string]*activ
 				if next == len(code) || code[next][0] != "waitmap" || scriptNumber(scriptArg(code[next], 1)) != warp.ToFloor {
 					return nil, fmt.Errorf("地图 %d 坐标 %v 缺少匹配的固定出口确认", floor, point)
 				}
+				// The legacy dark maze repeats the exact landing as walkpos.
+				// Stepping off and back onto that tile would warp backwards.
+				if (p.ID == "s2-864e072cc5ae" || p.ID == "s2-864e072cc5ae-3") && floor == 30689 && point == (activities.Point{28, 11}) && point == at && line[0] == "walkpos" && warp.ToFloor == floor && warp.ToX == 19 && warp.ToY == 34 && before > 0 {
+					prev := route.Steps[before-1]
+					if prev.Action == activities.RouteWarp && prev.Floor == floor && prev.At == (activities.Point{19, 34}) {
+						continue
+					}
+				}
 				step.Action, step.To = activities.RouteWarp, warp.ToFloor
 				floor, at = warp.ToFloor, activities.Point{warp.ToX, warp.ToY}
 			} else {

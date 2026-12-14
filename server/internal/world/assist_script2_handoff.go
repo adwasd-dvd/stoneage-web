@@ -49,7 +49,8 @@ func (w *World) script2ManualGate(id string, code [][]string, floor int, at acti
 		}
 		matches++
 	}
-	if matches != 1 || !w.aiWalkable(g.to, g.landing[0], g.landing[1]) {
+	f := w.game.Floors[g.to]
+	if matches != 1 || f == nil || !f.In(g.landing[0], g.landing[1]) {
 		return
 	}
 	i := 1
