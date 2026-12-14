@@ -62,12 +62,22 @@ func (w *World) loadSeaPass(p *activities.Script) {
 	w.importedAssistRoutes[p.ID] = residentTrainingDestination{name: route.Title, level: 1, floor: spec.floor, anchor: aiWaypoint{x: spec.dest[0], y: spec.dest[1]}, script: route, program: p}
 }
 
+func (s seaPassSpec) tollKey() string {
+	return fmt.Sprintf("gate:40:%d:%d", s.gate[0], s.gate[1])
+}
+
 func (w *World) canPaySeaPass(e *entity, id string) bool {
 	if e.aiActor == nil {
 		return e.char.Gold >= seaPassFare
 	}
 	r := e.aiActor.resident
-	return r != nil && w.residentDiscretionaryGold(e) >= seaPassFare && !w.now().Before(r.nativeRouteFees[id])
+	spec, ok := seaPasses[id]
+	if !ok || r == nil || w.residentDiscretionaryGold(e) < seaPassFare {
+		return false
+	}
+	now := w.now()
+	return !now.Before(r.nativeRouteFees[spec.tollKey()]) &&
+		(id != jiluPassID || !now.Before(r.nativeRouteFees["giiru-sea"]))
 }
 
 func (w *World) seaPassGate(e, n *entity, id string) bool {
@@ -110,7 +120,11 @@ func (w *World) settleSeaPass(p, n *entity, passID string) {
 			return
 		}
 	} else {
-		w.rememberResidentRouteFee(p, passID)
+		// Share the physical gate and approach cooldowns with training routes.
+		w.rememberResidentRouteFee(p, spec.tollKey())
+		if passID == jiluPassID {
+			w.rememberResidentRouteFee(p, "giiru-sea")
+		}
 	}
 	p.noteResidentGold("支付" + n.name + "的通行费")
 	p.char.Gold -= seaPassFare

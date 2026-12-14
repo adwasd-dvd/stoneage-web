@@ -81,6 +81,20 @@ func testSeaPass(t *testing.T, fixture func() *activities.Script, gateName strin
 					if value, _, objective := w.residentTransportOpportunity(e, p, w.residentDecisionState(e)); !residentScriptIsTransport(p) || value != 0 || objective != "" {
 						t.Error("paid route offered without a follow-up")
 					}
+					if p.ID == jiluPassID {
+						r := e.aiActor.resident
+						for _, key := range []string{residentTrainingTollKey(gate), "giiru-sea"} {
+							if key == "" {
+								t.Error("missing training gate")
+								return
+							}
+							w.rememberResidentRouteFee(e, key)
+							if w.canPaySeaPass(e, p.ID) {
+								t.Errorf("ignored training payment %s", key)
+							}
+							delete(r.nativeRouteFees, key)
+						}
+					}
 					w.assignResidentScript(e, p.ID)
 				} else {
 					if entry := w.playerTrainingEntry(e, d); entry.GoldBudget != 300 || entry.Category != "交通" {
@@ -171,6 +185,13 @@ func testSeaPass(t *testing.T, fixture func() *activities.Script, gateName strin
 					e.char.Gold += 300
 					if w.canPaySeaPass(e, p.ID) {
 						t.Error("repeated fare allowed")
+					}
+					if p.ID == jiluPassID {
+						for _, key := range []string{residentTrainingTollKey(gate), "giiru-sea"} {
+							if !w.now().Before(e.aiActor.resident.nativeRouteFees[key]) {
+								t.Errorf("training route can charge again %s", key)
+							}
+						}
 					}
 					e.char.Gold -= 300
 				}
