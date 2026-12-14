@@ -147,8 +147,6 @@ func TestPanelFatalGapCannotStartAnyway(t *testing.T) {
 	})
 }
 
-// Fill first, then start: the confirmed order runs through the resupply
-// script, spends exactly the confirmed total, and then the program starts.
 func TestPanelRejectsFillAfterGapCloses(t *testing.T) {
 	w, client, id, program, _ := gapPlayer(t, "gap-stale", villageFeather)
 	entry := gapEntry(t, w, client, id, program.ID)
@@ -176,6 +174,8 @@ func TestPanelRejectsFillAfterGapCloses(t *testing.T) {
 	})
 }
 
+// Fill first, then start: the confirmed order runs through the resupply
+// script, spends exactly the confirmed total, and then the program starts.
 func TestPanelFillsGapsThenStarts(t *testing.T) {
 	w, client, id, program, now := gapPlayer(t, "gap-fill", villageFeather)
 	entry := gapEntry(t, w, client, id, program.ID)
