@@ -1,0 +1,63 @@
+# Sequence 15 exit status handoff (#517)
+
+The external paired job currently runs a directory-based command once for
+both arms. Its Python driver ignores the result, the shell wrapper overwrites
+wait's status with reporting, and the queue ends with a log call. Apply the
+following changes together when migrating the job. These examples leave the
+running queue unchanged.
+
+## Driver
+
+Replace the foreground call inside the existing try block. Keep the finally
+block that removes the private copies. Preserve the child status even when
+the driver logs completion. Map a signal to the usual shell status.
+
+```python
+with (D / "run.log").open("w") as log_file:
+    result = subprocess.run(
+        ["python3", "tools/run.py", str(D), MINUTES, MINUTES],
+        cwd=D, stdout=log_file, stderr=subprocess.STDOUT,
+    )
+if result.returncode:
+    raise SystemExit(result.returncode if result.returncode > 0 else 128 - result.returncode)
+```
+
+## Wrapper
+
+Keep the existing EXIT cleanup trap and signal handling. Replace the bare
+wait with this block. A failed driver leaves incomplete results, so exit
+before success reports and let the trap clean up. On success retain the
+existing cleanup before analysis.
+
+```bash
+wait "$DRV" || {
+    rc=$?
+    say "driver failed rc=$rc" || true
+    exit "$rc"
+}
+```
+
+## Queue
+
+Put the existing foreground wrapper invocation, including its working
+directory and scheduling options, in run_wrapper. Replace the final
+invocation and log with the following block.
+
+```bash
+rc=0
+run_wrapper || rc=$?
+say "wrapper finished rc=$rc" || true
+exit "$rc"
+```
+
+Verify with a synthetic child returning 0 and 17, then inject a driver
+failure directly. Check the final status and cleanup markers in each case.
+This covers failures reported by the child. Separately verify that the
+child reports either arm failing and that required analysis failures are
+handled before switching jobs.
+
+The gate runner invokes a foreground command **per arm**. The paired
+command above still reads a directory seed. Do not pass it directly to
+the gate runner. First provide a single-arm consumer of
+STONEAGE_REPLAY_DATABASE, STONEAGE_REPLAY_OVERLAY and
+STONEAGE_FAST_REPLAY_OUTPUT and verify both arms against one immutable seed.
