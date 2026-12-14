@@ -49,7 +49,12 @@ func (w *World) residentMarefiaPlan(e *entity) string {
 		if floor == e.floor {
 			action = "已到站"
 		}
-		return fmt.Sprintf("MM 卡在 %d 级，%s%s地图 %d，%s", pet.Level, action, w.floorName(floor), floor, sceneryAction(next))
+		hint := sceneryAction(next)
+		// ptalk06 EVENTRUN25 (!5577) can also give a clue instead of a raise.
+		if pet.TempNo == transPetRebl2 && pet.Level == 25 && floor == 5578 {
+			hint = "若只听到提示且上限未变，可再对话。" + hint
+		}
+		return fmt.Sprintf("MM 卡在 %d 级，%s%s地图 %d，%s", pet.Level, action, w.floorName(floor), floor, hint)
 	}
 	if growing {
 		return "观察手里的 MM 练到 79 级需要多久，再决定自养或交换"

@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"strings"
 	"testing"
@@ -34,8 +35,8 @@ func TestMarefiaSceneryPlan(t *testing.T) {
 			}
 			if template == 401 && lv == 25 {
 				e.floor = 5578
-				if !strings.Contains(w.residentMarefiaPlan(e), "已到站") {
-					t.Fatal("missing alternate floor")
+				if plan := w.residentMarefiaPlan(e); !strings.Contains(plan, "已到站") || !strings.Contains(plan, "再对话") {
+					t.Fatal("missing alternate floor or retry hint")
 				}
 			}
 			p.Level--
@@ -104,11 +105,22 @@ func TestMarefiaSceneryAlternate(t *testing.T) {
 	c := newChar(t, db, "alt-mm", 3000, 92, 96)
 	cl := &fakeClient{}
 	w.Enter(c, cl)
-	for _, f := range []int{5577, 5578} {
-		p := enemyPet(t, w, 1479, 25, c.ID)
-		p.TempNo, p.LimitLevel = 401, 25
-		if win, _ := petTalkTo(t, w, g, cl, int(c.ID), p, c.ID, f); win == nil || p.LimitLevel != 30 {
-			t.Errorf("no cap raise on %d", f)
+	// EVENTRUN23 and EVENTRUN25 both match on 5578. Exercise both choices
+	// with fixed RNG inputs, without changing their order or probabilities.
+	for _, floor := range []int{5577, 5578} {
+		results := map[int]bool{}
+		for seed := uint64(0); seed < 16; seed++ {
+			p := enemyPet(t, w, 1479, 25, c.ID)
+			p.TempNo, p.LimitLevel = 401, 25
+			w.Do(func() { w.rnd = rand.New(rand.NewPCG(1076, seed)) })
+			win, _ := petTalkTo(t, w, g, cl, int(c.ID), p, c.ID, floor)
+			if win == nil {
+				t.Fatalf("no dialogue on %d", floor)
+			}
+			results[p.LimitLevel] = true
+		}
+		if !results[30] || results[25] != (floor == 5578) {
+			t.Errorf("%d caps: %v", floor, results)
 		}
 	}
 }
