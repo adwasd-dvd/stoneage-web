@@ -594,9 +594,6 @@ func (w *World) checkPlayerTrainingVitals(e *entity, campaign bool) bool {
 	maxHP, _ := w.maxHPMP(e)
 	charBelow, petBelow := max(35, e.assist.healHP), max(25, e.assist.petHP)
 	rideBelow := max(25, e.assist.mountThreshold())
-	if e.pets.Battle == e.pets.Ride {
-		petBelow = max(petBelow, rideBelow)
-	}
 	pause := assistPause{}
 	if e.char.HP >= 0 && e.char.HP*100 < maxHP*charBelow {
 		pause = assistPause{kind: assistReasonPlayerHP, reason: "人物体力不足，回复后继续",
