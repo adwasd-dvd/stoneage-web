@@ -51,6 +51,10 @@ func TestResidentFreightDoorWindow(t *testing.T) {
 					if w.residentFreightScriptReady(e) {
 						t.Error("offered pickup when door stays closed beyond deadline")
 					}
+					gold, floor, x, y := e.char.Gold, e.floor, e.x, e.y
+					if acted, reason := w.tryResidentFreightPickup(e, true); acted || reason != "揽货时限内货站不会开门" || e.char.Gold != gold || e.floor != floor || e.x != x || e.y != y {
+						t.Errorf("unexpected pickup attempt: acted=%v reason=%q", acted, reason)
+					}
 					return
 				}
 				if !w.residentFreightScriptReady(e) {
