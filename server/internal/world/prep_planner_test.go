@@ -503,6 +503,8 @@ func TestResidentTripReturnsToContract(t *testing.T) {
 							}
 							return
 						}
+						r.nextScriptTrial = now.Add(time.Second)
+						funded.gapTrial = r.nextScriptTrial
 						now = r.nextScriptTrial
 						w.stepAIResident(e)
 						if r.prepTrip == nil || r.prepTrip.freightResume != funded {
