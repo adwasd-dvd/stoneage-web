@@ -17,6 +17,7 @@ func TestResidentFreightPickupChangedAfterOffer(t *testing.T) {
 					t.Fatal(err)
 				}
 				w.EnableAIResidentExpeditions()
+				w.EnableResidentPacing()
 				w.RecordAIHistory = true
 				w.aiActors.scripts = map[string]*activities.Script{residentFreightScript.ID: &residentFreightScript}
 				p := w.aiActors.profiles[aiCompanionProfiles]
