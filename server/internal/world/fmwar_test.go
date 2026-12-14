@@ -325,3 +325,166 @@ func TestManorRideTracksFamilyChanges(t *testing.T) {
 		t.Fatalf("失去庄园后的训练师清单仍显示蓝暴：%s", got)
 	}
 }
+
+func TestManorBooking(t *testing.T) {
+	w, db, g := setup(t)
+	a, _ := foundFamily(t, w, db, g, "甲族", "甲族长")
+	b, cl := foundFamily(t, w, db, g, "乙族", "乙族长")
+	c, _ := foundFamily(t, w, db, g, "丙族", "丙族长")
+	n := findNPC(t, w, "ManorSman", "manorid:1")
+	locked := func(fn func()) { w.Do(func() { defer w.famLock()(); fn() }) }
+	var host, guest, other *family
+	start := time.Date(2026, 12, 31, 23, 59, 50, 0, time.Local)
+	clock := func(now time.Time) { w.Do(func() { w.now = func() time.Time { return now } }) }
+	clock(start)
+	locked(func() {
+		host, _, _ = w.fmOf(w.players[a])
+		guest, _, _ = w.fmOf(w.players[b])
+		other, _, _ = w.fmOf(w.players[c])
+		w.claimManor(host, 0)
+	})
+	open := func() {
+		t.Helper()
+		moveBeside(w, cl, b, n)
+		w.Talk(b, n.id)
+		transWin(t, cl, "资格")
+		w.NpcWindowReply(b, n.id, manorAskSeq, BtnYes, "")
+		transWin(t, cl, "确定")
+		w.NpcWindowReply(b, n.id, manorConfirmSeq, BtnYes, "")
+		seq, k := bookingChoice(t, cl, "２１")
+		if seq != manorTimeSeq || k != "2" {
+			t.Fatal(seq, k)
+		}
+	}
+	submit := func() { w.NpcWindowReply(b, n.id, manorTimeSeq, 0, "2") }
+	empty := func() {
+		locked(func() {
+			if x := w.warOf(1); x.Flag != warNone || w.fam.warHome[1] != nil {
+				t.Errorf("unexpected booking %+v", x)
+			}
+		})
+	}
+	open()
+	locked(func() { guest.Setup = false })
+	submit()
+	empty()
+	locked(func() { guest.Setup = true })
+	for _, f := range []*family{host, guest} {
+		open()
+		locked(func() {
+			x := w.warOf(15)
+			x.Flag, x.Host, x.Guest, x.At = warScheduled, f.ID, other.ID, start.Add(time.Hour).Unix()
+		})
+		submit()
+		empty()
+		locked(func() { w.resetWar(w.warOf(15)) })
+	}
+	open()
+	locked(func() { w.claimManor(guest, 1) })
+	submit()
+	empty()
+	locked(func() { w.claimManor(other, 1) })
+	open()
+	locked(func() { w.claimManor(other, 0) })
+	submit()
+	empty()
+	locked(func() { w.claimManor(host, 0) })
+	open()
+	clock(start.Add(22 * time.Hour))
+	submit()
+	empty()
+	clock(start)
+	open()
+	clock(start.Add(time.Minute))
+	submit()
+	locked(func() {
+		want := time.Date(2027, 1, 1, 21, 0, 0, 0, time.Local)
+		if x := w.warOf(1); x.Flag != warScheduled || x.At != want.Unix() {
+			t.Errorf("changed date %+v", x)
+		}
+	})
+	w.Family(a, "E|1")
+	empty()
+	d, _ := foundFamily(t, w, db, g, "新族", "新族长")
+	locked(func() {
+		next, _, _ := w.fmOf(w.players[d])
+		if next.ID != host.ID {
+			t.Error("expected ID reuse")
+		}
+		w.claimManor(next, 0)
+	})
+	open()
+	submit()
+	place := w.warPlaces()[1]
+	w.Do(func() {
+		x := w.warOf(1)
+		if x.Flag != warScheduled {
+			t.Error("missing new booking")
+			return
+		}
+		x.At = w.now().Unix()
+		w.tickWars()
+		w.warpTo(w.players[b], place.enter[1][0], place.enter[1][1], place.enter[1][2])
+		x.At -= int64(x.Prepare+1) * 60
+		w.tickWars()
+		if x.Flag != warFighting {
+			t.Error("not fighting")
+		}
+		h, g := w.players[d], w.players[b]
+		g.char.HP = 1
+		h.pets.Battle, g.pets.Battle = -1, -1
+		w.placeOnFloor(h, g.floor, g.x+MOVE[g.dir][0], g.y+MOVE[g.dir][1], (g.dir+4)%8)
+	})
+	cl.take()
+	w.Duel(d)
+	w.Do(func() {
+		if ft := w.players[d].fight; ft == nil || !ft.room.familyWar {
+			t.Error("expected manor duel")
+		}
+		w.claimManor(other, 0)
+		w.tickWars()
+		if !w.pendingWarExit(w.players[b]) {
+			t.Error("lost pending exit")
+		}
+	})
+	empty()
+	var end *proto.BattleEnd
+	for i := 0; i < 20 && end == nil; i++ {
+		w.BattleCommand(d, "attack", 10, -1)
+		w.BattleCommand(b, "none", -1, -1)
+		end, _ = find[*proto.BattleEnd](cl.take())
+	}
+	if end == nil {
+		t.Fatal("duel did not finish")
+	}
+	w.Do(func() {
+		w.tickWars()
+		if w.fam.manors[0].Owner != other.ID || w.players[b].floor != place.exit[0] || w.players[d].floor != place.exit[0] || len(place.pendingExit) != 0 {
+			t.Error("stale battle or stranded player")
+		}
+	})
+	empty()
+	// Manual settlement can precede the next tick. Only the guest is present.
+	for _, mode := range []string{"end", "clear"} {
+		open()
+		submit()
+		w.Do(func() {
+			x := w.warOf(1)
+			if x.Flag != warScheduled {
+				t.Error("missing booking")
+				return
+			}
+			x.Flag = warFighting
+			w.warpTo(w.players[b], place.enter[1][0], place.enter[1][1], place.enter[1][2])
+			if mode == "end" {
+				w.claimManor(w.fam.list[host.ID], 0)
+			}
+			w.gmCommand(w.players[c], "/war 1 "+mode)
+			if w.fam.manors[0].Owner != host.ID || w.players[b].floor != place.exit[0] {
+				t.Errorf("GM %s: transfer or stranded player", mode)
+			}
+		})
+		empty()
+	}
+
+}
