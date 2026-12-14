@@ -74,3 +74,16 @@ func TestScript2FinalPauseIsNotTraining(t *testing.T) {
 		}
 	})
 }
+
+func TestScript2ManualPauseTrial(t *testing.T) {
+	part := &activities.Script{ID: "part", Code: [][]string{{"pause", "准备"}}}
+	parent := &activities.Script{ID: "full", Code: [][]string{{"run", "part"}}, Segments: []string{"part"}}
+	index := map[string]*activities.Script{"part": part}
+	if residentScriptTrialReady(part) || !hasManualSegment(parent, index) {
+		t.Fatal("manual step offered to unattended resident")
+	}
+	part.Code = [][]string{{"end"}}
+	if !residentScriptTrialReady(part) || hasManualSegment(parent, index) {
+		t.Fatal("automatic route excluded")
+	}
+}
