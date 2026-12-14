@@ -268,6 +268,16 @@ func TestHeroCampaignRecoversFromAVillageRecordPoint(t *testing.T) {
 		if w.residentQuestFeatherCount(e, "feather:1000") != 1 {
 			t.Error("preview should leave the feather in the bag")
 		}
+
+		task := &playerAssistTask{plan: plan, state: "running", heroCampaign: true, confirmTravelTicket: true}
+		e.assistTask = task
+		w.advanceAssistTask(e, task)
+		if e.floor != 1000 || w.residentQuestFeatherCount(e, "feather:1000") != 0 {
+			t.Fatalf("confirmed flight should reach Samugir and consume the feather: floor=%d state=%s", e.floor, task.state)
+		}
+		if next, ok := w.nextHeroCampaignPlan(e); !ok || next.ID != heroWaterStonePlan || e.assistTask != task || task.state != "running" {
+			t.Fatalf("flight interrupted the Water Stone campaign: plan=%q state=%s", next.ID, task.state)
+		}
 	})
 }
 
