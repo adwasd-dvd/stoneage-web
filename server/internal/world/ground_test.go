@@ -149,3 +149,43 @@ func TestGroundPet(t *testing.T) {
 		}
 	})
 }
+
+func TestGroundCheckedItemDrop(t *testing.T) {
+	w, g, a, _, _, _, _ := groundPair(t)
+	const slot = data.EquipSlots
+	var guard string
+	w.Do(func() {
+		it := w.newItem(g.Items[13088])
+		it.Pile = 2
+		w.players[a].inv[slot] = it
+		guard = it.dropGuard()
+		it.Mods[0]++
+	})
+	w.CheckedItemDrop(a, slot, guard, 2)
+	w.Do(func() {
+		it := w.players[a].inv[slot]
+		if it == nil || it.count() != 2 {
+			t.Error("changed item dropped")
+			return
+		}
+		it.Mods[0]--
+	})
+	w.CheckedItemDrop(a, slot, guard, 3)
+	w.CheckedItemDrop(a, slot, "", 2)
+	w.CheckedItemDrop(a, slot, guard, 2)
+	w.CheckedItemDrop(a, slot, guard, 2)
+	w.Do(func() {
+		if it := w.players[a].inv[slot]; it == nil || it.count() != 1 {
+			t.Error("stale count or missing guard allowed")
+		}
+	})
+	w.CheckedItemDrop(a, slot, guard, 1)
+	w.Do(func() {
+		if w.players[a].inv[slot] != nil {
+			t.Error("remaining unit refused")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Error("world panic")
+	}
+}

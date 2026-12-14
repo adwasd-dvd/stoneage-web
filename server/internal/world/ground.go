@@ -115,8 +115,23 @@ func (w *World) putGround(floor, x, y int, kind, name string, sprite int, g *gro
 
 // ItemDrop 是 lssproto_DI_recv → CHAR_DropItem：一次只丢一个（堆叠的只拿出一个）。
 func (w *World) ItemDrop(charID, slot int) {
+	w.CheckedItemDrop(charID, slot, "", 0)
+}
+
+// Legacy manual requests carry only the slot. The assist queue also
+// supplies the item fingerprint and the expected count before this drop.
+func (w *World) CheckedItemDrop(charID, slot int, guard string, expected int) {
 	w.Do(func() {
 		if e := w.players[charID]; e != nil {
+			if guard != "" || expected != 0 {
+				if guard == "" || expected <= 0 || slot < data.EquipSlots || slot >= data.ItemSlots {
+					return
+				}
+				it := e.inv[slot]
+				if it == nil || it.count() != expected || it.dropGuard() != guard {
+					return
+				}
+			}
 			w.dropItem(e, slot)
 		}
 	})

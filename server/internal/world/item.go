@@ -1,6 +1,7 @@
 package world
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -344,6 +345,9 @@ func (w *World) sendInventory(e *entity) {
 			continue
 		}
 		x := invItem(i, it, def)
+		if e.aiActor == nil && i >= data.EquipSlots {
+			x.Guard = it.dropGuard()
+		}
 		if i >= data.EquipSlots {
 			x.Equip = w.playerEquipSlot(e, def)
 		} else if offhandWeapon(i, def) {
@@ -727,4 +731,17 @@ func (w *World) StarterItems() string {
 	}
 	inv[data.EquipSlots] = it
 	return inv.String()
+}
+
+// A stack loses one unit per drop. Check its remaining count separately
+// so the same guard covers the other properties throughout a batch.
+func (it *Item) dropGuard() string {
+	copy := *it
+	copy.Pile = 0
+	b, err := json.Marshal(copy)
+	if err != nil {
+		return ""
+	}
+	digest := sha256.Sum256(b)
+	return fmt.Sprintf("%x", digest[:16])
 }

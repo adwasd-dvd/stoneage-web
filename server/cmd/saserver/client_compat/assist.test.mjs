@@ -1100,7 +1100,7 @@ test("item double-click uses, equips and unequips like the item window", () => {
     itemUse: record("ItemUse"), itemMove: record("ItemMove") });
   assist.itemDoubleClick(14);
   assist.itemDoubleClick(15);
-  assert.equal(assist.useChooser, 15, "a self-or-pet item asks for the target first");
+  assert.equal(assist.useChooser.slot, 15, "a self-or-pet item asks for the target first");
   assist.useOn(15, 2);
   assist.itemDoubleClick(3);
   assist.itemDoubleClick(12);
@@ -1703,4 +1703,37 @@ test("declining the route drop list leaves movement and inventory alone", t => {
   assert.throws(() => h.assist.start(0, "route", "丢弃道具 肉|石\nend"), /已取消/);
   assert.match(h.prompts[0], /肉、石/);
   assert.deepEqual(h.sent, []);
+});
+
+test("a route checks manual takeover and low HP before sending another drop", t => {
+  for (const reason of ["manual", "hp"]) {
+    const h = dropHarness([{ slot: 10, id: 1, name: "肉", pile: 12 }], t);
+    h.assist.start(0, "route", "dropitem 肉\nend");
+    h.serve();
+    h.field.actors.clear();
+    if (reason === "manual") h.state.manual = true;
+    else h.state.status.hp = 1;
+    h.assist.tick(1400);
+    assert.equal(h.assist.run, null);
+    assert.deepEqual(h.sent, []);
+  }
+});
+
+test("same template replacement and stale use target cannot act on a different item", t => {
+  const item = { slot: 10, id: 1, name: "衣", params: "防御 +1", pile: 1 };
+  const h = dropHarness([item], t);
+  for (const [dx, dy] of AROUND) h.putGround(h.field.self.x + dx, h.field.self.y + dy);
+  h.assist.dropItems([10], { confirm: false, now: 0 });
+  item.params = "防御 +10";
+  h.field.actors.clear();
+  h.assist.tickDrops(1200);
+  assert.equal(h.assist.drops, null);
+  assert.deepEqual(h.sent, []);
+  Object.assign(item, { name: "药", type: 16, equip: -1, usable: true, field: 0, target: 1, image: 1 });
+  h.assist.host.itemUse = () => assert.fail("used a different item");
+  h.assist.itemDoubleClick(10);
+  assert.equal(h.assist.useChooser.slot, 10);
+  item.id++;
+  h.assist.useOn(10, 1);
+  assert.equal(h.assist.useChooser, null);
 });

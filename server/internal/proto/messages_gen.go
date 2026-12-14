@@ -159,6 +159,7 @@ type BattleFighter struct {
 
 type InvItem struct {
 	Slot                 int    `json:"slot,omitempty"`
+	Guard                string `json:"guard,omitempty"`
 	ID                   int    `json:"id,omitempty"`
 	Name                 string `json:"name,omitempty"`
 	Image                int    `json:"image,omitempty"`
@@ -772,7 +773,9 @@ type MagicUse struct {
 func (*MagicUse) MsgType() string { return "MagicUse" }
 
 type ItemDrop struct {
-	Slot int `json:"slot,omitempty"`
+	Slot     int    `json:"slot,omitempty"`
+	Guard    string `json:"guard,omitempty"`
+	Expected int    `json:"expected,omitempty"`
 }
 
 func (*ItemDrop) MsgType() string { return "ItemDrop" }

@@ -252,6 +252,10 @@ function element(tag, text, parent, attributes = {}) {
 // usable item is used on the character or, for "self or pet" items, on a
 // chosen target. Battle-only items, pet equipment (it needs a pet picked in
 // the item window) and jigsaw pieces get no button.
+function dropIdentity(item) {
+  return JSON.stringify({ ...item, pile: 0 });
+}
+
 export function itemActionKind(item) {
   if (item.slot < 9) return "unequip";
   if (item.type >= 29 && item.type <= 37) return "";
@@ -1641,7 +1645,8 @@ export class FieldAssist {
     for (const [slot, snapshot] of this.dropSelection) {
       if (!items.some(item => item.slot === slot && slot >= 9 && JSON.stringify(item) === snapshot)) this.dropSelection.delete(slot);
     }
-    this.pendingEquip = this.pendingEquip.filter((job) => items.some((item) => item.slot === job.slot && item.id === job.id));
+    if (this.useChooser && !items.some(item => this.useChooser.snapshot === JSON.stringify(item))) this.useChooser = null;
+    this.pendingEquip = this.pendingEquip.filter(job => items.some(item => job.snapshot === JSON.stringify(item)));
     const dropping = this.dropping();
     const fingerprint = JSON.stringify(["player", own?.name, own?.level, own?.hp, own?.maxHp, own?.mp, own?.maxMp, own?.atk, own?.def, own?.agi,
       inventory?.gold, items, petList, pets?.battle, pets?.ride, !!battle, this.policy.petSwap, this.batchDrop, [...this.dropSelection],
@@ -1737,7 +1742,7 @@ export class FieldAssist {
         event.preventDefault();
         this.itemRightClick(item.slot);
       };
-      if (this.useChooser === item.slot) {
+      if (this.useChooser?.slot === item.slot && this.useChooser.snapshot === JSON.stringify(item)) {
         const pick = element("div", "使用对象：", itemGroup, { class: "sa-assist-buttons sa-assist-target" });
         button(pick, own?.name || "自己", () => this.useOn(item.slot, 0));
         for (const pet of petList) button(pick, pet.freeName || pet.name, () => this.useOn(item.slot, pet.slot + 1));
@@ -1775,19 +1780,22 @@ export class FieldAssist {
     const kind = itemActionKind(item);
     if (kind === "use") this.host.itemUse?.(slot, 0);
     else if (kind === "useOn") {
-      this.useChooser = slot;
+      this.useChooser = { slot, snapshot: JSON.stringify(item) };
       this.redraw();
     } else if (kind === "equip" || kind === "unequip") {
       const label = kind === "unequip" ? "卸下" : items.some((it) => it.slot === item.equip) ? "替换" : "装上";
       this.pendingEquip = this.pendingEquip.filter((job) => job.slot !== slot);
-      this.pendingEquip.push({ slot, id: item.id, kind, label });
+      this.pendingEquip.push({ slot, snapshot: JSON.stringify(item), kind, label });
       this.tickEquip();
       this.redraw();
     }
   }
 
   useOn(slot, target) {
+    const selected = this.useChooser;
     this.useChooser = null;
+    const item = this.host.details?.().inventory?.items?.find(it => it.slot === slot);
+    if (!item || selected?.slot !== slot || selected.snapshot !== JSON.stringify(item)) return this.redraw();
     this.host.itemUse?.(slot, target);   // lssproto_ID_send：0 自己，1..5 第几只宠物
     this.redraw();
   }
@@ -1798,7 +1806,7 @@ export class FieldAssist {
     if (battle || blocked) return;
     const items = this.host.details?.().inventory?.items ?? [];
     for (const job of this.pendingEquip.splice(0)) {
-      if (!items.some((it) => it.slot === job.slot && it.id === job.id)) continue;
+      if (!items.some(item => job.snapshot === JSON.stringify(item))) continue;
       if (job.kind === "unequip") this.host.itemMove?.(job.slot, -1);  // 双击装备栏：卸到道具栏的空格
       else this.host.itemUse?.(job.slot, 0);                           // 双击装备品：服务端 ItemUse 装上（CHAR_moveEquipItem）
     }
@@ -1877,17 +1885,17 @@ export class FieldAssist {
         const pile = item.pile || 1;
         const entry = this.drops.entries.find((it) => it.slot === item.slot);
         if (!entry) {
-          this.drops.entries.push({ slot: item.slot, id: item.id, name: item.name, left: pile });
+          this.drops.entries.push({ slot: item.slot, id: item.id, name: item.name, snapshot: dropIdentity(item), guard: item.guard, left: pile });
           this.drops.total += pile;
           continue;
         }
         this.drops.total += Math.max(0, pile - (entry.id === item.id ? entry.left ?? 0 : 0));
-        Object.assign(entry, { id: item.id, name: item.name, left: pile });
+        Object.assign(entry, { id: item.id, name: item.name, snapshot: dropIdentity(item), guard: item.guard, left: pile });
       }
       this.tickDrops(now);
       return true;
     }
-    this.drops = { entries: picked.map((item) => ({ slot: item.slot, id: item.id, name: item.name, left: item.pile || 1 })),
+    this.drops = { entries: picked.map((item) => ({ slot: item.slot, id: item.id, name: item.name, snapshot: dropIdentity(item), guard: item.guard, left: item.pile || 1 })),
       total, done: 0, waitUntil: -Infinity, sent: 0, stalls: 0, note: "" };
     this.tickDrops(now);
     return true;
@@ -1924,7 +1932,7 @@ export class FieldAssist {
       const item = inventory.find((it) => it.slot === entry.slot && it.id === entry.id);
       // A larger stack was never confirmed. Stop even if its item type
       // is unchanged. A fresh selection can authorize the new stack.
-      if (item && (item.name !== entry.name || (item.pile || 1) > entry.left)) {
+      if (item && (dropIdentity(item) !== entry.snapshot || (item.pile || 1) > entry.left)) {
         return this.stopDrops("道具已变化，已停止丢弃");
       }
       entry.left = item ? item.pile || 1 : 0;
@@ -1960,7 +1968,7 @@ export class FieldAssist {
     queue.sent = budget;
     queue.sentAt = queue.done;
     for (const entry of queue.entries) {
-      for (let k = 0; k < entry.left && budget > 0; k++, budget--) this.host.dropItem?.(entry.slot);
+      for (let k = 0; k < entry.left && budget > 0; k++, budget--) this.host.dropItem?.(entry.slot, entry.guard, entry.left - k);
       if (!budget) break;
     }
     queue.waitUntil = now + 1200; // let ObjAppear and Inventory arrive before counting free tiles again
@@ -2545,7 +2553,7 @@ export class FieldAssist {
   }
 
   tick(now) {
-    this.tickDrops(now);
+    if (!this.drops || this.run?.dropQueue !== this.drops) this.tickDrops(now);
     this.tickEquip();
     const run = this.run;
     if (!run) return;
@@ -2645,6 +2653,7 @@ export class FieldAssist {
         if (!slots.length || !this.dropItems(slots, { confirm: false, now })) return next();
         run.dropQueue = this.drops;
       }
+      if (this.drops && this.drops === run.dropQueue) this.tickDrops(now);
       if (this.drops === run.dropQueue) return;
       if (run.dropQueue?.outcome !== "done") return this.finish(`第 ${step.line} 行丢弃未完成：${this.dropStatus || "队列已停止"}`);
       next();

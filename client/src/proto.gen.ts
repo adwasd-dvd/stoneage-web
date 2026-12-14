@@ -12,7 +12,7 @@ export interface ObjInfo { transport: boolean; blocksWalk: boolean; id: number; 
 export interface NpcPos { name: string; x: number; y: number; }
 export interface VendorEntry { index: number; kind: number; slot: number; price: number; name: string; pile: number; image: number; level: number; sprite: number; }
 export interface BattleFighter { slot: number; name: string; sprite: number; level: number; hp: number; maxHp: number; mp: number; maxMp: number; rideName: string; rideLevel: number; rideHp: number; rideMaxHp: number; fallSprite: number; boundary: number; pet?: boolean; captureDenied: boolean; ranged: boolean; }
-export interface InvItem { slot: number; id: number; name: string; image: number; memo: string; level: number; pile: number; type: number; field: number; target: number; usable: boolean; equip: number; params: string; damage: string; magic: string; magicMemo: string; magicMp: number; magicField: number; magicTarget: number; magicDead: boolean; magicFunc: string; magicOption: string; flags: number; alch: string; merged: boolean; jigsaw: string; battleRecovery: string; battleRecoveryAmount: number; }
+export interface InvItem { slot: number; guard?: string; id: number; name: string; image: number; memo: string; level: number; pile: number; type: number; field: number; target: number; usable: boolean; equip: number; params: string; damage: string; magic: string; magicMemo: string; magicMp: number; magicField: number; magicTarget: number; magicDead: boolean; magicFunc: string; magicOption: string; flags: number; alch: string; merged: boolean; jigsaw: string; battleRecovery: string; battleRecoveryAmount: number; }
 export interface NeedleRecoil { damage: number; petDamage: number; rideHp: number; status: number; fall: boolean; dead: boolean; fly: number; }
 export interface BattleEvent { actor: number; kind: string; target: number; result: string; damage: number; hp: number; dead: boolean; ok: boolean; skill: string; status: number; guardian: number; combo: boolean; joint: number; actorHp: number; mpDamage: number; guarded: boolean; petDamage: number; rideHp: number; fall: boolean; effect: number; actorMp: number; shoot: number; fly: number; name: string; sprite: number; level: number; maxHp: number; att: string; stat: number; statVal: number; recoil?: NeedleRecoil; }
 export interface ProfessionFieldSkill { slot: number; name: string; mp: number; }
@@ -83,7 +83,7 @@ export interface C2SPetSkillUse { t: "PetSkillUse"; pet: number; skill: number; 
 export interface C2SItemUse { t: "ItemUse"; slot: number; target: number; }
 export interface C2SProfessionFieldUse { t: "ProfessionFieldUse"; slot: number; }
 export interface C2SMagicUse { t: "MagicUse"; slot: number; target: number; }
-export interface C2SItemDrop { t: "ItemDrop"; slot: number; }
+export interface C2SItemDrop { t: "ItemDrop"; slot: number; guard?: string; expected?: number; }
 export interface C2SGoldDrop { t: "GoldDrop"; amount: number; }
 export interface C2SPickUp { t: "PickUp"; dir: number; }
 export interface C2SStatUp { t: "StatUp"; stat: number; }

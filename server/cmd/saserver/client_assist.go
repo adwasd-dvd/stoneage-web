@@ -46,7 +46,7 @@ const assist = new FieldAssist(canvas.parentElement, {
   petRide: (slot) => app.net?.send({ t: "PetRide", slot }),
   itemUse: (slot, target) => app.net?.send({ t: "ItemUse", slot, target }),
   itemMove: (from, to) => app.net?.send({ t: "ItemMove", from, to }),
-  dropItem: (slot) => app.net?.send({ t: "ItemDrop", slot }),
+  dropItem: (slot, guard, expected) => app.net?.send({ t: "ItemDrop", slot, guard, expected }),
   openMap: () => {
     if (screen instanceof FieldScreen && !screen.menus.mapOpen) screen.menus.toggleMap();
   },
