@@ -173,6 +173,7 @@ type aiResident struct {
 	nextScriptTrial                              time.Time
 	lastScript                                   string
 	lastScriptUntil                              time.Time
+	heroFareUntil                                time.Time // Paid entry survives unrelated and free script results.
 	activityDetour                               residentActivityDetour
 	fusion                                       residentFusionPlan
 	recordPoint                                  residentRecordPoint // 切换记录点 (#592)

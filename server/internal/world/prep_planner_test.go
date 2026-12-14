@@ -302,7 +302,7 @@ func TestResidentHeroIslandEntryBuysAndUsesFeather(t *testing.T) {
 }
 
 func TestResidentHeroIslandEntryAfterSupplyFirstDecision(t *testing.T) {
-	for _, mode := range []string{"auto", "expired", "missing", "replaced", "capacity"} {
+	for _, mode := range []string{"auto", "expired", "missing", "replaced", "capacity", "direct"} {
 		t.Run(mode, func(t *testing.T) { checkHeroEntrySupply(t, mode) })
 	}
 }
@@ -326,6 +326,30 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 		e.inv[data.EquipSlots] = w.newItem(game.Items[2414])
 		e.setEventNow(2)
 		start := func() bool { return w.startResidentActivityScript(e, &residentHeroIslandEntryScript, plan.ID) }
+		if mode == "direct" {
+			w.aiActors.activeScriptTrials = 6
+			w.placeOnFloor(e, fishingVillage, 67, 64, 0)
+			e.char.HP, e.char.MP = w.maxHPMP(e)
+			pet := w.petAt(e, e.pets.Battle)
+			pet.Level, pet.VariableAI = 85, 10000
+			pet.HP = w.petMaxHP(pet)
+			now := w.now()
+			clock := w.now
+			defer func() { w.now = clock }()
+			w.now = func() time.Time { return now }
+			for range 800 {
+				now = now.Add(time.Second)
+				e.stepTokens = 2
+				w.runResidentScoredAction(e, residentBid{Goal: "quest", Quest: plan.ID})
+				if e.char.Gold != 100000 {
+					break
+				}
+			}
+			if e.char.Gold != 92500 || !w.holdHeroEntryFare(e, plan, "feather:1000") {
+				t.Errorf("direct purchase: gold=%d goal=%s", e.char.Gold, p.goal)
+			}
+			return
+		}
 		if !start() || p.resident.sharedAssist == nil || p.resident.script != nil {
 			t.Errorf("expected supply before entry: %+v", p.history)
 			return
@@ -403,6 +427,54 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 			if p.resident.script != nil || e.floor != 500 || feathers() != 0 || e.char.Gold != 92500 || w.exBagEntries(e, 2414) != 1 {
 				t.Errorf("arrival: floor=%d gold=%d history=%+v", e.floor, e.char.Gold, p.history)
 			}
+			out := p.resident.scriptExperience[residentHeroIslandEntryScript.ID]
+			if !out.Useful || out.InputValue <= 0 || !w.nativeActivityComplete(e, plan) {
+				t.Errorf("arrival not credited: %+v", out)
+			}
+			// Same entry from a village house would cost a second feather.
+			w.placeOnFloor(e, 2006, 20, 16, 0)
+			now = now.Add(30 * time.Second)
+			if start() || p.resident.sharedAssist != nil || e.char.Gold != 92500 {
+				t.Error("ordered the same paid flight again")
+				return
+			}
+			p.resident.lastScript = "other"
+			if start() {
+				t.Fatal("another script cleared the fare hold")
+			}
+			old := now
+			now = out.Until
+			if w.holdHeroEntryFare(e, plan, "feather:1000") {
+				t.Fatal("expired fare hold")
+			}
+			now = old
+			// At the gate the entry is free. Other journeys are not blocked.
+			w.placeOnFloor(e, 1000, 70, 48, 0)
+			if !start() || e.floor != 500 || e.char.Gold != 92500 {
+				t.Error("free entry was blocked")
+			}
+			for range 500 {
+				if p.resident.script == nil {
+					break
+				}
+				now = now.Add(time.Second)
+				e.stepTokens = 2
+				w.stepAIResident(e)
+			}
+			p.resident.lastScript = "other"
+			w.placeOnFloor(e, 2006, 20, 16, 0)
+			if p.resident.script != nil || start() || p.resident.sharedAssist != nil || e.char.Gold != 92500 {
+				t.Error("free re-entry reset paid hold")
+			}
+			now = out.Until.Add(-time.Second)
+			if !w.holdHeroEntryFare(e, plan, "feather:1000") {
+				t.Error("free trip shortened original paid deadline")
+			}
+			now = out.Until
+			if w.holdHeroEntryFare(e, plan, "feather:1000") {
+				t.Error("free trip extended original paid deadline")
+			}
+
 		}
 	})
 	if n := w.Panics(); n != 0 {

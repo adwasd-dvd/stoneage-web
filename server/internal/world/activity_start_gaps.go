@@ -101,7 +101,25 @@ func (w *World) residentActivityStartCheck(e *entity, plan activities.Plan, step
 	if blocked != "" {
 		return nil, &scriptShortfall{Kind: shortfallGate, Reason: assistReasonUnavailable, Detail: blocked}
 	}
+	for _, gap := range missing {
+		if gap.Kind == shortfallItem && w.holdHeroEntryFare(e, plan, gap.Item.Name) {
+			return nil, &scriptShortfall{Kind: shortfallGate, Reason: assistReasonUnavailable, Detail: "近期已走过英雄岛入岛，暂不重复购买萨村羽毛"}
+		}
+	}
 	src := w.residentRemedySource(e)
 	src.transport = func(to int) (residentScriptRemedy, bool) { return w.residentTransportOption(e, plan, to) }
 	return w.residentShortfallRemedies(e, src, plan.Title, missing, nil, nil)
+}
+
+// The shell is reusable. A fresh bid after returning to the village
+// must not keep purchasing the same first leg. Walking, a held feather,
+// onward quests and the human assistant remain available.
+func (w *World) holdHeroEntryFare(e *entity, plan activities.Plan, wanted string) bool {
+	if plan.ID != "hero-island-entry" || wanted != "feather:1000" || !isResident(e) {
+		return false
+	}
+	r, now := e.aiActor.resident, w.now()
+	id := residentHeroIslandEntryScript.ID
+	out := r.scriptExperience[id]
+	return now.Before(r.heroFareUntil) || out.InputValue > 0 && now.Before(out.Until)
 }
