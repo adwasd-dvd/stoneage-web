@@ -553,8 +553,8 @@ func TestScript2PilotOpensWalkOnlyProgramsToThePanel(t *testing.T) {
 		for _, p := range programs {
 			byID[p.ID] = p
 		}
-		// NPC steps may open only if they were compiled to verified free
-		// gates. Other NPC dialogues remain closed to the player panel.
+		// Automated NPC replies must be verified free gates. Four reviewed
+		// composites instead wait for the player to cross the gate.
 		hasFreeGate := func(p *activities.Script) bool {
 			d, ok := w.importedAssistRoutes[p.ID]
 			if !ok {
@@ -583,7 +583,22 @@ func TestScript2PilotOpensWalkOnlyProgramsToThePanel(t *testing.T) {
 				t.Fatal(err)
 			}
 			hasNPC := slices.ContainsFunc(code, func(line []string) bool { return stepIsNPC(line) })
-			if ok != (!hasNPC || hasFreeGate(p)) {
+			handoff, manual := script2Handoffs[p.ID]
+			if manual && ok {
+				pauses := 0
+				for _, step := range w.importedAssistRoutes[p.ID].script.Steps {
+					if step.Action == activities.RouteGate {
+						t.Errorf("%s: automated gate instead of manual handoff", p.ID)
+					}
+					if step.Action == activities.RoutePause && step.Floor == handoff.floor && step.To == handoff.to && step.At == handoff.landing && step.SkipPauseIfEquipped == nil {
+						pauses++
+					}
+				}
+				if pauses != 1 {
+					t.Errorf("%s: expected one verified manual gate, got %d", p.ID, pauses)
+				}
+			}
+			if ok != (!hasNPC || hasFreeGate(p) || manual) {
 				t.Errorf("%s: unexpected panel access for a composite", p.ID)
 			}
 			if code[len(code)-1][0] != "end" || slices.ContainsFunc(code[:len(code)-1], func(line []string) bool { return line[0] == "end" }) {
