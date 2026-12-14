@@ -154,7 +154,7 @@ func TestCompassResume(t *testing.T) {
 				t.Error(at, block)
 			}
 			for _, floor := range []int{31603, 31606} {
-				for _, side := range [][2]int{{20, 29}, {27, 71}, {73, 28}, {73, 73}} {
+				for _, side := range [][2]int{{20, 29}, {30, 18}, {30, 19}, {30, 20}, {27, 71}, {73, 28}, {73, 73}} {
 					w.placeOnFloor(e, floor, side[0], side[1], 0)
 					step, ok := w.nativeActivityStep(e, plan)
 					if !ok || step.Target.Action != "walk" || step.Target.To != floor {
