@@ -187,6 +187,14 @@ func TestResidentMarefiaArrivalGuards(t *testing.T) {
 		}
 		check("two slots")
 		e.inv[data.ItemSlots-3] = nil
+		var crowd []*entity
+		for range 81 {
+			crowd = append(crowd, w.putGround(e.floor, e.x, e.y, "gold", "", 0, &ground{gold: 1}))
+		}
+		check("crowded destination")
+		for _, o := range crowd {
+			w.removeGround(o)
+		}
 		before := e.aiActor.char.Items
 		if msg, ok := w.residentSceneryArrival(e, s, 65); !ok || p.LimitLevel != 70 || w.countItem(e, 19688) != 3 {
 			t.Errorf("three slots: %s", msg)
@@ -219,6 +227,13 @@ func TestResidentMarefiaOfferRechecksAtDispatch(t *testing.T) {
 		p.Owner, p.Level, p.LimitLevel = e.char.ID, 65, 65
 		p.HP = w.petMaxHP(p)
 		e.pets.Pets[2] = p
+		// A busy departure village does not imply a crowded destination.
+		for range 81 {
+			w.putGround(e.floor, e.x, e.y, "gold", "", 0, &ground{gold: 1})
+		}
+		if w.petDropBlock(e, 2) == "" {
+			t.Error("crowd fixture ineffective")
+		}
 		s, _ := w.residentScriptOffer(e, w.residentDecisionState(e))
 		if s == nil || s.ID != "s2-8dcb8360e7ed" {
 			t.Error("missing initial offer")

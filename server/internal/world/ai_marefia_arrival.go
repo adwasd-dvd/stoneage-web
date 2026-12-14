@@ -56,7 +56,10 @@ func (w *World) residentSceneryArrival(e *entity, program *activities.Script, le
 func (w *World) residentSceneryPet(e *entity, level, destination int) (*Pet, int) {
 	for slot, pet := range e.pets.Pets {
 		if pet == nil || (pet.TempNo != transPetRebel && pet.TempNo != transPetRebl2) || pet.Level != level || pet.LimitLevel != level || pet.Owner != e.char.ID ||
-			pet.Away || pet.Guard || pet.HP <= 0 || pet.CommissionID != 0 || pet.MailItem != nil || w.petDropBlock(e, slot) != "" || !w.canCareForPet(e, pet) {
+			pet.Away || pet.Guard || pet.HP <= 0 || pet.CommissionID != 0 || pet.MailItem != nil || petDropRestriction(e, slot) != "" || !w.canCareForPet(e, pet) {
+			continue
+		}
+		if e.floor == destination && w.petDropBlock(e, slot) != "" {
 			continue
 		}
 		floor, next := w.marefiaScenery(pet.TempNo, level, destination)
