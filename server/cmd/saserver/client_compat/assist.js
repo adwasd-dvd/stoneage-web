@@ -254,19 +254,86 @@ function scriptAvailability(entry) {
   return { rank: 3, label: "暂不可运行" };
 }
 
-export function filterScriptCatalog(entries, query, category, showUnavailable) {
+// Presentation only. The server's ID, eligibility, costs and progress remain authoritative.
+const rebirthSteps = new Map([
+  ["quest:adult-rite", ["成人仪式", "成人礼（成人仪式）", "成年礼"]],
+  ["quest:elemental-caves", ["转生四洞", "四大精灵洞窟连做", "四洞 四大洞 四大洞穴 自动解四洞"]],
+  ["quest:genou-cave", ["转生四洞", "玄黄洞窟（风洞）", "四大洞 风之竖琴 风之洞窟"]],
+  ["quest:ruri-cave", ["转生四洞", "琉璃洞窟（地洞）", "四大洞 大地之羽 地之洞窟"]],
+  ["quest:shinku-cave", ["转生四洞", "深红洞窟（火洞）", "四大洞 红洞 火之洞窟"]],
+  ["quest:hekisei-cave", ["转生四洞", "碧青洞窟（水洞）", "四大洞 蓝洞 碧清 水之洞窟"]],
+  ["quest:dark-cave-entry", ["漆黑洞穴", "漆黑洞窟 · 入洞", "黑洞"]],
+  ["quest:dark-cave-maze", ["漆黑洞穴", "漆黑洞窟 · 迷宫", "黑洞"]],
+  ["quest:dark-cave-upper", ["漆黑洞穴", "漆黑洞窟 · 深处", "黑洞"]],
+  ["native-character-rebirth", ["精灵王", "精灵王 · 人物转生", "角色转生"]],
+]);
+const rebirthOrder = [...rebirthSteps.keys()];
+const catalogGroups = ["转生", "任务", "交通", "抓宠", "素材", "练级", "料理合成", "养宠", "赚钱与补给", "其他", "旧版参考"];
+
+function scriptFolder(entry) {
+  const stage = rebirthSteps.get(entry.id);
+  if (stage) return ["转生", stage[0]];
+  const { category, title = "", id = "" } = entry;
+  if (entry.reason?.includes("尚未开放给真人")) return ["旧版参考", category || "其他"];
+  if (category === "任务" || category === "居民任务") {
+    if (id.startsWith("quest:hero-")) return ["任务", "英雄岛"];
+    if (/玛蕾菲雅|玛雷菲雅|玛蕾菲亚|喂MM/.test(title)) return ["任务", "玛蕾菲雅"];
+    return ["任务", id.startsWith("quest:") ? "剧情任务" : "其他任务"];
+  }
+  if (["日常", "声望", "跑环"].includes(category)) return ["任务", category];
+  if (category === "交通") {
+    if (/庄园/.test(title)) return ["交通", "庄园交通"];
+    if (/伊甸|火城|地城|风城|水城/.test(title)) return ["交通", "伊甸大陆"];
+    return ["交通", "村庄与其他路线"];
+  }
+  if (category === "抓宠") return ["抓宠", /下海|海底/.test(title) ? "海底抓宠" : "其他抓宠"];
+  if (category === "素材") {
+    if (/珊瑚|火山岩|海底/.test(title)) return ["素材", "海底素材"];
+    if (/矿|打铁/.test(title)) return ["素材", "矿石与打铁"];
+    if (/级[攻防敏血]/.test(title)) return ["素材", "喂蛋药材料"];
+    return ["素材", "其他素材"];
+  }
+  if (category === "练级") return ["练级", /海底|下海/.test(title) ? "海底练级" : "其他练级"];
+  if (["合成", "料理"].includes(category)) return ["料理合成", category];
+  if (["养宠", "宠物培养", "宠物转生"].includes(category)) return ["养宠", category];
+  if (["生计", "补给"].includes(category)) return ["赚钱与补给", category === "生计" ? "赚钱" : "补给"];
+  if (category === "拼接" || category === "片段") return ["其他", category === "拼接" ? "连做路线" : "分段路线"];
+  return category === "转生" ? ["转生", "其他转生"] : ["其他", category || "其他"];
+}
+
+function inFolder(entry, group) {
+  if (!group) return true;
+  if (group === "任务" && rebirthSteps.has(entry.id)) return entry.id.startsWith("quest:");
+  return scriptFolder(entry)[0] === group;
+}
+
+function scriptLabel(entry) {
+  return rebirthSteps.get(entry.id)?.[1] || entry.title;
+}
+
+export function filterScriptCatalog(entries, query, category, showUnavailable, folder = "") {
   const normalize = (text) => text.normalize("NFKC").toLowerCase();
   const terms = normalize(query).trim().split(/\s+/u).filter(Boolean);
+  const score = new Map();
   return entries.filter((entry) => {
-    if (!catalogListed(entry, showUnavailable) || (category && (entry.category || "其他") !== category)) return false;
-    if (!terms.length) return true;
-    const text = normalize([
-      entry.title, entry.id, entry.purpose, ...(entry.maps ?? []), ...(entry.steps ?? []),
-      ...(entry.needs ?? []), ...(entry.produces ?? []),
-      ...(entry.chain ?? []).map((step) => [step.title, step.route].join(" ")),
-    ].join(" "));
-    return terms.every((term) => text.includes(term));
-  }).sort((a, b) => scriptAvailability(a).rank - scriptAvailability(b).rank);
+    if (!catalogListed(entry, showUnavailable) || !inFolder(entry, category)) return false;
+    const [group, section] = scriptFolder(entry);
+    if (folder && section !== folder) return false;
+    const stage = rebirthSteps.get(entry.id);
+    const name = normalize([entry.title, group, section, ...(stage || [])].join(" "));
+    if (terms.length && !terms.every((term) => name.includes(term))) {
+      const text = normalize([name, entry.id, entry.purpose, ...(entry.maps ?? []), ...(entry.steps ?? []),
+        ...(entry.needs ?? []), ...(entry.produces ?? []),
+        ...(entry.chain ?? []).map((step) => [step.title, step.route].join(" ")),
+      ].join(" "));
+      if (!terms.every((term) => text.includes(term))) return false;
+      score.set(entry, 100);
+    }
+    const order = stage && (category === "转生" || folder || terms.length)
+      ? rebirthOrder.indexOf(entry.id) : 10 + scriptAvailability(entry).rank;
+    score.set(entry, (score.get(entry) || 0) + order + (group === "旧版参考" ? 200 : 0));
+    return true;
+  }).sort((a, b) => score.get(a) - score.get(b));
 }
 
 export class FieldAssist {
@@ -405,16 +472,28 @@ export class FieldAssist {
     element("legend", "选择现成脚本", picker);
     const filters = element("div", "", picker, { class: "sa-assist-catalog-filters" });
     this.catalogSearch = element("input", "", filters, {
-      type: "search", placeholder: "名称、地图、产物", "aria-label": "搜索脚本",
+      type: "search", placeholder: "搜名称、地图、产物，如风洞", "aria-label": "搜索脚本",
       autocomplete: "off", enterkeyhint: "search",
     });
     this.catalogCategory = element("select", "", filters, { "aria-label": "脚本分类" });
+    this.catalogFolder = element("select", "", filters, { "aria-label": "脚本子分类" });
     const browse = element("div", "", picker, { class: "sa-assist-catalog-options" });
-    const filter = element("label", "含不可运行", browse, { class: "sa-assist-check" });
+    const filter = element("label", "显示未满足条件的脚本", browse, { class: "sa-assist-check" });
     this.showUnavailable = element("input", "", filter, { type: "checkbox" });
     this.catalogCount = element("span", "", browse, { role: "status" });
     this.catalogSelect = element("select", "", picker, { size: "4", "aria-label": "脚本搜索结果" });
-    this.catalogSearch.oninput = this.catalogCategory.onchange = this.showUnavailable.onchange = () => this.renderCatalog();
+    this.showUnavailable.checked = true;
+    this.catalogSearch.oninput = this.showUnavailable.onchange = () => this.renderCatalog();
+    this.catalogFolder.onchange = () => {
+      this.catalogSearch.value = "";
+      this.renderCatalog();
+    };
+    this.catalogCategory.onchange = () => {
+      this.catalogSearch.value = "";
+      this.catalogFolder.value = "";
+      this.updateFolders();
+      this.renderCatalog();
+    };
     this.catalogSearch.onkeydown = (event) => {
       if (event.isComposing || !["Enter", "ArrowDown"].includes(event.key)) return;
       event.preventDefault();
@@ -786,6 +865,7 @@ export class FieldAssist {
       if (id) {
         if (!this.firstPart) this.beforeChainUnavailable = this.showUnavailable.checked;
         this.catalogSearch.value = this.catalogCategory.value = "";
+        this.updateFolders();
         this.showUnavailable.checked = true;
       } else {
         this.showUnavailable.checked = this.beforeChainUnavailable;
@@ -855,12 +935,12 @@ export class FieldAssist {
       this.catalogID = null;
     }
     const category = this.catalogCategory.value;
-    const categories = [...new Set(entries.map((entry) => entry.category || "其他"))]
-      .sort((a, b) => a.localeCompare(b, "zh"));
+    const groups = catalogGroups.filter((group) => entries.some((entry) => inFolder(entry, group)));
     this.catalogCategory.replaceChildren();
     element("option", "全部分类", this.catalogCategory, { value: "" });
-    for (const name of categories) element("option", name, this.catalogCategory, { value: name });
-    this.catalogCategory.value = categories.includes(category) ? category : "";
+    for (const group of groups) element("option", group, this.catalogCategory, { value: group });
+    this.catalogCategory.value = groups.includes(category) ? category : "";
+    this.updateFolders();
     this.renderCatalog();
   }
 
@@ -872,6 +952,7 @@ export class FieldAssist {
     if (id && ![...this.catalogSelect.options].some((option) => option.value === id)) {
       this.catalogSearch.value = "";
       this.catalogCategory.value = "";
+      this.updateFolders();
       this.showUnavailable.checked = true;
       this.renderCatalog();
     } else {
@@ -881,20 +962,39 @@ export class FieldAssist {
     return true;
   }
 
+  updateFolders() {
+    if (!this.catalogFolder) return;
+    const group = this.catalogCategory.value;
+    const previous = this.catalogFolder.value;
+    const sections = new Set();
+    if (group) {
+      for (const entry of filterScriptCatalog(this.catalog, "", group, true)) sections.add(scriptFolder(entry)[1]);
+    }
+    this.catalogFolder.replaceChildren();
+    element("option", group ? "全部子类" : "先选分类", this.catalogFolder, { value: "" });
+    for (const name of sections) element("option", name, this.catalogFolder, { value: name });
+    this.catalogFolder.value = sections.has(previous) ? previous : "";
+    this.catalogFolder.disabled = sections.size < 2;
+  }
+
   renderCatalog() {
     const entries = filterScriptCatalog(this.catalog, this.catalogSearch.value,
-      this.catalogCategory.value, this.showUnavailable.checked);
+      this.catalogCategory.value, this.showUnavailable.checked, this.catalogFolder.value);
     const counts = new Map();
     for (const entry of this.catalog) counts.set(entry.title, (counts.get(entry.title) ?? 0) + 1);
     const options = document.createDocumentFragment();
     for (const entry of entries) {
       const identity = counts.get(entry.title) > 1 ? [entry.category, entry.maps?.[0], entry.id] : [];
-      const label = [entry.title, this.firstPart && entry.reason ? "单跑：" + scriptAvailability(entry).label : scriptAvailability(entry).label, ...identity].filter(Boolean).join(" · ");
+      const label = [scriptLabel(entry), this.firstPart && entry.reason ? "单跑：" + scriptAvailability(entry).label : scriptAvailability(entry).label, ...identity, rebirthSteps.has(entry.id) ? entry.reason : ""].filter(Boolean).join(" · ");
       element("option", label, options, { value: entry.id, title: label });
     }
+    // Never leave a different, hidden script armed after changing filters.
+    if (this.catalogID && !entries.some((entry) => entry.id === this.catalogID)) this.catalogID = null;
     this.catalogSelect.replaceChildren(options);
     this.catalogSelect.value = this.catalogID ?? "";
-    this.catalogCount.textContent = entries.length ? `${entries.length} 项` : "没有匹配的脚本";
+    const ready = entries.filter((entry) => !entry.reason).length;
+    this.catalogCount.textContent = entries.length ? `${entries.length} 项 · 可直接运行 ${ready} 项` :
+      this.showUnavailable.checked ? "没有匹配的脚本" : "没有匹配项，可勾选显示未满足条件的脚本";
     this.catalogSelect.hidden = !entries.length;
     this.describeCatalog();
   }
@@ -905,11 +1005,11 @@ export class FieldAssist {
     this.manualRoute.setAttribute("aria-pressed", String(this.catalogID === ""));
     this.catalogDetails.replaceChildren();
     if (chosen) {
-      element("strong", chosen.title, this.catalogDetails);
+      element("strong", scriptLabel(chosen), this.catalogDetails);
       const maps = chosen.maps?.length ? `地图：${chosen.maps.join("、")}` : "";
       const filtered = this.catalogSelect.value !== chosen.id ? "当前选择在筛选结果之外" : "";
       const duplicate = this.catalog.some((entry) => entry.id !== chosen.id && entry.title === chosen.title);
-      const lines = [chosen.category, scriptAvailability(chosen).label, filtered, maps, chosen.progress, chosen.purpose, chosen.reason];
+      const lines = [scriptFolder(chosen).join(" › "), scriptAvailability(chosen).label, filtered, maps, chosen.progress, chosen.purpose, chosen.reason];
       if (duplicate) element("small", chosen.id, this.catalogDetails);
       element("div", lines.filter(Boolean).join(" · "), this.catalogDetails);
       if (chosen.goldBudget > 0) element("div", `运行费用上限：${chosen.goldBudget} 石币`, this.catalogDetails);
@@ -1174,7 +1274,8 @@ export class FieldAssist {
     this.catalogID = undefined;
     if (this.catalogPicker) {
       this.catalogSearch.value = "";
-      this.beforeChainUnavailable = this.showUnavailable.checked = false;
+      this.beforeChainUnavailable = false;
+      this.showUnavailable.checked = true;
       this.setCatalog([]);
       if (this.page === "script" && !this.panel.hidden) this.host.requestCatalog?.();
     }

@@ -971,3 +971,26 @@ test("chain selection reveals later legs without overriding solo restrictions", 
     assert.equal(assist.planNext.hidden, true);
   }
 });
+
+test("rebirth directory exposes each native stage in order and keeps original IDs and gates", () => {
+  const quests = ["adult-rite", "elemental-caves", "genou-cave", "ruri-cave", "shinku-cave",
+    "hekisei-cave", "dark-cave-entry", "dark-cave-maze", "dark-cave-upper"];
+  const ids = [...quests.map((id) => "quest:" + id), "native-character-rebirth"];
+  const entries = ids.map((id, i) => Object.freeze({ id, title: id, reason: "需要等级", category: i === 9 ? "转生" : "任务" })).reverse();
+  entries.push({ id: "other", title: "四圣石", category: "任务", purpose: "需成人仪式" },
+    { id: "pet", title: "宠物转生", category: "宠物转生" },
+    { id: "old", title: "漆黑洞穴", category: "任务", reason: "此脚本包含尚未开放给真人的任务或交互指令" });
+  const find = (group, folder = "", query = "", all = true) =>
+    filterScriptCatalog(entries, query, group, all, folder).map((entry) => entry.id);
+  assert.deepEqual(find("转生"), ids);
+  assert.deepEqual(find("转生", "转生四洞"), ids.slice(1, 6));
+  assert.deepEqual(find("任务", "转生四洞"), ids.slice(1, 6));
+  assert.deepEqual(find("转生", "漆黑洞穴"), ids.slice(6, 9));
+  assert.deepEqual(find("转生", "", "", false), []);
+  assert.deepEqual(find("旧版参考"), ["old"]);
+  for (const [query, index] of [["成人仪式", 0], ["四大洞", 1], ["风洞", 2], ["地洞", 3],
+    ["红洞", 4], ["蓝洞", 5], ["漆黑洞穴", 6], ["精灵王", 9]]) {
+    assert.equal(find("", "", query)[0], ids[index]);
+  }
+  assert.equal(find("").length, entries.length);
+});
