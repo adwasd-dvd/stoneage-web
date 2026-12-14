@@ -221,6 +221,15 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 	case "encounter", "waitbattle":
 		return w.residentScriptBattleWait(e, run, op, a)
 	case "walkpos", "chmap":
+		if op == "walkpos" && run.script.ID == mineSceneryID {
+			point, _ := scriptPoint(a)
+			if guard := w.mineGuard(e, point); guard != nil {
+				if run.casualtyCost > 0 || !w.tryMineChallenge(e, guard, &run.bridgeAttempted) {
+					w.finishResidentScript(e, mineWait, false)
+				}
+				return true
+			}
+		}
 		// A restart can put a defeated guard back on an otherwise open bridge.
 		if op == "walkpos" && run.resumed != nil && !run.bridgeAttempted && w.residentScriptBridge(e, run, run.pc-3) {
 			return true

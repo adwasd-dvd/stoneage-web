@@ -210,6 +210,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 	}
 	programs = withBlueScenery(programs)
 	programs = withKinzoScenery(w.stitchAssistScripts(programs))
+	programs = w.withMineScenery(programs)
 	w.assistPrograms = programs
 	w.loadImportedAssistRoutes(programs)
 	w.loadScript2AssistRoutes(programs)
