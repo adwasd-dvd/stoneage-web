@@ -136,6 +136,7 @@ func (w *World) startResidentActivityScript(e *entity, program *activities.Scrip
 // A paid preparation belongs to the quest that requested it. Offer that
 // quest one fresh readiness check, never a second shopping trip.
 type residentActivityReturn struct {
+	origin  int
 	fare    *residentScriptRemedy // outbound quote, cleared before flight
 	entity  *entity
 	program *activities.Script
@@ -177,6 +178,27 @@ func (w *World) resumeSuppliedActivity(e *entity) {
 		return
 	}
 	if missing, blocked := w.residentScriptPreparation(e, next.program); blocked != nil || len(missing) != 0 {
+		return
+	}
+	if e.floor != next.origin {
+		c := r.circuit
+		if e.floor != c.villageFloor {
+			return
+		}
+		door, why := supplyLeg(e, c, r.doorOffset, next.origin)
+		if c.homeFloor == next.origin {
+			door = c.returnHome[r.doorOffset]
+			why = ""
+		}
+		if why != "" || door.exitFloor != next.origin {
+			return
+		}
+		warp, ok := w.game.WarpAt(e.floor, door.x, door.y)
+		if !ok || warp.Free != "" || warp.ToFloor != next.origin {
+			return
+		}
+		w.walkAIResident(e, door)
+		r.afterSupply = next
 		return
 	}
 	start, ok := w.residentScriptStart(e, next.program)

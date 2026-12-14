@@ -166,6 +166,7 @@ type aiResident struct {
 	scriptExperience                             map[string]residentScriptExperience
 	scriptSkipNotes                              map[string]time.Time
 	afterSupply                                  *residentActivityReturn
+	tripRetry                                    map[string]time.Time
 	prepTrip                                     *residentPrepTrip // a purchase in another village (#683)
 	earnGoal                                     *residentEarnGoal // gold to earn before a quest (#683)
 	nextScriptTrial                              time.Time

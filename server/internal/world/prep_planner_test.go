@@ -405,7 +405,7 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 // Start the contract once. All subsequent choices, including the return
 // from the foreign shop, must be made by the resident controller.
 func TestResidentTripReturnsToContract(t *testing.T) {
-	for _, mode := range []string{"normal", "price", "missingFare", "bothHeld"} {
+	for _, mode := range []string{"normal", "indoor", "price", "missingFare", "bothHeld"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, game := setup(t)
 			w.Do(func() {
@@ -419,18 +419,17 @@ func TestResidentTripReturnsToContract(t *testing.T) {
 				r := p.resident
 				c := r.circuit
 				p.char.Level, p.char.Gold = 40, 100000
-				e := w.placeAIActor(p, c.villageFloor, c.counter.x, c.counter.y)
+				origin, at := c.villageFloor, c.counter
+				if mode == "indoor" {
+					origin, at = c.homeFloor, c.home
+				}
+				e := w.placeAIActor(p, origin, at.x, at.y)
 				e.char.HP, e.char.MP = w.maxHPMP(e)
 				e.inv = &inventory{}
 				want := activities.ContractItem{ID: 1402, Name: game.Items[1402].Name}
 				prog := &activities.Script{ID: "test-trip-return", Title: "跨村采购接续", Category: "任务", Code: [][]string{{"delay", "5000"}, {"end"}}, Contract: &activities.ScriptContract{Status: activities.ContractPending, Requires: activities.ContractRequires{Items: []activities.ContractItem{want}}}}
-				landing, ok := w.featherLanding(fishingVillage)
-				if !ok {
-					t.Error("no return landing")
-					return
-				}
 				w.aiActors.scripts = map[string]*activities.Script{prog.ID: prog}
-				w.aiActors.scriptStarts = map[int][]residentScriptEntry{fishingVillage: {{program: prog, anchor: activities.Point{e.x, e.y}, trial: true}, {program: prog, anchor: activities.Point{landing.X, landing.Y}, trial: true}}}
+				w.aiActors.scriptStarts = map[int][]residentScriptEntry{origin: {{program: prog, anchor: activities.Point{e.x, e.y}, trial: true}}}
 				choices, _ := w.residentScriptPreparation(e, prog)
 				if len(choices) != 1 || choices[0].kind != remedyTrip || len(choices[0].trip.feathers) != 2 {
 					t.Error("missing original quote")
@@ -483,12 +482,16 @@ func TestResidentTripReturnsToContract(t *testing.T) {
 					e.stepTokens = 2
 					w.stepAIResident(e)
 				}
-				if !visited || e.floor != fishingVillage || r.prepTrip != nil || r.afterSupply != nil {
+				if !visited || e.floor != origin || r.prepTrip != nil || r.afterSupply != nil {
 					t.Errorf("trip not settled visited=%v floor=%d gold=%d goal=%s", visited, e.floor, e.char.Gold, p.goal)
 					return
 				}
 				if mode == "price" {
-					if e.char.Gold != 90500 || w.contractItemCount(e, want) != 0 || r.script != nil {
+					for range 3 {
+						now = now.Add(time.Second)
+						w.runResidentScoredAction(e, residentBid{Goal: "script", Script: prog.ID})
+					}
+					if r.sharedAssist != nil || r.prepTrip != nil || e.char.Gold != 90500 || w.contractItemCount(e, want) != 0 || r.script != nil {
 						t.Error("over-budget purchase or restart")
 					}
 					return
