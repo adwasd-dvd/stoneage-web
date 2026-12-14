@@ -141,7 +141,7 @@ func (w *World) playerRouteLevelAdvice(e *entity, d residentTrainingDestination)
 		// Clear only the recommendation on a private copy.
 		p := *d.program
 		p.AutoMinLevel = 0
-		return len(w.contractShortfalls(e, p.Requirements())) == 0
+		return len(w.contractShortfalls(e, playerScriptRequirements(e, &p))) == 0
 	}
 	return true
 }

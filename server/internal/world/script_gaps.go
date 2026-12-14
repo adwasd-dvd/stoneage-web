@@ -268,10 +268,11 @@ func (w *World) shortfallHint(e *entity, s scriptShortfall, pet *activities.Cont
 // alone, so filling them lets it start; program marks contract
 // requirements, which a player may start without when none is fatal.
 type entryGaps struct {
-	missing  []scriptShortfall
-	pet      *activities.ContractPet
-	fillable bool
-	program  bool
+	missing     []scriptShortfall
+	pet         *activities.ContractPet
+	fillable    bool
+	program     bool
+	spaceAdvice bool
 }
 
 // Collect the whole departure list before shopping, including later
@@ -305,7 +306,11 @@ func (w *World) playerEntryGaps(e *entity, id string) entryGaps {
 			g.fillable = base == "缺少「"+item.Name+"」"
 		}
 		if d.program != nil {
-			req := d.program.Requirements()
+			req := playerScriptRequirements(e, d.program)
+			g.spaceAdvice = playerSpaceAdvice(e, d)
+			if g.spaceAdvice && code == assistReasonBagFull {
+				code, base = w.playerTrainingObstruction(e, d.withoutSpaceAdvice())
+			}
 			if code == assistReasonPath && req.At != nil && req.At.Floor != e.floor {
 				g.missing = append(g.missing, scriptShortfall{Kind: shortfallStart, Reason: assistReasonPath, Need: req.At.Floor, Detail: "请先到起点地图「" + w.assistFloorName(req.At.Floor) + "」"})
 			}
@@ -394,8 +399,12 @@ func (w *World) describeEntryGaps(e *entity, entry *proto.AssistScript) {
 	entry.Gaps = make([]proto.AssistGap, 0, len(gaps))
 	anyway := g.program && g.fillable
 	for _, gap := range gaps {
-		entry.Gaps = append(entry.Gaps, gap.view(w))
-		anyway = anyway && nonFatalShortfall(gap.shortfall.Kind)
+		view := gap.view(w)
+		if g.program && (gap.shortfall.Kind == shortfallBag || gap.shortfall.Kind == shortfallPetSlot) {
+			view.Fatal = !g.spaceAdvice
+		}
+		entry.Gaps = append(entry.Gaps, view)
+		anyway = anyway && !view.Fatal
 	}
 	entry.StartAnyway = anyway
 	if g.fillable && order != nil {

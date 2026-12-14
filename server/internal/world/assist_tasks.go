@@ -430,6 +430,9 @@ func (w *World) startAssistTaskDestination(e *entity, command proto.AssistTaskCo
 		if code, detail := w.script2StartBlock(e, destination, anyway); code != "" {
 			return nil, task.rejectStart(e, code, detail)
 		}
+		if anyway && playerSpaceAdvice(e, destination) && w.freeBagSlots(e) < destination.script.MinFreeBag {
+			task.training.destination = destination.withoutSpaceAdvice()
+		}
 		if e.aiActor == nil && planned == nil && e.char.Level < destination.level {
 			if !w.playerRouteLevelAdvice(e, destination) || goal != nil {
 				return nil, task.rejectStart(e, assistReasonUnavailable, w.playerTrainingBlock(e, destination))
