@@ -1,6 +1,7 @@
 package world
 
 import (
+	"encoding/json"
 	"strconv"
 	"strings"
 	"testing"
@@ -76,6 +77,20 @@ func TestFamilyBooking(t *testing.T) {
 	if x.Flag != warChallenge || x.At != at.Unix() || x.Win != 0 || x.ChallengeUntil != start.Add(2026*time.Second).UnixMilli() {
 		t.Fatalf("unexpected challenge %+v", x)
 	}
+	// The challenge deadline must survive a save, including legacy schedules
+	// that only specify the start time.
+	done := make(chan struct{})
+	w.Do(func() { w.fam.saves <- func() { close(done) } })
+	<-done
+	raw, err := db.GetKV(t.Context(), "fmwars")
+	var saved map[int]*fmWar
+	if err != nil || json.Unmarshal([]byte(raw), &saved) != nil || saved[15] == nil || saved[15].ChallengeUntil != x.ChallengeUntil {
+		t.Fatal("challenge deadline not saved")
+	}
+	legacy := fmWar{At: x.At}
+	if legacy.challengeExpired(at.Add(-time.Second)) || !legacy.challengeExpired(at) {
+		t.Fatal("old schedule should expire at start")
+	}
 	open(b, cb)
 	pick(b, cb, "接受挑战")
 	win := transWin(t, cb, "接受挑战吗")
@@ -145,6 +160,46 @@ func TestFamilyBooking(t *testing.T) {
 			if w.players[id].floor != w.warPlaces()[15].exit[0] {
 				t.Error("not returned")
 			}
+		}
+	})
+}
+
+func TestFamilyBookingPages(t *testing.T) {
+	w, db, g := setup(t)
+	a, ca := foundFamily(t, w, db, g, "主家族", "主族长")
+	for i := 1; i <= 11; i++ {
+		suffix := strconv.Itoa(i)
+		foundFamily(t, w, db, g, "对手"+suffix, "族长"+suffix)
+	}
+	n := findNPC(t, w, "Scheduleman", "id:11")
+	moveBeside(w, ca, a, n)
+	w.Talk(a, n.id)
+	seq, sel := bookingChoice(t, ca, "预约对战")
+	w.NpcWindowReply(a, n.id, seq, 0, sel)
+	first := transWin(t, ca, "对手7")
+	if first.Buttons != BtnCancel|BtnNext || strings.Contains(first.Text, "对手8") {
+		t.Fatal("bad first page")
+	}
+	w.NpcWindowReply(a, n.id, first.Seq, BtnNext, "")
+	last := transWin(t, ca, "对手11")
+	if last.Buttons != BtnCancel|BtnPrev {
+		t.Fatal("bad last page")
+	}
+	w.NpcWindowReply(a, n.id, last.Seq, BtnPrev, "")
+	transWin(t, ca, "对手7")
+	w.NpcWindowReply(a, n.id, first.Seq, BtnNext, "")
+	seq, sel = bookingChoice(t, ca, "对手11")
+	w.NpcWindowReply(a, n.id, seq, 0, sel)
+	transWin(t, ca, "对战时间")
+	w.NpcWindowReply(a, n.id, schedTimeSeq, 0, "6")
+	transWin(t, ca, "打飞战")
+	w.NpcWindowReply(a, n.id, schedRuleSeq, 0, "2")
+	transWin(t, ca, "设定完成")
+	w.Do(func() {
+		defer w.famLock()()
+		x := w.warOf(11)
+		if x.GuestName != "对手11" || x.Flag != warChallenge || x.Win != 1 || x.ChallengeUntil == 0 {
+			t.Error("wrong paged booking")
 		}
 	})
 }
