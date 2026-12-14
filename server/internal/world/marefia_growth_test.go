@@ -96,7 +96,7 @@ func TestMarefiaGrowthPair(t *testing.T) {
 		cl = &fakeClient{}
 		w.Enter(row, cl)
 		target := enemyPet(t, w, petEnemy(t, g, 2).ID, 100, c.ID)
-		target.Alloc = [4]int{22, 23, 11, 23}
+		target.Alloc = [4]int{20, 22, 14, 23}
 		target.Rank = 5
 		var total int
 		w.Do(func() {
@@ -133,14 +133,35 @@ func TestMarefiaGrowthPair(t *testing.T) {
 		}
 		w.NpcWindowReply(id, king.id, win.Seq, 0, "2")
 		win = transWin(t, cl, "["+target.Name+"]没错吧")
-		ans := petTransAns(total, 79, 100, target.Rank, 0)
-		rng := rand.New(rand.NewPCG(816, 4))
-		var expected [4]int
-		for i, v := range target.Alloc {
-			expected[i] = max(0, ans*(max(1, want[i])+4*v)/(total+4*79)+rng.IntN(5)-2)
+		// GMSV NPC_PetTransManGetAns gives 79 below 100 and 80 at 100.
+		// With recipient 20/22/14/23 and rolls -2,+2,-1,+2 the bonus
+		// changes the first stat even after integer division.
+		expected := [4]int{17, 23, 14, 24}
+		raw := [4]int{10359, 10698, 9719, 11526}
+		if seed == 2 {
+			if s.item != 19674 || s.mods != [4]int{0, 0, -1, 0} {
+				t.Fatalf("wrong penalty necklace: %+v", s)
+			}
+			if feed {
+				expected = [4]int{17, 23, 13, 24}
+				raw[2] = 9348
+			}
+		} else {
+			if s.item != 19672 || s.mods != [4]int{0, -1, 2, 0} {
+				t.Fatalf("wrong mixed necklace: %+v", s)
+			}
+			if feed {
+				expected = [4]int{18, 23, 14, 24}
+				raw = [4]int{10359, 10334, 10458, 11526}
+			}
 		}
-		w.Do(func() { w.rnd = rand.New(rand.NewPCG(816, 4)) })
-		w.NpcWindowReply(id, king.id, win.Seq, BtnYes, "")
+		if s.before != [4]int{24, 25, 23, 27} || s.raw != raw {
+			t.Fatalf("unexpected level growth: %+v want %v", s, raw)
+		}
+		w.Do(func() {
+			w.rnd = rand.New(rand.NewPCG(816, 4))
+			w.answerNpcWindow(id, king.id, win.Seq, BtnYes, "")
+		})
 		transWin(t, cl, "宠物转生成功了")
 		w.Do(func() {
 			p := w.players[id]
@@ -149,7 +170,7 @@ func TestMarefiaGrowthPair(t *testing.T) {
 				t.Errorf("settlement %v want %v, level=%d trans=%d event71=%t", s.result, expected, target.Level, target.Trans, p.eventNow(71))
 			}
 		})
-		t.Logf("feed=%t %+v reload=%v total=%d ans=%d", feed, s, saved.Alloc, total, ans)
+		t.Logf("feed=%t %+v reload=%v total=%d", feed, s, saved.Alloc, total)
 		return s
 	}
 	// Two real reward draws: a penalty and a mixed modifier crossing total 100.
