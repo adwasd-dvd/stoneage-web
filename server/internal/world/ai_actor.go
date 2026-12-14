@@ -1183,6 +1183,12 @@ func (w *World) aiBattleCommands(e *entity) {
 		} else if p.resident != nil {
 			if escapeTravel {
 				command = battle.Command{Kind: battle.Escape, Target: -1}
+			} else if run := p.resident.script; baby >= 0 && baby == target && enemies == 1 &&
+				run != nil && run.entryID == goldCaptureScriptID && run.catch &&
+				run.catchNames == ft.b.F[target].Name && run.catchLevel == ft.b.F[target].Level &&
+				run.catchHP > 0 && ft.b.F[target].HP > run.catchHP && w.residentCaptureMercy(e, target) == nil {
+				// Decide before recovery can leave either partner attacking the baby.
+				command = battle.Command{Kind: battle.Escape, Target: -1}
 			} else if plannedPetHeal != nil {
 				// The pet can cover ordinary recovery with its native skill
 				// while the character keeps attacking and saves a ration.
@@ -1209,11 +1215,6 @@ func (w *World) aiBattleCommands(e *entity) {
 					if mercy := w.residentCaptureMercy(e, target); mercy != nil {
 						plannedMercy = mercy
 						command = battle.Command{Kind: battle.Guard, Target: -1}
-					} else if run := p.resident.script; run != nil && run.entryID == goldCaptureScriptID &&
-						run.catch && run.catchNames == ft.b.F[target].Name && run.catchLevel == ft.b.F[target].Level &&
-						run.catchHP > 0 && ft.b.F[target].HP > run.catchHP {
-						// An ordinary hit cannot safely bring the gold hunt target into capture range.
-						command = battle.Command{Kind: battle.Escape, Target: -1}
 					}
 				} else if baby < 0 {
 					if trial := w.residentBabyTrialCommand(e, player); trial != nil {
