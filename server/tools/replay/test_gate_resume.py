@@ -77,7 +77,8 @@ class GateHandoffTest(unittest.TestCase):
             block.split("```", 1)[0] for block in handoff.split("```bash\n")[1:]
         ]
         for failure, status in (
-            ("a652", 17), ("routes652", 23), ("publish routes", 31), ("none", 0),
+            ("a652", 17), ("routes652", 23),
+            ("publish a652", 29), ("publish routes", 31), ("none", 0),
         ):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
@@ -94,7 +95,15 @@ class GateHandoffTest(unittest.TestCase):
                         f"print('{analyzer}')\nraise SystemExit({code})\n"
                     )
                 inject = ""
-                if failure == "publish routes":
+                if failure == "publish a652":
+                    inject = """
+mv() {
+    echo "${!#}" >> attempts
+    [[ -f run1/a652.json.part && -f run1/routes.json.part ]] || return 30
+    return 29
+}
+"""
+                elif failure == "publish routes":
                     inject = """
 mv() {
     if [[ ${!#} == "$PWD/run1/routes.json" ]]; then
@@ -121,6 +130,10 @@ true & DRV=$!
                 self.assertIn(f"wrapper finished rc={status}", result.stdout)
                 self.assertFalse(any(copy.exists() for copy in copies))
                 self.assertEqual(list(run.glob("*.part")), [])
+                if failure == "publish a652":
+                    self.assertEqual(
+                        (root / "attempts").read_text().splitlines(), [str(run / "a652.json")]
+                    )
                 if status:
                     self.assertIn(f"{failure} failed rc={status}", result.stdout)
                     self.assertNotIn("all finished", result.stdout)
