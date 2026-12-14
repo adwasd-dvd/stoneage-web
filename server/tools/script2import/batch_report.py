@@ -31,7 +31,13 @@ def summarize(candidates, observations):
         r = observations[key]
         if r["Category"] != src["category"]:
             raise ValueError(f"category mismatch for {key}")
-        if r["Both"]:
+        reached = (r["Panel"] and r["Trial"] and r["Human"] == r["Resident"] == "done"
+                   and r["Target"][0] > 0 and r["Start"] != r["Target"]
+                   and r["HumanEnd"] == r["ResidentEnd"] == r["Target"]
+                   and not r["HumanCost"] and not r["ResidentCost"])
+        if r["Both"] != reached:
+            raise ValueError(f"inconsistent route evidence for {key}")
+        if reached:
             outcome = "恢复后双端到站" if r["Resumes"] else "双端直接到站"
             if r.get("Prepared"):
                 outcome = "预设等级及任务进度后双端到站"

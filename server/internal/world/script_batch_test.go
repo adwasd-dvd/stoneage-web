@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -53,7 +54,20 @@ func TestScriptBatch(t *testing.T) {
 	for _, p := range programs {
 		index[p.ID] = p
 	}
-	w, _, _ := setup(t)
+	dir := os.Getenv("STONEAGE_TEST_DATA")
+	if dir == "" {
+		dir = "../../../gamedata"
+	}
+	game, err := data.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pack := os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"); pack != "" {
+		if err := game.ApplyFishingArea(pack); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w, _, _ := setupWithGame(t, game)
 	observations := map[string]*batchObservation{}
 	w.Do(func() {
 		contractTestResident(t, w, 2000, 61, 57)
@@ -90,7 +104,7 @@ func TestScriptBatch(t *testing.T) {
 		}
 		row := observations[p.ID]
 		t.Run(p.ID, func(t *testing.T) {
-			checkBatchProgram(t, p, library, row)
+			checkBatchProgram(t, game, p, library, row)
 			if err := encoder.Encode(row); err != nil {
 				t.Fatal(err)
 			}
@@ -98,8 +112,8 @@ func TestScriptBatch(t *testing.T) {
 	}
 }
 
-func checkBatchProgram(t *testing.T, p *activities.Script, path string, row *batchObservation) {
-	w, db, g := setup(t)
+func checkBatchProgram(t *testing.T, game *data.Game, p *activities.Script, path string, row *batchObservation) {
+	w, db, g := setupWithGame(t, game)
 	// Optional second cohort: only seed explicit level and quest flags on
 	// synthetic characters. The normal starts and gate checks still run.
 	row.Prepared = os.Getenv("STONEAGE_BATCH_QUALIFIED") == "1"
@@ -147,6 +161,8 @@ func checkBatchProgram(t *testing.T, p *activities.Script, path string, row *bat
 	client := &fakeClient{}
 	w.Enter(c, client)
 	id := int(c.ID)
+	var initialGold int
+	var initialItems map[int]int
 	w.Do(func() {
 		if _, err := w.LoadAIResidentScripts(path); err != nil {
 			t.Error(err)
@@ -157,6 +173,7 @@ func checkBatchProgram(t *testing.T, p *activities.Script, path string, row *bat
 			return
 		}
 		prepare(w.players[id])
+		initialGold, initialItems = w.players[id].char.Gold, residentScriptItemCounts(w.players[id])
 		if batchPosition(w.players[id]) != row.Start {
 			t.Error("unexpected player spawn")
 		}
@@ -170,7 +187,7 @@ func checkBatchProgram(t *testing.T, p *activities.Script, path string, row *bat
 		defer func() { w.now = clock }()
 		player := w.players[id]
 		if task := player.assistTask; task != nil {
-			gold, items := player.char.Gold, residentScriptItemCounts(player)
+
 			for range 4000 {
 				if player.assistTask != task || task.state != "running" {
 					break
@@ -183,13 +200,21 @@ func checkBatchProgram(t *testing.T, p *activities.Script, path string, row *bat
 			if task.state != "done" || player.assistTask != nil {
 				row.Human = fmt.Sprintf("%s: %s", task.state, task.detail)
 			}
-			row.HumanCost = player.char.Gold != gold || !maps.Equal(items, residentScriptItemCounts(player))
+
 		} else if row.Panel {
 			row.Human = "refused"
-			if s, ok := find[*proto.AssistTaskStatus](client.take()); ok {
-				row.Human += ": " + s.Detail
+			// A real world tick can finish a short route between control and inspection.
+			for _, m := range client.take() {
+				if status, ok := m.(*proto.AssistTaskStatus); ok && status.ID == p.ID {
+					if status.State == "done" {
+						row.Human = "done"
+					} else {
+						row.Human = "refused: " + status.Detail
+					}
+				}
 			}
 		}
+		row.HumanCost = player.char.Gold != initialGold || !maps.Equal(initialItems, residentScriptItemCounts(player))
 		row.HumanEnd = batchPosition(player)
 		w.leave(player)
 		e := contractTestResident(t, w, floor, x, y)

@@ -61,6 +61,7 @@ go run ./tools/script2import -all-candidates \
 在完整检出目录的 server 下运行以下命令。使用全新输出路径，测试跳过、执行报错、数据缺行或 ID 重复时不可将本批判定为通过。
 
 ```sh
+export STONEAGE_TEST_DATA="$GAMEDATA" STONEAGE_FISHING_AREA_TEST_DATA="$FISHING_DATA"
 export STONEAGE_BATCH_LIBRARY="$SCRIPT2_REPORT/batch.json"
 export STONEAGE_BATCH_RESULTS="$SCRIPT2_REPORT/results.jsonl"
 go test ./internal/world -count=1 -run '^TestScriptBatch$' -timeout 25m &&
