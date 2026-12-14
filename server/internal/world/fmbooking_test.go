@@ -149,6 +149,7 @@ func TestFamilyBooking(t *testing.T) {
 	// Stage facing adjacent tiles after entry. Neither leader opts into ordinary duels.
 	w.Do(func() {
 		host, guest := w.players[a], w.players[b]
+		guest.char.HP = 1
 		host.fs &^= fsDuel
 		guest.fs &^= fsDuel
 		host.pets.Battle, guest.pets.Battle = -1, -1
@@ -161,10 +162,20 @@ func TestFamilyBooking(t *testing.T) {
 			t.Error("expected family duel")
 		}
 	})
+	// Floor 142 forbids fleeing. A refused escape must leave both leaders in combat.
 	w.BattleCommand(a, "guard", -1, -1)
 	w.BattleCommand(b, "escape", -1, -1)
-	if end, ok := find[*proto.BattleEnd](cb.take()); !ok || end.Result != "escape" {
-		t.Fatalf("guest did not escape: %+v", end)
+	if !strings.Contains(fmtMsgs(cb.take()), "定身法") {
+		t.Fatal("expected no-escape rule")
+	}
+	var end *proto.BattleEnd
+	for i := 0; i < 20 && end == nil; i++ {
+		w.BattleCommand(a, "attack", 10, -1)
+		w.BattleCommand(b, "none", -1, -1)
+		end, _ = find[*proto.BattleEnd](cb.take())
+	}
+	if end == nil || end.Result != "lose" {
+		t.Fatalf("guest did not lose: %+v", end)
 	}
 	w.Do(w.tickWars)
 	result := get()
