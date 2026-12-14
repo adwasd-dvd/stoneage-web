@@ -157,6 +157,9 @@ func (w *World) compileScript2Route(p *activities.Script, byID map[string]*activ
 			}
 		case "w", "talk":
 			step, arrival, used, ok := w.script2Gate(code[i:], floor, at, req.Gates)
+			if !ok && p.Composite() && len(route.Steps) > 0 && route.Steps[len(route.Steps)-1].Action == activities.RouteWalk {
+				step, arrival, used, ok = w.script2ManualGate(p.ID, code[i:], floor, at)
+			}
 			if !ok {
 				return nil, fmt.Errorf("地图 %d 对话未匹配可核验的免费通关步骤", floor)
 			}
@@ -188,6 +191,14 @@ func (w *World) compileScript2Route(p *activities.Script, byID map[string]*activ
 				}
 				if next == len(code) || code[next][0] != "waitmap" || scriptNumber(scriptArg(code[next], 1)) != warp.ToFloor {
 					return nil, fmt.Errorf("地图 %d 坐标 %v 缺少匹配的固定出口确认", floor, point)
+				}
+				// The legacy dark maze repeats the exact landing as walkpos.
+				// Stepping off and back onto that tile would warp backwards.
+				if (p.ID == "s2-864e072cc5ae" || p.ID == "s2-864e072cc5ae-3") && floor == 30689 && point == (activities.Point{28, 11}) && point == at && line[0] == "walkpos" && warp.ToFloor == floor && warp.ToX == 19 && warp.ToY == 34 && before > 0 {
+					prev := route.Steps[before-1]
+					if prev.Action == activities.RouteWarp && prev.Floor == floor && prev.At == (activities.Point{19, 34}) {
+						continue
+					}
 				}
 				step.Action, step.To = activities.RouteWarp, warp.ToFloor
 				floor, at = warp.ToFloor, activities.Point{warp.ToX, warp.ToY}
@@ -242,6 +253,9 @@ func (w *World) describeScript2Entry(e *entity, d residentTrainingDestination, e
 		}
 	}
 	w.describeScriptContract(e, p, entry)
+	if gate, ok := script2Handoffs[p.ID]; ok {
+		entry.Purpose += fmt.Sprintf(" 到%s处需亲自对话，过关后点「继续」。", gate.name)
+	}
 	if missing := w.contractShortfalls(e, playerScriptRequirements(e, p)); len(missing) > 0 && entry.Reason == "" {
 		entry.Reason = "缺少条件：" + describeShortfalls(missing)
 	}

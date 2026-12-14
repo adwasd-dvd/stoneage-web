@@ -2,6 +2,7 @@ package world
 
 import (
 	"slices"
+	"strings"
 
 	"sa/server/internal/activities"
 )
@@ -51,8 +52,28 @@ func (d residentTrainingDestination) withoutSpaceAdvice() residentTrainingDestin
 // The legacy Gold flight script exits immediately with a carried target.
 // Otherwise it spends a ticket before enabling capture beyond a branch,
 // outside the straight-line prefix checked by InferSpace.
-func departureRequirements(e *entity, p *activities.Script) activities.ContractRequires {
+func routeRequirements(p *activities.Script) activities.ContractRequires {
 	req := p.Requirements()
+	// The original contract includes every affirmative NPC branch.
+	// Exclude the reply without a warp and the detour to map 60045.
+	var other string
+	switch p.ID {
+	case "s2-36b04297da5e", "s2-36b04297da5e-2":
+		other = ",LV>0&ITEM=2414"
+	case "s2-e1fb0e978102", "s2-e1fb0e978102-2":
+		other = ",ENDEV=83&NOWEV=174"
+	}
+	if other != "" {
+		req.Gates = slices.Clone(req.Gates)
+		for i, gate := range req.Gates {
+			req.Gates[i] = strings.TrimSuffix(gate, other)
+		}
+	}
+	return req
+}
+
+func departureRequirements(e *entity, p *activities.Script) activities.ContractRequires {
+	req := routeRequirements(p)
 	if p.ID == goldCaptureScriptID && (e.pets == nil || !slices.ContainsFunc(e.pets.Pets[:], func(pet *Pet) bool {
 		return pet != nil && pet.Name == "斑尼迪克"
 	})) {
