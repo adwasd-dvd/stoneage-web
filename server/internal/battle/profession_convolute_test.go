@@ -73,3 +73,37 @@ func TestProfessionConvoluteMagicAvoidanceDoesNotAdvancePhysicalDecay(t *testing
 		t.Fatalf("wrong avoidance, damage or decay: %+v, working attack %d", events, caster.Atk)
 	}
 }
+
+func TestProfessionConvoluteAntiMagicPerTarget(t *testing.T) {
+	cast := func(gear [5]int) []Event {
+		b := New(rnd(8))
+		a := &Fighter{Slot: 0, Level: 1, Player: true, HP: 500, Atk: 1000}
+		b.Add(a)
+		for i, reduction := range gear {
+			d := &Fighter{Slot: 10 + i, Level: 1, Player: true, HP: 5000, guard: i != 2}
+			d.Suit.MagicReduction = reduction
+			if i == 2 {
+				d.skillDuck, d.duckP = 1, 100
+			}
+			b.Add(d)
+		}
+		var events []Event
+		b.useProfessionSkill(a, Command{Target: 23, ProfessionSkill: &data.ProfessionSkill{ID: 41}, ProfessionRank: 10}, &events)
+		if len(events) != len(gear) {
+			t.Fatalf("gear %v: got %d impacts", gear, len(events))
+		}
+		for i, e := range events {
+			if e.Target != 10+i || e.Result != MagicDamage || (e.Damage == 0) != (i == 2) || b.F[10+i].HP != 5000-e.Damage {
+				t.Fatalf("gear %v index %d: unexpected impact %+v", gear, i, e)
+			}
+		}
+		return events
+	}
+	gear := [5]int{25, 50, 40, 0, 75}
+	plain, reduced := cast([5]int{}), cast(gear)
+	for i, e := range reduced {
+		if want := plain[i].Damage * (100 - gear[i]) / 100; e.Damage != want {
+			t.Errorf("slot %d: got %d, want %d from %d", e.Target, e.Damage, want, plain[i].Damage)
+		}
+	}
+}
