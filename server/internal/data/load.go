@@ -100,6 +100,7 @@ func Load(dataDir string) (*Game, error) {
 			g.NPCs[n.Floor] = append(g.NPCs[n.Floor], n)
 		}
 	}
+	applyManorPermits(g.Items)
 	return g, nil
 }
 

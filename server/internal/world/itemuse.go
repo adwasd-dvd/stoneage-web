@@ -92,7 +92,9 @@ func (w *World) itemUse(e *entity, slot, target int) {
 		return
 	}
 	if def.UseFunc == "ITEM_useLearnRideCode" {
-		w.learnRideItem(e, slot, def)
+		if target == 0 {
+			w.learnRideItem(e, slot, def)
+		}
 		return
 	}
 	if def.Type != data.ItemOther && def.Type != data.ItemDish {

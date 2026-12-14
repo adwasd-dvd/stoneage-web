@@ -284,6 +284,8 @@ func (w *World) learnRideItem(e *entity, slot int, def *data.ItemDef) {
 	if name != "" { // 原版只有参数写了宠物名时才说、才收走道具
 		w.sysMsg(e, fmt.Sprintf("学习了新的骑宠 (%s)。", name), colorYellow)
 		e.inv[slot] = nil
+		// Include the newly learned licence in the first save that removes the book.
+		e.char.Pets = e.pets.String()
 		w.itemsChanged(e)
 	}
 	w.petsChanged(e)

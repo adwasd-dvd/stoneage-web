@@ -123,12 +123,20 @@ func (w *World) makeLetter(e *entity, id int) {
 // fmLetterTalk 是 NPC_FmLetterTalked：只有这个庄园的族长能用（秘书的 family= 是村号）。
 func (w *World) fmLetterTalk(p, n *entity) {
 	defer w.famLock()()
-	fm, _, m := w.fmOf(p)
-	if owner := w.manorOwner(n.npc.Family); fm == nil || fm != owner || m.Duty != fmDutyLeader {
-		w.fmMessage(p, "\n只有本庄园的族长才能制作邀请函及同意书！")
-		return
+	if w.letterOwner(p, n) != nil {
+		w.windowmanOpen(p, n, 1)
 	}
-	w.windowmanOpen(p, n, 1)
+}
+
+// Called under famLock both at the greeting and when answering. The
+// manor or leadership may have changed while the dialog was open.
+func (w *World) letterOwner(p, n *entity) *family {
+	fm, _, m := w.fmOf(p)
+	if fm == nil || fm != w.manorOwner(n.npc.Family) || m.Duty != fmDutyLeader {
+		w.fmMessage(p, "\n只有本庄园的族长才能制作邀请函及同意书！")
+		return nil
+	}
+	return fm
 }
 
 // fmLetterReply 是 NPC_FmLetterWindowTalked：去 5 做邀请函、去 6 做骑乘同意书（设定档的 letterN 是 19000+N / 19004+N）。
@@ -154,12 +162,20 @@ func (w *World) fmLetterReply(p, n *entity, seq, button int, sel string) {
 	if proc < 0 || proc >= data.WinProcCount || def.Procs[proc] == nil {
 		return
 	}
-	village := n.npc.Family
+	defer w.famLock()()
+	fm := w.letterOwner(p, n)
+	if fm == nil {
+		return
+	}
 	switch next := def.Procs[proc].Goto; next {
 	case 5:
-		w.makeLetter(p, 19000+village)
+		if button == BtnYes {
+			w.fmLetter(p, fm, 1)
+		}
 	case 6:
-		w.makeLetter(p, 19004+village)
+		if button == BtnYes {
+			w.fmLetter(p, fm, 2)
+		}
 	default:
 		w.windowmanOpen(p, n, next)
 	}
