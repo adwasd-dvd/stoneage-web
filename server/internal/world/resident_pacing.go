@@ -306,6 +306,7 @@ type ResidentWorldStatus struct {
 	// ModelUsage counts model calls and tokens per kind, in total and for
 	// the current UTC day (#608).
 	Arrivals          ArrivalStats               `json:"arrivals"`
+	SupplyExperience  experienceScriptStatus     `json:"supply_experience"`
 	ScriptHelp        ScriptHelpStatus           `json:"script_help"`
 	ModelUsage        ResidentModelUsageStatus   `json:"model_usage"`
 	ExchangeDay       string                     `json:"exchange_day,omitempty"`
@@ -449,12 +450,13 @@ func (w *World) ResidentStatusUnder(hostLimit int, memoryPressure bool) (status 
 			StallProposals: w.aiActors.stallProposals, StallModelMetered: w.aiActors.stallModelMetered,
 			StallInputTokens: w.aiActors.stallModelInput, StallOutputTokens: w.aiActors.stallModelOutput,
 			WaitEscalations: w.aiActors.waitEscalations, ModelUsage: w.aiActors.modelUsage.snapshot(now),
-			ScriptResume:  w.aiActors.scriptResume,
-			ScriptHelp:    w.aiActors.scriptHelp,
-			Arrivals:      w.aiActors.arrivals,
-			PetFusion:     w.aiActors.fusion.snapshot(),
-			MeasuredSpots: w.aiActors.spotDiagSnapshot(),
-			Summons:       w.aiActors.summons, SparringResidents: len(w.aiActors.sparring),
+			ScriptResume:     w.aiActors.scriptResume,
+			ScriptHelp:       w.aiActors.scriptHelp,
+			SupplyExperience: experienceScriptStatus{Enabled: w.experienceLearningEnabled(), Usage: w.experienceUsage},
+			Arrivals:         w.aiActors.arrivals,
+			PetFusion:        w.aiActors.fusion.snapshot(),
+			MeasuredSpots:    w.aiActors.spotDiagSnapshot(),
+			Summons:          w.aiActors.summons, SparringResidents: len(w.aiActors.sparring),
 		}
 		status.SpendFunnel = w.aiActors.spendFunnel
 		if q := w.aiActors.exchangeQuota; q != nil {

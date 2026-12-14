@@ -182,6 +182,7 @@ type World struct {
 
 	experienceScripts        map[string]*experienceScript
 	experienceScriptsEnabled bool
+	experienceUsage          experienceScriptUsage
 
 	residentRecruitments map[*entity]*residentRecruitment
 
