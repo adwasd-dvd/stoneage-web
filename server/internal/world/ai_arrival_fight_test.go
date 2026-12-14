@@ -17,6 +17,57 @@ func TestResidentArrivalCombat(t *testing.T) {
 	}
 }
 
+func TestResidentArrivalCombatLostTarget(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		target := arrivalTarget{floor: 300, x: 511, y: 93}
+		e := arrivalHunter(t, w, target)
+		if e == nil {
+			return
+		}
+		area := game.Battle.AreaAt(e.floor, e.x, e.y)
+		baby := enemyFighter(w, game.Battle.Enemies[983], 1, battle.EnemySlot(0))
+		stray := enemyFighter(w, game.Battle.Enemies[309], 1, battle.EnemySlot(1))
+		baby.HP, stray.HP = 1, 1
+		if area == nil || baby.Name == stray.Name || !stray.Seed.Capture || !w.canCapture(e, stray) {
+			t.Error("expected a catchable level-one alternative in a wild encounter")
+			return
+		}
+		target.pet = baby.Name
+		w.startResidentScript(e, &activities.Script{ID: "arrival", Code: [][]string{{"delay", "10000"}}})
+		run := e.aiActor.resident.script
+		run.arrival = &arrivalJob{arrivalTarget: target}
+		run.patrolEncounter, run.catch = area, true
+		before := e.pets.Pets
+		w.startBattleEncounter(e, []*battle.Fighter{baby, stray}, nil, nil, area)
+		ft := e.fight
+		w.aiBattleCommands(e)
+		if ft.cmd == nil || ft.cmd.Kind != battle.Capture || ft.cmd.Target != baby.Slot || ft.cmd.CaptureOnly != baby ||
+			ft.petCmd == nil || ft.petCmd.Kind != battle.Guard {
+			t.Errorf("expected locked capture and guard, got %+v %+v", ft.cmd, ft.petCmd)
+			return
+		}
+		// Lose the target after command selection, before turn resolution.
+		baby.Escaped = true
+		// Even a failed roll against the stray would leave the roster unchanged.
+		canCapture := ft.b.CanCapture
+		ft.b.CanCapture = func(actor, target *battle.Fighter) bool {
+			t.Errorf("unexpected capture check on slot %d after target left", target.Slot)
+			return canCapture(actor, target)
+		}
+		w.tryResolve(ft.room)
+		ft.b.CanCapture = canCapture
+		if e.fight != ft || !stray.Alive() || run.huntAttempts != 0 || run.huntCaught || e.pets.Pets != before {
+			t.Errorf("unexpected settlement: attempts=%d caught=%t stray alive=%t", run.huntAttempts, run.huntCaught, stray.Alive())
+			return
+		}
+		w.aiBattleCommands(e)
+		if ft.cmd == nil || ft.cmd.Kind != battle.Escape || ft.petCmd == nil || ft.petCmd.Kind != battle.Guard {
+			t.Errorf("expected escape and guard, got %+v %+v", ft.cmd, ft.petCmd)
+		}
+	})
+}
+
 func testArrivalCombat(t *testing.T, companionLevel int, id string, sampled bool) {
 	t.Helper()
 	w, _, game := setup(t)
