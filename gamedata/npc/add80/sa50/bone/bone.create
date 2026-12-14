@@ -1,6 +1,5 @@
 NPCCREATE
 #### 从 ok-gmsv-data npc/sa50/bone.create 补的：加加村拿龙骨、换龙骨粉末（#584）。
-#### feature=petFusion：只有设定 rules.petFusion 打开时才出现。
 
 ########法师(合成)#########
 {
@@ -13,7 +12,6 @@ ignoreinvincible=1
 createnum=1
 enemy=changeevent|file:add80/sa50/bone/bone.arg
 graphicname=16346
-feature=petFusion
 }
 
 ########猎人给龙骨#########
@@ -27,5 +25,4 @@ ignoreinvincible=1
 createnum=1
 enemy=changeevent|file:add80/sa50/bone/bone1.arg
 graphicname=16926
-feature=petFusion
 }
