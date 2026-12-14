@@ -954,7 +954,10 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 				w.noteResidentScriptSkip(e, program, blocked)
 				// Only an actual dispatch, not a price quote, can request a
 				// return to a script that has never had a ledger entry.
-				if l := e.aiActor.resident.workLedger; blocked.Kind == shortfallGold && l != nil && w.residentLedgerMode() == residentLedgerOn {
+				r := e.aiActor.resident
+				selected := residentSelectedBid(r.intent)
+				if l := r.workLedger; blocked.Kind == shortfallGold && l != nil && w.residentLedgerMode() == residentLedgerOn &&
+					selected.Goal == "script" && selected.Script == program.ID && w.now().Before(r.intent.Until) {
 					if b := l.block("script:" + program.ID); b != nil && b.Reason == residentBlockGold && b.NeedGold == blocked.Need {
 						b.earnForStart = true
 					}

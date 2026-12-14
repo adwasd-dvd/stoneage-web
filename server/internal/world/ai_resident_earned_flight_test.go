@@ -8,7 +8,7 @@ import (
 )
 
 func TestResidentEarnsFirstFeatherBeforeScriptEntry(t *testing.T) {
-	for _, mode := range []string{"filler", "direct", "quote"} {
+	for _, mode := range []string{"filler", "direct", "quote", "backup"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() {
@@ -38,11 +38,16 @@ func TestResidentEarnsFirstFeatherBeforeScriptEntry(t *testing.T) {
 					}
 					return
 				}
-				if w.runResidentScoredAction(e, residentBid{Goal: "script", Script: p.ID}) {
+				bid := residentBid{Goal: "script", Script: p.ID}
+				r.intent = residentIntent{Goal: "script", Ranking: &[13]residentBid{bid}, Until: now.Add(time.Minute)}
+				if mode == "backup" {
+					r.intent.Goal = "market"
+				}
+				if w.runResidentScoredAction(e, bid) {
 					t.Fatal("started without fare")
 				}
 				b := l.block(key)
-				if price <= 0 || b == nil || b.NeedGold < price || l.find(residentTierShort, key) != nil {
+				if price <= 0 || b == nil || b.NeedGold != price+w.residentCashReserve(e)+r.credit.Principal || l.find(residentTierShort, key) != nil {
 					t.Fatalf("expected pre-start gold gap: price=%d block=%+v", price, b)
 				}
 				gold := b.NeedGold
@@ -55,6 +60,12 @@ func TestResidentEarnsFirstFeatherBeforeScriptEntry(t *testing.T) {
 				}
 				e.char.Gold = gold
 				w.observeResidentWorkLedger(e)
+				if mode == "backup" {
+					if l.Resume != nil {
+						t.Fatal("backup stole the selected intent")
+					}
+					return
+				}
 				if l.Resume == nil || l.Resume.Key != key || residentSelectedBid(r.intent).Script != p.ID {
 					t.Fatalf("lost selected script after funding: %+v", l.Resume)
 				}

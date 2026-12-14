@@ -126,7 +126,10 @@ func (w *World) residentShortfallRemedies(e *entity, src remedySource, purpose s
 			case cheapest.kind != "":
 				// Every source costs more than the budget: earn the
 				// difference first (#683).
-				if blocked := earn(cheapest.gold-max(0, src.budget), "买「"+w.contractItemName(s.Item)+"」"); blocked != nil {
+				// Spendable gold floors at zero. Include any unfunded reserve
+				// and principal once when converting the gap to a cash target.
+				reserveGap := max(0, w.residentProtectedGold(e)-e.char.Gold)
+				if blocked := earn(cheapest.gold-max(0, src.budget)+reserveGap, "买「"+w.contractItemName(s.Item)+"」"); blocked != nil {
 					return nil, blocked
 				}
 				return remedies, nil
