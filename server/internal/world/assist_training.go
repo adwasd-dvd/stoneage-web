@@ -474,7 +474,7 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		if d.script != nil && index >= 0 && index+1 < len(d.script.Steps) {
 			next := d.script.Steps[index+1]
 			if next.Action == activities.RouteWalk && next.Floor == e.floor && w.scriptBridgeGuard(e, step.SkipPauseIfEquipped, next.At) != nil {
-				w.pausePlayerAssistTaskFor(e, assistReasonUser, "太阳神首饰只能避开野怪。请先挑战守桥的愿藏，桥面开放后点继续。")
+				w.pausePlayerAssistTaskFor(e, assistReasonUser, bridgePrompt)
 				return
 			}
 		}

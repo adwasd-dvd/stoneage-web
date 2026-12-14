@@ -92,7 +92,39 @@ func TestScriptBridgeResident(t *testing.T) {
 			}
 			if e.fight == nil || e.fight.room.npc == nil || !residentBridgeGuard(e.fight.room.npc) || r.script == nil || !r.script.bridgeAttempted {
 				t.Error("expected native bridge challenge")
+				return
+			}
+			cp := w.residentScriptCheckpoint(e, r.script, false)
+			if cp == nil || len(cp.Resident.Frames) != 1 || cp.Resident.Frames[0].PC != 3 {
+				t.Error("checkpoint must resume at walkpos")
 			}
 		})
 	}
+}
+
+func TestScriptBridgeCachedPath(t *testing.T) {
+	w, _, id, _, now := gapPlayer(t, "bridge-cache")
+	w.Do(func() {
+		e := w.players[id]
+		w.placeOnFloor(e, 100, 472, 298, 0)
+		guard := w.blockingBridgeGuard(100, 472, 297)
+		if guard == nil {
+			t.Error("missing guard")
+			return
+		}
+		w.npcEnemyHide(guard)
+		goal := aiWaypoint{x: 472, y: 291}
+		task := &playerAssistTask{state: "running", goal: goal, pathFloor: 100, pathX: e.x, pathY: e.y, path: w.aiResidentPath(e, goal)}
+		e.assistTask = task
+		if len(task.path) == 0 || MOVE[task.path[0]][0] != 0 || MOVE[task.path[0]][1] != -1 {
+			t.Error("expected cached crossing")
+			return
+		}
+		*now = now.Add(w.npcEnemyRevivalTime(guard) + time.Second)
+		w.npcEnemyLoop(guard)
+		w.walkPlayerAssistRoute(e, task, activities.Route{Floor: 100}, goal)
+		if task.state != "paused" || e.window != nil || e.fight != nil || e.y != 298 {
+			t.Error("must pause before touching revived guard")
+		}
+	})
 }

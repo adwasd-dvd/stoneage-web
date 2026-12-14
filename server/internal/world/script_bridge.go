@@ -11,8 +11,17 @@ func (w *World) scriptBridgeGuard(e *entity, check *activities.EquippedItemCheck
 	if !(e.y == 296 && (next == (activities.Point{470, 303}) || next == (activities.Point{474, 303})) || e.y == 298 && next == (activities.Point{472, 291})) {
 		return nil
 	}
-	for _, n := range w.floors[e.floor] {
-		if n.x == 472 && n.y == 297 && residentBridgeGuard(n) && !n.hidden() {
+	return w.blockingBridgeGuard(e.floor, 472, 297)
+}
+
+const bridgePrompt = "太阳神首饰只能避开野怪。请先挑战守桥的愿藏，桥面开放后点继续。"
+
+func (w *World) blockingBridgeGuard(floor, x, y int) *entity {
+	if floor != 100 || x != 472 || y != 297 {
+		return nil
+	}
+	for _, n := range w.floors[floor] {
+		if n.x == x && n.y == y && residentBridgeGuard(n) && !n.hidden() {
 			return n
 		}
 	}
@@ -48,6 +57,12 @@ func (w *World) residentScriptBridge(e *entity, run *residentScriptRun, a []stri
 	}
 	if e.fight == nil {
 		w.finishResidentScript(e, "愿藏尚未让路，暂停过桥", false)
+	} else {
+		// Commit the checked ifitem/pause/label branch before a post-battle
+		// checkpoint can replay the challenge. The walk itself is still pending.
+		for range 3 {
+			run.advance()
+		}
 	}
 	return true
 }

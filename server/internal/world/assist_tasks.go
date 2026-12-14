@@ -1032,6 +1032,11 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 	floor, x, y := e.floor, e.x, e.y
 	dir := task.path[0]
 	nx, ny := x+MOVE[dir][0], y+MOVE[dir][1]
+	// A guard can return while following a cached path.
+	if w.blockingBridgeGuard(floor, nx, ny) != nil {
+		w.pausePlayerAssistTaskFor(e, assistReasonUser, bridgePrompt)
+		return
+	}
 	warp, portal := w.game.WarpAt(floor, nx, ny)
 	w.movePlayer(e, x, y, dir)
 	if e.floor != floor || e.x != x || e.y != y {
