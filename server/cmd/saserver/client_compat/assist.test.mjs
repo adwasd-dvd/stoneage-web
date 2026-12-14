@@ -1109,3 +1109,26 @@ test("a goal requests its own connector and never starts a stale or declined sug
   assist.reportPlan(reply);
   assert.deepEqual(calls.at(-1), {action:"confirm", parts:reply.parts, planId:"approved"});
 });
+
+test("returning to the hub needs a separate confirmation and rechecks only the same goal", (t) => {
+  const {assist} = harness();
+  const target = {id:"goal", reason:"先回村", gaps:[{kind:"return_hub"}]};
+  Object.assign(assist,{catalog:[target],catalogID:"goal",catalogSelect:{value:"goal"},page:"script",message:{}});
+  const calls = [];
+  assist.host.planScripts = c => calls.push(c);
+  const reply = {parts:["goal"],preview:{id:"hub-1",steps:["购买一张渔村羽毛"],goldBudget:7500}};
+  let accept = false;
+  const prompts = withConfirm(t, () => accept);
+  assist.prepareTarget(target);
+  assist.reportPlan(reply);
+  assert.match(prompts[0], /渔村羽毛[\s\S]*7500/);
+  assert.deepEqual(calls,[{action:"hub",parts:["goal"]}]);
+  accept = true;
+  assist.prepareTarget(target);
+  assist.reportPlan(reply);
+  assert.deepEqual(calls.at(-1),{action:"confirm-hub",parts:["goal"],planId:"hub-1"});
+  assist.reportPlan({...reply,started:true});
+  assist.reportTask({id:"hub-1",state:"done",detail:"到站"});
+  assert.equal(assist.checkingTarget.id,"goal");
+  assert.equal(calls.length,3);
+});

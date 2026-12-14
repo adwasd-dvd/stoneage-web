@@ -216,7 +216,7 @@ export function scriptContractView(entry) {
 export function scriptGapView(entry) {
   const gaps = (entry?.gaps ?? []).map((gap) => ({
     ...gap,
-    count: gap.kind === "item" && gap.need > 0 ? `需要 ${gap.need}，现有 ${gap.have ?? 0}` : "",
+    count: ["item", "bag", "pet_slot"].includes(gap.kind) && gap.need > 0 ? `需要 ${gap.need}，现有 ${gap.have ?? 0}` : "",
     source: gap.buyable ? "可自动补齐" : gap.kind === "item" ? "需自行获取" : "",
   }));
   const fill = entry?.fillItems?.length
@@ -263,6 +263,9 @@ function confirmAttempt(entry) {
   const warning = levelWarning(entry)
     ? `等级提醒：${entry.reason}\n可以先出发，游戏仍会检查任务条件。`
     : names ? `还缺：${names}。\n途中需要时会暂停并说明怎么补。` : entry.reason;
+  if (entry.gaps?.some((g) => ["bag", "pet_slot"].includes(g.kind))) {
+    return confirm(preparationText(entry) + "\n建议先整理空位。不会自动丢弃道具或宠物，途中可能需要暂停整理。仍然开始？");
+  }
   return confirm(`「${entry.title}」\n${warning}\n仍然开始？`);
 }
 
@@ -611,7 +614,10 @@ export class FieldAssist {
           else this.startNative(chosen);
           return;
         }
-        if (this.page === "script" && chosen?.reason && (!chosen.startAnyway || !confirmAttempt(chosen))) return;
+        if (this.page === "script" && chosen?.reason) {
+          if (!chosen.startAnyway) return alert(preparationText(chosen));
+          if (!confirmAttempt(chosen)) return;
+        }
         this.start(performance.now(), this.page === "script" ? "route" : this.mode.value,
           this.page === "script" && chosen ? chosen.steps?.join("\n") : undefined, this.page === "script" ? chosen?.id ?? "" : "");
       } catch (error) {
@@ -843,6 +849,12 @@ export class FieldAssist {
   }
 
   prepareTarget(chosen) {
+    if (chosen.gaps?.some((g) => g.kind === "return_hub") && this.host.planScripts) {
+      this.preparingRoute = { id: chosen.id, hub: true, until: performance.now() + 8000 };
+      this.message.textContent = "正在核对回村方式和费用…";
+      this.host.planScripts({ action: "hub", parts: [chosen.id] });
+      return;
+    }
     if (chosen.fillItems?.length) return this.startNative(chosen, true);
     if (!chosen.reason) {
       if (confirm(`「${scriptLabel(chosen)}」条件已满足，现在运行？`)) return this.startNative(chosen);
@@ -972,6 +984,14 @@ export class FieldAssist {
   }
 
   reportPlan({ parts, gap, preview, started }) {
+    const trip = this.returningFor;
+    if (trip && parts?.length === 1 && parts[0] === trip.target && preview?.id === trip.route) {
+      if (!started) {
+        this.returningFor = null;
+        this.message.textContent = gap || "回村未启动，请重新检查。";
+      }
+      return;
+    }
     const search = this.preparingRoute;
     if (search && parts?.at(-1) === search.id) {
       this.preparingRoute = null;
@@ -979,6 +999,19 @@ export class FieldAssist {
       if (!target || this.catalogID !== search.id || this.catalogSelect.value !== search.id ||
           this.page !== "script" || this.panel?.hidden || this.run || this.serverTask || performance.now() > search.until) return;
       this.message.textContent = "";
+      if (search.hub) {
+        if (gap || parts.length !== 1 || !preview?.id?.startsWith("hub-") || !preview.steps?.length) {
+          alert(gap || "请自行回渔村，再点运行。");
+          return;
+        }
+        const text = [preview.title, ...preview.steps, preview.ticket,
+          `最多支付 ${preview.goldBudget ?? 0} 石币。到站后另行确认原任务。确认回村？`].filter(Boolean).join("\n");
+        if (!confirm(text)) return;
+        this.returningFor = { target: search.id, route: preview.id };
+        this.host.takeMovement();
+        this.host.planScripts({ action: "confirm-hub", parts, planId: preview.id });
+        return;
+      }
       const first = this.catalog.find((e) => e.id === parts[0]);
       if (gap || !first || parts.length !== 2 || !preview?.id || preview.goldBudget || preview.reason || preview.missing?.length) {
         alert(preparationText(target) + "\n" + (gap || "请先到达起点，再点运行。"));
@@ -1192,6 +1225,13 @@ export class FieldAssist {
         : message;
     } else {
       this.serverTask = null;
+      const trip = this.returningFor;
+      if (trip && message.id === trip.route) {
+        this.returningFor = null;
+        if (message.state === "done" && this.catalogID === trip.target && this.page === "script" && !this.panel?.hidden) {
+          this.checkingTarget = { id: trip.target, until: performance.now() + 8000 };
+        }
+      }
       this.show(message.title ? `${message.title} · ${message.detail}` : message.detail);
       if (this.page === "script") this.host.requestCatalog?.();
     }
@@ -1514,8 +1554,8 @@ export class FieldAssist {
     const chosen = this.page === "script" ? this.catalog?.find((entry) => entry.id === this.catalogID) : null;
     const selected = !!chosen && this.catalogSelect.value === chosen.id;
     this.startButton.disabled = this.page === "script" && this.catalogID !== "" &&
-      (!selected || (!chosen.native && !!chosen.reason && !chosen.startAnyway));
-    this.startButton.textContent = this.page !== "script" ? "开始遇敌" : chosen?.native && (chosen.fillItems?.length || chosen.reason && !chosen.startAnyway) ? "运行并检查条件" : chosen?.reason && chosen.startAnyway ? "仍然开始" : "运行脚本";
+      !selected;
+    this.startButton.textContent = this.page !== "script" ? "开始遇敌" : chosen && (chosen.fillItems?.length || chosen.reason && !chosen.startAnyway) ? "运行并检查条件" : chosen?.reason && chosen.startAnyway ? "仍然开始" : "运行脚本";
     const pausedFill = this.serverTask?.state === "paused" && !!this.serverTask.fillItems?.length;
     this.fillButton.hidden = !pausedFill && (!!mode || !selected || !chosen.fillItems?.length);
     this.fillButton.textContent = pausedFill ? "补齐后继续" : "先补齐再开始";
