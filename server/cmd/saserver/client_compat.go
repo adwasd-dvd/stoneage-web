@@ -14,7 +14,7 @@ import (
 //go:embed client_compat/field.js
 var clientFieldFix []byte
 
-var clientModuleURL = regexp.MustCompile(`(main\.js|family\.js|items\.js|menus\.js|field\.js|fieldpanel\.js|field-upstream\.js|profession_battle\.js|battle\.js|aismart\.js|assist\.js|assist_help\.js|assist\.css|battle_recovery\.js)(\?v=[A-Za-z0-9]+)?(["'])`)
+var clientModuleURL = regexp.MustCompile(`(main\.js|pets\.js|family\.js|items\.js|menus\.js|field\.js|fieldpanel\.js|field-upstream\.js|profession_battle\.js|battle\.js|aismart\.js|assist\.js|assist_help\.js|assist\.css|battle_recovery\.js)(\?v=[A-Za-z0-9]+)?(["'])`)
 
 // Keep the shipped client assets intact and serve the field compatibility changes from the server.
 func clientFieldCompatibility(files http.Handler, client fs.FS) http.Handler {
@@ -228,13 +228,14 @@ export function saveSettings() {`,
 		`this.lines.slice(0, 4).forEach`, `this.lines.slice(0, 10).forEach`,
 	)
 	family, menus = patchFamilyBank(family, menus)
+	main, menus, pets := patchPetWindow(client, main, menus)
 	index, _ := fs.ReadFile(client, "index.html")
 	if bytes.Contains(main, []byte("import { FieldAssist }")) {
 		index = bytes.Replace(index, []byte("</head>"),
 			[]byte("<link rel=\"stylesheet\" href=\"dist/assist.css\">\n</head>"), 1)
 	}
 	h := sha256.New()
-	for _, body := range [][]byte{index, main, panel, menus, family, items, clientFieldFix, battle, smart, clientAssistJS, clientAssistHelpJS, clientAssistCSS, clientBattleRecovery, clientProfessionBattle} {
+	for _, body := range [][]byte{index, main, panel, menus, pets, family, items, clientFieldFix, battle, smart, clientAssistJS, clientAssistHelpJS, clientAssistCSS, clientBattleRecovery, clientProfessionBattle} {
 		h.Write(body)
 	}
 	version := hex.EncodeToString(h.Sum(nil)[:8])
@@ -245,6 +246,7 @@ export function saveSettings() {`,
 		"/dist/field.js":             stamp(clientFieldFix),
 		"/dist/main.js":              stamp(main),
 		"/dist/items.js":             stamp(items),
+		"/dist/pets.js":              stamp(pets),
 		"/dist/menus.js":             stamp(menus),
 		"/dist/family.js":            stamp(family),
 		"/dist/fieldpanel.js":        stamp(panel),
@@ -325,4 +327,33 @@ func patchBattleDone(main []byte) []byte {
 		return hello
 	}
 	return patched
+}
+
+// #623 moved pet management to the assist panel. The older shipped bundle
+// still requests the retired depot list on every Ctrl+P. Update the three
+// modules together so a different build never loses a host callback it uses.
+func patchPetWindow(client fs.FS, main, menus []byte) ([]byte, []byte, []byte) {
+	pets, _ := fs.ReadFile(client, "dist/pets.js")
+	if !bytes.Contains(pets, []byte("this.host.requestDepot();")) {
+		return main, menus, pets
+	}
+	updatedPets := replaceClientScript(pets,
+		`this.manage = new PetManage(host);`, "",
+		`this.host.requestDepot();`, "",
+		`this.ext.x = 540;`, `this.ext.x = 280;`,
+		`this.manage.frame(rects);`, "")
+	updatedMenus := replaceClientScript(menus,
+		`      autoSwap: (s, a) => host.petAutoSwap(s, a), depot: () => host.depot(), requestDepot: () => host.petDepotReq(),
+      notice: (t) => host.chat(t, FONT.YELLOW),`, "")
+	updatedMain := replaceClientScript(main,
+		`    c.on("PetDepot", (m) => { petDepot = m.pets ?? []; });`, "",
+		`    petAutoSwap: (slot, allow) => app.net?.send({ t: "PetAutoSwap", slot, allow }),
+    petDepotReq: () => { petDepot = null; app.net?.send({ t: "PetDepotReq" }); }, // 换角色后不留上一个角色的仓库
+    depot: () => petDepot,`, "")
+	if updatedPets == nil || updatedMenus == nil || updatedMain == nil {
+		return main, menus, pets
+	}
+	updatedPets = regexp.MustCompile(`(?m)^import \{ PetManage \} from "\./petmanage\.js[^"]*";$`).ReplaceAll(updatedPets, nil)
+	updatedMain = regexp.MustCompile(`(?m)^let petDepot += null; // .*?$`).ReplaceAll(updatedMain, nil)
+	return updatedMain, updatedMenus, updatedPets
 }
