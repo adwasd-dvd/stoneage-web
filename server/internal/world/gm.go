@@ -675,6 +675,12 @@ func (w *World) gmCommand(e *entity, text string) bool {
 		}
 		unlock := w.famLock()
 		x := w.warOf(id)
+		if (mode == "prepare" || mode == "fight" || mode == "end") && !w.handlesWar(id) {
+			hint := w.warLineHint(id)
+			unlock()
+			reply("%s", hint)
+			return true
+		}
 		now := w.now().Unix()
 		switch mode {
 		case "prepare":

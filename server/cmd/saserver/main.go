@@ -371,9 +371,12 @@ func main() {
 			}
 			w.ShareFamilies(families)
 			lines = append(lines, &server.Line{ID: id, Group: gname, Name: n, World: w})
-			wg.Add(1)
-			go func() { w.Run(ctx); wg.Done() }()
 		}
+	}
+	// Restore scheduled family battles only after all candidate lines are registered.
+	for _, line := range lines {
+		wg.Add(1)
+		go func() { defer wg.Done(); line.World.Run(ctx) }()
 	}
 	log.Info("线路已启动", "count", len(lines))
 	if path := os.Getenv("STONEAGE_AI_WORLD_STATUS"); unifiedWorld && path != "" {
