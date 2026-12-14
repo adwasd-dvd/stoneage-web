@@ -543,6 +543,10 @@ func TestResidentGoldCaptureCounterKillsBaby(t *testing.T) {
 	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, continueRolls: true})
 }
 
+func TestResidentGoldCaptureRetriesAfterCounter(t *testing.T) {
+	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, continueRolls: true, retry: true})
+}
+
 func rollGoldCaptureGroup(t *testing.T, w *World, e *entity, area *data.EncountArea, target string) (*battle.Fighter, *battle.Fighter) {
 	t.Helper()
 	// Only group 1097 can supply 1645 here. Replay the same draw
@@ -585,6 +589,7 @@ func rollGoldCaptureGroup(t *testing.T, w *World, e *entity, area *data.EncountA
 type goldCaptureCase struct {
 	rolled        bool
 	continueRolls bool
+	retry         bool
 	fullHealth    bool
 	trainedPet    bool
 	mercy         bool
@@ -602,6 +607,10 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		t.Skip("requires the generated script catalog")
 	}
 	w, db, game := setup(t)
+	counterDir := -1
+	var counterTime time.Time
+	var patrolFloor int
+	var patrolPoint activities.Point
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
@@ -901,9 +910,44 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 					t.Error("expected a lethal counter after dodging the baby, without capture")
 				}
 				checkGoldCaptureCredit(t, e, 0)
-				return
-			}
-			if events[attack].Target != ft.slot+5 || events[guard].Actor != ft.slot+5 || events[guard].Kind != "guard" || baby.HP != babyHP {
+				if !scenario.retry {
+					counterTime = now
+					patrolFloor, patrolPoint = run.patrolFloor, run.patrolPoint
+					counterDir = (e.dir + 1) % 8
+					e.dir = counterDir
+					w.saveAIActor(e)
+					return
+				}
+				// Keep the same hunt running. Only control the area draw and
+				// combat RNG once the script has resumed walking.
+				x, y := e.x, e.y
+				for range 30 {
+					now = now.Add(time.Second)
+					e.stepTokens = 2
+					w.stepResidentScript(e)
+					if p.resident.script != run || e.x != x || e.y != y {
+						break
+					}
+				}
+				if e.fight != nil || p.resident.script != run || !run.catch || run.huntCaught || (e.x == x && e.y == y) || game.Battle.AreaAt(e.floor, e.x, e.y) != area || !w.hasItem(e, 20259) {
+					t.Error("expected the same hunt to resume walking in the capture area with its ring")
+					return
+				}
+				baby, other = rollGoldCaptureGroup(t, w, e, area, run.catchNames)
+				if baby == nil {
+					return
+				}
+				ft = e.fight
+				ft.b.Rnd = rand.New(rand.NewPCG(1, 1))
+				w.aiBattleCommands(e)
+				if ft.cmd == nil || ft.cmd.Kind != battle.Attack || ft.cmd.Target != other.Slot {
+					t.Errorf("retry did not protect the baby: %+v", ft.cmd)
+					return
+				}
+				now = now.Add(30 * time.Second)
+				w.tryResolve(ft.room)
+				checkGoldCaptureCredit(t, e, 0)
+			} else if events[attack].Target != ft.slot+5 || events[guard].Actor != ft.slot+5 || events[guard].Kind != "guard" || baby.HP != babyHP {
 				t.Error("expected the baby to attack the defending pet and remain unharmed")
 			}
 			if e.fight != ft || other.HP > 0 || !baby.Alive() || !w.hasItem(e, 20259) {
@@ -1017,14 +1061,14 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 	if n := w.Panics(); n != 0 {
 		t.Fatalf("world panics: %d", n)
 	}
-	if t.Failed() || scenario.recovery != "" || scenario.trainedPet && !scenario.mercy || scenario.continueRolls || scenario.fullHealth {
+	if t.Failed() || scenario.recovery != "" || scenario.trainedPet && !scenario.mercy || scenario.fullHealth {
 		return
 	}
 	if !w.Flush(8 * time.Second) {
 		t.Fatal("gold capture save did not flush")
 	}
 	want := 1
-	if scenario.fillOnArrival && !scenario.restoreRoom {
+	if (scenario.continueRolls && !scenario.retry) || (scenario.fillOnArrival && !scenario.restoreRoom) {
 		want = 0
 	}
 	reload := func() (*World, *entity) {
@@ -1040,13 +1084,59 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		if err := next.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Fatal(err)
 		}
+		if counterDir >= 0 {
+			if _, err := next.LoadAIResidentScripts(catalog); err != nil {
+				t.Fatal(err)
+			}
+			next.now = func() time.Time { return counterTime }
+			next.Rules.EncounterRate = 0
+		}
 		next.EnableAIResidentExpeditions()
 		next.aiActors.workLedger = residentLedgerOn
 		p := next.aiActors.profiles[aiCompanionProfiles]
 		return next, next.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
 	}
 	reloaded, e := reload()
+	if scenario.continueRolls && !scenario.retry && (e.dir != counterDir || !reloaded.hasItem(e, 20259)) {
+		t.Fatal("missing post-counter save or capture ring on reload")
+	}
 	checkGoldCaptureCredit(t, e, want)
+	if counterDir >= 0 {
+		r := e.aiActor.resident
+		cp := r.scriptCheckpoint
+		if cp == nil || cp.Program != goldCaptureScriptID || !reloaded.resumeResidentScript(e) {
+			t.Fatal("could not resume the saved gold hunt after the counter")
+		}
+		run := r.script
+		x, y := e.x, e.y
+		walk := func() {
+			for range 30 {
+				counterTime = counterTime.Add(time.Second)
+				e.stepTokens = 2
+				reloaded.stepResidentScript(e)
+				if r.script != run || e.x != x || e.y != y {
+					break
+				}
+			}
+		}
+		walk()
+		if x == e.x && y == e.y {
+			// #1065: the checkpoint currently drops the patrol anchor. Keep
+			// the diagnostic control separate from unassisted continuation.
+			if r.script != run || !run.walk || !run.catch || patrolFloor != e.floor || run.patrolFloor != 0 || run.patrolPoint != (activities.Point{}) {
+				t.Fatal("saved hunt stalled despite a restored anchor or lost its capture state")
+			}
+			checkGoldCaptureCredit(t, e, 0)
+			t.Log("no movement after 30 steps without the patrol anchor (#1065), restoring it for the control only")
+			run.patrolFloor, run.patrolPoint = patrolFloor, patrolPoint
+			walk()
+		}
+		area := game.Battle.AreaAt(e.floor, e.x, e.y)
+		if r.script != run || run.resumed != cp || !run.catch || run.huntCaught || !run.walk ||
+			(e.x == x && e.y == y) || area == nil || area.Index != 877 || !reloaded.hasItem(e, 20259) {
+			t.Fatal("expected the resumed hunt to walk with its ring in area 877 once anchored")
+		}
+	}
 	reloaded.observeResidentWorkLedger(e)
 	reloaded.observeResidentWorkLedger(e)
 	checkGoldCaptureCredit(t, e, want)
