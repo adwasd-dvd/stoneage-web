@@ -73,7 +73,7 @@ func (w *World) residentSceneryPet(e *entity, level, destination int) (*Pet, int
 
 func (w *World) residentSceneryReady(e *entity, program *activities.Script, level int) bool {
 	d := w.importedAssistRoutes[program.ID]
-	if d.program != program || e.aiActor.owner != nil || e.follow != nil || level == 65 && w.freeBagSlots(e) < 3 {
+	if kinzoWrongBank(e, program.ID) || d.program != program || e.aiActor.owner != nil || e.follow != nil || level == 65 && w.freeBagSlots(e) < 3 {
 		return false
 	}
 	pet, _ := w.residentSceneryPet(e, level, d.floor)

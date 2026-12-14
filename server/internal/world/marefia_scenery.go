@@ -62,7 +62,7 @@ func sceneryLevel(id string) int {
 	case "s2-43befbcd4f6b":
 		return 75
 	default:
-		return 0
+		return kinzoLevel(id)
 	}
 }
 
@@ -90,6 +90,9 @@ func sceneryEndLevel(p *activities.Script) int {
 func (w *World) sceneryHandoff(d residentTrainingDestination) string {
 	if d.program == nil {
 		return ""
+	}
+	if hint := w.kinzoHandoff(d.program.ID); hint != "" {
+		return hint
 	}
 	level := sceneryEndLevel(d.program)
 	if level == 0 {
