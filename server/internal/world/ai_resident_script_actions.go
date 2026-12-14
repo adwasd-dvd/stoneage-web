@@ -64,6 +64,16 @@ func (w *World) walkResidentScript(e *entity, run *residentScriptRun, op string,
 		return true
 	}
 	if goal.exitFloor == 0 && goal.reached(e.x, e.y) {
+		if q := run.help; q != nil && q.choice == "walking" {
+			// External movement or a cursor change cannot earn model credit.
+			if run.residentScriptFrame == run.retryFrame && q.plan.Map == e.floor &&
+				q.plan.Checkpoint.Target == point && q.from == (assistRoutePoint{e.floor, e.x, e.y}) {
+				q.stats.Advanced++
+				run.help = nil
+			} else {
+				run.handBackInterpreterHelp()
+			}
+		}
 		run.lastPoint, run.lastFloor = point, e.floor
 		run.advance()
 		return false
@@ -80,9 +90,15 @@ func (w *World) walkResidentScript(e *entity, run *residentScriptRun, op string,
 		return true
 	}
 	if e.x != x || e.y != y {
+		if q := run.help; q != nil && q.choice == "walking" && goal.reached(e.x, e.y) {
+			q.from = assistRoutePoint{e.floor, e.x, e.y}
+		}
 		run.stagnant = 0
 		run.acted = true
-		w.queueResidentRouteWalk(e, run, goal)
+		// Keep the final move on this loop while verifying a helped step.
+		if run.help == nil {
+			w.queueResidentRouteWalk(e, run, goal)
+		}
 		return true
 	}
 	if p.nextStep.After(w.now()) && !p.nextStep.Equal(p.pacedStep) {

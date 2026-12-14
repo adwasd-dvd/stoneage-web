@@ -220,6 +220,30 @@ func sendAssistHelp(e *entity, id, state, detail, previewID string) {
 }
 
 func (w *World) askAssistHelp(e *entity, task *playerAssistTask) bool {
+	q := &assistHelpRequest{plan: w.assistHelpPlan(e, task)}
+	if !w.requestScriptHelp(e, q, func(choice string, timedOut bool) {
+		w.settleAssistHelp(e, task, q, choice, timedOut)
+	}) {
+		return false
+	}
+	s := &task.help
+	s.unresolved = q.stats
+	s.request = q
+	s.calls++
+	if e.aiActor == nil {
+		sendAssistHelp(e, s.pauseID, "pending", "正在诊断当前步骤…", "")
+	} else {
+		if s.residentAsked == nil {
+			s.residentAsked = make(map[assistHelpCheckpoint]bool)
+		}
+		s.residentAsked[s.checkpoint] = true
+	}
+	return true
+}
+
+// Both executors use the same per-actor and shared model budgets, prompt,
+// cooldown and counters. Apply replies only on the world loop.
+func (w *World) requestScriptHelp(e *entity, q *assistHelpRequest, settle func(string, bool)) bool {
 	if w.aiActors == nil || w.aiActors.brain == nil || w.aiContext == nil || w.aiContext.Err() != nil {
 		return false
 	}
@@ -241,26 +265,14 @@ func (w *World) askAssistHelp(e *entity, task *playerAssistTask) bool {
 	if actor != nil {
 		actor.planning = true
 	}
-	s := &task.help
-	q := &assistHelpRequest{plan: w.assistHelpPlan(e, task), deadline: now.Add(assistHelpDeadline)}
+	q.deadline = now.Add(assistHelpDeadline)
 	q.stats = &w.aiActors.scriptHelp.Player
 	if actor != nil {
 		q.stats = &w.aiActors.scriptHelp.Resident
-	}
-	q.stats.Requested++
-	s.unresolved = q.stats
-	s.request = q
-	s.calls++
-	if actor == nil {
-		sendAssistHelp(e, s.pauseID, "pending", "正在诊断当前步骤…", "")
-	} else {
-		if s.residentAsked == nil {
-			s.residentAsked = make(map[assistHelpCheckpoint]bool)
-		}
-		s.residentAsked[s.checkpoint] = true
 		q.ledger = actor.resident.workLedger
 		actor.resident.nextScriptHelp = now.Add(4 * time.Minute)
 	}
+	q.stats.Requested++
 	go func() {
 		defer func() { <-brain.decisions }()
 		deadline, cancel := context.WithTimeout(w.aiContext, assistHelpDeadline)
@@ -276,7 +288,7 @@ func (w *World) askAssistHelp(e *entity, task *playerAssistTask) bool {
 			if actor != nil && actor.entity == e {
 				actor.planning = false
 			}
-			w.settleAssistHelp(e, task, q, reply.Goal, timedOut)
+			settle(reply.Goal, timedOut)
 		})
 	}()
 	return true
