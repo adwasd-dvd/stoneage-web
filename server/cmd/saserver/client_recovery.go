@@ -10,6 +10,8 @@ var clientBattleRecovery []byte
 
 func patchBattleRecovery(smart []byte) []byte {
 	updated := replaceClientScript(smart,
+		`items.find((x) => x.memo.includes("气绝回复"))`,
+		`items.find((x) => x.battleRecovery === "revive" && x.field !== 2 && x.target === 101)`,
 		`const DISABLED = new Set`, `import { canCastInBattle, mpRecovery, petRecovery, playerRecovery, usableRecoverySpells } from "./battle_recovery.js";
 
 const DISABLED = new Set`,
