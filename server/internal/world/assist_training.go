@@ -14,6 +14,7 @@ const assistTrainingWins = 10
 
 type playerAssistTraining struct {
 	strictOrder   bool
+	hub           *assistHubQuote
 	chain         []assistPlannedSegment
 	destination   residentTrainingDestination
 	step, budget  int
@@ -294,6 +295,9 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	t := task.training
 	task.recoveryHold = ""
 	d := t.destination
+	if t.hub != nil && w.checkAssistHub(e, t) {
+		return
+	}
 	transport := playerAssistTransport(d)
 	routeDone := !t.strictOrder || t.step >= len(d.script.Steps)
 	if routeDone && transport && d.craft == nil && e.floor == d.floor && d.anchor.reached(e.x, e.y) {

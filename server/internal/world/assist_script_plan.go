@@ -447,6 +447,10 @@ func (w *World) AssistPlan(charID int, req proto.AssistPlanReq) {
 		previous := e.pendingPlan
 		e.pendingPlan = nil
 		defer e.client.Send(reply)
+		if req.Action == "hub" || req.Action == "confirm-hub" {
+			w.assistHubRequest(e, req, previous, reply)
+			return
+		}
 		if req.Action == "prepare" && len(req.Parts) == 1 {
 			plan := w.prepareAssistTarget(e, req.Parts[0])
 			reply.Parts, reply.Preview, reply.Gap = plan.Parts, plan.Preview, plan.Gap

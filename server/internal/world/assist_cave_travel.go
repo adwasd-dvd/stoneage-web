@@ -30,6 +30,8 @@ func (w *World) playerCaveCanDepart(e *entity, plan activities.Plan) bool {
 	switch plan.ID {
 	case "genou-cave":
 		return !e.eventNow(plan.Event) && !e.eventDone(plan.Event) && !e.eventDone(plan.RepeatTripAfter)
+	case "hekisei-cave":
+		return e.aiActor == nil && !e.eventNow(plan.Event) && !e.eventDone(plan.Event)
 	case "shinku-cave":
 		return !e.eventNow(plan.Event) && !e.eventDone(plan.Event)
 	case "five-brothers":
@@ -84,13 +86,17 @@ func (w *World) playerActivityStep(e *entity, plan activities.Plan) (activities.
 		step.Blocked = "请先留出一个宠物栏空位领取黄人龙"
 		return step, true
 	}
+	if plan.ID == "hekisei-cave" && w.freeBagSlots(e) < 1 {
+		step.Blocked = "请先留出一个背包空位，到达后接取碧青任务需要两格"
+		return step, true
+	}
 	var departures int
 	for _, item := range e.inv[data.EquipSlots:] {
 		if playerFeatherFits(e, w.itemDef(item), plan.StartFeather) {
 			departures += item.count()
 		}
 	}
-	required := 1
+	required := caveEntryFeather(plan, step, plan.StartFeather).Need()
 	if plan.RepeatTripAfter > 0 && !e.eventNow(plan.RepeatTripAfter) {
 		required = 2
 	}
