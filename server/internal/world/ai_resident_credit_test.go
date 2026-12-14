@@ -640,6 +640,7 @@ func testResidentFreightSettlement(t *testing.T, scenario string) {
 			!events[0].OK || !ft.b.F[ft.slot+5].Escaped || e.fight != nil {
 			t.Fatal("expected the resident to escape with the recruit before its guard")
 		}
+		checkTreatedRecruitAttack(t, next, e, recruitSlot, pet, now)
 		return
 	}
 	for _, event := range events {
@@ -649,6 +650,69 @@ func testResidentFreightSettlement(t *testing.T, scenario string) {
 		}
 	}
 	t.Fatal("missing recruit attack against the commanded target")
+}
+
+func checkTreatedRecruitAttack(t *testing.T, next *World, e *entity, recruitSlot int, pet *Pet, now time.Time) {
+	t.Helper()
+	next.now = func() time.Time { return now }
+	observer := &fakeClient{}
+	// Continue on the same route with encounters enabled. Count only an
+	// attack by this recruit against its assigned target without disobedience.
+	defer func() {
+		if e.fight != nil && e.fight.room.timer != nil {
+			e.fight.room.timer.Stop()
+		}
+	}()
+	for step := 1; step <= 1800; step++ {
+		if e.fight == nil {
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			next.stepAIResident(e)
+			continue
+		}
+		fight := e.fight
+		if fight.b.Turn == 0 {
+			fight.room.watchers = append(fight.room.watchers, &entity{client: observer})
+		}
+		next.aiBattleCommands(e)
+		turn := fight.b.Turn + 1
+		target := -1
+		if fight.cmd != nil && fight.cmd.Kind != battle.Escape &&
+			fight.pet == recruitSlot && e.pets.Pets[recruitSlot] == pet &&
+			fight.petCmd != nil && fight.petCmd.Kind == battle.Attack {
+			target = fight.petCmd.Target
+		}
+		now = now.Add(30 * time.Second)
+		next.tryResolve(fight.room)
+		if next.Panics() != 0 || fight.b.Turn != turn {
+			t.Fatal("failed to resolve post-clinic turn")
+		}
+		for _, msg := range observer.take() {
+			result, ok := msg.(*proto.BattleTurn)
+			if !ok || result.Turn != turn || target < 0 {
+				continue
+			}
+			attacked, disobeyed := false, false
+			for _, event := range result.Events {
+				if event.Actor != fight.slot+5 {
+					continue
+				}
+				switch event.Kind {
+				case string(battle.Disobey):
+					disobeyed = true
+				case string(battle.Attack):
+					if event.Target == target {
+						attacked = true
+					}
+				}
+			}
+			if attacked && !disobeyed {
+				t.Logf("treated recruit slot %d attacked target %d on step %d turn %d", recruitSlot, target, step, turn)
+				return
+			}
+		}
+	}
+	t.Fatal("no commanded recruit attack after clinic treatment")
 }
 
 func TestResidentFreightUsesAllBagPagesAndProfitableReturnFeather(t *testing.T) {
