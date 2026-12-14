@@ -64,7 +64,8 @@ func testClientTransportAndDayPhase(t *testing.T, dir string) {
 		version = revision[1]
 	}
 	for path, want := range map[string][]string{
-		"/dist/main.js":       {`app.net?.send({ t: "BattleDone", seq: end?.seq ?? 0 });`, "app.net.send({ t: \"CharEnter\", id });\n    app.net.send({ t: \"BattleDoneSupport\" });", "dayClock: () => {", "Math.ceil((next - hour) * SA_DAY / 1024)", "field.js?v=" + version, "fieldpanel.js?v=" + version},
+		"/dist/petshop.js":    {`if (esc) { if (this.canned) send("-1"); this.close(); return; }`},
+		"/dist/main.js":       {"petshop.js?v=" + version, `app.net?.send({ t: "BattleDone", seq: end?.seq ?? 0 });`, "app.net.send({ t: \"CharEnter\", id });\n    app.net.send({ t: \"BattleDoneSupport\" });", "dayClock: () => {", "Math.ceil((next - hour) * SA_DAY / 1024)", "field.js?v=" + version, "fieldpanel.js?v=" + version},
 		"/dist/menus.js":      {"pets.js?v=" + version, "host.petState(s, st)", "host.petRide(s)"},
 		"/dist/pets.js":       {"this.open = true; this.page = 0;", "this.host.setState(", "x: 280"},
 		"/dist/fieldpanel.js": {"h.party(!inParty)", `"白昼", "日落", "夜晚", "日出"`, "RX + 81, 5, RX + 131, 37", "leftPanelWidth = 204"},

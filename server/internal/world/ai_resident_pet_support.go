@@ -132,7 +132,7 @@ func (w *World) stepResidentUsefulItems(e *entity) bool {
 		if power := w.residentPetHealingManual(def); power > 0 {
 			bestSlot, bestSkill := w.residentHealingStudent(e, power, def, nil)
 			if bestSlot >= 0 {
-				win := &npcWindow{npc: 0, seq: itemWindowSkillCanned, kind: "petskillslot", slot: slot, pet: bestSlot}
+				win := cannedWindow(e, slot, bestSlot)
 				w.itemWindowReply(e, win, 0, strconv.Itoa(bestSkill))
 				id := data.Atoi(def.Argument)
 				if pet := e.pets.Pets[bestSlot]; pet.Skills[bestSkill] == id {

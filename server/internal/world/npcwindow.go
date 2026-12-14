@@ -35,6 +35,7 @@ const (
 // npcWindow 记下玩家当前打开的 NPC 窗口，回传时核对。cost、event 是传送员记的价钱（-1 免费）与 TALKEVENT 段号
 // （原版 CHAR_WORKSHOPRELEVANTTRD / CHAR_WORKSHOPRELEVANT）。
 type npcWindow struct {
+	lesson       *cannedLesson
 	invite       *warInvite
 	booking      *warBooking
 	angelOfferID int64
@@ -52,6 +53,14 @@ type npcWindow struct {
 	depotState   string
 	depotPet     *Pet
 	depotBag     string
+}
+
+// Windows that authorize a specific choice get a fresh sequence on every open.
+// The client echoes it, so a late click cannot answer a newer offer.
+func (w *World) nextWindowSeq() int {
+	const firstWindowSeq = 100000000
+	w.windowSeq = max(w.windowSeq+1, firstWindowSeq)
+	return w.windowSeq
 }
 
 func (w *World) sendWindow(p, n *entity, kind string, buttons, seq int, text string) {

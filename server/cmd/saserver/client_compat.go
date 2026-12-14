@@ -14,7 +14,7 @@ import (
 //go:embed client_compat/field.js
 var clientFieldFix []byte
 
-var clientModuleURL = regexp.MustCompile(`(main\.js|pets\.js|family\.js|items\.js|menus\.js|field\.js|fieldpanel\.js|field-upstream\.js|profession_battle\.js|battle\.js|aismart\.js|assist\.js|assist_help\.js|assist\.css|battle_recovery\.js)(\?v=[A-Za-z0-9]+)?(["'])`)
+var clientModuleURL = regexp.MustCompile(`(main\.js|pets\.js|petshop\.js|family\.js|items\.js|menus\.js|field\.js|fieldpanel\.js|field-upstream\.js|profession_battle\.js|battle\.js|aismart\.js|assist\.js|assist_help\.js|assist\.css|battle_recovery\.js)(\?v=[A-Za-z0-9]+)?(["'])`)
 
 // Keep the shipped client assets intact and serve the field compatibility changes from the server.
 func clientFieldCompatibility(files http.Handler, client fs.FS) http.Handler {
@@ -229,13 +229,16 @@ export function saveSettings() {`,
 	)
 	family, menus = patchFamilyBank(family, menus)
 	main, menus, pets := patchPetWindow(client, main, menus)
+	// Match the canned skill return button when closing the slot picker with Escape.
+	petshop, _ := fs.ReadFile(client, "dist/petshop.js")
+	petshop = bytes.Replace(petshop, []byte(`if (esc) { this.close(); return; }`), []byte(`if (esc) { if (this.canned) send("-1"); this.close(); return; }`), 1)
 	index, _ := fs.ReadFile(client, "index.html")
 	if bytes.Contains(main, []byte("import { FieldAssist }")) {
 		index = bytes.Replace(index, []byte("</head>"),
 			[]byte("<link rel=\"stylesheet\" href=\"dist/assist.css\">\n</head>"), 1)
 	}
 	h := sha256.New()
-	for _, body := range [][]byte{index, main, panel, menus, pets, family, items, clientFieldFix, battle, smart, clientAssistJS, clientAssistHelpJS, clientAssistCSS, clientBattleRecovery, clientProfessionBattle} {
+	for _, body := range [][]byte{index, main, panel, menus, pets, petshop, family, items, clientFieldFix, battle, smart, clientAssistJS, clientAssistHelpJS, clientAssistCSS, clientBattleRecovery, clientProfessionBattle} {
 		h.Write(body)
 	}
 	version := hex.EncodeToString(h.Sum(nil)[:8])
@@ -246,6 +249,7 @@ export function saveSettings() {`,
 		"/dist/field.js":             stamp(clientFieldFix),
 		"/dist/main.js":              stamp(main),
 		"/dist/items.js":             stamp(items),
+		"/dist/petshop.js":           stamp(petshop),
 		"/dist/pets.js":              stamp(pets),
 		"/dist/menus.js":             stamp(menus),
 		"/dist/family.js":            stamp(family),
