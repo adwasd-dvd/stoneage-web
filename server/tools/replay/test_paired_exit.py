@@ -1,3 +1,5 @@
+from pathlib import Path
+import sys
 import signal
 from types import SimpleNamespace
 import unittest
@@ -137,3 +139,46 @@ class MonitorPairTest(unittest.TestCase):
                 raise original
         self.assertIs(caught.exception, original)
         self.assert_reaped()
+
+
+def run_monitored_child(mode):
+    child = """
+import signal
+import sys
+
+mode = sys.argv[1]
+if mode == "early":
+    sys.exit(0)
+if mode == "default":
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+else:
+    signal.signal(signal.SIGINT, lambda *_: sys.exit(int(mode)))
+signal.alarm(5)
+print("ready", flush=True)
+signal.pause()
+"""
+    with subprocess.Popen([sys.executable, "-B", "-c", child, mode],
+                          stdout=subprocess.PIPE, text=True) as proc:
+        with monitor_pair({"arm": proc}, {}, print):
+            if mode == "early":
+                proc.wait(timeout=5)
+            elif proc.stdout.readline() != "ready\n":
+                raise RuntimeError("child failed to start")
+
+
+class ShutdownProcessTest(unittest.TestCase):
+    def test_shutdown_status(self):
+        # Run the monitor in its own interpreter to check its shell exit code.
+        driver = ("import sys; from test_paired_exit import run_monitored_child; "
+                  "run_monitored_child(sys.argv[1])")
+        for mode, arm_rc, status in (("0", 0, 0), ("default", -signal.SIGINT, 0),
+                                     ("early", 0, 1), ("17", 17, 1)):
+            with self.subTest(mode=mode):
+                result = subprocess.run(
+                    [sys.executable, "-B", "-c", driver, mode],
+                    cwd=Path(__file__).resolve().parent,
+                    capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertEqual(result.stdout.strip(), f"exited arm {arm_rc}")
+                error = f"arm exited rc={arm_rc}" if status else ""
+                self.assertEqual(result.stderr.strip(), error)
