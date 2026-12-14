@@ -477,6 +477,15 @@ func TestResidentUploadedScriptsReachNativeDestinations(t *testing.T) {
 }
 
 func TestResidentGoldCaptureUsesNativeRouteAndProtectsScriptTarget(t *testing.T) {
+	testResidentGoldCapture(t, false)
+}
+
+func TestResidentChoosesGoldCapture(t *testing.T) {
+	testResidentGoldCapture(t, true)
+}
+
+func testResidentGoldCapture(t *testing.T, autonomous bool) {
+	t.Helper()
 	catalog := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if catalog == "" {
 		t.Skip("requires the generated script catalog")
@@ -492,7 +501,7 @@ func TestResidentGoldCaptureUsesNativeRouteAndProtectsScriptTarget(t *testing.T)
 			return
 		}
 		w.EnableAIResidentExpeditions()
-		program := w.aiActors.scripts["assa-e52e9359865f"]
+		program := w.aiActors.scripts[goldCaptureScriptID]
 		if program == nil {
 			t.Error("missing the adapted capture script")
 			return
@@ -501,34 +510,73 @@ func TestResidentGoldCaptureUsesNativeRouteAndProtectsScriptTarget(t *testing.T)
 		p.char.Level, p.char.Charm, p.char.Dex = 120, 100, 100
 		e := w.placeAIActor(p, program.Floor, program.Anchor[0], program.Anchor[1])
 		e.inv[data.EquipSlots] = w.newItem(game.Items[20148])
-		if msg := w.assignResidentScript(e, program.ID); !strings.Contains(msg, game.Items[20259].Name) || p.resident.script != nil || !w.hasItem(e, 20148) {
+		if autonomous {
+			w.aiActors.workLedger = residentLedgerOn
+			e.char.Gold, e.char.HP, e.char.MP = 30000, -1, 999
+			p.resident.disposition.Style = "养宠"
+			// An experienced hunter is choosing among the full catalog.
+			p.resident.scriptExperience = map[string]residentScriptExperience{
+				program.ID: {Useful: true, Pets: []string{"斑尼迪克"}, Seconds: 120, Until: w.now().Add(time.Hour)},
+			}
+			if offer, _ := w.residentScriptOffer(e, w.residentDecisionState(e)); offer == program {
+				t.Error("offered gold capture without the ring")
+				return
+			}
+		} else if msg := w.assignResidentScript(e, program.ID); !strings.Contains(msg, game.Items[20259].Name) || p.resident.script != nil || !w.hasItem(e, 20148) {
 			t.Errorf("missing ring should prevent departure and preserve the ticket: %q", msg)
 			return
 		}
 		e.inv[data.EquipSlots+1] = w.newItem(game.Items[20259])
-		spare := e.pets.free()
-		if spare < 0 {
-			t.Error("expected room for the capture fixture")
-			return
-		}
+		var empty []int
 		for i, pet := range e.pets.Pets {
 			if pet == nil {
+				empty = append(empty, i)
 				e.pets.Pets[i] = w.petFromEnemy(game.Battle.Enemies[95])
 				e.pets.Pets[i].Owner = e.char.ID
 			}
 		}
-		before := e.pets.Pets
-		if msg := w.assignResidentScript(e, program.ID); !strings.Contains(msg, "空位") || p.resident.script != nil ||
-			!w.hasItem(e, 20148) || !w.hasItem(e, 20259) || e.pets.Pets != before {
-			t.Errorf("full roster must block departure without spending items or moving pets: %q", msg)
+		// An autonomous offer reserves one more slot than explicit assignment.
+		reserve := 0
+		if autonomous {
+			reserve = 1
+		}
+		if len(empty) <= reserve {
+			t.Error("expected room for the capture fixture")
 			return
 		}
-		e.pets.Pets[spare] = nil
+		for free, slot := range empty[:reserve+1] {
+			before := e.pets.Pets
+			if autonomous {
+				if offer, _ := w.residentScriptOffer(e, w.residentDecisionState(e)); offer == program {
+					t.Errorf("offered gold capture with %d slots free", free)
+					return
+				}
+			} else if msg := w.assignResidentScript(e, program.ID); !strings.Contains(msg, "空位") {
+				t.Errorf("expected a full roster warning: %q", msg)
+				return
+			}
+			if p.resident.script != nil || !w.hasItem(e, 20148) || !w.hasItem(e, 20259) || e.pets.Pets != before {
+				t.Error("blocked hunt must preserve supplies and pets")
+				return
+			}
+			e.pets.Pets[slot] = nil
+		}
+		before := e.pets.Pets
 		now := w.now()
 		w.now = func() time.Time { return now }
 		w.Rules.EncounterRate = 0
-		if msg := w.assignResidentScript(e, program.ID); p.resident.script == nil || p.resident.script.script != program {
-			t.Errorf("expected departure with ring and ticket: %q", msg)
+		if autonomous {
+			w.chooseResidentIntent(e)
+			bid := residentSelectedBid(p.resident.intent)
+			if bid.Script != program.ID || !w.runResidentScoredAction(e, bid) {
+				t.Errorf("expected autonomous gold capture, got goal %q script %q", bid.Goal, bid.Script)
+				return
+			}
+		} else {
+			w.assignResidentScript(e, program.ID)
+		}
+		if p.resident.script == nil || p.resident.script.script != program {
+			t.Error("gold capture did not start")
 			return
 		}
 		for range 1800 {
@@ -546,8 +594,8 @@ func TestResidentGoldCaptureUsesNativeRouteAndProtectsScriptTarget(t *testing.T)
 			t.Errorf("the capture script must reach the original rare spawn zone using the real ticket: floor %d, position (%d,%d), review %q", e.floor, e.x, e.y, p.resident.review)
 			return
 		}
-		// A wild encounter without the requested species must leave the last
-		// slot available for the next encounter on the same script.
+		// A wild encounter without the requested species must leave room
+		// available for the next encounter on the same script.
 		run, roster := p.resident.script, e.pets.Pets
 		stray := enemyFighter(w, game.Battle.Enemies[309], 1, battle.EnemySlot(0))
 		if stray.Name == run.catchNames || !stray.Seed.Capture || !w.canCapture(e, stray) {
@@ -611,11 +659,11 @@ func TestResidentGoldCaptureUsesNativeRouteAndProtectsScriptTarget(t *testing.T)
 			w.aiBattleCommands(e)
 		}
 		for i, pet := range before {
-			if i != spare && e.pets.Pets[i] != pet {
+			if pet != nil && e.pets.Pets[i] != pet {
 				t.Errorf("capture replaced the existing pet in slot %d", i)
 			}
 		}
-		if w.hasItem(e, 20259) || residentScriptPetCounts(e)["斑尼迪克"] != 1 || e.pets.free() >= 0 {
+		if w.hasItem(e, 20259) || residentScriptPetCounts(e)["斑尼迪克"] != 1 || e.pets.freeCount() != reserve {
 			t.Error("the real capture should add the pet and consume the required ring")
 		}
 	})
