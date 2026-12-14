@@ -381,6 +381,7 @@ func TestAssistClosesTheShopWindowOnThePlayersScreen(t *testing.T) {
 func TestResidentEarnsShellAndEntersHeroIslandAfterResupply(t *testing.T) {
 	w, _, game := setup(t)
 	feather := samugirTestFeather(t, game)
+	plan := activityPlanByID(t, "hero-island-entry")
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
@@ -416,7 +417,6 @@ func TestResidentEarnsShellAndEntersHeroIslandAfterResupply(t *testing.T) {
 		}
 		// Wait for the NPC cooldown so it cannot mask the missing feather.
 		now = now.Add(3 * time.Second)
-		plan := activityPlanByID(t, "hero-island-entry")
 		step, ok := w.residentActivityStep(e, plan)
 		if !ok || step.Target.Action != "feather" || step.Target.To != 1000 || !strings.Contains(step.Blocked, "羽毛") {
 			t.Errorf("expected a missing Samugir feather, got %+v", step)
@@ -440,4 +440,8 @@ func TestResidentEarnsShellAndEntersHeroIslandAfterResupply(t *testing.T) {
 			t.Errorf("entry failed at %d (%d,%d) history=%v", e.floor, e.x, e.y, p.history)
 		}
 	})
+	// World.Do recovers panics, which would skip the assertions inside it.
+	if n := w.Panics(); n != 0 {
+		t.Fatalf("world recovered %d panics during shell quest and island entry", n)
+	}
 }
