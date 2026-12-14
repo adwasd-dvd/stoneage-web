@@ -160,6 +160,45 @@ func (w *World) itemUse(e *entity, slot, target int) {
 	}
 }
 
+// Decode the complete save before updating it. The battle reader truncates
+// excess slots, and struct decoding silently accepts duplicate JSON fields.
+func professionSkillsForUpdate(raw string) ([]learnedProfessionSkill, bool) {
+	if !json.Valid([]byte(raw)) {
+		return nil, false
+	}
+	dec := json.NewDecoder(strings.NewReader(raw))
+	if start, _ := dec.Token(); start != json.Delim('[') {
+		return nil, false
+	}
+	skills := []learnedProfessionSkill{}
+	for dec.More() {
+		if start, _ := dec.Token(); start != json.Delim('{') || len(skills) == maxProfessionSkills {
+			return nil, false
+		}
+		var id, level *int
+		for dec.More() {
+			key, _ := dec.Token()
+			var value *int
+			if dec.Decode(&value) != nil || value == nil {
+				return nil, false
+			}
+			switch {
+			case key == "ID" && id == nil:
+				id = value
+			case key == "Proficiency" && level == nil:
+				level = value
+			default:
+				return nil, false
+			}
+		}
+		if _, err := dec.Token(); err != nil || id == nil || *id <= 0 || level == nil || *level < 0 || *level > 10000 {
+			return nil, false
+		}
+		skills = append(skills, learnedProfessionSkill{ID: *id, Proficiency: *level})
+	}
+	return skills, true
+}
+
 // ITEM_AddPRSkillPercent consumes the item even with no skills or all at cap.
 func (w *World) useProfessionPercent(e *entity, slot int, arg string) {
 	c := &e.char
@@ -167,24 +206,13 @@ func (w *World) useProfessionPercent(e *entity, slot int, arg string) {
 	if c.Profession < professionFighter || c.Profession > professionHunter || !e.eventDone(legacyProfessionSkillsEvent) || err != nil || percent <= 0 || percent > 100 {
 		return
 	}
-	// The battle reader truncates to the slot limit and treats decode errors
-	// as empty. Never write that partial view back over a legacy record.
 	if raw := c.ProfessionSkills; raw != "" {
-		// Distinguish a missing or null level from a valid zero.
-		var skills []struct {
-			ID          int
-			Proficiency *int
-		}
-		dec := json.NewDecoder(strings.NewReader(raw))
-		dec.DisallowUnknownFields()
-		if !json.Valid([]byte(raw)) || dec.Decode(&skills) != nil || skills == nil || len(skills) > maxProfessionSkills {
+		skills, ok := professionSkillsForUpdate(raw)
+		if !ok {
 			return
 		}
-		for _, skill := range skills {
-			if skill.ID <= 0 || skill.Proficiency == nil || *skill.Proficiency < 0 || *skill.Proficiency > 10000 {
-				return
-			}
-			*skill.Proficiency = min(10000, *skill.Proficiency+percent*100)
+		for i := range skills {
+			skills[i].Proficiency = min(10000, skills[i].Proficiency+percent*100)
 		}
 		buf, _ := json.Marshal(skills)
 		c.ProfessionSkills = string(buf)

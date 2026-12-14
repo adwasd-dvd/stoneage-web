@@ -397,6 +397,9 @@ func TestProfessionPercentItem(t *testing.T) {
 	for _, raw := range []string{
 		"[", "null", "[{}]", `[{"ID":23}]`, `[{"ID":23,"Proficiency":null}]`,
 		`[{"ID":23,"Proficiency":9999},{"ID":24,"Proficiency":-1}]`,
+		`[{"ID":23,"id":24,"Proficiency":1099}]`,
+		`[{"ID":23,"ID":24,"Proficiency":1099}]`,
+		`[{"ID":23,"Proficiency":1099,"Proficiency":0}]`,
 		"[" + strings.Repeat(`{"ID":23,"Proficiency":1000},`, maxProfessionSkills) + `{"ID":24,"Proficiency":1000}]`,
 	} {
 		w.Do(func() { w.players[id].char.ProfessionSkills = raw })
