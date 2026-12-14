@@ -74,6 +74,17 @@ async function check(browser, out) {
     assist.reportTask({ ...entry, state: "paused", pauseKind: "missing_item",
       detail: "缺少前往渔村的精灵羽毛。到渔村的「羽毛商人」购买，单价 2000 石币。" });
   });
+  const detail = panel.locator(".sa-assist-body").getByText(/缺少前往渔村的精灵羽毛.*羽毛商人.*2000/);
+  await detail.scrollIntoViewIfNeeded({ timeout: 2000 });
+  for (const target of [detail, button("补齐后继续")]) {
+    assert.ok(await target.evaluate(el => new Promise(resolve => {
+      const observer = new IntersectionObserver(([entry]) => {
+        observer.disconnect();
+        resolve(entry.intersectionRatio === 1);
+      });
+      observer.observe(el);
+    })), "pause quote and continue button must both be fully visible");
+  }
   assert.match(await panel.locator(".sa-assist-actions").innerText(), /羽毛商人/);
   await panel.screenshot({ path: path.join(out, "paused.png") });
   assert.match(await click("补齐后继续", false), /买齐后继续「洞窟任务」/);
