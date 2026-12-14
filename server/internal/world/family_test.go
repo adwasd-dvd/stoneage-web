@@ -34,6 +34,9 @@ func TestFamily(t *testing.T) {
 	if !strings.Contains(fmtMsgs(msgs), "恭喜你成立了新的家族") {
 		t.Fatalf("应成立家族：%s", fmtMsgs(msgs))
 	}
+	if inv, ok := find[*proto.Inventory](msgs); !ok || inv.Gold != 25000-fmFee {
+		t.Fatal("missing cash refresh after family creation")
+	}
 	if st, ok := find[*proto.FamilyStatus](msgs); !ok || st.Name != "测试家族" || st.Duty != fmDutyLeader {
 		t.Fatalf("F 状态不对：%+v", st)
 	}
@@ -106,9 +109,26 @@ func TestFamily(t *testing.T) {
 	w.Family(l, "C|J|-1")
 
 	// 家族银行：个人帐户与共同帐户
-	w.Family(m, "B|G|300")
-	w.Family(m, "B|T|200")
+	clm.take()
+	for _, step := range []struct {
+		text string
+		cash int
+	}{{"B|G|300", 700}, {"B|T|200", 500}, {"B|G|-1", 501}, {"B|G|1", 500}} {
+		w.Family(m, step.text)
+		if inv, ok := find[*proto.Inventory](clm.take()); !ok || inv.Gold != step.cash {
+			t.Fatalf("%s: expected inventory cash %d, got %+v", step.text, step.cash, inv)
+		}
+	}
 	w.Family(m, "B|T|-100") // 一般成员不能领共同帐户
+	if _, ok := find[*proto.Inventory](clm.take()); ok {
+		t.Fatal("rejected withdrawal refreshed inventory")
+	}
+	cll.take()
+	w.Family(l, "B|T|-1")
+	if inv, ok := find[*proto.Inventory](cll.take()); !ok || inv.Gold != 25000-fmFee+1 {
+		t.Fatal("missing cash refresh after shared withdrawal")
+	}
+	w.Family(l, "B|T|1")
 	w.Do(func() {
 		e := w.players[m]
 		if e.fmc.Bank != 300 || e.char.Gold != 500 || w.fam.list[1].Gold != 200 {

@@ -139,6 +139,7 @@ func (w *World) fmAdd(e *entity, f []string) {
 	}
 	e.char.Gold -= w.Rules.FamilyFee
 	w.sendStatus(e)
+	w.sendInventory(e)
 	fm := &family{ID: id, Name: name, LeaderFace: e.char.Face, Accept: true, Rule: rule, Sprite: sprite, Created: w.now().Unix()}
 	fm.Members[0] = &fmMember{ID: e.char.ID, Name: e.char.Name, Level: e.char.Level, Duty: fmDutyLeader, Fame: e.char.Fame, Event: true}
 	w.setGuard(e, fm, slot)
@@ -434,6 +435,7 @@ func (w *World) fmBank(e *entity, f []string) {
 		e.char.Gold, e.fmc.Bank = cash, bank+amount
 		e.char.Family = e.fmc.String()
 		w.sendStatus(e)
+		w.sendInventory(e)
 		w.saveProgress(e)
 		if amount > 0 {
 			w.sysMsg(e, fmt.Sprintf("存入%d到家族银行个人帐户。", amount), colorWhite)
@@ -459,6 +461,7 @@ func (w *World) fmBank(e *entity, f []string) {
 		fm.Gold += amount
 		w.fam.save(fm)
 		w.sendStatus(e)
+		w.sendInventory(e)
 		w.saveProgress(e)
 	}
 }
