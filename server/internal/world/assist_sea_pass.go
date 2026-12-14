@@ -66,6 +66,12 @@ func (s seaPassSpec) tollKey() string {
 	return fmt.Sprintf("gate:40:%d:%d", s.gate[0], s.gate[1])
 }
 
+// Before gates shared a physical key, the south passage stored only its
+// script ID. Either unexpired deadline protects the same payment.
+func residentGatePaid(fees map[string]time.Time, key string, now time.Time) bool {
+	return now.Before(fees[key]) || (key == seaPasses[seaPassID].tollKey() && now.Before(fees[seaPassID]))
+}
+
 func (w *World) canPaySeaPass(e *entity, id string) bool {
 	if e.aiActor == nil {
 		return e.char.Gold >= seaPassFare
@@ -76,7 +82,7 @@ func (w *World) canPaySeaPass(e *entity, id string) bool {
 		return false
 	}
 	now := w.now()
-	return !now.Before(r.nativeRouteFees[spec.tollKey()]) &&
+	return !residentGatePaid(r.nativeRouteFees, spec.tollKey(), now) &&
 		(id != jiluPassID || !now.Before(r.nativeRouteFees["giiru-sea"]))
 }
 
@@ -89,7 +95,11 @@ func (w *World) seaPassGate(e, n *entity, id string) bool {
 	if f == nil || !w.game.Tiles.Walkable(f, spec.dest[0], spec.dest[1]) {
 		return false
 	}
-	if e.floor != 40 || e.party != nil || n == nil || n.floor != 40 || n.x != spec.gate[0] || n.y != spec.gate[1] || n.npc == nil || n.hidden() || n.npc.Function != "WarpMan" || chebyshev(e, n) != 1 {
+	return e.floor == 40 && e.party == nil && spec.matchesGate(n) && chebyshev(e, n) == 1
+}
+
+func (spec seaPassSpec) matchesGate(n *entity) bool {
+	if n == nil || n.floor != 40 || n.x != spec.gate[0] || n.y != spec.gate[1] || n.npc == nil || n.hidden() || n.npc.Function != "WarpMan" {
 		return false
 	}
 	// Pin the complete action as well as the price and destination. A new

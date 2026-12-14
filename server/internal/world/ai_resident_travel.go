@@ -1053,6 +1053,10 @@ func residentRouteFeeKey(route *activities.NativeRoute) string {
 }
 
 func residentTrainingTollKey(n *entity) string {
+	// The south passage also has a plain NPC route outside training.
+	if spec := seaPasses[seaPassID]; spec.matchesGate(n) {
+		return spec.tollKey()
+	}
 	for _, destination := range residentTrainingDestinations {
 		if route := destination.script; route != nil && route.TravelBudget > 0 {
 			for _, step := range route.Steps {
@@ -1074,6 +1078,10 @@ func (w *World) rememberResidentRouteFee(e *entity, key string) {
 		return !now.Before(until)
 	})
 	r.nativeRouteFees[key] = now.Add(residentPaidRouteRetryDelay)
+	if key == seaPasses[seaPassID].tollKey() {
+		// A rollback must still recognize the fare without a data migration.
+		r.nativeRouteFees[seaPassID] = r.nativeRouteFees[key]
+	}
 }
 
 func (w *World) useResidentNativeRouteGate(e, gate *entity, destination int, title string) bool {
