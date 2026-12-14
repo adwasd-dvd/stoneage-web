@@ -17,7 +17,7 @@ func TestSecondMarefiaGrowthPair(t *testing.T) {
 	checkMarefiaGrowthPair(t, transPetRebl2, 1)
 }
 
-// Stage prerequisites, materials, travel, level cap, XP and recipient.
+// Stage prerequisites, materials, travel, XP and recipient.
 // Both arms obtain the spirit and the socketed necklace via NPC dialogue.
 func checkMarefiaGrowthPair(t *testing.T, template, priorTransfers int) {
 	t.Helper()
@@ -134,18 +134,11 @@ func checkMarefiaGrowthPair(t *testing.T, template, priorTransfers int) {
 		target.Alloc = [4]int{20, 22, 14, 23}
 		target.Trans = priorTransfers
 		target.Rank = 5
+		levelMarefia(t, w, g, cl, id, template)
 		var total int
 		w.Do(func() {
 			p := w.players[id]
 			m := p.pets.Pets[0]
-			m.LimitLevel = 79
-			w.rnd = rand.New(rand.NewPCG(816, 3))
-			for m.Level < 79 {
-				if w.petGainExp(p, m, g.Battle.NextLevelExp(m.Level)-m.Exp) != 1 {
-					t.Error("level progression stalled")
-					return
-				}
-			}
 			if m.Alloc != want || m.Level != 79 {
 				t.Error("growth changed during leveling")
 			}
@@ -214,6 +207,82 @@ func checkMarefiaGrowthPair(t *testing.T, template, priorTransfers int) {
 		a, b := run(seed, false), run(seed, true)
 		if a.before != b.before || a.item != b.item || a.mods != b.mods || a.after == b.after || a.raw == b.raw {
 			t.Fatalf("unmatched pair: %+v %+v", a, b)
+		}
+	}
+}
+
+// ptalk01 / ptalk06: stage travel and XP, never the cap. The owner drops
+// the actual reward, talks to it on the map, closes its window and picks it up.
+func levelMarefia(t *testing.T, w *World, g *data.Game, cl *fakeClient, id, template int) {
+	t.Helper()
+	floors := []int{1000, 1400, 1200, 5542, 4000, 20301, 3300, 21201, 20105, 6000, 31901, 30703, 31201, 40}
+	if template == transPetRebl2 {
+		floors[0], floors[1], floors[3] = 3000, 3400, 5578
+	}
+	// Preserve the matched rolls across both samples, independent of dialogue RNG.
+	growth := rand.New(rand.NewPCG(816, 3))
+	var pet *Pet
+	w.Do(func() { pet = w.players[id].pets.Pets[0] })
+	if pet == nil || pet.Level != 1 || pet.LimitLevel != 10 {
+		t.Fatal("unexpected starting level or cap")
+	}
+	for i, floor := range append(floors, 0) {
+		level := min(10+5*i, 79)
+		w.Do(func() {
+			p := w.players[id]
+			prev := w.rnd
+			w.rnd = growth
+			defer func() { w.rnd = prev }()
+			for pet.Level < level {
+				if w.petGainExp(p, pet, g.Battle.NextLevelExp(pet.Level)-pet.Exp) != 1 {
+					t.Errorf("stuck at %d before %d", pet.Level, level)
+					return
+				}
+			}
+			if pet.LimitLevel != level || pet.Level != level {
+				t.Errorf("level %d cap %d want %d", pet.Level, pet.LimitLevel, level)
+			}
+		})
+		if t.Failed() {
+			t.FailNow()
+		}
+		if level == 79 {
+			break
+		}
+		x, y, d := petTalkSpot(t, g, floor)
+		w.Do(func() { w.placeOnFloor(w.players[id], floor, x, y, d) })
+		cl.take()
+		w.PetDrop(id, 0)
+		var object int
+		w.Do(func() {
+			for _, o := range w.groundAt(floor, x+MOVE[d][0], y+MOVE[d][1]) {
+				if o.ground.pet == pet && w.players[id].visible[o.id] {
+					object = o.id
+				}
+			}
+		})
+		if object == 0 {
+			t.Fatalf("no visible dropped spirit at %d on %d: %s", level, floor, fmtMsgs(cl.take()))
+		}
+		cl.take()
+		w.Talk(id, object)
+		win, ok := find[*proto.NpcWindow](cl.take())
+		if !ok || win.ID != object || win.Buttons != BtnOK {
+			t.Fatalf("no pet dialogue at %d on %d", level, floor)
+		}
+		w.NpcWindowReply(id, object, win.Seq, BtnOK, "")
+		w.PickUp(id, d)
+		w.Do(func() {
+			p := w.players[id]
+			if p.pets.Pets[0] != pet || pet.Owner != p.char.ID || pet.LimitLevel != min(level+5, 79) {
+				t.Errorf("failed pickup or cap at %d on %d (cap %d)", level, floor, pet.LimitLevel)
+			}
+			if level == 65 && w.countItem(p, 19688) != 3 {
+				t.Error("missing three flowers")
+			}
+		})
+		if t.Failed() {
+			t.FailNow()
 		}
 	}
 }
