@@ -73,6 +73,12 @@ func (w *World) AssistCatalog(charID int) {
 			entry := proto.AssistScript{ID: ref, Title: script.Title, Category: script.Category, Purpose: script.Purpose}
 			entry.Maps = w.playerScriptMapNames(script)
 			entry.Steps, entry.Reason = w.playerScriptSteps(e, script)
+			// A compiled client route has no server start command. Offer the
+			// level warning only after all other entry and command checks.
+			if script.Contract == nil && len(entry.Steps) > 0 && e.char.Level < script.AutoMinLevel {
+				entry.Reason = fmt.Sprintf("建议达到 %d 级，当前 %d 级", script.AutoMinLevel, e.char.Level)
+				entry.StartAnyway = true
+			}
 			if script.Contract != nil {
 				// Not yet runnable by the panel (NPC dialogue): still show the
 				// contract check the residents use, and why the panel does
@@ -137,6 +143,9 @@ func (w *World) describeAssistQuestStep(e *entity, plan activities.Plan, entry *
 	switch {
 	case w.nativeActivityComplete(e, plan):
 		entry.Reason = "这个角色已经完成任务"
+	case questApproachOnly(e, plan):
+		p := w.questWalkPreview(e, plan)
+		entry.Reason, entry.StartAnyway = p.reason, p.ready
 	case !ok:
 		entry.Reason = w.playerAssistUnavailable(e, plan)
 	case step.Blocked != "":
@@ -214,7 +223,7 @@ func (w *World) playerScriptSteps(e *entity, script *activities.Script) ([]strin
 	if script.StartFeather != 0 || script.StartItem != "" {
 		return nil, "该脚本的启程道具流程暂只供居民使用"
 	}
-	if e.char.Level < script.AutoMinLevel {
+	if script.Contract != nil && e.char.Level < script.AutoMinLevel {
 		return nil, fmt.Sprintf("需要达到 %d 级", script.AutoMinLevel)
 	}
 	for _, id := range script.RequiredItems {

@@ -994,3 +994,18 @@ test("rebirth directory exposes each native stage in order and keeps original ID
   }
   assert.equal(find("").length, entries.length);
 });
+
+test("a level warning requires consent even without an item gap", (t) => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = (cmd) => sent.push(cmd);
+  const entry = { id: "quest:adult-rite", title: "成人仪式", reason: "建议达到 30 级，当前 12 级", startAnyway: true };
+  let answer = false;
+  const prompts = withConfirm(t, () => answer);
+  assert.equal(assist.startNative(entry), null);
+  assert.equal(sent.length, 0);
+  assert.match(prompts[0], /成人仪式.*\n等级提醒.*30 级.*12 级/);
+  answer = true;
+  assert.equal(assist.startNative(entry).startAnyway, true);
+  assert.equal(sent.length, 1);
+});

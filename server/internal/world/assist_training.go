@@ -115,7 +115,34 @@ func (w *World) playerTrainingEntry(e *entity, d residentTrainingDestination) pr
 			entry.Steps = append([]string{"跨村采购「" + material.Name + "」，再回萨姆吉尔工坊"}, entry.Steps...)
 		}
 	}
+	if w.playerRouteLevelAdvice(e, d) {
+		entry.StartAnyway = true
+		entry.Gaps = []proto.AssistGap{{Kind: string(shortfallLevelLow), Name: entry.Reason, Have: e.char.Level, Need: d.level, Remedy: "可确认后尝试，遇敌和关卡仍按原规则处理"}}
+	}
 	return entry
+}
+
+// A player can accept a route recommendation only when it is the sole
+// obstacle. Recheck at start, since the catalog can be stale.
+func (w *World) playerRouteLevelAdvice(e *entity, d residentTrainingDestination) bool {
+	if e.aiActor != nil || e.char.Level >= d.level || d.campaign || d.craft != nil {
+		return false
+	}
+	d.level = 0
+	if w.playerTrainingBlock(e, d) != "" {
+		return false
+	}
+	if d.program != nil {
+		if d.program.Goal != nil || d.program.Composite() {
+			return false
+		}
+		// Requirements folds AutoMinLevel into the explicit contract level.
+		// Clear only the recommendation on a private copy.
+		p := *d.program
+		p.AutoMinLevel = 0
+		return len(w.contractShortfalls(e, p.Requirements())) == 0
+	}
+	return true
 }
 
 func playerAssistTransport(d residentTrainingDestination) bool {

@@ -362,7 +362,7 @@ func (w *World) startAssistTaskDestination(e *entity, command proto.AssistTaskCo
 	}
 	if caveCampaign {
 		entry := w.playerCaveCampaignEntry(e)
-		if entry.Reason != "" {
+		if entry.Reason != "" && !(entry.StartAnyway && command.StartAnyway && e.aiActor == nil) {
 			return nil, task.rejectStart(e, assistReasonUnavailable, entry.Reason)
 		}
 	}
@@ -410,8 +410,19 @@ func (w *World) startAssistTaskDestination(e *entity, command proto.AssistTaskCo
 			task.training.strictOrder = true
 			task.training.step = 0
 		}
-		if code, detail := w.script2StartBlock(e, destination, command.StartAnyway && e.aiActor == nil); code != "" {
+		anyway := command.StartAnyway && e.aiActor == nil && planned == nil && goal == nil
+		if code, detail := w.script2StartBlock(e, destination, anyway); code != "" {
 			return nil, task.rejectStart(e, code, detail)
+		}
+		if e.aiActor == nil && planned == nil && e.char.Level < destination.level {
+			if !w.playerRouteLevelAdvice(e, destination) || goal != nil {
+				return nil, task.rejectStart(e, assistReasonUnavailable, w.playerTrainingBlock(e, destination))
+			}
+			if !anyway {
+				return nil, task.rejectStart(e, assistReasonConfirmation, w.playerTrainingBlock(e, destination))
+			}
+			// Later ticks recheck this private copy, including location and supplies.
+			task.training.destination.level = 0
 		}
 		if destination.program != nil && destination.program.Goal != nil {
 			goal = destination.program.Goal
@@ -440,6 +451,12 @@ func (w *World) startAssistTaskDestination(e *entity, command proto.AssistTaskCo
 		return nil, task.rejectStart(e, assistReasonConfirmation, "请先确认任务会消耗列出的关键材料")
 	}
 	if quest && !w.nativeActivityComplete(e, plan) {
+		if questApproachOnly(e, plan) {
+			p := w.questWalkPreview(e, plan)
+			if !command.StartAnyway || !p.ready {
+				return nil, task.rejectStart(e, assistReasonUnavailable, p.reason)
+			}
+		}
 		// A route that cannot be continued past the next door is not started (#660).
 		if step, ok := w.playerActivityStep(e, plan); ok && step.Blocked == "" {
 			if _, blocked := w.activityStartGaps(e, plan, step, e.char.Gold); blocked != "" {
@@ -701,6 +718,15 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 			task.plan = plan
 			task.hasRoute, task.path = false, nil
 		}
+		if e.eventDone(4) && task.start.StartAnyway && questApproachOnly(e, plan) {
+			maxHP, _ := w.maxHPMP(e)
+			if below := max(35, e.assist.healHP); e.char.HP >= 0 && e.char.HP*100 < maxHP*below {
+				w.pausePlayerAssistTask(e, "人物体力不足，回复后继续四大洞窟")
+				return
+			}
+			w.stepQuestApproach(e, task)
+			return
+		}
 		step = w.playerCaveCampaignStep(e, plan)
 		if step.Blocked == "" {
 			maxHP, _ := w.maxHPMP(e)
@@ -713,6 +739,9 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 			}
 		}
 	} else {
+		if w.stepQuestApproach(e, task) {
+			return
+		}
 		var ok bool
 		step, ok = w.playerActivityStep(e, task.plan)
 		if !ok {
@@ -930,15 +959,7 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 		w.pausePlayerAssistTaskFor(e, assistReasonPath, "角色所在地图与路线不符")
 		return
 	}
-	points := make([]aiWaypoint, 0, len(route.Checkpoints)+1)
-	for _, point := range route.Checkpoints {
-		radius := 2
-		if route.ExactCheckpoints {
-			radius = 0
-		}
-		points = append(points, aiWaypoint{x: point[0], y: point[1], radius: radius})
-	}
-	points = append(points, end)
+	points := questRouteWaypoints(route, end)
 	if !task.hasRoute || !samePlayerAssistRoute(route, task.route) {
 		task.hasRoute, task.route = true, route
 		task.waypoint = nearestResidentWaypoint(points, e.x, e.y)

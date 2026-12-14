@@ -356,6 +356,10 @@ func (w *World) playerEntryGaps(e *entity, id string) entryGaps {
 // describeEntryGaps adds the gaps, where to get each, and the fill order
 // to a panel entry.
 func (w *World) describeEntryGaps(e *entity, entry *proto.AssistScript) {
+	// The route already verified this is a recommendation, not a hard contract gap.
+	if entry.StartAnyway && len(entry.Gaps) == 1 && entry.Gaps[0].Kind == string(shortfallLevelLow) {
+		return
+	}
 	g := w.playerEntryGaps(e, entry.ID)
 	if len(g.missing) == 0 {
 		return
