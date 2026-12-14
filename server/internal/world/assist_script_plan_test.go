@@ -279,3 +279,99 @@ func TestAssistPlanProtocol(t *testing.T) {
 		t.Fatalf("confirm: %+v", got)
 	}
 }
+
+func TestAssistScriptPlanReconnectDuringSecondLeg(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "chain-resume", 5106, 16, 16)
+	id := int(c.ID)
+	client := &fakeClient{}
+	w.Enter(c, client)
+	parts := []string{"s2-4eb6388c38ef", "s2-4345f718b24f"}
+	var cursor int
+	w.Do(func() {
+		loadStitchedPilot(t, w)
+		e := w.players[id]
+		e.noenemy = 1 << 30
+		task, result := w.startAssistScriptPlan(e, parts, true, nil, 0)
+		if task == nil {
+			t.Fatalf("start: %+v", result)
+		}
+		now, clock := w.now(), w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		for range 3000 {
+			if task.training.step > task.training.chain[0].endStep && e.floor != 5106 {
+				cursor = task.training.step
+				break
+			}
+			now = now.Add(500 * time.Millisecond)
+			e.stepTokens = StepBurst
+			w.tickPlayerAssistTasks()
+		}
+		if cursor == 0 {
+			t.Fatal("never reached second leg")
+		}
+	})
+	<-w.Leave(id, client)
+	w.Flush(5 * time.Second)
+	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := &fakeClient{}
+	w.Enter(saved, again)
+	for until := time.Now().Add(5 * time.Second); time.Now().Before(until); {
+		w.Flush(time.Second)
+		w.Do(func() {})
+		if s, ok := find[*proto.AssistTaskStatus](again.take()); ok && s.State == "checkpoint" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	w.Do(func() {
+		e := w.players[id]
+		cp := e.assistOffer
+		if cp == nil || cp.Step != cursor+1 || !slices.Equal(cp.Assist.Parts, parts) {
+			t.Fatal("missing stored chain")
+		}
+		hash, floor, gold := cp.Assist.RouteHash, e.floor, e.char.Gold
+		for _, change := range []func(){
+			func() { cp.Assist.RouteHash = "changed" },
+			func() { e.floor = 5106 },
+			func() { cp.Assist.TrainingStep = -1 },
+			func() { slices.Reverse(cp.Assist.Parts) },
+		} {
+			change()
+			w.resumeAssistCheckpoint(e)
+			if e.assistTask != nil || e.assistOffer != cp || e.char.Gold != gold {
+				t.Fatal("invalid plan started, spent gold or lost checkpoint")
+			}
+			cp.Assist.RouteHash, e.floor, cp.Assist.TrainingStep, cp.Assist.Parts = hash, floor, cursor, slices.Clone(parts)
+		}
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
+	w.Do(func() {
+		e := w.players[id]
+		task := e.assistTask
+		if task == nil || task.resumed == nil || !task.training.strictOrder || len(task.training.chain) != 2 || task.training.step != cursor || e.assistOffer != nil {
+			t.Fatalf("did not restore cursor %d: %+v", cursor, again.take())
+		}
+		e.noenemy = 1 << 30
+		now, clock := w.now(), w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		for range 3000 {
+			if e.assistTask != task || task.state != "running" {
+				break
+			}
+			now = now.Add(500 * time.Millisecond)
+			e.stepTokens = StepBurst
+			w.tickPlayerAssistTasks()
+		}
+		if e.floor != 6000 || task.state != "done" || e.assistTask != nil {
+			t.Fatalf("resume ended on %d step %d of %d: %s %s", e.floor, task.training.step, len(task.training.destination.script.Steps), task.state, task.detail)
+		}
+		t.Logf("resumed at cursor %d, finished %d steps on floor %d", cursor, task.training.step, e.floor)
+
+	})
+}
