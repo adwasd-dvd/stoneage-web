@@ -290,7 +290,7 @@ func (w *World) persistAITrade(player, actor *tradeSide, playerInv, actorInv *in
 	}
 	receipt := ""
 	if offer := t.aiPet; offer != nil {
-		useful = fmt.Sprintf(" · 出售试养宠物「%s」Lv.%d", offer.pet.displayName(), offer.pet.Level)
+		useful = fmt.Sprintf(" · 出售闲置宠物「%s」Lv.%d", offer.pet.displayName(), offer.pet.Level)
 		if state.TradeMerit != nil && w.aiActors.adaptiveTraining {
 			receipt = fmt.Sprintf("pet:%d/%v", offer.pet.TempNo, offer.pet.Born)
 			tradePoints = state.TradeMerit.settled(receipt, true, w.now())
