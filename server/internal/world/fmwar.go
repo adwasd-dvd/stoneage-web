@@ -14,7 +14,7 @@ import (
 //
 //	对战场   1..4 是四个庄园（踢馆登记人 manorsman.arg 的 manorid、家族对战向导的 ID），11..15 是家族 PK 场（场地预约人的 id）。
 //	         向导的 WARP1 / WARP2 是主队 / 客队的进场点（它的楼层就是对战场），服务员的 WARP 是离场点。
-//	踢馆     踢馆登记人（庄园村的族长家旁）：没有庄园的正式家族的族长，对有主人的庄园下战书，选明天 20 / 21 / 22 点开打
+//	踢馆     踢馆登记人（庄园村的族长家旁）：没有庄园的正式家族的族长，对有主人的庄园下战书，选明天 20 / 21 / 22 点进场
 //	         （原版 50V50，挑战期每天 20:00~24:00、挑战资格按气势排名；这里先到先得），准备时间 15 分钟。
 //	         打完不论胜负 5 天休战（原版一天休战 + 四天准备）。
 //	预约     场地预约人（家族 PK 场，楼层 141）：族长预约之后几个整点的一场，挑对手家族与规则（生存战 / 打飞战），
@@ -78,6 +78,15 @@ type fmWar struct {
 	DoneAt         int64  `json:"done"`
 	Until          int64  `json:"until"` // 休战到（庄园战）
 	last           int    // 上次报过倒数的分钟
+}
+
+// Count a partial minute once, including the final second before entry closes.
+func (x *fmWar) minutesToFight(now time.Time) int {
+	seconds := x.At + int64(x.Prepare)*60 - now.Unix()
+	if seconds <= 0 {
+		return 0
+	}
+	return int((seconds + 59) / 60)
 }
 
 func (x *fmWar) sides() (int, int) { return x.Host, x.Guest }
@@ -337,8 +346,8 @@ func (w *World) tickWars() {
 				w.saveWars()
 			}
 		case warPrepare:
-			left := int(time.Unix(x.At, 0).Add(time.Duration(x.Prepare) * time.Minute).Sub(now).Minutes())
-			if now.Unix() >= x.At+int64(x.Prepare)*60 {
+			left := x.minutesToFight(now)
+			if left == 0 {
 				x.Flag, x.last = warFighting, -1
 				if place != nil {
 					x.Count0[0], x.Count0[1] = w.warCount(x, place)
@@ -352,7 +361,7 @@ func (w *World) tickWars() {
 				w.saveWars()
 			} else if left != x.last && place != nil {
 				x.last = left
-				w.warTalkFloor(x, place, fmt.Sprintf("距离对战时间还剩下：%4d分钟", left+1))
+				w.warTalkFloor(x, place, fmt.Sprintf("距离对战时间还剩下：%4d分钟", left))
 			}
 		case warFighting:
 			if place == nil {
@@ -539,10 +548,17 @@ func (w *World) manorSmanTalk(p, n *entity) {
 	case warNone:
 		w.sendWindow(p, n, "message", BtnYes|BtnNo, manorAskSeq,
 			"庄园所有权争夺战的挑战资格\n\n一、没有庄园的家族\n二、家族已经正式成立\n三、由族长对有主人的庄园下战书\n四、先到先得，一个庄园一次只受理一场\n\n按 OK 确认你的资格，按 NO 离开")
-	case warScheduled, warPrepare:
-		w.sendWindow(p, n, "message", BtnOK, 0, fmt.Sprintf("庄园所有权争夺战\n%s\n\n预定将在%s後开始。", x.names(), untilText(time.Unix(x.At, 0).Sub(now))))
-	case warFighting:
-		w.sendWindow(p, n, "message", BtnOK, 0, fmt.Sprintf("庄园所有权争夺战\n%s\n\n开～打～罗～\n还没进场的人赶快进场吧。", x.names()))
+	case warScheduled, warPrepare, warFighting:
+		detail := "已经开战，不能再进场了。"
+		switch {
+		case !w.handlesWar(id):
+			detail = w.warLineHint(id)
+		case x.Flag == warScheduled && now.Unix() < x.At:
+			detail = fmt.Sprintf("预定于%s进场。", time.Unix(x.At, 0).In(now.Location()).Format("1月2日 15:04"))
+		case x.Flag != warFighting && x.minutesToFight(now) > 0:
+			detail = fmt.Sprintf("请准备入场，距离开战还有%d分钟。", x.minutesToFight(now))
+		}
+		w.sendWindow(p, n, "message", BtnOK, 0, fmt.Sprintf("庄园所有权争夺战\n%s\n\n%s", x.names(), detail))
 	case warDone:
 		w.sendWindow(p, n, "message", BtnOK, 0, fmt.Sprintf("现在非挑战时期，要挑战的话\n请%s後再来申请。", untilText(time.Unix(x.Until, 0).Sub(now))))
 	}
@@ -643,7 +659,7 @@ func (w *World) manorSmanReply(p, n *entity, win *npcWindow, button int, sel str
 		w.saveWars()
 		w.shoutAll(fmt.Sprintf("%s 家族获得挑战庄园资格", fm.Name), colorYellow)
 		w.sendWindow(p, n, "message", BtnOK, 0, "庄园挑战已经设定完成，请好好准备。")
-		w.sayFamily(owner.ID, fmt.Sprintf("%s 家族向我们的%s下了战书：%s 开打！", fm.Name, manorTable[id-1].name, at.Format("1月2日 15:04")), colorRed)
+		w.sayFamily(owner.ID, fmt.Sprintf("%s 家族向我们的%s下了战书：%s 进场，%d 分钟后开战！", fm.Name, manorTable[id-1].name, at.Format("1月2日 15:04"), x.Prepare), colorRed)
 	}
 }
 
@@ -860,11 +876,15 @@ func (w *World) schedulemanReply(p, n *entity, win *npcWindow, button int, sel s
 		x.ChallengeUntil = 0
 		w.saveWars()
 		w.sendWindow(p, n, "message", BtnOK, 0, "你的家族已经接受挑战。")
-		w.sayFamily(x.Host, fmt.Sprintf("%s 家族接受了挑战：%s 在家族ＰＫ场 %d 号开打！", fm.Name, time.Unix(x.At, 0).Format("15:04"), id), colorYellow)
+		w.sayFamily(x.Host, fmt.Sprintf("%s 家族接受了挑战：%s 到家族ＰＫ场 %d 号进场！", fm.Name, time.Unix(x.At, 0).Format("15:04"), id), colorYellow)
 	}
 }
 
 // ---------------- 家族对战向导（FMWarpMan：进场） ----------------
+
+func (x *fmWar) sideFull(familyID, hostCount, guestCount int) bool {
+	return (familyID == x.Host && hostCount >= warMaxPlayers) || (familyID == x.Guest && guestCount >= warMaxPlayers)
+}
 
 func (w *World) fmWarpManTalk(p, n *entity) {
 	if max(abs(n.x-p.x), abs(n.y-p.y)) > 2 || !faceToFace(n, p, 2) {
@@ -889,6 +909,8 @@ func (w *World) fmWarpManTalk(p, n *entity) {
 		w.sendWindow(p, n, "message", BtnOK, 0, msg("TalkMsg"))
 	case !w.handlesWar(x.ID) && x.Flag >= warScheduled && x.Flag <= warFighting:
 		w.sendWindow(p, n, "message", BtnOK, 0, w.warLineHint(x.ID))
+	case (x.Flag == warPrepare || x.Flag == warScheduled) && x.minutesToFight(now) == 0:
+		w.sendWindow(p, n, "message", BtnOK, 0, "进场时间已过，不能再进场了。")
 	case x.Flag == warScheduled:
 		if mine {
 			w.sendWindow(p, n, "message", BtnOK, 0, msg("NextMsg", a+b, now.Hour(), now.Minute()))
@@ -901,6 +923,8 @@ func (w *World) fmWarpManTalk(p, n *entity) {
 			w.sendWindow(p, n, "message", BtnOK, 0, msg("AskMsg", x.GuestName, x.HostName))
 		case p.party != nil:
 			w.sendWindow(p, n, "message", BtnOK, 0, msg("PartyMsg"))
+		case x.sideFull(p.fm.Index, a, b):
+			w.fmMessage(p, "家族进场人数已经到达设定上限了！")
 		default:
 			w.sendWindow(p, n, "message", BtnYes|BtnNo, fmWarpEnterSeq, msg("FreeMsg", x.GuestName, x.HostName, now.Hour(), now.Minute()))
 			p.window.invite = &warInvite{w.fam.list[p.fm.Index], x, x.At}
@@ -923,7 +947,11 @@ func (w *World) fmWarpManReply(p, n *entity, win *npcWindow, button int) {
 	defer w.famLock()()
 	x := w.warOf(npcArgNum(n.npc.Arg, "ID"))
 	place := w.warPlaces()[x.ID]
-	if place == nil || x.Flag != warPrepare || !w.validWarInvite(p, win.invite) || win.invite.war.ID != x.ID {
+	if place == nil {
+		return
+	}
+	if x.Flag != warPrepare || !w.validWarInvite(p, win.invite) || win.invite.war.ID != x.ID {
+		w.fmMessage(p, "进场邀请已失效，请重新向向导查询。")
 		return
 	}
 	side := -1
@@ -937,12 +965,20 @@ func (w *World) fmWarpManReply(p, n *entity, win *npcWindow, button int) {
 		return
 	}
 	a, b := w.warCount(x, place)
-	if (side == 0 && a >= warMaxPlayers) || (side == 1 && b >= warMaxPlayers) {
-		w.sysMsg(p, "场内人数已满。", colorYellow)
+	if x.sideFull(p.fm.Index, a, b) {
+		w.fmMessage(p, "家族进场人数已经到达设定上限了！")
 		return
 	}
 	pt := place.enter[side]
+	left := x.minutesToFight(w.now())
+	if left == 0 {
+		w.fmMessage(p, "进场时间已过，不能再进场了。")
+		return
+	}
 	w.warpTo(p, pt[0], pt[1], pt[2])
+	if p.floor == pt[0] && p.x == pt[1] && p.y == pt[2] {
+		w.fmMessage(p, fmt.Sprintf("请等候双方准备完毕后再开战！\n战斗时请不要随意登出或离开。\n请等待裁判宣布结果后再离场。\n\n距离对战时间还剩下：%4d分钟", left))
+	}
 }
 
 // ---------------- 家族对战服务员（FMPKMan：场内） ----------------
@@ -1096,7 +1132,7 @@ func (w *World) validWarInvite(e *entity, invite *warInvite) bool {
 	fm, _, m := w.fmOf(e)
 	x := w.fam.wars[invite.war.ID]
 	// Replies can run after preparation ends but before tickWars updates Flag.
-	if x == nil || w.now().Unix() >= x.At+int64(x.Prepare)*60 {
+	if x == nil || x.minutesToFight(w.now()) == 0 {
 		return false
 	}
 	return fm != nil && fm == invite.family && m.formal() && x == invite.war && x.At == invite.at && (x.Host == fm.ID || x.Guest == fm.ID) && x.Flag >= warScheduled && x.Flag <= warPrepare && w.handlesWar(x.ID)

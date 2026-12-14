@@ -392,7 +392,7 @@ func (w *World) manorCalendar() string {
 		at := time.Unix(x.At, 0).In(loc)
 		fight := at.Add(time.Duration(x.Prepare) * time.Minute)
 		fmt.Fprintf(&b, "\n%s　%s　%s", mt.name, state, line)
-		fmt.Fprintf(&b, "\n  进场 %s　开战 %s", at.Format("01月02日 15:04"), fight.Format("01月02日 15:04"))
+		fmt.Fprintf(&b, "\n  进场 %s　开战 %s　%d对%d", at.Format("01月02日 15:04"), fight.Format("01月02日 15:04"), warMaxPlayers, warMaxPlayers)
 		fmt.Fprintf(&b, "\n  攻方 %s　守方 %s", label(x.GuestName, 20), label(x.HostName, 20))
 	}
 	return b.String()

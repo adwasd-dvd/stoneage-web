@@ -536,7 +536,7 @@ func TestManorCalendar(t *testing.T) {
 		x.Flag, x.HostName = warScheduled, "禁止混入"
 	})
 	text := read()
-	for _, want := range []string{"萨姆吉尔庄园　已预约　本线 甲线", "玛丽娜丝庄园　准备中", "加加庄园　族战中　异线 乙线", "卡鲁它那庄园", "进场 12月31日 23:55　开战 01月01日 00:10", "攻方 乙乙乙乙乙乙乙乙　守方 甲甲甲甲甲甲甲甲"} {
+	for _, want := range []string{"萨姆吉尔庄园　已预约　本线 甲线", "玛丽娜丝庄园　准备中", "加加庄园　族战中　异线 乙线", "卡鲁它那庄园", "50对50", "进场 12月31日 23:55　开战 01月01日 00:10", "攻方 乙乙乙乙乙乙乙乙　守方 甲甲甲甲甲甲甲甲"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %q in %s", want, text)
 		}
@@ -548,4 +548,102 @@ func TestManorCalendar(t *testing.T) {
 	if text = read(); strings.Count(text, "无挑战排程") != 2 || strings.Contains(text, "异线") {
 		t.Fatal(text)
 	}
+}
+
+func TestManorEntry(t *testing.T) {
+	w, db, g := setup(t)
+	a, ca := foundFamily(t, w, db, g, "甲族", "甲族长")
+	b, cb := foundFamily(t, w, db, g, "乙族", "乙族长")
+	guide := findNPC(t, w, "FMWarpMan", "wpm_1040_47_23")
+	desk := findNPC(t, w, "ManorSman", "manorid:1")
+	start := time.Date(2026, 12, 31, 23, 55, 0, 0, time.Local)
+	clock := func(at time.Time) { w.Do(func() { w.now = func() time.Time { return at } }) }
+	clock(start)
+	var place *warPlace
+	w.Do(func() {
+		defer w.famLock()()
+		place = w.warPlaces()[1]
+		w.claimManor(w.fam.list[1], 0)
+		*w.warOf(1) = fmWar{ID: 1, Manor: 0, Host: 1, Guest: 2, HostName: "甲族", GuestName: "乙族", At: start.Unix(), Prepare: 15, Flag: warPrepare, last: -1}
+		w.fam.warHome[1] = w
+	})
+	talk := func(id int, cl *fakeClient, n *entity) { moveBeside(w, cl, id, n); w.Talk(id, n.id) }
+	ask := func(id int, cl *fakeClient) {
+		t.Helper()
+		talk(id, cl, guide)
+		if win := transWin(t, cl, "进场吗"); win.Seq != fmWarpEnterSeq {
+			t.Fatal(win)
+		}
+	}
+	// Place the other participants out of view. Only the two leaders talk to the guide.
+	fill := func(count int) {
+		w.Do(func() {
+			for i := 1; i <= 50; i++ {
+				key := -100000 - i
+				if i > count {
+					delete(w.floors[place.floor], key)
+					continue
+				}
+				w.floors[place.floor][key] = &entity{id: key, kind: "player", floor: place.floor, x: -1000, y: -1000, client: &fakeClient{}, fm: famView{Index: 1}}
+			}
+		})
+	}
+	enter := func(id int, cl *fakeClient, want string) {
+		t.Helper()
+		w.NpcWindowReply(id, guide.id, fmWarpEnterSeq, BtnYes, "")
+		seen := false
+		for _, m := range cl.take() {
+			switch v := m.(type) {
+			case *proto.EnterFloor:
+				seen = v.Floor == place.floor
+			case *proto.NpcWindow:
+				if !seen || v.Buttons != BtnOK || !strings.Contains(v.Text, want) {
+					t.Fatalf("bad arrival %+v", v)
+				}
+				w.NpcWindowReply(id, 0, v.Seq, BtnOK, "")
+				return
+			}
+		}
+		t.Fatal("missing entry message")
+	}
+	talk(b, cb, desk)
+	transWin(t, cb, "15分钟")
+	fill(49)
+	ask(a, ca)
+	fill(50)
+	w.NpcWindowReply(a, guide.id, fmWarpEnterSeq, BtnYes, "")
+	transWin(t, ca, "上限")
+	talk(a, ca, guide)
+	transWin(t, ca, "上限")
+	ask(b, cb)
+	enter(b, cb, "  15分钟")
+	clock(start.Add(time.Minute))
+	w.Do(w.tickWars)
+	if !strings.Contains(fmtMsgs(cb.take()), "  14分钟") {
+		t.Error("wrong exact minute")
+	}
+	fill(49)
+	clock(start.Add(15*time.Minute - time.Nanosecond))
+	ask(a, ca)
+	enter(a, ca, "   1分钟")
+	w.Do(func() {
+		if h, v := w.warCount(w.warOf(1), place); h != 50 || v != 1 {
+			t.Errorf("unexpected count %d %d", h, v)
+		}
+	})
+	fill(0)
+	ask(a, ca)
+	clock(start.Add(15 * time.Minute))
+	w.NpcWindowReply(a, guide.id, fmWarpEnterSeq, BtnYes, "")
+	transWin(t, ca, "失效")
+	w.Do(func() {
+		if w.players[a].floor != guide.floor {
+			t.Error("late entry")
+		}
+	})
+	talk(a, ca, guide)
+	transWin(t, ca, "不能再进场")
+	w.Do(w.tickWars)
+	talk(a, ca, desk)
+	transWin(t, ca, "不能再进场")
 }
