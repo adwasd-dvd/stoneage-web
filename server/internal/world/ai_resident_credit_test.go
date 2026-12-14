@@ -647,7 +647,7 @@ func testResidentFreightSettlement(t *testing.T, scenario string) {
 			t.Fatal("expected the resident to escape with the recruit before its guard")
 		}
 		checkTreatedRecruitAttack(t, next, e, recruitSlot, pet, now)
-		next.saveAIActor(e)
+		// Rely on the battle settlement save without forcing another snapshot.
 		if !next.Flush(8 * time.Second) {
 			t.Fatal("post-battle save did not flush")
 		}
