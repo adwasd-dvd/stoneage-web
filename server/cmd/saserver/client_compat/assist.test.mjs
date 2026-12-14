@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 const modules = process.env.STONEAGE_ASSIST_MODULES;
-const { FieldAssist, storedRecoveryPolicy, restoreRecoveryPolicy, recoveryChoices, taskChoices, catalogListed, filterScriptCatalog, fillPrompt, itemDisplayName, itemActionKind, nextPetStatus, petCycle, standbyHint, petStatus, petTransition, parseRoute, quickBattleAction, routeFingerprint, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
+const { FieldAssist, storedRecoveryPolicy, restoreRecoveryPolicy, recoveryChoices, matchesSupply, taskChoices, catalogListed, filterScriptCatalog, fillPrompt, itemDisplayName, itemActionKind, nextPetStatus, petCycle, standbyHint, petStatus, petTransition, parseRoute, quickBattleAction, routeFingerprint, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
 const { smartChoose } = await import(pathToFileURL(join(modules, "aismart.js")));
 
 test("quick battle uses the resolved target and HP, including a guard and a heal", () => {
@@ -2017,4 +2017,24 @@ test("rollback never converts a restricted recovery policy to unlimited use", ()
   assert.deepEqual(restoreRecoveryPolicy(saved), p);
   const off = { ...p, medicine: false, spirits: false };
   assert.deepEqual(restoreRecoveryPolicy(storedRecoveryPolicy(off)), off);
+});
+
+test("supply filtering combines text and exact resident selectors without broadening them", () => {
+  const items = [
+    { id: 1500, name: "回复药", memo: "大", fieldHPKey: "a" },
+    { id: 1501, name: "回复药", memo: "小", fieldHPKey: "b" },
+    { id: 1500, name: "回复药", memo: "大瓶", fieldHPKey: "c" },
+  ];
+  const choices = recoveryChoices(items, "fieldHPKey");
+  const keys = q => choices.filter(c => matchesSupply(c, q)).map(c => c.key);
+  assert.deepEqual(keys("大 回复药"), ["a", "c"]);
+  assert.deepEqual(keys("回复药#大"), ["a"]);
+  assert.deepEqual(keys("1501@回复药 | 回复药#大"), ["a", "b"]);
+  assert.deepEqual(keys("1500@回复药#小|"), []);
+  assert.deepEqual(keys("#1501"), ["b"]);
+  assert.deepEqual(keys("  "), ["a", "b", "c"]);
+  const [spirit] = recoveryChoices([{ id: 7, name: "项链", magic: "治愈", magicMemo: "恢复 HP", magicMp: 3, fieldSpiritKey: "s" }], "fieldSpiritKey");
+  assert(matchesSupply(spirit, "hp 项链"));
+  assert(matchesSupply(spirit, "7@治愈#恢复 HP"));
+  assert(!matchesSupply(spirit, "7@项链"));
 });

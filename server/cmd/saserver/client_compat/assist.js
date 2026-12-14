@@ -17,9 +17,28 @@ export function recoveryChoices(items, key) {
     const label = key === "fieldSpiritKey"
       ? [item.magic, item.name, `耗气 ${item.magicMp ?? 0}`, item.magicMemo]
       : [item.name, item.memo];
-    choices.set(id, { key: id, label: label.filter(Boolean).join(" · ") + ` (#${item.id})` });
+    const spirit = key === "fieldSpiritKey";
+    choices.set(id, { key: id, itemID: item.id, name: spirit ? item.magic : item.name,
+      memo: (spirit ? item.magicMemo : item.memo) ?? "", label: label.filter(Boolean).join(" · ") + ` (#${item.id})` });
   }
   return [...choices.values()];
+}
+
+// A search narrows the list only. Exact selectors use the same name and
+// description fields as bindRecoveryChoices, including the magic on gear.
+export function matchesSupply(choice, query) {
+  if (!query.trim()) return true;
+  return query.split("|").some(part => {
+    const text = part.trim();
+    if (!text) return false;
+    const exact = /^(?:(\d+)@)?([^@#]+)(?:#(.*))?$/u.exec(text);
+    if (exact && (exact[1] || exact[3] !== undefined)) {
+      return (!exact[1] || Number(exact[1]) === choice.itemID) &&
+        exact[2] === choice.name && (exact[3] === undefined || exact[3] === choice.memo);
+    }
+    const label = choice.label.toLowerCase();
+    return text.toLowerCase().split(/\s+/u).every(word => label.includes(word));
+  });
 }
 
 // Older clients read this same record. Leave restricted channels off
@@ -1036,7 +1055,7 @@ export class FieldAssist {
   mountRecoveryChoices(page) {
     page.classList.add("sa-assist-supplies");
     const search = this.supplySearch = element("input", "", page, {
-      type: "search", "aria-label": "搜索补给", placeholder: "搜索名称、说明或装备名",
+      type: "search", "aria-label": "搜索补给", placeholder: "搜名称、说明或装备名，如 回复药 大",
     });
     search.oninput = () => this.refreshRecoveryChoices();
     this.supplyFields = new Map();
@@ -1053,14 +1072,14 @@ export class FieldAssist {
       };
     }
     this.supplyStatus = element("small", "", page);
-    element("small", "仅用于战外自动恢复。搜索不会更改选择。指定的补给用完后，同类不替换；精灵无法施放时仍可按设置用药。", page);
+    element("small", "空格同时匹配，| 表示任选，名称#备注精确查找。搜索不会更改选择。仅用于战外自动恢复。指定的补给用完后，同类不替换；精灵无法施放时仍可按设置用药。", page);
   }
 
   refreshRecoveryChoices() {
     if (!this.supplyFields) return;
     const p = this.policy;
     const items = this.host.details?.()?.inventory?.items ?? [];
-    const query = this.supplySearch.value.trim().toLowerCase();
+    const query = this.supplySearch.value.trim();
     const signature = JSON.stringify([query, items, p.recovery, p.medicine, p.spirits,
       recoveryKinds.map(([key]) => [p[key], p[key + "Label"]])]);
     if (signature === this.supplySignature) return;
@@ -1076,7 +1095,7 @@ export class FieldAssist {
       }
       let matches = 0;
       for (const choice of choices) {
-        const match = choice.label.toLowerCase().includes(query);
+        const match = matchesSupply(choice, query);
         if (match) matches++;
         if (match || choice.key === current) element("option", choice.label, select, { value: choice.key });
       }
