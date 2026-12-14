@@ -39,11 +39,12 @@ func TestScript2EquipmentPause(t *testing.T) {
 }
 
 func TestScript2EquipmentPauseResumeWalk(t *testing.T) {
-	t.Run("same session", func(t *testing.T) { checkEquipmentResume(t, false) })
-	t.Run("relogin", func(t *testing.T) { checkEquipmentResume(t, true) })
+	t.Run("same session", func(t *testing.T) { checkEquipmentResume(t, -1) })
+	t.Run("relogin", func(t *testing.T) { checkEquipmentResume(t, data.SlotDeco1) })
+	t.Run("equip after relogin", func(t *testing.T) { checkEquipmentResume(t, data.EquipSlots) })
 }
 
-func checkEquipmentResume(t *testing.T, relogin bool) {
+func checkEquipmentResume(t *testing.T, loginSlot int) {
 	w, client, id, p, now := gapPlayer(t, "equip-resume")
 	to := p.Contract.Produces.At.Anchor
 	tick := func(e *entity) {
@@ -60,6 +61,7 @@ func checkEquipmentResume(t *testing.T, relogin bool) {
 		w.loadScript2AssistRoutes(w.assistPrograms)
 		w.players[id].char.Level = w.game.Items[18546].Level
 		w.players[id].inv[data.EquipSlots] = w.newItem(w.game.Items[18546])
+		w.itemsChanged(w.players[id]) // Persist the bag even when logout precedes ItemUse.
 	})
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: p.ID})
 	var task *playerAssistTask
@@ -80,25 +82,7 @@ func checkEquipmentResume(t *testing.T, relogin bool) {
 	if t.Failed() {
 		return
 	}
-	// Double-clicking the accessory equips it without acknowledging the prompt.
-	w.ItemUse(id, data.EquipSlots, 0)
-	w.Do(func() {
-		e := w.players[id]
-		if e.inv[data.EquipSlots] != nil || e.inv[data.SlotDeco1] != item {
-			t.Error("item use did not equip the original accessory")
-			return
-		}
-		for range 5 {
-			tick(e)
-		}
-		if e.assistTask != task || task.state != "paused" || task.training.step != 1 || (activities.Point{e.x, e.y}) != p.Anchor {
-			t.Error("equipping resumed the walk without confirmation")
-		}
-	})
-	if t.Failed() {
-		return
-	}
-	if relogin {
+	relogin := func() {
 		var account int64
 		w.Do(func() { account = w.players[id].char.AccountID })
 		<-w.Leave(id, client)
@@ -119,12 +103,46 @@ func checkEquipmentResume(t *testing.T, relogin bool) {
 			for range 5 {
 				tick(e)
 			}
-			item = e.inv[data.SlotDeco1]
-			if item == nil || item.ID != 18546 || e.inv[data.EquipSlots] != nil || e.assistTask != nil ||
+			item = e.inv[loginSlot]
+			empty := data.EquipSlots
+			if loginSlot == data.EquipSlots {
+				empty = data.SlotDeco1
+			}
+			if item == nil || item.ID != 18546 || e.inv[empty] != nil || e.assistTask != nil ||
 				e.assistOffer == nil || (activities.Point{e.x, e.y}) != p.Anchor {
-				t.Error("login changed equipment or advanced before confirmation")
+				t.Errorf("login changed slot %d or advanced before confirmation", loginSlot)
 			}
 		})
+	}
+	if loginSlot == data.EquipSlots {
+		relogin()
+	}
+	// Double-clicking the accessory equips it without acknowledging the prompt.
+	w.ItemUse(id, data.EquipSlots, 0)
+	w.Do(func() {
+		e := w.players[id]
+		if e.inv[data.EquipSlots] != nil || e.inv[data.SlotDeco1] != item {
+			t.Error("item use did not equip the original accessory")
+			return
+		}
+		for range 5 {
+			tick(e)
+		}
+		waiting := e.assistTask == task && task.state == "paused" && task.training.step == 1
+		if loginSlot == data.EquipSlots {
+			waiting = e.assistTask == nil && e.assistOffer != nil && e.assistOffer.Program == p.ID && e.assistOffer.Step == 2
+		}
+		if !waiting || (activities.Point{e.x, e.y}) != p.Anchor {
+			t.Error("equipping resumed the walk without confirmation")
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	if loginSlot == data.SlotDeco1 {
+		relogin()
+	}
+	if loginSlot >= 0 {
 		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
 		w.Do(func() {
 			e := w.players[id]
