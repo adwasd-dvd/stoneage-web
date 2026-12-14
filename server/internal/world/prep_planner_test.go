@@ -331,8 +331,9 @@ func checkHeroEntrySupply(t *testing.T, redispatch bool) {
 		now := w.now()
 		w.now = func() time.Time { return now }
 		if !redispatch {
-			// Observe the first scheduling decision without prescribing a
+			// Observe the first controller decision without prescribing a
 			// competing quest or treating a purchase as a resumed entry.
+			previousGoal := p.goal
 			now = now.Add(time.Second)
 			e.stepTokens = 2
 			w.stepAIResident(e)
@@ -348,7 +349,7 @@ func checkHeroEntrySupply(t *testing.T, redispatch bool) {
 			if e.floor == 1000 {
 				wantFeathers = 0
 			}
-			if (active == "" && p.goal == "") || wait != nil || e.char.Gold != 92500 || shells != 1 || feathers() != wantFeathers {
+			if (active == "" && (p.goal == "" || p.goal == previousGoal)) || wait != nil || e.char.Gold != 92500 || shells != 1 || feathers() != wantFeathers {
 				t.Errorf("unexpected change after supply: %+v", p.history)
 			}
 			return
