@@ -290,6 +290,15 @@ func TestResidentBuysInAnotherVillageAndFliesBack(t *testing.T) {
 // #683: dispatch from inside the house, where the flight is one door ahead.
 // After the shared supply run, explicitly retry the same native activity.
 func TestResidentHeroIslandEntryBuysAndUsesFeather(t *testing.T) {
+	checkHeroEntrySupply(t, true)
+}
+
+func TestResidentHeroIslandEntryAfterSupplyFirstDecision(t *testing.T) {
+	checkHeroEntrySupply(t, false)
+}
+
+func checkHeroEntrySupply(t *testing.T, redispatch bool) {
+	t.Helper()
 	w, _, game := setup(t)
 	plan := activityPlanByID(t, "hero-island-entry")
 	w.Do(func() {
@@ -321,6 +330,29 @@ func TestResidentHeroIslandEntryBuysAndUsesFeather(t *testing.T) {
 		}
 		now := w.now()
 		w.now = func() time.Time { return now }
+		if !redispatch {
+			// Observe the first scheduling decision without prescribing a
+			// competing quest or treating a purchase as a resumed entry.
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			w.stepAIResident(e)
+			wait := trainingWaitStatus(e, now)
+			active := ""
+			if run := p.resident.script; run != nil {
+				active = run.entryID
+			}
+			shells := w.exBagEntries(e, 2414)
+			t.Logf("first decision: goal=%q script=%q floor=%d gold=%d feathers=%d shells=%d wait=%+v",
+				p.goal, active, e.floor, e.char.Gold, feathers(), shells, wait)
+			wantFeathers := 1
+			if e.floor == 1000 {
+				wantFeathers = 0
+			}
+			if (active == "" && p.goal == "") || wait != nil || e.char.Gold != 92500 || shells != 1 || feathers() != wantFeathers {
+				t.Errorf("unexpected change after supply: %+v", p.history)
+			}
+			return
+		}
 		if !start() {
 			t.Errorf("entry rejected after supply at %d: %+v", e.floor, p.history)
 			return
