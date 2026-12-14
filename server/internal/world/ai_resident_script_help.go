@@ -44,15 +44,30 @@ func (w *World) interpreterPlan(e *entity, run *residentScriptRun) (assistHelpPl
 
 func (w *World) askInterpreterHelp(e *entity, run *residentScriptRun) bool {
 	r := e.aiActor.resident
-	if run.helpUsed || !w.residentLedgerPlannerEnabled() || r.workLedger == nil || r.workLedger.fromPreviousLife(e) ||
-		w.now().Before(r.nextScriptHelp) || !w.now().Before(run.expires) {
+	skips := &w.aiActors.scriptHelp.Skips
+	switch {
+	case run.helpUsed:
+		skips.Used++
+		return false
+	case !w.residentLedgerPlannerEnabled():
+		skips.Disabled++
+		return false
+	case r.workLedger == nil || r.workLedger.fromPreviousLife(e):
+		skips.Ledger++
+		return false
+	case w.now().Before(r.nextScriptHelp):
+		skips.Cooldown++
+		return false
+	case !w.now().Before(run.expires):
+		skips.Expired++
 		return false
 	}
 	plan, ok := w.interpreterPlan(e, run)
 	if !ok {
+		skips.Unsupported++
 		return false
 	}
-	q := &assistHelpRequest{plan: plan}
+	q := &assistHelpRequest{plan: plan, skips: skips}
 	if !w.requestScriptHelp(e, q, func(choice string, timeout bool) {
 		if w.players[e.id] != e || r.script != run || run.help != q || q.choice != "" {
 			return

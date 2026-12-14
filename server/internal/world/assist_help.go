@@ -64,12 +64,30 @@ type ScriptHelpStats struct {
 	Handback  uint64 `json:"handback"`
 }
 
+// Interpreter skips are not requests, model failures or rescued steps.
+// Only bounded aggregate counters are exported; never include script text.
+type interpreterSkips struct {
+	Used         uint64 `json:"already_asked"`
+	Disabled     uint64 `json:"disabled"`
+	Ledger       uint64 `json:"ledger"`
+	Cooldown     uint64 `json:"cooldown"`
+	Expired      uint64 `json:"expired"`
+	Unsupported  uint64 `json:"unsupported"`
+	Provider     uint64 `json:"provider"`
+	Planning     uint64 `json:"planning"`
+	Busy         uint64 `json:"busy"`
+	SharedBudget uint64 `json:"shared_budget"`
+	ActorBudget  uint64 `json:"actor_budget"`
+}
+
 type ScriptHelpStatus struct {
-	Player   ScriptHelpStats `json:"player"`
-	Resident ScriptHelpStats `json:"resident"`
+	Skips    interpreterSkips `json:"interpreter_skips,omitzero"`
+	Player   ScriptHelpStats  `json:"player"`
+	Resident ScriptHelpStats  `json:"resident"`
 }
 
 type assistHelpRequest struct {
+	skips     *interpreterSkips
 	route     activities.Route
 	goal      aiWaypoint
 	from      assistRoutePoint
@@ -245,18 +263,37 @@ func (w *World) askAssistHelp(e *entity, task *playerAssistTask) bool {
 // cooldown and counters. Apply replies only on the world loop.
 func (w *World) requestScriptHelp(e *entity, q *assistHelpRequest, settle func(string, bool)) bool {
 	if w.aiActors == nil || w.aiActors.brain == nil || w.aiContext == nil || w.aiContext.Err() != nil {
+		if q.skips != nil {
+			q.skips.Provider++
+		}
 		return false
 	}
 	brain, actor, now := w.aiActors.brain, e.aiActor, w.now()
 	if actor != nil && actor.planning {
+		if q.skips != nil {
+			q.skips.Planning++
+		}
 		return false
 	}
 	select {
 	case brain.decisions <- struct{}{}:
 	default:
+		if q.skips != nil {
+			q.skips.Busy++
+		}
 		return false
 	}
-	if _, full := brain.modelBudgetFull(now, aiModelPoolShared); full || actor != nil && !actor.takeModelCall(now) {
+	if _, full := brain.modelBudgetFull(now, aiModelPoolShared); full {
+		if q.skips != nil {
+			q.skips.SharedBudget++
+		}
+		<-brain.decisions
+		return false
+	}
+	if actor != nil && !actor.takeModelCall(now) {
+		if q.skips != nil {
+			q.skips.ActorBudget++
+		}
 		<-brain.decisions
 		return false
 	}
