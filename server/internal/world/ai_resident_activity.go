@@ -478,6 +478,15 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		}
 	}
 	step, ok := plan.Next(state)
+	if ok && plan.ID == "compass-guardians" && step.Blocked == "" && step.Target.Action == "gate" {
+		// The native password gate removes all copies of each required gem.
+		for _, item := range plan.Reward.SpendItems {
+			if w.countItem(e, item) != 1 {
+				step.Blocked = "石像会收走全部同类勾玉，请每种只携带一枚再继续"
+				break
+			}
+		}
+	}
 	if ok && plan.ID == "lumberjack-office" && step.Blocked == "" {
 		// Both DelItem operations remove every copy, including equipped items.
 		item := 20214
