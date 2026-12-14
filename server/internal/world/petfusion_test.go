@@ -89,11 +89,11 @@ func enablePetFusion(t *testing.T, w *World) (advance func(time.Duration)) {
 	return func(d time.Duration) { w.Do(func() { clock = clock.Add(d) }) }
 }
 
-// 融合的 NPC（三个村的助手与博士弟子）和加加村的猎人、法师都写了 feature=petFusion：设定关着时看不到也不能说话。
+// 三个村的融合助手与博士弟子受 feature=petFusion 控制。
 func TestPetFusionNPCsFollowTheFlag(t *testing.T) {
 	w, db, _ := setup(t)
 	repoFeatureNPCs(t, w)
-	var fusion, explain, bone []*entity
+	var fusion, explain []*entity
 	w.Do(func() {
 		for _, n := range w.featureNPCs {
 			switch {
@@ -101,16 +101,14 @@ func TestPetFusionNPCsFollowTheFlag(t *testing.T) {
 				fusion = append(fusion, n)
 			case strings.Contains(n.npc.Arg, "博士"):
 				explain = append(explain, n)
-			case n.floor == 3000:
-				bone = append(bone, n)
 			}
 			if !n.hidden() {
 				t.Errorf("%s (%d) should be hidden while petFusion is off", n.name, n.floor)
 			}
 		}
 	})
-	if len(fusion) != 3 || len(explain) != 3 || len(bone) != 2 {
-		t.Fatalf("fusion %d, explainers %d, bone NPCs %d; want 3, 3, 2", len(fusion), len(explain), len(bone))
+	if len(w.featureNPCs) != 6 || len(fusion) != 3 || len(explain) != 3 {
+		t.Fatalf("feature NPCs %d, fusion %d, explainers %d; want 6, 3, 3", len(w.featureNPCs), len(fusion), len(explain))
 	}
 	floors := map[int]bool{}
 	for _, n := range fusion {
@@ -141,54 +139,20 @@ func TestPetFusionNPCsFollowTheFlag(t *testing.T) {
 	})
 }
 
-// 加加村：猎人给龙骨（身上没有时），法师把龙骨换成龙骨粉末（tier 4–5 营养剂的材料）。
-func TestPetFusionBoneNPCs(t *testing.T) {
+func TestDragonBoneNPCsWithoutFusion(t *testing.T) {
 	w, db, _ := setup(t)
-	enablePetFusion(t, w)
-	var hunter, mage *entity
-	w.Do(func() {
-		for _, n := range w.featureNPCs {
-			switch {
-			case n.floor == 3000 && strings.Contains(n.npc.Args[0], "bone1.arg"):
-				hunter = n
-			case n.floor == 3000 && strings.Contains(n.npc.Args[0], "bone.arg"):
-				mage = n
-			}
-		}
-	})
-	if hunter == nil || mage == nil {
-		t.Fatal("missing 加加村 bone NPCs")
-	}
+	hunter := npcAt(t, w, 3000, 82, 57, "猎人")
 	c, cl := besideNPC(t, w, db, "bonehunter", hunter)
 	id := int(c.ID)
-	exChar(w, id, func(e *entity) { e.char.Level = 10 })
-	win, _ := exTalk(w, cl, id, hunter)
-	if win == nil || !strings.Contains(win.Text, "骨头") {
-		t.Fatalf("hunter offer: %+v", win)
+	msgs := talkThrough(w, cl, id, hunter)
+	if offer, ok := find[*proto.NpcWindow](msgs); !ok || offer.Buttons&BtnYes == 0 {
+		t.Fatal("hunter should offer 龙骨 while pet fusion is off")
 	}
-	for win != nil && exCount(w, id, 1622) == 0 {
-		button := BtnYes
-		if win.Buttons&BtnYes == 0 {
-			button = BtnOK
-		}
-		win, _ = exReply(w, cl, id, hunter, win, button)
-	}
-	if exCount(w, id, 1622) != 1 {
-		t.Fatal("hunter should give 龙骨 1622")
-	}
-	w.Do(func() { w.placeOnFloor(w.players[id], mage.floor, mage.x+1, mage.y, 2) })
-	cl.take()
-	win, _ = exTalk(w, cl, id, mage)
-	for win != nil && exCount(w, id, 1586) == 0 {
-		button := BtnYes
-		if win.Buttons&BtnYes == 0 {
-			button = BtnOK
-		}
-		win, _ = exReply(w, cl, id, mage, win, button)
-	}
-	if exCount(w, id, 1586) != 1 || exCount(w, id, 1622) != 0 {
-		t.Fatalf("mage should swap 龙骨 for 龙骨粉末: %d %d", exCount(w, id, 1586), exCount(w, id, 1622))
-	}
+	wantItems(t, w, id, "hunter", map[int]int{1622: 1})
+	talkThrough(w, cl, id, hunter)
+	wantItems(t, w, id, "hunter with 龙骨", map[int]int{1622: 1})
+	talkThrough(w, cl, id, npcAt(t, w, 3000, 107, 114, "法师"))
+	wantItems(t, w, id, "mage", map[int]int{1622: 0, 1586: 1})
 }
 
 // 完整流程（假时钟）：选主宠与副宠 → 一次换成宠物蛋 → 一小时喂一次、40 次孵化；中间超过 2.5 小时没喂会变差；上线重新计时。
