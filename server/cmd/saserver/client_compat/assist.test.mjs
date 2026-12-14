@@ -1673,15 +1673,18 @@ test("sea pass cancellation keeps movement and sends no order", (t) => {
   const assist = Object.create(FieldAssist.prototype);
   assist.host = { takeMovement() { commands.push("move"); }, controlTask(cmd) { commands.push(cmd); } };
   assist.render = () => {};
-  const route = { id: "assa-1145098d514b", title: "南岛海底关卡通行", goldBudget: 300 };
-  globalThis.confirm = text => { assert.match(text, /单人.*300 石币.*取消将不启动/); return false; };
-  assert.equal(assist.startNative(route), null);
-  assert.deepEqual(commands, []);
-  globalThis.confirm = () => true;
-  assist.startNative(route);
-  assert.equal(commands.length, 2);
-  assert.equal(commands[1].goldLimit, 300);
-  assert.equal(commands[1].confirmGold, true);
+  for (const id of ["assa-1145098d514b", "assa-bb8ccc8a4e6c"]) {
+    commands.length = 0;
+    const route = { id, title: "南岛海底关卡通行", goldBudget: 300 };
+    globalThis.confirm = text => { assert.match(text, /单人.*300 石币.*取消将不启动/); return false; };
+    assert.equal(assist.startNative(route), null);
+    assert.deepEqual(commands, []);
+    globalThis.confirm = () => true;
+    assist.startNative(route);
+    assert.equal(commands.length, 2);
+    assert.equal(commands[1].goldLimit, 300);
+    assert.equal(commands[1].confirmGold, true);
+  }
 });
 
 test("pausing or stopping a route holds its remaining drops", t => {

@@ -537,7 +537,7 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 	if program.Unavailable != "" {
 		return program.Unavailable
 	}
-	if program.ID == seaPassID {
+	if isSeaPass(program.ID) {
 		if !w.residentScriptTripReady(e, program) {
 			return "须单人在南岛海底关卡，留足补给后有 300 石币可用。"
 		}

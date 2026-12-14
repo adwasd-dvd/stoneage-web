@@ -21,12 +21,26 @@ func seaPassFixture() *activities.Script {
 	return p
 }
 
+func jiluPassFixture() *activities.Script {
+	p := &activities.Script{ID: jiluPassID, Category: "任务", Floor: 40, Anchor: activities.Point{11, 17}, Entries: []activities.ScriptEntry{{Floor: 40, Anchor: activities.Point{11, 17}}}}
+	p.Code = [][]string{{"set", "走路步伐", "1"}, {"waitmap", "40", "5", "+1"}}
+	for _, a := range []activities.Point{{11, 17}, {11, 16}, {11, 15}, {11, 14}, {11, 13}, {12, 13}, {13, 13}, {14, 13}, {15, 13}, {15, 12}, {15, 11}, {15, 10}, {15, 9}, {15, 8}, {15, 7}, {15, 6}, {15, 5}, {15, 4}, {14, 4}, {13, 4}, {13, 3}, {13, 2}} {
+		p.Code = append(p.Code, []string{"walkpos", itoa(a[0]), itoa(a[1])})
+	}
+	p.Code = append(p.Code, [][]string{{"ifpos", "13", "2", "+2"}, {"goto", "-3"}, {"w", "13", "2", "北"}, {}, {"waitdlg", "?", "0", "5", "-3"}, {"delay", "100"}, {"button", "确定"}, {"delay", "500"}, {"waitmap", "31301", "15", "-6"}, {"end"}, {}, {"label", ".err."}, {}}...)
+	return p
+}
+
 func TestSeaPassShared(t *testing.T) {
+	t.Run("south", func(t *testing.T) { testSeaPass(t, seaPassFixture, "wpm_40_12_18", 31501, 32, 2) })
+	t.Run("jilu", func(t *testing.T) { testSeaPass(t, jiluPassFixture, "wpm_40_13_1", 31301, 10, 104) })
+}
+func testSeaPass(t *testing.T, fixture func() *activities.Script, gateName string, floor, x, y int) {
 	for _, mode := range []string{"player", "resident", "changed", "reserve", "invalid", "wall", "db"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, id, _, now := gapPlayer(t, "pass")
 			var account int64
-			gate := findNPC(t, w, "WarpMan", "wpm_40_12_18")
+			gate := findNPC(t, w, "WarpMan", gateName)
 			w.Do(func() {
 				e := w.players[id]
 				account = e.char.AccountID
@@ -35,18 +49,23 @@ func TestSeaPassShared(t *testing.T) {
 					_, e, _ = sharedAssistResidentFixture(t, w)
 					w.now = func() time.Time { return *now }
 				}
-				w.placeOnFloor(e, 40, 2, 9, 0)
+				w.placeOnFloor(e, 40, fixture().Anchor[0], fixture().Anchor[1], 0)
 				e.char.Gold = 5000
 				e.char.HP, e.char.MP = w.maxHPMP(e)
-				p := seaPassFixture()
-				w.loadSeaPass(p)
-				d := w.importedAssistRoutes[p.ID]
-				if d.program != p {
-					t.Errorf("not compiled: %x", experienceSourceVersion(p))
+				p := fixture()
+				w.loadImportedAssistRoutes([]*activities.Script{seaPassFixture(), jiluPassFixture()})
+				p = w.importedAssistRoutes[p.ID].program
+				if p == nil || !w.residentSharedAssistProgram(p) {
+					t.Error("missing shared route")
 					return
 				}
-				changed := seaPassFixture()
-				changed.Code[28][1] = "否"
+				d := w.importedAssistRoutes[p.ID]
+				changed := fixture()
+				for _, step := range changed.Code {
+					if len(step) > 1 && step[0] == "button" {
+						step[1] = "否"
+					}
+				}
 				w.loadSeaPass(changed)
 				if w.importedAssistRoutes[p.ID].program != p {
 					t.Error("accepted changed source")
@@ -90,18 +109,18 @@ func TestSeaPassShared(t *testing.T) {
 					game := *w.game
 					game.Floors = maps.Clone(w.game.Floors)
 					w.game = &game
-					original := w.game.Floors[31501]
+					original := w.game.Floors[floor]
 					clone := *original
 					if mode == "invalid" {
-						clone.W = 32
+						clone.W = x
 					} else {
 						clone.Tiles = slices.Clone(original.Tiles)
 						clone.Objs = slices.Clone(original.Objs)
-						i := clone.W*2 + 32
+						i := clone.W*y + x
 						clone.Tiles[i] = 0
 						clone.Objs[i] = 0
 					}
-					w.game.Floors[31501] = &clone
+					w.game.Floors[floor] = &clone
 				}
 				if mode == "changed" {
 					original := gate.npc
@@ -112,10 +131,10 @@ func TestSeaPassShared(t *testing.T) {
 				}
 				other := *gate
 				other.x, other.y = e.x+1, e.y
-				if w.seaPassGate(e, &other) {
+				if w.seaPassGate(e, &other, p.ID) {
 					t.Error("accepted other gate")
 				}
-				if w.seaPassGate(e, gate) {
+				if w.seaPassGate(e, gate, p.ID) {
 					t.Error("gate too far")
 				}
 				gold := e.char.Gold
@@ -124,7 +143,7 @@ func TestSeaPassShared(t *testing.T) {
 					*now = now.Add(time.Second)
 					e.stepTokens = StepBurst
 					w.tickPlayerAssistTasks()
-					if e.floor == 31501 && (task.state != "done" || w.assistTaskCheckpoint(e, task) != nil) {
+					if e.floor == floor && (task.state != "done" || w.assistTaskCheckpoint(e, task) != nil) {
 						t.Error("paid crossing left a resumable checkpoint")
 						return
 					}
@@ -150,13 +169,13 @@ func TestSeaPassShared(t *testing.T) {
 				}
 				if resident {
 					e.char.Gold += 300
-					if w.canPaySeaPass(e) {
+					if w.canPaySeaPass(e, p.ID) {
 						t.Error("repeated fare allowed")
 					}
 					e.char.Gold -= 300
 				}
 				w.npcWindowReply(e.id, gate.id, seqWarpMan, BtnYes, "")
-				if e.floor != 31501 || e.x != 32 || e.y != 2 || gold-e.char.Gold != 300 || task.state != "done" {
+				if e.floor != floor || e.x != x || e.y != y || gold-e.char.Gold != 300 || task.state != "done" {
 					t.Errorf("end %d %d %d cost %d state %s %s", e.floor, e.x, e.y, gold-e.char.Gold, task.state, task.detail)
 				}
 			})
@@ -165,7 +184,7 @@ func TestSeaPassShared(t *testing.T) {
 				w.Do(func() { w.saves <- func() { close(saved) } })
 				<-saved
 				row, err := w.db.GetCharacter(t.Context(), account, int64(id))
-				if err != nil || row.Gold != 4700 || row.Floor != 31501 || row.X != 32 || row.Y != 2 {
+				if err != nil || row.Gold != 4700 || row.Floor != floor || row.X != x || row.Y != y {
 					t.Errorf("paid arrival not saved together: %v", err)
 				}
 			}
