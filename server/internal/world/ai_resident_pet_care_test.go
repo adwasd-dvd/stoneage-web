@@ -1047,3 +1047,44 @@ func TestResidentManualCaptureNamesTargetAndStartsOneTask(t *testing.T) {
 		})
 	}
 }
+
+func TestResidentAbuRecruitCoversMissingBackup(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 10006, 25, 50)
+		e.char.Level, e.char.Charm, e.char.HP = 56, 25, -1
+		e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 40, 62, 75, 95
+		e.pets = &petBag{Battle: -1, Ride: -1}
+		e.inv = &inventory{}
+		foe := enemyFighter(w, game.Battle.Enemies[275], 28, battle.EnemySlot(0))
+		foe.HP = 12
+		w.startBattleWith(e, []*battle.Fighter{foe}, nil, nil)
+		ft := e.fight
+		if ft == nil {
+			t.Error("could not start Abu fight")
+			return
+		}
+		for _, tc := range []struct{ owner, level int }{{56, 28}, {57, 28}, {57, 29}, {58, 29}, {59, 29}, {59, 30}, {60, 30}} {
+			e.char.Level, foe.Level = tc.owner, tc.level
+			target := w.residentBackupCaptureTarget(e, ft.b.F[ft.slot])
+			prospect := petFromFighter(foe, e.char.ID)
+			e.pets.Pets[0] = prospect
+			covered := !w.residentNeedsReplacementPet(e)
+			e.pets.Pets[0] = nil
+			if covered != (tc.level*2 >= tc.owner) || (target == foe.Slot) != covered {
+				t.Errorf("owner %d target level %d: slot %d covers need %v", tc.owner, tc.level, target, covered)
+			}
+			if !w.residentBackupProspectFits(e, prospect, 1) {
+				t.Errorf("level %d strength upgrade should remain eligible at owner level %d", tc.level, tc.owner)
+			}
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic in recruitment check")
+	}
+}
