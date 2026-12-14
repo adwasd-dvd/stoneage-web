@@ -665,7 +665,7 @@ func TestResidentRecordPointSwitchAtExpiry(t *testing.T) {
 		acting, done, s := w.stepResidentRecordPoint(e, fishingVillage, "测试")
 		r := e.aiActor.resident
 		if !acting || !done || s != nil || e.char.Elder != id || !savePointFlag(e, id) ||
-			r.circuit.villageFloor != fishingVillage || r.recordPoint.Village != fishingVillage ||
+			r.circuit == nil || r.circuit.villageFloor != fishingVillage || r.recordPoint.Village != fishingVillage ||
 			!r.recordPoint.MovedAt.Equal(w.now()) || countItem(e, 1612) != 1 {
 			t.Errorf("at expiry: acting=%v done=%v shortfall=%+v record=%+v meat=%d", acting, done, s, r.recordPoint, countItem(e, 1612))
 		}
@@ -678,6 +678,9 @@ func TestResidentRecordPointSwitchAtExpiry(t *testing.T) {
 			t.Errorf("repeat: acting=%v done=%v shortfall=%+v", acting, done, s)
 		}
 	})
+	if n := w.Panics(); n != 0 {
+		t.Fatalf("world recovered %d panics during record point switch", n)
+	}
 }
 
 // wallIn surrounds a resident with standing occupants so that no walk from
