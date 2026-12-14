@@ -22,7 +22,10 @@ func TestResidentMarefiaArrival(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	levels := map[string]int{"s2-32c89d275b5a": 30, "s2-43befbcd4f6b": 75, "s2-fd2538a07c3b": 60, "s2-8dcb8360e7ed": 65}
+	levels := map[string]int{}
+	for id, c := range sceneryCases {
+		levels[id] = c.level
+	}
 	for _, s := range scripts {
 		level, ok := levels[s.ID]
 		if !ok {
@@ -59,6 +62,13 @@ func TestResidentMarefiaArrival(t *testing.T) {
 					if mode != "direct" {
 						if mode == "offer" {
 							e.char.HP, e.char.MP = w.maxHPMP(e)
+							if level == 25 {
+								pet.TempNo = 401
+								if w.residentScriptReady(e, w.aiActors.scripts[s.ID]) {
+									t.Error("second generation should not use the first airport")
+								}
+								pet.TempNo = 718
+							}
 							program, value := w.residentScriptOffer(e, w.residentDecisionState(e))
 							if program == nil {
 								t.Error("no offer")

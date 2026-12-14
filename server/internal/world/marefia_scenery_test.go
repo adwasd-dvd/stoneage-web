@@ -11,6 +11,18 @@ import (
 	"sa/server/internal/proto"
 )
 
+// Independent destinations and stages from the original scenery routes.
+var sceneryCases = map[string]struct{ level, next, floor int }{
+	"s2-54d367b8b318": {20, 25, 1200},
+	"s2-2716f66b1dc2": {25, 30, 5542},
+	"s2-32c89d275b5a": {30, 35, 4000},
+	"s2-71c1475a4f0b": {50, 55, 20105},
+	"s2-4345f718b24f": {55, 60, 6000},
+	"s2-fd2538a07c3b": {60, 65, 31901},
+	"s2-8dcb8360e7ed": {65, 70, 30703},
+	"s2-43befbcd4f6b": {75, 79, 40},
+}
+
 func TestMarefiaSceneryPlan(t *testing.T) {
 	w, db, _ := setup(t)
 	c := newChar(t, db, "mm-plan", 3000, 92, 96)
@@ -76,7 +88,10 @@ func TestMarefiaSceneryCatalog(t *testing.T) {
 	if !ok {
 		t.Fatal("missing catalog")
 	}
-	want := map[string]int{"s2-32c89d275b5a": 35, "s2-43befbcd4f6b": 79, "s2-fd2538a07c3b": 65, "s2-8dcb8360e7ed": 70}
+	want := map[string]int{}
+	for id, c := range sceneryCases {
+		want[id] = c.next
+	}
 	for _, s := range cat.Scripts {
 		n, ok := want[s.ID]
 		if !ok {
@@ -86,6 +101,12 @@ func TestMarefiaSceneryCatalog(t *testing.T) {
 			continue
 		}
 		delete(want, s.ID)
+		if !strings.Contains(s.Title, "MM") || s.Folder != "玛蕾菲雅 › 带MM看风景脚本" || strings.Contains(s.Purpose, "练级或捕捉") {
+			t.Errorf("unclear panel: %s %s %s", s.Title, s.Folder, s.Purpose)
+		}
+		if n == 30 && (!strings.Contains(s.Purpose, "一代") || !strings.Contains(s.Purpose, "二代")) {
+			t.Errorf("ambiguous airport: %s", s.Purpose)
+		}
 		if strings.Contains(s.Purpose, "三个道具空位") != (n == 70) {
 			t.Errorf("wrong bag advice: %s", s.Purpose)
 		}
@@ -103,7 +124,11 @@ func TestMarefiaSceneryRoutes(t *testing.T) {
 	if library == "" {
 		t.Skip("set STONEAGE_SHARED_TEST_LIBRARY")
 	}
-	checkSharedRoutes(t, library, map[string]int{"s2-32c89d275b5a": 4000, "s2-43befbcd4f6b": 40, "s2-fd2538a07c3b": 31901, "s2-8dcb8360e7ed": 30703}, false, 200*time.Millisecond)
+	floors := map[string]int{}
+	for id, c := range sceneryCases {
+		floors[id] = c.floor
+	}
+	checkSharedRoutes(t, library, floors, false, 200*time.Millisecond)
 }
 
 func TestMarefiaSceneryAlternate(t *testing.T) {
