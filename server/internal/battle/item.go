@@ -121,6 +121,12 @@ func (b *Battle) useItem(f *Fighter, c Command, ev *[]Event) {
 		event := b.itemEvent(f, f, c, MagicHit, sprStatus)
 		event.ActorMP = f.MP
 		*ev = append(*ev, event)
+	case "ITEM_useEffectTohelos":
+		if c.Target != f.Slot {
+			none()
+			return
+		}
+		b.itemEvents(f, c, ev, func() { *ev = append(*ev, b.itemEvent(f, f, c, MagicHit, sprStatus)) })
 	case "ITEM_timeticket", "ITEM_WaterWordStatus":
 		// The world checks these session effects before confirming consumption.
 		b.itemEvents(f, c, ev, func() { *ev = append(*ev, b.itemEvent(f, f, c, MagicHit, sprStatus)) })

@@ -331,7 +331,7 @@ type Command struct {
 
 	// 使用道具（item.go）：道具的 usefunc、参数、名字、在道具栏的格位，以及道具带的咒术（光镜守的种类）
 	ItemFunc, ItemArg, ItemName string
-	ItemSlot                    int
+	ItemSlot, ItemID            int
 	EquipGuard                  string `json:"-"` // selected equipment instance, including binding
 	ItemMagic                   *data.Magic
 	FromItem                    bool // 道具借用咒术的执行（不做 _PREVENT_TEAMATTACK 的检查）

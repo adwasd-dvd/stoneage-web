@@ -434,6 +434,7 @@ func (w *World) partyFollow(e *entity, ox, oy int) {
 			continue
 		}
 		m.x, m.y = sx+dx, sy+dy
+		w.stepTohelos(m)
 		m.clearAction()
 		w.broadcastMove(m)
 		m.client.Send(&proto.ObjMove{ID: m.id, X: m.x, Y: m.y, Dir: m.dir}) // 队员自己的画面跟着走
