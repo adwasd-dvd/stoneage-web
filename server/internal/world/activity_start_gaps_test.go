@@ -222,13 +222,22 @@ func prepareWaterStoneCampaign(w *World, e *entity) {
 	e.pets.Pets[e.pets.free()] = dio
 }
 
+type flightDisconnect int
+
+const (
+	noFurtherDisconnect flightDisconnect = iota
+	beforeFlightConfirmation
+	afterFlightConfirmation
+)
+
 func TestHeroCampaignWaterStoneRelog(t *testing.T) {
-	t.Run("missing", func(t *testing.T) { testWaterStoneRelog(t, false, 1) })
-	t.Run("wrong village", func(t *testing.T) { testWaterStoneRelog(t, true, 1) })
-	t.Run("disconnect before flight confirmation", func(t *testing.T) { testWaterStoneRelog(t, true, 2) })
+	t.Run("missing", func(t *testing.T) { testWaterStoneRelog(t, false, noFurtherDisconnect) })
+	t.Run("wrong village", func(t *testing.T) { testWaterStoneRelog(t, true, noFurtherDisconnect) })
+	t.Run("disconnect before flight confirmation", func(t *testing.T) { testWaterStoneRelog(t, true, beforeFlightConfirmation) })
+	t.Run("disconnect after confirmation before flight", func(t *testing.T) { testWaterStoneRelog(t, true, afterFlightConfirmation) })
 }
 
-func testWaterStoneRelog(t *testing.T, wrongVillage bool, logins int) {
+func testWaterStoneRelog(t *testing.T, wrongVillage bool, disconnect flightDisconnect) {
 	t.Helper()
 	const fishingVillageFeather = 13062
 	w, db, game := setup(t)
@@ -274,7 +283,7 @@ func testWaterStoneRelog(t *testing.T, wrongVillage bool, logins int) {
 	}
 	var task *playerAssistTask
 	resume := proto.AssistTaskControl{Action: "resume_checkpoint"}
-	for login := 1; login <= logins; login++ {
+	for login := 1; ; login++ {
 		<-w.Leave(id, client)
 		w.Flush(5 * time.Second)
 		saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
@@ -328,7 +337,7 @@ func testWaterStoneRelog(t *testing.T, wrongVillage bool, logins int) {
 			task = e.assistTask
 			w.tickPlayerAssistTasks()
 			if task == nil || task.resumed == nil || task.resumed.Step != step || task.plan.ID != heroWaterStonePlan ||
-				task.state != "paused" || task.ticket == "" || task.reason != assistReasonConfirmation || e.floor != 2000 || w.residentQuestFeatherCount(e, "feather:1000") != 1 {
+				task.state != "paused" || task.confirmTravelTicket || task.ticket == "" || task.reason != assistReasonConfirmation || e.floor != 2000 || w.residentQuestFeatherCount(e, "feather:1000") != 1 {
 				t.Errorf("expected flight confirmation after resume: active=%t offered=%t reason=%s", task != nil, e.assistOffer != nil, w.playerHeroCampaignEntry(e).Reason)
 				return
 			}
@@ -340,6 +349,14 @@ func testWaterStoneRelog(t *testing.T, wrongVillage bool, logins int) {
 		})
 		if t.Failed() {
 			return
+		}
+		if login == 2 || disconnect == noFurtherDisconnect {
+			break
+		}
+		// A confirmation on resume belongs to this run. The checkpoint
+		// stores the original start command, which did not authorize travel.
+		if disconnect == afterFlightConfirmation {
+			authorizeWaterStoneFlight(t, w, id, task)
 		}
 	}
 	confirmWaterStoneFlight(t, w, id, task)
@@ -451,15 +468,26 @@ func TestHeroCampaignRecoversFromAVillageRecordPoint(t *testing.T) {
 	confirmWaterStoneFlight(t, w, id, task)
 }
 
-func confirmWaterStoneFlight(t *testing.T, w *World, id int, task *playerAssistTask) {
+func authorizeWaterStoneFlight(t *testing.T, w *World, id int, task *playerAssistTask) {
 	t.Helper()
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ID: heroCampaignID, ConfirmTicket: true})
 	w.Do(func() {
 		e := w.players[id]
-		if e.assistTask != task || task.state != "running" || !task.confirmTravelTicket || e.floor != 2000 {
-			t.Error("resume should authorize the same campaign before flight")
-			return
+		if e.assistTask != task || task.state != "running" || !task.confirmTravelTicket ||
+			e.floor != 2000 || w.residentQuestFeatherCount(e, "feather:1000") != 1 {
+			t.Error("resume should authorize the same campaign before spending the feather")
 		}
+	})
+	if t.Failed() {
+		t.FailNow()
+	}
+}
+
+func confirmWaterStoneFlight(t *testing.T, w *World, id int, task *playerAssistTask) {
+	t.Helper()
+	authorizeWaterStoneFlight(t, w, id, task)
+	w.Do(func() {
+		e := w.players[id]
 		task.retryAt = time.Time{}
 		w.tickPlayerAssistTasks()
 		if task.hasRoute || e.floor != 1000 || w.residentQuestFeatherCount(e, "feather:1000") != 0 {
