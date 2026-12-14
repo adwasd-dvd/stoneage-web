@@ -101,8 +101,15 @@ func TestArrivalGapReturn(t *testing.T) {
 						}
 					}
 
+					// Meat can be awarded before the material in the same battle.
+					loot := []int{1235, target.item}
+					if got := w.giveDrops(e, loot, run.patrolEncounter); len(got) != 1 || w.countItem(e, 1235) != 0 || run.arrival.received != 2 || loot[0] != 1235 {
+						t.Error("mixed drops displaced the final material")
+						return
+					}
+				} else {
+					w.giveDrops(e, []int{target.item}, run.patrolEncounter)
 				}
-				w.giveDrops(e, []int{target.item}, run.patrolEncounter)
 				w.observeResidentWorkLedger(e)
 				if r.workLedger.Resume != nil {
 					t.Error("returned before trip settled")

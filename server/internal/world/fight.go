@@ -1272,6 +1272,12 @@ func (w *World) giveDrops(e *entity, got []int, area *data.EncountArea) []string
 	names := []string{}
 	changed := false
 	reserved := w.heroMiningLootReservation(e, area)
+	// Only pass up ordinary meat for an assigned drop in this same battle.
+	// Do not change the drop roll, existing inventory or mining reservations.
+	finalMaterial := 0
+	if j := arrivalLootJob(e, area); reserved == 0 && j != nil && j.need > 1 && j.received == j.need-1 && slices.Contains(got, j.item) {
+		finalMaterial = j.item
+	}
 	skippedOrdinary := false
 	for _, id := range got {
 		if w.reserveAdultRiteBag(e) {
@@ -1279,6 +1285,9 @@ func (w *World) giveDrops(e *entity, got []int, area *data.EncountArea) []string
 		}
 		def := w.game.Items[id]
 		if def == nil {
+			continue
+		}
+		if finalMaterial != 0 && id != finalMaterial && w.freeBagSlots(e) == 1 && residentMeat(def) {
 			continue
 		}
 		if reserved > 0 && w.freeBagSlots(e) <= reserved && (id == 2469 || id == 2470 || residentMeat(def)) {
@@ -1290,6 +1299,9 @@ func (w *World) giveDrops(e *entity, got []int, area *data.EncountArea) []string
 			continue
 		}
 		w.arrivalDrop(e, area, id)
+		if id == finalMaterial {
+			finalMaterial = 0
+		}
 		names = append(names, def.Name)
 		changed = true
 		if reserved > 0 && id == heroMiningOre {

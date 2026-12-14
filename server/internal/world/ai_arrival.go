@@ -132,16 +132,24 @@ func (j *arrivalJob) goal(w *World) string {
 
 // Credit only assigned wild loot that actually entered the bag, never an
 // existing stack, a purchase, a ground pickup or a rejected full-bag drop.
-func (w *World) arrivalDrop(e *entity, area *data.EncountArea, id int) {
+func arrivalLootJob(e *entity, area *data.EncountArea) *arrivalJob {
 	if area == nil || e.aiActor == nil || e.aiActor.resident == nil {
-		return
+		return nil
 	}
 	run := e.aiActor.resident.script
 	if run == nil || run.arrival == nil || !run.isPatrolEncounter(area) {
-		return
+		return nil
 	}
 	j := run.arrival
 	if j.item == 0 || !j.at(e) {
+		return nil
+	}
+	return j
+}
+
+func (w *World) arrivalDrop(e *entity, area *data.EncountArea, id int) {
+	j := arrivalLootJob(e, area)
+	if j == nil {
 		return
 	}
 	if id == j.item {
