@@ -1,3 +1,5 @@
+from contextlib import ExitStack
+import os
 from pathlib import Path
 import sys
 import signal
@@ -141,7 +143,7 @@ class MonitorPairTest(unittest.TestCase):
         self.assert_reaped()
 
 
-def run_monitored_child(mode):
+def run_monitored_child(*modes):
     child = """
 import signal
 import sys
@@ -157,28 +159,47 @@ signal.alarm(5)
 print("ready", flush=True)
 signal.pause()
 """
-    with subprocess.Popen([sys.executable, "-B", "-c", child, mode],
-                          stdout=subprocess.PIPE, text=True) as proc:
-        with monitor_pair({"arm": proc}, {}, print):
-            if mode == "early":
-                proc.wait(timeout=5)
-            elif proc.stdout.readline() != "ready\n":
-                raise RuntimeError("child failed to start")
+    with ExitStack() as stack:
+        procs = {}
+        with monitor_pair(procs, {}, print):
+            for index, mode in enumerate(modes):
+                arm = f"arm{index}"
+                proc = stack.enter_context(subprocess.Popen(
+                    [sys.executable, "-B", "-c", child, mode],
+                    stdout=subprocess.PIPE, text=True))
+                procs[arm] = proc
+                if mode == "early":
+                    # Observe exit without reaping it on the monitor's behalf.
+                    os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOWAIT)
+                elif proc.stdout.readline() != "ready\n":
+                    raise RuntimeError("child failed to start")
 
 
 class ShutdownProcessTest(unittest.TestCase):
-    def test_shutdown_status(self):
+    def run_monitor(self, *modes):
         # Run the monitor in its own interpreter to check its shell exit code.
         driver = ("import sys; from test_paired_exit import run_monitored_child; "
-                  "run_monitored_child(sys.argv[1])")
+                  "run_monitored_child(*sys.argv[1:])")
+        return subprocess.run(
+            [sys.executable, "-B", "-c", driver, *modes],
+            cwd=Path(__file__).resolve().parent,
+            capture_output=True, text=True, timeout=15)
+
+    def test_early_exit_with_clean_peer(self):
+        for early, modes in enumerate((("early", "0"), ("0", "early"))):
+            with self.subTest(early=early):
+                result = self.run_monitor(*modes)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(result.stdout.splitlines(),
+                                 ["exited arm0 0", "exited arm1 0"])
+                self.assertEqual(result.stderr.strip(), f"arm{early} exited rc=0")
+
+    def test_shutdown_status(self):
         for mode, arm_rc, status in (("0", 0, 0), ("default", -signal.SIGINT, 0),
                                      ("early", 0, 1), ("17", 17, 1)):
             with self.subTest(mode=mode):
-                result = subprocess.run(
-                    [sys.executable, "-B", "-c", driver, mode],
-                    cwd=Path(__file__).resolve().parent,
-                    capture_output=True, text=True, timeout=15)
+                result = self.run_monitor(mode)
                 self.assertEqual(result.returncode, status, result.stderr)
-                self.assertEqual(result.stdout.strip(), f"exited arm {arm_rc}")
-                error = f"arm exited rc={arm_rc}" if status else ""
+                self.assertEqual(result.stdout.strip(), f"exited arm0 {arm_rc}")
+                error = f"arm0 exited rc={arm_rc}" if status else ""
                 self.assertEqual(result.stderr.strip(), error)
