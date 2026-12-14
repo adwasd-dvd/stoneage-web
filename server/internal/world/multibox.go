@@ -12,19 +12,25 @@ import (
 // ITEM_GetMultiItem. Resolve the complete reward list before altering the
 // bag. Do not interpret unknown tokens (including *id) as item zero.
 func (w *World) multiBoxRewards(arg string) ([]*data.ItemDef, bool) {
+	return w.boxRewards(arg, 10, true)
+}
+
+// Random gifts have a separate cap and no starred marker. Repeated IDs
+// are separate chances and must stay in the original order.
+func (w *World) boxRewards(arg string, limit int, allowMarker bool) ([]*data.ItemDef, bool) {
 	fields := strings.Split(arg, "|")
 	n, err := strconv.Atoi(fields[0])
 	if err != nil || n <= 0 {
 		return nil, false
 	}
-	n = min(n, 10)
+	n = min(n, limit)
 	if len(fields) <= n {
 		return nil, false
 	}
 	ids := fields[1 : n+1]
 	// #829: the shipped packs count a starred duplicate as a field,
 	// but only the unstarred entries are rewards (including repeats).
-	if marker, ok := strings.CutPrefix(ids[0], "*"); ok {
+	if marker, ok := strings.CutPrefix(ids[0], "*"); ok && allowMarker {
 		ids = ids[1:]
 		if !slices.Contains(ids, marker) {
 			return nil, false

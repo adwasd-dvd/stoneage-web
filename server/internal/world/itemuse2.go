@@ -229,16 +229,24 @@ func (w *World) redSocks(e *entity, slot int, def *data.ItemDef) {
 	w.giveGift(e, present[k])
 }
 
-// redSocksNew 是 ITEM_useMaxRedSocksNew："N|道具编号|…"：先用掉整叠，再随机给其中一样。
+// ITEM_useMaxRedSocksNew consumes the whole slot. Validate every entry
+// before drawing so a missing definition cannot eat the box or change odds.
 func (w *World) redSocksNew(e *entity, slot int, def *data.ItemDef) {
-	p := strings.Split(def.Argument, "|")
-	n := min(20, data.Atoi(p[0]), len(p)-1)
-	e.inv[slot] = nil
-	if n <= 0 {
-		w.itemsChanged(e)
+	rewards, ok := w.boxRewards(def.Argument, 20, false)
+	if !ok {
+		w.sysMsg(e, "礼包内容无法确认，未消耗。", colorYellow)
 		return
 	}
-	w.giveGift(e, data.Atoi(p[1+w.rnd.IntN(n)]))
+	reward := rewards[w.rnd.IntN(len(rewards))]
+	next := *e.inv
+	next[slot] = nil
+	if w.addItem(&next, w.newItem(reward)) < 0 {
+		w.sysMsg(e, "礼物置放栏位错误，未消耗。", colorWhite)
+		return
+	}
+	*e.inv = next
+	w.sysMsg(e, "拿到"+reward.Name, colorYellow)
+	w.itemsChanged(e)
 }
 
 // giveGift：礼物（ITEM_makeItemAndRegist + CHAR_addItemSpecificItemIndex）；放不下时袜子照样没了。
