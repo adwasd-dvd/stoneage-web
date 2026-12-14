@@ -49,7 +49,14 @@ func TestResidentArrivalCombatLostTarget(t *testing.T) {
 		}
 		// Lose the target after command selection, before turn resolution.
 		baby.Escaped = true
+		// Even a failed roll against the stray would leave the roster unchanged.
+		canCapture := ft.b.CanCapture
+		ft.b.CanCapture = func(actor, target *battle.Fighter) bool {
+			t.Errorf("unexpected capture check on slot %d after target left", target.Slot)
+			return canCapture(actor, target)
+		}
 		w.tryResolve(ft.room)
+		ft.b.CanCapture = canCapture
 		if e.fight != ft || !stray.Alive() || run.huntAttempts != 0 || run.huntCaught || e.pets.Pets != before {
 			t.Errorf("unexpected settlement: attempts=%d caught=%t stray alive=%t", run.huntAttempts, run.huntCaught, stray.Alive())
 			return
