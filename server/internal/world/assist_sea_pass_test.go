@@ -1,7 +1,6 @@
 package world
 
 import (
-	"crypto/sha256"
 	"maps"
 	"slices"
 	"strings"
@@ -33,7 +32,7 @@ func jiluPassFixture() *activities.Script {
 }
 
 func northPassFixture() *activities.Script {
-	p := &activities.Script{ID: "assa-75b26f4d29df", Category: "任务", Floor: 40, Anchor: activities.Point{10, 18}, Entries: []activities.ScriptEntry{{Floor: 40, Anchor: activities.Point{10, 18}}}}
+	p := &activities.Script{ID: northPassID, Category: "任务", Floor: 40, Anchor: activities.Point{10, 18}, Entries: []activities.ScriptEntry{{Floor: 40, Anchor: activities.Point{10, 18}}}}
 	p.Code = [][]string{{"set", "走路步伐", "1"}, {"waitmap", "40", "5", "+1"}}
 	for _, a := range []activities.Point{{10, 18}, {10, 17}, {10, 16}, {10, 15}, {10, 14}, {9, 14}, {8, 14}, {7, 14}, {6, 14}, {6, 13}, {6, 12}, {6, 11}, {6, 10}, {6, 9}, {6, 8}, {6, 7}, {5, 7}, {4, 7}, {3, 7}, {3, 8}, {2, 8}} {
 		p.Code = append(p.Code, []string{"walkpos", itoa(a[0]), itoa(a[1])})
@@ -68,7 +67,7 @@ func testSeaPass(t *testing.T, fixture func() *activities.Script, gateName strin
 				w.loadImportedAssistRoutes([]*activities.Script{seaPassFixture(), jiluPassFixture(), northPassFixture()})
 				p = w.importedAssistRoutes[p.ID].program
 				if p == nil || !w.residentSharedAssistProgram(p) {
-					t.Errorf("missing shared route %x %x", experienceSourceVersion(fixture()), sha256.Sum256([]byte(gate.npc.Arg)))
+					t.Error("missing shared route")
 					return
 				}
 				d := w.importedAssistRoutes[p.ID]
@@ -112,6 +111,18 @@ func testSeaPass(t *testing.T, fixture func() *activities.Script, gateName strin
 						if !w.canPaySeaPass(e, p.ID) {
 							t.Error("still blocked at deadline")
 						}
+					}
+					if p.ID == northPassID {
+						key := residentTrainingTollKey(gate)
+						if key != "gate:40:1:8" {
+							t.Errorf("wrong north toll %q", key)
+							return
+						}
+						w.rememberResidentRouteFee(e, key)
+						if w.canPaySeaPass(e, p.ID) || !w.canPaySeaPass(e, seaPassID) || !w.canPaySeaPass(e, jiluPassID) {
+							t.Error("north fare missing or leaked to other gates")
+						}
+						delete(e.aiActor.resident.nativeRouteFees, key)
 					}
 					if p.ID == jiluPassID {
 						r := e.aiActor.resident
